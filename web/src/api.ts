@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableAdd, TableEdit, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems,
+  SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion,
 } from '../../shared/types.ts'
 
 import { Unreachable } from './unsaved.ts'
@@ -69,7 +69,7 @@ export interface FieldPatch {
   timeZone?: string
 }
 export interface NewField { name: string; kind: EditableKind; options?: string[]; linkTable?: string }
-interface ImportData { fields: string[]; rows: string[][]; match?: string; addNames?: boolean; check: boolean; acceptLoss: number; timeZone: string }
+interface ImportData { fields: string[]; rows: string[][]; match?: string; addNames?: boolean; seen?: Record<number, string>; check: boolean; acceptLoss: number; timeZone: string; /** 記在修改紀錄裡的檔名。 */ file?: string }
 export type Query = Omit<ViewConfig, 'hidden' | 'by' | 'form' | 'widths' | 'order' | 'remind' | 'chart' | 'looks' | 'marks'> & { search: string; within?: Filter[]; picks?: ChartPick[]; toggled?: GroupPath[]; limit: number; offset: number }
 type Values = Record<string, CellValue>
 
@@ -193,7 +193,8 @@ export const databaseApi = (db: string) => {
     importRows: (table: string, data: ImportData) => changed(request<ImportResult>('POST', at('tables', table, 'import'), data)),
     importTable: (data: ImportData & { name: string; kinds: EditableKind[]; hiddenFrom: string[] }) => request<ImportResult>('POST', at('import'), data),
     backlinks: (table: string, id: string) => request<Backlink[]>('GET', at('tables', table, 'rows', id, 'backlinks')),
-    recentEdits: (table: string) => request<{ edits: TableEdit[]; added: TableAdd[] }>('GET', at('tables', table, 'history')),
+    recentEdits: (table: string) => request<TableHistory>('GET', at('tables', table, 'history')),
+    revertImport: (table: string, id: string) => changed(request<ImportReverted>('POST', at('tables', table, 'history', 'revert'), { id })),
     rowHistory: (table: string, id: string) => request<HistoryEntry[]>('GET', at('tables', table, 'rows', id, 'history')),
     find: (text: string, near: boolean, signal?: AbortSignal) => request<FindResult>('POST', at('find'), { text, near }, signal),
     narrow: (table: string, query: Pick<Query, 'match' | 'filters' | 'search'>, signal?: AbortSignal) => request<Narrowing[]>('POST', at('tables', table, 'narrow'), { ...query, clock: clock() }, signal),
@@ -217,6 +218,8 @@ export const databaseApi = (db: string) => {
     pins: () => request<Pin[]>('GET', at('pins')),
     pin: (pin: Pin, on: boolean) => request<object>('PUT', at('pins'), { ...pin, on }),
     shelf: (recent: Pin[]) => request<{ pins: ShelfItem[]; recent: ShelfItem[] }>('POST', at('shelf'), { recent }),
+    /** 我的 AI 對可疑的資料提的建議，每張表一組。 */
+    suggestions: () => request<Record<string, Suggestion[]>>('GET', at('suggestions')),
     settle: (table: string, keys: string[], undo = false) => request<object>('POST', at('tables', table, 'settle'), { keys, undo }),
     news: () => request<News>('GET', at('news')),
     sawNews: (until: string) => request<object>('POST', at('news', 'seen'), { at: until }),

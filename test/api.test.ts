@@ -575,6 +575,9 @@ test('自動計算由 PostgreSQL 產生，欄位改名後仍然有效', async ()
     [formula('數量', { op: '*', field: '單價' }), 'number', ['0.3', '20', null]],
     [formula('數量', { op: '*', field: '單價' }, { op: '+', field: '運費' }), 'number', ['60.3', '20', null]],
     [formula('單價', { op: '+', field: '運費' }, { op: '*', field: '數量' }), 'number', ['180.3', '20', null]],
+    // 有一格空白就不算：還沒數到的不會變成少很多。
+    [{ ...formula('單價', { op: '+', field: '運費' }), needAll: true }, 'number', ['60.1', null, null]],
+    [{ ...formula('數量', { op: '-', field: '單價' }), needAll: true }, 'number', ['2.9', '-8', null]],
     [formula('單價', { op: '/', number: '3' }), 'number', ['0.033333', '3.333333', null]],
     [formula('單價', { op: '/', number: '0' }), 'number', [null, null, null]],
     [formula('數量', { op: '-', number: '-5' }), 'number', ['8', '7', null]],
@@ -1551,6 +1554,34 @@ test('刪除後可以復原，連結也一起恢復，改名與刪欄位都不�
   expect((await send('POST', url('tables', '顧客', 'changes'), { restore: [trash] })).status).toBe(404)
 })
 
+test('同事刪掉的資料，管理者也看得到、能救回，並記下是誰；其他同事不行', async () => {
+  await table('設備')
+  const [a, b] = [await add('設備', { 名稱: '筆電' }), await add('設備', { 名稱: '螢幕' })]
+  const people: Record<string, string> = {}
+  for (const [who, access] of [['gone', 'edit'], ['other', 'edit'], ['maker', 'create']] as const) {
+    people[who] = await signUp(`${who}@example.com`)
+    await ok('POST', url('members'), { email: `${who}@example.com`, access })
+  }
+  const trash = url('tables', '設備', 'trash')
+  await ok('POST', url('tables', '設備', 'changes'), { remove: [a.id] }, people.gone)
+  const [kept] = await ok('GET', trash) as { id: string; label: string; by?: string }[]
+  expect(kept).toMatchObject({ label: '筆電', by: 'gone@example.com' })
+  expect((await ok('GET', trash, undefined, people.gone))[0].by).toBeUndefined()
+  // 能建立新表的同事也不是管理者。
+  for (const who of ['other', 'maker']) {
+    expect(await ok('GET', trash, undefined, people[who])).toEqual([])
+    expect((await send('POST', url('tables', '設備', 'changes'), { restore: [kept!.id] }, people[who])).status).toBe(404)
+  }
+  await ok('POST', url('tables', '設備', 'changes'), { restore: [kept!.id] })
+  expect((await query('設備')).rows.map((r) => r.values['名稱']).sort()).toEqual(['筆電', '螢幕'].sort())
+  expect(await ok('GET', trash, undefined, people.gone)).toEqual([])
+  const history = await ok('GET', url('tables', '設備', 'rows', a.id!, 'history'))
+  expect((Object.values(history).flat() as { action?: string; by?: string }[]).filter((h) => h.action === 'restore').map((h) => h.by)).toEqual(['owner@example.com'])
+  // 管理者自己刪除的，同事看不到。
+  await ok('POST', url('tables', '設備', 'changes'), { remove: [b.id] })
+  expect(await ok('GET', trash, undefined, people.gone)).toEqual([])
+})
+
 test('合併重複的：單筆、多筆與同一張表的連結都歸過去，不能重複的內容能接手，復原與重做都完整', async () => {
   await table('廠商', { name: '統編', kind: 'text' })
   await ok('POST', url('tables', '廠商', 'fields'), { name: '母公司', kind: 'link', linkTable: '廠商' })
@@ -1673,6 +1704,29 @@ test('統計欄位只算今年的；一筆都沒有是 0；日期欄位改名、
   expect((await meta('廠商')).fields.find((f) => f.name === '今年')?.rollup?.during?.field).toBe('採購日')
   await ok('DELETE', url('tables', '採購', 'fields', '採購日'))
   expect((await meta('廠商')).fields.map((f) => f.name)).not.toContain('今年')
+})
+
+test('統計欄位只算某一種的；選項、欄位改名與刪除都跟著', async () => {
+  await table('同仁')
+  await table('證照', { name: '誰', kind: 'link', linkTable: '同仁' }, { name: '種類', kind: 'select', options: ['急救', "O'堆高"] }, { name: '期限', kind: 'date' }, { name: '正本', kind: 'checkbox' })
+  const [a, b] = [await add('同仁', { 名稱: '甲' }), await add('同仁', { 名稱: '乙' })]
+  await add('證照', { 誰: a.id, 種類: '急救', 期限: '2027-01-01', 正本: true })
+  await add('證照', { 誰: a.id, 種類: "O'堆高", 期限: '2029-01-01' })
+  await add('證照', { 誰: b.id, 種類: "O'堆高", 期限: '2028-01-01' })
+  const put = (name: string, only: object, total?: object) => send('PUT', url('tables', '同仁', 'rollups'), { name, rollup: { table: '證照', link: '誰', only, ...(total && { total }) } })
+  expect((await put('急救到期', { field: '種類', value: '急救' }, { op: 'max', field: '期限' })).body.error).toBeUndefined()
+  expect((await put('堆高張數', { field: '種類', value: "O'堆高" })).body.error).toBeUndefined()
+  expect((await put('正本張數', { field: '正本', value: 'true' })).body.error).toBeUndefined()
+  expect((await put('壞', { field: '期限', value: '2027-01-01' })).body.error).toContain('不能用來只算其中一種')
+  const seen = async (q: object = {}) => (await query('同仁', q)).rows.map((r) => ['名稱', '急救到期', '堆高張數', '正本張數'].map((n) => r.values[n]))
+  expect(await seen()).toEqual([['甲', '2027-01-01', '1', '1'], ['乙', null, '1', '0']])
+  expect(await seen({ filters: [{ field: '急救到期', op: 'empty' }] })).toEqual([['乙', null, '1', '0']])
+  expect((await seen({ sorts: [{ field: '正本張數', desc: false }] }))[0]![0]).toBe('乙')
+  await ok('PATCH', url('tables', '證照', 'fields', '種類'), { name: '證照別', options: [{ name: '急救人員', was: '急救' }, { name: "O'堆高", was: "O'堆高" }] })
+  expect((await meta('同仁')).fields.find((f) => f.name === '急救到期')?.rollup?.only).toEqual({ field: '證照別', value: '急救人員' })
+  expect((await seen())[0]).toEqual(['甲', '2027-01-01', '1', '1'])
+  await ok('DELETE', url('tables', '證照', 'fields', '證照別'))
+  expect((await meta('同仁')).fields.map((f) => f.name)).not.toContain('急救到期')
 })
 
 test('會讓合計出錯的數字與打錯的年份不收，並說明怎麼填；百分比貼上和打字一樣', async () => {
@@ -1831,9 +1885,9 @@ test('用新的檔案更新：找出同一筆，只改不一樣的格子，可�
 
   // 分不出是哪一筆時不猜。
   const bad = (body: object) => send('POST', url('tables', '名冊', 'import'), { fields, rows: newer, timeZone: TZ, check: true, match: '編號', ...body })
-  expect((await bad({ rows: [newer[1]!, ['a02 ', '', '', '', '', '']] })).body.error).toContain('檔案裡有好幾筆')
+  expect((await bad({ rows: [newer[1]!, ['a02 ', '', '', '', '', '']] })).body.error).toMatch(/檔案裡有 1 個「編號」各出現好幾次.*\n「A02」：第 1、2 筆$/s)
   await add('名冊', { 編號: 'A02' })
-  expect((await bad({})).body.error).toContain('表格裡有好幾筆')
+  expect((await bad({})).body.error).toMatch(/表格裡有 1 個「編號」各有好幾筆.*\n「A02」：表格裡有 2 筆$/s)
   expect((await bad({ match: '在職' })).status).toBe(400)
   expect((await bad({ match: '不存在' })).status).toBe(400)
 
@@ -1904,8 +1958,11 @@ test('不能重複：先列出現有的重複，改好才能開啟，之後每�
   const pasted = { fields: ['編號'], ids: [], rows: [['A003'], ['A001']], timeZone: 'Asia/Taipei' }
   expect((await send('POST', url('tables', '設備', 'paste'), pasted)).body.error).toBe(taken)
   const file = (rows: string[][]) => send('POST', url('tables', '設備', 'import'), { fields: ['編號'], rows, check: false, timeZone: 'Asia/Taipei' })
-  expect((await file([['A001']])).body.error).toBe(taken)
-  expect((await file([['X1'], ['x1']])).body.error).toBe('「編號」不能重複，這次的內容裡有相同的資料：x1。')
+  // 檔案裡全部的重複一次說完。
+  expect((await file([['A001'], ['X1'], ['x1 '], ['Y'], ['A002'], ['Z'], [''], ['z'], [''], ['Z']])).body.error).toBe(
+    '「編號」不能重複，請修改檔案。\n檔案裡有 2 個出現好幾次：\n「X1」：第 2、3 筆\n「Z」：第 6、8、10 筆')
+  expect((await file([['A001'], ['Y'], ['A002']])).body.error).toBe(
+    '「編號」不能重複，請修改檔案，或改成更新原有的資料。\n有 2 個已經在表格裡：\n「A001」：第 1 筆，表格裡是「筆電」\n「A002」：第 3 筆，表格裡是「投影機」')
   expect((await query('設備')).total).toBe(5)
   await add('設備', { 編號: '' })
 
@@ -2316,7 +2373,7 @@ test('把打字的欄位改成從已經有的表挑選：先說明對不到哪�
   await ok('POST', url('tables', '訂單', 'views'), { name: '山海的', config: { match: 'all', filters: [{ field: '客戶', op: 'is', value: '山海' }, { field: '客戶', op: 'oneOf', value: '山海、日日' }], sorts: [{ field: '客戶', desc: false }], hidden: [] } })
   const at = (...more: string[]) => url('tables', '訂單', 'fields', '客戶', 'connect', ...more)
   expect(await ok('POST', at('preview'), { to: '客戶' })).toEqual({
-    label: '名稱', found: 3, missing: { rows: 2, values: 1, samples: [{ value: '新的A', rows: 2 }] }, ambiguous: { rows: 1, samples: ['同名'] }, several: 0, canAdd: true, cells: ['新的A', '新的a'] })
+    twins: [], label: '名稱', found: 3, missing: { rows: 2, values: 1, samples: [{ value: '新的A', rows: 2 }] }, ambiguous: { rows: 1, samples: ['同名'] }, several: 0, canAdd: true, cells: ['新的A', '新的a'] })
   expect((await send('POST', at(), { to: '客戶' })).body.error).toContain('3 筆對不到')
   expect((await send('POST', at(), { to: '客戶', add: true })).body.error).toContain('1 筆對不到')
   expect((await query('客戶')).total).toBe(4)
@@ -2660,6 +2717,52 @@ test('匯入與貼上時，名單裡沒有的名稱可以一起加進去', async
     .toMatchObject({ blanked: 1, newNames: [{ canAdd: false }] })
 })
 
+test('匯入留下是誰、從哪個檔案，也能整批改回；別人後來改的與連到的留著', async () => {
+  await table('廠商', { name: '地區', kind: 'text' })
+  await add('廠商', { 名稱: '山海', 地區: '1' })
+  await add('廠商', { 名稱: '日日', 地區: '2' })
+  const file = '廠商 12 月.xlsx', load = (rows: string[][], more: object = {}) => ok('POST', url('tables', '廠商', 'import'), { fields: ['名稱', '地區'], rows, match: '名稱', file, check: false, timeZone: 'Asia/Taipei', ...more })
+  const recent = (name = '廠商') => ok('GET', url('tables', name, 'history'))
+  const start = await query('廠商')
+  // 只是檢查時不留紀錄。
+  await load([['新的', '9']], { check: true })
+  expect((await recent()).imports).toEqual([])
+  await load([['山海', '100'], ['日日', '200'], ['甲', '3'], ['乙', '4'], ['丙', '5'], ['丁', '6']])
+
+  const seen = await recent()
+  // 整批列一次，不再逐筆列出。
+  expect(seen).toMatchObject({ edits: [], added: [{}, {}], imports: [{ by: 'owner@example.com', file, added: 4, updated: 2, names: [{ name: '甲' }, { name: '乙' }, { name: '丙' }, { name: '丁' }], edits: [{ field: '地區', before: '2', after: '200', latest: true }, { before: '1', after: '100' }] }] })
+  const all = (await query('廠商')).rows, id = (name: string) => all.find((r) => r.values['名稱'] === name)!.id!
+  expect(await ok('GET', url('tables', '廠商', 'rows', id('甲'), 'history'))).toMatchObject([{ action: 'insert', file, by: 'owner@example.com' }])
+  expect(await ok('GET', url('tables', '廠商', 'rows', id('山海'), 'history'))).toMatchObject([{ action: 'update', file, changes: [{ after: '100' }] }, { action: 'insert' }])
+
+  // 山海與甲後來有人改過；乙改了又改回來，不算；丙有訂單連到。
+  await table('訂單', { name: '廠商', kind: 'link', linkTable: '廠商' })
+  await add('訂單', { 名稱: 'S1', 廠商: id('丙') })
+  await change('廠商', { update: [{ id: id('山海'), values: { 地區: '101' } }, { id: id('甲'), values: { 地區: '33' } }, { id: id('乙'), values: { 地區: '44' } }] })
+  await change('廠商', { update: [{ id: id('乙'), values: { 地區: '4' } }] })
+  const batch = seen.imports[0].id
+  const done = await ok('POST', url('tables', '廠商', 'history', 'revert'), { id: batch })
+  expect(done).toMatchObject({ removed: 2, reverted: 1, changed: 2, linked: 1 })
+  expect((await query('廠商')).rows.map((r) => [r.values['名稱'], r.values['地區']])).toEqual([['山海', '101'], ['日日', '2'], ['甲', '33'], ['丙', '5']])
+  // 復原之後，整批又回來。
+  await change('廠商', done.undo)
+  expect((await query('廠商')).total).toBe(start.total + 4)
+  expect((await send('POST', url('tables', '廠商', 'history', 'revert'), { id: '1' })).status).toBe(404)
+  expect((await send('POST', url('tables', '訂單', 'history', 'revert'), { id: batch })).status).toBe(404)
+
+  // 順便加進別張表的名稱，那張表也看得到是從哪裡來的；建立新表時也一樣。
+  await ok('POST', url('tables', '訂單', 'import'), { fields: ['名稱', '廠商'], rows: [['S2', '戊']], addNames: true, file: '訂單.csv', check: false, timeZone: 'Asia/Taipei' })
+  expect((await recent()).imports[0]).toMatchObject({ file: '訂單.csv', added: 1, names: [{ name: '戊' }] })
+  await ok('POST', `/api/databases/${db}/import`, { name: '很多', fields: ['a'], kinds: ['text'], rows: Array.from({ length: 6000 }, (_, i) => [`x${i}`]), file: '很多.csv', check: false, timeZone: 'Asia/Taipei' })
+  const { imports: [big] } = await recent('很多')
+  expect(big).toMatchObject({ file: '很多.csv', added: 6000 })
+  expect(await ok('POST', url('tables', '很多', 'history', 'revert'), { id: big.id })).toMatchObject({ removed: 6000, undo: null })
+  expect((await query('很多')).total).toBe(0)
+  expect((await recent('很多')).imports).toEqual([])
+  expect((await send('POST', url('tables', '很多', 'history', 'revert'), { id: big.id })).status).toBe(404)
+})
+
 const dist = new URL('../web/dist/', import.meta.url)
 test.skipIf(!existsSync(dist))('程式檔可以一直留著，網頁每次都要問，更新後才拿得到新的', async () => {
   const read = async (url: string) => (await app.inject({ url, headers: { host: 'localhost' } })).headers['cache-control']
@@ -2667,4 +2770,29 @@ test.skipIf(!existsSync(dist))('程式檔可以一直留著，網頁每次都要
   expect(await read(`/assets/${js}`)).toBe('public, max-age=31536000, immutable')
   expect(await read('/')).toContain('max-age=0')
   expect(await read('/assets/none.js') ?? '').not.toContain('immutable')
+})
+
+test('更新前看過的內容被別人改了，就先不寫入；整筆都一樣的重複只算一次', async () => {
+  await table('物料', { name: '庫存', kind: 'number' })
+  const [a, b] = [await add('物料', { 名稱: '甲', 庫存: '1' }), await add('物料', { 名稱: '乙', 庫存: '2' })]
+  const rows = [['甲', '10'], ['甲', '10 '], ['乙', '20'], ['丙', '30']]
+  const load = (more: object) => ok('POST', url('tables', '物料', 'import'), { fields: ['名稱', '庫存'], rows, match: '名稱', check: false, timeZone: 'Asia/Taipei', ...more })
+  const now = async () => (await query('物料')).rows.map((r) => [r.values['名稱'], r.values['庫存']])
+  const { merge } = await load({ check: true })
+  // 編號是檔案裡的第幾列，拿掉重複的也不會錯位。
+  expect(merge).toMatchObject({ updated: 2, added: 1, repeated: 1, changes: [{ at: 0 }, { at: 2 }], fresh: [3] })
+  expect(Object.keys(merge.seen)).toEqual(['0', '2'])
+  await change('物料', { update: [{ id: b.id!, values: { 庫存: '5' } }] })
+  await add('物料', { 名稱: '丙', 庫存: '3' })
+  const before = await now()
+  expect(await load({ seen: merge.seen })).toMatchObject({ moved: [2, 3], undo: null })
+  expect(await now()).toEqual(before)
+  // 不要的那幾列被改了沒有關係；沒有送出看過的內容時，和以前一樣直接寫入。
+  expect((await load({ seen: merge.seen, skip: [2, 3] })).moved).toBeUndefined()
+  expect(await now()).toEqual([['甲', '10'], ['乙', '5'], ['丙', '3']])
+  await remove('物料', a.id!)
+  expect(await load({ seen: merge.seen, skip: [2, 3] })).toMatchObject({ moved: [0] })
+  expect((await load({})).merge).toMatchObject({ updated: 2, added: 1 })
+  // 內容不同的重複還是要人決定。
+  expect((await send('POST', url('tables', '物料', 'import'), { fields: ['名稱', '庫存'], rows: [['甲', '1'], ['甲', '2']], match: '名稱', check: true, timeZone: 'Asia/Taipei' })).body.error).toContain('「甲」：第 1、2 筆')
 })

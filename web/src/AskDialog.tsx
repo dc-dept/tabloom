@@ -115,7 +115,7 @@ export function MyRowsDialog({ table, rows, onClose, onAnswered, onEdit }: { tab
     <Dialog use="answer" title={`你在「${table.name}」裡的資料還對嗎？`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); answer.run() }}>
         <p className="hint">{table.ask?.by && `${short(table.ask.by)}：`}{table.ask?.message}{left.length > 1 && `（還有 ${left.length} 筆）`}</p>
-        {!wrong && <dl className="my-row" aria-label={rowTitle(table.labelField, row)}>
+        {!wrong && <dl className="my-row" aria-label={rowTitle(table, row)}>
           {table.fields.filter((f) => !(f.primaryKey && f.readonly)).map((f) => <div key={f.name}><dt>{f.name}</dt><dd>{(f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : display(f, row)) || <span className="hint">沒有填</span>}</dd></div>)}
         </dl>}
         {wrong && <div className="my-fix">

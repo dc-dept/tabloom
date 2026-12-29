@@ -129,7 +129,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
     addEventListener(FOLLOWED, again)
     return () => removeEventListener(FOLLOWED, again)
   }, [reload])
-  const { waiting, used: aiUsed } = useAiChanges(api)
+  const { waiting, used: aiUsed, advised } = useAiChanges(api)
   // AI 建了新表時，左邊的清單也要跟著出現。
   useAiChanged((all) => { if (all.some((c) => c.action === 'create')) void reload() })
 
@@ -229,7 +229,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           <ul>
             {current?.tables.map((t) => (
               <li key={t.name}>
-                <button className="ellipsis" aria-current={t === table && !greeting && !pasting && !relating && !asking && !finding && !doing ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(id!, t.name)) }}>{t.name}</button>
+                <button className="ellipsis" aria-current={t === table && !greeting && !pasting && !relating && !asking && !finding && !doing ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(id!, t)) }}>{t.name}</button>
               </li>
             ))}
           </ul>
@@ -278,13 +278,13 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
               onDone={async (name, created, condition) => { if (created) await reload(); setAsked(condition ? { table: name, condition } : null); if (name === table?.name) setPasting(null); go(id, name) }} reload={reload} />
           )}
           {current && relating && <Relations db={id!} tables={current.tables} canCreate={current.canCreateTables} reload={reload} onClose={() => setRelating(false)}
-            onOpen={(name) => { setRelating(false); go(id, name, lastView(id!, name)) }} />}
+            onOpen={(name) => { setRelating(false); go(id, name, lastView(id!, current?.tables.find((t) => t.name === name) ?? name)) }} />}
           {current && askedOnce && <Ask onMyAi={() => setModal('myKeys')} key={id} start={question} hidden={!asking} tables={current.tables} onClose={() => setAsking(false)}
             onOpen={(name, row) => { location.hash = new URL(linkTo(id!, name, row)).hash }}
             onShow={(name, condition) => { setAsked({ table: name, condition }); setAsking(false); go(id, name) }} />}
           {finding && <Find key={`${id} ${findings}`} tables={current.tables} db={id!} start={place.find!} manager={database!.owner ? null : database!.manager} onText={(text) => { setLastFind(text); history.replaceState(null, '', findHref(id!, text)) }}
             onShow={(name, search) => { setAsked({ table: name, search }); go(id, name) }} onAsk={(text) => { setQuestion({ text }); startAsk() }} />}
-          {doing && <Todo waiting={waiting} onReview={(c) => setReviewing(c.id)} key={id} db={id!} tables={current!.tables} onOpen={(r) => go(id, r.table, r.view)} />}
+          {doing && <Todo waiting={waiting} advised={advised} onReview={(c) => setReviewing(c.id)} key={id} db={id!} tables={current!.tables} onOpen={(r) => go(id, r.table, r.view)} />}
           {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => setModal('import')} onNew={() => setModal('newTable')}
             onSkip={current.tables.length ? () => go(id, current.tables[0]!.name) : null} />}
           {table && !greeting && !pasting && !relating && !asking && !finding && !doing && <TableView onMyAi={() => setModal('myKeys')} waiting={waiting.filter((c) => c.table === table.name)} onReview={(c) => setReviewing(c.id)} me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}`} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} tables={current!.tables} reload={reload} onPasteData={(text, check) => startPaste(table.name, text, check)} />}
@@ -322,7 +322,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             text={database!.owner ? '所有成員都會失去這個連線，存好的畫面、欄位設定，以及 tabloom 替同事建立的資料庫帳號也會刪除。PostgreSQL 裡的資料不受影響。' : '你保存的帳號密碼會刪除，之後要由管理者重新加入。'}
             onConfirm={async () => { const left = await account.removeDatabase(id!); go(''); await reloadDatabases(); if (left.length) setError(leftoverText(left)) }} />
         )}
-        {modal === 'import' && <ImportDialog into={null} db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables} onClose={close} onDone={async ({ table: name, undo, rows, merge, linked = [] }) => {
+        {modal === 'import' && <ImportDialog reload={reload} into={null} db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables} onClose={close} onDone={async ({ table: name, undo, rows, merge, linked = [] }) => {
           for (const l of linked) recordFor(id!, l.table, { remove: l.ids })
           const what = merge ? mergeText(merge) : `已匯入 ${rows.toLocaleString()} 筆`
           arrive(id!, name, undo ?? null, [what, ...linked.map((l) => `也在「${l.table}」加了 ${l.ids.length.toLocaleString()} 筆`)].join('，'))

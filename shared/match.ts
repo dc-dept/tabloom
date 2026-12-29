@@ -104,6 +104,8 @@ export function sameName(head: string, field: string, table: Pick<Table, 'name' 
   if (h === f || h === plain(table.name) + f) return 3
   // 「客戶」這一欄，就是「客戶」表裡每一筆的名稱。
   if (field === table.labelField && h === plain(table.name)) return 2.5
+  // 異動清單上的「新座位」，就是要換掉現在的「座位」。
+  if (/^(新的?|最新|更新後|異動後|變更後|調整後)./.test(h) && h.replace(/^(新的?|最新|更新後|異動後|變更後|調整後)/, '') === f) return 2.4
   if (ALIKE.some((g) => g.has(h) && g.has(f))) return 2
   return sameMeaning(head, field, table.name, field === table.labelField)
 }
@@ -280,7 +282,7 @@ export function fillIn(rows: string[][], columns: { name: string; kind?: string;
     if (kind) notes.push(...losses(name, rows.map((r) => r[i] ?? ''), kind))
     if (kind === 'date' || kind === 'datetime') {
       // 直接貼在表格上的還沒整欄看過：13/04 看得出日在前面，04/03 也要跟著。已經讀過的不會再變。
-      const given = rows.map((r) => r[i] ?? ''), settled = settleDates(name, settleYears(name, given))
+      const given = rows.map((r) => r[i] ?? ''), settled = settleDates(name, settleYears(name, given), true)
       if (settled.note) notes.push(settled.note)
       if (settled.cells.some((c, n) => c !== given[n])) return settled.cells
     }

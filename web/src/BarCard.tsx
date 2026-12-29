@@ -33,7 +33,7 @@ export function BarCard({ table, fields, row, preset, labels, at, part, onShift,
   const label = table.fields.find((f) => f.name === table.labelField)
   const missing = !row && label && !label.primaryKey && !String(values[label.name] ?? '').trim()
   return (
-    <form className="bar-card" ref={box} style={place} aria-label={row ? `改「${rowTitle(table.labelField, row)}」` : '新增一件事'} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); close() } }}
+    <form className="bar-card" ref={box} style={place} aria-label={row ? `改「${rowTitle(table, row)}」` : '新增一件事'} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); close() } }}
       onSubmit={(e) => { e.preventDefault(); if (busy || missing) return; if (row && !changed.current) return onClose(); setBusy(true); setError(''); void onSave(edits).then((ok) => { setBusy(false); if (ok === true) onClose(); else if (ok) setError(ok) }) }}>
       <header><strong>{row ? '改這件事' : '新增一件事'}</strong><button type="button" className="icon" aria-label="關閉" onClick={close}>✕</button></header>
       {fields.map((f, i) => (

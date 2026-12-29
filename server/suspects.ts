@@ -130,7 +130,9 @@ export class Suspects {
         add({ kind: rule.kind, field: rule.field.name, other: rule.other?.name, usual: rule.usual, fixed: rule.fixed }, rows.flatMap((row) => {
           // 三個日期只錯一個時，不要說兩次。
           if (rule.kind === 'order') { if (ordered.has(row.id!)) return []; ordered.add(row.id!) }
-          return [{ key: this.#sign(database, rule.kind, rule.field.name, rule.other?.name, row.id, row.values[rule.field.name], rule.other && row.values[rule.other.name]), rows: [row], ids: [row.id!], ...rule.item?.(row.values) }]
+          // 數字依哪一欄分開比，會隨著別筆改好而變；決定過的不能因此又跑出來。
+          const other = rule.kind === 'order' ? rule.other : undefined
+          return [{ key: this.#sign(database, rule.kind, rule.field.name, other?.name, row.id, row.values[rule.field.name], other && row.values[other.name]), rows: [row], ids: [row.id!], ...rule.item?.(row.values) }]
         }))
       }
     }

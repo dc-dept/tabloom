@@ -49,7 +49,8 @@ textarea { resize: vertical; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hint { color: var(--muted); }
-.error { color: var(--danger); }
+.error { color: var(--danger); white-space: pre-line; }
+p.error { max-height: 40vh; overflow-y: auto; scroll-margin-bottom: 90px; }
 .anchor { position: relative; }
 
 .app { display: grid; grid-template-columns: 208px minmax(0, 1fr); height: 100dvh; }
@@ -97,11 +98,11 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .views > button[aria-current] { color: var(--text); border-color: var(--accent); font-weight: 600; }
 .draft > button:not(.link) { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .draft { display: flex; gap: 14px; align-items: center; margin-left: auto; color: var(--muted); }
-.toolbar { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 0; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px 6px; padding: 10px 0; }
 .tool { display: flex; align-items: center; gap: 6px; }
 .tool[data-active=true] { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
 .count { font-weight: 700; }
-.toolbar .search { flex: 1 1 105px; max-width: 210px; margin-left: auto; }
+.toolbar .search { flex: 1 1 92px; max-width: 210px; margin-left: auto; }
 .banner { display: flex; align-items: center; gap: 10px; padding: 8px 18px; background: var(--warn-soft); }
 .only-me { margin-left: 5px; font-size: 11px; font-weight: 400; }
 .recent-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
@@ -112,6 +113,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .recent .toggle { align-items: baseline; }
 .recent .hint { display: block; }
 .ai-rows { max-height: 56vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.unhandled ul { max-height: 84px; margin: 2px 0 0; padding-left: 20px; overflow: auto; }
 .ai-rows table { width: 100%; border-collapse: collapse; }
 .ai-rows th, .ai-rows td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; font-weight: normal; overflow-wrap: anywhere; min-width: 80px; }
 .ai-rows thead th { position: sticky; top: 0; background: var(--panel); font-weight: 600; }
@@ -134,6 +136,10 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .ai-rows .why span { display: block; }
 .ai-rows .why :is(.quote, .code) { display: inline; }
 .together { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
+.recent .imported { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: start; gap: 8px 12px; }
+.recent .imported > div:first-child { flex: 1 1 240px; min-width: 0; }
+.recent .imported > .notice { flex: 1 0 100%; margin: 0; }
+.recent .imported ul { margin: 0; padding: 0; list-style: none; }
 .recent .edit + .edit { display: block; }
 .recent .later { color: var(--muted); }
 .recent .no-check { flex: none; width: 13px; }
@@ -167,7 +173,10 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .toast .link { color: light-dark(#7fe0d5, #0f766e); font-weight: 600; }
 .toast .icon { color: inherit; opacity: .7; }
 .toast button:hover:not(:disabled) { background: none; opacity: 1; }
-.selected-rows { display: flex; align-items: center; gap: 14px; color: var(--text); }
+.selected-rows { display: flex; flex-wrap: wrap; flex: 1; min-width: 0; align-items: center; gap: 4px 14px; color: var(--text); }
+/* 有沒有合計，右邊的按鈕都在同一個位置，才不會按錯。 */
+.picked-count { display: grid; min-width: 150px; white-space: nowrap; line-height: 1.35; } .picked-count small { color: var(--muted); }
+.status:has(.selected-rows) .news { white-space: nowrap; flex: none; }
 /* 手機上放不下一列，往下排，不把整頁撐寬。 */
 @media (max-width: 699px) { .status:has(.selected-rows) { flex-wrap: wrap; } .selected-rows { flex-wrap: wrap; gap: 6px 10px; padding: 4px 0; } .status:has(.selected-rows) > .link { display: none; } }
 .content { flex: 1; display: flex; min-height: 0; border-top: 1px solid var(--line); }
@@ -601,7 +610,7 @@ html, body { overscroll-behavior-x: none; }
 .toolbar .anchor { display: contents; }
 .toolbar .popover { position: static; order: 1; display: flex; flex-wrap: wrap; align-items: center; width: 100%; max-height: 34dvh; padding: 10px 12px; box-shadow: none; }
 .toolbar .popover > p { width: 100%; margin: 0; }
-.toolbar .popover .condition { width: min(560px, 100%); }
+.toolbar .popover .condition { width: min(640px, 100%); }
 .toolbar .popover > .close { margin-left: auto; }
 .popover.at-pointer { position: fixed; right: auto; }
 .popover.menu { width: 272px; padding: 5px; gap: 0; }
@@ -613,7 +622,7 @@ html, body { overscroll-behavior-x: none; }
 .danger-text { color: var(--danger); }
 .match { display: flex; align-items: center; gap: 8px; }
 .match select { width: auto; }
-.condition { display: grid; grid-template-columns: 1fr 1fr 1.3fr auto; gap: 6px; align-items: center; }
+.condition { display: grid; grid-template-columns: 1.25fr 1fr 1.25fr auto; gap: 6px; align-items: center; }
 /* 不用填內容的條件，把空位讓給它，字才不會被切掉。 */
 .condition [data-alone] { grid-column: span 2; }
 .against { display: grid; gap: 2px; min-width: 0; } .against .link { justify-self: start; font-size: 13px; }
@@ -1096,6 +1105,12 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 @media (max-width: 760px) { .welcome { padding: 20px 16px; } .welcome dl > div { grid-template-columns: 112px 1fr; } }
 .backlinks a { color: inherit; }
 [data-minus] { color: var(--danger); font-weight: 600; }
+.differ { max-height: 132px; overflow: auto; margin: 4px 0 0; padding-left: 20px; }
+.differ del { color: var(--muted); }
+.parts th, .parts td { padding: 4px 10px 4px 0; text-align: left; vertical-align: top; }
+.parts input { width: 9em; }
+.parts th .hint { display: block; font-weight: 400; }
+.scroll-x { overflow-x: auto; }
 .sides { display: grid; gap: 6px; }
 .sides > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
 .backlinks.sums { display: grid; gap: 0; width: 100%; }
@@ -1207,6 +1222,12 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .todo-twin .todo-edit { flex-basis: 100%; }
 .todo-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .todo-edit input, .todo-edit select { width: 220px; }
+.todo-tip { display: grid; justify-items: start; gap: 4px; margin: 4px 0; padding: 8px 12px; border-left: 3px solid var(--accent); border-radius: 0 7px 7px 0; background: var(--accent-soft); font-size: 14px; overflow-wrap: anywhere; }
+.todo-twin .todo-tip { flex-basis: 100%; box-sizing: border-box; background: var(--accent-soft); }
+.todo-tip p { margin: 0; }
+.todo-tip[data-do=ask] { border-color: var(--muted); }
+.todo-tip .todo-see a { font-weight: 400; text-decoration: underline; margin-right: 10px; color: var(--accent); }
+.todo-helped { margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .todo-news li { display: block; }
 .todo-none { padding: 26px 0 10px; }
 .todo-none h2 { font-size: 20px; }
@@ -1287,3 +1308,10 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .hand { display: grid; gap: 6px; } .hand .hint { margin: 0; }
 .hand ul { list-style: none; margin: 0; padding: 0; max-height: 190px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
 .hand li { padding: 6px 12px; } .hand li + li { border-top: 1px solid var(--line); }
+/* 有預覽的視窗比較長，幾個下拉並排，下面的選項才不會被切掉。 */
+@media (min-width: 640px) {
+  .dialog form:has(> .preview) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .dialog form:has(> .preview) > * { grid-column: 1 / -1; }
+  .dialog form:has(> .preview) > label:has(> select) { grid-column: auto; }
+}
+.pick > .link { overflow-wrap: anywhere; white-space: normal; text-align: left; }
