@@ -14,7 +14,7 @@ const MANY = 1000
 const QUIET = /\/(fresh|mentions|ai-changes|about|objection|kept|state)$/
 /** 每類操作怎麼認。 */
 const kindOf = (method: string, route: string): SpeedKind =>
-  /\/(export|import|images)$/.test(route) ? 'load'
+  /\/(export|import|images|images\/read|files|files\/:hash)$/.test(route) ? 'load'
     : /\/(ask|find|narrow)$/.test(route) ? 'find'
       : /\/(query|chart|tables|groups|rows\/:id)$/.test(route) && (method === 'GET' || /\/(query|chart|groups)$/.test(route)) ? 'read'
         : /\/(rows|changes|paste|merge)$/.test(route) ? 'write' : 'other'
@@ -26,6 +26,7 @@ interface Row {
   usedAt: string | null; changedAt: string | null; outsideAt: string | null; downAt: string | null; downWhy: string | null
   sealed: Seal | null; own: string[]
   weekly: number; members: number; leavers: number; objections: number; staleKeys: number; writers: number; keys: number; exports: number; exported: number
+  /** 存在 tabloom 裡的圖片與附件。 */ stored: number
   checkedAt: string | null; facts: Facts | null; was: number | null
 }
 
@@ -45,6 +46,8 @@ const SELECT = `
          (select count(*)::int from tabloom.accounts a where a.database_id = d.id) as writers, (select count(*)::int from tabloom.keys k where k.database_id = d.id) as keys,
          (select count(*)::int from tabloom.exports e where e.database_id = d.id and e.at > now() - interval '30 days' and e.rows >= ${MANY}) as exports,
          (select coalesce(sum(e.rows), 0)::int from tabloom.exports e where e.database_id = d.id and e.at > now() - interval '30 days' and e.rows >= ${MANY}) as exported,
+         (select coalesce(sum(octet_length(data) + coalesce(octet_length(thumb), 0)), 0)::float8 from tabloom.images where database_id = d.id)
+           + (select coalesce(sum(octet_length(data)), 0)::float8 from tabloom.files where database_id = d.id) as stored,
          ${iso('s.at')} as "checkedAt", s.facts, (select (w.facts ->> 'size')::float8 from tabloom.sizes w where w.database_id = d.id and w.day between current_date - 40 and current_date - 25 order by w.day desc limit 1) as was
     from tabloom.databases d join tabloom.users o on o.id = d.owner_id left join tabloom.users p on p.id = d.deputy_id
     left join lateral (select at, facts from tabloom.sizes where database_id = d.id order by day desc limit 1) s on true`
@@ -243,7 +246,7 @@ export class Registrar {
       state: d.state, stateAt: d.stateAt, next: nextStep(d, policy), policy, why: d.why ?? '', mine: objections.find((x) => x.user === user)?.note ?? null,
       can: { edit, keep: edit || (d.deputy === user && d.deputyReady) },
       ...(edit && { owner: {
-        question: questionOf(d, policy), usedAt: d.usedAt, changedAt: d.changedAt, size: d.facts?.size ?? null, rows: d.facts?.rows ?? null, largest: d.facts?.largest ?? [], outsideAt: d.outsideAt, own: d.own,
+        question: questionOf(d, policy), usedAt: d.usedAt, changedAt: d.changedAt, size: d.facts?.size ?? null, stored: d.stored, rows: d.facts?.rows ?? null, largest: d.facts?.largest ?? [], outsideAt: d.outsideAt, own: d.own,
         objections: objections.map(({ user: _, ...x }) => x),
         people: (await this.#db.query<{ id: string; email: string }>('select u.id::text, u.email from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = $1 and u.id <> $2 and u.active order by u.email', [id, user])).rows,
         exports: (await this.#db.query<{ email: string | null; table: string; rows: number; at: string }>(`select u.email, e.table_name as table, e.rows, ${iso('e.at')} as at from tabloom.exports e left join tabloom.users u on u.id = e.user_id where e.database_id = $1 order by e.id desc limit 20`, [id])).rows,
@@ -363,7 +366,7 @@ export class Registrar {
       databases: rows.map((d): RegistryRow => ({
         id: d.id, name: d.name, where: d.where, manager: d.manager, managerActive: d.managerActive, deputy: d.deputyEmail, deputyReady: d.deputyReady, purpose: d.purpose, secrecy: d.secrecy, keep: d.keep, keepUntil: d.keepUntil,
         state: d.state, stateAt: d.stateAt, next: nextStep(d, policy), question: questionOf(d, policy, now), usedAt: d.usedAt, changedAt: d.changedAt, weekly: d.weekly, members: d.members,
-        size: d.facts?.size ?? null, growth: d.facts && d.was !== null ? d.facts.size - d.was : null, tables: d.facts?.tables ?? null, rows: d.facts?.rows ?? null, checkedAt: d.checkedAt, risks: risksOf(d, policy, now),
+        size: d.facts?.size ?? null, stored: d.stored, growth: d.facts && d.was !== null ? d.facts.size - d.was : null, tables: d.facts?.tables ?? null, rows: d.facts?.rows ?? null, checkedAt: d.checkedAt, risks: risksOf(d, policy, now),
       })),
       policy, health: { up: r!.hours ? Math.min(1, up / r!.hours) : null, speeds: [...speeds].map(([kind, t]) => speedOf(kind, t)) }, servers: [...servers.values()],
       settingsSize: r!.size, people: { active: r!.active, weekly: r!.weekly, admins: r!.admins },

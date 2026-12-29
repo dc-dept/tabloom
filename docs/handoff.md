@@ -215,7 +215,7 @@
 - `load/backup.sh` 在用完即丟的正式站環境走一次備份與還原，並逐張表比對。
 - 每位同事看得到哪些資料的條件，是設定當時產生的 SQL。這個版本之前設定的仍然正確但比較慢，重新儲存一次就會換成快的寫法。
 - 每個資料庫由誰負責、停用到刪除（`server/registry.ts` 的 `Registrar`、`shared/registry.ts`，畫面是 `Platform.tsx`、`AboutDialog.tsx`、`LifeNotice.tsx`，測試在 `test/registry.test.ts` 與 `ux/life.test.ts`）：
-  - 負責人就是 `databases.owner_id`，代理人（`deputy_id`）只能確認「還要留著」。系統管理員在平台總覽只看得到管理用的資訊，沒有表格名稱與內容，也不能替負責人決定。
+  - 負責人就是 `databases.owner_id`，代理人（`deputy_id`）只能確認「還要留著」。系統管理員在平台總覽只看得到管理用的資訊，沒有表格名稱與內容，也不能替負責人決定。圖片與附件存在 tabloom 裡，大小另外算（`stored`）；以後多一種存檔案的表，要加進 `registry.ts` 的 `SELECT`。
   - 使用中 → 停用（`readonly`）→ 封存（`archived`）→ 刪除，每一步都由負責人按，系統只問、不自動做。天數在 `tabloom.policy`。
   - 停用由 PostgreSQL 擋：`databases.connect` 換成唯讀的連線，`Meta.frozen` 讓每張表的 `can` 都是 false；直接連線的帳號改成只能讀，封存時不能登入。要在停用、封存後管理帳號與權限時用 `#admin()`，不要用它改資料；開放新入口的功能要先呼叫 `inUse`。
   - 刪除（`dropTables`）要封存滿期限、不在保存期限內、名稱與表名都對。封存時記下交易編號與有哪些表（`databases.sealed`），刪除時鎖住表格再比：之後有人寫過任何一筆、換過表、分割表有一部分在別處、同一份資料用別的名稱或主機加入，都一張也不刪。封存後才改保存規定的，期限重新算。整段和取回、換人負責排同一隊，並鎖住設定裡那一筆。已知的限制：封存後別的程式只刪除列、清空整張表或加欄位時，要等每小時的檢查才看得出來。
