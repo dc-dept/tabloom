@@ -116,7 +116,7 @@ AI_TIMEOUT=20                       # 最多等幾秒，超過就用內建的規
 | 多久失效 | 30 天、90 天或一年；重設密碼或帳號停用時馬上失效 | 刪除為止 |
 
 - **AI 助理**：MCP（Streamable HTTP），網址是 `/mcp`。
-- **其他系統**：HTTP，說明檔是 `/api/v1/openapi.json`，可以直接匯入支援 OpenAPI 的工具。要能修改時用 `/api/v1/openapi.json?can=write,create`。
+- **其他系統**：HTTP，說明檔是 `/api/v1/openapi.json`，可以直接匯入支援 OpenAPI 的工具。個人金鑰能做的比較多，要用 `/api/v1/openapi.json?can=write,create,history`。
 
 兩種都用 `Authorization: Bearer 金鑰`，每把金鑰每分鐘最多 300 次：
 
@@ -125,6 +125,8 @@ curl https://tabloom.example.com/api/v1/tables -H "Authorization: Bearer $KEY"
 ```
 
 個人金鑰寫入的內容會記成「某人透過某個 AI」，可以復原。同一個人的金鑰一小時合計超過 20 筆時先不寫入，要由本人在 tabloom 看過並同意。它也能看「要處理的」裡可能有錯的資料（`list_doubts`），查過依據後逐項提建議（`suggest_fixes`）；建議不會寫入，由本人決定。不管怎麼勾選，都不能刪除資料、更改現有的欄位或調整權限。
+
+個人金鑰還能查一張表在兩個時間之間新增、修改、刪除了哪些（`list_changes`），範圍和本人在畫面上看得到的修改紀錄一樣。不經過 tabloom、直接寫進資料庫的修改沒有紀錄，回覆的 `notCovered` 會說明。共用的金鑰只查得到現在的內容。
 
 欄位名稱看不出意思時，在 tabloom 寫上說明，AI 就不會猜錯。
 

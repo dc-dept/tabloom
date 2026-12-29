@@ -371,6 +371,7 @@ const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
   'GET /api/users': ['admin'], 'POST /api/users/invite': ['admin', { email: 'owner@example.com', admin: true }], 'PATCH /api/users/:id': ['admin', { active: false }],
   'GET /api/v1/openapi.json': ['open'], 'GET /api/v1/tables': ['key'], 'POST /api/v1/tables/:table/query': ['key', {}], 'POST /api/v1/tables': ['key', { name: 'x', fields: [{ name: 'x', kind: 'text' }] }],
   'POST /api/v1/tables/:table/rows': ['key', { rows: [{ values: [{ field: 'x', value: 'x' }] }] }], 'PATCH /api/v1/tables/:table/rows': ['key', { rows: [{ id: '1', values: [{ field: 'x', value: 'x' }] }] }], 'GET /api/v1/tables/:table/rows/:id': ['key'],
+  'POST /api/v1/tables/:table/changes': ['key', { from: '2026-01-01T00:00:00Z' }],
   'GET /api/v1/doubts': ['key'], 'POST /api/v1/tables/:table/suggestions': ['key', { suggestions: [{ item: 'x', do: 'ask', basis: 'x' }] }],
   'POST /mcp': ['key', { jsonrpc: '2.0', id: 1, method: 'tools/list' }],
   'POST /api/usage': ['me', { items: [] }], 'GET /api/usage': ['admin'], 'GET /api/host': ['admin'], 'POST /api/feedback': ['me', { text: 'x', screen: 'x', named: false }], 'POST /api/feedback/:id/done': ['admin'],
@@ -391,6 +392,7 @@ const wordsOf = (x: unknown): string[] => (typeof x === 'string' ? [x] : x && ty
 
 /** 每個人要送幾千個請求，慢的機器要一兩分鐘。 */
 const LONG = 240_000
+const LONG_AGO = '2026-01-01T00:00:00Z'
 
 /** 每一種都試，回傳成功的 API 與外洩的內容。 */
 async function sweep(who: string, secret: RegExp | null, only = (_route: string) => true) {
@@ -849,7 +851,10 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
     for (const f of columns) {
       for (const q of [{ filters: [{ field: f, op: 'contains', value: '密' }] }, { totals: [{ field: f, op: 'max' }] }, { groupBy: { field: f } }, { fields: [f] },
         { days: [{ name: '天數', from: f, to: '2026-12-31' }] }, { related: [{ table: '訂單', has: true, filters: [{ field: f, op: 'contains', value: '密' }] }] }, { related: [{ table: '訂單', link: f, has: false }] }]) await both('query_table', 'POST', `/api/v1/tables/${t}/query`, t, q, [t, f, '含有「密」', '「密」'])
+      await both('list_changes', 'POST', `/api/v1/tables/${t}/changes`, t, { from: LONG_AGO, field: f }, [t, f])
     }
+    await both('list_changes', 'POST', `/api/v1/tables/${t}/changes`, t, { from: LONG_AGO, limit: 100 }, [t])
+    for (const id of rowsOf()) await both('list_changes', 'POST', `/api/v1/tables/${t}/changes`, t, { from: LONG_AGO, id }, [t, id])
   }
   await ask('list_doubts', 'GET', '/api/v1/doubts', undefined, [])
   for (const t of targets) {
@@ -868,7 +873,7 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
   }
   vi.restoreAllMocks()
   expect(found).toEqual([])
-  expect([...worked].toSorted()).toEqual(['list_doubts', 'list_tables', 'query_table', ...(access === 'view' ? [] : ['add_rows', 'update_rows']), ...(access === 'create' ? ['create_table'] : [])].toSorted())
+  expect([...worked].toSorted()).toEqual(['list_changes', 'list_doubts', 'list_tables', 'query_table', ...(access === 'view' ? [] : ['add_rows', 'update_rows']), ...(access === 'create' ? ['create_table'] : [])].toSorted())
   expect(await guarded(who)).toEqual(before)
 }, LONG)
 

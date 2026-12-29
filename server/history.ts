@@ -24,15 +24,24 @@ const IMPORT = 'import'
 interface Batch { file: string; added: string[]; edits: string[] }
 /** past 是當時新增、但編號後來給別筆用了的；只用來知道以前那一筆是什麼時候來的。 */
 interface SavedBatch { file: string; added: Packed; edits: Packed; past?: Packed }
-/** 回看時一次最多看幾次修改，以及每次從資料庫拿幾筆。 */
-const MOST = 200_000
-const AT_ONCE = 5000
+/** 回看時一次最多看幾次修改。 */
+const MOST_BACK = 200_000
 
 /** 從現在往回走的一步。changes 是 null 表示這是以前用過這個編號的另一筆，讀取者不能看內容。 */
 export interface Step { row: string; action: 'insert' | 'update' | 'link' | 'delete' | 'restore'; user: string; at: string; /** 復原的那一筆是什麼時候刪除的。 */ deletedAt?: string; changes: { field: string; before: CellValue; after: CellValue }[] | null }
 /** 整張表的紀錄不屬於哪一筆資料。 */
 const WHOLE = ''
 const FEW = 5
+/** 一次最多看幾次修改，以及每次從資料庫拿幾筆。 */
+const MOST = 100_000
+const AT_ONCE = 5000
+
+export interface Who { at: string; by: string; via: string | null; file?: string }
+/** 一段時間裡，讀取者看得到的一筆經歷了什麼。edits 由早到晚，還沒改過的是空的。 */
+export interface Span { row: string; came?: Who & { how: 'added' | 'restored' }; edits: (Who & FieldEdit)[]; /** 最後一次動到它的紀錄，用來排序。 */ last: bigint }
+/** mine 是讀取者自己刪除的；again 是這段時間之後又復原的時間。 */
+export interface Removal extends Who { row: string; mine: boolean; again?: string }
+interface Event extends Who { id: string; row: string; user: string; action: 'insert' | 'delete' | 'restore'; inside: boolean }
 
 /** 連續的編號只記開頭和個數。 */
 type Packed = (string | [number, number])[]
@@ -196,12 +205,12 @@ export class RowHistory {
   }
 
   /** 最近匯入的檔案，最新的在前面。 */
-  async #batches(target: Db, cat: Catalog, table: Table, database: string, limit: number, only?: string) {
+  async #batches(target: Db, cat: Catalog, table: Table, database: string, limit: number | null, only?: string, since?: string) {
     const { rows } = await this.#db.query<{ id: string; at: string; by: string; payload: Buffer }>(
       `select h.id::text, to_json(h.at) #>> '{}' as at, u.email as by, h.payload
          from tabloom.history h join tabloom.users u on u.id = h.user_id
-        where h.database_id = $1 and h.table_oid = $2 and h.row_id = $3 and h.action = $4 ${only ? 'and h.id::text = $6' : ''} order by h.id desc limit $5`,
-      [database, await tableOid(target, cat, table), WHOLE, IMPORT, limit, ...(only ? [only] : [])])
+        where h.database_id = $1 and h.table_oid = $2 and h.row_id = $3 and h.action = $4 and ($6::text is null or h.id::text = $6) and ($7::timestamptz is null or h.at >= $7) order by h.id desc limit $5`,
+      [database, await tableOid(target, cat, table), WHOLE, IMPORT, limit, only ?? null, since ?? null])
     return rows.flatMap(({ payload, ...r }) => {
       const batch = this.#batch(payload, database)
       return batch ? [{ ...r, ...batch }] : []
@@ -362,7 +371,7 @@ export class RowHistory {
            from tabloom.history h where h.database_id = $1 and h.table_oid = any($2) and h.at > $3 and ($5::bigint is null or h.id < $5) and ($6::text[] is null or h.row_id = any($6)) order by h.id desc limit $7`,
         [database, [oid, -oid], at, every, last, ids ? [...ids, WHOLE] : null, AT_ONCE])
       count += rows.length
-      if (count > MOST) throw new UserError('從那一天到現在的修改太多，一次算不完。請選近一點的日期。')
+      if (count > MOST_BACK) throw new UserError('從那一天到現在的修改太多，一次算不完。請選近一點的日期。')
       for (const { id: _, row, action, user, at, payload } of rows) {
         if (action === IMPORT) {
           const batch = payload && this.#batch(payload, database)
@@ -376,6 +385,73 @@ export class RowHistory {
       if (rows.length < AT_ONCE) return { steps, first: first!.at }
       last = rows.at(-1)!.id
     }
+  }
+
+  /**
+   * 從 from 起、to 以前，每一筆新增、復原或改了什麼。只包含讀取者現在看得到的；刪除的只給編號，能不能告訴他由呼叫的人決定。
+   * 編號可能被重新使用，所以刪除或重新新增以前的紀錄屬於另一筆，不算在現在這一筆上。
+   */
+  async between(target: Db, cat: Catalog, table: Table, owner: Owner, { from, to, row }: { from: string; to: string; row?: string }): Promise<{ spans: Span[]; removals: Removal[]; /** 這段時間新增後又刪除的。 */ brief: number }> {
+    const oid = await tableOid(target, cat, table), { database } = owner
+    const { rows: own } = await this.#db.query<Event>(
+      `select h.id::text, h.row_id as row, h.user_id::text as "user", h.action, to_json(h.at) #>> '{}' as at, u.email as by, h.via, h.at < $4::timestamptz as inside
+         from tabloom.history h join tabloom.users u on u.id = h.user_id
+        where h.database_id = $1 and h.table_oid = $2 and h.at >= $3 and h.action in ('insert', 'delete', 'restore') and ($5::text is null or h.row_id = $5) order by h.id`, [database, oid, from, to, row ?? null])
+    const batches = await this.#batches(target, cat, table, database, null, undefined, from)
+    const files = new Map(batches.flatMap((b) => unpack(b.edits).map((id) => [id, b.file] as const)))
+    const end = Date.parse(to)
+    const events = [...own, ...batches.flatMap((b) => (row === undefined ? unpack(b.added) : holds(b.added, row) ? [row] : []).map((r): Event =>
+      ({ id: b.id, row: r, user: '', action: 'insert', at: b.at, by: b.by, via: null, file: b.file, inside: Date.parse(b.at) < end })))].sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1))
+
+    const life = new Map<string, Event[]>()
+    for (const e of events) life.set(e.row, [...life.get(e.row) ?? [], e])
+    const came = new Map<string, Event>(), start = new Map<string, bigint>(), removals: Removal[] = []
+    let brief = 0
+    for (const [id, list] of life) {
+      for (const [i, e] of list.entries()) {
+        const before = list[i - 1], next = list[i + 1]
+        if (e.action === 'insert') start.set(id, BigInt(e.id))
+        // 刪除後沒有復原：現在還在的是另一筆。
+        if (e.action === 'delete' && next?.action !== 'restore') start.set(id, BigInt(e.id))
+        if (!e.inside) continue
+        if (e.action === 'insert') came.set(id, e)
+        else if (e.action === 'restore') { if (before?.action !== 'delete') came.set(id, e) }
+        else if (next?.action === 'restore' && next.inside) continue
+        else if (came.get(id)?.action === 'insert') { came.delete(id); brief++ }
+        else { came.delete(id); removals.push({ row: id, at: e.at, by: e.by, via: e.via, mine: e.user === String(owner.user), ...(next?.action === 'restore' && { again: next.at }) }) }
+      }
+    }
+
+    for (const [id, e] of came) if (BigInt(e.id) < (start.get(id) ?? 0n)) came.delete(id)
+
+    const { rows: touched } = await this.#db.query<{ row: string }>(
+      `select distinct row_id as row from tabloom.history where database_id = $1 and table_oid = $2 and action = 'update' and at >= $3 and at < $4 and ($5::text is null or row_id = $5)`, [database, oid, from, to, row ?? null])
+    const seen = await present(target, cat, table, [...new Set([...came.keys(), ...touched.map((r) => r.row)])])
+    const spans = new Map<string, Span>()
+    const spanOf = (id: string) => { const s = spans.get(id) ?? { row: id, edits: [], last: 0n }; spans.set(id, s); return s }
+    for (const id of seen) {
+      const e = came.get(id)
+      if (e) Object.assign(spanOf(id), { came: { at: e.at, by: e.by, via: e.via, ...(e.file !== undefined && { file: e.file }), how: e.action === 'insert' ? 'added' : 'restored' }, last: BigInt(e.id) })
+    }
+    for (let last = '0', count = 0; ;) {
+      const { rows } = await this.#db.query<SavedUpdate>(
+        `select h.id::text, h.row_id as row, to_json(h.at) #>> '{}' as at, u.email as by, h.via, h.payload
+           from tabloom.history h join tabloom.users u on u.id = h.user_id
+          where h.database_id = $1 and h.table_oid = $2 and h.action = 'update' and h.at >= $3 and h.at < $4 and h.id > $5 and h.row_id = any($6) order by h.id limit $7`, [database, oid, from, to, last, seen, AT_ONCE])
+      count += rows.length
+      if (count > MOST) throw new UserError('這段時間的修改太多，一次看不完。請把時間縮短，或用 id 只看某一筆。')
+      const kept = rows.filter((r) => BigInt(r.id) >= (start.get(r.row) ?? 0n))
+      const read = await this.#read(target, cat, table, database, kept)
+      for (const [i, { id, row, at, by, via }] of kept.entries()) {
+        if (!read[i]!.length) continue
+        const span = spanOf(row), file = files.get(id)
+        span.last = BigInt(id)
+        span.edits.push(...read[i]!.map((c) => ({ ...c, at, by, via, ...(file !== undefined && { file }) })))
+      }
+      if (rows.length < AT_ONCE) break
+      last = rows.at(-1)!.id
+    }
+    return { spans: [...spans.values()].sort((a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : 0)), removals: removals.reverse(), brief }
   }
 
   /** 上次看過之後，別人在能修改的表格裡改了什麼。第一次來時看最近七天。 */

@@ -106,7 +106,7 @@ test('停用帳號或重設密碼時，金鑰與等確認的修改一起消失�
 
 test('只勾查詢時不能修改；硬要呼叫也不行，取消勾選馬上生效', async () => {
   const token = await newKey('editor', { write: false })
-  expect((await rpc(token, 'tools/list')).tools.map((t: { name: string }) => t.name)).toEqual(['list_tables', 'query_table', 'get_row'])
+  expect((await rpc(token, 'tools/list')).tools.map((t: { name: string }) => t.name)).toEqual(['list_tables', 'query_table', 'get_row', 'list_changes'])
   const add = { rows: [row({ 品名: '滑鼠' })] }
   expect(await tool(token, 'add_rows', { table: '訂單', ...add })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('不能做這件事') }] })
   expect((await v1(token, 'POST', '/tables/訂單/rows', add)).status).toBe(403)
@@ -548,4 +548,128 @@ test('AI 看「要處理的」：只能提建議，要有依據；別人看不�
   // 沒選的表格不會列出來。
   const other = await newKey('editor', { tables: ['訂單'] })
   expect([(await v1(other, 'GET', '/doubts')).body.items, (await v1(other, 'GET', `/doubts?table=${'設備'}`)).status]).toEqual([[], 404])
+})
+
+// ---- 某段時間改了什麼 ----
+
+const DAY = '2026-12-20T00:00:00+08:00'
+/** 把到目前為止、還沒有搬過的紀錄當作那一天做的。 */
+const pretend = (when: string) => pool.query(`update tabloom.history set at = $1 where at > '2026-12-28' or at > now() - interval '1 hour'`, [when])
+const change = (table: string, payload: object, who = 'owner') => ok<any>('POST', at('tables', table, 'changes'), payload, who)
+const changed = async (token: string, table: string, q: object = {}) => (await v1(token, 'POST', `/tables/${table}/changes`, { from: DAY, to: '2026-12-28T00:00:00+08:00', ...q })).body
+
+test('AI 查兩個時間之間改了什麼：新增、修改、刪除，原本與後來的內容和是誰改的', async () => {
+  await pretend('2026-12-01T00:00:00Z')
+  await change('訂單', { update: [{ id: first, values: { 數量: '5', 狀態: '處理中' } }] }, 'editor')
+  await pretend('2026-12-21T01:00:00Z')
+  const ri = (await all('客戶')).find((r) => r.values.名稱 === '日日')!.id!
+  await change('訂單', { update: [{ id: first, values: { 數量: '8', 客戶: ri, 協力: ri } }] })
+  const mouse = (await ok<Row>('POST', at('tables', '訂單', 'rows'), { values: { 品名: '滑鼠', 數量: '1' } })).id!
+  await pretend('2026-12-22T01:00:00Z')
+  await change('訂單', { update: [{ id: first, values: { 狀態: '完成' } }] })
+  await pretend('2026-12-28T01:00:00Z')
+  const token = await newKey('owner', { write: false })
+  const res = await changed(token, '訂單')
+  expect(res.summary).toContain('新增 1 筆、修改 1 筆、刪除 0 筆。全部都列在這裡')
+  expect(res.notCovered).toContain('直接寫進資料庫')
+  expect(res.rows.map((r: { id: string }) => r.id).toSorted()).toEqual([first, mouse].toSorted())
+  const [screen, added] = [first, mouse].map((id) => res.rows.find((r: { id: string }) => r.id === id))
+  expect(added).toMatchObject({ name: '滑鼠', change: 'added', by: 'owner@example.com', at: '2026-12-22T09:00:00+08:00', now: { 品名: '滑鼠', 數量: 1 }, changes: [] })
+  const cell = (name: string) => screen.changes.find((c: { field: string }) => c.field === name)
+  expect(cell('數量')).toMatchObject({ before: 3, after: 8, by: 'owner@example.com', at: '2026-12-22T09:00:00+08:00', times: 2,
+    steps: [{ before: 3, after: 5, by: 'editor@example.com', at: '2026-12-21T09:00:00+08:00' }, { before: 5, after: 8 }] })
+  expect(cell('客戶')).toMatchObject({ before: '山海', after: '日日' })
+  expect(cell('協力')).toMatchObject({ before: null, after: ['日日'] })
+  // 到那一天以前才算：完成是 12/28 才改的。
+  expect(cell('狀態')).toMatchObject({ before: null, after: '處理中' })
+  expect((await changed(token, '訂單', { id: first, field: '狀態', to: undefined })).rows[0].changes[0]).toMatchObject({ after: '完成', at: '2026-12-28T09:00:00+08:00', times: 2 })
+  // MCP 與 HTTP 相同。
+  expect((await tool(token, 'list_changes', { table: '訂單', from: DAY, to: '2026-12-28T00:00:00+08:00' })).structuredContent.rows).toEqual(res.rows)
+  const two = await changed(token, '訂單', { limit: 1 })
+  expect([two.total, two.nextOffset, two.rows.length]).toEqual([2, 1, 1])
+  expect(two.summary).toContain('不是全部')
+
+  await change('訂單', { update: [{ id: first, values: { 數量: '3' } }] })
+  await change('訂單', { remove: [mouse] })
+  const short = await ok<Row>('POST', at('tables', '訂單', 'rows'), { values: { 品名: '打錯' } })
+  await change('訂單', { remove: [short.id] }, 'editor')
+  await pretend('2026-12-27T01:00:00Z')
+  const after = await changed(token, '訂單', { from: '2026-12-23T00:00:00+08:00' })
+  expect(after.removed).toEqual([{ id: mouse, name: '滑鼠', at: '2026-12-27T09:00:00+08:00', by: 'owner@example.com' }])
+  expect(after.summary).toContain('新增後又刪除 1 筆')
+  expect(await changed(token, '訂單', { from: '2026-12-21T00:00:00+08:00', field: '數量' })).toMatchObject({ rows: [{ change: 'changedBack', changes: [{ changedBack: true }] }] })
+})
+
+test('時間要寫時區；沒有查到時不說沒有改過；公用的金鑰不能查以前的內容', async () => {
+  const token = await newKey('viewer', { write: false })
+  const ask = (q: object, table = '訂單') => v1(token, 'POST', `/tables/${table}/changes`, q)
+  for (const from of ['2026-12-20', '2026-12-20T00:00:00', '2026-02-30T00:00:00Z', '上週一', '2099-01-01T00:00:00Z']) expect([from, (await ask({ from })).status]).toEqual([from, 400])
+  expect((await ask({ from: DAY, to: DAY })).status).toBe(400)
+  expect((await ask({ from: DAY }, '薪資')).status).toBe(404)
+  expect((await ask({ from: DAY, field: '沒有' })).body.error).toContain('有的欄位：')
+  expect((await ask({ from: DAY, id: '999' })).status).toBe(404)
+  const none = (await ask({ from: '2025-01-01T00:00:00Z', to: '2025-01-02T00:00:00Z' })).body
+  expect([none.total, none.summary, none.notCovered]).toEqual([0, expect.stringContaining('這不表示沒有改過'), expect.stringContaining('紀錄只保留一年')])
+  // 沒選的薪資：連過去的欄位改過，也不提。
+  const [wang] = await all('薪資')
+  await change('訂單', { update: [{ id: first, values: { 薪等: wang!.id } }] })
+  expect(JSON.stringify((await ask({ from: DAY, field: undefined })).body)).not.toMatch(/薪|王小明/)
+  const { token: shared } = await ok('POST', at('keys'), { name: '公用', tables: ['訂單'] })
+  expect([(await v1(shared, 'POST', '/tables/訂單/changes', { from: DAY })).status, (await rpc(shared, 'tools/list')).tools.length]).toEqual([403, 3])
+  expect(await tool(shared, 'list_changes', { table: '訂單', from: DAY })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('只能查現在的內容') }] })
+})
+
+test('改了什麼也只說看得到的：藏起來的欄位、看不到的資料與別人刪除的', async () => {
+  const secret = (await ok<Row>('POST', at('tables', '訂單', 'rows'), { values: { 品名: '密件', 狀態: '處理中' } })).id!
+  const mouse = (await ok<Row>('POST', at('tables', '訂單', 'rows'), { values: { 品名: '滑鼠', 狀態: '完成' } })).id!
+  const gone = (await ok<Row>('POST', at('tables', '訂單', 'rows'), { values: { 品名: '密刪', 狀態: '完成' } })).id!
+  await pretend('2026-12-01T00:00:00Z')
+  await change('訂單', { update: [{ id: secret, values: { 品名: '密件二' } }, { id: mouse, values: { 數量: '7777' } }, { id: first, values: { 狀態: '完成', 數量: '8888' } }] })
+  await change('訂單', { remove: [gone] })
+  const token = await newKey('editor')
+  // 看得到整張表，但不是管理者：知道有幾筆被刪除，不知道是哪一筆。
+  const full = await changed(token, '訂單', { to: undefined })
+  expect(full.summary).toContain('刪除 1 筆')
+  expect(full.removed).toBeUndefined()
+  expect(JSON.stringify(full)).not.toContain('密刪')
+  await ok('PUT', at('members', ids.editor!, 'limits', '訂單'), { match: 'all', filters: [{ field: '狀態', op: 'is', value: '完成' }], columns: { 數量: 'hide' } })
+  const part = await changed(token, '訂單', { to: undefined })
+  // 滑鼠只改了藏起來的數量，所以連「有改過」都不說。
+  expect(part.rows.map((r: { id: string }) => r.id)).toEqual([first])
+  expect(JSON.stringify(part)).not.toMatch(/密|數量|7777|8888|刪除 \d/)
+  expect(part.notCovered).toContain('你只看得到「訂單」的一部分')
+  for (const id of [secret, gone]) expect(await changed(token, '訂單', { to: undefined, id })).toEqual({ error: `「訂單」裡沒有 id 是「${id}」的資料，可能已經刪除。` })
+  expect((await v1(token, 'POST', '/tables/訂單/changes', { from: DAY, field: '數量' })).status).toBe(404)
+  await ok('PUT', at('members', ids.editor!, 'limits', '訂單'), { match: 'all', filters: [], columns: { 數量: 'mask' } })
+  expect(JSON.stringify(await changed(token, '訂單', { to: undefined }))).not.toMatch(/7777|8888|滑鼠|刪除 \d/)
+})
+
+test('編號重新使用時，以前那一筆的修改不算在現在這一筆上；連到看不到的資料時說明看不到', async () => {
+  await pool.query(`create table ${SCHEMA}."料號" ("代碼" text primary key, "內容" text)`)
+  const add = (內容: string) => ok('POST', at('tables', '料號', 'rows'), { values: { 代碼: 'P1', 內容 } })
+  await add('密一')
+  await change('料號', { update: [{ id: 'P1', values: { 內容: '密二' } }] })
+  await change('料號', { remove: ['P1'] })
+  await add('公開')
+  await change('料號', { update: [{ id: 'P1', values: { 內容: '公開二' } }] })
+  const token = await newKey('viewer', { tables: ['料號', '訂單', '客戶'], write: false })
+  const res = await changed(token, '料號', { to: undefined })
+  expect(res.rows).toMatchObject([{ id: 'P1', change: 'added', changes: [{ before: '公開', after: '公開二' }] }])
+  expect(JSON.stringify(res)).not.toContain('密')
+  const ri = (await all('客戶')).find((r) => r.values.名稱 === '日日')!.id!
+  await change('訂單', { update: [{ id: first, values: { 客戶: ri } }] })
+  await ok('PUT', at('members', ids.viewer!, 'limits', '客戶'), { match: 'all', filters: [{ field: '名稱', op: 'is', value: '日日' }] })
+  const [{ changes: [c] }] = (await changed(token, '訂單', { to: undefined, field: '客戶' })).rows
+  expect(c).toMatchObject({ before: '（看不到或已經刪除的資料）', after: '日日' })
+})
+
+test('匯入的檔案新增與改到的，也算在那段時間裡', async () => {
+  await pretend('2026-12-01T00:00:00Z')
+  const zone = { timeZone: 'Asia/Taipei' }
+  const res = await as('owner', 'POST', at('tables', '客戶', 'import'), { fields: ['名稱'], rows: [['甲'], ['乙']], check: false, file: '名單.xlsx', ...zone })
+  expect(res.status).toBe(200)
+  const token = await newKey('viewer', { write: false })
+  const { rows, summary } = await changed(token, '客戶', { to: undefined })
+  expect(rows.map((r: { name: string; file: string; change: string }) => [r.name, r.file, r.change]).toSorted()).toEqual([['乙', '名單.xlsx', 'added'], ['甲', '名單.xlsx', 'added']])
+  expect(summary).toContain('新增 2 筆')
 })
