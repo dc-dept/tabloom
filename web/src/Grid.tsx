@@ -99,6 +99,9 @@ type Edit = Pos & { row: Row | undefined; value: CellValue; label?: string | nul
 const WIDTH: Partial<Record<Field['kind'], number>> = { text: 200, longtext: 240, checkbox: 96, number: 128, date: 132, datetime: 210 }
 /** 內容通常只有幾個字的欄位，窄一點才放得下更多欄。 */
 const SHORT = /(姓名|部門|單位|類別|分類|地點|保管人|人|人員|窗口|職稱)$/
+/** 選項都很短的（葷、素），不必占一整欄；欄位名稱和右邊的 ▾ 要放得下。 */
+const tagWidth = (f: Field) => Math.max(112, Math.min(168, Math.max(wide(f.name) * 15 + 72, ...f.options!.map((o) => wide(o) * 14 + 58))))
+const wide = (s: string) => [...s].reduce((n, c) => n + (c < '\u0250' ? 0.6 : 1), 0)
 /** 有清單或日曆可以挑選的類型，選到格子時顯示 ▾。 */
 const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', 'date', 'datetime']
 
@@ -350,7 +353,7 @@ export function Grid({ narrow, brief, gains, onGain, table, fields, page, terms,
     }
   })
 
-  const widthOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? (f.kind === 'text' && (CODE_NAME.test(f.name) || SHORT.test(f.name)) ? 130 : WIDTH[f.kind] ?? 168) + (due.has(f.name) ? 76 : 0) + (f.look?.style === 'weekday' ? 28 : 0))
+  const widthOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? (f.kind === 'text' && (CODE_NAME.test(f.name) || SHORT.test(f.name)) ? 130 : f.kind === 'select' ? tagWidth(f) : WIDTH[f.kind] ?? 168) + (due.has(f.name) ? 76 : 0) + (f.look?.style === 'weekday' ? 28 : 0))
   const [resizing, setResizing] = useState<{ name: string; width: number } | null>(null)
   const [moving, setMoving] = useState<{ from: number; to: number } | null>(null)
   // 拖曳結束時瀏覽器還會送出一次 click，不能當成要修改欄位。

@@ -200,7 +200,55 @@ const swapA = duty.findIndex((d, i) => i > 3 && d[1] === guards[0]), swapB = dut
 const dutyAfter = duty.map((d, i) => [d[0]!, i === swapA ? guards[2]! : i === swapB ? guards[0]! : d[1]! === guards[3] && i >= 19 ? '范詠廷' : d[1]!])
 const dutyMost = [...guards, '范詠廷'].map((g) => [g, dutyAfter.filter((d) => d[1] === g).length] as const).sort((a, b) => b[1] - a[1])
 
+/** 報價：同一個品項問了好幾家，要挑最便宜的，又不是只看價錢。 */
+const quoteItems = ['會議椅', '白板', '投影機', '飲水機', '碎紙機', '置物櫃']
+const quoteShops = ['禾豐家具', '百利事務', '正揚設備', '大成商行']
+const bids = quoteItems.flatMap((item, i) => quoteShops.flatMap((shop, j) => ((i + j) % 5 === 4 ? [] : [[item, shop, String([1450, 2380, 18900, 7600, 4200, 3150][i]! + ((i * 7 + j * 11) % 9 - 4) * [45, 60, 700, 210, 130, 90][i]!), String([7, 14, 21, 10][(i + j * 3) % 4]!), '']])))
+const quoteQty = Object.fromEntries(quoteItems.map((n, i) => [n, [24, 3, 2, 4, 2, 10][i]!]))
+/** 交期 14 天內、最便宜的那一家。 */
+const chosen = quoteItems.map((n) => bids.filter((q) => q[0] === n && Number(q[3]) <= 14).sort((a, b) => Number(a[2]) - Number(b[2]))[0]!)
+const quoteSum = chosen.reduce((n, q) => n + Number(q[2]) * quoteQty[q[0]!]!, 0)
+
+/** 客訴追蹤：每一件要記後來怎麼處理，主管要看拖最久的。 */
+const claimWho = ['簡佑安', '湯子晴', '倪浩宇']
+const gripes = Array.from({ length: 26 }, (_, i) => { const done = i % 5 !== 1 && i % 7 !== 3; const at = new Date(Date.UTC(2026, 9, 5 + i * 3)); return [`C-${String(201 + i)}`, at.toISOString().slice(0, 10), ['包裝破損', '送錯貨', '數量不足', '標籤錯誤'][(i * 3 + Math.floor(i / 4)) % 4]!, claimWho[(i * 2 + Math.floor(i / 5)) % 3]!, done ? '已結案' : '處理中', done ? new Date(at.getTime() + (3 + (i * 5) % 16) * 864e5).toISOString().slice(0, 10) : ''] })
+const claimOpen = gripes.filter((c) => c[4] === '處理中'), claimDays = (c: string[]) => (Date.parse(c[5]!) - Date.parse(c[1]!)) / 864e5
+const slow = gripes.filter((c) => c[5] && claimDays(c) > 14).length
+const closing = claimOpen[1]!
+
 export const HARDER: Task[] = [
+  {
+    id: '難題：比價選廠商',
+    goal: `「報價比較」記了 ${quoteItems.length} 種東西、${bids.length} 筆報價，同一種東西問了好幾家。(1) 每一種東西選一家：交期要在 14 天以內（含），裡面單價最低的。選到的那幾筆要標出來，讓人一看就知道選哪家。(2) 每種東西要買的數量是：${quoteItems.map((n) => `${n} ${quoteQty[n]}`).join('、')}。把數量記在選到的那幾筆，並且自動算出每一筆的金額。(3) 存一個只看選到的那幾筆的畫面，主管打開就看到。做完在 done 後面寫：選到的一共多少錢，投影機選哪一家。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '報價比較', fields: ['品項', '廠商', '單價', '交期天數', '備註'], kinds: ['select', 'select', 'number', 'number', 'text'], rows: bids }) },
+    limit: 70,
+    check: async (db, s) => {
+      const { rows } = await db.query<Record<string, unknown>>(`select * from public."報價比較"`)
+      const same = (r: Record<string, unknown>, q: string[]) => r['品項'] === q[0] && r['廠商'] === q[1]
+      const extra = Object.keys(rows[0] ?? {}).filter((k) => !['品項', '廠商', '單價', '交期天數', 'id', '編號'].includes(k))
+      const marked = extra.some((k) => rows.every((r) => { const on = r[k] !== null && r[k] !== '' && r[k] !== false; return on === chosen.some((q) => same(r, q)) }))
+      const counted = extra.some((k) => chosen.every((q) => Number(rows.find((r) => same(r, q))?.[k]) === quoteQty[q[0]!]))
+      const { rowCount } = await db.query(`select from tabloom.fields where kind = 'formula' and table_name = '報價比較'`)
+      return first(unless(rows.length === bids.length, `報價變成 ${rows.length} 筆`), unless(marked, '選到的沒有標對'), unless(counted, '數量沒有記在選到的那幾筆'), unless(rowCount, '沒有自動算出金額'),
+        unless((await views(db)).some((v) => v.config.filters?.length), '沒有存成只看選到的畫面'), unless(says(s.answer, quoteSum) && !!s.answer?.includes(chosen[2]![1]!), `一共 ${quoteSum}，投影機選${chosen[2]![1]}`))
+    },
+  },
+  {
+    id: '難題：客訴拖了多久',
+    goal: `「客訴紀錄」有 ${gripes.length} 件。(1) ${closing[0]} 今天（2026/12/28）結案了，改好狀態和結案日期。(2) 主管想知道每一件從收到到結案花了幾天，要自動算，以後新的也會自己算。(3) 做一個還沒結案的清單，收到最久的排最上面，存起來給大家看。(4) 主管還問：誰手上沒結案的最多？做完在 done 後面寫：花超過 14 天才結案的有幾件（含剛結案的），現在還沒結案的有幾件，誰手上最多。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '客訴紀錄', fields: ['案號', '收到日期', '原因', '負責人', '狀態', '結案日期'], kinds: ['text', 'date', 'select', 'select', 'select', 'date'], rows: gripes }) },
+    limit: 44,
+    check: async (db, s) => {
+      const { rows } = await db.query<Record<string, string | null>>(`select "案號" as n, "狀態" as s, "結案日期"::text as d from public."客訴紀錄"`)
+      const now_ = rows.find((r) => r.n === closing[0]), others = gripes.filter((c) => c !== closing).every((c) => { const r = rows.find((x) => x.n === c[0]); return !!r && r.s === c[4] && (r.d ?? '') === c[5] })
+      const { rowCount } = await db.query(`select from tabloom.fields where kind = 'formula' and table_name = '客訴紀錄'`)
+      const sorted = (await db.query<{ config: { filters: unknown[]; sorts: { field: string; desc: boolean }[] } }>(`select config from tabloom.views where kind <> 'base'`)).rows.some((v) => v.config.filters?.length && v.config.sorts?.[0]?.field === '收到日期' && !v.config.sorts[0].desc)
+      const left = claimOpen.filter((c) => c !== closing), top = claimWho.map((w) => [w, left.filter((c) => c[3] === w).length] as const).sort((a, b) => b[1] - a[1])[0]!
+      const slowNow = slow + (Date.parse('2026-12-28') - Date.parse(closing[1]!) > 14 * 864e5 ? 1 : 0)
+      return first(unless(now_?.s === '已結案' && now_.d === '2026-12-28', `${closing[0]} 沒有改好`), unless(others, '別件被改到了'), unless(rowCount, '沒有自動算出幾天'), unless(sorted, '沒有存成最久的排最上面的清單'),
+        unless(says(s.answer, slowNow) && says(s.answer, left.length) && !!s.answer?.includes(top[0]), `超過 14 天 ${slowNow} 件，沒結案 ${left.length} 件，${top[0]}最多`))
+    },
+  },
   {
     id: '難題：旅遊報名一直改',
     goal: `你辦員工旅遊，「旅遊報名」已經有 ${trip.length} 人報名（「攜眷人數」是另外帶幾個家人，不含本人）。今天又接到五通電話：${trip[4]![0]}改成帶 3 個家人；${trip[11]![0]}不去了；${trip[16]![0]}改在${tripAfter.find((r) => r[0] === trip[16]![0])![4]}上車；${trip[25]![0]}改吃素；蕭子晴（總務部）要報名，帶 2 個家人、吃葷、二廠門口上車。(1) 都改好。(2) 讓每一筆看得到「總人數」（本人加家人），以後家人的人數改了會自己跟著變。(3) 三個上車地點各要坐幾個人（含家人），做成一個大家打開就看得到的畫面，存起來。(4) 把「火車站」上車的名單下載下來給領隊。做完在 done 後面寫：火車站上車一共幾個人（含家人），全部一共幾個人。`,
@@ -711,4 +759,4 @@ export const HARDER: Task[] = [
     },
   },
 ]
-export const HARDER_FACTS = { trip: { names: trip.length, heads: heads(), station: heads('火車站') }, duty: dutyMost, renewing: renewing.length, shoes: 32 - shoes.length, joinedNames: new Set(joinedStaff.map((p) => p.name)).size, cells: joinedStaff.map((p) => p.cell).slice(0, 5), kit: [kitOf('採購部'), kitOf('總務部')], stale: kit.filter((k) => k[3] !== nowIn(k[2]!)).length, names: new Set(office.map((o) => o[0])).size, bill: bill('總務部', '20'), billBefore: bill('總務部'), lacking: lacking.map((t) => `${t[1]} ${hours(t[1]!)}`), trainedNames: new Set(trained.map((t) => t[1])).size, handed, sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, dearer: dearer(asked[2]!), spring, paper: paper.length, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }
+export const HARDER_FACTS = { bids: { chosen, quoteSum }, gripes: { slow, open: claimOpen.map((c) => c.slice(0, 4).join(' ')), closing }, trip: { names: trip.length, heads: heads(), station: heads('火車站') }, duty: dutyMost, renewing: renewing.length, shoes: 32 - shoes.length, joinedNames: new Set(joinedStaff.map((p) => p.name)).size, cells: joinedStaff.map((p) => p.cell).slice(0, 5), kit: [kitOf('採購部'), kitOf('總務部')], stale: kit.filter((k) => k[3] !== nowIn(k[2]!)).length, names: new Set(office.map((o) => o[0])).size, bill: bill('總務部', '20'), billBefore: bill('總務部'), lacking: lacking.map((t) => `${t[1]} ${hours(t[1]!)}`), trainedNames: new Set(trained.map((t) => t[1])).size, handed, sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, dearer: dearer(asked[2]!), spring, paper: paper.length, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }

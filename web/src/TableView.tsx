@@ -858,6 +858,9 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     } else if (action.type === 'people') {
       api.saveFormula(table.name, '總人數', { first: action.field, steps: [{ op: '+', number: '1' }] }).then(async () => {
         await reload()
+        // 放在旁邊，兩個數字一起看。
+        const names = ordered.map((f) => f.name)
+        arrange({ order: names.toSpliced(names.indexOf(action.field) + 1, 0, '總人數') })
         say(`已經加上「總人數」，就是「${action.field}」加本人 1 位`, false)
       }, fail)
     } else if (action.type === 'latest') {
