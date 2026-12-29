@@ -2,6 +2,7 @@ import { HOME, hosted } from './hosted.ts'
 import { useCallback, useEffect, useState } from 'react'
 import type { Access, Database, Me, Member, Members, Table, SslMode, User } from '../../shared/types.ts'
 import { account, type NewDatabase } from './api.ts'
+import { useSide } from './phone.ts'
 import { columnsText, LimitDialog } from './LimitDialog.tsx'
 import { useAction } from './dialogs.tsx'
 import { conditionText } from './format.ts'
@@ -341,6 +342,7 @@ export function RemoveButton({ label, text, confirm, action }: { label: string; 
 }
 
 export function UsersDialog({ me, company, onClose }: { me: Me; company: boolean; onClose: () => void }) {
+  const side = useSide()
   const [users, setUsers] = useState<User[]>([])
   const [email, setEmail] = useState('')
   const [admin, setAdmin] = useState(false)
@@ -357,7 +359,7 @@ export function UsersDialog({ me, company, onClose }: { me: Me; company: boolean
 
   return (
     <Dialog title="使用者" onClose={onClose}>
-      <p className="hint">這裡管理誰能登入。誰看得到、改得了哪些資料，在左邊的「邀請同事、設定權限」。</p>
+      <p className="hint">這裡管理誰能登入。誰看得到、改得了哪些資料，在{side}的「邀請同事、設定權限」。</p>
       <ul className="people">
         {users.map((u) => (
           <li key={u.id}>

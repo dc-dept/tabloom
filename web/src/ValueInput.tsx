@@ -43,7 +43,7 @@ export function ValueInput({ id, field, value, label, autoFocus, fresh, self, on
     case 'checkbox':
       return <input id={id} autoFocus={autoFocus} type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} />
     case 'date':
-      return <DateInput id={id} past={LAST.test(field.name)} autoFocus={autoFocus} value={text} onChange={(v) => onChange(v || null)} />
+      return <DateInput id={id} past={LAST.test(field.name)} happened={HAPPENED.test(field.name)} autoFocus={autoFocus} value={text} onChange={(v) => onChange(v || null)} />
     case 'datetime':
       return <DateInput time id={id} autoFocus={autoFocus} value={toLocalInput(value)} onChange={(v) => onChange(fromLocalInput(v) || v || null)} />
     case 'select':
@@ -60,8 +60,14 @@ export function ValueInput({ id, field, value, label, autoFocus, fresh, self, on
   }
 }
 
+/** 沒寫年份就是今年；只有跨年前後的兩個月例外：12 月底打 1/2 是明年，1 月初打 12/30 是去年。 */
+function yearOf(month: number, date: number, past: boolean): number {
+  const now = new Date(), year = now.getFullYear(), days = (y: number) => (new Date(y, month - 1, date).getTime() - now.getTime()) / 86_400_000
+  return !past && days(year + 1) <= 62 ? year + 1 : days(year - 1) >= -62 ? year - 1 : year
+}
+
 /** 接受 2026/12/1、114/3/1、12/1、今天等寫法；看不懂的原樣送出，由伺服器說明。五位數是還沒打完，不是 Excel 的天數。 */
-function parseDate(text: string): string {
+function parseDate(text: string, past = false): string {
   const t = text.trim()
   const pad = (n: number | string) => String(n).padStart(2, '0')
   const day = (offset: number) => {
@@ -73,7 +79,7 @@ function parseDate(text: string): string {
   if (t === '今天') return day(0)
   if (t === '明天') return day(1)
   const m = /^(?:(\d{4})\s*[-/.年]\s*)?(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?$/.exec(t) ?? /^(\d{4})(\d{2})(\d{2})$/.exec(t)
-  return m ? `${m[1] ?? new Date().getFullYear()}-${pad(m[2]!)}-${pad(m[3]!)}` : /^\d{1,5}$/.test(t) ? t : readDate(t, { sure: true })?.slice(0, 10) ?? t
+  return m ? `${m[1] ?? yearOf(Number(m[2]), Number(m[3]), past)}-${pad(m[2]!)}-${pad(m[3]!)}` : /^\d{1,5}$/.test(t) ? t : readDate(t, { sure: true })?.slice(0, 10) ?? t
 }
 
 /** 日期後面接時間，例如 2026/12/1 15:00、12/1 下午3點；一律用 24 小時制顯示。沒寫時間是 0 點。 */
@@ -109,10 +115,13 @@ function NumberInput({ id, field, value, autoFocus, onChange }: { id?: string; f
 /** 記錄上一次什麼時候做的；改的時候多半是今天剛做完。 */
 export const LAST = /^(上次|上一次|最近|最後|前次)/
 
-function DateInput({ id, value, past, time = false, autoFocus, onChange }: { time?: boolean; past?: boolean; id?: string; value: string; autoFocus?: boolean; onChange: (value: string) => void }) {
+/** 已經發生的事：生日、購買、到職這類。 */
+const HAPPENED = /生日|出生|購|買|到職|離職|入庫|進貨|發生|報修|開立|發票|付款|完成|完工|實際/
+
+function DateInput({ id, value, past, happened, time = false, autoFocus, onChange }: { time?: boolean; past?: boolean; /** 記的是已經發生的事，年底打 1/5 是今年初，不是明年。 */ happened?: boolean; id?: string; value: string; autoFocus?: boolean; onChange: (value: string) => void }) {
   const shown = (v: string) => v.replaceAll('-', '/').replace('T', ' ')
   const [day0] = useState(value.slice(0, 10))
-  const parse = (t: string) => (time ? parseDateTime(t, day0) : parseDate(t))
+  const parse = (t: string) => (time ? parseDateTime(t, day0) : parseDate(t, past || happened))
   const [typing, setText] = useState(shown(value))
   // 不是在這一格打的（例如按了「照剛才那筆填」），也要跟著換。
   const text = time || (typing.trim() && parse(typing)) === value ? typing : shown(value)
@@ -123,7 +132,9 @@ function DateInput({ id, value, past, time = false, autoFocus, onChange }: { tim
     <div className="date-input">
       <input id={id} autoFocus={autoFocus} inputMode={tap ? 'none' : undefined} onClick={tap ? () => picker.current!.showPicker() : undefined} placeholder={time ? '年/月/日 時:分' : '年/月/日'} value={text}
         // 整格先選起來，直接打字就是換掉，不會接在舊的後面；從表格直接打字進來的除外。
-        onFocus={(e) => { if (/^\d{4}\/\d\d\/\d\d/.test(e.target.value)) e.target.select() }} onChange={(e) => { setText(e.target.value); onChange(e.target.value.trim() && parse(e.target.value)) }} />
+        onFocus={(e) => { if (/^\d{4}\/\d\d\/\d\d/.test(e.target.value)) e.target.select() }} onChange={(e) => { setText(e.target.value); onChange(e.target.value.trim() && parse(e.target.value)) }}
+        // 只打 1/2 時，離開這一格就補上年份，送出前才看得出是哪一年。
+        onBlur={() => { if (id && value && typing.trim() && parse(typing) === value) setText(shown(value)) }} />
       {/* 表格裡的格子太窄，只在表單上顯示。 */}
       {id && !time && (!text || (past && /^\d{4}-/.test(value) && value < today())) && <button type="button" className="link today" tabIndex={-1} onClick={() => { const day = today(); setText(shown(day)); onChange(day) }}>今天</button>}
       <button type="button" className="icon" aria-label="從日曆挑選" tabIndex={-1} onClick={() => picker.current!.showPicker()}>▾</button>

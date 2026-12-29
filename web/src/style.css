@@ -913,6 +913,7 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 .help { overflow: auto; padding: 14px 16px 24px; border-left: 1px solid var(--line); background: var(--panel); }
 .help header { display: flex; align-items: center; justify-content: space-between; }
 /* 只有手機縮到下面時才需要。 */
+.help-find { width: 100%; margin-top: 10px; }
 .help-more { display: none; margin-left: auto; }
 .help section { margin-top: 14px; }
 .help h3 { padding-bottom: 4px; }
@@ -936,7 +937,7 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
   /* 指給人看時留在下面，邊看步驟邊做。 */
   .app[data-help=true] { grid-template-rows: auto minmax(0, 1fr) auto; }
   .help[data-small=true] { position: relative; max-height: 38vh; padding: 4px 16px 10px; border: 0; border-top: 2px solid var(--accent); }
-  .help[data-small=true] :is(h2, h3, details:not([open])) { display: none; }
+  .help[data-small=true] :is(h2, h3, .help-find, details:not([open])) { display: none; }
   .help[data-small=true] section { margin: 0; }
   .help[data-small=true] details { padding: 0; border: 0; }
   .help[data-small=true] details button { display: none; }
@@ -1246,7 +1247,7 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .series thead th { position: sticky; top: 0; z-index: 1; }
 .turn { display: flex; align-items: center; gap: 10px; } .turn select { width: auto; } .turn .link { font-size: 13px; }
 .adjust.every { align-items: center; } .adjust.every > input { max-width: 64px; } .adjust.every > input.lot-start { max-width: 110px; }
-.turns { display: flex; flex-wrap: wrap; gap: 4px 16px; } .turns legend { font-size: 13px; }
+.rotation { display: flex; flex-wrap: wrap; gap: 4px 16px; } .rotation legend { font-size: 13px; }
 
 /* 進出紀錄的數量：正負號用按的，不必自己記。 */
 .in-out { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .in-out button { padding: 3px 10px; font-size: 13px; } .in-out button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }

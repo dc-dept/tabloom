@@ -43,7 +43,9 @@ export function useTally({ db, table, rows, found, texts, keyName, onDone, reloa
   const usual = before ?? (people ? { name: '點名結果', yes: '有到', no: '沒到' } : { name: '盤點結果', yes: '已盤到', no: '未盤到' })
   const choices = table.fields.filter((f) => usable(f, keyName) && f.name !== table.labelField)
   // 空的是新增一欄。
-  const [into, setInto] = useState(() => choices.find((f) => RESULT.test(f.name) && !/日|時間|人$|備註|去年|前年|上次|上一次|上個月/.test(f.name))?.name ?? asked(choices) ?? (table.can.alter ? '' : choices[0]!.name))
+  const [into, setInto] = useState(() => choices.find((f) => RESULT.test(f.name) && !/日|時間|人$|備註|去年|前年|上次|上一次|上個月/.test(f.name))?.name ?? asked(choices) ?? '')
+  /** 不能新增欄位、又看不出該寫在哪一欄時，要自己選；猜錯會蓋掉工號這種內容。 */
+  const unplaced = !into && !table.can.alter
   const target = choices.find((f) => f.name === into)
   const free = () => { let name = usual.name; for (let n = 2; table.fields.some((f) => f.name === name); n++) name = `${usual.name} ${n}`; return name }
   const [name, setName] = useState(free)
@@ -136,11 +138,11 @@ export function useTally({ db, table, rows, found, texts, keyName, onDone, reloa
       <div className="tally-into">
         <label>寫在
           <select aria-label="寫在哪一欄" value={into} onChange={(e) => { const f = choices.find((x) => x.name === e.target.value); setInto(e.target.value); setTyping([]); setYes(words(f).yes); setNo(others(f)) }}>
-            {table.can.alter && <option value="">新增一欄</option>}
+            {table.can.alter ? <option value="">新增一欄</option> : unplaced && <option value="">選一欄…</option>}
             {choices.map((f) => <option key={f.name}>{f.name}</option>)}
           </select>
         </label>
-        {!target && <label>新欄位的名稱<input value={name} onChange={(e) => setName(e.target.value)} /></label>}
+        {!target && table.can.alter && <label>新欄位的名稱<input value={name} onChange={(e) => setName(e.target.value)} /></label>}
         {scopes.length > 0 && (
           <label>這次核對
             <select aria-label="這次核對的範圍" value={only} onChange={(e) => setOnly(e.target.value)}>
@@ -162,6 +164,7 @@ export function useTally({ db, table, rows, found, texts, keyName, onDone, reloa
         <li><span>在名單上</span><strong>{there.length.toLocaleString()} 筆</strong><span className="hint">填</span>{box ? <span>勾選</span> : word('在名單上的填什麼', yes, setYes)}</li>
         <li><span>不在名單上</span><strong>{missing.length.toLocaleString()} 筆</strong><span className="hint">填</span>{box ? <span>不勾選</span> : word('不在名單上的填什麼', no, setNo, '不寫，保持原樣')}</li>
       </ul>
+      {unplaced && <p className="notice warn" role="status">這張表看不出哪一欄在記有沒有{people ? '到' : '盤到'}，請自己選。原本的內容會換掉，所以不要選工號、類別這種欄位；沒有合適的，請管理者先新增一欄「{usual.name}」。</p>}
       {over > 0 && <p className="notice warn" role="status">「{into}」已經有 {over.toLocaleString()} 筆填過，會換成這次的結果。{table.can.alter && '想留著上次的，請在「寫在」選「新增一欄」。'}</p>}
       {unknown.length > 0 && (
         <div className="notice warn" role="status">
@@ -187,6 +190,6 @@ export function useTally({ db, table, rows, found, texts, keyName, onDone, reloa
   )
   const unsure = alike.filter((l) => !chosen(l.text)).length
   const total = there.length + (box || no.trim() ? missing.length : 0)
-  const lacking = !target && !name.trim() ? '請填新欄位的名稱。' : !box && !yes.trim() ? '請填在名單上的要寫什麼。' : ''
+  const lacking = unplaced ? '請先選「寫在」哪一欄。' : !target && !name.trim() ? '請填新欄位的名稱。' : !box && !yes.trim() ? '請填在名單上的要寫什麼。' : ''
   return { body, message: lacking || (unsure ? <strong>還有 {unsure} 個不確定是哪一筆，沒勾選就當作不在名單上。</strong> : '') || '還沒有寫入。標記後可以整批復原。', button: <button className="primary" disabled={busy || !total || !!lacking} onClick={run}>{busy ? '寫入中…' : `標記 ${total.toLocaleString()} 筆`}</button> }
 }

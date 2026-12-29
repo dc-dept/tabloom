@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { CHECK_EVERY, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
+import { useSide } from './phone.ts'
 import { useAction } from './dialogs.tsx'
 import { Dialog } from './ui.tsx'
 
@@ -25,14 +26,14 @@ export function CheckedOn({ table }: { table: Table }) {
 /** 約定多久確認一次、由誰負責。 */
 export function CheckDialog({ table, me, onClose, onDone }: { table: Table; me: string; onClose: () => void; onDone: (text: string) => Promise<void> }) {
   const api = useApi()
-  const { check } = table
+  const { check } = table, side = useSide()
   const [every, setEvery] = useState(check?.every ?? 90)
   const [who, setWho] = useState(check?.who ?? me)
   const [people, setPeople] = useState<string[]>([])
   useEffect(() => { api.checkers(table.name).then(setPeople, () => {}) }, [api, table.name])
   const save = useAction(async () => {
     await api.saveCheck(table.name, { every, who })
-    await onDone(who === me ? `設定好了。${day.format(new Date((check?.at ? Date.parse(check.at) : Date.now()) + every * 86_400_000))}左邊會出現「提醒」，請你再看一次` : `設定好了，會請 ${short(who)} 確認`)
+    await onDone(who === me ? `設定好了。${day.format(new Date((check?.at ? Date.parse(check.at) : Date.now()) + every * 86_400_000))}${side}會出現「提醒」，請你再看一次` : `設定好了，會請 ${short(who)} 確認`)
   }, onClose)
   const stop = useAction(async () => { await api.removeCheck(table.name); await onDone('不再定期確認了') }, onClose)
   return (

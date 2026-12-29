@@ -208,8 +208,8 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
     setPasting(null)
     setRelating(false)
     setAsking(false)
-    // 表單、看板沒有這些按鈕，回到表格再指。
-    if (table && view && view.kind !== 'grid') go(id, table.name)
+    // 開始的畫面、找所有表格、表單、看板沒有這些按鈕，回到表格再指。
+    if (table && (greeting || away || view && view.kind !== 'grid')) go(id, table.name)
     pointAt(selector)
   }
   const openFromHelp = (action: HelpAction) => {
