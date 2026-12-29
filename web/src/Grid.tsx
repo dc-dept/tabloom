@@ -380,7 +380,9 @@ export function Grid({ narrow, brief, gains, onGain, table, fields, page, terms,
     return Math.min(natural, Math.max(wide(f.name) * 15 + 62, need))
   }
   const sum = (of: (f: Field) => number) => fields.reduce((n, f) => n + of(f), 0)
-  const loose = sum(naturalOf), tight = sum(tightOf), space = room - 108 - (tight + 194 <= room ? 86 : 0)
+  const loose = sum(naturalOf), tight = sum(tightOf)
+  // 「＋ 新增欄位」固定在右邊，會蓋住最後一欄；真的放不下時縮成一個「＋」。
+  const slim = room > 0 && loose + 194 > room && tight + 194 > room && tight + 148 <= room, addWidth = slim ? 40 : 86, space = room - 108 - addWidth
   const squeeze = room && loose > space && tight <= space ? (loose - space) / (loose - tight) : 0
   const widthOf = (f: Field) => { const n = naturalOf(f); return resizing || !squeeze ? n : Math.floor(n - (n - tightOf(f)) * squeeze) }
   const [moving, setMoving] = useState<{ from: number; to: number } | null>(null)
@@ -568,7 +570,7 @@ export function Grid({ narrow, brief, gains, onGain, table, fields, page, terms,
         <colgroup>
           <col style={{ width: 108 }} />
           {fields.map((f) => <col key={f.name} style={{ width: widthOf(f) }} />)}
-          <col style={{ width: 86 }} />
+          <col style={{ width: addWidth }} />
         </colgroup>
         <thead>
           <tr>
@@ -602,7 +604,7 @@ export function Grid({ narrow, brief, gains, onGain, table, fields, page, terms,
                 <span className="resizer" title="拖曳調整寬度，點兩下自動符合內容" onPointerDown={(e) => startResize(e, f)} onDoubleClick={() => fit(f, c)} />
               </th>
             ))}
-            <th className="add" data-loose={due.size > 0 || narrow || undefined}>{table.can.alter && <button data-guide="add-field" onClick={onAddField}>＋ 新增欄位</button>}</th>
+            <th className="add" data-loose={due.size > 0 || narrow || undefined}>{table.can.alter && <button data-guide="add-field" aria-label="＋ 新增欄位" title={slim ? '新增欄位' : undefined} onClick={onAddField}>{slim ? '＋' : '＋ 新增欄位'}</button>}</th>
           </tr>
         </thead>
         <tbody>

@@ -4757,8 +4757,18 @@ test('比價：挑出每個品項最低的單價，整批打勾；金額自動�
     // 每一欄都放得下，不用左右捲。
     expect(await page.locator('.grid').evaluate((g) => g.scrollWidth - g.clientWidth)).toBeLessThanOrEqual(1)
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-fit.png` })
-    await page.getByRole('button', { name: '挑出每個「品項」最低的「單價」' }).click()
+    // 先篩交期再挑，合計也看得到。
+    await page.getByLabel('「金額」的合計').selectOption('sum')
+    await page.getByRole('button', { name: '篩選', exact: true }).click()
+    await page.locator('.field-choices').getByRole('button', { name: '交期天數' }).click()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-days.png` })
+    const amount = await page.locator('td.total').last().boundingBox(), plus = await page.locator('th.add').boundingBox()
+    expect(amount!.x + amount!.width).toBeLessThanOrEqual(plus!.x + 2)
+    await page.locator('select', { hasText: '小於或等於' }).first().selectOption({ label: '小於或等於' })
+    await page.keyboard.type('14')
+    await page.getByRole('button', { name: /^從這 16 筆挑出每個「品項」最低的「單價」$/ }).click()
     await page.getByText(/^已選好 \d+ 筆/).waitFor()
+    await page.getByText('已選取 6 筆').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-low.png` })
   } finally {
     await page.context().close()
