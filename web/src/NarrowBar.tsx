@@ -10,7 +10,8 @@ const PAGE = 100
 const CHOICES = 6
 
 /** 結果還很多時，列出挑哪個條件最快變少；也寫出現在只看哪些，按一下就拿掉。 */
-export function NarrowBar({ table, config: { match, filters }, search, total, named, idle, version, onChange }: {
+export function NarrowBar({ table, config: { match, filters }, search, total, named, idle, version, onEdit, onChange }: {
+  /** 打開篩選來改。 */ onEdit: () => void
   table: Table; config: ViewConfig; search: string; total: number; /** 正在看存好的檢視，沒有另外調整。 */ named: boolean
   /** 沒有別的建議占著這個位置。 */ idle: boolean; version: number; onChange: (filters: Filter[]) => void
 }) {
@@ -35,7 +36,7 @@ export function NarrowBar({ table, config: { match, filters }, search, total, na
       {chips.length > 0 && (
         <p><span className="hint">{match === 'any' && filters.length > 1 ? '符合任何一項：' : '現在只看'}</span>
           {chips.map(({ text, at }) => (
-            <button key={text} className="picked" title="拿掉這個條件" onClick={() => onChange(filters.filter((_, i) => !at.includes(i)))}>{text} <span aria-hidden>✕</span></button>
+            <span key={text} className="picked"><button title="改這個條件" onClick={onEdit}>{text}</button><button title="拿掉這個條件" aria-label="拿掉這個條件" onClick={() => onChange(filters.filter((_, i) => !at.includes(i)))}>✕</button></span>
           ))}</p>
       )}
       {options.length > 0 && <p className="hint">{narrowed && `還有 ${total.toLocaleString()} 筆。`}知道下面哪一項，按一下就少很多：</p>}
@@ -68,6 +69,7 @@ export function NarrowBar({ table, config: { match, filters }, search, total, na
         return [{ text: `${f.field}：${whole || `${from} 到 ${to}`}`, at: [i, j] }]
       }
       const value = field.kind === 'person' && f.value ? personName(field, f.value) : f.value
+      if (f.op === 'oneOf' && field.kind === 'select') return [{ text: `${f.field}：${f.value!.split('、').join(' 或 ')}`, at: [i] }]
       return [{ text: f.op === 'is' ? `${f.field}：${value}` : `${f.field}${field.kind === 'checkbox' ? '：' : ' '}${f.op === 'isTrue' ? '是' : f.op === 'isFalse' ? '否' : opLabel(f.op, field.kind)}${opNeedsValue(f.op) ? ` ${value}` : ''}`, at: [i] }]
     })
   }

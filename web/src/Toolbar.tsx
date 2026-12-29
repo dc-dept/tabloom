@@ -99,11 +99,11 @@ export function Toolbar({ labelField, open, onOpen: setOpen, onAdd, arrangement,
         {button('filter', '篩選', filters.length)}
         {open === 'filter' && (
           <Popover stay onClose={close} className="wide">
-            <Filters text="只看符合條件的資料。依哪個欄位？" fields={listed} value={config} onChange={({ match, filters: next }) => {
+            <Filters onDone={phone ? close : undefined} text="只看符合條件的資料。依哪個欄位？" fields={listed} value={config} onChange={({ match, filters: next }) => {
               set({ match, filters: next })
               // 手機上挑好就收起來，才看得到結果。
               const last = next.at(-1)
-              if (phone && last?.value && last.value !== filters.at(-1)?.value && ['select', 'person', 'checkbox'].includes(byName(last.field).kind)) close()
+              if (phone && last?.value && last.value !== filters.at(-1)?.value && ['person', 'checkbox'].includes(byName(last.field).kind)) close()
             }} />
           </Popover>
         )}
@@ -114,7 +114,7 @@ export function Toolbar({ labelField, open, onOpen: setOpen, onAdd, arrangement,
         {button('sort', '排序', sorts.length)}
         {open === 'sort' && (
           <Popover stay onClose={close}>
-            {sorts.length === 0 && <FieldChoices text="目前依建立順序排列。改依哪個欄位？" fields={listed} onPick={(f) => set({ sorts: [{ field: f.name, desc: false }] })} />}
+            {sorts.length === 0 && <FieldChoices text="目前依建立順序排列。改依哪個欄位？" fields={listed} onPick={(f) => set({ sorts: [{ field: f.name, desc: f.kind === 'number' && !CODE_NAME.test(f.name) }] })} />}
             {sorts.map((s, i) => (
               <div className="condition sort" key={s.field}>
                 <select aria-label="欄位" value={s.field} onChange={(e) => set({ sorts: sorts.with(i, { ...s, field: e.target.value }) })}>

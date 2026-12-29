@@ -1034,7 +1034,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
           <button className="icon" data-use="gain-close" aria-label="不再顯示這些建議" title="這張表不再顯示這些建議" onClick={() => { closeGains(gainsKey); setGainsHidden(true) }}>✕</button>
         </section>
       )}
-      {!layout && !isForm && !fixing && !tool && page && <NarrowBar table={table} config={config} search={search} total={total} named={!!view && !dirty} idle={!gains.length || gainsHidden || !!view} version={version}
+      {!layout && !isForm && !fixing && !tool && page && <NarrowBar onEdit={() => setTool('filter')} table={table} config={config} search={search} total={total} named={!!view && !dirty} idle={!gains.length || gainsHidden || !!view} version={version}
         onChange={(filters) => change({ ...config, match: 'all', filters })} />}
       {!layout && !isForm && page && search.trim() && <FarMatch page={page} terms={searchTerms(search)} />}
       <div className="content" data-paper={paper ? layout?.paper : undefined} data-printing={paper || undefined}>

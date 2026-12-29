@@ -2063,7 +2063,9 @@ test('手機上只先列出篩選，挑好就收起來；報告預設放一份�
     await page.getByRole('button', { name: '篩選' }).click()
     expect(await page.getByRole('button', { name: '排序' }).isVisible()).toBe(false)
     await page.locator('.field-choices').getByRole('button', { name: '狀態' }).click()
+    // 可以勾好幾個，按「完成」才收起來。
     await page.locator('.choices').getByText('還沒檢查', { exact: true }).click()
+    await page.locator('.choices').getByRole('button', { name: '完成' }).click()
     await page.locator('.toolbar .popover').waitFor({ state: 'detached' })
     await page.getByText('共 8 筆').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-small.png` })
@@ -2554,6 +2556,32 @@ test('手機上色：好幾個條件都符合才上色，接著先備好快到�
     expect(await hue('電梯保養')).toBe('1')
     expect(await page.locator('[data-mark]').filter({ hasText: '保全服務' }).count()).toBe(0)
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-marked.png` })
+  } finally { await page.context().close(); await world.close() }
+})
+
+test('手機整理清單：篩選直接勾好幾個，點條件的文字是打開來改，數字先排大的', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機整理清單：各部門還沒到貨多少錢')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByText('採購清單', { exact: true }).first().click()
+    await page.getByRole('button', { name: '篩選' }).click()
+    await page.locator('.field-choices').getByRole('button', { name: '到貨狀態' }).click()
+    const pick = (o: string) => page.locator('.choices').getByText(o, { exact: true }).click()
+    await pick('已下單'); await pick('部分到貨')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-tick.png` })
+    await page.locator('.choices').getByRole('button', { name: '完成' }).click()
+    await page.getByText('共 17 筆').waitFor()
+    // 點文字是打開來改，不會拿掉；勾掉一個就剩一種。
+    await page.getByRole('button', { name: '到貨狀態：已下單 或 部分到貨' }).click()
+    await page.locator('.popover').getByRole('combobox').last().click(); await page.locator('.choices li', { hasText: '部分到貨' }).click()
+    await page.locator('.choices').getByRole('button', { name: '完成' }).click()
+    await page.getByRole('button', { name: '到貨狀態：已下單', exact: true }).waitFor()
+    await page.getByRole('button', { name: '其他工具' }).click(); await page.getByRole('button', { name: '排序' }).click()
+    await page.locator('.field-choices').getByRole('button', { name: '金額' }).click()
+    expect(await page.getByLabel('方向').inputValue()).toBe('true')
+    await page.getByRole('button', { name: '拿掉這個條件' }).waitFor({ state: 'detached' })
   } finally { await page.context().close(); await world.close() }
 })
 
@@ -4283,7 +4311,7 @@ test('不知道在哪張表：找遍所有表格，看一筆再回來；結果�
     const bar = page.getByRole('region', { name: '縮小範圍' })
     await bar.getByRole('button', { name: /^進行中/ }).click()
     await page.getByText('共 20 筆').waitFor()
-    await bar.getByRole('button', { name: /狀態：進行中/ }).click()
+    await bar.locator('.picked', { hasText: '狀態：進行中' }).getByRole('button', { name: '拿掉這個條件' }).click()
     await page.getByText('共 60 筆').waitFor()
 
     // 找到的內容在右邊看不到的欄位時，說出是哪一欄。
