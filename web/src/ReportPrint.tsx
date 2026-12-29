@@ -1,0 +1,114 @@
+import { useEffect, useRef, useState } from 'react'
+import { Dialog } from './ui.tsx'
+
+/** A4 直的，四邊留 12 公釐，剩下的寬與高（網頁上一公分約 37.8 點）。 */
+const WIDTH = 703, HEIGHT = 1031, EDGE = 45
+/** 比這更小，印出來的字就看不清楚。 */
+const SMALLEST = 0.55
+/** 紙太多時只畫前幾頁，數字仍然是全部的。 */
+const DRAWN = 12
+
+export interface PaperChoice { /** 清單各列幾筆；沒有就是全部。 */ rows?: number; /** 縮成多大，1 是原本的大小。 */ zoom: number }
+
+/** 印之前先看紙上的樣子：會有幾頁、從哪裡換頁，太多時可以縮成一頁或讓清單少列一點。 */
+export function ReportPrint({ page, lists, rows, onRows, onClose, onPrint }: {
+  /** 畫面上的報告，已經換成紙的寬度。 */ page: () => HTMLElement | null; /** 有沒有清單可以少列一點。 */ lists: boolean
+  rows?: number; onRows: (rows?: number) => void; onClose: () => void; onPrint: (zoom: number) => void
+}) {
+  const frame = useRef<HTMLIFrameElement>(null)
+  const [fit, setFit] = useState(false)
+  const [size, setSize] = useState<{ /** 原本的大小有幾頁。 */ pages: number; /** 縮成一頁要多小。 */ zoom: number } | null>(null)
+  const small = !!size && size.zoom < SMALLEST, zoom = fit && size && !small ? size.zoom : 1
+
+  useEffect(() => {
+    const from = page(), to = frame.current?.contentDocument
+    if (!from || !to) return
+    let timer = 0
+    const draw = () => {
+      if (from.querySelector('[data-loading]')) return later()
+      setSize(paperOf(from, to, fit))
+    }
+    const later = () => { clearTimeout(timer); timer = window.setTimeout(draw, 300) }
+    // 換成紙的寬度後圖會重畫、清單會再讀，畫好了才算得準。
+    const watch = new MutationObserver(later)
+    watch.observe(from, { childList: true, subtree: true, attributes: true, characterData: true })
+    later()
+    return () => { clearTimeout(timer); watch.disconnect() }
+  }, [fit])
+
+  return (
+    <Dialog title="列印或存成 PDF" onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); onPrint(zoom) }}>
+        <p role="status">{!size ? '正在排版…' : zoom < 1 ? <>縮成 <strong>1 頁</strong>，字是原本的 {Math.round(zoom * 100)}%。</> : <>印出來大約 <strong>{size.pages} 頁</strong>（A4）。</>}</p>
+        {size && (size.pages > 1 || fit) && <label className="toggle"><input type="checkbox" checked={fit && !small} disabled={small} onChange={(e) => setFit(e.target.checked)} />縮成一頁</label>}
+        {small && <p className="hint">內容太多，縮成一頁字會小到看不清楚。{lists && '可以先讓清單少列幾筆。'}</p>}
+        {lists && <label>清單各列幾筆
+          <select value={rows ?? ''} onChange={(e) => onRows(Number(e.target.value) || undefined)}>
+            <option value="">全部</option><option value="20">前 20 筆</option><option value="10">前 10 筆</option><option value="5">前 5 筆</option>
+          </select>
+        </label>}
+        <div className="paper-view"><iframe ref={frame} title="紙上的樣子" tabIndex={-1} /></div>
+        <div className="actions">
+          <button type="button" onClick={onClose}>取消</button>
+          <button className="primary" autoFocus disabled={!size}>印出來</button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
+/** 把報告照紙上的樣式畫進 to，一頁一張；回傳會有幾頁、縮成一頁要多小。 */
+function paperOf(from: HTMLElement, to: Document, fit: boolean) {
+  const copy = from.cloneNode(true) as HTMLElement
+  // 複製時不會帶到後來打的字。
+  const typed = [...from.querySelectorAll('textarea')]
+  copy.querySelectorAll('textarea').forEach((t, i) => { t.textContent = typed[i]!.value })
+  copy.style.zoom = ''
+  for (const { name, value } of document.documentElement.attributes) to.documentElement.setAttribute(name, value)
+  to.head.innerHTML = '<style></style><style></style>'
+  const [usual, own] = to.head.querySelectorAll('style')
+  usual!.textContent = printed()
+  own!.textContent = `html, body { margin: 0; height: auto !important; overflow: visible !important; background: #8a9296 !important; } .paper { display: block; box-sizing: border-box; width: ${WIDTH + EDGE * 2}px; height: ${HEIGHT + EDGE * 2}px !important; padding: ${EDGE}px !important; margin: 0 0 26px; background: #fff; }
+    .paper > div { display: block; overflow: hidden !important; } .paper .overview { margin: 0 auto; pointer-events: none; }`
+  const sheet = (start: number, end: number, zoom: number) => {
+    const paper = to.createElement('div'), hole = to.createElement('div'), body = to.importNode(copy, true)
+    paper.className = 'paper'; paper.append(hole); hole.append(body)
+    hole.style.setProperty('height', `${end - start}px`, 'important')
+    body.style.zoom = String(zoom)
+    body.style.marginTop = `${-start}px`
+    return paper
+  }
+  to.body.replaceChildren(sheet(0, HEIGHT, 1))
+  const cuts = cutsOf(to.querySelector<HTMLElement>('.overview')!)
+  const height = cuts.at(-1)!
+  // 留一點空間，瀏覽器算的高度差一兩點時才不會多出一頁空白。
+  const zoom = Math.min(1, Math.floor((HEIGHT - 16) / height * 100) / 100)
+  if (fit && zoom >= SMALLEST) to.body.replaceChildren(sheet(0, HEIGHT, zoom))
+  else to.body.replaceChildren(...cuts.slice(1, DRAWN + 1).map((end, i) => sheet(cuts[i]!, end, 1)))
+  return { pages: cuts.length - 1, zoom }
+}
+
+/** 每一頁從哪裡開始；最後一個是全部的高度。圖、數字與清單的一列不會被切成兩半。 */
+function cutsOf(body: HTMLElement) {
+  const top = body.getBoundingClientRect().top
+  const place = (e: Element) => { const r = e.getBoundingClientRect(); return { from: r.top - top, to: r.bottom - top } }
+  const whole = [...body.querySelectorAll('.tile:not(.tile-list), .tile-list > div > h2, tr')].map(place).filter((p) => p.to - p.from <= HEIGHT)
+  const tables = [...body.querySelectorAll('.tile-list table')].map((t) => ({ ...place(t), head: t.querySelector('thead')?.getBoundingClientRect().height ?? 0 }))
+  const height = Math.max(1, ...[...body.querySelectorAll('.report-head, .report-note, .tile')].map((e) => place(e).to))
+  const cuts = [0]
+  for (let start = 0; ;) {
+    // 清單接到下一頁時，標題列會再印一次。
+    const again = start ? tables.find((t) => t.from < start && t.to > start)?.head ?? 0 : 0
+    let end = start + HEIGHT - again
+    if (end >= height) return [...cuts, height]
+    for (let hit; (hit = whole.find((p) => p.from < end - 0.5 && p.to > end + 0.5 && p.from > start + 0.5));) end = hit.from
+    cuts.push(start = end)
+  }
+}
+
+/** 目前的樣式，把只有列印時才用的打開、只有螢幕用的關掉。 */
+function printed() {
+  return [...document.styleSheets].flatMap((s) => [...s.cssRules]).map((r) => (r instanceof CSSMediaRule
+    ? /print/.test(r.conditionText) ? r.cssText.replace(r.conditionText, 'all') : /screen/.test(r.conditionText) ? '' : r.cssText
+    : r.cssText)).join('\n')
+}

@@ -12,6 +12,7 @@ import { dayKey, parseDay } from './Calendar.tsx'
 import { isMoney } from './names.ts'
 import { usePhone } from './phone.ts'
 import { usePrinting } from './printing.ts'
+import { ReportPrint, type PaperChoice } from './ReportPrint.tsx'
 import { Dialog, MenuItem, Popover } from './ui.tsx'
 
 /** 整份報告一起看的時間；before 是拿來比的前一段。 */
@@ -115,7 +116,11 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
   const cutBy = [...new Set(tiles.flatMap(({ t }) => dayOf(t)?.name ?? []))]
   const [labelling, setLabelling] = useState<number | null>(null)
   const labelled = tiles.find((x) => x.i === labelling)
-  const [printing, print] = usePrinting(true, () => !!document.querySelector('.overview [data-loading]'))
+  const [printed, print] = usePrinting(true, () => !!document.querySelector('.overview [data-loading]'))
+  // 印之前先看紙上的樣子；這時畫面底下已經換成紙的寬度。
+  const [paper, setPaper] = useState<PaperChoice & { look: boolean } | null>(null)
+  const printing = printed || !!paper
+  useEffect(() => { if (!printed) setPaper(null) }, [printed])
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setAdding(false) }
     addEventListener('keydown', key)
@@ -139,19 +144,19 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
         { text: isNumber({ tile, i, t, view }) ? '改標題、時間、單位或預算' : dates(t).length ? '改標題或時間' : '改標題', run: () => setLabelling(i) },
         { text: '從這一頁拿掉', hint: '原本的資料與圖都還在', run: () => save(saved.toSpliced(i, 1)) },
       ]} />}
-      {view?.kind === 'chart' ? <ChartTile version={version} onEdit={onEdit} editing={editing} numbers={tile.numbers} during={tile.during} span={span} day={dayOf(t)} title={tile.title} table={t} view={view} tables={tables} onVisit={onVisit} home={t === table} /> : tile.list ? <ListTile version={version} onEdit={editFor(t)} during={tile.during} span={span} day={dayOf(t)} title={tile.title} table={t} view={view} picked={tile.fields} seen={(names) => { seen.current[i] = names }} limit={printing ? ON_PAPER : ON_SCREEN} onVisit={onVisit} /> : <NumberTile version={version} onRows={editFor(t) && ((config, within, title) => setRows({ table: t, config, within, name: title, first: [tile.total?.field, tile.during?.field] }))} span={span} usualDay={dayOf(t)} tile={tile} table={t} view={view} total={tile.total} during={tile.during} whole={!view && saved.some((x) => x.table === tile.table && x.during)} onVisit={onVisit} />}
+      {view?.kind === 'chart' ? <ChartTile version={version} onEdit={onEdit} editing={editing} numbers={tile.numbers} during={tile.during} span={span} day={dayOf(t)} title={tile.title} table={t} view={view} tables={tables} onVisit={onVisit} home={t === table} /> : tile.list ? <ListTile version={version} onEdit={editFor(t)} during={tile.during} span={span} day={dayOf(t)} title={tile.title} table={t} view={view} picked={tile.fields} seen={(names) => { seen.current[i] = names }} limit={printing ? paper?.rows ?? ON_PAPER : ON_SCREEN} onVisit={onVisit} /> : <NumberTile version={version} onRows={editFor(t) && ((config, within, title) => setRows({ table: t, config, within, name: title, first: [tile.total?.field, tile.during?.field] }))} span={span} usualDay={dayOf(t)} tile={tile} table={t} view={view} total={tile.total} during={tile.during} whole={!view && saved.some((x) => x.table === tile.table && x.during)} onVisit={onVisit} />}
     </section>
   )
 
   return (
     <>
-    <div className="overview" ref={page} data-printing={printing || undefined} data-editing={editing || undefined}>
+    <div className="overview" ref={page} data-printing={printing || undefined} data-editing={editing || undefined} style={printed && paper ? { zoom: paper.zoom } : undefined}>
       <div className="report-head"><h1>{name}{span && `：${span.text}`}</h1><p>{new Date().toLocaleDateString('zh-TW')}</p></div>
       {(
         <div className="chart-tools">
           {changeable && <button className={editing ? 'primary' : ''} aria-pressed={editing} onClick={() => { setOn(!on); setAdding(false); setRows(null) }}>{editing ? '改好了' : '改資料'}</button>}
           {editable && !editing && <button aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 放進數字、圖或清單</button>}
-          <button onClick={() => { setAdding(false); print() }}>列印或存成 PDF</button>
+          <button onClick={() => { setAdding(false); setPaper({ look: true, zoom: 1 }) }}>列印或存成 PDF</button>
           {cutBy.length > 0 && <label title="只換你看到的，同事看到的不變">只看某段時間
             <select value={when} onChange={(e) => setWhen(e.target.value)}>
               <option value="">不用，照原本的</option>
@@ -171,6 +176,7 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
       {!blocks.length && editable && <button className="tile tile-empty" onClick={onNewChart}>＋ 畫第一張圖</button>}
     </div>
     {editing && rows && <EditRows key={rows.name} table={rows.table} query={{ config: rows.config, search: '', version, within: rows.within }} name={rows.name} first={rows.first} onEdit={onEdit!} onClose={() => setRows(null)} />}
+    {paper?.look && <ReportPrint page={() => page.current} lists={tiles.some(({ tile }) => tile.list)} rows={paper.rows} onRows={(rows) => setPaper({ ...paper, rows })} onClose={() => setPaper(null)} onPrint={(zoom) => { setPaper({ ...paper, zoom, look: false }); print() }} />}
     {chosen && <FieldsDialog table={chosen.t} view={chosen.view} picked={chosen.tile.fields ?? seen.current[chosen.i]} onClose={() => setChoosing(null)} onSave={(fields) => save(saved.with(chosen.i, { ...chosen.tile, fields }))} />}
     {labelled && <LabelDialog days={dates(labelled.t)} tile={labelled.tile} number={isNumber(labelled)} usual={usualTitle(labelled.t, labelled.view, labelled.tile.total)} onClose={() => setLabelling(null)} onSave={(tile) => save(saved.with(labelled.i, tile))} />}
     {editable && adding && (

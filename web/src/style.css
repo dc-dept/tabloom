@@ -445,7 +445,9 @@ p.report-note { white-space: pre-wrap; margin: 0; }
 .content[data-paper] .chart-tools { display: none; }
 .numbers :is(tfoot th, tfoot td) { font-weight: 600; border-top: 2px solid var(--line, #ccc); }
 .content[data-paper] { flex: none; display: block; width: 703px; overflow: visible; } .content[data-paper=landscape] { width: 1031px; }
-.overview[data-printing] { flex: none; width: 703px; overflow: visible; padding: 0; }
+.overview[data-printing] { flex: none; width: 703px; overflow: visible; padding: 0; margin: 0 auto; } .overview[data-printing] .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.paper-view { --s: .5; justify-self: center; width: calc(793px * var(--s)); height: min(380px, 44dvh); overflow: hidden; border-radius: 6px; } .paper-view iframe { width: 793px; height: calc(100% / var(--s)); border: 0; background: #8a9296; transform: scale(var(--s)); transform-origin: 0 0; }
+@media (max-width: 699px) { .paper-view { --s: .36; } }
 @media print {
   @page { size: A4 portrait; margin: 12mm; }
   body:has([data-printing]) :is(.sidebar, .table-head, .help, .toast, .banner, .gains, .chart-tools, .screen-only, .gallery > p, .month > header :is(button, select, .hint), .undated, .time-grip, .tile-menu, .tile-empty, .tile-picker) { display: none; }

@@ -418,7 +418,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await expect.poll(() => p.page.locator('.tile').count()).toBe(5)
     // 兩張圖並排，放在清單前面。
     await expect.poll(() => p.page.locator('.tiles > :nth-child(-n+2) .chart').count()).toBe(2)
-    await p.click('列印或存成 PDF')
+    await p.click('列印或存成 PDF'); await p.click('印出來')
     await p.page.locator('html[data-print]').waitFor()
     await p.print()
     expect(p.printed[0]).toContain('每月費用')
@@ -471,7 +471,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     // 圖也只算那個月，三個地方加起來和上面的數字一樣。
     await expect.poll(async () => (await p.page.locator('.tiles .chart').innerText()).match(/[\d,]{5,}/g)?.reduce((s, n) => s + Number(n.replaceAll(',', '')), 0)).toBe(32010)
     p.answer = (await money.innerText()).match(/32,010/)![0]
-    await p.click('列印或存成 PDF')
+    await p.click('列印或存成 PDF'); await p.click('印出來')
     await p.page.locator('html[data-print]').waitFor()
     await p.print()
     expect(p.printed[0]).toContain('維修月報：2026 年 10 月')
@@ -5756,4 +5756,38 @@ test('手機上改月報：設預算、放進清單與別張表的圖、拿掉�
     await done.click()
     await expect.poll(() => task.check(world.pool, { answer: '20850' } as never)).toBeNull()
   } finally { await page.context().close() }
+})
+
+test('印報告前先看到有幾頁，和真正印出來的一樣；可以縮成一頁，或讓清單少列幾筆', { timeout: 60_000 }, async () => {
+  const world = await openWorld(browser, 'edit', 'dev')
+  const { page } = world
+  /** 瀏覽器真的排出來有幾頁。 */
+  const real = async () => {
+    await page.getByRole('button', { name: '印出來' }).click()
+    await page.locator('html[data-print]').waitFor({ state: 'attached' })
+    const pages = (await page.pdf({ preferCSSPageSize: true, printBackground: true })).toString('latin1').match(/\/Type \/Page\b/g)!.length
+    await page.evaluate(() => { delete document.documentElement.dataset.print; dispatchEvent(new Event('afterprint')) })
+    return pages
+  }
+  const said = page.locator('dialog').getByRole('status'), open = page.getByRole('button', { name: '列印或存成 PDF' })
+  try {
+    await page.locator('.sidebar').getByText('維修紀錄', { exact: true }).click()
+    await page.getByRole('button', { name: '維修月報' }).click()
+    await open.click()
+    await expect.poll(() => said.innerText()).toMatch(/大約 \d+ 頁/)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-print.png` })
+    const pages = Number((await said.innerText()).match(/\d+/)![0])
+    expect(pages).toBeGreaterThan(1)
+    expect(await page.frameLocator('.paper-view iframe').locator('.paper').count()).toBe(pages)
+    expect(await real()).toBe(pages)
+    await open.click()
+    await page.getByLabel('清單各列幾筆').selectOption('5')
+    await page.getByLabel('縮成一頁').check()
+    await expect.poll(() => said.innerText()).toContain('縮成 1 頁')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-print1.png` })
+    expect(await real()).toBe(1)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
 })
