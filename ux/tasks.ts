@@ -1621,7 +1621,7 @@ export const TASKS: Task[] = [
     limit: 4,
     before: async (_call, db) => {
       await db.query(`with g as (insert into tabloom.groups (name) values ('業務部'), ('研發部') returning id, name),
-        u as (insert into tabloom.users (email) values ('amy@example.com'), ('ben@example.com') returning id)
+        u as (insert into tabloom.users (email, password_hash) values ('amy@example.com', 'x'), ('ben@example.com', 'x') returning id)
         insert into tabloom.group_members (group_id, user_id) select g.id, u.id from g, u where g.name = '業務部'`)
     },
     check: async (db) => {
@@ -1634,7 +1634,7 @@ export const TASKS: Task[] = [
     goal: '有同事說他想看這份資料，已經在這個工具裡送出申請了。他是外部的稽核人員，只需要看到 2030 年 6 月 30 日。讓他看得到，但過了那天就不行。',
     limit: 4,
     before: async (_call, db) => {
-      await db.query(`with u as (insert into tabloom.users (email) values ('audit@example.com') returning id)
+      await db.query(`with u as (insert into tabloom.users (email, password_hash) values ('audit@example.com', 'x') returning id)
         insert into tabloom.requests (database_id, user_id, access, note) select d.id, u.id, 'view', '年度稽核要核對客戶資料' from tabloom.databases d, u`)
     },
     check: async (db) => {
