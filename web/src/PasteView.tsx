@@ -321,7 +321,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
     arrive(db, table.name, undo, [added && `新增了 ${added.toLocaleString()} 筆`, changed && `修改了 ${changed.toLocaleString()} 筆${edited.length ? `（${edited.join('；')}）` : ''}`,
       removed && `刪除了 ${gone.length.toLocaleString()} 筆`, noted && `不在名單上的 ${gone.length.toLocaleString()} 筆改成「${marking}」`, result.skipped && `${result.skipped.toLocaleString()} 筆剛被別人改過，沒有動`,
       left.length && `沒有放進來的：${left.slice(0, 5).join('、')}${left.length > 5 ? ` 等 ${left.length} 筆` : ''}`,
-      counting && gone.length > 0 && !drop && !noted && `表裡還有 ${gone.length.toLocaleString()} 筆不在這份名單上：${nameGone(5)}`,
+      (counting || made.length > 0) && gone.length > 0 && !drop && !noted && `表裡還有 ${gone.length.toLocaleString()} 筆不在這份名單上：${nameGone(5)}`,
       ...result.linked.map((l) => `也在「${l.table}」加了 ${l.ids.length.toLocaleString()} 筆`)].filter(Boolean).join('，'), made)
     await onDone(table.name, false)
   }, () => {})
@@ -415,6 +415,8 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
     setMap([...map, f.name])
   }
   const [made, setMade] = useState<string[]>([])
+  /** 加好欄位後接著寫入；有要先看過的就停下來。 */
+  const [going, setGoing] = useState<'soon' | 'look' | null>(null)
   const adding = useAction(async () => {
     const next = [...map]
     const { names } = await widen(api, table, addable.map((i) => ({ name: titleOf(i), cells: cells.map((r) => r[i]!) })))
@@ -422,6 +424,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
     await reload()
     setMap(next)
     setMade(addable.map(titleOf))
+    setGoing('soon')
   }, () => {})
   const rules = table.rules.flatMap((r) => (r.kind === 'unique' && r.fields.length > 1 && r.fields.every((n) => map.includes(n)) ? [r.fields] : []))
   const keys = [...rules, ...fields.filter((f) => canMatch(f) && f.kind !== 'longtext').map((f) => [f.name])]
@@ -435,6 +438,11 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   const edited = fields.flatMap((f, c) => { const rows = touching(c); return rows.length ? [`「${f.name}」${rows.length.toLocaleString()} 筆${rows.length <= 5 ? `：${rows.map((p) => rowTitle(table, p.target!)).join('、')}` : ''}`] : [] })
   /** 最怕的是原本的內容被蓋掉，所以和補上空白的分開說。 */
   const over = fields.flatMap((f, c) => { const rows = asGiven.filter((p) => p.changes.includes(c) && covers(p, c)); return rows.length ? [{ name: f.name, rows }] : [] })
+  const calm = !asking && !wrong && !over.length && !odd.length && !clashes.length && !newOptions.some((l) => l.length) && !ready?.newNames.length
+  useEffect(() => {
+    if (going !== 'soon' || !ready || addable.length || busy || adding.busy || ((whole || changing) && !current && !big)) return
+    if (calm && go) { setGoing(null); void run() } else setGoing('look')
+  })
   const filling = fields.flatMap((f, c) => { const n = touching(c).filter((p) => !covers(p, c)).length; return n ? [`「${f.name}」${n.toLocaleString()} 筆`] : [] })
   const same = plans.filter((p) => p.state === 'same').length
   const moving = only ?? (plans.length > 10 && same * 2 > plans.length && same < plans.length)
@@ -581,9 +589,9 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
         {shown.length < visible.length && <button className="link" onClick={() => setAll(true)}>再顯示其他 {(visible.length - shown.length).toLocaleString()} 筆</button>}
         {!ready && !failed && fields.length > 0 && <p className="hint">比對中…</p>}
       </div>
-      <Foot onClose={onClose} message={!ready ? '' : check && !tallies ? '' : addable.length ? <><strong>{addable.map((i) => `「${titleOf(i)}」`).join('、')}在這張表還沒有地方放。</strong>{asking > 0 && <> 還有 {asking.toLocaleString()} 筆要你決定。</>}</> : asking ? `還有 ${asking.toLocaleString()} 筆要你決定。` : go ? '空白的格子不會蓋掉原本的內容。寫入後可以整批復原。' : ''}>
+      <Foot onClose={onClose} message={!ready ? '' : check && !tallies ? '' : addable.length ? <><strong>{addable.map((i) => `「${titleOf(i)}」`).join('、')}在這張表還沒有地方放。</strong>{asking > 0 && <> 還有 {asking.toLocaleString()} 筆要你決定。</>}</> : asking ? `還有 ${asking.toLocaleString()} 筆要你決定。` : going === 'look' && go ? <strong>欄位加好了，內容還沒寫入。看過上面這幾項，再按「{go}」。</strong> : go ? '空白的格子不會蓋掉原本的內容。寫入後可以整批復原。' : ''}>
         {/* 沒看到上面的說明就按下去，這一欄會整個漏掉，所以在按鈕旁邊讓人選。 */}
-        {addable.length > 0 && <button className="primary" disabled={adding.busy || busy} onClick={adding.run}>在表格新增{addable.map((i) => `「${titleOf(i)}」`).join('、')}欄位</button>}
+        {addable.length > 0 && <button className="primary" disabled={adding.busy || busy} onClick={adding.run}>新增{addable.map((i) => `「${titleOf(i)}」`).join('、')}欄位並寫入</button>}
         {ready && !(addable.length && !count('update') && odd.length === count('add')) && <button className={addable.length || (check && count('add') > 0) ? undefined : 'primary'} disabled={busy || adding.busy || asking > 0 || !go} onClick={run}>{busy ? '寫入中…' : go && addable.length ? `不要${addable.map((i) => `「${titleOf(i)}」`).join('、')}，${go}` : go || (asking ? '寫入' : '沒有要寫入的內容')}</button>}
       </Foot>
     </>
