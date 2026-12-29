@@ -17,7 +17,7 @@ import { followNames, guardNames, isUsed, movedIn, viewsUse } from './follow.ts'
 import { keepDeciding } from './deciding.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog } from './catalog.ts'
-import { adviceInput, getRecord, listTables, openApi, queryInput, queryTable, record, rowsInput, tableInput, type Caller, type DataQuery, type TableInput } from './data.ts'
+import { adviceInput, changesInput, getRecord, listTables, openApi, queryInput, queryTable, record, rowsInput, tableInput, type Caller, type ChangesInput, type DataQuery, type TableInput } from './data.ts'
 import { Databases, type Credentials, type Target } from './databases.ts'
 import { begin, restructure, transaction, type Db } from './db.ts'
 import { findEverywhere, narrow } from './find.ts'
@@ -25,6 +25,7 @@ import { explainConnectError, explainPgError, isPgError, UserError } from './err
 import { agree, checkAnswers, onlyAgreed, hideReason, NO_FORM, openForm, openQuestions, SendLimit, sheetOf } from './forms.ts'
 import { previewFormula, saveFormula } from './formulas.ts'
 import { Suspects } from './suspects.ts'
+import { listChanges } from './changed.ts'
 import { RowHistory, type Entry } from './history.ts'
 import { hostProblems } from './host.ts'
 import { compareRows, matchTables, type CompareRequest } from './compare.ts'
@@ -38,7 +39,7 @@ import { keepUnseen, keepUnseenLayout, Meta, seenOnly } from './meta.ts'
 import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type OidcOptions } from './oidc.ts'
 import { Platform, type PlatformOptions } from './platform.ts'
 import type { Backup } from './backup.ts'
-import { mcp, NOT_ALLOWED, type RpcBody } from './mcp.ts'
+import { mcp, NO_HISTORY, NOT_ALLOWED, type RpcBody } from './mcp.ts'
 import * as rows from './rows.ts'
 import { checkRule, createRule, dropRule, explainViolation } from './rules.ts'
 import * as schemaOps from './schema.ts'
@@ -1087,7 +1088,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   /** 平台不帶使用者來看有哪些功能；真的要用時才說明為什麼不能用。 */
   const stranger = (reason: UserError): Caller => {
     const no = async (): Promise<never> => { throw reason }
-    return { can: { write: true, create: true }, personal: false, read: no, save: no, create: no, doubts: no, advise: no }
+    return { can: { write: true, create: true, history: true }, personal: false, read: no, save: no, create: no, doubts: no, advise: no, changes: no }
   }
   const caller = async (req: FastifyRequest, reply: FastifyReply): Promise<Caller> => {
     if (platform) return fromPlatform(req, reply)
@@ -1102,7 +1103,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     if (mine) return personal(mine)
     // 這種金鑰不屬於任何人，所以沒有個人的設定，也只能查。
     const { pool: target, schema, database, key } = shared!
-    return { can: { write: false, create: false }, personal: false, save: refused, create: refused, doubts: refused, advise: refused,
+    return { can: { write: false, create: false, history: false }, personal: false, save: refused, create: refused, doubts: refused, advise: refused, changes: async () => { throw new UserError(NO_HISTORY, 403) },
       read: async (run) => run({ db: target, cat: await Catalog.load(target, schema, metaOf(pool, database, '0', key)), link: rowLink(database) }) }
   }
 
@@ -1117,7 +1118,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
         return run({ db: tx, cat: await Catalog.load(tx, schema, meta, key.tables), link: rowLink(database), write: key.write })
       })
     }
-    return { can: { write: key.write, create: key.create }, personal: true, read,
+    return { can: { write: key.write, create: key.create, history: true }, personal: true, read,
+      changes: (name, q) => read(async (reader) => listChanges(reader, name, q, history, trash, { database, user: me.id, every: await databases.owner(database) === me.id }, me.email)),
       save: key.write ? (name, action, input, original) => saveFor(key, name, action, input, original) : refused,
       create: key.create ? (input) => createFor(key, input) : refused,
       doubts: key.write ? (name) => doubtsFor(key, read, name) : refused,
@@ -1223,12 +1225,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     }
   }
 
-  app.get<{ Querystring: { can?: string } }>('/api/v1/openapi.json', { config: open, schema: { querystring: object({ can: { type: 'string', pattern: '^(write|create)(,(write|create))?$' } }) } },
-    async (req) => { const can = req.query.can?.split(',') ?? []; return openApi(url, { write: can.includes('write'), create: can.includes('create') }, platform?.userTokenHeader) })
+  app.get<{ Querystring: { can?: string } }>('/api/v1/openapi.json', { config: open, schema: { querystring: object({ can: { type: 'string', pattern: '^(write|create|history)(,(write|create|history)){0,2}$' } }) } },
+    async (req) => { const can = req.query.can?.split(',') ?? []; return openApi(url, { write: can.includes('write'), create: can.includes('create'), history: !!platform || can.includes('history') }, platform?.userTokenHeader) })
   app.get('/api/v1/tables', { config: open }, async (req, reply) => (await caller(req, reply)).read((r) => listTables(r)))
   app.post<{ Body: TableInput }>('/api/v1/tables', { config: open, schema: { body: tableInput } }, async (req, reply) => (await caller(req, reply)).create(req.body))
   app.post<{ Params: { table: string }; Body: DataQuery }>('/api/v1/tables/:table/query', { config: open, schema: { body: queryInput(500, true) } },
     async (req, reply) => (await caller(req, reply)).read((r) => queryTable(r, req.params.table, req.body)))
+  app.post<{ Params: { table: string }; Body: ChangesInput }>('/api/v1/tables/:table/changes', { config: open, schema: { body: changesInput(500) } },
+    async (req, reply) => (await caller(req, reply)).changes(req.params.table, req.body))
   type RowsRequest = { Params: { table: string }; Body: { rows: RowInput[]; original?: string } }
   app.post<RowsRequest>('/api/v1/tables/:table/rows', { config: open, schema: { body: rowsInput('insert', true) } },
     async (req, reply) => (await caller(req, reply)).save(req.params.table, 'insert', req.body.rows, req.body.original))
