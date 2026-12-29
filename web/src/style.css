@@ -360,7 +360,7 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .gallery .detail { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; } .gallery .detail .hint { flex: none; }
 .photo { display: grid; place-items: center; margin: -10px -12px 6px; aspect-ratio: 4 / 3; overflow: hidden; background: var(--panel); border-bottom: 1px solid var(--line); }
 .photo img { width: 100%; height: 100%; object-fit: cover; }
-.thumb { display: inline-grid; place-items: center; min-width: 56px; height: 56px; max-width: 100%; margin: 3px 0; border-radius: 5px; background: var(--panel); overflow: hidden; vertical-align: middle; cursor: zoom-in; } .thumb[data-failed] { height: auto; min-width: 0; margin: 0; background: none; cursor: default; }
+.thumb { display: inline-grid; grid-template-rows: minmax(0, 1fr); place-items: center; min-width: 56px; height: 56px; max-width: 100%; margin: 3px 0; border-radius: 5px; background: var(--panel); overflow: hidden; vertical-align: middle; cursor: zoom-in; } .thumb[data-failed] { height: auto; min-width: 0; margin: 0; background: none; cursor: default; }
 .thumb img { display: block; height: 100%; max-width: 100%; object-fit: contain; } .thumb .no-picture { font-size: 13px; }
 .with-thumb { display: flex; align-items: center; gap: 8px; } .with-thumb > .thumb { flex: none; } .with-thumb > .thumb[data-failed] { display: none; }
 .grid td[data-over] { box-shadow: inset 0 0 0 2px var(--accent); background: var(--accent-soft); }

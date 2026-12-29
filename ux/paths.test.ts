@@ -14,6 +14,15 @@ import { line, xlsx } from './xlsx.ts'
 
 /** 每個任務的最短路徑：做得到，而且步數不超過上限。 */
 const PATHS: Record<string, (p: Person) => Promise<void>> = {
+  async 放車子照片(p) {
+    await p.click(p.page.locator('.sidebar').getByText('車子規格', { exact: true }))
+    await p.click('＋ 新增欄位'); await p.type('照片')
+    await p.click(p.page.locator('dialog .primary'))
+    await p.page.getByRole('columnheader', { name: '照片' }).waitFor()
+    await p.click(p.cell(1, 3)); await p.click(p.cell(1, 3).locator('.arrow'))
+    await p.upload('休旅車.png', TASKS.find((t) => t.id === '放車子照片')!.files!['休旅車.png']!)
+    await p.cell(1, 3).locator('img').waitFor()
+  },
   async 建清單(p) {
     await p.click('＋ 新增表格')
     await p.type('設備借用'); await p.press('Enter')
