@@ -184,7 +184,7 @@ export function FormDialog({ table, view, owner, onClose, onSaved }: {
   return (
     <Dialog use={view ? undefined : 'view'} title={view ? '修改表單' : '新增表單'} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
-        {!view && <p className="hint">讓同事照著填。每送出一次，「{table.name}」就會多一筆。建好後按「請同事填寫」，就能決定誰可以填。</p>}
+        {!view && <p className="hint">讓同事照著填。每送出一次，「{table.name}」就會多一筆。建好後按「請同事填寫」，{owner ? '就能決定誰可以填' : '把連結傳給可以修改這張表的同事'}。</p>}
         <label>表單名稱<input autoFocus onFocus={(e) => { if (!view) e.currentTarget.select() }} value={name} onChange={(e) => setName(e.target.value)} /></label>
         {view?.config.anyone && <p className="hint">這份表單開放給每個同事填。{owner ? '這裡新加的題目，他們馬上就看得到。' : '新加的題目，要管理者再同意才會給他們看。'}</p>}
         <label>給填寫的人看的說明（可以不填）

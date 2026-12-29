@@ -57,7 +57,7 @@ function Plan({ series, onClose, onSave }: { series: Series; onClose: () => void
         <span>次{made.length > 0 && `，到 ${show(date, made.at(-1)!.day)}`}</span>
       </div>
       {turning.map((t) => (
-        <fieldset key={t.field.name} className="turns"><legend>「{t.field.name}」照這個順序輪；不排的人請取消勾選</legend>
+        <fieldset key={t.field.name} className="rotation"><legend>「{t.field.name}」照這個順序輪；不排的人請取消勾選</legend>
           {[...new Set(t.order)].map((v) => {
             const id = `${t.field.name}\n${v}`, left = new Set(t.order.filter((x) => !out.has(`${t.field.name}\n${x}`)))
             return <label key={v} className="toggle"><input type="checkbox" checked={!out.has(id)} disabled={left.size === 1 && left.has(v)} onChange={() => { const next = new Set(out); if (!next.delete(id)) next.add(id); setOut(next); setChanged({}) }} />{v}</label>

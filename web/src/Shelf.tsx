@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Pin, ShelfItem, Table } from '../../shared/types.ts'
 import { CHANGED, useApi } from './api.ts'
+import { useSide } from './phone.ts'
 import { display, rowTitle } from './format.ts'
 import { linkTo } from './place.ts'
 
@@ -8,6 +9,7 @@ const same = (a: Pin, b: Pin) => a.table === b.table && a.row === b.row
 
 /** 還沒開始找之前，先列出常用的與剛才看過的，多半就不用找了。 */
 export function Shelf({ db, tables }: { db: string; tables: Table[] }) {
+  const side = useSide()
   const api = useApi()
   const [items, setItems] = useState<{ pins: ShelfItem[]; recent: ShelfItem[] } | null>(null)
   // 讀不到時不必打擾，照樣可以搜尋。
@@ -35,7 +37,7 @@ export function Shelf({ db, tables }: { db: string; tables: Table[] }) {
   return (
     <>
       {items.pins.length > 0 && <section className="find-table" aria-label="釘選的"><h2>釘選的</h2>{list(items.pins, true)}</section>}
-      {recent.length > 0 && <section className="find-table" aria-label="最近看過的"><h2>最近看過的 {!items.pins.length && <span className="hint">常用的可以在那一筆按「釘選」，會一直留在左邊。</span>}</h2>{list(recent, false)}</section>}
+      {recent.length > 0 && <section className="find-table" aria-label="最近看過的"><h2>最近看過的 {!items.pins.length && <span className="hint">常用的可以在那一筆按「釘選」，會一直留在{side}。</span>}</h2>{list(recent, false)}</section>}
     </>
   )
 }
@@ -68,6 +70,7 @@ export function SidePins({ db, tables, onGo }: { db: string; tables: Table[]; on
 
 /** 打開一筆時記下來，並讓人釘選。 */
 export function PinButton({ table, row }: Pin) {
+  const side = useSide()
   const api = useApi()
   const [on, setOn] = useState<boolean | null>(null)
   const [error, setError] = useState('')
@@ -77,5 +80,5 @@ export function PinButton({ table, row }: Pin) {
   }, [api, table, row])
   if (on === null) return null
   const toggle = () => { setError(''); setOn(!on); api.pin({ table, row }, !on).then(() => dispatchEvent(new Event(PINNED)), (e: Error) => { setOn(on); setError(e.message) }) }
-  return <><button className="link" aria-pressed={on} title="釘選的會留在左邊，只有你看得到" onClick={toggle}>{on ? '★ 已釘選' : '☆ 釘選'}</button>{error && <span className="error" role="alert">{error}</span>}</>
+  return <><button className="link" aria-pressed={on} title={`釘選的會留在${side}，只有你看得到`} onClick={toggle}>{on ? '★ 已釘選' : '☆ 釘選'}</button>{error && <span className="error" role="alert">{error}</span>}</>
 }

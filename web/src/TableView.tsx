@@ -75,7 +75,7 @@ import { TrashDialog } from './TrashDialog.tsx'
 import { canTally } from './Tally.tsx'
 import { useTuck } from './tuck.ts'
 import { dateText } from '../../shared/look.ts'
-import { showCards, useCards, usePhone } from './phone.ts'
+import { showCards, useCards, usePhone, useSide } from './phone.ts'
 import { Peers } from './Peers.tsx'
 import { NotesDialog } from './NotesDialog.tsx'
 import { copyToClipboard, MenuItem, Popover, ViewIcon } from './ui.tsx'
@@ -116,7 +116,7 @@ const leftOut = (skipped = 0) => (skipped ? `。其中 ${skipped} 筆剛被同�
 
 export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** AI 想在這張表做、等我確認的。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; onMyAi: () => void; /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string, check?: boolean) => void }) {
   const api = useApi()
-  const phone = usePhone()
+  const phone = usePhone(), side = useSide()
   const head = useRef<HTMLElement>(null)
   const cards = useCards()
   const saved = clean(view?.config ?? emptyConfig(), table)
@@ -1129,6 +1129,9 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     const two = checked.size === 2 && table.can.update ? chosen() : []
     const [a, b] = two, same = (f: Field) => (a!.values[f.name] ?? null) === (b!.values[f.name] ?? null)
     const differ = a && b ? table.fields.filter((f) => !f.readonly && ['select', 'person', 'link'].includes(f.kind) && !same(f)) : []
+    // 打字的欄位只有在其他內容都一樣時才算，例如值日表只有日期和人；兩筆費用的項目不同，不是要對調。
+    const typed = a && b && !differ.length ? table.fields.filter((f) => !f.readonly && !f.primaryKey && f.kind !== 'date' && !same(f)) : []
+    if (typed.length === 1 && typed[0]!.kind === 'text') differ.push(typed[0]!)
     return differ.length === 1 && table.fields.some((f) => f.kind === 'date' && !f.readonly && !same(f)) ? { a: a!, b: b!, field: differ[0]! } : null
   }
   const pair = pairOf()
@@ -1300,7 +1303,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         <p className="banner" role="status">{goneText(gone)}，所以這裡少了資料。可能是改了名稱，也可能是刪掉了。{!isForm && <button className="link" onClick={() => setTool('filter')}>改條件</button>}</p>
       )}
       {view?.config.remind && !dirty && page && total === 0 && !search && !gone.length && (
-        <p className="banner" role="status">現在沒有要處理的。之後有的話會列在這裡，左邊的「提醒」也會寫著有幾筆。<button className="link" onClick={() => go(db, table.name)}>看全部資料</button></p>
+        <p className="banner" role="status">現在沒有要處理的。之後有的話會列在這裡，{side}的「提醒」也會寫著有幾筆。<button className="link" onClick={() => go(db, table.name)}>看全部資料</button></p>
       )}
       {view?.config.remind && !dirty && !tool && total > 0 && next && <p className="tip">處理完的{cards ? '點開來' : '在左邊勾起來'}，按「排下一次」，日期就會往後排。</p>}
       {view?.config.remind && !dirty && !tool && (typeof view.teams === 'number' || (!manager && shared)) && (
@@ -1734,7 +1737,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
           onSubmit={async (name) => { await api.updateView(view!.id, { name }); await reload() }} />
       )}
       {modal?.type === 'deleteView' && (
-        <ConfirmDialog title={`刪除畫面「${view!.name}」？`} text={view!.config.remind ? '左邊不會再提醒，資料不受影響。' : '只會刪除這個畫面設定，資料不受影響。'} action="刪除這個畫面" onClose={() => setModal(null)}
+        <ConfirmDialog title={`刪除畫面「${view!.name}」？`} text={view!.config.remind ? '不會再提醒，資料不受影響。' : '只會刪除這個畫面設定，資料不受影響。'} action="刪除這個畫面" onClose={() => setModal(null)}
           onConfirm={async () => { await api.deleteView(view!.id); go(db, table.name); await reload() }} />
       )}
       {modal?.type === 'deleteTable' && (

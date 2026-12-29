@@ -192,6 +192,8 @@ export function kindsForNew(header: string[], rows: string[][]): EditableKind[] 
   return guessKinds(header, rows).map((kind, i) => {
     const filled = rows.map((r) => r[i]!.trim()).filter(Boolean), different = new Set(filled)
     if (kind !== 'text' || i === 0 || !SORT_NAME.test(header[i]!) && !(different.size > 1 && [...different].every((v) => VERDICT.test(v)))) return kind
+    // 「狀態」「類別」一定是挑的，剛開始只有兩三筆時也一樣；不然排不成看板。
+    if (/狀態|階段|類別|分類/.test(header[i]!) && filled.length > 0 && filled.length < 5 && filled.every((v) => v.length <= 8 && !/[\d、,，]/.test(v))) return 'select'
     return filled.length >= 5 && different.size <= 12 && different.size <= filled.length / 2 && [...different].every((v) => v.length <= 20) ? 'select' : kind
   })
 }

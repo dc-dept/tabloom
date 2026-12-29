@@ -221,8 +221,8 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
     setPasting(null)
     setRelating(false)
     setAsking(false)
-    // 首頁、表單、看板沒有這些按鈕，回到表格再指。
-    if (table && (homing || view && view.kind !== 'grid')) go(id, table.name)
+    // 開始的畫面、首頁、找所有表格、表單、看板沒有這些按鈕，回到表格再指。
+    if (table && (greeting || homing || away || view && view.kind !== 'grid')) go(id, table.name)
     pointAt(selector)
   }
   const openFromHelp = (action: HelpAction) => {

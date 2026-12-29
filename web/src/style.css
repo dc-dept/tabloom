@@ -98,6 +98,8 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .title { display: flex; align-items: center; gap: 4px; }
 .views { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 18px; margin-top: 6px; border-bottom: 1px solid var(--line); }
 .tabs { position: relative; min-width: 0; }
+/* 捲到最右邊時，最後的「＋」不能被蓋住。 */
+.tabs:has(.more-tabs) .views { padding-right: 9.5em; }
 .more-tabs { position: absolute; right: 0; top: 2px; z-index: 1; background: var(--bg); }
 .more-tabs > button { padding: 3px 8px; font-size: 13px; color: var(--accent); } .more-tabs .popover { left: auto; right: 0; }
 .more-tabs .name { display: inline-block; max-width: 7em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
@@ -794,7 +796,8 @@ legend { padding: 0 0 5px; color: var(--muted); }
   /* 往下捲時只留表格名稱。 */
   main[data-tuck] > .table-head > :not(.title), main[data-tuck] > .gains { display: none; } main[data-tuck] > .table-head { padding: 6px 18px; border-bottom: 1px solid var(--line); }
   .steps { margin: 0; }
-  .app:not([data-help=true]) .toolbar[data-more=false] > :is(.steps, .anchor:not([data-keep], :has([data-guide=filter], [data-active=true], [aria-expanded=true]))) { display: none; }
+  /* 指「新增欄位」時也收起來，不然小畫面看不到表格。 */
+  .app:is(:not([data-help=true]), :has([data-guide=add-field][data-pointed])) .toolbar[data-more=false] > :is(.steps, .anchor:not([data-keep], :has([data-guide=filter], [data-active=true], [aria-expanded=true]))) { display: none; }
   .condition { grid-template-columns: 1fr 1fr auto; }
   .condition [data-alone] { grid-column: auto; }
   .condition:not(.sort) > :nth-child(3):not(.icon) { grid-row: 2; grid-column: 1 / 3; }
@@ -943,6 +946,7 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 .help { overflow: auto; padding: 14px 16px 24px; border-left: 1px solid var(--line); background: var(--panel); }
 .help header { display: flex; align-items: center; justify-content: space-between; }
 /* 只有手機縮到下面時才需要。 */
+.help-find { width: 100%; margin-top: 10px; }
 .help-more { display: none; margin-left: auto; }
 .help section { margin-top: 14px; }
 .help h3 { padding-bottom: 4px; }
@@ -966,7 +970,7 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
   /* 指給人看時留在下面，邊看步驟邊做。 */
   .app[data-help=true] { grid-template-rows: auto minmax(0, 1fr) auto; }
   .help[data-small=true] { position: relative; max-height: 38vh; padding: 4px 16px 10px; border: 0; border-top: 2px solid var(--accent); }
-  .help[data-small=true] :is(h2, h3, details:not([open])) { display: none; }
+  .help[data-small=true] :is(h2, h3, .help-find, details:not([open])) { display: none; }
   .help[data-small=true] section { margin: 0; }
   .help[data-small=true] details { padding: 0; border: 0; }
   .help[data-small=true] details button { display: none; }
@@ -1276,7 +1280,7 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .series thead th { position: sticky; top: 0; z-index: 1; }
 .turn { display: flex; align-items: center; gap: 10px; } .turn select { width: auto; } .turn .link { font-size: 13px; }
 .adjust.every { align-items: center; } .adjust.every > input { max-width: 64px; } .adjust.every > input.lot-start { max-width: 110px; }
-.turns { display: flex; flex-wrap: wrap; gap: 4px 16px; } .turns legend { font-size: 13px; }
+.rotation { display: flex; flex-wrap: wrap; gap: 4px 16px; } .rotation legend { font-size: 13px; }
 
 /* 進出紀錄的數量：正負號用按的，不必自己記。 */
 .in-out { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .in-out button { padding: 3px 10px; font-size: 13px; } .in-out button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
