@@ -9,8 +9,8 @@ import { columnNames, tableOid, type Owner } from './trash.ts'
 
 const DAYS = 365
 
-/** 一筆資料的一次變動；was 是主鍵被修改前的編號。 */
-export interface Entry { id: string; action: HistoryEntry['action']; was?: string; before?: Row; after?: Row }
+/** 一筆資料的一次變動；was 是主鍵被修改前的編號，deletedAt 是復原的這一筆當時刪除的時間。 */
+export interface Entry { id: string; action: HistoryEntry['action']; was?: string; deletedAt?: string; before?: Row; after?: Row }
 
 interface SavedUpdate { id: string; row: string; at: string; by: string; via: string | null; payload: Buffer }
 
@@ -113,17 +113,25 @@ export class RowHistory {
     const oid = await tableOid(tx, cat, table)
     const attnums = new Map([...await fieldKeys(tx, cat, table)].map(([attnum, name]) => [name, attnum]))
     const fields = table.fields.filter((f) => !f.readonly)
-    const kept = entries.flatMap(({ id, action, was, before, after }) => {
+    const kept = entries.flatMap(({ id, action, was, deletedAt, before, after }) => {
       const changes: Change[] = action !== 'update' ? [] : fields
         .map((f) => ({ attnum: attnums.get(f.name)!, before: before!.values[f.name] ?? null, after: after!.values[f.name] ?? null }))
         .filter((c) => c.before !== c.after)
-      return action === 'update' && !changes.length ? [] : [{ id, action, was, payload: this.#secrets.encrypt(JSON.stringify(changes), owner.database) }]
+      return action === 'update' && !changes.length ? [] : [{ id, action, was, deletedAt, payload: this.#secrets.encrypt(JSON.stringify(changes), owner.database) }]
     })
-    for (const { id, was } of kept) {
-      if (was !== undefined && was !== id) {
-        await this.#db.query('update tabloom.history set row_id = $1 where database_id = $2 and table_oid = $3 and row_id = $4', [id, owner.database, oid, was])
-      }
+    const moved = new Map(kept.flatMap(({ id, was }) => (was !== undefined && was !== id ? [[was, id] as const] : [])))
+    const back = kept.filter((k) => k.action === 'restore')
+    await this.#release(this.#db, owner.database, oid, kept.filter((k) => k.action === 'insert').map((k) => k.id))
+    await this.#release(this.#db, owner.database, oid, back.map((k) => k.id), back.map((k) => k.deletedAt ?? null))
+    await this.#release(this.#db, owner.database, oid, [...moved.values()].filter((id) => !moved.has(id)))
+    if (moved.size) {
+      await this.#db.query(
+        `update tabloom.history h set row_id = m.id from unnest($3::text[], $4::text[]) as m(was, id)
+          where h.database_id = $1 and h.table_oid = $2 and h.row_id = m.was`, [owner.database, oid, [...moved.keys()], [...moved.values()]])
     }
+    // 匯入時新增的編號記在一起，要另外改；新增的資料由 #starts 分辨，不必逐次檢查。
+    const [taken, since] = [[...moved.values(), ...back.map((k) => k.id)], back.map((k) => k.deletedAt).sort()[0]]
+    if (taken.length) await this.#renumber(this.#db, owner.database, oid, taken, moved, moved.size ? undefined : since)
     const { rows } = await this.#db.query<{ id: string }>(
       `insert into tabloom.history (database_id, user_id, table_oid, via, row_id, action, payload)
        select $1, $2, $3, $7, * from unnest($4::text[], $5::text[], $6::bytea[]) returning id::text`,
@@ -131,13 +139,54 @@ export class RowHistory {
     return rows.map((r) => r.id)
   }
 
+  /**
+   * 編號換成另一筆資料用時，以前那一筆的紀錄不能跟著算在它身上：看得到新的這一筆的人，不一定看得到以前那一筆。
+   * 移到負的表格編號，不再有人讀得到，期限到了一樣刪除。刪除的紀錄留著，才分得出從哪裡開始是另一筆。
+   * since 是每一筆從什麼時候起的才移。
+   */
+  async #release(db: Db, database: string, oid: number, ids: string[], since: (string | null)[] = []) {
+    if (!ids.length) return
+    await db.query(
+      `update tabloom.history h set table_oid = -h.table_oid from unnest($3::text[], $4::timestamptz[]) as x(id, since)
+        where h.database_id = $1 and h.table_oid = $2 and h.row_id = x.id and h.action <> 'delete' and (x.since is null or h.at > x.since)`,
+      [database, oid, ids, ids.map((_, i) => since[i] ?? null)])
+  }
+
+  /** 以前的匯入新增過這幾個編號的，不再算是現在這一筆；moved 是改過編號的，舊的換成新的。 */
+  async #renumber(db: Db, database: string, oid: number, taken: string[], moved: ReadonlyMap<string, string> = new Map(), since?: string) {
+    const { rows } = await db.query<{ id: string; payload: Buffer }>(
+      `select id::text, payload from tabloom.history where database_id = $1 and table_oid = $2 and row_id = $3 and action = $4 and ($5::timestamptz is null or at > $5)`, [database, oid, WHOLE, IMPORT, since ?? null])
+    const gone = new Set(taken)
+    for (const { id, payload } of rows) {
+      const batch = this.#batch(payload, database)
+      const old = batch ? unpack(batch.added) : []
+      if (!old.some((x) => gone.has(x) || moved.has(x))) continue
+      const added = pack(old.flatMap((x) => moved.get(x) ?? (gone.has(x) ? [] : x)))
+      await db.query('update tabloom.history set payload = $2 where id = $1', [id, this.#secrets.encrypt(JSON.stringify({ ...batch, added }), database)])
+    }
+  }
+
+  /** 現在的這一筆從哪一次紀錄開始；編號以前給別筆用過時，更早的不是它的。 */
+  async #starts(database: string, oid: number, ids: string[]) {
+    const { rows } = await this.#db.query<{ row: string; start: string }>(
+      `select row_id as row, max(case action when 'delete' then id + 1 else id end)::text as start
+         from (select id, row_id, action, lead(action) over (partition by row_id order by id) as next from tabloom.history
+                where database_id = $1 and table_oid = $2 and row_id = any($3) and action in ('insert', 'delete', 'restore')) e
+        where action = 'insert' or (action = 'delete' and next is distinct from 'restore') group by 1`, [database, oid, ids])
+    const starts = new Map(rows.map((r) => [r.row, BigInt(r.start)]))
+    return (row: string, id: string) => BigInt(id) >= (starts.get(row) ?? 0n)
+  }
+
   /** 記下一次匯入。db 是建立表格時的交易，那時整個一起成功或失敗。 */
   async saveImport(tx: Db, cat: Catalog, table: Table, { file, added, edits }: Batch, owner: Owner, db = this.#db): Promise<string[]> {
     if (!added.length && !edits.length) return []
+    const oid = await tableOid(tx, cat, table)
+    await this.#release(db, owner.database, oid, added)
+    if (added.length) await this.#renumber(db, owner.database, oid, added)
     const payload = this.#secrets.encrypt(JSON.stringify({ file, added: pack(added), edits: pack(edits) }), owner.database)
     const { rows } = await db.query<{ id: string }>(
       `insert into tabloom.history (database_id, user_id, table_oid, row_id, action, payload) values ($1, $2, $3, $4, $5, $6) returning id::text`,
-      [owner.database, owner.user, await tableOid(tx, cat, table), WHOLE, IMPORT, payload])
+      [owner.database, owner.user, oid, WHOLE, IMPORT, payload])
     return rows.map((r) => r.id)
   }
 
@@ -149,11 +198,8 @@ export class RowHistory {
         where h.database_id = $1 and h.table_oid = $2 and h.row_id = $3 and h.action = $4 and ($6::text is null or h.id::text = $6) and ($7::timestamptz is null or h.at >= $7) order by h.id desc limit $5`,
       [database, await tableOid(target, cat, table), WHOLE, IMPORT, limit, only ?? null, since ?? null])
     return rows.flatMap(({ payload, ...r }) => {
-      try {
-        return [{ ...r, ...JSON.parse(this.#secrets.decrypt(payload, database)) as { file: string; added: Packed; edits: Packed } }]
-      } catch {
-        return []
-      }
+      const batch = this.#batch(payload, database)
+      return batch ? [{ ...r, ...batch }] : []
     })
   }
 
@@ -162,13 +208,20 @@ export class RowHistory {
     const all = await this.#batches(target, cat, table, database, 10)
     const imports: TableImport[] = []
     for (const b of all) {
-      const ids = await present(target, cat, table, unpack(b.added))
+      const ids = await this.#still(target, cat, table, database, b)
       const named = new Map((await getRows(target, cat, table, ids.slice(0, FEW))).map((r) => [r.id, r]))
       const edits = await this.#edits(target, cat, table, database, await this.#updates(b.edits))
       if (!ids.length && !edits.length) continue
       imports.push({ id: b.id, at: b.at, by: b.by, file: b.file, added: ids.length, names: ids.slice(0, FEW).map((row) => ({ row, name: named.has(row) ? nameOf(table, named.get(row)!) : null })), updated: new Set(edits.map((e) => e.row)).size, edits: edits.slice(0, 300) })
     }
     return { imports, edits: all.flatMap((b) => unpack(b.edits)) }
+  }
+
+  /** 這次匯入新增的，讀取者看得到、現在還是同一筆的有哪些。 */
+  async #still(target: Db, cat: Catalog, table: Table, database: string, batch: { id: string; added: Packed }) {
+    const ids = await present(target, cat, table, unpack(batch.added))
+    const own = ids.length ? await this.#starts(database, await tableOid(target, cat, table), ids) : () => true
+    return ids.filter((row) => own(row, batch.id))
   }
 
   async #updates(edits: Packed) {
@@ -184,7 +237,7 @@ export class RowHistory {
    */
   async undoImport(target: Db, cat: Catalog, table: Table, database: string, id: string) {
     const [batch] = await this.#batches(target, cat, table, database, 1, id)
-    const added = batch ? await present(target, cat, table, unpack(batch.added)) : []
+    const added = batch ? await this.#still(target, cat, table, database, batch) : []
     const edits = batch ? await this.#edits(target, cat, table, database, await this.#updates(batch.edits)) : []
     if (!added.length && !edits.length) throw new UserError('這次匯入的資料已經不在了。', 404)
 
@@ -211,17 +264,19 @@ export class RowHistory {
     // 讀得到這筆資料的人，才讀得到它的紀錄。
     const row = await getRow(target, cat, table, id)
     const batches = await this.#batches(target, cat, table, database, 50)
-    const { rows } = await this.#db.query<{ id: string; at: string; by: string; via: string | null; action: HistoryEntry['action']; payload: Buffer }>(
+    const oid = await tableOid(target, cat, table), own = await this.#starts(database, oid, [id])
+    const { rows: found } = await this.#db.query<{ id: string; at: string; by: string; via: string | null; action: HistoryEntry['action']; payload: Buffer }>(
       `select h.id::text, to_json(h.at) #>> '{}' as at, u.email as by, h.via, h.action, h.payload
          from tabloom.history h join tabloom.users u on u.id = h.user_id
         where h.database_id = $1 and h.table_oid = $2 and h.row_id = $3 order by h.id desc limit 100`,
-      [database, await tableOid(target, cat, table), id])
+      [database, oid, id])
+    const rows = found.filter((r) => own(id, r.id))
     const read = await this.#read(target, cat, table, database, rows)
     const entries = rows.flatMap(({ payload: _, ...entry }, i): HistoryEntry[] => {
       const file = batches.find((b) => holds(b.edits, entry.id))?.file
       return entry.action === 'update' && !read[i]!.length ? [] : [{ ...entry, ...(file !== undefined && { file }), changes: read[i]! }]
     })
-    const came = batches.filter((b) => holds(b.added, id)).map((b): HistoryEntry => ({ id: b.id, at: b.at, by: b.by, via: null, file: b.file, action: 'insert', changes: [] }))
+    const came = batches.filter((b) => holds(b.added, id) && own(id, b.id)).map((b): HistoryEntry => ({ id: b.id, at: b.at, by: b.by, via: null, file: b.file, action: 'insert', changes: [] }))
     const wide = await this.#wide(target, cat, table, row, database)
     return [...entries, ...came, ...wide].sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? 1 : -1)).slice(0, 100)
   }
@@ -233,11 +288,13 @@ export class RowHistory {
       if (f.cell?.table !== table.name || row.values[f.cell.by] !== f.cell.at) continue
       const id = row.values[f.cell.link]
       if (id == null || !(await getRows(target, cat, from, [String(id)])).length) continue
-      const { rows } = await this.#db.query<{ id: string; at: string; by: string; via: string | null; action: HistoryEntry['action']; payload: Buffer }>(
+      const oid = await tableOid(target, cat, from), own = await this.#starts(database, oid, [String(id)])
+      const { rows: all } = await this.#db.query<{ id: string; at: string; by: string; via: string | null; action: HistoryEntry['action']; payload: Buffer }>(
         `select h.id::text, to_json(h.at) #>> '{}' as at, u.email as by, h.via, h.action, h.payload
            from tabloom.history h join tabloom.users u on u.id = h.user_id
           where h.database_id = $1 and h.table_oid = $2 and h.row_id = $3 and h.action = 'update' order by h.id desc limit 300`,
-        [database, await tableOid(target, cat, from), String(id)])
+        [database, oid, String(id)])
+      const rows = all.filter((r) => own(String(id), r.id))
       const read = await this.#read(target, cat, from, database, rows)
       const batches = await this.#batches(target, cat, from, database, 50)
       found.push(...rows.flatMap(({ payload: _, ...entry }, i) => { const c = read[i]!.find((x) => x.field === f.name); const file = batches.find((b) => holds(b.edits, entry.id))?.file; return c ? [{ ...entry, ...(file !== undefined && { file }), changes: [{ ...c, field: f.cell!.value }] }] : [] }))
@@ -258,7 +315,8 @@ export class RowHistory {
   /** 只留讀取者看得到、現在還在的；rows 是最新的在前面。 */
   async #edits(target: Db, cat: Catalog, table: Table, database: string, rows: SavedUpdate[]): Promise<TableEdit[]> {
     const found = new Map((await getRows(target, cat, table, [...new Set(rows.map((r) => r.row))])).map((r) => [r.id, r]))
-    const seen = rows.filter((r) => found.has(r.row))
+    const own = await this.#starts(database, await tableOid(target, cat, table), [...found.keys()].map(String))
+    const seen = rows.filter((r) => found.has(r.row) && own(r.row, r.id))
     const read = await this.#read(target, cat, table, database, seen)
     const later = new Set<string>()
     return seen.flatMap(({ payload: _, ...entry }, i) => {
@@ -279,7 +337,8 @@ export class RowHistory {
         where h.database_id = $1 and h.table_oid = $2 and h.action = 'insert' order by h.id desc limit 300`,
       [database, await tableOid(target, cat, table)])
     const found = new Map((await getRows(target, cat, table, [...new Set(rows.map((r) => r.row))])).map((r) => [r.id, r]))
-    return rows.flatMap((r) => { const row = found.get(r.row); return row ? [{ ...r, name: nameOf(table, row) }] : [] })
+    const own = await this.#starts(database, await tableOid(target, cat, table), [...found.keys()].map(String))
+    return rows.flatMap((r) => { const row = own(r.row, r.id) ? found.get(r.row) : undefined; return row ? [{ ...r, name: nameOf(table, row) }] : [] })
   }
 
   /**
@@ -381,6 +440,14 @@ export class RowHistory {
 
     await nameLinks(target, cat, table, edits.flat())
     return edits.map((e) => e.filter((c) => c.before !== c.after))
+  }
+
+  #batch(payload: Buffer, database: string): { file: string; added: Packed; edits: Packed } | null {
+    try {
+      return JSON.parse(this.#secrets.decrypt(payload, database))
+    } catch {
+      return null
+    }
   }
 
   #open(payload: Buffer, database: string): Change[] {

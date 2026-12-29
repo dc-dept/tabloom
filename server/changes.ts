@@ -79,12 +79,12 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
       const { rows, undo, skipped } = await updateRows(tx, cat, table, change.update ?? [], log)
       if (merging && skipped) throw new UserError(CHANGED, 409)
       const restored = change.restore?.length ? await trash.restore(tx, cat, table, change.restore, owner) : []
-      rows.push(...await getRows(tx, cat, table, restored))
+      rows.push(...await getRows(tx, cat, table, restored.map((r) => r.id)))
       await guard(tx, table, log)
       if (!merging) { await carry(); await drop() }
-      log.push(...restored.map((id) => ({ id, action: 'restore' as const })), ...remove.map((id) => ({ id, action: 'delete' as const })))
+      log.push(...restored.map((r) => ({ ...r, action: 'restore' as const })), ...remove.map((id) => ({ id, action: 'delete' as const })))
       logged.push(...await history.save(tx, cat, table, log, owner))
-      return { rows, skipped, undo: kept && { update: undo, remove: restored, restore: kept, ...(others.length && { others }), ...(change.same && { same: change.same }) } }
+      return { rows, skipped, undo: kept && { update: undo, remove: restored.map((r) => r.id), restore: kept, ...(others.length && { others }), ...(change.same && { same: change.same }) } }
     })
   } catch (e) {
     if (kept?.length) await trash.forget(kept, owner)
