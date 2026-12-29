@@ -43,8 +43,8 @@ export class Deliveries {
   /** 每週整理只有能修改資料的人看得到內容。 */
   async #people(database: string, view: string | null) {
     const { rows } = await this.#db.query<{ id: string; email: string }>(
-      `select u.id::text, u.email from tabloom.members m join tabloom.users u on u.id = m.user_id
-        where m.database_id = $1 and m.username is not null and u.active and ($2 or m.access is distinct from 'view') order by u.email`, [database, view !== null])
+      `select u.id::text, u.email from tabloom.members m join tabloom.users u on u.id = m.user_id left join tabloom.shares s on s.id = m.share_id
+        where m.database_id = $1 and coalesce(s.username, m.username) is not null and u.active and ($2 or coalesce(s.access, m.access) is distinct from 'view') order by u.email`, [database, view !== null])
     return rows
   }
 
@@ -125,7 +125,7 @@ export class Deliveries {
 
   /** 每分鐘執行一次。停機錯過的，啟動後補送最近的一次。 */
   async tick(now = new Date(), pauses = [5_000, 30_000]) {
-    const { rows } = await this.#db.query<Row>(`select ${COLUMNS} ${FROM}`)
+    const { rows } = await this.#db.query<Row>(`select ${COLUMNS} ${FROM} where d.state <> 'archived'`)
     for (const r of rows) {
       const due = lastDue(r, localTime(now, r.zone))
       if (r.sent_on >= due) continue

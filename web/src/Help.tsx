@@ -3,7 +3,7 @@ import { doneText } from './next.ts'
 import { useCards } from './phone.ts'
 import { canArrange, type Database, type Table } from '../../shared/types.ts'
 
-export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTable' | 'templates' | 'members' | 'accounts' | 'myKeys' | 'users' | 'relations'
+export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTable' | 'templates' | 'members' | 'accounts' | 'myKeys' | 'users' | 'relations' | 'about' | 'platform'
 
 interface Guide {
   title: string
@@ -72,6 +72,7 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
     shared && !!table?.primaryKey && { title: '請每個人確認自己的資料', point: '[aria-label=表格選項]', steps: ['表格裡要有「人員」欄位，或名稱是 email 的欄位，才知道每一筆是誰的。', '按表格名稱旁的「更多 ⋯」，選「請每個人確認自己的資料」，再把連結貼到群組。', '每個人打開連結先看到自己那幾筆，按「都對」或寫下哪裡要改；你在同一個地方看得到誰還沒回覆。'] },
     shared && { title: '讓大家知道內容是最新的', point: '[aria-label=表格選項]', steps: ['按表格名稱旁的「更多 ⋯」，選「定期確認內容」，挑選多久一次、由誰負責。', `到期時${list}的「提醒」會請他再看一遍，沒問題就按「內容都對」。`, '來查的人在表格名稱旁看得到哪一天確認過。'] },
     !!table && !!doneText(table) && { title: '做完一次，排下一次', steps: [cards ? '點一下那張卡片打開它。' : '在最左邊勾選做完的那幾筆。', `按下面的「${doneText(table)}」，選隔多久，日期就會往後排。排錯了可以復原。`] },
+    shared && !!table?.primaryKey && { title: '狀態改了，自動通知或接著下一步', point: '[aria-label=表格選項]', steps: ['按表格名稱旁的「更多 ⋯」，選「自動通知、自動新增」。', '選什麼情況，例如「狀態」是「完成」。', `勾選要通知誰，或要在哪張表新增一筆，每一欄填什麼會先幫你猜好。${database.owner ? '也可以通知其他系統。' : ''}`, `被通知的人在${list}的「提醒」看得到，按了就打開那一筆。`] },
     shared && { title: '快到期時提醒我', point: guide('remind'), steps: [`按「提醒」${tucked}，挑選日期欄位和幾天前要提醒。`, `之後打開 tabloom，${cards ? list : '左上角'}就會寫著有幾筆快到期。`, database.owner && '不想每天打開：在那個提醒的畫面按「自動送到 Teams」，工作天就會自動送到你選的頻道。'].filter(Boolean) },
     shared && database.owner && { title: '固定把報告送給同事', point: guide('views'), steps: ['打開一份報告，按上面的「定時送到 Teams 或 email」。還沒有報告的話，按「＋ 圖表、報告、日曆、更多」，選「報告」。', '選每週或每月、哪一天、幾點，再選 Teams 頻道或要寄給誰。下面看得到會送出什麼，只有摘要和連結。', '「要處理的」裡的每週整理也能這樣送：按「定時送出」。'] },
   ]
@@ -101,6 +102,10 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
       title: '多記一項內容', point: guide('add-field'),
       steps: [`按${cards ? '資料最下面' : '表格右邊'}的「＋ 新增欄位」，取個名稱、選好類型。`, '類型選「單選」，之後就用挑的，不會打錯；也可以從另一張表挑選，或自動計算：表裡有數量、單價（在另一張表也可以），名稱打「金額」就會算好。原本打字的欄位也能改成從另一張表挑選。', `之後要改，${cards ? '先按下面的「改看表格」，再' : ''}按欄位的名稱，選「改名稱、類型或選項」。`],
     },
+    !!table?.can.alter && database.owner && !!table.primaryKey && {
+      title: '重要的內容要先問過才能改', point: '[aria-label=表格選項]',
+      steps: ['按表格名稱旁的「更多 ⋯」，選「修改要先經過同意」，挑哪幾欄、誰可以同意。', `同事改了會先送出，表上維持原本的內容。${side}「要處理的」，按「同意」才會換，或寫下原因退回。`],
+    },
     !!table && {
       title: '看表格怎麼連在一起', open: { action: 'relations', label: '打開關係圖' },
       steps: [`${cards ? '按左上角的「☰ 所有表格」，再按' : '按左上角'}資料庫名稱旁的「⋯」，選「表格之間的關係」，看每張表記了什麼、和誰連在一起。`,
@@ -113,7 +118,7 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
         <li><b>可以看</b>：只查資料。大部分的人選這個就夠。</li>
         <li><b>可以改</b>：一起新增、修改和刪除資料。</li>
         <li><b>可以改，也能建立新表</b>：還能放進自己的清單，並管理自己建立的表。</li>
-      </ul></>, '把產生的連結傳給對方。之後隨時能換權限，也能藏起某些表。'],
+      </ul></>, '把產生的連結傳給對方。之後隨時能換權限，也能藏起某些表，或只給用到某一天。', '要給整個部門時選「整個部門或群組」，之後有人加入或離開，看不看得到會自己跟著變。', '還不能看的同事打開你給的連結就能申請，這裡會出現數字，按同意就好。'],
     },
     {
       title: '讓我的 AI 助理查資料、幫忙改', open: { action: 'myKeys', label: '打開「讓我的 AI 幫忙」' },
@@ -124,6 +129,8 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
       steps: ['選「AI 助理或其他系統」，勾選它看得到哪些表格。', '把金鑰交給管理那個 AI 助理或系統的人。它只能查，讀到的就是這裡最新的資料，不必另外匯出。',
         `名稱看不出意思的欄位，按${cards ? '表格名稱旁的「更多 ⋯」' : '那一欄的名稱'}，選「寫說明」，AI 才不會猜錯。`],
     },
+    database.owner && { title: '不再需要這整份資料', open: { action: 'about', label: '關於這個資料庫' }, steps: ['先按「停用」：大家還看得到，但不能改，還要用的人可以告訴你。', '過了期限沒有人要用，再「封存」，就打不開了。資料一直都在，隨時可以恢復。', '真的不要了，封存一段時間後才能刪除。系統只會提醒你，不會自動停用或刪除。'] },
+    admin && { title: '看每個資料庫由誰負責、有沒有問題', open: { action: 'platform', label: '打開「平台總覽」' }, steps: ['每個資料庫的負責人、大小、多久沒人用，以及要處理的事都在同一頁，要先處理的排在最前面。', '按「複製訊息」，貼給負責人就好。', '這裡看不到表格的內容；停用與刪除由負責人決定。'] },
     admin && { title: '同事忘記密碼', open: { action: 'users', label: '打開「使用者」' }, steps: [`${cards ? '按左上角的「☰ 所有表格」，在最下面的' : '在左下角的'}「使用者」輸入對方的 email，按「產生連結」。`, '把連結傳給對方，重新設定密碼。'] },
   ]
   const kept = (list: (Guide | false)[]) => list.filter((g) => g !== false)

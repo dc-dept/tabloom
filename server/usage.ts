@@ -18,7 +18,9 @@ const DONE: Record<string, string | ((body: any) => string | null)> = {
   [`PUT ${TABLE}/rollups`]: (b) => (b.was ? null : 'field'),
   [`POST ${TABLE}/views`]: (b) => (b.config?.remind ? 'remind' : (b.kind ?? 'grid') === 'grid' ? null : 'view'),
   [`POST ${TABLE}/rules`]: 'rule',
+  [`POST ${TABLE}/automations`]: 'automate',
   [`PUT ${TABLE}/check`]: 'check',
+  [`PUT ${TABLE}/gate`]: 'gate',
   [`PUT ${TABLE}/ask`]: 'ask-people',
   [`POST ${TABLE}/ask/answers`]: 'answer',
   [`POST ${TABLE}/reports`]: 'report',
@@ -66,7 +68,7 @@ export class Usage {
          cross join lateral (select case
            when u.created_at > now() - interval '1 day' then 'new'
            when exists (select from tabloom.members m where m.user_id = u.id)
-            and not exists (select from tabloom.members m where m.user_id = u.id and m.access is distinct from 'view') then 'reader'
+            and not exists (select from tabloom.members m left join tabloom.shares s on s.id = m.share_id where m.user_id = u.id and coalesce(s.access, m.access) is distinct from 'view') then 'reader'
            else 'keeper' end as who) w
         group by w.who, i.event
        on conflict (day, who, event) do update set n = now.n + excluded.n, seconds = now.seconds + excluded.seconds`,

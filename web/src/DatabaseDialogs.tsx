@@ -6,6 +6,7 @@ import { columnsText, LimitDialog } from './LimitDialog.tsx'
 import { useAction } from './dialogs.tsx'
 import { conditionText } from './format.ts'
 import { findHref } from './place.ts'
+import { asMember, endOf, GroupRow, Requests, ShareGroup, TablePicker, untilText, UntilPicker } from './Sharing.tsx'
 import { copyToClipboard, Dialog, isComposing } from './ui.tsx'
 
 /** 從 postgres://… 連線字串取出各欄位；不是連線字串時回傳 null。 */
@@ -90,12 +91,14 @@ export const names = (list: string[]) => `「${list.join('」、「')}」`
 export const leftoverText = (roles: string[]) => `資料庫帳號${names(roles)}刪不掉，請資料庫管理者刪除。同事已經無法從 tabloom 使用，但直接連線的程式在刪除前仍然連得進來。`
 
 /** 從貼上的內容找出 email，可以是一欄 Excel、逗號隔開，或「姓名 <email>」。 */
-const emailsIn = (text: string) => [...new Set((text.match(/[^\s@<>,;、，；"'()（）]+@[^\s@<>,;、，；"'()（）]+/g) ?? []).map((e) => e.toLowerCase()))]
+export const emailsIn = (text: string) => [...new Set((text.match(/[^\s@<>,;、，；"'()（）]+@[^\s@<>,;、，；"'()（）]+/g) ?? []).map((e) => e.toLowerCase()))]
+
+export const linkOf = (token: string) => `${location.origin}/#invite/${token}`
 
 /** 先填好要邀請誰、只給看哪張表。 */
 export interface InviteStart { emails: string[]; only?: string; /** 先選好可以做什麼。 */ access?: Access }
 
-export function MembersDialog({ start, database, tables, me, company, onHanded, onAccounts, onClose }: { start?: InviteStart; database: Database; tables: Table[]; me: Me; company: boolean; /** 已經交給別人管理。 */ onHanded: () => void; /** 改成給程式使用的帳號。 */ onAccounts: () => void; onClose: () => void }) {
+export function MembersDialog({ start, database, tables, me, company, onGroups, onHanded, onAccounts, onClose }: { start?: InviteStart; database: Database; tables: Table[]; me: Me; company: boolean; /** 系統管理員管理有哪些群組。 */ onGroups: () => void; /** 已經交給別人管理。 */ onHanded: () => void; /** 改成給程式使用的帳號。 */ onAccounts: () => void; onClose: () => void }) {
   const [data, setData] = useState<Members | null>(null)
   const [typed, setTyped] = useState(start?.emails.join('\n') ?? '')
   const emails = emailsIn(typed)
@@ -104,6 +107,9 @@ export function MembersDialog({ start, database, tables, me, company, onHanded, 
   const [done, setDone] = useState(0)
   const [links, setLinks] = useState<{ email: string; url: string }[]>([])
   const [access, setAccess] = useState<Access>(start?.access ?? 'view')
+  /** 分享給整個群組，不是一個一個邀請。 */
+  const [whole, setWhole] = useState(false)
+  const [day, setDay] = useState('')
   const [ownAccount, setOwnAccount] = useState(false)
   const [link, setLink] = useState<{ email: string; url: string } | null>(null)
   const [message, setMessage] = useState('')
@@ -116,7 +122,6 @@ export function MembersDialog({ start, database, tables, me, company, onHanded, 
 
   const load = useCallback(() => account.members(database.id).then(setData), [database.id])
   const list = useAction(load, () => {})
-  const linkOf = (token: string) => `${location.origin}/#invite/${token}`
   const showLink = (to: string, token: string) => { setLinks([]); setLink({ email: to, url: linkOf(token) }) }
   const unshared = (tables: string[]) => (tables.length ? `你的資料庫帳號不能完整分享${names(tables)}，請資料庫管理者開放。` : '')
   const add = useAction(async () => {
@@ -125,12 +130,13 @@ export function MembersDialog({ start, database, tables, me, company, onHanded, 
     const made: { email: string; url: string }[] = [], ready: string[] = [], failed: string[] = [], notShared = new Set<string>(), before: string[] = []
     for (const email of emails) {
       try {
-        const r = await account.addMember(database.id, email, own ? null : access)
+        const r = await account.addMember(database.id, email, own ? null : access, hidden, day ? endOf(day) : undefined)
         r.unshared.forEach((t) => notShared.add(t))
         if (r.restored?.length) before.push(email)
-        // 先藏好不給看的，才拿得到連結。
-        if (!own && hidden.length) {
-          const { userId } = (await account.members(database.id)).members.find((m) => m.email === email)!
+        // 新加入的在伺服器就藏好了；已經是成員的另外設定。
+        const member = data?.members.find((m) => m.email === email && m.access)
+        if (!own && member) {
+          const { userId } = member
           for (const table of hidden) await account.setLimit(database.id, userId, table, { match: 'all', filters: [], hidden: true })
         }
         if (r.token) made.push({ email, url: linkOf(r.token) })
@@ -146,6 +152,7 @@ export function MembersDialog({ start, database, tables, me, company, onHanded, 
     setMessage([ready.length > 0 && `${ready.length > 3 ? `${ready.length} 位` : ready.join('、')} ${hosted ? `從平台打開 tabloom（${HOME}）` : '登入'}後就會看到「${database.name}」${own ? '，並輸入自己的資料庫帳號' : ''}。`, before.length > 0 && `${before.length > 3 ? `${before.length} 位` : before.join('、')} 以前加入過，沿用當時看得到的範圍；這段時間新增或改過的表格先藏起來，請在下面的清單確認。`, unshared([...notShared])].filter(Boolean).join(''))
     setTyped(failed.length ? failed.map((f) => f.split('：')[0]).join('\n') : '')
     setOwnAccount(false)
+    setDay('')
     await load()
     if (failed.length) throw new Error(`有 ${failed.length} 位沒有邀請成功。${failed.slice(0, 5).join('；')}`)
   }, () => {})
@@ -161,10 +168,13 @@ export function MembersDialog({ start, database, tables, me, company, onHanded, 
   useEffect(() => { list.run() }, [load])
 
   if (limiting) return <LimitDialog database={database.id} member={limiting} tables={tables} onDone={load} onClose={() => setLimiting(null)} />
-  if (handing && data) return <HandOverDatabase start={typeof handing === 'string' ? handing : undefined} database={database} members={data.members} canStay={data.canCreateAccounts} onClose={() => setHanding(false)} onDone={onHanded} />
+  const told = async (text: string) => { setMessage(text); await load() }
+  if (handing && data) return <HandOverDatabase start={typeof handing === 'string' ? handing : undefined} database={database} members={[...data.members, ...data.groups.flatMap((g) => g.people.map((p): Member => ({ ...asMember(g), userId: p.id, email: p.email })))]} canStay={data.canCreateAccounts} onClose={() => setHanding(false)} onDone={onHanded} />
   return (
     <Dialog use="invite" wide title={`邀請同事使用「${database.name}」`} onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
+      {data?.canCreateAccounts && <Requests database={database.id} tables={tables} onDone={told} />}
+      {data?.canCreateAccounts && <div className="way" role="group" aria-label="分享給誰"><button type="button" aria-pressed={!whole} onClick={() => setWhole(false)}>一位或幾位同事</button><button type="button" aria-pressed={whole} onClick={() => setWhole(true)}>整個部門或群組</button></div>}
+      {whole ? <ShareGroup database={database.id} tables={tables} shared={data!.groups} admin={me.admin} onManage={onGroups} onDone={told} /> : <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
         <label>同事的 email（可以一次貼上很多個）
           <textarea autoFocus required inputMode="email" rows={Math.min(6, Math.max(1, typed.split('\n').length))} value={typed} onChange={(e) => setTyped(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !isComposing(e)) { e.preventDefault(); e.currentTarget.form!.requestSubmit() } }} /></label>
@@ -180,15 +190,8 @@ export function MembersDialog({ start, database, tables, me, company, onHanded, 
               </select>
               <span className="hint">{own ? '看得到什麼、能不能修改，由對方自己的帳號決定。' : `${access === 'view' ? '不確定就先選這個，之後隨時能換。' : ''}之後新增的表格也看得到，建立時可以選誰看不到。`}</span>
             </label>
-            {tables.length > 1 && !own && (
-              <details className="which" open={!!start?.only || undefined}>
-                <summary>看得到哪些表格：{hidden.length ? `${tables.filter((t) => !hidden.includes(t.name)).length} 張，共 ${tables.length} 張` : `全部 ${tables.length} 張`}（更改）</summary>
-                {tables.length > 2 && <p><button type="button" className="link" onClick={() => setHidden(hidden.length ? [] : tables.filter(hideable).map((t) => t.name))}>{hidden.length ? '全部都勾' : '全部不勾，只勾要給的'}</button></p>}
-                <div className="choices-list">{tables.map((t) => (
-                  <label key={t.name} className="toggle"><input type="checkbox" checked={!hidden.includes(t.name)} disabled={!hideable(t)} onChange={(e) => setHidden(e.target.checked ? hidden.filter((n) => n !== t.name) : [...hidden, t.name])} />{t.name}</label>
-                ))}</div>
-              </details>
-            )}
+            {!own && <TablePicker tables={tables} hidden={hidden} open={!!start?.only} onChange={setHidden} />}
+            <UntilPicker day={day} onChange={setDay} />
             <details>
               <summary>進階設定</summary>
               <label className="toggle"><input type="checkbox" checked={ownAccount} onChange={(e) => setOwnAccount(e.target.checked)} />對方已經有自己的 PostgreSQL 帳號，要用那個帳號連線</label>
@@ -197,7 +200,7 @@ export function MembersDialog({ start, database, tables, me, company, onHanded, 
           )}
         {(add.error || list.error) && <p className="error" role="alert">{add.error || list.error}</p>}
         <div className="actions"><button className="primary" disabled={add.busy || !data}>{add.busy ? (emails.length > 1 ? `邀請中 ${done}／${emails.length}` : '邀請中…') : emails.length > 1 ? `邀請 ${emails.length} 位` : '邀請'}</button></div>
-      </form>
+      </form>}
       {link && (
         <InviteLink {...link} company={company}>
           {invited?.access && !invited.limits.length && tables.length > 1 && <p>對方看得到全部 {tables.length} 張表格。<button type="button" className="link" onClick={() => setLimiting(invited)}>先藏起某些表格</button></p>}
@@ -208,6 +211,7 @@ export function MembersDialog({ start, database, tables, me, company, onHanded, 
       {message && <p className="notice" role="status">{message}</p>}
       {left && tables.length > 0 && <p className="notice" role="status">已經移除 {left}。他負責的資料還留著，要換人的話：<button className="link" onClick={() => { location.hash = findHref(database.id, left); onClose() }}>看哪些資料寫著他</button></p>}
       <ul className="people">
+        {data?.groups.map((g) => <GroupRow key={g.id} database={database.id} group={g} sees={seesText(asMember(g), tables)} broken={g.limits.some((l) => !l.active)} onLimit={() => { setMessage(''); setLimiting(asMember(g)) }} onDone={told} />)}
         {data?.members.map((m) => (
           <li key={m.userId}>
             <span className="ellipsis" title={m.email}>
@@ -217,6 +221,8 @@ export function MembersDialog({ start, database, tables, me, company, onHanded, 
                   {me.admin && <button className="link" onClick={() => void account.invite(m.email, false).then((t) => showLink(m.email, t), (e: Error) => setMessage(e.message))}>重新產生</button>}
                 </small>
               )}
+              {m.until && <small className="hint">可以用到 {untilText(m.until)}{m.access && <button className="link" aria-label={`${m.email} 不設期限`} onClick={() => void account.setAccess(database.id, m.userId, m.access!, null).then(load, (e: Error) => setMessage(e.message))}>不設期限</button>}</small>}
+              {m.group && <small className="hint">也在「{m.group}」，但照這裡的設定<button className="link" aria-label={`${m.email} 改成跟著群組`} onClick={() => void account.followGroup(database.id, m.userId).then((l) => told(l.length ? leftoverText(l) : `${m.email} 改成和「${m.group}」其他人一樣了。`), (e: Error) => setMessage(e.message))}>改成跟著群組</button></small>}
             </span>
             {m.owner || !m.access
               ? <span className="hint">{m.owner ? '管理者' : m.connected ? '使用自己的帳號' : '尚未輸入帳號'}</span>
@@ -293,11 +299,11 @@ function seesText({ limits }: Member, tables: Table[]) {
 }
 
 /** 很多位的連結：每個人不同，整份複製到 Excel 或信件合併。 */
-function InviteLinks({ links, company }: { links: { email: string; url: string }[]; company: boolean }) {
+export function InviteLinks({ links, company, text = `已經邀請 ${links.length} 位。` }: { links: { email: string; url: string }[]; company: boolean; text?: string }) {
   const [copied, setCopied] = useState(false)
   return (
     <div className="notice" role="status">
-      <strong>已經邀請 {links.length} 位。</strong>
+      <strong>{text}</strong>
       {company ? <span>他們可以直接打開 {hosted ? HOME : location.origin}，用公司帳號登入，不必個別傳連結。</span>
         : <span>每個人的連結不同，3 天內有效，只能用一次。tabloom 不會自動寄信，請複製整份清單，貼到 Excel 再分別傳給他們。</span>}
       <button type="button" onClick={() => { if (copyToClipboard(hosted ? HOME : company ? location.origin : links.map((l) => `${l.email}\t${l.url}`).join('\n'))) setCopied(true) }}>{copied ? '已複製' : company ? '複製網址，貼到群組' : `複製 ${links.length} 個人的連結`}</button>
@@ -341,7 +347,7 @@ export function RemoveButton({ label, text, confirm, action }: { label: string; 
   )
 }
 
-export function UsersDialog({ me, company, onClose }: { me: Me; company: boolean; onClose: () => void }) {
+export function UsersDialog({ me, company, onGroups, onClose }: { me: Me; company: boolean; onGroups: () => void; onClose: () => void }) {
   const [users, setUsers] = useState<User[]>([])
   const [email, setEmail] = useState('')
   const [admin, setAdmin] = useState(false)
@@ -358,7 +364,7 @@ export function UsersDialog({ me, company, onClose }: { me: Me; company: boolean
 
   return (
     <Dialog title="使用者" onClose={onClose}>
-      <p className="hint">這裡管理誰能登入。誰看得到、改得了哪些資料，在左邊的「邀請同事、設定權限」。</p>
+      <p className="hint">這裡管理誰能登入。誰看得到、改得了哪些資料，在左邊的「邀請同事、設定權限」。要一次分享給整個部門，先<button className="link" onClick={onGroups}>建立群組</button>。</p>
       <ul className="people">
         {users.map((u) => (
           <li key={u.id}>

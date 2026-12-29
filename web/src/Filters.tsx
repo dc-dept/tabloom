@@ -21,6 +21,8 @@ const changeOp = (f: Filter, op: FilterOp): Filter =>
 
 /** 替共用金鑰設定範圍；它不是任何人，所以不能選「是這位同事」。 */
 export const A_KEY = '金鑰'
+/** 不是某一個人，所以沒有「是他本人」；群組的名稱由 asMember 決定。 */
+const nobody = (who: string) => who === A_KEY || who.startsWith('群組「')
 
 /** 一組條件。who 有值時是替別人設定範圍：「是我自己」指的是他，也不能用每天會變的條件。 */
 export function Filters({ text, fields, value: { match, filters }, who, onDone, onChange }: {
@@ -105,7 +107,7 @@ export function ConditionInputs({ fields, value: f, who, onDone, onChange: setFi
         {fields.map((x) => <option key={x.name}>{x.name}</option>)}
       </select>
       <select aria-label="條件" data-alone={!opNeedsValue(f.op) || undefined} data-long={opLabel(tick ? 'is' : f.op, field.kind).length > 6 || undefined} value={tick ? 'is' : f.op} onChange={(e) => setFilter(changeOp(f, e.target.value as FilterOp))}>
-        {[...OPS[field.kind], ...(OPS[field.kind].includes(f.op) ? [] : [f.op])].filter((op) => (op !== 'oneOf' || !tick) && (!who || !['within', 'past', 'during', 'notDuring', ...(who === A_KEY ? ['isMe'] : [])].includes(op))).map((op) => <option key={op} value={op}>{who && op === 'isMe' ? '是這位同事' : opLabel(op, field.kind)}</option>)}
+        {[...OPS[field.kind], ...(OPS[field.kind].includes(f.op) ? [] : [f.op])].filter((op) => (op !== 'oneOf' || !tick) && (!who || !['within', 'past', 'during', 'notDuring', ...(nobody(who) ? ['isMe'] : [])].includes(op))).map((op) => <option key={op} value={op}>{who && op === 'isMe' ? '是這位同事' : opLabel(op, field.kind)}</option>)}
       </select>
       {spans(f.op) ? (
         <select aria-label="哪段時間" value={f.value} onChange={(e) => setFilter(e.target.value === OWN ? { field: f.field, op: 'gte' } : { ...f, value: e.target.value })}>

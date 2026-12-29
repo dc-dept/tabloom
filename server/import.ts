@@ -12,7 +12,7 @@ import { quote, type Db } from './db.ts'
 import type { Entry } from './history.ts'
 import { UserError } from './errors.ts'
 import { filled, keyOf } from './rules.ts'
-import { labelOf, oddValue, valueExpr, saveCells, getRows } from './rows.ts'
+import { getRows, holdAdd, holdsAdd, labelOf, oddValue, saveCells, valueExpr } from './rows.ts'
 import { addField, createTable } from './schema.ts'
 
 export interface ImportRequest {
@@ -157,6 +157,11 @@ export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
     // 看不到必填的欄位時也不能新增；先擋下，才不會由資料庫說出那個欄位的名稱。
     if (at.length && !table.can.insert) throw new UserError(`你不能在「${table.name}」新增資料。`, 403)
     await checkUnique(tx, cat, table, fields, columns, raw, at, true, place)
+    if (holdsAdd(table)) {
+      if (at.length > MAX_CHANGES) throw new UserError(`在「${table.name}」新增要先經過同意，一次最多送出 ${MAX_CHANGES.toLocaleString()} 筆，請把檔案分成幾份。`)
+      for (const i of at) await holdAdd(tx, cat, table, Object.fromEntries(fields.map((f, c) => { const v = columns[c]![i] ?? null; return [f.name, f.kind === 'checkbox' ? v === 'true' : v] })))
+      return []
+    }
     const ids = await insertAll(tx, cat, table, fields, columns, at)
     for (const id of ids ?? []) fresh.push(id)
     return ids && ids.length <= MAX_CHANGES ? ids : null

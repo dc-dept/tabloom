@@ -1,13 +1,13 @@
 import pg from 'pg'
 import { CODE_NAME, csvLine } from '../shared/csv.ts'
 import { PICTURE_VALUE } from '../shared/pictures.ts'
-import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, annualMonth, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Formula, type Filter, type Group, type GroupPath, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals, type LinkCounts } from '../shared/types.ts'
+import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, annualMonth, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Formula, type Filter, type Group, type GroupPath, type Numbering, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals, type LinkCounts } from '../shared/types.ts'
 import { groupBy } from '../shared/spread.ts'
 import { formulaSql } from './formulaSql.ts'
 import type { Catalog } from './catalog.ts'
 import { isPooled, quote, type Db } from './db.ts'
 import { decidingColumns } from './deciding.ts'
-import { isPgError, UserError } from './errors.ts'
+import { isPgError, NEEDS_YES, UserError } from './errors.ts'
 import { covered } from './masks.ts'
 
 // SQL 只由系統目錄查到的名稱（加引號）和固定片段組成，使用者的值一律走參數。
@@ -667,7 +667,7 @@ export async function countReminders(db: Db, cat: Catalog, viewer: Viewer): Prom
  * 逐批輸出 CSV，再大的表也不會整份放進記憶體。要在交易裡執行；內容由資料庫存好後就提交，不會一直占著表格。
  * 經過連線池時，提交之後會換一條連線，接不下去，所以留在交易裡讀完；這段時間不能調整這張表格的結構。
  */
-export async function* exportCsv(tx: pg.PoolClient, cat: Catalog, table: Table, q: Selection & { fields: string[] }, viewer: Viewer) {
+export async function* exportCsv(tx: pg.PoolClient, cat: Catalog, table: Table, q: Selection & { fields: string[] }, viewer: Viewer): AsyncGenerator<string, number> {
   const masked = (table.masked ?? []).filter((m) => q.fields.includes(m.name))
   const shown = q.fields.map((name) => masked.find((m) => m.name === name) ?? cat.field(table, name)), fields = shown.filter((f): f is Field => !masked.includes(f as typeof masked[number]))
   if (!shown.length) throw new UserError('請至少顯示一個欄位再匯出。')
@@ -676,7 +676,7 @@ export async function* exportCsv(tx: pg.PoolClient, cat: Catalog, table: Table, 
     if (f.kind === 'datetime') return `to_char(${valueExpr(cat, table, f)}, 'YYYY-MM-DD HH24:MI:SS')`
     return f.kind === 'checkbox' ? `upper(${valueExpr(cat, table, f)}::text)` : textExpr(cat, table, f)
   })
-  yield* streamCsv(tx, {
+  return yield* streamCsv(tx, {
     sql: `select ${[...columns, ...(masked.length ? [`r.${quote(table.primaryKey!)}::text`] : [])].join(', ')} ${from} ${orderBy()}`, values: params.values,
     head: shown.map((f) => f.name), isText: shown.map((f) => masked.includes(f as typeof masked[number]) || isCsvText(f)),
     ...(masked.length && { finish: async (rows) => {
@@ -689,20 +689,22 @@ export async function* exportCsv(tx: pg.PoolClient, cat: Catalog, table: Table, 
 export const isCsvText = (f: Pick<Field, 'kind'>) => !['number', 'checkbox', 'date', 'datetime'].includes(f.kind)
 
 /** 把一句查詢的結果逐批寫成 CSV。finish 是寫出去之前再整理每一批。 */
-export async function* streamCsv(tx: pg.PoolClient, { sql, values, head, isText, finish }: { sql: string; values: unknown[]; head: string[]; isText: boolean[]; finish?: (rows: (string | null)[][]) => Promise<(string | null)[][]> }) {
+export async function* streamCsv(tx: pg.PoolClient, { sql, values, head, isText, finish }: { sql: string; values: unknown[]; head: string[]; isText: boolean[]; finish?: (rows: (string | null)[][]) => Promise<(string | null)[][]> }): AsyncGenerator<string, number> {
   const hold = !isPooled(tx)
   await tx.query(`declare export no scroll cursor ${hold ? 'with' : 'without'} hold for ${sql}`, values)
   if (hold) await tx.query('commit')
   // BOM 讓 Excel 正確辨認中文。
-  let chunk = '\uFEFF' + csvLine(head, head.map(() => true))
+  let chunk = '\uFEFF' + csvLine(head, head.map(() => true)), count = 0
   for (;;) {
     const { rows } = await tx.query<(string | null)[]>({ text: 'fetch 1000 from export', rowMode: 'array' })
     for (const row of finish && rows.length ? await finish(rows) : rows) chunk += csvLine(row, isText)
+    count += rows.length
     yield chunk
     if (rows.length < 1000) break
     chunk = ''
   }
   await tx.query(hold ? 'close export' : 'commit')
+  return count
 }
 
 function writable(table: Table): string {
@@ -847,8 +849,31 @@ async function checkDeciding(db: Db, cat: Catalog, table: Table, values: Record<
   if (field) throw new UserError(`「${field}」決定你看得到「${by.name}」的哪些資料，所以你不能修改。請管理者處理。`, 403)
 }
 
+/** 要同意的修改先收下來，格式不對的馬上說。有限制的人連不到看不到的資料，這裡也要檢查。 */
+export async function holdEdit(db: Db, cat: Catalog, table: Table, row: string, values: Values, expect: Values, same: string[]) {
+  if (!cat.held) throw new UserError(NEEDS_YES, 409)
+  if (!table.can.update) throw new UserError(`你只能查看「${table.name}」。`, 403)
+  prepare(cat, table, values)
+  await checkDeciding(db, cat, table, values)
+  await checkLinks(db, cat, table, values, row)
+  cat.held.push({ table, action: 'edit', row, values, expect, same })
+}
+
+export async function holdAdd(db: Db, cat: Catalog, table: Table, values: Values, number?: Numbering) {
+  if (!cat.held) throw new UserError(NEEDS_YES, 409)
+  if (!table.can.insert) throw new UserError(`你不能在「${table.name}」新增資料。`, 403)
+  const all = { ...values, ...withinLimit(table, values) }
+  prepare(cat, table, all)
+  await checkLinks(db, cat, table, all)
+  cat.held.push({ table, action: 'add', values: all, expect: {}, ...(number && { number }) })
+}
+
+/** 新增的要不要先經過同意。 */
+export const holdsAdd = (table: Table) => !!table.gate?.holds && table.gate.add
+
 /** 新增一筆，回傳編號。 */
 async function addRow(db: Db, cat: Catalog, table: Table, values: Record<string, CellValue>): Promise<string> {
+  if (holdsAdd(table)) throw new UserError(NEEDS_YES, 409)
   const pk = writable(table)
   // 沒有權限時每一欄都不能改，要先說明原因，不能說成是自動產生的。
   if (!table.can.insert) throw new UserError(`你不能在「${table.name}」新增資料。`, 403)
@@ -977,6 +1002,7 @@ export async function writeRows(tx: pg.PoolClient, cat: Catalog, table: Table, i
 /** 依序新增很多筆，回傳編號。 */
 export async function insertRows(tx: pg.PoolClient, cat: Catalog, table: Table, list: Values[]): Promise<string[]> {
   const pk = writable(table)
+  if (list.length && holdsAdd(table)) throw new UserError(NEEDS_YES, 409)
   const runs: { key: string; items: Values[] }[] = []
   for (const values of list) {
     const all = { ...values, ...withinLimit(table, values) }

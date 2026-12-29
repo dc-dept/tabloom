@@ -1,0 +1,147 @@
+// 每個資料庫由誰負責、保留多久、現在到哪一步，以及整個平台的狀況。
+
+/** 使用中 → 停用（只能看）→ 封存（打不開，資料還在）；刪除之後就沒有這個資料庫了。 */
+export type DbState = 'active' | 'readonly' | 'archived'
+export const STATES: Record<DbState, string> = { active: '使用中', readonly: '已停用', archived: '已封存' }
+
+export const SECRECY = { public: '公開', internal: '內部', secret: '機密', top: '極機密' } as const
+export type Secrecy = keyof typeof SECRECY
+
+/** 有沒有規定要保存多久。until 是保存到某一天，在那之前不能刪除。 */
+export type Keep = 'none' | 'until' | 'forever'
+
+/** 系統管理員可以調整的天數。 */
+export interface Policy {
+  /** 這麼久沒人用，就問負責人還要不要。 */
+  idle: number
+  /** 停用多久才能封存；這段時間還要用的人可以反映。 */
+  readonly: number
+  /** 封存多久才能刪除。 */
+  archived: number
+  /** 多久要實際還原一次備份。 */
+  drill: number
+}
+export const POLICY: Policy = { idle: 180, readonly: 30, archived: 90, drill: 180 }
+export const POLICY_RANGE: Record<keyof Policy, [number, number]> = { idle: [30, 3650], readonly: [1, 365], archived: [7, 3650], drill: [7, 730] }
+
+/** 負責人要決定的事。 */
+export type Question = 'idle' | 'expired' | 'archive' | 'delete' | 'objected'
+
+export interface AboutInput {
+  purpose: string
+  secrecy: Secrecy | null
+  keep: Keep | null
+  /** keep 是 until 時的日期。 */
+  keepUntil: string | null
+  /** 成員的編號。 */
+  deputy: string | null
+}
+
+export interface Objection { email: string; note: string; at: string }
+export interface LifeEvent { id: string; name: string; action: LifeAction; who: string | null; note: string; at: string }
+export const ACTIONS = {
+  add: '加入', about: '更新負責人資料', keep: '確認還要留著', readonly: '停用', resume: '恢復使用', archive: '封存', unarchive: '從封存取回，只能看', delete: '刪除全部資料', remove: '移除連線（資料還在 PostgreSQL）',
+  hand: '換人負責', policy: '調整天數', drill: '實際還原過備份',
+} as const
+export type LifeAction = keyof typeof ACTIONS
+
+/** 一打開就問負責人的事。 */
+export interface Asked { id: string; name: string; question: Question; /** 從什麼時候開始沒有人用。 */ since: string }
+
+/** 每位成員都看得到的部分，加上負責人才有的。 */
+export interface About extends AboutInput {
+  id: string
+  name: string
+  manager: string
+  deputyEmail: string | null
+  state: DbState
+  stateAt: string
+  /** 什麼時候可以進行下一步。 */
+  next: string | null
+  policy: Policy
+  /** 負責人停用或封存時寫的原因。 */
+  why: string
+  /** 自己說過還要用。 */
+  mine: string | null
+  /** 能不能改這一頁、決定停用。 */
+  can: { edit: boolean; keep: boolean }
+  /** 只有負責人看得到。 */
+  owner?: {
+    question: Question | null
+    usedAt: string | null
+    changedAt: string | null
+    size: number | null
+    rows: number | null
+    largest: { name: string; size: number }[]
+    outsideAt: string | null
+    objections: Objection[]
+    /** 用自己的資料庫帳號連線的成員。直接連線時，停用與封存擋不住他們。 */
+    own: string[]
+    people: { id: string; email: string }[]
+    exports: { email: string | null; table: string; rows: number; at: string }[]
+    events: LifeEvent[]
+    risks: Risk[]
+    /** 還不能刪除的原因；null 是可以。 */
+    blocked: string | null
+  }
+}
+
+export type RiskCode = 'down' | 'ownerGone' | 'noDeputy' | 'noAbout' | 'question' | 'superuser' | 'leavers' | 'staleKeys' | 'secretOut' | 'outside' | 'exports' | 'connections'
+/** n 是幾個；at 是從什麼時候；text 是補充。 */
+export interface Risk { code: RiskCode; n?: number; at?: string; text?: string }
+/** 會用不了或沒有人能處理的，排在前面。 */
+export const URGENT: RiskCode[] = ['down', 'ownerGone', 'connections', 'superuser']
+
+/** 系統管理員看到的一個資料庫。只有管理用的資訊，沒有表格名稱與內容。 */
+export interface RegistryRow {
+  id: string
+  name: string
+  /** 主機:連接埠/資料庫/schema。 */
+  where: string
+  manager: string
+  managerActive: boolean
+  deputy: string | null
+  /** 代理人現在能不能接手。 */
+  deputyReady: boolean
+  purpose: string
+  secrecy: Secrecy | null
+  keep: Keep | null
+  keepUntil: string | null
+  state: DbState
+  stateAt: string
+  next: string | null
+  question: Question | null
+  usedAt: string | null
+  changedAt: string | null
+  /** 最近 7 天有幾個人用過。 */
+  weekly: number
+  members: number
+  size: number | null
+  /** 和大約 30 天前比，多了多少；資料還不夠久時是 null。 */
+  growth: number | null
+  tables: number | null
+  rows: number | null
+  checkedAt: string | null
+  risks: Risk[]
+}
+
+/** 每一類操作：幾次、幾次沒做成、幾次在一秒內完成、95% 在幾毫秒內。 */
+export interface Speed { kind: SpeedKind; n: number; failed: number; quick: number; p95: number | null }
+export const SPEED = { read: '打開與查詢', write: '存檔與修改', find: '找資料、問問看', load: '匯入與下載', other: '其他（設定、權限等）' } as const
+export type SpeedKind = keyof typeof SPEED
+/** 毫秒；最後一格是更久的。 */
+export const BUCKETS = [100, 300, 1000, 3000, 10_000]
+
+export interface Registry {
+  databases: RegistryRow[]
+  policy: Policy
+  /** 最近 7 天；up 是 0 到 1，剛開始記錄時是 null。 */
+  health: { up: number | null; speeds: Speed[] }
+  /** 每台資料庫伺服器的連線數。 */
+  servers: { host: string; used: number; max: number; version: number }[]
+  /** tabloom 自己的設定、修改紀錄與刪除的資料。 */
+  settingsSize: number
+  people: { active: number; weekly: number; admins: number }
+  backup: { /** 由誰備份：這台 VM、從畫面下載，或資料庫服務。 */ by: 'host' | 'screen' | 'service'; last: string | null; failed: boolean; drill: string | null }
+  events: LifeEvent[]
+}

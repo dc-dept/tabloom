@@ -8,6 +8,7 @@ import { ConfirmDialog } from './dialogs.tsx'
 import { daysLeft, daysText, display, personName, rowTitle } from './format.ts'
 import { findGone, goneText, type Gone } from './gone.ts'
 import { forgetChange, recordFor } from './history.ts'
+import { ApproveList, SentList, sentText, toApprove, useWaiting } from './Gate.tsx'
 import { doneText } from './next.ts'
 import { NextDialog } from './NextDialog.tsx'
 import { linkTo } from './place.ts'
@@ -37,7 +38,7 @@ export function Todo({ db, owner, tables, waiting, advised, onReview, onOpen, on
   const [dues, setDues] = useState<Due[] | null>(null)
   const [asked, setAsked] = useState<AskedOf[]>([])
   const [fixes, setFixes] = useState<{ table: string; count: number }[]>([])
-  const said = toFix(useReports())
+  const said = toFix(useReports()), approving = toApprove(useWaiting().list).length
   const [news, setNews] = useState<News | null>(null)
   const [found, setFound] = useState<{ table: string; suspects: Suspect[] }[]>([])
   const [looked, setLooked] = useState(0)
@@ -101,10 +102,10 @@ export function Todo({ db, owner, tables, waiting, advised, onReview, onOpen, on
   // 做好一件之後，到期的清單會往前遞補。
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>
-    const soon = () => { clearTimeout(timer); timer = setTimeout(() => void readDues().catch(() => {}), 300) }
+    const soon = () => { clearTimeout(timer); timer = setTimeout(() => { void readDues().catch(() => {}); api.news().then(setNews, () => {}) }, 300) }
     addEventListener(CHANGED, soon)
     return () => { clearTimeout(timer); removeEventListener(CHANGED, soon) }
-  }, [readDues])
+  }, [api, readDues])
 
   const settled = (items: SuspectItem[], text: string, undo: () => Promise<void>) => {
     const back = async () => { try { await undo(); setDone((d) => { const next = new Map(d); for (const i of items) next.delete(i.key); return next }) } catch (e) { setError((e as Error).message) } }
@@ -113,10 +114,10 @@ export function Todo({ db, owner, tables, waiting, advised, onReview, onOpen, on
   const change = async (table: Table, c: Change, text: string, items: SuspectItem[] = []) => {
     setError('')
     try {
-      const { undo, skipped } = await api.change(table.name, c)
+      const { undo, skipped, proposed } = await api.change(table.name, c)
       recordFor(db, table.name, undo)
       const back = async () => { if (undo) { await api.change(table.name, undo); forgetChange(db, table.name, undo) } }
-      const said = skipped ? `${text}。其中 ${skipped} 筆剛被別人改過，沒有動` : text
+      const said = proposed ? sentText(proposed, !!undo?.update?.length, table.gate) : skipped ? `${text}。其中 ${skipped} 筆剛被別人改過，沒有動` : text
       if (items.length) settled(items, said, back)
       else setLast({ text: said, undo: undo && (async () => { await back(); setLast({ text: '已改回原本的內容', undo: null }) }) })
     } catch (e) { setError((e as Error).message); throw e }
@@ -139,7 +140,7 @@ export function Todo({ db, owner, tables, waiting, advised, onReview, onOpen, on
   const tipped = open.flatMap((o) => tips.get(o.item.key) ?? []), told = (what: Suggestion['do']) => tipped.filter((t) => t.do === what).length
   const sound = tipped.filter((t) => t.do === 'fix' && !t.unseen && !t.stray).length
   const askAbout = tipped.filter((t) => t.do === 'ask' && !asking.has(t.key)).map((t) => t.key), line = (o: typeof open[number]) => describe(o, tips.get(o.item.key))
-  const work = (dues ?? []).reduce((n, d) => n + d.total, 0) + asked.reduce((n, a) => n + a.rows.length, 0) + fixes.reduce((n, f) => n + f.count, 0) + said.length + toCheck.length + lost.length + waiting.length
+  const work = (dues ?? []).reduce((n, d) => n + d.total, 0) + asked.reduce((n, a) => n + a.rows.length, 0) + fixes.reduce((n, f) => n + f.count, 0) + said.length + approving + toCheck.length + lost.length + waiting.length
   const ready = dues !== null && looked >= mine.length
   const edits = news?.tables.reduce((n, t) => n + new Set(t.edits.map((e) => e.row)).size, 0) ?? 0
 
@@ -157,8 +158,10 @@ export function Todo({ db, owner, tables, waiting, advised, onReview, onOpen, on
           <div className="todo-none"><h2>✓ {failed.length ? '看過的表格沒有要處理的' : '今天沒有要處理的了'}</h2>
             <p className="hint">沒有到期、漏填或看起來打錯的資料。{!tables.some((t) => t.views.some((v) => v.config.remind)) && '想在快到期時看到提醒：打開那張表，按「提醒」。'}</p></div>
         )}
+        <ApproveList db={db} tables={tables} />
+        <SentList db={db} tables={tables} />
         <Weekly db={db} owner={owner} tables={mine} onSeen={onWeek} />
-        {work > 0 && (
+        {work > approving && (
           <section aria-label="要做的事"><h2>要做的事</h2>
             {waiting.map((c) => <Line key={c.id} text={<>{waitingText(c)}</>} action="看過再決定" onClick={() => onReview(c)} />)}
             {(dues ?? []).map((d) => <DueCard key={d.reminder.view} db={db} {...d} onOpen={onOpen} onApply={change} />)}

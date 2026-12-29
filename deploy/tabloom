@@ -8,6 +8,7 @@ usage() {
 
   status               看網站、備份、憑證與磁碟的狀況
   backup               馬上備份
+  drill                把最近的備份還原到旁邊，確認真的打得開；每週自動做一次
   restore 備份檔       回到備份時的內容；現在的內容會先保留
   update               馬上備份並更新
   rollback             換回上一個版本，並暫停自動更新；執行 update 就會恢復
@@ -46,21 +47,28 @@ unpack() {
 
 # 留給 tabloom 讀，備份失敗、憑證快到期時管理員在畫面上就看得到。
 note() {
-  local last cert=null
+  local last cert=null drill=null broken=false
   last=$(find "$backups" -name 'tabloom-*.tar' -printf '%Ts\n' 2>/dev/null | sort -n | tail -1) || true
   [ "$TLS" = internal ] || cert=$(date -d "$(openssl x509 -in certs/cert.pem -noout -enddate | cut -d= -f2)" +%s) || cert=null
   mkdir -p state; chmod 755 state
-  echo "{\"failed\":$1,\"last\":${last:-null},\"cert\":$cert}" > state/host.new
+  [ ! -f state/drilled ] || drill=$(stat -c %Y state/drilled)
+  [ ! -f state/drill-failed ] || broken=true
+  echo "{\"failed\":$1,\"last\":${last:-null},\"cert\":$cert,\"drill\":$drill,\"broken\":$broken}" > state/host.new
   chmod 644 state/host.new; mv state/host.new state/host.json
 }
+
+# 備份的結果照舊，只更新其他的。
+note_again() { note "$(grep -q '"failed":true' state/host.json 2>/dev/null && echo true || echo false)"; }
 
 work=
 undo=
 backing_up=
+drilling=
 finish() {
   local code=$?
   trap - EXIT
   [ -z "$backing_up" ] || note true || true
+  [ -z "$drilling" ] || { docker rm -f tabloom-drill >/dev/null 2>&1; touch state/drill-failed; note_again; } || true
   [ "$code" = 0 ] || [ -z "$undo" ] || "$undo" || true
   [ -z "$work" ] || rm -rf "$work"
   exit "$code"
@@ -97,6 +105,33 @@ backup() {
   find "$BACKUP_COPY" -maxdepth 1 -name 'tabloom-*.tar' -mtime +30 -delete
   echo "已複製到：$BACKUP_COPY/$file"
   backing_up=; note false
+}
+
+# 備份檔完整，不代表還原得回來。在旁邊真的啟動一次、把每一張表讀過一遍，才算數；正在用的資料庫不受影響。
+drill() {
+  local file need free
+  file=$(find "$backups" -name 'tabloom-*.tar' 2>/dev/null | sort | tail -1)
+  [ -n "$file" ] || fail '還沒有備份，先執行 sudo tabloom backup。'
+  mkdir -p state; drilling=yes
+  need=$(($(du -sm db | cut -f1) * 3 / 2 + 1024)); free=$(df -m --output=avail "$dir" | tail -1)
+  [ "$free" -ge "$need" ] || fail "磁碟剩下 $((free / 1024)) GB，還原演練需要 $((need / 1024 + 1)) GB，所以沒有做。"
+  work=$(mktemp -d -p "$dir" tmp.XXXXXX)
+  mkdir "$work/db"
+  tar xf "$file" -C "$work" db.tar.gz
+  unpack "$work/db" < "$work/db.tar.gz"
+  rm "$work/db.tar.gz"
+  docker rm -f tabloom-drill >/dev/null 2>&1 || true
+  # 沒有網路，密碼與連線都碰不到外面。
+  docker run --rm --name tabloom-drill --network none -v "$work/db:/var/lib/postgresql/data" --entrypoint bash "$IMAGE:postgres-17" -euc '
+    log=/tmp/drill.log
+    gosu postgres pg_ctl -D /var/lib/postgresql/data -w -t 1800 -l "$log" -o "-c listen_addresses= -c max_connections=200" start >/dev/null || { tail -20 "$log" >&2; exit 1; }
+    gosu postgres pg_dumpall > /dev/null
+    users=$(gosu postgres psql -X -At -d tabloom -c "select count(*) from tabloom.users")
+    [ "$users" -gt 0 ] || { echo "還原後沒有任何使用者。" >&2; exit 1; }
+    gosu postgres pg_ctl -D /var/lib/postgresql/data -w -m fast stop >/dev/null'
+  rm -rf "$work"; work=
+  drilling=; rm -f state/drill-failed; touch state/drilled; note_again
+  echo "還原演練成功：$(basename "$file") 可以還原，每一張表都讀得出來。"
 }
 
 undo_restore() {
@@ -209,7 +244,7 @@ cert() {
   mv "$work/cert.pem" "$work/key.pem" certs/
   set_env TLS '/certs/cert.pem /certs/key.pem'
   docker compose up -d --no-deps --force-recreate --wait caddy
-  note "$(grep -q '"failed":true' state/host.json 2>/dev/null && echo true || echo false)"
+  note_again
   echo "已換上新的憑證，有效到 $(date -d "$(openssl x509 -in certs/cert.pem -noout -enddate | cut -d= -f2)" +%F)。"
 }
 
@@ -221,6 +256,7 @@ status() {
   [ -z "$container" ] || echo "版本：$(docker inspect -f '{{.Created}}' "$(docker inspect -f '{{.Image}}' "$container")" | xargs -I{} date -d {} '+%F %H:%M') 打包$([ ! -f hold ] || echo '，自動更新暫停中')"
   last=$(find "$backups" -name 'tabloom-*.tar' -printf '%f\n' 2>/dev/null | sort | tail -1)
   echo "最近的備份：${last:-沒有}$([ -n "$BACKUP_COPY" ] && echo "，另外複製到 $BACKUP_COPY" || echo '，只存在這台 VM')"
+  echo "最近的還原演練：$([ -f state/drilled ] && date -r state/drilled +%F || echo '還沒做過')$([ ! -f state/drill-failed ] || echo '，最近一次失敗，執行 sudo tabloom drill 看原因')"
   case $(systemctl is-failed tabloom-nightly.service || true) in
     failed) echo '上次的自動備份與更新：失敗，執行 journalctl -u tabloom-nightly 看原因' ;;
     *) echo "下次的自動備份與更新：$(systemctl show tabloom-nightly.timer -p NextElapseUSecRealtime --value)" ;;
@@ -281,7 +317,7 @@ move() {
 command=${1:-}
 [ $# = 0 ] || shift
 case $command in
-  backup | restore | update | rollback | cert | restart | move | nightly)
+  backup | drill | restore | update | rollback | cert | restart | move | nightly)
     exec 9> /run/lock/tabloom.lock
     flock -n 9 || { echo '另一個 tabloom 指令還在執行，等它完成…'; flock 9; } ;;
 esac
@@ -292,8 +328,9 @@ case $command in
     upgrade ;;
   nightly)
     backup
-    if [ -f hold ]; then echo '自動更新暫停中。'; else upgrade; fi ;;
+    if [ -f hold ]; then echo '自動更新暫停中。'; else upgrade; fi
+    [ -n "$(find state/drilled -mtime -7 2>/dev/null)" ] || drill ;;
   connection) echo "postgres://tabloom_admin:$DATA_PASSWORD@db:5432/data?sslmode=disable" ;;
-  status | backup | restore | rollback | cert | restart | move) "$command" "$@" ;;
+  status | backup | drill | restore | rollback | cert | restart | move) "$command" "$@" ;;
   *) usage; [ -z "$command" ] || exit 1 ;;
 esac

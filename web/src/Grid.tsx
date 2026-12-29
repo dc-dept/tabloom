@@ -5,7 +5,8 @@ import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo,
 import { flushSync } from 'react-dom'
 import { CODE_NAME, parseCsv, toTsv } from '../../shared/csv.ts'
 import { isRoom } from './amount.ts'
-import { canBeUnique, canGroup, isBorrowed, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, canSplitBy, canConnect, type Totals } from '../../shared/types.ts'
+import { canBeUnique, canGate, canGroup, isBorrowed, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, canSplitBy, canConnect, type Totals } from '../../shared/types.ts'
+import { useWaitingCells, WaitingMark } from './Gate.tsx'
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { canSpread, nextColumns, restOfYear, restText } from '../../shared/spread.ts'
 import { canDress, copyText, dressLabel, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
@@ -92,6 +93,8 @@ interface Props {
   /** 不能設定規則時是 null。 */
   onRules: ((field: Field) => void) | null
   onNote: ((field: Field) => void) | null
+  /** 改這一欄要先經過同意；不是管理者時是 null。 */
+  onGate: ((field: Field) => void) | null
   /** 用這一欄拆成另一張表；不能拆時是 null。 */
   onConnect: ((field: Field) => void) | null
   /** 從另一張表挑的欄位改回自己打字；不能調整欄位時是 null。 */
@@ -120,7 +123,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onSettle, onClear, onFixed, onPaste, unplaced, onError, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onBring, onDeleteField, onSort, onReplace, onPart, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
+export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onSettle, onClear, onFixed, onPaste, unplaced, onError, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onBring, onDeleteField, onSort, onReplace, onPart, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onGate, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
   const { rows } = page
   const { db, tables } = useContext(LinkedTables)
   /** 挑好的那一筆可以直接打開；看不到的表格不行。 */
@@ -564,6 +567,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
   const toggle = (id: string) => { const next = new Set(checked); if (!next.delete(id)) next.add(id); onCheck(next) }
   const menuRows = menu && checked.has(menu.row.id!) ? rows.filter((r) => checked.has(r.id!)) : menu ? [menu.row] : []
 
+  const waiting = useWaitingCells(table)
   const line = (row: Row | undefined, r: number) => {
     const painted = row && paintRow(row)
     return (
@@ -645,6 +649,8 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
               <>
                 {row && f.formula?.text && !!row.values[f.name] && <CopyText text={String(row.values[f.name])} />}
                 {sending.has(sendingKey(row, f)) ? <span className="hint">上傳中…</span> : row ? <Cell name={rowTitle(table, row)} field={f} row={row} terms={terms} due={due.has(f.name)} mark={painted && cellPaint(f, row, painted).chip} /> : c === 0 && !selected && <span className="hint new-hint">＋ 在這裡打字新增，按 Tab 填下一格</span>}
+                {row?.id && c === 0 && <WaitingMark at={waiting.get(row.id)} />}
+                {row?.id && <WaitingMark at={waiting.get(`${row.id}\n${f.name}`)} />}
                 {row?.id && unplaced?.has(`${row.id}\n${f.name}`) && <span className="unplaced" title="名單裡還沒有，所以沒有貼上">{unplaced.get(`${row.id}\n${f.name}`)}？</span>}
                 {row?.id && settled?.owe === f && canEdit && !settled.paid.readonly && Number(row.values[f.name]) > 0 && <button type="button" className="link copy-text" tabIndex={-1} title={`把差的補進「${settled.paid.name}」`} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onSettle(row) }}>登記繳清</button>}
                 {row && jumpOf(f, row) && <Jump to={jumpOf(f, row)!} name={display(f, row)} />}
@@ -739,6 +745,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
             {item('隱藏這一欄', onHide)}
             {table.can.alter && item(f.lookup ? `改要從「${f.lookup.link}」帶出哪些欄位` : f.formula || f.rollup ? '修改怎麼算、名稱' : '改名稱、類型或選項', onEditField)}
             {table.can.alter && !f.lookup && !f.primaryKey && !f.readonly && item('刪除這一欄', onDeleteField)}
+            {onGate && !f.readonly && canGate(f) && item('修改要先經過同意', onGate)}
             {onNote && !isBorrowed(f) && !f.primaryKey && f.kind !== 'masked' && item(f.note ? '修改說明' : '寫說明', onNote)}
             {onRules && canBeUnique(f) && item('避免重複或撞期', onRules)}
             {onBring && f.kind === 'link' && !f.lookup && item(`帶出「${f.name}」的其他內容`, onBring)}

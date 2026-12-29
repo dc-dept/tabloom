@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { type Condition, sortIds, splitMulti, type CellValue, type Field, type Row, type Table } from '../../shared/types.ts'
 import { readDate, readNumber, wholePercent } from '../../shared/values.ts'
 import { useApi } from './api.ts'
+import { holdsNew, whoText } from './Gate.tsx'
 import { fromLocalInput, toLocalInput } from './format.ts'
 import { recordFor } from './history.ts'
 import { NewLinked } from './NewLinked.tsx'
@@ -199,7 +200,7 @@ function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, se
   const typed = search.trim()
   // 等這次打的字找完才問，免得把已經有的再加一次；只看得到部分資料的人不知道是不是已經有了。
   const missing = typed !== '' && found?.search === search && !found.choices.some((c) => c.label?.trim().toLowerCase() === typed.toLowerCase())
-  const addable = missing && !!target?.can.insert && !target.limit && !!target.labelField && !target.fields.find((f) => f.name === target.labelField)!.readonly
+  const addable = missing && !holdsNew(target) && !!target?.can.insert && !target.limit && !!target.labelField && !target.fields.find((f) => f.name === target.labelField)!.readonly
   const needs = target?.fields.filter((f) => f.required && f.name !== target.labelField) ?? []
   const closed = needs.filter((f) => f.readonly)
   // 還要填別的時，打的字先記著，等填好才加。
@@ -218,7 +219,7 @@ function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, se
     added(await api.insert(table, { [target!.labelField!]: typed }), typed, use)
   } } : null)
   const form = (use: (c: Choice) => void) => making !== null && <NewLinked table={target!} name={making} needs={needs} twinOf={twinOf} onUse={(c) => { setMaking(null); use(c) }} onClose={() => setMaking(null)} onAdded={(row, name) => { setMaking(null); added(row, name, use) }} />
-  const none = error || (addable && closed.length ? `「${table}」裡沒有。新增時還要填${closed.map((f) => `「${f.name}」`).join('、')}，你不能改這一格，請負責的人先加` : `「${table}」裡沒有符合的`)
+  const none = error || (missing && holdsNew(target) ? `「${table}」裡沒有。新增要先經過${whoText(target!.gate!)}同意，請先到那張表送出` : addable && closed.length ? `「${table}」裡沒有。新增時還要填${closed.map((f) => `「${f.name}」`).join('、')}，你不能改這一格，請負責的人先加` : `「${table}」裡沒有符合的`)
 
   if (multi) {
     const names = splitMulti(label)

@@ -9,6 +9,7 @@ const fine = { failed: false, last: now - DAY / 2, cert: now + 90 * DAY }
 
 test('備份沒做成、磁碟快滿、憑證快到期才提醒', () => {
   expect(judge(fine, 50e9, now)).toEqual({})
+  expect(judge({ ...fine, drill: now, broken: true }, 50e9, now)).toEqual({ drill: true })
   expect(judge({ ...fine, cert: null }, 50e9, now)).toEqual({})
   expect(judge({ ...fine, failed: true }, 50e9, now)).toEqual({ backup: { last: '2026-12-28T12:00:00.000Z' } })
   // 沒有失敗的紀錄，但好幾天沒有備份：VM 當時可能沒開機。

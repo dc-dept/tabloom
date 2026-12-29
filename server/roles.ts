@@ -115,6 +115,15 @@ export async function changePassword(pool: pg.Pool, role: string) {
   return password
 }
 
+/** 封存時讓直接連線的帳號進不來，正在用的也中斷；恢復時密碼不變。 */
+export const setLogin = (pool: pg.Pool, role: string, open: boolean) => transaction(pool, async (tx) => {
+  const r = quote(role)
+  await tx.query(`alter role ${r} ${open ? 'login' : 'nologin'}`)
+  if (open) return
+  await tx.query(`grant ${r} to current_user with inherit true`)
+  await tx.query('select pg_terminate_backend(pid) from pg_stat_activity where usename = $1', [role])
+})
+
 /** 直接連線的程式不必在每張表前面加上 schema。 */
 export const useSchema = (pool: pg.Pool, role: string, schema: string) => pool.query(`alter role ${quote(role)} set search_path to ${quote(schema)}`)
 

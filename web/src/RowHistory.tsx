@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react'
-import { splitMulti, type CellValue, type Field, type FieldEdit, type HistoryEntry, type Row, type Table } from '../../shared/types.ts'
+import { AGREED, splitMulti, type CellValue, type Field, type FieldEdit, type HistoryEntry, type Row, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { MyEmail } from './marks.ts'
 import { display } from './format.ts'
@@ -9,6 +9,11 @@ const when = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 
 const ACTION: Record<HistoryEntry['action'], string> = { insert: '新增了這筆', update: '', delete: '刪除了這筆', restore: '救回了這筆' }
 
 /** 從哪個檔案匯入；沒有檔名時只說是匯入的。 */
+/** 經過誰：AI 的金鑰，或同意的負責人。 */
+/** 自動化新增的（server/automate.ts 的 VIA）。 */
+export const AUTOMATIC = '自動新增'
+export const viaText = (via: string) => (via === AUTOMATIC ? via : isAgreed(via) ? `${via.slice(0, -AGREED.length).split('@')[0]}同意` : `透過「${via}」`)
+export const isAgreed = (via: string | null | undefined) => !!via?.endsWith(AGREED)
 export const fileText = (file: string) => (file ? `匯入自「${file}」` : '匯入的')
 
 export function textOf(field: Field, v: CellValue, { labels }: FieldEdit) {
@@ -49,7 +54,7 @@ export function RowHistory({ table, row, open, onRevert, onRecent }: {
         {entries?.map((e) => {
           const back = e.changes.filter((c) => table.can.update && !table.fields.find((f) => f.name === c.field)!.readonly)
           return (<li key={e.id}>
-            <span className="hint">{when.format(new Date(e.at))}　{e.by === me ? '你' : `同事 ${e.by}`}{e.via && `　透過「${e.via}」`}{e.file !== undefined && `　${fileText(e.file)}`}</span>
+            <span className="hint">{when.format(new Date(e.at))}　{e.by === me ? '你' : `同事 ${e.by}`}{e.via && `　${viaText(e.via)}`}{e.file !== undefined && `　${fileText(e.file)}`}</span>
             {ACTION[e.action] && <span>{ACTION[e.action]}</span>}
             {e.changes.map((c) => {
               const field = table.fields.find((f) => f.name === c.field)!

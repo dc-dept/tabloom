@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Member } from '../../shared/types.ts'
 import { account } from './api.ts'
+import { asMember } from './Sharing.tsx'
 
 const CAN = { view: '只能看', edit: '可以改', create: '可以改' }
 
@@ -18,7 +19,7 @@ export function Audience({ db, manager, hidden, onChange }: {
     let current = true
     Promise.all([account.members(db), account.accounts(db)]).then(([m, a]) => {
       if (!current) return
-      setMembers(m.members.filter((x) => !x.owner))
+      setMembers([...m.groups.map(asMember), ...m.members.filter((x) => !x.owner)])
       setAccounts(a.accounts.map((x) => x.name))
     }, (e: Error) => { if (current) setError(e.message) })
     return () => { current = false }

@@ -1,6 +1,6 @@
 import net from 'node:net'
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import { createPool, isPooled, transaction } from '../server/db.ts'
+import { createPool, isPooled, prepare, transaction } from '../server/db.ts'
 import { explainConnectError } from '../server/errors.ts'
 import { createApp } from '../server/app.ts'
 
@@ -70,4 +70,16 @@ test('連線池拒絕登入時說得出原因，不會說成連線中斷', () =>
   expect(said('no such user: a')).toContain('auth_query')
   expect(said('no such database: x')).toBe('伺服器上沒有這個名稱的資料庫。')
   expect(said('server conn crashed?')).toContain('連線中斷')
+})
+
+test('停用的資料庫只能讀：直接連線與經過連線池都由 PostgreSQL 擋下', async () => {
+  for (const from of [TEST_URL, through.href]) {
+    const reading = createPool({ connectionString: from, onConnect: async (c) => { await prepare(c, true) } })
+    try {
+      await expect(transaction(reading, (tx) => tx.query(`insert into ${SCHEMA}.t values (0, 'x')`))).rejects.toMatchObject({ code: '25006' })
+      expect(await transaction(reading, async (tx) => (await tx.query(`select 名稱 from ${SCHEMA}.t where id = 1`)).rows)).toEqual([{ 名稱: '名1' }])
+    } finally { await reading.end() }
+  }
+  // 共用同一條連線的別人不受影響。
+  await transaction(pool, (tx) => tx.query(`update ${SCHEMA}.t set 名稱 = 名稱 where id = 1`))
 })

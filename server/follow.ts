@@ -52,7 +52,7 @@ export const viewsUse = (views: { config: ViewConfig }[], names: ReadonlySet<str
 
 /** 有沒有任何條件用到這些名稱；多半沒有，不必再往下查。 */
 export async function isUsed(meta: Meta, names: ReadonlySet<string>) {
-  return viewsUse(await meta.views(), names) || (await meta.limitFilters()).some((f) => uses(f, names))
+  return viewsUse(await meta.views(), names) || (await meta.limitFilters()).some((f) => uses(f, names)) || (await meta.automationFilters()).some((f) => uses(f, names))
 }
 
 /** 分出單純改名的，和併進原本就有的名稱的。還有別筆叫原本的名稱，或分成了好幾種，就不知道條件指的是哪一個，兩邊都不算。 */

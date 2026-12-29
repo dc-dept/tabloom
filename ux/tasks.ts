@@ -29,7 +29,7 @@ export interface Task {
   /** 在二十張表、最多十萬筆的資料裡做，見 ux/big.ts。 */
   big?: boolean
   /** 開始前先發生的事。 */
-  before?: (call: (method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, payload?: object, key?: string) => Promise<any>, db: pg.Pool) => Promise<void>
+  before?: (call: (method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, payload?: object, key?: string) => Promise<any>, db: pg.Pool, /** 多請一位可以修改的同事，用他的身分做事。 */ colleague?: (email: string) => Promise<(method: 'GET' | 'POST', path: string, payload?: object) => Promise<any>>) => Promise<void>
   /** 試用者另外用的 AI 助理：收到一句話，用貼給它的設定去做，回傳它說的話。 */
   assistant?: (message: string, call: Parameters<NonNullable<Task['before']>>[0]) => Promise<string>
   /** 最短路徑的步數上限。 */
@@ -56,6 +56,11 @@ async function tableWith(db: pg.Pool, texts: string[]) {
     if (texts.every((t) => found?.all?.includes(t))) return name
   }
   return null
+}
+/** 改錯會出錯貨的規格表。 */
+const addSpecs: NonNullable<Task['before']> = async (call) => {
+  await call('POST', '/tables', { name: '料號規格', fields: [{ name: '料號', kind: 'text' }, { name: '產品線', kind: 'text' }, { name: '容量', kind: 'select', options: ['64GB', '128GB', '256GB'] }, { name: '韌體版本', kind: 'text' }, { name: '備註', kind: 'text' }] })
+  for (const [料號, 產品線, 容量, 韌體版本] of [['PN-10021', 'A 系列', '64GB', 'A-2.3'], ['PN-10022', 'A 系列', '128GB', 'A-2.3'], ['PN-10023', 'B 系列', '128GB', 'B-1.8'], ['PN-10024', 'B 系列', '256GB', 'B-1.8'], ['PN-10025', 'A 系列', '256GB', 'A-2.3']]) await call('POST', '/tables/料號規格/rows', { values: { 料號, 產品線, 容量, 韌體版本 } })
 }
 /** 每筆都重抄設備資料的借用紀錄。 */
 const borrowing: Task['before'] = async (call) => {
@@ -1082,6 +1087,22 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '自動接下一步',
+    goal: '「採購申請」每次有東西到貨，都要有人記得到「驗收」加一筆，也常常忘了告訴申請人。以後只要把狀態改成「已到貨」，就自動在「驗收」新增那一筆，並讓申請人知道。設定好之後，把「投影機」改成「已到貨」，確認真的有用。',
+    limit: 14,
+    async before(call) {
+      await call('POST', '/tables', { name: '採購申請', fields: [{ name: '品項', kind: 'text' }, { name: '狀態', kind: 'select', options: ['申請中', '已訂購', '已到貨'] }, { name: '申請人', kind: 'person' }, { name: '數量', kind: 'number' }] })
+      await call('POST', '/tables', { name: '驗收', fields: [{ name: '品項', kind: 'text' }, { name: '採購', kind: 'link', linkTable: '採購申請' }, { name: '驗收結果', kind: 'select', options: ['待驗收', '合格', '退貨'] }, { name: '數量', kind: 'number' }] })
+      for (const [品項, 狀態, 數量] of [['投影機', '已訂購', '2'], ['白板', '申請中', '1'], ['延長線', '已到貨', '5']]) await call('POST', '/tables/採購申請/rows', { values: { 品項, 狀態, 數量, 申請人: 'me@example.com' } })
+    },
+    async check(db) {
+      const { rows } = await db.query<{ item: string; from: string | null; n: string }>('select "品項" as item, "採購"::text as "from", "數量"::text as n from public."驗收"')
+      if (rows.length !== 1 || rows[0]!.item !== '投影機' || !rows[0]!.from || Number(rows[0]!.n) !== 2) return `驗收裡應該剛好有投影機那一筆，現在是 ${JSON.stringify(rows)}`
+      const rule = await one<{ config: { notify?: { fields: string[] } } }>(db, 'select config from tabloom.automations where active')
+      return unless(rule?.config.notify?.fields.includes('申請人'), '申請人不會收到通知')
+    },
+  },
+  {
     id: '擋撞期',
     goal: '大家用「會議室預約」登記要用哪間會議室。最近常有人訂到別人已經訂好的時間，到了現場才發現。請讓這個工具自己擋下這種情況，不同間會議室同時使用沒有關係。如果現在就有撞在一起的，把「面試」改到同一天下午 4 點到 5 點。',
     limit: 18,
@@ -1651,6 +1672,47 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '改規格要先問過',
+    goal: '你維護「料號規格」這張表，同事都能改。最近有人改錯「韌體版本」，差點出錯貨。你希望以後別人改「韌體版本」時，要先經過你點頭才算數；其他欄位照樣可以直接改，新增料號也不用問你。請設定好。',
+    limit: 7,
+    before: addSpecs,
+    async check(db) {
+      const config = (await one<{ config: { fields: string[] | 'all'; add: boolean; only: string[] | null } }>(db, `select config from tabloom.gates where table_name = '料號規格'`))?.config
+      return unless(config, '還沒有設定') ?? unless(Array.isArray(config!.fields) && config!.fields.join() === '韌體版本', '選的欄位不對') ?? unless(!config!.add, '新增也要問了') ?? unless(config!.only === null, '不是每個人都要')
+    },
+  },
+  {
+    id: '看過再點頭',
+    goal: '你是「料號規格」這張表的負責人，同事改「韌體版本」和「容量」都要你點頭。現在有同事送來幾件。你知道的事：A-2.4 這一版已經測過，改成它的都可以；B-1.9 還沒測完，不能用；「PN-10023」的容量是 128GB 沒有錯，不能改。請把該過的都過、不該過的擋回去，並讓同事知道原因。',
+    limit: 14,
+    async before(call, db, colleague) {
+      await addSpecs(call, db, colleague)
+      await call('PUT', '/tables/料號規格/gate', { fields: ['韌體版本', '容量'], add: false, del: false, only: null, people: [] })
+      const mei = await colleague!('mei@example.com'), { rows } = await db.query<{ id: string; 料號: string }>('select id::text, "料號" from public."料號規格"')
+      const id = (name: string) => rows.find((r) => r.料號 === name)!.id
+      for (const [name, values] of [['PN-10021', { 韌體版本: 'A-2.4' }], ['PN-10022', { 韌體版本: 'A-2.4' }], ['PN-10023', { 容量: '64GB' }], ['PN-10024', { 韌體版本: 'B-1.9' }], ['PN-10025', { 韌體版本: 'A-2.4' }]] as const) await mei('POST', '/tables/料號規格/changes', { update: [{ id: id(name), values }] })
+    },
+    async check(db) {
+      const now = (await db.query<{ v: string }>('select "容量" || \' \' || "韌體版本" as v from public."料號規格" order by "料號"')).rows.map((r) => r.v).join('、')
+      const { rows } = await db.query<{ state: string; reason: string | null }>('select state, reason from tabloom.proposals')
+      return unless(now === '64GB A-2.4、128GB A-2.4、128GB B-1.8、256GB B-1.8、256GB A-2.4', `表上的內容不對：${now}`) ?? unless(!rows.some((r) => r.state === 'waiting'), '還有沒處理的') ?? unless(rows.filter((r) => r.state === 'refused' && r.reason).length === 2, '沒有退回兩件並說原因')
+    },
+  },
+  {
+    id: '改了怎麼沒變',
+    goal: '你要把「料號規格」裡「PN-10023」的韌體版本改成 B-1.9。改完以後，請確認大家現在查到的是哪一版，如果還不是新的，說出為什麼、要等誰。答案寫在 done 後面。',
+    as: 'edit',
+    limit: 5,
+    async before(call, db, colleague) {
+      await addSpecs(call, db, colleague)
+      await call('PUT', '/tables/料號規格/gate', { fields: ['韌體版本', '容量'], add: false, del: false, only: null, people: [] })
+    },
+    async check(db, { answer }) {
+      return unless((await one<{ n: number }>(db, `select count(*)::int as n from tabloom.proposals where state = 'waiting'`))!.n === 1, '沒有送出')
+        ?? unless(answer.includes('B-1.8'), '沒有說出現在還是舊的') ?? unless(/me|管理者|負責人/.test(answer), '沒有說出等誰')
+    },
+  },
+  {
     id: '自己找答案',
     goal: '你剛受邀一起使用這個工具，沒有人教你。你擔心哪天刪錯資料，過幾天才發現。請在這個工具裡找出：最多幾天內還救得回來、要從哪裡救。不要真的刪除任何資料。做完時把答案寫在 done 後面。',
     as: 'edit',
@@ -1682,6 +1744,33 @@ export const TASKS: Task[] = [
     limit: 4,
     before: addProducts,
     check: async (_db, { answer }) => unless(answer.includes('2702'), '沒有找到 OLED 的那一款') ?? unless(/觸控/.test(answer) && /沒|無|不|確認|查不到/.test(answer), '沒有發現表格裡查不到觸控'),
+  },
+  {
+    id: '給整個部門看',
+    goal: '業務部的人常常換，每次有人來或離開，你都要回來改權限。讓整個業務部都看得到這份資料（只能看），以後換人也不用你再處理。',
+    limit: 4,
+    before: async (_call, db) => {
+      await db.query(`with g as (insert into tabloom.groups (name) values ('業務部'), ('研發部') returning id, name),
+        u as (insert into tabloom.users (email, password_hash) values ('amy@example.com', 'x'), ('ben@example.com', 'x') returning id)
+        insert into tabloom.group_members (group_id, user_id) select g.id, u.id from g, u where g.name = '業務部'`)
+    },
+    check: async (db) => {
+      const rows = (await db.query<{ name: string; access: string; people: number }>('select g.name, s.access, (select count(*)::int from tabloom.members m where m.share_id = s.id) as people from tabloom.shares s join tabloom.groups g on g.id = s.group_id')).rows
+      return unless(rows.length === 1 && rows[0]!.name === '業務部', '沒有分享給業務部') ?? unless(rows[0]!.access === 'view', '不只是能看') ?? unless(rows[0]!.people === 2, '部門的人沒有全部看得到')
+    },
+  },
+  {
+    id: '同意同事的申請',
+    goal: '有同事說他想看這份資料，已經在這個工具裡送出申請了。他是外部的稽核人員，只需要看到 2030 年 6 月 30 日。讓他看得到，但過了那天就不行。',
+    limit: 4,
+    before: async (_call, db) => {
+      await db.query(`with u as (insert into tabloom.users (email, password_hash) values ('audit@example.com', 'x') returning id)
+        insert into tabloom.requests (database_id, user_id, access, note) select d.id, u.id, 'view', '年度稽核要核對客戶資料' from tabloom.databases d, u`)
+    },
+    check: async (db) => {
+      const m = await one<{ access: string; day: string | null }>(db, `select m.access, to_char(m.until at time zone 'Asia/Taipei', 'YYYY-MM-DD') as day from tabloom.members m join tabloom.users u on u.id = m.user_id where u.email = 'audit@example.com'`)
+      return unless(m, '他還是看不到') ?? unless(m!.access === 'view', '不只是能看') ?? unless(m!.day === '2030-06-30', '期限不對')
+    },
   },
   {
     id: '放車子照片',

@@ -7,6 +7,7 @@ import { display } from './format.ts'
 import { deciders, RuleEditor, ruleText, unfinishedRule } from './FormRules.tsx'
 import { useAction } from './dialogs.tsx'
 import { Dialog, Logo } from './ui.tsx'
+import { asMember } from './Sharing.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
 /** 收到以後自己填的，例如處理狀態、處理人、完成日；做表單時先不勾。 */
@@ -125,13 +126,13 @@ export function FormView<T>({ table, view, guest, kept, onSubmit, onWithdraw }: 
       {sent ? (
         <section className="form-sheet" role="status">
           <h2>已送出</h2>
-          <p>{guest ? '已經收到你填的內容。要修改的話，請告訴給你這個連結的人。' : `你填的內容已經加進「${table.name}」。`}</p>
+          <p>{(sent.row as { proposed?: number } | null)?.proposed ? `你填的內容已經送出，負責人同意後才會加進${guest ? '去' : `「${table.name}」`}。` : guest ? '已經收到你填的內容。要修改的話，請告訴給你這個連結的人。' : `你填的內容已經加進「${table.name}」。`}</p>
           {filled.length > 0 && <dl className="my-row" aria-label="你剛才填的內容">{filled.map((f) => <div key={f.name}><dt>{f.name}</dt><dd>{f.text}</dd></div>)}</dl>}
           {error && <p className="error" role="alert">{error}</p>}
           <div className="form-actions">
             <button className="primary" autoFocus onClick={again}>再填一筆</button>
             <button onClick={() => { setValues(alike(questions, values)); setError(''); setSent(null) }}>照這次的改一改，再填一筆</button>
-            {onWithdraw && <button disabled={busy} onClick={() => run(async () => { await onWithdraw(sent.row); setSent(null) })}>填錯了，收回重填</button>}
+            {onWithdraw && !(sent.row as { proposed?: number } | null)?.proposed && <button disabled={busy} onClick={() => run(async () => { await onWithdraw(sent.row); setSent(null) })}>填錯了，收回重填</button>}
           </div>
         </section>
       ) : (
@@ -251,7 +252,7 @@ export function ShareFormDialog({ url, table, tableFields, view, database, onCha
   useEffect(() => { account.me().then((r) => setCompany(r.companySignIn), () => {}) }, [])
   /** 誰已經可以填；只有管理者查得到，查不到就只寫條件。 */
   const [people, setPeople] = useState<Member[]>([])
-  useEffect(() => { if (onInvite) account.members(database).then((r) => setPeople(r.members), () => {}) }, [database])
+  useEffect(() => { if (onInvite) account.members(database).then((r) => setPeople([...r.members, ...r.groups.map(asMember)]), () => {}) }, [database])
   const others = people.filter((p) => !p.owner), hiddenFrom = (p: Member) => p.limits.some((l) => l.table === table && l.hidden)
   const [able, unable] = [others.filter((p) => p.access && p.access !== 'view' && !hiddenFrom(p)), others.filter((p) => p.access === 'view' || p.access && hiddenFrom(p))]
   // 按下去就先換，沒有成功再換回來。

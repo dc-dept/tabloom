@@ -40,7 +40,7 @@ docker start "$name" >/dev/null
 docker exec -i "$name" bash -euc 'mkdir -m 700 -p "$PGDATA"; tar xzf - -C "$PGDATA"; pg_verifybackup --quiet "$PGDATA"
   pg_ctl -s -w -t 600 -D "$PGDATA" -l /tmp/log -o "-c listen_addresses= -c max_connections=200" start' < "$file" || fail '這個檔案不完整，或不是從 tabloom 下載的備份。'
 
-roles=$(sql -d tabloom -c "select count(*) from (select from tabloom.members where access is not null union all select from tabloom.accounts union all select from tabloom.keys) x")
+roles=$(sql -d tabloom -c "select count(*) from (select from tabloom.members where access is not null union all select from tabloom.accounts union all select from tabloom.keys union all select from tabloom.shares) x")
 for database in "$settings" "$PGDATABASE"; do
   [ "$(remote -d "$database" -v roles="$roles" <<< "select current_setting('server_version_num')::int >= 160000 and (rolcreaterole or :roles = 0) and pg_has_role(datdba, 'usage')
         and to_regnamespace('tabloom') is null and not exists (select from pg_class where relkind in ('r', 'p', 'v', 'm', 'S', 'f') and relnamespace = 'public'::regnamespace)

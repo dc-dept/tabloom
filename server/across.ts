@@ -259,5 +259,5 @@ export async function groupAcross(db: Db, cat: Catalog, base: Table, q: AcrossQu
 export async function* exportAcross(tx: pg.PoolClient, cat: Catalog, base: Table, q: AcrossQuery, viewer: Viewer) {
   const { columns } = q.across
   const { params, sql } = pageSql(cat, base, q, viewer, null, (f, value, text) => (f.kind === 'datetime' ? `to_char(${value}, 'YYYY-MM-DD HH24:MI:SS')` : f.kind === 'checkbox' ? `upper((${value})::text)` : text()), false)
-  yield* streamCsv(tx, { sql, values: params.values, head: columns.map((c) => columnTitle(cat.tables, base.name, columns, c)), isText: columns.map((c) => isCsvText(columnField(cat.tables, base.name, c)!)) })
+  return yield* streamCsv(tx, { sql, values: params.values, head: columns.map((c) => columnTitle(cat.tables, base.name, columns, c)), isText: columns.map((c) => isCsvText(columnField(cat.tables, base.name, c)!)) })
 }

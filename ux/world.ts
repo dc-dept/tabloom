@@ -74,16 +74,27 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false }: { p
 
   // 角色屬於整個伺服器，清空資料庫時不會消失。
   const dropMembers = async () => {
-    const { rows } = await pool.query<{ username: string }>('select username from tabloom.members where access is not null union all select username from tabloom.accounts union all select username from tabloom.keys')
+    const { rows } = await pool.query<{ username: string }>('select username from tabloom.members where access is not null union all select username from tabloom.accounts union all select username from tabloom.keys union all select username from tabloom.shares')
     for (const m of rows) await dropRole(pool, m.username)
   }
 
   /** 受邀的同事，用 tabloom 建立的帳號連線。 */
-  const addMember = async (access: 'view' | 'edit') => {
+  const addMember = async (access: 'view' | 'edit', email = 'reader@example.com') => {
     const { rows: [d] } = await pool.query<{ id: string }>('select id::text from tabloom.databases')
     const headers = { host: `${HOST}:3000`, cookie: `tabloom_session=${token}` }
-    const res = await app.inject({ method: 'POST', url: `/api/databases/${d!.id}/members`, payload: { email: 'reader@example.com', access }, headers })
+    const res = await app.inject({ method: 'POST', url: `/api/databases/${d!.id}/members`, payload: { email, access }, headers })
     return (await auth.acceptInvite(res.json().token, 'ux-password-2')).token
+  }
+
+  /** 另一位可以修改的同事，不開畫面，直接用他的身分做事。 */
+  const colleague = async (email: string) => {
+    const session = await addMember('edit', email)
+    return async (method: 'GET' | 'POST', path: string, payload?: object) => {
+      const { rows: [d] } = await pool.query<{ id: string }>('select id::text from tabloom.databases')
+      const res = await app.inject({ method, url: encodeURI(`/api/databases/${d!.id}${path}`), payload, headers: { host: `${HOST}:3000`, cookie: `tabloom_session=${session}` } })
+      if (res.statusCode >= 400) throw new Error(res.body)
+      return res.json()
+    }
   }
 
   // 先關掉畫面，不然還開著的連線會讓伺服器等不到結束。
@@ -113,7 +124,7 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false }: { p
     await page.locator(as === 'guest' ? '.empty' : '.grid, .cards, .welcome').waitFor()
     return page
   }
-  return { pool, origin, url: URL_, call, open, close: async () => {
+  return { pool, origin, url: URL_, call, colleague, open, close: async () => {
     // 瀏覽器先連好、還沒用到的連線會讓伺服器等上 30 到 60 秒才關得掉。
     for (const c of contexts) await c.close().catch(() => {})
     await dropMembers(); await app.close(); await pool.end(); await mail.close()

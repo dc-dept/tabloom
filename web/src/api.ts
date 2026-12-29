@@ -1,10 +1,11 @@
 import type { AcrossConfig, AcrossGroups, AcrossPage } from '../../shared/across.ts'
 import { createContext, useContext } from 'react'
-import type {
-  Channel, DeliveryInfo, DeliveryPlan, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch,
+import type { Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups,
+  OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch,
   Numbering, PastQuery, PastTable, Report, Table,
 } from '../../shared/types.ts'
 
+import type { About, AboutInput, Asked, DbState, Policy, Registry } from '../../shared/registry.ts'
 import type { Samples } from '../../shared/templates.ts'
 import { sessionHeader, startSession } from './hosted.ts'
 import { Unreachable } from './unsaved.ts'
@@ -15,14 +16,23 @@ export const SIGNED_OUT = 'tabloom:signed-out'
 
 /** 資料改變後發出，讓提醒重新計算。 */
 export const CHANGED = 'tabloom:changed'
+/** 有修改要等負責人同意時發出；detail 是送出幾筆、有沒有直接存好的。 */
+export const PROPOSED = 'tabloom:proposed'
+export interface ProposedDetail { count: number; some: boolean }
 /** 存好的條件跟著改了名稱，要重新讀取。 */
 export const FOLLOWED = 'tabloom:followed'
+/** 剛才的修改自動做了什麼，內容在 detail。 */
+export const AUTOMATED = 'tabloom:automated'
 /** 還沒存完的修改。存檔途中就換到別張表時，那張表要等存完再查一次。 */
 export const saving = new Set<Promise<unknown>>()
 const changed = <T>(done: Promise<T>) => {
   saving.add(done)
   return done.finally(() => saving.delete(done)).then((r) => {
     dispatchEvent(new Event(CHANGED))
+    const { proposed, undo } = (r ?? {}) as { proposed?: number; undo?: { update?: unknown[]; remove?: unknown[] } | null }
+    if (proposed) dispatchEvent(new CustomEvent<ProposedDetail>(PROPOSED, { detail: { count: proposed, some: !!(undo?.update?.length || undo?.remove?.length) } }))
+    const automated = (r as { automated?: Automated[] } | null)?.automated
+    if (automated) dispatchEvent(new CustomEvent(AUTOMATED, { detail: automated }))
     if ((r as { followed?: boolean } | null)?.followed) dispatchEvent(new Event(FOLLOWED))
     return r
   })
@@ -109,6 +119,22 @@ export const account = {
   sendFeedback: (text: string, screen: string, named: boolean) => request('POST', '/feedback', { text, screen, named }),
   settleFeedback: (id: string) => request('POST', path('feedback', id, 'done')),
 
+  registry: () => request<Registry>('GET', '/registry'),
+  checkRegistry: () => request('POST', '/registry/check'),
+  setPolicy: (days: Policy) => request('PUT', '/registry/policy', days),
+  recordDrill: (note: string) => request('POST', '/registry/drill', { note }),
+
+  /** 自己負責的資料庫有哪些要決定。 */
+  questions: () => request<Asked[]>('GET', '/questions'),
+  about: (id: string) => request<About>('GET', path('databases', id, 'about')),
+  saveAbout: (id: string, about: AboutInput) => request('PUT', path('databases', id, 'about'), about),
+  keepDatabase: (id: string) => request('POST', path('databases', id, 'kept')),
+  /** 回傳改不了權限的帳號。objections 是決定時看到幾個人還要用。 */
+  setState: (id: string, state: DbState, note: string, objections: number) => request<{ left: string[] }>('PUT', path('databases', id, 'state'), { state, note, objections }).then((r) => r.left),
+  object: (id: string, note: string) => request('PUT', path('databases', id, 'objection'), { note }),
+  dataOf: (id: string) => request<{ tables: string[] }>('GET', path('databases', id, 'data')).then((r) => r.tables),
+  destroyData: (id: string, name: string, tables: string[]) => request<{ leftover: string[] }>('DELETE', path('databases', id, 'data'), { name: name.trim(), tables }).then((r) => r.leftover),
+
   databases: () => request<Database[]>('GET', '/databases'),
   openForm: (db: string, view: string) => request<OpenForm>('GET', path('databases', db, 'forms', view)),
   handOver: (db: string, user: string) => request<{ kept: boolean; leftover: string[] }>('PUT', path('databases', db, 'owner'), { user }),
@@ -120,9 +146,26 @@ export const account = {
   setCredentials: (id: string, username: string, password: string) =>
     request('PUT', path('databases', id, 'credentials'), { username, password }),
   members: (id: string) => request<Members>('GET', path('databases', id, 'members')),
-  addMember: (id: string, email: string, access: Access | null) =>
-    request<Shared>('POST', path('databases', id, 'members'), { email, ...(access && { access }) }),
-  setAccess: (id: string, user: string, access: Access) => request<Shared>('PATCH', path('databases', id, 'members', user), { access }),
+  addMember: (id: string, email: string, access: Access | null, hidden: string[] = [], until?: string) =>
+    request<Shared>('POST', path('databases', id, 'members'), { email, ...(access && { access, hidden }), ...(until && { until }) }),
+  /** until 是 null 時不再有期限；沒有寫就照原本的。 */
+  setAccess: (id: string, user: string, access: Access, until?: null) => request<Shared>('PATCH', path('databases', id, 'members', user), { access, ...(until === null && { until }) }),
+  followGroup: (id: string, user: string) => request<{ leftover: string[] }>('POST', path('databases', id, 'members', user, 'follow'), {}).then((r) => r.leftover),
+  shareGroup: (id: string, group: string, access: 'view' | 'edit', hidden: string[]) => request<Omit<Shared, 'token'>>('POST', path('databases', id, 'groups'), { group, access, hidden }),
+  setGroupAccess: (id: string, share: string, access: 'view' | 'edit') => request<{ unshared: string[] }>('PATCH', path('databases', id, 'groups', share), { access }),
+  unshareGroup: (id: string, share: string) => request<{ leftover: string[] }>('DELETE', path('databases', id, 'groups', share)).then((r) => r.leftover),
+  myRequest: (id: string) => request<MyRequest>('GET', path('databases', id, 'requests', 'mine')),
+  ask: (id: string, access: 'view' | 'edit', note: string) => request('POST', path('databases', id, 'requests'), { access, note }),
+  requests: (id: string) => request<AccessRequest[]>('GET', path('databases', id, 'requests')),
+  approve: (id: string, ask: string, access: 'view' | 'edit', hidden: string[], until?: string) => request<Shared>('POST', path('databases', id, 'requests', ask, 'approve'), { access, hidden, ...(until && { until }) }),
+  refuse: (id: string, ask: string, reply: string) => request('POST', path('databases', id, 'requests', ask, 'refuse'), { reply }),
+
+  groups: () => request<PeopleGroups>('GET', '/groups'),
+  addGroup: (name: string, claim?: string) => request<{ id: string }>('POST', '/groups', { name, ...(claim && { claim }) }),
+  removeGroup: (id: string) => request<{ leftover: string[] }>('DELETE', path('groups', id)).then((r) => r.leftover),
+  groupPeople: (id: string) => request<{ id: string; email: string }[]>('GET', path('groups', id, 'people')),
+  addToGroup: (id: string, emails: string[]) => request<{ links: { email: string; token: string }[]; failed: string[] }>('POST', path('groups', id, 'people'), { emails }),
+  removeFromGroup: (id: string, user: string) => request('DELETE', path('groups', id, 'people', user)),
   previewLimit: (id: string, user: string, table: string, limit: RowLimit) =>
     request<{ total: number; visible: number }>('POST', path('databases', id, 'members', user, 'limits', table, 'preview'), limit),
   setLimit: (id: string, user: string, table: string, limit: RowLimit) => request('PUT', path('databases', id, 'members', user, 'limits', table), limit),
@@ -214,9 +257,21 @@ export const databaseApi = (db: string) => {
     addRule: (table: string, rule: NewRule) => request('POST', at('tables', table, 'rules'), rule),
     deleteRule: (table: string, name: string) => request('DELETE', at('tables', table, 'rules', name)),
 
+    automations: (table: string) => request<{ automations: Automation[]; people: string[] }>('GET', at('tables', table, 'automations')),
+    checkAutomation: (table: string, config: AutomationConfig, signal?: AbortSignal) => request<AutomationCheck>('POST', at('tables', table, 'automations', 'check'), config, signal),
+    saveAutomation: (table: string, id: string | null, body: { name: string; config: AutomationConfig; url?: string }) =>
+      request<{ id: string }>(id === null ? 'POST' : 'PUT', id === null ? at('tables', table, 'automations') : at('automations', id), body),
+    turnAutomation: (id: string, active: boolean) => request('PATCH', at('automations', id), { active }),
+    deleteAutomation: (id: string) => request('DELETE', at('automations', id)),
+    hook: (id: string) => request<{ hook: HookInfo | null }>('GET', at('automations', id, 'hook')).then((r) => r.hook),
+    testHook: (id: string) => request('POST', at('automations', id, 'test')),
+    retryHook: (id: string) => request('POST', at('automations', id, 'retry')),
+    notices: () => request<{ notices: Notice[] }>('GET', at('notices')).then((r) => r.notices),
+    sawNotices: (ids: string[]) => request('POST', at('notices', 'seen'), { ids }),
+
     query: (table: string, q: Query, signal?: AbortSignal) =>
       request<RowPage>('POST', at('tables', table, 'query'), { ...q, clock: clock() }, signal),
-    insert: (table: string, values: Values, number?: Numbering, form?: string) => changed(request<Row>('POST', at('tables', table, 'rows'), { values, number, form })),
+    insert: (table: string, values: Values, number?: Numbering, form?: string) => changed(request<Row & { proposed?: number }>('POST', at('tables', table, 'rows'), { values, number, form })),
     mergeRows: (table: string, data: { keep: string; remove: string[]; values: Record<string, CellValue>; seen: Record<string, Values> }) => changed(request<ChangeResult>('POST', at('tables', table, 'merge'), data)),
     linkCounts: (table: string, ids: string[]) => request<LinkCounts>('POST', at('tables', table, 'links'), { ids }),
     change: (table: string, change: Change) => changed(request<ChangeResult>('POST', at('tables', table, 'changes'), change)),
@@ -262,6 +317,11 @@ export const databaseApi = (db: string) => {
     reports: () => request<Report[]>('GET', at('reports')),
     report: (table: string, row: string, note: string) => changed(request<object>('POST', at('tables', table, 'reports'), { row, note })),
     settleReport: (id: string) => changed(request<object>('POST', at('reports', id, 'done'))),
+    gate: (table: string) => request<GateSetup>('GET', at('tables', table, 'gate')),
+    saveGate: (table: string, gate: GateConfig) => changed(request<object>('PUT', at('tables', table, 'gate'), gate)),
+    proposals: () => request<{ list: Awaiting[]; more: boolean }>('GET', at('proposals')),
+    withdrawProposal: (id: string) => changed(request<object>('DELETE', at('proposals', id))),
+    decide: (items: { id: string; version: string; seen?: Values }[], ok: boolean, reason?: string) => changed(request<Decided>('POST', at('proposals', 'decide'), { items, ok, reason })),
     pins: () => request<Pin[]>('GET', at('pins')),
     pin: (pin: Pin, on: boolean) => request<object>('PUT', at('pins'), { ...pin, on }),
     shelf: (only?: 'pins') => request<{ pins: ShelfItem[]; recent: ShelfItem[] }>('GET', at('shelf') + (only ? `?only=${only}` : '')),
