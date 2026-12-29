@@ -24,22 +24,37 @@ function problemOf(f: Field, required: boolean, value: CellValue | undefined): s
 export function GuestForm({ db, view, form, email, onSignOut, onHome }: { db: string; view: string; form: OpenForm; email: string; onSignOut: () => void; /** 自己有別的資料可以看時才有。 */ onHome: (() => void) | null }) {
   const fields = form.questions.map((q): Field => ({ ...q, pgType: '', primaryKey: false, readonly: false }))
   const names = fields.map((f) => f.name)
+  const [kept] = useState(() => keptAnswers(view, email))
   return (
     <main className="guest">
       <header><span className="brand"><Logo /> tabloom</span><span className="ellipsis hint" title={email}>{email}</span>
         {onHome && <button className="link" onClick={onHome}>回到我的資料</button>}<button className="link" onClick={onSignOut}>登出</button></header>
-      <FormView guest view={{ id: view, kind: 'form', name: form.name, config: { ...emptyConfig(), form: { intro: form.intro, fields: names, required: form.questions.filter((q) => q.required).map((q) => q.name) } } }}
+      <FormView guest kept={kept} view={{ id: view, kind: 'form', name: form.name, config: { ...emptyConfig(), form: { intro: form.intro, fields: names, required: form.questions.filter((q) => q.required).map((q) => q.name) } } }}
         table={{ name: '', primaryKey: null, labelField: null, fields, views: [], rules: [], layout: {}, marks: [], can: { insert: true } } as unknown as Table}
         onSubmit={(values) => account.sendForm(db, view, values)} onWithdraw={null} />
     </main>
   )
 }
 
+interface Kept { values: Record<string, CellValue>; save: (values: Record<string, CellValue>) => void }
+/** 手機切出去再回來常常會重新整理，填到一半的先留在這個分頁；換人登入就不留。 */
+function keptAnswers(view: string, email: string): Kept {
+  const key = `tabloom:form:${view}`
+  let values: Kept['values'] = {}
+  try {
+    const old = JSON.parse(sessionStorage.getItem(key) ?? 'null') as { email: string; values: Kept['values'] } | null
+    if (old?.email === email) values = old.values
+  } catch { /* 沒有暫存空間 */ }
+  return { values, save: (next) => { try { if (Object.keys(next).length) sessionStorage.setItem(key, JSON.stringify({ email, values: next })); else sessionStorage.removeItem(key) } catch { /* 存不下就算了 */ } } }
+}
+
 /** 把表格變成一頁表單。只負責新增，看不到其他人填的內容。 */
-export function FormView<T>({ table, view, guest, onSubmit, onWithdraw }: {
+export function FormView<T>({ table, view, guest, kept, onSubmit, onWithdraw }: {
   table: Table; view: View
   /** 填的人不是成員，或只能看：送出後看不到自己填的那一筆。 */
   guest?: boolean
+  /** 重新整理前填到一半的內容。 */
+  kept?: Kept
   onSubmit: (values: Record<string, CellValue>) => Promise<T>
   /** 收回剛送出的一筆；沒有權限或救不回來時是 null。 */
   onWithdraw: ((row: T) => Promise<unknown>) | null
@@ -49,8 +64,9 @@ export function FormView<T>({ table, view, guest, onSubmit, onWithdraw }: {
   const questions = answerable(table).filter((f) => f.required || picked.includes(f.name))
   const pending = pendingOf(table.fields, view)
   const isRequired = (f: Field) => canRequire(f) && (f.required || required.includes(f.name))
-  const [values, setValues] = useState<Record<string, CellValue>>({})
+  const [values, setValues] = useState<Record<string, CellValue>>(kept?.values ?? {})
   const [labels, setLabels] = useState<Record<string, string | null>>({})
+  useEffect(() => kept?.save(values), [values])
   // 按過送出才開始提醒，之後邊改邊消失。
   const [checking, setChecking] = useState(false)
   const [sent, setSent] = useState<{ row: T } | null>(null)
@@ -71,6 +87,7 @@ export function FormView<T>({ table, view, guest, onSubmit, onWithdraw }: {
       // 只送出現在還看得到的問題；沒勾的就是「否」。
       const answers = questions.flatMap((f) => (f.name in values ? [[f.name, values[f.name]!]] : f.kind === 'checkbox' ? [[f.name, false]] : []))
       setSent({ row: await onSubmit(Object.fromEntries(answers)) })
+      kept?.save({})
     })
   }
   const again = () => { setValues({}); setLabels({}); setError(''); setSent(null) }
