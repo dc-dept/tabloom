@@ -9,7 +9,7 @@ import { canBeUnique, canGroup, isBorrowed, splitMulti, totalsFor, type Arrangem
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { canSpread, nextColumns, restOfYear, restText } from '../../shared/spread.ts'
 import { canDress, copyText, dressLabel, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
-import { paidOff, RETURN, settledBy, STARTS } from './names.ts'
+import { RETURN, settledBy, STARTS } from './names.ts'
 import { unitOf } from './PrintSheet.tsx'
 import { clock } from './api.ts'
 import { track } from './track.ts'
@@ -52,6 +52,8 @@ interface Props {
   onCheckAll: (() => void) | null
   /** row 是 undefined 時新增一筆。 */
   onSave: (row: Row | undefined, field: Field, value: CellValue, label?: string | null) => void
+  /** 把還差的補進已繳的那一欄。 */
+  onSettle: (row: Row) => void
   onClear: (rows: Row[], fields: Field[]) => void
   onPaste: (row: number, column: number, cells: string[][]) => void
   /** 貼上時對不到、還沒放進來的內容，依「編號\n欄位」。 */
@@ -111,7 +113,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onClear, onPaste, unplaced, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onDeleteField, onSort, onReplace, onPart, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
+export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onSettle, onClear, onPaste, unplaced, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onDeleteField, onSort, onReplace, onPart, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
   const { rows } = page
   const { db, tables } = useContext(LinkedTables)
   /** 挑好的那一筆可以直接打開；看不到的表格不行。 */
@@ -558,7 +560,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
                 {row && f.formula?.text && !!row.values[f.name] && <CopyText text={String(row.values[f.name])} />}
                 {row ? <Cell field={f} row={row} terms={terms} due={due.has(f.name)} mark={painted && cellPaint(f, row, painted).chip} /> : c === 0 && !selected && <span className="hint new-hint">＋ 在這裡打字新增，按 Tab 填下一格</span>}
                 {row?.id && unplaced?.has(`${row.id}\n${f.name}`) && <span className="unplaced" title="名單裡還沒有，所以沒有貼上">{unplaced.get(`${row.id}\n${f.name}`)}？</span>}
-                {row?.id && settled?.owe === f && canEdit && !settled.paid.readonly && Number(row.values[f.name]) > 0 && <button type="button" className="link copy-text" tabIndex={-1} title={`把差的補進「${settled.paid.name}」`} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onSave(row, settled.paid, paidOff(row, settled)) }}>登記繳清</button>}
+                {row?.id && settled?.owe === f && canEdit && !settled.paid.readonly && Number(row.values[f.name]) > 0 && <button type="button" className="link copy-text" tabIndex={-1} title={`把差的補進「${settled.paid.name}」`} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onSettle(row) }}>登記繳清</button>}
                 {row && jumpOf(f, row) && <Jump to={jumpOf(f, row)!} name={display(f, row)} />}
                 {row && editable && back && f === back.end && !row.values[f.name] && row.values[back.start.name] && String(row.values[back.start.name]) <= clock().today && <button type="button" className="link" tabIndex={-1} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onSave(row, f, clock().today) }}>{/歸還/.test(f.name) ? '今天歸還' : '今天'}</button>}
                 {editable && PICKED.includes(f.kind) && <span className="arrow" aria-label="挑選">▾</span>}

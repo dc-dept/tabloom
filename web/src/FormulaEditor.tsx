@@ -237,7 +237,7 @@ function Shares({ fields, value, onChange, children }: { fields: Field[]; value:
           {p.on && <><input aria-label={`「${p.name}」占百分之幾`} inputMode="decimal" value={p.percent} onKeyDown={hop} onChange={(e) => change(all.with(i, { ...p, percent: e.target.value.replace(/[%％\s]/g, '') }))} />%</>}
         </div>
       ))}
-      <p role="status" className={on.some((p) => Number(p.percent) < 0) || on.every((p) => p.percent) && sum !== 100 ? 'error' : 'hint'}>{on.some((p) => Number(p.percent) < 0) && '比重不能是負的。'}現在加起來 {sum}%{sum === 100 ? '，剛好' : sum < 100 ? `，還差 ${Math.round((100 - sum) * 1e6) / 1e6}%` : `，多了 ${Math.round((sum - 100) * 1e6) / 1e6}%`}</p>
+      <p role="status" className={on.some((p) => Number(p.percent) < 0) || on.every((p) => p.percent) && sum !== 100 ? 'error' : 'hint'}>{on.some((p) => Number(p.percent) < 0) && '負的比重會倒扣分數。'}現在加起來 {sum}%{sum === 100 ? '，剛好' : sum < 100 ? `，還差 ${Math.round((100 - sum) * 1e6) / 1e6}%` : `，多了 ${Math.round((sum - 100) * 1e6) / 1e6}%`}</p>
       {children.slice(1)}
       <label className="toggle"><input type="checkbox" checked={!!value.needAll} onChange={(e) => onChange({ ...value, needAll: e.target.checked })} />有一項還沒填就先不算{value.needAll ? '' : '（現在空白當成 0 分）'}</label>
       <p className="hint">分數改了，總分會自動重算。</p>

@@ -6243,6 +6243,10 @@ test('旅遊收費：算出還要補多少，只寫給還沒繳清的人；在�
     // 勾起來就能登記繳清，不必自己算要填多少。
     await page.locator('tbody tr', { hasText: HARDER_FACTS.fares.paid[0]!.n }).getByRole('button', { name: '登記繳清' }).waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/owe-grid.png` })
+    await page.locator('tbody tr', { hasText: HARDER_FACTS.fares.paid[0]!.n }).getByRole('button', { name: '登記繳清' }).click()
+    await page.getByText(`已登記「${HARDER_FACTS.fares.paid[0]!.n}」繳清，補了 1,650`).waitFor()
+    await page.locator('.toast').getByRole('button', { name: '復原' }).click()
+    await page.getByText('已復原', { exact: false }).waitFor()
     for (const { n } of HARDER_FACTS.fares.paid) await page.locator('tbody tr', { hasText: n }).getByRole('checkbox').first().check()
     await page.locator('.selected-rows').getByRole('button', { name: '登記繳清' }).click()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/settle.png` })

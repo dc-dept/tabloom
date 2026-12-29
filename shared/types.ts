@@ -134,7 +134,7 @@ export function formulaKind(fields: Field[], { first, steps, percent, bands, run
   const kindOf = (name: string) => fields.find((f) => f.name === name)?.kind ?? null
   if (text) return !steps.length && !bands && !running && share === undefined && text.parts.some((p) => p.field === first) && (text.over === undefined || kindOf(text.over) === 'number') && text.parts.every((p) => p.field === undefined || ![null, 'other'].includes(kindOf(p.field))) ? (text.parts.some((p) => p.text?.includes('\n')) ? 'longtext' : 'text') : null
   let kind = kindOf(first)
-  if ([percent, ...steps.map((s) => s.percent)].some((p) => p !== undefined && (!NUMBER.test(p) || Number(p) < 0)) || (percent !== undefined && kind !== 'number') || steps.some((s) => s.percent !== undefined && (kind !== 'number' || s.field === undefined || !['+', '-'].includes(s.op)))) return null
+  if ([percent, ...steps.map((s) => s.percent)].some((p) => p !== undefined && !NUMBER.test(p)) || (percent !== undefined && kind !== 'number') || steps.some((s) => s.percent !== undefined && (kind !== 'number' || s.field === undefined || !['+', '-'].includes(s.op)))) return null
   for (const { op, field, number, untilToday, unit } of steps) {
     if (unit && kind !== 'date') return null
     if (!kind || !formulaOps(kind).includes(op) || (untilToday !== undefined && (op !== 'to' || number !== undefined))) return null
