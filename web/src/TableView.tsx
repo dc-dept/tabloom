@@ -1644,10 +1644,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         go(db, to, id)
       }} />}
       {modal?.type === 'layout' && modal.kind === 'across' && <NewAcrossDialog table={table} tables={tables} onClose={() => setModal(null)} onCreated={async (id, name, mine) => {
-        await reload()
-        setDraft(null); setSearch('')
-        go(db, table.name, id)
-        say(`已建立「${name}」${mine ? '，只有你看得到' : ''}`, false)
+        arrive(db, table.name, null, `「${name}」已經存好，${mine ? '只有你看得到' : '大家都看得到'}`); await reload(); go(db, table.name, id)
       }} />}
       {modal?.type === 'layout' && modal.kind !== 'across' && (
         <NewViewDialog key={drawn.name} table={drawn} kind={modal.kind} by={drawn === table ? modal.by : undefined} measure={drawn === table ? undefined : drawnValue}

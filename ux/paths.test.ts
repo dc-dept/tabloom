@@ -67,7 +67,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.locator('.across-place').filter({ hasText: '工作' })); await p.click(p.page.getByText('只看統計')); await p.click(p.page.locator('.across-stat').getByText('工時'))
     await p.click('建立跨表畫面')
     const { page } = p
-    await page.getByText('已建立「專案總表」').waitFor()
+    await page.getByText('「專案總表」已經存好').waitFor()
     // 最上面那個專案有三件工作，還是只有一列；最下面是全部的合計。
     await page.locator('.across tbody tr').filter({ hasText: '產線看板' }).filter({ hasText: '62' }).waitFor()
     expect(await page.locator('.across tbody tr').count()).toBe(6)

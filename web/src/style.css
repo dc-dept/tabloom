@@ -1429,6 +1429,7 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .across .grid td[data-same] > :not(.goto) { opacity: .58; }
 .across .grid tfoot td[data-kind=number], .across .grid tr.group td[data-kind=number] { text-align: right; }
 .across .grid tfoot small, .across .grid tr.group small { color: var(--muted); }
+a.card-title { color: inherit; text-decoration: none; }
 .across-group { padding: 0; border: 0; background: none; }
 .across .grid tr.group td:first-child { overflow: visible; }
 .across > .status > span { flex: 1; }
