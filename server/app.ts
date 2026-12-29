@@ -194,10 +194,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     if (req.me && req.headers['x-time-zone']) usage.finished(req.me.id, req.method, req.routeOptions.url, req.body, reply.statusCode)
   })
 
-  // 回覆之前就記下來，改完馬上問的人才會知道。
+  // 回覆之前就記下來，改完馬上問的人才會知道。欄位改了也算，不然十秒後會把自己加的欄位說成別人改的。
   app.addHook('onSend', async (req, reply) => {
     const { db, table } = (req.params ?? {}) as Partial<TableParams>
-    if (db && table && reply.statusCode === 200 && /\/(rows|changes|paste|import|merge)$/.test(req.routeOptions.url ?? '')) fresh.touch(db)
+    if (db && table && reply.statusCode === 200 && (/\/(rows|changes|paste|import|merge|fields|formulas|cells|links|connect|disconnect|notes|rules|split|undo|spread|unspread)$/.test(req.routeOptions.url ?? '') || /^(PATCH|DELETE)$/.test(req.method))) fresh.touch(db)
   })
 
   const readCookie = (req: FastifyRequest, name: string) =>

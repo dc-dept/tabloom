@@ -353,7 +353,13 @@ export function Grid({ narrow, brief, gains, onGain, table, fields, page, terms,
     }
   })
 
-  const widthOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? (f.kind === 'text' && (CODE_NAME.test(f.name) || SHORT.test(f.name)) ? 130 : f.kind === 'select' ? tagWidth(f) : WIDTH[f.kind] ?? 168) + (due.has(f.name) ? 76 : 0) + (f.look?.style === 'weekday' ? 28 : 0))
+  // 整欄都空白的備註先窄一點，右邊的金額才看得到。打開時決定，填的時候不變寬。
+  const bare = useRef<ReadonlySet<string>>(new Set()), measured = useRef('')
+  if (rows.length > 4 && measured.current !== table.name) {
+    measured.current = table.name
+    bare.current = new Set(table.fields.filter((f) => ['text', 'longtext'].includes(f.kind) && rows.every((r) => !r.values[f.name])).map((f) => f.name))
+  }
+  const widthOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? (f.kind === 'text' && (CODE_NAME.test(f.name) || SHORT.test(f.name)) ? 130 : bare.current.has(f.name) ? Math.max(120, wide(f.name) * 15 + 72) : f.kind === 'select' ? tagWidth(f) : f.kind === 'number' ? Math.max(112, Math.min(150, wide(f.name) * 15 + 72)) : WIDTH[f.kind] ?? 168) + (due.has(f.name) ? 76 : 0) + (f.look?.style === 'weekday' ? 28 : 0))
   const [resizing, setResizing] = useState<{ name: string; width: number } | null>(null)
   const [moving, setMoving] = useState<{ from: number; to: number } | null>(null)
   // 拖曳結束時瀏覽器還會送出一次 click，不能當成要修改欄位。

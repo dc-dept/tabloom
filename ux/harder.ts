@@ -211,7 +211,7 @@ const quoteSum = chosen.reduce((n, q) => n + Number(q[2]) * quoteQty[q[0]!]!, 0)
 
 /** 客訴追蹤：每一件要記後來怎麼處理，主管要看拖最久的。 */
 const claimWho = ['簡佑安', '湯子晴', '倪浩宇']
-const gripes = Array.from({ length: 26 }, (_, i) => { const done = i % 5 !== 1 && i % 7 !== 3; const at = new Date(Date.UTC(2026, 9, 5 + i * 3)); return [`C-${String(201 + i)}`, at.toISOString().slice(0, 10), ['包裝破損', '送錯貨', '數量不足', '標籤錯誤'][(i * 3 + Math.floor(i / 4)) % 4]!, claimWho[(i * 2 + Math.floor(i / 5)) % 3]!, done ? '已結案' : '處理中', done ? new Date(at.getTime() + (3 + (i * 5) % 16) * 864e5).toISOString().slice(0, 10) : ''] })
+const gripes = Array.from({ length: 26 }, (_, i) => { const done = i % 5 !== 1 && i % 7 !== 3; const at = new Date(Date.UTC(2026, 9, 5 + i * 3)); return [`C-${String(201 + i)}`, at.toISOString().slice(0, 10), ['包裝破損', '送錯貨', '數量不足', '標籤錯誤'][(i * 3 + Math.floor(i / 4)) % 4]!, claimWho[(i * 2 + Math.floor(i / 5)) % 3]!, done ? '已結案' : '處理中', done ? new Date(Math.min(at.getTime() + (3 + (i * 5) % 16) * 864e5, Date.UTC(2026, 11, 26))).toISOString().slice(0, 10) : ''] })
 const claimOpen = gripes.filter((c) => c[4] === '處理中'), claimDays = (c: string[]) => (Date.parse(c[5]!) - Date.parse(c[1]!)) / 864e5
 const slow = gripes.filter((c) => c[5] && claimDays(c) > 14).length
 const closing = claimOpen[1]!

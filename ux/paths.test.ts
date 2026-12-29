@@ -4693,10 +4693,42 @@ test('旅遊報名：圖上點出來的名單直接下載；只看每組數字�
     await page.getByRole('button', { name: /^圖表/ }).click()
     if (process.env.SHOT) await page.waitForTimeout(400).then(() => page.screenshot({ path: `${process.env.SHOT}-new.png` }))
     await page.getByRole('button', { name: /建立圖表/ }).click()
+    // 視窗裡的預覽也有同樣的長條，等它關掉再按。
+    await page.getByRole('dialog').waitFor({ state: 'detached' })
     await page.locator('[role=img] [role=button], .chart [role=button], .chart button.bar').first().click()
     await page.getByRole('button', { name: /^下載這 \d+ 筆$/ }).click()
     await page.getByRole('button', { name: /^已下載「.+」，共 \d+ 筆$/ }).waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-pick.png` })
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('比價：加了記號欄接著打勾、填數量，不說有新的內容', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：比價選廠商')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('報價比較', { exact: true }).click()
+    await page.getByRole('button', { name: '＋ 新增欄位' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('名稱').fill('選用')
+    await dialog.getByLabel('類型').selectOption('checkbox')
+    await dialog.getByRole('button', { name: '新增' }).last().click()
+    await dialog.waitFor({ state: 'detached' })
+    let seen = false
+    for (let i = 0; i < 26; i++) {
+      if (i < 4) await page.locator("td[data-kind=checkbox]").nth(i * 2).click()
+      await page.waitForTimeout(500)
+      if (await page.getByText('有新的內容').count()) { seen = true; console.log('NEWS', i); break }
+    }
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-bid.png` })
+    expect(seen).toBe(false)
+    // 整欄空白的備註不佔位置，單價才不會被擠出去。
+    const note = await page.locator('th', { hasText: '備註' }).boundingBox()
+    expect(note!.width).toBeLessThan(150)
   } finally {
     await page.context().close()
     await world.close()
