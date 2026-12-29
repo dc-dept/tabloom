@@ -227,6 +227,25 @@ export const EDITING: Task[] = [
     },
   },
   {
+    id: '手機建圖庫：做一份借用型錄',
+    goal: '你拿著手機。同事來借東西常叫不出名字，只認得樣子。「可借設備」裡有照片，做一份大家都看得到、一眼看得到照片的「借用型錄」。(1) 只放「可借」的，維修中的不要出現。(2) 每張卡片看得到存放地點和數量，但不要看到採購金額。(3) 有一樣東西的照片打不開，改成 https://photos.tabloom.example/item-7.svg 。(4) 新買了一台「熱風槍」：可借、三樓櫃子、數量 2，照片是 https://photos.tabloom.example/item-13.svg ，加進去。在 done 後面寫下：型錄裡還有哪幾樣沒有照片。',
+    phone: true, limit: 36,
+    before: async (call, pool) => {
+      const names = ['投影機', '筆電', '相機', '示波器', '白板', '延長線', '麥克風', '腳架', '簡報筆', '擴音器', '計時器', '掃描器']
+      await call('POST', '/import', { ...zone, name: '可借設備', fields: ['名稱', '狀態', '存放地點', '數量', '採購金額', '照片'], kinds: ['text', 'select', 'select', 'number', 'number', 'text'],
+        rows: names.map((n, i) => [n, i % 5 === 3 ? '維修中' : '可借', ['三樓櫃子', '資訊室', '總務'][i % 3]!, String(1 + i % 4), String(1200 + i * 850), i === 4 || i === 8 || i === 10 ? '' : i === 6 ? 'https://missing.tabloom.example/7.jpg' : `https://photos.tabloom.example/item-${i + 1}.svg`]) })
+      kept.gear = await read(pool, '可借設備')
+    },
+    check: async (db, s) => {
+      const v = (await db.query<{ config: { by?: string; filters: { field: string; value?: unknown }[]; hidden: string[] } }>(`select config from tabloom.views where table_name = '可借設備' and kind = 'gallery' and name = '借用型錄' and owner is null`)).rows[0]?.config
+      const now = await read(db, '可借設備'), added = now.filter((r) => r['名稱'] === '熱風槍')
+      return first(unless(v, '沒有大家看得到的「借用型錄」'), unless(v?.by === '照片', '沒有放照片'), unless(v?.filters.some((f) => f.field === '狀態'), '維修中的還在裡面'), unless(v?.hidden.includes('採購金額'), '還看得到採購金額'),
+        unless(!v?.hidden.includes('存放地點') && !v?.hidden.includes('數量'), '看不到存放地點或數量'), touched(kept.gear!, now, '名稱', { 麥克風: ['照片'] }), unless(now.some((r) => r['名稱'] === '麥克風' && r['照片'] === 'https://photos.tabloom.example/item-7.svg'), '麥克風的照片沒有改好'),
+        unless(added.length === 1 && added[0]!['狀態'] === '可借' && added[0]!['存放地點'] === '三樓櫃子' && Number(added[0]!['數量']) === 2 && String(added[0]!['照片']).endsWith('item-13.svg'), `熱風槍是 ${JSON.stringify(added)}`),
+        unless(/白板/.test(s.answer) && /計時器/.test(s.answer) && !/簡報筆/.test(s.answer), '沒有照片的是白板和計時器；簡報筆在維修'))
+    },
+  },
+  {
     id: '看圖：預算和實際有的沒填齊',
     goal: '主管問：「部門費用」裡到目前為止，實際支出比預算多還是少、差多少？哪個月最超支？已經有一張圖「每月比」，有些部門還沒把資料填完。在 done 後面寫下：多還是少、差多少、最超支的是哪個月、哪個月的資料還不能拿來比。',
     limit: 10,
