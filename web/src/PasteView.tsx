@@ -13,6 +13,7 @@ import { arrive, recordFor } from './history.ts'
 import { useDoubts } from './Doubts.tsx'
 import { ReadNotes } from './ReadNotes.tsx'
 import { canTally, useTally } from './Tally.tsx'
+import { MEASURED } from './names.ts'
 import { copyToClipboard } from './ui.tsx'
 import { used } from './usage.ts'
 
@@ -316,6 +317,8 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
     const undo = removed?.undo ? { ...result.undo, restore: removed.undo.restore } : result.undo
     arrive(db, table.name, undo, [added && `新增了 ${added.toLocaleString()} 筆`, changed && `修改了 ${changed.toLocaleString()} 筆${edited.length ? `（${edited.join('；')}）` : ''}`,
       removed && `刪除了 ${gone.length.toLocaleString()} 筆`, result.skipped && `${result.skipped.toLocaleString()} 筆剛被別人改過，沒有動`,
+      left.length && `沒有放進來的：${left.slice(0, 5).join('、')}${left.length > 5 ? ` 等 ${left.length} 筆` : ''}`,
+      counting && gone.length > 0 && !drop && `表裡還有 ${gone.length.toLocaleString()} 筆不在這份名單上：${nameGone(5)}`,
       ...result.linked.map((l) => `也在「${l.table}」加了 ${l.ids.length.toLocaleString()} 筆`)].filter(Boolean).join('，'), made)
     await onDone(table.name, false)
   }, () => {})
@@ -323,6 +326,8 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   // 名單上少了誰：整份名單才看得出來，只貼幾筆時不問。
   const [current, setCurrent] = useState<Row[] | null>(null), changing = asGiven.some((p) => p.state === 'update')
   const [drop, setDrop] = useState(false)
+  // 沒數到、沒抄到的不等於不要了，不問要不要刪除。
+  const counting = !!data.head?.some((h) => MEASURED.test(h))
   const [big, setBig] = useState(false)
   const removable = table.can.delete && table.restorable
   // 盤點、點名：名單只寫了是哪幾筆，沒有別的內容可以更新。
@@ -370,6 +375,9 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   const strangers = plans.flatMap((p, i) => (p.state === 'add' && choices[i] === undefined ? [i] : []))
   const odd = ready?.key.length && strangers.length && strangers.length <= 5 && strangers.length * 5 <= plans.length ? strangers : []
   const skipAll = (list: number[]) => setChoices({ ...choices, ...Object.fromEntries(list.map((i) => [i, 'skip' as const])) })
+
+  const left = plans.flatMap((p, i) => (p.state === 'skip' && choices[i] === 'skip' && ready ? [ready.rows[i]!.matches[0] ? rowTitle(table, ready.rows[i]!.matches[0]!) : picked[i]![Math.max(0, fields.findIndex((f) => f.name === ready.key[0]))]!] : []))
+  const nameGone = (most: number) => gone.slice(0, most).map((r) => rowTitle(table, r) + (ready!.key[0] && ready!.key[0] !== table.labelField ? `（${display(table.fields.find((f) => f.name === ready!.key[0])!, r)}）` : '')).join('、') + (gone.length > most ? ' 等' : '')
 
   const setCell = (row: number, column: number, value: string) => {
     setChoices(({ [row]: _, ...rest }) => rest)
@@ -489,8 +497,8 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
         {wrong > 0 && <p className="notice warn" role="status"><strong>有 {wrong.toLocaleString()} 格和欄位類型不符</strong>，不會寫入。可以直接在下面改。</p>}
         {(failed || error) && <p className="error" role="alert">{failed || error}</p>}
         {gone.length > 0 && (
-          <label className="notice toggle"><input type="checkbox" checked={drop} onChange={(e) => setDrop(e.target.checked)} />
-            <span>表裡有 <strong>{gone.length.toLocaleString()} 筆不在這份名單上</strong>：{gone.slice(0, 8).map((r) => rowTitle(table, r) + (ready!.key[0] && ready!.key[0] !== table.labelField ? `（${display(table.fields.find((f) => f.name === ready!.key[0])!, r)}）` : '')).join('、')}{gone.length > 8 && ' 等'}。勾選就一起刪除，刪除後可以復原。</span></label>
+          <label className="notice toggle">{!counting && <input type="checkbox" checked={drop} onChange={(e) => setDrop(e.target.checked)} />}
+            <span>表裡有 <strong>{gone.length.toLocaleString()} 筆不在這份名單上</strong>：{nameGone(8)}。{counting ? '會先空著，不會動到。' : '勾選就一起刪除，刪除後可以復原。'}</span></label>
         )}
         {over.length > 0 && (
           <div className="sides" role="group" aria-label="兩邊不一樣的">
@@ -543,7 +551,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
       <Foot onClose={onClose} message={!ready ? '' : check && !tallies ? '' : addable.length ? <><strong>{addable.map((i) => `「${titleOf(i)}」`).join('、')}在這張表還沒有地方放。</strong>{asking > 0 && <> 還有 {asking.toLocaleString()} 筆要你決定。</>}</> : asking ? `還有 ${asking.toLocaleString()} 筆要你決定。` : go ? '空白的格子不會蓋掉原本的內容。寫入後可以整批復原。' : ''}>
         {/* 沒看到上面的說明就按下去，這一欄會整個漏掉，所以在按鈕旁邊讓人選。 */}
         {addable.length > 0 && <button className="primary" disabled={adding.busy || busy} onClick={adding.run}>在表格新增{addable.map((i) => `「${titleOf(i)}」`).join('、')}欄位</button>}
-        {ready && <button className={addable.length || (check && count('add') > 0) ? undefined : 'primary'} disabled={busy || adding.busy || asking > 0 || !go} onClick={run}>{busy ? '寫入中…' : go && addable.length ? `不要${addable.map((i) => `「${titleOf(i)}」`).join('、')}，${go}` : go || (asking ? '寫入' : '沒有要寫入的內容')}</button>}
+        {ready && !(addable.length && !count('update') && odd.length === count('add')) && <button className={addable.length || (check && count('add') > 0) ? undefined : 'primary'} disabled={busy || adding.busy || asking > 0 || !go} onClick={run}>{busy ? '寫入中…' : go && addable.length ? `不要${addable.map((i) => `「${titleOf(i)}」`).join('、')}，${go}` : go || (asking ? '寫入' : '沒有要寫入的內容')}</button>}
       </Foot>
     </>
   )
