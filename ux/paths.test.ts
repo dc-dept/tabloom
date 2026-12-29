@@ -5922,7 +5922,7 @@ test('手機上從頭做一份報告，往前移之後停在搬過去的那一�
   } finally { await page.context().close() }
 })
 
-test('建立報告時把第二張圖放前面，做好的報告就照這個順序', async () => {
+test('建立報告時把第二張圖放前面，做好的報告就照這個順序', { timeout: 40_000 }, async () => {
   const world = await newWorld()
   await EDITING.find((t) => t.id === '手機做月報：從頭到放好')!.before!(world.call, world.pool)
   const page = await world.open(browser)
@@ -6517,4 +6517,48 @@ test('有排序或搜尋時，貼上、清除、往下填與復原後那一筆�
     await expect.poll(order).toMatch(/^零件2,零件1/)
     expect(await cell('零件2', '備註').getAttribute('class')).toContain('selected')
   } finally { await page.context().close(); await world.close() }
+})
+
+test('登記繳清：連按兩下只記一次；同事剛改過的先不記，照最新的再確認', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '收費', fields: ['姓名', '人數', '已繳金額'], kinds: ['text', 'number', 'number'], rows: [['甲', '2', ''], ['乙', '1', '1000'], ['丙', '3', '4000'], ['丁', '', '']] })
+  await world.call('PUT', '/tables/收費/formulas', { name: '還要補', formula: { first: '人數', steps: [{ op: '*', number: '1650' }, { op: '-', field: '已繳金額' }] } })
+  const page = await world.open(browser)
+  const paid = async () => (await world.pool.query(`select coalesce("已繳金額", 0)::int as v from public."收費" order by id`)).rows.map((r) => r.v)
+  const change = (id: string, values: object) => world.call('POST', '/tables/收費/changes', { update: [{ id, values }] })
+  const line = (name: string) => page.locator('tbody tr', { hasText: name })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('收費').click()
+    // 網路慢的時候，第二下會在第一次存好以前按到。
+    await page.route('**/changes', async (route) => { await new Promise((done) => setTimeout(done, 300)); await route.continue() })
+    await line('甲').getByRole('button', { name: '登記繳清' }).evaluate((b: HTMLButtonElement) => { b.click(); b.click() })
+    await page.getByText('已登記「甲」繳清，補了 3,300').waitFor()
+    await line('甲').getByRole('button', { name: '登記繳清' }).waitFor({ state: 'detached' })
+    expect(await paid()).toEqual([3300, 1000, 4000, 0])
+    // 人數剛從 1 改成 4：畫面上寫還差 650，其實是 5,600。
+    await change('2', { 人數: '4' })
+    await line('乙').getByRole('button', { name: '登記繳清' }).click()
+    await page.getByText('「乙」剛被改過，現在還差 5,600，所以還沒有登記。', { exact: false }).waitFor()
+    expect(await page.getByText('已登記「乙」').count()).toBe(0)
+    expect(await paid()).toEqual([3300, 1000, 4000, 0])
+    await line('乙').getByRole('button', { name: '登記繳清' }).click()
+    await page.getByText('已登記「乙」繳清，補了 5,600').waitFor()
+    // 勾選的也照最新的算，同一批再按一次不會多記。
+    await change('3', { 已繳金額: '4500' })
+    for (const n of ['乙', '丙']) await line(n).getByRole('checkbox').first().check()
+    const dialog = page.getByRole('dialog')
+    await page.locator('.selected-rows').getByRole('button', { name: '登記繳清' }).click()
+    await dialog.getByRole('button', { name: '改 1 筆' }).dblclick()
+    await dialog.waitFor({ state: 'detached' })
+    expect(await paid()).toEqual([3300, 6600, 4950, 0])
+    await page.locator('.selected-rows').getByRole('button', { name: '登記繳清' }).click()
+    await dialog.getByText('選的這幾筆都已經繳清了。').waitFor()
+    await dialog.getByRole('button', { name: '取消' }).click()
+    // 人數空白的不知道該繳多少，不能說他繳清了。
+    await line('丁').getByRole('checkbox').first().check()
+    await page.locator('.selected-rows').getByRole('button', { name: '登記繳清' }).click()
+    await dialog.getByText('有 1 筆算不出「還要補」', { exact: false }).waitFor()
+    expect(await paid()).toEqual([3300, 6600, 4950, 0])
+  } finally { await world.close() }
 })

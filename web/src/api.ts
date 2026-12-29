@@ -4,6 +4,7 @@ import type {
   Numbering,
 } from '../../shared/types.ts'
 
+import { sessionHeader, startSession } from './hosted.ts'
 import { Unreachable } from './unsaved.ts'
 import type { UsageReport } from '../../shared/usage.ts'
 
@@ -31,11 +32,11 @@ const followed = <T>(done: Promise<T>) => changed(done).then((r) => { dispatchEv
 async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let res: Response
   try {
-    res = await fetch('/api' + path, {
+    res = await fetch('api' + path, {
       method,
       signal,
       // 錯誤訊息裡的時間要用使用者的時區。
-      headers: { 'x-time-zone': Intl.DateTimeFormat().resolvedOptions().timeZone, ...(body !== undefined && { 'content-type': 'application/json' }) },
+      headers: { 'x-time-zone': Intl.DateTimeFormat().resolvedOptions().timeZone, ...sessionHeader(), ...(body !== undefined && { 'content-type': 'application/json' }) },
       ...(body !== undefined && { body: JSON.stringify(body) }),
     })
   } catch (e) {
@@ -48,7 +49,7 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   // 讀到一半被取消或斷線時沒有內容，不能當成成功，不然畫面會拿空的結果去畫。
   signal?.throwIfAborted()
   // 前面的代理伺服器回的錯誤沒有說明，代表 tabloom 沒有收到。
-  if (!res.ok || data === undefined) throw data?.error ? new Error(data.error) : new Unreachable()
+  if (!res.ok || data === undefined) throw data?.error ? new Error(data.error + (res.status >= 500 && data.requestId ? `（代碼 ${data.code}，編號 ${data.requestId}）` : '')) : new Unreachable()
   return data as T
 }
 
@@ -82,6 +83,8 @@ export interface NewDatabase {
 export const account = {
   me: () => request<{ me: Me | null; companySignIn: boolean }>('GET', '/me'),
   login: (email: string, password: string) => request<{ me: Me | null }>('POST', '/login', { email, password }).then((r) => r.me),
+  /** 放在平台時，用打開時拿到的票登入。 */
+  launch: (ticket: string) => request<{ me: Me | null; token: string }>('POST', '/auth/launch', { ticket }).then((r) => { startSession(r.token); return r.me }),
   /** 用公司帳號登入時，回傳接著要前往的登出網址。 */
   logout: () => request<{ next: string | null }>('POST', '/logout', {}).then((r) => r.next),
   inviteEmail: (token: string) => request<{ email: string }>('POST', '/invite/check', { token }).then((r) => r.email),

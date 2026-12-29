@@ -11,6 +11,7 @@ import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { Help, pointAt, type HelpAction } from './Help.tsx'
 import { HostNotice } from './HostNotice.tsx'
 import { draftsFor } from './drafts.ts'
+import { hosted, reload, takeTicket } from './hosted.ts'
 import { arrive, forgetAll, recordFor } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { PlanDialog } from './PlanDialog.tsx'
@@ -33,6 +34,11 @@ import { used, useUsage } from './usage.ts'
 import { setWelcomed, Welcome, welcomed } from './Welcome.tsx'
 import { Dialog, Logo, MenuItem, Popover } from './ui.tsx'
 
+// 票只能用一次，所以在畫面開始前就取出並登入。
+const ticket = takeTicket()
+const entering = ticket === null ? null : account.launch(ticket)
+entering?.catch(() => {})
+
 export function App() {
   const place = usePlace()
   // undefined 表示還在確認登入狀態。
@@ -44,9 +50,14 @@ export function App() {
   }, [])
   const [company, setCompany] = useState(false)
   const [error, setError] = useState('')
+  const [refused, setRefused] = useState('')
 
   useEffect(() => {
-    account.me().then((r) => { setCompany(r.companySignIn); setMe(r.me) }, (e: Error) => setError(e.message))
+    if (hosted) {
+      setCompany(true)
+      if (entering) entering.then(setMe, (e: Error) => { setRefused(e.message); setMe(null) })
+      else setMe(null)
+    } else account.me().then((r) => { setCompany(r.companySignIn); setMe(r.me) }, (e: Error) => setError(e.message))
     const signedOut = () => setMe(null)
     addEventListener(SIGNED_OUT, signedOut)
     return () => removeEventListener(SIGNED_OUT, signedOut)
@@ -55,12 +66,12 @@ export function App() {
   // 登入用的網址只用一次，登入後不留在網址列。
   const signedIn = (user: Me | null) => { history.replaceState(null, '', '#'); dispatchEvent(new HashChangeEvent('hashchange')); setMe(user) }
 
-  if (error) return <p className="banner error" role="alert">{error} <button className="link" onClick={() => location.reload()}>重試</button></p>
+  if (error) return <p className="banner error" role="alert">{error} <button className="link" onClick={reload}>重試</button></p>
   if (place.db === 'invite') {
     return <AcceptInvite token={place.table} onSignedIn={signedIn} />
   }
   if (me === undefined) return null
-  if (me === null) return <Login company={company} problem={place.db === 'sign-in' ? place.table : undefined} onSignedIn={place.db === 'sign-in' ? signedIn : setMe} />
+  if (me === null) return <Login company={company} problem={hosted ? refused : place.db === 'sign-in' ? place.table : undefined} onSignedIn={place.db === 'sign-in' ? signedIn : setMe} />
   return <Workspace key={me.id} me={me} company={company} onSignOut={() => setMe(null)} />
 }
 
@@ -273,7 +284,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             <button className="link" onClick={() => setModal('feedback')}>給意見</button>
             {me.admin && <button className="link" onClick={() => setModal('users')}>使用者</button>}
             {me.admin && <button className="link" onClick={() => setModal('usage')}>使用狀況</button>}
-            <button className="link" onClick={signOut}>登出</button>
+            {!hosted && <button className="link" onClick={signOut}>登出</button>}
           </div>
         </nav>
         <main>

@@ -3018,3 +3018,17 @@ test('照比例分攤：加起來剛好等於總數，改了一筆其他的也�
   for (const bad of [{ first: '部門', steps: [], share: '1' }, { first: '人數', steps: [], share: '1); drop' }, { first: '人數', steps: [{ op: '+', number: '1' }], share: '1' }]) expect((await save('x', bad)).status).toBe(400)
   await ok('DELETE', url('tables', '分攤'))
 })
+
+test('名單裡有人同名時改用車號對人，換了車的仍然要問是不是同一位', async () => {
+  const kinds = ['text', 'text', 'select', 'text'], fields = ['證號', '姓名', '部門', '車號']
+  await ok('POST', url('import'), { check: false, timeZone: TZ, name: '車證', fields, kinds, rows: [['行-01', '王一', '行政', 'AAA-1111'], ['行-02', '李二', '行政', 'BBB-2222'], ['業-01', '陳三', '業務', 'CCC-3333'], ['業-02', '林四', '業務', 'DDD-4444'], ['業-03', '王一', '業務', 'EEE-5555']] })
+  const ask = (rows: string[][]) => ok('POST', url('tables', '車證', 'compare'), { fields: ['姓名', '部門', '車號'], rows, timeZone: TZ })
+  const { key, rows } = await ask([['李二', '行政', 'BBB-9999'], ['陳三', '業務', 'CCC-3333'], ['新人', '行政', 'FFF-6666'], ['王一', '行政', 'AAA-1111']])
+  expect(key).toEqual(['車號'])
+  expect(rows.map((r: { exact: boolean; matches: Row[] }) => [r.exact, r.matches.map((m) => m.values['證號'])])).toEqual([[false, ['行-02']], [true, ['業-01']], [true, []], [true, ['行-01']]])
+  await ok('DELETE', url('tables', '車證'))
+  // 紀錄裡同一個人本來就會出現很多次，不用每一筆都問。
+  await ok('POST', url('import'), { check: false, timeZone: TZ, name: '訪客', fields: ['單號', '姓名'], kinds: ['text', 'text'], rows: [['1', '甲'], ['2', '甲'], ['3', '甲'], ['4', '乙']] })
+  expect((await ok('POST', url('tables', '訪客', 'compare'), { fields: ['單號', '姓名'], rows: [['5', '甲']], timeZone: TZ })).rows[0].matches).toEqual([])
+  await ok('DELETE', url('tables', '訪客'))
+})

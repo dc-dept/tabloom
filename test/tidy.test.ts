@@ -121,3 +121,45 @@ test('部門一直重複的普通清單，不當成左邊是名稱、右邊是�
   const rows = Array.from({ length: 20 }, (_, i) => [units[i % 5]!, people[i % 5]!, goods[i % 4]!, String(1 + i % 6)])
   expect(tidy({ rows: [['單位', '姓名', '品項', '數量'], ...rows] })).toMatchObject({ header: ['單位', '姓名', '品項', '數量'], rows, notes: [] })
 })
+
+const VERSIONS = ['類別', '料號', '版本', '容量', '日期', '備註']
+const TITLES = ['AB1234 - Alpha A1 Grade', 'AB1234 - Beta B2 dTLC', 'AB1234 - Gamma Industrial', 'AB5678 - Delta D4 eTLC', 'AB5678 - Eps SQ']
+/** 好幾段：單獨一列標題、重複的欄位名稱、四筆資料。 */
+const segments = ({ titles = TITLES, column = 0, between = 0, under = 0, extra }: { titles?: string[]; column?: number; between?: number; under?: number; extra?: [string, number] } = {}) => {
+  const rows: string[][] = [], lines: number[] = []
+  let line = 0
+  const add = (cells: string[]) => { rows.push(cells); lines.push(line++) }
+  const one = (text: string, at: number) => VERSIONS.map((_, i) => (i === at ? text : ''))
+  titles.forEach((title, k) => {
+    if (k) line += between
+    add(one(title, column))
+    line += under
+    add(VERSIONS)
+    for (let i = 0; i < 4; i++) { add(['一般', `P${k}${i}`, `${k}.${i}`, `${64 * (i + 1)}GB`, `2026/0${k + 1}/1${i}`, i % 2 ? '已確認' : '']); if (extra && k === 1 && i === 1) add(one(...extra)) }
+  })
+  return { rows, lines, columns: VERSIONS.map((_, i) => i) }
+}
+const owners = (titles = TITLES) => titles.flatMap((t, k) => Array.from({ length: 4 }, (_, i) => [t, `P${k}${i}`]))
+
+test('好幾段都有標題與重複的欄位名稱時，標題寫得再長，資料也掛在自己那一段', () => {
+  for (const shape of [{}, { between: 1 }, { under: 1 }, { between: 1, under: 1 }, { column: 1 }, { titles: TITLES.slice(0, 2) }, { titles: ['(A) Alpha controller family', '(B) Beta controller family', '#C Gamma'] }]) {
+    const read = tidy(segments(shape))
+    expect(read.header, JSON.stringify(shape)).toEqual(['分組', ...VERSIONS])
+    expect(read.rows.map((r) => [r[0], r[2]]), JSON.stringify(shape)).toEqual(owners(shape.titles))
+    expect(told(read)).not.toContain('說明文字')
+  }
+  // 頁碼與完整的一句話不是標題。
+  expect(told(tidy(segments({ titles: ['料件版本一覽', '以上資料每個月第一個星期一更新，請以最新版本為準。'] })))).toContain('說明文字')
+})
+
+test('只有一格有字的列，不補成一筆資料，也不蓋掉那一段的標題', () => {
+  for (const column of [0, 3]) {
+    const read = tidy(segments({ extra: ['abcd', column] }))
+    expect(read.rows.map((r) => [r[0], r[2]])).toEqual(owners())
+    expect(read.notes.find((n) => n.guess === 'foot')?.cells).toEqual(['abcd'])
+  }
+  // 要留著的話照原樣，不替它補上別筆的內容。
+  expect(tidy(segments({ extra: ['abcd', 3] }), { keep: ['foot'] }).rows.filter((r) => r.includes('abcd'))).toEqual([['AB1234 - Beta B2 dTLC', '', '', '', 'abcd', '', '']])
+  // 寫在名稱那一欄的，可能是還沒填完的一筆。
+  expect(tidy(segments({ extra: ['新料號', 1] })).rows.filter((r) => r.includes('新料號'))).toEqual([['AB1234 - Beta B2 dTLC', '', '新料號', '', '', '', '']])
+})

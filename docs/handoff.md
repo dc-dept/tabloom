@@ -7,12 +7,13 @@
 使用者看得到的功能見[功能清單](roadmap.md)，這裡只寫接手時需要知道的做法。
 
 - 匯入：Excel 由 `shared/xlsx.ts` 自己解析，沒有相依套件。
-- 雜亂的檔案（`shared/tidy.ts`、`shared/values.ts`）：`tidy` 從工作表找出清單（欄位名稱、合併、小計、組名、另一份表格），匯入與貼上共用；`values.ts` 看懂一格的各種寫法（民國日期、金額、打勾），伺服器的 `normalizeCell` 也用它。放不進清單的內容一定要寫進 `notes`，畫面由 `ReadNotes.tsx` 列出來；猜的整理要能用 `keep` 改回來。`ux/messy/` 是虛構的雜亂檔案與標準答案，`node ux/messy/run.ts` 量讀對的比例。遇到讀錯的檔案，先在 `cases.ts` 加一份同樣亂法的虛構檔案再改。
+- 雜亂的檔案（`shared/tidy.ts`、`shared/values.ts`）：`tidy` 從工作表找出清單（欄位名稱、合併、小計、組名、另一份表格），匯入與貼上共用；`values.ts` 看懂一格的各種寫法（民國日期、金額、打勾），伺服器的 `normalizeCell` 也用它。放不進清單的內容一定要寫進 `notes`，畫面由 `ReadNotes.tsx` 列出來；猜的整理要能用 `keep` 改回來。`ux/messy/` 是虛構的雜亂檔案與標準答案，`node ux/messy/run.ts` 量讀對的比例。遇到讀錯的檔案，先在 `cases.ts` 加一份同樣亂法的虛構檔案再改。 緊接在重複欄位名稱上面的一列一律是那一段的標題，不看長短；只寫了一格、其他筆第一欄都有內容的列不往下補。
 - 表單（`FormView.tsx`）給成員填；管理者可以開放給每個登入的人（檢視設定的 `anyone`，`server/forms.ts`）。沒受邀的人只拿得到名稱、說明與問題（`OpenForm`），由管理者的連線代為新增，紀錄上寫填的人；`anyone` 存的是管理者同意過的題目、類型與選項，後來由別人加的要再同意才給出去。連結、人員，以及有不能重複、外鍵這類規定的欄位（算出來的欄位要連它依據的一起看）會交出或猜得出內容，所以不能問；使用者自己在資料庫寫的觸發程序看不出來，擋不了。改這裡時先看 `test/forms.test.ts`。開放給沒有帳號的人之前，先問使用者。
 - 排版（欄寬、順序、合計）調整後直接存；「全部資料」的排版存在 `tabloom.views` 的 `base`。
 - 修改紀錄（`server/history.ts`）：每筆資料一年內的修改，加密保存，用讀取者的權限過濾。
 - 人員欄位（`person`，PostgreSQL 裡是 Email 文字，選項取自成員）與提醒（檢視設定的 `remind`，`countReminders`、`Reminders.tsx`）。篩選多了「幾天內到期」與「是我自己」，今天是哪一天由瀏覽器告訴伺服器。
 - 公司帳號登入（`server/oidc.ts`，OpenID Connect，用 `openid-client`）：設定 `OIDC_*` 才啟用，說明在 README。已用 Keycloak 26 跑過完整流程；`test/oidc.test.ts` 用最小的登入服務測試偽造與異常的回應；`ux/sign-in.test.ts` 在自動檢查裡用拋棄式的 Keycloak 與假帳號走完整流程。
+- 放在公司的應用程式平台（`server/platform.ts`、`web/src/hosted.ts`，說明在 [platform.md](platform.md)）：設定 `PLATFORM` 才啟用，沒有設定時行為完全不變。畫面的網址因此一律用相對路徑（`api/…`，不是 `/api/…`），給人的連結用 `HOME`；會含有資料內容的瀏覽器儲存一律用 `privateStorage`，不要直接用 `sessionStorage`。`/mcp` 每個參數都要有型別與說明，`test/platform.test.ts` 會檢查。`ux/hosted.test.ts` 用假的平台走一遍。平台的負責人是這次登入的管理員，寫在登入代碼的開頭（`owner.`），不存進 `users.admin`，換人後才收得回來。
 - 避免重複與撞期（`server/rules.ts`、`RulesDialog.tsx`）：唯一索引與排除限制，開啟前先列出現有的衝突，擋下時說出和哪一筆衝突。
 - 查詢的情境：能不能更動共用的檢視、提醒與排版由 `canArrange` 決定，只能看的人只剩搜尋、篩選等；手機的表格清單收在「☰ 所有表格」。
 - 用新的檔案更新（`import.ts` 的 `findSame`）：依一個欄位找出同一筆，只改不一樣的格子，空白與格式不符的格子保留原樣，整批可以復原。「同一筆」的定義在 `sameKey`，貼上資料也用同一個。
@@ -31,7 +32,7 @@
 - 算式還有五種寫法（`shared/types.ts` 的 `Formula`，畫面在 `FormulaEditor.tsx` 的 `Shares`、`Grades`、`Runs`）：`percent` 是只算這一欄的百分之幾；`bands` 把數字分成等級，結果是選項固定的單選，可以用挑的篩選；`running` 照日期一筆一筆累加，產生欄位看不到別筆，所以一律讀取時才算（`rows.ts` 的 `liveFormula`，全部只算一次再用編號查）。有 `running` 的表沒有另外排序時照那個日期排，合計選「加總」時顯示的是最後一筆。
 - 照比例分攤（`Formula.share`）和 `running` 一樣要看別筆才算得出來，所以讀取時才算，分母是整張表；四捨五入差的那一點算在數字最大的那一筆，加起來一定等於總數。只看得到部分資料的人算不出整張表的分母，那一欄顯示空白。
 - 照順序編號（`lots.ts`、`BulkDialog.tsx`）：桌次、組別、梯次這種「每幾筆一號」是填進去的內容，不是算式，所以有人取消要再編一次；可以先把同部門的排在一起。編完接著看每組各幾份的小表是 `CrossDialog.tsx`。
-- 登記繳清（`names.ts` 的 `owing`、`settledBy`）：算出「還要補多少」的算式最後一步減掉的那一欄就是已繳，按一下把差的補進去。`Formula.text` 的 `over` 是那一欄大於 0 才寫，繳清的人不會有催繳。
+- 登記繳清（`names.ts` 的 `owing`、`settledBy`）：算出「還要補多少」的算式最後一步減掉的那一欄就是已繳，按一下把差的補進去。存之前一定重讀那一筆（`TableView.tsx` 的 `payOff`、`changeChosen`）：畫面上的「還差多少」存好以前是舊的，照著加會多記一次錢；和按下時看到的不一樣就不記，請他再確認。`Formula.text` 的 `over` 是那一欄大於 0 才寫，繳清的人不會有催繳。
 - 提示列上的按鈕晚一點才按，那時欄位可能剛加好；要用 `gainNow.current`，不要用當下的 `gain`，否則新欄位會被當成不存在。
 - 組成一段文字（`Formula.text`，畫面是 `FormulaEditor.tsx` 的 `TextEditor`）：存成一段一段的 `parts`，畫面上寫成【欄位】，欄位改名時只換 `field`。一律讀取時才組，日期、數字照畫面上的寫法；`needAll` 是用到的欄位有空白就整段不寫，免得送出少了名字的通知。
 - 不管哪一年的月份（`types.ts` 的 `ANNUALS`、`annualMonth`）：是 `during` 的另一種值，例如「這個月（每年）」，找壽星和週年用。同一欄排序時改成照幾月幾號排（`rows.ts` 的 `sorted`）。
