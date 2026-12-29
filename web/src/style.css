@@ -1081,7 +1081,7 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .gains strong { font-size: 13px; font-weight: 600; }
 .gains button:not(.icon) { flex: none; padding: 3px 11px; border-color: var(--accent); border-radius: 99px; color: var(--accent); font-size: 13px; }
 .gains .icon { margin-left: auto; }
-.gains.counts { background: var(--bg); } .gains.counts b { margin-left: 4px; } .gains.counts button.link { border: 0; }
+.gains.counts { background: var(--bg); } .gains.counts select { width: auto; flex: none; } .gains.counts b { margin-left: 4px; } .gains.counts button.link { border: 0; }
 .gives { margin: 0; padding: 7px 11px; border-radius: 7px; background: var(--accent-soft); }
 .gives::before { content: '之後可以：'; font-weight: 600; }
 
