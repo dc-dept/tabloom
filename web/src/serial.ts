@@ -1,4 +1,4 @@
-import type { CellValue, Field, Row } from '../../shared/types.ts'
+import type { CellValue, Change, Field, Row } from '../../shared/types.ts'
 
 /** 文號、單號這類接著編的號碼。 */
 export interface Serial { /** 數字前面的部分，已經換成今年或這個月。 */ prefix: string; width: number; /** 下一個數字。 */ next: number }
@@ -84,6 +84,17 @@ export const used = (s: Numbered, values: Record<string, CellValue>): Numbered =
 export const numberingOf = (field: string, { prefix, width }: Serial) => ({ field, prefix, width })
 
 export const codeAt = ({ prefix, width, next }: Serial, i = 0) => prefix + String(next + i).padStart(width, '0')
+
+/** 照順序替這些編號；codes 是每一筆編到幾號。 */
+export function assign(serial: Numbered, rows: Row[]): { codes: { row: Row; code: Serial; text: string }[]; change: Change } {
+  let now = serial
+  const codes = rows.flatMap((row) => { const code = codeFor(now, row.values); now = used(now, row.values); return code ? [{ row, code, text: codeAt(code) }] : [] })
+  const { field } = serial
+  return { codes, change: {
+    number: [...new Map(codes.map((x) => [x.code.prefix, numberingOf(field, x.code)])).values()],
+    update: codes.map(({ row, text }) => ({ id: row.id!, values: { [field]: text }, expect: { [field]: row.values[field] ?? null } })),
+  } }
+}
 
 /** 名稱看起來是接著編的號碼。 */
 export const isSerialName = (name: string) => /號$|編號|^(no|id|code)\.?$|serial|number$/i.test(name) && !/電話|手機|分機|統一編號|傳真|車號|車牌|帳號|門號|型號|座號|批號|身分|房號|樓號|尺寸|貨號|料號/.test(name)

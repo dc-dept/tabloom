@@ -41,7 +41,7 @@ import { SeriesDialog } from './SeriesDialog.tsx'
 import { doneText, renews, repeating } from './next.ts'
 import { dropDraft, resume, resumed, useDrafts, useResuming } from './drafts.ts'
 import { untilSaved, useUnsaved } from './unsaved.ts'
-import { byKind, codeAt, codeFor, isSerialName, numberedOf, numberingOf, used as usedUp, type Numbered } from './serial.ts'
+import { assign, byKind, codeAt, codeFor, isSerialName, numberedOf, numberingOf, used as usedUp, type Numbered } from './serial.ts'
 import { NewViewDialog } from './NewViewDialog.tsx'
 import { addAmount } from './amount.ts'
 import { CheckAgainst, HandTo, newFilter } from './Filters.tsx'
@@ -302,7 +302,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     const [used, empty] = await Promise.all([ask([{ field: coded, op: 'notEmpty' }], true, 200), ask([{ field: coded, op: 'empty' }], false, 500)])
     const found = numberedOf(used.rows, coded, table.fields, clock().today)
     // 比較早的資料用過這個號碼，就是看錯規律了。
-    if (!found || (await ask([{ field: coded, op: 'oneOf', value: JSON.stringify(Object.values(found.codes).map((c) => codeAt(c))) }], true, 1)).total > 0) return null
+    if (!found || (await ask([{ field: coded, op: 'oneOf', value: Object.values(found.codes).map((c) => codeAt(c)).join('、') }], true, 1)).total > 0) return null
     return { ...found, blanks: empty.rows.filter((r) => codeFor(found, r.values) && Object.entries(r.values).some(([n, v]) => n !== table.primaryKey && v !== null && v !== false && v !== '')) }
   }, [api, table.name, table.primaryKey, coded])
   useEffect(() => {
@@ -918,7 +918,11 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       const [step] = action.formula.steps, ended = step?.untilToday ? step.field : undefined
       let name = run ? '還剩多少' : ended ? '已經幾天' : '差異'
       while (table.fields.some((f) => f.name === name)) name += ' 2'
-      api.saveFormula(table.name, name, action.formula).then(async () => { await reload(); if (run) addUp(name); if (run) say(`已經加上「${name}」，照「${run.by}」一筆一筆往下算`, false); else if (ended) say(`已經加上「${name}」，還沒有「${ended}」的算到今天，每天自己更新`, false, { text: `只看還沒有「${ended}」的，最久的在前面`, run: async () => { change({ ...config, match: 'all', filters: [...config.filters, { field: ended, op: 'empty' }], sorts: [{ field: name, desc: true }] }) } }); else say(`已經加上「${name}」，還沒有數量的先空著`, false, { text: '只看不一樣的，少最多的在前面', run: async () => { change({ ...config, match: 'all', filters: [...config.filters, { field: name, op: 'isNot', value: '0' }, { field: name, op: 'notEmpty' }], sorts: [{ field: name, desc: false }] }) } }) }, fail)
+      api.saveFormula(table.name, name, action.formula).then(async () => { await reload(); if (run) addUp(name); if (run) say(`已經加上「${name}」，照「${run.by}」一筆一筆往下算`, false); else if (ended) say(`已經加上「${name}」，還沒有「${ended}」的算到今天，每天自己更新`, false, { text: `只看還沒有「${ended}」的，最久的在前面`, run: async () => {
+        const open: ViewConfig = { ...config, match: 'all', filters: [...config.filters, { field: ended, op: 'empty' }], sorts: [{ field: name, desc: true }] }
+        change(open)
+        say(`只列出還沒有「${ended}」的，最久的在前面`, false, { text: '只看超過 30 天的', run: async () => { change({ ...open, filters: [...open.filters, { field: name, op: 'gt', value: '30' }] }) } })
+      } }); else say(`已經加上「${name}」，還沒有數量的先空著`, false, { text: '只看不一樣的，少最多的在前面', run: async () => { change({ ...config, match: 'all', filters: [...config.filters, { field: name, op: 'isNot', value: '0' }, { field: name, op: 'notEmpty' }], sorts: [{ field: name, desc: false }] }) } }) }, fail)
     } else if (action.type === 'people') {
       api.saveFormula(table.name, '總人數', { first: action.field, steps: [{ op: '+', number: '1' }] }).then(async () => {
         await reload()
@@ -1572,13 +1576,9 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
 /** 還沒有號碼的，照登記的先後接著編；每個部門各編各的時，各自接著自己的最後一號。 */
 function Numbers({ serial, onRun }: { serial: Numbered & { blanks: Row[] }; onRun: (change: Change) => void }) {
   const { field, by, blanks } = serial
-  let now: Numbered = serial
-  const list = blanks.map((r) => { const code = codeFor(now, r.values)!; now = usedUp(now, r.values); return { row: r, code, text: codeAt(code) } })
+  const { codes: list, change } = assign(serial, blanks)
   const kinds = [...byKind(list, (x) => x.code.prefix).values()].map((l) => `${l[0]!.text}${l.length > 1 ? ` 到 ${l.at(-1)!.text}` : ''}`)
   return (
-    <p className="tip">有 {blanks.length} 筆還沒有「{field}」。{by === undefined ? '照登記的先後' : `每個「${by}」照自己的最後一號`}<button className="link" onClick={() => onRun({
-      number: [...new Map(list.map((x) => [x.code.prefix, numberingOf(field, x.code)])).values()],
-      update: list.map(({ row, text }) => ({ id: row.id!, values: { [field]: text }, expect: { [field]: row.values[field] ?? null } })),
-    })}>接著編：{kinds.slice(0, 4).join('、')}{kinds.length > 4 && '…'}</button></p>
+    <p className="tip">有 {blanks.length} 筆還沒有「{field}」。{by === undefined ? '照登記的先後' : `每個「${by}」照自己的最後一號`}<button className="link" onClick={() => onRun(change)}>接著編：{kinds.slice(0, 4).join('、')}{kinds.length > 4 && '…'}</button></p>
   )
 }

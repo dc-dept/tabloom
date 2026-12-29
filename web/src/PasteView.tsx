@@ -14,8 +14,8 @@ import { arrive, recordFor } from './history.ts'
 import { useDoubts } from './Doubts.tsx'
 import { ReadNotes } from './ReadNotes.tsx'
 import { canTally, useTally } from './Tally.tsx'
-import { MEASURED } from './names.ts'
-import { codeAt, isSerialName, numberedOf } from './serial.ts'
+import { DONE, MEASURED } from './names.ts'
+import { assign, byKind, codeAt, isSerialName, numberedOf } from './serial.ts'
 import { copyToClipboard } from './ui.tsx'
 import { used } from './usage.ts'
 
@@ -318,8 +318,18 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
     const removed = drop && gone.length ? await api.change(table.name, { remove: gone.map((r) => r.id!) }) : null
     if (marking && !state!.options!.includes(marking)) await api.changeField(table.name, state!.name, { options: [...state!.options!.map((o) => ({ name: o, was: o })), { name: marking }] }).then(reload)
     const noted = marking ? await api.change(table.name, { update: gone.map((r) => ({ id: r.id!, values: { [state!.name]: marking }, expect: { [state!.name]: r.values[state!.name] ?? null } })) }) : null
+    // 新增的已經寫進去了，才知道是哪幾筆；復原時會整筆拿掉，不用另外記。
+    const news: Row[] = []
+    while (added > news.length && (codes && numbering || usual && asUsual)) {
+      const { rows } = await api.query(table.name, { match: 'all', filters: [{ field: table.primaryKey!, op: 'oneOf', value: result.undo!.remove!.join('、') }], sorts: [{ field: table.primaryKey!, desc: false }], search: '', offset: news.length, limit: 500 })
+      if (!rows.length) break
+      news.push(...rows)
+    }
+    const coding = codes && numbering && news.length ? assign(codes, news) : null
+    const codedRows = coding?.codes.length ? (await api.change(table.name, coding.change)).rows : []
+    if (usual && asUsual && news.length) await api.change(table.name, { update: news.map((r) => ({ id: r.id!, values: { [usual.field]: usual.value } })) })
     const undo = removed?.undo ? { ...result.undo, restore: removed.undo.restore } : noted?.undo ? { ...result.undo, update: [...result.undo?.update ?? [], ...noted.undo.update ?? []] } : result.undo
-    arrive(db, table.name, undo, [added && `新增了 ${added.toLocaleString()} 筆`, changed && `修改了 ${changed.toLocaleString()} 筆${edited.length ? `（${edited.join('；')}）` : ''}`,
+    arrive(db, table.name, undo, [added && `新增了 ${added.toLocaleString()} 筆${codedRows.length ? `（${codedRows.slice(0, 5).map((r) => `${r.id && coding!.codes.find((c) => c.row.id === r.id) ? nameOf(r) : ''} ${String(r.values[codes!.field])}`).join('、')}${codedRows.length > 5 ? '…' : ''}）` : ''}`, changed && `修改了 ${changed.toLocaleString()} 筆${edited.length ? `（${edited.join('；')}）` : ''}`,
       removed && `刪除了 ${gone.length.toLocaleString()} 筆`, noted && `不在名單上的 ${gone.length.toLocaleString()} 筆改成「${marking}」`, result.skipped && `${result.skipped.toLocaleString()} 筆剛被別人改過，沒有動`,
       left.length && `沒有放進來的：${left.slice(0, 5).join('、')}${left.length > 5 ? ` 等 ${left.length} 筆` : ''}`,
       (counting || made.length > 0) && gone.length > 0 && !drop && !noted && `表裡還有 ${gone.length.toLocaleString()} 筆不在這份名單上：${nameGone(5)}`,
@@ -327,10 +337,14 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
     await onDone(table.name, false)
   }, () => {})
 
+  /** 說新的這幾筆是誰；號碼自己就是名稱時，用名單上拿來比對的那一欄。 */
+  const nameOf = (r: Row) => { const by = ready?.key[0]; return by && table.labelField && isSerialName(table.labelField) ? display(table.fields.find((f) => f.name === by)!, r) : rowTitle(table, r) }
+
   // 名單上少了誰：整份名單才看得出來，只貼幾筆時不問。
   const [current, setCurrent] = useState<Row[] | null>(null), changing = asGiven.some((p) => p.state === 'update')
   /** 不在名單上的怎麼辦：不動、把狀態改成別的（例如不續）、刪除。 */
   const [absence, setAbsence] = useState<'keep' | 'mark' | 'drop'>('keep'), [mark, setMark] = useState('')
+  const [numbering, setNumbering] = useState(true), [asUsual, setAsUsual] = useState(true)
   const drop = absence === 'drop', state = table.can.update ? table.fields.find((f) => f.kind === 'select' && !f.readonly && /狀態|狀況/.test(f.name)) : undefined
   // 沒數到、沒抄到的不等於不要了，不問要不要刪除。
   const counting = !!data.head?.some((h) => MEASURED.test(h))
@@ -443,6 +457,8 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   /** 新增的還沒有證號、單號：先說會編到幾號，才不會以為漏了。 */
   const coded = count('add') > 0 && current ? table.fields.find((f) => f.kind === 'text' && !f.readonly && !f.primaryKey && !map.includes(f.name) && isSerialName(f.name)) : undefined
   const codes = coded && !table.limit ? numberedOf(current!.toReversed().filter((r) => r.values[coded.name]), coded.name, table.fields, clock().today) : null
+  /** 原本幾乎都是同一種狀態時，新增的多半也是；已經結束的那種不算。 */
+  const usual = state && !map.includes(state.name) && current && current.length >= 5 && count('add') ? [...byKind(current, (r) => String(r.values[state.name] ?? ''))].filter(([v, l]) => v && !DONE.test(v) && l.length >= current.length * 0.9).map(([value]) => ({ field: state.name, value }))[0] : undefined
   const calm = !asking && !wrong && !odd.length && !clashes.length && !newOptions.some((l) => l.length) && !ready?.newNames.length
   useEffect(() => {
     if (going !== 'soon' || !ready || addable.length || busy || adding.busy || ((whole || changing) && !current && !big)) return
@@ -545,7 +561,15 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
             )}
           </div>
         )}
-        {codes && <p className="notice" role="status">新增的 {count('add').toLocaleString()} 筆還沒有「{codes.field}」。寫入後，表格上方按一下就會{codes.by ? `照「${codes.by}」` : ''}接著編，例如 {Object.values(codes.codes).slice(0, 3).map((c) => codeAt(c)).join('、')}。</p>}
+        {count('add') > 0 && (codes || usual) && (
+          <div className="notice sides" role="group" aria-label="新增的順便填好">
+            <span>新增的 {count('add').toLocaleString()} 筆，順便填好：</span>
+            <div>
+              {codes && <label className="toggle"><input type="checkbox" checked={numbering} onChange={(e) => setNumbering(e.target.checked)} />{codes.by ? `照「${codes.by}」` : ''}接著編「{codes.field}」（{Object.values(codes.codes).slice(0, 3).map((c) => codeAt(c)).join('、')}…）</label>}
+              {usual && <label className="toggle"><input type="checkbox" checked={asUsual} onChange={(e) => setAsUsual(e.target.checked)} />「{usual.field}」填「{usual.value}」，和原本的一樣</label>}
+            </div>
+          </div>
+        )}
         {over.length > 0 && (
           <div className="sides" role="group" aria-label="兩邊不一樣的">
             {over.map(({ name, rows }) => (
