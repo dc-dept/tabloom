@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { canGroup, type Arrangement, type Field, type ViewConfig } from '../../shared/types.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
+import { yearsOf } from '../../shared/spread.ts'
 import { FieldChoices, Filters } from './Filters.tsx'
 import { sortLabel } from './format.ts'
 import type { History, Stepped } from './history.ts'
@@ -143,6 +144,10 @@ export function Toolbar({ open, onOpen: setOpen, onAdd, arrangement, onArrange, 
         {open === 'hide' && (
           <Popover stay onClose={close}>
             <p className="hint">取消勾選就會隱藏，資料都還在。</p>
+            {yearsOf(listed).map(({ year, fields }) => {
+              const shown = fields.filter((n) => !hidden.includes(n))
+              return <button type="button" className="link" key={year} onClick={() => set({ hidden: shown.length ? [...hidden, ...shown] : hidden.filter((h) => !fields.includes(h)) })}>{shown.length ? '藏起' : '顯示'} {year} 年的 {shown.length || fields.length} 個月</button>
+            })}
             {listed.map((f) => (
               <label className="toggle" key={f.name}>
                 <input type="checkbox" checked={!hidden.includes(f.name)}

@@ -88,6 +88,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .tabs { position: relative; min-width: 0; }
 .more-tabs { position: absolute; right: 0; top: 2px; z-index: 1; background: var(--bg); }
 .more-tabs > button { padding: 3px 8px; font-size: 13px; color: var(--accent); } .more-tabs .popover { left: auto; right: 0; }
+.more-tabs .name { display: inline-block; max-width: 7em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .views > button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 6px 0; color: var(--muted); }
 .views > button:has(.view-icon) { display: inline-flex; align-items: center; gap: 5px; }
 .view-icon { flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; }
@@ -654,7 +655,8 @@ legend { padding: 0 0 5px; color: var(--muted); }
 .new-field { display: grid; gap: 8px; width: 100%; }
 .new-field select { max-width: 210px; }
 .new-field fieldset, .new-field label { margin-left: 14px; padding-left: 12px; border-left: 2px solid var(--accent-soft); }
-.choices .create { color: var(--accent); }
+.choices .create { color: var(--accent); white-space: normal; }
+.new-linked .dialog { white-space: normal; text-align: left; font-weight: 400; } .new-linked .dialog-body { overflow: visible; }
 .actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .notice { padding: 9px 12px; border-radius: 7px; background: var(--accent-soft); overflow-wrap: anywhere; }
 .notice.warn { background: var(--warn-soft); }
@@ -970,10 +972,11 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .alone { display: flex; flex-wrap: wrap; gap: 8px; }
 .split-fields .toggle { align-items: flex-start; }
 .split-fields .hint { margin-left: 8px; }
+.next-cells { display: grid; gap: 6px; justify-items: start; margin: 0; }
 .same-as { display: grid; gap: 6px; margin: 6px 0; }
 .same-as li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.same-as li > span { min-width: 0; overflow-wrap: anywhere; }
-.same-as select { width: auto; max-width: 55%; }
+.dialog .same-as li > label { display: block; flex: 1; color: var(--text); } .same-as label > * { margin-left: 6px; color: var(--muted); } .same-as label > .link { color: var(--accent); } .same-as li > .link-input { flex: 0 0 48%; } .same-as .link { justify-self: start; font-size: 13px; } .same-later { display: grid; gap: 4px; justify-items: start; }
+.same-as li > * { min-width: 0; overflow-wrap: anywhere; }
 .split-notes { padding-left: 18px; list-style: disc; }
 .split-result { display: grid; gap: 8px; }
 .split-result .scroll { max-height: 300px; overflow: auto; border: 1px solid var(--line); border-radius: 7px; }
@@ -1169,7 +1172,7 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 @media (max-width: 760px) {
   .new-field .inline { flex-wrap: wrap; } .new-field .inline .field-name { flex: 1 1 calc(100% - 50px); } .new-field .inline select { order: 1; max-width: none; flex: 1 1 100%; }
   .views > .draft { flex: 1 1 100%; flex-wrap: wrap; gap: 6px 14px; margin: 4px 0; }
-  .views:not(:has(.popover, .draft)) { flex-wrap: nowrap; overflow-x: auto; scroll-padding-right: 100px; scrollbar-width: none; padding-right: 100px; mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); } .views > :not(.draft) { flex: none; }
+  .views:not(:has(.popover, .draft)) { flex-wrap: nowrap; overflow-x: auto; scroll-padding-right: 175px; scrollbar-width: none; padding-right: 175px; mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); } .views > :not(.draft) { flex: none; }
 }
 
 /* 要處理的 */

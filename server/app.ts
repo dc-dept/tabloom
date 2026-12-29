@@ -735,7 +735,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   })
 
   app.post<{ Params: FieldParams; Body: { to: string; add?: boolean; acceptLoss?: number; same?: SameAs[]; many?: boolean } }>('/api/databases/:db/tables/:table/fields/:field/connect',
-    { schema: { body: object({ to: name, same: list(object({ value: { type: 'string' }, id: { type: 'string' } }, ['value', 'id']), 100), add: { type: 'boolean' }, many: { type: 'boolean' }, acceptLoss: { type: 'integer', minimum: 0 } }, ['to']) } },
+    { schema: { body: object({ to: name, same: list(object({ value: { type: 'string' }, id: { type: 'string' } }, ['value', 'id']), 500), add: { type: 'boolean' }, many: { type: 'boolean' }, acceptLoss: { type: 'integer', minimum: 0 } }, ['to']) } },
     (req) => alter(req, (mine) => {
       own(req, mine)
       const to = mine.table(req.body.to)
