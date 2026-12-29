@@ -752,6 +752,8 @@ export interface ImportResult {
     added: number; updated: number; same: number
     /** 格式不符，所以保留原本內容的格數。 */
     kept: number
+    /** 檔案裡整筆都一樣、只留一筆的，拿掉了幾筆。 */
+    repeated?: number
     /** 表格裡有、檔案裡沒有的筆數；不會動到。 */
     untouched: number
     /** 其中幾筆的名稱，讓人知道是誰。 */
@@ -765,7 +767,11 @@ export interface ImportResult {
     doubts?: { at: number; fields: string[] }[]
     /** 只有檢查時有：要新增的裡面，表裡已經有很像的。 */
     alike?: { at: number; name: string }[]
+    /** 只有檢查時有：每一列要更新的那一筆當時的樣子，寫入時送回來，才知道看過之後有沒有被別人改過。 */
+    seen?: Record<number, string>
   }
+  /** 看過之後又被別人改過、新增或刪掉的是檔案裡的哪幾列；有的話什麼都沒有寫入。 */
+  moved?: number[]
   /** 筆數太多時不能一次復原，就沒有這個欄位。 */
   undo?: Change | null
 }

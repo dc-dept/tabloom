@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { columnOf, useSamples } from './samples.ts'
-import { fieldNames, guessKind, kindsForNew, normalizeCell } from '../../shared/csv.ts'
+import { fieldNames, kindsForNew, normalizeCell } from '../../shared/csv.ts'
 import { fillIn, GOOD_FIT, planRow, readPasted, type Choice, type Plan, type RowState } from '../../shared/match.ts'
 import { explainColumn, type Guess, type Note } from '../../shared/tidy.ts'
 import { canMatch, splitMulti, type CompareResult, type Condition, type DatabaseContents, type EditableKind, type Field, type Member, type Row, type Table, type TableMatch } from '../../shared/types.ts'
+import { widen } from './widen.ts'
 import { useApi } from './api.ts'
 import { NewNamesNote } from './Advice.tsx'
 import { Audience } from './Audience.tsx'
@@ -360,7 +361,8 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   const [made, setMade] = useState<string[]>([])
   const adding = useAction(async () => {
     const next = [...map]
-    for (const i of addable) next[i] = (await api.addField(table.name, { name: titleOf(i), kind: guessKind(cells.map((r) => r[i]!), titleOf(i)) })).name
+    const { names } = await widen(api, table, addable.map((i) => ({ name: titleOf(i), cells: cells.map((r) => r[i]!) })))
+    addable.forEach((i, n) => { next[i] = names[n]! })
     await reload()
     setMap(next)
     setMade(addable.map(titleOf))

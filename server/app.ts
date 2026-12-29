@@ -1331,7 +1331,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     try {
       return await run((r) => {
         result = r
-        if (req.body.check) throw new DryRun()
+        if (req.body.check || r.moved) throw new DryRun()
         if (r.blanked > (req.body.acceptLoss ?? 0)) throw new UserError(`有 ${r.blanked} 格的內容不符合欄位類型，請重新檢查。`, 409)
         return r
       })
@@ -1347,7 +1347,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const bodyLimit = 40 * 1024 * 1024
 
   app.post<{ Params: TableParams; Body: ImportRequest & ImportBody }>('/api/databases/:db/tables/:table/import',
-    { bodyLimit, schema: { body: object({ ...importBody, match: name, addNames: { type: 'boolean' }, skip: { type: 'array', maxItems: 1000, items: { type: 'integer', minimum: 0 } } }, ['fields', 'rows', 'check', 'timeZone']) } },
+    { bodyLimit, schema: { body: object({ ...importBody, match: name, addNames: { type: 'boolean' }, seen: { type: 'object', additionalProperties: { type: 'string', maxLength: 20 }, maxProperties: MAX_CHANGES }, skip: { type: 'array', maxItems: 1000, items: { type: 'integer', minimum: 0 } } }, ['fields', 'rows', 'check', 'timeZone']) } },
     (req) => {
       const added: string[] = []
       let linked: AddedNames[] = []

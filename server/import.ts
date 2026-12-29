@@ -1,8 +1,9 @@
+import { createHash } from 'node:crypto'
 import type pg from 'pg'
 import { unlike } from '../shared/identity.ts'
 import { similarFinder } from '../shared/match.ts'
 import { normalizeCell, splitCell } from '../shared/csv.ts'
-import { canAddName, canBeUnique, canMatch, MAX_CHANGES, ruleText, sortIds, splitMulti, type AddedNames, type EditableKind, type Field, type ImportResult, type NewNames, type Table } from '../shared/types.ts'
+import { canAddName, canBeUnique, canMatch, MAX_CHANGES, ruleText, sortIds, splitMulti, type AddedNames, type EditableKind, type Field, type ImportResult, type NewNames, type Row, type Table } from '../shared/types.ts'
 import { wholePercent } from '../shared/values.ts'
 import type { Catalog } from './catalog.ts'
 import { updateRows } from './changes.ts'
@@ -24,6 +25,8 @@ export interface ImportRequest {
   check?: boolean
   /** 不要放進去的列，從 0 開始。 */
   skip?: number[]
+  /** 檢查時回傳的 merge.seen。 */
+  seen?: Record<number, string>
   /** 從哪個檔案匯入，記在修改紀錄裡。 */
   file?: string
 }
@@ -127,11 +130,24 @@ const MAX_SHOWN = 300
 
 type Cells = (string | null | undefined)[][]
 
-export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, { fields: names, rows: all, match, check, addNames, skip = [] }: ImportRequest, log: Entry[] = [], /** 新增的編號會加在這裡。 */ fresh: string[] = []): Promise<ImportResult> {
+export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, { fields: names, rows: all, match, check, addNames, skip = [], seen }: ImportRequest, log: Entry[] = [], /** 新增的編號會加在這裡。 */ fresh: string[] = []): Promise<ImportResult> {
   const without = new Set(skip)
+  // 整列都一樣的貼了兩次，留一筆就好；內容不同的才要人決定。
+  const repeated: number[] = []
+  const by = match === undefined ? -1 : names.indexOf(match)
+  if (by >= 0) {
+    const met = new Set<string>()
+    for (const [i, r] of all.entries()) {
+      if (without.has(i) || !r[by]?.trim()) continue
+      const whole = JSON.stringify(r.map((v) => v.trim()))
+      if (met.has(whole)) { repeated.push(i); without.add(i) } else met.add(whole)
+    }
+  }
   const rows = without.size ? all.filter((_, i) => !without.has(i)) : all
   /** 檔案裡的第幾筆，從 1 開始；跳過的也算。 */
   const place = without.size ? all.flatMap((_, i) => (without.has(i) ? [] : [i + 1])) : undefined
+  const origin = (at: number) => (place ? place[at]! - 1 : at)
+  const told = <T extends { at: number }>(x: T) => ({ ...x, at: origin(x.at) })
   const add = async (at: number[]) => {
     await checkUnique(tx, cat, table, fields, columns, raw, at, true, place)
     const ids = await insertAll(tx, cat, table, fields, columns, at)
@@ -155,7 +171,7 @@ export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
   for (const [c, f] of fields.entries()) {
     const cells = rows.map((r) => r[c]!)
     const values = await convert(tx, cat, f, cells)
-    values.forEach((v, i) => { if (v === undefined && samples.length < 5) samples.push({ row: i + 1, field: f.name, value: cells[i]!.slice(0, 40) }) })
+    values.forEach((v, i) => { if (v === undefined && samples.length < 5) samples.push({ row: origin(i) + 1, field: f.name, value: cells[i]!.slice(0, 40) }) })
     columns.push(values)
   }
   const result = { table: table.name, rows: rows.length, samples, ...(newNames.length && { newNames }), ...(linked.length && { linked }) }
@@ -177,7 +193,12 @@ export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
   const changed = [...found].filter(([, m]) => m.changed.some(Boolean))
   if (changed.length > MAX_CHANGES) throw new UserError(`有 ${changed.length.toLocaleString()} 筆要更新，一次最多 ${MAX_CHANGES.toLocaleString()} 筆，請把檔案分成幾份。`)
   // 先讀原本的內容，讓人在更新前看到哪裡不一樣。
-  const before = new Map((check && changed.length ? await getRows(tx, cat, table, changed.map(([, m]) => m.id)) : []).map((r) => [r.id, r]))
+  const before = new Map(((check || seen) && changed.length ? await getRows(tx, cat, table, changed.map(([, m]) => m.id)) : []).map((r) => [r.id, r]))
+  const looks = Object.fromEntries((check || seen ? changed : []).map(([at, m]) => [origin(at), looksLike(before.get(m.id), names.filter((_, c) => m.changed[c]))]))
+  if (seen && !check) {
+    const moved = [...changed.map(([at]) => origin(at)).filter((at) => seen[at] !== looks[at]), ...unknown.map(origin).filter((at) => at in seen)]
+    if (moved.length) return { ...result, blanked: 0, moved: moved.sort((a, b) => a - b) }
+  }
   const doubts = changed.flatMap(([at, m]) => {
     const row = before.get(m.id)
     const apart = row ? unlike(fields, [match], table.labelField, (f) => row.values[f], (c) => columns[c]![at]) : []
@@ -203,10 +224,14 @@ export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
   const added = await add(unknown)
   return {
     ...result, blanked: bad(unknown),
-    merge: { added: unknown.length, updated: changed.length, same: found.size - changed.length, kept: bad([...found.keys()]), ...others, touched, ...(check && { changes, fresh: [...new Set([...alike.map((a) => a.at), ...unknown])].slice(0, MAX_SHOWN), ...(doubts.length && { doubts }), ...(alike.length && { alike }) }) },
+    merge: { added: unknown.length, updated: changed.length, same: found.size - changed.length, kept: bad([...found.keys()]), ...others, touched, ...(repeated.length && { repeated: repeated.length }), ...(check && {
+      changes: changes.map(told), fresh: [...new Set([...alike.map((a) => a.at), ...unknown])].slice(0, MAX_SHOWN).map(origin), ...(doubts.length && { doubts: doubts.map(told) }), ...(alike.length && { alike: alike.map(told) }), seen: looks }) },
     undo: added && { update: updated.undo, remove: added },
   }
 }
+
+/** 這幾格現在的內容，只用來比對有沒有變過。 */
+const looksLike = (row: Row | undefined, names: string[]) => createHash('sha256').update(JSON.stringify(names.map((n) => [n, row?.values[n] ?? null]))).digest('base64url').slice(0, 12)
 
 /** 找很像的名稱要讀出整欄，太大的表就不找。 */
 export const SIMILAR_LIMIT = 20_000

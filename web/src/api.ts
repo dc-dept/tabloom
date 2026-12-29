@@ -69,7 +69,7 @@ export interface FieldPatch {
   timeZone?: string
 }
 export interface NewField { name: string; kind: EditableKind; options?: string[]; linkTable?: string }
-interface ImportData { fields: string[]; rows: string[][]; match?: string; addNames?: boolean; check: boolean; acceptLoss: number; timeZone: string; /** 記在修改紀錄裡的檔名。 */ file?: string }
+interface ImportData { fields: string[]; rows: string[][]; match?: string; addNames?: boolean; seen?: Record<number, string>; check: boolean; acceptLoss: number; timeZone: string; /** 記在修改紀錄裡的檔名。 */ file?: string }
 export type Query = Omit<ViewConfig, 'hidden' | 'by' | 'form' | 'widths' | 'order' | 'remind' | 'chart' | 'looks' | 'marks'> & { search: string; within?: Filter[]; picks?: ChartPick[]; toggled?: GroupPath[]; limit: number; offset: number }
 type Values = Record<string, CellValue>
 

@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import { normalizeCell } from '../shared/csv.ts'
 import { addZeros, unlike } from '../shared/identity.ts'
 import { fillIn, planRow, similarFinder } from '../shared/match.ts'
-import { tidyValues } from '../shared/tidy.ts'
+import { tableTitle, tidyValues } from '../shared/tidy.ts'
 import type { CompareRow, Field } from '../shared/types.ts'
 
 const field = (name: string, kind = 'text') => ({ name, kind }) as Field
@@ -93,4 +93,9 @@ test('直接貼在日期欄位上，日和月也要整欄一起看', () => {
   expect(tidyValues({ header: ['日期'], rows: [['05/06/2026'], ['13/03/2026'], ['45000']] }).rows).toEqual([['2026-06-05'], ['2026-03-13'], ['45000']])
   expect(normalizeCell('46022.5', 'datetime')).toBe('2025-12-31 12:00')
   expect(fillIn([['04/03/2026']], [{ name: '備註', kind: 'text' }])).toEqual({ rows: [['04/03/2026']], notes: [] })
+})
+
+test('每月一份的檔名，拿掉月份當成表格名稱；分不清楚的照原樣', () => {
+  expect(['2026年10月 庫存表 (1)', '庫存表_202610', '115年10月份值班表', '料件庫存（10月）'].map(tableTitle)).toEqual(['庫存表', '庫存表', '值班表', '料件庫存'])
+  for (const name of ['2026年度預算', '2026年10月', '1月', 'A2026101', 'SN202610001', 'M10 螺絲']) expect(tableTitle(name)).toBe(name)
 })

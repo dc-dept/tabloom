@@ -2717,3 +2717,28 @@ test.skipIf(!existsSync(dist))('程式檔可以一直留著，網頁每次都要
   expect(await read('/')).toContain('max-age=0')
   expect(await read('/assets/none.js') ?? '').not.toContain('immutable')
 })
+
+test('更新前看過的內容被別人改了，就先不寫入；整筆都一樣的重複只算一次', async () => {
+  await table('物料', { name: '庫存', kind: 'number' })
+  const [a, b] = [await add('物料', { 名稱: '甲', 庫存: '1' }), await add('物料', { 名稱: '乙', 庫存: '2' })]
+  const rows = [['甲', '10'], ['甲', '10 '], ['乙', '20'], ['丙', '30']]
+  const load = (more: object) => ok('POST', url('tables', '物料', 'import'), { fields: ['名稱', '庫存'], rows, match: '名稱', check: false, timeZone: 'Asia/Taipei', ...more })
+  const now = async () => (await query('物料')).rows.map((r) => [r.values['名稱'], r.values['庫存']])
+  const { merge } = await load({ check: true })
+  // 編號是檔案裡的第幾列，拿掉重複的也不會錯位。
+  expect(merge).toMatchObject({ updated: 2, added: 1, repeated: 1, changes: [{ at: 0 }, { at: 2 }], fresh: [3] })
+  expect(Object.keys(merge.seen)).toEqual(['0', '2'])
+  await change('物料', { update: [{ id: b.id!, values: { 庫存: '5' } }] })
+  await add('物料', { 名稱: '丙', 庫存: '3' })
+  const before = await now()
+  expect(await load({ seen: merge.seen })).toMatchObject({ moved: [2, 3], undo: null })
+  expect(await now()).toEqual(before)
+  // 不要的那幾列被改了沒有關係；沒有送出看過的內容時，和以前一樣直接寫入。
+  expect((await load({ seen: merge.seen, skip: [2, 3] })).moved).toBeUndefined()
+  expect(await now()).toEqual([['甲', '10'], ['乙', '5'], ['丙', '3']])
+  await remove('物料', a.id!)
+  expect(await load({ seen: merge.seen, skip: [2, 3] })).toMatchObject({ moved: [0] })
+  expect((await load({})).merge).toMatchObject({ updated: 2, added: 1 })
+  // 內容不同的重複還是要人決定。
+  expect((await send('POST', url('tables', '物料', 'import'), { fields: ['名稱', '庫存'], rows: [['甲', '1'], ['甲', '2']], match: '名稱', check: true, timeZone: 'Asia/Taipei' })).body.error).toContain('「甲」：第 1、2 筆')
+})

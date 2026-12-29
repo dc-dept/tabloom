@@ -1246,7 +1246,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         say(text)
         refresh()
       }} />}
-      {modal?.type === 'import' && <ImportDialog into={table} db={db} manager={manager} onClose={() => setModal(null)} onDone={async (r) => {
+      {modal?.type === 'import' && <ImportDialog reload={reload} into={table} db={db} manager={manager} onClose={() => setModal(null)} onDone={async (r) => {
         history.record(r.undo ?? null)
         const { merge, linked = [] } = r
         for (const l of linked) recordFor(db, l.table, { remove: l.ids })

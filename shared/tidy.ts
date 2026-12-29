@@ -1848,6 +1848,14 @@ export function restoreZeros(name: string, cells: string[]) {
   return phone && filled.length > 0 && filled.some((v) => /^9\d{8}$/.test(v)) ? cells.map((v) => (/^9\d{8}$/.test(v) ? `0${v}` : v)) : cells
 }
 
+const MONTH = String.raw`(?:民國)?(?:(?:20\d\d|1[0-2]\d)\s*年\s*)?(?:1[0-2]|0?[1-9])\s*月(?:份|底)?(?:\s*\d{1,2}\s*日)?|20\d\d[-_.]?(?:0[1-9]|1[0-2])(?:[-_.]?(?:0[1-9]|[12]\d|3[01]))?`
+/** 每個月一份的檔案，表格名稱不寫是哪個月，下個月才放得進同一張：「2026年10月 庫存表」是「庫存表」。 */
+export function tableTitle(file: string) {
+  const name = file.trim().replace(/\s*[(（]\d{1,2}[)）]$/, '')
+  const bare = name.replace(new RegExp(`^(?:${MONTH})(?!\\d)[\\s_.-]*`), '').replace(new RegExp(`[\\s_.-]*(?<!\\d)[(（]?(?:${MONTH})[)）]?$`), '').trim()
+  return bare.length > 1 ? bare : name
+}
+
 /** 27/2/11 單看像 2027 年；生日，或同一欄還有 99/5/1、101/3/2 時，是民國 27 年。 */
 export function settleYears(name: string, cells: string[]) {
   const early = /^\s*\d{1,2}(?:([-/.])\d{1,2}\1\d{1,2}|年\s*\d{1,2}月\s*\d{1,2}日)\s*$/
