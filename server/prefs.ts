@@ -1,13 +1,17 @@
-import type { DiagramPlaces } from '../shared/types.ts'
+import type { DiagramPlaces, LastViews, Pin } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import type { Db } from './db.ts'
 import type { Owner } from './trash.ts'
 
 /** 每個人最多記幾件「先不要」；更早的會再問一次。 */
 const MAX_DECLINED = 500
-const DECLINED = 'declined:', DIAGRAM = 'diagram', WEEKLY = 'weekly'
+/** 最近看過的留幾筆，每張表記得看過哪幾個畫面。 */
+const MAX_RECENT = 12, MAX_SEEN = 50
+// 後面接表格編號的，搬移資料庫時由 deploy/move.sh 換成新的編號；新增一種時那裡也要加。
+const DECLINED = 'declined:', RECENT = 'recent:', VIEW = 'view:'
+const DIAGRAM = 'diagram', WEEKLY = 'weekly'
 
-/** 每個人自己的習慣，換一台電腦也一樣。只存表格的編號與欄位名稱，不存資料。 */
+/** 每個人自己的習慣，換一台電腦也一樣。只存表格與資料的編號、欄位名稱，不存內容。 */
 export class Prefs {
   readonly #db: Db
   constructor(db: Db) { this.#db = db }
@@ -26,8 +30,45 @@ export class Prefs {
 
   async decline(oid: number, owner: Owner, keys: string[][]) {
     for (const key of keys) await this.#save(owner, `${DECLINED}${oid}:${JSON.stringify(key)}`, true)
+    await this.#trim(owner, DECLINED, MAX_DECLINED)
+  }
+
+  /** 只留最近的幾項。 */
+  async #trim(owner: Owner, prefix: string, keep: number) {
     await this.#db.query(`delete from tabloom.prefs where database_id = $1 and user_id = $2 and key in (
-      select key from tabloom.prefs where database_id = $1 and user_id = $2 and starts_with(key, '${DECLINED}') order by at desc offset ${MAX_DECLINED})`, [owner.database, owner.user])
+      select key from tabloom.prefs where database_id = $1 and user_id = $2 and starts_with(key, $3) order by at desc offset $4)`, [owner.database, owner.user, prefix, keep])
+  }
+
+  /** 打開過這一筆。 */
+  async sawRow(oid: number, owner: Owner, row: string) {
+    await this.#save(owner, `${RECENT}${oid}:${row}`, true)
+    await this.#trim(owner, RECENT, MAX_RECENT)
+  }
+
+  /** 最近打開過的，新的在前面；看不到的表格不列出。 */
+  async recent(target: Db, cat: Catalog, owner: Owner): Promise<Pin[]> {
+    const { rows } = await this.#db.query<{ key: string }>('select key from tabloom.prefs where database_id = $1 and user_id = $2 and starts_with(key, $3) order by at desc', [owner.database, owner.user, RECENT])
+    if (!rows.length) return []
+    const names = new Map([...await this.#oids(target, cat)].map(([name, oid]) => [oid, name]))
+    return rows.flatMap(({ key }) => {
+      const at = key.indexOf(':', RECENT.length), table = names.get(key.slice(RECENT.length, at))
+      return table === undefined ? [] : [{ table, row: key.slice(at + 1) }]
+    })
+  }
+
+  /** 在這張表停在哪個畫面；null 是全部資料。 */
+  async sawView(oid: number, owner: Owner, view: string | null) {
+    const { rows: [saved] } = await this.#db.query<{ value: LastViews }>('select value from tabloom.prefs where database_id = $1 and user_id = $2 and key = $3', [owner.database, owner.user, `${VIEW}${oid}`])
+    const seen = saved?.value.seen ?? []
+    await this.#save(owner, `${VIEW}${oid}`, { view, seen: view === null ? seen : [...seen.filter((v) => v !== view), view].slice(-MAX_SEEN) } satisfies LastViews)
+  }
+
+  /** 每張表上次停在哪個畫面。 */
+  async views(target: Db, cat: Catalog, owner: Owner): Promise<Record<string, LastViews>> {
+    const { rows } = await this.#db.query<{ key: string; value: LastViews }>('select key, value from tabloom.prefs where database_id = $1 and user_id = $2 and starts_with(key, $3)', [owner.database, owner.user, VIEW])
+    if (!rows.length) return {}
+    const saved = new Map(rows.map((r) => [r.key.slice(VIEW.length), r.value]))
+    return Object.fromEntries([...await this.#oids(target, cat)].flatMap(([name, oid]) => (saved.has(oid) ? [[name, saved.get(oid)!]] : [])))
   }
 
   /** 關係圖上，他自己移過的表格放在哪裡；看不到的表格不列出。 */

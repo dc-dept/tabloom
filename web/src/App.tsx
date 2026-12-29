@@ -1,4 +1,4 @@
-import { forgetRows, SidePins } from './Shelf.tsx'
+import { SidePins } from './Shelf.tsx'
 import { mergeText } from './MergeList.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Condition, Database, DatabaseContents, Me, OpenForm } from '../../shared/types.ts'
@@ -23,7 +23,7 @@ import { Find } from './Find.tsx'
 import { ReportCount } from './Reports.tsx'
 import { FilledForms, GuestForm } from './FormView.tsx'
 import { MyEmail } from './marks.ts'
-import { findHref, todoHref, go, lastView, linkTo, rememberView, usePlace } from './place.ts'
+import { findHref, todoHref, go, linkTo, useLastViews, usePlace } from './place.ts'
 import { PictureViewer } from './pictures.tsx'
 import { PasteView } from './PasteView.tsx'
 import { Relations } from './Relations.tsx'
@@ -182,9 +182,10 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const table = current?.tables.find((t) => t.name === place.table)
     ?? current?.tables.find((t) => t.views.some((v) => v.id === place.view)) ?? current?.tables[0]
   const view = table?.views.find((v) => v.id === place.view)
+  const { lastView, rememberView } = useLastViews(id, api, current?.last)
   // 網址裡有寫表格時才算是看過，剛登入停在第一張表不算。
   // 提醒從左上角打開；記住它的話，處理完再按表格名稱會看到一張空的表。
-  useEffect(() => { if (id && table && place.table === table.name && !view?.config.remind) rememberView(id, table.name, view?.id) }, [id, table?.name, place.table, view?.id])
+  useEffect(() => { if (id && table && place.table === table.name && !view?.config.remind) rememberView(table.name, view?.id) }, [id, table?.name, place.table, view?.id])
   // 從 AI 給的連結來確認時，先收起開著的視窗，寫入後直接看得到結果。
   useEffect(() => { if (reviewing ?? place.ai) setModal(null) }, [reviewing, place.ai])
   // 能建立表格的人第一次進來，先看能得到什麼；從連結打開某張表的人直接看那張表。
@@ -239,7 +240,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   })
   const helpButton = database && ready && <button className="link help-button" data-use="help" aria-expanded={help} onClick={() => { setHelp(!help); setSmall(false) }}>怎麼用</button>
 
-  const signOut = () => void account.logout().then((next) => { forgetRows(); return next ? location.assign(next) : onSignOut() }, (e: Error) => setError(e.message))
+  const signOut = () => void account.logout().then((next) => next ? location.assign(next) : onSignOut(), (e: Error) => setError(e.message))
   if (guest?.at === here) return <GuestForm key={here} db={place.db} view={place.view} form={guest.form} email={me.email} onSignOut={signOut} onHome={databases?.length ? () => { setGuest(null); go(databases[0]!.id) } : null} />
   return (
     <ApiContext value={api}><MyEmail value={me.email}><LinkedTables value={linked}>
@@ -275,7 +276,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           <ul>
             {current?.tables.map((t) => (
               <li key={t.name}>
-                <button className="ellipsis" aria-current={t === table && !greeting && !pasting && !relating && !asking && !finding && !doing ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(id!, t)) }}>{t.name}</button>
+                <button className="ellipsis" aria-current={t === table && !greeting && !pasting && !relating && !asking && !finding && !doing ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }}>{t.name}</button>
               </li>
             ))}
           </ul>
@@ -326,7 +327,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
               onDone={async (name, created, condition) => { if (created) await reload(); setAsked(condition ? { table: name, condition } : null); if (name === table?.name) setPasting(null); go(id, name) }} reload={reload} />
           )}
           {current && relating && <Relations db={id!} tables={current.tables} canCreate={current.canCreateTables} reload={reload} onClose={() => setRelating(false)}
-            onOpen={(name) => { setRelating(false); go(id, name, lastView(id!, current?.tables.find((t) => t.name === name) ?? name)) }} />}
+            onOpen={(name) => { setRelating(false); const to = current.tables.find((t) => t.name === name); go(id, name, to && lastView(to)) }} />}
           {current && askedOnce && <Ask onMyAi={() => setModal('myKeys')} key={id} start={question} hidden={!asking} tables={current.tables} onClose={() => setAsking(false)}
             onOpen={(name, row) => { location.hash = new URL(linkTo(id!, name, row)).hash }}
             onShow={(name, condition) => { setAsked({ table: name, condition }); setAsking(false); go(id, name) }} />}
