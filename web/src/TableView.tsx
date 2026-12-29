@@ -855,6 +855,16 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         await reload()
         say(`已經加上「${action.amount.name}」，每一筆都算好了${action.amount.from ? `。「${action.amount.from.table}」的「${action.amount.from.field}」改了，這裡會跟著變` : ''}`, false)
       }, fail)
+    } else if (action.type === 'lowest') {
+      everyRow().then((all) => {
+        const least = new Map<string, number>(), of = (r: Row) => JSON.stringify(r.values[action.by])
+        const priced = all.filter((r) => r.id && (r.values[action.by] ?? '') !== '' && (r.values[action.price] ?? '') !== '')
+        for (const r of priced) least.set(of(r), Math.min(least.get(of(r)) ?? Infinity, Number(r.values[action.price])))
+        const best = priced.filter((r) => Number(r.values[action.price]) === least.get(of(r)))
+        setFar(all)
+        setChecked(new Set(best.map((r) => r.id!)))
+        say(best.length ? `已選好 ${best.length} 筆：每個「${action.by}」${filters.length || search.trim() ? '在篩出來的裡面' : ''}「${action.price}」最低的${best.length > least.size ? '，一樣低的都選' : ''}。按「一起修改」可以一次標記` : '沒有可以比的', false)
+      }, fail)
     } else if (action.type === 'people') {
       api.saveFormula(table.name, '總人數', { first: action.field, steps: [{ op: '+', number: '1' }] }).then(async () => {
         await reload()

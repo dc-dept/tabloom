@@ -6,7 +6,7 @@ import { companions, ENDS, isMoney, lowOf, moneyIn, PICTURES, STARTS, WHO } from
 /** 按下去會做的事，由表格的畫面執行。 */
 export type GainAction =
   | { type: 'remind'; date?: string } | { type: 'layout'; kind: ViewKind; by?: string } | { type: 'group'; field: string }
-  | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'newForm' } | { type: 'check' } | { type: 'askPeople' } | { type: 'invite' } | { type: 'part'; field: Field } | { type: 'amount'; amount: Amount } | { type: 'only'; /** 只看這一欄空白的，照開始的日期排。 */ field: string; by: string } | { type: 'people'; /** 另外帶幾個人的那一欄。 */ field: string } | { type: 'latest'; /** 加在哪張表，看哪張表裡最晚的那一天；only 是只算哪一種。 */ to: string; from: string; link: string; date: string; only: { field: string; value: string } } | { type: 'sum'; /** 加在哪張表，把哪張表的加起來。 */ to: string; from: string; link: string }
+  | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'newForm' } | { type: 'lowest'; by: string; price: string } | { type: 'check' } | { type: 'askPeople' } | { type: 'invite' } | { type: 'part'; field: Field } | { type: 'amount'; amount: Amount } | { type: 'only'; /** 只看這一欄空白的，照開始的日期排。 */ field: string; by: string } | { type: 'people'; /** 另外帶幾個人的那一欄。 */ field: string } | { type: 'latest'; /** 加在哪張表，看哪張表裡最晚的那一天；only 是只算哪一種。 */ to: string; from: string; link: string; date: string; only: { field: string; value: string } } | { type: 'sum'; /** 加在哪張表，把哪張表的加起來。 */ to: string; from: string; link: string }
 
 /** 維護這份資料之後能得到的一件事。 */
 export interface Gain {
@@ -63,6 +63,9 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
   const last = start && dates.find((f) => f !== start && ENDS.test(f.name) && !/保固|保養|校驗|合約|證/.test(f.name.replace(start.name, ''))), spans = !!last
   const picture = fields.find((f) => (f.kind === 'text' || f.kind === 'longtext') && PICTURES.test(f.name))
   const sort = pick(fields.filter((f) => !/（原本填的）\d*$/.test(f.name)).filter((f) => f.kind === 'select' || (f.kind === 'text' && /類別|部門|分類|單位|地點/.test(f.name))), /類別|部門|分類/)
+  // 比價表：同一種東西問了好幾家。
+  const price = fields.find((f) => f.kind === 'number' && /單價|報價|價格|售價/.test(f.name)), item = fields.find((f) => (f.kind === 'select' || f.kind === 'text' || f.kind === 'link') && /品項|品名|項目|物品|產品|商品|料號/.test(f.name))
+  const compared = price && item && fields.some((f) => f !== item && /廠商|供應商|店家|賣家/.test(f.name)) && can.update && table.primaryKey ? { price, item } : undefined
   const lead = fields.find((f) => (f.kind === 'person' || f.kind === 'select') && /負責|承辦|擔當|經辦|處理人|業務員/.test(f.name))
   const code = fields.find((f) => can.alter && table.primaryKey && canBeUnique(f) && !f.primaryKey && (CODE_NAME.test(f.name) || /^e-?mail$|信箱/i.test(f.name)) && !/電話|手機|分機/.test(f.name)
     && !table.rules.some((r) => r.kind === 'unique' && r.fields.includes(f.name)))
@@ -75,6 +78,7 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
   const latest = [...tables.flatMap((t) => latestOf(t, table)), ...fields.flatMap((f) => { const to = f.kind === 'link' && !f.lookup ? tables.find((t) => t.name === f.linkTable) : undefined; return to ? latestOf(table, to) : [] })].slice(0, 2)
   const others = can.alter ? companions(fields) : undefined
   return ([
+    compared && { text: `挑出每個「${compared.item.name}」最低的「${compared.price.name}」`, why: '最便宜的那幾筆會先幫你選好，不用一筆一筆比。先篩選過的話，只從篩出來的裡面挑。', field: compared.price.name, action: { type: 'lowest', by: compared.item.name, price: compared.price.name } },
     others && { text: '算出「總人數」（含本人）', why: `「${others.name}」加上本人 1 位，改了會自己跟著變；分組時就看得到每組一共幾個人。`, field: others.name, action: { type: 'people', field: others.name } },
     ...latest.map((action) => ({ text: `${action.to === table.name ? '' : `在「${action.to}」`}看每一筆的「${action.only.value}」到哪一天`, why: `從「${action.from}」帶出最晚的「${action.date}」，沒有的是空白；之後新增也會自動更新。`, action })),
     paid && { text: `看每一筆的合計${paid.money}`, why: `把「${paid.from}」裡屬於它的「${paid.money}」加起來，之後新增也會自動更新。`, action: { type: 'sum', to: table.name, from: paid.from, link: paid.link } },

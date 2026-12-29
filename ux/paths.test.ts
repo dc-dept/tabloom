@@ -4734,3 +4734,34 @@ test('比價：加了記號欄接著打勾、填數量，不說有新的內容',
     await world.close()
   }
 })
+
+test('比價：挑出每個品項最低的單價，整批打勾；金額自動選對算式，主管打開不用捲動', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：比價選廠商')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('報價比較', { exact: true }).click()
+    const add = async (name: string, kind: string) => {
+      await page.getByRole('button', { name: '＋ 新增欄位' }).click()
+      const dialog = page.getByRole('dialog')
+      await dialog.getByLabel('名稱').fill(name)
+      if (kind) await dialog.getByLabel('類型').selectOption(kind)
+      if (!kind) expect(await dialog.locator('select').evaluateAll((all) => all.map((x) => (x as HTMLSelectElement).value))).toContain('數量')
+      await dialog.getByRole('button', { name: '新增' }).last().click()
+      await dialog.waitFor({ state: 'detached' })
+    }
+    await add('選用', 'checkbox')
+    await add('數量', 'number')
+    await add('金額', '')
+    // 每一欄都放得下，不用左右捲。
+    expect(await page.locator('.grid').evaluate((g) => g.scrollWidth - g.clientWidth)).toBeLessThanOrEqual(1)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-fit.png` })
+    await page.getByRole('button', { name: '挑出每個「品項」最低的「單價」' }).click()
+    await page.getByText(/^已選好 \d+ 筆/).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-low.png` })
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})

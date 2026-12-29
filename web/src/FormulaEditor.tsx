@@ -21,7 +21,7 @@ export function guessFormula(all: Field[]): Formula {
   if (others) return { first: others.name, steps: [{ op: '+', number: '1' }] }
   const [a, b] = fields.filter((f) => f.kind === 'number')
   const price = fields.find((f) => f.kind === 'number' && /單價|價格|售價|定價|費率|時薪/.test(f.name))
-  const count = price && fields.find((f) => f.kind === 'number' && f !== price && /數/.test(f.name))
+  const count = price && fields.find((f) => f.kind === 'number' && f !== price && /數(?!字)/.test(f.name) && !/[天日月年]數/.test(f.name))
   const limit = fields.find((f) => f.kind === 'number' && !isBorrowed(f) && /預算|額度|上限|配額|名額|應[收付]/.test(f.name)), used = fields.find((f) => f !== limit && f.rollup?.total?.op === 'sum')
   if (limit && used) return { first: limit.name, steps: [{ op: '-', field: used.name }] }
   if (count) return { first: count.name, steps: [{ op: '*', field: price.name }] }
