@@ -362,6 +362,22 @@ export const EDITING: Task[] = [
     check: async (_, s) => first(unless(s.answer.includes(topTeam.k), `應該是${topTeam.k}`), unless(says(s.answer, topTeam.over), `應該是 ${topTeam.over}`)),
   },
   {
+    id: '月報印成一張紙',
+    goal: '主管等一下開會要看紙本，只收一張 A4。「維修月報」（在「維修紀錄」裡）平常印出來有好幾張。請印成一張：數字和兩張圖都要在，兩份清單都還要有，但不必列出每一筆。同事在 tabloom 上看到的月報不要改到。在 done 後面寫下：原本會印幾張、最後每份清單各列了幾筆。',
+    limit: 14,
+    before: async (call, pool) => {
+      await EDITING.find((t) => t.id === '手機改月報：預算、清單、別張表的圖')!.before!(call, pool)
+      const { rows: [report] } = await pool.query(`select id::text, config from tabloom.views where name = '維修月報'`)
+      await call('PATCH', `/views/${report.id}`, { config: { ...report.config, tiles: [...report.config.tiles, { table: '維修紀錄', list: true }, { table: '部門費用', list: true }] } })
+      kept.report = [report.config.tiles.length + 2]
+    },
+    check: async (db, s) => {
+      const { rows: [report] } = await db.query(`select config from tabloom.views where name = '維修月報'`), paper = s.printed.at(-1) ?? ''
+      return first(unless(s.printed.length, '沒有印出來'), unless(s.sheets.at(-1) === 1, `最後印了 ${s.sheets.at(-1)} 張`), unless(['每月費用', '各地點費用', '部門費用'].every((n) => paper.includes(n)), '紙上少了東西'),
+        unless(report.config.tiles.length === kept.report![0], '改到大家看的月報'), unless(/4|四/.test(s.answer), '原本是 4 張'))
+    },
+  },
+  {
     id: '直接改：開會時更正月報',
     goal: `你正在會議上看「維修月報」（在「維修紀錄」裡）。同事當場說：(1)「${wrong[0]}」的費用打錯了，應該是 5,200。(2)「${finished[0]}」昨天已經修好了，狀態要改成「完成」。請當場改好，其他的都不要動到。改完看一下月報，在 done 後面寫下：現在這個月（12 月）的費用加總是多少。`,
     before: async (call, pool) => {
@@ -438,3 +454,6 @@ for (const id of ['直接改：開會時更正月報', '直接改：搬遷時程
   const task = EDITING.find((t) => t.id === id)!
   EDITING.push({ ...task, id: id.replace('直接改', '手機直接改'), phone: true })
 }
+
+/** 同一件事改用手機做。 */
+EDITING.push({ ...EDITING.find((t) => t.id === '月報印成一張紙')!, id: '手機把月報印成一張紙', phone: true })

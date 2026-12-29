@@ -32,7 +32,7 @@ export interface Task {
   /** 最短路徑的步數上限。 */
   limit: number
   /** 完成後資料庫裡應該有的樣子；回傳沒達成的原因，達成就回傳 null。 */
-  check: (db: pg.Pool, session: Pick<Person, 'downloads' | 'answer' | 'printed' | 'page'>) => Promise<string | null>
+  check: (db: pg.Pool, session: Pick<Person, 'downloads' | 'answer' | 'printed' | 'sheets' | 'page'>) => Promise<string | null>
 }
 
 const one = async <T extends pg.QueryResultRow>(db: pg.Pool, sql: string, values: unknown[] = []) => (await db.query<T>(sql, values)).rows[0]

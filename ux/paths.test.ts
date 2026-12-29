@@ -5759,13 +5759,14 @@ test('手機上改月報：設預算、放進清單與別張表的圖、拿掉�
 })
 
 test('印報告前先看到有幾頁，和真正印出來的一樣；可以縮成一頁，或讓清單少列幾筆', { timeout: 60_000 }, async () => {
-  const world = await openWorld(browser, 'edit', 'dev')
-  const { page } = world
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '月報印成一張紙')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
   /** 瀏覽器真的排出來有幾頁。 */
   const real = async () => {
     await page.getByRole('button', { name: '印出來' }).click()
     await page.locator('html[data-print]').waitFor({ state: 'attached' })
-    const pages = (await page.pdf({ preferCSSPageSize: true, printBackground: true })).toString('latin1').match(/\/Type \/Page\b/g)!.length
+    const pages = (await page.pdf({ preferCSSPageSize: true, printBackground: true, ...(process.env.SHOT && { path: `${process.env.SHOT}-real.pdf` }) })).toString('latin1').match(/\/Type \/Page\b/g)!.length
     await page.evaluate(() => { delete document.documentElement.dataset.print; dispatchEvent(new Event('afterprint')) })
     return pages
   }
@@ -5773,19 +5774,41 @@ test('印報告前先看到有幾頁，和真正印出來的一樣；可以縮�
   try {
     await page.locator('.sidebar').getByText('維修紀錄', { exact: true }).click()
     await page.getByRole('button', { name: '維修月報' }).click()
+    // 數字的框要包得住字，螢幕上和紙上都是。
+    const inside = () => page.locator('.tile-number').first().evaluate((e) => [...e.querySelectorAll('button *')].every((x) => x.getBoundingClientRect().right <= e.getBoundingClientRect().right))
+    await expect.poll(inside).toBe(true)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-report.png` })
     await open.click()
     await expect.poll(() => said.innerText()).toMatch(/大約 \d+ 頁/)
+    expect(await inside()).toBe(true)
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-print.png` })
     const pages = Number((await said.innerText()).match(/\d+/)![0])
     expect(pages).toBeGreaterThan(1)
     expect(await page.frameLocator('.paper-view iframe').locator('.paper').count()).toBe(pages)
     expect(await real()).toBe(pages)
     await open.click()
-    await page.getByLabel('清單各列幾筆').selectOption('5')
-    await page.getByLabel('縮成一頁').check()
-    await expect.poll(() => said.innerText()).toContain('縮成 1 頁')
+    await page.getByLabel('只印成一頁').check()
+    // 清單自動少列幾筆，字才不會太小。
+    await expect.poll(() => said.innerText()).toMatch(/印成 1 頁（A4），清單各列前 5 筆/)
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-print1.png` })
     expect(await real()).toBe(1)
+    // 手機上整個視窗都在畫面裡，按鈕不用捲就按得到；下次打開記得要印成一頁。
+    const phone = await world.open(browser, { phone: true })
+    await phone.getByText('維修紀錄', { exact: true }).first().click()
+    const report = phone.locator('.views').getByRole('button', { name: '維修月報' }).first(), tucked = phone.locator('.more-tabs > button')
+    await report.or(tucked).first().waitFor()
+    if (await report.isVisible()) await report.click(); else { await tucked.click(); await phone.locator('.more-tabs').getByText('維修月報', { exact: true }).last().click() }
+    await phone.getByRole('button', { name: '列印或存成 PDF' }).click()
+    await phone.getByLabel('只印成一頁').check()
+    await phone.locator('dialog').getByRole('status').getByText('清單各列前 5 筆').waitFor()
+    if (process.env.SHOT) await phone.screenshot({ path: `${process.env.SHOT}-print-phone.png` })
+    const box = (await phone.getByRole('button', { name: '印出來' }).boundingBox())!, size = phone.viewportSize()!
+    expect(box.x + box.width).toBeLessThanOrEqual(size.width)
+    expect(box.y + box.height).toBeLessThanOrEqual(size.height)
+    await phone.getByRole('button', { name: '取消' }).click()
+    await phone.getByRole('button', { name: '列印或存成 PDF' }).click()
+    expect(await phone.getByLabel('只印成一頁').isChecked()).toBe(true)
+    await phone.context().close()
   } finally {
     await page.context().close()
     await world.close()

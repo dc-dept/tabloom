@@ -5,6 +5,10 @@ import { Dialog } from './ui.tsx'
 const WIDTH = 703, HEIGHT = 1031, EDGE = 45
 /** 比這更小，印出來的字就看不清楚。 */
 const SMALLEST = 0.55
+/** 自動挑清單列幾筆時，字至少要這麼大。 */
+const CLEAR = 0.7
+const ROWS = [20, 10, 5]
+const KEY = 'tabloom:print-fit'
 /** 紙太多時只畫前幾頁，數字仍然是全部的。 */
 const DRAWN = 12
 
@@ -16,7 +20,12 @@ export function ReportPrint({ page, lists, rows, onRows, onClose, onPrint }: {
   rows?: number; onRows: (rows?: number) => void; onClose: () => void; onPrint: (zoom: number) => void
 }) {
   const frame = useRef<HTMLIFrameElement>(null)
-  const [fit, setFit] = useState(false)
+  const [fit, setFit] = useState(() => localStorage.getItem(KEY) === '1')
+  // 自己選過列幾筆，就照選的，不再自動換。
+  const [chosen, setChosen] = useState(false)
+  const fewer = lists && !chosen ? ROWS.find((n) => n < (rows ?? Infinity)) : undefined
+  const latest = useRef({ fewer, onRows })
+  latest.current = { fewer, onRows }
   const [size, setSize] = useState<{ /** 原本的大小有幾頁。 */ pages: number; /** 縮成一頁要多小。 */ zoom: number } | null>(null)
   const small = !!size && size.zoom < SMALLEST, zoom = fit && size && !small ? size.zoom : 1
 
@@ -26,7 +35,10 @@ export function ReportPrint({ page, lists, rows, onRows, onClose, onPrint }: {
     let timer = 0
     const draw = () => {
       if (from.querySelector('[data-loading]')) return later()
-      setSize(paperOf(from, to, fit))
+      const next = paperOf(from, to, fit)
+      // 只印一頁時，先讓清單少列一點，字才不會太小。
+      if (fit && next.zoom < CLEAR && latest.current.fewer) return latest.current.onRows(latest.current.fewer)
+      setSize(next)
     }
     const later = () => { clearTimeout(timer); timer = window.setTimeout(draw, 300) }
     // 換成紙的寬度後圖會重畫、清單會再讀，畫好了才算得準。
@@ -34,23 +46,30 @@ export function ReportPrint({ page, lists, rows, onRows, onClose, onPrint }: {
     watch.observe(from, { childList: true, subtree: true, attributes: true, characterData: true })
     later()
     return () => { clearTimeout(timer); watch.disconnect() }
-  }, [fit])
+  }, [fit, rows])
+
+  const turn = (on: boolean) => {
+    localStorage.setItem(KEY, on ? '1' : '')
+    setFit(on); setSize(null)
+    if (!chosen) onRows(undefined)
+  }
 
   return (
     <Dialog title="列印或存成 PDF" onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); onPrint(zoom) }}>
-        <p role="status">{!size ? '正在排版…' : zoom < 1 ? <>縮成 <strong>1 頁</strong>，字是原本的 {Math.round(zoom * 100)}%。</> : <>印出來大約 <strong>{size.pages} 頁</strong>（A4）。</>}</p>
-        {size && (size.pages > 1 || fit) && <label className="toggle"><input type="checkbox" checked={fit && !small} disabled={small} onChange={(e) => setFit(e.target.checked)} />縮成一頁</label>}
-        {small && <p className="hint">內容太多，縮成一頁字會小到看不清楚。{lists && '可以先讓清單少列幾筆。'}</p>}
+      <form className="paper-form" onSubmit={(e) => { e.preventDefault(); onPrint(zoom) }}>
+        <div className="paper-view"><iframe ref={frame} title="紙上的樣子" tabIndex={-1} /></div>
+        <p role="status">{!size ? '正在排版…' : zoom < 1 ? <>印成 <strong>1 頁</strong>（A4），{rows && lists ? `清單各列前 ${rows} 筆，` : ''}{zoom >= 0.8 ? '字比原本小一點' : zoom >= CLEAR ? '字小一些，還看得清楚' : '字很小，可以少列幾筆'}。</> : <>印出來大約 <strong>{size.pages} 頁</strong>（A4）。</>}</p>
+        {size && (size.pages > 1 || fit) && <label className="toggle"><input type="checkbox" checked={fit} onChange={(e) => turn(e.target.checked)} />只印成一頁</label>}
+        {fit && small && <p className="hint">內容太多，放進一頁字會小到看不清楚，所以照原本的大小印。</p>}
         {lists && <label>清單各列幾筆
-          <select value={rows ?? ''} onChange={(e) => onRows(Number(e.target.value) || undefined)}>
-            <option value="">全部</option><option value="20">前 20 筆</option><option value="10">前 10 筆</option><option value="5">前 5 筆</option>
+          <select value={rows ?? ''} onChange={(e) => { setChosen(true); setSize(null); onRows(Number(e.target.value) || undefined) }}>
+            <option value="">全部</option>{ROWS.map((n) => <option key={n} value={n}>前 {n} 筆</option>)}
           </select>
         </label>}
-        <div className="paper-view"><iframe ref={frame} title="紙上的樣子" tabIndex={-1} /></div>
+        <p className="hint">只影響這次印的紙，報告和同事看到的都不會變。{lists && '清單照畫面上的順序列。'}</p>
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
-          <button className="primary" autoFocus disabled={!size}>印出來</button>
+          <button className="primary" autoFocus>印出來</button>
         </div>
       </form>
     </Dialog>
