@@ -6,7 +6,7 @@ import { ageOf, companions, ENDS, gapOf, nextOf, yearsOf, runningOf, isMoney, lo
 /** 按下去會做的事，由表格的畫面執行。 */
 export type GainAction =
   | { type: 'remind'; date?: string } | { type: 'mark'; field: string } | { type: 'layout'; kind: ViewKind; by?: string } | { type: 'group'; field: string; /** 還要看金額，所以真的分組。 */ sum?: boolean; /** 直接列出這個月每一類的合計，不用先做報告。 */ month?: { by: string; total: string } }
-  | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'newForm' } | { type: 'room'; name: string } | { type: 'yearly'; field: string; value: string } | { type: 'gap'; formula: Formula; name?: string } | { type: 'lowest'; by: string; price: string } | { type: 'check' } | { type: 'askPeople' } | { type: 'invite' } | { type: 'part'; field: Field } | { type: 'amount'; amount: Amount } | { type: 'only'; /** 只看這一欄空白的，照開始的日期排。 */ field: string; by: string } | { type: 'people'; /** 另外帶幾個人的那一欄。 */ field: string } | { type: 'latest'; /** 加在哪張表，看哪張表裡最晚的那一天；only 是只算哪一種。 */ to: string; from: string; link: string; date: string; only: { field: string; value: string } } | { type: 'sum'; /** 加在哪張表，把哪張表的加起來。 */ to: string; from: string; link: string }
+  | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'newForm' } | { type: 'room'; name: string } | { type: 'yearly'; field: string; value: string } | { type: 'overdue'; /** 過了這一天、back 還空白的。 */ field: string; back: string } | { type: 'gap'; formula: Formula; name?: string } | { type: 'lowest'; by: string; price: string } | { type: 'check' } | { type: 'askPeople' } | { type: 'invite' } | { type: 'part'; field: Field } | { type: 'amount'; amount: Amount } | { type: 'only'; /** 只看這一欄空白的，照開始的日期排。 */ field: string; by: string } | { type: 'people'; /** 另外帶幾個人的那一欄。 */ field: string } | { type: 'latest'; /** 加在哪張表，看哪張表裡最晚的那一天；only 是只算哪一種。 */ to: string; from: string; link: string; date: string; only: { field: string; value: string } } | { type: 'sum'; /** 加在哪張表，把哪張表的加起來。 */ to: string; from: string; link: string }
 
 /** 維護這份資料之後能得到的一件事。 */
 export interface Gain {
@@ -95,11 +95,15 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
   // 名額在這張表、報名在另一張表，中間要一筆一筆數。
   const seats = can.alter && table.primaryKey && !fields.some((f) => f.kind === 'number' && ROOM_NAME.test(f.name)) ? seatsIn(table) : undefined
   const room = seats && tables.find((t) => t !== table && t.fields.some((f) => (f.linkTable === table.name && !f.lookup) || (t.can.alter && f.name === table.labelField && ['text', 'select'].includes(f.kind) && !/^(名稱|姓名|標題|name)$/i.test(f.name))))
+  // 只看過期會把已經還的也算進去，催錯人。
+  const back = due && /應|預計/.test(due.name) ? fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && f !== due && !isBorrowed(f) && !f.formula && /歸還|實際|繳交|完成|結案|回收/.test(f.name) && !/應|預計/.test(f.name)) : undefined
   const born = fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && /生日|出生/.test(f.name))
   // 要一個一個通知的：有人、也有哪一天。
-  const told = can.alter && table.primaryKey && due && !fields.some((f) => f.formula?.text) && fields.some((f) => /^(姓名|員工|同事|學員|借用人|申請人|使用人|保管人|聯絡人)$/.test(f.name))
+  const told = can.alter && table.primaryKey && (due || born) && !fields.some((f) => f.formula?.text) && fields.some((f) => /^(姓名|員工|同事|學員|借用人|申請人|使用人|保管人|聯絡人)$/.test(f.name))
   return ([
     born && { text: '看這個月的壽星', why: `不管哪一年生的，「${born.name}」在這個月的都列出來，照幾號排好；也可以換成下個月。`, field: born.name, action: { type: 'yearly', field: born.name, value: ANNUALS[0]! } },
+    back && due && { text: `只看過期還沒${/歸還|還/.test(due.name) ? '還' : /繳/.test(due.name) ? '繳' : '完成'}的`, why: `「${due.name}」過了、「${back.name}」還空白的，過期最久的排最前面。`, field: back.name, action: { type: 'overdue', field: due.name, back: back.name } },
+    told && { text: due ? '自動寫好給每個人的通知' : '自動寫好給每個人的祝賀', why: '打一次文字，每一筆自動換成他的名字和日期，複製就能傳出去。', action: { type: 'room', name: due ? '通知內容' : '祝賀內容' } },
     coming && { text: `算出「${coming.name}」`, why: `「${coming.formula.first}」加上「${coming.formula.steps[0]!.field}」。之後改了上次的日期，下一次自己往後排。`, field: coming.formula.first, action: { type: 'gap', ...coming } },
     years && { text: `算出每個人的${years.name}`, why: `從「${years.formula.first}」到今天滿幾年，每天自己更新。`, field: years.formula.first, action: { type: 'gap', ...years } },
     room && seats && { text: `看每一筆還剩幾個${seats.name}`, why: `用「${seats.name}」減掉「${room.name}」裡已經有幾筆；之後有人登記，數字自己變。`, field: seats.name, action: { type: 'room', name: `剩餘${seats.name}` } },
@@ -121,7 +125,6 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
     spans && /歸還/.test(last!.name) && !views.some((v) => v.config.filters?.some((f) => f.field === last!.name)) && { text: '只看還沒還的', why: `「${last!.name}」空白的，借最久的排最前面。`, field: last!.name, action: { type: 'only', field: last!.name, by: start!.name } },
     spans && /歸還/.test(last!.name) && can.alter && table.primaryKey && !table.rules.some((r) => r.kind === 'overlap') && { text: '還沒還的不能再借出去', why: '登記的時候當場擋下，不用事後協調。', action: { type: 'rules', kind: 'overlap' } },
     due && !views.some((v) => v.config.remind) && { text: `「${due.name}」快到時提醒我`, why: '設定一次，之後打開 tabloom 就看到有幾筆快到了，不用自己記。', field: due.name, action: { type: 'remind', date: due.name } },
-    told && { text: '自動寫好給每個人的通知', why: '打一次文字，每一筆自動換成他的名字和日期，複製就能傳出去。', action: { type: 'room', name: '通知內容' } },
     due && /截止|到期|期限|下次/.test(due.name) && !table.marks.length && { text: '過期的標成紅色', why: `「${due.name}」過了的自動變紅，還能只標還沒處理的，大家一打開就看得到。`, field: due.name, action: { type: 'mark', field: due.name } },
     money && dates.length > 0 && !has('overview') && { text: '每個月的報告不用重做', why: `「${money.name}」的加總、每個月的圖和清單放在同一頁，設定一次，之後打開就是最新的，可以直接列印。`, field: money.name, action: { type: 'layout', kind: 'overview' } },
     spans && !has('timeline') && { text: who ? `看「${who.name}」的時間有沒有撞在一起` : '看每件事從哪天到哪天', why: '從開始到結束畫成橫條，重疊的會標出來，拖曳就能改日期。', field: start.name, action: { type: 'layout', kind: 'timeline', by: start.name } },

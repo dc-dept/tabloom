@@ -6115,7 +6115,7 @@ test('壽星：不管哪一年生的都列出來，照幾號排，每個人的�
     const dialog = page.getByRole('dialog')
     await dialog.getByLabel('名稱').fill('祝賀訊息')
     const words = dialog.getByLabel('要寫的文字')
-    expect(await words.inputValue()).toBe('【姓名】 您好，')
+    expect(await words.inputValue()).toBe('【姓名】 ')
     await words.fill('【姓名】 生日快樂！請到福委會領取 500 元禮券。')
     await dialog.getByText('每一筆會寫成').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-words.png` })
@@ -6150,6 +6150,12 @@ test('催還通知：按欄位名稱放進文字，改了應還日期，那段�
     await row.getByText(`您借的${HARDER_FACTS.longer.what}應該在 2027/01/15 歸還。`).waitFor()
     // 欄位改名，文字照樣對得上。
     expect(await world.pool.query(`select options->'text'->'parts'->0->>'field' as f from tabloom.fields where kind = 'formula'`).then((r) => r.rows[0]!.f)).toBe('借用人')
-    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-told.png` })
+    // 已經還的不能再催。
+    await page.getByRole('button', { name: '只看過期還沒還的' }).click()
+    await page.getByText(`共 ${HARDER_FACTS.late.length} 筆`).waitFor()
+    await page.locator('tbody tr').first().getByRole('button', { name: '複製' }).click()
+    await page.getByRole('button', { name: '已複製' }).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-sent.png` })
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(HARDER_FACTS.late[0]!.split(' ')[0])
   } finally { await page.context().close(); await world.close() }
 })

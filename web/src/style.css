@@ -1366,3 +1366,5 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 }
 .pick > .link { overflow-wrap: anywhere; white-space: normal; text-align: left; }
 .said { white-space: pre-wrap; margin-top: 6px; }
+.grid .copy-text { position: absolute; left: 10px; top: 0; bottom: 0; }
+.copy-text + .ellipsis { padding-left: 52px; }

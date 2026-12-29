@@ -12,7 +12,7 @@ import { canDress, copyText, dressLabel, daysLeft, daysText, display, fieldIcon,
 import { RETURN, STARTS } from './names.ts'
 import { clock } from './api.ts'
 import { track } from './track.ts'
-import { Chip, Found, isComposing, MenuItem, OpenLink } from './ui.tsx'
+import { Chip, copyToClipboard, Found, isComposing, MenuItem, OpenLink } from './ui.tsx'
 import { linkTo } from './place.ts'
 import { LinkedTables, ValueInput } from './ValueInput.tsx'
 
@@ -373,7 +373,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
     bare.current = new Set(table.fields.filter((f) => ['text', 'longtext'].includes(f.kind) && rows.every((r) => !r.values[f.name])).map((f) => f.name))
   }
   const [resizing, setResizing] = useState<{ name: string; width: number } | null>(null)
-  const naturalOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? (f.kind === 'text' && (CODE_NAME.test(f.name) || SHORT.test(f.name)) ? 130 : bare.current.has(f.name) ? Math.max(120, wide(f.name) * 15 + 72) : f.kind === 'select' ? tagWidth(f) : f.kind === 'number' ? Math.max(112, Math.min(150, wide(f.name) * 15 + 72)) : WIDTH[f.kind] ?? 168) + (due.has(f.name) ? 76 : 0) + (f.look?.style === 'weekday' ? 28 : 0))
+  const naturalOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? (f.formula?.text ? Math.max(220, Math.min(620, (longest.current.of.get(f.name) ?? 0) * 15 + 90)) : f.kind === 'text' && (CODE_NAME.test(f.name) || SHORT.test(f.name)) ? 130 : bare.current.has(f.name) ? Math.max(120, wide(f.name) * 15 + 72) : f.kind === 'select' ? tagWidth(f) : f.kind === 'number' ? Math.max(112, Math.min(150, wide(f.name) * 15 + 72)) : WIDTH[f.kind] ?? 168) + (due.has(f.name) ? 76 : 0) + (f.look?.style === 'weekday' ? 28 : 0))
   // 只差一點就放得下時，把多留的空白收起來，最右邊的金額不用捲動就看得到。內容不會因此被截掉。
   const longest = useRef<{ key: string; of: Map<string, number> }>({ key: '', of: new Map() })
   const key = JSON.stringify([table.name, offset, fields.map((f) => f.name), rows.length > 0])
@@ -553,6 +553,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
               </div>
             ) : (
               <>
+                {row && f.formula?.text && !!row.values[f.name] && <CopyText text={String(row.values[f.name])} />}
                 {row ? <Cell field={f} row={row} terms={terms} due={due.has(f.name)} mark={painted && cellPaint(f, row, painted).chip} /> : c === 0 && !selected && <span className="hint new-hint">＋ 在這裡打字新增，按 Tab 填下一格</span>}
                 {row?.id && unplaced?.has(`${row.id}\n${f.name}`) && <span className="unplaced" title="名單裡還沒有，所以沒有貼上">{unplaced.get(`${row.id}\n${f.name}`)}？</span>}
                 {row && jumpOf(f, row) && <Jump to={jumpOf(f, row)!} name={display(f, row)} />}
@@ -695,6 +696,13 @@ function RowMenu({ x, y, onClose, children }: { x: number; y: number; onClose: (
 const Jump = ({ to, name }: { to: string; name: string }) =>
   <a className="goto" href={to} tabIndex={-1} title={`打開「${name}」`} aria-label={`打開「${name}」`} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} />
 
+/** 組好的文字多半要貼到別的地方傳出去。 */
+function CopyText({ text }: { text: string }) {
+  const [done, setDone] = useState(false)
+  useEffect(() => { if (!done) return; const timer = setTimeout(() => setDone(false), 3000); return () => clearTimeout(timer) }, [done])
+  return <button type="button" className="link copy-text" tabIndex={-1} title="複製這段文字" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); if (copyToClipboard(text)) setDone(true) }}>{done ? '已複製' : '複製'}</button>
+}
+
 export function Cell({ field, row, terms, due, mark }: { field: Field; row: Row; terms: string[]; due: boolean; /** 標籤的顏色 */ mark?: number }) {
   const v = row.values[field.name]
   if (v === undefined && (field.formula || field.rollup)) return <span className="hint">計算中</span>
@@ -713,5 +721,5 @@ export function Cell({ field, row, terms, due, mark }: { field: Field; row: Row;
   const expired = field.kind === 'date' && /到期|有效/.test(field.name) && !/實際|已/.test(field.name) && String(v) < clock().today
   if (isRoom(field) && Number(v) <= 0) return <span className="ellipsis" data-minus>{Number(v) ? <span title={text}>超收 {text.replace('-', '')}</span> : `額滿 ${text}`}</span>
   // 算出來是負的，就是超支或不夠了。
-  return <span className="ellipsis" title={expired ? '已經過了' : undefined} data-minus={expired || (!!field.formula && field.kind === 'number' && Number(v) < 0) || undefined}><OpenLink field={field} value={v} /><Found text={text} terms={terms} /></span>
+  return <span className="ellipsis" title={expired ? '已經過了' : field.formula?.text ? text : undefined} data-minus={expired || (!!field.formula && field.kind === 'number' && Number(v) < 0) || undefined}><OpenLink field={field} value={v} /><Found text={text} terms={terms} /></span>
 }

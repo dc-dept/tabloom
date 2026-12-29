@@ -106,7 +106,7 @@ export function FieldDialog({ table, tables, field, naming, connect, remove, onC
   const soFar = !field && !scored ? dating(name, table.fields) : undefined
   const lasting = !!soFar || !field && /[幾多][少]?天|天數/.test(name) && table.fields.filter((f) => f.kind === 'date' && !f.formula && !isBorrowed(f)).length > 1
   const [made, setFormula] = useState<Formula | null>(field?.formula ?? null)
-  const wording = !field && MESSAGE_NAME.test(name.trim()) ? textOf(table) : undefined
+  const wording = !field && MESSAGE_NAME.test(name.trim()) ? textOf(table, name) : undefined
   const guessed = wording ? 'formula' : named ? 'lookup' : scored || lasting ? 'formula' : /人數/.test(name) && companions(table.fields) && !field ? 'formula' : /差|短少|盤[盈虧]/.test(name) && gapOf(table.fields) && !field ? 'formula' : spare && LEFT_NAME.test(name.trim()) ? 'formula' : counts ? 'rollup' : AMOUNT_NAME.test(name.trim()) && (priced || operands.filter((f) => f.kind === 'number').length > 1) ? 'formula' : listed || hinted ? 'link' : kindFromName(name.trim())
   const kind = chosen ?? guessed
   const whole = kind !== 'formula' || mine || wording || made?.text ? null : spare && !AMOUNT_NAME.test(name.trim()) ? spare : priced?.from ? priced : null
@@ -230,7 +230,7 @@ export function FieldDialog({ table, tables, field, naming, connect, remove, onC
 
   const chooseKind = (picked: string) => {
     const value = picked === 'text of' ? 'formula' : picked
-    if (picked === 'text of') setFormula(made?.text ? made : textOf(table)!)
+    if (picked === 'text of') { setFormula(made?.text ? made : textOf(table, name)!); if (!name.trim()) setName('通知內容') }
     else if (picked === 'formula' && formula?.text) setFormula(operands.length ? guessFormula(operands) : null)
     const next = value.startsWith('lookup:') ? 'lookup' : value as EditableKind | 'formula'
     if (value.startsWith('rollup:')) {
