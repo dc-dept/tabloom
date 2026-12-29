@@ -4667,6 +4667,8 @@ test('旅遊報名：圖上點出來的名單直接下載；只看每組數字�
   try {
     page.setDefaultTimeout(5000)
     await page.locator('.sidebar').getByText('旅遊報名', { exact: true }).click()
+    await page.getByRole('button', { name: '算出「總人數」（含本人）' }).click()
+    await page.getByText('已經加上「總人數」').waitFor()
     await page.getByRole('button', { name: '分組', exact: true }).click()
     await page.locator('.field-choices').getByText('上車地點').click()
     await page.setViewportSize({ width: 860, height: 760 })
@@ -4676,7 +4678,8 @@ test('旅遊報名：圖上點出來的名單直接下載；只看每組數字�
     await page.keyboard.press('Escape')
     await expect.poll(() => page.locator('.grid').evaluate((e) => e.scrollLeft)).toBe(0)
     await page.setViewportSize({ width: 1200, height: 760 })
-    expect((await page.locator('thead th').allInnerTexts()).slice(1, 3).join(' ')).toMatch(/姓名[\s\S]*攜眷人數/)
+    await expect.poll(() => page.locator('thead th').count()).toBe(4)
+    expect((await page.locator('thead th').allInnerTexts()).slice(1, 3).join(' ')).toMatch(/姓名[\s\S]*總人數/)
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-stops.png` })
     await page.goto(page.url())
     await page.getByRole('button', { name: /圖表、報告、日曆/ }).click()

@@ -1302,3 +1302,4 @@ label.notice { display: flex; align-items: center; gap: 8px; }
   .dialog form:has(> .preview) > * { grid-column: 1 / -1; }
   .dialog form:has(> .preview) > label:has(> select) { grid-column: auto; }
 }
+.pick > .link { overflow-wrap: anywhere; white-space: normal; text-align: left; }

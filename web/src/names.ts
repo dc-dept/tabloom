@@ -14,6 +14,8 @@ export const isTotal = (f: Field) => /金額|費|人數|總|小計|合計|支出
 export const DONE = /^(已?完成|已?結案|已?結束|已處理|已歸還|已修好|已付款|已關閉)$/
 /** 加起來有意思的數字；評分、年份加起來沒有意思。 */
 export const isMoney = (f: Field) => f.kind === 'number' && (!!f.look?.prefix || /費|金額|價|預算|成本|支出|收入|營收|花|數量|時數|薪|(?<!容納|可坐|最[多高少低])人數/.test(f.name) && !/人數上限|費率/.test(f.name))
+/** 另外帶幾個人，不含本人；問的多半是一共幾個人。 */
+export const companions = (fields: Field[]) => (fields.some((f) => f.kind === 'number' && /總人數|總共|合計/.test(f.name)) ? undefined : fields.find((f) => f.kind === 'number' && !f.formula && !f.rollup && /攜眷|攜伴|眷屬|家人|家屬|同行|隨行/.test(f.name)))
 /** 還沒發生、拿來和實際比的數字，例如「預算」。 */
 export const PLANNED = /預算|預估|預計|目標|計[畫劃]|原[定訂本]|去年|上期/
 const AHEAD = /截止|到期|期限|預計|歸還|下次|下一次|下回|有效|續約/, BEHIND = /購|買|建立|到職|生日|上次|開始|借出|進場|收文|登記|完成|結束|實際|已|製造|出廠|啟用/
@@ -67,5 +69,8 @@ export const isInOut = (table: Pick<Table, 'name'>, f: Field, tables: Table[]) =
 
 /** 「上次點檢」這類欄位記的是哪件事；看不出來就是空的。 */
 export const routineOf = (name: string) => /^(?:上次|上一次|前次)(?!的?日期|的?時間)(.+?)(?:的?日期|的?時間|日)?$/.exec(name)?.[1] ?? ''
-/** 只看每組的數字時，有合計的欄位排到前面，窄的畫面也看得到。第一欄放組名，不動。 */
-export const byTotal = ([first, ...rest]: Field[], totals: Arrangement['totals'] = {}) => (first ? [first, ...rest.filter((f) => totals[f.name]), ...rest.filter((f) => !totals[f.name])] : [])
+/** 只看每組的數字時，只留有合計的欄位；有一組展開了就全部列出來，合計的排前面。第一欄放組名，不動。 */
+export function byTotal([first, ...rest]: Field[], totals: Arrangement['totals'] = {}, open: boolean) {
+  const summed = rest.filter((f) => totals[f.name])
+  return first ? [first, ...summed, ...(open || !summed.length ? rest.filter((f) => !totals[f.name]) : [])] : []
+}

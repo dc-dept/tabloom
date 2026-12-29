@@ -854,6 +854,11 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         await reload()
         say(`已經加上「${action.amount.name}」，每一筆都算好了${action.amount.from ? `。「${action.amount.from.table}」的「${action.amount.from.field}」改了，這裡會跟著變` : ''}`, false)
       }, fail)
+    } else if (action.type === 'people') {
+      api.saveFormula(table.name, '總人數', { first: action.field, steps: [{ op: '+', number: '1' }] }).then(async () => {
+        await reload()
+        say(`已經加上「總人數」，就是「${action.field}」加本人 1 位`, false)
+      }, fail)
     } else if (action.type === 'latest') {
       const { to, from, link, date, only } = action, target = tables.find((t) => t.name === to)!, rollup = { table: from, link, only, total: { op: 'max' as const, field: date } }
       let name = rollupName(target, tables.find((t) => t.name === from)!, rollup)
@@ -1105,7 +1110,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
                 checked={checked} onCheckAll={!group && total > page.rows.length && total <= MAX_CHANGES ? () => { chooseAll().catch(fail) } : null} total={total}
                 onCheck={table.primaryKey && (table.can.update || table.can.delete) ? (ids) => { setFar(known()); setChecked(ids) } : null}
                 onOpen={(row) => openRow(row)} onAddField={() => setModal({ type: 'field', field: null })} />
-            ) : <Grid narrow={panel !== null} brief={!!folded && groupBy.length > 0} table={table} fields={folded && groupBy.length ? byTotal(fields, totals) : fields} page={page} terms={searchTerms(search)} offset={offset}
+            ) : <Grid narrow={panel !== null} brief={!!folded && groupBy.length > 0} table={table} fields={folded && groupBy.length ? byTotal(fields, totals, page.groups.some((g) => g.open)) : fields} page={page} terms={searchTerms(search)} offset={offset}
               groupBy={groupBy} onToggleGroup={toggleGroup}
               due={due}
               arrangement={arrangement} onArrange={arrange} onMoveField={moveField} onAdd={(preset, labels) => setPanel({ row: null, preset, labels })} canAppend={table.can.insert && !needsForm && lastPage}
