@@ -31,7 +31,7 @@
 - 算式還有五種寫法（`shared/types.ts` 的 `Formula`，畫面在 `FormulaEditor.tsx` 的 `Shares`、`Grades`、`Runs`）：`percent` 是只算這一欄的百分之幾；`bands` 把數字分成等級，結果是選項固定的單選，可以用挑的篩選；`running` 照日期一筆一筆累加，產生欄位看不到別筆，所以一律讀取時才算（`rows.ts` 的 `liveFormula`，全部只算一次再用編號查）。有 `running` 的表沒有另外排序時照那個日期排，合計選「加總」時顯示的是最後一筆。
 - 照比例分攤（`Formula.share`）和 `running` 一樣要看別筆才算得出來，所以讀取時才算，分母是整張表；四捨五入差的那一點算在數字最大的那一筆，加起來一定等於總數。只看得到部分資料的人算不出整張表的分母，那一欄顯示空白。
 - 照順序編號（`lots.ts`、`BulkDialog.tsx`）：桌次、組別、梯次這種「每幾筆一號」是填進去的內容，不是算式，所以有人取消要再編一次；可以先把同部門的排在一起。編完接著看每組各幾份的小表是 `CrossDialog.tsx`。
-- 登記繳清（`names.ts` 的 `owing`、`settledBy`）：算出「還要補多少」的算式最後一步減掉的那一欄就是已繳，按一下把差的補進去。`Formula.text` 的 `over` 是那一欄大於 0 才寫，繳清的人不會有催繳。
+- 登記繳清（`names.ts` 的 `owing`、`settledBy`）：算出「還要補多少」的算式最後一步減掉的那一欄就是已繳，按一下把差的補進去。存之前一定重讀那一筆（`TableView.tsx` 的 `payOff`、`changeChosen`）：畫面上的「還差多少」存好以前是舊的，照著加會多記一次錢；和按下時看到的不一樣就不記，請他再確認。`Formula.text` 的 `over` 是那一欄大於 0 才寫，繳清的人不會有催繳。
 - 提示列上的按鈕晚一點才按，那時欄位可能剛加好；要用 `gainNow.current`，不要用當下的 `gain`，否則新欄位會被當成不存在。
 - 組成一段文字（`Formula.text`，畫面是 `FormulaEditor.tsx` 的 `TextEditor`）：存成一段一段的 `parts`，畫面上寫成【欄位】，欄位改名時只換 `field`。一律讀取時才組，日期、數字照畫面上的寫法；`needAll` 是用到的欄位有空白就整段不寫，免得送出少了名字的通知。
 - 不管哪一年的月份（`types.ts` 的 `ANNUALS`、`annualMonth`）：是 `during` 的另一種值，例如「這個月（每年）」，找壽星和週年用。同一欄排序時改成照幾月幾號排（`rows.ts` 的 `sorted`）。
