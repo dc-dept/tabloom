@@ -67,7 +67,10 @@ export function Popover({ onClose, className = '', stay = false, children }: { o
     const over = Math.min(box.right - innerWidth + 12, box.left - 12)
     if (!stay && over > 0) el.style.marginLeft = `${-over}px`
     // 下面放不下時往上捲，選單才看得完整。
-    if (!stay && el.classList.contains('menu') && box.bottom > innerHeight - 8) el.scrollIntoView({ block: 'nearest' })
+    if (stay || !el.classList.contains('menu') || box.bottom <= innerHeight - 8) return
+    // 還有夠大的地方就在選單裡面捲，不把整個畫面往上推。
+    if (innerHeight - 8 - box.top > 320) el.style.maxHeight = `${innerHeight - 8 - box.top}px`
+    else el.scrollIntoView({ block: 'nearest' })
   }, [stay])
   return <div ref={ref} className={`popover ${className}`}>{children}{stay && <button type="button" className="link close" onClick={onClose}>收起</button>}</div>
 }

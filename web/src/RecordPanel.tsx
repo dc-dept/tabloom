@@ -288,7 +288,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
         {row?.id && table.primaryKey && <Comments key={`comments ${row.id}`} db={db} table={table} row={row.id} owner={manager === null} />}
         {row?.id && table.primaryKey && <RowHistory table={table} row={row} open={history} onRevert={onRevert} onRecent={onRecent} />}
       </form></At>
-      {!canEdit && manager && <footer className="hint">{row && '你只能看，不能修改。'}{row && table.primaryKey ? '內容有錯時，往下拉到最下面，按「這筆有錯」，或' : '內容要更正時，請'}找管理者（{manager}）。</footer>}
+      {!canEdit && manager && <footer className="hint">{row && '你只能看，不能修改。'}{row && table.primaryKey ? '內容有錯時，往下拉，在「留言」上面按「這筆有錯」，或' : '內容要更正時，請'}找管理者（{manager}）。</footer>}
       {(canEdit || (row && table.can.delete)) && (
         <footer>
           {error && <p className="error" role="alert">{error}</p>}

@@ -1,6 +1,6 @@
-import { afterAll, beforeAll, beforeEach, afterEach, expect, test } from 'vitest'
+import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, test } from 'vitest'
 import type { Browser, Page } from 'playwright-core'
-import { office } from './guides.ts'
+import { more, office } from './guides.ts'
 import { launch, newWorld } from './world.ts'
 
 // 照著「怎麼用」做時，曾經卡住或做錯的地方。
@@ -133,4 +133,114 @@ test('只能看的人，說明不會叫他做做不到的事', { timeout: 30_000
   const text = (await page.locator('.help').innerText()) + (await page.locator('.help details').allTextContents()).join('\n')
   expect(text).toContain('收到連結，請我確認自己的資料')
   expect(text).not.toMatch(/寫說明|幫忙改|放進資料|我的 AI 做了什麼/)
+})
+
+const guideOf = async (page: Page, title: string) => {
+  if (await page.locator('.help-more').isVisible()) await page.locator('.help-more').click()
+  else if (!await page.locator('.help').count()) await page.locator('.help-button:visible').last().click()
+  const guide = page.locator('.help details', { hasText: title }).first()
+  if (!(await guide.evaluate((d: HTMLDetailsElement) => d.open))) await guide.locator('summary').click()
+  return guide
+}
+
+describe('後來加的功能', () => {
+  // 外層已經清空並放好一般的資料，這裡重來一次再加上要同意的修改、留言與申請。
+  beforeEach(async () => { await world.close(); world = await newWorld(); await more!(world.call, world.pool, world.colleague) })
+
+  test('改了要等同意時，說明找得到，也說得出是哪一欄；等我同意的在首頁看得到', { timeout: 40_000 }, async () => {
+    const mate = await enter({ as: 'edit' })
+    await table(mate, '設備')
+    await guideOf(mate, '改了卻寫著「等同意」')
+    await mate.getByLabel('找說明').fill('收回')
+    const guide = mate.locator('.help details[open]')
+    await expect.poll(() => guide.innerText()).toContain('這張表的「單價」、刪除要負責人同意才會生效')
+    await guide.getByRole('button', { name: '看我送出的' }).click()
+    await mate.getByRole('button', { name: '收回', exact: true }).or(mate.getByRole('heading', { name: '要處理的' })).first().waitFor()
+    // 打開了別的畫面，正在看的那一則還在。
+    expect(await guide.innerText()).toContain('在那裡按「收回」')
+    const page = await enter({ home: true })
+    await page.getByRole('region', { name: '要你做的' }).getByRole('button', { name: /同事的修改等你同意/ }).click()
+    await page.getByRole('button', { name: '退回' }).first().waitFor()
+  })
+
+  test('已經打開報告時，指的是報告上的按鈕，不會離開', { timeout: 40_000 }, async () => {
+    for (const phone of [false, true]) {
+      const { id } = await world.call('POST', '/tables/費用/views', { name: phone ? '月報二' : '月報', kind: 'overview', config: { match: 'all', filters: [], sorts: [], hidden: [], tiles: [{ table: '費用', total: { op: 'sum', field: '金額' } }] } })
+      const page = await enter({ phone })
+      await page.goto(`${world.origin}/#1/${encodeURIComponent('費用')}/${id}`); await page.reload()
+      await page.locator('[data-guide=deliver]').waitFor()
+      await (await guideOf(page, '固定把報告送給同事')).getByRole('button', { name: '在畫面上指給我看' }).click()
+      await page.locator('[data-guide=deliver][data-pointed]').waitFor()
+      expect(page.url()).toContain(`/${id}`)
+    }
+  })
+
+  test('在平台總覽也能打開「問問看」；拿掉唯一的條件就看全部；從找資料回得了首頁', { timeout: 40_000 }, async () => {
+    const page = await enter()
+    await page.getByRole('button', { name: '平台總覽' }).click()
+    await page.getByRole('heading', { name: '平台總覽' }).waitFor()
+    await page.getByRole('button', { name: '問問看', exact: true }).click()
+    await page.getByLabel('想問什麼').fill('設備狀態是維修中而且很貴的'); await page.keyboard.press('Enter')
+    await page.getByText(/找到 1 筆|符合其他條件的有 1 筆/).waitFor()
+    // 停在平台總覽上面時，再按一次「平台總覽」也要回得去。
+    await page.getByRole('button', { name: '平台總覽', exact: true }).click()
+    await page.getByRole('heading', { name: '平台總覽' }).waitFor()
+    await page.getByRole('button', { name: '問問看', exact: true }).click()
+    await page.getByTitle('拿掉這個條件').click()
+    await page.getByText(/(找到|符合其他條件的有) 8 筆/).waitFor()
+    await page.getByRole('button', { name: /找所有表格/ }).click()
+    await page.locator('.find:not(.home) input').fill('相機')
+    await expect.poll(() => decodeURIComponent(page.url())).toContain('find=相機')
+    await page.getByRole('button', { name: '問問看', exact: true }).click()
+    await page.getByRole('button', { name: /首頁/ }).first().click()
+    await page.locator('.home').waitFor()
+    await page.waitForTimeout(300)
+    expect(await page.locator('.home').count()).toBe(1)
+  })
+
+  test('新的圖庫先選已經放了照片的欄位', { timeout: 30_000 }, async () => {
+    const page = await enter()
+    await table(page, '設備')
+    await page.locator('.views [data-guide=views], [data-guide=views]').first().click()
+    await page.locator('.layouts').getByText('圖庫', { exact: true }).click()
+    await expect.poll(() => page.getByLabel('照片放在哪一欄').inputValue()).toBe('照片')
+  })
+
+  test('顯示方式的主題色不會疊在一起', { timeout: 30_000 }, async () => {
+    const page = await enter()
+    await (await guideOf(page, '字太小、畫面太亮')).getByRole('button', { name: '打開「顯示方式」' }).click()
+    const boxes = await page.locator('.themes button').evaluateAll((all) => all.map((b) => ({ over: b.scrollWidth > b.clientWidth + 1, dot: b.querySelector('i')!.getBoundingClientRect().width })))
+    expect(boxes.length).toBeGreaterThan(3)
+    expect(boxes.every((b) => !b.over && b.dot > 10)).toBe(true)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-themes.png` })
+  })
+
+  test('手機：開著說明時工具列收著，指到才打開；一筆資料下面的按鈕不會被切掉', { timeout: 40_000 }, async () => {
+    const page = await enter({ phone: true })
+    await table(page, '設備')
+    await page.getByText('電子天平').waitFor()
+    const print = page.locator('[data-guide=print]')
+    await (await guideOf(page, '重要的內容要先問過才能改')).getByRole('button', { name: '在畫面上指給我看' }).click()
+    await page.locator('[aria-label=表格選項][data-pointed]').waitFor()
+    expect(await print.isVisible()).toBe(false)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-help-phone.png` })
+    // 打開選單不會把整個畫面往上推。
+    await page.getByLabel('表格選項').click()
+    await page.locator('.popover.menu').waitFor()
+    expect((await page.getByRole('button', { name: '☰ 所有表格' }).boundingBox())!.y).toBeGreaterThanOrEqual(0)
+    await page.keyboard.press('Escape')
+    // 說明縮在下面時，從清單按「怎麼用」是打開全部，不是關掉。
+    await page.getByRole('button', { name: '☰ 所有表格' }).click()
+    await page.locator('.sidebar .help-button').click()
+    await page.locator('.help[data-small=false]').waitFor()
+    await (await guideOf(page, '印在紙上')).getByRole('button', { name: '在畫面上指給我看' }).click()
+    await page.locator('[data-guide=print][data-pointed]').waitFor()
+    expect(await print.isVisible()).toBe(true)
+    await page.getByRole('button', { name: '關閉說明' }).click()
+    await page.locator('.cards').getByText('相機').first().click()
+    const remove = page.getByRole('button', { name: /^刪除這筆/ })
+    await remove.waitFor()
+    expect((await remove.boundingBox())!.x).toBeGreaterThanOrEqual(0)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-footer.png` })
+  })
 })

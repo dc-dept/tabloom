@@ -119,7 +119,7 @@ function Edit({ table, tables, owner, people, was, title, onClose, onDone }: Omi
   const checked = check?.key === key && key ? check : null, seenBy = checked?.result?.seenBy ?? []
   const save = useAction(async () => {
     const r = await api.saveAutomation(table.name, was?.id ?? null, { name: name.trim() || auto, config: { ...config, ...(seenBy.length && { seenBy }) }, ...(send && url.trim() && { url: url.trim() }) })
-    onDone(`${was ? '改好了' : '已經開始'}。之後有資料變成${auto}，就會${doingText(config)}`, r.id, !!send)
+    onDone(`${was ? '改好了' : '已經開始'}。之後有資料符合「${auto}」，就會${doingText(config)}`, r.id, !!send)
   }, () => {})
   const toggleIn = (list: string[], name: string, on: boolean) => (on ? [...list, name] : list.filter((n) => n !== name))
 
