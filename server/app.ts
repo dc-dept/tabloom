@@ -43,6 +43,8 @@ import { Platform, type PlatformOptions } from './platform.ts'
 import type { Backup } from './backup.ts'
 import { mcp, NO_HISTORY, NOT_ALLOWED, type RpcBody } from './mcp.ts'
 import * as rows from './rows.ts'
+import { exportAcross, groupAcross, listAcross, type AcrossQuery } from './across.ts'
+import { MAX_COLUMNS, MAX_STEPS, seenAcross } from '../shared/across.ts'
 import { checkRule, createRule, dropRule, explainViolation } from './rules.ts'
 import * as schemaOps from './schema.ts'
 import { MAX_BACK, previewSplit, seenBack, splitTable, suggestSplits, undoSplit } from './split.ts'
@@ -101,7 +103,13 @@ const look = object({
   prefix: { type: 'string', maxLength: 10 }, unit: { type: 'string', maxLength: 10 }, colors: { type: 'object', additionalProperties: color },
 })
 const tiles = list(object({ table: name, view: id, total: chartParts.total, during: object({ field: name, value: { type: 'string', enum: PERIODS } }, ['field', 'value']), wide: { type: 'boolean' }, list: { type: 'boolean' }, numbers: { type: 'boolean' }, fields: list(name, 50), title: name, unit: { type: 'string', minLength: 1, maxLength: 20 }, goal: object({ kind: { type: 'string', enum: ['least', 'most'] }, value: { type: 'number' } }, ['kind', 'value']) }, ['table']), 60)
-const viewConfig = object({ match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, first: { type: 'boolean' }, ...arrangement, form: formConfig, anyone: list({ type: 'object' }, 2000), timeline: object({ end: name, lane: name, color: name, wait: name, part: name, mark: name, planStart: name, planEnd: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, also: list(name, 3), whole: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
+const path = list(object({ table: name, link: name, back: { type: 'boolean', const: true } }, ['table', 'link']), MAX_STEPS)
+const rollupOp = { type: 'string', enum: ['sum', 'avg', 'min', 'max'] }
+const across = object({
+  rows: path, match, filters, sorts, group: name, totals: { type: 'object', maxProperties: MAX_COLUMNS, propertyNames: name, additionalProperties: rollupOp },
+  columns: list(object({ id: { type: 'string', minLength: 1, maxLength: 40 }, path, field: name, op: { type: 'string', enum: ['count', ...rollupOp.enum] }, only: object({ match, filters }, ['match', 'filters']), title: name }, ['id', 'path']), MAX_COLUMNS),
+}, ['rows', 'columns', 'match', 'filters', 'sorts'])
+const viewConfig = object({ across, match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, first: { type: 'boolean' }, ...arrangement, form: formConfig, anyone: list({ type: 'object' }, 2000), timeline: object({ end: name, lane: name, color: name, wait: name, part: name, mark: name, planStart: name, planEnd: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, also: list(name, 3), whole: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
 const clock = object({ today: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, timeZone: name }, ['today', 'timeZone'])
 const numbering = object({ field: name, prefix: { type: 'string', maxLength: 100 }, width: { type: 'integer', minimum: 1, maximum: 15 } }, ['field', 'prefix', 'width'])
@@ -1509,6 +1517,38 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     await tx.query(`select set_config('timezone', $1, true)`, [timeZone])
   }
 
+  /** 逐批送出 CSV；make 是用這個交易讀出內容的方法。 */
+  const sendCsv = async (reply: FastifyReply, target: pg.Pool, timeZone: string, make: (tx: pg.PoolClient) => AsyncGenerator<string>) => {
+    async function* csv() {
+      const tx = await target.connect()
+      let finished = false
+      try {
+        await begin(tx, 'read only')
+        await useTimeZone(tx, timeZone)
+        // 裡面會提早提交，網路慢的人下載時才不會擋住別人調整表格。
+        yield* make(tx)
+        finished = true
+      } finally {
+        // 中途失敗或使用者取消時，直接關閉這條連線。
+        tx.release(!finished)
+      }
+    }
+    // 先取得第一段，查詢有錯時才能回傳正常的錯誤訊息。
+    const stream = csv()
+    const first = await stream.next()
+    return reply.type('text/csv; charset=utf-8').send(Readable.from((async function* () {
+      try {
+        for (let part = first; !part.done; part = await stream.next()) {
+          // 對方停住不收時中斷，不要一直占著連線。
+          const stalled = setTimeout(() => reply.raw.destroy(), STALLED)
+          try { yield part.value } finally { clearTimeout(stalled) }
+        }
+      } finally {
+        await stream.return(undefined)
+      }
+    })()))
+  }
+
   app.post<{ Params: TableParams; Body: Omit<rows.RowQuery, 'limit' | 'offset'> & { fields: string[]; timeZone: string; today?: string } }>(
     '/api/databases/:db/tables/:table/export',
     { schema: { body: object({ match, filters, sorts, group: name, subgroup: name, search: str, fields: list(name, 2000), ...clock.properties },
@@ -1516,34 +1556,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     async (req, reply) => {
       const { target, cat } = await load(req)
       const table = cat.table(req.params.table)
-      async function* csv() {
-        const tx = await target.connect()
-        let finished = false
-        try {
-          await begin(tx, 'read only')
-          await useTimeZone(tx, req.body.timeZone)
-          // 裡面會提早提交，網路慢的人下載時才不會擋住別人調整表格。
-          yield* rows.exportCsv(tx, cat, table, req.body, viewer(req, req.body.today ? { today: req.body.today, timeZone: req.body.timeZone } : undefined))
-          finished = true
-        } finally {
-          // 中途失敗或使用者取消時，直接關閉這條連線。
-          tx.release(!finished)
-        }
-      }
-      // 先取得第一段，查詢有錯時才能回傳正常的錯誤訊息。
-      const stream = csv()
-      const first = await stream.next()
-      return reply.type('text/csv; charset=utf-8').send(Readable.from((async function* () {
-        try {
-          for (let part = first; !part.done; part = await stream.next()) {
-            // 對方停住不收時中斷，不要一直占著連線。
-            const stalled = setTimeout(() => reply.raw.destroy(), STALLED)
-            try { yield part.value } finally { clearTimeout(stalled) }
-          }
-        } finally {
-          await stream.return(undefined)
-        }
-      })()))
+      return sendCsv(reply, target, req.body.timeZone, (tx) => rows.exportCsv(tx, cat, table, req.body, viewer(req, req.body.today ? { today: req.body.today, timeZone: req.body.timeZone } : undefined)))
     })
 
   /** 檢查時真的執行一次再還原，連資料庫的限制條件都會驗到。 */
@@ -1719,6 +1732,31 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.post<Params & { Body: Clock }>('/api/databases/:db/weekly/seen', { schema: { body: clock } },
     async (req) => { checkClock(req.body); await load(req); await prefs.sawWeek(owner(req), lastWeek(req.body.today).from); return {} })
 
+  // ---- 跨表畫面 ----
+
+  const acrossQuery = { across, search: str, inside: object({ key: { ...str, type: ['string', 'null'] } }, ['key']), clock }
+  const offset = { type: 'integer', minimum: 0 }
+
+  app.post<{ Params: TableParams; Body: AcrossQuery & { limit: number; offset: number; clock?: Clock } }>('/api/databases/:db/tables/:table/across',
+    { schema: { body: object({ ...acrossQuery, limit: { type: 'integer', minimum: 1, maximum: 500 }, offset }, ['across', 'search', 'limit', 'offset']) } },
+    async (req) => {
+      const { target, cat } = await load(req)
+      return listAcross(target, cat, cat.table(req.params.table), req.body, viewer(req, req.body.clock))
+    })
+  app.post<{ Params: TableParams; Body: AcrossQuery & { offset: number; clock?: Clock } }>('/api/databases/:db/tables/:table/across/groups',
+    { schema: { body: object({ ...acrossQuery, offset }, ['across', 'search', 'offset']) } },
+    async (req) => {
+      const { target, cat } = await load(req)
+      return groupAcross(target, cat, cat.table(req.params.table), req.body, viewer(req, req.body.clock))
+    })
+  app.post<{ Params: TableParams; Body: AcrossQuery & { clock: Clock } }>('/api/databases/:db/tables/:table/across/export',
+    { schema: { body: object(acrossQuery, ['across', 'search', 'clock']) } },
+    async (req, reply) => {
+      const { target, cat } = await load(req)
+      const table = cat.table(req.params.table)
+      return sendCsv(reply, target, req.body.clock.timeZone, (tx) => exportAcross(tx, cat, table, req.body, viewer(req, req.body.clock)))
+    })
+
   // ---- 檢視 ----
 
   const checkArrange = (table: Table) => {
@@ -1731,7 +1769,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
 
   app.post<{ Params: TableParams; Body: { kind?: ViewKind; name: string; config: ViewConfig; mine?: boolean } }>('/api/databases/:db/tables/:table/views',
-    { schema: { body: object({ kind: { type: 'string', enum: ['grid', 'kanban', 'calendar', 'timeline', 'gallery', 'chart', 'overview', 'form'] }, name, config: viewConfig, mine: { type: 'boolean' } }, ['name', 'config']) } },
+    { schema: { body: object({ kind: { type: 'string', enum: ['grid', 'kanban', 'calendar', 'timeline', 'gallery', 'chart', 'overview', 'form', 'across'] }, name, config: viewConfig, mine: { type: 'boolean' } }, ['name', 'config']) } },
     async (req) => {
       const { cat } = await load(req)
       const table = cat.table(req.params.table)
@@ -1740,7 +1778,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       if (!mine) checkArrange(table)
       // 看不到的題目不能寫進來，之後開放時才不會帶出去。
       const { form } = req.body.config, known = (name: string) => table.fields.some((f) => f.name === name)
-      const view = await cat.meta.createView(table.name, req.body.kind ?? 'grid', viewName(req.body.name), { ...req.body.config, form: form && { ...form, fields: form.fields.filter(known), required: form.required.filter(known) }, anyone: undefined }, mine)
+      const view = await cat.meta.createView(table.name, req.body.kind ?? 'grid', viewName(req.body.name), { ...req.body.config, form: form && { ...form, fields: form.fields.filter(known), required: form.required.filter(known) }, across: req.body.config.across && seenAcross(cat.tables, table.name, req.body.config.across), anyone: undefined }, mine)
       return { ...view, config: seenOnly(table, view.config, cat.tables) }
     })
 

@@ -46,7 +46,7 @@ export function movedIn(field: string, log: Entry[]) {
 
 const uses = (items: { value?: string }[] = [], names: ReadonlySet<string>) =>
   items.some((f) => f.value !== undefined && (names.has(f.value) || f.value.split('、').some((v) => names.has(v.trim()))))
-export const viewsUse = (views: { config: ViewConfig }[], names: ReadonlySet<string>) => views.some((v) => uses(v.config.filters, names) || uses(v.config.marks?.flatMap(markFilters), names))
+export const viewsUse = (views: { config: ViewConfig }[], names: ReadonlySet<string>) => views.some((v) => uses(v.config.filters, names) || uses(v.config.marks?.flatMap(markFilters), names) || uses(v.config.across?.filters, names) || !!v.config.across?.columns.some((c) => uses(c.only?.filters, names)))
 
 /** 有沒有任何條件用到這些名稱；多半沒有，不必再往下查。 */
 export async function isUsed(meta: Meta, names: ReadonlySet<string>) {

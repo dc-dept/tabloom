@@ -1,5 +1,7 @@
 // 前後端共用的型別與欄位規則。
 
+import type { AcrossConfig } from './across.ts'
+
 export type FieldKind =
   | 'text' | 'longtext' | 'number' | 'checkbox' | 'date' | 'datetime' | 'select' | 'multi' | 'person' | 'link'
   /** 連到好幾筆：編號用換行隔開，和複選一樣。 */
@@ -245,6 +247,8 @@ export interface ViewConfig extends Arrangement {
   /** 「報告」放了哪些圖、數字與清單，以及最上面的說明。 */
   tiles?: Tile[]
   note?: string
+  /** 跨表畫面挑了哪些表的哪些欄位；它的條件與排序也放在裡面。 */
+  across?: AcrossConfig
   /** 只存在「全部資料」：各欄位的顯示方式與上色的條件，每個檢視都相同。 */
   looks?: Record<string, Look>
   marks?: Mark[]
@@ -319,7 +323,7 @@ export const isAgreed = (f: Pick<Field, 'name' | 'kind' | 'options'>, agreed: Ag
 /** 開放給每個人填的表單；沒受邀的人只拿得到這些。 */
 export interface OpenForm { name: string; intro: string; questions: { name: string; kind: FieldKind; required: boolean; options?: string[] }[] }
 
-export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' | 'chart' | 'overview' | 'form'
+export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' | 'chart' | 'overview' | 'form' | 'across'
 
 export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig; /** 只有自己看得到。 */ mine?: boolean; /** 這個提醒工作天幾點送到 Teams。 */ teams?: number | null }
 /** 提醒送到 Teams 的時間與上一次的結果；網址不會傳回畫面。 */
