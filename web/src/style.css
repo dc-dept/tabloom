@@ -1542,3 +1542,15 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offs
   .gains:not(.counts) > .icon { position: absolute; top: 4px; right: 8px; }
   .gains:not(.counts) button:not(.icon) { text-align: left; }
 }
+
+/* 手機：名稱夠短就和「所有表格」放在同一排，資料早一點出現。 */
+@media (max-width: 760px) {
+  .topbar { height: 50px; }
+  .table-head[data-short] { padding-top: 6px; }
+  .table-head[data-short] > .title { position: absolute; top: -50px; left: 126px; right: 64px; height: 49px; }
+  .table-head[data-short] h1 { font-size: 17px; }
+  main[data-tuck] > .table-head[data-short] { padding: 0; border: 0; }
+}
+@media (max-width: 699px) {
+  .table-head .popover.menu { inset: auto 0 0; max-height: 78dvh; padding-bottom: 14px; border: 0; border-radius: 16px 16px 0 0; }
+}
