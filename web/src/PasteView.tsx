@@ -431,7 +431,8 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   const shown = visible.filter((i, n) => all || n < SHOWN || plans[i]!.state === 'ask')
 
   const tallying = tallies && !big && (mode ?? (bare ? 'tally' : 'write')) === 'tally'
-  const modes = tallies && !big && whole && (
+  // 「核對」只記有沒有，記不了數量；貼的是數量時不讓人選錯。
+  const modes = tallies && !big && whole && (check || !counting) && (
     <section className="destination uses">
       <h2>這份名單要怎麼用？</h2>
       <div className="destinations">
