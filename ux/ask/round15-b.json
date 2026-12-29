@@ -130,7 +130,7 @@
 {"ask": "pr-445多少錢", "type": "rows", "table": "產品", "sql": "select id from \"產品\" where 型號='PR-445'"},
 {"ask": "nb-115跟nb-220哪個比較重", "type": "rows", "table": "產品", "sql": "select id from \"產品\" where 型號 in ('NB-115','NB-220') order by 重量（公斤） desc limit 1"},
 {"ask": "PJ-110 比 PJ-330 貴多少", "type": "value", "table": "產品", "sql": "select (select 售價 from \"產品\" where 型號='PJ-110')-(select 售價 from \"產品\" where 型號='PJ-330')"},
-{"ask": "vm-110是幾公克重", "type": "rows", "table": "產品", "sql": "select id from \"產品\" where 型號='VM-110'"},
+{"ask": "vm-110是幾公克重", "type": "value", "table": "產品", "sql": "select \"重量（公斤）\"*1000 from \"產品\" where 型號='VM-110'"},
 {"ask": "倉庫裡筆電總共還有幾台", "type": "value", "table": "產品", "sql": "select sum(庫存) from \"產品\" where 類別='筆電'"},
 {"ask": "各類產品庫存各剩多少台", "type": "groups", "table": "產品", "sql": "select 類別, sum(庫存) from \"產品\" where true group by 1 order by 2 desc,1"},
 {"ask": "適合學校用的螢幕有哪些", "type": "rows", "table": "產品", "sql": "select id from \"產品\" where 類別='螢幕' and '學校'=any(適用場合)"},

@@ -44,8 +44,10 @@ export async function ask(db: Db, cat: Catalog, q: AskRequest, viewer: Viewer, a
   if (q.plan) found = { ...q.plan, table: cat.table(q.table ?? '').name, unsure: [] }
   else if (ai && tables.length) {
     try {
-      found = await askModel(ai, question, tables, q.clock)
+      found = lately(await askModel(ai, question, tables, q.clock), question, q.clock)
       by = 'ai'
+      // 「取到小數兩位」只是格式，不是沒看懂的條件。
+      found.unsure = found.unsure.filter((u) => !/^(?:四捨五入|取|保留|算)*到?小數(?:點)?(?:後)?[一二兩三\d]位$/.test(u.replace(/\s/g, '')))
     } catch (e) {
       // 不記錄問題的內容，裡面可能有客戶名稱。
       console.error(`AI 服務沒有回應可用的內容：${(e as Error).message}`)
@@ -74,7 +76,7 @@ export async function ask(db: Db, cat: Catalog, q: AskRequest, viewer: Viewer, a
   const unit = /(?:多少|幾)個?(公克|公斤|公噸|公分|公尺|毫米|吋|美金|美元|歐元|日圓|人民幣)/.exec(question)?.[1]
   const counted = plan.calc && table.fields.find((f) => f.name === plan.calc!.field)
   const units: Record<string, RegExp> = { 公克: /公克|\(g\)/i, 公斤: /公斤|kg/i, 公噸: /公噸|噸/, 公分: /公分|cm/i, 公尺: /公尺|\(m\)/i, 毫米: /毫米|mm/i, 吋: /吋|英寸|inch/i }
-  if (unit && !(counted?.kind === 'number' ? [counted] : table.fields).some((f) => f.kind === 'number' && (units[unit] ?? new RegExp(unit)).test(f.name.normalize('NFKC'))) && !unsure.some((u) => u.includes(unit))) unsure.push(unit)
+  if (unit && plan.calc?.unit !== unit && !(plan.calc?.times && table.fields.length && cat.tables.some((t) => t.fields.some((f) => f.name === plan.calc!.times!.field && (units[unit] ?? new RegExp(unit)).test(f.name.normalize('NFKC'))))) && !(counted?.kind === 'number' ? [counted] : table.fields).some((f) => f.kind === 'number' && (units[unit] ?? new RegExp(unit)).test(f.name.normalize('NFKC'))) && !unsure.some((u) => u.includes(unit))) unsure.push(unit)
   const answer: Answer = { ...plan, table: table.name, unsure, aside, by, maybe, ...result }
   // 模型和規則讀出來不一樣時，很可能有一邊讀錯了，要讓人看到另一種讀法。
   if (by === 'ai' && rules?.table && !rules.which && (rules.filters.length || rules.versus || !rules.unsure.length)) {
@@ -83,6 +85,15 @@ export async function ask(db: Db, cat: Catalog, q: AskRequest, viewer: Viewer, a
     if (shape({ table: name, ...second }) !== shape(answer)) answer.other = { ...plan, table: name, unsure }
   }
   return answer
+}
+
+/** within 是「幾天後以前」，沒有往前算的意思；問的是最近幾天時換成真的一段日期。 */
+function lately(found: Understanding, question: string, clock?: Clock): Understanding {
+  if (!/(?:最近|近|過去|這)\s*(?:\d|[一二兩三四五六七八九十])+\s*(?:天|日)/.test(question)) return found
+  const day = (back: number) => { const d = new Date(`${clock?.today ?? new Date().toISOString().slice(0, 10)}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - back); return d.toISOString().slice(0, 10) }
+  const past = <F extends { op: string; value?: string }>(filters: F[]): F[] => filters.flatMap((f) => (f.op === 'within' ? [{ ...f, op: 'gte', value: day(Number(f.value)) }, { ...f, op: 'lte', value: day(0) }] : [f]))
+  const all = (filters: AskFilter[]) => past(filters).map((f) => (f.where ? { ...f, where: past(f.where) } : f))
+  return { ...found, filters: all(found.filters), ...(found.versus && { versus: { ...found.versus, sides: found.versus.sides.map((s) => ({ ...s, filters: all(s.filters) })) } }) }
 }
 
 /** 兩個答案給人看到的內容一不一樣。 */
@@ -153,7 +164,7 @@ const PROMPT = `你把使用者的問題轉成查詢條件，只回覆一個 JSO
 用不到的項目不要寫。
 條件的規則：
 - table、field 與 op 只能用下面列出的。單選與複選的 value 只能用列出的選項；數字換算成欄位名稱上的單位；日期寫成 YYYY-MM-DD，一段時間用 gte 與 lte 兩個條件。
-- 不需要 value 的條件：isTrue、isFalse、empty、notEmpty、past（日期在今天以前）、isMe（是提問的人自己）。within 的 value 是天數，during 的 value 只能是${PERIODS.join('、')}，oneOf 的 value 用頓號隔開。
+- 不需要 value 的條件：isTrue、isFalse、empty、notEmpty、past（日期在今天以前）、isMe（是提問的人自己）。within 的 value 是天數，那個欄位的日期在幾天後（含）以前，用在快到期；「最近 N 天」不能用 within，要寫 gte 與 lte 兩個條件；during 的 value 只能是${PERIODS.join('、')}，oneOf 的 value 用頓號隔開。
 - 名稱、人名這類文字用 contains，value 只寫問題裡的名稱本身。說了兩個以上的名稱、任何一個都可以時用 oneOf。
 - 條件是連結對象的欄位時（例如訂單的客戶在哪一區），link 寫連結欄位的名稱，field 寫對方表格的欄位；其他時候不要寫 link。對方的名稱直接用連結欄位本身，不必寫 link。
 - 同一筆的兩個數字或兩個日期互相比較時（例如數量比庫存多、出貨日比下單日早），op 用 gt、gte、lt、lte 其中一個，寫 than，不寫 value。兩個欄位的內容是不是一樣也用 than，op 用 is 或 isNot（例如訂單的業務和客戶的業務不同人）。
