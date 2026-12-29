@@ -567,7 +567,10 @@ html, body { overscroll-behavior-x: none; }
 .chart [data-pull] [data-can] { cursor: ns-resize; } .chart [data-pull] [data-can] .fill { stroke: var(--text); stroke-width: 1; stroke-dasharray: 3 2; } .chart text.pulled { font-weight: 700; font-size: 15px; }
 /* 手機上一次看得到整個星期，不必左右捲。 */
 @media (max-width: 760px) {
-  .calendar { flex-direction: column; } .month { flex: none; min-width: 0; padding: 10px 8px; }
+  .calendar { flex-direction: column; } .month { flex: none; min-width: 0; padding: 0 8px 10px; }
+  .month > header { padding: 8px 0 4px; } .month-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; } .month-tools select { width: auto; }
+  /* 往下捲時還看得到是哪個月、星期幾，也能直接換月。 */
+  .month[data-one] > :is(header, .weekdays) { position: sticky; top: 0; z-index: 3; background: var(--bg); } .month[data-one] > header { height: 46px; flex-wrap: nowrap; } .month[data-one] > .weekdays { top: 46px; padding-bottom: 4px; }
   .days { grid-auto-rows: minmax(64px, auto); } .days > li { padding: 2px; } .day .icon { display: none; } .weekdays span { padding-left: 0; text-align: center; }
   .span { margin: 0 -3px; padding: 0 4px; height: 20px; font-size: 11px; } .span-gap { height: 20px; } .days .entry { padding: 2px 3px; font-size: 11px; border-radius: 5px; } .days .entry strong, .days[data-dense] .entry strong { white-space: normal; word-break: break-all; line-height: 1.25; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; } .days .entry .ellipsis:not(strong) { display: none; } .days .link { padding: 0 2px; font-size: 11px; }
   .calendar > .undated { width: auto; overflow: visible; }

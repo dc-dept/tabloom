@@ -2468,12 +2468,17 @@ test('手機日曆上點空白的日子就能新增，換頁回來還在同一�
     page.setDefaultTimeout(5000)
     await page.getByText('搬遷工作', { exact: true }).first().click()
     await page.getByRole('button', { name: '搬遷日曆' }).click()
-    await page.getByText('點空白的日子可以新增').waitFor()
+    await page.getByText('點空白日子新增').waitFor()
     // 設定收起來，月曆一進來就看得到。
     expect(await page.getByLabel('一次看幾個月').count()).toBe(0)
     await page.getByRole('button', { name: '下個月' }).click()
     await page.getByRole('heading', { name: '2027 年 1 月' }).waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-calendar.png` })
+    // 往下捲以後，還看得到是哪個月。
+    await page.locator('.calendar').evaluate((e) => { e.scrollTop = e.scrollHeight })
+    const [title, box] = [(await page.getByRole('heading', { name: '2027 年 1 月' }).boundingBox())!, (await page.locator('.calendar').boundingBox())!]
+    expect(title.y).toBeGreaterThanOrEqual(box.y)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-calendar-down.png` })
     await page.locator('[data-day="2027-01-18"]').click()
     await page.locator('.panel').getByLabel(/工作/).first().fill('舊辦公室清潔')
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-calendar-add.png` })
