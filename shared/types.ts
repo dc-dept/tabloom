@@ -874,6 +874,8 @@ export const canAddName = (t: Table) => t.can.insert && !t.limit && !!t.primaryK
 
 /** 匯入前檢查與匯入完成後的結果。 */
 export interface ImportResult {
+  /** 送出、等負責人同意的筆數。 */
+  proposed?: number
   table: string
   rows: number
   /** 格式不符、會變成空白的格數。 */

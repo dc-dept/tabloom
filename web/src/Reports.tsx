@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Report, Table } from '../../shared/types.ts'
 import { CHANGED, useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
+import { toApprove, useWaiting } from './Gate.tsx'
 
 const short = (email: string | null) => email?.split('@')[0] ?? '已經離開的同事'
 
@@ -23,8 +24,8 @@ export const toFix = (all: Report[], table?: string) => all.filter((r) => r.keep
 
 /** 左邊「要處理的」旁邊的件數。 */
 export function ReportCount() {
-  const n = toFix(useReports()).length
-  return n ? <span className="count" title={`同事說有 ${n} 筆要改`}>{n}</span> : null
+  const { list, seen } = useWaiting(), wrong = toFix(useReports()).length, asks = toApprove(list).length, back = list.filter((p) => p.mine && p.state === 'refused' && !seen.includes(p.id)).length, n = wrong + asks + back
+  return n ? <span className="count" title={[wrong && `同事說有 ${wrong} 筆要改`, asks && `${asks} 件修改等你同意`, back && `${back} 件被退回`].filter(Boolean).join('，')}>{n}</span> : null
 }
 
 /** 一件一件列出同事說了什麼。 */

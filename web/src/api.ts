@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
-  OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch,
+  Awaiting, Decided, GateConfig, GateSetup, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch,
   Numbering, PastQuery, PastTable, Report, Table,
 } from '../../shared/types.ts'
 
@@ -13,6 +13,9 @@ export const SIGNED_OUT = 'tabloom:signed-out'
 
 /** 資料改變後發出，讓提醒重新計算。 */
 export const CHANGED = 'tabloom:changed'
+/** 有修改要等負責人同意時發出；detail 是送出幾筆、有沒有直接存好的。 */
+export const PROPOSED = 'tabloom:proposed'
+export interface ProposedDetail { count: number; some: boolean }
 /** 存好的條件跟著改了名稱，要重新讀取。 */
 export const FOLLOWED = 'tabloom:followed'
 /** 還沒存完的修改。存檔途中就換到別張表時，那張表要等存完再查一次。 */
@@ -21,6 +24,8 @@ const changed = <T>(done: Promise<T>) => {
   saving.add(done)
   return done.finally(() => saving.delete(done)).then((r) => {
     dispatchEvent(new Event(CHANGED))
+    const { proposed, undo } = (r ?? {}) as { proposed?: number; undo?: { update?: unknown[]; remove?: unknown[] } | null }
+    if (proposed) dispatchEvent(new CustomEvent<ProposedDetail>(PROPOSED, { detail: { count: proposed, some: !!(undo?.update?.length || undo?.remove?.length) } }))
     if ((r as { followed?: boolean } | null)?.followed) dispatchEvent(new Event(FOLLOWED))
     return r
   })
@@ -207,7 +212,7 @@ export const databaseApi = (db: string) => {
 
     query: (table: string, q: Query, signal?: AbortSignal) =>
       request<RowPage>('POST', at('tables', table, 'query'), { ...q, clock: clock() }, signal),
-    insert: (table: string, values: Values, number?: Numbering) => changed(request<Row>('POST', at('tables', table, 'rows'), { values, number })),
+    insert: (table: string, values: Values, number?: Numbering) => changed(request<Row & { proposed?: number }>('POST', at('tables', table, 'rows'), { values, number })),
     mergeRows: (table: string, data: { keep: string; remove: string[]; values: Record<string, CellValue>; seen: Record<string, Values> }) => changed(request<ChangeResult>('POST', at('tables', table, 'merge'), data)),
     linkCounts: (table: string, ids: string[]) => request<LinkCounts>('POST', at('tables', table, 'links'), { ids }),
     change: (table: string, change: Change) => changed(request<ChangeResult>('POST', at('tables', table, 'changes'), change)),
@@ -250,6 +255,11 @@ export const databaseApi = (db: string) => {
     reports: () => request<Report[]>('GET', at('reports')),
     report: (table: string, row: string, note: string) => changed(request<object>('POST', at('tables', table, 'reports'), { row, note })),
     settleReport: (id: string) => changed(request<object>('POST', at('reports', id, 'done'))),
+    gate: (table: string) => request<GateSetup>('GET', at('tables', table, 'gate')),
+    saveGate: (table: string, gate: GateConfig) => changed(request<object>('PUT', at('tables', table, 'gate'), gate)),
+    proposals: () => request<{ list: Awaiting[]; more: boolean }>('GET', at('proposals')),
+    withdrawProposal: (id: string) => changed(request<object>('DELETE', at('proposals', id))),
+    decide: (items: { id: string; seen?: Values }[], ok: boolean, reason?: string) => changed(request<Decided>('POST', at('proposals', 'decide'), { items, ok, reason })),
     pins: () => request<Pin[]>('GET', at('pins')),
     pin: (pin: Pin, on: boolean) => request<object>('PUT', at('pins'), { ...pin, on }),
     shelf: (recent: Pin[]) => request<{ pins: ShelfItem[]; recent: ShelfItem[] }>('POST', at('shelf'), { recent }),

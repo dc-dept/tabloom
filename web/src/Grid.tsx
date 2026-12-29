@@ -6,6 +6,7 @@ import { flushSync } from 'react-dom'
 import { CODE_NAME, parseCsv, toTsv } from '../../shared/csv.ts'
 import { isRoom } from './amount.ts'
 import { canBeUnique, canGroup, isBorrowed, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, canSplitBy, canConnect, type Totals } from '../../shared/types.ts'
+import { useWaitingCells, WaitingMark } from './Gate.tsx'
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { canSpread, nextColumns, restOfYear, restText } from '../../shared/spread.ts'
 import { canDress, copyText, dressLabel, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
@@ -535,6 +536,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
   const toggle = (id: string) => { const next = new Set(checked); if (!next.delete(id)) next.add(id); onCheck(next) }
   const menuRows = menu && checked.has(menu.row.id!) ? rows.filter((r) => checked.has(r.id!)) : menu ? [menu.row] : []
 
+  const waiting = useWaitingCells(table)
   const line = (row: Row | undefined, r: number) => {
     const painted = row && paintRow(row)
     return (
@@ -595,6 +597,8 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
               <>
                 {row && f.formula?.text && !!row.values[f.name] && <CopyText text={String(row.values[f.name])} />}
                 {row ? <Cell field={f} row={row} terms={terms} due={due.has(f.name)} mark={painted && cellPaint(f, row, painted).chip} /> : c === 0 && !selected && <span className="hint new-hint">＋ 在這裡打字新增，按 Tab 填下一格</span>}
+                {row?.id && c === 0 && <WaitingMark at={waiting.get(row.id)} />}
+                {row?.id && <WaitingMark at={waiting.get(`${row.id}\n${f.name}`)} />}
                 {row?.id && unplaced?.has(`${row.id}\n${f.name}`) && <span className="unplaced" title="名單裡還沒有，所以沒有貼上">{unplaced.get(`${row.id}\n${f.name}`)}？</span>}
                 {row?.id && settled?.owe === f && canEdit && !settled.paid.readonly && Number(row.values[f.name]) > 0 && <button type="button" className="link copy-text" tabIndex={-1} title={`把差的補進「${settled.paid.name}」`} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onSettle(row) }}>登記繳清</button>}
                 {row && jumpOf(f, row) && <Jump to={jumpOf(f, row)!} name={display(f, row)} />}

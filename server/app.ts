@@ -1608,9 +1608,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       let linked: AddedNames[] = []
       return dryRun(req, (done) => writeLogged(req, async (tx, cat, table, log, check) => {
         await useTimeZone(tx, req.body.timeZone)
+        cat.held = []
         const result = await importRows(tx, cat, table, req.body, log, added)
         linked = result.linked ?? []
         await check()
+        if (req.body.check) await tryHeld(req, cat.held)
         return done(result)
       }, null, async function* (tx, cat, table, edits) {
         const file = req.body.file ?? ''
@@ -1906,6 +1908,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       if (fields !== 'all') for (const f of fields) if (!canGate(cat.field(table, f))) throw new UserError(`「${f}」是算出來或帶出來的，請選它用到的那一欄。`)
       const off = fields !== 'all' && !fields.length && !add && !del
       if (!off && only?.length === 0) throw new UserError('請至少選一位，或改成每個人改都要同意。')
+      // 關掉之後沒有人能再處理，送出的人會一直等下去。
+      const { rows: [n] } = off ? await cat.meta.db.query<{ n: number }>(`select count(*)::int as n from tabloom.proposals where database_id = $1 and table_name = $2 and state = 'waiting'`, [req.params.db, table.name]) : { rows: [] }
+      if (n?.n) throw new UserError(`還有 ${n.n.toLocaleString()} 件修改在等同意，請先到「要處理的」同意或退回，再關掉。`, 409)
       if (off) await cat.meta.db.query('delete from tabloom.gates where database_id = $1 and table_name = $2', [req.params.db, table.name])
       else {
         const config: GateConfig = { fields: fields === 'all' ? fields : [...new Set(fields)], add, del, only: only && [...new Set(only)], people: [...new Set(people)] }

@@ -9,6 +9,7 @@ import { isInOut, PICTURES, stockOf } from './names.ts'
 import { linkTo } from './place.ts'
 import { PinButton } from './Shelf.tsx'
 import { RowReports } from './Reports.tsx'
+import { holdsNew, RowWaiting, useWaitingCells, WaitingMark, whoText } from './Gate.tsx'
 import { RowHistory } from './RowHistory.tsx'
 import { copyToClipboard, OpenLink } from './ui.tsx'
 import { LinkedTables, ValueInput } from './ValueInput.tsx'
@@ -71,6 +72,9 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   const [copied, setCopied] = useState(false)
   const [history, setHistory] = useState(showHistory)
   const canEdit = row ? table.can.update : table.can.insert
+  const marks = useWaitingCells(table), held = (name: string) => canEdit && !!table.gate?.holds && (row ? table.gate.fields.includes(name) : false)
+  /** 這樣存會不會送去等同意。 */
+  const asks = row ? Object.keys(draft).some((n) => held(n) && (draft[n] ?? '') !== (row.values[n] ?? '')) : holdsNew(table)
   // 編到幾號更新了，還沒動過的號碼就跟著換。
   const code = serial?.at(draft), shown = useRef(code)
   useEffect(() => {
@@ -152,8 +156,9 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
         link={link} onDelete={() => {}} onRevert={() => {}} onClose={() => setAdding(null)}
         onSave={async (values) => {
           const created = await api.insert(source.name, values)
-          recordFor(db, source.name, { remove: [created.id!] })
           setVersion(version + 1)
+          if (!created.id) return onRelated?.(`已送出要新增到「${source.name}」的一筆，${source.gate ? whoText(source.gate) : '負責人'}同意後才會出現`)
+          recordFor(db, source.name, { remove: [created.id] })
           onRelated?.(`已新增「${rowTitle(source, created)}」到「${source.name}」`)
         }} />
     )
@@ -165,6 +170,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
         <h2 className="ellipsis">{row ? rowTitle(table, row) : `新增到「${table.name}」`}</h2>
         <button className="icon" onClick={onClose} aria-label="關閉">✕</button>
       </header>
+      {row?.id && <RowWaiting db={db} table={table} row={row} onDone={(text) => onRelated?.(text)} />}
       {row?.id && table.primaryKey && canEdit && <RowReports key={`to fix ${row.id}`} table={table} row={row.id} canEdit />}
       {reply !== undefined && <p className="notice" role="note">{reply}</p>}
       {row?.id && table.primaryKey && (
@@ -203,6 +209,8 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
                 {f.formula?.text ? <span className="hint">照每一筆的內容自動寫好</span> : (f.formula || (isBorrowed(f) && !f.cell)) && <span className="hint">{fieldText(f)}</span>}
                 {canEdit && !f.readonly && <OpenLink field={f} value={f.name in draft ? draft[f.name] : row?.values[f.name]} />}
                 {f.required && <span className="required">必填</span>}
+                {row?.id && <WaitingMark at={marks.get(`${row.id}\n${f.name}`)} />}
+                {held(f.name) && <span className="hint">改了要等同意</span>}
               </label>
               {f.readonly || !canEdit
                 ? <output id={id}>{row && (href ? <a href={href} target="_blank" rel="noopener noreferrer">{display(f, row)}</a> : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : display(f, row))}</output>
@@ -265,7 +273,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
             {done && !dirty && <button data-use="next" onClick={done.run}>{done.text}</button>}
             {canEdit && !row && more && <button disabled={busy} onClick={() => { if (form.current!.reportValidity()) save('again') }}>新增後再填一筆</button>}
             {onNext && <button disabled={busy} onClick={() => { if (!dirty) next(); else if (form.current!.reportValidity()) save('next') }}>{dirty ? '存好，看下一筆' : '下一筆'}</button>}
-            {canEdit && <button className="primary" form="record" disabled={busy || (row !== null && !dirty)}>{row ? '儲存' : '新增'}</button>}
+            {canEdit && <button className="primary" form="record" disabled={busy || (row !== null && !dirty)}>{asks ? '送出，請負責人同意' : row ? '儲存' : '新增'}</button>}
           </div>
         </footer>
       )}

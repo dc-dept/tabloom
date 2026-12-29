@@ -20,6 +20,7 @@ import { NewTableDialog } from './NewTableDialog.tsx'
 import { Todo } from './Todo.tsx'
 import { useWeek } from './Weekly.tsx'
 import { Find } from './Find.tsx'
+import { sentText, WaitingProvider } from './Gate.tsx'
 import { ReportCount } from './Reports.tsx'
 import { FilledForms, GuestForm } from './FormView.tsx'
 import { MyEmail } from './marks.ts'
@@ -241,7 +242,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const signOut = () => void account.logout().then((next) => { forgetRows(); return next ? location.assign(next) : onSignOut() }, (e: Error) => setError(e.message))
   if (guest?.at === here) return <GuestForm key={here} db={place.db} view={place.view} form={guest.form} email={me.email} onSignOut={signOut} onHome={databases?.length ? () => { setGuest(null); go(databases[0]!.id) } : null} />
   return (
-    <ApiContext value={api}><MyEmail value={me.email}><LinkedTables value={linked}>
+    <ApiContext value={api}><MyEmail value={me.email}><LinkedTables value={linked}><WaitingProvider key={id} db={id ?? ''} tables={linked.tables}>
       <div className="app" data-help={help}>
         <div className="topbar">{databases?.length === 0 ? !hosted && <button className="link" onClick={signOut}>登出 {me.email}</button> : <button onClick={() => setListOpen(true)}>☰ 所有表格</button>}{helpButton}</div>
         <nav className="sidebar" aria-label="資料庫與表格" data-open={listOpen && databases?.length !== 0}>
@@ -370,9 +371,9 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             text={database!.owner ? '所有成員都會失去這個連線，存好的畫面、欄位設定，以及 tabloom 替同事建立的資料庫帳號也會刪除。PostgreSQL 裡的資料不受影響。' : '你保存的帳號密碼會刪除，之後要由管理者重新加入。'}
             onConfirm={async () => { const left = await account.removeDatabase(id!); go(''); await reloadDatabases(); if (left.length) setError(leftoverText(left)) }} />
         )}
-        {modal === 'import' && <ImportDialog reload={reload} into={null} db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables} onClose={close} onDone={async ({ table: name, undo, rows, merge, linked = [] }) => {
+        {modal === 'import' && <ImportDialog reload={reload} into={null} db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables} onClose={close} onDone={async ({ table: name, undo, rows, merge, linked = [], proposed }) => {
           for (const l of linked) recordFor(id!, l.table, { remove: l.ids })
-          const what = merge ? mergeText(merge) : `已匯入 ${rows.toLocaleString()} 筆`
+          const what = proposed ? sentText(proposed, !!(undo?.update?.length || undo?.remove?.length), current?.tables.find((t) => t.name === name)?.gate) : merge ? mergeText(merge) : `已匯入 ${rows.toLocaleString()} 筆`
           arrive(id!, name, undo ?? null, [what, ...linked.map((l) => `也在「${l.table}」加了 ${l.ids.length.toLocaleString()} 筆`)].join('，'))
           await reload(); setImported(imported + 1); go(id, name)
         }} />}
@@ -382,6 +383,6 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             onCreate={async (name, fields, hiddenFrom) => { const t = await api!.createTable(name, fields, hiddenFrom); await reload(); go(id, t.name) }} />
         )}
       </div>
-    </LinkedTables></MyEmail></ApiContext>
+    </WaitingProvider></LinkedTables></MyEmail></ApiContext>
   )
 }

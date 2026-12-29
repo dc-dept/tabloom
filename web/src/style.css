@@ -1410,6 +1410,27 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .row-reports p { margin: 0; }
 .row-reports > .notice { justify-self: stretch; }
 .row-reports > .notice .link { margin-left: 8px; }
+.waiting { display: inline-block; max-width: 100%; margin-left: 6px; padding: 0 6px; border: 1px dashed currentColor; border-radius: 4px; overflow: hidden; color: var(--accent); font-size: 12px; line-height: 18px; text-overflow: ellipsis; vertical-align: middle; white-space: nowrap; }
+.asked { display: grid; gap: 6px; padding: 10px 0; }
+.asked + .asked, h4 + .asked { border-top: 1px solid var(--line); }
+h4 + .asked { margin-top: 8px; }
+.asked-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.asked-head > span:not(.ask-actions) { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.asked-head .ask-actions { align-items: center; }
+.asked-head > input { flex: none; }
+.asked-head [data-state=refused] { color: var(--danger); }
+.asked .notice, .asked .error, .asked .todo-why { margin: 0; }
+.asked-edits { display: grid; gap: 4px; margin: 0; }
+.asked-edits > div { display: flex; gap: 10px; }
+.asked-edits dt { flex: none; width: 7em; color: var(--muted); overflow-wrap: anywhere; }
+.asked-edits dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.asked-edits s { color: var(--muted); }
+.asked-edits .todo-why { display: block; }
+.asked-all { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; }
+.panel > .row-reports[role=group] { margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.row-reports .asked { justify-self: stretch; padding: 0 0 8px; }
+.gate-form fieldset { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+.gate-form legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
 .report-form { display: grid; gap: 8px; justify-self: stretch; }
 .report-form .actions { margin-top: 0; }
 .find-button .count { margin-left: auto; width: auto; min-width: 20px; padding: 1px 6px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-size: 12px; line-height: 18px; }

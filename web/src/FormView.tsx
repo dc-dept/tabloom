@@ -114,13 +114,13 @@ export function FormView<T>({ table, view, guest, kept, onSubmit, onWithdraw }: 
       {sent ? (
         <section className="form-sheet" role="status">
           <h2>已送出</h2>
-          <p>{guest ? '已經收到你填的內容。要修改的話，請告訴給你這個連結的人。' : `你填的內容已經加進「${table.name}」。`}</p>
+          <p>{(sent.row as { proposed?: number } | null)?.proposed ? `你填的內容已經送出，負責人同意後才會加進${guest ? '去' : `「${table.name}」`}。` : guest ? '已經收到你填的內容。要修改的話，請告訴給你這個連結的人。' : `你填的內容已經加進「${table.name}」。`}</p>
           {filled.length > 0 && <dl className="my-row" aria-label="你剛才填的內容">{filled.map((f) => <div key={f.name}><dt>{f.name}</dt><dd>{f.text}</dd></div>)}</dl>}
           {error && <p className="error" role="alert">{error}</p>}
           <div className="form-actions">
             <button className="primary" autoFocus onClick={again}>再填一筆</button>
             <button onClick={() => { setError(''); setSent(null) }}>照這次的改一改，再填一筆</button>
-            {onWithdraw && <button disabled={busy} onClick={() => run(async () => { await onWithdraw(sent.row); setSent(null) })}>填錯了，收回重填</button>}
+            {onWithdraw && !(sent.row as { proposed?: number } | null)?.proposed && <button disabled={busy} onClick={() => run(async () => { await onWithdraw(sent.row); setSent(null) })}>填錯了，收回重填</button>}
           </div>
         </section>
       ) : (

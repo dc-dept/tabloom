@@ -49,6 +49,7 @@ export class Proposals {
       // 同一個人同時送出好幾次時一個一個來，才不會各自留下一件。
       await tx.query('select from tabloom.users where id = $1 for update', [user])
       const { rows: [n] } = await tx.query<{ n: number }>(`select count(*)::int as n from tabloom.proposals where database_id = $1 and user_id = $2 and state = 'waiting'`, [database, user])
+      if (held.length > MAX_WAITING) throw new UserError(`一次最多送出 ${MAX_WAITING.toLocaleString()} 筆，請分成幾次。`)
       if (n!.n + held.length > MAX_WAITING) throw new UserError(`你送出的還有 ${n!.n.toLocaleString()} 件在等同意，太多了。請先請負責人處理。`, 409)
       for (const table of new Set(held.map((h) => h.table))) {
         const names = await fieldKeys(target, cat, table), numbers = new Map([...names].map(([num, name]) => [name, num]))
