@@ -2226,9 +2226,12 @@ test('手機上的日曆，按住一件事拖到別天就改日期，停在換�
     await day('2026/12/22').locator('.entry', { hasText: '冷氣清洗' }).waitFor()
     await page.waitForTimeout(300)
     // 目標那一格有一半捲到上面去了，照樣放得進去；放到月曆外面會說沒有改到。
-    await page.locator('.calendar').evaluate((el) => { el.scrollTop = 170 }); await page.waitForTimeout(400)
+    await page.locator('.calendar').evaluate((el) => {
+      // 字型不同，高度就不同，所以照星期那一列的下緣算；捲兩次是因為捲了它才會黏在上面。
+      for (let i = 0; i < 2; i++) { const cell = el.querySelector('[data-day="2026-12-09"]')!.getBoundingClientRect(); el.scrollTop += cell.top + cell.height / 2 - el.querySelector('.weekdays')!.getBoundingClientRect().bottom }
+    }); await page.waitForTimeout(400)
     const half = (await day('2026/12/09').boundingBox())!, box = (await page.locator('.calendar').boundingBox())!
-    await fingerDrag(page, await middle(entry('冷氣清洗')), [half.x + half.width / 2, Math.max(half.y + half.height / 2, box.y + 6)])
+    await fingerDrag(page, await middle(entry('冷氣清洗')), [half.x + half.width / 2, half.y + half.height * 0.75])
     await page.getByText('已把「冷氣清洗」改到 2026/12/09').waitFor(); await day('2026/12/09').locator('.entry').waitFor(); await page.waitForTimeout(300)
     await fingerDrag(page, await middle(entry('冷氣清洗')), [box.width / 2, 20])
     await page.getByText('沒有改到日期').waitFor(); if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-miss.png` }); await page.getByRole('button', { name: '知道了' }).click()
@@ -4784,7 +4787,7 @@ test('手機上改月報：設預算、放進清單與別張表的圖、拿掉�
     page.setDefaultTimeout(5000)
     await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
     await page.getByText('維修紀錄', { exact: true }).first().click()
-    await page.getByRole('button', { name: /^還有 \d+ 個|等 \d+ 個/ }).click(); await page.locator('.more-tabs .popover').getByText('維修月報').click()
+    await /* 看不到的只有一個時，按鈕上只寫它的名稱。 */ page.locator('.more-tabs > button').click(); await page.locator('.more-tabs .popover').getByText('維修月報').click()
     await page.locator('.tile-number .tile-menu button').first().click(); await page.getByText('改標題、時間、單位或預算').click()
     await page.getByLabel('目標或預算').selectOption('預算或上限：不能超過'); await page.getByLabel('不能超過多少').fill('40000')
     await page.getByRole('button', { name: '儲存', exact: true }).click()
