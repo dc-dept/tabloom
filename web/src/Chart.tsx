@@ -143,7 +143,7 @@ function Between({ day, condition: { match, filters }, onChange }: { day?: Field
   const end = (op: 'gte' | 'lte', value: CellValue) => set((['gte', 'lte'] as const).flatMap((o) => { const v = o === op ? value : at(o)?.value; return v ? [{ field: day.name, op: o, value: String(v) }] : [] }))
   const custom = range || open
   return <>
-    <label title={`依「${day.name}」`}>畫哪段時間
+    <label title={`依「${day.name}」；從和到可以只填一邊`}>畫哪段時間
       <select value={during || (custom ? 'own' : '')} onChange={(e) => { const v = e.target.value; setOpen(v === 'own'); set(v && v !== 'own' ? [{ field: day.name, op: 'during', value: v }] : []) }}>
         <option value="">全部</option>
         {own && <option value="own">自己選日期</option>}
@@ -154,7 +154,6 @@ function Between({ day, condition: { match, filters }, onChange }: { day?: Field
     {custom && own && <span className="between" role="group" aria-label="自己選日期">
       <label>從<ValueInput label="從哪一天" field={day} value={at('gte')?.value ?? null} onChange={(v) => end('gte', v)} /></label>
       <label>到<ValueInput label="到哪一天" field={day} value={at('lte')?.value ?? null} onChange={(v) => end('lte', v)} /></label>
-      {(!at('gte') || !at('lte')) && <span className="hint">可以只填一邊。</span>}
     </span>}
   </>
 }
