@@ -2516,6 +2516,11 @@ test('手機甘特圖：依負責人分列時每一件都有名字；改開始�
     await page.getByRole('button', { name: '「結束日」不要動' }).click()
     await page.getByRole('button', { name: '儲存', exact: true }).click()
     await expect.poll(dates).toEqual({ a: '2027-01-12', b: '2027-01-14' })
+    // 沒填狀態的是灰色，顏色說明也寫出來。
+    await world.pool.query(`update public."搬遷工作" set "狀態" = null where "工作" = '搬運'`)
+    await page.reload()
+    await page.getByText('沒填「狀態」').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gantt-blank.png` })
   } finally { await page.close() }
 })
 

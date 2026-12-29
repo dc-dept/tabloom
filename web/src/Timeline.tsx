@@ -513,7 +513,7 @@ export function Timeline(props: LayoutProps) {
   // 放得下就每天一格，擠一點只寫每個星期一，再擠只有月份。
   const daily = width >= 21
   const ticks = width < 9 ? [] : Array.from({ length: days }, (_, i) => plusDays(from, i)).flatMap((d, i) => (daily || d.getDay() === 1 ? [{ at: i * width, text: String(d.getDate()), off: daily && [0, 6].includes(d.getDay()) }] : []))
-  const hue = (b: Bar) => cardColor(paintRow(b.row)) ?? (color && b.row.values[color.name] ? optionHue(color, String(b.row.values[color.name])) : undefined)
+  const hue = (b: Bar) => cardColor(paintRow(b.row)) ?? (!color ? undefined : b.row.values[color.name] ? optionHue(color, String(b.row.values[color.name])) : /* 沒填的用灰色，才不會像是某一個選項。 */ '-1')
   // 每一條的位置，畫先後的線要用。
   const grid = useRef<HTMLDivElement>(null)
   /** 正在拖的那一件和它底下的小項，一起移動。 */
@@ -536,6 +536,8 @@ export function Timeline(props: LayoutProps) {
   const lines = !wait ? [] : bars.flatMap((b) => waitsFor(b).flatMap((p) => { const [a, z] = [places.get(p.row.id!), places.get(b.row.id!)]; return a && z && p !== b ? [{ key: `${p.row.id} ${b.row.id}`, d: arrow(a, z), bad: early.some((e) => e.b === b && e.p === p) }] : [] }))
   const pulling = joining && places.get(joining.id)
   const used = color?.options?.filter((o) => bars.some((b) => b.row.values[color.name] === o)) ?? []
+
+  const unset = !!color && used.length > 0 && bars.some((b) => hue(b) === '-1')
 
   const setups = <>
     {markings.some((m) => m.on || !m.blocked) && !props.paper && <button onClick={() => setMarking(true)}>標出先後、里程碑、大項</button>}
@@ -568,7 +570,7 @@ export function Timeline(props: LayoutProps) {
           {!phone && setups}
           {canMove && !end?.readonly && bars.some((b) => !b.wrong) && <button onClick={() => setShifting(true)}>{picked && !phone ? `延後或提前「${rowTitle(table.labelField, picked.row)}」` : '挑幾件延後或提前'}</button>}
         </div>
-        {used.length > 0 && <div className="legend" aria-label="顏色的意思">{used.map((o) => <span key={o}><span className="dot" data-hue={optionHue(color!, o)} /> {o}</span>)}</div>}
+        {used.length > 0 && <div className="legend" aria-label="顏色的意思">{used.map((o) => <span key={o}><span className="dot" data-hue={optionHue(color!, o)} /> {o}</span>)}{unset && <span><span className="dot" data-hue="-1" /> 沒填「{color!.name}」</span>}</div>}
         {error && <p className="error" role="alert">{error}</p>}
         {page && page.total > page.rows.length && <p className="notice warn">共 {page.total.toLocaleString()} 筆，只畫出開始日最早的 {MAX} 筆。用搜尋或篩選縮小範圍，就能看到其他的。</p>}
         {page && !whole && <p className="notice warn">日期跨得太久，只畫出 {slashed(origin)} 到 {slashed(dayKey(to))}。用篩選縮小範圍，就能看到其他的。</p>}
