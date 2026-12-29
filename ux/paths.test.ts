@@ -6195,8 +6195,15 @@ test('尾牙分桌：同部門排在一起、每十個人編一桌，照桌次�
     await page.getByRole('button', { name: '照「桌次」分開看' }).click()
     await page.locator('button.group-label', { hasText: '第 1 桌' }).waitFor()
     await page.getByRole('button', { name: '每桌的「葷素」各有幾份' }).click()
-    await page.locator('button.group-label', { hasText: '素' }).first().waitFor()
+    // 沒有素食的桌寫 0，一張小表就能給餐廳。
+    const { rows: veg } = await world.pool.query<{ t: string; n: number }>(`select "桌次" as t, (count(*) filter (where "葷素" = '素'))::int as n from public."尾牙名單" group by 1 order by 1`)
+    for (const v of veg) await dialog.getByRole('row', { name: new RegExp(`^${v.t} .*\\b${v.n}\\b`) }).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/cross.png` })
+    await dialog.getByRole('button', { name: '關閉', exact: true }).last().click()
     // 只看數字的時候也印得出每一個人。
+    await page.getByRole('button', { name: /^分組/ }).click()
+    await page.getByLabel('只看每組的筆數與合計').check()
+    await page.keyboard.press('Escape')
     await page.getByRole('button', { name: '列印', exact: true }).click()
     expect(await dialog.getByLabel('印什麼').inputValue()).toBe('true')
     await dialog.getByText('印出63 筆', { exact: false }).or(dialog.getByText('印出 63 筆', { exact: false })).first().waitFor()
@@ -6233,6 +6240,8 @@ test('旅遊收費：算出還要補多少，只寫給還沒繳清的人；在�
     // 那兩位還沒登記，所以多兩個人。
     expect(all.total).toBe(HARDER_FACTS.fares.n + 2)
     // 勾起來就能登記繳清，不必自己算要填多少。
+    await page.locator('tbody tr', { hasText: HARDER_FACTS.fares.paid[0]!.n }).getByRole('button', { name: '繳清' }).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/owe-grid.png` })
     for (const { n } of HARDER_FACTS.fares.paid) await page.locator('tbody tr', { hasText: n }).getByRole('checkbox').first().check()
     await page.getByRole('button', { name: '登記繳清' }).click()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/settle.png` })

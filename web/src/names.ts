@@ -1,4 +1,4 @@
-import { isBorrowed, type Arrangement, type Field, type Formula, type Rollup, type Table, type TextPart } from '../../shared/types.ts'
+import { isBorrowed, type Arrangement, type Field, type Formula, type Rollup, type Row, type Table, type TextPart } from '../../shared/types.ts'
 
 // 從欄位名稱猜用途，只用來先選好預設值與給建議，猜錯了使用者可以改。
 export const STARTS = /開始|起|借出|到職|進場|start|from/i
@@ -141,6 +141,8 @@ export const owing = (name: string, fields: Field[]): Formula | undefined => {
 }
 /** 登記繳清要改哪一欄、補多少。 */
 export const settledBy = (fields: Field[]) => { const owe = fields.find((f) => f.formula && !f.formula.text && OWE_NAME.test(f.name)), last = owe?.formula!.steps.at(-1), paid = last?.op === '-' && last.percent === undefined ? fields.find((f) => f.name === last.field && f.kind === 'number' && !f.formula) : undefined; return owe && paid ? { owe, paid } : undefined }
+/** 補到剛好繳清，一共繳了多少。 */
+export const paidOff = (row: Row, { owe, paid }: { owe: Field; paid: Field }) => String(Math.round((Number(row.values[paid.name] ?? 0) + Number(row.values[owe.name])) * 1e6) / 1e6)
 /** 先放稱呼，其他的自己打。 */
 export const textOf = (table: Pick<Table, 'fields' | 'labelField'>, name = ''): Formula | undefined => {
   const plain = table.fields.filter((f) => !f.primaryKey && f.kind !== 'other' && f.kind !== 'checkbox'), who = plain.find((f) => /^(姓名|名字|員工|同事|借用人|申請人|聯絡人|收件人)$/.test(f.name)) ?? plain.find((f) => /姓名|人$/.test(f.name)) ?? plain.find((f) => f.name === table.labelField) ?? plain[0]

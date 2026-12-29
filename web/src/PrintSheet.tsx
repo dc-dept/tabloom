@@ -10,7 +10,7 @@ export interface PrintChoice { by: string; each: boolean; sign: boolean; /** 改
 
 /** 只印「1」看不出是第幾桌，數字前面要有欄位名稱；名單數的是人。 */
 const headText = (field: Field, text: string) => (/^[\d.,]+$/.test(text) ? `${field.name} ${text}` : text)
-export const unitOf = (table: Table) => (/^(姓名|名字)$/.test(table.labelField ?? '') && /名單|名冊|報名|分組|分桌/.test(table.name) ? '人' : '筆')
+export const unitOf = (table: Table) => (/^(姓名|名字)$/.test(table.labelField ?? '') && /名單|名冊|報名|分組|分桌|旅遊|活動/.test(table.name) ? '人' : '筆')
 
 export function PrintDialog({ order, name, fields, items, total, folded, people, by: now, onClose, onPrint }: { /** 目前怎麼排序；沒有排序時是空的。 */ order: string; /** 名稱那一欄。 */ name: string | null; fields: Field[]; items: number; /** 一共幾筆；只看每組的數字時，和印出來的列數不同。 */ total: number; folded: boolean; /** 一筆是一個人的名單，多半要印出名字。 */ people: boolean; by: string; onClose: () => void; onPrint: (choice: PrintChoice) => Promise<void> }) {
   const [by, setBy] = useState(now)

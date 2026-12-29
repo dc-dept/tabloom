@@ -7,7 +7,7 @@ import { ageOf, companions, ENDS, owing, OWE_NAME, gapOf, nextOf, yearsOf, runni
 /** 按下去會做的事，由表格的畫面執行。 */
 export type GainAction =
   | { type: 'remind'; date?: string } | { type: 'mark'; field: string } | { type: 'layout'; kind: ViewKind; by?: string } | { type: 'group'; field: string; /** 還要看金額，所以真的分組。 */ sum?: boolean; /** 一定要加總的那一欄。 */ total?: string; /** 直接列出這個月每一類的合計，不用先做報告。 */ month?: { by: string; total: string } }
-  | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'newForm' } | { type: 'room'; name: string } | { type: 'lots'; name: string } | { type: 'cross'; /** 每一組裡面再分，各有幾筆。 */ field: string; sub?: string } | { type: 'look'; /** 只看符合的，照 by 由早到晚排。 */ filters: Filter[]; by: string } | { type: 'gap'; formula: Formula; name?: string } | { type: 'lowest'; by: string; price: string } | { type: 'check' } | { type: 'askPeople' } | { type: 'invite' } | { type: 'part'; field: Field } | { type: 'amount'; amount: Amount } | { type: 'people'; /** 另外帶幾個人的那一欄。 */ field: string } | { type: 'latest'; /** 加在哪張表，看哪張表裡最晚的那一天；only 是只算哪一種。 */ to: string; from: string; link: string; date: string; only: { field: string; value: string } } | { type: 'sum'; /** 加在哪張表，把哪張表的加起來。 */ to: string; from: string; link: string }
+  | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'newForm' } | { type: 'room'; name: string } | { type: 'lots'; name: string } | { type: 'cross'; /** 每一組裡面再分，各有幾筆。 */ field: string; sub?: string; title?: string } | { type: 'look'; /** 只看符合的，照 by 由早到晚排。 */ filters: Filter[]; by: string } | { type: 'gap'; formula: Formula; name?: string } | { type: 'lowest'; by: string; price: string } | { type: 'check' } | { type: 'askPeople' } | { type: 'invite' } | { type: 'part'; field: Field } | { type: 'amount'; amount: Amount } | { type: 'people'; /** 另外帶幾個人的那一欄。 */ field: string } | { type: 'latest'; /** 加在哪張表，看哪張表裡最晚的那一天；only 是只算哪一種。 */ to: string; from: string; link: string; date: string; only: { field: string; value: string } } | { type: 'sum'; /** 加在哪張表，把哪張表的加起來。 */ to: string; from: string; link: string }
 
 /** 維護這份資料之後能得到的一件事。 */
 export interface Gain {
@@ -105,7 +105,7 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
   const told = can.alter && table.primaryKey && (due || born || owed1) && !fields.some((f) => f.formula?.text) && fields.some((f) => /^(姓名|員工|同事|學員|借用人|申請人|使用人|保管人|聯絡人)$/.test(f.name))
   const lot = fields.find((f) => LOT_NAME.test(f.name) && canGroup(f.kind)), taste = lot && fields.find((f) => f.kind === 'select' && /葷|素|餐|飲食|口味|尺寸|便當/.test(f.name))
   return ([
-    lot && taste && { text: `每${/[桌組梯車隊班]/.exec(lot.name)![0]}的「${taste.name}」各有幾份`, why: '直接列出每一組各幾份，可以下載或印給餐廳。', field: taste.name, action: { type: 'cross', field: lot.name, sub: taste.name } },
+    lot && taste && { text: `每${/[桌組梯車隊班]/.exec(lot.name)![0]}的「${taste.name}」各有幾份`, why: '一組一列的小表，可以直接複製或印給餐廳。', field: taste.name, action: { type: 'cross', field: lot.name, sub: taste.name, title: `每${/[桌組梯車隊班]/.exec(lot.name)![0]}的「${taste.name}」各有幾份` } },
     lots && { text: `每幾個人排一${lots[0]}`, why: `照順序自動編好「${lots}」，同部門的也能先排在一起；有人取消，再編一次就好。`, action: { type: 'lots', name: lots } },
     short && { text: '算出每一筆還要補多少', why: '用應繳的減掉已經繳的；之後登記繳了多少，數字自己變。', field: short.steps.at(-1)!.field!, action: { type: 'room', name: '還要補多少' } },
     owed1 && told && { text: '自動寫好給還沒繳清的人', why: '每個人的名字和還差多少錢自動填進去，繳清的不會寫；複製就能傳出去。', field: owed1.name, action: { type: 'room', name: '催繳通知' } },

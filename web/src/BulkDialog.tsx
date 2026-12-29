@@ -6,7 +6,7 @@ import { useAction } from './dialogs.tsx'
 import { display, rowTitle } from './format.ts'
 import { Dialog } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
-import { settledBy } from './names.ts'
+import { paidOff, settledBy } from './names.ts'
 import { unitOf } from './PrintSheet.tsx'
 import { LOT_NAME, lotsOf, lotStart, lotText } from './lots.ts'
 
@@ -36,14 +36,14 @@ export function BulkDialog({ table, fields, rows, first, adding, settling = fals
   const [how, setHow] = useState<Adjust | null>(first ? usual(first, rows) : null)
   /** 編號多半是同部門的坐在一起；一整欄都一樣或都不一樣的，排在一起沒有意義。 */
   const sorts = table.fields.filter((f) => ['select', 'person', 'link', 'text'].includes(f.kind) && !f.primaryKey && f.name !== table.labelField && !LOT_NAME.test(f.name) && (() => { const n = new Set(rows.map((r) => r.values[f.name] ?? '')).size; return n > 1 && n <= rows.length / 2 })())
-  const canLot = (f: Field) => (f.kind === 'text' || f.kind === 'number') && rows.length > 1
+  const canLot = (f: Field) => (f.kind === 'text' || (f.kind === 'number' && (LOT_NAME.test(f.name) || rows.every((r) => r.values[f.name] === null || r.values[f.name] === undefined)))) && rows.length > 1
   const lotsFor = (f: Field, old?: Lots | null): Lots => ({ size: old?.size ?? '', together: old ? old.together : /桌/.test(f.name) ? sorts.find((s) => /部門|單位|課別/.test(s.name))?.name ?? null : null, start: lotStart(f.name, f.kind === 'number') })
   const lotting = (f: Field) => (canLot(f) && LOT_NAME.test(f.name) && rows.every((r) => { const v = r.values[f.name]; return v === null || v === undefined || v === '' }) ? lotsFor(f) : null)
   const [lots, setLots] = useState<Lots | null>(first ? lotting(first) : start0 && lotting(start0))
   const size = lots && /^[1-9]\d{0,4}$/.test(lots.size.trim()) ? Number(lots.size) : 0
   const made = field && lots && size && /\d/.test(lots.start) && (field.kind !== 'number' || /^\d+$/.test(lots.start.trim())) ? lotsOf(rows, size, lots.together) : []
   const unit = unitOf(table), owed = settledBy(table.fields), [paying, setPaying] = useState(settling)
-  const paid = paying && owed && field === owed.paid ? new Map(rows.flatMap((r) => { const more = Number(r.values[owed.owe.name] ?? 0); return more > 0 ? [[r.id!, String(Math.round((Number(r.values[owed.paid.name] ?? 0) + more) * 1e6) / 1e6)] as const] : [] })) : undefined
+  const paid = paying && owed && field === owed.paid ? new Map(rows.flatMap((r) => { const more = Number(r.values[owed.owe.name] ?? 0); return more > 0 ? [[r.id!, paidOff(r, owed)] as const] : [] })) : undefined
   const each = paid ? (paid.size ? paid : undefined) : made.length ? new Map(made.flatMap((l, i) => l.map((r) => [r.id!, lotText(lots!.start.trim(), i)] as const))) : undefined
   const covered = lots && field ? rows.filter((r) => { const v = r.values[field.name]; return v !== null && v !== undefined && v !== '' }).length : 0
   const changesOf = (f: Field, by: Adjust) => rows.flatMap((r) => { const to = adjusted(r.values[f.name], by); return to === null || to === r.values[f.name] ? [] : [{ row: r, to }] })
@@ -80,7 +80,7 @@ export function BulkDialog({ table, fields, rows, first, adding, settling = fals
   const [up, down] = field?.kind === 'date' ? ['往後移', '往前移'] : ['調高', '調低']
   const empty = value === null || value === ''
   return (
-    <Dialog title={start0 ? `替 ${rows.length} ${unit}編號` : `一起修改${first ? '' : '選取的'} ${rows.length} 筆`} onClose={onClose}>
+    <Dialog title={paying ? `登記 ${rows.length} ${unit}繳清了` : start0 ? `替 ${rows.length} ${unit}編號` : `一起修改${first ? '' : '選取的'} ${rows.length} 筆`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         <p className="hint">{rows.slice(0, 5).map(named).join('、')}{rows.length > 5 && `，還有 ${rows.length - 5} 筆`}</p>
         {others.length > 0 && <ul className="next-list" aria-label="要改的欄位">{others.map((o, i) => <li key={o.field.name}><span>{said[i]}</span><button type="button" className="link" aria-label={`不改「${o.field.name}」`} onClick={() => { setOthers(others.filter((x) => x !== o)); if (o.field === fresh) setFresh(null) }}>不改了</button></li>)}</ul>}

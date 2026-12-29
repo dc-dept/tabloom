@@ -9,7 +9,8 @@ import { canBeUnique, canGroup, isBorrowed, splitMulti, totalsFor, type Arrangem
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { canSpread, nextColumns, restOfYear, restText } from '../../shared/spread.ts'
 import { canDress, copyText, dressLabel, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
-import { RETURN, STARTS } from './names.ts'
+import { paidOff, RETURN, settledBy, STARTS } from './names.ts'
+import { unitOf } from './PrintSheet.tsx'
 import { clock } from './api.ts'
 import { track } from './track.ts'
 import { Chip, copyToClipboard, Found, isComposing, MenuItem, OpenLink } from './ui.tsx'
@@ -116,6 +117,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
   /** 挑好的那一筆可以直接打開；看不到的表格不行。 */
   const jumpOf = (f: Field, row: Row) => (f.kind === 'link' && row.values[f.name] && !isBorrowed(f) && tables.some((t) => t.name === f.linkTable && t.primaryKey) ? linkTo(db, f.linkTable!, String(row.values[f.name])) : undefined)
   const paintRow = usePaint(table)
+  const settled = settledBy(table.fields)
   const [sel, setSel] = useState<Pos | null>(null)
   // 選取範圍的另一個角；沒有範圍時和 sel 相同。
   const [anchor, setAnchor] = useState<Pos | null>(null)
@@ -468,7 +470,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
           <button className="group-label" aria-expanded={open} title={open ? '收合' : '展開，看這一組的資料'} onClick={() => onToggleGroup(path)}>
             <span className="fold" aria-hidden>{open ? '▾' : '▸'}</span>
             {key !== null && (field.kind === 'select' || field.kind === 'person') ? <Chip field={field} value={key} /> : <span className={key === null ? 'hint' : 'ellipsis'}>{text}</span>}
-            <span className="hint">{count.toLocaleString()} 筆</span>
+            <span className="hint">{count.toLocaleString()} {unitOf(table)}</span>
           </button>
         </td>
         {totalCells(totals, 1)}
@@ -556,6 +558,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
                 {row && f.formula?.text && !!row.values[f.name] && <CopyText text={String(row.values[f.name])} />}
                 {row ? <Cell field={f} row={row} terms={terms} due={due.has(f.name)} mark={painted && cellPaint(f, row, painted).chip} /> : c === 0 && !selected && <span className="hint new-hint">＋ 在這裡打字新增，按 Tab 填下一格</span>}
                 {row?.id && unplaced?.has(`${row.id}\n${f.name}`) && <span className="unplaced" title="名單裡還沒有，所以沒有貼上">{unplaced.get(`${row.id}\n${f.name}`)}？</span>}
+                {row?.id && settled?.owe === f && canEdit && !settled.paid.readonly && Number(row.values[f.name]) > 0 && <button type="button" className="link copy-text" tabIndex={-1} title={`把差的補進「${settled.paid.name}」`} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onSave(row, settled.paid, paidOff(row, settled)) }}>繳清</button>}
                 {row && jumpOf(f, row) && <Jump to={jumpOf(f, row)!} name={display(f, row)} />}
                 {row && editable && back && f === back.end && !row.values[f.name] && row.values[back.start.name] && String(row.values[back.start.name]) <= clock().today && <button type="button" className="link" tabIndex={-1} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onSave(row, f, clock().today) }}>{/歸還/.test(f.name) ? '今天歸還' : '今天'}</button>}
                 {editable && PICKED.includes(f.kind) && <span className="arrow" aria-label="挑選">▾</span>}
