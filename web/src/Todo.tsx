@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { canKeep, type AskedOf, type CellValue, type Change, type Field, type KeyChange, type News, type Reminder, type Row, type Suspect, type SuspectItem, type Table, type View } from '../../shared/types.ts'
+import { canKeep, type AskedOf, type CellValue, type Change, type Field, type KeyChange, type News, type Reminder, type Row, type Suspect, type Suggestion, type SuspectItem, type Table, type View } from '../../shared/types.ts'
+import { num, reason, whyOf } from '../../shared/suspects.ts'
 import { waitingText } from './ai.ts'
 import { CHANGED, useApi } from './api.ts'
 import { isStale } from './CheckDialog.tsx'
@@ -18,16 +19,17 @@ import { ValueInput } from './ValueInput.tsx'
 const FEW = 5
 const AT_ONCE = 3
 const short = (email: string) => email.split('@')[0]
-const num = (s: string) => (/^-?\d+(\.\d+)?$/.test(s) ? Number(s).toLocaleString(undefined, { maximumFractionDigits: 6 }) : s)
 const day = new Intl.DateTimeFormat('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
 interface Due { reminder: Reminder; table: Table; view: View; field: Field | null; rows: Row[]; total: number; /** 最急的那一筆剩幾天。 */ soonest: number }
 /** 處理好的那一項留在原位，寫著改成什麼；位置不動，才能一路往下看。 */
 type Done = Map<string, { text: string; undo: () => Promise<void> }>
+/** AI 的建議，依可疑項目的代號。 */
+type Tips = ReadonlyMap<string, Suggestion>
 type Apply = (table: Table, change: Change, text: string) => Promise<void>
 
 /** 維護的人每天看一次的地方：要做的事與可能有錯的資料，跨所有能修改的表格，處理完就沒有了。 */
-export function Todo({ db, tables, waiting, onReview, onOpen }: { db: string; tables: Table[]; /** AI 送來、等我確認的修改。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; onOpen: (r: { table: string; view?: string }) => void }) {
+export function Todo({ db, tables, waiting, advised, onReview, onOpen }: { db: string; tables: Table[]; /** 變了就表示 AI 又提了建議。 */ advised: string | null; /** AI 送來、等我確認的修改。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; onOpen: (r: { table: string; view?: string }) => void }) {
   const api = useApi()
   const mine = useMemo(() => tables.filter((t) => t.can.update && t.primaryKey), [tables])
   const [dues, setDues] = useState<Due[] | null>(null)
@@ -86,6 +88,14 @@ export function Todo({ db, tables, waiting, onReview, onOpen }: { db: string; ta
     }))
     return () => { live = false }
   }, [api, mine])
+  // 助理可能正在提建議，畫面開著也要看得到；沒有提過的人不必問。
+  const [tips, setTips] = useState<Tips>(new Map())
+  useEffect(() => {
+    if (advised === null) return
+    let live = true
+    api.suggestions().then((all) => { if (live) setTips(new Map(Object.values(all).flat().map((t) => [t.key, t]))) }, () => {})
+    return () => { live = false }
+  }, [api, advised])
   // 做好一件之後，到期的清單會往前遞補。
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>
@@ -124,6 +134,8 @@ export function Todo({ db, tables, waiting, onReview, onOpen }: { db: string; ta
   const open = listed.flatMap(({ table, suspects }) => suspects.flatMap((suspect) => suspect.items.filter((i) => !done.has(i.key)).map((item) => ({ table: tables.find((t) => t.name === table)!, suspect, item }))))
   const doubts = open.length, toAsk = open.filter((o) => asking.has(o.item.key))
   const [copied, setCopied] = useState(false)
+  const tipped = open.flatMap((o) => tips.get(o.item.key) ?? []), told = (what: Suggestion['do']) => tipped.filter((t) => t.do === what).length
+  const askAbout = tipped.filter((t) => t.do === 'ask' && !asking.has(t.key)).map((t) => t.key), line = (o: typeof open[number]) => describe(o, tips.get(o.item.key))
   const work = (dues ?? []).reduce((n, d) => n + d.total, 0) + asked.reduce((n, a) => n + a.rows.length, 0) + fixes.reduce((n, f) => n + f.count, 0) + toCheck.length + lost.length + waiting.length
   const ready = dues !== null && looked >= mine.length
   const edits = news?.tables.reduce((n, t) => n + new Set(t.edits.map((e) => e.row)).size, 0) ?? 0
@@ -154,17 +166,21 @@ export function Todo({ db, tables, waiting, onReview, onOpen }: { db: string; ta
         )}
         {ready && found.length > 0 && ( // 全部看完才列出來，免得正要按時往下移。
           <section aria-label="可能有錯的"><h2>可能有錯的 <span className="hint">和其他筆不一樣，看一下是不是打錯。沒有錯就按「這是對的」，以後不再提。</span></h2>
+            {tipped.length > 0 && (
+              <p className="notice todo-helped" role="status"><span>「{tipped[0]!.by}」查過其中 {tipped.length} 項：{[told('fix') && `${told('fix')} 項找到正確的內容`, told('right') && `${told('right')} 項覺得沒有錯`, told('ask') && `${told('ask')} 項要問人`].filter(Boolean).join('，')}。它可能看錯，請對過依據再按。</span>
+                {askAbout.length > 0 && <button onClick={() => { setCopied(false); askFirst(askAbout, true) }}>要問人的 {askAbout.length} 項都加進清單</button>}</p>
+            )}
             {doubts > 0 && (
               <div className="notice todo-ask" role="status"><span>{!toAsk.length ? '看不出正確內容的，按「加進要問人的」，最後整份複製去問。' : toAsk.length === doubts ? `剩下的 ${doubts} 項都要先問人。` : `有 ${toAsk.length} 項要先問人。`}</span>
                 {toAsk.length < doubts && <button className="link" onClick={() => { setCopied(false); askFirst(open.map((o) => o.item.key), true) }}>剩下的 {doubts - toAsk.length} 項都加進要問人的</button>}
-                {toAsk.length > 0 && <button onClick={() => { if (copyToClipboard(toAsk.map(describe).join('\n'))) setCopied(true) }}>{copied ? '已複製，可以貼到信件或訊息' : '複製這份清單'}</button>}
-                {copied && <pre>{toAsk.map(describe).join('\n')}</pre>}</div>
+                {toAsk.length > 0 && <button onClick={() => { if (copyToClipboard(toAsk.map(line).join('\n'))) setCopied(true) }}>{copied ? '已複製，可以貼到信件或訊息' : '複製這份清單'}</button>}
+                {copied && <pre>{toAsk.map(line).join('\n')}</pre>}</div>
             )}
             {listed.map(({ table: name, suspects }) => {
               const table = tables.find((t) => t.name === name)!
               return (
                 <div key={name} className="todo-table"><h3>{name}</h3>
-                  {suspects.toSorted((a, b) => WEIGHT.indexOf(a.kind) - WEIGHT.indexOf(b.kind)).map((s) => <Card key={`${s.kind} ${s.field} ${s.other}`} db={db} table={table} suspect={s} done={done} asking={asking} onAsk={(key, on) => { setCopied(false); askFirst([key], on) }} onChange={(c, text, items) => change(table, c, text, items)} onRight={(items) => right(table, items)} />)}</div>
+                  {suspects.toSorted((a, b) => WEIGHT.indexOf(a.kind) - WEIGHT.indexOf(b.kind)).map((s) => <Card key={`${s.kind} ${s.field} ${s.other}`} db={db} table={table} suspect={s} done={done} tips={tips} asking={asking} onAsk={(key, on) => { setCopied(false); askFirst([key], on) }} onChange={(c, text, items) => change(table, c, text, items)} onRight={(items) => right(table, items)} />)}</div>
               )
             })}
           </section>
@@ -202,43 +218,38 @@ function DueCard({ db, reminder, table, view, field, rows, total, onOpen, onAppl
   )
 }
 
-/** 為什麼覺得可疑，用一句話說。 */
-function reason({ kind, field, other, usual }: Suspect): [title: string, why: string] {
-  const [a = '', b = ''] = usual ?? []
-  switch (kind) {
-    case 'blank': return [`「${field}」沒有填`, '其他幾乎每一筆都有填。']
-    case 'number': return [`「${field}」和平常差很多`, other ? `和同樣「${other}」的其他筆比。` : `其他筆多半在 ${num(a)} 到 ${num(b)} 之間。`]
-    case 'date': return [`「${field}」的日期很奇怪`, `其他筆多半在 ${a.slice(0, 7).replace('-', '/')} 到 ${b.slice(0, 7).replace('-', '/')} 之間。`]
-    case 'order': return [`「${field}」比「${other}」還早`, `其他筆的「${field}」都在「${other}」之後，可能有一個日期打錯。`]
-    case 'shape': return [`「${field}」的寫法和其他筆不一樣`, `其他筆的樣子像「${a}」（只是舉例）。`]
-    case 'spelling': return [`「${field}」有同一個東西的不同寫法`, '寫法不同的話，搜尋、篩選和統計都會算成兩種。']
-    case 'repeat': return [`「${field}」重複了`, '其他筆幾乎都不會重複。可能登記了兩次，或其中一筆打錯。']
-  }
-}
-
-function Card({ db, table, suspect, done, asking, onAsk, onChange, onRight }: {
-  db: string; table: Table; suspect: Suspect; done: Done; asking: ReadonlySet<string>; onAsk: (key: string, on: boolean) => void; onChange: (c: Change, text: string, items: SuspectItem[]) => Promise<void>; onRight: (items: SuspectItem[]) => Promise<void>
+function Card({ db, table, suspect, done, tips, asking, onAsk, onChange, onRight }: {
+  db: string; table: Table; suspect: Suspect; done: Done; tips: Tips; asking: ReadonlySet<string>; onAsk: (key: string, on: boolean) => void; onChange: (c: Change, text: string, items: SuspectItem[]) => Promise<void>; onRight: (items: SuspectItem[]) => Promise<void>
 }) {
   const [all, setAll] = useState(false)
   const { kind, items } = suspect, left = items.filter((i) => !done.has(i.key))
   const [title, why] = reason(suspect)
   const field = table.fields.find((f) => f.name === suspect.field)!
   const other = suspect.other ? table.fields.find((f) => f.name === suspect.other) : undefined
-  const sure = left.filter((i) => i.fix?.sure), rows = sure.reduce((n, i) => n + i.ids.length, 0)
+  // 助理看法不同的，要一項一項看。
+  const agrees = (i: SuspectItem) => { const t = tips.get(i.key); return !t || (t.do === 'fix' && t.value === i.fix?.value) }
+  const sure = left.filter((i) => i.fix?.sure && agrees(i)), rows = sure.reduce((n, i) => n + i.ids.length, 0)
   const now = (i: SuspectItem): CellValue => (kind === 'spelling' ? i.from! : i.rows[0]!.values[field.name] ?? null)
   const updates = (list: SuspectItem[]) => ({ update: list.flatMap((i) => i.ids.map((id) => ({ id, values: { [field.name]: i.fix!.value }, expect: { [field.name]: now(i) } }))), ...(kind === 'spelling' && { same: field.name }) })
+  const hidden = all ? 0 : items.slice(FEW).filter((i) => tips.has(i.key) && !done.has(i.key)).length
+  /** 照助理說的改；和自己動手改一樣，內容剛被別人改過就不會動到。 */
+  const take = (i: SuspectItem, t: Suggestion) => {
+    const f = table.fields.find((x) => x.name === t.field)!, value = t.value ?? null, rows = kind === 'repeat' ? i.rows.filter((r) => r.id === t.row) : i.rows.slice(0, 1)
+    const update = kind === 'spelling' ? i.ids.map((id) => ({ id, values: { [f.name]: value }, expect: { [f.name]: now(i) } })) : rows.map((r) => ({ id: r.id!, values: { [f.name]: value }, expect: { [f.name]: r.values[f.name] ?? null } }))
+    return onChange({ update, ...(kind === 'spelling' && { same: f.name }) }, `「${f.name}」已改成「${tipText(table, t)}」`, [i])
+  }
   return (
     <div className="todo-card" data-kind={kind}>
       <h4>{title} <span className="hint">{why}</span></h4>
       {sure.length > 1 && <p className="todo-all"><button onClick={() => void onChange(updates(sure), `已照建議改好 ${rows.toLocaleString()} 筆的「${field.name}」`, sure).catch(() => {})}>下面 {sure.length} 項都照建議改（{rows.toLocaleString()} 筆）</button></p>}
       <ul>{items.slice(0, all ? undefined : FEW).map((item) => done.has(item.key) ? <DoneItem key={item.key} name={kind === 'spelling' ? `「${item.from}」` : titleOf(table, item.rows[0]!)} {...done.get(item.key)!} /> : (
-        <Item key={item.key} {...{ db, table, field, other, kind, item }} now={now(item)} why={whyOf(suspect, field, item)} asked={asking.has(item.key)} onAsk={(on) => onAsk(item.key, on)}
+        <Item key={item.key} {...{ db, table, field, other, kind, item }} now={now(item)} why={whyOf(suspect, field, item)} tip={tips.get(item.key)} onTake={(t) => take(item, t)} asked={asking.has(item.key)} onAsk={(on) => onAsk(item.key, on)}
           onFix={() => onChange(updates([item]), fixed(item), [item])}
           onSave={(f, row, value) => onChange({ update: [{ id: row.id!, values: { [f.name]: value }, expect: { [f.name]: row.values[f.name] ?? null } }] }, `「${f.name}」已改好`, [item])}
           onRemove={(row) => onChange({ remove: [row.id!] }, `已刪掉「${titleOf(table, row)}」那一筆`, [item])}
           onRight={() => void onRight([item])} />
       ))}</ul>
-      {items.length > FEW && <button className="link" onClick={() => setAll(!all)}>{all ? '收起' : `再看其他 ${(items.length - FEW).toLocaleString()} 項`}</button>}
+      {items.length > FEW && <button className="link" onClick={() => setAll(!all)}>{all ? '收起' : `再看其他 ${(items.length - FEW).toLocaleString()} 項${hidden ? `（其中 ${hidden} 項助理查過）` : ''}`}</button>}
       {left.length > 1 && (all || items.length <= FEW) && <button className="link" onClick={() => void onRight(left)}>這 {left.length} 項都是對的</button>}
     </div>
   )
@@ -249,34 +260,27 @@ const titleOf = (table: Table, row: Row) => {
   return (f && display(f, row)) || rowTitle(table.labelField, row)
 }
 
-/** 哪裡不對，盡量說到那個字。 */
-function whyOf({ kind, usual, fixed }: Suspect, field: Field, item: SuspectItem): string {
-  const v = item.rows[0]?.values[field.name]
-  if (kind === 'number') {
-    const x = Number(v), fix = Number(item.fix?.value)
-    return x < 0 ? '是負的，其他筆都不是' : item.fix && x > fix ? `可能多打了 ${Math.round(Math.log10(x / fix))} 個 0` : item.fix ? '可能少打了 0' : ''
-  }
-  if (kind === 'date') return item.fix ? '看起來是民國年' : ''
-  if (kind !== 'shape' || !usual) return ''
-  const typed = String(v), like = usual[0], count = (s: string, r: RegExp) => s.match(r)?.length ?? 0
-  const parts = [
-    /\s/.test(typed) && !/\s/.test(like) && '多了空格',
-    typed.normalize('NFKC') !== typed && '有全形字',
-    ...['-', '/', '.', '_'].filter((c) => like.includes(c) && !typed.includes(c)).map((c) => `少了「${c}」`),
-    /[a-z]/.test(typed) && !/[a-z]/.test(like) && '英文要大寫',
-    item.fix && count(typed, /\d/g) < count(item.fix.value, /\d/g) && `英文字母「${[...typed.normalize('NFKC')].filter((c) => /[oil]/i.test(c)).at(-1) ?? ''}」應該是數字`,
-    !item.fix && fixed && count(typed, /\d/g) !== count(like, /\d/g) && `數字${count(typed, /\d/g) < count(like, /\d/g) ? '少' : '多'}了 ${Math.abs(count(typed, /\d/g) - count(like, /\d/g))} 個`,
-  ].filter(Boolean)
-  return parts.join('、')
-}
-
 /** 拿去問人時的一行。 */
-function describe({ table, suspect, item }: { table: Table; suspect: Suspect; item: SuspectItem }) {
+function describe({ table, suspect, item }: { table: Table; suspect: Suspect; item: SuspectItem }, tip?: Suggestion) {
   const field = table.fields.find((f) => f.name === suspect.field)!, other = table.fields.find((f) => f.name === suspect.other)
   const code = (r: Row) => { const f = table.fields.find((x) => x.name !== table.labelField && x !== field && x.kind === 'text' && text(x, r)); return `${titleOf(table, r)}${f ? `（${f.name} ${text(f, r)}）` : ''}` }
   const row = item.rows[0]!, value = `「${field.name}」是「${text(field, row) || '空白'}」`
   const what = suspect.kind === 'repeat' ? `${item.rows.map(code).join('、')} 的${value}，重複了` : suspect.kind === 'order' && other ? `${code(row)} 的${value}，比「${other.name}」${text(other, row)} 還早` : suspect.kind === 'spelling' ? `「${field.name}」的「${item.from}」（${item.ids.length} 筆）和「${item.fix!.value}」是不是同一個` : suspect.kind === 'blank' ? `${code(row)} 沒有填「${field.name}」` : `${code(row)} 的${value}，${whyOf(suspect, field, item) || '看起來不對'}`
-  return `${table.name}：${what}`
+  return `${table.name}：${what}${tip?.do === 'ask' ? `。${tip.basis}` : ''}`
+}
+
+const tipText = (table: Table, t: Suggestion) => { const f = table.fields.find((x) => x.name === t.field)!; return textOf(f, t.value ?? null, { field: f.name, before: null, after: null, labels: t.labels ?? {} }) }
+
+/** 助理查到什麼、依據在哪裡，以及照它說的做。 */
+function Tip({ db, table, tip, from, busy, onTake, onRight }: { db: string; table: Table; tip: Suggestion; /** 重複的時候，要說是改哪一筆。 */ from?: string; busy: boolean; onTake: () => void; onRight: () => void }) {
+  return (
+    <div className="todo-tip" data-do={tip.do}>
+      <p><b>{tip.by}</b>{tip.do === 'fix' ? <>：{from && `${from}的`}「{tip.field}」應該是「<b>{tipText(table, tip)}</b>」</> : tip.do === 'right' ? '：這樣應該沒有錯' : '：查不到，要問人'}</p>
+      <p>{tip.do !== 'ask' && <span className="hint">依據　</span>}{tip.basis}{tip.see.length > 0 && <span className="todo-see">　核對：{tip.see.map((s) => <a key={`${s.table} ${s.id}`} href={linkTo(db, s.table, s.id)} target="_blank" rel="noreferrer">{s.table}「{s.name}」</a>)}</span>}</p>
+      {tip.unseen && <p className="todo-why">依據的那幾筆裡沒有「{tipText(table, tip)}」，可能是它猜的，請先打開核對。</p>}
+      {tip.do === 'fix' ? <button className={tip.unseen ? undefined : 'todo-fix'} disabled={busy} onClick={onTake}>改成「{tipText(table, tip)}」</button> : tip.do === 'right' && <button className="todo-fix" disabled={busy} onClick={onRight}>對，這樣沒有錯</button>}
+    </div>
+  )
 }
 
 const fixed = (i: SuspectItem) => `${i.ids.length > 1 ? `${i.ids.length.toLocaleString()} 筆` : ''}已改成「${/^-?\d+$/.test(i.fix!.value) && !i.fix!.sure ? num(i.fix!.value) : i.fix!.value}」`
@@ -295,8 +299,8 @@ function Context({ table, row, not = [] }: { table: Table; row: Row; not?: (stri
   return <p className="todo-context">{list.map((f) => <span key={f.name}><span className="hint">{f.name}</span> {text(f, row)}</span>)}</p>
 }
 
-function Item({ db, table, field, other, kind, item, now, why, asked, onAsk, onFix, onSave, onRemove, onRight }: {
-  db: string; table: Table; field: Field; other?: Field; kind: Suspect['kind']; item: SuspectItem; now: CellValue; why: string; asked: boolean; onAsk: (on: boolean) => void
+function Item({ db, table, field, other, kind, item, now, why, tip, onTake, asked, onAsk, onFix, onSave, onRemove, onRight }: {
+  db: string; table: Table; field: Field; other?: Field; kind: Suspect['kind']; item: SuspectItem; now: CellValue; why: string; tip?: Suggestion; onTake: (t: Suggestion) => Promise<void>; asked: boolean; onAsk: (on: boolean) => void
   onFix: () => Promise<void>; onSave: (f: Field, row: Row, value: CellValue) => Promise<void>; onRemove: (row: Row) => Promise<void>; onRight: () => void
 }) {
   const [editing, setEditing] = useState<{ field: Field; row: Row } | null>(null)
@@ -313,6 +317,9 @@ function Item({ db, table, field, other, kind, item, now, why, asked, onAsk, onF
   const ask = <button className="link" disabled={busy} onClick={() => onAsk(!asked)}>{asked ? '不用問了' : '加進要問人的'}</button>
   const right = <button className="link" disabled={busy} onClick={onRight}>{kind === 'repeat' ? '沒有重複，都是對的' : kind === 'spelling' ? '本來就是兩種' : '這是對的'}</button>
 
+  const twin = kind === 'repeat' && tip?.row ? item.rows.find((r) => r.id === tip.row) : undefined
+  const said = tip && <Tip {...{ db, table, tip, busy, onRight }} from={twin && titleOf(table, twin)} onTake={() => run(() => onTake(tip))} />
+
   if (kind === 'repeat') {
     const differ = table.fields.filter((f) => f !== field && f.name !== table.labelField && !(f.primaryKey && f.readonly) && item.rows.some((r) => text(f, r) !== text(f, row)))
     const remove = async (r: Row) => setRemoving({ row: r, linked: (await api.backlinks(table.name, r.id!)).reduce((n, b) => n + b.total, 0) })
@@ -323,7 +330,8 @@ function Item({ db, table, field, other, kind, item, now, why, asked, onAsk, onF
             <span className="todo-acts">{edit(field, r, `改這筆的「${field.name}」`)}{table.can.delete && table.restorable && item.rows.every((x) => titleOf(table, x) === titleOf(table, r)) && <button disabled={busy} onClick={() => run(() => remove(r))}>刪掉這筆</button>}</span>
             {editing?.row === r && form}</div>
         ))}
-        <div className="todo-acts">{asked && <span className="todo-asked">要問人</span>}{ask}{right}</div>
+        {said}
+        <div className="todo-acts">{asked && <span className="todo-asked">要問人</span>}{ask}{tip?.do !== 'right' && right}</div>
         {removing && <ConfirmDialog title={`刪掉「${titleOf(table, removing.row)}」？`} action="刪掉這筆" onClose={() => setRemoving(null)} onConfirm={() => onRemove(removing.row)}
           text={removing.linked ? `有 ${removing.linked.toLocaleString()} 筆其他資料連到這一筆，刪掉之後那些連結會清空或跟著刪除。可以復原。` : '沒有其他資料連到這一筆。刪掉之後可以復原。'} />}</li>
     )
@@ -336,12 +344,13 @@ function Item({ db, table, field, other, kind, item, now, why, asked, onAsk, onF
         {why && <span className="todo-why">{why}</span>}{asked && <span className="todo-asked">要問人</span>}
         {kind === 'spelling' && <span className="hint">「{item.fix!.value}」有 {item.count!.toLocaleString()} 筆</span>}
         {kind === 'number' && item.usual && <span className="hint">{other && row.values[other.name] ? `${text(other, row)}多半` : '平常'}在 {num(item.usual[0])} 到 {num(item.usual[1])} 之間</span>}</div>
-      {!many && <Context table={table} row={row} not={[field.name, kind === 'order' ? other?.name : undefined]} />}</div>
+      {!many && <Context table={table} row={row} not={[field.name, kind === 'order' ? other?.name : undefined]} />}
+      {said}</div>
       {form || (
         <div className="todo-acts">
-          {item.fix && <button className={item.fix.sure ? 'todo-fix' : undefined} title={item.fix.sure ? undefined : '這是猜的，確定才按'} disabled={busy} onClick={() => run(onFix)}>{item.fix.sure ? <>{many ? `${item.ids.length.toLocaleString()} 筆都改成` : '改成'}「{shown(field, item.fix.value)}」</> : <>猜是「{shown(field, item.fix.value)}」，改成這個</>}</button>}
-          {!many && (kind === 'order' && other ? <>{edit(other, row, `改「${other.name}」`)}{edit(field, row, `改「${field.name}」`)}</> : edit(field, row, item.fix ? '改成別的' : kind === 'blank' ? '填上' : '自己改'))}
-          {ask}{right}
+          {item.fix && (!tip || (item.fix.sure && item.fix.value !== tip.value)) && <button className={item.fix.sure ? 'todo-fix' : undefined} title={item.fix.sure ? undefined : '這是猜的，確定才按'} disabled={busy} onClick={() => run(onFix)}>{item.fix.sure ? <>{many ? `${item.ids.length.toLocaleString()} 筆都改成` : '改成'}「{shown(field, item.fix.value)}」</> : <>猜是「{shown(field, item.fix.value)}」，改成這個</>}</button>}
+          {!many && (kind === 'order' && other ? <>{edit(other, row, `改「${other.name}」`)}{edit(field, row, `改「${field.name}」`)}</> : edit(field, row, item.fix || tip?.do === 'fix' ? '改成別的' : kind === 'blank' ? '填上' : '自己改'))}
+          {ask}{tip?.do !== 'right' && right}
         </div>
       )}
     </li>

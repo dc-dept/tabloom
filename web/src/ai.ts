@@ -8,16 +8,17 @@ const EVERY = 8_000
 
 /** 等我確認的修改，以及 AI 有沒有做過事（used）。有金鑰的人才需要一直問，畫面不在前面時先停。 */
 export function useAiChanges(api: ReturnType<typeof databaseApi> | null) {
-  const [waiting, setWaiting] = useState<KeyChange[]>([]), [used, setUsed] = useState(false)
+  const [waiting, setWaiting] = useState<KeyChange[]>([]), [used, setUsed] = useState(false), [advised, setAdvised] = useState<string | null>(null)
   useEffect(() => {
     let live = true, active = false, after: string | undefined, soon: ReturnType<typeof setTimeout>
-    setWaiting([]); setUsed(false)
+    setWaiting([]); setUsed(false); setAdvised(null)
     if (!api) return
     // 問不到時保留上一次的結果，不打斷手上的工作。
     const load = () => api.aiChanges(after).then((r) => {
       if (!live) return
       active = r.active
       after = r.latest
+      setAdvised(r.advised)
       setUsed(r.active && (r.latest !== '0' || r.waiting.length > 0))
       setWaiting((now) => (JSON.stringify(now) === JSON.stringify(r.waiting) ? now : r.waiting))
       if (r.fresh.length) dispatchEvent(new CustomEvent(AI_CHANGED, { detail: r.fresh }))
@@ -29,7 +30,7 @@ export function useAiChanges(api: ReturnType<typeof databaseApi> | null) {
     addEventListener('focus', again)
     return () => { live = false; clearTimeout(soon); clearInterval(timer); removeEventListener(CHANGED, again); removeEventListener('focus', again) }
   }, [api])
-  return { waiting, used }
+  return { waiting, used, advised }
 }
 
 export function useAiChanged(run: (changes: KeyChange[]) => void) {

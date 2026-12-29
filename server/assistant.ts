@@ -190,8 +190,9 @@ export class MemberKeys {
 
   /** 有沒有還能用的金鑰、有沒有等確認的，以及 AI 直接做完的最後一件；還沒寫完的不算。 */
   async pulse({ database, user }: Owner) {
-    const { rows: [r] } = await this.#db.query<{ active: boolean; waiting: boolean; latest: string }>(
+    const { rows: [r] } = await this.#db.query<{ active: boolean; waiting: boolean; latest: string; advised: string | null }>(
       `select exists (select from tabloom.member_keys where database_id = $1 and user_id = $2 and expires_at > now()) as active, coalesce(bool_or(state = 'waiting'), false) as waiting,
+              (select max(id)::text from tabloom.advice where database_id = $1 and user_id = $2) as advised,
               coalesce(max(id) filter (where state = 'done' and not confirmed and (payload is not null or (action = 'create' and table_oid <> 0))), 0)::text as latest
          from tabloom.key_changes where database_id = $1 and user_id = $2`, [database, user])
     return r!

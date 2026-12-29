@@ -426,7 +426,7 @@ export const FREE_ROWS = 20
 /** AI 用個人金鑰送來的一次修改。table 是 null 時，那張表已經刪除或看不到了。 */
 export interface KeyChange { id: string; key: string; table: string | null; action: 'insert' | 'update' | 'create'; rows: number; state: 'waiting' | 'done' | 'undone' | 'refused'; at: string; undoable: boolean }
 /** 畫面定時來問的。active 是有沒有還能用的金鑰，沒有就不必一直問；fresh 是上次問過之後，AI 直接改好的。 */
-export interface AiNews { active: boolean; latest: string; waiting: KeyChange[]; fresh: KeyChange[] }
+export interface AiNews { active: boolean; latest: string; /** 最新的一則建議，變了才需要重新讀。 */ advised: string | null; waiting: KeyChange[]; fresh: KeyChange[] }
 /** 等確認的內容。name 是哪一筆，新增的沒有；stale 是送來之後有人改過，確認時會跳過；repeat 是要新增的，表裡已經有一樣的；doubt 是 AI 說哪裡不確定，check 是 tabloom 覺得要留意的，都要本人決定。 */
 export interface KeyPreview { change: KeyChange; fields: string[]; rows: { name: string | null; /** 代號，名稱很像時才分得出是哪一筆。 */ code?: string; stale: boolean; repeat?: boolean; doubt?: string; check?: string; /** AI 抄下的原文，給本人核對。 */ source?: string; edits: FieldEdit[] }[]; /** AI 附上的整份原文裡，還沒有對應到任何一筆的句子。 */ missed?: string[] }
 
@@ -937,6 +937,20 @@ export interface SuspectItem {
   /** spelling：現在的寫法，以及建議的寫法有幾筆。 */
   from?: string
   count?: number
+}
+
+/** AI 對一項可疑的資料提的建議：改成什麼、覺得是對的，或看不出來要問人。labels 是連結欄位的編號對應名稱。 */
+export interface Suggestion {
+  key: string; by: string; do: 'fix' | 'right' | 'ask'
+  field?: string; value?: CellValue; labels?: FieldEdit['labels']
+  /** 重複的那一組裡，要改的是哪一筆。 */
+  row?: string
+  /** 依據；ask 是要問的話。 */
+  basis: string
+  /** 依據在哪幾筆，讓人打開核對；看不到的不列。 */
+  see: { table: string; id: string; name: string }[]
+  /** 依據的那幾筆裡找不到建議的內容。 */
+  unseen?: boolean
 }
 
 /** 別人在 since 之後改了什麼，每張表一項；at 是查的時間，看完後從這裡接著算。 */

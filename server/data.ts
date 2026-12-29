@@ -1,4 +1,5 @@
 import { canChart, canLookUp, formulaText, isBorrowed, OPS, opNeedsValue, splitMulti, totalsFor, type CellValue, type DayPoint, type Every, type Field, type FieldKind, type Filter, type FilterOp, type Row, type Sort, type Table, type Total } from '../shared/types.ts'
+import type { AdviceInput } from './advice.ts'
 import type { RowInput } from './assistant.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
@@ -26,6 +27,9 @@ export interface Caller {
   read: <T>(run: (reader: Reader) => T | Promise<T>) => Promise<T>
   save: (table: string, action: 'insert' | 'update', rows: RowInput[], original?: string) => Promise<object>
   create: (input: TableInput) => Promise<object>
+  /** 「要處理的」裡可能有錯的，以及對它們提建議；提了也不會改資料。 */
+  doubts: (table?: string) => Promise<object>
+  advise: (table: string, list: AdviceInput[]) => Promise<object>
 }
 
 /** 每種欄位可以用的條件。金鑰不是某個人，也不知道對方的今天，所以沒有「是我自己」與和今天比較的條件。 */
@@ -380,6 +384,20 @@ export const tableInput = { type: 'object', additionalProperties: false, require
 } }
 const inTable = (schema: ReturnType<typeof rowsInput>) => ({ ...schema, properties: { table, ...schema.properties }, required: ['table', 'rows'] })
 
+export const adviceInput = (lenient = false) => ({ type: 'object', additionalProperties: false, required: ['suggestions'], properties: {
+  suggestions: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', additionalProperties: false, required: ['item', 'do', 'basis'], properties: {
+    item: { type: 'string', maxLength: 50, description: 'list_doubts 給的 item 代號' },
+    do: { type: 'string', enum: ['fix', 'right', 'ask'], description: 'fix：有依據，知道該改成什麼；right：有依據，這樣其實是對的；ask：找不到依據，或依據互相矛盾，要去問人' },
+    basis: { type: 'string', minLength: 1, maxLength: 500, description: '用一兩句白話寫依據：在哪裡看到什麼。ask 時寫要問誰、問什麼，並說你查過哪裡' },
+    value: { type: lenient ? ['string', 'number', 'boolean', 'null'] : 'string', maxLength: 10_000, description: 'fix 時要改成的內容，寫法和 update_rows 相同' },
+    field: { type: 'string', maxLength: 400, description: '兩個日期先後不對時，要改的是哪一個欄位；其他情形不必寫' },
+    id: { type: 'string', maxLength: 1000, description: '重複的那幾筆裡，要改的是哪一筆的 id；其他情形不必寫' },
+    see: { type: 'array', maxItems: 5, description: '依據在哪幾筆，本人會打開核對。fix 一定要寫，依據在同一筆的其他欄位時就寫那一筆；只是統一寫法時可以不寫',
+      items: { type: 'object', additionalProperties: false, required: ['table', 'id'], properties: { table, id } } },
+  } } },
+} })
+const withDoubts = (schema: ReturnType<typeof adviceInput>) => ({ ...schema, properties: { table, ...schema.properties }, required: ['table', 'suggestions'] })
+
 const WAITS = '一小時內累計太多筆、有寫 doubt 或內容看起來不對時，會先請本人在 tabloom 確認：state 是 waiting 表示還沒寫入，請把 link 給他。'
 export interface Tool { name: string; title: string; description: string; inputSchema: object; accepts?: object; needs?: 'write' | 'create'; run: (c: Caller, args: never) => Promise<object> }
 export const TOOLS: Tool[] = [
@@ -399,12 +417,16 @@ export const TOOLS: Tool[] = [
     run: (c, { table, rows, original }: { table: string; rows: RowInput[]; original?: string }) => c.save(table, 'update', rows, original) },
   { name: 'create_table', title: '建立新表', needs: 'create', description: '建立一張新的表格與它的欄位。只在對話的人要求時使用；先用 list_tables 確認沒有可以直接用的表。編號會自動產生，不必自己加。',
     inputSchema: tableInput, run: (c, a: TableInput) => c.create(a) },
+  { name: 'list_doubts', title: '哪些資料可能有錯', needs: 'write', description: '列出本人能修改的表格裡，看起來打錯、漏填或重複的資料，以及為什麼可疑。只是和其他筆不一樣，不一定是錯的。本人要你幫忙檢查或整理有問題的資料時使用；接著到其他欄位、備註與相關的表格找依據，再用 suggest_fixes 提建議。',
+    inputSchema: { type: 'object', additionalProperties: false, properties: { table: { ...table, description: '只看這張表；沒有寫就是全部' } } }, run: (c, a: { table?: string }) => c.doubts(a.table) },
+  { name: 'suggest_fixes', title: '對可能有錯的資料提建議', needs: 'write', description: '對 list_doubts 列出的項目，逐項建議改成什麼、其實是對的，或要去問人。這裡不會改資料，由本人在 tabloom 看過依據後決定，不要另外用 update_rows 改。沒有查到依據就用 ask，不要用平均、猜測或「看起來比較合理」當依據；tabloomGuess 也只是猜的，要另外找到依據才能用。',
+    inputSchema: withDoubts(adviceInput()), accepts: withDoubts(adviceInput(true)), run: (c, a: { table: string; suggestions: AdviceInput[] }) => c.advise(a.table, a.suggestions) },
 ]
 export const toolsFor = (can: Caller['can']) => TOOLS.filter((t) => !t.needs || can[t.needs])
 
 /** can 是要不要包含新增、修改與建表；沒有勾選的金鑰呼叫了也會被拒絕。 */
 export function openApi(url: string, can: Caller['can'] = { write: false, create: false }) {
-  const [tables, query, row, add, change, create] = TOOLS as [Tool, Tool, Tool, Tool, Tool, Tool]
+  const [tables, query, row, add, change, create, doubts, advise] = TOOLS as [Tool, Tool, Tool, Tool, Tool, Tool, Tool, Tool]
   const at = (name: string, schema: object) => ({ name, in: 'path', required: true, schema })
   const about = (t: Tool) => ({ operationId: t.name, summary: t.title, description: t.description })
   const json = (schema: object) => ({ 'application/json': { schema } })
@@ -429,7 +451,9 @@ export function openApi(url: string, can: Caller['can'] = { write: false, create
       ...(can.write && { '/tables/{table}/rows': {
         post: { ...about(add), parameters: [at('table', table)], requestBody: { required: true, content: json(rowsInput('insert')) }, responses: responses(saved) },
         patch: { ...about(change), parameters: [at('table', table)], requestBody: { required: true, content: json(rowsInput('update')) }, responses: responses(saved) },
-      } }),
+      },
+      '/doubts': { get: { ...about(doubts), parameters: [{ name: 'table', in: 'query', required: false, schema: table }], responses: responses({ summary: { type: 'string' }, items: { type: 'array', items: { type: 'object' } } }) } },
+      '/tables/{table}/suggestions': { post: { ...about(advise), parameters: [at('table', table)], requestBody: { required: true, content: json(adviceInput()) }, responses: responses({ message: { type: 'string' }, link: { type: 'string', description: '給本人打開' } }) } } }),
       '/tables/{table}/rows/{id}': { get: { ...about(row), parameters: [at('table', table), at('id', id)], responses: responses(rowProperties) } },
     },
   }
