@@ -23,7 +23,7 @@ export const LAYOUTS: Partial<Record<ViewKind, Layout>> = {
     starter: { name: '日期', kind: 'date' }, paper: 'landscape', component: Calendar,
   },
   timeline: {
-    label: '時間軸', hint: '從開始到結束畫成橫條（甘特圖），看進度、看誰的時間撞在一起', kinds: ['date', 'datetime'], by: '從哪天開始',
+    label: '時間軸', also: '甘特圖', hint: '從開始到結束畫成橫條，看進度、看誰的時間撞在一起', kinds: ['date', 'datetime'], by: '從哪天開始',
     starter: { name: '開始日', kind: 'date' }, paper: 'landscape', component: Timeline,
   },
   gallery: {

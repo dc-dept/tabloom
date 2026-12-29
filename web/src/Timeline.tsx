@@ -17,6 +17,10 @@ import { track } from './track.ts'
 /** 伺服器一次最多給的筆數。 */
 const MAX = 500
 /** 一次最多畫幾天，再長就只畫今天附近。 */
+/** 依人分列時，一列在這個件數以內，每一件的名稱都寫得出來。 */
+const NAMED = 12
+/** 名稱大約多寬，用來排開橫條。 */
+const textWidth = (text: string) => [...text].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 13 : 7.5), 0)
 const MAX_DAYS = 1500
 const ZOOMS = [['全部', 0], ['週', 34], ['月', 13], ['季', 4.5]] as const
 /** 這幾種欄位分的是類別，同時有好幾件很正常，不必說重疊。 */
@@ -124,7 +128,7 @@ export function Timeline(props: LayoutProps) {
   if (whole && today < first && between(today, first) <= 120) from = plusDays(parseDay(today), -7)
   if (whole && today > last && between(last, today) <= 120) to = plusDays(parseDay(today), 14)
   // 橫條右邊還要寫日期和負責人，最後一件也要放得下。
-  const label = phone ? 104 : 190, beside = lane ? 0 : phone ? 100 : who ? 190 : 120, space = room - label - 4
+  const label = phone ? 104 : 190, beside = lane ? (phone ? 84 : 0) : phone ? 100 : who ? 190 : 120, space = room - label - 4
   if (space > beside * 2) { const least = Math.ceil(beside * between(dayKey(from), last) / (space - beside)); if (whole && between(last, dayKey(to)) < least) to = plusDays(parseDay(last), least) }
   if (!bars.length) to = plusDays(parseDay(today), 45)
   const origin = dayKey(from), days = between(origin, dayKey(to)) + 1
@@ -153,11 +157,14 @@ export function Timeline(props: LayoutProps) {
     const rank = (name: string) => (name === '' ? Infinity : lane.options ? lane.options.indexOf(name) : 0)
     for (const [name, list] of [...byName].toSorted(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b, 'zh-TW', { numeric: true }))) {
       // 時間重疊的往下疊，不會互相蓋住。
-      const ends: string[] = []
+      // 名稱寫在短的橫條旁邊，也算進去，才不會有的有名字、有的沒有；一列太多件時就不算，免得拉得太高。
+      const ends: string[] = [], edge: number[] = [], roomy = list.length <= NAMED
       for (const b of list) {
-        const free = ends.findIndex((e) => e < b.start)
+        const right = x(b.end) + width, short = right - x(b.start) <= 70 || b.mark
+        const free = ends.findIndex((e, i) => e < b.start && (!roomy || edge[i]! < x(b.start)))
         b.level = free < 0 ? ends.length : free
         ends[b.level] = b.end
+        edge[b.level] = right + (short ? 10 + textWidth(rowTitle(table.labelField, b.row)) : 0)
       }
       const clashes = !name || CATEGORY.test(lane.name) ? [] : list.flatMap((a, i) => list.slice(i + 1).flatMap((b): Clash[] => {
         if (a.wrong || b.wrong || b.start > a.end || a.start > b.end) return []
@@ -559,7 +566,7 @@ export function Timeline(props: LayoutProps) {
             </select>
           </label>
           {!phone && setups}
-          {canMove && !end?.readonly && bars.some((b) => !b.wrong) && <button onClick={() => setShifting(true)}>{picked && !phone ? `延後或提前「${rowTitle(table.labelField, picked.row)}」` : '延後或提前幾天'}</button>}
+          {canMove && !end?.readonly && bars.some((b) => !b.wrong) && <button onClick={() => setShifting(true)}>{picked && !phone ? `延後或提前「${rowTitle(table.labelField, picked.row)}」` : '挑幾件延後或提前'}</button>}
         </div>
         {used.length > 0 && <div className="legend" aria-label="顏色的意思">{used.map((o) => <span key={o}><span className="dot" data-hue={optionHue(color!, o)} /> {o}</span>)}</div>}
         {error && <p className="error" role="alert">{error}</p>}
@@ -646,7 +653,7 @@ export function Timeline(props: LayoutProps) {
                           </button>
                           {!lane && !b.wrong && !shift.start && !shift.end && <span className="time-name">{slashed(b.mark ? b.end : b.start).slice(5)}{b.end !== b.start && !b.mark && ` 到 ${slashed(b.end).slice(5)}`}{!phone && who && display(who, b.row) && `　${display(who, b.row)}`}{late !== 0 && <b data-late={late > 0}>　{moreLess(late)}</b>}</span>}
                           {(shift.start !== 0 || shift.end !== 0) && <span className="time-name time-moving">{slashed(dayKey(plusDays(parseDay(b.start), shift.start))).slice(5)}{end && ` 到 ${slashed(dayKey(plusDays(parseDay(b.end), shift.end))).slice(5)}`}</span>}
-                          {!shift.start && !shift.end && (b.wrong || !wide && lane && l.bars.every((o) => o === b || o.level !== b.level || o.start < b.start || x(o.start) - right > 90))
+                          {!shift.start && !shift.end && (b.wrong || !wide && lane && (l.bars.length <= NAMED || l.bars.every((o) => o === b || o.level !== b.level || o.start < b.start || x(o.start) - right > 90)))
                             && <span className="time-name" onClick={() => onOpen(b.row)}>{[!wide && lane && title, b.wrong && '⚠ 結束比開始早'].filter(Boolean).join('　')}</span>}
                           {canMove && canStretch && !phone && !b.mark && !b.kids.length && right - left > 28 && <i className="time-grip" data-side="start" onPointerDown={(e) => startDrag(e, b, 'start')} />}
                           {canStretch && !phone && !b.mark && !b.kids.length && <i className="time-grip" data-side="end" data-thin={right - left <= 28 || undefined} onPointerDown={(e) => startDrag(e, b, 'end')} />}

@@ -464,7 +464,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 打字延後兩週(p) {
     await p.click(p.page.locator('.sidebar').getByText('裝修工程', { exact: true }))
-    await p.click('工程進度'); await p.click('延後或提前幾天')
+    await p.click('工程進度'); await p.click('挑幾件延後或提前')
     await p.choose('哪一件', '油漆（2027/01/04 到 2027/01/08）')
     await p.click(p.page.getByLabel('幾天', { exact: true })); await p.type('14')
     await p.page.getByText('時間重疊').last().waitFor()
@@ -2287,7 +2287,7 @@ test('手機上的甘特圖，按住橫條左右拖就改日期，天數不變�
     await fingerDrag(page, [330, far], [150, far]); await page.waitForTimeout(400)
     expect((await world.pool.query('select * from "搬遷" order by 1')).rows).toEqual(before.rows)
     // 一次改好幾件。
-    await page.getByRole('button', { name: '延後或提前幾天' }).click()
+    await page.getByRole('button', { name: '挑幾件延後或提前' }).click()
     const later = page.getByRole('button', { name: '「打包」延後一天' }), sooner = page.getByRole('button', { name: '「驗收」提前一天' })
     await later.click(); await later.click(); await sooner.click()
     // 提前的那件直接打天數，方向不變。
@@ -2488,6 +2488,34 @@ test('手機日曆上點空白的日子就能新增，換頁回來還在同一�
     await page.getByRole('button', { name: '全部資料' }).click()
     await page.getByRole('button', { name: '搬遷日曆' }).click()
     await page.getByRole('heading', { name: '2027 年 1 月' }).waitFor()
+  } finally { await page.close() }
+})
+
+test('手機甘特圖：依負責人分列時每一件都有名字；改開始日，結束日跟著走', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機建甘特圖：從頭到開始用')!.before!(world.call, world.pool)
+  await world.call('POST', '/tables/搬遷工作/views', { kind: 'timeline', name: '搬遷進度', config: { ...emptyConfig(), by: '開始日', timeline: { end: '結束日', lane: '負責人', color: '狀態' } } })
+  const page = await world.open(browser, { phone: true })
+  const dates = async () => (await world.pool.query(`select "開始日"::text as a, "結束日"::text as b from public."搬遷工作" where "工作" = '網路安裝'`)).rows[0]
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByText('搬遷工作', { exact: true }).first().click()
+    await page.getByRole('button', { name: '搬遷進度' }).click()
+    for (const name of ['找搬家公司', '簽約', '打包', '搬運', '網路安裝', '驗收']) await page.locator('.time-name, .time-bar .ellipsis', { hasText: name }).first().waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gantt.png` })
+    const set = (label: string, day: string) => page.locator('.bar-card').getByLabel(label, { exact: true }).fill(day)
+    await page.locator('.time-bar > button[aria-label^="網路安裝"]').click()
+    await set('開始日', '2027-01-11')
+    await page.getByText('「結束日」跟著延後 2 天。').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gantt-card.png` })
+    await page.getByRole('button', { name: '儲存', exact: true }).click()
+    await expect.poll(dates).toEqual({ a: '2027-01-11', b: '2027-01-14' })
+    // 不想跟著動時按一下就好。
+    await page.locator('.time-bar > button[aria-label^="網路安裝"]').click()
+    await set('開始日', '2027-01-12')
+    await page.getByRole('button', { name: '「結束日」不要動' }).click()
+    await page.getByRole('button', { name: '儲存', exact: true }).click()
+    await expect.poll(dates).toEqual({ a: '2027-01-12', b: '2027-01-14' })
   } finally { await page.close() }
 })
 
@@ -2925,7 +2953,7 @@ test('甘特圖：里程碑、大項底下分小項、和原定計畫比；拖�
     await page.getByText(/2 件晚了（大項不另外算），最多的是「找廠商、簽約」晚 2 天；全部做完的日子不變/).waitFor()
     await shot('late')
     // 打天數時，寫清楚底下哪幾件會一起動。
-    await page.getByRole('button', { name: '延後或提前幾天' }).click()
+    await page.getByRole('button', { name: '挑幾件延後或提前' }).click()
     await page.getByLabel('哪一件').selectOption({ label: '準備（2026/12/23 到 2026/12/30）' })
     await page.getByLabel('幾天').fill('1')
     await page.getByText('底下的 2 件（找廠商、簽約）一起延後 1 天。').waitFor()
