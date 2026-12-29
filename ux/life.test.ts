@@ -68,7 +68,7 @@ test('封存之後打不開；過了期限、打對名稱才刪除，手機上�
     // 還沒滿期限時不能刪除，也說得出什麼時候可以。
     expect(await dialog.getByRole('button', { name: '刪除全部資料…' }).isDisabled()).toBe(true)
     await dialog.getByText('封存滿 90 天才能刪除').waitFor()
-    await world.pool.query(`update tabloom.databases set state_at = now() - interval '100 days'`)
+    await world.pool.query(`update tabloom.databases set state_at = now() - interval '100 days', kept_at = now() - interval '100 days'`)
     await page.reload()
     await page.getByRole('heading', { name: '「示範資料庫」已經封存' }).waitFor()
     await page.getByRole('button', { name: '取回，或決定要不要刪除' }).tap()

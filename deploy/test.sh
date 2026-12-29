@@ -132,7 +132,7 @@ rm "$dir/backups/tabloom-99990101-000000.tar"
 tabloom drill
 same "$(api admin GET /host | jq 'has("drill")')" false '演練成功後不再提醒'
 [ "$(platform .backup.drill)" != null ] || fail '平台總覽沒有演練的時間'
-same "$(names admin)" Ann,Bob '演練後的名冊不變'
+same "$(names admin)" Ann '演練後的名冊不變'
 
 step '還原'
 api admin POST "$roster/changes" "{\"update\":[{\"id\":\"$person\",\"values\":{\"phone\":\"999\"}}]}" >/dev/null

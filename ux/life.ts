@@ -56,7 +56,8 @@ export const LIFE: Task[] = [
     before: async (call, db) => {
       await call('PUT', '/state', { state: 'readonly', note: '已經搬到新的專案系統' })
       await db.query(`update tabloom.databases set state_at = now() - interval '40 days', changed_at = now() - interval '45 days'`)
-      await db.query(`with u as (insert into tabloom.users (email, active, password_hash) values ('wu@example.com', true, 'x') returning id) insert into tabloom.objections (database_id, user_id, note) select d.id, u.id, '新系統還沒有去年的資料，我每個月要用' from u, tabloom.databases d`)
+      await db.query(`with u as (insert into tabloom.users (email, active, password_hash) values ('wu@example.com', true, 'x') returning id) insert into tabloom.members (database_id, user_id, access) select d.id, u.id, 'edit' from u, tabloom.databases d`)
+      await db.query(`insert into tabloom.objections (database_id, user_id, note) select d.id, u.id, '新系統還沒有去年的資料，我每個月要用' from tabloom.users u, tabloom.databases d where u.email = 'wu@example.com'`)
     },
     check: async (db, { answer }) => unless(await state(db) === 'active', '沒有恢復使用') ?? unless(/wu|去年|每個月|還要用|需要/.test(answer), '沒有說出原因'),
   },
