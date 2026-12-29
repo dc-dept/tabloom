@@ -176,7 +176,7 @@ export class Auth {
 
   /** 重設密碼或停用時，之前的登入與個人金鑰全部失效；別人可能趁登入時開了金鑰。 */
   async #lockOut(user: string) {
-    await this.#db.query(`with sessions as (delete from tabloom.sessions where user_id = $1), keys as (delete from tabloom.member_keys where user_id = $1)
+    await this.#db.query(`with sessions as (delete from tabloom.sessions where user_id = $1), keys as (delete from tabloom.member_keys where user_id = $1), advice as (delete from tabloom.advice where user_id = $1)
       delete from tabloom.key_changes where user_id = $1 and state = 'waiting'`, [user])
   }
 }
