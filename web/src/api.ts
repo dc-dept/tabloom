@@ -251,7 +251,7 @@ export const databaseApi = (db: string) => {
     fresh: (tables: string[]) => request<Freshness>('GET', at('fresh') + `?${tables.map((t) => `table=${encodeURIComponent(t)}`).join('&')}`),
     /** 看有沒有改過，順便說自己在哪一格、問同事在哪一格。 */
     together: (tables: string[], here: Here) => request<Freshness & { others: Other[] }>('POST', at('fresh'), { tables, here }),
-    leave: (tab: string) => request<unknown>('POST', at('fresh'), { tables: [], here: { tab } }, undefined, true),
+    leave: (tab: string, turn: number) => request<unknown>('POST', at('fresh'), { tables: [], here: { tab, turn } }, undefined, true),
     splits: () => request<SplitSuggestion[]>('GET', at('splits')),
     previewSplit: (table: string, split: Split, signal?: AbortSignal) => request<SplitPreview>('POST', at('tables', table, 'split', 'preview'), split, signal),
     split: (table: string, split: Split & { name: string; acceptLoss: number }) => request<{ name: string; back?: SplitBack }>('POST', at('tables', table, 'split'), split),

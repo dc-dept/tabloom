@@ -364,7 +364,9 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
         const next = pos.c + (e.shiftKey ? -1 : 1)
         return next < 0 || next >= fields.length ? undefined : move(0, e.shiftKey ? -1 : 1)
       }
-      case 'Enter': case 'F2': e.preventDefault(); return startEdit(pos)
+      // 勾選格按 Enter 和 Excel 一樣往下走，要勾選按空白鍵；不然填完一路按下去會勾到不該勾的。
+      case 'Enter': if (field.kind === 'checkbox' && rows[pos.r]) return move(e.shiftKey ? -1 : 1, 0); e.preventDefault(); return startEdit(pos)
+      case 'F2': e.preventDefault(); return startEdit(pos)
       case ' ':
         if (field.kind !== 'checkbox' && !rows[pos.r]) return
         e.preventDefault()
@@ -667,7 +669,8 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
                 {row?.id && settled?.owe === f && canEdit && !settled.paid.readonly && Number(row.values[f.name]) > 0 && <button type="button" className="link copy-text" tabIndex={-1} title={`把差的補進「${settled.paid.name}」`} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onSettle(row) }}>登記繳清</button>}
                 {row && jumpOf(f, row) && <Jump to={jumpOf(f, row)!} name={display(f, row)} />}
                 {row && editable && back && f === back.end && !row.values[f.name] && row.values[back.start.name] && String(row.values[back.start.name]) <= clock().today && <button type="button" className="link" tabIndex={-1} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onSave(row, f, clock().today) }}>{/歸還/.test(f.name) ? '今天歸還' : '今天'}</button>}
-                {editable && PICKED.includes(f.kind) && <span className="arrow" aria-label="挑選">▾</span>}
+                {editable && PICKED.includes(f.kind) && !(row && isUpload(f.kind) && !row.values[f.name]) && <span className="arrow" aria-label="挑選">▾</span>}
+                {editable && row && isUpload(f.kind) && !row.values[f.name] && <span className="arrow put">{f.kind === 'image' ? '選圖片' : '選檔案'}</span>}
               </>
             )}
           </td>

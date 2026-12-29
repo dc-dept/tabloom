@@ -1306,7 +1306,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   // 同時說自己在哪一格，也問同事在哪裡。不用一直連著的連線，前面有哪一種代理伺服器都能用。
   const cellId = { type: 'string', minLength: 1, maxLength: 200 }
   app.post<Params & { Body: { tables: string[]; here: Here } }>('/api/databases/:db/fresh', { schema: { body: object({
-    tables: list(name, 60), here: object({ tab: { type: 'string', pattern: '^[A-Za-z0-9-]{1,40}$' }, table: name, row: cellId, field: name, editing: { type: 'boolean' } }, ['tab']),
+    tables: list(name, 60), here: object({ tab: { type: 'string', pattern: '^[A-Za-z0-9-]{1,40}$' }, turn: { type: 'integer', minimum: 0 }, table: name, row: cellId, field: name, editing: { type: 'boolean' } }, ['tab']),
   }, ['tables', 'here']) } }, async (req) => {
     const { db } = req.params, { id, email } = req.me!, { tables, here } = req.body
     const mine = await databases.connect(db, id)

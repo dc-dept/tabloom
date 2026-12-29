@@ -27,11 +27,12 @@ export class Presence {
     return all
   }
 
-  /** 沒有 table 就是離開了。 */
+  /** 沒有 table 就是離開了；記著是第幾次說的，路上晚到的舊消息才不會又把他加回來。 */
   say(db: string, user: string, who: string, here: Here) {
-    const all = this.#here(db), key = `${user}/${here.tab}`
+    const all = this.#here(db), key = `${user}/${here.tab}`, last = all.get(key)?.turn
+    if (last !== undefined && here.turn !== undefined && here.turn < last) return
     all.delete(key)
-    if (here.table === undefined) return
+    if (here.table === undefined && here.turn === undefined) return
     const mine = [...all.keys()].filter((k) => k.startsWith(`${user}/`))
     if (mine.length >= TABS) all.delete(mine[0]!)
     all.set(key, { ...here, user, who, at: Date.now() })

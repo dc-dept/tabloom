@@ -70,6 +70,18 @@ test('看得到同事在哪一格、是不是正在編輯；換了地方就跟�
   await here('ann', { table: undefined })
 })
 
+test('離開以後，路上晚到的舊消息不會又把他加回來', async () => {
+  await here('bob', { tab: 'late', turn: 1 })
+  expect(await seenBy('ann')).toEqual([{ who: email('bob') }])
+  await here('bob', { tab: 'late', turn: 3, table: undefined })
+  await here('bob', { tab: 'late', turn: 2, row: at.A, field: '名稱', editing: true })
+  expect(await seenBy('ann')).toEqual([])
+  await here('bob', { tab: 'late', turn: 4 })
+  expect(await seenBy('ann')).toEqual([{ who: email('bob') }])
+  await here('bob', { tab: 'late', turn: 5, table: undefined })
+  await here('ann', { table: undefined })
+})
+
 test('看不到的那一筆、那一欄，只說他也在看這張表', async () => {
   const who = email('bob')
   await here('bob', { row: at.A, field: '名稱', editing: true })

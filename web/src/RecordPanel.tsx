@@ -37,6 +37,8 @@ interface Props {
   /** 傳給同事的連結。 */
   link: (row: Row) => string
   onClose: () => void
+  /** 能改欄位的人，看著一筆就能多記一項。 */
+  onAddField?: () => void
   onSave: (values: Record<string, CellValue>, /** 存好後會告訴誰。 */ told?: string) => Promise<unknown>
   /** 照清單的順序看下一筆；已經是最後一筆就沒有。 */
   onNext?: () => Promise<unknown>
@@ -61,7 +63,7 @@ const linkedOf = (f: Field, row: Row): [string, string][] =>
   f.kind === 'links' ? splitMulti(row.values[f.name]).map((id, i) => [id, linkedNames(f, row)[i]!]) : [[String(row.values[f.name]), display(f, row)]]
 
 /** 單筆資料的完整內容；修改後按儲存才寫入。 */
-export function RecordPanel({ order, manager, table, row, preset, serial, more, presetLabels, onClose, onSave, onNext, like, onDelete, done, showHistory, link, onRevert, onRecent, onRelated, reply }: Props) {
+export function RecordPanel({ order, manager, table, row, preset, serial, more, presetLabels, onClose, onSave, onNext, like, onDelete, done, showHistory, link, onRevert, onRecent, onRelated, reply, onAddField }: Props) {
   const api = useApi()
   const [backlinks, setBacklinks] = useState<Backlink[]>([])
   /** 正在替這一筆新增哪張表的資料。 */
@@ -201,6 +203,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
             <button className="link" title="對方也要能使用這個資料庫，才打得開" onClick={() => { if (copyToClipboard(link(row))) setCopied(true) }}>{copied ? '已複製，貼給同事就能打開這一筆' : '複製這一筆的連結'}</button>
           )}
           <PinButton table={table.name} row={row.id} />
+          <button className="link" onClick={() => form.current?.querySelector('.comments')?.scrollIntoView({ block: 'start', behavior: 'smooth' })}>留言</button>
           <button className="link" onClick={() => setHistory(true)}>{table.can.update ? '誰改過、改回' : '誰改過'}</button>
           {related > 3 // 連到它的表很多時只留一個入口，免得把這一筆的內容擠到下面。
             ? <button className="link" onClick={() => scrollTo(backlinks.findIndex((b) => b.total > 0))}>↓ 相關的紀錄（{backlinks.reduce((n, b) => n + b.total, 0).toLocaleString()}）</button>
@@ -266,6 +269,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
             </div>
           )
         })}
+        {onAddField && !dirty && <button type="button" className="link add-field" title="例如放照片、附檔案、多記一個日期" onClick={onAddField}>＋ 新增欄位</button>}
         {backlinks.map((b, i) => (
           <div className="record-field" id={`related-${i}`} key={`${b.table}/${b.field}`}>
             <h3>{b.table === table.name ? `「${b.field}」選了它的` : `相關的「${b.table}」`}{b.table !== table.name && backlinks.some((x) => x !== b && x.table === b.table) && `，依「${b.field}」`}（{b.total}）
@@ -294,7 +298,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
           {error && <p className="error" role="alert">{error}</p>}
           {dirty && said.length > 0 && <label className="toggle"><input type="checkbox" checked={telling} onChange={(e) => setTelling(e.target.checked)} />存好後，告訴 {[...new Set(said.map((r) => r.by?.split('@')[0] ?? '同事'))].join('、')} 已經處理好了</label>}
           <div className="actions">
-            {row && table.can.delete && <button className="danger quiet" onClick={onDelete}>刪除這筆{table.restorable && <small aria-hidden>可復原</small>}</button>}
+            {row && table.can.delete && <button className="danger quiet" data-dirty={dirty || undefined} onClick={onDelete}>刪除這筆{table.restorable && <small aria-hidden>可復原</small>}</button>}
             {done && !dirty && <button data-use="next" onClick={done.run}>{done.text}</button>}
             {canEdit && !row && more && <button disabled={busy || making > 0} onClick={() => { if (form.current!.reportValidity()) save('again') }}>新增後再填一筆</button>}
             {onNext && <button disabled={busy || making > 0} onClick={() => { if (!dirty) next(); else if (form.current!.reportValidity()) save('next') }}>{dirty ? '存好，看下一筆' : '下一筆'}</button>}

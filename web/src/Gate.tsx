@@ -193,8 +193,7 @@ export function ApproveList({ db, tables }: { db: string; tables: Table[] }) {
   if (!all.length && !said) return null
   const shown = open ? all : all.slice(0, FEW), people = [...new Set(chosen.map((p) => short(p.by)))]
   return (
-    <section aria-label="等你同意的"><h2>等你同意的{all.length > 0 && <span className="hint"> {all.length.toLocaleString()} 件。同意之前，表上都還是原本的內容。</span>}</h2>
-      {said && <p className="notice" role="status">{said}。</p>}
+    <section aria-label="等你同意的"><h2>等你同意的{all.length > 0 && <span className="hint"> {all.length.toLocaleString()} 件。同意之前，表上都還是原本的內容。</span>}{!all.length && <span className="hint"> 都處理完了</span>}</h2>
       {easy.length > 1 && (
         <div className="asked-all">
           <label className="toggle"><input type="checkbox" checked={chosen.length === easy.length} onChange={(e) => setPicked(new Set(e.target.checked ? easy.map((p) => p.id) : []))} />全選{easy.length < all.length ? `（${all.length - easy.length} 件後來又有人改過，要一件一件看）` : ''}</label>
@@ -211,6 +210,8 @@ export function ApproveList({ db, tables }: { db: string; tables: Table[] }) {
       ) })}
       {all.length > FEW && <button className="link" onClick={() => setOpen(!open)}>{open ? '收起' : `再看其他 ${(all.length - FEW).toLocaleString()} 件`}</button>}
       {more && <p className="hint">還有更多，處理掉一些就會接著出現。</p>}
+      {/* 寫在最下面，接著要按的那一件才不會往下跳。 */}
+      {said && <p className="notice" role="status">{said}。</p>}
     </section>
   )
 }
