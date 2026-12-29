@@ -98,6 +98,12 @@ function factor(cat: Catalog, table: Table, { field, link }: NonNullable<AskCalc
 }
 
 function amount(cat: Catalog, table: Table, { op, field, to, times, per, copies, minus, days: from, unit }: AskCalc, today: string, share: string | null) {
+  // 「預算用了幾趴」：兩個欄位的合計相除，只算兩個都有填的。
+  if (unit === '%') {
+    const [a, b] = [field, per].map((name) => (name === undefined ? undefined : cat.field(table, name)))
+    if (a?.kind !== 'number' || b?.kind !== 'number' || op !== 'sum' || share || from || to !== undefined || times || copies !== undefined || minus !== undefined) throw new UserError('百分比的算法不完整。')
+    return `trim_scale(round(100 * sum(${valueExpr(cat, table, a)})::numeric / nullif(sum(${valueExpr(cat, table, b)}), 0), 2))::text`
+  }
   if (unit !== undefined && (share || from || to !== undefined || per !== undefined || copies !== undefined || minus !== undefined || !['sum', 'avg', 'min', 'max', 'spread'].includes(op))) throw new UserError('換算單位的算法不完整。')
   if (share) {
     const f = op === 'sum' ? cat.field(table, field!) : null
@@ -152,14 +158,23 @@ function compared(cat: Catalog, table: Table, { op, field, against, ...others }:
   return as === 'times' ? `trim_scale(round(sum(${theirs})::numeric / nullif(sum(${mine}), 0), 2))::text` : `trim_scale(sum(${as === 'left' ? `${mine} - ${theirs}` : `${theirs} - ${mine}`})::numeric)::text`
 }
 
+/** 「平均一個月多少」：合計除以有資料的月數；沒有資料的月份不算，因為可能只是還沒登記。 */
+function paced(cat: Catalog, table: Table, { op, field, each, ...others }: AskCalc, params: Params, viewer: Viewer) {
+  const f = op === 'count' ? null : cat.field(table, field!), on = cat.field(table, each!.field)
+  if ((f ? op !== 'sum' || f.kind !== 'number' : false) || !['date', 'datetime'].includes(on.kind) || Object.entries(others).some(([k, v]) => v !== undefined && !['by', 'top', 'having'].includes(k))) throw new UserError('每段時間平均的算法不完整。')
+  // 還沒填實際支出的月份不算，不然平均會變小。
+  const filled = f ? `${valueExpr(cat, table, f)} is not null` : 'true', day = `${valueExpr(cat, table, on)} is not null`
+  return `trim_scale(round((${f ? `sum(${valueExpr(cat, table, f)})` : 'count(*)'} filter (where ${day}))::numeric / nullif(count(distinct ${chartKey(cat, table, on, each!.every, params, viewer)}) filter (where ${filled}), 0), 2))::text`
+}
+
 async function calculate(db: Db, cat: Catalog, table: Table, plan: AskPlan, calc: AskCalc, viewer: Viewer) {
   const params = new Params()
   const [where] = whereOf(cat, table, plan, viewer)(params)
-  const value = calc.against ? compared(cat, table, calc, params, viewer) : amount(cat, table, calc, calc.days ? `${params.add(viewer.clock?.today ?? new Date().toISOString().slice(0, 10))}::date` : '',
+  const value = calc.each ? paced(cat, table, calc, params, viewer) : calc.against ? compared(cat, table, calc, params, viewer) : amount(cat, table, calc, calc.days ? `${params.add(viewer.clock?.today ?? new Date().toISOString().slice(0, 10))}::date` : '',
     calc.share ? whereOf(cat, table, { match: 'all', filters: calc.share, sorts: [], take: null }, viewer)(params)[0]! : null)
   const { by, top, having } = calc
   if (calc.also !== undefined && (!['sum', 'avg', 'min', 'max'].includes(calc.op) || calc.minus !== undefined || calc.unit !== undefined || calc.per !== undefined || calc.times || calc.copies !== undefined || calc.to !== undefined || calc.days || calc.share)) throw new UserError('放在一起比的算法不完整。')
-  const other = calc.also ?? (calc.times ? undefined : calc.minus)
+  const other = calc.also ?? (calc.times ? undefined : calc.unit === '%' ? calc.per : calc.minus)
   const both = other === undefined ? '' : bothFilled(cat, table, calc.field!, other)
   const beside = calc.also === undefined ? '' : `, ${amount(cat, table, { op: calc.op, field: calc.also! }, '', null)} as also`
   const base = both ? `${where} and ${both}` : where
@@ -223,7 +238,7 @@ export async function runPlan(db: Db, cat: Catalog, table: Table, plan: AskPlan,
     const groups = await calculate(db, cat, table, plan, calc, viewer)
     if (calc.by) result.groups = groups
     else { result.value = groups[0]!.value; if (calc.also !== undefined) result.also = groups[0]!.also ?? null }
-    const other = calc.also ?? calc.minus
+    const other = calc.also ?? (calc.unit === '%' ? calc.per : calc.minus)
     if (other !== undefined && !calc.times && calc.field) {
       const params = new Params()
       const [where] = whereOf(cat, table, plan, viewer)(params)

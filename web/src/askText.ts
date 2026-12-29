@@ -42,6 +42,7 @@ const isDate = (f: Field | undefined) => f?.kind === 'date' || f?.kind === 'date
 export function calcText(table: Table, calc: AskCalc, tables: Table[] = []): string {
   const { op, field = '', to, times, per, copies, days } = calc
   if (calc.share) return `「${calc.share.map((f) => filterText(table, tables, f)).join('、')}」占${op === 'count' ? '筆數' : field}的比例`
+  if (calc.each) { const unit = { week: '週', month: '月', quarter: '季', year: '年' }[calc.each.every]; return `平均每${unit}${op === 'count' ? '筆數' : field}（沒填的${unit === '月' ? '月份' : unit}不算）` }
   if (op === 'count') return '筆數'
   if (calc.against) {
     const { field: name, sum, where, as } = calc.against, source = tables.find((t) => t.name === name)
@@ -50,6 +51,7 @@ export function calcText(table: Table, calc: AskCalc, tables: Table[] = []): str
   }
   if (op === 'distinct') return `有幾種不同的${field}`
   if (days) return days === 'since' ? `${field}到今天過了幾天` : `離${field}還有幾天`
+  if (per !== undefined && calc.unit === '%') return `${field}占${per}的百分比`
   if (per !== undefined) return `平均每 1 ${per}的${field}`
   const plain = (to !== undefined ? `從${field}到${to}的天數` : times ? `${field} × ${times.link === undefined ? '' : `${times.link}的`}${times.field}` : copies !== undefined ? `${field} × ${copies.toLocaleString()}` : field)
   const what = calc.unit !== undefined ? `${plain}（換算成${calc.unit}）` : calc.minus === undefined ? plain : `「${plain} − ${calc.minus}」`
@@ -62,6 +64,7 @@ export function calcText(table: Table, calc: AskCalc, tables: Table[] = []): str
 export function valueText(table: Table, calc: AskCalc, value: string | null): string {
   if (value === null) return '－'
   if (calc.share) return `${Number(value).toLocaleString('zh-TW')}%`
+  if (calc.unit === '%') return `${Number(value).toLocaleString('zh-TW', { maximumFractionDigits: 2 })}%`
   const field = find(table, calc.field)
   if (field && calc.to === undefined && !calc.days && !calc.times && !calc.against && calc.unit === undefined && !['count', 'distinct'].includes(calc.op)) {
     return display({ ...field, look: field.look?.style === 'stars' || field.look?.style === 'bar' ? undefined : field.look }, { id: null, values: { [field.name]: value }, labels: {} })
