@@ -145,7 +145,7 @@ async function act(name: string, a: string[]): Promise<string> {
     case 'file': {
       const content = task.files?.[a[0]!]
       if (!now.chooser || content === undefined) return '現在沒有開著選擇檔案的視窗，或桌面上沒有這個檔案。'
-      await now.chooser.setFiles({ name: a[0]!, mimeType: 'text/csv', buffer: Buffer.from(content) })
+      await now.chooser.setFiles({ name: a[0]!, mimeType: a[0]!.endsWith('.png') ? 'image/png' : 'text/csv', buffer: Buffer.from(content) })
       now.chooser = null
       break
     }

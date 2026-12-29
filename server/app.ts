@@ -62,7 +62,7 @@ import { Comments, narrowedIn } from './comments.ts'
 import { Reports } from './reports.ts'
 import { Requests } from './requests.ts'
 import { Groups } from './groups.ts'
-import { Proposals, rehearse, type Asked } from './proposals.ts'
+import { checkAsked, Proposals, rehearse, type Asked } from './proposals.ts'
 import { actFor, readGates, syncGates, TEAM } from './gates.ts'
 import { Prefs } from './prefs.ts'
 import { checkColumn, checkRefs, hasRefs, keepColumn, seen, type Wanted } from './seen.ts'
@@ -1806,12 +1806,17 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   // 圖片與檔案的代號，畫面上在哪一筆看到的。
   const hash = { type: 'string', pattern: '^[0-9a-f]{64}$' }
+  /** 本人現在打得開哪幾個：表上看得到的，加上等他同意的。 */
+  const opens = async (req: DbRequest, target: Db, cat: Catalog, wanted: Wanted[]) => {
+    const asked = await proposals.showing(target, cat, owner(req), wanted)
+    return new Set([...asked, ...await seen(target, cat, history, (req.params as DatabaseParams).db, wanted.filter((w) => !asked.has(w.hash)))])
+  }
   /** 一頁有很多張小圖，所以一次問好幾張；用 POST，瀏覽器不會存下來，權限收回後就打不開。 */
   app.post<Params & { Body: { small: boolean; images: Wanted[] } }>('/api/databases/:db/images/read',
-    { schema: { body: object({ small: { type: 'boolean' }, images: list(object({ hash, table: name, row: str, past: { type: 'boolean' } }, ['hash']), MAX_READ) }, ['small', 'images']) } },
+    { schema: { body: object({ small: { type: 'boolean' }, images: list(object({ hash, table: name, row: str, past: { type: 'boolean' }, asked: id }, ['hash']), MAX_READ) }, ['small', 'images']) } },
     async (req) => {
       const { target, cat } = await load(req), { small, images } = req.body
-      const can = await seen(target, cat, history, req.params.db, images)
+      const can = await opens(req, target, cat, images)
       const read = await pictures.read(req.params.db, [...can], small)
       // 看不到的和不存在的，回答一樣。
       return { images: images.map((i) => read.get(i.hash) ?? null) }
@@ -1825,11 +1830,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return { hash: await files.save(req.params.db, req.me!.id, req.body.data) }
     })
 
-  app.get<{ Params: DatabaseParams & { hash: string }; Querystring: { table?: string; row?: string; past?: string } }>('/api/databases/:db/files/:hash',
-    { schema: { params: object({ db: id, hash }, ['db', 'hash']), querystring: object({ table: name, row: str, past: { type: 'string', enum: ['1'] } }) } },
+  app.get<{ Params: DatabaseParams & { hash: string }; Querystring: { table?: string; row?: string; past?: string; asked?: string } }>('/api/databases/:db/files/:hash',
+    { schema: { params: object({ db: id, hash }, ['db', 'hash']), querystring: object({ table: name, row: str, past: { type: 'string', enum: ['1'] }, asked: id }) } },
     async (req, reply) => {
       const { target, cat } = await load(req), { db, hash } = req.params, { past, ...at } = req.query
-      if (!(await seen(target, cat, history, db, [{ hash, ...at, past: past === '1' }])).size) throw new UserError('找不到這個檔案，可能已經拿掉，或你現在看不到它。', 404)
+      if (!(await opens(req, target, cat, [{ hash, ...at, past: past === '1' }])).size) throw new UserError('找不到這個檔案，可能已經拿掉，或你現在看不到它。', 404)
       const size = await files.size(db, hash)
       // 檔案可能是網頁或帶著程式的 PDF：一律當成不知道是什麼的資料，只能存到電腦，瀏覽器不會在 tabloom 的網址上打開它。
       return reply.type('application/octet-stream').header('content-disposition', 'attachment').header('content-length', size)
@@ -2462,10 +2467,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const by = { database: db, user: asked.user ?? req.me!.id }
     if (asked.action === 'add') return writeLogged(at, async (tx, cat, table, log) => {
       if (asked.number) await assignNumbers(tx, cat, table, asked.number, [asked.values])
+      checkAsked(asked)
       const row = await rows.insertRow(tx, cat, table, asked.values)
       log.push({ id: row.id!, action: 'insert' })
       return row
     }, via, undefined, undefined, by).then(async (row) => { await automations.made(asked.id, row.id!); return row })
+    checkAsked(asked)
     const log: Entry[] = []
     if (asked.action === 'del') {
       if (!(await rows.getRows(target, cat, table, [asked.row!])).length) throw new UserError('這筆資料已經不存在。', 404)

@@ -8,7 +8,7 @@ import type { RowHistory } from './history.ts'
 import { getRows, valueExpr } from './rows.ts'
 
 /** 要打開的圖片或檔案，和畫面上是在哪一筆看到的；沒有說在哪一筆也可以，只是要找比較久。 */
-export interface Wanted { hash: string; table?: string; row?: string; /** 從修改紀錄打開的舊內容。 */ past?: boolean }
+export interface Wanted { hash: string; table?: string; row?: string; /** 從修改紀錄打開的舊內容。 */ past?: boolean; /** 在哪一件等同意的修改裡看到的（proposals.ts 的 showing）。 */ asked?: string }
 
 const hashesIn = (v: CellValue | undefined) => { const one = refHash(v); return one ? [one] : filesOf(v).map((f) => f.hash) }
 
@@ -81,7 +81,7 @@ const written = (body: unknown): unknown => {
 
 export const hasRefs = (body: unknown) => refsIn(written(body)).size > 0
 
-const minus = (all: Set<string>, less: Iterable<string>) => { const drop = new Set(less); return new Set([...all].filter((x) => !drop.has(x))) }
+export const minus = (all: Set<string>, less: Iterable<string>) => { const drop = new Set(less); return new Set([...all].filter((x) => !drop.has(x))) }
 
 interface Reader { settings: Db; db: Db; cat: Catalog; history: RowHistory; database: string; user: string }
 

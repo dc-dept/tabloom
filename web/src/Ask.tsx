@@ -82,17 +82,17 @@ export function Ask({ start, onMyAi, hidden, tables, onClose, onOpen, onShow }: 
         {!answer && !error && examples(tables).length > 0 && (
           <div className="ask-examples"><p className="hint">可以這樣問：</p>{examples(tables).map((q) => <button key={q} onClick={() => ask(q)}>{q}</button>)}</div>
         )}
-        {!answer && !error && <p className="hint">平常就在用 AI 助理的話，也可以讓它直接查這裡、幫你改資料：<button className="link" onClick={onMyAi}>讓我的 AI 幫忙</button></p>}
+        {!answer && !error && <p className="hint">平常就在用 AI 助理的話，也可以讓它直接查這裡{tables.some((t) => t.can.update) && '、幫你改資料'}：<button className="link" onClick={onMyAi}>讓我的 AI 幫忙</button></p>}
         {answer && table && !busy && !changed && !answer.which && (answer.filters.length > 0 || !!answer.calc || !!answer.versus) && <p><KeepQuestion question={{ text: asked, table: table.name }} /></p>}
-        {answer && <Result answer={answer} table={table} tables={tables} onTable={(name) => ask(asked, name)} onOther={() => void swap()}
+        {answer && <Result cleared={changed} answer={answer} table={table} tables={tables} onTable={(name) => ask(asked, name)} onOther={() => void swap()}
           onCondition={(filters, used) => void run(asked, table!.name, { ...planOf(answer), filters }, used)} onMore={() => void run(asked, table!.name, planOf(answer), undefined, 500)} onOpen={onOpen} onShow={onShow} />}
       </div>
     </section>
   )
 }
 
-function Result({ answer, table, tables, onTable, onOther, onCondition, onMore, onOpen, onShow }: {
-  answer: Answer; table?: Table; tables: Table[]; onTable: (name: string) => void; onOther: () => void; /** used 是這次改成條件的那段話。 */ onCondition: (filters: AskFilter[], used?: string) => void; onMore: () => void
+function Result({ answer, cleared, table, tables, onTable, onOther, onCondition, onMore, onOpen, onShow }: {
+  answer: Answer; /** 改過條件。 */ cleared: boolean; table?: Table; tables: Table[]; onTable: (name: string) => void; onOther: () => void; /** used 是這次改成條件的那段話。 */ onCondition: (filters: AskFilter[], used?: string) => void; onMore: () => void
   onOpen: (table: string, id: string) => void; onShow: (table: string, condition: Condition) => void
 }) {
   const { filters, unsure, aside = [], rows, total, near, match, by, maybe, calc, versus } = answer
@@ -129,7 +129,8 @@ function Result({ answer, table, tables, onTable, onOther, onCondition, onMore, 
     <div className="notice ask-other" role="status"><strong>這個問題有兩種讀法，結果不一樣。</strong>下面是其中一種，請看條件對不對。
       <div><button onClick={onOther}>改成：{readingText(second, tables, answer.other)}</button></div></div>
   )
-  const cannot = !table || (!filters.length && !versus && unsure.length > 0)
+  // 自己把條件都拿掉的，就是想看全部，不是問題看不懂。
+  const cannot = !table || (!filters.length && !versus && unsure.length > 0 && !cleared)
   if (cannot) {
     return (
       <>

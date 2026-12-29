@@ -160,7 +160,7 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
         <div className="chart-tools">
           {changeable && <button className={editing ? 'primary' : ''} aria-pressed={editing} onClick={() => { setOn(!on); setAdding(false); setRows(null) }}>{editing ? '改好了' : '改資料'}</button>}
           {editable && !editing && <button aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 放進數字、圖或清單</button>}
-          <button onClick={() => { setAdding(false); setPaper({ look: true, zoom: 1 }) }}>列印或存成 PDF</button>
+          <button data-guide="paper" onClick={() => { setAdding(false); setPaper({ look: true, zoom: 1 }) }}>列印或存成 PDF</button>
           {cutBy.length > 0 && <label title="只換你看到的，同事看到的不變">只看某段時間
             <select value={when} onChange={(e) => setWhen(e.target.value)}>
               <option value="">不用，照原本的</option>

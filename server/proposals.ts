@@ -7,6 +7,7 @@ import type { Db } from './db.ts'
 import { isPgError, UserError } from './errors.ts'
 import { fieldKeys, nameLinks, nameOf } from './history.ts'
 import { getRows, insertRows } from './rows.ts'
+import { held as heldIn, minus, refsIn, type Wanted } from './seen.ts'
 import { Secrets } from './secrets.ts'
 import { assignNumbers } from './serial.ts'
 import type { Owner } from './trash.ts'
@@ -21,9 +22,9 @@ const MAX_SHOWN = 1000
 const DAYS = 365
 
 /** 每一格是欄位的編號、名稱、要改成什麼、送出當時的內容；欄位改名後用編號找得到。 */
-interface Payload { cells: [number | null, string, CellValue, CellValue][]; number?: Numbering }
+interface Payload { cells: [number | null, string, CellValue, CellValue][]; number?: Numbering; /** 送出時放在圖片與附件欄位裡的代號；只有這些同意之後能寫進去。 */ refs?: string[] }
 interface Saved { id: string; table: string; row: string | null; action: Awaiting['action']; payload: Buffer; user: string | null; by: string | null; at: string; state: Awaiting['state']; reason: string | null; decider: string | null }
-export interface Asked { id: string; table: string; row: string | null; action: Awaiting['action']; user: string | null; values: Record<string, CellValue>; expect: Record<string, CellValue>; number?: Numbering }
+export interface Asked { id: string; table: string; row: string | null; action: Awaiting['action']; user: string | null; values: Record<string, CellValue>; expect: Record<string, CellValue>; number?: Numbering; refs: Set<string> }
 
 const SELECT = `select p.id::text, p.table_name as table, p.row_id as row, p.action, p.payload, p.user_id::text as "user", u.email as by, to_json(p.at) #>> '{}' as at, p.state, p.reason, w.email as decider
   from tabloom.proposals p left join tabloom.users u on u.id = p.user_id left join tabloom.users w on w.id = p.decided_by`
@@ -62,14 +63,15 @@ export class Proposals {
         for (const h of items) {
           const was = old.find((o) => o.row === h.row && o.action === h.action)
           if (h.action === 'del' && was) { count++; continue }
-          const kept = was ? this.#open(was.payload, database).cells.map(([num, name, ...rest]): Payload['cells'][number] => [num, (num !== null && names.get(num)) || name, ...rest]).filter(([, name]) => !(name in h.values) && !h.same?.includes(name)) : []
+          const waiting = was && this.#open(was.payload, database)
+          const kept = waiting ? waiting.cells.map(([num, name, ...rest]): Payload['cells'][number] => [num, (num !== null && names.get(num)) || name, ...rest]).filter(([, name]) => !(name in h.values) && !h.same?.includes(name)) : []
           const cells = [...kept, ...Object.entries(h.values).map(([name, v]): Payload['cells'][number] => [numbers.get(name) ?? null, name, v, h.expect[name] ?? null])]
           if (h.action === 'edit' && !cells.length) {
             if (was) await tx.query('delete from tabloom.proposals where id = $1', [was.id])
             continue
           }
           count++
-          const payload = this.#seal({ cells, ...(h.number && { number: h.number }) }, database)
+          const payload = this.#seal({ cells, ...(h.number && { number: h.number }), refs: [...new Set([...waiting?.refs ?? [], ...heldIn(table, [h])])] }, database)
           if (was) await tx.query('update tabloom.proposals set payload = $2, at = now() where id = $1', [was.id, payload])
           else fresh.push((await tx.query<{ id: string }>('insert into tabloom.proposals (database_id, table_name, row_id, action, payload, user_id) values ($1, $2, $3, $4, $5, $6) returning id::text', [database, table.name, h.row ?? null, h.action, payload, user])).rows[0]!.id)
         }
@@ -86,8 +88,8 @@ export class Proposals {
   async #read(target: Db, cat: Catalog, table: Table, saved: Saved[], database: string) {
     const names = saved.length ? await fieldKeys(target, cat, table) : new Map<number, string>()
     return saved.map((s) => {
-      const { cells, number } = this.#open(s.payload, database)
-      return { ...s, number, cells: cells.flatMap(([num, name, to, was]) => {
+      const { cells, number, refs = [] } = this.#open(s.payload, database)
+      return { ...s, number, refs: new Set(refs), cells: cells.flatMap(([num, name, to, was]) => {
         const field: Field | undefined = table.fields.find((f) => f.name === ((num !== null && names.get(num)) || name))
         return field ? [{ field: field.name, to, was }] : []
       }) }
@@ -139,7 +141,24 @@ export class Proposals {
       [database, id, state, reason, user, s.payload])
     // 剛好對方又改了內容：看到的不是最新的，不能照舊的同意。
     if (!rowCount) throw new UserError('這一件剛被改過或處理過，請再看一次。', 409)
-    return { id, table: table.name, row: s.row, action: s.action, user: s.user, values: Object.fromEntries(read!.cells.map((c) => [c.field, c.to])), expect: Object.fromEntries(read!.cells.map((c) => [c.field, c.was])), ...(read!.number && { number: read!.number }) }
+    return { id, table: table.name, row: s.row, action: s.action, user: s.user, values: Object.fromEntries(read!.cells.map((c) => [c.field, c.to])), expect: Object.fromEntries(read!.cells.map((c) => [c.field, c.was])), ...(read!.number && { number: read!.number }), refs: read!.refs }
+  }
+
+  /** 等同意的圖片與檔案：要同意的人先看得到自己同意的是什麼；送出的人只看得到自己上傳的。同意或退回之後，看表上有沒有。 */
+  async showing(target: Db, cat: Catalog, { database, user }: Owner, wanted: Wanted[]): Promise<Set<string>> {
+    const found = new Set<string>(), ids = [...new Set(wanted.flatMap((w) => w.asked ?? []))]
+    if (!ids.length) return found
+    const { rows } = await this.#db.query<Saved>(`${SELECT} where p.database_id = $1 and p.id = any($2) and p.state = 'waiting'`, [database, ids])
+    for (const s of rows) {
+      const table = cat.tables.find((t) => t.name === s.table), mine = s.user === String(user)
+      if (!table || !(mine || table.gate?.approve)) continue
+      const [read] = await this.#read(target, cat, table, [s], database)
+      const now = heldIn(table, [{ values: Object.fromEntries(read!.cells.map((c) => [c.field, c.to])) }])
+      let show = wanted.filter((w) => w.asked === s.id && now.has(w.hash) && read!.refs.has(w.hash)).map((w) => w.hash)
+      if (mine && show.length) show = (await this.#db.query<{ hash: string }>('select hash from tabloom.uploads where database_id = $1 and user_id = $2 and hash = any($3)', [database, user, show])).rows.map((r) => r.hash)
+      for (const h of show) found.add(h)
+    }
+    return found
   }
 
   /** 那幾筆刪除了：等著的修改一起作廢，編號之後給了別筆才不會寫到那裡。 */
@@ -156,6 +175,11 @@ export class Proposals {
     const { rowCount } = await this.#db.query(`delete from tabloom.proposals where database_id = $1 and user_id = $2 and id = $3 and state = 'waiting'`, [database, user, id])
     if (!rowCount) throw new UserError('這一件已經處理過了。', 404)
   }
+}
+
+/** 寫進去的圖片與檔案，只能是送出時就放在圖片或附件欄位裡的，因為只有那些檢查過權限。不看那一欄現在是哪一種。 */
+export function checkAsked({ values, refs }: Pick<Asked, 'values' | 'refs'>) {
+  if (minus(refsIn(values), refs).size) throw new UserError('送出的時候，裡面的圖片或檔案還只是文字，所以不能照著寫入。請退回，請對方重新上傳再送一次。', 409)
 }
 
 /** 5.0 與 5 是同一個數字；PostgreSQL 會記得寫了幾位小數。 */

@@ -205,7 +205,7 @@ function withMasked(table: Table): Table {
 
 /** 操作某一個資料庫裡的表格。 */
 /** 圖片或檔案是在哪一筆看到的，伺服器依這個確認現在還看不看得到；不知道也可以，只是比較慢。 */
-export interface Spot { table?: string; row?: string; /** 修改紀錄裡的舊內容。 */ past?: boolean }
+export interface Spot { table?: string; row?: string; /** 修改紀錄裡的舊內容。 */ past?: boolean; /** 哪一件等同意的修改。 */ asked?: string }
 
 export const databaseApi = (db: string) => {
   const at = (...parts: string[]) => path('databases', db, ...parts)
@@ -221,7 +221,7 @@ export const databaseApi = (db: string) => {
     /** 圖檔用 base64 傳；回傳要存進格子的代號。 */
     saveImage: (data: string, thumb?: string) => request<{ value: string }>('POST', at('images'), { data, thumb }),
     saveAttachment: (data: string) => request<{ hash: string }>('POST', at('files'), { data }),
-    attachment: (hash: string, { table, row, past }: Spot) => request<Blob>('GET', at('files', hash) + `?${new URLSearchParams({ ...(table !== undefined && { table }), ...(row !== undefined && { row }), ...(past && { past: '1' }) })}`),
+    attachment: (hash: string, { table, row, past, asked }: Spot) => request<Blob>('GET', at('files', hash) + `?${new URLSearchParams({ ...(table !== undefined && { table }), ...(row !== undefined && { row }), ...(past && { past: '1' }), ...(asked && { asked }) })}`),
     /** 看不到或不存在的是 null。 */
     readImages: (images: (Spot & { hash: string })[], small: boolean) => request<{ images: (string | null)[] }>('POST', at('images', 'read'), { small, images }),
     saveNotes: (table: string, notes: { table?: string; fields: Record<string, string> }) => request('PUT', at('tables', table, 'notes'), notes),

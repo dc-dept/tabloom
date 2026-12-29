@@ -19,9 +19,9 @@ export interface Prepared { ref: string; data: Blob; thumb: Blob | null }
 const SpotContext = createContext<Spot>({})
 export const useSpot = () => useContext(SpotContext)
 /** 裡面的圖片與檔案都是這一筆的；沒有寫的沿用外面的。 */
-export function At({ table, row, past, children }: { table?: string; row?: string | null; past?: boolean; children: ReactNode }) {
+export function At({ table, row, past, asked, children }: { table?: string; row?: string | null; past?: boolean; /** 哪一件等同意的修改。 */ asked?: string; children: ReactNode }) {
   const outside = useSpot()
-  return <SpotContext value={{ ...outside, ...(table !== undefined && { table, row: undefined, past: undefined }), ...(row != null && { row }), ...(past && { past }) }}>{children}</SpotContext>
+  return <SpotContext value={{ ...outside, ...(table !== undefined && { table, row: undefined, past: undefined, asked: undefined }), ...(row != null && { row }), ...(past && { past }), ...(asked && { asked }) }}>{children}</SpotContext>
 }
 
 /** 自己剛挑的圖，本來就在手上，不必再問伺服器。 */
@@ -122,7 +122,7 @@ export const pictureOf = (field: Field, v: CellValue | undefined): string | null
 
 /** 捲到了才讀，很多張時才不會一次全部下載。now 是列印時，馬上讀。 */
 export function Photo({ value, small = true, now = false, alt = '', onFail }: { value: string; small?: boolean; now?: boolean; alt?: string; onFail?: () => void }) {
-  const api = useContext(ApiContext), { table, row, past } = useSpot()
+  const api = useContext(ApiContext), { table, row, past, asked } = useSpot()
   const hash = refHash(value)
   const [src, setSrc] = useState(hash ? null : value)
   const [failed, setFailed] = useState(false)
@@ -133,12 +133,12 @@ export function Photo({ value, small = true, now = false, alt = '', onFail }: { 
     if (!hash) return setSrc(value)
     setSrc(null)
     let live = true
-    const read = () => { if (api) load(api, hash, small, { table, row, past }).then((url) => { if (live) setSrc(url) }, () => { if (live) fail() }); else fail() }
+    const read = () => { if (api) load(api, hash, small, { table, row, past, asked }).then((url) => { if (live) setSrc(url) }, () => { if (live) fail() }); else fail() }
     if (now || !box.current) { read(); return () => { live = false } }
     const watch = new IntersectionObserver((all) => { if (all.some((e) => e.isIntersecting)) { watch.disconnect(); read() } }, { rootMargin: '300px' })
     watch.observe(box.current)
     return () => { live = false; watch.disconnect() }
-  }, [api, value, small, now, table, row, past])
+  }, [api, value, small, now, table, row, past, asked])
   if (failed) return <span className="no-picture" data-failed>圖片打不開</span>
   if (!src) return <span className="no-picture" data-waiting ref={box} aria-label="圖片讀取中" />
   return <img src={src} alt={alt} loading={hash || now ? 'eager' : 'lazy'} decoding="async" draggable={false} referrerPolicy="no-referrer" onError={fail} />
