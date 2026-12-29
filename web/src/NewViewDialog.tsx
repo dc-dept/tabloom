@@ -88,6 +88,12 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
   const status = kind === 'overview' && !table.views.some((v) => v.kind === 'grid') ? table.fields.find((f) => f.kind === 'select' && f.options!.length > 1 && f.options!.some((o) => DONE.test(o))) : undefined
   const done = status?.options!.find((o) => DONE.test(o)), rest = done && `還沒${done.replace(/^已/, '')}的`
   const [list, setList] = useState(true)
+  // 圖庫是給人看的型錄：先挑好卡片上放什麼、只放哪些，不必建好再找。
+  const faces = kind === 'gallery' ? table.fields.filter((f) => !f.primaryKey && f.name !== table.labelField && f.name !== by) : []
+  const [facesPicked, setFaces] = useState<string[] | null>(null)
+  const onCard = facesPicked ?? faces.slice(0, 4).map((f) => f.name)
+  const kinds = kind === 'gallery' ? table.fields.find((f) => f.kind === 'select' && /狀態|進度|階段/.test(f.name) && f.options!.length > 1) : undefined
+  const [which, setWhich] = useState('')
   const [mine, setMine] = useState(into === 'mine')
   const { error, busy, run } = useAction(async () => {
     const drawn = first && draw ? await api.createView(table.name, 'chart', first.name, { match: 'all', filters: [], sorts: [], hidden: [], by: first.by.name, chart: { ...defaultChart(first.by), total: sum, years: true } }, mine) : null
@@ -98,7 +104,8 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
     const field = by === NEW ? (await api.addField(table.name, { ...layout.starter!, name: starterName })).name : by || undefined
     const last = kind !== 'timeline' ? '' : end === NEW ? (await api.addField(table.name, { name: endName, kind: 'date' })).name : end
     const color = usable.length && kind === 'timeline' ? table.fields.find((f) => f.kind === 'select' && /狀態|進度|階段/.test(f.name)) ?? table.fields.find((f) => f.kind === 'select') : undefined
-    await onCreated((await api.createView(table.name, kind, name, { ...config, ...(!kept && { filters: [], sorts: [], hidden: [] }), by: field, ...(chart && { chart }),
+    await onCreated((await api.createView(table.name, kind, name, { ...config, ...(!kept && { filters: [], sorts: [], hidden: [] }), by: field,
+      ...(faces.length > 0 && !kept && { hidden: faces.filter((f) => !onCard.includes(f.name)).map((f) => f.name), filters: which ? [{ field: kinds!.name, op: 'is' as const, value: which }] : [] }), ...(chart && { chart }),
       ...(kind === 'timeline' && { timeline: { ...(last && { end: last }), ...(lane && { lane }), ...(color && { color: color.name }) } }), ...(kind === 'calendar' && until && { timeline: { end: until.name, ...(owner && { color: owner.name }) } }), ...(kind === 'overview' && { tiles: (whereFirst ? [second, drawn, third] : [drawn, second, third]).reduce((all, v) => (v ? withChart(all, { table: table.name, view: v.id, /* 每個月都寫得下數字。 */ ...(v === drawn ? { wide: true } : { during: { field: (monthly as Field).name, value: '今年' } }) }) : all), tiles) }) }, mine)).id, name.trim(), mine)
   }, onClose)
 
@@ -151,6 +158,20 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
           </label>
         )}
         {kind === 'gallery' && by && by !== NEW && !PICTURES.test(by) && <p className="hint">這一欄要放圖片的網址，例如 https://…/a.jpg。不是網址的會顯示名稱的第一個字。</p>}
+        {faces.length > 0 && !kept && (
+          <fieldset className="faces">
+            <legend>卡片上放什麼</legend>
+            {faces.map((f) => <label className="toggle" key={f.name}><input type="checkbox" checked={onCard.includes(f.name)} onChange={(e) => setFaces(e.target.checked ? [...onCard, f.name] : onCard.filter((n) => n !== f.name))} />{f.name}</label>)}
+          </fieldset>
+        )}
+        {kinds && !kept && (
+          <label>放哪些
+            <select value={which} onChange={(e) => setWhich(e.target.value)}>
+              <option value="">全部</option>
+              {kinds.options!.map((o) => <option key={o} value={o}>只放「{kinds.name}」是「{o}」的</option>)}
+            </select>
+          </label>
+        )}
         {chart && chart.split && cross && <p className="hint">排成一張表，直的是{chart.every ? '每個月' : `每個「${by}」`}，橫的是每個「{chart.split}」，和 Excel 的樞紐分析一樣。</p>}
         {chart && chart.every && !(chart.split && cross) && <p className="hint">每個月一格。建好後可以改成每天、每週、每季或每年。</p>}
         {chart && <label>算什麼<MeasureSelect table={table} value={total} onChange={(t) => { setTotal(t); setAlso([]) }} /></label>}

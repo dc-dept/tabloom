@@ -5,7 +5,9 @@ import { cardColor, tint, usePaint } from './marks.ts'
 import { Cell } from './Grid.tsx'
 
 const STEP = 48
+/** 沒有挑過要放什麼時，只放前面幾項。 */
 const SHOWN = 4
+const PICKED = 10
 
 /** 每筆一張卡片；by 是放圖片網址的欄位，可以沒有。 */
 export function Gallery(props: Omit<LayoutProps, 'by'> & { by?: LayoutProps['by'] }) {
@@ -21,7 +23,7 @@ export function Gallery(props: Omit<LayoutProps, 'by'> & { by?: LayoutProps['by'
       <ul>
         {page?.rows.map((row) => {
           const title = rowTitle(table.labelField, row)
-          const shown = details.filter((f) => row.values[f.name] !== false && display(f, row)).slice(0, SHOWN)
+          const shown = details.filter((f) => row.values[f.name] !== false && display(f, row)).slice(0, query.config.hidden.length ? PICKED : SHOWN)
           return (
             <li key={row.id}>
               <button className="card" {...tint(cardColor(paintRow(row)))} onClick={() => onOpen(row)}>
@@ -50,7 +52,7 @@ function Picture({ url, title, now }: { url: string | null; title: string; /** �
     <span className="photo">
       {usable && !failed
         ? <img src={url} alt="" loading={now ? 'eager' : 'lazy'} referrerPolicy="no-referrer" onError={() => setFailed(true)} />
-        : <span className="no-picture" data-failed={failed || undefined}>{failed ? '圖片打不開' : [...title][0]}</span>}
+        : <span className="no-picture" data-failed={failed || undefined} data-none={!url || undefined}>{failed ? '圖片打不開' : url ? [...title][0] : '還沒有照片'}</span>}
     </span>
   )
 }

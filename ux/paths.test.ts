@@ -2524,6 +2524,35 @@ test('手機甘特圖：依負責人分列時每一件都有名字；改開始�
   } finally { await page.close() }
 })
 
+test('手機建圖庫：先挑好卡片上放什麼、只放可借的，沒有照片的寫清楚', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機建圖庫：做一份借用型錄')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByText('可借設備', { exact: true }).first().click()
+    await page.getByRole('button', { name: '看照片找東西' }).click()
+    await page.keyboard.type('借用型錄')
+    await page.getByLabel('採購金額').uncheck()
+    await page.getByLabel('放哪些').selectOption('可借')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gallery-new.png` })
+    await page.getByRole('button', { name: '建立圖庫' }).click()
+    const card = (name: string) => page.locator('.gallery .card').filter({ hasText: name })
+    await card('投影機').waitFor()
+    expect(await page.locator('.gallery .card').count()).toBe(10)
+    expect(await card('投影機').innerText()).toContain('存放地點')
+    expect(await card('投影機').innerText()).not.toContain('採購金額')
+    expect(await card('白板').innerText()).toContain('還沒有照片')
+    await card('麥克風').scrollIntoViewIfNeeded()
+    await expect.poll(() => card('麥克風').innerText()).toContain('圖片打不開')
+    // 建好以後，不必打開「其他工具」就能改卡片上放什麼。
+    await page.getByRole('button', { name: '卡片上放什麼' }).click()
+    await page.locator('.popover').getByLabel('採購金額').check()
+    await expect.poll(() => card('投影機').innerText()).toContain('採購金額')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gallery.png` })
+  } finally { await page.context().close(); await world.close() }
+})
+
 test('手機做表單：自己填的欄位先不勾，名稱直接打，改完回到新的表單，也能直接邀請同事', { timeout: 40_000 }, async () => {
   const world = await newWorld()
   await EDITING.find((t) => t.id === '手機做表單：讓同事自己報修')!.before!(world.call, world.pool)
