@@ -936,6 +936,45 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     })
   }
   const settled = useMemo(() => settledBy(table.fields), [table])
+  const paying = useRef(new Set<string>())
+  /** 登記繳清。畫面上的「還差多少」可能是舊的，照著加會多記錢，所以輪到存的時候先看最新的；和按下時看到的不一樣就不記，讓他再確認。 */
+  const payOff = (row: Row) => {
+    if (!settled || !row.id || paying.current.has(row.id)) return
+    const { owe, paid } = settled, key = row.id
+    paying.current.add(key)
+    setError('')
+    enqueue(row.key ?? key, false, async (id) => {
+      const read = async () => {
+        const { rows: [now] } = await api.query(table.name, { match: 'all', filters: [{ field: table.primaryKey!, op: 'is', value: id }], sorts: [], search: '', offset: 0, limit: 1 })
+        if (!now) throw new Error('這筆資料剛被刪除。')
+        return now
+      }
+      const changed = (now: Row) => { setError(`「${rowTitle(table, now)}」剛被改過，現在還差 ${display(owe, now)}，所以還沒有登記。確認沒錯的話，再按一次「登記繳清」。`); return now }
+      try {
+        const now = await read(), left = Number(now.values[owe.name] ?? 0)
+        if (left !== Number(row.values[owe.name] ?? 0)) return left > 0 ? changed(now) : now
+        const to = paidOff(now, settled)
+        const { rows, skipped } = await untilSaved(() => history.apply({ update: [{ id, values: { [paid.name]: to }, expect: { [paid.name]: now.values[paid.name] ?? null } }] }))
+        // 斷線重送時，其實已經存好了。
+        const after = skipped ? await read() : rows[0]!
+        if (skipped && Number(after.values[paid.name] ?? 0) !== Number(to)) return changed(after)
+        say(`已登記「${rowTitle(table, after)}」繳清，補了 ${display(owe, now)}`)
+        return after
+      } finally { paying.current.delete(key) }
+    })
+  }
+  /** 一次改好幾筆之前，先等剛才改的存好，再拿最新的內容；別頁勾的也是。 */
+  const changeChosen = (settle?: Field) => {
+    const picked = chosen()
+    queue.last.then(async () => {
+      const fresh = new Map<string, Row>()
+      for (let at = 0; at < picked.length; at += 200) {
+        const { rows } = await api.query(table.name, { match: 'all', filters: [{ field: table.primaryKey!, op: 'oneOf', value: picked.slice(at, at + 200).map((r) => r.id!).join('、') }], sorts: [], search: '', offset: 0, limit: 200 })
+        for (const r of rows) fresh.set(r.id!, r)
+      }
+      setModal({ type: 'bulk', rows: picked.flatMap((r) => fresh.get(r.id!) ?? []), ...(settle && { field: settle, settle: true }) })
+    }).catch(fail)
+  }
   const gain = (action: GainAction) => {
     setNotice(null)
     if (action.type === 'room') setModal({ type: 'field', field: null, name: action.name })
@@ -1271,7 +1310,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
               groupBy={groupBy} onToggleGroup={toggleGroup}
               due={due}
               arrangement={arrangement} onArrange={arrange} onMoveField={moveField} onAdd={(preset, labels) => setPanel({ row: null, preset, labels })} canAppend={table.can.insert && !needsForm && lastPage}
-              checked={checked} onCheckAll={!group && total > page.rows.length && total <= MAX_CHANGES ? () => { chooseAll().catch(fail) } : null} onCheck={(ids) => { setFar(known()); setChecked(ids) }} onSave={saveCell} onSettle={(row) => { if (!settled) return; saveCell(row, settled.paid, paidOff(row, settled)); say(`已登記「${rowTitle(table, row)}」繳清，補了 ${display(settled.owe, row)}`) }} onClear={clear} onPaste={paste} unplaced={notice?.next && 'cells' in notice.next ? notice.next.cells : undefined}
+              checked={checked} onCheckAll={!group && total > page.rows.length && total <= MAX_CHANGES ? () => { chooseAll().catch(fail) } : null} onCheck={(ids) => { setFar(known()); setChecked(ids) }} onSave={saveCell} onSettle={payOff} onClear={clear} onPaste={paste} unplaced={notice?.next && 'cells' in notice.next ? notice.next.cells : undefined}
               onOpen={openRow} onDuplicate={duplicate} added={arrived} onContinue={series ? () => setModal({ type: 'series' }) : null} onDelete={askRemove}
               onAddField={() => setModal({ type: 'field', field: null })}
               onSort={(f, desc) => change({ ...config, sorts: [{ field: f.name, desc }] })} fresh={fresh} onLook={shared ? (field) => setModal({ type: 'look', field }) : null} onMark={shared ? (field) => setModal({ type: 'marks', field }) : null} onHide={(f) => { change({ ...config, hidden: [...config.hidden, f.name] }); setTool('hide') }}
@@ -1368,8 +1407,8 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         {checked.size > 0 ? (
           <span className="selected-rows" role="status"><span className="picked-count">已選取 {checked.size.toLocaleString()} 筆{pickedSum && <small>「{pickedSum.name}」合計 <strong>{pickedSum.text}</strong></small>}</span>
             {total > checked.size && total <= MAX_CHANGES && page!.rows.every((r) => r.id && checked.has(r.id)) && <button onClick={() => { chooseAll().catch(fail) }}>選取全部 {total.toLocaleString()} 筆</button>}
-            {table.can.update && <button className="primary" onClick={() => setModal({ type: 'bulk', rows: chosen() })}>一起修改</button>}
-            {table.can.update && settled && !settled.paid.readonly && <button onClick={() => setModal({ type: 'bulk', rows: chosen(), field: settled.paid, settle: true })}>登記繳清</button>}
+            {table.can.update && <button className="primary" onClick={() => (settled ? changeChosen() : setModal({ type: 'bulk', rows: chosen() }))}>一起修改</button>}
+            {table.can.update && settled && !settled.paid.readonly && <button onClick={() => changeChosen(settled.paid)}>登記繳清</button>}
             {table.can.update && table.can.delete && table.restorable && checked.size > 1 && checked.size <= 10 && <button onClick={() => setModal({ type: 'merge', rows: chosen() })}>合併成一筆</button>}
             {pair && <button onClick={() => { swapPair(pair).catch(fail) }}>對調「{pair.field.name}」</button>}
             <button onClick={downloadChosen}>下載這 {checked.size.toLocaleString()} 筆</button>
@@ -1443,8 +1482,8 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
           if (added) await reload()
           const missed = update.filter((u) => !done.some((r) => r.id === u.id)).map((u) => rowTitle(table, modal.rows.find((r) => r.id === u.id)!))
           if (kept) {
-            const to = new Map(update.map((u) => [u.id, u.values]))
-            setFar(modal.rows.map((r) => ({ ...r, values: { ...r.values, ...to.get(r.id!) } })))
+            // 用存好的那一份，算出來的欄位才是新的。
+            setFar(modal.rows.map((r) => fresh.get(r.id!) ?? r))
           } else {
             setChecked(new Set())
             // 改掉的內容就是剛才搜尋的，留著會變成一張空表；搜尋別欄的就留著，才看得到改好的樣子。

@@ -44,6 +44,8 @@ export function BulkDialog({ table, fields, rows, first, adding, settling = fals
   const made = field && lots && size && /\d/.test(lots.start) && (field.kind !== 'number' || /^\d+$/.test(lots.start.trim())) ? lotsOf(rows, size, lots.together) : []
   const unit = unitOf(table), owed = settledBy(table.fields), [paying, setPaying] = useState(settling)
   const paid = paying && owed && field === owed.paid ? new Map(rows.flatMap((r) => { const more = Number(r.values[owed.owe.name] ?? 0); return more > 0 ? [[r.id!, paidOff(r, owed)] as const] : [] })) : undefined
+  /** 人數還空著的，不知道該繳多少，不能說他繳清了。 */
+  const unsure = paid ? rows.filter((r) => [null, undefined, ''].includes(r.values[owed!.owe.name] as null)).length : 0
   const each = paid ? (paid.size ? paid : undefined) : made.length ? new Map(made.flatMap((l, i) => l.map((r) => [r.id!, lotText(lots!.start.trim(), i)] as const))) : undefined
   const covered = lots && field ? rows.filter((r) => { const v = r.values[field.name]; return v !== null && v !== undefined && v !== '' }).length : 0
   const changesOf = (f: Field, by: Adjust) => rows.flatMap((r) => { const to = adjusted(r.values[f.name], by); return to === null || to === r.values[f.name] ? [] : [{ row: r, to }] })
@@ -61,7 +63,7 @@ export function BulkDialog({ table, fields, rows, first, adding, settling = fals
     return onSave(parts.map((p) => p.field), rows.flatMap((r) => {
       const values: Record<string, CellValue> = {}, expect: Record<string, CellValue> = {}
       for (const { field: { name }, value, how, each } of parts) {
-        if (each) { const to = each.get(r.id!); if (to !== undefined) { values[name] = to; if (r.values[name] !== null && r.values[name] !== undefined) expect[name] = r.values[name]! } continue }
+        if (each) { const to = each.get(r.id!); if (to !== undefined) { values[name] = to; if (settledBy(table.fields)?.paid.name === name) expect[name] = r.values[name] ?? null; else if (r.values[name] !== null && r.values[name] !== undefined) expect[name] = r.values[name]! } continue }
         if (!how) { values[name] = value; continue }
         const to = adjusted(r.values[name], how)
         if (to !== null && to !== r.values[name]) { values[name] = to; expect[name] = r.values[name]! }
@@ -105,8 +107,9 @@ export function BulkDialog({ table, fields, rows, first, adding, settling = fals
                 {paid.size > 0 ? <ul className="next-list" aria-label="改好的樣子">
                   {rows.filter((r) => paid.has(r.id!)).slice(0, 6).map((r) => <li key={r.id}><span className="ellipsis">{rowTitle(table, r)}</span><span><s>{display(field, r)}</s> → <b>{display(field, { ...r, values: { ...r.values, [field.name]: paid.get(r.id!)! } })}</b></span></li>)}
                   {paid.size > 6 && <li className="hint">還有 {paid.size - 6} 筆</li>}
-                </ul> : <p className="hint">選的這幾筆都已經繳清了。</p>}
-                {paid.size > 0 && <p className="hint">把「{owed!.owe.name}」補進「{field.name}」，補完就是 0。{paid.size < rows.length && `有 ${rows.length - paid.size} 筆本來就繳清了，不會動。`}</p>}
+                </ul> : unsure < rows.length && <p className="hint">{unsure ? '其他幾筆' : '選的這幾筆'}都已經繳清了。</p>}
+                {unsure > 0 && <p className="error" role="status">有 {unsure} 筆算不出「{owed!.owe.name}」（有欄位還空著），沒有登記，請先補齊。</p>}
+                {paid.size > 0 && <p className="hint">把「{owed!.owe.name}」補進「{field.name}」，補完就是 0。{rows.length - paid.size - unsure > 0 && `有 ${rows.length - paid.size - unsure} 筆本來就繳清了，不會動。`}</p>}
               </>
             ) : lots ? (
               <>
