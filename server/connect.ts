@@ -1,5 +1,5 @@
 import type pg from 'pg'
-import { canAddName, canConnect, canLookUp, isBorrowed, mostlyIn, ruleFields, ruleText, sameThing, tablesLike, type ConnectPreview, type Field, type FieldHint, type NameMatch, type ConnectSuggestion, type LinkBack, type SameAs, type Table } from '../shared/types.ts'
+import { canAddName, canConnect, canLookUp, isBorrowed, ruleFields, ruleText, type ConnectPreview, type Field, type ConnectSuggestion, type SameAs, type Table, mostlyIn, sameThing, tablesLike, type FieldHint, type NameMatch, type LinkBack } from '../shared/types.ts'
 import { Catalog } from './catalog.ts'
 import { similarFinder } from '../shared/match.ts'
 import { quote, type Db } from './db.ts'
@@ -64,8 +64,18 @@ export async function previewConnect(db: Db, cat: Catalog, table: Table, field: 
   }
   // 寫得最多的最能看出會變怎樣。
   const { rows: cells } = await db.query<{ v: string }>(`select btrim(${quote(field.name)}::text) as v from ${cat.ref(table)} where ${filled(field.name)} group by 1 order by length(btrim(${quote(field.name)}::text)) desc, btrim(${quote(field.name)}::text) collate "C" limit 2`)
+  const both = many || table.limit || target.limit ? [] : target.fields.filter((f) => canLookUp(f) && f.name !== label && table.fields.some((x) => x !== field && x.name === f.name && !x.primaryKey && !isBorrowed(x)))
+  const twins = []
+  for (const f of both.slice(0, 5)) {
+    const { rows } = await db.query<{ name: string; mine: string; theirs: string | null; total: string }>(
+      `with theirs as (${named(cat, target, label)}),
+            pairs as (select btrim(t.${quote(field.name)}::text) as name, nullif(btrim(${textExpr(cat, table, cat.field(table, f.name), 't')}), '') as mine, nullif(btrim(${textExpr(cat, target, f, 'o')}), '') as theirs
+              from ${cat.ref(table)} t left join theirs n on n.k = ${keyOf(field.name).replace('btrim(', 'btrim(t.')} and n.n = 1 left join ${cat.ref(target)} o on o.${quote(target.primaryKey!)}::text = n.id)
+       select name, mine, theirs, count(*) over () as total from pairs where mine is not null and mine is distinct from theirs order by name, mine limit 30`, [JSON.stringify(same)])
+    twins.push({ field: f.name, differ: Number(rows[0]?.total ?? 0), samples: rows.map(({ name, mine, theirs }) => ({ name, mine, theirs })) })
+  }
   return {
-    cells: cells.map((c) => c.v), label, found: Number(r!.found), several: Number(r!.several),
+    twins, cells: cells.map((c) => c.v), label, found: Number(r!.found), several: Number(r!.several),
     missing: { rows: Number(r!.missing), values: Number(r!.values), samples: missing },
     ambiguous: { rows: Number(r!.ambiguous), samples: r!.ambiguousSamples ?? [] },
     // 其他欄位一定要填時，只有名稱加不進去。

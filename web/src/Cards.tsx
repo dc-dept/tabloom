@@ -49,11 +49,11 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, c
       <li key={row.key ?? row.id ?? i} className="card" {...tint(painted.row ?? (title && painted.cells[title.name]))} onClick={() => onOpen(row)}>
         {onCheck && row.id && (
           <label className="card-check" onClick={(e) => e.stopPropagation()}>
-            <input type="checkbox" aria-label={`選取「${name || rowTitle(null, row)}」`} checked={checked.has(row.id)}
+            <input type="checkbox" aria-label={`選取「${name || rowTitle(table, row)}」`} checked={checked.has(row.id)}
               onChange={(e) => { const ids = new Set(checked); if (e.target.checked) ids.add(row.id!); else ids.delete(row.id!); onCheck(ids) }} />
           </label>
         )}
-        <button className="card-title"><span>{name ? <Found text={name} terms={terms} /> : rowTitle(null, row)}{short && <span className="mark-low">低於{low.floor[0]!.name}</span>}</span></button>
+        <button className="card-title"><span>{name ? <Found text={name} terms={terms} /> : rowTitle(table, row)}{short && <span className="mark-low">低於{low.floor[0]!.name}</span>}</span></button>
         {shown.length > 0 && (
           <dl className={brief ? 'brief' : undefined}>{shown.map((f) => {
             const href = linkOf(f, row.values[f.name])

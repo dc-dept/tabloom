@@ -237,6 +237,19 @@ export async function ensureSettings(db: Db) {
       at timestamptz not null default now(),
       primary key (database_id, table_oid, key)
     );
+    -- 個人金鑰的 AI 對可疑的資料提出的建議，只給本人看，按了才會改。key 和 settled 的相同，內容改過就對不上，不會再出現。
+    create table if not exists tabloom.advice (
+      id bigint generated always as identity,
+      database_id bigint not null,
+      user_id bigint not null,
+      table_oid bigint not null,
+      key text not null,
+      key_name text not null,
+      payload bytea not null,
+      at timestamptz not null default now(),
+      primary key (database_id, user_id, table_oid, key),
+      foreign key (database_id, user_id) references tabloom.members (database_id, user_id) on delete cascade
+    );
     -- 每個人上次看過別人改了什麼，是到什麼時候。
     create table if not exists tabloom.seen (
       database_id bigint not null references tabloom.databases on delete cascade,

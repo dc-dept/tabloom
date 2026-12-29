@@ -83,7 +83,11 @@ export interface Rollup {
   total?: { op: RollupOp; field: string }
   /** 只算這段時間的，例如今年；時區決定今天是哪一天。 */
   during?: { field: string; value: string; timeZone: string }
+  /** 只算某一欄是這個內容的，例如「證照」是「急救人員」；勾選欄位的內容是 true 或 false。 */
+  only?: { field: string; value: string }
 }
+/** 可以拿來只算其中一種的欄位。 */
+export const canSingleOut = (f: Field) => !isBorrowed(f) && ['select', 'text', 'checkbox', 'person'].includes(f.kind)
 /** 統計時可以只算哪一段。 */
 export const ROLLUP_PERIODS = ['今年', '去年', '這一季', '上一季', '這個月', '上個月']
 export type RollupOp = 'sum' | 'avg' | 'min' | 'max'
@@ -97,7 +101,7 @@ export const canLookUp = (f: Field) => !f.primaryKey && !isBorrowed(f) && f.kind
 export type FormulaOp = '+' | '-' | '*' | '/' | 'to'
 /** 每一步用一個欄位或一個固定的數字，由前往後依序計算。 */
 export interface FormulaStep { op: FormulaOp; field?: string; number?: string }
-export interface Formula { first: string; steps: FormulaStep[] }
+export interface Formula { first: string; steps: FormulaStep[]; /** 有一格空白就不算；沒有時，加減把空白當成 0。 */ needAll?: boolean }
 export interface FormulaSample { row: Row; kind: 'number' | 'date'; result: string }
 
 /** 算到這裡是哪一種類型時，下一步可以做什麼。 */
@@ -199,6 +203,8 @@ export interface ViewConfig extends Arrangement {
   folded?: boolean
   /** 在側欄提醒有幾筆。 */
   remind?: boolean
+  /** 每個人下次打開這張表，先看到這個畫面；看過一次以後停在自己上次看的地方。 */
+  first?: boolean
   chart?: ChartConfig
   timeline?: TimelineConfig
   /** 「報告」放了哪些圖、數字與清單，以及最上面的說明。 */
@@ -426,9 +432,9 @@ export const FREE_ROWS = 20
 /** AI 用個人金鑰送來的一次修改。table 是 null 時，那張表已經刪除或看不到了。 */
 export interface KeyChange { id: string; key: string; table: string | null; action: 'insert' | 'update' | 'create'; rows: number; state: 'waiting' | 'done' | 'undone' | 'refused'; at: string; undoable: boolean }
 /** 畫面定時來問的。active 是有沒有還能用的金鑰，沒有就不必一直問；fresh 是上次問過之後，AI 直接改好的。 */
-export interface AiNews { active: boolean; latest: string; waiting: KeyChange[]; fresh: KeyChange[] }
+export interface AiNews { active: boolean; latest: string; /** 最新的一則建議，變了才需要重新讀。 */ advised: string | null; waiting: KeyChange[]; fresh: KeyChange[] }
 /** 等確認的內容。name 是哪一筆，新增的沒有；stale 是送來之後有人改過，確認時會跳過；repeat 是要新增的，表裡已經有一樣的；doubt 是 AI 說哪裡不確定，check 是 tabloom 覺得要留意的，都要本人決定。 */
-export interface KeyPreview { change: KeyChange; fields: string[]; rows: { name: string | null; /** 代號，名稱很像時才分得出是哪一筆。 */ code?: string; stale: boolean; repeat?: boolean; doubt?: string; check?: string; /** AI 抄下的原文，給本人核對。 */ source?: string; edits: FieldEdit[] }[] }
+export interface KeyPreview { change: KeyChange; fields: string[]; rows: { name: string | null; /** 代號，名稱很像時才分得出是哪一筆。 */ code?: string; stale: boolean; repeat?: boolean; doubt?: string; check?: string; /** AI 抄下的原文，給本人核對。 */ source?: string; edits: FieldEdit[] }[]; /** AI 附上的整份原文裡，還沒有對應到任何一筆的句子。 */ missed?: string[] }
 
 /** active 是 false 表示有人在 tabloom 之外移除了限制，對方看得到全部。 */
 export interface MemberLimit extends RowLimit { table: string; active: boolean }
@@ -454,8 +460,16 @@ export interface FieldEdit { field: string; before: CellValue; after: CellValue;
 export interface TableEdit extends FieldEdit { id: string; row: string; name: string | null; at: string; by: string; via: string | null; latest: boolean }
 /** 整張表最近新增、現在還在的一筆。 */
 export interface TableAdd { id: string; row: string; name: string | null; at: string; by: string; via: string | null }
-/** via 是透過哪一把金鑰改的，本人自己改的是 null。 */
-export interface HistoryEntry { id: string; at: string; by: string; via: string | null; action: 'insert' | 'update' | 'delete' | 'restore'; changes: FieldEdit[] }
+/**
+ * 最近匯入的一個檔案，只算讀取者看得到、現在還在的。added 與 updated 是筆數，names 是新增的前幾筆。
+ * edits 是改到的內容，太多時只有前幾項。
+ */
+export interface TableImport { id: string; at: string; by: string; file: string; added: number; names: { row: string; name: string | null }[]; updated: number; edits: TableEdit[] }
+export interface TableHistory { edits: TableEdit[]; added: TableAdd[]; imports: TableImport[] }
+/** 整批改回的結果；changed 是匯入後又有人改過、linked 是有別的資料連到，所以留著的筆數。 */
+export interface ImportReverted { removed: number; reverted: number; changed: number; linked: number; /** 筆數太多時不能復原。 */ undo: Change | null; followed?: true }
+/** via 是透過哪一把金鑰改的，本人自己改的是 null；file 是匯入的檔名。 */
+export interface HistoryEntry { id: string; at: string; by: string; via: string | null; file?: string; action: 'insert' | 'update' | 'delete' | 'restore'; changes: FieldEdit[] }
 
 /** 使用者的今天與時區，用來判斷幾天內到期。 */
 export interface Clock { today: string; timeZone: string }
@@ -592,12 +606,12 @@ export interface Narrowing {
 }
 
 /** 這一筆有加總對方的欄位時，sums 是加總的欄位與日期，每一筆的 values 就是那兩格，看得出合計怎麼來的。 */
-export interface Backlink { table: string; field: string; total: number; sums?: { amount: string; day?: string }; rows: { id: string; label: string | null; values?: Record<string, CellValue> }[] }
+export interface Backlink { table: string; field: string; total: number; sums?: { amount: string; day?: string }; /** 用這幾欄的內容認出是哪一筆。 */ about?: string[]; rows: { id: string; label: string | null; values?: Record<string, CellValue> }[] }
 
 /** 好幾筆各有幾筆連過來，和每張表一共幾筆（不重複算）。 */
 export interface LinkCounts { each: number[]; tables: { table: string; total: number }[] }
 
-export interface DeletedRow { id: string; label: string | null; deletedAt: string }
+export interface DeletedRow { id: string; label: string | null; deletedAt: string; /** 別人刪除的才有；只有管理者看得到。 */ by?: string }
 
 /** 一次可以復原的修改。套用後會得到另一個 Change，用來還原。 */
 export interface Change {
@@ -754,6 +768,8 @@ export interface ImportResult {
     added: number; updated: number; same: number
     /** 格式不符，所以保留原本內容的格數。 */
     kept: number
+    /** 檔案裡整筆都一樣、只留一筆的，拿掉了幾筆。 */
+    repeated?: number
     /** 表格裡有、檔案裡沒有的筆數；不會動到。 */
     untouched: number
     /** 其中幾筆的名稱，讓人知道是誰。 */
@@ -767,7 +783,11 @@ export interface ImportResult {
     doubts?: { at: number; fields: string[] }[]
     /** 只有檢查時有：要新增的裡面，表裡已經有很像的。 */
     alike?: { at: number; name: string }[]
+    /** 只有檢查時有：每一列要更新的那一筆當時的樣子，寫入時送回來，才知道看過之後有沒有被別人改過。 */
+    seen?: Record<number, string>
   }
+  /** 看過之後又被別人改過、新增或刪掉的是檔案裡的哪幾列；有的話什麼都沒有寫入。 */
+  moved?: number[]
   /** 筆數太多時不能一次復原，就沒有這個欄位。 */
   undo?: Change | null
 }
@@ -801,6 +821,8 @@ export interface ConnectPreview {
   several: number
   /** 能不能把沒有的直接加到對方那張表。 */
   canAdd: boolean
+  /** 兩邊都有的欄位（例如部門），自己填的和對方的有幾筆不一樣。 */
+  twins: { field: string; differ: number; samples: { name: string; mine: string; theirs: string | null }[] }[]
 }
 /** 這一欄打的內容，大多已經在另一張表裡；values 是不同的內容有幾個。 */
 export interface ConnectSuggestion { field: string; to: string; values: number; found: number; example: string; /** 一格裡寫了好幾個。 */ many?: boolean }
@@ -964,6 +986,22 @@ export interface SuspectItem {
   /** spelling：現在的寫法，以及建議的寫法有幾筆。 */
   from?: string
   count?: number
+}
+
+/** AI 對一項可疑的資料提的建議：改成什麼、覺得是對的，或看不出來要問人。labels 是連結欄位的編號對應名稱。 */
+export interface Suggestion {
+  key: string; by: string; do: 'fix' | 'right' | 'ask'
+  field?: string; value?: CellValue; labels?: FieldEdit['labels']
+  /** 重複的那一組裡，要改的是哪一筆。 */
+  row?: string
+  /** 依據；ask 是要問的話。 */
+  basis: string
+  /** 依據在哪幾筆，讓人打開核對；看不到的不列。 */
+  see: { table: string; id: string; name: string }[]
+  /** 依據的那幾筆裡找不到建議的內容。 */
+  unseen?: boolean
+  /** 依據寫的是另一個編號。 */
+  stray?: string
 }
 
 /** 別人在 since 之後改了什麼，每張表一項；at 是查的時間，看完後從這裡接著算。 */

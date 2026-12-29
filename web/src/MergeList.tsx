@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { normalizeCell } from '../../shared/csv.ts'
 import type { ImportResult, Table } from '../../shared/types.ts'
 import { display, rowTitle } from './format.ts'
 
@@ -28,6 +29,11 @@ export function MergeList({ table, match, merge, cell, skip, onSkip }: { table: 
 
   const field = (name: string) => table.fields.find((x) => x.name === name)!
   const strange = (c: (typeof changes)[number], f: string) => ['text', 'number'].includes(field(f).kind) && odd(String(c.row.values[f] ?? ''), cell(c.at, f))
+  /** 和原本的內容用同樣的寫法，才看得出改了什麼：115/11/1 寫成 2026/11/01。 */
+  const read = (at: number, f: string) => {
+    const { kind } = field(f), v = cell(at, f)
+    return ['date', 'number'].includes(kind) ? display(field(f), { id: null, labels: {}, values: { [f]: normalizeCell(v, kind) } }) || v : v
+  }
   const words = text.trim().toLowerCase()
   const has = (at: number, ...more: string[]) => !words || [...table.fields.map((f) => cell(at, f.name)), ...more].some((s) => s.toLowerCase().includes(words))
   // 看起來不對的排最前面，才不會埋在後面。
@@ -35,7 +41,7 @@ export function MergeList({ table, match, merge, cell, skip, onSkip }: { table: 
   const near = new Map(alike.map((a) => [a.at, a.name]))
   const off = new Set(changes.filter((c) => c.fields.some((f) => strange(c, f)) && !apart.has(c.at)))
   const rank = (c: (typeof changes)[number]) => (apart.has(c.at) ? 2 : off.has(c) ? 1 : 0)
-  const listed = changes.filter((c) => (only === null || c.fields.includes(only)) && has(c.at, rowTitle(table.labelField, c.row), ...c.fields.map((f) => display(field(f), c.row))))
+  const listed = changes.filter((c) => (only === null || c.fields.includes(only)) && has(c.at, rowTitle(table, c.row), ...c.fields.map((f) => display(field(f), c.row))))
     .toSorted((a, b) => rank(b) - rank(a))
   const added = fresh.filter((at) => has(at))
   const toggle = (at: number) => onSkip(skip.includes(at) ? skip.filter((x) => x !== at) : [...skip, at])
@@ -58,10 +64,10 @@ export function MergeList({ table, match, merge, cell, skip, onSkip }: { table: 
         </p>}
         <ul>{shown(listed).map((c) => {
           const { at, row, fields } = c
-          const name = rowTitle(table.labelField, row)
+          const name = rowTitle(table, row)
           return <li key={at} data-off={skip.includes(at)}><label>{pick(at, name)}<span><strong>{name}</strong>{match && match !== table.labelField && <span className="edit key">{cell(at, match)}</span>}{fields.map((f) => {
             const old = display(field(f), row)
-            return <span key={f} className="edit">{f} {old ? <del>{old}</del> : <small>原本空白</small>} → <b data-odd={strange(c, f)}>{cell(at, f)}</b>{strange(c, f) && <span className="odd"> 差很多</span>}</span>
+            return <span key={f} className="edit">{f} {old ? <del>{old}</del> : <small>原本空白</small>} → <b data-odd={strange(c, f)}>{read(at, f)}</b>{strange(c, f) && <span className="odd"> 差很多</span>}</span>
           })}</span></label></li>
         })}</ul>
         {rest(listed.length)}
@@ -72,7 +78,7 @@ export function MergeList({ table, match, merge, cell, skip, onSkip }: { table: 
         {alike.length > 0 && <p className="notice warn" role="status"><strong>其中 {alike.length.toLocaleString()} 筆，表裡已經有很像的</strong>，排在最前面。其實是同一筆的話，把勾拿掉。</p>}
         <ul>{shown(added).map((at) => {
           const name = named(at)
-          return <li key={at} data-off={skip.includes(at)}><label>{pick(at, name)}<span><strong>{name}</strong>{near.has(at) && <span className="edit">表裡有很像的「<b>{near.get(at)}</b>」</span>}{table.fields.filter((f) => f.name !== table.labelField && cell(at, f.name) && cell(at, f.name) !== name).slice(0, 4).map((f) => <span key={f.name} className="edit">{f.name} {cell(at, f.name)}</span>)}</span></label></li>
+          return <li key={at} data-off={skip.includes(at)}><label>{pick(at, name)}<span><strong>{name}</strong>{near.has(at) && <span className="edit">表裡有很像的「<b>{near.get(at)}</b>」</span>}{table.fields.filter((f) => f.name !== table.labelField && cell(at, f.name) && cell(at, f.name) !== name).slice(0, 4).map((f) => <span key={f.name} className="edit">{f.name} {read(at, f.name)}</span>)}</span></label></li>
         })}</ul>
         {rest(added.length)}
         {merge.added > fresh.length && <p className="hint">只列出前 {fresh.length.toLocaleString()} 筆，其他的也會新增。</p>}

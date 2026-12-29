@@ -65,7 +65,10 @@ export async function matchTables(db: Db, cat: Catalog, rows: string[][], headed
     const repeats = !coded && named.length > 3 && new Set(named).size < named.length * 0.7
     // 一筆都沒見過，欄位名稱又大多不同，只是剛好長得像。
     const stranger = !!head && !n && head.filter((h, i) => map[i] && sameName(h, map[i]!, table) === 3).length < width / 2
-    return { table: table.name, map, known: n, score: fitness(map, n, Math.max(1, body.length), table) * (repeats ? 0.5 : stranger ? 0.8 : 1) }
+    // 只貼了編號和一個新的數字（盤點、抄表），編號大多在表裡，就是要更新這張表。
+    const codes = coded ? Math.max(...map.map((f, i) => (f && i !== label && new Set(folded[i]).size === folded[i]!.length ? Math.round(seen(i, f) * folded[i]!.length) : 0))) : 0
+    const known = codes >= 3 && codes >= body.length * 0.7 && map.filter(Boolean).length * 2 >= width ? Math.max(n, codes) : n
+    return { table: table.name, map, known, score: fitness(map, known, Math.max(1, body.length), table) * (repeats ? 0.5 : stranger ? 0.8 : 1) }
   }).sort((a, b) => b.score - a.score)
   return { headed: hasHead, tables }
 }
