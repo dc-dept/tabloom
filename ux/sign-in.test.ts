@@ -49,7 +49,8 @@ beforeAll(async () => {
   browser = await launch()
   world = await newWorld({ port, oidc: { issuer: `${KEYCLOAK}/realms/${REALM}`, clientId: 'tabloom', clientSecret: 'made-up-secret' } })
 }, 60_000)
-afterAll(async () => { await world?.close(); await browser?.close() })
+// 先關瀏覽器：它先連好、還沒用到的連線會讓伺服器等很久才關得掉。
+afterAll(async () => { await browser?.close(); await world?.close() }, 60_000)
 
 const newPage = async () => (await browser.newContext({ locale: 'zh-TW' })).newPage()
 async function signIn(page: Page, username: string, from = world.origin) {
