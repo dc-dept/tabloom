@@ -380,7 +380,7 @@ test('每一個資料庫的 API 都有試到', () => {
 
 /** 和資料庫無關的 API：誰能用。admin 是只有系統管理員，me 是登入的人，open 是還沒登入也能用，key 是只認金鑰，登入了也不能用（內容見 data.test.ts）。 */
 const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
-  'GET /api/me': ['open'], 'POST /api/login': ['open'], 'GET /api/auth/oidc/login': ['open'],
+  'GET /api/me': ['open'], 'PUT /api/me/display': ['me', { mode: 'dark', size: 100, density: 'normal', theme: null }], 'PUT /api/brand': ['admin', { name: '', color: null, logo: null }], 'POST /api/login': ['open'], 'GET /api/auth/oidc/login': ['open'],
   'GET /api/backup': ['admin'], 'PUT /api/backup': ['admin'],
   'GET /health': ['open'], 'POST /api/auth/launch': ['open'], 'POST /api/invite/check': ['open'], 'POST /api/invite/accept': ['open'],
   'GET /api/users': ['admin'], 'POST /api/users/invite': ['admin', { email: 'owner@example.com', admin: true }], 'PATCH /api/users/:id': ['admin', { active: false }],

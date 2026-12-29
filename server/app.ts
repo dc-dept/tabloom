@@ -52,6 +52,8 @@ import { adviceKey, markFilters, seesAll, type DiagramPlaces, type LinkBack, typ
 import { Pins, read as readPins } from './pins.ts'
 import { Reports } from './reports.ts'
 import { Prefs } from './prefs.ts'
+import { readBrand, saveBrand, saveDisplay } from './brand.ts'
+import { BRAND_NAME, LOGO_LENGTH, LOGO_PATTERN, SIZES, THEMES, type Brand, type Display } from '../shared/theme.ts'
 import { Trash, tableOid } from './trash.ts'
 import { Usage } from './usage.ts'
 import { Teams, type Post } from './teams.ts'
@@ -290,7 +292,13 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
   const adminOnly = async (req: FastifyRequest) => { if (!req.me!.admin) throw new UserError('只有管理員可以執行這個動作。', 403) }
 
-  app.get('/api/me', { config: open }, async (req) => ({ me: req.me, companySignIn: oidc !== null || platform !== null }))
+  app.get('/api/me', { config: open }, async (req) => ({ me: req.me, companySignIn: oidc !== null || platform !== null, brand: await readBrand(pool) }))
+
+  app.put<{ Body: Display }>('/api/me/display', { schema: { body: object({ mode: { type: 'string', enum: ['auto', 'light', 'dark'] }, size: { type: 'integer', enum: SIZES }, density: { type: 'string', enum: ['compact', 'normal', 'roomy'] }, theme: { enum: [null, ...Object.keys(THEMES)] } }, ['mode', 'size', 'density', 'theme']) } },
+    async (req) => { await saveDisplay(pool, req.me!.id, req.body); return {} })
+
+  app.put<{ Body: Brand }>('/api/brand', { preHandler: adminOnly, schema: { body: object({ name: { type: 'string', maxLength: BRAND_NAME }, color: { anyOf: [{ type: 'string', pattern: '^#[0-9a-f]{6}$' }, { type: 'null' }] }, logo: { anyOf: [{ type: 'string', maxLength: LOGO_LENGTH, pattern: LOGO_PATTERN }, { type: 'null' }] } }, ['name', 'color', 'logo']) } },
+    async (req) => { await saveBrand(pool, req.body); return {} })
 
   app.post<{ Body: { email: string; password: string } }>('/api/login',
     { config: open, schema: { body: object({ email: name, password: secretText }, ['email', 'password']) } },

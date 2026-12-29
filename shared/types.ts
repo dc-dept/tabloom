@@ -1,5 +1,7 @@
 // 前後端共用的型別與欄位規則。
 
+import type { Display } from './theme.ts'
+
 export type FieldKind =
   | 'text' | 'longtext' | 'number' | 'checkbox' | 'date' | 'datetime' | 'select' | 'multi' | 'person' | 'link'
   /** 連到好幾筆：編號用換行隔開，和複選一樣。 */
@@ -448,8 +450,8 @@ export interface SavedQuestion { table: string; text: string }
 
 export type SslMode = 'verify' | 'require' | 'disable'
 
-export interface Me { id: string; email: string; admin: boolean; /** 這個應用程式在平台上的負責人。 */ owner?: true }
-export interface User extends Omit<Me, 'owner'> { active: boolean }
+export interface Me { id: string; email: string; admin: boolean; display: Display; /** 這個應用程式在平台上的負責人。 */ owner?: true }
+export interface User extends Omit<Me, 'owner' | 'display'> { active: boolean }
 
 export interface Database {
   id: string

@@ -4,6 +4,7 @@ import type {
   Numbering, PastQuery, PastTable, Report, Table,
 } from '../../shared/types.ts'
 
+import type { Brand, Display } from '../../shared/theme.ts'
 import { sessionHeader, startSession } from './hosted.ts'
 import { Unreachable } from './unsaved.ts'
 import type { UsageReport } from '../../shared/usage.ts'
@@ -81,7 +82,9 @@ export interface NewDatabase {
 
 /** 帳號與資料庫連線。 */
 export const account = {
-  me: () => request<{ me: Me | null; companySignIn: boolean }>('GET', '/me'),
+  me: () => request<{ me: Me | null; companySignIn: boolean; brand: Brand }>('GET', '/me'),
+  saveDisplay: (display: Display) => request('PUT', '/me/display', display),
+  saveBrand: (brand: Brand) => request('PUT', '/brand', brand),
   login: (email: string, password: string) => request<{ me: Me | null }>('POST', '/login', { email, password }).then((r) => r.me),
   /** 整個資料庫的備份；只有平台的負責人能用。 */
   backup: () => request<Blob>('GET', '/backup'),

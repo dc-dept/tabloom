@@ -21,6 +21,8 @@ import { Todo } from './Todo.tsx'
 import { useWeek } from './Weekly.tsx'
 import { Find } from './Find.tsx'
 import { Home } from './Home.tsx'
+import { BrandDialog, DisplayDialog } from './LooksDialogs.tsx'
+import { show } from './theme.ts'
 import { ReportCount } from './Reports.tsx'
 import { FilledForms, GuestForm } from './FormView.tsx'
 import { MyEmail } from './marks.ts'
@@ -36,7 +38,7 @@ import { LinkedTables } from './ValueInput.tsx'
 import { FeedbackDialog, UsageDialog } from './UsageDialog.tsx'
 import { used, useUsage } from './usage.ts'
 import { setWelcomed, Welcome, welcomed } from './Welcome.tsx'
-import { Dialog, Logo, MenuItem, Popover } from './ui.tsx'
+import { BrandMark, Dialog, MenuItem, Popover } from './ui.tsx'
 
 // 票只能用一次，所以在畫面開始前就取出並登入。
 const ticket = takeTicket()
@@ -50,6 +52,7 @@ export function App() {
   const last = useRef<string>(undefined)
   const setMe = useCallback((user: Me | null) => {
     if (user && user.id !== last.current) { last.current = user.id; forgetAll(); draftsFor(user.id) }
+    if (user) show({ display: user.display })
     setUser(user)
   }, [])
   const [company, setCompany] = useState(false)
@@ -59,9 +62,10 @@ export function App() {
   useEffect(() => {
     if (hosted) {
       setCompany(true)
+      account.me().then((r) => show({ brand: r.brand }), () => {})
       if (entering) entering.then(setMe, (e: Error) => { setRefused(e.message); setMe(null) })
       else setMe(null)
-    } else account.me().then((r) => { setCompany(r.companySignIn); setMe(r.me) }, (e: Error) => setError(e.message))
+    } else account.me().then((r) => { show({ brand: r.brand }); setCompany(r.companySignIn); setMe(r.me) }, (e: Error) => setError(e.message))
     const signedOut = () => setMe(null)
     addEventListener(SIGNED_OUT, signedOut)
     return () => removeEventListener(SIGNED_OUT, signedOut)
@@ -79,7 +83,7 @@ export function App() {
   return <Workspace key={me.id} me={me} company={company} onSignOut={() => setMe(null)} />
 }
 
-type Modal = 'backup' | 'feedback' | 'usage' | 'add' | 'members' | 'credentials' | 'accounts' | 'myKeys' | 'rename' | 'remove' | 'users' | 'newTable' | 'plan' | 'import'
+type Modal = 'display' | 'brand' | 'backup' | 'feedback' | 'usage' | 'add' | 'members' | 'credentials' | 'accounts' | 'myKeys' | 'rename' | 'remove' | 'users' | 'newTable' | 'plan' | 'import'
 
 function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSignOut: () => void }) {
   const place = usePlace()
@@ -252,7 +256,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
       <div className="app" data-help={help}>
         <div className="topbar">{databases?.length === 0 ? !hosted && <button className="link" onClick={signOut}>登出 {me.email}</button> : <button onClick={() => setListOpen(true)}>☰ 所有表格</button>}{helpButton}</div>
         <nav className="sidebar" aria-label="資料庫與表格" data-open={listOpen && databases?.length !== 0}>
-          <div className="brand"><Logo /> tabloom{helpButton}{table && <button className="icon" aria-label="關閉清單" onClick={() => setListOpen(false)}>✕</button>}</div>
+          <div className="brand"><BrandMark />{helpButton}{table && <button className="icon" aria-label="關閉清單" onClick={() => setListOpen(false)}>✕</button>}</div>
           {database && (
             <div className="database anchor">
               <select aria-label="資料庫" value={id} onChange={(e) => go(e.target.value)}>
@@ -293,9 +297,11 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           {ready && !!current?.tables.length && <button className="link" onClick={() => setModal('myKeys')}>{aiUsed ? '我的 AI 做了什麼' : '＋ 讓我的 AI 幫忙'}</button>}
           <div className="account">
             <span className="ellipsis hint" title={me.email}>{me.email}</span>
+            <button className="link" onClick={() => setModal('display')}>顯示方式</button>
             <button className="link" onClick={() => setModal('feedback')}>給意見</button>
             {me.admin && <button className="link" onClick={() => setModal('users')}>使用者</button>}
             {me.admin && <button className="link" onClick={() => setModal('usage')}>使用狀況</button>}
+            {me.admin && <button className="link" onClick={() => setModal('brand')}>公司風格</button>}
             {hosted?.backup && me.owner && <button className="link" onClick={() => setModal('backup')}>備份</button>}
             {!hosted && <button className="link" onClick={signOut}>登出</button>}
           </div>
@@ -355,6 +361,8 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
         </main>
         {help && current && <Help database={database!} table={table} canCreate={current.canCreateTables} admin={me.admin} small={small} onExpand={() => setSmall(false)} onPoint={point} onOpen={openFromHelp} onClose={() => setHelp(false)} />}
         {modal === 'add' && <AddDatabaseDialog onClose={close} onAdded={async (d) => { await reloadDatabases(); go(d.id) }} />}
+        {modal === 'display' && <DisplayDialog onClose={close} />}
+        {modal === 'brand' && <BrandDialog onClose={close} />}
         {modal === 'feedback' && <FeedbackDialog onClose={close} />}
         {modal === 'usage' && <UsageDialog onClose={close} />}
         {modal === 'backup' && <BackupDialog onClose={close} />}

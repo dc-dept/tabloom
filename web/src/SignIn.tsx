@@ -3,12 +3,12 @@ import type { Me } from '../../shared/types.ts'
 import { account } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { hosted, reload } from './hosted.ts'
-import { Logo } from './ui.tsx'
+import { BrandMark } from './ui.tsx'
 
 function Card({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="sign-in">
-      <div className="brand"><Logo /> tabloom</div>
+      <div className="brand"><BrandMark /></div>
       <h1>{title}</h1>
       {children}
     </div>

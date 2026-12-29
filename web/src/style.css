@@ -5,9 +5,12 @@
   --line: light-dark(#dce3e3, #2e3839);
   --text: light-dark(#1a2425, #e4eaea);
   --muted: light-dark(#5b6a6b, #97a5a6);
-  --accent: light-dark(#0f766e, #4fc3b8);
-  --on-accent: light-dark(#ffffff, #06201e);
-  --accent-soft: light-dark(#dff1ef, #17393a);
+  /* 主題色由 theme.ts 換成別的；沒有換時用後面的。 */
+  --accent: light-dark(var(--accent-light, #0f766e), var(--accent-dark, #4fc3b8));
+  --on-accent: light-dark(var(--on-accent-light, #ffffff), var(--on-accent-dark, #06201e));
+  --accent-soft: light-dark(var(--accent-soft-light, #dff1ef), var(--accent-soft-dark, #17393a));
+  /* 字的大小的倍數、每一列多高、按鈕上下留多少。 */
+  --fs: 1; --row: 36px; --pad: 5px;
   --weft: light-dark(#d97706, #f0a13c);
   --danger: light-dark(#b42318, #ff8f82);
   --danger-soft: light-dark(#fdecea, #41201d);
@@ -17,6 +20,12 @@
   color: var(--text);
   background: var(--bg);
 }
+:root[data-mode=light] { color-scheme: light; }
+:root[data-mode=dark] { color-scheme: dark; }
+:root[data-density=compact] { --row: 28px; --pad: 2px; }
+:root[data-density=roomy] { --row: 46px; --pad: 9px; }
+/* 印在紙上的一律是淺色、標準大小。 */
+@media print { :root:root { color-scheme: light; --fs: 1 !important; } }
 * { box-sizing: border-box; }
 body { margin: 0; }
 h1, h2, h3, p, ul { margin: 0; padding: 0; }
@@ -28,7 +37,7 @@ h3 { font-size: 13px; font-weight: 600; color: var(--muted); }
 
 button, input, select, textarea { font: inherit; color: inherit; }
 button {
-  padding: 5px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); cursor: pointer; white-space: nowrap;
+  padding: var(--pad) 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); cursor: pointer; white-space: nowrap;
 }
 button:hover:not(:disabled) { background: var(--panel); }
 button:disabled { opacity: .5; cursor: default; }
@@ -55,13 +64,13 @@ textarea { resize: vertical; }
 p.error { max-height: 40vh; overflow-y: auto; scroll-margin-bottom: 90px; }
 .anchor { position: relative; }
 
-.app { display: grid; grid-template-columns: 208px minmax(0, 1fr); height: 100dvh; }
+.app { display: grid; grid-template-columns: calc(208px * var(--fs)) minmax(0, 1fr); height: 100dvh; }
 .sidebar { display: flex; flex-direction: column; gap: 10px; padding: 14px 10px; background: var(--panel); border-right: 1px solid var(--line); overflow: auto; }
 .topbar, .sidebar .brand .icon { display: none; }
 .brand { display: flex; align-items: center; gap: 9px; padding: 0 8px 6px; font-size: 17px; font-weight: 700; letter-spacing: -.01em; }
 .warp { stroke: var(--accent); }
 .weft { stroke: var(--weft); }
-.sidebar li button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 7px 10px; }
+.sidebar li button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: calc(var(--pad) + 2px) 10px; }
 .sidebar li button:hover { background: var(--line); }
 .sidebar li button[aria-current] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .reminders { padding-bottom: 8px; border-bottom: 1px solid var(--line); }
@@ -201,9 +210,9 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .content { flex: 1; display: flex; min-height: 0; border-top: 1px solid var(--line); }
 .grid { flex: 1; min-width: 0; overflow: auto; outline: none; }
 .grid table { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: max-content; margin-right: var(--spare, 0); }
-.grid th, .grid td { height: 36px; padding: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.grid th, .grid td { height: calc(var(--row) * var(--fs)); padding: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .grid th { position: sticky; top: 0; z-index: 3; background: var(--panel); font-weight: 600; text-align: left; }
-.grid th button { display: flex; align-items: center; gap: 7px; width: 100%; height: 35px; padding: 0 10px; border: 0; border-radius: 0; background: none; }
+.grid th button { display: flex; align-items: center; gap: 7px; width: 100%; height: calc(var(--row) * var(--fs) - 1px); padding: 0 10px; border: 0; border-radius: 0; background: none; }
 .grid th .noted { flex: none; color: var(--accent); font-size: 12px; }
 .menu .note { max-width: 260px; margin: 0; padding: 6px 12px 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .grid th .caret { margin-left: auto; flex: none; color: var(--muted); font-size: 10px; }
@@ -798,7 +807,7 @@ legend { padding: 0 0 5px; color: var(--muted); }
 .grid td.total:has(select:focus-visible) { box-shadow: inset 0 0 0 2px var(--accent); }
 .total .calc { visibility: hidden; }
 .total[data-kind=number] .calc, .total:hover .calc { visibility: visible; }
-.grid { scroll-padding: 36px 0 37px 108px; }
+.grid { scroll-padding: calc(var(--row) * var(--fs)) 0 calc(var(--row) * var(--fs) + 1px) 108px; }
 /* 往右捲時留住第一欄（與姓名），才知道每一列是誰。窄螢幕放不下，就不固定。 */
 @media (min-width: 800px) {
   .grid { scroll-padding-left: calc(108px + var(--first)); }
@@ -909,7 +918,7 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 .audience .people { display: grid; gap: 4px; width: 100%; max-height: 150px; overflow: auto; }
 
 /* 怎麼用：放在旁邊，可以邊看邊做。 */
-.app[data-help=true] { grid-template-columns: 208px minmax(0, 1fr) 300px; }
+.app[data-help=true] { grid-template-columns: calc(208px * var(--fs)) minmax(0, 1fr) calc(300px * var(--fs)); }
 .help { overflow: auto; padding: 14px 16px 24px; border-left: 1px solid var(--line); background: var(--panel); }
 .help header { display: flex; align-items: center; justify-content: space-between; }
 /* 只有手機縮到下面時才需要。 */
@@ -1426,3 +1435,22 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 /* 位子不夠兩個都放；同事說要改的比較急，上週的整理打開就看得到。 */
 .find-button:has(.count) .week-new { display: none; }
 .handing { display: grid; gap: 6px; margin: 14px 0; padding-left: 20px; }
+
+/* 顯示方式與公司風格 */
+.brand img { flex: none; max-width: 120px; height: 24px; object-fit: contain; }
+.look-choices { margin: 0; padding: 0; border: 0; display: grid; gap: 6px; }
+.look-choices legend { padding: 0 0 6px; color: var(--muted); }
+.segments { display: flex; flex-wrap: wrap; gap: 6px; }
+:is(.segments, .swatches) button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+.swatches button { display: flex; align-items: center; gap: 7px; }
+.swatches i { width: 16px; height: 16px; border-radius: 50%; background: light-dark(var(--light), var(--dark)); }
+.brand-line { display: flex; align-items: end; gap: 10px; }
+.brand-line > label { flex: 1; }
+.brand-line > input[type=color] { flex: none; width: 46px; height: calc(34px * var(--fs)); padding: 3px; }
+.brand-samples { display: grid; gap: 8px; }
+.brand-sample { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.brand-sample b { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.brand-sample img { max-width: 120px; height: 24px; object-fit: contain; }
+.brand-sample span { padding: 4px 10px; border-radius: 6px; font-weight: 600; }
+.brand-sample small { margin-left: auto; }

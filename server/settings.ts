@@ -301,6 +301,14 @@ export async function ensureSettings(db: Db) {
     );
     -- 本人直接填好的新內容：[{field, value}]。維護的人按一下就照改。
     alter table tabloom.answers add column if not exists changes jsonb not null default '[]';
+    -- 每個人的顯示方式，以及全公司一致的名稱、主色與標誌（只有一列）。
+    alter table tabloom.users add column if not exists display jsonb not null default '{}';
+    create table if not exists tabloom.brand (
+      only_one boolean primary key default true check (only_one),
+      name text not null,
+      color text,
+      logo text
+    );
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)

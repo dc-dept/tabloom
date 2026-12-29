@@ -6834,3 +6834,72 @@ test('一打開就是首頁：要做的事、常用的表和常問的問題，�
     await world.close()
   }
 })
+
+test('自己選顯示方式，換一台電腦也一樣；管理員設定的公司風格每個人都看得到，登入前也是', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser)
+  const opened: Page[] = [page]
+  const look = (p: Page) => p.evaluate(() => {
+    const s = getComputedStyle(document.documentElement), px = (e: string) => parseFloat(getComputedStyle(document.querySelector(e)!).fontSize)
+    const row = document.querySelector('.grid tbody tr')
+    return { scheme: s.colorScheme, accent: s.getPropertyValue('--accent').trim(), text: px('body'), row: row ? row.getBoundingClientRect().height : 0, title: document.title }
+  })
+  try {
+    page.setDefaultTimeout(5000)
+    const before = await look(page)
+    await page.getByRole('button', { name: '顯示方式' }).click()
+    const dialog = page.locator('dialog', { hasText: '疏密' })
+    for (const name of ['深色', '特大', '寬鬆', '梅紫']) await dialog.getByRole('button', { name, exact: true }).click()
+    await dialog.getByRole('button', { name: '梅紫', pressed: true }).waitFor()
+    await dialog.getByRole('button', { name: '完成' }).click()
+    const after = await look(page)
+    expect(after.scheme).toBe('dark')
+    expect(after.accent).not.toBe(before.accent)
+    expect(after.text / before.text).toBeCloseTo(1.3, 1)
+    expect(after.row).toBeGreaterThan(before.row * 1.3)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-dark.png` })
+
+    const another = await world.open(browser, { like: page })
+    opened.push(another)
+    expect(await look(another)).toEqual(after)
+    // 紙是白的，印出來永遠是淺色、標準大小。
+    await another.emulateMedia({ media: 'print' })
+    expect(await look(another)).toMatchObject({ scheme: 'light', text: before.text })
+
+    await page.getByRole('button', { name: '公司風格' }).click()
+    const brand = page.locator('dialog', { hasText: '主色' })
+    await brand.getByLabel('名稱').fill('山海精機')
+    await brand.getByLabel('主色', { exact: true }).fill('#ff')
+    await expect(brand.getByRole('button', { name: '儲存' }).isDisabled()).resolves.toBe(true)
+    await brand.getByLabel('主色', { exact: true }).fill('#facc15')
+    await brand.getByText('這個顏色太淺').waitFor()
+    await brand.getByLabel('主色', { exact: true }).fill('#dc2626')
+    await brand.getByText('和「過期、刪除」的警示很像').waitFor()
+    await brand.getByLabel('主色', { exact: true }).fill('#1d4ed8')
+    await brand.getByLabel('標誌').setInputFiles({ name: 'logo.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><circle cx="12" cy="12" r="10" fill="#1d4ed8"/></svg>') })
+    await brand.getByRole('button', { name: '拿掉標誌' }).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-brand.png` })
+    await brand.getByRole('button', { name: '儲存' }).click()
+    await brand.waitFor({ state: 'detached' })
+    await page.locator('.sidebar').getByText('山海精機', { exact: true }).waitFor()
+    // 自己選的主題色不會被公司的主色蓋掉。
+    expect((await look(page)).accent).toBe(after.accent)
+
+    const colleague = await world.open(browser, { as: 'edit' })
+    opened.push(colleague)
+    colleague.setDefaultTimeout(5000)
+    await colleague.locator('.sidebar .brand img').waitFor()
+    const theirs = await look(colleague)
+    expect(theirs).toMatchObject({ text: before.text, title: expect.stringContaining('山海精機') })
+    expect([before.accent, after.accent]).not.toContain(theirs.accent)
+    await expect(colleague.getByRole('button', { name: '公司風格' }).count()).resolves.toBe(0)
+    if (process.env.SHOT) await colleague.screenshot({ path: `${process.env.SHOT}-colleague.png` })
+    await colleague.getByRole('button', { name: '登出' }).click()
+    await colleague.getByLabel('密碼').waitFor()
+    await colleague.getByText('山海精機', { exact: true }).waitFor()
+    if (process.env.SHOT) await colleague.screenshot({ path: `${process.env.SHOT}-signin.png` })
+  } finally {
+    for (const p of opened) await p.context().close()
+    await world.close()
+  }
+})
