@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { LastViews, Table } from '../../shared/types.ts'
+import type { DatabaseApi } from './api.ts'
 import { LOOK_AGAIN } from './fresh.ts'
 import { HOME } from './hosted.ts'
 
@@ -38,20 +40,29 @@ export const linkTo = (db: string, table: string, row: string) =>
 /** 只有代號的短連結，傳到群組裡不會是一長串 %；打開後自己找到那張表。 */
 export const viewLink = (db: string, view: string) => `${HOME}#${encodeURIComponent(db)}//${encodeURIComponent(view)}`
 
-const lastKey = (db: string, table: string) => `tabloom:view:${JSON.stringify([db, table])}`
-/** 每張表記住上次看的檢視，從側欄回來時停在同一個地方。 */
-const SEEN = 'tabloom:first-seen'
-const seen = (): string[] => { try { return JSON.parse(localStorage.getItem(SEEN) ?? '[]') as string[] } catch { return [] } }
-/** 管理者指定先看到的畫面，每個人看過一次以後，就停在自己上次看的地方。 */
-export const lastView = (db: string, table: { name: string; views: { id: string; config: { first?: boolean } }[] } | string) => {
-  const first = typeof table === 'string' ? undefined : table.views.find((v) => v.config.first)?.id
-  if (first && !seen().includes(first)) return first
-  return localStorage.getItem(lastKey(db, typeof table === 'string' ? table : table.name)) ?? undefined
-}
-export function rememberView(db: string, table: string, view: string | undefined) {
-  if (!view) return localStorage.removeItem(lastKey(db, table))
-  localStorage.setItem(lastKey(db, table), view)
-  if (!seen().includes(view)) localStorage.setItem(SEEN, JSON.stringify([...seen(), view].slice(-300)))
+// 以前記在瀏覽器，現在跟著帳號；留在共用電腦上的清掉。
+for (const key of Object.keys(localStorage)) if (/^tabloom:(recent:|view:|first-seen$)/.test(key)) localStorage.removeItem(key)
+
+/** 每張表記住上次看的檢視，從側欄回來時停在同一個地方；換一台電腦也一樣。 */
+export function useLastViews(db: string | undefined, api: Pick<DatabaseApi, 'sawView'> | null, known: Record<string, LastViews> | undefined) {
+  // 這次打開之後看過的，比剛讀到的新。
+  const here = useRef(new Map<string, LastViews>())
+  const of = (table: string): LastViews => {
+    const now = here.current.get(JSON.stringify([db, table])), before = known?.[table]
+    return { view: (now ?? before)?.view ?? null, seen: [...new Set([...before?.seen ?? [], ...now?.seen ?? []])] }
+  }
+  return {
+    /** 管理者指定先看到的畫面，每個人看過一次以後，就停在自己上次看的地方。 */
+    lastView: (table: Table) => {
+      const { view, seen } = of(table.name), first = table.views.find((v) => v.config.first)?.id
+      return (first && !seen.includes(first) ? first : view) ?? undefined
+    },
+    rememberView: (table: string, view: string | undefined) => {
+      here.current.set(JSON.stringify([db, table]), { view: view ?? null, seen: [...of(table).seen, ...(view ? [view] : [])] })
+      // 沒記到只是下次停在別的畫面，不必打擾。
+      api!.sawView(table, view ?? null).catch(() => {})
+    },
+  }
 }
 
 export function usePlace() {
