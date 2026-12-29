@@ -1457,7 +1457,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         say(merge ? `${mergeText(merge)}${also}` : `已匯入 ${r.rows.toLocaleString()} 筆${also}`, !!r.undo, linked[0] && { text: `打開「${linked[0].table}」`, href: tableHref(db, linked[0].table) })
         refresh()
       }} />}
-      {modal?.type === 'field' && <FieldDialog table={table} tables={tables} field={modal.field} naming={modal.name} connect={modal.connect} remove={modal.remove} onClose={() => setModal(null)}
+      {modal?.type === 'field' && <FieldDialog table={table} tables={tables} seen={page?.rows} field={modal.field} naming={modal.name} connect={modal.connect} remove={modal.remove} onClose={() => setModal(null)}
         // 卡片不列出空白的欄位，要另外說已經加好了。
         onDone={async (connected, released, to, back) => { if (connected) setPage(null); if (released) await api.decline(table.name, releasedKeys({ ...modal.field!, name: back?.field ?? modal.field!.name }, table.fields.filter((f) => f.lookup?.link === modal.field!.name).map((f) => f.name))).catch(() => {}); if (connected) forgetFor(db, table.name); else if (!modal.field) before.current = table.fields.map((f) => f.name); if (back) recordFor(db, table.name, { link: back }); await reload(); if (connected) say(connected, !!back, to && countIn(to.table, to.field), to && moneyIn(table) && countIn(to.table, to.field)?.text.endsWith('各有幾筆') ? countIn(to.table, to.field, true) : undefined) }}
         onRules={table.primaryKey ? (field) => setModal({ type: 'rules', field }) : null}

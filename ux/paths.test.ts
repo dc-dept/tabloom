@@ -6116,9 +6116,10 @@ test('壽星：不管哪一年生的都列出來，照幾號排，每個人的�
     const dialog = page.getByRole('dialog')
     await dialog.getByLabel('名稱').fill('祝賀訊息')
     const words = dialog.getByLabel('要寫的文字')
-    expect(await words.inputValue()).toBe('【姓名】')
+    expect(await words.inputValue()).toBe('【姓名】 生日快樂！')
     await words.fill('【姓名】 生日快樂！請到福委會領取 500 元禮券。')
-    await dialog.getByText('每一筆會寫成').waitFor()
+    // 例子是眼前的壽星，不是名冊最前面的人。
+    await dialog.getByText(`${HARDER_FACTS.born[0]!.split(' ')[0]} 生日快樂！請到福委會領取 500 元禮券。`).waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-words.png` })
     await dialog.getByRole('button', { name: '新增', exact: true }).click()
     await dialog.waitFor({ state: 'detached' })
@@ -6137,7 +6138,7 @@ test('催還通知：按欄位名稱放進文字，改了應還日期，那段�
     await page.getByRole('button', { name: '自動寫好給每個人的通知' }).click()
     const dialog = page.getByRole('dialog'), words = dialog.getByLabel('要寫的文字')
     // 先寫好一整句，不想改也能用。
-    expect(await words.inputValue()).toBe('【借用人】 您好，提醒您「【設備】」的應還日期是 【應還日期】，請記得處理。')
+    expect(await words.inputValue()).toBe('【借用人】 您好，您借的「【設備】」應該在 【應還日期】 歸還，請盡快送回，謝謝。')
     await words.fill('【借用人】 您好，')
     await words.press('End')
     await words.pressSequentially('您借的')

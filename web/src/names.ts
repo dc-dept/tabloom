@@ -133,8 +133,9 @@ export const textOf = (table: Pick<Table, 'fields' | 'labelField'>, name = ''): 
   const plain = table.fields.filter((f) => !f.primaryKey && f.kind !== 'other' && f.kind !== 'checkbox'), who = plain.find((f) => /^(姓名|名字|員工|同事|借用人|申請人|聯絡人|收件人)$/.test(f.name)) ?? plain.find((f) => /姓名|人$/.test(f.name)) ?? plain.find((f) => f.name === table.labelField) ?? plain[0]
   // 有要還、要到期的日子時，先寫好一整句，改字就能用。
   const rest = plain.filter((f) => f !== who && !f.formula), day = rest.find((f) => (f.kind === 'date' || f.kind === 'datetime') && /應|截止|到期|期限|下次|預計/.test(f.name)), what = day && (rest.find((f) => ['text', 'select', 'link'].includes(f.kind) && /設備|物品|品名|品項|項目|書名|證照|課程|名稱|合約/.test(f.name)))
-  const whole: TextPart[] = [{ text: ' 您好，' }, ...(day ? [{ text: what ? '提醒您「' : '提醒您，' }, ...(what ? [{ field: what.name }, { text: '」' }] : []), { text: `的${day.name}是 `.replace(/^的/, what ? '的' : '您的') }, { field: day.name }, { text: '，請記得處理。' }] : [])]
-  return who && { first: who.name, steps: [], needAll: true, text: { parts: [{ field: who.name }, ...(/祝|賀/.test(name) ? [] : whole)], timeZone: zone() } }
+  const back = day && /還/.test(day.name)
+  const whole: TextPart[] = back && what ? [{ text: ' 您好，您借的「' }, { field: what.name }, { text: `」應該在 ` }, { field: day.name }, { text: ' 歸還，請盡快送回，謝謝。' }] : [{ text: ' 您好，' }, ...(day ? [{ text: what ? '提醒您「' : '提醒您，' }, ...(what ? [{ field: what.name }, { text: '」' }] : []), { text: `的${day.name}是 `.replace(/^的/, what ? '的' : '您的') }, { field: day.name }, { text: '，請記得處理。' }] : [])]
+  return who && { first: who.name, steps: [], needAll: true, text: { parts: [{ field: who.name }, ...(/祝|賀/.test(name) ? (plain.some((f) => /生日|出生/.test(f.name)) ? [{ text: ' 生日快樂！' }] : []) : whole)], timeZone: zone() } }
 }
 const SPLIT_NAME = /分攤|攤提|均攤|應分/
 /** 照哪一欄的比例分攤；總數先空著。 */
