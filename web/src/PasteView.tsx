@@ -438,7 +438,8 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   const edited = fields.flatMap((f, c) => { const rows = touching(c); return rows.length ? [`「${f.name}」${rows.length.toLocaleString()} 筆${rows.length <= 5 ? `：${rows.map((p) => rowTitle(table, p.target!)).join('、')}` : ''}`] : [] })
   /** 最怕的是原本的內容被蓋掉，所以和補上空白的分開說。 */
   const over = fields.flatMap((f, c) => { const rows = asGiven.filter((p) => p.changes.includes(c) && covers(p, c)); return rows.length ? [{ name: f.name, rows }] : [] })
-  const calm = !asking && !wrong && !over.length && !odd.length && !clashes.length && !newOptions.some((l) => l.length) && !ready?.newNames.length
+  // 會蓋掉原本的那幾欄，按之前就列在上面了，不用再停一次。
+  const calm = !asking && !wrong && !odd.length && !clashes.length && !newOptions.some((l) => l.length) && !ready?.newNames.length
   useEffect(() => {
     if (going !== 'soon' || !ready || addable.length || busy || adding.busy || ((whole || changing) && !current && !big)) return
     if (calm && go) { setGoing(null); void run() } else setGoing('look')
