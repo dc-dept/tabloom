@@ -2825,14 +2825,16 @@ test('手機上內容只多出一點點時也捲得下去，不會彈回最上�
   const page = await world.open(browser, { phone: true })
   try {
     page.setDefaultTimeout(5000)
+    // 畫面剛好差一點放不下。
+    const { width, height } = page.viewportSize()!; await page.setViewportSize({ width, height: height - 46 })
     await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
     await page.getByText('搬遷', { exact: true }).first().click()
     await page.getByRole('button', { name: '時程' }).click()
     const last = page.locator('.time-row[aria-label="啟用典禮"]')
     await last.waitFor()
-    expect((await last.boundingBox())!.y).toBeGreaterThan(640)
+    expect((await last.boundingBox())!.y).toBeGreaterThan(594)
     await page.mouse.move(200, 500); await page.mouse.wheel(0, 400); await page.waitForTimeout(500)
-    expect((await last.boundingBox())!.y).toBeLessThan(620)
+    expect((await last.boundingBox())!.y).toBeLessThan(574)
   } finally { await page.context().close(); await world.close() }
 })
 
