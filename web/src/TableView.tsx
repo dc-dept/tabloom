@@ -24,7 +24,7 @@ import { Grid } from './Grid.tsx'
 import { arrivalAt, arrive, clearArrival, forgetFor, recordFor, useHistory, type Stepped } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { LookDialog } from './LookDialog.tsx'
-import { isInOut, isTotal, moneyIn, routineOf, usualRollup } from './names.ts'
+import { ENDS, isInOut, isTotal, moneyIn, routineOf, STARTS, usualRollup } from './names.ts'
 import { MarksDialog, MarksLegend } from './MarksDialog.tsx'
 import { Again, type Edit, type FollowUp, type Layout } from './layout.ts'
 import { PlanDialog } from './PlanDialog.tsx'
@@ -111,6 +111,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   const [error, setError] = useState('')
   const [modal, setModal] = useState<Modal | null>(null)
   const [menu, setMenu] = useState(false)
+  const dates = table.fields.filter((f) => f.kind === 'date' || f.kind === 'datetime'), spanned = dates.some((f) => STARTS.test(f.name)) && dates.some((f) => ENDS.test(f.name))
   const [panel, setPanel] = useState<{ row: Row | null; preset?: Record<string, CellValue>; labels?: Record<string, string | null>; showHistory?: boolean; /** 正在處理的那則回覆。 */ settle?: string; /** 打開時清單上的順序；改完重新排序或不符合篩選了，還是照這個順序看下一筆。 */ walk?: string[] } | null>(null)
   /** 剛才在單筆資料改成什麼。一筆一筆點檢時下一筆多半一樣，提最常見的那一種，不是剛好壞掉的那一筆。 */
   const [likes, setLikes] = useState<{ values: string; at: number }[]>([])
@@ -929,7 +930,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
             {adding && (
               <Popover onClose={closeAdding} className="layouts">
                 <p className="hint">同一份資料，換個方式看或填寫。</p>
-                {(Object.entries(LAYOUTS) as [ViewKind, Layout][]).map(([kind, l]) => (
+                {(Object.entries(LAYOUTS) as [ViewKind, Layout][]).toSorted(([a], [b]) => /* 有開始又有結束的，最常要的就是甘特圖。 */ (spanned ? Number(b === 'timeline') - Number(a === 'timeline') : 0)).map(([kind, l]) => (
                   <button key={kind} onClick={() => { setAdding(false); setModal({ type: 'layout', kind }) }}><strong><ViewIcon kind={kind} /><span>{l.label}</span>{l.also && `（${l.also}）`}</strong><span className="hint">{l.hint}</span></button>
                 ))}
                 {table.can.insert && <button onClick={() => { setAdding(false); setModal({ type: 'newForm' }) }}><strong><ViewIcon kind="form" />表單</strong><span className="hint">一頁一筆，讓同事照著填</span></button>}
