@@ -16,7 +16,7 @@ export function CrossDialog({ title, by, sub, unit, groups, onClose }: { title: 
   const most = heads.map((_, i) => Math.max(...rows.map((r) => r.each[i]!)))
   const lines = [[by.name, ...heads, '合計'], ...rows.map((r) => [r.name, ...r.each, r.all]), ['合計', ...sums, all]]
   const sheet = (
-    <table className="cross">
+    <table className="two-by-two">
       <thead><tr>{lines[0]!.map((h, i) => <th key={i} data-kind={i ? 'number' : undefined}>{h}</th>)}</tr></thead>
       <tbody>{rows.map((r) => <tr key={r.name}><th>{r.name}</th>{r.each.map((n, i) => <td key={i} data-kind="number">{n.toLocaleString()}</td>)}<td data-kind="number">{r.all.toLocaleString()}</td></tr>)}</tbody>
       <tfoot><tr><th>合計</th>{[...sums, all].map((n, i) => <td key={i} data-kind="number">{n.toLocaleString()}</td>)}</tr></tfoot>

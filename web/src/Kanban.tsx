@@ -2,6 +2,7 @@ import { useContext, useEffect, useRef, useState } from 'react'
 import type { Field, Row } from '../../shared/types.ts'
 import { NameDialog } from './dialogs.tsx'
 import { display, rowTitle } from './format.ts'
+import { Cell } from './Grid.tsx'
 import { holdDrag } from './hold.ts'
 import { useRows, type LayoutProps } from './layout.ts'
 import { cardColor, tint, usePaint } from './marks.ts'
@@ -95,7 +96,7 @@ function Column({ table, by, fields, query, onOpen, onAdd, option, dragging, onD
             <button className="card" {...tint(cardColor(paintRow(row)))} onClick={() => onOpen(row)}>
               <strong>{rowTitle(table, row)}</strong>
               {fields.filter((f) => f.name !== table.labelField && f.kind !== 'checkbox' && (display(f, row) || unset(f))).slice(0, 4).map((f) => (
-                <span key={f.name} className="ellipsis"><span className="hint">{f.name}</span> {display(f, row) || <span className="hint">還沒填</span>}</span>
+                <span key={f.name} className="detail"><span className="hint">{f.name}</span> {display(f, row) ? <Cell field={f} row={row} terms={[]} due={false} /> : <span className="hint">還沒填</span>}</span>
               ))}
             </button>
             {onMove && <select className="move-to" aria-label={`把「${rowTitle(table, row)}」移到`} value="" onChange={(e) => { void onMove(row, e.target.value.slice(1) || null) }}>

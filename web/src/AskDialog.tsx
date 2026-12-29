@@ -27,7 +27,9 @@ export function AskDialog({ note, table, link, onClose, onChanged, onOpenRow, on
     else if (field) api.askProgress(table.name, field).then(setProgress, (e: Error) => setError(e.message))
   }, [api, table.name, table.ask?.id, field])
   const waiting = progress?.waiting ?? []
-  const strangers = waiting.filter((p) => !p.member)
+  const strangers = waiting.filter((p) => !p.member), blind = waiting.filter((p) => p.member && p.blind)
+  const [ending, setEnding] = useState(false)
+  const unseen = blind.length > 0 && <p className="notice warn" role="status">{blind.slice(0, 5).map((p) => p.email).join('、')} {blind.length > 5 && `等 ${blind.length} 位`}看不到這張表，打不開連結。請管理者先在「邀請同事、設定權限」讓他們看得到自己的那一筆。</p>
   const start = useAction(async () => { await api.startAsk(table.name, { field, message }); await onChanged() }, () => {})
   const apply = useAction(async (list: AskProgress['fixes']) => { await onApply(list); await load() }, () => {})
   const stop = useAction(async () => { await api.stopAsk(table.name); await onChanged('已經結束，不會再請大家確認') }, onClose)
@@ -46,6 +48,7 @@ export function AskDialog({ note, table, link, onClose, onChanged, onOpenRow, on
                 {strangers.length > 0 && <p>{strangers.length === progress.total ? '他們' : `其中 ${strangers.slice(0, 5).map((p) => p.label).join('、')}${strangers.length > 5 ? `等 ${strangers.length} 位` : ''}`}都還不能使用這個資料庫，打不開連結。{onInvite ? '按下開始後，可以一次邀請他們。' : '請管理者先邀請他們。'}</p>}
               </div>
             )}
+            {unseen}
             {error && <p className="error" role="alert">{error}</p>}
             {start.error && <p className="error" role="alert">{start.error}</p>}
             <div className="actions"><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={start.busy || progress?.total === 0}>開始請大家確認</button></div>
@@ -84,16 +87,20 @@ export function AskDialog({ note, table, link, onClose, onChanged, onOpenRow, on
           )}
           {waiting.length > 0 && (
             <section><h3>還沒回覆的（{waiting.length}）</h3>
-              <p>{waiting.slice(0, 50).map((p) => `${p.label}${p.member || strangers.length === waiting.length ? '' : '（還沒邀請）'}`).join('、')}{waiting.length > 50 && `，還有 ${waiting.length - 50} 位`}</p>
+              <p>{waiting.slice(0, 50).map((p) => `${p.label}${p.member || strangers.length === waiting.length ? '' : '（還沒邀請）'}${p.blind ? '（看不到這張表）' : ''}`).join('、')}{waiting.length > 50 && `，還有 ${waiting.length - 50} 位`}</p>
               {strangers.length > 0 && <p className="hint">{strangers.length === waiting.length ? '他們' : `還沒邀請的 ${strangers.length} 位`}還不能使用這個資料庫，打不開連結。{onInvite ? '' : '請管理者先邀請他們。'}</p>}
-              {strangers.length > 0 && onInvite && <button onClick={() => onInvite(strangers.map((p) => p.email))}>一次邀請這 {strangers.length} 位，只給看這張表</button>}</section>
+              {strangers.length > 0 && onInvite && <button onClick={() => onInvite(strangers.map((p) => p.email))}>一次邀請這 {strangers.length} 位，只給看這張表</button>}
+              {unseen}</section>
           )}
           {unknown > 0 && <p className="hint">有 {unknown} 筆沒有填「{table.ask.field}」，不知道要問誰。</p>}
         </>
       )}
       <p className="hint">結束後不會再提醒大家，這次的回覆也會清掉；表格裡的資料都不變。</p>
       {stop.error && <p className="error" role="alert">{stop.error}</p>}
-      <div className="actions"><button className="danger-text" disabled={stop.busy} onClick={stop.run}>結束這次確認</button><button className="primary" onClick={onClose}>關閉</button></div>
+      {ending ? (
+        <div className="actions" role="alert"><span>{fixes.length > 0 ? `還有 ${fixes.length} 筆要修改的沒處理。` : waiting.length > 0 ? `還有 ${waiting.length} 位沒回覆。` : ''}結束後回覆就清掉了，不能復原。</span>
+          <button type="button" onClick={() => setEnding(false)}>先不要</button><button className="danger" disabled={stop.busy} onClick={stop.run}>結束並清掉回覆</button></div>
+      ) : <div className="actions"><button className="danger-text" disabled={stop.busy} onClick={() => (progress && total > waiting.length ? setEnding(true) : stop.run())}>結束這次確認</button><button className="primary" onClick={onClose}>關閉</button></div>}
     </Dialog>
   )
 }

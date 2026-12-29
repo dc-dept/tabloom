@@ -5,7 +5,7 @@ import { useRows, type LayoutProps } from './layout.ts'
 import { cardColor, tint, usePaint } from './marks.ts'
 import { Cell } from './Grid.tsx'
 import { usePhone } from './phone.ts'
-import { Photo } from './pictures.tsx'
+import { At, Photo } from './pictures.tsx'
 
 const STEP = 48
 /** 沒有挑過要放什麼時，只放前面幾項。 */
@@ -42,7 +42,7 @@ export function Gallery(props: Omit<LayoutProps, 'by'> & { by?: LayoutProps['by'
           return (
             <li key={row.id}>
               <button className="card" {...tint(cardColor(paintRow(row)))} onClick={() => onOpen(row)}>
-                {by && <Picture key={String(row.values[by.name])} value={by.kind === 'image' ? String(row.values[by.name] ?? '') : linkOf(by, row.values[by.name]) ?? ''} title={title} now={!!paper} />}
+                {by && <At table={table.name} row={row.id}><Picture key={String(row.values[by.name])} value={by.kind === 'image' ? String(row.values[by.name] ?? '') : linkOf(by, row.values[by.name]) ?? ''} title={title} now={!!paper} /></At>}
                 <strong>{title}</strong>
                 {shown.map((f) => (
                   <span key={f.name} className="detail"><span className="hint">{f.name}</span> {f.kind === 'checkbox' ? '是' : <Cell field={f} row={row} terms={[]} due={false} />}</span>
@@ -62,7 +62,7 @@ export function Gallery(props: Omit<LayoutProps, 'by'> & { by?: LayoutProps['by'
 
 function Picture({ value, title, now }: { value: string; title: string; /** 列印時馬上讀，不等捲到。 */ now: boolean }) {
   return (
-    <span className="photo">
+    <span className="photo" data-none={!value || undefined}>
       {isPictureValue(value) ? <Photo value={value} now={now} /> : <span className="no-picture" data-none={!value || undefined}>{value ? [...title][0] : '還沒有照片'}</span>}
     </span>
   )

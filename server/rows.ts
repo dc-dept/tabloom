@@ -1,5 +1,6 @@
 import pg from 'pg'
 import { CODE_NAME, csvLine } from '../shared/csv.ts'
+import { FILE_REF, FILES_VALUE } from '../shared/files.ts'
 import { PICTURE_VALUE } from '../shared/pictures.ts'
 import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, annualMonth, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Formula, type Filter, type Group, type GroupPath, type Numbering, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals, type LinkCounts } from '../shared/types.ts'
 import { groupBy } from '../shared/spread.ts'
@@ -138,6 +139,8 @@ export function textExpr(cat: Catalog, table: Table, f: Field, row = 'r'): strin
   if (f.via) return linkNames(cat, table, f, row, `'、'`)
   const col = valueExpr(cat, table, f, row)
   if (f.kind === 'multi') return `array_to_string(${col}, '、')`
+  // 找的、排的與下載的都是檔名。
+  if (f.kind === 'file') return `replace(regexp_replace(${col}, '${FILE_REF}', '', 'g'), E'\\n', '、')`
   return f.kind === 'link' ? linkedName(cat, f, col) : `${col}::text`
 }
 
@@ -787,7 +790,7 @@ export async function saveCells(db: Db, cat: Catalog, table: Table, rows: { id: 
 export const oddValue = (f: Field, value: string) =>
   (f.kind === 'number' ? /^\s*[-+]?(nan|inf(inity)?)\s*$/i : /^date/.test(f.kind) ? /^\s*(\d{5,}|[-+]?infinity)/i : /(?!)/).test(value)
 const EXAMPLE: Partial<Record<Field['kind'], [RegExp, string]>> = {
-  image: [new RegExp(PICTURE_VALUE), '圖片，或圖片的網址'],
+  image: [new RegExp(PICTURE_VALUE), '圖片，或圖片的網址'], file: [new RegExp(FILES_VALUE), '上傳的檔案'],
   number: [/^\s*[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?\s*$/i, '數字，例如 1200'], date: [/^\s*\d{4}[-/]\d{1,2}[-/]\d{1,2}([T ].*)?$/, '日期，例如 2025/3/1'], datetime: [/^\s*\d{4}[-/]\d{1,2}[-/]\d{1,2}([T ].*)?$/, '日期和時間，例如 2025/3/1 14:30'],
 }
 

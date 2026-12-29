@@ -12,6 +12,7 @@ export function kindFromName(name: string): EditableKind {
   if (/(備註|說明|描述|內容|地址)$/.test(name)) return 'longtext'
   if (/(標籤|專長|興趣)$/.test(name)) return 'multi'
   if (/(狀態|類別|分類|類型|等級|優先順序|部門)$/.test(name)) return 'select'
+  if (/(附件|檔案|規格書|說明書|掃描檔)$/.test(name)) return 'file'
   if (/(圖片|照片|相片|圖檔)$/.test(name)) return 'image'
   return 'text'
 }

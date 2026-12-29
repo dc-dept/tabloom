@@ -14,7 +14,7 @@ function choicesOf(f: Field, rows: Row[]): Choice[] {
   // 後來登記的多半比較新，先選那一筆的。
   const found = [...rows].sort((a, b) => Number(b.id) - Number(a.id) || 0).filter((r) => !blank(r.values[f.name])).map((r): Choice => ({ text: shown(r), value: r.values[f.name]! }))
   const all = [...new Map(found.map((c) => [String(c.value), c])).values()]
-  if (all.length < 2 || !['longtext', 'multi', 'links'].includes(f.kind)) return all
+  if (all.length < 2 || !['longtext', 'multi', 'links', 'file'].includes(f.kind)) return all
   const both = f.kind === 'longtext' ? all.map((c) => c.value).join('\n') : [...new Set(all.flatMap((c) => splitMulti(c.value)))].join('\n')
   return [{ text: '都留下', value: both }, ...all]
 }

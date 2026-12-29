@@ -30,6 +30,11 @@ const png = (size = 40) => Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex')
 const upload = async (data: Buffer, who?: string, thumb?: Buffer) =>
   (await ok<{ value: string }>('POST', at('/images'), { data: data.toString('base64'), ...(thumb && { thumb: thumb.toString('base64') }) }, who)).value
 const hashOf = (ref: string) => ref.split('/')[1]!
+/** 讀一張圖；看不到或不存在是 null。 */
+const look = async (ref: string, who?: string, spot: object = {}, small = false) => {
+  const { images: [data] } = await ok('POST', at('/images/read'), { small, images: [{ hash: hashOf(ref), ...spot }] }, who)
+  return data === null ? null : Buffer.from(data, 'base64')
+}
 const all = { match: 'all', filters: [], sorts: [], search: '', limit: 100, offset: 0 }
 const rows = async (table: string, who?: string) => (await ok('POST', at(`/tables/${table}/query`), all, who)).rows
 
@@ -75,14 +80,17 @@ test('上傳後存進格子，讀回來一模一樣；小圖另外讀', async ()
   const data = png(), thumb = png(10), ref = await upload(data, 'pedit', thumb)
   const row = await ok('POST', at('/tables/車子/rows'), { values: { 車型: '小貨車', 照片: ref } }, 'pedit')
   expect(row.values.照片).toBe(ref)
-  const big = await raw('GET', at(`/images/${hashOf(ref)}`), undefined, 'pview')
-  expect([big.statusCode, big.headers['content-type'], big.headers['x-content-type-options'], big.rawPayload.equals(data)]).toEqual([200, 'image/png', 'nosniff', true])
-  expect(big.headers['content-security-policy']).toContain('sandbox')
-  expect((await raw('GET', at(`/images/${hashOf(ref)}?small=1`))).rawPayload.equals(thumb)).toBe(true)
+  const spot = { table: '車子', row: row.id }
+  expect((await look(ref, 'pview', spot))!.equals(data)).toBe(true)
+  expect((await look(ref, 'pview', spot, true))!.equals(thumb)).toBe(true)
+  // 不知道在哪一筆，或說錯了，也找得到。
+  expect((await look(ref, 'pview'))!.equals(data)).toBe(true)
+  expect((await look(ref, 'pview', { table: '沒有這張表', row: 'x' }))!.equals(data)).toBe(true)
+  expect((await look(ref, 'pview', { table: '車子', row: '不是編號' }))!.equals(data)).toBe(true)
   // 使用者的資料庫裡只有代號，不多出別的東西。
   expect((await pool.query(`select "照片" from ${SCHEMA}."車子"`)).rows).toEqual([{ 照片: ref }])
   // 同一張再傳一次還是同一個代號，只存一份。
-  expect(await upload(data)).toBe(ref)
+  expect(await upload(data, 'owner', thumb)).toBe(ref)
   expect((await pool.query('select count(*)::int as n from tabloom.images')).rows[0].n).toBe(1)
 })
 
@@ -91,14 +99,14 @@ test('太大的、不是圖片的、不是圖片代號的都收不進來', async
   expect((await fails('POST', at('/images'), { data: Buffer.from('<svg/>').toString('base64') }))[0]).toBe(400)
   expect((await fails('POST', at('/tables/車子/rows'), { values: { 車型: 'x', 照片: '我的照片' } }))[0]).toBe(400)
   expect((await fails('POST', at('/tables/車子/rows'), { values: { 車型: 'x', 照片: 'javascript:alert(1)' } }))[0]).toBe(400)
-  expect((await fails('GET', at(`/images/${'b'.repeat(64)}`)))[0]).toBe(404)
+  expect(await look(`tabloom:image/${'b'.repeat(64)}`)).toBe(null)
 })
 
 test('只能看的人不能傳；不是成員的人連知道代號也讀不到', async () => {
   const ref = await upload(png())
   expect(await fails('POST', at('/images'), { data: png().toString('base64') }, 'pview')).toEqual([403, '你只能看，不能上傳圖片。'])
   for (const who of ['stranger', 'nobody']) {
-    expect((await raw('GET', at(`/images/${hashOf(ref)}`), undefined, who)).statusCode).toBeGreaterThanOrEqual(400)
+    expect((await raw('POST', at('/images/read'), { small: false, images: [{ hash: hashOf(ref) }] }, who)).statusCode).toBeGreaterThanOrEqual(400)
     expect((await raw('POST', at('/images'), { data: png().toString('base64') }, who)).statusCode).toBeGreaterThanOrEqual(400)
   }
 })
@@ -120,7 +128,89 @@ test('換一張以後可以復原，修改紀錄也留著原本那一張', async
   await ok('POST', at('/tables/車子/changes'), undo)
   expect(await now()).toBe(one)
   expect((await raw('GET', at(`/tables/車子/rows/${id}/history`))).body).toContain(two)
-  expect((await raw('GET', at(`/images/${hashOf(two)}`))).statusCode).toBe(200)
+  // 換掉的那一張，只有從修改紀錄打開才看得到。
+  expect(await look(two, 'pview', { table: '車子', row: id })).toBe(null)
+  expect(await look(two, 'pview', { table: '車子', row: id, past: true })).not.toBe(null)
+  expect(await look(two, 'phide', { table: '車子', row: id, past: true })).toBe(null)
+})
+
+test('看過的人記得代號，權限收回、那一筆刪除之後都打不開', async () => {
+  const ref = await upload(png(), 'pedit', png(10))
+  const { id } = await ok('POST', at('/tables/車子/rows'), { values: { 車型: '收回', 照片: ref } }, 'pedit')
+  const spot = { table: '車子', row: id }
+  const can = async (who: string) => (await Promise.all([look(ref, who, spot), look(ref, who, {}, true), look(ref, who, { ...spot, past: true })])).map((x) => x !== null)
+  expect(await can('pview')).toEqual([true, true, true])
+  // 本來就看不到那一欄的人，知道代號也一樣；回答和不存在的相同。
+  expect(await can('phide')).toEqual([false, false, false])
+  const limit = (body: object) => ok('PUT', at(`/members/${ids.pview}/limits/車子`), { match: 'all', filters: [], columns: {}, ...body })
+  await limit({ columns: { 照片: 'hide' } })
+  expect(await can('pview')).toEqual([false, false, false])
+  await limit({ filters: [{ field: '車型', op: 'is', value: '別的' }] })
+  expect(await can('pview')).toEqual([false, false, false])
+  await ok('PUT', at(`/members/${ids.pview}/limits/車子`), { match: 'all', filters: [], columns: {} })
+  expect(await can('pview')).toEqual([true, true, true])
+  await ok('POST', at('/tables/車子/changes'), { remove: [id] })
+  expect(await can('pview')).toEqual([false, false, false])
+})
+
+test('別人先傳同一張、配上不同的小圖，不會換掉你的小圖', async () => {
+  const data = png(), [fake, real] = [png(10), png(10)]
+  const theirs = await upload(data, 'phide', fake), yours = await upload(data, 'owner', real)
+  expect(theirs).not.toBe(yours)
+  await ok('POST', at('/tables/車子/rows'), { values: { 車型: '小圖', 照片: yours } })
+  expect((await look(yours, 'pview', {}, true))!.equals(real)).toBe(true)
+})
+
+test('換成圖片時整欄再檢查：接出來的、紀錄與最近刪除裡的代號都打不開；圖片換成文字再換回來可以', async () => {
+  let data = png()
+  while (!/[1-9]$/.test(hashOf(await upload(data)))) data = png()
+  const ref = await upload(data), { id } = await ok('POST', at('/tables/車子/rows'), { values: { 車型: '接', 照片: ref } })
+  await ok('PATCH', at(`/members/${ids.phide}`), { access: 'create' })
+  await ok('POST', at('/tables'), { name: '接字', fields: [{ name: '號', kind: 'text' }] }, 'phide')
+  const t = '/tables/接字', prefix = ref.slice(0, -1), last = Number(ref.at(-1))
+  await pool.query(`insert into ${SCHEMA}."接字" ("號") values ($1)`, [prefix])
+  await pool.query(`insert into ${SCHEMA}."接字" ("號") values ($1)`, [ref])
+  const image = () => raw('PATCH', at(`${t}/fields/號`), { kind: 'image', acceptLoss: 100 }, 'phide')
+  expect((await image()).statusCode).toBe(403)
+  expect(last).toBeGreaterThan(0)
+  const found = (await ok('POST', at(`${t}/query`), { match: 'all', filters: [], sorts: [], search: '', limit: 100, offset: 0 }, 'phide')).rows
+  await ok('POST', at(`${t}/changes`), { update: found.map((r: { id: string }) => ({ id: r.id, values: { 號: '好' } })) }, 'phide')
+  // 換成圖片以後，從紀錄打不開；最近刪除的那一筆也不能放回來。
+  const add = async () => { const { rows: [r] } = await pool.query<{ id: string }>(`insert into ${SCHEMA}."接字" ("號") values ($1) returning id::text`, [ref]); return r!.id }
+  const { undo } = await ok('POST', at(`${t}/changes`), { remove: [await add()] }, 'phide')
+  expect((await image()).statusCode).toBe(200)
+  for (const { id } of found) expect(await look(ref, 'phide', { table: '接字', row: id, past: true })).toBe(null)
+  expect((await raw('POST', at(`${t}/changes`), { restore: undo.restore }, 'phide')).json().error).toContain('當時是文字')
+  expect(await look(ref, 'phide')).toBe(null)
+  // 本來就是圖片的照常復原。
+  const kept = await ok('POST', at('/tables/車子/changes'), { remove: [id] })
+  await ok('POST', at('/tables/車子/changes'), { restore: kept.undo.restore })
+  expect(await look(ref, 'pview', { table: '車子', row: id })).not.toBe(null)
+
+  // 別人上傳的也換得回來。
+  await ok('POST', at('/tables'), { name: '來回', fields: [{ name: '圖', kind: 'image' }] })
+  const theirs = await upload(png(), 'pedit')
+  await ok('POST', at('/tables/來回/rows'), { values: { 圖: theirs } }, 'pedit')
+  for (const kind of ['text', 'image']) await ok('PATCH', at('/tables/來回/fields/圖'), { kind })
+  expect(await look(theirs, 'pview')).not.toBe(null)
+  await ok('POST', at('/tables/車子/changes'), { remove: [id] })
+})
+
+test('整批改回匯入：當時真的是圖片的放得回來，當時是文字的不行', async () => {
+  const theirs = await upload(png(), 'pedit'), secret = await upload(png())
+  await ok('POST', at('/tables/車子/rows'), { values: { 車型: '改回', 照片: secret } })
+  await ok('POST', at('/tables'), { name: '匯入圖', fields: [{ name: '名', kind: 'text' }, { name: '圖', kind: 'image' }] })
+  await ok('POST', at('/tables'), { name: '匯入字', fields: [{ name: '名', kind: 'text' }, { name: '圖', kind: 'text' }] }, 'phide')
+  await ok('POST', at('/tables/匯入圖/rows'), { values: { 名: '甲', 圖: theirs } }, 'pedit')
+  await pool.query(`insert into ${SCHEMA}."匯入字" ("名", "圖") values ('甲', $1)`, [secret])
+  const cover = async (table: string, who: string) => {
+    await ok('POST', at(`/tables/${table}/import`), { fields: ['名', '圖'], rows: [['甲', 'https://example.com/a.png']], check: false, acceptLoss: 0, timeZone: 'UTC', match: '名', file: '蓋掉.csv' }, who)
+    if (table === '匯入字') await ok('PATCH', at('/tables/匯入字/fields/圖'), { kind: 'image' }, who)
+    const { rows: [h] } = await pool.query<{ id: string }>(`select id::text from tabloom.history where action = 'import' order by id desc limit 1`)
+    return raw('POST', at(`/tables/${table}/history/revert`), { id: h!.id }, who)
+  }
+  expect([(await cover('匯入圖', 'owner')).statusCode, await look(theirs, 'pview') !== null]).toEqual([200, true])
+  expect([(await cover('匯入字', 'phide')).statusCode, await look(secret, 'phide')]).toEqual([403, null])
 })
 
 test('放網址的文字欄可以改成圖片，看不懂的會先說', async () => {

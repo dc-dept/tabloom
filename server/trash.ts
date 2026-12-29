@@ -1,11 +1,12 @@
 import type pg from 'pg'
-import type { CellValue, DeletedRow, Table } from '../shared/types.ts'
+import type { CellValue, DeletedRow, Row, Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { conditionOf } from './limits.ts'
 import { codeField, getRows, saveCells } from './rows.ts'
 import { Secrets } from './secrets.ts'
+import { held, refsIn } from './seen.ts'
 
 export const DAYS = 7
 
@@ -22,6 +23,8 @@ interface Payload {
   links: { table: number; attnum: number; ids: string[] }[]
   /** 連到好幾筆的配對；mine 是這筆資料在配對表格的哪一欄。 */
   pairs?: { table: number; mine: 'from' | 'to'; ids: string[] }[]
+  /** 刪除時真的放在圖片與附件欄位的代號；文字裡的不算。 */
+  refs?: string[]
   /** 攤開的欄位存在明細表的那幾筆；wide 是當時每一欄的內容，明細表不在了就放回欄位。 */
   cells?: { table: number; columns: { attnum: number; name: string }[]; rows: string[]; wide: Record<string, CellValue> }[]
 }
@@ -79,7 +82,7 @@ export class Trash {
       for (const r of rows) pairs.get(r.id)?.push({ table: oid, mine: side.mine, ids: r.ids })
     }
 
-    const cells = new Map<string, NonNullable<Payload['cells']>>(found.map((f) => [f.id, []]))
+    const cells = new Map<string, NonNullable<Payload['cells']>>(found.map((f) => [f.id, []])), refs = new Map(found.map((f) => [f.id, new Set<string>()]))
     const spread = detailsOf(table)
     const wide = new Map((spread.size ? await getRows(tx, cat, table, ids) : []).map((r) => [r.id!, r.values]))
     for (const [detail, link] of spread) {
@@ -89,14 +92,17 @@ export class Trash {
       const columns = [...await columnNames(tx, cat.ref(detail))].map(([attnum, name]) => ({ attnum, name }))
       const names = table.fields.filter((f) => f.cell?.table === detail).map((f) => f.name)
       for (const r of rows) {
+        for (const h of held(cat.table(detail), r.rows.map((x) => ({ values: JSON.parse(x) })))) refs.get(r.id)?.add(h)
         const seen = names.map((n) => [n, wide.get(r.id)?.[n] ?? null] as const).filter(([, v]) => v !== null)
         cells.get(r.id)?.push({ table: oid, columns, rows: r.rows, wide: Object.fromEntries(seen) })
       }
     }
 
+    if (table.fields.some((f) => f.kind === 'image' || f.kind === 'file')) for (const r of await getRows(tx, cat, table, ids)) for (const h of held(table, [r])) refs.get(r.id!)?.add(h)
+
     // 先存好再刪除：萬一中途失敗，最多是多一筆可以復原的紀錄，不會兩邊都沒有。
     const payloads = found.map((f) => {
-      const payload: Payload = { label: f.label, row: f.row, columns, links: links.get(f.id)!, pairs: pairs.get(f.id)!, ...(cells.get(f.id)!.length && { cells: cells.get(f.id)! }) }
+      const payload: Payload = { label: f.label, row: f.row, columns, links: links.get(f.id)!, pairs: pairs.get(f.id)!, refs: [...refs.get(f.id)!], ...(cells.get(f.id)!.length && { cells: cells.get(f.id)! }) }
       return this.#secrets.encrypt(JSON.stringify(payload), `${owner.database}/${owner.user}`)
     })
     const { rows: saved } = await this.#db.query<{ id: string }>(
@@ -259,8 +265,27 @@ export class Trash {
          select a::${cat.field(table, table.primaryKey!).pgType}, l.${side.otherKey} from unnest($1::text[], $2::text[]) as u(a, b) join ${cat.ref(side.target)} l on l.${side.otherKey}::text = u.b on conflict do nothing`,
         [pairs.map((p) => p[0]), pairs.map((p) => p[1])])
     }
+    await this.#onlyHeld(tx, cat, table, payloads, restored.map((r) => r.id), idOf)
     const deletedAt = new Map(payloads.map((p, i) => [idOf(p), rows[i]!.deleted_at]))
     return restored.map((r) => ({ id: r.id, deletedAt: deletedAt.get(r.id)! }))
+  }
+
+  /** 刪除時只是文字的代號，不能因為那一欄後來換成圖片，或名稱給了圖片欄位，就變成打得開的圖片。 */
+  async #onlyHeld(tx: Db, cat: Catalog, table: Table, payloads: Payload[], ids: string[], idOf: (p: Payload) => string) {
+    const loose = new Map(payloads.flatMap((p) => {
+      // 以前留下的沒有記，當時也還沒有這種檢查。
+      const refs = p.refs ? [...refsIn([p.row, p.cells])].filter((h) => !p.refs!.includes(h)) : []
+      return refs.length ? [[idOf(p), refs] as const] : []
+    }))
+    if (!loose.size) return
+    const has = (at: Table, id: string, row: Row) => { const now = held(at, [row]); return loose.get(id)?.some((h) => now.has(h)) }
+    let bad = (await getRows(tx, cat, table, ids)).some((r) => has(table, r.id!, r))
+    for (const [detail, link] of bad ? [] : detailsOf(table)) {
+      const at = cat.table(detail)
+      const { rows } = await tx.query<{ id: string }>(`select ${quote(at.primaryKey!)}::text as id from ${cat.ref(at)} where ${quote(link)}::text = any($1)`, [ids])
+      bad ||= (await getRows(tx, cat, at, rows.map((r) => r.id))).some((r) => has(at, String(r.values[link]), r))
+    }
+    if (bad) throw new UserError('這筆資料裡有一格當時是文字，現在是圖片，所以不能復原。', 409)
   }
 }
 

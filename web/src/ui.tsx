@@ -75,9 +75,26 @@ export function Popover({ onClose, className = '', stay = false, children }: { o
   return <div ref={ref} className={`popover ${className}`}>{children}{stay && <button type="button" className="link close" onClick={onClose}>收起</button>}</div>
 }
 
+/** 選檔案。瀏覽器自己的按鈕跟著瀏覽器的語言走，樣子也不一樣，所以蓋在下面；直接把檔案拖進來也可以。 */
+export function FilePick({ accept, disabled, autoFocus, name, onPick }: { accept: string; disabled?: boolean; autoFocus?: boolean; name?: string; onPick: (file: File) => void }) {
+  return (
+    <span className="file-pick" data-off={disabled || undefined}>
+      <input type="file" accept={accept} disabled={disabled} autoFocus={autoFocus}
+        // 修正後再選同一個檔案，也要重新讀取。
+        onClick={(e) => { e.currentTarget.value = '' }}
+        onChange={(e) => { const file = e.target.files?.[0]; if (file) onPick(file) }} />
+      <span className="file-button" aria-hidden>選擇檔案</span>
+      <span className="hint ellipsis" aria-hidden data-named={name ? '' : undefined}>{name ?? '或把檔案拖到這裡'}</span>
+    </span>
+  )
+}
+
+/** 選單裡的分組，底下一項都沒有時不顯示。 */
+export const MenuGroup = ({ text }: { text: string }) => <p className="menu-group" role="presentation">{text}</p>
+
 /** 選單裡的一項：名稱說不清楚的，下面用一行說明會發生什麼事。 */
-export const MenuItem = ({ text, hint, danger, onClick }: { text: string; hint?: string; danger?: boolean; onClick: () => void }) =>
-  <button onClick={onClick}><span className={danger ? 'danger-text' : undefined}>{text}</span>{hint && <small className="hint">{hint}</small>}</button>
+export const MenuItem = ({ text, hint, danger, use, onClick }: { text: string; hint?: string; danger?: boolean; use?: string; onClick: () => void }) =>
+  <button data-use={use} onClick={onClick}><span className={danger ? 'danger-text' : undefined}>{text}</span>{hint && <small className="hint">{hint}</small>}</button>
 
 /** 把搜尋到的字標出來。 */
 export function Found({ text, terms }: { text: string; terms: string[] }) {

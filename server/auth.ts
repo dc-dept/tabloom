@@ -130,6 +130,11 @@ export class Auth {
     await this.#db.query('delete from tabloom.sessions where token_hash = $1', [hashToken(token)])
   }
 
+  /** 這個 email 已經有帳號了嗎，畫面才說得出連結是新帳號還是重設密碼。 */
+  async hasAccount(rawEmail: string) {
+    return !!(await this.#db.query('select 1 from tabloom.users where email = $1', [normalizeEmail(rawEmail)])).rowCount
+  }
+
   /** 建立邀請；對已經有帳號的人，同一個連結用來重設密碼。 */
   async invite(rawEmail: string, admin: boolean) {
     const email = normalizeEmail(rawEmail)

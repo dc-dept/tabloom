@@ -16,7 +16,7 @@ interface Guide {
   open?: { action: HelpAction; label: string }
 }
 
-const guide = (at: string) => `[data-guide=${at}]`
+const guide = (at: string) => `[data-guide~=${at}]`
 
 /** 只列出這個人在這張表真的做得到的事；做不到的說明要找誰。 */
 function guides({ database, table, view, canCreate, admin, cards, phone }: { database: Database; table?: Table; /** 正在看哪一種畫面。 */ view?: ViewKind; canCreate: boolean; admin: boolean; /** 手機上一筆一張卡片。 */ cards: boolean; /** 手機大小的畫面，左邊沒有清單；改看表格時也一樣。 */ phone: boolean }) {
@@ -26,11 +26,13 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
   const below = phone ? '按左上角的「☰ 所有表格」，往下捲，按' : '左邊往下捲，按'
   const list = phone ? '「☰ 所有表格」裡' : '左邊'
   // 手機上不常用的按鈕也收著。
+  const boxed = phone ? '（收在「排序、分組、隱藏…」裡）' : '（在寫著「下載、列印」的那顆按鈕裡）'
   const tucked = phone ? '（收在「排序、分組、隱藏…」裡）' : ''
   const editable = !!table && (table.can.insert || table.can.update)
   // 圖庫和看板是一張一張的卡片；報告、日曆這些沒有「打開」，要回到表格。
   const row = cards || view === 'gallery' || view === 'kanban' ? '點一下那張卡片打開它。' : `${view && view !== 'grid' ? '先按上面的「全部資料」，再' : ''}${editable ? '按那一列最左邊的「打開」' : '點一下那一列打開它'}。`
   const pictured = table?.fields.find((f) => f.kind === 'image')?.name ?? null
+  const filed = table?.fields.find((f) => f.kind === 'file')?.name ?? null
   // 這個人改的要先經過同意。
   const held = !!table?.gate?.holds
   const asks = held ? table.fields.filter((f) => !f.readonly && canGate(f) && table.gate!.fields.includes(f.name)) : []
@@ -59,11 +61,12 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
     shared && { title: '看工作排在哪幾天、有沒有撞到', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「時間軸（甘特圖）」，挑開始與結束的日期。', '「每一列」選負責人那一欄，同一個人的事就排在一起，時間重疊的會用紅色標出來。', editable && !cards && '拖曳橫條可以改日期，拉兩端可以改長短；點一下改名稱與負責人，在空白處拖出一條就是新增。', table.can.alter && !cards && '按「標出先後、里程碑、大項」，可以標出哪件要等哪件、把小項收在大項底下，或看比原定計畫晚了幾天。'].filter(Boolean) },
     shared && { title: '在日曆上看哪天有什麼事', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「日曆」，挑日期的欄位。有開始和結束的，會畫成跨好幾天的長條。', editable && !cards && '點一件事可以修改，拖到別天就改日期。', table.can.insert && !cards && '滑鼠移到某一天會出現「＋」，按了就新增在那一天。', table.can.insert && cards && '點空白的日子，就新增在那一天。'].filter(Boolean) },
     editable && (pictured !== null || table.can.alter) && { title: '放照片', also: '圖片 拍照 上傳', ...(!pictured && { point: guide('add-field') }), steps: [!pictured && `這張表還沒有放照片的欄位：按${cards ? '資料最下面' : '表格右邊'}的「＋ 新增欄位」，類型選「圖片」。`, cards ? '點一下那張卡片，按「拍照或選圖片」，再按「儲存」。' : phone ? `點那一筆${pictured ? `「${pictured}」` : ''}那一格的 ▾，拍照或選圖片。` : `點那一筆${pictured ? `「${pictured}」` : ''}那一格的 ▾，再按「選圖片」；也可以把圖片直接拖到格子上，或複製圖片後選格子按 Ctrl+V。`, `${cards ? '打開那一筆，' : ''}點一下小圖就會放大。匯入有照片的 Excel 檔（.xlsx），照片會跟著放進同一筆。`].filter((s) => s !== false) },
+    editable && (filed !== null || table.can.alter) && { title: '附上規格書、合約這些檔案', also: '檔案 附件 PDF', ...(filed === null && { point: guide('add-field') }), steps: [filed === null && `這張表還沒有放檔案的欄位：按${cards ? '資料最下面' : '表格右邊'}的「＋ 新增欄位」，類型選「附件」。`, cards ? '點一下那張卡片，按「選檔案」，再按「儲存」。' : `點那一筆${filed ? `「${filed}」` : ''}那一格的 ▾ 選檔案，或把檔案直接拖到格子上；一格可以放好幾個，一個最多 20 MB。`, '點檔名就會下載。在搜尋的地方打檔名，也找得到是哪一筆。'].filter((s) => s !== false) },
     shared && { title: '用照片找東西', also: '圖庫', point: guide('views'), steps: [!pictured && (table.can.alter ? '先新增一個「圖片」欄位，把照片放進去；放網址也可以。' : '這張表要有放照片或圖片網址的欄位；沒有的話，請管理者新增。'), '按「＋ 圖表、報告、日曆、更多」，選「圖庫」，每一筆就會變成一張有照片的卡片。', '看不到照片時，可能是選到還沒放照片的欄位：在圖庫上面換一欄就好。'].filter((s) => s !== false) },
-    shared && !cards && { title: '讓過期或重要的一眼看到', point: guide('mark'), steps: ['按「上色」，挑一個欄位和條件，例如截止日「已經過了」。', '挑顏色，再選只標那一格或標一整列。內容改了，顏色會自己跟著變。'] },
+    shared && !cards && { title: '讓過期或重要的一眼看到', point: guide('mark'), steps: ['按「上色」（在寫著「下載、列印」的那顆按鈕裡），挑一個欄位和條件，例如截止日「已經過了」。', '挑顏色，再選只標那一格或標一整列。內容改了，顏色會自己跟著變。'] },
     shared && !cards && { title: '數字顯示成金額或百分比', steps: ['在表格上按欄位的名稱：數字選「顯示成金額、百分比…」，單選選「標籤的顏色」，日期選「日期的寫法」，可以加上星期或改成民國年。', '只有顯示的樣子改變，資料本身不變，仍然可以加總。'] },
-    { title: '帶回 Excel', point: guide('download'), steps: ['先用搜尋或篩選，留下需要的資料。', `按「下載 Excel 檔」${tucked}，篩選過的會寫成「下載這幾筆」。下載的就是畫面上看到的內容。`] },
-    { title: '印在紙上', point: guide('print'), steps: [`用篩選留下要印的人，再用「隱藏欄位」${tucked}拿掉不該印出來的內容，例如手機。`, `按${cards ? '同一個地方的' : ''}「列印」，只會印出表格，不會印出按鈕。`] },
+    { title: '帶回 Excel', point: guide('download'), steps: ['先用搜尋或篩選，留下需要的資料。', `按「下載 Excel 檔」${boxed}，篩選過的會寫成「下載這幾筆」。下載的就是畫面上看到的內容。`] },
+    { title: '印在紙上', point: guide('print'), steps: [`用篩選留下要印的人，再用「隱藏欄位」${tucked}拿掉不該印出來的內容，例如手機。`, `按${cards ? '同一個地方的' : ''}「列印」${cards ? '' : boxed}，只會印出表格，不會印出按鈕。`] },
     { title: '字太小、畫面太亮', also: '深色 顏色 主題', open: { action: 'display', label: '打開「顯示方式」' }, steps: [`${below}最下面、你的 email 下面的「顯示方式」，選字的大小、深色、寬鬆或緊湊，以及主題色，一按就看到結果。`, '只改你自己看到的畫面，換一台電腦或手機登入也一樣。'] },
     phone && !!table && { title: '像電腦一樣，一列一列看', also: '卡片 表格', steps: ['手機上一筆是一張卡片。按資料下面的「改看表格」，就會變成一列一列的，往右滑看其他欄。', '再按「改看卡片」就換回來。'] },
     { title: '傳一筆給同事', steps: [row, '按上面的「複製這一筆的連結」，貼給同事。對方也要能使用這個資料庫，才打得開。'] },
@@ -102,7 +105,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
     shared && { title: '讓大家知道內容是最新的', point: '[aria-label=表格選項]', steps: ['按表格名稱旁的「更多 ⋯」，選「定期確認內容」，挑選多久一次、由誰負責。', `到期時${list}的「提醒」會請他再看一遍，沒問題就按「內容都對」。`, '來查的人在表格名稱旁看得到哪一天確認過。'] },
     !!table && !!doneText(table) && { title: '做完一次，排下一次', steps: [row, `按下面的「${doneText(table)}」，選隔多久，日期就會往後排。排錯了可以復原。`, `好幾筆一起排：先照「快到期時提醒我」設定好，再到${list}的「提醒」打開它，勾選後按「…排下一次」。`] },
     shared && !!table?.primaryKey && { title: '狀態改了，自動通知或接著下一步', point: '[aria-label=表格選項]', steps: ['按表格名稱旁的「更多 ⋯」，選「自動通知、自動新增」。', `選什麼情況${state ? `，例如「${state.name}」是「${state.options!.at(-1)}」` : ''}。`, `勾選要通知誰，或要在哪張表新增一筆，每一欄填什麼會先幫你猜好。${database.owner ? '也可以通知其他系統。' : ''}`, `被通知的人在${list}的「提醒」看得到，按了就打開那一筆。`, '要改、暫停或刪除，從同一個地方打開。'] },
-    shared && { title: '快到期時提醒我', point: guide('remind'), steps: [`按「提醒」${tucked}，挑選日期欄位和幾天前要提醒。`, `之後打開 tabloom，${phone ? list : '左上角'}就會寫著有幾筆快到期。`, database.owner && '不想每天打開：在那個提醒的畫面按「自動送到 Teams」，工作天就會自動送到你選的頻道。'].filter(Boolean) },
+    shared && { title: '快到期時提醒我', point: guide('remind'), steps: [`按「提醒」${boxed}，挑選日期欄位和幾天前要提醒。`, `之後打開 tabloom，${phone ? list : '左上角'}就會寫著有幾筆快到期。`, database.owner && '不想每天打開：在那個提醒的畫面按「自動送到 Teams」，工作天就會自動送到你選的頻道。'].filter(Boolean) },
   ]
   const manage: (Guide | false)[] = [
     (canCreate || (editable && table.can.insert && table.can.update)) && {

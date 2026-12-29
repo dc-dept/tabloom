@@ -9,6 +9,8 @@ import { Secrets } from './secrets.ts'
 // 把提醒送到 Teams 的頻道。只有管理者能設定：頻道裡的人不一定有權限看這張表。
 
 const LIMIT = 20
+/** 頻道的內容用管理者的權限產生，他的帳號停用後就不能再用。 */
+export const OWNER_GONE = '管理者的帳號已經停用，所以先不送。把資料庫換人管理後會繼續。'
 
 interface Saved { view: string; database: string; owner: string; url: Buffer; hour: number; zone: string }
 interface Target { db: Db; cat: Catalog; email: string }
@@ -86,9 +88,9 @@ export class Teams {
 
   /** 每分鐘執行一次；工作天到了設定的時間就送，沒有要處理的就不送。 */
   async tick(now = new Date(), pauses = [5_000, 30_000]) {
-    const { rows } = await this.#db.query<Saved & { sent_on: string }>(
-      `select t.view_id::text as view, v.database_id::text as database, d.owner_id::text as owner, t.url, t.hour, t.zone, t.sent_on::text
-         from tabloom.teams t join tabloom.views v on v.id = t.view_id join tabloom.databases d on d.id = v.database_id where d.state <> 'archived'`)
+    const { rows } = await this.#db.query<Saved & { sent_on: string; active: boolean }>(
+      `select t.view_id::text as view, v.database_id::text as database, d.owner_id::text as owner, o.active, t.url, t.hour, t.zone, t.sent_on::text
+         from tabloom.teams t join tabloom.views v on v.id = t.view_id join tabloom.databases d on d.id = v.database_id join tabloom.users o on o.id = d.owner_id where d.state <> 'archived'`)
     for (const r of rows) {
       const { today, hour, workday } = localTime(now, r.zone)
       if (!workday || hour < r.hour || r.sent_on >= today) continue
@@ -97,6 +99,7 @@ export class Teams {
       if (!rowCount) continue
       let count: number | null = null, error: string | null = null
       try {
+        if (!r.active) throw new UserError(OWNER_GONE)
         const m = await this.#message(await this.#open(r.database, r.owner), r.database, r.view, r.zone, now)
         count = m.count
         if (count) await this.#sender.teams(this.#decrypt(r.url, r.view), m.message, pauses)

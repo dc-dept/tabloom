@@ -4,14 +4,14 @@ import { previewOf, teamsUrl, type Channels, type Message, type Sender } from '.
 import { reportDigest, weekDigest, type Target } from './digest.ts'
 import { UserError } from './errors.ts'
 import type { RowHistory } from './history.ts'
-import { localTime } from './teams.ts'
+import { localTime, OWNER_GONE } from './teams.ts'
 
 // 每週或每月把報告與每週整理送出去。
 // 頻道裡的人不一定有權限，所以只有管理者能設定，用他的權限產生；email 只寄給這個資料庫的成員，每個人的內容用他本人的權限各自產生。
 
-interface Row extends DeliveryPlan { id: string; database: string; owner: string; view: string | null; zone: string; sent_on: string; at: string | null; sent: number | null; error: string | null }
-const COLUMNS = `s.id::text, s.database_id::text as database, d.owner_id::text as owner, s.view_id::text as view, s.every, s.day, s.hour, s.span, s.detail, s.channel_id::text as channel, s.people::text[] as people, s.zone, s.sent_on::text, s.at, s.sent, s.error`
-const FROM = 'from tabloom.deliveries s join tabloom.databases d on d.id = s.database_id'
+interface Row extends DeliveryPlan { id: string; database: string; owner: string; active: boolean; view: string | null; zone: string; sent_on: string; at: string | null; sent: number | null; error: string | null }
+const COLUMNS = `s.id::text, s.database_id::text as database, d.owner_id::text as owner, o.active, s.view_id::text as view, s.every, s.day, s.hour, s.span, s.detail, s.channel_id::text as channel, s.people::text[] as people, s.zone, s.sent_on::text, s.at, s.sent, s.error`
+const FROM = 'from tabloom.deliveries s join tabloom.databases d on d.id = s.database_id join tabloom.users o on o.id = d.owner_id'
 
 const back = (day: string, n: number) => new Date(Date.parse(day) - n * 86_400_000).toISOString().slice(0, 10)
 
@@ -143,6 +143,7 @@ export class Deliveries {
       }
       const people = (await this.#people(r.database, r.view)).filter((p) => r.people.includes(p.id))
       if (r.channel !== null) await attempt('Teams', async () => {
+        if (!r.active) throw new UserError(OWNER_GONE)
         const m = await this.#message(r.database, r.owner, r.view, r, clock, true)
         if (!m && r.view !== null) throw new UserError('報告裡沒有東西可以送。')
         if (m) await this.#sender.teams(await this.#channels.url(r.database, r.channel!), m, pauses)
