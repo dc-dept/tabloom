@@ -918,7 +918,9 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   }), [table, page])
   const already = (fs: Filter[]) => fs.every((f) => config.filters.some((x) => x.field === f.field && x.op === f.op && x.value === f.value))
   const nextMonth = (g: Gain): Gain => (g.action.type === 'look' && g.action.filters[0]!.value === ANNUALS[0] && already(g.action.filters) ? { ...g, text: '看下個月的壽星', action: { ...g.action, filters: [{ ...g.action.filters[0]!, value: ANNUALS[1]! }] } } : g)
-  const gains = [...joined, ...gainsOf(table, onInvite !== null, tables)].map(nextMonth).filter(({ action: a }) => (a.type !== 'look' || !already(a.filters)))
+  /** 同一個料號本來就會出現好幾次（進出庫、檢驗紀錄），不是登記重複。 */
+  const recurs = (name: string) => { const all = page?.rows.map((r) => r.values[name]).filter(Boolean) ?? []; return all.length > 2 && new Set(all).size < all.length * 0.8 }
+  const gains = [...joined, ...gainsOf(table, onInvite !== null, tables)].map(nextMonth).filter(({ action: a }) => (a.type !== 'look' || !already(a.filters)) && !(a.type === 'rules' && a.field && recurs(a.field.name)))
   // 篩選之後才最需要的：先篩交期再挑最便宜的；篩出還沒結案的，再看誰手上最多。
   const once = (by: string) => !!page && total <= page.rows.length && new Set(page.rows.map((r) => JSON.stringify(r.values[by]))).size === page.rows.length
   const further = filters.length === 0 || config.filters.some((f) => table.fields.find((x) => x.name === f.field)?.kind === 'checkbox') ? []

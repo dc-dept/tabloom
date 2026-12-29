@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
+import { isNothing } from '../shared/values.ts'
 import { Readable } from 'node:stream'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -1575,6 +1576,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const added: string[] = []
       const result = done(await importTable(tx, cat, req.body, () => Catalog.load(tx, cat.schema, cat.meta), added))
       const table = (await Catalog.load(tx, cat.schema, cat.meta)).table(result.table)
+      // 檔案寫 60%，存成 0.6；畫面照檔案的樣子顯示成 60%。
+      for (const [i, name] of req.body.fields.entries()) {
+        const f = table.fields.find((x) => x.name === name.trim()), cells = req.body.rows.map((r) => r[i]?.trim()).filter((v): v is string => !!v && !isNothing(v))
+        if (f?.kind === 'number' && cells.length && cells.every((v) => /\d\s*[%％]$/.test(v))) await cat.meta.saveLook(table.name, f.name, { style: 'ratio' })
+      }
       await history.saveImport(tx, cat, table, { file: req.body.file ?? '', added, edits: [] }, owner(req), cat.meta.db)
       return { result, name: result.table }
     })))

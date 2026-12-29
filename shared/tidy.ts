@@ -2003,6 +2003,9 @@ export function explainColumn(name: string, cells: string[], kind: EditableKind,
         break
       }
     }
+    // 每一格都是金額，只是幣別不同：說出為什麼沒有當成數字。
+    const money = filled.map((v) => readNumber(v)), kinds = [...new Set(money.map((n) => n?.money || '沒有寫幣別的'))]
+    if (!CODE_NAME.test(name) && money.every(Boolean) && kinds.length > 1) notes.push({ text: `「${name}」裡有不同的幣別（${kinds.slice(0, 4).join('、')}），直接相加會算錯，所以整欄先當成文字。` })
   }
   return notes
 }
