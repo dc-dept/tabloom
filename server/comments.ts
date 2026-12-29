@@ -85,13 +85,47 @@ function whole(seat: Seat, table: Table, name: string): boolean {
   return true
 }
 
-/** 每一欄的代號：刪除後用同一個名稱重新建立的，算是另一欄；算法改了也是。 */
+/**
+ * 每一欄的代號：刪除後用同一個名稱重新建立的，算是另一欄。
+ * 依據別的欄位的（連過去顯示的名稱、帶出來、統計、攤開、算式），依據換了也是另一欄，因為留言寫的是以前顯示的內容。
+ * 依據的有哪些要和 whole 一致。
+ */
 async function keysOf(all: Seat, table: Table): Promise<Map<string, string>> {
-  const ids = new Map([...await fieldKeys(all.db, all.cat, table)].map(([id, name]) => [name, id]))
-  return new Map(table.fields.map((f) => {
-    const made = f.lookup ?? f.rollup ?? f.formula
-    return [f.name, `${ids.get(f.name) ?? f.name}${made ? ` ${createHash('sha256').update(JSON.stringify(made)).digest('base64url').slice(0, 16)}` : ''}`]
-  }))
+  const at = (t: string | undefined) => all.cat.tables.find((x) => x.name === t)
+  const ids = new Map<string, Promise<Map<string, number>>>()
+  const idsOf = (t: Table) => {
+    if (!ids.has(t.name)) ids.set(t.name, fieldKeys(all.db, all.cat, t).then((keys) => new Map([...keys].map(([id, name]) => [name, id]))))
+    return ids.get(t.name)!
+  }
+  const basis = async (t: Table | undefined, name: string): Promise<unknown> => {
+    const f = t?.fields.find((x) => x.name === name)
+    if (!t || !f) return null
+    const own = (await idsOf(t)).get(name) ?? null
+    if (f.lookup) {
+      const { link, field } = f.lookup
+      return ['lookup', await basis(t, link), await basis(at(t.fields.find((x) => x.name === link)?.linkTable), field)]
+    }
+    if (f.rollup) {
+      const from = at(f.rollup.table), { total, during, only, link } = f.rollup
+      const parts = []
+      for (const n of [link, total?.field, during?.field, only?.field]) parts.push(n === undefined || !from ? null : (await idsOf(from)).get(n) ?? n, n === undefined || n === link ? null : await basis(from, n))
+      return ['rollup', f.rollup, parts]
+    }
+    if (f.cell) return ['cell', own, await basis(at(f.cell.table), f.cell.value)]
+    if (f.formula) {
+      const parts = []
+      for (const n of formulaFields(f.formula)) parts.push(await basis(t, n))
+      return ['formula', own, f.formula, parts]
+    }
+    if (f.linkTable) { const to = at(f.linkTable); return ['link', own, to?.labelField ? await basis(to, to.labelField) : null] }
+    return own
+  }
+  const keys = new Map<string, string>()
+  for (const f of table.fields) {
+    const key = await basis(table, f.name)
+    keys.set(f.name, typeof key === 'number' ? String(key) : createHash('sha256').update(JSON.stringify([f.name, key].slice(key === null ? 0 : 1))).digest('base64url').slice(0, 22))
+  }
+  return keys
 }
 
 /** 他看得到完整內容的欄位；now 是現在還在的欄位。管理者每一欄都看得到，是 null。 */

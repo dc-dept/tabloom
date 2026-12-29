@@ -33,7 +33,8 @@ update tabloom.advice a set table_oid = (select n.oid from was w join now n usin
 delete from tabloom.pins p where $here and not exists (select from was w join now n using (name) where w.oid = p.table_oid);
 update tabloom.pins p set table_oid = (select n.oid from was w join now n using (name) where w.oid = p.table_oid) where $here;
 delete from tabloom.comments c where $here and not exists (select from was w join now n using (name) where w.oid = c.table_oid);
--- 欄位的編號變了就認不出是哪一欄，只留給當時看得到全部的人。
+-- 欄位的編號變了就認不出是哪一欄，只留給當時和現在都沒有任何限制的人。
+update tabloom.comments c set free = array(select u from unnest(c.free) u where not exists (select from tabloom.limits l where l.database_id = c.database_id and l.user_id = u)) where $here;
 update tabloom.comments c set shown = '{moved}' where $here and exists (select from was w where w.oid = c.table_oid and not w.kept);
 update tabloom.comments c set table_oid = (select n.oid from was w join now n using (name) where w.oid = c.table_oid) where $here;
 delete from tabloom.prefs p where $here and key like 'declined:%' and not exists (select from was w join now n using (name) where w.oid::text = split_part(p.key, ':', 2));

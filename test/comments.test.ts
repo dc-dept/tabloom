@@ -180,6 +180,23 @@ test('連到看不到的資料，也算看不到全部的欄位；換掉連結�
   expect(await mentions('row')).toHaveLength(1)
 })
 
+test('連過去的表換了代表名稱的欄位，寫的還是以前那個名稱', async () => {
+  await ok('POST', url('tables'), { name: '名單', fields: [{ name: '名稱', kind: 'text' }, { name: '別名', kind: 'text' }] })
+  await ok('POST', url('tables'), { name: '物品', fields: [{ name: '品名', kind: 'text' }, { name: '屬', kind: 'link', linkTable: '名單' }] })
+  await ok('PUT', url('tables', '物品', 'fields', '屬', 'lookups'), { fields: ['別名'] })
+  const { id: who } = await ok<Row>('POST', url('tables', '名單', 'rows'), { values: { 名稱: '密客', 別名: '小客' } })
+  const { id } = await ok<Row>('POST', url('tables', '物品', 'rows'), { values: { 品名: '筆電', 屬: who } })
+  await limit('col', { columns: { 名稱: 'hide' } }, '名單')
+  await ok('POST', on(id!, '物品'), { text: '屬於密客' }, 'amy')
+  const seen = async (as: Who) => (await ok('GET', on(id!, '物品'), undefined, as)).length
+  expect([await seen('col'), await seen('amy')]).toEqual([0, 1])
+  await ok('DELETE', url('tables', '名單', 'fields', '名稱'))
+  expect([await seen('col'), await seen('amy')]).toEqual([0, 1])
+  // 之後寫的，照新的名稱，他看得到。
+  await ok('POST', on(id!, '物品'), { text: '屬於小客' }, 'amy')
+  expect(await seen('col')).toBe(1)
+})
+
 test('提到同事：只有他看到提醒，打開看過就消失', async () => {
   await add('A')
   const said = await say('A', '@amy 幫忙看一下', 'seer', to('amy'))
