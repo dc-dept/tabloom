@@ -83,7 +83,8 @@ test('手機往下捲後工具列收起來，按「指給我看」一樣看得�
   const guide = page.locator('.help details', { hasText: '印在紙上' })
   await guide.locator('summary').click()
   await guide.getByRole('button', { name: '在畫面上指給我看' }).click()
-  expect(await page.locator('[data-guide=print][data-pointed]').isVisible()).toBe(true)
+  // 按鈕要等工具列放回來才圈得到，不是按下去的那一刻。
+  await page.locator('[data-guide=print][data-pointed]').waitFor()
   // 改看表格時，左邊一樣沒有清單。
   await page.evaluate(() => localStorage.setItem('tabloom:phone-table', '1')); await page.reload()
   await page.locator('.help-button:visible').last().click()
