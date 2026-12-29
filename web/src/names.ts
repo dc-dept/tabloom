@@ -9,11 +9,11 @@ export const PICTURES = /圖片|圖檔|^圖$|照片|相片|封面|image|photo|pi
 /** 同一個人、同一間會議室的事，時間才會撞在一起。 */
 export const WHO = /負責|承辦|擔當|執行|人員|窗口|同事|師傅|廠商|借用人|會議室|場地|設備|車/
 /** 每一筆自己的總額；單價、數量加起來多半不是要問的。 */
-export const isTotal = (f: Field) => /金額|費|人數|總|小計|合計|支出|收入|營收|花|時數|工時/.test(f.name) && !/單價|數量|容納|上限|目標|費率/.test(f.name)
+export const isTotal = (f: Field) => /金額|費|人數|總(?!分|成績|評)|小計|合計|支出|收入|營收|花(?!了)|時數|工時/.test(f.name) && !/單價|數量|容納|上限|目標|費率/.test(f.name)
 /** 狀態裡代表「不用再管」的那一種。 */
 export const DONE = /^(已?完成|已?結案|已?結束|已處理|已歸還|已修好|已付款|已關閉)$/
 /** 加起來有意思的數字；評分、年份加起來沒有意思。 */
-export const isMoney = (f: Field) => f.kind === 'number' && (!!f.look?.prefix || /費|金額|價|預算|成本|支出|收入|營收|花|數量|時數|薪|(?<!容納|可坐|最[多高少低])人數/.test(f.name) && !/人數上限|費率/.test(f.name))
+export const isMoney = (f: Field) => f.kind === 'number' && (!!f.look?.prefix || /費|金額|價|預算|成本|支出|收入|營收|花(?!了)|數量|時數|薪|(?<!容納|可坐|最[多高少低])人數/.test(f.name) && !/人數上限|費率/.test(f.name))
 /** 另外帶幾個人，不含本人；問的多半是一共幾個人。 */
 export const companions = (fields: Field[]) => (fields.some((f) => f.kind === 'number' && /總人數|總共|合計/.test(f.name)) ? undefined : fields.find((f) => f.kind === 'number' && !f.formula && !f.rollup && /攜眷|攜伴|眷屬|家人|家屬|同行|隨行/.test(f.name)))
 /** 還沒發生、拿來和實際比的數字，例如「預算」。 */

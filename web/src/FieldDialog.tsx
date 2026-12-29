@@ -94,7 +94,8 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
   const spare = field ? null : leftOver(table)
   const [mine, setMine] = useState(false)
   const scored = field ? undefined : scoring(name.trim(), table.fields)
-  const guessed = named ? 'lookup' : scored ? 'formula' : /人數/.test(name) && companions(table.fields) && !field ? 'formula' : /差|短少|盤[盈虧]/.test(name) && gapOf(table.fields) && !field ? 'formula' : spare && LEFT_NAME.test(name.trim()) ? 'formula' : counts ? 'rollup' : AMOUNT_NAME.test(name.trim()) && (priced || operands.filter((f) => f.kind === 'number').length > 1) ? 'formula' : listed ? 'link' : kindFromName(name.trim())
+  const lasting = !field && /[幾多][少]?天|天數/.test(name) && table.fields.filter((f) => f.kind === 'date' && !f.formula && !isBorrowed(f)).length > 1
+  const guessed = named ? 'lookup' : scored || lasting ? 'formula' : /人數/.test(name) && companions(table.fields) && !field ? 'formula' : /差|短少|盤[盈虧]/.test(name) && gapOf(table.fields) && !field ? 'formula' : spare && LEFT_NAME.test(name.trim()) ? 'formula' : counts ? 'rollup' : AMOUNT_NAME.test(name.trim()) && (priced || operands.filter((f) => f.kind === 'number').length > 1) ? 'formula' : listed ? 'link' : kindFromName(name.trim())
   const kind = chosen ?? guessed
   const whole = kind !== 'formula' || mine ? null : spare && !AMOUNT_NAME.test(name.trim()) ? spare : priced?.from ? priced : null
   const [made, setFormula] = useState<Formula | null>(field?.formula ?? null)
@@ -298,7 +299,7 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
             ))}
             {(!field || field.rollup) && sources.map((from, i) => <option key={i} value={`rollup:${i}`}>統計「{from.table}」（{sources.some((x) => x !== from && x.table === from.table) ? `用「${from.link}」，` : ''}有幾筆、合計多少、最晚哪一天）</option>)}
             {links.map(({ link, fields }) => <option key={link.name} value={`lookup:${link.name}`}>帶出「{link.name}」的內容（{fields.slice(0, 3).map((f) => f.name).join('、')}{fields.length > 3 ? '…' : ''}）</option>)}
-            {(field?.formula || (!field && (formula || priced))) && <option value="formula">自動計算（相加減、數量 × 單價、照比重算總分、分等級…）</option>}
+            {(field?.formula || (!field && (formula || priced))) && <option value="formula">自動計算（加減乘除、差幾天、總分、分等級）</option>}
           </select>
         </label>}
         {asked && !together && (kind === 'text' || ((kind === 'link' || kind === 'links') && linkTable === asked.name)) && (

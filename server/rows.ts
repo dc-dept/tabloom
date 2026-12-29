@@ -231,7 +231,7 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
 
 function sortExpr(cat: Catalog, table: Table, f: Field, params: Params) {
   return ['link', 'links', 'multi', 'other'].includes(f.kind) ? textExpr(cat, table, f)
-    : f.kind === 'select' && !f.fixedOptions ? `array_position(${params.add(f.options)}::text[], ${valueExpr(cat, table, f)}::text)`
+    : f.kind === 'select' && (!f.fixedOptions || f.formula) ? `array_position(${params.add(f.options)}::text[], ${valueExpr(cat, table, f)}::text)`
     : valueExpr(cat, table, f)
 }
 

@@ -104,7 +104,7 @@ export interface FormulaStep { op: FormulaOp; field?: string; number?: string; /
 /** 由高到低比，到了 from 就是 label。 */
 export interface Band { from: string; label: string }
 export interface Formula { first: string; steps: FormulaStep[]; /** 有一格空白就不算；沒有時，加減把空白當成 0。 */ needAll?: boolean; /** 第一個欄位只算百分之幾。 */ percent?: string; /** 算完照分數分等級，結果是文字；都不到的是 below。 */ bands?: Band[]; below?: string }
-export interface FormulaSample { row: Row; kind: 'number' | 'date' | 'text'; result: string }
+export interface FormulaSample { row: Row; kind: 'number' | 'date' | 'select'; result: string }
 
 /** 算到這裡是哪一種類型時，下一步可以做什麼。 */
 export const formulaOps = (kind: FieldKind): FormulaOp[] =>
@@ -128,9 +128,11 @@ export function formulaKind(fields: Field[], { first, steps, percent, bands }: F
     if (field !== undefined ? kindOf(field) !== (op === 'to' ? kind : 'number') : op === 'to' || !NUMBER.test(number!)) return null
     if (op === 'to') kind = 'number'
   }
-  if (bands) return kind === 'number' && bands.length && bands.every((b) => NUMBER.test(b.from) && b.label.trim()) && new Set(bands.map((b) => Number(b.from))).size === bands.length ? 'text' : null
+  if (bands) return kind === 'number' && bands.length && bands.every((b) => NUMBER.test(b.from) && b.label.trim()) && new Set(bands.map((b) => Number(b.from))).size === bands.length ? 'select' : null
   return steps.length ? kind : null
 }
+/** 分出來的等級，由高到低；用挑的就能篩選。 */
+export const bandNames = ({ bands = [], below = '' }: Formula) => [...new Set([...sortBands(bands).map((b) => b.label), below].map((l) => l.trim()).filter(Boolean))]
 export const sortBands = (bands: Band[]) => bands.toSorted((a, b) => Number(b.from) - Number(a.from))
 export function formulaText({ first, steps, percent, bands, below }: Formula, quote = (name: string) => name): string {
   if (bands) return `${formulaText({ first, steps, percent }, quote)}：${sortBands(bands).map((b) => `${b.from || '？'} 以上是 ${b.label || '？'}`).join('，')}${below ? `，其他是 ${below}` : ''}`

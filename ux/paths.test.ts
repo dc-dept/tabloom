@@ -5168,6 +5168,12 @@ test('供應商評鑑：照比重算總分，照分數分等級，去年叫 A、
     await dialog.getByRole('button', { name: '新增', exact: true }).click()
     await dialog.waitFor({ state: 'detached' })
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-graded.png` })
+    // 和單選一樣用挑的，也有顏色。
+    await page.getByRole('button', { name: '看每個「今年等級」有幾筆' }).first().click()
+    await page.getByText('8 筆').first().waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-graded.png` })
+    await page.getByRole('button', { name: '篩選' }).click()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gfilter.png` })
     const { rows } = await world.pool.query<{ g: string; n: string }>(`select "今年等級" as g, count(*)::text as n from public."供應商評鑑" group by 1 order by 1`)
     expect(rows).toEqual([{ g: 'A', n: '8' }, { g: 'B', n: '8' }, { g: 'C', n: '8' }])
   } finally { await page.context().close(); await world.close() }

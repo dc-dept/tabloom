@@ -1,5 +1,5 @@
 import { CODE_NAME } from '../shared/csv.ts'
-import { canLookUp, canSingleOut, formulaKind, OPS, rollupOps, ruleFields, type Field, type FieldKind, type Rule, type Table, type View } from '../shared/types.ts'
+import { bandNames, canLookUp, canSingleOut, formulaKind, OPS, rollupOps, ruleFields, type Field, type FieldKind, type Formula, type Rule, type Table, type View } from '../shared/types.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { seenOnly, type Meta, type SavedKind } from './meta.ts'
@@ -228,7 +228,10 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
       field.fixedOptions = c.enum_options !== null
     }
     if (kind === 'person') field.options = people
-    if (c.computed && extra?.kind === 'formula') field.formula = extra.options
+    if (c.computed && extra?.kind === 'formula') {
+      field.formula = extra.options
+      if (extra.options.bands) Object.assign(field, { kind: 'select' }, graded(extra.options))
+    }
     if (kind === 'link') field.linkTable = c.link_table!
     table.fields.push(field)
   }
@@ -286,8 +289,8 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   const live = (how: 'near' | 'far') => [...tables.values()].flatMap((table) => [...saved.get(table.name) ?? []].flatMap(([name, extra]): { table: Table; field: Field }[] => {
     if (extra.kind !== 'formula' || table.fields.some((f) => f.name === name)) return []
     const kind = formulaKind(table.fields, extra.options)
-    if (kind !== 'number' && kind !== 'date' && kind !== 'text') return []
-    return [{ table, field: { name, kind, pgType: kind === 'number' ? 'numeric' : kind, primaryKey: false, readonly: true, required: false, formula: extra.options, live: how } }]
+    if (kind !== 'number' && kind !== 'date' && kind !== 'select') return []
+    return [{ table, field: { name, kind, pgType: kind === 'number' ? 'numeric' : kind === 'date' ? kind : 'text', ...(kind === 'select' && graded(extra.options)), primaryKey: false, readonly: true, required: false, formula: extra.options, live: how } }]
   }))
   // 沒有另外設定時，和對方的欄位顯示得一樣。
   const put = (found: { table: Table; field: Field }[]) => { for (const { table, field } of found) { dress(table, field); table.fields.push(field) } return found.length }
@@ -324,6 +327,9 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   }
   return [...tables.values()]
 }
+
+/** 照分數分出來的等級，和單選一樣用挑的來篩選；選項要改算式才會變。 */
+const graded = (formula: Formula) => ({ options: bandNames(formula), fixedOptions: true })
 
 export class Catalog {
   readonly schema: string
