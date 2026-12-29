@@ -63,3 +63,10 @@ export function usePlace() {
   }, [])
   return place
 }
+
+/** 平台總覽不屬於任何一個資料庫。 */
+export const PLATFORM = 'platform'
+const LAST = 'tabloom:database'
+/** 上次用的資料庫；沒有的話每次都會停在名稱排最前面的，還會讓它看起來一直有人用。 */
+export const lastDatabase = () => localStorage.getItem(LAST)
+export const rememberDatabase = (id: string) => localStorage.setItem(LAST, id)

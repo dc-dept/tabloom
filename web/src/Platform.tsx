@@ -1,0 +1,203 @@
+import { useEffect, useState } from 'react'
+import { ACTIONS, POLICY_RANGE, SECRECY, SPEED, STATES, URGENT, type Policy, type Registry, type RegistryRow, type Risk, type RiskCode } from '../../shared/registry.ts'
+import { account } from './api.ts'
+import { useAction } from './dialogs.tsx'
+import { HOME } from './hosted.ts'
+import { ago, day, howLong, questionText, sizeText } from './life.ts'
+import { copyToClipboard, Dialog } from './ui.tsx'
+
+/** 每一種狀況：怎麼說、該怎麼辦。message 是可以直接傳給負責人的話。 */
+const RISKS: Record<RiskCode, { label: (r: Risk, d: RegistryRow) => string; todo: string; message?: (d: RegistryRow, r: Risk) => string }> = {
+  down: { label: (r) => `${ago(r.at!)}開始連不上：${r.text}`, todo: '請資料庫管理者確認資料庫有沒有在執行、帳號密碼有沒有換。' },
+  ownerGone: { label: (_, d) => `負責人 ${d.manager} 的帳號已經停用`, todo: '沒有人能管理權限，也沒有人能決定停用或刪除。先到「使用者」恢復他的帳號，把資料庫交給別人之後再停用。' },
+  connections: { label: (r) => `資料庫伺服器的連線快用完了（${r.text}）`, todo: '請資料庫管理者看是誰佔用連線，或提高上限。用完時大家都會打不開。' },
+  superuser: { label: () => '用資料庫的超級使用者帳號連線', todo: '權限比需要的大得多，外洩時整台伺服器都有危險。請負責人換成一般帳號，做法在 README。', message: (d) => `「${d.name}」現在用資料庫的超級使用者帳號連線，權限太大。請找資料庫管理者準備一個一般帳號，再到「資料庫選項 ⋯」的「更換我的資料庫帳號」換掉。` },
+  question: { label: (_, d) => questionText({ name: d.name, question: d.question!, since: d.usedAt ?? d.stateAt }), todo: '由負責人決定；他打開 tabloom 時就會被問。', message: (d) => `${questionText({ name: d.name, question: d.question!, since: d.usedAt ?? d.stateAt })}打開 tabloom，最上面就會問你。` },
+  noDeputy: { label: (_, d) => (d.deputy ? `代理人 ${d.deputy} 已經不能使用` : '沒有代理人'), todo: '負責人請假或離職時，沒有人能接手。', message: (d) => `「${d.name}」還沒有${d.deputy ? '可以接手的' : ''}代理人，你不在時沒有人能處理。請到「資料庫選項 ⋯」的「關於這個資料庫」指定一位。` },
+  noAbout: { label: (r) => `還沒有填：${r.text}`, todo: '不知道機密等級與保留多久，就不能決定能不能刪除。', message: (d, r) => `「${d.name}」還沒有填${r.text}。請到「資料庫選項 ⋯」的「關於這個資料庫」填寫，一分鐘就好。` },
+  leavers: { label: (r) => `${r.n} 個已經停用的使用者還是成員`, todo: '他們已經登入不了；確認資料有人接手之後，請負責人移除。', message: (d, r) => `「${d.name}」還有 ${r.n} 個已經停用的成員。確認他們負責的資料有人接手後，請到「邀請同事、設定權限」移除。` },
+  staleKeys: { label: (r) => `${r.n} 把金鑰超過 90 天沒有使用`, todo: '沒在用的金鑰留著，外洩了也不會有人發現。', message: (d, r) => `「${d.name}」有 ${r.n} 把金鑰超過 90 天沒有使用。不需要的話，請到「給其他程式或 AI 使用」刪除。` },
+  secretOut: { label: (r) => `機密資料開放給 ${r.n} 個程式或金鑰`, todo: '確認每一個都還需要，而且只看得到需要的表格。', message: (d, r) => `「${d.name}」是機密資料，現在開放給 ${r.n} 個程式或金鑰。請到「給其他程式或 AI 使用」確認每一個都還需要。` },
+  outside: { label: (r) => `${ago(r.at!)}有別的程式直接寫入，沒有經過 tabloom`, todo: '這些修改不會留下紀錄，停用也擋不住。確認是預期中的程式。', message: (d) => `「${d.name}」最近有別的程式直接寫入資料庫，沒有經過 tabloom。你知道是哪一個程式嗎？` },
+  exports: { label: (r) => `最近 30 天有 ${r.n} 次大量下載，共 ${r.text} 筆`, todo: '負責人在「關於這個資料庫」看得到是誰下載的。', message: (d, r) => `「${d.name}」最近 30 天有 ${r.n} 次大量下載。請到「資料庫選項 ⋯」的「關於這個資料庫」看是誰下載的，確認沒有問題。` },
+}
+
+const percent = (n: number) => `${(Math.floor(n * 1000) / 10).toLocaleString('zh-TW')}%`
+const msText = (ms: number | null) => (ms === null ? '超過 10 秒' : `${ms / 1000} 秒內`)
+const DAY = 86_400_000
+const linkOf = (d: RegistryRow) => `${HOME}#${encodeURIComponent(d.id)}`
+
+/** 備份與還原演練有沒有問題；沒有真的還原過，就不知道備份能不能用。 */
+function backupProblems({ backup, policy }: Registry) {
+  return [
+    backup.by === 'host' && (backup.failed || !backup.last || Date.parse(backup.last) < Date.now() - 2 * DAY) && { text: backup.last ? `最近一次成功的備份是${ago(backup.last)}` : '還沒有成功備份過', todo: '請維護主機的人執行 sudo tabloom status 看原因。' },
+    (!backup.drill || Date.parse(backup.drill) < Date.now() - policy.drill * DAY) && { text: backup.drill ? `上一次實際還原備份是${ago(backup.drill)}` : '還沒有實際還原過備份', todo: '沒有還原過，就不知道備份能不能用。請還原到另一個地方確認，再到下面的「備份與還原」記下來。' },
+  ].filter((x) => !!x)
+}
+
+/** 系統管理員看整個平台：每個資料庫由誰負責、有什麼要處理、平台好不好用。看不到表格與內容。 */
+export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: () => void }) {
+  const [data, setData] = useState<Registry | null>(null)
+  const [error, setError] = useState('')
+  const [only, setOnly] = useState('')
+  const [text, setText] = useState('')
+  const [modal, setModal] = useState<'policy' | 'drill' | null>(null)
+  const load = () => account.registry().then((r) => { setData(r); setError('') }, (e: Error) => setError(e.message))
+  useEffect(() => { void load() }, [])
+  const check = useAction(async () => { await account.checkRegistry(); await load() }, () => {})
+
+  const weight = (d: RegistryRow) => Math.min(...d.risks.map((r) => { const n = URGENT.indexOf(r.code); return n < 0 ? URGENT.length : n }), URGENT.length + 1)
+  const shown = data?.databases
+    .filter((d) => (!only || (only === 'risk' ? d.risks.length > 0 : d.state === only)) && [d.name, d.manager, d.deputy ?? '', d.purpose].some((t) => t.toLowerCase().includes(text.trim().toLowerCase())))
+    .toSorted((a, b) => weight(a) - weight(b) || b.risks.length - a.risks.length || a.name.localeCompare(b.name, 'zh-TW')) ?? []
+  const checked = data?.databases.map((d) => d.checkedAt).filter((t) => t !== null).toSorted().at(-1)
+  const problems = data ? backupProblems(data) : []
+  const urgent = data?.databases.filter((d) => d.risks.some((r) => URGENT.includes(r.code))).length ?? 0
+
+  return (
+    <section className="platform" aria-label="平台總覽">
+      <header>
+        <h1>平台總覽</h1>
+        <button disabled={check.busy} onClick={() => check.run()}>{check.busy ? '檢查中…' : '重新檢查'}</button>
+        <button className="icon" aria-label="關閉" onClick={onClose}>✕</button>
+      </header>
+      <p className="hint">只有系統管理員看得到。這裡看得到由誰負責與用了多少，看不到表格的內容。{checked && `每小時檢查一次，上次是 ${new Date(checked).toLocaleTimeString('zh-TW', { hour: 'numeric', minute: '2-digit' })}。`}</p>
+      {(error || check.error) && <p className="error" role="alert">{error || check.error}</p>}
+      {data && (
+        <>
+          <ul className="numbers">
+            <li><b>{data.databases.length}</b>個資料庫<small className="hint">{data.databases.some((d) => d.state !== 'active') ? `${data.databases.filter((d) => d.state !== 'active').length} 個已停用或封存` : '都在使用中'}</small></li>
+            <li data-bad={urgent > 0}><b>{urgent}</b>個要先處理<small className="hint">連不上，或沒有人負責</small></li>
+            <li><b>{sizeText(data.databases.reduce((n, d) => n + (d.size ?? 0), 0))}</b>總共的大小<small className="hint">另外 tabloom 的紀錄與設定 {sizeText(data.settingsSize)}</small></li>
+            <li><b>{data.people.weekly}</b>人最近 7 天用過<small className="hint">共 {data.people.active} 個帳號，{data.people.admins} 位系統管理員</small></li>
+            <li data-bad={data.health.up !== null && data.health.up < 0.99}><b>{data.health.up === null ? '—' : percent(data.health.up)}</b>最近 7 天可以用的時間<small className="hint">{data.health.up === null ? '執行滿兩小時才開始算' : '每分鐘記一次 tabloom 有沒有在執行'}</small></li>
+          </ul>
+          {problems.length > 0 && <ul className="notice warn">{problems.map((p) => <li key={p.text}><b>{p.text}。</b>{p.todo}</li>)}</ul>}
+
+          <section aria-label="每個資料庫">
+            <div className="platform-tools">
+              <h2>每個資料庫</h2>
+              <select aria-label="只看哪些" value={only} onChange={(e) => setOnly(e.target.value)}>
+                <option value="">全部</option><option value="risk">有事要處理的</option><option value="active">使用中</option><option value="readonly">已停用</option><option value="archived">已封存</option>
+              </select>
+              <input type="search" aria-label="找資料庫" placeholder="找名稱、用途或負責人" value={text} onChange={(e) => setText(e.target.value)} />
+            </div>
+            {!shown.length && <p className="hint">{data.databases.length ? '沒有符合的資料庫。' : '還沒有加入任何資料庫。'}</p>}
+            <ul className="registry">{shown.map((d) => <Entry key={d.id} d={d} onUsers={onUsers} />)}</ul>
+          </section>
+
+          <section aria-label="快不快、有沒有出錯">
+            <h2>快不快、有沒有出錯</h2>
+            {data.health.speeds.length ? (
+              <div className="scroll"><table><thead><tr><th>最近 7 天</th><th>次數</th><th>1 秒內完成</th><th>最慢的 5% 以外都在</th><th>沒做成</th></tr></thead><tbody>
+                {Object.entries(SPEED).map(([kind, label]) => { const s = data.health.speeds.find((x) => x.kind === kind); return s && (
+                  <tr key={kind}><th>{label}</th><td>{s.n.toLocaleString()}</td><td>{percent(s.quick / s.n)}</td><td data-bad={kind !== 'load' && (s.p95 === null || s.p95 > 1000)}>{msText(s.p95)}</td><td data-bad={s.failed / s.n > 0.01}>{s.failed ? `${s.failed.toLocaleString()}（${percent(s.failed / s.n)}）` : '0'}</td></tr>
+                ) })}
+              </tbody></table></div>
+            ) : <p className="hint">還沒有紀錄。</p>}
+            <p className="hint">「沒做成」只算系統的錯誤，不算填錯或沒有權限。原因在伺服器的紀錄裡，找使用者說的「編號」。</p>
+          </section>
+
+          <section aria-label="資料庫伺服器">
+            <h2>資料庫伺服器</h2>
+            <div className="scroll"><table><thead><tr><th>主機</th><th>版本</th><th>正在使用的連線</th><th>資料庫</th></tr></thead><tbody>
+              {data.servers.map((s) => <tr key={s.host}><th>{s.host}</th><td>PostgreSQL {s.version}</td><td data-bad={s.used / s.max >= 0.8}>{s.used}，最多 {s.max}</td><td>{data.databases.filter((d) => d.where.startsWith(`${s.host}/`)).length} 個</td></tr>)}
+            </tbody></table></div>
+            <p className="hint">磁碟空間、慢查詢與資料庫本身的備份，由資料庫管理者看。</p>
+          </section>
+
+          <section aria-label="備份與還原">
+            <h2>備份與還原</h2>
+            <p>{data.backup.by === 'host' ? (data.backup.last ? `最近一次備份：${day(data.backup.last)}。` : '還沒有成功備份過。') : data.backup.by === 'screen' ? '備份從左下角的「備份」下載。' : '備份由資料庫服務負責，tabloom 看不到有沒有成功，請向資料庫管理者確認。'}
+              最近一次實際還原：{data.backup.drill ? `${day(data.backup.drill)}（${ago(data.backup.drill)}）` : '還沒有'}。</p>
+            <p><button onClick={() => setModal('drill')}>記下一次還原演練</button></p>
+          </section>
+
+          <section aria-label="多久問一次">
+            <h2>多久問一次</h2>
+            <p>{howLongText(data.policy)}</p>
+            <p><button onClick={() => setModal('policy')}>調整天數</button></p>
+          </section>
+
+          <section aria-label="最近的決定">
+            <h2>最近的決定</h2>
+            {data.events.length ? <ul className="log">{data.events.map((e) => <li key={e.id}><span>{e.name && `「${e.name}」`}{ACTIONS[e.action]}{e.note && `：${e.note}`}</span><small className="hint">{e.who}，{day(e.at)}</small></li>)}</ul> : <p className="hint">還沒有。停用、封存、刪除與移除連線都會記在這裡。</p>}
+          </section>
+          {modal === 'policy' && <PolicyDialog policy={data.policy} onClose={() => setModal(null)} onDone={load} />}
+          {modal === 'drill' && <DrillDialog onClose={() => setModal(null)} onDone={load} />}
+        </>
+      )}
+    </section>
+  )
+}
+
+const howLongText = (p: Policy) => `超過 ${p.idle} 天沒有人用，就問負責人還要不要。停用滿 ${p.readonly} 天才能封存，封存滿 ${p.archived} 天才能刪除。每 ${p.drill} 天要實際還原一次備份。系統只會提醒，不會自動停用或刪除。`
+
+function Entry({ d, onUsers }: { d: RegistryRow; onUsers: () => void }) {
+  const [copied, setCopied] = useState<RiskCode | null>(null)
+  const urgent = d.risks.some((r) => URGENT.includes(r.code))
+  return (
+    <li data-urgent={urgent || undefined}>
+      <div className="who">
+        <h3>{d.name}{d.state !== 'active' && <span className="chip" data-state={d.state}>{STATES[d.state]}</span>}</h3>
+        <p className={d.purpose ? undefined : 'hint'}>{d.purpose || '沒有填用途'}</p>
+        <p className="hint" title={d.where}>負責人 {d.manager}{d.deputy && `，代理人 ${d.deputy}`}</p>
+      </div>
+      <dl>
+        <div><dt>最近使用</dt><dd>{d.usedAt ? ago(d.usedAt) : '沒有紀錄'}<small className="hint">7 天內 {d.weekly}／{d.members} 人</small></dd></div>
+        <div><dt>大小</dt><dd>{d.size === null ? '還沒檢查' : sizeText(d.size)}{d.growth !== null && Math.abs(d.growth) >= 1024 * 1024 && <small className="hint">一個月{d.growth > 0 ? '多' : '少'}了 {sizeText(Math.abs(d.growth))}</small>}{d.tables !== null && <small className="hint">{d.tables} 張表</small>}</dd></div>
+        <div><dt>機密等級</dt><dd>{d.secrecy ? SECRECY[d.secrecy] : '沒有填'}</dd></div>
+        <div><dt>保留</dt><dd>{d.keep === 'forever' ? '長期' : d.keep === 'until' ? `到 ${d.keepUntil}` : d.keep === 'none' ? '沒有規定' : '沒有填'}</dd></div>
+        {d.state !== 'active' && <div><dt>{STATES[d.state]}</dt><dd>{howLong(d.stateAt)}<small className="hint">{d.next && Date.parse(d.next) > Date.now() ? `${day(d.next)}以後可以${d.state === 'readonly' ? '封存' : '刪除'}` : ''}</small></dd></div>}
+      </dl>
+      {d.risks.length > 0 && (
+        <ul className="risks">{d.risks.map((r) => {
+          const { label, todo, message } = RISKS[r.code]
+          return (
+            <li key={r.code} data-urgent={URGENT.includes(r.code) || undefined}>
+              <span>{label(r, d)}<small className="hint">{todo}</small></span>
+              {r.code === 'ownerGone' && <button className="link" onClick={onUsers}>打開「使用者」</button>}
+              {message && d.managerActive && <button className="link" title={`傳給 ${d.manager}`} onClick={() => { copyToClipboard(`${message(d, r)}\n${linkOf(d)}`); setCopied(r.code) }}>{copied === r.code ? '已複製，貼給負責人' : '複製給負責人的訊息'}</button>}
+            </li>
+          )
+        })}</ul>
+      )}
+    </li>
+  )
+}
+
+function PolicyDialog({ policy, onClose, onDone }: { policy: Policy; onClose: () => void; onDone: () => Promise<void> }) {
+  const [days, setDays] = useState(policy)
+  const { error, busy, run } = useAction(async () => { await account.setPolicy(days); await onDone() }, onClose)
+  const field = (key: keyof Policy, label: string) => (
+    <label>{label}<input type="number" required min={POLICY_RANGE[key][0]} max={POLICY_RANGE[key][1]} value={days[key] || ''} onChange={(e) => setDays({ ...days, [key]: Number(e.target.value) })} /></label>
+  )
+  return (
+    <Dialog title="調整天數" onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); run() }}>
+        <p className="hint">這些是參考值。公司有規定時，照公司的規定。</p>
+        {field('idle', '幾天沒有人用，就問負責人還要不要')}
+        {field('readonly', '停用幾天以後才能封存')}
+        {field('archived', '封存幾天以後才能刪除')}
+        {field('drill', '幾天要實際還原一次備份')}
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="actions"><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={busy}>儲存</button></div>
+      </form>
+    </Dialog>
+  )
+}
+
+function DrillDialog({ onClose, onDone }: { onClose: () => void; onDone: () => Promise<void> }) {
+  const [note, setNote] = useState('')
+  const { error, busy, run } = useAction(async () => { await account.recordDrill(note); await onDone() }, onClose)
+  return (
+    <Dialog title="記下一次還原演練" onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); run() }}>
+        <p>把備份還原到<b>另一個</b>資料庫，打開來看資料對不對、最新的是哪一天，才算完成。這裡只是記下來，不會動到任何資料。</p>
+        <label>結果<input autoFocus required maxLength={500} value={note} placeholder="例如：還原昨天的備份花了 20 分鐘，筆數都對" onChange={(e) => setNote(e.target.value)} /></label>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="actions"><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={busy || !note.trim()}>已經確認過，記下來</button></div>
+      </form>
+    </Dialog>
+  )
+}

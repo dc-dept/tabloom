@@ -1,5 +1,5 @@
 import type pg from 'pg'
-import { BUCKETS, POLICY, POLICY_RANGE, type About, type AboutInput, type DbState, type LifeAction, type LifeEvent, type Policy, type Question, type Registry, type RegistryRow, type Risk, type Speed, type SpeedKind } from '../shared/registry.ts'
+import { BUCKETS, POLICY, POLICY_RANGE, type About, type AboutInput, type Asked, type DbState, type LifeAction, type LifeEvent, type Policy, type Question, type Registry, type RegistryRow, type Risk, type Speed, type SpeedKind } from '../shared/registry.ts'
 import type { Databases, Facts } from './databases.ts'
 import { transaction, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -22,7 +22,7 @@ const kindOf = (method: string, route: string): SpeedKind =>
 interface Tally { n: number; failed: number; buckets: number[] }
 interface Row {
   id: string; name: string; where: string; owner: string; manager: string; managerActive: boolean; deputy: string | null; deputyEmail: string | null; deputyReady: boolean
-  purpose: string; secrecy: AboutInput['secrecy']; keep: AboutInput['keep']; keepUntil: string | null; state: DbState; stateAt: string; keptAt: string
+  why: string | null; purpose: string; secrecy: AboutInput['secrecy']; keep: AboutInput['keep']; keepUntil: string | null; state: DbState; stateAt: string; keptAt: string
   usedAt: string | null; changedAt: string | null; outsideAt: string | null; downAt: string | null; downWhy: string | null
   weekly: number; members: number; leavers: number; objections: number; staleKeys: number; writers: number; keys: number; exports: number; exported: number
   checkedAt: string | null; facts: Facts | null; was: number | null
@@ -32,6 +32,7 @@ const SELECT = `
   select d.id::text, d.name, concat(d.host, ':', d.port, '/', d.database, '/', d.schema_name) as "where", d.owner_id::text as owner, o.email as manager, o.active as "managerActive",
          d.deputy_id::text as deputy, p.email as "deputyEmail",
          coalesce(p.active and exists (select from tabloom.members m where m.database_id = d.id and m.user_id = d.deputy_id), false) as "deputyReady",
+         case when d.state <> 'active' then (select e.note from tabloom.events e where e.database_id = d.id and e.action in ('readonly', 'archive', 'unarchive') and e.note <> '' order by e.id desc limit 1) end as why,
          d.purpose, d.secrecy, d.keep, d.keep_until::text as "keepUntil", d.state, ${iso('d.state_at')} as "stateAt", ${iso('d.kept_at')} as "keptAt",
          ${iso('d.used_at')} as "usedAt", ${iso('d.changed_at')} as "changedAt", ${iso('d.outside_at')} as "outsideAt", ${iso('d.down_at')} as "downAt", d.down_why as "downWhy",
          (select count(*)::int from tabloom.members m where m.database_id = d.id and m.used_on > current_date - 7) as weekly,
@@ -195,7 +196,7 @@ export class Registrar {
     }
     await transaction(this.#db, async (tx) => {
       const was = await this.policy(tx)
-      await tx.query('insert into tabloom.policy (days) values ($1) on conflict (only) do update set days = excluded.days', [JSON.stringify(days)])
+      await tx.query('insert into tabloom.policy (days) values ($1) on conflict (id) do update set days = excluded.days', [JSON.stringify(days)])
       await this.log(null, 'policy', who, `沒人用 ${was.idle}→${days.idle} 天、停用 ${was.readonly}→${days.readonly} 天、封存 ${was.archived}→${days.archived} 天、還原演練 ${was.drill}→${days.drill} 天`, tx)
     })
   }
@@ -218,10 +219,10 @@ export class Registrar {
   // ---- 負責人 ----
 
   /** 自己負責或代理的資料庫，有哪些要決定。 */
-  async questions(user: string): Promise<{ id: string; name: string; question: Question; next: string | null }[]> {
+  async questions(user: string): Promise<Asked[]> {
     const policy = await this.policy()
     const { rows } = await this.#db.query<Row>(`${SELECT} where d.owner_id = $1 or d.deputy_id = $1 order by d.name`, [user])
-    return rows.flatMap((d) => { const question = questionOf(d, policy); return question ? [{ id: d.id, name: d.name, question, next: nextStep(d, policy) }] : [] })
+    return rows.flatMap((d) => { const question = questionOf(d, policy); return question ? [{ id: d.id, name: d.name, question, since: d.usedAt ?? d.keptAt }] : [] })
   }
 
   /** 是不是成員由呼叫的人先確認。 */
@@ -232,7 +233,7 @@ export class Registrar {
       `select x.user_id::text as user, u.email, x.note, ${iso('x.at')} as at from tabloom.objections x join tabloom.users u on u.id = x.user_id where x.database_id = $1 order by x.at`, [id])
     return {
       id: d.id, name: d.name, manager: d.manager, deputy: d.deputy, deputyEmail: d.deputyEmail, purpose: d.purpose, secrecy: d.secrecy, keep: d.keep, keepUntil: d.keepUntil,
-      state: d.state, stateAt: d.stateAt, next: nextStep(d, policy), policy, mine: objections.find((x) => x.user === user)?.note ?? null,
+      state: d.state, stateAt: d.stateAt, next: nextStep(d, policy), policy, why: d.why ?? '', mine: objections.find((x) => x.user === user)?.note ?? null,
       can: { edit, keep: edit || (d.deputy === user && d.deputyReady) },
       ...(edit && { owner: {
         question: questionOf(d, policy), usedAt: d.usedAt, changedAt: d.changedAt, size: d.facts?.size ?? null, rows: d.facts?.rows ?? null, largest: d.facts?.largest ?? [], outsideAt: d.outsideAt,

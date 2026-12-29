@@ -2,7 +2,7 @@
 
 /** 停留的畫面。 */
 export const SCREENS: Record<string, string> = {
-  welcome: '第一次進來的畫面', grid: '表格', kanban: '看板', calendar: '日曆', chart: '圖表', overview: '報告', timeline: '時間軸', gallery: '圖庫', form: '表單', paste: '貼上資料', ask: '問問看', find: '找所有表格', todo: '要處理的', relations: '表格之間的關係',
+  welcome: '第一次進來的畫面', grid: '表格', kanban: '看板', calendar: '日曆', chart: '圖表', overview: '報告', timeline: '時間軸', gallery: '圖庫', form: '表單', paste: '貼上資料', ask: '問問看', find: '找所有表格', todo: '要處理的', relations: '表格之間的關係', platform: '平台總覽',
 }
 
 /** 打開後要做完才算數的功能；沒做完的比例高，表示卡住了。 */

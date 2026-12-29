@@ -45,6 +45,9 @@ export const ACTIONS = {
 } as const
 export type LifeAction = keyof typeof ACTIONS
 
+/** 一打開就問負責人的事。 */
+export interface Asked { id: string; name: string; question: Question; /** 從什麼時候開始沒有人用。 */ since: string }
+
 /** 每位成員都看得到的部分，加上負責人才有的。 */
 export interface About extends AboutInput {
   id: string
@@ -56,6 +59,8 @@ export interface About extends AboutInput {
   /** 什麼時候可以進行下一步。 */
   next: string | null
   policy: Policy
+  /** 負責人停用或封存時寫的原因。 */
+  why: string
   /** 自己說過還要用。 */
   mine: string | null
   /** 能不能改這一頁、決定停用。 */

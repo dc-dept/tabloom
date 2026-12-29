@@ -321,7 +321,7 @@ export async function ensureSettings(db: Db) {
     alter table tabloom.databases drop constraint if exists databases_keep_until, add constraint databases_keep_until check (coalesce(keep = 'until', false) = (keep_until is not null));
     -- 只記哪一天用過，用來算最近有幾個人在用。
     alter table tabloom.members add column if not exists used_on date;
-    create table if not exists tabloom.policy (only boolean primary key default true check (only), days jsonb not null);
+    create table if not exists tabloom.policy (id boolean primary key default true check (id), days jsonb not null);
     -- 資料庫刪除後紀錄還要在，所以不連到 tabloom.databases。
     create table if not exists tabloom.events (
       id bigint generated always as identity primary key,
