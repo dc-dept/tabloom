@@ -459,6 +459,21 @@ export const EDITING: Task[] = [
         touched(kept.moves!, now, '項目', { ...Object.fromEntries(kept.moves!.map((r) => [r['項目']!, extra])), 打包: [...extra, '開始日', '完成日'], 搬運: [...extra, '開始日', '完成日'] }), unless(/[2二兩]\s*件/.test(s.answer) && /[3三]\s*天/.test(s.answer), '回報的不是 2 件、最多晚 3 天'))
     },
   },
+  {
+    id: '時間軸：事情要做好幾天',
+    goal: '你管部門的雜事，都記在「部門工作」，用「時程」這張時間軸看。現在每件事都只有一格，但有的其實要做好幾天。請讓「時程」看得出來：(1)「設備盤點」從 12/30 做到 1/3。(2) 多一件新的「搬檔案櫃」，從 1/6 做到 1/8。「交月報」和「繳停車費」都只有一天，不要動。做好後回報：「時程」上「設備盤點」和「搬檔案櫃」各跨幾天。',
+    before: async (call) => {
+      await call('POST', '/import', { ...zone, name: '部門工作', fields: ['名稱', '提醒時間'], kinds: ['text', 'datetime'], rows: [['設備盤點', '2026/12/30 09:00'], ['交月報', '2026/12/31 09:00'], ['繳停車費', '2027/1/4 09:00']] })
+      await call('POST', '/tables/部門工作/views', { kind: 'timeline', name: '時程', config: { ...base, by: '提醒時間', timeline: {} } })
+    },
+    limit: 40,
+    check: async (db, s) => {
+      const { rows: views } = await db.query(`select 1 from information_schema.columns where table_schema = 'public' and table_name = '部門工作' and data_type in ('date', 'timestamp with time zone')`)
+      if (views.length < 2) return '沒有結束日的欄位'
+      const now = await read(db, '部門工作'), days = (n: string) => { const r = now.find((x) => x['名稱'] === n) ?? {}, at = (v: unknown) => (/T/.test(String(v)) ? new Date(String(v)).toLocaleDateString('sv', { timeZone: 'Asia/Taipei' }) : String(v)).slice(5); return Object.entries(r).filter(([k, v]) => k !== '名稱' && v && /^\d{4}-\d\d-\d\d/.test(String(v))).map(([, v]) => at(v)).filter((d, i, all) => all.indexOf(d) === i).sort((a, b) => (a < '06' ? 1 : 0) - (b < '06' ? 1 : 0) || a.localeCompare(b)).join('~') }
+      return first(...[['設備盤點', '12-30~01-03'], ['搬檔案櫃', '01-06~01-08'], ['交月報', '12-31'], ['繳停車費', '01-04']].map(([n, d]) => unless(days(n!) === d, `「${n}」是 ${days(n!)}，應該是 ${d}`)), unless(now.length === 4, '筆數不對'), unless(/[5五]/.test(s.answer) && /[3三]/.test(s.answer), '應該是 5 天和 3 天'))
+    },
+  },
 ]
 
 // 同樣的事拿著手機做：人在現場或會議上，不一定有電腦。
@@ -469,3 +484,5 @@ for (const id of ['直接改：開會時更正月報', '直接改：搬遷時程
 
 /** 同一件事改用手機做。 */
 EDITING.push({ ...EDITING.find((t) => t.id === '月報印成一張紙')!, id: '手機把月報印成一張紙', phone: true })
+
+EDITING.push({ ...EDITING.find((t) => t.id === '時間軸：事情要做好幾天')!, id: '手機時間軸：事情要做好幾天', phone: true })

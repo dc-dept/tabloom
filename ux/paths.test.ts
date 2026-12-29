@@ -3460,6 +3460,69 @@ test('時間軸上畫了一天又改畫另一天：卡片上的日期跟著換�
   }
 })
 
+test('時間軸沒有結束日：拖出好幾天時按一下就加上並記好；也能從圖上方加，再把原本的一天拉長', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  const fill = async (name: string, fields: string[], kinds: string[], rows: string[][], by: string) => { await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name, fields, kinds, rows }); await world.call('POST', `/tables/${name}/views`, { kind: 'timeline', name: '時程', config: { ...emptyConfig(), by, timeline: {} } }) }
+  await fill('提醒單二', ['名稱', '提醒時間'], ['text', 'datetime'], [['交報告', '2026/12/28 09:00'], ['訂便當', '2026/12/30 09:00']], '提醒時間')
+  await fill('值班', ['時間起', 'a'], ['datetime', 'number'], [['2026/12/28 09:00', ''], ['2026/12/30 09:00', '']], '時間起')
+  const page = await world.open(browser), bar = (name: string) => page.locator('.time-bar', { has: page.getByRole('button', { name: new RegExp(`^${name}，`) }) })
+  const go = async (table: string) => { await page.locator('.sidebar').getByText(table, { exact: true }).click(); await page.getByRole('button', { name: '時程' }).click(); await page.locator('.time-bar').first().waitFor() }
+  try {
+    page.setDefaultTimeout(5000)
+    await go('提醒單二')
+    const track = (await page.locator('.time-new .time-track').boundingBox())!, y = track.y + track.height / 2, day = (await bar('交報告').boundingBox())!.width + 2
+    await page.mouse.move(track.x + day * 8.5, y); await page.mouse.down(); await page.mouse.move(track.x + day * 10, y); await page.mouse.move(track.x + day * 11.5, y); await page.mouse.up()
+    const card = page.getByRole('form', { name: '新增一件事' })
+    await card.getByLabel('名稱').fill('出差')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-more.png` })
+    await card.getByRole('button', { name: '加上結束日，記到這天' }).click()
+    await card.getByText(/，4 天/).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-ended.png` })
+    await card.getByRole('button', { name: '新增' }).click()
+    await card.waitFor({ state: 'detached' })
+    const days = async () => (await world.pool.query(`select "名稱" as n, "結束日" - ("提醒時間" at time zone 'Asia/Taipei')::date as d from public."提醒單二" order by 1`)).rows
+    expect(await days()).toEqual(expect.arrayContaining([{ n: '出差', d: 3 }]))
+    // 原本只有一天的也能拉長。
+    await bar('訂便當').hover()
+    const grip = (await bar('訂便當').locator('.time-grip[data-side=end]').boundingBox())!
+    await page.mouse.move(grip.x + grip.width / 2, grip.y + 8); await page.mouse.down(); await page.mouse.move(grip.x + day, grip.y + 8); await page.mouse.move(grip.x + grip.width / 2 + day * 2, grip.y + 8); await page.mouse.up()
+    await expect.poll(days).toEqual(expect.arrayContaining([{ n: '訂便當', d: 2 }]))
+    // 只有一天的事，結束日填同一天也存得進去。
+    await page.mouse.click(track.x + day * 3.5, (await page.locator('.time-new .time-track').boundingBox())!.y + 10)
+    await card.getByLabel('名稱').fill('只有一天'); await card.getByRole('button', { name: '新增' }).click()
+    await bar('只有一天').waitFor()
+    // 還沒有結束日就直接拉長：問要不要加上，不會變成整件搬走。
+    await go('值班')
+    await page.locator('.time-bar').first().hover()
+    const bare = (await page.locator('.time-bar .time-grip').first().boundingBox())!
+    await page.mouse.move(bare.x + bare.width / 2, bare.y + 8); await page.mouse.down(); await page.mouse.move(bare.x + day, bare.y + 8); await page.mouse.move(bare.x + bare.width / 2 + day * 2, bare.y + 8); await page.mouse.up()
+    await page.getByText('要做到 12/30').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-stretch.png` })
+    expect((await world.pool.query(`select count(*)::int as n from public."值班" where "時間起" = '2026-12-28 09:00+08'`)).rows).toEqual([{ n: 1 }])
+    await page.getByRole('button', { name: '關閉' }).first().click()
+    // 從圖上方加；沒有名稱欄的也能順手加上。
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-bare.png` })
+    await page.getByRole('button', { name: '加上結束日' }).click()
+    await expect.poll(() => page.getByLabel('到哪天結束').inputValue()).toBe('結束日')
+    await page.getByRole('button', { name: '加上名稱' }).click()
+    await page.getByText('這張表沒有名稱').waitFor({ state: 'detached' })
+    await fill('值班二', ['名稱', '時間起'], ['text', 'datetime'], [['小王', '2026/12/28 09:00']], '時間起')
+    await page.reload(); await go('值班二')
+    await bar('小王').hover()
+    const own = (await bar('小王').locator('.time-grip').boundingBox())!
+    await page.mouse.move(own.x + own.width / 2, own.y + 8); await page.mouse.down(); await page.mouse.move(own.x + own.width / 2 + day * 3, own.y + 8, { steps: 4 }); await page.mouse.up()
+    await page.getByRole('button', { name: '加上結束日，記到這天' }).click()
+    await bar('小王').getByText('12/28 到 12/31，4 天').waitFor()
+    await go('值班')
+    await page.locator('.time-bar button').first().click()
+    await page.getByRole('form', { name: /^改「/ }).getByLabel('名稱').fill('小王值班')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-named.png` })
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
 test('甘特圖：從空白拖出一條就新增；點一下改內容；標出先後後，前面延了後面跟著延', { timeout: 60_000 }, async () => {
   const world = await newWorld()
   await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '搬遷', fields: ['項目', '負責人', '進度', '開始日', '完成日'], kinds: ['text', 'select', 'select', 'date', 'date'],
