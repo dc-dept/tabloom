@@ -94,6 +94,8 @@ async function onPaper(page: Page) {
 
 /** 走過每個畫面。each 收到畫面名稱與找到的問題，這時畫面還停在那裡，可以截圖。 */
 export async function walk(world: World, browser: Browser, phone: boolean, each: (name: string, found: string[], page: Page) => Promise<void>) {
+  // 上次停在哪個畫面跟著帳號；兩種寬度都從頭走，不接著前一次的。
+  await world.pool.query('delete from tabloom.prefs')
   const page = await world.open(browser, { phone })
   page.setDefaultTimeout(5000)
   // 一般筆電的高度；太高的對話框在這裡才看得出來。
