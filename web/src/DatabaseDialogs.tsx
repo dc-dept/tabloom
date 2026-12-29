@@ -117,11 +117,12 @@ export function MembersDialog({ start, database, tables, me, company, onAccounts
   const add = useAction(async () => {
     if (!emails.length) throw new Error('請輸入正確的 email。')
     setDone(0); setLink(null); setLinks([]); setMessage('')
-    const made: { email: string; url: string }[] = [], ready: string[] = [], failed: string[] = [], notShared = new Set<string>()
+    const made: { email: string; url: string }[] = [], ready: string[] = [], failed: string[] = [], notShared = new Set<string>(), before: string[] = []
     for (const email of emails) {
       try {
         const r = await account.addMember(database.id, email, own ? null : access)
         r.unshared.forEach((t) => notShared.add(t))
+        if (r.restored?.length) before.push(email)
         // 先藏好不給看的，才拿得到連結。
         if (!own && hidden.length) {
           const { userId } = (await account.members(database.id)).members.find((m) => m.email === email)!
@@ -137,7 +138,7 @@ export function MembersDialog({ start, database, tables, me, company, onAccounts
     }
     if (made.length === 1) setLink(made[0]!)
     else setLinks(made)
-    setMessage([ready.length > 0 && `${ready.length > 3 ? `${ready.length} 位` : ready.join('、')} 登入後就會看到「${database.name}」${own ? '，並輸入自己的資料庫帳號' : ''}。`, unshared([...notShared])].filter(Boolean).join(''))
+    setMessage([ready.length > 0 && `${ready.length > 3 ? `${ready.length} 位` : ready.join('、')} 登入後就會看到「${database.name}」${own ? '，並輸入自己的資料庫帳號' : ''}。`, before.length > 0 && `${before.length > 3 ? `${before.length} 位` : before.join('、')} 以前加入過，沿用當時看得到的範圍，在下面的清單可以更改。`, unshared([...notShared])].filter(Boolean).join(''))
     setTyped(failed.length ? failed.map((f) => f.split('：')[0]).join('\n') : '')
     setOwnAccount(false)
     await load()

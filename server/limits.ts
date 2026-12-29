@@ -107,6 +107,9 @@ async function tryOthers(tx: Db, cat: Catalog, table: Table, member: Managed) {
   }
 }
 
+/** 可以個別藏起來的欄位；其他的跟著別的設定走。 */
+export const closableFields = (table: Table) => table.fields.filter((f) => !f.primaryKey && !isBorrowed(f) && !f.cell)
+
 /** 哪些欄位可以藏起來或遮住。 */
 function checkClosable(cat: Catalog, table: Table, name: string, limit: RowLimit) {
   const f = cat.field(table, name), masked = limit.columns![name] === 'mask'
@@ -119,31 +122,52 @@ function checkClosable(cat: Catalog, table: Table, name: string, limit: RowLimit
   if (masked && !table.primaryKey) throw new UserError(`「${table.name}」沒有主鍵，不能遮住一部分，請選看不到。`)
 }
 
+/** 哪些欄位要收回。照別的欄位算出來的，看得到結果就推得回去，所以一起藏。 */
+async function splitColumns(tx: Db, ref: string, closed: string[]) {
+  const { rows } = await tx.query<{ name: string; needs: string[] }>(
+    `select a.attname::text as name, array(select b.attname::text from pg_attrdef e join pg_depend p on p.classid = 'pg_attrdef'::regclass and p.objid = e.oid and p.refclassid = 'pg_class'::regclass and p.refobjid = a.attrelid
+              join pg_attribute b on b.attrelid = a.attrelid and b.attnum = p.refobjsubid where e.adrelid = a.attrelid and e.adnum = a.attnum and a.attgenerated <> '' and b.attnum <> a.attnum) as needs
+       from pg_attribute a where a.attrelid = $1::regclass and a.attnum > 0 and not a.attisdropped order by a.attnum`, [ref])
+  const shut = (c: { name: string; needs: string[] }) => closed.includes(c.name) || c.needs.some((n) => closed.includes(n))
+  return { hidden: rows.filter(shut).map((c) => c.name), open: rows.filter((c) => !shut(c)).map((c) => c.name) }
+}
+
 /**
  * 只開放一部分的欄位。遮住的和看不到的一樣，資料庫都不讓他讀原文；遮住的樣子由 tabloom 另外產生（masks.ts）。
  * 不能刪除整筆：看不到的內容會跟著消失，而他救不回來。
  */
 async function showColumns(tx: Db, cat: Catalog, table: Table, closed: string[], { username, access, email }: Managed) {
   const ref = cat.ref(table), to = quote(username)
-  // 照別的欄位算出來的，看得到結果就推得回去，所以一起藏。
-  const { rows } = await tx.query<{ name: string; needs: string[] }>(
-    `select a.attname::text as name, array(select b.attname::text from pg_attrdef e join pg_depend p on p.classid = 'pg_attrdef'::regclass and p.objid = e.oid and p.refclassid = 'pg_class'::regclass and p.refobjid = a.attrelid
-              join pg_attribute b on b.attrelid = a.attrelid and b.attnum = p.refobjsubid where e.adrelid = a.attrelid and e.adnum = a.attnum and a.attgenerated <> '' and b.attnum <> a.attnum) as needs
-       from pg_attribute a where a.attrelid = $1::regclass and a.attnum > 0 and not a.attisdropped order by a.attnum`, [ref])
-  const hidden = rows.filter((c) => closed.includes(c.name) || c.needs.some((n) => closed.includes(n))).map((c) => c.name)
-  const open = rows.filter((c) => !hidden.includes(c.name)).map((c) => quote(c.name)).join(', ')
+  const { hidden, open } = await splitColumns(tx, ref, closed)
+  if (access !== 'view') await checkRulesClosed(tx, ref, hidden, email)
   await tx.query(`revoke all on ${ref} from ${to}`)
-  await tx.query(`grant ${PRIVILEGES[access].filter((p) => p !== 'delete').map((p) => `${p} (${open})`).join(', ')} on ${ref} to ${to}`)
+  await tx.query(`grant ${PRIVILEGES[access].filter((p) => p !== 'delete').map((p) => `${p} (${open.map(quote).join(', ')})`).join(', ')} on ${ref} to ${to}`)
   if (access !== 'view') for (const sequence of await sequencesOf(tx, ref)) await tx.query(`grant usage on sequence ${sequence} to ${to}`)
   const { rows: left } = await tx.query<{ name: string }>(
     `select n as name from unnest($2::text[]) n where has_column_privilege($1::name, $3::regclass, n, 'select, insert, update')`, [username, hidden, ref])
   if (left.length) throw new UserError(`資料庫另外開放了「${table.name}」的「${left.map((l) => l.name).join('」、「')}」，沒辦法對 ${email} 藏起來。請資料庫管理者調整。`, 409)
 }
 
+/**
+ * 一條規則同時用到看得到與看不到的欄位時，改看得到的那一欄、看會不會被擋，就猜得出看不到的內容。
+ * 例如起訖日期不能重疊、兩欄合起來不能重複。只能看的人不會碰到。
+ */
+async function checkRulesClosed(tx: Db, ref: string, hidden: string[], email: string) {
+  const { rows } = await tx.query<{ names: string[] }>(
+    `select array_agg(distinct a.attname::text) as names from pg_depend d join pg_attribute a on a.attrelid = d.refobjid and a.attnum = d.refobjsubid
+       left join pg_constraint c on d.classid = 'pg_constraint'::regclass and c.oid = d.objid and c.conrelid = d.refobjid and c.contype in ('u', 'x', 'c', 'p', 'f')
+       left join pg_index i on d.classid = 'pg_class'::regclass and i.indexrelid = d.objid and (i.indisunique or i.indisexclusion)
+      where d.refclassid = 'pg_class'::regclass and d.refobjid = $1::regclass and d.refobjsubid > 0 and (c.oid is not null or i.indexrelid is not null) group by d.classid, d.objid`, [ref])
+  const split = rows.find((r) => r.names.some((n) => hidden.includes(n)) && r.names.some((n) => !hidden.includes(n)))
+  if (!split) return
+  const say = (names: string[]) => names.map((n) => `「${n}」`).join('、')
+  throw new UserError(`${say(split.names)}一起用在同一條規則裡，例如不能重複或不能重疊。${email} 看不到${say(split.names.filter((n) => hidden.includes(n)))}，但改其他幾欄、看會不會被擋下，就猜得出內容。請把這幾欄一起藏起來、移除那條規則，或讓對方只能看。`, 409)
+}
+
 /** 每張表有哪些欄位，用改名也不會變的代號記著。 */
 const keyed = (table: Table, numbers: Map<string, string>) => table.fields.map((f) => ({ field: f, key: f.via ? `via ${f.via.table}` : numbers.get(f.name) ?? `name ${f.name}` }))
 
-async function columnNumbers(tx: Db, cat: Catalog, tables: Table[]) {
+export async function columnNumbers(tx: Db, cat: Catalog, tables: Table[]) {
   const { rows } = await tx.query<{ oid: string; table: string; name: string | null; num: number }>(
     `select c.oid::text as oid, c.relname as table, a.attname::text as name, a.attnum::int as num from pg_class c join pg_namespace n on n.oid = c.relnamespace
        left join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped where n.nspname = $1 and c.relname = any($2)`, [cat.schema, tables.map((t) => t.name)])
@@ -169,8 +193,13 @@ export async function keepColumns<T>(tx: pg.PoolClient, cat: Catalog, reload: ()
   const shape = (fields: ReturnType<typeof keyed>) => JSON.stringify(fields.filter(({ field: f }) => !isBorrowed(f)).map(({ field: f, key }) => [key, f.name, f.kind, f.formula]))
   for (const { oid, fields: old, limits } of saved) {
     const next = after.get(oid)
-    if (!next || shape(old) === shape(next.fields)) continue
+    if (!next) continue
     const table = now.table(next.name)
+    // 欄位沒變也可能多了一條規則，所以一律重新確認。
+    if (shape(old) === shape(next.fields)) {
+      for (const { limit, access, email } of limits) if (access !== 'view') await checkRulesClosed(tx, now.ref(table), (await splitColumns(tx, now.ref(table), Object.keys(limit.columns!))).hidden, email)
+      continue
+    }
     for (const { user } of limits) {
       // 執行時條件可能跟著改了，所以重新讀一次；欄位照原本的。
       const found = (await now.meta.limits(table.name)).find((l) => l.user === user)
@@ -181,7 +210,8 @@ export async function keepColumns<T>(tx: pg.PoolClient, cat: Catalog, reload: ()
         if (f.primaryKey || isBorrowed(f) || f.cell) continue
         const was = old.find((o) => o.key === key) ?? old.find((o) => o.field.name === f.name)
         const how = was ? closed[was.field.name] : 'hide'
-        if (how) columns[f.name] = how === 'mask' && !canMask(f.kind) ? 'hide' : how
+        // 原本整個遮住的改成文字之後會露出頭尾，所以先藏起來。
+        if (how) columns[f.name] = how === 'mask' && (!canMask(f.kind) || (f.kind === 'text' && was!.field.kind !== 'text')) ? 'hide' : how
       }
       const to = { ...limit, columns }
       await now.meta.saveLimit(table.name, user, to)

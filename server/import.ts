@@ -152,6 +152,8 @@ export async function importRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
   const origin = (at: number) => (place ? place[at]! - 1 : at)
   const told = <T extends { at: number }>(x: T) => ({ ...x, at: origin(x.at) })
   const add = async (at: number[]) => {
+    // 看不到必填的欄位時也不能新增；先擋下，才不會由資料庫說出那個欄位的名稱。
+    if (at.length && !table.can.insert) throw new UserError(`你不能在「${table.name}」新增資料。`, 403)
     await checkUnique(tx, cat, table, fields, columns, raw, at, true, place)
     const ids = await insertAll(tx, cat, table, fields, columns, at)
     for (const id of ids ?? []) fresh.push(id)

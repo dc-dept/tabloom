@@ -161,6 +161,15 @@ export async function ensureSettings(db: Db) {
       primary key (database_id, user_id, table_name),
       foreign key (database_id, user_id) references tabloom.members (database_id, user_id) on delete cascade
     );
+    -- 移除的同事、金鑰不再開放的表格原本的限制；加回來時沿用。who 是使用者的編號，或 key: 加上金鑰的編號。
+    create table if not exists tabloom.past_limits (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      who text not null,
+      table_name text not null,
+      config jsonb not null,
+      snapshot jsonb,
+      primary key (database_id, who, table_name)
+    );
     -- 能建立新表的同事可以調整哪些表格。表格由管理者的帳號擁有；記下編號，刪除後再建立同名的表格不會沿用。
     create table if not exists tabloom.managers (
       database_id bigint not null,

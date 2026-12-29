@@ -165,9 +165,8 @@ test('改名、換類型、新增欄位之後仍然看不到；新的欄位先�
   await ok('PATCH', url('tables', '員工', 'fields', '評語'), { kind: 'text' })
   let t = await seen('員工')
   expect(names(t)).toEqual(['id', '名稱', '部門', '請假'])
-  expect(t.masked!.map((m) => m.name)).toEqual(['電話', '評語'])
-  expect((await limitsOf('cview'))[0]).toMatchObject({ active: true, columns: { 月薪: 'hide', 電話: 'mask', 獎金: 'hide', 評語: 'mask' } })
-  expect((await query('員工')).rows[0]!.values.評語).toBe('機○一')
+  expect(t.masked!.map((m) => m.name)).toEqual(['電話'])
+  expect((await limitsOf('cview'))[0]).toMatchObject({ active: true, columns: { 月薪: 'hide', 電話: 'mask', 獎金: 'hide', 評語: 'hide' } })
   // 表格改名、變更權限之後也一樣。
   await ok('PATCH', url('tables', '員工'), { name: '人員' })
   await ok('PATCH', url('members', ids.cview!), { access: 'edit' })
@@ -280,8 +279,14 @@ test('共用金鑰也能限制哪幾筆與哪幾欄', async () => {
 
   // 不再開放的表格，限制一併拿掉。
   await ok('PUT', url('keys', key!.id), { tables: ['假單'] })
-  expect((await ok<AccessKey[]>('GET', url('keys')))[0]).toMatchObject({ tables: ['假單'], limits: [] })
-  await ok('PUT', url('keys', key!.id), { tables: ['員工'], limits: {} })
+  expect((await ok<AccessKey[]>('GET', url('keys')))[0]).toMatchObject({ tables: ['假單'], limits: [], past: [{ table: '員工', columns: { 手機: 'mask' } }] })
+  // 選回來時沿用原本的，中間改名、新增的欄位也對得上；沒有提到的表格不會變成全部開放。
+  await ok('PATCH', url('tables', '員工', 'fields', '獎金'), { name: '紅利' })
+  await ok('POST', url('tables', '員工', 'fields'), { name: '加給', kind: 'number' })
+  await ok('PUT', url('keys', key!.id), { tables: ['員工', '假單'], limits: {} })
+  expect((await ok<AccessKey[]>('GET', url('keys')))[0]).toMatchObject({ past: [], limits: [{ table: '員工', active: true, filters: [{ value: '業務部' }], columns: { 月薪: 'hide', 紅利: 'hide', 加給: 'hide', 手機: 'mask' } }] })
+  expect((await ai('/api/v1/tables/員工/query', {})).json().total).toBe(1)
+  await ok('PUT', url('keys', key!.id), { tables: ['員工'], limits: { 員工: { match: 'all', filters: [] } } })
   expect((await ai('/api/v1/tables/員工/query', {})).json().total).toBe(2)
   for (const method of ['POST', 'PUT'] as const) await refused(method, method === 'POST' ? url('keys') : url('keys', key!.id), { ...(method === 'POST' && { name: 'x' }), tables: ['員工'], limits: {} }, 'cedit')
   await refused('POST', url('keys', 'preview', '員工'), { match: 'all', filters: [] }, 'cedit')
@@ -361,4 +366,84 @@ test('自己的 AI 金鑰和本人一樣，看不到也改不到', async () => {
   for (const path of [url('my-keys'), url('ai-changes'), url('news'), url('tables', '員工', 'history')]) expect((await send('GET', path, undefined, 'cedit')).text, path).not.toMatch(/王小明|0912345678|7777|手機|薪資/)
   // 主管看得到的紀錄是完整的。
   expect((await query('員工', {}, 'cowner')).rows.find((r) => r.id === at.A)!.values).toMatchObject({ 名稱: '王小明', 手機: '0912345678', 薪資: '7777', 部門: '研發' })
+})
+
+test('規則同時用到看得到與看不到的欄位時不能只藏一欄，否則試幾次就猜得出來', async () => {
+  await ok('POST', url('tables'), { name: '借用', fields: [{ name: '誰', kind: 'text' }, { name: '起', kind: 'date' }, { name: '迄', kind: 'date' }, { name: '價', kind: 'number' }] })
+  await add('借用', { 誰: '甲', 起: '2026-12-01', 迄: '2026-12-10', 價: '5' })
+  const put = (columns: object, who = 'cedit') => send('PUT', url('members', ids[who]!, 'limits', '借用'), { match: 'all', filters: [], columns })
+  await ok('POST', url('tables', '借用', 'rules'), { kind: 'overlap', start: '起', end: '迄', resource: '誰' })
+  expect((await put({ 迄: 'hide' })).text).toContain('一起用在同一條規則裡')
+  expect((await put({ 迄: 'mask' })).status).toBe(409)
+  expect((await put({ 迄: 'hide', 起: 'mask', 誰: 'mask' })).status).toBe(200)
+  // 只能看的人試不了；改成可以改時才擋下。
+  expect((await put({ 迄: 'hide' }, 'cview')).status).toBe(200)
+  expect(await refused('PATCH', url('members', ids.cview!), { access: 'edit' })).toContain('同一條規則')
+  await limit('cview', '借用', {})
+  // 先藏起來，後來才加規則。
+  await limit('cedit', '借用', { columns: { 價: 'hide' } })
+  expect(await refused('POST', url('tables', '借用', 'rules'), { kind: 'unique', fields: ['誰', '價'] })).toContain('猜得出內容')
+  await ok('POST', url('tables', '借用', 'rules'), { kind: 'unique', fields: ['誰'] })
+})
+
+test('整個遮住的欄位改成文字之後不會露出頭尾；最近刪除與匯入也不會說出看不到的內容', async () => {
+  await ok('POST', url('tables'), { name: '出借', fields: [{ name: '誰', kind: 'text' }, { name: '起', kind: 'date' }, { name: '迄', kind: 'date' }, { name: '價', kind: 'number' }] })
+  await limit('cedit', '出借', { columns: { 價: 'mask', 起: 'mask', 迄: 'mask' } })
+  await ok('PATCH', url('tables', '出借', 'fields', '價'), { kind: 'text' })
+  const t = await seen('出借', 'cedit')
+  expect([names(t), t.masked!.map((m) => m.name)]).toEqual([['id', '誰'], ['起', '迄']])
+
+  await limit('cedit', '出借', {})
+  const id = await add('出借', { 誰: '機密人' }, 'cedit')
+  await ok('POST', url('tables', '出借', 'changes'), { remove: [id] }, 'cedit')
+  expect((await send('GET', url('tables', '出借', 'trash'), undefined, 'cedit')).text).toContain('機密人')
+  await limit('cedit', '出借', { columns: { 誰: 'mask', 價: 'hide' } })
+  expect((await send('GET', url('tables', '出借', 'trash'), undefined, 'cedit')).text).toBe('[]')
+
+  await pool.query(`update ${SCHEMA}."出借" set "價" = '1'; alter table ${SCHEMA}."出借" alter column "價" set not null`)
+  for (const check of [true, false]) {
+    const { status, text } = await send('POST', url('tables', '出借', 'import'), { fields: ['起'], rows: [['2026-12-20']], check, timeZone: 'Asia/Taipei' }, 'cedit')
+    expect([status, text.includes('價')], text).toEqual([403, false])
+  }
+})
+
+test('移除的同事加回來時沿用原本的限制；對不上的寧可整張藏起來', async () => {
+  const again = async (who: string, access: string, between: () => Promise<unknown> = async () => {}) => {
+    await ok('DELETE', url('members', ids[who]!))
+    await between()
+    return ok('POST', url('members'), { email: `${who}@example.com`, access })
+  }
+  await ok('POST', url('tables'), { name: '合約', fields: [{ name: '案名', kind: 'text' }, { name: '區', kind: 'select', options: ['北', '南'] }, { name: '金額', kind: 'number' }, { name: '窗口', kind: 'text' }] })
+  await add('合約', { 案名: '甲', 區: '北', 金額: '7777', 窗口: '0912345678' })
+  await add('合約', { 案名: '乙', 區: '南', 金額: '1', 窗口: '0922000111' })
+  await limit('cview', '合約', { filters: [{ field: '區', op: 'isNot', value: '南' }], columns: { 金額: 'hide', 窗口: 'mask' } })
+  await limit('cview', '假單', { hidden: true })
+  // 不在的時候改名、互換名稱、新增欄位。
+  const { restored } = await again('cview', 'view', async () => {
+    await ok('PATCH', url('tables', '合約', 'fields', '金額'), { name: '總價' })
+    await ok('PATCH', url('tables', '合約', 'fields', '案名'), { name: '金額' })
+    await ok('POST', url('tables', '合約', 'fields'), { name: '獎金', kind: 'number' })
+    await ok('PATCH', url('tables', '合約'), { name: '契約' })
+  })
+  expect(restored).toEqual(expect.arrayContaining(['契約', '假單']))
+  const list = (await ok<DatabaseContents>('GET', url('tables'), undefined, 'cview')).tables
+  expect(list.some((t) => t.name === '假單')).toBe(false)
+  expect(names(list.find((t) => t.name === '契約')!)).toEqual(['id', '金額', '區'])
+  expect((await query('契約')).rows.map((r) => [r.values.金額, r.values.窗口])).toEqual([['甲', '0912-***-678']])
+  expect(await direct(await roleOf('cview'), `select "總價" from ${SCHEMA}."契約"`)).toBe('42501')
+  expect((await limitsOf('cview')).every((l) => l.active)).toBe(true)
+
+  // 條件裡的選項改了名，「不是南」會變成全部看得到，所以先整張藏起來。
+  await again('cview', 'view', () => ok('PATCH', url('tables', '契約', 'fields', '區'), { options: [{ name: '北', was: '北' }, { name: '南區', was: '南' }] }))
+  expect((await limitsOf('cview')).find((l) => l.table === '契約')).toMatchObject({ hidden: true, active: true })
+  expect(await direct(await roleOf('cview'), `select id from ${SCHEMA}."契約"`)).toBe('42501')
+  // 改成可以改以後，那條規則會讓他猜得出來，也是整張藏起來。
+  await limit('cview', '契約', { columns: { 總價: 'hide' } })
+  await ok('POST', url('tables', '契約', 'rules'), { kind: 'unique', fields: ['金額', '總價'] })
+  await again('cview', 'edit')
+  expect((await limitsOf('cview')).find((l) => l.table === '契約')).toMatchObject({ hidden: true, active: true })
+  // 管理者拿掉限制之後再移除，加回來就沒有限制。
+  for (const l of await limitsOf('cview')) await limit('cview', l.table, {})
+  expect((await again('cview', 'view')).restored).toBeUndefined()
+  expect(await limitsOf('cview')).toEqual([])
 })

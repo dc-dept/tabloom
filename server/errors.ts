@@ -22,6 +22,7 @@ export function explainPgError(e: unknown): UserError | null {
     case '23505': return new UserError('已經有相同的值，這個欄位不允許重複。', 409)
     case '23P01': return new UserError('和另一筆資料衝突，資料庫不允許。', 409)
     case '23514': return new UserError('這個值不符合資料庫設定的限制條件。')
+    case '22000': return e.message.startsWith('range lower bound') ? new UserError('開始不能晚於結束。') : null
     case '22P02': case '22007': case '22008': return new UserError('值的格式不符合欄位類型。')
     case '22001': return new UserError('文字太長，超過欄位上限。')
     case '22003': return new UserError('數字超出欄位允許的範圍。')

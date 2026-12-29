@@ -482,7 +482,7 @@ export interface AppAccount { id: string; name: string; username: string; access
 export interface AppConnection { name: string; host: string; port: number; database: string; schema: string; ssl: SslMode; username: string; password: string }
 
 /** 給 AI 助理或其他系統查詢用的金鑰，只能讀選好的表格。usedAt 是最近一次使用。 */
-export interface AccessKey { id: string; name: string; tables: string[]; usedAt: string | null; /** 只開放一部分的表格。 */ limits: MemberLimit[] }
+export interface AccessKey { id: string; name: string; tables: string[]; usedAt: string | null; /** 只開放一部分的表格。 */ limits: MemberLimit[]; /** 以前選過、後來拿掉的表格原本的限制；再選回來時沿用。 */ past: MemberLimit[] }
 
 /** 個人金鑰：能做的是本人的權限，再減去沒勾選的。who 是誰的，只有管理者看別人的時候才有。 */
 export interface MemberKey { id: string; name: string; tables: string[]; write: boolean; create: boolean; usedAt: string | null; expiresAt: string; who?: string }
@@ -502,7 +502,8 @@ export interface MemberLimit extends RowLimit { table: string; active: boolean }
 /** superuser 是管理者的連線用了超級使用者帳號。 */
 export interface Members { members: Member[]; canCreateAccounts: boolean; superuser: boolean }
 /** unshared 是目前的帳號沒有資格分享的表格。 */
-export interface Shared { token: string | null; unshared: string[] }
+/** restored 是沿用他上次被移除時的限制的表格。 */
+export interface Shared { token: string | null; unshared: string[]; restored?: string[] }
 
 export interface Row {
   id: string | null

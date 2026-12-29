@@ -18,10 +18,11 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
   const [how, setHow] = useState<'key' | 'account'>('key')
   const [name, setName] = useState('')
   const [picked, setPicked] = useState<string[]>([])
+  // 沒有限制的也要寫出來，伺服器才知道是真的要全部開放。
   // 選到的表格只開放哪幾筆、哪幾欄；limiting 是正在設定的那一張。
   const [limits, setLimits] = useState<Record<string, RowLimit>>({})
   const [limiting, setLimiting] = useState<{ table: Table; limit: RowLimit } | null>(null)
-  const chosen = () => Object.fromEntries(Object.entries(limits).filter(([t, l]) => picked.includes(t) && !isOpen(l)))
+  const chosen = () => Object.fromEntries(picked.map((t) => [t, limits[t] ?? savedLimit(undefined, undefined)]))
   const [access, setAccess] = useState<AppAccount['access']>('view')
   const [editing, setEditing] = useState<AccessKey | null>(null)
   const [shown, setShown] = useState<Shown | null>(null)
@@ -74,6 +75,7 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
         : editing ? (
           <form onSubmit={(e) => { e.preventDefault(); save.run() }}>
             <TablePicker legend={`「${editing.name}」看得到哪些表格？`} tables={tables} picked={picked} onChange={setPicked} {...limitable} />
+            {editing.past.some((l) => picked.includes(l.table)) && <p className="notice" role="status">{names(editing.past.map((l) => l.table).filter((t) => picked.includes(t)))}以前開放過，先沿用當時的限制；要改請按那張表右邊的字。</p>}
             <div className="actions"><button type="button" onClick={stopEditing}>取消</button><button className="primary" disabled={save.busy || !picked.length}>儲存</button></div>
           </form>
         ) : !shown && (
@@ -111,7 +113,7 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
           <li key={k.id}>
             <span className="ellipsis" title={k.name}>{k.name}</span>
             <span className="hint">{k.usedAt ? `上次使用 ${new Date(k.usedAt).toLocaleString('zh-TW', { dateStyle: 'short', timeStyle: 'short', hour12: false })}` : '還沒用過'}</span>
-            <button className="link" aria-label={`更改「${k.name}」看得到的表格`} title={k.tables.map((t) => { const l = k.limits.find((x) => x.table === t); return l ? `${t}（${limitText(l)}）` : t }).join('、')} onClick={() => { setShown(null); setMessage(''); setPicked(k.tables); setLimits(Object.fromEntries(k.limits.map((l) => [l.table, savedLimit(tables.find((t) => t.name === l.table), l)]))); setEditing(k) }}>
+            <button className="link" aria-label={`更改「${k.name}」看得到的表格`} title={k.tables.map((t) => { const l = k.limits.find((x) => x.table === t); return l ? `${t}（${limitText(l)}）` : t }).join('、')} onClick={() => { setShown(null); setMessage(''); setPicked(k.tables); setLimits(Object.fromEntries([...k.past, ...k.limits].map((l) => [l.table, savedLimit(tables.find((t) => t.name === l.table), l)]))); setEditing(k) }}>
               {!k.tables.length ? '什麼都看不到' : k.tables.length > 2 ? `看得到 ${k.tables.length} 張表` : `只看得到${names(k.tables)}`}{k.limits.some((l) => !l.active) ? '，限制已失效，重新設定' : `${k.limits.length ? '的一部分' : ''}，更改`}</button>
             <RemoveButton label={`更換「${k.name}」的金鑰`} text="換新金鑰" confirm="舊金鑰會馬上失效，確定？" action={async () => {
               const { token } = await account.renewKey(database.id, k.id)

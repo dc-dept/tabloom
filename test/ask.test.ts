@@ -48,6 +48,8 @@ beforeAll(async () => {
   owner = await signUp(await rules.auth.invite('owner@example.com', true))
   const { hostname: host, port, pathname, username, password } = new URL(TEST_URL)
   db = (await call(rules, 'POST', '/databases', { name: '測試', host, port: Number(port), database: pathname.slice(1), schema: SCHEMA, ssl: 'disable', username, password })).id
+  // 還沒有表格時也不能出錯。
+  expect(await ask('有哪些產品')).toMatchObject({ table: null, total: 0 })
   await call(rules, 'POST', `/databases/${db}/tables`, { name: PRODUCTS, fields: PRODUCT_FIELDS })
   for (const values of PRODUCT_ROWS) await call(rules, 'POST', `/databases/${db}/tables/${PRODUCTS}/rows`, { values })
   await call(rules, 'POST', `/databases/${db}/tables`, { name: '通訊錄', fields: [{ name: '姓名', kind: 'text' }, { name: '分機', kind: 'text' }, { name: '部門', kind: 'select', options: ['業務', '採購'] }] })
@@ -415,4 +417,18 @@ test('佔百分之幾、同一筆的兩個欄位一不一樣', async () => {
   const plan = { match: 'all', filters: [{ field: '姓名', op: 'isNot', than: { field: '分機' } }], sorts: [], take: null, calc: null, versus: null }
   expect((await ask('x', { table: '通訊錄', plan })).total).toBe(2)
   expect((await ask('x', { table: '通訊錄', plan: { ...plan, filters: [{ field: '姓名', op: 'is', than: { field: '分機' } }] } })).total).toBe(0)
+})
+
+test('欄位名稱裡剛好有對方的選項時，不當成條件；連結欄位的空白與有填', async () => {
+  await call(rules, 'POST', `/databases/${db}/tables`, { name: '模組', fields: [{ name: '料號', kind: 'text' }, { name: '廠別', kind: 'select', options: ['主板', '副板'] }] })
+  const part = async (料號: string, 廠別: string) => (await call(rules, 'POST', `/databases/${db}/tables/模組/rows`, { values: { 料號, 廠別 } })).id
+  const [p1, p2] = [await part('P1', '主板'), await part('P2', '副板')]
+  await call(rules, 'POST', `/databases/${db}/tables`, { name: '組合', fields: [{ name: '名稱', kind: 'text' }, { name: '現行主板', kind: 'link', linkTable: '模組' }, { name: '現行副板', kind: 'link', linkTable: '模組' }] })
+  for (const [名稱, 現行主板, 現行副板] of [['C1', p1, p2], ['C2', null, p2], ['C3', p1, null], ['C4', null, null]]) await call(rules, 'POST', `/databases/${db}/tables/組合/rows`, { values: { 名稱, 現行主板, 現行副板 } })
+  const list = async (q: string) => { const a = await ask(q); return a.unsure.length ? a.unsure : a.rows.map((r) => r.values['名稱']).sort() }
+  for (const q of ['沒有現行主板的組合', '現行主板是空白的組合', '還沒填現行主板的組合', '哪些組合沒有現行主板', '缺現行主板的組合']) expect(await list(q), q).toEqual(['C2', 'C4'])
+  for (const q of ['有現行主板的組合', '現行主板有填的組合', '廠別是主板的組合']) expect(await list(q), q).toEqual(['C1', 'C3'])
+  expect(await list('沒有現行主板也沒有現行副板的組合')).toEqual(['C4'])
+  expect((await ask('每個現行主板有幾個組合')).groups).toHaveLength(2)
+  for (const name of ['組合', '模組']) await call(rules, 'DELETE' as 'POST', `/databases/${db}/tables/${name}`)
 })

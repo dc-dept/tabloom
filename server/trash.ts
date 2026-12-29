@@ -127,6 +127,8 @@ export class Trash {
   }
 
   async list(target: Db, cat: Catalog, table: Table, owner: Owner, email: string): Promise<DeletedRow[]> {
+    // 有欄位看不到的人不能復原；存下來的名稱是刪除當時的，可能是現在看不到的那一欄。
+    if (table.partial) return []
     const { rows } = await this.#db.query<{ id: string; payload: Buffer; deleted_at: string; user_id: string; email: string }>(
       `select t.id::text, t.payload, to_json(t.deleted_at) #>> '{}' as deleted_at, t.user_id::text, u.email from tabloom.trash t join tabloom.users u on u.id = t.user_id
         where t.database_id = $1 and (t.user_id = $2 or $4) and t.table_oid = $3 and t.expires_at > now() order by t.id desc limit 100`,

@@ -394,12 +394,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       // 先確認是管理者，才查詢或建立對方的帳號。
       await databases.requireOwner(req.params.db, req.me!.id)
       const { token, ...member } = await auth.colleague(req.body.email, req.me!.admin)
-      return { token, unshared: await databases.share(req.params.db, req.me!.id, member, req.body.access ?? null) }
+      return { token, ...await databases.share(req.params.db, req.me!.id, member, req.body.access ?? null) }
     })
 
   app.patch<{ Params: DatabaseParams & { user: string }; Body: { access: Access } }>('/api/databases/:db/members/:user',
     { schema: { params: object({ db: id, user: id }, ['db', 'user']), body: object({ access }, ['access']) } },
-    async (req): Promise<Shared> => ({ token: null, unshared: await databases.setAccess(req.params.db, req.me!.id, req.params.user, req.body.access) }))
+    async (req): Promise<Shared> => ({ token: null, ...await databases.setAccess(req.params.db, req.me!.id, req.params.user, req.body.access) }))
 
   app.delete<{ Params: DatabaseParams & { user: string } }>('/api/databases/:db/members/:user',
     async (req) => ({ leftover: await databases.removeMember(req.params.db, req.me!.id, req.params.user) }))
