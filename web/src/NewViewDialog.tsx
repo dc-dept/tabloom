@@ -156,9 +156,9 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
         {chart && <label>算什麼<MeasureSelect table={table} value={total} onChange={(t) => { setTotal(t); setAlso([]) }} /></label>}
         {chart && chart.also && <p className="hint">和「{chart.also.join('、')}」並排比，會寫出差多少。</p>}
         {chart && splits.length > 0 && (total ? total.op === 'sum' : true) && (
-          <label>再細分（可以不選）
+          <label>分開看（可以不選）
             <select value={chart.split ?? ''} onChange={(e) => { setSplit(e.target.value); if (!e.target.value) setCross(false) }}>
-              <option value="">不細分</option>
+              <option value="">不分開</option>
               {splits.map((f) => <option key={f.name}>{f.name}</option>)}
             </select>
           </label>

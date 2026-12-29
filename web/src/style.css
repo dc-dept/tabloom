@@ -441,6 +441,7 @@ p.report-note { white-space: pre-wrap; margin: 0; }
 .between { display: inline-flex; align-items: center; gap: 6px 10px; } .between .date-input > input:first-child { width: 150px; }
 /* 手機上設定要省高度，圖才看得到。 */
 @media (max-width: 699px) {
+  .chart-tools[data-folded] > :not(.shapes, .shapes + button) { display: none; }
   .chart-page .between { order: 1; width: 100%; } .chart-page .between label { flex: 1; min-width: 0; } .chart-page .between .date-input > input:first-child { width: 100%; }
   .draft:has(button + button) > span { display: none; }
 }

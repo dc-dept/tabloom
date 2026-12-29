@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { canChartTotal, canGroup, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type ChartShape, type Condition, type Every, type Field, type Filter, type RollupOp, type Table } from '../../shared/types.ts'
+import { canChartTotal, canGroup, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type ChartShape, type Condition, type Every, type Field, type Filter, periodRange, type RollupOp, type Table } from '../../shared/types.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
 import { dateText, groupDigits, numberText } from '../../shared/look.ts'
 import { useApi } from './api.ts'
@@ -12,6 +12,8 @@ import { saveSheet } from './files.ts'
 import { track } from './track.ts'
 import { copyToClipboard } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
+import { usePhone } from './phone.ts'
+import { dayKey, parseDay, plusDays } from './Calendar.tsx'
 
 const SHAPES: [ChartShape, string][] = [['bar', '橫條'], ['column', '直條'], ['line', '折線'], ['pie', '圓餅'], ['table', '交叉表']]
 const EVERY: [Every, string][] = [['day', '每天'], ['week', '每週'], ['month', '每月'], ['quarter', '每季'], ['year', '每年']]
@@ -142,10 +144,13 @@ function Between({ day, condition: { match, filters }, onChange }: { day?: Field
   const own = day.kind === 'date', set = (next: Filter[]) => onChange([...rest, ...next])
   const end = (op: 'gte' | 'lte', value: CellValue) => set((['gte', 'lte'] as const).flatMap((o) => { const v = o === op ? value : at(o)?.value; return v ? [{ field: day.name, op: o, value: String(v) }] : [] }))
   const custom = range || open
+  // 主管最常要的是「今年到現在，但不要沒過完的那一段」；選了就填好兩個日期。
+  const today = dayKey(new Date()), upTo = [['今年到上個月', '上個月'], ['今年到上一季', '上一季']].flatMap(([text, last]) => { const { to } = periodRange(last!, today)!, end = dayKey(plusDays(parseDay(to), -1)); return own && end.slice(0, 4) === today.slice(0, 4) ? [{ text: text!, from: `${today.slice(0, 4)}-01-01`, to: end }] : [] })
   return <>
     <label title={`依「${day.name}」；從和到可以只填一邊`}>畫哪段時間
-      <select value={during || (custom ? 'own' : '')} onChange={(e) => { const v = e.target.value; setOpen(v === 'own'); set(v && v !== 'own' ? [{ field: day.name, op: 'during', value: v }] : []) }}>
+      <select value={during || (custom ? 'own' : '')} onChange={(e) => { const v = e.target.value, ready = upTo.find((u) => u.text === v); setOpen(v === 'own'); set(ready ? [{ field: day.name, op: 'gte', value: ready.from }, { field: day.name, op: 'lte', value: ready.to }] : v && v !== 'own' ? [{ field: day.name, op: 'during', value: v }] : []) }}>
         <option value="">全部</option>
+        {upTo.map((u) => <option key={u.text}>{u.text}</option>)}
         {own && <option value="own">自己選日期</option>}
         {!own && range && <option value="own">篩選裡設定的</option>}
         {[...new Set(['今年', '去年', '這一季', '上一季', '這個月', '上個月', ...(during ? [during] : [])])].map((p) => <option key={p}>{p}</option>)}
@@ -188,6 +193,8 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   // 分段的圖看不出每一段多少，直接把數字列在下面。
   const [wantNumbers, setNumbers] = useState<boolean | null>(null)
   const again = useContext(Again)
+  /** 手機上設定先收起來，圖才看得到。 */
+  const phone = usePhone(), [tuning, setTuning] = useState(false)
   const [picked, setPicked] = useState<{ name: string; picks: ChartPick[]; /** 圖上只算了填齊的，列出來的也一樣。 */ even?: boolean } | null>(null)
   const { match, filters } = query.config
   const { shape: _, flip: __, ...asked } = chart
@@ -351,10 +358,11 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   return (
     <>
       <div className="chart-page">
-        <div className="chart-tools">
+        <div className="chart-tools" data-folded={phone && !tuning && !editing || undefined}>
           <span className="shapes" role="group" aria-label="圖的種類">
             {SHAPES.map(([k, label]) => <button key={k} aria-pressed={chart.shape === k} onClick={() => set({ shape: k, ...(k === 'table' && !split && !versus && { split: crossable[0]?.name }) })}>{label}</button>)}
           </span>
+          {phone && <button aria-expanded={tuning} aria-label={tuning ? '收起設定' : '調整這張圖'} onClick={() => setTuning(!tuning)}>{tuning ? '收起' : '調整'}</button>}
           <label>算什麼
             <MeasureSelect table={table} value={saved.total} onChange={(total) => set({ total, also: total && saved.also?.filter((n) => n !== total.field) })} />
           </label>
@@ -367,9 +375,9 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
           })}
           {dated && <label>多久一格<select value={every} onChange={(e) => set({ every: e.target.value as Every })}>{EVERY.map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select></label>}
           {chart.shape !== 'pie' && !versus && (stackable || cross) && (
-            <label>{cross ? '橫的放' : '再細分'}
+            <label>{cross ? '橫的放' : '分開看'}
               <select value={split?.name ?? ''} onChange={(e) => set({ split: e.target.value || undefined })}>
-                <option value="">{cross ? '不放' : '不細分'}</option>
+                <option value="">{cross ? '不放' : '不分開'}</option>
                 {table.fields.filter((f) => f !== by && canGroup(f.kind) && !f.primaryKey && !['number', 'date'].includes(f.kind)).map((f) => <option key={f.name}>{f.name}</option>)}
               </select>
             </label>

@@ -2084,7 +2084,7 @@ test('圖上可以並排比預算和實際：還沒有實際的月份不算進�
     expect(rows[0].plan).toBe(1000); expect(rows[0].real).toBeGreaterThan(900); expect(rows.slice(1)).toEqual([{ plan: 1000, real: 1300 }, { plan: 1000, real: null }])
     await page.getByRole('button', { name: '改好了' }).click()
     await page.getByLabel('和哪個比').selectOption({ label: '不比' })
-    await page.getByLabel('再細分').waitFor()
+    await page.getByLabel('分開看').waitFor()
   } finally { await page.context().close(); await world.close() }
 })
 
@@ -4425,18 +4425,25 @@ test('手機上改圖：每季一格、分部門、直接選到哪一天，存�
     await page.getByText('部門費用', { exact: true }).first().click()
     await page.getByRole('button', { name: '每月支出' }).click()
     await page.getByRole('button', { name: '折線' }).click()
+    await page.getByRole('button', { name: '調整這張圖' }).click()
     await page.getByLabel('多久一格').selectOption('每季')
-    await page.getByLabel('再細分').selectOption('部門')
+    await page.getByLabel('分開看').selectOption('部門')
     await page.getByLabel('畫哪段時間').selectOption('自己選日期')
     const until = page.locator('.between label').nth(1).locator('input').first()
     await until.fill('2026/09/30'); await until.blur()
     await page.getByRole('heading', { name: /每季的「實際支出」加總，依「部門」/ }).getByText('（2026 第 1 季 到 2026 第 3 季）').waitFor()
+    // 不必自己選兩次日期。
+    await page.getByLabel('畫哪段時間').selectOption('全部'); await page.getByLabel('畫哪段時間').selectOption('今年到上一季')
+    await page.getByRole('heading', { name: /每季/ }).getByText('（2026 第 1 季 到 2026 第 3 季）').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-open.png` })
+    await page.getByRole('button', { name: '收起設定' }).click()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-quarter.png` })
     await page.getByRole('button', { name: '更新「每月支出」，大家都會看到' }).click()
     await expect.poll(async () => task.check(world.pool, { answer: `資訊部 ${await sum(world.pool)}` } as never)).toBeNull()
     await page.getByRole('button', { name: '名稱改成「每季支出」' }).click()
     await page.getByRole('button', { name: '每季支出', exact: true }).waitFor()
     // 換回全部時，條件就拿掉。
+    await page.getByRole('button', { name: '調整這張圖' }).click()
     await page.getByLabel('畫哪段時間').selectOption('全部')
     await page.getByRole('heading', { name: /2026 第 4 季/ }).waitFor()
   } finally { await page.context().close() }
