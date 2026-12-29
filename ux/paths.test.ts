@@ -6819,7 +6819,7 @@ test('修改要先經過同意：設定、送出、同意、退回、一次處�
     for (const f of ['韌體版本', '單價']) await dialog.getByLabel(f, { exact: true }).check()
     await shot(owner, 'setup')
     await dialog.getByRole('button', { name: '儲存' }).click()
-    await owner.getByText('設定好了，之後的修改要先經過同意').waitFor()
+    await owner.getByText('設定好了，同事改「韌體版本」「單價」、新增要先經過同意').waitFor()
     // 同事改：韌體版本送出，備註直接存。
     await member.reload()
     await member.locator('.sidebar').getByText('料號', { exact: true }).click()

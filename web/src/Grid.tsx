@@ -5,7 +5,7 @@ import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo,
 import { flushSync } from 'react-dom'
 import { CODE_NAME, parseCsv, toTsv } from '../../shared/csv.ts'
 import { isRoom } from './amount.ts'
-import { canBeUnique, canGroup, isBorrowed, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, canSplitBy, canConnect, type Totals } from '../../shared/types.ts'
+import { canBeUnique, canGate, canGroup, isBorrowed, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, canSplitBy, canConnect, type Totals } from '../../shared/types.ts'
 import { useWaitingCells, WaitingMark } from './Gate.tsx'
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { canSpread, nextColumns, restOfYear, restText } from '../../shared/spread.ts'
@@ -88,6 +88,8 @@ interface Props {
   /** 不能設定規則時是 null。 */
   onRules: ((field: Field) => void) | null
   onNote: ((field: Field) => void) | null
+  /** 改這一欄要先經過同意；不是管理者時是 null。 */
+  onGate: ((field: Field) => void) | null
   /** 用這一欄拆成另一張表；不能拆時是 null。 */
   onConnect: ((field: Field) => void) | null
   /** 從另一張表挑的欄位改回自己打字；不能調整欄位時是 null。 */
@@ -116,7 +118,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onSettle, onClear, onFixed, onPaste, unplaced, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onDeleteField, onSort, onReplace, onPart, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
+export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onSettle, onClear, onFixed, onPaste, unplaced, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onDeleteField, onSort, onReplace, onPart, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onGate, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
   const { rows } = page
   const { db, tables } = useContext(LinkedTables)
   /** 挑好的那一筆可以直接打開；看不到的表格不行。 */
@@ -693,6 +695,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
             {item('隱藏這一欄', onHide)}
             {table.can.alter && item(f.lookup ? `改要從「${f.lookup.link}」帶出哪些欄位` : f.formula || f.rollup ? '修改怎麼算、名稱' : '改名稱、類型或選項', onEditField)}
             {table.can.alter && !f.lookup && !f.primaryKey && !f.readonly && item('刪除這一欄', onDeleteField)}
+            {onGate && !f.readonly && canGate(f) && item('修改要先經過同意', onGate)}
             {onNote && !isBorrowed(f) && !f.primaryKey && f.kind !== 'masked' && item(f.note ? '修改說明' : '寫說明', onNote)}
             {onRules && canBeUnique(f) && item('避免重複或撞期', onRules)}
             {onConnect && canConnect(f) && item('改成從另一張表挑選', onConnect)}

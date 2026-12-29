@@ -102,10 +102,10 @@ export function Todo({ db, tables, waiting, advised, onReview, onOpen, onWeek }:
   // 做好一件之後，到期的清單會往前遞補。
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>
-    const soon = () => { clearTimeout(timer); timer = setTimeout(() => void readDues().catch(() => {}), 300) }
+    const soon = () => { clearTimeout(timer); timer = setTimeout(() => { void readDues().catch(() => {}); api.news().then(setNews, () => {}) }, 300) }
     addEventListener(CHANGED, soon)
     return () => { clearTimeout(timer); removeEventListener(CHANGED, soon) }
-  }, [readDues])
+  }, [api, readDues])
 
   const settled = (items: SuspectItem[], text: string, undo: () => Promise<void>) => {
     const back = async () => { try { await undo(); setDone((d) => { const next = new Map(d); for (const i of items) next.delete(i.key); return next }) } catch (e) { setError((e as Error).message) } }

@@ -82,9 +82,10 @@ export function GateNote({ db, table }: { db: string; table: Table }) {
   const { list } = useWaiting(), { gate } = table
   if (!gate) return null
   const mine = list.filter((p) => p.table === table.name && p.mine && p.state === 'waiting').length, todo = toApprove(list, table.name).length
-  if (!gate.holds) return todo > 0 && <p className="banner" role="status">這張表有 {todo.toLocaleString()} 件修改等你同意。<a href={todoHref(db)}>去看</a></p>
   const own = table.fields.filter((f) => !f.readonly && canGate(f)), every = own.every((f) => gate.fields.includes(f.name)), held = own.filter((f) => gate.fields.includes(f.name)).map((f) => f.name)
-  const what = [held.length > 0 && (every ? '修改' : `改${names(held)}`), gate.add && '新增', gate.del && table.can.delete && '刪除'].filter(Boolean).join('、')
+  const what = [held.length > 0 && (every ? '修改' : `改${names(held)}`), gate.add && '新增', gate.del && (table.can.delete || gate.approve) && '刪除'].filter(Boolean).join('、')
+  if (!gate.holds) return todo > 0 ? <p className="banner" role="status">這張表有 {todo.toLocaleString()} 件修改等你同意。<a href={todoHref(db)}>去看</a></p>
+    : gate.approve && what && <p className="tip">同事{what}要先經過同意；你改的直接生效。</p>
   return what && <p className="tip">{what}要等{whoText(gate)}同意才會生效{!every && '，其他欄位直接存'}。{mine > 0 && <a className="link" href={todoHref(db)}>你有 {mine.toLocaleString()} 件在等</a>}</p>
 }
 
@@ -246,19 +247,19 @@ type Draft = GateConfig & { off: boolean }
 const EMPTY: Draft = { off: false, fields: 'all', add: true, del: true, only: null, people: [] }
 
 /** 這張表的哪些修改要先經過負責人同意。 */
-export function GateDialog({ table, onClose, onDone }: { table: Table; onClose: () => void; onDone: (text: string) => Promise<void> }) {
+export function GateDialog({ table, field, onClose, onDone }: { table: Table; /** 從那一欄的選單打開的，先勾好。 */ field?: string; onClose: () => void; onDone: (text: string) => Promise<void> }) {
   const api = useApi()
   const [setup, setSetup] = useState<GateSetup | null>(null)
   const [draft, setDraft] = useState<Draft>(EMPTY)
   const [error, setError] = useState('')
-  useEffect(() => { api.gate(table.name).then((s) => { setSetup(s); setDraft(s.config ? { ...s.config, off: false } : EMPTY) }, (e: Error) => setError(e.message)) }, [api, table.name])
+  useEffect(() => { api.gate(table.name).then((s) => { setSetup(s); const now = s.config ? { ...s.config, off: false } : field ? { ...EMPTY, fields: [], add: false } : EMPTY; setDraft(field && now.fields !== 'all' && !now.fields.includes(field) ? { ...now, fields: [...now.fields, field] } : now) }, (e: Error) => setError(e.message)) }, [api, table.name, field])
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }))
   const { off, fields, add, del, only, people } = draft
   const own = table.fields.filter((f) => !f.readonly && !f.primaryKey && canGate(f)), some = fields !== 'all'
   const nothing = some && !fields.length && !add && !del
   const save = useAction(async () => {
     await api.saveGate(table.name, off ? { fields: [], add: false, del: false, only: null, people: [] } : { fields, add, del: del || !some || fields.length > 0, only, people })
-    await onDone(off ? '改好了，修改會直接生效' : '設定好了，之後的修改要先經過同意')
+    await onDone(off ? '改好了，修改會直接生效' : `設定好了，同事${[some ? fields.length > 0 && `改${names(fields)}` : '修改', add && '新增'].filter(Boolean).join('、') || '刪除'}要先經過同意`)
   }, onClose)
   const members = setup?.members ?? [], always = members.filter((m) => m.always)
   const toggle = (list: string[], id: string, on: boolean) => (on ? [...list, id] : list.filter((x) => x !== id))
