@@ -112,6 +112,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .recent .toggle { align-items: baseline; }
 .recent .hint { display: block; }
 .ai-rows { max-height: 56vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.unhandled ul { max-height: 84px; margin: 2px 0 0; padding-left: 20px; overflow: auto; }
 .ai-rows table { width: 100%; border-collapse: collapse; }
 .ai-rows th, .ai-rows td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; font-weight: normal; overflow-wrap: anywhere; min-width: 80px; }
 .ai-rows thead th { position: sticky; top: 0; background: var(--panel); font-weight: 600; }
@@ -1243,6 +1244,12 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .todo-twin .todo-edit { flex-basis: 100%; }
 .todo-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .todo-edit input, .todo-edit select { width: 220px; }
+.todo-tip { display: grid; justify-items: start; gap: 4px; margin: 4px 0; padding: 8px 12px; border-left: 3px solid var(--accent); border-radius: 0 7px 7px 0; background: var(--accent-soft); font-size: 14px; overflow-wrap: anywhere; }
+.todo-twin .todo-tip { flex-basis: 100%; box-sizing: border-box; background: var(--accent-soft); }
+.todo-tip p { margin: 0; }
+.todo-tip[data-do=ask] { border-color: var(--muted); }
+.todo-tip .todo-see a { font-weight: 400; text-decoration: underline; margin-right: 10px; color: var(--accent); }
+.todo-helped { margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .todo-news li { display: block; }
 .todo-none { padding: 26px 0 10px; }
 .todo-none h2 { font-size: 20px; }
