@@ -411,7 +411,10 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   const choose = (i: number, choice: Choice | undefined) => setChoices({ ...choices, [i]: choice })
 
   const titleOf = (i: number) => data.head?.[i] ?? `第 ${i + 1} 欄`
-  const unused = map.flatMap((m, i) => (m === null && cells.some((r) => r[i]) ? [i] : []))
+  const spare = map.flatMap((m, i) => (m === null && cells.some((r) => r[i]) ? [i] : []))
+  /** 認得出是哪一欄，只是內容對這個人遮住了；不必請他選要放哪裡。 */
+  const covered = data.head ? spare.filter((i) => table.fields.some((f) => f.kind === 'masked' && f.name === titleOf(i).trim())) : []
+  const unused = spare.filter((i) => !covered.includes(i))
   const addable = data.head && table.can.alter ? unused.filter((i) => titleOf(i) && !table.fields.some((f) => f.name === titleOf(i).trim())) : []
   /** 還沒有對到的欄位。 */
   const free = table.fields.filter((f) => !f.readonly && !map.includes(f.name))
@@ -526,6 +529,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
           </div>
         </details>
         <ReadNotes {...about} notes={[...about.notes, ...dated]} />
+        {covered.length > 0 && <div className="notice warn" role="status"><strong>{covered.map((i) => `「${titleOf(i).trim()}」`).join('、')}不會寫入</strong>，因為內容遮住了，你不能修改。</div>}
         {unused.length > 0 && (
           <div className="notice warn unmatched" role="status">
             <span><strong>{unused.map((i) => `「${titleOf(i)}」`).join('、')}不會寫入</strong>，{free.length ? '看不出是這張表的哪一欄。要放進來的話，選一欄' + (addable.length ? '；都不是的話，用下面的按鈕新增欄位。' : '。') : '這張表沒有對應的欄位。'}</span>

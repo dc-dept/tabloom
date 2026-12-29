@@ -17,7 +17,7 @@ import { FieldDialog } from './FieldDialog.tsx'
 import { saveFile, saveRows, saveSheet } from './files.ts'
 import { minutesOf } from '../../shared/minutes.ts'
 import { digitsOf } from './adjust.ts'
-import { savedText, sortLabel, conditionText, display, groupText, rowTitle, totalLabel, totalText } from './format.ts'
+import { savedText, sortLabel, conditionText, display, groupText, rowTitle, totalLabel, totalText, copyText, whyFixed } from './format.ts'
 import { FormDialog, FormView, ShareFormDialog } from './FormView.tsx'
 import { CrossDialog } from './CrossDialog.tsx'
 import { BulkDialog } from './BulkDialog.tsx'
@@ -603,6 +603,22 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   const unplacedIn = (names: NewNames[], columns: { f: Field; i: number }[], cells: string[][], { ids, missing }: PasteResult) =>
     new Map(missing.flatMap(({ row, field }) => (ids[row] && names.some((n) => n.field === field) ? [[`${ids[row]}\n${field}`, (cells[row]![columns.find(({ f }) => f.name === field)!.i] ?? '').trim()] as const] : [])))
 
+  /** 遮住的和自動產生的欄位收不下貼上的內容。貼的和存好後看到的一樣時，沒有少什麼，就不用說。 */
+  const notPasted = (fixed: { f: Field; i: number }[], cells: string[][], existing: number, { ids, rows: now }: PasteResult) => {
+    const plain = (text: string) => text.replace(/[,\s]/g, '')
+    const saved = new Map([...page!.rows, ...now].map((x) => [x.id, x]))
+    const lost = fixed.map(({ f, i }) => ({ f, count: cells.filter((x, k) => {
+      const text = plain(x[i] ?? ''), row = ids[k] ? saved.get(ids[k]) : undefined
+      // 新增的那幾筆會有自己的編號，本來就不是貼上的。
+      return text && !(f.primaryKey && k >= existing) && !(row && text === plain(copyText(f, row)))
+    }).length })).filter((x) => x.count)
+    if (!lost.length) return ''
+    const named = (which: typeof lost) => which.map(({ f }) => `「${f.name}」`).join('、')
+    const masked = lost.filter(({ f }) => f.kind === 'masked'), made = lost.filter(({ f }) => f.kind !== 'masked')
+    return `有 ${lost.reduce((n, x) => n + x.count, 0).toLocaleString()} 格沒有貼上，因為${[
+      masked.length && `${named(masked)}的內容遮住了，你不能修改`, made.length && `${named(made)}是自動產生的`].filter(Boolean).join('；')}。`
+  }
+
   const paste = (r: number, c: number, all: string[][]) => {
     // 從 Excel 連標題一起複製的，標題不是一筆資料。欄位順序不一樣的，帶到會照名稱對的畫面。
     const names = all[0]!.map((x) => x.trim())
@@ -611,8 +627,10 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     const cells = titled ? all.slice(1) : all
     // 「王小明：更換燈管（1/5 前）」整行塞進一格沒有用，帶到看得到怎麼分欄的畫面。
     if (table.can.insert && table.can.update && cells.length > 1 && cells.every((x) => x.length === 1) && r >= page!.rows.length && minutesOf(cells.map((x) => x[0]!))) return onPasteData(cells.map((x) => x[0]!).join('\n'))
-    const columns = fields.slice(c, c + Math.max(...cells.map((x) => x.length))).map((f, i) => ({ f, i })).filter(({ f }) => !f.readonly)
+    const under = fields.slice(c, c + Math.max(...cells.map((x) => x.length))).map((f, i) => ({ f, i }))
+    const columns = under.filter(({ f }) => !f.readonly), fixed = under.filter(({ f }) => f.readonly)
     const rows = table.can.insert ? cells : cells.slice(0, page!.rows.length - r)
+    if (!columns.length && fixed.length) return setError(`${whyFixed((fixed.find(({ f }) => f.kind === 'masked') ?? fixed[0]!).f)}，所以沒有貼上。`)
     if (!columns.length || !rows.length) return setError('這裡不能貼上，請選擇可以修改的欄位。')
     if (rows.length > 1000) return setError(`一次最多貼上 1,000 列，這裡有 ${rows.length.toLocaleString()} 列。請改用「匯入 Excel 或 CSV」。`)
     const ids = page!.rows.slice(r, r + rows.length).map((x) => x.id!)
@@ -636,9 +654,11 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       const listed = result.samples.find((x) => table.fields.some((f) => f.name === x.field && f.linkTable))
       const others = result.rejected - result.missing.length
       const cannot = result.newNames.find((n) => !n.canAdd)
-      if (cannot) setError(`「${cannot.table}」還沒有「${cannot.names[0]}」，所以沒有貼上。你不能只用名稱加進「${cannot.table}」，請先到那張表新增。`)
-      else if (listed) setError(`有 ${others} 格沒有貼上，例如「${table.fields.find((f) => f.name === listed.field)!.linkTable}」裡對不到「${listed.value}」，或同名的有好幾筆。`)
-      else if (others) setError(`有 ${others} 格和欄位類型不符，沒有貼上，例如${result.samples.map((x) => `「${x.field}」的「${x.value}」`).join('、')}。`)
+      const problem = cannot ? `「${cannot.table}」還沒有「${cannot.names[0]}」，所以沒有貼上。你不能只用名稱加進「${cannot.table}」，請先到那張表新增。`
+        : listed ? `有 ${others} 格沒有貼上，例如「${table.fields.find((f) => f.name === listed.field)!.linkTable}」裡對不到「${listed.value}」，或同名的有好幾筆。`
+        : others ? `有 ${others} 格和欄位類型不符，沒有貼上，例如${result.samples.map((x) => `「${x.field}」的「${x.value}」`).join('、')}。` : ''
+      const left = notPasted(fixed, rows, ids.length, result)
+      if (problem || left) setError(problem + left)
       settle(result.rows, columns.map(({ f }) => f.name), added > 0)
     }, fail)
   }
@@ -1310,7 +1330,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
               groupBy={groupBy} onToggleGroup={toggleGroup}
               due={due}
               arrangement={arrangement} onArrange={arrange} onMoveField={moveField} onAdd={(preset, labels) => setPanel({ row: null, preset, labels })} canAppend={table.can.insert && !needsForm && lastPage}
-              checked={checked} onCheckAll={!group && total > page.rows.length && total <= MAX_CHANGES ? () => { chooseAll().catch(fail) } : null} onCheck={(ids) => { setFar(known()); setChecked(ids) }} onSave={saveCell} onSettle={payOff} onClear={clear} onPaste={paste} unplaced={notice?.next && 'cells' in notice.next ? notice.next.cells : undefined}
+              checked={checked} onCheckAll={!group && total > page.rows.length && total <= MAX_CHANGES ? () => { chooseAll().catch(fail) } : null} onCheck={(ids) => { setFar(known()); setChecked(ids) }} onSave={saveCell} onSettle={payOff} onClear={clear} onFixed={(f) => setError(`${whyFixed(f)}。`)} onPaste={paste} unplaced={notice?.next && 'cells' in notice.next ? notice.next.cells : undefined}
               onOpen={openRow} onDuplicate={duplicate} added={arrived} onContinue={series ? () => setModal({ type: 'series' }) : null} onDelete={askRemove}
               onAddField={() => setModal({ type: 'field', field: null })}
               onSort={(f, desc) => change({ ...config, sorts: [{ field: f.name, desc }] })} fresh={fresh} onLook={shared ? (field) => setModal({ type: 'look', field }) : null} onMark={shared ? (field) => setModal({ type: 'marks', field }) : null} onHide={(f) => { change({ ...config, hidden: [...config.hidden, f.name] }); setTool('hide') }}

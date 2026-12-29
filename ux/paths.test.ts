@@ -6576,6 +6576,74 @@ test('共用金鑰可以只給幾筆、幾欄；有幾欄遮住的同事看得�
   } finally { await world.close() }
 })
 
+test('貼上一整列時，遮住的欄位沒有存會說出來；在遮住的格子打字也會說原因', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await world.call('POST', '/tables', { name: '員工', fields: [{ name: '名稱', kind: 'text' }, { name: '部門', kind: 'text' }, { name: '手機', kind: 'text' }, { name: '在職', kind: 'checkbox' }] })
+    for (const [名稱, 部門, 手機] of [['員一', '業務', '0912345678'], ['員二', '業務', '0922000111']]) await world.call('POST', '/tables/員工/rows', { values: { 名稱, 部門, 手機, 在職: true } })
+    const page = await world.open(browser, { as: 'edit' })
+    page.setDefaultTimeout(5000)
+    const { members } = await world.call('GET', '/members')
+    await world.call('PUT', `/members/${members.find((m: { email: string }) => m.email === 'reader@example.com').userId}/limits/員工`, { match: 'all', filters: [], columns: { 手機: 'mask' } })
+    await page.reload()
+    await page.locator('.sidebar').getByText('員工').click()
+    const phones = async () => (await world.pool.query('select "名稱", "部門", "手機", "在職" from public."員工" order by id')).rows.map((r) => Object.values(r))
+    const cell = (text: string) => page.locator('.grid td').getByText(text, { exact: true })
+    const paste = async (text: string) => { await page.evaluate((t) => navigator.clipboard.writeText(t), text); await page.keyboard.press('Control+v') }
+    const alert = page.locator('[role=alert]')
+
+    await cell('員二').click()
+    await paste('員二\t研發\t0999999999\t否')
+    await alert.getByText('有 1 格沒有貼上，因為「手機」的內容遮住了，你不能修改。').waitFor()
+    await page.getByText('修改了 1 筆').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-paste.png` })
+    expect(await phones()).toEqual([['員一', '業務', '0912345678', true], ['員二', '研發', '0922000111', false]])
+
+    // 原封不動貼回去，沒有少什麼，不用說。
+    await cell('員二').click()
+    await paste('員二\t業務\t0922-***-111\t否')
+    await cell('研發').waitFor({ state: 'detached' })
+    expect(await alert.count()).toBe(0)
+
+    // 貼到最後面新的一列。
+    await page.locator('.grid tbody tr').last().locator('td').nth(1).click()
+    await paste('員三\t研發\t0933333333\t是\n員四\t研發\t0944444444\t是')
+    await alert.getByText('有 2 格沒有貼上，因為「手機」的內容遮住了，你不能修改。').waitFor()
+    await page.getByText('新增了 2 筆').waitFor()
+    expect((await phones()).slice(2)).toEqual([['員三', '研發', null, true], ['員四', '研發', null, true]])
+
+    for (const key of ['5', 'Delete']) {
+      await cell('員一').click()
+      await cell('0912-***-678').click()
+      await page.keyboard.press(key)
+      await alert.getByText('「手機」的內容遮住了，你不能修改。').waitFor()
+      if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-type.png` })
+      await page.reload()
+    }
+    await cell('0912-***-678').click()
+    await paste('0900000000')
+    await alert.getByText('「手機」的內容遮住了，你不能修改，所以沒有貼上。').waitFor()
+
+    // 連標題一起貼、順序又不同時，會先給看過，那裡也要說。
+    await cell('員一').click()
+    await paste('手機\t部門\t名稱\n0955555555\t研發\t員五')
+    await page.getByText('「手機」不會寫入，因為內容遮住了，你不能修改。').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-view.png` })
+
+    // 匯入檔案也一樣。
+    await page.getByRole('button', { name: '取消' }).click()
+    await page.locator('.sidebar').getByText('員工').click()
+    await page.getByText('更多 ⋯').click()
+    await page.getByText('匯入 Excel 或 CSV').click()
+    await page.locator('dialog input[type=file]').setInputFiles({ name: 'new.csv', mimeType: 'text/csv', buffer: Buffer.from('名稱,部門,手機\n員六,研發,0966666666\n') })
+    const into = page.getByRole('button', { name: '放進「員工」' })
+    if (await into.waitFor({ timeout: 1000 }).then(() => true, () => false)) await into.click()
+    await page.getByText('檔案裡的「手機」不會放進去，因為內容遮住了，你不能修改。').waitFor()
+    expect(await page.getByText('還沒有選要放到').count()).toBe(0)
+    expect((await phones())[0]).toEqual(['員一', '業務', '0912345678', true])
+  } finally { await world.close() }
+})
+
 test('登記繳清：連按兩下只記一次；同事剛改過的先不記，照最新的再確認', { timeout: 60_000 }, async () => {
   const world = await newWorld()
   await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '收費', fields: ['姓名', '人數', '已繳金額'], kinds: ['text', 'number', 'number'], rows: [['甲', '2', ''], ['乙', '1', '1000'], ['丙', '3', '4000'], ['丁', '', '']] })
