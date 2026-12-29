@@ -131,9 +131,9 @@ export function MyKeysDialog({ database, tables, onReview, onChanged, onClose }:
 }
 
 function keyText({ name, write, create }: KeySettings, token: string) {
-  const more = [write && 'write', create && 'create'].filter(Boolean).join(',')
+  const more = [write && 'write', create && 'create', 'history'].filter(Boolean).join(',')
   return [`這是「${name}」使用 tabloom 的金鑰，可以${canText({ write, create })}。支援 MCP 的 AI 助理用 MCP 網址，其他的匯入 API 說明。請不要公開金鑰。`,
-    `MCP 網址：${location.origin}/mcp`, `API 說明（OpenAPI）：${location.origin}/api/v1/openapi.json${more && `?can=${more}`}`, `金鑰：${token}`, `標頭：Authorization: Bearer ${token}`].join('\n')
+    `MCP 網址：${location.origin}/mcp`, `API 說明（OpenAPI）：${location.origin}/api/v1/openapi.json?can=${more}`, `金鑰：${token}`, `標頭：Authorization: Bearer ${token}`].join('\n')
 }
 
 interface Typed { value: CellValue; label: string | null }
