@@ -135,7 +135,7 @@ export function PasteView({ db, manager, contents, from, example = false, check 
                 : pasted && 'text' in pasted ? (
                   <div className="notice warn" role="status"><strong>這是一段文字，看不出每一格是什麼。</strong>請從試算表、網頁或信件的清單複製，或一行寫一筆，每一格之間用逗號或空格隔開。</div>
                 ) : data ? <p className="hint">只有欄位名稱，沒有資料。</p>
-                  : <p className="hint">{text.trim() ? '讀取中…' : '貼上後，這裡會列出適合放進哪張表，以及哪些是新的、哪些已經有了。'}</p>}
+                  : <p className="hint">{text.trim() ? '讀取中…' : check ? '貼上後，這裡會列出誰在名單上、誰不在。' : '貼上後，這裡會列出適合放進哪張表，以及哪些是新的、哪些已經有了。'}</p>}
               {!text && contents.canCreateTables && <p>手邊沒有清單？<button className="link" onClick={() => setText(EXAMPLE)}>用範例試一次</button></p>}
             </div>
             <Foot onClose={onClose} />

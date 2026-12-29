@@ -7,6 +7,8 @@ export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTab
 
 interface Guide {
   title: string
+  /** 找說明時也算符合的說法。 */
+  also?: string
   steps: ReactNode[]
   /** 按鈕在畫面上的位置，用 CSS 選擇器表示。 */
   point?: string
@@ -32,18 +34,18 @@ function guides({ database, table, canCreate, admin, cards, phone }: { database:
   const find: (Guide | false)[] = !table ? [] : [
     { title: '不知道在哪張表', open: { action: 'find', label: '找所有表格' }, steps: [`${side}「找所有表格」，打人名、編號或電話的一部分，會一次找遍你看得到的每張表。`, '字聽錯或打錯也沒關係，沒有一模一樣的時候會列出很像的。', '按結果就打開那一筆；按瀏覽器的「上一頁」回到剛才的結果。', `常常要看的，打開後按「☆ 釘選」，就會一直留在${list}；最近看過的在這一頁，還沒打字時會列出來。`] },
     {
-      title: '找一筆資料', point: '.search',
+      title: '找一筆資料', also: '分機 電話 查詢 搜尋', point: '.search',
       steps: ['在「搜尋這張表」打幾個字，不必打完整。', '找到太多時，用空格隔開幾個詞，例如「採購 陳」；超過 20 筆時，上面還會列出可以按的條件。', cards ? '點一下那張卡片，看完整的內容。' : editable ? '按那一列最左邊的「打開」，看完整的內容。' : '點一下那一列，看完整的內容。'],
     },
-    { title: '用一句話問', open: { action: 'ask', label: '打開「問問看」' }, steps: [`${side}「問問看」，像問同事一樣打出需求，例如「${examples[0]}」。`, '上面會列出它用了哪些條件，不對的按一下就拿掉；沒有用到的內容也會說出來。', `也可以問數字，說出是哪張表就更準${examples[1] ? `，例如「${examples[1]}」` : `，例如「${table.name}總共幾筆？」`}。`, table.can.alter && '每個人的說法不一樣時，按表格名稱旁的「更多 ⋯」，選「寫說明」，寫下「也叫：」，例如「已下單也叫：成交、接單」，之後用哪一種說法問都聽得懂。'].filter(Boolean) },
+    { title: '用一句話問', open: { action: 'ask', label: '打開「問問看」' }, steps: [`${side}「問問看」，像問同事一樣打出需求，例如「${examples[0]}」。`, '上面會列出它用了哪些條件，不對的按一下就拿掉；沒有用到的內容也會說出來。', `也可以問數字，說出是哪張表就更準${examples[1] ? `，例如「${examples[1]}」` : ''}。`, table.can.alter && '每個人的說法不一樣時，按表格名稱旁的「更多 ⋯」，選「寫說明」，寫下「也叫：」，例如「已下單也叫：成交、接單」，之後用哪一種說法問都聽得懂。'].filter(Boolean) },
     {
       title: '只看其中一部分', point: guide('filter'),
       steps: [`按「篩選」${cards ? '' : '（或按欄位的名稱）'}，挑一個欄位和條件${choice ? `，例如${choice.name}是「${choice.options![0]}」` : ''}。`, shared ? '這時只有你的畫面會變。常常要看的話，按「把這個畫面存起來」取個名字，之後大家都能一點就看到。' : '只有你的畫面會變，不會影響別人。'],
     },
-    { title: '看每一類有幾筆', point: guide('group'), steps: [`按「分組」${tucked}，挑一個欄位，例如部門。`, '只想看數字的話，再勾選「只看每組的筆數與合計」。'] },
+    { title: '看每一類有幾筆', point: guide('group'), steps: [`按「分組」${tucked}，挑一個欄位${choice ? `，例如${choice.name}` : ''}。`, '只想看數字的話，再勾選「只看每組的筆數與合計」。'] },
     shared && { title: '畫成圖給主管看', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「圖表」，挑依哪個欄位分類、要算什麼，例如每個月的費用加總。', `按一下圖上的某一塊，${phone ? '圖的下面' : '旁邊'}會列出是哪些資料。`, '要放進簡報的話，按圖下面的「下載圖片」。'] },
     shared && { title: '每個月要交報告', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「報告」。', '按「＋ 放進數字、圖或清單」，挑要放哪些：費用加總、畫好的圖，或存好的清單。數字可以只算「這個月」，會一起列出上個月的。', '只要設定一次，之後每次打開都是最新的，「這個月」也會自己換到下個月。要交出去時按「列印或存成 PDF」。'] },
-    shared && { title: '看工作排在哪幾天、有沒有撞到', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「時間軸（甘特圖）」，挑開始與結束的日期。', '「怎麼排」選負責人那一欄，同一個人的事就排在一起，時間重疊的會用紅色標出來。那一欄要是用挑的；用打字的話不會出現「怎麼排」。', editable && !cards && '拖曳橫條可以改日期，拉兩端可以改長短；點一下改名稱與負責人，在空白處拖出一條就是新增。', table.can.alter && !cards && '按「標出先後、里程碑、大項」，可以標出哪件要等哪件、把小項收在大項底下，或看比原定計畫晚了幾天。'].filter(Boolean) },
+    shared && { title: '看工作排在哪幾天、有沒有撞到', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「時間軸（甘特圖）」，挑開始與結束的日期。', '「每一列」選負責人那一欄，同一個人的事就排在一起，時間重疊的會用紅色標出來。', editable && !cards && '拖曳橫條可以改日期，拉兩端可以改長短；點一下改名稱與負責人，在空白處拖出一條就是新增。', table.can.alter && !cards && '按「標出先後、里程碑、大項」，可以標出哪件要等哪件、把小項收在大項底下，或看比原定計畫晚了幾天。'].filter(Boolean) },
     shared && { title: '在日曆上看哪天有什麼事', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「日曆」，挑日期的欄位。有開始和結束的，會畫成跨好幾天的長條。', editable && !cards && '點一件事可以修改，拖到別天就改日期。', table.can.insert && !cards && '滑鼠移到某一天會出現「＋」，按了就新增在那一天。', table.can.insert && cards && '點空白的日子，就新增在那一天。'].filter(Boolean) },
     shared && { title: '用照片找東西', point: guide('views'), steps: [`先在表格裡用一個文字欄位放照片的網址${table.can.alter ? '' : '；沒有這種欄位的話，請管理者新增'}。`, '按「＋ 圖表、報告、日曆、更多」，選「圖庫」，每一筆就會變成一張有照片的卡片。'] },
     shared && !cards && { title: '讓過期或重要的一眼看到', point: guide('mark'), steps: ['按「上色」，挑一個欄位和條件，例如截止日「已經過了」。', '挑顏色，再選只標那一格或標一整列。內容改了，顏色會自己跟著變。'] },
@@ -59,8 +61,8 @@ function guides({ database, table, canCreate, admin, cards, phone }: { database:
   ]
   // 平常不用，只是收到連結要填、要確認的人，打開說明先看到這兩則。
   const asked: (Guide | false)[] = database.owner ? [] : [
-    { title: '收到連結，請我填資料', steps: ['打開連結就是表單，填好按「送出」。', editable ? '填錯了，馬上按「填錯了，收回重填」。離開以後才發現，就到那張表找到那一筆直接改。' : '送出後自己改不了，填錯了請告訴給你連結的人。日期寫上年份，送出前再看一次。'] },
-    { title: '收到連結，請我確認自己的資料', steps: ['打開連結，按「看我的資料」，會先列出你的那幾筆。', '都沒錯就按「都對」；有錯就按「有要改的」，寫下正確的內容。', `連結找不到了：${list}的「提醒」也會寫著「請確認你的資料」。`] },
+    { title: '收到連結，請我填資料', steps: ['打開連結就是表單，填好按「送出」。', editable ? '填錯了，馬上按「填錯了，收回重填」。離開以後才發現，就到那張表，按上面的「全部資料」，找到那一筆直接改。' : '送出後自己改不了，填錯了請告訴給你連結的人。日期寫上年份，送出前再看一次。'] },
+    { title: '收到連結，請我確認自己的資料', steps: ['打開連結，會列出你的那幾筆；沒有自動跳出來的話，按上面的「看我的資料」。', '都沒錯就按「都對」；有錯就按「有要改的」，寫下正確的內容。', `連結找不到了：${list}的「提醒」也會寫著請確認你的資料。`] },
   ]
   const edit: (Guide | false)[] = !table || !editable ? [] : [
     { title: '看今天要處理什麼', open: { action: 'todo', label: '打開「要處理的」' }, steps: [`${side}「要處理的」，所有表格快到期、漏填、同事回報的都在同一頁。`, '有和其他筆不一樣、可能打錯的，會列在下面並說明原因。直接在那裡改，或按「這是對的」，以後就不再提。', '最下面是上次來之後別人改了什麼。'] },
@@ -79,7 +81,7 @@ function guides({ database, table, canCreate, admin, cards, phone }: { database:
     shared && table.can.insert && { title: '請同事自己填', point: guide('views'), steps: ['按「＋ 圖表、報告、日曆、更多」，選「表單」，挑好要問哪些問題。', `按「請同事填寫」，把連結傳給同事。${database.owner ? '在同一個地方選誰可以填：只有受邀的同事（也看得到、改得到整張表），或有帳號的人登入就能填（看不到別人填的）。' : '對方要先受邀，而且可以新增資料。'}`] },
     shared && !!table?.primaryKey && { title: '請每個人確認自己的資料', point: '[aria-label=表格選項]', steps: [`表格裡要有「人員」欄位，或名稱是 email 的欄位，才知道每一筆是誰的。${table.can.alter ? '' : '沒有的話，請管理者新增。'}還沒受邀的人打不開，要先邀請。`, '按表格名稱旁的「更多 ⋯」，選「請每個人確認自己的資料」，再把連結貼到群組。', '每個人打開連結，按「看我的資料」就看到自己那幾筆，按「都對」或寫下哪裡要改。', '在同一個地方看得到誰還沒回覆、哪些要改。都處理好再按「結束這次確認」，這次的回覆會清掉。'] },
     shared && { title: '讓大家知道內容是最新的', point: '[aria-label=表格選項]', steps: ['按表格名稱旁的「更多 ⋯」，選「定期確認內容」，挑選多久一次、由誰負責。', `到期時${list}的「提醒」會請他再看一遍，沒問題就按「內容都對」。`, '來查的人在表格名稱旁看得到哪一天確認過。'] },
-    !!table && !!doneText(table) && { title: '做完一次，排下一次', steps: [cards ? '點一下那張卡片打開它。' : '按那一列最左邊的「打開」。', `按下面的「${doneText(table)}」，選隔多久，日期就會往後排。排錯了可以復原。`, `好幾筆一起排：到${list}的「提醒」打開快到期的，勾選後按「…排下一次」。`] },
+    !!table && !!doneText(table) && { title: '做完一次，排下一次', steps: [cards ? '點一下那張卡片打開它。' : '按那一列最左邊的「打開」。', `按下面的「${doneText(table)}」，選隔多久，日期就會往後排。排錯了可以復原。`, `好幾筆一起排：先照「快到期時提醒我」設定好，再到${list}的「提醒」打開它，勾選後按「…排下一次」。`] },
     shared && { title: '快到期時提醒我', point: guide('remind'), steps: [`按「提醒」${tucked}，挑選日期欄位和幾天前要提醒。`, `之後打開 tabloom，${phone ? list : '左上角'}就會寫著有幾筆快到期。`, database.owner && '不想每天打開：在那個提醒的畫面按「自動送到 Teams」，工作天就會自動送到你選的頻道。'].filter(Boolean) },
   ]
   const manage: (Guide | false)[] = [
@@ -90,7 +92,7 @@ function guides({ database, table, canCreate, admin, cards, phone }: { database:
         canCreate && database.owner && '建立新表時會列出誰看得到，不想給誰看就先取消勾選。'].filter(Boolean),
     },
     editable && table.can.insert && table.fields.some((f) => f.kind === 'date') && {
-      title: '值日、輪班：接著往下排',
+      title: '值日、輪班：接著往下排', also: '調班 換班 排班',
       steps: ['打開值日表這種日期固定、照順序輪的表，按表格名稱旁的「更多 ⋯」，選「照順序接著往下排」。看不出順序的表沒有這一項。', 'tabloom 會看出多久一次、誰接著誰，填再排幾次就好；要換人或對調，在預覽上直接改。', `已經排好的，${cards ? '勾選兩張卡片' : '在最左邊勾選兩筆'}，按下面的「對調」。`],
     },
     editable && table.can.update && {
@@ -148,18 +150,20 @@ export function Help({ small, onExpand, onPoint, onOpen, onClose, ...who }: Omit
   const cards = useCards(), phone = usePhone()
   const [wanted, setWanted] = useState('')
   const words = wanted.toLowerCase().split(/\s+/).filter(Boolean)
-  const has = (g: Guide) => { const text = [g.title, ...g.steps.filter((s) => typeof s === 'string')].join(' ').toLowerCase(); return words.every((w) => text.includes(w)) }
+  const has = (g: Guide) => { const text = [g.title, g.also ?? '', ...g.steps.filter((s) => typeof s === 'string')].join(' ').toLowerCase(); return words.every((w) => text.includes(w)) }
   const groups = guides({ ...who, cards, phone }).map((g) => ({ ...g, list: g.list.filter(has) })).filter((g) => g.list.length)
+  // 找的字就在標題上時，先打開那一則。
+  const best = words.length ? groups.flatMap((g) => g.list).find((g) => words.every((w) => `${g.title} ${g.also ?? ''}`.toLowerCase().includes(w)))?.title : undefined
   return (
     <aside className="help" data-small={small} aria-label="怎麼用">
       <header><h2>想做什麼？</h2><button className="link help-more" onClick={onExpand}>看其他說明</button><button className="icon" aria-label="關閉說明" onClick={onClose}>✕</button></header>
       <input type="search" className="help-find" aria-label="找說明" placeholder="找說明，例如：提醒、列印" value={wanted} onChange={(e) => setWanted(e.target.value)} />
-      {!groups.length && <p className="hint">沒有提到「{wanted.trim()}」的說明，換個說法試試。</p>}
+      {!groups.length && <p className="hint">沒有提到「{wanted.trim()}」的說明，{who.table ? '換個說法試試。' : '先打開一張表再找，才會列出那張表能做的事。'}</p>}
       {groups.map((group, g) => (
         <section key={group.title}>
           <h3>{group.title}</h3>
           {group.list.map(({ title, steps, point, open }, i) => (
-            <details key={title} name="guide" open={g + i === 0 || undefined}>
+            <details key={title} name="guide" open={(best ? title === best : g + i === 0) || undefined}>
               <summary>{title}</summary>
               <ol>{steps.map((s, j) => <li key={j}>{s}</li>)}</ol>
               {point && <button onClick={() => onPoint(point)}>在畫面上指給我看</button>}
@@ -185,11 +189,11 @@ export function pointAt(selector: string) {
     document.querySelector('[data-tuck]')?.removeAttribute('data-tuck')
     const target = document.querySelector(selector)
     if (!target) return void (Date.now() < until && setTimeout(find, 50))
-    target.scrollIntoView({ block: 'nearest', inline: 'center' })
     target.setAttribute('data-pointed', '')
-    const stop = () => { target.removeAttribute('data-pointed'); removeEventListener('pointerdown', stop); clearTimeout(timer) }
+    target.scrollIntoView({ block: 'nearest', inline: 'center' })
+    const stop = () => { target.removeAttribute('data-pointed'); removeEventListener('click', stop); clearTimeout(timer) }
     const timer = setTimeout(stop, 6000)
-    addEventListener('pointerdown', stop)
+    addEventListener('click', stop)
   }
   setTimeout(find)
 }

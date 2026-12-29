@@ -90,6 +90,28 @@ test('手機往下捲後工具列收起來，按「指給我看」一樣看得�
   expect((await page.locator('.help details').allTextContents()).filter((t) => /按左邊|左邊的「提醒|左下角|Ctrl/.test(t))).toEqual([])
 })
 
+test('手機上存了好幾個畫面，指「＋ 圖表、報告」時不會被別的按鈕蓋住；改看表格時指得到新增欄位', { timeout: 40_000 }, async () => {
+  const page = await enter({ phone: true })
+  for (const name of ['每月費用', '各部門的花費', '最近的支出', '超過三千元的', '總務部的明細']) await world.call('POST', '/tables/費用/views', { name, kind: 'grid', config: { match: 'all', filters: [], sorts: [], hidden: [] } })
+  await table(page, '費用'); await page.reload()
+  await page.locator('.more-tabs').waitFor()
+  const seen = (guide: string) => page.locator(`[data-guide=${guide}][data-pointed]`).evaluate((b) => { const r = b.getBoundingClientRect(); return [0.1, 0.5, 0.9].every((x) => b.contains(document.elementFromPoint(r.left + r.width * x, r.top + r.height / 2))) })
+  const show = async (title: string) => {
+    if (await page.locator('.help-more').isVisible()) await page.locator('.help-more').click()
+    else await page.locator('.help-button:visible').last().click()
+    const guide = page.locator('.help details', { hasText: title }).first()
+    if (!(await guide.evaluate((d: HTMLDetailsElement) => d.open))) await guide.locator('summary').click()
+    await guide.getByRole('button', { name: '在畫面上指給我看' }).click()
+  }
+  await show('請同事自己填')
+  await expect.poll(() => seen('views')).toBe(true)
+  await page.evaluate(() => localStorage.setItem('tabloom:phone-table', '1')); await page.reload()
+  await page.locator('.grid').waitFor()
+  await show('多記一項內容')
+  await expect.poll(() => seen('add-field')).toBe(true)
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-add-field.png` })
+})
+
 test('說明裡「用一句話問」的例子，在每張表照著問都有答案', { timeout: 60_000 }, async () => {
   const page = await enter()
   await page.getByRole('button', { name: '怎麼用' }).click()
