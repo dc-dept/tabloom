@@ -160,7 +160,7 @@ const suggest = (table: Table, { filters, unsure }: Understanding) => table.fiel
 const PROMPT = `你把使用者的問題轉成查詢條件，只回覆一個 JSON 物件，不要有其他文字：
 {"table": 表格名稱或 null, "match": "all" 或 "any", "filters": [條件], "sort": {"field": 欄位, "to": 日期欄位, "times": 數字欄位, "desc": true 或 false, "take": 幾筆} 或 null, "calc": 計算 或 null, "compare": {"sides": [{"label": 名稱, "filters": [條件]}], "desc": true 或 false} 或 null, "unsure": [問題裡沒有轉成條件的要求]}
 條件是 {"field": 欄位名稱, "op": 條件, "value": 文字, "link": 連結欄位, "than": {"field": 數字欄位, "link": 連結欄位, "times": 數字欄位, "rate": 倍數}, "from": 連結欄位, "where": [條件], "sum": 數字欄位, "to": 日期欄位}
-計算是 {"op": "count"|"distinct"|"sum"|"avg"|"min"|"max"|"spread", "field": 欄位, "times": {"field": 數字欄位, "link": 連結欄位}, "copies": 數字, "per": 數字欄位, "share": [條件], "minus": 數字欄位, "also": 數字欄位, "against": {"field": 連過來的表格, "from": 那張表連到這張表的欄位, "sum": 那張表的數字欄位, "where": [條件], "as": "left"|"over"|"times"|"cover"}, "unit": 單位, "having": {"op": 條件, "value": 數字}, "to": 日期欄位, "days": "since"|"until", "by": {"field": 欄位, "link": 連結欄位, "every": "day"|"week"|"month"|"quarter"|"year"}, "top": {"desc": true 或 false, "n": 幾組}}
+計算是 {"op": "count"|"distinct"|"sum"|"avg"|"min"|"max"|"spread", "field": 欄位, "times": {"field": 數字欄位, "link": 連結欄位}, "copies": 數字, "per": 數字欄位, "share": [條件], "minus": 數字欄位, "also": 數字欄位, "against": {"field": 連過來的表格, "from": 那張表連到這張表的欄位, "sum": 那張表的數字欄位, "where": [條件], "as": "left"|"over"|"times"|"cover"}, "unit": 單位, "each": {"field": 日期欄位, "every": "week"|"month"|"quarter"|"year"}, "having": {"op": 條件, "value": 數字}, "to": 日期欄位, "days": "since"|"until", "by": {"field": 欄位, "link": 連結欄位, "every": "day"|"week"|"month"|"quarter"|"year"}, "top": {"desc": true 或 false, "n": 幾組}}
 用不到的項目不要寫。
 條件的規則：
 - table、field 與 op 只能用下面列出的。單選與複選的 value 只能用列出的選項；數字換算成欄位名稱上的單位；日期寫成 YYYY-MM-DD，一段時間用 gte 與 lte 兩個條件。
@@ -180,7 +180,7 @@ const PROMPT = `你把使用者的問題轉成查詢條件，只回覆一個 JSO
 - 問哪幾筆，或問某一筆的內容時，calc 是 null。問最大、最新的幾筆用 sort；sort 沒有先後以外的意思時不要寫。
 - 要每一筆分別列出來時，calc 是 null。
 - 問幾筆、總共、平均、最大差距用 calc，distinct 是有幾種不同的內容，spread 是最大減最小；每一種各多少加上 by；哪一種最多再加上 top。
-- 兩個數字先相乘再加總用 times（例如庫存乘售價）；買幾個要多少錢用 copies，有打折就一起乘進去（10 台打 95 折是 9.5）；平均一個多少錢用 per。
+- 兩個數字先相乘再加總用 times（例如庫存乘售價）；買幾個要多少錢用 copies，有打折就一起乘進去（10 台打 95 折是 9.5）；平均一個多少錢用 per。一個數字占另一個數字的百分之幾（例如預算用了幾趴）用 per 加上 "unit": "%"：field 是實際支出、per 是預算、op 是 sum。平均每個月（週、季、年）多少用 each，op 是 sum 或 count（例如平均一個月花多少），不要用 avg。
 - 每一筆相減再加總用 minus（例如總共折讓多少：售價乘數量減金額；哪個部門超出預算最多：實際支出減預算，by 是部門，加上 top 與大於 0 的 having）。
 - 自己的數字和連過來的合計相減或相除時用 against（例如某型號的庫存扣掉已下單的量剩多少：table 是產品，op 是 sum，field 是庫存，against 的 field 是訂單、from 是產品、sum 是數量、where 是狀態已下單、as 是 left；問已下單比庫存多幾台用 over，是庫存的幾倍用 times，庫存是已下單的幾倍用 cover；問每個型號時 by 寫型號）。
 - 要看的單位和欄位不同時（欄位是「重量（公斤）」、問幾公克、幾磅、幾公分）用 unit 寫要換成的單位，op 是 sum（問某一筆）或 avg 等，不要用 copies 換算。
@@ -347,18 +347,21 @@ function checkModel(raw: Raw, tables: Table[]): Understanding {
     const kept = calc.having as Raw | null | undefined, keep = kept && (['is', 'gt', 'gte', 'lt', 'lte'] as const).find((o) => o === kept.op)
     const having = keep && /^-?\d{1,15}(\.\d{1,6})?$/.test(String(kept.value)) ? { op: keep, value: String(kept.value) } : undefined
     const copies = typeof calc.copies === 'number' && calc.copies > 0 && calc.copies <= 1_000_000 && calc.copies !== 1 ? calc.copies : undefined
-    const unit = typeof calc.unit === 'string' && field?.kind === 'number' && unitRate(field.name, calc.unit) !== null ? calc.unit : undefined
+    const percent = calc.unit === '%' && op === 'sum' && !!per && !per.link && field?.kind === 'number' && !(list(calc.share).length || to || days || times || copies || calc.minus || calc.also || facing)
+    const pace = calc.each as Raw | null | undefined, paceOn = pace && table.fields.find((f) => f.name === pace.field && dated(f)), paceBy = (['week', 'month', 'quarter', 'year'] as const).find((e) => e === pace?.every)
+    const each = paceOn && paceBy && (op === 'count' || (op === 'sum' && field?.kind === 'number')) && !(list(calc.share).length || to || days || times || per || copies || calc.minus || calc.also || facing || calc.unit) ? { field: paceOn.name, every: paceBy } : undefined
+    const unit = percent ? '%' : typeof calc.unit === 'string' && field?.kind === 'number' && unitRate(field.name, calc.unit) !== null ? calc.unit : undefined
     // 本來就是這個單位時不用換。
-    const changed = unit !== undefined && unitRate(field!.name, unit) !== 1
+    const changed = percent || (unit !== undefined && unitRate(field!.name, unit) !== 1)
     const by = calc.by as Raw | null | undefined
     const said = list(calc.share), share = readFilters(said)
     const group = by && ownerOf(by.link)?.fields.find((f) => f.name === by.field && !f.primaryKey && !['longtext', 'links', 'other'].includes(f.kind))
     const usable = op === 'count' || (field && (op === 'distinct' ? !['longtext', 'links', 'other'].includes(field.kind) : to || days || op === 'min' || op === 'max' ? field.kind === 'number' || dated(field) : field.kind === 'number'))
-    if (!op || !usable || (said.length && (share.length < said.length || (op !== 'count' && op !== 'sum'))) || (by && !group) || ((to || days) && !dated(field!)) || (calc.times && !times) || (calc.per && !per) || (calc.to && !to) || (calc.minus && (!minus || to || days || per || copies)) || (facing && (!against || op !== 'sum' || field!.kind !== 'number' || said.length > 0 || calc.also || calc.minus || calc.times || to || days || per || copies)) || (calc.unit && (unit === undefined || (changed && (said.length > 0 || to || days || per || copies || calc.minus || calc.also || facing || op === 'count' || op === 'distinct')))) || (calc.also && (!also || !['sum', 'avg', 'min', 'max'].includes(op) || field!.kind !== 'number' || said.length > 0 || calc.minus || calc.times || to || days || per || copies)) || (kept && (!having || !group))) unsure.push('要算的內容')
+    if (!op || !usable || (said.length && (share.length < said.length || (op !== 'count' && op !== 'sum'))) || (by && !group) || ((to || days) && !dated(field!)) || (calc.times && !times) || (calc.per && !per) || (calc.to && !to) || (calc.minus && (!minus || to || days || per || copies)) || (facing && (!against || op !== 'sum' || field!.kind !== 'number' || said.length > 0 || calc.also || calc.minus || calc.times || to || days || per || copies)) || (pace && !each) || (calc.unit && (unit === undefined || (changed && !percent && (said.length > 0 || to || days || per || copies || calc.minus || calc.also || facing || op === 'count' || op === 'distinct')))) || (calc.also && (!also || !['sum', 'avg', 'min', 'max'].includes(op) || field!.kind !== 'number' || said.length > 0 || calc.minus || calc.times || to || days || per || copies)) || (kept && (!having || !group))) unsure.push('要算的內容')
     else {
       const top = calc.top as Raw | null | undefined
       const every = (['day', 'week', 'month', 'quarter', 'year'] as const).find((e) => e === by?.every)
-      plan.calc = { op, ...(share.length && { share }), ...(op !== 'count' && { field: field!.name, ...(to && { to: to.name }), ...(days && { days }), ...(times && { times }), ...(per && { per: per.field }), ...(copies && { copies }), ...(minus && { minus: minus.field }), ...(also && { also: also.field }), ...(against && { against }), ...(changed && { unit }) }), ...(having && { having }), ...(group && { by: { field: group.name, ...(ownerOf(by!.link) !== table && { link: String(by!.link) }), ...(every && { every }) } }), ...(group && top && top.n !== undefined && { top: { desc: top.desc !== false, n: count(top.n) } }) }
+      plan.calc = { op, ...(share.length && { share }), ...(op !== 'count' && { field: field!.name, ...(to && { to: to.name }), ...(days && { days }), ...(times && { times }), ...(per && { per: per.field }), ...(copies && { copies }), ...(minus && { minus: minus.field }), ...(also && { also: also.field }), ...(against && { against }), ...(changed && { unit }) }), ...(each && { each }), ...(having && { having }), ...(group && { by: { field: group.name, ...(ownerOf(by!.link) !== table && { link: String(by!.link) }), ...(every && { every }) } }), ...(group && top && top.n !== undefined && { top: { desc: top.desc !== false, n: count(top.n) } }) }
     }
   }
   const compared = raw.compare as Raw | null | undefined

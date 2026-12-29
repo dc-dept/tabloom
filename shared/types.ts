@@ -555,7 +555,9 @@ export interface AskCalc {
   also?: string
   /** 和連過來的資料的合計比，例如「庫存 − 已下單的數量」。left 是扣掉後剩多少，over 是反過來多出多少，times 是合計為這個欄位的幾倍，cover 是這個欄位為合計的幾倍。 */
   against?: { field: string; from: string; sum: string; where?: (Filter & { link?: string })[]; as: 'left' | 'over' | 'times' | 'cover' }
-  /** 答案換成這個單位，例如欄位是「重量（公斤）」、要看公克。 */
+  /** 合計或筆數再除以有資料的月（季、年）數，例如「平均一個月花多少」；field 是日期欄位。 */
+  each?: { field: string; every: 'week' | 'month' | 'quarter' | 'year' }
+  /** 答案換成這個單位，例如欄位是「重量（公斤）」、要看公克；有 per 時只能是 %，表示占那個欄位合計的百分之幾。 */
   unit?: string
   /** 每一種各多少。 */
   by?: { field: string; link?: string; every?: Every }
