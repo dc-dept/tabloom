@@ -4,7 +4,7 @@ import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeeds
 import { groupBy } from '../shared/spread.ts'
 import { formulaSql } from './formulaSql.ts'
 import type { Catalog } from './catalog.ts'
-import { quote, type Db } from './db.ts'
+import { isPooled, quote, type Db } from './db.ts'
 import { decidingColumns } from './deciding.ts'
 import { isPgError, UserError } from './errors.ts'
 
@@ -603,7 +603,10 @@ export async function countReminders(db: Db, cat: Catalog, viewer: Viewer): Prom
   return result
 }
 
-/** 逐批輸出 CSV，再大的表也不會整份放進記憶體。要在交易裡執行；內容由資料庫存好後就提交，不會一直占著表格。 */
+/**
+ * 逐批輸出 CSV，再大的表也不會整份放進記憶體。要在交易裡執行；內容由資料庫存好後就提交，不會一直占著表格。
+ * 經過連線池時，提交之後會換一條連線，接不下去，所以留在交易裡讀完；這段時間不能調整這張表格的結構。
+ */
 export async function* exportCsv(tx: pg.PoolClient, cat: Catalog, table: Table, q: Selection & { fields: string[] }, viewer: Viewer) {
   const fields = q.fields.map((name) => cat.field(table, name))
   if (!fields.length) throw new UserError('請至少顯示一個欄位再匯出。')
@@ -612,8 +615,9 @@ export async function* exportCsv(tx: pg.PoolClient, cat: Catalog, table: Table, 
     if (f.kind === 'datetime') return `to_char(${valueExpr(cat, table, f)}, 'YYYY-MM-DD HH24:MI:SS')`
     return f.kind === 'checkbox' ? `upper(${valueExpr(cat, table, f)}::text)` : textExpr(cat, table, f)
   })
-  await tx.query(`declare export no scroll cursor with hold for select ${columns.join(', ')} ${from} ${orderBy()}`, params.values)
-  await tx.query('commit')
+  const hold = !isPooled(tx)
+  await tx.query(`declare export no scroll cursor ${hold ? 'with' : 'without'} hold for select ${columns.join(', ')} ${from} ${orderBy()}`, params.values)
+  if (hold) await tx.query('commit')
   const isText = fields.map((f) => !['number', 'checkbox', 'date', 'datetime'].includes(f.kind))
   // BOM 讓 Excel 正確辨認中文。
   let chunk = '\uFEFF' + csvLine(fields.map((f) => f.name), fields.map(() => true))
@@ -624,7 +628,7 @@ export async function* exportCsv(tx: pg.PoolClient, cat: Catalog, table: Table, 
     if (rows.length < 1000) break
     chunk = ''
   }
-  await tx.query('close export')
+  await tx.query(hold ? 'close export' : 'commit')
 }
 
 function writable(table: Table): string {

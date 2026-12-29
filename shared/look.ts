@@ -1,5 +1,5 @@
 import type { Field, Filter, Look, Mark, Row } from './types.ts'
-import { periodRange, splitMulti } from './types.ts'
+import { markFilters, periodRange, splitMulti } from './types.ts'
 
 /** 誰在看、他的今天是哪一天。 */
 export interface Eyes { today: string; email: string }
@@ -68,8 +68,7 @@ export function matches(f: Field, row: Row, { op, value: fixed = '', than }: Fil
 export function paint(fields: Field[], marks: Mark[], row: Row, eyes: Eyes): { row?: number; cells: Record<string, number> } {
   const result: { row?: number; cells: Record<string, number> } = { cells: {} }
   for (const m of marks) {
-    const f = fields.find((x) => x.name === m.field)
-    if (!f || !matches(f, row, m, eyes)) continue
+    if (!markFilters(m).every((c) => { const f = fields.find((x) => x.name === c.field); return !!f && matches(f, row, c, eyes) })) continue
     if (m.row) result.row ??= m.color
     else result.cells[m.field] ??= m.color
   }

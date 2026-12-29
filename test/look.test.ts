@@ -120,6 +120,9 @@ test('不能用來分類或計算的欄位會說明原因', async () => {
   expect(await bad('狀態', { total: { op: 'sum', field: '品名' } })).toBe('「品名」不是數字，不能加總。')
 })
 
+/** 不該收下的，回傳狀態碼。 */
+const refused = async (method: 'POST' | 'PUT', path: string, payload: object) => (await app.inject({ method, url: encodeURI(`${base}${path}`), headers: { host: 'localhost:3000', cookie }, payload })).statusCode
+
 test('顯示方式、上色與圖表在改名、改選項與刪除欄位後保持一致', async () => {
   await ok('PUT', '/tables/訂單/fields/狀態/look', { colors: { 新: 7 } })
   await ok('PUT', '/tables/訂單/fields/金額/look', { style: 'plain', prefix: 'NT$', decimals: 0 })
@@ -140,9 +143,18 @@ test('顯示方式、上色與圖表在改名、改選項與刪除欄位後保�
   expect(t.marks).toEqual([{ field: '進度', op: 'is', value: '新增', color: 7, row: true }, { field: '總價', op: 'lt', value: '0', color: 1, row: false }])
   expect(t.views.find((v) => v.id === view.id)!.config).toMatchObject({ by: '進度', chart: { shape: 'bar', total: { op: 'sum', field: '總價' }, split: '客戶' } })
 
+  // 好幾個條件的顏色：改名與改選項跟著改；少了一個條件會標錯，所以整個拿掉。
+  const both = { field: '交期', op: 'past', and: [{ field: '進度', op: 'isNot', value: '完' }, { field: '總價', op: 'gt', value: '0' }], color: 7, row: true }
+  await ok('PUT', '/tables/訂單/marks', { marks: [...t.marks, both, { ...both, and: [both.and[0]!], color: 1 }] })
+  expect(await refused('PUT', '/tables/訂單/marks', { marks: [{ ...both, and: [{ field: '進度', op: 'gt', value: '1' }] }] })).toBe(400)
+  expect(await refused('PUT', '/tables/訂單/marks', { marks: [{ ...both, and: [{ field: '進度', op: 'is' }] }] })).toBe(400)
+  await ok('PATCH', '/tables/訂單/fields/進度', { options: [{ name: '新增', was: '新增' }, { name: '做', was: '做' }, { name: '完成', was: '完' }] })
+  t = await table('訂單')
+  expect(t.marks.slice(2).map((m) => m.and)).toEqual([[{ field: '進度', op: 'isNot', value: '完成' }, both.and[1]], [{ field: '進度', op: 'isNot', value: '完成' }]])
+
   await ok('DELETE', '/tables/訂單/fields/總價')
   t = await table('訂單')
-  expect(t.marks.map((m) => m.field)).toEqual(['進度'])
+  expect(t.marks.map((m) => [m.field, m.and?.length ?? 0])).toEqual([['進度', 0], ['交期', 1]])
   expect(t.views[0]!.config.chart).toEqual({ shape: 'bar', split: '客戶' })
 })
 
@@ -229,7 +241,6 @@ test('條件和同一筆的另一欄比：篩選與上色相同，欄位改名�
       .toEqual({ filter, ids: (await query([filter])).rows.map((r) => r.id) })
   }
   expect((await query([{ field: '剩', op: 'lt', than: { field: '安全' } }])).total).toBe(1)
-  const refused = async (method: 'POST' | 'PUT', path: string, payload: object) => (await app.inject({ method, url: encodeURI(`${base}${path}`), headers: { host: 'localhost:3000', cookie }, payload })).statusCode
   for (const f of [{ field: '剩', op: 'lt', than: { field: '到期' } }, { field: '剩', op: 'lt', than: { field: '剩' } }, { field: '剩', op: 'empty', than: { field: '安全' } }, { field: '品項', op: 'contains', than: { field: '剩' } }, { field: '剩', op: 'lt', than: { field: '沒有' } }]) {
     expect([f, await refused('POST', '/tables/耗材/query', { match: 'all', filters: [f], sorts: [], search: '', limit: 1, offset: 0, clock })]).toEqual([f, f.than.field === '沒有' ? 404 : 400])
     expect(await refused('PUT', '/tables/耗材/marks', { marks: [{ ...f, color: 1, row: true }] })).toBe(400)
