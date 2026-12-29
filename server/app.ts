@@ -19,7 +19,7 @@ import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog } from './catalog.ts'
 import { adviceInput, getRecord, listTables, openApi, queryInput, queryTable, record, rowsInput, tableInput, type Caller, type DataQuery, type TableInput } from './data.ts'
 import { Databases, type Credentials, type Target } from './databases.ts'
-import { restructure, transaction } from './db.ts'
+import { begin, restructure, transaction } from './db.ts'
 import { findEverywhere, narrow } from './find.ts'
 import { explainConnectError, explainPgError, isPgError, UserError } from './errors.ts'
 import { agree, checkAnswers, onlyAgreed, hideReason, NO_FORM, openForm, openQuestions, SendLimit, sheetOf } from './forms.ts'
@@ -1387,7 +1387,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
         const tx = await target.connect()
         let finished = false
         try {
-          await tx.query('begin read only')
+          await begin(tx, 'read only')
           await useTimeZone(tx, req.body.timeZone)
           // 裡面會提早提交，網路慢的人下載時才不會擋住別人調整表格。
           yield* rows.exportCsv(tx, cat, table, req.body, viewer(req, req.body.today ? { today: req.body.today, timeZone: req.body.timeZone } : undefined))

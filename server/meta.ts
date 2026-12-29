@@ -155,7 +155,10 @@ export class Meta {
   readonly #db: Db
   readonly #database: string
   readonly #user: string
+  /** 是哪一個資料庫。 */
+  readonly database: string
   constructor(db: Db, database: string, user: string) {
+    this.database = database
     this.#db = db
     this.#database = database
     this.#user = user
