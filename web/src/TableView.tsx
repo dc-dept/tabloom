@@ -28,7 +28,7 @@ import { Grid } from './Grid.tsx'
 import { arrivalAt, arrive, clearArrival, forgetFor, recordFor, useHistory, type Stepped } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { LookDialog } from './LookDialog.tsx'
-import { byTotal, DONE, isInOut, totalIn, moneyIn, rollupName, routineOf, usualRollup, isMoney, ENDS, STARTS } from './names.ts'
+import { settledBy, byTotal, DONE, isInOut, totalIn, moneyIn, rollupName, routineOf, usualRollup, isMoney, ENDS, STARTS } from './names.ts'
 import { MarksDialog, MarksLegend } from './MarksDialog.tsx'
 import { Again, type Edit, type FollowUp, type Layout } from './layout.ts'
 import { PlanDialog } from './PlanDialog.tsx'
@@ -49,7 +49,7 @@ import { CheckAgainst, HandTo, newFilter } from './Filters.tsx'
 import { HandOver } from './HandOver.tsx'
 import { isOccupied, useFresh } from './fresh.ts'
 import { go, linkTo, tableHref, viewLink } from './place.ts'
-import { PrintDialog, PrintSheet, type PrintChoice } from './PrintSheet.tsx'
+import { PrintDialog, PrintSheet, unitOf, type PrintChoice } from './PrintSheet.tsx'
 import { canPart, PartDialog } from './PartDialog.tsx'
 import { looksJoined } from './parts.ts'
 import { canReplace, ReplaceDialog } from './ReplaceDialog.tsx'
@@ -102,7 +102,7 @@ type Next = { text: string; href: string } | { text: string; copy: string } | { 
 /** 自己看得到的範圍，用一句話說明。 */
 const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
-type Modal = { type: 'lowest'; by: string; price: string; limits: Field[] } | { type: 'hand'; field: Field; name: string; since?: string } | { type: 'part'; field: Field } | { type: 'copy' | 'merge'; rows: Row[] } | { type: 'plan'; into?: boolean } | { type: 'series' } | { type: 'spread'; start?: SpreadSuggestion; field?: Field } | { type: 'unspread'; field: Field } | { type: 'field'; field: Field | null; name?: string; computing?: boolean; remove?: boolean; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean; /** 有明細時，畫這張表自己的。 */ own?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'next'; rows: Row[] } | { type: 'bulk'; rows: Row[]; field?: Field; /** 要新增來編號的那一欄。 */ name?: string } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field; dropped?: string[] } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' }
+type Modal = { type: 'lowest'; by: string; price: string; limits: Field[] } | { type: 'hand'; field: Field; name: string; since?: string } | { type: 'part'; field: Field } | { type: 'copy' | 'merge'; rows: Row[] } | { type: 'plan'; into?: boolean } | { type: 'series' } | { type: 'spread'; start?: SpreadSuggestion; field?: Field } | { type: 'unspread'; field: Field } | { type: 'field'; field: Field | null; name?: string; computing?: boolean; remove?: boolean; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean; /** 有明細時，畫這張表自己的。 */ own?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'next'; rows: Row[] } | { type: 'bulk'; rows: Row[]; field?: Field; /** 要新增來編號的那一欄。 */ name?: string; /** 直接登記成繳清了。 */ settle?: boolean } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field; dropped?: string[] } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' }
 
 /** 剛好同時改到的不蓋掉，但要說出來。 */
 /** 哪一欄的合計、照哪個日期算哪段時間。 */
@@ -772,7 +772,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
 
   /** 印出畫面上看到的內容：同樣的篩選、排序與欄位，但包含所有頁。 */
   const printAll = async ({ by, each, sign, named, whole }: PrintChoice) => {
-    const asked = { ...JSON.parse(queryKey), ...(by !== (group ?? '') && { group: by || undefined, subgroup: undefined, folded: undefined, toggled: undefined }), ...(whole && { folded: undefined, toggled: undefined }), ...(named && { sorts: [{ field: table.labelField, desc: false }] }) }
+    const asked = { ...JSON.parse(queryKey), ...(by !== (group ?? '') && { group: by || undefined, subgroup: undefined, folded: undefined, toggled: undefined }), ...(whole && { subgroup: undefined, folded: undefined, toggled: undefined }), ...(named && { sorts: [{ field: table.labelField, desc: false }] }) }
     try {
       const size = whole || by !== (group ?? '') ? total : items
       if (size > 2000) return setError(`一次最多列印 2,000 筆，這裡有 ${size.toLocaleString()} 筆。先用搜尋或篩選縮小範圍，或改成下載 Excel 檔。`)
@@ -782,7 +782,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       // 一組跨頁時，每一頁都會列出它，只留一次。
       const groups = new Map(pages.flatMap((p) => p.groups).map((g) => [JSON.stringify(g.path), g]))
       setModal(null)
-      setPrinting({ each, sign, groupBy: by === (group ?? '') ? groupBy : table.fields.filter((f) => f.name === by), page: { ...first, rows: pages.flatMap((p) => p.rows), groups: [...groups.values()] }, title: view ? `${table.name}：${view.name}` : table.name,
+      setPrinting({ each, sign, groupBy: by === (group ?? '') && !whole ? groupBy : table.fields.filter((f) => f.name === by), page: { ...first, rows: pages.flatMap((p) => p.rows), groups: [...groups.values()] }, title: view ? `${table.name}：${view.name}` : table.name,
         note: [new Date().toLocaleDateString('zh-TW'), `共 ${first.total.toLocaleString()} 筆`, narrowed, table.check?.at && !isStale(table) && `${new Date(table.check.at).toLocaleDateString('zh-TW')} 已確認內容是對的`].filter(Boolean).join('　') })
     } catch (e) {
       setError((e as Error).message)
@@ -908,6 +908,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         old.length ? { text: `先藏起 ${year} 年以前的月份`, run: async () => { setNotice(null); change({ ...config, hidden: [...new Set([...config.hidden, ...old])] }) } } : undefined)
     })
   }
+  const settled = useMemo(() => settledBy(table.fields), [table])
   const gain = (action: GainAction) => {
     setNotice(null)
     if (action.type === 'room') setModal({ type: 'field', field: null, name: action.name })
@@ -917,7 +918,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     else if (action.type === 'mark') setModal({ type: 'marks', field: table.fields.find((f) => f.name === action.field) })
     else if (action.type === 'layout') setModal({ type: 'layout', kind: action.kind, by: action.by })
     else if (action.type === 'cross') { setSearch(''); change({ ...config, group: action.field, subgroup: action.sub, folded: action.sub ? true : undefined }); setLasting(true) }
-    else if (action.type === 'group') void (action.month ? countBy(action.field, { ...action.month, during: '這個月' }) : action.sum ? groupAll(action.field) : countBy(action.field))
+    else if (action.type === 'group') void (action.month ? countBy(action.field, { ...action.month, during: '這個月' }) : action.sum ? (groupAll(action.field), action.total && addUp(action.total)) : countBy(action.field))
     else if (action.type === 'look') { setSearch(''); change({ ...config, match: 'all', filters: action.filters, sorts: [{ field: action.by, desc: false }] }); setLasting(true) }
     else if (action.type === 'rules') setModal({ type: 'rules', field: action.field, kind: action.kind })
     else if (action.type === 'askPeople') setModal({ type: 'askPeople' })
@@ -1336,6 +1337,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
           <span className="selected-rows" role="status"><span className="picked-count">已選取 {checked.size.toLocaleString()} 筆{pickedSum && <small>「{pickedSum.name}」合計 <strong>{pickedSum.text}</strong></small>}</span>
             {total > checked.size && total <= MAX_CHANGES && page!.rows.every((r) => r.id && checked.has(r.id)) && <button onClick={() => { chooseAll().catch(fail) }}>選取全部 {total.toLocaleString()} 筆</button>}
             {table.can.update && <button className="primary" onClick={() => setModal({ type: 'bulk', rows: chosen() })}>一起修改</button>}
+            {table.can.update && settled && !settled.paid.readonly && <button onClick={() => setModal({ type: 'bulk', rows: chosen(), field: settled.paid, settle: true })}>登記繳清</button>}
             {table.can.update && table.can.delete && table.restorable && checked.size > 1 && checked.size <= 10 && <button onClick={() => setModal({ type: 'merge', rows: chosen() })}>合併成一筆</button>}
             {pair && <button onClick={() => { swapPair(pair).catch(fail) }}>對調「{pair.field.name}」</button>}
             <button onClick={downloadChosen}>下載這 {checked.size.toLocaleString()} 筆</button>
@@ -1399,7 +1401,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       {modal?.type === 'lowest' && <LowestDialog by={modal.by} price={modal.price} limits={modal.limits} onClose={() => setModal(null)} onPick={(fits, said) => { setModal(null); pickLowest(modal.by, modal.price, fits, said).catch(fail) }} />}
       {modal?.type === 'copy' && <AddOption value={table.can.alter ? addOption : null}><CopyDialog table={table} rows={modal.rows} onClose={() => setModal(null)} onSave={addMany} /></AddOption>}
       {modal?.type === 'series' && <SeriesDialog table={table} onClose={() => setModal(null)} onSave={addMany} />}
-      {modal?.type === 'bulk' && <AddOption value={table.can.alter ? addOption : null}><BulkDialog table={table} rows={modal.rows} first={modal.field} adding={modal.name} fields={ordered.filter((f) => !f.readonly && !f.primaryKey)} onClose={() => setModal(null)}
+      {modal?.type === 'bulk' && <AddOption value={table.can.alter ? addOption : null}><BulkDialog table={table} rows={modal.rows} first={modal.field} adding={modal.name} settling={modal.settle} fields={ordered.filter((f) => !f.readonly && !f.primaryKey)} onClose={() => setModal(null)}
         onSave={async (changed, update, kept, added) => {
           if (added) await api.addField(table.name, { name: added, kind: 'text' })
           const { rows: done } = await history.apply({ update })
@@ -1428,7 +1430,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
           refresh()
         }} /></AddOption>}
       {printing && <PrintSheet {...printing} table={table} fields={fields} arrangement={arrangement} onDone={() => setPrinting(null)} />}
-      {modal?.type === 'print' && <PrintDialog name={table.labelField && !sorts.some((s) => s.field === table.labelField) ? table.labelField : null} order={sorts.map((s) => `「${s.field}」${sortLabel(table.fields.find((f) => f.name === s.field)!.kind, s.desc)}`).join('，再依')} fields={fields} items={items} total={total} folded={!!group && !!config.folded} by={group ?? ''} onClose={() => setModal(null)} onPrint={printAll} />}
+      {modal?.type === 'print' && <PrintDialog name={table.labelField && !sorts.some((s) => s.field === table.labelField) ? table.labelField : null} order={sorts.map((s) => `「${s.field}」${sortLabel(table.fields.find((f) => f.name === s.field)!.kind, s.desc)}`).join('，再依')} fields={fields} items={items} total={total} folded={!!group && !!config.folded} people={unitOf(table) === '人'} by={group ?? ''} onClose={() => setModal(null)} onPrint={printAll} />}
       {modal?.type === 'part' && <PartDialog table={table} field={modal.field} onClose={() => setModal(null)} onSave={async (rows, parts) => {
         const from = modal.field.name, added = parts.filter((p) => p.name !== from)
         for (const p of added) await api.addField(table.name, { name: p.name, kind: p.kind })

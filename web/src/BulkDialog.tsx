@@ -6,6 +6,8 @@ import { useAction } from './dialogs.tsx'
 import { display, rowTitle } from './format.ts'
 import { Dialog } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
+import { settledBy } from './names.ts'
+import { unitOf } from './PrintSheet.tsx'
 import { LOT_NAME, lotsOf, lotStart, lotText } from './lots.ts'
 
 const MOVES: [Adjust['by'], string][] = [['day', '天'], ['week', '週'], ['month', '個月'], ['year', '年']]
@@ -22,8 +24,8 @@ type Part = { field: Field; value: CellValue; label: string | null; how: Adjust 
 const moved = (f: Field, { by, amount, down }: Adjust) => (f.kind === 'date' ? `往${down ? '前' : '後'}移 ${amount} ${MOVES.find(([k]) => k === by)![1]}` : `調${down ? '低' : '高'} ${amount}${by === 'percent' ? '%' : ''}`)
 
 /** 把選取的每一筆，同樣的欄位改成一樣的內容，或照各自原本的數字與日期加減。 */
-export function BulkDialog({ table, fields, rows, first, adding, onClose, onSave }: {
-  table: Table; fields: Field[]; rows: Row[]; /** 順手新增來編號的那一欄叫什麼。 */ adding?: string; /** 從欄位的選單打開時，已經知道要改哪一欄。 */ first?: Field; onClose: () => void; /** kept 是各自調整：選取的那幾筆多半還要改別的欄位。 */
+export function BulkDialog({ table, fields, rows, first, adding, settling = false, onClose, onSave }: {
+  table: Table; fields: Field[]; rows: Row[]; /** 順手新增來編號的那一欄叫什麼。 */ adding?: string | undefined; /** 打開時就選好都繳清。 */ settling?: boolean | undefined; /** 從欄位的選單打開時，已經知道要改哪一欄。 */ first?: Field; onClose: () => void; /** kept 是各自調整：選取的那幾筆多半還要改別的欄位。 */
   onSave: (fields: Field[], update: { id: string; values: Record<string, CellValue>; expect?: Record<string, CellValue> }[], kept: boolean, /** 表裡還沒有、要先加上的那一欄。 */ added?: string) => Promise<void>
 }) {
   const freshOf = (name: string) => ({ name, kind: 'text', pgType: 'text', readonly: false, primaryKey: false } as unknown as Field)
@@ -35,12 +37,14 @@ export function BulkDialog({ table, fields, rows, first, adding, onClose, onSave
   /** 編號多半是同部門的坐在一起；一整欄都一樣或都不一樣的，排在一起沒有意義。 */
   const sorts = table.fields.filter((f) => ['select', 'person', 'link', 'text'].includes(f.kind) && !f.primaryKey && f.name !== table.labelField && !LOT_NAME.test(f.name) && (() => { const n = new Set(rows.map((r) => r.values[f.name] ?? '')).size; return n > 1 && n <= rows.length / 2 })())
   const canLot = (f: Field) => (f.kind === 'text' || f.kind === 'number') && rows.length > 1
-  const lotsFor = (f: Field, old?: Lots | null): Lots => ({ size: old?.size ?? '', together: old?.together ?? null, start: lotStart(f.name, f.kind === 'number') })
+  const lotsFor = (f: Field, old?: Lots | null): Lots => ({ size: old?.size ?? '', together: old ? old.together : /桌/.test(f.name) ? sorts.find((s) => /部門|單位|課別/.test(s.name))?.name ?? null : null, start: lotStart(f.name, f.kind === 'number') })
   const lotting = (f: Field) => (canLot(f) && LOT_NAME.test(f.name) && rows.every((r) => { const v = r.values[f.name]; return v === null || v === undefined || v === '' }) ? lotsFor(f) : null)
   const [lots, setLots] = useState<Lots | null>(first ? lotting(first) : start0 && lotting(start0))
   const size = lots && /^[1-9]\d{0,4}$/.test(lots.size.trim()) ? Number(lots.size) : 0
   const made = field && lots && size && /\d/.test(lots.start) && (field.kind !== 'number' || /^\d+$/.test(lots.start.trim())) ? lotsOf(rows, size, lots.together) : []
-  const each = made.length ? new Map(made.flatMap((l, i) => l.map((r) => [r.id!, lotText(lots!.start.trim(), i)] as const))) : undefined
+  const unit = unitOf(table), owed = settledBy(table.fields), [paying, setPaying] = useState(settling)
+  const paid = paying && owed && field === owed.paid ? new Map(rows.flatMap((r) => { const more = Number(r.values[owed.owe.name] ?? 0); return more > 0 ? [[r.id!, String(Math.round((Number(r.values[owed.paid.name] ?? 0) + more) * 1e6) / 1e6)] as const] : [] })) : undefined
+  const each = paid ? (paid.size ? paid : undefined) : made.length ? new Map(made.flatMap((l, i) => l.map((r) => [r.id!, lotText(lots!.start.trim(), i)] as const))) : undefined
   const covered = lots && field ? rows.filter((r) => { const v = r.values[field.name]; return v !== null && v !== undefined && v !== '' }).length : 0
   const changesOf = (f: Field, by: Adjust) => rows.flatMap((r) => { const to = adjusted(r.values[f.name], by); return to === null || to === r.values[f.name] ? [] : [{ row: r, to }] })
   const changes = field && how ? changesOf(field, how) : []
@@ -57,7 +61,7 @@ export function BulkDialog({ table, fields, rows, first, adding, onClose, onSave
     return onSave(parts.map((p) => p.field), rows.flatMap((r) => {
       const values: Record<string, CellValue> = {}, expect: Record<string, CellValue> = {}
       for (const { field: { name }, value, how, each } of parts) {
-        if (each) { values[name] = each.get(r.id!)!; continue }
+        if (each) { const to = each.get(r.id!); if (to !== undefined) { values[name] = to; if (r.values[name] !== null && r.values[name] !== undefined) expect[name] = r.values[name]! } continue }
         if (!how) { values[name] = value; continue }
         const to = adjusted(r.values[name], how)
         if (to !== null && to !== r.values[name]) { values[name] = to; expect[name] = r.values[name]! }
@@ -66,7 +70,7 @@ export function BulkDialog({ table, fields, rows, first, adding, onClose, onSave
     }), parts.some((p) => p.how || p.each), parts.find((p) => p.field === fresh)?.field.name)
   }, onClose)
   const left = fields.filter((f) => !others.some((o) => o.field === f))
-  const pick = (f: Field) => { setField(f); setValue(f.kind === 'checkbox' ? true : null); setLabel(null); setLots(lotting(f)); setHow(usual(f, rows)) }
+  const pick = (f: Field) => { setField(f); setValue(f.kind === 'checkbox' ? true : null); setLabel(null); setPaying(false); setLots(lotting(f)); setHow(usual(f, rows)) }
   const canAdjust = field?.kind === 'number' || field?.kind === 'date'
   const blank = field && how && amountOf(how.amount) ? rows.filter((r) => { const v = r.values[field.name]; return v === null || v === undefined || v === '' }).length : 0
   // 名稱一樣的（例如好幾台筆電）加上編號，才核對得出是哪幾筆。
@@ -76,7 +80,7 @@ export function BulkDialog({ table, fields, rows, first, adding, onClose, onSave
   const [up, down] = field?.kind === 'date' ? ['往後移', '往前移'] : ['調高', '調低']
   const empty = value === null || value === ''
   return (
-    <Dialog title={start0 ? `替 ${rows.length} 筆編號` : `一起修改${first ? '' : '選取的'} ${rows.length} 筆`} onClose={onClose}>
+    <Dialog title={start0 ? `替 ${rows.length} ${unit}編號` : `一起修改${first ? '' : '選取的'} ${rows.length} 筆`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         <p className="hint">{rows.slice(0, 5).map(named).join('、')}{rows.length > 5 && `，還有 ${rows.length - 5} 筆`}</p>
         {others.length > 0 && <ul className="next-list" aria-label="要改的欄位">{others.map((o, i) => <li key={o.field.name}><span>{said[i]}</span><button type="button" className="link" aria-label={`不改「${o.field.name}」`} onClick={() => { setOthers(others.filter((x) => x !== o)); if (o.field === fresh) setFresh(null) }}>不改了</button></li>)}</ul>}
@@ -90,14 +94,23 @@ export function BulkDialog({ table, fields, rows, first, adding, onClose, onSave
             {taken && <p className="error" role="alert">已經有「{field.name.trim()}」這一欄，請換一個名稱。</p>}
             {(canAdjust || canLot(field)) && (
               <div className="ideas" role="group" aria-label="怎麼改">
-                <button type="button" aria-pressed={!how && !lots} onClick={() => { setHow(null); setLots(null) }}>都改成一樣</button>
-                {canAdjust && <button type="button" aria-pressed={!!how && !lots} onClick={() => { setLots(null); setHow(how ?? start(field, rows)) }}>{field.kind === 'date' ? '各自往後或往前移' : '各自調高或調低'}</button>}
-                {canLot(field) && <button type="button" aria-pressed={!!lots} onClick={() => { setHow(null); setLots(lots ?? lotsFor(field)) }}>照順序，每幾筆編一號</button>}
+                <button type="button" aria-pressed={!how && !lots && !paid} onClick={() => { setPaying(false); setHow(null); setLots(null) }}>都改成一樣</button>
+                {canAdjust && <button type="button" aria-pressed={!!how && !lots && !paid} onClick={() => { setPaying(false); setLots(null); setHow(how ?? start(field, rows)) }}>{field.kind === 'date' ? '各自往後或往前移' : '各自調高或調低'}</button>}
+                {canLot(field) && <button type="button" aria-pressed={!!lots && !paid} onClick={() => { setPaying(false); setHow(null); setLots(lots ?? lotsFor(field)) }}>照順序，每幾{unit}編一號</button>}
+                {owed && field === owed.paid && <button type="button" aria-pressed={!!paid} onClick={() => { setLots(null); setHow(null); setPaying(true) }}>都繳清了</button>}
               </div>
             )}
-            {lots ? (
+            {paid ? (
               <>
-                <div className="adjust every">每<input className="num" inputMode="numeric" aria-label="每幾筆編一號" autoFocus value={lots.size} onChange={(e) => setLots({ ...lots, size: e.target.value })} />筆放一起，第一組寫成<input aria-label="第一組寫成" className="lot-start" value={lots.start} onChange={(e) => setLots({ ...lots, start: e.target.value })} /></div>
+                {paid.size > 0 ? <ul className="next-list" aria-label="改好的樣子">
+                  {rows.filter((r) => paid.has(r.id!)).slice(0, 6).map((r) => <li key={r.id}><span className="ellipsis">{rowTitle(table, r)}</span><span><s>{display(field, r)}</s> → <b>{display(field, { ...r, values: { ...r.values, [field.name]: paid.get(r.id!)! } })}</b></span></li>)}
+                  {paid.size > 6 && <li className="hint">還有 {paid.size - 6} 筆</li>}
+                </ul> : <p className="hint">選的這幾筆都已經繳清了。</p>}
+                {paid.size > 0 && <p className="hint">把「{owed!.owe.name}」補進「{field.name}」，補完就是 0。{paid.size < rows.length && `有 ${rows.length - paid.size} 筆本來就繳清了，不會動。`}</p>}
+              </>
+            ) : lots ? (
+              <>
+                <div className="adjust every">每<input className="num" inputMode="numeric" aria-label="每幾筆編一號" autoFocus value={lots.size} onChange={(e) => setLots({ ...lots, size: e.target.value })} />{unit}放一起，第一組寫成<input aria-label="第一組寫成" className="lot-start" value={lots.start} onChange={(e) => setLots({ ...lots, start: e.target.value })} /></div>
                 <label>順序
                   <select value={lots.together ?? ''} onChange={(e) => setLots({ ...lots, together: e.target.value || null })}>
                     <option value="">照畫面上的順序</option>
@@ -106,8 +119,8 @@ export function BulkDialog({ table, fields, rows, first, adding, onClose, onSave
                 </label>
                 {made.length > 0 && each && (
                   <ul className="next-list" aria-label="編好的樣子">
-                    {made.map((l, i) => ({ l, i })).filter(({ i }) => i < 4 || i === made.length - 1).map(({ l, i }) => <Fragment key={i}>{i > 4 && i === made.length - 1 && <li className="hint">⋯ 中間還有 {i - 4} 組</li>}<li><b>{lotText(lots.start.trim(), i)}</b><span className="ellipsis">{l.length} 筆：{rowTitle(table, l[0]!)}{l.length > 1 && ` 到 ${rowTitle(table, l.at(-1)!)}`}</span></li></Fragment>)}
-                    <li className="hint">一共 {made.length.toLocaleString()} 組{made.at(-1)!.length < size && `，最後一組 ${made.at(-1)!.length} 筆`}</li>
+                    {made.map((l, i) => ({ l, i })).filter(({ i }) => i < 4 || i === made.length - 1).map(({ l, i }) => <Fragment key={i}>{i > 4 && i === made.length - 1 && <li className="hint">⋯ 中間還有 {i - 4} 組</li>}<li><b>{lotText(lots.start.trim(), i)}</b><span className="ellipsis">{l.length} {unit}：{rowTitle(table, l[0]!)}{l.length > 1 && ` 到 ${rowTitle(table, l.at(-1)!)}`}</span></li></Fragment>)}
+                    <li className="hint">一共 {made.length.toLocaleString()} 組{made.at(-1)!.length < size && `，最後一組 ${made.at(-1)!.length} ${unit}`}</li>
                   </ul>
                 )}
                 {!/\d/.test(lots.start) && <p className="hint">第一組要有號碼，例如「第 1 組」，後面的才能接著編。</p>}
@@ -135,15 +148,15 @@ export function BulkDialog({ table, fields, rows, first, adding, onClose, onSave
               </>
             ) : <><label htmlFor="bulk-value">{rows.length} 筆的「{field.name}」都改成</label>
             <ValueInput key={isNew ? '' : field.name} id="bulk-value" field={field} value={value} label={label} autoFocus onChange={(v, l) => { setValue(v); setLabel(l ?? null) }} /></>}
-            {(left.length > 1 || isNew) && <button type="button" className="link" disabled={taken || (isNew && !field.name.trim()) || (lots ? !each : how ? !changes.length : field.kind !== 'checkbox' && empty)} onClick={() => { setOthers([...others, { field, value, label, how, each }]); setField(null); setLots(null) }}>＋ 同時再改一欄</button>}
+            {(left.length > 1 || isNew) && <button type="button" className="link" disabled={taken || (isNew && !field.name.trim()) || (lots || paid ? !each : how ? !changes.length : field.kind !== 'checkbox' && empty)} onClick={() => { setOthers([...others, { field, value, label, how, each }]); setField(null); setLots(null) }}>＋ 同時再改一欄</button>}
             {lots ? <p className={covered ? 'error' : 'hint'}>{covered ? `有 ${covered.toLocaleString()} 筆已經填了「${field.name}」，會被蓋掉。` : ''}編好可以按「復原」；之後有人加入或取消，再編一次就好。</p> : <p className="hint">原本的內容會被蓋掉，改完可以按「復原」。</p>}
           </>
         )}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
-          {field && !isNew && !how && !lots && !others.length && field.kind !== 'checkbox' && empty && <button type="button" className="danger quiet" disabled={busy} onClick={run}>清空這一欄</button>}
+          {field && !isNew && !how && !lots && !paid && !others.length && field.kind !== 'checkbox' && empty && <button type="button" className="danger quiet" disabled={busy} onClick={run}>清空這一欄</button>}
           <button type="button" onClick={onClose}>取消</button>
-          {(field || others.length > 0) && <button className="primary" disabled={busy || taken || (isNew && !field.name.trim()) || (field !== null && (lots ? !each : how ? !changes.length : empty && field.kind !== 'checkbox'))}>改 {how && changes.length && !others.length ? changes.length : rows.length} 筆</button>}
+          {(field || others.length > 0) && <button className="primary" disabled={busy || taken || (isNew && !field.name.trim()) || (field !== null && (lots || paid ? !each : how ? !changes.length : empty && field.kind !== 'checkbox'))}>改 {paid && !others.length ? paid.size : how && changes.length && !others.length ? changes.length : rows.length} 筆</button>}
         </div>
       </form>
     </Dialog>

@@ -6183,8 +6183,8 @@ test('尾牙分桌：同部門排在一起、每十個人編一桌，照桌次�
     expect(await dialog.getByLabel('新欄位的名稱').inputValue()).toBe('桌次')
     expect(await dialog.getByLabel('第一組寫成').inputValue()).toBe('第 1 桌')
     await dialog.getByLabel('每幾筆編一號').fill('10')
-    await dialog.getByLabel('順序').selectOption('部門')
-    await dialog.getByText(`一共 7 組，最後一組 3 筆`).waitFor()
+    expect(await dialog.getByLabel('順序').inputValue()).toBe('部門')
+    await dialog.getByText('一共 7 組，最後一組 3 人').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/lots.png` })
     await dialog.getByRole('button', { name: `改 ${HARDER_FACTS.feast.n} 筆` }).click()
     await dialog.waitFor({ state: 'detached' })
@@ -6198,7 +6198,7 @@ test('尾牙分桌：同部門排在一起、每十個人編一桌，照桌次�
     await page.locator('button.group-label', { hasText: '素' }).first().waitFor()
     // 只看數字的時候也印得出每一個人。
     await page.getByRole('button', { name: '列印', exact: true }).click()
-    await dialog.getByLabel('印什麼').selectOption('true')
+    expect(await dialog.getByLabel('印什麼').inputValue()).toBe('true')
     await dialog.getByText('印出63 筆', { exact: false }).or(dialog.getByText('印出 63 筆', { exact: false })).first().waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/lots-print.png` })
     await dialog.getByRole('button', { name: '取消' }).click()
@@ -6232,5 +6232,15 @@ test('旅遊收費：算出還要補多少，只寫給還沒繳清的人；在�
     const all = await world.call('POST', '/tables/員工旅遊/query', { match: 'all', filters: [{ field: '催繳通知', op: 'notEmpty' }], sorts: [], search: '', offset: 0, limit: 100 }) as { total: number }
     // 那兩位還沒登記，所以多兩個人。
     expect(all.total).toBe(HARDER_FACTS.fares.n + 2)
+    // 勾起來就能登記繳清，不必自己算要填多少。
+    for (const { n } of HARDER_FACTS.fares.paid) await page.locator('tbody tr', { hasText: n }).getByRole('checkbox').first().check()
+    await page.getByRole('button', { name: '登記繳清' }).click()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/settle.png` })
+    await dialog.getByRole('button', { name: '改 2 筆' }).click()
+    await dialog.waitFor({ state: 'detached' })
+    for (const t of HARDER_FACTS.fares.paid) expect((await world.pool.query(`select "已繳金額"::int as v from public."員工旅遊" where "姓名" = $1`, [t.n])).rows[0].v).toBe(t.heads * 1650)
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: '每個「部門」還差多少' }).click()
+    await page.getByText(HARDER_FACTS.fares.by[0]!.left.toLocaleString('en-US')).first().waitFor()
   } finally { await world.close() }
 })

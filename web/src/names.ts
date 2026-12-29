@@ -73,7 +73,7 @@ export function usualRollup(target: Pick<Table, 'fields'>, from: Table, link: st
 const wholeFirst = (all: Field[]) => all.find((f) => /^總|合計|總計|總額/.test(f.name)) ?? all[0]
 /** 有收入也有支出時，想知道的多半是花了多少。 */
 export const spentFirst = (fields: Field[]) => (fields.some((f) => f.kind === 'number' && OUT.test(f.name)) ? fields.filter((f) => f.kind !== 'number' || !INTO.test(f.name) || OUT.test(f.name)) : fields)
-export const totalIn = (fields: Field[]) => wholeFirst(spentFirst(fields.filter(isTotal)))
+export const totalIn = (fields: Field[]) => fields.find((f) => f.kind === 'number' && !!f.formula && OWE_NAME.test(f.name)) ?? wholeFirst(spentFirst(fields.filter(isTotal)))
 export const moneyIn = (from: Table) => totalIn(from.fields.filter((f) => f.kind === 'number' && !f.rollup))
 
 /** 統計欄位的名稱，看名稱就知道算的是什麼。 */
@@ -139,6 +139,8 @@ export const owing = (name: string, fields: Field[]): Formula | undefined => {
   const from = due ?? heads
   return from && { first: from.name, steps: [...(due ? [] : [{ op: '*' as const, number: '' }]), { op: '-', field: paid.name }] }
 }
+/** 登記繳清要改哪一欄、補多少。 */
+export const settledBy = (fields: Field[]) => { const owe = fields.find((f) => f.formula && !f.formula.text && OWE_NAME.test(f.name)), last = owe?.formula!.steps.at(-1), paid = last?.op === '-' && last.percent === undefined ? fields.find((f) => f.name === last.field && f.kind === 'number' && !f.formula) : undefined; return owe && paid ? { owe, paid } : undefined }
 /** 先放稱呼，其他的自己打。 */
 export const textOf = (table: Pick<Table, 'fields' | 'labelField'>, name = ''): Formula | undefined => {
   const plain = table.fields.filter((f) => !f.primaryKey && f.kind !== 'other' && f.kind !== 'checkbox'), who = plain.find((f) => /^(姓名|名字|員工|同事|借用人|申請人|聯絡人|收件人)$/.test(f.name)) ?? plain.find((f) => /姓名|人$/.test(f.name)) ?? plain.find((f) => f.name === table.labelField) ?? plain[0]
