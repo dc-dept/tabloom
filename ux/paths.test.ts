@@ -2575,7 +2575,7 @@ test('手機上色：好幾個條件都符合才上色，接著先備好快到�
     // 先選好「處理狀態」，挑一個就好。
     expect(await box.locator('.also').getByLabel('欄位').inputValue()).toBe('處理狀態')
     await box.locator('.also').getByRole('combobox').last().click()
-    await page.locator('.choices').getByText('待處理', { exact: true }).click()
+    await page.locator('.choices').getByText('待處理', { exact: true }).click(); await page.locator('.choices').getByRole('button', { name: '完成' }).click()
     await box.getByText('現在有 2 筆會上色').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-mark.png` })
     await box.getByRole('button', { name: '＋ 再加一個顏色' }).click()
