@@ -370,7 +370,7 @@ export class Meta {
   }
 
   async forgetTable(table: string) {
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports']) {
       await this.#db.query(`delete from tabloom.${t} where database_id = $1 and table_name = $2`, [this.#database, table])
     }
     await this.#db.query('update tabloom.keys set limits = limits - $2 where database_id = $1 and limits ? $2', [this.#database, table])
@@ -379,7 +379,7 @@ export class Meta {
 
   async renameTable(from: string, to: string) {
     await this.forgetTable(to)
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports']) {
       await this.#db.query(`update tabloom.${t} set table_name = $3 where database_id = $1 and table_name = $2`, [this.#database, from, to])
     }
     await this.#db.query('update tabloom.keys set limits = (limits - $2) || jsonb_build_object($3::text, limits -> $2) where database_id = $1 and limits ? $2', [this.#database, from, to])

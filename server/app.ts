@@ -49,6 +49,7 @@ import { addCell, previewSpread, proposeSpread, spreadTable, suggestSpread, unsp
 import { ensureSettings } from './settings.ts'
 import { adviceKey, markFilters, seesAll, type DiagramPlaces, type LinkBack, type Pin, type SplitBack } from '../shared/types.ts'
 import { Pins, read as readPins } from './pins.ts'
+import { Reports } from './reports.ts'
 import { Prefs } from './prefs.ts'
 import { Trash, tableOid } from './trash.ts'
 import { Usage } from './usage.ts'
@@ -202,6 +203,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const fresh = new Fresh()
   const suspects = new Suspects(pool, secret)
   const pins = new Pins(pool)
+  const reports = new Reports(pool)
   const prefs = new Prefs(pool)
   const usage = new Usage(pool)
   const teams = new Teams(pool, secret, url, async (db, user) => {
@@ -1816,6 +1818,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     })
   app.post<{ Params: TableParams; Body: { row: string } }>('/api/databases/:db/tables/:table/ask/settle', { schema: { body: object(answered, ['row']) } },
     async (req) => { const { asks, table } = await keeperOf(req); await asks.settle(table, req.body.row); return {} })
+
+  // ---- 看的人說哪一筆有錯 ----
+
+  app.get<{ Params: DatabaseParams }>('/api/databases/:db/reports', async (req) => { const { target, cat } = await load(req); return reports.list(target, cat, owner(req)) })
+  app.post<{ Params: TableParams; Body: { row: string; note: string } }>('/api/databases/:db/tables/:table/reports',
+    { schema: { body: object({ ...answered, note: { type: 'string', maxLength: 1000 } }, ['row', 'note']) } },
+    async (req) => { const { target, cat } = await load(req); await reports.add(target, cat, owner(req), req.params.table, req.body.row, req.body.note.trim()); return {} })
+  app.post<{ Params: DatabaseParams & { id: string } }>('/api/databases/:db/reports/:id/done', async (req) => { const { cat } = await load(req); await reports.settle(cat, owner(req), req.params.id); return {} })
 
   /** 看不到那張表的人也不能動它的檢視。 */
   const viewMeta = async (req: { params: unknown; me: Me | null }) => {

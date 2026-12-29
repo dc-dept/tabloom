@@ -2,6 +2,7 @@ import { hosted, privateStorage } from './hosted.ts'
 import { useEffect, useRef, useState } from 'react'
 import { emptyConfig, isAgreed, type CellValue, type Field, type FormConfig, type Member, type OpenForm, type Table, type View } from '../../shared/types.ts'
 import { account, useApi } from './api.ts'
+import { display } from './format.ts'
 import { useAction } from './dialogs.tsx'
 import { Dialog, Logo } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
@@ -32,9 +33,22 @@ export function GuestForm({ db, view, form, email, onSignOut, onHome }: { db: st
         {onHome && <button className="link" onClick={onHome}>回到我的資料</button>}{!hosted && <button className="link" onClick={onSignOut}>登出</button>}</header>
       <FormView guest kept={kept} view={{ id: view, kind: 'form', name: form.name, config: { ...emptyConfig(), form: { intro: form.intro, fields: names, required: form.questions.filter((q) => q.required).map((q) => q.name) } } }}
         table={{ name: '', primaryKey: null, labelField: null, fields, views: [], rules: [], layout: {}, marks: [], can: { insert: true } } as unknown as Table}
-        onSubmit={(values) => account.sendForm(db, view, values)} onWithdraw={null} />
+        onSubmit={async (values) => { const sent = await account.sendForm(db, view, values); rememberForm(email, { name: form.name, at: location.hash }); return sent }} onWithdraw={null} />
     </main>
   )
+}
+
+/** 填過哪幾份，下個月要再填時不用翻以前的訊息；只記在這個瀏覽器，而且只記名稱與連結。 */
+interface Filled { name: string; at: string }
+const filledStore = hosted ? privateStorage : localStorage
+const filledBy = (email: string): Filled[] => { try { return JSON.parse(filledStore.getItem(`tabloom:filled:${email}`) ?? '[]') as Filled[] } catch { return [] } }
+function rememberForm(email: string, form: Filled) {
+  try { filledStore.setItem(`tabloom:filled:${email}`, JSON.stringify([form, ...filledBy(email).filter((f) => f.at !== form.at)].slice(0, 10))) } catch { /* 存不下就算了 */ }
+}
+export function FilledForms({ email }: { email: string }) {
+  const forms = filledBy(email)
+  if (!forms.length) return null
+  return <section className="filled"><h2>你填過的表單</h2><ul>{forms.map((f) => <li key={f.at}><a href={f.at}>{f.name}</a></li>)}</ul></section>
 }
 
 interface Kept { values: Record<string, CellValue>; save: (values: Record<string, CellValue>) => void }
@@ -92,6 +106,7 @@ export function FormView<T>({ table, view, guest, kept, onSubmit, onWithdraw }: 
     })
   }
   const again = () => { setValues({}); setLabels({}); setError(''); setSent(null) }
+  const filled = questions.flatMap((f) => { const text = display(f, { id: null, values, labels: Object.fromEntries(Object.entries(labels).map(([n, l]) => [n, l ?? ''])) }) || (f.kind === 'checkbox' ? (values[f.name] ? '是' : '否') : ''); return text ? [{ name: f.name, text: f.kind === 'checkbox' ? (values[f.name] ? '是' : '否') : text }] : [] })
 
   if (!table.can.insert && !guest) return <div className="empty"><h2>你還不能填寫這份表單</h2><p>你可以看「{table.name}」，但沒有新增資料的權限，請資料庫的管理者開放。</p></div>
   return (
@@ -100,9 +115,11 @@ export function FormView<T>({ table, view, guest, kept, onSubmit, onWithdraw }: 
         <section className="form-sheet" role="status">
           <h2>已送出</h2>
           <p>{guest ? '已經收到你填的內容。要修改的話，請告訴給你這個連結的人。' : `你填的內容已經加進「${table.name}」。`}</p>
+          {filled.length > 0 && <dl className="my-row" aria-label="你剛才填的內容">{filled.map((f) => <div key={f.name}><dt>{f.name}</dt><dd>{f.text}</dd></div>)}</dl>}
           {error && <p className="error" role="alert">{error}</p>}
           <div className="form-actions">
             <button className="primary" autoFocus onClick={again}>再填一筆</button>
+            <button onClick={() => { setError(''); setSent(null) }}>照這次的改一改，再填一筆</button>
             {onWithdraw && <button disabled={busy} onClick={() => run(async () => { await onWithdraw(sent.row); setSent(null) })}>填錯了，收回重填</button>}
           </div>
         </section>

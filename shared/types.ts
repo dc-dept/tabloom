@@ -375,6 +375,8 @@ export interface MaskedField { name: string; kind: FieldKind; note?: string; aft
 export interface Ask { id: string; field: string; message: string; by: string | null }
 /** sent 是已經回報、對方還沒改好的。 */
 export interface AskedOf { table: string; rows: Row[]; sent: string[] }
+/** 看的人說某一筆有錯。label 是 null 表示那一筆已經刪除；keep 表示由我處理。 */
+export interface Report { id: string; table: string; row: string; label: string | null; note: string; by: string | null; at: string; done: string | null; mine: boolean; keep: boolean }
 export interface AskProgress {
   /** 有幾位要確認。 */
   total: number

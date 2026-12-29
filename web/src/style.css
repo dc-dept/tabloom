@@ -1388,3 +1388,14 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .copy-text + .ellipsis { padding-left: 52px; }
 .grid td > .both { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 16px; font-size: 13px; }
 .cross { border-collapse: collapse; width: 100%; } .cross :is(th, td) { padding: 6px 10px; border-bottom: 1px solid var(--line, #ddd); text-align: left; font-weight: 400; } .cross [data-kind=number] { text-align: right; } .cross :is(thead, tfoot) :is(th, td) { font-weight: 600; }
+
+/* 看的人說哪一筆有錯。 */
+.row-reports { display: grid; gap: 8px; justify-items: start; margin-top: 14px; }
+.row-reports p { margin: 0; }
+.row-reports > .notice { justify-self: stretch; }
+.row-reports > .notice .link { margin-left: 8px; }
+.report-form { display: grid; gap: 8px; justify-self: stretch; }
+.report-form .actions { margin-top: 0; }
+.find-button .count { margin-left: auto; width: auto; min-width: 20px; padding: 1px 6px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-size: 12px; line-height: 18px; }
+.filled ul { margin: 0; padding: 0; list-style: none; } .filled h2 { font-size: 15px; } .filled a { display: inline-block; padding: 6px 0; }
+.form-sheet .my-row { margin-bottom: 14px; }
