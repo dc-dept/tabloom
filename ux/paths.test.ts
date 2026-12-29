@@ -2061,7 +2061,7 @@ test('手機上只先列出篩選，挑好就收起來；報告預設放一份�
     await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
     await page.getByText('滅火器', { exact: true }).first().click()
     await page.getByRole('button', { name: '篩選' }).click()
-    expect(await page.getByRole('button', { name: '排序' }).isVisible()).toBe(false)
+    expect(await page.getByRole('button', { name: /^排序( \d+)?$/ }).isVisible()).toBe(false)
     await page.locator('.field-choices').getByRole('button', { name: '狀態' }).click()
     // 可以勾好幾個，按「完成」才收起來。
     await page.locator('.choices').getByText('還沒檢查', { exact: true }).click()
@@ -2587,6 +2587,7 @@ test('手機整理清單：篩選直接勾好幾個，點條件的文字是打�
     await page.locator('.group-sums').waitFor()
     const sums = (await page.locator('.group-sums b').allInnerTexts()).map((t) => Number(t.replaceAll(',', '')))
     expect(sums).toHaveLength(4); expect(sums).toEqual(sums.toSorted((a, b) => b - a))
+    expect(await page.locator('.card-group .group-label .ellipsis').allInnerTexts()).toEqual(await page.locator('.group-sums .ellipsis').allInnerTexts())
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-sums.png` })
     await page.getByRole('button', { name: '把這個畫面存起來' }).click(); await page.keyboard.type('還沒到貨'); await page.getByRole('button', { name: '儲存', exact: true }).click()
     await page.getByText('大家打開「採購清單」，按「還沒到貨」就看得到').waitFor(); await page.locator('.toast').getByRole('button', { name: '複製連結' }).waitFor()
