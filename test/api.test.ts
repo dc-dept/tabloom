@@ -1,6 +1,6 @@
 import http from 'node:http'
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
-import type { Change, ChangeResult, Database, DatabaseContents, Row, RowPage, Table } from '../shared/types.ts'
+import { adviceKey, type Advice, type Change, type ChangeResult, type Database, type DatabaseContents, type Row, type RowPage, type Table } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/roles.ts'
@@ -2633,6 +2633,43 @@ test('改回自己打字可以整次復原：同名的接回原本那一筆，�
   expect(await pairs()).toEqual(['同名、山海', '同名'])
   await ok('POST', url('tables', '會議', 'reconnect'), many.back)
   expect(await pairs()).toEqual(linked)
+})
+
+test('名稱只是像的，依內容對得上多少來選；「先不要」與關係圖的位置跟著帳號', async () => {
+  await table('廠商名單', { name: '電話', kind: 'text' }); await table('備用廠商')
+  for (const 名稱 of ['順發', '冠宇', '安心', '明亮']) await add('廠商名單', { 名稱 })
+  for (const 名稱 of ['順發', '其他']) await add('備用廠商', { 名稱 })
+  await table('請購單', { name: '承辦廠商', kind: 'text' }, { name: '窗口', kind: 'text' })
+  const hint = (field: string) => ok('GET', `${url('hint')}?field=${encodeURIComponent(field)}`).then((r) => r.hint)
+  expect(await hint('承辦廠商')).toBeNull()
+  for (const v of ['順發', ' 冠宇', '安心', '沒有的', '順發']) await add('請購單', { 名稱: 'x', 承辦廠商: v, 窗口: v })
+  const matches = () => ok('GET', url('tables', '請購單', 'fields', '承辦廠商', 'matches'))
+  expect(await matches()).toEqual([{ to: '廠商名單', values: 4, found: 3 }, { to: '備用廠商', values: 4, found: 1 }])
+  // 名稱相近的有兩張，內容對得上的是廠商名單。
+  expect(await hint('承辦廠商')).toEqual({ table: '請購單', field: '承辦廠商', linked: false, to: '廠商名單', values: 4, found: 3 })
+  // 名稱完全不像的，光是內容相同不猜。
+  expect(await hint('窗口')).toBeNull()
+
+  const advice = () => ok('GET', url('tables', '請購單', 'advice')) as Promise<Advice[]>
+  const [first] = await advice()
+  expect(first).toMatchObject({ connect: { to: '廠商名單', values: 4, found: 3 } })
+  expect(first!.declined).toBeUndefined()
+  await ok('POST', url('tables', '請購單', 'advice', 'decline'), { keys: [adviceKey(first!)] })
+  expect((await advice())[0]!.declined).toBe(true)
+
+  await ok('POST', url('tables', '請購單', 'fields', '窗口', 'connect'), { to: '廠商名單', acceptLoss: 9 })
+  expect(await hint('窗口')).toMatchObject({ to: '廠商名單', linked: true, table: '請購單' })
+
+  await ok('PUT', url('diagram'), { 請購單: [40, 80], 廠商名單: [300, 0] })
+  await ok('PATCH', url('tables', '請購單'), { name: '採購單' })
+  expect(await ok('GET', url('diagram'))).toEqual({ 採購單: [40, 80], 廠商名單: [300, 0] })
+  expect((await send('PUT', url('diagram'), { 採購單: [-1, 0] })).status).toBe(400)
+  // 別人的不受影響。
+  const zoe = await signUp('zoe@example.com')
+  await ok('POST', url('members'), { email: 'zoe@example.com', access: 'edit' })
+  expect((await send('GET', url('diagram'), undefined, zoe)).body).toEqual({})
+  const id = (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === 'zoe@example.com').userId
+  await ok('DELETE', url('members', id))
 })
 
 test('雜亂的檔案：畫面判斷的類型與內容，PostgreSQL 都收得下', async () => {

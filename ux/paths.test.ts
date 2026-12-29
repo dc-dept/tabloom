@@ -1912,6 +1912,50 @@ test('欄位名稱只是和某張表像時也會問，但不先選好', { timeou
   }
 })
 
+test('名稱只是像的，依內容對得上多少先選好；「先不要」換一台電腦也不再問', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/tables', { name: '廠商名單', fields: [{ name: '名稱', kind: 'text' }] })
+  await world.call('POST', '/tables', { name: '備用廠商', fields: [{ name: '名稱', kind: 'text' }] })
+  for (const 名稱 of ['順發水電', '冠宇空調', '安心消防']) await world.call('POST', '/tables/廠商名單/rows', { values: { 名稱 } })
+  await world.call('POST', '/tables', { name: '請購單', fields: [{ name: '品項', kind: 'text' }, { name: '承辦廠商', kind: 'text' }] })
+  for (const [品項, 承辦廠商] of [['燈管', '順發水電'], ['濾網', '冠宇空調'], ['滅火器', '安心消防'], ['紙', '街角文具']]) await world.call('POST', '/tables/請購單/rows', { values: { 品項, 承辦廠商 } })
+  let page = await world.open(browser, {})
+  page.setDefaultTimeout(5000)
+  try {
+    await page.locator('.sidebar').getByText('請購單', { exact: true }).click()
+    await page.getByText('「承辦廠商」要不要改成用挑的？').waitFor()
+    await page.getByRole('button', { name: '先不要' }).click()
+    await expect.poll(() => page.getByText('要不要改成用挑的？').count()).toBe(0)
+    await page.getByRole('columnheader', { name: '承辦廠商' }).getByRole('button', { name: '承辦廠商' }).click()
+    await page.getByText('改成從另一張表挑選').click()
+    const from = page.locator('dialog').getByLabel('從哪張表挑選')
+    await expect.poll(() => from.inputValue()).toBe('廠商名單')
+    await page.getByText('廠商名單（4 個名稱裡有 3 個在這裡）').waitFor({ state: 'attached' })
+    await page.locator('dialog').getByRole('button', { name: '取消' }).click()
+
+    await page.getByRole('button', { name: '新增表格' }).click()
+    await page.getByLabel('表格名稱').fill('維修紀錄')
+    await page.getByLabel('欄位 1', { exact: true }).fill('維修項目')
+    await page.getByLabel('欄位 2', { exact: true }).fill('承辦廠商')
+    await page.getByText('「請購單」的「承辦廠商」打過 4 個名稱，有 3 個在「廠商名單」裡。').waitFor()
+    expect(await page.getByLabel('從「廠商名單」挑選').isChecked()).toBe(true)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-hint.png` })
+    await page.getByRole('button', { name: '建立表格' }).click()
+    await page.getByRole('heading', { name: '維修紀錄' }).waitFor()
+    expect((await world.pool.query(`select from pg_constraint where contype = 'f' and conrelid = 'public."維修紀錄"'::regclass and confrelid = 'public."廠商名單"'::regclass`)).rowCount).toBe(1)
+
+    await page.context().close()
+    page = await world.open(browser, {})
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('請購單', { exact: true }).click()
+    await page.getByRole('columnheader', { name: '承辦廠商' }).waitFor(); await page.waitForTimeout(600)
+    expect(await page.getByText('「承辦廠商」要不要改成用挑的？').count()).toBe(0)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
 test('從另一張表挑的欄位可以改回自己打字，內容與帶出來的欄位都留著', { timeout: 30_000 }, async () => {
   const world = await newWorld()
   const page = await world.open(browser, {})

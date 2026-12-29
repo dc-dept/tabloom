@@ -1,5 +1,5 @@
 import type pg from 'pg'
-import { canAddName, canConnect, canLookUp, isBorrowed, ruleFields, ruleText, type ConnectPreview, type Field, type ConnectSuggestion, type LinkBack, type SameAs, type Table } from '../shared/types.ts'
+import { canAddName, canConnect, canLookUp, isBorrowed, mostlyIn, ruleFields, ruleText, sameThing, tablesLike, type ConnectPreview, type Field, type FieldHint, type NameMatch, type ConnectSuggestion, type LinkBack, type SameAs, type Table } from '../shared/types.ts'
 import { Catalog } from './catalog.ts'
 import { similarFinder } from '../shared/match.ts'
 import { quote, type Db } from './db.ts'
@@ -76,15 +76,13 @@ export async function previewConnect(db: Db, cat: Catalog, table: Table, field: 
 /** 只看前幾筆，用來提示；實際的數字由 previewConnect 算。 */
 const SCAN = 10_000
 
-/** 找出哪一欄打的內容，其實大多已經在另一張表裡。 */
-export async function suggestConnect(db: Db, cat: Catalog, table: Table): Promise<ConnectSuggestion | null> {
-  const fields = table.fields.filter((f) => canConnect(f) && !table.rules.some((r) => ruleFields(r).includes(f.name)) && !table.views.some((v) => v.config.by === f.name))
-  const targets = cat.tables.filter((t) => t !== table && t.primaryKey && t.labelField && !t.limit)
-  if (!fields.length || !targets.length) return null
+/** 這幾欄各打了哪些名稱。 */
+async function typedIn(db: Db, cat: Catalog, table: Table, fields: Field[]) {
+  if (!fields.length) return []
   const { rows } = await db.query<(string | null)[]>({
     text: `select ${fields.map((f) => `nullif(btrim(${quote(f.name)}::text), '')`).join(', ')} from ${cat.ref(table)} limit ${SCAN}`, rowMode: 'array' })
   const pieces = (v: string) => v.split(/\s*[、,，;；\n]\s*/).filter(Boolean)
-  const typed = fields.map((f, i) => {
+  return fields.map((f, i) => {
     const cells = rows.flatMap((r) => r[i] ?? [])
     // 有些格子寫了好幾個，就拆開來看。
     const many = !!table.primaryKey && f.kind === 'text' && !f.required && cells.some((c) => pieces(c).length > 1)
@@ -92,18 +90,62 @@ export async function suggestConnect(db: Db, cat: Catalog, table: Table): Promis
     const values = new Map(filled.map((v) => [v.toLowerCase(), v]))
     // 每一筆都不同的名稱是這張表自己的內容，不是在提到別張表。
     return { field: f.name, values, many, own: f.name === table.labelField && values.size === filled.length }
-  }).filter((t) => !t.own && t.values.size > 1)
+  })
+}
+
+/** 這些名稱裡，對方剛好各有一筆的是哪些。 */
+async function knownIn(db: Db, cat: Catalog, target: Table, names: string[]) {
+  const { rows } = await db.query<{ k: string }>(`select ${keyOf(target.labelField!)} as k from ${cat.ref(target)} where ${keyOf(target.labelField!)} = any($1) group by 1 having count(*) = 1`, [names])
+  return new Set(rows.map((r) => r.k))
+}
+const canPick = (t: Table) => !!t.primaryKey && !!t.labelField && !t.limit
+
+/** 找出哪一欄打的內容，其實大多已經在另一張表裡。 */
+export async function suggestConnect(db: Db, cat: Catalog, table: Table): Promise<ConnectSuggestion | null> {
+  const fields = table.fields.filter((f) => canConnect(f) && !table.rules.some((r) => ruleFields(r).includes(f.name)) && !table.views.some((v) => v.config.by === f.name))
+  const targets = cat.tables.filter((t) => t !== table && canPick(t))
+  if (!fields.length || !targets.length) return null
+  const typed = (await typedIn(db, cat, table, fields)).filter((t) => !t.own && t.values.size > 1)
   if (!typed.length) return null
   const all = [...new Set(typed.flatMap((t) => [...t.values.keys()]))]
   let best: ConnectSuggestion | null = null
   for (const target of targets) {
-    const { rows: known } = await db.query<{ k: string }>(`select ${keyOf(target.labelField!)} as k from ${cat.ref(target)} where ${keyOf(target.labelField!)} = any($1) group by 1 having count(*) = 1`, [all])
-    const names = new Set(known.map((r) => r.k))
+    const names = await knownIn(db, cat, target, all)
     for (const { field, values, many } of typed) {
       const found = [...values.keys()].filter((v) => names.has(v))
-      // 剛好有一兩個相同不算，大部分都要對得到。
-      if (found.length < 2 || found.length * 10 < values.size * 6 || (best && found.length <= best.found)) continue
+      if (!mostlyIn({ found: found.length, values: values.size }) || (best && found.length <= best.found)) continue
       best = { field, to: target.name, values: values.size, found: found.length, example: values.get(found[0]!)!, ...(many && { many }) }
+    }
+  }
+  return best
+}
+
+/** 這一欄打的名稱，在每張表各找得到幾個；最吻合的排前面。 */
+export async function namesIn(db: Db, cat: Catalog, table: Table, field: Field): Promise<NameMatch[]> {
+  if (!canConnect(field)) return []
+  const [typed] = await typedIn(db, cat, table, [field])
+  if (!typed!.values.size) return []
+  const matches: NameMatch[] = []
+  for (const t of cat.tables.filter((t) => t !== table && canPick(t))) {
+    const { size: found } = await knownIn(db, cat, t, [...typed!.values.keys()])
+    if (found) matches.push({ to: t.name, values: typed!.values.size, found })
+  }
+  return matches.sort((a, b) => b.found - a.found)
+}
+
+/** 新的欄位還沒有內容，就看別張表同樣名稱的欄位：已經從哪張表挑的，或打的名稱大多在名稱相近的那張表裡。 */
+export async function hintFor(db: Db, cat: Catalog, name: string): Promise<FieldHint | null> {
+  const alike = cat.tables.flatMap((table) => table.fields.filter((f) => !isBorrowed(f) && sameThing(f.name, name)).map((field) => ({ table, field })))
+  const linked = alike.find(({ field }) => field.linkTable && cat.tables.some((t) => t.name === field.linkTable && canPick(t)))
+  if (linked) return { table: linked.table.name, field: linked.field.name, linked: true, to: linked.field.linkTable!, values: 0, found: 0 }
+  const like = tablesLike(name, cat.tables).filter(canPick)
+  let best: FieldHint | null = null
+  for (const { table, field } of like.length ? alike.filter(({ field }) => canConnect(field)).slice(0, 5) : []) {
+    const [typed] = await typedIn(db, cat, table, [field])
+    for (const t of like) {
+      if (t === table || !typed!.values.size) continue
+      const { size: found } = await knownIn(db, cat, t, [...typed!.values.keys()])
+      if (mostlyIn({ found, values: typed!.values.size }) && found > (best?.found ?? 0)) best = { table: table.name, field: field.name, linked: false, to: t.name, values: typed!.values.size, found }
     }
   }
   return best
