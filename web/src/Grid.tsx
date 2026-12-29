@@ -652,6 +652,8 @@ export function Cell({ field, row, terms, due, mark }: { field: Field; row: Row;
   if (field.kind === 'number' && field.look?.style === 'bar') return <span className="meter"><i aria-hidden><i style={{ width: `${Math.max(0, Math.min(100, Number(v)))}%` }} /></i>{text}</span>
   if (field.kind === 'number' && field.look?.style === 'stars' && text.includes('☆') || text === '★★★★★') return <span className="stars" title={String(v)} aria-label={`${v} 顆星`}>{text}</span>
   if (days !== null) return <span className="ellipsis"><Found text={text} terms={terms} /> <span className="due" data-late={days < 0}>{daysText(days)}</span></span>
+  // 證照、合約過了到期日，不用先篩選或上色就看得出來。
+  const expired = field.kind === 'date' && /到期|有效/.test(field.name) && !/實際|已/.test(field.name) && String(v) < clock().today
   // 算出來是負的，就是超支或不夠了。
-  return <span className="ellipsis" data-minus={(!!field.formula && field.kind === 'number' && Number(v) < 0) || undefined}><OpenLink field={field} value={v} /><Found text={text} terms={terms} /></span>
+  return <span className="ellipsis" title={expired ? '已經過了' : undefined} data-minus={expired || (!!field.formula && field.kind === 'number' && Number(v) < 0) || undefined}><OpenLink field={field} value={v} /><Found text={text} terms={terms} /></span>
 }

@@ -520,7 +520,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   const owner = (req: DbRequest) => ({ database: (req.params as DatabaseParams).db, user: req.me!.id })
   /** 救回刪除的資料時：管理者本來就看得到整張表，同事刪錯又不在時也能幫忙。能建立新表的同事不算管理者。 */
-  const rescuer = async (req: DbRequest) => ({ ...owner(req), every: (await databases.manager((req.params as DatabaseParams).db)).user === req.me!.id })
+  const rescuer = async (req: DbRequest) => ({ ...owner(req), every: await databases.owner((req.params as DatabaseParams).db) === req.me!.id })
 
   /**
    * 名單上的名稱改了，或同一種內容換了寫法（same 是哪一欄），存好的條件跟著改。

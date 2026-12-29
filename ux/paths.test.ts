@@ -4448,6 +4448,7 @@ test('一人好幾張證照：一按就看到每個人的某一種到哪一天�
     await page.getByRole('button', { name: '看每一筆的「急救人員」到哪一天' }).click()
     await page.getByText('「同仁名單」多了「急救人員最晚的有效期限」').waitFor()
     if (process.env.SHOT) await page.waitForTimeout(500).then(() => page.screenshot({ path: `${process.env.SHOT}-latest.png` }))
+    expect(await page.locator('td [data-minus]').count()).toBeGreaterThan(0)
     await page.getByRole('button', { name: /^篩選/ }).click()
     await page.locator('.field-choices').getByText('急救人員最晚的有效期限').click()
     await page.getByRole('button', { name: '還沒填的', exact: true }).click()

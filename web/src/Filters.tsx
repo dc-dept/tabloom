@@ -2,6 +2,7 @@ import { createContext, useContext, useState } from 'react'
 import { comparable, isComplete, OPS, opNeedsValue, PERIODS, quartersOf, type Field, type Filter, type FilterOp, type Condition } from '../../shared/types.ts'
 import { clock } from './api.ts'
 import { fieldIcon, opLabel } from './format.ts'
+import { DONE } from './names.ts'
 import { LAST, ValueInput } from './ValueInput.tsx'
 
 export const newFilter = (field: Field): Filter => ({ field: field.name, op: OPS[field.kind][0]! })
@@ -27,6 +28,7 @@ export function Filters({ text, fields, value: { match, filters }, who, onChange
   const last = filters.at(-1)!
   // 填了從哪天起，接著多半要填到哪天。
   const from = isComplete(last) && !last.than && ['gt', 'gte'].includes(last.op) && ['date', 'datetime'].includes(byName(last.field).kind)
+  const ended = byName(last.field).kind === 'select' ? byName(last.field).options!.find((o) => DONE.test(o)) : undefined
   const blank = !isComplete(last) && OPS[byName(last.field).kind].includes('empty')
   return (
     <>
@@ -55,6 +57,7 @@ export function Filters({ text, fields, value: { match, filters }, who, onChange
           {['這個星期', '上個星期', '這個月', '上個月', '下個月', '今年', '去年', '明年'].map((p) => <button type="button" key={p} onClick={() => set(filters.with(-1, { field: last.field, op: 'during', value: p }))}>{p}</button>)}
         </div>
       )}
+      {blank && ended && <button type="button" className="link" onClick={() => set(filters.with(-1, { field: last.field, op: 'isNot', value: ended }))}>只看還沒「{ended}」的</button>}
       {blank && (who || !OPS[byName(last.field).kind].includes('during')) && <button type="button" className="link" onClick={() => set(filters.with(-1, { field: last.field, op: 'empty' }))}>只看沒填「{last.field}」的</button>}
       {from && <button type="button" className="link" onClick={() => set([...filters, { field: last.field, op: 'lte' }])}>＋ 到哪一天為止</button>}
       <button type="button" className="link" onClick={() => setMore(!more)}>＋ 再加一個條件</button>
