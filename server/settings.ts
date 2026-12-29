@@ -240,6 +240,18 @@ export async function ensureSettings(db: Db) {
       at timestamptz not null default now(),
       primary key (ask_id, row_id)
     );
+    -- 看的人發現哪一筆有錯，寫給維護的人；done_at 是處理好的時間。
+    create table if not exists tabloom.reports (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null,
+      row_id text not null,
+      user_id bigint references tabloom.users on delete set null,
+      note text not null,
+      at timestamptz not null default now(),
+      done_at timestamptz
+    );
+    create index if not exists reports_table on tabloom.reports (database_id, table_name);
     -- 看過、確定沒有錯的可疑資料。key 是依內容算出來的代號，看不出內容；內容改了就會重新檢查。
     create table if not exists tabloom.settled (
       database_id bigint not null references tabloom.databases on delete cascade,

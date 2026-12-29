@@ -21,6 +21,7 @@ const DONE: Record<string, string | ((body: any) => string | null)> = {
   [`PUT ${TABLE}/check`]: 'check',
   [`PUT ${TABLE}/ask`]: 'ask-people',
   [`POST ${TABLE}/ask/answers`]: 'answer',
+  [`POST ${TABLE}/reports`]: 'report',
   [`POST ${TABLE}/check`]: 'confirm',
   'PUT /api/databases/:db/views/:id/teams': 'teams',
   'POST /api/databases/:db/members': 'invite',

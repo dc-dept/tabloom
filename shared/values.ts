@@ -17,6 +17,8 @@ const DAY_NAME = /[(\[]?\s*(?:(?:星期|週|周|禮拜)[一二三四五六日天
 const NUMERIC = /^(\d{1,4})\s*(?:[-/.]|年)\s*(\d{1,2})\s*(?:[-/.]|月)\s*(\d{1,2})\s*日?$/
 const YEAR_LAST = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/
 const NAMED = [new RegExp(`^${MONTH}\\s*(\\d{1,2})(?:st|nd|rd|th)?,?\\s*(\\d{4})$`, 'i'), new RegExp(`^(\\d{1,2})(?:st|nd|rd|th)?[-\\s]*${MONTH}[-,\\s]*(\\d{4})$`, 'i')]
+/** Excel 英文版預設的寫法：3-Dec-26。 */
+const SHORT_NAMED = new RegExp(`^(\\d{1,2})[-\\s]${MONTH}[-\\s](\\d{2})$`, 'i')
 
 export interface DateOptions {
   /** 14/05/2024 這種寫法，日在前面。 */
@@ -50,6 +52,7 @@ function readDay(text: string, { dayFirst, sure }: DateOptions): string | null {
   }
   if ((m = NAMED[0]!.exec(s))) return ymd(Number(m[3]), month(m[1]!), Number(m[2]))
   if ((m = NAMED[1]!.exec(s))) return ymd(Number(m[3]), month(m[2]!), Number(m[1]))
+  if ((m = SHORT_NAMED.exec(s))) return ymd(2000 + Number(m[3]), month(m[2]!), Number(m[1]))
   if (!sure) return null
   // 沒有套用日期格式時，Excel 只留下從 1900 年起算的天數。
   if (/^[2-7]\d{4}$/.test(s)) return new Date(Date.UTC(1899, 11, 30) + Number(s) * 86400000).toISOString().slice(0, 10)
@@ -63,11 +66,15 @@ function readDay(text: string, { dayFirst, sure }: DateOptions): string | null {
   return null
 }
 
+/** 九點半、十一點、3點半。 */
+const CLOCK = /([一二兩三四五六七八九十]{1,3}|\d{1,2})\s*點(半)?/
+const hourOf = (h: string) => { if (/^\d/.test(h)) return h; const n = (c = '') => ' 一二三四五六七八九'.indexOf(c.replace('兩', '二')); const [tens, ones] = h.split('十'); return ones === undefined ? n(h) : (tens ? n(tens) : 1) * 10 + (ones ? n(ones) : 0) }
+
 const TIME = /^(.*?)[\sT]*(上午|下午|早上|中午|晚上|凌晨|am|pm|a\.m\.|p\.m\.)?\s*(\d{1,2})\s*(?::|點|時)\s*(?:(\d{1,2})\s*分?)?(?::(\d{2})(?:\.\d+)?)?\s*(am|pm|a\.m\.|p\.m\.)?$/i
 
 /** 看得懂的話是 2026-12-28 或 2026-12-28 09:30；有時區的寫法不處理，交給 PostgreSQL。 */
 export function readDate(value: string, options: DateOptions = {}): string | null {
-  const s = plain(value).replace(DAY_NAME, ' ').replace(/\s+/g, ' ').trim()
+  const s = plain(value).replace(DAY_NAME, ' ').replace(CLOCK, (_, h: string, half?: string) => `${hourOf(h)}點${half ? '30分' : ''}`).replace(/\s+/g, ' ').trim()
   const day = readDay(s, options)
   if (day) return day
   const m = TIME.exec(s)
@@ -103,7 +110,7 @@ export const yearLast = (v: string) => YEAR_LAST.test(plain(v).split(' ')[0]!)
 const UNIT = /^(台|頂|下|臺|個|件|支|枝|張|本|冊|箱|盒|包|組|套|瓶|罐|條|份|人次|人份|人|票|噸|公噸|盤|位|名|次|筆|天|日|小時|分鐘|分|秒|坪|頁|片|顆|粒|隻|輛|部|桶|袋|雙|打|個月|歲|公斤|公克|公里|公尺|公分|公升|元整|元|圓|塊|kg|km|cm|mm|m|g|mg|ml|l|℃|°c|度|kw|w|v|碼|斤|台斤|兩|尺|吋|大卡|毫克|公頃|平方公尺|立方公尺|堂|節|間|戶|棟|座|株|趟|場|杯|碗|桌|串|卷|捲|包裝|kcal|cc|mg\/dl|g\/dl|mmhg|bpm|ppm|rpm|hz|kwh|gb|mb|pcs?|hrs?|百萬元?|千萬元?|萬元|萬|百元?|千元?|億元|億)$/i
 /** 沒看過的單位（48件/箱、2.1kg/cm²）；3 樓、5 號、2 年級這類是名稱。整欄都用同一個單位時才採用。 */
 const ANY_UNIT = /^(?![^/／]*(樓|車|號|級|班|鄰|里|巷|弄|段|期|月|日|年|點|時|區|室|排|代|版|折|星|等|街|路|村|廠|館|店|科|課|線|字|成|多|餘|半|幾)$|dozen|doz$|dz$)(?:[\u4e00-\u9fff]|[a-z]{2,5}|[^\d\s()（）:：,，/／]{1,4}[/／][^\d\s()（）:：,，]{1,6})$/i
-export const TIMES: Record<string, number> = { 萬: 4, 萬元: 4, 千元: 3, 千: 3, 百: 2, 百元: 2, 百萬: 6, 百萬元: 6, 千萬: 7, 千萬元: 7, 億: 8, 億元: 8 }
+export const TIMES: Record<string, number> = { 萬: 4, 萬元: 4, 千元: 3, 千: 3, 百: 2, 百元: 2, 百萬: 6, 百萬元: 6, 千萬: 7, 千萬元: 7, 億: 8, 億元: 8, K: 3, k: 3, M: 6 }
 export interface Amount { value: string; /** 寫在數字旁邊、不會留下的字。 */ unit: string; /** 外幣不能和台幣加在一起。 */ money: string }
 
 /** 移動小數點，不經過浮點數。 */
@@ -129,6 +136,9 @@ export function readNumber(value: string, anyUnit = false): Amount | null {
   let minus = false
   const wrapped = /^\((.+)\)$/.exec(s)
   if (wrapped) { s = wrapped[1]!.trim(); minus = true }
+  // Excel 把很小或很大的數字寫成 1.2E-02；1E5 可能是代號，欄位確定是數字才算。
+  const power = /^(-?)(\d+(?:\.\d+)?)e([-+]?\d{1,2})$/i.exec(s)
+  if (power && (anyUnit || /[.+-]/.test(s.slice(1)))) { const digits = move(power[2]!, Number(power[3])); return { value: ((power[1] === '-') !== minus && Number(digits) ? '-' : '') + digits, unit: '', money: '' } }
   // 8.3萬公里、2億元。
   const scaled = /^([\d,.\s]*\d\s*)([萬億])(?!元)(\S+)$/.exec(s)
   if (scaled && UNIT.test(scaled[3]!.replace(/\/.*$/, ''))) { const n = readNumber(scaled[1]! + scaled[2]!); return n && { ...n, unit: scaled[2]! + scaled[3]!, value: minus && Number(n.value) ? `-${n.value}` : n.value } }
@@ -136,7 +146,7 @@ export function readNumber(value: string, anyUnit = false): Amount | null {
   if (!m) return null
   const [, before, money = '', after, whole, part = '', tail, unit = ''] = m
   // 元/月、次/分：每一段都是單位；$9,500/月 省略了元。
-  if (unit && !/^\/hr$/i.test(unit) && !(money && /^\/(月|年|日|天|週|時|小時|人|次|件|個|坪|台|kg|h)$/i.test(unit)) && unit !== '%' && unit !== '年' && !UNIT.test(unit.replace(/\/(月|年|日|天|週|時|小時|分|人|次|件|個|公斤|坪|台|kg|h)$/i, '')) && !(anyUnit && /^(?![a-z]$)/i.test(unit) && ANY_UNIT.test(unit))) return null
+  if (unit && !/^\/hr$/i.test(unit) && !(money && /^\/(月|年|日|天|週|時|小時|人|次|件|個|坪|台|kg|h)$/i.test(unit)) && unit !== '%' && unit !== '年' && !(unit in TIMES) && !UNIT.test(unit.replace(/\/(月|年|日|天|週|時|小時|分|人|次|件|個|公斤|坪|台|kg|h)$/i, '')) && !(anyUnit && /^(?![a-z]$)/i.test(unit) && ANY_UNIT.test(unit))) return null
   // 耐用 5 年是數量，113 年是年份。
   if (unit === '年' && Number(whole) >= 100) return null
   if (/^0\d/.test(whole!)) return null

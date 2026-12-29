@@ -63,7 +63,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 function shapeOf(v: string): Shape {
   if (readDate(v, {})) return 'date'
   if (readNumber(v)) return 'number'
-  if (EMAIL.test(v) || /^https?:/i.test(v)) return 'email'
+  if (EMAIL.test(v) || /^(https?|tabloom:image\/)/i.test(v)) return 'email'
   // 0912-345-678、EQ-0012、02-1234 #12
   if (/^[A-Z]{0,5}[-_ ]?\(?[\d][\d\-() #]{2,}$/i.test(v)) return 'code'
   return /^(是|否|[vyxno○×✓✗■□]|true|false|yes|no)$/i.test(v) ? 'mark' : 'text'
@@ -2003,6 +2003,9 @@ export function explainColumn(name: string, cells: string[], kind: EditableKind,
         break
       }
     }
+    // 每一格都是金額，只是幣別不同：說出為什麼沒有當成數字。
+    const money = filled.map((v) => readNumber(v)), kinds = [...new Set(money.map((n) => n?.money || '沒有寫幣別的'))]
+    if (!CODE_NAME.test(name) && money.every(Boolean) && kinds.length > 1) notes.push({ text: `「${name}」裡有不同的幣別（${kinds.slice(0, 4).join('、')}），直接相加會算錯，所以整欄先當成文字。` })
   }
   return notes
 }

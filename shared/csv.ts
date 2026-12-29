@@ -1,4 +1,5 @@
 // CSV 的解析、輸出與欄位類型判斷；沒有相依套件，前後端都能用。
+import { refHash } from './pictures.ts'
 import type { EditableKind } from './types.ts'
 import { TIMES, isNothing, markPair, readDate, readMark, readNumber } from './values.ts'
 
@@ -109,7 +110,7 @@ const LONG = /^\d{16,}$/
 export const FORMULA_ERROR = /^#(N\/A|DIV\/0!|REF!|VALUE!|NAME\?|NUM!|NULL!|SPILL!|CALC!|GETTING_DATA)$/
 
 /** 看起來是數字，其實是代號的欄位名稱：不會拿來加總，也不該加上千分位。 */
-export const CODE_NAME = /診間(?!數)|^(工廠|廠別|倉別|庫別)$|單據$|號(?![\u4e00-\u9fff])|號[碼次別牌]|碼$|統編|分機|電話(?!問安|訪|諮詢|關懷|費|數|量|通數)|手機|門號|傳真|[a-z]\s*no\.?$|郵遞區號|[\u4e00-\u9fff]\s?ID$|班級(?!數)|員編|齒位|階層|年月$|房間|病房|床位|座位(?=號|$)|教室(?![\u4e00-\u9fff])|會議室$|會計科目|^科目$|^isbn|^(id|ext|tel|phone|code|zip)\.?$/i
+export const CODE_NAME = /診間(?!數)|^(工廠|廠別|倉別|庫別)$|單據$|(?<!鞋)號(?![\u4e00-\u9fff])|號[碼次別牌]|碼$|統編|分機|電話(?!問安|訪|諮詢|關懷|費|數|量|通數)|手機|門號|傳真|[a-z]\s*no\.?$|郵遞區號|[\u4e00-\u9fff]\s?ID$|班級(?!數)|員編|齒位|階層|年月$|房間|病房|床位|座位(?=號|$)|教室(?![\u4e00-\u9fff])|會議室$|會計科目|^科目$|^isbn|^(id|ext|tel|phone|code|zip)\.?$/i
 
 /** 尺寸與規格的單位不能拿掉。 */
 const SPEC = /^(?!.*(重量|數量|價)).*(量級|規格|尺寸|型號|容量|厚度|記憶體|螢幕|硬碟)|^(size|spec|model)/i
@@ -118,6 +119,8 @@ const SPEC = /^(?!.*(重量|數量|價)).*(量級|規格|尺寸|型號|容量|�
 const packedDates = (values: string[], label: string) => values.length > 2 && values.every((v) => readDate(v, { sure: true }))
   && (values.every((v) => /^(19|20)\d{6}$/.test(v)) || /^(欄位 \d+)?$/.test(label) && values.length > 4 && values.every((v) => /^[01]\d{6}$/.test(v)) && new Set(values).size > 2)
 
+/** 3.2M、950K 是金額或數量；4K、10K 也可能是解析度、組別，看欄位名稱決定。 */
+const SHORTENED = /金額|單價|數量|預算|營收|業績|營業額|成本|費用|花費|曝光|點擊|觸及|瀏覽|流量|人次|下載|moq|qty|amount|price|cost|budget|revenue|views|clicks/i
 /** 固定寬度的舊系統檔案，數量前面會補 0。 */
 const QUANTITY = /數量|數$|金額|單價|qty|quantity|amount/i
 
@@ -126,6 +129,8 @@ export function guessKind(values: string[], name = ''): EditableKind {
   const written = values.map((v) => v.trim()).filter((v) => v && !FORMULA_ERROR.test(v))
   const filled = written.filter((v) => !isNothing(v))
   if (filled.length > 0) {
+    // 大多是圖片，偶爾寫「待補」，還是圖片欄位。
+    if (filled.filter((v) => refHash(v)).length * 2 > filled.length) return 'image'
     // 「手機 購入價」說的是購入價，不是手機號碼。
     const label = name.trim().replace(/^手機\s+(?=\S*(價|保固|金額|費|數|日)$)/, '')
     // 計費月份 11301 是 113 年 1 月。
@@ -153,7 +158,8 @@ export function guessKind(values: string[], name = ''): EditableKind {
     // 幣別不同不能加在一起；單位不同也是。
     // 項次 1.1、1.10，版本 2.0：不是小數。
     const outline = /項次|編號|章節|版本|韌體|version|firmware|wbs/i.test(label) && filled.some((v) => /^\d+\.\d+$/.test(v))
-    if (!outline && amounts.every((n) => n !== null) && !(SPEC.test(label) && amounts.some((n) => n!.unit)) && new Set(amounts.map((n) => n!.money)).size === 1 && new Set(amounts.flatMap((n) => (n!.unit && !(n!.unit in TIMES) ? [n!.unit] : []))).size <= 1 && !filled.some((v) => LONG.test(v)) && !(filled.length > 1 && filled.every((v) => /^\d{10,}$/.test(v) && v.length === filled[0]!.length))) {
+    const shortened = amounts.some((n) => n && /^[KkM]$/.test(n.unit)) && !SHORTENED.test(label)
+    if (!outline && !shortened && amounts.every((n) => n !== null) && !(SPEC.test(label) && amounts.some((n) => n!.unit)) && new Set(amounts.map((n) => n!.money)).size === 1 && new Set(amounts.flatMap((n) => (n!.unit && !(n!.unit in TIMES) ? [n!.unit] : []))).size <= 1 && !filled.some((v) => LONG.test(v)) && !(filled.length > 1 && filled.every((v) => /^\d{10,}$/.test(v) && v.length === filled[0]!.length))) {
       // 從 1 開始數的是流水號，當成文字的話 10 會排在 2 前面。
       if (!code || filled.includes('1') && filled.every((v) => /^\d+$/.test(v))) return 'number'
     }
@@ -177,13 +183,15 @@ export function guessKinds(header: string[], rows: string[][]): EditableKind[] {
   })
 }
 
-const SORT_NAME = /狀態|進度|階段|類別|分類|類型|種類|部門|單位|用途|等級|優先|性別|葷素|桌次|組別|梯次|樓層|地區|地點|廠商|供應商/
+const SORT_NAME = /狀態|進度|階段|類別|分類|類型|種類|部門|單位|用途|等級|優先|性別|葷素|桌次|組別|班別|梯次|樓層|地區|地點|廠商|供應商|判定|結果|幣別|嚴重|尺寸|尺碼|血型|領取|補償/
+/** 檢查與測試的結果，不管欄位叫什麼名字（v1.0、第一次）。 */
+const VERDICT = /^(pass(ed)?|fail(ed)?|ok|ng|n\/?t|合格|不合格|通過|未通過|正常|異常|待測|未測)$/i
 
 /** 建立新表時用的類型：名稱是分類、內容又只有幾種的欄位，直接當成單選，才能勾選篩選、做成看板。第一欄通常是每一筆的名稱，不算。 */
 export function kindsForNew(header: string[], rows: string[][]): EditableKind[] {
   return guessKinds(header, rows).map((kind, i) => {
-    if (kind !== 'text' || i === 0 || !SORT_NAME.test(header[i]!)) return kind
     const filled = rows.map((r) => r[i]!.trim()).filter(Boolean), different = new Set(filled)
+    if (kind !== 'text' || i === 0 || !SORT_NAME.test(header[i]!) && !(different.size > 1 && [...different].every((v) => VERDICT.test(v)))) return kind
     return filled.length >= 5 && different.size <= 12 && different.size <= filled.length / 2 && [...different].every((v) => v.length <= 20) ? 'select' : kind
   })
 }

@@ -17,7 +17,7 @@ import { LinkedTables, ValueInput } from './ValueInput.tsx'
 
 /** 類型很多，依「怎麼填」分開比較好找。 */
 const KIND_GROUPS: [string, FieldKind[]][] = [
-  ['自己填', ['text', 'longtext', 'number', 'date', 'datetime', 'checkbox', 'other']], ['用挑的，不會打錯', ['select', 'multi', 'person', 'link', 'links']],
+  ['自己填', ['text', 'longtext', 'number', 'date', 'datetime', 'checkbox', 'image', 'other']], ['用挑的，不會打錯', ['select', 'multi', 'person', 'link', 'links']],
 ]
 
 interface Props {

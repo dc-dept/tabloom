@@ -5,6 +5,7 @@ import { account, type NewDatabase } from './api.ts'
 import { columnsText, LimitDialog } from './LimitDialog.tsx'
 import { useAction } from './dialogs.tsx'
 import { conditionText } from './format.ts'
+import { findHref } from './place.ts'
 import { copyToClipboard, Dialog, isComposing } from './ui.tsx'
 
 /** 從 postgres://… 連線字串取出各欄位；不是連線字串時回傳 null。 */
@@ -106,6 +107,8 @@ export function MembersDialog({ start, database, tables, me, company, onAccounts
   const [ownAccount, setOwnAccount] = useState(false)
   const [link, setLink] = useState<{ email: string; url: string } | null>(null)
   const [message, setMessage] = useState('')
+  /** 剛移除的同事；他負責的資料可能還沒換人。 */
+  const [left, setLeft] = useState('')
   const [limiting, setLimiting] = useState<Member | null>(null)
   const invited = data?.members.find((m) => m.email === link?.email)
   const own = ownAccount || !data?.canCreateAccounts
@@ -201,6 +204,7 @@ export function MembersDialog({ start, database, tables, me, company, onAccounts
       {links.length > 0 && <InviteLinks links={links} company={company} />}
       {data?.superuser && <p className="hint">這個連線用的是資料庫的超級使用者帳號，權限比 tabloom 需要的大得多。建議請資料庫管理者另外準備一個一般帳號，做法在 README。</p>}
       {message && <p className="notice" role="status">{message}</p>}
+      {left && tables.length > 0 && <p className="notice" role="status">已經移除 {left}。他負責的資料還留著，要換人的話：<button className="link" onClick={() => { location.hash = findHref(database.id, left); onClose() }}>看哪些資料寫著他</button></p>}
       <ul className="people">
         {data?.members.map((m) => (
           <li key={m.userId}>
@@ -226,8 +230,9 @@ export function MembersDialog({ start, database, tables, me, company, onAccounts
                 </>
               )}
             {!m.owner && <RemoveButton label={`移除 ${m.email}`} text="移除" action={async () => {
-              const left = await account.removeMember(database.id, m.userId)
-              setMessage(left.length ? leftoverText(left) : '')
+              const roles = await account.removeMember(database.id, m.userId)
+              setMessage(roles.length ? leftoverText(roles) : '')
+              setLeft(m.email)
               await load()
             }} />}
           </li>

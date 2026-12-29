@@ -45,6 +45,8 @@ input:not([type=checkbox], [type=radio]), select, textarea {
   width: 100%; padding: 6px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg);
 }
 input:is([type=checkbox], [type=radio]) { width: 16px; height: 16px; accent-color: var(--accent); }
+input[type=file] { padding: 4px; }
+input[type=file]::file-selector-button { margin-right: 10px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); color: var(--text); font: inherit; cursor: pointer; }
 textarea { resize: vertical; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -103,6 +105,8 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .tool[data-active=true] { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
 .count { font-weight: 700; }
 .toolbar .search { flex: 1 1 92px; max-width: 210px; margin-left: auto; }
+/* 少一點留白，搜尋才不會自己掉到下一行。 */
+@media (min-width: 700px) and (max-width: 1320px) { .toolbar > button, .toolbar > .anchor > button, .toolbar > .steps > button { padding-inline: 9px; } .toolbar select { padding-inline: 5px; } }
 .banner { display: flex; align-items: center; gap: 10px; padding: 8px 18px; background: var(--warn-soft); }
 .only-me { margin-left: 5px; font-size: 11px; font-weight: 400; }
 .recent-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
@@ -221,6 +225,8 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 /* 拖曳選取格子時，不要連文字一起反白。 */
 .grid td:not(.editing) { user-select: none; }
 .grid td.add { border-right: 0; }
+/* 固定在右邊的這一欄下面還有內容時，看得出是蓋住，不是到底了。 */
+.grid :is(th, td).add { box-shadow: -7px 0 8px -8px rgb(0 0 0 / .35); }
 .grid td.readonly { color: var(--muted); }
 .grid td[data-kind=number] { text-align: right; font-variant-numeric: tabular-nums; }
 .grid td[data-kind=date], .grid td[data-kind=datetime] { font-variant-numeric: tabular-nums; }
@@ -229,6 +235,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .grid tbody tr:hover td { background: color-mix(in srgb, var(--panel) 55%, var(--bg)); }
 .grid .rownum { position: sticky; left: 0; z-index: 2; background: var(--bg); color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
 .grid th.rownum { z-index: 4; background: var(--panel); }
+.grid td.rownum { padding: 0; }
 .rownum > div { display: grid; grid-template-columns: 16px 1fr 34px; align-items: center; gap: 4px; padding: 0 4px 0 10px; }
 .rownum input { opacity: .45; margin: 0; }
 tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1; }
@@ -353,6 +360,16 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .gallery .detail { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; } .gallery .detail .hint { flex: none; }
 .photo { display: grid; place-items: center; margin: -10px -12px 6px; aspect-ratio: 4 / 3; overflow: hidden; background: var(--panel); border-bottom: 1px solid var(--line); }
 .photo img { width: 100%; height: 100%; object-fit: cover; }
+.thumb { display: inline-grid; place-items: center; min-width: 56px; height: 56px; max-width: 100%; margin: 3px 0; border-radius: 5px; background: var(--panel); overflow: hidden; vertical-align: middle; cursor: zoom-in; } .thumb[data-failed] { height: auto; min-width: 0; margin: 0; background: none; cursor: default; }
+.thumb img { display: block; height: 100%; max-width: 100%; object-fit: contain; } .thumb .no-picture { font-size: 13px; }
+.with-thumb { display: flex; align-items: center; gap: 8px; } .with-thumb > .thumb { flex: none; } .with-thumb > .thumb[data-failed] { display: none; }
+.grid td[data-over] { box-shadow: inset 0 0 0 2px var(--accent); background: var(--accent-soft); }
+.big-picture { display: grid; place-items: center; min-height: 160px; } .big-picture img { max-width: 100%; max-height: 72dvh; object-fit: contain; }
+.picture-input { position: relative; display: grid; justify-items: start; gap: 6px; padding: 8px; border: 1px dashed var(--line); border-radius: 8px; background: var(--bg); } .picture-input[data-over] { border-color: var(--accent); background: var(--accent-soft); }
+.picture-input .thumb { height: 120px; } .picture-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; } .picture-input > input:not([type=file]) { width: 100%; }
+.picture-file { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.editor > .picture-input { width: max(100%, 270px); border: 2px solid var(--accent); border-radius: 0 0 8px 8px; box-shadow: var(--shadow); white-space: normal; text-align: left; }
+.history .thumb { height: 40px; min-width: 40px; }
 .no-picture { color: var(--muted); font-size: 34px; } .no-picture[data-failed], .no-picture[data-none] { font-size: 13px; }
 
 .timeline { flex: 1; display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 14px 18px; }
@@ -624,7 +641,7 @@ html, body { overscroll-behavior-x: none; }
 .questions li { display: flex; justify-content: space-between; gap: 14px; padding: 6px 2px; border-bottom: 1px solid var(--line); }
 .layouts button { display: grid; align-content: start; text-align: left; white-space: normal; }
 /* 手機上每一種只寫一行說明，才一眼看得完有哪些。 */
-@media (max-width: 699px) { .popover.layouts { max-height: 76dvh; gap: 5px; } .layouts button { padding-block: 5px; } .layouts button .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
+@media (max-width: 699px) { .popover.layouts { position: fixed; z-index: 30; top: auto; right: 12px; bottom: 12px; left: 12px; max-height: 76dvh; gap: 5px; } .layouts button { padding-block: 5px; } .layouts button .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
 @media (min-width: 700px) { .popover.layouts { grid-template-columns: 1fr 1fr; width: 560px; max-width: none; } .layouts > .hint { grid-column: 1 / -1; } }
 .layout-by { width: auto !important; }
 
@@ -875,7 +892,7 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
   .print-sheet table { width: 100%; border-collapse: collapse; }
   .print-sheet :is(th, td) { padding: 1.5mm 2mm; border: 0.2mm solid #888; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
   .print-sheet [data-kind=number] { text-align: right; }
-  .print-sheet tr { break-inside: avoid; }
+  .print-sheet tr { break-inside: avoid; } .print-sheet .thumb { height: 22mm; background: none; }
   .print-sheet[data-each] tbody:not(:first-of-type):has(.group) { break-before: page; }
   .print-sheet .sign { width: 38mm; }
   .print-sheet td[data-mark] { print-color-adjust: exact; }
@@ -1163,7 +1180,7 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .usage table { width: 100%; border-collapse: collapse; }
 .usage :is(th, td) { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: right; font-weight: 400; font-variant-numeric: tabular-nums; }
 .usage th:first-child { text-align: left; }
-.usage thead th { color: var(--muted); font-size: 12px; }
+.usage thead th { white-space: nowrap; color: var(--muted); font-size: 12px; }
 .usage ul { margin: 0; padding: 0; list-style: none; max-height: 220px; overflow: auto; }
 .usage li { padding: 7px 0; border-bottom: 1px solid var(--line); }
 .usage li p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -1188,7 +1205,7 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .date-input .today { position: absolute; right: 34px; top: 50%; bottom: auto; transform: translateY(-50%); }
 /* 找所有表格 */
 .find-button { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--bg); color: var(--muted); text-align: left; }
-.find-button span { font-size: 18px; line-height: 1; }
+.find-button span[aria-hidden] { flex: none; width: 18px; text-align: center; font-size: 18px; line-height: 1; }
 .find-button:hover, .find-button[aria-current] { border-color: var(--accent); color: var(--accent); }
 .find { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .find .table-head { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
@@ -1301,7 +1318,7 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .weekly-go { display: flex; gap: 6px; margin-left: auto; }
 .weekly-new { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 6px 0 0; font-size: 14px; }
 .weekly-new a { color: var(--accent); }
-.find-button .week-new { margin-left: auto; padding: 1px 7px; border-radius: 9px; background: var(--accent-soft); color: var(--accent); font-size: 12px; line-height: 1.5; white-space: nowrap; }
+.find-button .week-new { margin: 0 -6px 0 auto; padding: 1px 5px; border-radius: 9px; background: var(--accent-soft); color: var(--accent); font-size: 12px; line-height: 1.5; white-space: nowrap; }
 .todo-none { padding: 26px 0 10px; }
 .todo-none h2 { font-size: 20px; }
 .todo-done { display: flex; align-items: center; gap: 12px; margin: 0 18px 12px; padding: 8px 14px; border-radius: 8px; background: var(--text); color: var(--bg); }
@@ -1397,3 +1414,16 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .copy-text + .ellipsis { padding-left: 52px; }
 .grid td > .both { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 16px; font-size: 13px; }
 .cross { border-collapse: collapse; width: 100%; } .cross :is(th, td) { padding: 6px 10px; border-bottom: 1px solid var(--line, #ddd); text-align: left; font-weight: 400; } .cross [data-kind=number] { text-align: right; } .cross :is(thead, tfoot) :is(th, td) { font-weight: 600; }
+
+/* 看的人說哪一筆有錯。 */
+.row-reports { display: grid; gap: 8px; justify-items: start; margin-top: 14px; }
+.row-reports p { margin: 0; }
+.row-reports > .notice { justify-self: stretch; }
+.row-reports > .notice .link { margin-left: 8px; }
+.report-form { display: grid; gap: 8px; justify-self: stretch; }
+.report-form .actions { margin-top: 0; }
+.find-button .count { margin-left: auto; width: auto; min-width: 20px; padding: 1px 6px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-size: 12px; line-height: 18px; }
+.filled ul { margin: 0; padding: 0; list-style: none; } .filled h2 { font-size: 15px; } .filled a { display: inline-block; padding: 6px 0; }
+.form-sheet .my-row { margin-bottom: 14px; }
+/* 位子不夠兩個都放；同事說要改的比較急，上週的整理打開就看得到。 */
+.find-button:has(.count) .week-new { display: none; }

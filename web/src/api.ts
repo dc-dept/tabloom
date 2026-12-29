@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react'
 import type {
   OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch,
-  Numbering, PastQuery, PastTable, Table,
+  Numbering, PastQuery, PastTable, Report, Table,
 } from '../../shared/types.ts'
 
 import { sessionHeader, startSession } from './hosted.ts'
@@ -43,7 +43,7 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     if (signal?.aborted) throw e
     throw new Unreachable()
   }
-  if (res.ok && res.headers.get('content-type')?.match(/^(text\/csv|application\/gzip)/)) return await res.blob() as T
+  if (res.ok && res.headers.get('content-type')?.match(/^(text\/csv|application\/gzip|image\/)/)) return await res.blob() as T
   const data = await res.json().catch(() => undefined)
   if (res.status === 401 && path !== '/login') dispatchEvent(new Event(SIGNED_OUT))
   // 讀到一半被取消或斷線時沒有內容，不能當成成功，不然畫面會拿空的結果去畫。
@@ -165,6 +165,9 @@ export const databaseApi = (db: string) => {
     renameTable: (table: string, name: string) => request<{ name: string }>('PATCH', at('tables', table), { name }),
     deleteTable: (table: string) => request('DELETE', at('tables', table)),
 
+    /** 圖檔用 base64 傳；回傳要存進格子的代號。 */
+    saveImage: (data: string, thumb?: string) => request<{ value: string }>('POST', at('images'), { data, thumb }),
+    image: (hash: string, small: boolean) => request<Blob>('GET', at('images', hash) + (small ? '?small=1' : '')),
     saveNotes: (table: string, notes: { table?: string; fields: Record<string, string> }) => request('PUT', at('tables', table, 'notes'), notes),
     addField: (table: string, field: NewField) =>
       request<{ name: string }>('POST', at('tables', table, 'fields'), field),
@@ -247,6 +250,9 @@ export const databaseApi = (db: string) => {
     retargetAiChange: (id: string, row: number, to: string) => request('POST', at('ai-changes', id, 'retarget'), { row, to }),
     refuseAiChange: (id: string) => changed(request('POST', at('ai-changes', id, 'refuse'))),
     suspects: (table: string) => request<Suspect[]>('POST', at('tables', table, 'suspects')),
+    reports: () => request<Report[]>('GET', at('reports')),
+    report: (table: string, row: string, note: string) => changed(request<object>('POST', at('tables', table, 'reports'), { row, note })),
+    settleReport: (id: string) => changed(request<object>('POST', at('reports', id, 'done'))),
     pins: () => request<Pin[]>('GET', at('pins')),
     pin: (pin: Pin, on: boolean) => request<object>('PUT', at('pins'), { ...pin, on }),
     shelf: (recent: Pin[]) => request<{ pins: ShelfItem[]; recent: ShelfItem[] }>('POST', at('shelf'), { recent }),

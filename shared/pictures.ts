@@ -7,6 +7,8 @@ export const PICTURE_VALUE = String.raw`^(tabloom:image/[0-9a-f]{64}|https?://\S
 
 export const pictureRef = (hash: string) => `tabloom:image/${hash}`
 export const refHash = (v: unknown) => (typeof v === 'string' ? REF.exec(v)?.[1] ?? null : null)
+/** 寫成文字時，代號對人沒有意義。 */
+export const withoutRefs = (text: string) => text.replaceAll(/tabloom:image\/[0-9a-f]{64}/g, '（圖片）')
 export const isPictureValue = (v: string) => new RegExp(PICTURE_VALUE).test(v)
 
 /** 一張圖最多多大；手機拍的照片在瀏覽器裡先縮小，所以通常只有幾百 KB。 */

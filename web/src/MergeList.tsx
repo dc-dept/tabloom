@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { normalizeCell } from '../../shared/csv.ts'
 import type { ImportResult, Table } from '../../shared/types.ts'
 import { display, rowTitle } from './format.ts'
+import { pictureOf, TextOrPicture, Thumb } from './pictures.tsx'
 
 type Merge = NonNullable<ImportResult['merge']>
 const FIRST = 20
@@ -67,7 +68,7 @@ export function MergeList({ table, match, merge, cell, skip, onSkip }: { table: 
           const name = rowTitle(table, row)
           return <li key={at} data-off={skip.includes(at)}><label>{pick(at, name)}<span><strong>{name}</strong>{match && match !== table.labelField && <span className="edit key">{cell(at, match)}</span>}{fields.map((f) => {
             const old = display(field(f), row)
-            return <span key={f} className="edit">{f} {old ? <del>{old}</del> : <small>原本空白</small>} → <b data-odd={strange(c, f)}>{read(at, f)}</b>{strange(c, f) && <span className="odd"> 差很多</span>}</span>
+            return <span key={f} className="edit">{f} {pictureOf(field(f), row.values[f]) ? <del><Thumb value={pictureOf(field(f), row.values[f])!} title={f} /></del> : old ? <del>{old}</del> : <small>原本空白</small>} → <b data-odd={strange(c, f)}><TextOrPicture text={read(at, f)} title={f} /></b>{strange(c, f) && <span className="odd"> 差很多</span>}</span>
           })}</span></label></li>
         })}</ul>
         {rest(listed.length)}

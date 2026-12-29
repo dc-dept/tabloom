@@ -20,9 +20,11 @@ import { NewTableDialog } from './NewTableDialog.tsx'
 import { Todo } from './Todo.tsx'
 import { useWeek } from './Weekly.tsx'
 import { Find } from './Find.tsx'
-import { GuestForm } from './FormView.tsx'
+import { ReportCount } from './Reports.tsx'
+import { FilledForms, GuestForm } from './FormView.tsx'
 import { MyEmail } from './marks.ts'
 import { findHref, todoHref, go, lastView, linkTo, rememberView, usePlace } from './place.ts'
+import { PictureViewer } from './pictures.tsx'
 import { PasteView } from './PasteView.tsx'
 import { Relations } from './Relations.tsx'
 import { Reminders } from './Reminders.tsx'
@@ -242,8 +244,8 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   return (
     <ApiContext value={api}><MyEmail value={me.email}><LinkedTables value={linked}>
       <div className="app" data-help={help}>
-        <div className="topbar"><button onClick={() => setListOpen(true)}>☰ 所有表格</button>{helpButton}</div>
-        <nav className="sidebar" aria-label="資料庫與表格" data-open={listOpen}>
+        <div className="topbar">{databases?.length === 0 ? !hosted && <button className="link" onClick={signOut}>登出 {me.email}</button> : <button onClick={() => setListOpen(true)}>☰ 所有表格</button>}{helpButton}</div>
+        <nav className="sidebar" aria-label="資料庫與表格" data-open={listOpen && databases?.length !== 0}>
           <div className="brand"><Logo /> tabloom{helpButton}{table && <button className="icon" aria-label="關閉清單" onClick={() => setListOpen(false)}>✕</button>}</div>
           {database && (
             <div className="database anchor">
@@ -266,7 +268,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             </div>
           )}
           {current && <Reminders waiting={waiting} contents={current} current={view?.id} onReview={(c) => { setListOpen(false); setReviewing(c.id) }} onOpen={(r) => { setListOpen(false); go(id, r.table, r.view) }} />}
-          {keeps && <button className="find-button" data-guide="todo" aria-current={doing ? 'page' : undefined} title="到期、漏填和可能打錯的，所有表格一次看完" onClick={startTodo}><span aria-hidden>✓</span> 要處理的{week !== null && !doing && <span className="week-new" title={week}>上週整理好了</span>}</button>}
+          {keeps && <button className="find-button" data-guide="todo" aria-current={doing ? 'page' : undefined} title="到期、漏填和可能打錯的，所有表格一次看完" onClick={startTodo}><span aria-hidden>✓</span> 要處理的{week !== null && !doing && <span className="week-new" title={week}>上週整理好了</span>}<ReportCount key={id} /></button>}
           {!!current?.tables.length && <button className="find-button" data-guide="find" aria-current={finding ? 'page' : undefined} title="在你看得到的每一張表裡找（Ctrl+K）" onClick={() => startFind()}><span aria-hidden>⌕</span> 找所有表格</button>}
           {!!current?.tables.length && <button className="ask-button" aria-current={asking ? 'page' : undefined} onClick={startAsk}>問問看</button>}
           {!!current?.tables.length && <SidePins key={id} db={id!} tables={current.tables} onGo={() => setListOpen(false)} />}
@@ -309,7 +311,8 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
                   <p className="hint">有 PostgreSQL 的主機、帳號與密碼時，也可以自己加入。</p>
                 </>
               )}
-              <button className="primary" onClick={() => setModal('add')}>加入資料庫</button>
+              {!me.admin && <FilledForms email={me.email} />}
+              <button className={me.admin ? 'primary' : undefined} onClick={() => setModal('add')}>加入資料庫</button>
             </div>
           )}
           {database && !ready && (
@@ -380,6 +383,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             onCreate={async (name, fields, hiddenFrom) => { const t = await api!.createTable(name, fields, hiddenFrom); await reload(); go(id, t.name) }} />
         )}
       </div>
+      <PictureViewer />
     </LinkedTables></MyEmail></ApiContext>
   )
 }

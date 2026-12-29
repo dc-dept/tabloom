@@ -5,6 +5,7 @@ import { useApi } from './api.ts'
 import { fromLocalInput, toLocalInput } from './format.ts'
 import { recordFor } from './history.ts'
 import { NewLinked } from './NewLinked.tsx'
+import { PictureInput } from './pictures.tsx'
 import { usePhone } from './phone.ts'
 import { isComposing } from './ui.tsx'
 
@@ -55,6 +56,8 @@ export function ValueInput({ id, field, value, label, autoFocus, fresh, self, on
       return <LinkInput fresh={fresh} self={self} id={id} table={field.linkTable!} field={field.name} value={text} label={label ?? null} autoFocus={autoFocus} onChange={onChange} />
     case 'links':
       return <LinkInput self={self} onFinish={onFinish} id={id} table={field.linkTable!} value={text} label={label ?? null} autoFocus={autoFocus} multi onChange={onChange} />
+    case 'image':
+      return <PictureInput id={id} field={field} value={text} autoFocus={autoFocus} onChange={onChange} />
     default:
       return <input id={id} autoFocus={autoFocus} value={text} onChange={(e) => onChange(e.target.value)} />
   }

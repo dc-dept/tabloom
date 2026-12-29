@@ -11,6 +11,7 @@ import { forgetChange, recordFor } from './history.ts'
 import { doneText } from './next.ts'
 import { NextDialog } from './NextDialog.tsx'
 import { linkTo } from './place.ts'
+import { ReportLines, toFix, useReports } from './Reports.tsx'
 import { copyToClipboard } from './ui.tsx'
 import { textOf } from './RowHistory.tsx'
 import { Weekly } from './Weekly.tsx'
@@ -36,6 +37,7 @@ export function Todo({ db, tables, waiting, advised, onReview, onOpen, onWeek }:
   const [dues, setDues] = useState<Due[] | null>(null)
   const [asked, setAsked] = useState<AskedOf[]>([])
   const [fixes, setFixes] = useState<{ table: string; count: number }[]>([])
+  const said = toFix(useReports())
   const [news, setNews] = useState<News | null>(null)
   const [found, setFound] = useState<{ table: string; suspects: Suspect[] }[]>([])
   const [looked, setLooked] = useState(0)
@@ -137,7 +139,7 @@ export function Todo({ db, tables, waiting, advised, onReview, onOpen, onWeek }:
   const tipped = open.flatMap((o) => tips.get(o.item.key) ?? []), told = (what: Suggestion['do']) => tipped.filter((t) => t.do === what).length
   const sound = tipped.filter((t) => t.do === 'fix' && !t.unseen && !t.stray).length
   const askAbout = tipped.filter((t) => t.do === 'ask' && !asking.has(t.key)).map((t) => t.key), line = (o: typeof open[number]) => describe(o, tips.get(o.item.key))
-  const work = (dues ?? []).reduce((n, d) => n + d.total, 0) + asked.reduce((n, a) => n + a.rows.length, 0) + fixes.reduce((n, f) => n + f.count, 0) + toCheck.length + lost.length + waiting.length
+  const work = (dues ?? []).reduce((n, d) => n + d.total, 0) + asked.reduce((n, a) => n + a.rows.length, 0) + fixes.reduce((n, f) => n + f.count, 0) + said.length + toCheck.length + lost.length + waiting.length
   const ready = dues !== null && looked >= mine.length
   const edits = news?.tables.reduce((n, t) => n + new Set(t.edits.map((e) => e.row)).size, 0) ?? 0
 
@@ -160,6 +162,7 @@ export function Todo({ db, tables, waiting, advised, onReview, onOpen, onWeek }:
           <section aria-label="要做的事"><h2>要做的事</h2>
             {waiting.map((c) => <Line key={c.id} text={<>{waitingText(c)}</>} action="看過再決定" onClick={() => onReview(c)} />)}
             {(dues ?? []).map((d) => <DueCard key={d.reminder.view} db={db} {...d} onOpen={onOpen} onApply={change} />)}
+            <ReportLines reports={said} onOpen={(r) => { location.hash = new URL(linkTo(db, r.table, r.row)).hash }} />
             {fixes.map((f) => <Line key={f.table} text={<>同事回報「{f.table}」有 {f.count} 筆要改</>} action="看他們說的" onClick={() => onOpen({ table: f.table })} />)}
             {asked.map((a) => <Line key={a.table} text={<>請確認你自己在「{a.table}」的資料</>} action="去確認" onClick={() => onOpen({ table: a.table })} />)}
             {lost.map((l) => <Line key={l.view} text={<>提醒「{l.name}」找不到資料：{goneText(l.gone)}</>} action="去改條件" onClick={() => onOpen(l)} />)}

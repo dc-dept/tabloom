@@ -30,6 +30,7 @@ export const KIND_GIVES: Partial<Record<FieldKind | 'formula' | 'lookup' | 'roll
   select: '變成可以拖曳的看板，並看到每一類有幾筆。',
   multi: '一筆可以屬於好幾類，都能篩選出來。',
   person: '每個人只看到自己負責的，快到期時提醒本人。',
+  image: '照片直接看得到，按一下放大，也能排成圖庫。',
   link: '不必重複輸入對方的內容，還能統計每一筆被用了幾次。',
   links: '兩邊都看得到彼此，還能統計有幾個。',
 }
@@ -65,11 +66,12 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
   const dates = fields.filter((f) => (f.kind === 'date' || f.kind === 'datetime') && !isBorrowed(f)), money = spentFirst(fields).find((f) => isMoney(f) && !f.primaryKey && !f.formula?.running)
   const start = dates.find((f) => STARTS.test(f.name)), who = fields.find((f) => ['person', 'select', 'link'].includes(f.kind) && WHO.test(f.name))
   const last = start && dates.find((f) => f !== start && ENDS.test(f.name) && !/保固|保養|校驗|合約|證/.test(f.name.replace(start.name, ''))), spans = !!last
-  const picture = fields.find((f) => (f.kind === 'text' || f.kind === 'longtext') && PICTURES.test(f.name))
+  const picture = fields.find((f) => f.kind === 'image') ?? fields.find((f) => (f.kind === 'text' || f.kind === 'longtext') && PICTURES.test(f.name))
   const sort = pick(fields.filter((f) => !/（原本填的）\d*$/.test(f.name)).filter((f) => f.kind === 'select' || (f.kind === 'text' && /類別|部門|分類|單位|地點/.test(f.name))), /類別|部門|分類/)
   // 比價表：同一種東西問了好幾家。
   const price = fields.find((f) => f.kind === 'number' && /單價|報價|價格|售價/.test(f.name)), item = fields.find((f) => (f.kind === 'select' || f.kind === 'text' || f.kind === 'link') && /品項|品名|項目|物品|產品|商品|料號/.test(f.name))
-  const compared = price && item && fields.some((f) => f !== item && /廠商|供應商|店家|賣家/.test(f.name)) && can.update && table.primaryKey ? { price, item } : undefined
+  // 幣別不同的單價不能直接比誰便宜。
+  const compared = price && item && !fields.some((f) => /幣別|幣種|currency/i.test(f.name)) && fields.some((f) => f !== item && /廠商|供應商|店家|賣家/.test(f.name)) && can.update && table.primaryKey ? { price, item } : undefined
   // 剛算好金額，接著多半是問每個單位一共多少。
   const owed = fields.find((f) => f.formula && f.kind === 'number' && /金額|小計|費用|總[價額]/.test(f.name))
   const graded = fields.find((f) => f.formula?.bands)

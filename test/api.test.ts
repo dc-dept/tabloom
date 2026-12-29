@@ -2634,6 +2634,44 @@ test('請每個人確認自己的資料：只看得到自己的，能回報哪�
   await ok('DELETE', url('tables', '名冊', 'fields', '公司信箱'))
   expect((await meta('名冊')).ask).toBeUndefined()
 })
+test('看的人說哪一筆有錯，維護的人看得到，處理好了兩邊都知道', async () => {
+  await table('機台', { name: '保管人', kind: 'text' })
+  await add('機台', { 名稱: '甲機', 保管人: '小安' })
+  const seer = await signUp('seer@example.com'), other = await signUp('other-seer@example.com')
+  for (const email of ['seer@example.com', 'other-seer@example.com']) await ok('POST', url('members'), { email, access: 'view' })
+  const at = url('tables', '機台', 'reports'), list = (cookie = owner) => ok('GET', url('reports'), undefined, cookie) as Promise<any>
+  expect((await send('POST', at, { row: '1', note: ' ' }, seer)).status).toBe(400)
+  for (const row of ['99', 'x']) expect((await send('POST', at, { row, note: '沒有這筆' }, seer)).status).toBe(404)
+  await ok('POST', at, { row: '1', note: '保管人換成小華' }, seer)
+  const [said] = await list()
+  expect(said).toMatchObject({ table: '機台', row: '1', label: '甲機', note: '保管人換成小華', by: 'seer@example.com', keep: true, mine: false, done: null })
+  expect(await list(seer)).toMatchObject([{ note: '保管人換成小華', keep: false, mine: true, done: null }])
+  expect(await list(other)).toEqual([])
+  expect((await query('機台')).rows[0]!.values['保管人']).toBe('小安')
+  expect((await send('POST', url('reports', said.id, 'done'), undefined, seer)).status).toBe(404)
+  // 表格改名後還在；處理好了，說的人看得到。
+  await ok('PATCH', url('tables', '機台'), { name: '設備機台' })
+  expect(await list()).toMatchObject([{ table: '設備機台', label: '甲機' }])
+  await ok('POST', url('reports', said.id, 'done'))
+  expect((await send('POST', url('reports', said.id, 'done'))).status).toBe(404)
+  expect(await list()).toEqual([])
+  expect((await list(seer))[0].done).toBeTruthy()
+  // 那一筆刪掉之後，維護的人還看得到有人說過，可以結案。
+  await ok('POST', url('tables', '設備機台', 'reports'), { row: '1', note: '已經報廢' }, seer)
+  await ok('POST', url('tables', '設備機台', 'changes'), { remove: ['1'] })
+  expect(await list()).toMatchObject([{ label: null, note: '已經報廢' }])
+  expect((await list(seer)).filter((r: any) => !r.done)).toEqual([])
+})
+
+test('同一個人出現好幾次的紀錄，不會預設放進名單', async () => {
+  await table('同仁名單', { name: '尺寸', kind: 'text' })
+  for (const 名稱 of ['王小明', '李小華', '陳大同', '林小安']) await add('同仁名單', { 名稱 })
+  const score = async (names: string[]) => (await ok('POST', url('match'), { rows: [['名稱', '專案', '日期', '時數'], ...names.map((n, i) => [n, `案${i}`, `2026/12/${i + 1}`, String(i + 1)])] })).tables.find((t: any) => t.table === '同仁名單')
+  const once = await score(['王小明', '李小華', '陳大同', '林小安']), often = await score(['王小明', '王小明', '李小華', '陳大同', '林小安'])
+  expect(often.map).toEqual(['名稱', null, null, null])
+  expect(often.score).toBeLessThan(once.score * 0.6)
+})
+
 test('打開表格時提一件值得整理的事：大多已經在別張表的內容，或一直重抄的內容', async () => {
   const advice = (name: string, cookie = owner) => ok('GET', url('tables', name, 'advice'), undefined, cookie)
   await table('廠商', { name: '電話', kind: 'text' })
