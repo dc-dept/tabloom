@@ -334,6 +334,8 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/find': () => ['密', '密客', '薪資', 'P5', '7777', '密P5 尾牙', '9876', '密刪', '迷客', '蜜背著', '密備駐', '甲 薪等', '活動 密'].flatMap((text): Attempt[] => [[[], { text }], [[], { text, near: true }]]),
   'GET /api/databases/:db/pins': () => [[[]]],
   'PUT /api/databases/:db/pins': () => each(TABLES, (table) => each(rowsOf(), (row): Attempt[] => [[[], { table, row, on: true }]])),
+  'GET /api/databases/:db/questions': () => [[[]]],
+  'PUT /api/databases/:db/questions': () => each(TABLES, (table) => [[[], { table, text: '有哪些', on: true }], [[], { table, text: '有哪些', on: false }]]),
   'POST /api/databases/:db/recent': () => each(TABLES, (table) => each(rowsOf(), (row): Attempt[] => [[[], { table, row }]])),
   'GET /api/databases/:db/shelf': () => [[[]], [['?only=pins']]],
   'PUT /api/databases/:db/tables/:table/last': () => each(TABLES, (t) => [[[t], { view: at.mine }], [[t], { view: null }]]),
@@ -401,7 +403,7 @@ test('每一個資料庫的 API 都有試到', () => {
 
 /** 和資料庫無關的 API：誰能用。admin 是只有系統管理員，me 是登入的人，open 是還沒登入也能用，key 是只認金鑰，登入了也不能用（內容見 data.test.ts）。 */
 const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
-  'GET /api/me': ['open'], 'POST /api/login': ['open'], 'GET /api/auth/oidc/login': ['open'],
+  'GET /api/me': ['open'], 'PUT /api/me/display': ['me', { mode: 'dark', size: 100, density: 'normal', theme: null }], 'PUT /api/brand': ['admin', { name: '', color: null, logo: null }], 'POST /api/login': ['open'], 'GET /api/auth/oidc/login': ['open'],
   'GET /api/backup': ['admin'], 'PUT /api/backup': ['admin'],
   'GET /health': ['open'], 'POST /api/auth/launch': ['open'], 'POST /api/invite/check': ['open'], 'POST /api/invite/accept': ['open'],
   'GET /api/users': ['admin'], 'POST /api/users/invite': ['admin', { email: 'owner@example.com', admin: true }], 'PATCH /api/users/:id': ['admin', { active: false }],
@@ -498,7 +500,7 @@ async function guarded(who: string) {
 }
 
 // 釘選、看過的、停在哪個畫面、自己在哪一格與關係圖的位置只改到自己的紀錄，不動資料，只能看的人也可以。
-const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram', 'PUT /api/databases/:db/tables/:table/last'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|links|export|ask|fresh|reminders|find|narrow|suspects|recent|news\/seen|weekly|weekly\/seen|mentions\/seen|past)$/.test(r))
+const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram', 'PUT /api/databases/:db/questions', 'PUT /api/databases/:db/tables/:table/last'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|links|export|ask|fresh|reminders|find|narrow|suspects|recent|news\/seen|weekly|weekly\/seen|mentions\/seen|past)$/.test(r))
 test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內容', async (who) => {
   await build()
   // 說明存在 PostgreSQL 的系統目錄，直接連線的人和表格名稱一樣讀得到，所以只在這裡測從 tabloom 看不看得到。

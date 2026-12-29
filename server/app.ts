@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
-import type { Here, PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week, DeliveryPlan, CommentTo } from '../shared/types.ts'
+import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS, periodRange } from '../shared/types.ts'
+import type { Here, PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week, DeliveryPlan, CommentTo, SavedQuestion } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect, MAX_LINKS_BACK, MAX_LINKS_IN_ROW, hintFor, namesIn, reconnectField } from './connect.ts'
 import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
@@ -55,6 +55,8 @@ import { Pictures } from './pictures.ts'
 import { Comments, narrowedIn } from './comments.ts'
 import { Reports } from './reports.ts'
 import { Prefs } from './prefs.ts'
+import { readBrand, saveBrand, saveDisplay } from './brand.ts'
+import { BRAND_NAME, LOGO_LENGTH, LOGO_PATTERN, SIZES, THEMES, type Brand, type Display } from '../shared/theme.ts'
 import { Trash, tableOid } from './trash.ts'
 import { Usage } from './usage.ts'
 import { Teams } from './teams.ts'
@@ -304,7 +306,13 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
   const adminOnly = async (req: FastifyRequest) => { if (!req.me!.admin) throw new UserError('只有管理員可以執行這個動作。', 403) }
 
-  app.get('/api/me', { config: open }, async (req) => ({ me: req.me, companySignIn: oidc !== null || platform !== null }))
+  app.get('/api/me', { config: open }, async (req) => ({ me: req.me, companySignIn: oidc !== null || platform !== null, brand: await readBrand(pool) }))
+
+  app.put<{ Body: Display }>('/api/me/display', { schema: { body: object({ mode: { type: 'string', enum: ['auto', 'light', 'dark'] }, size: { type: 'integer', enum: SIZES }, density: { type: 'string', enum: ['compact', 'normal', 'roomy'] }, theme: { enum: [null, ...Object.keys(THEMES)] } }, ['mode', 'size', 'density', 'theme']) } },
+    async (req) => { await saveDisplay(pool, req.me!.id, req.body); return {} })
+
+  app.put<{ Body: Brand }>('/api/brand', { preHandler: adminOnly, schema: { body: object({ name: { type: 'string', maxLength: BRAND_NAME }, color: { anyOf: [{ type: 'string', pattern: '^#[0-9a-f]{6}$' }, { type: 'null' }] }, logo: { anyOf: [{ type: 'string', maxLength: LOGO_LENGTH, pattern: LOGO_PATTERN }, { type: 'null' }] } }, ['name', 'color', 'logo']) } },
+    async (req) => { await saveBrand(pool, req.body); return {} })
 
   app.post<{ Body: { email: string; password: string } }>('/api/login',
     { config: open, schema: { body: object({ email: name, password: secretText }, ['email', 'password']) } },
@@ -1695,6 +1703,17 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const { target, cat } = await load(req)
       return ask(target, cat, req.body, viewer(req, req.body.clock), ai)
     })
+
+  // 常問的問題，只有本人看得到。
+  app.get<Params>('/api/databases/:db/questions', async (req) => {
+    const { target, cat } = await load(req)
+    return prefs.questions(target, cat, owner(req))
+  })
+  app.put<Params & { Body: SavedQuestion & { on: boolean } }>('/api/databases/:db/questions', { schema: { body: object({ table: name, text: { type: 'string', minLength: 1, maxLength: 500 }, on: { type: 'boolean' } }, ['table', 'text', 'on']) } }, async (req) => {
+    const { target, cat } = await load(req)
+    await prefs.keepQuestion(await tableOid(target, cat, cat.table(req.body.table)), owner(req), req.body.text, req.body.on)
+    return {}
+  })
 
   app.post<Params & { Body: Clock }>('/api/databases/:db/reminders', { schema: { body: clock } }, async (req) => {
     const { target, cat } = await load(req)

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { Freshness, Other } from '../../shared/types.ts'
-import { useApi } from './api.ts'
+import { useApi, type DatabaseApi } from './api.ts'
 import { onMove, placeNow, setOthers, TAB } from './together.ts'
 
 /** 想馬上看有沒有新內容時發出，例如再按一次正在看的表格。 */
@@ -38,8 +38,8 @@ export function isOccupied() {
  * read 是畫面上一次重新讀的時候（版本與表格）：那時已經是最新的，自己剛改的不能當成別人改的。
  * here 是正在看的那張表：順便說自己在哪一格，也問同事在哪一格（together.ts），所以 every 要短。
  */
-export function useFresh(tables: string[], onChange: (what: keyof Freshness) => unknown, read: { version?: number; table?: unknown } = {}, here?: { table: string; every: number }) {
-  const api = useApi()
+export function useFresh(tables: string[], onChange: (what: keyof Freshness) => unknown, read: { version?: number; table?: unknown } = {}, here?: { table: string; every: number }, given?: DatabaseApi | null) {
+  const near = useApi(), api = given ?? near
   const latest = useRef(onChange)
   latest.current = onChange
   const catchUp = useRef((_: keyof Freshness) => {})

@@ -151,6 +151,7 @@
 - 每週整理（`history.week`、`Weekly.tsx`）：不用排程也不存結果，打開時用本人的權限從修改紀錄現算，所以永遠和資料一致，一年內的每一週都看得到；看到哪一週記在 `tabloom.prefs` 的 `weekly`。內容全部由規則整理，沒有用 AI 模型。
 - 改可疑資料的判斷時，用 `ux/big.ts` 的 `MISTAKES` 量漏掉幾筆，再對沒有錯的資料量誤報。
 
+- 首頁（`Home.tsx`）：網址只有資料庫時顯示，只有一張表時直接打開那張表。要做的事由 `useDuties` 算，和左邊的提醒共用；常用的表依 `prefs` 的 `view:` 最後打開的時間排，不必另外記。常問的問題（`question:`，最多 20 個）只存問題與查的是哪張表，每次重新問；改過條件的不能存，否則下次的答案會和看到的不一樣。畫面測試的 `world.open` 預設先離開首頁，要測首頁時加 `home: true`。
 - 釘選與最近看過（`Shelf.tsx`、`server/pins.ts`）：釘選存在 `tabloom.pins`，只存是哪一筆，內容每次用本人的權限現讀；最近看過的（最多 12 筆）和每張表停在哪個畫面記在 `tabloom.prefs`，跟著帳號，換一台電腦也在，瀏覽器裡不留。搬移資料庫時 `deploy/move.sh` 會換編號；`prefs` 的代號後面接表格編號時，那裡也要加。
 - 匯入新版檔案（`MergeList.tsx`）：檢查時回傳 `merge.touched`、`changes`、`fresh`，最多各列 300 筆；拿掉勾的列用 `skip` 送出，伺服器一開始就濾掉。
 - 每月更新同一份檔案：表格名稱由 `tidy.ts` 的 `tableTitle` 拿掉月份；欄位改了名稱或順序時，用 `/match` 看內容是不是大多在某張表裡；「分組」這種一再出現的欄位不拿來認同一筆（`import.ts` 的 `findExisting`、`compare.ts` 的 `known`）；沒有地方放的欄位一定要說，按一下由 `widen.ts` 加上（每月一欄的會接進明細表）。比對時回傳 `merge.seen`（每一筆當時內容的記號），寫入時送回來，看過之後被別人改、刪、先加的就不寫入，回傳 `moved` 並重新比對。
@@ -165,6 +166,7 @@
 - 甘特圖的先後、大項、里程碑、原定日期都是這張表自己的欄位（`TimelineConfig` 的 `wait`、`part`、`mark`、`planStart`、`planEnd`），由 `PlanMarks.tsx` 打開時才加上。大項的起訖照小項算，不寫回資料庫；延後時由 `pushed()` 推算後面要跟著動哪些。`WaitsDialog.tsx` 一次設好每件要等誰，會繞回自己的先擋下來。
 - 時間軸（`Timeline.tsx`）與圖庫（`Gallery.tsx`）：和看板、日曆一樣登記在 `layouts.ts`。拖曳的共用程式在 `track.ts`，手機上按住再拖的在 `hold.ts`（自動測試與盲測用 `ux/person.ts` 的 `fingerDrag` 模擬手指）。甘特圖改日期前先用 `outdated()` 重讀一次，會牽動的有變就不存、說明是誰改了哪一件；新增改日期的方式時也要經過它。手機往下捲時由 `tuck.ts` 收起搜尋與篩選。圖表並排比時，`Slot.even` 標出整格都來自填齊的資料，只有這種格子能拿來比。日曆與時間軸改日期後，由 `Calendar.tsx` 的 `alsoBusy()` 查同一個人那幾天的其他事。報告「整份改看別段時間」只存在自己的畫面，不寫進設定；圖表用 `within` 收這個條件，才不受「符合任一項」影響。手機上報告的清單靠 `td` 的 `data-label` 排成一筆一段，改資料的面板固定在畫面下半。圖庫的圖片由瀏覽器直接向網址讀取，伺服器不經手。
 - 顏色（`COLORS`、`style.css` 的 `[data-hue]`）：八種顏色的順序檢查過色盲看不看得出來，不要換順序。使用者自己選過的標籤畫成實心（`data-strong`），沒選過的是淡色。
+- 每個人的顯示方式與公司風格（`shared/theme.ts`、`web/src/theme.ts`、`LooksDialogs.tsx`、`server/brand.ts`）：前者存在 `tabloom.users.display`，不分資料庫；後者只有一列（`tabloom.brand`），登入前就看得到，實際的名稱與標誌只在畫面上設定，不進 repo。主色由 `accentsOf` 調到淺色與深色底上都有 4.5 倍對比；過期、刪除的顏色固定，不跟著主色。`style.css` 的字級照常寫 px，建置時由 `vite.config.ts` 乘上 `--fs`；列高與留白用 `--row`、`--pad`。改版面後用 `LOOKS_DISPLAY` 跑 `ux/looks.test.ts`，看特大與緊湊時有沒有擠壞。
 - 顯示方式與依條件上色（`shared/look.ts`、`LookDialog.tsx`、`MarksDialog.tsx`）：存在「全部資料」那一列設定（`base`）的 `looks` 與 `marks`，每個檢視都相同；一個顏色可以有好幾個條件（`and`，用 `markFilters` 一起取出來），少了任何一個就整個拿掉，不然會標到不該標的；欄位改名、刪除、選項改名時在 `meta.ts` 一起改。上色在瀏覽器裡判斷（`matches`），結果要和伺服器的 `filterSql` 一樣，`test/look.test.ts` 會逐一比對，新增條件時兩邊都要加。
 
 - 權限的測試（`test/leaks.test.ts`）：用每一種成員的身分把每個 API 都試一遍，再用他的資料庫帳號直接連線；AI 與其他系統的查詢金鑰也一樣。看不到的內容都含「密」、看不到的名稱都含「薪」，回應裡出現就是外洩。新增 API 時要在 `ATTEMPTS` 加上怎麼試，否則測試會失敗。

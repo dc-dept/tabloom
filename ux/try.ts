@@ -78,7 +78,7 @@ async function start(id: string, device?: string) {
   await old?.world.close()
   const world = await newWorld({ big: task.big, ...(task.company && { oidc: { issuer: 'https://sso.tabloom.example', clientId: 'x', clientSecret: 'x' } }) })
   await task.before?.(world.call, world.pool)
-  const page = await world.open(browser, task)
+  const page = await world.open(browser, { ...task, home: true })
   now = { task, world, page, person: new Person(page), log: [], chooser: null, started: Date.now(), waits: [], typed: 0 }
   busy.clear()
   page.on('request', (r) => { if (['fetch', 'xhr'].includes(r.resourceType())) busy.add(r) })

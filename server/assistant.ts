@@ -1,3 +1,4 @@
+import { PLAIN } from '../shared/theme.ts'
 import type pg from 'pg'
 import { createHash, randomBytes } from 'node:crypto'
 import { FREE_ROWS, isBorrowed, KEY_DAYS, type CellValue, type Change, type Field, type FieldEdit, type KeyChange, type KeyPreview, type KeySettings, type Me, type MemberKey, type Row, type Table } from '../shared/types.ts'
@@ -121,7 +122,7 @@ export class MemberKeys {
     if (!k) return null
     if (k.stale) await this.#db.query('update tabloom.member_keys set used_at = now() where id = $1', [k.id])
     // 就算本人是系統管理員，金鑰也不是。
-    return { id: k.id, name: k.name, database: k.database, me: { id: k.user, email: k.email, admin: false }, tables: new Set(k.oids), write: k.write, create: k.create }
+    return { id: k.id, name: k.name, database: k.database, me: { id: k.user, email: k.email, admin: false, display: PLAIN }, tables: new Set(k.oids), write: k.write, create: k.create }
   }
 
   // ---- 修改 ----

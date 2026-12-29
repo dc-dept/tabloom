@@ -4,7 +4,7 @@ import { emptyConfig, isAgreed, type CellValue, type Field, type FormConfig, typ
 import { account, useApi } from './api.ts'
 import { display } from './format.ts'
 import { useAction } from './dialogs.tsx'
-import { Dialog, Logo } from './ui.tsx'
+import { BrandMark, Dialog } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
 /** 收到以後自己填的，例如處理狀態、處理人、完成日；做表單時先不勾。 */
@@ -29,7 +29,7 @@ export function GuestForm({ db, view, form, email, onSignOut, onHome }: { db: st
   const [kept] = useState(() => keptAnswers(view, email))
   return (
     <main className="guest">
-      <header><span className="brand"><Logo /> tabloom</span><span className="ellipsis hint" title={email}>{email}</span>
+      <header><span className="brand"><BrandMark /></span><span className="ellipsis hint" title={email}>{email}</span>
         {onHome && <button className="link" onClick={onHome}>回到我的資料</button>}{!hosted && <button className="link" onClick={onSignOut}>登出</button>}</header>
       <FormView guest kept={kept} view={{ id: view, kind: 'form', name: form.name, config: { ...emptyConfig(), form: { intro: form.intro, fields: names, required: form.questions.filter((q) => q.required).map((q) => q.name) } } }}
         table={{ name: '', primaryKey: null, labelField: null, fields, views: [], rules: [], layout: {}, marks: [], can: { insert: true } } as unknown as Table}

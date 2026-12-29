@@ -1,5 +1,7 @@
 // 前後端共用的型別與欄位規則。
 
+import type { Display } from './theme.ts'
+
 export type FieldKind =
   | 'text' | 'longtext' | 'number' | 'checkbox' | 'date' | 'datetime' | 'select' | 'multi' | 'person' | 'link'
   /** 一張圖：上傳的代號或網址，見 pictures.ts。 */
@@ -472,12 +474,14 @@ export const searchTerms = (search: string) => search.split(/\s+/).filter(Boolea
 
 export interface DatabaseContents { tables: Table[]; canCreateTables: boolean; /** 本人在每張表上次停在哪裡。 */ last: Record<string, LastViews> }
 /** 上次停在哪個畫面（null 是全部資料），以及看過哪些。 */
-export interface LastViews { view: string | null; seen: string[] }
+export interface LastViews { view: string | null; seen: string[]; /** 上次打開的時間。 */ at: string }
+/** 常問的問題，和它問的是哪張表。 */
+export interface SavedQuestion { table: string; text: string }
 
 export type SslMode = 'verify' | 'require' | 'disable'
 
-export interface Me { id: string; email: string; admin: boolean; /** 這個應用程式在平台上的負責人。 */ owner?: true }
-export interface User extends Omit<Me, 'owner'> { active: boolean }
+export interface Me { id: string; email: string; admin: boolean; display: Display; /** 這個應用程式在平台上的負責人。 */ owner?: true }
+export interface User extends Omit<Me, 'owner' | 'display'> { active: boolean }
 
 export interface Database {
   id: string
