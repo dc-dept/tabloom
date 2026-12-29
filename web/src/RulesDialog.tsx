@@ -66,7 +66,7 @@ export function RulesDialog({ table, field, start: resume, onClose, onDone, onSh
         <ul className="rules">
           {table.rules.map((r) => (
             <li key={r.name}>
-              <span>{ruleText(r)}</span>
+              <span>{ruleText(r)}{r.kind === 'overlap' && r.own && !r.open && !kind && <> <button className="link" onClick={() => { setKind('overlap'); setResource(r.resource); setStart(r.start); setEnd(r.end); setOpen(true) }}>還沒填「{r.end}」的也算</button></>}</span>
               {r.own ? <button className="link" disabled={busy} aria-label={`移除規則：${ruleText(r)}`} onClick={() => run(() => api.deleteRule(table.name, r.name), `已移除規則：${ruleText(r)}`)}>移除</button>
                 : <span className="hint">資料庫原本的設定</span>}
             </li>

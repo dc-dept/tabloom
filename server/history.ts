@@ -93,14 +93,34 @@ export class RowHistory {
 
   async list(target: Db, cat: Catalog, table: Table, id: string, database: string): Promise<HistoryEntry[]> {
     // 讀得到這筆資料的人，才讀得到它的紀錄。
-    await getRow(target, cat, table, id)
+    const row = await getRow(target, cat, table, id)
     const { rows } = await this.#db.query<{ id: string; at: string; by: string; via: string | null; action: HistoryEntry['action']; payload: Buffer }>(
       `select h.id::text, to_json(h.at) #>> '{}' as at, u.email as by, h.via, h.action, h.payload
          from tabloom.history h join tabloom.users u on u.id = h.user_id
         where h.database_id = $1 and h.table_oid = $2 and h.row_id = $3 order by h.id desc limit 100`,
       [database, await tableOid(target, cat, table), id])
     const read = await this.#read(target, cat, table, database, rows)
-    return rows.flatMap(({ payload: _, ...entry }, i): HistoryEntry[] => (entry.action === 'update' && !read[i]!.length ? [] : [{ ...entry, changes: read[i]! }]))
+    const mine = rows.flatMap(({ payload: _, ...entry }, i): HistoryEntry[] => (entry.action === 'update' && !read[i]!.length ? [] : [{ ...entry, changes: read[i]! }]))
+    const wide = await this.#wide(target, cat, table, row, database)
+    return wide.length ? [...mine, ...wide].sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? 1 : -1)).slice(0, 100) : mine
+  }
+
+  /** 明細表的這一筆，在寬表那一格改過什麼；寬表和那一列也要讀得到才列。 */
+  async #wide(target: Db, cat: Catalog, table: Table, row: Row, database: string): Promise<HistoryEntry[]> {
+    const found: HistoryEntry[] = []
+    for (const from of cat.tables) for (const f of from.fields) {
+      if (f.cell?.table !== table.name || row.values[f.cell.by] !== f.cell.at) continue
+      const id = row.values[f.cell.link]
+      if (id == null || !(await getRows(target, cat, from, [String(id)])).length) continue
+      const { rows } = await this.#db.query<{ id: string; at: string; by: string; via: string | null; action: HistoryEntry['action']; payload: Buffer }>(
+        `select h.id::text, to_json(h.at) #>> '{}' as at, u.email as by, h.via, h.action, h.payload
+           from tabloom.history h join tabloom.users u on u.id = h.user_id
+          where h.database_id = $1 and h.table_oid = $2 and h.row_id = $3 and h.action = 'update' order by h.id desc limit 300`,
+        [database, await tableOid(target, cat, from), String(id)])
+      const read = await this.#read(target, cat, from, database, rows)
+      found.push(...rows.flatMap(({ payload: _, ...entry }, i) => { const c = read[i]!.find((x) => x.field === f.name); return c ? [{ ...entry, changes: [{ ...c, field: f.cell!.value }] }] : [] }))
+    }
+    return found
   }
 
   /** 整張表最近改了什麼，最新的在前面。只列讀取者看得到、現在還在的資料。 */

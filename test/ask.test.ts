@@ -100,6 +100,9 @@ test('兩個數字一起問：都要回答，而且只算兩個都有填的', as
   for (const q of ['哪個部門超出預算最多', '哪個部門超出預算最多？超出多少', '超支最多的是哪個部門', '哪個部門超支最多']) expect(await over(q), q).toEqual({ groups: [['資訊部', 100]], unsure: [] })
   // 每個部門有好幾筆，要加起來比，不是最大的那一筆。
   for (const q of ['哪個部門實際支出最多', '實際支出最多的部門']) expect(await over(q), q).toEqual({ groups: [['資訊部', 700]], unsure: [] })
+  expect(await over('哪些部門還有預算')).toEqual({ groups: [['總務部', 5]], unsure: [] })
+  expect(await over('哪個部門剩最少預算')).toEqual({ groups: [['資訊部', -100]], unsure: [] })
+  expect(Number((await ask('資訊部的預算還剩多少')).value)).toBe(-100)
   for (const q of ['哪個部門還剩最多預算', '哪個部門預算剩最多']) expect(await over(q), q).toEqual({ groups: [['總務部', 5]], unsure: [] })
   expect(await over('哪個月超出預算最多')).toEqual({ groups: [['2026-09', 60]], unsure: [] })
   expect(await over('10 月哪個部門超出預算最多')).toEqual({ groups: [['資訊部', 40]], unsure: [] })
@@ -151,6 +154,7 @@ test('連過來的資料要符合條件：沒買過、這一季沒下單、合�
   // 兩樣都買過，不是買過其中一樣。
   expect(await list('哪些客戶 R1 跟 PR-330 都有買過')).toEqual(['小河'])
   expect(await list('哪些客戶 R1 跟 S1 都有買過')).toEqual([''])
+  expect(await list('買過印表機沒買過螢幕的有誰')).toEqual(['小河'])
   // 模型把「最近 30 天」寫成 within 時，不能把更早的也算進來。
   reply = { content: JSON.stringify({ table: '訂單', filters: [{ field: '下單日', op: 'within', value: '30' }] }) }
   expect((await ask('最近 30 天的訂單', { clock: { today: '2026-12-28', timeZone: 'Asia/Taipei' } }, smart)).rows.map((r) => r.values['單號']).sort()).toEqual(['A2', 'A5'])
