@@ -91,7 +91,7 @@ const watching = people.map(async (p, i) => {
       if (before && before !== data) await measure('同事改了就更新', false, () => p.browser.send('POST', `/databases/${p.db}/tables/${encodeURIComponent('設備')}/query`, { match: 'all', filters: [], sorts: [], search: '', limit: 100, offset: 0 }))
     })
     const took = performance.now() - start
-    await sleep(Math.max(EVERY, Math.min(10_000, 10 * took)))
+    await sleep(Math.max(EVERY, Math.min(10_000, 5 * took)))
     arrived.add(performance.now() - start)
   }
 })

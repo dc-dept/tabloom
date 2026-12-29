@@ -70,9 +70,11 @@ export function useFresh(tables: string[], onChange: (what: keyof Freshness) => 
       }
       // 伺服器忙的時候回得慢，就問得少一點，不要讓它更忙。
       const quiet = !now || document.hidden || Date.now() - active > IDLE
-      timer = window.setTimeout(soon, Math.max(quiet ? EVERY : every, Math.min(EVERY, 10 * (performance.now() - start))))
+      timer = window.setTimeout(soon, Math.max(quiet ? EVERY : every, Math.min(EVERY, 5 * (performance.now() - start))))
     }
     const soon = () => { if (!asking && !away()) void look() }
+    // 自己要看的時候，正在等的那一次可能是改之前問的，所以重新問。
+    const again = () => { if (!away()) void look() }
     const seeing = () => { if (at && away()) leave(); else soon() }
     const leave = () => { clearTimeout(timer); setOthers([]); void api.leave(TAB).catch(() => {}) }
     // 移到別格時馬上說，但按著方向鍵一路移動時只說最後停的地方。
@@ -83,7 +85,7 @@ export function useFresh(tables: string[], onChange: (what: keyof Freshness) => 
     const stopMoves = at ? onMove(move) : undefined
     document.addEventListener('visibilitychange', seeing)
     wakers.add(soon)
-    for (const event of ['focus', LOOK_AGAIN]) addEventListener(event, soon)
+    for (const event of ['focus', LOOK_AGAIN]) addEventListener(event, again)
     if (at) addEventListener('pagehide', leave)
     return () => {
       stopped = true
@@ -92,7 +94,7 @@ export function useFresh(tables: string[], onChange: (what: keyof Freshness) => 
       stopMoves?.()
       document.removeEventListener('visibilitychange', seeing)
       wakers.delete(soon)
-      for (const event of ['focus', LOOK_AGAIN]) removeEventListener(event, soon)
+      for (const event of ['focus', LOOK_AGAIN]) removeEventListener(event, again)
       if (!at) return
       removeEventListener('pagehide', leave)
       present--

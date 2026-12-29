@@ -137,7 +137,7 @@ interface RowParams extends TableParams { id: string }
 /** 每把金鑰每分鐘最多查詢幾次。 */
 const KEY_LIMIT = 300
 /** 做完以後，有人看得到的表格、欄位或資料列可能不一樣的 API。 */
-const SIGHT = /\/(members|credentials)\b|\/(tables|fields|formulas|lookups|rollups|connect|disconnect|reconnect|split|undo|spread|unspread|cells|import)$|\/(tables\/:table|fields\/:field)$|^\/api\/databases\/:db$/
+const SIGHT = /\/(members|credentials|owner)\b|\/(tables|fields|formulas|lookups|rollups|connect|disconnect|reconnect|split|undo|spread|unspread|cells|import)$|\/(tables\/:table|fields\/:field)$|^\/api\/databases\/:db$/
 /** 違反規則的錯誤，可以再查出是哪一條、和哪一筆衝突。 */
 const CONFLICTS = ['23505', '23P01', '22000']
 /** 下載時對方多久沒有繼續收就中斷。 */
