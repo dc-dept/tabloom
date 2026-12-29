@@ -5,7 +5,7 @@ import { companions, ENDS, gapOf, runningOf, isMoney, lowOf, moneyIn, PICTURES, 
 
 /** 按下去會做的事，由表格的畫面執行。 */
 export type GainAction =
-  | { type: 'remind'; date?: string } | { type: 'layout'; kind: ViewKind; by?: string } | { type: 'group'; field: string; /** 還要看金額，所以真的分組。 */ sum?: boolean }
+  | { type: 'remind'; date?: string } | { type: 'layout'; kind: ViewKind; by?: string } | { type: 'group'; field: string; /** 還要看金額，所以真的分組。 */ sum?: boolean; /** 直接列出這個月每一類的合計，不用先做報告。 */ month?: { by: string; total: string } }
   | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'newForm' } | { type: 'gap'; formula: Formula } | { type: 'lowest'; by: string; price: string } | { type: 'check' } | { type: 'askPeople' } | { type: 'invite' } | { type: 'part'; field: Field } | { type: 'amount'; amount: Amount } | { type: 'only'; /** 只看這一欄空白的，照開始的日期排。 */ field: string; by: string } | { type: 'people'; /** 另外帶幾個人的那一欄。 */ field: string } | { type: 'latest'; /** 加在哪張表，看哪張表裡最晚的那一天；only 是只算哪一種。 */ to: string; from: string; link: string; date: string; only: { field: string; value: string } } | { type: 'sum'; /** 加在哪張表，把哪張表的加起來。 */ to: string; from: string; link: string }
 
 /** 維護這份資料之後能得到的一件事。 */
@@ -80,10 +80,13 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
   const owes = !each ? undefined : fields.flatMap((f) => { const to = f.kind === 'link' && !f.lookup ? tables.find((t) => t.name === f.linkTable) : undefined; return to?.can.alter && !to.fields.some((x) => x.rollup?.table === table.name && x.rollup.link === f.name) ? [{ to: to.name, link: f.name, money: each.name }] : [] })[0]
   const latest = [...tables.flatMap((t) => latestOf(t, table)), ...fields.flatMap((f) => { const to = f.kind === 'link' && !f.lookup ? tables.find((t) => t.name === f.linkTable) : undefined; return to ? latestOf(table, to) : [] })].slice(0, 2)
   const others = can.alter ? companions(fields) : undefined
+  /** 有收入也有支出的，最常問這個月哪一類花最多。 */
+  const spent = runningOf(fields) && money
   const run = can.alter && table.primaryKey && !fields.some((f) => f.formula?.running) ? runningOf(fields) : undefined
   const gap = can.alter && !fields.some((f) => f.formula?.steps.some((s) => s.op === '-')) ? gapOf(fields) : undefined
   return ([
     run && { text: '每一筆算出還剩多少', why: `照「${run.running!.by}」一筆一筆往下算：加上「${run.first}」、減去「${run.steps[0]!.field}」。之後補登或改金額，後面的也會跟著重算。`, field: run.first, action: { type: 'gap', formula: run } },
+    sort && spent && dates[0] && { text: `這個月每個「${sort.name}」的「${spent.name}」`, why: '直接列出來看，不會多存什麼；也能換成上個月或今年。', field: spent.name, action: { type: 'group', field: sort.name, month: { by: dates[0].name, total: spent.name } } },
     gap && { text: `算出差多少（${gap.real} − ${gap.booked}）`, why: '每一筆自動算好；還沒數到的先空著，不會算成少很多。', field: gap.real, action: { type: 'gap', formula: gap.formula } },
     compared && { text: `挑出每個「${compared.item.name}」最低的「${compared.price.name}」`, why: '最便宜的那幾筆會先幫你選好，不用一筆一筆比。先篩選過的話，只從篩出來的裡面挑。', field: compared.price.name, action: { type: 'lowest', by: compared.item.name, price: compared.price.name } },
     graded && { text: `看每個「${graded.name}」有幾筆`, why: '各等級幾家、幾人，一眼就看得出來。分數改了會跟著變。', field: graded.name, action: { type: 'group', field: graded.name } },

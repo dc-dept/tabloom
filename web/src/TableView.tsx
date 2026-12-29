@@ -100,6 +100,8 @@ const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 type Modal = { type: 'lowest'; by: string; price: string; limits: Field[] } | { type: 'hand'; field: Field; name: string; since?: string } | { type: 'part'; field: Field } | { type: 'copy' | 'merge'; rows: Row[] } | { type: 'plan'; into?: boolean } | { type: 'series' } | { type: 'spread'; start?: SpreadSuggestion; field?: Field } | { type: 'unspread'; field: Field } | { type: 'field'; field: Field | null; remove?: boolean; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean; /** 有明細時，畫這張表自己的。 */ own?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'bulk' | 'next'; rows: Row[]; field?: Field } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'print' } | { type: 'replace'; field?: Field; dropped?: string[] } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' }
 
 /** 剛好同時改到的不蓋掉，但要說出來。 */
+/** 哪一欄的合計、照哪個日期算哪段時間。 */
+type Month = { by: string; total: string; during: string }
 const leftOut = (skipped = 0) => (skipped ? `。其中 ${skipped} 筆剛被同事改過，沒有動` : '')
 
 export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** AI 想在這張表做、等我確認的。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; onMyAi: () => void; /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string, check?: boolean) => void }) {
@@ -839,12 +841,16 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   const further = filters.length === 0 || config.filters.some((f) => table.fields.find((x) => x.name === f.field)?.kind === 'checkbox') ? []
     : gains.filter(({ action: a }) => a.type === 'amount' || (a.type === 'lowest' && !once(a.by)) || (a.type === 'group' && !config.group && /負責|承辦|擔當|經辦|處理人|業務員/.test(a.field) && !config.filters.some((f) => f.field === a.field)))
   /** 只是想知道每一類幾筆，不必離開現在的畫面。 */
-  const [counts, setCounts] = useState<{ field: string; key: string; groups: Group[] } | null>(null)
+  const [counts, setCounts] = useState<{ field: string; key: string; groups: Group[]; month?: Month } | null>(null)
   const groupAll = (by: string) => { setSearch(''); change({ ...config, group: by, subgroup: undefined, folded: true }); setTool('group') }
-  const countBy = (by: string) => api.query(table.name, { ...JSON.parse(queryKey), group: by, subgroup: undefined, folded: true, toggled: undefined, totals: {}, offset: 0, limit: 500 }).then((p) => {
-    if (p.groups.length > 12) groupAll(by)
-    else setCounts({ field: by, key: `${queryKey} ${version}`, groups: p.groups })
-  }, fail)
+  const countBy = (by: string, month?: Month) => {
+    const asked = JSON.parse(queryKey)
+    return api.query(table.name, { ...asked, group: by, subgroup: undefined, folded: true, toggled: undefined, offset: 0, limit: 500, totals: month ? { [month.total]: 'sum' } : {},
+      ...(month?.during && { within: [...asked.within ?? [], { field: month.by, op: 'during', value: month.during }] }) }).then((p) => {
+      if (p.groups.length > 12 && !month) groupAll(by)
+      else setCounts({ field: by, key: `${queryKey} ${version}`, groups: p.groups, month })
+    }, fail)
+  }
   const gainsKey = `${db}/${table.name}`
   const [gainsHidden, setGainsHidden] = useState(() => gainsClosed(gainsKey))
   /** 攤開的欄位接著加下一個月；不動表格的結構，所以隨時可以拿掉。 */
@@ -871,7 +877,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     if (action.type === 'part') setModal({ type: 'part', field: action.field })
     else if (action.type === 'remind') setModal({ type: 'remind', date: action.date })
     else if (action.type === 'layout') setModal({ type: 'layout', kind: action.kind, by: action.by })
-    else if (action.type === 'group') void (action.sum ? groupAll(action.field) : countBy(action.field))
+    else if (action.type === 'group') void (action.month ? countBy(action.field, { ...action.month, during: '這個月' }) : action.sum ? groupAll(action.field) : countBy(action.field))
     else if (action.type === 'only') { setSearch(''); change({ ...config, filters: [{ field: action.field, op: 'empty' }], sorts: [{ field: action.by, desc: false }] }); setLasting(true) }
     else if (action.type === 'rules') setModal({ type: 'rules', field: action.field, kind: action.kind })
     else if (action.type === 'askPeople') setModal({ type: 'askPeople' })
@@ -891,7 +897,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       const run = action.formula.running
       let name = run ? '還剩多少' : '差異'
       while (table.fields.some((f) => f.name === name)) name += ' 2'
-      api.saveFormula(table.name, name, action.formula).then(async () => { await reload(); if (run) say(`已經加上「${name}」，照「${run.by}」一筆一筆往下算`, false); else say(`已經加上「${name}」，還沒有數量的先空著`, false, { text: '只看不一樣的，少最多的在前面', run: async () => { change({ ...config, match: 'all', filters: [...config.filters, { field: name, op: 'isNot', value: '0' }, { field: name, op: 'notEmpty' }], sorts: [{ field: name, desc: false }] }) } }) }, fail)
+      api.saveFormula(table.name, name, action.formula).then(async () => { await reload(); if (run) addUp(name); if (run) say(`已經加上「${name}」，照「${run.by}」一筆一筆往下算`, false); else say(`已經加上「${name}」，還沒有數量的先空著`, false, { text: '只看不一樣的，少最多的在前面', run: async () => { change({ ...config, match: 'all', filters: [...config.filters, { field: name, op: 'isNot', value: '0' }, { field: name, op: 'notEmpty' }], sorts: [{ field: name, desc: false }] }) } }) }, fail)
     } else if (action.type === 'people') {
       api.saveFormula(table.name, '總人數', { first: action.field, steps: [{ op: '+', number: '1' }] }).then(async () => {
         await reload()
@@ -1124,14 +1130,20 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         </section>
       )}
       {counts && counts.key === `${queryKey} ${version}` && !question && !layout && !isForm && (() => {
-        const field = table.fields.find((f) => f.name === counts.field)
-        return field && (
-          <section className="gains counts" role="status" aria-label={`每個「${field.name}」有幾筆`}>
-            <strong>每個「{field.name}」有幾筆</strong>
-            {counts.groups.map((g) => { const v = g.path[0] ?? null; return (
-              <button key={String(v)} title="只看這些" onClick={() => change({ ...config, match: 'all', filters: [...(config.match === 'all' ? config.filters : []), v === null ? { field: field.name, op: 'empty' } : { field: field.name, op: 'is', value: v }] })}>
-                {v === null ? '空白' : g.label ?? v} <b>{g.count.toLocaleString()}</b></button>) })}
-            <button className="link" onClick={() => groupAll(field.name)}>分組來看</button>
+        const field = table.fields.find((f) => f.name === counts.field), month = counts.month, total = month && table.fields.find((f) => f.name === month.total)
+        if (!field || (month && !total)) return null
+        const amount = (g: Group) => Number(g.totals[month!.total] ?? 0)
+        const list = month ? counts.groups.filter(amount).sort((a, b) => amount(b) - amount(a)).slice(0, 12) : counts.groups
+        const title = month ? `每個「${field.name}」的「${month.total}」` : `每個「${field.name}」有幾筆`
+        return (
+          <section className="gains counts" role="status" aria-label={title}>
+            {month && <select aria-label="看哪段時間" value={month.during} onChange={(e) => void countBy(field.name, { ...month, during: e.target.value })}>{['這個月', '上個月', '今年', '去年'].map((p) => <option key={p}>{p}</option>)}<option value="">全部</option></select>}
+            <strong>{title}</strong>
+            {list.length === 0 && <span className="hint">沒有資料</span>}
+            {list.map((g) => { const v = g.path[0] ?? null, during = month?.during ? [{ field: month.by, op: 'during' as const, value: month.during }] : []; return (
+              <button key={String(v)} title="只看這些" onClick={() => change({ ...config, match: 'all', filters: [...(config.match === 'all' ? config.filters : []), ...during, v === null ? { field: field.name, op: 'empty' } : { field: field.name, op: 'is', value: v }] })}>
+                {v === null ? '空白' : g.label ?? v} <b>{total ? totalText(total, 'sum', g.totals[total.name]) : g.count.toLocaleString()}</b></button>) })}
+            {!month && <button className="link" onClick={() => groupAll(field.name)}>分組來看</button>}
             <button className="icon" aria-label="收起" onClick={() => setCounts(null)}>✕</button>
           </section>)
       })()}

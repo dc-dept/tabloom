@@ -427,13 +427,13 @@ export function Grid({ narrow, brief, gains, onGain, table, fields, page, terms,
     const total = arrangement.totals?.[f.name]
     return (
       <td key={f.name} data-kind={f.kind} className={`total ${frozen(from + i)}`} style={place(from + i)}>
-        {total ? <><span className="hint">{totalLabel(total, f.kind)}</span> {totalText(f, total, totals?.[f.name])}</> : <span className="hint calc">＋ 合計</span>}
+        {total ? <><span className="hint">{totalLabel(total, f.kind, f)}</span> {totalText(f, total, totals?.[f.name])}</> : <span className="hint calc">＋ 合計</span>}
         <select aria-label={`「${f.name}」的合計`} value={total ?? ''} onChange={(e) => {
           const { [f.name]: _, ...rest } = arrangement.totals ?? {}
           onArrange({ totals: e.target.value ? { ...rest, [f.name]: e.target.value as Total } : rest })
         }}>
           <option value="">不顯示</option>
-          {totalsFor(f.kind).map((t) => <option key={t} value={t}>{totalLabel(t, f.kind)}</option>)}
+          {totalsFor(f.kind).map((t) => <option key={t} value={t}>{totalLabel(t, f.kind, f)}</option>)}
         </select>
       </td>
     )

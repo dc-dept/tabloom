@@ -271,7 +271,9 @@ const levelsOf = (cat: Catalog, table: Table, q: Pick<RowQuery, 'group' | 'subgr
 function totalSql(cat: Catalog, table: Table, f: Field, total: Total) {
   const col = f.kind === 'multi' ? `array_to_string(${valueExpr(cat, table, f)}, ',')` : valueExpr(cat, table, f)
   switch (total) {
-    case 'sum': return `sum(${col})::text`
+    case 'sum':
+      if (f.formula?.running) return `(array_agg(${col} order by ${valueExpr(cat, table, cat.field(table, f.formula.running.by))} desc, r.${quote(table.primaryKey!)} desc) filter (where ${col} is not null))[1]::text`
+      return `sum(${col})::text`
     case 'avg': return `trim_scale(round(avg(${col})::numeric, 2))::text`
     case 'min': case 'max': return f.kind === 'datetime' ? `to_json(${total}(${col})) #>> '{}'` : `${total}(${col})::text`
     case 'checked': return `(count(*) filter (where ${col}))::text`

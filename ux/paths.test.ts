@@ -5214,14 +5214,15 @@ test('零用金：每一筆算出還剩多少，補登前面的一筆，後面�
     if (process.env.SHOT) await page.waitForTimeout(1500).then(() => page.screenshot({ path: `${process.env.SHOT}-late.png` }))
     await page.locator('tbody tr').nth(17).getByText('480', { exact: true }).waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-left.png` })
+    await page.locator('td.total', { hasText: '最後是 4,932' }).waitFor()
+    await page.getByRole('button', { name: '這個月每個「類別」的「支出」' }).click()
+    await page.getByRole('status', { name: '每個「類別」的「支出」' }).getByRole('button', { name: '交通 4,265' }).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-month.png` })
+    await page.getByRole('button', { name: '收起' }).click()
     await page.getByRole('button', { name: '每個月的報告不用重做' }).click()
     await page.getByText('每月支出').first().waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-spend.png` })
   } finally { await page.context().close(); await world.close() }
-})
-    await page.context().close()
-    await world.close()
-  }
 })
 
 test('貼上「實際數量」：放在新欄位，帳面數量不會被蓋掉', { timeout: 60_000 }, async () => {
