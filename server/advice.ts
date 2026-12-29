@@ -75,6 +75,8 @@ export class AdviceBook {
   }
 }
 
+const said = (e: FieldEdit, v: CellValue) => (v === null ? null : e.labels[String(v)] ?? v)
+
 /** 給 AI 看的清單：哪一項、為什麼可疑、平常是什麼樣子，以及那幾筆的內容。 */
 export function todoList(link: Reader['link'], found: { table: Table; suspects: Suspect[] }[], advised: ReadonlySet<string>) {
   const all = found.flatMap(({ table, suspects }) => suspects.flatMap((s) => s.items.map((item) => ({ table, s, item }))))
@@ -84,7 +86,8 @@ export function todoList(link: Reader['link'], found: { table: Table; suspects: 
     return {
       item: item.key.slice(0, SHORT), table: table.name, field: s.field, problem: `${what}。${why}${detail && `${detail}。`}`,
       ...(s.other && { otherField: s.other }), ...(usual && s.kind !== 'shape' && { usual }),
-      ...(item.from !== undefined && { now: item.from, rowsWithThis: item.ids.length }), ...(item.fix && { tabloomGuess: item.fix.value }),
+      ...(item.from !== undefined && { now: item.from, rowsWithThis: item.ids.length }), ...(item.fix && { tabloomGuess: item.fix.label ?? item.fix.value }),
+      ...(item.past && { recentChanges: item.past.map((p) => ({ before: said(p, p.before), after: said(p, p.after), at: p.at, by: p.by })) }),
       rows: item.rows.map((r) => record(table, table.fields, r, link)),
     }
   })
@@ -138,11 +141,12 @@ export async function readAdvice(tx: pg.PoolClient, cat: Catalog, table: Table, 
     if (a.value === undefined || a.value === null || a.value === '') throw new UserError(`${at}要寫 value：改成什麼。看不出來就改用 ask。`)
     const row = s.kind === 'repeat' ? a.id : item.ids[0]
     if (!row || !item.ids.includes(row)) throw new UserError(`${at}有好幾筆，要用 id 說明改的是哪一筆。`)
-    // 寫法統一看其他筆就知道；其他的要說得出是從哪一筆看到的，不然就是猜的。
-    if (!see.length && s.kind !== 'spelling' && s.kind !== 'shape') throw new UserError(`${at}要用 see 寫出依據在哪一筆。找不到依據就不要猜，改用 ask，寫出要問什麼。`)
     const [read] = await readItems(tx, cat, table, 'update', [{ id: row, values: [{ field, value: a.value }] }])
     if (!read) throw new UserError(`${at}建議的內容和現在一樣。沒有錯的話請用 right。`)
     const value = read.values[field] ?? null, f = cat.field(table, field)
+    // 寫法統一看其他筆就知道，改回原本的看修改紀錄就知道；其他的要說得出是從哪一筆看到的，不然就是猜的。
+    const undoes = !!item.past && value === item.fix?.value
+    if (!see.length && s.kind !== 'spelling' && s.kind !== 'shape' && !undoes) throw new UserError(`${at}要用 see 寫出依據在哪一筆。找不到依據就不要猜，改用 ask，寫出要問什麼。`)
     const unseen = see.length > 0 && s.kind !== 'shape' && s.kind !== 'spelling' && !appears(f, value, String(a.value), see.flatMap((x) => rows.get(`${x.table}\n${x.id}`)!.texts))
     const code = codeField(table)?.name ?? table.labelField, own = code && item.rows.find((r) => r.id === row)?.values[code]
     const stray = own ? otherCode(String(own), value, see.filter((x) => x.table !== table.name).flatMap((x) => rows.get(`${x.table}\n${x.id}`)!.texts)) : undefined

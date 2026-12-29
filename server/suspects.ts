@@ -1,8 +1,10 @@
 import { createHmac, hkdfSync } from 'node:crypto'
-import type { CellValue, Field, Suspect, SuspectItem, Table } from '../shared/types.ts'
+import type { CellValue, Field, Row, Suspect, SuspectItem, Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
+import type { RowHistory } from './history.ts'
 import { getRows, Params, valueExpr } from './rows.ts'
+import { slips, WINDOW_DAYS } from './slips.ts'
 import { soundsLike } from './sounds.ts'
 import { tableOid } from './trash.ts'
 
@@ -72,8 +74,10 @@ type Rule = { kind: Suspect['kind']; field: Field; other?: Field; when: (p: Para
 export class Suspects {
   readonly #db: Db
   readonly #key: Buffer
-  constructor(db: Db, secret: string) {
+  readonly #history: RowHistory
+  constructor(db: Db, secret: string, history: RowHistory) {
     this.#db = db
+    this.#history = history
     this.#key = Buffer.from(hkdfSync('sha256', secret, '', 'tabloom suspects', 32))
   }
 
@@ -167,7 +171,33 @@ export class Suspects {
         add({ kind: 'spelling', field: f.name }, items)
       }
     }
+    await this.#slips(target, cat, table, database, { n, fields, seen, rules, found, add })
     return found
+  }
+
+  /** 只看內容看不出來、要看怎麼改的才知道的。已經因為別的原因列出來的不再說一次。 */
+  async #slips(target: Db, cat: Catalog, table: Table, database: string, { n, fields, seen, rules, found, add }: {
+    n: number; fields: Field[]; seen: Map<Field, (string | number | null)[]>; rules: Rule[]; found: Suspect[]; add: (s: Omit<Suspect, 'total' | 'items'>, items: SuspectItem[]) => void
+  }) {
+    const spans = await this.#history.lately(target, cat, table, database, WINDOW_DAYS)
+    if (!spans.length) return
+    const rows = new Map((await getRows(target, cat, table, spans.map((s) => s.row))).map((r): [string, Row] => [r.id!, r]))
+    const blank = (f: Field) => { const all = seen.get(f)!; return all.length ? all.filter((v) => v === null).length / all.length : 1 }
+    const usual = (f: Field, row: Row, value: CellValue) => rules.find((r) => r.kind === 'number' && r.field === f)?.item?.({ ...row.values, [f.name]: value }).usual
+    // 清空的說得出原本是什麼，比「沒有填」清楚，所以留著它，拿掉另一個。
+    const listed = new Set(found.flatMap((s) => s.kind === 'blank' ? [] : s.items.flatMap((i) => i.ids.map((id) => JSON.stringify([s.field, id])))))
+    for (const { kind, field, items } of slips({ n, fields, spans, rows, blank, usual, now: Date.now() })) {
+      add({ kind, field: field.name }, items.filter((i) => kind === 'tug' || !listed.has(JSON.stringify([field.name, i.row.id]))).slice(0, MOST).map(({ row, past }) => {
+        const id = row.id!, now = row.values[field.name] ?? null, first = past[0]
+        // 清空、漏填的代號和「沒有填」相同，標過「這是對的」就都不再提。
+        const key = kind === 'missing' || kind === 'cleared' ? this.#sign(database, 'blank', field.name, undefined, id, now, undefined) : this.#sign(database, kind, field.name, id, first!.before, past.map((p) => [p.after, p.at]))
+        const back = kind === 'cleared' || kind === 'zeros' ? String(first!.before) : null, label = back === null ? undefined : first!.labels[back]
+        return { key, rows: [row], ids: [id], ...(past.length && { past }), ...(back !== null && { fix: { field: field.name, value: back, sure: kind === 'cleared', ...(label && { label }) } }) }
+      }))
+    }
+    const told = new Set(found.flatMap((s) => (s.kind === 'cleared' || s.kind === 'missing' ? s.items.map((i) => i.key) : [])))
+    for (const s of found) if (s.kind === 'blank') { s.items = s.items.filter((i) => !told.has(i.key)); s.total = s.items.length }
+    found.splice(0, found.length, ...found.filter((s) => s.items.length))
   }
 
   /** 從抽樣看出這一欄平常是什麼樣子。 */

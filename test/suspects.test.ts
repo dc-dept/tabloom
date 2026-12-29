@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import type { News, Pin, ShelfItem, Suspect } from '../shared/types.ts'
+import type { News, Pin, ShelfItem, Suspect, Week } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/roles.ts'
+import { tug, zeros } from '../server/slips.ts'
 import { fit, spellings, typo } from '../server/suspects.ts'
 
 const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'
@@ -124,4 +125,83 @@ test('釘選只有本人看得到，內容用本人的權限現讀', async () =>
   expect(got.recent.map((p) => p.row.id)).toEqual(['5', '4'])
   await call('PUT', at, { ...pin, on: false }, reader)
   expect((await shelf([], reader)).pins).toEqual([])
+})
+
+test('從怎麼改的看出改錯的：清空、差一個零、兩個人改來改去、新增時漏填；平常就會這樣改的不說', async () => {
+  const at = `/databases/${db}/tables`
+  await call('POST', at, { name: '料號', fields: [{ name: '編號', kind: 'text' }, { name: '單價', kind: 'number' }, { name: '窗口', kind: 'text' }, { name: '版本', kind: 'text' }, { name: '歸還日', kind: 'date' }, { name: '狀態', kind: 'select', options: ['在庫', '借出'] }, { name: '設備', kind: 'link', linkTable: '設備' }] })
+  await pool.query(`insert into ${SCHEMA}.料號 (編號, 單價, 窗口, 版本, 歸還日, 狀態, 設備) select 'P-' || lpad(i::text, 4, '0'), 1000 + i * 40, '窗口' || i % 5, 'v' || i, date '2026-01-01' + i, '在庫', i from generate_series(1, 200) i`)
+  const change = (id: number | string, values: object, cookie = owner) => call('POST', `${at}/料號/changes`, { update: [{ id: String(id), values }] }, cookie)
+  await change(1, { 窗口: null })
+  await change(2, { 設備: null }, editor)
+  await change(3, { 單價: '11200' })                            // 1120，沒有超出整欄的範圍，只有怎麼改的看得出來
+  await change(4, { 版本: 'A1' }); await change(4, { 版本: 'B2' }, editor); await change(4, { 版本: 'A1' })
+  await change(5, { 窗口: null }); await change(5, { 窗口: '窗口0' })   // 清掉又填回
+  await change(6, { 單價: '1300' })                             // 一般的調價
+  for (const id of [11, 12, 13]) { await change(id, { 狀態: '借出' }); await change(id, { 狀態: '在庫' }, editor); await change(id, { 狀態: '借出' }) }
+  const add = async (values: object) => (await call('POST', `${at}/料號/rows`, { values })).id as string
+  const full = { 單價: '2000', 窗口: '窗口1', 狀態: '在庫', 設備: '7' }
+  for (const i of [1, 2, 3]) await add({ ...full, 編號: `P-030${i}`, 版本: `n${i}` })
+  const lacks = await add({ 編號: 'P-0304', 單價: '2000', 版本: 'n4', 狀態: '在庫', 設備: '7' })
+  const slip = async (cookie = owner) => { const b = brief(await suspects('料號', cookie)); return Object.fromEntries(Object.entries(b).filter(([k]) => /cleared|zeros|tug|missing/.test(k))) }
+  // 剛新增的可能還沒填完，隔天才說。
+  expect(await slip()).toEqual({ 'cleared 窗口': [['1', '窗口1']], 'cleared 設備': [['2', '2']], 'zeros 單價': [['3', '1120']], 'tug 版本': [['4', null]] })
+  await pool.query(`update tabloom.history set at = at - interval '2 days' where action = 'insert'`)
+  const list = await suspects('料號')
+  expect([...list.flatMap((s) => (s.field === '窗口' ? s.items.flatMap((i) => i.ids) : []))].toSorted()).toEqual(['1', lacks].toSorted())
+  expect(list.find((s) => s.kind === 'cleared' && s.field === '設備')!.items[0]).toMatchObject({ fix: { label: 'EQ-00002' }, past: [{ before: '2', after: null, by: 'editor@example.com' }] })
+  expect(list.find((s) => s.kind === 'tug')!.items[0]!.past!.map((p) => p.after)).toEqual(['A1', 'B2', 'A1'])
+
+  // 標成對的就不再說；直接在資料庫補好的也不說。
+  await call('POST', `${at}/料號/settle`, { keys: [list.find((s) => s.kind === 'tug')!.items[0]!.key] })
+  await pool.query(`update ${SCHEMA}.料號 set 窗口 = '窗口9' where id = 1`)
+  const left = await slip()
+  expect([left['tug 版本'], left['cleared 窗口'], left['zeros 單價']]).toEqual([undefined, undefined, [['3', '1120']]])
+  // 過了兩週就不再提。
+  await pool.query(`update tabloom.history set at = at - interval '20 days'`)
+  expect(await slip()).toEqual({})
+  await pool.query(`update tabloom.history set at = at + interval '20 days'`)
+})
+
+test('差一個零、改來改去的判斷', () => {
+  expect([zeros('1200', '12000'), zeros('12000', '1200'), zeros('10', '100'), zeros('500', '1200'), zeros(null, '10'), zeros('0', '1000'), zeros('120.5', '1205')]).toEqual([true, true, false, false, false, false, true])
+  const say = (...list: [string, string][]) => tug(list.map(([by, after]) => ({ by, after })))
+  expect([say(['甲', 'A'], ['乙', 'B'], ['甲', 'A']), say(['甲', 'A'], ['乙', 'B']), say(['甲', 'A'], ['甲', 'B'], ['甲', 'A']), say(['甲', 'A'], ['乙', 'B'], ['甲', 'C'])]).toEqual([true, false, false, false])
+})
+
+test('每週整理：上週每張表新增、修改、刪除了什麼，只列能修改也看得到的；看過就記住', async () => {
+  const at = `/databases/${db}`, ask = (cookie = owner, more: object = {}) => call<Week>('POST', `${at}/weekly`, { clock: { today: '2026-06-17', timeZone: 'Asia/Taipei' }, ago: 0, ...more }, cookie)
+  await call('POST', `${at}/tables`, { name: '通報', fields: [{ name: '事項', kind: 'text' }, { name: '單位', kind: 'text' }, { name: '負責', kind: 'text' }] })
+  const rows = `${at}/tables/通報/rows`, change = (body: object, cookie = owner) => call('POST', `${at}/tables/通報/changes`, body, cookie)
+  const [a, b, c] = [(await call('POST', rows, { values: { 事項: '漏水', 單位: '總務', 負責: '甲' } })).id, (await call('POST', rows, { values: { 事項: '跳電', 單位: '研發', 負責: '乙' } })).id, (await call('POST', rows, { values: { 事項: '門鎖', 單位: '總務', 負責: '丙' } })).id]
+  // 這三筆是更早就有的；其他的改在上週，2026-06-08 到 06-14。
+  const move = (when: string) => pool.query(`update tabloom.history set at = $1 where at > now() - interval '1 hour' and table_oid = '${SCHEMA}.通報'::regclass::oid`, [when])
+  await move('2026-06-01T00:00:00Z')
+  await change({ update: [{ id: a, values: { 負責: '丁' } }] }, editor); await change({ update: [{ id: a, values: { 負責: '戊' } }] })
+  await change({ update: [{ id: b, values: { 負責: '己' } }] }); await change({ update: [{ id: b, values: { 負責: '乙' } }] })
+  await change({ remove: [c] })
+  const added = (await call('POST', rows, { values: { 事項: '燈管', 單位: '研發' } }, editor)).id
+  // 臺北的星期一凌晨，在格林威治還是星期日。
+  await move('2026-06-07T17:00:00Z')
+  await change({ update: [{ id: b, values: { 負責: '這週的' } }] })
+  await move('2026-06-14T17:00:00Z')
+
+  const week = await ask()
+  expect(week).toMatchObject({ from: '2026-06-08', to: '2026-06-14', seen: false })
+  expect(week.tables).toEqual([{ table: '通報', added: 1, names: [{ row: added, name: '燈管' }], changed: 1, removed: 1, people: expect.arrayContaining(['owner@example.com', 'editor@example.com']), fields: [{ field: '負責', rows: 1 }],
+    edits: [expect.objectContaining({ row: a, name: '漏水', field: '負責', before: '甲', after: '戊', by: 'owner@example.com' })] }])
+  expect((await ask(owner, { ago: 1 })).tables[0]).toMatchObject({ added: 2, changed: 0 })
+  expect((await ask(reader)).tables).toEqual([])
+
+  const id = (await call('GET', `${at}/members`)).members.find((m: { email: string }) => m.email === 'editor@example.com').userId
+  await call('PUT', `${at}/members/${id}/limits/通報`, { match: 'all', filters: [{ field: '單位', op: 'is', value: '研發' }] })
+  // 只看得到一部分的人，不會知道別的被改過或刪除過。
+  expect((await ask(editor)).tables).toEqual([expect.objectContaining({ added: 1, changed: 0, removed: 0, edits: [], people: ['editor@example.com'] })])
+
+  expect((await ask(owner, { unseen: true })).tables).toHaveLength(1)
+  await call('POST', `${at}/weekly/seen`, { today: '2026-06-17', timeZone: 'Asia/Taipei' })
+  expect(await ask(owner, { unseen: true })).toMatchObject({ seen: true, tables: [] })
+  expect((await ask()).tables).toHaveLength(1)
+  expect(await ask(editor)).toMatchObject({ seen: false })
+  expect(await ask(owner, { clock: { today: '2026-06-22', timeZone: 'Asia/Taipei' }, unseen: true })).toMatchObject({ from: '2026-06-15', seen: false, tables: [{ changed: 1 }] })
 })
