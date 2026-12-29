@@ -113,6 +113,8 @@ export async function ensureSettings(db: Db) {
       used_at timestamptz
     );
     create index if not exists keys_database on tabloom.keys (database_id);
+    -- 每張表看得到哪幾筆、哪幾欄，格式和 limits.config 相同。
+    alter table tabloom.keys add column if not exists limits jsonb not null default '{}';
     -- 個人金鑰：用本人的資料庫帳號連線，所以能做的不會超過本人；離開資料庫時跟著刪除。tables 是表格的編號，改名後不變。
     create table if not exists tabloom.member_keys (
       id bigint generated always as identity primary key,
@@ -158,6 +160,16 @@ export async function ensureSettings(db: Db) {
       config jsonb not null,
       primary key (database_id, user_id, table_name),
       foreign key (database_id, user_id) references tabloom.members (database_id, user_id) on delete cascade
+    );
+    -- 移除的同事、金鑰不再開放的表格原本的限制；加回來時沿用。who 是使用者的編號，或 key: 加上金鑰的編號。
+    create table if not exists tabloom.past_limits (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      who text not null,
+      table_oid bigint not null,
+      table_name text not null,
+      config jsonb not null,
+      snapshot jsonb,
+      primary key (database_id, who, table_oid)
     );
     -- 能建立新表的同事可以調整哪些表格。表格由管理者的帳號擁有；記下編號，刪除後再建立同名的表格不會沿用。
     create table if not exists tabloom.managers (

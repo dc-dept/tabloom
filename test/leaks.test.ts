@@ -24,7 +24,16 @@ const ids: Record<string, string> = {}
 
 /** 受限制的人：訂單只看得到業務的、客戶只看得到一般的、看不到薪資。 */
 const LIMITED = { lview: 'view', ledit: 'edit', lcreate: 'create' } as const
-const MEMBERS = { ...LIMITED, fview: 'view', fedit: 'edit' } as const
+/** 每一筆都看得到，但有幾欄看不到或被遮住的人。 */
+const COVERED = { hedit: 'edit', hcreate: 'create' } as const
+const COLUMNS = {
+  訂單: { 備註: 'hide', 金額: 'mask', 成本: 'hide' },
+  客戶: { 電話: 'hide' },
+  薪資: { 名稱: 'mask', 金額: 'hide', 職稱: 'hide' },
+}
+/** 藏起來的欄位名稱，以及藏起來或遮住的內容。 */
+const COVERED_SECRET = /密備註|密P|密職|密02|密三|9876|7777|8888|電話|職稱|成本|毛利|薪合計/
+const MEMBERS = { ...LIMITED, fview: 'view', fedit: 'edit', ...COVERED } as const
 /** 登入了但不是成員、已經被移除、用自己的帳號但還沒設定。 */
 const OUTSIDERS = ['stranger', 'gone', 'pending'] as const
 
@@ -135,6 +144,7 @@ async function build() {
     await limit('客戶', { filters: [{ field: '等級', op: 'is', value: '一般' }] })
     await limit('薪資', { hidden: true })
   }
+  for (const who of Object.keys(COVERED)) for (const [name, columns] of Object.entries(COLUMNS)) await ok('PUT', url('members', ids[who]!, 'limits', name), { match: 'all', filters: [], columns })
   await ok('DELETE', url('members', ids.gone!))
   at.token = (await ok('POST', url('keys'), { name: '客服的 AI', tables: ['訂單', '活動'] })).token
   at.key = (await ok('GET', url('keys')))[0].id
@@ -218,6 +228,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/accounts/:id/password': () => [[['1']]],
   'DELETE /api/databases/:db/accounts/:id': () => [[['1']]],
   'GET /api/databases/:db/keys': () => [[[]]],
+  'POST /api/databases/:db/keys/preview/:table': () => each(TABLES, (t) => [[[t], limitBody], [[t], { match: 'all', filters: [{ field: '名稱', op: 'contains', value: '密' }] }]]),
   'POST /api/databases/:db/keys': () => each(TABLES, (t) => [[[], { name: 'x', tables: [t] }]]),
   'PUT /api/databases/:db/keys/:id': () => [[[at.key!], { tables: ['薪資'] }]],
   'POST /api/databases/:db/keys/:id/token': () => [[[at.key!], {}]],
@@ -466,6 +477,55 @@ test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內
   expect.soft(changes.found).toEqual([])
   if (who !== 'lview') expect(changes.allowed.length).toBeGreaterThan(5)
   expect(await guarded(who)).toEqual(before)
+}, LONG)
+
+/** 有幾欄看不到的人：那幾欄不能變，表格與權限也不能變。 */
+async function guardedColumns() {
+  const all = async (sql: string, params: unknown[] = []) => (await pool.query(sql, params)).rows
+  const s = SCHEMA
+  const tables = Object.keys(COLUMNS)
+  return {
+    訂單: await all(`select id, "備註", "金額", "成本", "毛利" from ${s}."訂單" where id = any($1) order by id`, [[at.A, at.B, at.密C]]),
+    客戶: await all(`select id, "電話" from ${s}."客戶" where id = any($1) order by id`, [[at.甲, at.乙, at.密客]]),
+    薪資: await all(`select id, "名稱", "金額", "職稱" from ${s}."薪資" where id <= $1 order by id`, [at.薪資]),
+    acl: await all(`select relname, attname, relacl::text, attacl::text, format_type(atttypid, atttypmod) from pg_attribute join pg_class c on c.oid = attrelid where relnamespace = $1::regnamespace and relname = any($2) and attnum > 0 order by 1, attnum`, [s, tables]),
+    limits: await all('select * from tabloom.limits where database_id = $1 order by user_id, table_name', [db]),
+    keys: await all('select id, name, token_hash, username, limits from tabloom.keys where database_id = $1 order by 1', [db]),
+    members: await all('select user_id, username, access from tabloom.members where database_id = $1 order by 1', [db]),
+  }
+}
+test.each(Object.keys(COVERED))('%s：看不到、也改不了藏起來與遮住的欄位', async (who) => {
+  await build()
+  await ok('PUT', url('tables', '訂單', 'notes'), { fields: { 成本: '密備註' } })
+  await ok('POST', url('tables', '訂單', 'import'), { fields: ['名稱', '備註'], rows: [['B', '密三']], file: '更新.xlsx', check: false, ...zone, match: '名稱' })
+  await ok('POST', url('tables', '薪資', 'import'), { fields: ['名稱', '金額'], rows: [['密P7', '9876']], file: '薪水.xlsx', check: false, ...zone })
+  batches = (await pool.query(`select id::text from tabloom.history where action = 'import'`)).rows.map((r) => r.id)
+  const before = await guardedColumns()
+  const reads = await sweep(who, COVERED_SECRET, isRead)
+  expect.soft(reads.found).toEqual([])
+  expect(reads.allowed.length).toBeGreaterThan(50)
+  expect.soft(await guardedColumns()).toEqual(before)
+  const changes = await sweep(who, COVERED_SECRET, (r) => !isRead(r))
+  expect.soft(changes.found).toEqual([])
+  expect(changes.allowed.length).toBeGreaterThan(5)
+  expect(await guardedColumns()).toEqual(before)
+}, LONG)
+
+test('hedit 直接連資料庫：藏起來與遮住的欄位讀不到，也改不到', async () => {
+  await build()
+  await pool.query('analyze')
+  const { direct } = await login('hedit')
+  try {
+    const { rows } = await direct.query(`select format('%I.%I', nspname, relname) as ref, quote_ident(attname) as name from pg_attribute join pg_class c on c.oid = attrelid join pg_namespace n on n.oid = relnamespace where relkind in ('r', 'v', 'm') and attnum > 0 and not attisdropped and (nspname = '${SCHEMA}' or relname in ('pg_stats', 'pg_stats_ext', 'pg_stats_ext_exprs'))`)
+    let read = 0
+    for (const { ref, name } of rows) {
+      const result = await direct.query(`select ${name}::text as v from ${ref}`).catch(() => null)
+      if (!result) continue
+      read++
+      expect.soft([ref, name, result.rows.find((x) => (ref.startsWith(SCHEMA) ? /密備註|密P|密職|密02|9876|7777|8888/ : /密備註|密P|密職|密02/).test(x.v ?? ''))?.v]).toEqual([ref, name, undefined])
+    }
+    expect(read).toBeGreaterThan(30)
+  } finally { await direct.end() }
 }, LONG)
 
 test('fview：看得到全部，但什麼都不能改', async () => {

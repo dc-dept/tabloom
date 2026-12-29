@@ -204,7 +204,7 @@ export async function spreadTable(tx: pg.PoolClient, cat: Catalog, table: Table,
     const now = await Catalog.load(tx, cat.schema, cat.meta)
     // 看不到寬表的人，也看不到明細表。
     for (const member of hidden) await limitDetails(tx, now, now.table(table.name), member)
-    const { rows } = await tx.query<{ role: string }>(`select k as role from unnest($1::name[]) k where has_table_privilege(k, $2::regclass, 'select')`, [roles, to])
+    const { rows } = await tx.query<{ role: string }>(`select k as role from unnest($1::name[]) k where has_any_column_privilege(k, $2::regclass, 'select')`, [roles, to])
     for (const { role } of rows) await shareCells(tx, now, role, now.table(table.name), new Set())
   }
   // 這幾欄現在排在最後，所以記下原本的順序。
