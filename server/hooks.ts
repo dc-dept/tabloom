@@ -25,6 +25,10 @@ export function isPublic(address: string) {
   return v === 4 ? !PRIVATE.check(address, 'ipv4') : v === 6 && PUBLIC6.check(address, 'ipv6') && !PRIVATE.check(address, 'ipv6')
 }
 
+export const HANDED = '設定的人已經不是管理者。要繼續通知其他系統，請管理者打開它再儲存一次。'
+/** 交接給別人之後，還沒送的也先停下來，等新的管理者儲存；網址是前一位設的。 */
+const READY = `a.active and exists (select from tabloom.databases d where d.id = a.database_id and d.owner_id = a.user_id) and s.state = 'waiting' and s.next_at <= now()`
+
 const TIMEOUT = 10_000
 /** 沒送到時，隔多久再試；都試過就停下來，等人按「重送」。 */
 const PAUSES = [1, 5, 30, 120, 720]
@@ -152,7 +156,7 @@ export class Hooks {
 
   /** 每分鐘執行一次，送出輪到的。 */
   async tick() {
-    const { rows } = await this.#db.query<{ id: string }>(`select distinct s.automation_id::text as id from tabloom.hook_sends s join tabloom.automations a on a.id = s.automation_id where a.active and s.state = 'waiting' and s.next_at <= now()`)
+    const { rows } = await this.#db.query<{ id: string }>(`select distinct s.automation_id::text as id from tabloom.hook_sends s join tabloom.automations a on a.id = s.automation_id where ${READY}`)
     for (const { id } of rows) this.#start(id)
   }
 
@@ -165,7 +169,7 @@ export class Hooks {
       const { rows: [r] } = await this.#db.query<{ id: string; body: Buffer; tries: number }>(
         `update tabloom.hook_sends set tries = tries + 1, next_at = now() + interval '1 minute' where id = (
            select s.id from tabloom.hook_sends s join tabloom.automations a on a.id = s.automation_id
-            where s.automation_id = $1 and a.active and s.state = 'waiting' and s.next_at <= now() order by s.seq limit 1 for update of s skip locked)
+            where s.automation_id = $1 and ${READY} order by s.seq limit 1 for update of s skip locked)
          returning id::text, body, tries`, [automation])
       if (!r) return
       const status = await this.#deliver(automation, r.id, () => this.#secrets.decrypt(r.body, r.id))
@@ -202,11 +206,13 @@ export class Hooks {
 
   /** 把沒送到的再送一次；用同一個編號，對方才分得出是不是收過。 */
   async retry(automation: string) {
+    const { rowCount } = await this.#db.query('select from tabloom.automations a join tabloom.databases d on d.id = a.database_id and d.owner_id = a.user_id where a.id = $1', [automation])
+    if (!rowCount) throw new UserError(HANDED, 409)
     await this.#db.query(`update tabloom.hook_sends set state = 'waiting', tries = 0, next_at = now() where automation_id = $1 and state = 'failed' and body is not null`, [automation])
     this.#start(automation)
   }
 
   async purge() {
-    await this.#db.query(`delete from tabloom.hook_sends where state <> 'waiting' and at < now() - interval '30 days'`)
+    await this.#db.query(`delete from tabloom.hook_sends where at < now() - interval '30 days'`)
   }
 }

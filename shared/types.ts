@@ -1162,7 +1162,8 @@ export interface Automation {
   id: string; name: string; config: AutomationConfig | null; active: boolean
   /** 用誰的權限做；已經離開的是 null。 */
   by: string | null
-  last: { at: string; made: number; told: number; sent?: number; note?: string } | null
+  /** 看不到新增到哪裡的人，沒有 made。 */
+  last: { at: string; made?: number; told: number; sent?: number; note?: string } | null
   error: string | null
   /** 要通知其他系統的，有幾筆沒送到。 */
   unsent?: number
