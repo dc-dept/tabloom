@@ -834,7 +834,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   // 篩選之後才最需要的：先篩交期再挑最便宜的；篩出還沒結案的，再看誰手上最多。
   const once = (by: string) => !!page && total <= page.rows.length && new Set(page.rows.map((r) => JSON.stringify(r.values[by]))).size === page.rows.length
   const further = filters.length === 0 || config.filters.some((f) => table.fields.find((x) => x.name === f.field)?.kind === 'checkbox') ? []
-    : gains.filter(({ action: a }) => (a.type === 'lowest' && !once(a.by)) || (a.type === 'group' && !config.group && /負責|承辦|擔當|經辦|處理人|業務員/.test(a.field) && !config.filters.some((f) => f.field === a.field)))
+    : gains.filter(({ action: a }) => a.type === 'amount' || (a.type === 'lowest' && !once(a.by)) || (a.type === 'group' && !config.group && /負責|承辦|擔當|經辦|處理人|業務員/.test(a.field) && !config.filters.some((f) => f.field === a.field)))
   const gainsKey = `${db}/${table.name}`
   const [gainsHidden, setGainsHidden] = useState(() => gainsClosed(gainsKey))
   /** 攤開的欄位接著加下一個月；不動表格的結構，所以隨時可以拿掉。 */

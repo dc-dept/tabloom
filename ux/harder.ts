@@ -218,7 +218,49 @@ const claimOpen = gripes.filter((c) => c[4] === '處理中'), claimDays = (c: st
 const slow = gripes.filter((c) => c[5] && claimDays(c) > 14).length
 const closing = claimOpen[1]!
 
+// 搬座位：A 區整批搬到 C 區，有人只換位子、分機沒寫，還有一個新位子早就有人坐。
+const seatFolk = Array.from({ length: 36 }, (_, i) => [`${['方', '江', '彭', '余', '曾', '潘'][i % 6]}${['立言', '若華', '承恩', '思妤', '偉倫', '嘉玲'][Math.floor(i / 6)]}`, ['研發部', '品保部', '業務部', '總務部'][(i * 5 + Math.floor(i / 4)) % 4]!, `${'ABC'[Math.floor(i / 14)]}-${String((i % 14) + 1).padStart(2, '0')}`, String(3101 + i * 2)])
+const seatMoves = [0, 2, 3, 5, 6, 8, 9, 11, 12, 13].map((n, i) => [seatFolk[n]![0]!, i === 6 ? 'B-05' : `C-${String(i + 21)}`, i % 3 === 1 ? '' : String(5201 + i)])
+const seatClash = seatMoves[6]!, seatTaken = seatFolk.find((f) => f[2] === 'B-05')!
+// 實際數過的數量：有的沒數到，有一個品號帳上沒有。
+const binStock = Array.from({ length: 28 }, (_, i) => [`P-${String(1010 + i * 7)}`, `${['軸承', '皮帶', '油封', '濾芯', '墊片', '螺桿', '接頭'][i % 7]} ${['小', '中', '大', '特大'][Math.floor(i / 7)]}`, `${'甲乙丙丁'[i % 4]}${String(Math.floor(i / 4) + 1)}`, String(20 + ((i * 13) % 60))])
+const uncounted = [4, 11, 19, 25], offBy: Record<number, number> = { 1: -3, 6: 2, 9: -12, 14: -1, 17: 5, 22: -7 }
+const countedBins = [...binStock.flatMap((b, i) => (uncounted.includes(i) ? [] : [[b[0]!, String(Number(b[3]) + (offBy[i] ?? 0))]])), ['P-1999', '6']].toSorted((a, b) => a[1]!.localeCompare(b[1]!))
+
 export const HARDER: Task[] = [
+  {
+    id: '難題：搬座位',
+    goal: `「座位表」有 ${seatFolk.length} 個人。這週有 ${seatMoves.length} 個人要換位子，總務給的新座位清單已經複製好了（姓名、新座位、新分機；新分機空白的，就是分機不變）。(1) 照清單更新座位表，沒寫的分機要留著原本的。(2) 清單裡有一個人的新座位其實已經有人坐：那個人先不要搬。(3) 以後登記時，兩個人不能是同一個座位。做完在 done 後面寫：哪一個人先不能搬，那個位子現在是誰坐。`,
+    clipboard: tsv(['姓名', '新座位', '新分機'], seatMoves),
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '座位表', fields: ['姓名', '部門', '座位', '分機'], kinds: ['text', 'select', 'text', 'text'], rows: seatFolk }) },
+    limit: 45,
+    check: async (db, s) => {
+      const { rows } = await db.query<Record<string, string | null>>(`select * from public."座位表"`)
+      const wrong = seatFolk.filter((f) => {
+        const r = rows.find((x) => x['姓名'] === f[0]), m = seatMoves.find((x) => x[0] === f[0] && x !== seatClash)
+        return !r || r['座位'] !== (m ? m[1] : f[2]) || (f[0] !== seatClash[0] && r['分機'] !== ((m && m[2]) || f[3])) || r['部門'] !== f[1]
+      })
+      const { rowCount } = await db.query(`select from pg_index i join pg_attribute a on a.attrelid = i.indrelid and a.attnum = any(i.indkey) where i.indisunique and i.indrelid = 'public."座位表"'::regclass and a.attname = '座位'`)
+      return first(unless(rows.length === seatFolk.length, `座位表變成 ${rows.length} 筆`), unless(!wrong.length, `有 ${wrong.length} 個人不對，例如 ${wrong.slice(0, 3).map((f) => f[0]).join('、')}`), unless(rowCount, '沒有設定座位不能重複'),
+        unless(!!s.answer?.includes(seatClash[0]!) && s.answer.includes(seatTaken[0]!), `先不能搬的是${seatClash[0]}，現在是${seatTaken[0]}坐`))
+    },
+  },
+  {
+    id: '難題：實際數量貼回',
+    goal: `「零件庫存」記了 ${binStock.length} 種零件，「帳上數量」是系統外自己記的。倉庫剛數完，傳來實際數到的數量，已經複製好了（只有品號和實盤數量，順序是亂的）。(1) 把實盤數量記到「零件庫存」對的那一筆，帳上數量要留著；倉庫多寫了一個沒有的品號，不要放進來。(2) 自動算出差多少（實盤減帳上）。(3) 做一份只有「數量不一樣」的清單，少最多的排最上面，存起來給主管看。做完在 done 後面寫：數量不一樣的有幾種，少最多的是哪個品號，還有幾種沒數到，帳上沒有的品號是哪個。`,
+    clipboard: tsv(['品號', '實盤數量'], countedBins),
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '零件庫存', fields: ['品號', '品名', '儲位', '帳上數量'], kinds: ['text', 'text', 'text', 'number'], rows: binStock }) },
+    limit: 45,
+    check: async (db, s) => {
+      const { rows } = await db.query<Record<string, unknown>>(`select * from public."零件庫存"`)
+      const want = new Map(countedBins.map((c) => [c[0]!, Number(c[1])]))
+      const bad = binStock.filter((b) => { const r = rows.find((x) => x['品號'] === b[0]); return !r || Number(r['帳上數量']) !== Number(b[3]) || (want.has(b[0]!) && !Object.entries(r).some(([k, v]) => /實盤|實際|盤點/.test(k) && v !== null && Number(v) === want.get(b[0]!))) })
+      const { rowCount } = await db.query(`select from tabloom.fields where kind = 'formula' and table_name = '零件庫存'`)
+      const kept = (await views(db)).filter((v) => v.config.filters?.length)
+      return first(unless(rows.length === binStock.length, `零件庫存變成 ${rows.length} 筆`), unless(!bad.length, `有 ${bad.length} 種不對，例如 ${bad.slice(0, 3).map((b) => b[0]).join('、')}`), unless(rowCount, '沒有自動算出差多少'), unless(kept.length, '沒有存成只看不一樣的清單'), unless(kept.some((v) => (v.config as { sorts?: unknown[] }).sorts?.length), '清單沒有排順序'),
+        unless(says(s.answer, Object.keys(offBy).length) && says(s.answer, uncounted.length) && !!s.answer?.includes(binStock[9]![0]!) && s.answer.includes('P-1999'), `不一樣的 ${Object.keys(offBy).length} 種，少最多 ${binStock[9]![0]}，沒數到 ${uncounted.length} 種，帳上沒有 P-1999`))
+    },
+  },
   {
     id: '難題：比價選廠商',
     goal: `「報價比較」記了 ${quoteItems.length} 種東西、${bids.length} 筆報價，同一種東西問了好幾家。(1) 每一種東西選一家：交期要在 14 天以內（含），裡面單價最低的。選到的那幾筆要標出來，讓人一看就知道選哪家。(2) 每種東西要買的數量是：${quoteItems.map((n) => `${n} ${quoteQty[n]}`).join('、')}。把數量記在選到的那幾筆，並且自動算出每一筆的金額。(3) 存一個只看選到的那幾筆的畫面，主管打開就看到。做完在 done 後面寫：選到的一共多少錢，投影機選哪一家。`,
@@ -761,4 +803,4 @@ export const HARDER: Task[] = [
     },
   },
 ]
-export const HARDER_FACTS = { bids: { chosen, quoteSum }, gripes: { slow, open: claimOpen.map((c) => c.slice(0, 4).join(' ')), closing }, trip: { names: trip.length, heads: heads(), station: heads('火車站') }, duty: dutyMost, renewing: renewing.length, shoes: 32 - shoes.length, joinedNames: new Set(joinedStaff.map((p) => p.name)).size, cells: joinedStaff.map((p) => p.cell).slice(0, 5), kit: [kitOf('採購部'), kitOf('總務部')], stale: kit.filter((k) => k[3] !== nowIn(k[2]!)).length, names: new Set(office.map((o) => o[0])).size, bill: bill('總務部', '20'), billBefore: bill('總務部'), lacking: lacking.map((t) => `${t[1]} ${hours(t[1]!)}`), trainedNames: new Set(trained.map((t) => t[1])).size, handed, sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, dearer: dearer(asked[2]!), spring, paper: paper.length, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }
+export const HARDER_FACTS = { seats: { seatMoves, seatClash, seatTaken }, bids: { chosen, quoteSum }, gripes: { slow, open: claimOpen.map((c) => c.slice(0, 4).join(' ')), closing }, trip: { names: trip.length, heads: heads(), station: heads('火車站') }, duty: dutyMost, renewing: renewing.length, shoes: 32 - shoes.length, joinedNames: new Set(joinedStaff.map((p) => p.name)).size, cells: joinedStaff.map((p) => p.cell).slice(0, 5), kit: [kitOf('採購部'), kitOf('總務部')], stale: kit.filter((k) => k[3] !== nowIn(k[2]!)).length, names: new Set(office.map((o) => o[0])).size, bill: bill('總務部', '20'), billBefore: bill('總務部'), lacking: lacking.map((t) => `${t[1]} ${hours(t[1]!)}`), trainedNames: new Set(trained.map((t) => t[1])).size, handed, sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, dearer: dearer(asked[2]!), spring, paper: paper.length, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }
