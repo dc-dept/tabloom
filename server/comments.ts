@@ -108,14 +108,16 @@ async function keysOf(all: Seat, table: Table): Promise<Map<string, string>> {
     if (f.rollup) {
       const from = at(f.rollup.table), { total, during, only, link } = f.rollup
       const parts = []
-      for (const n of [link, total?.field, during?.field, only?.field]) parts.push(n === undefined || !from ? null : (await idsOf(from)).get(n) ?? n, n === undefined || n === link ? null : await basis(from, n))
-      return ['rollup', f.rollup, parts]
+      for (const n of [link, total?.field, during?.field, only?.field]) parts.push(n === undefined || !from ? null : (await idsOf(from)).get(n) ?? null, n === undefined || n === link ? null : await basis(from, n))
+      return ['rollup', total?.op, during?.value, during?.timeZone, only?.value, parts]
     }
     if (f.cell) return ['cell', own, await basis(at(f.cell.table), f.cell.value)]
     if (f.formula) {
       const parts = []
       for (const n of formulaFields(f.formula)) parts.push(await basis(t, n))
-      return ['formula', own, f.formula, parts]
+      // 名稱換成第幾個用到的欄位，改名才不會變成另一欄。
+      const used = formulaFields(f.formula)
+      return ['formula', own, JSON.stringify(f.formula, (k, v) => (['first', 'field', 'by', 'each', 'over'].includes(k) ? used.indexOf(v) : v)), parts]
     }
     if (f.linkTable) { const to = at(f.linkTable); return ['link', own, to?.labelField ? await basis(to, to.labelField) : null] }
     return own
@@ -240,7 +242,9 @@ export class Comments {
     const { rows: roles } = await all.db.query<{ name: string }>(`select rolname as name from pg_roles where rolname = any($1) and not exists (select from unnest($2::text[]) t where not has_table_privilege(pg_roles.oid, t::regclass, 'select'))`,
       [members.map((m) => m.username), all.cat.tables.map((t) => all.cat.ref(t))])
     const names = new Set(roles.map((r) => r.name))
-    return members.flatMap((m) => (names.has(m.username) ? [m.id] : []))
+    // 管理者之後把資料庫交給別人，也還讀得到。
+    const { rows: [d] } = await this.#db.query<{ owner: string }>('select owner_id::text as owner from tabloom.databases where id = $1', [owner.database])
+    return [d!.owner, ...members.flatMap((m) => (names.has(m.username) ? [m.id] : []))]
   }
 
   /** 只能刪自己寫的；管理者看得到的都能刪。 */

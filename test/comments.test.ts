@@ -181,7 +181,7 @@ test('連到看不到的資料，也算看不到全部的欄位；換掉連結�
 })
 
 test('連過去的表換了代表名稱的欄位，寫的還是以前那個名稱', async () => {
-  await ok('POST', url('tables'), { name: '名單', fields: [{ name: '名稱', kind: 'text' }, { name: '別名', kind: 'text' }] })
+  await ok('POST', url('tables'), { name: '名單', fields: [{ name: '名稱', kind: 'text' }, { name: '別名', kind: 'text' }, { name: '數', kind: 'number' }] })
   await ok('POST', url('tables'), { name: '物品', fields: [{ name: '品名', kind: 'text' }, { name: '屬', kind: 'link', linkTable: '名單' }] })
   await ok('PUT', url('tables', '物品', 'fields', '屬', 'lookups'), { fields: ['別名'] })
   const { id: who } = await ok<Row>('POST', url('tables', '名單', 'rows'), { values: { 名稱: '密客', 別名: '小客' } })
@@ -190,6 +190,19 @@ test('連過去的表換了代表名稱的欄位，寫的還是以前那個名�
   await ok('POST', on(id!, '物品'), { text: '屬於密客' }, 'amy')
   const seen = async (as: Who) => (await ok('GET', on(id!, '物品'), undefined, as)).length
   expect([await seen('col'), await seen('amy')]).toEqual([0, 1])
+  // 改名還是同一欄，看得到全部欄位的人照樣讀得到；row 在別張表有限制。
+  await ok('PUT', url('tables', '名單', 'rollups'), { name: '件數', rollup: { table: '物品', link: '屬' } })
+  await ok('PUT', url('tables', '名單', 'formulas'), { name: '兩倍', formula: { first: '數', steps: [{ op: '*', number: '2' }] } })
+  await ok('POST', on(who!, '名單'), { text: '兩件' }, 'amy')
+  const about = async () => (await ok('GET', on(who!, '名單'), undefined, 'row')).length
+  expect([await seen('row'), await about()]).toEqual([1, 1])
+  await ok('PATCH', url('tables', '名單', 'fields', '別名'), { name: '暱稱' })
+  await ok('PATCH', url('tables', '名單', 'fields', '數'), { name: '數量' })
+  await ok('PATCH', url('tables', '物品', 'fields', '屬'), { name: '歸屬' })
+  await ok('PATCH', url('tables', '物品'), { name: '用品' })
+  expect(await about()).toBe(1)
+  await ok('PATCH', url('tables', '用品'), { name: '物品' })
+  expect(await seen('row')).toBe(1)
   await ok('DELETE', url('tables', '名單', 'fields', '名稱'))
   expect([await seen('col'), await seen('amy')]).toEqual([0, 1])
   // 之後寫的，照新的名稱，他看得到。
