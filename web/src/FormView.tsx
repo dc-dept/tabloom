@@ -1,3 +1,4 @@
+import { hosted, privateStorage } from './hosted.ts'
 import { useEffect, useRef, useState } from 'react'
 import { emptyConfig, isAgreed, type CellValue, type Field, type FormConfig, type Member, type OpenForm, type Table, type View } from '../../shared/types.ts'
 import { account, useApi } from './api.ts'
@@ -28,7 +29,7 @@ export function GuestForm({ db, view, form, email, onSignOut, onHome }: { db: st
   return (
     <main className="guest">
       <header><span className="brand"><Logo /> tabloom</span><span className="ellipsis hint" title={email}>{email}</span>
-        {onHome && <button className="link" onClick={onHome}>回到我的資料</button>}<button className="link" onClick={onSignOut}>登出</button></header>
+        {onHome && <button className="link" onClick={onHome}>回到我的資料</button>}{!hosted && <button className="link" onClick={onSignOut}>登出</button>}</header>
       <FormView guest kept={kept} view={{ id: view, kind: 'form', name: form.name, config: { ...emptyConfig(), form: { intro: form.intro, fields: names, required: form.questions.filter((q) => q.required).map((q) => q.name) } } }}
         table={{ name: '', primaryKey: null, labelField: null, fields, views: [], rules: [], layout: {}, marks: [], can: { insert: true } } as unknown as Table}
         onSubmit={(values) => account.sendForm(db, view, values)} onWithdraw={null} />
@@ -42,10 +43,10 @@ function keptAnswers(view: string, email: string): Kept {
   const key = `tabloom:form:${view}`
   let values: Kept['values'] = {}
   try {
-    const old = JSON.parse(sessionStorage.getItem(key) ?? 'null') as { email: string; values: Kept['values'] } | null
+    const old = JSON.parse(privateStorage.getItem(key) ?? 'null') as { email: string; values: Kept['values'] } | null
     if (old?.email === email) values = old.values
   } catch { /* 沒有暫存空間 */ }
-  return { values, save: (next) => { try { if (Object.keys(next).length) sessionStorage.setItem(key, JSON.stringify({ email, values: next })); else sessionStorage.removeItem(key) } catch { /* 存不下就算了 */ } } }
+  return { values, save: (next) => { try { if (Object.keys(next).length) privateStorage.setItem(key, JSON.stringify({ email, values: next })); else privateStorage.removeItem(key) } catch { /* 存不下就算了 */ } } }
 }
 
 /** 把表格變成一頁表單。只負責新增，看不到其他人填的內容。 */

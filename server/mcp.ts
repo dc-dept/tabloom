@@ -36,10 +36,10 @@ function headerText(raw: string | string[] | undefined) {
   return encoded === undefined ? raw : Buffer.from(encoded, 'base64').toString()
 }
 
-export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, caller: Caller, check: Check, explain: (e: unknown) => UserError | null): Promise<Reply> {
+export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, caller: Caller, check: Check, explain: (e: unknown) => UserError | null, /** 平台要求的錯誤欄位。 */ failure?: (status: number, message: string, code?: string) => object): Promise<Reply> {
   const { id, method, params = {} } = body && typeof body === 'object' && !Array.isArray(body) ? body : {} as RpcBody
-  const fail = (status: number, code: number, message: string, data?: object): Reply =>
-    ({ status, body: { jsonrpc: '2.0', id: id ?? null, error: { code, message, ...(data && { data }) } } })
+  const fail = (status: number, code: number, message: string, data?: object, said?: string): Reply =>
+    ({ status, body: { jsonrpc: '2.0', id: id ?? null, error: { code, message, ...((data || failure) && { data: { ...failure?.(status === 200 ? 400 : status, said ?? message, said && 'UNKNOWN_TOOL'), ...data } }) } } })
   if (body?.jsonrpc !== '2.0' || typeof method !== 'string' || typeof params !== 'object' || params === null) return fail(400, -32600, 'Invalid Request')
 
   const header = headerText(headers['mcp-protocol-version'])
@@ -74,18 +74,22 @@ export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, caller: C
       return done({ tools: toolsFor(caller.can).map(({ run: _, accepts: __, needs, ...t }) => ({ ...t, annotations: { readOnlyHint: !needs, ...(needs && { destructiveHint: t.name === 'update_rows' }), openWorldHint: false } })) }, cachedFor(caller))
     case 'tools/call': {
       const tool = TOOLS.find((t) => t.name === params.name)
-      if (!tool) return fail(modern ? 400 : 200, -32602, `Unknown tool: ${String(params.name)}`)
+      if (!tool) return fail(modern ? 400 : 200, -32602, `Unknown tool: ${String(params.name)}`, undefined, '沒有這個功能，請改用清單上的工具。')
       const args = params.arguments ?? {}
       // 寫錯時說明原因，AI 會自己改正再試一次。
-      const refuse = (message: string) => done({ content: [{ type: 'text', text: message }], isError: true })
-      if (tool.needs && !caller.can[tool.needs]) return refuse(NOT_ALLOWED)
+      const refuse = (message: string, status = 400) => {
+        const detail = failure?.(status, message)
+        return done({ content: [{ type: 'text', text: detail ? JSON.stringify(detail) : message }], ...(detail && { structuredContent: detail }), isError: true })
+      }
+      if (tool.needs && !caller.can[tool.needs]) return refuse(NOT_ALLOWED, 403)
       const wrong = check(tool.accepts ?? tool.inputSchema, args)
       if (wrong) return refuse(`參數不正確：${wrong}`)
       try {
         const result = await tool.run(caller, args as never)
         return done({ content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result })
       } catch (e) {
-        return refuse(explain(e)?.message ?? '伺服器發生錯誤，請稍後再試。')
+        const known = explain(e)
+        return refuse(known?.message ?? '伺服器發生錯誤，請稍後再試。', known?.status ?? 500)
       }
     }
   }

@@ -1,3 +1,4 @@
+import { HOME, hosted } from './hosted.ts'
 import { useCallback, useEffect, useState } from 'react'
 import type { Access, Database, Me, Member, Members, Table, SslMode, User } from '../../shared/types.ts'
 import { account, type NewDatabase } from './api.ts'
@@ -137,7 +138,7 @@ export function MembersDialog({ start, database, tables, me, company, onAccounts
     }
     if (made.length === 1) setLink(made[0]!)
     else setLinks(made)
-    setMessage([ready.length > 0 && `${ready.length > 3 ? `${ready.length} 位` : ready.join('、')} 登入後就會看到「${database.name}」${own ? '，並輸入自己的資料庫帳號' : ''}。`, unshared([...notShared])].filter(Boolean).join(''))
+    setMessage([ready.length > 0 && `${ready.length > 3 ? `${ready.length} 位` : ready.join('、')} ${hosted ? `從平台打開 tabloom（${HOME}）` : '登入'}後就會看到「${database.name}」${own ? '，並輸入自己的資料庫帳號' : ''}。`, unshared([...notShared])].filter(Boolean).join(''))
     setTyped(failed.length ? failed.map((f) => f.split('：')[0]).join('\n') : '')
     setOwnAccount(false)
     await load()
@@ -252,9 +253,9 @@ function InviteLinks({ links, company }: { links: { email: string; url: string }
   return (
     <div className="notice" role="status">
       <strong>已經邀請 {links.length} 位。</strong>
-      {company ? <span>他們可以直接打開 {location.origin}，用公司帳號登入，不必個別傳連結。</span>
+      {company ? <span>他們可以直接打開 {hosted ? HOME : location.origin}，用公司帳號登入，不必個別傳連結。</span>
         : <span>每個人的連結不同，3 天內有效，只能用一次。tabloom 不會自動寄信，請複製整份清單，貼到 Excel 再分別傳給他們。</span>}
-      <button type="button" onClick={() => { if (copyToClipboard(company ? location.origin : links.map((l) => `${l.email}\t${l.url}`).join('\n'))) setCopied(true) }}>{copied ? '已複製' : company ? '複製網址，貼到群組' : `複製 ${links.length} 個人的連結`}</button>
+      <button type="button" onClick={() => { if (copyToClipboard(hosted ? HOME : company ? location.origin : links.map((l) => `${l.email}\t${l.url}`).join('\n'))) setCopied(true) }}>{copied ? '已複製' : company ? '複製網址，貼到群組' : `複製 ${links.length} 個人的連結`}</button>
     </div>
   )
 }
@@ -268,7 +269,7 @@ function InviteLink({ email, url, company, children }: { email: string; url: str
     navigator.clipboard?.writeText(url).then(() => setCopied(true), () => {})
   }
   return (
-    <div className="notice" role="status">
+    hosted ? <div className="notice" role="status">請 {email} 從這裡打開 tabloom，用公司帳號就會登入：{HOME}{children}</div> : <div className="notice" role="status">
       把這個連結傳給 {email}，對方設定密碼後就能使用。tabloom 不會自動寄信。連結 3 天內有效，只能用一次。
       {company && '對方也可以不用連結，直接用公司帳號登入。'}
       {['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) && <p><strong>同事還打不開這個連結</strong>：你現在用的是只有這台電腦能用的試用網址。請向架設 tabloom 的人要正式的網址，從那裡登入後再邀請。</p>}
@@ -324,9 +325,9 @@ export function UsersDialog({ me, company, onClose }: { me: Me; company: boolean
         ))}
       </ul>
       <form onSubmit={(e) => { e.preventDefault(); invite.run() }}>
-        <label>邀請使用者，或替既有使用者重設密碼<span className="inline">
+        <label>{hosted ? '先加入使用者，例如要當系統管理員的人' : '邀請使用者，或替既有使用者重設密碼'}<span className="inline">
           <input type="email" required placeholder="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-          <button className="primary" disabled={invite.busy}>產生連結</button>
+          <button className="primary" disabled={invite.busy}>{hosted ? '加入' : '產生連結'}</button>
         </span></label>
         <label className="toggle"><input type="checkbox" checked={admin} onChange={(e) => setAdmin(e.target.checked)} />新帳號設為系統管理員</label>
         {(invite.error || list.error) && <p className="error" role="alert">{invite.error || list.error}</p>}

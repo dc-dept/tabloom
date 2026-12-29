@@ -1,3 +1,4 @@
+import { hosted } from './hosted.ts'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { AccessKey, AppAccount, AppConnection, Database, MemberKey, Table } from '../../shared/types.ts'
 import { account } from './api.ts'
@@ -13,7 +14,7 @@ type Shown = { id: string; name: string; token: string } | AppConnection
 /** 讓 AI 助理或其他系統用金鑰查詢；報表工具可以直接連到資料庫。 */
 export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改成替自己的 AI 開金鑰。 */ onMine: () => void; database: Database; tables: Table[]; onClose: () => void }) {
   const [data, setData] = useState<{ keys: AccessKey[]; colleagues: MemberKey[]; accounts: AppAccount[]; canCreateAccounts: boolean } | null>(null)
-  const [how, setHow] = useState<'key' | 'account'>('key')
+  const [how, setHow] = useState<'key' | 'account'>(hosted ? 'account' : 'key')
   const [name, setName] = useState('')
   const [picked, setPicked] = useState<string[]>([])
   const [access, setAccess] = useState<AppAccount['access']>('view')
@@ -61,8 +62,9 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
             <label>給誰用<input autoFocus required placeholder="例如：公司的 AI 助理、每月報表" value={name} onChange={(e) => setName(e.target.value)} /></label>
             <fieldset className="rule-kinds">
               <legend>什麼要用這裡的資料？</legend>
-              <label className="toggle"><input type="radio" name="how" checked={how === 'key'} onChange={() => setHow('key')} />
-                <span>AI 助理或其他系統<span className="hint">大家共用的，只能查；看得到哪些表格由你選</span></span></label>
+              {hosted ? <p className="hint">平台不會把金鑰轉給 tabloom，所以其他系統只能直接連到資料庫。AI 助理請每個人在「讓我的 AI 幫忙」各自開放。</p>
+                : <label className="toggle"><input type="radio" name="how" checked={how === 'key'} onChange={() => setHow('key')} />
+                  <span>AI 助理或其他系統<span className="hint">大家共用的，只能查；看得到哪些表格由你選</span></span></label>}
               <label className="toggle"><input type="radio" name="how" checked={how === 'account'} onChange={() => setHow('account')} />
                 <span>報表工具<span className="hint">可以選只能讀；直接連到資料庫，看得到所有表格，以及之後新增的</span></span></label>
             </fieldset>

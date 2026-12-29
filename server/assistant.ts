@@ -99,12 +99,17 @@ export class MemberKeys {
   }
 
   /** 每次都重新讀取：停用、到期、改勾選或離開資料庫，下一次就生效。認不得時是 null。 */
-  async use(token: string): Promise<UsedKey | null> {
+  async use(token: string): Promise<UsedKey | null> { return this.#use('k.token_hash = $1', hash(token)) }
+
+  /** 平台已經確認是誰，不必再帶金鑰；本人勾選了什麼仍然要看他開的金鑰，有好幾把時用最新的。 */
+  async useOf(user: string): Promise<UsedKey | null> { return this.#use('k.user_id = $1', user) }
+
+  async #use(which: string, value: Buffer | string): Promise<UsedKey | null> {
     const { rows: [k] } = await this.#db.query<Omit<UsedKey, 'tables' | 'me'> & Me & { user: string; oids: string[]; stale: boolean }>(
       `select k.id::text, k.name, k.database_id::text as database, k.tables::text[] as oids, k.can_write as write, k.can_create as create, u.id::text as user, u.email,
               coalesce(k.used_at < now() - interval '1 minute', true) as stale
          from tabloom.member_keys k join tabloom.users u on u.id = k.user_id
-        where k.token_hash = $1 and u.active and k.expires_at > now()`, [hash(token)])
+        where ${which} and u.active and k.expires_at > now() order by k.id desc limit 1`, [value])
     if (!k) return null
     if (k.stale) await this.#db.query('update tabloom.member_keys set used_at = now() where id = $1', [k.id])
     // 就算本人是系統管理員，金鑰也不是。

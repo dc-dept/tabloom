@@ -41,9 +41,12 @@ export class Auth {
   readonly #db: Db
   readonly #failures = new Map<string, { count: number; until: number }>()
   readonly #companySignIn: boolean
-  constructor(db: Db, companySignIn = false) {
+  readonly #passwords: boolean
+  /** passwords 是 false 時只能由公司登入，不產生設定密碼的連結。 */
+  constructor(db: Db, companySignIn = false, passwords = true) {
     this.#db = db
     this.#companySignIn = companySignIn
+    this.#passwords = passwords
   }
 
   async login(rawEmail: string, password: string, ip: string) {
@@ -72,7 +75,7 @@ export class Auth {
   }
 
   /** 用公司帳號登入；第一次會建立帳號，或連結到同一個 email 的帳號。登入本身不會得到任何資料庫。 */
-  async loginWith({ issuer, subject, email: rawEmail }: Identity) {
+  async loginWith({ issuer, subject, email: rawEmail }: Identity, /** 平台上的負責人，要能管理帳號。 */ owner = false) {
     const find = async () => (await this.#db.query<{ id: string; active: boolean }>(
       'select id::text, active from tabloom.users where oidc_issuer = $1 and oidc_subject = $2', [issuer, subject])).rows[0]
     let user = await find()
@@ -94,7 +97,14 @@ export class Auth {
       }
     }
     if (!user.active) throw new SignInError('inactive')
+    if (owner) await this.#db.query('update tabloom.users set admin = true where id = $1 and not admin', [user.id])
     return this.startSession(user.id, COMPANY_SESSION_DAYS)
+  }
+
+  /** 公司登入服務認出來的人；還沒用過 tabloom 或已經停用時是 null。 */
+  async known({ issuer, subject }: Pick<Identity, 'issuer' | 'subject'>): Promise<Me | null> {
+    const { rows } = await this.#db.query<Me>('select id::text, email, admin from tabloom.users where oidc_issuer = $1 and oidc_subject = $2 and active', [issuer, subject])
+    return rows[0] ?? null
   }
 
   async user(token: string): Promise<Me | null> {
@@ -138,7 +148,7 @@ export class Auth {
         [email, await hashPassword(newToken())])
       user = { ...(await find())!, pending: true }
     }
-    return { id: user.id, email, token: admin && user.pending ? await this.invite(email, false) : null }
+    return { id: user.id, email, token: this.#passwords && admin && user.pending ? await this.invite(email, false) : null }
   }
 
   async inviteEmail(token: string) {
