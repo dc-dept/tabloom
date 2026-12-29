@@ -99,12 +99,25 @@ export class MemberKeys {
   }
 
   /** 每次都重新讀取：停用、到期、改勾選或離開資料庫，下一次就生效。認不得時是 null。 */
-  async use(token: string): Promise<UsedKey | null> {
+  async use(token: string): Promise<UsedKey | null> { return this.#use('k.token_hash = $1', hash(token)) }
+
+  /** 平台已經確認是誰，不必再帶金鑰；能做什麼看他最新開的那一把。它到期就不能用，不會退回更早、範圍可能更大的。 */
+  async useOf(user: string): Promise<UsedKey | null> { return this.#use('k.id = (select max(id) from tabloom.member_keys where user_id = $1)', user) }
+
+  /** 由平台確認身分時，每個人只有一份範圍；開新的就取代以前的，在別的資料庫開的也一樣。 */
+  async replace(owner: Owner, settings: KeySettings, oids: string[], days: number) {
+    const { token } = await this.add(owner, settings, oids, days)
+    await this.#db.query(
+      `with gone as (delete from tabloom.member_keys where user_id = $1 and id < (select id from tabloom.member_keys where token_hash = $2) returning id)
+       delete from tabloom.key_changes where key_id in (select id from gone) and state = 'waiting'`, [owner.user, hash(token)])
+  }
+
+  async #use(which: string, value: Buffer | string): Promise<UsedKey | null> {
     const { rows: [k] } = await this.#db.query<Omit<UsedKey, 'tables' | 'me'> & Me & { user: string; oids: string[]; stale: boolean }>(
       `select k.id::text, k.name, k.database_id::text as database, k.tables::text[] as oids, k.can_write as write, k.can_create as create, u.id::text as user, u.email,
               coalesce(k.used_at < now() - interval '1 minute', true) as stale
          from tabloom.member_keys k join tabloom.users u on u.id = k.user_id
-        where k.token_hash = $1 and u.active and k.expires_at > now()`, [hash(token)])
+        where ${which} and u.active and k.expires_at > now()`, [value])
     if (!k) return null
     if (k.stale) await this.#db.query('update tabloom.member_keys set used_at = now() where id = $1', [k.id])
     // 就算本人是系統管理員，金鑰也不是。

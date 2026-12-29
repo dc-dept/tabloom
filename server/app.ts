@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { Readable } from 'node:stream'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -35,6 +35,7 @@ import { mergeChange, type MergeRequest } from './merge.ts'
 import { applyLimit, previewLimit, touchesUnseen, type Managed } from './limits.ts'
 import { keepUnseen, keepUnseenLayout, Meta, seenOnly } from './meta.ts'
 import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type OidcOptions } from './oidc.ts'
+import { Platform, type PlatformOptions } from './platform.ts'
 import { mcp, NOT_ALLOWED, type RpcBody } from './mcp.ts'
 import * as rows from './rows.ts'
 import { checkRule, createRule, dropRule, explainViolation } from './rules.ts'
@@ -136,6 +137,19 @@ const FLOW_COOKIE = 'tabloom_oidc'
 // 有這個 cookie 表示是用公司帳號登入，登出時交給登入服務。
 const COMPANY_COOKIE = 'tabloom_company'
 const LOGOUT = '/api/logout'
+const SESSION_HEADER = 'x-tabloom-session'
+/** 由平台登入時，不能再用密碼進來。 */
+const PASSWORD_ROUTES = ['/api/login', '/api/invite/check', '/api/invite/accept']
+
+const LAUNCH_PROBLEMS: Record<string, string> = {
+  expired: '這次打開用的票已經用過或過期了。請重新整理瀏覽器的頁面，或從平台重新打開 tabloom。',
+  unavailable: '現在連不上平台的登入服務，請稍後重新整理瀏覽器的頁面。',
+  email: '你的公司帳號沒有 email，所以認不出你是誰，請通知管理員。',
+  conflict: '這個 email 已經由另一個公司帳號使用，請通知管理員。',
+  inactive: '這個帳號已經停用，請聯絡管理員。',
+  changed: '你的 email 和上次不同，tabloom 不能確定是同一個人，請通知管理員。',
+  failed: '從平台登入沒有成功，請重新整理瀏覽器的頁面；還是不行時請通知管理員。',
+}
 
 declare module 'fastify' {
   interface FastifyRequest { me: Me | null }
@@ -154,6 +168,8 @@ export interface AppOptions {
   trustProxy?: boolean
   /** 用公司帳號登入；null 表示只用 tabloom 的密碼。 */
   oidc?: OidcOptions | null
+  /** 放在公司的應用程式平台裡執行；null 表示自己有網址。 */
+  platform?: PlatformOptions | null
   /** 用一句話問資料時負責解讀的模型；null 表示用內建的規則。 */
   ai?: AiOptions | null
   /** VM 留下備份紀錄的檔案（deploy/tabloom）；null 表示不是裝在 VM。 */
@@ -163,11 +179,12 @@ export interface AppOptions {
   logger?: boolean
 }
 
-export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, ai = null, hostFile = null, post, logger = false }: AppOptions) {
+export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, ai = null, hostFile = null, post, logger = false }: AppOptions) {
   if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
   const oidc = oidcOptions && new Oidc(oidcOptions, secret, url)
   await ensureSettings(pool)
-  const auth = new Auth(pool, oidc !== null)
+  const platform = platformOptions && new Platform(platformOptions)
+  const auth = new Auth(pool, oidc !== null || platform !== null, !platform)
   const databases = new Databases(pool, secret, databaseHosts)
   const trash = new Trash(pool, secret)
   const history = new RowHistory(pool, secret)
@@ -211,17 +228,20 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   const readCookie = (req: FastifyRequest, name: string) =>
     req.headers.cookie?.split(/;\s*/).find((c) => c.startsWith(`${name}=`))?.slice(name.length + 1)
-  const sessionToken = (req: FastifyRequest) => readCookie(req, COOKIE)
+  // 平台上的應用程式都在同一個網站，cookie 會跟著別的應用程式送來的請求一起送出，所以改用只放在畫面記憶體裡的代碼。
+  const sessionToken = (req: FastifyRequest) => (platform ? req.headers[SESSION_HEADER] as string | undefined : readCookie(req, COOKIE))
 
   // 設定多個 cookie 時，Fastify 會各自送出。
   const setCookie = (reply: FastifyReply, value: string, maxAge: number, name = COOKIE, path = '/') =>
     reply.header('set-cookie', `${name}=${value}; Path=${path}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`)
 
   app.addHook('onRequest', async (req) => {
-    if (req.hostname !== publicHost) throw new UserError('不允許的主機名稱。', 403)
+    if (platform && PASSWORD_ROUTES.includes(req.routeOptions.url ?? '')) throw new UserError('請從平台打開 tabloom，不用另外登入。', 404)
+    // 只有平台連得到 tabloom，送來的主機名稱是平台內部的，所以不檢查。
+    if (!platform && req.hostname !== publicHost) throw new UserError('不允許的主機名稱。', 403)
     // 別的網站不能借用使用者的登入狀態送出修改。
     const { origin, host } = req.headers
-    if (origin && !['GET', 'HEAD'].includes(req.method) && (!URL.canParse(origin) || new URL(origin).host !== host)) {
+    if (!platform && origin && !['GET', 'HEAD'].includes(req.method) && (!URL.canParse(origin) || new URL(origin).host !== host)) {
       throw new UserError('不允許從其他網站送出的請求。', 403)
     }
     if (!req.routeOptions.url?.startsWith('/api/')) return
@@ -230,15 +250,17 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     if (!req.me && !(req.routeOptions.config as { public?: boolean }).public) throw new UserError('請先登入。', 401)
   })
 
+  const fail = (req: FastifyRequest, reply: FastifyReply, status: number, error: string) => reply.code(status).send({ error, ...platform?.failure(req.headers, status, error) })
   app.setErrorHandler(async (error: Error & { statusCode?: number; validation?: unknown }, req, reply) => {
     const known = error instanceof UserError ? error : await violation(req, error) ?? explainError(error)
-    if (known) return reply.code(known.status).send({ error: known.message })
-    if (error.statusCode === 413) return reply.code(413).send({ error: '內容太多，請分成幾次進行。' })
-    if (error.statusCode && error.statusCode < 500) return reply.code(error.statusCode).send({ error: `請求格式不正確：${error.message}` })
+    if (known) return fail(req, reply, known.status, known.message)
+    if (error.statusCode === 413) return fail(req, reply, 413, '內容太多，請分成幾次進行。')
+    if (error.statusCode && error.statusCode < 500) return fail(req, reply, error.statusCode, `請求格式不正確：${error.message}`)
     req.log.error(error)
     if (!logger) console.error(error)
-    return reply.code(500).send({ error: '伺服器發生錯誤，請稍後再試。' })
+    return fail(req, reply, 500, '伺服器發生錯誤，請稍後再試。')
   })
+  if (platform) app.setNotFoundHandler((req, reply) => fail(req, reply, 404, '找不到這個網址，請確認路徑。'))
 
   // ---- 登入與帳號 ----
 
@@ -251,7 +273,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
   const adminOnly = async (req: FastifyRequest) => { if (!req.me!.admin) throw new UserError('只有管理員可以執行這個動作。', 403) }
 
-  app.get('/api/me', { config: open }, async (req) => ({ me: req.me, companySignIn: oidc !== null }))
+  app.get('/api/me', { config: open }, async (req) => ({ me: req.me, companySignIn: oidc !== null || platform !== null }))
 
   app.post<{ Body: { email: string; password: string } }>('/api/login',
     { config: open, schema: { body: object({ email: name, password: secretText }, ['email', 'password']) } },
@@ -259,6 +281,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.post(LOGOUT, async (req, reply) => {
     await auth.logout(sessionToken(req)!)
+    if (platform) return { next: null }
     setCookie(reply, '', 0)
     return { next: oidc && readCookie(req, COMPANY_COOKIE) ? `${LOGOUT}/company` : null }
   })
@@ -309,6 +332,22 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
         return reply.redirect(home(to))
       } catch (e) {
         return failed(reply, e)
+      }
+    })
+  }
+
+  if (platform) {
+    // 平台確認容器還在不在；不查資料庫，免得資料庫忙的時候被重新啟動。
+    app.get('/health', async () => ({ ok: true }))
+    app.post<{ Body: { ticket: string } }>('/api/auth/launch', { config: open, schema: { body: object({ ticket: { type: 'string', minLength: 1, maxLength: 10_000 } }, ['ticket']) } }, async (req) => {
+      try {
+        const { identity, owner, byName } = await platform.redeem(req.body.ticket)
+        const { token } = await auth.loginWith(identity, { owner, sameEmail: byName })
+        return { me: await auth.user(token), token }
+      } catch (e) {
+        if (!(e instanceof SignInError)) throw e
+        if (e.cause) console.error(`從平台登入失敗：${explain(e.cause)}`)
+        throw new UserError(LAUNCH_PROBLEMS[e.problem] ?? LAUNCH_PROBLEMS.failed!, e.problem === 'unavailable' ? 503 : 403)
       }
     })
   }
@@ -968,9 +1007,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   /** 每把金鑰每分鐘的次數，免得一個寫錯的程式拖慢大家。 */
   const used = new Map<string, { minute: number; count: number }>()
+  /** 給人打開的首頁。放在平台時，網址有平台給的路徑。 */
+  const home = platform ? url.replace(/\/*$/, '/') : new URL('/', url).href
   const linkTo = (db: string, table: string, query: Record<string, string> = {}) => {
-    const to = new URL(url)
-    to.pathname = '/'
+    const to = new URL(home)
     const said = Object.entries(query).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')
     to.hash = [db, table].map(encodeURIComponent).join('/') + (said && `?${said}`)
     return to.href
@@ -978,15 +1018,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const rowLink = (db: string) => (table: string, row?: string) => linkTo(db, table, row === undefined ? {} : { row })
 
   const refused = async (): Promise<never> => { throw new UserError(NOT_ALLOWED, 403) }
-  const caller = async (req: FastifyRequest, reply: FastifyReply): Promise<Caller> => {
-    const [, token = ''] = /^Bearer +(\S+)$/i.exec(req.headers.authorization ?? '') ?? []
-    const mine = isMemberToken(token) ? await memberKeys.use(token) : null
-    const shared = token && !mine ? await databases.useKey(token) : null
-    if (!mine && !shared) {
-      reply.header('www-authenticate', 'Bearer')
-      throw new UserError('金鑰不正確或已經失效。請把金鑰放在 Authorization: Bearer 標頭。', 401)
-    }
-    const id = mine ? `me/${mine.id}` : shared!.key
+  const countCalls = (id: string, reply: FastifyReply) => {
     const minute = Math.floor(Date.now() / 60_000)
     const now = used.get(id)
     const count = now?.minute === minute ? now.count + 1 : 1
@@ -995,6 +1027,36 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       reply.header('retry-after', '60')
       throw new UserError(`查詢太頻繁，每分鐘最多 ${KEY_LIMIT} 次，請稍後再試。`, 429)
     }
+  }
+  /**
+   * 平台確認過是誰，就不用金鑰；但平台上別的應用程式也可能拿著他的票來問，
+   * 所以只能用本人在「讓我的 AI 幫忙」最後一次勾選的表格與動作；沒有勾選過或已經到期，就什麼都不能做。
+   */
+  const fromPlatform = async (req: FastifyRequest, reply: FastifyReply) => {
+    const who = await platform!.person(req.headers)
+    if (!who) throw new UserError('認不出你是誰，請重新登入平台。', 401)
+    const me = await auth.known(who)
+    if (!me) throw new UserError(`你還沒有用過 tabloom，或帳號已經停用。請先從平台打開一次：${home}`, 403)
+    const key = await memberKeys.useOf(me.id)
+    if (!key) throw new UserError(`請先打開 tabloom，在「讓我的 AI 幫忙」選擇 AI 可以用哪些表格：${home}`, 403)
+    countCalls(`me/${key.id}`, reply)
+    return personal(key)
+  }
+  /** 平台不帶使用者來看有哪些功能；真的要用時才說明為什麼不能用。 */
+  const stranger = (reason: UserError): Caller => {
+    const no = async (): Promise<never> => { throw reason }
+    return { can: { write: true, create: true }, personal: false, read: no, save: no, create: no, doubts: no, advise: no }
+  }
+  const caller = async (req: FastifyRequest, reply: FastifyReply): Promise<Caller> => {
+    if (platform) return fromPlatform(req, reply)
+    const [, token = ''] = /^Bearer +(\S+)$/i.exec(req.headers.authorization ?? '') ?? []
+    const mine = isMemberToken(token) ? await memberKeys.use(token) : null
+    const shared = token && !mine ? await databases.useKey(token) : null
+    if (!mine && !shared) {
+      reply.header('www-authenticate', 'Bearer')
+      throw new UserError('金鑰不正確或已經失效。請把金鑰放在 Authorization: Bearer 標頭。', 401)
+    }
+    countCalls(mine ? `me/${mine.id}` : shared!.key, reply)
     if (mine) return personal(mine)
     // 這種金鑰不屬於任何人，所以沒有個人的設定，也只能查。
     const { pool: target, schema, database } = shared!
@@ -1021,7 +1083,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
 
   // AI 幫忙看可能有錯的：只看本人能改、金鑰也有開放的表格，提的建議由本人在「要處理的」決定。
-  const todoLink = (db: string) => `${new URL('/', url).href}#${encodeURIComponent(db)}?todo=1`
+  const todoLink = (db: string) => `${home}#${encodeURIComponent(db)}?todo=1`
   const doubtsFor = async ({ database, me }: UsedKey, read: Caller['read'], name?: string) => read(async ({ db, cat, link }) => {
     const able = (t: Table) => t.can.update && !!t.primaryKey
     if (name !== undefined && !able(cat.table(name))) throw new UserError(`本人不能修改「${name}」的資料，所以沒有要處理的。`, 403)
@@ -1120,7 +1182,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
 
   app.get<{ Querystring: { can?: string } }>('/api/v1/openapi.json', { config: open, schema: { querystring: object({ can: { type: 'string', pattern: '^(write|create)(,(write|create))?$' } }) } },
-    async (req) => { const can = req.query.can?.split(',') ?? []; return openApi(url, { write: can.includes('write'), create: can.includes('create') }) })
+    async (req) => { const can = req.query.can?.split(',') ?? []; return openApi(url, { write: can.includes('write'), create: can.includes('create') }, platform?.userTokenHeader) })
   app.get('/api/v1/tables', { config: open }, async (req, reply) => (await caller(req, reply)).read((r) => listTables(r)))
   app.post<{ Body: TableInput }>('/api/v1/tables', { config: open, schema: { body: tableInput } }, async (req, reply) => (await caller(req, reply)).create(req.body))
   app.post<{ Params: { table: string }; Body: DataQuery }>('/api/v1/tables/:table/query', { config: open, schema: { body: queryInput(500, true) } },
@@ -1139,14 +1201,15 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     async (req, reply) => (await caller(req, reply)).advise(req.params.table, req.body.suggestions))
 
   app.post<{ Body: RpcBody }>('/mcp', async (req, reply) => {
-    const { status, body } = await mcp(req.body, req.headers, await caller(req, reply), (schema, input) => {
+    const { status, body } = await mcp(req.body, req.headers, platform ? await caller(req, reply).catch((e: unknown) => { if (e instanceof UserError) return stranger(e); throw e }) : await caller(req, reply), (schema, input) => {
       const validate = req.compileValidationSchema(schema)
       return validate(input) ? null : (validate.errors ?? []).map((e) => `${e.instancePath || '內容'} ${e.message}`).join('；')
-    }, (e) => explainError(e) ?? (console.error(e), null))
+    }, (e) => explainError(e) ?? (console.error(e), null),
+    platform ? (status, message, code) => platform.failure(req.headers, status, message, code) : undefined)
     return reply.code(status).send(body)
   })
   // 沒有工作階段，也不會主動通知，所以只接受 POST。
-  app.route({ method: ['GET', 'DELETE'], url: '/mcp', handler: async (_req, reply) => reply.code(405).header('allow', 'POST').send({ error: '這個網址給 AI 助理用 MCP 連線，請用 POST。' }) })
+  app.route({ method: ['GET', 'DELETE'], url: '/mcp', handler: async (req, reply) => fail(req, reply.header('allow', 'POST'), 405, '這個網址給 AI 助理用 MCP 連線，請用 POST。') })
 
   // ---- 個人金鑰：本人建立、確認與復原；都要登入，金鑰自己不能用 ----
 
@@ -1168,7 +1231,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return { keys: await memberKeys.list(req.params.db, req.me!.id, names), changes: (await memberKeys.changes(owner(req), names)).map(({ payload: _, ...c }) => c), canCreate: await canCreate(target, cat, access) }
   })
   app.post<Params & { Body: KeySettings & { days: number } }>('/api/databases/:db/my-keys', { schema: { body: object({ ...settings, days }, ['name', 'tables', 'write', 'create', 'days']) } },
-    async (req) => memberKeys.add(owner(req), req.body, await chosen(req), req.body.days))
+    async (req) => {
+      const oids = await chosen(req)
+      if (!platform) return memberKeys.add(owner(req), req.body, oids, req.body.days)
+      await memberKeys.replace(owner(req), req.body, oids, req.body.days)
+      return {}
+    })
   app.put<KeyRequest & { Body: KeySettings }>('/api/databases/:db/my-keys/:id', { schema: { ...accountParams.schema, body: object(settings, ['name', 'tables', 'write', 'create']) } },
     async (req) => { await memberKeys.change(owner(req), req.params.id, req.body, await chosen(req)); return {} })
   app.post<KeyRequest & { Body: { days: number } }>('/api/databases/:db/my-keys/:id/token', { schema: { ...accountParams.schema, body: object({ days }, ['days']) } },
@@ -1820,6 +1888,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const dist = fileURLToPath(new URL('../web/dist', import.meta.url))
   // assets 裡的檔名會跟著內容變，可以一直留著；網頁本身每次都要問，更新後才拿得到新的。
   const setHeaders = (reply: FastifyReply, path: string) => { if (path.startsWith(join(dist, 'assets'))) void reply.header('cache-control', 'public, max-age=31536000, immutable') }
-  if (existsSync(dist)) await app.register(fastifyStatic, { root: dist, setHeaders })
+  if (existsSync(dist)) {
+    await app.register(fastifyStatic, { root: dist, setHeaders, ...(platform && { index: false }) })
+    if (platform) {
+      // 畫面要知道票放在哪個參數，以及給同事的網址；它自己的網址是平台內部用的。
+      const about = JSON.stringify({ launch: platform.launch, home }).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
+      const page = readFileSync(join(dist, 'index.html'), 'utf8').replace('</head>', `  <meta name="tabloom-platform" content="${about}" />\n  </head>`)
+      app.get('/', async (_req, reply) => reply.type('text/html; charset=utf-8').header('cache-control', 'no-cache').send(page))
+    }
+  }
   return { app, auth, oidc, teams }
 }

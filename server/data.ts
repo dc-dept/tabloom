@@ -130,7 +130,7 @@ export const queryInput = (max: number, lenient = false) => ({
         to: { type: 'string', maxLength: 400, description: '到哪一天，寫法和 from 相同；比 from 早時天數是負的' },
       } } },
     search: text('在所有欄位裡找文字，用空格隔開幾個詞，全部都要找到'),
-    sorts: { type: 'array', maxItems: 10, items: { type: 'object', additionalProperties: false, required: ['field'], properties: { field: fieldName, desc: { type: 'boolean', description: '由大到小；沒寫是由小到大。空白的一律排最後' } } } },
+    sorts: { type: 'array', maxItems: 10, description: '照哪些欄位排，前面的優先', items: { type: 'object', additionalProperties: false, required: ['field'], properties: { field: fieldName, desc: { type: 'boolean', description: '由大到小；沒寫是由小到大。空白的一律排最後' } } } },
     fields: { type: 'array', maxItems: 500, items: fieldName, description: '只要這些欄位；沒有寫就是全部' },
     totals: { type: 'array', maxItems: 20, items: { type: 'object', additionalProperties: false, required: ['field', 'op'], properties: { field: fieldName, op: { type: 'string', enum: ['sum', 'avg', 'min', 'max', 'checked', 'filled', 'empty'] } } },
       description: '對符合條件的全部資料計算；checked 是勾選的筆數，filled、empty 是有填、沒填的筆數。不受 limit 影響，不必自己加總' },
@@ -366,7 +366,7 @@ const cells = (lenient: boolean) => ({ type: 'array', minItems: 1, maxItems: 200
   value: { type: lenient ? ['string', 'number', 'boolean', 'null'] : 'string', maxLength: 100_000, description: '日期寫 YYYY-MM-DD；時間要加時區，例如 2026-12-28T15:00:00+08:00；勾選寫 true 或 false；連結欄位寫對方的名稱；好幾項用頓號隔開；空字串是清空' },
 } } })
 export const rowsInput = (action: 'insert' | 'update', lenient = false) => ({ type: 'object', additionalProperties: false, required: ['rows'], properties: {
-  rows: { type: 'array', minItems: 1, maxItems: MAX_ROWS, items: { type: 'object', additionalProperties: false, required: action === 'update' ? ['id', 'values'] : ['values'], properties: {
+  rows: { type: 'array', minItems: 1, maxItems: MAX_ROWS, description: `${action === 'update' ? '要修改的每一筆' : '要新增的每一筆'}，一次最多 ${MAX_ROWS} 筆`, items: { type: 'object', additionalProperties: false, required: action === 'update' ? ['id', 'values'] : ['values'], properties: {
     ...(action === 'update' && { id: { type: 'string', maxLength: 1000, description: '那一筆的 id，先用 query_table 查出來' } }), values: cells(lenient),
     source: { type: 'string', maxLength: 500, description: '依據信件、會議紀錄或別的文件時，一字不改抄下說到這一筆的那一句，本人核對時看得到' },
     doubt: { type: 'string', maxLength: 300, description: '這一筆有哪裡不確定，例如名稱只是很像、原文寫得含糊或前後矛盾、數字和原本差很多。寫了就會等本人看過才寫入；沒有疑問就不要寫' },
@@ -376,7 +376,7 @@ export const rowsInput = (action: 'insert' | 'update', lenient = false) => ({ ty
 const KINDS = { text: '文字', longtext: '長文字', number: '數字', checkbox: '勾選', date: '日期', datetime: '日期和時間', select: '單選', multi: '複選', link: '連到另一張表的一筆', links: '連到另一張表的好幾筆' }
 export const tableInput = { type: 'object', additionalProperties: false, required: ['name', 'fields'], properties: {
   name: { type: 'string', minLength: 1, maxLength: 200, description: '新表的名稱' },
-  fields: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', additionalProperties: false, required: ['name', 'kind'], properties: {
+  fields: { type: 'array', minItems: 1, maxItems: 50, description: '有哪些欄位，最多 50 個', items: { type: 'object', additionalProperties: false, required: ['name', 'kind'], properties: {
     name: { type: 'string', minLength: 1, maxLength: 200 }, kind: { type: 'string', enum: Object.keys(KINDS), description: Object.entries(KINDS).map(([k, v]) => `${k}：${v}`).join('；') },
     options: { type: 'array', maxItems: 100, items: { type: 'string', maxLength: 200 }, description: '單選與複選的選項' },
     linkTable: { type: 'string', maxLength: 200, description: 'link 與 links 要連到哪一張表' },
@@ -385,7 +385,7 @@ export const tableInput = { type: 'object', additionalProperties: false, require
 const inTable = (schema: ReturnType<typeof rowsInput>) => ({ ...schema, properties: { table, ...schema.properties }, required: ['table', 'rows'] })
 
 export const adviceInput = (lenient = false) => ({ type: 'object', additionalProperties: false, required: ['suggestions'], properties: {
-  suggestions: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', additionalProperties: false, required: ['item', 'do', 'basis'], properties: {
+  suggestions: { type: 'array', minItems: 1, maxItems: 50, description: '每一項疑問的建議，一次最多 50 項', items: { type: 'object', additionalProperties: false, required: ['item', 'do', 'basis'], properties: {
     item: { type: 'string', maxLength: 50, description: 'list_doubts 給的 item 代號' },
     do: { type: 'string', enum: ['fix', 'right', 'ask'], description: 'fix：有依據，知道該改成什麼；right：有依據，這樣其實是對的；ask：找不到依據，或依據互相矛盾，要去問人' },
     basis: { type: 'string', minLength: 1, maxLength: 500, description: '用一兩句白話寫依據：在哪裡看到什麼。ask 時寫要問誰、問什麼，並說你查過哪裡' },
@@ -425,7 +425,7 @@ export const TOOLS: Tool[] = [
 export const toolsFor = (can: Caller['can']) => TOOLS.filter((t) => !t.needs || can[t.needs])
 
 /** can 是要不要包含新增、修改與建表；沒有勾選的金鑰呼叫了也會被拒絕。 */
-export function openApi(url: string, can: Caller['can'] = { write: false, create: false }) {
+export function openApi(url: string, can: Caller['can'] = { write: false, create: false }, /** 平台會在這個標頭放使用者的票，不用金鑰。 */ header?: string) {
   const [tables, query, row, add, change, create, doubts, advise] = TOOLS as [Tool, Tool, Tool, Tool, Tool, Tool, Tool, Tool]
   const at = (name: string, schema: object) => ({ name, in: 'path', required: true, schema })
   const about = (t: Tool) => ({ operationId: t.name, summary: t.title, description: t.description })
@@ -440,9 +440,9 @@ export function openApi(url: string, can: Caller['can'] = { write: false, create
     // 不少平台還看不懂 3.1。
     openapi: '3.0.3',
     info: { title: 'tabloom', version: '1', description: guideFor(can) },
-    servers: [{ url: new URL('/api/v1', url).href }],
+    servers: [{ url: header ? '/api/v1' : new URL('/api/v1', url).href }],
     security: [{ key: [] }],
-    components: { securitySchemes: { key: { type: 'http', scheme: 'bearer', description: '在 tabloom 建立的金鑰' } } },
+    components: { securitySchemes: { key: header ? { type: 'apiKey', in: 'header', name: header, description: '平台放的使用者的票' } : { type: 'http', scheme: 'bearer', description: '在 tabloom 建立的金鑰' } } },
     paths: {
       '/tables': { get: { ...about(tables), responses: responses({ tables: { type: 'array', items: { type: 'object' } }, filterOps: { type: 'object' } }) },
         ...(can.create && { post: { ...about(create), requestBody: { required: true, content: json(tableInput) }, responses: responses({ table: { type: 'string' }, link: { type: 'string' }, message: { type: 'string' } }) } }) },

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { LOOK_AGAIN } from './fresh.ts'
+import { HOME } from './hosted.ts'
 
 interface Place { db: string; table: string; view: string; /** 直接打開的那一筆。 */ row?: string; /** 正在所有表格裡找的字。 */ find?: string; /** 正在看要處理的。 */ todo?: string; /** 要確認的那一次修改，由 AI 給的連結帶過來。 */ ai?: string }
 
@@ -32,10 +33,10 @@ export const tableHref = (db: string, table: string) => `#${[db, table].map(enco
 
 /** 傳給同事的連結，打開就是那一筆。 */
 export const linkTo = (db: string, table: string, row: string) =>
-  `${location.origin}${location.pathname}#${[db, table].map(encodeURIComponent).join('/')}?row=${encodeURIComponent(row)}`
+  `${HOME}#${[db, table].map(encodeURIComponent).join('/')}?row=${encodeURIComponent(row)}`
 
 /** 只有代號的短連結，傳到群組裡不會是一長串 %；打開後自己找到那張表。 */
-export const viewLink = (db: string, view: string) => `${location.origin}${location.pathname}#${encodeURIComponent(db)}//${encodeURIComponent(view)}`
+export const viewLink = (db: string, view: string) => `${HOME}#${encodeURIComponent(db)}//${encodeURIComponent(view)}`
 
 const lastKey = (db: string, table: string) => `tabloom:view:${JSON.stringify([db, table])}`
 /** 每張表記住上次看的檢視，從側欄回來時停在同一個地方。 */
