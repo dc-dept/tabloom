@@ -1355,7 +1355,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         ) : <div className="empty"><h2>這個{layout.label}原本使用的欄位{table.partial ? '沒有開放給你' : '已經不能用了'}</h2><p>請在上方選擇「{layout.by}」。</p></div>)}
         {isForm && (
           <FormView key={formed} table={table} view={view}
-            onSubmit={async (values) => { const row = await api.insert(table.name, values); history.record({ remove: [row.id!] }); return row }}
+            onSubmit={async (values) => { const row = await api.insert(table.name, values, undefined, view!.id); history.record({ remove: [row.id!] }); return row }}
             onWithdraw={table.can.delete && table.restorable ? (row) => history.apply({ remove: [row.id!] }) : null} />
         )}
         {!layout && !isForm && page && (

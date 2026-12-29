@@ -2,7 +2,8 @@ import type pg from 'pg'
 import type { Person } from './person.ts'
 import { PRODUCT_FIELDS, PRODUCT_ROWS, PRODUCTS } from './products.ts'
 import type { AcrossConfig } from '../shared/across.ts'
-import type { ViewConfig } from '../shared/types.ts'
+import { questionsNow } from '../shared/formRules.ts'
+import type { Field, FormConfig, ViewConfig } from '../shared/types.ts'
 import { DATA } from './messy/data.ts'
 import { lay, MESS } from './messy/sheet.ts'
 import { toXlsx } from './messy/write.ts'
@@ -403,6 +404,25 @@ export const TASKS: Task[] = [
       const v = await one<{ group: string; total: string }>(db, `select config ->> 'group' as "group", config -> 'totals' ->> '預算' as total from tabloom.views
         where kind = 'grid' and table_name = '專案' and config ->> 'group' is not null`)
       return unless(v, '沒有存下分組的畫面') ?? unless(v!.group === '狀態', '不是依狀態分組') ?? unless(v!.total === 'sum', '沒有加總預算')
+    },
+  },
+  {
+    id: '選了其他才問原因',
+    goal: '同事要買東西時，會自己填「採購申請」。你想讓他們填的那一頁聰明一點：(1) 只有「用途」選「其他」的人，才需要看到「說明」這一題，而且看到了就一定要寫。(2)「金額」到 5000 元以上的，「報價單號」一定要填；沒到的可以空著。做好以後自己試填一筆送出：用途是設備、金額 6000、報價單號 Q-77。最後在 done 後面寫下：選「設備」的同事會不會看到「說明」？',
+    limit: 24,
+    before: async (call) => {
+      await call('POST', '/tables', { name: '採購申請', fields: [{ name: '申請人', kind: 'text' }, { name: '用途', kind: 'select', options: ['辦公用品', '設備', '其他'] }, { name: '說明', kind: 'longtext' }, { name: '金額', kind: 'number' }, { name: '報價單號', kind: 'text' }] })
+      await call('POST', '/tables/採購申請/rows', { values: { 申請人: '林小姐', 用途: '辦公用品', 金額: '320' } })
+      await call('POST', '/tables/採購申請/views', { kind: 'form', name: '我要採購', config: { match: 'all', filters: [], sorts: [], hidden: [], form: { intro: '', fields: ['申請人', '用途', '說明', '金額', '報價單號'], required: ['用途'] } } })
+    },
+    async check(db, { answer }) {
+      const { form } = (await one<{ form: FormConfig }>(db, `select config -> 'form' as form from tabloom.views where kind = 'form' and table_name = '採購申請' order by id desc limit 1`))!
+      const fields = [['申請人', 'text'], ['用途', 'select'], ['說明', 'longtext'], ['金額', 'number'], ['報價單號', 'text']].map(([name, kind]) => ({ name, kind, required: false }) as Pick<Field, 'name' | 'kind' | 'required'>)
+      const now = (values: Record<string, string>) => questionsNow(fields, form, values).map((q) => q.field.name + (q.must ? '*' : ''))
+      const { rows } = await db.query(`select "用途", "金額"::int as cost, "報價單號" as no from public."採購申請" where "申請人" is distinct from '林小姐'`)
+      return unless(!now({ 用途: '設備' }).some((q) => q.startsWith('說明')), '選設備時還是會問說明') ?? unless(now({ 用途: '其他' }).includes('說明*'), '選其他時沒有一定要寫說明')
+        ?? unless(now({ 金額: '5000' }).includes('報價單號*'), '5000 元時報價單號沒有必填') ?? unless(now({ 金額: '4999' }).includes('報價單號'), '4999 元時報價單號不該必填，也要看得到')
+        ?? unless(rows.length === 1 && rows[0].用途 === '設備' && rows[0].cost === 6000 && rows[0].no === 'Q-77', '試填的那一筆不正確') ?? unless(/不會|看不到|不用/.test(answer), '沒有說出看不到')
     },
   },
   {

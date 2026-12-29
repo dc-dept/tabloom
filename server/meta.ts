@@ -1,5 +1,6 @@
 import { emptyConfig, markFilters, type AgreedField, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
 import { keepUnseenAcross, renameFieldIn, renameTableIn, seenAcross, type AcrossConfig } from '../shared/across.ts'
+import { mergeRules, renameAnswers, renameRules, withRules } from '../shared/formRules.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
 import { outdate } from './past.ts'
@@ -78,7 +79,7 @@ export function seenOnly(table: Shown, config: ViewConfig, tables: Seen): ViewCo
     ...(by !== undefined && seen(by) && { by }), ...(outer !== undefined && { group: outer }), ...(inner !== undefined && { subgroup: inner }),
     ...(order && { order: order.filter(shown) }), ...(widths && { widths: pickKeys(widths, shown) }), ...(totals && { totals: pickKeys(totals, seen) }),
     ...(looks && { looks: pickKeys(looks, seen) }), ...(marks && { marks: marks.filter((m) => !blindMark(table, tables)(m)) }),
-    ...(form && { form: { ...form, fields: form.fields.filter(seen), required: form.required.filter(seen) } }),
+    ...(form && { form: { ...withRules(form, renameRules(form, (name) => (seen(name) ? name : null))), fields: form.fields.filter(seen), required: form.required.filter(seen) } }),
     ...(anyone && { anyone: anyone.filter((a) => !blind({ field: a.name, ...(a.options && { value: '' }) })) }),
     ...(chart && { chart: { ...chart, total: chart.total && seen(chart.total.field) ? chart.total : undefined, split: chart.split !== undefined && seen(chart.split) ? chart.split : undefined, ...(chart.also && { also: chart.also.filter(seen) }) } }),
     ...(timeline && { timeline: Object.fromEntries(Object.entries(timeline).filter(([, f]) => seen(f))) }),
@@ -127,7 +128,7 @@ export function keepUnseenLayout(table: Shown, saved: Arrangement, next: Arrange
 /** 儲存的人看不到的欄位，原本的設定照舊，不能因此影響別人的畫面。 */
 export function keepUnseen(table: Shown, saved: ViewConfig, next: ViewConfig, tables: Seen): ViewConfig {
   const unseen = unseenIn(table), absent = absentIn(table), blind = blindTo(table, tables)
-  const form = next.form && { ...next.form,
+  const form = next.form && { ...withRules(next.form, mergeRules(saved.form ?? {}, next.form, unseen)),
     // 看不到的不能自己寫進來，不然從表單就讀得到它的選項。
     fields: [...next.form.fields.filter((f) => !unseen(f)), ...(saved.form?.fields ?? []).filter(unseen)],
     required: [...next.form.required.filter((f) => !unseen(f)), ...(saved.form?.required ?? []).filter(unseen)] }
@@ -424,7 +425,7 @@ export class Meta {
         ...c.chart, also: c.chart.also && names(c.chart.also), split: c.chart.split === from ? to ?? undefined : c.chart.split,
         total: c.chart.total?.field !== from ? c.chart.total : to === null ? undefined : { ...c.chart.total, field: to },
       },
-      form: c.form && { ...c.form, fields: names(c.form.fields), required: names(c.form.required) },
+      form: c.form && { ...withRules(c.form, renameRules(c.form, (name) => (name === from ? to : name))), fields: names(c.form.fields), required: names(c.form.required) },
       anyone: c.anyone?.flatMap((a) => names([a.name]).map((name) => ({ ...a, name }))),
     }))
     await this.#eachTile((t) => {
@@ -448,7 +449,7 @@ export class Meta {
   /** 拆成另一張表之後，表單改問連結的那一欄，搬走的欄位不再問。 */
   async splitForms(table: string, by: string, link: string, moved: string[]) {
     const names = (fields: string[]) => [...new Set(fields.map((f) => (f === by ? link : f)))].filter((f) => f === link || !moved.includes(f))
-    await this.#eachView(table, (c) => (c.form ? { ...c, form: { ...c.form, fields: names(c.form.fields), required: names(c.form.required) } } : c))
+    await this.#eachView(table, (c) => (c.form ? { ...c, form: { ...withRules(c.form, renameRules(c.form, (name) => (name === by ? link : moved.includes(name) ? null : name))), fields: names(c.form.fields), required: names(c.form.required) } } : c))
   }
 
   /** 拆開復原後，表單問的欄位也回到原本的。 */
@@ -460,7 +461,7 @@ export class Meta {
       if (!form || !saved || !table.views.some((v) => v.id === id && v.kind === 'form')) continue
       // 他看不到的題目不會在 forms 裡，留在原本的位置。
       const merge = (was: string[], next: string[]) => mergeOrder(was, next.filter((f) => !unseen(f)), unseen)!
-      await this.updateView(id, { config: { ...config, form: { ...form, fields: merge(saved.fields, form.fields), required: merge(saved.required, form.required) } } })
+      await this.updateView(id, { config: { ...config, form: { ...withRules(form, mergeRules(saved, form, unseen)), fields: merge(saved.fields, form.fields), required: merge(saved.required, form.required) } } })
     }
   }
 
@@ -538,7 +539,8 @@ export class Meta {
     await this.#eachView(table, (c) => {
       const filters = followFilters(c.filters, field, names, merged && (c.match === 'all' ? 'all' : 'any'))
       const marks = c.marks && followFilters(c.marks, field, names, merged && 'any').map((m) => (m.and ? { ...m, and: followFilters(m.and, field, names, merged && 'all') } : m))
-      return JSON.stringify([filters, marks]) === JSON.stringify([c.filters, c.marks]) ? c : { ...c, filters, marks }
+      const form = c.form && withRules(c.form, renameAnswers(c.form, field, names, merged))
+      return JSON.stringify([filters, marks, form]) === JSON.stringify([c.filters, c.marks, c.form]) ? c : { ...c, filters, marks, ...(form && { form }) }
     })
   }
 

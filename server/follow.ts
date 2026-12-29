@@ -1,5 +1,6 @@
 import type pg from 'pg'
 import { markFilters, type CellValue, type Field, type Filter, type Table, type ViewConfig } from '../shared/types.ts'
+import { rulesIn } from '../shared/formRules.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -46,7 +47,8 @@ export function movedIn(field: string, log: Entry[]) {
 
 const uses = (items: { value?: string }[] = [], names: ReadonlySet<string>) =>
   items.some((f) => f.value !== undefined && (names.has(f.value) || f.value.split('、').some((v) => names.has(v.trim()))))
-export const viewsUse = (views: { config: ViewConfig }[], names: ReadonlySet<string>) => views.some((v) => uses(v.config.filters, names) || uses(v.config.marks?.flatMap(markFilters), names) || uses(v.config.across?.filters, names) || !!v.config.across?.columns.some((c) => uses(c.only?.filters, names)))
+export const viewsUse = (views: { config: ViewConfig }[], names: ReadonlySet<string>) => views.some((v) => uses(v.config.filters, names) || uses(v.config.marks?.flatMap(markFilters), names) || uses(v.config.across?.filters, names) || !!v.config.across?.columns.some((c) => uses(c.only?.filters, names))
+  || rulesIn(v.config.form ?? {}).some((r) => r.op === 'is' && r.values?.some((o) => names.has(o))))
 
 /** 有沒有任何條件用到這些名稱；多半沒有，不必再往下查。 */
 export async function isUsed(meta: Meta, names: ReadonlySet<string>) {

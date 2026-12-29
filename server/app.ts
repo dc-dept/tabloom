@@ -23,7 +23,8 @@ import { Databases, type Credentials, type Target } from './databases.ts'
 import { begin, restructure, transaction, type Db } from './db.ts'
 import { findEverywhere, narrow } from './find.ts'
 import { explainConnectError, explainPgError, isPgError, UserError } from './errors.ts'
-import { agree, checkAnswers, onlyAgreed, hideReason, NO_FORM, openForm, openQuestions, SendLimit, sheetOf } from './forms.ts'
+import { renameRules, withRules } from '../shared/formRules.ts'
+import { agree, askedIn, checkAnswers, checkOptions, onlyAgreed, hideReason, NO_FORM, openForm, openQuestions, SendLimit, sheetOf } from './forms.ts'
 import { previewFormula, saveFormula } from './formulas.ts'
 import { Suspects } from './suspects.ts'
 import { tableAt } from './asof.ts'
@@ -81,7 +82,8 @@ const filters = list(object({ field: name, op: name, value: str, than }, ['field
 const sorts = list(object({ field: name, desc: { type: 'boolean' } }, ['field', 'desc']))
 const access = { type: 'string', enum: ['view', 'edit', 'create'] }
 const match = { type: 'string', enum: ['all', 'any'] }
-const formConfig = object({ intro: str, fields: list(name, 2000), required: list(name, 2000) }, ['intro', 'fields', 'required'])
+const formRules = { type: 'object', maxProperties: 2000, additionalProperties: object({ field: name, op: { type: 'string', enum: ['is', 'isTrue', 'isFalse', 'gte', 'lt', 'filled'] }, values: list(name, 200) }, ['field', 'op']) }
+const formConfig = object({ intro: str, fields: list(name, 2000), required: list(name, 2000), when: formRules, must: formRules }, ['intro', 'fields', 'required'])
 const totals = { type: 'object', additionalProperties: { type: 'string', enum: ['sum', 'avg', 'min', 'max', 'checked', 'filled', 'empty'] } }
 const arrangement = {
   widths: { type: 'object', additionalProperties: { type: 'integer', minimum: 40, maximum: 2000 } }, order: list(name, 2000), totals,
@@ -1062,10 +1064,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return rows.chart(target, cat, cat.table(req.params.table), req.body, viewer(req, req.body.clock))
     })
 
-  app.post<{ Params: TableParams; Body: { values: Record<string, CellValue>; number?: Numbering } }>('/api/databases/:db/tables/:table/rows', { schema: { body: object({ values, number: numbering }, ['values']) } },
+  app.post<{ Params: TableParams; Body: { values: Record<string, CellValue>; number?: Numbering; /** 照哪一份表單填的，要符合它的規定。 */ form?: string } }>('/api/databases/:db/tables/:table/rows', { schema: { body: object({ values, number: numbering, form: id }, ['values']) } },
     (req) => writeLogged(req, async (tx, cat, table, log) => {
       if (req.body.number) await assignNumbers(tx, cat, table, req.body.number, [req.body.values])
-      const row = await rows.insertRow(tx, cat, table, req.body.values)
+      const { form } = req.body, view = form === undefined ? undefined : table.views.find((v) => v.id === form && v.kind === 'form' && v.config.form)
+      if (form !== undefined && !view) throw new UserError('這份表單已經被刪除，請重新整理。', 409)
+      const row = await rows.insertRow(tx, cat, table, view ? checkAnswers(askedIn(table, view.config), view.config, req.body.values) : req.body.values)
       log.push({ id: row.id!, action: 'insert' })
       return row
     }))
@@ -1821,7 +1825,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       if (!mine) checkArrange(table)
       // 看不到的題目不能寫進來，之後開放時才不會帶出去。
       const { form } = req.body.config, known = (name: string) => table.fields.some((f) => f.name === name)
-      const view = await cat.meta.createView(table.name, req.body.kind ?? 'grid', viewName(req.body.name), { ...req.body.config, form: form && { ...form, fields: form.fields.filter(known), required: form.required.filter(known) }, across: req.body.config.across && seenAcross(cat.tables, table.name, req.body.config.across), anyone: undefined }, mine)
+      const view = await cat.meta.createView(table.name, req.body.kind ?? 'grid', viewName(req.body.name), { ...req.body.config, form: form && { ...withRules(form, renameRules(form, (name) => (known(name) ? name : null))), fields: form.fields.filter(known), required: form.required.filter(known) }, across: req.body.config.across && seenAcross(cat.tables, table.name, req.body.config.across), anyone: undefined }, mine)
       return { ...view, config: seenOnly(table, view.config, cat.tables) }
     })
 
@@ -2003,27 +2007,27 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     if (!table) throw new UserError(NO_FORM, 404)
     const all = await openQuestions(manager.pool, cat, table, view.config)
     const asked = onlyAgreed(all.asked, view.config.anyone!)
-    const questions = { ...all, asked: asked ?? [] }
     // 同意過的題目後來有了會洩漏的規定，或少了一定要填的，就先停下來，不說是哪一題。
     if (!asked || asked.some(all.leaks)) throw new UserError('這份表單暫時不能填，請告訴給你連結的人。', 409)
-    return { view, manager, cat, table, questions }
+    return { view, manager, cat, table, asked }
   }
   const sendLimit = new SendLimit()
   /** 連結少貼或多貼了幾個字，也說打不開，不說格式不對。 */
   const anyLink = object({ db: name, id: name }, ['db', 'id'])
   app.get<{ Params: ViewParams }>('/api/databases/:db/forms/:id', { schema: { params: anyLink } }, async (req) => {
-    const { view, questions } = await guestForm(req.params)
-    return sheetOf(view.name, view.config, questions)
+    const { view, asked } = await guestForm(req.params)
+    return sheetOf(view.name, view.config, asked)
   })
   app.post<{ Params: ViewParams; Body: { values: Record<string, CellValue> } }>('/api/databases/:db/forms/:id',
     { bodyLimit: 200 * 1024, schema: { params: anyLink, body: object({ values }, ['values']) } }, async (req) => {
-      const { manager, cat, table, questions } = await guestForm(req.params)
-      checkAnswers(questions, req.body.values)
+      const { view, manager, cat, table, asked } = await guestForm(req.params)
+      const answers = checkAnswers(asked, view.config, req.body.values)
+      checkOptions(asked, answers)
       sendLimit.check(req.me!.id)
       let logged: string[] = []
       try {
         await transaction(manager.pool, async (tx) => {
-          const row = await rows.insertRow(tx, cat, table, req.body.values)
+          const row = await rows.insertRow(tx, cat, table, answers)
           // 紀錄上寫的是填的人，不是管理者。
           logged = await history.save(tx, cat, table, [{ id: row.id!, action: 'insert' }], owner(req))
         })
