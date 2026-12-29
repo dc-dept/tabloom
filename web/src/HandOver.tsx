@@ -13,7 +13,7 @@ const KINDS: Field['kind'][] = ['text', 'select', 'multi', 'person', 'link', 'li
 const MOST = 2000
 /** 已經做完的是歷史紀錄，多半要保留原本的人。 */
 const DONE = /^已?(結案|完成|歸還|關閉|作廢|停用|取消|報廢|終止|解約|處理完|退還)/
-const PEOPLE = /人$|人員|負責|承辦|保管|窗口|主管|專員|經辦|業務$|同事|姓名/
+export const PEOPLE = /人$|人員|負責|承辦|保管|窗口|主管|專員|經辦|業務$|同事|姓名/
 
 /** 欄位裡代表這個名稱的內容；沒有就是 undefined。 */
 const optionOf = (f: Field, name: string) => (f.kind === 'person' ? f.options!.find((o) => o === name || personName(f, o) === name) : f.options!.includes(name) ? name : undefined)
@@ -40,7 +40,7 @@ export const finished = (row: Row, table: Table) => table.fields.some((f) => f.k
 const keyOf = ({ table, field }: Place) => JSON.stringify([table.name, field.name])
 
 /** 一個人（或一個名稱）出現在好幾張表的欄位裡，一次全部換成另一個。 */
-export function HandOver({ name, tables, places, onClose, onDone }: { name: string; tables: Table[]; places: Place[]; onClose: () => void; onDone: (text: string, undo: (() => Promise<void>) | null) => void }) {
+export function HandOver({ name, tables, places, since = '', onClose, onDone }: { name: string; tables: Table[]; places: Place[]; /** 只有一張表時，可以只換某一天以後的，例如換班。 */ since?: string; onClose: () => void; onDone: (text: string, undo: (() => Promise<void>) | null) => void }) {
   const api = useApi()
   const [parts, setParts] = useState<Part[] | null>(null)
   const [failed, setFailed] = useState('')
@@ -50,6 +50,11 @@ export function HandOver({ name, tables, places, onClose, onDone }: { name: stri
   const [skip, setSkip] = useState<ReadonlySet<string>>(new Set())
   const people = aboutPeople(parts ?? places)
   const id = (p: Place, r: Row) => `${keyOf(p)} ${r.id}`
+  const [from, setFrom] = useState(since)
+  const day = places.length === 1 ? places[0]!.table.fields.find((f) => f.kind === 'date') : undefined
+  const before = (p: Place, r: Row, from: string) => !!from && !!day && p.field === places[0]!.field && !(String(r.values[day.name] ?? '') >= from)
+  /** 一開始先不換的：已經結束的、同一格還有別人的、還沒到那一天的。 */
+  const spared = (all: Part[], from: string) => new Set(all.flatMap((p) => p.rows.filter((r) => finished(r, p.table) || shared(p.field, r, name) || before(p, r, from)).map((r) => id(p, r))))
 
   useEffect(() => {
     let live = true
@@ -67,9 +72,9 @@ export function HandOver({ name, tables, places, onClose, onDone }: { name: stri
     }
     Promise.all(places.map(read)).then((all) => {
       if (!live) return
-      const found = all.filter((p) => p.rows.length)
+      const found = all.filter((p) => p.rows.length).map((p) => (day ? { ...p, rows: p.rows.toSorted((a, b) => String(a.values[day.name] ?? '').localeCompare(String(b.values[day.name] ?? ''))) } : p))
       setParts(found)
-      setSkip(new Set(found.flatMap((p) => p.rows.filter((r) => finished(r, p.table) || shared(p.field, r, name)).map((r) => id(p, r)))))
+      setSkip(spared(found, from))
     }, (e: Error) => { if (live) setFailed(e.message) })
     return () => { live = false }
   }, [api, name])
@@ -125,7 +130,7 @@ export function HandOver({ name, tables, places, onClose, onDone }: { name: stri
   }, onClose)
 
   const toggle = (keys: string[], on: boolean) => setSkip((now) => { const all = new Set(now); for (const k of keys) if (on) all.delete(k); else all.add(k); return all })
-  const about = (p: Part, r: Row) => p.table.fields.filter((f) => f !== p.field && f.name !== p.table.labelField && !(f.primaryKey && f.readonly) && ['text', 'select', 'date', 'person', 'link'].includes(f.kind) && display(f, r)).slice(0, 3).map((f) => display(f, r)).join('・')
+  const about = (p: Part, r: Row) => p.table.fields.filter((f) => f !== p.field && f.name !== p.table.labelField && !(f.primaryKey && f.readonly) && ['text', 'select', 'date', 'person', 'link'].includes(f.kind) && display(f, r) && !rowTitle(p.table, r).includes(display(f, r))).slice(0, 3).map((f) => display(f, r)).join('・')
   return (
     <Dialog wide title={people ? `把「${name}」負責的交給別人` : `把「${name}」全部換成別的`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
@@ -133,6 +138,7 @@ export function HandOver({ name, tables, places, onClose, onDone }: { name: stri
         <AddOption value={async (_, option) => setExtra([...extra, option])}>
           <ValueInput id="heir" autoFocus field={{ name: people ? '交給誰' : '換成什麼', kind: 'select', options: [...known, ...extra] } as Field} value={to || null} onChange={(v) => setTo(String(v ?? ''))} />
         </AddOption>
+        {day && parts && parts.length > 0 && <label>從哪一天起<input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setSkip(spared(parts, e.target.value)) }} /><span className="hint">看「{day.name}」。空白就是全部都換。</span></label>}
         {failed && <p className="error" role="alert">{failed}</p>}
         {!parts && !failed && <p className="hint" role="status">正在找每一張表…</p>}
         {parts?.length === 0 && <p>沒有哪一欄正好填「{name}」，只是在別的內容裡提到。</p>}
@@ -145,8 +151,9 @@ export function HandOver({ name, tables, places, onClose, onDone }: { name: stri
               <label className="toggle"><input type="checkbox" checked={on > 0} ref={(el) => { if (el) el.indeterminate = on > 0 && on < p.rows.length }} onChange={() => toggle(keys, on < p.rows.length)} />
                 <strong>{p.table.name}</strong>的「{p.field.name}」：換 {on.toLocaleString()} 筆{on < p.rows.length && `，另外 ${(p.rows.length - on).toLocaleString()} 筆不換`}</label>
               {over > 0 && <p className="hint">有 {over} 筆看起來已經結束，先不換，保留原本的紀錄。要換就勾起來。</p>}
+              {day && from && p.rows.some((r) => before(p, r, from)) && <p className="hint">{from.replaceAll('-', '/')} 以前的 {p.rows.filter((r) => before(p, r, from)).length} 筆不換。</p>}
               {several > 0 && <p className="hint">另外 {several} 筆同一格還寫了別人，先不換。勾起來就只換掉「{name}」，其他人留著。</p>}
-              <ul>{p.rows.map((r) => (
+              <ul>{(from ? p.rows.toSorted((a, b) => Number(before(p, a, from)) - Number(before(p, b, from))) : p.rows).map((r) => (
                 <li key={r.id}><label className="toggle"><input type="checkbox" checked={!skip.has(id(p, r))} onChange={(e) => toggle([id(p, r)], e.target.checked)} />
                   <span>{rowTitle(p.table, r)} {shared(p.field, r, name) && <strong>{display(p.field, r)} </strong>}<span className="hint">{about(p, r)}</span></span></label></li>
               ))}</ul>

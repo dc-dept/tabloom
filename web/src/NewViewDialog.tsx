@@ -25,7 +25,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
   const money = table.fields.filter((f) => canChartTotal(f) && f.kind === 'number' && !f.primaryKey && !/單價/.test(f.name)).toSorted((a, b) => Number(/^總/.test(b.name)) - Number(/^總/.test(a.name)) || Number(isTotal(b)) - Number(isTotal(a)) || Number(isMoney(b)) - Number(isMoney(a)))[0]
   const sum: ChartConfig['total'] = measure !== undefined ? { op: 'sum', field: measure } : money && isMoney(money) ? { op: 'sum', field: money.name } : undefined
   // 名稱那一欄每筆都不同，畫出來每條都是 1 筆。
-  const sorts = [...new Set([usable.find((f) => f.name === config.group), sorted, usable.find((f) => WHO.test(f.name) && f.kind !== 'select'), usable.find((f) => f.kind === 'person')])].flatMap((f) => (f && f !== dated && f.name !== table.labelField ? [f] : []))
+  const sorts = [...new Set([usable.find((f) => f.name === config.group), sorted, usable.find((f) => WHO.test(f.name) && f.kind !== 'select'), usable.find((f) => f.kind === 'person'), ...usable.filter((f) => f.kind === 'select' && f.options!.length > 1 && f.options!.length <= 12)])].flatMap((f) => (f && f !== dated && f.name !== table.labelField ? [f] : []))
   const amounts = table.fields.filter((f) => canChartTotal(f) && isMoney(f) && !/單價/.test(f.name)), plan = amounts.find((f) => PLANNED.test(f.name)), actual = amounts.find((f) => !PLANNED.test(f.name))
   /** 沒有指定要畫什麼、又有日期時，先選好預算和實際的比較。 */
   const pair = kind === 'chart' && !wanted && measure === undefined && !config.group && dated && plan && actual

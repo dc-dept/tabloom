@@ -2,6 +2,7 @@ import { createContext, useContext, useState } from 'react'
 import { comparable, isComplete, OPS, opNeedsValue, PERIODS, quartersOf, type Field, type Filter, type FilterOp, type Condition } from '../../shared/types.ts'
 import { clock } from './api.ts'
 import { fieldIcon, opLabel } from './format.ts'
+import { PEOPLE } from './HandOver.tsx'
 import { DONE } from './names.ts'
 import { LAST, ValueInput } from './ValueInput.tsx'
 
@@ -31,6 +32,7 @@ export function Filters({ text, fields, value: { match, filters }, who, onChange
   const ended = byName(last.field).kind === 'select' ? byName(last.field).options!.find((o) => DONE.test(o)) : undefined
   // 挑了誰，接著多半只要某一天以後的，例如換班。
   const days = fields.filter((f) => f.kind === 'date'), since = !who && days.length === 1 && isComplete(last) && ['select', 'person', 'link'].includes(byName(last.field).kind) && !filters.some((f) => f.field === days[0]!.name) ? days[0] : undefined
+  const onHand = useContext(HandTo), whom = who ? undefined : filters.find((f) => f.op === 'is' && isComplete(f) && !f.than && PEOPLE.test(f.field) && ['select', 'link'].includes(byName(f.field).kind))
   const blank = !isComplete(last) && OPS[byName(last.field).kind].includes('empty')
   return (
     <>
@@ -61,6 +63,7 @@ export function Filters({ text, fields, value: { match, filters }, who, onChange
       )}
       {blank && ended && <button type="button" className="link" onClick={() => set(filters.with(-1, { field: last.field, op: 'isNot', value: ended }))}>只看還沒「{ended}」的</button>}
       {blank && (who || !OPS[byName(last.field).kind].includes('during')) && <button type="button" className="link" onClick={() => set(filters.with(-1, { field: last.field, op: 'empty' }))}>只看沒填「{last.field}」的</button>}
+      {onHand && whom && <button type="button" className="link" onClick={() => onHand(whom.field, whom.value!, filters.find((f) => f.op === 'gte' && byName(f.field).kind === 'date')?.value)}>把「{whom.value}」換成別人…</button>}
       {since && <button type="button" className="link" onClick={() => set([...filters, { field: since.name, op: 'gte' }])}>＋ 從哪一天起</button>}
       {from && <button type="button" className="link" onClick={() => set([...filters, { field: last.field, op: 'lte' }])}>＋ 到哪一天為止</button>}
       <button type="button" className="link" onClick={() => setMore(!more)}>＋ 再加一個條件</button>
@@ -69,6 +72,8 @@ export function Filters({ text, fields, value: { match, filters }, who, onChange
   )
 }
 
+/** 篩了某個人，接著多半是要把他的換給別人；since 是同時篩的開始日期。 */
+export const HandTo = createContext<((field: string, name: string, since?: string) => void) | null>(null)
 /** 貼了一整份名單來篩選的人，多半想知道的是誰不在；打開核對的畫面。 */
 export const CheckAgainst = createContext<((text: string) => void) | null>(null)
 
