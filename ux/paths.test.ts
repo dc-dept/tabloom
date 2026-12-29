@@ -1835,6 +1835,12 @@ test('問問看：預算和實際支出一起問，兩個數字和差多少都�
     await ask('哪個部門超出預算最多')
     await page.getByRole('row', { name: '資訊部 5,200 1' }).waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-ask-over.png` })
+    await ask('資訊部的預算用了幾趴')
+    await page.getByText('106.34%').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-ask-rate.png` })
+    await ask('每個部門平均一個月花多少')
+    await page.getByRole('row', { name: '資訊部 87,200' }).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-ask-pace.png` })
   } finally { await page.context().close(); await world.close() }
 })
 
