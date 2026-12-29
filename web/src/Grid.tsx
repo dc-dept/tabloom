@@ -429,7 +429,8 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
     const total = arrangement.totals?.[f.name]
     return (
       <td key={f.name} data-kind={f.kind} className={`total ${frozen(from + i)}`} style={place(from + i)}>
-        {total ? <><span className="hint">{filtered && f.formula?.running && total === 'sum' ? '篩出的最後一筆' : totalLabel(total, f.kind, f)}</span> {totalText(f, total, totals?.[f.name])}</> : <span className="hint calc">＋ 合計</span>}
+        {/* 只看其中幾筆時，最後一筆不是現在剩多少，寫出來會被抄錯。 */}
+        {total && filtered && f.formula?.running && total === 'sum' ? null : total ? <><span className="hint">{totalLabel(total, f.kind, f)}</span> {totalText(f, total, totals?.[f.name])}</> : <span className="hint calc">＋ 合計</span>}
         <select aria-label={`「${f.name}」的合計`} value={total ?? ''} onChange={(e) => {
           const { [f.name]: _, ...rest } = arrangement.totals ?? {}
           onArrange({ totals: e.target.value ? { ...rest, [f.name]: e.target.value as Total } : rest })

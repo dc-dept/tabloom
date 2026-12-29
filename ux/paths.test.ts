@@ -176,7 +176,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.getByRole('button', { name: /等 \d+ 個 ▾$/ }))
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-tabs.png` })
     await p.click(p.page.locator('.more-tabs .popover').getByText('快到期的'))
-    await p.page.getByText('共 3 筆').waitFor(); p.answer = '3 筆'
+    await p.page.getByText('共 4 筆').waitFor(); p.answer = '3 筆'
 
   },
   async 廠商換電話(p) {
@@ -341,7 +341,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 交給主管(p) {
     await p.click('篩選'); await p.click(p.page.locator('.field-choices').getByText('合作中'))
-    await p.page.getByText('共 3 筆').waitFor()
+    await p.page.getByText('共 4 筆').waitFor()
     const download = p.page.waitForEvent('download')
     await p.click(p.page.locator('[data-guide=download]'))
     await download
@@ -881,14 +881,14 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.locator('.sidebar').getByText('同仁名冊'))
     await p.click('篩選'); await p.click(p.page.locator('.field-choices').getByText('到職日'))
     await p.type('2026/10/1')
-    await p.page.getByText('共 3 筆').waitFor()
+    await p.page.getByText('共 4 筆').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-since.png` })
     p.answer = await p.page.locator('.grid tbody').innerText()
   },
   async 誰漏填手機(p) {
     await p.click(p.page.locator('.sidebar').getByText('同仁名冊'))
     await p.click('篩選'); await p.click(p.page.locator('.field-choices').getByText('手機')); await p.choose('條件', '是空白')
-    await p.page.getByText('共 3 筆').waitFor()
+    await p.page.getByText('共 4 筆').waitFor()
     p.answer = await p.page.locator('.grid tbody').innerText()
   },
   async 印出來貼牆上(p) {
@@ -1704,7 +1704,7 @@ test('問問看：看得出資料多久沒確認，拿掉條件、看一筆再�
     await page.getByRole('heading', { name: '找到 3 筆' }).waitFor()
     await page.getByRole('button', { name: '在表格裡看' }).click()
     await page.getByRole('heading', { name: '螢幕選型表' }).waitFor()
-    await page.getByText('共 3 筆').waitFor()
+    await page.getByText('共 4 筆').waitFor()
   } catch (e) {
     await page.screenshot({ path: '/tmp/tabloom-ux-ask.png' })
     throw e
@@ -3744,7 +3744,7 @@ test('斷線時改的內容會留著，連上後自動存；別人剛改過同�
     page.setDefaultTimeout(5000)
     await page.locator('.sidebar').getByText('價目', { exact: true }).click()
     const type = async (cell: string, text: string) => { await page.locator(`[data-cell="${cell}"]`).click(); await page.keyboard.type(text); await page.keyboard.press('Enter') }
-    await page.getByText('共 3 筆').waitFor()
+    await page.getByText('共 4 筆').waitFor()
     await page.context().setOffline(true)
     await type('0-1', '110')
     await type('3-0', 'D 款')
@@ -4506,7 +4506,7 @@ test('同事同時在做：號碼不重複、合併前先看新的內容、交�
     expect(await all(`select "收文號" as v from public."收文" order by id offset 5`)).toEqual(['收-2026-006', '收-2026-007'])
 
     await open('廠商')
-    await page.getByText('共 3 筆').waitFor()
+    await page.getByText('共 4 筆').waitFor()
     for (const n of [0, 1]) await page.locator('.grid tbody input[type=checkbox]').nth(n).check()
     await page.getByRole('button', { name: '合併成一筆' }).click()
     await page.getByRole('button', { name: '02-1', exact: true }).click()
@@ -5220,6 +5220,16 @@ test('零用金：每一筆算出還剩多少，補登前面的一筆，後面�
     await page.getByRole('status', { name: '每個「類別」的「支出」' }).getByRole('button', { name: '交通 4,265' }).waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-month.png` })
     await page.getByRole('button', { name: '收起' }).click()
+    // 篩選後，最重要的那一欄還是看得到整個數字。
+    await page.getByRole('button', { name: '篩選', exact: true }).click()
+    await page.locator('.field-choices').getByRole('button', { name: '還剩多少' }).click()
+    await page.keyboard.type('3000')
+    await page.getByText('共 4 筆').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-few.png` })
+    const box = (await page.locator('tbody tr').first().locator('td').filter({ hasText: /^2,355$/ }).boundingBox())!, add = (await page.locator('tbody tr').first().locator('td').last().boundingBox())!
+    expect(box.x + box.width).toBeLessThanOrEqual(add.x + 1)
+    expect(await page.getByText('最後是').count()).toBe(0)
+    await page.getByRole('button', { name: '回到原本的畫面' }).click()
     await page.getByRole('button', { name: '每個月的報告不用重做' }).click()
     await page.getByText('每月支出').first().waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-spend.png` })
