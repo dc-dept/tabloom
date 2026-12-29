@@ -38,6 +38,7 @@ export function Filters({ text, fields, value: { match, filters }, who, onDone, 
   const days = fields.filter((f) => f.kind === 'date'), since = !who && days.length === 1 && isComplete(last) && ['select', 'person', 'link'].includes(byName(last.field).kind) && !filters.some((f) => f.field === days[0]!.name) ? days[0] : undefined
   const onHand = useContext(HandTo), whom = who ? undefined : filters.find((f) => f.op === 'is' && isComplete(f) && !f.than && PEOPLE.test(f.field) && ['select', 'link'].includes(byName(f.field).kind))
   const blank = !isComplete(last) && OPS[byName(last.field).kind].includes('empty')
+  const period = (p: string) => <button type="button" key={p} onClick={() => set(filters.with(-1, { field: last.field, op: 'during', value: p }))}>{p}</button>
   return (
     <>
       {filters.length > 1 && (
@@ -59,11 +60,13 @@ export function Filters({ text, fields, value: { match, filters }, who, onDone, 
       {blank && !who && OPS[byName(last.field).kind].includes('during') && (
         <div className="ideas" role="group" aria-label="常用的時間">
           {LAST.test(last.field) && <button type="button" onClick={() => set(filters.with(-1, { field: last.field, op: 'notDuring', value: '這個月' }))}>這個月還沒有的</button>}
-          {YEARLY.test(last.field) && ANNUALS.slice(0, 2).map((p) => <button type="button" key={p} onClick={() => set(filters.with(-1, { field: last.field, op: 'during', value: p }))}>{p.slice(0, 3)}{/生/.test(last.field) ? '生日' : '滿週年'}的</button>)}
+          {/* 手機上一次只看得到前面幾個，最常用的排在前面。 */}
           <button type="button" onClick={() => set(filters.with(-1, { field: last.field, op: 'past' }))}>已經過了</button>
+          {['這個月', '上個月'].map(period)}
+          {YEARLY.test(last.field) && ANNUALS.slice(0, 2).map((p) => <button type="button" key={p} onClick={() => set(filters.with(-1, { field: last.field, op: 'during', value: p }))}>{p.slice(0, 3)}{/生/.test(last.field) ? '生日' : '滿週年'}的</button>)}
           {filters.length === 1 && <button type="button" onClick={() => onChange({ match: 'any', filters: [{ field: last.field, op: 'past' }, { field: last.field, op: 'empty' }] })}>過了或沒填</button>}
           <button type="button" onClick={() => set(filters.with(-1, { field: last.field, op: 'empty' }))}>還沒填的</button>
-          {['這個星期', '上個星期', '這個月', '上個月', '下個月', '今年', ...halvesOf(clock().today).slice(0, 2), '去年', '明年'].map((p) => <button type="button" key={p} onClick={() => set(filters.with(-1, { field: last.field, op: 'during', value: p }))}>{p}</button>)}
+          {['這個星期', '上個星期', '下個月', '今年', ...halvesOf(clock().today).slice(0, 2), '去年', '明年'].map(period)}
         </div>
       )}
       {blank && ended && <button type="button" className="link" onClick={() => set(filters.with(-1, { field: last.field, op: 'isNot', value: ended }))}>只看還沒「{ended}」的</button>}

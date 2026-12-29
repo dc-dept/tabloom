@@ -8,6 +8,7 @@ import { fingerDrag, Person, typeText } from './person.ts'
 import { EDITING } from './editing.ts'
 import { HARDER, HARDER_FACTS } from './harder.ts'
 import { MESSY } from './messy.ts'
+import { ROLES } from './roles.ts'
 import { TASKS } from './tasks.ts'
 import { launch, newWorld } from './world.ts'
 import { line, xlsx } from './xlsx.ts'
@@ -6777,4 +6778,77 @@ test('把有人看不到的名稱加到別張表時，先說誰會看到，確�
     await go.click()
     await page.getByText('以後這一欄從「名簿」挑選。新加了 1 筆').waitFor()
   } finally { await world.close() }
+})
+
+test('客戶要看訂單的金額，中間隔著合作案：按一下兩層一起加，底下改了上面跟著變', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const task = ROLES.find((t) => t.id === '角色：每家客戶一共下了多少')!
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  page.setDefaultTimeout(5000)
+  try {
+    await page.locator('.sidebar').getByText('往來客戶').click()
+    // 自己打名稱時，也會說不用自己填。
+    await page.getByRole('button', { name: '＋ 新增欄位' }).click()
+    await page.getByLabel('名稱', { exact: true }).fill('訂單總金額')
+    await page.getByRole('button', { name: '自動加總' }).click()
+    await page.getByText('「合作案」會一起多一欄「訂單金額合計」').waitFor()
+    await page.getByRole('button', { name: '取消' }).click()
+    // 表格上方的提示按一下就好。
+    await page.getByRole('button', { name: '看每一筆的「訂單」合計金額' }).click()
+    await page.getByRole('columnheader', { name: '訂單金額合計' }).waitFor()
+    await page.getByRole('gridcell', { name: '318,000' }).waitFor()
+    expect(await task.check(world.pool, Object.assign(new Person(page), { answer: '白鷺科技 318,000 元' }))).toBeNull()
+    await world.call('POST', '/tables/訂單/rows', { values: { 單號: 'SO-2001', 合作案: '1', 金額: '1000' } })
+    await page.reload()
+    await page.getByRole('gridcell', { name: '166,000' }).waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('手機：按篩選時搜尋不會跳走；填過的視窗點外面不會關掉；先去補別張表的內容，存好會回到原本那一筆', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  for (const id of ['手機查窗口', '借出新設備']) await TASKS.find((t) => t.id === id)!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  page.setDefaultTimeout(5000)
+  const go = async (name: string) => { if (await page.locator('.sidebar[data-open="true"]').count() === 0) await page.getByRole('button', { name: '☰ 所有表格' }).click(); await page.locator('.sidebar').getByText(name, { exact: true }).click(); await page.getByRole('heading', { name }).waitFor() }
+  try {
+    await go('外借紀錄')
+    await page.getByRole('button', { name: '新增一筆' }).click()
+    const panel = page.locator('aside.panel')
+    await panel.getByLabel(/借用人/).fill('周書豪')
+    await panel.getByLabel(/設備/).fill('掃描器')
+    await page.getByText('把「掃描器」加到「設備」').click()
+    await page.getByText('現在就填').click()
+    await panel.getByRole('heading', { name: '掃描器' }).waitFor()
+    await panel.getByRole('combobox').click()
+    await panel.locator('.choices').getByText('電腦').click()
+    await panel.getByRole('button', { name: '儲存' }).click()
+    // 不用自己找路回來，剛才填的還在。
+    await page.getByRole('heading', { name: '外借紀錄' }).waitFor()
+    await page.waitForTimeout(1000); await page.screenshot({ path: '/tmp/dbg.png' })
+    await expect.poll(() => panel.getByLabel(/借用人/).inputValue()).toBe('周書豪')
+    await panel.getByRole('button', { name: '新增', exact: true }).click()
+    await expect.poll(async () => (await world.pool.query(`select d."類別" k from "外借紀錄" l join "設備" d on d.id = l."設備" where l."借用人" = '周書豪'`)).rows).toEqual([{ k: '電腦' }])
+
+    await page.getByRole('button', { name: '表格選項' }).click()
+    await page.locator('.menu').getByText('新增欄位').click()
+    await page.getByLabel('名稱', { exact: true }).fill('歸還日')
+    await page.mouse.click(5, 5)
+    await page.waitForTimeout(400)
+    expect(await page.getByLabel('名稱', { exact: true }).inputValue()).toBe('歸還日')
+    await page.getByRole('button', { name: '取消' }).click()
+
+    await go('廠商窗口')
+    const search = page.getByPlaceholder(/搜尋這張表/), was = (await search.boundingBox())!.y
+    await page.getByRole('button', { name: '篩選' }).click()
+    await page.getByRole('button', { name: '服務項目', exact: true }).click()
+    await page.getByText('回到原本的畫面').or(page.locator('.condition')).first().waitFor()
+    expect((await search.boundingBox())!.y).toBe(was)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
 })
