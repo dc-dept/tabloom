@@ -1,3 +1,5 @@
+import type { CellValue, Field, Row } from '../../shared/types.ts'
+
 /** 文號、單號這類接著編的號碼。 */
 export interface Serial { /** 數字前面的部分，已經換成今年或這個月。 */ prefix: string; width: number; /** 下一個數字。 */ next: number }
 
@@ -25,10 +27,10 @@ function rolled(prefix: string, today: string): string {
 }
 
 /** 從已經有的號碼（新的在前面）看出規律；看不出來就是 null，不猜。 */
-export function serialOf(values: string[], today: string): Serial | null {
+export function serialOf(values: string[], today: string, least = 3): Serial | null {
   const read = values.map(parts)
   const first = read[0]
-  if (values.length < 3 || !first) return null
+  if (values.length < least || !first) return null
   // 前面多半不一樣的是分類代碼，全都沒有共同的寫法就不是流水號。
   const shape = (p: string) => p.replace(/\d+/g, '9')
   if (read.filter((r) => r && shape(r.prefix) === shape(first.prefix)).length < values.length * 0.8) return null
@@ -42,8 +44,38 @@ export function serialOf(values: string[], today: string): Serial | null {
   return { prefix, width: first.digits.length, next: prefix === first.prefix ? max + 1 : 1 }
 }
 
+/** 哪一欄接著編；by 是照哪一欄分開編（例如每個部門各編各的），codes 是每一種編到哪裡，沒有分開時只有 ''。 */
+export interface Numbered { field: string; by?: string; codes: Record<string, Serial> }
+
+export function byKind<T>(list: T[], kindOf: (x: T) => string) {
+  const kinds = new Map<string, T[]>()
+  for (const x of list) kinds.set(kindOf(x), [...kinds.get(kindOf(x)) ?? [], x])
+  return kinds
+}
+
+/** 每一種的開頭都不一樣，例如行政部是 A-01、業務部是 B-01，就是照那一欄分開編。 */
+export function groupedOf(rows: Pick<Row, 'values'>[], field: string, fields: Field[], today: string): Numbered | null {
+  for (const by of fields.filter((f) => f.name !== field && ['select', 'link', 'text'].includes(f.kind) && !f.formula && !f.via)) {
+    const kinds = byKind(rows.filter((r) => (r.values[by.name] ?? '') !== ''), (r) => String(r.values[by.name]))
+    if (kinds.size < 2 || rows.length < kinds.size * 3) continue
+    const codes = [...kinds].map(([kind, own]) => {
+      const values = own.map((r) => String(r.values[field]))
+      // 只有一兩筆的也看得出開頭；同一種卻有好幾種開頭，就不是這樣分的。
+      return [kind, new Set(values.map((v) => parts(v)?.prefix.replace(/\d+/g, '9'))).size === 1 ? serialOf(values, today, 1) : null] as const
+    })
+    if (codes.every(([, c]) => c) && new Set(codes.map(([, c]) => c!.prefix)).size === kinds.size) return { field, by: by.name, codes: Object.fromEntries(codes) as Record<string, Serial> }
+  }
+  return null
+}
+
+const kindOf = (s: Numbered, values: Record<string, CellValue>) => (s.by === undefined ? '' : String(values[s.by] ?? ''))
+/** 這一筆要用哪一種編法；還沒填部門時不知道，就先不編。 */
+export const codeFor = (s: Numbered | null, values: Record<string, CellValue>): Serial | undefined => s?.codes[kindOf(s, values)]
+/** 用掉一號。 */
+export const used = (s: Numbered, values: Record<string, CellValue>): Numbered => { const code = codeFor(s, values); return code ? { ...s, codes: { ...s.codes, [kindOf(s, values)]: { ...code, next: code.next + 1 } } } : s }
+
 /** 交給伺服器，號碼剛被用掉時從最後一號接著編。 */
-export const numberingOf = ({ field, code: { prefix, width } }: { field: string; code: Serial }) => ({ field, prefix, width })
+export const numberingOf = (field: string, { prefix, width }: Serial) => ({ field, prefix, width })
 
 export const codeAt = ({ prefix, width, next }: Serial, i = 0) => prefix + String(next + i).padStart(width, '0')
 

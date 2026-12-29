@@ -6,7 +6,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
-import type { Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect } from '../shared/types.ts'
+import type { Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect, MAX_LINKS_BACK, MAX_LINKS_IN_ROW, hintFor, namesIn, reconnectField } from './connect.ts'
 import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
@@ -29,7 +29,7 @@ import { RowHistory, type Entry } from './history.ts'
 import { hostProblems } from './host.ts'
 import { compareRows, matchTables, type CompareRequest } from './compare.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
-import { assignNumbers, type Numbering } from './serial.ts'
+import { assignNumbers } from './serial.ts'
 import { Fresh } from './fresh.ts'
 import { mergeChange, type MergeRequest } from './merge.ts'
 import { applyLimit, previewLimit, touchesUnseen, type Managed } from './limits.ts'
@@ -670,8 +670,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     { schema: { body: newField } },
     (req) => alter(req, (mine) => { own(req, mine); if (req.body.linkTable !== undefined) mine.table(req.body.linkTable) }, async (tx, cat) => ({ name: await schemaOps.addField(tx, cat, cat.table(req.params.table), req.body) })))
 
-  const formula = object({ first: name, steps: { ...list(object({ op: { type: 'string', enum: ['+', '-', '*', '/', 'to'] }, field: name, number: name, percent: name }, ['op']), 50) }, needAll: { type: 'boolean' }, percent: name, bands: list(object({ from: name, label: name }, ['from', 'label']), 20), below: { type: 'string', maxLength: 100 }, running: object({ by: name, each: name, start: name }, ['by']) }, ['first', 'steps'])
+  const formula = object({ first: name, steps: { ...list(object({ op: { type: 'string', enum: ['+', '-', '*', '/', 'to'] }, field: name, number: name, percent: name, untilToday: name }, ['op']), 50) }, needAll: { type: 'boolean' }, percent: name, bands: list(object({ from: name, label: name }, ['from', 'label']), 20), below: { type: 'string', maxLength: 100 }, running: object({ by: name, each: name, start: name }, ['by']) }, ['first', 'steps'])
+  const zoned = (f: Formula) => { for (const s of f.steps) if (s.untilToday !== undefined) checkZone(s.untilToday) }
   app.post<{ Params: TableParams; Body: Formula }>('/api/databases/:db/tables/:table/formulas/preview', { schema: { body: formula } }, async (req) => {
+    zoned(req.body)
     const { target, cat } = await load(req)
     return previewFormula(target, cat, cat.table(req.params.table), req.body)
   })
@@ -682,6 +684,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     (req) => alter(req, (mine) => { const table = own(req, mine); if (req.body.was !== undefined) mine.field(table, req.body.was) }, async (tx, cat) => {
       const table = cat.table(req.params.table)
       const { was } = req.body
+      zoned(req.body.formula)
       return { name: await saveFormula(tx, cat, table, was === undefined ? null : cat.field(table, was), req.body.name, req.body.formula) }
     }))
 
@@ -1277,7 +1280,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     }
   }
   app.post<{ Params: TableParams; Body: Change }>('/api/databases/:db/tables/:table/changes',
-    { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES), revive: { type: 'boolean' }, same: name, number: numbering,
+    { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES), revive: { type: 'boolean' }, same: name, number: list(numbering, 200),
       others: list(object({ table: name, update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES) }, ['table', 'update']), 200) }) } },
     async (req) => {
       const { target, cat, access } = await load(req)

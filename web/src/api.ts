@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react'
 import type {
   OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, DiagramPlaces, FieldHint, LinkBack, NameMatch,
+  Numbering,
 } from '../../shared/types.ts'
 
 import { Unreachable } from './unsaved.ts'
@@ -185,7 +186,7 @@ export const databaseApi = (db: string) => {
 
     query: (table: string, q: Query, signal?: AbortSignal) =>
       request<RowPage>('POST', at('tables', table, 'query'), { ...q, clock: clock() }, signal),
-    insert: (table: string, values: Values, number?: Change['number']) => changed(request<Row>('POST', at('tables', table, 'rows'), { values, number })),
+    insert: (table: string, values: Values, number?: Numbering) => changed(request<Row>('POST', at('tables', table, 'rows'), { values, number })),
     mergeRows: (table: string, data: { keep: string; remove: string[]; values: Record<string, CellValue>; seen: Record<string, Values> }) => changed(request<ChangeResult>('POST', at('tables', table, 'merge'), data)),
     linkCounts: (table: string, ids: string[]) => request<LinkCounts>('POST', at('tables', table, 'links'), { ids }),
     change: (table: string, change: Change) => changed(request<ChangeResult>('POST', at('tables', table, 'changes'), change)),

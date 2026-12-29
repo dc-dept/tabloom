@@ -1,7 +1,7 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { formulaDepends, formulaFields, formulaKind, formulaOps, formulaText, isBorrowed, type Band, type Field, type FieldKind, type Formula, type FormulaOp, type FormulaSample, type FormulaStep, type Running, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
-import { companions, gapOf, grades, MEASURED, runningOf, shares } from './names.ts'
+import { companions, gapOf, grades, MEASURED, runningOf, shares, zone } from './names.ts'
 import { display, rowTitle } from './format.ts'
 
 const OP_LABEL: Record<FormulaOp, string> = { '+': '＋ 加上', '-': '－ 減去', '*': '× 乘以', '/': '÷ 除以', to: '到哪一天，相差幾天' }
@@ -36,11 +36,11 @@ export function guessFormula(all: Field[]): Formula {
   return { first: first.name, steps: [nextStep(fields, first)] }
 }
 
-/** 接在 from 後面的第一步；只有一個日期時不能算相差幾天。 */
+/** 接在 from 後面的第一步；只有一個日期時，相差幾天是算到今天。 */
 function nextStep(fields: Field[], from: Field, op?: FormulaOp): FormulaStep {
   const other = fields.findLast((f) => f.kind === from.kind && f !== from)
   const next = op ?? formulaOps(from.kind).find((o) => o !== 'to' || other)!
-  return next === 'to' ? { op: next, field: other!.name } : { op: next, number: '' }
+  return next === 'to' ? { op: next, ...(other ? { field: other.name } : { untilToday: zone() }) } : { op: next, number: '' }
 }
 
 /** 用挑選的方式組出算式，不必背函數。 */
@@ -117,13 +117,14 @@ export function FormulaEditor({ table, self, value, onChange }: { table: Table; 
               if ((op === 'to') === (s.op === 'to')) setStep(i, { ...s, op })
               else onChange({ first, steps: [...steps.slice(0, i), nextStep(fields, start, op)] })
             }}>
-              {formulaOps(kind).filter((op) => op !== 'to' || fields.filter((f) => f.kind === kind).length > 1).map((op) => <option key={op} value={op}>{opText(op, kind)}</option>)}
+              {formulaOps(kind).map((op) => <option key={op} value={op}>{opText(op, kind)}</option>)}
             </select>
-            <select aria-label={`第 ${i + 1} 步用什麼算`} value={s.field === undefined ? '' : `f${s.field}`} onChange={(e) => setStep(i, e.target.value ? { op: s.op, field: e.target.value.slice(1) } : { op: s.op, number: '' })}>
+            <select aria-label={`第 ${i + 1} 步用什麼算`} value={s.field === undefined ? '' : `f${s.field}`} onChange={(e) => setStep(i, e.target.value ? { op: s.op, field: e.target.value.slice(1), ...(s.field !== undefined && s.untilToday && { untilToday: s.untilToday }) } : s.op === 'to' ? { op: s.op, untilToday: zone() } : { op: s.op, number: '' })}>
               {choices.map((f) => <option key={f.name} value={`f${f.name}`}>{f.name}</option>)}
-              {s.op !== 'to' && <option value="">固定的數字</option>}
+              <option value="">{s.op === 'to' ? '今天' : '固定的數字'}</option>
             </select>
             {s.number !== undefined && <input aria-label="固定的數字" inputMode="decimal" placeholder={kind === 'date' ? '幾天' : '例如 0.95'} value={s.number} onChange={(e) => setStep(i, { op: s.op, number: e.target.value.trim() })} />}
+            {s.op === 'to' && s.field !== undefined && <label className="toggle"><input type="checkbox" checked={s.untilToday !== undefined} onChange={(e) => setStep(i, { op: s.op, field: s.field!, ...(e.target.checked && { untilToday: zone() }) })} />「{s.field}」還空白的，先算到今天</label>}
             {steps.length > 1 && <button type="button" className="icon" aria-label={`移除第 ${i + 1} 步`} onClick={() => {
               const rest = steps.toSpliced(i, 1)
               onChange({ first, steps: s.op === 'to' ? [nextStep(fields, start)] : rest })

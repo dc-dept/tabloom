@@ -2907,3 +2907,30 @@ test('一筆一筆往下累加：同一天照登記的先後，可以分開算�
   for (const running of [{ by: '摘要' }, { by: '哪天', each: '沒有' }, { by: '哪天', start: '1); drop' }]) expect((await send('PUT', url('tables', '收支', 'formulas'), { name: 'x', formula: { ...base, running } })).status).toBe(400)
   await ok('DELETE', url('tables', '收支'))
 })
+
+test('相差幾天：那一天還空白的算到今天，每次讀取都重算，也能再拿去算、排序與改名', async () => {
+  await ok('POST', url('tables'), { name: '報修單', fields: [{ name: '單號', kind: 'text' }, { name: '報修日期', kind: 'date' }, { name: '結案日期', kind: 'date' }] })
+  const ago = (days: number) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei' }).format(Date.now() - days * 864e5)
+  await add('報修單', { 單號: '甲', 報修日期: '2026-01-02', 結案日期: '2026-01-05' })
+  const b = await add('報修單', { 單號: '乙', 報修日期: ago(40), 結案日期: null })
+  await add('報修單', { 單號: '丙', 報修日期: null, 結案日期: null })
+  const save = (name: string, formula: object, was?: string) => send('PUT', url('tables', '報修單', 'formulas'), { name, was, formula })
+  const values = async (name: string) => (await query('報修單')).rows.toSorted((a, b) => Number(a.id) - Number(b.id)).map((r) => r.values[name])
+  const age = { first: '報修日期', steps: [{ op: 'to', field: '結案日期', untilToday: 'Asia/Taipei' }] }
+  // 先看到還沒結案的，才確認得到有沒有算到今天。
+  expect((await ok('POST', url('tables', '報修單', 'formulas', 'preview'), age)).map((x: { result: string }) => x.result)).toEqual(['40', '3'])
+  expect((await save('已經幾天', age)).status).toBe(200)
+  expect(await values('已經幾天')).toEqual(['3', '40', null])
+  expect((await save('到今天', { first: '報修日期', steps: [{ op: 'to', untilToday: 'Asia/Taipei' }] })).status).toBe(200)
+  expect((await values('到今天'))[1]).toBe('40')
+  expect((await save('快慢', { first: '已經幾天', steps: [], bands: [{ from: '30', label: '太久' }], below: '正常' })).status).toBe(200)
+  expect(await values('快慢')).toEqual(['正常', '太久', null])
+  expect((await query('報修單', { sorts: [{ field: '已經幾天', desc: true }], filters: [{ field: '已經幾天', op: 'gt', value: '1' }] })).rows.map((r) => r.values['單號'])).toEqual(['乙', '甲'])
+  await ok('PATCH', url('tables', '報修單', 'fields', '結案日期'), { name: '修好日期' })
+  await change('報修單', { update: [{ id: b.id!, values: { 修好日期: ago(38) } }] })
+  expect(await values('已經幾天')).toEqual(['3', '2', null])
+  // 改回只算有結案的，就變成一般的欄位。
+  expect((await save('只算結案', { first: '報修日期', steps: [{ op: 'to', field: '修好日期' }] })).status).toBe(200)
+  for (const step of [{ op: 'to', untilToday: "x'); drop" }, { op: '+', number: '1', untilToday: 'Asia/Taipei' }, { op: 'to' }]) expect((await save('x', { first: '報修日期', steps: [step] })).status).toBe(400)
+  await ok('DELETE', url('tables', '報修單'))
+})

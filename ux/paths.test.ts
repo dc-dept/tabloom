@@ -2358,7 +2358,8 @@ test('貼上整份新名單時，列出名單上沒有的人，勾選就一起�
     await page.locator('.grid').waitFor()
     await page.evaluate((t) => navigator.clipboard.writeText(t), task.clipboard!)
     await page.keyboard.press('Control+v')
-    await page.getByText('2 筆不在這份名單上').click()
+    await page.getByText('2 筆不在這份名單上').waitFor()
+    await page.getByLabel('一起刪除（可以復原）').check()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-absent.png` })
     await page.getByRole('button', { name: '新增 3 筆、修改 4 筆、刪除 2 筆' }).click()
     await page.getByText(/新增了 3 筆，修改了 4 筆（「部門」4 筆：.+），刪除了 2 筆/).waitFor()
@@ -5890,4 +5891,93 @@ test('手機上改月報：設預算、放進清單與別張表的圖、拿掉�
     await done.click()
     await expect.poll(() => task.check(world.pool, { answer: '20850' } as never)).toBeNull()
   } finally { await page.context().close() }
+})
+
+test('報修：一按就看到還沒結案的到今天幾天，再一按只看還沒結案的，最久的在前面', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：還沒結案的拖了幾天')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('設備報修').click()
+    await page.getByRole('button', { name: '看每一筆已經幾天' }).click()
+    await page.getByText('還沒有「結案日期」的算到今天').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-age.png` })
+    await page.getByRole('button', { name: '只看還沒有「結案日期」的，最久的在前面' }).click()
+    await page.getByText('共 8 筆').waitFor()
+    expect(await page.locator('tbody tr').first().innerText()).toContain('M-504')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-open.png` })
+    // 自己取名字新增也猜得到，而且說得出算到今天。
+    await page.getByRole('button', { name: '＋ 新增欄位' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('名稱').fill('已經拖了幾天')
+    expect(await dialog.getByLabel('「結案日期」還空白的，先算到今天').isChecked()).toBe(true)
+    await dialog.getByText('從 報修日期 到 結案日期（還空白的算到今天） 相差多久').waitFor()
+    await dialog.getByText(/到 今天 相差多久 ＝ \d+ 天/).first().waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-agedialog.png` })
+    await dialog.getByLabel('第 1 步用什麼算').selectOption({ label: '今天' })
+    await dialog.getByText('從 報修日期 到 今天 相差多久').waitFor()
+  } finally { await page.context().close(); await world.close() }
+})
+
+test('停車證：每個部門各編各的，新來的一按就各自接著最後一號', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：停車證換發')!.before!(world.call, world.pool)
+  await world.pool.query(`insert into public."停車證" ("姓名", "部門") values ('祝映彤', '研發部'), ('裘定邦', '業務部'), ('伍思齊', '研發部')`)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('停車證').click()
+    const last = async (dept: string) => (await world.pool.query<{ n: string }>(`select "證號" as n from public."停車證" where "部門" = $1 and "證號" is not null order by 1 desc limit 1`, [dept])).rows[0]!.n
+    const [rd, sales] = [await last('研發部'), await last('業務部')], after = (code: string, n: number) => `${code.slice(0, 2)}${String(Number(code.slice(2)) + n).padStart(2, '0')}`
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-codes.png` })
+    await page.getByRole('button', { name: `接著編：${after(rd, 1)} 到 ${after(rd, 2)}、${after(sales, 1)}` }).click()
+    await page.getByText('已編好 3 筆的「證號」').waitFor()
+    // 在新增的畫面選了部門才知道是幾號。
+    await page.getByRole('button', { name: '＋ 新增一筆' }).first().click()
+    const panel = page.getByRole('complementary', { name: '單筆資料' })
+    expect(await panel.getByLabel('證號').inputValue()).toBe('')
+    await panel.getByLabel('姓名').fill('凌語晴')
+    await panel.getByLabel('部門').fill('研發')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => panel.getByLabel('證號').inputValue()).toBe(after(rd, 3))
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-codenew.png` })
+    await panel.getByRole('button', { name: '新增', exact: true }).click()
+    await expect.poll(() => last('研發部')).toBe(after(rd, 3))
+  } finally { await page.context().close(); await world.close() }
+})
+
+test('停車證：貼上續用名單，換車的更新、新來的加進去、不在名單上的一次改成不續', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  const task = HARDER.find((t) => t.id === '難題：停車證換發')!
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('停車證').click()
+    await page.locator('.sidebar').getByText('＋ 貼上資料').click()
+    await page.getByLabel('你貼的內容').fill(task.clipboard as string)
+    await page.getByText('5 筆不在這份名單上').waitFor()
+    await page.getByLabel('「狀態」改成', { exact: true }).check()
+    await page.getByLabel('不在名單上的「狀態」改成').fill('不續')
+    await page.getByLabel('名單上每一筆都要填一樣的').selectOption('有效期限')
+    await page.getByLabel('這 29 筆的「有效期限」都填').fill('2027-12-31')
+    await page.getByLabel('名單上每一筆都要填一樣的').selectOption('狀態')
+    await page.getByLabel('這 29 筆的「狀態」都填').selectOption('使用中')
+    const go = page.getByRole('button', { name: '新增 4 筆、修改 25 筆、5 筆改成「不續」' })
+    await go.waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-park.png` })
+    await go.click()
+    await page.getByText('不在名單上的 5 筆改成「不續」').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-parked.png` })
+    await page.getByRole('button', { name: /^接著編：/ }).click()
+    await page.getByText('已編好 4 筆的「證號」').waitFor()
+    const { rows: news } = await world.pool.query<{ no: string }>(`select "證號" as no from public."停車證" where id > 30 order by 1`)
+    expect(await task.check(world.pool, { answer: `4 個換車、5 個不續，${news.map((r) => r.no).join('、')}` } as never)).toBeNull()
+    // 編號、名單的修改各退一步，全部回到原本的樣子。
+    await page.keyboard.press('Control+z')
+    await page.getByRole('button', { name: /^接著編：/ }).waitFor()
+    await page.keyboard.press('Control+z')
+    await expect.poll(async () => (await world.pool.query(`select from public."停車證" where "狀態" = '使用中' and "有效期限" = '2026-12-31'`)).rowCount).toBe(30)
+  } finally { await page.context().close(); await world.close() }
 })

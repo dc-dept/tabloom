@@ -1,9 +1,6 @@
-import type { CellValue, Table } from '../shared/types.ts'
+import type { CellValue, Numbering, Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
-
-/** 接著編的號碼由哪一欄、哪種寫法來編。 */
-export interface Numbering { field: string; prefix: string; width: number }
 
 /**
  * 幾個人同時登記時，不能編到同一個號碼：先排隊，再看想用的號碼還有沒有人用，

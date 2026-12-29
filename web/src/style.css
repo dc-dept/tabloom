@@ -984,7 +984,9 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 }
 .formula { display: grid; gap: 8px; }
 .formula .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .formula .pair > * { min-width: 0; }
-.formula-step { display: flex; gap: 6px; align-items: center; }
+.formula-step { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.formula-step select { flex: 1; }
+.formula-step .toggle { flex: 1 0 100%; }
 .formula-step select { min-width: 0; }
 .formula-step input { width: 100px; flex: none; }
 .formula-step .share-name { flex: 1; min-width: 0; }

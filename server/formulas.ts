@@ -1,5 +1,5 @@
 import type pg from 'pg'
-import { formulaDepends, formulaFields, formulaKind, isBorrowed, ruleFields, type Field, type Formula, type FormulaSample, type Table } from '../shared/types.ts'
+import { formulaDepends, formulaFields, formulaKind, isBorrowed, isDaily, ruleFields, type Field, type Formula, type FormulaSample, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -37,9 +37,9 @@ const short = (sql: string) => {
 }
 /** 讀取時才算的算式。 */
 const liveSql = (cat: Catalog, table: Table, formula: Formula) => short(liveFormula(cat, table, formula))
-/** 用到別張表的內容（例如帶出來的單價）時，或要累加前面的每一筆時，PostgreSQL 的產生欄位做不到，改成每次讀取時算；用到這種算式的算式也一樣。 */
+/** 用到別張表的內容（例如帶出來的單價）時，要累加前面的每一筆，或要算到今天時，PostgreSQL 的產生欄位做不到，改成每次讀取時算；用到這種算式的算式也一樣。 */
 const uses = (table: Table, formula: Formula, test: (f: Field) => unknown) => [...formulaDepends(table.fields, formula)].some((name) => test(table.fields.find((f) => f.name === name)!))
-const isLive = (table: Table, formula: Formula) => !!formula.running || uses(table, formula, (f) => f.formula?.running || (!f.formula && isBorrowed(f)))
+const isLive = (table: Table, formula: Formula) => !!formula.running || isDaily(formula) || uses(table, formula, (f) => f.formula?.running || (f.formula && isDaily(f.formula)) || (!f.formula && isBorrowed(f)))
 
 /** 拿現有的資料算幾筆，讓人確認算式對不對。 */
 export async function previewFormula(db: Db, cat: Catalog, table: Table, formula: Formula): Promise<FormulaSample[]> {
@@ -47,7 +47,7 @@ export async function previewFormula(db: Db, cat: Catalog, table: Table, formula
   const used = formulaFields(formula), value = (name: string) => valueExpr(cat, table, cat.field(table, name))
   const { rows } = await db.query<string[]>({
     text: `select ${table.primaryKey ? `r.${quote(table.primaryKey)}` : 'null'}::text, v.v::text from ${cat.ref(table)} r cross join lateral (select ${liveSql(cat, table, formula)} as v) v
-      where v.v is not null and ${formula.running ? `${value(formula.running.by)} is not null` : `num_nulls(${used.map(value).join(', ')}) = 0`} ${table.primaryKey ? `order by ${formula.running ? `${value(formula.running.by)}, ` : ''}r.${quote(table.primaryKey)}` : ''} limit ${formula.running ? 3 : 2}`,
+      where v.v is not null and ${formula.running ? `${value(formula.running.by)} is not null` : `num_nulls(${(isDaily(formula) ? [formula.first] : used).map(value).join(', ')}) = 0`} ${table.primaryKey ? `order by ${formula.running ? `${value(formula.running.by)}, ` : isDaily(formula) && used[1] ? `${value(used[1])} is not null, ` : ''}r.${quote(table.primaryKey)}` : ''} limit ${formula.running ? 3 : 2}`,
     rowMode: 'array',
   })
   if (!table.primaryKey) return []

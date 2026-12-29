@@ -10,6 +10,17 @@ export const PICTURES = /圖片|圖檔|^圖$|照片|相片|封面|image|photo|pi
 export const WHO = /負責|承辦|擔當|執行|人員|窗口|同事|師傅|廠商|借用人|會議室|場地|設備|車/
 /** 每一筆自己的總額；單價、數量加起來多半不是要問的。 */
 export const isTotal = (f: Field) => /金額|費|人數|總(?!分|成績|評)|小計|合計|支出|收入|營收|花(?!了)|時數|工時/.test(f.name) && !/單價|數量|容納|上限|目標|費率/.test(f.name)
+/** 事情做完那天才會填的日期；預計、截止這種一開始就知道的不算。 */
+const CLOSED = /結案|完成|完工|修好|歸還|還回|結束|處理好|回覆|離職|退場/
+export const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
+/** 名稱是在問到今天幾天，還沒做完的也要算。 */
+export const SO_FAR = /已經|到今天|至今|拖|放了|等了|[過了]幾天|多久/
+/** 從開始到做完花了幾天，還沒做完的算到今天。 */
+export function ageOf(fields: Field[]): Formula | undefined {
+  const dates = fields.filter((f) => f.kind === 'date' && !isBorrowed(f) && !f.formula), end = dates.find((f) => CLOSED.test(f.name) && !/預計|預定|應|截止|期限|上次/.test(f.name))
+  const start = dates.find((f) => f !== end && !CLOSED.test(f.name) && !/預計|預定|應|截止|到期|期限|上次|下次|生日/.test(f.name))
+  return start && ({ first: start.name, steps: [{ op: 'to', ...(end && { field: end.name }), untilToday: zone() }] })
+}
 /** 狀態裡代表「不用再管」的那一種。 */
 export const DONE = /^(已?完成|已?結案|已?結束|已處理|已歸還|已修好|已付款|已關閉)$/
 /** 加起來有意思的數字；評分、年份加起來沒有意思。 */

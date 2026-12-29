@@ -41,7 +41,7 @@ import { SeriesDialog } from './SeriesDialog.tsx'
 import { doneText, renews, repeating } from './next.ts'
 import { dropDraft, resume, resumed, useDrafts, useResuming } from './drafts.ts'
 import { untilSaved, useUnsaved } from './unsaved.ts'
-import { codeAt, isSerialName, numberingOf, serialOf, type Serial } from './serial.ts'
+import { byKind, codeAt, codeFor, groupedOf, isSerialName, numberingOf, serialOf, used as usedUp, type Numbered } from './serial.ts'
 import { NewViewDialog } from './NewViewDialog.tsx'
 import { addAmount } from './amount.ts'
 import { CheckAgainst, HandTo, newFilter } from './Filters.tsx'
@@ -294,16 +294,17 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   }, [api, table.name, checking, version])
 
   /** 接著編的號碼：新增時先填好，漏掉的可以一次補上。只看得到部分資料的人不知道編到幾號，就不猜。 */
-  const [serial, setSerial] = useState<{ field: string; code: Serial; blanks: Row[] } | null>(null)
+  const [serial, setSerial] = useState<Numbered & { blanks: Row[] } | null>(null)
   const coded = !layout && !isForm && table.can.insert && table.primaryKey && !table.limit ? table.fields.find((f) => f.kind === 'text' && !f.readonly && !f.primaryKey && isSerialName(f.name))?.name : undefined
   const readSerial = useCallback(async () => {
     if (!coded) return null
     const ask = (filters: Filter[], desc: boolean, limit: number) => api.query(table.name, { match: 'all', filters, sorts: [{ field: table.primaryKey!, desc }], search: '', offset: 0, limit })
     const [used, empty] = await Promise.all([ask([{ field: coded, op: 'notEmpty' }], true, 200), ask([{ field: coded, op: 'empty' }], false, 500)])
-    const code = serialOf(used.rows.map((r) => String(r.values[coded])), clock().today)
+    const { today } = clock(), plain = serialOf(used.rows.map((r) => String(r.values[coded])), today)
+    const found: Numbered | null = groupedOf(used.rows, coded, table.fields, today) ?? (plain && { field: coded, codes: { '': plain } })
     // 比較早的資料用過這個號碼，就是看錯規律了。
-    if (!code || (await ask([{ field: coded, op: 'is', value: codeAt(code) }], true, 1)).total > 0) return null
-    return { field: coded, code, blanks: empty.rows.filter((r) => Object.entries(r.values).some(([n, v]) => n !== table.primaryKey && v !== null && v !== false && v !== '')) }
+    if (!found || (await ask([{ field: coded, op: 'oneOf', value: JSON.stringify(Object.values(found.codes).map((c) => codeAt(c))) }], true, 1)).total > 0) return null
+    return { ...found, blanks: empty.rows.filter((r) => codeFor(found, r.values) && Object.entries(r.values).some(([n, v]) => n !== table.primaryKey && v !== null && v !== false && v !== '')) }
   }, [api, table.name, table.primaryKey, coded])
   useEffect(() => {
     let live = true
@@ -481,15 +482,15 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     setClash(null)
     if (!row) {
       const values: Record<string, CellValue> = { [field.name]: value }
-      const numbered = serial && serial.field !== field.name ? { ...serial, given: codeAt(serial.code) } : null
+      const next = codeFor(serial, values), numbered = serial && next && serial.field !== field.name ? { field: serial.field, code: next, given: codeAt(next) } : null
       if (serial && numbered) {
         values[serial.field] = numbered.given
-        setSerial({ ...serial, code: { ...serial.code, next: serial.code.next + 1 } })
+        setSerial({ ...serial, ...usedUp(serial, values) })
       }
       const key = `new-${Math.random()}`
       setPage((p) => p && { ...p, rows: [...p.rows, { id: null, key, values, labels: { [field.name]: label ?? null } }], total: p.total + 1, items: p.items + 1 })
       return enqueue(key, false, async () => {
-        const created = await untilSaved(() => api.insert(table.name, values, numbered ? numberingOf(numbered) : undefined), async () => {
+        const created = await untilSaved(() => api.insert(table.name, values, numbered ? numberingOf(numbered.field, numbered.code) : undefined), async () => {
           // 送出後才斷線的話可能已經存好了，再送一次會變成兩筆。
           const { rows: [last] } = await api.query(table.name, { match: 'all', filters: [], sorts: [{ field: table.primaryKey!, desc: true }], search: '', offset: 0, limit: 1 })
           return last && Object.entries(values).every(([n, v]) => n === numbered?.field || String(last.values[n] ?? '') === String(v ?? '')) ? last : null
@@ -660,7 +661,8 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     // 不能重複的內容先留白，不然一定存不進去。
     const blank = new Set(table.rules.flatMap((r) => (r.kind === 'unique' ? r.fields.slice(-1) : [r.start, r.end])))
     const copy = Object.fromEntries(table.fields.filter((f) => !f.readonly && !f.primaryKey && !blank.has(f.name)).map((f) => [f.name, row.values[f.name] ?? null]))
-    if (latest) { copy[latest.field] = codeAt(latest.code); blank.delete(latest.field) }
+    const next = codeFor(latest, copy)
+    if (latest && next) { copy[latest.field] = codeAt(next); blank.delete(latest.field) }
     api.insert(table.name, copy).then((created) => { history.record({ remove: [created.id!] }); say(`已再製「${rowTitle(table, row)}」，放在最後面${blank.size ? `；${[...blank].map((n) => `「${n}」`).join('、')}不能重複，先留白` : ''}`); refresh() }, fail)
   }
 
@@ -914,9 +916,10 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       else pickLowest(action.by, action.price).catch(fail)
     } else if (action.type === 'gap') {
       const run = action.formula.running
-      let name = run ? '還剩多少' : '差異'
+      const [step] = action.formula.steps, ended = step?.untilToday ? step.field : undefined
+      let name = run ? '還剩多少' : ended ? '已經幾天' : '差異'
       while (table.fields.some((f) => f.name === name)) name += ' 2'
-      api.saveFormula(table.name, name, action.formula).then(async () => { await reload(); if (run) addUp(name); if (run) say(`已經加上「${name}」，照「${run.by}」一筆一筆往下算`, false); else say(`已經加上「${name}」，還沒有數量的先空著`, false, { text: '只看不一樣的，少最多的在前面', run: async () => { change({ ...config, match: 'all', filters: [...config.filters, { field: name, op: 'isNot', value: '0' }, { field: name, op: 'notEmpty' }], sorts: [{ field: name, desc: false }] }) } }) }, fail)
+      api.saveFormula(table.name, name, action.formula).then(async () => { await reload(); if (run) addUp(name); if (run) say(`已經加上「${name}」，照「${run.by}」一筆一筆往下算`, false); else if (ended) say(`已經加上「${name}」，還沒有「${ended}」的算到今天，每天自己更新`, false, { text: `只看還沒有「${ended}」的，最久的在前面`, run: async () => { change({ ...config, match: 'all', filters: [...config.filters, { field: ended, op: 'empty' }], sorts: [{ field: name, desc: true }] }) } }); else say(`已經加上「${name}」，還沒有數量的先空著`, false, { text: '只看不一樣的，少最多的在前面', run: async () => { change({ ...config, match: 'all', filters: [...config.filters, { field: name, op: 'isNot', value: '0' }, { field: name, op: 'notEmpty' }], sorts: [{ field: name, desc: false }] }) } }) }, fail)
     } else if (action.type === 'people') {
       api.saveFormula(table.name, '總人數', { first: action.field, steps: [{ op: '+', number: '1' }] }).then(async () => {
         await reload()
@@ -1110,12 +1113,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         <p className="tip">這張表照順序輪流，目前排到 {dateText(series.last, series.date.look)}。<button className="link" onClick={() => setModal({ type: 'series' })}>接著往下排</button></p>
       )}
       {serial && serial.blanks.length > 0 && table.can.update && !dirty && !tool && (
-        <p className="tip">有 {serial.blanks.length} 筆還沒有「{serial.field}」。照登記的先後<button className="link" onClick={() => {
-          const { field, code, blanks } = serial
-          history.apply({ number: numberingOf(serial), update: blanks.map((r, i) => ({ id: r.id!, values: { [field]: codeAt(code, i) }, expect: { [field]: r.values[field] ?? null } })) }).then(() => {
-            say(`已編好 ${blanks.length} 筆的「${field}」`); refresh()
-          }, fail)
-        }}>接著編：{codeAt(serial.code)}{serial.blanks.length > 1 && ` 到 ${codeAt(serial.code, serial.blanks.length - 1)}`}</button></p>
+        <Numbers serial={serial} onRun={(change) => history.apply(change).then(() => { say(`已編好 ${serial.blanks.length} 筆的「${serial.field}」`); refresh() }, fail)} />
       )}
       {mine.length > 0 && (
         <p className="banner" role="status">請確認你在這裡的資料還對不對，有 {mine.length} 筆。<button className="primary" onClick={() => setModal({ type: 'myRows' })}>看我的資料</button></p>
@@ -1246,7 +1244,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         )}
         {panel && (
           <AddOption value={table.can.alter ? addOption : null}>
-          <RecordPanel order={ordered} key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} more serial={!panel.row && serial ? { field: serial.field, value: codeAt(serial.code) } : undefined} presetLabels={panel.labels} showHistory={panel.showHistory} done={panel.row?.id && next ? { text: next, run: () => setModal({ type: 'next', rows: [panel.row!] }) } : null} reply={panel.settle} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onNext={following ? openNext : undefined} like={like ? JSON.parse(like) : undefined} onDelete={() => askRemove([panel.row!])}
+          <RecordPanel order={ordered} key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} more serial={!panel.row && serial ? { field: serial.field, at: (values) => { const code = codeFor(serial, values); return code && codeAt(code) } } : undefined} presetLabels={panel.labels} showHistory={panel.showHistory} done={panel.row?.id && next ? { text: next, run: () => setModal({ type: 'next', rows: [panel.row!] }) } : null} reply={panel.settle} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onNext={following ? openNext : undefined} like={like ? JSON.parse(like) : undefined} onDelete={() => askRemove([panel.row!])}
             onRecent={() => setModal({ type: 'recent' })} onRelated={(text) => {
               say(text, false); refresh()
               // 統計的欄位也跟著變，不必重新打開。
@@ -1279,8 +1277,8 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
               }
               else {
                 // 填寫的這段時間同事可能也新增了一筆，存的時候由伺服器再看一次編到幾號。
-                const given = serial && values[serial.field] === codeAt(serial.code) ? codeAt(serial.code) : null
-                const created = await api.insert(table.name, values, given ? numberingOf(serial!) : undefined)
+                const next = codeFor(serial, values), given = serial && next && values[serial.field] === codeAt(next) ? codeAt(next) : null
+                const created = await api.insert(table.name, values, given ? numberingOf(serial!.field, next!) : undefined)
                 const code = given && String(created.values[serial!.field] ?? '')
                 const moved = code !== given ? `。${given} 剛被同事用掉了，這一筆是 ${code}` : ''
                 history.record({ remove: [created.id!] })
@@ -1569,5 +1567,19 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     </LinkedTables>
     </CheckAgainst>
     </HandTo>
+  )
+}
+
+/** 還沒有號碼的，照登記的先後接著編；每個部門各編各的時，各自接著自己的最後一號。 */
+function Numbers({ serial, onRun }: { serial: Numbered & { blanks: Row[] }; onRun: (change: Change) => void }) {
+  const { field, by, blanks } = serial
+  let now: Numbered = serial
+  const list = blanks.map((r) => { const code = codeFor(now, r.values)!; now = usedUp(now, r.values); return { row: r, code, text: codeAt(code) } })
+  const kinds = [...byKind(list, (x) => x.code.prefix).values()].map((l) => `${l[0]!.text}${l.length > 1 ? ` 到 ${l.at(-1)!.text}` : ''}`)
+  return (
+    <p className="tip">有 {blanks.length} 筆還沒有「{field}」。{by === undefined ? '照登記的先後' : `每個「${by}」照自己的最後一號`}<button className="link" onClick={() => onRun({
+      number: [...new Map(list.map((x) => [x.code.prefix, numberingOf(field, x.code)])).values()],
+      update: list.map(({ row, text }) => ({ id: row.id!, values: { [field]: text }, expect: { [field]: row.values[field] ?? null } })),
+    })}>接著編：{kinds.slice(0, 4).join('、')}{kinds.length > 4 && '…'}</button></p>
   )
 }

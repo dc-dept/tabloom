@@ -10,7 +10,7 @@ import { addAmount, AMOUNT_NAME, amountOf, LEFT_NAME, leftOver } from './amount.
 import { FormulaEditor, guessFormula, usable } from './FormulaEditor.tsx'
 import { KIND_LABEL, KINDS, totalLabel } from './format.ts'
 import { KIND_GIVES } from './gains.ts'
-import { companions, FLOOR, gapOf, happened, rollupName, scoring, usualRollup } from './names.ts'
+import { ageOf, companions, FLOOR, gapOf, happened, rollupName, scoring, SO_FAR, usualRollup } from './names.ts'
 import { useHints } from './hints.ts'
 import { Dialog } from './ui.tsx'
 import { LinkedTables, ValueInput } from './ValueInput.tsx'
@@ -97,12 +97,13 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
   const spare = field ? null : leftOver(table)
   const [mine, setMine] = useState(false)
   const scored = field ? undefined : scoring(name.trim(), table.fields)
-  const lasting = !field && /[幾多][少]?天|天數/.test(name) && table.fields.filter((f) => f.kind === 'date' && !f.formula && !isBorrowed(f)).length > 1
+  const soFar = !field && !scored && SO_FAR.test(name) ? ageOf(table.fields) : undefined
+  const lasting = !!soFar || !field && /[幾多][少]?天|天數/.test(name) && table.fields.filter((f) => f.kind === 'date' && !f.formula && !isBorrowed(f)).length > 1
   const guessed = named ? 'lookup' : scored || lasting ? 'formula' : /人數/.test(name) && companions(table.fields) && !field ? 'formula' : /差|短少|盤[盈虧]/.test(name) && gapOf(table.fields) && !field ? 'formula' : spare && LEFT_NAME.test(name.trim()) ? 'formula' : counts ? 'rollup' : AMOUNT_NAME.test(name.trim()) && (priced || operands.filter((f) => f.kind === 'number').length > 1) ? 'formula' : listed || hinted ? 'link' : kindFromName(name.trim())
   const kind = chosen ?? guessed
   const whole = kind !== 'formula' || mine ? null : spare && !AMOUNT_NAME.test(name.trim()) ? spare : priced?.from ? priced : null
   const [made, setFormula] = useState<Formula | null>(field?.formula ?? null)
-  const formula = made ?? scored ?? (operands.length ? guessFormula(operands) : null)
+  const formula = made ?? scored ?? soFar ?? (operands.length ? guessFormula(operands) : null)
   const [options, setOptions] = useState<Option[]>(() => field?.options?.map((o) => ({ name: o, was: o })) ?? [{ name: '' }])
   // 打字的欄位改成連結時，用名稱對應到已經有的表。
   const connectable = field !== null && canConnect(field)

@@ -102,7 +102,7 @@ export const canLookUp = (f: Field) => !f.primaryKey && !isBorrowed(f) && f.kind
 /** 加、減、乘、除；日期的加減是天數，to 是到另一個日期相差多久（日期算天數，日期時間算小時）。 */
 export type FormulaOp = '+' | '-' | '*' | '/' | 'to'
 /** 每一步用一個欄位或一個固定的數字，由前往後依序計算。 */
-export interface FormulaStep { op: FormulaOp; field?: string; number?: string; /** 只算這一欄的百分之幾，用來照比重算總分。 */ percent?: string }
+export interface FormulaStep { op: FormulaOp; field?: string; number?: string; /** 只算這一欄的百分之幾，用來照比重算總分。 */ percent?: string; /** 相差幾天時，那一天還空白（或沒有選是哪一欄）就算到這個時區的今天，例如還沒結案的已經幾天。 */ untilToday?: string }
 /** 由高到低比，到了 from 就是 label。 */
 export interface Band { from: string; label: string }
 export interface Formula { first: string; steps: FormulaStep[]; /** 有一格空白就不算；沒有時，加減把空白當成 0。 */ needAll?: boolean; /** 第一個欄位只算百分之幾。 */ percent?: string; /** 算完照分數分等級，結果是文字；都不到的是 below。 */ bands?: Band[]; below?: string; /** 一筆一筆往下累加，算到這一筆為止一共多少，例如零用金還剩多少。 */ running?: Running }
@@ -123,13 +123,18 @@ export function formulaDepends(fields: Field[], formula: Formula): Set<string> {
 }
 /** 算出來的類型；算式還沒完成或類型不合時是 null。 */
 const NUMBER = /^-?\d{1,15}(\.\d{1,10})?$/
+/** 接著編的號碼由哪一欄、哪種寫法來編。 */
+export interface Numbering { field: string; prefix: string; width: number }
+/** 每天都會變的算式，例如到今天幾天。 */
+export const isDaily = (f: Formula) => f.steps.some((s) => s.untilToday !== undefined)
 export function formulaKind(fields: Field[], { first, steps, percent, bands, running }: Formula): FieldKind | null {
   const kindOf = (name: string) => fields.find((f) => f.name === name)?.kind ?? null
   let kind = kindOf(first)
   if ([percent, ...steps.map((s) => s.percent)].some((p) => p !== undefined && !NUMBER.test(p)) || (percent !== undefined && kind !== 'number') || steps.some((s) => s.percent !== undefined && (kind !== 'number' || s.field === undefined || !['+', '-'].includes(s.op)))) return null
-  for (const { op, field, number } of steps) {
-    if (!kind || !formulaOps(kind).includes(op) || (field === undefined) === (number === undefined)) return null
-    if (field !== undefined ? kindOf(field) !== (op === 'to' ? kind : 'number') : op === 'to' || !NUMBER.test(number!)) return null
+  for (const { op, field, number, untilToday } of steps) {
+    if (!kind || !formulaOps(kind).includes(op) || (untilToday !== undefined && (op !== 'to' || number !== undefined))) return null
+    if (untilToday === undefined && (field === undefined) === (number === undefined)) return null
+    if (field !== undefined ? kindOf(field) !== (op === 'to' ? kind : 'number') : op === 'to' ? untilToday === undefined : !NUMBER.test(number!)) return null
     if (op === 'to') kind = 'number'
   }
   if (bands) return kind === 'number' && bands.length && bands.every((b) => NUMBER.test(b.from) && b.label.trim()) && new Set(bands.map((b) => Number(b.from))).size === bands.length ? 'select' : null
@@ -145,8 +150,10 @@ export function formulaText({ first, steps, percent, bands, below, running }: Fo
   const part = (name: string, share?: string) => quote(name) + (share === undefined ? '' : ` × ${share || '？'}%`)
   let text = part(first, percent)
   let sum = false
-  for (const { op, field, number, percent: share } of steps) {
-    const value = field === undefined ? number || '？' : part(field, share)
+  for (const { op, field, number, percent: share, untilToday } of steps) {
+    const said = field === undefined ? '' : part(field, share)
+    // 帶入實際的內容時，空白的那一格就是今天。
+    const value = untilToday !== undefined ? (field !== undefined && said === field ? `${field}（還空白的算到今天）` : said.trim() || '今天') : field === undefined ? number || '？' : said
     if (op === 'to') { text = `從 ${text} 到 ${value} 相差多久`; sum = true; continue }
     // 由前往後算，所以先加減、再乘除時要加括號。
     if (sum && (op === '*' || op === '/')) text = `（${text}）`
@@ -653,7 +660,7 @@ export interface Change {
   /** 合併兩筆時，別張表連過來的資料跟著改；和這張表的修改一起成功或一起不改。 */
   others?: { table: string; update: NonNullable<Change['update']> }[]
   /** 這一欄填的是接著編的號碼；有人先用掉時，從最後一號接著編。 */
-  number?: { field: string; prefix: string; width: number }
+  number?: Numbering[]
   /** 這一欄只是換了寫法，或把選項併在一起，不是內容變了；用到原本寫法的條件跟著改。 */
   same?: string
 }

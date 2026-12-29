@@ -9,8 +9,9 @@ export function formulaSql(formula: Formula, kindOf: (name: string) => FieldKind
   let kind = kindOf(formula.first)
   const share = (value: string, percent?: string) => (percent === undefined ? value : `(${value} * (${percent})::numeric * 0.01)`)
   let sql = share(column(formula.first), formula.percent)
-  for (const { op, field, number, percent } of formula.steps) {
-    const value = field === undefined ? `${Number(number) < 0 ? `(${number})` : number}::numeric` : share(column(field), percent)
+  for (const { op, field, number, percent, untilToday } of formula.steps) {
+    const today = untilToday === undefined ? undefined : kind === 'date' ? `(now() at time zone ${pg.escapeLiteral(untilToday)})::date` : 'now()'
+    const value = today ? (field === undefined ? today : `coalesce(${column(field)}, ${today})`) : field === undefined ? `${Number(number) < 0 ? `(${number})` : number}::numeric` : share(column(field), percent)
     if (op === 'to') {
       sql = kind === 'date' ? `(${value} - ${sql})::numeric` : `round(extract(epoch from (${value} - ${sql})) / 3600, 2)`
       kind = 'number'

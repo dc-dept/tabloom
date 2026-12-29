@@ -1,7 +1,7 @@
 import { canArrange, canKeep, canBeAsked, canBeUnique, canGroup, isBorrowed, type Field, type FieldKind, type Formula, type NewRule, type Table, type ViewKind } from '../../shared/types.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
 import { amountOf, leftOver, type Amount } from './amount.ts'
-import { companions, ENDS, gapOf, runningOf, isMoney, lowOf, moneyIn, PICTURES, spentFirst, STARTS, WHO } from './names.ts'
+import { ageOf, companions, ENDS, gapOf, runningOf, isMoney, lowOf, moneyIn, PICTURES, spentFirst, STARTS, WHO } from './names.ts'
 
 /** 按下去會做的事，由表格的畫面執行。 */
 export type GainAction =
@@ -86,7 +86,10 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
   const spent = runningOf(fields) && money
   const run = can.alter && table.primaryKey && !fields.some((f) => f.formula?.running) ? runningOf(fields) : undefined
   const gap = can.alter && !fields.some((f) => f.formula?.steps.some((s) => s.op === '-')) ? gapOf(fields) : undefined
+  // 有結案日期這種做完才填的，最想知道還沒做完的拖了多久。
+  const age = can.alter && !fields.some((f) => f.formula?.steps.some((s) => s.op === 'to')) ? ageOf(fields) : undefined, ended = age?.steps[0]!.field
   return ([
+    age && ended && { text: '看每一筆已經幾天', why: `從「${age.first}」算到「${ended}」；還沒有「${ended}」的算到今天，每天自己更新。`, field: ended, action: { type: 'gap', formula: age } },
     run && { text: '每一筆算出還剩多少', why: `照「${run.running!.by}」一筆一筆往下算：加上「${run.first}」、減去「${run.steps[0]!.field}」。之後補登或改金額，後面的也會跟著重算。`, field: run.first, action: { type: 'gap', formula: run } },
     sort && spent && dates[0] && { text: `這個月每個「${sort.name}」的「${spent.name}」`, why: '直接列出來看，不會多存什麼；也能換成上個月或今年。', field: spent.name, action: { type: 'group', field: sort.name, month: { by: dates[0].name, total: spent.name } } },
     can.insert && !has('form') && ASKED.test(table.name) && { text: '做成表單請同事填', why: '變成一頁表單，傳連結給同事，你不用再代打。', action: { type: 'newForm' } },
