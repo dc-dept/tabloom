@@ -441,7 +441,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 補交上上個月月報(p) {
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
     await p.click('維修月報')
-    await p.choose('看哪段時間', '2026 年 10 月')
+    await p.choose('只看某段時間', '2026 年 10 月')
     const money = p.page.locator('.tile-number').first()
     await expect.poll(() => money.innerText()).toMatch(/2026 年 10 月[^]*32,010[^]*比 9 月多/)
     // 圖也只算那個月，三個地方加起來和上面的數字一樣。

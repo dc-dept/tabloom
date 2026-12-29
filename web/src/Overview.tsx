@@ -152,9 +152,9 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
           {changeable && <button className={editing ? 'primary' : ''} aria-pressed={editing} onClick={() => { setOn(!on); setAdding(false); setRows(null) }}>{editing ? '改好了' : '改資料'}</button>}
           {editable && !editing && <button aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 放進數字、圖或清單</button>}
           <button onClick={() => { setAdding(false); print() }}>列印或存成 PDF</button>
-          {cutBy.length > 0 && <label title="只換你看到的，同事看到的不變">看哪段時間 <span className="hint">（只換你看到的）</span>
+          {cutBy.length > 0 && <label title="只換你看到的，同事看到的不變">只看某段時間
             <select value={when} onChange={(e) => setWhen(e.target.value)}>
-              <option value="">照原本的設定</option>
+              <option value="">不用，照原本的</option>
               <optgroup label="常用">{Object.keys(LASTING).map((p) => <option key={p} value={p}>{spelled(p)}</option>)}</optgroup>
               <optgroup label="某一個月">{Array.from({ length: 24 }, (_, i) => monthKey(i + 2)).map((m) => <option key={m} value={m}>{monthName(m)}</option>)}</optgroup>
             </select>

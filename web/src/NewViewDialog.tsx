@@ -120,7 +120,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
               onOpen={() => {}} onAdd={() => {}} onChange={async () => {}} onShift={async () => {}} onConfig={() => {}} onSmall={() => {}} smallNumbers={false} />
           </div>
         )}
-        <label>名稱<input autoFocus={kind !== 'chart'} value={name} onChange={(e) => setName(e.target.value)} /></label>
+        <label>名稱<input autoFocus={kind !== 'chart'} value={name} /* 還是預設的名稱時，點一下就全選，直接打就換掉。 */ onClick={(e) => { if (typed === null || typed === undefined) e.currentTarget.select() }} onChange={(e) => setName(e.target.value)} /></label>
         {layout.page ? null : by || layout.free !== undefined ? (
           <label>{layout.by}
             <select value={by} onChange={(e) => { setBy(e.target.value); setSplit('') }}>
