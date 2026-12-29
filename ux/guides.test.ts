@@ -159,7 +159,7 @@ describe('後來加的功能', () => {
     // 打開了別的畫面，正在看的那一則還在。
     expect(await guide.innerText()).toContain('在那裡按「收回」')
     const page = await enter({ home: true })
-    await page.getByRole('region', { name: '要你做的' }).getByRole('button', { name: /同事的修改等你同意/ }).click()
+    await page.getByRole('region', { name: '要你做的' }).getByRole('button', { name: /件修改等你同意/ }).click()
     await page.getByRole('button', { name: '退回' }).first().waitFor()
   })
 

@@ -1823,3 +1823,17 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offs
 }
 /* 拖著一件事時，換月的按鈕不能被剛才的訊息蓋住。 */
 @media (max-width: 760px) { body:has(div.turns) .toast { display: none; } }
+
+/* 一行放不下時換行，不要被擠出畫面。 */
+.which .inline { flex-wrap: wrap; } .which .inline input[type=date] { flex: 1 0 140px; width: auto; }
+.dialog-body > form ~ .notice { margin-top: 24px; }
+.dialog .notice[role=status] { scroll-margin-block: 90px; }
+.comments { scroll-margin-top: 8px; }
+.panel .add-field { justify-self: start; }
+.arrow.put { left: 10px; right: auto; width: auto; font-size: 13px; }
+@media (max-width: 699px) {
+  .panel footer .actions { flex-wrap: wrap; }
+  /* 正在改的時候要按的是儲存。 */
+  .panel footer .actions > [data-dirty] { display: none; }
+  .table-head > .checked-on { display: block; margin: 0 0 6px; justify-self: start; width: fit-content; }
+}

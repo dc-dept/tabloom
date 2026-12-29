@@ -37,7 +37,7 @@ async function copyTemplate() {
 /** 送到 Teams 的訊息；測試時不會真的送出。 */
 export const sent: string[] = []
 
-export async function newWorld({ port = 0, oidc, demo = true, big = false }: { port?: number; demo?: boolean; /** 從資料很多的範本複製一份。 */ big?: boolean } & Pick<AppOptions, 'oidc'> = {}) {
+export async function newWorld({ port = 0, oidc, demo = true, big = false, me: email = 'me@example.com' }: { /** 管理者的帳號。 */ me?: string; port?: number; demo?: boolean; /** 從資料很多的範本複製一份。 */ big?: boolean } & Pick<AppOptions, 'oidc'> = {}) {
   if (big) await copyTemplate()
   const pool = createPool({ connectionString: URL_ })
   // 上一個測試關掉畫面時，伺服器可能還在查最後一次；等它的連線都結束再清空，不然兩邊會互相卡住。
@@ -51,7 +51,7 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false }: { p
   const mail = await fakeMail()
   const tabloom = await createApp({ mail: mail.options, pool, secret: 'x'.repeat(32), url, oidc, post: async (_, body) => { sent.push(body); return { status: 202 } } })
   const { app, auth } = tabloom
-  if (!big) await auth.acceptInvite(await auth.invite('me@example.com', true), 'ux-password-1')
+  if (!big) await auth.acceptInvite(await auth.invite(email, true), 'ux-password-1')
   const { rows: [me] } = await pool.query<{ id: string }>('select id::text from tabloom.users')
   const { token } = await auth.startSession(me!.id)
   if (big) await pool.query('update tabloom.databases set database = current_database()')

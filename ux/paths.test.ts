@@ -7260,6 +7260,84 @@ test('修改要先經過同意：設定、送出、同意、退回、一次處�
   } finally { await world.close() }
 })
 
+test('有人在等的事首頁看得到；手機上同意申請、送出修改、留言都不會被擠出畫面', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  const shot = async (p: Page, name: string) => { if (process.env.SHOT) await p.screenshot({ path: `${process.env.SHOT}-${name}.png` }) }
+  try {
+    await world.call('PUT', '/tables/客戶/gate', { fields: ['聯絡人'], add: false, del: false, only: null, people: [] })
+    const member = await world.open(browser, { as: 'edit', phone: true }); member.setDefaultTimeout(6000)
+    // 按鈕全部要在畫面裡。
+    const inside = async (p: Page, where: string) => {
+      const cut = await p.locator(`${where} button:visible`).evaluateAll((all) => all.filter((b) => { const r = b.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth }).map((b) => b.textContent))
+      expect(cut).toEqual([])
+    }
+    await member.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    await member.locator('.card').first().click()
+    const panel = member.getByRole('complementary', { name: '單筆資料' })
+    await panel.getByRole('button', { name: '留言', exact: true }).click()
+    const talk = member.getByRole('region', { name: '留言' }), box = talk.getByLabel('寫留言')
+    await expect.poll(async () => (await box.boundingBox())!.y + 60 < (await panel.locator('footer').boundingBox())!.y).toBe(true)
+    await box.fill('請 @me 看一下')
+    await talk.getByText('me 會收到提醒。').waitFor()
+    await talk.getByRole('button', { name: '送出留言' }).click()
+    await talk.getByRole('status').getByText('留言好了，me 會收到提醒。').waitFor()
+    await shot(member, 'talk')
+    await panel.locator('.record-field', { hasText: '聯絡人' }).locator('input').fill('示範聯絡人 Z')
+    await panel.getByRole('button', { name: '送出，請負責人同意' }).waitFor()
+    await inside(member, '.panel')
+    await shot(member, 'panel')
+    await panel.getByRole('button', { name: '送出，請負責人同意' }).click()
+    await member.locator('.toast').getByText('同意才會生效', { exact: false }).waitFor()
+
+    await world.pool.query(`with u as (insert into tabloom.users (email, password_hash) values ('audit@example.com', 'x') returning id)
+      insert into tabloom.requests (database_id, user_id, access, note) select d.id, u.id, 'view', '年度稽核要核對客戶資料' from tabloom.databases d, u`)
+    const owner = await world.open(browser, { phone: true, home: true }); owner.setDefaultTimeout(6000)
+    const todo = owner.getByRole('region', { name: '要你做的' })
+    await todo.getByText('有 1 件修改等你同意').waitFor()
+    await shot(owner, 'home')
+    await todo.getByRole('button', { name: /有 1 個人申請使用/ }).click()
+    const dialog = owner.getByRole('dialog')
+    await dialog.locator('.request summary').last().click()
+    await dialog.getByLabel('可以用到哪一天').first().fill('2030-06-30')
+    await dialog.locator('.request').getByRole('button', { name: '不設期限' }).waitFor()
+    await inside(owner, 'dialog')
+    await shot(owner, 'request')
+    await dialog.locator('.request').getByRole('button', { name: '同意', exact: true }).click()
+    const told = dialog.getByText('audit@example.com 現在可以看了', { exact: false })
+    await told.waitFor()
+    await expect.poll(() => told.evaluate((el) => { const r = el.getBoundingClientRect(); return document.elementFromPoint(r.left + 20, r.top + r.height / 2) === el })).toBe(true)
+    await shot(owner, 'told')
+    await dialog.getByRole('button', { name: '關閉' }).last().click()
+    await todo.getByRole('button', { name: /有 1 件修改等你同意/ }).click()
+    const list = owner.getByRole('region', { name: '等你同意的' })
+    await list.getByRole('button', { name: '同意', exact: true }).click()
+    await list.getByText('都處理完了').waitFor()
+    await shot(owner, 'done')
+  } finally { await world.close() }
+})
+
+test('勾選的格子按 Enter 往下走，按空白鍵才勾選，一路按下去不會勾到不該勾的；看著一筆加欄位，加好回到同一筆', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await world.call('POST', '/tables', { name: '工具', fields: [{ name: '品名', kind: 'text' }, { name: '已歸還', kind: 'checkbox' }] })
+    for (const 品名 of ['電鑽', '砂輪機', '雷射測距儀']) await world.call('POST', '/tables/工具/rows', { values: { 品名 } })
+    const page = await world.open(browser), me = new Person(page)
+    await page.locator('.sidebar').getByText('工具', { exact: true }).click()
+    await me.click(me.cell(0, 0)); await me.press('ArrowRight')
+    await me.press('Enter'); await me.press('Space')
+    await expect.poll(async () => (await world.pool.query('select "已歸還" from public."工具" order by id')).rows.map((r) => r['已歸還'])).toEqual([null, true, null])
+    // 看著一筆時加欄位，加好回到同一筆，直接填。
+    await page.getByLabel('打開「砂輪機」').click()
+    await page.locator('.panel').getByRole('button', { name: '＋ 新增欄位' }).click()
+    await page.getByRole('dialog').getByLabel('名稱', { exact: true }).fill('保管人')
+    await page.getByRole('dialog').getByRole('button', { name: '新增', exact: true }).click()
+    await page.locator('.panel h2').getByText('砂輪機').waitFor()
+    await page.locator('.panel .record-field', { hasText: '保管人' }).locator('input').fill('小安')
+    await page.locator('.panel').getByRole('button', { name: '儲存' }).click()
+    await expect.poll(async () => (await world.pool.query('select "保管人" from public."工具" order by id')).rows.map((r) => r['保管人'])).toEqual([null, '小安', null])
+  } finally { await world.close() }
+})
+
 test('依前面的答案決定要不要問、要不要必填；藏起來的不會送出去', { timeout: 40_000 }, async () => {
   const world = await newWorld()
   await world.call('POST', '/tables', { name: '採購申請', fields: [{ name: '廠商報價單號', kind: 'text' }, { name: '用途', kind: 'select', options: ['辦公用品', '設備', '其他'] }, { name: '說明', kind: 'longtext' }, { name: '金額', kind: 'number' }, { name: '急件', kind: 'checkbox' }] })

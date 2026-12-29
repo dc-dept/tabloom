@@ -37,6 +37,8 @@ export function Comments({ db, table, row, owner }: { db: string; table: Table; 
   const [cleared, setCleared] = useState<Record<string, string[]>>({})
   const [typing, setTyping] = useState<{ from: number; word: string } | null>(null)
   const [pick, setPick] = useState(0)
+  /** 剛送出的這一則，誰會知道。 */
+  const [told, setTold] = useState('')
   const box = useRef<HTMLTextAreaElement>(null), section = useRef<HTMLElement>(null)
 
   useEffect(() => {
@@ -68,7 +70,7 @@ export function Comments({ db, table, row, owner }: { db: string; table: Table; 
   }
   useEffect(() => { if (text) ask() }, [])
 
-  const write = (value: string) => { setText(value); if (value.trim()) unsent.set(key, value); else unsent.delete(key) }
+  const write = (value: string) => { setText(value); setTold(''); if (value.trim()) unsent.set(key, value); else unsent.delete(key) }
   /** 游標前面正在打的 @ 名字。 */
   const watch = (el: HTMLTextAreaElement) => {
     const m = /(?:^|[^\w.])@([\w.+@-]*)$/.exec(el.value.slice(0, el.selectionStart))
@@ -106,6 +108,7 @@ export function Comments({ db, table, row, owner }: { db: string; table: Table; 
       ])
       setSaid((now) => [...now, added])
       write('')
+      setTold(mentioned.length ? `留言好了，${mentioned.map((p) => shortName(p.email)).join('、')} 會收到提醒。` : '留言好了，打開這一筆的同事看得到。要提醒誰，就用 @ 提到他。')
       setCleared({})
     } catch (e) {
       // 可能是他看得到的範圍剛改過，重新問一次。
@@ -117,6 +120,7 @@ export function Comments({ db, table, row, owner }: { db: string; table: Table; 
   const remove = useAction(async (id: string) => { await api.removeComment(id); setSaid((now) => now.filter((c) => c.id !== id)) }, () => {})
   // 挑名字、要確認的與送出的按鈕出現時，都要在看得到的地方。
   const end = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (told) box.current?.scrollIntoView({ block: 'nearest' }) }, [told])
   useEffect(() => { if (document.activeElement === box.current) end.current?.scrollIntoView({ block: 'nearest' }) }, [!!text.trim(), found.length, mentioned.length, others.length])
   const ready = !!text.trim() && people !== null && !stuck.length && !send.busy
 
@@ -135,6 +139,7 @@ export function Comments({ db, table, row, owner }: { db: string; table: Table; 
           ))}
         </ul>
       )}
+      {told && <p className="hint" role="status">{told}</p>}
       <textarea ref={box} rows={2} maxLength={2000} aria-label="寫留言" placeholder="寫下留言，輸入 @ 可以提到同事" value={text} onFocus={ask}
         onChange={(e) => { write(e.target.value); watch(e.target) }}
         onKeyDown={(e) => {
@@ -156,6 +161,7 @@ export function Comments({ db, table, row, owner }: { db: string; table: Table; 
           <span>{shortName(p.email)} 看不到{list(p.missing)}的全部內容。我沒有寫到這{p.missing.length > 1 ? '幾' : '一'}欄的內容，{mentioned.includes(p) ? '可以給他看' : '也讓他看到這則留言'}。</span>
         </label>
       ))}
+      {mentioned.length > 0 && <p className="hint">{mentioned.map((p) => shortName(p.email)).join('、')} 會收到提醒。</p>}
       {(text.trim() || send.busy) && <div className="actions" ref={end}><button type="button" className="primary" disabled={!ready} onClick={send.run}>送出留言</button></div>}
       {(failed || send.error || remove.error) && <p className="error" role="alert">{send.error || remove.error || failed}</p>}
     </section>

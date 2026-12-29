@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { Freshness, Other } from '../../shared/types.ts'
 import { useApi, type DatabaseApi } from './api.ts'
-import { onMove, placeNow, setOthers, TAB } from './together.ts'
+import { nextTurn, onMove, placeNow, setOthers, TAB } from './together.ts'
 
 /** 想馬上看有沒有新內容時發出，例如再按一次正在看的表格。 */
 export const LOOK_AGAIN = 'tabloom:look-again'
@@ -50,7 +50,7 @@ export function useFresh(tables: string[], onChange: (what: keyof Freshness) => 
     let seen: keyof Freshness | null = null
     // 切到別的視窗去查資料時，正在編輯的那一格還是他的。
     const away = () => document.hidden && !(at && placeNow()?.editing)
-    const ask = async (): Promise<Freshness & { others?: Other[] }> => (at ? api.together(JSON.parse(key), { tab: TAB, table: at, ...placeNow() }) : api.fresh(JSON.parse(key)))
+    const ask = async (): Promise<Freshness & { others?: Other[] }> => (at ? api.together(JSON.parse(key), { tab: TAB, turn: nextTurn(), table: at, ...placeNow() }) : api.fresh(JSON.parse(key)))
     const look = async () => {
       clearTimeout(timer)
       const mine = asking = ++turn, start = performance.now()
@@ -76,7 +76,7 @@ export function useFresh(tables: string[], onChange: (what: keyof Freshness) => 
     // 自己要看的時候，正在等的那一次可能是改之前問的，所以重新問。
     const again = () => { if (!away()) void look() }
     const seeing = () => { if (at && away()) leave(); else soon() }
-    const leave = () => { clearTimeout(timer); setOthers([]); void api.leave(TAB).catch(() => {}) }
+    const leave = () => { clearTimeout(timer); setOthers([]); void api.leave(TAB, nextTurn()).catch(() => {}) }
     // 移到別格時馬上說，但按著方向鍵一路移動時只說最後停的地方。
     const move = () => { clearTimeout(moved); moved = window.setTimeout(() => { if (!away()) void look() }, 200) }
     catchUp.current = (what) => { if (seen !== 'shape') seen = what; void look() }

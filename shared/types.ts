@@ -675,8 +675,8 @@ export type GroupPath = (string | null)[]
 export interface Group { path: GroupPath; label: string | null; open: boolean; count: number; totals: Totals }
 /** 內容或結構改過時，對應的記號就會不同；記號本身沒有意思。 */
 export interface Freshness { data: string; shape: string }
-/** 自己在哪裡：哪個分頁、哪張表、哪一格。沒有 table 就是離開了。 */
-export interface Here { tab: string; table?: string; row?: string; field?: string; editing?: boolean }
+/** 自己在哪裡：哪個分頁、哪張表、哪一格。沒有 table 就是離開了。turn 是這個分頁第幾次說，晚到的舊消息才分得出來。 */
+export interface Here { tab: string; turn?: number; table?: string; row?: string; field?: string; editing?: boolean }
 /** 也在看這張表的同事。row 與 field 只有自己也看得到那一格時才有。 */
 export interface Other { who: string; row?: string; field?: string; editing?: boolean }
 

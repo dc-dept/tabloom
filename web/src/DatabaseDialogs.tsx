@@ -10,6 +10,9 @@ import { findHref } from './place.ts'
 import { asMember, endOf, GroupRow, Requests, ShareGroup, TablePicker, untilText, UntilPicker } from './Sharing.tsx'
 import { copyToClipboard, Dialog, isComposing } from './ui.tsx'
 
+/** 剛出現的訊息要在看得到的地方。 */
+const intoView = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' })
+
 /** 從 postgres://… 連線字串取出各欄位；不是連線字串時回傳 null。 */
 function parseConnection(text: string): Partial<NewDatabase> | null {
   const s = text.trim()
@@ -209,7 +212,7 @@ export function MembersDialog({ start, database, tables, me, company, onGroups, 
       )}
       {links.length > 0 && <InviteLinks links={links} company={company} />}
       {data?.superuser && <p className="hint">這個連線用的是資料庫的超級使用者帳號，權限比 tabloom 需要的大得多。建議請資料庫管理者另外準備一個一般帳號，做法在 README。</p>}
-      {message && <p className="notice" role="status">{message}</p>}
+      {message && <p key={message} ref={intoView} className="notice" role="status">{message}</p>}
       {left && tables.length > 0 && <p className="notice" role="status">已經移除 {left}。他負責的資料還留著，要換人的話：<button className="link" onClick={() => { location.hash = findHref(database.id, left); onClose() }}>看哪些資料寫著他</button></p>}
       {!!data?.members.length && <h3>已經在用的人</h3>}
       <ul className="people">
@@ -305,7 +308,7 @@ function seesText({ limits }: Member, tables: Table[]) {
 export function InviteLinks({ links, company, text = `已經邀請 ${links.length} 位。` }: { links: { email: string; url: string }[]; company: boolean; text?: string }) {
   const [copied, setCopied] = useState(false)
   return (
-    <div className="notice" role="status">
+    <div ref={intoView} className="notice" role="status">
       <strong>{text}</strong>
       {company ? <span>他們可以直接打開 {hosted ? HOME : location.origin}，用公司帳號登入，不必個別傳連結。</span>
         : <span>每個人的連結不同，3 天內有效，只能用一次。tabloom 不會自動寄信，請複製整份清單，貼到 Excel 再分別傳給他們。</span>}

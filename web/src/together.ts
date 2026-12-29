@@ -7,6 +7,10 @@ export interface Place { row: string; field: string; editing?: boolean }
 /** 這個分頁的代號，只用來分辨同一個人開的好幾個分頁。 */
 export const TAB = Array.from({ length: 4 }, () => Math.random().toString(36).slice(2, 8)).join('-')
 
+let turns = 0
+/** 每說一次就加一，伺服器才知道先後：離開前送出的那一次可能比「離開了」晚到。 */
+export const nextTurn = () => ++turns
+
 const EMPTY: Other[] = []
 let others = EMPTY
 /** 每一格、每一筆各有誰；一張表有上千格，不能每一格都從頭找。 */

@@ -364,7 +364,9 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
         const next = pos.c + (e.shiftKey ? -1 : 1)
         return next < 0 || next >= fields.length ? undefined : move(0, e.shiftKey ? -1 : 1)
       }
-      case 'Enter': case 'F2': e.preventDefault(); return startEdit(pos)
+      // 勾選格按 Enter 和 Excel 一樣往下走，要勾選按空白鍵；不然填完一路按下去會勾到不該勾的。
+      case 'Enter': if (field.kind === 'checkbox' && rows[pos.r]) return move(e.shiftKey ? -1 : 1, 0); e.preventDefault(); return startEdit(pos)
+      case 'F2': e.preventDefault(); return startEdit(pos)
       case ' ':
         if (field.kind !== 'checkbox' && !rows[pos.r]) return
         e.preventDefault()
@@ -623,6 +625,8 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
               if (editing || e.shiftKey || (range && (range.r1 !== range.r2 || range.c1 !== range.c2))) return
               // 只來查資料的人，點一下就看完整內容。
               if (row && !canEdit) return onOpen(row)
+              // 空的附件或圖片：按「選檔案」就直接選，不用在小框裡再按一次。
+              if ((e.target as Element).closest('.arrow.put')) { flushSync(() => startEdit({ r, c })); return grid.current?.querySelector<HTMLInputElement>('.editor input[type=file]')?.click() }
               // 勾選，或點 ▾，一下就完成；已經選到的，再點一下格子就打開清單。
               if ((f.kind === 'checkbox' && row && editable) || (e.target as Element).closest('.arrow') || (again.current && editable && PICKED.includes(f.kind))) startEdit({ r, c })
             }}
@@ -667,7 +671,8 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
                 {row?.id && settled?.owe === f && canEdit && !settled.paid.readonly && Number(row.values[f.name]) > 0 && <button type="button" className="link copy-text" tabIndex={-1} title={`把差的補進「${settled.paid.name}」`} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onSettle(row) }}>登記繳清</button>}
                 {row && jumpOf(f, row) && <Jump to={jumpOf(f, row)!} name={display(f, row)} />}
                 {row && editable && back && f === back.end && !row.values[f.name] && row.values[back.start.name] && String(row.values[back.start.name]) <= clock().today && <button type="button" className="link" tabIndex={-1} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onSave(row, f, clock().today) }}>{/歸還/.test(f.name) ? '今天歸還' : '今天'}</button>}
-                {editable && PICKED.includes(f.kind) && <span className="arrow" aria-label="挑選">▾</span>}
+                {editable && PICKED.includes(f.kind) && !(row && isUpload(f.kind) && !row.values[f.name]) && <span className="arrow" aria-label="挑選">▾</span>}
+                {editable && row && isUpload(f.kind) && !row.values[f.name] && <span className="arrow put">{f.kind === 'image' ? '選圖片' : '選檔案'}</span>}
               </>
             )}
           </td>
@@ -748,6 +753,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
             {f.kind === 'masked' ? <p className="hint note">管理者把內容遮住了，所以不能用來排序、篩選或修改。</p> : <>{[false, true].map((desc) => <Fragment key={String(desc)}>{item(`${sortLabel(f.kind, desc)}排序`, () => onSort(f, desc))}</Fragment>)}
             {item('篩選這一欄', onFilter)}</>}
             {canGroup(f.kind) && item('依這一欄分組', onGroup)}
+            {onBring && f.kind === 'link' && !f.lookup && item(`帶出「${f.name}」的其他內容`, onBring)}
             {onChangeAll && !f.readonly && !f.primaryKey && f.kind !== 'other' && item(f.kind === 'number' ? '這一欄一起修改、加減、編號' : f.kind === 'date' ? '這一欄一起修改、加減' : f.kind === 'text' ? '這一欄一起修改、編號' : '這一欄一起修改', onChangeAll)}
             {onReplace && canReplace(f) && item('尋找與取代', onReplace)}
             {onPart && canPart(f) && item('拆成好幾欄', onPart)}
@@ -760,7 +766,6 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
             {onGate && !f.readonly && canGate(f) && item('修改要先經過同意', onGate)}
             {onNote && !isBorrowed(f) && !f.primaryKey && f.kind !== 'masked' && item(f.note ? '修改說明' : '寫說明', onNote)}
             {onRules && canBeUnique(f) && item('避免重複或撞期', onRules)}
-            {onBring && f.kind === 'link' && !f.lookup && item(`帶出「${f.name}」的其他內容`, onBring)}
             {onConnect && canConnect(f) && item('改成從另一張表挑選', onConnect)}
             {onRelease && (f.kind === 'link' || f.kind === 'links') && !f.readonly && !f.lookup && !f.primaryKey && item('改回自己打字', onRelease)}
             {onUnspread && f.cell && item('改回原本的樣子', onUnspread)}

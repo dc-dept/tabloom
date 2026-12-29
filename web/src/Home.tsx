@@ -1,8 +1,8 @@
 import { Fragment, useEffect, useState } from 'react'
 import type { SavedQuestion, Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
-import { toFix, useReports } from './Reports.tsx'
 import { toApprove, useWaiting } from './Gate.tsx'
+import { toFix, useReports } from './Reports.tsx'
 import { useFewer, type Duty } from './Reminders.tsx'
 import { Shelf } from './Shelf.tsx'
 
@@ -10,13 +10,15 @@ import { Shelf } from './Shelf.tsx'
 const TABLES = 6
 
 /** 一打開就看到的：要做的事、常用的表、常問的問題和看過的資料。都是照本人平常用的排，不用設定。 */
-export function Home({ db, tables, opened, viewOf, duties, week, onTable, onTodo, onFind, onAsk }: {
+export function Home({ db, tables, opened, viewOf, duties, week, asking, onTable, onTodo, onPeople, onFind, onAsk }: {
   db: string; tables: Table[]; /** 打開過的表，剛看過的在前面。 */ opened: Table[]; /** 這張表上次停在哪個畫面。 */ viewOf: (t: Table) => string | undefined
-  duties: Duty[]; /** 上週的整理，還沒看過才有。 */ week: string | null
+  duties: Duty[]; /** 上週的整理，還沒看過才有。 */ week: string | null; /** 有幾個人申請使用；只有管理者看得到。 */ asking: number; onPeople: () => void
   onTable: (t: Table) => void; onTodo: () => void; onFind: (text: string) => void; onAsk: (q: SavedQuestion) => void
 }) {
   const [text, setText] = useState('')
-  const wrong = toFix(useReports()).length, approve = toApprove(useWaiting().list).length
+  const wrong = toFix(useReports()).length, waiting = useWaiting(), approving = toApprove(waiting.list), back = waiting.list.filter((p) => p.mine && p.state === 'refused' && !waiting.seen.includes(p.id)).length
+  // 有人在等的排最前面。
+  const waits = approving.length > 0 || asking > 0 || back > 0
   const { shown: todo, tools } = useFewer(duties.filter((d) => d.count > 0))
   const shown = [...opened, ...tables.filter((t) => !opened.includes(t))].slice(0, opened.length ? TABLES : TABLES * 2)
   return (
@@ -29,12 +31,14 @@ export function Home({ db, tables, opened, viewOf, duties, week, onTable, onTodo
         </form>
       </header>
       <div className="find-body">
-        {(duties.length > 0 || wrong > 0 || approve > 0 || week) && (
+        {(duties.length > 0 || wrong > 0 || week || waits) && (
           <section aria-label="要你做的"><h2>要你做的</h2>
-            {todo.length > 0 || wrong > 0 || approve > 0 || week ? (
+            {todo.length > 0 || wrong > 0 || week || waits ? (
               <ul className="shelf home-duties">
+                {approving.length > 0 && <li><button onClick={onTodo}><strong>有 {approving.length.toLocaleString()} 件修改等你同意</strong><span className="hint">{[...new Set(approving.map((p) => `「${p.table}」`))].slice(0, 3).join('')}，同意後表上才會改</span></button></li>}
+                {asking > 0 && <li><button onClick={onPeople}><strong>有 {asking.toLocaleString()} 個人申請使用</strong><span className="hint">你同意之後，他們才打得開</span></button></li>}
+                {back > 0 && <li><button onClick={onTodo}><strong>你送出的有 {back.toLocaleString()} 件被退回</strong><span className="hint">看原因，改好再送一次</span></button></li>}
                 {todo.map((d) => <Fragment key={d.key}><li><button onClick={d.open}><strong>{d.text}</strong>{d.title && <span className="hint">{d.title}</span>}</button></li>{tools(d)}</Fragment>)}
-                {approve > 0 && <li><button onClick={onTodo}><strong>同事的修改等你同意</strong><span className="hint">有 {approve} 件</span></button></li>}
                 {wrong > 0 && <li><button onClick={onTodo}><strong>同事說有資料要改</strong><span className="hint">有 {wrong} 筆</span></button></li>}
                 {week && <li><button onClick={onTodo}><strong>上週整理好了</strong><span className="hint">{week}</span></button></li>}
               </ul>
