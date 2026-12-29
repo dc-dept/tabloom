@@ -979,8 +979,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return { oid: String(await tableOid(tx, cat, table.name)), list: await readAdvice(tx, cat, table, await suspects.find(tx, cat, table, database), input) }
     })
     await advice.save({ database, user: me.id }, key.name, oid, list)
-    const unseen = list.flatMap((x, i) => (x.saved.unseen ? [`第 ${i + 1} 項`] : []))
-    return { message: `已經把 ${list.length} 項建議放到本人的「要處理的」，資料還沒有改，請本人打開 link 逐項決定。${unseen.length ? `${unseen.join('、')}建議的內容，在你寫的依據那幾筆裡找不到，畫面上會提醒本人；抄錯了請重新提，沒有依據請改用 ask。` : ''}`, link: todoLink(database) }
+    const unseen = list.flatMap((x, i) => (x.saved.unseen || x.saved.stray ? [`第 ${i + 1} 項`] : []))
+    return { message: `已經把 ${list.length} 項建議放到本人的「要處理的」，資料還沒有改，請本人打開 link 逐項決定。${unseen.length ? `${unseen.join('、')}的依據裡找不到你建議的內容，或寫的是別的編號，畫面上會提醒本人；抄錯了請重新提，沒有依據請改用 ask。` : ''}`, link: todoLink(database) }
   }
 
   const saveFor = async (key: UsedKey, name: string, action: 'insert' | 'update', input: RowInput[], original?: string) => {

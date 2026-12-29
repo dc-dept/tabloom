@@ -531,6 +531,11 @@ test('AI 看「要處理的」：只能提建議，要有依據；別人看不�
   // 重新提同一項，換成新的。
   expect((await advise({ item: of('單價'), do: 'right', basis: '備註寫含安裝' })).status).toBe(200)
   expect((await mineNow()).length).toBe(3)
+  // 看錯隔壁那一筆時說出來。
+  await ok('POST', at('tables', '採購', 'rows'), { values: { 說明: 'EQ-00012 一台', 金額: '4012' } })
+  const next = (await all('採購')).find((r) => r.values.金額 === '4012')!.id!
+  expect((await advise({ ...price, value: 4012, see: [{ table: '採購', id: next }] })).body.message).toContain('別的編號')
+  expect((await mineNow()).find((s) => s.field === '單價')).toMatchObject({ stray: 'EQ-00012' })
   // 看不到依據的那張表之後，依據的名稱也不再顯示。
   await advise({ ...price, see: [{ table: '採購', id: bill }] })
   await ok('PUT', at('members', ids.editor!, 'limits', '採購'), { match: 'all', filters: [{ field: '金額', op: 'is', value: '1' }] })

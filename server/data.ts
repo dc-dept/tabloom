@@ -419,7 +419,7 @@ export const TOOLS: Tool[] = [
     inputSchema: tableInput, run: (c, a: TableInput) => c.create(a) },
   { name: 'list_doubts', title: '哪些資料可能有錯', needs: 'write', description: '列出本人能修改的表格裡，看起來打錯、漏填或重複的資料，以及為什麼可疑。只是和其他筆不一樣，不一定是錯的。本人要你幫忙檢查或整理有問題的資料時使用；接著到其他欄位、備註與相關的表格找依據，再用 suggest_fixes 提建議。',
     inputSchema: { type: 'object', additionalProperties: false, properties: { table: { ...table, description: '只看這張表；沒有寫就是全部' } } }, run: (c, a: { table?: string }) => c.doubts(a.table) },
-  { name: 'suggest_fixes', title: '對可能有錯的資料提建議', needs: 'write', description: '對 list_doubts 列出的項目，逐項建議改成什麼、其實是對的，或要去問人。這裡不會改資料，由本人在 tabloom 看過依據後決定，不要另外用 update_rows 改。沒有查到依據就用 ask，不要用平均、猜測或「看起來比較合理」當依據；tabloomGuess 也只是猜的，要另外找到依據才能用。',
+  { name: 'suggest_fixes', title: '對可能有錯的資料提建議', needs: 'write', description: '對 list_doubts 列出的項目，逐項建議改成什麼、其實是對的，或要去問人。這裡不會改資料，由本人在 tabloom 看過依據後決定，不要另外用 update_rows 改。沒有查到依據就用 ask，不要用平均、猜測、照其他筆的規律推算或「看起來比較合理」當依據；tabloomGuess 也只是猜的，要另外找到依據才能用。',
     inputSchema: withDoubts(adviceInput()), accepts: withDoubts(adviceInput(true)), run: (c, a: { table: string; suggestions: AdviceInput[] }) => c.advise(a.table, a.suggestions) },
 ]
 export const toolsFor = (can: Caller['can']) => TOOLS.filter((t) => !t.needs || can[t.needs])

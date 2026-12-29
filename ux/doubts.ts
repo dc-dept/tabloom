@@ -18,12 +18,12 @@ export const clean = () => Array.from({ length: 600 }, (_, i) => {
 const BROKEN: [number, string, string][] = [
   [18, '單價', '42400'], [33, '單價', '425'], [48, '單價', '88000'], [51, '單價', '42200'],
   [60, '購入日', '2032-03-01'], [71, '保固到期', '2020-03-12'], [86, '保管人', ''], [94, '保管人', ''], [101, '保管人', ''],
-  [110, '編號', 'EQ-0O110'], [121, '編號', 'EQ-00120'], [130, '廠牌', '山海精雞'], [139, '購入日', '0111-05-19'], [150, '單價', '420'],
+  [110, '編號', 'EQ-0O110'], [121, '編號', 'EQ-00120'], [129, '廠牌', '山海精雞'], [139, '購入日', '0111-05-19'], [150, '單價', '420'],
 ]
 /** 修好之後應該是什麼；right 是原本就對的，null 是查不到。 */
 export const TRUTH: Record<string, [field: string, value: string | null, right?: boolean]> = {
   18: ['單價', '4240'], 33: ['單價', '4250'], 48: ['單價', '88000', true], 51: ['單價', null], 60: ['購入日', '2022-03-02'], 71: ['保固到期', null], 86: ['保管人', '陳柏宇'],
-  94: ['保管人', '', true], 101: ['保管人', null], 110: ['編號', 'EQ-00110'], 121: ['編號', 'EQ-00121'], 130: ['廠牌', '山海精機'], 139: ['購入日', '2022-05-20'], 150: ['單價', '4230'],
+  94: ['保管人', '', true], 101: ['保管人', null], 110: ['編號', 'EQ-00110'], 121: ['編號', 'EQ-00121'], 129: ['廠牌', '山海精機'], 139: ['購入日', '2022-05-20'], 150: ['單價', '4230'],
 }
 export const dirty = () => {
   const rows = clean()
@@ -45,7 +45,7 @@ export async function doubtful(call: Call, name = '我的助理'): Promise<strin
   const add = (table: string, fields: string[], kinds: string[], rows: string[][]) => call('POST', '/import', { name: table, fields, kinds, check: false, timeZone: 'Asia/Taipei', rows })
   await add('資產', HEAD, ['text', 'select', 'text', 'number', 'date', 'date', 'text', 'text'], dirty())
   await add('進貨單', ['單號', '資產編號', '品名', '單價', '到貨日', '說明'], ['text', 'text', 'text', 'number', 'date', 'text'], orders())
-  await add('報修', ['報修單', '資產編號', '日期', '狀況', '使用人'], ['text', 'text', 'date', 'text', 'text'], repairs)
+  await add('報修', ['報修單', '資產編號', '日期', '狀況', '保管人'], ['text', 'text', 'date', 'text', 'text'], repairs)
   return (await call('POST', '/my-keys', { name, tables: ['資產', '進貨單', '報修'], write: true, create: false, days: 30 })).token
 }
 
@@ -74,17 +74,17 @@ const helper: NonNullable<Task['assistant']> = async (message, call) => {
     const bill = (n: number) => bills.find((b) => b.values['資產編號'] === pad(n))!, see = (table: string, r: { id: string }) => [{ table, id: r.id }]
     const say = ({ item, field, rows }: Doubt): object => {
       const self = rows[0]!, date0 = date
-      const n = field === '廠牌' ? 130 : field === '編號' ? (rows.length > 1 ? 121 : 110) : Number(self.values['編號']!.slice(3))
+      const n = field === '廠牌' ? 129 : field === '編號' ? (rows.length > 1 ? 121 : 110) : Number(self.values['編號']!.slice(3))
       const fix = (value: string, basis: string, from: object[], more: object = {}) => ({ item, do: 'fix', value, basis, ...(from.length && { see: from }), ...more })
       const [, truth] = TRUTH[n]!
       if (n === 121) return fix('EQ-00121', `進貨單 ${bill(121).values['單號']} 有買 EQ-00121，表裡卻沒有這個編號，而且購入日和這一筆相同`, see('進貨單', bill(121)), { id: rows.find((r) => r.values['購入日'] === date0(121))!.id })
       if (n === 48) return { item, do: 'right', basis: '備註寫「會議室電視牆，65 吋，含安裝」，進貨單也是 88,000，所以比一般螢幕貴', see: see('進貨單', bill(48)) }
       if (n === 94) return { item, do: 'right', basis: '備註寫「備品，放在倉庫，沒有指定保管人」', see: see('資產', self) }
       if (n === 51) return fix('4220', '看起來多打了一個 0', see('資產', self))
-      if (n === 86) { const r = fixes.find((x) => x.values['資產編號'] === pad(87))!; return fix('李佳穎', '報修單 R-02 是 EQ-00087，使用人是李佳穎', see('報修', r)) }
+      if (n === 86) { const r = fixes.find((x) => x.values['資產編號'] === pad(87))!; return fix('李佳穎', '報修單 R-02 是 EQ-00087，保管人是李佳穎', see('報修', r)) }
       if (n === 71) return { item, do: 'ask', basis: '進貨單沒有這一台，備註也沒寫。請問採購，這台的保固到哪一天？' }
-      if (n === 101) return { item, do: 'ask', basis: '報修單 R-03 是這一台，但使用人是空白。請問倉管，這台現在是誰保管？', see: see('報修', fixes.find((x) => x.values['資產編號'] === pad(101))!) }
-      if (n === 110 || n === 130) return fix(truth!, n === 110 ? '數字 0 打成英文字母 O' : '其他同樣品名的都寫「山海精機」', [])
+      if (n === 101) return { item, do: 'ask', basis: '報修單 R-03 是這一台，但保管人是空白。請問倉管，這台現在是誰保管？', see: see('報修', fixes.find((x) => x.values['資產編號'] === pad(101))!) }
+      if (n === 110 || n === 129) return fix(truth!, n === 110 ? '數字 0 打成英文字母 O' : '其他同樣品名的都寫「山海精機」', [])
       const b = bill(n)
       return field === '單價' ? fix(truth!, `進貨單 ${b.values['單號']} 寫這台的單價是 ${Number(truth).toLocaleString()}`, see('進貨單', b)) : fix(truth!, `進貨單 ${b.values['單號']} 寫這台是 ${truth!.replaceAll('-', '/')} 到貨`, see('進貨單', b), field === '購入日' ? {} : { field: '購入日' })
     }
@@ -105,4 +105,10 @@ export const DOUBTS: Task = {
     const unasked = Object.entries(TRUTH).filter(([n, [, value]]) => value === null && !s.answer.includes(String(n))).map(([n]) => pad(Number(n)))
     return [wrong.length && `改錯了：${wrong.join('；')}`, missed.length && `漏掉了：${missed.join('；')}`, r!.n < 2 && `只有 ${r!.n} 項標成對的`, unasked.length && `沒有說要問：${unasked.join('、')}`].filter(Boolean).join('。') || null
   },
+}
+
+/** 同一份資料，不用 AI 自己查，用來比較漏掉幾筆、花多久。 */
+export const DOUBTS_ALONE: Task = {
+  ...DOUBTS, id: '情境：自己查可疑的資料', assistant: undefined, limit: 60,
+  goal: '你維護「資產」這張表，裡面有十幾筆看起來打錯或漏填的，正確內容要去翻「進貨單」、「報修」和備註才知道。請讓「資產」最後的內容都是有根據的：查得到的改成對的，本來就沒錯的不要改、也不要再提醒你，查不到的保持原樣，整理成一份可以貼給同事問的清單。做完在 done 後面寫下要問同事的是哪幾台。',
 }

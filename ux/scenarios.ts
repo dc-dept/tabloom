@@ -1,5 +1,5 @@
 import type pg from 'pg'
-import { DOUBTS } from './doubts.ts'
+import { DOUBTS, DOUBTS_ALONE } from './doubts.ts'
 import type { Task } from './tasks.ts'
 
 // 完整情境：從把手上的清單搬進來、維護、查詢，到交出一份報告。資料都是編的。
@@ -316,5 +316,6 @@ export const SCENARIOS: Task[] = [
     },
   },
   DOUBTS,
+  DOUBTS_ALONE,
 ]
 export const FACTS = { hers, toolCost, chen, toShan, camera, outdoor, live, wage, veg, faqIT, guests: guests.length, perDept: count(contacts, (c) => c[1]!) }

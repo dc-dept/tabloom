@@ -951,6 +951,8 @@ export interface Suggestion {
   see: { table: string; id: string; name: string }[]
   /** 依據的那幾筆裡找不到建議的內容。 */
   unseen?: boolean
+  /** 依據寫的是另一個編號。 */
+  stray?: string
 }
 
 /** 別人在 since 之後改了什麼，每張表一項；at 是查的時間，看完後從這裡接著算。 */

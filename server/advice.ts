@@ -7,7 +7,7 @@ import { record, type Reader } from './data.ts'
 import { transaction, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { nameLinks, nameOf } from './history.ts'
-import { getRows } from './rows.ts'
+import { codeField, getRows } from './rows.ts'
 import { Secrets } from './secrets.ts'
 
 // 個人金鑰的 AI 幫忙看「要處理的」：它看得到哪些可疑、為什麼，只能提建議；改不改、對不對都由本人在畫面上按。
@@ -105,6 +105,14 @@ function appears(f: Field, value: CellValue, shown: string, texts: string[]) {
   return bare(all).includes(bare(shown))
 }
 
+/** 依據寫的是別的編號時，說出是哪一個；看錯隔壁那一筆，內容本身是看不出來的。 */
+function otherCode(code: string, value: CellValue, texts: string[]) {
+  const shape = code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\d+/g, '\\d+')
+  if (!/\d/.test(code) || !/[^\d]/.test(code)) return undefined
+  const said = [...texts.join('\n').normalize('NFKC').matchAll(new RegExp(`(?<![\\w-])${shape}(?![\\w-])`, 'gi'))].map((m) => m[0])
+  return said.some((x) => x.toLowerCase() === code.toLowerCase() || x === value) ? undefined : said[0]
+}
+
 /** 檢查 AI 提的建議：要對得到現在可疑的某一項，內容填得進去，依據的那幾筆也真的存在。 */
 export async function readAdvice(tx: pg.PoolClient, cat: Catalog, table: Table, suspects: Suspect[], input: AdviceInput[]): Promise<{ key: string; saved: Saved }[]> {
   if (new Set(input.map((i) => i.item)).size !== input.length) throw new UserError('同一項只能提一個建議。')
@@ -134,8 +142,10 @@ export async function readAdvice(tx: pg.PoolClient, cat: Catalog, table: Table, 
     const [read] = await readItems(tx, cat, table, 'update', [{ id: row, values: [{ field, value: a.value }] }])
     if (!read) throw new UserError(`${at}建議的內容和現在一樣。沒有錯的話請用 right。`)
     const value = read.values[field] ?? null, f = cat.field(table, field)
-    const unseen = see.length > 0 && !appears(f, value, String(a.value), see.flatMap((x) => rows.get(`${x.table}\n${x.id}`)!.texts))
-    out.push({ key: item.key, saved: { do: 'fix', field, value, ...(s.kind === 'repeat' && { row }), basis, see, ...(unseen && { unseen }) } })
+    const unseen = see.length > 0 && s.kind !== 'shape' && s.kind !== 'spelling' && !appears(f, value, String(a.value), see.flatMap((x) => rows.get(`${x.table}\n${x.id}`)!.texts))
+    const code = codeField(table)?.name ?? table.labelField, own = code && item.rows.find((r) => r.id === row)?.values[code]
+    const stray = own ? otherCode(String(own), value, see.filter((x) => x.table !== table.name).flatMap((x) => rows.get(`${x.table}\n${x.id}`)!.texts)) : undefined
+    out.push({ key: item.key, saved: { do: 'fix', field, value, ...(s.kind === 'repeat' && { row }), basis, see, ...(unseen && { unseen }), ...(stray && { stray }) } })
   }
   return out
 }
