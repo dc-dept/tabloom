@@ -43,7 +43,8 @@ import { dropDraft, resume, resumed, useDrafts, useResuming } from './drafts.ts'
 import { untilSaved, useUnsaved } from './unsaved.ts'
 import { assign, byKind, codeAt, codeFor, isSerialName, numberedOf, numberingOf, used as usedUp, type Numbered } from './serial.ts'
 import { NewViewDialog } from './NewViewDialog.tsx'
-import { addAmount } from './amount.ts'
+import { addAmount, seatsIn } from './amount.ts'
+import { toTsv } from '../../shared/csv.ts'
 import { CheckAgainst, HandTo, newFilter } from './Filters.tsx'
 import { HandOver } from './HandOver.tsx'
 import { isOccupied, useFresh } from './fresh.ts'
@@ -77,6 +78,8 @@ import { AddOption, LinkedTables } from './ValueInput.tsx'
 
 import { CODE_NAME, parseCsv, unescapeFormula } from '../../shared/csv.ts'
 import { writeXlsx } from '../../shared/writeXlsx.ts'
+
+const seatsOf = (table?: Table) => table && seatsIn(table)?.name
 
 /** 匯出時加了單引號避免被當成公式的欄位。 */
 const isPlain = (f: Field) => !['number', 'checkbox', 'date', 'datetime'].includes(f.kind)
@@ -572,7 +575,12 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   const unplacedIn = (names: NewNames[], columns: { f: Field; i: number }[], cells: string[][], { ids, missing }: PasteResult) =>
     new Map(missing.flatMap(({ row, field }) => (ids[row] && names.some((n) => n.field === field) ? [[`${ids[row]}\n${field}`, (cells[row]![columns.find(({ f }) => f.name === field)!.i] ?? '').trim()] as const] : [])))
 
-  const paste = (r: number, c: number, cells: string[][]) => {
+  const paste = (r: number, c: number, all: string[][]) => {
+    // 從 Excel 連標題一起複製的，標題不是一筆資料。欄位順序不一樣的，帶到會照名稱對的畫面。
+    const names = all[0]!.map((x) => x.trim())
+    const titled = all.length > 1 && names.length > 1 && names.every((n) => !n || table.fields.some((f) => f.name === n)) && names.filter(Boolean).length > 1
+    if (titled && names.some((n, i) => n && fields[c + i]?.name !== n) && table.can.insert && table.can.update) return onPasteData(toTsv(all))
+    const cells = titled ? all.slice(1) : all
     // 「王小明：更換燈管（1/5 前）」整行塞進一格沒有用，帶到看得到怎麼分欄的畫面。
     if (table.can.insert && table.can.update && cells.length > 1 && cells.every((x) => x.length === 1) && r >= page!.rows.length && minutesOf(cells.map((x) => x[0]!))) return onPasteData(cells.map((x) => x[0]!).join('\n'))
     const columns = fields.slice(c, c + Math.max(...cells.map((x) => x.length))).map((f, i) => ({ f, i })).filter(({ f }) => !f.readonly)
@@ -1133,7 +1141,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       )}
       {source && !view && <p className="tip">這裡是「{source.name}」的每一格，在那裡一列一列填比較快，這裡會自動更新。<a href={tableHref(db, source.name)}>打開「{source.name}」</a></p>}
       {question && !gainsHidden && !view && !fixing && !dirty && !tool && (
-        <AdviceBar advice={question} sums={moneyIn(table)?.name} onDecline={() => { setAdvice(advice.map((a) => (a === question ? { ...a, declined: true } : a))); api.decline(table.name, [adviceKey(question)]).catch(fail) }}
+        <AdviceBar advice={question} seats={'connect' in question ? seatsOf(tables.find((t) => t.name === question.connect.to)) : undefined} sums={moneyIn(table)?.name} onDecline={() => { setAdvice(advice.map((a) => (a === question ? { ...a, declined: true } : a))); api.decline(table.name, [adviceKey(question)]).catch(fail) }}
           onLook={() => setModal('connect' in question ? { type: 'field', field: table.fields.find((f) => f.name === question.connect.field)!, connect: question.connect } : 'spread' in question ? { type: 'spread', start: question.spread } : { type: 'split', start: question.split })} />
       )}
       {gone.length > 0 && !tool && (

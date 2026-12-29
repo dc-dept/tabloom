@@ -81,7 +81,9 @@ export function rollupName(target: Pick<Table, 'fields'>, from: Table, { table, 
   const date = from.fields.find((f) => f.name === total?.field)?.kind !== 'number'
   if (total?.op === 'sum' && !during && !only && target.fields.some((f) => FLOOR.test(f.name)) && /數量|個數|進出|異動/.test(total.field)) return '剩下的數量'
   const when = `${during?.value ?? ''}${!only ? '' : only.value === 'true' ? only.field : only.value === 'false' ? `沒有${only.field}` : only.value}`
-  return !total ? `${when}${table}筆數` : `${when}${{ sum: '', avg: '平均', min: date ? '最早的' : '最小', max: date ? '最晚的' : '最大' }[total.op]}${total.op === 'sum' ? table.replace(/紀錄$/, '') : ''}${total.field}${total.op === 'sum' && !/(合計|總計|總額|小計)$/.test(total.field) ? '合計' : ''}`
+  // 一筆就是一個人的，寫人數比筆數好懂。
+  const heads = /報名表?$/.test(table) && from.fields.some((f) => /^(姓名|名字|員工|同事|人員)$/.test(f.name))
+  return !total ? `${when}${heads ? table.replace(/表$/, '') : table}${heads ? '人數' : '筆數'}` : `${when}${{ sum: '', avg: '平均', min: date ? '最早的' : '最小', max: date ? '最晚的' : '最大' }[total.op]}${total.op === 'sum' ? table.replace(/紀錄$/, '') : ''}${total.field}${total.op === 'sum' && !/(合計|總計|總額|小計)$/.test(total.field) ? '合計' : ''}`
 }
 
 /** 進出的數量加到哪一張表的哪一欄，登記時才能說現在剩多少。 */

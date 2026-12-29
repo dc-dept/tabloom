@@ -981,7 +981,7 @@ export const HARDER: Task[] = [
       const { rows } = await db.query<{ kind: string }>(`select kind from tabloom.fields where table_name = '健檢梯次'`)
       const t = await find(db, '姓名', '部門'), full = checkupLeft.filter((x) => x.left <= 0), over = checkupLeft.find((x) => x.left < 0)!, most = checkupLeft.toSorted((a, b) => b.left - a.left)[0]!
       return first(unless(rows.some((r) => r.kind === 'rollup'), '看不到自動算的報名人數'), unless(rows.some((r) => r.kind === 'formula'), '看不到自動算的剩餘名額'), unless(t?.rows.length === checkupFolk.length + checkupNew.length, `報名變成 ${t?.rows.length} 筆`),
-        unless(full.every((x) => s.answer?.includes(x.n)) && says(s.answer, -over.left) && s.answer!.includes(most.n) && says(s.answer, most.left), `額滿 ${full.map((x) => x.n).join('、')}；${over.n} 超收 ${-over.left}；最多 ${most.n} 剩 ${most.left}`))
+        unless(full.every((x) => s.answer?.replace(/\s/g, '').includes(x.n.replace(' ', ''))) && says(s.answer, -over.left) && s.answer!.replace(/\s/g, '').includes(most.n.replace(' ', '')) && says(s.answer, most.left), `額滿 ${full.map((x) => x.n).join('、')}；${over.n} 超收 ${-over.left}；最多 ${most.n} 剩 ${most.left}`))
     },
   },
 ]

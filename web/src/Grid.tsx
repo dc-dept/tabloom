@@ -4,6 +4,7 @@ import { canReplace } from './ReplaceDialog.tsx'
 import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { CODE_NAME, parseCsv, toTsv } from '../../shared/csv.ts'
+import { isRoom } from './amount.ts'
 import { canBeUnique, canGroup, isBorrowed, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, canSplitBy, canConnect, type Totals } from '../../shared/types.ts'
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { canSpread, nextColumns, restOfYear, restText } from '../../shared/spread.ts'
@@ -709,6 +710,7 @@ export function Cell({ field, row, terms, due, mark }: { field: Field; row: Row;
   if (days !== null) return <span className="ellipsis"><Found text={text} terms={terms} /> <span className="due" data-late={days < 0}>{daysText(days)}</span></span>
   // 證照、合約過了到期日，不用先篩選或上色就看得出來。
   const expired = field.kind === 'date' && /到期|有效/.test(field.name) && !/實際|已/.test(field.name) && String(v) < clock().today
+  if (isRoom(field) && Number(v) <= 0) return <span className="ellipsis" data-minus>{Number(v) ? '超收' : '額滿'} <Found text={text} terms={terms} /></span>
   // 算出來是負的，就是超支或不夠了。
   return <span className="ellipsis" title={expired ? '已經過了' : undefined} data-minus={expired || (!!field.formula && field.kind === 'number' && Number(v) < 0) || undefined}><OpenLink field={field} value={v} /><Found text={text} terms={terms} /></span>
 }
