@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
 import type { AiNews, Database, HistoryEntry, KeyChange, KeyPreview, MemberKey, Row, Table, TableAdd } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
-import { backed } from '../server/assistant.ts'
+import { backed, unusedLines } from '../server/assistant.ts'
 import { createPool } from '../server/db.ts'
 
 // 個人金鑰：AI 用本人的權限，再減去沒勾選的。會清空測試資料庫，說明見 api.test.ts。
@@ -317,6 +317,26 @@ test('抄下原文時，數字與日期對不上就請 AI 改正或說明；本�
   const says = (kind: 'number' | 'date', value: string, source: string) => backed({ kind }, value, source)
   for (const [kind, value, source] of [['number', '1250', '單價 1,250 元'], ['number', '30000', '大約3萬'], ['number', '0.25', '折扣 25%'], ['number', '3000', '三千元'], ['number', '30000', '1/28 前完成，預算三萬'], ['date', '2026-12-01', '１２／１ 交'], ['date', '2027-01-08', '115 年 1 月 8 日'], ['date', '2026-12-15', '改到 15 號']] as const) expect([source, says(kind, value, source)]).toEqual([source, true])
   for (const [kind, value, source] of [['number', '12500', '單價 1,250 元'], ['number', '1180', '118 元'], ['number', '500', '單價 48 元，一包 50 個'], ['date', '2026-12-10', '12/1 交'], ['date', '2026-01-11', '11/1 交，共 11 箱']] as const) expect([source, says(kind, value, source)]).toEqual([source, source.includes('箱')])
+})
+
+test('附上整份原文時，還沒處理的句子告訴 AI，也給本人看；分兩次送的合在一起算', async () => {
+  const token = await newKey('editor')
+  const original = '您好：\n1. 螢幕改為 30 台\n2. 滑鼠 5 個，下週交；鍵盤先不訂\n謝謝'
+  const { body } = await v1(token, 'PATCH', '/tables/訂單/rows', { original, rows: [{ id: first, ...row({ 數量: '30' }), source: '螢幕改為 30 台' }] })
+  expect([body.state, body.message]).toEqual(['waiting', expect.stringContaining('還沒有對應到任何一筆：「滑鼠 5 個，下週交」、「鍵盤先不訂」')])
+  const id = new URL(body.link).hash.split('ai=')[1]!
+  const missed = async () => (await ok<KeyPreview>('GET', at('ai-changes', id), undefined, 'editor')).missed
+  expect(await missed()).toEqual(['滑鼠 5 個，下週交', '鍵盤先不訂'])
+  const added = await v1(token, 'POST', '/tables/訂單/rows', { original, rows: [{ ...row({ 品名: '滑鼠', 數量: '5' }), source: '2. 滑鼠 5 個，下週交' }] })
+  expect([added.body.state, added.body.message]).toEqual(['done', expect.not.stringContaining('滑鼠')])
+  expect(await missed()).toEqual(['鍵盤先不訂'])
+  // 別把金鑰送的不算。
+  await v1(await newKey('editor'), 'POST', '/tables/訂單/rows', { rows: [{ ...row({ 品名: '鍵盤' }), source: '鍵盤先不訂' }] })
+  expect(await missed()).toEqual(['鍵盤先不訂'])
+  expect([unusedLines('您好\n1. 甲停用\n禾田材料', []), unusedLines('1. 甲停用\n媒體採訪取消', [])]).toEqual([['甲停用'], ['甲停用', '媒體採訪取消']])
+  expect(unusedLines('改為 1,250 元,停用', ['改為 1,250 元'])).toEqual([])
+  expect(unusedLines('A 案單價 1,250 元,B 案停用', ['A 案單價 1,250 元'])).toEqual(['B 案停用'])
+  expect(unusedLines('通知：1. 甲停用 2. 乙漲到 3.5 元 3. 丙不變', ['乙漲到 3.5 元'])).toEqual(['甲停用', '丙不變'])
 })
 
 test('原文說的是別筆時請本人看', async () => {

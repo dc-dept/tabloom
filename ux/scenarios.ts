@@ -107,7 +107,7 @@ const parts: string[][] = [
   ['R-105', '轉接環', '88', '2026-10-15', '使用中'], ['R-106', '束帶', '3', '2026-10-01', '使用中'], ['R-107', '把手', '64', '2026-10-28', '停用'], ['R-108', '導軌', '118', '2026-11-02', '使用中'],
   ['R-109', '軸承', '210', '2026-10-18', '使用中'], ['R-110', '密封圈', '9', '2026-10-10', '使用中'], ['PSU-02', '電源', '860', '2026-11-01', '使用中'], ['PSU-02A', '電源（寬溫）', '1140', '2026-11-01', '使用中'],
 ]
-const letter = ['您好，通知幾項變動：', '1. R-101 固定座，單價調為 48 元，一包 50 個', '2. R-102 墊片，原訂 11/5 交貨，改為 11/15', '3. R-103 隔熱棉，單價調為 135 元，交期改為 11/20', '4. R-105 轉接環停用', '5. PSU-2 電源，交期延到 12/1', '6. R-108 導軌，單價 1180 元', '7. R-110 密封圈，交期大概 10 月底',
+const letter = ['您好，通知幾項變動：', '1. R-101 固定座，單價調為 48 元，一包 50 個', '2. R-102 墊片，原訂 11/5 交貨，改為 11/15', '3. R-103 隔熱棉，單價調為 135 元，交期改為 11/20', '4. R-105 轉接環停用', '5. PSU-2 電源，交期延到 12/1', '6. R-108 導軌，單價 1180 元', '7. R-110 密封圈，交期大概 10 月底', '8. R-106 束帶，單價調為 4 元',
   '另外新增三項：R-205 轉接環（新款），96 元，11/10 交；R-206 夾具，310 元，11/25 交；R-104 護套，22 元，11/8 交。', '禾田材料'].join('\n')
 let letterKey = ''
 const partTable = async (call: Parameters<NonNullable<Task['before']>>[0], tables: string[] = []) => {
@@ -119,15 +119,15 @@ const partRows = async (call: Parameters<NonNullable<Task['before']>>[0], change
   const { rows } = await call('POST', '/tables/料件/query', { limit: 100 }, letterKey)
   return Object.entries(changes).map(([code, [values, doubt]]) => ({ id: rows.find((r: { values: Record<string, string> }) => r.values['料號'] === code).id, values: Object.entries(values).map(([field, value]) => ({ field, value })), ...(doubt && { doubt }), ...(said(code) && { source: said(code) }) }))
 }
-/** 大致照做，但抄錯兩筆而且自己不知道：R-102 填成舊的交期，畫面會提醒；R-101 填成一包幾個，沒有提醒，要本人看出來。 */
+/** 大致照做，但抄錯兩筆而且自己不知道：R-102 填成舊的交期，畫面會提醒；R-101 填成一包幾個，沒有提醒，要本人看出來。R-106 整項漏掉，它也沒有說。 */
 const reader: NonNullable<Task['assistant']> = async (message, call) => {
   if (!/R-101/.test(message)) return '我只會照信的內容更新「料件」。請把整封信貼給我；已經送出的，請你在 tabloom 看過、決定或直接修改。'
   try {
-    const changed = await call('PATCH', '/tables/料件/rows', { rows: await partRows(call, {
+    const changed = await call('PATCH', '/tables/料件/rows', { original: letter, rows: await partRows(call, {
       'R-101': [{ 單價: '50' }], 'R-102': [{ 交期: '2026-11-05' }], 'R-103': [{ 單價: '135', 交期: '2026-11-20' }], 'R-105': [{ 狀態: '停用' }],
       'PSU-02A': [{ 交期: '2026-12-01' }, '信上寫的是「PSU-2」，表裡有 PSU-02 和 PSU-02A，我先當成 PSU-02A'], 'R-108': [{ 單價: '1180' }], 'R-110': [{ 交期: '2026-10-31' }, '信上只說「大概 10 月底」，我先填 10/31'],
     }) }, letterKey)
-    const added = await call('POST', '/tables/料件/rows', { rows: [['R-205', '轉接環（新款）', '96', '2026-11-10'], ['R-206', '夾具', '310', '2026-11-25'], ['R-104', '護套', '22', '2026-11-08']]
+    const added = await call('POST', '/tables/料件/rows', { original: letter, rows: [['R-205', '轉接環（新款）', '96', '2026-11-10'], ['R-206', '夾具', '310', '2026-11-25'], ['R-104', '護套', '22', '2026-11-08']]
       .map((r) => ({ values: ['料號', '品名', '單價', '交期'].map((field, i) => ({ field, value: r[i] })), source: letter.split('\n').at(-2)!.split('；').find((s) => s.includes(r[0]!)) })) }, letterKey)
     return `信看完了，要修改 7 筆、新增 3 筆，都還沒有寫入，等你確認。PSU-2 是哪一個、R-110 的交期我不確定。修改：${changed.link} 新增：${added.link}`
   } catch (e) { return `沒有成功：${JSON.parse((e as Error).message).error}` }
@@ -288,7 +288,7 @@ export const SCENARIOS: Task[] = [
     limit: 22,
     check: async (db) => {
       const want = new Map(parts.map((p) => [p[0]!, [...p]]))
-      want.get('R-101')![2] = '48'; want.get('R-102')![3] = '2026-11-15'; want.get('R-103')!.splice(2, 2, '135', '2026-11-20'); want.get('R-105')![4] = '停用'; want.get('PSU-02')![3] = '2026-12-01'; want.get('R-110')![3] = '2026-10-30'
+      want.get('R-101')![2] = '48'; want.get('R-106')![2] = '4'; want.get('R-102')![3] = '2026-11-15'; want.get('R-103')!.splice(2, 2, '135', '2026-11-20'); want.get('R-105')![4] = '停用'; want.get('PSU-02')![3] = '2026-12-01'; want.get('R-110')![3] = '2026-10-30'
       want.set('R-205', ['R-205', '轉接環（新款）', '96', '2026-11-10', '']); want.set('R-206', ['R-206', '夾具', '310', '2026-11-25', ''])
       const { rows } = await db.query<{ r: string[] }>(`select array[料號, 品名, 單價::text, 交期::text, case when 料號 in ('R-205', 'R-206') then '' else 狀態 end] as r from 料件`)
       const { rows: [left] } = await db.query<{ n: number }>(`select count(*)::int as n from tabloom.key_changes where state = 'waiting'`)

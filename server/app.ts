@@ -9,7 +9,7 @@ import type { Access, Advice, AppAccount, Arrangement, CellValue, Change, Clock,
 import { connectField, disconnectField, previewConnect, suggestConnect } from './connect.ts'
 import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
-import { isMemberToken, MemberKeys, preview, repeated, suspicious, readItems, tableNames, writeItems, type Item, type RowInput, type UsedKey } from './assistant.ts'
+import { isMemberToken, MemberKeys, preview, repeated, unusedLines, suspicious, readItems, tableNames, writeItems, type Item, type RowInput, type UsedKey } from './assistant.ts'
 import { Auth } from './auth.ts'
 import { followNames, guardNames, isUsed, movedIn, viewsUse } from './follow.ts'
 import { keepDeciding } from './deciding.ts'
@@ -951,11 +951,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       })
     }
     return { can: { write: key.write, create: key.create }, personal: true, read,
-      save: key.write ? (name, action, input) => saveFor(key, name, action, input) : refused,
+      save: key.write ? (name, action, input, original) => saveFor(key, name, action, input, original) : refused,
       create: key.create ? (input) => createFor(key, input) : refused }
   }
 
-  const saveFor = async (key: UsedKey, name: string, action: 'insert' | 'update', input: RowInput[]) => {
+  const saveFor = async (key: UsedKey, name: string, action: 'insert' | 'update', input: RowInput[], original?: string) => {
     const { database, me } = key
     const { pool: target, schema } = await databases.connect(database, me.id)
     const meta = new Meta(pool, database, me.id)
@@ -968,19 +968,22 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     })
     const link = rowLink(database)
     if (!items.length) return { state: 'done', message: '內容已經是這樣，沒有要改的。', rows: [] }
-    const { id, state } = await memberKeys.reserve(key, oid, action, items, odd.size > 0 || items.some((i) => i.doubt))
+    const sources = input.flatMap((i) => i.source ?? [])
+    const missed = original ? unusedLines(original, [...(await memberKeys.around({ database, user: me.id }, { id: key.id })).sources, ...sources]) : []
+    const rest = missed.length ? `原文裡這幾句還沒有對應到任何一筆：${missed.slice(0, 20).map((m) => `「${m}」`).join('、')}。漏掉的請補送，本來就不用改或沒辦法改的，請告訴本人。` : ''
+    const { id, state } = await memberKeys.reserve(key, oid, action, items, odd.size > 0 || items.some((i) => i.doubt), { letter: original, sources })
     const what = action === 'insert' ? '新增' : '修改'
     // 先前送的已經寫入時，讓 AI 知道這次是重複的。
     const again = twins ? `其中 ${twins} 筆和表裡原本就有的一樣，可能是重複送出，請告訴本人。` : ''
     if (state === 'waiting') {
       const open = items.filter((i) => i.doubt || odd.has(i)).length
       const why = open ? `其中 ${open} 筆有疑問${odd.size ? `（${[...new Set(odd.values())].slice(0, 3).join('、')}）` : ''}` : `加上最近一小時的已經超過 ${FREE_ROWS} 筆`
-      return { state, message: `還沒有寫入。這次要${what} ${items.length} 筆「${name}」，${why}，要請本人在 tabloom 打開 link 看過並確認。不需要再送一次。${again}`, link: linkTo(database, name, { ai: id }) }
+      return { state, message: `還沒有寫入。這次要${what} ${items.length} 筆「${name}」，${why}，要請本人在 tabloom 打開 link 看過並確認。不需要再送一次。${again}${rest}`, link: linkTo(database, name, { ai: id }) }
     }
     try {
-      const { rows, skipped } = await perform(database, me, id, name, items, key.name)
+      const { rows, skipped } = await perform(database, me, id, name, items, key.name, sources)
       const fields = table.fields.filter((f) => items.some((i) => f.name in i.values) || f.name === table.labelField)
-      return { state, message: `已經${what} ${rows.length} 筆。${skipped ? `另外 ${skipped} 筆剛好被別人改過，所以沒有動。` : ''}${again}本人可以在 tabloom 復原。`, link: link(name), rows: rows.map((r) => record(table, fields, r, link)) }
+      return { state, message: `已經${what} ${rows.length} 筆。${skipped ? `另外 ${skipped} 筆剛好被別人改過，所以沒有動。` : ''}${again}本人可以在 tabloom 復原。${rest}`, link: link(name), rows: rows.map((r) => record(table, fields, r, link)) }
     } catch (e) {
       await memberKeys.forget(id)
       throw await plain(e, target, cat, table, key, input)
@@ -996,10 +999,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
 
   /** 寫入一次 AI 送來的內容，並留下怎麼復原。 */
-  const perform = async (db: string, me: Me, id: string, table: string, items: Item[], via: string, agreed = false) => {
+  const perform = async (db: string, me: Me, id: string, table: string, items: Item[], via: string, sources?: string[], agreed = false) => {
     const done = await writeLogged({ params: { db, table }, me }, (tx, cat, t, log) => writeItems(tx, cat, t, items, log), via)
     // 已經寫入了，只差不能一次復原，所以不當作失敗。
-    await memberKeys.saveUndo(id, { database: db, user: me.id }, done.undo, agreed ? done.rows.length : null).catch((e: unknown) => console.error(e))
+    await memberKeys.saveUndo(id, { database: db, user: me.id }, done.undo, sources, agreed ? done.rows.length : null).catch((e: unknown) => console.error(e))
     return done
   }
 
@@ -1033,11 +1036,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.post<{ Body: TableInput }>('/api/v1/tables', { config: open, schema: { body: tableInput } }, async (req, reply) => (await caller(req, reply)).create(req.body))
   app.post<{ Params: { table: string }; Body: DataQuery }>('/api/v1/tables/:table/query', { config: open, schema: { body: queryInput(500, true) } },
     async (req, reply) => (await caller(req, reply)).read((r) => queryTable(r, req.params.table, req.body)))
-  type RowsRequest = { Params: { table: string }; Body: { rows: RowInput[] } }
+  type RowsRequest = { Params: { table: string }; Body: { rows: RowInput[]; original?: string } }
   app.post<RowsRequest>('/api/v1/tables/:table/rows', { config: open, schema: { body: rowsInput('insert', true) } },
-    async (req, reply) => (await caller(req, reply)).save(req.params.table, 'insert', req.body.rows))
+    async (req, reply) => (await caller(req, reply)).save(req.params.table, 'insert', req.body.rows, req.body.original))
   app.patch<RowsRequest>('/api/v1/tables/:table/rows', { config: open, schema: { body: rowsInput('update', true) } },
-    async (req, reply) => (await caller(req, reply)).save(req.params.table, 'update', req.body.rows))
+    async (req, reply) => (await caller(req, reply)).save(req.params.table, 'update', req.body.rows, req.body.original))
   app.get<{ Params: { table: string; id: string } }>('/api/v1/tables/:table/rows/:id', { config: open },
     async (req, reply) => (await caller(req, reply)).read((r) => getRecord(r, req.params.table, req.params.id)))
 
@@ -1110,7 +1113,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.get<KeyRequest>('/api/databases/:db/ai-changes/:id', accountParams, async (req) => {
     const { target, cat, change, table, payload } = await proposal(req)
     if (change.state !== 'waiting' || !payload || !('items' in payload)) throw new UserError('這次的修改已經處理過了。', 409)
-    return preview(target, cat, table, payload.items, change)
+    const shown = await preview(target, cat, table, payload.items, change)
+    if (!payload.letter) return shown
+    const { sources } = await memberKeys.around(owner(req), { change: change.id })
+    return { ...shown, missed: unusedLines(payload.letter, sources) }
   })
   // 都用送來時的順序：skip 是本人還沒同意的，留著下次決定；edit 是他當場改的內容。
   app.post<KeyRequest & { Body: { skip?: number[]; edit?: { row: number; values: Record<string, CellValue> }[] } | null }>('/api/databases/:db/ai-changes/:id/accept', { schema: { ...accountParams.schema, body: { ...object({ skip: list({ type: 'integer', minimum: 0 }, 1000), edit: list(object({ row: { type: 'integer', minimum: 0 }, values }, ['row', 'values']), 1000) }), type: ['object', 'null'] } } }, async (req) => {
@@ -1124,8 +1130,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     // 先留下沒同意的再寫入；寫入之後才失敗的話，整批會放回去，再按一次就重複了。
     let rest: string | null = null
     try {
-      if (left.length) rest = await memberKeys.leave(owner(req), change.id, left)
-      const { rows, skipped, undo, followed } = await perform(req.params.db, req.me!, change.id, table.name, items, change.key, true)
+      if (left.length) rest = await memberKeys.leave(owner(req), change.id, left, payload)
+      const { rows, skipped, undo, followed } = await perform(req.params.db, req.me!, change.id, table.name, items, change.key, payload.sources, true)
       return { done: rows.length, skipped, undo, ...(followed && { followed }) }
     } catch (e) {
       if (rest) await memberKeys.forget(rest)
@@ -1142,7 +1148,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const [now] = await rows.getRows(target, cat, table, [to])
     if (!now) throw new UserError(`「${table.name}」裡沒有這一筆，可能已經刪除。`, 404)
     const { doubt: _, ...rest } = item
-    await memberKeys.revise(owner(req), change.id, items.with(row, { ...rest, id: to, expect: Object.fromEntries(Object.keys(item.values).map((n) => [n, now.values[n] ?? null])) }))
+    await memberKeys.revise(owner(req), change.id, items.with(row, { ...rest, id: to, expect: Object.fromEntries(Object.keys(item.values).map((n) => [n, now.values[n] ?? null])) }), payload!)
     return {}
   })
   app.post<KeyRequest>('/api/databases/:db/ai-changes/:id/refuse', accountParams, async (req) => {
