@@ -134,8 +134,12 @@ restore() {
     [ -n "$value" ] || fail "備份檔裡沒有 $key。"
     set_env "$key" "$value"
   done
+  # 備份當時的登入一律失效，否則之後登出、停用或重設密碼的人，用舊的登入又能進來。
+  docker compose up -d --wait --wait-timeout 180 db
+  sql -d tabloom -c 'delete from tabloom.sessions' >/dev/null
   docker compose up -d --wait --wait-timeout 180
   undo=
+  echo '大家要重新登入。備份之後停用的帳號、收回的權限，以及刪除或換掉的金鑰與密碼都會恢復，請再檢查一次。'
   echo "已還原。還原前的內容保留在 $kept，確認沒問題後可以刪除。"
 }
 
