@@ -114,6 +114,7 @@ export const account = {
 
   databases: () => request<Database[]>('GET', '/databases'),
   openForm: (db: string, view: string) => request<OpenForm>('GET', path('databases', db, 'forms', view)),
+  handOver: (db: string, user: string) => request<{ kept: boolean; leftover: string[] }>('PUT', path('databases', db, 'owner'), { user }),
   sendForm: (db: string, view: string, values: Record<string, CellValue>) => request('POST', path('databases', db, 'forms', view), { values }),
   setAnyone: (db: string, view: string, anyone: boolean) => request<{ problem?: string; drop?: string[] }>('PUT', path('databases', db, 'views', view, 'anyone'), { anyone }),
   addDatabase: (d: NewDatabase) => request<Database>('POST', '/databases', d),
@@ -262,7 +263,9 @@ export const databaseApi = (db: string) => {
     decide: (items: { id: string; version: string; seen?: Values }[], ok: boolean, reason?: string) => changed(request<Decided>('POST', at('proposals', 'decide'), { items, ok, reason })),
     pins: () => request<Pin[]>('GET', at('pins')),
     pin: (pin: Pin, on: boolean) => request<object>('PUT', at('pins'), { ...pin, on }),
-    shelf: (recent: Pin[]) => request<{ pins: ShelfItem[]; recent: ShelfItem[] }>('POST', at('shelf'), { recent }),
+    shelf: (only?: 'pins') => request<{ pins: ShelfItem[]; recent: ShelfItem[] }>('GET', at('shelf') + (only ? `?only=${only}` : '')),
+    sawRow: (pin: Pin) => request<object>('POST', at('recent'), pin),
+    sawView: (table: string, view: string | null) => request<object>('PUT', at('tables', table, 'last'), { view }),
     /** 我的 AI 對可疑的資料提的建議，每張表一組。 */
     suggestions: () => request<Record<string, Suggestion[]>>('GET', at('suggestions')),
     settle: (table: string, keys: string[], undo = false) => request<object>('POST', at('tables', table, 'settle'), { keys, undo }),

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import type { News, Pin, ShelfItem, Suspect, Week } from '../shared/types.ts'
+import type { DatabaseContents, News, Pin, ShelfItem, Suspect, Week } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/roles.ts'
@@ -113,18 +113,43 @@ test('只有像打錯的才算不同寫法', () => {
 
 test('釘選只有本人看得到，內容用本人的權限現讀', async () => {
   const at = `/databases/${db}/pins`, pin = { table: '設備', row: '3' }
-  const shelf = (recent: Pin[], cookie: string) => call<{ pins: ShelfItem[]; recent: ShelfItem[] }>('POST', `/databases/${db}/shelf`, { recent }, cookie)
+  const shelf = (cookie: string, only = '') => call<{ pins: ShelfItem[]; recent: ShelfItem[] }>('GET', `/databases/${db}/shelf${only}`, undefined, cookie)
+  const saw = (table: string, row: string, cookie = reader) => send('POST', `/databases/${db}/recent`, { table, row } satisfies Pin, cookie)
   await call('PUT', at, { ...pin, on: true }, reader)
   await call('PUT', at, { ...pin, on: true }, reader)
   expect(await call('GET', at, undefined, reader)).toEqual([pin])
   expect(await call('GET', at, undefined, editor)).toEqual([])
   expect((await send('PUT', at, { table: '設備', row: '999999', on: true }, reader)).status).toBe(404)
-  // 最近看過的照順序；刪掉的、編號不對的與沒有的表都略過。
-  const got = await shelf([{ table: '設備', row: '5' }, { table: '沒有', row: '1' }, { table: '設備', row: 'x' }, { table: '設備', row: '999999' }, { table: '設備', row: '4' }], reader)
+  // 最近看過的跟著帳號，新的在前面；刪掉的、編號不對的略過，沒有的表記不進去。
+  for (const row of ['4', '999999', 'x', '5', '6', '4']) expect((await saw('設備', row)).status).toBe(200)
+  expect((await saw('沒有', '1')).status).toBe(404)
+  const got = await shelf(reader)
   expect(got.pins.map((p) => p.row.id)).toEqual(['3'])
-  expect(got.recent.map((p) => p.row.id)).toEqual(['5', '4'])
+  expect(got.recent.map((p) => p.row.id)).toEqual(['4', '6', '5'])
+  expect((await shelf(reader, '?only=pins')).recent).toEqual([])
+  expect((await shelf(editor)).recent).toEqual([])
+  // 只留最近的十二筆。
+  for (let row = 1; row <= 14; row++) await saw('設備', String(row), editor)
+  expect((await shelf(editor)).recent.map((p) => p.row.id)).toEqual(Array.from({ length: 12 }, (_, i) => String(14 - i)))
   await call('PUT', at, { ...pin, on: false }, reader)
-  expect((await shelf([], reader)).pins).toEqual([])
+  expect((await shelf(reader)).pins).toEqual([])
+})
+
+test('每張表停在哪個畫面跟著帳號，改了表名還在，別人看不到', async () => {
+  const last = async (cookie = reader) => (await call<DatabaseContents>('GET', `/databases/${db}/tables`, undefined, cookie)).last
+  const at = `/databases/${db}/tables`
+  await call('POST', at, { name: '停在哪裡', fields: [{ name: '編號', kind: 'text' }] })
+  const see = (view: string | null, table = '停在哪裡') => send('PUT', `${at}/${table}/last`, { view }, reader)
+  for (const view of ['11', '12', '11', null]) expect((await see(view)).status).toBe(200)
+  expect(await last()).toEqual({ 停在哪裡: { view: null, seen: ['12', '11'] } })
+  expect(await last(editor)).toEqual({})
+  await pool.query(`alter table ${SCHEMA}.停在哪裡 rename to 停在這裡`)
+  await see('12', '停在這裡')
+  expect(await last()).toEqual({ 停在這裡: { view: '12', seen: ['11', '12'] } })
+  expect((await see('x', '停在這裡')).status).toBe(400)
+  expect((await see(null, '沒有')).status).toBe(404)
+  await pool.query(`drop table ${SCHEMA}.停在這裡`)
+  expect(await last()).toEqual({})
 })
 
 test('從怎麼改的看出改錯的：清空、差一個零、兩個人改來改去、新增時漏填；平常就會這樣改的不說', async () => {
