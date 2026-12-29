@@ -73,7 +73,7 @@ export function orderOf(values: string[]): string[] | null {
 /** 看得出「多久一次、誰接著誰」的表，例如值日、輪班；看不出來就是 null。 */
 export function seriesOf(table: Table, all: Row[]): Series | null {
   if (!table.can.insert || !table.primaryKey) return null
-  const date = table.fields.find((f) => f.kind === 'date' && !f.readonly && !/實際|完成|上次|建立|登記/.test(f.name))
+  const date = table.fields.find((f) => f.kind === 'date' && !f.readonly && !/實際|完成|上次|建立|登記|收到|收件|發生|報修|申請|通報|來文|來電/.test(f.name))
   if (!date) return null
   const rows = all.filter((r) => typeof r.values[date.name] === 'string').map((r, i) => ({ r, i, d: String(r.values[date.name]) })).sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : Number(a.r.id) - Number(b.r.id) || a.i - b.i))
   const dates = [...new Set(rows.map((x) => x.d))], each = rows.length / dates.length

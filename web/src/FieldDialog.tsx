@@ -284,7 +284,7 @@ export function FieldDialog({ table, tables, field, connect, remove, onClose, on
   return (
     <Dialog use={field ? undefined : 'field'} title={guided ? `「${field!.name}」${connecting ? '改成用挑的' : releasing ? '改回自己打字' : '改成可以挑好幾個'}` : field ? '編輯欄位' : '新增欄位'} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); submit() }}>
-        {!guided && (kind !== 'lookup' || !via) && <label>名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>}
+        {!guided && (kind !== 'lookup' || !via) && <label className="field-name">名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>}
         {!field && !name && spreads.flatMap((s) => nextColumns(table, s.table).map((n) => ({ n, detail: s.table, rest: restOfYear(table, n) }))).map(({ n, detail, rest }) => (
           <p className="next-cells" key={n.name}>
             <button type="button" className="link" onClick={() => setName(n.name)}>接著加「{n.name}」</button>

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { formulaDepends, formulaFields, formulaKind, formulaOps, formulaText, isBorrowed, type Band, type Field, type FieldKind, type Formula, type FormulaOp, type FormulaSample, type FormulaStep, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { companions, gapOf, grades, MEASURED, shares } from './names.ts'
@@ -156,6 +156,12 @@ function Shares({ fields, value, onChange, children }: { fields: Field[]; value:
   }
   const on = all.filter((p) => p.on)
   const sum = Math.round(on.reduce((n, p) => n + (Number(p.percent) || 0), 0) * 1e6) / 1e6
+  /** 填完一格直接到下一格，中間的勾選框不用停。 */
+  const hop = (e: KeyboardEvent<HTMLInputElement>) => {
+    if ((e.key !== 'Tab' && e.key !== 'Enter') || e.shiftKey || e.nativeEvent.isComposing) return
+    const boxes = [...e.currentTarget.closest('.formula')!.querySelectorAll<HTMLInputElement>('input[inputmode=decimal]')], next = boxes[boxes.indexOf(e.currentTarget) + 1]
+    if (next) { e.preventDefault(); next.focus(); next.select() }
+  }
   return (
     <div className="formula" role="group" aria-label="算式">
       {children[0]}
@@ -163,7 +169,7 @@ function Shares({ fields, value, onChange, children }: { fields: Field[]; value:
       {all.map((p, i) => (
         <div className="formula-step" key={p.name}>
           <label className="toggle share-name"><input type="checkbox" checked={p.on} onChange={(e) => change(all.with(i, { ...p, on: e.target.checked }))} />{p.name}</label>
-          {p.on && <><input aria-label={`「${p.name}」占百分之幾`} inputMode="decimal" value={p.percent} onChange={(e) => change(all.with(i, { ...p, percent: e.target.value.replace(/[%％\s]/g, '') }))} />%</>}
+          {p.on && <><input aria-label={`「${p.name}」占百分之幾`} inputMode="decimal" value={p.percent} onKeyDown={hop} onChange={(e) => change(all.with(i, { ...p, percent: e.target.value.replace(/[%％\s]/g, '') }))} />%</>}
         </div>
       ))}
       <p role="status" className={on.every((p) => p.percent) && sum !== 100 ? 'error' : 'hint'}>現在加起來 {sum}%{sum === 100 ? '，剛好' : sum < 100 ? `，還差 ${Math.round((100 - sum) * 1e6) / 1e6}%` : `，多了 ${Math.round((sum - 100) * 1e6) / 1e6}%`}</p>

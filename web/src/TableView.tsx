@@ -1,7 +1,7 @@
 import { limitsOf, LowestDialog, lowestOf } from './LowestDialog.tsx'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { fillIn } from '../../shared/match.ts'
-import { MAX_CHANGES, canMatch, periodRange, type Change, type Advice, type Split, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms, type SpreadSuggestion, type Totals, type KeyChange } from '../../shared/types.ts'
+import { MAX_CHANGES, canMatch, periodRange, type Change, type Advice, type Split, type Group, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, OPS, PERIODS, searchTerms, type SpreadSuggestion, type Totals, type KeyChange } from '../../shared/types.ts'
 import { AdviceBar, decline, declineAgain, wasDeclined, UNIT_WORD } from './Advice.tsx'
 import { ViewTabs } from './ViewTabs.tsx'
 import { CHANGED, clock, useApi, saving, account } from './api.ts'
@@ -835,6 +835,13 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   const once = (by: string) => !!page && total <= page.rows.length && new Set(page.rows.map((r) => JSON.stringify(r.values[by]))).size === page.rows.length
   const further = filters.length === 0 || config.filters.some((f) => table.fields.find((x) => x.name === f.field)?.kind === 'checkbox') ? []
     : gains.filter(({ action: a }) => a.type === 'amount' || (a.type === 'lowest' && !once(a.by)) || (a.type === 'group' && !config.group && /負責|承辦|擔當|經辦|處理人|業務員/.test(a.field) && !config.filters.some((f) => f.field === a.field)))
+  /** 只是想知道每一類幾筆，不必離開現在的畫面。 */
+  const [counts, setCounts] = useState<{ field: string; key: string; groups: Group[] } | null>(null)
+  const groupAll = (by: string) => { setSearch(''); change({ ...config, group: by, subgroup: undefined, folded: true }); setTool('group') }
+  const countBy = (by: string) => api.query(table.name, { ...JSON.parse(queryKey), group: by, subgroup: undefined, folded: true, toggled: undefined, totals: {}, offset: 0, limit: 500 }).then((p) => {
+    if (p.groups.length > 12) groupAll(by)
+    else setCounts({ field: by, key: `${queryKey} ${version}`, groups: p.groups })
+  }, fail)
   const gainsKey = `${db}/${table.name}`
   const [gainsHidden, setGainsHidden] = useState(() => gainsClosed(gainsKey))
   /** 攤開的欄位接著加下一個月；不動表格的結構，所以隨時可以拿掉。 */
@@ -861,7 +868,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     if (action.type === 'part') setModal({ type: 'part', field: action.field })
     else if (action.type === 'remind') setModal({ type: 'remind', date: action.date })
     else if (action.type === 'layout') setModal({ type: 'layout', kind: action.kind, by: action.by })
-    else if (action.type === 'group') { setSearch(''); change({ ...config, group: action.field, subgroup: undefined, folded: true }); setTool('group') }
+    else if (action.type === 'group') void (action.sum ? groupAll(action.field) : countBy(action.field))
     else if (action.type === 'only') { setSearch(''); change({ ...config, filters: [{ field: action.field, op: 'empty' }], sorts: [{ field: action.by, desc: false }] }); setLasting(true) }
     else if (action.type === 'rules') setModal({ type: 'rules', field: action.field, kind: action.kind })
     else if (action.type === 'askPeople') setModal({ type: 'askPeople' })
@@ -1112,6 +1119,18 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
           <button className="icon" data-use="gain-close" aria-label="不再顯示這些建議" title="這張表不再顯示這些建議" onClick={() => { closeGains(gainsKey); setGainsHidden(true) }}>✕</button>
         </section>
       )}
+      {counts && counts.key === `${queryKey} ${version}` && !question && !layout && !isForm && (() => {
+        const field = table.fields.find((f) => f.name === counts.field)
+        return field && (
+          <section className="gains counts" role="status" aria-label={`每個「${field.name}」有幾筆`}>
+            <strong>每個「{field.name}」有幾筆</strong>
+            {counts.groups.map((g) => { const v = g.path[0] ?? null; return (
+              <button key={String(v)} title="只看這些" onClick={() => change({ ...config, match: 'all', filters: [...(config.match === 'all' ? config.filters : []), v === null ? { field: field.name, op: 'empty' } : { field: field.name, op: 'is', value: v }] })}>
+                {v === null ? '空白' : g.label ?? v} <b>{g.count.toLocaleString()}</b></button>) })}
+            <button className="link" onClick={() => groupAll(field.name)}>分組來看</button>
+            <button className="icon" aria-label="收起" onClick={() => setCounts(null)}>✕</button>
+          </section>)
+      })()}
       {!question && !layout && !isForm && !fixing && further.length > 0 && (dirty || !!tool) && !checked.size && total > 1 && (
         <section className="gains" aria-label="篩出來的還可以這樣看">{further.map((g) => <button key={g.text} data-use="gain" title={g.why} onClick={() => gain(g.action)}>從這 {total.toLocaleString()} 筆{g.text}</button>)}</section>
       )}
