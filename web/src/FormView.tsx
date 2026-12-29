@@ -191,8 +191,10 @@ export function ShareFormDialog({ url, table, view, database, onChanged, onClose
   /** 哪幾題擋住了；拿掉就能開放。 */
   const [blocked, setBlocked] = useState<{ problem: string; drop: string[] } | null>(null)
   const nobody = !anyone && !blocked && people.length > 0 && !able.length
+  const [dropped, setDropped] = useState<string[]>([])
   const { error, busy, run } = useAction(async (next: boolean, without: string[] = []) => {
     setBlocked(null)
+    setDropped(without)
     if (without.length) {
       const keep = (list: string[]) => list.filter((f) => !without.includes(f)), form = view.config.form!
       await api.updateView(view.id, { config: { ...view.config, form: { ...form, fields: keep(form.fields), required: keep(form.required) } } })
@@ -213,17 +215,18 @@ export function ShareFormDialog({ url, table, view, database, onChanged, onClose
         <label className="toggle"><input type="radio" name="who" checked={!anyone} onChange={() => run(false)} /><span>只有受邀的同事<span className="hint">也能看到與修改「{table}」</span></span></label>
         <label className="toggle"><input type="radio" name="who" checked={anyone} onChange={() => run(true)} /><span>{company ? '每個同事，用公司帳號登入就能填' : '每個有 tabloom 帳號的人，登入就能填'}<span className="hint">不必先邀請{!company && '；還沒有帳號的，要請系統管理員先給'}。只能填這份表單，看得到問題和選項，看不到別人填的</span></span></label>
         {blocked && <div className="notice warn" role="alert"><p>{blocked.problem}</p>{blocked.drop.length > 0 && <button type="button" className="primary" onClick={() => run(true, blocked.drop)}>不問{blocked.drop.map((f) => `「${f}」`).join('')}，開放給每個同事</button>}</div>}
+        {anyone && !busy && dropped.length > 0 && <p className="ok">已經不問{dropped.map((f) => `「${f}」`).join('')}，其他題目都還在。</p>}
         {anyone && !busy && <p className="hint">是誰填的會記下來：在「{table}」打開那一筆，按「誰改過這筆資料」就看得到。</p>}
         {error && <p className="error" role="alert">{error}</p>}
       </fieldset>}
       {nobody && <p className="notice warn">還沒有同事可以填。改成每個同事都能填，或按「邀請同事來填」。</p>}
-      <p>把這個連結傳給同事，打開就是這份表單。</p>
+      {!blocked && <><p>把這個連結傳給同事，打開就是這份表單。</p>
       <div className="inline">
         <input ref={link} readOnly aria-label="表單的連結" value={url} onFocus={(e) => e.target.select()} />
         {navigator.clipboard && <button className={nobody ? '' : 'primary'} onClick={copy}>{copied ? '已複製' : '複製連結'}</button>}
-      </div>
-      {!anyone && <p>同事要先受邀、有 tabloom 的帳號，而且可以新增資料，才能填寫。{onInvite && '從這裡邀請的，會自動可以新增。'}</p>}
-      {onInvite && !anyone && people.length > 0 && <div className="hint">
+      </div></>}
+      {!anyone && !blocked && <p>同事要先受邀、有 tabloom 的帳號，而且可以新增資料，才能填寫。{onInvite && '從這裡邀請的，會自動可以新增。'}</p>}
+      {onInvite && !anyone && !blocked && people.length > 0 && <div className="hint">
         {able.length > 0 && <p>已經可以填的：{list(able)}。</p>}
         {unable.length > 0 && <p>還不能填的：{list(unable)}，到「邀請同事、設定權限」改成「可以改」就能填。</p>}
       </div>}

@@ -105,7 +105,7 @@ test('只有管理者能開放；能改畫面的同事不能順便打開', async
 })
 
 test('會交出別張表、同事名單，或猜得出已有內容的欄位，不能開放', async () => {
-  for (const [field, why] of [['密設備', '從別張表'], ['密負責', '從別張表'], ['單號', '不能重複']] as const) {
+  for (const [field, why] of [['密設備', '整份名單'], ['密負責', '整份名單'], ['單號', '不能重複']] as const) {
     const { id } = await makeForm(['問題', field])
     const { status, text } = await open(id)
     expect([field, status]).toEqual([field, 200])

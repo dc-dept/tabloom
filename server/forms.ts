@@ -40,8 +40,8 @@ export async function openQuestions(db: Db, cat: Catalog, table: Table, config: 
   const unique = await guessable(db, cat, table)
   const wrong = asked.filter(reveals), twice = asked.filter((f) => !reveals(f) && unique.has(f.name))
   const problem = !asked.length ? '這份表單還沒有問題。'
-    : wrong.length ? `${quoted(wrong)}要從別張表或同事名單裡挑，沒受邀的人就會看到那些內容。`
-    : twice.length ? `${quoted(twice)}不能重複或不能撞期，沒受邀的人試著送，就猜得出已經有哪些。` : null
+    : wrong.length ? `${quoted(wrong)}擋住了：要從名單裡挑，每個人都會看到整份名單。`
+    : twice.length ? `${quoted(twice)}擋住了：不能重複或撞期，試著送就猜得出已經有哪些。` : null
   const blocked = [...wrong, ...twice], must = blocked.filter((f) => f.required)
   const drop = blocked.length < asked.length && !must.length ? blocked.map((f) => f.name) : []
   return { asked, problem: problem && must.length ? `${problem}${quoted(must)}一定要填，不能從表單拿掉，所以這張表的表單不能開放。` : problem, drop, isRequired: (f: Field) => f.kind !== 'checkbox' && (f.required || required.includes(f.name)) }

@@ -2780,7 +2780,7 @@ test('開放表單時，擋住的那一題按一下就拿掉，並說之後在�
     expect(await page.getByLabel(/只有受邀的同事/).isChecked()).toBe(true)
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-blocked.png` })
     await page.getByRole('button', { name: '不問「設備」，開放給每個同事' }).click()
-    await page.getByText(/是誰填的會記下來/).waitFor()
+    await page.getByText('已經不問「設備」，其他題目都還在').waitFor(); await page.getByText(/是誰填的會記下來/).waitFor()
     expect(await page.getByLabel(/每個同事，用公司帳號登入就能填/).isChecked()).toBe(true)
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-opened.png` })
     const { rows: [v] } = await world.pool.query(`select config from tabloom.views where name = '我要報修'`)
