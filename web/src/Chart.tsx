@@ -285,7 +285,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   )
   // 有那幾筆、只是數字還沒填的，圖上是空的；說一聲才不會以為壞了或是零。
   const empty = measured && dated && !years && !versus && !cross ? slots.filter((s) => s.key !== null && s.counts > 0 && s.n.every((n) => n === 0)) : []
-  const unfilled = empty.length > 0 && <p className="hint">{empty.length > 3 ? `${empty[0]!.name} 到 ${empty.at(-1)!.name}有 ${empty.length} 格` : empty.map((s) => s.name).join('、')} 還沒有填「{measured!.name}」，所以是空的。</p>
+  const unfilled = empty.length > 0 && <p className="hint">{empty.length > 3 ? `${empty[0]!.name} 到 ${empty.at(-1)!.name}有 ${empty.length} 格` : empty.map((s) => s.name).join('、')} 還沒有填「{measured!.name}」。</p>
   const figures = () => (versus ? versusFigures() :
     <table className="numbers">
       <thead><tr><th>{by.name}</th>{series.length > 1 && series.map((s) => <th key={s.name}>{s.name}</th>)}<th>{years ? '多或少' : measured ? `${measured.name}${totalLabel(saved.total!.op, 'number')}` : '筆數'}</th></tr></thead>

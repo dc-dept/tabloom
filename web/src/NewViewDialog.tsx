@@ -81,6 +81,8 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
   // 主管接著會問「花在哪裡」。
   const where = first ? table.fields.find((f) => ['link', 'select'].includes(f.kind) && f.name !== table.labelField && !/狀態|進度|階段/.test(f.name)) : undefined
   const [drawBy, setDrawBy] = useState(true)
+  /** 兩張圖哪一張在前。 */
+  const [whereFirst, setWhereFirst] = useState(false)
   const [drawCross, setDrawCross] = useState(false)
   // 交報告時最常被問「還有哪些沒做完」，先備好這份清單。
   const status = kind === 'overview' && !table.views.some((v) => v.kind === 'grid') ? table.fields.find((f) => f.kind === 'select' && f.options!.length > 1 && f.options!.some((o) => DONE.test(o))) : undefined
@@ -97,7 +99,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
     const last = kind !== 'timeline' ? '' : end === NEW ? (await api.addField(table.name, { name: endName, kind: 'date' })).name : end
     const color = usable.length && kind === 'timeline' ? table.fields.find((f) => f.kind === 'select' && /狀態|進度|階段/.test(f.name)) ?? table.fields.find((f) => f.kind === 'select') : undefined
     await onCreated((await api.createView(table.name, kind, name, { ...config, ...(!kept && { filters: [], sorts: [], hidden: [] }), by: field, ...(chart && { chart }),
-      ...(kind === 'timeline' && { timeline: { ...(last && { end: last }), ...(lane && { lane }), ...(color && { color: color.name }) } }), ...(kind === 'calendar' && until && { timeline: { end: until.name, ...(owner && { color: owner.name }) } }), ...(kind === 'overview' && { tiles: [drawn, second, third].reduce((all, v) => (v ? withChart(all, { table: table.name, view: v.id, /* 每個月都寫得下數字。 */ ...(v === drawn ? { wide: true } : { during: { field: (monthly as Field).name, value: '今年' } }) }) : all), tiles) }) }, mine)).id, name.trim(), mine)
+      ...(kind === 'timeline' && { timeline: { ...(last && { end: last }), ...(lane && { lane }), ...(color && { color: color.name }) } }), ...(kind === 'calendar' && until && { timeline: { end: until.name, ...(owner && { color: owner.name }) } }), ...(kind === 'overview' && { tiles: (whereFirst ? [second, drawn, third] : [drawn, second, third]).reduce((all, v) => (v ? withChart(all, { table: table.name, view: v.id, /* 每個月都寫得下數字。 */ ...(v === drawn ? { wide: true } : { during: { field: (monthly as Field).name, value: '今年' } }) }) : all), tiles) }) }, mine)).id, name.trim(), mine)
   }, onClose)
 
   return (
@@ -161,8 +163,13 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
             </select>
           </label>
         )}
-        {first && <label className="toggle"><input type="checkbox" checked={draw} onChange={(e) => setDraw(e.target.checked)} />順便畫一張「{first.name}」的圖</label>}
-        {where && <label className="toggle"><input type="checkbox" checked={drawBy} onChange={(e) => setDrawBy(e.target.checked)} />也畫一張「{chartName(where, sum)}」的圖</label>}
+        {(whereFirst ? [1, 0] : [0, 1]).map((which, n) => {
+          const [name, on, set] = which ? [where && chartName(where, sum), drawBy, setDrawBy] as const : [first?.name, draw, setDraw] as const
+          return name && <div className="toggle-line" key={which}>
+            <label className="toggle"><input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} />{n ? '也畫一張' : '順便畫一張'}「{name}」的圖</label>
+            {n === 1 && draw && drawBy && <button type="button" className="link" aria-label={`把「${name}」放前面`} onClick={() => setWhereFirst(!whereFirst)}>↑ 放前面</button>}
+          </div>
+        })}
         {where && <label className="toggle"><input type="checkbox" checked={drawCross} onChange={(e) => setDrawCross(e.target.checked)} />再加一張「{crossName(first!.by, where.name, sum)}」的數字表</label>}
         {rest && <label className="toggle"><input type="checkbox" checked={list} onChange={(e) => setList(e.target.checked)} />列出「{rest}」有哪些</label>}
         {now.length > 0 && !layout.page && (

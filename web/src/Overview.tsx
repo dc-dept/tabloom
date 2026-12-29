@@ -10,6 +10,7 @@ import { cellPaint, tint, usePaint } from './marks.ts'
 import { useRows, type Edit, type LayoutProps } from './layout.ts'
 import { dayKey, parseDay } from './Calendar.tsx'
 import { isMoney } from './names.ts'
+import { usePhone } from './phone.ts'
 import { usePrinting } from './printing.ts'
 import { Dialog, MenuItem, Popover } from './ui.tsx'
 
@@ -52,10 +53,10 @@ export const starterTiles = (table: Table, sum?: Tile['total'], day?: Field): Ti
 /** 新的圖放在清單前面：先看到圖，再看細節。 */
 export const withChart = (tiles: Tile[], chart: Tile) => { const i = tiles.findIndex((t) => t.list); return tiles.toSpliced(i < 0 ? tiles.length : i, 0, chart) }
 
-/** 把數字、圖和清單放在同一頁；可以放別張表的。 */
 /** 同一格的記號；搬動位置後不會變。 */
 const same = (t: Tile) => JSON.stringify([t.table, t.view, t.total, t.list, t.during])
 
+/** 把數字、圖和清單放在同一頁；可以放別張表的。 */
 export function Overview({ name, table, tables, query, onConfig, onVisit, onNewChart, onNewList, onEdit, onNewPlan }: LayoutProps) {
   const saved = query.config.tiles ?? []
   // 看不到的表格、已經刪掉的檢視就略過，但保留設定。
@@ -73,7 +74,7 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
   const [over, setOver] = useState<number | null>(null)
   const save = (next: Tile[]) => onConfig({ tiles: next })
   /** 搬完要看得到搬到哪裡了，所以捲過去並標出來。 */
-  const move = (i: number, to: number) => { const rest = saved.toSpliced(i, 1); setFresh(same(saved[i]!)); save(rest.toSpliced(to, 0, saved[i]!)) }
+  const move = (i: number, to: number) => { const rest = saved.toSpliced(i, 1); setFresh({ tile: same(saved[i]!), pair: to > i }); save(rest.toSpliced(to, 0, saved[i]!)) }
   const isNumber = ({ tile, view }: (typeof tiles)[number]) => view?.kind !== 'chart' && !tile.list
   const numbers = tiles.filter(isNumber), blocks = tiles.filter((x) => !isNumber(x))
   // 兩張圖並排；旁邊沒有東西的，沒特別設定就放大成整排，不留空白。
@@ -87,16 +88,19 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
     else half = true
   }
   // 剛放進來的捲到看得到的地方，並標出來。
-  const [fresh, setFresh] = useState<string | null>(null)
+  const [fresh, setFresh] = useState<{ tile: string; /** 往後搬的，從跟它對調的那一塊開始看，才看得出新的順序。 */ pair?: boolean } | null>(null)
+  const phone = usePhone()
   const page = useRef<HTMLDivElement>(null)
   const add = (next: Tile[]) => {
     const old = new Set(saved.map(same))
-    setFresh(next.map(same).find((t) => !old.has(t)) ?? null)
+    const tile = next.map(same).find((t) => !old.has(t))
+    setFresh(tile ? { tile } : null)
     save(next)
   }
   useEffect(() => {
     if (!fresh) return
-    page.current?.querySelector('[data-new]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    const at = page.current?.querySelector('[data-new]')
+    ;(fresh.pair && at?.previousElementSibling || at)?.scrollIntoView({ block: fresh.pair ? 'start' : 'nearest', behavior: 'smooth' })
     const timer = setTimeout(() => setFresh(null), 2500)
     return () => clearTimeout(timer)
   }, [fresh])
@@ -122,16 +126,16 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
   const editFor = (t: Table) => (editing && canEditHere(t) ? onEdit! : undefined)
 
   const block = ({ tile, i, t, view }: (typeof tiles)[number], n: number, group: typeof tiles) => (
-    <section key={`${same(tile)} ${saved.slice(0, i).filter((x) => same(x) === same(tile)).length}`} className={view?.kind === 'chart' ? 'tile' : tile.list ? 'tile tile-list' : 'tile tile-number'} data-wide={wide.has(i)} data-new={same(tile) === fresh || undefined} data-over={over === i && from !== i || undefined} aria-label={view?.name ?? tile.table}
+    <section key={`${same(tile)} ${saved.slice(0, i).filter((x) => same(x) === same(tile)).length}`} className={view?.kind === 'chart' ? 'tile' : tile.list ? 'tile tile-list' : 'tile tile-number'} data-wide={wide.has(i)} data-new={same(tile) === fresh?.tile || undefined} data-over={over === i && from !== i || undefined} aria-label={view?.name ?? tile.table}
       data-locked={editing && !canEditHere(t) || undefined} draggable={editable && !editing} onDragStart={(e) => { e.dataTransfer.setData('text/plain', ''); setFrom(i) }} onDragEnd={() => { setFrom(null); setOver(null) }}
       onDragOver={(e) => { if (from !== null && group.some((g) => g.i === from)) { e.preventDefault(); setOver(i) } }}
       onDrop={(e) => { e.preventDefault(); if (from !== null && from !== i) move(from, i); setFrom(null); setOver(null) }}>
       {editable && !editing && <TileMenu name={view?.name ?? tile.table} items={[
-        n > 0 && { text: '往前移', run: () => move(i, group[n - 1]!.i) },
-        n < group.length - 1 && { text: '往後移', run: () => move(i, group[n + 1]!.i) },
+        n > 0 && { text: phone && !isNumber(group[n]!) ? '往上移' : '往前移', run: () => move(i, group[n - 1]!.i) },
+        n < group.length - 1 && { text: phone && !isNumber(group[n]!) ? '往下移' : '往後移', run: () => move(i, group[n + 1]!.i) },
         view?.kind === 'chart' && { text: wide.has(i) ? '縮成一半' : '放大成整排', run: () => save(saved.with(i, { ...tile, wide: !wide.has(i) })) },
         !!tile.list && { text: '挑要列哪些欄位', run: () => setChoosing(i) },
-        view?.kind === 'chart' && view.config.chart?.shape !== 'table' && (tile.numbers ?? !!view.config.chart?.years ? { text: '不要列出數字', run: () => save(saved.with(i, { ...tile, numbers: false })) } : { text: '在圖下面列出數字', run: () => save(saved.with(i, { ...tile, numbers: true })) }),
+        view?.kind === 'chart' && view.config.chart?.shape !== 'table' && (tile.numbers ?? !!view.config.chart?.years ? { text: '不要在圖下面列出數字', run: () => save(saved.with(i, { ...tile, numbers: false })) } : { text: '在圖下面列出數字', run: () => save(saved.with(i, { ...tile, numbers: true })) }),
         { text: isNumber({ tile, i, t, view }) ? '改標題、時間、單位或預算' : dates(t).length ? '改標題或時間' : '改標題', run: () => setLabelling(i) },
         { text: '從這一頁拿掉', hint: '原本的資料與圖都還在', run: () => save(saved.toSpliced(i, 1)) },
       ]} />}

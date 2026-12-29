@@ -4366,9 +4366,15 @@ test('手機上從頭做一份報告，往前移之後停在搬過去的那一�
     await page.getByRole('button', { name: '＋ 圖表、報告、日曆、更多' }).click()
     await page.locator('.layouts').getByText('報告', { exact: true }).click()
     await page.locator('dialog input:not([type=checkbox])').first().fill('費用月報')
+    // 建立時就能決定哪一張在前；再按一次換回來。
+    const order = () => page.locator('.toggle-line').allInnerTexts()
+    await page.getByRole('button', { name: '把「各部門實際支出」放前面' }).click()
+    expect((await order())[0]).toContain('各部門實際支出')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-new-report.png` })
+    await page.getByRole('button', { name: '把「每月實際支出」放前面' }).click()
     await page.getByRole('button', { name: '建立報告' }).click()
     await page.locator('.tile-number', { hasText: '這個月' }).getByText('還沒有資料').waitFor()
-    await page.getByText('2026/11、2026/12 還沒有填「實際支出」，所以是空的。').first().waitFor()
+    await page.getByText('2026/11、2026/12 還沒有填「實際支出」。').first().waitFor()
     const charts = page.locator('.tiles > .tile'), team = charts.filter({ hasText: '各部門實際支出' })
     await team.scrollIntoViewIfNeeded()
     await team.getByRole('button', { name: /的選項$/ }).click()
@@ -4376,7 +4382,7 @@ test('手機上從頭做一份報告，往前移之後停在搬過去的那一�
     const box = (await menu.boundingBox())!, height = page.viewportSize()!.height
     expect(box.y + box.height).toBeLessThanOrEqual(height)
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-menu.png` })
-    await menu.getByText('往前移', { exact: true }).click()
+    await menu.getByText('往上移', { exact: true }).click()
     await expect.poll(() => charts.first().getAttribute('aria-label')).toBe('各部門實際支出')
     await page.waitForTimeout(900)
     const at = (await charts.first().boundingBox())!
@@ -4385,5 +4391,26 @@ test('手機上從頭做一份報告，往前移之後停在搬過去的那一�
     await page.evaluate(() => scrollTo(0, 0)); await page.locator('.tile-number').first().scrollIntoViewIfNeeded()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-top.png` })
     expect(await task.check(world.pool, { answer: '資訊部' } as never)).toBeNull()
+    // 往下移時，從跟它對調的那一張開始看，看得出新的順序。
+    await charts.first().getByRole('button', { name: /的選項$/ }).click(); await menu.getByText('往下移', { exact: true }).click()
+    await expect.poll(() => charts.first().getAttribute('aria-label')).toBe('每月實際支出'); await page.waitForTimeout(900)
+    const [up, down] = [(await charts.nth(0).boundingBox())!, (await charts.nth(1).boundingBox())!]
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-down.png` })
+    expect(up.y).toBeGreaterThan(80); expect(down.y).toBeLessThan(height - 60)
+  } finally { await page.context().close() }
+})
+
+test('建立報告時把第二張圖放前面，做好的報告就照這個順序', async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機做月報：從頭到放好')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('部門費用', { exact: true }).click()
+    await page.getByRole('button', { name: '＋ 圖表、報告、日曆、更多' }).click()
+    await page.locator('.layouts').getByText('報告', { exact: true }).click()
+    await page.getByRole('button', { name: '把「各部門實際支出」放前面' }).click()
+    await page.getByRole('button', { name: '建立報告' }).click()
+    await expect.poll(() => page.locator('.tiles > .tile').evaluateAll((l) => l.map((t) => t.getAttribute('aria-label')))).toEqual(['各部門實際支出', '每月實際支出'])
   } finally { await page.context().close() }
 })
