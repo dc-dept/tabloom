@@ -30,11 +30,6 @@ test('看得出間隔與輪流才接著排', () => {
   const twice = seriesOf(table, rows([...'甲乙丙丁甲乙丙丁甲乙'].map((n, i) => [after('2026-12-28', 'weekday', Math.floor(i / 2)), n, i % 2 ? '晚班' : '早班'])))!
   expect([twice.every, twice.each, twice.turns.map((t) => t.order.join(''))]).toEqual([{ n: 1, unit: 'day' }, 2, ['丙丁甲乙', '早班晚班']])
   expect(seriesOf(table, rows([['2026-01-05', '甲'], ['2026-01-09', '乙'], ['2026-03-01', '甲'], ['2026-03-02', '乙'], ['2026-04-02', '甲']]))).toBeNull()
-  // 每月最後一天：最後一次是小月的 30 日，接下來仍然是 31 日。
-  const ends = seriesOf(table, rows([['2026-08-31', '甲'], ['2026-09-30', '乙'], ['2026-10-31', '甲'], ['2026-11-30', '乙']]))!
-  expect([1, 2, 3, 4].map((n) => after(ends.last, ends.every, n))).toEqual(['2026-12-31', '2027-01-31', '2027-02-28', '2027-03-31'])
-  const from30 = seriesOf(table, rows([['2026-09-30', '甲'], ['2026-10-31', '乙'], ['2026-11-30', '甲'], ['2026-12-31', '乙']]))!
-  expect(after(from30.last, from30.every, 1)).toBe('2027-01-31')
   // 每週都是同一個人，沒有輪流。
   expect(seriesOf(table, rows(weekly('甲甲甲甲甲')))).toBeNull()
 })

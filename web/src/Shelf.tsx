@@ -27,7 +27,7 @@ export function Shelf({ db, tables }: { db: string; tables: Table[] }) {
     <ul className="shelf">{rows.map(({ table: name, row }) => {
       const table = tables.find((t) => t.name === name)
       if (!table) return null
-      const title = rowTitle(table, row)
+      const title = rowTitle(table.labelField, row)
       const about = table.fields.filter((f) => f.name !== table.labelField && !(f.primaryKey && f.readonly) && !['checkbox', 'longtext'].includes(f.kind) && display(f, row)).slice(0, 3)
       return <li key={`${name}/${row.id}`}>
         <a href={linkTo(db, name, row.id!)}><strong>{title}</strong><span className="hint">{name}</span><span className="ellipsis">{about.map((f) => display(f, row)).join('　')}</span></a>
@@ -62,7 +62,7 @@ export function SidePins({ db, tables, onGo }: { db: string; tables: Table[]; on
       {shown.slice(0, SIDE).map(({ table, row }) => {
         // 同樣的品名很多，用編號才分得出來。
         const code = table.fields.find((f) => f.name !== table.labelField && f.kind === 'text' && /編號|代號|工號|料號|單號/.test(f.name))
-        return <a key={`${table.name}/${row.id}`} className="ellipsis" href={linkTo(db, table.name, row.id!)} onClick={onGo}>{rowTitle(table, row)} <span className="hint">{(code && display(code, row)) || table.name}</span></a>
+        return <a key={`${table.name}/${row.id}`} className="ellipsis" href={linkTo(db, table.name, row.id!)} onClick={onGo}>{rowTitle(table.labelField, row)} <span className="hint">{(code && display(code, row)) || table.name}</span></a>
       })}
       {shown.length > SIDE && <p className="hint">其他 {shown.length - SIDE} 筆在「找所有表格」</p>}
     </section>

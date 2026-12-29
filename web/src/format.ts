@@ -1,6 +1,6 @@
 import { CODE_NAME } from '../../shared/csv.ts'
 import { dateText, groupDigits, numberText } from '../../shared/look.ts'
-import { opNeedsValue, type Condition, formulaText, splitMulti, type CellValue, type EditableKind, type Field, type FieldKind, type Filter, type FilterOp, type Look, type Rollup, type Row, type Table, type Total } from '../../shared/types.ts'
+import { opNeedsValue, type Condition, formulaText, splitMulti, type CellValue, type EditableKind, type Field, type FieldKind, type FilterOp, type Look, type Rollup, type Row, type Total } from '../../shared/types.ts'
 
 export const KIND_LABEL: Record<FieldKind, string> = {
   text: '單行文字', longtext: '多行文字', number: '數字', checkbox: '勾選（是或否）', date: '日期',
@@ -15,10 +15,7 @@ const KIND_ICON: Record<FieldKind, string> = {
 export const fieldIcon = (f: Field) => (f.formula ? '＝' : f.lookup ? '↗' : f.rollup ? 'Σ' : KIND_ICON[f.kind])
 export const fieldText = (f: Field) => (f.formula ? `自動計算：${formulaText(f.formula)}`
   : f.lookup ? `從「${f.lookup.link}」帶出來的「${f.lookup.field}」` : f.rollup ? rollupText(f.rollup, f.kind) : KIND_LABEL[f.kind])
-const rollupText = ({ table, total, during, only }: Rollup, kind: FieldKind) => {
-  const which = `${during?.value ?? ''}${!only ? '' : only.value === 'true' || only.value === 'false' ? `${only.value === 'true' ? '勾了' : '沒有勾'}「${only.field}」的` : `「${only.field}」是「${only.value}」的`}`
-  return total ? `「${table}」裡${which}「${total.field}」的${totalLabel(total.op, kind)}` : `「${table}」裡${which}有幾筆`
-}
+const rollupText = ({ table, total, during }: Rollup, kind: FieldKind) => (total ? `「${table}」裡${during?.value ?? ''}「${total.field}」的${totalLabel(total.op, kind)}` : `「${table}」裡${during?.value ?? ''}有幾筆`)
 
 export const KINDS: EditableKind[] = ['text', 'longtext', 'number', 'select', 'multi', 'person', 'checkbox', 'date', 'datetime', 'link', 'links']
 
@@ -128,19 +125,9 @@ export function personName(field: Field, email: string) {
   return field.options!.some((o) => o !== email && short(o) === short(email)) ? email : short(email)
 }
 
-/** 一張表只有備註是文字時（例如值班表），備註認不出是哪一筆，改用挑的那一欄，例如值班人。 */
-export const titleField = ({ labelField, fields }: Pick<Table, 'labelField' | 'fields'>) =>
-  labelField && !/^(備註|說明|備考|附註|註記)$/.test(labelField.trim()) ? labelField : fields.find((f) => f.kind === 'select' || f.kind === 'person')?.name ?? labelField
-
-/** 稱呼一筆資料；by 是畫面上已經看得到的日期欄位，不用再說一次。 */
-export const rowTitle = (table: Pick<Table, 'labelField' | 'fields'>, row: Row, by?: string) => {
-  const name = titleField(table), said = (f: Field | undefined) => (f ? display(f, row) : '')
-  const own = said(table.fields.find((f) => f.name === name))
-  if (own && name === table.labelField) return own
-  const day = said(table.fields.find((f) => f.kind === 'date' && f.name !== by && row.values[f.name]))
+export const rowTitle = (labelField: string | null, row: Row) =>
   // 沒填名稱的紀錄（領用人空白），用它連到的對象稱呼，才認得出是哪一筆。
-  return own ? [day, own].filter(Boolean).join(' ') : Object.values(row.labels).find(Boolean) || day || '未命名'
-}
+  (labelField && row.values[labelField] ? String(row.values[labelField]) : '') || Object.values(row.labels).find(Boolean) || '未命名'
 
 /** 一組的名稱；label 是連結對象的名稱。 */
 export const groupText = (field: Field, key: string | null, label: string | null) =>
@@ -148,11 +135,8 @@ export const groupText = (field: Field, key: string | null, label: string | null
     : display(field, { id: null, values: { [field.name]: key }, labels: { [field.name]: label } })
 
 /** 篩選或限制的條件，用一句話說明。 */
-/** 直接指定的那幾筆，例如剛改好的；不是就是 null。 */
-export const pickedCount = (f: Filter, fields: Field[]) => (f.op === 'oneOf' && f.value && fields.find((x) => x.name === f.field)?.primaryKey ? f.value.split('、').length : null)
 export const conditionText = ({ match, filters }: Condition, fields: Field[]) => filters.map((f) => {
-  const field = fields.find((x) => x.name === f.field), picked = pickedCount(f, fields)
-  if (picked) return `挑出來的 ${picked.toLocaleString()} 筆`
+  const field = fields.find((x) => x.name === f.field)
   if (f.than !== undefined) return `${f.field}${field ? opLabel(f.op, field.kind) : ''}「${f.than.field}」那一欄`
   if (f.op === 'during' || f.op === 'notDuring') return `${f.field}${f.op === 'during' ? '是' : '不是'}「${f.value}」`
   return `${f.field}${field ? opLabel(f.op, field.kind) : ''}${opNeedsValue(f.op) ? `「${f.value}」` : ''}`

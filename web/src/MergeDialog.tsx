@@ -32,7 +32,7 @@ export function MergeDialog({ table, rows, onClose, onSave }: { table: Table; ro
     const most = linked ? linked.each.indexOf(Math.max(...linked.each)) : 0
     const values = Object.fromEntries(options.flatMap(({ field, choices }) => (choices.length ? [[field.name, pickedOf(field, choices)!.value]] : [])))
     const name = options.find((o) => o.field.name === table.labelField)
-    await onSave(rows[most]!, rows.filter((_, i) => i !== most), values, (name && pickedOf(name.field, name.choices)?.text) ?? rowTitle(table, rows[most]!))
+    await onSave(rows[most]!, rows.filter((_, i) => i !== most), values, (name && pickedOf(name.field, name.choices)?.text) ?? rowTitle(table.labelField, rows[most]!))
   }, onClose)
   useEffect(() => {
     let live = true

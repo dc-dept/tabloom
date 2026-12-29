@@ -1,5 +1,5 @@
 import pg from 'pg'
-import { splitMulti, canLookUp, canSingleOut, CONVERTIBLE, isBorrowed, rollupOps, ROLLUP_PERIODS, ruleFields, ruleText, type ConvertPreview, type CellValue, type EditableKind, type Field, type FieldKind, type Rollup, type Table } from '../shared/types.ts'
+import { splitMulti, canLookUp, CONVERTIBLE, isBorrowed, rollupOps, ROLLUP_PERIODS, ruleFields, ruleText, type ConvertPreview, type CellValue, type EditableKind, type Field, type FieldKind, type Rollup, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { inJson, readTexts } from './convertible.ts'
 import { quote, type Db } from './db.ts'
@@ -90,11 +90,10 @@ export async function renameField(db: Db, cat: Catalog, table: Table, field: Fie
     const next = [name, `${link}的${name}`].find((n) => Buffer.byteLength(n) <= 63 && !source.fields.some((f) => f.name === n))
     if (next && [field.name, `${link}的${field.name}`].includes(shown.name)) await renameField(db, cat, source, { ...shown, lookup: { ...shown.lookup!, field: name } }, next)
   }
-  for (const { table: owner, name: shown, options: { total, link, during, only } } of rollupsOf(cat, table, field)) {
+  for (const { table: owner, name: shown, options: { total, link, during } } of rollupsOf(cat, table, field)) {
     await cat.meta.saveComputed(owner, shown, { kind: 'rollup', options: {
       table: table.name, link: link === field.name ? name : link, ...(total && { total: { ...total, field: total.field === field.name ? name : total.field } }),
-      ...(during && { during: { ...during, field: during.field === field.name ? name : during.field } }),
-      ...(only && { only: { ...only, field: only.field === field.name ? name : only.field } }) } })
+      ...(during && { during: { ...during, field: during.field === field.name ? name : during.field } }) } })
   }
 }
 
@@ -108,7 +107,7 @@ export function checkNoCells(cat: Catalog, table: Table, field?: Field) {
 
 /** 統計這張表（或其中一個欄位）的地方。 */
 export const rollupsOf = (cat: Catalog, table: Table, field?: Field) => cat.tables.flatMap((t) => t.fields.flatMap(({ name, rollup }) =>
-  (rollup?.table === table.name && (!field || rollup.link === field.name || rollup.total?.field === field.name || rollup.during?.field === field.name || rollup.only?.field === field.name) ? [{ table: t.name, name, options: rollup }] : [])))
+  (rollup?.table === table.name && (!field || rollup.link === field.name || rollup.total?.field === field.name || rollup.during?.field === field.name) ? [{ table: t.name, name, options: rollup }] : [])))
 
 const isTimeZone = (timeZone: string) => { try { new Intl.DateTimeFormat('sv', { timeZone }); return true } catch { return false } }
 
@@ -124,7 +123,6 @@ export async function saveRollup(cat: Catalog, table: Table, was: Field | null, 
     if (!['date', 'datetime'].includes(cat.field(source, day).kind) || isBorrowed(cat.field(source, day))) throw new UserError(`「${day}」不是日期，不能只算一段時間。`)
     if (!ROLLUP_PERIODS.includes(value) || !isTimeZone(timeZone)) throw new UserError('看不懂要算哪一段時間。')
   }
-  if (rollup.only && !canSingleOut(cat.field(source, rollup.only.field))) throw new UserError(`「${rollup.only.field}」不能用來只算其中一種。`)
   if (was && !was.rollup) throw new UserError(`「${was.name}」不是統計的欄位。`)
   if (name !== was?.name) {
     checkFree(table, name)
@@ -451,13 +449,6 @@ export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table,
           [...renames.flatMap((o) => [o.was, o.name.trim()]), renames.map((o) => o.was)])
         // 寬表上的那幾欄、連過來顯示的與帶出來的，用的也是這些選項。
         for (const same of sameContent(cat, table, field.name)) await cat.meta.renameOptions(same.table.name, same.field.name, new Map(renames.map((o) => [o.was!, o.name.trim()])))
-        // 只算某一種的統計，跟著新的名稱算；同一次還改了欄位名稱時，接著改的那一步也要看得到。
-        for (const { table: owner, name: shown, options } of rollupsOf(cat, table, field)) {
-          const next = options.only?.field === field.name ? renames.find((o) => o.was === options.only!.value) : undefined
-          if (!next) continue
-          options.only = { field: field.name, value: next.name.trim() }
-          await cat.meta.saveComputed(owner, shown, { kind: 'rollup', options })
-        }
         await cat.meta.renameCells((c) => {
           const o = c.table === table.name && c.by === field.name ? renames.find((o) => o.was === c.at) : undefined
           return o ? { ...c, at: o.name.trim() } : c

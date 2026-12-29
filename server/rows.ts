@@ -50,14 +50,13 @@ export const linksTo = (cat: Catalog, source: Table, link: Field, alias: string,
   ? `${alias}.${quote(source.primaryKey!)} in (select j.${quote(link.via.from)} from ${cat.ref(link.via.table)} j where j.${quote(link.via.to)} = ${id})`
   : `${alias}.${quote(link.name)} = ${id}`)
 
-/** 只算某一種、某一段時間時的條件；每次查詢都照那個時區的今天重算。 */
-function rollupWhere(cat: Catalog, source: Table, { during, only }: Rollup): string[] {
-  const one = only ? [`${valueExpr(cat, source, cat.field(source, only.field), 'k')}::text = ${pg.escapeLiteral(only.value)}`] : []
-  if (!during) return one
+/** 只算某一段時間時的條件；每次查詢都照那個時區的今天重算。 */
+function rollupPeriod(source: Table, { during }: Rollup) {
+  if (!during) return ''
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: during.timeZone, dateStyle: 'short' }).format(new Date())
   const range = periodRange(during.value, today)!
   const at = (day: string) => `'${day}'::date${source.fields.find((f) => f.name === during.field)!.kind === 'date' ? '' : `::timestamp at time zone ${pg.escapeLiteral(during.timeZone)}`}`
-  return [...one, `k.${quote(during.field)} >= ${at(range.from)} and k.${quote(during.field)} < ${at(range.to)}`]
+  return `k.${quote(during.field)} >= ${at(range.from)} and k.${quote(during.field)} < ${at(range.to)}`
 }
 
 const blankTotal = (table: Table, from: string) => table.fields.some((f) => f.cell?.table === from)
@@ -83,7 +82,7 @@ export function valueExpr(cat: Catalog, table: Table, f: Field, row = 'r'): stri
   if (f.days) return daysBetween(cat, table, f.days, row)
   if (f.rollup) {
     const source = cat.table(f.rollup.table)
-    return `(select ${rollupTotal(cat, table, f.rollup)} from ${cat.ref(source)} k where ${linksTo(cat, source, cat.field(source, f.rollup.link), 'k', `${row}.${quote(table.primaryKey!)}`)}${rollupWhere(cat, source, f.rollup).map((w) => ` and ${w}`).join('')})`
+    return `(select ${rollupTotal(cat, table, f.rollup)} from ${cat.ref(source)} k where ${linksTo(cat, source, cat.field(source, f.rollup.link), 'k', `${row}.${quote(table.primaryKey!)}`)}${f.rollup.during ? ` and ${rollupPeriod(source, f.rollup)}` : ''})`
   }
   if (f.cell) {
     const { table: detail, link, by, at, value } = f.cell
@@ -162,8 +161,7 @@ export interface Viewer { email: string; clock?: Clock }
 /** row 是這筆資料在 SQL 裡的名稱。 */
 export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Params, viewer: Viewer, row = 'r'): string | null {
   const f = cat.field(table, filter.field)
-  // 編號可以一次指定好幾筆，例如「剛改的這幾筆」。
-  if (!OPS[f.kind].includes(filter.op) && !(f.primaryKey && filter.op === 'oneOf')) throw new UserError(`「${f.name}」不支援這種篩選方式。`)
+  if (!OPS[f.kind].includes(filter.op)) throw new UserError(`「${f.name}」不支援這種篩選方式。`)
   if (filter.than !== undefined) {
     const other = cat.field(table, filter.than.field)
     if (!comparable(table.fields, filter).includes(other)) throw new UserError(`「${f.name}」不能和「${other.name}」比。`)
@@ -353,8 +351,7 @@ export function selection(cat: Catalog, table: Table, q: Selection, viewer: View
     /** 統計的內容一次算好每一筆的，不必逐筆查。 */
     const byRollup = (f: Field) => {
       const source = cat.table(f.rollup!.table), link = cat.field(source, f.rollup!.link), as = `s${joins.length}`
-      const where = rollupWhere(cat, source, f.rollup!)
-      joins.push(`left join (select k.${quote(link.name)} as id, ${rollupTotal(cat, table, f.rollup!)} as v from ${cat.ref(source)} k${where.length ? ` where ${where.join(' and ')}` : ''} group by 1) ${as} on ${as}.id = r.${quote(table.primaryKey!)}`)
+      joins.push(`left join (select k.${quote(link.name)} as id, ${rollupTotal(cat, table, f.rollup!)} as v from ${cat.ref(source)} k${f.rollup!.during ? ` where ${rollupPeriod(source, f.rollup!)}` : ''} group by 1) ${as} on ${as}.id = r.${quote(table.primaryKey!)}`)
       return f.rollup!.total && (f.rollup!.total.op !== 'sum' || blankTotal(table, source.name)) ? `${as}.v` : `coalesce(${as}.v, 0)`
     }
     const sortBy = (f: Field) => (f.kind === 'link' ? byName(f) : f.rollup && !cat.field(cat.table(f.rollup.table), f.rollup.link).via ? byRollup(f) : sortExpr(cat, table, f, params))
@@ -955,15 +952,13 @@ export async function backlinks(db: Db, cat: Catalog, table: Table, id: string):
     if (!source.primaryKey || cat.cellsIn(source.name).some((c) => c.table === table && c.cell.link === field.name)) continue
     const added = table.fields.find((f) => f.rollup?.table === source.name && f.rollup.link === field.name && f.rollup.total?.op === 'sum')?.rollup?.total?.field
     const amount = source.fields.find((f) => f.name === added), day = source.fields.find((f) => f.kind === 'date')
-    // 沒有名稱可以叫的（例如名稱就是連到這裡的那一欄），改列出內容，只有編號認不出是哪一筆。
-    const about = amount || (source.labelField && source.labelField !== field.name) ? [] : source.fields.filter((f) => f !== field && !f.primaryKey && !isBorrowed(f) && ['text', 'select', 'date', 'number', 'datetime'].includes(f.kind)).slice(0, 3)
-    const cells = amount ? [amount, ...(day ? [day] : [])] : about
+    const cells = amount ? [amount, ...(day ? [day] : [])] : []
     const { rows } = await db.query<{ id: string; label: string | null; total: string } & Record<string, CellValue>>(
       `select l.${quote(source.primaryKey)}::text as id, ${labelOf(source, 'l')} as label, count(*) over () as total${cells.map((f, i) => `, ${valueExpr(cat, source, f, 'l')}::text as v${i}`).join('')}
          from ${cat.ref(source)} l where ${linksTo(cat, source, field, 'l', '$1')} order by l.${quote(source.primaryKey)} desc limit 20`, [id])
     result.push({
       table: source.name, field: field.name, total: Number(rows[0]?.total ?? 0),
-      ...(amount && { sums: { amount: amount.name, ...(day && { day: day.name }) } }), ...(about.length && { about: about.map((f) => f.name) }),
+      ...(amount && { sums: { amount: amount.name, ...(day && { day: day.name }) } }),
       rows: rows.map((r) => ({ id: r.id, label: r.label, ...(cells.length && { values: Object.fromEntries(cells.map((f, i) => [f.name, r[`v${i}`] ?? null])) }) })),
     })
   }

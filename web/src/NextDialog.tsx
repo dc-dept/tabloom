@@ -40,12 +40,12 @@ export function NextDialog({ table, rows, by, place, onClose, onSave }: {
     const gap = custom ?? picked
     if (gap) localStorage.setItem(KEY, JSON.stringify({ ...kept(), [place]: gap }))
     const one = rows.length === 1
-    await onSave(update, one ? `「${rowTitle(table, rows[0]!)}」的「${next.name}」排到 ${slashed(update[0]!.values[next.name])}` : `已排好 ${rows.length} 筆的「${next.name}」`)
+    await onSave(update, one ? `「${rowTitle(table.labelField, rows[0]!)}」的「${next.name}」排到 ${slashed(update[0]!.values[next.name])}` : `已排好 ${rows.length} 筆的「${next.name}」`)
   }, onClose)
   const same = (g: Gap) => typed === null && (picked ? picked.n === g.n && picked.unit === g.unit : !known && spare.n === g.n && spare.unit === g.unit)
 
   return (
-    <Dialog title={rows.length === 1 ? `「${rowTitle(table, rows[0]!)}」${renew ? '更新好了' : '這次做好了'}` : `這 ${rows.length} 筆都${renew ? '更新' : '做'}好了`} onClose={onClose}>
+    <Dialog title={rows.length === 1 ? `「${rowTitle(table.labelField, rows[0]!)}」${renew ? '更新好了' : '這次做好了'}` : `這 ${rows.length} 筆都${renew ? '更新' : '做'}好了`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         {ask && <label>哪一天做好的<input type="date" required value={done} max="9999-12-31" onChange={(e) => setDone(e.target.value)} /></label>}
         <fieldset className="choices-list">
@@ -67,7 +67,7 @@ export function NextDialog({ table, rows, by, place, onClose, onSave }: {
         )}
         {update.length > 0 && (
           <ul className="next-list" aria-label="排好的日期">
-            {rows.slice(0, 6).map((r, i) => <li key={r.id}>{rows.length > 1 && <span className="ellipsis">{rowTitle(table, r)}</span>}<span>{next.name}：{r.values[next.name] && <><s>{slashed(r.values[next.name])}</s> → </>}<b>{slashed(update[i]!.values[next.name])}</b></span></li>)}
+            {rows.slice(0, 6).map((r, i) => <li key={r.id}>{rows.length > 1 && <span className="ellipsis">{rowTitle(table.labelField, r)}</span>}<span>{next.name}：{r.values[next.name] && <><s>{slashed(r.values[next.name])}</s> → </>}<b>{slashed(update[i]!.values[next.name])}</b></span></li>)}
             {rows.length > 6 && <li className="hint">還有 {rows.length - 6} 筆</li>}
             {last && <li className="hint">「{last.name}」也會記成 {slashed(done)}。</li>}
           </ul>

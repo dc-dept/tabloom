@@ -148,7 +148,7 @@ export function HandOver({ name, tables, places, onClose, onDone }: { name: stri
               {several > 0 && <p className="hint">另外 {several} 筆同一格還寫了別人，先不換。勾起來就只換掉「{name}」，其他人留著。</p>}
               <ul>{p.rows.map((r) => (
                 <li key={r.id}><label className="toggle"><input type="checkbox" checked={!skip.has(id(p, r))} onChange={(e) => toggle([id(p, r)], e.target.checked)} />
-                  <span>{rowTitle(p.table, r)} {shared(p.field, r, name) && <strong>{display(p.field, r)} </strong>}<span className="hint">{about(p, r)}</span></span></label></li>
+                  <span>{rowTitle(p.table.labelField, r)} {shared(p.field, r, name) && <strong>{display(p.field, r)} </strong>}<span className="hint">{about(p, r)}</span></span></label></li>
               ))}</ul>
             </section>
           )

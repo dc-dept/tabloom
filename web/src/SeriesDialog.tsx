@@ -9,7 +9,7 @@ import { Dialog } from './ui.tsx'
 
 const WEEK = '日一二三四五六'
 const CHOICES: Every[] = [{ n: 1, unit: 'day' }, 'weekday', { n: 7, unit: 'day' }, { n: 14, unit: 'day' }, { n: 1, unit: 'month' }, { n: 3, unit: 'month' }]
-const everyText = (e: Every) => (e === 'weekday' ? '每個工作天' : e.unit === 'day' && e.n === 1 ? '每天' : e.unit === 'day' && e.n === 7 ? '每週' : `每 ${gapText(e)}${e.day ? `（${e.day === 31 ? '最後一天' : `${e.day} 日`}）` : ''}`)
+const everyText = (e: Every) => (e === 'weekday' ? '每個工作天' : e.unit === 'day' && e.n === 1 ? '每天' : e.unit === 'day' && e.n === 7 ? '每週' : `每 ${gapText(e)}`)
 
 /** 照原本的間隔和順序，再往下排幾次。 */
 export function SeriesDialog({ table, onClose, onSave }: { table: Table; onClose: () => void; onSave: (fields: string[], rows: string[][]) => Promise<void> }) {

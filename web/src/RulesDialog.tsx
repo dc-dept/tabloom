@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react'
-import { emptyConfig, canBePeriod, canBeResource, canBeUnique, OPS, ruleText, type Field, type NewRule, type Row, type RuleCheck, type Table } from '../../shared/types.ts'
+import { canBePeriod, canBeResource, canBeUnique, OPS, ruleText, type Field, type NewRule, type Row, type RuleCheck, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { display, rowTitle } from './format.ts'
-import { RETURN } from './names.ts'
 import { Dialog } from './ui.tsx'
 
 interface Props {
@@ -18,6 +17,8 @@ interface Props {
   onShow: (rows: Row[], sortBy: string[], kind: NewRule['kind']) => void
 }
 
+/** 填了才算結束，不會事先知道的日期。 */
+const RETURN = /歸還|還回|退房|退還|離場|實際/
 const END = /結束|截止|歸還|退房|完成|迄|訖|到期|止$/
 
 /** 猜最可能的開始與結束，通常不必再選。 */
@@ -57,14 +58,7 @@ export function RulesDialog({ table, field, start: resume, onClose, onDone, onSh
   const checked = check?.key === key ? check : null
   const wrong = checked?.result ? checked.result.total + checked.result.reversed.total : 0
 
-  const { error, busy, run } = useAction(async (action: () => Promise<unknown>, message: string, more?: () => Promise<string>) => { await action(); await onDone(message + (more ? await more().catch(() => '') : '')) }, onClose)
-
-  /** 用他自己的一筆說明現在會擋下什麼，不必試著登記一次。 */
-  const example = async (r: NewRule) => {
-    if (r.kind !== 'overlap' || !r.open || !r.resource) return ''
-    const { rows } = await api.query(table.name, { ...emptyConfig(), filters: [{ field: r.end, op: 'empty' }, { field: r.resource, op: 'notEmpty' }, { field: r.start, op: 'notEmpty' }], sorts: [{ field: r.start, desc: true }], search: '', limit: 1, offset: 0 })
-    return rows[0] ? `。例如「${display(table.fields.find((f) => f.name === r.resource)!, rows[0])}」還沒填「${r.end}」，現在就不能再登記` : ''
-  }
+  const { error, busy, run } = useAction(async (action: () => Promise<unknown>, message: string) => { await action(); await onDone(message) }, onClose)
 
   return (
     <Dialog use="rule" title="避免重複或撞期" onClose={onClose}>
@@ -79,7 +73,7 @@ export function RulesDialog({ table, field, start: resume, onClose, onDone, onSh
           ))}
         </ul>
       )}
-      <form onSubmit={(e) => { e.preventDefault(); if (rule) run(() => api.addRule(table.name, rule), `已開始檢查：${ruleText(rule)}，以後這樣登記會被擋下`, () => example(rule)) }}>
+      <form onSubmit={(e) => { e.preventDefault(); if (rule) run(() => api.addRule(table.name, rule), `已開始檢查：${ruleText(rule)}，以後這樣登記會被擋下`) }}>
         <fieldset className="rule-kinds">
           <legend>{table.rules.length ? '再加一條，要擋下什麼？' : '要擋下什麼？'}</legend>
           <label className="toggle"><input type="radio" name="kind" checked={kind === 'unique'} onChange={() => setKind('unique')} />
@@ -150,9 +144,9 @@ function Result({ table, rule, check, onShow }: { table: Table; rule: NewRule; c
         {groups.map((g, i) => (
           <li key={i}>{rule.kind === 'unique' ? `${rule.fields.map((n) => text(g.rows[0]!, n)).join('、')}：${g.count} 筆`
             : <>{rule.resource !== null && <strong>{text(g.rows[0]!, rule.resource)}</strong>}
-              {g.rows.map((r) => <span key={r.id}>{rowTitle(table, r)}，{text(r, rule.start)} {text(r, rule.end) ? `到 ${text(r, rule.end)}` : `起，還沒填「${rule.end}」`}</span>)}</>}</li>
+              {g.rows.map((r) => <span key={r.id}>{rowTitle(table.labelField, r)}，{text(r, rule.start)} {text(r, rule.end) ? `到 ${text(r, rule.end)}` : `起，還沒填「${rule.end}」`}</span>)}</>}</li>
         ))}
-        {rule.kind === 'overlap' && reversed.rows.map((r) => <li key={r.id}><span>{rowTitle(table, r)}，{text(r, rule.start)} 到 {text(r, rule.end)}</span></li>)}
+        {rule.kind === 'overlap' && reversed.rows.map((r) => <li key={r.id}><span>{rowTitle(table.labelField, r)}，{text(r, rule.start)} 到 {text(r, rule.end)}</span></li>)}
       </ul>
       {canShow && <button type="button" onClick={() => onShow(rows, rule.kind === 'unique' ? rule.fields : [...(rule.resource === null ? [] : [rule.resource]), rule.start], rule.kind)}>
         到表格上看這 {rows.length} 筆</button>}

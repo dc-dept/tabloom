@@ -20,7 +20,7 @@ export function Gallery(props: Omit<LayoutProps, 'by'> & { by?: LayoutProps['by'
       {page?.total === 0 && <p className="hint">沒有符合的資料。</p>}
       <ul>
         {page?.rows.map((row) => {
-          const title = rowTitle(table, row)
+          const title = rowTitle(table.labelField, row)
           const shown = details.filter((f) => row.values[f.name] !== false && display(f, row)).slice(0, SHOWN)
           return (
             <li key={row.id}>

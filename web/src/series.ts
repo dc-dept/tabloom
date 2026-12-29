@@ -2,7 +2,7 @@ import type { Field, Row, Table } from '../../shared/types.ts'
 import { plusGap, type Gap } from './next.ts'
 
 /** 多久一次；工作天跳過六日。 */
-export type Every = (Gap & { /** 每月幾號；31 日遇到小月就是最後一天。 */ day?: number }) | 'weekday'
+export type Every = Gap | 'weekday'
 export interface Series {
   date: Field
   every: Every
@@ -22,12 +22,6 @@ const weekday = (d: string) => new Date(time(d)).getUTCDay()
 
 /** 從 from 往後的第 n 次。月底每個月都是月底，所以一律從頭算，不一次一次加。 */
 export function after(from: string, every: Every, n: number): string {
-  if (every !== 'weekday' && every.day) {
-    const month = new Date(`${from.slice(0, 7)}-01T00:00:00Z`)
-    month.setUTCMonth(month.getUTCMonth() + every.n * n + 1, 0)
-    month.setUTCDate(Math.min(every.day, month.getUTCDate()))
-    return month.toISOString().slice(0, 10)
-  }
   if (every !== 'weekday') return plusGap(from, { n: every.n * n, unit: every.unit })
   let d = from
   for (let left = n; left > 0;) { d = plusGap(d, { n: 1, unit: 'day' }); if (weekday(d) % 6) left-- }
@@ -40,9 +34,7 @@ function everyOf(dates: string[]): Every | null {
   if (gaps.length < 3) return null
   if (gaps.every((g) => g === gaps[0])) return { n: gaps[0]!, unit: 'day' }
   if (recent.slice(1).every((d, i) => after(recent[i]!, 'weekday', 1) === d)) return 'weekday'
-  // 最後一次可能剛好是小月，所以記住原本是幾號，不從最後一次往後加。
-  const day = Math.max(...recent.map((d) => Number(d.slice(8))))
-  for (const n of [1, 2, 3, 4, 6, 12]) if (recent.every((d, i) => after(recent[0]!, { n, unit: 'month', day }, i) === d)) return { n, unit: 'month', ...(day > 28 && { day }) }
+  for (const n of [1, 2, 3, 4, 6, 12]) if (recent.slice(1).every((d, i) => plusGap(recent[0]!, { n: n * (i + 1), unit: 'month' }) === d)) return { n, unit: 'month' }
   return null
 }
 

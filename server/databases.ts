@@ -132,13 +132,8 @@ export class Databases {
 
   /** 管理者的連線。看得到全部，所以呼叫的人不能把內容交給別人。 */
   async manager(id: string) {
-    const user = await this.owner(id)
-    return { ...await this.connect(id, user), user }
-  }
-
-  async owner(id: string) {
     const { rows: [d] } = await this.#db.query<{ owner: string }>('select owner_id::text as owner from tabloom.databases where id = $1', [id])
-    return d!.owner
+    return { ...await this.connect(id, d!.owner), user: d!.owner }
   }
 
   /**

@@ -225,7 +225,7 @@ function Found({ table, row, filters, onOpen }: { table: Table; row: Row; filter
     .sort((a, b) => Number(asked.has(b.name)) - Number(asked.has(a.name)))
   const old = table.fields.filter(isConfirmed).map((f) => daysLeft(f, row.values[f.name])).filter((d) => d !== null && -d > STALE)[0]
   const keeper = keeperOf(table, row)
-  const title = rowTitle(table, row)
+  const title = rowTitle(table.labelField, row)
   return (
     <li className="ask-row">
       <h3>{row.id ? <button className="link" onClick={() => onOpen(table.name, row.id!)}>{title}</button> : title}</h3>
