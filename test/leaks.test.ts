@@ -140,6 +140,11 @@ async function build() {
   await ok('POST', url('tables', '訂單', 'reports'), { row: at.密C, note: '密回報' }, cookie.fview)
   at.report密 = (await pool.query('select id::text from tabloom.reports where row_id = $1 order by id desc limit 1', [at.密C])).rows[0].id
 
+  // 還在等同意的修改：看不到那一筆的人不該知道，看得到那一筆的也不該讀到要改成什麼。
+  await ok('PUT', url('tables', '訂單', 'gate'), { fields: ['備註'], add: false, del: false, only: [ids.fedit], people: [] })
+  await ok('POST', url('tables', '訂單', 'changes'), { update: [{ id: at.A, values: { 備註: '密提案' } }, { id: at.密C, values: { 備註: '密提案' } }] }, cookie.fedit)
+  at.提案 = (await pool.query('select id::text from tabloom.proposals order by id desc limit 1')).rows[0].id
+
   // 限制之前先用自己的身分刪除，之後就不該再看到。
   for (const who of ['ledit', 'lcreate']) {
     const id = await add('訂單', { ...order, 名稱: `密刪${who}`, 部門: '研發' })
@@ -348,6 +353,11 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/tables/:table/ask/answers': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t], { row, ok: false, note: '不是我的' }], [[t], { row, ok: false, note: '', changes: [{ field: '薪等', value: 'x' }] }], [[t], { row, ok: false, note: '', changes: [{ field: '名稱', value: 'x' }] }]])),
   'POST /api/databases/:db/tables/:table/ask/settle': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t], { row }]])),
   'GET /api/databases/:db/reports': () => [[[]]],
+  'GET /api/databases/:db/tables/:table/gate': () => each(TABLES, (t) => [[[t]]]),
+  'PUT /api/databases/:db/tables/:table/gate': () => each(TABLES, (t) => [[[t], { fields: [], add: false, del: false, only: null, people: [] }], [[t], { fields: 'all', add: true, del: true, only: null, people: people() }]]),
+  'GET /api/databases/:db/proposals': () => [[[]]],
+  'POST /api/databases/:db/proposals/decide': () => [[[], { items: [{ id: at.提案! }], ok: true }], [[], { items: [{ id: at.提案! }], ok: false, reason: 'x' }]],
+  'DELETE /api/databases/:db/proposals/:id': () => [[[at.提案!]]],
   'POST /api/databases/:db/tables/:table/reports': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t], { row, note: '這筆有錯' }]])),
   'POST /api/databases/:db/reports/:id/done': () => [[[at.report密!]]],
   'PUT /api/databases/:db/tables/:table/ask': () => each(TABLES, (t) => each(['負責人', '名稱', '薪等'], (field) => [[[t], { field, message: 'x' }]])),
@@ -460,6 +470,8 @@ async function guarded(who: string) {
     limits: await all(`select * from tabloom.limits where database_id = $1 order by user_id, table_name`, [db]),
     fields: await all(`select table_name, field_name, kind, options from tabloom.fields where database_id = $1 and (table_name in ('訂單', '客戶', '薪資') or field_name like '%薪%') order by 1, 2`, [db]),
     asks: limited ? await all('select a.table_name, a.field_name, r.row_id, r.ok, r.note from tabloom.asks a join tabloom.answers r on r.ask_id = a.id where r.row_id = $1', [at.密C]) : [],
+    gates: await all('select table_name, config from tabloom.gates where database_id = $1', [db]),
+    proposals: who === 'fedit' ? [] : await all('select id, state, payload from tabloom.proposals where id <= $1 and database_id = $2 order by id', [at.提案, db]),
     reports: await all('select id, done_at from tabloom.reports where note = $1', ['密回報']),
     checks: limited ? await all(`select table_name, every, user_id, at from tabloom.checks where table_name in ('訂單', '客戶', '薪資')`) : [],
     // 共用的檢視裡，和看不到的欄位有關的部分。

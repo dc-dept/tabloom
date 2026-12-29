@@ -2,7 +2,8 @@ import type pg from 'pg'
 import { createHash, randomBytes } from 'node:crypto'
 import type { Access, AccessKey, AppAccount, AppConnection, Database, Member, MemberLimit, Members, RowLimit, Shared, SslMode } from '../shared/types.ts'
 import { Budget } from './budget.ts'
-import { createPool, prepare, quote, transaction } from './db.ts'
+import { createPool, prepare, quote, restructure, transaction } from './db.ts'
+import { syncGates } from './gates.ts'
 import { explainConnectError, UserError } from './errors.ts'
 import { applyLimit, dropLimits, hiddenTables, limitedTables, openColumns, type Managed } from './limits.ts'
 import { Catalog } from './catalog.ts'
@@ -216,6 +217,7 @@ export class Databases {
     if (row.access) throw new UserError('你的資料庫帳號由管理者設定，不能自行更換。', 409)
     await this.#test(row, credentials)
     await this.#save(id, userId, credentials)
+    await this.#syncGates(id)
     if (!row.owner) return
     // 之後的表格會由新帳號建立，要重新授權，成員才看得到。
     const { pool, schema } = await this.connect(id, userId)
@@ -288,6 +290,9 @@ export class Databases {
   async remove(id: string, userId: string): Promise<string[]> {
     const { owner } = await this.#get(id, userId)
     if (!owner) return this.#removeMember(id, userId)
+    // 移除連線之後沒有人能同意了，不能讓別的程式還被擋著。
+    const { rowCount: gated } = await this.#db.query('delete from tabloom.gates where database_id = $1', [id])
+    if (gated) await this.manager(id).then(({ pool, schema }) => restructure(pool, (tx) => syncGates(tx, this.#db, id, schema)))
     const { rows: keys } = await this.#db.query<{ username: string; user: null }>('select username, null as user from tabloom.keys where database_id = $1', [id])
     const left = await this.#dropRoles(id, userId, [...await this.#managed(id), ...keys])
     await this.#db.query('delete from tabloom.databases where id = $1', [id])
@@ -499,6 +504,13 @@ export class Databases {
     return m
   }
 
+  /** 誰可以同意、哪些人改要同意，都記著資料庫的帳號，換了帳號要重新設定。 */
+  async #syncGates(id: string) {
+    if (!(await this.#db.query('select from tabloom.gates where database_id = $1 limit 1', [id])).rowCount) return
+    const { pool, schema } = await this.manager(id)
+    await restructure(pool, (tx) => syncGates(tx, this.#db, id, schema))
+  }
+
   /** 加入成員或改變權限。access 是 null 時，對方要自己輸入 PostgreSQL 帳號。回傳沒有資格分享的表格。 */
   async share(id: string, ownerId: string, member: { id: string; email: string }, access: Access | null): Promise<Omit<Shared, 'token'>> {
     const target = await this.#owned(id, ownerId)
@@ -516,6 +528,7 @@ export class Databases {
       await this.#db.query('update tabloom.members set access = $3 where database_id = $1 and user_id = $2', [id, member.id, access])
       // 降級後，原本由他調整的表格改由管理者負責。
       if (access !== 'create') await this.#db.query('delete from tabloom.managers where database_id = $1 and user_id = $2', [id, member.id])
+      await this.#syncGates(id)
       return { unshared }
     }
     let restored: string[]
@@ -531,6 +544,7 @@ export class Databases {
         return this.#restore(settings, pool, schema, id, ownerId, { user: member.id, username: credentials.username, email: member.email, access })
       })
       await this.#save(id, member.id, credentials)
+      await this.#syncGates(id)
     } catch (e) {
       await dropRole(pool, credentials.username).catch(() => {})
       throw e

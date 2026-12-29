@@ -1,6 +1,7 @@
 import { emptyConfig, markFilters, type AgreedField, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
+import { readGates, renameGated } from './gates.ts'
 import { outdate } from './past.ts'
 import type { MaskReader } from './masks.ts'
 
@@ -192,6 +193,9 @@ export class Meta {
 
   isMe = (user: string) => user === String(this.#user)
 
+  /** 哪些表格的修改要同意，以及誰可以同意。 */
+  async gates() { return readGates(this.#db, this.#database) }
+
   async fields() {
     const { rows } = await this.#db.query<{ table_name: string; field_name: string } & SavedField>(
       'select table_name, field_name, kind, options from tabloom.fields where database_id = $1 order by id', [this.#database])
@@ -375,7 +379,7 @@ export class Meta {
   }
 
   async forgetTable(table: string) {
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals']) {
       await this.#db.query(`delete from tabloom.${t} where database_id = $1 and table_name = $2`, [this.#database, table])
     }
     await this.#db.query('update tabloom.keys set limits = limits - $2 where database_id = $1 and limits ? $2', [this.#database, table])
@@ -384,7 +388,7 @@ export class Meta {
 
   async renameTable(from: string, to: string) {
     await this.forgetTable(to)
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals']) {
       await this.#db.query(`update tabloom.${t} set table_name = $3 where database_id = $1 and table_name = $2`, [this.#database, from, to])
     }
     await this.#db.query('update tabloom.keys set limits = (limits - $2) || jsonb_build_object($3::text, limits -> $2) where database_id = $1 and limits ? $2', [this.#database, from, to])
@@ -393,6 +397,7 @@ export class Meta {
 
   /** 欄位改名（to 有值）或刪除（to 為 null）後，同步更新檢視裡的引用。 */
   async rewriteViews(table: string, from: string, to: string | null) {
+    await renameGated(this.#db, this.#database, table, from, to)
     await this.#db.query(to === null ? 'delete from tabloom.asks where database_id = $1 and table_name = $2 and field_name = $3 and $4::text is null'
       : 'update tabloom.asks set field_name = $4 where database_id = $1 and table_name = $2 and field_name = $3', [this.#database, table, from, to])
     const swap = <T extends { field: string; than?: { field: string } }>(items: T[]) =>

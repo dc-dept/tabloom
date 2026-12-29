@@ -98,6 +98,8 @@ export type RollupOp = 'sum' | 'avg' | 'min' | 'max'
 export const rollupOps = (f: Field): RollupOp[] => ((isBorrowed(f) && f.live !== 'near') || f.primaryKey ? [] : totalsFor(f.kind).filter((t) => t === 'sum' || t === 'avg' || t === 'min' || t === 'max'))
 /** 內容在別張表，查詢時才取得，不是這張表的欄位。攤開的欄位（cell）雖然可以改，內容也不在這張表。 */
 export const isBorrowed = (f: Field) => !!(f.lookup || f.rollup || f.cell || f.live || f.days)
+/** 可以設定要負責人同意才能改的欄位；算出來與帶出來的跟著原本的那一欄。 */
+export const canGate = (f: Field) => !!f.cell || (!isBorrowed(f) && !f.formula)
 /** 可以從連結對象帶出來的欄位；再往外一層的不行。 */
 export const canLookUp = (f: Field) => !f.primaryKey && !isBorrowed(f) && f.kind !== 'other' && f.kind !== 'masked'
 
@@ -377,6 +379,31 @@ export interface Ask { id: string; field: string; message: string; by: string | 
 export interface AskedOf { table: string; rows: Row[]; sent: string[] }
 /** 看的人說某一筆有錯。label 是 null 表示那一筆已經刪除；keep 表示由我處理。 */
 export interface Report { id: string; table: string; row: string; label: string | null; note: string; by: string | null; at: string; done: string | null; mine: boolean; keep: boolean }
+/** 哪些修改要負責人同意。only 是 null 表示每個人改都要，否則只有這些人；people 是管理者與建立這張表的人以外，可以同意的人。 */
+export interface GateConfig { fields: 'all' | string[]; add: boolean; del: boolean; only: string[] | null; people: string[] }
+/** 對目前這個人來說：holds 表示他改的要先經過同意，approve 表示他可以同意別人改的。who 是可以同意的人。 */
+export interface Gate { fields: string[]; add: boolean; del: boolean; holds: boolean; approve: boolean; who: string[] }
+/** why 是不能同意的原因；always 是一定可以同意的人。 */
+export interface GateMember { id: string; email: string; always: boolean; why: string | null }
+export interface GateSetup { config: GateConfig | null; members: GateMember[]; /** 給其他程式用、能修改的帳號有幾個。 */ accounts: number }
+/** 送出、等負責人同意的修改。不是我送的、我也不能同意的，只看得到是哪幾格，不列出內容（open 是 false）。 */
+export interface Awaiting {
+  id: string; table: string; action: 'edit' | 'add' | 'del'
+  /** 新增的還沒有編號。 */
+  row: string | null
+  label: string | null
+  /** before 是現在的內容；was 是送出當時的，和現在不同時才有。 */
+  edits: (FieldEdit & { was?: CellValue })[]
+  by: string | null; at: string; mine: boolean; approve: boolean; open: boolean
+  /** 要改的那一筆已經刪除。 */
+  gone?: true
+  state: 'waiting' | 'done' | 'refused'; reason: string | null; decider: string | null
+}
+/** 經過同意的修改，紀錄上寫「誰 同意」。 */
+export const AGREED = ' 同意'
+/** 沒有做成的那幾件，以及為什麼。 */
+export interface Decided { done: number; left: { id: string; why: string }[]; followed?: boolean }
+
 export interface AskProgress {
   /** 有幾位要確認。 */
   total: number
@@ -422,6 +449,8 @@ export interface Table {
   check?: TableCheck & { at: string | null; by: string | null; mine: boolean }
   /** 正在請每個人確認自己的資料。 */
   ask?: Ask
+  /** 這張表有些修改要負責人同意才會生效。 */
+  gate?: Gate
   /** 目前的資料庫角色在這張表能做的事。 */
   can: { insert: boolean; update: boolean; delete: boolean; alter: boolean }
   /** 刪除一筆資料後可以復原。 */
@@ -727,6 +756,8 @@ export interface ChangeResult {
   skipped: number
   /** 改了名單上的名稱，用到它的條件也跟著改了。 */
   followed?: boolean
+  /** 有幾件送給負責人，同意之後才會改。 */
+  proposed?: number
 }
 
 export interface PasteResult extends ChangeResult {

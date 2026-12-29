@@ -1,0 +1,121 @@
+import { createHash } from 'node:crypto'
+import pg from 'pg'
+import type { GateConfig } from '../shared/types.ts'
+import { quote, type Db } from './db.ts'
+import { HELD, UserError } from './errors.ts'
+
+// 哪些修改要負責人同意才會生效。由 PostgreSQL 的觸發程序執行，不管是從 tabloom、匯入、個人金鑰，
+// 還是直接連到資料庫，沒有經過同意都寫不進去。tabloom 只是先把這些修改收下來，等同意之後用同意的人的帳號寫入。
+
+export interface GateRow { table: string; config: GateConfig; /** 可以同意的人；username 是他在資料庫的帳號。 */ approvers: { user: string; email: string; username: string | null }[] }
+
+/** 每張表的設定與現在能同意的人：管理者、建立這張表的人，以及指定的人裡看得到整張表、也能修改的。 */
+export async function readGates(settings: Db, database: string): Promise<GateRow[]> {
+  const { rows } = await settings.query<GateRow>(
+    `select g.table_name as table, g.config, coalesce((
+              select json_agg(json_build_object('user', u.id::text, 'email', u.email, 'username', m.username) order by u.id = d.owner_id desc, u.email)
+                from tabloom.members m join tabloom.users u on u.id = m.user_id
+               where m.database_id = d.id and u.active and (u.id = d.owner_id
+                  or exists (select from tabloom.managers x where x.database_id = d.id and x.user_id = u.id and x.table_name = g.table_name)
+                  or (g.config -> 'people' ? u.id::text and m.access is distinct from 'view'
+                      and not exists (select from tabloom.limits l where l.database_id = d.id and l.user_id = u.id and l.table_name = g.table_name)))), '[]') as approvers
+       from tabloom.gates g join tabloom.databases d on d.id = g.database_id where g.database_id = $1 order by g.table_name`, [database])
+  return rows
+}
+
+const NAME = 'tabloom_gate'
+/**
+ * 看的是登入的帳號（session_user），所以刪除別張表連帶清空的、換成別的角色執行的也算。表格的擁有者不受限制。
+ * 用「之後」的觸發程序，別的觸發程序改過的內容與算出來的欄位也看得到。說明裡不寫出內容。
+ */
+const BODY = `
+declare
+  rule jsonb := tg_argv[1]::jsonb;
+  root oid := coalesce(pg_partition_root(tg_relid), tg_relid);
+  listed boolean := rule -> 'roles' ? session_user::text;
+  names text[];
+begin
+  if pg_has_role(session_user, (select relowner from pg_class where oid = root), 'member') then return null; end if;
+  if listed <> (rule ->> 'list' = 'only') then return null; end if;
+  if tg_op = 'UPDATE' and rule -> 'columns' <> 'null'::jsonb then
+    -- 編號與名稱都看：在 tabloom 之外改名，或備份還原後編號不同，都還認得。
+    select array_agg(distinct n) into names from (
+      select a.attname::text as n from pg_attribute a, jsonb_array_elements(rule -> 'columns') c where a.attrelid = root and a.attnum = (c ->> 0)::int
+      union select c ->> 1 from jsonb_array_elements(rule -> 'columns') c) x;
+    if not exists (select from unnest(names) n where to_jsonb(old) -> n is distinct from to_jsonb(new) -> n) then return null; end if;
+  elsif tg_op = 'UPDATE' and to_jsonb(old) is not distinct from to_jsonb(new) then return null;
+  end if;
+  raise exception using errcode = '${HELD}', message = 'tabloom: the change needs approval', table = tg_table_name;
+end`
+
+interface Wanted { table: string; name: string; when: string; each: 'row' | 'statement'; args: [string, string] }
+
+/** 每一個觸發程序該是什麼樣子。連到好幾筆與攤開的欄位存在別的表格，那些表格也要擋。 */
+async function wanted(tx: Db, settings: Db, database: string, schema: string, gates: GateRow[]): Promise<Wanted[]> {
+  if (!gates.length) return []
+  const { rows: columns } = await tx.query<{ table: string; oid: string; name: string; num: number; pk: boolean }>(
+    `select c.relname::text as table, c.oid::text as oid, a.attname::text as name, a.attnum::int as num, coalesce(a.attnum = any(p.conkey), false) as pk
+       from pg_class c join pg_namespace n on n.oid = c.relnamespace join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+       left join pg_constraint p on p.conrelid = c.oid and p.contype = 'p'
+      where n.nspname = $1 and c.relkind in ('r', 'p') and c.relname = any($2)`, [schema, gates.map((g) => g.table)])
+  const { rows: apart } = await settings.query<{ table: string; field: string; at: string }>(
+    `select table_name as table, field_name as field, coalesce(options ->> 'via', options ->> 'table') as at from tabloom.fields where database_id = $1 and kind in ('links', 'cell')`, [database])
+  const { rows: roles } = await settings.query<{ user: string; username: string }>('select user_id::text as user, username from tabloom.members where database_id = $1 and username is not null', [database])
+  return gates.flatMap(({ table, config, approvers }): Wanted[] => {
+    const own = columns.filter((c) => c.table === table)
+    if (!own.length) return []
+    const { fields, add, del, only } = config
+    const gated = (name: string) => fields === 'all' || fields.includes(name)
+    const elsewhere = [...new Set(apart.filter((a) => a.table === table && gated(a.field)).map((a) => a.at))]
+    const free = approvers.flatMap((a) => a.username ?? [])
+    const list = only === null ? { list: 'except', roles: free.sort() }
+      : { list: 'only', roles: roles.filter((r) => only.includes(r.user) && !free.includes(r.username)).map((r) => r.username).sort() }
+    const some = fields === 'all' || fields.length > 0
+    const make = (at: string, columns: [number, string][] | null, ops: string[]): Wanted[] => {
+      const rule = JSON.stringify({ ...list, columns })
+      const one = (name: string, when: string, each: Wanted['each']): Wanted => ({ table: at, name, when, each, args: [createHash('sha256').update(JSON.stringify([BODY, when, each, rule])).digest('hex').slice(0, 16), rule] })
+      // 同一個資料庫可能在 tabloom 裡加入兩次，各自只管自己設定的。
+      const name = `${NAME}_${database}_${own[0]!.oid}`
+      return [...(ops.length ? [one(name, ops.join(' or '), 'row')] : []), ...(ops.includes('delete') ? [one(`${name}_all`, 'truncate', 'statement')] : [])]
+    }
+    // 刪掉再新增一筆就等於改了內容，所以有欄位要同意時，刪除也要；換了編號也會認不得是哪一筆。
+    const ops = [(add || elsewhere.length > 0) && 'insert', some && 'update', (del || some) && 'delete'].filter((o) => typeof o === 'string')
+    return [...make(table, fields === 'all' ? null : own.filter((c) => c.pk || fields.includes(c.name)).map((c) => [c.num, c.name]), ops),
+      ...elsewhere.flatMap((at) => make(at, null, ['insert', 'update', 'delete']))]
+  })
+}
+
+/** 讓資料庫裡的觸發程序和設定一致。tx 要是管理者的帳號；沒有變的不動，才不會鎖住表格。 */
+export async function syncGates(tx: Db, settings: Db, database: string, schema: string) {
+  const gates = await readGates(settings, database)
+  const { rows: now } = await tx.query<{ table: string; name: string; id: string; on: boolean }>(
+    `select c.relname::text as table, t.tgname::text as name, split_part(encode(t.tgargs, 'escape'), '\\000', 1) as id, t.tgenabled = 'O' as on
+       from pg_trigger t join pg_class c on c.oid = t.tgrelid join pg_namespace n on n.oid = c.relnamespace join pg_proc p on p.oid = t.tgfoid
+      where n.nspname = $1 and not c.relispartition and not t.tgisinternal and p.proname = $2 and p.pronamespace = n.oid and starts_with(t.tgname, $3)`, [schema, NAME, `${NAME}_${database}_`])
+  if (!gates.length && !now.length) return
+  const want = await wanted(tx, settings, database, schema, gates)
+  const key = (t: { table: string; name: string }) => JSON.stringify([t.table, t.name])
+  const [have, need] = [new Map(now.map((t) => [key(t), t])), new Map(want.map((t) => [key(t), t]))]
+  const at = quote(schema), run = `${at}.${quote(NAME)}()`
+  if (want.length) {
+    const { rows: [f] } = await tx.query<{ body: string }>(`select p.prosrc as body from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = $1 and p.proname = $2 and p.pronargs = 0`, [schema, NAME])
+    if (f?.body !== BODY) await tx.query(`create or replace function ${run} returns trigger language plpgsql set search_path = pg_catalog, pg_temp as ${pg.escapeLiteral(BODY)}`)
+  }
+  for (const t of now) if (!need.has(key(t))) await tx.query(`drop trigger ${quote(t.name)} on ${at}.${quote(t.table)}`)
+  for (const t of want) {
+    const old = have.get(key(t))
+    if (old?.id === t.args[0] && old.on) continue
+    if (old) await tx.query(`drop trigger ${quote(t.name)} on ${at}.${quote(t.table)}`)
+    await tx.query(`create trigger ${quote(t.name)} after ${t.when} on ${at}.${quote(t.table)} for each ${t.each} execute function ${run.slice(0, -2)}(${t.args.map((a) => pg.escapeLiteral(a)).join(', ')})`)
+      .catch((e: { code?: string }) => { throw e.code === '42501' ? new UserError(`「${t.table}」不是用管理者的資料庫帳號建立的，不能設定要同意才能改。請資料庫管理者處理。`, 403) : e })
+  }
+  // 沒有表格要擋時，不在使用者的資料庫留下東西。
+  if (!want.length && !(await tx.query(`select from pg_trigger t join pg_proc p on p.oid = t.tgfoid join pg_namespace n on n.oid = p.pronamespace where n.nspname = $1 and p.proname = $2 limit 1`, [schema, NAME])).rowCount) await tx.query(`drop function if exists ${run}`)
+}
+
+/** 設定要同意的欄位改名或刪除了。 */
+export async function renameGated(settings: Db, database: string, table: string, from: string, to: string | null) {
+  await settings.query(`update tabloom.gates set config = jsonb_set(config, '{fields}', (select coalesce(jsonb_agg(case when f = $3 then $4::text else f end order by i), '[]')
+      from jsonb_array_elements_text(config -> 'fields') with ordinality x(f, i) where f <> $3 or $4::text is not null))
+    where database_id = $1 and table_name = $2 and jsonb_typeof(config -> 'fields') = 'array' and config -> 'fields' ? $3`, [database, table, from, to])
+}
