@@ -1,4 +1,5 @@
 import { Component, type ReactNode } from 'react'
+import { reload } from './hosted.ts'
 
 interface Props { /** 目前在哪裡；換到別處時再試一次。 */ at: string; children: ReactNode }
 
@@ -13,7 +14,7 @@ export class Boundary extends Component<Props, { failed: boolean }> {
       <div className="empty" role="alert">
         <h1>這個畫面打不開</h1>
         <p>已經存好的資料不受影響。可以重新整理，或先到其他表格；如果一直這樣，請告訴管理 tabloom 的人是在哪個畫面。</p>
-        <button className="primary" onClick={() => location.reload()}>重新整理</button>
+        <button className="primary" onClick={reload}>重新整理</button>
       </div>
     )
   }

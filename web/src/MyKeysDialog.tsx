@@ -6,6 +6,7 @@ import { RemoveButton } from './DatabaseDialogs.tsx'
 import { useAction } from './dialogs.tsx'
 import { textOf } from './RowHistory.tsx'
 import { CODE_NAME } from '../../shared/csv.ts'
+import { hosted } from './hosted.ts'
 import { Dialog, isComposing } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
@@ -38,7 +39,8 @@ export function MyKeysDialog({ database, tables, onReview, onChanged, onClose }:
       setMessage(`已更改「${form.name.trim()}」，馬上生效。`)
     } else {
       const { token } = await account.addMyKey(database.id, form, days)
-      setShown({ key: { ...form, name: form.name.trim() }, token })
+      if (hosted) setMessage(`「${form.name.trim()}」可以用了。平台上的 AI 助理替你做事時，就照這裡勾選的。`)
+      else setShown({ key: { ...form, name: form.name.trim() }, token })
     }
     await load()
   }, stop)
@@ -56,7 +58,7 @@ export function MyKeysDialog({ database, tables, onReview, onChanged, onClose }:
     <Dialog title="讓我的 AI 幫忙" onClose={onClose} wide>
       {!shown && data && (adding || editing || !data.keys.length) && (
         <form onSubmit={(e) => { e.preventDefault(); save.run() }}>
-          <p className="hint">把金鑰交給你的 AI 助理，它就能用你的身分使用「{database.name}」。它看得到、改得到的不會超過你自己。</p>
+          <p className="hint">{hosted ? `平台上的 AI 助理替你做事時，可以使用「${database.name}」裡你在這裡勾選的，不用另外複製金鑰。每個人只有一份，在這裡開放就會取代你以前開放的，其他資料庫的也一樣。` : `把金鑰交給你的 AI 助理，它就能用你的身分使用「${database.name}」。`}它看得到、改得到的不會超過你自己。</p>
           <label>給哪個 AI 用<input autoFocus required maxLength={100} placeholder="例如：我的助理" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
           <fieldset className="rule-kinds">
             <legend>它可以做什麼？</legend>
@@ -74,7 +76,7 @@ export function MyKeysDialog({ database, tables, onReview, onChanged, onClose }:
             </label>
           )}
           <div className="actions">{(editing || adding) && <button type="button" onClick={stop}>取消</button>}
-            <button className="primary" disabled={save.busy || !data || !form.name.trim() || (!form.tables.length && !form.create)}>{editing ? '儲存' : save.busy ? '建立中…' : '建立金鑰'}</button></div>
+            <button className="primary" disabled={save.busy || !data || !form.name.trim() || (!form.tables.length && !form.create)}>{editing ? '儲存' : save.busy ? '建立中…' : hosted ? '開放給 AI' : '建立金鑰'}</button></div>
         </form>
       )}
       {!data && !list.error && <p className="hint">讀取中…</p>}
@@ -104,15 +106,15 @@ export function MyKeysDialog({ database, tables, onReview, onChanged, onClose }:
           </li>
         ) })}
       </ul>
-      {!!data?.keys.length && <h3>我開的金鑰</h3>}
+      {!!data?.keys.length && <h3>{hosted ? '我開放給 AI 的' : '我開的金鑰'}</h3>}
       <ul className="people">
         {data?.keys.map((k) => (
           <li key={k.id}>
             <span className="what">{k.name}<span className="hint">可以{canText(k)}：{k.tables.length ? k.tables.join('、') : '還沒有表格'}<br />{untilText(k)}　{k.usedAt ? `上次使用 ${when.format(new Date(k.usedAt))}` : '還沒用過'}</span></span>
             <button className="link" aria-label={`更改「${k.name}」可以做什麼`} title={k.tables.join('、')} onClick={() => { setShown(null); setMessage(''); setForm({ name: k.name, tables: k.tables, write: k.write, create: k.create }); setEditing(k) }}>更改</button>
-            <RemoveButton label={`更換「${k.name}」的金鑰`} text="換新金鑰" confirm={`舊的馬上失效，新的可以用${lasts(days)}，確定？`} action={async () => {
+            <RemoveButton label={`更換「${k.name}」的金鑰`} text={hosted ? '延長' : '換新金鑰'} confirm={hosted ? `從今天起再用${lasts(days)}，確定？` : `舊的馬上失效，新的可以用${lasts(days)}，確定？`} action={async () => {
               const { token } = await account.renewMyKey(database.id, k.id, days)
-              stop(); setMessage(''); setShown({ key: k, token })
+              stop(); setMessage(hosted ? `「${k.name}」可以繼續用${lasts(days)}。` : ''); if (!hosted) setShown({ key: k, token })
               await load()
             }} />
             <RemoveButton label={`刪除「${k.name}」`} text="刪除" confirm="它會馬上不能用，確定？" action={async () => {
@@ -123,7 +125,7 @@ export function MyKeysDialog({ database, tables, onReview, onChanged, onClose }:
           </li>
         ))}
       </ul>
-      <div className="actions">{!!data?.keys.length && !editing && !adding && <button onClick={() => { setShown(null); setMessage(''); setAdding(true) }}>再開一把</button>}<button onClick={onClose}>關閉</button></div>
+      <div className="actions">{!!data?.keys.length && !editing && !adding && <button onClick={() => { setShown(null); setMessage(''); setAdding(true) }}>{hosted ? '重新開放' : '再開一把'}</button>}<button onClick={onClose}>關閉</button></div>
     </Dialog>
   )
 }

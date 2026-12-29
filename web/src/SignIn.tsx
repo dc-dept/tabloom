@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { Me } from '../../shared/types.ts'
 import { account } from './api.ts'
 import { useAction } from './dialogs.tsx'
+import { hosted, reload } from './hosted.ts'
 import { Logo } from './ui.tsx'
 
 function Card({ title, children }: { title: string; children: ReactNode }) {
@@ -27,16 +28,27 @@ const PROBLEMS: Record<string, string> = {
 // 換一個帳號就可能解決的問題。
 const SWITCHABLE = ['email', 'conflict', 'inactive']
 
+/** 放在平台時由平台登入，這裡不能自己登入，只能請他重新打開。 */
+function Reopen({ problem }: { problem?: string }) {
+  return (
+    <Card title="請重新打開 tabloom">
+      <p>{problem || '登入已經到期。重新整理瀏覽器的頁面，或從平台重新打開 tabloom，就能繼續。'}</p>
+      <button className="primary" onClick={reload}>重新整理</button>
+    </Card>
+  )
+}
+
 /** 可以用公司帳號時，密碼登入收在下面，留給管理員在登入服務故障時使用。 */
 export function Login({ company, problem, onSignedIn }: { company: boolean; problem?: string; onSignedIn: (me: Me | null) => void }) {
+  if (hosted) return <Reopen problem={problem} />
   if (!company) return <Card title="登入"><PasswordLogin onSignedIn={onSignedIn} /></Card>
   // 登入後回到原本要看的地方，例如同事傳來的表單連結。
   const to = problem === undefined ? location.hash.slice(1) : ''
   return (
     <Card title="登入">
       {problem !== undefined && <p className="error" role="alert">{PROBLEMS[problem] ?? PROBLEMS.failed}</p>}
-      <a className="button primary" href={`/api/auth/oidc/login${to && to.length <= 1500 ? `?to=${encodeURIComponent(to)}` : ''}`}>用公司帳號登入</a>
-      {problem !== undefined && SWITCHABLE.includes(problem) && <a href="/api/logout/company">換另一個公司帳號</a>}
+      <a className="button primary" href={`api/auth/oidc/login${to && to.length <= 1500 ? `?to=${encodeURIComponent(to)}` : ''}`}>用公司帳號登入</a>
+      {problem !== undefined && SWITCHABLE.includes(problem) && <a href="api/logout/company">換另一個公司帳號</a>}
       <details>
         <summary>用 tabloom 密碼登入</summary>
         <PasswordLogin onSignedIn={onSignedIn} />

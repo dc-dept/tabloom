@@ -2,6 +2,7 @@ import { createApp } from './app.ts'
 import type { AiOptions } from './ask.ts'
 import { createPool } from './db.ts'
 import type { OidcOptions } from './oidc.ts'
+import { platformFromEnv } from './platform.ts'
 import { setUpTrial } from './trial.ts'
 
 function oidcFromEnv(): OidcOptions | null {
@@ -36,14 +37,21 @@ export async function startFromEnv() {
   }
   const port = Number(process.env.PORT ?? 3000)
   const url = TABLOOM_URL || `http://localhost:${port}`
+  let platform
+  try { platform = platformFromEnv(process.env) } catch (e) { console.error((e as Error).message); process.exit(1) }
+  // 只有平台連得到 tabloom，畫面的網址也和 tabloom 自己看到的不同，不能用猜的。
+  if (platform && (!TABLOOM_URL || oidcFromEnv() || trial)) {
+    console.error('設定 PLATFORM 時一定要有 TABLOOM_URL，而且不能同時使用 OIDC_* 或 TRIAL。')
+    process.exit(1)
+  }
   const pool = createPool({ connectionString: DATABASE_URL })
   const hosts = DATABASE_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean)
   const { app, auth, oidc } = await createApp({
-    pool, secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: aiFromEnv(), hostFile: process.env.HOST_FILE || null,
+    pool, secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: aiFromEnv(), platform, hostFile: process.env.HOST_FILE || null,
     // 試用站只放示範資料，沒有另外設定時不能連到其他資料庫。
     databaseHosts: hosts?.length ? hosts : trial ? [new URL(DATABASE_URL).hostname] : null,
   })
   app.addHook('onClose', () => pool.end())
   if (trial) await setUpTrial({ app, auth }, pool, url, DATABASE_URL)
-  return { app, auth, oidc, pool, port, url }
+  return { app, auth, oidc, platform, pool, port, url }
 }

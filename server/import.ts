@@ -249,9 +249,9 @@ export async function isDistinct(tx: Db, cat: Catalog, table: Table, f: Field, l
 }
 
 /** 編號對不到，但表裡有同名的：多半是換了編號的同一筆，或同名的另一筆。 */
-export async function findNamed(tx: Db, cat: Catalog, table: Table, given: { at: number; text: string }[], taken: string[], most: number): Promise<{ at: number; ids: string[]; name: string }[]> {
-  const f = table.fields.find((x) => x.name === table.labelField)
-  if (f?.kind !== 'text' || !table.primaryKey || !given.length || !await isDistinct(tx, cat, table, f)) return []
+export async function findNamed(tx: Db, cat: Catalog, table: Table, given: { at: number; text: string }[], taken: string[], most: number, /** 名單的代表欄位是證號時，貼上的只有姓名。 */ by = table.labelField, least = 0.9): Promise<{ at: number; ids: string[]; name: string }[]> {
+  const f = table.fields.find((x) => x.name === by)
+  if (f?.kind !== 'text' || !table.primaryKey || !given.length || !await isDistinct(tx, cat, table, f, least)) return []
   const { rows } = await tx.query<{ at: number; ids: string[]; name: string }>(
     `select u.at, (array_agg(r.${quote(table.primaryKey)}::text order by r.${quote(table.primaryKey)}))[1:${most}] as ids, min(r.${quote(f.name)}) as name
        from unnest($1::int[], $2::text[]) as u(at, k) join ${cat.ref(table)} r on btrim(u.k) <> '' and ${sameKey(f, `r.${quote(f.name)}`, 'u.k')}
