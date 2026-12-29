@@ -1190,7 +1190,7 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .narrow button:not(.link) { padding: 2px 10px; border-radius: 99px; font-size: 13px; }
 .narrow button .hint { font-size: 12px; }
 .narrow .picked { display: inline-flex; border-radius: 8px; background: var(--accent-soft); }
-.narrow .picked button { border-color: transparent; background: none; color: var(--accent); } .narrow .picked button + button { padding-left: 4px; }
+.narrow .picked button { border-color: transparent; background: none; color: var(--accent); } .narrow .picked button + button { padding-left: 4px; } .narrow button.picked { border-color: transparent; color: var(--accent); }
 @media (max-width: 760px) { .narrow p:has(b) { flex-wrap: nowrap; overflow-x: auto; } .narrow button { flex: none; } }
 .find-long { max-width: 42em; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .notice .find-tables { margin: 8px 0 0; }

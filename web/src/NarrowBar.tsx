@@ -35,8 +35,9 @@ export function NarrowBar({ table, config: { match, filters, sorts }, search, to
     <section className="narrow" aria-label="縮小範圍">
       {chips.length > 0 && (
         <p><span className="hint">{match === 'any' && filters.length > 1 ? '符合任何一項：' : '現在只看'}</span>
-          {chips.map(({ text, at }) => (
-            <span key={text} className="picked"><button title="改這個條件" onClick={onEdit}>{text}</button><button title="拿掉這個條件" aria-label="拿掉這個條件" onClick={() => onChange(filters.filter((_, i) => !at.includes(i)))}>✕</button></span>
+          {chips.map(({ text, at, fixed }) => (
+            /* 剛改的那幾筆沒有條件可以改，整個都是拿掉。 */
+            fixed ? <button key={text} className="picked" title="拿掉這個條件" onClick={() => onChange(filters.filter((_, i) => !at.includes(i)))}>{text} <span aria-hidden>✕</span></button> : <span key={text} className="picked"><button title="改這個條件" onClick={onEdit}>{text}</button><button title="拿掉這個條件" aria-label="拿掉這個條件" onClick={() => onChange(filters.filter((_, i) => !at.includes(i)))}>✕</button></span>
           ))}
           {sorts[0] && <span className="hint">{sorts.map((s) => { const f = table.fields.find((x) => x.name === s.field); return f && `依「${f.name}」${sortLabel(f.kind, s.desc)}排` }).filter(Boolean).join('，再')}</span>}</p>
       )}
@@ -57,13 +58,13 @@ export function NarrowBar({ table, config: { match, filters, sorts }, search, to
   )
 
   /** 每個條件寫成一句；同一個日期的開始與結束合成一個。 */
-  function pairs(list: Filter[]) {
+  function pairs(list: Filter[]): { text: string; at: number[]; fixed?: true }[] {
     const done = new Set<number>()
     return list.flatMap((f, i) => {
       const field = table.fields.find((x) => x.name === f.field)
       if (done.has(i) || !field || (opNeedsValue(f.op) && !f.value)) return []
       const picked = pickedCount(f, table.fields)
-      if (picked) return [{ text: `剛改的 ${picked.toLocaleString()} 筆`, at: [i] }]
+      if (picked) return [{ text: `剛改的 ${picked.toLocaleString()} 筆`, at: [i], fixed: true }]
       const j = f.op === 'gte' ? list.findIndex((x, k) => k > i && x.field === f.field && x.op === 'lte') : -1
       if (j >= 0) {
         done.add(j)
