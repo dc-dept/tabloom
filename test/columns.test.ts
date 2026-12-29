@@ -126,7 +126,8 @@ test('下載、修改紀錄、最近刪除也看不到原文', async () => {
   for (const path of [url('tables', '員工', 'history'), url('tables', '員工', 'rows', at.A!, 'history'), url('tables', '員工', 'trash'), url('news'), url('tables', '假單', 'rows', at.L!, 'history')]) {
     const { status, text } = await send('GET', path, undefined, 'cview')
     expect(status, path).toBe(200)
-    expect(text, path).not.toMatch(SECRET)
+    // 時間的小數（例如 57.345527）會剛好和內容一樣，所以不看。
+    expect(text.replace(/T\d\d:\d\d:\d\d\.\d+/g, ''), path).not.toMatch(SECRET)
     expect(text, path).not.toMatch(/手機|薪資/)
   }
 })

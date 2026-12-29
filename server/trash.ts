@@ -4,7 +4,7 @@ import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { conditionOf } from './limits.ts'
-import { getRows, saveCells } from './rows.ts'
+import { codeField, getRows, saveCells } from './rows.ts'
 import { Secrets } from './secrets.ts'
 
 const DAYS = 7
@@ -127,6 +127,22 @@ export class Trash {
   }
 
   async list(target: Db, cat: Catalog, table: Table, owner: Owner, email: string): Promise<DeletedRow[]> {
+    return (await this.#visible(target, cat, table, owner, email)).map((k) => k.row)
+  }
+
+  /** 看得到的那幾筆原本叫什麼，用編號查。名稱取自現在看得到的欄位，因為保留的名稱可能是現在看不到的那一欄。 */
+  async names(target: Db, cat: Catalog, table: Table, owner: Owner, email: string): Promise<Map<string, string | null>> {
+    const kept = await this.#visible(target, cat, table, owner, email)
+    if (!kept.length) return new Map()
+    const now = new Map([...await columnNames(target, cat.ref(table))].map(([attnum, name]) => [name, attnum]))
+    const shown = [codeField(table)?.name, table.labelField].map((name) => (name ? now.get(name) : undefined)), pk = now.get(table.primaryKey!)
+    return new Map(kept.toReversed().map(({ payload: { row, columns } }) => {
+      const values = JSON.parse(row), read = (attnum: number | undefined) => values[columns.find((c) => c.attnum === attnum)?.name ?? ''] ?? null
+      return [String(read(pk)), shown.map(read).filter(Boolean).join(' ') || null]
+    }))
+  }
+
+  async #visible(target: Db, cat: Catalog, table: Table, owner: Owner, email: string): Promise<{ payload: Payload; row: DeletedRow }[]> {
     // 有欄位看不到的人不能復原；存下來的名稱是刪除當時的，可能是現在看不到的那一欄。
     if (table.partial) return []
     const { rows } = await this.#db.query<{ id: string; payload: Buffer; deleted_at: string; user_id: string; email: string }>(
@@ -137,7 +153,7 @@ export class Trash {
       const payload = this.#open(r.payload, { ...owner, user: r.user_id })
       return payload ? [{ payload, row: { id: r.id, label: payload.label, deletedAt: r.deleted_at, ...(r.user_id !== String(owner.user) && { by: r.email }) } }] : []
     })
-    if (!kept.length || !table.limit?.filters.length) return kept.map((k) => k.row)
+    if (!kept.length || !table.limit?.filters.length) return kept
     // 刪除之後才受到限制的人，只列出現在還看得到的。
     const maps = nameMaps(kept.map((k) => k.payload), await columnNames(target, cat.ref(table)))
     const [u, r] = [table.name === 'u' ? 'v' : 'u', quote(table.name)]
@@ -145,7 +161,7 @@ export class Trash {
       `select ${u}.n from unnest($1::text[], $2::text[]) with ordinality as ${u}(old, map, n), lateral ${populate(cat, table, u)} as ${r} where ${conditionOf(cat, table, table.limit, email)}`,
       [kept.map((k) => k.payload.row), maps])
     const visible = new Set(seen.map((x) => Number(x.n) - 1))
-    return kept.flatMap((k, i) => (visible.has(i) ? [k.row] : []))
+    return kept.flatMap((k, i) => (visible.has(i) ? [k] : []))
   }
 
   /** 復原資料並回傳主鍵與當時刪除的時間；交易完成後要用 forget 清掉保留的那一份。 */

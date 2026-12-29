@@ -19,6 +19,8 @@ export interface RpcBody {
 
 /** 沒有列出來的功能，硬要呼叫時。 */
 export const NOT_ALLOWED = '這把金鑰不能做這件事。要開放的話，請本人在 tabloom 的「我的 AI 金鑰」勾選。'
+/** 共用的金鑰開放的是現在的內容，以前的內容可能是後來才改掉的。 */
+export const NO_HISTORY = '共用的金鑰只能查現在的內容，查不到以前改過什麼。要查的話，請用本人在 tabloom「讓我的 AI 幫忙」開的金鑰，或在那張表的「最近改了什麼」看。'
 
 type Reply = { status: number; body?: object }
 /** 檢查參數，不符合時回傳原因。 */
@@ -71,7 +73,7 @@ export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, caller: C
       if (!modern) break
       return done({ supportedVersions: [...MODERN, ...LEGACY], capabilities, instructions: guideFor(caller.can) }, cachedFor(caller))
     case 'tools/list':
-      return done({ tools: toolsFor(caller.can).map(({ run: _, accepts: __, needs, ...t }) => ({ ...t, annotations: { readOnlyHint: !needs, ...(needs && { destructiveHint: t.name === 'update_rows' }), openWorldHint: false } })) }, cachedFor(caller))
+      return done({ tools: toolsFor(caller.can).map(({ run: _, accepts: __, needs, ...t }) => ({ ...t, annotations: { readOnlyHint: !needs || needs === 'history', ...(needs && needs !== 'history' && { destructiveHint: t.name === 'update_rows' }), openWorldHint: false } })) }, cachedFor(caller))
     case 'tools/call': {
       const tool = TOOLS.find((t) => t.name === params.name)
       if (!tool) return fail(modern ? 400 : 200, -32602, `Unknown tool: ${String(params.name)}`, undefined, '沒有這個功能，請改用清單上的工具。')
@@ -81,7 +83,7 @@ export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, caller: C
         const detail = failure?.(status, message)
         return done({ content: [{ type: 'text', text: detail ? JSON.stringify(detail) : message }], ...(detail && { structuredContent: detail }), isError: true })
       }
-      if (tool.needs && !caller.can[tool.needs]) return refuse(NOT_ALLOWED, 403)
+      if (tool.needs && !caller.can[tool.needs]) return refuse(tool.needs === 'history' ? NO_HISTORY : NOT_ALLOWED, 403)
       const wrong = check(tool.accepts ?? tool.inputSchema, args)
       if (wrong) return refuse(`參數不正確：${wrong}`)
       try {
