@@ -246,7 +246,7 @@ export const MESS = {
   strike: (name: string, row: number): Mess => (s) => { mark(s, name, row, { strike: true }); said(s, '劃掉') },
   link: (name: string, row: number, link: string): Mess => (s) => { mark(s, name, row, { link }); beside(s, name, row, '連結', link) },
   images: (n: number): Mess => (s) => { s.images = n; said(s, '圖片') },
-  hideRows: (...rows: number[]): Mess => (s) => { s.hiddenRows.push(...rows.map((r) => s.top + r)); said(s, '隱藏') },
+  hideRows: (...rows: number[]): Mess => (s) => { s.hiddenRows.push(...rows.map((r) => s.top + r)); said(s, '隱藏'); s.want.header.push('原本隱藏'); s.want.kinds.push('checkbox'); s.want.rows.forEach((r, i) => r.push(rows.includes(i) ? 'true' : null)) },
   hideColumn: (name: string): Mess => (s) => { s.hiddenColumns.push(column(s, name)); said(s, '隱藏') },
   /** 用別的東西改。 */
   custom: (change: (s: Sheet) => void): Mess => change,

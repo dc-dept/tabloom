@@ -265,8 +265,8 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
             )}
             {checked?.existing && (
               <div className="notice warn" role="status">
-                <strong>檔案裡有 {checked.existing.count.toLocaleString()} 筆的「{checked.existing.field}」已經在表格裡。</strong>直接匯入會變成兩份。
-                <div className="inline"><button type="button" className="primary" disabled={busy} onClick={() => check.run(checked.existing!.field)}>更新原有的資料</button></div>
+                <strong>檔案裡有 {checked.existing.count.toLocaleString()} 筆{checked.existing.field ? `的「${checked.existing.field}」` : '，整筆的內容都'}已經在表格裡。</strong>直接匯入會變成兩份。{!checked.existing.field && '檔案裡沒有一欄是每一筆都不同的，認不出要更新哪一筆。'}
+                {checked.existing.field && <div className="inline"><button type="button" className="primary" disabled={busy} onClick={() => check.run(checked.existing!.field!)}>更新原有的資料</button></div>}
               </div>
             )}
             {match && table && (
