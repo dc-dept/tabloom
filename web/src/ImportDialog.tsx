@@ -145,6 +145,8 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
     const count = targets[i] === SKIP ? file.rows.filter((r) => r[i]).length : 0
     return count && !table.fields.some((f) => f.readonly && f.name === h.trim()) ? [{ i, name: h.trim() || `第 ${i + 1} 欄`, count }] : []
   }) : []
+  /** 檔案裡有、但內容對這個人遮住的欄位。 */
+  const covered = table && file ? table.fields.filter((f) => f.kind === 'masked' && file.header.some((h, i) => h.trim() === f.name && file.rows.some((r) => r[i]))) : []
   const addable = table?.can.alter ? left.filter((l) => !UNNAMED.test(file!.header[l.i]!) && !table.fields.some((f) => f.name === l.name)) : []
   const adding = useAction(async () => {
     const next = [...targets]
@@ -252,6 +254,7 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
               </div>
             )}
             {duplicate && <p className="error" role="alert">有兩欄匯入到同一個欄位，請只保留一欄。</p>}
+            {covered.length > 0 && <div className="notice warn" role="status"><strong>檔案裡的{covered.map((f) => `「${f.name}」`).join('、')}不會放進去</strong>，因為內容遮住了，你不能修改。</div>}
             {left.length > 0 && (
               <div className="notice warn" role="status">
                 <strong>檔案裡的{left.slice(0, 5).map((l) => `「${l.name}」`).join('、')}{left.length > 5 && `等 ${left.length} 欄`}不會放進去</strong>，因為還沒有選要放到「{table!.name}」的哪一欄。

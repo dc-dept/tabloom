@@ -55,6 +55,8 @@ interface Props {
   /** 把還差的補進已繳的那一欄。 */
   onSettle: (row: Row) => void
   onClear: (rows: Row[], fields: Field[]) => void
+  /** 想改不能改的那一欄時，說出原因。 */
+  onFixed: (field: Field) => void
   onPaste: (row: number, column: number, cells: string[][]) => void
   /** 貼上時對不到、還沒放進來的內容，依「編號\n欄位」。 */
   unplaced?: ReadonlyMap<string, string>
@@ -113,7 +115,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onSettle, onClear, onPaste, unplaced, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onDeleteField, onSort, onReplace, onPart, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
+export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onSettle, onClear, onFixed, onPaste, unplaced, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onDeleteField, onSort, onReplace, onPart, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
   const { rows } = page
   const { db, tables } = useContext(LinkedTables)
   /** 挑好的那一筆可以直接打開；看不到的表格不行。 */
@@ -280,11 +282,22 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
   const startEdit = (at: Pos, replace = false) => {
     const row = rows[at.r], field = fields[at.c]!
     // 不能改的格子，就打開整筆看完整內容。
-    if (field.readonly || !(row ? canEdit : canAppend)) { if (row && !replace) onOpen(row); return }
+    if (field.readonly || !(row ? canEdit : canAppend)) {
+      if (replace && field.readonly) onFixed(field)
+      else if (row && !replace) onOpen(row)
+      return
+    }
     if (field.kind === 'checkbox') return save(at, row, row?.values[field.name] !== true)
     // 選單保留原本的值，只打字搜尋而沒有挑選時才不會被清掉。
     const keep = !replace || ['select', 'multi', 'person', 'link', 'links'].includes(field.kind)
     setEdit({ ...at, row, value: keep ? row?.values[field.name] ?? null : '', label: row?.labels[field.name] })
+  }
+
+  /** 清除選到的格子；全都不能改時說出原因，不要沒有反應。 */
+  const wipe = (picked: Row[], columns: Field[]) => {
+    const open = columns.filter((f) => !f.readonly)
+    if (open.length) onClear(picked, open)
+    else if (picked.length && columns.length) onFixed(columns.find((f) => f.kind === 'masked') ?? columns[0]!)
   }
 
   /** 打字挑選時按 Tab：選好以後往哪邊移。 */
@@ -341,7 +354,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
         return field.kind === 'checkbox' ? startEdit(pos) : onOpen(rows[pos.r]!)
       case 'Delete': case 'Backspace':
         e.preventDefault()
-        if (canEdit) onClear(rows.slice(range!.r1, range!.r2 + 1), fields.slice(range!.c1, range!.c2 + 1).filter((f) => !f.readonly))
+        if (canEdit) wipe(rows.slice(range!.r1, range!.r2 + 1), fields.slice(range!.c1, range!.c2 + 1))
         return
       case 'a': if (e.ctrlKey || e.metaKey) {
         e.preventDefault()
@@ -359,7 +372,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
     e.preventDefault()
     const picked = rows.slice(range.r1, range.r2 + 1), columns = fields.slice(range.c1, range.c2 + 1)
     e.clipboardData.setData('text/plain', toTsv(picked.map((row) => columns.map((f) => copyText(f, row)))))
-    if (cut && canEdit) onClear(picked, columns.filter((f) => !f.readonly))
+    if (cut && canEdit) wipe(picked, columns)
   }
 
   const onPasteCells = (e: ClipboardEvent) => {

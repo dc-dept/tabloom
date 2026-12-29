@@ -94,6 +94,10 @@ export const copyText = (field: Field, row: Row) =>
   field.kind === 'checkbox' ? (row.values[field.name] === true ? 'TRUE' : 'FALSE')
     : field.kind === 'number' ? String(row.values[field.name] ?? '') : display({ ...field, look: undefined }, row)
 
+/** 這一欄為什麼不能改；內容遮住的和自動算的，原因不一樣。 */
+export const whyFixed = (f: Field) =>
+  f.kind === 'masked' ? `「${f.name}」的內容遮住了，你不能修改` : `「${f.name}」是自動產生的，不能直接改`
+
 /** timestamptz 轉成 <input type="datetime-local"> 要的本地時間。 */
 export function toLocalInput(v: CellValue): string {
   const d = new Date(String(v ?? ''))
