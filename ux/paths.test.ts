@@ -2926,13 +2926,14 @@ test('校驗完按「做好了」，照每一台自己的週期排下一次；�
     await page.getByRole('button', { name: '看整張表最近改了什麼，一次改回' }).waitFor()
     await page.getByRole('button', { name: '這 2 項一起改回' }).click()
     await page.getByText('改回原本的內容').waitFor()
-    await expect.poll(() => page.locator('.history li').count()).toBe(2)
+    // 匯入、排下一次、改回，一共三次。
+    await expect.poll(() => page.locator('.history li').count()).toBe(3)
     await shot('history')
     // 按之前就看得到會退掉哪一步，按完說得出退了什麼，也能反悔。
     expect(await page.locator('[data-guide=undo]').getAttribute('title')).toContain('1 筆的「上次校驗日」「下次校驗日」改回原本的內容')
     await page.locator('[data-guide=undo]').click()
     await page.getByText('已復原：1 筆的').waitFor()
-    await expect.poll(() => page.locator('.history li').count()).toBe(3)
+    await expect.poll(() => page.locator('.history li').count()).toBe(4)
     await shot('undone')
     await page.getByRole('button', { name: '不要復原' }).waitFor()
     await expect.poll(() => world.pool.query(`select "下次校驗日"::text d from public."儀器校驗" order by id limit 3`).then((r) => r.rows[2].d)).toBe('2027-12-28')
