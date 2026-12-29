@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { Freshness } from '../../shared/types.ts'
-import { useApi } from './api.ts'
+import { useApi, type DatabaseApi } from './api.ts'
 
 /** 想馬上看有沒有新內容時發出，例如再按一次正在看的表格。 */
 export const LOOK_AGAIN = 'tabloom:look-again'
@@ -22,8 +22,8 @@ export function isOccupied() {
  * shape 表示欄位等結構變了。沒連上就等下一次，不打擾使用者。
  * read 是畫面上一次重新讀的時候（版本與表格）：那時已經是最新的，自己剛改的不能當成別人改的。
  */
-export function useFresh(tables: string[], onChange: (what: keyof Freshness) => void, read: { version?: number; table?: unknown } = {}) {
-  const api = useApi()
+export function useFresh(tables: string[], onChange: (what: keyof Freshness) => void, read: { version?: number; table?: unknown } = {}, given?: DatabaseApi | null) {
+  const near = useApi(), api = given ?? near
   const latest = useRef(onChange)
   latest.current = onChange
   const catchUp = useRef((_: keyof Freshness) => {})

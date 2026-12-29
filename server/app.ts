@@ -7,7 +7,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { periodRange, type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
-import type { PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week } from '../shared/types.ts'
+import type { SavedQuestion, PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect, MAX_LINKS_BACK, MAX_LINKS_IN_ROW, hintFor, namesIn, reconnectField } from './connect.ts'
 import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
@@ -1645,6 +1645,17 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const { target, cat } = await load(req)
       return ask(target, cat, req.body, viewer(req, req.body.clock), ai)
     })
+
+  // 常問的問題，只有本人看得到。
+  app.get<Params>('/api/databases/:db/questions', async (req) => {
+    const { target, cat } = await load(req)
+    return prefs.questions(target, cat, owner(req))
+  })
+  app.put<Params & { Body: SavedQuestion & { on: boolean } }>('/api/databases/:db/questions', { schema: { body: object({ table: name, text: { type: 'string', minLength: 1, maxLength: 500 }, on: { type: 'boolean' } }, ['table', 'text', 'on']) } }, async (req) => {
+    const { target, cat } = await load(req)
+    await prefs.keepQuestion(await tableOid(target, cat, cat.table(req.body.table)), owner(req), req.body.text, req.body.on)
+    return {}
+  })
 
   app.post<Params & { Body: Clock }>('/api/databases/:db/reminders', { schema: { body: clock } }, async (req) => {
     const { target, cat } = await load(req)

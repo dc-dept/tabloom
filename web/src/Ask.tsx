@@ -4,6 +4,7 @@ import { useApi } from './api.ts'
 import { calcText, canShow, filterText, groupText, havingText, readingText, takeText, valueText } from './askText.ts'
 import { daysLeft, display, personName, rowTitle } from './format.ts'
 import { Cell } from './Grid.tsx'
+import { KeepQuestion, Questions } from './Home.tsx'
 
 /** 超過這麼多天沒有確認，就提醒先問過負責的人。 */
 const STALE = 90
@@ -25,11 +26,13 @@ const planOf = ({ match, filters, sorts, take, calc, versus }: Answer): AskPlan 
 
 /** 用一句話問資料。列出來的都是表格裡真的有的，並說明是怎麼理解問題的。 */
 export function Ask({ start, onMyAi, hidden, tables, onClose, onOpen, onShow }: {
-  /** 從別的地方帶著問題過來。 */ start?: { text: string }; /** 讓自己的 AI 也能用。 */ onMyAi: () => void; hidden: boolean; tables: Table[]; onClose: () => void; onOpen: (table: string, id: string) => void; onShow: (table: string, condition: Condition) => void
+  /** 從別的地方帶著問題過來。 */ start?: { text: string; table?: string }; /** 讓自己的 AI 也能用。 */ onMyAi: () => void; hidden: boolean; tables: Table[]; onClose: () => void; onOpen: (table: string, id: string) => void; onShow: (table: string, condition: Condition) => void
 }) {
   const api = useApi()
   const [text, setText] = useState('')
   const [asked, setAsked] = useState('')
+  /** 改過條件或讀法；這時存問題，下次的答案會和現在看到的不一樣。 */
+  const [changed, setChanged] = useState(false)
   const [answer, setAnswer] = useState<Answer | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -41,6 +44,7 @@ export function Ask({ start, onMyAi, hidden, tables, onClose, onOpen, onShow }: 
       // 拿掉條件後，原本沒看懂的內容仍然沒有用到。
       setAnswer(plan && answer ? { ...next, unsure: answer.unsure.filter((u) => u !== used), aside: answer.aside, maybe: answer.maybe.filter((m) => m.word !== used), by: answer.by } : next)
       setAsked(question)
+      setChanged(!!plan && limit === undefined || !!plan && changed)
     } catch (e) {
       setAnswer(null)
       setError((e as Error).message)
@@ -54,10 +58,11 @@ export function Ask({ start, onMyAi, hidden, tables, onClose, onOpen, onShow }: 
     try {
       const { table: name, unsure, ...plan } = other
       setAnswer({ ...await api.ask(asked, name, plan), unsure, by: answer.by, other: { ...planOf(answer), table: answer.table, unsure: answer.unsure } })
+      setChanged(!changed)
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
   const ask = (question: string, table?: string) => { setText(question); void run(question, table) }
-  useEffect(() => { if (start) ask(start.text) }, [start])
+  useEffect(() => { if (start) ask(start.text, start.table) }, [start])
   const submit = (e: FormEvent) => { e.preventDefault(); if (text.trim() && !busy) ask(text.trim()) }
   const table = tables.find((t) => t.name === answer?.table)
 
@@ -73,10 +78,12 @@ export function Ask({ start, onMyAi, hidden, tables, onClose, onOpen, onShow }: 
       </header>
       <div className="ask-body" aria-live="polite" aria-busy={busy}>
         {error && <p className="error" role="alert">{error}</p>}
+        {!answer && !error && !busy && <Questions tables={tables} onAsk={(q) => ask(q.text, q.table)} />}
         {!answer && !error && examples(tables).length > 0 && (
           <div className="ask-examples"><p className="hint">可以這樣問：</p>{examples(tables).map((q) => <button key={q} onClick={() => ask(q)}>{q}</button>)}</div>
         )}
         {!answer && !error && <p className="hint">平常就在用 AI 助理的話，也可以讓它直接查這裡、幫你改資料：<button className="link" onClick={onMyAi}>讓我的 AI 幫忙</button></p>}
+        {answer && table && !busy && !changed && !answer.which && (answer.filters.length > 0 || !!answer.calc || !!answer.versus) && <p><KeepQuestion question={{ text: asked, table: table.name }} /></p>}
         {answer && <Result answer={answer} table={table} tables={tables} onTable={(name) => ask(asked, name)} onOther={() => void swap()}
           onCondition={(filters, used) => void run(asked, table!.name, { ...planOf(answer), filters }, used)} onMore={() => void run(asked, table!.name, planOf(answer), undefined, 500)} onOpen={onOpen} onShow={onShow} />}
       </div>

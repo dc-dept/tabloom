@@ -117,6 +117,10 @@ export async function walk(world: World, browser: Browser, phone: boolean, each:
   }
   const close = async () => { await page.keyboard.press('Escape'); await page.locator('dialog[open]').waitFor({ state: 'detached' }).catch(() => {}) }
 
+  if (phone) await page.getByRole('button', { name: '關閉清單' }).click()
+  await page.goto(`${world.origin}/#`)
+  await page.locator('.home').waitFor()
+  await look('首頁')
   await side('專案')
   await page.locator('main').getByText('展場佈置 1').first().waitFor()
   await look('表格')

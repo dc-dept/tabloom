@@ -135,17 +135,33 @@ test('釘選只有本人看得到，內容用本人的權限現讀', async () =>
   expect((await shelf(reader)).pins).toEqual([])
 })
 
+test('常問的問題只有本人看得到，改了表名還在，最多二十個', async () => {
+  const at = `/databases/${db}/questions`
+  const keep = (text: string, on = true, table = '設備') => send('PUT', at, { table, text, on }, reader)
+  expect((await keep('報廢: 的有哪些')).status).toBe(200)
+  expect((await keep('報廢: 的有哪些')).status).toBe(200)
+  expect(await call('GET', at, undefined, reader)).toEqual([{ table: '設備', text: '報廢: 的有哪些' }])
+  expect(await call('GET', at, undefined, editor)).toEqual([])
+  expect((await keep('x', true, '沒有')).status).toBe(404)
+  for (let i = 1; i < 20; i++) expect((await keep(`第 ${i} 題`)).status).toBe(200)
+  expect((await keep('第 20 題')).body.error).toContain('最多存 20 個')
+  expect((await keep('第 1 題')).status).toBe(200)
+  for (let i = 1; i < 20; i++) await keep(`第 ${i} 題`, false)
+  await keep('報廢: 的有哪些', false)
+  expect(await call('GET', at, undefined, reader)).toEqual([])
+})
+
 test('每張表停在哪個畫面跟著帳號，改了表名還在，別人看不到', async () => {
   const last = async (cookie = reader) => (await call<DatabaseContents>('GET', `/databases/${db}/tables`, undefined, cookie)).last
   const at = `/databases/${db}/tables`
   await call('POST', at, { name: '停在哪裡', fields: [{ name: '編號', kind: 'text' }] })
   const see = (view: string | null, table = '停在哪裡') => send('PUT', `${at}/${table}/last`, { view }, reader)
   for (const view of ['11', '12', '11', null]) expect((await see(view)).status).toBe(200)
-  expect(await last()).toEqual({ 停在哪裡: { view: null, seen: ['12', '11'] } })
+  expect(await last()).toEqual({ 停在哪裡: { view: null, seen: ['12', '11'], at: expect.any(String) } })
   expect(await last(editor)).toEqual({})
   await pool.query(`alter table ${SCHEMA}.停在哪裡 rename to 停在這裡`)
   await see('12', '停在這裡')
-  expect(await last()).toEqual({ 停在這裡: { view: '12', seen: ['11', '12'] } })
+  expect(await last()).toEqual({ 停在這裡: { view: '12', seen: ['11', '12'], at: expect.any(String) } })
   expect((await see('x', '停在這裡')).status).toBe(400)
   expect((await see(null, '沒有')).status).toBe(404)
   await pool.query(`drop table ${SCHEMA}.停在這裡`)

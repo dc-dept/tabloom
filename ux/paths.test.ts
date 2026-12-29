@@ -387,6 +387,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await mei.goto(await p.page.getByLabel('設定連結').inputValue())
     await mei.getByLabel(/^密碼/).fill('mei-password-1')
     await mei.getByRole('button', { name: '完成並登入' }).click()
+    await mei.locator('.home-tables').getByText('客戶').click()
     await mei.getByRole('gridcell', { name: '山海精機' }).waitFor()
     if (process.env.SHOT) await mei.screenshot({ path: `${process.env.SHOT}-mei.png` })
     expect(await mei.getByText('新增一筆').count()).toBe(0)
@@ -1807,10 +1808,10 @@ for (const as of ['view', 'edit', undefined] as const) {
             expect(await guide.locator('li').first().isVisible()).toBe(true)
             if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-point-${as ?? 'owner'}${phone ? '-phone' : ''}-${i}.png` })
           } else {
-            const opened = page.locator('dialog[open], .paste, .relations, .ask:not([hidden]), .find, .todo')
+            const opened = page.locator('dialog[open], .paste, .relations, .ask:not([hidden]), .find:not(.home), .todo')
             await opened.first().waitFor()
             // 找所有表格是一整頁，沒有要關的東西；畫面上的字換了就是打開了。
-            if (await page.locator('.find, .todo').count()) { await page.goBack(); await opened.first().waitFor({ state: 'detached' }); continue }
+            if (await page.locator('.find:not(.home), .todo').count()) { await page.goBack(); await opened.first().waitFor({ state: 'detached' }); continue }
             if (await page.locator('dialog[open]').count()) await page.keyboard.press('Escape')
             else await page.getByRole('button', { name: /^(取消|關閉|關閉問問看)$/ }).click()
             await opened.first().waitFor({ state: 'detached' })
@@ -2330,7 +2331,7 @@ test('手機上可以就地新增選項、一按填今天，新增的被篩選�
   const page = await world.open(browser, { phone: true })
   try {
     page.setDefaultTimeout(5000)
-    await page.getByText('滅火器', { exact: true }).click()
+    await page.locator('.sidebar').getByText('滅火器', { exact: true }).click()
     await page.getByRole('button', { name: '滅火器 02' }).click()
     const panel = page.locator('.panel')
     await panel.getByLabel('狀態').click()
@@ -4760,7 +4761,6 @@ test('單筆資料填到一半：關掉、上一頁、重新整理、換一筆�
         await panel.getByText('還沒儲存的內容').waitFor()
         expect(await text.inputValue()).toBe('寫了很長的說明')
       }
-      await page.goto(page.url())
       await page.locator('.sidebar').getByText('設備', { exact: true }).click()
       await open('甲')
       await text.fill('寫了很長的說明')
@@ -4770,6 +4770,7 @@ test('單筆資料填到一半：關掉、上一頁、重新整理、換一筆�
       await page.reload()
       await back()
       await page.goBack()
+      if (await page.locator('.home').count() && phone) await page.getByRole('button', { name: '☰ 所有表格' }).click()
       if (!(await page.getByText('「甲」有還沒儲存的內容').count())) await page.locator('.sidebar').getByText('設備', { exact: true }).click()
       await back()
       if (!phone) {
@@ -6782,4 +6783,54 @@ test('把有人看不到的名稱加到別張表時，先說誰會看到，確�
     await go.click()
     await page.getByText('以後這一欄從「名簿」挑選。新加了 1 筆').waitFor()
   } finally { await world.close() }
+})
+
+test('一打開就是首頁：要做的事、常用的表和常問的問題，換一台電腦也一樣', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/tables/專案/views', { name: '快截止的專案', config: { match: 'all', remind: true, filters: [{ field: '截止日', op: 'within', value: '60' }], sorts: [], hidden: [] } })
+  const page = await world.open(browser, { home: true })
+  let another: Page | undefined, phone: Page | undefined
+  try {
+    page.setDefaultTimeout(5000)
+    const home = page.getByRole('region', { name: '首頁', exact: true })
+    // 還沒打開過任何表時，先列出有哪些表。
+    await home.getByRole('region', { name: '表格', exact: true }).getByRole('button', { name: /客戶/ }).click()
+    await page.locator('.grid').waitFor()
+    await page.locator('.sidebar').getByRole('button', { name: '首頁' }).click()
+    await home.getByRole('region', { name: '常用的表' }).getByRole('button', { name: /客戶/ }).waitFor()
+    // 要做的事按了就去。
+    await home.getByRole('region', { name: '要你做的' }).getByRole('button', { name: /快截止的專案/ }).click()
+    await page.getByRole('heading', { name: '專案' }).waitFor()
+    // 存一個常問的問題。
+    await page.locator('.sidebar').getByRole('button', { name: '問問看' }).click()
+    await page.getByLabel('想問什麼').fill('進行中的專案有哪些')
+    await page.getByRole('button', { name: '問', exact: true }).click()
+    await page.getByRole('button', { name: '☆ 常問這題，存起來' }).click()
+    await page.getByRole('button', { name: '★ 已存成常問的' }).waitFor()
+    // 改過條件以後，存的和看到的會不一樣，所以不能存。
+    await page.locator('.ask-filter').first().click()
+    await page.getByRole('button', { name: /常問/ }).waitFor({ state: 'detached' })
+    await page.locator('.sidebar').getByRole('button', { name: '首頁' }).click()
+    await home.getByRole('region', { name: '常問的問題' }).getByRole('button', { name: /進行中的專案有哪些/ }).first().waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-home.png` })
+
+    another = await world.open(browser, { like: page, home: true })
+    another.setDefaultTimeout(5000)
+    await another.getByRole('region', { name: '常用的表' }).getByRole('button').first().waitFor()
+    await another.getByRole('button', { name: /^進行中的專案有哪些/ }).click()
+    await another.getByRole('heading', { name: /找到 \d+ 筆/ }).waitFor()
+    await another.locator('.sidebar').getByRole('button', { name: '首頁' }).click()
+    await another.getByRole('button', { name: '不再列出「進行中的專案有哪些」' }).click()
+    await another.getByRole('region', { name: '常問的問題' }).waitFor({ state: 'detached' })
+    await another.getByLabel('在每一張表裡找').fill('山海')
+    await another.keyboard.press('Enter')
+    await another.locator('.find-row a', { hasText: '山海精機' }).first().waitFor()
+
+    phone = await world.open(browser, { like: page, home: true, phone: true })
+    await phone.getByRole('region', { name: '常用的表' }).waitFor()
+    if (process.env.SHOT) await phone.screenshot({ path: `${process.env.SHOT}-home-phone.png` })
+  } finally {
+    for (const p of [page, another, phone]) await p?.context().close()
+    await world.close()
+  }
 })
