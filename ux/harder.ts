@@ -204,6 +204,8 @@ const dutyMost = [...guards, '范詠廷'].map((g) => [g, dutyAfter.filter((d) =>
 const quoteItems = ['會議椅', '白板', '投影機', '飲水機', '碎紙機', '置物櫃']
 const quoteShops = ['禾豐家具', '百利事務', '正揚設備', '大成商行']
 const bids = quoteItems.flatMap((item, i) => quoteShops.flatMap((shop, j) => ((i + j) % 5 === 4 ? [] : [[item, shop, String([1450, 2380, 18900, 7600, 4200, 3150][i]! + ((i * 7 + j * 11) % 9 - 4) * [45, 60, 700, 210, 130, 90][i]!), String([7, 14, 21, 10][(i + j * 3) % 4]!), '']])))
+// 三種東西最便宜的那家交期太長，沒先看交期就會選錯。
+for (const n of [0, 2, 4].map((i) => quoteItems[i]!)) { const own = bids.filter((q) => q[0] === n), late = own.find((q) => Number(q[3]) > 14); if (late) late[2] = String(Math.min(...own.map((q) => Number(q[2]))) - 50) }
 const quoteQty = Object.fromEntries(quoteItems.map((n, i) => [n, [24, 3, 2, 4, 2, 10][i]!]))
 /** 交期 14 天內、最便宜的那一家。 */
 const chosen = quoteItems.map((n) => bids.filter((q) => q[0] === n && Number(q[3]) <= 14).sort((a, b) => Number(a[2]) - Number(b[2]))[0]!)

@@ -4775,3 +4775,22 @@ test('比價：挑出每個品項最低的單價，整批打勾；金額自動�
     await world.close()
   }
 })
+
+test('客訴：篩出還沒結案的，一按就看到誰手上最多', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：客訴拖了多久')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('客訴紀錄', { exact: true }).click()
+    await page.getByRole('button', { name: '篩選', exact: true }).click()
+    await page.locator('.field-choices').getByRole('button', { name: '狀態' }).click()
+    await page.getByText('只看還沒「已結案」的').click()
+    await page.getByRole('button', { name: /^從這 \d+ 筆看每個「負責人」有幾筆$/ }).click()
+    await page.locator('.group-row, tr.group').first().waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-lead.png` })
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})

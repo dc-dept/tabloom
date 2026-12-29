@@ -818,7 +818,9 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     return parts ? [{ text: `把「${field.name}」拆成「${parts[0]}」和「${parts[1]}」兩欄`, why: '一格寫了兩件事，拆開以後才能各自查、排序和對照別的名單。', field: field.name, action: { type: 'part', field } }] : []
   }), [table, page])
   const gains = [...joined, ...gainsOf(table, onInvite !== null, tables)].filter(({ action: a }) => a.type !== 'only' || !config.filters.some((f) => f.field === a.field))
-  const cheapest = gains.find((g) => g.action.type === 'lowest')
+  // 篩選之後才最需要的：先篩交期再挑最便宜的；篩出還沒結案的，再看誰手上最多。
+  const further = filters.length === 0 || config.filters.some((f) => table.fields.find((x) => x.name === f.field)?.kind === 'checkbox') ? []
+    : gains.filter(({ action: a }) => a.type === 'lowest' || (a.type === 'group' && !config.group && /負責|承辦|擔當|經辦|處理人|業務員/.test(a.field) && !config.filters.some((f) => f.field === a.field)))
   const gainsKey = `${db}/${table.name}`
   const [gainsHidden, setGainsHidden] = useState(() => gainsClosed(gainsKey))
   /** 攤開的欄位接著加下一個月；不動表格的結構，所以隨時可以拿掉。 */
@@ -864,7 +866,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         const best = priced.filter((r) => Number(r.values[action.price]) === least.get(of(r)))
         setFar(all)
         setChecked(new Set(best.map((r) => r.id!)))
-        say(best.length ? `已選好 ${best.length} 筆：每個「${action.by}」${filters.length || search.trim() ? '在篩出來的裡面' : ''}「${action.price}」最低的${best.length > least.size ? '，一樣低的都選' : ''}。按「一起修改」可以一次標記` : '沒有可以比的', false)
+        say(best.length ? `已選好 ${best.length} 筆：每個「${action.by}」${filters.length || search.trim() ? '在篩出來的裡面' : ''}「${action.price}」最低的${best.length > least.size ? '，一樣低的都選' : ''}。${filters.length || search.trim() ? '按「一起修改」可以一次標記' : '還有別的條件（像是幾天內要到貨）的話，先按「篩選」再挑一次'}` : '沒有可以比的', false)
       }, fail)
     } else if (action.type === 'people') {
       api.saveFormula(table.name, '總人數', { first: action.field, steps: [{ op: '+', number: '1' }] }).then(async () => {
@@ -1090,9 +1092,8 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
           <button className="icon" data-use="gain-close" aria-label="不再顯示這些建議" title="這張表不再顯示這些建議" onClick={() => { closeGains(gainsKey); setGainsHidden(true) }}>✕</button>
         </section>
       )}
-      {/* 先篩交期、再挑最便宜的：篩選之後才最需要。 */}
-      {!question && !layout && !isForm && !fixing && cheapest && (dirty || !!tool) && !checked.size && total > 1 && filters.length > 0 && !config.filters.some((f) => table.fields.find((x) => x.name === f.field)?.kind === 'checkbox') && (
-        <section className="gains" aria-label="篩出來的可以這樣挑"><button data-use="gain" title={cheapest.why} onClick={() => gain(cheapest.action)}>從這 {total.toLocaleString()} 筆{cheapest.text}</button></section>
+      {!question && !layout && !isForm && !fixing && further.length > 0 && (dirty || !!tool) && !checked.size && total > 1 && (
+        <section className="gains" aria-label="篩出來的還可以這樣看">{further.map((g) => <button key={g.text} data-use="gain" title={g.why} onClick={() => gain(g.action)}>從這 {total.toLocaleString()} 筆{g.text}</button>)}</section>
       )}
       {!layout && !isForm && !fixing && !tool && page && <NarrowBar table={table} config={config} search={search} total={total} named={!!view && !dirty} idle={!gains.length || gainsHidden || !!view} version={version}
         onChange={(filters) => change({ ...config, match: 'all', filters })} />}
