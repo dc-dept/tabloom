@@ -397,6 +397,29 @@ test('資料庫交給別人管理後，由新的管理者同意，原本的管�
   await clear()
 })
 
+test('等同意的圖片與附件：要同意的人先看得到，其他人不行', async () => {
+  const P = '照片', picture = (n: number) => Buffer.concat([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'), Buffer.from([n])])
+  await ok('own', 'POST', url('tables'), { name: P, fields: [{ name: '名稱', kind: 'text' }, { name: '圖', kind: 'image' }, { name: '檔', kind: 'file' }, { name: '文', kind: 'text' }] })
+  const row = (await ok<Row>('own', 'POST', url('tables', P, 'rows'), { values: { 名稱: '甲' } })).id!
+  await gate({ fields: 'all', add: true, del: true }, P)
+  const upload = async (n: number) => (await ok<{ value: string }>('amy', 'POST', url('images'), { data: picture(n).toString('base64') })).value
+  const opens = async (who: string, ref: string, asked?: string) => (await ok<{ images: (string | null)[] }>(who, 'POST', url('images', 'read'), { small: false, images: [{ hash: ref.split('/')[1], ...(asked && { asked }) }] })).images[0] !== null
+  const get = async (hash: string, who: string, asked: string) => (await app.inject({ url: `${url('files', hash)}?asked=${asked}`, headers: { host: 'localhost:3000', cookie: cookie[who] } })).statusCode
+  const here = async () => (await waiting('boss')).filter((p) => p.table === P)
+
+  // 還沒同意：要同意的人與上傳的人看得到，其他人不行；沒有說是哪一件也不行。
+  const ref = await upload(1), { hash } = await ok<{ hash: string }>('amy', 'POST', url('files'), { data: Buffer.from('規格').toString('base64') })
+  expect((await change('amy', { update: [{ id: row, values: { 圖: ref, 檔: `tabloom:file/${hash}/規格.pdf` } }] }, P)).body).toMatchObject({ proposed: 1 })
+  const [one] = await here()
+  for (const [who, can] of [['boss', true], ['own', true], ['amy', true], ['bob', false], ['view', false]] as const) {
+    expect([who, await opens(who, ref, one!.id), await get(hash, who, one!.id)]).toEqual([who, can, can ? 200 : 404])
+    expect(await opens(who, ref)).toBe(false)
+  }
+  expect((await decide('boss', [{ id: one!.id }])).body).toEqual({ done: 1, left: [] })
+  expect([await opens('bob', ref), await opens('boss', ref, one!.id)]).toEqual([true, true])
+  await gate({}, P)
+})
+
 test('關掉之後照常修改，也不在資料庫留下東西', async () => {
   await clear()
   await gate({})
