@@ -11,7 +11,10 @@ const HARD = ['round25', 'round31'], HARDER = ['round32', 'round34']
 /** 題目本身有兩種說得通的答案。 */
 const EITHER = ['哪些東部客戶有訂單？']
 
-test('問問看：題庫九成六以上答對，沒有看起來有把握但其實答錯的', { timeout: 300_000 }, async () => {
+/** 一萬多題，而且每一批都會變多；GitHub 的機器忙的時候要五分鐘以上。 */
+const LONG = 600_000
+
+test('問問看：題庫九成六以上答對，沒有看起來有把握但其實答錯的', { timeout: LONG }, async () => {
   const bank = await openBank(TEST_URL)
   const wrong: string[] = []
   const right = { usual: 0, hard: 0, harder: 0 }, total = { usual: 0, hard: 0, harder: 0 }
