@@ -41,6 +41,8 @@ function readDay(text: string, { dayFirst, sure }: DateOptions): string | null {
   m = NUMERIC.exec(s)
   if (m) {
     const digits = m[1]!.length
+    // 1-4/4 是第 1 到 4 之 4，不是日期。
+    if (digits < 4 && !/[年月]/.test(s) && new Set(s.match(/[-/.]/g)).size > 1) return null
     // 1.2.3 可能是版本，24/5/1 可能是別的順序；欄位確定是日期才算。
     if (digits < 3 && !roc && !sure && !s.includes('年')) return null
     if (digits === 3 && !roc && Number(m[1]) > 200) return null
@@ -71,6 +73,8 @@ export function readDate(value: string, options: DateOptions = {}): string | nul
   const [minute, second] = [Number(m[4] ?? 0), Number(m[5] ?? 0)]
   const half = (m[2] ?? m[6] ?? '').toLowerCase()
   if (hour > 23 || minute > 59 || second > 59) return null
+  // 晚上 12 點是當天開始還是結束，看不出來。
+  if (half === '晚上' && hour === 12) return null
   if (/下午|晚上|中午|^p/.test(half) && hour < 12 && !(half === '中午' && hour === 11)) hour += 12
   else if (/上午|早上|凌晨|^a/.test(half) && hour === 12) hour = 0
   return `${date} ${two(hour)}:${two(minute)}${second ? `:${two(second)}` : ''}`
@@ -134,6 +138,8 @@ export function readNumber(value: string, anyUnit = false): Amount | null {
   // +20 是增加 20；很長的是電話。
   if (before === '+' && whole!.length > 7) return null
   if (/[-△▲]/.test(before! + after!) || tail === '-') minus = !minus
+  // 6204-ZZ 是型號，1688- 才是負數。
+  if (tail && unit) return null
   let digits = whole!.replaceAll(',', '') + part
   if (digits.replace('.', '').length > 30) return null
   const by = unit === '%' ? -2 : TIMES[unit] ?? 0
