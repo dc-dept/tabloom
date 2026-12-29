@@ -1667,7 +1667,7 @@ test('報告可以放進、拿掉內容，也能放別張表的', { timeout: 60_
     // 連續按不會互相蓋掉。
     await picker.getByText('還沒修好的：總共幾筆').click()
     await picker.locator('.tile-lists').getByText('專案的全部資料').click()
-    await p.choose(picker.getByLabel('哪一張表'), '專案'); await p.click('放進來')
+    await p.choose(picker.getByLabel('哪一張表'), '專案'); await p.click(picker.locator('.tile-new', { has: p.page.getByLabel('哪一張表') }).getByRole('button', { name: '放進來' }))
     await p.page.getByLabel('說明', { exact: true }).fill('八月換了冷氣')
     await p.click(picker.getByText('＋ 用「維修紀錄」畫一張新的圖')); await p.click('建立圖表')
     await expect.poll(() => tiles.count()).toBe(8)
@@ -1913,7 +1913,7 @@ test('報告裡直接放進「還沒完成」的清單，不必先回表格篩�
     await page.getByRole('button', { name: '建立報告' }).click()
     await page.getByText('＋ 放進數字、圖或清單').click()
     await page.getByLabel('只列哪一種').selectOption({ label: '狀態是「處理中」' })
-    await page.locator('.tile-lists, .tile-new').getByRole('button', { name: '放進來' }).last().click()
+    await page.locator('.tile-new', { has: page.getByLabel('只列哪一種') }).getByRole('button', { name: '放進來' }).click()
     await page.locator('.tile-list').getByText('5 筆').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-list.png` })
   } finally {
@@ -4376,6 +4376,7 @@ test('手機上從頭做一份報告，往前移之後停在搬過去的那一�
     await page.getByRole('button', { name: '建立報告' }).click()
     await page.locator('.tile-number', { hasText: '這個月' }).getByText('還沒有資料').waitFor()
     await page.getByText('2026/11、2026/12 還沒有填「實際支出」。').first().waitFor()
+    await page.locator('[aria-label="2026/12：還沒填"]').first().waitFor({ state: 'attached' })
     const charts = page.locator('.tiles > .tile'), team = charts.filter({ hasText: '各部門實際支出' })
     await team.scrollIntoViewIfNeeded()
     await team.getByRole('button', { name: /的選項$/ }).click()

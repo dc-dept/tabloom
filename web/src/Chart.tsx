@@ -332,12 +332,12 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
     </table>
   )
   // 有那幾筆、只是數字還沒填的，圖上是空的；說一聲才不會以為壞了或是零。
-  const empty = measured && dated && !years && !versus && !cross ? slots.filter((s) => s.key !== null && s.counts > 0 && s.n.every((n) => n === 0)) : []
+  const empty = measured && dated && !years && !versus && !cross ? slots.filter((s) => s.key !== null && notFilled(s)) : []
   const unfilled = empty.length > 0 && <p className="hint">{empty.length > 3 ? `${empty[0]!.name} 到 ${empty.at(-1)!.name}有 ${empty.length} 格` : empty.map((s) => s.name).join('、')} 還沒有填「{measured!.name}」。</p>
   const figures = () => (versus ? versusFigures() :
     <table className="numbers">
       <thead><tr><th>{by.name}</th>{series.length > 1 && series.map((s) => <th key={s.name}>{s.name}</th>)}<th>{years ? '多或少' : measured ? `${measured.name}${totalLabel(saved.total!.op, 'number')}` : '筆數'}</th></tr></thead>
-      <tbody>{slots.map((s) => <tr key={s.key}><td>{s.name}</td>{series.length > 1 && s.values.map((v, i) => <td key={i}>{text(v)}</td>)}<td>{years ? gap(s.values) : text(s.total)}</td></tr>)}</tbody>
+      <tbody>{slots.map((s) => <tr key={s.key}><td>{s.name}</td>{series.length > 1 && s.values.map((v, i) => <td key={i}>{text(v)}</td>)}<td>{years ? gap(s.values) : notFilled(s) ? '還沒填' : text(s.total)}</td></tr>)}</tbody>
       {stackable && folded?.same && <tfoot><tr><th>合計（{folded.same.months}）</th><td>{text(folded.same.old)}</td><td>{text(folded.same.now)}</td><td>{gap([folded.same.old, folded.same.now])}</td></tr></tfoot>}
       {stackable && !years && <tfoot><tr><th>合計</th>{series.length > 1 && series.map((s, i) => <td key={s.name}>{text(add(slots.map((x) => x.values[i]!)))}</td>)}<td>{text(add(slots.map((x) => x.total)))}</td></tr></tfoot>}
     </table>
@@ -514,12 +514,15 @@ function useWidth() {
   return [ref, width] as const
 }
 
+/** 有那幾筆、數字都還沒填的，不能寫成 0。 */
+const notFilled = (s: Slot) => s.counts > 0 && s.n.every((n) => n === 0)
+
 /** 每一塊的互動：滑過去看數字，點一下或按 Enter 看資料。 */
 function useTip({ series, text, onPick, picked, hasPick, side }: PlotProps) {
   const [tip, setTip] = useState<{ slot: Slot; x: number; y: number } | null>(null)
   const handle = (slot: Slot, x: number, y: number) => ({
     role: 'button', tabIndex: 0, 'data-picked': hasPick && picked === slot.key,
-    'aria-label': side ? `${slot.name}：${series.map((s, i) => `${s.name} ${(s.text ?? text)(slot.values[i]!)}`).join('，')}` : `${slot.name}：${text(slot.total)}${series.length > 1 ? `（${series.map((s, i) => `${s.name} ${text(slot.values[i]!)}`).join('，')}）` : ''}`,
+    'aria-label': side ? `${slot.name}：${series.map((s, i) => `${s.name} ${(s.text ?? text)(slot.values[i]!)}`).join('，')}` : `${slot.name}：${notFilled(slot) ? '還沒填' : text(slot.total)}${series.length > 1 ? `（${series.map((s, i) => `${s.name} ${text(slot.values[i]!)}`).join('，')}）` : ''}`,
     onPointerEnter: () => setTip({ slot, x, y }), onPointerLeave: () => setTip(null),
     onFocus: () => setTip({ slot, x, y }), onBlur: () => setTip(null),
     onClick: (e: React.MouseEvent) => {
@@ -532,7 +535,7 @@ function useTip({ series, text, onPick, picked, hasPick, side }: PlotProps) {
     <div className="chart-tip" style={{ left: Math.max(0, Math.min(tip.x + 12, width - 220)), top: tip.y }}>
       <strong>{tip.slot.name}</strong>
       {series.length > 1 && series.map((s, i) => (tip.slot.values[i] ? <div key={s.name}><span className="dot" data-hue={s.hue} />{s.name}<b>{(s.text ?? text)(tip.slot.values[i]!)}</b></div> : null))}
-      {!side && <div>{series.length > 1 && '合計'}<b>{text(tip.slot.total)}</b></div>}
+      {!side && <div>{series.length > 1 && '合計'}<b>{notFilled(tip.slot) ? '還沒填' : text(tip.slot.total)}</b></div>}
     </div>
   )
   return { handle, bubble }

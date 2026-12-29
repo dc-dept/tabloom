@@ -159,7 +159,7 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
               <optgroup label="某一個月">{Array.from({ length: 24 }, (_, i) => monthKey(i + 2)).map((m) => <option key={m} value={m}>{monthName(m)}</option>)}</optgroup>
             </select>
           </label>}
-          {editable && !editing && tiles.length > 1 && <><span className="hint mouse-only">拖曳可以換位置。</span><span className="hint finger-only">按每一塊右上的 ⋯ 可以換位置、改標題。</span></>}
+          {editable && !editing && tiles.length > 1 && <><span className="hint mouse-only">拖曳可以換位置。</span><span className="hint finger-only">按每一塊右上的 ⋯ 可以換位置、改標題、設預算。</span></>}
         </div>
       )}
       {editing && <p className="notice screen-only editing" role="status"><strong>正在改資料。</strong>點清單的格子就能改；點數字或圖上的一塊，會列出底下的那幾筆。每改一格就存進表格，可以復原。</p>}
