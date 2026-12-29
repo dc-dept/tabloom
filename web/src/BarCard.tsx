@@ -74,12 +74,12 @@ export function BarCard({ table, fields, by, end, row, preset, labels, at, part,
           <ValueInput fresh={f.name === part?.name ? { name: '大項', first: part.first, not: row?.id ?? undefined } : undefined} onFinish={row && !missing ? () => box.current!.requestSubmit() : undefined} self={f.linkTable === table.name ? row?.id ?? undefined : undefined} id={`bar-${f.name}`} field={f} value={values[f.name] ?? null} label={names[f.name] ?? null} autoFocus={i === 0 && !row} onChange={(v, l) => { if (f === follows) setOwn(true); change(f, v); if (l !== undefined) setNames((now) => ({ ...now, [f.name]: l })) }} /></div>
       ))}
       {span && <p className="hint bar-span">{span}</p>}
-      {more && <p className="notice bar-more">{row ? `要做到 ${dayName(more.until)}嗎？這張表還沒有結束日。` : `你拖到 ${dayName(more.until)}，但這張表沒有結束日，只會記第一天。`}<button type="button" disabled={busy} onClick={() => { setBusy(true); void more.add().finally(() => setBusy(false)) }}>{more.name ? `記到「${more.name}」` : '加上結束日，記到這天'}</button></p>}
+      {more && <p className="notice bar-more">{row ? `要做到 ${dayName(more.until)}嗎？這張表還沒有結束日。` : `你拖到 ${dayName(more.until)}，但這張表沒有結束日，只會記第一天。`}<button type="button" className={row ? 'primary' : undefined} disabled={busy} onClick={() => { setBusy(true); void more.add().finally(() => setBusy(false)) }}>{more.name ? `記到「${more.name}」` : '加上結束日，記到這天'}</button></p>}
       {moved !== 0 && row && <p className="hint">「{follows!.name}」跟著{moved > 0 ? '延後' : '提前'} {Math.abs(moved)} 天。<button type="button" className="link" onClick={() => { setOwn(true); setValues((now) => ({ ...now, [follows!.name]: preset[follows!.name] ?? null })) }}>「{follows!.name}」不要動</button></p>}
       {onShift && <p className="hint">日期跟著底下的小項。<button type="button" className="link" onClick={onShift}>整組延後或提前幾天</button></p>}
       {error && <p className="error" role="alert">{error}</p>}
       {asking ? <div className="actions" role="alert"><span>還沒儲存。</span><button type="button" onClick={onClose}>不要了</button><button type="button" onClick={() => setAsking(false)}>繼續填</button><button className="primary" disabled={busy || !!missing}>{row ? '儲存' : '新增'}</button></div>
-      : <div className="actions"><button type="button" className="link" onClick={() => onOpen(values)}>{row ? '看完整內容' : '填更多內容'}</button><button className="primary" disabled={busy || !!missing}>{row ? '儲存' : '新增'}</button></div>}
+      : <div className="actions"><button type="button" className="link" onClick={() => onOpen(values)}>{row ? '看完整內容' : '填更多內容'}</button><button className={row && more ? undefined : 'primary'} disabled={busy || !!missing}>{row ? '儲存' : '新增'}</button></div>}
     </form>
   )
 }
