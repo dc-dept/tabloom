@@ -3,7 +3,8 @@ import { splitMulti, type CellValue, type Field, type FieldEdit, type HistoryEnt
 import { useApi } from './api.ts'
 import { MyEmail } from './marks.ts'
 import { display } from './format.ts'
-import { pictureOf, Thumb } from './pictures.tsx'
+import { Attachments } from './attachments.tsx'
+import { At, pictureOf, Thumb } from './pictures.tsx'
 
 const when = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
 const ACTION: Record<HistoryEntry['action'], string> = { insert: '新增了這筆', update: '', delete: '刪除了這筆', restore: '救回了這筆' }
@@ -17,8 +18,9 @@ export function textOf(field: Field, v: CellValue, { labels }: FieldEdit) {
   return display(field, { id: null, values: { [field.name]: v }, labels: { [field.name]: label } }) || '空白'
 }
 
-/** 圖片直接畫出來，才看得出改回去是哪一張。 */
+/** 圖片直接畫出來、舊的檔案也能下載，才看得出改回去是哪一張。 */
 function Was({ field, v, edit }: { field: Field; v: CellValue; edit: FieldEdit }) {
+  if (field.kind === 'file' && v) return <Attachments value={v} tab />
   const picture = pictureOf(field, v)
   return picture ? <Thumb value={picture} title={field.name} /> : textOf(field, v, edit)
 }
@@ -45,7 +47,7 @@ export function RowHistory({ table, row, open, onRevert, onRecent }: {
       <summary>誰改過這筆資料{table.can.update && '、改回原本的內容'}</summary>
       {error && <p className="error" role="alert">{error}</p>}
       {onRecent && table.can.update && !!entries?.some((e) => e.changes.length) && <p className="hint">好幾筆都改錯了？<button type="button" className="link" onClick={onRecent}>看整張表最近改了什麼，一次改回</button></p>}
-      <ol>
+      <At table={table.name} row={row.id} past><ol>
         {entries?.map((e) => {
           const back = e.changes.filter((c) => table.can.update && !table.fields.find((f) => f.name === c.field)!.readonly)
           return (<li key={e.id}>
@@ -67,7 +69,7 @@ export function RowHistory({ table, row, open, onRevert, onRecent }: {
             )}
           </li>)
         })}
-      </ol>
+      </ol></At>
       {entries && <p className="hint">只包含最近一年在 tabloom 裡的修改，不含其他程式的修改。</p>}
     </details>
   )

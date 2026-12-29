@@ -13,7 +13,8 @@ import { RETURN, settledBy, STARTS } from './names.ts'
 import { unitOf } from './PrintSheet.tsx'
 import { clock, useApi } from './api.ts'
 import { refHash } from '../../shared/pictures.ts'
-import { dragsFile, imageIn, pictureOf, Thumb, uploadPicture } from './pictures.tsx'
+import { Attachments, uploadFiles } from './attachments.tsx'
+import { At, dragsFile, isUpload, pictureOf, Thumb, uploadPicture } from './pictures.tsx'
 import { track } from './track.ts'
 import { Chip, copyToClipboard, Found, isComposing, MenuItem, OpenLink } from './ui.tsx'
 import { linkTo } from './place.ts'
@@ -109,14 +110,14 @@ type Pos = { r: number; c: number }
 /** row 記住編輯的是哪一筆：編輯時資料可能重新排列，不能只靠位置。 */
 type Edit = Pos & { row: Row | undefined; value: CellValue; label?: string | null }
 
-const WIDTH: Partial<Record<Field['kind'], number>> = { text: 200, longtext: 240, checkbox: 96, number: 128, date: 132, datetime: 210, image: 120 }
+const WIDTH: Partial<Record<Field['kind'], number>> = { text: 200, longtext: 240, checkbox: 96, number: 128, date: 132, datetime: 210, image: 120, file: 220 }
 /** 內容通常只有幾個字的欄位，窄一點才放得下更多欄。 */
 const SHORT = /(姓名|部門|單位|類別|分類|地點|保管人|人|人員|窗口|職稱)$/
 /** 選項都很短的（葷、素），不必占一整欄；欄位名稱和右邊的 ▾ 要放得下。 */
 const tagWidth = (f: Field) => Math.max(112, Math.min(168, Math.max(wide(f.name) * 15 + 72, ...f.options!.map((o) => wide(o) * 14 + 58))))
 const wide = (s: string) => [...s].reduce((n, c) => n + (c < '\u0250' ? 0.6 : 1), 0)
 /** 有清單或日曆可以挑選的類型，選到格子時顯示 ▾。 */
-const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', 'date', 'datetime', 'image']
+const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', 'date', 'datetime', 'image', 'file']
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
@@ -372,23 +373,27 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
     }
     // 直接打字就開始編輯。同步顯示輸入框，讓這次按鍵（包含中文輸入法）落在裡面。
     const typing = (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) || e.key === 'Process' || e.keyCode === 229
-    if (typing && !['checkbox', 'image', 'other'].includes(field.kind)) flushSync(() => startEdit(pos, true))
+    if (typing && !['checkbox', 'image', 'file', 'other'].includes(field.kind)) flushSync(() => startEdit(pos, true))
   }
 
-  /** 正在上傳圖片的格子。 */
+  /** 正在上傳的格子。 */
   const api = useApi()
   const [sending, setSending] = useState<ReadonlySet<string>>(new Set())
   const sendingKey = (row: Row | undefined, f: Field) => `${String(keyOf(row))}\n${f.name}`
-  /** 圖片直接放進這一格：貼上或拖進來都不必先打開。 */
-  const putPicture = (r: number, c: number, file: File) => {
+  /** 圖片或檔案直接放進這一格：貼上或拖進來都不必先打開。 */
+  const put = (r: number, c: number, files: File[]) => {
     const field = fields[c]!, row = rows[r]
-    if (field.kind !== 'image') return onError(`「${field.name}」不是圖片欄位，所以放不進去。${table.can.alter ? field.kind === 'text' ? '點一下欄位名稱，把類型改成「圖片」就可以了；或新增一個圖片欄位。' : '請先新增一個圖片欄位。' : ''}`)
+    const image = files.find((f) => f.type.startsWith('image/'))
+    if (field.kind === 'image' && !image) return onError('這一欄放的是圖片，這個檔案不是。其他檔案請放在「附件」欄位。')
+    if (!isUpload(field.kind) && !image) return onError(`「${field.name}」不是附件欄位，所以放不進去。${table.can.alter ? '可以新增一個「附件」欄位來放；' : ''}要匯入 Excel 或 CSV，請按左邊的「＋ 匯入 Excel 或 CSV」。`)
+    if (!isUpload(field.kind)) return onError(`「${field.name}」不是圖片欄位，所以放不進去。${table.can.alter ? field.kind === 'text' ? '點一下欄位名稱，把類型改成「圖片」就可以了；或新增一個圖片欄位。' : '請先新增一個圖片欄位。' : ''}`)
     if (field.readonly) return onFixed(field)
-    if (!(row ? canEdit : canAppend)) return onError('你只能看，不能放圖片。')
+    if (!(row ? canEdit : canAppend)) return onError('你只能看，不能放檔案。')
     const key = sendingKey(row, field)
     if (sending.has(key)) return
     setSending((s) => new Set(s).add(key))
-    uploadPicture(api, file).then((v) => onSave(row, field, v), (e: Error) => onError(`「${field.name}」的圖片沒有放進去：${e.message}`))
+    const sent: Promise<CellValue> = field.kind === 'file' ? uploadFiles(api, files, row?.values[field.name]) : uploadPicture(api, image!)
+    sent.then((v) => onSave(row, field, v), (e: Error) => onError(`「${field.name}」的${field.kind === 'file' ? '檔案' : '圖片'}沒有放進去：${e.message}`))
       .finally(() => setSending((s) => { const next = new Set(s); next.delete(key); return next }))
   }
   const [over, setOver] = useState<Pos | null>(null)
@@ -406,8 +411,8 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
     const text = e.clipboardData?.getData('text/plain')
     const at = edit ?? pos
     // 從網頁或截圖複製的圖片沒有文字；Excel 的格子兩種都有，那是要貼內容。
-    const image = !text && !edit && at && active === grid.current && imageIn(e.clipboardData)
-    if (image) { e.preventDefault(); return putPicture(at.r, at.c, image) }
+    const pasted = !text && !edit && at && active === grid.current ? [...e.clipboardData?.files ?? []] : []
+    if (pasted.length) { e.preventDefault(); return put(at!.r, at!.c, pasted) }
     if (!at || !text || !(edit ? grid.current!.contains(active) : active === grid.current)) return
     // 正在編輯格子時，只有多格的內容才當成表格貼上。
     if (edit && !text.includes('\t') && !(text.trimEnd().includes('\n') && fields[edit.c]!.kind !== 'longtext')) return
@@ -600,8 +605,8 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
               if (!dragsFile(e.dataTransfer)) return
               e.preventDefault()
               setOver(null)
-              const image = imageIn(e.dataTransfer)
-              if (image) putPicture(r, c, image); else onError('拖進來的不是圖片。要匯入 Excel 或 CSV，請按左邊的「＋ 匯入 Excel 或 CSV」。')
+              const files = [...e.dataTransfer.files]
+              if (files.length) put(r, c, files)
             }}
             onPointerEnter={() => { if (dragging.current && !edit) setSel({ r, c }) }}
             onClick={(e) => {
@@ -617,19 +622,19 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
                 onKeyDownCapture={(e) => { tabbing.current = e.key === 'Tab' && !isComposing(e) ? (e.shiftKey ? -1 : 1) : 0; if (tabbing.current) e.preventDefault() }}
                 onBlur={(e) => {
                   // 打開選檔案的視窗時，焦點還在這裡，不能收起來。
-                  if (f.kind === 'image' && e.currentTarget.contains(document.activeElement)) return
+                  if (isUpload(f.kind) && e.currentTarget.contains(document.activeElement)) return
                   if (!finishing.current && !e.currentTarget.contains(e.relatedTarget)) { save(edit, edit.row, edit.value, edit.label); setEdit(null) } }}
                 onKeyDown={(e) => {
                   if (isComposing(e)) return
                   if (e.key === 'Escape') { e.preventDefault(); finish(f.kind === 'multi' || f.kind === 'links') }
                   else if (e.key === 'Tab') { e.preventDefault(); finish(true, 0, e.shiftKey ? -1 : 1) }
-                  else if (e.key === 'Enter' && !(f.kind === 'longtext' && e.shiftKey) && !(f.kind === 'image' && e.target instanceof HTMLButtonElement)) { e.preventDefault(); finish(true, 1) }
+                  else if (e.key === 'Enter' && !(f.kind === 'longtext' && e.shiftKey) && !(isUpload(f.kind) && e.target instanceof HTMLButtonElement)) { e.preventDefault(); finish(true, 1) }
                 }}>
-                <ValueInput field={f} value={edit.value} label={edit.label} autoFocus onLate={onError}
+                <At row={row?.id}><ValueInput field={f} value={edit.value} label={edit.label} autoFocus onLate={onError}
                   onChange={(value, label) => {
                     const next = { ...edit, value, label }
                     // 圖片傳完就存；傳的時候可能已經去改別格了，不能打斷。
-                    if (f.kind === 'image' && (value === null || refHash(value))) {
+                    if (f.kind === 'file' || f.kind === 'image' && (value === null || refHash(value))) {
                       const here = opened.current?.c === edit.c && keyOf(opened.current.row) === keyOf(edit.row)
                       save(edit, edit.row, value)
                       setEdit((now) => (now && now.c === edit.c && keyOf(now.row) === keyOf(edit.row) ? null : now))
@@ -639,7 +644,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
                     // 選單類型選好就算完成。
                     if (f.kind === 'link' || f.kind === 'select' || f.kind === 'person') finish(true, 0, tabbing.current, next)
                     else setEdit(next)
-                  }} />
+                  }} /></At>
               </div>
             ) : (
               <>
@@ -802,7 +807,8 @@ export function Cell({ field, row, terms, due, mark, name }: { /** 放大圖片�
   const text = display(field, row)
   if (!text) return null
   const picture = pictureOf(field, v), title = name ? `${name}：${field.name}` : field.name
-  if (picture) return field.kind === 'image' ? <Thumb value={picture} title={title} /> : <span className="with-thumb"><Thumb value={picture} title={title} /><span className="ellipsis"><OpenLink field={field} value={v} /><Found text={text} terms={terms} /></span></span>
+  if (picture) return field.kind === 'image' ? <At row={row.id}><Thumb value={picture} title={title} /></At> : <span className="with-thumb"><Thumb value={picture} title={title} /><span className="ellipsis"><OpenLink field={field} value={v} /><Found text={text} terms={terms} /></span></span>
+  if (field.kind === 'file') return <At row={row.id}><Attachments value={v} terms={terms} /></At>
   if (field.kind === 'select' || field.kind === 'person') return <Chip field={field} value={text} terms={terms} mark={mark} />
   if (field.kind === 'multi') return <span className="chips">{splitMulti(v).map((o) => <Chip key={o} field={field} value={o} terms={terms} />)}</span>
   if (field.kind === 'links') return <span className="chips">{linkedNames(field, row).map((name, i) => <span className="linked" key={i}><Found text={name} terms={terms} /></span>)}</span>

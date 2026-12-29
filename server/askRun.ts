@@ -187,7 +187,7 @@ async function calculate(db: Db, cat: Catalog, table: Table, plan: AskPlan, calc
   const owner = link ? cat.table(link.linkTable!) : table
   const f = cat.field(owner, by.field)
   const dated = f.kind === 'date' || f.kind === 'datetime'
-  if (f.kind === 'longtext' || f.kind === 'image' || f.kind === 'links' || f.kind === 'other' || (link && (f.kind === 'multi' || dated))) throw new UserError(`「${f.name}」不能用來分組。`)
+  if (f.kind === 'longtext' || f.kind === 'image' || f.kind === 'file' || f.kind === 'links' || f.kind === 'other' || (link && (f.kind === 'multi' || dated))) throw new UserError(`「${f.name}」不能用來分組。`)
   const key = f.kind === 'multi' ? 'u.v' : dated ? chartKey(cat, table, f, by.every ?? 'month', params, viewer)
     : link ? `(select ${f.kind === 'link' ? textExpr(cat, owner, f, 'l') : `nullif(${valueExpr(cat, owner, f, 'l')}::text, '')`} from ${cat.ref(owner)} l where l.${quote(owner.primaryKey!)} = r.${quote(link.name)})`
     : f.kind === 'link' ? textExpr(cat, table, f) : groupKey(cat, table, f)

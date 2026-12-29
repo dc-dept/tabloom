@@ -156,7 +156,7 @@ export const KEY = 'key:'
 const idOf = (user: string) => (user.startsWith(KEY) ? user.slice(KEY.length) : user)
 
 /** 只看 PostgreSQL 的型別分不出來，要另外記下的類型。 */
-export type SavedKind = 'formula' | 'lookup' | 'rollup' | 'links' | 'cell' | 'longtext' | 'select' | 'multi' | 'person' | 'image'
+export type SavedKind = 'formula' | 'lookup' | 'rollup' | 'links' | 'cell' | 'longtext' | 'select' | 'multi' | 'person' | 'image' | 'file'
 
 export type SavedField = { kind: Exclude<SavedKind, 'formula' | 'lookup' | 'rollup' | 'links' | 'cell'>; options: string[] } | { kind: 'formula'; options: Formula } | { kind: 'lookup'; options: Lookup } | { kind: 'rollup'; options: Rollup }
   /** via 是存放配對的表格。 */
@@ -347,7 +347,7 @@ export class Meta {
 
   async saveField(table: string, field: string, kind: FieldKind, options: string[] = []) {
     await this.#db.query('delete from tabloom.fields where database_id = $1 and table_name = $2 and field_name = $3', [this.#database, table, field])
-    if (kind === 'longtext' || kind === 'select' || kind === 'multi' || kind === 'person' || kind === 'image') {
+    if (kind === 'longtext' || kind === 'select' || kind === 'multi' || kind === 'person' || kind === 'image' || kind === 'file') {
       await this.#db.query('insert into tabloom.fields (database_id, table_name, field_name, kind, options) values ($1, $2, $3, $4, $5)',
         [this.#database, table, field, kind, JSON.stringify(options)])
     }

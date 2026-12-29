@@ -43,7 +43,7 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     if (signal?.aborted) throw e
     throw new Unreachable()
   }
-  if (res.ok && res.headers.get('content-type')?.match(/^(text\/csv|application\/gzip|image\/)/)) return await res.blob() as T
+  if (res.ok && res.headers.get('content-type')?.match(/^(text\/csv|application\/(gzip|octet-stream))/)) return await res.blob() as T
   const data = await res.json().catch(() => undefined)
   if (res.status === 401 && path !== '/login') dispatchEvent(new Event(SIGNED_OUT))
   // 讀到一半被取消或斷線時沒有內容，不能當成成功，不然畫面會拿空的結果去畫。
@@ -158,6 +158,9 @@ function withMasked(table: Table): Table {
 }
 
 /** 操作某一個資料庫裡的表格。 */
+/** 圖片或檔案是在哪一筆看到的，伺服器依這個確認現在還看不看得到；不知道也可以，只是比較慢。 */
+export interface Spot { table?: string; row?: string; /** 修改紀錄裡的舊內容。 */ past?: boolean }
+
 export const databaseApi = (db: string) => {
   const at = (...parts: string[]) => path('databases', db, ...parts)
   return {
@@ -168,7 +171,10 @@ export const databaseApi = (db: string) => {
 
     /** 圖檔用 base64 傳；回傳要存進格子的代號。 */
     saveImage: (data: string, thumb?: string) => request<{ value: string }>('POST', at('images'), { data, thumb }),
-    image: (hash: string, small: boolean) => request<Blob>('GET', at('images', hash) + (small ? '?small=1' : '')),
+    saveAttachment: (data: string) => request<{ hash: string }>('POST', at('files'), { data }),
+    attachment: (hash: string, { table, row, past }: Spot) => request<Blob>('GET', at('files', hash) + `?${new URLSearchParams({ ...(table !== undefined && { table }), ...(row !== undefined && { row }), ...(past && { past: '1' }) })}`),
+    /** 看不到或不存在的是 null。 */
+    readImages: (images: (Spot & { hash: string })[], small: boolean) => request<{ images: (string | null)[] }>('POST', at('images', 'read'), { small, images }),
     saveNotes: (table: string, notes: { table?: string; fields: Record<string, string> }) => request('PUT', at('tables', table, 'notes'), notes),
     addField: (table: string, field: NewField) =>
       request<{ name: string }>('POST', at('tables', table, 'fields'), field),

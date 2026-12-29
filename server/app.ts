@@ -6,7 +6,9 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import { type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
+import { MAX_FILE } from '../shared/files.ts'
+import { MAX_READ } from '../shared/pictures.ts'
+import { CONVERTIBLE, isBorrowed, type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
 import type { DeliveryPlan, PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect, MAX_LINKS_BACK, MAX_LINKS_IN_ROW, hintFor, namesIn, reconnectField } from './connect.ts'
 import { Asks } from './asks.ts'
@@ -50,9 +52,11 @@ import { addCell, previewSpread, proposeSpread, spreadTable, suggestSpread, unsp
 import { ensureSettings } from './settings.ts'
 import { adviceKey, markFilters, seesAll, type DiagramPlaces, type LinkBack, type Pin, type SplitBack } from '../shared/types.ts'
 import { Pins, read as readPins } from './pins.ts'
+import { Files } from './files.ts'
 import { Pictures } from './pictures.ts'
 import { Reports } from './reports.ts'
 import { Prefs } from './prefs.ts'
+import { checkColumn, checkRefs, hasRefs, keepColumn, seen, type Wanted } from './seen.ts'
 import { Trash, tableOid } from './trash.ts'
 import { Usage } from './usage.ts'
 import { Teams } from './teams.ts'
@@ -71,7 +75,7 @@ const list = (items: unknown, maxItems = 100) => ({ type: 'array', items, maxIte
 /** 一列一列的文字，來自貼上或匯入的內容。 */
 const cells = (max: number) => list({ type: 'array', maxItems: 200, items: { type: 'string' } }, max)
 
-const kind = { type: 'string', enum: ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'person', 'image', 'link', 'links'] }
+const kind = { type: 'string', enum: ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'person', 'image', 'file', 'link', 'links'] }
 /** 每個人看得到哪些資料的條件，要能寫成資料庫的規則，所以只比固定的內容。 */
 const fixedFilters = list(object({ field: name, op: name, value: str }, ['field', 'op']))
 const than = object({ field: name }, ['field'])
@@ -209,7 +213,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const fresh = new Fresh()
   const suspects = new Suspects(pool, secret, history)
   const pins = new Pins(pool)
-  const pictures = new Pictures(pool)
+  const pictures = new Pictures(pool), files = new Files(pool)
   const reports = new Reports(pool)
   const prefs = new Prefs(pool)
   const usage = new Usage(pool)
@@ -533,6 +537,18 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return { target, access, cat: await Catalog.load(target, schema, metaOf(pool, db, req.me!.id)) }
   }
 
+  // 路徑裡有資料庫的，每一個會寫入的都先看內容裡的圖片與檔案；用金鑰的在 personal。
+  app.addHook('preHandler', async (req) => {
+    const { db, table } = (req.params ?? {}) as Partial<TableParams>
+    if (!db || !req.me || req.method === 'GET' || !hasRefs(req.body)) return
+    // 匯入前的檢查什麼都不會寫進去，那時圖片還沒上傳。
+    if (req.routeOptions.url!.endsWith('/import') && (req.body as { check?: boolean }).check === true) return
+    // 不是成員的人也能填，他本來就不能放圖片。
+    if (req.routeOptions.url === '/api/databases/:db/forms/:id') throw new UserError('這份表單不能放圖片或檔案。')
+    const { target, cat } = await load(req)
+    await checkRefs({ settings: pool, db: target, cat, history, database: db, user: req.me.id }, req.body, table)
+  })
+
   /**
    * 結構與設定分別在兩個資料庫，各開一個交易。先提交使用者的資料庫：
    * 萬一設定沒跟上，只會少了選項或檢視，不會留下指向不存在結構的設定。
@@ -796,12 +812,23 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.patch<{ Params: FieldParams; Body: schemaOps.FieldChange & { timeZone?: string } }>('/api/databases/:db/tables/:table/fields/:field',
     { schema: { body: object({ name, kind, options: list(object({ name, was: name }, ['name']), 200), acceptLoss: { type: 'integer', minimum: 0 }, keepOriginal: { type: 'boolean' }, timeZone: name }) } },
-    (req) => alter(req, (mine) => { own(req, mine) }, async (tx, cat) => {
-      const table = cat.table(req.params.table)
-      // 「下午 3 點」說的是使用者那裡的時間。
-      if (req.body.timeZone) await useTimeZone(tx, req.body.timeZone)
-      return { name: await schemaOps.changeField(tx, cat, table, cat.field(table, req.params.field), req.body) }
-    }))
+    async (req) => {
+      const { target, cat: mine } = await load(req), at = own(req, mine), was = mine.field(at, req.params.field), { kind } = req.body
+      const reader = { settings: pool, db: target, cat: mine, history, database: req.params.db, user: req.me!.id }
+      // 算出來的與存在別張表的本來就不能換，由 changeField 說明。
+      const plain = CONVERTIBLE.includes(was.kind) && !was.readonly && !was.cell && !was.formula && !isBorrowed(was)
+      const check = plain && kind === 'image' && was.kind !== 'image' ? await checkColumn(reader, at, was) : null
+      const keep = plain && kind !== undefined && kind !== 'image' && was.kind === 'image' ? await keepColumn(reader, at, was) : null
+      const done = await alter(req, (mine) => { own(req, mine) }, async (tx, cat) => {
+        const table = cat.table(req.params.table)
+        if (check) { await tx.query(`lock table ${cat.ref(table)} in access exclusive mode`); await check(tx, cat) }
+        // 「下午 3 點」說的是使用者那裡的時間。
+        if (req.body.timeZone) await useTimeZone(tx, req.body.timeZone)
+        return { name: await schemaOps.changeField(tx, cat, table, cat.field(table, req.params.field), req.body) }
+      })
+      await keep?.()
+      return done
+    })
 
   app.put<{ Params: FieldParams; Body: { fields: string[] } }>('/api/databases/:db/tables/:table/fields/:field/lookups', { schema: { body: object({ fields: list(name, 50) }, ['fields']) } },
     (req) => alter(req, (mine) => {
@@ -1134,12 +1161,16 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
         return run({ db: tx, cat: await Catalog.load(tx, schema, meta, key.tables), link: rowLink(database), write: key.write })
       })
     }
+    const checked = async <T>(input: unknown, run: () => Promise<T>) => {
+      if (hasRefs(input)) await read(({ db, cat }) => checkRefs({ settings: pool, db, cat, history, database, user: me.id }, input))
+      return run()
+    }
     return { can: { write: key.write, create: key.create, history: true }, personal: true, read,
       changes: (name, q) => read(async (reader) => listChanges(reader, name, q, history, trash, { database, user: me.id, every: await databases.owner(database) === me.id }, me.email)),
-      save: key.write ? (name, action, input, original) => saveFor(key, name, action, input, original) : refused,
-      create: key.create ? (input) => createFor(key, input) : refused,
+      save: key.write ? (name, action, input, original) => checked(input, () => saveFor(key, name, action, input, original)) : refused,
+      create: key.create ? (input) => checked(input, () => createFor(key, input)) : refused,
       doubts: key.write ? (name) => doubtsFor(key, read, name) : refused,
-      advise: key.write ? (name, list) => adviseFor(key, name, list) : refused }
+      advise: key.write ? (name, list) => checked(list, () => adviseFor(key, name, list)) : refused }
   }
 
   // AI 幫忙看可能有錯的：只看本人能改、金鑰也有開放的表格，提的建議由本人在「要處理的」決定。
@@ -1386,6 +1417,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     await memberKeys.move(owner(req), change.id, 'done', 'undone')
     try {
       await checkRemoval(req, target, access, table, payload.undo.remove ?? [])
+      // 同一個名稱後來可能換成了圖片欄位。
+      await checkRefs({ settings: pool, db: target, cat, history, database: req.params.db, user: req.me!.id }, payload.undo, table.name)
       const log: Entry[] = []
       const { skipped } = await applyChange(target, trash, history, cat, table, payload.undo, owner(req), log, (tx, at, entries) => guard(req, tx, cat, at, entries))
       return { skipped, ...await follow(req, cat, table, log, payload.undo.same) }
@@ -1395,26 +1428,57 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     }
   })
 
-  // ---- 圖片 ----
+  // ---- 圖片與附件 ----
 
   /** 只存圖檔並回傳代號；要再存進某一格，別人才看得到，所以能修改任何一張表的人都能傳。 */
+  const canUpload = async (req: Parameters<typeof load>[0], what: string) => {
+    const { target, cat, access } = await load(req)
+    if (!cat.tables.some((t) => t.can.insert || t.can.update || t.can.alter) && !await canCreate(target, cat, access)) throw new UserError(`你只能看，不能上傳${what}。`, 403)
+  }
   app.post<Params & { Body: { data: string; thumb?: string } }>('/api/databases/:db/images',
     { bodyLimit: 4 * 1024 * 1024, schema: { body: object({ data: { type: 'string', maxLength: 4 * 1024 * 1024 }, thumb: { type: 'string', maxLength: 400 * 1024 } }, ['data']) } },
     async (req) => {
-      const { target, cat, access } = await load(req)
-      if (!cat.tables.some((t) => t.can.insert || t.can.update || t.can.alter) && !await canCreate(target, cat, access)) throw new UserError('你只能看，不能上傳圖片。', 403)
+      await canUpload(req, '圖片')
       return { value: await pictures.save(req.params.db, req.me!.id, req.body.data, req.body.thumb) }
     })
 
-  app.get<{ Params: DatabaseParams & { hash: string }; Querystring: { small?: string } }>('/api/databases/:db/images/:hash',
-    { schema: { params: object({ db: id, hash: { type: 'string', pattern: '^[0-9a-f]{64}$' } }, ['db', 'hash']), querystring: object({ small: { type: 'string', enum: ['1'] } }) } },
+  // 圖片與檔案的代號，畫面上在哪一筆看到的。
+  const hash = { type: 'string', pattern: '^[0-9a-f]{64}$' }
+  /** 一頁有很多張小圖，所以一次問好幾張；用 POST，瀏覽器不會存下來，權限收回後就打不開。 */
+  app.post<Params & { Body: { small: boolean; images: Wanted[] } }>('/api/databases/:db/images/read',
+    { schema: { body: object({ small: { type: 'boolean' }, images: list(object({ hash, table: name, row: str, past: { type: 'boolean' } }, ['hash']), MAX_READ) }, ['small', 'images']) } },
+    async (req) => {
+      const { target, cat } = await load(req), { small, images } = req.body
+      const can = await seen(target, cat, history, req.params.db, images)
+      const read = await pictures.read(req.params.db, [...can], small)
+      // 看不到的和不存在的，回答一樣。
+      return { images: images.map((i) => read.get(i.hash) ?? null) }
+    })
+
+  const LONGEST = Math.ceil(MAX_FILE / 3) * 4
+  app.post<Params & { Body: { data: string } }>('/api/databases/:db/files',
+    { bodyLimit: LONGEST + 1024, schema: { body: object({ data: { type: 'string', maxLength: LONGEST } }, ['data']) } },
+    async (req) => {
+      await canUpload(req, '檔案')
+      return { hash: await files.save(req.params.db, req.me!.id, req.body.data) }
+    })
+
+  app.get<{ Params: DatabaseParams & { hash: string }; Querystring: { table?: string; row?: string; past?: string } }>('/api/databases/:db/files/:hash',
+    { schema: { params: object({ db: id, hash }, ['db', 'hash']), querystring: object({ table: name, row: str, past: { type: 'string', enum: ['1'] } }) } },
     async (req, reply) => {
-      // 不是成員的人在這裡就擋下。
-      await databases.connect(req.params.db, req.me!.id)
-      const { data, type } = await pictures.read(req.params.db, req.params.hash, req.query.small === '1')
-      // 內容由代號決定，不會變；只留在本人的瀏覽器裡。
-      return reply.type(type).header('cache-control', 'private, max-age=31536000, immutable').header('x-content-type-options', 'nosniff')
-        .header('content-security-policy', "default-src 'none'; sandbox").send(data)
+      const { target, cat } = await load(req), { db, hash } = req.params, { past, ...at } = req.query
+      if (!(await seen(target, cat, history, db, [{ hash, ...at, past: past === '1' }])).size) throw new UserError('找不到這個檔案，可能已經拿掉，或你現在看不到它。', 404)
+      const size = await files.size(db, hash)
+      // 檔案可能是網頁或帶著程式的 PDF：一律當成不知道是什麼的資料，只能存到電腦，瀏覽器不會在 tabloom 的網址上打開它。
+      return reply.type('application/octet-stream').header('content-disposition', 'attachment').header('content-length', size)
+        .header('cache-control', 'private, no-store').header('x-content-type-options', 'nosniff').header('content-security-policy', "default-src 'none'; sandbox")
+        .send(Readable.from((async function* () {
+          for await (const piece of files.read(db, hash, size)) {
+            // 對方停住不收時中斷，不要一直占著。
+            const stalled = setTimeout(() => reply.raw.destroy(), STALLED)
+            try { yield piece } finally { clearTimeout(stalled) }
+          }
+        })()))
     })
 
   // ---- 刪除與復原 ----
@@ -1521,6 +1585,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       throw new UserError(added.length && !(table.can.delete && table.restorable) ? '你不能刪除這張表的資料，所以不能整批改回。請管理者處理。' : '這次匯入的資料後來都有人改過，或有別的資料連到，所以沒有動。', 409)
     }
     await checkRemoval(req, target, access, table, remove)
+    // 當時是文字、後來換成圖片欄位的，不能放回來。
+    await checkRefs({ settings: pool, db: target, cat, history, database: req.params.db, user: req.me!.id }, { update: [...update.values()] }, table.name)
     await schemaOps.reviveOptions(cat, table, [...update.values()].map((u) => u.values))
     const log: Entry[] = []
     const done = await applyChange(target, trash, history, cat, table, { update: [...update.values()], remove }, owner(req), log, (tx, at, entries) => guard(req, tx, cat, at, entries))

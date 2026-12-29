@@ -57,7 +57,7 @@ export async function ensureSettings(db: Db) {
       name text not null,
       config jsonb not null
     );
-    alter table tabloom.fields drop constraint if exists fields_kind_check, add constraint fields_kind_check check (kind in ('longtext', 'select', 'multi', 'person', 'formula', 'lookup', 'rollup', 'links', 'cell', 'image'));
+    alter table tabloom.fields drop constraint if exists fields_kind_check, add constraint fields_kind_check check (kind in ('longtext', 'select', 'multi', 'person', 'formula', 'lookup', 'rollup', 'links', 'cell', 'image', 'file'));
     -- 帶出來與統計的欄位依建立的先後排列。
     alter table tabloom.fields add column if not exists id bigint generated always as identity;
     -- 公司帳號的身分。登入服務保證 subject 不會改變，email 則可能換人使用。
@@ -337,6 +337,23 @@ export async function ensureSettings(db: Db) {
       at timestamptz not null default now(),
       primary key (database_id, hash)
     );
+    -- 附件。和圖檔一樣，表格裡只存代號與檔名（tabloom:file/ 加上 hash 與檔名）。
+    create table if not exists tabloom.files (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      hash text not null,
+      data bytea storage external not null,
+      user_id bigint references tabloom.users on delete set null,
+      at timestamptz not null default now(),
+      primary key (database_id, hash)
+    );
+    -- 誰上傳過哪一張圖或哪個檔案。內容一樣的只留一份，但傳過的每個人都算，見 seen.ts。
+    create table if not exists tabloom.uploads (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      hash text not null,
+      user_id bigint not null references tabloom.users on delete cascade,
+      primary key (database_id, hash, user_id)
+    );
+    insert into tabloom.uploads select database_id, hash, user_id from tabloom.images where user_id is not null on conflict do nothing;
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)

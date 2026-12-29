@@ -101,7 +101,7 @@ export function FormView<T>({ table, view, guest, kept, onSubmit, onWithdraw }: 
     const wrong = questions.findIndex((f) => problemOf(f, isRequired(f), values[f.name]))
     setChecking(wrong >= 0)
     if (wrong >= 0) return form.current!.querySelector<HTMLElement>(`#question-${wrong}`)?.focus()
-    if (form.current!.querySelector('[data-uploading]')) return setError('圖片還在上傳，請等一下再送出。')
+    if (form.current!.querySelector('[data-uploading]')) return setError('檔案還在上傳，請等一下再送出。')
     run(async () => {
       // 只送出現在還看得到的問題；沒勾的就是「否」。
       const answers = questions.flatMap((f) => (f.name in values ? [[f.name, values[f.name]!]] : f.kind === 'checkbox' ? [[f.name, false]] : []))

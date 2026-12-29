@@ -130,7 +130,7 @@ export function ConditionInputs({ fields, value: f, who, onDone, onChange: setFi
           {tick ? <ValueInput autoFocus={!f.value} field={{ ...field, kind: 'multi', fixedOptions: true }} value={ticked.join('\n')} onDone={onDone}
             onChange={(v) => { const next = v === null ? [] : String(v).split('\n').filter(Boolean); setFilter(next.length > 1 ? { field: f.field, op: 'oneOf', value: next.join('、') } : { field: f.field, op: 'is', ...(next[0] && { value: next[0] }) }) }} />
             : /* 連結是用名稱篩選，所以輸入文字就好。 */ <ValueInput // 剛挑好欄位，接著就是填內容，游標直接放過去。
-            autoFocus={!f.value} field={f.op === 'within' ? { ...field, kind: 'number' } : f.op === 'oneOf' || ['link', 'links', 'longtext'].includes(field.kind) ? { ...field, kind: 'text' } : field.kind === 'multi' ? { ...field, kind: 'select' } : field}
+            autoFocus={!f.value} field={f.op === 'within' ? { ...field, kind: 'number' } : f.op === 'oneOf' || ['link', 'links', 'longtext', 'file'].includes(field.kind) ? { ...field, kind: 'text' } : field.kind === 'multi' ? { ...field, kind: 'select' } : field}
             value={f.value ?? ''} onChange={(v) => setFilter({ ...f, value: v === null ? '' : String(v) })} />}
           {check && many.length >= 5 && <button type="button" className="link" onClick={() => check(many.join('\n'))}>看這 {many.length} 個裡面誰沒找到</button>}
           {!f.value && others.length > 0 && <button type="button" className="link" onClick={() => setFilter({ field: f.field, op: f.op, than: { field: others[0]!.name } })}>和另一欄比</button>}

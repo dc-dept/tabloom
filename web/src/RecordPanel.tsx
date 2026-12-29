@@ -6,7 +6,8 @@ import { display, fieldIcon, fieldText, linkedNames, linkOf, rowTitle } from './
 import { draftOf, dropDraft, keepDraft } from './drafts.ts'
 import { recordFor } from './history.ts'
 import { isInOut, PICTURES, stockOf } from './names.ts'
-import { pictureOf, Thumb } from './pictures.tsx'
+import { Attachments } from './attachments.tsx'
+import { At, pictureOf, Thumb } from './pictures.tsx'
 import { linkTo } from './place.ts'
 import { PinButton } from './Shelf.tsx'
 import { RowReports, toFix, useReports } from './Reports.tsx'
@@ -197,7 +198,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
           照剛才那筆填：{same.map((f) => `${f.name}「${f.kind === 'checkbox' ? '是' : display(f, { ...row!, values: { ...row!.values, ...like } })}」`).join('、')}
         </button>
       )}
-      <form id="record" key={round} ref={form} onSubmit={(e) => { e.preventDefault(); save() }}>
+      <At table={table.name} row={row?.id}><form id="record" key={round} ref={form} onSubmit={(e) => { e.preventDefault(); save() }}>
         {(order ?? table.fields).map((f, i) => {
           // 自動編號對新手沒有意義，表格上也不顯示。
           if (f.readonly && (!row || f.primaryKey)) return null
@@ -212,7 +213,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
                 {f.required && <span className="required">必填</span>}
               </label>
               {f.readonly || !canEdit
-                ? <output id={id}>{row && (pictureOf(f, row.values[f.name]) ? <Thumb value={pictureOf(f, row.values[f.name])!} title={`${rowTitle(table, row)}：${f.name}`} /> : href ? <a href={href} target="_blank" rel="noopener noreferrer">{display(f, row)}</a> : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : display(f, row))}</output>
+                ? <output id={id}>{row && (f.kind === 'file' ? <Attachments value={row.values[f.name]} tab /> : pictureOf(f, row.values[f.name]) ? <Thumb value={pictureOf(f, row.values[f.name])!} title={`${rowTitle(table, row)}：${f.name}`} /> : href ? <a href={href} target="_blank" rel="noopener noreferrer">{display(f, row)}</a> : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : display(f, row))}</output>
                 : <ValueInput self={f.linkTable === table.name ? row?.id ?? undefined : undefined} id={id} field={f} autoFocus={f === first} value={f.name in draft ? draft[f.name]! : row?.values[f.name] ?? null}
                     label={f.name in labels ? labels[f.name] : row?.labels[f.name]}
                     onChange={(v, label) => {
@@ -262,7 +263,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
         ))}
         {row?.id && table.primaryKey && !canEdit && <RowReports key={row.id} table={table} row={row.id} canEdit={false} />}
         {row?.id && table.primaryKey && <RowHistory table={table} row={row} open={history} onRevert={onRevert} onRecent={onRecent} />}
-      </form>
+      </form></At>
       {!canEdit && manager && <footer className="hint">{row && '你只能看，不能修改。'}{row && table.primaryKey ? '內容有錯時，按上面的「這筆有錯」，或' : '內容要更正時，請'}找管理者（{manager}）。</footer>}
       {(canEdit || (row && table.can.delete)) && (
         <footer>

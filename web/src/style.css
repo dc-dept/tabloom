@@ -380,6 +380,10 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .picture-input .thumb { height: 120px; } .picture-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; } .picture-input > input:not([type=file]) { width: 100%; }
 .picture-file { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .editor > .picture-input { width: max(100%, 270px); border: 2px solid var(--accent); border-radius: 0 0 8px 8px; box-shadow: var(--shadow); white-space: normal; text-align: left; }
+.attachments { display: inline-flex; flex-wrap: wrap; gap: 2px 6px; max-width: 100%; }
+.attachment { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 1px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--accent); cursor: pointer; }
+.attachment:hover { border-color: var(--accent); } .attachment[data-failed] { color: var(--danger); } .attachment .hint { flex: none; }
+.files-input ul { display: grid; gap: 4px; width: 100%; } .files-input li { display: flex; align-items: center; gap: 10px; min-width: 0; } .files-input li button { flex: none; }
 .history .thumb { height: 40px; min-width: 40px; }
 .no-picture { color: var(--muted); font-size: 34px; } .no-picture[data-failed], .no-picture[data-none] { font-size: 13px; }
 

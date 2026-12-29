@@ -17,7 +17,7 @@ export interface Entry { id: string; action: HistoryEntry['action'] | 'link'; wa
 
 interface SavedUpdate { id: string; row: string; at: string; by: string; via: string | null; payload: Buffer }
 
-interface Change { attnum: number; before: CellValue; after: CellValue }
+interface Change { attnum: number; before: CellValue; after: CellValue; /** 當時是圖片或附件欄位；文字欄裡的代號不算，後來換了類型也不能從這裡打開。 */ held?: true }
 
 /** 一次匯入只記一筆：檔名、新增了哪些資料，以及改到的內容記在哪幾筆紀錄。幾萬筆也不會變慢。 */
 const IMPORT = 'import'
@@ -148,7 +148,7 @@ export class RowHistory {
       const edited = action === 'update' || action === 'link'
       // 刪除時連自動編號一起留下；算出來的與別張表的內容沒有自己的編號，不會留。
       const changes: Change[] = !before ? [] : (edited ? fields : table.fields.filter((f) => attnums.has(f.name)))
-        .map((f) => ({ attnum: attnums.get(f.name)!, before: before.values[f.name] ?? null, after: after?.values[f.name] ?? null }))
+        .map((f) => ({ attnum: attnums.get(f.name)!, before: before.values[f.name] ?? null, after: after?.values[f.name] ?? null, ...((f.kind === 'image' || f.kind === 'file') && { held: true as const }) }))
         .filter((c) => c.before !== c.after)
       const payload = action === 'restore' ? { deletedAt } : changes
       return edited && !changes.length ? [] : [{ id, action, was, deletedAt, payload: this.#secrets.encrypt(JSON.stringify(payload), owner.database) }]
@@ -316,6 +316,17 @@ export class RowHistory {
     const came = batches.filter((b) => holds(b.added, id) && own(id, b.id)).map((b): HistoryEntry => ({ id: b.id, at: b.at, by: b.by, via: null, file: b.file, action: 'insert', changes: [] }))
     const wide = await this.#wide(target, cat, table, row, database)
     return [...entries, ...came, ...wide].sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? 1 : -1)).slice(0, 100)
+  }
+
+  /** 這幾筆的圖片與附件欄位以前放過什麼；讀不到那一筆或那一欄的人，也讀不到這些。當時還是文字的不算。 */
+  async was(target: Db, cat: Catalog, table: Table, ids: string[], database: string): Promise<CellValue[]> {
+    const there = await present(target, cat, table, ids), oid = await tableOid(target, cat, table)
+    if (!there.length) return []
+    const own = await this.#starts(database, oid, there), names = await fieldKeys(target, cat, table)
+    const kept = new Set(table.fields.filter((f) => f.kind === 'image' || f.kind === 'file').map((f) => f.name))
+    const { rows } = await this.#db.query<{ id: string; row: string; payload: Buffer }>(
+      `select id::text, row_id as row, payload from tabloom.history where database_id = $1 and table_oid = $2 and row_id = any($3) and action = 'update'`, [database, oid, there])
+    return rows.filter((r) => own(r.row, r.id)).flatMap((r) => this.#open(r.payload, database)).filter((c) => c.held && kept.has(names.get(c.attnum)!)).flatMap((c) => [c.before, c.after])
   }
 
   /** 明細表的這一筆，在寬表那一格改過什麼；寬表和那一列也要讀得到才列。 */
