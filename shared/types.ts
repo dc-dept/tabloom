@@ -448,7 +448,9 @@ export const seesAll = (table: Table) => !table.limit && !table.partial
 /** 搜尋的文字用空格隔開，每一段都要找到。 */
 export const searchTerms = (search: string) => search.split(/\s+/).filter(Boolean)
 
-export interface DatabaseContents { tables: Table[]; canCreateTables: boolean }
+export interface DatabaseContents { tables: Table[]; canCreateTables: boolean; /** 本人在每張表上次停在哪裡。 */ last: Record<string, LastViews> }
+/** 上次停在哪個畫面（null 是全部資料），以及看過哪些。 */
+export interface LastViews { view: string | null; seen: string[] }
 
 export type SslMode = 'verify' | 'require' | 'disable'
 
