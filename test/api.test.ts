@@ -2663,6 +2663,7 @@ test('看的人說哪一筆有錯，維護的人看得到，處理好了兩邊�
   expect((await list(seer)).filter((r: any) => !r.done)).toEqual([])
 })
 
+<<<<<<< HEAD
 test('把資料庫交給另一位同事管理，再交回來', async () => {
   await table('交接表', { name: '備註', kind: 'text' })
   await add('交接表', { 名稱: '甲' })
@@ -2708,6 +2709,8 @@ test('把資料庫交給另一位同事管理，再交回來', async () => {
   for (const email of ['next@example.com', 'watcher@example.com', 'late@example.com']) await ok('DELETE', url('members', await idOf(email)))
 })
 
+=======
+>>>>>>> origin/main
 test('同一個人出現好幾次的紀錄，不會預設放進名單', async () => {
   await table('同仁名單', { name: '尺寸', kind: 'text' })
   for (const 名稱 of ['王小明', '李小華', '陳大同', '林小安']) await add('同仁名單', { 名稱 })

@@ -109,7 +109,10 @@ export function MembersDialog({ start, database, tables, me, company, onHanded, 
   const [message, setMessage] = useState('')
   /** 剛移除的同事；他負責的資料可能還沒換人。 */
   const [left, setLeft] = useState('')
+<<<<<<< HEAD
   const [handing, setHanding] = useState(false)
+=======
+>>>>>>> origin/main
   const [limiting, setLimiting] = useState<Member | null>(null)
   const invited = data?.members.find((m) => m.email === link?.email)
   const own = ownAccount || !data?.canCreateAccounts
