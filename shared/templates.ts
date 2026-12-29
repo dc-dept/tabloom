@@ -59,7 +59,7 @@ const [BLUE, ORANGE, TEAL, YELLOW, , GREEN, , RED] = [0, 1, 2, 3, 4, 5, 6, 7]
 
 const equipment: Template = {
   id: 'equipment', name: '設備借用與校驗', group: '東西與場地',
-  about: '設備在誰手上、哪天要還、哪台該校驗，不用再翻登記本。',
+  about: '設備在誰手上、哪天要還、哪台該校驗、保養，不用再翻登記本。',
   gives: ['還沒還的不能再借給別人', '快到歸還日、校驗日時提醒', '日曆上看得到每台什麼時候被借走'],
   words: '儀器 工具 筆電 資產 財產 保養 歸還 借出 校正 登記',
   tables: [

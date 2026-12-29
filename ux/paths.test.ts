@@ -7315,6 +7315,28 @@ test('有人在等的事首頁看得到；手機上同意申請、送出修改�
   } finally { await world.close() }
 })
 
+test('勾選的格子按 Enter 往下走，按空白鍵才勾選，一路按下去不會勾到不該勾的；看著一筆加欄位，加好回到同一筆', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await world.call('POST', '/tables', { name: '工具', fields: [{ name: '品名', kind: 'text' }, { name: '已歸還', kind: 'checkbox' }] })
+    for (const 品名 of ['電鑽', '砂輪機', '雷射測距儀']) await world.call('POST', '/tables/工具/rows', { values: { 品名 } })
+    const page = await world.open(browser), me = new Person(page)
+    await page.locator('.sidebar').getByText('工具', { exact: true }).click()
+    await me.click(me.cell(0, 0)); await me.press('ArrowRight')
+    await me.press('Enter'); await me.press('Space')
+    await expect.poll(async () => (await world.pool.query('select "已歸還" from public."工具" order by id')).rows.map((r) => r['已歸還'])).toEqual([null, true, null])
+    // 看著一筆時加欄位，加好回到同一筆，直接填。
+    await page.getByLabel('打開「砂輪機」').click()
+    await page.locator('.panel').getByRole('button', { name: '＋ 新增欄位' }).click()
+    await page.getByRole('dialog').getByLabel('名稱', { exact: true }).fill('保管人')
+    await page.getByRole('dialog').getByRole('button', { name: '新增', exact: true }).click()
+    await page.locator('.panel h2').getByText('砂輪機').waitFor()
+    await page.locator('.panel .record-field', { hasText: '保管人' }).locator('input').fill('小安')
+    await page.locator('.panel').getByRole('button', { name: '儲存' }).click()
+    await expect.poll(async () => (await world.pool.query('select "保管人" from public."工具" order by id')).rows.map((r) => r['保管人'])).toEqual([null, '小安', null])
+  } finally { await world.close() }
+})
+
 test('依前面的答案決定要不要問、要不要必填；藏起來的不會送出去', { timeout: 40_000 }, async () => {
   const world = await newWorld()
   await world.call('POST', '/tables', { name: '採購申請', fields: [{ name: '廠商報價單號', kind: 'text' }, { name: '用途', kind: 'select', options: ['辦公用品', '設備', '其他'] }, { name: '說明', kind: 'longtext' }, { name: '金額', kind: 'number' }, { name: '急件', kind: 'checkbox' }] })

@@ -143,6 +143,8 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   const recent = likes.filter((l) => Date.now() - l.at < 10 * 60_000).map((l) => l.values)
   const times = (v: string) => recent.filter((x) => x === v).length
   const like = recent.length ? recent.reduceRight((best, v) => (times(v) > times(best) ? v : best)) : null
+  /** 看著一筆時按「＋ 新增欄位」，加好以後回到那一筆，直接填。 */
+  const reopen = useRef<Row | null>(null)
   const [notice, setNotice] = useState<{ text: string; undo: boolean | (() => Promise<unknown>); /** 接著可以去的地方。 */ next?: Next; other?: Extract<Next, { run: unknown }>; /** 剛新增的欄位能換到什麼。 */ gain?: Gain; /** 能打開紀錄，逐筆核對或改回其中幾筆。 */ review?: boolean; /** 剛復原，可以再改回去。 */ redo?: boolean; /** 可以接著一起改的。 */ also?: FollowUp } | null>(() => arrivalAt(db, table.name))
   const [arrived] = useState(() => arrivalAt(db, table.name)?.added)
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
@@ -1006,7 +1008,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     })().catch(fail).finally(async () => {
       await reload()
       if (saved.length) say(`已經加上「${saved[0]}」到「${saved.at(-1)}」，直接填就好`, async () => { for (const n of saved) await api.deleteField(table.name, n) },
-        old.length ? { text: `先藏起 ${year} 年以前的月份`, run: async () => { setNotice(null); change({ ...config, hidden: [...new Set([...config.hidden, ...old])] }) } } : undefined)
+        old.length ? { text: `先藏起 ${year} 年以前的月份`, run: async () => { change({ ...config, hidden: [...new Set([...config.hidden, ...old])] }); setNotice({ text: '先藏起來了，離開這張表就會恢復。想一直藏著，就存成一個畫面', undo: false, next: { text: '存起來', run: async () => setModal({ type: 'newView' }) } }) } } : undefined)
     })
   }
   const settled = useMemo(() => settledBy(table.fields), [table])
@@ -1454,7 +1456,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         )}
         {panel && (
           <AddOption value={table.can.alter ? addOption : null}>
-          <RecordPanel onAddField={table.can.alter && panel.row ? () => { setPanel(null); setModal({ type: 'field', field: null }) } : undefined} order={ordered} key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} more serial={!panel.row && serial ? { field: serial.field, at: (values) => { const code = codeFor(serial, values); return code && codeAt(code) } } : undefined} presetLabels={panel.labels} showHistory={panel.showHistory} done={panel.row?.id && next ? { text: next, run: () => setModal({ type: 'next', rows: [panel.row!] }) } : null} reply={panel.settle} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onNext={following ? openNext : undefined} like={like ? JSON.parse(like) : undefined} onDelete={() => askRemove([panel.row!])}
+          <RecordPanel onAddField={table.can.alter && panel.row ? () => { reopen.current = panel.row; setPanel(null); setModal({ type: 'field', field: null }) } : undefined} order={ordered} key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} more serial={!panel.row && serial ? { field: serial.field, at: (values) => { const code = codeFor(serial, values); return code && codeAt(code) } } : undefined} presetLabels={panel.labels} showHistory={panel.showHistory} done={panel.row?.id && next ? { text: next, run: () => setModal({ type: 'next', rows: [panel.row!] }) } : null} reply={panel.settle} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onNext={following ? openNext : undefined} like={like ? JSON.parse(like) : undefined} onDelete={() => askRemove([panel.row!])}
             onRecent={() => setModal({ type: 'recent' })} onRelated={(text) => {
               say(text, false); refresh()
               // 統計的欄位也跟著變，不必重新打開。
@@ -1652,9 +1654,9 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         say(merge ? `${mergeText(merge)}${also}` : `已匯入 ${r.rows.toLocaleString()} 筆${also}`, !!r.undo, linked[0] && { text: `打開「${linked[0].table}」`, href: tableHref(db, linked[0].table) })
         refresh()
       }} />}
-      {modal?.type === 'field' && <FieldDialog table={table} tables={tables} seen={page?.rows} field={modal.field} naming={modal.name} computing={modal.computing} bringing={modal.bringing} connect={modal.connect} remove={modal.remove} onClose={() => setModal(null)}
+      {modal?.type === 'field' && <FieldDialog table={table} tables={tables} seen={page?.rows} field={modal.field} naming={modal.name} computing={modal.computing} bringing={modal.bringing} connect={modal.connect} remove={modal.remove} onClose={() => { setModal(null); if (reopen.current && !modal.field) setTimeout(() => { reopen.current = null }) }}
         // 卡片不列出空白的欄位，要另外說已經加好了。
-        onDone={async (connected, released, to, back) => { if (connected) setPage(null); if (released) await api.decline(table.name, releasedKeys({ ...modal.field!, name: back?.field ?? modal.field!.name }, table.fields.filter((f) => f.lookup?.link === modal.field!.name).map((f) => f.name))).catch(() => {}); if (connected) forgetFor(db, table.name); else if (!modal.field) before.current = table.fields.map((f) => f.name); if (back) recordFor(db, table.name, { link: back }); await reload(); if (connected) say(connected, !!back, to && countIn(to.table, to.field), to && moneyIn(table) && countIn(to.table, to.field)?.text.endsWith('各有幾筆') ? countIn(to.table, to.field, true) : undefined) }}
+        onDone={async (connected, released, to, back) => { if (connected) setPage(null); if (released) await api.decline(table.name, releasedKeys({ ...modal.field!, name: back?.field ?? modal.field!.name }, table.fields.filter((f) => f.lookup?.link === modal.field!.name).map((f) => f.name))).catch(() => {}); if (connected) forgetFor(db, table.name); else if (!modal.field) before.current = table.fields.map((f) => f.name); if (back) recordFor(db, table.name, { link: back }); await reload(); if (reopen.current) setPanel({ row: reopen.current }); if (connected) say(connected, !!back, to && countIn(to.table, to.field), to && moneyIn(table) && countIn(to.table, to.field)?.text.endsWith('各有幾筆') ? countIn(to.table, to.field, true) : undefined) }}
         onRules={table.primaryKey ? (field) => setModal({ type: 'rules', field }) : null}
         onYear={(detail, rest) => { setModal(null); addYear(table.fields.find((f) => f.cell?.table === detail && f.cell.value === rest[0]!.value)!, rest) }}
         onTidied={(field, tidied, many) => { (async () => {

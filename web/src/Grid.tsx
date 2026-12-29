@@ -625,6 +625,8 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
               if (editing || e.shiftKey || (range && (range.r1 !== range.r2 || range.c1 !== range.c2))) return
               // 只來查資料的人，點一下就看完整內容。
               if (row && !canEdit) return onOpen(row)
+              // 空的附件或圖片：按「選檔案」就直接選，不用在小框裡再按一次。
+              if ((e.target as Element).closest('.arrow.put')) { flushSync(() => startEdit({ r, c })); return grid.current?.querySelector<HTMLInputElement>('.editor input[type=file]')?.click() }
               // 勾選，或點 ▾，一下就完成；已經選到的，再點一下格子就打開清單。
               if ((f.kind === 'checkbox' && row && editable) || (e.target as Element).closest('.arrow') || (again.current && editable && PICKED.includes(f.kind))) startEdit({ r, c })
             }}
@@ -751,6 +753,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
             {f.kind === 'masked' ? <p className="hint note">管理者把內容遮住了，所以不能用來排序、篩選或修改。</p> : <>{[false, true].map((desc) => <Fragment key={String(desc)}>{item(`${sortLabel(f.kind, desc)}排序`, () => onSort(f, desc))}</Fragment>)}
             {item('篩選這一欄', onFilter)}</>}
             {canGroup(f.kind) && item('依這一欄分組', onGroup)}
+            {onBring && f.kind === 'link' && !f.lookup && item(`帶出「${f.name}」的其他內容`, onBring)}
             {onChangeAll && !f.readonly && !f.primaryKey && f.kind !== 'other' && item(f.kind === 'number' ? '這一欄一起修改、加減、編號' : f.kind === 'date' ? '這一欄一起修改、加減' : f.kind === 'text' ? '這一欄一起修改、編號' : '這一欄一起修改', onChangeAll)}
             {onReplace && canReplace(f) && item('尋找與取代', onReplace)}
             {onPart && canPart(f) && item('拆成好幾欄', onPart)}
@@ -763,7 +766,6 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
             {onGate && !f.readonly && canGate(f) && item('修改要先經過同意', onGate)}
             {onNote && !isBorrowed(f) && !f.primaryKey && f.kind !== 'masked' && item(f.note ? '修改說明' : '寫說明', onNote)}
             {onRules && canBeUnique(f) && item('避免重複或撞期', onRules)}
-            {onBring && f.kind === 'link' && !f.lookup && item(`帶出「${f.name}」的其他內容`, onBring)}
             {onConnect && canConnect(f) && item('改成從另一張表挑選', onConnect)}
             {onRelease && (f.kind === 'link' || f.kind === 'links') && !f.readonly && !f.lookup && !f.primaryKey && item('改回自己打字', onRelease)}
             {onUnspread && f.cell && item('改回原本的樣子', onUnspread)}

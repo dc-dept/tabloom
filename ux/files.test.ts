@@ -42,10 +42,10 @@ test('選檔案、拖進來都能放附件，一次好幾個；點檔名下載�
   const page = await world.open(browser)
   await go(page)
   await cell(page, 0, FILE).click()
-  await cell(page, 0, FILE).locator('.arrow').click()
-  await page.locator('.files-input').waitFor()
+  // 空的格子按「選檔案」，就直接選。
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), cell(page, 0, FILE).getByText('選檔案').click()])
   await shot(page, 'edit')
-  await page.locator('.files-input input[type=file]').setInputFiles([file('A1 規格書.pdf', '%PDF 規格'), file('保固.docx', '保固一年', 'application/msword')])
+  await chooser.setFiles([file('A1 規格書.pdf', '%PDF 規格'), file('保固.docx', '保固一年', 'application/msword')])
   await cell(page, 0, FILE).getByText('保固.docx').waitFor()
   await expect.poll(async () => (await names())[0]).toBe('A1 規格書.pdf、保固.docx')
   expect(await download(page, () => cell(page, 0, FILE).getByText('A1 規格書.pdf').click())).toEqual(['A1 規格書.pdf', '%PDF 規格'])

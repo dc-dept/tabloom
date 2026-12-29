@@ -136,7 +136,7 @@ function RequestCard({ database, tables, request: r, onDone }: { database: strin
   const [reply, setReply] = useState<string | null>(null)
   const yes = useAction(async () => {
     const { restored } = await account.approve(database, r.id, access, hidden, day ? endOf(day) : undefined)
-    await onDone(`${r.email} 現在${access === 'edit' ? '可以改' : '可以看'}了。${restored?.length ? `原本看不到的部分照舊，要開放的話按他旁邊的「更改」。` : ''}`)
+    await onDone(`${r.email} 現在${access === 'edit' ? '可以改' : '可以看'}了${day ? `，用到 ${untilText(endOf(day))}為止` : ''}。${restored?.length ? `原本看不到的部分照舊，要開放的話按他旁邊的「更改」。` : ''}`)
   }, () => {})
   const no = useAction(async () => { await account.refuse(database, r.id, reply ?? ''); await onDone(`已經回覆 ${r.email}。`) }, () => {})
   const busy = yes.busy || no.busy

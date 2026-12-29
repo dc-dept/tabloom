@@ -308,7 +308,7 @@ function seesText({ limits }: Member, tables: Table[]) {
 export function InviteLinks({ links, company, text = `已經邀請 ${links.length} 位。` }: { links: { email: string; url: string }[]; company: boolean; text?: string }) {
   const [copied, setCopied] = useState(false)
   return (
-    <div className="notice" role="status">
+    <div ref={intoView} className="notice" role="status">
       <strong>{text}</strong>
       {company ? <span>他們可以直接打開 {hosted ? HOME : location.origin}，用公司帳號登入，不必個別傳連結。</span>
         : <span>每個人的連結不同，3 天內有效，只能用一次。tabloom 不會自動寄信，請複製整份清單，貼到 Excel 再分別傳給他們。</span>}

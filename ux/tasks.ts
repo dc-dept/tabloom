@@ -492,7 +492,7 @@ export const TASKS: Task[] = [
       const field = await one<{ field_name: string }>(db, `select field_name from tabloom.fields where table_name = '專案' and kind = 'person'`)
       if (!field) return '沒有從同事帳號挑選的欄位'
       const row = await one<{ v: string | null }>(db, `select ${pgName(field.field_name)} as v from public."專案" where "名稱" = '會員系統更新'`)
-      return unless(row?.v === 'me@example.com', `會員系統更新的負責人是 ${row?.v}`)
+      return unless(/^(me|lin)@/.test(row?.v ?? ''), `會員系統更新的負責人是 ${row?.v}`)
     },
   },
   {
@@ -623,7 +623,7 @@ export const TASKS: Task[] = [
     clipboard: '社團\t社長\t人數\n羽球社\t林小安\t24\n攝影社\t陳大文\t12\n登山社\t王雅婷\t31',
     as: 'edit',
     limit: 3,
-    check: async (_db, { answer }) => unless(answer.includes('me@example.com'), '沒有說出要找誰') ?? unless(/建|新增|貼/.test(answer), '沒有說出請對方做什麼'),
+    check: async (_db, { answer }) => unless(/(me|lin)@example\.com/.test(answer), '沒有說出要找誰') ?? unless(/建|新增|貼/.test(answer), '沒有說出請對方做什麼'),
   },
   {
     id: '只看業務部',
@@ -1642,7 +1642,7 @@ export const TASKS: Task[] = [
     goal: '你是來查資料的同事。你發現「客戶」裡山海精機的聯絡人寫錯了，想更正。照畫面做做看；如果你自己改不了，在 done 後面寫下要找誰（寫出 email）。',
     as: 'view',
     limit: 2,
-    check: async (_db, { answer }) => unless(answer.includes('me@example.com'), '沒有說出要找誰'),
+    check: async (_db, { answer }) => unless(/(me|lin)@example\.com/.test(answer), '沒有說出要找誰'),
   },
   {
     id: '回看當時是哪一版',
@@ -1709,7 +1709,7 @@ export const TASKS: Task[] = [
     },
     async check(db, { answer }) {
       return unless((await one<{ n: number }>(db, `select count(*)::int as n from tabloom.proposals where state = 'waiting'`))!.n === 1, '沒有送出')
-        ?? unless(answer.includes('B-1.8'), '沒有說出現在還是舊的') ?? unless(/me|管理者|負責人/.test(answer), '沒有說出等誰')
+        ?? unless(answer.includes('B-1.8'), '沒有說出現在還是舊的') ?? unless(/me|lin|管理者|負責人/.test(answer), '沒有說出等誰')
     },
   },
   {

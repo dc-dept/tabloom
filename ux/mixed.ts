@@ -63,7 +63,7 @@ export const MIXED: Task[] = [
     goal: '你早上打開工具，聽說 mei 有事問你，但不知道是哪一筆。請找出來，看看問什麼，並在同一個地方回答：「預算已經確認過，沒有錯」。',
     limit: 7,
     async before(_, db, colleague) {
-      const mei = await colleague!('mei@example.com'), [me] = await rows<{ id: string }>(db, `select id::text from tabloom.users where email = 'me@example.com'`)
+      const mei = await colleague!('mei@example.com'), [me] = await rows<{ id: string }>(db, `select id::text from tabloom.users where email ~ '^(me|lin)@'`)
       await mei('POST', `/tables/專案/rows/${await projectOf(db, '線上課程平台')}/comments`, { text: '@me 這一筆的預算是對的嗎？', to: [{ user: me!.id, mention: true, fields: [] }] })
     },
     async check(db) {

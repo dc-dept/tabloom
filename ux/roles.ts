@@ -99,7 +99,7 @@ export const ROLES: Task[] = [
     check: async (db) => {
       const { rows } = await db.query<{ email: string; access: string | null; owner: boolean }>('select u.email, m.access, d.owner_id = u.id as owner from tabloom.users u join tabloom.databases d on true left join tabloom.members m on m.user_id = u.id and m.database_id = d.id')
       const who = (e: string) => rows.find((r) => r.email.startsWith(e))
-      return first(unless(who('che')?.owner, '阿哲還不是管理者'), unless(/edit|build|create/.test(who('me@')?.access ?? ''), '你不能再改資料了'), unless(who('mei')?.access === 'view' && !who('mei')?.owner, '小美的權限變了'))
+      return first(unless(who('che')?.owner, '阿哲還不是管理者'), unless(/edit|build|create/.test((who('me@') ?? who('lin@'))?.access ?? ''), '你不能再改資料了'), unless(who('mei')?.access === 'view' && !who('mei')?.owner, '小美的權限變了'))
     },
   },
   {
