@@ -1,4 +1,5 @@
 // 前後端共用的型別與欄位規則。
+import type { DbState } from './registry.ts'
 
 export type FieldKind =
   | 'text' | 'longtext' | 'number' | 'checkbox' | 'date' | 'datetime' | 'select' | 'multi' | 'person' | 'link'
@@ -461,6 +462,8 @@ export interface Database {
   /** 自己用來連線的 PostgreSQL 帳號；null 表示還沒設定。 */
   username: string | null
   access: Access | null
+  /** 停用之後只能看，封存之後打不開。 */
+  state: DbState
 }
 
 /** tabloom 替成員建立帳號時給的權限；null 表示成員使用自己的 PostgreSQL 帳號。 */

@@ -301,6 +301,73 @@ export async function ensureSettings(db: Db) {
     );
     -- 本人直接填好的新內容：[{field, value}]。維護的人按一下就照改。
     alter table tabloom.answers add column if not exists changes jsonb not null default '[]';
+    -- 每個資料庫的負責人資料與狀態；負責人就是 owner_id。state 不是 active 時，tabloom 的連線都是唯讀。
+    alter table tabloom.databases
+      add column if not exists purpose text not null default '',
+      add column if not exists secrecy text check (secrecy in ('public', 'internal', 'secret', 'top')),
+      add column if not exists keep text check (keep in ('none', 'until', 'forever')),
+      add column if not exists keep_until date,
+      add column if not exists deputy_id bigint references tabloom.users on delete set null,
+      add column if not exists state text not null default 'active' check (state in ('active', 'readonly', 'archived')),
+      add column if not exists state_at timestamptz not null default now(),
+      -- 負責人最近一次確認還要留著；這個功能出現以前的資料庫從更新那天開始算。
+      add column if not exists kept_at timestamptz not null default now(),
+      add column if not exists used_at timestamptz,
+      add column if not exists changed_at timestamptz,
+      -- 最近一次發現有人不經過 tabloom 寫入。
+      add column if not exists outside_at timestamptz,
+      add column if not exists down_at timestamptz,
+      add column if not exists down_why text;
+    alter table tabloom.databases drop constraint if exists databases_keep_until, add constraint databases_keep_until check (coalesce(keep = 'until', false) = (keep_until is not null));
+    -- 只記哪一天用過，用來算最近有幾個人在用。
+    alter table tabloom.members add column if not exists used_on date;
+    create table if not exists tabloom.policy (only boolean primary key default true check (only), days jsonb not null);
+    -- 資料庫刪除後紀錄還要在，所以不連到 tabloom.databases。
+    create table if not exists tabloom.events (
+      id bigint generated always as identity primary key,
+      database_id bigint,
+      name text not null,
+      action text not null,
+      who text,
+      note text not null default '',
+      at timestamptz not null default now()
+    );
+    create index if not exists events_database on tabloom.events (database_id, id);
+    -- 停用期間還要用的人說的話。
+    create table if not exists tabloom.objections (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      user_id bigint not null references tabloom.users on delete cascade,
+      note text not null,
+      at timestamptz not null default now(),
+      primary key (database_id, user_id)
+    );
+    -- 每小時檢查一次，每天留一筆。writes 是 PostgreSQL 自己數的修改筆數。
+    create table if not exists tabloom.sizes (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      day date not null,
+      at timestamptz not null,
+      facts jsonb not null,
+      primary key (database_id, day)
+    );
+    -- 每小時各類操作的次數與快慢；kind 是 up 的那一筆數的是執行了幾分鐘。
+    create table if not exists tabloom.health (
+      hour timestamptz not null,
+      kind text not null,
+      n int not null,
+      failed int not null,
+      buckets int[] not null,
+      primary key (hour, kind)
+    );
+    -- 誰下載了幾筆。
+    create table if not exists tabloom.exports (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      user_id bigint references tabloom.users on delete set null,
+      table_name text not null,
+      rows int not null,
+      at timestamptz not null default now()
+    );
+    create index if not exists exports_database on tabloom.exports (database_id, at);
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)

@@ -3,7 +3,7 @@ import { dirname } from 'node:path'
 import type { HostProblems } from '../shared/types.ts'
 
 /** deploy/tabloom 每次備份後留下的紀錄。時間都是秒。 */
-interface Note { failed: boolean; last: number | null; cert: number | null }
+interface Note { failed: boolean; last: number | null; cert: number | null; /** 最近一次實際還原成功。 */ drill?: number | null }
 
 const DAY = 86_400
 /** 每晚備份一次，超過這麼久沒有就是沒做成，例如 VM 當時關機。 */
@@ -28,4 +28,12 @@ export async function hostProblems(file: string | null): Promise<HostProblems> {
     const [note, disk] = await Promise.all([readFile(file, 'utf8'), statfs(dirname(file))])
     return judge(JSON.parse(note) as Note, disk.bavail * disk.bsize, Date.now() / 1000)
   } catch { return {} }
+}
+
+/** 這台 VM 最近的備份與還原演練；不是裝在 VM 時是 null。 */
+export async function hostBackup(file: string | null) {
+  if (!file) return null
+  const note = await readFile(file, 'utf8').then((t) => JSON.parse(t) as Note, () => null)
+  const iso = (s: number | null | undefined) => (s ? new Date(s * 1000).toISOString() : null)
+  return { by: 'host' as const, last: iso(note?.last), failed: note?.failed ?? false, drill: iso(note?.drill) }
 }
