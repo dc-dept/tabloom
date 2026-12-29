@@ -211,7 +211,7 @@ export interface ViewConfig extends Arrangement {
 
 export type ChartShape = 'bar' | 'column' | 'line' | 'pie' | 'table'
 /** 日期依多長的時間合在一起。 */
-export type Every = 'day' | 'week' | 'month' | 'quarter' | 'year'
+export type Every = 'day' | 'week' | 'month' | 'year'
 /** 依 by 分組；沒有 total 就是算筆數。 */
 export interface ChartConfig {
   shape: ChartShape
@@ -516,7 +516,7 @@ export interface AskCalc {
   /** 答案換成這個單位，例如欄位是「重量（公斤）」、要看公克。 */
   unit?: string
   /** 每一種各多少。 */
-  by?: { field: string; link?: string; every?: Every }
+  by?: { field: string; link?: string; every?: Every | 'quarter' }
   /** 只要最多或最少的幾組。 */
   top?: { desc: boolean; n: number }
   /** 只要算出來符合的那幾組，例如「超過 100 萬的客戶」。 */

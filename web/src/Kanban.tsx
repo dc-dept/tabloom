@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react'
-import type { Field, Row } from '../../shared/types.ts'
+import type { Row } from '../../shared/types.ts'
 import { NameDialog } from './dialogs.tsx'
 import { display, rowTitle } from './format.ts'
 import { holdDrag } from './hold.ts'
@@ -10,8 +10,6 @@ import { Chip } from './ui.tsx'
 import { AddOption } from './ValueInput.tsx'
 
 const STEP = 50
-/** 日期還沒填也要列出來，才知道這件還沒排；其他欄位空著就不佔位置。 */
-const unset = (f: Field) => (f.kind === 'date' || f.kind === 'datetime') && !/完成|完工|結束|歸還|實際/.test(f.name)
 
 /** 依單選欄位分成幾欄，拖曳卡片就能改變選項。 */
 export function Kanban(props: LayoutProps) {
@@ -94,8 +92,8 @@ function Column({ table, by, fields, query, onOpen, onAdd, option, dragging, onD
             onDragStart={(e) => { e.dataTransfer.setData('text/plain', row.id!); e.dataTransfer.effectAllowed = 'move'; onDrag!(row) }} onDragEnd={() => onDrag!(null)}>
             <button className="card" {...tint(cardColor(paintRow(row)))} onClick={() => onOpen(row)}>
               <strong>{rowTitle(table.labelField, row)}</strong>
-              {fields.filter((f) => f.name !== table.labelField && f.kind !== 'checkbox' && (display(f, row) || unset(f))).slice(0, 4).map((f) => (
-                <span key={f.name} className="ellipsis"><span className="hint">{f.name}</span> {display(f, row) || <span className="hint">還沒填</span>}</span>
+              {fields.filter((f) => f.name !== table.labelField && f.kind !== 'checkbox' && display(f, row)).slice(0, 4).map((f) => (
+                <span key={f.name} className="ellipsis"><span className="hint">{f.name}</span> {display(f, row)}</span>
               ))}
             </button>
             {onMove && <select className="move-to" aria-label={`把「${rowTitle(table.labelField, row)}」移到`} value="" onChange={(e) => { void onMove(row, e.target.value.slice(1) || null) }}>
