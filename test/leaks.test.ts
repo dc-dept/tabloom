@@ -254,10 +254,16 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/tables/:table/fields/:field/connect': () => each(TABLES, (t) => each([...FIELDS, '客戶名'], (f) => each(['客戶', '薪資'], (to) => [[[t, f], { to, add: true, acceptLoss: 0 }], [[t, f], { to, many: true, add: true, acceptLoss: 0 }]]))),
   'POST /api/databases/:db/tables/:table/fields/:field/disconnect': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t, f]]])),
   'GET /api/databases/:db/tables/:table/advice': () => each(TABLES, (t) => [[[t]]]),
+  'POST /api/databases/:db/tables/:table/advice/decline': () => each(TABLES, (t) => [[[t], { keys: [['split', '薪等']] }]]),
+  'GET /api/databases/:db/tables/:table/fields/:field/matches': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t, f]]])),
+  'GET /api/databases/:db/hint': () => each([...FIELDS, ...TABLES], (f) => [[[`?field=${encodeURIComponent(f)}`]]]),
+  'GET /api/databases/:db/diagram': () => [[[]]],
+  'PUT /api/databases/:db/diagram': () => each(TABLES, (t) => [[[], { [t]: [1, 2] }]]),
   'GET /api/databases/:db/fresh': () => [[['?table=薪資']], [['?table=訂單&table=薪資']]],
   'GET /api/databases/:db/splits': () => [[[]]],
   'POST /api/databases/:db/tables/:table/split/preview': () => each(TABLES, (t) => each(FIELDS, (by) => [[[t], { by, fields: ['備註'] }]])),
   'POST /api/databases/:db/tables/:table/split': () => each(TABLES, (t) => each(FIELDS, (by) => [[[t], { by, fields: ['備註'], name: `拆${by}`, acceptLoss: 99 }]])),
+  'POST /api/databases/:db/tables/:table/reconnect': () => each(TABLES, (t) => each(TABLES, (to) => each(FIELDS, (f) => [[[t], { field: f, was: f, to, many: false, lookups: [{ name: '備註', field: f }], cells: [{ id: '1', now: null, links: ['1'] }] }]]))),
   'POST /api/databases/:db/tables/:table/split/undo': () => each(TABLES, (t) => each(TABLES, (created) => [[[t], { created, link: '客戶', fields: [{ name: '名稱', type: 'text', kind: 'text', options: [], required: false }], cells: [], forms: [] }]])),
   'POST /api/databases/:db/tables/:table/spread/suggest': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t], { fields: [f, '備註'] }]])),
   'POST /api/databases/:db/tables/:table/spread/preview': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t], spreadOf(f, '備註')]])),
@@ -429,8 +435,8 @@ async function guarded(who: string) {
   }
 }
 
-// 釘選與看過了只改到自己的紀錄，不動資料，只能看的人也可以。
-const isRead = (r: string) => r.startsWith('GET') || r === 'PUT /api/databases/:db/pins' || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|links|export|ask|reminders|find|narrow|suspects|shelf|news\/seen)$/.test(r))
+// 釘選、看過了與關係圖的位置只改到自己的紀錄，不動資料，只能看的人也可以。
+const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|chart|check|match|compare|links|export|ask|reminders|find|narrow|suspects|shelf|news\/seen)$/.test(r))
 test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內容', async (who) => {
   await build()
   // 說明存在 PostgreSQL 的系統目錄，直接連線的人和表格名稱一樣讀得到，所以只在這裡測從 tabloom 看不看得到。

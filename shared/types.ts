@@ -702,6 +702,16 @@ export interface SplitBack {
   cells: { id: string; field: string; now: string | null; was: string | null }[]
   forms: { view: string; form: FormConfig }[]
 }
+/** 改回自己打字之前的樣子，用來整次復原。 */
+export interface LinkBack {
+  field: string; to: string; many: boolean
+  /** 當時一起改了名稱的話，原本的名稱。 */
+  was: string
+  /** 從對方帶出來的欄位：name 是這張表上的名稱。 */
+  lookups: { name: string; field: string }[]
+  /** now 是改成的文字，links 是原本挑了對方的哪幾筆。 */
+  cells: { id: string; now: string | null; links: string[] }[]
+}
 export interface SplitSuggestion extends Split { table: string }
 export interface SplitChoice { value: string; count: number; /** 編號最大的那一筆寫的。 */ last?: boolean }
 export interface SplitPreview {
@@ -838,7 +848,8 @@ export interface SpreadPreview {
   samples: { name: string | null; values: Record<string, string | null> }[]
 }
 
-export type Advice = { spread: SpreadSuggestion } | { connect: ConnectSuggestion } | { split: Split & { example: string; count: number } }
+/** declined 是他自己按過「先不要」的，不再主動問。 */
+export type Advice = ({ spread: SpreadSuggestion } | { connect: ConnectSuggestion } | { split: Split & { example: string; count: number } }) & { declined?: boolean }
 
 const thing = (s: string) => s.trim().replace(/(名稱|姓名|名字)$/, '').toLowerCase()
 const list = (s: string) => s.trim().replace(/(資料表|清單|名單|名冊|列表|主檔|資料|表)$/, '').toLowerCase()
@@ -849,15 +860,33 @@ export function tableNamed(field: string, tables: Table[]) {
   return name ? tables.find((t) => t.primaryKey && t.labelField && [t.name.trim().toLowerCase(), list(t.name)].includes(name)) : undefined
 }
 
-/** 名稱只有後半段相同，例如「承辦廠商」和「廠商」、「客戶」和「往來客戶」。不一定是同一件事，所以只用來問，不先選好。 */
-export function tableLike(field: string, tables: Table[]) {
+/** 名稱只有後半段相同，例如「承辦廠商」和「廠商」、「客戶」和「往來客戶」。不一定是同一件事，所以光憑名稱只用來問，不先選好。 */
+export function tablesLike(field: string, tables: Table[]) {
   const name = thing(field)
-  const like = tables.filter((t) => {
+  return tables.filter((t) => {
     const other = list(t.name)
     return t.primaryKey && t.labelField && Math.min(name.length, other.length) >= 2 && (name.endsWith(other) || other.endsWith(name))
   })
+}
+export function tableLike(field: string, tables: Table[]) {
+  const like = tablesLike(field, tables)
   return like.length === 1 ? like[0] : undefined
 }
+/** 兩個欄位記的是同一種內容，例如「承辦廠商」和「承辦廠商名稱」。 */
+export const sameThing = (a: string, b: string) => thing(a) !== '' && thing(a) === thing(b)
+
+/** 這一欄打的 values 個名稱裡，有 found 個已經在 to 這張表。 */
+export interface NameMatch { to: string; values: number; found: number }
+/** 剛好有一兩個相同不算，大部分都要對得到。 */
+export const mostlyIn = ({ found, values }: { found: number; values: number }) => found >= 2 && found * 10 >= values * 6
+/** 別張表同樣名稱的欄位是怎麼填的，用來判斷新的欄位該不該從 to 挑選；linked 表示那一欄就是從 to 挑的。 */
+export interface FieldHint extends NameMatch { table: string; field: string; linked: boolean }
+
+/** 關係圖上自己移過的表格：左上角在哪裡。 */
+export type DiagramPlaces = Record<string, [x: number, y: number]>
+
+/** 每個人自己按了「先不要」的建議；內容不同就算另一件。 */
+export const adviceKey = (a: Advice): string[] => ('connect' in a ? ['connect', a.connect.field, a.connect.to] : 'spread' in a ? ['spread', a.spread.unit, a.spread.columns[0]!.field] : ['split', a.split.by])
 
 /** 寫法不同時，由使用者指出這個內容就是對方的哪一筆。 */
 export interface SameAs { value: string; id: string }
