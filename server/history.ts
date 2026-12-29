@@ -9,8 +9,11 @@ import { columnNames, tableOid, type Owner } from './trash.ts'
 
 const DAYS = 365
 
-/** 一筆資料的一次變動；was 是主鍵被修改前的編號，deletedAt 是復原的這一筆當時刪除的時間。 */
-export interface Entry { id: string; action: HistoryEntry['action']; was?: string; deletedAt?: string; before?: Row; after?: Row }
+/**
+ * 一筆資料的一次變動；link 是別張表刪除或救回資料時，連過去的欄位跟著變，不是有人改了它，所以只用來回看某一天。
+ * 刪除時 before 是刪掉的內容。was 是主鍵被修改前的編號，deletedAt 是復原的這一筆當時刪除的時間。
+ */
+export interface Entry { id: string; action: HistoryEntry['action'] | 'link'; was?: string; deletedAt?: string; before?: Row; after?: Row }
 
 interface SavedUpdate { id: string; row: string; at: string; by: string; via: string | null; payload: Buffer }
 
@@ -19,6 +22,13 @@ interface Change { attnum: number; before: CellValue; after: CellValue }
 /** 一次匯入只記一筆：檔名、新增了哪些資料，以及改到的內容記在哪幾筆紀錄。幾萬筆也不會變慢。 */
 const IMPORT = 'import'
 interface Batch { file: string; added: string[]; edits: string[] }
+/** past 是當時新增、但編號後來給別筆用了的；只用來知道以前那一筆是什麼時候來的。 */
+interface SavedBatch { file: string; added: Packed; edits: Packed; past?: Packed }
+/** 回看時一次最多看幾次修改。 */
+const MOST_BACK = 200_000
+
+/** 從現在往回走的一步。changes 是 null 表示這是以前用過這個編號的另一筆，讀取者不能看內容。 */
+export interface Step { row: string; action: 'insert' | 'update' | 'link' | 'delete' | 'restore'; user: string; at: string; /** 復原的那一筆是什麼時候刪除的。 */ deletedAt?: string; changes: { field: string; before: CellValue; after: CellValue }[] | null }
 /** 整張表的紀錄不屬於哪一筆資料。 */
 const WHOLE = ''
 const FEW = 5
@@ -68,7 +78,7 @@ export const nameOf = (table: Table, row: Row) => {
 }
 
 /** 欄位的編號，改名後不變。連到好幾筆的欄位沒有自己的編號，用配對表格的，並加上負號。 */
-async function fieldKeys(db: Db, cat: Catalog, table: Table) {
+export async function fieldKeys(db: Db, cat: Catalog, table: Table) {
   const names = await columnNames(db, cat.ref(table))
   for (const f of table.fields) if (f.via?.was) names.set(f.via.was, f.name)
   // 後面的優先：新的紀錄一律用配對表格的編號。
@@ -126,10 +136,13 @@ export class RowHistory {
     const attnums = new Map([...await fieldKeys(tx, cat, table)].map(([attnum, name]) => [name, attnum]))
     const fields = table.fields.filter((f) => !f.readonly)
     const kept = entries.flatMap(({ id, action, was, deletedAt, before, after }) => {
-      const changes: Change[] = action !== 'update' ? [] : fields
-        .map((f) => ({ attnum: attnums.get(f.name)!, before: before!.values[f.name] ?? null, after: after!.values[f.name] ?? null }))
+      const edited = action === 'update' || action === 'link'
+      // 刪除時連自動編號一起留下；算出來的與別張表的內容沒有自己的編號，不會留。
+      const changes: Change[] = !before ? [] : (edited ? fields : table.fields.filter((f) => attnums.has(f.name)))
+        .map((f) => ({ attnum: attnums.get(f.name)!, before: before.values[f.name] ?? null, after: after?.values[f.name] ?? null }))
         .filter((c) => c.before !== c.after)
-      return action === 'update' && !changes.length ? [] : [{ id, action, was, deletedAt, payload: this.#secrets.encrypt(JSON.stringify(changes), owner.database) }]
+      const payload = action === 'restore' ? { deletedAt } : changes
+      return edited && !changes.length ? [] : [{ id, action, was, deletedAt, payload: this.#secrets.encrypt(JSON.stringify(payload), owner.database) }]
     })
     const moved = new Map(kept.flatMap(({ id, was }) => (was !== undefined && was !== id ? [[was, id] as const] : [])))
     const back = kept.filter((k) => k.action === 'restore')
@@ -174,7 +187,8 @@ export class RowHistory {
       const old = batch ? unpack(batch.added) : []
       if (!old.some((x) => gone.has(x) || moved.has(x))) continue
       const added = pack(old.flatMap((x) => moved.get(x) ?? (gone.has(x) ? [] : x)))
-      await db.query('update tabloom.history set payload = $2 where id = $1', [id, this.#secrets.encrypt(JSON.stringify({ ...batch, added }), database)])
+      const past = pack([...unpack(batch!.past ?? []), ...old.filter((x) => gone.has(x) && !moved.has(x))])
+      await db.query('update tabloom.history set payload = $2 where id = $1', [id, this.#secrets.encrypt(JSON.stringify({ ...batch, added, past }), database)])
     }
   }
 
@@ -280,13 +294,15 @@ export class RowHistory {
     const { rows: found } = await this.#db.query<{ id: string; at: string; by: string; via: string | null; action: HistoryEntry['action']; payload: Buffer }>(
       `select h.id::text, to_json(h.at) #>> '{}' as at, u.email as by, h.via, h.action, h.payload
          from tabloom.history h join tabloom.users u on u.id = h.user_id
-        where h.database_id = $1 and h.table_oid = $2 and h.row_id = $3 order by h.id desc limit 100`,
+        where h.database_id = $1 and h.table_oid = $2 and h.row_id = $3 and h.action <> 'link' order by h.id desc limit 100`,
       [database, oid, id])
     const rows = found.filter((r) => own(id, r.id))
     const read = await this.#read(target, cat, table, database, rows)
     const entries = rows.flatMap(({ payload: _, ...entry }, i): HistoryEntry[] => {
       const file = batches.find((b) => holds(b.edits, entry.id))?.file
-      return entry.action === 'update' && !read[i]!.length ? [] : [{ ...entry, ...(file !== undefined && { file }), changes: read[i]! }]
+      // 刪除時留下的整筆內容不是修改。
+      const changes = entry.action === 'update' ? read[i]! : []
+      return entry.action === 'update' && !changes.length ? [] : [{ ...entry, ...(file !== undefined && { file }), changes }]
     })
     const came = batches.filter((b) => holds(b.added, id) && own(id, b.id)).map((b): HistoryEntry => ({ id: b.id, at: b.at, by: b.by, via: null, file: b.file, action: 'insert', changes: [] }))
     const wide = await this.#wide(target, cat, table, row, database)
@@ -351,6 +367,36 @@ export class RowHistory {
     const found = new Map((await getRows(target, cat, table, [...new Set(rows.map((r) => r.row))])).map((r) => [r.id, r]))
     const own = await this.#starts(database, await tableOid(target, cat, table), [...found.keys()].map(String))
     return rows.flatMap((r) => { const row = own(r.row, r.id) ? found.get(r.row) : undefined; return row ? [{ ...r, name: nameOf(table, row) }] : [] })
+  }
+
+  /**
+   * at 之後的每一步，最新的在前面，用來從現在往回推。every 是能看刪除內容的管理者；
+   * 其他人只知道編號換過另一筆，看不到以前那一筆的內容。first 是這張表最早的紀錄。
+   */
+  async since(target: Db, cat: Catalog, table: Table, database: string, at: string, every: boolean, ids?: string[]): Promise<{ steps: Step[]; first: string | null }> {
+    const oid = await tableOid(target, cat, table), names = await fieldKeys(target, cat, table), known = new Set(table.fields.map((f) => f.name))
+    const wanted = ids && new Set(ids), steps: Step[] = []
+    const { rows: [first] } = await this.#db.query<{ at: string | null }>(`select to_json(min(at)) #>> '{}' as at from tabloom.history where database_id = $1 and table_oid = any($2)`, [database, [oid, -oid]])
+    for (let last: string | null = null, count = 0; ;) {
+      const { rows }: { rows: { id: string; row: string; action: Step['action'] | typeof IMPORT; user: string; at: string; payload: Buffer | null }[] } = await this.#db.query(
+        `select h.id::text, h.row_id as row, h.action, h.user_id::text as "user", to_json(h.at) #>> '{}' as at, case when h.table_oid > 0 or $4 then h.payload end as payload
+           from tabloom.history h where h.database_id = $1 and h.table_oid = any($2) and h.at > $3 and ($5::bigint is null or h.id < $5) and ($6::text[] is null or h.row_id = any($6)) order by h.id desc limit $7`,
+        [database, [oid, -oid], at, every, last, ids ? [...ids, WHOLE] : null, AT_ONCE])
+      count += rows.length
+      if (count > MOST_BACK) throw new UserError('從那一天到現在的修改太多，一次算不完。請選近一點的日期。')
+      for (const { id: _, row, action, user, at, payload } of rows) {
+        if (action === IMPORT) {
+          const batch = payload && this.#batch(payload, database)
+          for (const id of batch ? [...unpack(batch.added), ...unpack(batch.past ?? [])] : []) if (!wanted || wanted.has(id)) steps.push({ row: id, action: 'insert', user, at, changes: [] })
+          continue
+        }
+        const saved = payload && this.#open(payload, database)
+        steps.push({ row, action, user, at, ...(action === 'restore' && saved && !Array.isArray(saved) && { deletedAt: (saved as { deletedAt?: string }).deletedAt }),
+          changes: !saved ? null : !Array.isArray(saved) ? [] : saved.flatMap((c) => { const field = names.get(c.attnum); return field !== undefined && known.has(field) ? [{ field, before: c.before, after: c.after }] : [] }) })
+      }
+      if (rows.length < AT_ONCE) return { steps, first: first!.at }
+      last = rows.at(-1)!.id
+    }
   }
 
   /**
@@ -483,7 +529,7 @@ export class RowHistory {
   /** 每一筆紀錄改了哪些欄位，順序和 rows 相同；用讀取者自己的權限過濾。 */
   async #read(target: Db, cat: Catalog, table: Table, database: string, rows: { payload: Buffer }[]): Promise<FieldEdit[][]> {
     const names = await fieldKeys(target, cat, table)
-    const edits = rows.map(({ payload }) => this.#open(payload, database).flatMap(({ attnum, before, after }): FieldEdit[] => {
+    const edits = rows.map(({ payload }) => [this.#open(payload, database)].flat().flatMap(({ attnum, before, after }): FieldEdit[] => {
       const field = table.fields.find((f) => f.name === names.get(attnum))
       return field ? [{ field: field.name, before, after, labels: {} }] : []
     }))
@@ -492,7 +538,7 @@ export class RowHistory {
     return edits.map((e) => e.filter((c) => c.before !== c.after))
   }
 
-  #batch(payload: Buffer, database: string): { file: string; added: Packed; edits: Packed } | null {
+  #batch(payload: Buffer, database: string): SavedBatch | null {
     try {
       return JSON.parse(this.#secrets.decrypt(payload, database))
     } catch {
