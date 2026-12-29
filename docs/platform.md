@@ -25,7 +25,31 @@ PLATFORM={"launch":"ticket","userToken":"x-user","requestId":"x-request-id","err
 | `authority`、`clientId`、`clientSecret`、`redeem` | **環境變數的名稱**，不是內容：登入服務的網址、tabloom 在那裡的帳密、換票的網址 |
 | `issuer` | 選填，也是環境變數的名稱：票上應該寫的發行者。寫了就一定要有內容，否則不會啟動；平台沒有提供時，把這一項拿掉 |
 
-`DATABASE_URL`、`TABLOOM_SECRET` 與 `DATABASE_HOSTS` 和平常一樣。不能同時使用 `OIDC_*` 或 `TRIAL`。健康檢查用 `/health`，不必登入，也不查資料庫。映像檔用一般使用者（1000）執行，不需要寫入磁碟。
+`DATABASE_URL`、`TABLOOM_SECRET` 與 `DATABASE_HOSTS` 和平常一樣。不能同時使用 `OIDC_*`。健康檢查用 `/health`，不必登入，也不查資料庫。映像檔用一般使用者（1000）執行，不需要寫入磁碟。
+
+## 自帶 PostgreSQL
+
+還沒有可以用的資料庫服務時，可以在平台上多放一個容器：`ghcr.io/dc-dept/tabloom:hosted-db`（[deploy/hosted](../deploy/hosted)，PostgreSQL 18）。它用 999 執行，資料放在 `/var/lib/postgresql`，這個路徑要由平台保留。平台通常不備份，所以適合試用；重要的資料請放在有人備份的資料庫。
+
+```sh
+# 兩個容器都要有，內容一樣；db 是資料庫容器的名稱
+PGPASSWORD=（openssl rand -hex 24）
+
+# tabloom
+DATABASE_URL=postgres://tabloom@db:5432/tabloom?sslmode=disable
+DATABASE_HOSTS=db
+BACKUP=true
+# 選填：負責人第一次打開時放入示範資料
+TRIAL=true
+DATA_URL=postgres://tabloom_admin@db:5432/data?sslmode=disable
+```
+
+- **備份**：`BACKUP=true` 時，負責人的左下角有「備份」，可以下載整個資料庫伺服器，以及用同一個檔案還原。檔案裡有每個人的資料，所以其他系統管理員不能用。檔案不完整時不會換上；換上後起不來會自動換回原本的。上傳與下載的大小受平台限制，tabloom 最多收 600 MB。
+- 還原到新的地方時，`TABLOOM_SECRET` 要和備份時一樣，否則存在裡面的密碼解不開。`PGPASSWORD` 可以不同，但負責人第一次打開資料庫時會被拒絕登入，要在資料庫的選單按「更換我的資料庫帳號」，輸入 `tabloom_admin` 與現在的 `PGPASSWORD`。
+- 還原後停用的帳號、收回的權限，以及刪除或換掉的金鑰與密碼也會恢復，請再檢查一次。備份當時的登入一律失效，大家要從平台重新打開。
+- 還原時兩份資料會同時存在，所以空間要留資料的兩倍以上。
+- 資料庫的 `backup.make()` 與 `backup.restore()` 用超級使用者執行固定的程式，只有放設定的帳號 `tabloom` 能呼叫。這個帳號的密碼就是 `PGPASSWORD`，不要給別人。
+- **搬到別的 PostgreSQL**：先下載備份，在有 Docker 的電腦執行 `deploy/hosted/move.sh 備份檔`，照著回答新的主機與帳號。它只讀備份檔，不會動到正在使用的 tabloom。帳號、權限、修改紀錄與設定都會一起搬，同事不必更換密碼。
 
 ## 怎麼認人
 

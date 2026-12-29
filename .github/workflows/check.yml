@@ -104,8 +104,14 @@ jobs:
             -e TABLOOM_SECRET="$(openssl rand -hex 32)" tabloom
           curl --fail --silent --show-error --output /dev/null --retry 20 --retry-delay 1 --retry-all-errors http://localhost:3100/ \
             || { docker logs tabloom; exit 1; }
+      # 放在公司的應用程式平台、自帶 PostgreSQL 的那一種：登入、分享、重新啟動、備份、還原，再搬到別的 PostgreSQL。
+      - if: matrix.postgres == 18
+        run: |
+          docker rm -f tabloom
+          docker build -t tabloom-db deploy/hosted
+          OUTSIDE_IMAGE=postgres:18 node deploy/hosted/test.ts tabloom tabloom-db
       - if: github.event_name == 'push' && matrix.postgres == 18
-        run: docker save tabloom | gzip > tabloom.tar.gz
+        run: docker save tabloom tabloom-db | gzip > tabloom.tar.gz
       - if: github.event_name == 'push' && matrix.postgres == 18
         uses: actions/upload-artifact@v4
         with:
@@ -145,6 +151,8 @@ jobs:
           docker load -i tabloom.tar.gz
           docker tag tabloom "$IMAGE:main"
           docker push "$IMAGE:main"
+          docker tag tabloom-db "$IMAGE:hosted-db"
+          docker push "$IMAGE:hosted-db"
       # 一起放在 ghcr.io，公司防火牆就不必另外開放 Docker Hub。
       - run: |
           docker buildx imagetools create -t "$IMAGE:postgres-17" postgres:17

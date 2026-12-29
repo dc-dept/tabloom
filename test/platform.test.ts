@@ -65,13 +65,13 @@ test('網頁寫明票在哪個參數與給人打開的網址', async () => {
   const { statusCode, body } = await send('GET', `/?ticket=${encodeURIComponent('<x>')}`)
   if (statusCode === 404) return // 還沒有執行 npm run build
   const [, content] = /name="tabloom-platform" content="([^"]*)"/.exec(body)!
-  expect(JSON.parse(content!.replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n))))).toEqual({ launch: 'ticket', home: HOME })
+  expect(JSON.parse(content!.replace(/&#(\d+);/g, (_, n: string) => String.fromCharCode(Number(n))))).toEqual({ launch: 'ticket', home: HOME, backup: false })
   expect(body).toContain('src="./assets/')
 })
 
 test('用平台的票登入，負責人就是系統管理員；票只能用一次', async () => {
   const res = await launch(amy)
-  expect([res.statusCode, res.json().me]).toEqual([200, { id: expect.any(String), email: 'amy@example.com', admin: true }])
+  expect([res.statusCode, res.json().me]).toEqual([200, { id: expect.any(String), email: 'amy@example.com', admin: true, owner: true }])
   expect(res.headers['set-cookie']).toBeUndefined()
   expect((await send('GET', '/api/me', undefined, as(res))).json().me.email).toBe('amy@example.com')
   const again = await send('POST', '/api/auth/launch', { ticket: 't' })

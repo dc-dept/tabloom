@@ -65,7 +65,7 @@ if ! docker compose version >/dev/null 2>&1; then
 fi
 systemctl enable --now docker
 
-install -m 644 "$source_dir/compose.yaml" "$source_dir/Caddyfile" "$source_dir/init-db.sh" "$dir/"
+install -m 644 "$source_dir/compose.yaml" "$source_dir/Caddyfile" "$source_dir/init-db.sh" "$source_dir/move.sh" "$dir/"
 install -m 755 "$source_dir/tabloom" /usr/local/sbin/tabloom
 cat > /etc/systemd/system/tabloom-nightly.service <<'UNIT'
 [Unit]

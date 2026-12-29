@@ -13,7 +13,7 @@
 - 修改紀錄（`server/history.ts`）：每筆資料一年內的修改，加密保存，用讀取者的權限過濾。
 - 人員欄位（`person`，PostgreSQL 裡是 Email 文字，選項取自成員）與提醒（檢視設定的 `remind`，`countReminders`、`Reminders.tsx`）。篩選多了「幾天內到期」與「是我自己」，今天是哪一天由瀏覽器告訴伺服器。
 - 公司帳號登入（`server/oidc.ts`，OpenID Connect，用 `openid-client`）：設定 `OIDC_*` 才啟用，說明在 README。已用 Keycloak 26 跑過完整流程；`test/oidc.test.ts` 用最小的登入服務測試偽造與異常的回應；`ux/sign-in.test.ts` 在自動檢查裡用拋棄式的 Keycloak 與假帳號走完整流程。
-- 放在公司的應用程式平台（`server/platform.ts`、`web/src/hosted.ts`，說明在 [platform.md](platform.md)）：設定 `PLATFORM` 才啟用，沒有設定時行為完全不變。畫面的網址因此一律用相對路徑（`api/…`，不是 `/api/…`），給人的連結用 `HOME`；會含有資料內容的瀏覽器儲存一律用 `privateStorage`，不要直接用 `sessionStorage`。`/mcp` 每個參數都要有型別與說明，`test/platform.test.ts` 會檢查。`ux/hosted.test.ts` 用假的平台走一遍。平台的負責人是這次登入的管理員，寫在登入代碼的開頭（`owner.`），不存進 `users.admin`，換人後才收得回來。
+- 放在公司的應用程式平台（`server/platform.ts`、`web/src/hosted.ts`，說明在 [platform.md](platform.md)）：設定 `PLATFORM` 才啟用，沒有設定時行為完全不變。畫面的網址因此一律用相對路徑（`api/…`，不是 `/api/…`），給人的連結用 `HOME`；會含有資料內容的瀏覽器儲存一律用 `privateStorage`，不要直接用 `sessionStorage`。`/mcp` 每個參數都要有型別與說明，`test/platform.test.ts` 會檢查。`ux/hosted.test.ts` 用假的平台走一遍。平台的負責人是這次登入的管理員，寫在登入代碼的開頭（`owner.`），不存進 `users.admin`，換人後才收得回來。自帶的 PostgreSQL 在 `deploy/hosted/`（映像檔 `:hosted-db`），備份與還原由 `server/backup.ts` 呼叫裡面的 `backup.make()`、`backup.restore()`；`node deploy/hosted/test.ts` 用假的平台從頭走到搬移。
 - 避免重複與撞期（`server/rules.ts`、`RulesDialog.tsx`）：唯一索引與排除限制，開啟前先列出現有的衝突，擋下時說出和哪一筆衝突。
 - 查詢的情境：能不能更動共用的檢視、提醒與排版由 `canArrange` 決定，只能看的人只剩搜尋、篩選等；手機的表格清單收在「☰ 所有表格」。
 - 用新的檔案更新（`import.ts` 的 `findSame`）：依一個欄位找出同一筆，只改不一樣的格子，空白與格式不符的格子保留原樣，整批可以復原。「同一筆」的定義在 `sameKey`，貼上資料也用同一個。
@@ -135,10 +135,10 @@
 - 大量資料的試用環境：`node ux/big.ts` 建立範本（二十張表、24 萬筆虛構資料，約 5 秒），任務是 `ux/try.ts` 裡「大量：」開頭的。
 
 - 要處理的（`Todo.tsx`、`server/suspects.ts`，網址 `#資料庫?todo=1`）：把提醒、同事回報、該確認的表、可疑的資料與別人改了什麼放在同一頁，只列能修改的表。可疑的資料不必設定：每張表抽 5,000 筆看出規律（範圍、樣子、先後、有沒有填），再對全部資料查一次例外。例外超過 1% 或 200 筆就當作本來就是這樣，不報；寧可漏掉也不要亂報，否則維護的人很快就不看了。建議分成確定的（`sure`，能整批照改）和猜的，畫面上的說法不同。
-- 「這是對的」存在 `tabloom.settled`，只存依內容算出來的代號，內容改了就會重新檢查；搬移資料庫時表格編號會換，`deploy/tabloom` 的 `move` 已經一起處理。上次看過別人改了什麼的時間在 `tabloom.seen`。「要問人的」只記在瀏覽器。
+- 「這是對的」存在 `tabloom.settled`，只存依內容算出來的代號，內容改了就會重新檢查；搬移資料庫時表格編號會換，`deploy/move.sh`（`tabloom move` 與 `deploy/hosted/move.sh` 共用）已經一起處理。上次看過別人改了什麼的時間在 `tabloom.seen`。「要問人的」只記在瀏覽器。
 - 改可疑資料的判斷時，用 `ux/big.ts` 的 `MISTAKES` 量漏掉幾筆，再對沒有錯的資料量誤報。
 
-- 釘選與最近看過（`Shelf.tsx`、`server/pins.ts`）：釘選存在 `tabloom.pins`，只存是哪一筆，內容每次用本人的權限現讀；最近看過的只記在瀏覽器，登出時清掉。搬移資料庫時 `deploy/tabloom` 會換編號，`tabloom.prefs` 也是。
+- 釘選與最近看過（`Shelf.tsx`、`server/pins.ts`）：釘選存在 `tabloom.pins`，只存是哪一筆，內容每次用本人的權限現讀；最近看過的只記在瀏覽器，登出時清掉。搬移資料庫時 `deploy/move.sh` 會換編號，`tabloom.prefs` 也是。
 - 匯入新版檔案（`MergeList.tsx`）：檢查時回傳 `merge.touched`、`changes`、`fresh`，最多各列 300 筆；拿掉勾的列用 `skip` 送出，伺服器一開始就濾掉。
 - 每月更新同一份檔案：表格名稱由 `tidy.ts` 的 `tableTitle` 拿掉月份；欄位改了名稱或順序時，用 `/match` 看內容是不是大多在某張表裡；「分組」這種一再出現的欄位不拿來認同一筆（`import.ts` 的 `findExisting`、`compare.ts` 的 `known`）；沒有地方放的欄位一定要說，按一下由 `widen.ts` 加上（每月一欄的會接進明細表）。比對時回傳 `merge.seen`（每一筆當時內容的記號），寫入時送回來，看過之後被別人改、刪、先加的就不寫入，回傳 `moved` 並重新比對。
 

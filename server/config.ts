@@ -1,5 +1,7 @@
 import { createApp } from './app.ts'
+import type pg from 'pg'
 import type { AiOptions } from './ask.ts'
+import { Backup } from './backup.ts'
 import { createPool } from './db.ts'
 import type { OidcOptions } from './oidc.ts'
 import { platformFromEnv } from './platform.ts'
@@ -27,9 +29,18 @@ function aiFromEnv(): AiOptions | null {
   return { url, model, key, timeout }
 }
 
-/** 依環境變數啟動 tabloom；伺服器與示範資料共用。 */
-export async function startFromEnv() {
-  const { DATABASE_URL, TABLOOM_SECRET, TABLOOM_URL, DATABASE_HOSTS } = process.env
+/** 資料庫還沒啟動完時等一下；密碼錯誤這種等了也沒用的，由後面的步驟說明。 */
+async function untilReady(pool: pg.Pool, ms: number) {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((done) => setTimeout(done, 1000))) {
+    try { await pool.query('select'); return } catch (e) {
+      if (!['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNRESET', '57P03'].includes((e as { code?: string }).code ?? '')) return
+    }
+  }
+}
+
+/** 依環境變數啟動 tabloom；伺服器與示範資料共用。restart 是還原備份後要重新啟動自己。 */
+export async function startFromEnv(restart?: () => void) {
+  const { DATABASE_URL, TABLOOM_SECRET, TABLOOM_URL, DATABASE_HOSTS, DATA_URL } = process.env
   const trial = process.env.TRIAL === 'true'
   if (!DATABASE_URL || !TABLOOM_SECRET) {
     console.error('請設定 DATABASE_URL 與 TABLOOM_SECRET，可以先複製 .env.example 成 .env。')
@@ -40,18 +51,21 @@ export async function startFromEnv() {
   let platform
   try { platform = platformFromEnv(process.env) } catch (e) { console.error((e as Error).message); process.exit(1) }
   // 只有平台連得到 tabloom，畫面的網址也和 tabloom 自己看到的不同，不能用猜的。
-  if (platform && (!TABLOOM_URL || oidcFromEnv() || trial)) {
-    console.error('設定 PLATFORM 時一定要有 TABLOOM_URL，而且不能同時使用 OIDC_* 或 TRIAL。')
+  if (platform && (!TABLOOM_URL || oidcFromEnv())) {
+    console.error('設定 PLATFORM 時一定要有 TABLOOM_URL，而且不能同時使用 OIDC_*。')
     process.exit(1)
   }
   const pool = createPool({ connectionString: DATABASE_URL })
+  // 在平台上，資料庫常和 tabloom 一起啟動，第一次還要建立資料；平台等 90 秒。
+  if (platform) await untilReady(pool, 80_000)
+  const data = DATA_URL || DATABASE_URL
   const hosts = DATABASE_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean)
   const { app, auth, oidc } = await createApp({
-    pool, secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: aiFromEnv(), platform, hostFile: process.env.HOST_FILE || null,
+    pool, secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: aiFromEnv(), platform, backup: process.env.BACKUP === 'true' ? new Backup(DATABASE_URL) : null, restart, hostFile: process.env.HOST_FILE || null,
     // 試用站只放示範資料，沒有另外設定時不能連到其他資料庫。
-    databaseHosts: hosts?.length ? hosts : trial ? [new URL(DATABASE_URL).hostname] : null,
+    databaseHosts: hosts?.length ? hosts : trial ? [new URL(data).hostname] : null,
   })
   app.addHook('onClose', () => pool.end())
-  if (trial) await setUpTrial({ app, auth }, pool, url, DATABASE_URL)
+  if (trial) await setUpTrial({ app, auth }, pool, url, data)
   return { app, auth, oidc, platform, pool, port, url }
 }

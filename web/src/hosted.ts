@@ -1,5 +1,5 @@
 // 放在公司的應用程式平台裡時，由伺服器寫在網頁上的設定；自己有網址時是 null。
-interface Hosted { /** 一次性的票放在網址的哪個參數。 */ launch: string; /** 給同事打開的網址。 */ home: string }
+interface Hosted { /** 一次性的票放在網址的哪個參數。 */ launch: string; /** 給同事打開的網址。 */ home: string; /** 負責人可以從畫面備份。 */ backup: boolean }
 const about = document.querySelector<HTMLMetaElement>('meta[name="tabloom-platform"]')?.content
 export const hosted = about ? JSON.parse(about) as Hosted : null
 

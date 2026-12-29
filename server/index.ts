@@ -1,7 +1,10 @@
 import { startFromEnv } from './config.ts'
 import { CALLBACK, explain } from './oidc.ts'
 
-const { app, auth, oidc, platform, port, url } = await startFromEnv()
+const { app, auth, oidc, platform, port, url } = await startFromEnv(() => {
+  // 換成全新的程式，容器不會停。
+  void app.close().then(() => process.execve!(process.execPath, [process.execPath, ...process.execArgv, ...process.argv.slice(1)]))
+})
 await app.listen({ port, host: process.env.HOST ?? '127.0.0.1' })
 console.log(`tabloom 已啟動：${url}`)
 

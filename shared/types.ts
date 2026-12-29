@@ -442,8 +442,8 @@ export interface DatabaseContents { tables: Table[]; canCreateTables: boolean }
 
 export type SslMode = 'verify' | 'require' | 'disable'
 
-export interface Me { id: string; email: string; admin: boolean }
-export interface User extends Me { active: boolean }
+export interface Me { id: string; email: string; admin: boolean; /** 這個應用程式在平台上的負責人。 */ owner?: true }
+export interface User extends Omit<Me, 'owner'> { active: boolean }
 
 export interface Database {
   id: string
