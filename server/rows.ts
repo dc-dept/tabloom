@@ -115,7 +115,7 @@ export function liveFormula(cat: Catalog, table: Table, formula: Formula, row = 
       return textExpr(cat, table, f, row)
     }
     const used = text.parts.flatMap((p) => p.field ?? []), blank = [...new Set(used)].map((n) => `nullif(${textExpr(cat, table, cat.field(table, n), row)}, '')`).join(', ')
-    return `(case when ${formula.needAll ? `num_nulls(${blank}) = 0` : `num_nonnulls(${blank}) > 0`} then concat(${text.parts.map((p) => (p.field === undefined ? `${pg.escapeLiteral(p.text ?? '')}::text` : said(p.field))).join(', ')}) end)`
+    return `(case when ${formula.needAll ? `num_nulls(${blank}) = 0` : `num_nonnulls(${blank}) > 0`}${text.over ? ` and ${valueExpr(cat, table, cat.field(table, text.over), row)} > 0` : ''} then concat(${text.parts.map((p) => (p.field === undefined ? `${pg.escapeLiteral(p.text ?? '')}::text` : said(p.field))).join(', ')}) end)`
   }
   if (share !== undefined) {
     // 只看得到一部分的人，分母不完整，算出來會是錯的。

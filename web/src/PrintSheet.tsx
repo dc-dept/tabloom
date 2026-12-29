@@ -8,6 +8,10 @@ import { display, groupText, totalLabel, totalText } from './format.ts'
 /** 怎麼印：依哪一欄分開、每一組是不是換一張紙、要不要留簽名的空格。 */
 export interface PrintChoice { by: string; each: boolean; sign: boolean; /** 改依名稱排，不照畫面上的順序。 */ named: boolean }
 
+/** 只印「1」看不出是第幾桌，數字前面要有欄位名稱；名單數的是人。 */
+const headText = (field: Field, text: string) => (/^[\d.,]+$/.test(text) ? `${field.name} ${text}` : text)
+export const unitOf = (table: Table) => (/^(姓名|名字)$/.test(table.labelField ?? '') && /名單|名冊|報名|分組|分桌/.test(table.name) ? '人' : '筆')
+
 export function PrintDialog({ order, name, fields, items, by: now, onClose, onPrint }: { /** 目前怎麼排序；沒有排序時是空的。 */ order: string; /** 名稱那一欄。 */ name: string | null; fields: Field[]; items: number; by: string; onClose: () => void; onPrint: (choice: PrintChoice) => Promise<void> }) {
   const [by, setBy] = useState(now)
   const [each, setEach] = useState(false)
@@ -59,7 +63,7 @@ export function PrintSheet({ table, title, note, fields: all, groupBy, page, arr
   }).filter(Boolean).join('，')
   const head = ({ path, label, count, totals }: Group) => {
     const field = groupBy[path.length - 1]
-    return field && <tr className="group"><th colSpan={fields.length + (sign ? 1 : 0)}>{path.length > 1 && '　'}{groupText(field, path.at(-1)!, label)}（{count.toLocaleString()} 筆{sums(totals) && `，${sums(totals)}`}）</th></tr>
+    return field && <tr className="group"><th colSpan={fields.length + (sign ? 1 : 0)}>{path.length > 1 && '　'}{headText(field, groupText(field, path.at(-1)!, label))}（{count.toLocaleString()} {unitOf(table)}{sums(totals) && `，${sums(totals)}`}）</th></tr>
   }
   let r = 0
   const paintRow = usePaint(table)

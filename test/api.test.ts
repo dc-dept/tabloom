@@ -2979,6 +2979,16 @@ test('組成一段文字：換成每一筆的內容，欄位改名、內容改�
   expect((await query('通知', { filters: [{ field: '話', op: 'contains', value: '2,000' }] })).total).toBe(1)
   expect((await save('話', { first: '名字', steps: [], text: { ...text, parts: parts.map((p) => (p.field === '姓名' ? { field: '名字' } : p)) } }, '話')).status).toBe(200)
   expect((await values())[2]).toBe("丙 您好，'生日' 2001/12/31，應繳  元。")
+  // 只寫給還有錢沒繳的；條件的欄位改名也跟著改。
+  await ok('POST', url('tables', '通知', 'fields'), { name: '還差', kind: 'number' })
+  await change('通知', { update: [{ id: a.id!, values: { 還差: '0' } }] })
+  const late = (await query('通知')).rows.find((r) => r.values['名字'] === '乙')!
+  await change('通知', { update: [{ id: late.id!, values: { 還差: '5' } }] })
+  expect((await save('催', { first: '名字', steps: [], text: { ...text, parts: [{ field: '名字' }, { text: '還差錢' }], over: '還差' } })).status).toBe(200)
+  await ok('PATCH', url('tables', '通知', 'fields', '還差'), { name: '欠款' })
+  expect((await query('通知')).rows.map((r) => r.values['催']).filter(Boolean)).toEqual(['乙還差錢'])
+  expect((await send('DELETE', url('tables', '通知', 'fields', '欠款'))).status).toBe(409)
+  expect((await save('催二', { first: '名字', steps: [], text: { ...text, parts: [{ field: '名字' }], over: '生日' } })).status).toBeGreaterThanOrEqual(400)
   // 用到的欄位不能刪掉，也不能拿自己來組。
   expect((await send('DELETE', url('tables', '通知', 'fields', '金額'))).status).toBe(409)
   for (const bad of [{ first: '名字', steps: [], text: { ...text, parts: [{ text: '大家好' }] } }, { first: '沒有', steps: [], text: { ...text, parts: [{ field: '沒有' }] } }, { first: '名字', steps: [], text: { timeZone: "x'; drop", parts: [{ field: '名字' }] } }]) expect((await save('x', bad)).status).toBe(400)

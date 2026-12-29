@@ -1216,7 +1216,7 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .series td { padding: 2px 11px; vertical-align: middle; } .series td select { min-height: 0; padding-block: 2px; }
 .series thead th { position: sticky; top: 0; z-index: 1; }
 .turn { display: flex; align-items: center; gap: 10px; } .turn select { width: auto; } .turn .link { font-size: 13px; }
-.adjust.every { align-items: center; } .adjust.every > input { max-width: 64px; }
+.adjust.every { align-items: center; } .adjust.every > input { max-width: 64px; } .adjust.every > input.lot-start { max-width: 110px; }
 .turns { display: flex; flex-wrap: wrap; gap: 4px 16px; } .turns legend { font-size: 13px; }
 
 /* 進出紀錄的數量：正負號用按的，不必自己記。 */

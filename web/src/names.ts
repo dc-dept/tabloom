@@ -127,13 +127,25 @@ export const RUNNING_NAME = /餘額|結餘|還剩|剩下|剩多少|累計|累積
 /** 每年都會再來一次的日子。 */
 export const YEARLY = /生日|出生|到職|入職|報到|週年|紀念/
 /** 名稱說的是要傳出去的一段話，不是有沒有通知過。 */
-export const MESSAGE_NAME = /(通知|提醒|邀請|催\S*|祝賀|問候|回覆|訊息)的?(文字|內容|稿|信|訊息|的話)$|簡訊|賀詞$/
+export const MESSAGE_NAME = /(通知|提醒|邀請|催\S*|祝賀|問候|回覆|訊息)的?(文字|內容|稿|信|訊息|的話)$|催[繳還辦]?(通知|提醒)?$|簡訊|賀詞$/
+/** 還沒繳清的錢。 */
+export const OWE_NAME = /還要[補繳付]|還欠|補繳|尚欠|[未待][繳付補]|欠[款繳費]|尾款|餘款/
+/** 繳了多少已經記著，差多少就算得出來；每人多少錢不知道時先空著。 */
+export const owing = (name: string, fields: Field[]): Formula | undefined => {
+  const numbers = fields.filter((f) => f.kind === 'number' && !f.primaryKey), paid = numbers.find((f) => /已[繳付收]|[實]收/.test(f.name))
+  const due = numbers.find((f) => f !== paid && /應[繳付收]|費用|總[價額]|金額/.test(f.name) && !/已|實/.test(f.name)), heads = numbers.find((f) => f !== paid && /人數|數量|份數|位數/.test(f.name))
+  if (/應[繳付收]/.test(name)) return !due && heads && paid ? { first: heads.name, steps: [{ op: '*', number: '' }] } : undefined
+  if (!(OWE_NAME.test(name) || /還差/.test(name)) || !paid) return undefined
+  const from = due ?? heads
+  return from && { first: from.name, steps: [...(due ? [] : [{ op: '*' as const, number: '' }]), { op: '-', field: paid.name }] }
+}
 /** 先放稱呼，其他的自己打。 */
 export const textOf = (table: Pick<Table, 'fields' | 'labelField'>, name = ''): Formula | undefined => {
   const plain = table.fields.filter((f) => !f.primaryKey && f.kind !== 'other' && f.kind !== 'checkbox'), who = plain.find((f) => /^(姓名|名字|員工|同事|借用人|申請人|聯絡人|收件人)$/.test(f.name)) ?? plain.find((f) => /姓名|人$/.test(f.name)) ?? plain.find((f) => f.name === table.labelField) ?? plain[0]
   // 有要還、要到期的日子時，先寫好一整句，改字就能用。
   const rest = plain.filter((f) => f !== who && !f.formula), day = rest.find((f) => (f.kind === 'date' || f.kind === 'datetime') && /應|截止|到期|期限|下次|預計/.test(f.name)), what = day && (rest.find((f) => ['text', 'select', 'link'].includes(f.kind) && /設備|物品|品名|品項|項目|書名|證照|課程|名稱|合約/.test(f.name)))
-  const back = day && /還/.test(day.name)
+  const back = day && /還/.test(day.name), owe = /祝|賀/.test(name) ? undefined : table.fields.find((f) => f.kind === 'number' && OWE_NAME.test(f.name))
+  if (who && owe) return { first: who.name, steps: [], needAll: true, text: { parts: [{ field: who.name }, { text: ' 您好，您還有 ' }, { field: owe.name }, { text: ' 元還沒繳，再麻煩您，謝謝。' }], timeZone: zone(), over: owe.name } }
   const whole: TextPart[] = back && what ? [{ text: ' 您好，您借的「' }, { field: what.name }, { text: `」應該在 ` }, { field: day.name }, { text: ' 歸還，請盡快送回，謝謝。' }] : [{ text: ' 您好，' }, ...(day ? [{ text: what ? '提醒您「' : '提醒您，' }, ...(what ? [{ field: what.name }, { text: '」' }] : []), { text: `的${day.name}是 `.replace(/^的/, what ? '的' : '您的') }, { field: day.name }, { text: '，請記得處理。' }] : [])]
   return who && { first: who.name, steps: [], needAll: true, text: { parts: [{ field: who.name }, ...(/祝|賀/.test(name) ? (plain.some((f) => /生日|出生/.test(f.name)) ? [{ text: ' 生日快樂！' }] : []) : whole)], timeZone: zone() } }
 }

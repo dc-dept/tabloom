@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { formulaDepends, formulaFields, formulaKind, formulaOps, formulaText, isBorrowed, isShared, type Band, type Field, type FieldKind, type Formula, type FormulaOp, type FormulaSample, type FormulaStep, type Row, type Running, type Table } from '../../shared/types.ts'
 import { flushSync } from 'react-dom'
 import { useApi } from './api.ts'
-import { companions, gapOf, grades, MEASURED, runningOf, shares, splitOf, zone } from './names.ts'
+import { companions, gapOf, grades, MEASURED, OWE_NAME, runningOf, shares, splitOf, zone } from './names.ts'
 import { display, rowTitle } from './format.ts'
 
 const OP_LABEL: Record<FormulaOp, string> = { '+': '＋ 加上', '-': '－ 減去', '*': '× 乘以', '/': '÷ 除以', to: '到哪一天，相差幾天' }
@@ -143,7 +143,7 @@ export function FormulaEditor({ table, seen = [], self, value, onChange }: { tab
               {choices.map((f) => <option key={f.name} value={`f${f.name}`}>{f.name}</option>)}
               <option value="">{s.op === 'to' ? '今天' : '固定的數字'}</option>
             </select>
-            {s.number !== undefined && <input aria-label="固定的數字" inputMode="decimal" placeholder={kind === 'date' ? (s.unit === 'month' ? '幾個月' : s.unit ? '幾年' : '幾天') : '例如 0.95'} value={s.number} onChange={(e) => setStep(i, { ...wayOf(s), number: e.target.value.trim() })} />}
+            {s.number !== undefined && <input aria-label="固定的數字" inputMode="decimal" placeholder={kind === 'date' ? (s.unit === 'month' ? '幾個月' : s.unit ? '幾年' : '幾天') : s.op === '*' && /人數|數量|份數|位數/.test(first) ? '一份多少錢' : '例如 0.95'} value={s.number} onChange={(e) => setStep(i, { ...wayOf(s), number: e.target.value.trim() })} />}
             {s.op === 'to' && s.field !== undefined && <label className="toggle"><input type="checkbox" checked={s.untilToday !== undefined} onChange={(e) => setStep(i, { ...wayOf(s), field: s.field!, ...(e.target.checked && { untilToday: zone() }) })} />「{s.field}」還空白的，先算到今天</label>}
             {steps.length > 1 && <button type="button" className="icon" aria-label={`移除第 ${i + 1} 步`} onClick={() => {
               const rest = steps.toSpliced(i, 1)
@@ -171,12 +171,15 @@ export function FormulaEditor({ table, seen = [], self, value, onChange }: { tab
 /** 像寫訊息一樣打字，要換成每一筆內容的地方按一下欄位名稱。 */
 function TextEditor({ table, seen, self, value, samples, complete, onChange }: { table: Table; seen: Row[]; self?: string | undefined; value: Formula; samples: FormulaSample[] | string; complete: boolean; onChange: (value: Formula) => void }) {
   const fields = table.fields.filter((f) => f.name !== self && f.kind !== 'other' && !(f.primaryKey && f.readonly) && !(self && f.formula && formulaDepends(table.fields, f.formula).has(self)))
+  const numbers = fields.filter((f) => f.kind === 'number')
   const [text, setText] = useState(() => formulaText(value))
   const box = useRef<HTMLTextAreaElement>(null)
   const change = (next: string) => {
     setText(next)
     const parts = next.split(/(【[^【】]+】)/).filter(Boolean).map((p) => { const name = /^【(.+)】$/.exec(p)?.[1]; return fields.some((f) => f.name === name) ? { field: name! } : { text: p } })
-    onChange({ ...value, first: parts.find((p) => p.field !== undefined)?.field ?? '', text: { ...value.text!, parts } })
+    // 寫了還差多少錢，多半不必傳給已經繳清的人。
+    const owe = parts.find((p) => p.field && numbers.some((f) => f.name === p.field) && OWE_NAME.test(p.field))?.field, had = value.text!.parts.some((p) => p.field === owe)
+    onChange({ ...value, first: parts.find((p) => p.field !== undefined)?.field ?? '', text: { ...value.text!, parts, ...(owe && !had && value.text!.over === undefined && { over: owe }) } })
   }
   const put = (name: string) => {
     const el = box.current!, at = el.selectionStart, end = at + name.length + 2
@@ -185,7 +188,7 @@ function TextEditor({ table, seen, self, value, samples, complete, onChange }: {
     el.setSelectionRange(end, end)
   }
   // 用眼前這幾筆當例子；看到別人的名字，會以為寫錯人。
-  const mine = !complete ? [] : seen.flatMap((row) => { const said = value.text!.parts.map((p) => { if (p.field === undefined) return p.text!; const f = table.fields.find((x) => x.name === p.field)!; return f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : display(f, row) }); return row.id && !(value.needAll && said.includes('')) ? [{ id: row.id, text: said.join('') }] : [] }).slice(0, 2)
+  const mine = !complete ? [] : seen.flatMap((row) => { if (value.text!.over && !(Number(row.values[value.text!.over]) > 0)) return []; const said = value.text!.parts.map((p) => { if (p.field === undefined) return p.text!; const f = table.fields.find((x) => x.name === p.field)!; return f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : display(f, row) }); return row.id && !(value.needAll && said.includes('')) ? [{ id: row.id, text: said.join('') }] : [] }).slice(0, 2)
   const examples = mine.length ? mine : typeof samples === 'string' ? [] : samples.map((s) => ({ id: s.row.id!, text: s.result }))
   const wrong = [...text.matchAll(/【([^【】]+)】/g)].map((m) => m[1]!).find((n) => !fields.some((f) => f.name === n))
   return (
@@ -193,6 +196,7 @@ function TextEditor({ table, seen, self, value, samples, complete, onChange }: {
       <label>要寫的文字<textarea ref={box} rows={4} maxLength={2000} value={text} onChange={(e) => change(e.target.value)} /></label>
       <p className="hint">每一筆不一樣的地方，按一下欄位放進去：</p>
       <div className="ideas" role="group" aria-label="放進哪個欄位">{fields.map((f) => <button type="button" key={f.name} onClick={() => put(f.name)}>＋ {f.name}</button>)}</div>
+      {numbers.length > 0 && <label>哪幾筆要寫<select aria-label="哪幾筆要寫" value={value.text!.over ?? ''} onChange={(e) => { const { over: _, ...rest } = value.text!; onChange({ ...value, text: { ...rest, ...(e.target.value && { over: e.target.value }) } }) }}><option value="">每一筆都寫</option>{numbers.map((f) => <option key={f.name} value={f.name}>只寫「{f.name}」大於 0 的</option>)}</select></label>}
       {wrong && <p className="error" role="alert">沒有「{wrong}」這個欄位，會照原樣寫出來。請按上面的欄位名稱放進去。</p>}
       {!complete && <p className="hint">至少要放一個欄位，每一筆才會不一樣。</p>}
       {typeof samples === 'string' ? <p className="error" role="alert">{samples}</p> : examples.length > 0 && (
@@ -233,7 +237,7 @@ function Shares({ fields, value, onChange, children }: { fields: Field[]; value:
           {p.on && <><input aria-label={`「${p.name}」占百分之幾`} inputMode="decimal" value={p.percent} onKeyDown={hop} onChange={(e) => change(all.with(i, { ...p, percent: e.target.value.replace(/[%％\s]/g, '') }))} />%</>}
         </div>
       ))}
-      <p role="status" className={on.every((p) => p.percent) && sum !== 100 ? 'error' : 'hint'}>現在加起來 {sum}%{sum === 100 ? '，剛好' : sum < 100 ? `，還差 ${Math.round((100 - sum) * 1e6) / 1e6}%` : `，多了 ${Math.round((sum - 100) * 1e6) / 1e6}%`}</p>
+      <p role="status" className={on.some((p) => Number(p.percent) < 0) || on.every((p) => p.percent) && sum !== 100 ? 'error' : 'hint'}>{on.some((p) => Number(p.percent) < 0) && '比重不能是負的。'}現在加起來 {sum}%{sum === 100 ? '，剛好' : sum < 100 ? `，還差 ${Math.round((100 - sum) * 1e6) / 1e6}%` : `，多了 ${Math.round((sum - 100) * 1e6) / 1e6}%`}</p>
       {children.slice(1)}
       <label className="toggle"><input type="checkbox" checked={!!value.needAll} onChange={(e) => onChange({ ...value, needAll: e.target.checked })} />有一項還沒填就先不算{value.needAll ? '' : '（現在空白當成 0 分）'}</label>
       <p className="hint">分數改了，總分會自動重算。</p>
@@ -258,6 +262,7 @@ function Grades({ fields, value, onChange, children }: { fields: Field[]; value:
         </div>
       ))}
       <div className="formula-step"><span>其他的都是</span><input aria-label="其他的叫什麼" placeholder="可以空著" value={value.below ?? ''} onChange={(e) => onChange({ ...value, below: e.target.value })} /></div>
+      {bands.some((b, i) => i > 0 && b.from && bands[i - 1]!.from && Number(b.from) > Number(bands[i - 1]!.from)) && <p className="error" role="status">下面的比上面的還高，是不是填反了？會先看最高的那一級。</p>}
       {bands.length < 20 && <button type="button" className="link" onClick={() => onChange({ ...value, bands: [...bands, { from: '', label: '' }] })}>＋ 再加一級</button>}
       {children.slice(1)}
       <p className="hint">數字改了，等級會自動跟著變。還沒有數字的先空著。</p>

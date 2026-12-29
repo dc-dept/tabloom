@@ -105,7 +105,7 @@ export type FormulaOp = '+' | '-' | '*' | '/' | 'to'
 export interface FormulaStep { op: FormulaOp; field?: string; number?: string; /** 只算這一欄的百分之幾，用來照比重算總分。 */ percent?: string; /** 相差幾天時，那一天還空白（或沒有選是哪一欄）就算到這個時區的今天，例如還沒結案的已經幾天。 */ untilToday?: string; /** 日期加減的是幾個月、幾年，或相差滿幾個月、滿幾年；沒有時是天數。 */ unit?: 'month' | 'year' }
 /** 由高到低比，到了 from 就是 label。 */
 export interface Band { from: string; label: string }
-export interface Formula { first: string; steps: FormulaStep[]; /** 有一格空白就不算；沒有時，加減把空白當成 0。 */ needAll?: boolean; /** 第一個欄位只算百分之幾。 */ percent?: string; /** 算完照分數分等級，結果是文字；都不到的是 below。 */ bands?: Band[]; below?: string; /** 一筆一筆往下累加，算到這一筆為止一共多少，例如零用金還剩多少。 */ running?: Running; /** 把這個總數照 first 的比例分給每一筆，加起來剛好等於總數，例如照人數分攤電費。 */ share?: string; /** 把文字和幾個欄位的內容接成一段話，例如給每個人的通知；日期時間照 timeZone 寫。 */ text?: { parts: TextPart[]; timeZone: string } }
+export interface Formula { first: string; steps: FormulaStep[]; /** 有一格空白就不算；沒有時，加減把空白當成 0。 */ needAll?: boolean; /** 第一個欄位只算百分之幾。 */ percent?: string; /** 算完照分數分等級，結果是文字；都不到的是 below。 */ bands?: Band[]; below?: string; /** 一筆一筆往下累加，算到這一筆為止一共多少，例如零用金還剩多少。 */ running?: Running; /** 把這個總數照 first 的比例分給每一筆，加起來剛好等於總數，例如照人數分攤電費。 */ share?: string; /** 把文字和幾個欄位的內容接成一段話，例如給每個人的通知；日期時間照 timeZone 寫。 */ text?: { parts: TextPart[]; timeZone: string; /** 這一欄大於 0 才寫，例如只寫給還沒繳清的人。 */ over?: string } }
 export interface TextPart { field?: string; text?: string }
 /** 照 by 的日期往下加，同一天照登記的先後；each 是分開累加，例如每張卡各算各的；start 是一開始就有多少。 */
 export interface Running { by: string; each?: string; start?: string }
@@ -114,7 +114,7 @@ export interface FormulaSample { row: Row; kind: 'number' | 'date' | 'select' | 
 /** 算到這裡是哪一種類型時，下一步可以做什麼。 */
 export const formulaOps = (kind: FieldKind): FormulaOp[] =>
   kind === 'number' ? ['+', '-', '*', '/'] : kind === 'date' ? ['to', '+', '-'] : kind === 'datetime' ? ['to'] : []
-export const formulaFields = ({ first, steps, running, text }: Formula) => [...new Set([first, ...(text?.parts ?? []).flatMap((p) => p.field ?? []), ...steps.flatMap((s) => s.field ?? []), ...(running ? [running.by, running.each ?? running.by] : [])])]
+export const formulaFields = ({ first, steps, running, text }: Formula) => [...new Set([first, ...(text?.parts ?? []).flatMap((p) => p.field ?? []), ...(text?.over ? [text.over] : []), ...steps.flatMap((s) => s.field ?? []), ...(running ? [running.by, running.each ?? running.by] : [])])]
 /** 這個算式最後會用到的所有欄位，包括它用到的算式裡面的。 */
 export function formulaDepends(fields: Field[], formula: Formula): Set<string> {
   const all = new Set<string>()
@@ -132,9 +132,9 @@ export const isShared = (f: Formula) => !!f.running || f.share !== undefined
 export const isDaily = (f: Formula) => f.steps.some((s) => s.untilToday !== undefined)
 export function formulaKind(fields: Field[], { first, steps, percent, bands, running, share, text }: Formula): FieldKind | null {
   const kindOf = (name: string) => fields.find((f) => f.name === name)?.kind ?? null
-  if (text) return !steps.length && !bands && !running && share === undefined && text.parts.some((p) => p.field === first) && text.parts.every((p) => p.field === undefined || ![null, 'other'].includes(kindOf(p.field))) ? (text.parts.some((p) => p.text?.includes('\n')) ? 'longtext' : 'text') : null
+  if (text) return !steps.length && !bands && !running && share === undefined && text.parts.some((p) => p.field === first) && (text.over === undefined || kindOf(text.over) === 'number') && text.parts.every((p) => p.field === undefined || ![null, 'other'].includes(kindOf(p.field))) ? (text.parts.some((p) => p.text?.includes('\n')) ? 'longtext' : 'text') : null
   let kind = kindOf(first)
-  if ([percent, ...steps.map((s) => s.percent)].some((p) => p !== undefined && !NUMBER.test(p)) || (percent !== undefined && kind !== 'number') || steps.some((s) => s.percent !== undefined && (kind !== 'number' || s.field === undefined || !['+', '-'].includes(s.op)))) return null
+  if ([percent, ...steps.map((s) => s.percent)].some((p) => p !== undefined && (!NUMBER.test(p) || Number(p) < 0)) || (percent !== undefined && kind !== 'number') || steps.some((s) => s.percent !== undefined && (kind !== 'number' || s.field === undefined || !['+', '-'].includes(s.op)))) return null
   for (const { op, field, number, untilToday, unit } of steps) {
     if (unit && kind !== 'date') return null
     if (!kind || !formulaOps(kind).includes(op) || (untilToday !== undefined && (op !== 'to' || number !== undefined))) return null

@@ -6170,3 +6170,58 @@ test('催還通知：按欄位名稱放進文字，改了應還日期，那段�
     expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(HARDER_FACTS.late[0]!.split(' ')[0])
   } finally { await page.context().close(); await world.close() }
 })
+
+test('尾牙分桌：同部門排在一起、每十個人編一桌，照桌次印出來看得懂', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：尾牙分桌')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('尾牙名單').click()
+    await page.getByRole('button', { name: '每幾個人排一桌' }).click()
+    const dialog = page.getByRole('dialog')
+    expect(await dialog.getByLabel('新欄位的名稱').inputValue()).toBe('桌次')
+    expect(await dialog.getByLabel('第一組寫成').inputValue()).toBe('第 1 桌')
+    await dialog.getByLabel('每幾筆編一號').fill('10')
+    await dialog.getByLabel('順序').selectOption('部門')
+    await dialog.getByText(`一共 7 組，最後一組 3 筆`).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/lots.png` })
+    await dialog.getByRole('button', { name: `改 ${HARDER_FACTS.feast.n} 筆` }).click()
+    await dialog.waitFor({ state: 'detached' })
+    const { rows } = await world.pool.query<{ t: string; n: number; d: number }>(`select "桌次" as t, count(*)::int as n, count(distinct "部門")::int as d from public."尾牙名單" group by 1 order by 1`)
+    expect(rows.map((r) => r.n)).toEqual([10, 10, 10, 10, 10, 10, 3])
+    expect(Math.max(...rows.map((r) => r.d))).toBeLessThanOrEqual(2)
+    await page.getByRole('button', { name: '照「桌次」分開看' }).click()
+    await page.getByText('第 7 桌').first().waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/lots-by.png` })
+  } finally { await world.close() }
+})
+
+test('旅遊收費：算出還要補多少，只寫給還沒繳清的人；在格子打等號會帶去自動計算', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：旅遊收費')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('員工旅遊').click()
+    await page.locator('tbody tr').first().getByRole('gridcell').nth(3).dblclick()
+    await page.keyboard.press('Control+a'); await page.keyboard.type('=C2*1650'); await page.keyboard.press('Enter')
+    await page.getByRole('button', { name: '新增自動計算' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('從哪個欄位開始算').waitFor()
+    await dialog.getByRole('button', { name: '取消' }).click()
+    await page.getByRole('button', { name: '算出每一筆還要補多少' }).click()
+    await dialog.getByLabel('固定的數字', { exact: true }).fill('1650')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/owe.png` })
+    await dialog.getByRole('button', { name: '新增', exact: true }).click()
+    await dialog.waitFor({ state: 'detached' })
+    await page.getByRole('button', { name: '自動寫好給還沒繳清的人' }).click()
+    expect(await dialog.getByLabel('哪幾筆要寫').inputValue()).toBe('還要補多少')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/owe-text.png` })
+    await dialog.getByRole('button', { name: '新增', exact: true }).click()
+    await dialog.waitFor({ state: 'detached' })
+    const all = await world.call('POST', '/tables/員工旅遊/query', { match: 'all', filters: [{ field: '催繳通知', op: 'notEmpty' }], sorts: [], search: '', offset: 0, limit: 100 }) as { total: number }
+    // 那兩位還沒登記，所以多兩個人。
+    expect(all.total).toBe(HARDER_FACTS.fares.n + 2)
+  } finally { await world.close() }
+})
