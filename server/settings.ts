@@ -301,25 +301,26 @@ export async function ensureSettings(db: Db) {
     );
     -- 本人直接填好的新內容：[{field, value}]。維護的人按一下就照改。
     alter table tabloom.answers add column if not exists changes jsonb not null default '[]';
-    -- 一筆資料上的留言，內容加密。covered 是寫的人當時看不到的欄位；gone 是那一筆刪除的時間，編號換成別筆用的是 -infinity。
+    -- 一筆資料上的留言，內容加密。shown 是寫的人當時看得到的欄位（代號），free 是當時沒有任何限制的人；gone 是那一筆刪除的時間，編號換成別筆用的是 -infinity。
     create table if not exists tabloom.comments (
       id bigint generated always as identity primary key,
       database_id bigint not null references tabloom.databases on delete cascade,
       table_oid bigint not null,
       row_id text not null,
       user_id bigint references tabloom.users on delete set null,
-      covered text[] not null default '{}',
+      shown text[] not null default '{}',
+      free bigint[] not null default '{}',
       body bytea not null,
       at timestamptz not null default now(),
       gone timestamptz
     );
     create index if not exists comments_row on tabloom.comments (database_id, table_oid, row_id);
-    -- 提到的同事，以及寫的人確認過可以給他看的。covered 是他看不到、但留言沒有寫到的欄位。
+    -- 提到的同事，以及寫的人確認過可以給他看的。cleared 是他看不到、但留言沒有寫到的欄位。
     create table if not exists tabloom.comment_readers (
       comment_id bigint not null references tabloom.comments on delete cascade,
       user_id bigint not null references tabloom.users on delete cascade,
       mentioned boolean not null,
-      covered text[] not null default '{}',
+      cleared text[] not null default '{}',
       seen_at timestamptz,
       primary key (comment_id, user_id)
     );

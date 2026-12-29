@@ -153,7 +153,7 @@ export function Comments({ db, table, row, owner }: { db: string; table: Table; 
       {[...mentioned.filter((p) => p.missing.length), ...others].map((p) => (
         <label className="unsaid" key={p.id}>
           <input type="checkbox" checked={agreed(p)} onChange={(e) => setCleared({ ...cleared, [p.id]: e.target.checked ? p.missing : [] })} />
-          <span>{shortName(p.email)} 看不到{list(p.missing)}。我沒有寫到這{p.missing.length > 1 ? '幾' : '一'}欄的內容，{mentioned.includes(p) ? '可以給他看' : '也讓他看到這則留言'}。</span>
+          <span>{shortName(p.email)} 看不到{list(p.missing)}的全部內容。我沒有寫到這{p.missing.length > 1 ? '幾' : '一'}欄的內容，{mentioned.includes(p) ? '可以給他看' : '也讓他看到這則留言'}。</span>
         </label>
       ))}
       {(text.trim() || send.busy) && <div className="actions" ref={end}><button type="button" className="primary" disabled={!ready} onClick={send.run}>送出留言</button></div>}

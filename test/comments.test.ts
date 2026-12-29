@@ -128,7 +128,39 @@ test('有欄位看不到的人，只讀得到寫的人也看不到那幾欄的�
   await limit('col', { columns: { 薪水: 'hide', 連絡: 'mask' } })
 })
 
-test('連到看不到的資料、因此算出來不同的統計，也算看不到的欄位', async () => {
+test('藏起來的欄位刪除，或用同一個名稱重新建立之後，以前的留言還是讀不到', async () => {
+  await add('A')
+  await say('A', '獎金 5000', 'amy')
+  await ok('POST', url('tables', '人員', 'fields'), { name: '獎金', kind: 'number' })
+  await limit('col', { columns: { 薪水: 'hide', 連絡: 'mask', 獎金: 'hide' } })
+  await say('A', '獎金 6000', 'amy')
+  // 只遮住一部分的人寫的，整欄看不到的人也不能讀。
+  await limit('seer', { columns: { 薪水: 'mask' } })
+  await say('A', '大概是四位數', 'seer')
+  expect(await read('A', 'col')).toEqual([])
+  await ok('DELETE', url('tables', '人員', 'fields', '獎金'))
+  expect(await read('A', 'col')).toEqual([])
+  await limit('col', { columns: { 薪水: 'hide', 連絡: 'mask' } })
+  await ok('POST', url('tables', '人員', 'fields'), { name: '獎金', kind: 'number' })
+  await limit('col', { columns: {} })
+  // 第一則寫的時候還沒有這一欄，其他的欄位他現在都看得到。
+  expect(await read('A', 'col')).toEqual(['獎金 5000'])
+  await limit('col', { columns: { 連絡: 'mask' } })
+  await limit('seer', { columns: {} })
+  await ok('DELETE', url('tables', '人員', 'fields', '獎金'))
+  expect(await read('A', 'col')).toEqual([])
+  expect(await read('A', 'amy')).toHaveLength(3)
+  // 藏起來的全部刪掉，限制跟著沒有了，也一樣。
+  await ok('POST', url('tables', '人員', 'fields'), { name: '底薪', kind: 'number' })
+  await limit('col', { columns: { 底薪: 'hide' } })
+  await say('A', '底薪 7777', 'amy')
+  await ok('DELETE', url('tables', '人員', 'fields', '底薪'))
+  expect(await read('A', 'col')).toEqual(['獎金 5000'])
+  expect(await read('A', 'amy')).toHaveLength(4)
+  await limit('col', { columns: { 薪水: 'hide', 連絡: 'mask' } })
+})
+
+test('連到看不到的資料，也算看不到全部的欄位；換掉連結也讀不到', async () => {
   await add('甲', { 級: '機密' })
   await add('乙')
   const { rows: [r] } = await pool.query(`insert into ${SCHEMA}."借用" ("誰") values ('甲') returning id::text`)
@@ -136,6 +168,16 @@ test('連到看不到的資料、因此算出來不同的統計，也算看不�
   expect(await ok('GET', on(r.id, '借用'), undefined, 'amy')).toHaveLength(1)
   const shown = await send('GET', on(r.id, '借用'), undefined, 'row')
   expect([shown.status, JSON.stringify(shown.body)]).toEqual([200, '[]'])
+  // 他自己把連結換成看得到的，或管理者清空，留言寫的還是以前那一位。
+  for (const [who, 誰] of [['row', '乙'], ['boss', null]] as const) {
+    await change({ update: [{ id: r.id, values: { 誰 } }] }, who, '借用')
+    expect(await ok('GET', on(r.id, '借用'), undefined, 'row')).toEqual([])
+  }
+  // 沒有讓他看的那一欄照樣能提到他，要先確認。
+  const say = (fields: string[]) => send('POST', on(r.id, '借用'), { text: '@row 請歸還', to: [to('row', fields)] })
+  expect((await say([])).status).toBe(409)
+  expect((await say(['誰'])).status).toBe(200)
+  expect(await mentions('row')).toHaveLength(1)
 })
 
 test('提到同事：只有他看到提醒，打開看過就消失', async () => {

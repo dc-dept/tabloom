@@ -50,7 +50,7 @@ import { addCell, previewSpread, proposeSpread, spreadTable, suggestSpread, unsp
 import { ensureSettings } from './settings.ts'
 import { adviceKey, markFilters, seesAll, type DiagramPlaces, type LinkBack, type Pin, type SplitBack } from '../shared/types.ts'
 import { Pins, read as readPins } from './pins.ts'
-import { Comments } from './comments.ts'
+import { Comments, narrowedIn } from './comments.ts'
 import { Reports } from './reports.ts'
 import { Prefs } from './prefs.ts'
 import { Trash, tableOid } from './trash.ts'
@@ -814,10 +814,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const table = own(req, mine)
       if (req.body.was !== undefined) mine.field(table, req.body.was)
       for (const f of [link, ...(total ? [total.field] : []), ...(during ? [during.field] : []), ...(only ? [only.field] : [])]) mine.field(mine.table(from), f)
-    }, async (tx, cat) => {
+    }, async (_tx, cat) => {
       const table = cat.table(req.params.table)
       const { was } = req.body
-      return { name: await schemaOps.saveRollup(tx, cat, table, was === undefined ? null : cat.field(table, was), req.body.name, req.body.rollup) }
+      return { name: await schemaOps.saveRollup(cat, table, was === undefined ? null : cat.field(table, was), req.body.name, req.body.rollup) }
     }))
 
   app.delete<{ Params: FieldParams }>('/api/databases/:db/tables/:table/fields/:field',
@@ -1860,14 +1860,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   /** 用某個人自己的帳號看。 */
   const seatOf = (db: string) => async (user: string) => {
-    const { pool: target, schema } = await databases.connect(db, user)
-    return { db: target, cat: await Catalog.load(target, schema, metaOf(pool, db, user)) }
+    const { pool: target, schema, access } = await databases.connect(db, user)
+    const cat = await Catalog.load(target, schema, metaOf(pool, db, user))
+    return { db: target, cat, ...(access === null && { narrowed: await narrowedIn(target, cat) }) }
   }
   /** all 是管理者看到的，用來比對他少看到哪些；他就是管理者時是同一個。 */
   const seats = async (req: DbRequest) => {
     const { db } = req.params as DatabaseParams
-    const { target, cat } = await load(req)
-    const mine = { db: target, cat }
+    const mine = await seatOf(db)(req.me!.id)
     const all = async () => {
       const m = await databases.manager(db)
       return m.user === req.me!.id ? mine : { db: m.pool, cat: await Catalog.load(m.pool, m.schema, metaOf(pool, db, m.user)) }
