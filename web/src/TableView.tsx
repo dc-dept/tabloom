@@ -246,6 +246,8 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     return () => { live = false }
   }, [])
   const { match, filters, sorts, group, subgroup, folded } = config
+  /** 只看「可借」時新增的，先填好「可借」；不然加完會從眼前消失。 */
+  const chosenNow = Object.fromEntries(match === 'all' ? filters.filter((f) => f.op === 'is' && f.value && !f.than && table.fields.some((x) => x.name === f.field && x.kind === 'select' && !x.readonly && x.options?.includes(f.value!))).map((f) => [f.field, f.value!]) : [])
   // 個別收合或展開的組只影響自己的畫面；換了分組方式就重新開始。
   const grouping = JSON.stringify([table.name, group, subgroup, folded])
   const [toggles, setToggles] = useState<{ grouping: string; paths: GroupPath[] }>({ grouping, paths: [] })
@@ -959,7 +961,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
             <button className="tool" onClick={() => setModal({ type: 'editForm' })}>修改表單</button>
             <button className="tool" onClick={() => setModal({ type: 'shareForm' })}>請同事填寫</button>
           </div>
-        ) : layout?.page ? null : <Toolbar labelField={table.labelField} open={tool} onOpen={setTool} arrangement={arrangement} onArrange={arrange} onAdd={!layout?.summary && !cards && table.can.insert ? () => setPanel({ row: null }) : null} fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={exportCsv} byGroup={!layout && !!folded && groupBy.length > 0} narrowed={narrowed && page ? total : null} onPrint={layout ? (layout.paper ? printLayout : null) : () => setModal({ type: 'print' })} onMark={shared ? () => setModal({ type: 'marks' }) : null} onRemind={shared ? () => setModal({ type: 'remind' }) : null} editable={editable} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />}
+        ) : layout?.page ? null : <Toolbar labelField={table.labelField ?? ''} open={tool} onOpen={setTool} arrangement={arrangement} onArrange={arrange} onAdd={!layout?.summary && !cards && table.can.insert ? () => setPanel({ row: null }) : null} fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={exportCsv} byGroup={!layout && !!folded && groupBy.length > 0} narrowed={narrowed && page ? total : null} onPrint={layout ? (layout.paper ? printLayout : null) : () => setModal({ type: 'print' })} onMark={shared ? () => setModal({ type: 'marks' }) : null} onRemind={shared ? () => setModal({ type: 'remind' }) : null} editable={editable} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />}
       {!isForm && !layout?.summary && !layout?.page && <MarksLegend table={table} onPick={(m) => { change({ ...config, match: 'all', filters: [{ field: m.field, op: m.op, value: m.value, ...(m.than !== undefined && { than: m.than }) }] }) }} />}
       </header>
       {!table.primaryKey && <p className="banner">這張表沒有單一欄位的主鍵，無法辨識每一筆資料，所以只能檢視。</p>}
@@ -1043,7 +1045,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
               onShare={(patch) => { if (!view || !own || dirty) return change({ ...config, ...patch }); return api.updateView(view.id, { config: { ...saved, ...arrangement, ...patch } }).then(reload).then(() => say(`已存到「${view.name}」${view.mine ? '' : '，大家看到的都是這樣'}`, false), fail) }}
               onNewField={table.can.alter ? async (field) => { try { const { name } = await api.addField(table.name, field); await reload(); return name } catch (e) { fail(e as Error); return null } } : null}
               onNewPlan={shared && canCreate ? () => setModal({ type: 'plan', into: true }) : null} onEdit={edit} onNewChart={shared ? () => setModal({ type: 'layout', kind: 'chart', into: true }) : null} by={by!} fields={fields.filter((f) => f !== by)} query={{ config, search, version }}
-              onOpen={(row) => { /* 手機上，上一件的提示會蓋住這一筆的按鈕。 */ if (phone) setNotice(null); setPanel({ row }) }} onAdd={(preset) => { if (phone) setNotice(null); setPanel({ row: null, preset }) }}
+              onOpen={(row) => { /* 手機上，上一件的提示會蓋住這一筆的按鈕。 */ if (phone) setNotice(null); setPanel({ row }) }} onAdd={(preset) => { if (phone) setNotice(null); setPanel({ row: null, preset: { ...chosenNow, ...preset } }) }}
               onChange={(row, values, done, next) => history.apply({ update: [{ id: row.id!, values, expect: Object.fromEntries(Object.keys(values).map((n) => [n, row.values[n] ?? null])) }] }).then(({ skipped }) => { if (skipped) return overtaken(rowTitle(table.labelField, row)); say(done); if (next) setNotice({ text: `${done}。${next.why}`, undo: true, also: next }); refresh() }, fail)}
               onNewList={async (into, name, filter) => {
                 const list = await api.createView(into, 'grid', name, { ...emptyConfig(), filters: [filter] })

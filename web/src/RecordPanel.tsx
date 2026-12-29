@@ -5,7 +5,7 @@ import { clock, useApi } from './api.ts'
 import { display, fieldIcon, fieldText, linkedNames, linkOf, rowTitle } from './format.ts'
 import { draftOf, dropDraft, keepDraft } from './drafts.ts'
 import { recordFor } from './history.ts'
-import { isInOut, stockOf } from './names.ts'
+import { isInOut, PICTURES, stockOf } from './names.ts'
 import { linkTo } from './place.ts'
 import { PinButton } from './Shelf.tsx'
 import { RowHistory } from './RowHistory.tsx'
@@ -213,6 +213,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
                       setDraft((now) => ({ ...now, [f.name]: out ? `-${v}` : v }))
                       if (f.linkTable) setLabels((now) => ({ ...now, [f.name]: label ?? null }))
                     }} />}
+              {(f.kind === 'text' || f.kind === 'longtext') && PICTURES.test(f.name) && !f.readonly && canEdit && <Peek key={String(f.name in draft ? draft[f.name] : row?.values[f.name])} url={linkOf(f, f.name in draft ? draft[f.name] : row?.values[f.name])} />}
               {numbered(f.name) && <span className="hint">接著上一筆編的，可以改</span>}
               {canEdit && isInOut(table, f, tables) && (() => {
                 const now = String(f.name in draft ? draft[f.name] ?? '' : row?.values[f.name] ?? '').trim(), out = now.startsWith('-')
@@ -285,4 +286,11 @@ function Stock({ table, field, tables, id, change, round }: { table: Table; fiel
   const now = Number(found.row.values[stock.left.name] ?? 0), unit = stock.unit ? ` ${display(stock.unit, found.row)}` : ''
   const text = (n: number) => `${Number(n.toFixed(6)).toLocaleString()}${unit}`
   return <span className="hint" role="status">{rowTitle(stock.table.labelField, found.row)}現在剩 {text(now)}{change ? `，存好後剩 ${text(now + change)}` : ''}</span>
+}
+
+/** 照片欄貼上網址就先看到圖，不必存了才知道對不對。 */
+function Peek({ url }: { url: string | null }) {
+  const [failed, setFailed] = useState(false)
+  if (!url || !/^https?:/.test(url)) return <p className="hint">貼上圖片的網址，例如 https://…/a.jpg</p>
+  return failed ? <p className="hint">這個網址打不開圖片，請再看一下。</p> : <img className="peek" src={url} alt="照片" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
 }
