@@ -13,6 +13,9 @@ const subscribe = (listener: () => void) => {
 /** 是不是手機大小的畫面，和 style.css 的寬度一致。 */
 export const usePhone = () => useSyncExternalStore(subscribe, () => narrow.matches)
 
+/** 提醒、表格清單在哪裡：手機上平常收著，沒有「左邊」。 */
+export const useSide = () => (usePhone() ? '「☰ 所有表格」裡' : '左邊')
+
 /** 手機上一筆顯示成一張卡片；要調整欄位時可以改看表格，記在這支手機上。 */
 export const useCards = () => useSyncExternalStore(subscribe, () => narrow.matches && localStorage.getItem(KEY) === null)
 

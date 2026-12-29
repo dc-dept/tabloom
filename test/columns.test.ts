@@ -545,6 +545,12 @@ describe('不在的時候有人改了資料或結構', () => {
     await ok('POST', url('tables'), { name: '回簿', fields: [{ name: '號', kind: 'text' }] })
     await limit('cedit', '回一', { columns: { 電: 'hide' } })
     expect(await ok('POST', url('tables', '回一', 'fields', '電', 'connect', 'preview'), { to: '回簿' })).toMatchObject({ seenBy: ['cedit@example.com'] })
+    // 那邊遮住的還看得到一部分，所以也要說；整欄看不到才不用。
+    for (const [how, who] of [['mask', ['cedit@example.com']], ['hide', []]] as const) {
+      await limit('cedit', '回簿', { columns: { 號: how } })
+      expect(await ok('POST', url('tables', '回一', 'fields', '電', 'connect', 'preview'), { to: '回簿' })).toMatchObject({ seenBy: who })
+    }
+    await limit('cedit', '回簿', {})
     expect(await refused('POST', url('tables', '回一', 'fields', '電', 'connect'), { to: '回簿', add: true })).toContain('cedit@example.com 原本看不到')
     expect((await query('回簿', {}, 'cedit')).total).toBe(0)
     // 看得到的欄位加過去，沒有人會多看到；其他欄位的限制照舊。

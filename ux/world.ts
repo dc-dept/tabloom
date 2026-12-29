@@ -74,21 +74,32 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false }: { p
 
   // 角色屬於整個伺服器，清空資料庫時不會消失。
   const dropMembers = async () => {
-    const { rows } = await pool.query<{ username: string }>('select username from tabloom.members where access is not null union all select username from tabloom.accounts union all select username from tabloom.keys')
+    const { rows } = await pool.query<{ username: string }>('select username from tabloom.members where access is not null union all select username from tabloom.accounts union all select username from tabloom.keys union all select username from tabloom.shares')
     for (const m of rows) await dropRole(pool, m.username)
   }
 
   /** 受邀的同事，用 tabloom 建立的帳號連線。 */
-  const addMember = async (access: 'view' | 'edit') => {
+  const addMember = async (access: 'view' | 'edit', email = 'reader@example.com') => {
     const { rows: [d] } = await pool.query<{ id: string }>('select id::text from tabloom.databases')
     const headers = { host: `${HOST}:3000`, cookie: `tabloom_session=${token}` }
-    const res = await app.inject({ method: 'POST', url: `/api/databases/${d!.id}/members`, payload: { email: 'reader@example.com', access }, headers })
+    const res = await app.inject({ method: 'POST', url: `/api/databases/${d!.id}/members`, payload: { email, access }, headers })
     return (await auth.acceptInvite(res.json().token, 'ux-password-2')).token
+  }
+
+  /** 另一位可以修改的同事，不開畫面，直接用他的身分做事。 */
+  const colleague = async (email: string) => {
+    const session = await addMember('edit', email)
+    return async (method: 'GET' | 'POST', path: string, payload?: object) => {
+      const { rows: [d] } = await pool.query<{ id: string }>('select id::text from tabloom.databases')
+      const res = await app.inject({ method, url: encodeURI(`/api/databases/${d!.id}${path}`), payload, headers: { host: `${HOST}:3000`, cookie: `tabloom_session=${session}` } })
+      if (res.statusCode >= 400) throw new Error(res.body)
+      return res.json()
+    }
   }
 
   // 先關掉畫面，不然還開著的連線會讓伺服器等不到結束。
   const contexts: BrowserContext[] = []
-  const open = async (browser: Browser, { as, phone, first, like }: { /** 同一個人在另一台電腦上打開。 */ like?: Page; /** guest 有帳號，但沒有人邀請。 */ as?: 'view' | 'edit' | 'guest'; phone?: boolean; /** 第一次進來，還沒看過開始的畫面。 */ first?: boolean } = {}): Promise<Page> => {
+  const open = async (browser: Browser, { as, phone, first, like, home }: { /** 停在首頁；沒有寫就先打開第一張表，手機則打開清單。 */ home?: boolean; /** 同一個人在另一台電腦上打開。 */ like?: Page; /** guest 有帳號，但沒有人邀請。 */ as?: 'view' | 'edit' | 'guest'; phone?: boolean; /** 第一次進來，還沒看過開始的畫面。 */ first?: boolean } = {}): Promise<Page> => {
     const session = like ? (await like.context().cookies()).find((c) => c.name === 'tabloom_session')!.value : as === 'guest' ? (await auth.acceptInvite(await auth.invite('guest@example.com', false), 'ux-password-3')).token : as ? await addMember(as) : token
     const context = await browser.newContext({
       locale: 'zh-TW', timezoneId: 'Asia/Taipei', permissions: ['clipboard-read', 'clipboard-write'],
@@ -110,10 +121,14 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false }: { p
     // 畫面自己壞掉時整頁空白，把原因留在測試紀錄裡。
     page.on('pageerror', (e) => console.error(e.stack))
     await page.goto(origin)
-    await page.locator(as === 'guest' ? '.empty' : '.grid, .cards, .welcome').waitFor()
+    await page.locator(as === 'guest' ? '.empty' : '.home, .grid, .cards, .welcome').first().waitFor()
+    if (!home && await page.locator('.home').count()) {
+      if (phone) await page.getByRole('button', { name: '☰ 所有表格' }).click()
+      else { await page.locator('.sidebar > ul > li button').first().click(); await page.locator('.grid').waitFor() }
+    }
     return page
   }
-  return { pool, origin, url: URL_, call, open, close: async () => {
+  return { pool, origin, url: URL_, call, colleague, open, close: async () => {
     // 瀏覽器先連好、還沒用到的連線會讓伺服器等上 30 到 60 秒才關得掉。
     for (const c of contexts) await c.close().catch(() => {})
     await dropMembers(); await app.close(); await pool.end(); await mail.close()

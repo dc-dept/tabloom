@@ -76,6 +76,7 @@ OIDC_CLIENT_SECRET=…
 - 第一次登入會自動建立帳號，或連結到同一個 email 的既有帳號。登入本身看不到任何資料，要由資料庫的管理者邀請。
 - 只相信登入服務標示為已驗證的 email，否則別人可以填入你的 email 來取得你的帳號。帳號從 AD 或 LDAP 同步時常常沒有標示，畫面會說「沒有可以確認的 email」：請在 Keycloak 的 LDAP 設定開啟 Trust Email，或者在確定使用者**不能自己修改 email** 時設定 `OIDC_TRUST_EMAIL=true`。
 - 之後認的是登入服務給的固定識別碼，所以 email 重新發給別人時，新的人不會接手舊帳號。確定是同一個人而要重新連結時，在設定資料庫執行 `update tabloom.users set oidc_issuer = null, oidc_subject = null where email = '…'`。
+- 要把資料一次分享給整個部門，在「使用者」→「建立群組」。登入服務會提供部門時，設定 `OIDC_GROUPS_CLAIM` 為那個欄位的名稱（例如 `groups`；Keycloak 要在 client 加上 Group Membership 的 mapper），群組就能跟著公司帳號，換部門的人下次登入就跟著換，超過 14 天沒登入的人不再算在裡面。沒有的話，由系統管理員在同一個地方加人。
 - 公司帳號每天要重新登入一次，所以在公司停用的人最多一天後就不能再使用。要立刻停用，請在「使用者」按停用。
 - 在 tabloom 按登出，也會登出 Keycloak，下次可以換另一個帳號。Keycloak 的 Valid post logout redirect URIs 留空或填 `+` 就可以；填了別的網址，登出時會出現「Invalid redirect uri」。
 - 原本的密碼登入仍然保留。第一位管理員先用設定連結設好密碼，登入服務故障時才進得去。
@@ -84,6 +85,7 @@ OIDC_CLIENT_SECRET=…
 
 - 用反向代理提供 https，保留原本的 `Host` 標頭，並設定 `TABLOOM_URL=https://…`。
 - 設定 `DATABASE_HOSTS`，否則使用者可以讓伺服器連線到內部網路的任何主機。
+- 自動化要通知內部的系統時，用 `WEBHOOK_HOSTS` 列出主機，見[通知其他系統](#通知其他系統webhook)；留空時只能通知公開的 https 網址。
 - 公司自己的憑證機構（資料庫或登入服務）用 `NODE_EXTRA_CA_CERTS` 指定，要在啟動前的環境變數設定，寫在 `.env` 裡無效。不必關閉憑證驗證。
 
 ## 問問看
@@ -146,6 +148,21 @@ curl https://tabloom.example.com/api/v1/tables -H "Authorization: Bearer $KEY"
 個人金鑰還能查一張表在兩個時間之間新增、修改、刪除了哪些（`list_changes`），範圍和本人在畫面上看得到的修改紀錄一樣。不經過 tabloom、直接寫進資料庫的修改沒有紀錄，回覆的 `notCovered` 會說明。共用的金鑰只查得到現在的內容。
 
 欄位名稱看不出意思時，在 tabloom 寫上說明，AI 就不會猜錯。
+
+## 通知其他系統（webhook）
+
+在表格的「更多 ⋯」選「自動通知、自動新增」，管理者可以勾「通知其他系統」：某一筆變成符合條件時，把選好的欄位用 `POST` 送到對方的網址。
+
+```json
+{ "type": "row.matched", "timestamp": "2026-12-29T08:00:00.000Z",
+  "data": { "automation": "已到貨", "table": "採購申請", "id": "12",
+    "values": { "品項": "投影機", "數量": "2", "廠商": { "id": "3", "name": "山海精機" }, "標籤": ["急件"] } } }
+```
+
+- 每一筆各送一次。數字是文字，才不會失去精確度；欄位改名時，這裡的名稱也會跟著變。`type` 是 `test` 的是管理者按的測試。
+- 回覆 2xx 才算收到，10 秒內要回覆。連不上、408、429 與 5xx 會在 1 分鐘、5 分鐘、30 分鐘、2 小時、12 小時後再試；其他的不再試，由管理者按「重送」。不跟著轉址。
+- 簽章照 [Standard Webhooks](https://www.standardwebhooks.com/)：`webhook-id`、`webhook-timestamp`、`webhook-signature` 三個標頭，密鑰（`whsec_…`）在「送出的紀錄與簽章」複製。對方可以用現成的套件驗證。重送時 `webhook-id` 不變，用它分辨是不是收過。
+- `WEBHOOK_HOSTS` 是逗號分隔的主機，例如 `app.example.com,.lab.example.com,10.0.0.5:8080`；以 `.` 開頭表示整個網域，沒寫連接埠時只開放 80 與 443。列出的主機可以是內部位址，也可以用 http。沒有列出的只能是公開的 https 網址，才不會被用來探測內部網路。伺服器直接連線，不經過 proxy。
 
 ## 正式站
 

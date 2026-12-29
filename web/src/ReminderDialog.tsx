@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { emptyConfig, OPS, type Field, type Filter, type Table, type View, type ViewConfig } from '../../shared/types.ts'
 import { useApi } from './api.ts'
+import { useSide } from './phone.ts'
 import { useAction } from './dialogs.tsx'
 import { lowOf, usualDue } from './names.ts'
 import { Dialog } from './ui.tsx'
@@ -22,6 +23,7 @@ const alike = (a: Filter, b: Filter) => a.field === b.field && a.op === b.op && 
 
 /** 提醒就是一個存起來的篩選，另外在側欄顯示有幾筆。 */
 export function ReminderDialog({ table, view, date: wanted, onClose, onCheck, onCreated }: { table: Table; /** 正在看的檢視；是提醒的話就改它。 */ view?: View; /** 先選好的日期。 */ date?: string; onClose: () => void; /** 改成約定多久確認一次整張表。 */ onCheck: (() => void) | null; onCreated: (id: string) => Promise<void> }) {
+  const side = useSide()
   const api = useApi()
   const dates = table.fields.filter((f) => f.kind === 'date' || f.kind === 'datetime')
   const fillable = table.fields.filter((f) => !f.readonly && OPS[f.kind].includes('empty'))
@@ -86,7 +88,7 @@ export function ReminderDialog({ table, view, date: wanted, onClose, onCheck, on
   return (
     <Dialog use="remind" title={`提醒「${table.name}」裡要處理的資料`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
-        <p className="hint">設定好後，每次打開 tabloom，左邊都會顯示有幾筆。其他成員也看得到。</p>
+        <p className="hint">設定好後，每次打開 tabloom，{side}都會顯示有幾筆。其他成員也看得到。</p>
         <fieldset className="choices-list">
           <legend>要提醒什麼？</legend>
           <label className="toggle"><input type="radio" name="type" checked={type === 'due'} disabled={!dates.length} onChange={() => setType('due')} />

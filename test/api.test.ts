@@ -364,7 +364,7 @@ test('邀請同事時自動建立資料庫帳號，並限制成可以看或可�
   const { members, canCreateAccounts } = await ok('GET', url('members'))
   expect(canCreateAccounts).toBe(true)
   const { userId, ...member } = members.find((m: { email: string }) => m.email === 'amy@example.com')
-  expect(member).toEqual({ email: 'amy@example.com', owner: false, connected: true, access: 'view', pending: false, limits: [] })
+  expect(member).toEqual({ email: 'amy@example.com', owner: false, connected: true, access: 'view', pending: false, limits: [], until: null, group: null })
   expect((await send('PUT', url('credentials'), { username, password }, amy)).status).toBe(409)
   expect((await send('PATCH', url('members', userId), { access: 'edit' }, amy)).status).toBe(403)
 

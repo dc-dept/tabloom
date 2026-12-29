@@ -68,7 +68,7 @@ test.skipIf(!KEYCLOAK)('公司帳號：第一次登入看不到資料，受邀�
 
   await world.call('POST', '/members', { email: 'amy@example.com', access: 'view' })
   await page.reload()
-  await page.getByRole('grid').waitFor()
+  await page.getByRole('region', { name: '首頁', exact: true }).waitFor()
   await page.locator('.sidebar').getByText('工作', { exact: true }).click()
   await page.getByRole('heading', { name: '工作' }).waitFor()
   const place = page.url()

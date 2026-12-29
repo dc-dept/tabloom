@@ -1,3 +1,7 @@
+/** 觸發程序（gates.ts）擋下沒有經過同意的修改時用的錯誤碼。 */
+export const HELD = 'TB001'
+export const NEEDS_YES = '這會動到要負責人同意才能改的內容，用這個方法改不了，所以都沒有動。請直接在表格上改，會送給負責人同意；或請負責人來做。'
+
 /** 使用者可以自行修正的錯誤；訊息會直接顯示在畫面上。 */
 export class UserError extends Error {
   readonly status: number
@@ -31,6 +35,7 @@ export function explainPgError(e: unknown): UserError | null {
     case '42701': return new UserError('這張表已經有同名的欄位。', 409)
     case '2BP01': return new UserError('資料庫裡還有其他物件依賴它，無法刪除。', 409)
     case '0A000': return new UserError(`PostgreSQL 不允許這個變更：${e.message}`, 409)
+    case HELD: return new UserError(NEEDS_YES, 409)
     case '42501': return e.routine === 'ExecWithCheckOptions'
       ? new UserError('這筆資料會超出管理者開放給你的範圍，所以不能存。', 403)
       : new UserError('目前的資料庫帳號沒有權限執行這個動作。', 403)
@@ -38,7 +43,7 @@ export function explainPgError(e: unknown): UserError | null {
     case '57014': return new UserError('查詢花太久時間，已經停止。請縮小篩選範圍再試。', 503)
     case '40P01': case '40001': return new UserError('剛好有別人在改同一批資料，這次沒有存。請再試一次。', 409)
     case '53100': return new UserError('資料庫的硬碟空間滿了，這次沒有做完，原本的資料都還在。請管理員空出空間後再試。', 503)
-    case '25006': return new UserError('資料庫目前只能看、不能改，可能正在維護或空間快滿了。請稍後再試，或告訴管理員。', 503)
+    case '25006': return new UserError('資料庫目前只能看、不能改，可能是負責人停用了，也可能正在維護或空間快滿了。請稍後再試，或告訴管理員。', 503)
     case '53200': return new UserError('資料庫的記憶體不夠，這次沒有做完。請縮小範圍，或過一會兒再試。', 503)
     default: return null
   }

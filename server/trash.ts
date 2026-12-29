@@ -8,7 +8,7 @@ import { codeField, getRows, saveCells } from './rows.ts'
 import { Secrets } from './secrets.ts'
 import { held, refsIn } from './seen.ts'
 
-const DAYS = 7
+export const DAYS = 7
 
 /** every：這個資料庫的管理者，別人刪除的也看得到、能救回。 */
 export interface Owner { database: string; user: string; every?: boolean }
@@ -117,6 +117,12 @@ export class Trash {
       throw e
     }
     return trash
+  }
+
+  /** 一次刪除的每一筆，時間都相同。 */
+  async timeOf(id: string) {
+    const { rows: [r] } = await this.#db.query<{ at: string }>(`select to_json(deleted_at) #>> '{}' as at from tabloom.trash where id = $1`, [id])
+    return r!.at
   }
 
   async forget(ids: string[], owner: Owner) {

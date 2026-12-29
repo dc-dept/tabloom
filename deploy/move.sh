@@ -7,7 +7,7 @@ copy_data() {
   # 帳號連同密碼的驗證碼一起搬，同事與其他程式不必更換密碼。
   sql -d tabloom > "$work/roles.sql" <<SQL
 select format('create role %I login password %L;', rolname, rolpassword) from pg_authid
- where rolname in (select username from tabloom.members where access is not null and $here union select username from tabloom.accounts where $here union select username from tabloom.keys where $here);
+ where rolname in (select username from tabloom.members where access is not null and $here union select username from tabloom.accounts where $here union select username from tabloom.keys where $here union select username from tabloom.shares where $here);
 select format('alter role %I set search_path to %s;', r.rolname, substr(c, 13)) from pg_db_role_setting s join pg_roles r on r.oid = s.setrole, unnest(s.setconfig) c
  where c like 'search\_path=%' and r.rolname in (select username from tabloom.accounts where $here);
 SQL
@@ -31,11 +31,16 @@ update tabloom.settled s set table_oid = (select n.oid from was w join now n usi
 delete from tabloom.advice a where $here and not exists (select from was w join now n using (name) where w.oid = a.table_oid);
 update tabloom.advice a set table_oid = (select n.oid from was w join now n using (name) where w.oid = a.table_oid) where $here;
 delete from tabloom.pins p where $here and not exists (select from was w join now n using (name) where w.oid = p.table_oid);
+delete from tabloom.comments c where $here and not exists (select from was w join now n using (name) where w.oid = c.table_oid);
+-- 欄位的編號變了就認不出是哪一欄，只留給當時和現在都沒有任何限制的人。
+update tabloom.comments c set free = array(select u from unnest(c.free) u where not exists (select from tabloom.limits l where l.database_id = c.database_id and l.user_id = u)) where $here;
+update tabloom.comments c set shown = '{moved}' where $here and exists (select from was w where w.oid = c.table_oid and not w.kept);
+update tabloom.comments c set table_oid = (select n.oid from was w join now n using (name) where w.oid = c.table_oid) where $here;
 -- 新的編號可能正好是另一張表原本的編號，所以先換成不會重複的，再一起換回來。
 update tabloom.pins p set table_oid = (select -n.oid from was w join now n using (name) where w.oid = p.table_oid) where $here;
 update tabloom.pins set table_oid = -table_oid where $here;
-delete from tabloom.prefs p where $here and key ~ '^(declined|recent|view):' and not exists (select from was w join now n using (name) where w.oid::text = split_part(p.key, ':', 2));
-update tabloom.prefs p set key = (select 'new ' || split_part(p.key, ':', 1) || ':' || n.oid || substr(p.key, length(split_part(p.key, ':', 1) || ':' || w.oid) + 1) from was w join now n using (name) where w.oid::text = split_part(p.key, ':', 2)) where $here and key ~ '^(declined|recent|view):';
+delete from tabloom.prefs p where $here and key ~ '^(declined|recent|view|question):' and not exists (select from was w join now n using (name) where w.oid::text = split_part(p.key, ':', 2));
+update tabloom.prefs p set key = (select 'new ' || split_part(p.key, ':', 1) || ':' || n.oid || substr(p.key, length(split_part(p.key, ':', 1) || ':' || w.oid) + 1) from was w join now n using (name) where w.oid::text = split_part(p.key, ':', 2)) where $here and key ~ '^(declined|recent|view|question):';
 update tabloom.prefs set key = substr(key, 5) where $here and key like 'new %';
 update tabloom.prefs p set value = coalesce((select jsonb_object_agg(n.oid::text, v.value) from jsonb_each(p.value) v join was w on w.oid::text = v.key join now n using (name)), '{}') where $here and key = 'diagram';
 update tabloom.managers m set table_oid = coalesce((select n.oid from was w join now n using (name) where w.oid = m.table_oid), 0) where $here;

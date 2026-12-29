@@ -1,5 +1,5 @@
 import { CODE_NAME } from '../shared/csv.ts'
-import { bandNames, canLookUp, canSingleOut, formulaKind, markFilters, OPS, rollupOps, ruleFields, type Field, type FieldKind, type Formula, type MaskedField, type Rule, type Table, type View } from '../shared/types.ts'
+import { bandNames, canGate, canLookUp, canSingleOut, formulaKind, markFilters, OPS, rollupOps, ruleFields, type CellValue, type Field, type FieldKind, type Formula, type MaskedField, type Numbering, type Awaiting, type Rule, type Table, type View } from '../shared/types.ts'
 import { canMask } from '../shared/mask.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -229,7 +229,8 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
         insert: c.can_insert, update: c.can_update, delete: c.can_delete, alter: c.can_alter || managed.get(c.table_name) === c.table_oid,
       }, restorable: c.restorable }
       // 沒有主鍵就無法指定是哪一筆，所以不能修改。
-      if (!table.primaryKey) table.can.insert = table.can.update = table.can.delete = false
+      if (!table.primaryKey || meta.frozen) table.can.insert = table.can.update = table.can.delete = false
+      if (meta.frozen) table.can.alter = false
       tables.set(c.table_name, table)
     }
     if (c.field_name === null) continue
@@ -356,6 +357,20 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   }
   for (const { table: name, ...ask } of await meta.asks()) { const table = tables.get(name); if (table?.fields.some((f) => f.name === ask.field)) table!.ask = ask }
   for (const { table: name, ...check } of await meta.checks()) { const table = tables.get(name); if (table) table.check = check }
+  for (const g of await meta.gates()) {
+    const table = tables.get(g.table), { fields, add, del } = g.config
+    if (!table) continue
+    const listed = g.approvers.some((a) => meta.isMe(a.user)), holds = !listed && (g.held === null || g.held.users.some(meta.isMe)), who = g.approvers.map((a) => a.email)
+    const gated = table.fields.filter((f) => canGate(f) && (fields === 'all' || fields.includes(f.name))), apart = gated.filter((f) => f.via || f.cell)
+    const some = fields === 'all' || fields.length > 0
+    const approve = (t: Table) => listed && t.can.update && !limits.has(t.name) && !t.partial
+    // 分開存的內容分不出是新的一筆還是改到原本的，所以新增也要同意。刪除與編號的道理見 gates.ts。
+    table.gate = { fields: [...new Set([...(some && table.primaryKey ? [table.primaryKey] : []), ...gated.map((f) => f.name)])], add: add || apart.length > 0, del: del || some, holds, approve: approve(table), who }
+    for (const name of new Set(apart.flatMap((f) => f.cell?.table ?? []))) {
+      const detail = tables.get(name)
+      if (detail) detail.gate = { fields: detail.fields.filter(canGate).map((f) => f.name), add: true, del: true, holds, approve: approve(detail), who }
+    }
+  }
   // 有沒有藏起來的欄位、叫什麼名稱，都不告訴他。
   for (const [name, { match, filters }] of limits) { const table = tables.get(name); if (table && filters.length) table.limit = { match, filters } }
   for (const { table_name, config: whole, owner, ...rest } of views) {
@@ -365,6 +380,7 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
     const view = { ...rest, ...(owner && { mine: true }), config: seenOnly(table, whole, [...tables.values()]) }
     if (view.kind !== 'base') table.views.push(view as View)
     else {
+      if (whole.sample) table.sampled = true
       table.layout = { widths: view.config.widths, order: view.config.order, totals: view.config.totals }
       // 已經不適用的條件就略過。
       table.marks = (view.config.marks ?? []).filter((m) => markFilters(m).every((c) => { const f = table.fields.find((x) => x.name === c.field); return !!f && OPS[f.kind].includes(c.op) }))
@@ -376,10 +392,15 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
 /** 照分數分出來的等級，和單選一樣用挑的來篩選；選項要改算式才會變。 */
 const graded = (formula: Formula) => ({ options: bandNames(formula), fixedOptions: true })
 
+/** 收下來、還沒寫入的修改。same 是改回現在內容的欄位：之前送出的不必再等。 */
+export interface Held { table: Table; action: Awaiting['action']; row?: string; values: Record<string, CellValue>; expect: Record<string, CellValue>; same?: string[]; number?: Numbering }
+
 export class Catalog {
   readonly schema: string
   readonly tables: Table[]
   readonly meta: Meta
+  /** 要負責人同意的修改先收在這裡，寫完其他的再一起送出；null 表示這個動作沒辦法等同意，遇到就整個不做。 */
+  held: Held[] | null = null
   constructor(schema: string, tables: Table[], meta: Meta) {
     this.schema = schema
     this.tables = tables

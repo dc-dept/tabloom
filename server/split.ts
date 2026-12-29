@@ -1,3 +1,4 @@
+import { renameRules, withRules } from '../shared/formRules.ts'
 import type pg from 'pg'
 import { canSplit, canSplitBy, ruleFields, ruleText, type Field, type Split, type SplitBack, type SplitPreview, type SplitSuggestion, type Table } from '../shared/types.ts'
 import { Catalog, labelFieldOf } from './catalog.ts'
@@ -236,7 +237,7 @@ export function seenBack(back: SplitBack, seen: Table): SplitBack {
   const names = new Set(seen.fields.map((f) => f.name))
   const only = (list: string[]) => list.filter((f) => names.has(f))
   return { ...back, forms: back.forms.filter((f) => seen.views.some((v) => v.id === f.view && v.kind === 'form'))
-    .map(({ view, form }) => ({ view, form: { ...form, fields: only(form.fields), required: only(form.required) } })) }
+    .map(({ view, form }) => ({ view, form: { ...withRules(form, renameRules(form, (name) => (names.has(name) ? name : null))), fields: only(form.fields), required: only(form.required) } })) }
 }
 
 /** 整次復原：欄位搬回來，不一致的、空白的、沒搬過去的都回到原本的內容。拆開後才改過的格子留著改過的。 */

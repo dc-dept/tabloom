@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { canBeAsked, canPropose, type AskProgress, type CellValue, type Row, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
+import { useSide } from './phone.ts'
 import { useAction } from './dialogs.tsx'
 import { display, rowTitle } from './format.ts'
 import { textOf } from './RowHistory.tsx'
@@ -11,6 +12,7 @@ const short = (email: string) => email.split('@')[0]!
 
 /** 請每個人確認自己那一筆；已經開始的就看誰回覆了。 */
 export function AskDialog({ note, table, link, onClose, onChanged, onOpenRow, onApply, onInvite }: { note?: { text: string; open: () => void }; /** 照本人填的內容改好並結案。 */ onApply: (fixes: AskProgress['fixes']) => Promise<void>; /** 只有管理者能邀請。 */ onInvite: ((emails: string[]) => void) | null; table: Table; link: string; onClose: () => void; onChanged: (text?: string) => Promise<void>; onOpenRow: (id: string, note: string) => void }) {
+  const side = useSide()
   const api = useApi()
   const fields = table.fields.filter(canBeAsked)
   const [field, setField] = useState(fields[0]?.name ?? '')
@@ -50,7 +52,7 @@ export function AskDialog({ note, table, link, onClose, onChanged, onOpenRow, on
           </form>
         ) : (
           <>
-            <p>要先知道每一筆是誰的。請新增一個「人員」欄位，或名稱是「email」的文字欄位，填好後再回來。</p>
+            <p>要先知道每一筆是誰的。{table.can.alter ? '請新增一個「人員」欄位，或名稱是「email」的文字欄位，填好後再回來。' : '這張表要有「人員」欄位，或名稱是「email」的文字欄位。你不能新增欄位，請管理者先加上。'}</p>
             <div className="actions"><button type="button" className="primary" onClick={onClose}>知道了</button></div>
           </>
         )}
@@ -67,7 +69,7 @@ export function AskDialog({ note, table, link, onClose, onChanged, onOpenRow, on
       {progress && (
         <>
           <p><strong>{total - waiting.length} 位已經回覆，共 {total} 位。</strong></p>
-          <p className="hint">對方打開 tabloom 時，左邊會出現提醒。平常不太打開的人，把連結貼給他最快。</p>
+          <p className="hint">對方打開 tabloom 時，{side}會出現提醒。平常不太打開的人，把連結貼給他最快。</p>
           <button onClick={() => { if (copyToClipboard(link)) setCopied(true) }}>{copied ? '已複製，貼到群組就可以了' : '複製連結傳給大家'}</button>
           {fixes.length > 0 && (
             <section><h3>要你修改的（{fixes.length}）</h3>
@@ -89,7 +91,7 @@ export function AskDialog({ note, table, link, onClose, onChanged, onOpenRow, on
           {unknown > 0 && <p className="hint">有 {unknown} 筆沒有填「{table.ask.field}」，不知道要問誰。</p>}
         </>
       )}
-      <p className="hint">結束後左邊不會再提醒大家，這次的回覆也會清掉；表格裡的資料都不變。</p>
+      <p className="hint">結束後不會再提醒大家，這次的回覆也會清掉；表格裡的資料都不變。</p>
       {stop.error && <p className="error" role="alert">{stop.error}</p>}
       <div className="actions"><button className="danger-text" disabled={stop.busy} onClick={stop.run}>結束這次確認</button><button className="primary" onClick={onClose}>關閉</button></div>
     </Dialog>

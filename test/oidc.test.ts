@@ -41,6 +41,8 @@ const provider = createServer(async (req, res) => {
 type Tabloom = Awaited<ReturnType<typeof createApp>>
 let tabloom: Tabloom
 let trusting: Tabloom
+/** 會讀部門的。 */
+let grouped: Tabloom
 const PASSWORD = 'correct horse battery'
 const host = 'localhost:3000'
 
@@ -53,9 +55,10 @@ beforeAll(async () => {
   const oidc = { issuer, clientId: 'tabloom', clientSecret: 'secret' }
   tabloom = await createApp({ ...options, oidc })
   trusting = await createApp({ ...options, oidc: { ...oidc, trustEmail: true } })
+  grouped = await createApp({ ...options, oidc: { ...oidc, groupsClaim: 'dept' } })
 })
 beforeEach(async () => { forge = {}; await pool.query('delete from tabloom.users; delete from tabloom.invites') })
-afterAll(async () => { await tabloom.app.close(); await trusting.app.close(); await pool.end(); provider.close() })
+afterAll(async () => { await tabloom.app.close(); await trusting.app.close(); await grouped.app.close(); await pool.end(); provider.close() })
 
 const cookies = (res: { cookies: { name: string; value: string }[] }) => res.cookies.filter((c) => c.value).map((c) => `${c.name}=${c.value}`).join('; ')
 
@@ -181,7 +184,20 @@ test('登入服務要用 https；沒有設定時不提供公司帳號登入', as
   const options = { pool, secret: 'x'.repeat(32), url: `http://${host}` }
   await expect(createApp({ ...options, oidc: { issuer: 'http://sso.example.com', clientId: 'a', clientSecret: 'b' } })).rejects.toThrow('https')
   const plain = await createApp(options)
-  expect((await plain.app.inject({ url: '/api/me', headers: { host } })).json()).toEqual({ me: null, companySignIn: false })
+  expect((await plain.app.inject({ url: '/api/me', headers: { host } })).json()).toEqual({ me: null, companySignIn: false, brand: { name: '', color: null, logo: null } })
   expect((await plain.app.inject({ url: '/api/auth/oidc/login', headers: { host } })).statusCode).toBe(404)
   await plain.app.close()
+})
+
+test('部門跟著每次登入更新；沒有設定要讀就不記，給的不是文字也不會出錯', async () => {
+  const saved = async () => (await pool.query('select company_groups as g from tabloom.users')).rows[0].g
+  await signIn({ ...amy, dept: ['業務部'] })
+  expect(await saved()).toEqual([])
+  await signIn({ ...amy, dept: ['業務部', ' 專案A ', '業務部', 3, null, { a: 1 }] }, grouped)
+  expect(await saved()).toEqual(['業務部', '專案A'])
+  await signIn({ ...amy, dept: '研發部' }, grouped)
+  expect(await saved()).toEqual(['研發部'])
+  // 離開所有部門時，登入服務常常整個欄位都不給。
+  await signIn(amy, grouped)
+  expect(await saved()).toEqual([])
 })

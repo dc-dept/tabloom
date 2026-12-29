@@ -4,6 +4,7 @@ import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { platformFromEnv, type PlatformOptions } from '../server/platform.ts'
+import { PLAIN } from '../shared/theme.ts'
 
 // 用最小的平台代替真的平台；這裡的名稱都是編的，真的名稱由 PLATFORM 設定。
 const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'
@@ -71,7 +72,7 @@ test('網頁寫明票在哪個參數與給人打開的網址', async () => {
 
 test('用平台的票登入，負責人就是系統管理員；票只能用一次', async () => {
   const res = await launch(amy)
-  expect([res.statusCode, res.json().me]).toEqual([200, { id: expect.any(String), email: 'amy@example.com', admin: true, owner: true }])
+  expect([res.statusCode, res.json().me]).toEqual([200, { id: expect.any(String), display: PLAIN, email: 'amy@example.com', admin: true, owner: true }])
   expect(res.headers['set-cookie']).toBeUndefined()
   expect((await send('GET', '/api/me', undefined, as(res))).json().me.email).toBe('amy@example.com')
   const again = await send('POST', '/api/auth/launch', { ticket: 't' })

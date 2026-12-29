@@ -13,23 +13,26 @@ const keepText = new Set<number>([pg.types.builtins.DATE, pg.types.builtins.TIME
 const LIMITS = { statement_timeout: '30s', idle_in_transaction_session_timeout: '2min', jit: 'off' }
 /** 經過連線池的連線。 */
 const pooled = new WeakSet<pg.ClientBase>()
+/** 經過連線池、而且只能讀的連線。 */
+const reading = new WeakSet<pg.ClientBase>()
 
 /**
  * 剛連上時設定時限。代管的 PostgreSQL 前面常有連線池（PgBouncer）：它不收開頭就帶的設定，而且每個交易可能換一條連線，
  * 設在連線上會影響別人。經過連線池時，看到的程序編號和真正的不同，這時改成每個交易各自設定。
  */
-export async function prepare(c: pg.ClientBase) {
+export async function prepare(c: pg.ClientBase, /** 停用的資料庫：由 PostgreSQL 擋下所有的修改。 */ readOnly = false) {
+  const limits = readOnly ? { ...LIMITS, default_transaction_read_only: 'on' } : LIMITS
   const { rows: [r] } = await c.query<{ direct: boolean; allowed: number }>(
-    `select x.direct, current_setting('max_connections')::int as allowed, ${Object.entries(LIMITS).map(([name, value]) => `case when x.direct then set_config('${name}', '${value}', false) end`).join(', ')}
+    `select x.direct, current_setting('max_connections')::int as allowed, ${Object.entries(limits).map(([name, value]) => `case when x.direct then set_config('${name}', '${value}', false) end`).join(', ')}
        from (select pg_backend_pid() = $1 as direct) x`, [(c as unknown as { processID: number | null }).processID ?? 0])
-  if (!r!.direct) pooled.add(c)
+  if (!r!.direct) { pooled.add(c); if (readOnly) reading.add(c) }
   return r!
 }
 const SETTINGS = `${Object.entries(LIMITS).map(([name, value]) => `set local ${name} = '${value}'`).join('; ')}`
 
 export const isPooled = (c: pg.ClientBase) => pooled.has(c)
 /** 開始一個交易；經過連線池時一併設定時限。 */
-export const begin = (tx: pg.ClientBase, mode = '') => tx.query(`begin ${mode}${isPooled(tx) ? `; ${SETTINGS}` : ''}`)
+export const begin = (tx: pg.ClientBase, mode = '') => tx.query(`begin ${mode || (reading.has(tx) ? 'read only' : '')}${isPooled(tx) ? `; ${SETTINGS}` : ''}`)
 
 export function createPool(config: pg.PoolConfig, budget?: Budget) {
   const options: pg.PoolConfig = {
