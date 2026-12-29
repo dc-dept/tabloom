@@ -144,8 +144,30 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
   // 用 Tab 一路往右填，按 Enter 就回到開始的那一欄，接著填下一筆。
   const tabFrom = useRef<number | null>(null)
 
+  // 重新排列後，游標跟著原本那一筆走；那一筆不在畫面上了就放開，免得接著打字改到別筆。
+  const seen = useRef({ rows, sel, pos, from })
   useLayoutEffect(() => {
-    if (pos) grid.current?.querySelector(`[data-cell="${pos.r}-${pos.c}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const was = seen.current
+    seen.current = { rows, sel, pos, from }
+    if (was.rows === rows || was.sel !== sel || !was.pos || !was.from) return
+    const known = new Set(was.rows.map(keyOf))
+    const find = (r: number) => {
+      const row = was.rows[r]
+      if (row) return rows[r] && keyOf(rows[r]) === keyOf(row) ? r : rows.findIndex((x) => keyOf(x) === keyOf(row))
+      // 原本在最下面空白的那一列：剛新增的是自己的就停在上面，別人新增的不算。
+      const mine = rows.findIndex((x) => x.key && !known.has(keyOf(x)))
+      return mine >= 0 ? mine : canAppend ? rows.length : -1
+    }
+    const [r, far] = [find(was.pos.r), find(was.from.r)]
+    if (r === was.pos.r && far === was.from.r) return
+    const next = r < 0 ? null : { r, c: was.pos.c }
+    setSel(next)
+    setAnchor(next && far - r === was.from.r - was.pos.r ? { r: far, c: was.from.c } : next)
+  })
+
+  useLayoutEffect(() => {
+    // 不是正在這裡操作時（例如剛按了排序），不要捲走。
+    if (pos && (document.activeElement === document.body || grid.current?.contains(document.activeElement))) grid.current?.querySelector(`[data-cell="${pos.r}-${pos.c}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [pos?.r, pos?.c])
   const [room, setRoom] = useState(0)
   // 右邊打開一筆時表格會變窄，正在看的那一欄不能被擠到畫面外。
@@ -277,7 +299,8 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
     const c = dr && tabFrom.current !== null ? tabFrom.current : e.c + dc
     if (!dc) tabFrom.current = null
     // 剛新增的那一筆還沒出現在 rows 裡，先不要限制範圍。
-    select({ r: e.r + dr, c: Math.max(0, Math.min(c, fields.length - 1)) })
+    const now = e.row ? rows.findIndex((x) => keyOf(x) === keyOf(e.row)) : e.r
+    select({ r: (now < 0 ? e.r : now) + dr, c: Math.max(0, Math.min(c, fields.length - 1)) })
     finishing.current = true
     grid.current?.focus({ preventScroll: true })
     finishing.current = false

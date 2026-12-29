@@ -29,10 +29,18 @@ export class Person {
     })
   }
 
+  /** 每次列印時，瀏覽器真的排出來有幾頁。 */
+  readonly sheets: number[] = []
+
   /** 按下網頁的列印按鈕，或用瀏覽器列印；回傳紙上看得到的文字。 */
   async print() {
     await this.page.emulateMedia({ media: 'print' })
     this.printed.push(await this.page.locator('body').innerText())
+  }
+
+  /** 瀏覽器排完會當作印好了，畫面跟著恢復，所以最後才算。 */
+  async countSheets() {
+    this.sheets.push((await this.page.pdf({ preferCSSPageSize: true })).toString('latin1').match(/\/Type \/Page\b/g)!.length)
   }
 
   #find = (target: string | Locator) => (typeof target === 'string'

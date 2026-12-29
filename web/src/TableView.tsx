@@ -338,6 +338,8 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   /** 上次用什麼條件讀的；連續打字搜尋時才要等一下，其他的馬上讀。 */
   const read = useRef(queryKey)
   const loadFailed = useRef(false)
+  /** 畫面上的是用哪些條件查的。 */
+  const shown = useRef('')
   useEffect(() => {
     if (layout || isForm) return
     const abort = new AbortController()
@@ -349,7 +351,16 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
           loadFailed.current = false
           // 最後一頁的資料刪光了就往前一頁。
           if (!p.rows.length && !p.groups.length && offset > 0) setOffset(Math.max(0, Math.floor((p.items - 1) / PAGE) * PAGE))
-          else setPage({ ...p, rows: p.rows.map((r) => (queue.keys.has(r.id!) ? { ...r, key: queue.keys.get(r.id!) } : r)) })
+          else {
+            const same = shown.current === queryKey
+            shown.current = queryKey
+            const keyed = p.rows.map((r) => (queue.keys.has(r.id!) ? { ...r, key: queue.keys.get(r.id!) } : r))
+            // 正在格子裡打字時只換內容，不重新排列，打到一半的那一筆才不會跑掉。
+            if (!same || !document.activeElement?.closest('.grid .editor') || keyed.map((r) => r.id).join() === now.current.page?.rows.map((r) => r.id).join()) return setPage({ ...p, rows: keyed })
+            const fresh = new Map(keyed.map((r) => [r.id, r]))
+            setPage((q) => q && { ...q, totals: p.totals, rows: q.rows.map((r) => (r.id && fresh.has(r.id) ? { ...fresh.get(r.id)!, group: r.group } : r)) })
+            setNews(true)
+          }
         },
         (e: Error) => { if (!abort.signal.aborted) { loadFailed.current = true; setError(e.message) } })
     }, read.current === queryKey ? 0 : 200)
@@ -456,6 +467,16 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     })
   }
 
+  /** 貼上、清除與復原後和打字一樣，留在原位只換內容；多了、少了或換了分組時才重新排列。names 是改了哪些欄位。 */
+  const settle = (rows: Row[], names: string[], moved = false) => {
+    const changed = new Map(rows.map((r) => [r.id, r])), here = now.current.page?.rows ?? []
+    if (moved || names.some((n) => n === group || n === subgroup) || !rows.every((r) => here.some((x) => x.id === r.id))) return refresh()
+    // 接著打的還沒存好時，只換這次改的欄位，不蓋掉剛打的。
+    const pick = <T,>(old: Record<string, T>, next: Record<string, T>) => (queue.waiting ? { ...old, ...Object.fromEntries(names.filter((n) => n in next).map((n) => [n, next[n]!])) } : next)
+    setPage((p) => p && { ...p, rows: p.rows.map((r) => { const x = r.id && changed.get(r.id); return x ? { ...r, values: pick(r.values, x.values), labels: pick(r.labels, x.labels) } : r }) })
+    recount()
+  }
+
   /** 改了代表這一筆的名稱時，說出別張表有幾筆跟著變，免得還要自己去看。 */
   const renamed = (field: string, row: Row, done: string) => {
     if (field !== table.labelField || !tables.some((t) => t.fields.some((f) => f.linkTable === table.name && !f.lookup))) return
@@ -557,7 +578,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       return names.length && r.id ? [{ id: r.id, values: Object.fromEntries(names.map((f) => [f.name, f.kind === 'checkbox' ? false : null])) }] : []
     })
     const cells = filled.reduce((n, u) => n + Object.keys(u.values).length, 0)
-    if (cells) history.apply({ update: filled }).then(() => { say(cells === 1 ? `已清除「${Object.keys(filled[0]!.values)[0]}」的內容` : `已清除 ${cells} 格`); refresh() }, fail)
+    if (cells) history.apply({ update: filled }).then(({ rows: changed }) => { say(cells === 1 ? `已清除「${Object.keys(filled[0]!.values)[0]}」的內容` : `已清除 ${cells} 格`); settle(changed, [...new Set(filled.flatMap((u) => Object.keys(u.values)))]) }, fail)
   }
 
   /** 剛才沒貼上的名稱加進名單，再填回原本的格子；還沒新增的那幾列這時才新增。 */
@@ -599,6 +620,9 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     api.paste(table.name, columns.map(({ f }) => f.name), ids, written).then((result) => {
       history.record(result.undo)
       const added = result.undo?.remove?.length ?? 0
+      // 從空白的那一列貼上時，游標停在第一筆新增的。
+      const firstNew = !ids.length && result.ids.find((id) => id)
+      if (firstNew) queue.keys.set(firstNew, `new-${firstNew}`)
       say([added && `新增了 ${added} 筆`, ids.length && `修改了 ${ids.length} 筆`, ...dated.map((n) => n.text.replace(/。$/, ''))].filter(Boolean).join('，') || '沒有可以貼上的內容')
       const can = result.newNames.filter((n) => n.canAdd)
       if (can.length) {
@@ -615,7 +639,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       if (cannot) setError(`「${cannot.table}」還沒有「${cannot.names[0]}」，所以沒有貼上。你不能只用名稱加進「${cannot.table}」，請先到那張表新增。`)
       else if (listed) setError(`有 ${others} 格沒有貼上，例如「${table.fields.find((f) => f.name === listed.field)!.linkTable}」裡對不到「${listed.value}」，或同名的有好幾筆。`)
       else if (others) setError(`有 ${others} 格和欄位類型不符，沒有貼上，例如${result.samples.map((x) => `「${x.field}」的「${x.value}」`).join('、')}。`)
-      refresh()
+      settle(result.rows, columns.map(({ f }) => f.name), added > 0)
     }, fail)
   }
 
@@ -687,7 +711,9 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       setError(result?.skipped ? `有 ${result.skipped} 筆後來又被改過，保留現在的內容。` : '')
       // 打開著的那一筆也要換成復原後的內容。
       setPanel((p) => { const row = p?.row && result?.rows.find((r) => r.id === p.row!.id); return row ? { ...p, row } : p })
-      refresh()
+      const back = result?.undo
+      if (!back?.update || back.remove?.length || back.restore?.length || back.others || result!.skipped) refresh()
+      else settle(result!.rows, [...new Set(back.update.flatMap((u) => Object.keys(u.values)))])
     }, fail)
   }
   const { undo, redo } = history

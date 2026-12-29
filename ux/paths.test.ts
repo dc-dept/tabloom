@@ -418,7 +418,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await expect.poll(() => p.page.locator('.tile').count()).toBe(5)
     // 兩張圖並排，放在清單前面。
     await expect.poll(() => p.page.locator('.tiles > :nth-child(-n+2) .chart').count()).toBe(2)
-    await p.click('列印或存成 PDF')
+    await p.click('列印或存成 PDF'); await p.click('印出來')
     await p.page.locator('html[data-print]').waitFor()
     await p.print()
     expect(p.printed[0]).toContain('每月費用')
@@ -471,7 +471,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     // 圖也只算那個月，三個地方加起來和上面的數字一樣。
     await expect.poll(async () => (await p.page.locator('.tiles .chart').innerText()).match(/[\d,]{5,}/g)?.reduce((s, n) => s + Number(n.replaceAll(',', '')), 0)).toBe(32010)
     p.answer = (await money.innerText()).match(/32,010/)![0]
-    await p.click('列印或存成 PDF')
+    await p.click('列印或存成 PDF'); await p.click('印出來')
     await p.page.locator('html[data-print]').waitFor()
     await p.print()
     expect(p.printed[0]).toContain('維修月報：2026 年 10 月')
@@ -3047,10 +3047,14 @@ test('表單開放給每個同事填：沒受邀的人登入就能填，只看�
     await guest.getByLabel(/^設備/).fill('飲水機')
     await shot(guest, 'guest')
     expect(await guest.getByText('處理狀態').count() + await guest.getByText('報修紀錄').count() + await guest.getByText('所有表格').count()).toBe(0)
+    // 填到一半重新整理，內容還在；送出後就不留。
+    await guest.reload()
+    expect(await guest.getByLabel(/^設備/).inputValue()).toBe('飲水機')
     await guest.getByRole('button', { name: '送出' }).click()
     await guest.getByText('已經收到你填的內容').waitFor()
     await shot(guest, 'sent')
-    await guest.getByRole('button', { name: '再填一筆' }).click()
+    await guest.reload()
+    expect(await guest.getByLabel(/^設備/).inputValue()).toBe('')
     await guest.getByLabel(/^設備/).waitFor()
     await page.getByRole('button', { name: '關閉', exact: true }).click()
     await page.getByRole('button', { name: '全部資料' }).click()
@@ -3421,6 +3425,36 @@ test('報告平常只是看；按「改資料」才能改清單與圖底下的�
     await sum.getByText('1,800').waitFor()
     await page.getByRole('button', { name: '改好了' }).click()
     expect(await page.locator('.edit-cell').count()).toBe(0)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('時間軸上畫了一天又改畫另一天：卡片上的日期跟著換，存的是最後畫的那天，打好的名稱還在', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '提醒單', fields: ['名稱', '提醒時間'], kinds: ['text', 'datetime'], rows: [['交報告', '2026/12/28 09:00'], ['訂便當', '2026/12/30 09:00']] })
+  await world.call('POST', '/tables/提醒單/views', { kind: 'timeline', name: '時程', config: { ...emptyConfig(), by: '提醒時間', timeline: {} } })
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('提醒單', { exact: true }).click()
+    await page.getByRole('button', { name: '時程' }).click()
+    const track = (await page.locator('.time-new .time-track').boundingBox())!, y = track.y + track.height / 2
+    const card = page.getByRole('form', { name: '新增一件事' }), when = async () => /\d{4}\D\d{2}\D\d{2}/.exec(await card.getByLabel('提醒時間').inputValue().catch(() => card.locator('.bar-line').nth(1).innerText()))?.[0]
+    const day = async (x: number) => { await page.mouse.click(x, y); await card.waitFor(); const box = (await page.locator('.time-drawn').boundingBox())!; return box.x }
+    const first = await day(track.x + 60), before = await when()
+    await card.getByLabel('名稱').fill('開會')
+    const second = await day(track.x + 230)
+    expect(second).toBeGreaterThan(first)
+    await expect.poll(when).not.toBe(before)
+    const shown = (await when())!.replace(/\D/g, '-')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-again.png` })
+    await card.getByRole('button', { name: '新增' }).click()
+    await card.waitFor({ state: 'detached' })
+    expect((await world.pool.query(`select to_char("提醒時間" at time zone 'Asia/Taipei', 'YYYY-MM-DD') as d from public."提醒單" where "名稱" = '開會'`)).rows).toEqual([{ d: shown }])
+    // 新的橫條就在剛才虛線框的位置。
+    await expect.poll(async () => Math.abs((await page.locator('.time-bar', { has: page.getByRole('button', { name: /^開會，/ }) }).boundingBox())!.x - second)).toBeLessThan(3)
   } finally {
     await page.context().close()
     await world.close()
@@ -6257,4 +6291,124 @@ test('旅遊收費：算出還要補多少，只寫給還沒繳清的人；在�
     await page.getByRole('button', { name: '每個「部門」還差多少' }).click()
     await page.getByText(HARDER_FACTS.fares.by[0]!.left.toLocaleString('en-US')).first().waitFor()
   } finally { await world.close() }
+})
+
+test('印報告前先看到有幾頁，和真正印出來的一樣；可以縮成一頁，或讓清單少列幾筆', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '月報印成一張紙')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  /** 瀏覽器真的排出來有幾頁。 */
+  const real = async () => {
+    await page.getByRole('button', { name: '印出來' }).click()
+    await page.locator('html[data-print]').waitFor({ state: 'attached' })
+    const pages = (await page.pdf({ preferCSSPageSize: true, printBackground: true, ...(process.env.SHOT && { path: `${process.env.SHOT}-real.pdf` }) })).toString('latin1').match(/\/Type \/Page\b/g)!.length
+    await page.evaluate(() => { delete document.documentElement.dataset.print; dispatchEvent(new Event('afterprint')) })
+    return pages
+  }
+  const said = page.locator('dialog').getByRole('status'), open = page.getByRole('button', { name: '列印或存成 PDF' })
+  try {
+    await page.locator('.sidebar').getByText('維修紀錄', { exact: true }).click()
+    await page.getByRole('button', { name: '維修月報' }).click()
+    // 數字的框要包得住字，螢幕上和紙上都是。
+    const inside = () => page.locator('.tile-number').first().evaluate((e) => [...e.querySelectorAll('button *')].every((x) => x.getBoundingClientRect().right <= e.getBoundingClientRect().right))
+    await expect.poll(inside).toBe(true)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-report.png` })
+    await open.click()
+    await expect.poll(() => said.innerText()).toMatch(/大約 \d+ 頁/)
+    expect(await inside()).toBe(true)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-print.png` })
+    const pages = Number((await said.innerText()).match(/\d+/)![0])
+    expect(pages).toBeGreaterThan(1)
+    expect(await page.frameLocator('.paper-view iframe').locator('.paper').count()).toBe(pages)
+    expect(await real()).toBe(pages)
+    await open.click()
+    await page.getByLabel('只印成一頁').check()
+    // 清單自動少列幾筆，字才不會太小。
+    await expect.poll(() => said.innerText()).toMatch(/印成 1 頁（A4），清單各列 5 筆/)
+    await page.frameLocator('.paper-view iframe').getByText('依「報修日」只列出最近的 5 筆').first().waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-print1.png` })
+    expect(await real()).toBe(1)
+    // 自己選多一點，也一樣印在一張。
+    await open.click()
+    await page.getByLabel('清單各列幾筆').selectOption('10')
+    await expect.poll(() => said.innerText()).toMatch(/印成 1 頁（A4），清單各列 10 筆/)
+    expect(await real()).toBe(1)
+    // 手機上整個視窗都在畫面裡，按鈕不用捲就按得到；下次打開記得要印成一頁。
+    const phone = await world.open(browser, { phone: true })
+    await phone.getByText('維修紀錄', { exact: true }).first().click()
+    const report = phone.locator('.views').getByRole('button', { name: '維修月報' }).first(), tucked = phone.locator('.more-tabs > button')
+    await report.or(tucked).first().waitFor()
+    if (await report.isVisible()) await report.click(); else { await tucked.click(); await phone.locator('.more-tabs').getByText('維修月報', { exact: true }).last().click() }
+    await phone.getByRole('button', { name: '列印或存成 PDF' }).click()
+    await phone.getByLabel('只印成一頁').check()
+    await phone.locator('dialog').getByRole('status').getByText('清單各列 5 筆').waitFor()
+    if (process.env.SHOT) await phone.screenshot({ path: `${process.env.SHOT}-print-phone.png` })
+    const box = (await phone.getByRole('button', { name: '印出來' }).boundingBox())!, size = phone.viewportSize()!
+    expect(box.x + box.width).toBeLessThanOrEqual(size.width)
+    expect(box.y + box.height).toBeLessThanOrEqual(size.height)
+    await phone.getByRole('button', { name: '印出來' }).click()
+    await phone.locator('html[data-print]').waitFor({ state: 'attached' })
+    await phone.emulateMedia({ media: 'print' })
+    // 紙上不能有網頁的工具列。
+    expect(await phone.getByText('☰ 所有表格').isVisible()).toBe(false)
+    await phone.emulateMedia({ media: null })
+    await phone.evaluate(() => { delete document.documentElement.dataset.print; dispatchEvent(new Event('afterprint')) })
+    await phone.getByRole('button', { name: '列印或存成 PDF' }).click()
+    expect(await phone.getByLabel('只印成一頁').isChecked()).toBe(true)
+    await phone.context().close()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('有排序或搜尋時，貼上、清除、往下填與復原後那一筆留在原位，接著打的字不會進到別筆', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/tables', { name: '零件' })
+  for (const f of [{ name: '廠商', kind: 'text' }, { name: '數量', kind: 'number' }, { name: '備註', kind: 'text' }]) await world.call('POST', '/tables/零件/fields', f)
+  for (const [i, v] of ['甲', '乙', '丙', '甲', '丁'].entries()) await world.call('POST', '/tables/零件/rows', { values: { 名稱: `零件${i + 1}`, 廠商: v, 數量: i, 備註: `n${i + 1}` } })
+  const all = async () => (await world.pool.query('select concat_ws(\',\', "名稱", "廠商", "數量", "備註") as t from "零件" order by id')).rows.map((r) => r.t)
+  const page = await world.open(browser)
+  const cell = (row: string, name: string) => page.locator('.grid tbody tr', { hasText: row }).locator('[role=gridcell]').nth(['名稱', '廠商', '數量', '備註'].indexOf(name))
+  const paste = async (text: string) => { await page.evaluate((t) => navigator.clipboard.writeText(t), text); await page.keyboard.press('Control+v') }
+  const search = async (text: string, count: number) => { await page.getByPlaceholder(/搜尋/).fill(text); await expect.poll(() => page.locator('.grid tbody tr[data-id]').count()).toBe(count) }
+  // 每一步之間等超過重新讀取的時間，重排的話這時已經排好了。
+  const type = async (text: string) => { await page.waitForTimeout(700); await page.keyboard.press('ArrowRight'); await typeText(page, text); await page.keyboard.press('Enter'); await page.waitForTimeout(700) }
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('零件', { exact: true }).click()
+    await cell('零件5', '備註').waitFor()
+    // 搜尋：貼上後不再符合。
+    await search('甲', 2)
+    await cell('零件1', '廠商').click(); await paste('乙'); await type('777')
+    expect(await all()).toEqual(['零件1,乙,777,n1', '零件2,乙,1,n2', '零件3,丙,2,n3', '零件4,甲,3,n4', '零件5,丁,4,n5'])
+    // 只剩一筆，清除後也不會多出一筆新的。
+    await search('丁', 1)
+    await cell('零件5', '廠商').click(); await page.keyboard.press('Delete'); await type('55')
+    expect(await all()).toEqual(['零件1,乙,777,n1', '零件2,乙,1,n2', '零件3,丙,2,n3', '零件4,甲,3,n4', '零件5,55,n5'])
+    // 排序：貼上後應該排到別的位置。
+    await search('', 5)
+    await page.locator('.grid thead').getByText('數量', { exact: true }).click()
+    await page.locator('.popover').last().getByText(/由小到大/).first().click()
+    const order = () => page.locator('.grid tbody tr[data-id]').evaluateAll((rows) => rows.map((r) => /零件\d/.exec((r as HTMLElement).innerText)![0]).join())
+    await expect.poll(order).toBe('零件2,零件3,零件4,零件5,零件1')
+    await cell('零件2', '數量').click(); await paste('900'); await type('貼完')
+    expect((await all())[1]).toBe('零件2,乙,900,貼完')
+    // 往下填，再復原：都停在同一筆。
+    await cell('零件3', '數量').click(); await page.keyboard.press('Shift+ArrowDown'); await page.keyboard.press('Control+d')
+    await expect.poll(async () => (await all())[3]).toBe('零件4,甲,2,n4')
+    await type('填完')
+    expect((await all()).filter((t) => t.includes('填完'))).toEqual(['零件4,甲,2,填完'])
+    await cell('零件2', '數量').click(); await paste('1')
+    await page.waitForTimeout(700); await page.keyboard.press('Control+z')
+    await expect.poll(async () => (await all())[1]).toBe('零件2,乙,900,貼完')
+    await type('復原完')
+    expect(await all()).toEqual(['零件1,乙,777,n1', '零件2,乙,900,復原完', '零件3,丙,2,n3', '零件4,甲,2,填完', '零件5,55,n5'])
+    // 真的重新排列時（例如換了排序），選到的格子跟著那一筆走。
+    await cell('零件2', '備註').click()
+    await page.locator('.grid thead').getByText('數量', { exact: true }).click()
+    await page.locator('.popover').last().getByText(/由大到小/).first().click()
+    await expect.poll(order).toMatch(/^零件2,零件1/)
+    expect(await cell('零件2', '備註').getAttribute('class')).toContain('selected')
+  } finally { await page.context().close(); await world.close() }
 })

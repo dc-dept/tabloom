@@ -371,6 +371,7 @@ export function Timeline(props: LayoutProps) {
     const edge = e.currentTarget.getBoundingClientRect().left, dayAt = (px: number) => Math.min(days - 1, Math.max(0, Math.floor((px - edge) / width)))
     const first = dayAt(e.clientX), at = e.clientX
     let last = first, far = false, y = e.clientY, px = e.clientX
+    const before = card && !card.row ? drawn : null
     e.preventDefault()
     track((m) => {
       if (Math.abs(m.clientX - at) > 5) far = true
@@ -378,7 +379,8 @@ export function Timeline(props: LayoutProps) {
       if (far) setDrawn({ lane: l?.key ?? '', from: Math.min(first, last), to: Math.max(first, last) })
     }, (done) => {
       // 在最下面的空白列點一下，就是只有一天的事。
-      if (!done || !far && l) return setDrawn(null)
+      // 沒有真的畫出新的一段時，卡片還開著就留住原本的虛線框。
+      if (!done || !far && l) return setDrawn(before)
       if (!far) setDrawn({ lane: '', from: first, to: first })
       const day = (n: number) => dayKey(plusDays(from, n)), like = l && lane && l.bars[0]?.row
       setCard({

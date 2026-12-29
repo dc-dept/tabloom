@@ -414,7 +414,7 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 }
 .tile-number { padding: 0; min-width: 170px; }
 .tile-number > button { display: grid; gap: 2px; width: 100%; padding: 12px 40px 12px 16px; border: 0; border-radius: 10px; background: none; text-align: left; }
-.tile-number > button { container-type: inline-size; } .tile-number strong b { font: inherit; font-size: min(1em, calc(100cqw / var(--long) / .62)); white-space: nowrap; } .tile-lists-it { color: var(--accent); font-size: 13px; }
+@media (max-width: 699px) { .tile-number > button { container-type: inline-size; } } .tile-number strong b { font: inherit; font-size: min(1em, calc(100cqw / var(--long) / .62)); white-space: nowrap; } .tile-lists-it { color: var(--accent); font-size: 13px; }
 .tile-number strong { font-size: 26px; font-weight: 650; line-height: 1.25; } .tile-number small { font-size: 13px; font-weight: 400; color: var(--muted); }
 .tile-number .before { font-size: 14px; font-weight: 600; color: var(--text); }
 .goal { display: grid; gap: 4px; margin-top: 2px; font-size: 15px; } .goal[data-over] { color: light-dark(#b52a2a, #f08a8a); font-weight: 600; }
@@ -445,10 +445,15 @@ p.report-note { white-space: pre-wrap; margin: 0; }
 .content[data-paper] .chart-tools { display: none; }
 .numbers :is(tfoot th, tfoot td) { font-weight: 600; border-top: 2px solid var(--line, #ccc); }
 .content[data-paper] { flex: none; display: block; width: 703px; overflow: visible; } .content[data-paper=landscape] { width: 1031px; }
-.overview[data-printing] { flex: none; width: 703px; overflow: visible; padding: 0; }
+.overview[data-printing] { flex: none; width: 703px; overflow: visible; padding: 0; margin: 0 auto; } .overview[data-printing] .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.paper-view { --s: .42; box-sizing: border-box; width: calc(793px * var(--s) + 2px); height: 473px; border: 1px solid var(--line); max-height: 64dvh; overflow: hidden; border-radius: 6px; } .paper-view iframe { width: 793px; height: calc(100% / var(--s)); border: 0; background: #8a9296; transform: scale(var(--s)); transform-origin: 0 0; }
+@media (min-width: 700px) { .dialog:has(.paper-view) { width: 680px; } .dialog form.paper-form { grid-template: repeat(5, auto) 1fr auto / auto 1fr; column-gap: 22px; } .paper-form > * { grid-column: 2; } .paper-form > .paper-view { grid-area: 1 / 1 / -1 / 2; } .paper-form > .actions { grid-row: -2; } }
+@media (max-width: 699px) { .paper-view { --s: .36; justify-self: center; height: 34dvh; } .paper-view iframe { pointer-events: none; } }
+/* 換成紙的寬度時，手機的畫面不能跟著被撐寬。 */
+@media screen { .content:has(> [data-printing]) { overflow: hidden; } }
 @media print {
   @page { size: A4 portrait; margin: 12mm; }
-  body:has([data-printing]) :is(.sidebar, .table-head, .help, .toast, .banner, .gains, .chart-tools, .screen-only, .gallery > p, .month > header :is(button, select, .hint), .undated, .time-grip, .tile-menu, .tile-empty, .tile-picker) { display: none; }
+  body:has([data-printing]) :is(.sidebar, .topbar, .table-head, .help, .toast, .banner, .gains, .chart-tools, .screen-only, .gallery > p, .month > header :is(button, select, .hint), .undated, .time-grip, .tile-menu, .tile-empty, .tile-picker) { display: none; }
   :is(html, body, body *):has([data-printing]) { display: block; height: auto; min-height: 0; overflow: visible; background: #fff; }
   .content:has([data-printing]), .content[data-printing] { border: 0; }
   [data-printing] :is(.timeline, .gallery, .calendar, .chart-page, .cross-box, .time-box, .month) { display: block; padding: 0; overflow: visible; min-height: 0; height: auto; }
