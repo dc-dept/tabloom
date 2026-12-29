@@ -102,6 +102,12 @@ test('平台總覽只有系統管理員看得到，而且看不到表格名稱�
   expect(all.servers[0]!.max).toBeGreaterThan(0)
   expect(all.health.speeds.find((s) => s.kind === 'write')!.n).toBeGreaterThan(0)
   expect(all.events.map((e) => e.action)).toEqual(expect.arrayContaining(['add', 'about']))
+  // 圖片與附件存在 tabloom 裡，另外算。
+  expect(d.stored).toBe(0)
+  await pool.query(`insert into tabloom.files (database_id, hash, data) values ($1, 'x', $2)`, [db, Buffer.alloc(5000)])
+  await pool.query(`insert into tabloom.images (database_id, hash, data, thumb) values ($1, 'x', $2, $3)`, [db, Buffer.alloc(3000), Buffer.alloc(200)])
+  expect((await row()).stored).toBe(8200)
+  expect((await about()).owner!.stored).toBe(8200)
   // 負責人自己看得到哪張表最大。
   expect((await about()).owner!.largest[0]!.name).toBe('密表')
 })
@@ -259,6 +265,7 @@ test('停用之後每一條路都只能看：畫面、直接連線的程式、�
     ['POST', '/tables', { name: '新表' }], ['PATCH', '/tables/密表', { name: '改名' }], ['DELETE', '/tables/密表'],
     ['POST', '/tables/密表/rows', { values: { 密欄: 'x' } }], ['POST', '/tables/密表/changes', { update: [{ id, values: { 密欄: 'x' } }] }], ['POST', '/tables/密表/changes', { remove: [id] }],
     ['POST', '/tables/密表/fields', { name: 'x', kind: 'text' }], ['PATCH', '/tables/密表/fields/密欄', { name: 'x' }], ['DELETE', '/tables/密表/fields/密欄'],
+    ['POST', '/files', { data: 'eA==' }],
   ]
   const before = (await pool.query(`select * from ${SCHEMA}."密表" order by id`)).rows
   for (const who of [owner, member]) for (const [method, path, body] of tries) await refused(409, /已經停用/, method, at(path), body, who)

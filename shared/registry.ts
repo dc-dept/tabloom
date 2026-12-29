@@ -71,6 +71,8 @@ export interface About extends AboutInput {
     usedAt: string | null
     changedAt: string | null
     size: number | null
+    /** 圖片與附件的大小；存在 tabloom 裡，不在使用者的資料庫。 */
+    stored: number
     rows: number | null
     largest: { name: string; size: number }[]
     outsideAt: string | null
@@ -117,6 +119,8 @@ export interface RegistryRow {
   weekly: number
   members: number
   size: number | null
+  /** 圖片與附件的大小。 */
+  stored: number
   /** 和大約 30 天前比，多了多少；資料還不夠久時是 null。 */
   growth: number | null
   tables: number | null
