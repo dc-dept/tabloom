@@ -74,7 +74,9 @@ export function useHistory(db: string, table: string) {
     return result
   }, [api, table, record])
 
-  const step = async (from: Step[], to: Step[]): Promise<Stepped | null> => {
+  /** 被規則擋下時，要說清楚是這一步沒有成功。 */
+  const step = (from: Step[], to: Step[]) => run(from, to).catch((e: Error) => { e.message = `${from === s.undo ? '沒有復原' : '沒有重做'}：${e.message}`; throw e })
+  const run = async (from: Step[], to: Step[]): Promise<Stepped | null> => {
     const change = from.pop()
     if (!change) return null
     // 失敗的那一步直接丟掉，例如欄位已經刪除，否則會一直卡在同一步。

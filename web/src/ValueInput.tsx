@@ -131,7 +131,7 @@ function DateInput({ id, value, past, time = false, autoFocus, onChange }: { tim
   )
 }
 
-interface Choice { id: string; label: string | null }
+export interface Choice { id: string; label: string | null }
 
 function SelectInput({ id, field, value, autoFocus, multi, onChange }: {
   id?: string; field: Field; value: string; autoFocus?: boolean; multi?: boolean; onChange: (value: string) => void
@@ -201,11 +201,15 @@ function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, se
     use({ id: row.id!, label: name })
     onAdded?.(table, name, row.id!, target!.fields.every((f) => f.readonly || f.kind === 'checkbox' || row.values[f.name] != null))
   }
+  const twinOf = async (name: string) => (await api.choices(table, name)).find((c) => c.label?.trim().toLowerCase() === name.toLowerCase())
   const createWith = (use: (c: Choice) => void) => (addable && !closed.length ? { label: `${fresh ? `＋ 新增${fresh.name}「${typed}」` : `＋ 把「${typed}」加到「${table}」`}${needs.length ? `，再填${needs.slice(0, 3).map((f) => `「${f.name}」`).join('、')}${needs.length > 3 ? `等 ${needs.length} 格` : ''}` : ''}`, run: async () => {
+    // 打開清單之後，同事可能剛好也加了；已經有的就用那一筆。
+    const twin = await twinOf(typed)
+    if (twin) return use(twin)
     if (needs.length) return setMaking(typed)
     added(await api.insert(table, { [target!.labelField!]: typed }), typed, use)
   } } : null)
-  const form = (use: (c: Choice) => void) => making !== null && <NewLinked table={target!} name={making} needs={needs} onClose={() => setMaking(null)} onAdded={(row, name) => { setMaking(null); added(row, name, use) }} />
+  const form = (use: (c: Choice) => void) => making !== null && <NewLinked table={target!} name={making} needs={needs} twinOf={twinOf} onUse={(c) => { setMaking(null); use(c) }} onClose={() => setMaking(null)} onAdded={(row, name) => { setMaking(null); added(row, name, use) }} />
   const none = error || (addable && closed.length ? `「${table}」裡沒有。新增時還要填${closed.map((f) => `「${f.name}」`).join('、')}，你不能改這一格，請負責的人先加` : `「${table}」裡沒有符合的`)
 
   if (multi) {

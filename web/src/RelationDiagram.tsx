@@ -90,6 +90,8 @@ export function Diagram({ diagram, focus, onFocus, onOpen }: { diagram: Arranged
   }, [ready])
 
   const drag = useRef<{ name: string | null; x: number; y: number; left: number; top: number; from: Box[]; going: boolean; next?: DiagramPlaces } | null>(null)
+  // 一打開就看得到整張圖；放得下時就是原本的大小。
+  useLayoutEffect(() => { if (ready) fit() }, [ready])
   const [dropped, setDropped] = useState(0)
   useEffect(() => { if (fitted.current && !drag.current) fit() }, [width, height, dropped])
   /** 剛拖完放開時，瀏覽器還會送出一次點擊。 */
