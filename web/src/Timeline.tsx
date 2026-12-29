@@ -673,7 +673,7 @@ export function Timeline(props: LayoutProps) {
                           <button aria-label={`${title}，${span}`} title={`${title}\n${span}${b.wrong ? `\n「${end!.name}」比「${by.name}」早，請檢查` : ''}`} style={{ cursor: canMove ? 'grab' : undefined }}
                             onPointerDown={(e) => canMove && startDrag(e, b, 'move')} onTouchStart={canMove && phone && !b.wrong ? (e) => startHold(e, b) : undefined} onClick={(e) => { if (!dragged.current) showCard(b.row, { x: e.clientX || e.currentTarget.getBoundingClientRect().left, y: e.clientY || e.currentTarget.getBoundingClientRect().top }); setTouched(b.row.id!); dragged.current = false }}
                             onContextMenu={(e) => { if (phone) return e.preventDefault(); if (!canMove || end?.readonly || b.wrong) return; e.preventDefault(); setTouched(b.row.id!); setShifting(true) }}>
-                            {wide && <span className="ellipsis">{title}</span>}
+                            {wide && !!lane && <span className="ellipsis">{title}</span>}
                           </button>
                           {!lane && !b.wrong && !shift.start && !shift.end && <span className="time-name">{slashed(b.mark ? b.end : b.start).slice(5)}{b.end !== b.start && !b.mark && ` 到 ${slashed(b.end).slice(5)}${phone || who ? '' : `，${between(b.start, b.end) + 1} 天`}`}{!phone && who && display(who, b.row) && `　${display(who, b.row)}`}{late !== 0 && <b data-late={late > 0}>　{moreLess(late)}</b>}</span>}
                           {(shift.start !== 0 || shift.end !== 0) && <span className="time-name time-moving">{slashed(dayKey(plusDays(parseDay(b.start), shift.start))).slice(5)}{(end || shift.end !== shift.start) && ` 到 ${slashed(dayKey(plusDays(parseDay(b.end), shift.end))).slice(5)}`}</span>}

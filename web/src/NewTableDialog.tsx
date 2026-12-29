@@ -79,7 +79,7 @@ export function NewTableDialog({ db, manager, tables, onClose, onExample, onPlan
         </div>
         <Audience db={db} manager={manager} hidden={hidden} onChange={setHidden} />
         {error && <p className="error" role="alert">{error}</p>}
-        <p className="hint">只是想先試試看？<button type="button" className="link" onClick={onExample}>用範例試一次</button>　想排每個月的數字，例如預算？<button type="button" className="link" onClick={onPlan}>在圖上畫計畫</button></p>
+        <p className="hint">只是想先試試看？<button type="button" className="link" onClick={onExample}>用範例試一次</button><br />想排每個月的數字，例如預算？<button type="button" className="link" onClick={onPlan}>在圖上畫計畫</button></p>
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
           <button className="primary" disabled={busy || !name.trim()}>建立表格</button>

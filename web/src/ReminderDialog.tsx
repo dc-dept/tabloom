@@ -80,13 +80,15 @@ export function ReminderDialog({ table, view, date: wanted, onClose, onCheck, on
       return onCreated(same.id)
     }
     const name = type === 'due' ? `快到期的${table.name}` : type === 'low' ? `該補的${table.name}` : `沒填${missing}的${table.name}`
-    await onCreated((await api.createView(table.name, 'grid', name, config)).id)
+    // 同一張表有兩個日期要提醒時，名稱要分得出是哪一個。
+    const which = config.filters[0]?.field, taken = (n: string) => table.views.some((v) => v.name === n)
+    await onCreated((await api.createView(table.name, 'grid', taken(name) && which ? `${name}（${which}）` : name, config)).id)
   }, onClose)
 
   return (
     <Dialog use="remind" title={`提醒「${table.name}」裡要處理的資料`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
-        <p className="hint">設定好後，每次打開 tabloom，左邊都會顯示有幾筆。其他成員也看得到。</p>
+        <p className="hint">設定好後，表格清單上方會寫著有幾筆。其他成員也看得到。</p>
         <fieldset className="choices-list">
           <legend>要提醒什麼？</legend>
           <label className="toggle"><input type="radio" name="type" checked={type === 'due'} disabled={!dates.length} onChange={() => setType('due')} />

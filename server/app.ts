@@ -397,7 +397,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.post<{ Body: { email: string; admin: boolean } }>('/api/users/invite',
     { preHandler: adminOnly, schema: { body: object({ email: name, admin: { type: 'boolean' } }, ['email', 'admin']) } },
-    async (req) => ({ token: await auth.invite(req.body.email, req.body.admin) }))
+    async (req) => ({ existing: await auth.hasAccount(req.body.email), token: await auth.invite(req.body.email, req.body.admin) }))
 
   app.patch<{ Params: { id: string }; Body: { active: boolean } }>('/api/users/:id',
     { preHandler: adminOnly, schema: { params: object({ id }, ['id']), body: object({ active: { type: 'boolean' } }, ['active']) } },
@@ -1845,9 +1845,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     async (req) => { const { cat, asks, table } = await keeperOf(req); await asks.start(cat, table, req.body.field, req.body.message.trim(), req.me!.id); return {} })
   app.get<{ Params: TableParams; Querystring: { field?: string } }>('/api/databases/:db/tables/:table/ask', { schema: { querystring: object({ field: name }) } }, async (req) => {
     const { cat, asks, table } = await keeperOf(req)
-    if (req.query.field !== undefined) return asks.progress(cat, table, { id: null, field: req.query.field }, await cat.meta.people())
+    // 管理者替誰藏了這張表，他就打不開連結。
+    const blind = async () => (await cat.meta.limits(table.name)).flatMap((l) => (l.limit.hidden ? [l.email.toLowerCase()] : []))
+    if (req.query.field !== undefined) return asks.progress(cat, table, { id: null, field: req.query.field }, await cat.meta.people(), await blind())
     if (!table.ask) throw new UserError('這次確認已經結束了。', 404)
-    return asks.progress(cat, table, table.ask, await cat.meta.people())
+    return asks.progress(cat, table, table.ask, await cat.meta.people(), await blind())
   })
   app.delete<{ Params: TableParams }>('/api/databases/:db/tables/:table/ask', async (req) => { const { asks, table } = await keeperOf(req); await asks.stop(table.name); return {} })
   app.post<{ Params: TableParams; Body: { row: string; ok: boolean; note: string; changes?: Proposal[] } }>('/api/databases/:db/tables/:table/ask/answers',

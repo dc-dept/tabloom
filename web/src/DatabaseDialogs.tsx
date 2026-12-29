@@ -207,6 +207,7 @@ export function MembersDialog({ start, database, tables, me, company, onHanded, 
       {data?.superuser && <p className="hint">這個連線用的是資料庫的超級使用者帳號，權限比 tabloom 需要的大得多。建議請資料庫管理者另外準備一個一般帳號，做法在 README。</p>}
       {message && <p className="notice" role="status">{message}</p>}
       {left && tables.length > 0 && <p className="notice" role="status">已經移除 {left}。他負責的資料還留著，要換人的話：<button className="link" onClick={() => { location.hash = findHref(database.id, left); onClose() }}>看哪些資料寫著他</button></p>}
+      {!!data?.members.length && <h3>已經在用的人</h3>}
       <ul className="people">
         {data?.members.map((m) => (
           <li key={m.userId}>
@@ -214,7 +215,7 @@ export function MembersDialog({ start, database, tables, me, company, onHanded, 
               {m.email}
               {m.pending && !m.owner && (
                 <small className="hint">還沒開啟連結
-                  {me.admin && <button className="link" onClick={() => void account.invite(m.email, false).then((t) => showLink(m.email, t), (e: Error) => setMessage(e.message))}>重新產生</button>}
+                  {me.admin && <button className="link" onClick={() => void account.invite(m.email, false).then(({ token: t }) => showLink(m.email, t), (e: Error) => setMessage(e.message))}>重新產生</button>}
                 </small>
               )}
             </span>
@@ -258,7 +259,7 @@ function HandOverDatabase({ start, database, members, canStay, onClose, onDone }
   if (done) return (
     <Dialog title="已經交給對方" onClose={onDone}>
       <p>{who} 現在是「{database.name}」的管理者。{done.kept ? '你還能看和修改資料。' : '你要再用的話，請輸入自己的 PostgreSQL 帳號。'}</p>
-      <p className="notice warn">連到資料庫用的帳號和密碼沒有變，知道密碼的人還是連得進去。有人離職時，請管資料庫的人換掉密碼，再請 {who} 按左上角的「⋯」，從「更換我的資料庫帳號」填新的。平常不用做什麼。</p>
+      <p className="notice warn">不用再做什麼。只有在有人離職時，才要請管資料庫的人換掉資料庫的密碼（這次沒有跟著換），再請 {who} 按資料庫名稱旁邊的「⋯」，從「更換我的資料庫帳號」填新的。</p>
       {done.leftover.length > 0 && <p className="notice warn">{leftoverText(done.leftover)}</p>}
       <div className="actions"><button className="primary" onClick={onDone}>知道了</button></div>
     </Dialog>
@@ -346,10 +347,12 @@ export function UsersDialog({ me, company, onClose }: { me: Me; company: boolean
   const [email, setEmail] = useState('')
   const [admin, setAdmin] = useState(false)
   const [link, setLink] = useState<{ email: string; url: string } | null>(null)
+  const [known, setKnown] = useState(false)
   const load = useCallback(() => account.users().then(setUsers), [])
   const list = useAction(load, () => {})
   const invite = useAction(async () => {
-    const token = await account.invite(email, admin)
+    const { token, existing } = await account.invite(email, admin)
+    setKnown(existing)
     setLink({ email, url: `${location.origin}/#invite/${token}` })
     setEmail('')
     setAdmin(false)
@@ -377,6 +380,7 @@ export function UsersDialog({ me, company, onClose }: { me: Me; company: boolean
         <label className="toggle"><input type="checkbox" checked={admin} onChange={(e) => setAdmin(e.target.checked)} />新帳號設為系統管理員</label>
         {(invite.error || list.error) && <p className="error" role="alert">{invite.error || list.error}</p>}
       </form>
+      {link && <p className={known ? 'notice' : 'notice warn'} role="status">{known ? `「${link.email}」已經有帳號，這個連結是用來重設密碼的。` : `「${link.email}」還沒有帳號，這個連結會建立新帳號。如果是要重設密碼，請先看 email 有沒有打錯。`}</p>}
       {link && <InviteLink {...link} company={company} />}
       <div className="actions"><button onClick={onClose}>關閉</button></div>
     </Dialog>

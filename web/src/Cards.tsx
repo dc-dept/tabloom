@@ -37,13 +37,16 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, s
   const title = fields.find((f) => f.name === table.labelField) ?? fields[0]
   const found = (text: string) => terms.some((t) => text.toLowerCase().includes(t.toLowerCase()))
 
-  const card = (row: Row, i: number) => {
-    const painted = paintRow(row)
+  const listed = (row: Row) => {
     const filled = fields.filter((f) => f !== title && (f.kind === 'checkbox' || display(f, row)))
     // 在手機上多半是要打電話，所以能撥的一定列出來。
-    const shown = filled.filter((f, n) => n < SHOWN || found(display(f, row)) || linkOf(f, row.values[f.name])?.startsWith('tel:'))
-    // 內容都很短時排成一行，一個畫面多看幾筆。
-    const brief = shown.length <= 4 && shown.every((f) => f.name.length + display(f, row).length <= 14)
+    return { filled, shown: filled.filter((f, n) => n < SHOWN || found(display(f, row)) || linkOf(f, row.values[f.name])?.startsWith('tel:')) }
+  }
+  // 內容都很短時排成一行，一個畫面多看幾筆；有一筆放不下就全部照欄位排，往下看時位置才一樣。
+  const brief = page.rows.every((row) => { const { shown } = listed(row); return shown.length <= 4 && shown.every((f) => f.name.length + display(f, row).length <= 14) })
+  const card = (row: Row, i: number) => {
+    const painted = paintRow(row)
+    const { filled, shown } = listed(row)
     // 照安全存量看得出不夠的，不用自己比。
     const short = low && Number(row.values[low.level[0]!.name] ?? 0) < Number(row.values[low.floor[0]!.name] ?? 0)
     const name = title ? display(title, row) : ''

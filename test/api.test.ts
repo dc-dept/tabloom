@@ -292,11 +292,14 @@ test('除了登入與邀請，所有 API 都要先登入', async () => {
 })
 
 test('邀請連結只能用一次，也能用來重設密碼；停用後立即失效', async () => {
-  const { token } = await ok('POST', '/api/users/invite', { email: 'New@example.com', admin: false })
+  const { token, existing } = await ok('POST', '/api/users/invite', { email: 'New@example.com', admin: false })
+  expect(existing).toBe(false)
   expect(await ok('POST', '/api/invite/check', { token }, '')).toEqual({ email: 'new@example.com' })
   expect((await send('POST', '/api/invite/accept', { token, password: 'short' }, '')).status).toBe(400)
   await ok('POST', '/api/invite/accept', { token, password: PASSWORD }, '')
   expect((await send('POST', '/api/invite/accept', { token, password: PASSWORD }, '')).status).toBe(404)
+  // 已經有帳號的人，畫面要說得出這個連結是用來重設密碼。
+  expect((await ok('POST', '/api/users/invite', { email: 'NEW@example.com', admin: false })).existing).toBe(true)
 
   const old = await signUp('new@example.com')
   const cookie = await signUp('new@example.com')

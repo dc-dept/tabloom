@@ -60,11 +60,12 @@ export function Gallery(props: Omit<LayoutProps, 'by'> & { by?: LayoutProps['by'
 
 function Picture({ url, title, now }: { url: string | null; title: string; /** 列印時馬上讀，不等捲到。 */ now: boolean }) {
   const [failed, setFailed] = useState(false)
+  const [ready, setReady] = useState(false)
   const usable = url && /^https?:/.test(url)
   return (
-    <span className="photo">
+    <span className="photo" data-none={!url || undefined}>
       {usable && !failed
-        ? <img src={url} alt="" loading={now ? 'eager' : 'lazy'} referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+        ? <><img src={url} alt="" loading={now ? 'eager' : 'lazy'} referrerPolicy="no-referrer" onLoad={() => setReady(true)} onError={() => setFailed(true)} />{!ready && <span className="no-picture" data-none>圖片讀取中</span>}</>
         : <span className="no-picture" data-failed={failed || undefined} data-none={!url || undefined}>{failed ? '圖片打不開' : url ? [...title][0] : '還沒有照片'}</span>}
     </span>
   )
