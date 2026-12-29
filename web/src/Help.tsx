@@ -3,7 +3,7 @@ import { doneText } from './next.ts'
 import { useCards } from './phone.ts'
 import { canArrange, type Database, type Table } from '../../shared/types.ts'
 
-export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTable' | 'members' | 'accounts' | 'myKeys' | 'users' | 'relations'
+export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTable' | 'members' | 'accounts' | 'myKeys' | 'users' | 'relations' | 'about' | 'platform'
 
 interface Guide {
   title: string
@@ -118,6 +118,8 @@ function guides({ database, table, canCreate, admin, cards }: { database: Databa
       steps: ['選「AI 助理或其他系統」，勾選它看得到哪些表格。', '把金鑰交給管理那個 AI 助理或系統的人。它只能查，讀到的就是這裡最新的資料，不必另外匯出。',
         `名稱看不出意思的欄位，按${cards ? '表格名稱旁的「更多 ⋯」' : '那一欄的名稱'}，選「寫說明」，AI 才不會猜錯。`],
     },
+    database.owner && { title: '不再需要這整份資料', open: { action: 'about', label: '關於這個資料庫' }, steps: ['先按「停用」：大家還看得到，但不能改，還要用的人可以告訴你。', '過了期限沒有人要用，再「封存」，就打不開了。資料一直都在，隨時可以恢復。', '真的不要了，封存一段時間後才能刪除。系統只會提醒你，不會自動停用或刪除。'] },
+    admin && { title: '看每個資料庫由誰負責、有沒有問題', open: { action: 'platform', label: '打開「平台總覽」' }, steps: ['每個資料庫的負責人、大小、多久沒人用，以及要處理的事都在同一頁，要先處理的排在最前面。', '按「複製給負責人的訊息」，貼給對方就好。', '這裡看不到表格的內容；停用與刪除由負責人決定。'] },
     admin && { title: '同事忘記密碼', open: { action: 'users', label: '打開「使用者」' }, steps: [`${cards ? '按左上角的「☰ 所有表格」，在最下面的' : '在左下角的'}「使用者」輸入對方的 email，按「產生連結」。`, '把連結傳給對方，重新設定密碼。'] },
   ]
   const kept = (list: (Guide | false)[]) => list.filter((g) => g !== false)

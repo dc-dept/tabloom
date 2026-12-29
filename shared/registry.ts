@@ -125,7 +125,7 @@ export interface RegistryRow {
 
 /** 每一類操作：幾次、幾次沒做成、幾次在一秒內完成、95% 在幾毫秒內。 */
 export interface Speed { kind: SpeedKind; n: number; failed: number; quick: number; p95: number | null }
-export const SPEED = { read: '打開與查詢', write: '存檔與修改', find: '找資料、問問看', load: '匯入與下載', other: '其他' } as const
+export const SPEED = { read: '打開與查詢', write: '存檔與修改', find: '找資料、問問看', load: '匯入與下載', other: '其他（設定、權限等）' } as const
 export type SpeedKind = keyof typeof SPEED
 /** 毫秒；最後一格是更久的。 */
 export const BUCKETS = [100, 300, 1000, 3000, 10_000]

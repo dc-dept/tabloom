@@ -66,14 +66,14 @@ export function questionOf(d: Pick<Row, 'state' | 'stateAt' | 'keep' | 'keepUnti
 
 function risksOf(d: Row, policy: Policy, now: number): Risk[] {
   const secret = d.secrecy === 'secret' || d.secrecy === 'top', f = d.facts
-  const missing = [!d.purpose && '用途', !d.secrecy && '機密等級', !d.keep && '保留多久'].filter((x) => typeof x === 'string')
+  const missing = [!d.deputy && '代理人', !d.purpose && '用途', !d.secrecy && '機密等級', !d.keep && '保留多久'].filter((x) => typeof x === 'string')
   const found: (Risk | false | null)[] = [
     !!d.downAt && { code: 'down', at: d.downAt, text: d.downWhy ?? '' },
     !d.managerActive && { code: 'ownerGone' },
     !!f && f.max > 0 && f.used / f.max >= 0.8 && { code: 'connections', text: `${f.used}/${f.max}` },
     !!f?.superuser && { code: 'superuser' },
     questionOf(d, policy, now) && { code: 'question' },
-    d.state === 'active' && !d.deputyReady && { code: 'noDeputy' },
+    d.state === 'active' && !!d.deputy && !d.deputyReady && { code: 'noDeputy' },
     d.state === 'active' && missing.length > 0 && { code: 'noAbout', text: missing.join('、') },
     d.leavers > 0 && { code: 'leavers', n: d.leavers },
     d.staleKeys > 0 && { code: 'staleKeys', n: d.staleKeys },
@@ -172,6 +172,8 @@ export class Registrar {
       await this.#db.query('update tabloom.databases set down_at = coalesce(down_at, now()), down_why = $2 where id = $1', [id, e instanceof UserError ? e.message : '讀不到資料庫的狀況。'])
       return
     }
+    // 檢查的同時剛好有人在用，要先記下來，才不會當成別的程式寫的。
+    await this.flush()
     // 這段時間沒有人從 tabloom 打開過（停用後則是誰都不能改），修改筆數卻變多，就是別的程式寫的。變少是資料庫重新啟動後重新數，不算。
     await this.#db.query(
       `update tabloom.databases d set down_at = null, down_why = null, outside_at = case when s.writes < $2 and (d.state <> 'active' or coalesce(d.used_at, '-infinity') < s.at - interval '2 minutes') and d.state_at < s.at then now() else d.outside_at end

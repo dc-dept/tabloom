@@ -9,12 +9,12 @@ import { copyToClipboard, Dialog } from './ui.tsx'
 /** 每一種狀況：怎麼說、該怎麼辦。message 是可以直接傳給負責人的話。 */
 const RISKS: Record<RiskCode, { label: (r: Risk, d: RegistryRow) => string; todo: string; message?: (d: RegistryRow, r: Risk) => string }> = {
   down: { label: (r) => `${ago(r.at!)}開始連不上：${r.text}`, todo: '請資料庫管理者確認資料庫有沒有在執行、帳號密碼有沒有換。' },
-  ownerGone: { label: (_, d) => `負責人 ${d.manager} 的帳號已經停用`, todo: '沒有人能管理權限，也沒有人能決定停用或刪除。先到「使用者」恢復他的帳號，把資料庫交給別人之後再停用。' },
+  ownerGone: { label: (_, d) => `負責人 ${d.manager} 的帳號已經停用，可能離職了`, todo: '沒有人能管理權限，也沒有人能決定停用或刪除。先到「使用者」恢復他的帳號，把資料庫交給別人之後再停用。' },
   connections: { label: (r) => `資料庫伺服器的連線快用完了（${r.text}）`, todo: '請資料庫管理者看是誰佔用連線，或提高上限。用完時大家都會打不開。' },
   superuser: { label: () => '用資料庫的超級使用者帳號連線', todo: '權限比需要的大得多，外洩時整台伺服器都有危險。請負責人換成一般帳號，做法在 README。', message: (d) => `「${d.name}」現在用資料庫的超級使用者帳號連線，權限太大。請找資料庫管理者準備一個一般帳號，再到「資料庫選項 ⋯」的「更換我的資料庫帳號」換掉。` },
   question: { label: (_, d) => questionText({ name: d.name, question: d.question!, since: d.usedAt ?? d.stateAt }), todo: '由負責人決定；他打開 tabloom 時就會被問。', message: (d) => `${questionText({ name: d.name, question: d.question!, since: d.usedAt ?? d.stateAt })}打開 tabloom，最上面就會問你。` },
-  noDeputy: { label: (_, d) => (d.deputy ? `代理人 ${d.deputy} 已經不能使用` : '沒有代理人'), todo: '負責人請假或離職時，沒有人能接手。', message: (d) => `「${d.name}」還沒有${d.deputy ? '可以接手的' : ''}代理人，你不在時沒有人能處理。請到「資料庫選項 ⋯」的「關於這個資料庫」指定一位。` },
-  noAbout: { label: (r) => `還沒有填：${r.text}`, todo: '不知道機密等級與保留多久，就不能決定能不能刪除。', message: (d, r) => `「${d.name}」還沒有填${r.text}。請到「資料庫選項 ⋯」的「關於這個資料庫」填寫，一分鐘就好。` },
+  noDeputy: { label: (_, d) => `代理人 ${d.deputy} 已經不能使用`, todo: '負責人請假或離職時，沒有人能接手。', message: (d) => `「${d.name}」的代理人已經不能使用，你不在時沒有人能處理。請到「資料庫選項 ⋯」的「關於這個資料庫」換一位。` },
+  noAbout: { label: (r) => `還沒有填：${r.text}`, todo: '出事時不知道找誰，也不能決定要保護到什麼程度、能不能刪除。', message: (d, r) => `「${d.name}」還沒有填${r.text}。請到「資料庫選項 ⋯」的「關於這個資料庫」填寫，一分鐘就好。` },
   leavers: { label: (r) => `${r.n} 個已經停用的使用者還是成員`, todo: '他們已經登入不了；確認資料有人接手之後，請負責人移除。', message: (d, r) => `「${d.name}」還有 ${r.n} 個已經停用的成員。確認他們負責的資料有人接手後，請到「邀請同事、設定權限」移除。` },
   staleKeys: { label: (r) => `${r.n} 把金鑰超過 90 天沒有使用`, todo: '沒在用的金鑰留著，外洩了也不會有人發現。', message: (d, r) => `「${d.name}」有 ${r.n} 把金鑰超過 90 天沒有使用。不需要的話，請到「給其他程式或 AI 使用」刪除。` },
   secretOut: { label: (r) => `機密資料開放給 ${r.n} 個程式或金鑰`, todo: '確認每一個都還需要，而且只看得到需要的表格。', message: (d, r) => `「${d.name}」是機密資料，現在開放給 ${r.n} 個程式或金鑰。請到「給其他程式或 AI 使用」確認每一個都還需要。` },
@@ -31,7 +31,7 @@ const linkOf = (d: RegistryRow) => `${HOME}#${encodeURIComponent(d.id)}`
 function backupProblems({ backup, policy }: Registry) {
   return [
     backup.by === 'host' && (backup.failed || !backup.last || Date.parse(backup.last) < Date.now() - 2 * DAY) && { text: backup.last ? `最近一次成功的備份是${ago(backup.last)}` : '還沒有成功備份過', todo: '請維護主機的人執行 sudo tabloom status 看原因。' },
-    (!backup.drill || Date.parse(backup.drill) < Date.now() - policy.drill * DAY) && { text: backup.drill ? `上一次實際還原備份是${ago(backup.drill)}` : '還沒有實際還原過備份', todo: '沒有還原過，就不知道備份能不能用。請還原到另一個地方確認，再到下面的「備份與還原」記下來。' },
+    (!backup.drill || Date.parse(backup.drill) < Date.now() - policy.drill * DAY) && { text: backup.drill ? `上一次實際還原備份是${ago(backup.drill)}` : '還沒有實際還原過備份', todo: `沒有還原過，就不知道備份能不能用。${backup.by === 'host' ? '主機每週會自動做一次；要馬上確認，請維護主機的人執行 sudo tabloom drill。' : '請還原到另一個地方確認，再到下面的「備份與還原」記下來。'}` },
   ].filter((x) => !!x)
 }
 
@@ -41,6 +41,7 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
   const [error, setError] = useState('')
   const [only, setOnly] = useState('')
   const [text, setText] = useState('')
+  const [sort, setSort] = useState('')
   const [modal, setModal] = useState<'policy' | 'drill' | null>(null)
   const load = () => account.registry().then((r) => { setData(r); setError('') }, (e: Error) => setError(e.message))
   useEffect(() => { void load() }, [])
@@ -49,7 +50,7 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
   const weight = (d: RegistryRow) => Math.min(...d.risks.map((r) => { const n = URGENT.indexOf(r.code); return n < 0 ? URGENT.length : n }), URGENT.length + 1)
   const shown = data?.databases
     .filter((d) => (!only || (only === 'risk' ? d.risks.length > 0 : d.state === only)) && [d.name, d.manager, d.deputy ?? '', d.purpose].some((t) => t.toLowerCase().includes(text.trim().toLowerCase())))
-    .toSorted((a, b) => weight(a) - weight(b) || b.risks.length - a.risks.length || a.name.localeCompare(b.name, 'zh-TW')) ?? []
+    .toSorted((a, b) => (sort === 'size' ? (b.size ?? 0) - (a.size ?? 0) : sort === 'idle' ? (a.usedAt ?? a.stateAt).localeCompare(b.usedAt ?? b.stateAt) : 0) || weight(a) - weight(b) || b.risks.length - a.risks.length || a.name.localeCompare(b.name, 'zh-TW')) ?? []
   const checked = data?.databases.map((d) => d.checkedAt).filter((t) => t !== null).toSorted().at(-1)
   const problems = data ? backupProblems(data) : []
   const urgent = data?.databases.filter((d) => d.risks.some((r) => URGENT.includes(r.code))).length ?? 0
@@ -70,7 +71,7 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
             <li data-bad={urgent > 0}><b>{urgent}</b>個要先處理<small className="hint">連不上、沒有人負責，或權限太大</small></li>
             <li><b>{sizeText(data.databases.reduce((n, d) => n + (d.size ?? 0), 0))}</b>總共的大小<small className="hint">另外 tabloom 的紀錄與設定 {sizeText(data.settingsSize)}</small></li>
             <li><b>{data.people.weekly}</b>人最近 7 天用過<small className="hint">共 {data.people.active} 個帳號，{data.people.admins} 位系統管理員</small></li>
-            <li data-bad={data.health.up !== null && data.health.up < 0.99}><b>{data.health.up === null ? '—' : percent(data.health.up)}</b>最近 7 天可以用的時間<small className="hint">{data.health.up === null ? '執行滿兩小時才開始算' : '每分鐘記一次 tabloom 有沒有在執行'}</small></li>
+            <li data-bad={data.health.up !== null && data.health.up < 0.99}><b>{data.health.up === null ? '—' : percent(data.health.up)}</b>最近 7 天正常執行的時間<small className="hint">{data.health.up === null ? '執行滿兩小時才開始算' : '每分鐘記一次 tabloom 有沒有在執行'}</small></li>
           </ul>
           {problems.length > 0 && <ul className="notice warn">{problems.map((p) => <li key={p.text}><b>{p.text}。</b>{p.todo}</li>)}</ul>}
 
@@ -80,6 +81,7 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
               <select aria-label="只看哪些" value={only} onChange={(e) => setOnly(e.target.value)}>
                 <option value="">全部</option><option value="risk">有事要處理的</option><option value="active">使用中</option><option value="readonly">已停用</option><option value="archived">已封存</option>
               </select>
+              <select aria-label="排列順序" value={sort} onChange={(e) => setSort(e.target.value)}><option value="">要先處理的在前</option><option value="idle">最久沒人用的在前</option><option value="size">最大的在前</option></select>
               <input type="search" aria-label="找資料庫" placeholder="找名稱、用途或負責人" value={text} onChange={(e) => setText(e.target.value)} />
             </div>
             {!shown.length && <p className="hint">{data.databases.length ? '沒有符合的資料庫。' : '還沒有加入任何資料庫。'}</p>}
@@ -89,9 +91,9 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
           <section aria-label="快不快、有沒有出錯">
             <h2>快不快、有沒有出錯</h2>
             {data.health.speeds.length ? (
-              <div className="scroll"><table><thead><tr><th>最近 7 天</th><th>次數</th><th>1 秒內完成</th><th>95% 的操作在</th><th>沒做成</th></tr></thead><tbody>
+              <div className="scroll"><table><thead><tr><th>最近 7 天</th><th>次數</th><th>1 秒內完成</th><th>95% 在多久內完成</th><th>沒做成</th><th>狀況</th></tr></thead><tbody>
                 {Object.entries(SPEED).map(([kind, label]) => { const s = data.health.speeds.find((x) => x.kind === kind); return s && (
-                  <tr key={kind}><th>{label}</th><td>{s.n.toLocaleString()}</td><td>{percent(s.quick / s.n)}</td><td data-bad={kind !== 'load' && (s.p95 === null || s.p95 > 1000)}>{msText(s.p95)}</td><td data-bad={s.failed / s.n > 0.01}>{s.failed ? `${s.failed.toLocaleString()}（${percent(s.failed / s.n)}）` : '0'}</td></tr>
+                  <tr key={kind}><th>{label}</th><td>{s.n.toLocaleString()}</td><td>{percent(s.quick / s.n)}</td><td data-bad={kind !== 'load' && (s.p95 === null || s.p95 > 1000)}>{msText(s.p95)}</td><td data-bad={s.failed / s.n > 0.01}>{s.failed ? `${s.failed.toLocaleString()}（${percent(s.failed / s.n)}）` : '0'}</td><td>{s.failed / s.n > 0.01 ? '常出錯，請找維護 tabloom 的人' : kind !== 'load' && (s.p95 === null || s.p95 > 1000) ? '偏慢，請找維護 tabloom 的人' : '正常'}</td></tr>
                 ) })}
               </tbody></table></div>
             ) : <p className="hint">還沒有紀錄。</p>}
@@ -100,10 +102,10 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
 
           <section aria-label="資料庫伺服器">
             <h2>資料庫伺服器</h2>
-            <div className="scroll"><table><thead><tr><th>主機</th><th>版本</th><th>正在使用的連線</th><th>資料庫</th></tr></thead><tbody>
-              {data.servers.map((s) => <tr key={s.host}><th>{s.host}</th><td>PostgreSQL {s.version}</td><td data-bad={s.used / s.max >= 0.8}>{s.used}，最多 {s.max}</td><td>{data.databases.filter((d) => d.where.startsWith(`${s.host}/`)).length} 個</td></tr>)}
+            <div className="scroll"><table><thead><tr><th>主機</th><th>版本</th><th>正在使用的連線</th><th>狀況</th><th>資料庫</th></tr></thead><tbody>
+              {data.servers.map((s) => <tr key={s.host}><th>{s.host}</th><td>PostgreSQL {s.version}</td><td data-bad={s.used / s.max >= 0.8}>{s.used}，最多 {s.max}</td><td>{s.used / s.max >= 0.8 ? '快用完了，請找資料庫管理者' : '正常'}</td><td>{data.databases.filter((d) => d.where.startsWith(`${s.host}/`)).length} 個</td></tr>)}
             </tbody></table></div>
-            <p className="hint">磁碟空間、慢查詢與資料庫本身的備份，由資料庫管理者看。</p>
+            <p className="hint">{data.databases.some((d) => !d.checkedAt) && `還有 ${data.databases.filter((d) => !d.checkedAt).length} 個資料庫沒有檢查到，按上面的「重新檢查」。`}磁碟空間、慢查詢與資料庫本身的備份，由資料庫管理者（管 PostgreSQL 的人）看。</p>
           </section>
 
           <section aria-label="備份與還原">
@@ -144,20 +146,20 @@ function Entry({ d, onUsers }: { d: RegistryRow; onUsers: () => void }) {
         <p className="hint" title={d.where}>負責人 {d.manager}{d.deputy && `，代理人 ${d.deputy}`}</p>
       </div>
       <dl>
-        <div><dt>最近使用</dt><dd>{d.usedAt ? ago(d.usedAt) : '沒有紀錄'}<small className="hint">7 天內 {d.weekly}／{d.members} 人</small></dd></div>
-        <div><dt>大小</dt><dd>{d.size === null ? '還沒檢查' : sizeText(d.size)}{d.growth !== null && Math.abs(d.growth) >= 1024 * 1024 && <small className="hint">一個月{d.growth > 0 ? '多' : '少'}了 {sizeText(Math.abs(d.growth))}</small>}{d.tables !== null && <small className="hint">{d.tables} 張表</small>}</dd></div>
+        <div><dt>最近使用</dt><dd>{d.usedAt ? ago(d.usedAt) : '沒有紀錄'}<small className="hint">{d.members} 個成員，7 天內 {d.weekly} 人用過</small></dd></div>
+        <div><dt>大小</dt><dd>{d.size === null ? '還沒檢查到' : sizeText(d.size)}{d.growth !== null && Math.abs(d.growth) >= 1024 * 1024 && <small className="hint">一個月{d.growth > 0 ? '多' : '少'}了 {sizeText(Math.abs(d.growth))}</small>}{d.tables !== null && <small className="hint">{d.tables} 張表</small>}</dd></div>
         <div><dt>機密等級</dt><dd>{d.secrecy ? SECRECY[d.secrecy] : '沒有填'}</dd></div>
         <div><dt>保留</dt><dd>{d.keep === 'forever' ? '長期' : d.keep === 'until' ? `到 ${d.keepUntil}` : d.keep === 'none' ? '沒有規定' : '沒有填'}</dd></div>
-        {d.state !== 'active' && <div><dt>{STATES[d.state]}</dt><dd>{howLong(d.stateAt)}<small className="hint">{d.next && Date.parse(d.next) > Date.now() ? `${day(d.next)}以後可以${d.state === 'readonly' ? '封存' : '刪除'}` : ''}</small></dd></div>}
+        {d.state !== 'active' && <div><dt>{STATES[d.state]}</dt><dd>{howLong(d.stateAt)}<small className="hint">{d.next && Date.parse(d.next) > Date.now() ? `${day(d.next)}起可以${d.state === 'readonly' ? '封存' : '刪除'}` : ''}</small></dd></div>}
       </dl>
       {d.risks.length > 0 && (
         <ul className="risks">{d.risks.map((r) => {
           const { label, todo, message } = RISKS[r.code]
           return (
             <li key={r.code} data-urgent={URGENT.includes(r.code) || undefined}>
-              <span>{label(r, d)}<small className="hint">{todo}</small></span>
+              <span>{label(r, d)}<small className="hint">{todo}</small>{copied === r.code && <small className="copied" role="status">已經複製，直接貼給 {d.manager}：<br />{message!(d, r)}</small>}</span>
               {r.code === 'ownerGone' && <button className="link" onClick={onUsers}>打開「使用者」</button>}
-              {message && d.managerActive && <button className="link" title={`傳給 ${d.manager}`} onClick={() => { copyToClipboard(`${message(d, r)}\n${linkOf(d)}`); setCopied(r.code) }}>{copied === r.code ? '已複製，貼給負責人' : '複製給負責人的訊息'}</button>}
+              {message && d.managerActive && <button className="link" title={`傳給 ${d.manager}`} onClick={() => { copyToClipboard(`${message(d, r)}\n${linkOf(d)}`); setCopied(r.code) }}>複製給負責人的訊息</button>}
             </li>
           )
         })}</ul>

@@ -131,6 +131,8 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const id = database?.id
   const archived = database?.state === 'archived'
   const ready = database?.username != null && !archived
+  // 封存的沒有表格可以選，手機上直接看說明。
+  useEffect(() => { if (archived) setListOpen(false) }, [archived])
   useEffect(() => { if (id && place.db === id) rememberDatabase(id) }, [id, place.db])
   /** 停用、恢復之後重新問。 */
   const [decided, setDecided] = useState(0)
@@ -226,6 +228,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
     setRelating(action === 'relations')
     if (action === 'find') startFind()
     else if (action === 'todo') startTodo()
+    else if (action === 'platform') go(PLATFORM)
     else if (action === 'ask') startAsk()
     else if (action === 'relations') { setPasting(null); setAsking(false) }
     else if (action === 'paste' || action === 'example') { setAsking(false); setPasting({ from: null, example: action === 'example' }) }

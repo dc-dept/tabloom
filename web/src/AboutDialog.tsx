@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ACTIONS, SECRECY, type About, type AboutInput, type DbState, type Keep, type Secrecy } from '../../shared/registry.ts'
 import type { Database } from '../../shared/types.ts'
 import { account } from './api.ts'
@@ -19,6 +19,9 @@ export function AboutDialog({ database, onChanged, onClose }: { database: Databa
   const [said, setSaid] = useState('')
   const load = useCallback(() => account.about(database.id).then(setAbout, (e: Error) => setError(e.message)), [database.id])
   useEffect(() => { void load() }, [load])
+  // 做完一步回來時，不要停在填寫的欄位，看起來像還有東西沒填。
+  const close = useRef<HTMLButtonElement>(null)
+  useEffect(() => { if (said && !step) close.current?.focus() }, [said, step])
   const done = async (message: string) => { setSaid(message); setStep(null); await Promise.all([load(), onChanged()]) }
 
   if (about && step === 'delete') return <DeleteDialog about={about} onBack={() => setStep(null)} onDone={async () => { await onChanged(); onClose() }} />
@@ -38,7 +41,7 @@ export function AboutDialog({ database, onChanged, onClose }: { database: Databa
             {!about.can.edit && <><dt>保留多久</dt><dd>{keepText(about)}</dd></>}
             <dt>狀態</dt><dd>{stateText(about.state)}{about.state !== 'active' && `（${day(about.stateAt)}起）`}</dd>
             {about.why && <><dt>原因</dt><dd>{about.why}</dd></>}
-            {about.owner && <Facts owner={about.owner} />}
+            {about.owner && <Facts about={about} owner={about.owner} />}
           </dl>
           {about.state === 'readonly' && !about.can.edit && <Objection about={about} onDone={done} />}
           {about.owner && about.state !== 'active' && <Life about={about} onStep={(s) => { setSaid(''); setStep(s) }} />}
@@ -54,15 +57,16 @@ export function AboutDialog({ database, onChanged, onClose }: { database: Databa
           )}
         </>
       )}
-      <div className="actions"><button onClick={onClose}>關閉</button></div>
+      <div className="actions"><button ref={close} onClick={onClose}>關閉</button></div>
     </Dialog>
   )
 }
 
-function Facts({ owner }: { owner: NonNullable<About['owner']> }) {
+function Facts({ about, owner }: { about: About; owner: NonNullable<About['owner']> }) {
   return (
     <>
-      <dt>最近使用</dt><dd>{owner.usedAt ? ago(owner.usedAt) : '還沒有紀錄'}{owner.changedAt && `，${ago(owner.changedAt)}有人修改`}</dd>
+      <dt>最近打開</dt><dd>{owner.usedAt ? ago(owner.usedAt) : '還沒有紀錄'}</dd>
+      {owner.changedAt && <><dt>最近修改</dt><dd>{ago(owner.changedAt)}{about.state !== 'active' && '（停用以前）'}</dd></>}
       {owner.size !== null && <><dt>大小</dt><dd>{sizeText(owner.size)}{owner.largest[0] && `，最大的是「${owner.largest[0].name}」（${sizeText(owner.largest[0].size)}）`}</dd></>}
       {owner.outsideAt && <><dt>別的程式</dt><dd>{ago(owner.outsideAt)}發現有別的程式直接寫入，沒有經過 tabloom。停用擋不住它，要請資料庫管理者處理。</dd></>}
     </>
@@ -138,12 +142,12 @@ function Life({ about, onStep }: { about: About; onStep: (to: DbState | 'delete'
         {owner!.objections.length > 0
           ? <><p>有 {owner!.objections.length} 個人說還要用：</p><ul className="log">{owner!.objections.map((o) => <li key={o.email}><span>{o.email}：{o.note}</span><small className="hint">{ago(o.at)}</small></li>)}</ul></>
           : <p>到現在還沒有人說要用。</p>}
-        {wait && <p className="hint">{day(next)}以後才能封存，讓還需要的人來得及說。</p>}
+        {wait && <p className="hint">最快 {day(next)}可以封存，讓還需要的人來得及說。</p>}
         <p className="buttons"><button onClick={() => onStep('active')}>恢復使用</button><button disabled={wait} onClick={() => onStep('archived')}>封存…</button></p>
       </>}
       {state === 'archived' && <>
         <p>現在誰都打不開，資料還在資料庫裡，沒有刪除。</p>
-        {owner!.blocked && <p className="hint">{owner!.blocked}{wait && `（${day(next)}以後）`}</p>}
+        {owner!.blocked && <p className="hint">{owner!.blocked}{wait && `（最快 ${day(next)}）`}</p>}
         <p className="buttons"><button onClick={() => onStep('readonly')}>取回，讓大家可以看</button><button className={owner!.blocked ? undefined : 'danger'} disabled={!!owner!.blocked} onClick={() => onStep('delete')}>刪除全部資料…</button></p>
       </>}
     </section>
@@ -155,10 +159,10 @@ const MOVES: Record<DbState, { title: string; action: string; text: (a: About) =
     title: '停用', action: '停用',
     text: (a) => (a.state === 'archived'
       ? ['大家又可以打開來看、下載，但不能修改。', '直接連線的程式也恢復，但只能讀。']
-      : ['每個人都還可以看、可以下載，但不能新增、修改或刪除，你自己也一樣。', '直接連線的程式、AI 助理與開放填寫的表單，也都不能再寫入。', `成員打開時會看到已經停用，可以說「我還要用」。${a.policy.readonly} 天後你才能決定要不要封存。`, '隨時可以恢復使用。']),
+      : ['每個人都還可以看、可以下載，但不能新增、修改或刪除，你自己也一樣。', '直接連線的程式、AI 助理與開放填寫的表單，也都不能再寫入。', `成員打開時會看到已經停用，可以說「我還要用」。最快 ${a.policy.readonly} 天後，你再決定要不要封存。`, '隨時可以恢復使用。']),
     done: '現在大家只能看、不能改。',
   },
-  active: { title: '恢復使用', action: '恢復使用', text: () => ['每個人都回到原本的權限，可以改的人又可以改。', '直接連線的程式也恢復原本的權限。'], done: '已經恢復使用。' },
+  active: { title: '恢復使用', action: '恢復使用', text: () => ['每個人都回到原本的權限，可以改的人又可以改。', '如果有程式直接連到這個資料庫，也會恢復原本的權限。'], done: '已經恢復使用，大家下次打開就能改。' },
   archived: {
     title: '封存', action: '封存',
     text: (a) => ['從現在起，誰都打不開，直接連線的程式也連不進來。', '資料還在資料庫裡，沒有刪除；你隨時可以取回。', a.keep === 'forever' ? '這份資料設定為長期保留，之後也不會刪除。' : `${a.policy.archived} 天後你才能決定要不要刪除，沒有人會自動刪除。`],
@@ -171,7 +175,7 @@ function MoveDialog({ about, to, onBack, onDone }: { about: About; to: DbState; 
   const objections = about.owner!.objections
   const { error, busy, run } = useAction(async () => {
     const left = await account.setState(about.id, to, note, objections.length)
-    await onDone(move.done + (left.length ? `但直接連線的「${left.join('」、「')}」改不了權限，仍然照舊。請把這句話給資料庫管理者處理。` : ''))
+    await onDone(move.done + (to === 'active' && objections.length ? `tabloom 不會另外通知，可以告訴說還要用的 ${objections.map((o) => o.email).join('、')}。` : '') + (left.length ? `但直接連線的「${left.join('」、「')}」改不了權限，仍然照舊。請把這句話給資料庫管理者處理。` : ''))
   }, () => {})
   return (
     <Dialog title={`${about.state === 'archived' ? '取回' : move.title}「${about.name}」`} onClose={onBack}>
@@ -219,11 +223,12 @@ function DeleteDialog({ about, onBack, onDone }: { about: About; onBack: () => v
 /** 停用期間還要用的人在這裡說。 */
 function Objection({ about, onDone }: { about: About; onDone: (message: string) => Promise<void> }) {
   const [note, setNote] = useState(about.mine ?? '')
-  const { error, busy, run } = useAction(async (text: string) => { await account.object(about.id, text); if (!text) setNote(''); await onDone(text ? `已經告訴 ${about.manager}，他封存之前會先看到。` : '好，已經收回。') }, () => {})
+  const { error, busy, run } = useAction(async (text: string) => { await account.object(about.id, text); if (!text) setNote(''); await onDone(text ? `已經記下來。${about.manager} 打開 tabloom 就會看到，封存之前也一定會先看到。他決定之後，你打開這裡就知道；擔心的話，可以先下載一份。` : '好，已經收回。') }, () => {})
   return (
     <form onSubmit={(e) => { e.preventDefault(); run(note) }}>
       <label>你還要用嗎？寫下要用來做什麼，負責人封存之前會看到
         <input autoFocus required value={note} maxLength={500} placeholder="例如：每個月報告還要查去年的數字" onChange={(e) => setNote(e.target.value)} /></label>
+      <p className="hint">這只會告訴負責人，不會直接恢復使用；由他決定。</p>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions">{about.mine && <button type="button" disabled={busy} onClick={() => run('')}>不用了，收回</button>}<button className="primary" disabled={busy || !note.trim() || note === about.mine}>{about.mine ? '更新' : '我還要用'}</button></div>
     </form>

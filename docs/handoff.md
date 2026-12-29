@@ -181,6 +181,13 @@
 - 還原（`deploy/tabloom` 的 `restore`）會清空 `tabloom.sessions`，備份當時的登入不能再用；別的還原方式也要這樣做。
 - `load/backup.sh` 在用完即丟的正式站環境走一次備份與還原，並逐張表比對。
 - 每位同事看得到哪些資料的條件，是設定當時產生的 SQL。這個版本之前設定的仍然正確但比較慢，重新儲存一次就會換成快的寫法。
+- 每個資料庫由誰負責、停用到刪除（`server/registry.ts` 的 `Registrar`、`shared/registry.ts`，畫面是 `Platform.tsx`、`AboutDialog.tsx`、`LifeNotice.tsx`，測試在 `test/registry.test.ts` 與 `ux/life.test.ts`）：
+  - 負責人就是 `databases.owner_id`，代理人（`deputy_id`）只能確認「還要留著」。系統管理員在平台總覽只看得到管理用的資訊，沒有表格名稱與內容，也不能替負責人決定。
+  - 使用中 → 停用（`readonly`）→ 封存（`archived`）→ 刪除，每一步都由負責人按，系統只問、不自動做。天數在 `tabloom.policy`。
+  - 停用由 PostgreSQL 擋：`databases.connect` 換成唯讀的連線，`Meta.frozen` 讓每張表的 `can` 都是 false；直接連線的帳號改成只能讀，封存時不能登入。要在停用、封存後管理帳號與權限時用 `#admin()`，不要用它改資料；開放新入口的功能要先呼叫 `inUse`。
+  - 刪除（`dropTables`）要封存滿期限、不在保存期限內、名稱與張數都對、封存後沒有別的程式寫入；有別的東西用到或不是自己的表時，一張都不刪。
+  - `registrar.check()` 每小時看一次大小、連線與寫入筆數。沒有人從 tabloom 打開、筆數卻變多，就是別的程式寫的。`opened` 記誰用過，畫面自己一直在問的 API 要加進 `QUIET`，否則沒人用的資料庫會看起來一直有人用。
+- 還原演練（`deploy/tabloom` 的 `drill`）：每週把最近的備份還原到沒有網路的 PostgreSQL，讀過每一張表，結果寫在 `state/host.json`。`deploy/test.sh` 會實際跑一次。
 
 ## 進行中
 
