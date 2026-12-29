@@ -2554,8 +2554,18 @@ test('手機做表單：自己填的欄位先不勾，名稱直接打，改完�
     await page.getByText('表單改好了').waitFor()
     await page.locator('.form-sheet').getByLabel(/^希望日期/).waitFor()
     await page.getByRole('button', { name: '請同事填寫' }).click()
-    await page.getByRole('button', { name: '邀請同事', exact: true }).click()
+    await page.getByText('還沒有同事可以填').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-share.png` })
+    // 連結沒有 %，重新打開就是這份表單。
+    const url = await page.getByLabel('表單的連結').inputValue()
+    expect(url).not.toContain('%')
+    await page.getByRole('button', { name: '邀請同事來填' }).click()
     await page.getByRole('heading', { name: /邀請同事使用/ }).waitFor()
+    expect(await page.getByLabel(/對方可以做什麼/).inputValue()).toBe('edit')
+    await page.goto('about:blank'); await page.goto(url)
+    await page.locator('.form-sheet').getByLabel(/^希望日期/).waitFor()
+    await page.goto('about:blank'); await page.goto(`${url}x`)
+    await page.getByText('打不開這個連結').waitFor()
   } finally { await page.close() }
 })
 

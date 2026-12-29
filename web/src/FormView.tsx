@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react'
-import { emptyConfig, type CellValue, type Field, type FormConfig, type Row, type Table, type View } from '../../shared/types.ts'
-import { useApi } from './api.ts'
+import { useEffect, useRef, useState } from 'react'
+import { emptyConfig, type CellValue, type Field, type FormConfig, type Member, type Row, type Table, type View } from '../../shared/types.ts'
+import { account, useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { Dialog } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
@@ -126,7 +126,7 @@ export function FormDialog({ table, view, onClose, onSaved }: {
   return (
     <Dialog use={view ? undefined : 'view'} title={view ? '修改表單' : '新增表單'} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
-        {!view && <p className="hint">讓同事照著填。每送出一次，「{table.name}」就會多一筆。</p>}
+        {!view && <p className="hint">讓同事照著填。每送出一次，「{table.name}」就會多一筆。同事要先受邀、有帳號才能填。</p>}
         <label>表單名稱<input autoFocus onFocus={(e) => { if (!view) e.currentTarget.select() }} value={name} onChange={(e) => setName(e.target.value)} /></label>
         <label>給填寫的人看的說明（可以不填）
           <textarea rows={2} value={form.intro} onChange={(e) => setForm({ ...form, intro: e.target.value })} />
@@ -157,9 +157,15 @@ export function FormDialog({ table, view, onClose, onSaved }: {
 }
 
 /** 顯示連結並說明誰能打開。不是 https 時瀏覽器不讓網頁複製，所以連結也要能自己選取。 */
-export function ShareFormDialog({ onClose, onInvite }: { onClose: () => void; /** 可以邀請同事的人才有。 */ onInvite: (() => void) | null }) {
+export function ShareFormDialog({ url, table, database, onClose, onInvite }: { url: string; table: string; database: string; onClose: () => void; /** 可以邀請同事的人才有。 */ onInvite: (() => void) | null }) {
   const [copied, setCopied] = useState(false)
   const link = useRef<HTMLInputElement>(null)
+  /** 誰已經可以填；只有管理者查得到，查不到就只寫條件。 */
+  const [people, setPeople] = useState<Member[]>([])
+  useEffect(() => { if (onInvite) account.members(database).then((r) => setPeople(r.members), () => {}) }, [database])
+  const others = people.filter((p) => !p.owner), hiddenFrom = (p: Member) => p.limits.some((l) => l.table === table && l.hidden)
+  const [able, unable] = [others.filter((p) => p.access && p.access !== 'view' && !hiddenFrom(p)), others.filter((p) => p.access === 'view' || p.access && hiddenFrom(p))]
+  const list = (all: Member[]) => all.slice(0, 5).map((p) => p.email).join('、') + (all.length > 5 ? `等 ${all.length} 位` : '')
   const copy = async () => {
     link.current!.select()
     await navigator.clipboard?.writeText(link.current!.value).then(() => setCopied(true), () => {})
@@ -168,12 +174,15 @@ export function ShareFormDialog({ onClose, onInvite }: { onClose: () => void; /*
     <Dialog title="請同事填寫" onClose={onClose}>
       <p>把這個連結傳給同事，打開就是這份表單。</p>
       <div className="inline">
-        <input ref={link} readOnly aria-label="表單的連結" value={location.href} onFocus={(e) => e.target.select()} />
+        <input ref={link} readOnly aria-label="表單的連結" value={url} onFocus={(e) => e.target.select()} />
         {navigator.clipboard && <button className="primary" autoFocus onClick={copy}>{copied ? '已複製' : '複製連結'}</button>}
       </div>
-      <p className="hint">連結裡有 % 是正常的，整串複製就打得開。</p>
-      <p>同事要先受邀、有 tabloom 的帳號，而且可以新增資料，才能填寫。{onInvite && <button className="link" onClick={onInvite}>邀請同事</button>}</p>
-      <div className="actions"><button onClick={onClose}>關閉</button></div>
+      <p>同事要先受邀、有 tabloom 的帳號，而且可以新增資料，才能填寫。</p>
+      {onInvite && people.length > 0 && <div className="hint">
+        <p>{able.length ? `已經可以填的：${list(able)}。` : '還沒有同事可以填。'}</p>
+        {unable.length > 0 && <p>還不能填的：{list(unable)}，到「邀請同事、設定權限」改成「可以改」就能填。</p>}
+      </div>}
+      <div className="actions"><button onClick={onClose}>關閉</button>{onInvite && <button onClick={onInvite}>邀請同事來填</button>}</div>
     </Dialog>
   )
 }

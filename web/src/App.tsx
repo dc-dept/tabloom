@@ -128,6 +128,14 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
     addEventListener(FOLLOWED, again)
     return () => removeEventListener(FOLLOWED, again)
   }, [reload])
+  // 短連結只有檢視的代號，找到是哪張表再打開。
+  useEffect(() => {
+    if (place.table || !place.view || contents?.db !== place.db) return
+    const table = contents.tables.find((t) => t.views.some((v) => v.id === place.view))
+    history.replaceState(null, '', `#${[place.db, ...(table ? [table.name, place.view] : [])].map(encodeURIComponent).join('/')}`)
+    dispatchEvent(new HashChangeEvent('hashchange'))
+    if (!table) setError('打不開這個連結：那個畫面已經刪除，或是還沒有開放給你。')
+  }, [place, contents])
   const { waiting, used: aiUsed } = useAiChanges(api)
   // AI 建了新表時，左邊的清單也要跟著出現。
   useAiChanged((all) => { if (all.some((c) => c.action === 'create')) void reload() })

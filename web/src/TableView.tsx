@@ -42,7 +42,7 @@ import { NewViewDialog } from './NewViewDialog.tsx'
 import { addAmount } from './amount.ts'
 import { CheckAgainst, newFilter } from './Filters.tsx'
 import { isOccupied, useFresh } from './fresh.ts'
-import { go, linkTo, tableHref } from './place.ts'
+import { go, linkTo, tableHref, viewLink } from './place.ts'
 import { PrintDialog, PrintSheet, type PrintChoice } from './PrintSheet.tsx'
 import { canReplace, ReplaceDialog } from './ReplaceDialog.tsx'
 import { RulesDialog } from './RulesDialog.tsx'
@@ -1368,7 +1368,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       {modal?.type === 'remind' && <ReminderDialog table={table} view={view} onCheck={keeper ? () => setModal({ type: 'check' }) : null} date={modal.date} onClose={() => setModal(null)} onCreated={async (id) => { await reload(); go(db, table.name, id) }} />}
       {modal?.type === 'newForm' && <FormDialog table={table} onClose={() => setModal(null)} onSaved={async (id) => { await reload(); go(db, table.name, id) }} />}
       {modal?.type === 'editForm' && <FormDialog table={table} view={view} onClose={() => setModal(null)} onSaved={async () => { await reload(); /* 停在「已送出」會看不到剛改的問題。 */ setFormed((n) => n + 1); say('表單改好了，現在就是同事看到的樣子', false) }} />}
-      {modal?.type === 'shareForm' && <ShareFormDialog onClose={() => setModal(null)} onInvite={onInvite && (() => { setModal(null); onInvite() })} />}
+      {modal?.type === 'shareForm' && <ShareFormDialog url={viewLink(db, view!.id)} table={table.name} database={db} onClose={() => setModal(null)} onInvite={onInvite && (() => { setModal(null); onInvite({ emails: [], only: table.name, access: 'edit' }) })} />}
       {modal?.type === 'newView' && (
         <SaveViewDialog shared={shared} onClose={() => setModal(null)}
           onSubmit={async (name, mine) => { const v = await api.createView(table.name, layout ? view!.kind : 'grid', name, { ...config, ...arrangement, remind: undefined }, mine); await reload(); go(db, table.name, v.id) }} />
