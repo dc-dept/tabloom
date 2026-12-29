@@ -866,6 +866,18 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('儲存')
     await p.page.getByText('看不到「薪資」').waitFor()
   },
+  async 薪水不給看手機遮一半(p) {
+    await p.click('＋ 邀請同事、設定權限')
+    await p.click(p.page.getByLabel('mei@example.com 看得到哪些資料'))
+    await p.choose('哪一張表', '名冊')
+    await p.click(p.page.getByText('看得到哪些欄位'))
+    await p.choose('「手機」看不看得到', 'mask')
+    await p.page.getByText('會看到 0912-***-678').waitFor()
+    await p.choose('「月薪」看不看得到', 'hide')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-columns.png` })
+    await p.click('儲存')
+    await p.page.getByText('「名冊」看不到「月薪」，遮住「手機」').waitFor()
+  },
   async 整批換部門(p) {
     await p.click(p.page.locator('.sidebar').getByText('同仁名冊'))
     await p.fill('搜尋這張表', '資訊')
@@ -6517,4 +6529,49 @@ test('有排序或搜尋時，貼上、清除、往下填與復原後那一筆�
     await expect.poll(order).toMatch(/^零件2,零件1/)
     expect(await cell('零件2', '備註').getAttribute('class')).toContain('selected')
   } finally { await page.context().close(); await world.close() }
+})
+
+test('共用金鑰可以只給幾筆、幾欄；有幾欄遮住的同事看得到遮住的樣子，問問看和篩選不會提到', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await world.call('POST', '/tables', { name: '名冊', fields: [{ name: '姓名', kind: 'text' }, { name: '部門', kind: 'select', options: ['業務', '研發'] }, { name: '手機', kind: 'text' }, { name: '月薪', kind: 'number' }] })
+    for (const [姓名, 部門, 手機, 月薪] of [['林小安', '業務', '0912345678', '52000'], ['陳大文', '研發', '0922000111', '61000']]) await world.call('POST', '/tables/名冊/rows', { values: { 姓名, 部門, 手機, 月薪 } })
+    const page = await world.open(browser)
+    await page.getByText('＋ 邀請同事、設定權限').click()
+    await page.getByText('給其他程式或 AI 使用').click()
+    await page.getByLabel('給誰用').fill('客服的 AI')
+    await page.locator('.audience').getByText('名冊').click()
+    await page.getByLabel('「名冊」看得到哪些資料').click()
+    await page.locator('dialog .field-choices').getByText('部門').click()
+    await page.locator('dialog .condition').getByLabel('業務').check().catch(async () => { await page.locator('dialog .condition input').click(); await page.keyboard.type('業務'); await page.keyboard.press('Enter') })
+    await page.getByText('拿到金鑰的程式看得到 1 筆').waitFor()
+    await page.getByText('看得到哪些欄位').click()
+    await page.getByText('先全部藏起來，只開放要給的').click()
+    await page.getByLabel('「姓名」看不看得到').selectOption('show')
+    await page.getByLabel('「手機」看不看得到').selectOption('mask')
+    await page.getByRole('button', { name: '完成' }).last().click()
+    await page.getByText('部分資料，看不到「月薪」，遮住「手機」，更改').waitFor()
+    await page.getByRole('button', { name: '建立金鑰' }).click()
+    const token = /金鑰：(\S+)/.exec(await page.getByLabel('金鑰', { exact: true }).inputValue())![1]!
+    const { rows } = await world.call('POST', '/tables/名冊/query', {}, token)
+    expect(rows.map((r: { values: object }) => r.values)).toEqual([expect.objectContaining({ 姓名: '林小安', 部門: '業務', 手機: '0912-***-678' })])
+    expect(JSON.stringify(rows)).not.toMatch(/月薪|52000|0912345678/)
+    // 再打開來改，原本的設定還在。
+    await page.getByLabel('更改「客服的 AI」看得到的表格').click()
+    await page.getByLabel('「名冊」看得到哪些資料').click()
+    expect(await page.getByLabel('「手機」看不看得到').inputValue()).toBe('mask')
+
+    const theirs = await world.open(browser, { as: 'view' })
+    const { members } = await world.call('GET', '/members')
+    await world.call('PUT', `/members/${members.find((m: { email: string }) => m.email === 'reader@example.com').userId}/limits/名冊`, { match: 'all', filters: [], columns: { 手機: 'mask', 月薪: 'hide' } })
+    await theirs.reload()
+    await theirs.locator('.sidebar').getByText('名冊').click()
+    await theirs.locator('.grid').getByText('0922-***-111').waitFor()
+    expect(await theirs.locator('.grid').innerText()).not.toContain('月薪')
+    await theirs.getByRole('button', { name: '篩選', exact: true }).click()
+    expect(await theirs.locator('.field-choices').first().innerText()).toMatch(/^(?=[^]*部門)(?![^]*手機)/)
+    await theirs.getByRole('button', { name: '問問看' }).click()
+    await theirs.keyboard.type('林小安的手機'); await theirs.keyboard.press('Enter')
+    await theirs.getByText('可以問的有：姓名、部門。').waitFor()
+  } finally { await world.close() }
 })

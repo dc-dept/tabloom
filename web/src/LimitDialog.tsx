@@ -47,7 +47,7 @@ export function LimitFields({ database, table, limit, who, preview, onChange }: 
   const it = who === A_KEY ? '拿到金鑰的程式' : '對方'
   return (
     <>
-      <Filters text="現在每一筆都看得到。只想開放一部分的話，依哪個欄位決定？" fields={choosable(table)} value={limit} who={who} onChange={({ match, filters }) => onChange({ ...limit, match, filters })} />
+      <Filters text="看得到哪幾筆：現在每一筆都看得到。只想給其中幾筆的話，依哪個欄位決定？" fields={choosable(table)} value={limit} who={who} onChange={({ match, filters }) => onChange({ ...limit, match, filters })} />
       {typeof count === 'string' ? <p className="error" role="alert">{count}</p>
         : count && <p className="notice" role="status">{it}看得到 <strong>{count.visible.toLocaleString()} 筆</strong>，全部有 {count.total.toLocaleString()} 筆。</p>}
       {limit.filters.length > 0 && <p className="hint">不符合條件的資料，{it}完全看不到，也不會算進筆數與合計。之後新增或修改的資料會自動依條件判斷。</p>}
