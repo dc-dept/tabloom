@@ -7,7 +7,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { periodRange, type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
-import type { PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week } from '../shared/types.ts'
+import type { Here, PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect, MAX_LINKS_BACK, MAX_LINKS_IN_ROW, hintFor, namesIn, reconnectField } from './connect.ts'
 import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
@@ -34,6 +34,7 @@ import { compareRows, matchTables, type CompareRequest } from './compare.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
 import { assignNumbers } from './serial.ts'
 import { Fresh } from './fresh.ts'
+import { Presence } from './presence.ts'
 import { mergeChange, type MergeRequest } from './merge.ts'
 import { applyLimit, keepColumns, previewLimit, touchesUnseen, type Managed } from './limits.ts'
 import { readMasks } from './masks.ts'
@@ -134,6 +135,8 @@ interface RowParams extends TableParams { id: string }
 
 /** 每把金鑰每分鐘最多查詢幾次。 */
 const KEY_LIMIT = 300
+/** 做完以後，有人看得到的表格、欄位或資料列可能不一樣的 API。 */
+const SIGHT = /\/(members|credentials)\b|\/(tables|fields|formulas|lookups|rollups|connect|disconnect|reconnect|split|undo|spread|unspread|cells|import)$|\/(tables\/:table|fields\/:field)$|^\/api\/databases\/:db$/
 /** 違反規則的錯誤，可以再查出是哪一條、和哪一筆衝突。 */
 const CONFLICTS = ['23505', '23P01', '22000']
 /** 下載時對方多久沒有繼續收就中斷。 */
@@ -205,6 +208,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const trash = new Trash(pool, secret)
   const history = new RowHistory(pool, secret)
   const fresh = new Fresh()
+  const presence = new Presence()
   const suspects = new Suspects(pool, secret, history)
   const pins = new Pins(pool)
   const reports = new Reports(pool)
@@ -241,6 +245,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.addHook('onSend', async (req, reply) => {
     const { db, table } = (req.params ?? {}) as Partial<TableParams>
     if (db && table && reply.statusCode === 200 && (/\/(rows|changes|paste|import|merge|fields|formulas|cells|links|connect|disconnect|notes|rules|split|undo|spread|unspread)$/.test(req.routeOptions.url ?? '') || /^(PATCH|DELETE)$/.test(req.method))) fresh.touch(db)
+    // 誰看得到什麼可能變了，同事在哪一格也要跟著重新判斷。
+    if (db && req.method !== 'GET' && reply.statusCode === 200 && SIGHT.test(req.routeOptions.url ?? '')) fresh.forget(db)
   })
 
   const readCookie = (req: FastifyRequest, name: string) =>
@@ -927,7 +933,21 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.get<Params & { Querystring: { table: string | string[] } }>('/api/databases/:db/fresh', { schema: { querystring: object({ table: { anyOf: [name, list(name, 60)] } }, ['table']) } }, async (req) => {
     const { db } = req.params
     await databases.connect(db, req.me!.id)
-    return fresh.read(db, req.me!.id, [req.query.table].flat(), async () => (await load(req)).cat, () => databases.manager(db))
+    return fresh.read(db, req.me!.id, [req.query.table].flat(), () => load(req), () => databases.manager(db))
+  })
+  // 同時說自己在哪一格，也問同事在哪裡。不用一直連著的連線，前面有哪一種代理伺服器都能用。
+  const cellId = { type: 'string', minLength: 1, maxLength: 200 }
+  app.post<Params & { Body: { tables: string[]; here: Here } }>('/api/databases/:db/fresh', { schema: { body: object({
+    tables: list(name, 60), here: object({ tab: { type: 'string', pattern: '^[A-Za-z0-9-]{1,40}$' }, table: name, row: cellId, field: name, editing: { type: 'boolean' } }, ['tab']),
+  }, ['tables', 'here']) } }, async (req) => {
+    const { db } = req.params, { id, email } = req.me!, { tables, here } = req.body
+    const mine = await databases.connect(db, id)
+    presence.say(db, id, email, here)
+    const [marks, others] = await Promise.all([
+      fresh.read(db, id, tables, () => load(req), () => databases.manager(db)),
+      here.table === undefined ? [] : fresh.sights(db, id, [here.table], () => load(req)).then((all) => presence.others(db, id, here.table!, all.get(here.table!), async () => mine)),
+    ])
+    return { ...marks, others }
   })
 
   app.get<Params>('/api/databases/:db/splits', async (req) => {
