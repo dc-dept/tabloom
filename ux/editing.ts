@@ -122,6 +122,22 @@ export const EDITING: Task[] = [
     },
   },
   {
+    id: '手機改圖：換成每季、分部門',
+    goal: '你拿著手機開會。「部門費用」裡有一張圖「每月支出」。主管看了說太細，要改成：每一季一格、每個部門一條折線，而且只看今年 9 月底以前（不要算 10 月以後的）。改好以後，同事打開這張圖看到的也要是這樣。在 done 後面寫下：第三季支出最多的是哪個部門、多少錢。',
+    phone: true, limit: 20,
+    before: async (call, pool) => {
+      await planTable!(call, pool)
+      await call('POST', '/tables/部門費用/views', { kind: 'chart', name: '每月支出', config: { ...base, by: '月份', chart: { shape: 'column', every: 'month', total: { op: 'sum', field: '實際支出' } } } })
+    },
+    check: async (db, s) => {
+      const v = (await db.query<{ config: { filters: { field: string; op: string; value?: string }[]; chart?: { shape: string; every?: string; split?: string; total?: { field?: string } } } }>(`select config from tabloom.views where table_name = '部門費用' and name = '每月支出' and owner is null`)).rows[0]
+      const c = v?.config.chart, q3 = spending.filter((x) => x.month >= 7 && x.month <= 9 && x.team === '資訊部').reduce((n, x) => n + x.real!, 0)
+      const days = v?.config.filters.filter((f) => f.field === '月份') ?? []
+      return first(unless(v, '找不到「每月支出」'), unless(c?.shape === 'line', '不是折線'), unless(c?.every === 'quarter', '不是每季一格'), unless(c?.split === '部門', '沒有依部門分開'), unless(c?.total?.field === '實際支出', '算的不是實際支出'),
+        unless(days.length > 0, '沒有限制到 9 月底'), unless(/資訊/.test(s.answer) && s.answer.replaceAll(/[,，\s]/g, '').includes(String(q3)), `應該是資訊部 ${q3}`))
+    },
+  },
+  {
     id: '看圖：預算和實際有的沒填齊',
     goal: '主管問：「部門費用」裡到目前為止，實際支出比預算多還是少、差多少？哪個月最超支？已經有一張圖「每月比」，有些部門還沒把資料填完。在 done 後面寫下：多還是少、差多少、最超支的是哪個月、哪個月的資料還不能拿來比。',
     limit: 10,

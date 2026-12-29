@@ -4414,3 +4414,31 @@ test('建立報告時把第二張圖放前面，做好的報告就照這個順�
     await expect.poll(() => page.locator('.tiles > .tile').evaluateAll((l) => l.map((t) => t.getAttribute('aria-label')))).toEqual(['各部門實際支出', '每月實際支出'])
   } finally { await page.context().close() }
 })
+
+test('手機上改圖：每季一格、分部門、直接選到哪一天，存好後順手把名稱改對', { timeout: 40_000 }, async () => {
+  const task = EDITING.find((t) => t.id === '手機改圖：換成每季、分部門')!, world = await newWorld()
+  await task.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
+    await page.getByText('部門費用', { exact: true }).first().click()
+    await page.getByRole('button', { name: '每月支出' }).click()
+    await page.getByRole('button', { name: '折線' }).click()
+    await page.getByLabel('多久一格').selectOption('每季')
+    await page.getByLabel('再細分').selectOption('部門')
+    await page.getByLabel('畫哪段時間').selectOption('自己選日期')
+    const until = page.locator('.between label').nth(1).locator('input').first()
+    await until.fill('2026/09/30'); await until.blur()
+    await page.getByRole('heading', { name: /每季的「實際支出」加總，依「部門」/ }).getByText('（2026 第 1 季 到 2026 第 3 季）').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-quarter.png` })
+    await page.getByRole('button', { name: '更新「每月支出」，大家都會看到' }).click()
+    await expect.poll(async () => task.check(world.pool, { answer: `資訊部 ${await sum(world.pool)}` } as never)).toBeNull()
+    await page.getByRole('button', { name: '名稱改成「每季支出」' }).click()
+    await page.getByRole('button', { name: '每季支出', exact: true }).waitFor()
+    // 換回全部時，條件就拿掉。
+    await page.getByLabel('畫哪段時間').selectOption('全部')
+    await page.getByRole('heading', { name: /2026 第 4 季/ }).waitFor()
+  } finally { await page.context().close() }
+})
+const sum = async (pool: import('pg').Pool) => Number((await pool.query(`select sum("實際支出") as n from "部門費用" where "部門" = '資訊部' and "月份" between '2026-07-01' and '2026-09-30'`)).rows[0].n)

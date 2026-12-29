@@ -438,6 +438,7 @@ p.report-note { white-space: pre-wrap; margin: 0; }
 .tile-picker .toggle .hint { margin-left: 6px; }
 @media (hover: none), (max-width: 700px) { .mouse-only { display: none; } }
 @media (hover: hover) and (min-width: 701px) { .finger-only { display: none; } }
+.between { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .toggle-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .toggle-line .link { flex: none; }
 @media (max-width: 699px) { .tile-menu > .icon { min-width: 44px; min-height: 40px; font-size: 20px; } .tile-menu { top: 2px; right: 2px; } body:has(.tile-menu .popover) .toast { display: none; } }
 .tile { scroll-margin-top: 12px; }

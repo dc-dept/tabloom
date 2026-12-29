@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { canChartTotal, canGroup, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type ChartShape, type Every, type Field, type Filter, type RollupOp, type Table } from '../../shared/types.ts'
+import { canChartTotal, canGroup, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type ChartShape, type Condition, type Every, type Field, type Filter, type RollupOp, type Table } from '../../shared/types.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
 import { dateText, groupDigits, numberText } from '../../shared/look.ts'
 import { useApi } from './api.ts'
@@ -11,9 +11,10 @@ import { canEditHere, EditHere, EditRows } from './EditRows.tsx'
 import { saveSheet } from './files.ts'
 import { track } from './track.ts'
 import { copyToClipboard } from './ui.tsx'
+import { ValueInput } from './ValueInput.tsx'
 
 const SHAPES: [ChartShape, string][] = [['bar', '橫條'], ['column', '直條'], ['line', '折線'], ['pie', '圓餅'], ['table', '交叉表']]
-const EVERY: [Every, string][] = [['day', '每天'], ['week', '每週'], ['month', '每月'], ['year', '每年']]
+const EVERY: [Every, string][] = [['day', '每天'], ['week', '每週'], ['month', '每月'], ['quarter', '每季'], ['year', '每年']]
 /** 一次先畫幾條；再多要捲很久才看得完。 */
 const FIRST = 20
 /** 顏色分得清楚的上限，其他的合成「其他」。 */
@@ -49,6 +50,8 @@ const cut = (s: string, width: number) => {
 function everyText(key: string, every: Every, by: Field) {
   if (every === 'year') return by.look?.style === 'roc' ? `民國 ${Number(key.slice(0, 4)) - 1911} 年` : `${key.slice(0, 4)} 年`
   const day = dateText(key, by.look?.style === 'roc' ? by.look : undefined)
+  // 一月、四月、七月、十月開始的那一季。
+  if (every === 'quarter') return `${day.split('/')[0]} 第 ${Math.ceil(Number(key.slice(5, 7)) / 3)} 季`
   return every === 'month' ? day.replace(/\/\d\d$/, '') : every === 'week' ? `${day} 起` : day
 }
 
@@ -61,7 +64,7 @@ function everyKey(from: string, to: string, every: Every): string[] {
     if (key > to) return keys
     keys.push(key)
     if (every === 'year') d.setUTCFullYear(d.getUTCFullYear() + 1)
-    else if (every === 'month') d.setUTCMonth(d.getUTCMonth() + 1)
+    else if (every === 'month' || every === 'quarter') d.setUTCMonth(d.getUTCMonth() + (every === 'month' ? 1 : 3))
     else d.setUTCDate(d.getUTCDate() + (every === 'week' ? 7 : 1))
   }
   return []
@@ -120,6 +123,41 @@ const hueOf = (f: Field, key: string | null, n: number) => (key === null ? undef
 /** 剛建好的計畫，打開時直接可以拖。 */
 let drawing_ = ''
 export const drawNext = (view: string) => { drawing_ = view }
+
+/** 圖改成別的間隔後，名稱還寫著原本的（例如每季一格卻叫「每月支出」），就給一個對的名稱。 */
+export function betterName(name: string, chart: ChartConfig | undefined) {
+  const word = EVERY.find(([k]) => k === chart?.every)?.[1], old = /每(?:天|日|週|月|季|年)/.exec(name)?.[0]
+  return word && old && word !== old && !(old === '每日' && word === '每天') ? name.replace(old, word) : null
+}
+
+/** 只畫哪段時間：直接在圖的設定裡挑，不必去「篩選」找。存在同一份篩選條件裡，兩邊看到的一樣。 */
+function Between({ day, condition: { match, filters }, onChange }: { day?: Field; condition: Condition; onChange: (filters: Filter[]) => void }) {
+  const mine = filters.filter((f) => f.field === day?.name), rest = filters.filter((f) => f.field !== day?.name)
+  const [open, setOpen] = useState(false)
+  const during = mine.length === 1 && mine[0]!.op === 'during' ? String(mine[0]!.value) : ''
+  const at = (op: 'gte' | 'lte') => mine.find((f) => f.op === op && f.than === undefined)
+  const range = mine.length > 0 && mine.every((f) => f === at('gte') || f === at('lte'))
+  // 條件是「任一」或比較特別的，留給「篩選」改，免得改壞。
+  if (!day || match === 'any' && rest.length > 0 || mine.length > 0 && !during && !range) return null
+  const own = day.kind === 'date', set = (next: Filter[]) => onChange([...rest, ...next])
+  const end = (op: 'gte' | 'lte', value: CellValue) => set((['gte', 'lte'] as const).flatMap((o) => { const v = o === op ? value : at(o)?.value; return v ? [{ field: day.name, op: o, value: String(v) }] : [] }))
+  const custom = range || open
+  return <>
+    <label title={`依「${day.name}」`}>畫哪段時間
+      <select value={during || (custom ? 'own' : '')} onChange={(e) => { const v = e.target.value; setOpen(v === 'own'); set(v && v !== 'own' ? [{ field: day.name, op: 'during', value: v }] : []) }}>
+        <option value="">全部</option>
+        {own && <option value="own">自己選日期</option>}
+        {!own && range && <option value="own">篩選裡設定的</option>}
+        {[...new Set(['今年', '去年', '這一季', '上一季', '這個月', '上個月', ...(during ? [during] : [])])].map((p) => <option key={p}>{p}</option>)}
+      </select>
+    </label>
+    {custom && own && <span className="between" role="group" aria-label="自己選日期">
+      <label>從<ValueInput label="從哪一天" field={day} value={at('gte')?.value ?? null} onChange={(v) => end('gte', v)} /></label>
+      <label>到<ValueInput label="到哪一天" field={day} value={at('lte')?.value ?? null} onChange={(v) => end('lte', v)} /></label>
+      {(!at('gte') || !at('lte')) && <span className="hint">可以只填一邊。</span>}
+    </span>}
+  </>
+}
 
 /** 依一個欄位分類，畫出每一類有幾筆或合計多少。按一下圖上的某一塊，就列出那些資料。 */
 /** onSmall 有值時是「報告」裡的一格：只畫圖，按下去就打開原本的那張圖。 */
@@ -337,6 +375,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
               </select>
             </label>
           )}
+          <Between day={dated ? by : table.fields.find(isDated)} condition={query.config} onChange={(filters) => onConfig({ filters })} />
           {canYears && <label className="toggle"><input type="checkbox" checked={years} onChange={(e) => set({ years: e.target.checked || undefined })} />和去年同月比</label>}
           {canEdit && <button className={editing ? 'primary' : ''} aria-pressed={editing} onClick={() => setEditing(!on)}>{editing ? '改好了' : '改資料'}</button>}
           {cross && chart.split && <button onClick={() => set({ flip: !saved.flip || undefined })}>直的橫的對調</button>}

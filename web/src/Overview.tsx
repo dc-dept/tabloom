@@ -209,7 +209,7 @@ function ChartTile({ version, onEdit, editing, numbers, during, span, day, title
   const by = table.fields.find((f) => f.name === config.by)
   const open = () => onVisit(table.name, view.id)
   // 每個月一格的圖只看一個月就剩一格，看不出變化，所以照樣畫全部。
-  const each = { day: 0, week: 0, month: 1, year: 12 }[config.chart?.every ?? 'month'], trend = !!span && !!by && (by.kind === 'date' || by.kind === 'datetime') && (each >= span.months || !!config.chart?.years)
+  const each = { day: 0, week: 0, month: 1, quarter: 3, year: 12 }[config.chart?.every ?? 'month'], trend = !!span && !!by && (by.kind === 'date' || by.kind === 'datetime') && (each >= span.months || !!config.chart?.years)
   const own = ownTime(table, during)
   const within = useMemo(() => (span && day && !trend ? inside(day, span) : own && !span ? inside(own.day, own) : undefined), [span?.from, span?.to, day, trend, own?.day, own?.from, own?.to])
   // 圖上沒有日期的，要寫明算的是哪段時間，才不會把好幾年的合計看成今年的。
