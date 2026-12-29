@@ -252,7 +252,9 @@ export const databaseApi = (db: string) => {
     settleReport: (id: string) => changed(request<object>('POST', at('reports', id, 'done'))),
     pins: () => request<Pin[]>('GET', at('pins')),
     pin: (pin: Pin, on: boolean) => request<object>('PUT', at('pins'), { ...pin, on }),
-    shelf: (recent: Pin[]) => request<{ pins: ShelfItem[]; recent: ShelfItem[] }>('POST', at('shelf'), { recent }),
+    shelf: (only?: 'pins') => request<{ pins: ShelfItem[]; recent: ShelfItem[] }>('GET', at('shelf') + (only ? `?only=${only}` : '')),
+    sawRow: (pin: Pin) => request<object>('POST', at('recent'), pin),
+    sawView: (table: string, view: string | null) => request<object>('PUT', at('tables', table, 'last'), { view }),
     /** 我的 AI 對可疑的資料提的建議，每張表一組。 */
     suggestions: () => request<Record<string, Suggestion[]>>('GET', at('suggestions')),
     settle: (table: string, keys: string[], undo = false) => request<object>('POST', at('tables', table, 'settle'), { keys, undo }),
