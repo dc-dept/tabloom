@@ -84,7 +84,10 @@ function rulesFor(asked: Field[], form: Rules): Rules {
     const rule = ruleOf(asked, rules, name, key)
     if (!rule) return []
     const options = asked.find((f) => f.name === rule.field)!.options
-    return [[name, rule.op === 'is' ? { ...rule, values: rule.values?.filter((v) => options?.includes(v)) ?? [] } : rule]]
+    // 用不到的內容也不交出去，免得不經管理者同意就放進別的文字。
+    const { field, op, values = [] } = rule
+    const kept = op === 'is' ? values.filter((v) => options?.includes(v)) : op === 'gte' || op === 'lt' ? values.slice(0, 1).filter((v) => v.trim() && Number.isFinite(Number(v))) : null
+    return [[name, { field, op, ...(kept && { values: kept }) }]]
   }))
   return renameRules({ when: trim('when'), must: trim('must') }, (name) => name)
 }

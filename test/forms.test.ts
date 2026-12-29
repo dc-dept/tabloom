@@ -337,6 +337,11 @@ test('條件不會帶出沒有開放的題目與選項', async () => {
   await put({ when: { 問題: { field: '類別', op: 'is', values: ['密案'] } } })
   const { text } = await read(id)
   expect([text.includes('密'), JSON.parse(text).when.問題.values]).toEqual([false, []])
+  // 條件用不到的內容不交出去。
+  await put({ when: { 問題: { field: '數量', op: 'gte', values: ['密'] } }, must: { 問題: { field: '數量', op: 'filled', values: ['密'] } } }, ['問題', '類別', '數量'])
+  expect((await open(id)).status).toBe(200)
+  const sheet = JSON.parse((await read(id)).text)
+  expect([sheet.when, sheet.must]).toEqual([{ 問題: { field: '數量', op: 'gte', values: [] } }, { 問題: { field: '數量', op: 'filled' } }])
   await ok('PATCH', `${base}/fields/類別`, { options: [{ was: '電腦', name: '電腦' }, { was: '冷氣', name: '冷氣' }] })
 })
 
