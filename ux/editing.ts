@@ -138,6 +138,28 @@ export const EDITING: Task[] = [
     },
   },
   {
+    id: '手機改月報：預算、清單、別張表的圖',
+    goal: '你拿著手機，主管看了「維修月報」（在「維修紀錄」裡）以後要你當場改這一頁：(1) 最前面這個月的費用，每個月預算是 40000 元，要一眼看出還剩多少。(2) 把「還沒完成的」清單放進來。(3) 把「部門費用」的「每月支出」這張圖也放進來。(4) 拿掉「各地點費用」那張圖。同事看到的也要是這樣。在 done 後面寫下：這個月的預算還剩多少。',
+    phone: true, limit: 26,
+    before: async (call, pool) => {
+      await planTable!(call, pool)
+      await call('POST', '/tables/部門費用/views', { kind: 'chart', name: '每月支出', config: { ...base, by: '月份', chart: { shape: 'column', every: 'month', total: { op: 'sum', field: '實際支出' } } } })
+      await call('POST', '/import', { ...zone, name: '維修紀錄', fields: ['項目', '地點', '狀態', '費用', '報修日'], kinds: ['text', 'select', 'select', 'number', 'date'], rows: fixes })
+      const view = async (kind: string, name: string, config: object) => (await call('POST', '/tables/維修紀錄/views', { kind, name, config: { ...base, ...config } })).id as string
+      const month = await view('chart', '每月費用', { by: '報修日', chart: { shape: 'column', every: 'month', total: { op: 'sum', field: '費用' } } }), place = await view('chart', '各地點費用', { by: '地點', chart: { shape: 'bar', total: { op: 'sum', field: '費用' } } })
+      await view('grid', '還沒完成的', { filters: [{ field: '狀態', op: 'isNot', value: '完成' }] })
+      await view('overview', '維修月報', { tiles: [{ table: '維修紀錄', total: { op: 'sum', field: '費用' }, during: { field: '報修日', value: '這個月' } }, { table: '維修紀錄', view: month }, { table: '維修紀錄', view: place }] })
+      kept.fixes = await read(pool, '維修紀錄')
+    },
+    check: async (db, s) => {
+      const views = (await db.query<{ id: string; name: string; config: { tiles?: { table: string; view?: string; list?: boolean; goal?: { kind: string; value: number }; total?: { field: string } }[] } }>(`select id::text, name, config from tabloom.views`)).rows
+      const tiles = views.find((v) => v.name === '維修月報')?.config.tiles ?? [], has = (name: string) => tiles.find((t) => views.some((v) => v.id === String(t.view) && v.name === name))
+      const spent = fixes.slice(0, 6).reduce((n, f) => n + Number(f[3]), 0)
+      return first(unless(tiles.some((t) => t.total?.field === '費用' && t.goal?.kind === 'most' && t.goal.value === 40000), '這個月的費用沒有設預算 40000'), unless(has('還沒完成的')?.list, '沒有列出「還沒完成的」'), unless(has('每月支出'), '沒有「每月支出」的圖'),
+        unless(!has('各地點費用'), '「各地點費用」還在'), unless(has('每月費用'), '「每月費用」不見了'), unless(views.some((v) => v.name === '各地點費用'), '把圖整個刪掉了'), touched(kept.fixes!, await read(db, '維修紀錄'), '項目', {}), unless(says(s.answer, 40000 - spent), `還剩 ${40000 - spent}`))
+    },
+  },
+  {
     id: '看圖：預算和實際有的沒填齊',
     goal: '主管問：「部門費用」裡到目前為止，實際支出比預算多還是少、差多少？哪個月最超支？已經有一張圖「每月比」，有些部門還沒把資料填完。在 done 後面寫下：多還是少、差多少、最超支的是哪個月、哪個月的資料還不能拿來比。',
     limit: 10,
