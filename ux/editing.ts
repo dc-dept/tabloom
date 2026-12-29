@@ -176,6 +176,23 @@ export const EDITING: Task[] = [
     },
   },
   {
+    id: '手機建日曆：從頭到開始用',
+    goal: '你拿著手機。「搬遷工作」是一張清單，每件有開始日和結束日，但看不出哪幾天有事。(1) 做一個日曆，叫「搬遷日曆」，讓大家都看得到。(2) 從日曆上新增一件「舊辦公室清潔」，負責人林小姐，2027/1/18 到 2027/1/19。(3)「網路安裝」改成 2027/1/11 到 2027/1/12。其他的都不要動到。在 done 後面寫下：2027/1/4 那天在做哪一件。',
+    phone: true, limit: 26,
+    before: async (call, pool) => {
+      await call('POST', '/import', { ...zone, name: '搬遷工作', fields: ['工作', '負責人', '狀態', '開始日', '結束日'], kinds: ['text', 'select', 'select', 'date', 'date'], rows: moves })
+      kept.moves = await read(pool, '搬遷工作')
+    },
+    check: async (db, s) => {
+      const v = (await db.query<{ config: { by?: string; timeline?: { end?: string } } }>(`select config from tabloom.views where table_name = '搬遷工作' and kind = 'calendar' and name = '搬遷日曆' and owner is null`)).rows[0]
+      const now = await read(db, '搬遷工作'), added = now.filter((r) => r['工作'] === '舊辦公室清潔'), day = (r: (typeof now)[number] | undefined, f: string) => String(r?.[f]).slice(0, 10)
+      const net = now.find((r) => r['工作'] === '網路安裝')
+      return first(unless(v, '沒有大家看得到的「搬遷日曆」'), unless(v?.config.by === '開始日' && v.config.timeline?.end === '結束日', '日曆不是從開始日到結束日'),
+        touched(kept.moves!, now, '工作', { 網路安裝: ['開始日', '結束日'] }), unless(day(net, '開始日') === '2027-01-11' && day(net, '結束日') === '2027-01-12', `「網路安裝」是 ${day(net, '開始日')} 到 ${day(net, '結束日')}`),
+        unless(added.length === 1 && added[0]!['負責人'] === '林小姐' && day(added[0], '開始日') === '2027-01-18' && day(added[0], '結束日') === '2027-01-19', `「舊辦公室清潔」是 ${JSON.stringify(added)}`), unless(s.answer.includes('打包'), '1/4 那天是「打包」'))
+    },
+  },
+  {
     id: '看圖：預算和實際有的沒填齊',
     goal: '主管問：「部門費用」裡到目前為止，實際支出比預算多還是少、差多少？哪個月最超支？已經有一張圖「每月比」，有些部門還沒把資料填完。在 done 後面寫下：多還是少、差多少、最超支的是哪個月、哪個月的資料還不能拿來比。',
     limit: 10,
