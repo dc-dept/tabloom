@@ -150,9 +150,9 @@ function Result({ table, rule, check, onShow }: { table: Table; rule: NewRule; c
         {groups.map((g, i) => (
           <li key={i}>{rule.kind === 'unique' ? `${rule.fields.map((n) => text(g.rows[0]!, n)).join('、')}：${g.count} 筆`
             : <>{rule.resource !== null && <strong>{text(g.rows[0]!, rule.resource)}</strong>}
-              {g.rows.map((r) => <span key={r.id}>{rowTitle(table.labelField, r)}，{text(r, rule.start)} {text(r, rule.end) ? `到 ${text(r, rule.end)}` : `起，還沒填「${rule.end}」`}</span>)}</>}</li>
+              {g.rows.map((r) => <span key={r.id}>{rowTitle(table, r)}，{text(r, rule.start)} {text(r, rule.end) ? `到 ${text(r, rule.end)}` : `起，還沒填「${rule.end}」`}</span>)}</>}</li>
         ))}
-        {rule.kind === 'overlap' && reversed.rows.map((r) => <li key={r.id}><span>{rowTitle(table.labelField, r)}，{text(r, rule.start)} 到 {text(r, rule.end)}</span></li>)}
+        {rule.kind === 'overlap' && reversed.rows.map((r) => <li key={r.id}><span>{rowTitle(table, r)}，{text(r, rule.start)} 到 {text(r, rule.end)}</span></li>)}
       </ul>
       {canShow && <button type="button" onClick={() => onShow(rows, rule.kind === 'unique' ? rule.fields : [...(rule.resource === null ? [] : [rule.resource]), rule.start], rule.kind)}>
         到表格上看這 {rows.length} 筆</button>}

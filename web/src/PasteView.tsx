@@ -383,7 +383,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   const answer = (to: (i: number) => Choice) => setChoices({ ...choices, ...Object.fromEntries(alike.map((i) => [i, to(i)])) })
   const go = [count('add') && `新增 ${count('add').toLocaleString()} 筆`, count('update') && `修改 ${count('update').toLocaleString()} 筆`, drop && gone.length > 0 && `刪除 ${gone.length.toLocaleString()} 筆`].filter(Boolean).join('、')
   const touching = (c: number) => plans.filter((p) => p.state === 'update' && p.changes.includes(c))
-  const edited = fields.flatMap((f, c) => { const rows = touching(c); return rows.length ? [`「${f.name}」${rows.length.toLocaleString()} 筆${rows.length <= 5 ? `：${rows.map((p) => rowTitle(table.labelField, p.target!)).join('、')}` : ''}`] : [] })
+  const edited = fields.flatMap((f, c) => { const rows = touching(c); return rows.length ? [`「${f.name}」${rows.length.toLocaleString()} 筆${rows.length <= 5 ? `：${rows.map((p) => rowTitle(table, p.target!)).join('、')}` : ''}`] : [] })
   /** 最怕的是原本的內容被蓋掉，所以和補上空白的分開說。 */
   const over = fields.flatMap((f, c) => { const rows = asGiven.filter((p) => p.changes.includes(c) && covers(p, c)); return rows.length ? [{ name: f.name, rows }] : [] })
   const filling = fields.flatMap((f, c) => { const n = touching(c).filter((p) => !covers(p, c)).length; return n ? [`「${f.name}」${n.toLocaleString()} 筆`] : [] })
@@ -460,7 +460,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
         {(failed || error) && <p className="error" role="alert">{failed || error}</p>}
         {gone.length > 0 && (
           <label className="notice toggle"><input type="checkbox" checked={drop} onChange={(e) => setDrop(e.target.checked)} />
-            <span>表裡有 <strong>{gone.length.toLocaleString()} 筆不在這份名單上</strong>：{gone.slice(0, 8).map((r) => rowTitle(table.labelField, r) + (ready!.key[0] && ready!.key[0] !== table.labelField ? `（${display(table.fields.find((f) => f.name === ready!.key[0])!, r)}）` : '')).join('、')}{gone.length > 8 && ' 等'}。勾選就一起刪除，刪除後可以復原。</span></label>
+            <span>表裡有 <strong>{gone.length.toLocaleString()} 筆不在這份名單上</strong>：{gone.slice(0, 8).map((r) => rowTitle(table, r) + (ready!.key[0] && ready!.key[0] !== table.labelField ? `（${display(table.fields.find((f) => f.name === ready!.key[0])!, r)}）` : '')).join('、')}{gone.length > 8 && ' 等'}。勾選就一起刪除，刪除後可以復原。</span></label>
         )}
         {over.length > 0 && (
           <div className="sides" role="group" aria-label="兩邊不一樣的">
@@ -549,9 +549,9 @@ function PasteRow({ table, fields, keyed, cells, found, plan, chosen, accepts, o
       {state === 'ask' && (
         <tr className="asking"><td colSpan={fields.length + 1}>
           <div>
-            <span>{plan.unlike ? <>表裡有{keyed.map((k) => `「${k}」`).join('、')}一樣的「{rowTitle(table.labelField, found.matches[0]!)}」，可是{plan.unlike.map((n) => { const f = fields.find((x) => x.name === n)!; return `「${n}」${table.labelField === n ? '完全不同' : `原本是 ${show(f, found.matches[0]!)}`}` }).join('、')}，是同一筆嗎？</> : found.exact ? `表裡有 ${found.matches.length} 筆都符合，要更新哪一筆？` : found.matches.length > 1 ? '表裡有很像的，是其中一筆嗎？' : <>表裡有很像的「{rowTitle(table.labelField, found.matches[0]!)}」{about(found.matches[0]!) && `（${about(found.matches[0]!)}）`}，是同一筆嗎？</>}</span>
+            <span>{plan.unlike ? <>表裡有{keyed.map((k) => `「${k}」`).join('、')}一樣的「{rowTitle(table, found.matches[0]!)}」，可是{plan.unlike.map((n) => { const f = fields.find((x) => x.name === n)!; return `「${n}」${table.labelField === n ? '完全不同' : `原本是 ${show(f, found.matches[0]!)}`}` }).join('、')}，是同一筆嗎？</> : found.exact ? `表裡有 ${found.matches.length} 筆都符合，要更新哪一筆？` : found.matches.length > 1 ? '表裡有很像的，是其中一筆嗎？' : <>表裡有很像的「{rowTitle(table, found.matches[0]!)}」{about(found.matches[0]!) && `（${about(found.matches[0]!)}）`}，是同一筆嗎？</>}</span>
             {found.matches.map((m) => (
-              <button key={m.id} onClick={() => onChoose({ update: m.id! })}>{found.matches.length > 1 ? `更新「${rowTitle(table.labelField, m)}」${about(m) && `（${about(m)}）`}` : '同一筆，更新它'}</button>
+              <button key={m.id} onClick={() => onChoose({ update: m.id! })}>{found.matches.length > 1 ? `更新「${rowTitle(table, m)}」${about(m) && `（${about(m)}）`}` : '同一筆，更新它'}</button>
             ))}
             <button onClick={() => onChoose('add')}>不同，另外新增</button>
             <button onClick={() => onChoose('skip')}>先不寫入</button>

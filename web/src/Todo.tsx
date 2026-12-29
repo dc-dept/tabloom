@@ -246,7 +246,7 @@ function Card({ db, table, suspect, done, asking, onAsk, onChange, onRight }: {
 
 const titleOf = (table: Table, row: Row) => {
   const f = table.fields.find((x) => x.name === table.labelField)
-  return (f && display(f, row)) || rowTitle(table.labelField, row)
+  return (f && display(f, row)) || rowTitle(table, row)
 }
 
 /** 哪裡不對，盡量說到那個字。 */

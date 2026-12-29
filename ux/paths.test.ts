@@ -426,7 +426,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     expect(p.answer).toMatch(/1 到 12 月合計 501,700，比前一年同期多 [\d,]+（\+\d+%）/)
     // 三月的兩條各自看得到是哪些資料。
     await p.page.getByRole('button', { name: /^3 月：2025 年 .*，2026 年 37,020$/ }).locator('[data-series="1"]').click()
-    await p.page.getByRole('complementary', { name: '「2026 年 3 月」的資料' }).getByText('7 筆').waitFor()
+    await p.page.getByRole('complementary', { name: '「2026 年 3 月」的資料' }).getByText('7 筆，點一下').waitFor()
     await p.click('更新「每月費用」，大家都會看到')
     await p.page.getByText('已儲存「每月費用」').waitFor()
   },
@@ -4448,12 +4448,65 @@ test('一人好幾張證照：一按就看到每個人的某一種到哪一天�
     await page.getByRole('button', { name: '看每一筆的「急救人員」到哪一天' }).click()
     await page.getByText('「同仁名單」多了「急救人員最晚的有效期限」').waitFor()
     if (process.env.SHOT) await page.waitForTimeout(500).then(() => page.screenshot({ path: `${process.env.SHOT}-latest.png` }))
-    expect(await page.locator('td [data-minus]').count()).toBeGreaterThan(0)
+    await page.locator('td [data-minus]').first().waitFor()
     await page.getByRole('button', { name: /^篩選/ }).click()
     await page.locator('.field-choices').getByText('急救人員最晚的有效期限').click()
     await page.getByRole('button', { name: '還沒填的', exact: true }).click()
     await page.getByText('共 9 筆').waitFor()
   } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('值班表：說得出是哪一天的誰，月曆直接翻到有班的那個月，卡片寫的是值班人', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：排好的班要換')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('一月值班', { exact: true }).click()
+    for (const day of ['2027/01/05', '2027/01/12']) await page.locator('tr').filter({ hasText: day }).getByRole('checkbox').check()
+    await page.getByRole('button', { name: '一起修改' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByText('2027/01/05 江柏宇、2027/01/12 石冠廷').waitFor()
+    await dialog.getByRole('button', { name: '取消' }).click()
+    await page.getByRole('button', { name: '對調「值班人」' }).click()
+    await page.getByRole('button', { name: '用日曆看「日期」' }).click()
+    await page.getByRole('button', { name: '建立日曆' }).click()
+    await page.getByText(/2027 年 1 月/).first().waitFor()
+    await page.locator('.entry strong').getByText('石冠廷', { exact: true }).first().waitFor()
+    expect(await page.locator('.entry strong').getByText('未命名').count()).toBe(0)
+    if (process.env.SHOT) await page.waitForTimeout(500).then(() => page.screenshot({ path: `${process.env.SHOT}-duty.png` }))
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('旅遊報名：圖上點出來的名單直接下載；只看每組數字時，合計排在組名旁邊', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：旅遊報名一直改')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('旅遊報名', { exact: true }).click()
+    await page.getByRole('button', { name: '分組', exact: true }).click()
+    await page.locator('.field-choices').getByText('上車地點').click()
+    await page.getByLabel('只看每組的筆數與合計').check()
+    await page.keyboard.press('Escape')
+    await page.locator('tr.group').first().waitFor()
+    expect((await page.locator('thead th').allInnerTexts()).slice(1, 3).join(' ')).toMatch(/姓名[\s\S]*攜眷人數/)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-stops.png` })
+    await page.goto(page.url())
+    await page.getByRole('button', { name: /圖表、報告、日曆/ }).click()
+    await page.getByRole('button', { name: /^圖表/ }).click()
+    await page.getByRole('button', { name: /建立圖表/ }).click()
+    await page.locator('[role=img] [role=button], .chart [role=button], .chart button.bar').first().click()
+    await page.getByRole('button', { name: /^下載這 \d+ 筆$/ }).click()
+    await page.getByRole('button', { name: /^已下載 \d+ 筆$/ }).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-pick.png` })
+  } catch (e) { await page.screenshot({ path: '/tmp/z-dbg.png' }); throw e } finally {
     await page.context().close()
     await world.close()
   }

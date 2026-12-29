@@ -451,9 +451,9 @@ export function Grid({ narrow, gains, onGain, table, fields, page, terms, groupB
       <td className="rownum">
         {row && (
           <div>
-            {table.can.delete && row.id && <input type="checkbox" aria-label={`選取「${rowTitle(table.labelField, row)}」`} checked={checked.has(row.id)} onChange={() => toggle(row.id!)} />}
+            {table.can.delete && row.id && <input type="checkbox" aria-label={`選取「${rowTitle(table, row)}」`} checked={checked.has(row.id)} onChange={() => toggle(row.id!)} />}
             <span>{page.first + r + 1}</span>
-            <button onClick={() => onOpen(row)} aria-label={`打開「${rowTitle(table.labelField, row)}」`} title="打開這筆資料">打開</button>
+            <button onClick={() => onOpen(row)} aria-label={`打開「${rowTitle(table, row)}」`} title="打開這筆資料">打開</button>
           </div>
         )}
       </td>

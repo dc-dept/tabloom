@@ -55,9 +55,9 @@ export function BulkDialog({ table, fields, rows, first, onClose, onSave }: {
   const canAdjust = field?.kind === 'number' || field?.kind === 'date'
   const blank = field && how && amountOf(how.amount) ? rows.filter((r) => { const v = r.values[field.name]; return v === null || v === undefined || v === '' }).length : 0
   // 名稱一樣的（例如好幾台筆電）加上編號，才核對得出是哪幾筆。
-  const titles = rows.map((r) => rowTitle(table.labelField, r)), code = new Set(titles).size < rows.length
+  const titles = rows.map((r) => rowTitle(table, r)), code = new Set(titles).size < rows.length
     ? table.fields.find((f) => f.name !== table.labelField && f.kind === 'text' && new Set(rows.map((r) => r.values[f.name]).filter(Boolean)).size === rows.length) : undefined
-  const named = (r: Row) => rowTitle(table.labelField, r) + (code ? `（${display(code, r)}）` : '')
+  const named = (r: Row) => rowTitle(table, r) + (code ? `（${display(code, r)}）` : '')
   const [up, down] = field?.kind === 'date' ? ['往後移', '往前移'] : ['調高', '調低']
   const empty = value === null || value === ''
   return (
@@ -93,7 +93,7 @@ export function BulkDialog({ table, fields, rows, first, onClose, onSave }: {
                 </div>
                 {changes.length > 0 && (
                   <ul className="next-list" aria-label="改好的樣子">
-                    {changes.slice(0, 6).map(({ row, to }) => <li key={row.id}><span className="ellipsis">{rowTitle(table.labelField, row)}</span><span><s>{display(field, row)}</s> → <b>{display(field, { ...row, values: { ...row.values, [field.name]: to } })}</b></span></li>)}
+                    {changes.slice(0, 6).map(({ row, to }) => <li key={row.id}><span className="ellipsis">{rowTitle(table, row)}</span><span><s>{display(field, row)}</s> → <b>{display(field, { ...row, values: { ...row.values, [field.name]: to } })}</b></span></li>)}
                     {changes.length > 6 && <li className="hint">還有 {changes.length - 6} 筆</li>}
                   </ul>
                 )}

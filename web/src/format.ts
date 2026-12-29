@@ -1,6 +1,6 @@
 import { CODE_NAME } from '../../shared/csv.ts'
 import { dateText, groupDigits, numberText } from '../../shared/look.ts'
-import { opNeedsValue, type Condition, formulaText, splitMulti, type CellValue, type EditableKind, type Field, type FieldKind, type Filter, type FilterOp, type Look, type Rollup, type Row, type Total } from '../../shared/types.ts'
+import { opNeedsValue, type Condition, formulaText, splitMulti, type CellValue, type EditableKind, type Field, type FieldKind, type Filter, type FilterOp, type Look, type Rollup, type Row, type Table, type Total } from '../../shared/types.ts'
 
 export const KIND_LABEL: Record<FieldKind, string> = {
   text: '單行文字', longtext: '多行文字', number: '數字', checkbox: '勾選（是或否）', date: '日期',
@@ -128,9 +128,19 @@ export function personName(field: Field, email: string) {
   return field.options!.some((o) => o !== email && short(o) === short(email)) ? email : short(email)
 }
 
-export const rowTitle = (labelField: string | null, row: Row) =>
+/** 一張表只有備註是文字時（例如值班表），備註認不出是哪一筆，改用挑的那一欄，例如值班人。 */
+export const titleField = ({ labelField, fields }: Pick<Table, 'labelField' | 'fields'>) =>
+  labelField && !/^(備註|說明|備考|附註|註記)$/.test(labelField.trim()) ? labelField : fields.find((f) => f.kind === 'select' || f.kind === 'person')?.name ?? labelField
+
+/** 稱呼一筆資料；by 是畫面上已經看得到的日期欄位，不用再說一次。 */
+export const rowTitle = (table: Pick<Table, 'labelField' | 'fields'>, row: Row, by?: string) => {
+  const name = titleField(table), said = (f: Field | undefined) => (f ? display(f, row) : '')
+  const own = said(table.fields.find((f) => f.name === name))
+  if (own && name === table.labelField) return own
+  const day = said(table.fields.find((f) => f.kind === 'date' && f.name !== by && row.values[f.name]))
   // 沒填名稱的紀錄（領用人空白），用它連到的對象稱呼，才認得出是哪一筆。
-  (labelField && row.values[labelField] ? String(row.values[labelField]) : '') || Object.values(row.labels).find(Boolean) || '未命名'
+  return own ? [day, own].filter(Boolean).join(' ') : Object.values(row.labels).find(Boolean) || day || '未命名'
+}
 
 /** 一組的名稱；label 是連結對象的名稱。 */
 export const groupText = (field: Field, key: string | null, label: string | null) =>

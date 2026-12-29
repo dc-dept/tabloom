@@ -61,7 +61,7 @@ export function FormulaEditor({ table, self, value, onChange }: { table: Table; 
   const last = steps.some((s) => s.op === 'to') ? 'number' : kindOf(first)
   const show = ({ row, kind, result }: FormulaSample) => {
     const field = (name: string) => table.fields.find((f) => f.name === name)!
-    return `${rowTitle(table.labelField, row)}：${formulaText(value, (name) => display(field(name), row))} ＝ ${display({ ...field(first), name: '', kind }, { id: null, values: { '': result }, labels: {} })}`
+    return `${rowTitle(table, row)}：${formulaText(value, (name) => display(field(name), row))} ＝ ${display({ ...field(first), name: '', kind }, { id: null, values: { '': result }, labels: {} })}`
   }
 
   const users = self ? table.fields.filter((f) => f.formula && formulaDepends(table.fields, f.formula).has(self)).map((f) => `「${f.name}」`) : []

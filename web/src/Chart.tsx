@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { canChartTotal, canGroup, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type ChartShape, type Every, type Field, type Filter, type RollupOp, type Table } from '../../shared/types.ts'
+import { canChartTotal, canGroup, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type ChartShape, type Every, type Field, type Filter, type RollupOp, type Row, type Table } from '../../shared/types.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
 import { dateText, groupDigits, numberText } from '../../shared/look.ts'
 import { useApi } from './api.ts'
@@ -8,7 +8,7 @@ import { Again, useRows, type LayoutProps } from './layout.ts'
 import { happened, PLANNED } from './names.ts'
 import { cardColor, tint, usePaint } from './marks.ts'
 import { canEditHere, EditHere, EditRows } from './EditRows.tsx'
-import { saveSheet } from './files.ts'
+import { saveRows, saveSheet } from './files.ts'
 import { track } from './track.ts'
 import { copyToClipboard } from './ui.tsx'
 
@@ -733,7 +733,7 @@ function GapLine({ table, query, fields, picks, name, compared }: { table: Table
   useEffect(() => {
     const abort = new AbortController()
     Promise.all((JSON.parse(key) as Parameters<typeof api.query>[1][]).map((q) => api.query(table.name, q, abort.signal)))
-      .then((pages) => setGaps(pages.flatMap((p, i) => p.rows.map((r) => ({ row: rowTitle(table.labelField, r), field: fields[i]! })))), () => {})
+      .then((pages) => setGaps(pages.flatMap((p, i) => p.rows.map((r) => ({ row: rowTitle(table, r), field: fields[i]! })))), () => {})
     return () => abort.abort()
   }, [api, table, key, query.version])
   return (
@@ -744,15 +744,27 @@ function GapLine({ table, query, fields, picks, name, compared }: { table: Table
 function Picked({ table, by, fields, query, name, picks, onOpen, onClose }: LayoutProps & { name: string; picks: ChartPick[]; onClose: () => void }) {
   const [limit, setLimit] = useState(STEP)
   const { page, error } = useRows(table, query, query.within ?? [], limit, picks)
+  const api = useApi(), [saved, setSaved] = useState('')
+  /** 點出來的名單多半要交給別人，不用回表格再篩一次。 */
+  const save = async () => {
+    const { match, filters, sorts } = query.config, rows: Row[] = []
+    try {
+      do rows.push(...(await api.query(table.name, { match, filters, sorts, search: query.search, within: query.within ?? [], picks, limit: 500, offset: rows.length })).rows)
+      while (rows.length < page!.total && rows.length % 500 === 0)
+      saveRows(`${table.name} - ${name}`, table.fields.filter((f) => !query.config.hidden.includes(f.name) && !(f.primaryKey && f.readonly)), rows)
+      setSaved(`已下載 ${rows.length.toLocaleString()} 筆`)
+    } catch (e) { setSaved((e as Error).message) }
+  }
   const paintRow = usePaint(table)
   return (
     <aside className="pick" aria-label={`「${name}」的資料`}>
       <header><h2>{name}</h2><button className="icon" aria-label="關閉" onClick={onClose}>✕</button></header>
       {error && <p className="error" role="alert">{error}</p>}
       <p className="hint">{page ? `${page.total.toLocaleString()} 筆，點一下看完整內容` : '讀取中…'}</p>
+      {!!page?.total && <button type="button" className="link" onClick={() => { void save() }}>{saved || `下載這 ${page.total.toLocaleString()} 筆`}</button>}
       <ul>{page?.rows.map((row) => (
         <li key={row.id}><button className="card" {...tint(cardColor(paintRow(row)))} onClick={() => onOpen(row)}>
-          <strong>{rowTitle(table.labelField, row)}</strong>
+          <strong>{rowTitle(table, row)}</strong>
           {[...(isDated(by) ? [by] : []), ...fields].filter((f) => f.name !== table.labelField && f.kind !== 'checkbox' && display(f, row)).slice(0, isDated(by) ? 4 : 3).map((f) => <span key={f.name} className="ellipsis"><span className="hint">{f.name}</span> {display(f, row)}</span>)}
         </button></li>
       ))}</ul>
