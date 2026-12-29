@@ -98,7 +98,7 @@ export function PastDialog({ db, table, onClose }: { db: string; table: Table; o
               </div>
             )}
             {data.rows.length < data.found && <p><button type="button" disabled={busy} onClick={more}>再列出 {Math.min(PAGE, data.found - data.rows.length)} 筆</button>　<span className="hint">共 {data.found.toLocaleString()} 筆，列出 {data.rows.length.toLocaleString()} 筆</span></p>}
-            <details className="hint"><summary>哪些看不出來</summary>
+            <details className="hint"><summary>有些修改查不到，看說明</summary>
               <ul>
                 <li>只知道在 tabloom 裡做的修改。{data.outside ? '這個資料庫有其他程式的帳號可以直接寫入，那些修改這裡不知道。' : '直接寫進資料庫的修改這裡不知道。'}</li>
                 <li>調整欄位時一起變的內容（例如選項改名、刪除欄位），看到的是現在的樣子。</li>
