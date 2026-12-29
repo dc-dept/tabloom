@@ -242,6 +242,84 @@ const missed = { day: '12/09', what: '快遞費', kind: '郵資', into: 0, out: 
 const leftAfter = (() => { let n = 0; return [...cash, missed].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : a.i - b.i)).map((r) => ({ ...r, left: n += r.into - r.out })) })()
 const cashLow = leftAfter.reduce((a, b) => (b.left < a.left ? b : a)), cashEnd = leftAfter.at(-1)!.left, tight = leftAfter.filter((r) => r.left < 3000)
 const december = Object.entries(leftAfter.filter((r) => r.day > '12' && r.out).reduce<Record<string, number>>((all, r) => ({ ...all, [r.kind]: (all[r.kind] ?? 0) + r.out }), {})).sort((a, b) => b[1] - a[1])
+
+// 停車證換發：每個部門各編各的號，有人換車、有人不續，也有新來的。
+const parkDept = [['行政部', '行'], ['業務部', '業'], ['研發部', '研'], ['總務部', '總']] as const
+const parkers = Array.from({ length: 30 }, (_, i) => { const [dept, code] = parkDept[(i * 3 + Math.floor(i / 7)) % 4]!; return { dept, code, name: `${['溫', '駱', '柯', '范', '簡', '翁'][i % 6]}${['以安', '書豪', '芷寧', '家齊', '沛恩'][Math.floor(i / 6)]}`, plate: `${'BCDEFGHJ'[i % 8]}${'KLMNPQR'[i % 7]}${'STVWX'[i % 5]}-${String(1207 + i * 283).padStart(4, '0')}` } })
+const parkNo = (i: number) => `${parkers[i]!.code}-${String(parkers.slice(0, i + 1).filter((p) => p.code === parkers[i]!.code).length).padStart(2, '0')}`
+const parked = parkers.map((p, i) => [parkNo(i), p.name, p.dept, p.plate, '2026-12-31', '使用中'])
+const parkGone = [2, 8, 13, 19, 26], parkSwap: Record<number, string> = { 4: 'RAV-3377', 11: 'KEN-5120', 22: 'MPT-0869', 28: 'EAZ-7712' }
+const parkNew = [['祝映彤', '研發部', 'TKH-2045'], ['裘定邦', '業務部', 'NBW-6630'], ['伍思齊', '研發部', 'LYE-1908'], ['凌語晴', '總務部', 'HQC-4471']]
+const parkList = [...parkers.flatMap((p, i) => (parkGone.includes(i) ? [] : [[p.name, p.dept, parkSwap[i] ?? p.plate]])), ...parkNew].toSorted((a, b) => a[2]!.localeCompare(b[2]!))
+const parkCount = (dept: string) => parkers.filter((p) => p.dept === dept).length
+
+// 報修：已結案的看花了幾天，還沒結案的要知道到今天拖了幾天。
+const repairs = Array.from({ length: 34 }, (_, i) => {
+  const open = [3, 9, 14, 20, 30, 31, 32, 33].includes(i), at = i >= 30 ? Date.UTC(2026, 11, 19 + (i - 30) * 2) : Date.UTC(2026, 8, 1 + i * 2 + (i % 3))
+  return { no: `M-${String(501 + i)}`, what: ['冷氣不冷', '門鎖壞了', '燈不亮', '水龍頭漏水', '投影機沒畫面'][(i * 2 + Math.floor(i / 5)) % 5]!, who: ['邱聖文', '卓雅琪', '湯子晴'][(i + Math.floor(i / 4)) % 3]!, at: new Date(at).toISOString().slice(0, 10), done: open ? '' : new Date(at + (2 + ((i * 7) % 17) + (i === 17 ? 21 : 0)) * 864e5).toISOString().slice(0, 10) }
+}).map((_, i, all) => all[(i * 11) % all.length]!)
+const repairDays = (r: { at: string; done: string }) => (Date.parse(r.done || new Date().toISOString().slice(0, 10)) - Date.parse(r.at)) / 864e5
+const dragging = repairs.filter((r) => !r.done && repairDays(r) > 30).toSorted((a, b) => a.at.localeCompare(b.at)), slowest = repairs.filter((r) => r.done).toSorted((a, b) => repairDays(b) - repairDays(a))[0]!
+
+// 儀器校驗：只記了上次和週期，下次是哪天都要自己數月份。
+const meters = Array.from({ length: 28 }, (_, i) => {
+  const months = [12, 6, 12, 24, 3][(i * 3) % 5]!, late = [4, 11, 17, 23].includes(i), due = late ? Date.UTC(2026, 8 + (i % 3), 2 + i) : Date.UTC(2027, months === 3 ? (i * 5) % 3 : months === 6 ? (i * 5) % 5 : (i * 5) % 11, 1 + ((i * 7) % 27)), d = new Date(due)
+  d.setUTCMonth(d.getUTCMonth() - months)
+  return { no: `T-${String(31 + i).padStart(3, '0')}`, name: ['游標卡尺', '扭力扳手', '電子秤', '溫度計', '三用電錶'][i % 5]!, who: ['康以恩', '崔書瑋', '孟芸熙'][(i * 2 + Math.floor(i / 5)) % 3]!, months: String(months), last: d.toISOString().slice(0, 10), due: new Date(due).toISOString().slice(0, 10) }
+})
+const meterBack = [meters[11]!, meters[2]!], meterLate = meters.filter((m) => m.due < now && !meterBack.includes(m)).toSorted((a, b) => a.due.localeCompare(b.due))
+
+// 年資獎：到職日是哪一天都有，滿幾年要用算的。
+const veterans = Array.from({ length: 38 }, (_, i) => [`${['應', '佟', '歐', '褚', '費'][i % 5]}${['子涵', '冠廷', '佩君', '柏宇', '怡蓁', '承翰', '雅筑', '俊賢'][Math.floor(i / 5)]}`, ['製造課', '工程課', '品管課', '倉儲課'][(i * 3 + Math.floor(i / 6)) % 4]!, `${2026 - [1, 4, 5, 9, 10, 12, 3, 19, 20, 7, 23, 2, 15][(i * 5) % 13]!}-${String(3 + ((i * 4) % 8)).padStart(2, '0')}-${String(1 + ((i * 9) % 28)).padStart(2, '0')}`])
+const served = (r: string[]) => { const t = new Date(), [y, m, d] = r[2]!.split('-').map(Number) as [number, number, number]; return t.getUTCFullYear() - y - (t.getUTCMonth() + 1 < m || (t.getUTCMonth() + 1 === m && t.getUTCDate() < d) ? 1 : 0) }
+const medal = (r: string[]) => (served(r) >= 20 ? '金獎' : served(r) >= 10 ? '銀獎' : served(r) >= 5 ? '銅獎' : null)
+const medals = ['金獎', '銀獎', '銅獎'].map((m) => veterans.filter((r) => medal(r) === m).length)
+
+// 影印費：帳單只有一個總數，照各部門印的張數分，四捨五入後加起來常常差一兩塊。
+const copies = ['行政部', '業務部', '研發部', '品保部', '採購部', '倉儲部', '財務部', '資訊部', '法務部'].map((d, i) => [d, String(1180 + ((i * 7919) % 8300)), ['3 樓', '2 樓', '5 樓', '4 樓'][i % 4]!])
+const copyBill = 23457, copyFix = [copies[5]![0]!, '6420'] as const
+const copyShare = (() => {
+  const rows = copies.map(([d, n]) => ({ d: d!, n: Number(d === copyFix[0] ? copyFix[1] : n) })), all = rows.reduce((n, r) => n + r.n, 0), out = rows.map((r) => ({ ...r, v: Math.round((copyBill * r.n) / all) }))
+  const top = out.toSorted((a, b) => b.n - a.n)[0]!
+  top.v += copyBill - out.reduce((n, r) => n + r.v, 0)
+  return out
+})()
+
+// 健檢分梯次：名額記在梯次表，報名另外一張，現在還剩幾位要一梯一梯數。
+const checkups = ['3/2 上午', '3/2 下午', '3/3 上午', '3/3 下午', '3/9 上午', '3/9 下午', '3/10 上午'].map((n, i) => [n, ['北區診所', '南區診所'][i % 2]!, String([12, 12, 10, 12, 15, 10, 12][i]!)])
+const checkupTake = [12, 9, 12, 7, 11, 10, 4]
+const checkupFolk = checkupTake.flatMap((n, i) => Array.from({ length: n }, (_, j) => [`${['池', '符', '甄', '岳', '樂', '尤', '艾'][(i + j) % 7]}${['佳穎', '宗翰', '詩涵', '彥廷', '雨潔', '志豪', '郁文', '承恩', '欣怡', '柏翰', '靜宜', '哲瑋'][j % 12]}`, ['製造課', '工程課', '品管課'][(i + j * 2) % 3]!, checkups[i]![0]!]))
+  .map((r, i, all) => (all.findIndex((x) => x[0] === r[0]) === i ? r : [`${r[0]!.slice(0, 1)}${['冠宇', '佩珊', '俊傑', '思穎', '家豪', '曉雯', '明哲'][i % 7]}`, r[1]!, r[2]!]))
+const checkupNew = [['丘致遠', '工程課', '3/2 下午'], ['丘語彤', '製造課', '3/3 下午'], ['展育誠', '品管課', '3/10 上午'], ['展若彤', '製造課', '3/2 下午']]
+const checkupLeft = checkups.map(([n, , most], i) => ({ n: n!, left: Number(most) - checkupTake[i]! - checkupNew.filter((x) => x[2] === n).length }))
+
+/** 這張表自動組成的文字，欄位寫成【欄位】。 */
+const wording = async (db: { query: (sql: string, values: unknown[]) => Promise<{ rows: { options: { text?: { parts: { field?: string; text?: string }[] } } }[] }> }, table: string) =>
+  (await db.query(`select options from tabloom.fields where kind = 'formula' and table_name = $1`, [table])).rows.flatMap((r) => (r.options.text ? [r.options.text.parts.map((p) => (p.field ? `【${p.field}】` : p.text)).join('')] : []))
+
+// 壽星：生日的年份每個人都不同，用日期排會變成照年紀，福委會每個月都用眼睛找。
+const folkNames = ['簡', '塗', '藍', '紀', '顧', '柯', '溫', '倪', '傅'].flatMap((a, i) => ['沛珊', '冠霖', '以晴', '柏安', '子瑄', '士豪', '芷涵'].map((b, j) => [`${a}${b}`, ['製造課', '品管課', '工程課', '總務課'][(i * 3 + j) % 4]!] as const))
+const births = folkNames.map(([n, d], i) => {
+  const month = i % 9 === 4 ? 12 : i % 11 === 6 ? 1 : [2, 3, 4, 5, 6, 7, 8, 9, 10, 11][(i * 7) % 10]!, day = ((i * 13 + Math.floor(i / 9) * 5) % 27) + 1
+  return { n, d, month, day, at: `${1968 + ((i * 17) % 33)}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}` }
+})
+const born = (m: number) => births.filter((b) => b.month === m).toSorted((a, b) => a.day - b.day)
+
+// 催還：每個人借的東西和日期都不同，通知要一則一則改。
+const lent = folkNames.slice(5, 29).map(([n], i) => ({ n, what: ['投影機', '錄音筆', '延長線', '行動硬碟', '簡報筆', '測距儀'][(i * 5 + Math.floor(i / 6)) % 6]!, due: `2026-${i % 3 === 1 ? '12' : '01'}-${String(((i * 5) % 26) + 1).padStart(2, '0')}`.replace(/^2026-01/, '2027-01'), back: i % 6 === 1 ? '2026-12-26' : null }))
+const lateLent = lent.filter((l) => !l.back && l.due < now), longer = lateLent[1]!, stillLate = lateLent.filter((l) => l !== longer).toSorted((a, b) => (a.due < b.due ? -1 : 1))
+
+// 收費：有人帶家眷、有人只繳一部分，催繳時每個人要補的金額都不同。
+const FEE = 1650
+const fares = folkNames.slice(10, 46).map(([n, d], i) => { const heads = [1, 2, 1, 3, 2, 1, 4][(i * 5) % 7]!, owe = heads * FEE; return { n, d, heads, paid: i % 4 === 1 ? 0 : i % 6 === 2 ? FEE : i % 9 === 5 ? owe - 500 : owe } })
+const tripPaid = [fares[1]!, fares[9]!]
+const tripOwe = fares.filter((t) => !tripPaid.includes(t)).map((t) => ({ ...t, left: t.heads * FEE - t.paid })).filter((t) => t.left > 0)
+const tripBy = [...new Set(fares.map((t) => t.d))].map((d) => ({ d, left: tripOwe.filter((t) => t.d === d).reduce((n, t) => n + t.left, 0) })).toSorted((a, b) => b.left - a.left)
+
+// 分桌：同部門坐在一起、一桌固定幾個人，插隊或取消之後又要重排。
+const feast = folkNames.map(([n, d], i) => [n, d, ['葷', '葷', '素', '葷'][(i * 7) % 4]!] as const), SEATS = 10
+const feastDepts = [...new Set(feast.map((f) => f[1]))].toSorted((a, b) => a.localeCompare(b, 'zh-Hant'))
+
 export const HARDER: Task[] = [
   {
     id: '難題：零用金',
@@ -845,5 +923,147 @@ export const HARDER: Task[] = [
       return first(unless(rowCount, '「廠商名冊」沒有自動算出採購金額'), unless(!wrong.length, `有 ${wrong.length} 家的狀態不對，例如 ${wrong.slice(0, 3).map((v) => v[0]).join('、')}`), unless(t?.rows.length === sellers.length, '廠商的筆數變了'), unless(s.downloads.length, '沒有下載'), unless(says(s.answer, quiet.length) && s.answer.includes(biggest), `停用 ${quiet.length} 家，最高的是 ${biggest}`))
     },
   },
+  {
+    id: '難題：停車證換發',
+    goal: `「停車證」是今年的 ${parked.length} 張，都到 2026/12/31。明年要續用的和新申請的，都在你剪貼簿裡的名單（姓名、部門、車號）。(1) 名單上的人，有效期限改成 2027/12/31；有人換了車，車號要改成名單上的，證號不變。(2) 名單上有、原本沒有證的是新申請的，也要登記進去，狀態「使用中」，證號接著自己部門的最後一號往下編。(3) 原本有證、名單上沒有的人不續了，狀態改成「不續」，其他的都不要改。做完在 done 後面寫：幾個人換了車、幾個人不續，新申請的每一位各是幾號。`,
+    clipboard: tsv(['姓名', '部門', '車號'], parkList),
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '停車證', fields: ['證號', '姓名', '部門', '車號', '有效期限', '狀態'], kinds: ['text', 'text', 'select', 'text', 'date', 'select'], rows: parked }) },
+    limit: 20,
+    check: async (db, s) => {
+      const { rows } = await db.query<Record<string, string>>(`select "證號", "姓名", "部門", "車號", "有效期限"::text as "有效期限", "狀態" from public."停車證"`)
+      const want = new Map(parked.map((r, i) => [r[1]!, parkGone.includes(i) ? [...r.slice(0, 5), '不續'] : [r[0]!, r[1]!, r[2]!, parkSwap[i] ?? r[3]!, '2027-12-31', '使用中']]))
+      const bad = [...want].filter(([name, w]) => { const own = rows.filter((r) => r['姓名'] === name); return own.length !== 1 || Object.values(own[0]!).join() !== w.join() }).map(([n]) => n)
+      const fresh = parkNew.map(([name, dept, plate]) => { const own = rows.filter((r) => r['姓名'] === name); return own.length === 1 && own[0]!['部門'] === dept && own[0]!['車號'] === plate && own[0]!['有效期限'] === '2027-12-31' && own[0]!['狀態'] === '使用中' ? own[0]!['證號']! : `${name}不對` })
+      // 研發部有兩位新的，誰先誰後都可以。
+      const next = (dept: string, n = 1) => `${parkDept.find((d) => d[0] === dept)![1]}-${String(parkCount(dept) + n).padStart(2, '0')}`
+      const right = [next('研發部'), next('研發部', 2), next('業務部'), next('總務部')].toSorted().join('、')
+      return first(unless(rows.length === parked.length + parkNew.length, `變成 ${rows.length} 張`), unless(!bad.length, `有 ${bad.length} 位不對，例如 ${bad.slice(0, 3).join('、')}`), unless(fresh.toSorted().join('、') === right, `新申請的應該是 ${right}，現在是 ${fresh.join('、')}`),
+        unless(says(s.answer, Object.keys(parkSwap).length) && says(s.answer, parkGone.length) && fresh.every((c) => s.answer?.includes(c)), `換車 ${Object.keys(parkSwap).length} 位、不續 ${parkGone.length} 位，新的是 ${fresh.join('、')}`))
+    },
+  },
+  {
+    id: '難題：還沒結案的拖了幾天',
+    goal: `「設備報修」有 ${repairs.length} 筆，主管每週都問「現在還沒修好的，各拖了幾天」。(1) 每一筆旁邊要自動算出花了幾天：已經結案的，從報修日期算到結案日期；還沒結案的，算到今天，明天打開要自己多一天，不用再改。(2) 把還沒結案、已經超過 30 天的，拖最久的排最前面，存成一個畫面給主管看。做完在 done 後面寫：還沒結案又超過 30 天的有幾筆、拖最久的是哪一單、誰負責；已經結案的裡面，花最多天的是哪一單、花了幾天。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '設備報修', fields: ['單號', '問題', '負責人', '報修日期', '結案日期'], kinds: ['text', 'text', 'select', 'date', 'date'], rows: repairs.map((r) => [r.no, r.what, r.who, r.at, r.done]) }) },
+    limit: 18,
+    check: async (db, s) => {
+      const { rowCount } = await db.query(`select from tabloom.fields where kind = 'formula' and table_name = '設備報修' and options::text like '%untilToday%'`)
+      const { rows } = await db.query(`select "單號", "報修日期"::text, "結案日期"::text from public."設備報修"`)
+      const same = repairs.every((r) => rows.some((x) => x['單號'] === r.no && x['報修日期'] === r.at && (x['結案日期'] ?? '') === r.done))
+      const saved = (await views(db)).filter((v) => v.config.filters?.length && JSON.stringify(v.config).includes('desc":true'))
+      return first(unless(rowCount, '沒有自動算到今天'), unless(same && rows.length === repairs.length, '原本的日期被改掉了'), unless(saved.length, '沒有存成拖最久的排前面的畫面'),
+        unless(says(s.answer, dragging.length) && s.answer!.includes(dragging[0]!.no.slice(2)) && s.answer!.includes(dragging[0]!.who) && s.answer!.includes(slowest.no.slice(2)) && says(s.answer, repairDays(slowest)), `${dragging.length} 筆，最久 ${dragging[0]!.no} ${dragging[0]!.who}；結案最久 ${slowest.no} ${repairDays(slowest)} 天`))
+    },
+  },
+  {
+    id: '難題：儀器什麼時候要再校驗',
+    goal: `「量測儀器」有 ${meters.length} 台，只記了上次校驗日和幾個月要校驗一次，下次是哪天每次都要自己數月份。(1) 每一台旁邊要自動算出下次校驗的日期。(2) ${meterBack[0]!.no} 和 ${meterBack[1]!.no} 今天（${now.replaceAll('-', '/')}）剛校驗回來，登記進去，下次的日期要跟著往後。(3) 已經超過日期還沒校驗的，過期最久的排前面，存成一個畫面給主管看。做完在 done 後面寫：${meterBack[0]!.no} 下次是哪一天，還有幾台過期，過期最久的是哪一台、誰保管。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '量測儀器', fields: ['編號', '名稱', '保管人', '校驗週期（月）', '上次校驗日'], kinds: ['text', 'text', 'select', 'number', 'date'], rows: meters.map((m) => [m.no, m.name, m.who, m.months, m.last]) }) },
+    limit: 24,
+    check: async (db, s) => {
+      const { rowCount } = await db.query(`select from tabloom.fields where kind = 'formula' and table_name = '量測儀器' and options::text like '%month%'`)
+      const { rows } = await db.query<Record<string, string>>(`select "編號", "上次校驗日"::text from public."量測儀器"`)
+      const bad = meters.filter((m) => rows.find((r) => r['編號'] === m.no)?.['上次校驗日'] !== (meterBack.includes(m) ? now : m.last))
+      const next = new Date(now); next.setUTCMonth(next.getUTCMonth() + Number(meterBack[0]!.months))
+      const [y, m, d] = next.toISOString().slice(0, 10).split('-').map(Number)
+      return first(unless(rowCount, '沒有照幾個月自動算下次的日期'), unless(!bad.length && rows.length === meters.length, `上次校驗日不對：${bad.slice(0, 3).map((x) => x.no).join('、')}`), unless((await views(db)).some((v) => v.config.filters?.length), '沒有存成過期的畫面'),
+        unless(new RegExp(`${y}\\D+0?${m}\\D+0?${d}`).test(s.answer ?? '') && says(s.answer, meterLate.length) && s.answer!.includes(meterLate[0]!.no.slice(2)) && s.answer!.includes(meterLate[0]!.who), `${meterBack[0]!.no} 下次 ${y}/${m}/${d}，還有 ${meterLate.length} 台過期，最久 ${meterLate[0]!.no} ${meterLate[0]!.who}`))
+    },
+  },
+  {
+    id: '難題：年資獎',
+    goal: `「同仁」有 ${veterans.length} 個人，只有到職日。今天要排年資獎：滿 20 年是金獎、滿 10 年是銀獎、滿 5 年是銅獎，不到 5 年的沒有。(1) 每個人旁邊要自動算出年資滿幾年，以後不用再改。(2) 旁邊再自動寫出他是哪一種獎，沒有的空著。(3) 只留下有獎的人，下載成 Excel 給主管。做完在 done 後面寫：金獎、銀獎、銅獎各有幾個人。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '同仁', fields: ['姓名', '部門', '到職日'], kinds: ['text', 'select', 'date'], rows: veterans }) },
+    limit: 26,
+    check: async (db, s) => {
+      const { rows } = await db.query<{ o: { steps: { unit?: string }[]; bands?: { from: string; label: string }[]; below?: string } }>(`select options as o from tabloom.fields where kind = 'formula' and table_name = '同仁'`)
+      const bands = rows.find((r) => r.o.bands)?.o, said = bands?.bands?.map((b) => `${Number(b.from)}${b.label}`).toSorted().join()
+      return first(unless(rows.some((r) => r.o.steps.some((x) => x.unit === 'year')), '沒有自動算年資'), unless(said === ['10銀獎', '20金獎', '5銅獎'].join() && !bands?.below?.trim(), `獎項不對：${said ?? '沒有'}，其他 ${bands?.below ?? ''}`), unless(s.downloads.length, '沒有下載'),
+        unless(medals.every((n) => says(s.answer, n)), `金 ${medals[0]}、銀 ${medals[1]}、銅 ${medals[2]}`))
+    },
+  },
+  {
+    id: '難題：影印費分攤',
+    goal: `這個月的影印費一共 ${copyBill.toLocaleString('en-US')} 元，要照「影印張數」裡各部門印的張數分攤，會計只收整數，而且每個部門加起來一定要剛好是 ${copyBill.toLocaleString('en-US')}。(1) 每個部門旁邊自動算出要分攤多少錢。(2) ${copyFix[0]}剛才說張數抄錯了，應該是 ${Number(copyFix[1]).toLocaleString('en-US')} 張，改好後每個部門的金額都要跟著重算。(3) 下載成 Excel 給會計。做完在 done 後面寫：分攤最多的是哪個部門、多少錢，${copyFix[0]}現在要付多少，全部加起來是多少。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '影印張數', fields: ['部門', '張數', '樓層'], kinds: ['text', 'number', 'select'], rows: copies }) },
+    limit: 18,
+    check: async (db, s) => {
+      const { rowCount } = await db.query(`select from tabloom.fields where kind = 'formula' and table_name = '影印張數'`)
+      const { rows } = await db.query<{ n: string }>(`select "張數"::text as n from public."影印張數" where "部門" = $1`, [copyFix[0]])
+      const top = copyShare.toSorted((a, b) => b.v - a.v)[0]!, own = copyShare.find((r) => r.d === copyFix[0])!
+      return first(unless(rowCount, '沒有自動算分攤多少'), unless(rows[0]?.n === copyFix[1], '張數沒有改對'), unless(s.downloads.length, '沒有下載'),
+        unless([top.v, own.v, copyBill].every((n) => says(s.answer, n)) && s.answer!.includes(top.d), `最多 ${top.d} ${top.v}，${copyFix[0]} ${own.v}，一共 ${copyBill}`))
+    },
+  },
+  {
+    id: '難題：健檢還剩幾個名額',
+    goal: `「健檢梯次」寫了每一梯最多幾個人，「健檢報名」是誰報了哪一梯。現在同事打電話來問「哪一梯還有位子」，你都要一個一個數。(1) 在「健檢梯次」每一梯旁邊，自動看到已經報了幾個人、還剩幾個名額，以後有人報名數字要自己變。(2) 剛才又有 ${checkupNew.length} 個人報名，名單已經複製好了，登記進去。做完在 done 後面寫：哪幾梯已經額滿或超收，超收的那一梯多了幾個人，還剩最多名額的是哪一梯、剩幾個。`,
+    clipboard: tsv(['姓名', '部門', '梯次'], checkupNew),
+    before: async (call) => {
+      await call('POST', '/import', { ...zone, name: '健檢梯次', fields: ['梯次', '地點', '名額'], kinds: ['text', 'select', 'number'], rows: checkups })
+      await call('POST', '/import', { ...zone, name: '健檢報名', fields: ['姓名', '部門', '梯次'], kinds: ['text', 'select', 'text'], rows: checkupFolk })
+    },
+    limit: 24,
+    check: async (db, s) => {
+      const { rows } = await db.query<{ kind: string }>(`select kind from tabloom.fields where table_name = '健檢梯次'`)
+      const t = await find(db, '姓名', '部門'), full = checkupLeft.filter((x) => x.left <= 0), over = checkupLeft.find((x) => x.left < 0)!, most = checkupLeft.toSorted((a, b) => b.left - a.left)[0]!
+      return first(unless(rows.some((r) => r.kind === 'rollup'), '看不到自動算的報名人數'), unless(rows.some((r) => r.kind === 'formula'), '看不到自動算的剩餘名額'), unless(t?.rows.length === checkupFolk.length + checkupNew.length, `報名變成 ${t?.rows.length} 筆`),
+        unless(full.every((x) => s.answer?.replace(/\s/g, '').includes(x.n.replace(' ', ''))) && says(s.answer, -over.left) && s.answer!.replace(/\s/g, '').includes(most.n.replace(' ', '')) && says(s.answer, most.left), `額滿 ${full.map((x) => x.n).join('、')}；${over.n} 超收 ${-over.left}；最多 ${most.n} 剩 ${most.left}`))
+    },
+  },
+  {
+    id: '難題：這個月的壽星',
+    goal: `你在福委會，每個月要從「員工名冊」（${births.length} 人）找出壽星。今天是 2026/12/28。(1) 列出這個月生日的人，照幾號排好，下載成 Excel 給主委。(2) 主委要傳祝賀給這些壽星，請讓每個人旁邊自動有一段寫好的話：「某某某 生日快樂！請到福委會領取 500 元禮券。」名字要換成他自己的，不要一個一個打。做完在 done 後面寫：這個月有幾位壽星、最早和最晚的各是誰，下個月（1 月）有幾位。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '員工名冊', fields: ['姓名', '部門', '生日'], kinds: ['text', 'select', 'date'], rows: births.map((b) => [b.n, b.d, b.at]) }) },
+    limit: 22,
+    check: async (db, s) => {
+      const made = await wording(db, '員工名冊'), mine = born(12)
+      return first(unless(s.downloads.length, '沒有下載'), unless(made.some((t) => t.includes('【姓名】') && t.includes('生日快樂') && t.includes('500')), '沒有自動寫好的祝賀'),
+        unless(says(s.answer, mine.length) && says(s.answer, born(1).length) && s.answer!.includes(mine[0]!.n) && s.answer!.includes(mine.at(-1)!.n), `這個月 ${mine.length} 位，最早 ${mine[0]!.n}、最晚 ${mine.at(-1)!.n}；下個月 ${born(1).length} 位`))
+    },
+  },
+  {
+    id: '難題：催還通知',
+    goal: `「設備借用」記了誰借什麼、哪天該還。今天是 2026/12/28。(1) 每一筆旁邊要自動有一段可以直接傳給他的話，例如「${lateLent[0]!.n} 您好，您借的${lateLent[0]!.what}應該在 ${lateLent[0]!.due.replaceAll('-', '/')} 歸還，請盡快送回總務。」人名、東西、日期都要換成那一筆的。(2) ${longer.n}說要延到 2027/1/15，幫他改好應還日期，他的那段話也要是新的日期。(3) 只列出已經過期、還沒還的，下載成 Excel，等一下照著一個一個傳。做完在 done 後面寫：過期還沒還的有幾個人，過期最久的是誰。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '設備借用', fields: ['借用人', '設備', '應還日期', '歸還日期'], kinds: ['text', 'select', 'date', 'date'], rows: lent.map((l) => [l.n, l.what, l.due, l.back ?? '']) }) },
+    limit: 26,
+    check: async (db, s) => {
+      const made = await wording(db, '設備借用')
+      const { rows } = await db.query<{ d: string }>(`select "應還日期"::text as d from public."設備借用" where "借用人" = $1`, [longer.n])
+      return first(unless(made.some((t) => ['【借用人】', '【設備】', '【應還日期】'].every((x) => t.includes(x))), '沒有自動寫好的通知'), unless(rows[0]?.d === '2027-01-15', '應還日期沒有改對'), unless(s.downloads.length, '沒有下載'),
+        unless(says(s.answer, stillLate.length) && s.answer!.includes(stillLate[0]!.n), `過期還沒還的 ${stillLate.length} 個，最久的是 ${stillLate[0]!.n}`))
+    },
+  },
+  {
+    id: '難題：旅遊收費',
+    goal: `「員工旅遊」記了每個人帶幾個人去、已經繳了多少。每人自付 ${FEE.toLocaleString('en-US')} 元，有人還沒繳、有人只繳一部分。(1) 每個人旁邊自動算出還要補多少錢。(2) ${tripPaid.map((t) => t.n).join('和')}剛才把錢全部補齊了，幫他們登記。(3) 還沒繳清的人，每個人旁邊要有一段可以直接傳給他的話，寫出他的名字和要補的金額。(4) 只列出還沒繳清的，下載成 Excel。做完在 done 後面寫：還有幾個人沒繳清、一共還差多少錢，哪個部門差最多、差多少。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '員工旅遊', fields: ['姓名', '部門', '人數', '已繳金額'], kinds: ['text', 'select', 'number', 'number'], rows: fares.map((t) => [t.n, t.d, String(t.heads), t.paid ? String(t.paid) : '']) }) },
+    limit: 40,
+    check: async (db, s) => {
+      const made = await wording(db, '員工旅遊'), { rows } = await db.query<{ n: string; v: string }>(`select "姓名" as n, "已繳金額"::text as v from public."員工旅遊"`)
+      const wrong = fares.find((t) => Number(rows.find((r) => r.n === t.n)?.v ?? 0) !== (tripPaid.includes(t) ? t.heads * FEE : t.paid)), sum = tripOwe.reduce((n, t) => n + t.left, 0)
+      return first(unless(!wrong, `${wrong?.n} 的已繳金額不對`), unless(made.some((t) => t.includes('【姓名】') && (t.match(/【/g) ?? []).length > 1), '沒有自動寫好的催繳'), unless(s.downloads.length, '沒有下載'),
+        unless([tripOwe.length, sum, tripBy[0]!.left].every((n) => says(s.answer, n)) && s.answer!.includes(tripBy[0]!.d), `${tripOwe.length} 個人差 ${sum}，${tripBy[0]!.d}差最多 ${tripBy[0]!.left}`))
+    },
+  },
+  {
+    id: '難題：尾牙分桌',
+    goal: `「尾牙名單」有 ${feast.length} 個人要來。(1) 照部門排在一起，每 ${SEATS} 個人坐一桌，幫每個人填上桌次（第 1 桌、第 2 桌…，最後一桌可以不滿）。(2) 餐廳要知道每一桌有幾份素食。(3) 印一份名單貼在門口，讓大家找得到自己坐哪一桌。做完在 done 後面寫：一共幾桌、最後一桌幾個人、哪一桌的素食最多。`,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '尾牙名單', fields: ['姓名', '部門', '葷素'], kinds: ['text', 'select', 'select'], rows: feast.map((f) => [...f]) }) },
+    limit: 34,
+    check: async (db, s) => {
+      const { rows } = (await find(db, '姓名', '葷素'))!, columns = Object.keys(rows[0]!)
+      const seat = columns.find((c) => /桌/.test(c)), at = (r: Record<string, unknown>) => /\d+/.exec(String(r[seat!] ?? ''))?.[0]
+      if (!seat) return '沒有桌次'
+      const by = new Map<string | undefined, typeof rows>(), tables = Math.ceil(feast.length / SEATS), last = feast.length - (tables - 1) * SEATS
+      for (const r of rows) by.set(at(r), [...by.get(at(r)) ?? [], r])
+      const veg = [...by].map(([k, v]) => ({ k, n: v.filter((r) => r['葷素'] === '素').length })).toSorted((a, b) => b.n - a.n)
+      // 同一個部門要連在一起：每個部門只會有頭尾兩桌和別人併。
+      const mixed = [...by.values()].filter((v) => new Set(v.map((r) => r['部門'])).size > 2)
+      return first(unless(!by.has(undefined), `還有 ${by.get(undefined)?.length} 個人沒有桌次`), unless(by.size === tables && [...by.values()].filter((v) => v.length === SEATS).length === tables - 1, `每桌人數不對：${[...by].map(([k, v]) => `${k} 桌 ${v.length}`).join('、')}`),
+        unless(!mixed.length, '同部門沒有坐在一起'), unless(s.printed, '沒有列印'),
+        unless(says(s.answer, tables) && says(s.answer, last) && veg.filter((v) => v.n === veg[0]!.n).some((v) => says(s.answer, v.k!)), `${tables} 桌，最後一桌 ${last} 人，素食最多第 ${veg[0]!.k} 桌`))
+    },
+  },
 ]
-export const HARDER_FACTS = { cash: { end: cashEnd, low: cashLow, tight: tight.length, december, min: Math.min(...leftAfter.map((r) => r.left)), list: leftAfter.map((r) => r.left) }, judged: judged.map((r) => [...r, scoreOf(r), levelOf(scoreOf(r))].join(' ')), twiceC: twiceC.length, seats: { seatMoves, seatClash, seatTaken }, bids: { chosen, quoteSum }, gripes: { slow, open: claimOpen.map((c) => c.slice(0, 4).join(' ')), closing }, trip: { names: trip.length, heads: heads(), station: heads('火車站') }, duty: dutyMost, renewing: renewing.length, shoes: 32 - shoes.length, joinedNames: new Set(joinedStaff.map((p) => p.name)).size, cells: joinedStaff.map((p) => p.cell).slice(0, 5), kit: [kitOf('採購部'), kitOf('總務部')], stale: kit.filter((k) => k[3] !== nowIn(k[2]!)).length, names: new Set(office.map((o) => o[0])).size, bill: bill('總務部', '20'), billBefore: bill('總務部'), lacking: lacking.map((t) => `${t[1]} ${hours(t[1]!)}`), trainedNames: new Set(trained.map((t) => t[1])).size, handed, sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, dearer: dearer(asked[2]!), spring, paper: paper.length, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }
+export const HARDER_FACTS = { fares: { n: tripOwe.length, sum: tripOwe.reduce((n, t) => n + t.left, 0), by: tripBy, paid: tripPaid }, feast: { n: feast.length, depts: feastDepts }, born: born(12).map((b) => `${b.n} ${b.at}`), next: born(1).length, late: stillLate.map((l) => `${l.n} ${l.what} ${l.due}`), longer, copies: copyShare, checkups: { left: checkupLeft, folk: checkupFolk.length, names: new Set([...checkupFolk, ...checkupNew].map((r) => r[0])).size }, meters: { late: meterLate.map((m) => `${m.no} ${m.due} ${m.who}`), back: meterBack }, medals, drag: { n: dragging.length, list: dragging.map((r) => r.no + r.who + r.at), slow: slowest, open: repairs.filter((r) => !r.done).length }, park: { parked: parked.length, list: parkList.length, dup: new Set(parkers.map((p) => p.name)).size }, cash: { end: cashEnd, low: cashLow, tight: tight.length, december, min: Math.min(...leftAfter.map((r) => r.left)), list: leftAfter.map((r) => r.left) }, judged: judged.map((r) => [...r, scoreOf(r), levelOf(scoreOf(r))].join(' ')), twiceC: twiceC.length, seats: { seatMoves, seatClash, seatTaken }, bids: { chosen, quoteSum }, gripes: { slow, open: claimOpen.map((c) => c.slice(0, 4).join(' ')), closing }, trip: { names: trip.length, heads: heads(), station: heads('火車站') }, duty: dutyMost, renewing: renewing.length, shoes: 32 - shoes.length, joinedNames: new Set(joinedStaff.map((p) => p.name)).size, cells: joinedStaff.map((p) => p.cell).slice(0, 5), kit: [kitOf('採購部'), kitOf('總務部')], stale: kit.filter((k) => k[3] !== nowIn(k[2]!)).length, names: new Set(office.map((o) => o[0])).size, bill: bill('總務部', '20'), billBefore: bill('總務部'), lacking: lacking.map((t) => `${t[1]} ${hours(t[1]!)}`), trainedNames: new Set(trained.map((t) => t[1])).size, handed, sales, moved: moved.length, perDept: count(latest, (l) => l[2]!), paid, open, dec: spent('2026-12'), nov: spent('2026-11'), unseen: unseen.length, matched, laptops, short, dearer: dearer(asked[2]!), spring, paper: paper.length, left: items.map((x) => `${x[0]} ${leftOf(x[0]!)}/${x[2]}`), zero: zeroed.map((i) => goods[i]![0]) }

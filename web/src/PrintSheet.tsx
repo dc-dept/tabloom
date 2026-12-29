@@ -2,23 +2,33 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { canGroup, type Arrangement, type Field, type Group, type RowPage, type Table } from '../../shared/types.ts'
 import { tint, usePaint } from './marks.ts'
+import { LOT_NAME } from './lots.ts'
 import { Dialog } from './ui.tsx'
 import { display, groupText, totalLabel, totalText } from './format.ts'
 
 /** 怎麼印：依哪一欄分開、每一組是不是換一張紙、要不要留簽名的空格。 */
-export interface PrintChoice { by: string; each: boolean; sign: boolean; /** 改依名稱排，不照畫面上的順序。 */ named: boolean }
+export interface PrintChoice { by: string; each: boolean; sign: boolean; /** 改依名稱排，不照畫面上的順序。 */ named: boolean; /** 畫面上只有每組的數字，紙上要每一筆。 */ whole: boolean }
 
-export function PrintDialog({ order, name, fields, items, by: now, onClose, onPrint }: { /** 目前怎麼排序；沒有排序時是空的。 */ order: string; /** 名稱那一欄。 */ name: string | null; fields: Field[]; items: number; by: string; onClose: () => void; onPrint: (choice: PrintChoice) => Promise<void> }) {
-  const [by, setBy] = useState(now)
+/** 只印「1」看不出是第幾桌，數字前面要有欄位名稱；名單數的是人。 */
+const headText = (field: Field, text: string) => (/^[\d.,]+$/.test(text) ? `${field.name} ${text}` : text)
+export const unitOf = (table: Table) => (/^(姓名|名字)$/.test(table.labelField ?? '') && /名單|名冊|報名|分組|分桌|旅遊|活動/.test(table.name) ? '人' : '筆')
+
+export function PrintDialog({ order, name, fields, items, total, folded, people, by: now, onClose, onPrint }: { /** 目前怎麼排序；沒有排序時是空的。 */ order: string; /** 名稱那一欄。 */ name: string | null; fields: Field[]; items: number; /** 一共幾筆；只看每組的數字時，和印出來的列數不同。 */ total: number; folded: boolean; /** 一筆是一個人的名單，多半要印出名字。 */ people: boolean; by: string; onClose: () => void; onPrint: (choice: PrintChoice) => Promise<void> }) {
+  // 編好桌次的名單，多半要照桌次分開貼。
+  const [by, setBy] = useState(now || (fields.find((f) => LOT_NAME.test(f.name) && canGroup(f.kind))?.name ?? ''))
   const [each, setEach] = useState(false)
   const [sign, setSign] = useState(false)
   const [named, setNamed] = useState(false)
+  const [whole, setWhole] = useState(folded && people)
   const [busy, setBusy] = useState(false)
   const groups = fields.filter((f) => canGroup(f.kind) && !f.primaryKey)
   return (
     <Dialog title="列印" onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); setBusy(true); void onPrint({ by, each: each && by !== '', sign, named }).finally(() => setBusy(false)) }}>
-        <p className="hint">印出現在看到的 {items.toLocaleString()} 筆，共 {fields.length} 欄。不想印的欄位，先用「隱藏欄位」拿掉。</p>
+      <form onSubmit={(e) => { e.preventDefault(); setBusy(true); void onPrint({ by, each: each && by !== '', sign, named, whole }).finally(() => setBusy(false)) }}>
+        {folded && by === now && <label>印什麼
+          <select value={String(whole)} onChange={(e) => setWhole(e.target.value === 'true')}><option value="false">只印每組的筆數與合計，沒有每一筆的內容</option><option value="true">每一筆都印出來</option></select>
+        </label>}
+        {folded && by === now && !whole ? null : <p className="hint">印出{folded ? ' ' : '現在看到的 '}{(folded ? total : items).toLocaleString()} 筆，共 {fields.length} 欄。不想印的欄位，先用「隱藏欄位」拿掉。</p>}
         <label>依哪一欄分開
           <select value={by} onChange={(e) => setBy(e.target.value)}>
             <option value="">不分開</option>
@@ -26,11 +36,11 @@ export function PrintDialog({ order, name, fields, items, by: now, onClose, onPr
           </select>
         </label>
         {by && <label className="toggle"><input type="checkbox" checked={each} onChange={(e) => setEach(e.target.checked)} />每個「{by}」印在新的一頁</label>}
-        {order && (name ? (
+        {name ? (!folded || whole || by !== now) && (
           <label>順序
-            <select value={String(named)} onChange={(e) => setNamed(e.target.value === 'true')}><option value="false">照畫面上的，依{order}</option><option value="true">依「{name}」排</option></select>
+            <select value={String(named)} onChange={(e) => setNamed(e.target.value === 'true')}><option value="false">照畫面上的{order && `，依${order}`}</option><option value="true">依「{name}」排</option></select>
           </label>
-        ) : <p className="hint">順序和畫面上一樣，依{order}。</p>)}
+        ) : order && <p className="hint">順序和畫面上一樣，依{order}。</p>}
         <label className="toggle"><input type="checkbox" checked={sign} onChange={(e) => setSign(e.target.checked)} />最後加一欄空白，讓人簽名</label>
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
@@ -59,7 +69,7 @@ export function PrintSheet({ table, title, note, fields: all, groupBy, page, arr
   }).filter(Boolean).join('，')
   const head = ({ path, label, count, totals }: Group) => {
     const field = groupBy[path.length - 1]
-    return field && <tr className="group"><th colSpan={fields.length + (sign ? 1 : 0)}>{path.length > 1 && '　'}{groupText(field, path.at(-1)!, label)}（{count.toLocaleString()} 筆{sums(totals) && `，${sums(totals)}`}）</th></tr>
+    return field && <tr className="group"><th colSpan={fields.length + (sign ? 1 : 0)}>{path.length > 1 && '　'}{headText(field, groupText(field, path.at(-1)!, label))}（{count.toLocaleString()} {unitOf(table)}{sums(totals) && `，${sums(totals)}`}）</th></tr>
   }
   let r = 0
   const paintRow = usePaint(table)

@@ -74,7 +74,8 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
       const merging = remove.length > 0 && !!change.update?.length
       const drop = async () => { if (remove.length) kept = await trash.remove(tx, cat, table, remove, owner) }
       if (merging) { await carry(); await drop() }
-      if (change.number) await assignNumbers(tx, cat, table, change.number, change.update?.map((u) => u.values) ?? [])
+      // 每個部門各編各的時，各自接著自己的最後一號。
+      for (const n of change.number ?? []) await assignNumbers(tx, cat, table, n, change.update?.map((u) => u.values).filter((v) => { const code = String(v[n.field] ?? ''); return code.startsWith(n.prefix) && /^\d+$/.test(code.slice(n.prefix.length)) }) ?? [])
       const { rows, undo, skipped } = await updateRows(tx, cat, table, change.update ?? [], log)
       if (merging && skipped) throw new UserError(CHANGED, 409)
       const restored = change.restore?.length ? await trash.restore(tx, cat, table, change.restore, owner) : []

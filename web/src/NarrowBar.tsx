@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { opNeedsValue, type Filter, type Narrowing, type Table, type ViewConfig } from '../../shared/types.ts'
+import { ANNUALS, opNeedsValue, type Filter, type Narrowing, type Table, type ViewConfig } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { fieldText, opLabel, personName, pickedCount, sortLabel } from './format.ts'
 
@@ -39,7 +39,7 @@ export function NarrowBar({ table, config: { match, filters, sorts }, search, to
             /* 剛改的那幾筆沒有條件可以改，整個都是拿掉。 */
             fixed ? <button key={text} className="picked" title="拿掉這個條件" onClick={() => onChange(filters.filter((_, i) => !at.includes(i)))}>{text} <span aria-hidden>✕</span></button> : <span key={text} className="picked"><button title="改這個條件" onClick={onEdit}>{text}</button><button title="拿掉這個條件" aria-label="拿掉這個條件" onClick={() => onChange(filters.filter((_, i) => !at.includes(i)))}>✕</button></span>
           ))}
-          {sorts[0] && <span className="hint">{sorts.map((s) => { const f = table.fields.find((x) => x.name === s.field); return f && `依「${f.name}」${sortLabel(f.kind, s.desc)}排` }).filter(Boolean).join('，再')}</span>}</p>
+          {sorts[0] && <span className="hint">{sorts.map((s) => { const f = table.fields.find((x) => x.name === s.field); return f && (filters.some((x) => x.field === f.name && x.op === 'during' && ANNUALS.includes(x.value!)) ? `依「${f.name}」是幾月幾號排` : `依「${f.name}」${sortLabel(f.kind, s.desc)}排`) }).filter(Boolean).join('，再')}</span>}</p>
       )}
       {options.length > 0 && <p className="hint">{narrowed && `還有 ${total.toLocaleString()} 筆。`}知道下面哪一項，按一下就少很多：</p>}
       {options.map(({ field, kinds, choices }) => {
@@ -73,6 +73,7 @@ export function NarrowBar({ table, config: { match, filters, sorts }, search, to
         return [{ text: `${f.field}：${whole || `${from} 到 ${to}`}`, at: [i, j] }]
       }
       const value = field.kind === 'person' && f.value ? personName(field, f.value) : f.value
+      if (f.op === 'during' && ANNUALS.includes(f.value!)) return [{ text: `${f.field}在${f.value!.replace('（每年）', '')}（不管哪一年）`, at: [i] }]
       if (f.op === 'oneOf' && field.kind === 'select') return [{ text: `${f.field}：${f.value!.split('、').join(' 或 ')}`, at: [i] }]
       return [{ text: f.op === 'is' ? `${f.field}：${value}` : `${f.field}${field.kind === 'checkbox' ? '：' : ' '}${f.op === 'isTrue' ? '是' : f.op === 'isFalse' ? '否' : opLabel(f.op, field.kind)}${opNeedsValue(f.op) ? ` ${value}` : ''}`, at: [i] }]
     })

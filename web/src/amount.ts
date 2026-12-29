@@ -26,6 +26,14 @@ export function amountOf(table: Table, tables: Table[]): Amount | null {
 const LIMIT = /預算|額度|上限|配額|名額|應[收付]|可用/, USED = /[已花]|支出|使用|請款|核銷/
 export const LEFT_NAME = /^(還?剩|餘)|[剩餘](下|餘|額|多少)?$/
 
+/** 名額、上限這種，減掉已經來了幾筆，就是還能收幾個。 */
+export const seatsIn = (table: Table) => table.fields.find((f) => f.kind === 'number' && !isBorrowed(f) && !f.formula && /名額|上限|容納|可坐|床位|配額/.test(f.name))
+/** 名稱在問還剩幾個，不是有幾個。 */
+export const ROOM_NAME = /剩|空位|缺額|餘額|還可以|還能/
+
+/** 還剩幾個位子的欄位，0 就是不能再收了。 */
+export const isRoom = (f: Field) => f.kind === 'number' && !!f.formula && ROOM_NAME.test(f.name) && /名額|位|床|缺額/.test(f.name)
+
 /** 有預算，也有已經花掉的合計，卻還看不到剩多少。 */
 export function leftOver(table: Table): Amount | null {
   if (!table.can.alter || table.fields.some((f) => f.kind === 'number' && LEFT_NAME.test(f.name))) return null

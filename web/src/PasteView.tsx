@@ -3,9 +3,9 @@ import { columnOf, useSamples } from './samples.ts'
 import { fieldNames, kindsForNew, normalizeCell } from '../../shared/csv.ts'
 import { fillIn, GOOD_FIT, planRow, readPasted, type Choice, type Plan, type RowState } from '../../shared/match.ts'
 import { explainColumn, type Guess, type Note } from '../../shared/tidy.ts'
-import { canMatch, splitMulti, type CompareResult, type Condition, type DatabaseContents, type EditableKind, type Field, type Member, type Row, type Table, type TableMatch } from '../../shared/types.ts'
+import { canMatch, isBorrowed, splitMulti, type CompareResult, type Condition, type DatabaseContents, type EditableKind, type Field, type Member, type Row, type Table, type TableMatch } from '../../shared/types.ts'
 import { widen } from './widen.ts'
-import { useApi } from './api.ts'
+import { clock, useApi } from './api.ts'
 import { NewNamesNote } from './Advice.tsx'
 import { Audience } from './Audience.tsx'
 import { useAction } from './dialogs.tsx'
@@ -14,7 +14,8 @@ import { arrive, recordFor } from './history.ts'
 import { useDoubts } from './Doubts.tsx'
 import { ReadNotes } from './ReadNotes.tsx'
 import { canTally, useTally } from './Tally.tsx'
-import { MEASURED } from './names.ts'
+import { DONE, MEASURED } from './names.ts'
+import { assign, byKind, codeAt, codeFor, isSerialName, numberedOf, used as usedUp } from './serial.ts'
 import { copyToClipboard } from './ui.tsx'
 import { used } from './usage.ts'
 
@@ -74,7 +75,10 @@ export function PasteView({ db, manager, contents, from, example = false, check 
     const timer = setTimeout(() => {
       api.match(rows, head, abort.signal).then((found) => {
         // 分數差不多時，優先放進剛才在看的表。
-        const score = (t: TableMatch) => t.score + (t.table === from ? 0.05 : 0)
+        const near = (t: TableMatch) => t.score + (t.table === from ? 0.05 : 0)
+        // 貼報名表時，梯次那張表只對得上一欄，報名那張三欄都放得進去：放得下比較多欄的先。
+        const holds = (a: TableMatch, b: TableMatch) => a.map.every((f, i) => !f || b.map[i]) && b.map.some((f, i) => f && !a.map[i])
+        const score = (t: TableMatch) => Math.min(near(t), ...found.tables.filter((u) => u.score >= GOOD_FIT && holds(t, u)).map((u) => near(u) - 0.01))
         const tables = found.tables.toSorted((a, b) => score(b) - score(a))
         const best = tables.find((t) => t.score >= GOOD_FIT && writable(contents.tables.find((x) => x.name === t.table)!))
         setData({ head: found.headed ? rows[0]! : null, rows: found.headed ? rows.slice(1) : rows, tables })
@@ -315,18 +319,36 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
     if (extra.some((l) => l.length)) await reload()
     for (const l of result.linked) recordFor(db, l.table, { remove: l.ids })
     const removed = drop && gone.length ? await api.change(table.name, { remove: gone.map((r) => r.id!) }) : null
-    const undo = removed?.undo ? { ...result.undo, restore: removed.undo.restore } : result.undo
-    arrive(db, table.name, undo, [added && `新增了 ${added.toLocaleString()} 筆`, changed && `修改了 ${changed.toLocaleString()} 筆${edited.length ? `（${edited.join('；')}）` : ''}`,
-      removed && `刪除了 ${gone.length.toLocaleString()} 筆`, result.skipped && `${result.skipped.toLocaleString()} 筆剛被別人改過，沒有動`,
+    if (marking && !state!.options!.includes(marking)) await api.changeField(table.name, state!.name, { options: [...state!.options!.map((o) => ({ name: o, was: o })), { name: marking }] }).then(reload)
+    const noted = marking ? await api.change(table.name, { update: gone.map((r) => ({ id: r.id!, values: { [state!.name]: marking }, expect: { [state!.name]: r.values[state!.name] ?? null } })) }) : null
+    // 新增的已經寫進去了，才知道是哪幾筆；復原時會整筆拿掉，不用另外記。
+    const news: Row[] = []
+    while (added > news.length && (codes && numbering || usual && asUsual)) {
+      const { rows } = await api.query(table.name, { match: 'all', filters: [{ field: table.primaryKey!, op: 'oneOf', value: result.undo!.remove!.join('、') }], sorts: [{ field: table.primaryKey!, desc: false }], search: '', offset: news.length, limit: 500 })
+      if (!rows.length) break
+      news.push(...rows)
+    }
+    const coding = codes && numbering && news.length ? assign(codes, news) : null
+    const codedRows = coding?.codes.length ? (await api.change(table.name, coding.change)).rows : []
+    if (usual && asUsual && news.length) await api.change(table.name, { update: news.map((r) => ({ id: r.id!, values: { [usual.field]: usual.value } })) })
+    const undo = removed?.undo ? { ...result.undo, restore: removed.undo.restore } : noted?.undo ? { ...result.undo, update: [...result.undo?.update ?? [], ...noted.undo.update ?? []] } : result.undo
+    arrive(db, table.name, undo, [added && `新增了 ${added.toLocaleString()} 筆${codedRows.length ? `（${codedRows.slice(0, 5).map((r) => `${r.id && coding!.codes.find((c) => c.row.id === r.id) ? nameOf(r) : ''} ${String(r.values[codes!.field])}`).join('、')}${codedRows.length > 5 ? '…' : ''}）` : ''}`, changed && `修改了 ${changed.toLocaleString()} 筆${edited.length ? `（${edited.join('；')}）` : ''}`,
+      removed && `刪除了 ${gone.length.toLocaleString()} 筆`, noted && `不在名單上的 ${gone.length.toLocaleString()} 筆改成「${marking}」`, result.skipped && `${result.skipped.toLocaleString()} 筆剛被別人改過，沒有動`,
       left.length && `沒有放進來的：${left.slice(0, 5).join('、')}${left.length > 5 ? ` 等 ${left.length} 筆` : ''}`,
-      counting && gone.length > 0 && !drop && `表裡還有 ${gone.length.toLocaleString()} 筆不在這份名單上：${nameGone(5)}`,
+      (counting || made.length > 0) && gone.length > 0 && !drop && !noted && `表裡還有 ${gone.length.toLocaleString()} 筆不在這份名單上：${nameGone(5)}`,
       ...result.linked.map((l) => `也在「${l.table}」加了 ${l.ids.length.toLocaleString()} 筆`)].filter(Boolean).join('，'), made)
     await onDone(table.name, false)
   }, () => {})
 
+  /** 說新的這幾筆是誰；號碼自己就是名稱時，用名單上拿來比對的那一欄。 */
+  const nameOf = (r: Row) => { const by = ready?.key[0]; return by && table.labelField && isSerialName(table.labelField) ? display(table.fields.find((f) => f.name === by)!, r) : rowTitle(table, r) }
+
   // 名單上少了誰：整份名單才看得出來，只貼幾筆時不問。
   const [current, setCurrent] = useState<Row[] | null>(null), changing = asGiven.some((p) => p.state === 'update')
-  const [drop, setDrop] = useState(false)
+  /** 不在名單上的怎麼辦：不動、把狀態改成別的（例如不續）、刪除。 */
+  const [absence, setAbsence] = useState<'keep' | 'mark' | 'drop'>('keep'), [mark, setMark] = useState('')
+  const [numbering, setNumbering] = useState(true), [asUsual, setAsUsual] = useState(true)
+  const drop = absence === 'drop', state = table.can.update ? table.fields.find((f) => f.kind === 'select' && !f.readonly && /狀態|狀況/.test(f.name)) : undefined
   // 沒數到、沒抄到的不等於不要了，不問要不要刪除。
   const counting = !!data.head?.some((h) => MEASURED.test(h))
   const [big, setBig] = useState(false)
@@ -336,7 +358,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   const matched = ready ? ready.rows.filter((r) => r.exact && r.matches.length).length : 0
   // 還有別的內容（新的座位、數到幾個）就是要更新，不只是點名。
   const bare = tallies && fields.length === 1 && !map.some((m, i) => m === null && cells.some((r) => r[i])) && matched * 2 >= picked.length && picked.length >= 3
-  const whole = !!ready?.key.length && (bare || (check && tallies) || cells.length >= 5 && (removable || tallies))
+  const whole = !!ready?.key.length && (bare || (check && tallies) || cells.length >= 5 && (removable || state || tallies))
   const [mode, setMode] = useState<'tally' | 'write' | null>(check ? 'tally' : null)
   useEffect(() => {
     if (!(whole || changing) || current) return
@@ -353,8 +375,10 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
     return () => abort.abort()
   }, [api, table.name, whole || changing, current])
   const listed = new Set(ready?.rows.flatMap((r, i) => [plans[i]!.target?.id, ...r.matches.map((m) => m.id)]))
-  const absent = whole && removable && current ? current.filter((r) => !listed.has(r.id)) : []
+  const absent = whole && (removable || state) && current ? current.filter((r) => !listed.has(r.id)) : []
   const gone = current && absent.length * 2 < current.length ? absent : []
+
+  const marking = absence === 'mark' && gone.length > 0 ? mark.trim() : ''
 
   // 每一筆本來都不同的欄位（座位、財產編號），寫進去會不會和別人一樣。
   const alone = fields.map((f) => {
@@ -399,6 +423,8 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   /** 貼的內容沒有寫、每一筆都一樣的，例如狀態都是「進行中」；記下補在第幾欄。 */
   const [constant, setConstant] = useState<{ name: string; at: number }[]>([])
   const fixable = ready && plans.length > 0 && plans.every((p) => p.state === 'add' || p.state === 'skip') ? table.fields.filter((f) => f.kind === 'select' && !f.readonly && f.options!.length > 1 && (constant.some((s) => s.name === f.name) || !map.includes(f.name))).slice(0, 3) : []
+  /** 名單上每一筆都要一樣的，例如有效期限都改成明年底。 */
+  const common = ready && plans.length > 1 ? table.fields.filter((f) => !f.readonly && !isBorrowed(f) && ['select', 'date', 'text'].includes(f.kind) && !fixable.includes(f) && f.name !== table.labelField && !isSerialName(f.name) && (constant.some((s) => s.name === f.name) || !map.includes(f.name))) : []
   const fill = (f: Field, value: string) => {
     const at = constant.find((s) => s.name === f.name)?.at
     if (at !== undefined) return setCells(cells.map((r) => r.with(at, value)))
@@ -407,6 +433,8 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
     setMap([...map, f.name])
   }
   const [made, setMade] = useState<string[]>([])
+  /** 加好欄位後接著寫入；有要先看過的就停下來。 */
+  const [going, setGoing] = useState<'soon' | 'look' | null>(null)
   const adding = useAction(async () => {
     const next = [...map]
     const { names } = await widen(api, table, addable.map((i) => ({ name: titleOf(i), cells: cells.map((r) => r[i]!) })))
@@ -414,6 +442,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
     await reload()
     setMap(next)
     setMade(addable.map(titleOf))
+    setGoing('soon')
   }, () => {})
   const rules = table.rules.flatMap((r) => (r.kind === 'unique' && r.fields.length > 1 && r.fields.every((n) => map.includes(n)) ? [r.fields] : []))
   const keys = [...rules, ...fields.filter((f) => canMatch(f) && f.kind !== 'longtext').map((f) => [f.name])]
@@ -422,11 +451,32 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   /** 只有一個可能的，可以一次回答。 */
   const alike = plans.flatMap((p, i) => (p.state === 'ask' && ready!.rows[i]!.matches.length === 1 ? [i] : []))
   const answer = (to: (i: number) => Choice) => setChoices({ ...choices, ...Object.fromEntries(alike.map((i) => [i, to(i)])) })
-  const go = [count('add') && `新增 ${count('add').toLocaleString()} 筆`, count('update') && `修改 ${count('update').toLocaleString()} 筆`, drop && gone.length > 0 && `刪除 ${gone.length.toLocaleString()} 筆`].filter(Boolean).join('、')
+  const go = [count('add') && `新增 ${count('add').toLocaleString()} 筆`, count('update') && `修改 ${count('update').toLocaleString()} 筆`, drop && gone.length > 0 && `刪除 ${gone.length.toLocaleString()} 筆`, marking && `${gone.length.toLocaleString()} 筆改成「${marking}」`].filter(Boolean).join('、')
   const touching = (c: number) => plans.filter((p) => p.state === 'update' && p.changes.includes(c))
   const edited = fields.flatMap((f, c) => { const rows = touching(c); return rows.length ? [`「${f.name}」${rows.length.toLocaleString()} 筆${rows.length <= 5 ? `：${rows.map((p) => rowTitle(table, p.target!)).join('、')}` : ''}`] : [] })
   /** 最怕的是原本的內容被蓋掉，所以和補上空白的分開說。 */
   const over = fields.flatMap((f, c) => { const rows = asGiven.filter((p) => p.changes.includes(c) && covers(p, c)); return rows.length ? [{ name: f.name, rows }] : [] })
+  // 會蓋掉原本的那幾欄，按之前就列在上面了，不用再停一次。
+  /** 新增的還沒有證號、單號：先說會編到幾號，才不會以為漏了。 */
+  const coded = count('add') > 0 && current ? table.fields.find((f) => f.kind === 'text' && !f.readonly && !f.primaryKey && !map.includes(f.name) && isSerialName(f.name)) : undefined
+  const codes = coded && !table.limit ? numberedOf(current!.toReversed().filter((r) => r.values[coded.name]), coded.name, table.fields, clock().today) : null
+  /** 原本幾乎都是同一種狀態時，新增的多半也是；已經結束的那種不算。 */
+  const usual = state && !map.includes(state.name) && current && current.length >= 5 && count('add') ? [...byKind(current, (r) => String(r.values[state.name] ?? ''))].filter(([v, l]) => v && !DONE.test(v) && l.length >= current.length * 0.9).map(([value]) => ({ field: state.name, value }))[0] : undefined
+  /** 還沒寫入就說得出每一位新的會是幾號；照連結分開編的，寫進去才知道。 */
+  const coming = !codes || codes.by && table.fields.find((f) => f.name === codes.by)!.kind === 'link' ? [] : (() => {
+    let now = codes
+    return plans.flatMap((p, i) => {
+      if (p.state !== 'add') return []
+      const values = Object.fromEntries(fields.map((f, c) => [f.name, picked[i]![c]!])), code = codeFor(now, values)
+      now = usedUp(now, values)
+      return code ? [`${values[ready!.key[0] ?? ''] ?? ''} ${codeAt(code)}`.trim()] : []
+    })
+  })()
+  const calm = !asking && !wrong && !odd.length && !clashes.length && !newOptions.some((l) => l.length) && !ready?.newNames.length
+  useEffect(() => {
+    if (going !== 'soon' || !ready || addable.length || busy || adding.busy || ((whole || changing) && !current && !big)) return
+    if (calm && go) { setGoing(null); void run() } else setGoing('look')
+  })
   const filling = fields.flatMap((f, c) => { const n = touching(c).filter((p) => !covers(p, c)).length; return n ? [`「${f.name}」${n.toLocaleString()} 筆`] : [] })
   const same = plans.filter((p) => p.state === 'same').length
   const moving = only ?? (plans.length > 10 && same * 2 > plans.length && same < plans.length)
@@ -489,6 +539,17 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
             {fixable.map((f) => <label key={f.name}>「{f.name}」都填 <select value={cells[0]?.[constant.find((s) => s.name === f.name)?.at ?? -1] ?? ''} onChange={(e) => fill(f, e.target.value)}><option value="">先空著</option>{f.options!.map((o) => <option key={o}>{o}</option>)}</select></label>)}
           </div>
         )}
+        {common.length > 0 && (
+          <div className="unmatched">
+            {common.filter((f) => constant.some((s) => s.name === f.name)).map((f) => {
+              const value = cells[0]?.[constant.find((s) => s.name === f.name)!.at] ?? ''
+              return <label key={f.name}>這 {plans.length.toLocaleString()} 筆的「{f.name}」都填 {f.kind === 'select'
+                ? <select value={value} onChange={(e) => fill(f, e.target.value)}><option value="">先空著</option>{f.options!.map((o) => <option key={o}>{o}</option>)}</select>
+                : <input type={f.kind === 'date' ? 'date' : 'text'} value={value} onChange={(e) => fill(f, e.target.value)} />}</label>
+            })}
+            {common.some((f) => !constant.some((s) => s.name === f.name)) && <label>名單上每一筆都要改成一樣的{common.some((f) => f.kind === 'date') && `，例如「${common.find((f) => f.kind === 'date')!.name}」`} <select value="" onChange={(e) => { const f = common.find((x) => x.name === e.target.value); if (f) fill(f, '') }}><option value="">{constant.length ? '再選一欄…' : '選一欄…'}</option>{common.filter((f) => !constant.some((s) => s.name === f.name)).map((f) => <option key={f.name}>{f.name}</option>)}</select></label>}
+          </div>
+        )}
         {made.length > 0 && <p className="hint" role="status">已經在「{table.name}」新增{made.map((n) => `「${n}」`).join('、')}欄位，現在取消也會留著。</p>}
         {adding.error && <p className="error" role="alert">{adding.error}</p>}
         {ready && !key && !ready.key.length && <p className="notice warn" role="status">看不出用哪一欄判斷是不是同一筆，所以會全部新增。要比對的話，請按「調整」選一欄。</p>}
@@ -501,8 +562,26 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
         {wrong > 0 && <p className="notice warn" role="status"><strong>有 {wrong.toLocaleString()} 格和欄位類型不符</strong>，不會寫入。可以直接在下面改。</p>}
         {(failed || error) && <p className="error" role="alert">{failed || error}</p>}
         {gone.length > 0 && (
-          <label className="notice toggle">{!counting && <input type="checkbox" checked={drop} onChange={(e) => setDrop(e.target.checked)} />}
-            <span>表裡有 <strong>{gone.length.toLocaleString()} 筆不在這份名單上</strong>：{nameGone(8)}。{counting ? '會先空著，不會動到。' : '勾選就一起刪除，刪除後可以復原。'}</span></label>
+          <div className="notice sides" role="radiogroup" aria-label="不在名單上的">
+            <span>表裡有 <strong>{gone.length.toLocaleString()} 筆不在這份名單上</strong>：{nameGone(8)}。{counting && '會先空著，不會動到。'}</span>
+            {!counting && (
+              <div>
+                <label className="toggle"><input type="radio" checked={absence === 'keep'} onChange={() => setAbsence('keep')} />先不動</label>
+                {state && <label className="toggle"><input type="radio" checked={absence === 'mark'} onChange={() => setAbsence('mark')} />「{state.name}」改成</label>}
+                {state && absence === 'mark' && <><input autoFocus aria-label={`不在名單上的「${state.name}」改成`} list="absent-state" placeholder="例如 停用" value={mark} onChange={(e) => setMark(e.target.value)} /><datalist id="absent-state">{state.options!.map((o) => <option key={o} value={o} />)}</datalist></>}
+                {removable && <label className="toggle"><input type="radio" checked={drop} onChange={() => setAbsence('drop')} />一起刪除（可以復原）</label>}
+              </div>
+            )}
+          </div>
+        )}
+        {count('add') > 0 && (codes || usual) && (
+          <div className="notice sides" role="group" aria-label="新增的順便填好">
+            <span>新增的 {count('add').toLocaleString()} 筆，順便填好：</span>
+            <div>
+              {codes && <label className="toggle"><input type="checkbox" checked={numbering} onChange={(e) => setNumbering(e.target.checked)} />{codes.by ? `照「${codes.by}」` : ''}接著編「{codes.field}」（{(coming.length ? coming : Object.values(codes.codes).map((c) => codeAt(c))).slice(0, 5).join('、')}{coming.length > 5 || !coming.length ? '…' : ''}）</label>}
+              {usual && <label className="toggle"><input type="checkbox" checked={asUsual} onChange={(e) => setAsUsual(e.target.checked)} />「{usual.field}」填「{usual.value}」，和原本的一樣</label>}
+            </div>
+          </div>
         )}
         {over.length > 0 && (
           <div className="sides" role="group" aria-label="兩邊不一樣的">
@@ -553,9 +632,9 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
         {shown.length < visible.length && <button className="link" onClick={() => setAll(true)}>再顯示其他 {(visible.length - shown.length).toLocaleString()} 筆</button>}
         {!ready && !failed && fields.length > 0 && <p className="hint">比對中…</p>}
       </div>
-      <Foot onClose={onClose} message={!ready ? '' : check && !tallies ? '' : addable.length ? <><strong>{addable.map((i) => `「${titleOf(i)}」`).join('、')}在這張表還沒有地方放。</strong>{asking > 0 && <> 還有 {asking.toLocaleString()} 筆要你決定。</>}</> : asking ? `還有 ${asking.toLocaleString()} 筆要你決定。` : go ? '空白的格子不會蓋掉原本的內容。寫入後可以整批復原。' : ''}>
+      <Foot onClose={onClose} message={!ready ? '' : check && !tallies ? '' : addable.length ? <><strong>{addable.map((i) => `「${titleOf(i)}」`).join('、')}在這張表還沒有地方放。</strong>{asking > 0 && <> 還有 {asking.toLocaleString()} 筆要你決定。</>}</> : asking ? `還有 ${asking.toLocaleString()} 筆要你決定。` : going === 'look' && go ? <strong>欄位加好了，內容還沒寫入。看過上面這幾項，再按「{go}」。</strong> : go ? '空白的格子不會蓋掉原本的內容。寫入後可以整批復原。' : ''}>
         {/* 沒看到上面的說明就按下去，這一欄會整個漏掉，所以在按鈕旁邊讓人選。 */}
-        {addable.length > 0 && <button className="primary" disabled={adding.busy || busy} onClick={adding.run}>在表格新增{addable.map((i) => `「${titleOf(i)}」`).join('、')}欄位</button>}
+        {addable.length > 0 && <button className="primary" disabled={adding.busy || busy} onClick={adding.run}>新增{addable.map((i) => `「${titleOf(i)}」`).join('、')}欄位並寫入</button>}
         {ready && !(addable.length && !count('update') && odd.length === count('add')) && <button className={addable.length || (check && count('add') > 0) ? undefined : 'primary'} disabled={busy || adding.busy || asking > 0 || !go} onClick={run}>{busy ? '寫入中…' : go && addable.length ? `不要${addable.map((i) => `「${titleOf(i)}」`).join('、')}，${go}` : go || (asking ? '寫入' : '沒有要寫入的內容')}</button>}
       </Foot>
     </>

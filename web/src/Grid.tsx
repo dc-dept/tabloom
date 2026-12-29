@@ -4,14 +4,16 @@ import { canReplace } from './ReplaceDialog.tsx'
 import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { CODE_NAME, parseCsv, toTsv } from '../../shared/csv.ts'
+import { isRoom } from './amount.ts'
 import { canBeUnique, canGroup, isBorrowed, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, canSplitBy, canConnect, type Totals } from '../../shared/types.ts'
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { canSpread, nextColumns, restOfYear, restText } from '../../shared/spread.ts'
 import { canDress, copyText, dressLabel, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
-import { RETURN, STARTS } from './names.ts'
+import { RETURN, settledBy, STARTS } from './names.ts'
+import { unitOf } from './PrintSheet.tsx'
 import { clock } from './api.ts'
 import { track } from './track.ts'
-import { Chip, Found, isComposing, MenuItem, OpenLink } from './ui.tsx'
+import { Chip, copyToClipboard, Found, isComposing, MenuItem, OpenLink } from './ui.tsx'
 import { linkTo } from './place.ts'
 import { LinkedTables, ValueInput } from './ValueInput.tsx'
 
@@ -50,6 +52,8 @@ interface Props {
   onCheckAll: (() => void) | null
   /** row 是 undefined 時新增一筆。 */
   onSave: (row: Row | undefined, field: Field, value: CellValue, label?: string | null) => void
+  /** 把還差的補進已繳的那一欄。 */
+  onSettle: (row: Row) => void
   onClear: (rows: Row[], fields: Field[]) => void
   onPaste: (row: number, column: number, cells: string[][]) => void
   /** 貼上時對不到、還沒放進來的內容，依「編號\n欄位」。 */
@@ -109,12 +113,13 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onClear, onPaste, unplaced, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onDeleteField, onSort, onReplace, onPart, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
+export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onSettle, onClear, onPaste, unplaced, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onDeleteField, onSort, onReplace, onPart, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
   const { rows } = page
   const { db, tables } = useContext(LinkedTables)
   /** 挑好的那一筆可以直接打開；看不到的表格不行。 */
   const jumpOf = (f: Field, row: Row) => (f.kind === 'link' && row.values[f.name] && !isBorrowed(f) && tables.some((t) => t.name === f.linkTable && t.primaryKey) ? linkTo(db, f.linkTable!, String(row.values[f.name])) : undefined)
   const paintRow = usePaint(table)
+  const settled = settledBy(table.fields)
   const [sel, setSel] = useState<Pos | null>(null)
   // 選取範圍的另一個角；沒有範圍時和 sel 相同。
   const [anchor, setAnchor] = useState<Pos | null>(null)
@@ -208,7 +213,9 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
     // 加了下個月，最想看的是旁邊的合計有沒有跟著變，一起捲進來。
     const after = target.cell && all.length === 1 && fields[fields.indexOf(target) + 1]
     if (after) grid.current!.querySelector(`th[data-field="${CSS.escape(after.name)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    head.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    // 本來就看得到的話不要捲，不然左邊的欄位會被蓋住，以為不見了。
+    const box = grid.current!.getBoundingClientRect(), at = head.getBoundingClientRect()
+    if (at.right > box.right || at.left < box.left) head.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     head.setAttribute('data-pointed', '')
     setTimeout(() => head.removeAttribute('data-pointed'), 4000)
   }, [table.name, fields])
@@ -393,10 +400,10 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
     bare.current = new Set(table.fields.filter((f) => ['text', 'longtext'].includes(f.kind) && rows.every((r) => !r.values[f.name])).map((f) => f.name))
   }
   const [resizing, setResizing] = useState<{ name: string; width: number } | null>(null)
-  const naturalOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? (f.kind === 'text' && (CODE_NAME.test(f.name) || SHORT.test(f.name)) ? 130 : bare.current.has(f.name) ? Math.max(120, wide(f.name) * 15 + 72) : f.kind === 'select' ? tagWidth(f) : f.kind === 'number' ? Math.max(112, Math.min(150, wide(f.name) * 15 + 72)) : WIDTH[f.kind] ?? 168) + (due.has(f.name) ? 76 : 0) + (f.look?.style === 'weekday' ? 28 : 0))
+  const naturalOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? (settled?.owe === f ? 170 : f.formula?.text ? Math.max(220, Math.min(560, (longest.current.of.get(f.name) ?? 0) * (longest.current.of.get(f.name)! > 24 ? 7 : 15) + 90)) : f.kind === 'text' && (CODE_NAME.test(f.name) || SHORT.test(f.name)) ? 130 : bare.current.has(f.name) ? Math.max(120, wide(f.name) * 15 + 72) : f.kind === 'select' ? tagWidth(f) : f.kind === 'number' ? Math.max(112, Math.min(150, wide(f.name) * 15 + 72)) : WIDTH[f.kind] ?? 168) + (due.has(f.name) ? 76 : 0) + (f.look?.style === 'weekday' ? 28 : 0))
   // 只差一點就放得下時，把多留的空白收起來，最右邊的金額不用捲動就看得到。內容不會因此被截掉。
   const longest = useRef<{ key: string; of: Map<string, number> }>({ key: '', of: new Map() })
-  const key = JSON.stringify([table.name, offset, fields.map((f) => f.name), rows.length > 0])
+  const key = JSON.stringify([table.name, offset, fields.map((f) => f.name), rows.length > 0, fields.some((f) => rows[0]?.values[f.name] === undefined)])
   if (longest.current.key !== key) longest.current = { key, of: new Map(fields.map((f) => [f.name, rows.slice(0, 200).reduce((n, r) => Math.max(n, wide(String(r.values[f.name] ?? ''))), 0)])) }
   const tightOf = (f: Field) => {
     const natural = naturalOf(f), said = longest.current.of.get(f.name) ?? 0
@@ -488,7 +495,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
           <button className="group-label" aria-expanded={open} title={open ? '收合' : '展開，看這一組的資料'} onClick={() => onToggleGroup(path)}>
             <span className="fold" aria-hidden>{open ? '▾' : '▸'}</span>
             {key !== null && (field.kind === 'select' || field.kind === 'person') ? <Chip field={field} value={key} /> : <span className={key === null ? 'hint' : 'ellipsis'}>{text}</span>}
-            <span className="hint">{count.toLocaleString()} 筆</span>
+            <span className="hint">{count.toLocaleString()} {unitOf(table)}</span>
           </button>
         </td>
         {totalCells(totals, 1)}
@@ -573,8 +580,10 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
               </div>
             ) : (
               <>
+                {row && f.formula?.text && !!row.values[f.name] && <CopyText text={String(row.values[f.name])} />}
                 {row ? <Cell field={f} row={row} terms={terms} due={due.has(f.name)} mark={painted && cellPaint(f, row, painted).chip} /> : c === 0 && !selected && <span className="hint new-hint">＋ 在這裡打字新增，按 Tab 填下一格</span>}
                 {row?.id && unplaced?.has(`${row.id}\n${f.name}`) && <span className="unplaced" title="名單裡還沒有，所以沒有貼上">{unplaced.get(`${row.id}\n${f.name}`)}？</span>}
+                {row?.id && settled?.owe === f && canEdit && !settled.paid.readonly && Number(row.values[f.name]) > 0 && <button type="button" className="link copy-text" tabIndex={-1} title={`把差的補進「${settled.paid.name}」`} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onSettle(row) }}>登記繳清</button>}
                 {row && jumpOf(f, row) && <Jump to={jumpOf(f, row)!} name={display(f, row)} />}
                 {row && editable && back && f === back.end && !row.values[f.name] && row.values[back.start.name] && String(row.values[back.start.name]) <= clock().today && <button type="button" className="link" tabIndex={-1} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onSave(row, f, clock().today) }}>{/歸還/.test(f.name) ? '今天歸還' : '今天'}</button>}
                 {editable && PICKED.includes(f.kind) && <span className="arrow" aria-label="挑選">▾</span>}
@@ -658,7 +667,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
             {[false, true].map((desc) => <Fragment key={String(desc)}>{item(`${sortLabel(f.kind, desc)}排序`, () => onSort(f, desc))}</Fragment>)}
             {item('篩選這一欄', onFilter)}
             {canGroup(f.kind) && item('依這一欄分組', onGroup)}
-            {onChangeAll && !f.readonly && !f.primaryKey && f.kind !== 'other' && item(['number', 'date'].includes(f.kind) ? '這一欄一起修改、加減' : '這一欄一起修改', onChangeAll)}
+            {onChangeAll && !f.readonly && !f.primaryKey && f.kind !== 'other' && item(f.kind === 'number' ? '這一欄一起修改、加減、編號' : f.kind === 'date' ? '這一欄一起修改、加減' : f.kind === 'text' ? '這一欄一起修改、編號' : '這一欄一起修改', onChangeAll)}
             {onReplace && canReplace(f) && item('尋找與取代', onReplace)}
             {onPart && canPart(f) && item('拆成好幾欄', onPart)}
             {gains.filter((g) => g.field === f.name && g.action.type !== 'group' && g.action.type !== 'rules').map((g) => <Fragment key={g.text}>{item(g.text, () => onGain(g))}</Fragment>)}
@@ -715,8 +724,16 @@ function RowMenu({ x, y, onClose, children }: { x: number; y: number; onClose: (
 const Jump = ({ to, name }: { to: string; name: string }) =>
   <a className="goto" href={to} tabIndex={-1} title={`打開「${name}」`} aria-label={`打開「${name}」`} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} />
 
+/** 組好的文字多半要貼到別的地方傳出去。 */
+function CopyText({ text }: { text: string }) {
+  const [done, setDone] = useState(false)
+  useEffect(() => { if (!done) return; const timer = setTimeout(() => setDone(false), 3000); return () => clearTimeout(timer) }, [done])
+  return <button type="button" className="link copy-text" tabIndex={-1} title="複製這段文字" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); if (copyToClipboard(text)) setDone(true) }}>{done ? '已複製' : '複製'}</button>
+}
+
 export function Cell({ field, row, terms, due, mark }: { field: Field; row: Row; terms: string[]; due: boolean; /** 標籤的顏色 */ mark?: number }) {
   const v = row.values[field.name]
+  if (v === undefined && (field.formula || field.rollup)) return <span className="hint">計算中</span>
   if (field.kind === 'checkbox') return <span className="check" data-on={v === true}>{v === true ? '✓' : ''}</span>
   const text = display(field, row)
   if (!text) return null
@@ -730,6 +747,7 @@ export function Cell({ field, row, terms, due, mark }: { field: Field; row: Row;
   if (days !== null) return <span className="ellipsis"><Found text={text} terms={terms} /> <span className="due" data-late={days < 0}>{daysText(days)}</span></span>
   // 證照、合約過了到期日，不用先篩選或上色就看得出來。
   const expired = field.kind === 'date' && /到期|有效/.test(field.name) && !/實際|已/.test(field.name) && String(v) < clock().today
+  if (isRoom(field) && Number(v) <= 0) return <span className="ellipsis" data-minus>{Number(v) ? <span title={text}>超收 {text.replace('-', '')}</span> : `額滿 ${text}`}</span>
   // 算出來是負的，就是超支或不夠了。
-  return <span className="ellipsis" title={expired ? '已經過了' : undefined} data-minus={expired || (!!field.formula && field.kind === 'number' && Number(v) < 0) || undefined}><OpenLink field={field} value={v} /><Found text={text} terms={terms} /></span>
+  return <span className={field.formula?.text ? 'ellipsis both' : 'ellipsis'} title={expired ? '已經過了' : field.formula?.text ? text : undefined} data-minus={expired || (!!field.formula && field.kind === 'number' && Number(v) < 0) || undefined}><OpenLink field={field} value={v} /><Found text={text} terms={terms} /></span>
 }
