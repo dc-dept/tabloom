@@ -1,7 +1,7 @@
 import { canArrange, canKeep, canBeAsked, canBeUnique, canGroup, isBorrowed, type Field, type FieldKind, type Formula, type NewRule, type Table, type ViewKind } from '../../shared/types.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
 import { amountOf, leftOver, type Amount } from './amount.ts'
-import { companions, ENDS, gapOf, runningOf, isMoney, lowOf, moneyIn, PICTURES, STARTS, WHO } from './names.ts'
+import { companions, ENDS, gapOf, runningOf, isMoney, lowOf, moneyIn, PICTURES, spentFirst, STARTS, WHO } from './names.ts'
 
 /** 按下去會做的事，由表格的畫面執行。 */
 export type GainAction =
@@ -58,7 +58,7 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
   // 統計其他表格得到的日期（例如最近一次借出）不能改，也和這一筆自己的日期無關。
   const day = due ?? fields.find((f) => (f.kind === 'date' || f.kind === 'datetime') && !isBorrowed(f) && !/生日|到職|建立|購買/.test(f.name))
   const status = fields.find((f) => f.kind === 'select' && /狀態|進度|階段/.test(f.name))
-  const dates = fields.filter((f) => (f.kind === 'date' || f.kind === 'datetime') && !isBorrowed(f)), money = fields.find((f) => isMoney(f) && !f.primaryKey)
+  const dates = fields.filter((f) => (f.kind === 'date' || f.kind === 'datetime') && !isBorrowed(f)), money = spentFirst(fields).find((f) => isMoney(f) && !f.primaryKey && !f.formula?.running)
   const start = dates.find((f) => STARTS.test(f.name)), who = fields.find((f) => ['person', 'select', 'link'].includes(f.kind) && WHO.test(f.name))
   const last = start && dates.find((f) => f !== start && ENDS.test(f.name) && !/保固|保養|校驗|合約|證/.test(f.name.replace(start.name, ''))), spans = !!last
   const picture = fields.find((f) => (f.kind === 'text' || f.kind === 'longtext') && PICTURES.test(f.name))

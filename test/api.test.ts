@@ -2811,8 +2811,10 @@ test('一筆一筆往下累加：同一天照登記的先後，可以分開算�
   await put('沒日期', null, null, '999', '甲')
   const base = { first: '收入', steps: [{ op: '-', field: '支出' }], running: { by: '日期' } }
   const save = (name: string, formula: object, was?: string) => ok('PUT', url('tables', '收支', 'formulas'), { name, was, formula })
-  const values = async (name: string) => (await query('收支')).rows.map((r) => r.values[name])
+  const values = async (name: string) => (await query('收支')).rows.toSorted((a, b) => Number(a.id) - Number(b.id)).map((r) => r.values[name])
   await save('餘額', base)
+  // 沒有另外排序時照日期排，補登的在對的位置。
+  expect((await query('收支')).rows.map((r) => r.values['摘要'])).toEqual(['補登', '撥補', '郵資', '茶水', '沒日期'])
   expect(await values('餘額')).toEqual(['1050', '1019.5', '919.5', '50', null])
   expect((await ok('POST', url('tables', '收支', 'formulas', 'preview'), base)).map((x: { result: string }) => x.result)).toEqual(['50', '1050', '1019.5'])
   // 改了前面的，後面跟著變；算出來的還能再拿去算。

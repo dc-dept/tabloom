@@ -891,7 +891,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       const run = action.formula.running
       let name = run ? '還剩多少' : '差異'
       while (table.fields.some((f) => f.name === name)) name += ' 2'
-      api.saveFormula(table.name, name, action.formula).then(async () => { await reload(); if (run) say(`已經加上「${name}」，照「${run.by}」一筆一筆往下算`, false, config.sorts.length || group ? undefined : { text: `照「${run.by}」排好`, run: async () => { change({ ...config, sorts: [{ field: run.by, desc: false }] }) } }); else say(`已經加上「${name}」，還沒有數量的先空著`, false, { text: '只看不一樣的，少最多的在前面', run: async () => { change({ ...config, match: 'all', filters: [...config.filters, { field: name, op: 'isNot', value: '0' }, { field: name, op: 'notEmpty' }], sorts: [{ field: name, desc: false }] }) } }) }, fail)
+      api.saveFormula(table.name, name, action.formula).then(async () => { await reload(); if (run) say(`已經加上「${name}」，照「${run.by}」一筆一筆往下算`, false); else say(`已經加上「${name}」，還沒有數量的先空著`, false, { text: '只看不一樣的，少最多的在前面', run: async () => { change({ ...config, match: 'all', filters: [...config.filters, { field: name, op: 'isNot', value: '0' }, { field: name, op: 'notEmpty' }], sorts: [{ field: name, desc: false }] }) } }) }, fail)
     } else if (action.type === 'people') {
       api.saveFormula(table.name, '總人數', { first: action.field, steps: [{ op: '+', number: '1' }] }).then(async () => {
         await reload()

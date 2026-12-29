@@ -194,7 +194,7 @@ function Grades({ fields, value, onChange, children }: { fields: Field[]; value:
       <label>看哪一欄的數字<select aria-label="看哪一欄的數字" value={value.first} onChange={(e) => onChange({ ...value, first: e.target.value })}>{fields.map((f) => <option key={f.name}>{f.name}</option>)}</select></label>
       {bands.map((b, i) => (
         <div className="formula-step" key={i}>
-          <input aria-label={`第 ${i + 1} 級從幾開始`} inputMode="decimal" placeholder={['例如 90', '例如 75'][i]} value={b.from} onChange={(e) => set(i, { from: e.target.value.trim() })} />
+          <input aria-label={`第 ${i + 1} 級從幾開始`} inputMode="decimal" placeholder="填幾分" value={b.from} onChange={(e) => set(i, { from: e.target.value.trim() })} />
           <span>以上（含）是</span>
           <input aria-label={`第 ${i + 1} 級叫什麼`} value={b.label} onChange={(e) => set(i, { label: e.target.value })} />
           {bands.length > 1 && <button type="button" className="icon" aria-label={`移除第 ${i + 1} 級`} onClick={() => onChange({ ...value, bands: bands.toSpliced(i, 1) })}>✕</button>}

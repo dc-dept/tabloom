@@ -329,6 +329,9 @@ export interface RowQuery {
 type Selection = Omit<RowQuery, 'limit' | 'offset' | 'totals' | 'folded' | 'toggled'>
 
 export function selection(cat: Catalog, table: Table, q: Selection, viewer: Viewer) {
+  // 一筆一筆累加的表照那個日期排，補登的才會在對的位置，看起來才不會像算錯。
+  const running = q.sorts.length || q.search.trim() ? undefined : table.fields.find((f) => f.formula?.running)?.formula?.running
+  if (running) q = { ...q, sorts: [{ field: running.by, desc: false }] }
   const params = new Params()
   const conditions = q.filters.map((f) => filterSql(cat, table, f, params, viewer)).filter((c) => c !== null)
   const where = (q.within ?? []).map((f) => filterSql(cat, table, f, params, viewer)).filter((c) => c !== null)

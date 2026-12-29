@@ -151,7 +151,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 含稅再算一次(p) {
     await p.click(p.page.locator('.sidebar').getByText('採購', { exact: true }))
     await p.click('＋ 新增欄位'); await p.type('含稅')
-    await p.page.getByLabel('類型').selectOption('自動計算（加減乘除、差幾天、總分、等級、還剩多少）')
+    await p.page.getByLabel('類型').selectOption('自動計算（加減乘除、天數、總分、餘額）')
     await p.page.getByLabel('從哪個欄位開始算').selectOption('小計')
     await p.page.getByLabel('第 1 步怎麼算').selectOption('*')
     await p.page.getByLabel('第 1 步用什麼算').selectOption('')
@@ -3407,7 +3407,7 @@ test('耗材庫存：從「耗材」新增欄位也能直接加總還沒連起�
     page.setDefaultTimeout(5000)
     await page.locator('.sidebar').getByText('耗材', { exact: true }).click()
     await page.getByRole('button', { name: '＋ 新增欄位' }).click()
-    await page.getByLabel('類型').selectOption('自動計算（加減乘除、差幾天、總分、等級、還剩多少）')
+    await page.getByLabel('類型').selectOption('自動計算（加減乘除、天數、總分、餘額）')
     await page.getByRole('button', { name: '要加總「進出紀錄」的內容，按這裡' }).click()
     await page.getByText('48 筆都對得到').waitFor()
     expect(await page.getByLabel('名稱', { exact: true }).inputValue()).toBe('剩下的數量')
@@ -5206,6 +5206,36 @@ test('零用金：每一筆算出還剩多少，補登前面的一筆，後面�
     await page.keyboard.type('10100')
     await page.keyboard.press('Enter')
     await page.locator('tbody tr').nth(1).getByText('9,240').waitFor()
+    // 補登的排在它的日期，最後一列就是現在剩多少。
+    await page.getByRole('button', { name: '＋ 新增一筆' }).click()
+    await page.getByLabel('日期').last().fill('2026-12-09')
+    await page.getByLabel('支出').last().fill('480')
+    await page.getByRole('button', { name: '新增', exact: true }).click()
+    if (process.env.SHOT) await page.waitForTimeout(1500).then(() => page.screenshot({ path: `${process.env.SHOT}-late.png` }))
+    await page.locator('tbody tr').nth(17).getByText('480', { exact: true }).waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-left.png` })
+    await page.getByRole('button', { name: '每個月的報告不用重做' }).click()
+    await page.getByText('每月支出').first().waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-spend.png` })
+  } finally { await page.context().close(); await world.close() }
+})
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('貼上「實際數量」：放在新欄位，帳面數量不會被蓋掉', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '材料', fields: ['料號', '品名', '帳面數量'], kinds: ['text', 'text', 'number'], rows: [['M-01', '螺絲', '100'], ['M-02', '墊片', '30'], ['M-03', '軸承', '12'], ['M-04', '皮帶', '7']] })
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('＋ 貼上資料').click()
+    await page.getByLabel('你貼的內容').fill('料號\t實際數量\nM-01\t91\nM-02\t30\nM-03\t12\nM-04\t9')
+    await page.getByRole('button', { name: '在表格新增「實際數量」欄位' }).click()
+    await page.getByRole('button', { name: '修改 4 筆' }).click()
+    await page.getByRole('button', { name: '算出差多少（實際數量 − 帳面數量）' }).waitFor()
+    const { rows } = await world.pool.query(`select "帳面數量"::int as was, "實際數量"::int as now from public."材料" order by "料號"`)
+    expect(rows).toEqual([{ was: 100, now: 91 }, { was: 30, now: 30 }, { was: 12, now: 12 }, { was: 7, now: 9 }])
   } finally { await page.context().close(); await world.close() }
 })

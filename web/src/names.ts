@@ -44,7 +44,9 @@ export function usualRollup(target: Pick<Table, 'fields'>, from: Table, link: st
 /** 每一筆自己的金額，加起來才有意思。 */
 /** 已經有「總人數」「總金額」就用它，不用攜眷人數那種其中一部分。 */
 const wholeFirst = (all: Field[]) => all.find((f) => /^總|合計|總計|總額/.test(f.name)) ?? all[0]
-export const totalIn = (fields: Field[]) => wholeFirst(fields.filter(isTotal))
+/** 有收入也有支出時，想知道的多半是花了多少。 */
+export const spentFirst = (fields: Field[]) => (fields.some((f) => f.kind === 'number' && OUT.test(f.name)) ? fields.filter((f) => f.kind !== 'number' || !INTO.test(f.name) || OUT.test(f.name)) : fields)
+export const totalIn = (fields: Field[]) => wholeFirst(spentFirst(fields.filter(isTotal)))
 export const moneyIn = (from: Table) => totalIn(from.fields.filter((f) => f.kind === 'number' && !f.rollup))
 
 /** 統計欄位的名稱，看名稱就知道算的是什麼。 */
