@@ -39,7 +39,7 @@ export const unpack = (packed: Packed) => packed.flatMap((p) => (Array.isArray(p
 const holds = (packed: Packed, id: string) => packed.some((p) => (Array.isArray(p) ? String(Number(id)) === id && Number(id) >= p[0] && Number(id) < p[0] + p[1] : p === id))
 
 /** 這一筆叫什麼；有代號的一起寫，名稱相像的才分得出來。 */
-const nameOf = (table: Table, row: Row) => {
+export const nameOf = (table: Table, row: Row) => {
   const label = table.labelField ? row.labels[table.labelField] ?? (row.values[table.labelField] === null ? null : String(row.values[table.labelField])) : null
   const code = codeField(table)
   return [code && row.values[code.name], label].filter(Boolean).join(' ') || null
