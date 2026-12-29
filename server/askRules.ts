@@ -2064,7 +2064,19 @@ export async function readQuestion(db: Db, cat: Catalog, tables: Table[], questi
   return again.table && !again.unsure.length && !again.which && !again.aside?.length ? again : found
 }
 
+/** 「應該要出貨卻還停在已下單」「早該出貨了還沒出」：說的是預計出貨日已經過了。 */
+const DUE = /(?:照理說?|按理說?|應該|本來|原本|早)*(?:已經|就)*(?:該|要)(?:要|是)?(?:出貨?|交貨?|寄出?)(?:給[^,，。\s]{1,6})?(?:的|了)?[,，\s]*(?=(?:結果|可是|但是?|卻|還沒|還是|還停|還在|仍|都還|都沒|到現在))/
 async function readVerbs(db: Db, cat: Catalog, tables: Table[], question: string, clock?: Clock): Promise<Understanding> {
+  const due = DUE.exec(question)
+  if (due && /照理|按理|應該|本來|原本|早|該/.test(due[0]) && !/最晚|最早/.test(question)) {
+    const before = question.slice(0, due.index), dated = new RegExp(`(?:${PERIOD}|今天|昨天|前天|明天|下個?(?:星期|禮拜|週|月)|\\d+\\s*[號日])(?:就|以前|之前|前)?\\s*$`).test(before)
+    const table = tables.find((x) => x.fields.some((f) => f.kind === 'date' && PLANNED.test(f.name) && /出貨|交貨/.test(f.name)))
+    const planned = table?.fields.find((f) => f.kind === 'date' && PLANNED.test(f.name) && /出貨|交貨/.test(f.name))
+    if (planned && !dated) {
+      const found = await readVerbs(db, cat, tables, `${before}${planned.name}已經過了${question.slice(due.index + due[0].length)}`, clock)
+      if (found.unsure.length || found.filters.some((f) => f.field === planned.name)) return found
+    }
+  }
   // 「平均每個月賣幾台」：動詞接在每個月後面，問的是一個月的量，不是每個月裡一張單平均多少。
   const pace = /平均(?:下來)?(?:一|每一?)個?(?:月|季|年|週|星期|禮拜)(?:大概|大約|會|都|要|各)*(?:賣|花|用|接|出|訂|下|買|開)/.test(question) ? await readPace(db, cat, tables, question, clock) : null
   if (pace) return pace

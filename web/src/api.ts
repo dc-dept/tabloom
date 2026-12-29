@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react'
 import type {
   OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, DiagramPlaces, FieldHint, LinkBack, NameMatch,
-  Numbering,
+  Numbering, Table,
 } from '../../shared/types.ts'
 
 import { sessionHeader, startSession } from './hosted.ts'
@@ -122,8 +122,9 @@ export const account = {
   resetAccount: (id: string, account: string) => request<AppConnection>('POST', path('databases', id, 'accounts', account, 'password'), {}),
   removeAccount: (id: string, account: string) => request('DELETE', path('databases', id, 'accounts', account)),
   keys: (id: string) => request<AccessKey[]>('GET', path('databases', id, 'keys')),
-  addKey: (id: string, name: string, tables: string[]) => request<{ token: string }>('POST', path('databases', id, 'keys'), { name, tables }),
-  setKeyTables: (id: string, key: string, tables: string[]) => request('PUT', path('databases', id, 'keys', key), { tables }),
+  addKey: (id: string, name: string, tables: string[], limits: Record<string, RowLimit>) => request<{ token: string }>('POST', path('databases', id, 'keys'), { name, tables, limits }),
+  setKeyTables: (id: string, key: string, tables: string[], limits: Record<string, RowLimit>) => request('PUT', path('databases', id, 'keys', key), { tables, limits }),
+  previewKeyLimit: (id: string, table: string, { match, filters }: RowLimit) => request<{ total: number; visible: number }>('POST', path('databases', id, 'keys', 'preview', table), { match, filters }),
   renewKey: (id: string, key: string) => request<{ token: string }>('POST', path('databases', id, 'keys', key, 'token'), {}),
   removeKey: (id: string, key: string) => request<{ leftover: string[] }>('DELETE', path('databases', id, 'keys', key)),
   myKeys: (id: string) => request<{ keys: MemberKey[]; changes: KeyChange[]; canCreate: boolean }>('GET', path('databases', id, 'my-keys')),
@@ -138,11 +139,21 @@ export const account = {
     request<{ leftover: string[] }>('DELETE', path('databases', id, 'members', user)).then((r) => r.leftover),
 }
 
+/** 遮住的欄位放回原本的位置來顯示；它不能搜尋、篩選、排序或修改，伺服器也不會收。 */
+function withMasked(table: Table): Table {
+  if (!table.masked) return table
+  const fields = [...table.fields]
+  for (const { name, note, after } of table.masked) {
+    fields.splice(fields.findIndex((f) => f.name === after) + 1, 0, { name, ...(note && { note }), kind: 'masked', pgType: 'text', primaryKey: false, readonly: true, required: false })
+  }
+  return { ...table, fields }
+}
+
 /** 操作某一個資料庫裡的表格。 */
 export const databaseApi = (db: string) => {
   const at = (...parts: string[]) => path('databases', db, ...parts)
   return {
-    tables: () => request<DatabaseContents>('GET', at('tables')),
+    tables: () => request<DatabaseContents>('GET', at('tables')).then((c) => ({ ...c, tables: c.tables.map(withMasked) })),
     createTable: (name: string, fields: NewField[], hiddenFrom: string[]) => request<{ name: string }>('POST', at('tables'), { name, fields, hiddenFrom }),
     renameTable: (table: string, name: string) => request<{ name: string }>('PATCH', at('tables', table), { name }),
     deleteTable: (table: string) => request('DELETE', at('tables', table)),

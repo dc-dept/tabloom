@@ -51,13 +51,15 @@ export function Toolbar({ labelField, open, onOpen: setOpen, onAdd, arrangement,
   const close = () => setOpen(null)
   // 自動編號對新手沒有意義，不列在選單裡；已經用到的除外。
   const listed = fields.filter((f) => !(f.primaryKey && f.readonly) || config.filters.some((x) => x.field === f.name) || config.sorts.some((x) => x.field === f.name))
+  // 遮住的欄位只能看，不能用來找或排。
+  const usable = listed.filter((f) => f.kind !== 'masked')
   const groupable = listed.filter((f) => canGroup(f.kind))
   const { filters, sorts, hidden } = config
   const byName = (name: string) => fields.find((f) => f.name === name)!
   const set = (patch: Partial<ViewConfig>) => onConfig({ ...config, ...patch })
   // 可以加總的欄位；分機、年份這類代號加起來沒有意義。
   const summable = listed.filter((f) => f.kind === 'number' && !CODE_NAME.test(f.name) && !hidden.includes(f.name))
-  const unsorted = listed.filter((f) => !sorts.some((s) => s.field === f.name))
+  const unsorted = usable.filter((f) => !sorts.some((s) => s.field === f.name))
 
   const button = (key: Tool, text: string, n: number) => (
     <button className="tool" data-guide={key} data-active={n > 0} aria-expanded={open === key} onClick={() => setOpen(open === key ? null : key)}>
@@ -99,7 +101,7 @@ export function Toolbar({ labelField, open, onOpen: setOpen, onAdd, arrangement,
         {button('filter', '篩選', filters.length)}
         {open === 'filter' && (
           <Popover stay onClose={close} className="wide">
-            <Filters onDone={phone ? close : undefined} text="只看符合條件的資料。依哪個欄位？" fields={listed} value={config} onChange={({ match, filters: next }) => {
+            <Filters onDone={phone ? close : undefined} text="只看符合條件的資料。依哪個欄位？" fields={usable} value={config} onChange={({ match, filters: next }) => {
               set({ match, filters: next })
               // 手機上挑好就收起來，才看得到結果。
               const last = next.at(-1)
@@ -114,7 +116,7 @@ export function Toolbar({ labelField, open, onOpen: setOpen, onAdd, arrangement,
         {button('sort', '排序', sorts.length)}
         {open === 'sort' && (
           <Popover stay onClose={close}>
-            {sorts.length === 0 && <FieldChoices text="目前依建立順序排列。改依哪個欄位？" fields={listed} onPick={(f) => set({ sorts: [{ field: f.name, desc: f.kind === 'number' && !CODE_NAME.test(f.name) }] })} />}
+            {sorts.length === 0 && <FieldChoices text="目前依建立順序排列。改依哪個欄位？" fields={usable} onPick={(f) => set({ sorts: [{ field: f.name, desc: f.kind === 'number' && !CODE_NAME.test(f.name) }] })} />}
             {sorts.map((s, i) => (
               <div className="condition sort" key={s.field}>
                 <select aria-label="欄位" value={s.field} onChange={(e) => set({ sorts: sorts.with(i, { ...s, field: e.target.value }) })}>

@@ -449,6 +449,7 @@ export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table,
           ? `update ${ref} set ${col} = array(select case o ${cases} else o end from unnest(${col}) with ordinality as u(o, i) order by i) where ${col} && ${was}`
           : `update ${ref} set ${col} = case ${col} ${cases} else ${col} end where ${col} = any(${was})`,
           [...renames.flatMap((o) => [o.was, o.name.trim()]), renames.map((o) => o.was)])
+        await cat.meta.outdate(renames.flatMap((o) => [o.was!, o.name.trim()]))
         // 寬表上的那幾欄、連過來顯示的與帶出來的，用的也是這些選項。
         for (const same of sameContent(cat, table, field.name)) await cat.meta.renameOptions(same.table.name, same.field.name, new Map(renames.map((o) => [o.was!, o.name.trim()])))
         // 只算某一種的統計，跟著新的名稱算；同一次還改了欄位名稱時，接著改的那一步也要看得到。

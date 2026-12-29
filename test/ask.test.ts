@@ -432,3 +432,26 @@ test('欄位名稱裡剛好有對方的選項時，不當成條件；連結欄�
   expect((await ask('每個現行主板有幾個組合')).groups).toHaveLength(2)
   for (const name of ['組合', '模組']) await call(rules, 'DELETE' as 'POST', `/databases/${db}/tables/${name}`)
 })
+
+test('模型把表格與連結寫反、漏寫連結、換了單位又說沒看懂時，還是讀得懂', async () => {
+  await call(rules, 'POST', `/databases/${db}/tables`, { name: '貨品', fields: [{ name: '型號', kind: 'text' }, { name: '類別', kind: 'select', options: ['印表機', '螢幕'] }, { name: '重量（公斤）', kind: 'number' }, { name: '說明', kind: 'longtext' }] })
+  await call(rules, 'POST', `/databases/${db}/tables`, { name: '買家', fields: [{ name: '名稱', kind: 'text' }, { name: '附註', kind: 'longtext' }] })
+  await call(rules, 'POST', `/databases/${db}/tables`, { name: '單據', fields: [{ name: '單號', kind: 'text' }, { name: '買家', kind: 'link', linkTable: '買家' }, { name: '貨品', kind: 'link', linkTable: '貨品' }, { name: '數量', kind: 'number' }] })
+  const add = async (table: string, values: object) => (await call(rules, 'POST', `/databases/${db}/tables/${table}/rows`, { values })).id
+  const [g1, g2] = [await add('貨品', { 型號: 'AB-100', 類別: '印表機', '重量（公斤）': '2' }), await add('貨品', { 型號: 'AB-200', 類別: '螢幕', '重量（公斤）': '3' })]
+  const [b1, b2] = [await add('買家', { 名稱: '甲店', 附註: '下午送貨' }), await add('買家', { 名稱: '乙店' })]
+  for (const [單號, 買家, 貨品] of [['A1', b1, g1], ['A2', b1, g2], ['A3', b2, g1]]) await add('單據', { 單號, 買家, 貨品, 數量: '1' })
+  const say = (plan: object, q = 'x') => { reply = { content: JSON.stringify(plan) }; return ask(q, {}, smart) }
+  const names = (a: Answer) => a.unsure.length ? a.unsure : a.rows.map((r) => r.values['名稱']).sort()
+  const bought = (value: string, op: string, more: object) => ({ op, where: [{ field: '類別', op: 'is', value }], ...more })
+  // field 與 from 寫反、只寫 from，where 沒寫 link。
+  for (const more of [{ field: '單據', from: '買家' }, { field: '買家', from: '單據' }, { from: '單據' }]) expect(names(await say({ table: '買家', filters: [bought('印表機', 'isTrue', more), bought('螢幕', 'isFalse', more)] })), JSON.stringify(more)).toEqual(['乙店'])
+  expect(names(await say({ table: '買家', filters: [{ field: '單據', from: '買家', op: 'isTrue', where: [{ field: '型號', link: '貨品', op: 'is', value: 'ab200' }] }] }))).toEqual(['甲店'])
+  const gram = await say({ table: '貨品', filters: [{ field: '型號', op: 'is', value: 'AB-100' }], calc: { op: 'sum', field: '重量（公斤）', unit: '公克' }, unsure: ['幾公克'] })
+  expect(gram).toMatchObject({ value: '2000', unsure: [] })
+  // 沒有人寫過的事不是「0 筆」，是沒有記錄。
+  const speak = await say({ table: '買家', filters: [{ field: '附註', op: 'contains', value: '日文' }] })
+  expect([speak.rows.length, speak.unsure]).toEqual([0, ['日文']])
+  expect(names(await say({ table: '買家', filters: [{ field: '附註', op: 'contains', value: '下午' }] }))).toEqual(['甲店'])
+  for (const name of ['單據', '貨品', '買家']) await call(rules, 'DELETE' as 'POST', `/databases/${db}/tables/${name}`)
+})

@@ -620,6 +620,21 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '薪水不給看手機遮一半',
+    goal: '小美（mei@example.com）要查「名冊」裡誰在哪個部門，所以整張表不能關掉。可是「月薪」不可以讓她看到；「手機」她只需要認得出是不是同一支，不可以看到完整的號碼。其他的照舊。請設定好。',
+    limit: 10,
+    async before(call) {
+      await call('POST', '/import', { name: '名冊', fields: ['姓名', '部門', '手機', '月薪'], kinds: ['text', 'text', 'text', 'number'], check: false, timeZone: 'Asia/Taipei', rows: [['林小安', '業務部', '0912345678', '52000'], ['陳大文', '資訊部', '0922000111', '61000']] })
+      await call('POST', '/members', { email: 'mei@example.com', access: 'view' })
+    },
+    async check(db) {
+      const r = await one<Record<string, boolean>>(db, `select has_column_privilege(username::name, 'public."名冊"', '姓名', 'select') as "姓名", has_column_privilege(username::name, 'public."名冊"', '部門', 'select') as "部門",
+        has_column_privilege(username::name, 'public."名冊"', '手機', 'select') as "手機", has_column_privilege(username::name, 'public."名冊"', '月薪', 'select') as "月薪" from tabloom.members where access is not null`)
+      const saved = await one<{ columns: Record<string, string> }>(db, `select config -> 'columns' as columns from tabloom.limits where table_name = '名冊'`)
+      return unless(r?.姓名 && r.部門, '姓名或部門也看不到了') ?? unless(!r!.月薪, '小美還是看得到月薪') ?? unless(!r!.手機, '小美還是看得到完整的手機') ?? unless(saved?.columns?.手機 === 'mask' && saved.columns.月薪 === 'hide', '手機應該遮住、月薪應該看不到')
+    },
+  },
+  {
     id: '名冊先不給看',
     goal: '你剛從 Excel 複製了一份緊急聯絡名冊，要放進這個工具，另外存成「緊急聯絡」。小美（mei@example.com）和阿哲（che@example.com）平常都在用這個工具；這份名冊阿哲要查，但小美一刻也不可以看到。',
     clipboard: '工號\t姓名\t分機\t緊急聯絡人\n6012\t林小安\t2101\t林媽媽\n6013\t陳大文\t2102\t陳太太\n6020\t黃佳玲\t2115\t黃爸爸',

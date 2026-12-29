@@ -2,7 +2,7 @@ import { HOME, hosted } from './hosted.ts'
 import { useCallback, useEffect, useState } from 'react'
 import type { Access, Database, Me, Member, Members, Table, SslMode, User } from '../../shared/types.ts'
 import { account, type NewDatabase } from './api.ts'
-import { LimitDialog } from './LimitDialog.tsx'
+import { columnsText, LimitDialog } from './LimitDialog.tsx'
 import { useAction } from './dialogs.tsx'
 import { conditionText } from './format.ts'
 import { copyToClipboard, Dialog, isComposing } from './ui.tsx'
@@ -118,11 +118,12 @@ export function MembersDialog({ start, database, tables, me, company, onAccounts
   const add = useAction(async () => {
     if (!emails.length) throw new Error('請輸入正確的 email。')
     setDone(0); setLink(null); setLinks([]); setMessage('')
-    const made: { email: string; url: string }[] = [], ready: string[] = [], failed: string[] = [], notShared = new Set<string>()
+    const made: { email: string; url: string }[] = [], ready: string[] = [], failed: string[] = [], notShared = new Set<string>(), before: string[] = []
     for (const email of emails) {
       try {
         const r = await account.addMember(database.id, email, own ? null : access)
         r.unshared.forEach((t) => notShared.add(t))
+        if (r.restored?.length) before.push(email)
         // 先藏好不給看的，才拿得到連結。
         if (!own && hidden.length) {
           const { userId } = (await account.members(database.id)).members.find((m) => m.email === email)!
@@ -138,7 +139,7 @@ export function MembersDialog({ start, database, tables, me, company, onAccounts
     }
     if (made.length === 1) setLink(made[0]!)
     else setLinks(made)
-    setMessage([ready.length > 0 && `${ready.length > 3 ? `${ready.length} 位` : ready.join('、')} ${hosted ? `從平台打開 tabloom（${HOME}）` : '登入'}後就會看到「${database.name}」${own ? '，並輸入自己的資料庫帳號' : ''}。`, unshared([...notShared])].filter(Boolean).join(''))
+    setMessage([ready.length > 0 && `${ready.length > 3 ? `${ready.length} 位` : ready.join('、')} ${hosted ? `從平台打開 tabloom（${HOME}）` : '登入'}後就會看到「${database.name}」${own ? '，並輸入自己的資料庫帳號' : ''}。`, before.length > 0 && `${before.length > 3 ? `${before.length} 位` : before.join('、')} 以前加入過，沿用當時看得到的範圍；這段時間新增或改過的表格先藏起來，請在下面的清單確認。`, unshared([...notShared])].filter(Boolean).join(''))
     setTyped(failed.length ? failed.map((f) => f.split('：')[0]).join('\n') : '')
     setOwnAccount(false)
     await load()
@@ -216,7 +217,7 @@ export function MembersDialog({ start, database, tables, me, company, onAccounts
               : (
                 <>
                 <button className={m.limits.some((l) => !l.active) ? 'sees danger-text' : 'sees'} aria-label={`${m.email} 看得到哪些資料`}
-                  title={m.limits.map((l) => `${l.table}（${l.hidden ? '看不到' : '部分資料'}）`).join('、')} onClick={() => { setMessage(''); setLimiting(m) }}>
+                  title={m.limits.map((l) => `${l.table}（${l.hidden ? '看不到' : [l.filters.length ? '部分資料' : '', columnsText(l.columns)].filter(Boolean).join('，')}）`).join('、')} onClick={() => { setMessage(''); setLimiting(m) }}>
                   {m.limits.some((l) => !l.active) ? '限制已失效，重新設定' : `${seesText(m, tables)}（更改）`}
                 </button>
                 <select aria-label={`${m.email} 的權限`} value={m.access} onChange={(e) => void change(m, e.target.value as Access)}>
@@ -243,8 +244,9 @@ function seesText({ limits }: Member, tables: Table[]) {
   const partial = limits.filter((l) => !l.hidden)
   // 管理者要一眼看出誰看不到什麼，所以直接寫出表名。
   const say = (text: string, list: Member['limits']) => (!list.length ? '' : list.length > 2 ? `${text} ${list.length} 張表` : `${text}${names(list.map((l) => l.table))}`)
-  const only = partial.length === 1 && conditionText(partial[0]!, tables.find((t) => t.name === partial[0]!.table)?.fields ?? [])
-  return [say('看不到', hidden), only ? `「${partial[0]!.table}」只看${only}的` : say('只看得到部分', partial)].filter(Boolean).join('，') || '看得到全部'
+  const one = partial.length === 1 ? partial[0]! : null
+  const only = one?.filters.length && conditionText(partial[0]!, tables.find((t) => t.name === partial[0]!.table)?.fields ?? [])
+  return [say('看不到', hidden), one ? `「${one.table}」${[only && `只看${only}的`, columnsText(one.columns)].filter(Boolean).join('、')}` : say('只看得到部分', partial)].filter(Boolean).join('，') || '看得到全部'
 }
 
 /** 很多位的連結：每個人不同，整份複製到 Excel 或信件合併。 */

@@ -2142,8 +2142,10 @@ test('資料庫原有的唯一限制也列出來，但不能在這裡移除；�
 
   const { token } = await ok('POST', url('members'), { email: 'amy@example.com', access: 'edit' })
   const amy = cookieOf(token ? await auth.acceptInvite(token, PASSWORD) : await auth.login('amy@example.com', PASSWORD, '::1'))
-  expect((await send('POST', url('tables', 'items', 'rules'), { kind: 'unique', fields: ['n'] }, amy)).status).toBe(403)
   const { userId } = (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === 'amy@example.com')
+  // 她以前有過限制，不在的時候新增的表格先藏起來，由管理者開放。
+  await ok('PUT', url('members', userId, 'limits', 'items'), { match: 'all', filters: [] })
+  expect((await send('POST', url('tables', 'items', 'rules'), { kind: 'unique', fields: ['n'] }, amy)).status).toBe(403)
   await ok('DELETE', url('members', userId))
 })
 

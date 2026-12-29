@@ -262,7 +262,7 @@ export async function disconnectField(tx: pg.PoolClient, cat: Catalog, table: Ta
   for (const t of written) {
     const { rows: [r] } = await tx.query<{ limited: boolean }>('select relrowsecurity as limited from pg_class where oid = $1::regclass', [cat.ref(t)])
     if (r!.limited || (await limitsOn(cat, t)).length) throw new UserError(`有些人看不到「${t.name}」的全部資料，改回文字後會看到原本看不到的內容，所以不能改。`, 409)
-    const { rows: blind } = await tx.query('select from unnest($1::name[]) k where has_table_privilege(k, $2::regclass, \'select\') and not has_table_privilege(k, $3::regclass, \'select\')',
+    const { rows: blind } = await tx.query('select from unnest($1::name[]) k where has_any_column_privilege(k, $2::regclass, \'select\') and not has_any_column_privilege(k, $3::regclass, \'select\')',
       [await cat.meta.keyRoles(), ref, cat.ref(t)])
     if (blind.length) throw new UserError(`有 AI 助理或其他系統看得到「${table.name}」但看不到「${t.name}」，改回文字後就會看到，所以不能改。請管理者先調整它看得到哪些表格。`, 409)
   }

@@ -1,5 +1,6 @@
 import { CODE_NAME } from '../shared/csv.ts'
-import { bandNames, canLookUp, canSingleOut, formulaKind, markFilters, OPS, rollupOps, ruleFields, type Field, type FieldKind, type Formula, type Rule, type Table, type View } from '../shared/types.ts'
+import { bandNames, canLookUp, canSingleOut, formulaKind, markFilters, OPS, rollupOps, ruleFields, type Field, type FieldKind, type Formula, type MaskedField, type Rule, type Table, type View } from '../shared/types.ts'
+import { canMask } from '../shared/mask.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { seenOnly, type Meta, type SavedKind } from './meta.ts'
@@ -36,6 +37,7 @@ interface ColumnRow {
   can_delete: boolean
   can_alter: boolean
   restorable: boolean
+  readable: boolean
 }
 
 /** 整張表的事只算一次，不要逐欄重算；資料庫可能有好幾百張表。用到新的系統目錄時，structure.ts 的代號也要加上它。 */
@@ -56,7 +58,7 @@ const COLUMNS = `
          and not exists (select from pg_policy p where p.polrelid = j.oid and not p.polpermissive and not starts_with(p.polname, '${CELLS_PREFIX}') and (select oid from me) = any(p.polroles)))
        and (r.confdeltype in ('c', 'd') or r.confdeltype = 'n' and cardinality(r.conkey) > 1
        -- 連過來的資料有些看不到，就沒辦法把連結接回去。
-       or r.confdeltype = 'n' and not has_table_privilege(r.conrelid, 'select')
+       or r.confdeltype = 'n' and not has_column_privilege(r.conrelid, r.conkey[1], 'select')
        or r.conrelid in (select p.polrelid from pg_policy p where not p.polpermissive and (select oid from me) = any(p.polroles)))
   ),
   tables as materialized (
@@ -98,10 +100,10 @@ const COLUMNS = `
          end as enum_options,
          c.links -> a.attnum::text ->> 0 as link_table, c.links -> a.attnum::text ->> 1 as link_column,
          coalesce(has_column_privilege(c.oid, a.attnum, 'insert') or has_column_privilege(c.oid, a.attnum, 'update'), false) as writable,
-         c.can_insert, c.can_update, c.can_delete, c.can_alter, c.restorable
+         c.can_insert, c.can_update, c.can_delete, c.can_alter, c.restorable,
+         coalesce(has_column_privilege(c.oid, a.attnum, 'select'), true) as readable
     from tables c
     left join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
-                              and has_column_privilege(c.oid, a.attnum, 'select')
     left join pg_type t on t.oid = a.atttypid
    order by c.relname, a.attnum`
 
@@ -193,10 +195,14 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   const pairings = [...saved].flatMap(([table, fields]) => [...fields].flatMap(([name, f]) => (f.kind === 'links' ? [{ table, name, ...f.options }] : [])))
   const spread = [...saved].flatMap(([table, fields]) => [...fields].flatMap(([name, f]) => (f.kind === 'cell' ? [{ table, name, cell: f.options }] : [])))
   const stored = [pairings.map((p) => p.via), [...new Set(spread.map((s) => s.cell.table))]]
-  const { all, rules } = await unlessChanged(db, JSON.stringify([meta.database, stored]), schema, async () => ({
+  const limits = await meta.myLimits()
+  const { all: columns, rules } = await unlessChanged(db, JSON.stringify([meta.database, stored]), schema, async () => ({
     all: (await db.query<ColumnRow>(COLUMNS, [schema, ...stored])).rows,
     rules: (await db.query<RuleRow>(RULES, [schema])).rows,
   }))
+  // 看不到的欄位只用來判斷這張表是不是完整的，之後的每一步都當作沒有這一欄。設定要藏起來的，就算有人在別處開放了也不顯示。
+  const covered = (c: ColumnRow) => !c.readable || (c.field_name !== null && !c.pk && Object.hasOwn(limits.get(c.table_name)?.columns ?? {}, c.field_name))
+  const all = columns.filter((c) => !covered(c)), kept = columns.filter(covered)
   const paired = new Set(pairings.map((p) => p.via))
   // 個人金鑰只選了寬表時，明細表只留寬表用到的欄位，而且只能查；和公用金鑰的 shareCells 相同。
   const parts = new Map<string, Set<string>>()
@@ -254,6 +260,26 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
     table.fields.push(field)
   }
   for (const table of tables.values()) table.labelField = labelFieldOf(table.fields)
+  for (const name of new Set(kept.map((c) => c.table_name))) {
+    const table = tables.get(name)
+    if (!table || paired.has(name)) continue
+    const whole = columns.filter((c) => c.table_name === name && c.field_name !== null), hidden = new Set(kept.filter((c) => c.table_name === name).map((c) => c.field_name!))
+    const kindIn = (c: ColumnRow) => kindOf(c, c.link_table !== null && !c.pk, saved.get(name)?.get(c.field_name!)?.kind)
+    table.partial = true
+    // 有一定要填的看不到，新增一定會失敗。
+    if (whole.some((c) => hidden.has(c.field_name!) && c.required && !c.has_default && !c.generated)) table.can.insert = false
+    // 換成另一欄代表的話，條件裡的名稱會對到不相干的內容。
+    const label = labelFieldOf(whole.map((c) => ({ name: c.field_name!, kind: kindIn(c) })))
+    if (label !== null && hidden.has(label)) {
+      table.labelField = null
+      table.unnamed = true
+    }
+    const masked = whole.flatMap((c, i): MaskedField[] => (limits.get(name)?.columns[c.field_name!] === 'mask' && hidden.has(c.field_name!) && canMask(kindIn(c))
+      ? [{ name: c.field_name!, kind: kindIn(c), ...(c.field_note && { note: c.field_note }), after: whole.slice(0, i).at(-1)?.field_name ?? null }] : []))
+    // 前面那一欄看不到時，再往前找，不能說出它的名稱。
+    for (const m of masked) while (m.after !== null && hidden.has(m.after) && !masked.some((x) => x.name === m.after)) m.after = whole[whole.findIndex((c) => c.field_name === m.after) - 1]?.field_name ?? null
+    if (masked.length && table.primaryKey) table.masked = masked
+  }
   // 連到好幾筆的欄位：配對的表格只用來存放，不另外列出來。
   for (const { table: name, name: field, via, was } of pairings) {
     const table = tables.get(name)
@@ -282,7 +308,8 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
     for (const f of detail.fields) f.readonly = true
   }
   const looks = new Map(views.flatMap((v) => (v.kind === 'base' && v.config.looks ? [[v.table_name, v.config.looks]] : [])))
-  const dress = (table: Table, field: Field) => { const look = looks.get(table.name)?.[field.name] ?? (field.cell && looks.get(field.cell.table)?.[field.cell.value]); if (look) field.look = look }
+  // 顏色依選項的名稱設定；連結欄位沒有選項，存了的話會是那一筆的名稱，不給看。
+  const dress = (table: Table, field: Field) => { const look = looks.get(table.name)?.[field.name] ?? (field.cell && looks.get(field.cell.table)?.[field.cell.value]); if (look) field.look = field.linkTable && look.colors ? { ...look, colors: undefined } : look }
   for (const table of tables.values()) for (const field of table.fields) dress(table, field)
   // 帶出來與統計的欄位放在最後。對方的欄位不在了、沒有權限，或名稱被別的程式用掉時就不顯示。
   const borrowed = (which: 'lookup' | 'rollup') => [...tables.values()].filter((t) => !parts.has(t.name)).flatMap((table) => [...saved.get(table.name) ?? []].flatMap(([name, extra]): { table: Table; field: Field }[] => {
@@ -329,7 +356,8 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   }
   for (const { table: name, ...ask } of await meta.asks()) { const table = tables.get(name); if (table?.fields.some((f) => f.name === ask.field)) table!.ask = ask }
   for (const { table: name, ...check } of await meta.checks()) { const table = tables.get(name); if (table) table.check = check }
-  for (const [name, limit] of await meta.myLimits()) { const table = tables.get(name); if (table) table.limit = limit }
+  // 有沒有藏起來的欄位、叫什麼名稱，都不告訴他。
+  for (const [name, { match, filters }] of limits) { const table = tables.get(name); if (table && filters.length) table.limit = { match, filters } }
   for (const { table_name, config: whole, owner, ...rest } of views) {
     const table = tables.get(table_name)
     // 別人只給自己看的，不列出來。
@@ -371,6 +399,7 @@ export class Catalog {
 
   field(table: Table, name: string): Field {
     const field = table.fields.find((f) => f.name === name)
+    if (!field && table.masked?.some((m) => m.name === name)) throw new UserError(`「${name}」的內容已經遮住，不能用來搜尋、篩選、排序、統計或修改。`, 403)
     if (!field) throw new UserError(`「${table.name}」沒有「${name}」這個欄位。`, 404)
     return field
   }
