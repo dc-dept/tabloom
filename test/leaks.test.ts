@@ -342,7 +342,7 @@ const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
   'GET /api/v1/openapi.json': ['open'], 'GET /api/v1/tables': ['key'], 'POST /api/v1/tables/:table/query': ['key', {}], 'POST /api/v1/tables': ['key', { name: 'x', fields: [{ name: 'x', kind: 'text' }] }],
   'POST /api/v1/tables/:table/rows': ['key', { rows: [{ values: [{ field: 'x', value: 'x' }] }] }], 'PATCH /api/v1/tables/:table/rows': ['key', { rows: [{ id: '1', values: [{ field: 'x', value: 'x' }] }] }], 'GET /api/v1/tables/:table/rows/:id': ['key'],
   'POST /mcp': ['key', { jsonrpc: '2.0', id: 1, method: 'tools/list' }],
-  'POST /api/usage': ['me', { items: [] }], 'GET /api/usage': ['admin'], 'POST /api/feedback': ['me', { text: 'x', screen: 'x', named: false }], 'POST /api/feedback/:id/done': ['admin'],
+  'POST /api/usage': ['me', { items: [] }], 'GET /api/usage': ['admin'], 'GET /api/host': ['admin'], 'POST /api/feedback': ['me', { text: 'x', screen: 'x', named: false }], 'POST /api/feedback/:id/done': ['admin'],
 }
 test('管理用的 API 只有系統管理員能用，其他的都要先登入', async () => {
   expect(routes().filter((r) => !r.includes('/api/databases')).toSorted()).toEqual(Object.keys(OTHERS).toSorted())

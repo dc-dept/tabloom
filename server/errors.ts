@@ -35,6 +35,10 @@ export function explainPgError(e: unknown): UserError | null {
       : new UserError('目前的資料庫帳號沒有權限執行這個動作。', 403)
     case '55P03': return new UserError('有人正在大量修改或讀取這張表格，現在不能調整。請過一會兒再試。', 409)
     case '57014': return new UserError('查詢花太久時間，已經停止。請縮小篩選範圍再試。', 503)
+    case '40P01': case '40001': return new UserError('剛好有別人在改同一批資料，這次沒有存。請再試一次。', 409)
+    case '53100': return new UserError('資料庫的硬碟空間滿了，這次沒有做完，原本的資料都還在。請管理員空出空間後再試。', 503)
+    case '25006': return new UserError('資料庫目前只能看、不能改，可能正在維護或空間快滿了。請稍後再試，或告訴管理員。', 503)
+    case '53200': return new UserError('資料庫的記憶體不夠，這次沒有做完。請縮小範圍，或過一會兒再試。', 503)
     default: return null
   }
 }
