@@ -501,6 +501,17 @@ test('替同事設定看得到哪些資料，由 PostgreSQL 執行', async () =>
   expect(await secured()).toEqual({ on: false, n: 0 })
   await ok('PUT', limits('amy@example.com'), sales)
   expect(await seen(amy)).toEqual(['a'])
+  // 分攤要看全部的資料才算得出來，只看得到一部分的人算出來會是錯的，所以空著。
+  await ok('PUT', url('tables', '名冊', 'formulas'), { name: '分攤', formula: { first: '薪資', steps: [], share: '600' } })
+  await ok('PUT', url('tables', '名冊', 'formulas'), { name: '通知', formula: { first: '名稱', steps: [], text: { timeZone: 'Asia/Taipei', parts: [{ field: '名稱' }, { text: ' 請找 ' }, { field: '窗口' }] } } })
+  const made = async (cookie?: string) => (await ok<RowPage>('POST', url('tables', '名冊', 'query'), all, cookie)).rows.find((r) => r.values['名稱'] === 'a')!.values
+  expect(await made()).toMatchObject({ 分攤: '100', 通知: 'a 請找 甲' })
+  expect(await made(amy)).toMatchObject({ 分攤: null, 通知: 'a 請找 甲' })
+  // 窗口那張表藏起來之後，組好的文字也不能說出來。
+  await ok('PUT', limits('amy@example.com', '窗口'), { match: 'all', filters: [], hidden: true })
+  expect(JSON.stringify(await made(amy))).not.toMatch(/請找 (甲|\d)/)
+  await ok('PUT', limits('amy@example.com', '窗口'), { match: 'all', filters: [] })
+  for (const f of ['分攤', '通知']) await ok('DELETE', url('tables', '名冊', 'fields', f))
   // 其他同事與管理者不受影響。
   expect(await seen(ben)).toEqual(['a', 'b', 'c'])
   expect(names(await query('名冊'))).toEqual(['a', 'b', 'c'])
@@ -2910,4 +2921,100 @@ test('一筆一筆往下累加：同一天照登記的先後，可以分開算�
   expect((await send('DELETE', url('tables', '收支', 'fields', '哪天'))).status).toBe(409)
   for (const running of [{ by: '摘要' }, { by: '哪天', each: '沒有' }, { by: '哪天', start: '1); drop' }]) expect((await send('PUT', url('tables', '收支', 'formulas'), { name: 'x', formula: { ...base, running } })).status).toBe(400)
   await ok('DELETE', url('tables', '收支'))
+})
+
+test('相差幾天：那一天還空白的算到今天，每次讀取都重算，也能再拿去算、排序與改名', async () => {
+  await ok('POST', url('tables'), { name: '報修單', fields: [{ name: '單號', kind: 'text' }, { name: '報修日期', kind: 'date' }, { name: '結案日期', kind: 'date' }] })
+  const ago = (days: number) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei' }).format(Date.now() - days * 864e5)
+  await add('報修單', { 單號: '甲', 報修日期: '2026-01-02', 結案日期: '2026-01-05' })
+  const b = await add('報修單', { 單號: '乙', 報修日期: ago(40), 結案日期: null })
+  await add('報修單', { 單號: '丙', 報修日期: null, 結案日期: null })
+  const save = (name: string, formula: object, was?: string) => send('PUT', url('tables', '報修單', 'formulas'), { name, was, formula })
+  const values = async (name: string) => (await query('報修單')).rows.toSorted((a, b) => Number(a.id) - Number(b.id)).map((r) => r.values[name])
+  const age = { first: '報修日期', steps: [{ op: 'to', field: '結案日期', untilToday: 'Asia/Taipei' }] }
+  // 先看到還沒結案的，才確認得到有沒有算到今天。
+  expect((await ok('POST', url('tables', '報修單', 'formulas', 'preview'), age)).map((x: { result: string }) => x.result)).toEqual(['40', '3'])
+  expect((await save('已經幾天', age)).status).toBe(200)
+  expect(await values('已經幾天')).toEqual(['3', '40', null])
+  expect((await save('到今天', { first: '報修日期', steps: [{ op: 'to', untilToday: 'Asia/Taipei' }] })).status).toBe(200)
+  expect((await values('到今天'))[1]).toBe('40')
+  expect((await save('快慢', { first: '已經幾天', steps: [], bands: [{ from: '30', label: '太久' }], below: '正常' })).status).toBe(200)
+  expect(await values('快慢')).toEqual(['正常', '太久', null])
+  expect((await query('報修單', { sorts: [{ field: '已經幾天', desc: true }], filters: [{ field: '已經幾天', op: 'gt', value: '1' }] })).rows.map((r) => r.values['單號'])).toEqual(['乙', '甲'])
+  await ok('PATCH', url('tables', '報修單', 'fields', '結案日期'), { name: '修好日期' })
+  await change('報修單', { update: [{ id: b.id!, values: { 修好日期: ago(38) } }] })
+  expect(await values('已經幾天')).toEqual(['3', '2', null])
+  // 加幾個月停在月底；沒有寫幾個月的算不出來。滿幾年不到就不算。
+  await ok('POST', url('tables'), { name: '校驗', fields: [{ name: '儀器', kind: 'text' }, { name: '上次', kind: 'date' }, { name: '週期', kind: 'number' }] })
+  await add('校驗', { 儀器: '甲', 上次: '2026-01-31', 週期: '1' })
+  await add('校驗', { 儀器: '乙', 上次: '2024-02-29', 週期: '12' })
+  await add('校驗', { 儀器: '丙', 上次: '2026-01-31', 週期: null })
+  const put = (name: string, formula: object) => send('PUT', url('tables', '校驗', 'formulas'), { name, formula })
+  expect((await put('下次', { first: '上次', steps: [{ op: '+', field: '週期', unit: 'month' }] })).status).toBe(200)
+  expect((await put('滿幾年', { first: '上次', steps: [{ op: 'to', field: '下次', unit: 'year' }] })).status).toBe(200)
+  expect((await put('滿幾月', { first: '上次', steps: [{ op: 'to', field: '下次', unit: 'month' }] })).status).toBe(200)
+  expect((await query('校驗')).rows.map((r) => [r.values['下次'], r.values['滿幾年'], r.values['滿幾月']])).toEqual([['2026-02-28', '0', '0'], ['2025-02-28', '0', '11'], [null, null, null]])
+  expect((await put('不行', { first: '週期', steps: [{ op: '+', number: '1', unit: 'month' }] })).status).toBe(400)
+  await ok('DELETE', url('tables', '校驗'))
+  // 改回只算有結案的，就變成一般的欄位。
+  expect((await save('只算結案', { first: '報修日期', steps: [{ op: 'to', field: '修好日期' }] })).status).toBe(200)
+  for (const step of [{ op: 'to', untilToday: "x'); drop" }, { op: '+', number: '1', untilToday: 'Asia/Taipei' }, { op: 'to' }]) expect((await save('x', { first: '報修日期', steps: [step] })).status).toBe(400)
+  await ok('DELETE', url('tables', '報修單'))
+})
+
+test('組成一段文字：換成每一筆的內容，欄位改名、內容改了都跟著變，有空白的先不寫', async () => {
+  await ok('POST', url('tables'), { name: '通知', fields: [{ name: '姓名', kind: 'text' }, { name: '生日', kind: 'date' }, { name: '金額', kind: 'number' }] })
+  const a = await add('通知', { 姓名: "甲's", 生日: '1990-03-05', 金額: '1234.5' })
+  await add('通知', { 姓名: '乙', 生日: '1985-03-01', 金額: '2000' })
+  await add('通知', { 姓名: '丙', 生日: '2001-12-31', 金額: null })
+  const parts = [{ field: '姓名' }, { text: " 您好，'生日' " }, { field: '生日' }, { text: '，應繳 ' }, { field: '金額' }, { text: ' 元。' }]
+  const save = (name: string, formula: object, was?: string) => send('PUT', url('tables', '通知', 'formulas'), { name, was, formula })
+  const values = async (more = {}) => (await query('通知', more)).rows.toSorted((x, y) => Number(x.id) - Number(y.id)).map((r) => r.values['話'])
+  const text = { parts, timeZone: 'Asia/Taipei' }
+  expect((await save('話', { first: '姓名', steps: [], needAll: true, text })).status).toBe(200)
+  expect(await values()).toEqual(["甲's 您好，'生日' 1990/03/05，應繳 1,234.5 元。", "乙 您好，'生日' 1985/03/01，應繳 2,000 元。", null])
+  await change('通知', { update: [{ id: a.id!, values: { 金額: '10' } }] })
+  await ok('PATCH', url('tables', '通知', 'fields', '姓名'), { name: '名字' })
+  expect((await values())[0]).toBe("甲's 您好，'生日' 1990/03/05，應繳 10 元。")
+  expect((await query('通知', { filters: [{ field: '話', op: 'contains', value: '2,000' }] })).total).toBe(1)
+  expect((await save('話', { first: '名字', steps: [], text: { ...text, parts: parts.map((p) => (p.field === '姓名' ? { field: '名字' } : p)) } }, '話')).status).toBe(200)
+  expect((await values())[2]).toBe("丙 您好，'生日' 2001/12/31，應繳  元。")
+  // 只寫給還有錢沒繳的；條件的欄位改名也跟著改。
+  await ok('POST', url('tables', '通知', 'fields'), { name: '還差', kind: 'number' })
+  await change('通知', { update: [{ id: a.id!, values: { 還差: '0' } }] })
+  const late = (await query('通知')).rows.find((r) => r.values['名字'] === '乙')!
+  await change('通知', { update: [{ id: late.id!, values: { 還差: '5' } }] })
+  expect((await save('催', { first: '名字', steps: [], text: { ...text, parts: [{ field: '名字' }, { text: '還差錢' }], over: '還差' } })).status).toBe(200)
+  await ok('PATCH', url('tables', '通知', 'fields', '還差'), { name: '欠款' })
+  expect((await query('通知')).rows.map((r) => r.values['催']).filter(Boolean)).toEqual(['乙還差錢'])
+  expect((await send('DELETE', url('tables', '通知', 'fields', '欠款'))).status).toBe(409)
+  expect((await save('催二', { first: '名字', steps: [], text: { ...text, parts: [{ field: '名字' }], over: '生日' } })).status).toBeGreaterThanOrEqual(400)
+  // 用到的欄位不能刪掉，也不能拿自己來組。
+  expect((await send('DELETE', url('tables', '通知', 'fields', '金額'))).status).toBe(409)
+  for (const bad of [{ first: '名字', steps: [], text: { ...text, parts: [{ text: '大家好' }] } }, { first: '沒有', steps: [], text: { ...text, parts: [{ field: '沒有' }] } }, { first: '名字', steps: [], text: { timeZone: "x'; drop", parts: [{ field: '名字' }] } }]) expect((await save('x', bad)).status).toBe(400)
+  // 不管哪一年，三月的照幾號排。
+  const march = (await query('通知', { filters: [{ field: '生日', op: 'during', value: '3 月（每年）' }], sorts: [{ field: '生日', desc: false }] })).rows
+  expect(march.map((r) => r.values['名字'])).toEqual(['乙', "甲's"])
+  await ok('DELETE', url('tables', '通知'))
+})
+
+test('照比例分攤：加起來剛好等於總數，改了一筆其他的也跟著重算', async () => {
+  await ok('POST', url('tables'), { name: '分攤', fields: [{ name: '部門', kind: 'text' }, { name: '人數', kind: 'number' }] })
+  const a = await add('分攤', { 部門: '甲', 人數: '1' })
+  await add('分攤', { 部門: '乙', 人數: '1' })
+  await add('分攤', { 部門: '丙', 人數: '1' })
+  await add('分攤', { 部門: '丁', 人數: null })
+  const save = (name: string, formula: object, was?: string) => send('PUT', url('tables', '分攤', 'formulas'), { name, was, formula })
+  const values = async (name: string) => (await query('分攤')).rows.toSorted((x, y) => Number(x.id) - Number(y.id)).map((r) => r.values[name])
+  expect((await save('電費', { first: '人數', steps: [], share: '100' })).status).toBe(200)
+  expect(await values('電費')).toEqual(['34', '33', '33', null])
+  await change('分攤', { update: [{ id: a.id!, values: { 人數: '4' } }] })
+  expect(await values('電費')).toEqual(['66', '17', '17', null])
+  expect((await query('分攤', { totals: { 電費: 'sum' } })).totals['電費']).toBe('100')
+  expect((await save('電費', { first: '人數', steps: [], share: '100.01' }, '電費')).status).toBe(200)
+  expect(await values('電費')).toEqual(['66.67', '16.67', '16.67', null])
+  // 篩選後只列出其中幾筆，每一筆分到的還是照全部來算。
+  expect((await query('分攤', { filters: [{ field: '部門', op: 'is', value: '乙' }] })).rows[0]!.values['電費']).toBe('16.67')
+  for (const bad of [{ first: '部門', steps: [], share: '1' }, { first: '人數', steps: [], share: '1); drop' }, { first: '人數', steps: [{ op: '+', number: '1' }], share: '1' }]) expect((await save('x', bad)).status).toBe(400)
+  await ok('DELETE', url('tables', '分攤'))
 })

@@ -26,15 +26,23 @@
 - 每個人看到不同的資料（`server/limits.ts`、`LimitDialog.tsx`、`Filters.tsx`）：用 PostgreSQL 的資料列權限（RLS）。受限制的表格有一條所有人適用的 `tabloom_everyone`，再替每個受限制的角色加一條只會縮小範圍的 `tabloom_rows_…`；最後一個限制移除時，表格恢復原狀。條件也存在 `tabloom.limits`，畫面才顯示得出來。只適用於 tabloom 建立帳號的同事。整張表藏起來（`RowLimit.hidden`）是收回那個角色對表格與相關配對表格的權限；改變權限時 `grant` 會略過藏起來的表格。連到看不到的表格的欄位，`catalog.ts` 直接不列出來；直接連線仍讀得到那一欄的編號，因為權限是整張表一起給的。
 - 代表名稱的欄位（`labelFieldOf`）和權限（`server/deciding.ts`）：用連結當條件時，規則看的是設定當時的那一欄。調整結構會讓代表的欄位換成另一欄時，`keepDeciding` 會擋下。
 - 能建立新表的同事（權限 `create`）：他的角色在資料庫裡和「可以改」一樣，不擁有表格也不能建立，否則他可以在表格上放觸發程序，讓管理者寫入時用管理者的權限執行。結構的修改一律經過 `app.ts` 的 `alter`／`create`：先用他看得到的結構檢查（`own`），再用管理者的連線執行。新增會動到結構的 API 時也要走這裡。誰能調整哪張表記在 `tabloom.managers`，連同表格編號。`databases.ts` 的 `#reclaim` 在啟動後第一次使用時，把較早版本由同事擁有的表格收回並清掉會自動執行的內容。
-- 自動計算（`server/formulas.ts`、`FormulaEditor.tsx`）：PostgreSQL 的產生欄位，算式另外存在 `tabloom.fields`（kind 是 `formula`）才能顯示與修改。由前往後逐步計算。產生欄位不能用另一個產生欄位，所以用到算出來的欄位時把它的算式展開（`toSql`）；PostgreSQL 16 不能直接改算式，所以修改時連同用到它的算式一起重新建立，並記下原本的欄位順序。
+- 自動計算（`server/formulas.ts`、`FormulaEditor.tsx`）：PostgreSQL 的產生欄位，算式另外存在 `tabloom.fields`（kind 是 `formula`）才能顯示與修改。由前往後逐步計算。產生欄位不能用另一個產生欄位，所以用到算出來的欄位時把它的算式展開（`toSql`）；PostgreSQL 16 不能直接改算式，所以修改時連同用到它的算式一起重新建立，並記下原本的欄位順序。「相差幾天」的步驟有 `untilToday`（時區）時，那一天空白就算到今天，也是讀取時才算（`isDaily`）。步驟的 `unit` 是月或年：加減幾個月停在月底，「到」是滿幾個月、滿幾年。
 - 算式的 `needAll`：有一格空白就不算。相減用到「實盤、實際、抄表」這種欄位時預設打開（`names.ts` 的 `MEASURED`、`gapOf`）。以前存的算式沒有這個設定，空白照樣當成 0。
-- 算式還有三種寫法（`shared/types.ts` 的 `Formula`，畫面在 `FormulaEditor.tsx` 的 `Shares`、`Grades`、`Runs`）：`percent` 是只算這一欄的百分之幾；`bands` 把數字分成等級，結果是選項固定的單選，可以用挑的篩選；`running` 照日期一筆一筆累加，產生欄位看不到別筆，所以一律讀取時才算（`rows.ts` 的 `liveFormula`，全部只算一次再用編號查）。有 `running` 的表沒有另外排序時照那個日期排，合計選「加總」時顯示的是最後一筆。
+- 算式還有五種寫法（`shared/types.ts` 的 `Formula`，畫面在 `FormulaEditor.tsx` 的 `Shares`、`Grades`、`Runs`）：`percent` 是只算這一欄的百分之幾；`bands` 把數字分成等級，結果是選項固定的單選，可以用挑的篩選；`running` 照日期一筆一筆累加，產生欄位看不到別筆，所以一律讀取時才算（`rows.ts` 的 `liveFormula`，全部只算一次再用編號查）。有 `running` 的表沒有另外排序時照那個日期排，合計選「加總」時顯示的是最後一筆。
+- 照比例分攤（`Formula.share`）和 `running` 一樣要看別筆才算得出來，所以讀取時才算，分母是整張表；四捨五入差的那一點算在數字最大的那一筆，加起來一定等於總數。只看得到部分資料的人算不出整張表的分母，那一欄顯示空白。
+- 照順序編號（`lots.ts`、`BulkDialog.tsx`）：桌次、組別、梯次這種「每幾筆一號」是填進去的內容，不是算式，所以有人取消要再編一次；可以先把同部門的排在一起。編完接著看每組各幾份的小表是 `CrossDialog.tsx`。
+- 登記繳清（`names.ts` 的 `owing`、`settledBy`）：算出「還要補多少」的算式最後一步減掉的那一欄就是已繳，按一下把差的補進去。`Formula.text` 的 `over` 是那一欄大於 0 才寫，繳清的人不會有催繳。
+- 提示列上的按鈕晚一點才按，那時欄位可能剛加好；要用 `gainNow.current`，不要用當下的 `gain`，否則新欄位會被當成不存在。
+- 組成一段文字（`Formula.text`，畫面是 `FormulaEditor.tsx` 的 `TextEditor`）：存成一段一段的 `parts`，畫面上寫成【欄位】，欄位改名時只換 `field`。一律讀取時才組，日期、數字照畫面上的寫法；`needAll` 是用到的欄位有空白就整段不寫，免得送出少了名字的通知。
+- 不管哪一年的月份（`types.ts` 的 `ANNUALS`、`annualMonth`）：是 `during` 的另一種值，例如「這個月（每年）」，找壽星和週年用。同一欄排序時改成照幾月幾號排（`rows.ts` 的 `sorted`）。
+- 還剩幾個名額（`amount.ts` 的 `seatsIn`、`ROOM_NAME`、`isRoom`）：是「名額」減掉統計的筆數，兩欄一起加。欄位名稱在問「還剩」時才這樣建議，也可以改成只數有幾筆。
+- 直接貼在表格上時，第一列剛好都是欄位名稱就當成標題；順序不一樣的帶到貼上的畫面，照名稱對。
 - 貼上時，名稱帶「實際、實盤、盤點」的不會自動對到帳面、預算這種欄位（`match.ts` 的 `ACTUAL`），否則原本的數字會被蓋掉。
 - 表格裡改完不馬上重排：打字、貼上、清除、往下填與復原都留在原位只換內容（`TableView.tsx` 的 `settle`、`recount`），多了、少了或換了分組才重新讀取；`Grid.tsx` 選到的格子跟著那一筆的代號走，那一筆不在畫面上了就放開。
 - 先看到的畫面：檢視設定的 `first`，一張表只有一個。每個人看過一次就記在瀏覽器（`place.ts` 的 `lastView`），之後停在自己上次看的地方。
 - 欄寬（`Grid.tsx` 的 `tightOf`）：只差一點就放得下時才收窄，手動調過的不動；「＋ 新增欄位」固定在右邊，放不下時縮成「＋」，才不會蓋住最後一欄。
 - 算式用到帶出來或統計的欄位（例如數量 × 單價）時沒有資料庫欄位，讀取時由 `valueExpr` 現算（`Field.live`）。`near` 只用到帶出來的，統計可以再加總它；`far` 用到統計的結果，不能再被統計，才不會繞圈。`catalog.ts` 依「帶出 → near → 統計 → far」的順序補上，再排回原本的位置。「算出金額」的建議在 `web/src/amount.ts`。
-- 接著編的號碼（`web/src/serial.ts`、`server/serial.ts`）：畫面先猜下一號，寫入時由伺服器排隊決定，被用掉就從最後一號接著編。
+- 接著編的號碼（`web/src/serial.ts`、`server/serial.ts`）：畫面先猜下一號，每一種（例如部門）開頭都不同時分開編（`groupedOf`，`Change.number` 是一份清單），寫入時由伺服器排隊決定，被用掉就從最後一號接著編。
 - 帶出連結對象的內容（`lookup`）：只存在設定資料庫，查詢時由 `rows.ts` 的 `valueExpr` 現查對方，所以看不看得到由對方表格的權限決定。寫 SQL 時不要直接用 `r.欄位`，要用 `valueExpr`。同名的檢查在 `checkFree`，因為 PostgreSQL 不知道有這個欄位。
 - 統計連過來的資料（`rollup`，`schema.ts` 的 `saveRollup`）：也只存在設定資料庫，用 `valueExpr` 現查，只算得到讀的人看得到的資料。內容在別張表的欄位（帶出、統計）用 `isBorrowed` 辨認，兩種不能互相疊用。
 

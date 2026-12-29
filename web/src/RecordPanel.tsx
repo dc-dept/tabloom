@@ -24,7 +24,7 @@ interface Props {
   preset?: Record<string, CellValue>
   presetLabels?: Record<string, string | null>
   /** 接著編的號碼，新增時先填好。 */
-  serial?: { field: string; value: string }
+  serial?: { field: string; at: (values: Record<string, CellValue>) => string | undefined }
   /** 可以連續新增好幾筆。 */
   more?: boolean
   /** 傳給同事的連結。 */
@@ -62,7 +62,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   const { db, tables, onShow } = useContext(LinkedTables)
   /** 上次填到一半的；指定了內容的新增（例如在日曆上點某一天）是另一筆，不接著填。 */
   const [kept, setKept] = useState(() => (row || !preset ? draftOf(db, table.name, row?.id ?? null) : undefined))
-  const fresh = () => ({ ...(serial && { [serial.field]: serial.value }), ...preset })
+  const fresh = () => { const code = serial?.at(preset ?? {}); return { ...(serial && code && { [serial.field]: code }), ...preset } }
   const [draft, setDraft] = useState<Record<string, CellValue>>(() => ({ ...fresh(), ...(kept && Object.fromEntries(Object.entries(kept.values).filter(([n]) => table.fields.some((f) => f.name === n && !f.readonly)))) }))
   const [labels, setLabels] = useState<Record<string, string | null>>({ ...presetLabels, ...kept?.labels })
   const [error, setError] = useState('')
@@ -71,13 +71,13 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   const [history, setHistory] = useState(showHistory)
   const canEdit = row ? table.can.update : table.can.insert
   // 編到幾號更新了，還沒動過的號碼就跟著換。
-  const shown = useRef(serial?.value)
+  const code = serial?.at(draft), shown = useRef(code)
   useEffect(() => {
     const was = shown.current
-    shown.current = serial?.value
-    if (serial && !row) setDraft((now) => ((now[serial.field] ?? undefined) === was ? { ...now, [serial.field]: serial.value } : now))
-  }, [serial?.field, serial?.value])
-  const numbered = (name: string) => !!serial && !row && name === serial.field && draft[name] === serial.value
+    shown.current = code
+    if (serial && !row) setDraft((now) => ((now[serial.field] ?? undefined) === was ? { ...now, [serial.field]: code ?? null } : now))
+  }, [serial?.field, code])
+  const numbered = (name: string) => !!serial && !row && name === serial.field && (draft[name] ?? undefined) === code
   const dirty = Object.keys(draft).some((n) => !numbered(n))
   /** 連續新增時自動帶過來的日期，不算是填到一半。 */
   const [carried, setCarried] = useState<Record<string, CellValue>>({})
@@ -198,7 +198,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
             <div className="record-field" key={f.name}>
               <label htmlFor={id}>
                 <span className="kind" data-kind={f.kind} aria-hidden>{fieldIcon(f)}</span>{f.name}
-                {(f.formula || (isBorrowed(f) && !f.cell)) && <span className="hint">{fieldText(f)}</span>}
+                {f.formula?.text ? <span className="hint">照每一筆的內容自動寫好</span> : (f.formula || (isBorrowed(f) && !f.cell)) && <span className="hint">{fieldText(f)}</span>}
                 {canEdit && !f.readonly && <OpenLink field={f} value={f.name in draft ? draft[f.name] : row?.values[f.name]} />}
                 {f.required && <span className="required">必填</span>}
               </label>
@@ -214,7 +214,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
                       if (f.linkTable) setLabels((now) => ({ ...now, [f.name]: label ?? null }))
                     }} />}
               {(f.kind === 'text' || f.kind === 'longtext') && PICTURES.test(f.name) && !f.readonly && canEdit && <Peek key={String(f.name in draft ? draft[f.name] : row?.values[f.name])} url={linkOf(f, f.name in draft ? draft[f.name] : row?.values[f.name])} />}
-              {numbered(f.name) && <span className="hint">接著上一筆編的，可以改</span>}
+              {code && numbered(f.name) && <span className="hint">接著上一筆編的，可以改</span>}
               {canEdit && isInOut(table, f, tables) && (() => {
                 const now = String(f.name in draft ? draft[f.name] ?? '' : row?.values[f.name] ?? '').trim(), out = now.startsWith('-')
                 return (

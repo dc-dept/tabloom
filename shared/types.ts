@@ -102,18 +102,19 @@ export const canLookUp = (f: Field) => !f.primaryKey && !isBorrowed(f) && f.kind
 /** 加、減、乘、除；日期的加減是天數，to 是到另一個日期相差多久（日期算天數，日期時間算小時）。 */
 export type FormulaOp = '+' | '-' | '*' | '/' | 'to'
 /** 每一步用一個欄位或一個固定的數字，由前往後依序計算。 */
-export interface FormulaStep { op: FormulaOp; field?: string; number?: string; /** 只算這一欄的百分之幾，用來照比重算總分。 */ percent?: string }
+export interface FormulaStep { op: FormulaOp; field?: string; number?: string; /** 只算這一欄的百分之幾，用來照比重算總分。 */ percent?: string; /** 相差幾天時，那一天還空白（或沒有選是哪一欄）就算到這個時區的今天，例如還沒結案的已經幾天。 */ untilToday?: string; /** 日期加減的是幾個月、幾年，或相差滿幾個月、滿幾年；沒有時是天數。 */ unit?: 'month' | 'year' }
 /** 由高到低比，到了 from 就是 label。 */
 export interface Band { from: string; label: string }
-export interface Formula { first: string; steps: FormulaStep[]; /** 有一格空白就不算；沒有時，加減把空白當成 0。 */ needAll?: boolean; /** 第一個欄位只算百分之幾。 */ percent?: string; /** 算完照分數分等級，結果是文字；都不到的是 below。 */ bands?: Band[]; below?: string; /** 一筆一筆往下累加，算到這一筆為止一共多少，例如零用金還剩多少。 */ running?: Running }
+export interface Formula { first: string; steps: FormulaStep[]; /** 有一格空白就不算；沒有時，加減把空白當成 0。 */ needAll?: boolean; /** 第一個欄位只算百分之幾。 */ percent?: string; /** 算完照分數分等級，結果是文字；都不到的是 below。 */ bands?: Band[]; below?: string; /** 一筆一筆往下累加，算到這一筆為止一共多少，例如零用金還剩多少。 */ running?: Running; /** 把這個總數照 first 的比例分給每一筆，加起來剛好等於總數，例如照人數分攤電費。 */ share?: string; /** 把文字和幾個欄位的內容接成一段話，例如給每個人的通知；日期時間照 timeZone 寫。 */ text?: { parts: TextPart[]; timeZone: string; /** 這一欄大於 0 才寫，例如只寫給還沒繳清的人。 */ over?: string } }
+export interface TextPart { field?: string; text?: string }
 /** 照 by 的日期往下加，同一天照登記的先後；each 是分開累加，例如每張卡各算各的；start 是一開始就有多少。 */
 export interface Running { by: string; each?: string; start?: string }
-export interface FormulaSample { row: Row; kind: 'number' | 'date' | 'select'; result: string }
+export interface FormulaSample { row: Row; kind: 'number' | 'date' | 'select' | 'text' | 'longtext'; result: string }
 
 /** 算到這裡是哪一種類型時，下一步可以做什麼。 */
 export const formulaOps = (kind: FieldKind): FormulaOp[] =>
   kind === 'number' ? ['+', '-', '*', '/'] : kind === 'date' ? ['to', '+', '-'] : kind === 'datetime' ? ['to'] : []
-export const formulaFields = ({ first, steps, running }: Formula) => [...new Set([first, ...steps.flatMap((s) => s.field ?? []), ...(running ? [running.by, running.each ?? running.by] : [])])]
+export const formulaFields = ({ first, steps, running, text }: Formula) => [...new Set([first, ...(text?.parts ?? []).flatMap((p) => p.field ?? []), ...(text?.over ? [text.over] : []), ...steps.flatMap((s) => s.field ?? []), ...(running ? [running.by, running.each ?? running.by] : [])])]
 /** 這個算式最後會用到的所有欄位，包括它用到的算式裡面的。 */
 export function formulaDepends(fields: Field[], formula: Formula): Set<string> {
   const all = new Set<string>()
@@ -123,34 +124,48 @@ export function formulaDepends(fields: Field[], formula: Formula): Set<string> {
 }
 /** 算出來的類型；算式還沒完成或類型不合時是 null。 */
 const NUMBER = /^-?\d{1,15}(\.\d{1,10})?$/
-export function formulaKind(fields: Field[], { first, steps, percent, bands, running }: Formula): FieldKind | null {
+/** 接著編的號碼由哪一欄、哪種寫法來編。 */
+export interface Numbering { field: string; prefix: string; width: number }
+/** 每天都會變的算式，例如到今天幾天。 */
+/** 每一筆的結果和別筆有關，改一筆其他的也會變。 */
+export const isShared = (f: Formula) => !!f.running || f.share !== undefined
+export const isDaily = (f: Formula) => f.steps.some((s) => s.untilToday !== undefined)
+export function formulaKind(fields: Field[], { first, steps, percent, bands, running, share, text }: Formula): FieldKind | null {
   const kindOf = (name: string) => fields.find((f) => f.name === name)?.kind ?? null
+  if (text) return !steps.length && !bands && !running && share === undefined && text.parts.some((p) => p.field === first) && (text.over === undefined || kindOf(text.over) === 'number') && text.parts.every((p) => p.field === undefined || ![null, 'other'].includes(kindOf(p.field))) ? (text.parts.some((p) => p.text?.includes('\n')) ? 'longtext' : 'text') : null
   let kind = kindOf(first)
   if ([percent, ...steps.map((s) => s.percent)].some((p) => p !== undefined && !NUMBER.test(p)) || (percent !== undefined && kind !== 'number') || steps.some((s) => s.percent !== undefined && (kind !== 'number' || s.field === undefined || !['+', '-'].includes(s.op)))) return null
-  for (const { op, field, number } of steps) {
-    if (!kind || !formulaOps(kind).includes(op) || (field === undefined) === (number === undefined)) return null
-    if (field !== undefined ? kindOf(field) !== (op === 'to' ? kind : 'number') : op === 'to' || !NUMBER.test(number!)) return null
+  for (const { op, field, number, untilToday, unit } of steps) {
+    if (unit && kind !== 'date') return null
+    if (!kind || !formulaOps(kind).includes(op) || (untilToday !== undefined && (op !== 'to' || number !== undefined))) return null
+    if (untilToday === undefined && (field === undefined) === (number === undefined)) return null
+    if (field !== undefined ? kindOf(field) !== (op === 'to' ? kind : 'number') : op === 'to' ? untilToday === undefined : !NUMBER.test(number!)) return null
     if (op === 'to') kind = 'number'
   }
   if (bands) return kind === 'number' && bands.length && bands.every((b) => NUMBER.test(b.from) && b.label.trim()) && new Set(bands.map((b) => Number(b.from))).size === bands.length ? 'select' : null
+  if (share !== undefined) return kind === 'number' && !steps.length && !running && !bands && percent === undefined && NUMBER.test(share) ? kind : null
   if (running) return kind === 'number' && ['date', 'datetime'].includes(kindOf(running.by) ?? '') && (!running.each || kindOf(running.each)) && (running.start === undefined || NUMBER.test(running.start)) ? kind : null
   return steps.length ? kind : null
 }
 /** 分出來的等級，由高到低；用挑的就能篩選。 */
 export const bandNames = ({ bands = [], below = '' }: Formula) => [...new Set([...sortBands(bands).map((b) => b.label), below].map((l) => l.trim()).filter(Boolean))]
 export const sortBands = (bands: Band[]) => bands.toSorted((a, b) => Number(b.from) - Number(a.from))
-export function formulaText({ first, steps, percent, bands, below, running }: Formula, quote = (name: string) => name): string {
+export function formulaText({ first, steps, percent, bands, below, running, share: whole, text: said }: Formula, quote = (name: string) => name): string {
+  if (said) return said.parts.map((p) => (p.field === undefined ? p.text : `【${quote(p.field)}】`)).join('')
+  if (whole !== undefined) return `把 ${whole ? Number(whole).toLocaleString('en-US', { maximumFractionDigits: 6 }) : '？'} 照「${quote(first)}」分攤`
   if (running) return `${running.start ? `一開始的 ${running.start}，再` : ''}照「${running.by}」一筆一筆加上 ${formulaText({ first, steps }, quote)}，算到這一筆還有多少${running.each ? `（每個「${running.each}」分開算）` : ''}`
   if (bands) return `${formulaText({ first, steps, percent }, quote)}：${sortBands(bands).map((b) => `${b.from || '？'} 以上是 ${b.label || '？'}`).join('，')}${below ? `，其他是 ${below}` : ''}`
   const part = (name: string, share?: string) => quote(name) + (share === undefined ? '' : ` × ${share || '？'}%`)
   let text = part(first, percent)
   let sum = false
-  for (const { op, field, number, percent: share } of steps) {
-    const value = field === undefined ? number || '？' : part(field, share)
-    if (op === 'to') { text = `從 ${text} 到 ${value} 相差多久`; sum = true; continue }
+  for (const { op, field, number, percent: share, untilToday, unit } of steps) {
+    const said = field === undefined ? '' : part(field, share)
+    // 帶入實際的內容時，空白的那一格就是今天。
+    const value = untilToday !== undefined ? (field !== undefined && said === field ? `${field}（還空白的算到今天）` : said.trim() || '今天') : field === undefined ? number || '？' : said
+    if (op === 'to') { text = `從 ${text} 到 ${value} ${unit ? `滿${unit === 'year' ? '幾年' : '幾個月'}` : '相差多久'}`; sum = true; continue }
     // 由前往後算，所以先加減、再乘除時要加括號。
     if (sum && (op === '*' || op === '/')) text = `（${text}）`
-    text += ` ${{ '+': '＋', '-': '－', '*': '×', '/': '÷' }[op]} ${value}`
+    text += ` ${{ '+': '＋', '-': '－', '*': '×', '/': '÷' }[op]} ${value}${unit && !/[年月]）?$/.test(value) ? (unit === 'year' ? ' 年' : ' 個月') : ''}`
     sum = op === '+' || op === '-'
   }
   return text
@@ -655,7 +670,7 @@ export interface Change {
   /** 合併兩筆時，別張表連過來的資料跟著改；和這張表的修改一起成功或一起不改。 */
   others?: { table: string; update: NonNullable<Change['update']> }[]
   /** 這一欄填的是接著編的號碼；有人先用掉時，從最後一號接著編。 */
-  number?: { field: string; prefix: string; width: number }
+  number?: Numbering[]
   /** 這一欄只是換了寫法，或把選項併在一起，不是內容變了；用到原本寫法的條件跟著改。 */
   same?: string
 }
@@ -961,6 +976,14 @@ type PeriodUnit = 'day' | 'week' | 'month' | 'quarter' | 'year'
 const PERIOD_OF: Record<string, [PeriodUnit, number]> = {
   今天: ['day', 0], 這個星期: ['week', 0], 上個星期: ['week', -1], 下個星期: ['week', 1], 這個月: ['month', 0], 上個月: ['month', -1], 下個月: ['month', 1],
   這一季: ['quarter', 0], 上一季: ['quarter', -1], 下一季: ['quarter', 1], 今年: ['year', 0], 去年: ['year', -1], 明年: ['year', 1],
+}
+/** 不管哪一年，只看月份；生日、到職週年都是這樣找。 */
+const ANNUAL = /^(這個月|下個月|上個月|(1[0-2]|[1-9]) 月)（每年）$/
+export const ANNUALS = ['這個月', '下個月', '上個月', ...Array.from({ length: 12 }, (_, i) => `${i + 1} 月`)].map((m) => `${m}（每年）`)
+export const annualMonth = (value: string, today: string): number | null => {
+  const found = ANNUAL.exec(value)
+  if (!found) return null
+  return found[2] ? Number(found[2]) : (Number(today.slice(5, 7)) + { 這個月: 0, 下個月: 1, 上個月: -1 }[found[1] as '這個月']! + 11) % 12 + 1
 }
 /** 每天打開都會跟著今天改變的時間範圍。 */
 export const PERIODS = Object.keys(PERIOD_OF)

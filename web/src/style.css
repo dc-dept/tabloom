@@ -989,7 +989,9 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 }
 .formula { display: grid; gap: 8px; }
 .formula .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .formula .pair > * { min-width: 0; }
-.formula-step { display: flex; gap: 6px; align-items: center; }
+.formula-step { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.formula-step select { flex: 1; }
+.formula-step .toggle { flex: 1 0 100%; }
 .formula-step select { min-width: 0; }
 .formula-step input { width: 100px; flex: none; }
 .formula-step .share-name { flex: 1; min-width: 0; }
@@ -1159,6 +1161,7 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .parts th .hint { display: block; font-weight: 400; }
 .scroll-x { overflow-x: auto; }
 .sides { display: grid; gap: 6px; }
+.sides input:not([type=radio]) { width: 150px; }
 .sides > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
 .backlinks.sums { display: grid; gap: 0; width: 100%; }
 .backlinks.sums .num { color: var(--text); }
@@ -1218,7 +1221,7 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .series td { padding: 2px 11px; vertical-align: middle; } .series td select { min-height: 0; padding-block: 2px; }
 .series thead th { position: sticky; top: 0; z-index: 1; }
 .turn { display: flex; align-items: center; gap: 10px; } .turn select { width: auto; } .turn .link { font-size: 13px; }
-.adjust.every { align-items: center; } .adjust.every > input { max-width: 64px; }
+.adjust.every { align-items: center; } .adjust.every > input { max-width: 64px; } .adjust.every > input.lot-start { max-width: 110px; }
 .turns { display: flex; flex-wrap: wrap; gap: 4px 16px; } .turns legend { font-size: 13px; }
 
 /* 進出紀錄的數量：正負號用按的，不必自己記。 */
@@ -1367,3 +1370,8 @@ label.notice { display: flex; align-items: center; gap: 8px; }
   .dialog form:has(> .preview) > label:has(> select) { grid-column: auto; }
 }
 .pick > .link { overflow-wrap: anywhere; white-space: normal; text-align: left; }
+.said { white-space: pre-wrap; margin-top: 6px; }
+.grid .copy-text { position: absolute; left: 10px; top: 0; bottom: 0; }
+.copy-text + .ellipsis { padding-left: 52px; }
+.grid td > .both { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 16px; font-size: 13px; }
+.cross { border-collapse: collapse; width: 100%; } .cross :is(th, td) { padding: 6px 10px; border-bottom: 1px solid var(--line, #ddd); text-align: left; font-weight: 400; } .cross [data-kind=number] { text-align: right; } .cross :is(thead, tfoot) :is(th, td) { font-weight: 600; }

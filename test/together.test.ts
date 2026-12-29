@@ -47,8 +47,11 @@ test('幾個人同時登記，每一筆都有自己的號碼', async () => {
   // 整批補號時，中間有人用掉了一個，就整批往後接。
   const blank = await call<Row>('POST', '/tables/收文/rows', { values: { 主旨: '沒編號' } }), other = await call<Row>('POST', '/tables/收文/rows', { values: { 主旨: '也沒編號' } })
   await call('POST', '/tables/收文/rows', { values: { 主旨: '同事', 收文號: '收-2026-010' } })
-  const { rows } = await call('POST', '/tables/收文/changes', { number, update: [blank, other].map((r, i) => ({ id: r.id, values: { 收文號: `收-2026-0${i ? 10 : '09'}` } })) })
+  const { rows } = await call('POST', '/tables/收文/changes', { number: [number], update: [blank, other].map((r, i) => ({ id: r.id, values: { 收文號: `收-2026-0${i ? 10 : '09'}` } })) })
   expect(rows.map((r: Row) => r.values['收文號'])).toEqual(['收-2026-011', '收-2026-012'])
+  // 每一種各編各的：只有被用掉的那一種往後接，另一種不動。
+  const mixed = await call('POST', '/tables/收文/changes', { number: [number, { field: '收文號', prefix: '急-', width: 2 }], update: [{ id: blank.id, values: { 收文號: '收-2026-010' } }, { id: other.id, values: { 收文號: '急-01' } }] })
+  expect(mixed.rows.map((r: Row) => r.values['收文號'])).toEqual(['收-2026-013', '急-01'])
   // 自己打的號碼不會被換掉。
   expect((await call<Row>('POST', '/tables/收文/rows', { values: { 主旨: '自己打的', 收文號: '收-2026-004' } })).values['收文號']).toBe('收-2026-004')
 })

@@ -1,5 +1,5 @@
 import type { Field, Filter, Look, Mark, Row } from './types.ts'
-import { markFilters, periodRange, splitMulti } from './types.ts'
+import { annualMonth, markFilters, periodRange, splitMulti } from './types.ts'
 
 /** 誰在看、他的今天是哪一天。 */
 export interface Eyes { today: string; email: string }
@@ -40,6 +40,8 @@ export function matches(f: Field, row: Row, { op, value: fixed = '', than }: Fil
       return f.kind === 'date' ? String(v) < end : new Date(String(v)).getTime() < startOf(end)
     }
     case 'during': case 'notDuring': {
+      const month = annualMonth(value, today)
+      if (month) return (v !== null && (f.kind === 'date' ? Number(String(v).slice(5, 7)) : new Date(String(v)).getMonth() + 1) === month) === (op === 'during')
       const range = periodRange(value, today)
       if (!range) return false
       const at = v === null ? null : f.kind === 'date' ? String(v) : new Date(String(v)).getTime()
