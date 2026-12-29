@@ -478,7 +478,14 @@ describe('不在的時候有人改了資料或結構', () => {
 
     await limit('cedit', '回一', {})
     await ok('POST', url('tables'), { name: '回單', fields: [{ name: '題', kind: 'text' }, { name: '誰', kind: 'link', linkTable: '回一' }] })
+    const [one, two] = (await query('回一', {}, 'cowner')).rows
+    await add('回單', { 題: 'a', 誰: one!.id! })
+    await add('回單', { 題: 'b', 誰: two!.id! })
     await limit('cedit', '回單', { filters: [{ field: '誰', op: 'is', value: '甲' }] })
+    // 什麼都沒改時照原本的。
+    await out()
+    await back()
+    expect((await query('回單', {}, 'cedit')).total).toBe(1)
     await out()
     await ok('POST', url('tables', '回一', 'changes'), { update: [{ id: '1', values: { 名: '丙' } }, { id: '2', values: { 名: '甲' } }] })
     await back()

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import type pg from 'pg'
 import { canMask } from '../shared/mask.ts'
 import type { ColumnLimit, Field, RowLimit, Table } from '../shared/types.ts'
@@ -62,7 +63,8 @@ function refit(table: Table, now: Now, { limit, snapshot }: Past): { limit: RowL
   const filters = []
   for (const f of limit.filters) {
     const was = snapshot.fields[f.field], [name, is] = Object.entries(now.fields).find(([, x]) => x.key === was?.key) ?? []
-    if (name === undefined || JSON.stringify(is) !== JSON.stringify(was)) return { limit: HIDDEN }
+    // 存成 jsonb 之後順序會變，所以不能比文字。
+    if (name === undefined || !isDeepStrictEqual(JSON.parse(JSON.stringify(is)), was)) return { limit: HIDDEN }
     filters.push({ ...f, field: name })
   }
   const columns: Record<string, ColumnLimit> = {}
