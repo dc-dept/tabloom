@@ -122,6 +122,8 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
             {ideas.map((i) => <button type="button" key={i.text} aria-pressed={by === i.by && split === i.split && cross === !!i.split && also.join() === (i.also ?? []).join() && JSON.stringify(total) === JSON.stringify(i.total)} onClick={() => { setBy(i.by); setTotal(i.total); setSplit(i.split); setCross(!!i.split); setAlso(i.also ?? []) }}>{i.text}</button>)}
           </div>
         )}
+        {day && <Between day={day} condition={{ match: 'all', filters: inSpan }} onChange={setSpan} />}
+        <label>名稱<input autoFocus={kind !== 'chart'} onFocus={(e) => { if (typed === null) e.currentTarget.select() }} value={name} /* 還是預設的名稱時，點一下就全選，直接打就換掉。 */ onClick={(e) => { if (typed === null || typed === undefined) e.currentTarget.select() }} onChange={(e) => setName(e.target.value)} /></label>
         {/* 先畫出來給人看，不必存了才知道對不對；只想看一眼的，看完就能關掉。 */}
         {chart && (
           <div className="preview" role="group" aria-label="畫出來的樣子">
@@ -130,8 +132,6 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
               onOpen={() => {}} onAdd={() => {}} onChange={async () => {}} onShift={async () => {}} onConfig={() => {}} onSmall={() => {}} smallNumbers={false} />
           </div>
         )}
-        {day && <Between day={day} condition={{ match: 'all', filters: inSpan }} onChange={setSpan} />}
-        <label>名稱<input autoFocus={kind !== 'chart'} onFocus={(e) => { if (typed === null) e.currentTarget.select() }} value={name} /* 還是預設的名稱時，點一下就全選，直接打就換掉。 */ onClick={(e) => { if (typed === null || typed === undefined) e.currentTarget.select() }} onChange={(e) => setName(e.target.value)} /></label>
         {layout.page ? null : by || layout.free !== undefined ? (
           <label>{layout.by}
             <select value={by} onChange={(e) => { setBy(e.target.value); setSplit('') }}>
@@ -176,7 +176,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
             </select>
           </label>
         )}
-        {chart && chart.split && cross && <p className="hint">排成一張表，直的是{chart.every ? '每個月' : `每個「${by}」`}，橫的是每個「{chart.split}」，和 Excel 的樞紐分析一樣。</p>}
+        {chart && chart.split && cross && <p className="hint">排成一張表，直的是{chart.every ? '每個月' : `每個「${by}」`}，橫的是每個「{chart.split}」。</p>}
         {chart && chart.every && !(chart.split && cross) && <p className="hint">每個月一格。建好後可以改成每天、每週、每季或每年。</p>}
         {chart && <label>算什麼<MeasureSelect table={table} value={total} onChange={(t) => { setTotal(t); setAlso([]) }} /></label>}
         {chart && chart.also && <p className="hint">和「{chart.also.join('、')}」並排比，會寫出差多少。</p>}

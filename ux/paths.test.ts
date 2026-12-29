@@ -2459,7 +2459,7 @@ test('圖上可以並排比預算和實際：還沒有實際的月份不算進�
     await page.locator('table.numbers tbody tr').first().waitFor()
     expect((await page.locator('table.numbers tbody tr').allInnerTexts()).map((t) => t.split(/\s+/))).toEqual([['2026/01', '1,000', '900', '-100', '90%'], ['2026/02', '1,000', '1,300', '+300', '130%'], ['2026/03', '1,000', '－', '－', '－']])
     // 四種畫法都畫得出兩個數字。
-    for (const [shape, shown] of [['橫條', '.fill[data-series="1"]'], ['交叉表', '.cross th:has-text("實際支出")'], ['折線', 'path.stroke[data-hue="2"]'], ['直條', '.fill[data-series="1"]']] as const) {
+    for (const [shape, shown] of [['橫條', '.fill[data-series="1"]'], ['對照表', '.cross th:has-text("實際支出")'], ['折線', 'path.stroke[data-hue="2"]'], ['直條', '.fill[data-series="1"]']] as const) {
       await page.getByRole('button', { name: shape, exact: true }).click()
       await page.locator(shown).first().waitFor()
     }
@@ -2648,7 +2648,7 @@ test('同一個月裡有的只填了一半：並排比只算填齊的，整個�
     expect(cells[1]).toEqual(['2026/02（還沒填齊）', '500', '1,700', '－', '－'])
     expect((await page.locator('table.numbers tfoot').innerText()).split(/\s+/)).toEqual(expect.arrayContaining(['2,000', '1,850', '-150']))
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-uneven.png` })
-    await page.getByRole('button', { name: '交叉表', exact: true }).click()
+    await page.getByRole('button', { name: '對照表', exact: true }).click()
     expect(await page.locator('.cross tr.sum').innerText()).toMatch(/2,000\s+1,850/)
   } finally { await page.context().close(); await world.close() }
 })
