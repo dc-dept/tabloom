@@ -174,7 +174,7 @@ async function build() {
   // 管理者設定的自動化：會新增到薪資、會通知大家，也會送到別的系統；別人改資料觸發時，都不能透露內容。
   const auto = (table: string, name: string, more: object, url?: string) => ({ name, config: { match: 'all', zone: 'Asia/Taipei', ...more }, url, table })
   for (const [key, { table: t, ...body }] of Object.entries({
-    rule密: auto('訂單', '密規則', { filters: [{ field: '薪等', op: 'contains', value: '密' }], notify: { fields: [], people: Object.keys(ids).filter((who) => who !== 'gone').map((who) => `${who}@example.com`) }, create: { table: '薪資', values: [{ field: '名稱', from: '備註' }] } }),
+    rule密: auto('訂單', '密規則', { filters: [{ field: '薪等', op: 'contains', value: '密' }], notify: { fields: [], people: Object.keys(ids).filter((who) => who !== 'gone' && !(OUTSIDERS as readonly string[]).includes(who)).map((who) => `${who}@example.com`) }, create: { table: '薪資', values: [{ field: '名稱', from: '備註' }] } }),
     rule外: auto('訂單', '密外送', { filters: [{ field: '備註', op: 'contains', value: '密' }], send: { fields: ['名稱', '薪等'] } }, 'https://密hook.example.com/'),
   })) at[key] = (await ok('POST', url('tables', t, 'automations'), body)).id
   await ok('POST', url('tables', '訂單', 'changes'), { update: [{ id: at.密C, values: { 薪等: at.薪資 } }] })
