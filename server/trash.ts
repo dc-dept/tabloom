@@ -148,10 +148,10 @@ export class Trash {
     return kept.flatMap((k, i) => (visible.has(i) ? [k.row] : []))
   }
 
-  /** 復原資料並回傳主鍵；交易完成後要用 forget 清掉保留的那一份。 */
-  async restore(tx: pg.PoolClient, cat: Catalog, table: Table, trash: string[], owner: Owner): Promise<string[]> {
-    const { rows } = await this.#db.query<{ payload: Buffer; user_id: string }>(
-      `select payload, user_id::text from tabloom.trash
+  /** 復原資料並回傳主鍵與當時刪除的時間；交易完成後要用 forget 清掉保留的那一份。 */
+  async restore(tx: pg.PoolClient, cat: Catalog, table: Table, trash: string[], owner: Owner): Promise<{ id: string; deletedAt: string }[]> {
+    const { rows } = await this.#db.query<{ payload: Buffer; user_id: string; deleted_at: string }>(
+      `select payload, user_id::text, to_json(deleted_at) #>> '{}' as deleted_at from tabloom.trash
         where id = any($1) and database_id = $2 and (user_id = $3 or $5) and table_oid = $4 and expires_at > now() order by id`,
       [trash, owner.database, owner.user, await tableOid(tx, cat, table), !!owner.every && !table.limit?.filters.length])
     const payloads = rows.flatMap((r) => this.#open(r.payload, { ...owner, user: r.user_id }) ?? [])
@@ -237,7 +237,8 @@ export class Trash {
          select a::${cat.field(table, table.primaryKey!).pgType}, l.${side.otherKey} from unnest($1::text[], $2::text[]) as u(a, b) join ${cat.ref(side.target)} l on l.${side.otherKey}::text = u.b on conflict do nothing`,
         [pairs.map((p) => p[0]), pairs.map((p) => p[1])])
     }
-    return restored.map((r) => r.id)
+    const deletedAt = new Map(payloads.map((p, i) => [idOf(p), rows[i]!.deleted_at]))
+    return restored.map((r) => ({ id: r.id, deletedAt: deletedAt.get(r.id)! }))
   }
 }
 
