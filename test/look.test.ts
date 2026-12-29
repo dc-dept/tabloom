@@ -214,6 +214,9 @@ test('數字與日期的寫法', () => {
 
 test('這個月、上個星期這類時間範圍', () => {
   const range = (period: string, today: string, shift = 0) => { const r = periodRange(period, today, shift); return r && `${r.from} ${r.to}` }
+  expect(range('2026 年上半年', '2026-12-28')).toBe('2026-01-01 2026-07-01')
+  expect(range('2026 年下半年', '2026-12-28')).toBe('2026-07-01 2027-01-01')
+  expect(range('2026 年上半年', '2026-12-28', -1)).toBe('2025-07-01 2026-01-01')
   expect(range('這個月', '2026-12-28')).toBe('2026-12-01 2027-01-01')
   expect(range('上個月', '2027-01-31')).toBe('2026-12-01 2027-01-01')
   expect(range('這個月', '2026-03-31', -1)).toBe('2026-02-01 2026-03-01')

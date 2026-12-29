@@ -457,7 +457,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 每月各地點花費(p) {
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
     await p.click('＋ 圖表、報告、日曆、更多'); await p.click(p.page.locator('.layouts').getByText('圖表', { exact: true }))
-    await p.click('每月各地點費用（交叉表）'); await p.click('建立圖表')
+    await p.click('每月各地點費用（像 Excel 的對照表）'); await p.click('建立圖表')
     const head = p.page.locator('.cross thead th'), row = p.page.locator('.cross tbody tr').filter({ hasText: '2026/08' })
     await row.waitFor()
     p.answer = await row.locator('td').nth((await head.allTextContents()).indexOf('倉庫') - 1).innerText()
@@ -3033,10 +3033,14 @@ test('表單開放給每個同事填：沒受邀的人登入就能填，只看�
     await guest.getByLabel(/^設備/).fill('飲水機')
     await shot(guest, 'guest')
     expect(await guest.getByText('處理狀態').count() + await guest.getByText('報修紀錄').count() + await guest.getByText('所有表格').count()).toBe(0)
+    // 填到一半重新整理，內容還在；送出後就不留。
+    await guest.reload()
+    expect(await guest.getByLabel(/^設備/).inputValue()).toBe('飲水機')
     await guest.getByRole('button', { name: '送出' }).click()
     await guest.getByText('已經收到你填的內容').waitFor()
     await shot(guest, 'sent')
-    await guest.getByRole('button', { name: '再填一筆' }).click()
+    await guest.reload()
+    expect(await guest.getByLabel(/^設備/).inputValue()).toBe('')
     await guest.getByLabel(/^設備/).waitFor()
     await page.getByRole('button', { name: '關閉', exact: true }).click()
     await page.getByRole('button', { name: '全部資料' }).click()
@@ -5823,6 +5827,45 @@ test('印報告前先看到有幾頁，和真正印出來的一樣；可以縮�
     await phone.getByRole('button', { name: '列印或存成 PDF' }).click()
     expect(await phone.getByLabel('只印成一頁').isChecked()).toBe(true)
     await phone.context().close()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('手機做對照表：直接選上半年，右邊的合計一直看得到，存好後篩選自己收起來', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機做對照表：每個部門每個月')!.before!(world.call, world.pool)
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByText('部門費用', { exact: true }).first().click()
+    await page.getByRole('button', { name: '＋ 圖表、報告、日曆、更多' }).click()
+    await page.locator('.layouts').getByText('圖表', { exact: true }).click()
+    await page.getByRole('button', { name: /像 Excel 的對照表/ }).click()
+    await page.getByLabel('畫哪段時間').selectOption('2026 年上半年')
+    await page.locator('.preview .cross tr.sum').getByText('529,200').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-cross-new.png` })
+    await page.getByLabel('名稱').fill('部門月支出')
+    await page.getByRole('button', { name: '建立圖表' }).click()
+    await page.locator('dialog').waitFor({ state: 'detached' })
+    const all = page.locator('.cross tr.sum > :last-child')
+    const box = (await all.boundingBox())!
+    expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-cross.png` })
+    // 三個部門都看得到，或說得出右邊還有幾欄。
+    const last = (await page.locator('.cross thead th', { hasText: '業務部' }).boundingBox())!, sum = (await page.locator('.cross thead th').last().boundingBox())!
+    if (last.x + last.width > sum.x + 8) await page.getByText(/右邊還有 \d 欄/).waitFor()
+    const { rows: [view] } = await world.pool.query(`select config from tabloom.views where name = '部門月支出'`)
+    expect(view.config.filters).toEqual([{ field: '月份', op: 'during', value: '2026 年上半年' }])
+    // 篩選裡也選得到，或自己填開始與結束。
+    await page.getByRole('button', { name: /^篩選/ }).click()
+    await page.getByLabel('哪段時間', { exact: true }).selectOption('2026 年第 1 季')
+    await page.getByRole('button', { name: /更新「部門月支出」/ }).click()
+    await page.getByLabel('哪段時間', { exact: true }).waitFor({ state: 'detached' })
+    await page.getByRole('button', { name: /^篩選/ }).click()
+    await page.getByLabel('哪段時間', { exact: true }).selectOption('自己選從哪天到哪天…')
+    await expect.poll(() => page.getByLabel('條件', { exact: true }).inputValue()).toBe('gte')
   } finally {
     await page.context().close()
     await world.close()

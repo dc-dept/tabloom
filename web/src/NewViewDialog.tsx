@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { canChartTotal, canGroup, emptyConfig, type ChartConfig, type Field, type Table, type ViewConfig, type ViewKind, isBorrowed } from '../../shared/types.ts'
+import { canChartTotal, canGroup, emptyConfig, type ChartConfig, type Field, type Filter, type Table, type ViewConfig, type ViewKind, isBorrowed } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { OnlyMe, useAction } from './dialogs.tsx'
 import { defaultChart, MeasureSelect } from './Chart.tsx'
@@ -7,7 +7,7 @@ import { totalLabel } from './format.ts'
 import { starterTiles, withChart } from './Overview.tsx'
 import { DONE, ENDS, happened, isMoney, isTotal, PLANNED, PICTURES, STARTS, WHO } from './names.ts'
 import { LAYOUTS } from './layouts.ts'
-import { Chart } from './Chart.tsx'
+import { Between, Chart } from './Chart.tsx'
 import { Dialog } from './ui.tsx'
 
 const NEW = '\0new'
@@ -68,7 +68,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
   // 最常畫的幾種直接列出來，不必自己想出「每月」就是選日期。
   const ideas: { by: string; total: ChartConfig['total']; split: string; also?: string[]; text: string }[] = kind !== 'chart' ? [] : ([...(sum ? [dated, ...sorts].map((f) => [f, sum] as const) : []), ...[dated, ...sorts].map((f) => [f, undefined] as const)] satisfies (readonly [Field | undefined, ChartConfig['total']])[])
     .flatMap(([f, t]) => (f ? [{ by: f.name, total: t, split: '', text: chartName(f, t) }] : [])).slice(0, 6)
-    .concat(dated && sorts[0] && canGroup(sorts[0].kind) ? [{ by: dated.name, total: sum, split: sorts[0].name, text: `${crossName(dated, sorts[0].name, sum)}（交叉表）` }] : [])
+    .concat(dated && sorts[0] && canGroup(sorts[0].kind) ? [{ by: dated.name, total: sum, split: sorts[0].name, text: `${crossName(dated, sorts[0].name, sum)}（像 Excel 的對照表）` }] : [])
   // 有預算又有實際的，最常要的就是兩個並排比。
   const versusBy = [dated, sorts.find((f) => !/狀態|進度|階段/.test(f.name))].flatMap((f) => f ?? [])
   if (kind === 'chart' && plan && actual) {
@@ -95,6 +95,9 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
   const kinds = kind === 'gallery' ? table.fields.find((f) => f.kind === 'select' && /狀態|進度|階段/.test(f.name) && f.options!.length > 1) : undefined
   const [which, setWhich] = useState('')
   const [mine, setMine] = useState(into === 'mine')
+  /** 圖只畫哪段時間。 */
+  const [span, setSpan] = useState<Filter[]>([])
+  const day = kind !== 'chart' || kept ? undefined : byField && ['date', 'datetime'].includes(byField.kind) ? byField : dated, inSpan = span.filter((f) => f.field === day?.name)
   const { error, busy, run } = useAction(async () => {
     const drawn = first && draw ? await api.createView(table.name, 'chart', first.name, { match: 'all', filters: [], sorts: [], hidden: [], by: first.by.name, chart: { ...defaultChart(first.by), total: sum, years: true } }, mine) : null
     const second = where && drawBy ? await api.createView(table.name, 'chart', chartName(where, sum), { ...emptyConfig(), by: where.name, chart: { ...defaultChart(where), total: sum } }, mine) : null
@@ -105,7 +108,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
     const last = kind !== 'timeline' ? '' : end === NEW ? (await api.addField(table.name, { name: endName, kind: 'date' })).name : end
     const color = usable.length && kind === 'timeline' ? table.fields.find((f) => f.kind === 'select' && /狀態|進度|階段/.test(f.name)) ?? table.fields.find((f) => f.kind === 'select') : undefined
     await onCreated((await api.createView(table.name, kind, name, { ...config, ...(!kept && { filters: [], sorts: [], hidden: [] }), by: field,
-      ...(faces.length > 0 && !kept && { hidden: faces.filter((f) => !onCard.includes(f.name)).map((f) => f.name), filters: which ? [{ field: kinds!.name, op: 'is' as const, value: which }] : [] }), ...(chart && { chart }),
+      ...(faces.length > 0 && !kept && { hidden: faces.filter((f) => !onCard.includes(f.name)).map((f) => f.name), filters: which ? [{ field: kinds!.name, op: 'is' as const, value: which }] : [] }), ...(chart && { chart, ...(!kept && { filters: inSpan }) }),
       ...(kind === 'timeline' && { timeline: { ...(last && { end: last }), ...(lane && { lane }), ...(color && { color: color.name }) } }), ...(kind === 'calendar' && until && { timeline: { end: until.name, ...(owner && { color: owner.name }) } }), ...(kind === 'overview' && { tiles: (whereFirst ? [second, drawn, third] : [drawn, second, third]).reduce((all, v) => (v ? withChart(all, { table: table.name, view: v.id, /* 每個月都寫得下數字。 */ ...(v === drawn ? { wide: true } : { during: { field: (monthly as Field).name, value: '今年' } }) }) : all), tiles) }) }, mine)).id, name.trim(), mine)
   }, onClose)
 
@@ -123,10 +126,11 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
         {chart && (
           <div className="preview" role="group" aria-label="畫出來的樣子">
             <p className="hint">先看看，還沒有存。只想看一眼的話，看完按「取消」就好。</p>
-            <Chart name={name} table={table} by={byField!} fields={[]} query={{ config: { ...(kept ? config : emptyConfig()), by, chart }, search: '', version: 0 }} tables={[]} onVisit={() => {}} onNewChart={null}
+            <Chart name={name} table={table} by={byField!} fields={[]} query={{ config: { ...(kept ? config : { ...emptyConfig(), filters: inSpan }), by, chart }, search: '', version: 0 }} tables={[]} onVisit={() => {}} onNewChart={null}
               onOpen={() => {}} onAdd={() => {}} onChange={async () => {}} onShift={async () => {}} onConfig={() => {}} onSmall={() => {}} smallNumbers={false} />
           </div>
         )}
+        {day && <Between day={day} condition={{ match: 'all', filters: inSpan }} onChange={setSpan} />}
         <label>名稱<input autoFocus={kind !== 'chart'} onFocus={(e) => { if (typed === null) e.currentTarget.select() }} value={name} /* 還是預設的名稱時，點一下就全選，直接打就換掉。 */ onClick={(e) => { if (typed === null || typed === undefined) e.currentTarget.select() }} onChange={(e) => setName(e.target.value)} /></label>
         {layout.page ? null : by || layout.free !== undefined ? (
           <label>{layout.by}

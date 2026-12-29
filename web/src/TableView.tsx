@@ -1038,6 +1038,8 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
               <span title="資料改了就已經存好，這裡存的只是畫面的樣子，例如篩選與顏色">{layout ? '資料都已存好。' : ''}這樣的畫面要常用嗎？</span>
               {own && view && <button onClick={() => api.updateView(view.id, { config: { ...config, ...arrangement } }).then(reload).then(() => {
                 setDraft(null)
+                // 手機上篩選佔了半個畫面，存好就收起來，才看得到結果。
+                if (phone) setTool(null)
                 const better = view.kind === 'chart' ? betterName(view.name, config.chart) : null
                 say(better ? `已儲存${view.mine ? '' : '，大家都看得到'}` : `已儲存「${view.name}」${view.mine ? '' : '，大家看到的都是這個樣子'}`, false, better ? { text: `改名「${better}」`, run: async () => { await api.updateView(view.id, { name: better }); await reload(); say(`名稱改成「${better}」了`, () => api.updateView(view.id, { name: view.name }).then(reload)) } } : undefined)
               }, (e: Error) => setError(e.message))}>更新「{view.name}」{!view.mine && '，大家都會看到'}</button>}

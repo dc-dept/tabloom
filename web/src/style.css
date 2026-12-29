@@ -304,7 +304,8 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .cross th, .cross td > span, .cross td.sum:not(:has(button)), .cross tr.sum td:not(:has(button)) { padding: 5px 12px; } .cross td > span { display: block; }
 .cross th:first-child { position: sticky; left: 0; z-index: 1; background: var(--bg); text-align: left; max-width: 220px; overflow: hidden; text-overflow: ellipsis; } .cross thead th { color: var(--muted); font-weight: 500; font-size: 13px; }
 .cross td button { width: 100%; padding: 5px 12px; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; text-align: right; } .cross td button:is(:hover, :focus-visible):not(:disabled) { text-decoration: underline; }
-.cross .sum { font-weight: 650; } .cross td[data-picked=true] { box-shadow: inset 0 0 0 1px var(--accent); }
+.cross .sum { font-weight: 650; } @media screen { .cross:has(tr:not(.sum) > td.sum:last-child) tr > :last-child { position: sticky; right: 0; background: var(--bg); box-shadow: inset 1px 0 var(--line); } } .cross td[data-picked=true] { box-shadow: inset 0 0 0 1px var(--accent); }
+.more-right { color: var(--accent); } @media (max-width: 699px) { .cross { font-size: 13px; } .cross th, .cross td > span, .cross td button, .cross td.sum:not(:has(button)), .cross tr.sum td:not(:has(button)) { padding-inline: 6px; } }
 .chart .rule { stroke: var(--line); stroke-width: 1; } .chart .base { stroke: var(--muted); stroke-width: 1; }
 .compared { margin: 0 0 6px; } .compared .short { display: block; margin-top: 2px; }  [data-pale] .fill { opacity: .35; } [data-hue="-1"] { --c: light-dark(#a9b8b6, #61706e); }
 .chart .fill { fill: var(--c, var(--muted)); } .chart .stroke { fill: none; stroke: var(--c, var(--muted)); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }

@@ -138,6 +138,18 @@ export const EDITING: Task[] = [
     },
   },
   {
+    id: '手機做對照表：每個部門每個月',
+    goal: '你拿著手機，資料在「部門費用」。主管要一張像 Excel 那樣的對照表：每個部門、每個月實際支出多少，每個部門也要有合計，而且只看今年上半年（1 到 6 月）。做好存成「部門月支出」，同事也要看得到。在 done 後面寫下：上半年哪個部門花最多、一共多少錢；還有那個部門哪一個月花最多。',
+    phone: true, limit: 18,
+    before: planTable,
+    check: async (db, s) => {
+      const v = (await db.query<{ config: { by?: string; filters: { field: string }[]; chart?: { shape: string; every?: string; split?: string; total?: { field?: string } } } }>(`select config from tabloom.views where table_name = '部門費用' and name = '部門月支出' and kind = 'chart' and owner is null`)).rows[0], c = v?.config.chart
+      const half = spending.filter((x) => x.month <= 6 && x.team === '資訊部'), sum = half.reduce((n, x) => n + x.real!, 0), top = half.toSorted((a, b) => b.real! - a.real!)[0]!.month, said = s.answer.replaceAll(/[,，\s]/g, '')
+      return first(unless(v, '找不到大家看得到的「部門月支出」'), unless(c?.shape === 'table', '不是對照表'), unless([v?.config.by, c?.split].toSorted().join() === ['月份', '部門'].toSorted().join(), '不是部門和月份'), unless((c?.every ?? 'month') === 'month', '不是每月一格'),
+        unless(c?.total?.field === '實際支出', '算的不是實際支出'), unless(v?.config.filters.some((f) => f.field === '月份'), '沒有限制到上半年'), unless(/資訊/.test(said) && said.includes(String(sum)), `應該是資訊部 ${sum}`), unless(new RegExp(`(?<!\\d)0?${top}月`).test(said), `最多的是 ${top} 月`))
+    },
+  },
+  {
     id: '手機改月報：預算、清單、別張表的圖',
     goal: '你拿著手機，主管看了「維修月報」（在「維修紀錄」裡）以後要你當場改這一頁：(1) 最前面這個月的費用，每個月預算是 40000 元，要一眼看出還剩多少。(2) 把「還沒完成的」清單放進來。(3) 把「部門費用」的「每月支出」這張圖也放進來。(4) 拿掉「各地點費用」那張圖。同事看到的也要是這樣。在 done 後面寫下：這個月的預算還剩多少。',
     phone: true, limit: 26,
