@@ -46,7 +46,7 @@ button {
 button:hover:not(:disabled) { background: var(--quieter); }
 button:disabled, .picture-tools button[aria-disabled=true] { opacity: .5; cursor: default; }
 /* 還不能按的主要按鈕是灰的，不是褪色的綠。 */
-button.primary:disabled { opacity: 1; background: var(--quiet); border-color: transparent; color: color-mix(in srgb, var(--muted) 72%, transparent); }
+button.primary:disabled { opacity: 1; background: color-mix(in srgb, var(--accent) 38%, var(--bg)); border-color: transparent; color: var(--on-accent); }
 .grid th button:disabled { opacity: 1; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 button.danger { background: var(--danger); border-color: var(--danger); color: var(--bg); }
@@ -120,7 +120,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .view-icon { flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; }
 .view-icon:is([data-kind=chart], [data-kind=timeline]) { stroke-width: 2.6; }
 .layouts .view-icon { margin-right: 7px; vertical-align: -2px; }
-.views > button[aria-current] { background: var(--quiet); color: var(--text); font-weight: 600; }
+.views > button[aria-current] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .draft { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 6px 0; color: var(--muted); font-size: 14px; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px 6px; padding: 10px 0; }
 /* 不用打開篩選，直接看某一種狀態。 */
@@ -482,7 +482,7 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .time-bar[data-mark] { border: 0; background: none; } .time-bar[data-mark]::before { content: ''; position: absolute; inset: 4px; border-radius: 3px; background: var(--c, var(--accent)); transform: rotate(45deg); } .time-bar[data-mark] > button:hover { background: none; }
 .time-bar[data-whole] { height: 12px !important; margin-top: 7px; border: 0; border-radius: 3px; background: color-mix(in srgb, var(--text) 62%, var(--bg)); } .time-bar[data-whole] > button > .ellipsis { display: none; } .time-bar[data-whole] .time-name { line-height: 12px; font-weight: 600; }
 .time-plan { position: absolute; z-index: 1; height: 5px; border-radius: 3px; background: color-mix(in srgb, var(--muted) 55%, var(--bg)); pointer-events: none; }
-.time-plan-key { display: inline-block; width: 26px; height: 5px; margin-right: 8px; vertical-align: middle; border-radius: 3px; background: color-mix(in srgb, var(--muted) 55%, var(--bg)); } .time-compared, .time-how { margin: 0; }
+.time-plan-key { display: inline-block; width: 26px; height: 5px; margin-right: 8px; vertical-align: middle; border-radius: 3px; background: color-mix(in srgb, var(--muted) 55%, var(--bg)); } .time-compared, .time-how { margin: 0; } .across th[data-kind=number] button { justify-content: flex-end; width: 100%; }
 .time-name b { font-weight: 600; } .time-name b[data-late=true] { color: light-dark(#c02f2f, #ee7b73); }
 .time-label button[data-whole] { font-weight: 600; } .time-label .time-fold, .time-label .time-under { flex: none; width: 22px; text-align: center; color: var(--muted); } .time-label .time-under { margin-left: 0; color: var(--accent); font-weight: 600; } .time-label button + .time-under { margin-left: auto; }
 .markings { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; } .markings .hint { margin: 2px 0 0 26px; } .markings > li > button, .marking-field { margin: 6px 0 0 26px; } .bar-line input[type=checkbox] { justify-self: start; }
@@ -1310,7 +1310,7 @@ details[open] > summary::before { transform: translateY(-1px) rotate(45deg); }
 /* 找所有表格 */
 .find { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .find .table-head { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
-.find .table-head input { width: 100%; max-width: 640px; margin: 10px 0 6px; padding: 10px 14px; font-size: 16px; }
+.find .table-head input { width: 100%; max-width: 640px; margin: 12px 0 6px; padding: 10px 14px 10px 40px; font-size: 16px; }
 .find-body { flex: 1; min-height: 0; overflow: auto; display: grid; align-content: start; gap: 16px; padding: 14px var(--edge) 28px; }
 .find-body > :not(dialog) { max-width: 980px; min-width: 0; margin: 0; }
 .find-body[aria-busy=true] > :not(.find-busy) { opacity: .3; }
@@ -1781,7 +1781,7 @@ input[type=search]::-webkit-search-cancel-button { appearance: none; width: 16px
 .menu-group { margin: 6px 0 0; padding: 7px 12px 3px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; font-weight: 600; }
 .menu-group:first-child { margin-top: 0; border-top: 0; } .menu-group:is(:has(+ .menu-group), :last-child) { display: none; }
 
-.views > button:hover:not(:disabled) { background: var(--panel); color: var(--text); }
+.views > button:hover:not(:disabled, [aria-current]) { background: none; color: var(--text); }
 .gallery .photo { position: relative; } .gallery .photo > .no-picture { grid-area: 1 / 1; } .gallery .photo > img { grid-area: 1 / 1; z-index: 1; }
 .gallery .photo[data-none] { aspect-ratio: auto; height: 52px; }
 .find-row dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); } .find-row dl div { align-items: baseline; } .find-row dl div:has(.find-long) { grid-column: 1 / -1; }
@@ -1957,3 +1957,29 @@ th:has(+ .add) > .resizer { right: 0; }
 .tallies li { padding: 8px 14px; border-radius: 10px; background: var(--quiet); font-size: 14px; } .tallies b { margin-right: 2px; font-size: 20px; font-variant-numeric: tabular-nums; }
 .tallies li[data-tone=main] { background: var(--accent-soft); } .tallies li[data-tone=main] b { color: var(--accent); } .tallies li[data-tone=bad] { background: var(--warn-soft); }
 .outcome { display: grid; gap: 8px; } .outcome summary { color: var(--muted); font-size: 14px; cursor: pointer; }
+
+/* 評審回饋（2026-12-30）：工具收成一行、對齊、停用看得出來 */
+.view-tools { display: contents; }
+@media (min-width: 761px) {
+  .toolbar .layout-by { margin-right: 0; align-self: flex-start; }
+  .view-tools > .chart-tools { order: 7; display: flex; flex: 1 1 0; min-width: min(560px, 100%); flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; padding: 0; }
+  .view-tools label { gap: 4px; font-size: 13px; color: var(--muted); }
+  .view-tools select { width: auto; min-width: 0; max-width: 150px; field-sizing: content; }
+  .toolbar > .view-tools:empty + .anchor > .tool { margin-left: auto; }
+  .table-head > .pills { left: 0; margin-left: -12px; }
+  .title .popover.menu .hint { display: none; } .title .popover.menu button { min-height: 32px; }
+}
+.time-how { margin: 0; }
+.home-tables { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); } .home h2 { margin-bottom: 10px; }
+.inline.or { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
+.todo > :not(.table-head), .todo .table-head > * { max-width: 860px; }
+.grid td .ellipsis, .grid td > span { text-overflow: ellipsis; }
+@media (max-width: 760px) {
+  .kanban li:has(.move-to), .kanban li:has(.move-to):hover { background: none; }
+ .undated { border-left: 0; padding: 14px var(--edge); } .across > .toolbar > .search { flex: 1 1 100%; max-width: none; order: -1; }
+  .home-tables button { min-height: 52px; }
+}
+.dialog-body > .actions:last-child::before, .dialog-body > form > .actions:last-child::before { display: none; }
+.dialog-body > .actions:last-child, .dialog-body > form > .actions:last-child { border-top: 1px solid var(--line); }
+.help > header > .icon:not(:hover) { background: none; }
+@media (min-width: 761px) { .dialog { max-height: calc(100dvh - 48px); } .dialog:has(.way), .dialog:has(.field-name) { max-height: calc(94dvh - 24px); } }

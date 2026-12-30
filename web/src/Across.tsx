@@ -174,7 +174,7 @@ export function Across({ table, tables, query, name, onConfig, dirty }: LayoutPr
               <colgroup>{shown.map((s) => <col key={s.column.id} style={{ width: widthOf(s) }} />)}</colgroup>
               <thead><tr>{shown.map((s) => {
                 const sort = config.sorts.find((x) => x.field === s.column.id)
-                return <th key={s.column.id} title={[base, ...s.column.path.map((p) => p.table), s.shown.name].join(' › ')}>
+                return <th key={s.column.id} data-kind={s.field.kind} title={[base, ...s.column.path.map((p) => p.table), s.shown.name].join(' › ')}>
                   <button onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ id: s.column.id, x: r.left, y: r.bottom + 2 }) }}><span className="ellipsis">{s.title}</span>{sort && <span className="hint">{sort.desc ? '↓' : '↑'}</span>}<span className="caret" aria-hidden>▾</span></button></th>
               })}</tr></thead>
               {!grouped && page && <tbody>{lines(page.rows)}</tbody>}

@@ -103,12 +103,13 @@ export function Toolbar({ labelField, open, onOpen: setOpen, onAdd, arrangement,
     <div className="toolbar" data-more={phone ? more : undefined}>
       {onAdd && <button className="tool primary" data-guide="add" onClick={onAdd}>＋ 新增一筆</button>}
       {/* 圖庫的照片放哪一欄很少改，手機上收在其他工具裡。 */}
-      {layout && !(phone && layout.cards && config.by && !more) && (
+      {layout && !(phone && config.by && !more) && (
         <select className="layout-by" aria-label={layout.by} title={layout.by} value={config.by ?? ''} onChange={(e) => set({ by: e.target.value || undefined })}>
           {(!config.by || layout.free !== undefined) && <option value="">{layout.free ?? layout.by}</option>}
           {fields.filter((f) => layout.kinds.includes(f.kind)).map((f) => <option key={f.name} value={f.name}>{layout.cards ? '照片：' : '依'}「{f.name}」</option>)}
         </select>
       )}
+      {layout && !phone && <div className="view-tools" />}
       <div className="anchor">
         {button('filter', '篩選', filters.length)}
         {open === 'filter' && (
@@ -189,7 +190,7 @@ export function Toolbar({ labelField, open, onOpen: setOpen, onAdd, arrangement,
           {onPrint && <button className="tool" data-guide="print" title="只印內容，不會印出選單與按鈕" onClick={onPrint}>列印</button>}
         </> : <div className="anchor">
           {/* 裡面有什麼直接寫在按鈕上，不用打開來找。 */}
-          <button className="tool" data-use="tools" data-guide={rest.map((r) => r.use).join(' ')} aria-expanded={more} onClick={() => setMore(!more)}>{rest.map((r) => r.name).join('、')} ▾</button>
+          <button className="tool" data-use="tools" data-guide={rest.map((r) => r.use).join(' ')} aria-expanded={more} onClick={() => setMore(!more)}>{layout && rest.length > 2 ? `${rest.slice(0, 1).map((r) => r.name).join('、')}、下載…` : rest.map((r) => r.name).join('、')} ▾</button>
           {more && <Popover className="menu" onClose={() => setMore(false)}>{rest.map((r) => <MenuItem key={r.use} use={r.use} text={r.text} hint={r.hint} onClick={() => { setMore(false); r.run() }} />)}</Popover>}
         </div>}
       </div>

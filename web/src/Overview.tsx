@@ -60,7 +60,7 @@ export const withChart = (tiles: Tile[], chart: Tile) => { const i = tiles.findI
 const same = (t: Tile) => JSON.stringify([t.table, t.view, t.total, t.list, t.during])
 
 /** 把數字、圖和清單放在同一頁；可以放別張表的。 */
-export function Overview({ name, table, tables, query, onConfig, onVisit, onNewChart, onNewList, onEdit, onNewPlan }: LayoutProps) {
+export function Overview({ delivery, name, table, tables, query, onConfig, onVisit, onNewChart, onNewList, onEdit, onNewPlan }: LayoutProps) {
   const saved = query.config.tiles ?? []
   // 看不到的表格、已經刪掉的檢視就略過，但保留設定。
   const tiles = saved.flatMap((tile, i) => {
@@ -69,6 +69,10 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
   })
   const editable = onNewChart !== null
   const [adding, setAdding] = useState(false)
+  /** 按了「寫一段說明」，還沒寫。 */
+  const [noting, setNoting] = useState(false)
+  /** 手機上不常用的收著。 */
+  const [more, setMore] = useState(false)
   // 平常打開只是看；按了「改資料」才能改，離開這一頁就回到只看。
   const [on, setOn] = useState(false)
   const [rows, setRows] = useState<{ table: Table; config: ViewConfig; within: Filter[]; name: string; first: (string | undefined)[] } | null>(null)
@@ -160,7 +164,8 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
         <div className="chart-tools">
           {changeable && <button className={editing ? 'primary' : ''} aria-pressed={editing} onClick={() => { setOn(!on); setAdding(false); setRows(null) }}>{editing ? '改好了' : '改資料'}</button>}
           {editable && !editing && <button aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 放進數字、圖或清單</button>}
-          <button data-guide="paper" onClick={() => { setAdding(false); setPaper({ look: true, zoom: 1 }) }}>列印或存成 PDF</button>
+          {phone && <button className="tool" aria-expanded={more} onClick={() => setMore(!more)}>{more ? '收起工具' : '其他工具'}</button>}
+          {(!phone || more) && <><button data-guide="paper" onClick={() => { setAdding(false); setPaper({ look: true, zoom: 1 }) }}>列印或存成 PDF</button>
           {cutBy.length > 0 && <label title="只換你看到的，同事看到的不變">只看某段時間
             <select value={when} onChange={(e) => setWhen(e.target.value)}>
               <option value="">不用，照原本的</option>
@@ -168,12 +173,13 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
               <optgroup label="某一個月">{Array.from({ length: 24 }, (_, i) => monthKey(i + 2)).map((m) => <option key={m} value={m}>{monthName(m)}</option>)}</optgroup>
             </select>
           </label>}
-          {editable && !editing && tiles.length > 1 && <><span className="hint mouse-only">拖曳可以換位置。</span><span className="hint finger-only">按 ⋯ 可以換位置、改標題。</span></>}
+          {editable && !editing && !query.config.note && !noting && <button className="tool" onClick={() => setNoting(true)}>＋ 寫一段說明</button>}
+          {delivery}</>}
         </div>
       )}
       {editing && <p className="notice screen-only editing" role="status"><strong>正在改資料。</strong>點格子就能改；點數字或圖，會列出那幾筆。</p>}
       {span && <Hint className="hint screen-only">現在只看 {span.text}（依「{cutBy.join('、')}」），印出來也是。同事看到的不變，<button className="link" onClick={() => setWhen('')}>回到原本的設定</button></Hint>}
-      {editable ? <Note value={query.config.note ?? ''} onSave={(note) => onConfig({ note: note || undefined })} /> : query.config.note && <p className="report-note">{query.config.note}</p>}
+      {editable && (noting || query.config.note) ? <Note autoFocus={noting} value={query.config.note ?? ''} onSave={(note) => onConfig({ note: note || undefined })} /> : query.config.note && <p className="report-note">{query.config.note}</p>}
       {!tiles.length && <Hint>這一頁還是空的。{editable && '按「放進數字、圖或清單」，挑選要放在一起看的內容。'}</Hint>}
       {numbers.length > 0 && <div className="tiles-numbers">{numbers.map(block)}</div>}
       {blocks.length > 0 && <div className="tiles">{blocks.map(block)}</div>}
@@ -194,9 +200,9 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
 }
 
 /** 最上面的說明，離開輸入框就存好。 */
-function Note({ value, onSave }: { value: string; onSave: (note: string) => void }) {
+function Note({ value, onSave, autoFocus }: { autoFocus: boolean; value: string; onSave: (note: string) => void }) {
   const [text, setText] = useState(value)
-  return <textarea className="report-note" aria-label="說明" rows={1} maxLength={5000} placeholder="在這裡寫一段說明，例如這個月的重點（可以不寫）" value={text} onChange={(e) => setText(e.target.value)} onBlur={() => { if (text.trim() !== value) onSave(text.trim()) }} />
+  return <textarea autoFocus={autoFocus} className="report-note" aria-label="說明" rows={1} maxLength={5000} placeholder="在這裡寫一段說明，例如這個月的重點（可以不寫）" value={text} onChange={(e) => setText(e.target.value)} onBlur={() => { if (text.trim() !== value) onSave(text.trim()) }} />
 }
 
 function TileMenu({ name, items }: { name: string; items: (false | { text: string; hint?: string; run: () => void })[] }) {

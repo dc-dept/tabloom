@@ -7,7 +7,7 @@ import { display, optionHue, rowTitle } from './format.ts'
 import { useApi } from './api.ts'
 import { WaitsDialog } from './WaitsDialog.tsx'
 import { useRows, type FollowUp, type LayoutProps } from './layout.ts'
-import { Dialog, Hint } from './ui.tsx'
+import { Dialog, Hint, ViewTools } from './ui.tsx'
 import { ENDS, WHO } from './names.ts'
 import { cardColor, usePaint } from './marks.ts'
 import { holdDrag } from './hold.ts'
@@ -583,6 +583,7 @@ export function Timeline(props: LayoutProps) {
   return (
     <>
       <div className="timeline" ref={tools}>
+        <ViewTools inline={phone || props.paper}>
         <div className="chart-tools">
           <span className="shapes" role="group" aria-label="一次看多久">{ZOOMS.map(([text], i) => <button key={text} aria-pressed={zoom === i} onClick={() => setZoom(i)}>{text}</button>)}</span>
           <label>到哪天結束
@@ -605,13 +606,13 @@ export function Timeline(props: LayoutProps) {
           </label>
           {phone && shift}
         </div>
+        </ViewTools>
         {phone ? legend : <div className="time-actions">{legend}{setups}{shift}</div>}
         {error && <p className="error" role="alert">{error}</p>}
         {page && page.total > page.rows.length && <p className="notice warn">共 {page.total.toLocaleString()} 筆，只畫出開始日最早的 {MAX} 筆。用搜尋或篩選縮小範圍，就能看到其他的。</p>}
         {page && !whole && <p className="notice warn">日期跨得太久，只畫出 {slashed(origin)} 到 {slashed(dayKey(to))}。用篩選縮小範圍，就能看到其他的。</p>}
         {page && !bars.length && <Hint>還沒有資料填了「{by.name}」。{canAdd && !phone && '在下面按住拖出一條，就是第一件事。'}</Hint>}
         {said && <p className="notice warn" role="status">{said}</p>}
-        {canMove && !phone && !props.paper && bars.length > 0 && <Hint className="hint time-how">{canMove && !phone && titling ? '點一下打名稱，拖曳改日期。' : (canStretch ? '拖曳改日期，點一下改內容。拉兩端可以改長短。' + (canJoin ? '把右邊的小圓點拖到另一條，就是「那一件要等這件做完」。' : '') : '拖曳就能改日期。')}</Hint>}
         {canEnd && bars.length > 0 && <Hint className="hint time-how">現在只有開始日。<button className="link" onClick={() => void addEnd()}>{spareEnd ? `用「${spareEnd.name}」當結束日` : '加上結束日'}</button></Hint>}
         {phone && table.can.update && !!onEdit && bars.length > 0 && <Hint>{canMove ? '點一下改內容，按住可以拖' : '點一下改內容'}。{table.can.insert && <button className="link" onClick={() => onAdd({})}>＋ 新增一筆</button>}</Hint>}
         {compared && <p className="time-compared" role="status"><i className="time-plan-key" aria-hidden />灰線是原定的日期。和原定計畫比：{compared}。</p>}
@@ -714,6 +715,7 @@ export function Timeline(props: LayoutProps) {
             </div>
           </div>
         )}
+        {canMove && !phone && !props.paper && bars.length > 0 && <Hint className="hint time-how">{canMove && !phone && titling ? '點一下打名稱，拖曳改日期。' : (canStretch ? '拖曳改日期，點一下改內容。拉兩端可以改長短。' + (canJoin ? '把右邊的小圓點拖到另一條，就是「那一件要等這件做完」。' : '') : '拖曳就能改日期。')}</Hint>}
         <div className="chart-tools">
           {page && <span className="hint">共 {page.total.toLocaleString()} 筆。</span>}
           {table.can.insert && !(phone && table.can.update && !!onEdit && bars.length > 0) && <button className="link" onClick={() => onAdd({})}>＋ 新增一筆</button>}

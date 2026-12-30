@@ -58,7 +58,7 @@ export function Home({ db, tables, opened, viewOf, duties, week, asking, onTable
         <section aria-label={opened.length ? '常用的表' : '表格'}><h2>{opened.length ? '常用的表' : '表格'}</h2>
           <div className="home-tables">{shown.map((t) => {
             const view = t.views.find((v) => v.id === viewOf(t))
-            return <button key={t.name} onClick={() => onTable(t)}><strong className="ellipsis">{t.name}</strong>{(view?.name ?? t.note) && <span className="hint ellipsis">{view?.name ?? t.note}</span>}</button>
+            return <button key={t.name} onClick={() => onTable(t)}><strong className="ellipsis">{t.name}</strong><span className="hint ellipsis">{view?.name ?? t.note ?? t.fields.filter((f) => f.name !== t.labelField && !f.primaryKey).slice(0, 4).map((f) => f.name).join('、')}</span></button>
           })}</div>
         </section>
         <Questions tables={tables} onAsk={onAsk} />

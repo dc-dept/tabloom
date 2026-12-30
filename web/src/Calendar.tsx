@@ -1,4 +1,4 @@
-import { Hint } from './ui.tsx'
+import { Hint, ViewTools } from './ui.tsx'
 import { useEffect, useRef, useState } from 'react'
 import type { CellValue, Field, Row, Sort, Table } from '../../shared/types.ts'
 import { useApi, type DatabaseApi } from './api.ts'
@@ -144,8 +144,6 @@ export function Calendar(props: LayoutProps) {
       {colors.map((f) => <option key={f.name} value={f.name}>依「{f.name}」分顏色</option>)}
     </select>}</>}
     {phone && undated > 0 && <button className="link" onClick={() => box.current!.querySelector('.undated')?.scrollIntoView({ behavior: 'smooth', block: 'end' })}>還有 {undated.toLocaleString()} 筆沒有日期 ↓</button>}
-    {phone ? (drag.onDrag || table.can.insert) && <span className="hint">{[table.can.insert && !by.readonly && '點空白日子新增', drag.onDrag && '按住可拖'].filter(Boolean).join('，')}</span>
-      : drag.onDrag && <span className="hint mouse-only">拖曳就能改日期</span>}
     {phone && <button className="link" aria-expanded={tuning} onClick={() => setTuning(!tuning)}>{tuning ? '收起設定' : '改顯示方式'}</button>}
   </>
   return (
@@ -163,9 +161,8 @@ export function Calendar(props: LayoutProps) {
           <Turn label="下個月" text="›" aimed={false} dragging={dragged !== null} onTurn={() => turn(1)} />
           <button onClick={() => { opening.current = false; setMonth(plusMonths(new Date(), 0)) }}>今天</button>
           {phone && table.can.insert && !by.readonly && <button onClick={() => props.onAdd({})}>＋ 新增</button>}
-          {!phone && tools}
         </header>
-        {phone && <div className="month-tools">{tools}</div>}
+        {phone ? <div className="month-tools">{tools}</div> : <ViewTools inline={props.paper}><div className="chart-tools">{tools}</div></ViewTools>}
         {color?.options && color.options.length > 0 && color.options.length <= 8 && <div className="legend" aria-label="顏色的意思">{color.options.map((o) => <span key={o}><span className="dot" data-hue={optionHue(color, o)} /> {color.kind === 'person' ? personName(color, o) : o}</span>)}</div>}
         {Array.from({ length: count }, (_, i) => plusMonths(month, i)).map((m, i) => <Month key={`${by.name}/${dayKey(m)}`} {...props} {...drag} aim={aim} landed={landed} end={end} color={color} month={m} alone={count === 1} title={i > 0} opening={opening} onGo={(day) => { opening.current = false; setMonth(plusMonths(parseDay(day), 0)) }} />)}
       </div>

@@ -10,7 +10,7 @@ import { cardColor, tint, usePaint } from './marks.ts'
 import { canEditHere, EditHere, EditRows } from './EditRows.tsx'
 import { saveRows, saveSheet } from './files.ts'
 import { track } from './track.ts'
-import { copyToClipboard, Hint } from './ui.tsx'
+import { copyToClipboard, Hint, ViewTools } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 import { usePhone } from './phone.ts'
 import { dayKey, parseDay, plusDays } from './Calendar.tsx'
@@ -366,6 +366,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   return (
     <>
       <div className="chart-page">
+        <ViewTools inline={phone || props.paper}>
         <div className="chart-tools" data-tuning={phone && tuning || undefined} data-folded={phone && !tuning && !editing || undefined}>
           <span className="shapes" role="group" aria-label="圖的種類">
             {SHAPES.map(([k, label]) => <button key={k} aria-pressed={chart.shape === k} onClick={() => set({ shape: k, ...(k === 'table' && !split && !versus && { split: crossable[0]?.name }) })}>{label}</button>)}
@@ -395,6 +396,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
           {canEdit && <button className={editing ? 'primary' : ''} aria-pressed={editing} onClick={() => setEditing(!on)}>{editing ? '改好了' : '改資料'}</button>}
           {cross && chart.split && <button onClick={() => set({ flip: !saved.flip || undefined })}>直的橫的對調</button>}
         </div>
+        </ViewTools>
         {error && <p className="error" role="alert">{error}</p>}
         {current && (current.total === 0 ? <Hint>沒有符合的資料，畫不出圖。</Hint> : (
           <>

@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { brandName, useLook } from './theme.ts'
 import { Children, isValidElement, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type MouseEvent as Clicked, type ReactNode } from 'react'
 import type { CellValue, Field, ViewKind } from '../../shared/types.ts'
@@ -59,6 +60,13 @@ export function Brief({ children }: { children: ReactNode }) {
   return (
     <>{first}{open && more}<button type="button" className="why" aria-expanded={open} aria-label={open ? '收起說明' : '更多說明'} title={open ? '收起說明' : '更多說明'} onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen(!open) }}>{open ? '收起' : 'ⓘ'}</button></>
   )
+}
+
+/** 時間軸、日曆與圖的設定，電腦上和篩選排在同一行，資料才不會被一層一層的工具推到下面。沒有那一行時（例如手機）留在原地。 */
+export function ViewTools({ inline, children }: { inline?: boolean; children: ReactNode }) {
+  const [slot, setSlot] = useState<Element | null>(null)
+  useLayoutEffect(() => { setSlot(inline ? null : document.querySelector('.view-tools')) })
+  return slot ? createPortal(children, slot) : <>{children}</>
 }
 
 /** 幾個數字一眼看完：更新 3、新增 1。零的不列。 */
@@ -152,7 +160,7 @@ export const MenuGroup = ({ text }: { text: string }) => <p className="menu-grou
 
 /** 選單裡的一項：名稱說不清楚的，下面用一行說明會發生什麼事。 */
 export const MenuItem = ({ text, hint, danger, use, onClick }: { text: string; hint?: string; danger?: boolean; use?: string; onClick: () => void }) =>
-  <button data-use={use} onClick={onClick}><span className={danger ? 'danger-text' : undefined}>{text}</span>{hint && <small className="hint">{hint}</small>}</button>
+  <button data-use={use} title={hint} onClick={onClick}><span className={danger ? 'danger-text' : undefined}>{text}</span>{hint && <small className="hint">{hint}</small>}</button>
 
 /** 側欄裡的選單：側欄自己會捲、會裁掉超出的部分，所以貼著按鈕浮在畫面上；下面放不下就往上開。 */
 export function SideMenu({ name, label, use, face, children }: { name: string; label?: string; use: string; /** 有的話，前面放一個圓圈寫第一個字。 */ face?: string; children: ReactNode }) {
