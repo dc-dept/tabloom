@@ -1446,7 +1446,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     { schema: { body: object({
       match, filters, sorts, search: str, within: filters, picks: list(object({ field: name, every, key: { ...str, type: ['string', 'null'] } }, ['field', 'key']), 2), group: name, subgroup: name, folded: { type: 'boolean' },
       toggled: list({ type: 'array', minItems: 1, maxItems: 2, items: { type: ['string', 'null'] } }, 5000), totals, clock,
-      limit: { type: 'integer', minimum: 1, maximum: 500 }, offset: { type: 'integer', minimum: 0 },
+      limit: { type: 'integer', minimum: 1, maximum: 500 }, offset: { type: 'integer', minimum: 0 }, at: str,
     }, ['match', 'filters', 'sorts', 'search', 'limit', 'offset']) } },
     async (req) => {
       const { target, cat } = await load(req)
