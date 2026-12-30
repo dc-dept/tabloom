@@ -42,7 +42,7 @@ const row = async () => (await registry()).databases.find((d) => d.id === db)!
 const ago = (column: string, days: number) => pool.query(`update tabloom.databases set ${column} = now() - make_interval(days => $2) where id = $1`, [db, days])
 const drop = async () => {
   await pool.query(`drop schema if exists ${SCHEMA} cascade; drop schema if exists ${SCHEMA}_2 cascade`)
-  for (const r of (await pool.query(`select rolname from pg_roles where rolname ~ '^tabloom_(rmember|rviewer|app|key)_'`)).rows) await dropRole(pool, r.rolname).catch(() => {})
+  for (const r of (await pool.query(`select rolname from pg_roles where rolname ~ '^tabloom_(rowner|rmember|rviewer|app|key)_'`)).rows) await dropRole(pool, r.rolname).catch(() => {})
 }
 const INFO = { purpose: '記錄測試結果', secrecy: 'internal', keep: 'none', keepUntil: null, deputy: null }
 
@@ -77,7 +77,7 @@ test('負責人填寫資料，成員看得到由誰負責，其他人什麼都�
   const seen = await about(viewer)
   expect(seen).toMatchObject({ manager: 'rowner@example.com', deputyEmail: 'rmember@example.com', purpose: '記錄測試結果', keepUntil: '2030-12-31', state: 'active', can: { edit: false, keep: false } })
   expect(seen.owner).toBeUndefined()
-  expect((await about(member)).can).toEqual({ edit: false, keep: true })
+  expect((await about(member)).can).toEqual({ edit: false, keep: true, take: false })
   for (const path of ['/about', '/data']) await refused(404, /不是它的成員/, 'GET', at(path), undefined, stranger)
   // 系統管理員不是成員，一樣打不開。
   await refused(404, /不是它的成員/, 'GET', at('/about'), undefined, admin)
@@ -222,6 +222,66 @@ test('停用中也能換人負責；代理人接手後不再是代理人', async
   await refused(409, /已經停用/, 'POST', at('/tables/密表/rows'), { values: { 密欄: 'x' } })
   await ok('PUT', at('/owner'), { user: me }, member)
   await move('active')
+  await ok('PATCH', at(`/members/${next}`), { access: 'create' })
+  await ok('PUT', at('/about'), { ...INFO, keep: 'until', keepUntil: '2030-12-31', deputy: next })
+})
+
+test('負責人的帳號停用後，只有代理人能接手，原本的負責人要重新邀請', async () => {
+  const id = async (email: string) => (await pool.query('select id::text from tabloom.users where email = $1', [email])).rows[0].id as string
+  const me = await id('rowner@example.com'), next = await id('rmember@example.com')
+  const take = (who: string) => ['POST', at('/owner/take'), undefined, who] as const
+  await refused(409, /還在使用/, ...take(member))
+  expect((await about(member)).can.take).toBe(false)
+  for (const who of [viewer, owner]) await refused(403, /只有代理人/, ...take(who))
+
+  await ok('PATCH', `/api/users/${me}`, { active: false }, admin)
+  expect((await row()).risks.map((r) => r.code)).toContain('ownerGone')
+  for (const who of [viewer, admin, stranger]) await refused(403, /只有代理人/, ...take(who))
+  expect((await about(viewer)).can.take).toBe(false)
+  expect((await about(member)).can.take).toBe(true)
+  expect(await ok('GET', '/api/questions', undefined, member)).toEqual([expect.objectContaining({ id: db, question: 'take', manager: 'rowner@example.com' })])
+
+  // 代理人的使用期限到了、已經不是成員時，都不能接手。
+  await pool.query(`update tabloom.databases set deputy_id = $2 where id = $1`, [db, await id('rstranger@example.com')])
+  expect((await send(...take(stranger))).status).toBe(404)
+  await pool.query(`update tabloom.databases set deputy_id = $2 where id = $1`, [db, next])
+  expect((await pool.query('select owner_id::text as id from tabloom.databases where id = $1', [db])).rows[0].id).toBe(me)
+
+  // 交接到一半時代理人的帳號也停用了，就不換人；不然沒有人能管理。
+  const tx = await pool.connect()
+  await tx.query('begin'); await tx.query('select from tabloom.databases where id = $1 for update', [db])
+  const late = send(...take(member))
+  const stuck = async () => (await pool.query(`select from pg_stat_activity where wait_event_type = 'Lock' and query like '%from tabloom.databases where id = $1 and owner_id%'`)).rowCount
+  while (!await stuck()) await new Promise((done) => setTimeout(done, 20))
+  await pool.query('update tabloom.users set active = false where id = $1', [next])
+  await tx.query('commit'); tx.release()
+  expect(await late).toMatchObject({ status: 409, text: expect.stringContaining('剛才停用了') })
+  await pool.query('update tabloom.users set active = true where id = $1', [next])
+  expect((await row()).manager).toBe('rowner@example.com')
+
+  // 停用中也能接手；連按兩次只算一次。
+  await pool.query(`update tabloom.databases set state = 'readonly' where id = $1`, [db])
+  // 離開的人不會多出一個還能用的資料庫帳號。
+  const ownerRoles = async () => (await pool.query(`select count(*)::int as n from pg_roles where rolname like 'tabloom_rowner_%'`)).rows[0].n, before = await ownerRoles()
+  const twice = await Promise.all([send(...take(member)), send(...take(member))])
+  expect(twice.filter((r) => r.status === 200)).toHaveLength(1)
+  await pool.query(`update tabloom.databases set state = 'active' where id = $1`, [db])
+  const now = await about(member)
+  expect(now).toMatchObject({ manager: 'rmember@example.com', deputy: null, can: { edit: true, take: false } })
+  expect(now.owner!.events.filter((e) => e.note.includes('由代理人接手'))).toHaveLength(1)
+  await ok('POST', at('/tables/密表/rows'), { values: { 密欄: '接手後' } }, member)
+  expect(await ownerRoles()).toBe(before)
+
+  // 帳號恢復之後，什麼都打不開，也拿不回去。
+  await ok('PATCH', `/api/users/${me}`, { active: true }, admin)
+  owner = `tabloom_session=${(await tabloom.auth.login('rowner@example.com', 'correct horse battery', '127.0.0.1')).token}`
+  await refused(404, /不是它的成員/, 'GET', at('/about'))
+  await refused(404, /不是它的成員/, 'PUT', at('/credentials'), { username, password })
+  await refused(403, /只有代理人/, ...take(owner))
+
+  // 請他回來，後面的測試照原本的負責人繼續。
+  await ok('POST', at('/members'), { email: 'rowner@example.com', access: 'edit' }, member)
+  await ok('PUT', at('/owner'), { user: me }, member)
   await ok('PATCH', at(`/members/${next}`), { access: 'create' })
   await ok('PUT', at('/about'), { ...INFO, keep: 'until', keepUntil: '2030-12-31', deputy: next })
 })

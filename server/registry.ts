@@ -71,6 +71,9 @@ export function questionOf(d: Pick<Row, 'state' | 'stateAt' | 'keep' | 'keepUnti
   return Math.max(kept, ...[d.usedAt, d.outsideAt].map((t) => (t ? Date.parse(t) : 0))) <= quiet ? 'idle' : null
 }
 
+/** 負責人的帳號停用之後，代理人可以接手。 */
+const canTake = (d: Row, user: string) => !d.managerActive && d.deputy === user && d.deputyReady
+
 function risksOf(d: Row, policy: Policy, now: number): Risk[] {
   const secret = d.secrecy === 'secret' || d.secrecy === 'top', f = d.facts
   const missing = [!d.deputy && '代理人', !d.purpose && '用途', !d.secrecy && '機密等級', !d.keep && '保留多久'].filter((x) => typeof x === 'string')
@@ -232,7 +235,11 @@ export class Registrar {
     const policy = await this.policy()
     const { rows } = await this.#db.query<Row>(`${SELECT} where d.owner_id = $1 or d.deputy_id = $1 order by d.name`, [user])
     // 代理人離開之後，不能再知道這個資料庫的事。
-    return rows.filter((d) => d.owner === user || d.deputyReady).flatMap((d) => { const question = questionOf(d, policy); return question ? [{ id: d.id, name: d.name, question, since: d.usedAt ?? d.keptAt }] : [] })
+    return rows.filter((d) => d.owner === user || d.deputyReady).flatMap((d) => {
+      // 負責人不在了，其他的事等有人接手再問。
+      const question = canTake(d, user) ? 'take' : questionOf(d, policy)
+      return question ? [{ id: d.id, name: d.name, question, since: d.usedAt ?? d.keptAt, manager: d.manager }] : []
+    })
   }
 
   /** 是不是成員由呼叫的人先確認。 */
@@ -244,7 +251,7 @@ export class Registrar {
     return {
       id: d.id, name: d.name, manager: d.manager, deputy: d.deputy, deputyEmail: d.deputyEmail, purpose: d.purpose, secrecy: d.secrecy, keep: d.keep, keepUntil: d.keepUntil,
       state: d.state, stateAt: d.stateAt, next: nextStep(d, policy), policy, why: d.why ?? '', mine: objections.find((x) => x.user === user)?.note ?? null,
-      can: { edit, keep: edit || (d.deputy === user && d.deputyReady) },
+      can: { edit, keep: edit || (d.deputy === user && d.deputyReady), take: canTake(d, user) },
       ...(edit && { owner: {
         question: questionOf(d, policy), usedAt: d.usedAt, changedAt: d.changedAt, size: d.facts?.size ?? null, stored: d.stored, rows: d.facts?.rows ?? null, largest: d.facts?.largest ?? [], outsideAt: d.outsideAt, own: d.own,
         objections: objections.map(({ user: _, ...x }) => x),
@@ -315,6 +322,11 @@ export class Registrar {
 
   /** 換人負責。 */
   async handed(id: string, who: string, to: string) { await this.log(await this.#row(id), 'hand', who, `交給 ${to}`) }
+
+  /** 負責人的帳號停用之後，代理人自己接手。 */
+  async takeOver(id: string, me: { id: string; email: string }) {
+    return this.#databases.takeOver(id, me.id, (tx, db, from) => this.log(db, 'hand', me.email, `${from} 的帳號已經停用，由代理人接手`, tx))
+  }
 
   /** 停用期間，成員說還要用；空白是收回。 */
   async object(id: string, user: string, note: string) {
