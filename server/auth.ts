@@ -2,8 +2,11 @@ import { PLAIN } from '../shared/theme.ts'
 import { createHash, randomBytes, scrypt, timingSafeEqual, type ScryptOptions } from 'node:crypto'
 import { promisify } from 'node:util'
 import type { Me } from '../shared/types.ts'
+import type pg from 'pg'
 import type { Db } from './db.ts'
 import { UserError } from './errors.ts'
+import { arrive, flagMoved } from './org.ts'
+import { because } from './trail.ts'
 import { SignInError, type Identity } from './oidc.ts'
 
 const derive = promisify<string, Buffer, number, ScryptOptions, Buffer>(scrypt)
@@ -42,12 +45,12 @@ function normalizeEmail(raw: string) {
 const OWNER = 'owner.'
 
 export class Auth {
-  readonly #db: Db
+  readonly #db: pg.Pool
   readonly #failures = new Map<string, { count: number; until: number }>()
   readonly #companySignIn: boolean
   readonly #passwords: boolean
   /** passwords 是 false 時只能由公司登入，不產生設定密碼的連結。 */
-  constructor(db: Db, companySignIn = false, passwords = true) {
+  constructor(db: pg.Pool, companySignIn = false, passwords = true) {
     this.#db = db
     this.#companySignIn = companySignIn
     this.#passwords = passwords
@@ -107,7 +110,7 @@ export class Auth {
       throw new SignInError('changed')
     }
     // 沒有帶來任何部門時也要記下來，調走的人才會離開原本的群組。
-    if (groups) await this.#db.query('update tabloom.users set company_groups = $2, company_at = now() where id = $1', [user.id, groups])
+    if (groups) await because('sign-in', () => arrive(this.#db, user.id, groups), user.email)
     return this.startSession(user.id, COMPANY_SESSION_DAYS, owner)
   }
 
@@ -186,7 +189,7 @@ export class Auth {
        on conflict (email) do update set password_hash = excluded.password_hash
        returning id::text`, [hashToken(token), hash])
     if (!user) throw new UserError('這個連結已經失效，請管理員重新產生。', 404)
-    await this.#lockOut(user.id)
+    await this.#lockOut([user.id])
     return this.startSession(user.id)
   }
 
@@ -196,8 +199,11 @@ export class Auth {
   }
 
   async setActive(id: string, active: boolean) {
+    const { rows: [was] } = await this.#db.query<{ active: boolean }>('select active from tabloom.users where id = $1', [id])
     await this.#change(id, 'active', active)
-    if (!active) await this.#lockOut(id)
+    if (!active) await this.#lockOut([id])
+    // 離開過的人回來，以前個別開給他的不一定還適合，請負責人確認。
+    else if (was && !was.active) await flagMoved(this.#db, [id], 'back')
   }
 
   async setAdmin(id: string, admin: boolean) {
@@ -216,8 +222,21 @@ export class Auth {
   }
 
   /** 重設密碼或停用時，之前的登入與個人金鑰全部失效；別人可能趁登入時開了金鑰。 */
-  async #lockOut(user: string) {
-    await this.#db.query(`with sessions as (delete from tabloom.sessions where user_id = $1), keys as (delete from tabloom.member_keys where user_id = $1), advice as (delete from tabloom.advice where user_id = $1)
-      delete from tabloom.key_changes where user_id = $1 and state = 'waiting'`, [user])
+  async #lockOut(users: string[], db: Db = this.#db) {
+    await db.query(`with sessions as (delete from tabloom.sessions where user_id = any($1)), keys as (delete from tabloom.member_keys where user_id = any($1)), advice as (delete from tabloom.advice where user_id = any($1))
+      delete from tabloom.key_changes where user_id = any($1) and state = 'waiting'`, [users])
+  }
+
+  /** 名單上第一次出現的人。沒有人知道密碼，之後用公司帳號或邀請連結登入。 */
+  async register(tx: Db, emails: string[]): Promise<{ id: string; email: string }[]> {
+    const hash = await hashPassword(newToken())
+    return (await tx.query<{ id: string; email: string }>('insert into tabloom.users (email, password_hash) select unnest($1::text[]), $2 returning id::text, email', [emails.map(normalizeEmail), hash])).rows
+  }
+
+  /** 名單上寫著離職的人，馬上失效。系統管理員由呼叫的人先排除。 */
+  async stop(tx: Db, users: string[]) {
+    if (!users.length) return
+    await tx.query('update tabloom.users set active = false where id = any($1) and not admin', [users])
+    await this.#lockOut(users, tx)
   }
 }

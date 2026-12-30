@@ -9,6 +9,7 @@ import type pg from 'pg'
 import { MAX_FILE } from '../shared/files.ts'
 import { MAX_READ } from '../shared/pictures.ts'
 import { CONVERTIBLE, isBorrowed, type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
+import type { AccessTodo, RegroupInput, ReviewAnswer, RosterInput } from '../shared/org.ts'
 import type { Here, PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week, DeliveryPlan, CommentTo, SavedQuestion, AutomationConfig } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect, MAX_LINKS_BACK, MAX_LINKS_IN_ROW, hintFor, namesIn, reconnectField } from './connect.ts'
 import { Asks } from './asks.ts'
@@ -23,6 +24,7 @@ import { Catalog, type Held } from './catalog.ts'
 import { adviceInput, changesInput, getRecord, listTables, openApi, queryInput, queryTable, record, rowsInput, tableInput, type Caller, type ChangesInput, type DataQuery, type TableInput } from './data.ts'
 import { Databases, type Credentials, type Target } from './databases.ts'
 import { begin, restructure, transaction, type Db } from './db.ts'
+import { trace, withDoing } from './trail.ts'
 import { findEverywhere, narrow } from './find.ts'
 import { explainConnectError, explainPgError, isPgError, UserError } from './errors.ts'
 import { renameRules, withRules } from '../shared/formRules.ts'
@@ -62,6 +64,8 @@ import { Comments, narrowedIn } from './comments.ts'
 import { Reports } from './reports.ts'
 import { Requests } from './requests.ts'
 import { Groups } from './groups.ts'
+import { Org } from './org.ts'
+import { Reviews } from './review.ts'
 import { checkAsked, Proposals, rehearse, type Asked } from './proposals.ts'
 import { actFor, readGates, syncGates, TEAM } from './gates.ts'
 import { Prefs } from './prefs.ts'
@@ -163,7 +167,7 @@ interface RowParams extends TableParams { id: string }
 /** 每把金鑰每分鐘最多查詢幾次。 */
 const KEY_LIMIT = 300
 /** 做完以後，有人看得到的表格、欄位或資料列可能不一樣的 API。 */
-const SIGHT = /\/(members|credentials|owner|groups|requests)\b|\/(tables|fields|formulas|lookups|rollups|connect|disconnect|reconnect|split|undo|spread|unspread|cells|import)$|\/(tables\/:table|fields\/:field)$|^\/api\/databases\/:db$/
+const SIGHT = /\/(members|credentials|owner|groups|requests|review)\b|\/(tables|fields|formulas|lookups|rollups|connect|disconnect|reconnect|split|undo|spread|unspread|cells|import)$|\/(tables\/:table|fields\/:field)$|^\/api\/databases\/:db$/
 /** 違反規則的錯誤，可以再查出是哪一條、和哪一筆衝突。 */
 const CONFLICTS = ['23505', '23P01', '22000']
 /** 下載時對方多久沒有繼續收就中斷。 */
@@ -193,7 +197,7 @@ const LAUNCH_PROBLEMS: Record<string, string> = {
 }
 
 declare module 'fastify' {
-  interface FastifyRequest { me: Me | null }
+  interface FastifyRequest { me: Me | null; /** 權限變動的紀錄要寫是誰（trail.ts）。 */ doing: { by: string | null; why: null } }
 }
 
 export interface AppOptions {
@@ -236,6 +240,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const oidc = oidcOptions && new Oidc(oidcOptions, secret, url)
   let restarting = false
   await ensureSettings(pool)
+  trace(pool, transaction)
   const platform = platformOptions && new Platform(platformOptions)
   const auth = new Auth(pool, oidc !== null || platform !== null, !platform)
   const databases = new Databases(pool, secret, databaseHosts)
@@ -266,6 +271,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const { rows: [u] } = await pool.query<{ email: string }>('select email from tabloom.users where id = $1', [user])
     return { db: target, cat: await Catalog.load(target, schema, metaOf(pool, db, user)), email: u!.email }
   }
+  const org = new Org(pool, databases, auth), reviews = new Reviews(pool, databases, sender, url)
   const teams = new Teams(pool, secret, url, openAs, sender)
   const deliveries = new Deliveries(pool, url, openAs, sender, channels, history)
   const hooks = new Hooks(pool, secret, hookHosts, sendHook)
@@ -275,10 +281,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }, (db) => fresh.touch(db), async (target, cat, held, by) => { const ids: string[] = []; await tryHeld(by.database, held); await proposals.add(target, cat, held, by, ids); return ids })
   const memberKeys = new MemberKeys(pool, secret)
   const advice = new AdviceBook(pool, secret)
-  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await trash.purge(); await history.purge(); await comments.purge(); await usage.purge(); await registrar.purge(); await proposals.purge(); await automations.purge() }
+  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await trash.purge(); await history.purge(); await comments.purge(); await usage.purge(); await registrar.purge(); await proposals.purge(); await automations.purge(); await org.purge() }
   await purgeAll()
   // 期限到了、公司帳號太久沒登入的，一小時整理一次；能不能用不必等整理。
-  const purge = setInterval(() => { void databases.expire().catch(() => {}).then(() => databases.sync({})).catch(() => {}); purgeAll().catch(() => {}) }, 3_600_000).unref()
+  const purge = setInterval(() => { void databases.expire().catch(() => {}).then(() => databases.sync({})).then(() => reviews.mail()).catch(() => {}); purgeAll().catch(() => {}) }, 3_600_000).unref()
   const flush = setInterval(() => { usage.flush().catch(() => {}) }, 60_000).unref()
   const beat = setInterval(() => { registrar.beat().then(() => registrar.flush()).catch(() => {}) }, 60_000).unref()
   const inspect = () => { registrar.check().catch((e: Error) => console.error(`沒有檢查完資料庫的狀況：${e.message}`)) }
@@ -295,6 +301,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const app = Fastify({ logger, trustProxy, return503OnClosing: false, ajv: { customOptions: { coerceTypes: false, removeAdditional: false, allowUnionTypes: true } } })
 
   app.decorateRequest('me', null)
+  app.decorateRequest('doing')
+  // 讀完內容之後會換一個執行的脈絡，所以要再接一次。
+  app.addHook('onRequest', (req, _reply, done) => { req.doing = { by: null, why: null }; withDoing(req.doing, done) })
+  app.addHook('preValidation', (req, _reply, done) => withDoing(req.doing, done))
   app.addHook('onClose', async () => { clearInterval(purge); clearInterval(flush); clearInterval(notify); clearInterval(deliver); clearInterval(beat); clearTimeout(firstLook); clearInterval(nextLook); sender.close(); await hooks.close(); await usage.flush().catch(() => {}); await registrar.flush().catch(() => {}); await databases.close() })
   app.addHook('onResponse', async (req, reply) => {
     // 只算畫面送出的；加入示範資料時也會呼叫這些 API。
@@ -317,7 +327,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       if (req.method !== 'GET' && SIGHT.test(url)) fresh.forget(db)
     }
     // 群組換了人，用到這個群組的每個資料庫都算。
-    if (!db && req.method !== 'GET' && url.startsWith('/api/groups')) fresh.forget()
+    if (!db && req.method !== 'GET' && /^\/api\/(groups|org)/.test(url)) fresh.forget()
   })
 
   const readCookie = (req: FastifyRequest, name: string) =>
@@ -341,6 +351,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     if (!req.routeOptions.url?.startsWith('/api/')) return
     const token = sessionToken(req)
     if (token) req.me = await auth.user(token)
+    if (req.me) req.doing.by = req.me.email
     if (!req.me && !(req.routeOptions.config as { public?: boolean }).public) throw new UserError('請先登入。', 401)
   })
 
@@ -512,7 +523,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.get<GroupRequest>('/api/groups/:id/people', { preHandler: adminOnly, schema: { params: groupParams } }, async (req) => groups.people(req.params.id))
   app.post<GroupRequest & { Body: { emails: string[] } }>('/api/groups/:id/people', { preHandler: adminOnly, schema: { params: groupParams, body: object({ emails: { ...list(name, 1000), minItems: 1 } }, ['emails']) } },
     async (req) => {
-      await groups.manual(req.params.id)
+      await groups.open(req.params.id)
       const links: { email: string; token: string }[] = [], failed: string[] = [], users: string[] = []
       for (const raw of req.body.emails) {
         try {
@@ -530,6 +541,42 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     })
   app.delete<{ Params: { id: string; user: string } }>('/api/groups/:id/people/:user', { preHandler: adminOnly, schema: { params: object({ id, user: id }, ['id', 'user']) } },
     async (req) => { await groups.manual(req.params.id); await groups.drop(req.params.id, req.params.user); await databases.sync({}); return {} })
+
+  // ---- 部門調整與權限檢查 ----
+
+  const emailText = { type: 'string', minLength: 3, maxLength: 320 }
+  const rosterBody = { rows: list(object({ email: emailText, groups: list(name, 50), gone: { type: 'boolean' } }, ['email', 'groups', 'gone']), 5000), create: list(name, 200) }
+  const regroupBody = { from: { ...list(id, 20), minItems: 1 }, to: { ...list(object({ name: { type: 'string', maxLength: 100 }, claim: { type: ['string', 'null'], maxLength: 200 }, people: { anyOf: [list(id, 5000), { type: 'null' }] } }, ['name', 'claim', 'people']), 20), minItems: 1 },
+    shares: list(object({ id, to: list({ type: 'integer', minimum: 0 }, 20), keep: { type: 'boolean' } }, ['id', 'to', 'keep']), 2000) }
+  const seenCode = { type: 'string', maxLength: 64 }
+  const source = oidc ?? platform
+  app.get('/api/org', { preHandler: adminOnly }, async () => org.news({ reads: source?.groupsClaim ?? null, fields: source?.fields ?? [] }))
+  app.post<{ Body: { claim: string; change: 'lose' | 'gain' } }>('/api/org/accept', { preHandler: adminOnly, schema: { body: object({ claim: name, change: { type: 'string', enum: ['lose', 'gain'] } }, ['claim', 'change']) } },
+    async (req) => { await org.accept(req.body.claim, req.body.change); return {} })
+  app.post<{ Body: { group: string; claim: string } }>('/api/org/follow', { preHandler: adminOnly, schema: { body: object({ group: id, claim: name }, ['group', 'claim']) } },
+    async (req) => { await org.follow(req.body.group, req.body.claim); return {} })
+  const large = { bodyLimit: 4 * 1024 * 1024 }
+  app.post<{ Body: RosterInput }>('/api/org/roster/preview', { ...large, preHandler: adminOnly, schema: { body: object(rosterBody, ['rows', 'create']) } }, async (req) => org.rosterPreview(req.body, req.me!.id))
+  app.post<{ Body: RosterInput & { seen: string; sure: boolean } }>('/api/org/roster', { ...large, preHandler: adminOnly, schema: { body: object({ ...rosterBody, seen: seenCode, sure: { type: 'boolean' } }, ['rows', 'create', 'seen', 'sure']) } },
+    async (req) => org.roster(req.body, req.me!.id, req.body.seen, req.body.sure))
+  app.post<{ Body: { from: string[] } }>('/api/org/regroup/start', { preHandler: adminOnly, schema: { body: object({ from: regroupBody.from }, ['from']) } }, async (req) => org.regroupStart(req.body.from))
+  app.post<{ Body: RegroupInput }>('/api/org/regroup/preview', { ...large, preHandler: adminOnly, schema: { body: object(regroupBody, ['from', 'to', 'shares']) } }, async (req) => org.regroupPreview(req.body))
+  app.post<{ Body: RegroupInput & { seen: string } }>('/api/org/regroup', { ...large, preHandler: adminOnly, schema: { body: object({ ...regroupBody, seen: seenCode }, ['from', 'to', 'shares', 'seen']) } },
+    async ({ body: { seen, ...input } }) => org.regroup(input, seen))
+  const eventsQuery = { querystring: object({ person: { type: 'string', maxLength: 320 }, before: id }, []) }
+  type EventsQuery = { Querystring: { person?: string; before?: string } }
+  app.get<EventsQuery>('/api/org/events', { preHandler: adminOnly, schema: eventsQuery }, async (req) => org.events(null, req.query))
+  app.get('/api/access/todo', async (req): Promise<AccessTodo> => {
+    const news = req.me!.admin ? await org.news({ reads: null, fields: [] }) : null
+    return { reviews: await reviews.todo(req.me!.id), held: news?.held.reduce((n, h) => n + h.people.length, 0) ?? 0, renamed: news?.renamed.length ?? 0 }
+  })
+  app.get<Params>('/api/databases/:db/review', async (req) => { await databases.requireOwner(req.params.db, req.me!.id); return reviews.read(req.params.db) })
+  const people = list(id, 2000)
+  app.post<Params & { Body: ReviewAnswer }>('/api/databases/:db/review', { schema: { body: object({ keep: people, remove: people, follow: people, keepTeams: people, stopTeams: people }, ['keep', 'remove', 'follow', 'keepTeams', 'stopTeams']) } }, async (req) => {
+    await databases.requireOwner(req.params.db, req.me!.id)
+    return reviews.answer(req.params.db, req.me!.id, req.body)
+  })
+  app.get<Params & EventsQuery>('/api/databases/:db/access-events', { schema: eventsQuery }, async (req) => { await databases.requireOwner(req.params.db, req.me!.id); return org.events(req.params.db, req.query) })
 
   // ---- 使用狀況與意見 ----
 

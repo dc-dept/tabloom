@@ -1091,7 +1091,7 @@ test('較早版本由同事擁有的表格，收回並拿掉會自動執行的�
   const { rows: left } = await pool.query(`
     select 'owns ' || relname as what from pg_class where relowner = $1::regrole
     union all select 'function' from pg_proc where proowner = $1::regrole or proname = 'steal' union all select 'view' from pg_class where relname = 'leak'
-    union all select 'trigger' from pg_trigger where not tgisinternal union all select 'rule' from pg_rewrite w join pg_class c on c.oid = w.ev_class where c.relnamespace = '${SCHEMA}'::regnamespace
+    union all select 'trigger' from pg_trigger t join pg_class c on c.oid = t.tgrelid where not tgisinternal and c.relnamespace = '${SCHEMA}'::regnamespace union all select 'rule' from pg_rewrite w join pg_class c on c.oid = w.ev_class where c.relnamespace = '${SCHEMA}'::regnamespace
     union all select 'check' from pg_constraint where contype = 'c' and connamespace = '${SCHEMA}'::regnamespace union all select 'default' from pg_attrdef d join pg_class c on c.oid = d.adrelid where c.relnamespace = '${SCHEMA}'::regnamespace
     union all select polname from pg_policy where polname not like 'tabloom%'
     union all select 'create' where has_schema_privilege($1::name, '${SCHEMA}', 'create')

@@ -1,3 +1,4 @@
+import type { AccessEvent, AccessTodo, OrgNews, RegroupInput, RegroupPreview, RegroupStart, Review, ReviewAnswer, RosterInput, RosterPreview } from '../../shared/org.ts'
 import type { AcrossConfig, AcrossGroups, AcrossPage } from '../../shared/across.ts'
 import { createContext, useContext } from 'react'
 import type { Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion } from '../../shared/types.ts'
@@ -162,6 +163,22 @@ export const account = {
   requests: (id: string) => request<AccessRequest[]>('GET', path('databases', id, 'requests')),
   approve: (id: string, ask: string, access: 'view' | 'edit', hidden: string[], until?: string) => request<Shared>('POST', path('databases', id, 'requests', ask, 'approve'), { access, hidden, ...(until && { until }) }),
   refuse: (id: string, ask: string, reply: string) => request('POST', path('databases', id, 'requests', ask, 'refuse'), { reply }),
+
+  /** 組織異動與權限檢查。 */
+  orgNews: () => request<OrgNews>('GET', '/org'),
+  acceptChange: (claim: string, change: 'lose' | 'gain') => request('POST', '/org/accept', { claim, change }),
+  followClaim: (group: string, claim: string) => request('POST', '/org/follow', { group, claim }),
+  previewRoster: (input: RosterInput) => request<RosterPreview>('POST', '/org/roster/preview', input),
+  applyRoster: (input: RosterInput & { seen: string; sure: boolean }) => request('POST', '/org/roster', input),
+  startRegroup: (from: string[]) => request<RegroupStart>('POST', '/org/regroup/start', { from }),
+  previewRegroup: (input: RegroupInput) => request<RegroupPreview>('POST', '/org/regroup/preview', input),
+  applyRegroup: (input: RegroupInput & { seen: string }) => request('POST', '/org/regroup', input),
+  accessTodo: () => request<AccessTodo>('GET', '/access/todo'),
+  review: (id: string) => request<Review>('GET', path('databases', id, 'review')),
+  answerReview: (id: string, answer: ReviewAnswer) => request<{ leftover: string[] }>('POST', path('databases', id, 'review'), answer).then((r) => r.leftover),
+  /** 沒有寫資料庫時是全部的。 */
+  accessEvents: (id: string | undefined, person: string, before?: string) =>
+    request<AccessEvent[]>('GET', `${id ? path('databases', id, 'access-events') : '/org/events'}?${new URLSearchParams({ ...(person && { person }), ...(before && { before }) })}`),
 
   groups: () => request<PeopleGroups>('GET', '/groups'),
   addGroup: (name: string, claim?: string) => request<{ id: string }>('POST', '/groups', { name, ...(claim && { claim }) }),

@@ -205,6 +205,12 @@
 - 顯示方式與依條件上色（`shared/look.ts`、`LookDialog.tsx`、`MarksDialog.tsx`）：存在「全部資料」那一列設定（`base`）的 `looks` 與 `marks`，每個檢視都相同；一個顏色可以有好幾個條件（`and`，用 `markFilters` 一起取出來），少了任何一個就整個拿掉，不然會標到不該標的；欄位改名、刪除、選項改名時在 `meta.ts` 一起改。上色在瀏覽器裡判斷（`matches`），結果要和伺服器的 `filterSql` 一樣，`test/look.test.ts` 會逐一比對，新增條件時兩邊都要加。
 
 - 分享給群組（管理群組的入口在帳號選單的「系統管理」，不是系統管理員的負責人在分享時看到該找誰，名單來自 `members` 的 `admins`；分享與限制都記群組的編號，所以改名不影響；`tabloom.groups`、`shares`，`server/groups.ts`、`databases.ts` 的 `sync` 與 `#arrange`）：一個群組在一個資料庫只有一個 PostgreSQL 角色，成員共用，所以有人加入或離開時不必改資料庫。每次請求都重新確認他還在群組裡、沒有被移除、沒有過期，`sync` 只是把名單與個人的 AI 金鑰整理成一致。限制設在群組上，代號是 `group:編號`，和金鑰的 `key:編號` 走同一套；因為不是一個人，不能用「是他本人」當條件。個別設定優先於群組；從群組改成個別時沿用群組的限制，不會變寬。管理者移除的人記在 `tabloom.blocked`，不會因為在群組裡又看得到。離開群組、停止分享時，群組當時的限制也記進 `past_limits`（停止的分享記在 `team:編號`）：先在同一個交易裡記成全部藏起來，再換成真正的限制，所以之後加回來不會突然看到更多。跟著公司帳號的群組讀 `OIDC_GROUPS_CLAIM`，只在登入時更新，14 天沒登入就不算。
+- 組織異動（`server/org.ts`、`review.ts`、`trail.ts`、`shared/org.ts`，畫面是 `OrgDialog.tsx`、`AccessReview.tsx`）：
+  - 變動紀錄 `tabloom.access_events` 由設定資料庫的觸發程序寫，所以不管從哪裡改都不會漏；「是誰、為什麼」用 `because()` 與 `withDoing()` 帶進交易（`db.ts` 的 `transaction` 會呼叫 `sign`，直接用 `pool.query` 改權限的由 `trace` 包成交易）。新增和權限有關的表時，加進 `trail.ts` 的 `WATCHED` 與觸發程序。條件裡可能有資料，只記表名；系統管理員看的那份連表名都不給。
+  - 離開群組要和 `flagMoved` 在同一個交易：它記下 `members.asked_at`，14 天後（`databases.ts` 的 `GRACE`、`OVERDUE`）那份權限就不算，不必等整理。使用者決定的規則（2026-12-30）：先留 14 天，沒確認就停。回到原本的部門時 `unflag` 會取消。
+  - 登入帶來的部門經過 `arrive`：同一個部門一天內少了 3 人以上且超過一成，或多了 5 人以上且超過一半，後面的人先照舊（`users.company_held`），等系統管理員確認。照舊的不會因為一直登入而延長，最慢 14 天失效。
+  - 貼上名單與合併拆分的預覽是真的做一次再復原（`rehearse`），所以和套用的結果一定一樣；套用時核對 `seen`，中間有人改過就要重看。合併拆分先在每個資料庫準備好新的角色（`copyShare`），有一個連不上就整個不做。「先留給原本的人」是名稱有「（調整前）」、`leftover_at` 有值的群組，只會減少，不能加人。
+  - 哪些人在群組裡一律讀 `tabloom.group_people`，不要直接讀 `group_members`，過渡期限只有那裡有算。
 - 申請使用（`server/requests.ts`、`web/src/Sharing.tsx`）：打開不能看的資料庫連結就能申請，由管理者決定；不告訴申請的人資料庫名稱與管理者是誰，但看得出這個編號有沒有資料庫。
 - 權限的測試（`test/leaks.test.ts`）：用每一種成員的身分把每個 API 都試一遍，再用他的資料庫帳號直接連線；AI 與其他系統的查詢金鑰也一樣。看不到的內容都含「密」、看不到的名稱都含「薪」，回應裡出現就是外洩。新增 API 時要在 `ATTEMPTS` 加上怎麼試，否則測試會失敗。
 - 共用的設定給出去之前先經過 `meta.ts` 的 `seenOnly`，拿掉讀的人看不到的欄位；存回來時用 `keepUnseen`、`keepUnseenLayout` 補回。調整結構一律由 `app.ts` 的 `alter` 先檢查 `own`，因為有些調整只改設定資料庫，PostgreSQL 不會擋；用管理者帳號執行時，錯誤說明裡若有他看不到的名稱會換掉。

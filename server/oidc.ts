@@ -16,7 +16,7 @@ export interface OidcOptions {
 export interface Identity { issuer: string; subject: string; email: string | null; /** 所屬的部門或群組；沒有設定要讀時是 undefined。 */ groups?: string[] }
 
 /** 有的服務給一段文字，有的給一份清單；其他寫法一律當成沒有。 */
-const groupsIn = (value: unknown) =>
+export const groupsIn = (value: unknown) =>
   [...new Set((Array.isArray(value) ? value : [value]).flatMap((v) => (typeof v === 'string' && v.trim() && v.length <= 200 ? [v.trim()] : [])))].slice(0, 500)
 
 /** 畫面依代碼顯示說明；不把文字放進網址，才不會被人用來顯示假訊息。 */
@@ -50,7 +50,10 @@ export class Oidc {
   readonly #issuer: URL
   readonly #redirect: URL
   readonly #secrets: Secrets
+  get groupsClaim() { return this.#options.groupsClaim ?? null }
   #config: Promise<client.Configuration> | null = null
+  /** 最近一次登入時給了哪些欄位；只有名稱，沒有內容。 */
+  fields: string[] = []
 
   constructor(options: OidcOptions, secret: string, url: string) {
     if (!URL.canParse(options.issuer)) throw new Error('OIDC_ISSUER 要是完整的網址，例如 https://sso.example.com/realms/example。')
@@ -107,6 +110,7 @@ export class Oidc {
       // 有些服務只在 userinfo 提供 email。
       const { groupsClaim } = this.#options, lacks = claims.email === undefined || (groupsClaim !== undefined && claims[groupsClaim] === undefined)
       const more: Record<string, unknown> = lacks && config.serverMetadata().userinfo_endpoint ? await client.fetchUserInfo(config, tokens.access_token, claims.sub) : {}
+      this.fields = [...new Set([...Object.keys(claims), ...Object.keys(more)])].sort()
       const { email, email_verified: verified } = claims.email === undefined ? more : claims
       const usable = typeof email === 'string' && (verified === true || this.#options.trustEmail)
       return { identity: { issuer: claims.iss, subject: claims.sub, email: usable ? email as string : null, ...(groupsClaim !== undefined && { groups: groupsIn(claims[groupsClaim] ?? more[groupsClaim]) }) }, to: flow.to, idToken: tokens.id_token! }

@@ -264,3 +264,20 @@ test('沒有設定平台時和以前一樣', async () => {
     expect((await get('/')).body).not.toContain('tabloom-platform')
   } finally { await plain.app.close() }
 })
+
+test('平台有給部門時才讀；有沒有設定，都看得到給了哪些欄位的名稱', async () => {
+  const gus = { username: 'gus', ad: { email: 'gus@example.com', department: ' 業務部 ', title: '不能露出的內容' }, roles: ['owner'] }
+  const plain = await launch(gus)
+  const { rows: [none] } = await pool.query(`select company_at from tabloom.users where email = 'gus@example.com'`)
+  expect(none.company_at).toBeNull()
+  const news = (await send('GET', '/api/org', undefined, as(plain))).json()
+  expect(news.source).toMatchObject({ reads: null, latest: null, fields: expect.arrayContaining(['ad.department', 'username']) })
+  expect(JSON.stringify(news)).not.toContain('不能露出的內容')
+  const other = await createApp({ pool, secret: 'x'.repeat(32), url: HOME, platform: { ...options, groups: 'ad.department' } })
+  try {
+    tickets.set('g', gus)
+    expect((await other.app.inject({ method: 'POST', url: '/api/auth/launch', payload: { ticket: 'g' }, headers: { ...FROM, origin: 'https://portal.example.com' } })).statusCode).toBe(200)
+    expect((await pool.query(`select company_groups from tabloom.users where email = 'gus@example.com'`)).rows).toEqual([{ company_groups: ['業務部'] }])
+  } finally { await other.app.close() }
+  expect(() => platformFromEnv({ PLATFORM: JSON.stringify({ launch: 'ticket', authority: 'A', clientId: 'A', clientSecret: 'A', redeem: 'A', userToken: 'X', requestId: 'X', errorPrefix: 'a', errorSource: 'a', groups: 'ad department' }), A: 'https://sso.example.com' })).toThrow('groups')
+})

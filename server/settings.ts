@@ -1,4 +1,5 @@
 import type { Db } from './db.ts'
+import { ensureTrail } from './trail.ts'
 
 /** 建立 tabloom 自己的設定表，都放在設定資料庫的 tabloom schema。 */
 export async function ensureSettings(db: Db) {
@@ -340,9 +341,6 @@ export async function ensureSettings(db: Db) {
       user_id bigint not null references tabloom.users on delete cascade,
       primary key (group_id, user_id)
     );
-    create or replace view tabloom.group_people as
-      select m.group_id, m.user_id from tabloom.group_members m join tabloom.groups g on g.id = m.group_id where g.claim is null
-      union select g.id, u.id from tabloom.groups g join tabloom.users u on g.claim = any(u.company_groups) and u.company_at > now() - interval '14 days';
     -- 分享給整個群組：同一個群組共用一個 PostgreSQL 帳號，所以有人離開時不必動到資料庫。limits 的格式和 keys 相同。
     create table if not exists tabloom.shares (
       id bigint generated always as identity primary key,
@@ -599,7 +597,23 @@ export async function ensureSettings(db: Db) {
       name text,
       primary key (database_id, table_name)
     );
+    -- 部門調整的過渡期：跟著公司帳號的群組，先照調整前的名單算到 until；was 是那時登入系統給的名稱。
+    alter table tabloom.group_members add column if not exists until timestamptz, add column if not exists was text;
+    -- 部門調整之後，原本的人暫時留著的那一個群組。
+    alter table tabloom.groups add column if not exists leftover_at timestamptz;
+    create or replace view tabloom.group_people as
+      select m.group_id, m.user_id from tabloom.group_members m join tabloom.groups g on g.id = m.group_id where case when m.until is null then g.claim is null else m.until > now() end
+      union select g.id, u.id from tabloom.groups g join tabloom.users u on g.claim = any(u.company_groups) and u.company_at > now() - interval '14 days';
+    -- 登入時帶來的部門變動太大、先不套用的那一份，等系統管理員確認（org.ts）。
+    alter table tabloom.users add column if not exists company_held text[], add column if not exists held_at timestamptz;
+    -- 系統管理員確認過的變動：這段時間同樣的變動直接套用。
+    create table if not exists tabloom.claim_ok (claim text not null, change text not null check (change in ('lose', 'gain')), until timestamptz not null, primary key (claim, change));
+    -- 個別開的權限：kept_at 是最近一次有人確認，asked_at 有值的在等負責人確認，過了期限就停（databases.ts 的 GRACE）。
+    alter table tabloom.members add column if not exists kept_at timestamptz not null default now(), add column if not exists asked_at timestamptz, add column if not exists asked_why text, add column if not exists asked_mail timestamptz;
+    -- 部門調整後給了新的群組，或留給調整前的人：請負責人看過，不會自己停。
+    alter table tabloom.shares add column if not exists asked_at timestamptz, add column if not exists asked_mail timestamptz;
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)
+  await ensureTrail(db)
 }

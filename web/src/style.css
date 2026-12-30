@@ -2263,3 +2263,15 @@ input[type=search]:placeholder-shown::-webkit-search-cancel-button { display: no
 .grid:has(th.add button) tfoot .add { box-shadow: none !important; }
 @media (max-width: 760px) { .overview { padding-top: 4px; } }
 @media (min-width: 1900px) { .overview:not([data-printing]) .tile-list td[data-kind=longtext] * { white-space: normal; overflow: visible; text-overflow: clip; } }
+/* 部門調整與權限檢查。 */
+.review-all, .org-go { display: flex; flex-wrap: wrap; gap: 8px; } .org-go { justify-content: flex-end; margin-top: 16px; }
+.review-list { max-height: none; } .review-list .what { flex: 1 1 240px; } .review-list small, .org-regroup small.hint { display: block; }
+.org-people { max-height: 160px; overflow: auto; overflow-wrap: anywhere; }
+.org-news section + section, .org-shifts section + section { margin-top: 20px; }
+.org-shifts li { overflow-wrap: anywhere; } .org-shifts li details { display: inline-block; vertical-align: top; max-width: 100%; }
+.org-shifts section:not([data-less]) h3 { color: var(--accent); } .org-shifts section[data-less] h3 { color: var(--danger); }
+.org-shares { display: grid; gap: 14px; padding: 0; list-style: none; } .org-dest + .org-dest { margin-top: 12px; }
+.org-roster fieldset { border: 0; } .org-roster textarea { font-size: 14px; }
+.access-log ul { max-height: 52vh; padding: 0; overflow: auto; list-style: none; } .access-log li { padding: 8px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; } .access-log li small { display: block; }
+.dialog .access-log > form { display: flex; gap: 8px; margin-bottom: 8px; } .access-log > form input { flex: 1; min-width: 0; } .access-log > form button { flex: none; }
+.org-roster > :is(section, details, div) { margin-top: 14px; } .org-roster section ul, .org-shifts ul { display: grid; gap: 6px; padding: 0; list-style: none; } .org-roster li details { display: inline-block; margin-left: 10px; vertical-align: top; max-width: 100%; }
