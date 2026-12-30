@@ -592,6 +592,13 @@ export async function ensureSettings(db: Db) {
       color text,
       logo text
     );
+    -- 左側清單的分組，大家看到的一樣。name 空白是有人特地拿出來的，「範本-」開頭的表才不會又自動收回去。
+    create table if not exists tabloom.table_groups (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null,
+      name text,
+      primary key (database_id, table_name)
+    );
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)

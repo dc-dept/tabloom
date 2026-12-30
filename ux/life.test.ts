@@ -60,7 +60,7 @@ test('封存之後打不開；過了期限、打對名稱才刪除，手機上�
     const page = await world.open(browser, { phone: true })
     page.setDefaultTimeout(5000)
     const dialog = page.locator('dialog')
-    await page.locator('.sidebar li').first().getByRole('button').tap()
+    await page.locator('.sidebar li').first().getByRole('button').first().tap()
     await page.getByRole('button', { name: '恢復使用或封存' }).tap()
     await dialog.getByRole('button', { name: '封存…' }).tap()
     await dialog.getByRole('button', { name: '封存', exact: true }).tap()

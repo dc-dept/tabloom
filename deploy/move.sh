@@ -39,8 +39,8 @@ update tabloom.comments c set table_oid = (select n.oid from was w join now n us
 -- 新的編號可能正好是另一張表原本的編號，所以先換成不會重複的，再一起換回來。
 update tabloom.pins p set table_oid = (select -n.oid from was w join now n using (name) where w.oid = p.table_oid) where $here;
 update tabloom.pins set table_oid = -table_oid where $here;
-delete from tabloom.prefs p where $here and key ~ '^(declined|recent|view|question):' and not exists (select from was w join now n using (name) where w.oid::text = split_part(p.key, ':', 2));
-update tabloom.prefs p set key = (select 'new ' || split_part(p.key, ':', 1) || ':' || n.oid || substr(p.key, length(split_part(p.key, ':', 1) || ':' || w.oid) + 1) from was w join now n using (name) where w.oid::text = split_part(p.key, ':', 2)) where $here and key ~ '^(declined|recent|view|question):';
+delete from tabloom.prefs p where $here and key ~ '^(declined|recent|view|question|table):' and not exists (select from was w join now n using (name) where w.oid::text = split_part(p.key, ':', 2));
+update tabloom.prefs p set key = (select 'new ' || split_part(p.key, ':', 1) || ':' || n.oid || substr(p.key, length(split_part(p.key, ':', 1) || ':' || w.oid) + 1) from was w join now n using (name) where w.oid::text = split_part(p.key, ':', 2)) where $here and key ~ '^(declined|recent|view|question|table):';
 update tabloom.prefs set key = substr(key, 5) where $here and key like 'new %';
 update tabloom.prefs p set value = coalesce((select jsonb_object_agg(n.oid::text, v.value) from jsonb_each(p.value) v join was w on w.oid::text = v.key join now n using (name)), '{}') where $here and key = 'diagram';
 update tabloom.managers m set table_oid = coalesce((select n.oid from was w join now n using (name) where w.oid = m.table_oid), 0) where $here;
