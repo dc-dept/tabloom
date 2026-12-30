@@ -54,7 +54,7 @@ export function SideTables({ contents, current, onOpen, reload }: { contents: Da
     return (
       <li key={t.name} className="side-table" data-open={open || undefined} style={open ? placed(menu) : undefined} draggable={all.length > 0 && canArrange(t)}
         onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.name); setDragged(t.name) }} onDragEnd={() => { setDragged(null); setOver(null) }}>
-        <button className="ellipsis" title={t.name} aria-current={t.name === current ? 'page' : undefined} onClick={() => onOpen(t)}>{pinned.includes(t.name) && <PinIcon />}{t.name}</button>
+        <button className="ellipsis" title={t.name} onContextMenu={(e) => { e.preventDefault(); setMenu({ table: t, ...beside(e, canArrange(t) ? 340 : 90) }) }} aria-current={t.name === current ? 'page' : undefined} onClick={() => onOpen(t)}>{pinned.includes(t.name) && <PinIcon />}{t.name}</button>
         <button className="side-more" aria-label={`「${t.name}」的選項`} aria-expanded={open} onClick={(e) => setMenu(open ? null : { table: t, ...beside(e, canArrange(t) ? 340 : 90) })}>⋯</button>
         {open && tableMenu(t)}
       </li>

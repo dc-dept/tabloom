@@ -312,10 +312,10 @@ export function InviteLinks({ onNext, links, company, text = `已經邀請 ${lin
     <div ref={intoView} className="notice" role="status">
       <strong>{text}</strong>
       {company ? <span>他們可以直接打開 {hosted ? HOME : location.origin}，用公司帳號登入，不必個別傳連結。</span>
-        : <span>{onNext ? '一人一個傳給他們，打開就能確認自己的資料。' : '還沒寄出：複製下面的連結，一人一個傳給他們。'}</span>}
+        : <span>{onNext ? '一人一個，私下傳給他們就好，不用再貼到群組。' : '還沒寄出：複製下面的連結，一人一個傳給他們。'}</span>}
       <button type="button" className="primary" onClick={() => { if (copyToClipboard(hosted ? HOME : company ? location.origin : links.map((l) => `${l.email}\t${l.url}`).join('\n'))) setCopied(true) }}>{copied ? '已複製' : company ? '複製網址，貼到群組' : `複製 ${links.length} 個人的連結`}</button>
       {/* 看得到每個人各有一個，才知道不能把同一個貼給大家。 */}
-      {!company && !hosted && <ul className="invite-links">{links.map((l) => <li key={l.email}><span className="ellipsis">{l.email}</span><span className="ellipsis hint">{l.url.replace(/^https?:\/\//, '').replace(/^(.{12}).*(.{6})$/, '$1…$2')}</span></li>)}</ul>}
+      {!company && !hosted && <ul className="invite-links">{links.map((l) => <li key={l.email}><span className="ellipsis">{l.email}</span><span className="ellipsis hint">…{l.url.split('/#invite/')[1]?.slice(0, 8)}</span></li>)}</ul>}
       {onNext && <button type="button" onClick={onNext}>傳好了，看誰回覆了</button>}
     </div>
   )

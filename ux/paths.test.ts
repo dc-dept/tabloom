@@ -5613,6 +5613,23 @@ test('鑰匙借用：打字選好按 Tab 不會不見；還沒還的不能再借
   }
 })
 
+test('畫圖時發現每月各一欄：整理好就直接接著畫，不用再找一次', { timeout: 40_000 }, async () => {
+  const world = await newWorld({ demo: false })
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '部門費用', fields: ['部門', '2026/01', '2026/02', '2026/03'], kinds: ['text', 'number', 'number', 'number'], rows: [['業務部', '1', '2', '3'], ['研發部', '4', '5', '6']] })
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('部門費用', { exact: true }).click()
+    await page.getByText('＋ 圖表、日曆…').click(); await page.locator('.layouts').getByText('圖表', { exact: true }).click()
+    await page.getByRole('button', { name: '畫每一個月的比較' }).click()
+    await page.getByRole('button', { name: '就這樣改' }).click()
+    await page.getByText('要畫哪一種？').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-spread-chart.png` })
+    await page.getByRole('button', { name: '建立圖表' }).click()
+    await page.getByRole('button', { name: '2026/03：9' }).waitFor()
+  } finally { await page.close() }
+})
+
 test('改成用挑的時，自己填的同名欄位可以一次換成帶出來的', { timeout: 40_000 }, async () => {
   const world = await newWorld()
   await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '名冊', fields: ['姓名', '部門'], kinds: ['text', 'text'], rows: [['王小明', '業務部'], ['李小華', '總務部'], ['陳小美', '研發部']] })

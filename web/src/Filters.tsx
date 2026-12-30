@@ -6,8 +6,8 @@ import { PEOPLE } from './HandOver.tsx'
 import { DONE, YEARLY } from './names.ts'
 import { LAST, ValueInput } from './ValueInput.tsx'
 
-/** 還剩多少的多半要找太少的，差幾天的要找太久的。 */
-export const newFilter = (field: Field): Filter => ({ field: field.name, op: field.kind === 'number' && (field.formula?.running || /^(還?剩|餘)|[剩餘](下|餘|額|多少)?$|結餘/.test(field.name)) ? 'lt' : field.formula?.steps.at(-1)?.op === 'to' ? 'gt' : OPS[field.kind][0]! })
+/** 還剩多少的多半要找太少的，差幾天的要找太久的，「完成」多半要找還沒完成的。 */
+export const newFilter = (field: Field): Filter => ({ field: field.name, op: field.kind === 'number' && (field.formula?.running || /^(還?剩|餘)|[剩餘](下|餘|額|多少)?$|結餘/.test(field.name)) ? 'lt' : field.formula?.steps.at(-1)?.op === 'to' ? 'gt' : field.kind === 'checkbox' && DONE.test(field.name) ? 'isFalse' : OPS[field.kind][0]! })
 
 /** 天數和日期不能互用，換條件時重新開始。 */
 /** 同一個日期或數字已經有開頭了，再加一個多半是要填結尾。 */

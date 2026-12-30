@@ -73,7 +73,7 @@ export function SpreadDialog({ table, start, field, onClose, onDone }: {
   return (
     <Dialog wide title={start ? `讓「${some(start.columns.map((c) => c.field))}」也能篩選、合計、畫圖` : '把好幾欄改成一格存一筆'} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (ready) run() }}>
-        <p><strong>填的方式完全不變：</strong>「{table.name}」還是這幾欄，一樣打字、貼上、往下填滿。每一格會另外存成一筆，之後多加一欄也很簡單。</p>
+        <p><strong>填的方式完全不變：</strong>「{table.name}」還是這幾欄，大家照舊填。</p>
         {!start && pick}
         {spread && shown && <SpreadPicture table={table} spread={spread} unit={found!.unit} name={name} preview={shown} />}
         {undated && (
