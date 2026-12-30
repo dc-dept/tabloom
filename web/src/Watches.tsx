@@ -55,7 +55,9 @@ function useWatches() {
 
 /** 表名旁邊的「訂閱」；訂閱了就看得出來。 */
 export function WatchTable({ table, onOpen }: { table: string; onOpen: () => void }) {
-  const { list } = useWatches(), on = !!list?.watches.some((w) => w.table === table && w.row === null)
+  const { list, error } = useWatches(), on = !!list?.watches.some((w) => w.table === table && w.row === null)
+  // 還不知道有沒有訂閱時先不寫，免得訂閱過的人看到「訂閱」又變掉。
+  if (!list && !error) return null
   return <button className="link" data-use="watch" title={on ? '別人改了這張表會通知你；按一下可以調整' : '別人改了這張表，就通知我'} onClick={onOpen}>{on ? '✓ 已訂閱' : '訂閱'}</button>
 }
 

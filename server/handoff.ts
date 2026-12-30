@@ -73,6 +73,11 @@ export class Handoff {
   /** 整個資料庫交給他。 */
   async tellAll(database: string, to: string, from: string) { await this.#save({ database, user: to }, TOOK, from) }
 
+  /** 有沒有還沒看過的。 */
+  async told({ database, user }: Owner) {
+    return !!(await this.#db.query(`select from tabloom.prefs where database_id = $1 and user_id = $2 and (starts_with(key, '${HANDED}') or key = '${TOOK}') limit 1`, [database, user])).rowCount
+  }
+
   /** 交給我、還沒看過的；後來又換人的不列。 */
   async handed(target: Db, cat: Catalog, owner: Owner): Promise<Handed[]> {
     const { rows } = await this.#db.query<{ key: string; value: string | null }>(`select key, value from tabloom.prefs where database_id = $1 and user_id = $2 and (starts_with(key, '${HANDED}') or key = '${TOOK}')`, [owner.database, owner.user])
@@ -94,6 +99,10 @@ export class Handoff {
 
   // ---- 負責的人離開之後 ----
 
+  /** 有沒有人離開或很久沒進來。 */
+  async anyLeft(database: string) {
+    return !!(await this.#db.query(`select from (${ASSIGNED}) a where database_id = $1 and (not here or idle >= ${AWAY_DAYS}) limit 1`, [database])).rowCount
+  }
   /** 要換人負責的表。cat 是管理者看得到的，只給他看。 */
   async leaving(target: Db, cat: Catalog, owner: Owner): Promise<Leaving[]> {
     const keeper = await keepers(this.#db, owner.database), found: Leaving[] = []

@@ -2684,7 +2684,13 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     const { target, cat, table } = await checkable(req)
     return handoff.guide(target, cat, cat.table(table), owner(req), viewer(req, req.body), await isManager(req))
   })
-  app.get<Params>('/api/databases/:db/handed', async (req) => { const { target, cat } = await load(req); return handoff.handed(target, cat, owner(req)) })
+  app.get<Params>('/api/databases/:db/handed', async (req) => {
+    // 每次打開都會問，多半沒有，所以先看有沒有再讀整個結構。
+    await databases.connect(req.params.db, req.me!.id)
+    if (!await handoff.told(owner(req))) return []
+    const { target, cat } = await load(req)
+    return handoff.handed(target, cat, owner(req))
+  })
   app.post<{ Params: TableParams }>('/api/databases/:db/tables/:table/handed', async (req) => {
     const { target, cat } = await load(req)
     await handoff.saw(target, cat, owner(req), cat.table(req.params.table))
@@ -2692,8 +2698,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   })
   /** 負責的人離開或很久沒進來的表，由管理者決定換給誰。 */
   app.get<Params>('/api/databases/:db/leaving', async (req) => {
+    await databases.connect(req.params.db, req.me!.id)
+    if (!await isManager(req) || !await handoff.anyLeft(req.params.db)) return []
     const { target, cat } = await load(req)
-    if (!await isManager(req)) return []
     return handoff.leaving(target, cat, owner(req))
   })
   app.put<Params & { Body: { items: { table: string; to: string }[] } }>('/api/databases/:db/leaving', { schema: { body: object({ items: { ...list(object({ table: name, to: name }, ['table', 'to']), 1000), minItems: 1 } }, ['items']) } }, async (req) => {
