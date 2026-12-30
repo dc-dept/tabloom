@@ -3,6 +3,7 @@ import type { AiNews, Database, HistoryEntry, KeyChange, KeyPreview, MemberKey, 
 import { createApp } from '../server/app.ts'
 import { backed, unusedLines } from '../server/assistant.ts'
 import { createPool } from '../server/db.ts'
+import { timeless } from './timeless.ts'
 
 // 個人金鑰：AI 用本人的權限，再減去沒勾選的。會清空測試資料庫，說明見 api.test.ts。
 const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'
@@ -648,12 +649,12 @@ test('改了什麼也只說看得到的：藏起來的欄位、看不到的資�
   const part = await changed(token, '訂單', { to: undefined })
   // 滑鼠只改了藏起來的數量，所以連「有改過」都不說。
   expect(part.rows.map((r: { id: string }) => r.id)).toEqual([first])
-  expect(JSON.stringify(part)).not.toMatch(/密|數量|7777|8888|刪除 \d/)
+  expect(timeless(JSON.stringify(part))).not.toMatch(/密|數量|7777|8888|刪除 \d/)
   expect(part.notCovered).toContain('你只看得到「訂單」的一部分')
   for (const id of [secret, gone]) expect(await changed(token, '訂單', { to: undefined, id })).toEqual({ error: `「訂單」裡沒有 id 是「${id}」的資料，可能已經刪除。` })
   expect((await v1(token, 'POST', '/tables/訂單/changes', { from: DAY, field: '數量' })).status).toBe(404)
   await ok('PUT', at('members', ids.editor!, 'limits', '訂單'), { match: 'all', filters: [], columns: { 數量: 'mask' } })
-  expect(JSON.stringify(await changed(token, '訂單', { to: undefined }))).not.toMatch(/7777|8888|滑鼠|刪除 \d/)
+  expect(timeless(JSON.stringify(await changed(token, '訂單', { to: undefined })))).not.toMatch(/7777|8888|滑鼠|刪除 \d/)
 })
 
 test('編號重新使用時，以前那一筆的修改不算在現在這一筆上；連到看不到的資料時說明看不到', async () => {
