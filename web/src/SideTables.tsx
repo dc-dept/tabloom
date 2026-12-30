@@ -10,7 +10,9 @@ type Menu = { left: number; top: number } & ({ table: Table } | { group: string 
 /** 清單本身會捲動，選單放在裡面會被切掉，所以照按鈕的位置固定在畫面上。 */
 const beside = (e: MouseEvent, room: number) => {
   const box = e.currentTarget.getBoundingClientRect()
-  return { left: box.left, top: Math.max(8, Math.min(box.bottom, innerHeight - room)) }
+  // 選單最高是畫面的六成。下面放不下時往上移，並開在旁邊，才不會蓋住按鈕而關不掉。
+  const top = Math.max(8, Math.min(box.bottom, innerHeight - Math.min(room, innerHeight * 0.6 + 8)))
+  return { left: top < box.bottom && box.right + 300 < innerWidth ? box.right + 4 : box.left, top }
 }
 
 /** 選單大約多高，下面放不下就往上移。 */
@@ -22,7 +24,8 @@ const PinIcon = () => <svg className="pin-mark" viewBox="0 0 16 16" aria-label="
 /** 左側的表格：自己釘選的在最上面，再來是沒有分組的，最後是可以收起來的各組。 */
 export function SideTables({ contents, current, onOpen, onMoved, reload }: { /** 正在看的那張改了名，或刪掉了。 */ onMoved: (to?: string) => void; contents: DatabaseContents; /** 正在看的那張表。 */ current: string | null; onOpen: (table: Table) => void; reload: () => Promise<void> }) {
   const api = useApi()
-  const { tables, groups, pinned } = contents
+  const { groups, pinned } = contents, tables = contents.tables.filter((t) => !t.archived), archived = contents.tables.filter((t) => t.archived)
+  const [shelf, setShelf] = useState(false)
   const [folded, setFolded] = useState(contents.folded)
   const [menu, setMenu] = useState<Menu | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
@@ -77,7 +80,12 @@ export function SideTables({ contents, current, onOpen, onMoved, reload }: { /**
           <MenuItem text="＋ 新的一組" onClick={() => { closeMenu(); setNaming({ tables: [t.name] }) }} />
           {group && <MenuItem text="移出這一組" onClick={() => move([t.name], null)} />}
         </>}
-        {t.can.alter && <><MenuGroup text="" /><MenuItem danger text="刪除表格" onClick={() => { closeMenu(); setChanging({ table: t, drop: true }) }} /></>}
+        {t.can.alter && <>
+          <MenuGroup text="很少用、不要了" />
+          <MenuItem text="收進封存區" hint="只能看，隨時可以拿回來" onClick={() => act(api.decideIdle(t.name, 'archive'))} />
+          <MenuItem text={t.kept ? '✓ 一直留著' : '一直留著'} hint="很久沒人用也不會自動封存" onClick={() => act(api.decideIdle(t.name, t.kept ? 'free' : 'keep'))} />
+          <MenuItem danger text="刪除表格" onClick={() => { closeMenu(); setChanging({ table: t, drop: true }) }} />
+        </>}
       </Popover>
     )
   }
@@ -106,6 +114,14 @@ export function SideTables({ contents, current, onOpen, onMoved, reload }: { /**
           </section>
         )
       })}
+      {archived.length > 0 && (
+        <section className="side-group" aria-label="封存區">
+          <div className="side-group-head"><button className="side-fold" aria-expanded={shelf} title="很久沒有人用的表。只能看，隨時可以拿回來" onClick={() => setShelf(!shelf)}><i aria-hidden /><span className="ellipsis">封存區</span>{!shelf && <small>{archived.length}</small>}</button></div>
+          <ul className="side-tables">{(shelf ? archived : archived.filter((t) => t.name === current)).map((t) => (
+            <li key={t.name} className="side-table"><button className="ellipsis" title={t.name} aria-current={t.name === current ? 'page' : undefined} onClick={() => onOpen(t)}>{t.name}</button></li>
+          ))}</ul>
+        </section>
+      )}
       {error && <p className="error" role="alert">{error}</p>}
       {changing && !changing.drop && <RenameTableDialog table={changing.table} onClose={() => setChanging(null)}
         onDone={async (name) => { const here = changing.table.name === current; await reload(); if (here) onMoved(name) }} />}

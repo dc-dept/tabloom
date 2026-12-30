@@ -2,6 +2,7 @@ import { withoutRefs } from '../shared/pictures.ts'
 import { BEFORE, clean, datesOf, goalText, isMoneyTile, noStars, spelled, usualTitle } from '../shared/report.ts'
 import { groupDigits, numberText } from '../shared/look.ts'
 import { emptyConfig, periodRange, type Clock, type Field, type Filter, type RowPage, type Table, type Tile, type View } from '../shared/types.ts'
+import { signsFor } from '../shared/sign.ts'
 import type { Catalog } from './catalog.ts'
 import type { Db } from './db.ts'
 import type { Line, Message } from './deliver.ts'
@@ -45,8 +46,12 @@ export async function reportDigest({ db, cat, email }: Target, id: string, optio
   }
   if (!lines.length) return null
   const note = view.config.note?.trim()
+  // 正在盤點、還沒定案的數字送出去之後收不回來，所以告示放在最前面。
+  const seen = new Set<string>()
+  const signs = tiles.flatMap((tile) => { const t = cat.tables.find((x) => x.name === tile.table); return t ? signsFor(t, cat.tables) : [] })
+    .filter((s) => !seen.has(s.table) && seen.add(s.table)).map((s): Line => ({ text: `注意：「${s.table}」${s.sign.text}` }))
   return {
-    title: view.name, lines: [...(note ? [{ note: note.length > 300 ? `${note.slice(0, 300)}⋯⋯` : note }] : []), ...lines],
+    title: view.name, lines: [...signs, ...(note ? [{ note: note.length > 300 ? `${note.slice(0, 300)}⋯⋯` : note }] : []), ...lines],
     link: { text: '打開整份報告', url: `${home}/${encodeURIComponent(table.name)}/${id}` },
   }
 }

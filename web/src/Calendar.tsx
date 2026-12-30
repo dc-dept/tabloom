@@ -1,3 +1,4 @@
+import { Editable } from './Editable.tsx'
 import { Hint, ViewTools } from './ui.tsx'
 import { useEffect, useRef, useState } from 'react'
 import type { CellValue, Field, Row, Sort, Table } from '../../shared/types.ts'
@@ -162,6 +163,7 @@ export function Calendar(props: LayoutProps) {
           <button onClick={() => { opening.current = false; setMonth(plusMonths(new Date(), 0)) }}>今天</button>
           {phone && table.can.insert && !by.readonly && <button onClick={() => props.onAdd({})}>＋ 新增</button>}
         </header>
+        <Editable {...props} kind="calendar" how="拖到別天改" opens="點一件改" drag={[by, end]} open={[table.fields.find((f) => f.name === table.labelField), ...props.fields]} now={{ by: by.name, end: end?.name, color: color?.name }} />
         {phone ? <div className="month-tools">{tools}</div> : <ViewTools inline={props.paper}><div className="chart-tools">{tools}</div></ViewTools>}
         {color?.options && color.options.length > 0 && color.options.length <= 8 && <div className="legend" aria-label="顏色的意思">{color.options.map((o) => <span key={o}><span className="dot" data-hue={optionHue(color, o)} /> {color.kind === 'person' ? personName(color, o) : o}</span>)}</div>}
         {Array.from({ length: count }, (_, i) => plusMonths(month, i)).map((m, i) => <Month key={`${by.name}/${dayKey(m)}`} {...props} {...drag} aim={aim} landed={landed} end={end} color={color} month={m} alone={count === 1} title={i > 0} opening={opening} onGo={(day) => { opening.current = false; setMonth(plusMonths(parseDay(day), 0)) }} />)}

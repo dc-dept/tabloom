@@ -112,6 +112,25 @@ test('金鑰只讀得到選好的表格，由資料庫的權限決定', async ()
   expect((await v1(token, 'GET', '/tables')).body.tables.map((t: Table) => t.name)).toEqual(['客戶'])
 })
 
+test('維護的人貼的告示，用金鑰查的 AI 與系統也收得到；沒有開放的表格不說出名稱', async () => {
+  const clock = { today: '2026-01-01', timeZone: 'Asia/Taipei' }
+  const until = new Intl.DateTimeFormat('sv-SE', { timeZone: clock.timeZone, dateStyle: 'short' }).format(new Date(Date.now() + 86_400_000))
+  const both = await newKey('訂單', '客戶'), alone = await newKey('訂單')
+  expect(await query(both, '訂單')).not.toHaveProperty('notices')
+  await ok('PUT', at('tables', '客戶', 'sign'), { text: '電話整理中', until, clock })
+  // 帶過來的內容也受影響，所以一起說。
+  expect((await query(both, '訂單')).notices).toEqual([{ table: '客戶', text: '電話整理中', until }])
+  await ok('PUT', at('tables', '訂單', 'sign'), { text: '還沒定案', until, instead: '薪資', clock })
+  const said = await query(alone, '訂單', { groupBy: { field: '狀態' } })
+  expect(Object.keys(said).slice(0, 2)).toEqual(['summary', 'notices'])
+  expect(said.notices).toEqual([{ table: '訂單', text: '還沒定案', until }])
+  expect((await v1(both, 'GET', '/tables/訂單/rows/1')).body.notices).toHaveLength(2)
+  expect((await v1(alone, 'GET', '/tables')).body.tables[0].notices).toEqual([{ table: '訂單', text: '還沒定案', until }])
+  const { body } = await call('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'query_table', arguments: { table: '訂單' } } }, { authorization: `Bearer ${alone}`, accept: 'application/json, text/event-stream' })
+  expect(JSON.stringify(body)).toContain('還沒定案')
+  expect(JSON.stringify(body)).not.toMatch(/薪資|owner@/)
+})
+
 test('查詢的條件、合計與分頁', async () => {
   const token = await newKey('訂單', '客戶')
   const all = await query(token, '訂單')

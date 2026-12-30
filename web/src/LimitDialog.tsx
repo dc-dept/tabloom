@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { canMask, maskText } from '../../shared/mask.ts'
-import { formulaDepends, isBorrowed, opNeedsValue, type ColumnLimit, type Field, type Member, type MemberLimit, type RowLimit, type Table } from '../../shared/types.ts'
+import { ownsTable, formulaDepends, isBorrowed, opNeedsValue, type ColumnLimit, type Field, type Member, type MemberLimit, type RowLimit, type Table } from '../../shared/types.ts'
 import { account, databaseApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { A_KEY, Filters } from './Filters.tsx'
@@ -135,8 +135,8 @@ export function LimitDialog({ database, member, tables, onDone, onClose }: {
           </select>
         </label>
         {saved && !saved.active && <p className="error" role="alert">這個限制已經在 tabloom 之外被移除，對方現在看得到全部。再按一次「儲存」就會恢復。</p>}
-        {table && !table.can.alter && <p className="error">這張表不是用你的資料庫帳號建立的，不能設定。請資料庫管理者處理。</p>}
-        {table && table.can.alter && (
+        {table && !ownsTable(table) && <p className="error">這張表不是用你的資料庫帳號建立的，不能設定。請資料庫管理者處理。</p>}
+        {table && ownsTable(table) && (
           <>
             <label className="toggle"><input type="checkbox" checked={!!limit.hidden} onChange={(e) => setDraft(e.target.checked ? HIDDEN : saved?.hidden ? NONE : null)} />完全不給看這張表</label>
             {limit.hidden ? <Hint className="notice" role="status">對方不會看到「{name}」，其他表格裡連到它的欄位也不會出現。</Hint> : <>
@@ -148,7 +148,7 @@ export function LimitDialog({ database, member, tables, onDone, onClose }: {
         {save.error && <p className="error" role="alert">{save.error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
-          <button className="primary" disabled={save.busy || !table?.can.alter || !isComplete(limit) || (!draft && saved?.active !== false)}>{save.busy ? '儲存中…' : '儲存'}</button>
+          <button className="primary" disabled={save.busy || !table || !ownsTable(table) || !isComplete(limit) || (!draft && saved?.active !== false)}>{save.busy ? '儲存中…' : '儲存'}</button>
         </div>
       </form>
     </Dialog>

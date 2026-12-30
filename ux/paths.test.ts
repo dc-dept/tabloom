@@ -1,3 +1,4 @@
+import './part.ts'
 import { DOUBTS } from './doubts.ts'
 import { readFile } from 'node:fs/promises'
 import type { Browser, Page } from 'playwright-core'
@@ -15,6 +16,14 @@ import { line, xlsx } from './xlsx.ts'
 
 /** 每個任務的最短路徑：做得到，而且步數不超過上限。 */
 const PATHS: Record<string, (p: Person) => Promise<void>> = {
+  async 客戶改了要知道(p) {
+    await p.click(p.page.locator('.sidebar').getByText('客戶', { exact: true }))
+    await p.click(p.page.getByRole('button', { name: '訂閱', exact: true }))
+    await p.click('別人改了就通知我')
+    const mail = p.page.getByLabel('「客戶」要不要寄信')
+    await mail.selectOption({ label: '也寄信，一小時最多一封' }); p.steps++
+    await p.page.waitForFunction(() => !document.querySelector<HTMLSelectElement>('dialog .watch select')?.disabled)
+  },
   async 整理左邊的清單(p) {
     const more = (name: string) => p.page.locator('.sidebar').getByRole('button', { name: `「${name}」的選項` })
     await p.click(more('專案')); await p.click('＋ 新的一組'); await p.type('案子'); await p.press('Enter')
@@ -903,8 +912,8 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 一起維護(p) {
     await p.click('邀請同事、設定權限')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-invite.png` })
-    // 要用到資料庫帳號的選項收在進階設定裡，選單只有三個等級。
-    expect(await p.page.getByLabel(/^對方可以做什麼/).locator('option').count()).toBe(3)
+    // 要用到資料庫帳號的選項收在進階設定裡，選單只有兩個等級。
+    expect(await p.page.getByLabel(/^對方可以做什麼/).locator('option').count()).toBe(2)
     await p.type('che@example.com')
     await p.choose('對方可以做什麼', 'edit')
     await p.click('邀請')
@@ -919,15 +928,17 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 讓他自己建(p) {
     await p.click('邀請同事、設定權限')
-    await p.choose(p.page.getByLabel('che@example.com 的權限'), 'create')
-    await p.page.getByText('已把 che@example.com 改成「可以改，也能建立新表」').waitFor()
+    await p.choose(p.page.getByLabel('che@example.com 的權限'), 'edit')
+    await p.page.getByText('已把 che@example.com 改成「可以改」').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-create.png` })
   },
-  async 貼上沒地方放(p) {
-    await p.click('＋ 加資料'); await p.click('貼上資料'); await p.press('Control+v')
-    await p.page.getByText('你不能自己建立').waitFor()
-    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-stuck.png` })
-    p.answer = await p.page.locator('.paste .notice').innerText()
+  async 同事貼上成新表(p) {
+    await p.click('＋ 新增表格'); await p.click('貼上資料'); await p.press('Control+v')
+    await p.page.getByText('這個資料庫的同事都看得到新表').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-colleague.png` })
+    await p.click(p.page.getByLabel('新表的名稱')); await p.type('社團')
+    await p.click('建立並放入 3 筆')
+    await p.page.getByText('已建立「社團」').waitFor()
   },
   async 只看業務部(p) {
     await p.click('邀請同事、設定權限')
@@ -1375,9 +1386,18 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 看得出是最新的(p) {
     await p.click('讓大家看得出內容是最新的')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-check.png` })
-    await p.click('開始定期確認')
+    await p.click('儲存')
     await p.page.getByText(/^✓ .+ 確認過$/).waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-check2.png` })
+  },
+  async 盤點中先別引用(p) {
+    await p.click(p.page.locator('.sidebar').getByText('客戶', { exact: true }))
+    await p.click('更多 ⋯'); await p.click('在表上貼告示')
+    await p.type('電話核對中，先別使用')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-sign.png` })
+    await p.click('貼上告示')
+    await p.page.getByRole('status', { name: '「客戶」的告示' }).getByText('電話核對中，先別使用').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-sign2.png` })
   },
   async 請大家確認(p) {
     await p.click(p.page.locator('.sidebar').getByText('同仁名冊', { exact: true }))
@@ -7524,6 +7544,42 @@ test('修改要先經過同意：設定、送出、同意、退回、一次處�
   } finally { await world.close() }
 })
 
+test('維護的人在首頁和表格選單看得到大概有多少人在用自己的資料', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser, { home: true })
+  let phone: Page | undefined
+  try {
+    page.setDefaultTimeout(5000)
+    const home = page.getByRole('region', { name: '首頁', exact: true })
+    await home.getByRole('region', { name: '表格', exact: true }).waitFor()
+    // 沒什麼人看時首頁不多一段。
+    expect(await home.getByRole('region', { name: '大家在用你的資料' }).count()).toBe(0)
+    await world.pool.query(`
+      insert into tabloom.users (email, password_hash) select 'peer' || i || '@example.com', 'x' from generate_series(1, 24) i;
+      insert into tabloom.members (database_id, user_id, access) select d.id, u.id, 'view' from tabloom.databases d, tabloom.users u where u.email like 'peer%';
+      insert into tabloom.groups (name) values ('業務部'), ('資訊部');
+      insert into tabloom.group_members select g.id, u.id from tabloom.groups g join tabloom.users u on u.email like 'peer%' and (u.id % 2 = 0) = (g.name = '業務部');
+      insert into tabloom.prefs (database_id, user_id, key, value) select m.database_id, m.user_id, 'view:' || 'public."專案"'::regclass::oid, '{"view":null,"seen":[]}' from tabloom.members m where m.access = 'view'`)
+    await page.reload()
+    await home.getByRole('region', { name: '大家在用你的資料' }).getByRole('link', { name: /專案.*20 位以上，來自/ }).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-readers.png` })
+    await home.getByRole('button', { name: '看每一張表' }).click()
+    await page.getByRole('dialog').getByRole('link', { name: /客戶.*看的人還不多/ }).click()
+    await page.getByRole('heading', { name: '客戶' }).waitFor()
+    await page.getByRole('button', { name: '表格選項' }).click()
+    await page.getByRole('menuitem', { name: /大家在用你的資料/ }).or(page.getByRole('button', { name: /大家在用你的資料/ })).click()
+    await page.getByRole('dialog').getByRole('link', { name: /專案/ }).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-readers-dialog.png` })
+
+    phone = await world.open(browser, { like: page, home: true, phone: true })
+    await phone.getByRole('region', { name: '大家在用你的資料' }).scrollIntoViewIfNeeded()
+    if (process.env.SHOT) await phone.screenshot({ path: `${process.env.SHOT}-readers-phone.png` })
+  } finally {
+    for (const p of [page, phone]) await p?.context().close()
+    await world.close()
+  }
+})
+
 test('有人在等的事首頁看得到；手機上同意申請、送出修改、留言都不會被擠出畫面', { timeout: 60_000 }, async () => {
   const world = await newWorld()
   const shot = async (p: Page, name: string) => { if (process.env.SHOT) await p.screenshot({ path: `${process.env.SHOT}-${name}.png` }) }
@@ -7952,4 +8008,78 @@ test('選一格直接貼上連標題一起複製的：標題不會蓋掉那一�
     await first.getByText('東籬').waitFor()
     expect(await names()).toMatch(/^東籬、西窗、/)
   } finally { await page.context().close(); await world.close() }
+})
+
+test('告示：同事開著的表馬上看到，報告、問問看與印出來都有，手機放得下，拿掉就不見', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser, { today: true })
+  try {
+    page.setDefaultTimeout(5000)
+    const sign = page.getByRole('status', { name: '「客戶」的告示' })
+    await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    await page.locator('.grid').waitFor()
+    // 別人貼的：這一頁沒有重新整理也會出現。
+    const day = (n: number) => { const d = new Date(Date.now() + n * 86_400_000); return new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short' }).format(d) }
+    const clock = { today: day(0), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }
+    await world.call('PUT', '/tables/客戶/sign', { text: '這裡不再更新，請改看另一張表', until: day(3), instead: '專案', clock })
+    await sign.waitFor()
+    // 印出來仍然在，按鈕不印。
+    await page.emulateMedia({ media: 'print' })
+    expect([await sign.isVisible(), await sign.getByRole('button').first().isVisible()]).toEqual([true, false])
+    await page.emulateMedia({ media: 'screen' })
+    if (process.env.SHOT) { await page.setViewportSize({ width: 390, height: 800 }); await page.waitForTimeout(400); await page.screenshot({ path: `${process.env.SHOT}-sign-phone.png` }); await page.setViewportSize({ width: 1200, height: 760 }) }
+    await sign.getByRole('button', { name: '打開「專案」' }).click()
+    await page.getByRole('heading', { name: '專案', level: 1 }).waitFor()
+    // 專案的報告放了客戶的數字，所以也要說。
+    const { id } = await world.call('POST', '/tables/專案/views', { kind: 'overview', name: '月報', config: { ...emptyConfig(), tiles: [{ table: '客戶' }] } })
+    await page.goto(page.url().replace(/#.*/, (h) => `${h.split('/')[0]}/${encodeURIComponent('專案')}/${id}`)); await page.reload()
+    await sign.getByText('「客戶」：這裡不再更新').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-sign-report.png` })
+    await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    await sign.getByRole('button', { name: '修改或拿掉' }).click()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-sign-edit.png` })
+    await page.getByRole('button', { name: '現在就拿掉' }).click()
+    await sign.waitFor({ state: 'detached' })
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('刪除欄位前先看到誰在用，先通知同事；同事在提醒裡看得到，改名時也會說', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  const plain = { match: 'all', filters: [], sorts: [], hidden: [] }
+  const about = (await world.call('GET', '/tables')).tables.find((t: { name: string }) => t.name === '客戶').fields.map((f: { name: string }) => f.name) as string[]
+  expect(about).toContain('產業')
+  await world.call('POST', '/tables/客戶/views', { name: '零售業', config: { ...plain, filters: [{ field: '產業', op: 'is', value: '零售' }] } })
+  await world.call('POST', '/tables/客戶/views', { name: '各產業', kind: 'chart', config: { ...plain, by: '產業', chart: { shape: 'bar' } } })
+  await world.call('POST', '/keys', { name: '總機查詢', tables: ['客戶'] })
+  const mate = await world.open(browser, { as: 'edit' })
+  await mate.locator('.sidebar').getByText('客戶', { exact: true }).click(); await mate.locator('.grid').waitFor()
+  await expect.poll(async () => (await world.pool.query(`select count(*)::int as n from tabloom.prefs where key like 'view:%'`)).rows[0].n).toBeGreaterThan(0)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    const shot = async (n: string, p = page) => { if (process.env.SHOT) await p.screenshot({ path: `${process.env.SHOT}-${n}.png` }) }
+    await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    const menu = async (name: string, item: string) => { await page.locator('.grid').getByRole('button', { name: new RegExp(`^${name}`) }).first().click(); await page.getByRole('menuitem', { name: item }).or(page.getByRole('button', { name: item })).first().click() }
+    await menu('產業', '刪除這一欄')
+    const box = page.locator('dialog'), used = box.getByRole('group', { name: '誰在用這一欄' })
+    await used.getByText('零售業').waitFor(); await used.getByText('各產業').waitFor(); await used.getByText('總機查詢').waitFor(); await shot('used')
+    await box.getByRole('button', { name: '先通知他們' }).click()
+    await box.getByLabel(/哪一天改/).fill('2027-01-09'); await box.getByLabel(/想說的話/).fill('以後看「規模」'); await shot('tell')
+    await box.getByRole('button', { name: /^通知同事/ }).click()
+    await box.getByText(/通知過同事/).waitFor(); await shot('told')
+    await box.getByRole('button', { name: '取消' }).click()
+    expect((await world.call('GET', '/tables')).tables.find((t: { name: string }) => t.name === '客戶').fields.map((f: { name: string }) => f.name)).toContain('產業')
+
+    await mate.reload()
+    const told = mate.locator('.reminders').getByText('「客戶」的「產業」1/9 要刪除：以後看「規模」')
+    await told.waitFor(); await shot('mate', mate)
+    await told.click(); await told.waitFor({ state: 'detached' })
+
+    await menu('產業', '名稱、類型')
+    await box.getByLabel('名稱').first().fill('行業別')
+    await box.getByRole('region', { name: '會影響誰' }).getByText('總機查詢').waitFor(); await shot('rename')
+  } finally { await mate.context().close(); await page.context().close(); await world.close() }
 })

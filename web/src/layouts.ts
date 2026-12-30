@@ -3,7 +3,7 @@ import { Across } from './Across.tsx'
 import { Calendar } from './Calendar.tsx'
 import { Chart } from './Chart.tsx'
 import { Gallery } from './Gallery.tsx'
-import { Kanban } from './Kanban.tsx'
+import { Board } from './LaneBoard.tsx'
 import type { Layout } from './layout.ts'
 import { Overview } from './Overview.tsx'
 import { Timeline } from './Timeline.tsx'
@@ -17,8 +17,8 @@ export const LAYOUTS: Partial<Record<ViewKind, Layout>> = {
   overview: { label: '報告', hint: '數字、圖和清單放在同一頁', kinds: [], by: '', free: '', page: true, component: Overview },
   across: { label: '跨表畫面', hint: '把連在一起的好幾張表合成一個畫面', kinds: [], by: '', free: '', page: true, drafts: true, component: Across },
   kanban: {
-    label: '看板', hint: '依狀態分成幾欄，拖曳卡片就改狀態', kinds: ['select'], by: '照什麼分欄',
-    starter: { name: '狀態', kind: 'select', options: ['待處理', '進行中', '已完成'] }, component: Kanban,
+    label: '看板', hint: '依狀態分成幾欄，拖曳卡片就改狀態；也能再依負責人分排', kinds: ['select'], by: '照什麼分欄',
+    starter: { name: '狀態', kind: 'select', options: ['待處理', '進行中', '已完成'] }, component: Board,
   },
   calendar: {
     label: '日曆', hint: '放在月曆上，拖曳就能改日期', kinds: ['date', 'datetime'], by: '依哪個日期欄位排列',
