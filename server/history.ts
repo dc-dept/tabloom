@@ -511,6 +511,31 @@ export class RowHistory {
     return (await this.between(target, cat, table, { database, user: '' }, some!)).spans
   }
 
+  /** 一張表（或其中一筆）在這段時間的變化，只包含讀取者看得到的；沒有變是 null。not 是不算這個人自己改的。 */
+  async changes(target: Db, cat: Catalog, table: Table, owner: Owner, span: { from: string; to: string; row?: string; /** 那一筆已經刪除，現在同一個編號的是別筆。 */ gone?: boolean }, not?: string): Promise<WeekTable | null> {
+    const none: WeekTable = { table: table.name, added: 0, names: [], changed: 0, fields: [], edits: [], removed: 0, people: [] }
+    const got = await this.between(target, cat, table, owner, span).catch((e) => { if (e instanceof UserError) return null; throw e })
+    if (!got) return { ...none, tooMany: true }
+    if (span.gone) return seesAll(table) && got.removals.some((r) => r.by !== not) ? { ...none, removed: 1 } : null
+    const spans = not === undefined ? got.spans : got.spans.map((s) => ({ ...s, came: s.came?.by === not ? undefined : s.came, edits: s.edits.filter((e) => e.by !== not) }))
+    // 只看一筆時，救回來之後又改了什麼比較要緊。
+    const arrived = (s: Span) => !!s.came && !(span.row !== undefined && net(s.edits).length)
+    const added = spans.filter(arrived)
+    const changes = spans.filter((s) => !arrived(s)).map((s) => ({ row: s.row, cells: net(s.edits) })).filter((c) => c.cells.length)
+    const cells = new Set(changes.flatMap((c) => c.cells.map((e) => JSON.stringify([c.row, e.field]))))
+    const people = new Set([...added.map((s) => s.came!.by), ...spans.flatMap((s) => s.edits.flatMap((e) => (cells.has(JSON.stringify([s.row, e.field])) ? e.by : [])))])
+    // 刪除了幾筆，只有看得到整張表的人才知道。
+    const removed = seesAll(table) ? got.removals.filter((r) => !r.again && r.by !== not).length : 0
+    if (!added.length && !changes.length && !removed) return null
+    const fields = new Map<string, number>()
+    for (const c of changes) for (const e of c.cells) fields.set(e.field, (fields.get(e.field) ?? 0) + 1)
+    const shown = changes.slice(0, WEEK_ROWS), news = added.slice(0, FEW)
+    const named = new Map((await getRows(target, cat, table, [...shown, ...news].map((s) => s.row))).map((r) => [r.id, nameOf(table, r)]))
+    return { ...none, added: added.length, names: news.map(({ row }) => ({ row, name: named.get(row) ?? null })), changed: changes.length, removed, people: [...people],
+      fields: [...fields].map(([field, rows]) => ({ field, rows })).sort((a, b) => b.rows - a.rows),
+      edits: shown.flatMap((c) => c.cells.map(({ field, before, after, labels, at, by }) => ({ row: c.row, name: named.get(c.row) ?? null, field, before, after, labels, at, by }))) }
+  }
+
   /** 這段時間裡，能修改的表格各有什麼變化。 */
   async week(target: Db, cat: Catalog, owner: Owner, { from, to }: { from: string; to: string }): Promise<WeekTable[]> {
     const { rows } = await this.#db.query<{ oid: string }>('select distinct table_oid::text as oid from tabloom.history where database_id = $1 and table_oid > 0 and at >= $2 and at < $3', [owner.database, from, to])
@@ -518,23 +543,8 @@ export class RowHistory {
     const out: WeekTable[] = []
     if (touched.size) for (const table of cat.tables) {
       if (!table.can.update || !table.primaryKey || !touched.has(await tableOid(target, cat, table))) continue
-      const none: WeekTable = { table: table.name, added: 0, names: [], changed: 0, fields: [], edits: [], removed: 0, people: [] }
-      const got = await this.between(target, cat, table, owner, { from, to }).catch((e) => { if (e instanceof UserError) return null; throw e })
-      if (!got) { out.push({ ...none, tooMany: true }); continue }
-      const added = got.spans.filter((s) => s.came)
-      const changes = got.spans.filter((s) => !s.came).map((s) => ({ row: s.row, cells: net(s.edits) })).filter((c) => c.cells.length)
-      const cells = new Set(changes.flatMap((c) => c.cells.map((e) => JSON.stringify([c.row, e.field]))))
-      const people = new Set([...added.map((s) => s.came!.by), ...got.spans.flatMap((s) => s.edits.flatMap((e) => (cells.has(JSON.stringify([s.row, e.field])) ? e.by : [])))])
-      // 刪除了幾筆，只有看得到整張表的人才知道。
-      const removed = seesAll(table) ? got.removals.filter((r) => !r.again).length : 0
-      if (!added.length && !changes.length && !removed) continue
-      const fields = new Map<string, number>()
-      for (const c of changes) for (const e of c.cells) fields.set(e.field, (fields.get(e.field) ?? 0) + 1)
-      const shown = changes.slice(0, WEEK_ROWS), news = added.slice(0, FEW)
-      const named = new Map((await getRows(target, cat, table, [...shown, ...news].map((s) => s.row))).map((r) => [r.id, nameOf(table, r)]))
-      out.push({ ...none, added: added.length, names: news.map(({ row }) => ({ row, name: named.get(row) ?? null })), changed: changes.length, removed, people: [...people],
-        fields: [...fields].map(([field, rows]) => ({ field, rows })).sort((a, b) => b.rows - a.rows),
-        edits: shown.flatMap((c) => c.cells.map(({ field, before, after, labels, at, by }) => ({ row: c.row, name: named.get(c.row) ?? null, field, before, after, labels, at, by }))) })
+      const found = await this.changes(target, cat, table, owner, { from, to })
+      if (found) out.push(found)
     }
     return out
   }

@@ -1,11 +1,14 @@
-import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type Deleted, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
+import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type Deleted, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind, NEVER } from '../shared/types.ts'
 import { keepUnseenAcross, renameFieldIn, renameTableIn, seenAcross, type AcrossConfig } from '../shared/across.ts'
 import { mergeRules, renameAnswers, renameRules, withRules } from '../shared/formRules.ts'
+import type { Sign, SignInput } from '../shared/sign.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
 import { readGates, renameGated } from './gates.ts'
 import { outdate } from './past.ts'
+import { USES, type TableUse } from './idle.ts'
 import type { MaskReader } from './masks.ts'
+import { followPlans, planKept } from './plans.ts'
 
 /** 從範本建立的表都這樣開頭，沒有另外分組時自動收在一起。 */
 const SAMPLE_PREFIX = '範本-', SAMPLE_GROUP = '範本'
@@ -319,6 +322,8 @@ export class Meta {
     if (at) {
       await this.#db.query(`update tabloom.${at} set limits = (limits - $3) ${kept ? '|| jsonb_build_object($3::text, $4::jsonb)' : ''} where database_id = $1 and id = $2`,
         [this.#database, idOf(user), table, ...(kept ? [limit] : [])])
+      // 群組裡的人建立的表也能限制整個群組看；限制之後改由管理者負責，他才不會看得比別人多。
+      if (kept && at === 'shares') await this.#db.query('delete from tabloom.managers x using tabloom.members m where x.database_id = $1 and x.table_name = $3 and m.database_id = $1 and m.user_id = x.user_id and m.share_id = $2', [this.#database, idOf(user), table])
       return
     }
     await this.#db.query('delete from tabloom.limits where database_id = $1 and user_id = $2 and table_name = $3', [this.#database, user, table])
@@ -334,6 +339,27 @@ export class Meta {
          left join tabloom.users b on b.id = c.by_id
         where c.database_id = $1`, [this.#database, this.#user])
     return rows
+  }
+
+  /** 還沒到期的告示。 */
+  async signs() {
+    const { rows } = await this.#db.query<{ table: string; instead: string | null } & Omit<Sign, 'instead'>>(
+      `select s.table_name as table, s.text, s.until::text, to_json(s.ends) #>> '{}' as ends, s.instead, to_json(s.at) #>> '{}' as at, u.email as by
+         from tabloom.signs s left join tabloom.users u on u.id = s.user_id where s.database_id = $1 and s.ends > now()`, [this.#database])
+    return rows
+  }
+
+  /** 貼到那一天結束，照貼的人的時區算。 */
+  async saveSign(table: string, { text, until, instead }: SignInput, timeZone: string) {
+    await this.#db.query(
+      `insert into tabloom.signs (database_id, table_name, text, until, ends, instead, user_id)
+       values ($1, $2, $3, $4::date, ($4::date + 1)::timestamp at time zone $5, $6, $7)
+       on conflict (database_id, table_name) do update set text = excluded.text, until = excluded.until, ends = excluded.ends, instead = excluded.instead, user_id = excluded.user_id, at = now()`,
+      [this.#database, table, text, until, timeZone, instead ?? null, this.#user])
+  }
+
+  async removeSign(table: string) {
+    await this.#db.query('delete from tabloom.signs where database_id = $1 and table_name = $2', [this.#database, table])
   }
 
   async asks() {
@@ -357,16 +383,12 @@ export class Meta {
   async saveCheck(table: string, every: number, who: string, seen = true) {
     await this.#db.query(
       `insert into tabloom.checks (database_id, table_name, every, user_id, at, by_id)
-       values ($1, $2, $3, $4, case when $4::bigint = $5::bigint then now() end, case when $4::bigint = $5::bigint and $6 then $5::bigint end)
-       on conflict (database_id, table_name) do update set every = excluded.every, user_id = excluded.user_id`, [this.#database, table, every, who, this.#user, seen])
+       values ($1, $2, $3, $4, case when $4::bigint = $5::bigint and $3 < ${NEVER} then now() end, case when $4::bigint = $5::bigint and $3 < ${NEVER} and $6 then $5::bigint end)
+       on conflict (database_id, table_name) do update set every = excluded.every, user_id = excluded.user_id, at = coalesce(checks.at, excluded.at), by_id = case when checks.at is null then excluded.by_id else checks.by_id end`, [this.#database, table, every, who, this.#user, seen])
   }
 
   async confirm(table: string) {
     return !!(await this.#db.query('update tabloom.checks set at = now(), by_id = $3 where database_id = $1 and table_name = $2', [this.#database, table, this.#user])).rowCount
-  }
-
-  async removeCheck(table: string) {
-    await this.#db.query('delete from tabloom.checks where database_id = $1 and table_name = $2', [this.#database, table])
   }
 
   async views(table?: string) {
@@ -407,6 +429,12 @@ export class Meta {
     }
   }
 
+  /** 沒人用、已經封存，或說好一直留著的表。 */
+  async uses() {
+    const { rows } = await this.#db.query<TableUse>(`${USES} where t.database_id = $1 and (t.keep or t.asked_at is not null or t.archived_at is not null)`, [this.#database])
+    return new Map(rows.map((r) => [r.name, { ...r, mine: r.keeper === String(this.#user) }]))
+  }
+
   /** 左側清單的分組。只給看得到的表，所以整組都看不到的人不會知道有這一組。 */
   async groups(tables: Pick<Table, 'name'>[]): Promise<Record<string, string>> {
     const { rows } = await this.#db.query<{ table: string; name: string | null }>('select table_name as table, name from tabloom.table_groups where database_id = $1', [this.#database])
@@ -423,10 +451,11 @@ export class Meta {
   }
 
   async forgetTable(table: string) {
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'table_groups']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'plans', 'table_groups', 'signs', 'table_use']) {
       await this.#db.query(`delete from tabloom.${t} where database_id = $1 and table_name = $2`, [this.#database, table])
     }
     for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = limits - $2 where database_id = $1 and limits ? $2`, [this.#database, table])
+    await this.#db.query('update tabloom.signs set instead = null where database_id = $1 and instead = $2', [this.#database, table])
     await this.#eachTile((t) => (t.table === table ? null : t))
     await this.#eachAutomation((_, c) => (c.create?.table === table ? `「${table}」已經刪除` : c))
     await this.#eachAcross((c) => renameTableIn(c, table, null))
@@ -434,10 +463,11 @@ export class Meta {
 
   async renameTable(from: string, to: string) {
     await this.forgetTable(to)
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'table_groups']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'plans', 'table_groups', 'signs', 'table_use']) {
       await this.#db.query(`update tabloom.${t} set table_name = $3 where database_id = $1 and table_name = $2`, [this.#database, from, to])
     }
     for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = (limits - $2) || jsonb_build_object($3::text, limits -> $2) where database_id = $1 and limits ? $2`, [this.#database, from, to])
+    await this.#db.query('update tabloom.signs set instead = $3 where database_id = $1 and instead = $2', [this.#database, from, to])
     await this.#eachTile((t) => (t.table === from ? { ...t, table: to } : t))
     await this.#eachAutomation((_, c) => (c.create?.table === from ? { ...c, create: { ...c.create, table: to } } : c))
     await this.#eachAcross((c) => renameTableIn(c, from, to))
@@ -446,6 +476,7 @@ export class Meta {
   /** 欄位改名（to 有值）或刪除（to 為 null）後，同步更新檢視裡的引用。 */
   async rewriteViews(table: string, from: string, to: string | null) {
     await renameGated(this.#db, this.#database, table, from, to)
+    await followPlans(this.#db, this.#database, table, from, to)
     await this.#db.query(to === null ? 'delete from tabloom.asks where database_id = $1 and table_name = $2 and field_name = $3 and $4::text is null'
       : 'update tabloom.asks set field_name = $4 where database_id = $1 and table_name = $2 and field_name = $3', [this.#database, table, from, to])
     const swap = <T extends { field: string; than?: { field: string } }>(items: T[]) =>
@@ -522,6 +553,7 @@ export class Meta {
 
   /** 換了類型之後，舊的篩選條件、顯示方式與上色多半不再適用，直接移除。 */
   async dropFilters(table: string, field: string) {
+    await planKept(this.#db, this.#database, table, field)
     await this.#eachAcrossFilter(table, field, (filters, name) => filters.filter((f) => !uses(f, (x) => x === name)))
     await this.#eachView(table, (c) => ({
       ...withFilters(c, c.filters.filter((f) => !uses(f, (x) => x === field))),
@@ -533,6 +565,7 @@ export class Meta {
 
   /** 文字改成連結之後，名稱的比對仍然適用，只移除連結沒有的條件。 */
   async keepLinkFilters(table: string, field: string, kind: 'link' | 'links' | 'text') {
+    await planKept(this.#db, this.#database, table, field)
     await this.#eachAcrossFilter(table, field, (filters, name) => filters.filter((f) => f.field !== name || OPS[kind].includes(f.op)))
     await this.#eachView(table, (c) => withFilters(c, c.filters.filter((f) => f.field !== field || OPS[kind].includes(f.op))))
   }

@@ -44,6 +44,7 @@ update tabloom.prefs p set key = (select 'new ' || split_part(p.key, ':', 1) || 
 update tabloom.prefs set key = substr(key, 5) where $here and key like 'new %';
 update tabloom.prefs p set value = coalesce((select jsonb_object_agg(n.oid::text, v.value) from jsonb_each(p.value) v join was w on w.oid::text = v.key join now n using (name)), '{}') where $here and key = 'diagram';
 update tabloom.managers m set table_oid = coalesce((select n.oid from was w join now n using (name) where w.oid = m.table_oid), 0) where $here;
+update tabloom.table_use t set table_oid = coalesce((select n.oid from was w join now n using (name) where w.oid = t.table_oid), 0) where $here;
 update tabloom.trash set table_oid = 0 where $here;
 update tabloom.key_changes c set table_oid = coalesce((select n.oid from was w join now n using (name) where w.oid = c.table_oid), 0) where $here;
 update tabloom.member_keys k set tables = array(select n.oid from was w join now n using (name) where w.oid = any(k.tables)) where $here;

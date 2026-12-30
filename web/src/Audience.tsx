@@ -4,7 +4,7 @@ import type { Member } from '../../shared/types.ts'
 import { account } from './api.ts'
 import { asMember } from './Sharing.tsx'
 
-const CAN = { view: '只能看', edit: '可以改', create: '可以改' }
+const CAN = { view: '只能看', edit: '可以改' }
 
 /** 建立新表時先看到有哪些人看得到，不想給誰看就取消勾選；第一筆資料寫入前就已經藏好。 */
 export function Audience({ db, manager, hidden, onChange }: {

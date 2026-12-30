@@ -68,7 +68,7 @@ beforeAll(async () => {
   app = created.app
   for (const who of ['cowner', 'cview', 'cedit', 'cmake']) cookie[who] = `tabloom_session=${(await created.auth.acceptInvite(await created.auth.invite(`${who}@example.com`, who === 'cowner'), 'correct horse battery')).token}`
   db = (await ok('POST', '/api/databases', target)).id
-  for (const [who, access] of [['cview', 'view'], ['cedit', 'edit'], ['cmake', 'create']] as const) await ok('POST', url('members'), { email: `${who}@example.com`, access })
+  for (const [who, access] of [['cview', 'view'], ['cedit', 'edit'], ['cmake', 'edit']] as const) await ok('POST', url('members'), { email: `${who}@example.com`, access })
   for (const m of (await ok('GET', url('members'))).members) ids[m.email.split('@')[0]] = m.userId
   await ok('POST', url('tables'), { name: '員工', fields: [{ name: '名稱', kind: 'text' }, { name: '部門', kind: 'select', options: ['業務', '研發'] }, { name: '手機', kind: 'text' }, { name: '薪資', kind: 'number' }, { name: '評語', kind: 'longtext' }] })
   await ok('PUT', url('tables', '員工', 'formulas'), { name: '年薪', formula: { first: '薪資', steps: [{ op: '*', number: '12' }] } })
