@@ -149,6 +149,18 @@ curl https://tabloom.example.com/api/v1/tables -H "Authorization: Bearer $KEY"
 
 欄位名稱看不出意思時，在 tabloom 寫上說明，AI 就不會猜錯。
 
+## 從其他系統送意見進來
+
+系統管理員在「大家的意見」的「從外面送進來」建立金鑰。這把金鑰只能送意見，以及查自己送的那幾則，看不到任何資料，每小時最多 60 則。`shots` 是截圖的 base64，最多 3 張，每張 2 MB；`from` 是提的人。`shots` 與 `from` 都可以不寫。
+
+```sh
+curl https://tabloom.example.com/api/v1/feedback -H "Authorization: Bearer $KEY" -H 'content-type: application/json' \
+  -d '{"text": "找不到下載的按鈕", "from": "小林"}'          # 回傳 {"id": "12", "state": "new"}
+curl https://tabloom.example.com/api/v1/feedback/12 -H "Authorization: Bearer $KEY"
+```
+
+`state` 是 `new`（收到了）、`planned`（會改）、`done`（改好了）或 `declined`（這次不改），`reply` 是管理員的回覆。放在公司的應用程式平台時不用金鑰，平台上的程式帶著使用者的身分呼叫就好，意見算那個人提的。
+
 ## 通知其他系統（webhook）
 
 在表格的「更多 ⋯」選「自動通知、自動新增」，管理者可以勾「通知其他系統」：某一筆變成符合條件時，把選好的欄位用 `POST` 送到對方的網址。

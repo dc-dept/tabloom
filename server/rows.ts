@@ -2,7 +2,7 @@ import pg from 'pg'
 import { CODE_NAME, csvLine } from '../shared/csv.ts'
 import { FILE_REF, FILES_VALUE } from '../shared/files.ts'
 import { PICTURE_VALUE } from '../shared/pictures.ts'
-import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, annualMonth, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Formula, type Filter, type Group, type GroupPath, type Numbering, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals, type LinkCounts } from '../shared/types.ts'
+import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, annualMonth, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Attached, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Formula, type Filter, type Group, type GroupPath, type Numbering, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals, type LinkCounts } from '../shared/types.ts'
 import { groupBy } from '../shared/spread.ts'
 import { formulaSql } from './formulaSql.ts'
 import type { Catalog } from './catalog.ts'
@@ -52,6 +52,14 @@ const linkNames = (cat: Catalog, table: Table, f: Field, row: string, separator:
 export const linksTo = (cat: Catalog, source: Table, link: Field, alias: string, id: string) => (link.via
   ? `${alias}.${quote(source.primaryKey!)} in (select j.${quote(link.via.from)} from ${cat.ref(link.via.table)} j where j.${quote(link.via.to)} = ${id})`
   : `${alias}.${quote(link.name)} = ${id}`)
+
+/** 和 linksTo 一樣，但 ids 是好幾筆的編號（文字的陣列）。 */
+export const linkedToAny = (cat: Catalog, source: Table, link: Field, alias: string, ids: string) => {
+  const target = cat.table(link.linkTable!), list = `any(${ids}::text[]::${cat.field(target, target.primaryKey!).pgType}[])`
+  return link.via
+    ? `${alias}.${quote(source.primaryKey!)} in (select j.${quote(link.via.from)} from ${cat.ref(link.via.table)} j where j.${quote(link.via.to)} = ${list})`
+    : `${alias}.${quote(link.name)} = ${list}`
+}
 
 /** 只算某一種、某一段時間時的條件；每次查詢都照那個時區的今天重算。 */
 function rollupWhere(cat: Catalog, source: Table, { during, only }: Rollup, as = 'k'): string[] {
@@ -1069,15 +1077,46 @@ export async function linkCounts(db: Db, cat: Catalog, table: Table, ids: string
 }
 
 /** 其中哪些有別的表格的資料連到；攤開的欄位是這一筆自己的內容，不算。 */
-export async function linkedFrom(db: Db, cat: Catalog, table: Table, ids: string[]): Promise<Set<string>> {
+export async function linkedFrom(db: Db, cat: Catalog, table: Table, ids: string[], /** 這張表的不算。 */ except?: Table): Promise<Set<string>> {
   const linked = new Set<string>()
   if (ids.length) for (const { table: source, field } of cat.incomingLinks(table.name)) {
-    if (source.name === table.name || cat.cellsIn(source.name).some((c) => c.table === table && c.cell.link === field.name)) continue
+    if (source === table || source === except || cat.cellsIn(source.name).some((c) => c.table === table && c.cell.link === field.name)) continue
     const [from, column] = field.via ? [cat.ref(field.via.table), quote(field.via.to)] : [cat.ref(source), quote(field.name)]
     const { rows } = await db.query<{ id: string }>(`select distinct l.${column}::text as id from ${from} l where l.${column} = any($1::text[]::${cat.field(table, table.primaryKey!).pgType}[])`, [ids])
     for (const r of rows) linked.add(r.id)
   }
   return linked
+}
+
+/** 刪除之前最多列出幾筆的內容；其餘的只給編號。 */
+const LISTED = 50
+
+/** 要刪的這幾筆，有哪些別的資料連著。只列得出讀的人看得到的；攤開的欄位是這一筆自己的內容，不算。 */
+export async function attachedTo(db: Db, cat: Catalog, table: Table, ids: string[], most: number): Promise<Attached[]> {
+  const links = cat.incomingLinks(table.name).filter(({ table: source, field }) => source.primaryKey && !field.lookup && !cat.cellsIn(source.name).some((c) => c.table === table && c.cell.link === field.name))
+  const found: Attached[] = []
+  for (const source of new Set(links.map((l) => l.table))) {
+    const mine = links.filter((l) => l.table === source).map((l) => l.field), pk = `l.${quote(source.primaryKey!)}`
+    const where = `(${mine.map((f) => linkedToAny(cat, source, f, 'l', '$1')).join(' or ')})${source === table ? ` and not ${pk}::text = any($1)` : ''}`
+    // 名稱就是連到這裡的那一欄，或沒有名稱時，靠其他內容才認得出是哪一筆。
+    const labeled = source.labelField && source.labelField !== source.primaryKey && !mine.some((f) => f.name === source.labelField)
+    const about = source.fields.filter((f) => !mine.includes(f) && !f.primaryKey && f.name !== source.labelField && !isBorrowed(f) && ['text', 'select', 'date', 'number', 'person'].includes(f.kind)).slice(0, labeled ? 2 : 3)
+    const { rows } = await db.query<{ id: string; label: string | null; total: string } & Record<string, string | null>>(
+      `select ${pk}::text as id, ${labeled ? labelOf(source, 'l') : 'null'} as label, count(*) over () as total${about.map((f, i) => `, ${valueExpr(cat, source, f, 'l')}::text as v${i}`).join('')}
+         from ${cat.ref(source)} l where ${where} order by ${pk} desc limit ${LISTED}`, [ids])
+    if (!rows.length) continue
+    const total = Number(rows[0]!.total)
+    const all = total > rows.length ? (await db.query<{ id: string }>(`select ${pk}::text as id from ${cat.ref(source)} l where ${where} order by ${pk} desc offset ${LISTED} limit ${most}`, [ids])).rows.map((r) => r.id) : []
+    const deeper = await linkedFrom(db, cat, source, rows.map((r) => r.id), table)
+    const required = mine.find((f) => f.required && !f.via)
+    const blocked = !source.can.delete ? 'can' : source.gate?.holds && source.gate.del || table.gate?.holds && table.gate.del ? 'gate' : !source.restorable || !table.restorable || all.length + rows.length < total ? 'lost' : undefined
+    found.push({
+      table: source.name, fields: mine.map((f) => f.name), total, ...(required && { required: required.name }), ...(blocked && { blocked }),
+      rows: rows.map((r) => ({ id: r.id, label: r.label, about: Object.fromEntries(about.flatMap((f, i) => (r[`v${i}`] ? [[f.name, r[`v${i}`]!]] : []))), ...(deeper.has(r.id) && { deeper: true as const }) })),
+      rest: blocked ? [] : all,
+    })
+  }
+  return found
 }
 
 /** 哪些資料連到這一筆。 */

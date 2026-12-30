@@ -10,11 +10,12 @@ export interface Keeper { id: string; email: string }
 /** 指定過的人。here 是他還在用；idle 是幾天沒進來。 */
 export interface Assigned extends Keeper { table: string; oid: string | null; here: boolean; idle: number | null }
 
-/** 約定過的照約定，沒有的話是建立這張表的同事。人離開之後紀錄還在，才知道要問誰接手。 */
+/** 約定過的照約定，沒有的話是建立這張表的同事。人離開之後紀錄還在，才知道要問誰接手。已經刪除、還能救回的表不算。 */
 export const ASSIGNED = `select x.database_id, x.table_name, x.oid, x.user_id, u.email, u.active and m.user_id is not null and coalesce(s.access, m.access) is distinct from 'view' as here, current_date - m.used_on as idle
   from (select coalesce(c.database_id, g.database_id) as database_id, coalesce(c.table_name, g.table_name) as table_name, case when c.user_id is null then g.table_oid end as oid, coalesce(c.user_id, g.user_id) as user_id
           from tabloom.checks c full join tabloom.managers g on g.database_id = c.database_id and g.table_name = c.table_name) x
-  join tabloom.users u on u.id = x.user_id left join tabloom.members m on m.database_id = x.database_id and m.user_id = x.user_id left join tabloom.shares s on s.id = m.share_id`
+  join tabloom.users u on u.id = x.user_id left join tabloom.members m on m.database_id = x.database_id and m.user_id = x.user_id left join tabloom.shares s on s.id = m.share_id
+  where not exists (select from tabloom.views v where v.database_id = x.database_id and v.table_name = x.table_name and v.kind = 'base' and v.config ? 'deleted')`
 
 /** 每張表由誰負責。指定的人不在了就先由管理者顧著，不會自動換給別人。 */
 export async function keepers(db: Db, database: string) {

@@ -51,6 +51,8 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, me: e
   const mail = await fakeMail()
   const tabloom = await createApp({ mail: mail.options, pool, secret: 'x'.repeat(32), url, oidc, post: async (_, body) => { sent.push(body); return { status: 202 } } })
   const { app, auth } = tabloom
+  // 每個人都當作看過新手導覽，才不會擋住要測的畫面；要測導覽的用 open 的 tour。
+  await pool.query(`alter table tabloom.users alter column display set default '{"toured":[]}'; update tabloom.users set display = display || '{"toured":[]}'`)
   if (!big) await auth.acceptInvite(await auth.invite(email, true), 'ux-password-1')
   const { rows: [me] } = await pool.query<{ id: string }>('select id::text from tabloom.users')
   const { token } = await auth.startSession(me!.id)
@@ -99,8 +101,9 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, me: e
 
   // 先關掉畫面，不然還開著的連線會讓伺服器等不到結束。
   const contexts: BrowserContext[] = [], stretched: string[] = []
-  const open = async (browser: Browser, { as, phone, first, like, home }: { /** 停在首頁；沒有寫就先打開第一張表，手機則打開清單。 */ home?: boolean; /** 同一個人在另一台電腦上打開。 */ like?: Page; /** guest 有帳號，但沒有人邀請。 */ as?: 'view' | 'edit' | 'guest'; phone?: boolean; /** 第一次進來，還沒看過開始的畫面。 */ first?: boolean } = {}): Promise<Page> => {
+  const open = async (browser: Browser, { as, phone, first, like, home, tour }: { /** 還沒看過新手導覽；沒有寫就當作看過，才不會擋住要測的畫面。 */ tour?: boolean; /** 停在首頁；沒有寫就先打開第一張表，手機則打開清單。 */ home?: boolean; /** 同一個人在另一台電腦上打開。 */ like?: Page; /** guest 有帳號，但沒有人邀請。 */ as?: 'view' | 'edit' | 'guest'; phone?: boolean; /** 第一次進來，還沒看過開始的畫面。 */ first?: boolean } = {}): Promise<Page> => {
     const session = like ? (await like.context().cookies()).find((c) => c.name === 'tabloom_session')!.value : as === 'guest' ? (await auth.acceptInvite(await auth.invite('guest@example.com', false), 'ux-password-3')).token : as ? await addMember(as) : token
+    if (tour) await pool.query(`update tabloom.users set display = display - 'toured'`)
     const context = await browser.newContext({
       locale: 'zh-TW', timezoneId: 'Asia/Taipei', permissions: ['clipboard-read', 'clipboard-write'],
       ...(phone ? { ...devices['iPhone 13'], defaultBrowserType: undefined } : { viewport: { width: 1200, height: 760 } }),

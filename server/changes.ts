@@ -7,7 +7,7 @@ import { assignNumbers } from './serial.ts'
 import { NEEDS_YES, UserError } from './errors.ts'
 import { addNewNames, convert, findNewNames } from './import.ts'
 import { quote } from './db.ts'
-import { getRows, holdAdd, holdEdit, holdsAdd, insertRows, writeRows } from './rows.ts'
+import { getRows, holdAdd, holdEdit, holdsAdd, insertRows, linkedToAny, writeRows } from './rows.ts'
 import type { Entry, RowHistory } from './history.ts'
 import type { Owner, Trash } from './trash.ts'
 
@@ -63,14 +63,14 @@ const ownOf = (table: Table): Table => ({ ...table, masked: undefined, fields: t
  * 刪除或救回資料時，連到它的欄位會跟著變空白或接回來。這些不是有人改的，但要記下來，才回得到某一天的樣子。
  * 在刪除之前、救回之後呼叫，兩個時候連結都還在。
  */
-async function loosen(tx: pg.PoolClient, cat: Catalog, table: Table, ids: string[], how: 'remove' | 'restore') {
+async function loosen(tx: pg.PoolClient, cat: Catalog, table: Table, ids: string[], how: 'remove' | 'restore', /** 別張表一起刪除或救回的，整筆都記了，不必再記連結。 */ along: ReadonlyMap<string, ReadonlySet<string>> = new Map()) {
   const found: { table: Table; log: Entry[] }[] = [], gone = new Set(ids)
   for (const { table: source, field } of ids.length ? cat.incomingLinks(table.name) : []) {
     if (!source.primaryKey || field.lookup) continue
     const { rows } = await tx.query<{ id: string }>(field.via
       ? `select distinct j.${quote(field.via.from)}::text as id from ${cat.ref(field.via.table)} j where j.${quote(field.via.to)}::text = any($1)`
       : `select s.${quote(source.primaryKey)}::text as id from ${cat.ref(source)} s where s.${quote(field.name)}::text = any($1)`, [ids])
-    const own = await getRows(tx, cat, ownOf(source), rows.map((r) => r.id).filter((id) => source !== table || !gone.has(id)))
+    const own = await getRows(tx, cat, ownOf(source), rows.map((r) => r.id).filter((id) => (source !== table || !gone.has(id)) && !along.get(source.name)?.has(id)))
     found.push({ table: source, log: own.map((linked) => {
       const v = linked.values[field.name] ?? null
       const apart = { ...linked, values: { ...linked.values, [field.name]: field.via ? splitMulti(v).filter((id) => !gone.has(id)).join('\n') || null : null } }
@@ -80,14 +80,35 @@ async function loosen(tx: pg.PoolClient, cat: Catalog, table: Table, ids: string
   return found
 }
 
+/** 一起刪的這幾筆，現在要真的還連著要刪的資料；看過之後才改連到別筆的，不能跟著不見。 */
+async function checkAttached(tx: pg.PoolClient, cat: Catalog, table: Table, ids: string[], source: Table, along: string[]) {
+  const links = cat.incomingLinks(table.name).filter((l) => l.table === source && !l.field.lookup)
+  const { rows } = links.length ? await tx.query(`select l.${quote(source.primaryKey!)} from ${cat.ref(source)} l
+    where l.${quote(source.primaryKey!)}::text = any($1) and (${links.map((l) => linkedToAny(cat, source, l.field, 'l', '$2')).join(' or ')}) for update of l`, [along, ids]) : { rows: [] }
+  if (rows.length !== along.length) throw new UserError(`有幾筆「${source.name}」剛被別人改過或刪掉，所以都沒有刪。請再看一次要刪哪些。`, 409)
+}
+
 export const CHANGED = '這幾筆剛被別人改過，還沒有合併。請再看一次要留哪個。'
 
 /** 整批在一個交易裡完成，任何一筆失敗就全部不改。 */
 export async function applyChange(target: pg.Pool, trash: Trash, history: RowHistory, cat: Catalog, table: Table, change: Change, owner: Owner, log: Entry[], /** 提交之前檢查改名會不會動到權限。 */ guard: (tx: pg.PoolClient, table: Table, log: Entry[]) => Promise<void>, /** 一起改到的其他表格。 */ elsewhere: { table: Table; log: Entry[] }[] = [], /** 紀錄上寫是經過誰同意的。 */ via: string | null = null): Promise<ChangeResult> {
   // 好幾步合在一起的（合併、搬走連結、救回、編號），少做一步就對不起來，所以不能只等其中幾步的同意。
-  if (change.others?.length || change.number?.length || (change.remove?.length && change.update?.length)) cat.held = null
+  if (change.others?.length || change.also?.length || change.number?.length || (change.remove?.length && change.update?.length)) cat.held = null
   if (change.restore?.length && table.gate?.holds && (table.gate.add || table.gate.del)) throw new UserError(NEEDS_YES, 409)
   if (!table.primaryKey) throw new UserError(`「${table.name}」沒有單一欄位的主鍵，只能檢視。`, 409)
+  /** 別張表一起刪除或救回的。 */
+  const also = (change.also ?? []).map((a) => {
+    const at = cat.table(a.table), remove = [...new Set(a.remove)]
+    if (at === table || (remove.length && a.restore?.length)) throw new UserError('一起刪除的資料對不起來。')
+    if (a.restore?.length && at.gate?.holds && (at.gate.add || at.gate.del)) throw new UserError(NEEDS_YES, 409)
+    if (remove.length && at.gate?.holds && at.gate.del) throw new UserError(NEEDS_YES, 409)
+    if (remove.length && !at.can.delete) throw new UserError(`你不能刪除「${at.name}」的資料。`, 403)
+    // 救不回來的不能順便刪；也包含還有他看不到的資料連著的。
+    if (remove.length && !(at.restorable && table.restorable)) throw new UserError(`「${at.name}」的這幾筆刪除後救不回來，所以不能一起刪。`, 409)
+    return { table: at, remove, restore: a.restore ?? [], kept: [] as string[], at: undefined as string | undefined }
+  })
+  if (new Set(also.map((a) => a.table)).size !== also.length) throw new UserError('一起刪除的資料對不起來。')
+  if (also.some((a) => a.remove.length) && !change.remove?.length) throw new UserError('一起刪除的資料對不起來。')
   let kept: string[] | null = []
   let logged: string[] = []
   /** 這幾筆刪除的時間。 */
@@ -122,8 +143,25 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
       const drop = async () => {
         if (!remove.length) return
         gone = new Map((await getRows(tx, cat, ownOf(table), remove)).map((r) => [r.id!, r]))
-        const loose = await loosen(tx, cat, table, remove, 'remove')
-        kept = await trash.remove(tx, cat, table, remove, owner)
+        const along = new Map([[table.name, new Set(remove)], ...also.map((a) => [a.table.name, new Set(a.remove)] as const)])
+        const loose = await loosen(tx, cat, table, remove, 'remove', along)
+        for (const a of also) if (a.remove.length) await checkAttached(tx, cat, table, remove, a.table, a.remove)
+        const attached: Entry[][] = []
+        for (const a of also) {
+          const was = new Map((await getRows(tx, cat, ownOf(a.table), a.remove)).map((r) => [r.id!, r]))
+          attached.push(a.remove.map((id) => ({ id, action: 'delete' as const, before: was.get(id) })))
+        }
+        kept = await trash.remove(tx, cat, table, remove, owner, async () => {
+          for (const [i, a] of also.entries()) {
+            if (!a.remove.length) continue
+            loose.push(...await loosen(tx, cat, a.table, a.remove, 'remove', along))
+            a.kept = await trash.remove(tx, cat, a.table, a.remove, owner) ?? []
+            a.at = await trash.timeOf(a.kept[0]!)
+            const entries = attached[i]!.map((e) => ({ ...e, deletedAt: a.at }))
+            elsewhere.push({ table: a.table, log: entries })
+            logged.push(...await history.save(tx, cat, a.table, entries, owner, via))
+          }
+        })
         // 不能復原的也記時間，沒有刪成時才接得回來。
         deletedAt = kept?.length ? await trash.timeOf(kept[0]!) : new Date().toISOString()
         for (const l of loose) logged.push(...await history.save(tx, cat, l.table, l.log, owner, via))
@@ -134,21 +172,34 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
       const { rows, undo, skipped } = await updateRows(tx, cat, table, change.update ?? [], log)
       if (merging && skipped) throw new UserError(CHANGED, 409)
       const restored = change.restore?.length ? await trash.restore(tx, cat, table, change.restore, owner) : []
+      // 先有被連的，連過來的才接得回去。
+      const back: { table: Table; rows: { id: string; deletedAt: string }[] }[] = []
+      for (const a of also) if (a.restore.length) back.push({ table: a.table, rows: await trash.restore(tx, cat, a.table, a.restore, owner) })
       rows.push(...await getRows(tx, cat, table, restored.map((r) => r.id)))
       await guard(tx, table, log)
       if (!merging) { await carry(); await drop() }
       log.push(...restored.map((r) => ({ ...r, action: 'restore' as const })), ...remove.map((id) => ({ id, action: 'delete' as const, before: gone.get(id), deletedAt })))
-      for (const l of await loosen(tx, cat, table, restored.map((r) => r.id), 'restore')) logged.push(...await history.save(tx, cat, l.table, l.log, owner, via))
+      const returned = new Map([[table.name, new Set(restored.map((r) => r.id))], ...back.map((b) => [b.table.name, new Set(b.rows.map((r) => r.id))] as const)])
+      for (const b of back) {
+        const entries = b.rows.map((r) => ({ ...r, action: 'restore' as const }))
+        elsewhere.push({ table: b.table, log: entries })
+        logged.push(...await history.save(tx, cat, b.table, entries, owner, via))
+        for (const l of await loosen(tx, cat, b.table, b.rows.map((r) => r.id), 'restore', returned)) logged.push(...await history.save(tx, cat, l.table, l.log, owner, via))
+      }
+      for (const l of await loosen(tx, cat, table, restored.map((r) => r.id), 'restore', returned)) logged.push(...await history.save(tx, cat, l.table, l.log, owner, via))
       logged.push(...await history.save(tx, cat, table, log, owner, via))
-      return { rows, skipped, undo: kept && { update: undo, remove: restored.map((r) => r.id), restore: kept, ...(others.length && { others }), ...(change.same && { same: change.same }) } }
+      return { rows, skipped, undo: kept && { update: undo, remove: restored.map((r) => r.id), restore: kept, ...(others.length && { others }), ...(also.length && { also: also.map((a) => ({ table: a.table.name, ...(a.kept.length ? { restore: a.kept } : { remove: back.find((b) => b.table === a.table)?.rows.map((r) => r.id) ?? [] }) })) }), ...(change.same && { same: change.same }) } }
     })
   } catch (e) {
     if (kept?.length) await trash.forget(kept, owner)
+    for (const a of also) if (a.kept.length) await trash.forget(a.kept, owner)
     await history.forget(logged)
+    for (const a of also) if (a.at) await history.undelete(target, cat, a.table, owner, a.remove, a.at)
     if (deletedAt) await history.undelete(target, cat, table, owner, [...new Set(change.remove)], deletedAt)
     throw e
   }
   if (change.restore?.length) await trash.forget(change.restore, owner)
+  for (const a of also) if (a.restore.length) await trash.forget(a.restore, owner)
   return result
 }
 
