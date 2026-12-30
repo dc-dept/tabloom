@@ -36,12 +36,12 @@ type By = '用途' | '功能'
 
 /** 挑一個做好的範本：左邊只列名稱，選了才看內容。想試某一種功能的，改成照功能找。 */
 export function TemplatesDialog({ db, manager, tables, start, onClose, onUse, onOpen }: {
-  db: string; manager: string | null; tables: Table[]; /** 先選好哪一種功能。 */ start?: string; onClose: () => void
+  db: string; manager: string | null; tables: Table[]; /** 先選好哪一種功能；空的是還沒選，但要照功能找。 */ start?: string; onClose: () => void
   /** at 是要試的功能在哪張表、哪個畫面，寫的是範本裡的名稱。 */
   onUse: (template: string, hiddenFrom: string[], at?: { table: string; view?: string }) => Promise<void>
   onOpen: (table: string, view?: string) => void
 }) {
-  const [by, setBy] = useState<By>(start ? '功能' : '用途')
+  const [by, setBy] = useState<By>(start !== undefined ? '功能' : '用途')
   const [text, setText] = useState('')
   const [picked, setPicked] = useState<Template | TryAt | null>(() => TRIES.find((t) => t.what === start) ?? null)
   const [hidden, setHidden] = useState<Member[]>([])
@@ -107,7 +107,9 @@ export function TemplatesDialog({ db, manager, tables, start, onClose, onUse, on
 const count = (s: Samples) => s.tables.reduce((n, t) => n + t.ids.length, 0)
 const listed = (rows: { label: string | null }[]) => rows.slice(0, 3).map((r) => `「${r.label ?? '沒有名稱'}」`).join('') + (rows.length > 3 ? `等 ${rows.length} 筆` : '')
 
-type Done = (text: string, undo: () => Promise<unknown>) => Promise<void>
+type Done = (text: string, undo: () => Promise<unknown>, /** 這張表改成什麼名稱。 */ to?: string) => Promise<void>
+/** 最近試的是哪一種；換畫面時元件會重建，所以放在外面。 */
+let lastTried: string | null = null
 
 /** 從範本建立的表格上方：說明這些是範例，看完一鍵清掉。 */
 export function SamplesBar({ table, tables, db, view, version, onChanged, reload, onError, onFound }: {
@@ -116,7 +118,7 @@ export function SamplesBar({ table, tables, db, view, version, onChanged, reload
   const api = useApi()
   const [samples, setSamples] = useState<Samples | null>(null)
   const [open, setOpen] = useState<'clear' | 'drop' | null>(null)
-  const [tried, setTried] = useState<string | null>(null)
+  const [tried, setTried] = useState<string | null>(lastTried)
   useEffect(() => {
     const abort = new AbortController()
     api.samples(table.name, false, abort.signal).then((s) => { setSamples(s); onFound(!!s) }, (e: Error) => { if (!abort.signal.aborted) onError(e) })
@@ -138,12 +140,12 @@ export function SamplesBar({ table, tables, db, view, version, onChanged, reload
         <div className="tries screen-only" role="group" aria-label="試試看">
           {tries.map((t) => {
             const to = t.view ? table.views.find((v) => v.name === t.view) : undefined
-            return <button key={t.what} aria-pressed={t === trying} onClick={() => { setTried(t.what); if (to?.id !== view?.id) go(db, table.name, to?.id) }}><Sketch pic={t.pic} />{t.what}</button>
+            return <button key={t.what} aria-pressed={t === trying} onClick={() => { setTried(lastTried = t.what); if (to?.id !== view?.id) go(db, table.name, to?.id) }}><Sketch pic={t.pic} />{t.what}</button>
           })}
           {trying && <p role="status">{trying.how}</p>}
         </div>
       )}
-      {open === 'clear' && <ClearDialog table={table} db={db} start={samples} view={view?.id} onClose={() => setOpen(null)} onDone={onChanged} />}
+      {open === 'clear' && <ClearDialog table={table} db={db} start={samples} onClose={() => setOpen(null)} onDone={onChanged} />}
       {open === 'drop' && <DropDialog name={template?.name ?? table.name} samples={samples} onClose={() => setOpen(null)} onDone={async (names) => {
         for (const n of names) forgetFor(db, n)
         go(db, tables.find((t) => !names.includes(t.name))?.name)
@@ -153,7 +155,7 @@ export function SamplesBar({ table, tables, db, view, version, onChanged, reload
   )
 }
 
-function ClearDialog({ table, db, start, view, onClose, onDone }: { table: Table; db: string; start: Samples; view?: string; onClose: () => void; onDone: Done }) {
+function ClearDialog({ table, db, start, onClose, onDone }: { table: Table; db: string; start: Samples; onClose: () => void; onDone: Done }) {
   const api = useApi()
   const edited = start.tables.flatMap((t) => t.edited)
   const [keep, setKeep] = useState(edited.length > 0)
@@ -187,20 +189,15 @@ function ClearDialog({ table, db, start, view, onClose, onDone }: { table: Table
       await back()
       throw e
     }
-    // 要復原時，先把名稱換回來，紀錄才對得上原本的表。
-    const renamed: { from: string; to: string }[] = []
-    let kept = ''
+    let to: string | undefined, kept = ''
     if (rename) for (const from of prefixed) {
-      const to = from.slice(SAMPLE_PREFIX.length)
-      try { await api.renameTable(from, to); renamed.push({ from, to }) } catch (e) { kept ||= `「${from}」沒有改名：${(e as Error).message}` }
+      const name = from.slice(SAMPLE_PREFIX.length)
+      try { await api.renameTable(from, name) } catch (e) { kept ||= `「${from}」沒有改名：${(e as Error).message}`; continue }
+      if (from === table.name) to = name
+      // 復原跟著新的名稱走。
+      for (const u of undo) if (u.table === from) { forgetChange(db, from, u.change); recordFor(db, name, u.change); u.table = name }
     }
-    const now = renamed.find((r) => r.from === table.name)
-    if (now) go(db, now.to, view)
-    await onDone([`清掉了 ${count(plan!)} 筆範例，欄位和畫面都留著`, kept].filter(Boolean).join('。'), async () => {
-      for (const r of renamed) await api.renameTable(r.to, r.from)
-      await back()
-      if (now) go(db, now.from, view)
-    })
+    await onDone([`清掉了 ${count(plan!)} 筆範例，欄位和畫面都留著`, kept].filter(Boolean).join('。'), back, to)
   }, onClose)
   const busyRows = plan?.tables.flatMap((t) => t.busy) ?? []
   return (
@@ -247,7 +244,7 @@ function DropDialog({ name, samples, onClose, onDone }: { name: string; samples:
 const AWAY = 'tabloom 首頁不放範例'
 
 /** 首頁上的範例：看圖就知道有什麼，點了就能試。不想看的人收起來，只影響自己這台。 */
-export function Tryouts({ onTry }: { onTry: (what?: string) => void }) {
+export function Tryouts({ onTry }: { onTry: (what: string) => void }) {
   const [away, setAway] = useState(() => { try { return localStorage.getItem(AWAY) !== null } catch { return false } })
   const put = (to: boolean) => { setAway(to); try { if (to) localStorage.setItem(AWAY, '1'); else localStorage.removeItem(AWAY) } catch { /* 存不了就只收這一次。 */ } }
   return (
@@ -255,7 +252,7 @@ export function Tryouts({ onTry }: { onTry: (what?: string) => void }) {
       {!away && (
         <div className="tryouts">
           {SORTED.slice(0, FRONT.length).map((t) => <button key={t.what} onClick={() => onTry(t.what)}><Sketch pic={t.pic} />{t.what}</button>)}
-          <button onClick={() => onTry()}><span className="sketch more" aria-hidden>＋{TRIES.length - FRONT.length}</span>看全部</button>
+          <button onClick={() => onTry('')}><span className="sketch more" aria-hidden>＋{TRIES.length - FRONT.length}</span>看全部</button>
         </div>
       )}
     </section>

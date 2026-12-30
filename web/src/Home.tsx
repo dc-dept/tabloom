@@ -14,7 +14,7 @@ const TABLES = 6
 export function Home({ db, tables, opened, viewOf, duties, week, asking, onTable, onTodo, onPeople, onFind, onAsk, onTry }: {
   db: string; tables: Table[]; /** 打開過的表，剛看過的在前面。 */ opened: Table[]; /** 這張表上次停在哪個畫面。 */ viewOf: (t: Table) => string | undefined
   duties: Duty[]; /** 上週的整理，還沒看過才有。 */ week: string | null; /** 有幾個人申請使用；只有管理者看得到。 */ asking: number; onPeople: () => void
-  onTable: (t: Table) => void; onTodo: () => void; onFind: (text: string) => void; onAsk: (q: SavedQuestion) => void; /** 不能建立表格的人沒有。 */ onTry?: (what?: string) => void
+  onTable: (t: Table) => void; onTodo: () => void; onFind: (text: string) => void; onAsk: (q: SavedQuestion) => void; /** 不能建立表格的人沒有。 */ onTry?: (what: string) => void
 }) {
   const [text, setText] = useState('')
   const wrong = toFix(useReports()).length, waiting = useWaiting(), approving = toApprove(waiting.list), back = waiting.list.filter((p) => p.mine && p.state === 'refused' && !waiting.seen.includes(p.id)).length

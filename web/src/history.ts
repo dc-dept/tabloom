@@ -39,10 +39,10 @@ export const forgetFor = (db: string, table: string) => { stacks.delete(JSON.str
 export const forgetAll = () => { stacks.clear(); arrival = null }
 
 /** 在別的畫面改完後要顯示的訊息，打開那張表格時才出現。 */
-let arrival: { place: string; text: string; undo: boolean; /** 順便新增的欄位，打開時捲過去。 */ added?: string[]; /** 複製起來傳給同事的連結。 */ next?: { text: string; copy: string } } | null = null
-export function arrive(db: string, table: string, undo: Change | null, text: string, added?: string[], next?: { text: string; copy: string }) {
-  if (undo) recordFor(db, table, undo)
-  arrival = { place: JSON.stringify([db, table]), text, undo: undo !== null, added, next }
+let arrival: { place: string; text: string; undo: boolean | (() => Promise<unknown>); /** 順便新增的欄位，打開時捲過去。 */ added?: string[]; /** 複製起來傳給同事的連結。 */ next?: { text: string; copy: string } } | null = null
+export function arrive(db: string, table: string, undo: Change | (() => Promise<unknown>) | null, text: string, added?: string[], next?: { text: string; copy: string }) {
+  if (undo && typeof undo !== 'function') recordFor(db, table, undo)
+  arrival = { place: JSON.stringify([db, table]), text, undo: typeof undo === 'function' ? undo : undo !== null, added, next }
 }
 export const arrivalAt = (db: string, table: string) => (arrival?.place === JSON.stringify([db, table]) ? arrival : null)
 export const clearArrival = (db: string, table: string) => { if (arrivalAt(db, table)) arrival = null }
