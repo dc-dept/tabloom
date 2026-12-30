@@ -311,8 +311,8 @@ export function InviteLinks({ links, company, text = `已經邀請 ${links.lengt
     <div ref={intoView} className="notice" role="status">
       <strong>{text}</strong>
       {company ? <span>他們可以直接打開 {hosted ? HOME : location.origin}，用公司帳號登入，不必個別傳連結。</span>
-        : <span>每個人的連結不同，3 天內有效，只能用一次。tabloom 不會自動寄信，請複製整份清單，貼到 Excel 再分別傳給他們。</span>}
-      <button type="button" onClick={() => { if (copyToClipboard(hosted ? HOME : company ? location.origin : links.map((l) => `${l.email}\t${l.url}`).join('\n'))) setCopied(true) }}>{copied ? '已複製' : company ? '複製網址，貼到群組' : `複製 ${links.length} 個人的連結`}</button>
+        : <span>還沒寄出：複製下面的連結，一人一個傳給他們。</span>}
+      <button type="button" className="primary" onClick={() => { if (copyToClipboard(hosted ? HOME : company ? location.origin : links.map((l) => `${l.email}\t${l.url}`).join('\n'))) setCopied(true) }}>{copied ? '已複製' : company ? '複製網址，貼到群組' : `複製 ${links.length} 個人的連結`}</button>
     </div>
   )
 }

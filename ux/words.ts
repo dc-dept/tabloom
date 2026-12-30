@@ -24,3 +24,17 @@ export const words = (page: Page) => page.evaluate(() => {
   }
   return { total: found.reduce((n, t) => n + t.length, 0), longest: found.sort((a, b) => b.length - a.length).slice(0, 4) }
 })
+
+/** 把說明遮成灰條，按鈕、欄位名稱、數字與錯誤訊息留著：不讀說明的人看到的就是這樣。 */
+export const skim = (page: Page) => page.evaluate(() => {
+  if (!document.querySelector('#skim')) {
+    const css = document.createElement('style')
+    css.id = 'skim'
+    css.textContent = '[data-skim] { color: transparent !important; text-decoration: line-through .55em #b9c2c1; } [data-skim] :is(button, a) { display: inline-block; text-decoration: none; }'
+    document.head.append(css)
+  }
+  for (const e of document.querySelectorAll('.hint, .tip, .notice, .banner, .help li, .empty p, .advice p, .toast')) {
+    if (e.closest('[role=alert], .error, .grid td, .calendar') || e.hasAttribute('data-skim')) continue
+    if (/[，。；？]/.test(e.textContent ?? '') && e.textContent!.trim().length > 8) e.setAttribute('data-skim', '')
+  }
+})

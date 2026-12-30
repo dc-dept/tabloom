@@ -478,7 +478,7 @@ export function Timeline(props: LayoutProps) {
     return <span className="hint" title={done === null ? `底下有 ${list.length} 件` : `底下 ${list.length} 件，做完 ${done} 件`}>{done === null ? list.length : `${done}/${list.length}`}</span>
   }
   /** 加一個這份時程要用的欄位；同名的已經有了就加上數字。 */
-  const make = (name: string, kind: 'links' | 'link' | 'checkbox' | 'date' | 'text' | 'person') => {
+  const make = (name: string, kind: 'links' | 'link' | 'checkbox' | 'date' | 'text' | 'select') => {
     return props.onNewField!({ name: free(name), kind, ...((kind === 'links' || kind === 'link') && { linkTable: table.name }) })
   }
   const addEnd = async (until?: string) => {
@@ -508,7 +508,7 @@ export function Timeline(props: LayoutProps) {
     const tooMany = page && page.total > page.rows.length ? `超過 ${MAX} 筆，先篩選再記` : undefined
     const people = owner
     return [
-      { name: '負責人', what: people ? `用「${people.name}」這一欄，寫在日期旁邊。想看誰的時間撞在一起：圖上方「每一列」選「同一個『${people.name}』的事」。` : '每件事誰做，寫在日期旁邊；也能一個人排一列，看誰的時間撞在一起。', on: !!people, always: !!people, blocked, turn: async () => { await make('負責人', 'person') } },
+      { name: '負責人', what: people ? `用「${people.name}」這一欄，寫在日期旁邊。想看誰的時間撞在一起：圖上方「每一列」選「同一個『${people.name}』的事」。` : '每件事誰做，寫在日期旁邊；也能一個人排一列，看誰的時間撞在一起。', on: !!people, always: !!people, blocked, turn: async () => { const field = await make('負責人', 'select'); if (field && !saved.color) await share({ color: field }) } },
       one('wait', wait, ownLinks.filter((f) => f !== part && (f.kind === 'links' || f.name !== '屬於哪個大項')), '要等哪幾件', '先後', '哪件要等哪件做完。前面延後了，後面跟著延。', 'links'),
       one('mark', mark, table.fields.filter((f) => f.kind === 'checkbox' && /里程碑|重要|關鍵/.test(f.name)), '里程碑', '里程碑', '重要的日子，例如驗收、啟用，圖上畫成 ◆。', 'checkbox'),
       one('part', lane ? undefined : part, ownLinks.filter((f) => f.kind === 'link' && f !== wait), '屬於哪個大項', '大項小項', `${phone ? '' : '按名稱旁邊的「＋」在那一件底下加小項，或'}點一下橫條${phone ? '，' : ''}選它屬於哪個大項。大項的起訖自動照小項算。${lane ? '勾選後，每一列會改回一件事。' : ''}`, 'link', { lane: undefined }),
@@ -689,7 +689,7 @@ export function Timeline(props: LayoutProps) {
                             onContextMenu={(e) => { if (phone) return e.preventDefault(); if (!canMove || end?.readonly || b.wrong) return; e.preventDefault(); setTouched(b.row.id!); setShifting(true) }}>
                             {wide && !!lane && <span className="ellipsis">{title}</span>}
                           </button>
-                          {!lane && !b.wrong && !shift.start && !shift.end && <span className="time-name">{slashed(b.mark ? b.end : b.start).slice(5)}{b.end !== b.start && !b.mark && ` 到 ${slashed(b.end).slice(5)}${phone || who ? '' : `，${between(b.start, b.end) + 1} 天`}`}{!phone && who && display(who, b.row) && `　${display(who, b.row)}`}{late !== 0 && <b data-late={late > 0}>　{moreLess(late)}</b>}</span>}
+                          {!lane && !b.wrong && !shift.start && !shift.end && <span className="time-name">{slashed(b.mark ? b.end : b.start).slice(5)}{b.end !== b.start && !b.mark && !(phone && who && display(who, b.row)) && ` 到 ${slashed(b.end).slice(5)}${phone || who ? '' : `，${between(b.start, b.end) + 1} 天`}`}{who && display(who, b.row) && `　${display(who, b.row)}`}{late !== 0 && <b data-late={late > 0}>　{moreLess(late)}</b>}</span>}
                           {(shift.start !== 0 || shift.end !== 0) && <span className="time-name time-moving">{slashed(dayKey(plusDays(parseDay(b.start), shift.start))).slice(5)}{(end || shift.end !== shift.start) && ` 到 ${slashed(dayKey(plusDays(parseDay(b.end), shift.end))).slice(5)}`}</span>}
                           {!shift.start && !shift.end && (b.wrong || !wide && lane && (l.bars.length <= NAMED || l.bars.every((o) => o === b || o.level !== b.level || o.start < b.start || x(o.start) - right > 90)))
                             && <span className="time-name" onClick={() => onOpen(b.row)}>{[!wide && lane && title, b.wrong && '⚠ 結束比開始早'].filter(Boolean).join('　')}</span>}
@@ -704,7 +704,7 @@ export function Timeline(props: LayoutProps) {
               ))}
               {canAdd && !phone && !props.paper && (
                 <div className="time-row time-new" style={{ height: BAR + GAP * 2 }}>
-                  <div className="time-label"><span className="hint">＋ 新的事</span></div>
+                  <div className="time-label"><button className="link" onClick={() => onAdd({})}>＋ 新的事</button></div>
                   <div className="time-track" data-draw onPointerDown={(e) => startDraw(e)}>
                     {drawn?.lane === '' && <i className="time-drawn" style={{ left: drawn.from * width, width: (drawn.to - drawn.from + 1) * width - 2 }} />}
                     {!drawn && <span className="time-invite">往右拖出一條，就是一件新的事</span>}

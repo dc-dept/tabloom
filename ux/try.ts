@@ -15,6 +15,7 @@ import type { Browser, FileChooser, Page } from 'playwright-core'
 import { fingerDrag, Person, typeText } from './person.ts'
 import { BIG } from './big.ts'
 import { GUIDES } from './guides.ts'
+import { skim } from './words.ts'
 import { EDITING } from './editing.ts'
 import { LIFE } from './life.ts'
 import { HARDER } from './harder.ts'
@@ -67,6 +68,8 @@ const busy = new Set<object>()
 
 const look = async () => {
   await now!.page.waitForTimeout(350)
+  // 只掃過畫面的試用者看不到說明，只看得到按鈕、名稱和數字。
+  if (process.env.UX_TRY_SKIM) await skim(now!.page)
   const path = join(shots, `${String(++shot).padStart(4, '0')}.png`)
   await now!.page.screenshot({ path, scale: 'css' })
   return `畫面：${path}`
@@ -79,7 +82,7 @@ async function start(id: string, device?: string) {
   now = null
   await old?.page.context().close()
   await old?.world.close()
-  const world = await newWorld({ big: task.big, /* 叫 me 的話，「等 me 同意」會被看成等自己。大資料的範本已經建好帳號。 */ ...(!task.big && { me: 'lin@example.com' }), ...(task.company && { oidc: { issuer: 'https://sso.tabloom.example', clientId: 'x', clientSecret: 'x' } }) })
+  const world = await newWorld({ big: task.big, /* 叫 me 的話，「等 me 同意」會被看成等自己。大資料的範本已經建好帳號。 */ ...(!task.big && task.id !== '看整個平台' && { me: 'lin@example.com' }), ...(task.company && { oidc: { issuer: 'https://sso.tabloom.example', clientId: 'x', clientSecret: 'x' } }) })
   await task.before?.(world.call, world.pool, world.colleague)
   const page = await world.open(browser, { ...task, home: true })
   now = { task, world, page, person: new Person(page), log: [], chooser: null, started: Date.now(), waits: [], typed: 0 }

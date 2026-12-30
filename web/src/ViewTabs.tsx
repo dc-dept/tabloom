@@ -16,8 +16,11 @@ export function ViewTabs({ tabs, phone, onAdd, children }: { tabs: Tab[]; phone:
     if (!el) return
     const count = () => {
       // 先放開寬度再量；放不下時，正在看的排在「全部資料」後面，最後一顆緊接著看得到的。
-      el.style.maxWidth = ''
+      el.style.maxWidth = ''; el.style.minWidth = ''; el.removeAttribute('data-tight')
       el.toggleAttribute('data-slides', el.scrollWidth > el.clientWidth + 1)
+      // 正在看的一定要看得到完整的名稱；位置不夠時，連「全部資料」也收起來。
+      const now = el.querySelector<HTMLElement>('[aria-current]')
+      if (now && now.getBoundingClientRect().right > el.getBoundingClientRect().right + 1) { el.setAttribute('data-tight', ''); el.style.minWidth = `${now.offsetWidth}px` }
       const box = el.getBoundingClientRect()
       const right = box.right
       const slides = el.scrollWidth > el.clientWidth + 1

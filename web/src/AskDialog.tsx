@@ -29,7 +29,7 @@ export function AskDialog({ note, table, link, onClose, onChanged, onOpenRow, on
   const waiting = progress?.waiting ?? []
   const strangers = waiting.filter((p) => !p.member), blind = waiting.filter((p) => p.member && p.blind)
   const [ending, setEnding] = useState(false)
-  const unseen = blind.length > 0 && <p className="notice warn" role="status">{blind.slice(0, 5).map((p) => p.email).join('、')} {blind.length > 5 && `等 ${blind.length} 位`}打不開連結。請管理者先讓他們看得到自己的那一筆。</p>
+  const unseen = blind.length > 0 && <p className="notice warn" role="status">{blind.slice(0, 5).map((p) => p.email).join('、')} {blind.length > 5 && `等 ${blind.length} 位`}看不到這張表。請管理者先讓他們看得到自己的那一筆。</p>
   const start = useAction(async () => { await api.startAsk(table.name, { field, message }); await onChanged() }, () => {})
   const apply = useAction(async (list: AskProgress['fixes']) => { await onApply(list); await load() }, () => {})
   const stop = useAction(async () => { await api.stopAsk(table.name); await onChanged('已經結束，不會再請大家確認') }, onClose)

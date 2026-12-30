@@ -7160,7 +7160,7 @@ test('自己選顯示方式，換一台電腦也一樣；管理員設定的公�
     await brand.getByLabel('主色', { exact: true }).fill('#facc15')
     await brand.getByText('這個顏色太淺').waitFor()
     await brand.getByLabel('主色', { exact: true }).fill('#dc2626')
-    await brand.getByText('和「過期、刪除」的警示很像').waitFor()
+    await brand.getByText('和「過期、刪除」的紅色很像').waitFor()
     await brand.getByLabel('主色', { exact: true }).fill('#1d4ed8')
     await brand.getByLabel('標誌').setInputFiles({ name: 'logo.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><circle cx="12" cy="12" r="10" fill="#1d4ed8"/></svg>') })
     await brand.getByRole('button', { name: '拿掉標誌' }).waitFor()
