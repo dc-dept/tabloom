@@ -6823,6 +6823,10 @@ test('印報告前先看到有幾頁，和真正印出來的一樣；可以縮�
     await page.getByLabel('清單各列幾筆').selectOption('10')
     await expect.poll(() => said.innerText()).toMatch(/印成 1 頁（A4），清單各列 10 筆/)
     expect(await real()).toBe(1)
+    // 換了筆數馬上就按，也會等排好才印，不會用上一次的大小。
+    await open.click()
+    await page.getByLabel('清單各列幾筆').selectOption('10')
+    expect(await real()).toBe(1)
     // 手機上整個視窗都在畫面裡，按鈕不用捲就按得到；下次打開記得要印成一頁。
     const phone = await world.open(browser, { phone: true }); phone.setDefaultTimeout(8000)
     await phone.getByText('維修紀錄', { exact: true }).first().click()
