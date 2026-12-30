@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { emptyConfig, canBePeriod, canBeResource, canBeUnique, OPS, ruleText, type Field, type NewRule, type Row, type RuleCheck, type Table } from '../../shared/types.ts'
+import { emptyConfig, canBePeriod, canBeResource, canBeUnique, OPS, ruleText, type Field, type NewRule, type Row, type Rule, type RuleCheck, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { display, rowTitle } from './format.ts'
@@ -13,7 +13,7 @@ interface Props {
   /** 改好衝突的資料後回來，接著同一種規則。 */
   start?: NewRule['kind']
   onClose: () => void
-  onDone: (message: string) => Promise<void>
+  onDone: (message: string, undo?: () => Promise<unknown>) => Promise<void>
   /** 在表格上只看這幾筆。 */
   onShow: (rows: Row[], sortBy: string[], kind: NewRule['kind']) => void
 }
@@ -29,6 +29,9 @@ function guessPeriod(fields: Field[]) {
   return { start: same.find((f) => f !== end && !END.test(f.name)) ?? same.find((f) => f !== end)!, end }
 }
 
+/** 去掉資料庫裡的名稱，只留規則的內容。 */
+const bare = (r: Rule): NewRule => (r.kind === 'unique' ? { kind: r.kind, fields: r.fields } : { kind: r.kind, resource: r.resource, start: r.start, end: r.end, ...(r.open && { open: true }) })
+
 export function RulesDialog({ table, field, start: resume, onClose, onDone, onShow }: Props) {
   const api = useApi()
   const periods = table.fields.filter(canBePeriod)
@@ -42,6 +45,13 @@ export function RulesDialog({ table, field, start: resume, onClose, onDone, onSh
   const [end, setEnd] = useState(guess?.end.name ?? '')
   // 借出去的東西，還沒還就是還在用。
   const [open, setOpen] = useState(RETURN.test(guess?.end.name ?? ''))
+  /** 正在改哪一條。 */
+  const [was, setWas] = useState<Rule | null>(null)
+  const edit = (r: Rule) => {
+    setWas(r); setKind(r.kind)
+    if (r.kind === 'unique') return setSame(r.fields)
+    setResource(r.resource); setStart(r.start); setEnd(r.end); setOpen(!!r.open)
+  }
   const ends = periods.filter((f) => f.name !== start && f.kind === periods.find((x) => x.name === start)?.kind)
 
   const rule: NewRule | null = kind === 'unique' ? (same.length ? { kind, fields: table.fields.map((f) => f.name).filter((n) => same.includes(n)) } : null)
@@ -57,7 +67,7 @@ export function RulesDialog({ table, field, start: resume, onClose, onDone, onSh
   const checked = check?.key === key ? check : null
   const wrong = checked?.result ? checked.result.total + checked.result.reversed.total : 0
 
-  const { error, busy, run } = useAction(async (action: () => Promise<unknown>, message: string, more?: () => Promise<string>) => { await action(); await onDone(message + (more ? await more().catch(() => '') : '')) }, onClose)
+  const { error, busy, run } = useAction(async (action: () => Promise<unknown>, message: string, more?: () => Promise<string>, undo?: () => Promise<unknown>) => { await action(); await onDone(message + (more ? await more().catch(() => '') : ''), undo) }, onClose)
 
   /** 用他自己的一筆說明現在會擋下什麼，不必試著登記一次。 */
   const example = async (r: NewRule) => {
@@ -73,15 +83,16 @@ export function RulesDialog({ table, field, start: resume, onClose, onDone, onSh
           {table.rules.map((r) => (
             <li key={r.name}>
               <span>{ruleText(r)}{r.kind === 'overlap' && r.own && !r.open && !kind && <> <button className="link" onClick={() => { setKind('overlap'); setResource(r.resource); setStart(r.start); setEnd(r.end); setOpen(true) }}>還沒填「{r.end}」的也算</button></>}</span>
-              {r.own ? <button className="link" disabled={busy} aria-label={`移除規則：${ruleText(r)}`} onClick={() => run(() => api.deleteRule(table.name, r.name), `已移除規則：${ruleText(r)}`)}>移除</button>
+              {r.own ? <span className="row-actions">{was === r ? <span className="hint">正在修改</span> : <button className="link" aria-label={`修改規則：${ruleText(r)}`} onClick={() => edit(r)}>修改</button>}
+                <button className="link" disabled={busy} aria-label={`移除規則：${ruleText(r)}`} onClick={() => run(() => api.deleteRule(table.name, r.name), `已移除規則：${ruleText(r)}`, undefined, () => api.addRule(table.name, bare(r)))}>移除</button></span>
                 : <span className="hint">資料庫原本的設定</span>}
             </li>
           ))}
         </ul>
       )}
-      <form onSubmit={(e) => { e.preventDefault(); if (rule) run(() => api.addRule(table.name, rule), `已開始檢查：${ruleText(rule)}，以後這樣登記會被擋下`, () => example(rule)) }}>
+      <form onSubmit={(e) => { e.preventDefault(); if (rule) run(() => (was ? api.changeRule(table.name, was.name, rule) : api.addRule(table.name, rule)), `已開始檢查：${ruleText(rule)}，以後這樣登記會被擋下`, () => example(rule)) }}>
         <fieldset className="rule-kinds">
-          <legend>{table.rules.length ? '再加一條，要擋下什麼？' : '要擋下什麼？'}</legend>
+          <legend>{was ? '改成擋下什麼？' : table.rules.length ? '再加一條，要擋下什麼？' : '要擋下什麼？'}</legend>
           <label className="toggle"><input type="radio" name="kind" checked={kind === 'unique'} onChange={() => setKind('unique')} />
             <span>重複的資料<span className="hint">例如同一個編號登記兩次</span></span></label>
           <label className="toggle"><input type="radio" name="kind" checked={kind === 'overlap'} disabled={!guess} onChange={() => setKind('overlap')} />
@@ -128,7 +139,7 @@ export function RulesDialog({ table, field, start: resume, onClose, onDone, onSh
         <div className="actions">
           {wrong > 0 && <span className="hint why-not">先改好上面列的</span>}
           <button type="button" onClick={onClose}>{table.rules.length && !kind ? '關閉' : '取消'}</button>
-          {kind && <button className="primary" disabled={busy || !checked?.result || wrong > 0}>開始擋下</button>}
+          {kind && <button className="primary" disabled={busy || !checked?.result || wrong > 0 || (!!was && key === JSON.stringify(bare(was)))}>{was ? '儲存' : '開始擋下'}</button>}
         </div>
       </form>
     </Dialog>

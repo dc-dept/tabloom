@@ -1,3 +1,4 @@
+import type { Chapter } from '../../shared/tour.ts'
 import { Brief, Hint } from './ui.tsx'
 import { useState, type ReactNode } from 'react'
 import { doneText } from './next.ts'
@@ -60,7 +61,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
     shared && editable && database.owner && { title: '固定把報告送給同事', also: '寄信 定時 每週', point: [guide('deliver'), guide('views')], steps: [`打開一份報告，按報告上面的${phone ? '「其他工具」，再按' : ''}「定時送到 Teams 或 email」。還沒有報告的話，先照「每個月要交報告」做一份。`, '選每週或每月、哪一天、幾點，再選 Teams 頻道或要寄給誰。下面看得到會送出什麼，只有摘要和連結。', '之後要停，在同一個地方按「修改或停止」。', '「要處理的」裡的每週整理也能這樣送：按「定時送出」。'] },
     shared && { title: '把好幾張表的內容放在一起看', also: '跨表 合併', point: guide('views'), steps: ['先打開要當主角的那張表：之後一列就是它的一筆。', '按「＋ 圖表、日曆…」，選「跨表畫面」。按「▸」打開連過去的表，勾選要一起看的欄位。', '內容永遠是最新的，不會另外存一份；可以篩選、分組，也能下載 Excel 檔。', table.can.alter ? '找不到要的那張表，是兩張表還沒連起來，照「看表格怎麼連在一起」那一則連。' : '找不到要的那張表，是兩張表還沒連起來，請告訴管理者。'] },
     shared && { title: '看工作排在哪幾天、有沒有撞到', point: guide('views'), steps: ['按「＋ 圖表、日曆…」，選「時間軸（甘特圖）」，挑開始與結束的日期。', '「每一列」選負責人那一欄，同一個人的事就排在一起，時間重疊的會用紅色標出來。', editable && !cards && '拖曳橫條可以改日期，拉兩端可以改長短；點一下改名稱與負責人，在空白處拖出一條就是新增。', table.can.alter && !cards && '按「標出負責人、先後、里程碑」，可以標出哪件要等哪件、把小項收在大項底下，或看比原定計畫晚了幾天。'].filter(Boolean) },
-    shared && { title: '像 Excel 寬表那樣填', also: '寬表 橫著排 月份 排班 班表', point: guide('views'), steps: ['按「＋ 圖表、日曆…」，選「寬表」，挑哪一欄排在左邊、哪一欄橫著排、格子裡放什麼。', editable && '直接在格子裡打字，也能從 Excel 貼上一整塊；每一格存成一筆，清空就拿掉。', '同一張表可以排出好幾種寬表，之後按「怎麼排」再改。', '排班、借用這種「誰在哪一天」的，改成「一筆一塊，拖著換」。'].filter(Boolean) as string[] },
+    shared && { title: '像 Excel 寬表那樣填', also: '寬表 橫著排 月份 排班 班表', point: guide('views'), steps: ['按「＋ 圖表、日曆…」，選「寬表」，挑哪一欄直著排、哪一欄橫著排、格子裡放什麼。', editable && '直接在格子裡打字，也能從 Excel 貼上一整塊；每一格存成一筆，清空就拿掉。', '同一張表可以排出好幾種寬表，之後按「怎麼排」再改。', '排班、借用這種「誰在哪一天」的，改成「一筆一塊，拖著換」。'].filter(Boolean) as string[] },
     shared && { title: '在日曆上看哪天有什麼事', point: guide('views'), steps: ['按「＋ 圖表、日曆…」，選「日曆」，挑日期的欄位。有開始和結束的，會畫成跨好幾天的長條。', editable && !cards && '點一件事可以修改，拖到別天就改日期。', table.can.insert && !cards && '滑鼠移到某一天會出現「＋」，按了就新增在那一天。', table.can.insert && cards && '點空白的日子，就新增在那一天。'].filter(Boolean) },
     editable && (pictured !== null || table.can.alter) && { title: '放照片', also: '圖片 拍照 上傳', ...(!pictured && { point: guide('add-field') }), steps: [!pictured && `這張表還沒有放照片的欄位：按${cards ? '資料最下面' : '表格右邊'}的「＋ 新增欄位」，類型選「圖片」。`, cards ? '點一下那張卡片，按「拍照或選圖片」，再按「儲存」。' : phone ? `點那一筆${pictured ? `「${pictured}」` : ''}那一格的 ▾，拍照或選圖片。` : `點那一筆${pictured ? `「${pictured}」` : ''}那一格的 ▾，再按「選圖片」；也可以把圖片直接拖到格子上，或複製圖片後選格子按 Ctrl+V。`, `${cards ? '打開那一筆，' : ''}點一下小圖就會放大。匯入有照片的 Excel 檔（.xlsx），照片會跟著放進同一筆。`].filter((s) => s !== false) },
     editable && (filed !== null || table.can.alter) && { title: '附上規格書、合約這些檔案', also: '檔案 附件 PDF', ...(filed === null && { point: guide('add-field') }), steps: [filed === null && `這張表還沒有放檔案的欄位：按${cards ? '資料最下面' : '表格右邊'}的「＋ 新增欄位」，類型選「附件」。`, cards ? '點一下那張卡片，按「選檔案」，再按「儲存」。' : `點那一筆${filed ? `「${filed}」` : ''}那一格的 ▾ 選檔案，或把檔案直接拖到格子上；一格可以放好幾個，一個最多 20 MB。`, '點檔名就會下載。在搜尋的地方打檔名，也找得到是哪一筆。'].filter((s) => s !== false) },
@@ -69,8 +70,8 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
     shared && !cards && { title: '數字顯示成金額或百分比', steps: ['在表格上按欄位的名稱：數字選「顯示成金額、百分比…」，單選選「標籤的顏色」，日期選「日期的寫法」，可以加上星期或改成民國年。', '只有顯示的樣子改變，資料本身不變，仍然可以加總。'] },
     { title: '帶回 Excel', point: guide('download'), steps: ['先用搜尋或篩選，留下需要的資料。', `按「下載 Excel 檔」${boxed}，篩選過的會寫成「下載這幾筆」。下載的就是畫面上看到的內容。`] },
     { title: '印在紙上', point: guide('print'), steps: [`用篩選留下要印的人，再用「隱藏欄位」${tucked}拿掉不該印出來的內容，例如手機。`, `按${cards ? '同一個地方的' : ''}「列印」${cards ? '' : boxed}，只會印出表格，不會印出按鈕。`] },
-    !!table && { title: '表格太多，清單很長', also: '釘選 分組 收合 排序', steps: [`${phone ? '按下面的「所有表格」，再按' : '在左邊移到'}表格名稱右邊的「⋯」，再按「釘選到最上面」，只有你的畫面會變。`, ...(canArrange(table) ? ['同一個地方也能收進一組，例如「業務」，大家看到的都一樣。'] : [])] },
-    { title: '字太小、畫面太亮', also: '深色 顏色 主題', open: { action: 'display', label: '打開「顯示方式」' }, steps: [`${below}你的 email，再按「顯示方式」，挑字的大小、深色、寬鬆或緊湊，以及主題色，一按就看到結果。`, '只改你自己看到的畫面，換一台電腦或手機登入也一樣。'] },
+    !!table && { title: '表格太多，清單很長', also: '釘選 分組 收合 排序', steps: ['表名下面的「關聯」寫著它和哪幾張表有關，按了就過去。', `${phone ? '按下面的「所有表格」，再按' : '在左邊移到'}表格名稱右邊的「⋯」，再按「釘選到最上面」，只有你的畫面會變。`, ...(canArrange(table) ? ['同一個地方也能收進一組，例如「業務」，大家看到的都一樣。'] : [])] },
+    { title: '字太小、畫面太亮', also: '深色 顏色 主題 節慶 過年 聖誕', open: { action: 'display', label: '打開「顯示方式」' }, steps: [`${below}你的 email，再按「顯示方式」，挑字的大小、深色、寬鬆或緊湊，以及主題色，一按就看到結果。`, '過年過節會自動換上應景的圖；不想看到的話，同一個地方的「節慶佈置」選「不要」。', '只改你自己看到的畫面，換一台電腦或手機登入也一樣。'] },
     phone && !!table && { title: '像電腦一樣，一列一列看', also: '卡片 表格', steps: ['手機上一筆是一張卡片。按「其他工具」裡的「改看表格」，就會變成一列一列的，往右滑看其他欄。', '再按「改看卡片」就換回來。'] },
     { title: '傳一筆給同事', steps: [row, '按上面的「複製這一筆的連結」，貼給同事。對方也要能使用這個資料庫，才打得開。'] },
     !!table?.primaryKey && { title: '在一筆資料上和同事討論', also: '回覆 刪除留言', steps: [row, '拉到下面的「留言」，寫下要說的。輸入 @ 再挑一位同事，他打開 tabloom 就會看到提醒。', '別人說的，按那則下面的「回覆」；自己寫錯的，按「刪除」再重寫，刪了就沒有了。', '挑得到的，都是看得到這一筆的同事。他看不到某些欄位時，送出前會提醒你別把那些內容寫進去。'] },
@@ -142,7 +143,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
     },
     !!table && {
       title: '看表格怎麼連在一起', open: { action: 'relations', label: '打開關係圖' },
-      steps: [`${phone ? '按下面的「所有表格」，再按' : '按左上角'}資料庫名稱旁的「⋯」，選「表格之間的關係」，看每張表記了什麼、和誰連在一起。`,
+      steps: [`${phone ? '按下面的「所有表格」，再按' : '按左上角'}資料庫名稱旁的「⋯」，選「表格之間的關係」，看整張圖。點一張表，只亮出和它有關的。`,
         table.can.alter && '按「＋ 連起兩張表」會多一欄可以挑的，之後不必重打。已經打好字的欄位，改用那一欄選單的「改成從另一張表挑選」，內容才會留著。',
         canCreate && table.can.alter && '同樣的內容一直重複時，按右上角的「更多 ⋯」，選「拆成另一張表」，以後只要改一次。'].filter(Boolean),
     },
@@ -188,21 +189,29 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
 }
 
 /** 放在畫面旁邊，才能一邊看說明一邊做。 */
-export function Help({ small, onExpand, onPoint, onOpen, onClose, ...who }: Omit<Parameters<typeof guides>[0], 'cards' | 'phone'> & {
+export function Help({ small, chapters, toured, onTour, onExpand, onPoint, onOpen, onClose, ...who }: Omit<Parameters<typeof guides>[0], 'cards' | 'phone'> & {
   /** 手機上縮在畫面下面，只留正在看的步驟。 */
-  small: boolean; onExpand: () => void
+  small: boolean; /** 導讀的章節；還沒有表格時沒有。 */ chapters: { id: Chapter; name: string; steps: unknown[] }[]; /** 走完的。 */ toured: Chapter[]; onTour: (chapter: Chapter) => void; onExpand: () => void
   onPoint: (selectors: string[]) => void; onOpen: (action: HelpAction) => void; onClose: () => void
 }) {
   const cards = useCards(), phone = usePhone()
   const [wanted, setWanted] = useState('')
   const words = wanted.toLowerCase().split(/\s+/).filter(Boolean)
   const has = (g: Guide) => { const text = [g.title, g.also ?? '', ...g.steps.filter((s) => typeof s === 'string')].join(' ').toLowerCase(); return words.every((w) => text.includes(w)) }
+  const done = chapters.filter((c) => toured.includes(c.id)).length, upcoming = chapters.find((c) => !toured.includes(c.id)) ?? chapters[0]
   const groups = guides({ ...who, cards, phone }).map((g) => ({ ...g, list: g.list.filter(has) })).filter((g) => g.list.length)
   // 找的字就在標題上時，先打開那一則。
   const best = words.length ? groups.flatMap((g) => g.list).find((g) => words.every((w) => `${g.title} ${g.also ?? ''}`.toLowerCase().includes(w)))?.title : undefined
   return (
     <aside className="help" data-small={small} aria-label="怎麼用">
       <header><h2>想做什麼？</h2><button className="link help-more" onClick={onExpand}>看其他說明</button><button className="icon" aria-label="關閉說明" onClick={onClose}>✕</button></header>
+      {!!upcoming && <button className="help-tour" data-use="tour" onClick={() => onTour(upcoming.id)}>{!done ? '帶我認識畫面' : done < chapters.length ? `接著看：${upcoming.name}` : '再帶我認識一次畫面'}<small>一步一步圈給你看，不會改到資料</small></button>}
+      {chapters.length > 1 && (
+        <details className="help-chapters">
+          <summary>分章節看每個功能（看完 {done} / {chapters.length}）</summary>
+          <ol>{chapters.map((c, i) => <li key={c.id}><button data-use="tour" onClick={() => onTour(c.id)}><span>{i + 1}. {c.name}</span><small className="hint">{toured.includes(c.id) ? '✓ 看完了' : `${c.steps.length} 步`}</small></button></li>)}</ol>
+        </details>
+      )}
       <input type="search" className="help-find" aria-label="找說明" placeholder="找說明，例如：提醒、列印" value={wanted} onChange={(e) => setWanted(e.target.value)} />
       {!groups.length && <Hint>沒有提到「{wanted.trim()}」的說明，{who.table ? '換個說法試試。' : '先打開一張表再找，才會列出那張表能做的事。'}</Hint>}
       {groups.map((group) => (

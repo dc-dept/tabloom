@@ -1,6 +1,9 @@
+import type { Chapter } from '../../shared/tour.ts'
+import type { Verdict, Inbox, MyFeedback } from '../../shared/feedback.ts'
+import type { Sprout, Worn } from '../../shared/sprout.ts'
 import type { AcrossConfig, AcrossGroups, AcrossPage } from '../../shared/across.ts'
 import { createContext, useContext } from 'react'
-import type { WideConfig, WideEdit, WidePage, WideResult, Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion } from '../../shared/types.ts'
+import type { WideConfig, WideEdit, WidePage, WideResult, Attached, Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion } from '../../shared/types.ts'
 
 import type { Brand, Display } from '../../shared/theme.ts'
 import type { About, AboutInput, Asked, DbState, Policy, Registry } from '../../shared/registry.ts'
@@ -94,6 +97,8 @@ export interface NewDatabase {
 export const account = {
   me: () => request<{ me: Me | null; companySignIn: boolean; brand: Brand }>('GET', '/me'),
   saveDisplay: (display: Display) => request('PUT', '/me/display', display),
+  /** 看完或跳過新手導覽，以後不再自動出現。 */
+  toured: (chapter: Chapter | null) => request('PUT', '/me/toured', { chapter }),
   saveBrand: (brand: Brand) => request('PUT', '/brand', brand),
   login: (email: string, password: string) => request<{ me: Me | null }>('POST', '/login', { email, password }).then((r) => r.me),
   /** 整個資料庫的備份；只有平台的負責人能用。 */
@@ -118,8 +123,20 @@ export const account = {
 
   usage: () => request<UsageReport>('GET', '/usage'),
   host: () => request<HostProblems>('GET', '/host'),
-  sendFeedback: (text: string, screen: string, named: boolean) => request('POST', '/feedback', { text, screen, named }),
-  settleFeedback: (id: string) => request('POST', path('feedback', id, 'done')),
+  sendFeedback: (text: string, screen: string, named: boolean, shots: string[]) => request('POST', '/feedback', { text, screen, named, shots }),
+  /** 自己提過的意見；waiting 是還沒看的有幾則，管理員才有。 */
+  feedback: () => request<{ mine: MyFeedback[]; waiting: number }>('GET', '/feedback'),
+  sawReplies: () => request('POST', '/feedback/seen', {}),
+  feedbackShot: (id: string, n: number) => request<{ data: string }>('GET', path('feedback', id, 'shots', String(n))).then((r) => r.data),
+  inbox: () => request<Inbox>('GET', '/feedback/inbox'),
+  answerFeedback: (ids: string[], state: Verdict, reply: string) => request('POST', '/feedback/answer', { ids, state, reply }),
+  addFeedbackKey: (name: string) => request<{ token: string }>('POST', '/feedback/keys', { name }).then((r) => r.token),
+  dropFeedbackKey: (id: string) => request('DELETE', path('feedback', 'keys', id)),
+
+  sprout: () => request<Sprout>('GET', '/sprout'),
+  buySkin: (skin: string) => request<Sprout>('POST', '/sprout/skins', { skin }),
+  wearSkins: (worn: Worn) => request<Sprout>('PUT', '/sprout/worn', worn),
+  hideSprout: (off: boolean) => request<Sprout>('PUT', '/sprout/off', { off }),
 
   registry: () => request<Registry>('GET', '/registry'),
   checkRegistry: () => request('POST', '/registry/check'),
@@ -157,6 +174,7 @@ export const account = {
   shareGroup: (id: string, group: string, access: 'view' | 'edit', hidden: string[]) => request<Omit<Shared, 'token'>>('POST', path('databases', id, 'groups'), { group, access, hidden }),
   setGroupAccess: (id: string, share: string, access: 'view' | 'edit') => request<{ unshared: string[] }>('PATCH', path('databases', id, 'groups', share), { access }),
   unshareGroup: (id: string, share: string) => request<{ leftover: string[] }>('DELETE', path('databases', id, 'groups', share)).then((r) => r.leftover),
+  withdrawRequest: (id: string) => request('DELETE', path('databases', id, 'requests', 'mine')),
   myRequest: (id: string) => request<MyRequest>('GET', path('databases', id, 'requests', 'mine')),
   ask: (id: string, access: 'view' | 'edit', note: string) => request('POST', path('databases', id, 'requests'), { access, note }),
   requests: (id: string) => request<AccessRequest[]>('GET', path('databases', id, 'requests')),
@@ -177,10 +195,11 @@ export const account = {
   addAccount: (id: string, name: string, access: AppAccount['access']) =>
     request<{ connection: AppConnection; unshared: string[] }>('POST', path('databases', id, 'accounts'), { name, access }),
   resetAccount: (id: string, account: string) => request<AppConnection>('POST', path('databases', id, 'accounts', account, 'password'), {}),
+  changeAccount: (id: string, account: string, name: string, access: AppAccount['access']) => request<{ unshared: string[] }>('PATCH', path('databases', id, 'accounts', account), { name, access }),
   removeAccount: (id: string, account: string) => request('DELETE', path('databases', id, 'accounts', account)),
   keys: (id: string) => request<AccessKey[]>('GET', path('databases', id, 'keys')),
   addKey: (id: string, name: string, tables: string[], limits: Record<string, RowLimit>) => request<{ token: string }>('POST', path('databases', id, 'keys'), { name, tables, limits }),
-  setKeyTables: (id: string, key: string, tables: string[], limits: Record<string, RowLimit>) => request('PUT', path('databases', id, 'keys', key), { tables, limits }),
+  setKeyTables: (id: string, key: string, name: string, tables: string[], limits: Record<string, RowLimit>) => request('PUT', path('databases', id, 'keys', key), { name, tables, limits }),
   previewKeyLimit: (id: string, table: string, { match, filters }: RowLimit) => request<{ total: number; visible: number }>('POST', path('databases', id, 'keys', 'preview', table), { match, filters }),
   renewKey: (id: string, key: string) => request<{ token: string }>('POST', path('databases', id, 'keys', key, 'token'), {}),
   removeKey: (id: string, key: string) => request<{ leftover: string[] }>('DELETE', path('databases', id, 'keys', key)),
@@ -220,6 +239,9 @@ export const databaseApi = (db: string) => {
     samples: (table: string, keep: boolean, signal?: AbortSignal) => request<{ samples: Samples | null }>('GET', `${at('tables', table, 'samples')}?edited=${keep ? 'keep' : 'remove'}`, undefined, signal).then((r) => r.samples),
     renameTable: (table: string, name: string) => request<{ name: string }>('PATCH', at('tables', table), { name }),
     deleteTable: (table: string) => request('DELETE', at('tables', table)),
+    restoreTable: (id: string) => request<{ name: string }>('POST', at('gone', id, 'restore')),
+    /** 永久刪除，之後救不回來。 */
+    dropTable: (id: string) => request('DELETE', at('gone', id)),
 
     /** 圖檔用 base64 傳；回傳要存進格子的代號。 */
     saveImage: (data: string, thumb?: string) => request<{ value: string }>('POST', at('images'), { data, thumb }),
@@ -267,6 +289,7 @@ export const databaseApi = (db: string) => {
     unspread: (table: string, detail: string) => request('POST', at('tables', table, 'unspread'), { detail }),
 
     checkRule: (table: string, rule: NewRule, signal?: AbortSignal) => request<RuleCheck>('POST', at('tables', table, 'rules', 'check'), rule, signal),
+    changeRule: (table: string, was: string, rule: NewRule) => request('PUT', at('tables', table, 'rules', was), rule),
     addRule: (table: string, rule: NewRule) => request('POST', at('tables', table, 'rules'), rule),
     deleteRule: (table: string, name: string) => request('DELETE', at('tables', table, 'rules', name)),
 
@@ -286,6 +309,7 @@ export const databaseApi = (db: string) => {
       request<RowPage>('POST', at('tables', table, 'query'), { ...q, clock: clock() }, signal),
     insert: (table: string, values: Values, number?: Numbering, form?: string) => changed(request<Row & { proposed?: number }>('POST', at('tables', table, 'rows'), { values, number, form })),
     mergeRows: (table: string, data: { keep: string; remove: string[]; values: Record<string, CellValue>; seen: Record<string, Values> }) => changed(request<ChangeResult>('POST', at('tables', table, 'merge'), data)),
+    attached: (table: string, ids: string[]) => request<Attached[]>('POST', at('tables', table, 'attached', 'read'), { ids }),
     linkCounts: (table: string, ids: string[]) => request<LinkCounts>('POST', at('tables', table, 'links'), { ids }),
     change: (table: string, change: Change) => changed(request<ChangeResult>('POST', at('tables', table, 'changes'), change)),
     paste: (table: string, fields: string[], ids: string[], rows: string[][]) =>
@@ -317,7 +341,7 @@ export const databaseApi = (db: string) => {
     choices: (table: string, search: string, signal?: AbortSignal) =>
       request<{ id: string; label: string | null }[]>('GET', `${at('tables', table, 'choices')}?search=${encodeURIComponent(search)}`, undefined, signal),
 
-    createView: (table: string, kind: ViewKind, name: string, config: ViewConfig, mine = false) => request<View>('POST', at('tables', table, 'views'), { kind, name, config, ...(mine && { mine }) }),
+    createView: (table: string, kind: ViewKind, name: string, config: ViewConfig, mine = false, /** 放回剛刪掉的那一個，連結才接得回去。 */ was?: string) => request<View>('POST', at('tables', table, 'views'), { kind, name, config, ...(mine && { mine }), ...(was && { was }) }),
     checkers: (table: string) => request<{ people: string[] }>('GET', at('tables', table, 'check', 'people')).then((r) => r.people),
     saveCheck: (table: string, check: TableCheck) => request<object>('PUT', at('tables', table, 'check'), check),
     confirmCheck: (table: string) => request<object>('POST', at('tables', table, 'check')),
@@ -335,6 +359,7 @@ export const databaseApi = (db: string) => {
     comments: (table: string, row: string) => request<RowComment[]>('GET', at('tables', table, 'rows', row, 'comments')),
     commenters: (table: string, row: string) => request<Commenter[]>('GET', at('tables', table, 'rows', row, 'readers')),
     comment: (table: string, row: string, text: string, to: CommentTo[]) => request<RowComment>('POST', at('tables', table, 'rows', row, 'comments'), { text, to }),
+    editComment: (id: string, text: string, to: CommentTo[]) => request<RowComment>('PATCH', at('comments', id), { text, to }),
     removeComment: (id: string) => request<object>('DELETE', at('comments', id)),
     /** 同事在留言裡提到我、還沒看過的。 */
     mentions: () => request<Mention[]>('GET', at('mentions')),
@@ -372,6 +397,7 @@ export const databaseApi = (db: string) => {
     saveDelivery: (what: string, plan: DeliveryPlan) => request<object>('PUT', at('deliveries', what), { ...plan, timeZone: clock().timeZone }),
     removeDelivery: (what: string) => request<object>('DELETE', at('deliveries', what)),
     addChannel: (name: string, url: string) => request<Channel>('POST', at('channels'), { name, url }),
+    renameChannel: (id: string, name: string) => request<object>('PATCH', at('channels', id), { name }),
     removeChannel: (id: string) => request<object>('DELETE', at('channels', id)),
     teams: (view: string) => request<{ notice: TeamsNotice | null; preview: TeamsPreview }>('GET', at('views', view, 'teams')),
     saveTeams: (view: string, notice: { url?: string; hour: number }) => request<object>('PUT', at('views', view, 'teams'), { ...notice, timeZone: clock().timeZone }),

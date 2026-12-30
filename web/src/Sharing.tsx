@@ -181,6 +181,7 @@ function AskForm({ db, has, onOpen }: { db: string; has: boolean; /** 已經可�
   const load = useAction(async () => { setMine(await account.myRequest(db)); setAgain(false) }, () => {})
   useEffect(() => { load.run() }, [db])
   const send = useAction(async () => { await account.ask(db, access, note.trim()); setMine(await account.myRequest(db)); setAgain(false) }, () => {})
+  const withdraw = useAction(async () => { await account.withdrawRequest(db); setMine(await account.myRequest(db)) }, () => {})
   if (load.error) return <p className="error" role="alert">{load.error}</p>
   if (!mine) return <p className="hint">正在讀取…</p>
   if (mine.state === 'member' && !has) return <><p>已經可以用了。</p><button className="primary" onClick={onOpen}>打開資料</button></>
@@ -189,6 +190,8 @@ function AskForm({ db, has, onOpen }: { db: string; has: boolean; /** 已經可�
       {mine.state === 'waiting' ? <Hint className="notice" role="status">已經送出申請。管理者同意之後，重新整理就能{has ? '修改' : '打開'}；急的話，請告訴{has ? '管理者' : '傳連結給你的同事'}。</Hint>
         : <p className="notice warn" role="status">管理者沒有同意{mine.reply ? `：${mine.reply}` : '。'}</p>}
       <button onClick={() => setAgain(true)}>{mine.state === 'waiting' ? '修改申請的內容' : '再申請一次'}</button>
+      {mine.state === 'waiting' && <button className="link" disabled={withdraw.busy} onClick={withdraw.run}>收回申請</button>}
+      {withdraw.error && <p className="error" role="alert">{withdraw.error}</p>}
     </>
   )
   return (

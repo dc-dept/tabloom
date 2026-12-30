@@ -1,4 +1,4 @@
-import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, type WideConfig, OPS, type ViewKind } from '../shared/types.ts'
+import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type Deleted, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, type WideConfig, OPS, type ViewKind } from '../shared/types.ts'
 import { keepUnseenAcross, renameFieldIn, renameTableIn, seenAcross, type AcrossConfig } from '../shared/across.ts'
 import { mergeRules, renameAnswers, renameRules, withRules } from '../shared/formRules.ts'
 import type { Db } from './db.ts'
@@ -602,10 +602,12 @@ export class Meta {
     }
   }
 
-  async createView(table: string, kind: ViewKind, name: string, config: ViewConfig, mine = false): Promise<View> {
+  async createView(table: string, kind: ViewKind, name: string, config: ViewConfig, mine = false, /** 剛刪掉的那一個的編號；用回原本的，連結與報告裡的圖才接得回去。 */ was: string | null = null): Promise<View> {
     const { rows } = await this.#db.query<View>(
-      'insert into tabloom.views (database_id, table_name, kind, name, config, owner) values ($1, $2, $3, $4, $5, $6) returning id::text, kind, name, config',
-      [this.#database, table, kind, name, config, mine ? this.#user : null])
+      `insert into tabloom.views (id, database_id, table_name, kind, name, config, owner) overriding system value
+       select case when $7::bigint < n and not exists (select from tabloom.views where id = $7::bigint) then $7::bigint else n end, $1, $2, $3, $4, $5, $6
+         from nextval(pg_get_serial_sequence('tabloom.views', 'id')) n returning id::text, kind, name, config`,
+      [this.#database, table, kind, name, config, mine ? this.#user : null, was])
     return { ...rows[0]!, ...(mine && { mine }) }
   }
 
@@ -673,6 +675,17 @@ export class Meta {
 
   /** 記下哪幾筆是範本的範例。 */
   async saveSample(table: string, sample: Sample) { await this.#saveBase(table, { sample }) }
+
+  /** 標成已經刪除；null 是救回來。會新增資料到這張表的自動化跟著停下、恢復。 */
+  async saveDeleted(table: string, deleted: Deleted | null) {
+    if (deleted) {
+      await this.#db.query(`update tabloom.automations set active = false, error = $3 where database_id = $1 and active and config #>> '{create,table}' = $2`, [this.#database, table, `「${deleted.name}」已經刪除`])
+      return this.#saveBase(table, { deleted })
+    }
+    await this.#db.query(`update tabloom.automations a set active = true, error = null from tabloom.views v where a.database_id = $1 and v.database_id = $1 and v.table_name = $2 and v.kind = 'base'
+      and not a.active and a.config #>> '{create,table}' = $2 and a.error = '「' || (v.config #>> '{deleted,name}') || '」已經刪除'`, [this.#database, table])
+    await this.#db.query(`update tabloom.views set config = config - 'deleted' where database_id = $1 and table_name = $2 and kind = 'base'`, [this.#database, table])
+  }
 
   /** 每張表的範例；只有從範本建立的才有。 */
   async samples() {

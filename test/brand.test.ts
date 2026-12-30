@@ -22,15 +22,33 @@ beforeAll(async () => {
 afterAll(async () => { await tabloom.app.close(); await pool.end() })
 
 test('顯示方式跟著自己的帳號，不影響別人；沒有這個選項的不收', async () => {
-  const mine = { mode: 'dark', size: 130, density: 'compact', theme: 'plum' }
+  const mine = { mode: 'dark', size: 130, density: 'compact', theme: 'plum', festive: false }
   expect((await send('GET', '/me', undefined, admin)).body.me.display).toEqual(PLAIN)
   expect((await send('PUT', '/me/display', mine, admin)).status).toBe(200)
   expect((await send('GET', '/me', undefined, admin)).body.me.display).toEqual(mine)
   expect((await send('GET', '/me', undefined, colleague)).body.me.display).toEqual(PLAIN)
-  for (const wrong of [{ mode: 'blink' }, { size: 500 }, { density: 'none' }, { theme: '#ff0000' }, { theme: 'toString' }]) {
+  for (const wrong of [{ mode: 'blink' }, { size: 500 }, { density: 'none' }, { theme: '#ff0000' }, { theme: 'toString' }, { festive: 'yes' }]) {
     expect((await send('PUT', '/me/display', { ...mine, ...wrong }, admin)).status, JSON.stringify(wrong)).toBe(400)
   }
   expect((await send('GET', '/me', undefined, admin)).body.me.display).toEqual(mine)
+})
+
+test('看過新手導覽記在自己的帳號，和顯示方式互不影響', async () => {
+  const me = async (who: string) => (await send('GET', '/me', undefined, who)).body.me
+  const before = await me(admin)
+  expect(before.toured).toBeUndefined()
+  const tell = async (chapter: string | null) => (await send('PUT', '/me/toured', { chapter }, admin)).status
+  // 跳過也算看過；走完的章節各記一次。
+  expect(await tell(null)).toBe(200)
+  expect(await me(admin)).toEqual({ ...before, toured: [] })
+  for (const chapter of ['look', 'find', 'look', null]) expect(await tell(chapter)).toBe(200)
+  expect(await tell('nothing')).toBe(400)
+  const toured = expect.toSatisfy((list: string[]) => [...list].sort().join() === 'find,look')
+  expect(await me(admin)).toEqual({ ...before, toured })
+  const next = { ...PLAIN, theme: null, size: 115 }
+  expect((await send('PUT', '/me/display', next, admin)).status).toBe(200)
+  expect(await me(admin)).toEqual({ ...before, toured, display: next })
+  expect((await me(colleague)).toured).toBeUndefined()
 })
 
 test('公司風格只有管理員能改，登入前也看得到；不是色碼或圖片的不收', async () => {

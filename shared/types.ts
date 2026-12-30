@@ -1,3 +1,4 @@
+import type { Chapter } from './tour.ts'
 // 前後端共用的型別與欄位規則。
 import type { DbState } from './registry.ts'
 
@@ -264,6 +265,8 @@ export interface ViewConfig extends Arrangement {
   marks?: Mark[]
   /** 只存在「全部資料」：從範本建立時放進來的範例是哪幾筆；group 相同的是同一次建立的。 */
   sample?: Sample
+  /** 這張表已經刪除，7 天內還救得回來。 */
+  deleted?: Deleted
 }
 export interface Sample { template: string; group: string; ids: string[] }
 
@@ -465,7 +468,7 @@ export interface Report { id: string; table: string; row: string; label: string 
 /** 留言時要讓誰看到、要不要通知他。fields 是寫的人知道對方看不到、也確認過沒有寫到的欄位。 */
 export interface CommentTo { user: string; mention: boolean; fields: string[] }
 /** 一筆資料上的留言。mentions 是提到的同事的 email。 */
-export interface RowComment { id: string; by: string | null; at: string; text: string; mine: boolean; mentions: string[]; /** 提到我，還沒看過。 */ unseen?: boolean }
+export interface RowComment { id: string; by: string | null; at: string; text: string; mine: boolean; mentions: string[]; /** 送出以後又改過。 */ edited?: boolean; /** 提到我，還沒看過。 */ unseen?: boolean }
 /** 留言時可以提到的同事；missing 是我看得到、他看不到的欄位。 */
 export interface Commenter { id: string; email: string; missing: string[] }
 /** 有人在留言裡提到我，還沒看過。 */
@@ -562,7 +565,12 @@ export const seesAll = (table: Table) => !table.limit && !table.partial
 /** 搜尋的文字用空格隔開，每一段都要找到。 */
 export const searchTerms = (search: string) => search.split(/\s+/).filter(Boolean)
 
-export interface DatabaseContents { tables: Table[]; canCreateTables: boolean; /** 本人在每張表上次停在哪裡。 */ last: Record<string, LastViews>
+/** 刪除的表格：oid 是它的編號，name 是原本的名稱，who 是當時已經在這個資料庫裡的人，of 是它屬於哪一張（明細表）。 */
+export interface Deleted { oid: string; name: string; at: string; by: string; email: string; who: string[]; of?: string }
+/** 自己救得回來的表格；by 是別人刪除的。 */
+export interface GoneTable { id: string; name: string; at: string; by?: string }
+
+export interface DatabaseContents { /** 7 天內刪除、還救得回來的表格。 */ gone: GoneTable[]; tables: Table[]; canCreateTables: boolean; /** 本人在每張表上次停在哪裡。 */ last: Record<string, LastViews>
   /** 左側清單的分組：表格名稱對應到組名，大家一樣。 */ groups: Record<string, string>; /** 本人釘選在最上面的表格。 */ pinned: string[]; /** 本人收起來的分組。 */ folded: string[] }
 /** 上次停在哪個畫面（null 是全部資料），以及看過哪些。 */
 export interface LastViews { view: string | null; seen: string[]; /** 上次打開的時間。 */ at: string }
@@ -571,8 +579,8 @@ export interface SavedQuestion { table: string; text: string }
 
 export type SslMode = 'verify' | 'require' | 'disable'
 
-export interface Me { id: string; email: string; admin: boolean; display: Display; /** 這個應用程式在平台上的負責人。 */ owner?: true }
-export interface User extends Omit<Me, 'owner' | 'display'> { active: boolean }
+export interface Me { id: string; email: string; admin: boolean; display: Display; /** 走完的導讀章節；沒有的話就是還沒看過也沒跳過。 */ toured?: Chapter[]; /** 這個應用程式在平台上的負責人。 */ owner?: true }
+export interface User extends Omit<Me, 'owner' | 'display' | 'toured'> { active: boolean }
 
 export interface Database {
   id: string
@@ -866,10 +874,28 @@ export interface Change {
   revive?: boolean
   /** 合併兩筆時，別張表連過來的資料跟著改；和這張表的修改一起成功或一起不改。 */
   others?: { table: string; update: NonNullable<Change['update']> }[]
+  /** 別張表連著的資料一起刪除，或一起救回；和這張表的一起成功或一起不改。 */
+  also?: { table: string; remove?: string[]; restore?: string[] }[]
   /** 這一欄填的是接著編的號碼；有人先用掉時，從最後一號接著編。 */
   number?: Numbering[]
   /** 這一欄只是換了寫法，或把選項併在一起，不是內容變了；用到原本寫法的條件跟著改。 */
   same?: string
+}
+
+/** 刪除之前，別的資料有哪些連著要刪的這幾筆。 */
+export interface Attached {
+  table: string
+  /** 用哪幾欄連過來。 */
+  fields: string[]
+  total: number
+  /** 一定要挑一筆，不能變空白的那一欄。 */
+  required?: string
+  /** 不能一起刪除的原因：沒有權限、要先經過同意、刪了救不回來。 */
+  blocked?: 'can' | 'gate' | 'lost'
+  /** 認得出是哪一筆的內容；太多筆時只有前面的。deeper 是還有別的資料連著它。 */
+  rows: { id: string; label: string | null; about: Record<string, CellValue>; deeper?: true }[]
+  /** 其餘的編號，不列出內容。 */
+  rest: string[]
 }
 
 export interface ChangeResult {
