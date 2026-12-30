@@ -665,9 +665,14 @@ export class Meta {
   /** 記下哪幾筆是範本的範例。 */
   async saveSample(table: string, sample: Sample) { await this.#saveBase(table, { sample }) }
 
-  /** 標成已經刪除；null 是救回來。 */
+  /** 標成已經刪除；null 是救回來。會新增資料到這張表的自動化跟著停下、恢復。 */
   async saveDeleted(table: string, deleted: Deleted | null) {
-    if (deleted) return this.#saveBase(table, { deleted })
+    if (deleted) {
+      await this.#db.query(`update tabloom.automations set active = false, error = $3 where database_id = $1 and active and config #>> '{create,table}' = $2`, [this.#database, table, `「${deleted.name}」已經刪除`])
+      return this.#saveBase(table, { deleted })
+    }
+    await this.#db.query(`update tabloom.automations a set active = true, error = null from tabloom.views v where a.database_id = $1 and v.database_id = $1 and v.table_name = $2 and v.kind = 'base'
+      and not a.active and a.config #>> '{create,table}' = $2 and a.error = '「' || (v.config #>> '{deleted,name}') || '」已經刪除'`, [this.#database, table])
     await this.#db.query(`update tabloom.views set config = config - 'deleted' where database_id = $1 and table_name = $2 and kind = 'base'`, [this.#database, table])
   }
 
