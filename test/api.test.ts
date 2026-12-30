@@ -499,9 +499,19 @@ test('給其他程式的帳號直接連線，只能讀或也能修改，密碼�
   expect((await again.query('select count(*)::int as n from "名冊"')).rows[0].n).toBe(2)
   await again.end()
 
+  // 改名、改成能修改或只能讀，密碼都不變。
+  await ok('PATCH', url('accounts', accounts[0].id), { name: ' 季報 ', access: 'edit' })
+  const same = open(renewed)
+  await same.query(`insert into "名冊" ("名稱") values ('D')`)
+  await ok('PATCH', url('accounts', accounts[0].id), { name: '季報', access: 'view' })
+  await expect(same.query(`insert into "名冊" ("名稱") values ('E')`)).rejects.toMatchObject({ code: '42501' })
+  await same.end()
+  expect((await ok('GET', url('accounts'))).accounts[0]).toMatchObject({ name: '季報', access: 'view' })
+
   // 只有管理者能建立、查看與刪除。
   const other = await signUp('dora@example.com')
   await ok('POST', url('members'), { email: 'dora@example.com', access: 'edit' })
+  expect((await send('PATCH', url('accounts', accounts[0].id), { name: 'x', access: 'edit' }, other)).status).toBe(403)
   expect((await send('GET', url('accounts'), undefined, other)).status).toBe(403)
   expect((await send('POST', url('accounts'), { name: 'x', access: 'view' }, other)).status).toBe(403)
   expect((await send('POST', url('accounts', accounts[0].id, 'password'), {}, other)).status).toBe(403)
@@ -941,7 +951,7 @@ test('連到多筆：存成標準的配對表格，可以匯入、復原、統�
   await change('同事', { update: [{ id: amy.id!, values: { 搭檔: ids(amy, ben) } }] })
   await change('同事', { restore: [await remove('同事', amy.id!)] })
   expect((await query('同事')).rows[0]!.labels['搭檔']).toBe('Amy\nBen, Jr.')
-  await ok('DELETE', url('tables', '同事'))
+  await ok('DELETE', url('gone', (await ok('DELETE', url('tables', '同事'))).id))
   expect((await pool.query(`select from pg_tables where schemaname = '${SCHEMA}' and tablename <> '案子'`)).rowCount).toBe(0)
 })
 
@@ -2126,6 +2136,14 @@ test('不能重複：先列出現有的重複，改好才能開啟，之後每�
   await ok('PATCH', url('tables', '設備', 'fields', '編號'), { name: '財產 "編號"' })
   expect((await meta('設備')).rules.map((r) => r.kind === 'unique' && r.fields)).toEqual([['財產 "編號"'], ['名稱', '部門']])
   expect((await send('PATCH', url('tables', '設備', 'fields', '財產 "編號"'), { kind: 'number' })).body.error).toContain('請先到「避免重複或撞期」移除')
+  // 改一條規則：不符合的時候舊的還在擋，符合了才換掉。
+  const pair = async () => (await meta('設備')).rules.find((r) => r.kind === 'unique' && r.fields.includes('名稱'))!
+  const before2 = await pair()
+  expect((await send('PUT', url('tables', '設備', 'rules', before2.name), { kind: 'unique', fields: ['名稱'] })).status).toBe(409)
+  expect(await pair()).toEqual(before2)
+  await ok('PUT', url('tables', '設備', 'rules', before2.name), { kind: 'unique', fields: ['名稱', '部門', '財產 "編號"'] })
+  expect((await meta('設備')).rules.map((r) => r.kind === 'unique' && r.fields.length)).toEqual([1, 3])
+  await ok('PUT', url('tables', '設備', 'rules', (await pair()).name), { kind: 'unique', fields: ['名稱', '部門'] })
   await ok('DELETE', url('tables', '設備', 'fields', '部門'))
   const [left, ...others] = (await meta('設備')).rules
   expect(others).toEqual([])
@@ -2482,7 +2500,7 @@ test('使用狀況只統計次數，不記是誰，也只有管理員看得到',
   const zone = { host: 'localhost:3000', 'x-time-zone': 'Asia/Taipei' }
   // 前面的測試留在記憶體裡的先寫完再清掉。
   await ok('GET', '/api/usage')
-  await pool.query('delete from tabloom.usage; delete from tabloom.feedback')
+  await pool.query('delete from tabloom.usage')
   const items = [{ event: 'screen.grid', n: 2, seconds: 60 }, { event: '客戶名單', n: 1, seconds: 0 }]
   await ok('POST', '/api/usage', { items })
   await ok('POST', '/api/usage', { items: items.slice(0, 1) })
@@ -2493,22 +2511,14 @@ test('使用狀況只統計次數，不記是誰，也只有管理員看得到',
   await pool.query(`insert into tabloom.members (database_id, user_id, access) select $1, id, 'view' from tabloom.users where email = 'usage@example.com'`, [db])
   await ok('POST', '/api/usage', { items: [{ event: 'click.filter', n: 1, seconds: 0 }] }, reader)
 
-  await ok('POST', '/api/feedback', { text: '希望有圖表', screen: 'grid', named: false }, reader)
-  await ok('POST', '/api/feedback', { text: '請回覆我', screen: 'grid', named: true }, reader)
-  expect((await send('POST', '/api/feedback', { text: ' ', screen: 'grid', named: true }, reader)).status).toBe(400)
-
   const report = await ok('GET', '/api/usage')
   expect(report.rows.map((r: any) => [r.event, r.who, r.n, r.seconds, r.week])).toEqual([
     ['click.filter', 'reader', 1, 0, 1], ['done.table', 'new', 1, 0, 1], ['fail.table', 'new', 1, 0, 1], ['screen.grid', 'new', 4, 120, 4],
   ])
-  expect(report.feedback.map((f: any) => [f.text, f.email])).toEqual([['請回覆我', 'usage@example.com'], ['希望有圖表', null]])
   const { rows: columns } = await pool.query(`select column_name from information_schema.columns where table_schema = 'tabloom' and table_name = 'usage'`)
   expect(columns.map((c) => c.column_name).sort()).toEqual(['day', 'event', 'n', 'seconds', 'who'])
 
-  await ok('POST', `/api/feedback/${report.feedback[0].id}/done`)
-  expect((await ok('GET', '/api/usage')).feedback).toHaveLength(1)
   expect((await send('GET', '/api/usage', undefined, reader)).status).toBe(403)
-  expect((await send('POST', `/api/feedback/${report.feedback[1].id}/done`, undefined, reader)).status).toBe(403)
 })
 
 test('把打字的欄位改成從已經有的表挑選：先說明對不到哪些，可以順便加過去', async () => {

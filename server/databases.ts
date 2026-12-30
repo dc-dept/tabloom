@@ -286,7 +286,7 @@ export class Databases {
         }
       }
       for (const m of managed) await grant(tx, row.schema, m.username, m.access, await this.#hidden(id, m.username), pairings)
-      const cat = await Catalog.load(tx, row.schema, meta)
+      const cat = await Catalog.load(tx, row.schema, meta, null, true)
       for (const table of cat.tables) for (const { limit, ...member } of await meta.limits(table.name)) await applyLimit(tx, cat, table, limit, member)
     }))
   }
@@ -345,7 +345,7 @@ export class Databases {
     return changeAccess(pool, schema, username, access, await this.#hidden(id, username), rows.map((r) => r.via), async (tx) => {
       const meta = new Meta(this.#db, id, await this.owner(id))
       if (!user || !(await meta.limitsOf(user)).some((l) => Object.keys(l.columns).length)) return
-      const cat = await Catalog.load(tx, schema, meta)
+      const cat = await Catalog.load(tx, schema, meta, null, true)
       for (const table of cat.tables) {
         for (const { limit, ...member } of await meta.limits(table.name)) if (member.user === user && limit.columns) await applyLimit(tx, cat, table, limit, { ...member, access })
       }
@@ -373,6 +373,11 @@ export class Databases {
        union all select a.name, a.username, case when d.state = 'active' then a.access else 'view' end, null
          from tabloom.accounts a join tabloom.databases d on d.id = a.database_id where a.database_id = $1`, [id])
     return rows
+  }
+
+  /** 由 tabloom 管權限的每一個人與群組，不包括給其他程式的帳號。 */
+  async people(id: string): Promise<Managed[]> {
+    return (await this.#managed(id)).flatMap(({ name, username, access, user }) => (user === null ? [] : [{ user, username, access, email: name }]))
   }
 
   /** 刪除 tabloom 建立的帳號；刪不掉的回傳名稱，不影響成員已經被移除。 */
@@ -455,6 +460,23 @@ export class Databases {
     return this.#connection(target, account.name, { username: account.username, password: await changePassword(pool, account.username) })
   }
 
+  /** 改用途的名稱，或能不能修改；密碼不變，對方不用重新設定。 */
+  changeAccount(id: string, userId: string, accountId: string, rawName: string, access: AppAccount['access']) { return this.#inLine(id, () => this.#changeAccount(id, userId, accountId, rawName, access)) }
+  async #changeAccount(id: string, userId: string, accountId: string, rawName: string, access: AppAccount['access']): Promise<{ unshared: string[] }> {
+    const row = await this.#owned(id, userId)
+    const name = rawName.trim()
+    if (!name) throw new UserError('請輸入用途，例如「報表」。')
+    const account = await this.#account(id, accountId)
+    let unshared: string[] = []
+    if (account.access !== access) {
+      inUse(row)
+      const { pool, schema } = await this.#admin(id, userId)
+      unshared = await this.#changeAccess(id, pool, schema, { username: account.username, user: null }, access)
+    }
+    await this.#db.query('update tabloom.accounts set name = $2, access = $3 where id = $1', [accountId, name, access])
+    return { unshared }
+  }
+
   /** 刪不掉時留在清單裡：這個帳號不經過 tabloom，仍然連得進來。 */
   removeAccount(id: string, userId: string, accountId: string) { return this.#inLine(id, () => this.#removeAccount(id, userId, accountId)) }
   async #removeAccount(id: string, userId: string, accountId: string) {
@@ -514,15 +536,17 @@ export class Databases {
   }
 
   /** limits 是每張表看得到哪幾筆、哪幾欄；沒有提到的表格照原本的，以前拿掉又選回來的也是。要全部開放就給空的條件。 */
-  async setKeyTables(id: string, userId: string, keyId: string, tables: string[], limits?: Record<string, RowLimit>) {
+  async setKeyTables(id: string, userId: string, keyId: string, tables: string[], limits?: Record<string, RowLimit>, rawName?: string) {
     await this.#owned(id, userId)
+    if (rawName !== undefined && !rawName.trim()) throw new UserError('請輸入給誰用，例如「公司的 AI 助理」。')
     if (!tables.length) throw new UserError('請至少選一張表格；不再使用的話，請刪除這把金鑰。')
     const { username } = await this.#key(id, keyId)
     const { pool, schema } = await this.#admin(id, userId)
     await transaction(this.#db, (settings) => transaction(pool, async (tx) => {
+      if (rawName !== undefined) await settings.query('update tabloom.keys set name = $2 where id = $1', [keyId, rawName.trim()])
       const { rows: [saved] } = await settings.query<{ name: string; limits: Record<string, RowLimit> }>('select name, limits from tabloom.keys where id = $1 for update', [keyId])
       const user = KEY + keyId, meta = new Meta(settings, id, userId)
-      const cat = await Catalog.load(tx, schema, meta)
+      const cat = await Catalog.load(tx, schema, meta, null, true)
       const now = await shapes(tx, cat), before = await reviveKey(settings, id, user, cat, async () => now)
       await putAway(settings, id, user, Object.entries(saved!.limits).flatMap(([table, limit]) => (tables.includes(table) ? [] : [{ table, limit }])), now)
       for (const name of new Set([...Object.keys(saved!.limits), ...tables])) {
@@ -587,8 +611,8 @@ export class Databases {
   }
 
   async #account(id: string, accountId: string) {
-    const { rows: [row] } = await this.#db.query<{ name: string; username: string }>(
-      'select name, username from tabloom.accounts where id = $1 and database_id = $2', [accountId, id])
+    const { rows: [row] } = await this.#db.query<Pick<AppAccount, 'name' | 'username' | 'access'>>(
+      'select name, username, access from tabloom.accounts where id = $1 and database_id = $2', [accountId, id])
     if (!row) throw new UserError('找不到這個帳號，可能已經刪除。', 404)
     return row
   }
@@ -611,11 +635,14 @@ export class Databases {
          from tabloom.members m join tabloom.users u on u.id = m.user_id join tabloom.databases d on d.id = m.database_id
         where d.id = $1 and m.share_id is null order by owner desc, u.email`, [id])
     const { pool, schema } = await this.#admin(id, userId)
+    // 刪除、還沒過 7 天的表格不列出來；救回來時限制還在。
+    const { rows: aside } = await this.#db.query<{ name: string }>(`select table_name as name from tabloom.views where database_id = $1 and kind = 'base' and config ? 'deleted'`, [id])
+    const present = (saved: Omit<MemberLimit, 'active'>[]) => saved.filter((l) => !aside.some((a) => a.name === l.table))
     try {
       const members: Member[] = []
-      for (const { username, saved, ...m } of rows) members.push({ ...m, limits: saved.length ? await this.#limits(pool, schema, username!, saved) : [] })
+      for (const { username, saved, ...m } of rows) members.push({ ...m, limits: saved.length ? await this.#limits(pool, schema, username!, present(saved)) : [] })
       const groups: GroupShare[] = []
-      for (const { username, saved, ...g } of await this.#shares(id)) groups.push({ ...g, limits: await this.#limits(pool, schema, username, saved) })
+      for (const { username, saved, ...g } of await this.#shares(id)) groups.push({ ...g, limits: await this.#limits(pool, schema, username, present(saved)) })
       const { rows: admins } = await this.#db.query<{ email: string }>('select email from tabloom.users where admin and active order by email')
       return { members, groups, ...await myRole(pool), admins: admins.map((a) => a.email) }
     } catch (e) {
@@ -709,7 +736,7 @@ export class Databases {
     const meta = new Meta(settings, id, ownerId), before = (await settings.query('select from tabloom.past_limits where database_id = $1 and who = $2 limit 1', [id, who])).rowCount
     if (!before && !hidden.length) return []
     return transaction(pool, async (tx) => {
-      const cat = await Catalog.load(tx, schema, meta), all = await reviveMember(settings, id, who, cat, tx)
+      const cat = await Catalog.load(tx, schema, meta, null, true), all = await reviveMember(settings, id, who, cat, tx)
       const past = [...all.filter((p) => !hidden.includes(p.table)), ...hidden.map((name) => ({ table: cat.table(name).name, limit: { match: 'all', filters: [], hidden: true } as RowLimit }))]
       // 條件可能互相參照，所以先全部存好再套用。
       for (const { table, limit } of past) await meta.saveLimit(table, member.user, limit)
@@ -720,7 +747,7 @@ export class Databases {
         await applyLimit(tx, cat, t, closed, member)
       }
       await forget(settings, id, who)
-      return all.map((p) => p.table)
+      return all.flatMap((p) => (cat.aside.some((g) => g.table === p.table) ? [] : [p.table]))
     })
   }
 

@@ -7,7 +7,7 @@ import type { Db } from './db.ts'
 /** 圖上最多往回看幾週。 */
 const WEEKS = 8
 
-/** 一個資料庫的表有沒有人管。負責人的算法和 care.ts、meta.checks 一樣；範例和約定不用確認的不算。 */
+/** 一個資料庫的表有沒有人管。負責人的算法和 care.ts、meta.checks 一樣；範例、約定不用確認的，和刪除後還留著幾天的不算。 */
 export async function caredFor(db: Db, database: string, tables: { name: string; oid: number }[]): Promise<Cared> {
   const { rows: [r] } = await db.query<Cared>(
     `select count(*)::int as all, (count(*) filter (where owned and sure))::int as sure, (count(*) filter (where not owned))::int as alone
@@ -19,7 +19,7 @@ export async function caredFor(db: Db, database: string, tables: { name: string;
                join tabloom.databases d on d.id = $1 join tabloom.users o on o.id = d.owner_id
                left join tabloom.checks c on c.database_id = d.id and c.table_name = t.name
               where c.every is distinct from ${NEVER}
-                and not exists (select from tabloom.views v where v.database_id = d.id and v.table_name = t.name and v.kind = 'base' and v.config ? 'sample')) x`,
+                and not exists (select from tabloom.views v where v.database_id = d.id and v.table_name = t.name and v.kind = 'base' and v.config ?| '{sample,deleted}')) x`,
     [database, tables.map((t) => t.name), tables.map((t) => t.oid)])
   return r!
 }
@@ -46,14 +46,15 @@ export async function readSuccess(db: Db): Promise<Success> {
     `select g::date::text as week, coalesce(w.people, 0) as people
        from generate_series(greatest((select min(week) from tabloom.weekly), date_trunc('week', current_date)::date - ${7 * (WEEKS - 1)}), date_trunc('week', current_date), interval '7 days') g
        left join tabloom.weekly w on w.week = g::date where exists (select from tabloom.weekly) order by g`)
-  // 範本裡編造的（沒有是誰說的）與範例表上試著說的不算。看過覺得不用改的不算改好；那一筆已經刪掉的，也沒有什麼好等的。
+  // 範本裡編造的（沒有是誰說的）與範例表上試著說的不算。看過覺得不用改的不算改好；那一筆或整張表已經刪掉的，也沒有什麼好等的。
   const { rows: [fix] } = await db.query<Success['fixes']>(
-    `with r as (select r.at, r.done_at, r.gone, d.state, extract(epoch from r.done_at - r.at) / 86400 as days
+    `with r as (select r.at, r.done_at, r.gone, d.state, extract(epoch from r.done_at - r.at) / 86400 as days,
+                       exists (select from tabloom.views v where v.database_id = r.database_id and v.table_name = r.table_name and v.kind = 'base' and v.config ? 'deleted') as dropped
                   from tabloom.reports r join tabloom.databases d on d.id = r.database_id
                  where r.user_id is not null and r.how is distinct from 'kept'
                    and not exists (select from tabloom.views v where v.database_id = r.database_id and v.table_name = r.table_name and v.kind = 'base' and v.config ? 'sample')),
           done as (select days from r where done_at > now() - make_interval(days => ${FIX_DAYS})),
-          open as (select at from r where done_at is null and gone is null and state = 'active')
+          open as (select at from r where done_at is null and gone is null and not dropped and state = 'active')
      select (select array[count(*) filter (where days <= 1), count(*) filter (where days > 1 and days <= 3), count(*) filter (where days > 3 and days <= 7), count(*) filter (where days > 7)]::int[] from done) as took,
             (select percentile_cont(0.5) within group (order by days)::float8 from done) as half,
             (select count(*)::int from open) as waiting, (select floor(extract(epoch from now() - min(at)) / 86400)::int from open) as oldest`)

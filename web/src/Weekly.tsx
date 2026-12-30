@@ -1,3 +1,4 @@
+import { touring } from './touring.ts'
 import { Hint } from './ui.tsx'
 import { useCallback, useContext, useEffect, useState } from 'react'
 import type { Table, Week, WeekTable } from '../../shared/types.ts'
@@ -56,7 +57,7 @@ export function Weekly({ db, owner, tables, onSeen }: { db: string; /** 只有�
       if (ago || w.seen) return
       // 這週第一次來才自己打開。
       if (w.tables.length) setOpen(true)
-      api.sawWeek().then(onSeen, () => {})
+      if (!touring.now) api.sawWeek().then(onSeen, () => {})
     }, (e: Error) => { if (live) setError(e.message) })
     return () => { live = false }
   }, [api, ago, onSeen])

@@ -150,7 +150,7 @@ async function shownTo(seat: Seat, all: Seat, name: string) {
   return new Map([...await keysOf(all, all.cat.table(name))].filter(([n]) => seen.has(n)))
 }
 
-interface Saved { id: string; oid: string; row: string; user: string | null; by: string | null; at: string; shown: string[]; free: boolean; mine: boolean; unseen: boolean; cleared: string[] | null; mentions: { email: string }[]; body: Buffer }
+interface Saved { id: string; oid: string; row: string; user: string | null; by: string | null; at: string; shown: string[]; free: boolean; mine: boolean; edited: boolean; unseen: boolean; cleared: string[] | null; mentions: { email: string }[]; body: Buffer }
 
 export class Comments {
   readonly #db: Db
@@ -170,7 +170,7 @@ export class Comments {
   /** where 接在 tabloom.comments c 後面；$1 是資料庫，$2 是讀的人。 */
   async #saved(owner: Owner, where: string, params: unknown[]) {
     const { rows } = await this.#db.query<Saved>(
-      `select c.id::text, c.table_oid::text as oid, c.row_id as row, c.user_id::text as user, u.email as by, to_json(c.at) #>> '{}' as at, c.shown, $2 = any(c.free) as free, c.user_id = $2 is true as mine, coalesce(me.mentioned and me.seen_at is null, false) as unseen, me.cleared, c.body,
+      `select c.id::text, c.table_oid::text as oid, c.row_id as row, c.user_id::text as user, u.email as by, to_json(c.at) #>> '{}' as at, c.shown, $2 = any(c.free) as free, c.user_id = $2 is true as mine, c.edited_at is not null as edited, coalesce(me.mentioned and me.seen_at is null, false) as unseen, me.cleared, c.body,
               coalesce((select json_agg(json_build_object('email', w.email) order by w.email) from tabloom.comment_readers r join tabloom.users w on w.id = r.user_id where r.comment_id = c.id and r.mentioned), '[]') as mentions
          from tabloom.comments c left join tabloom.users u on u.id = c.user_id left join tabloom.comment_readers me on me.comment_id = c.id and me.user_id = $2
         where c.database_id = $1 and c.gone is null and ${where}`, [owner.database, owner.user, ...params])
@@ -191,9 +191,9 @@ export class Comments {
     const saved = (await this.#saved(owner, 'c.table_oid = $3 and c.row_id = $4 order by c.id desc limit $5', [oid, id, MAX])).reverse()
     if (!saved.length) return []
     const sight = await sightOf(mine, all, table.name)
-    return saved.filter((c) => this.#readable(c, sight)).flatMap(({ id, by, at, mine, unseen, mentions, body }) => {
+    return saved.filter((c) => this.#readable(c, sight)).flatMap(({ id, by, at, mine, edited, unseen, mentions, body }) => {
       const text = this.#text(body, owner.database)
-      return text === null ? [] : [{ id, by, at, mine, text, mentions: mentions.map((m) => m.email), ...(unseen && { unseen }) }]
+      return text === null ? [] : [{ id, by, at, mine, text, mentions: mentions.map((m) => m.email), ...(edited && { edited }), ...(unseen && { unseen }) }]
     })
   }
 
@@ -230,11 +230,10 @@ export class Comments {
     return members.flatMap((m) => { const missing = found.get(team(m)); return missing ? [{ id: m.id, email: m.email, missing }] : [] })
   }
 
-  async add(mine: Seat, all: Seat, open: Open, owner: Owner, name: string, row: string, text: string, to: CommentTo[]): Promise<RowComment> {
-    if (!text) throw new UserError('請先寫下內容。')
-    const { table, id, oid } = await this.#row(mine, name, row)
+  /** 誰會看到這一則；提到看不到這一筆、或看不到某幾欄卻沒有確認過的人時擋下來。 */
+  async #readers(mine: Seat, all: Seat, open: Open, owner: Owner, table: Table, id: string, to: CommentTo[]) {
     if (new Set(to.map((t) => t.user)).size !== to.length) throw new UserError('同一位同事提到了兩次。')
-    const people = new Map((to.length ? await this.people(mine, all, open, owner, name, id, to.map((t) => t.user)) : []).map((p) => [p.id, p]))
+    const people = new Map((to.length ? await this.people(mine, all, open, owner, table.name, id, to.map((t) => t.user)) : []).map((p) => [p.id, p]))
     const shown = await shownTo(mine, all, table.name)
     const readers = to.map(({ user, mention, fields }) => {
       const p = people.get(user)
@@ -243,12 +242,42 @@ export class Comments {
       if (unsaid.length) throw new UserError(`${short(p.email)} 看不到${list(unsaid)}的全部內容，所以沒有送出。確認留言沒有寫到這幾欄，再勾選讓他看到。`, 409)
       return { user, mention, email: p.email, cleared: p.missing.flatMap((f) => shown.get(f) ?? []) }
     })
+    return { shown: [...shown.values()], readers, saved: JSON.stringify(readers.map((r) => ({ user_id: r.user, mentioned: r.mention, cleared: r.cleared }))), mentions: readers.filter((r) => r.mention).map((r) => r.email).toSorted() }
+  }
+
+  async add(mine: Seat, all: Seat, open: Open, owner: Owner, name: string, row: string, text: string, to: CommentTo[]): Promise<RowComment> {
+    if (!text) throw new UserError('請先寫下內容。')
+    const { table, id, oid } = await this.#row(mine, name, row)
+    const { shown, saved: readers, mentions } = await this.#readers(mine, all, open, owner, table, id, to)
     const { rows: [saved] } = await this.#db.query<{ id: string; at: string; by: string }>(
       `with c as (insert into tabloom.comments (database_id, table_oid, row_id, user_id, shown, body, free) values ($1, $2, $3, $4, $5, $6, $8) returning id, at, user_id),
             r as (insert into tabloom.comment_readers (comment_id, user_id, mentioned, cleared) select c.id, x.user_id, x.mentioned, array(select jsonb_array_elements_text(x.cleared)) from c, jsonb_to_recordset($7::jsonb) as x(user_id bigint, mentioned boolean, cleared jsonb))
        select c.id::text, to_json(c.at) #>> '{}' as at, u.email as by from c join tabloom.users u on u.id = c.user_id`,
-      [owner.database, oid, id, owner.user, [...shown.values()], this.#secrets.encrypt(text, owner.database), JSON.stringify(readers.map((r) => ({ user_id: r.user, mentioned: r.mention, cleared: r.cleared }))), await this.#free(all, owner)])
-    return { ...saved!, text, mine: true, mentions: readers.filter((r) => r.mention).map((r) => r.email).toSorted() }
+      [owner.database, oid, id, owner.user, shown, this.#secrets.encrypt(text, owner.database), readers, await this.#free(all, owner)])
+    return { ...saved!, text, mine: true, mentions }
+  }
+
+  /** 只有寫的人能改。確認過沒有寫到哪幾欄是針對原本那段話，所以改了要重新確認；已經看過的不再提醒一次。 */
+  async edit(mine: Seat, all: Seat, open: Open, owner: Owner, id: string, text: string, to: CommentTo[]): Promise<RowComment> {
+    if (!text) throw new UserError('請先寫下內容。')
+    const gone = new UserError('這則留言已經不在了，或不是你寫的。', 404)
+    if (!/^\d{1,18}$/.test(id)) throw gone
+    const [was] = await this.#saved(owner, 'c.id = $3 and c.user_id = $2', [id])
+    if (!was) throw gone
+    let at: Table | undefined
+    for (const t of mine.cat.tables) if (String(await tableOid(mine.db, mine.cat, t)) === was.oid) { at = t; break }
+    if (!at) throw gone
+    const { table } = await this.#row(mine, at.name, was.row)
+    const { shown, saved, mentions } = await this.#readers(mine, all, open, owner, table, was.row, to)
+    const { rowCount } = await this.#db.query(
+      `with c as (update tabloom.comments set body = $3, shown = $4, free = $5, edited_at = now() where id = $1 and user_id = $2 and gone is null returning id),
+            x as (select c.id, r.user_id, r.mentioned, array(select jsonb_array_elements_text(r.cleared)) as cleared from c, jsonb_to_recordset($6::jsonb) as r(user_id bigint, mentioned boolean, cleared jsonb)),
+            d as (delete from tabloom.comment_readers r using c where r.comment_id = c.id and r.user_id not in (select user_id from x)),
+            n as (insert into tabloom.comment_readers (comment_id, user_id, mentioned, cleared) select id, user_id, mentioned, cleared from x
+                  on conflict (comment_id, user_id) do update set mentioned = excluded.mentioned, cleared = excluded.cleared)
+       select from c`, [id, owner.user, this.#secrets.encrypt(text, owner.database), shown, await this.#free(all, owner), saved])
+    if (!rowCount) throw gone
+    return { id, by: was.by, at: was.at, text, mine: true, mentions, edited: true }
   }
 
   /** 現在沒有任何限制、每一張表都看得到的同事。 */

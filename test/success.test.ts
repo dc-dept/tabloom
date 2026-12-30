@@ -102,6 +102,15 @@ test('問題有解決：從說有錯到改好；不用改的、範本編造的�
   expect((await success()).fixes.took).toEqual([2, 1, 0, 1])
 })
 
+test('刪除後還留著幾天的表不算，上面等著處理的也不算', async () => {
+  const before = (await care())!
+  await send('POST', at('/tables/密甲/reports'), { row: '1', note: '密' }, staff[1])
+  const { waiting } = (await success()).fixes
+  await send('DELETE', at('/tables/密甲'))
+  expect((await care())!.all).toBe(before.all - 1)
+  expect((await success()).fixes.waiting).toBe(waiting - 2)
+})
+
 test('只有系統管理員看得到，而且沒有表名與 email', async () => {
   expect((await tabloom.app.inject({ method: 'GET', url: '/api/registry', headers: { host: 'localhost:3000', cookie: owner } })).statusCode).toBe(403)
   expect(JSON.stringify(await success())).not.toMatch(/密|@/)
