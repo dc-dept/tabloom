@@ -1962,7 +1962,7 @@ th:has(+ .add) > .resizer { right: 0; }
 .view-tools { display: contents; }
 @media (min-width: 761px) {
   .toolbar .layout-by { margin-right: 0; align-self: flex-start; }
-  .view-tools > .chart-tools { order: 7; display: flex; flex: 1 1 0; min-width: min(560px, 100%); flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; padding: 0; }
+  .view-tools > .chart-tools { display: contents; } .view-tools > .chart-tools > * { order: 7; } .toolbar > .view-tools:not(:empty) + .anchor > .tool { margin-left: auto; }
   .view-tools label { gap: 4px; font-size: 13px; color: var(--muted); }
   .view-tools select { width: auto; min-width: 0; max-width: 150px; field-sizing: content; }
   .toolbar > .view-tools:empty + .anchor > .tool { margin-left: auto; }
@@ -1983,3 +1983,6 @@ th:has(+ .add) > .resizer { right: 0; }
 .dialog-body > .actions:last-child, .dialog-body > form > .actions:last-child { border-top: 1px solid var(--line); }
 .help > header > .icon:not(:hover) { background: none; }
 @media (min-width: 761px) { .dialog { max-height: calc(100dvh - 48px); } .dialog:has(.way), .dialog:has(.field-name) { max-height: calc(94dvh - 24px); } }
+/* 圖的動作放在標題右邊，和標題同一行 */
+@media (min-width: 761px) { .chart-do { position: relative; z-index: 1; display: flex; justify-content: flex-end; gap: 8px; margin-bottom: -48px; } .chart-do label { display: flex; align-items: center; gap: 6px; margin-right: 6px; font-size: 14px; color: var(--muted); } .chart-do ~ .chart > h2 { min-height: 36px; padding-right: 300px; } }
+@media (max-width: 760px) { .chart-page .chart ~ .chart-tools { column-gap: 18px; } .chart-page .chart ~ .chart-tools .link { margin: 0; padding-inline: 0; } }

@@ -363,6 +363,11 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
       </div>
     ))
   }
+  const acts = <>
+    {canYears && <label className="toggle"><input type="checkbox" checked={years} onChange={(e) => set({ years: e.target.checked || undefined })} />和去年同月比</label>}
+    {canEdit && <button className={editing ? 'primary' : ''} aria-pressed={editing} onClick={() => setEditing(!on)}>{editing ? '改好了' : '改資料'}</button>}
+    {cross && chart.split && <button onClick={() => set({ flip: !saved.flip || undefined })}>直的橫的對調</button>}
+  </>
   return (
     <>
       <div className="chart-page">
@@ -392,11 +397,10 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
             </label>
           )}
           <Between day={dated ? by : table.fields.find(isDated)} condition={query.config} onChange={(filters) => onConfig({ filters })} />
-          {canYears && <label className="toggle"><input type="checkbox" checked={years} onChange={(e) => set({ years: e.target.checked || undefined })} />和去年同月比</label>}
-          {canEdit && <button className={editing ? 'primary' : ''} aria-pressed={editing} onClick={() => setEditing(!on)}>{editing ? '改好了' : '改資料'}</button>}
-          {cross && chart.split && <button onClick={() => set({ flip: !saved.flip || undefined })}>直的橫的對調</button>}
+          {phone && acts}
         </div>
         </ViewTools>
+        {!phone && !props.paper && (canEdit || canYears || cross && chart.split) && <div className="chart-do screen-only">{acts}</div>}
         {error && <p className="error" role="alert">{error}</p>}
         {current && (current.total === 0 ? <Hint>沒有符合的資料，畫不出圖。</Hint> : (
           <>
