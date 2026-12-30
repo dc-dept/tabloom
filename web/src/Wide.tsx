@@ -222,7 +222,7 @@ const onTime = (day: string) => { const d = parseDay(day); d.setHours(9); return
 
 /** 一格寫出來的字；好幾筆的數字寫加總。 */
 export const textOf = (f: Field, cell: WideCell | null, say: (f: Field, row: Row) => string = display) =>
-  !cell ? '' : cell.count > 1 && canSum(f) ? cell.sums[f.name] ?? '' : cell.rows.map((r) => say(f, r)).filter(Boolean).join('、') + (cell.count > cell.rows.length ? '…' : '')
+  !cell ? '' : cell.count > 1 && canSum(f) ? say(f, { id: null, values: { [f.name]: cell.sums[f.name] ?? null }, labels: {} }) : cell.rows.map((r) => say(f, r)).filter(Boolean).join('、') + (cell.count > cell.rows.length ? '…' : '')
 
 export type Inner = SheetProps & {
   page: WidePage; columns: ChartKey[]; columnKeys: Keys; every: Every; newLines: ChartKey[][]; setNewLines: React.Dispatch<React.SetStateAction<ChartKey[][]>>
@@ -386,7 +386,7 @@ function Cells({ table, wide, parts, page, columns, columnKeys, every, newLines,
       const c = byName.get(field.name)!
       if (c.type === 'lead') return isDay(field) || c.field.kind === 'checkbox' ? { text: leadText(c.at, row as Line), count: 0 } : null
       const at = cellOf(row, field)
-      return at?.cell && at.cell.count > 1 ? { text: textOf(field.kind === 'number' ? at.c.of : at.c.of, at.cell), count: at.cell.count } : null
+      return at?.cell && at.cell.count > 1 ? { text: textOf(at.c.of, at.cell), count: at.cell.count } : null
     },
     open,
     above: (field) => { const c = byName.get(field.name)!; return cells.length < 2 || c.type === 'lead' ? null : c.type === 'sum' ? sums.length > 1 ? { text: '合計', own: c.of.name, first: c.of === sums[0] } : null : { text: axisText(column, c.column, every, columnKeys), own: c.of.name, first: c.of === cells[0] } },

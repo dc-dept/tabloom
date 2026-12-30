@@ -609,9 +609,9 @@ const production: Template = {
       // 今天的還沒填，看得出哪幾格要補。
       rows: ([['一線', 120], ['二線', 200], ['三線', 80]] as const).flatMap(([line, plan]) => [-6, 4, -15, 2, null].map((gap, i) => [line, day(i - 4), plan, gap === null ? null : plan + gap])),
       rules: [{ kind: 'unique', fields: ['產線', '日期'] }],
-      tries: [{ kind: '畫面', what: '寬表', pic: 'wide', view: '各線每天做多少', how: '直接在格子裡打字，或從 Excel 貼上一整塊。' }],
+      tries: [{ kind: '畫面', what: '寬表', pic: 'wide', view: '各線產量', how: '直接在格子裡打字，或從 Excel 貼上一整塊。' }],
       views: [
-        { kind: 'wide', name: '各線每天做多少', config: { wide: { rows: ['產線'], column: '日期', cells: ['預計', '實際'], every: 'day', sums: true } } },
+        { kind: 'wide', name: '各線產量', config: { wide: { rows: ['產線'], column: '日期', cells: ['實際'], every: 'day', sums: true } } },
         { kind: 'chart', name: '每天的產量', config: { by: '日期', chart: { shape: 'line', every: 'day', split: '產線', total: { op: 'sum', field: '實際' } } } },
       ],
     },
