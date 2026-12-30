@@ -786,7 +786,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   const { undo, redo } = history
   useEffect(() => {
     if (!notice || (notice.next && 'stay' in notice.next)) return
-    const timer = setTimeout(() => setNotice(null), /* 還能接著按的留久一點。 */ notice?.also ? 60_000 : 12_000)
+    const timer = setTimeout(() => setNotice(null), /* 還能接著按的留久一點。 */ notice?.also ? 60_000 : notice?.undo || notice?.next || notice?.gain ? 12_000 : 6000)
     // 手機畫面小，訊息會蓋住剛改完要看的地方；看過以後繼續做別的事就收起來。
     const done = (e: Event) => { if (!(e.target as Element).closest?.('.toast')) setNotice(null) }
     const seen = phone ? setTimeout(() => { addEventListener('pointerdown', done); addEventListener('wheel', done) }, 2500) : undefined

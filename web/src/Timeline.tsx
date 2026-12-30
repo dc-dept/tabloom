@@ -348,6 +348,8 @@ export function Timeline(props: LayoutProps) {
   /** 沒有名稱欄的表：卡片上先給一格打名稱，存的時候才真的加上這一欄。 */
   const titling: Field | null = !table.labelField && !!props.onNewField && !!onEdit && !props.paper ? { ...by, name: free('名稱'), kind: 'text', required: false, readonly: false, primaryKey: false } : null
   const quick = [titling ?? table.fields.find((f) => f.name === table.labelField), owner, state, by, end, mark, part, wait].filter((f, i, all): f is Field => !!f && !f.readonly && !f.primaryKey && all.indexOf(f) === i)
+  /** 這一件還沒打名稱，而且可以在小卡片上補。 */
+  const naming = table.fields.find((f) => f.name === table.labelField), nameless = (row: Row) => !!titling || !props.paper && !!onEdit && table.can.update && naming?.kind === 'text' && !naming.readonly && !row.values[naming.name]
   const quickFor = (row: Row | null) => (row && known.get(row.id!)?.kids.length ? quick.filter((f) => f !== by && f !== end && f !== mark) : quick)
   const canAdd = table.can.insert && !!onEdit && !by.readonly
   const showCard = (row: Row, at: { x: number; y: number }) => { if (!table.can.update || !onEdit || !quick.length) return onOpen(row); setCard({ row, preset: Object.fromEntries(quickFor(row).map((f) => [f.name, row.values[f.name] ?? null])), labels: row.labels, at }) }
@@ -668,7 +670,7 @@ export function Timeline(props: LayoutProps) {
                   <div className="time-label" title={l.name} style={l.depth ? { paddingLeft: 10 + Math.min(l.depth, 4) * 18 } : undefined}>
                     {l.row ? <>
                       {l.bars[0]!.kids.length > 0 && !props.paper && <button className="time-fold" aria-expanded={!folded.includes(l.key)} aria-label={`${folded.includes(l.key) ? '展開' : '收起'}「${l.name}」`} onClick={() => setFolded((f) => (f.includes(l.key) ? f.filter((k) => k !== l.key) : [...f, l.key]))}>{folded.includes(l.key) ? '▸' : '▾'}</button>}
-                      <button data-whole={l.bars[0]!.kids.length > 0 || undefined} data-unnamed={!!titling || undefined} aria-label={titling ? '打上名稱' : undefined} onClick={(e) => (phone || titling ? showCard(l.row!, { x: e.clientX, y: e.clientY }) : onOpen(l.row!))}>{titling ? '＋ 打上名稱' : l.name}</button>
+                      <button data-whole={l.bars[0]!.kids.length > 0 || undefined} data-unnamed={nameless(l.row) || undefined} aria-label={nameless(l.row) ? '打上名稱' : undefined} onClick={(e) => (phone || nameless(l.row!) ? showCard(l.row!, { x: e.clientX, y: e.clientY }) : onOpen(l.row!))}>{nameless(l.row) ? '＋ 打上名稱' : l.name}</button>
                       {l.bars[0]!.kids.length > 0 && counted(l.bars[0]!)}
                       {part && canAdd && !phone && !props.paper && !part.readonly && !l.bars[0]!.mark && (l.depth === 0 || l.bars[0]!.kids.length > 0) && <button className="time-under" aria-label={`在「${l.name}」底下加一件`} title={`在「${l.name}」底下加一件`} onClick={(e) => addUnder(l.bars[0]!, { x: e.clientX, y: e.clientY })}>＋</button>}
                     </> : <><span className="ellipsis">{l.name}</span><span className="hint">{l.bars.length}</span></>}
