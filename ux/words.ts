@@ -30,7 +30,7 @@ export const skim = (page: Page) => page.evaluate(() => {
   if (!document.querySelector('#skim')) {
     const css = document.createElement('style')
     css.id = 'skim'
-    css.textContent = '[data-skim] { color: transparent !important; text-decoration: line-through .55em #b9c2c1; } /* 刪除線會畫到裡面的按鈕上，所以有按鈕的那一段只把字變透明。 */ [data-skim]:has(button, a) { text-decoration: none; } [data-skim] :is(button, a) { display: inline-block; text-decoration: none; color: var(--accent) !important; } [data-skim] button.primary { color: var(--on-accent, #fff) !important; }'
+    css.textContent = '[data-skim] { color: transparent !important; text-decoration: line-through .55em #b9c2c1; } /* 刪除線會畫到裡面的按鈕上，所以有按鈕的那一段改用底色畫；只變透明會像一塊空白，實際上那裡有一句話。 */ [data-skim]:has(button, a) { text-decoration: none; background: linear-gradient(#b9c2c1, #b9c2c1) 0 .55em / 78% .55em no-repeat; } [data-skim] :is(button, a) { display: inline-block; text-decoration: none; color: var(--accent) !important; } [data-skim] button.primary { color: var(--on-accent, #fff) !important; }'
     document.head.append(css)
   }
   // 剛做完跳出來的訊息，粗體的第一句會看一眼，後面的才跳過。

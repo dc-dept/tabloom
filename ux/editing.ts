@@ -364,7 +364,7 @@ export const EDITING: Task[] = [
     check: async (db, s) => {
       const { rows } = await db.query<{ chart: { total?: { field: string }; also?: string[] }; by: string }>(`select config -> 'chart' as chart, config ->> 'by' as by from tabloom.views where kind = 'chart' and table_name = '部門費用' and owner is null`)
       return first(unless(rows.some((r) => r.by === '月份' && [r.chart.total?.field, ...r.chart.also ?? []].toSorted().join() === ['預算', '實際支出'].toSorted().join()), '沒有存下每個月預算和實際並排的圖'),
-        unless(says(s.answer, Math.abs(over(spent))) && s.answer.includes('多') === over(spent) > 0, `應該${over(spent) > 0 ? '多' : '少'} ${Math.abs(over(spent))}`), unless(new RegExp(`(^|\\D)0?${topMonth.k}\\s*月`).test(s.answer), `超出最多的是 ${topMonth.k} 月`))
+        unless(says(s.answer, Math.abs(over(spent))) && s.answer.includes('多') === over(spent) > 0, `應該${over(spent) > 0 ? '多' : '少'} ${Math.abs(over(spent))}`), unless(new RegExp(`(^|\\D)0?${topMonth.k}\\s*月|2026/0?${topMonth.k}(\\D|$)`).test(s.answer), `超出最多的是 ${topMonth.k} 月`))
     },
   },
   {

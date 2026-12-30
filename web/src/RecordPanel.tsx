@@ -340,7 +340,7 @@ function OptionPills({ field, value, onOther, onChange }: { field: Field; value:
   return (
     <div className="option-pills" role="group" aria-label={field.name}>
       {field.options!.map((o) => <button type="button" key={o} data-hue={optionHue(field, o)} aria-pressed={value === o} title={value === o && !field.required ? '再按一次就清成空白' : undefined} onClick={() => { if (value !== o) onChange(o); else if (!field.required) onChange(null) }}>{o}</button>)}
-      {onOther && <button type="button" className="link" onClick={onOther}>其他…</button>}
+      {onOther && <button type="button" className="link" onClick={onOther}>＋ 別的…</button>}
     </div>
   )
 }

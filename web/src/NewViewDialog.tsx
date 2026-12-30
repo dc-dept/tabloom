@@ -13,7 +13,8 @@ import { Dialog, Hint } from './ui.tsx'
 
 const NEW = '\0new'
 
-export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, onCreated, about, measure }: {
+export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, onCreated, about, measure, cross: crossed }: {
+  /** 直接排成對照表：一列一個 by，一欄一個 split。 */ cross?: { split: string };
   /** 放進報告裡的，和那一頁給同樣的人看。 */ into?: 'shared' | 'mine'; /** 放在最前面的說明或選擇。 */ about?: ReactNode; /** 名稱看不出來，但確定要加總的欄位。 */ measure?: string; table: Table; /** 先選好的欄位。 */ by?: string; kind: ViewKind; config: ViewConfig; onClose: () => void; onCreated: (id: string, name: string, mine: boolean) => Promise<void>
 }) {
   const api = useApi()
@@ -64,11 +65,11 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
   const now = [config.filters.length && `篩選（${[...new Set(config.filters.map((f) => f.field))].join('、')}）`, config.sorts.length && '排序', config.hidden.length && '隱藏的欄位'].filter(Boolean)
   const { starter } = layout
   const [total, setTotal] = useState<ChartConfig['total']>(pair ? { op: 'sum', field: plan.name } : sum)
-  const [split, setSplit] = useState('')
+  const [split, setSplit] = useState(crossed?.split ?? '')
   /** 並排比較的其他數字。 */
   const [also, setAlso] = useState<string[]>(pair ? [actual.name] : [])
   /** 細分的方式：一段一段疊起來，或排成交叉表。 */
-  const [cross, setCross] = useState(false)
+  const [cross, setCross] = useState(!!crossed)
   const byField = table.fields.find((f) => f.name === by)
   const chart = kind === 'chart' && byField && { ...defaultChart(byField), ...(total && { total }), ...(total && also.length > 0 && !split && { also }), ...(split && split !== by && { split, ...(cross && { shape: 'table' as const }) }) }
   // 圖表常常不只一張，名稱直接寫出畫的是什麼。

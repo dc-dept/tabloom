@@ -354,11 +354,11 @@ export class Meta {
   }
 
   /** 自己負責的，設定的當下就算確認過；換人負責時保留上次的確認。 */
-  async saveCheck(table: string, every: number, who: string) {
+  async saveCheck(table: string, every: number, who: string, seen = true) {
     await this.#db.query(
       `insert into tabloom.checks (database_id, table_name, every, user_id, at, by_id)
-       values ($1, $2, $3, $4, case when $4::bigint = $5::bigint then now() end, case when $4::bigint = $5::bigint then $5::bigint end)
-       on conflict (database_id, table_name) do update set every = excluded.every, user_id = excluded.user_id`, [this.#database, table, every, who, this.#user])
+       values ($1, $2, $3, $4, case when $4::bigint = $5::bigint then now() end, case when $4::bigint = $5::bigint and $6 then $5::bigint end)
+       on conflict (database_id, table_name) do update set every = excluded.every, user_id = excluded.user_id`, [this.#database, table, every, who, this.#user, seen])
   }
 
   async confirm(table: string) {

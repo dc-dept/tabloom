@@ -176,7 +176,7 @@ function SelectInput({ id, field, value, autoFocus, multi, onDone, onChange }: {
     <Picker onDone={onDone} id={id} autoFocus={autoFocus} placeholder={!field.options?.length && addOption && field.kind !== 'person' ? '直接打字' : multi ? '可以挑好幾個' : '挑選'} text={multi ? picked.join('、') : value} picked={multi ? picked : undefined} search={search} onSearch={setSearch}
       choices={choices} empty={isNew ? null : field.kind === 'person' ? '沒有符合的同事' : field.options!.length || !addOption ? '沒有符合的選項' : '還沒有選項，直接打字就能新增'} clear={value ? '清除' : null}
       create={isNew ? { label: `＋ 新增選項「${search.trim()}」`, run: async () => { await addOption(field, search.trim()); choose(search.trim()) } } : null}
-      hint={addOption && field.kind !== 'person' && !field.fixedOptions ? '沒有想要的？直接打字就能新增' : undefined}
+      hint={addOption && field.kind !== 'person' && !field.fixedOptions ? '＋ 新增別的選項…' : undefined}
       onPick={(c) => (c ? choose(c.id) : onChange(''))} />
   )
 }
@@ -292,7 +292,9 @@ function Picker({ stale = false, id, autoFocus, placeholder, text, picked, searc
   }, [open, text])
   // 靠近畫面底部時，清單會被切掉。
   useEffect(() => { if (open && !box.current!.closest('.popover, .dialog, .bar-card, .edit-rows')) list.current?.scrollIntoView({ block: 'nearest' }) }, [open, choices === null])
-  const setOpen = (o: boolean) => { setOpenState(o); onOpen?.(o) }
+  /** 按了「新增別的選項」，等著打名稱。 */
+  const [naming, setNaming] = useState(false)
+  const setOpen = (o: boolean) => { setOpenState(o); if (!o) setNaming(false); onOpen?.(o) }
   const items = choices ?? []
   const at = active < 0 ? (create && createFirst ? items.length : 0) : Math.min(active, items.length - 1 + (create ? 1 : 0))
   const pick = (choice: Choice | null) => { setOpen(picked !== undefined); onSearch(''); onPick(choice) }
@@ -305,7 +307,7 @@ function Picker({ stale = false, id, autoFocus, placeholder, text, picked, searc
 
   return (
     <div className="link-input" ref={box} onBlur={(e) => { if (!box.current!.contains(e.relatedTarget)) { setOpen(false); onSearch('') } }}>
-      <input id={id} role="combobox" aria-expanded={open} autoFocus={autoFocus} placeholder={open && text ? text : placeholder} value={open ? search : text}
+      <input id={id} role="combobox" aria-expanded={open} autoFocus={autoFocus} placeholder={open && naming ? '新的名稱' : open && text ? text : placeholder} value={open ? search : text}
         onFocus={() => setOpen(true)} onClick={() => setOpen(true)}
         onChange={(e) => { setOpen(true); setActive(-1); setWaiting(false); onSearch(e.target.value) }}
         onKeyDown={(e) => {
@@ -325,7 +327,7 @@ function Picker({ stale = false, id, autoFocus, placeholder, text, picked, searc
           {error && <li className="hint error">{error}</li>}
           {items.map((c, i) => <li key={c.id} aria-selected={i === at} onPointerMove={() => { if (i !== at) setActive(i) }} onClick={() => pick(c)}>{picked && <span className="check" data-on={picked.includes(c.id)}>{picked.includes(c.id) ? '✓' : ''}</span>}{c.label || `#${c.id}`}</li>)}
           {create && <li aria-selected={at === items.length} className="create" onClick={add}>{create.label}</li>}
-          {hint && !search && items.length > 0 && <li className="hint">{hint}</li>}
+          {hint && !search && items.length > 0 && (naming ? <li className="hint">在上面打新的名稱，按 Enter</li> : <li className="note create" onClick={() => { setNaming(true); box.current!.querySelector('input')!.focus() }}>{hint}</li>)}
           {/* 放在最後面：打開選單就按，不會不小心清成空白。 */}
           {clear && !picked && !search && <li onClick={() => pick(null)} className="clear">{clear}</li>}
           {picked && <li className="finish">{clear && <button type="button" tabIndex={-1} className="link" onClick={() => pick(null)}>{clear}</button>}<button type="button" tabIndex={-1} className="primary" onClick={() => { (document.activeElement as HTMLElement).blur(); onFinish?.(); onDone?.() }}>{onFinish ? '儲存' : '完成'}</button></li>}

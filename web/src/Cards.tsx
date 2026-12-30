@@ -14,6 +14,8 @@ import { Found } from './ui.tsx'
 const SHOWN = 3
 
 interface Props {
+  /** 只看得到一部分。 */
+  filtered: boolean
   table: Table
   fields: Field[]
   page: RowPage
@@ -35,7 +37,7 @@ interface Props {
 }
 
 /** 手機上的表格：一筆一張卡片，不必左右捲動就看得到每一項內容。 */
-export function Cards({ table, fields, page, terms, groupBy, due, arrangement, sortedByGroup, checked, onCheck, onCheckAll, total, onToggleGroup, onOpen, onAddField }: Props) {
+export function Cards({ filtered, table, fields, page, terms, groupBy, due, arrangement, sortedByGroup, checked, onCheck, onCheckAll, total, onToggleGroup, onOpen, onAddField }: Props) {
   const paintRow = usePaint(table), waiting = useWaitingCells(table)
   const low = table.fields.some((f) => f.rollup) ? lowOf(table.fields) : null
   const title = fields.find((f) => f.name === table.labelField) ?? fields[0]
@@ -90,6 +92,8 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, s
   const sums = (totals: Totals) => {
     const list = fields.flatMap((f) => {
       const total = arrangement.totals?.[f.name]
+      // 篩選後的最後一筆不是現在的餘額，寫出來會誤會。
+      if (filtered && f.formula?.running && total === 'sum') return []
       return total ? [`${f.name}${totalLabel(total, f.kind, f)} ${totalText(f, total, totals[f.name])}`] : []
     })
     return list.length > 0 && <p className="card-totals">{list.join('，')}</p>
