@@ -418,9 +418,9 @@ const budget: Template = {
 
 const releases: Template = {
   id: 'releases', pic: 'link', name: '釋出與料號對照', group: '產品與生產',
-  about: '哪個料號用哪一版韌體、最新是哪一版，查一次就知道。',
-  gives: ['打開一個料號就看到用過的每一版', '釋出的進度排成看板', '快到釋出日還沒核可的會提醒'],
-  words: 'FW 韌體 版本 版次 release 軟體 發行 BOM 料件',
+  about: '哪個料號用哪一版韌體、最新是哪一版、哪個客戶還在用舊版，查一次就知道。',
+  gives: ['每個產品組合現在用哪一版，一眼看到', '客戶還在用停用的版本會提醒', '釋出的進度排成看板', '快到釋出日還沒核可的會提醒'],
+  words: 'FW 韌體 版本 版次 現行版本 產品組合 客戶用版 換版 release 軟體 發行 BOM 料件',
   tables: [
     {
       name: '料號清單', note: '每個料號一筆，不能重複。',
@@ -464,10 +464,44 @@ const releases: Template = {
           { table: '釋出紀錄', view: '每月釋出幾版', wide: true }, { table: '釋出紀錄', view: '現在用的版本', list: true, title: '使用中的版本' }] } },
       ],
     },
+    {
+      name: '產品組合', note: '每一種搭配一筆。換版時只要改「現行版本」，釋出日會跟著變。',
+      fields: [
+        { name: '組合', kind: 'text' }, { name: '料號', kind: 'link', from: '料號清單' }, { name: '搭配的零件', kind: 'text' }, { name: '容量', kind: 'select', options: ['64 GB', '128 GB', '256 GB'] },
+        { name: '現行版本', kind: 'link', from: '釋出紀錄', note: '現在出貨用的版本。' }, { name: '上一版', kind: 'link', from: '釋出紀錄' }, { name: '備註', kind: 'text' },
+      ],
+      rows: [
+        ['標準型 64 GB', to('DEMO-TC100-A'), '範例記憶體 A', '64 GB', to('TC100 v1.1.0'), to('TC100 v1.0.0'), null], ['標準型 128 GB', to('DEMO-TC100-A'), '範例記憶體 B', '128 GB', to('TC100 v1.1.0'), to('TC100 v1.0.0'), null],
+        ['戶外型 128 GB', to('DEMO-TC100-B'), '範例記憶體 B', '128 GB', to('TC100 v1.1.0'), to('TC100 v1.0.0'), '等 v1.1.1 核可後換版'], ['閘道器 256 GB', to('DEMO-GW5'), '範例記憶體 C', '256 GB', null, null, '還在測試，沒有正式版'],
+      ],
+      rules: [{ kind: 'unique', fields: ['組合'] }],
+      order: ['組合', '料號', '現行版本', '釋出日', '容量', '搭配的零件', '上一版', '備註'],
+      views: [{ kind: 'grid', name: '依容量', config: { group: '容量' } }, { kind: 'grid', name: '還沒有正式版', config: { filters: [{ field: '現行版本', op: 'empty' }] } }],
+    },
+    {
+      name: '客戶用版', note: '哪個客戶、哪個組合、用哪一版，各一筆。',
+      fields: [
+        { name: '紀錄', kind: 'text' }, { name: '客戶', kind: 'text' }, { name: '組合', kind: 'link', from: '產品組合' }, { name: '用哪一版', kind: 'link', from: '釋出紀錄' }, { name: '換版日', kind: 'date' }, { name: '備註', kind: 'text' },
+      ],
+      rows: [
+        ['U-001', '範例客戶甲', to('標準型 64 GB'), to('TC100 v1.1.0'), day(-30), null], ['U-002', '範例客戶甲', to('戶外型 128 GB'), to('TC100 v1.0.0'), day(-100), '下個月一起換'],
+        ['U-003', '範例客戶乙', to('標準型 128 GB'), to('TC100 v1.1.0'), day(-20), null], ['U-004', '範例客戶丙', to('標準型 64 GB'), to('TC100 v1.0.0'), day(-110), null],
+      ],
+      rules: [{ kind: 'unique', fields: ['紀錄'] }, { kind: 'unique', fields: ['客戶', '組合'] }],
+      order: ['紀錄', '客戶', '組合', '用哪一版', '狀態', '現行版本', '換版日', '備註'],
+      views: [
+        { kind: 'grid', name: '還在用停用的版本', config: { order: ['紀錄', '客戶', '組合', '用哪一版', '狀態', '現行版本', '換版日'], filters: [{ field: '狀態', op: 'is', value: '已停用' }], sorts: [{ field: '換版日', desc: false }], remind: true } },
+        { kind: 'grid', name: '依版本', config: { group: '用哪一版' } },
+      ],
+      tries: [{ kind: '提醒與把關', what: '誰還在用舊的', pic: 'remind', view: '還在用停用的版本', how: '把「用哪一版」改成新版，這一筆就從這裡消失。' }],
+    },
   ],
   computed: [
     { table: '料號清單', name: '釋出過幾版', rollup: { table: '釋出紀錄', link: '適用料號' } },
     { table: '料號清單', name: '最近釋出日', rollup: { table: '釋出紀錄', link: '適用料號', total: { op: 'max', field: '釋出日' }, only: { field: '狀態', value: '已釋出' } } },
+    { table: '產品組合', link: '現行版本', lookup: ['釋出日'] },
+    { table: '客戶用版', link: '用哪一版', lookup: ['狀態'] },
+    { table: '客戶用版', link: '組合', lookup: ['現行版本'] },
   ],
 }
 
@@ -822,7 +856,244 @@ const stock: Template = {
   ],
 }
 
-export const TEMPLATES: Template[] = [equipment, stock, rooms, projects, budget, crm, cards, contacts, releases, specs, production]
+const finder: Template = {
+  id: 'finder', pic: 'chat', name: '找窗口與表單', group: '窗口與協作',
+  about: '這件事該找誰、要填哪張表單、要準備什麼，新人也查得到。',
+  gives: ['用平常的說法就找得到窗口和表單', '窗口請假時看得到代理人', '找不到的留下問題，補上之後大家都查得到'],
+  words: '負責人 部門 分機 代理人 申請單 常見問題 問答 FAQ 流程 名冊 誰負責 新人',
+  tables: [
+    {
+      name: '窗口名冊', note: '每位窗口一筆。換人時只要改這裡，「常見事情」會跟著變。',
+      fields: [
+        { name: '窗口', kind: 'text' }, { name: '單位', kind: 'select', options: ['行政', '人事', '資訊', '採購', '業務支援'] }, { name: '負責什麼', kind: 'text' },
+        { name: '代理人', kind: 'link', from: '窗口名冊', note: '窗口請假時找這一位。' }, { name: '分機', kind: 'text' }, { name: 'Email', kind: 'text' },
+      ],
+      rows: [
+        ['王小明', '行政', '門禁、座位、郵件包裹', to('李小華'), '0101', 'ming@office.example'], ['李小華', '行政', '會議室、訪客、公務車', to('王小明'), '0102', 'hua@office.example'],
+        ['陳大文', '資訊', '電腦、帳號、軟體安裝', to('張志偉'), '0201', 'wen@office.example'], ['張志偉', '資訊', '網路與檔案權限', to('陳大文'), '0202', 'wei@office.example'],
+        ['林雅婷', '人事', '請假、在職證明、教育訓練', null, '0301', 'ting@office.example'], ['黃美玲', '採購', '詢價、下單、廠商資料', null, '0401', 'ling@office.example'],
+      ],
+      rules: [{ kind: 'unique', fields: ['窗口'] }],
+      views: [{ kind: 'kanban', name: '依單位', config: { by: '單位' } }, { kind: 'grid', name: '還沒有代理人', config: { filters: [{ field: '代理人', op: 'empty' }] } }],
+    },
+    {
+      name: '常見事情', note: '大家常問的每一件事一筆：找誰、填哪張表單、準備什麼。',
+      fields: [
+        { name: '想做什麼', kind: 'text' }, { name: '大家也會這樣說', kind: 'text', note: '同一件事的其他說法，搜尋時也找得到。' },
+        { name: '類別', kind: 'select', options: ['辦公室', '電腦與帳號', '人事', '採購'] }, { name: '找誰', kind: 'link', from: '窗口名冊' },
+        { name: '要填的表單', kind: 'text' }, { name: '要準備什麼', kind: 'longtext' }, { name: '大約幾天', kind: 'number', look: { unit: '天' } },
+        { name: '下次確認', kind: 'date', note: '到了這一天，看一下內容還對不對。' },
+      ],
+      rows: [
+        ['門禁卡不見了', '識別證 補卡 進不了門', '辦公室', to('王小明'), '門禁卡補發單', '先請窗口停用舊卡，再填單。', 1, day(40)],
+        ['幫訪客登記', '客戶來訪 停車 換證', '辦公室', to('李小華'), '訪客登記表', '訪客姓名、到訪時間、車號。', 1, day(25)],
+        ['借公務車', '用車 出差 開車', '辦公室', to('李小華'), '公務車申請單', '目的地、時間、駕駛人。', 1, day(3)],
+        ['安裝軟體', '灌軟體 授權 程式', '電腦與帳號', to('陳大文'), '軟體安裝申請單', '軟體名稱、用途、要用多久。', 3, day(2)],
+        ['開資料夾權限', '共用資料夾 看不到檔案', '電腦與帳號', to('張志偉'), '權限申請單', '資料夾名稱、需要看還是要改、主管同意。', 2, day(30)],
+        ['申請在職證明', '工作證明 貸款 簽證', '人事', to('林雅婷'), '證明文件申請單', '用途、中文或英文、份數。', 3, day(-1)],
+        ['新增一家廠商', '供應商 建檔 新廠商', '採購', to('黃美玲'), '廠商資料表', '公司登記資料、聯絡人、匯款資料。', 5, day(50)],
+        ['換辦公椅找誰', null, '辦公室', null, null, null, null, null],
+        ['借投影機要填什麼', null, null, null, null, null, null, null],
+      ],
+      rules: [{ kind: 'unique', fields: ['想做什麼'] }],
+      order: ['想做什麼', '大家也會這樣說', '類別', '找誰', '分機', '代理人', '要填的表單', '要準備什麼', '大約幾天', '下次確認'],
+      views: [
+        { kind: 'grid', name: '依類別', config: { group: '類別', order: ['想做什麼', '大家也會這樣說', '類別', '找誰', '分機', '代理人', '要填的表單'], filters: [{ field: '找誰', op: 'notEmpty' }] } },
+        { kind: 'grid', name: '還沒有答案', config: { filters: [{ field: '找誰', op: 'empty' }] } },
+        { kind: 'grid', name: '該確認還對不對', config: { filters: [{ field: '下次確認', op: 'within', value: '7' }], sorts: [{ field: '下次確認', desc: false }], remind: true } },
+        { kind: 'calendar', name: '確認日曆', config: { by: '下次確認' } },
+        { kind: 'form', name: '找不到，留下問題', config: { form: { intro: '寫下你想做的事，補上窗口後大家都查得到。', fields: ['想做什麼', '類別'], required: ['想做什麼'] } } },
+        { kind: 'overview', name: '窗口報告', config: { tiles: [
+          { table: '常見事情', view: '依類別', title: '查得到的事', unit: '件' }, { table: '常見事情', view: '還沒有答案', title: '還沒有答案', unit: '件' }, { table: '窗口名冊', view: '還沒有代理人', title: '沒有代理人', unit: '位' },
+          { table: '常見事情', view: '還沒有答案', list: true, title: '還沒有答案的問題' }, { table: '常見事情', view: '該確認還對不對', list: true, title: '該確認還對不對' }] } },
+      ],
+      tries: [
+        { kind: '欄位與計算', what: '用平常的說法找', pic: 'chat', how: '在上方搜尋「識別證」，會找到「門禁卡不見了」。' },
+        { kind: '畫面', what: '收集沒有答案的問題', pic: 'form', view: '還沒有答案', how: '補上「找誰」，這一題就從這裡消失。' },
+      ],
+    },
+  ],
+  computed: [
+    { table: '常見事情', link: '找誰', lookup: ['分機', '代理人'] },
+    { table: '窗口名冊', name: '負責幾件事', rollup: { table: '常見事情', link: '找誰' } },
+  ],
+}
+
+const meetings: Template = {
+  id: 'meetings', pic: 'remind', name: '會議結論與待辦', group: '窗口與協作',
+  about: '開完會決定了什麼、誰要做、做到哪裡，下次開會前不用再翻信。',
+  gives: ['每場會議的結論和待辦放在一起', '快到期和還沒回報的會提醒', '每個人打開就看到自己的待辦'],
+  words: '會議記錄 會議紀錄 決議 追蹤 催辦 行動項目 action item 負責人 期限 週會 問題 處理',
+  tables: [
+    {
+      name: '會議紀錄', note: '每場會議一筆，待辦寫在「會議待辦」。',
+      fields: [{ name: '會議', kind: 'text' }, { name: '日期', kind: 'date' }, { name: '主持人', kind: 'person' }, { name: '參加的人', kind: 'text' }, { name: '結論', kind: 'longtext' }],
+      rows: [
+        ['產品週會 第 1 次', day(-10), 'me', '王小明、李小華、陳大文', '樣品改用新包裝，兩週內確認價格。'],
+        ['產品週會 第 2 次', day(-5), 'me', '王小明、李小華', '包裝定案，先做一百份試賣。'],
+        ['客訴檢討會', day(-3), null, '陳大文、林雅婷', '出貨前多一次外觀檢查。'],
+      ],
+      rules: [{ kind: 'unique', fields: ['會議'] }],
+      views: [{ kind: 'calendar', name: '會議日曆', config: { by: '日期' } }],
+    },
+    {
+      name: '會議待辦', note: '一件事一筆，負責的人自己更新狀態和處理情形。',
+      fields: [
+        { name: '要做什麼', kind: 'text' }, { name: '哪一場會議', kind: 'link', from: '會議紀錄' }, { name: '負責人', kind: 'person' }, { name: '期限', kind: 'date' },
+        { name: '狀態', kind: 'select', options: ['還沒開始', '處理中', '需要協助', '完成'], look: { colors: { 還沒開始: YELLOW, 處理中: BLUE, 需要協助: RED, 完成: GREEN } } },
+        { name: '處理情形', kind: 'longtext', note: '現在做到哪裡、卡在哪裡。' }, { name: '交辦的人', kind: 'person' },
+      ],
+      rows: [
+        ['問三家包裝價格', to('產品週會 第 1 次'), 'me', day(-4), '完成', '三家都回覆了，選第二家。', 'me'],
+        ['確認新包裝尺寸', to('產品週會 第 1 次'), null, day(-2), '需要協助', '等樣品寄到才能量。', 'me'],
+        ['準備一百份試賣品', to('產品週會 第 2 次'), 'me', day(3), '處理中', '材料已經訂了。', 'me'],
+        ['寫試賣說明', to('產品週會 第 2 次'), 'me', day(5), '還沒開始', null, 'me'],
+        ['列出外觀檢查項目', to('客訴檢討會'), null, day(1), '處理中', null, 'me'],
+        ['回覆客戶處理結果', to('客訴檢討會'), 'me', day(0), '處理中', '草稿寫好了，等主管看過。', 'me'],
+        ['更新出貨流程', to('客訴檢討會'), null, day(12), '還沒開始', null, null],
+      ],
+      automations: [{ name: '需要協助就通知交辦的人', config: { match: 'all', filters: [{ field: '狀態', op: 'is', value: '需要協助' }], notify: { fields: ['交辦的人'], people: [] } } }],
+      marks: [{ field: '期限', op: 'past', and: [{ field: '狀態', op: 'isNot', value: '完成' }], color: RED, row: false }],
+      views: [
+        { kind: 'kanban', name: '待辦看板', config: { by: '狀態' } },
+        { kind: 'grid', name: '我的待辦', config: { filters: [{ field: '負責人', op: 'isMe' }, { field: '狀態', op: 'isNot', value: '完成' }], sorts: [{ field: '期限', desc: false }] } },
+        { kind: 'grid', name: '快到期的待辦', config: { filters: [{ field: '期限', op: 'within', value: '3' }, { field: '狀態', op: 'isNot', value: '完成' }], sorts: [{ field: '期限', desc: false }], remind: true } },
+        { kind: 'grid', name: '還沒回報', config: { filters: [{ field: '處理情形', op: 'empty' }, { field: '狀態', op: 'isNot', value: '完成' }], sorts: [{ field: '期限', desc: false }], remind: true } },
+        { kind: 'grid', name: '依會議', config: { group: '哪一場會議' } },
+        { kind: 'calendar', name: '期限日曆', config: { by: '期限', timeline: { color: '狀態' } } },
+        { kind: 'chart', name: '每場會議的待辦', config: { by: '哪一場會議', chart: { shape: 'bar', split: '狀態' } } },
+        { kind: 'overview', name: '待辦報告', config: { note: '下次開會先看這一頁。', tiles: [
+          { table: '會議待辦', view: '快到期的待辦', title: '3 天內到期', unit: '件' }, { table: '會議待辦', view: '還沒回報', title: '還沒回報', unit: '件' },
+          { table: '會議待辦', view: '每場會議的待辦' }, { table: '會議待辦', view: '快到期的待辦', list: true, title: '快到期的待辦' }] } },
+      ],
+      tries: [{ kind: '提醒與把關', what: '提醒還沒填的', pic: 'remind', view: '還沒回報', how: '「處理情形」空白的都在這裡，填了就消失。' }],
+    },
+  ],
+  computed: [
+    { table: '會議紀錄', name: '待辦', rollup: { table: '會議待辦', link: '哪一場會議' } },
+    { table: '會議紀錄', name: '已完成', rollup: { table: '會議待辦', link: '哪一場會議', only: { field: '狀態', value: '完成' } } },
+  ],
+}
+
+const events: Template = {
+  id: 'events', pic: 'form', name: '活動籌備與報名', group: '窗口與協作',
+  about: '籌備工作、報名、座位和報到都在同一個地方，還剩幾個名額自動算。',
+  gives: ['大家填表單報名，還剩幾個名額自動算', '拖曳名字就能排座位', '當天點一下就完成報到'],
+  words: '聚餐 尾牙 家庭日 課程 訓練 講座 簽到 報到 座位 桌次 名單 籌辦 檢查表 餐點',
+  limits: '名額滿了仍然可以報名，要自己關掉表單或通知對方。',
+  tables: [
+    {
+      name: '活動清單', note: '每場活動一筆，報名人數由「報名名單」自動算出來。',
+      fields: [
+        { name: '活動', kind: 'text' }, { name: '日期', kind: 'date' }, { name: '地點', kind: 'text' }, { name: '名額', kind: 'number', look: { unit: '人' } }, { name: '主辦人', kind: 'person' },
+        { name: '狀態', kind: 'select', options: ['籌備中', '報名中', '已結束'], look: { colors: { 籌備中: YELLOW, 報名中: BLUE, 已結束: GREEN } } },
+      ],
+      rows: [['部門聚餐', day(8), '虛構餐廳二樓', 20, 'me', '報名中'], ['新人訓練', day(15), '大會議室', 12, 'me', '報名中'], ['家庭日', day(40), '河濱公園', 80, null, '籌備中']],
+      rules: [{ kind: 'unique', fields: ['活動'] }],
+      order: ['活動', '日期', '地點', '名額', '報名人數', '還剩幾個名額', '狀態', '主辦人'],
+      views: [{ kind: 'calendar', name: '活動日曆', config: { by: '日期', timeline: { color: '狀態' } } }],
+    },
+    {
+      name: '籌備工作', note: '每場活動要準備的事，一件一筆。',
+      fields: [{ name: '要準備什麼', kind: 'text' }, { name: '活動', kind: 'link', from: '活動清單' }, { name: '負責人', kind: 'person' }, { name: '期限', kind: 'date' }, { name: '完成', kind: 'checkbox' }, { name: '備註', kind: 'text' }],
+      rows: [
+        ['訂餐廳', to('部門聚餐'), 'me', day(-5), true, '已付訂金'], ['確認素食人數', to('部門聚餐'), 'me', day(3), false, null], ['排座位', to('部門聚餐'), null, day(5), false, null],
+        ['印講義', to('新人訓練'), null, day(10), false, null], ['邀請講師', to('新人訓練'), 'me', day(-1), false, '等對方回覆'], ['借場地', to('家庭日'), null, day(15), false, null],
+      ],
+      marks: [{ field: '期限', op: 'past', and: [{ field: '完成', op: 'isFalse' }], color: RED, row: false }],
+      views: [
+        { kind: 'grid', name: '快到期的籌備', config: { filters: [{ field: '期限', op: 'within', value: '5' }, { field: '完成', op: 'isFalse' }], sorts: [{ field: '期限', desc: false }], remind: true } },
+        { kind: 'grid', name: '依活動', config: { group: '活動' } },
+      ],
+    },
+    {
+      name: '報名名單', note: '一個人報名一場活動一筆，同一場不能重複報名。',
+      fields: [
+        { name: '姓名', kind: 'text' }, { name: '活動', kind: 'link', from: '活動清單' }, { name: '單位', kind: 'text' }, { name: '共幾人', kind: 'number', note: '包含自己。' },
+        { name: '餐點', kind: 'select', options: ['葷食', '素食', '不用餐'] }, { name: '桌次', kind: 'select', options: ['第一桌', '第二桌', '第三桌'] }, { name: '報名日', kind: 'date' }, { name: '已報到', kind: 'checkbox' },
+      ],
+      rows: [
+        ['王小明', to('部門聚餐'), '業務', 1, '葷食', '第一桌', day(-4), false], ['李小華', to('部門聚餐'), '業務', 2, '素食', '第一桌', day(-4), false], ['陳大文', to('部門聚餐'), '研發', 1, '葷食', '第二桌', day(-3), false],
+        ['林雅婷', to('部門聚餐'), '行政', 3, '葷食', '第二桌', day(-2), false], ['張志偉', to('部門聚餐'), '研發', 1, '素食', null, day(-1), false],
+        ['黃美玲', to('新人訓練'), '採購', 1, '葷食', null, day(-2), false], ['吳家豪', to('新人訓練'), '研發', 1, '不用餐', null, day(-1), false],
+      ],
+      rules: [{ kind: 'unique', fields: ['活動', '姓名'] }],
+      views: [
+        { kind: 'form', name: '我要報名', config: { form: { intro: '選好活動、填上名字就完成報名。', fields: ['活動', '姓名', '單位', '共幾人', '餐點'], required: ['活動', '姓名', '共幾人'] } } },
+        { kind: 'kanban', name: '排座位', config: { by: '桌次' } },
+        { kind: 'grid', name: '還沒報到', config: { filters: [{ field: '已報到', op: 'isFalse' }], group: '活動' } },
+        { kind: 'chart', name: '餐點要幾份', config: { by: '餐點', chart: { shape: 'bar', split: '活動', total: { op: 'sum', field: '共幾人' } } } },
+        { kind: 'overview', name: '活動報告', config: { tiles: [
+          { table: '報名名單', title: '報名人數', unit: '人', total: { op: 'sum', field: '共幾人' } }, { table: '籌備工作', view: '快到期的籌備', title: '快到期的籌備', unit: '件' },
+          { table: '報名名單', view: '餐點要幾份' }, { table: '籌備工作', view: '快到期的籌備', list: true, title: '快到期的籌備' }] } },
+      ],
+      tries: [
+        { kind: '畫面', what: '拖曳排座位', pic: 'kanban', view: '排座位', how: '把名字拖到另一桌。' },
+        { kind: '提醒與把關', what: '擋下重複報名', pic: 'block', view: '我要報名', how: '用「王小明」再報名一次「部門聚餐」試試。' },
+      ],
+    },
+  ],
+  computed: [
+    { table: '活動清單', name: '報名人數', rollup: { table: '報名名單', link: '活動', total: { op: 'sum', field: '共幾人' } } },
+    { table: '活動清單', name: '還剩幾個名額', formula: { first: '名額', steps: [{ op: '-', field: '報名人數' }] } },
+  ],
+}
+
+const quotes: Template = {
+  id: 'quotes', pic: 'bars', name: '報價與比價', group: '專案與錢',
+  about: '同一個東西問了哪幾家、誰最便宜、報價到哪天，不用再翻信找。',
+  gives: ['每一項的最低價自動挑出來', '每一家貴多少、總共多少自動算', '報價快失效時提醒'],
+  words: '詢價 比價 單價 價格 廠商 供應商 採購 議價 交期 歷史價格 報價單',
+  tables: [
+    {
+      name: '詢價項目', note: '要買的每一項一筆，最低單價由「廠商報價」自動算出來。',
+      fields: [
+        { name: '項目', kind: 'text' }, { name: '規格', kind: 'text' }, { name: '數量', kind: 'number' }, { name: '需要日', kind: 'date' },
+        { name: '狀態', kind: 'select', options: ['詢價中', '比價中', '已決定'], look: { colors: { 詢價中: YELLOW, 比價中: BLUE, 已決定: GREEN } } },
+      ],
+      rows: [['外箱', '40 × 30 × 25 公分', 1000, day(20), '比價中'], ['標籤貼紙', '5 × 3 公分，防水', 5000, day(12), '已決定'], ['工作桌', '150 × 75 公分', 8, day(30), '詢價中']],
+      rules: [{ kind: 'unique', fields: ['項目'] }],
+      views: [{ kind: 'kanban', name: '詢價進度', config: { by: '狀態' } }],
+    },
+    {
+      name: '廠商報價', note: '一家報一次價一筆，舊的留著就是歷史價格。',
+      fields: [
+        { name: '報價編號', kind: 'text' }, { name: '項目', kind: 'link', from: '詢價項目' }, { name: '廠商', kind: 'select', options: ['山海包材', '順路紙業', '青田家具', '日日印刷'] },
+        { name: '單價', kind: 'number', look: { prefix: 'NT$' }, note: '未稅。' }, { name: '交期', kind: 'number', look: { unit: '天' } }, { name: '報價日', kind: 'date' }, { name: '有效到', kind: 'date' },
+        { name: '選這家', kind: 'checkbox' }, { name: '備註', kind: 'text' },
+      ],
+      rows: [
+        ['Q-001', to('外箱'), '山海包材', 18, 7, day(-6), day(4), false, '滿一千個免運'], ['Q-002', to('外箱'), '順路紙業', 16.5, 12, day(-5), day(15), false, null], ['Q-003', to('外箱'), '日日印刷', 21, 5, day(-3), day(20), false, '可以印標誌'],
+        ['Q-004', to('標籤貼紙'), '日日印刷', 1.2, 6, day(-12), day(10), true, null], ['Q-005', to('標籤貼紙'), '山海包材', 1.5, 4, day(-11), day(9), false, null],
+        ['Q-006', to('工作桌'), '青田家具', 3200, 14, day(-2), day(2), false, '含安裝'], ['Q-007', to('工作桌'), '順路紙業', 3650, 10, day(-1), day(25), false, null],
+      ],
+      rules: [{ kind: 'unique', fields: ['報價編號'] }],
+      marks: [{ field: '比最低貴', op: 'is', value: '0', color: GREEN, row: true }],
+      order: ['報價編號', '項目', '廠商', '單價', '比最低貴', '總價', '交期', '有效到', '選這家', '備註', '報價日', '數量', '最低單價'],
+      views: [
+        { kind: 'grid', name: '每一項的最低價', config: { order: ['報價編號', '項目', '廠商', '單價', '比最低貴', '總價', '交期', '有效到', '選這家'], filters: [{ field: '比最低貴', op: 'is', value: '0' }] } },
+        { kind: 'grid', name: '依項目比價', config: { order: ['報價編號', '項目', '廠商', '單價', '比最低貴', '總價', '交期', '有效到', '選這家'], group: '項目', sorts: [{ field: '單價', desc: false }] } },
+        { kind: 'grid', name: '報價快失效', config: { filters: [{ field: '有效到', op: 'within', value: '5' }, { field: '選這家', op: 'isFalse' }], sorts: [{ field: '有效到', desc: false }], remind: true } },
+        { kind: 'calendar', name: '有效期日曆', config: { by: '有效到' } },
+        { kind: 'chart', name: '每一項最少要花多少', config: { by: '項目', chart: { shape: 'bar', total: { op: 'min', field: '總價' } } } },
+        { kind: 'form', name: '登記一筆報價', config: { form: { intro: '收到報價時記一筆。', fields: ['報價編號', '項目', '廠商', '單價', '交期', '報價日', '有效到', '備註'], required: ['報價編號', '項目', '廠商', '單價'] } } },
+        { kind: 'overview', name: '比價報告', config: { tiles: [
+          { table: '詢價項目', title: '詢價項目', unit: '項' }, { table: '廠商報價', view: '報價快失效', title: '快失效的報價', unit: '筆' },
+          { table: '廠商報價', view: '每一項最少要花多少', wide: true }, { table: '廠商報價', view: '每一項的最低價', list: true, title: '每一項的最低價' }] } },
+      ],
+      tries: [{ kind: '欄位與計算', what: '挑出最低價', pic: 'mark', view: '依項目比價', how: '最低的那一列是綠色。改一個單價，馬上重新比。' }],
+    },
+  ],
+  computed: [
+    { table: '詢價項目', name: '幾家報價', rollup: { table: '廠商報價', link: '項目' } },
+    { table: '詢價項目', name: '最低單價', rollup: { table: '廠商報價', link: '項目', total: { op: 'min', field: '單價' } }, look: { prefix: 'NT$' } },
+    { table: '廠商報價', link: '項目', lookup: ['數量', '最低單價'] },
+    { table: '廠商報價', name: '總價', formula: { first: '單價', steps: [{ op: '*', field: '數量' }] }, look: { prefix: 'NT$' } },
+    { table: '廠商報價', name: '比最低貴', formula: { first: '單價', steps: [{ op: '-', field: '最低單價' }] }, look: { prefix: 'NT$' } },
+  ],
+}
+
+export const TEMPLATES: Template[] = [equipment, stock, rooms, finder, meetings, events, projects, budget, quotes, crm, cards, contacts, releases, specs, production]
 export const TEMPLATE_GROUPS = [...new Set(TEMPLATES.map((t) => t.group))]
 
 export interface TryAt extends Try { template: Template; table: TemplateTable }
