@@ -196,9 +196,23 @@ export class Auth {
   }
 
   async setActive(id: string, active: boolean) {
-    const { rowCount } = await this.#db.query('update tabloom.users set active = $2 where id = $1', [id, active])
-    if (!rowCount) throw new UserError('找不到這位使用者。', 404)
+    await this.#change(id, 'active', active)
     if (!active) await this.#lockOut(id)
+  }
+
+  async setAdmin(id: string, admin: boolean) {
+    await this.#change(id, 'admin', admin)
+  }
+
+  /** 至少留一位還在用的系統管理員。先鎖住他們再數（count 會數完每一位），兩個人同時取消對方也不會一位都不剩。 */
+  async #change(id: string, what: 'active' | 'admin', on: boolean) {
+    const { rowCount } = await this.#db.query(
+      `with admins as materialized (select id from tabloom.users where admin and active order by id for update)
+       update tabloom.users set ${what} = $2 where id = $1
+         and ($2 or not (admin and active) or (select count(*) from admins where id <> $1) > 0)`, [id, on])
+    if (rowCount) return
+    if ((await this.#db.query('select from tabloom.users where id = $1', [id])).rowCount) throw new UserError('至少要有一位系統管理員。請先把另一個人設為系統管理員。', 409)
+    throw new UserError('找不到這位使用者。', 404)
   }
 
   /** 重設密碼或停用時，之前的登入與個人金鑰全部失效；別人可能趁登入時開了金鑰。 */
