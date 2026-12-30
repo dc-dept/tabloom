@@ -18,7 +18,7 @@ import { ReportLines, toFix, useReports, useWorkCount } from './Reports.tsx'
 import { acceptedText, ReviewDialog, useReady } from './Made.tsx'
 import { MissingLines, useMissing } from './Missing.tsx'
 import { copyToClipboard, Hint } from './ui.tsx'
-import { textOf } from './RowHistory.tsx'
+import { textOf, viaText } from './RowHistory.tsx'
 import { Weekly } from './Weekly.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
@@ -418,12 +418,12 @@ function NewsList({ db, news, tables, rows, onSeen }: { db: string; news: News; 
       {news.tables.map(({ table: name, edits }) => {
         const table = tables.find((t) => t.name === name)
         if (!table) return null
-        const people = [...new Set(edits.map((e) => e.by))], fields = [...new Set(edits.map((e) => e.field))], count = new Set(edits.map((e) => e.row)).size
+        const people = [...new Set(edits.map((e) => `${short(e.by)} ${e.via ? viaText(e.via) : ''}`))], fields = [...new Set(edits.map((e) => e.field))], count = new Set(edits.map((e) => e.row)).size
         return (
-          <div key={name} className="todo-card"><h4>{name} <span className="hint">{people.map(short).join('、')}改了 {count >= 300 ? '300 筆以上' : `${count} 筆`}的{fields.slice(0, 4).map((f) => `「${f}」`).join('')}{fields.length > 4 && `等 ${fields.length} 欄`}</span></h4>
+          <div key={name} className="todo-card"><h4>{name} <span className="hint">{people.join('、')}改了 {count >= 300 ? '300 筆以上' : `${count} 筆`}的{fields.slice(0, 4).map((f) => `「${f}」`).join('')}{fields.length > 4 && `等 ${fields.length} 欄`}</span></h4>
             <ul className="todo-news">{edits.slice(0, open === name ? 100 : 3).map((e) => {
               const f = table.fields.find((x) => x.name === e.field)!
-              return <li key={`${e.id} ${e.field}`}><a href={linkTo(db, name, e.row, e.field)}>{e.name || '未命名'}</a>的「{e.field}」<del>{textOf(f, e.before, e)}</del> → {textOf(f, e.after, e)} <span className="hint">{day.format(new Date(e.at))}　{short(e.by)}</span></li>
+              return <li key={`${e.id} ${e.field}`}><a href={linkTo(db, name, e.row, e.field)}>{e.name || '未命名'}</a>的「{e.field}」<del>{textOf(f, e.before, e)}</del> → {textOf(f, e.after, e)} <span className="hint">{day.format(new Date(e.at))}　{short(e.by)}{e.via && ` ${viaText(e.via)}`}</span></li>
             })}</ul>
             {edits.length > 3 && <button className="link" onClick={() => setOpen(open === name ? '' : name)}>{open === name ? '收起' : `再看其他 ${Math.min(edits.length, 100) - 3} 項`}</button>}</div>
         )
