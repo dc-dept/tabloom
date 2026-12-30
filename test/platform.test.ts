@@ -4,6 +4,7 @@ import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { platformFromEnv, type PlatformOptions } from '../server/platform.ts'
+import { assistantFromEnv } from '../server/config.ts'
 import { PLAIN } from '../shared/theme.ts'
 
 // 用最小的平台代替真的平台；這裡的名稱都是編的，真的名稱由 PLATFORM 設定。
@@ -45,7 +46,7 @@ beforeAll(async () => {
   await pool.query(`drop schema if exists tabloom cascade; drop schema if exists ${SCHEMA} cascade; create schema ${SCHEMA};
     create table ${SCHEMA}.open (id int primary key, name text); insert into ${SCHEMA}.open values (1, '看得到');
     create table ${SCHEMA}.closed (id int primary key, name text); insert into ${SCHEMA}.closed values (1, '看不到')`)
-  tabloom = await createApp({ pool, secret: 'x'.repeat(32), url: HOME, platform: options })
+  tabloom = await createApp({ pool, secret: 'x'.repeat(32), url: HOME, platform: options, assistant: { name: '助手' } })
 })
 afterAll(async () => { await tabloom.app.close(); await pool.query(`drop schema if exists ${SCHEMA} cascade`); await pool.end(); portal.close() })
 
@@ -140,7 +141,15 @@ test('平台的 AI 只能用本人勾選過的表格與動作', async () => {
   const me = as(await launch(amy))
   const ask = async (token: string, name = 'list_tables', args: object = {}) => (await rpc('tools/call', { name, arguments: args }, { 'x-person': token })).json().result
   people.set('amy', { active: true, preferred_username: 'amy', iss: 'https://sso.example.com' })
-  expect((await ask('amy')).structuredContent.userMessage).toContain('讓我的 AI 幫忙')
+  // 還沒開放不是出錯，說明怎麼開放；真的要查才算失敗。
+  const closed = async (token: string) => {
+    const seen = await ask(token)
+    expect(seen.isError).toBeUndefined()
+    expect(seen.structuredContent.tables).toEqual([])
+    expect((await ask(token, 'query_table', { table: 'open' })).structuredContent.code).toBe('apps.tabloom.NOT_ALLOWED')
+    return seen.structuredContent.message as string
+  }
+  expect(await closed('amy')).toContain('讓我的 AI 幫忙')
 
   const { id } = (await send('POST', '/api/databases', { name: '測試', host: hostname, port: Number(port || 5432), database: pathname.slice(1), schema: SCHEMA, ssl: 'disable', username, password }, me)).json()
   const key = await send('POST', `/api/databases/${id}/my-keys`, { name: '助理', tables: ['open'], write: false, create: false, days: 30 }, me)
@@ -161,7 +170,7 @@ test('平台的 AI 只能用本人勾選過的表格與動作', async () => {
   people.set('robot', { active: true, preferred_username: 'service-account-x', iss: 'https://sso.example.com' })
   people.set('new', { active: true, preferred_username: 'newcomer', iss: 'https://sso.example.com' })
   for (const token of ['gone', 'other', 'robot']) expect((await ask(token)).structuredContent.code, token).toBe('apps.tabloom.NOT_SIGNED_IN')
-  expect((await ask('new')).structuredContent.userMessage).toContain('還沒有用過 tabloom')
+  expect(await closed('new')).toContain('還沒有用過 tabloom')
   // 平台不會把金鑰轉過來；直接送來的也不收。
   expect(key.json()).toEqual({})
   await pool.query(`insert into tabloom.member_keys (database_id, user_id, name, token_hash, tables, expires_at) select database_id, user_id, 'x', sha256('tabloom_me_x'), tables, expires_at from tabloom.member_keys`)
@@ -173,7 +182,7 @@ test('平台的 AI 只能用本人勾選過的表格與動作', async () => {
   await send('POST', mine, { name: '小', tables: ['open'], write: false, create: false, days: 30 }, me)
   expect((await send('GET', mine, undefined, me)).json().keys.map((k: { name: string }) => k.name)).toEqual(['小'])
   await pool.query('update tabloom.member_keys set expires_at = now()')
-  expect((await ask('amy')).structuredContent.userMessage).toContain('讓我的 AI 幫忙')
+  expect(await closed('amy')).toContain('讓我的 AI 幫忙')
 })
 
 test('邀請同事時不產生設定密碼的連結', async () => {
@@ -202,7 +211,7 @@ test('帳號重新發給別人時，不會接手前一個人的', async () => {
   const blocked = await launch({ username: 'amy', ad: { email: 'newperson@example.com' }, roles: [] })
   expect([blocked.statusCode, blocked.json().error]).toEqual([403, expect.stringContaining('不能確定是同一個人')])
   expect((await send('GET', '/api/databases', undefined, amyNow)).statusCode).toBe(401)
-  expect((await rpc('tools/call', { name: 'list_tables', arguments: {} }, { 'x-person': 'amy' })).json().result.isError).toBe(true)
+  expect((await rpc('tools/call', { name: 'list_tables', arguments: {} }, { 'x-person': 'amy' })).json().result.structuredContent.tables).toEqual([])
   expect((await launch({ username: 'amy', ad: {} })).statusCode).toBe(403)
 
   // 有編號：同一個帳號、不同編號就是另一個人。
@@ -221,6 +230,13 @@ test('帳號重新發給別人時，不會接手前一個人的', async () => {
 
 test('只有 UPN 時不能用來連結帳號', async () => {
   expect((await launch({ username: 'upn', ad: { userPrincipalName: 'fay@example.com' } })).json().error).toContain('沒有 email')
+})
+
+test('平台的 AI 助手讀得到設定，不用登入', async () => {
+  const seen = await send('GET', '/assistant.json')
+  expect(seen.json()).toEqual({ name: '助手' })
+  expect(assistantFromEnv({})).toBeNull()
+  expect(() => assistantFromEnv({ ASSISTANT: '{' })).toThrow('ASSISTANT')
 })
 
 test('設定少了什麼會說清楚', () => {
