@@ -420,7 +420,16 @@ export interface Ask { id: string; field: string; message: string; by: string | 
 /** sent 是已經回報、對方還沒改好的。 */
 export interface AskedOf { table: string; rows: Row[]; sent: string[] }
 /** 看的人說某一筆有錯。label 是 null 表示那一筆已經刪除；keep 表示由我處理。 */
-export interface Report { id: string; table: string; row: string; label: string | null; note: string; by: string | null; at: string; done: string | null; mine: boolean; keep: boolean }
+export interface Report {
+  id: string; table: string; row: string; label: string | null; note: string; by: string | null; at: string; done: string | null; mine: boolean; keep: boolean
+  /** 他直接填好的內容。before 是現在的；was 是他寫的時候看到的，後來又被改過才有。 */
+  edits: (FieldEdit & { was?: CellValue })[]
+  /** 照他寫的改了、維護的人自己改好，還是看過決定不改（reply 是原因）；這個功能出現以前處理的是 null。 */
+  how: Settled | null; reply: string
+  /** 說的人看過結果了。 */
+  seen: boolean
+}
+export type Settled = 'applied' | 'done' | 'kept'
 /** 留言時要讓誰看到、要不要通知他。fields 是寫的人知道對方看不到、也確認過沒有寫到的欄位。 */
 export interface CommentTo { user: string; mention: boolean; fields: string[] }
 /** 一筆資料上的留言。mentions 是提到的同事的 email。 */
@@ -464,7 +473,9 @@ export interface AskProgress {
   unknown: number
 }
 /** 本人可以直接填新內容的欄位；連到別張表的要由維護的人挑。只能看的人每一欄都是 readonly，所以不看它。 */
-export const canPropose = (f: Field) => !f.primaryKey && !f.formula && !isBorrowed(f) && !f.linkTable
+export const canPropose = (f: Field) => !f.primaryKey && !f.formula && !isBorrowed(f) && !f.linkTable && f.kind !== 'masked'
+/** 說「這筆有錯」時可以直接填的欄位。圖片與檔案用文字說，才不必另外管誰打得開。 */
+export const canCorrect = (f: Field) => canPropose(f) && f.kind !== 'image' && f.kind !== 'file' && f.kind !== 'other'
 export interface Proposal { field: string; value: CellValue }
 export const canBeAsked = (f: Field) => !isBorrowed(f) && (f.kind === 'person' || (f.kind === 'text' && /e-?mail|信箱|電子郵件/i.test(f.name)))
 

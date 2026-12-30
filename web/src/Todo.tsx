@@ -165,7 +165,7 @@ export function Todo({ db, owner, tables, waiting, advised, onReview, onOpen, on
           <section aria-label="要做的事"><h2>要做的事</h2>
             {waiting.map((c) => <Line key={c.id} text={<>{waitingText(c)}</>} action="看過再決定" onClick={() => onReview(c)} />)}
             {(dues ?? []).map((d) => <DueCard key={d.reminder.view} db={db} {...d} onOpen={onOpen} onApply={change} />)}
-            <ReportLines reports={said} onOpen={(r) => { location.hash = new URL(linkTo(db, r.table, r.row)).hash }} />
+            <ReportLines db={db} tables={tables} reports={said} onOpen={(r) => { location.hash = new URL(linkTo(db, r.table, r.row)).hash }} onDone={(text, undo) => setLast({ text, undo: undo && (async () => { await undo(); setLast({ text: '已改回原本的內容', undo: null }) }) })} />
             {fixes.map((f) => <Line key={f.table} text={<>同事回報「{f.table}」有 {f.count} 筆要改</>} action="看他們說的" onClick={() => onOpen({ table: f.table })} />)}
             {asked.map((a) => <Line key={a.table} text={<>請確認你自己在「{a.table}」的資料</>} action="去確認" onClick={() => onOpen({ table: a.table })} />)}
             {lost.map((l) => <Line key={l.view} text={<>提醒「{l.name}」找不到資料：{goneText(l.gone)}</>} action="去改條件" onClick={() => onOpen(l)} />)}
