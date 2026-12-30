@@ -2422,8 +2422,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   })
   /** 負責的人離開或很久沒進來的表，由管理者決定換給誰。 */
   app.get<Params>('/api/databases/:db/leaving', async (req) => {
-    if (!await isManager(req)) return []
     const { target, cat } = await load(req)
+    if (!await isManager(req)) return []
     return handoff.leaving(target, cat, owner(req))
   })
   app.put<Params & { Body: { items: { table: string; to: string }[] } }>('/api/databases/:db/leaving', { schema: { body: object({ items: { ...list(object({ table: name, to: name }, ['table', 'to']), 1000), minItems: 1 } }, ['items']) } }, async (req) => {
