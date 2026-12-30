@@ -110,6 +110,8 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   const typed = Object.entries(draft).filter(([n, v]) => !numbered(n) && (v ?? '') !== ((row ? row.values[n] : carried[n] ?? preset?.[n]) ?? ''))
   /** 游標在哪一欄；讓同事知道這一筆正在改。 */
   const [focused, setFocused] = useState<string | null>(null)
+  /** 打開說明的那一欄。 */
+  const [noted, setNoted] = useState<string | null>(null)
   const writing = canEdit ? focused ?? typed[0]?.[0] : undefined
   usePlace('panel', row?.id && writing !== undefined ? { row: row.id, field: writing, editing: true } : null)
   /** 存好或說不要了，就不用再留。 */
@@ -256,6 +258,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
           return (
             <div className="record-field" data-field={f.name} data-half={halves.has(f.name) || undefined} key={f.name} onFocus={() => { if (!f.readonly) setFocused(f.name) }} onBlur={() => setFocused(null)}>
               <label htmlFor={pills.has(f.name) ? undefined : id}>{f.name}
+                {f.note && <button type="button" className="why" aria-expanded={noted === f.name} aria-label="說明" title={f.note} onClick={(e) => { e.preventDefault(); setNoted(noted === f.name ? null : f.name) }}>ⓘ</button>}
                 {f.formula?.text ? <span className="hint">照每一筆的內容自動寫好</span> : (f.formula || (isBorrowed(f) && !f.cell)) && <span className="hint">{fieldText(f)}</span>}
                 {isPart(table, f, tables) && <span className="hint partial">只算你看得到的資料</span>}
                 {canEdit && !f.readonly && <OpenLink field={f} value={f.name in draft ? draft[f.name] : row?.values[f.name]} />}
@@ -265,6 +268,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
                 {held(f.name) && <span className="hint">改了要等同意</span>}
                 {row?.id && <PeerNote row={row.id} field={f.name} />}
               </label>
+              {f.note && noted === f.name && <p className="hint field-note">{f.note}</p>}
               {f.readonly || !canEdit
                 ? <output id={id}>{row && (f.kind === 'file' ? <Attachments value={row.values[f.name]} tab /> : pictureOf(f, row.values[f.name]) ? <Thumb value={pictureOf(f, row.values[f.name])!} title={`${rowTitle(table, row)}：${f.name}`} /> : href ? <a href={href} target="_blank" rel="noopener noreferrer">{namedLink(f, row.values[f.name])?.name ?? display(f, row)}</a> : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : display(f, row))}</output>
                 : pills.has(f.name)

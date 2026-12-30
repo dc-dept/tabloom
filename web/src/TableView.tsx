@@ -136,6 +136,18 @@ type Month = { by: string; total: string; during: string }
 const leftOut = (skipped = 0) => (skipped ? `。其中 ${skipped} 筆剛被同事改過，沒有動` : '')
 
 
+/** 表名。寫過說明的，按一下就看到這張表記了什麼；手機沒有滑鼠，不能只放在 title。 */
+function TableName({ table, onEdit }: { table: Table; onEdit: (() => void) | null }) {
+  const [open, setOpen] = useState(false), close = useCallback(() => setOpen(false), [])
+  if (!table.note) return <h1 className="ellipsis">{table.name}</h1>
+  return (
+    <div className="anchor named">
+      <h1><button type="button" aria-expanded={open} title={table.note} onClick={() => setOpen(!open)}><span className="ellipsis">{table.name}</span><span className="noted" aria-hidden>ⓘ</span></button></h1>
+      {open && <Popover onClose={close} className="about-table"><p>{table.note}</p>{onEdit && <button type="button" className="link" onClick={() => { close(); onEdit() }}>修改說明</button>}</Popover>}
+    </div>
+  )
+}
+
 export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet, waiting, onReview, onMyAi, onFind, me, onInvite, canCreate, start, db, manager, table, view, openId, openField, tables, reload, onPasteData }: { /** 打開關係圖，先亮出這張表。 */ onMap: () => void; /** 放了一陣子的草稿，要我決定。 */ stale?: StaleDraft; /** 從提醒或信裡的連結進來，直接問要不要變成正式。 */ staging?: boolean; /** 剛交到我手上。 */ handed?: Handed; onSaw: () => void; /** 停下來沒人改，要問負責的我。 */ quiet?: Quiet; /** AI 想在這張表做、等我確認的。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; onMyAi: () => void; /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 要看那一筆的哪一欄。 */ openField?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string, check?: boolean) => void }) {
   const api = useApi(), origin = useOrigin()
   const phone = usePhone(), side = useSide()
@@ -1327,7 +1339,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
     <MadeCellsOf table={table} marks={made}>
       <header className="table-head" ref={head} data-short>
         <div className="title">
-          <h1 className="ellipsis" title={table.note}>{table.name}</h1>
+          <TableName key={table.name} table={table} onEdit={table.can.alter ? () => setModal({ type: 'notes' }) : null} />
           <StateTag table={table} crowded={tabs.length > 1} onOpen={() => { setMenu(false); setModal({ type: 'stage' }) }} />
           {inTitle && switcher}
           <div className="anchor">

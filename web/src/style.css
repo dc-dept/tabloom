@@ -139,8 +139,8 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
   .table-head:has(> .tabs) { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; padding-bottom: 8px; }
   .table-head:has(> .tabs) > * { flex: 0 0 100%; order: 9; }
   .table-head > .tabs + .toolbar, .table-head > .title:has(~ .tabs) { display: contents; }
-  .title:has(~ .tabs) > h1 { flex: 0 1 auto; order: 0; max-width: 34%; margin-right: 6px; }
-  .title:has(~ .tabs) > :not(h1) { flex: none; order: 1; } .title:has(~ .tabs) > .anchor { order: 5; } .title:has(~ .tabs)::before { content: ''; order: 6; flex: 0 0 100%; }
+  .title:has(~ .tabs) > :is(h1, .named) { flex: 0 1 auto; order: 0; max-width: 34%; margin-right: 6px; }
+  .title:has(~ .tabs) > :not(h1, .named) { flex: none; order: 1; } .title:has(~ .tabs) > .anchor:not(.named) { order: 5; } .title:has(~ .tabs)::before { content: ''; order: 6; flex: 0 0 100%; }
   .table-head > .tabs { flex: 1 1 240px; order: 2; }
   .toolbar > .search { flex: 0 1 180px; order: 2; margin: 0; }
   .toolbar > .primary { order: 3; } .toolbar > .steps { display: contents; } .steps > .tool { order: 4; }
@@ -789,6 +789,10 @@ html, body { overscroll-behavior-x: none; }
 .empty.narrow { width: min(400px, 100%); text-align: left; justify-items: stretch; }
 
 .popover { position: absolute; z-index: 26; top: calc(100% + 6px); left: 0; display: grid; gap: 8px; min-width: 260px; max-height: 60dvh; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); box-shadow: var(--shadow); }
+.named { display: flex; flex: 0 1 auto; min-width: 0; } .named > h1 { min-width: 0; }
+.named > h1 > button { display: flex; align-items: center; gap: 6px; max-width: 100%; min-height: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: left; }
+.named .noted { flex: none; color: var(--accent); font-size: 14px; font-weight: 400; }
+.popover.about-table { width: max-content; max-width: min(360px, calc(100vw - 32px)); } .popover.about-table > p { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .popover.wide { width: min(560px, 80vw); }
 .popover .link { justify-self: start; }
 /* 篩選、排序與分組的設定接在工具列下面，不蓋住正要看的前幾筆。 */
@@ -890,6 +894,8 @@ legend { padding: 0 0 5px; color: var(--muted); }
 .panel footer .actions { flex-wrap: wrap; }
 .record-field { display: grid; align-content: start; gap: 6px; justify-items: start; min-width: 0; }
 .record-field label { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; color: var(--muted); font-size: 14px; }
+.record-field .field-note { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.record-field label .why { position: relative; margin: 0; } .record-field label .why::after { content: ""; position: absolute; inset: -12px -10px; }
 .record-field output { min-height: 21px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .option-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .option-pills > button:not(.link) { min-height: 36px; padding: 4px 13px; border: 1px solid var(--line); border-radius: 99px; background: none; }
