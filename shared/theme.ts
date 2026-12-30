@@ -9,9 +9,11 @@ export interface Display {
   density: 'compact' | 'normal' | 'roomy'
   /** THEMES 的代號；null 是用公司的，公司沒有設定就用原本的。 */
   theme: string | null
+  /** 過年過節時換上應景的圖。 */
+  festive: boolean
 }
 export const SIZES = [90, 100, 115, 130] as const
-export const PLAIN: Display = { mode: 'auto', size: 100, density: 'normal', theme: null }
+export const PLAIN: Display = { mode: 'auto', size: 100, density: 'normal', theme: null, festive: true }
 
 /** 全公司一致的名稱、主色與標誌；空白或 null 表示沒有設定。 */
 export interface Brand { name: string; color: string | null; /** data: 網址。 */ logo: string | null }

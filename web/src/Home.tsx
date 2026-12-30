@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from 'react'
 import type { SavedQuestion, Table } from '../../shared/types.ts'
+import { FestiveDate } from './Festive.tsx'
 import { toApprove, useWaiting } from './Gate.tsx'
 import { toFix, useReports } from './Reports.tsx'
 import { useFewer, type Duty } from './Reminders.tsx'
@@ -33,7 +34,7 @@ export function Home({ db, tables, opened, viewOf, duties, week, asking, onTable
     <section className="find home" aria-label="首頁">
       <div className="find-body">
         <header>
-          <p className="hint">{day.format(new Date(`${clock().today}T00:00:00`)).replace('日', '日，')}</p>
+          <FestiveDate text={day.format(new Date(`${clock().today}T00:00:00`)).replace('日', '日，')} />
           <h1>{headline.map((t, i) => <span key={t}>{t}{i < headline.length - 1 && '，'}</span>)}</h1>
           <form role="search" onSubmit={(e) => { e.preventDefault(); if (text.trim()) onFind(text.trim()) }}>
             <input type="search" className="search" maxLength={200} aria-label="在每一張表裡找" placeholder="找人名、編號或電話" value={text} onChange={(e) => setText(e.target.value)} />

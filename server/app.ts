@@ -372,7 +372,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.get('/api/me', { config: open }, async (req) => ({ me: req.me, companySignIn: oidc !== null || platform !== null, brand: await readBrand(pool) }))
 
-  app.put<{ Body: Display }>('/api/me/display', { schema: { body: object({ mode: { type: 'string', enum: ['auto', 'light', 'dark'] }, size: { type: 'integer', enum: SIZES }, density: { type: 'string', enum: ['compact', 'normal', 'roomy'] }, theme: { enum: [null, ...Object.keys(THEMES)] } }, ['mode', 'size', 'density', 'theme']) } },
+  app.put<{ Body: Display }>('/api/me/display', { schema: { body: object({ mode: { type: 'string', enum: ['auto', 'light', 'dark'] }, size: { type: 'integer', enum: SIZES }, density: { type: 'string', enum: ['compact', 'normal', 'roomy'] }, theme: { enum: [null, ...Object.keys(THEMES)] }, festive: { type: 'boolean' } }, ['mode', 'size', 'density', 'theme']) } },
     async (req) => { await saveDisplay(pool, req.me!.id, req.body); return {} })
 
   app.put<{ Body: Brand }>('/api/brand', { preHandler: adminOnly, schema: { body: object({ name: { type: 'string', maxLength: BRAND_NAME }, color: { anyOf: [{ type: 'string', pattern: '^#[0-9a-f]{6}$' }, { type: 'null' }] }, logo: { anyOf: [{ type: 'string', maxLength: LOGO_LENGTH, pattern: LOGO_PATTERN }, { type: 'null' }] } }, ['name', 'color', 'logo']) } },

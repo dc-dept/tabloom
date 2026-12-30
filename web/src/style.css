@@ -1473,6 +1473,17 @@ details[open] > summary::before { transform: translateY(-1px) rotate(45deg); }
 .home .find-body { gap: 26px; padding: 40px var(--edge); } .home .find-body > * { width: 100%; max-width: 820px; margin: 0 auto; }
 .home h1 { font-size: 30px; } .home h1 span { white-space: nowrap; }
 .home form { display: flex; gap: 8px; margin-top: 18px; }
+/* 過節時日期旁邊的祝福、右邊的圖（底邊貼著搜尋），和名稱旁邊的小東西。只動幾下就停。 */
+.home header:has(> .festive) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 20px; } .home header:has(> .festive) > form { grid-column: 1 / -1; margin-top: 0; }
+.home header > .festive { grid-area: 1 / 2 / span 2; align-self: end; width: 200px; padding: 0; border: 0; border-radius: 12px 12px 0 0; background: none; } .home header > .festive:hover { background: none; }
+.home header:has(> .festive) > .hint { align-self: end; } .home header:has(> .festive) > h1 { padding-bottom: 18px; }
+.festive svg { display: block; width: 100%; overflow: visible; } .wish { margin-left: 12px; color: var(--accent); font-weight: 600; }
+.charm { flex: none; overflow: visible; } .sidebar .charm { width: 17px; margin-left: -5px; } .sidebar .charm[data-named=true] { display: none; }
+.festive .sway { transform-box: fill-box; transform-origin: 50% 0; animation: sway 1.6s ease-in-out 2; } .festive .confetti rect { opacity: 0; animation: confetti .9s ease-out; }
+@keyframes sway { 25% { transform: rotate(5deg); } 75% { transform: rotate(-5deg); } }
+@keyframes confetti { 0% { opacity: 1; } 60% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--dx), var(--dy)) rotate(200deg); } }
+@media (prefers-reduced-motion: reduce) { .festive .sway, .festive .confetti rect { animation: none; } }
+@media (max-width: 760px) { .home header:has(> .festive) { column-gap: 8px; } .home header > .festive { width: 104px; } .wish { display: block; margin-left: 0; } }
 .home .find-body h2 { margin: 0 0 4px; font-size: 16px; } .home .find-body section > section + section { margin-top: 24px; }
 .home h2[data-late], .when[data-late] { color: var(--danger); }
 .today-part ul { margin: 0; padding: 0; list-style: none; }
