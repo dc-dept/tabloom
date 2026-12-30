@@ -448,7 +448,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('邀請同事、設定權限')
     await p.type('mei@example.com')
     await p.click('邀請')
-    await p.click('複製')
+    await p.click('複製連結')
     await p.page.getByRole('button', { name: '已複製' }).waitFor()
     // 小美打開連結，設定密碼後就能看到資料，不必輸入資料庫帳號。
     const context = await p.page.context().browser()!.newContext({ locale: 'zh-TW', viewport: { width: 1200, height: 760 } })
@@ -904,7 +904,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.type('che@example.com')
     await p.choose('對方可以做什麼', 'edit')
     await p.click('邀請')
-    await p.click('複製')
+    await p.click('複製連結')
     // 收起來的選項仍然能用。
     await p.page.getByLabel('同事的 email').fill('own@example.com')
     await p.page.getByText('進階設定').click()
@@ -5616,7 +5616,7 @@ test('鑰匙借用：打字選好按 Tab 不會不見；還沒還的不能再借
 })
 
 test('畫面名稱取得很長時，不會蓋到旁邊的搜尋；完成的訊息第一句是粗體', { timeout: 30_000 }, async () => {
-  const page = await (await newWorld()).open(browser)
+  const world = await newWorld(), page = await world.open(browser)
   try {
     page.setDefaultTimeout(5000)
     await page.locator('.sidebar').getByText('工作', { exact: true }).click()
@@ -5624,8 +5624,19 @@ test('畫面名稱取得很長時，不會蓋到旁邊的搜尋；完成的訊�
     await page.getByRole('button', { name: '完成', exact: true }).last().click()
     await page.getByText('把這個畫面存起來').click(); await page.keyboard.type('還沒完成的工作，工時多的排前面，每天早上看'); await page.keyboard.press('Enter')
     await page.locator('.toast strong').getByText('已存好', { exact: true }).waitFor()
-    const add = (await page.getByText('＋ 圖表、日曆…').boundingBox())!, search = (await page.locator('.toolbar > .search').boundingBox())!
-    expect(add.x + add.width).toBeLessThanOrEqual(search.x)
+    const clear = async () => {
+      const add = (await page.getByRole('button', { name: '＋ 圖表、日曆…' }).boundingBox())!, search = (await page.locator('.toolbar > .search').boundingBox())!
+      expect(add.x + add.width).toBeLessThanOrEqual(search.x)
+    }
+    await clear()
+    // 表名也長、又存了好幾個畫面時，一樣放得下。
+    await page.locator('.sidebar').getByText('專案', { exact: true }).click(); await page.getByRole('heading', { name: '專案' }).waitFor()
+    for (const name of ['進行中的專案，照截止日排', '業務部要追的案子']) await world.call('POST', '/tables/專案/views', { name, kind: 'grid', config: emptyConfig() })
+    await world.call('PATCH', '/tables/專案', { name: '範本-專案進度與預算' })
+    await page.goto(page.url().replace(/#.*/, '#')); await page.reload(); await page.locator('.sidebar').getByText('範本-專案進度與預算', { exact: true }).click()
+    await page.getByRole('heading', { name: '範本-專案進度與預算' }).waitFor(); await page.waitForTimeout(300); await clear()
+    // 「更多」也還在同一排，不會自己掉到下一行。
+    expect(Math.abs((await page.getByLabel('表格選項').boundingBox())!.y - (await page.locator('.toolbar > .search').boundingBox())!.y)).toBeLessThan(15)
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-long.png` })
   } finally { await page.close() }
 })

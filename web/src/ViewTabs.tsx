@@ -29,7 +29,11 @@ export function ViewTabs({ tabs, phone, onAdd, children }: { tabs: Tab[]; phone:
       setHidden(!slides ? '' : [...el.querySelectorAll(':scope > button')].flatMap((b, i) => { const t = b.getBoundingClientRect(); return t.left < box.left - 1 || t.right > right + 1 ? [i] : [] }).join())
     }
     const fit = () => {
+      const all = el.parentElement!
+      all.removeAttribute('data-full')
       count()
+      // 還是放不下就收短名稱，「＋」只留符號；不能蓋到旁邊的搜尋。
+      if (all.scrollWidth > all.clientWidth + 1) { all.setAttribute('data-full', ''); count() }
       const seen = [...el.children].filter((b) => !b.hasAttribute('data-cut')).map((b) => b.getBoundingClientRect().right)
       if (el.hasAttribute('data-slides') && seen.length) el.style.maxWidth = `${Math.max(...seen) - el.getBoundingClientRect().left}px`
     }

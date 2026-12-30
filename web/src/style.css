@@ -119,6 +119,8 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 /* 名稱太長時寧可收短，也不能蓋到旁邊的搜尋。 */
 .views > button .name { max-width: 20em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 @media (max-width: 1280px) { .views > button .name { max-width: 11em; } }
+.tabs[data-full] > .views > button .name { max-width: 6em; } .tabs[data-full] > .more-tabs .name { max-width: 3.5em; }
+.tabs[data-full] .more-kinds { position: absolute; clip-path: inset(50%); }
 .views > button:has(.view-icon) { display: inline-flex; align-items: center; gap: 5px; }
 .view-icon { flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; }
 .view-icon:is([data-kind=chart], [data-kind=timeline]) { stroke-width: 2.6; }
@@ -2117,5 +2119,5 @@ th:has(+ .add) > .resizer { right: 0; }
 .time-compared { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
 .time-compared li { padding: 3px 10px; border-radius: 8px; background: var(--quiet); } .time-compared li:first-child { padding-left: 0; background: none; color: var(--muted); } .time-compared li[data-late] { background: var(--warn-soft); }
 /* 視窗較窄、表名又長時，把位置讓給畫面的標籤，不要疊到搜尋。 */
-@media (min-width: 761px) and (max-width: 1280px) { .table-head > .tabs { flex-basis: 330px; } .toolbar > .search { flex: 0 1 150px; } }
+@media (min-width: 761px) and (max-width: 1280px) { .table-head > .tabs { flex-basis: 250px; } .toolbar > .search { flex: 0 1 150px; } }
 .invite-links { display: grid; gap: 2px; max-height: 132px; margin: 8px 0; padding: 0; overflow-y: auto; list-style: none; } .invite-links li { display: flex; justify-content: space-between; gap: 12px; } .invite-links .hint { flex: none; }

@@ -1234,7 +1234,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   const switcher = (
     <ViewTabs phone={phone} onAdd={shared ? () => { setTool(null); setAdding(true) } : null} tabs={tabs}>
       {shared && <div className="anchor">
-        <button className="link" data-guide="views" aria-expanded={adding} onClick={() => { setTool(null); setAdding(!adding) }}>＋ 圖表、日曆…</button>
+        <button className="link" data-guide="views" aria-expanded={adding} onClick={() => { setTool(null); setAdding(!adding) }} title="加上圖表、日曆、看板…">＋<span className="more-kinds"> 圖表、日曆…</span></button>
         {adding && (
           <ViewMenu table={table} tables={tables} canCreate={canCreate} onClose={closeAdding} onPick={(choice) => { setAdding(false); setModal(choice) }} onOpen={(id) => { setAdding(false); go(db, table.name, id) }} />
         )}
