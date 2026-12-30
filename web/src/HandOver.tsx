@@ -12,16 +12,18 @@ interface Part extends Place { rows: Row[] }
 const KINDS: Field['kind'][] = ['text', 'select', 'multi', 'person', 'link', 'links']
 const MOST = 2000
 /** 已經做完的是歷史紀錄，多半要保留原本的人。 */
-const DONE = /^已?(結案|完成|歸還|關閉|作廢|停用|取消|報廢|終止|解約|處理完|退還)/
+const DONE = /^(沒有|未)成交|^已?(成交|結案|結束|完工|完成|歸還|關閉|作廢|停用|取消|報廢|終止|解約|處理完|退還)/
 export const PEOPLE = /人$|人員|負責|承辦|保管|窗口|主管|專員|經辦|業務$|同事|姓名/
 
 /** 欄位裡代表這個名稱的內容；沒有就是 undefined。 */
 const optionOf = (f: Field, name: string) => (f.kind === 'person' ? f.options!.find((o) => o === name || personName(f, o) === name) : f.options!.includes(name) ? name : undefined)
 
-/** 可能正好填著這個名稱的欄位。每張表代表一筆的那一欄不算，換掉會變成另一個對象。 */
+/** 可能正好填著這個名稱的欄位。代表一筆的那一欄（標題），只有記人的才算：值班表換得掉，產品的名稱換掉會變成另一個對象。 */
 export const placesOf = (tables: Table[], name: string): Place[] => tables.flatMap((table) => (!table.primaryKey || !table.can.update ? [] : table.fields
-  .filter((f) => KINDS.includes(f.kind) && !f.readonly && !f.primaryKey && !f.cell && f.name !== table.labelField && (!f.options || !['select', 'multi', 'person'].includes(f.kind) || optionOf(f, name) !== undefined))
+  .filter((f) => KINDS.includes(f.kind) && !f.readonly && !f.primaryKey && !f.cell && (f.name !== table.labelField || f.kind === 'person' || PEOPLE.test(f.name)) && (!f.options || !['select', 'multi', 'person'].includes(f.kind) || optionOf(f, name) !== undefined))
   .map((field) => ({ table, field }))))
+
+export const isTitle = ({ table, field }: Place) => field.name === table.labelField
 
 export const aboutPeople = (places: Place[]) => places.some(({ field }) => field.kind === 'person' || PEOPLE.test(field.name))
 
@@ -40,7 +42,7 @@ export const finished = (row: Row, table: Table) => table.fields.some((f) => f.k
 const keyOf = ({ table, field }: Place) => JSON.stringify([table.name, field.name])
 
 /** 一個人（或一個名稱）出現在好幾張表的欄位裡，一次全部換成另一個。 */
-export function HandOver({ name, tables, places, since = '', onClose, onDone }: { name: string; tables: Table[]; places: Place[]; /** 只有一張表時，可以只換某一天以後的，例如換班。 */ since?: string; onClose: () => void; onDone: (text: string, undo: (() => Promise<void>) | null) => void }) {
+export function HandOver({ name, tables, places, all = false, since = '', onClose, onDone }: { name: string; tables: Table[]; places: Place[]; /** 從找到的結果一次換；不是在某張表指定要換哪一欄。 */ all?: boolean; /** 只有一張表時，可以只換某一天以後的，例如換班。 */ since?: string; onClose: () => void; onDone: (text: string, undo: (() => Promise<void>) | null) => void }) {
   const api = useApi()
   const [parts, setParts] = useState<Part[] | null>(null)
   const [failed, setFailed] = useState('')
@@ -49,12 +51,14 @@ export function HandOver({ name, tables, places, since = '', onClose, onDone }: 
   const [extra, setExtra] = useState<string[]>([])
   const [skip, setSkip] = useState<ReadonlySet<string>>(new Set())
   const people = aboutPeople(parts ?? places)
+  /** 名冊裡這個人自己的那一筆也會在這裡，所以標題先不勾。在單一張表指定要換的不在此限。 */
+  const title = (p: Place) => all && isTitle(p)
   const id = (p: Place, r: Row) => `${keyOf(p)} ${r.id}`
   const [from, setFrom] = useState(since)
   const day = places.length === 1 ? places[0]!.table.fields.find((f) => f.kind === 'date') : undefined
   const before = (p: Place, r: Row, from: string) => !!from && !!day && p.field === places[0]!.field && !(String(r.values[day.name] ?? '') >= from)
   /** 一開始先不換的：已經結束的、同一格還有別人的、還沒到那一天的。 */
-  const spared = (all: Part[], from: string) => new Set(all.flatMap((p) => p.rows.filter((r) => finished(r, p.table) || shared(p.field, r, name) || before(p, r, from)).map((r) => id(p, r))))
+  const spared = (all: Part[], from: string) => new Set(all.flatMap((p) => p.rows.filter((r) => title(p) || finished(r, p.table) || shared(p.field, r, name) || before(p, r, from)).map((r) => id(p, r))))
 
   useEffect(() => {
     let live = true
@@ -72,7 +76,7 @@ export function HandOver({ name, tables, places, since = '', onClose, onDone }: 
     }
     Promise.all(places.map(read)).then((all) => {
       if (!live) return
-      const found = all.filter((p) => p.rows.length).map((p) => (day ? { ...p, rows: p.rows.toSorted((a, b) => String(a.values[day.name] ?? '').localeCompare(String(b.values[day.name] ?? ''))) } : p))
+      const found = all.filter((p) => p.rows.length).toSorted((a, b) => Number(title(a)) - Number(title(b))).map((p) => (day ? { ...p, rows: p.rows.toSorted((a, b) => String(a.values[day.name] ?? '').localeCompare(String(b.values[day.name] ?? ''))) } : p))
       setParts(found)
       setSkip(spared(found, from))
     }, (e: Error) => { if (live) setFailed(e.message) })
@@ -81,6 +85,8 @@ export function HandOver({ name, tables, places, since = '', onClose, onDone }: 
 
   const heir = to.trim()
   const picked = (p: Part) => p.rows.filter((r) => !skip.has(id(p, r)))
+  /** 標題那一欄都還沒勾的表。 */
+  const titled = parts?.filter((p) => title(p) && !picked(p).length) ?? []
   const total = parts?.reduce((n, p) => n + picked(p).length, 0) ?? 0
   const known = [...new Set((parts ?? []).flatMap(({ field: f }) => (f.kind === 'person' ? f.options!.map((o) => personName(f, o)) : ['select', 'multi'].includes(f.kind) ? f.options! : [])))].filter((o) => o !== name)
 
@@ -144,12 +150,14 @@ export function HandOver({ name, tables, places, since = '', onClose, onDone }: 
         {parts?.length === 0 && <p>沒有哪一欄正好填「{name}」，只是在別的內容裡提到。</p>}
         {parts && parts.length > 0 && <Hint>只換填在欄位裡的「{name}」。備註之類只是提到的不動。</Hint>}
         {total > 0 && <p role="status">{parts!.filter((p) => picked(p).length).map((p) => `${p.table.name} ${picked(p).length.toLocaleString()}`).join('、')}，一共換 <strong>{total.toLocaleString()} 筆</strong></p>}
+        {titled.length > 0 && <div className="notice warn" role="status">有 {titled.length} 張表的標題就是「{name}」，先不換：{titled.map((p) => `${p.table.name} ${p.rows.length.toLocaleString()} 筆`).join('、')}。要換就勾起來。</div>}
         {parts?.map((p) => {
-          const keys = p.rows.map((r) => id(p, r)), on = picked(p).length, over = p.rows.filter((r) => finished(r, p.table)).length, several = p.rows.filter((r) => !finished(r, p.table) && shared(p.field, r, name)).length
+          const keys = p.rows.map((r) => id(p, r)), on = picked(p).length, over = title(p) ? 0 : p.rows.filter((r) => finished(r, p.table)).length, several = p.rows.filter((r) => !finished(r, p.table) && shared(p.field, r, name)).length
           return (
             <section className="hand" key={keyOf(p)} aria-label={`${p.table.name}的${p.field.name}`}>
               <label className="toggle"><input type="checkbox" checked={on > 0} ref={(el) => { if (el) el.indeterminate = on > 0 && on < p.rows.length }} onChange={() => toggle(keys, on < p.rows.length)} />
                 <strong>{p.table.name}</strong>的「{p.field.name}」：換 {on.toLocaleString()} 筆{on < p.rows.length && `，另外 ${(p.rows.length - on).toLocaleString()} 筆不換`}</label>
+              {title(p) && <Hint>「{p.field.name}」是這張表的標題。每個人只有一筆的名冊不要換，不然會變成另一個人。</Hint>}
               {over > 0 && <Hint>有 {over} 筆看起來已經結束，先不換，保留原本的紀錄。要換就勾起來。</Hint>}
               {day && from && p.rows.some((r) => before(p, r, from)) && <Hint>{from.replaceAll('-', '/')} 以前的 {p.rows.filter((r) => before(p, r, from)).length} 筆不換。</Hint>}
               {several > 0 && <Hint>另外 {several} 筆同一格還寫了別人，先不換。勾起來就只換掉「{name}」，其他人留著。</Hint>}

@@ -713,7 +713,7 @@ export interface PeopleGroup { id: string; name: string; claim: string | null; /
 /** company 是大家用公司帳號登入時帶來的部門或群組，還沒有設定時是空的。 */
 export interface PeopleGroups { groups: PeopleGroup[]; company: { value: string; size: number }[] }
 /** 有人申請使用資料庫。has 是他現在的權限。 */
-export interface AccessRequest { id: string; email: string; access: 'view' | 'edit'; note: string; at: string; has: Access | null }
+export interface AccessRequest { id: string; email: string; access: 'view' | 'edit'; note: string; at: string; has: Access | null; /** 以前用過：當時看不到、或只看得到部分的表，以及是不是期限到了才停的。 */ before: { hidden: string[]; part: string[]; ended: string | null } | null }
 /** 自己申請到哪裡了。member 表示已經可以用。 */
 export interface MyRequest { state: 'none' | 'waiting' | 'refused' | 'member'; reply: string }
 /** 一張表是草稿還是正式，以及切換之後會怎樣。名單只給管理資料庫的人；其他負責人只看得到有哪些同事可以邀請。 */

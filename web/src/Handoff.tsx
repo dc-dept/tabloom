@@ -122,7 +122,7 @@ export function Deactivate({ user, email, text = '停用', onDone }: { user: str
       <button className="link" aria-label={`停用 ${email}`} aria-expanded={!!duties} disabled={ask.busy} onClick={() => (duties ? setDuties(null) : ask.run())}>{text}</button>
       {error && <p className="error leaver" role="alert">{error}</p>}
       {duties && (
-        <div ref={(el) => el?.scrollIntoView({ block: 'nearest' })} className={`notice leaver ${stuck.length ? 'warn' : ''}`} role="group" aria-label={`停用 ${email} 之前`}>
+        <div ref={intoView} className={`notice leaver ${stuck.length ? 'warn' : ''}`} role="group" aria-label={`停用 ${email} 之前`}>
           <DutiesList duties={duties} />
           <div className="actions"><button onClick={() => setDuties(null)}>先不停用</button><button className="danger" disabled={off.busy} onClick={() => off.run()}>{stuck.length ? '還是要停用' : '停用'}</button></div>
         </div>
@@ -130,6 +130,9 @@ export function Deactivate({ user, email, text = '停用', onDone }: { user: str
     </>
   )
 }
+
+/** 使用者很多時清單可以捲動，確認的地方可能在看不到的下面。 */
+const intoView = (e: HTMLElement | null) => e?.scrollIntoView({ block: 'nearest' })
 
 const DAYS = ['日', '一', '二', '三', '四', '五', '六']
 const rhythmText = ({ every, weekday, part }: Rhythm) => (every === 'day' ? '幾乎每天更新' : every === 'week' ? `每週更新${weekday === undefined ? '' : `，多半在星期${DAYS[weekday]}`}` : `每個月更新${part ? `，多半在月${part === 'start' ? '初' : '底'}` : ''}`)

@@ -2765,3 +2765,4 @@ form > .actions.stay { flex-wrap: wrap; }
 .answered ul { margin: 4px 0 0; padding-left: 18px; max-height: 132px; overflow-y: auto; }
 .stock-now { font-size: 13px; font-weight: 600; color: var(--accent); } .rescued ul { margin: 4px 0 0; padding-left: 20px; }
 @media (max-width: 760px) { .wide-page .grid th .passed { display: none; } }
+.side-until { margin: 0; padding: 0 12px 6px; } .home-until { margin: 0 0 10px; }
