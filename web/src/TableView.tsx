@@ -1424,6 +1424,9 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
         {aiming && !layout && !isForm && page && (only || joins || !aiming.within.length) && (
           <p className="tip" role="status"><span>報告的「{aiming.name}」就是這 {total.toLocaleString()} 筆{aimField && <>，{totalLabel(aiming.total!.op, aimField.kind)} <strong>{totalText(aimField, aiming.total!.op, page.totals[aimField.name])}</strong></>}。</span>{only && <button className="link" onClick={() => { setOffset(0); setOnly(null) }}>看全部資料</button>}</p>
         )}
+        {aiming && layout && (only || joins) && (
+          <p className="tip" role="status"><span>和報告上的「{aiming.name}」一樣，只算{aiming.when}。</span>{only && <button className="link" onClick={() => setOnly(null)}>看全部資料</button>}</p>
+        )}
         {only && !aiming && <p className="banner" role="status">{only.count ? `只列出剛新增的 ${only.count} 筆，在這裡修改不會動到原本的。` : `只列出「${aim!.name}」的那幾筆。`}<button className="primary" onClick={() => { setOffset(0); setOnly(null) }}>看全部資料</button></p>}
         {unfinished && (
           <p className="banner" role="status">{unfinished.table === table.name ? '' : `「${unfinished.table}」的`}{unfinished.row === null ? '新增到一半的那一筆' : `「${unfinished.title}」`}有還沒儲存的內容。
@@ -1507,7 +1510,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
             <layout.component less={view?.less} onConfig={(patch) => (layout.page && !layout.drafts ? editPage(patch) : change({ ...config, ...patch }))} paper={paper} table={table} tables={tables} name={view!.name} dirty={dirty} onVisit={(name, v, aim) => { if (aim) aimAt(db, name, v, aim); go(db, name, v) }}
               onShare={(patch, said) => { if (!view || !own || dirty) return change({ ...config, ...patch }); return api.updateView(view.id, { config: { ...saved, ...arrangement, ...patch } }).then(reload).then(() => say(`${said ? `${said}，` : ''}已存到「${view.name}」${view.mine ? '' : '，大家看到的都是這樣'}`, false), fail) }}
               onNewField={table.can.alter ? async (field) => { try { const { name } = await api.addField(table.name, field); await reload(); return name } catch (e) { fail(e as Error); return null } } : null}
-              delivery={sending} onNewPlan={shared && canCreate ? () => setModal({ type: 'plan', into: true }) : null} onEdit={edit} onNewChart={shared ? () => setModal({ type: 'layout', kind: 'chart', into: true }) : null} by={by!} fields={fields.filter((f) => f !== by)} query={{ config, search, version }}
+              delivery={sending} onNewPlan={shared && canCreate ? () => setModal({ type: 'plan', into: true }) : null} onEdit={edit} onNewChart={shared ? () => setModal({ type: 'layout', kind: 'chart', into: true }) : null} by={by!} fields={fields.filter((f) => f !== by)} query={{ config, search, version, within }}
               onOpen={(row) => { /* 手機上，上一件的提示會蓋住這一筆的按鈕。 */ if (phone) setNotice(null); setPanel({ row }) }} onAdd={(preset) => { if (phone) setNotice(null); setPanel({ row: null, preset: { ...chosenNow, ...preset } }) }}
               onChange={(row, values, done, next) => history.apply({ update: [{ id: row.id!, values, expect: Object.fromEntries(Object.keys(values).map((n) => [n, row.values[n] ?? null])) }] }).then(({ skipped }) => { if (skipped) return overtaken(rowTitle(table, row)); say(done); if (next) setNotice({ text: `${done}。${next.why}`, undo: true, also: next }); refresh() }, fail)}
               onNewList={async (into, name, filter) => {

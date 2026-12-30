@@ -406,7 +406,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
         {current && (current.total === 0 ? <Hint>沒有符合的資料，畫不出圖。</Hint> : (
           <>
             <div className="chart" ref={box}>
-              <h2>{title}{range && <span className="hint">{phone ? range.replace(/[（）]/g, '') : range}</span>}{whenever && !range && <span className="hint">（全部時間）</span>}</h2>
+              <h2>{title}{range && <span className="hint">{phone ? range.replace(/[（）]/g, '') : range}</span>}{whenever && !range && !query.within?.length && <span className="hint">（全部時間）</span>}</h2>
               {about}
               {compared || weighed}
               {legend}

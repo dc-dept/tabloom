@@ -45,7 +45,7 @@ export function arrive(db: string, table: string, undo: Change | (() => Promise<
   arrival = { place: JSON.stringify([db, table]), text, undo: typeof undo === 'function' ? undo : undo !== null, added, next }
 }
 /** 從報告的數字打開的清單：要剛好是那幾筆，也看得到同一個合計。 */
-export interface Aim { /** 報告上怎麼寫那個數字。 */ name: string; within: Filter[]; total?: { field: string; op: Total } }
+export interface Aim { /** 報告上怎麼寫那個數字。 */ name: string; /** 哪段時間，例如「今年（2026）」。 */ when?: string; within: Filter[]; total?: { field: string; op: Total } }
 let aimed: { place: string; aim: Aim } | null = null
 export const aimAt = (db: string, table: string, view: string | undefined, aim: Aim) => { aimed = { place: JSON.stringify([db, table, view ?? '']), aim } }
 export const aimOf = (db: string, table: string, view: string | undefined) => (aimed?.place === JSON.stringify([db, table, view ?? '']) ? aimed.aim : null)

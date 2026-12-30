@@ -227,11 +227,12 @@ const Kept = ({ text }: { text: string }) => <p className="hint">{text}</p>
 function ChartTile({ version, onEdit, editing, numbers, during, span, day, title, table, view, tables, onVisit, home }: { version: number; onEdit?: Edit; editing: boolean; numbers?: boolean; during?: Tile['during']; span: Span | null; day?: Field; title?: string; table: Table; view: View; tables: Table[]; onVisit: LayoutProps['onVisit']; home: boolean }) {
   const config = clean(view.config, table)
   const by = table.fields.find((f) => f.name === config.by)
-  const open = () => onVisit(table.name, view.id)
   // 每個月一格的圖只看一個月就剩一格，看不出變化，所以照樣畫全部。
   const each = { day: 0, week: 0, month: 1, quarter: 3, year: 12 }[config.chart?.every ?? 'month'], trend = !!span && !!by && (by.kind === 'date' || by.kind === 'datetime') && (each >= span.months || !!config.chart?.years)
   const own = ownTime(table, during)
   const within = useMemo(() => (span && day && !trend ? inside(day, span) : own && !span ? inside(own.day, own) : undefined), [span?.from, span?.to, day, trend, own?.day, own?.from, own?.to])
+  // 打開來也要是同一段時間，數字才會和報告上的一樣。
+  const open = () => onVisit(table.name, view.id, within && { name: title ?? view.name, when: span ? span.text : own!.text, within: own && !span ? [{ field: own.day.name, op: 'during', value: during!.value }] : within })
   // 圖上沒有日期的，要寫明算的是哪段時間，才不會把好幾年的合計看成今年的。
   const loose = !!by && by.kind !== 'date' && by.kind !== 'datetime' && dates(table).length > 0 && !config.filters.some((f) => dates(table).some((d) => d.name === f.field))
   return (

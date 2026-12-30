@@ -103,3 +103,30 @@ test.each(DEVICES)('%s：統計欄自己取名，改成只算今年以後，不�
     if (phone) { if (!await page.getByText('改看表格').first().isVisible()) await page.getByRole('button', { name: '其他工具' }).click(); await page.getByText('改看表格').filter({ visible: true }).first().click(); await page.locator('thead').getByText('只算今年的').waitFor(); await shot(page, device, '統計欄-表格') }
   } finally { await page.context().close(); await world.close() }
 })
+
+test.each(DEVICES)('%s：報告裡只算今年的圖，按標題打開也只算今年；符合任何一項的圖也一樣', { timeout: 60_000 }, async (device, phone) => {
+  const world = await newWorld()
+  const rows = [['甲', `${year}-01-05`, '一樓', '100'], ['乙', `${year}-01-06`, '倉庫', '20'], ['丙', `${year}-01-07`, '二樓', '3'], ['丁', `${year - 1}-01-05`, '一樓', '4000']]
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '報修', fields: ['項目', '日期', '地點', '費用'], kinds: ['text', 'date', 'select', 'number'], rows })
+  const base = { hidden: [], sorts: [] }, chart = { by: '地點', chart: { shape: 'bar', total: { op: 'sum', field: '費用' } } }, during = { field: '日期', value: '今年' }
+  const all = await world.call('POST', '/tables/報修/views', { name: '各地點費用', kind: 'chart', config: { ...base, match: 'all', filters: [], ...chart } })
+  const some = await world.call('POST', '/tables/報修/views', { name: '兩個地點', kind: 'chart', config: { ...base, match: 'any', filters: [{ field: '地點', op: 'is', value: '一樓' }, { field: '地點', op: 'is', value: '倉庫' }], ...chart } })
+  const report = await world.call('POST', '/tables/報修/views', { name: '月報', kind: 'overview', config: { ...base, match: 'all', filters: [], tiles: [{ table: '報修', view: all.id, during }, { table: '報修', view: some.id, during }] } })
+  const page = await world.open(browser, { phone })
+  page.setDefaultTimeout(8000)
+  try {
+    for (const name of ['各地點費用', '兩個地點']) {
+      await page.evaluate((h) => { location.hash = h }, `#1/${encodeURIComponent('報修')}/${report.id}`)
+      const tile = page.getByRole('region', { name })
+      await tile.locator('[role=button][aria-label^="一樓"]').and(page.locator('[aria-label*="100"]')).waitFor()
+      await tile.getByRole('button', { name, exact: true }).click()
+      await page.getByRole('status').filter({ hasText: `和報告上的「${name}」一樣，只算今年（${year}）。` }).waitFor()
+      expect(await page.getByText('（全部時間）').count()).toBe(0)
+      await page.locator('main [role=button][aria-label^="一樓"]').and(page.locator('[aria-label*="100"]')).waitFor()
+      expect(await page.locator('main [aria-label*="4,1"]').count()).toBe(0)
+      await shot(page, device, `打開${name}`)
+    }
+    await page.getByRole('button', { name: '看全部資料' }).click()
+    await page.locator('main [role=button][aria-label^="一樓"]').and(page.locator('[aria-label*="4,100"]')).waitFor()
+  } finally { await page.context().close(); await world.close() }
+})
