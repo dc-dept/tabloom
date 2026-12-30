@@ -238,7 +238,7 @@ export const account = {
   addAccount: (id: string, name: string, access: AppAccount['access']) =>
     request<{ connection: AppConnection; unshared: string[] }>('POST', path('databases', id, 'accounts'), { name, access }),
   resetAccount: (id: string, account: string) => request<AppConnection>('POST', path('databases', id, 'accounts', account, 'password'), {}),
-  changeAccount: (id: string, account: string, name: string, access: AppAccount['access']) => request<{ unshared: string[] }>('PATCH', path('databases', id, 'accounts', account), { name, access }),
+  changeAccount: (id: string, account: string, name: string, access: AppAccount['access'], open: string[] = []) => request<{ unshared: string[] }>('PATCH', path('databases', id, 'accounts', account), { name, access, ...(open.length && { open }) }),
   removeAccount: (id: string, account: string) => request('DELETE', path('databases', id, 'accounts', account)),
   keys: (id: string) => request<AccessKey[]>('GET', path('databases', id, 'keys')),
   addKey: (id: string, name: string, tables: string[], limits: Record<string, RowLimit>) => request<{ token: string }>('POST', path('databases', id, 'keys'), { name, tables, limits }),

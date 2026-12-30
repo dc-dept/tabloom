@@ -30,7 +30,7 @@
 - 測試區（`server/playground.ts`、`Playground.tsx`，說明在 README）：`PLAYGROUND_URL` 和 `TABLOOM_URL` 一模一樣、而且 `TRIAL=true` 才啟用（`config.ts` 的 `isPlayground`），不要改成看 `TRIAL` 就開：已經有人在用的試用站也是 `TRIAL`。登入的人在讀取資料庫清單時自動加入（`join`）。重建時先在 `tabloom_next_…` 這個 schema 用一般的 API 建好，再由 `databases.ts` 的 `swapNext` 一次換上；原本的表格搬到 `tabloom_before_…`，變成負責人的另一個資料庫，只留一份。設定資料庫裡有 `database_id` 的表預設都清掉，新增的表如果要留著或跟著表格走，加進 `KEPT` 或 `CARRIED`。什麼時候重建過記在 `tabloom.events`（`play`、`reset`）。
 - 避免重複與撞期（`server/rules.ts`、`RulesDialog.tsx`）：唯一索引與排除限制，開啟前先列出現有的衝突，擋下時說出和哪一筆衝突。
 - 改名與刪除的入口：表格在 `TableDialogs.tsx`，左邊的「⋯」和「更多」共用；畫面在 `ViewTabs.tsx` 的 `options`。刪掉的畫面按「復原」時用原本的編號重新建立（`createView` 的 `was`），才會回到放它的報告裡；報告會送到頻道時只有管理者能放回來。
-- 刪除表格（`server/gone.ts`、`GoneDialog.tsx`）：不是馬上刪，而是換成「已刪除：名稱 編號」，並在 `base` 檢視的 `config.deleted` 記下來；`catalog.ts` 讀結構時當作沒有這張表，所以其他地方不必另外處理。直接用 `tabloom.*` 設定表列出表名的新功能要自己略過它。要連刪除的一起看（重新授權、救回）用 `Catalog.load` 的 `whole`。過 7 天由 `purgeTables` 真的刪除。測試在 `test/gone.test.ts`。
+- 刪除表格（`server/gone.ts`、`GoneDialog.tsx`）：不是馬上刪，而是換成「已刪除：名稱 編號」，並在 `base` 檢視的 `config.deleted` 記下來；`catalog.ts` 讀結構時當作沒有這張表，所以其他地方不必另外處理。直接用 `tabloom.*` 設定表列出表名的新功能要自己略過它。要連刪除的一起看（重新授權、救回）用 `Catalog.load` 的 `whole`。過 7 天由 `purgeTables` 真的刪除。誰本來就在記在 `deleted.who`（`databases.present`）；之後才來的同事、群組與程式帳號，權限由 `#closed`、`#syncGone` 維持成看不到，救回來由管理者開放：同事在權限設定，程式帳號記在 `base` 的 `config.closed`，從「讓其他程式或 AI 使用」開放。會新增資料庫帳號的新功能都要用 `#closed`。說明裡提到刪除的表時，只有管理者與刪除的人看得到名稱（`UNSEEN_LINK`）。測試在 `test/gone.test.ts`。
 - 查詢的情境：能不能更動共用的檢視、提醒與排版由 `canArrange` 決定，只能看的人只剩搜尋、篩選等；手機最下面一排有首頁、最近的兩張表與「所有表格」。
 - 用新的檔案更新（`import.ts` 的 `findSame`）：依一個欄位找出同一筆，只改不一樣的格子，空白與格式不符的格子保留原樣，整批可以復原。「同一筆」的定義在 `sameKey`，貼上資料也用同一個。
 - 給其他程式的帳號（`tabloom.accounts`、`roles.ts`、`AccountsDialog.tsx`）：密碼只顯示一次、不保存，可以更換。直接寫入不經過 tabloom，沒有修改紀錄。
@@ -287,7 +287,7 @@
   - `registrar.check()` 每小時看一次大小、連線與寫入筆數。沒有人從 tabloom 打開、筆數卻變多，就是別的程式寫的。`opened` 記誰用過，畫面自己一直在問的 API 要加進 `QUIET`，否則沒人用的資料庫會看起來一直有人用。
 - 沒有人用的表（`server/idle.ts`、`tabloom.table_use`，畫面是 `IdleTables.tsx` 與 `SideTables.tsx` 的封存區，測試在 `test/idle.test.ts`、`ux/life.test.ts`）：
   - 每小時檢查一次：超過 `policy.table` 天沒人用就問負責的人（`KEEPER`：`tabloom.managers` 裡建立它的人，他不在了就是資料庫的負責人），有郵件伺服器時也寄信；`policy.notice` 天沒有回答就封存。之後 `policy.archived` 天才問要不要刪除；系統不自己刪（使用者決定，2026-12-30）。
-  - 封存只是設定（`Table.archived`，`catalog.ts` 讓 `can` 都是 false），不動使用者的資料庫，所以連到它的表與直接連線的程式照常。判斷「這張表歸不歸他管」時用 `ownsTable`，不要只看 `can.alter`，不然封存的表會漏掉權限設定。列出平常的表時用 `App.tsx` 的 `listed`。
+  - 封存只是設定（`Table.archived`，`catalog.ts` 讓 `can` 都是 false），不動使用者的資料庫，所以連到它的表與直接連線的程式照常。會寫入的地方都用 `rows.ts` 的 `checkOpen` 擋；網址有 `:table` 的由 `app.ts` 的 `ON_SHELF` 統一擋，新的 API 只有查詢或只影響自己時才加進去，`test/shelf.test.ts` 會把每一個都試一次。判斷「這張表歸不歸他管」時用 `ownsTable`，不要只看 `can.alter`，不然封存的表會漏掉權限設定。列出平常的表時用 `App.tsx` 的 `listed`。
   - 怎樣算有人用：網址有 `:table` 的請求都算，除非列在 `idle.ts` 的 `QUIET`（畫面自己會問的要加進去）；網址沒有寫是哪張表的新功能，要自己呼叫 `idle.opened`；金鑰查的由 `Catalog.used` 記下。直接寫進資料庫的看 PostgreSQL 數的修改筆數。連過去、統計、攤開來填的，由 `lastUses` 從用到它的那張表算過去。
   - 看不出有沒有人用的只問、不自動封存（`unsure`）：別的帳號讀得到而且最近有人讀過、定時送出的報告、自動化、開放填寫的表單、提醒。已知的限制：別的程式用和 tabloom 同一個帳號或超級使用者只讀不寫時，看不出來。
 - 還原演練（`deploy/tabloom` 的 `drill`）：每週把最近的備份還原到沒有網路的 PostgreSQL，讀過每一張表，結果寫在 `state/host.json`。`deploy/test.sh` 會實際跑一次。

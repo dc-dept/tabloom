@@ -4,7 +4,7 @@ import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { conditionOf } from './limits.ts'
-import { codeField, getRows, saveCells } from './rows.ts'
+import { checkOpen, codeField, getRows, saveCells } from './rows.ts'
 import { Secrets } from './secrets.ts'
 import { held, refsIn } from './seen.ts'
 
@@ -47,6 +47,7 @@ export class Trash {
 
   /** 刪除資料並保留一份；回傳保留的編號，無法復原的表格回傳 null。交易失敗時要用 forget 清掉。 */
   async remove(tx: pg.PoolClient, cat: Catalog, table: Table, ids: string[], owner: Owner, /** 保留好之後、刪除之前要做的事：連著的一起刪時，先記下連結再刪它們，兩邊不管先救回哪一邊都接得回來。 */ between = async () => {}): Promise<string[] | null> {
+    checkOpen(table)
     const pk = quote(table.primaryKey!)
     const key = `any($1::text[]::${cat.field(table, table.primaryKey!).pgType}[])`
     const remove = async () => {
@@ -180,6 +181,7 @@ export class Trash {
 
   /** 復原資料並回傳主鍵與當時刪除的時間；交易完成後要用 forget 清掉保留的那一份。 */
   async restore(tx: pg.PoolClient, cat: Catalog, table: Table, trash: string[], owner: Owner): Promise<{ id: string; deletedAt: string }[]> {
+    checkOpen(table)
     const { rows } = await this.#db.query<{ payload: Buffer; user_id: string; deleted_at: string }>(
       `select payload, user_id::text, to_json(deleted_at) #>> '{}' as deleted_at from tabloom.trash
         where id = any($1) and database_id = $2 and (user_id = $3 or $5) and table_oid = $4 and expires_at > now() order by id`,

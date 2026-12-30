@@ -81,7 +81,9 @@ export function StageDialog({ table, stale, onHand, onDelete, onClose, onDone }:
   const title = `「${table.name}」現在是${STAGES[now].name}`
   if (!stage) return <Dialog use="stage" title={title} onClose={onClose}><Both now={now} />{error ? <p className="error" role="alert">{error}</p> : <p className="hint">正在讀取誰看得到…</p>}</Dialog>
 
-  const { people, apps, linked, outside } = stage
+  const { people, linked, outside } = stage
+  /** 名稱只有管理者看得到，其他人只知道有幾個。 */
+  const apps = !stage.apps.count ? '' : stage.apps.names.length ? `給其他程式用的${quoted(stage.apps.names)}` : `${stage.apps.count} 個其他程式`
   const changed = guests.length !== (stage.draft?.guests.length ?? 0) || guests.some((g) => !stage.draft?.guests.includes(g))
   const picker = (
     <fieldset className="audience">
@@ -121,7 +123,7 @@ export function StageDialog({ table, stale, onHand, onDelete, onClose, onDone }:
             {alone.length > 0 && <Hint>留在草稿的，大家在這張表看不到連過去的內容。</Hint>}
           </fieldset>
         )}
-        <p>變成正式後，{will.length ? `${listed(will)} 就看得到` : '之後邀請的同事就看得到'}{apps.length ? `，給其他程式用的${quoted(apps)}也讀得到` : ''}。</p>
+        <p>變成正式後，{will.length ? `${listed(will)} 就看得到` : '之後邀請的同事就看得到'}{apps && `，${apps}也讀得到`}。</p>
         {outside.length > 0 && <Hint>{listed(outside)} 用自己的資料庫帳號，現在直接連資料庫就讀得到。要擋住的話，請資料庫管理者處理。</Hint>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
@@ -134,7 +136,7 @@ export function StageDialog({ table, stale, onHand, onDelete, onClose, onDone }:
   }
 
   const losing = people.filter((p) => p.sees && !guests.includes(p.user)).map((p) => p.name)
-  const hurts = losing.length + apps.length + stage.stops.length + stage.from.length > 0
+  const hurts = losing.length + stage.apps.count + stage.stops.length + stage.from.length > 0
   return (
     <Dialog use="stage" title={title} onClose={onClose}>
       <Both now="live" />
@@ -148,7 +150,7 @@ export function StageDialog({ table, stale, onHand, onDelete, onClose, onDone }:
                 {losing.length > 0 && <li>{listed(losing)} 會看不到這張表{stage.busy > 0 && `；最近 30 天有 ${stage.busy} 位同事改過`}</li>}
                 {stage.from.length > 0 && <li>大家在{quoted(stage.from)}看不到連過來的內容</li>}
                 {stage.stops.length > 0 && <li>{stage.stops.join('、')}會先停下來</li>}
-                {apps.length > 0 && <li>給其他程式用的{quoted(apps)}會讀不到</li>}
+                {apps && <li>{apps}會讀不到</li>}
               </ul>
               變成正式時，這些都會照原本的恢復。
             </div>

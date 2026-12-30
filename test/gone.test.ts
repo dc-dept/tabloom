@@ -28,7 +28,7 @@ const contents = (who?: string) => ok<DatabaseContents>('GET', at('tables'), und
 const table = async (name: string, who?: string) => (await contents(who)).tables.find((t) => t.name === name)
 const rows = async (name: string, who?: string) => (await ok('POST', at('tables', name, 'query'), { search: '', filters: [], sorts: [], match: 'all', limit: 100, offset: 0 }, who)).rows.map((r: any) => r.values)
 const add = async (name: string, values: object): Promise<string> => { const r = await ok('POST', at('tables', name, 'rows'), { values }); return r.id ?? r.row.id }
-const roles = async () => { for (const r of (await pool.query(`select rolname from pg_roles where rolname ~ '^tabloom_(amy|bob|cat|dan|key)'`)).rows) await dropRole(pool, r.rolname).catch(() => {}) }
+const roles = async () => { for (const r of (await pool.query(`select rolname from pg_roles where rolname ~ '^tabloom_(amy|bob|cat|dan|key|app|group)_'`)).rows) await dropRole(pool, r.rolname).catch(() => {}) }
 
 beforeAll(async () => {
   await pool.query(`drop schema if exists tabloom cascade; drop schema if exists ${SCHEMA} cascade`)
@@ -164,4 +164,74 @@ test('攤開成好幾欄的表，明細跟著刪除與救回', async () => {
   expect({ rows: await rows('費用'), tables: (await contents()).tables }).toEqual(before)
   await ok('DELETE', at('gone', (await ok('DELETE', at('tables', '費用'))).id))
   expect((await contents()).tables.map((t) => t.name)).toEqual(['客戶', '訂單'])
+})
+
+/** 直接用這個帳號連進資料庫，看讀不讀得到這張表。 */
+const able = async (username: string, oid: string) => (await pool.query(`select has_any_column_privilege($1::name, $2::oid, 'select, insert, update') or has_table_privilege($1::name, $2::oid, 'delete') as able`, [username, oid])).rows[0].able as boolean
+const roleOf = async (who: string) => (await pool.query('select username from tabloom.members where database_id = $1 and user_id = $2', [db, ids[who]])).rows[0].username as string
+
+test('新開的帳號、同事與群組，都從現在有的表開始；救回來的由管理者開放，原本的不變', async () => {
+  const account = async (name: string) => (await ok('POST', at('accounts'), { name, access: 'edit' })).connection.username as string
+  const accounts = async () => Object.fromEntries((await ok('GET', at('accounts'))).accounts.map((a: any) => [a.name, a]))
+  const before = await account('舊報表')
+  const { id } = await ok('DELETE', at('tables', '訂單'))
+  const via = (await pool.query(`select oid::text from pg_class where relnamespace = '${SCHEMA}'::regnamespace and relkind = 'r' and relname not in ('客戶') and oid <> $1`, [id])).rows.map((r) => r.oid as string)
+  expect(via.length).toBe(1)
+  const after = await account('新報表')
+  await ok('POST', at('members'), { email: 'cat@example.com', access: 'edit' })
+  const group = await ok('POST', '/api/groups', { name: '業務一部' })
+  await ok('POST', `/api/groups/${group.id}/people`, { emails: ['dan@example.com'] })
+  await ok('POST', at('groups'), { group: group.id, access: 'edit' })
+  const team = (await pool.query('select username from tabloom.shares where database_id = $1', [db])).rows[0].username
+  const late = [after, await roleOf('cat'), team], early = [before, await roleOf('bob')]
+  const now = async () => ({ late: await Promise.all(late.flatMap((u) => [id, ...via].map((t) => able(u, t)))), early: await Promise.all(early.flatMap((u) => [id, ...via].map((t) => able(u, t)))) })
+  const apart = { late: Array(6).fill(false), early: Array(4).fill(true) }
+  expect(await now()).toEqual(apart)
+
+  // 改權限會重新授權，也一樣。
+  const all = await accounts()
+  for (const name of ['舊報表', '新報表']) for (const access of ['view', 'edit']) await ok('PATCH', at('accounts', all[name].id), { name, access })
+  await ok('PATCH', at('members', ids.cat!), { access: 'view' }); await ok('PATCH', at('members', ids.cat!), { access: 'edit' })
+  expect(await now()).toEqual(apart)
+  expect((await accounts())['新報表'].closed).toEqual([])
+
+  // 以前就有的權限，整理時收回。
+  for (const u of late) for (const t of [id, ...via]) await pool.query(`grant select, delete on ${(await pool.query('select $1::oid::regclass::text as ref', [t])).rows[0].ref} to ${u}`)
+  await pool.query(`delete from tabloom.limits where database_id = $1`, [db])
+  await pool.query(`update tabloom.shares set limits = '{}' where database_id = $1`, [db])
+  await pool.query(`update tabloom.views set config = config - 'closed' where database_id = $1`, [db])
+  await made.tidyGone()
+  expect(await now()).toEqual(apart)
+
+  await ok('POST', at('gone', id, 'restore'))
+  expect(await now()).toEqual(apart)
+  expect([(await accounts())['舊報表'].closed, (await accounts())['新報表'].closed]).toEqual([[], ['訂單']])
+  await ok('PATCH', at('accounts', all['新報表'].id), { name: '新報表', access: 'view' })
+  expect(await now()).toEqual(apart)
+  // 管理者開放之後就和別的一樣；改名也跟著。
+  await ok('PATCH', at('tables', '訂單'), { name: '單子' })
+  await ok('PATCH', at('accounts', all['新報表'].id), { name: '新報表', access: 'edit', open: ['單子'] })
+  expect((await accounts())['新報表'].closed).toEqual([])
+  expect([await able(after, id), await able(after, via[0]!)]).toEqual([true, true])
+  expect(await able(late[1]!, id)).toBe(false)
+  await ok('DELETE', `/api/groups/${group.id}`)
+})
+
+test('說明裡只有自己看得到的名稱', async () => {
+  const small = (name: string, fields: object[] = []) => ok('POST', at('tables'), { name, fields: [{ name: '名稱', kind: 'text' }, ...fields] }, 'amy')
+  await small('甲表')
+  await ok('POST', at('tables'), { name: '乙表', fields: [{ name: '名稱', kind: 'text' }, { name: '甲', kind: 'link', linkTable: '甲表' }] })
+  await ok('PUT', at('members', ids.amy!, 'limits', '乙表'), { match: 'all', filters: [], hidden: true })
+  const UNSEEN = '還有你看不到的表連到這裡，請找管理者。'
+  expect((await send('DELETE', at('tables', '甲表'), undefined, 'amy')).body.error).toBe(UNSEEN)
+  const second = (await ok('DELETE', at('tables', '乙表'))).id
+  expect((await send('POST', at('books', 'undo'), { tables: [{ name: '甲表', rows: 0 }] }, 'amy')).body.error).toBe(UNSEEN)
+  const first = (await ok('DELETE', at('tables', '甲表'), undefined, 'amy')).id
+  expect((await send('DELETE', at('gone', first), undefined, 'amy')).body.error).toBe(UNSEEN)
+  expect((await send('DELETE', at('gone', first))).body.error).toBe('「乙表」還連到這張表，請先永久刪除它。')
+  await ok('DELETE', at('gone', second)); await ok('DELETE', at('gone', first), undefined, 'amy')
+  // 都是自己刪除的，照樣說得出是哪一張。
+  await small('丙表'); await small('丁表', [{ name: '丙', kind: 'link', linkTable: '丙表' }])
+  await ok('DELETE', at('tables', '丁表'), undefined, 'amy')
+  expect((await send('DELETE', at('gone', (await ok('DELETE', at('tables', '丙表'), undefined, 'amy')).id), undefined, 'amy')).body.error).toContain('「丁表」')
 })

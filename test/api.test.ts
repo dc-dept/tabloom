@@ -1008,7 +1008,7 @@ test('可以改的同事也能建立新表：他管自己的表，管理者全�
   expect((await kayDo('POST', ['社團', 'fields'], { name: 'x', kind: 'link', linkTable: '薪資' })).status).toBe(404)
   expect((await kayDo('PUT', ['社團', 'rollups'], { name: 'x', rollup: { table: '薪資', link: '社團', total: { op: 'sum', field: '金額' } } })).status).toBe(404)
   const refused = (await kayDo('DELETE', ['社團'])).body.error
-  expect(refused).toContain('看不到的表格')
+  expect(refused).toContain('你看不到的表')
   expect(refused).not.toContain('薪資')
   // 自己的表可以調整，改名後仍然是他的；刪掉後別人建立同名的就不是。
   await ok('PATCH', url('tables', '社團'), { name: '社團活動' }, cookie.kay)

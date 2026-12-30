@@ -322,7 +322,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
         {row?.id && table.primaryKey && <Comments key={`comments ${row.id}`} db={db} table={table} row={row.id} owner={manager === null} />}
         {row?.id && table.primaryKey && <RowHistory table={table} row={row} open={history} onRevert={onRevert} onRecent={onRecent} />}
       </form></At>
-      {!canEdit && (row?.id && table.primaryKey ? !wrong && (
+      {!canEdit && (table.archived ? <footer className="hint">這張表收進封存區了，只能看。</footer> : row?.id && table.primaryKey ? !wrong && (
         <footer className="say-wrong"><span className="hint">你只能看{manager && `，有問題可以找管理者（${manager}）`}。</span>
           <button type="button" onClick={() => setWrong(true)}>這筆有錯</button></footer>
       ) : manager && <footer className="hint">內容要更正時，請找管理者（{manager}）。</footer>)}
