@@ -30,23 +30,27 @@ const list = (names: string[]) => names.map((n) => `「${n}」`).join('、')
 
 /** 編號以前給別筆用過的，不再出現在現在這一筆上。 */
 const FOREVER = '-infinity'
+/** 跟著那一筆走的：留言、訂閱，和同事說哪裡有錯（reports.ts）。後面是刪除後不能復原時記的時間；訂閱的人仍然要知道刪除了。 */
+const FOLLOWING = [['comments', FOREVER], ['watches', 'now'], ['reports', FOREVER]] as const
 
 /**
- * 留言跟著那一筆走；在 history 記下修改時一起呼叫，編號換成別筆用時才不會把舊的留言接上去。
+ * 留言、訂閱與「這筆有錯」跟著那一筆走；在 history 記下修改時一起呼叫，編號換成別筆用時才不會把舊的留言接上去。
  * taken 是剛給別筆用的編號，moved 是改了編號的，gone 是刪除的（值是最近刪除的時間，不能復原的是 null），back 是復原的。
  */
 export async function followRows(db: Db, database: string, oid: number, { taken = [], moved = new Map(), gone = [], back = [] }: {
   taken?: string[]; moved?: ReadonlyMap<string, string>; gone?: { id: string; at: string | null }[]; back?: { id: string; at: string | null }[]
 }) {
   const leave = [...taken, ...back.map((b) => b.id), ...[...moved.values()].filter((id) => !moved.has(id))]
-  if (leave.length) await db.query(`update tabloom.comments set gone = $4 where database_id = $1 and table_oid = $2 and row_id = any($3) and gone is null`, [database, oid, leave, FOREVER])
-  if (moved.size) {
-    await db.query(`update tabloom.comments c set row_id = m.id from unnest($3::text[], $4::text[]) as m(was, id)
-      where c.database_id = $1 and c.table_oid = $2 and c.row_id = m.was and c.gone is null`, [database, oid, [...moved.keys()], [...moved.values()]])
-  }
-  if (gone.length) {
-    await db.query(`update tabloom.comments c set gone = coalesce(x.at, $5::timestamptz) from unnest($3::text[], $4::timestamptz[]) as x(id, at)
-      where c.database_id = $1 and c.table_oid = $2 and c.row_id = x.id and c.gone is null`, [database, oid, gone.map((g) => g.id), gone.map((g) => g.at), FOREVER])
+  for (const [t, lost] of FOLLOWING) {
+    if (leave.length) await db.query(`update tabloom.${t} set gone = $4 where database_id = $1 and table_oid = $2 and row_id = any($3) and gone is null`, [database, oid, leave, FOREVER])
+    if (moved.size) {
+      await db.query(`update tabloom.${t} c set row_id = m.id from unnest($3::text[], $4::text[]) as m(was, id)
+        where c.database_id = $1 and c.table_oid = $2 and c.row_id = m.was and c.gone is null`, [database, oid, [...moved.keys()], [...moved.values()]])
+    }
+    if (gone.length) {
+      await db.query(`update tabloom.${t} c set gone = coalesce(x.at, $5::timestamptz) from unnest($3::text[], $4::timestamptz[]) as x(id, at)
+        where c.database_id = $1 and c.table_oid = $2 and c.row_id = x.id and c.gone is null`, [database, oid, gone.map((g) => g.id), gone.map((g) => g.at), lost])
+    }
   }
   await bringBack(db, database, oid, back)
 }
@@ -54,7 +58,7 @@ export async function followRows(db: Db, database: string, oid: number, { taken 
 /** 刪除的時間完全相同，才是同一次刪除的那一筆。 */
 export async function bringBack(db: Db, database: string, oid: number, back: { id: string; at: string | null }[]) {
   if (!back.length) return
-  await db.query(`update tabloom.comments c set gone = null from unnest($3::text[], $4::timestamptz[]) as x(id, at)
+  for (const [t] of FOLLOWING) await db.query(`update tabloom.${t} c set gone = null from unnest($3::text[], $4::timestamptz[]) as x(id, at)
     where c.database_id = $1 and c.table_oid = $2 and c.row_id = x.id and c.gone = x.at`, [database, oid, back.map((b) => b.id), back.map((b) => b.at)])
 }
 

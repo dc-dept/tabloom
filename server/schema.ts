@@ -342,18 +342,40 @@ export async function addField(db: Db, cat: Catalog, table: Table, spec: NewFiel
   return name
 }
 
-export async function dropField(db: Db, cat: Catalog, table: Table, field: Field) {
+/** 現在能不能刪除這一欄；不能的話說明原因。 */
+export async function checkDroppableField(cat: Catalog, table: Table, field: Field) {
   if (field.primaryKey) throw new UserError('主鍵用來辨識每一筆資料，不能刪除。')
   if (isBorrowed(field)) {
     checkCanAlter(table)
     checkUnused(table, field.name)
     checkNotShown(cat, table, field)
-    return forgetBorrowed(cat, table.name, field.name)
+    return
   }
   checkUnused(table, field.name)
   checkUnusedElsewhere(cat, table, field)
   checkNoCells(cat, table, field)
   await checkUnlimited(cat, table, field.name)
+}
+
+/** 刪除這一欄時，別張表帶出、統計它的欄位也會一起刪除，一層一層往下找；要和 dropField 一致。 */
+export function goneWith(cat: Catalog, table: Table, field: Field): { table: Table; field: Field }[] {
+  const found = [{ table, field }]
+  const add = (name: string, shown: string) => {
+    const at = cat.tables.find((t) => t.name === name), f = at?.fields.find((x) => x.name === shown)
+    if (at && f && !found.some((g) => g.table === at && g.field === f)) found.push({ table: at, field: f })
+  }
+  if (!isBorrowed(field)) for (const f of table.fields) if (f.lookup?.link === field.name) add(table.name, f.name)
+  for (let i = 0; i < found.length; i++) {
+    const g = found[i]!
+    for (const l of lookupsOf(cat, g.table, g.field)) add(l.table.name, l.field.name)
+    for (const r of rollupsOf(cat, g.table, g.field)) add(r.table, r.name)
+  }
+  return found.slice(1)
+}
+
+export async function dropField(db: Db, cat: Catalog, table: Table, field: Field) {
+  await checkDroppableField(cat, table, field)
+  if (isBorrowed(field)) return forgetBorrowed(cat, table.name, field.name)
   await db.query(field.via ? `drop table ${cat.ref(field.via.table)}` : `alter table ${cat.ref(table)} drop column ${quote(field.name)}`)
   await cat.meta.saveField(table.name, field.name, 'text')
   await cat.meta.rewriteViews(table.name, field.name, null)

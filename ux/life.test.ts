@@ -147,3 +147,51 @@ test('平台總覽在電腦與手機上都不會超出畫面', { timeout: 60_000
     }
   } finally { await world.close() }
 })
+
+test('很久沒人用的表先問負責的人；收進封存區後只能看，隨時拿得回來；手機也做得到', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  const quiet = (names: string[]) => world.pool.query(`insert into tabloom.table_use (database_id, table_name, table_oid, used_at, asked_at, due_at)
+    select d.id, n, to_regclass(quote_ident(n))::oid::bigint, now() - interval '200 days', now(), now() + interval '30 days' from tabloom.databases d, unnest($1::text[]) n
+    on conflict (database_id, table_name) do update set used_at = excluded.used_at, asked_at = now(), due_at = excluded.due_at`, [names])
+  try {
+    await quiet(['客戶', '工作'])
+    const page = await world.open(browser), side = page.locator('.sidebar')
+    page.setDefaultTimeout(5000)
+    const banner = page.locator('.banner').filter({ hasText: '沒有人用了' })
+    await banner.getByText('還有 1 張也要你決定').waitFor()
+    if (process.env.UX_SHOT) await page.screenshot({ path: `${process.env.UX_SHOT}/idle-ask.png` })
+    const first = (await banner.textContent())!.includes('「客戶」') ? '客戶' : '工作'
+    await banner.getByRole('button', { name: '還要用' }).click()
+    await page.getByText('還有 1 張也要你決定').waitFor({ state: 'detached' })
+    await banner.getByText(`「${first === '客戶' ? '工作' : '客戶'}」`).waitFor()
+    await banner.getByRole('button', { name: '一直留著' }).click()
+    await banner.waitFor({ state: 'detached' })
+
+    // 自己收起來：從清單消失，封存區裡找得到；連到它的表照常。
+    await side.getByText('客戶', { exact: true }).hover()
+    await side.getByRole('button', { name: '「客戶」的選項' }).click()
+    if (process.env.UX_SHOT) await page.screenshot({ path: `${process.env.UX_SHOT}/idle-menu.png` })
+    await page.getByRole('button', { name: '收進封存區' }).click()
+    const shelf = side.getByRole('region', { name: '封存區' })
+    await shelf.getByRole('button', { name: '封存區' }).click()
+    await shelf.getByText('客戶', { exact: true }).click()
+    await page.getByRole('heading', { name: '客戶' }).waitFor()
+    await page.getByText('只能看，不能改').waitFor()
+    if (process.env.UX_SHOT) await page.screenshot({ path: `${process.env.UX_SHOT}/idle-archived.png` })
+    await page.getByRole('button', { name: '拿回來用' }).click()
+    await shelf.waitFor({ state: 'detached' })
+    await page.getByRole('button', { name: '表格選項' }).click()
+    await page.getByRole('button', { name: '收進封存區' }).click()
+    await page.getByText('只能看，不能改').waitFor()
+
+    const phone = await world.open(browser, { phone: true })
+    phone.setDefaultTimeout(5000)
+    await phone.locator('.sidebar').getByRole('button', { name: '封存區' }).tap()
+    if (process.env.UX_SHOT) await phone.screenshot({ path: `${process.env.UX_SHOT}/idle-phone-list.png` })
+    await phone.locator('.sidebar').getByText('客戶', { exact: true }).tap()
+    await phone.getByRole('button', { name: '拿回來用' }).waitFor()
+    if (process.env.UX_SHOT) await phone.screenshot({ path: `${process.env.UX_SHOT}/idle-phone.png` })
+    await phone.getByRole('button', { name: '拿回來用' }).tap()
+    await phone.getByText('只能看，不能改').waitFor({ state: 'detached' })
+  } finally { await world.close() }
+})

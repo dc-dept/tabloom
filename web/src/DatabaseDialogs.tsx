@@ -1,7 +1,7 @@
 import { HOME, hosted } from './hosted.ts'
 import { useCallback, useEffect, useState } from 'react'
-import type { Access, Database, Me, Member, Members, Table, SslMode, User } from '../../shared/types.ts'
-import { account, useApi, type NewDatabase } from './api.ts'
+import { ownsTable, type Access, type Database, type Me, type Member, type Members, type Table, type SslMode, type User } from '../../shared/types.ts'
+import { account, useApi, type NewConnection, type NewDatabase } from './api.ts'
 import { Deactivate } from './Handoff.tsx'
 import { useSide } from './phone.ts'
 import { columnsText, LimitDialog } from './LimitDialog.tsx'
@@ -15,7 +15,7 @@ import { copyToClipboard, Dialog, isComposing, Hint } from './ui.tsx'
 const intoView = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' })
 
 /** 從 postgres://… 連線字串取出各欄位；不是連線字串時回傳 null。 */
-function parseConnection(text: string): Partial<NewDatabase> | null {
+function parseConnection(text: string): Partial<NewConnection> | null {
   const s = text.trim()
   if (!/^postgres(ql)?:\/\//.test(s) || !URL.canParse(s)) return null
   const u = new URL(s)
@@ -31,41 +31,48 @@ function parseConnection(text: string): Partial<NewDatabase> | null {
   }
 }
 
-export function AddDatabaseDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (d: Database) => Promise<void> }) {
-  const [d, setD] = useState<NewDatabase>({ name: '', host: '', port: 5432, database: '', schema: 'public', ssl: 'verify', username: '', password: '' })
-  const { error, busy, run } = useAction(async () => onAdded(await account.addDatabase(d)), onClose)
-  const text = (key: 'name' | 'host' | 'database' | 'schema' | 'username') =>
-    ({ value: d[key], required: true, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setD({ ...d, [key]: e.target.value }) })
+export const noConnection: NewConnection = { host: '', port: 5432, database: '', schema: 'public', ssl: 'verify', username: '', password: '' }
 
+/** 連線的主機、帳號與密碼；主機那一格可以直接貼上整串連線字串。 */
+export function ConnectionFields<T extends NewConnection>({ value: d, onChange }: { value: T; onChange: (value: T) => void }) {
+  const text = (key: 'host' | 'database' | 'schema' | 'username') =>
+    ({ value: d[key], required: true, onChange: (e: React.ChangeEvent<HTMLInputElement>) => onChange({ ...d, [key]: e.target.value }) })
+  return (
+    <>
+      <label>主機（也可以直接貼上 postgres:// 開頭的連線字串）
+        <input {...text('host')} onChange={(e) => onChange({ ...d, ...(parseConnection(e.target.value) ?? { host: e.target.value }) })} />
+      </label>
+      <div className="pair">
+        <label>資料庫<input {...text('database')} /></label>
+        <label>連接埠<input type="number" min={1} max={65535} required value={d.port} onChange={(e) => onChange({ ...d, port: Number(e.target.value) })} /></label>
+      </div>
+      <div className="pair">
+        <label>帳號<input autoComplete="off" {...text('username')} /></label>
+        <label>密碼<input type="password" autoComplete="new-password" required value={d.password} onChange={(e) => onChange({ ...d, password: e.target.value })} /></label>
+      </div>
+      <details>
+        <summary>進階設定</summary>
+        <label>Schema<input {...text('schema')} /></label>
+        <label>加密連線
+          <select value={d.ssl} onChange={(e) => onChange({ ...d, ssl: e.target.value as SslMode })}>
+            <option value="verify">加密，並驗證伺服器憑證</option>
+            <option value="require">加密，不驗證憑證</option>
+            <option value="disable">不加密</option>
+          </select>
+        </label>
+      </details>
+    </>
+  )
+}
+
+export function AddDatabaseDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (d: Database) => Promise<void> }) {
+  const [d, setD] = useState<NewDatabase>({ name: '', ...noConnection })
+  const { error, busy, run } = useAction(async () => onAdded(await account.addDatabase(d)), onClose)
   return (
     <Dialog title="加入資料庫" onClose={onClose}>
       <form autoComplete="off" onSubmit={(e) => { e.preventDefault(); run() }}>
-        <label>名稱<input autoFocus placeholder="例如：業務部資料" {...text('name')} /></label>
-        <label>主機（也可以直接貼上 postgres:// 開頭的連線字串）
-          <input {...text('host')} onChange={(e) => {
-            const parsed = parseConnection(e.target.value)
-            setD(parsed ? { ...d, ...parsed, name: d.name || parsed.database || '' } : { ...d, host: e.target.value })
-          }} />
-        </label>
-        <div className="pair">
-          <label>資料庫<input {...text('database')} /></label>
-          <label>連接埠<input type="number" min={1} max={65535} required value={d.port} onChange={(e) => setD({ ...d, port: Number(e.target.value) })} /></label>
-        </div>
-        <div className="pair">
-          <label>帳號<input autoComplete="off" {...text('username')} /></label>
-          <label>密碼<input type="password" autoComplete="new-password" required value={d.password} onChange={(e) => setD({ ...d, password: e.target.value })} /></label>
-        </div>
-        <details>
-          <summary>進階設定</summary>
-          <label>Schema<input {...text('schema')} /></label>
-          <label>加密連線
-            <select value={d.ssl} onChange={(e) => setD({ ...d, ssl: e.target.value as SslMode })}>
-              <option value="verify">加密，並驗證伺服器憑證</option>
-              <option value="require">加密，不驗證憑證</option>
-              <option value="disable">不加密</option>
-            </select>
-          </label>
-        </details>
+        <label>名稱<input autoFocus required placeholder="例如：業務部資料" value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} /></label>
+        <ConnectionFields value={d} onChange={(now) => setD(now.database !== d.database && now.host !== d.host ? { ...now, name: d.name || now.database } : now)} />
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
@@ -91,7 +98,7 @@ export function CredentialsForm({ database, onSaved }: { database: Database; onS
   )
 }
 
-const ACCESS: Record<Access, string> = { view: '可以看', edit: '可以改', create: '可以改，也能建立新表' }
+const ACCESS: Record<Access, string> = { view: '可以看', edit: '可以改' }
 export const names = (list: string[]) => `「${list.join('」、「')}」`
 export const leftoverText = (roles: string[]) => `資料庫帳號${names(roles)}刪不掉，請資料庫管理者刪除。同事已經無法從 tabloom 使用，但直接連線的程式在刪除前仍然連得進來。`
 
@@ -108,7 +115,7 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
   const [data, setData] = useState<Members | null>(null)
   const [typed, setTyped] = useState(start?.emails.join('\n') ?? '')
   const emails = emailsIn(typed)
-  const hideable = (t: Table) => t.can.alter
+  const hideable = (t: Table) => ownsTable(t)
   const [hidden, setHidden] = useState<string[]>(() => (start?.only ? tables.filter((t) => t.name !== start.only && hideable(t)).map((t) => t.name) : []))
   const [done, setDone] = useState(0)
   const [links, setLinks] = useState<{ email: string; url: string }[]>([])
@@ -168,7 +175,7 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
   const change = async (m: Member, to: Access) => {
     try {
       const r = await account.setAccess(database.id, m.userId, to)
-      setMessage(`已把 ${m.email} 改成「${ACCESS[to]}」。${m.access === 'create' ? '對方建立的表改由你負責。' : ''}${unshared(r.unshared)}`)
+      setMessage(`已把 ${m.email} 改成「${ACCESS[to]}」。${to === 'view' ? '他建立過的表改由你負責。' : ''}${unshared(r.unshared)}`)
     } catch (e) {
       setMessage((e as Error).message)
     }
@@ -194,10 +201,9 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
             <label>對方可以做什麼
               <select value={access} disabled={own} onChange={(e) => setAccess(e.target.value as Access)}>
                 <option value="view">可以看：能查資料，不能修改</option>
-                <option value="edit">可以改：和你一起新增、修改和刪除資料</option>
-                <option value="create">可以改，也能建立新表：建立的表由對方和你一起管理</option>
+                <option value="edit">可以改：一起修改資料，也能建立新表</option>
               </select>
-              <span className="hint">{own ? '看得到什麼、能不能修改，由對方自己的帳號決定。' : `${access === 'view' ? '不確定就先選這個。' : ''}之後隨時能換。`}</span>
+              <span className="hint">{own ? '看得到什麼、能不能修改，由對方自己的帳號決定。' : `${access === 'view' ? '不確定就先選這個。' : '他建立的表由他負責，你也能管理。'}之後隨時能換。`}</span>
             </label>
             {!own && <TablePicker tables={tables} hidden={hidden} open={!!start?.only} onChange={setHidden} />}
             <UntilPicker day={day} onChange={setDay} />

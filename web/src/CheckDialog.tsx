@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CHECK_EVERY, NEVER, canKeep, type Care, type Quiet, type Table } from '../../shared/types.ts'
 import { CHANGED, useApi, type DatabaseApi } from './api.ts'
 import { ago } from './life.ts'
@@ -45,6 +45,9 @@ function useCare(table: Table, version: number) {
     addEventListener(CHANGED, soon)
     return () => { live = false; clearTimeout(timer); removeEventListener(CHANGED, soon) }
   }, [api, table, version, today])
+  // 換人負責之後，今天改過的也要重讀。
+  const who = table.check?.who, before = useRef(who)
+  useEffect(() => { if (before.current !== who) { before.current = who; api.care(table.name).then(setCare, () => {}) } }, [api, table.name, who])
   return care
 }
 
@@ -93,7 +96,7 @@ export function CheckDialog({ table, me, onClose, onDone }: { table: Table; me: 
   const who = picked ?? now ?? me
   const save = useAction(async () => {
     await api.saveCheck(table.name, { every, who })
-    await onDone(every === NEVER ? `設定好了，由${who === me ? '你' : ` ${short(who)} `}負責` : who === me ? `設定好了。${day.format(new Date((check?.at ? Date.parse(check.at) : Date.now()) + every * 86_400_000))}${side}會出現「提醒」，請你再看一次` : `設定好了，會請 ${short(who)} 確認`)
+    await onDone(every === NEVER ? `改由${who === me ? '你' : ` ${short(who)} `}負責` : who === me ? `設定好了。${day.format(new Date((check?.at ? Date.parse(check.at) : Date.now()) + every * 86_400_000))}${side}會出現「提醒」，請你再看一次` : `改由 ${short(who)} 負責、${CHECK_EVERY[every]}請他確認一次`)
   }, onClose)
   return (
     <Dialog use="check" title={`「${table.name}」由誰負責`} onClose={onClose}>
@@ -105,7 +108,7 @@ export function CheckDialog({ table, me, onClose, onDone }: { table: Table; me: 
         {save.error && <p className="error" role="alert">{save.error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
-          <button className="primary" disabled={save.busy}>{check || every === NEVER ? '儲存' : '開始定期確認'}</button>
+          <button className="primary" disabled={save.busy}>儲存</button>
         </div>
       </form>
     </Dialog>
