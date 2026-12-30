@@ -158,7 +158,7 @@ export function Overview({ delivery, name, table, tables, query, onConfig, onVis
 
   return (
     <>
-    <div className="overview" ref={page} data-printing={printing || undefined} data-editing={editing || undefined} style={printed && paper ? { zoom: paper.zoom } : undefined}>
+    <div className="overview" ref={page} data-printing={printing || undefined} data-one={new Set(tiles.map(({ t }) => t.name)).size === 1 || undefined} data-editing={editing || undefined} style={printed && paper ? { zoom: paper.zoom } : undefined}>
       <div className="report-head"><h1>{name}{span && `：${span.text}`}</h1><p>{new Date().toLocaleDateString('zh-TW')}</p></div>
       {(
         <div className="chart-tools">
@@ -378,7 +378,7 @@ function NumberTile({ version, onRows, span, usualDay, tile, table, view, total,
   const fair = !span || (during ? LASTING[during.value] === span.months : !day)
   return (
     <button onClick={() => (onRows ? onRows(config, within, `${period ? `${period} ` : ''}${tile.title ?? usualTitle(table, view, field && total)}`) : onVisit(table.name, view?.id))} title={onRows ? '列出這幾筆來改' : '打開看是哪些資料'}>
-      <span className="hint">{tile.title ? `${tile.title}${day ? /（.*）$/.exec(period)?.[0] ?? (span ? `（${period}）` : '') : ''}` : <>{day ? `${period}　` : (whole || span) && '全部　'}{usualTitle(table, view, field && total)}</>}</span>
+      <span className="hint">{tile.title ? `${tile.title}${day ? /（.*）$/.exec(period)?.[0] ?? (span ? `（${period}）` : '') : ''}` : <>{day ? `${period}　` : (whole || span) && '全部　'}{!view && field ? <><span className="tile-of">{table.name}的</span>{usualTitle(table, view, field && total).slice(table.name.length + 1)}</> : usualTitle(table, view, field && total)}</>}</span>
       <strong data-warn={!!view?.config.remind && !!page?.total || undefined}>{error ? '讀不到' : !page ? '…' : field && amount(page) === null ? <b className="no-value">還沒有資料</b> : fitted(written(amount(page)))}{page && !error && (tile.unit || !field) && <small> {tile.unit ?? '筆'}</small>}</strong>
       {onRows && <span className="tile-lists-it">列出這幾筆來改 ›</span>}
       {tile.goal && fair && page && <GoalLine goal={tile.goal} now={Number(amount(page) ?? 0)} money={isMoneyTile(tile, field)} text={(v) => `${written(v)}${tile.unit ? ` ${tile.unit}` : field ? '' : ' 筆'}`} />}

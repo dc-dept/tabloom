@@ -2224,3 +2224,14 @@ th:has(+ .add) > .resizer { right: 0; }
   .pill-row:not(:has(> .pills))::before { content: attr(data-total); color: var(--muted); font-size: 14px; }
   .table-head[data-short] > .pill-row { order: 3; flex: 1 1 100%; } .status:not(:has(> *)) { display: none; }
 }
+/* 圖下面的三件事排成一樣的三顆，手機上剛好一排。 */
+.chart-takes > .link { padding: 6px 12px; border-radius: 8px; background: var(--quiet); color: var(--text); font-size: 14px; text-decoration: none; } .chart-takes > .link:hover { background: var(--quieter); }
+@media (max-width: 699px) {
+  .chart-takes > .link { flex: 1 1 0; min-height: 40px; padding: 6px 4px; white-space: nowrap; text-align: center; } .chart-takes > .hint { flex: 1 0 100%; }
+  /* 整份報告都是同一張表時，標題不必每次都寫表名。 */
+  .overview[data-one]:not([data-printing]) .tile-of { display: none; }
+}
+.tile h2 > .hint { font-size: 14px; font-weight: 400; }
+@media (min-width: 1900px) {
+  .tryouts { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; font-size: 14px; } .tryouts > button { padding: 12px; }
+}
