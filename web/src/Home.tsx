@@ -3,6 +3,7 @@ import type { SavedQuestion, Table } from '../../shared/types.ts'
 import { toApprove, useWaiting } from './Gate.tsx'
 import { toFix, useReports } from './Reports.tsx'
 import { useFewer, type Duty } from './Reminders.tsx'
+import { HomeReaders } from './Readers.tsx'
 import { Shelf } from './Shelf.tsx'
 import { Tryouts } from './Templates.tsx'
 import { Today, todayText, useToday } from './Today.tsx'
@@ -62,6 +63,7 @@ export function Home({ db, tables, opened, viewOf, duties, week, asking, onTable
             return <button key={t.name} onClick={() => onTable(t)}><strong className="ellipsis">{t.name}</strong><span className="hint ellipsis">{view?.name ?? t.note ?? t.fields.filter((f) => f.name !== t.labelField && !f.primaryKey).slice(0, 4).map((f) => f.name).join('、')}</span></button>
           })}</div>
         </section>
+        <HomeReaders db={db} />
         <Questions tables={tables} onAsk={onAsk} />
         <Shelf db={db} tables={tables} />
         {onTry && <Tryouts onTry={onTry} />}

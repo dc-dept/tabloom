@@ -2305,6 +2305,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return {}
   })
 
+  /** 自己維護的表大概有多少人在看；只有級距與部門，不說是誰。 */
+  app.get<Params>('/api/databases/:db/readers', async (req) => { const { target, cat } = await load(req); return prefs.readers(target, cat, owner(req)) })
+
   // ---- 維護的人要處理的 ----
 
   app.post<{ Params: TableParams }>('/api/databases/:db/tables/:table/suspects', async (req) => {

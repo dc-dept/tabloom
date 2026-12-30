@@ -1,3 +1,4 @@
+import type { ReadersPage } from '../../shared/readers.ts'
 import type { AcrossConfig, AcrossGroups, AcrossPage } from '../../shared/across.ts'
 import { createContext, useContext } from 'react'
 import type { Access, AccessKey, AccessRequest, Advice, AiNews, Answer, AppAccount, AppConnection, Arrangement, AskPlan, AskProgress, AskedOf, Automated, Automation, AutomationCheck, AutomationConfig, Awaiting, Backlink, Care, CellValue, Change, ChangeResult, Channel, ChartConfig, ChartData, ChartPick, Clock, CommentTo, Commenter, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, Decided, DeletedRow, DeliveryInfo, DeliveryPlan, DiagramPlaces, EditableKind, FieldHint, Filter, FindResult, Formula, FormulaSample, Freshness, GateConfig, GateSetup, GroupPath, Here, HistoryEntry, HookInfo, HostProblems, ImportResult, ImportReverted, KeyChange, KeyPreview, KeySettings, LinkBack, LinkCounts, Look, Mark, MatchResult, Me, MemberKey, Members, Mention, MyRequest, NameMatch, Narrowing, NewRule, News, Notice, Numbering, OpenForm, Other, PastQuery, PastTable, PasteResult, PeopleGroups, Pin, Proposal, Quiet, Reminder, Report, Rollup, Row, RowComment, RowLimit, RowPage, RuleCheck, SameAs, SavedQuestion, Shared, ShelfItem, Split, SplitBack, SplitPreview, SplitSuggestion, Spread, SpreadPreview, SpreadSuggestion, SslMode, Suggestion, Suspect, Table, TableCheck, TableHistory, TableStage, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, Week, Settled } from '../../shared/types.ts'
@@ -315,6 +316,7 @@ export const databaseApi = (db: string) => {
     exportAcross: (table: string, across: AcrossConfig, search: string) => request<Blob>('POST', at('tables', table, 'across', 'export'), { across, search, clock: clock() }),
     narrow: (table: string, query: Pick<Query, 'match' | 'filters' | 'search'>, signal?: AbortSignal) => request<Narrowing[]>('POST', at('tables', table, 'narrow'), { ...query, clock: clock() }, signal),
     ask: (question: string, table?: string, plan?: AskPlan, limit?: number) => request<Answer>('POST', at('ask'), { question, table, plan, limit, clock: clock() }),
+    readers: () => request<ReadersPage>('GET', at('readers')),
     questions: () => request<SavedQuestion[]>('GET', at('questions')),
     keepQuestion: (q: SavedQuestion, on: boolean) => request<object>('PUT', at('questions'), { ...q, on }),
     reminders: () => request<Reminder[]>('POST', at('reminders'), clock()),
