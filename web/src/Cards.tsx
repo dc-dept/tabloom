@@ -4,6 +4,7 @@ import { ENDS, lowOf } from './names.ts'
 import { statusField } from './StatusTabs.tsx'
 import { display, groupText, linkOf, personName, rowTitle, totalLabel, totalText } from './format.ts'
 import { useWaitingCells, WaitingMark } from './Gate.tsx'
+import { MadeMark } from './Made.tsx'
 import { Cell } from './Grid.tsx'
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { PeerNote } from './Peers.tsx'
@@ -71,8 +72,8 @@ export function Cards({ filtered, table, fields, page, terms, groupBy, due, arra
         )}
         <button className="card-title"><span>{name ? <Found text={name} terms={terms} /> : rowTitle(table, row)}{short && <span className="mark-low">低於{low.floor[0]!.name}</span>}<WaitingMark at={waiting.get(row.id ?? '')} />{title && <WaitingMark at={waiting.get(`${row.id}\n${title.name}`)} />}</span></button>
         {when && display(when, row) && <span className="card-when" title={when.name} {...tint(cellPaint(when, row, painted).base)}><Cell field={when} row={row} terms={terms} due={due.has(when.name)} /></span>}
-        {brief.length > 0 && <p className="card-brief">{brief.map((f) => <span key={f.name} title={f.name} {...tint(cellPaint(f, row, { cells: painted.cells }).base)}>{!plain(f) && f.kind !== 'checkbox' && <i>{f.name} </i>}{f.kind === 'checkbox' ? f.name : f.kind === 'person' ? <Found text={personName(f, display(f, row))} terms={terms} /> : <Found text={display(f, row)} terms={terms} />}</span>)}</p>}
-        {end && display(end, row) && <span className="card-end"><Cell field={end} row={row} terms={terms} due={false} mark={cellPaint(end, row, painted).chip} /></span>}
+        {brief.length > 0 && <p className="card-brief">{brief.map((f) => <span key={f.name} title={f.name} {...tint(cellPaint(f, row, { cells: painted.cells }).base)}>{!plain(f) && f.kind !== 'checkbox' && <i>{f.name} </i>}{f.kind === 'checkbox' ? f.name : f.kind === 'person' ? <Found text={personName(f, display(f, row))} terms={terms} /> : <Found text={display(f, row)} terms={terms} />}<MadeMark row={row.id} field={f.name} /></span>)}</p>}
+        {end && display(end, row) && <span className="card-end"><Cell field={end} row={row} terms={terms} due={false} mark={cellPaint(end, row, painted).chip} /><MadeMark row={row.id} field={end.name} /></span>}
         {row.id && <PeerNote row={row.id} />}
         {own.length > 0 && (
           <dl>{own.map((f) => {
@@ -82,7 +83,7 @@ export function Cards({ filtered, table, fields, page, terms, groupBy, due, arra
                 <dt>{f.name}</dt>
                 <dd data-kind={f.kind} data-picture={!!pictureOf(f, row.values[f.name]) || undefined} {...tint(cellPaint(f, row, { cells: painted.cells }).base)}>{href && !pictureOf(f, row.values[f.name])
                   ? <a href={href} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}><Found text={display(f, row)} terms={terms} /></a>
-                  : <Cell name={rowTitle(table, row)} field={f} row={row} terms={terms} due={due.has(f.name)} mark={cellPaint(f, row, painted).chip} />}<WaitingMark at={waiting.get(`${row.id}\n${f.name}`)} /></dd>
+                  : <Cell name={rowTitle(table, row)} field={f} row={row} terms={terms} due={due.has(f.name)} mark={cellPaint(f, row, painted).chip} />}<WaitingMark at={waiting.get(`${row.id}\n${f.name}`)} /><MadeMark row={row.id} field={f.name} /></dd>
               </div>
             )
           })}</dl>

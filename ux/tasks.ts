@@ -1790,6 +1790,23 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '從文字分出類型',
+    goal: '「報修紀錄」裡，大家都用自己的話寫哪裡壞了，沒辦法統計。請不要一筆一筆看，讓工具自己看過每一筆寫的內容，多出「問題類型」和「急迫程度」兩欄。原本寫的字要留著。',
+    limit: 7,
+    async before(call) {
+      await call('POST', '/tables', { name: '報修紀錄', fields: [{ name: '單號', kind: 'text' }, { name: '問題描述', kind: 'longtext' }] })
+      const said = ['三樓影印機又卡紙，今天要印會議資料', '會議室的網路連不上，全部都不能用，請馬上來看', '請問怎麼申請新的帳號？不急', '產線的機台有異音，怕會停線', '冷氣漏水，方便時再來修就好', '螢幕好像怪怪的', '忘記密碼，登入不了']
+      for (const [i, 問題描述] of said.entries()) await call('POST', '/tables/報修紀錄/rows', { values: { 單號: `R-${i + 1}`, 問題描述 } })
+    },
+    async check(db) {
+      const { rows } = await db.query<{ row: Record<string, unknown> }>('select to_jsonb(t) as row from public."報修紀錄" t order by "單號"')
+      const at = (n: number) => rows[n]?.row ?? {}
+      return unless(rows.length === 7, '多了或少了資料') ?? unless(['問題類型', '急迫程度'].every((f) => f in at(0)), '沒有多出那兩欄')
+        ?? unless(at(1)['問題類型'] === '網路連線' && at(1)['急迫程度'] === '高', '沒有填好每一筆') ?? unless(at(5)['問題類型'] === null, '看不出來的被亂填了')
+        ?? unless(at(0)['問題描述'] === '三樓影印機又卡紙，今天要印會議資料', '原本寫的字變了')
+    },
+  },
+  {
     id: '放車子照片',
     goal: '你管公司的車。「車子規格」裡還沒有照片，桌面上有休旅車的照片「休旅車.png」。請把它放到休旅車那一筆，讓大家打開清單就看得到車子長什麼樣子，不必再點開檔案。',
     files: { '休旅車.png': photo(3, 2400, 1600, true) },

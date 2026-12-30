@@ -1,3 +1,4 @@
+import { canProject } from '../../shared/project.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { emptyConfig, canBeUnique, canConnect, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ROLLUP_PERIODS, isBorrowed, ruleText, type Formula, type Rollup, type Row, type RollupOp, type ConnectPreview, type ConvertPreview, type EditableKind, type Field, type FieldKind, tableLike, tableNamed, type Table, type LinkBack, mostlyIn, type NameMatch } from '../../shared/types.ts'
 import { FillChoice, HowMany } from './Advice.tsx'
@@ -21,6 +22,8 @@ const KIND_GROUPS: [string, FieldKind[]][] = [
 ]
 
 interface Props {
+  /** 讓 AI 看這一欄長文字，產生新的欄位。 */
+  onMake: ((field: Field) => void) | null
   table: Table
   tables: Table[]
   /** null 表示新增欄位。 */
@@ -52,7 +55,7 @@ interface Props {
   onTidied: (field: Field, tidied: { from: string; to: string }[], many: boolean) => void
 }
 
-export function FieldDialog({ table, tables, seen, field, naming, computing, bringing, connect, remove, onClose, onDone, onRules, onDropped, onMerged, onTidied, onYear }: Props) {
+export function FieldDialog({ onMake, table, tables, seen, field, naming, computing, bringing, connect, remove, onClose, onDone, onRules, onDropped, onMerged, onTidied, onYear }: Props) {
   const api = useApi()
   const [name, setName] = useState(field?.name ?? naming ?? '')
   // null 表示還沒選過，依名稱自動判斷。
@@ -63,6 +66,7 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
     const fields = from ? showableIn(from).filter((x) => !table.fields.some((l) => l.lookup?.link === f.name && l.lookup.field === x.name)) : []
     return f.kind === 'link' && fields.length ? [{ link: f, fields }] : []
   })
+  const written = !field && onMake ? table.fields.find((f) => f.kind === 'longtext' && canProject(f)) : undefined
   const named = links.find((l) => l.fields.some((f) => f.name === name.trim()))
   const [via, setVia] = useState<string | null>(bringing ?? null)
   const source = links.find((l) => l.link.name === via) ?? named
@@ -359,12 +363,13 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
             {(field ? field.formula : textOf(table)) && <option value="text of">自動組成一段文字（例如給每個人的通知）</option>}
           </select>
         </label>}
-        {!field && !guided && !together && !asked && chosen === null && kind === 'text' && (operands.length > 0 && !!formula || !!textOf(table) || links.length > 0 || sources.length > 0) && (
+        {!field && !guided && !together && !asked && chosen === null && kind === 'text' && (operands.length > 0 && !!formula || !!textOf(table) || links.length > 0 || sources.length > 0 || !!written) && (
           <div className="ideas" role="group" aria-label="不用自己填"><span className="hint">不用自己填的：</span>
             {links.slice(0, 3).map(({ link }) => <button type="button" key={link.name} onClick={() => chooseKind(`lookup:${link.name}`)}>帶出「{link.name}」的內容</button>)}
             {sources.slice(0, 2).map((s, i) => <button type="button" key={`${s.table} ${s.link}`} onClick={() => chooseKind(`rollup:${i}`)}>數「{s.table}」有幾筆、合計多少</button>)}
             {operands.length > 0 && formula && <button type="button" onClick={() => chooseKind('formula')}>自動計算</button>}
             {textOf(table) && <button type="button" onClick={() => chooseKind('text of')}>自動組成一段文字</button>}
+            {written && <button type="button" onClick={() => onMake!(written)}>讓 AI 看「{written.name}」分類</button>}
           </div>
         )}
         {asked && !together && (kind === 'text' || ((kind === 'link' || kind === 'links') && linkTable === asked.name)) && (

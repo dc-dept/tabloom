@@ -14,6 +14,7 @@ import { usePlace } from './together.ts'
 import { PinButton } from './Shelf.tsx'
 import { Comments } from './Comments.tsx'
 import { RowReports, toFix, useReports } from './Reports.tsx'
+import { MadeMark } from './Made.tsx'
 import { holdsNew, RowWaiting, useWaitingCells, WaitingMark, whoText } from './Gate.tsx'
 import { RowHistory } from './RowHistory.tsx'
 import { copyToClipboard, OpenLink, Hint } from './ui.tsx'
@@ -259,6 +260,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
                 {canEdit && !f.readonly && <OpenLink field={f} value={f.name in draft ? draft[f.name] : row?.values[f.name]} />}
                 {f.required && <span className="required">必填</span>}
                 {row?.id && <WaitingMark at={marks.get(`${row.id}\n${f.name}`)} />}
+                {row?.id && !(f.name in draft) && <MadeMark row={row.id} field={f.name} />}
                 {held(f.name) && <span className="hint">改了要等同意</span>}
                 {row?.id && <PeerNote row={row.id} field={f.name} />}
               </label>

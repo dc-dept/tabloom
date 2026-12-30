@@ -25,6 +25,14 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(more('客戶')); await p.click('釘選到最上面')
     await p.page.getByRole('list', { name: '你釘選的表格' }).getByText('客戶', { exact: true }).waitFor()
   },
+  async 從文字分出類型(p) {
+    await p.click(p.page.locator('.sidebar').getByText('報修紀錄', { exact: true }))
+    await p.click(p.page.getByRole('columnheader', { name: '問題描述' }).getByRole('button')); await p.click('讓 AI 看內容，產生新欄位')
+    await p.type('問題類型、急迫程度')
+    await p.click('先看 5 筆')
+    await p.click('加上這 2 欄，填 7 筆')
+    await p.page.getByText(/填好 7 筆/).waitFor()
+  },
   async 放車子照片(p) {
     await p.click(p.page.locator('.sidebar').getByText('車子規格', { exact: true }))
     await p.click('＋ 新增欄位'); await p.type('照片')

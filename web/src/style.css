@@ -2263,3 +2263,19 @@ input[type=search]:placeholder-shown::-webkit-search-cancel-button { display: no
 .grid:has(th.add button) tfoot .add { box-shadow: none !important; }
 @media (max-width: 760px) { .overview { padding-top: 4px; } }
 @media (min-width: 1900px) { .overview:not([data-printing]) .tile-list td[data-kind=longtext] * { white-space: normal; overflow: visible; text-overflow: clip; } }
+
+/* AI 看原文填的內容 */
+.ai-made { display: inline-block; margin-left: 6px; padding: 0 4px; border-radius: 4px; background: var(--quiet); color: var(--muted); font-size: 11px; line-height: 16px; vertical-align: middle; white-space: nowrap; }
+.ai-made[data-stale] { background: var(--warn-soft); color: var(--text); }
+.made-fields { display: grid; gap: 6px; margin: 0; padding: 0; border: 0; }
+.made-fields > div { display: grid; grid-template-columns: minmax(90px, 1fr) 2fr 32px; gap: 6px; align-items: center; }
+.made-fields input { min-width: 0; }
+.tried { display: grid; max-height: 300px; overflow-y: auto; border: 1px solid var(--line); border-radius: 9px; }
+.tried li { display: grid; gap: 6px; padding: 10px 12px; }
+.tried li + li { border-top: 1px solid var(--line); }
+.tried .quoted { white-space: pre-wrap; overflow-wrap: anywhere; }
+.tried dl { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; }
+.tried dl > div { display: flex; gap: 6px; }
+.tried dt { color: var(--muted); }
+.tried dd { margin: 0; font-weight: 600; }
+.tried dd[data-blank] { color: var(--muted); font-weight: 400; }

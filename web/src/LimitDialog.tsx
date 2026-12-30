@@ -77,7 +77,7 @@ function ColumnLimits({ database, table, limit, it, canEdit, onChange }: { datab
   const used = (f: Field) => limit.filters.some((x) => x.field === f.name)
   const free = fields.filter((f) => !used(f))
   // 用藏起來的欄位算出來的，看得到結果就推得回去，所以會一起藏。
-  const follows = fields.filter((f) => f.formula && !columns[f.name] && [...formulaDepends(table.fields, f.formula)].some((n) => columns[n]))
+  const follows = fields.filter((f) => !columns[f.name] && (f.formula ? [...formulaDepends(table.fields, f.formula)].some((n) => columns[n]) : f.ai && columns[f.ai.from]))
   return (
     <details className="which" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>看得到哪些欄位：{closed ? columnsText(columns) : '每一欄都看得到'}（更改）</summary>
@@ -87,7 +87,7 @@ function ColumnLimits({ database, table, limit, it, canEdit, onChange }: { datab
           <li key={f.name}>
             <span className="ellipsis" title={f.name}>{f.name}</span>
             {columns[f.name] === 'mask' && samples[f.name] !== undefined && <span className="hint">會看到 {maskText(f.kind, samples[f.name]!)}</span>}
-            {used(f) ? <span className="hint">上面用它決定看得到哪幾筆，所以要看得到</span> : follows.includes(f) ? <span className="hint">用到藏起來的欄位，會一起看不到</span> : (
+            {used(f) ? <span className="hint">上面用它決定看得到哪幾筆，所以要看得到</span> : follows.includes(f) ? <span className="hint">{f.ai ? `AI 看「${f.ai.from}」填的` : '用到藏起來的欄位'}，會一起看不到</span> : (
               <select aria-label={`「${f.name}」看不看得到`} value={columns[f.name] ?? 'show'} onChange={(e) => pick(f.name, e.target.value)}>
                 <option value="show">看得到</option>
                 {canMask(f.kind) && table.primaryKey && <option value="mask">遮住一部分</option>}

@@ -4,6 +4,7 @@ import type { Browser, BrowserContext, Page } from 'playwright-core'
 import { chromium, devices } from 'playwright-core'
 import { createApp, type AppOptions } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
+import { demoProjector } from '../server/projector.ts'
 import { addDemo } from '../server/demo.ts'
 import { dropRole } from '../server/roles.ts'
 
@@ -49,7 +50,7 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, me: e
   if (!big) await pool.query('drop schema if exists tabloom cascade; drop schema if exists public cascade; create schema public')
   const url = `http://${HOST}:${port || 3000}`
   const mail = await fakeMail()
-  const tabloom = await createApp({ mail: mail.options, pool, secret: 'x'.repeat(32), url, oidc, post: async (_, body) => { sent.push(body); return { status: 202 } } })
+  const tabloom = await createApp({ projector: demoProjector, mail: mail.options, pool, secret: 'x'.repeat(32), url, oidc, post: async (_, body) => { sent.push(body); return { status: 202 } } })
   const { app, auth } = tabloom
   if (!big) await auth.acceptInvite(await auth.invite(email, true), 'ux-password-1')
   const { rows: [me] } = await pool.query<{ id: string }>('select id::text from tabloom.users')

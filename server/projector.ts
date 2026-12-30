@@ -89,7 +89,7 @@ const USUAL = ['問題類型', '急迫程度', '對方心情']
 export const demoProjector: Projector = {
   label: '示範用的假 AI',
   async plan({ instruction }) {
-    const listed = /[：:]([\s\S]+)$/.exec(instruction.trim())?.[1] ?? ''
+    const listed = /[：:]([\s\S]+)$/.exec(instruction.trim())?.[1] ?? (/[、,，;；\n]/.test(instruction) ? instruction : '')
     const names = listed.split(/[、,，;；\n。]+/).map((n) => n.replace(/^\s*(\d+[.)、]|[-•])?\s*(和|與|以及)?/, '').trim()).filter((n) => n && n.length <= 20)
     return (names.length ? names : USUAL).map((name) => ({ name, options: THEMES.find((t) => t.name.test(name))?.options.map(([label]) => label) ?? [] }))
   },

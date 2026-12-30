@@ -1,3 +1,4 @@
+import type { FillResult, MadeField, MadeMarks, ProjectionTry } from '../../shared/project.ts'
 import type { AcrossConfig, AcrossGroups, AcrossPage } from '../../shared/across.ts'
 import { createContext, useContext } from 'react'
 import type { Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion } from '../../shared/types.ts'
@@ -234,6 +235,13 @@ export const databaseApi = (db: string) => {
     saveRollup: (table: string, name: string, rollup: Rollup, was?: string) => request<{ name: string }>('PUT', at('tables', table, 'rollups'), { name, was, rollup }),
     previewFormula: (table: string, formula: Formula) => request<FormulaSample[]>('POST', at('tables', table, 'formulas', 'preview'), formula),
     saveFormula: (table: string, name: string, formula: Formula, was?: string) => request<{ name: string }>('PUT', at('tables', table, 'formulas'), { name, was, formula }),
+    tryMade: (table: string, body: { field: string; instruction: string; fields?: MadeField[] }) => request<ProjectionTry>('POST', at('tables', table, 'projections', 'preview'), body),
+    addMade: (table: string, body: { field: string; instruction: string; fields: MadeField[] }) => request<{ id: string; fields: string[] }>('POST', at('tables', table, 'projections'), body),
+    instructMade: (table: string, id: string, instruction: string) => request('PUT', at('tables', table, 'projections', id), { instruction }),
+    fillMade: (table: string, id: string, after: string | null) => changed(request<FillResult & ChangeResult>('POST', at('tables', table, 'projections', id, 'fill'), { after })),
+    /** withFields 是連欄位一起拿掉；不然就變成一般的欄位，內容都留著。 */
+    dropMade: (table: string, id: string, withFields = false) => request('DELETE', at('tables', table, 'projections', id) + (withFields ? '?fields=remove' : '')),
+    madeMarks: (table: string, ids: string[]) => request<MadeMarks>('POST', at('tables', table, 'projections', 'marks'), { ids }),
     changeField: (table: string, field: string, patch: FieldPatch) =>
       request<{ name: string }>('PATCH', at('tables', table, 'fields', field), patch),
     deleteField: (table: string, field: string) => request('DELETE', at('tables', table, 'fields', field)),
