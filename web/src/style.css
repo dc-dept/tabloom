@@ -1160,7 +1160,7 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 .paste-table tbody tr:last-child td { border-bottom: 0; }
 .paste-table .act { width: 1%; }
 .paste-table .act .link { display: block; padding: 2px 0 0; font-size: 13px; }
-.paste-table td input { width: auto; margin-left: -5px; padding: 0 4px; border-color: transparent; border-radius: 4px; background: none; }
+.paste-table td input { width: auto; field-sizing: content; min-width: 3em; margin-left: -5px; padding: 0 4px; border-color: transparent; border-radius: 4px; background: none; }
 .paste-table td input:hover { border-color: var(--line); }
 .paste-table td[data-new] input { font-weight: 600; }
 .paste-table td[data-new] { background: color-mix(in srgb, var(--accent-soft) 55%, transparent); }
@@ -1393,7 +1393,7 @@ details[open] > summary::before { transform: translateY(-1px) rotate(45deg); }
 .parts th .hint { display: block; font-weight: 400; }
 .scroll-x { overflow-x: auto; }
 .sides { display: grid; gap: 6px; }
-.sides input:not([type=radio]) { width: 150px; }
+.sides input:not([type=radio], [type=checkbox]) { width: 150px; } .sides .toggle input { margin-block: 0; }
 .sides > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
 .backlinks.sums { display: grid; gap: 0; width: 100%; }
 .backlinks.sums .num { color: var(--text); }
@@ -2678,3 +2678,34 @@ button.need[data-missing] { min-height: 0; padding: 2px 8px 2px 3px; font-weight
   .home header:has(> .sprout-card) > .festive { align-self: start; } .home header:has(> .sprout-card) > .festive svg { max-height: 46px; }
 }
 .sign-way { justify-self: start; background: var(--warn-soft); }
+
+/* 手機上正在勾選：清單占大部分畫面，不選了就全部回來。 */
+.table-head[data-choosing] > :is(.care-line, .linked-row, .marks-legend), .table-head[data-choosing] ~ :is(.table-sign, .notices, .samples, .tries, .gains) { display: none; }
+
+/* 照順序接著往下排：視窗跟著欄位變寬，每一欄都看得到。 */
+@media (min-width: 761px) {
+  .dialog:has(.series) { width: max-content; min-width: min(420px, calc(100vw - 32px)); max-width: min(900px, calc(100vw - 32px)); }
+  .dialog:has(.series) form > :not(.series, .actions) { width: 0; min-width: 100%; }
+}
+.series[data-stack] thead { display: none; }
+.series[data-stack] :is(table, tbody) { display: block; }
+.series[data-stack] tr { display: flex; flex-wrap: wrap; align-items: end; gap: 4px 14px; padding: 8px 11px; border-bottom: 1px solid var(--line); }
+.series[data-stack] tr:last-child { border-bottom: 0; }
+.series[data-stack] td { min-width: 0; padding: 0; border: 0; white-space: normal; }
+.series[data-stack] td:first-child { flex: 0 0 100%; font-weight: 600; }
+
+/* 貼上名單的預覽：手機上一筆排成一塊，要改的欄位都看得到。 */
+@media (max-width: 760px) {
+  .plans thead { display: none; }
+  .plans :is(table, tbody) { display: block; }
+  .plans tr { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  .plans tbody tr:last-child { border-bottom: 0; }
+  .plans td { min-width: 0; max-width: 100%; padding: 0; border: 0; white-space: normal; overflow-wrap: anywhere; }
+  .plans .act { display: flex; flex: 0 0 100%; width: auto; align-items: center; justify-content: space-between; }
+  .plans td[data-name]::before { content: attr(data-name); display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+  .plans td[data-name]:empty { display: none; }
+  .plans td[data-new] { padding: 3px 9px 4px; border-radius: 8px; }
+  .plans td input { max-width: calc(100% + 5px); }
+  .plans .asking div { position: static; max-width: none; }
+}
+.series[data-stack] td[data-name]::before { content: attr(data-name); display: block; color: var(--muted); font-size: 12px; font-weight: 400; }

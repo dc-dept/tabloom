@@ -1303,6 +1303,8 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
   const add = (short: boolean) => cards && !layout && table.can.insert && <button className="fab" data-guide="add" aria-label="＋ 新增一筆" onClick={() => setPanel({ row: null })}>＋ 新增{short ? '' : '一筆'}</button>
   /** 手機上，狀態那一排已經寫了有幾筆，新增放在搜尋那一排，不蓋住狀態。 */
   const beside = phone && cards && !layout && !!status && !table.limit && !checked.size && !picking && (!narrowed || byPill)
+  /** 手機上正在勾選：告示、範例和建議先收起來，畫面留給清單。不選了就回來。 */
+  const choosing = phone && cards && !layout && !isForm && (picking || checked.size > 0)
   /** 換頁。手機放在最後一張卡片後面，看完才會用到；放在上面會把「新增一筆」擠出畫面。 */
   const turn = (to: number) => { setOffset(to); document.querySelectorAll('.content, .cards').forEach((e) => { e.scrollTop = 0 }) }
   const pager = items > PAGE && (
@@ -1325,7 +1327,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
     <CheckAgainst value={checkable ? (text) => onPasteData(text, true) : null}>
     <LinkedTables value={linked}>
     <MadeCellsOf table={table} marks={made}>
-      <header className="table-head" ref={head} data-short>
+      <header className="table-head" ref={head} data-short data-choosing={choosing || undefined}>
         <div className="title">
           <h1 className="ellipsis" title={table.note}>{table.name}</h1>
           <StateTag table={table} crowded={tabs.length > 1} onOpen={() => { setMenu(false); setModal({ type: 'stage' }) }} />
@@ -1643,7 +1645,8 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
         {!(phone && cards) && !checked.size && offers}
         {/* 視窗或側邊開著時不說，關掉就會自己換上。 */}
         {news && !panel && !modal && !adding && <button className="link news" onClick={() => { setNews(false); void reload(); refresh() }}>有新的內容，按這裡更新</button>}
-        {!beside && add(false)}
+        {/* 手機上勾了以後，下面留給那幾筆的動作。 */}
+        {!beside && !(phone && checked.size > 0) && add(false)}
         {pickable && (picking || narrowed) && <button className="link" onClick={() => setPicking(!picking)}>{picking ? '不選了' : '選取'}</button>}
         {!layout && phone && !cards && <button className="link" onClick={() => showCards(true)}>改看卡片</button>}
         {!(phone && cards) && pager}
