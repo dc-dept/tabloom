@@ -902,8 +902,8 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 一起維護(p) {
     await p.click('邀請同事、設定權限')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-invite.png` })
-    // 要用到資料庫帳號的選項收在進階設定裡，選單只有三個等級。
-    expect(await p.page.getByLabel(/^對方可以做什麼/).locator('option').count()).toBe(3)
+    // 要用到資料庫帳號的選項收在進階設定裡，選單只有兩個等級。
+    expect(await p.page.getByLabel(/^對方可以做什麼/).locator('option').count()).toBe(2)
     await p.type('che@example.com')
     await p.choose('對方可以做什麼', 'edit')
     await p.click('邀請')
@@ -918,15 +918,17 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 讓他自己建(p) {
     await p.click('邀請同事、設定權限')
-    await p.choose(p.page.getByLabel('che@example.com 的權限'), 'create')
-    await p.page.getByText('已把 che@example.com 改成「可以改，也能建立新表」').waitFor()
+    await p.choose(p.page.getByLabel('che@example.com 的權限'), 'edit')
+    await p.page.getByText('已把 che@example.com 改成「可以改」').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-create.png` })
   },
-  async 貼上沒地方放(p) {
-    await p.click('＋ 加資料'); await p.click('貼上資料'); await p.press('Control+v')
-    await p.page.getByText('你不能自己建立').waitFor()
-    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-stuck.png` })
-    p.answer = await p.page.locator('.paste .notice').innerText()
+  async 同事貼上成新表(p) {
+    await p.click('＋ 新增表格'); await p.click('貼上資料'); await p.press('Control+v')
+    await p.page.getByText('這個資料庫的同事都看得到新表').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-colleague.png` })
+    await p.click(p.page.getByLabel('新表的名稱')); await p.type('社團')
+    await p.click('建立並放入 3 筆')
+    await p.page.getByText('已建立「社團」').waitFor()
   },
   async 只看業務部(p) {
     await p.click('邀請同事、設定權限')

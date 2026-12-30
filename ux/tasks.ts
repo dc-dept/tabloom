@@ -610,25 +610,30 @@ export const TASKS: Task[] = [
   },
   {
     id: '讓他自己建',
-    goal: '同事阿哲（che@example.com）已經在用這個工具，也能修改資料。他說想把自己整理的清單放進來，但畫面說他不能建立新表。請讓他以後可以自己來，另一位同事小美的權限不要動。',
+    goal: '同事阿哲（che@example.com）已經在用這個工具查資料。他說想把自己整理的清單放進來，但畫面上找不到地方可以放。請讓他以後可以自己來，另一位同事小美的權限不要動。',
     limit: 3,
     async before(call) {
-      for (const [email, access] of [['mei', 'view'], ['che', 'edit']]) await call('POST', '/members', { email: `${email}@example.com`, access })
+      for (const [email, access] of [['mei', 'view'], ['che', 'view']]) await call('POST', '/members', { email: `${email}@example.com`, access })
     },
     async check(db) {
       const { rows } = await db.query<{ v: string }>(`select split_part(u.email, '@', 1) || ' ' || m.access as v
         from tabloom.members m join tabloom.users u on u.id = m.user_id where m.access is not null order by 1`)
       const got = rows.map((r) => r.v).join()
-      return unless(got === 'che create,mei view', `現在的權限是：${got}`)
+      return unless(got === 'che edit,mei view', `現在的權限是：${got}`)
     },
   },
   {
-    id: '貼上沒地方放',
-    goal: '你是受邀來一起用這個工具的同事。你整理了一份社團名單，已經從 Excel 複製好了，想放進這個工具，和「客戶」這些資料分開。照畫面做做看；如果畫面說你做不到，在 done 後面寫下接下來要找誰（寫出 email）、請對方做什麼。',
+    id: '同事貼上成新表',
+    goal: '你是受邀來一起用這個工具的同事。你整理了一份社團名單，已經從 Excel 複製好了，想放進這個工具，和「客戶」這些資料分開。照畫面做做看。',
     clipboard: '社團\t社長\t人數\n羽球社\t林小安\t24\n攝影社\t陳大文\t12\n登山社\t王雅婷\t31',
     as: 'edit',
-    limit: 3,
-    check: async (_db, { answer }) => unless(/(me|lin)@example\.com/.test(answer), '沒有說出要找誰') ?? unless(/建|新增|貼/.test(answer), '沒有說出請對方做什麼'),
+    limit: 6,
+    async check(db) {
+      const { rows } = await db.query<{ name: string; who: string }>(`select x.table_name as name, u.email as who from tabloom.managers x join tabloom.users u on u.id = x.user_id`)
+      if (rows.length !== 1) return `他建立了 ${rows.length} 張表，應該是一張`
+      const { rows: [n] } = await db.query<{ n: number }>(`select count(*)::int as n from public.${pgName(rows[0]!.name)}`)
+      return unless(n!.n === 3, `新表裡有 ${n!.n} 筆，應該是 3 筆`)
+    },
   },
   {
     id: '只看業務部',

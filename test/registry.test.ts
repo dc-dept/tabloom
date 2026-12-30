@@ -58,7 +58,7 @@ beforeAll(async () => {
   stranger = await signUp('rstranger@example.com')
   await pool.query(`create schema ${SCHEMA}`)
   db = (await ok<Database>('POST', '/api/databases', { name: '測試紀錄', ...target })).id
-  await ok('POST', at('/members'), { email: 'rmember@example.com', access: 'create' })
+  await ok('POST', at('/members'), { email: 'rmember@example.com', access: 'edit' })
   await ok('POST', at('/members'), { email: 'rviewer@example.com', access: 'view' })
   await ok('POST', at('/tables'), { name: '密表', fields: [{ name: '密欄', kind: 'text' }] })
   await ok('POST', at('/tables/密表/rows'), { values: { 密欄: '密內容' } })
@@ -167,7 +167,7 @@ test('代理人與成員離開之後，看不到也擋不住這個資料庫的�
   await pool.query('update tabloom.users set active = true where email = $1', ['rmember@example.com'])
   await ok('DELETE', at(`/members/${await id('rmember@example.com')}`))
   expect(await ok('GET', '/api/questions', undefined, member)).toEqual([])
-  await ok('POST', at('/members'), { email: 'rmember@example.com', access: 'create' })
+  await ok('POST', at('/members'), { email: 'rmember@example.com', access: 'edit' })
   await ok('POST', at('/kept'))
 
   await move('readonly')
@@ -222,7 +222,7 @@ test('停用中也能換人負責；代理人接手後不再是代理人', async
   await refused(409, /已經停用/, 'POST', at('/tables/密表/rows'), { values: { 密欄: 'x' } })
   await ok('PUT', at('/owner'), { user: me }, member)
   await move('active')
-  await ok('PATCH', at(`/members/${next}`), { access: 'create' })
+  await ok('PATCH', at(`/members/${next}`), { access: 'edit' })
   await ok('PUT', at('/about'), { ...INFO, keep: 'until', keepUntil: '2030-12-31', deputy: next })
 })
 
@@ -282,7 +282,7 @@ test('負責人的帳號停用後，只有代理人能接手，原本的負責�
   // 請他回來，後面的測試照原本的負責人繼續。
   await ok('POST', at('/members'), { email: 'rowner@example.com', access: 'edit' }, member)
   await ok('PUT', at('/owner'), { user: me }, member)
-  await ok('PATCH', at(`/members/${next}`), { access: 'create' })
+  await ok('PATCH', at(`/members/${next}`), { access: 'edit' })
   await ok('PUT', at('/about'), { ...INFO, keep: 'until', keepUntil: '2030-12-31', deputy: next })
 })
 

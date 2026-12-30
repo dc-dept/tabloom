@@ -98,7 +98,7 @@ const fixedFilters = list(object({ field: name, op: name, value: str }, ['field'
 const than = object({ field: name }, ['field'])
 const filters = list(object({ field: name, op: name, value: str, than }, ['field', 'op']))
 const sorts = list(object({ field: name, desc: { type: 'boolean' } }, ['field', 'desc']))
-const access = { type: 'string', enum: ['view', 'edit', 'create'] }
+const access = { type: 'string', enum: ['view', 'edit'] }
 const match = { type: 'string', enum: ['all', 'any'] }
 const formRules = { type: 'object', maxProperties: 2000, additionalProperties: object({ field: name, op: { type: 'string', enum: ['is', 'isTrue', 'isFalse', 'gte', 'lt', 'filled'] }, values: list(name, 200) }, ['field', 'op']) }
 const formConfig = object({ intro: str, fields: list(name, 2000), required: list(name, 2000), when: formRules, must: formRules }, ['intro', 'fields', 'required'])
@@ -663,12 +663,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.post<{ Params: DatabaseParams & { user: string } }>('/api/databases/:db/members/:user/follow', { schema: { params: object({ db: id, user: id }, ['db', 'user']) } },
     async (req) => ({ leftover: await databases.followGroup(req.params.db, req.me!.id, req.params.user) }))
 
-  const shareAccess = { type: 'string', enum: ['view', 'edit'] }
   type ShareRequest = { Params: DatabaseParams & { id: string } }
   app.post<Params & { Body: { group: string; access: 'view' | 'edit'; hidden?: string[] } }>('/api/databases/:db/groups',
-    { schema: { body: object({ group: id, access: shareAccess, hidden: list(name, 1000) }, ['group', 'access']) } },
+    { schema: { body: object({ group: id, access, hidden: list(name, 1000) }, ['group', 'access']) } },
     async (req) => databases.addShare(req.params.db, req.me!.id, req.body.group, req.body.access, req.body.hidden ?? []))
-  app.patch<ShareRequest & { Body: { access: 'view' | 'edit' } }>('/api/databases/:db/groups/:id', { schema: { params: object({ db: id, id }, ['db', 'id']), body: object({ access: shareAccess }, ['access']) } },
+  app.patch<ShareRequest & { Body: { access: 'view' | 'edit' } }>('/api/databases/:db/groups/:id', { schema: { params: object({ db: id, id }, ['db', 'id']), body: object({ access }, ['access']) } },
     async (req) => databases.setShare(req.params.db, req.me!.id, req.params.id, req.body.access))
   app.delete<ShareRequest>('/api/databases/:db/groups/:id', { schema: { params: object({ db: id, id }, ['db', 'id']) } },
     async (req) => ({ leftover: await databases.removeShare(req.params.db, req.me!.id, req.params.id) }))
@@ -676,11 +675,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   // 還不是成員的人也能申請，所以不經過 load，也不透露名稱與管理者。
   const accessOf = async (req: { params: unknown; me: Me | null }) => (await databases.list(req.me!.id)).find((d) => d.id === (req.params as DatabaseParams).db)?.access
   app.get<Params>('/api/databases/:db/requests/mine', async (req) => requests.mine(req.params.db, req.me!.id, await accessOf(req)))
-  app.post<Params & { Body: { access: 'view' | 'edit'; note: string } }>('/api/databases/:db/requests', { schema: { body: object({ access: shareAccess, note: { type: 'string', maxLength: 500 } }, ['access', 'note']) } },
+  app.post<Params & { Body: { access: 'view' | 'edit'; note: string } }>('/api/databases/:db/requests', { schema: { body: object({ access, note: { type: 'string', maxLength: 500 } }, ['access', 'note']) } },
     async (req) => { await requests.ask(req.params.db, req.me!.id, req.body.access, req.body.note.trim(), await accessOf(req)); return {} })
   app.get<Params>('/api/databases/:db/requests', async (req) => { await databases.requireOwner(req.params.db, req.me!.id); return requests.list(req.params.db) })
   app.post<ShareRequest & { Body: { access: 'view' | 'edit'; hidden?: string[]; until?: string | null } }>('/api/databases/:db/requests/:id/approve',
-    { schema: { params: object({ db: id, id }, ['db', 'id']), body: object({ access: shareAccess, hidden: list(name, 1000), until }, ['access']) } },
+    { schema: { params: object({ db: id, id }, ['db', 'id']), body: object({ access, hidden: list(name, 1000), until }, ['access']) } },
     async (req): Promise<Shared> => {
       await databases.requireOpen(req.params.db, req.me!.id)
       const member = await requests.waiting(req.params.db, req.params.id)
@@ -783,7 +782,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
 
   /**
-   * 調整表格的結構。能建立新表的同事在資料庫裡沒有這個權限，由 tabloom 確認後用管理者的帳號代為執行。
+   * 調整表格的結構。能改的同事在資料庫裡沒有這個權限，由 tabloom 確認後用管理者的帳號代為執行。
    * check 用他自己看得到的結構檢查要求裡提到的表格與欄位，免得碰到或透露看不到的內容。
    * 有些調整只改 tabloom 的設定，PostgreSQL 不會擋，所以用自己帳號執行的人也要檢查。
    */
@@ -830,11 +829,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const hidden: Managed[] = []
     for (const user of new Set((req.body as { hiddenFrom?: string[] }).hiddenFrom)) hidden.push(await databases.managedMember(db, req.me!.id, user))
     const { access } = await databases.connect(db, req.me!.id)
-    if (access === 'view' || access === 'edit') throw new UserError('你不能建立新表，請管理者建立或開放。', 403)
+    if (access === 'view') throw new UserError('你只能看，不能建立新表。請管理者建立，或改成「可以改」。', 403)
     return alter(req, check, async (tx, cat) => {
       const { result, name } = await run(tx, cat)
       const made = [name].flat()
-      if (access === 'create') for (const one of made) await cat.meta.addManager(one, await tableOid(tx, cat, one), req.me!.id)
+      if (access) for (const one of made) await cat.meta.addManager(one, await tableOid(tx, cat, one), req.me!.id)
       // 和建立表格在同一個交易裡，所以對方從頭到尾都看不到。
       if (hidden.length) {
         const now = await Catalog.load(tx, cat.schema, cat.meta)
@@ -861,7 +860,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
 
   const owner = (req: DbRequest) => ({ database: (req.params as DatabaseParams).db, user: req.me!.id })
-  /** 救回刪除的資料時：管理者本來就看得到整張表，同事刪錯又不在時也能幫忙。能建立新表的同事不算管理者。 */
+  /** 救回刪除的資料時：管理者本來就看得到整張表，同事刪錯又不在時也能幫忙。建立那張表的同事不算管理者。 */
   const rescuer = async (req: DbRequest) => ({ ...owner(req), every: await databases.owner((req.params as DatabaseParams).db) === req.me!.id })
 
   /**
@@ -1091,7 +1090,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   /** 自己填帳號連線的人，看資料庫給他什麼權限。 */
   const canCreate = async (target: pg.Pool, { schema, meta: { database } }: Catalog, access: Access | null) => {
     if (databases.isFrozen(database)) return false
-    if (access) return access === 'create'
+    if (access) return access === 'edit'
     const { rows: [r] } = await target.query<{ ok: boolean }>(`select has_schema_privilege($1, 'create') as ok`, [schema])
     return r!.ok
   }

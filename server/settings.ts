@@ -64,7 +64,10 @@ export async function ensureSettings(db: Db) {
     alter table tabloom.users add column if not exists oidc_issuer text, add column if not exists oidc_subject text;
     create unique index if not exists users_oidc on tabloom.users (oidc_issuer, oidc_subject);
     alter table tabloom.members add column if not exists access text;
-    alter table tabloom.members drop constraint if exists members_access_check, add constraint members_access_check check (access in ('view', 'edit', 'create'));
+    alter table tabloom.members drop constraint if exists members_access_check;
+    -- 以前分成「可以改」與「可以改，也能建立新表」（create），現在能改的人都能建立。
+    update tabloom.members set access = 'edit' where access = 'create';
+    alter table tabloom.members add constraint members_access_check check (access in ('view', 'edit'));
     alter table tabloom.views add column if not exists kind text not null default 'grid';
     -- 「全部資料」的排版也存在這裡，kind 是 base，每張表一筆。
     create unique index if not exists views_base on tabloom.views (database_id, table_name) where kind = 'base';
@@ -171,7 +174,7 @@ export async function ensureSettings(db: Db) {
       snapshot jsonb,
       primary key (database_id, who, table_oid)
     );
-    -- 能建立新表的同事可以調整哪些表格。表格由管理者的帳號擁有；記下編號，刪除後再建立同名的表格不會沿用。
+    -- 同事可以調整哪些表格，也就是他建立的；透過群組使用的人也記是哪一位。這裡有的，他一定能改、也沒有被限制。表格由管理者的帳號擁有；記下編號，刪除後再建立同名的表格不會沿用。
     create table if not exists tabloom.managers (
       database_id bigint not null,
       user_id bigint not null,

@@ -165,7 +165,7 @@ test('換成圖片時整欄再檢查：接出來的、紀錄與最近刪除裡�
   let data = png()
   while (!/[1-9]$/.test(hashOf(await upload(data)))) data = png()
   const ref = await upload(data), { id } = await ok('POST', at('/tables/車子/rows'), { values: { 車型: '接', 照片: ref } })
-  await ok('PATCH', at(`/members/${ids.phide}`), { access: 'create' })
+  await ok('PATCH', at(`/members/${ids.phide}`), { access: 'edit' })
   await ok('POST', at('/tables'), { name: '接字', fields: [{ name: '號', kind: 'text' }] }, 'phide')
   const t = '/tables/接字', prefix = ref.slice(0, -1), last = Number(ref.at(-1))
   await pool.query(`insert into ${SCHEMA}."接字" ("號") values ($1)`, [prefix])

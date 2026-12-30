@@ -26,11 +26,11 @@ const ids: Record<string, string> = {}
 const groups: Record<string, string> = {}
 
 /** 受限制的人：訂單只看得到業務的、客戶只看得到一般的、看不到薪資。 */
-const LIMITED = { lview: 'view', ledit: 'edit', lcreate: 'create', gview: 'view', gedit: 'edit' } as const
+const LIMITED = { lview: 'view', ledit: 'edit', lcreate: 'edit', gview: 'view', gedit: 'edit' } as const
 /** 透過群組進來的人，整個群組共用一個資料庫帳號，限制設在群組上。 */
 const GROUPED = ['gview', 'gedit']
 /** 每一筆都看得到，但有幾欄看不到或被遮住的人。 */
-const COVERED = { hedit: 'edit', hcreate: 'create' } as const
+const COVERED = { hedit: 'edit', hcreate: 'edit' } as const
 const COLUMNS = {
   訂單: { 備註: 'hide', 金額: 'mask', 成本: 'hide' },
   客戶: { 電話: 'hide' },
@@ -293,8 +293,8 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'DELETE /api/databases/:db/data': () => [[[], { name: '測試', tables: [] }], [[], { name: '測試', tables: ['薪資'] }]],
   'PUT /api/databases/:db/credentials': () => [[[], { username: 'postgres', password: 'x' }]],
   'GET /api/databases/:db/members': () => [[[]]],
-  'POST /api/databases/:db/members': () => [[[], { email: 'stranger@example.com', access: 'edit' }], [[], { email: 'lview@example.com', access: 'create' }]],
-  'PATCH /api/databases/:db/members/:user': () => each(people(), (p) => [[[p], { access: 'create' }]]),
+  'POST /api/databases/:db/members': () => [[[], { email: 'stranger@example.com', access: 'edit' }], [[], { email: 'lview@example.com', access: 'edit' }]],
+  'PATCH /api/databases/:db/members/:user': () => each(people(), (p) => [[[p], { access: 'edit' }]]),
   'PUT /api/databases/:db/owner': () => each(people(), (p) => [[[], { user: p }]]),
   'POST /api/databases/:db/owner/take': () => [[[]]],
   'DELETE /api/databases/:db/members/:user': () => each(people(), (p) => [[[p]]]),
@@ -965,7 +965,7 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
   await build()
   const before = await guarded(who)
   const access = LIMITED[who as keyof typeof LIMITED]
-  const { token } = await ok('POST', url('my-keys'), { name: 'AI', tables: ['訂單', '客戶', '活動'], write: access !== 'view', create: access === 'create', days: 30 }, cookie[who])
+  const { token } = await ok('POST', url('my-keys'), { name: 'AI', tables: ['訂單', '客戶', '活動'], write: access !== 'view', create: access === 'edit', days: 30 }, cookie[who])
   // 開了能改的金鑰之後，本人才變成只能看，也要擋得住。
   await pool.query('update tabloom.member_keys set can_write = true')
   const secret = /密|薪|9876|7777|8888/
@@ -1016,7 +1016,7 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
   }
   vi.restoreAllMocks()
   expect(found).toEqual([])
-  expect([...worked].toSorted()).toEqual(['list_changes', 'list_doubts', 'list_tables', 'query_table', ...(access === 'view' ? [] : ['add_rows', 'update_rows']), ...(access === 'create' ? ['create_table'] : [])].toSorted())
+  expect([...worked].toSorted()).toEqual(['list_changes', 'list_doubts', 'list_tables', 'query_table', ...(access === 'view' ? [] : ['add_rows', 'update_rows']), ...(access === 'edit' ? ['create_table'] : [])].toSorted())
   expect(await guarded(who)).toEqual(before)
 }, LONG)
 

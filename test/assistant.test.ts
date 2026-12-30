@@ -15,7 +15,7 @@ let started: Awaited<ReturnType<typeof createApp>>
 let db: string
 const cookie: Record<string, string> = {}
 const ids: Record<string, string> = {}
-const PEOPLE = { viewer: 'view', editor: 'edit', maker: 'create' } as const
+const PEOPLE = { viewer: 'view', editor: 'edit', maker: 'edit' } as const
 
 const at = (...parts: string[]) => ['/api/databases', db, ...parts.map(encodeURIComponent)].join('/')
 type Method = 'GET' | 'PATCH' | 'POST' | 'PUT' | 'DELETE'
@@ -384,8 +384,10 @@ test('確認時列出改前改後；送來之後別人改過的會跳過，沒�
 })
 
 test('建立新表：本人要能建，連結只能連到選好的表格，新表算本人的', async () => {
-  expect((await as('editor', 'POST', at('my-keys'), { ...allowed, create: true })).status).toBe(403)
-  expect([(await mine('editor')).canCreate, (await mine('maker')).canCreate, (await mine('owner')).canCreate]).toEqual([false, true, true])
+  expect((await as('viewer', 'POST', at('my-keys'), { ...allowed, write: false, create: true })).status).toBe(403)
+  expect([(await mine('viewer')).canCreate, (await mine('maker')).canCreate, (await mine('owner')).canCreate]).toEqual([false, true, true])
+  // 以前開好的金鑰沒有勾選，本人能建也不會跟著能建。
+  expect((await v1(await newKey('maker'), 'POST', '/tables', { name: '沒勾', fields: [{ name: '名稱', kind: 'text' }] })).status).toBe(403)
   const token = await newKey('maker', { create: true })
   const fields = [{ name: '名稱', kind: 'text' }, { name: '等級', kind: 'select', options: ['高', '低'] }, { name: '客戶', kind: 'link', linkTable: '客戶' }]
   const hidden = await tool(token, 'create_table', { name: '偷看', fields: [{ name: 'x', kind: 'link', linkTable: '薪資' }] })
@@ -406,7 +408,7 @@ test('建立新表：本人要能建，連結只能連到選好的表格，新�
   expect((await v1(token, 'POST', '/tables', { name: '太多', fields })).status).toBe(429)
   // 權限變小後，勾過的也不能用。
   await pool.query(`update tabloom.key_changes set at = now() - interval '2 hours'`)
-  await ok('PATCH', at('members', ids.maker!), { access: 'edit' })
+  await ok('PATCH', at('members', ids.maker!), { access: 'view' })
   expect((await v1(token, 'POST', '/tables', { name: '不行', fields })).status).toBe(403)
   expect((await pool.query(`select from tabloom.key_changes where action = 'create'`)).rowCount).toBe(5)
 })

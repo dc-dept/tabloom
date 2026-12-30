@@ -149,8 +149,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
       title: '讓同事一起用', open: { action: 'members', label: '邀請同事' },
       steps: [<>{below}「邀請同事、設定權限」，輸入同事的 email，選對方可以做什麼：<ul>
         <li><b>可以看</b>：只查資料。大部分的人選這個就夠。</li>
-        <li><b>可以改</b>：一起新增、修改和刪除資料。</li>
-        <li><b>可以改，也能建立新表</b>：還能放進自己的清單，並管理自己建立的表。</li>
+        <li><b>可以改</b>：一起新增、修改和刪除資料，也能放進自己的清單，並管理自己建立的表。</li>
       </ul></>, '按「複製」把產生的連結傳給對方，tabloom 不會自己寄信。連結 3 天內有效，只能用一次。', '之後隨時能換權限，也能藏起某些表，或只給用到某一天。'],
     },
     database.owner && {

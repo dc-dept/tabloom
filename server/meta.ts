@@ -319,6 +319,8 @@ export class Meta {
     if (at) {
       await this.#db.query(`update tabloom.${at} set limits = (limits - $3) ${kept ? '|| jsonb_build_object($3::text, $4::jsonb)' : ''} where database_id = $1 and id = $2`,
         [this.#database, idOf(user), table, ...(kept ? [limit] : [])])
+      // 群組裡的人建立的表也能限制整個群組看；限制之後改由管理者負責，他才不會看得比別人多。
+      if (kept && at === 'shares') await this.#db.query('delete from tabloom.managers x using tabloom.members m where x.database_id = $1 and x.table_name = $3 and m.database_id = $1 and m.user_id = x.user_id and m.share_id = $2', [this.#database, idOf(user), table])
       return
     }
     await this.#db.query('delete from tabloom.limits where database_id = $1 and user_id = $2 and table_name = $3', [this.#database, user, table])

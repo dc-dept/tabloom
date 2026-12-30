@@ -230,9 +230,9 @@ export class Databases {
   /** 剛讀過的狀態；每次連線都會重新讀。 */
   isFrozen = (id: string) => this.#states.get(id) === 'readonly'
 
-  /** 能建立新表的同事不擁有表格，由 tabloom 用管理者的帳號代為執行；其他人是 null。呼叫的人要自己檢查他能不能做。 */
+  /** 能改的同事也能建立新表，但不擁有表格，由 tabloom 用管理者的帳號代為執行；其他人是 null。呼叫的人要自己檢查他能不能做。 */
   async asManager(id: string, userId: string) {
-    return (await this.#get(id, userId)).access === 'create' ? this.manager(id) : null
+    return (await this.#get(id, userId)).access === 'edit' ? this.manager(id) : null
   }
 
   /** 管理者的連線。看得到全部，所以呼叫的人不能把內容交給別人。 */
@@ -280,7 +280,7 @@ export class Databases {
             `select distinct case when a.grantee = 0 then 'public' else quote_ident(pg_get_userbyid(a.grantee)) end as to
                from pg_class c, aclexplode(c.relacl) a where c.oid = $1 and a.grantee <> c.relowner`, [t.oid])
           for (const { to } of others) await tx.query(`revoke all on ${quote(t.schema)}.${quote(t.name)} from ${to} cascade`)
-          if (t.schema === row.schema && user.access === 'create' && !pairings.includes(t.name)) await meta.addManager(t.name, t.oid, user.user!)
+          if (t.schema === row.schema && user.access === 'edit' && !user.user!.startsWith(GROUP) && !pairings.includes(t.name)) await meta.addManager(t.name, t.oid, user.user!)
         }
       }
       for (const m of managed) await grant(tx, row.schema, m.username, m.access, await this.#hidden(id, m.username), pairings)
@@ -674,7 +674,7 @@ export class Databases {
       const unshared = await this.#changeAccess(id, pool, schema, { username: current.username, user: member.id }, access)
       await this.#db.query('update tabloom.members set access = $3 where database_id = $1 and user_id = $2', [id, member.id, access])
       // 降級後，原本由他調整的表格改由管理者負責。
-      if (access !== 'create') await this.#db.query('delete from tabloom.managers where database_id = $1 and user_id = $2', [id, member.id])
+      if (access === 'view') await this.#db.query('delete from tabloom.managers where database_id = $1 and user_id = $2', [id, member.id])
       await this.#syncGates(id)
       return { unshared }
     }
@@ -709,6 +709,8 @@ export class Databases {
     return transaction(pool, async (tx) => {
       const cat = await Catalog.load(tx, schema, meta), all = await reviveMember(settings, id, who, cat, tx)
       const past = [...all.filter((p) => !hidden.includes(p.table)), ...hidden.map((name) => ({ table: cat.table(name).name, limit: { match: 'all', filters: [], hidden: true } as RowLimit }))]
+      // 受限制的表不再由他負責，否則他看得到全部。
+      if (!member.user.startsWith(GROUP)) await settings.query('delete from tabloom.managers where database_id = $1 and user_id = $2 and table_name = any($3)', [id, member.user, past.map((p) => p.table)])
       // 條件可能互相參照，所以先全部存好再套用。
       for (const { table, limit } of past) await meta.saveLimit(table, member.user, limit)
       for (const { table, limit } of past) {
@@ -1023,6 +1025,7 @@ export class Databases {
     const { pool, schema } = await this.#admin(id, ownerId)
     const unshared = await this.#changeAccess(id, pool, schema, { username, user: GROUP + shareId }, access)
     await this.#db.query('update tabloom.shares set access = $2 where id = $1', [shareId, access])
+    await this.#handBack(this.#db, id)
     return { unshared }
   }
 
@@ -1095,7 +1098,14 @@ export class Databases {
     const aside = await this.#asideOf(tx, gone)
     await tx.query(`with ${BEST} insert into tabloom.members (database_id, user_id, share_id) select database_id, user_id, share_id from best
       on conflict (database_id, user_id) do update set share_id = excluded.share_id where members.share_id <> excluded.share_id`, [database, user, ending])
+    await this.#handBack(tx, database)
     return aside
+  }
+
+  /** 群組只能看，或那張表對群組有限制時，裡面的人以前建立的表改由管理者負責；換到別的群組也一樣。 */
+  async #handBack(db: pg.Pool | pg.PoolClient, database: string | null) {
+    await db.query(`delete from tabloom.managers x using tabloom.members m, tabloom.shares s where ($1::bigint is null or x.database_id = $1)
+      and m.database_id = x.database_id and m.user_id = x.user_id and s.id = m.share_id and (s.access = 'view' or s.limits ? x.table_name)`, [database])
   }
 
   /** 離開群組的人之後可能再個別加回來，所以記下群組當時的限制，和移除個別成員一樣。 */

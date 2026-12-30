@@ -181,13 +181,13 @@ test('改名之後仍然找得到同一組的範例', async () => {
   expect((await samples('花費'))!.tables.map((t) => t.name)).toEqual(['範本-每月預算', '花費', '範本-預算項目'])
 })
 
-test('只能看或只能改的人不能用範本；可以建立新表的人能用，也能調整建好的每一張', async () => {
-  const people = { view: await signUp('view@example.com'), edit: await signUp('edit@example.com'), create: await signUp('create@example.com') }
-  for (const access of ['view', 'edit', 'create'] as const) await ok('POST', url('members'), { email: `${access}@example.com`, access })
-  for (const access of ['view', 'edit'] as const) expect((await send('POST', url('templates'), { template: 'rooms', clock }, people[access])).status).toBe(403)
-  await use('projects', {}, people.create)
-  expect((await tables(people.create)).every((t) => t.can.alter)).toBe(true)
-  const { rows } = await query('範本-專案工作', { filters: [{ field: '負責人', op: 'is', value: 'create@example.com' }] })
+test('只能看的人不能用範本；可以改的人能用，也能調整建好的每一張', async () => {
+  const people = { view: await signUp('view@example.com'), edit: await signUp('edit@example.com') }
+  for (const access of ['view', 'edit'] as const) await ok('POST', url('members'), { email: `${access}@example.com`, access })
+  expect((await send('POST', url('templates'), { template: 'rooms', clock }, people.view)).status).toBe(403)
+  await use('projects', {}, people.edit)
+  expect((await tables(people.edit)).every((t) => t.can.alter)).toBe(true)
+  const { rows } = await query('範本-專案工作', { filters: [{ field: '負責人', op: 'is', value: 'edit@example.com' }] })
   expect(rows.length).toBeGreaterThan(0)
   // 只能看的人看得到內容，但沒有清掉範例的按鈕。
   expect((await ok('GET', url('tables', '範本-專案工作', 'samples') + '?edited=keep', undefined, people.view)).samples).toBeNull()

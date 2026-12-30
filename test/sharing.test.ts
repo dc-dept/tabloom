@@ -179,6 +179,72 @@ test('移除過的人不會因為在群組裡又進來，要管理者同意', as
   expect((await members()).groups[0]!.people).toEqual([])
 })
 
+test('可以改的群組也能建立新表：誰建立就由誰負責，看不到的照樣看不到', async () => {
+  const sales = await group('業務部', 'amy', 'ben'), share = await shareTo(sales, 'edit', ['薪資'])
+  const make = (who: string, name: string, linkTable = '客戶') => send('POST', url('tables'), { name, fields: [{ name: '名稱', kind: 'text' }, { name: '對象', kind: 'link', linkTable }] }, who)
+  const alters = async (who: string) => (await ok<DatabaseContents>('GET', url('tables'), undefined, who)).tables.filter((t) => t.can.alter).map((t) => t.name).toSorted()
+  const keeper = async (name: string) => (await pool.query('select u.email from tabloom.managers x join tabloom.users u on u.id = x.user_id where x.database_id = $1 and x.table_name = $2', [db, name])).rows[0]?.email
+  const addField = (who: string, name: string) => send('POST', url('tables', name, 'fields'), { name: '備註', kind: 'text' }, who)
+  expect((await ok('GET', url('tables'), undefined, amy)).canCreateTables).toBe(true)
+  expect((await make(amy, '拜訪')).status).toBe(200)
+  // 同一個群組共用一個資料庫帳號，仍然分得出是誰建立的；別人能填，不能調整。
+  expect([await keeper('拜訪'), await alters(amy), await alters(ben)]).toEqual(['amy@example.com', ['拜訪'], []])
+  expect((await addField(ben, '拜訪')).status).toBe(403)
+  expect((await addField(amy, '客戶')).status).toBe(403)
+  expect((await send('POST', url('tables', '拜訪', 'rows'), { values: { 名稱: '第一次' } }, ben)).status).toBe(200)
+  // 藏起來的表：不能連過去，也不會說出來。
+  const hidden = await make(amy, '偷看', '薪資')
+  expect(hidden.status).toBe(404)
+  expect((await make(amy, '偷看', '沒有的')).body.error).toBe(hidden.body.error.replace('薪資', '沒有的'))
+  expect((await send('POST', url('tables'), { name: '別的', hiddenFrom: [`group:${share}`] }, amy)).status).toBe(403)
+  // 群組的帳號在資料庫裡還是不能建立東西。
+  const { rows: [role] } = await pool.query(`select has_schema_privilege(username::name, $2, 'create') as make, (select count(*)::int from pg_class c join pg_roles r on r.oid = c.relowner where r.rolname = username) as owns from tabloom.shares where id = $1`, [share, SCHEMA])
+  expect(role).toEqual({ make: false, owns: 0 })
+
+  // 管理者限制整個群組看那張表時，建立的人也一樣，改由管理者負責。
+  await ok('PUT', url('members', `group:${share}`, 'limits', '拜訪'), { match: 'all', filters: [{ field: '名稱', op: 'is', value: '第二次' }] })
+  expect([await keeper('拜訪'), await alters(amy)]).toEqual([undefined, []])
+  expect((await ok('POST', url('tables', '拜訪', 'query'), all, amy)).total).toBe(0)
+
+  // 改成個別邀請，自己的表還是自己負責；離開後改由管理者負責，表格還在。
+  expect((await make(ben, '合約')).status).toBe(200)
+  await ok('POST', url('members'), { email: 'ben@example.com', access: 'edit' })
+  expect([await alters(ben), await seen(ben)]).toEqual([['合約'], expect.not.arrayContaining(['薪資'])])
+  await ok('DELETE', url('members', ids.ben!))
+  expect(await keeper('合約')).toBeUndefined()
+  expect(await alters(owner)).toContain('合約')
+
+  // 群組改成只能看：不能再建立，以前建立的改由管理者負責，再改回來也一樣。
+  expect((await make(amy, '活動')).status).toBe(200)
+  await ok('PATCH', url('groups', share), { access: 'view' })
+  expect([await keeper('活動'), (await make(amy, '不行')).status]).toEqual([undefined, 403])
+  await ok('PATCH', url('groups', share), { access: 'edit' })
+  expect(await alters(amy)).toEqual([])
+})
+
+test('換到只能看、或看不到那張表的群組時，以前建立的表改由管理者負責', async () => {
+  const [a, b] = [await group('全公司', 'amy'), await group('業務部', 'amy')]
+  const edit = await shareTo(b, 'edit')
+  for (const name of ['拜訪', '合約']) await ok('POST', url('tables'), { name, fields: [{ name: '名稱', kind: 'text' }] }, amy)
+  await shareTo(a, 'edit', ['拜訪', '薪資'])
+  await ok('DELETE', url('groups', edit))
+  const tables = (await ok<DatabaseContents>('GET', url('tables'), undefined, amy)).tables
+  expect(tables.map((t) => [t.name, t.can.alter]).toSorted()).toEqual([['合約', true], ['客戶', false]].toSorted())
+  expect((await pool.query('select table_name from tabloom.managers where database_id = $1', [db])).rows).toEqual([{ table_name: '合約' }])
+})
+
+test('更新後，以前的「可以改，也能建立新表」併進「可以改」，負責的表不變', async () => {
+  await ok('POST', url('members'), { email: 'ben@example.com', access: 'edit' })
+  await ok('POST', url('tables'), { name: '拜訪', fields: [{ name: '名稱', kind: 'text' }] }, ben)
+  await pool.query(`alter table tabloom.members drop constraint members_access_check, add constraint members_access_check check (access in ('view', 'edit', 'create'));
+    update tabloom.members set access = 'create' where access = 'edit'`)
+  // 再啟動一次就會轉換；轉過的再啟動也沒關係。
+  for (let i = 0; i < 2; i++) await (await createApp({ pool, secret: 'x'.repeat(32), url: 'http://localhost:3000' })).app.close()
+  expect((await members()).members.find((m) => m.email === 'ben@example.com')!.access).toBe('edit')
+  expect((await ok<DatabaseContents>('GET', url('tables'), undefined, ben)).tables.find((t) => t.name === '拜訪')!.can.alter).toBe(true)
+  expect((await send('POST', url('members'), { email: 'amy@example.com', access: 'create' })).status).toBe(400)
+})
+
 test('在好幾個群組裡時照能做最多的那一個，離開後改照另一個，自己的金鑰還在', async () => {
   const [a, b] = [await group('全公司', 'amy'), await group('業務部', 'amy')]
   await shareTo(a, 'view', ['薪資'])
