@@ -1,7 +1,8 @@
 import { Fragment } from 'react'
 import type { Arrangement, Field, Group, GroupPath, Row, RowPage, Table, Totals } from '../../shared/types.ts'
-import { lowOf } from './names.ts'
-import { display, groupText, linkOf, rowTitle, totalLabel, totalText } from './format.ts'
+import { ENDS, lowOf } from './names.ts'
+import { statusField } from './StatusTabs.tsx'
+import { display, groupText, linkOf, personName, rowTitle, totalLabel, totalText } from './format.ts'
 import { useWaitingCells, WaitingMark } from './Gate.tsx'
 import { Cell } from './Grid.tsx'
 import { cellPaint, tint, usePaint } from './marks.ts'
@@ -9,8 +10,8 @@ import { PeerNote } from './Peers.tsx'
 import { pictureOf } from './pictures.tsx'
 import { Found } from './ui.tsx'
 
-/** 一張卡片最多先列出幾項；搜尋找到的與電話一定列出來。 */
-const SHOWN = 5
+/** 第二行最多列幾項；搜尋找到的排前面。 */
+const SHOWN = 3
 
 interface Props {
   table: Table
@@ -40,16 +41,19 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, s
   const title = fields.find((f) => f.name === table.labelField) ?? fields[0]
   const found = (text: string) => terms.some((t) => text.toLowerCase().includes(t.toLowerCase()))
 
+  // 一筆兩行：左邊是名稱和認得出它的內容，右邊是日期和狀態；其他的點開看。
+  const status = statusField(table) ?? fields.find((f) => f.kind === 'select'), end = status && fields.includes(status) && status !== title ? status : undefined
+  const dates = fields.filter((f) => (f.kind === 'date' || f.kind === 'datetime') && f !== title), when = dates.find((f) => due.has(f.name)) ?? dates.find((f) => ENDS.test(f.name)) ?? dates[0]
+  const plain = (f: Field) => ['person', 'link', 'links', 'text', 'select', 'multi'].includes(f.kind)
   const listed = (row: Row) => {
-    const filled = fields.filter((f) => f !== title && (f.kind === 'checkbox' || display(f, row) || waiting.has(`${row.id}\n${f.name}`)))
-    // 在手機上多半是要打電話，所以能撥的一定列出來。
-    return { filled, shown: filled.filter((f, n) => n < SHOWN || found(display(f, row)) || waiting.has(`${row.id}\n${f.name}`) || linkOf(f, row.values[f.name])?.startsWith('tel:')) }
+    const filled = fields.filter((f) => f !== title && f !== end && f !== when && (f.kind === 'checkbox' ? row.values[f.name] === true : display(f, row) || waiting.has(`${row.id}\n${f.name}`)))
+    // 在手機上多半是要打電話，所以能撥的一定列出來；照片、搜尋找到的和等同意的也是。
+    const own = filled.filter((f) => pictureOf(f, row.values[f.name]) || waiting.has(`${row.id}\n${f.name}`) || linkOf(f, row.values[f.name])?.startsWith('tel:') || f.kind === 'file' || f.kind === 'longtext' && found(display(f, row)))
+    return { own, brief: filled.filter((f) => !own.includes(f) && f.kind !== 'longtext').sort((a, b) => Number(found(display(b, row))) - Number(found(display(a, row)))).slice(0, SHOWN) }
   }
-  // 內容都很短時排成一行，一個畫面多看幾筆；有一筆放不下就全部照欄位排，往下看時位置才一樣。
-  const brief = page.rows.every((row) => { const { shown } = listed(row); return shown.length <= 4 && shown.every((f) => !pictureOf(f, row.values[f.name]) && f.name.length + display(f, row).length <= 14) })
   const card = (row: Row, i: number) => {
     const painted = paintRow(row)
-    const { filled, shown } = listed(row)
+    const { own, brief } = listed(row)
     // 照安全存量看得出不夠的，不用自己比。
     const short = low && Number(row.values[low.level[0]!.name] ?? 0) < Number(row.values[low.floor[0]!.name] ?? 0)
     const name = title ? display(title, row) : ''
@@ -62,21 +66,23 @@ export function Cards({ table, fields, page, terms, groupBy, due, arrangement, s
           </label>
         )}
         <button className="card-title"><span>{name ? <Found text={name} terms={terms} /> : rowTitle(table, row)}{short && <span className="mark-low">低於{low.floor[0]!.name}</span>}<WaitingMark at={waiting.get(row.id ?? '')} />{title && <WaitingMark at={waiting.get(`${row.id}\n${title.name}`)} />}</span></button>
+        {when && display(when, row) && <span className="card-when" title={when.name} {...tint(cellPaint(when, row, painted).base)}><Cell field={when} row={row} terms={terms} due={due.has(when.name)} /></span>}
+        {brief.length > 0 && <p className="card-brief">{brief.map((f) => <span key={f.name} title={f.name} {...tint(cellPaint(f, row, { cells: painted.cells }).base)}>{!plain(f) && f.kind !== 'checkbox' && <i>{f.name} </i>}{f.kind === 'checkbox' ? f.name : f.kind === 'person' ? <Found text={personName(f, display(f, row))} terms={terms} /> : <Found text={display(f, row)} terms={terms} />}</span>)}</p>}
+        {end && display(end, row) && <span className="card-end"><Cell field={end} row={row} terms={terms} due={false} mark={cellPaint(end, row, painted).chip} /></span>}
         {row.id && <PeerNote row={row.id} />}
-        {shown.length > 0 && (
-          <dl className={brief ? 'brief' : undefined}>{shown.map((f) => {
+        {own.length > 0 && (
+          <dl>{own.map((f) => {
             const href = linkOf(f, row.values[f.name])
             return (
               <div className="pair" key={f.name}>
                 <dt>{f.name}</dt>
                 <dd data-kind={f.kind} data-picture={!!pictureOf(f, row.values[f.name]) || undefined} {...tint(cellPaint(f, row, { cells: painted.cells }).base)}>{href && !pictureOf(f, row.values[f.name])
                   ? <a href={href} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}><Found text={display(f, row)} terms={terms} /></a>
-                  : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : <Cell name={rowTitle(table, row)} field={f} row={row} terms={terms} due={due.has(f.name)} mark={cellPaint(f, row, painted).chip} />}<WaitingMark at={waiting.get(`${row.id}\n${f.name}`)} /></dd>
+                  : <Cell name={rowTitle(table, row)} field={f} row={row} terms={terms} due={due.has(f.name)} mark={cellPaint(f, row, painted).chip} />}<WaitingMark at={waiting.get(`${row.id}\n${f.name}`)} /></dd>
               </div>
             )
           })}</dl>
         )}
-        {filled.length > shown.length && <p className="hint">還有{filled.filter((f) => !shown.includes(f)).slice(0, 4).map((f) => f.name).join('、')}{filled.length - shown.length > 4 && `等 ${filled.length - shown.length} 項`}，點一下看全部</p>}
       </li>
     )
   }

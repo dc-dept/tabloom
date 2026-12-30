@@ -50,7 +50,7 @@ test('看得到同事正在編輯哪一格，存好馬上出現；離開就不�
     const phone = await world.open(browser, { phone: true })
     phone.setDefaultTimeout(8000)
     const list = phone.locator('.sidebar[data-open="true"]')
-    if (!await list.count()) await phone.getByRole('button', { name: '☰ 所有表格' }).click()
+    if (!await list.count()) await phone.getByRole('button', { name: '所有表格', exact: true }).click()
     await list.getByText('工作', { exact: true }).click()
     await phone.locator('.card .peer-note').first().waitFor()
     if (SHOT) await phone.screenshot({ path: `${SHOT}-phone.png` })

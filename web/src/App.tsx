@@ -47,7 +47,7 @@ import { LinkedTables } from './ValueInput.tsx'
 import { FeedbackDialog, UsageDialog } from './UsageDialog.tsx'
 import { used, useUsage } from './usage.ts'
 import { setWelcomed, Welcome, welcomed } from './Welcome.tsx'
-import { BrandMark, Dialog, MenuItem, Popover } from './ui.tsx'
+import { BarIcon, BrandMark, Dialog, MenuGroup, MenuItem, Popover, SideMenu } from './ui.tsx'
 
 // 票只能用一次，所以在畫面開始前就取出並登入。
 const ticket = takeTicket()
@@ -231,6 +231,8 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const homely = (current?.tables.length ?? 0) > 1
   const homing = homely && !place.table && !place.view && !away && !greeting && !pasting && !asking && !relating
   const startHome = () => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); go(id) }
+  /** 手機下面放最近用的兩張表；位置照原本的順序，才不會每次換地方。 */
+  const near = [...new Set([...openedTables(current?.tables ?? []), ...current?.tables ?? []])].slice(0, homely ? 2 : 1), nearby = (current?.tables ?? []).filter((t) => near.includes(t))
   const duties = useDuties(api, current, waiting, (c) => { setListOpen(false); setReviewing(c.id) }, (r) => { setListOpen(false); go(id, r.table, r.view) },
     (t, row) => { setListOpen(false); location.hash = new URL(linkTo(id!, t, row)).hash })
   const finding = place.find !== undefined && !!current?.tables.length && !greeting && !pasting && !asking && !relating
@@ -294,7 +296,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   return (
     <ApiContext value={api}><MyEmail value={me.email}><LinkedTables value={linked}><WaitingProvider key={id} db={id ?? ''} tables={linked.tables}>
       <div className="app" data-help={help}>
-        <div className="topbar">{databases?.length === 0 ? !hosted && <button className="link" onClick={signOut}>登出 {me.email}</button> : <button onClick={() => { setListOpen(true); /* 每次都從最上面開始，說明寫的位置才對得上。 */ requestAnimationFrame(() => document.querySelector('.sidebar')?.scrollTo(0, 0)) }}>☰ 所有表格</button>}{helpButton}</div>
+        <div className="topbar"><span className="brand"><BrandMark /></span>{databases?.length === 0 && !hosted && <button className="link" onClick={signOut}>登出 {me.email}</button>}{helpButton}</div>
         <nav className="sidebar" aria-label="資料庫與表格" data-open={listOpen && databases?.length !== 0}>
           <div className="brand"><BrandMark />{helpButton}{table && <button className="icon" aria-label="關閉清單" onClick={() => setListOpen(false)}>✕</button>}</div>
           {database && (
@@ -319,35 +321,48 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
               )}
             </div>
           )}
-          {homely && <button className="find-button" aria-current={homing ? 'page' : undefined} title="要你做的、常用的表和常問的問題" onClick={startHome}><span aria-hidden>⌂</span> 首頁</button>}
-          <Reminders duties={duties} current={view?.id} />
-          {keeps && <button className="find-button" data-guide="todo" aria-current={doing ? 'page' : undefined} title="到期、漏填和可能打錯的，所有表格一次看完" onClick={startTodo}><span aria-hidden>✓</span> 要處理的{week !== null && !doing && <span className="week-new" title={week}>上週整理好了</span>}<ReportCount key={id} /></button>}
-          {!!current?.tables.length && <button className="find-button" data-guide="find" aria-current={finding ? 'page' : undefined} title="在你看得到的每一張表裡找（Ctrl+K）" onClick={() => startFind()}><span aria-hidden>⌕</span> 找所有表格</button>}
-          {!!current?.tables.length && <button className="ask-button" aria-current={asking ? 'page' : undefined} onClick={startAsk}>問問看</button>}
-          {!!current?.tables.length && <SidePins key={id} db={id!} tables={current.tables} onGo={() => setListOpen(false)} />}
-          <ul>
-            {current?.tables.map((t) => (
-              <li key={t.name}>
-                <button className="ellipsis" aria-current={t === table && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !overall ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }}>{t.name}</button>
-              </li>
-            ))}
-          </ul>
-          {(current?.canCreateTables || current?.tables.some((t) => t.can.insert && t.can.update)) && <button className="link" onClick={() => startPaste(homing ? null : table?.name ?? null)}>＋ 貼上資料</button>}
-          {current?.canCreateTables && <button className="link" onClick={() => setModal('newTable')}>＋ 新增表格</button>}
-          {current?.canCreateTables && <button className="link" onClick={() => setModal('templates')}>＋ 從範本開始</button>}
-          {current?.canCreateTables && <button className="link" onClick={() => setModal('import')}>＋ 匯入 Excel 或 CSV</button>}
-          {ready && database?.owner && <button className="link" onClick={() => { setInviting(undefined); setModal('members') }}>＋ 邀請同事、設定權限{database.asking > 0 && <span className="count asking" title={`${database.asking} 個人申請使用`}>{database.asking}</span>}</button>}
-          {ready && !!current?.tables.length && <button className="link" onClick={() => setModal('myKeys')}>{aiUsed ? '我的 AI 做了什麼' : '＋ 讓我的 AI 幫忙'}</button>}
-          <div className="account">
-            <span className="ellipsis hint" title={me.email}>{me.email}</span>
-            <button className="link" onClick={() => setModal('display')}>顯示方式</button>
-            <button className="link" onClick={() => setModal('feedback')}>給意見</button>
-            {me.admin && <button className="link" aria-current={overall ? 'page' : undefined} onClick={startPlatform}>平台總覽</button>}
-            {me.admin && <button className="link" onClick={() => setModal('users')}>使用者</button>}
-            {me.admin && <button className="link" onClick={() => setModal('usage')}>使用狀況</button>}
-            {me.admin && <button className="link" onClick={() => setModal('brand')}>公司風格</button>}
-            {hosted?.backup && me.owner && <button className="link" onClick={() => setModal('backup')}>備份</button>}
-            {!hosted && <button className="link" onClick={signOut}>登出</button>}
+          <div className="side-scroll">
+            {homely && <button className="find-button" aria-current={homing ? 'page' : undefined} title="要你做的、常用的表和常問的問題" onClick={startHome}>首頁</button>}
+            {keeps && <button className="find-button" data-guide="todo" aria-current={doing ? 'page' : undefined} title="到期、漏填和可能打錯的，所有表格一次看完" onClick={startTodo}>要處理的{week !== null && !doing && <span className="week-new" title={week}>上週整理好了</span>}<ReportCount key={id} /></button>}
+            {!!current?.tables.length && <button className="find-button" data-guide="find" aria-current={finding ? 'page' : undefined} title="在你看得到的每一張表裡找（Ctrl+K）" onClick={() => startFind()}>找所有表格</button>}
+            {!!current?.tables.length && <button className="find-button" aria-current={asking ? 'page' : undefined} onClick={startAsk}>問問看</button>}
+            <Reminders duties={duties} current={view?.id} />
+            {!!current?.tables.length && <SidePins key={id} db={id!} tables={current.tables} onGo={() => setListOpen(false)} />}
+            {!!current?.tables.length && <h2>表格</h2>}
+            <ul className="side-tables">
+              {current?.tables.map((t) => (
+                <li key={t.name}>
+                  <button className="ellipsis" title={t.name} aria-current={t === table && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !overall ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }}>{t.name}</button>
+                </li>
+              ))}
+            </ul>
+            {(current?.canCreateTables || current?.tables.some((t) => t.can.insert && t.can.update)) && (
+              <SideMenu name={current.canCreateTables ? '＋ 新增表格' : '＋ 加資料'} use="new-table">
+                <MenuItem text="貼上資料" hint={current.canCreateTables ? '從 Excel 或網頁複製過來就好，也能加進現有的表' : '從 Excel 或網頁複製過來，加進現有的表'} onClick={() => startPaste(homing ? null : table?.name ?? null)} />
+                {current.canCreateTables && <>
+                  <MenuItem text="匯入 Excel 或 CSV" hint="把整個檔案變成一張表" onClick={() => setModal('import')} />
+                  <MenuItem text="從範本開始" hint="請假、設備借用、客戶名單這些，都先做好了" onClick={() => setModal('templates')} />
+                  <MenuItem text="從空白開始" hint="自己寫下每一筆要記什麼" onClick={() => setModal('newTable')} />
+                </>}
+              </SideMenu>
+            )}
+          </div>
+          <div className="side-foot">
+            {ready && database?.owner && <button className="find-button" onClick={() => { setInviting(undefined); setModal('members') }}>邀請同事、設定權限{database.asking > 0 && <span className="count" title={`${database.asking} 個人申請使用`}>{database.asking}</span>}</button>}
+            <SideMenu name={me.email} label={`你的帳號與設定（${me.email}）`} use="account" face={me.email}>
+              {ready && !!current?.tables.length && <MenuItem text={aiUsed ? '我的 AI 做了什麼' : '讓我的 AI 幫忙'} hint={aiUsed ? undefined : '讓你的 AI 助理查資料、修改或建表'} onClick={() => setModal('myKeys')} />}
+              <MenuItem text="顯示方式" hint="深色、字的大小、每一列多高" onClick={() => setModal('display')} />
+              <MenuItem text="給意見" onClick={() => setModal('feedback')} />
+              {me.admin && <>
+                <MenuGroup text="系統管理" />
+                <MenuItem text="平台總覽" hint="每個資料庫由誰負責、有沒有問題" onClick={startPlatform} />
+                <MenuItem text="使用者" onClick={() => setModal('users')} />
+                <MenuItem text="使用狀況" onClick={() => setModal('usage')} />
+                <MenuItem text="公司風格" onClick={() => setModal('brand')} />
+              </>}
+              {hosted?.backup && me.owner && <MenuItem text="備份" onClick={() => setModal('backup')} />}
+              {!hosted && <><MenuGroup text="帳號" /><MenuItem text="登出" onClick={signOut} /></>}
+            </SideMenu>
           </div>
         </nav>
         <main>
@@ -407,6 +422,11 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           )}
           </Boundary>
         </main>
+        {!!databases?.length && <nav className="bottombar" aria-label="主要的地方">
+          {homely && <button aria-current={homing && !listOpen ? 'page' : undefined} onClick={startHome}><BarIcon kind="home" />首頁</button>}
+          {nearby.map((t) => <button key={t.name} aria-current={t === table && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !overall && !listOpen ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }}><BarIcon kind="table" /><span className="ellipsis">{t.name}</span></button>)}
+          <button aria-current={listOpen ? 'page' : undefined} onClick={() => { setListOpen(!listOpen); /* 每次都從最上面開始，說明寫的位置才對得上。 */ requestAnimationFrame(() => document.querySelector('.side-scroll')?.scrollTo(0, 0)) }}><BarIcon kind="list" />所有表格</button>
+        </nav>}
         <AutomatedNote key={`a${id}`} db={id ?? ''} />
         {help && current && <Help database={database!} table={helped} view={table && !homing && !away ? view?.kind : undefined} canCreate={current.canCreateTables} admin={me.admin} small={small} onExpand={() => setSmall(false)} onPoint={point} onOpen={openFromHelp} onClose={() => setHelp(false)} />}
         {modal === 'add' && <AddDatabaseDialog onClose={close} onAdded={async (d) => { await reloadDatabases(); go(d.id) }} />}

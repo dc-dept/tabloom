@@ -1,11 +1,13 @@
 import { Fragment, useEffect, useState } from 'react'
 import type { SavedQuestion, Table } from '../../shared/types.ts'
-import { useApi } from './api.ts'
 import { toApprove, useWaiting } from './Gate.tsx'
 import { toFix, useReports } from './Reports.tsx'
 import { useFewer, type Duty } from './Reminders.tsx'
 import { Shelf } from './Shelf.tsx'
+import { Today, todayText, useToday } from './Today.tsx'
+import { clock, useApi } from './api.ts'
 
+const day = new Intl.DateTimeFormat('zh-TW', { month: 'long', day: 'numeric', weekday: 'long' })
 /** 常用的表列幾張；其他的在左邊的清單。 */
 const TABLES = 6
 
@@ -19,21 +21,27 @@ export function Home({ db, tables, opened, viewOf, duties, week, asking, onTable
   const wrong = toFix(useReports()).length, waiting = useWaiting(), approving = toApprove(waiting.list), back = waiting.list.filter((p) => p.mine && p.state === 'refused' && !waiting.seen.includes(p.id)).length
   // 有人在等的排最前面。
   const waits = approving.length > 0 || asking > 0 || back > 0
-  const { shown: todo, tools } = useFewer(duties.filter((d) => d.count > 0))
+  const today = useToday(tables, duties), items = today.items ?? []
+  // 有日期的已經一件一件列出來，這裡只留沒有日期的；全部的在最後，按了就到那張表。
+  const { shown: todo, tools } = useFewer(duties.filter((d) => d.count > 0 && !(d.view && today.shown.has(d.view))))
+  const lists = duties.filter((d) => d.count > 0 && d.view && today.shown.has(d.view))
   const shown = [...opened, ...tables.filter((t) => !opened.includes(t))].slice(0, opened.length ? TABLES : TABLES * 2)
+  const others = approving.length + asking + back + todo.length + (wrong ? 1 : 0), dates = todayText(items)
+  const headline = dates.length ? dates : others ? [`有 ${others.toLocaleString()} 件事等你`] : [duties.length ? '今天沒有到期的事' : '要從哪一張表開始？']
   return (
     <section className="find home" aria-label="首頁">
-      <header className="table-head">
-        <h1>首頁</h1>
-        <form role="search" onSubmit={(e) => { e.preventDefault(); if (text.trim()) onFind(text.trim()) }}>
-          <input type="search" maxLength={200} aria-label="在每一張表裡找" placeholder="人名、編號或電話" value={text} onChange={(e) => setText(e.target.value)} />
-          <button className="primary" disabled={!text.trim()}>找</button>
-        </form>
-      </header>
       <div className="find-body">
-        {(duties.length > 0 || wrong > 0 || week || waits) && (
-          <section aria-label="要你做的"><h2>要你做的</h2>
-            {todo.length > 0 || wrong > 0 || week || waits ? (
+        <header>
+          <p className="hint">{day.format(new Date(`${clock().today}T00:00:00`)).replace('日', '日，')}</p>
+          <h1>{headline.map((t, i) => <span key={t}>{t}{i < headline.length - 1 && '，'}</span>)}</h1>
+          <form role="search" onSubmit={(e) => { e.preventDefault(); if (text.trim()) onFind(text.trim()) }}>
+            <input type="search" className="search" maxLength={200} aria-label="在每一張表裡找" placeholder="找人名、編號或電話" value={text} onChange={(e) => setText(e.target.value)} />
+            {text.trim() && <button className="primary">找</button>}
+          </form>
+        </header>
+        {(items.length > 0 || todo.length > 0 || lists.length > 0 || wrong > 0 || week || waits) && (
+          <section aria-label="要你做的">
+            {(todo.length > 0 || wrong > 0 || week || waits) && (
               <ul className="shelf home-duties">
                 {approving.length > 0 && <li><button onClick={onTodo}><strong>有 {approving.length.toLocaleString()} 件修改等你同意</strong><span className="hint">{[...new Set(approving.map((p) => `「${p.table}」`))].slice(0, 3).join('')}，同意後表上才會改</span></button></li>}
                 {asking > 0 && <li><button onClick={onPeople}><strong>有 {asking.toLocaleString()} 個人申請使用</strong><span className="hint">你同意之後，他們才打得開</span></button></li>}
@@ -42,13 +50,15 @@ export function Home({ db, tables, opened, viewOf, duties, week, asking, onTable
                 {wrong > 0 && <li><button onClick={onTodo}><strong>同事說有資料要改</strong><span className="hint">有 {wrong} 筆</span></button></li>}
                 {week && <li><button onClick={onTodo}><strong>上週整理好了</strong><span className="hint">{week}</span></button></li>}
               </ul>
-            ) : <p className="hint">都做完了。提醒的內容到期時會出現在這裡。</p>}
+            )}
+            <Today db={db} items={items} />
+            {lists.length > 0 && <p className="home-lists">{lists.map((d) => <button key={d.key} title={d.title} onClick={d.open}>{d.text} <b>{d.count.toLocaleString()}</b></button>)}</p>}
           </section>
         )}
-        <section aria-label={opened.length ? '常用的表' : '表格'}><h2>{opened.length ? '常用的表' : '表格'}{opened.length > 0 && <span className="hint">剛看過的在前面，打開會停在上次的畫面</span>}</h2>
+        <section aria-label={opened.length ? '常用的表' : '表格'}><h2>{opened.length ? '常用的表' : '表格'}</h2>
           <div className="home-tables">{shown.map((t) => {
             const view = t.views.find((v) => v.id === viewOf(t))
-            return <button key={t.name} onClick={() => onTable(t)}><strong className="ellipsis">{t.name}</strong><span className="hint ellipsis">{view?.name ?? t.note ?? '全部資料'}</span></button>
+            return <button key={t.name} onClick={() => onTable(t)}><strong className="ellipsis">{t.name}</strong>{(view?.name ?? t.note) && <span className="hint ellipsis">{view?.name ?? t.note}</span>}</button>
           })}</div>
         </section>
         <Questions tables={tables} onAsk={onAsk} />

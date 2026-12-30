@@ -22,7 +22,7 @@ const PATHS: Record<string, (p: Person) => Promise<string>> = {
     return '被停用了，由負責人決定'
   },
   async 看整個平台(p) {
-    await p.click('平台總覽')
+    await p.click(p.page.getByRole('button', { name: /你的帳號與設定/ })); await p.click('平台總覽')
     await p.page.getByText('負責人 chen@example.com 的帳號已經停用').waitFor()
     await p.page.getByText('這裡沒有實際還原過備份的紀錄。').waitFor()
     const row = p.page.locator('.registry > li').filter({ hasText: '教育訓練報名' }).first()

@@ -21,7 +21,7 @@ const makeTable = async (cars: string[] = ['小貨車', '休旅車', '轎車']) 
 const upload = async (n: number): Promise<string> => (await world.call('POST', '/images', { data: photo(n).toString('base64') })).value
 const saved = async (): Promise<(string | null)[]> => (await world.call('POST', '/tables/車子規格/query', { match: 'all', filters: [], sorts: [], search: '', limit: 500, offset: 0 })).rows.map((r: { values: Record<string, string | null> }) => r.values.照片)
 const go = async (page: Page) => {
-  const menu = page.getByRole('button', { name: '☰ 所有表格' })
+  const menu = page.getByRole('button', { name: '所有表格', exact: true })
   if (await menu.isVisible() && !await page.locator('.sidebar[data-open=true]').count()) await menu.click()
   await page.locator('.sidebar').getByText('車子規格', { exact: true }).click()
   await page.getByRole('heading', { name: '車子規格' }).waitFor()
@@ -213,7 +213,7 @@ test('從 Excel 匯入車子規格表，照片跟著進來；同一份再匯入�
   const page = await world.open(browser)
   page.setDefaultTimeout(15_000)
   const pick = async (n: number) => {
-    await page.getByRole('button', { name: '＋ 匯入 Excel 或 CSV' }).click()
+    await page.getByRole('button', { name: '＋ 新增表格' }).click(); await page.getByRole('button', { name: '匯入 Excel 或 CSV' }).click()
     await page.locator('dialog input[type=file]').setInputFiles({ name: '車子規格.xlsx', mimeType: 'application/octet-stream', buffer: book(n) })
   }
   await pick(4)

@@ -123,8 +123,8 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, me: e
     await page.goto(origin)
     await page.locator(as === 'guest' ? '.empty' : '.home, .grid, .cards, .welcome').first().waitFor()
     if (!home && await page.locator('.home').count()) {
-      if (phone) await page.getByRole('button', { name: '☰ 所有表格' }).click()
-      else { await page.locator('.sidebar > ul > li button').first().click(); await page.locator('.grid').waitFor() }
+      if (phone) await page.getByRole('button', { name: '所有表格', exact: true }).click()
+      else { await page.locator('.side-tables button').first().click(); await page.locator('.grid').waitFor() }
     }
     return page
   }
@@ -133,4 +133,11 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, me: e
     for (const c of contexts) await c.close().catch(() => {})
     await dropMembers(); await app.close(); await pool.end(); await mail.close()
   } }
+}
+
+/** 換到存好的畫面；手機上要先打開選單才看得到有哪些。 */
+export async function view(page: Page, name: string) {
+  const pick = page.getByRole('button', { name: /^換個畫面/ })
+  if (await pick.isVisible()) await pick.click()
+  await page.locator('.tabs').getByText(name, { exact: true }).first().click()
 }

@@ -121,8 +121,8 @@ export function PasteView({ db, manager, contents, from, example = false, check 
                     <div className="paste-scroll">
                       <div className="notice warn" role="status">
                         <strong>這份資料需要一張新表，但你不能建立新表。</strong>
-                        {manager ? `請把這份內容傳給管理者（${manager}），請對方按「＋ 貼上資料」建立新表。建好後你就看得到。常常需要的話，也可以請對方把你的權限改成「可以改，也能建立新表」。` : '你的資料庫帳號沒有建立表格的權限，請資料庫管理者開放。'}
-                        <p><button onClick={() => { if (copyToClipboard(`想請你幫忙：請在 tabloom 按「＋ 貼上資料」，貼上下面的內容，建立一張新表。\n\n${text}`)) setCopied(true) }}>{copied ? '已複製，貼給管理者就好' : '複製要傳給管理者的內容'}</button></p>
+                        {manager ? `請把這份內容傳給管理者（${manager}），請對方按「＋ 新增表格」，選「貼上資料」建立新表。建好後你就看得到。常常需要的話，也可以請對方把你的權限改成「可以改，也能建立新表」。` : '你的資料庫帳號沒有建立表格的權限，請資料庫管理者開放。'}
+                        <p><button onClick={() => { if (copyToClipboard(`想請你幫忙：請在 tabloom 按「＋ 新增表格」，選「貼上資料」，貼上下面的內容，建立一張新表。\n\n${text}`)) setCopied(true) }}>{copied ? '已複製，貼給管理者就好' : '複製要傳給管理者的內容'}</button></p>
                       </div>
                     </div>
                     <Foot onClose={onClose} message={data.tables.some((t) => writable(contents.tables.find((x) => x.name === t.table)!)) ? '其實有合適的表時，也可以按上面的「放進別的表」。' : ''} />

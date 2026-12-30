@@ -471,7 +471,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
   const sum = (of: (f: Field) => number) => fields.reduce((n, f) => n + of(f), 0)
   const loose = sum(naturalOf), tight = sum(tightOf)
   // 「＋ 新增欄位」固定在右邊，會蓋住最後一欄；真的放不下時縮成一個「＋」。
-  const slim = room > 0 && loose + 194 > room && tight + 194 > room && tight + 148 <= room, addWidth = slim ? 40 : 86, space = room - 108 - addWidth
+  const slim = room > 0 && loose + 194 > room, addWidth = slim ? 40 : 86, space = room - 108 - addWidth
   const squeeze = room && loose > space && tight <= space ? (loose - space) / (loose - tight) : 0
   const widthOf = (f: Field) => { const n = naturalOf(f); return resizing || !squeeze ? n : Math.floor(n - (n - tightOf(f)) * squeeze) }
   const [moving, setMoving] = useState<{ from: number; to: number } | null>(null)
@@ -600,7 +600,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
         const editable = !f.readonly && (row ? canEdit : canAppend)
         const peer = row?.id && <PeerCell row={row.id} field={f.name} below={r === 0} end={c === fields.length - 1} />
         return (
-          <td key={f.name} data-cell={`${r}-${c}`} {...tint(row && painted && cellPaint(f, row, painted).base)} data-kind={f.kind} role="gridcell" aria-selected={inRange(r, c)}
+          <td key={f.name} data-cell={`${r}-${c}`} data-name={f.name === table.labelField || undefined} {...tint(row && painted && cellPaint(f, row, painted).base)} data-kind={f.kind} role="gridcell" aria-selected={inRange(r, c)}
             className={`${selected ? 'selected' : ''} ${inRange(r, c) && !selected ? 'in-range' : ''} ${editing ? 'editing' : ''} ${f.readonly ? 'readonly' : ''} ${frozen(c)}`}
             style={place(c)}
             onPointerDown={(e) => {
@@ -701,7 +701,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
               )}
             </th>
             {fields.map((f, c) => (
-              <th key={f.name} data-field={f.name} onPointerDown={(e) => startMove(e, c)} style={place(c)}
+              <th key={f.name} data-field={f.name} data-kind={f.kind} onPointerDown={(e) => startMove(e, c)} style={place(c)}
                 className={`${frozen(c)} ${moving ? (moving.from === c ? 'moving' : moving.to === c ? 'drop-before' : moving.to === c + 1 && c === fields.length - 1 ? 'drop-after' : '') : ''}`}>
                 <button aria-haspopup="menu" onMouseDown={(e) => e.preventDefault()} title={`${f.note ? `${f.note}\n` : ''}${fieldText(f)}。點一下可以排序${table.can.alter ? '、改名稱或類型' : ''}，拖曳可以移動`}
                   onContextMenu={(e) => { e.preventDefault(); e.currentTarget.click() }}
