@@ -110,7 +110,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .table-head { padding: 20px var(--edge) 0; }
 .title { display: flex; align-items: center; gap: 4px; }
 .tabs { display: flex; align-items: center; min-width: 0; }
-.views[data-slides] > button { order: 2; } .views[data-slides] > button:first-child { order: 0; } .views[data-slides] > [aria-current] { order: 1; } .views[data-tight] > button:first-child:not([aria-current]) { order: 2; }
+.views[data-front] > button { order: 2; } .views[data-front] > button:first-child { order: 0; } .views[data-front] > [aria-current] { order: 1; } .views[data-tight] > button:first-child:not([aria-current]) { order: 2; }
 .views { display: flex; flex: 0 1 auto; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .more-tabs { flex: none; } .more-tabs > button { background: none; color: var(--muted); padding-inline: 10px; } .more-tabs .popover { left: auto; right: 0; }
 .tabs > .anchor > .link { padding: var(--pad) 10px; }
@@ -2167,7 +2167,6 @@ th:has(+ .add) > .resizer { right: 0; }
 @media (min-width: 761px) { .grid:has(th.add:not([data-loose]) button) tbody tr > td.add::before { content: ''; position: absolute; inset: 0 100% 0 auto; width: 9px; background: linear-gradient(to right, transparent, var(--bg)); pointer-events: none; } }
 @media (min-width: 761px) {
   /* 報告上面那排：常用的兩個有底色，其他的收斂一點。 */
-  .overview > .chart-tools > [data-guide=paper], .overview > .chart-tools > [data-guide=paper] ~ button { background: none; color: var(--muted); } .overview > .chart-tools > :is([data-guide=paper], [data-guide=paper] ~ button):hover { color: var(--text); }
   .overview:not([data-printing]) .tiles-numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
 }
 /* 螢幕很寬時，報告的圖和清單並排，不必把一張圖拉到兩公尺長。 */
@@ -2211,12 +2210,10 @@ th:has(+ .add) > .resizer { right: 0; }
   /* 畫面名稱太長時收短，不疊到「更多」。 */
   .title > .tabs > .more-tabs, .title > .tabs .views { max-width: 100%; } .title > .tabs .more-tabs > button > .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
-/* 報告的工具：左邊是改內容，右邊一律是純文字；期間沒有改過的也是。 */
-.overview > .chart-tools select:has(option[value=""]:checked) { background-color: transparent; border-color: transparent; }
+/* 這個畫面自己的設定一律灰底；每張表都有的工具（篩選、提醒、下載）才是純文字。 */
+.overview > .chart-tools button:not(.primary, .link) { background: var(--quiet); color: var(--text); } .overview > .chart-tools button:not(.primary, .link):hover { background: var(--quieter); }
 /* 首頁：一整張清單的入口和上面一件一件的事排成一樣的一列。 */
 .home .home-lists { display: grid; gap: 0; margin-top: 0; } .home .home-lists button { display: flex; align-items: center; min-height: 56px; padding: 0; border-bottom: 1px solid var(--line); border-radius: 0; font-weight: 600; } .home .home-lists button::after { content: '›'; margin-left: 10px; } .home .home-lists b { margin-left: auto; }
 @media (max-width: 699px) {
   .tile-number > button { padding-right: 14px; } .tile-number .hint { padding-right: 18px; font-size: 13px; }
-  /* 表單上面兩個給管理者的，不要比要填的還大。 */
-  main:has(.form-page) .table-head > .toolbar { justify-content: flex-end; gap: 4px 20px; } main:has(.form-page) .table-head > .toolbar .tool { min-height: 34px; padding: 0; background: none; color: var(--accent); }
 }
