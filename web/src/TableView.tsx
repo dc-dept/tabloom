@@ -1355,7 +1355,6 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
           <p className="banner" role="status">輪到你確認「{table.name}」了。看過一遍，內容都對就按一下；有錯的直接改。
             <button className="primary" onClick={() => { api.confirmCheck(table.name).then(reload).then(() => say('謝謝，大家會看到你今天確認過了', false), fail) }}>內容都對</button></p>
         )}
-        {table.sampled && table.can.delete && <SamplesBar table={table} tables={tables} db={db} version={version} onChanged={async (text, undo) => { await reload(); refresh(); say(text, async () => { await undo(); refresh() }, { text: '貼上我的清單', run: async () => onPasteData() }) }} reload={reload} onError={fail} onFound={setSampling} />}
         {source && !view && <p className="tip">這裡是「{source.name}」的每一格，在那裡一列一列填比較快，這裡會自動更新。<a href={tableHref(db, source.name)}>打開「{source.name}」</a></p>}
         {gone.length > 0 && !tool && (
           <p className="banner" role="status">{goneText(gone)}，所以這裡少了資料。可能是改了名稱，也可能是刪掉了。{!isForm && <button className="link" onClick={() => setTool('filter')}>改條件</button>}</p>
@@ -1368,6 +1367,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
             {!manager && shared && <button className="link" onClick={() => setModal({ type: 'teams' })}>{typeof view.teams === 'number' ? '修改或停止' : '自動送到 Teams'}</button>}</p>
         )}
       </Notices>
+      {table.sampled && table.can.delete && <SamplesBar table={table} tables={tables} db={db} view={view ?? null} version={version} onChanged={async (text, undo, to) => { if (to) { arrive(db, to, async () => { await undo(); await reload(); go(db, to, view?.id) }, text); await reload(); return go(db, to, view?.id) } await reload(); refresh(); say(text, async () => { await undo(); refresh() }, { text: '貼上我的清單', run: async () => onPasteData() }) }} reload={reload} onError={fail} onFound={setSampling} />}
       {!question && !sampling && !(counts && counts.key === `${queryKey} ${version}`) && (!view || (lasting && view.kind === 'grid')) && !gainsHidden && !(table.check?.mine && isStale(table)) && !fixing && (lasting || (!dirty && !tool)) && total > 0 && gains.length > 0 && (
         <section className="gains" aria-label="這張表還能幫你">
           <strong>{phone ? '還可以' : '這張表還能幫你'}</strong>
@@ -1565,7 +1565,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       </footer>}
       {notice && (
         <p className="toast" role="status">{notice.text}{typeof notice.undo === 'function'
-          ? <button className="link" onClick={() => { const back = notice.undo as () => Promise<unknown>; setNotice(null); back().then(reload).catch((e: Error) => setError(e.message)) }}>復原</button>
+          ? <button className="link" onClick={() => { const back = notice.undo as () => Promise<unknown>; setNotice(null); back().then(reload).then(refresh).catch((e: Error) => setError(e.message)) }}>復原</button>
           : notice.undo && undo && <button className="link" onClick={() => step(undo)}>復原</button>}
           {notice.review && <button className="link" onClick={() => { setNotice(null); setModal({ type: 'recent' }) }}>只改回其中幾筆</button>}
           {notice.redo && redo && <button className="link" onClick={() => step(redo)}>不要復原</button>}

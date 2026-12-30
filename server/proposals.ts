@@ -46,7 +46,7 @@ export class Proposals {
   #open = (payload: Buffer, database: string) => JSON.parse(this.#secrets.decrypt(payload, database)) as Payload
 
   /** 送出。同一個人對同一筆還在等的合在一起；改回現在的內容就不必再等。回傳還在等的件數。 */
-  async add(target: Db, cat: Catalog, held: Held[], { database, user }: Owner, /** 收下新送出的編號。 */ fresh: string[] = []): Promise<number> {
+  async add(target: Db, cat: Catalog, held: Held[], { database, user }: { database: string; /** null 是已經離開的同事，只有範本用。 */ user: string | null }, /** 收下新送出的編號。 */ fresh: string[] = []): Promise<number> {
     let count = 0
     const tx = await this.#db.connect()
     try {

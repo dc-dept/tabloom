@@ -1334,7 +1334,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('沒有清單？挑一個範本')
     await p.click('設備借用與校驗'); await shot('template')
     await p.click('用這個範本')
-    await p.page.getByText('隨便改沒關係').waitFor(); await shot('samples')
+    await p.page.getByRole('heading', { name: '範本-設備借用' }).waitFor(); await p.page.getByRole('group', { name: '試試看' }).waitFor(); await shot('samples')
     await p.click('換成自己的'); await p.click('清掉範例')
     await p.page.getByText(/清掉了 \d+ 筆範例/).waitFor()
     await p.click(p.page.locator('.sidebar').getByText('設備清單', { exact: true }))
@@ -3851,7 +3851,7 @@ test('甘特圖：里程碑、大項底下分小項、和原定計畫比；拖�
     const from = await mid(bar('準備')), day = (await bar('準備').boundingBox())!.width / 8
     await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move(from.x + day, from.y); await page.mouse.move(from.x + day * 2 + 2, from.y); await page.mouse.up()
     await expect.poll(rows).toEqual({ 準備: ' ', 找廠商: '12-23 12-26', 簽約: '12-27 12-30', 搬家具: '12-29 01-02', 驗收: '01-06 01-06' })
-    await page.getByText(/2 件晚了（大項不另外算），最多的是「找廠商、簽約」晚 2 天；全部做完的日子不變/).waitFor()
+    await expect.poll(() => page.getByRole('status', { name: '和原定計畫比' }).innerText()).toMatch(/2 件晚了[^]*晚最多：「找廠商、簽約」2 天[^]*全部做完的日子不變/)
     await shot('late')
     // 打天數時，寫清楚底下哪幾件會一起動。
     await page.getByRole('button', { name: '挑幾件延後或提前' }).click()
@@ -3865,7 +3865,7 @@ test('甘特圖：里程碑、大項底下分小項、和原定計畫比；拖�
     const card = page.getByRole('form', { name: '新增一件事' })
     await card.getByLabel('項目').fill('通知住戶'); await card.getByRole('button', { name: '新增' }).click()
     await page.locator('.time-row[aria-label="準備"]').getByText('1/3').waitFor()
-    await page.getByText(/1 件是後來加的/).waitFor()
+    await page.getByText(/1 件後來加的/).waitFor()
     await page.getByRole('button', { name: '收起「準備」' }).click()
     await expect.poll(() => bar('簽約').count()).toBe(0)
     await shot('folded')
