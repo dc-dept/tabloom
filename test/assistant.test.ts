@@ -396,7 +396,7 @@ test('建立新表：本人要能建，連結只能連到選好的表格，新�
   const same = async (name: string) => (await tool(token, 'create_table', { name, fields })).content[0].text
   expect(await same('薪資')).toBe(await same('訂單'))
   const made = await tool(token, 'create_table', { name: '活動', fields })
-  expect(made.structuredContent).toMatchObject({ table: '活動', message: expect.stringContaining('同事也會看到') })
+  expect(made.structuredContent).toMatchObject({ table: '活動', message: expect.stringContaining('先是草稿') })
   // 新表馬上可以用，由本人負責，紀錄也留著。
   expect((await tool(token, 'add_rows', { table: '活動', rows: [row({ 名稱: '尾牙', 等級: '高', 客戶: '山海' })] })).structuredContent.state).toBe('done')
   const tables = (await ok<{ tables: Table[] }>('GET', at('tables'), undefined, 'maker')).tables

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { bareName, mainTable, SAMPLE_PREFIX, TEMPLATE_GROUPS, TEMPLATES, TRIES, TRY_KINDS, type Samples, type Template, type Pic, type TryAt } from '../../shared/templates.ts'
-import type { Change, Member, Table, View, ViewKind } from '../../shared/types.ts'
+import type { Change, Table, View, ViewKind } from '../../shared/types.ts'
 import { useApi } from './api.ts'
-import { Audience } from './Audience.tsx'
+import { Audience, FIRST, stageBody, type NewStage } from './Audience.tsx'
 import { useAction } from './dialogs.tsx'
 import { forgetChange, forgetFor, recordFor } from './history.ts'
 import { go } from './place.ts'
@@ -38,19 +38,19 @@ type By = '用途' | '功能'
 export function TemplatesDialog({ db, manager, tables, start, onClose, onUse, onOpen }: {
   db: string; manager: string | null; tables: Table[]; /** 先選好哪一種功能；空的是還沒選，但要照功能找。 */ start?: string; onClose: () => void
   /** at 是要試的功能在哪張表、哪個畫面，寫的是範本裡的名稱。 */
-  onUse: (template: string, hiddenFrom: string[], at?: { table: string; view?: string }) => Promise<void>
+  onUse: (template: string, stage: ReturnType<typeof stageBody>, at?: { table: string; view?: string }) => Promise<void>
   onOpen: (table: string, view?: string) => void
 }) {
   const [by, setBy] = useState<By>(start !== undefined ? '功能' : '用途')
   const [text, setText] = useState('')
   const [picked, setPicked] = useState<Template | TryAt | null>(() => TRIES.find((t) => t.what === start) ?? null)
-  const [hidden, setHidden] = useState<Member[]>([])
+  const [stage, setStage] = useState<NewStage>(FIRST)
   const found = useMemo((): (Template | TryAt)[] => (by === '用途' ? TEMPLATES.filter((t) => matches(t, text)) : SORTED.filter((t) => tryMatches(t, text))), [by, text])
   // 手機放不下兩欄，選了就只看那一個；畫面夠寬時先打開第一個，不會空著一半。
   const roomy = matchMedia('(min-width: 700px)').matches
   const shown = picked && found.includes(picked) ? picked : roomy || (text && found.length === 1) ? found[0] ?? null : null
   const trying = shown && 'what' in shown ? shown : null, template = trying ? trying.template : shown as Template | null
-  const { error, busy, run } = useAction(() => { if (trying) startTry(trying.what); return onUse(template!.id, hidden.map((m) => m.userId), trying ? { table: trying.table.name, view: trying.view } : undefined) }, onClose)
+  const { error, busy, run } = useAction(() => { if (trying) startTry(trying.what); return onUse(template!.id, stageBody(stage), trying ? { table: trying.table.name, view: trying.view } : undefined) }, onClose)
   const made = template && madeOf(tables, (trying?.table ?? mainTable(template)).name)
   const open = () => { if (trying) startTry(trying.what); onClose(); onOpen(made!.name, trying?.view && made!.views.find((v) => v.name === trying.view)?.id) }
   const groups = by === '用途' ? TEMPLATE_GROUPS : TRY_KINDS
@@ -90,7 +90,7 @@ export function TemplatesDialog({ db, manager, tables, start, onClose, onUse, on
             <p className="template-tables" aria-label={`會建立 ${template.tables.length} 張表`}>{template.tables.map((t) => <span key={t.name}>{SAMPLE_PREFIX}{t.name}</span>)}</p>
             {!trying && template.limits && <p className="notice warn">{template.limits}</p>}
             {made ? <p className="hint">已經建立過。<button type="button" className="link" disabled={busy} onClick={run}>再建一組</button></p>
-              : <Audience db={db} manager={manager} hidden={hidden} onChange={setHidden} />}
+              : <Audience db={db} manager={manager} stage={stage} onChange={setStage} />}
           </div>
         )}
       </div>

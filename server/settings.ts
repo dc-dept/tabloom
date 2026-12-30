@@ -614,5 +614,16 @@ export async function ensureSettings(db: Db) {
     delete from tabloom.signs where ends < now();
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
+    -- 還是草稿的表；沒有在這裡的就是正式，所以以前的表都算正式。看得到的是資料庫的負責人、建立與負責這張表的人，以及 guests
+    -- （使用者的編號，或 group: 加上分享的編號）。keys 是改回草稿時先停掉的金鑰，變成正式時接回來。
+    create table if not exists tabloom.drafts (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null,
+      user_id bigint references tabloom.users on delete set null,
+      at timestamptz not null default now(),
+      guests text[] not null default '{}',
+      keys bigint[] not null default '{}',
+      primary key (database_id, table_name)
+    );
   `)
 }

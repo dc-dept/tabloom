@@ -519,6 +519,8 @@ export interface Table {
   ask?: Ask
   /** 這張表有些修改要負責人同意才會生效。 */
   gate?: Gate
+  /** 還是草稿：只有負責人與受邀的人看得到。沒有就是正式。of 是跟著哪一張表。 */
+  draft?: { by: string | null; at: string; of?: string }
   /** 從範本建立的，可能還有範例。 */
   sampled?: true
   /** 目前的資料庫角色在這張表能做的事。 */
@@ -602,6 +604,26 @@ export interface PeopleGroups { groups: PeopleGroup[]; company: { value: string;
 export interface AccessRequest { id: string; email: string; access: 'view' | 'edit'; note: string; at: string; has: Access | null }
 /** 自己申請到哪裡了。member 表示已經可以用。 */
 export interface MyRequest { state: 'none' | 'waiting' | 'refused' | 'member'; reply: string }
+/** 一張表是草稿還是正式，以及切換之後會怎樣。名單只給管理資料庫的人；其他負責人只看得到有哪些同事可以邀請。 */
+export interface TableStage {
+  draft: { by: string | null; at: string; guests: string[] } | null
+  /** 一直看得到的：資料庫的負責人。 */
+  owner: string
+  /** 可以邀請的同事與群組；sees 是現在看得到，will 是變成正式之後（草稿）或之前（正式）看不看得到，不知道的不寫。 */
+  people: { user: string; name: string; group: boolean; sees: boolean; will?: 'all' | 'part' | 'none' }[]
+  /** 用自己的資料庫帳號的人：資料庫另外開放的，tabloom 擋不住。 */
+  outside: string[]
+  /** 給其他程式的帳號與金鑰；草稿時都停用，變成正式時恢復。 */
+  apps: string[]
+  /** 和這張表相連、也還是草稿的。 */
+  linked: string[]
+  /** 改回草稿會停下來的：開放填寫的表單、送到 Teams 或寄出的。 */
+  stops: string[]
+  /** 正式的表連到它，改回草稿後其他人在那裡看不到這幾欄。 */
+  from: string[]
+  /** 最近 30 天有幾位別的同事改過。 */
+  busy: number
+}
 /** 給其他程式或 AI 助理直接連線的 PostgreSQL 帳號。 */
 export interface AppAccount { id: string; name: string; username: string; access: Exclude<Access, 'create'> }
 /** 密碼只在建立或更換時出現一次，tabloom 不保存。 */

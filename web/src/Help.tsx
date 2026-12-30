@@ -115,7 +115,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
       title: '把手上的清單放進來', open: canCreate ? { action: 'example', label: '用範例試一次' } : { action: 'paste', label: '打開「貼上資料」' },
       steps: ['在 Excel 或網頁選取整份清單，連同第一列的欄位名稱一起複製。', `${side}「${canCreate ? '＋ 新增表格' : '＋ 加資料'}」，選「貼上資料」貼上。`,
         `tabloom 會建議放進哪張表，並標出哪些是新的、哪些會修改。${canCreate ? '沒有合適的表就建立新表。' : ''}按下寫入之前都不會改到資料。`,
-        canCreate && database.owner && '建立新表時會列出誰看得到，不想給誰看就先取消勾選。'].filter(Boolean),
+        canCreate && '新表先當「草稿」，只有你看得到；內容對了再變成「正式」給大家用。'].filter(Boolean),
     },
     canCreate && {
       title: '還沒有清單：從範本開始', open: { action: 'templates', label: '挑一個範本' },
@@ -131,6 +131,10 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
     canCreate && {
       title: '從頭建立一張表', open: { action: 'newTable', label: '新增表格' },
       steps: [`${side}「＋ 新增表格」，選「從空白開始」，寫下每一筆要記錄哪些內容，例如品名、借用人、借出日期。`, '已經有 Excel 檔的話，改選「匯入 Excel 或 CSV」比較快。'],
+    },
+    (canCreate || !!table?.can.alter) && {
+      title: '草稿、正式和測試區差在哪', also: '發布 上線 還沒好 先不要給大家看', ...(!!table?.can.alter && { point: guide('stage') }),
+      steps: ['「草稿」是還在準備的表，只有你和你邀請的人看得到，其他人連搜尋、AI 與別的程式也讀不到。新建的表先是草稿。', '「正式」是大家照各自權限在用的表。內容對了，按表格名稱旁的「草稿」，再按「變成正式」。資料原封不動，不用重打。', '要大改時，按表格名稱旁的「正式」可以改回草稿，會先列出誰會看不到、哪些東西會停下來。', '「測試區」是另一個網站，給大家試 tabloom 的功能，內容每天重來。真的要用的資料不要放在那裡。'],
     },
     !!table?.can.alter && {
       title: '多記一項內容', point: guide('add-field'),

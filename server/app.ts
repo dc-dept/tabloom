@@ -9,7 +9,7 @@ import type pg from 'pg'
 import { MAX_FILE } from '../shared/files.ts'
 import { MAX_READ } from '../shared/pictures.ts'
 import { CONVERTIBLE, isBorrowed, type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
-import type { Here, PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week, DeliveryPlan, CommentTo, SavedQuestion, AutomationConfig } from '../shared/types.ts'
+import type { Here, PastQuery, PastTable, Access, TableStage, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week, DeliveryPlan, CommentTo, SavedQuestion, AutomationConfig } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect, MAX_LINKS_BACK, MAX_LINKS_IN_ROW, hintFor, namesIn, reconnectField } from './connect.ts'
 import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
@@ -40,9 +40,10 @@ import { assignNumbers } from './serial.ts'
 import { Fresh } from './fresh.ts'
 import { Presence } from './presence.ts'
 import { mergeChange, type MergeRequest } from './merge.ts'
+import { checkStage, linkedDrafts, outsiders, settle } from './drafts.ts'
 import { applyLimit, keepColumns, previewLimit, touchesUnseen, type Managed } from './limits.ts'
 import { readMasks } from './masks.ts'
-import { keepUnseen, keepUnseenLayout, Meta, seenOnly } from './meta.ts'
+import { GROUP, keepUnseen, keepUnseenLayout, Meta, seenOnly } from './meta.ts'
 import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type OidcOptions } from './oidc.ts'
 import { Platform, type PlatformOptions } from './platform.ts'
 import type { Backup } from './backup.ts'
@@ -263,10 +264,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const usage = new Usage(pool)
   const registrar = new Registrar(pool, databases)
   const sender = new Sender(post, mail), channels = new Channels(pool, secret)
-  const openAs = async (db: string, user: string) => {
-    const { pool: target, schema } = await databases.connect(db, user)
+  /** shared 是要送到大家都看得到的地方，所以還是草稿的表都當作沒有。 */
+  const openAs = async (db: string, user: string, shared = false) => {
+    const { pool: target, schema } = await databases.connect(db, user), meta = metaOf(pool, db, user)
+    meta.forEveryone = shared
     const { rows: [u] } = await pool.query<{ email: string }>('select email from tabloom.users where id = $1', [user])
-    return { db: target, cat: await Catalog.load(target, schema, metaOf(pool, db, user)), email: u!.email }
+    return { db: target, cat: await Catalog.load(target, schema, meta), email: u!.email }
   }
   const teams = new Teams(pool, secret, url, openAs, sender)
   const deliveries = new Deliveries(pool, url, openAs, sender, channels, history)
@@ -826,7 +829,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return table
   }
 
-  /** 建立表格，並記下由誰負責調整；hiddenFrom 是看不到這張表的同事，只有管理者能指定。 */
+  /**
+   * 建立表格，並記下由誰負責調整；hiddenFrom 是看不到這張表的同事，只有管理者能指定。draft 是先當草稿。
+   * 從一張草稿拆出來的也是草稿，給同樣的人看，不然內容會跟著露出去。
+   */
   const create = async <T>(req: DbRequest & { body: unknown }, check: (mine: Catalog) => void, run: (tx: pg.PoolClient, cat: Catalog) => Promise<{ result: T; /** 建立了哪一張，或哪幾張。 */ name: string | string[] }>) => {
     const { db } = req.params as DatabaseParams
     const hidden: Managed[] = []
@@ -837,7 +843,13 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const { result, name } = await run(tx, cat)
       const made = [name].flat()
       if (access === 'create') for (const one of made) await cat.meta.addManager(one, await tableOid(tx, cat, one), req.me!.id)
+      const from = (req.params as Partial<TableParams>).table, source = from === undefined ? undefined : (await cat.meta.drafts()).find((d) => d.name === from)
       // 和建立表格在同一個交易裡，所以對方從頭到尾都看不到。
+      if (source || (req.body as { draft?: boolean }).draft) {
+        const now = await Catalog.load(tx, cat.schema, cat.meta), drafts = made.filter((one) => !now.cellsIn(one).length)
+        for (const one of drafts) await cat.meta.addDraft(one, req.me!.id, source && [...source.guests, ...(source.maker === null ? [] : [source.maker])])
+        await settle(tx, now, drafts)
+      }
       if (hidden.length) {
         const now = await Catalog.load(tx, cat.schema, cat.meta)
         const limit: RowLimit = { match: 'all', filters: [], hidden: true }
@@ -1098,7 +1110,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return r!.ok
   }
 
-  const newTable = (req: DbRequest & { body: { name: string; fields?: schemaOps.NewField[]; hiddenFrom?: string[] } }) =>
+  const newTable = (req: DbRequest & { body: { name: string; fields?: schemaOps.NewField[]; hiddenFrom?: string[]; draft?: boolean } }) =>
     create(req, (mine) => { for (const f of req.body.fields ?? []) if (f.linkTable !== undefined) mine.table(f.linkTable) }, async (tx, cat) => {
       const { fields } = req.body
       const created = await schemaOps.createTable(tx, cat, req.body.name, !fields?.length)
@@ -1108,8 +1120,68 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       }
       return { result: { name: created }, name: created }
     })
-  app.post<Params & { Body: { name: string; fields?: schemaOps.NewField[]; hiddenFrom?: string[] } }>('/api/databases/:db/tables',
-    { schema: { body: object({ name, fields: list(newField), hiddenFrom: list(name) }, ['name']) } }, newTable)
+  app.post<Params & { Body: { name: string; fields?: schemaOps.NewField[]; hiddenFrom?: string[]; draft?: boolean } }>('/api/databases/:db/tables',
+    { schema: { body: object({ name, fields: list(newField), hiddenFrom: list(name), draft: { type: 'boolean' } }, ['name']) } }, newTable)
+
+  // ---- 草稿與正式 ----
+
+  type StageRequest = { Params: TableParams; Body: { draft: boolean; guests?: string[]; /** 一起變成正式的。 */ also?: string[]; /** 看過會影響誰，仍然要改回草稿。 */ agreed?: boolean } }
+  /** 改回草稿會影響到的事。owner 是管理資料庫的人，只有他知道每個人看得到什麼。 */
+  const stageOf = async (db: string, target: Db, cat: Catalog, name: string, me: string): Promise<TableStage> => {
+    const table = checkStage(cat, name), owner = await databases.owner(db), whole = me === owner
+    const draft = (await cat.meta.drafts()).find((d) => d.name === name), saved = await cat.meta.savedLimits(name), roles = await cat.meta.roles()
+    const { rows: people } = await pool.query<{ user: string; email: string; username: string | null; share: string | null; own: boolean }>(
+      `select u.id::text as user, u.email, m.username, m.share_id::text as share, m.access is null and m.share_id is null as own from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = $1 and u.active and u.id <> $2 order by u.email`, [db, owner])
+    const outside = await outsiders(target, cat, name, people.filter((p) => p.own))
+    const entry = (user: string, title: string, role: string, group: boolean) => {
+      const limit = saved.find((l) => l.user === role)?.limit
+      const later = !limit ? 'all' as const : limit.hidden ? 'none' as const : 'part' as const
+      return { user, name: title, group, sees: draft ? draft.open.includes(user) && later !== 'none' : later !== 'none', ...(whole && { will: later }) }
+    }
+    const groups = roles.filter((r) => r.user.startsWith(GROUP))
+    const views = (await cat.meta.views(name)).filter((v) => v.kind !== 'base')
+    const { rows: [n] } = await pool.query<{ n: number }>(`select count(distinct user_id)::int as n from tabloom.history where database_id = $1 and table_oid = $2 and user_id <> $3 and at > now() - interval '30 days'`, [db, await tableOid(target, cat, table), me])
+    return {
+      draft: draft ? { by: draft.by, at: draft.at, guests: draft.guests } : null, owner: (await pool.query<{ email: string }>('select email from tabloom.users where id = $1', [owner])).rows[0]!.email,
+      people: [...groups.map((g) => entry(g.user, g.email, g.user, true)), ...people.filter((p) => !p.own && p.user !== me).map((p) => entry(p.user, p.email, p.share ? GROUP + p.share : p.user, false))],
+      outside, apps: await databases.appsOf(target, cat, name), linked: linkedDrafts(cat, name),
+      stops: views.flatMap((v) => (v.config.anyone ? [`開放大家填的「${v.name}」`] : v.teams !== null || v.delivery ? [`定時送出的「${v.name}」`] : [])),
+      from: [...new Set(cat.incomingLinks(name).filter((l) => l.table.name !== name && !l.table.draft).map((l) => l.table.name))], busy: n!.n,
+    }
+  }
+  const stagePath = '/api/databases/:db/tables/:table/stage'
+  /** 名單與影響要看得到整個結構才算得出來；能建立新表的同事由管理者的連線代查，只給他自己那張表的。 */
+  const stager = async (req: DbRequest) => {
+    const { db, table } = req.params as TableParams, { target, cat } = await load(req)
+    own(req, cat)
+    const manager = await databases.asManager(db, req.me!.id)
+    const all = manager && await Catalog.load(manager.pool, manager.schema, metaOf(pool, db, manager.user))
+    const stage = await stageOf(db, manager?.pool ?? target, all ?? cat, table, req.me!.id), sees = new Set(cat.tables.map((t) => t.name))
+    const mine = (names: string[]) => names.filter((n) => sees.has(n))
+    return { cat, stage: { ...stage, linked: mine(stage.linked).filter((n) => cat.table(n).can.alter), from: mine(stage.from) } }
+  }
+  app.get<{ Params: TableParams }>(stagePath, async (req): Promise<TableStage> => (await stager(req)).stage)
+  app.put<StageRequest>(stagePath, { schema: { body: object({ draft: { type: 'boolean' }, guests: list({ type: 'string', pattern: '^(group:)?\\d{1,18}$' }, 1000), also: list(name, 200), agreed: { type: 'boolean' } }, ['draft']) } }, async (req) => {
+    const { stage } = await stager(req), { draft, guests, also = [], agreed } = req.body, { db, table } = req.params
+    // 只能邀請名單上的人；已經離開的留在原本的名單裡也不算。
+    const invited = guests && [...new Set(guests)].filter((g) => stage.people.some((p) => p.user === g))
+    if (guests && invited!.length < new Set(guests).size) throw new UserError('有人已經不在這個資料庫，請重新打開再選一次。', 409)
+    const barred = stage.people.filter((p) => draft && invited?.includes(p.user) && p.will === 'none').map((p) => p.name)
+    if (barred.length) throw new UserError(`${barred.join('、')} 在「邀請同事、設定權限」裡設定成看不到「${table}」，請先開放再邀請。`, 409)
+    if (draft && !stage.draft && !agreed && (stage.apps.length || stage.stops.length || stage.people.some((p) => p.sees && !invited?.includes(p.user)))) throw new UserError(`「${table}」已經有人看得到，改回草稿後他們就看不到了。請確認後再試一次。`, 409)
+    if (!draft && also.some((n) => !stage.linked.includes(n))) throw new UserError('一起變成正式的表已經改過，請重新打開再試一次。', 409)
+    if (!draft && !stage.draft) return {}
+    return alter(req, (mine) => { for (const n of [table, ...also]) if (!mine.table(n).can.alter) throw new UserError('只有建立這張表的人與管理者可以調整它。', 403) }, async (tx, cat) => {
+      checkStage(cat, table)
+      const now = (await cat.meta.drafts()).find((d) => d.name === table)
+      if (!!now !== !!stage.draft) throw new UserError('剛才有人改過，請重新打開再試一次。', 409)
+      if (!draft) await databases.setStage(tx, cat, [table, ...also], null)
+      else if (!now) await databases.setStage(tx, cat, [table], { user: req.me!.id, guests: invited ?? [] })
+      else if (invited) { await cat.meta.setGuests(table, invited); await settle(tx, await Catalog.load(tx, cat.schema, cat.meta), [table]) }
+      await syncGates(tx, cat.meta.db, cat.meta.database, cat.schema)
+      return {}
+    }).then((r) => { fresh.touch(db); return r })
+  })
 
   // ---- 範本 ----
 
@@ -1125,8 +1197,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     }
   }
 
-  app.post<Params & { Body: { template: string; clock: Clock; hiddenFrom?: string[] } }>('/api/databases/:db/templates',
-    { schema: { body: object({ template: name, clock, hiddenFrom: list(name) }, ['template', 'clock']) } }, async (req) => {
+  app.post<Params & { Body: { template: string; clock: Clock; hiddenFrom?: string[]; draft?: boolean } }>('/api/databases/:db/templates',
+    { schema: { body: object({ template: name, clock, hiddenFrom: list(name), draft: { type: 'boolean' } }, ['template', 'clock']) } }, async (req) => {
       checkClock(req.body.clock)
       const template = findTemplate(req.body.template)
       const manager = await databases.isOwner(req.params.db, req.me!.id)
@@ -1675,10 +1747,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     }
     const id = await memberKeys.reserveTable(key)
     try {
-      const made = await newTable({ params: { db: database }, me, body: { name, fields: fields.map(({ name, kind, options, linkTable }) => ({ name, kind: kind as EditableKind,
+      const made = await newTable({ params: { db: database }, me, body: { name, draft: true, fields: fields.map(({ name, kind, options, linkTable }) => ({ name, kind: kind as EditableKind,
         ...((kind === 'select' || kind === 'multi') && { options: options ?? [] }), ...((kind === 'link' || kind === 'links') && { linkTable }) })) } })
       await memberKeys.created(key, id, String(await tableOid(target, cat, made.name)))
-      return { table: made.name, link: linkTo(database, made.name), message: `已經建立「${made.name}」。看得到這個資料庫的同事也會看到它，要刪除請本人在 tabloom 處理。` }
+      return { table: made.name, link: linkTo(database, made.name), message: `已經建立「${made.name}」，先是草稿，其他同事還看不到。要給大家用，請本人在 tabloom 按「變成正式」；要刪除也請本人處理。` }
     } catch (e) {
       await memberKeys.forget(id)
       const known = explainError(e)
@@ -2117,7 +2189,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     })
 
   app.post<Params & { Body: NewTableImport & ImportBody }>('/api/databases/:db/import',
-    { bodyLimit, schema: { body: object({ ...importBody, name, kinds: list(kind, 200), hiddenFrom: list(name) }, ['name', 'kinds', 'fields', 'rows', 'check', 'timeZone']) } },
+    { bodyLimit, schema: { body: object({ ...importBody, name, kinds: list(kind, 200), hiddenFrom: list(name), draft: { type: 'boolean' } }, ['name', 'kinds', 'fields', 'rows', 'check', 'timeZone']) } },
     (req) => dryRun(req, (done) => create(req, () => {}, async (tx, cat) => {
       await useTimeZone(tx, req.body.timeZone)
       const added: string[] = []
@@ -2441,7 +2513,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return new Asks(pool, req.params.db, target).mine(cat, req.me!.email)
   })
   app.put<{ Params: TableParams; Body: { field: string; message: string } }>('/api/databases/:db/tables/:table/ask', { schema: { body: object({ field: name, message: { type: 'string', maxLength: 500 } }, ['field', 'message']) } },
-    async (req) => { const { cat, asks, table } = await keeperOf(req); await asks.start(cat, table, req.body.field, req.body.message.trim(), req.me!.id); return {} })
+    async (req) => { const { cat, asks, table } = await keeperOf(req); if (table.draft) throw new UserError(`「${table.name}」還是草稿，大家還看不到。變成正式之後再請大家確認。`, 409); await asks.start(cat, table, req.body.field, req.body.message.trim(), req.me!.id); return {} })
   app.get<{ Params: TableParams; Querystring: { field?: string } }>('/api/databases/:db/tables/:table/ask', { schema: { querystring: object({ field: name }) } }, async (req) => {
     const { cat, asks, table } = await keeperOf(req)
     // 管理者替誰藏了這張表，他就打不開連結。
@@ -2687,6 +2759,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const { meta, cat, table, saved } = await viewMeta(req)
       if (!req.body.anyone) { await meta.setAnyone(req.params.id, null); return {} }
       const kind = table.views.find((v) => v.id === req.params.id)?.kind
+      if (table.draft) throw new UserError(`「${table.name}」還是草稿，變成正式之後才能開放給大家填。`, 409)
       if (kind !== 'form' || !saved.form) throw new UserError('只有表單可以開放給大家填。')
       const { asked, problem, drop, leaks } = await openQuestions(target, cat, table, saved)
       if (problem) return { problem: `還不能開放。${problem}`, drop }
@@ -2702,6 +2775,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const cat = await Catalog.load(manager.pool, manager.schema, metaOf(pool, db, manager.user)).catch(() => { throw new UserError('現在連不上存放資料的地方，請稍後再試。', 503) })
     const table = cat.tables.find((t) => t.name === view.table_name)
     if (!table) throw new UserError(NO_FORM, 404)
+    if (table.draft) throw new UserError('這份表單正在整理，暫時不能填。有問題請找給你連結的人。', 409)
     const all = await openQuestions(manager.pool, cat, table, view.config)
     const asked = onlyAgreed(all.asked, view.config.anyone!)
     // 同意過的題目後來有了會洩漏的規定，或少了一定要填的，就先停下來，不說是哪一題。
