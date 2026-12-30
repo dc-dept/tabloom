@@ -1,4 +1,4 @@
-import { Fragment } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import type { Arrangement, Field, Group, GroupPath, Row, RowPage, Table, Totals } from '../../shared/types.ts'
 import { ENDS, lowOf } from './names.ts'
 import { statusField } from './StatusTabs.tsx'
@@ -34,10 +34,12 @@ interface Props {
   total: number
   onOpen: (row: Row) => void
   onAddField: () => void
+  /** 列在資料後面的建議，不佔掉一打開就看得到的位置。 */
+  foot?: ReactNode
 }
 
 /** 手機上的表格：一筆一張卡片，不必左右捲動就看得到每一項內容。 */
-export function Cards({ filtered, table, fields, page, terms, groupBy, due, arrangement, sortedByGroup, checked, onCheck, onCheckAll, total, onToggleGroup, onOpen, onAddField }: Props) {
+export function Cards({ filtered, table, fields, page, terms, groupBy, due, arrangement, sortedByGroup, checked, onCheck, onCheckAll, total, onToggleGroup, onOpen, onAddField, foot }: Props) {
   const paintRow = usePaint(table), waiting = useWaitingCells(table)
   const low = table.fields.some((f) => f.rollup) ? lowOf(table.fields) : null
   const title = fields.find((f) => f.name === table.labelField) ?? fields[0]
@@ -148,6 +150,7 @@ export function Cards({ filtered, table, fields, page, terms, groupBy, due, arra
       {r < page.rows.length && <ul>{page.rows.slice(r).map(card)}</ul>}
       {sums(page.totals)}
       {table.can.alter && <button className="link" data-guide="add-field" onClick={onAddField}>＋ 新增欄位</button>}
+      {foot}
     </div>
   )
 }

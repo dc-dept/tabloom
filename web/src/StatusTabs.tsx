@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Field, Filter, Group, Table, ViewConfig } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 
@@ -22,11 +22,17 @@ export function StatusTabs({ table, field, config, search, version, onPick }: { 
     const timer = setTimeout(() => { api.query(table.name, { ...JSON.parse(key), sorts: [], folded: true, offset: 0, limit: 100 }).then((p) => { if (live) setGroups(p.groups) }, () => { if (live) setGroups([]) }) }, search ? 250 : 0)
     return () => { live = false; clearTimeout(timer) }
   }, [api, table.name, key, version])
+  // 選到的那一種捲到看得到的地方，筆數才不會被旁邊的「新增一筆」擋住。
+  const row = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = row.current, on = el?.querySelector<HTMLElement>('[aria-pressed=true]')
+    if (el && on) el.scrollTo({ left: now === null ? 0 : on.offsetLeft - el.offsetLeft - 40 })
+  }, [now, groups])
   if (groups.length < 2 && now === null) return null
   const count = (v: string) => groups.find((g) => g.path[0] === v)?.count ?? 0
   const all = groups.reduce((n, g) => n + g.count, 0)
   return (
-    <div className="pills" role="group" aria-label={`依「${field.name}」只看一種`}>
+    <div className="pills" ref={row} role="group" aria-label={`依「${field.name}」只看一種`}>
       <button aria-pressed={now === null} onClick={() => onPick(others)}>全部 <b>{all.toLocaleString()}</b></button>
       {field.options!.filter((o) => count(o) || o === now).map((o) => <button key={o} aria-pressed={o === now} onClick={() => onPick(o === now ? others : [...others, { field: field.name, op: 'is', value: o }])}>{o} <b>{count(o).toLocaleString()}</b></button>)}
     </div>

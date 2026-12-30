@@ -21,7 +21,7 @@
 - 回看某一天的樣子（`server/asof.ts`、`PastDialog.tsx`、`history.ts` 的 `since`）：從現在的內容往回走每一步（`rewind`），只讀取。為此，刪除時把整筆內容存進修改紀錄（`Entry.before`）；連到它的欄位跟著變空白或接回來時記成 `link`，不算有人改過，其他讀取紀錄的地方都不列；匯入的編號後來給別筆用時移到 `past`。每一步存的「改完的內容」和下一步的「原本的內容」接不起來，就是中間有沒記到的修改，那一格標成不確定（`unsure`）。看得到整張表的管理者才讀得到以前用過同一個編號的另一筆（負的 `table_oid`）與別人刪除的內容；只看得到一部分的人只算現在看得到的，也不告訴他少了什麼。新增會改資料的路徑時一樣要經過 `history.save`，否則回看會不對；`test/asof.test.ts` 拿每個時間點和當時真正的內容比對。直接寫進資料庫的修改要用觸發程序才補得齊，會在使用者的資料庫裡加東西，還沒有做，要先問使用者。
 - 人員欄位（`person`，PostgreSQL 裡是 Email 文字，選項取自成員）與提醒（檢視設定的 `remind`，`countReminders`、`Reminders.tsx`）。篩選多了「幾天內到期」與「是我自己」，今天是哪一天由瀏覽器告訴伺服器。
 - 公司帳號登入（`server/oidc.ts`，OpenID Connect，用 `openid-client`）：設定 `OIDC_*` 才啟用，說明在 README。已用 Keycloak 26 跑過完整流程；`test/oidc.test.ts` 用最小的登入服務測試偽造與異常的回應；`ux/sign-in.test.ts` 在自動檢查裡用拋棄式的 Keycloak 與假帳號走完整流程。
-- 放在公司的應用程式平台（`server/platform.ts`、`web/src/hosted.ts`，說明在 [platform.md](platform.md)）：設定 `PLATFORM` 才啟用，沒有設定時行為完全不變。畫面的網址因此一律用相對路徑（`api/…`，不是 `/api/…`），給人的連結用 `HOME`；會含有資料內容的瀏覽器儲存一律用 `privateStorage`，不要直接用 `sessionStorage`。`/mcp` 每個參數都要有型別與說明，`test/platform.test.ts` 會檢查。`ux/hosted.test.ts` 用假的平台走一遍。平台的負責人是這次登入的管理員，寫在登入代碼的開頭（`owner.`），不存進 `users.admin`，換人後才收得回來。自帶的 PostgreSQL 在 `deploy/hosted/`（映像檔 `:hosted-db`），備份與還原由 `server/backup.ts` 呼叫裡面的 `backup.make()`、`backup.restore()`；`node deploy/hosted/test.ts` 用假的平台從頭走到搬移。
+- 放在公司的應用程式平台（`server/platform.ts`、`web/src/hosted.ts`，說明在 [platform.md](platform.md)）：設定 `PLATFORM` 才啟用，沒有設定時行為完全不變。畫面的網址因此一律用相對路徑（`api/…`，不是 `/api/…`），給人的連結用 `HOME`；會含有資料內容的瀏覽器儲存一律用 `privateStorage`，不要直接用 `sessionStorage`。`/mcp` 每個參數都要有型別與說明，`test/platform.test.ts` 會檢查。`ux/hosted.test.ts` 用假的平台走一遍。平台的負責人是這次登入的管理員，寫在登入代碼的開頭（`owner.`），不存進 `users.admin`，換人後才收得回來。還沒開放表格給 AI 的人，`list_tables` 回空的清單與開放的方法（`Caller.closed`），不算出錯。自帶的 PostgreSQL 在 `deploy/hosted/`（映像檔 `:hosted-db`），備份與還原由 `server/backup.ts` 呼叫裡面的 `backup.make()`、`backup.restore()`；`node deploy/hosted/test.ts` 用假的平台從頭走到搬移。 映像檔裡拿掉執行時用不到的工具（npm、yarn、gosu），不要在容器裡用它們。
 - 避免重複與撞期（`server/rules.ts`、`RulesDialog.tsx`）：唯一索引與排除限制，開啟前先列出現有的衝突，擋下時說出和哪一筆衝突。
 - 查詢的情境：能不能更動共用的檢視、提醒與排版由 `canArrange` 決定，只能看的人只剩搜尋、篩選等；手機最下面一排有首頁、最近的兩張表與「所有表格」。
 - 用新的檔案更新（`import.ts` 的 `findSame`）：依一個欄位找出同一筆，只改不一樣的格子，空白與格式不符的格子保留原樣，整批可以復原。「同一筆」的定義在 `sameKey`，貼上資料也用同一個。
@@ -60,6 +60,12 @@
 - 時間軸沒有結束日時（`Timeline.tsx` 的 `addEnd`）：按一下就加上「結束日」欄位並選好；從空白拖出好幾天、或直接拉長一天的橫條時，先在卡片上問（`BarCard` 的 `more`），按了才改結構。
 - 新增畫面的選單（`ViewMenu.tsx`、`fits.ts`）：`fitOf` 算出每種畫面用到與還差的欄位，`picksOf` 列出「還沒還的」「該還了」；只看欄位，不讀資料。新增一種檢視時在 `fitOf` 補上它需要什麼。怎樣算還沒做完由 `openOnly` 決定，提醒的視窗也用它：打勾、狀態，或做完那天才填的日期（空白就是還沒）；提醒看的那個日期不能又當成做完的日子。`NewViewDialog` 先選好的日期和選單標的一樣，都來自 `startOf`、`endOf`。
 - 先看到的畫面：檢視設定的 `first`，一張表只有一個。每個人看過一次就記在他的帳號（`place.ts` 的 `useLastViews`），之後停在自己上次看的地方。
+- 寬螢幕：表格把右邊多的寬度分給各欄（`Grid.tsx` 的 `shareOut`，最多兩倍、長的說明三倍；手動調過的不動，拖曳時其他欄不變），圖表、對照表、看板用滿寬度；一行一行讀的畫面（首頁、要處理的、找所有表格、問問看）放中間，寬度是 `style.css` 的 `--page`，首頁在 1500 以上分成左右兩欄。`ux/looks.test.ts` 另外用 2560 寬走一遍，內容偏左就失敗（`lopsided`）。
+- 寬螢幕的字（`theme.ts`）：視窗 2200 以上時全部放大 1.15 倍。
+- 表格最左邊那一欄（`Grid.tsx` 的 `LEAD`，和 `style.css` 的 `scroll-padding` 要一樣）：平常是編號，滑過或選到那一列才換成「打開」；編號疊在按鈕上，所以要 `pointer-events: none`。
+- 「這張表還能幫你」（`TableView.tsx` 的 `offers`）：電腦放在最下面那一列的右邊，手機放在卡片後面，都不擠開資料。黑色訊息因此往上移，右邊開著一筆資料時留在表格那一邊，才不會蓋住按鈕。
+- 圖表的設定收在「調整」（`Chart.tsx` 的 `data-folded`），改過、不是預設的留在外面（`data-set`）。手機的看板一次只看一欄，上面那排標出現在是哪一欄。
+- 匯入比對（`MergeList.tsx`）：只改到一兩個短欄位時每一欄對齊，和原本差很多的那筆整列標底色。
 - 欄寬（`Grid.tsx` 的 `tightOf`）：只差一點就放得下時才收窄，手動調過的不動；「＋ 新增欄位」固定在右邊，放不下時縮成「＋」，才不會蓋住最後一欄。
 - 算式用到帶出來或統計的欄位（例如數量 × 單價）時沒有資料庫欄位，讀取時由 `valueExpr` 現算（`Field.live`）。`near` 只用到帶出來的，統計可以再加總它；`far` 用到統計的結果，也可以再被統計，繞圈由 `chain.ts` 擋下。`catalog.ts` 依「帶出 → near → 統計 → far」的順序補上，再排回原本的位置。「算出金額」的建議在 `web/src/amount.ts`。
 - 接著編的號碼（`web/src/serial.ts`、`server/serial.ts`）：畫面先猜下一號，每一種（例如部門）開頭都不同時分開編（`groupedOf`，`Change.number` 是一份清單），寫入時由伺服器排隊決定，被用掉就從最後一號接著編。
@@ -235,7 +241,7 @@
 
 ## 進行中
 
-修掃讀試用（遮住說明）卡住的地方，目標是好用 4.5，電腦已到 4.50，手機 4.45（分支 `claude/project-thread-zk6dmy`）。美感的評分和同類產品的宣傳截圖相當（[docs/loop.md](loop.md#好不好看)），完成的標準等使用者決定。
+修掃讀試用（遮住說明）卡住的地方，目標是好用 4.5，電腦已到 4.50，手機 4.33（分支 `claude/project-thread-zk6dmy`）。美感的評分和同類產品的宣傳截圖相當（[docs/loop.md](loop.md#好不好看)），使用者選的標準是不低於同類產品：最新畫面和 Baserow 官方截圖混在一起給新的評審打分，第九次一般電腦好看 4.03 比 4.00 已過，一致 4.17 比 4.22 還差一點；手機 3.92 與 4.03，寬螢幕約 3.7。
 
 ## 接下來
 

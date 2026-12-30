@@ -32,7 +32,7 @@ export const totalLabel = (total: Total, kind: FieldKind, field?: Field) =>
   field?.formula?.running && total === 'sum' ? '最後是' : kind === 'number' ? TOTAL_LABEL[total] : total === 'min' ? '最早' : total === 'max' ? '最晚' : TOTAL_LABEL[total]
 
 /** 報告裡的一塊沒有自己取標題時叫什麼。 */
-export const usualTitle = (table: Table, view?: View, total?: Tile['total']) => `${view?.name ?? table.name}${total ? `的${total.field}${totalLabel(total.op, 'number')}` : ''}`
+export const usualTitle = (table: Table, view?: View, total?: Tile['total']) => `${view?.name ?? table.name}${!total ? '' : total.op === 'max' || total.op === 'min' ? `的${totalLabel(total.op, 'number')}一筆${total.field}` : `的${total.field}${totalLabel(total.op, 'number')}`}`
 
 /** 拿來比的前一段，叫法照一般人的說法。 */
 export const BEFORE: Record<string, string> = { 今天: '昨天', 這個星期: '上個星期', 這個月: '上個月', 上個月: '再前一個月', 這一季: '上一季', 今年: '去年' }
