@@ -3,6 +3,8 @@ import type { DbState } from './registry.ts'
 
 import type { AcrossConfig } from './across.ts'
 
+import type { Sign } from './sign.ts'
+
 import type { Display } from './theme.ts'
 
 export type FieldKind =
@@ -497,6 +499,8 @@ export interface Table {
   marks: Mark[]
   /** 約定多久確認一次內容；at 是上次確認的時間，mine 表示由目前這個人負責。 */
   check?: TableCheck & { at: string | null; by: string | null; mine: boolean }
+  /** 貼在整張表上、會到期的告示。 */
+  sign?: Sign
   /** 正在請每個人確認自己的資料。 */
   ask?: Ask
   /** 這張表有些修改要負責人同意才會生效。 */

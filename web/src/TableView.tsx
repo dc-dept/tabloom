@@ -66,6 +66,8 @@ import { SplitDialog } from './SplitDialog.tsx'
 import { SpreadDialog, UnspreadDialog } from './SpreadDialog.tsx'
 import type { InviteStart } from './DatabaseDialogs.tsx'
 import { AskDialog, MyRowsDialog } from './AskDialog.tsx'
+import { signsFor } from '../../shared/sign.ts'
+import { SignDialog, Signs } from './Sign.tsx'
 import { CheckDialog, CheckedOn, isStale } from './CheckDialog.tsx'
 import { GateDialog, GateNote, holdsNew, sentText } from './Gate.tsx'
 import { DeliveryDialog, nextText, planText } from './DeliveryDialog.tsx'
@@ -110,7 +112,7 @@ type Next = { text: string; href: string } | { text: string; copy: string } | { 
 /** 自己看得到的範圍，用一句話說明。 */
 const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
-type Modal = { type: 'automate' } | { type: 'gate'; field?: Field } | { type: 'cross'; by: string; sub: string; groups: Group[]; title: string } | { type: 'lowest'; by: string; price: string; limits: Field[] } | { type: 'hand'; field: Field; name: string; since?: string } | { type: 'part'; field: Field } | { type: 'copy' | 'merge'; rows: Row[] } | { type: 'plan'; into?: boolean } | { type: 'series' } | { type: 'spread'; start?: SpreadSuggestion; field?: Field; /** 正要畫圖：整理好就接著畫。 */ draw?: boolean } | { type: 'unspread'; field: Field } | { type: 'field'; field: Field | null; name?: string; computing?: boolean; bringing?: string; remove?: boolean; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 畫成對照表：上面那一排是什麼、加總哪一欄。 */ cross?: { split: string; sum?: string }; /** 建好後放進正在看的報告。 */ into?: boolean; /** 有明細時，畫這張表自己的。 */ own?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'next'; rows: Row[] } | { type: 'bulk'; rows: Row[]; field?: Field; /** 要新增來編號的那一欄。 */ name?: string; /** 直接登記成繳清了。 */ settle?: boolean } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'newView'; /** 不是存目前的畫面，而是存這樣的篩選。 */ name?: string; config?: ViewConfig } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'delivery' } | { type: 'print' } | { type: 'replace'; field?: Field; dropped?: string[] } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' } | { type: 'past' }
+type Modal = { type: 'sign' } | { type: 'automate' } | { type: 'gate'; field?: Field } | { type: 'cross'; by: string; sub: string; groups: Group[]; title: string } | { type: 'lowest'; by: string; price: string; limits: Field[] } | { type: 'hand'; field: Field; name: string; since?: string } | { type: 'part'; field: Field } | { type: 'copy' | 'merge'; rows: Row[] } | { type: 'plan'; into?: boolean } | { type: 'series' } | { type: 'spread'; start?: SpreadSuggestion; field?: Field; /** 正要畫圖：整理好就接著畫。 */ draw?: boolean } | { type: 'unspread'; field: Field } | { type: 'field'; field: Field | null; name?: string; computing?: boolean; bringing?: string; remove?: boolean; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 畫成對照表：上面那一排是什麼、加總哪一欄。 */ cross?: { split: string; sum?: string }; /** 建好後放進正在看的報告。 */ into?: boolean; /** 有明細時，畫這張表自己的。 */ own?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'next'; rows: Row[] } | { type: 'bulk'; rows: Row[]; field?: Field; /** 要新增來編號的那一欄。 */ name?: string; /** 直接登記成繳清了。 */ settle?: boolean } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'newView'; /** 不是存目前的畫面，而是存這樣的篩選。 */ name?: string; config?: ViewConfig } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'delivery' } | { type: 'print' } | { type: 'replace'; field?: Field; dropped?: string[] } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' } | { type: 'past' }
 
 /** 剛好同時改到的不蓋掉，但要說出來。 */
 /** 哪一欄的合計、照哪個日期算哪段時間。 */
@@ -1229,6 +1231,8 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       // 每個月的圖存在明細表，從填寫的這張表也找得到。
       ...details.flatMap((d) => d.views.filter((v) => v.kind === 'chart' || v.kind === 'overview').map((v) => ({ key: v.id, name: v.name, kind: v.kind, title: `在「${d.name}」`, open: () => go(db, d.name, v.id) }))),
     ]
+  /** 報告裡放了別張表的，那些表的告示也要看得到。 */
+  const signs = [...new Map([table, ...(layout?.page ? (config.tiles ?? []).flatMap((x) => tables.find((t) => t.name === x.table) ?? []) : [])].flatMap((t) => signsFor(t, tables)).map((s) => [s.table, s])).values()]
   /** 手機上放在表名旁邊，不多佔一行。 */
   const inTitle = phone && tabs.length > 1
   const switcher = (
@@ -1270,6 +1274,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
                 {keeper && table.primaryKey && <MenuItem text="自動通知、自動新增" hint="狀態一改，就通知同事或加好下一筆" onClick={() => { setMenu(false); setModal({ type: 'automate' }) }} />}
                 {keeper && table.primaryKey && <MenuItem text="請每個人確認自己的資料" hint={table.ask ? '看誰回覆了、哪些要改' : '每個人先看到自己那一筆，按一下就回覆'} onClick={() => { setMenu(false); setModal({ type: 'askPeople' }) }} />}
                 {keeper && <MenuItem text="定期確認內容" hint={table.check ? '修改多久確認一次、由誰負責' : '讓來查的人知道哪一天確認過'} onClick={() => { setMenu(false); setModal({ type: 'check' }) }} />}
+                {keeper && <MenuItem text="在表上貼告示" hint={table.sign ? `現在貼著：${table.sign.text}` : '例如「盤點中，數量先別引用」，到期自動拿掉'} onClick={() => { setMenu(false); setModal({ type: 'sign' }) }} />}
                 {gateable && <MenuItem text="修改要先經過同意" hint={table.gate ? '改哪些要先同意、由誰同意' : '改重要的內容時，負責人同意後才會生效'} onClick={() => { setMenu(false); setModal({ type: 'gate' }) }} />}
                 {splittable && table.fields.some(canSplitBy) && <MenuItem text="拆成另一張表" hint="同樣的內容一直重複時，搬出去只記一次" onClick={() => { setMenu(false); setModal({ type: 'split' }) }} />}
                 {table.can.alter && <MenuItem text="寫說明" hint="每一欄是什麼意思，讓同事與 AI 助理看得懂" onClick={() => { setMenu(false); setModal({ type: 'notes' }) }} />}
@@ -1301,6 +1306,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       {!isForm && !layout?.summary && !layout?.page && <MarksLegend table={table} onPick={(m) => { change({ ...config, match: 'all', filters: markFilters(m) }) }} />}
       {keepBar}
       </header>
+      <Signs list={signs} home={table.name} onVisit={(name) => go(db, name)} onEdit={keeper ? () => setModal({ type: 'sign' }) : undefined} />
       {!table.primaryKey && <p className="banner">這張表沒有單一欄位的主鍵，無法辨識每一筆資料，所以只能檢視。</p>}
       {error && <p className="banner error" role="alert">{error} <button className="icon" aria-label="關閉訊息" onClick={() => setError('')}>✕</button></p>}
       {unsaved && <p className="banner error" role="alert">連不上伺服器，剛才改的還沒存好。先不要關掉這一頁，連上後會自動存。</p>}
@@ -1625,7 +1631,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
             by ? { text: `照「${by}」分開看`, stay: true, run: async () => gainNow.current({ type: 'cross', field: by }) } : mark && !old.length ? { text: `只看標了「${mark}」的`, run: async () => { change({ ...config, match: 'all', filters: [...config.filters, { field: added!, op: 'is', value: mark }] }); setTool('filter') } } : undefined)
           refresh()
         }} /></AddOption>}
-      {printing && <PrintSheet {...printing} table={table} fields={fields} arrangement={arrangement} onDone={() => setPrinting(null)} />}
+      {printing && <PrintSheet {...printing} table={table} fields={fields} arrangement={arrangement} notices={signs.map((s) => `${s.table === table.name ? '' : `「${s.table}」：`}${s.sign.text}`)} onDone={() => setPrinting(null)} />}
       {modal?.type === 'cross' && <CrossDialog title={`${table.name}：${modal.title}`} by={table.fields.find((f) => f.name === modal.by)!} sub={table.fields.find((f) => f.name === modal.sub)!} unit={unitOf(table)} groups={modal.groups} onClose={() => setModal(null)} />}
       {modal?.type === 'print' && <PrintDialog name={table.labelField && !sorts.some((s) => s.field === table.labelField) ? table.labelField : null} order={sorts.map((s) => `「${s.field}」${sortLabel(table.fields.find((f) => f.name === s.field)!.kind, s.desc)}`).join('，再依')} fields={fields} items={items} total={total} folded={!!group && !!config.folded} people={unitOf(table) === '人'} by={group ?? ''} onClose={() => setModal(null)} onPrint={printAll} />}
       {modal?.type === 'part' && <PartDialog table={table} field={modal.field} onClose={() => setModal(null)} onSave={async (rows, parts) => {
@@ -1779,6 +1785,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       {modal?.type === 'myRows' && mine.length > 0 && <MyRowsDialog table={table} rows={mine} onClose={() => setModal(null)} onAnswered={(text) => say(text, false)}
         onEdit={table.can.update ? (row) => { setModal(null); setPanel({ row }) } : null} />}
       {modal?.type === 'gate' && <GateDialog table={table} field={modal.field?.name} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }} />}
+      {modal?.type === 'sign' && <SignDialog table={table} tables={tables} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }} />}
       {modal?.type === 'check' && <CheckDialog table={table} me={me} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }} />}
       {modal?.type === 'delivery' && view && <DeliveryDialog what={view.id} name={view.name} tiles={view.config.tiles} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }} />}
       {modal?.type === 'teams' && view && <TeamsDialog view={view} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }} />}

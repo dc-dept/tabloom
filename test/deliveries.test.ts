@@ -92,6 +92,18 @@ test('最近一次輪到哪一天：每週、每月，時間還沒到就是上�
   expect(lastDue({ ...month, day: 28 }, { today: '2030-03-01', hour: 7 })).toBe('2030-02-28')
 })
 
+test('用到的表貼著告示時，送出去的摘要最前面會寫，只說一次', async () => {
+  const { id } = await report()
+  const until = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10)
+  await ok('PUT', at('tables', '訂單', 'sign'), { text: '金額還沒定案，先別引用', until, clock: { today: until, timeZone: 'UTC' } })
+  const see = async () => (await ok('POST', at('deliveries', id, 'preview'), { span: null, detail: false, channel: null, timeZone: 'UTC' })).preview.lines as string[]
+  const lines = await see()
+  expect(lines[0]).toBe('注意：「訂單」金額還沒定案，先別引用')
+  expect(lines.filter((l) => l.includes('還沒定案'))).toHaveLength(1)
+  await ok('DELETE', at('tables', '訂單', 'sign'))
+  expect((await see())[0]).not.toContain('注意')
+})
+
 test('報告每月送到頻道：先試送才存頻道，時間到了送一次，只有摘要', async () => {
   const { id } = await report()
   const add = (url: string) => send('POST', at('channels'), { name: '業務進度', url })

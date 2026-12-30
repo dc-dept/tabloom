@@ -68,6 +68,7 @@ const acrosses = () => {
       ...['count', 'sum', 'max'].map((op) => acrossOf({ columns: [name, { ...x, op, ...(op === 'count' && { field: undefined }) }], totals: { x: 'sum' } })), acrossOf({ columns: [name, { id: 'x', path, op: 'count', only: { match: 'all', filters: [{ field, op: 'notEmpty' }] } }] })].map((across) => [base, across] as const)
   })
 }
+const later = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10)
 const clock = { today: '2026-12-28', timeZone: 'Asia/Taipei' }
 
 const drop = async () => {
@@ -161,6 +162,8 @@ async function build() {
   const { rows: [asked] } = await pool.query('select id from tabloom.asks')
   for (const row of [at.B, at.密C]) await pool.query('insert into tabloom.answers (ask_id, row_id, user_id, ok, note) values ($1, $2, $3, false, $4)', [asked.id, row, ids.fedit, row === at.密C ? '密回覆' : '改一下'])
   await ok('PUT', url('tables', '訂單', 'check'), { every: 90, who: 'owner@example.com' })
+  // 告示請大家改看薪資，看不到薪資的人不該知道有這張表。
+  await ok('PUT', url('tables', '訂單', 'sign'), { text: '盤點中', until: later(30), instead: '薪資', clock })
   // 看得到全部的人說哪一筆有錯，看不到那一筆的人不該讀到，也不能結案。
   await ok('POST', url('tables', '訂單', 'reports'), { row: at.密C, note: '密回報' }, cookie.fview)
   at.report密 = (await pool.query('select id::text from tabloom.reports where row_id = $1 order by id desc limit 1', [at.密C])).rows[0].id
@@ -430,6 +433,8 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'PUT /api/databases/:db/tables/:table/check': () => each(TABLES, (t) => [[[t], { every: 30, who: 'ledit@example.com' }], [[t], { every: 30, who: 'owner@example.com' }]]),
   'POST /api/databases/:db/tables/:table/check': () => each(TABLES, (t) => [[[t]]]),
   'DELETE /api/databases/:db/tables/:table/check': () => each(TABLES, (t) => [[[t]]]),
+  'PUT /api/databases/:db/tables/:table/sign': () => each(TABLES, (t) => [[[t], { text: '改', until: later(3), clock }], [[t], { text: '改', until: later(3), instead: '薪資', clock }]]),
+  'DELETE /api/databases/:db/tables/:table/sign': () => each(TABLES, (t) => [[[t]]]),
   'GET /api/databases/:db/asks': () => [[[]]],
   'GET /api/databases/:db/tables/:table/ask': () => each(TABLES, (t) => [[[t]], ...each(['負責人', '名稱', '薪等'], (f): Attempt[] => [[[t, `?field=${encodeURIComponent(f)}`]]])]),
   'POST /api/databases/:db/tables/:table/ask/answers': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t], { row, ok: false, note: '不是我的' }], [[t], { row, ok: false, note: '', changes: [{ field: '薪等', value: 'x' }] }], [[t], { row, ok: false, note: '', changes: [{ field: '名稱', value: 'x' }] }]])),
@@ -591,6 +596,7 @@ async function guarded(who: string) {
     reports: await all('select id, done_at from tabloom.reports where note = $1', ['密回報']),
     comments: await all('select id, row_id, shown from tabloom.comments where id = $1', [who === 'fedit' ? null : at.comment密]),
     checks: limited ? await all(`select table_name, every, user_id, at from tabloom.checks where table_name in ('訂單', '客戶', '薪資')`) : [],
+    signs: limited ? await all('select table_name, text, until, instead from tabloom.signs') : [],
     // 共用的檢視裡，和看不到的欄位有關的部分。
     views: await all(`select v.id, table_name, jsonb_path_query_array(config, '$.filters[*] ? (@.field like_regex "薪")') as filters, jsonb_path_query_array(config, '$.marks[*] ? (@.field like_regex "薪" || exists (@.and[*] ? (@.field like_regex "薪")))') as marks,
       jsonb_path_query_array(config, '$.order[*] ? (@ like_regex "薪")') as "order", config -> 'widths' -> '薪等' as widths, config -> 'totals' -> '薪等' as totals, config -> 'looks' -> '薪等' as looks,
@@ -697,7 +703,7 @@ test('fedit：看得到全部，能改資料，但不能改結構、權限', asy
   const edit = await sweep('fedit', null)
   expect.soft(edit.found).toEqual([])
   // 能改的只有資料、大家共用的畫面與自動化；自動化用他自己的權限做，通知其他系統（test、retry）只有管理者能設定。
-  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'automations', 'changes', 'check', 'comments', 'done', 'files', 'groups', 'import', 'layout', 'look', 'marks', 'my-keys', 'paste', 'reports', 'rows', 'settle', 'token', 'views', ':id'].toSorted())
+  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'automations', 'changes', 'check', 'comments', 'done', 'files', 'groups', 'import', 'layout', 'look', 'marks', 'my-keys', 'paste', 'reports', 'rows', 'settle', 'sign', 'token', 'views', ':id'].toSorted())
   expect(await guarded('fedit')).toMatchObject({ policies, acl, columns, rules, members, limits, fields })
 }, LONG)
 

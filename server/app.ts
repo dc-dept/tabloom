@@ -20,7 +20,8 @@ import { followNames, guardNames, isUsed, movedIn, viewsUse } from './follow.ts'
 import { keepDeciding } from './deciding.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog, type Held } from './catalog.ts'
-import { adviceInput, changesInput, getRecord, listTables, openApi, queryInput, queryTable, record, rowsInput, tableInput, type Caller, type ChangesInput, type DataQuery, type TableInput } from './data.ts'
+import { SIGN_DAYS, SIGN_LENGTH, type SignInput } from '../shared/sign.ts'
+import { isDate, adviceInput, changesInput, getRecord, listTables, openApi, queryInput, queryTable, record, rowsInput, tableInput, type Caller, type ChangesInput, type DataQuery, type TableInput } from './data.ts'
 import { Databases, type Credentials, type Target } from './databases.ts'
 import { begin, restructure, transaction, type Db } from './db.ts'
 import { findEverywhere, narrow } from './find.ts'
@@ -2381,6 +2382,39 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return {}
   })
   app.delete<{ Params: TableParams }>('/api/databases/:db/tables/:table/check', async (req) => { const { meta, table } = await checkable(req); await meta.removeCheck(table); return {} })
+
+  // ---- 貼在表上的告示 ----
+
+  const signable = async (req: { params: unknown; me: Me | null }) => {
+    const { cat } = await load(req)
+    const table = cat.table((req.params as TableParams).table)
+    if (!canKeep(table)) throw new UserError('只有可以修改、也看得到全部資料的人能貼告示。', 403)
+    return { cat, table: table.name }
+  }
+  app.put<{ Params: TableParams; Body: SignInput & { clock: Clock } }>('/api/databases/:db/tables/:table/sign',
+    { schema: { body: object({ text: { type: 'string', minLength: 1, maxLength: SIGN_LENGTH }, until: { type: 'string', maxLength: 10 }, instead: name, clock }, ['text', 'until', 'clock']) } },
+    async (req) => {
+      const { cat, table } = await signable(req)
+      const { until, instead, clock: now } = req.body, text = req.body.text.trim()
+      checkClock(now)
+      if (!text) throw new UserError('請寫出要讓大家知道什麼。')
+      if (!isDate(until)) throw new UserError('請選貼到哪一天。')
+      // 今天是哪一天由伺服器依時區算，不相信畫面送來的。
+      const today = new Intl.DateTimeFormat('sv-SE', { timeZone: now.timeZone, dateStyle: 'short' }).format(new Date())
+      if (until < today) throw new UserError('這一天已經過了，請選今天或以後。')
+      if (Date.parse(until) - Date.parse(today) > SIGN_DAYS * 86_400_000) throw new UserError('告示最久貼一年。一直都要讓大家知道的，請寫在「寫說明」。')
+      if (instead === table) throw new UserError('請選另一張表。')
+      if (instead !== undefined) cat.table(instead)
+      await cat.meta.saveSign(table, { text, until, instead }, now.timeZone)
+      fresh.signed(req.params.db, table)
+      return {}
+    })
+  app.delete<{ Params: TableParams }>('/api/databases/:db/tables/:table/sign', async (req) => {
+    const { cat, table } = await signable(req)
+    await cat.meta.removeSign(table)
+    fresh.signed(req.params.db, table)
+    return {}
+  })
 
   // ---- 請每個人確認自己的資料 ----
 

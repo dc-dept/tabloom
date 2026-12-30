@@ -1,6 +1,7 @@
 import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
 import { keepUnseenAcross, renameFieldIn, renameTableIn, seenAcross, type AcrossConfig } from '../shared/across.ts'
 import { mergeRules, renameAnswers, renameRules, withRules } from '../shared/formRules.ts'
+import type { Sign, SignInput } from '../shared/sign.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
 import { readGates, renameGated } from './gates.ts'
@@ -336,6 +337,27 @@ export class Meta {
     return rows
   }
 
+  /** 還沒到期的告示。 */
+  async signs() {
+    const { rows } = await this.#db.query<{ table: string; instead: string | null } & Omit<Sign, 'instead'>>(
+      `select s.table_name as table, s.text, s.until::text, to_json(s.ends) #>> '{}' as ends, s.instead, to_json(s.at) #>> '{}' as at, u.email as by
+         from tabloom.signs s left join tabloom.users u on u.id = s.user_id where s.database_id = $1 and s.ends > now()`, [this.#database])
+    return rows
+  }
+
+  /** 貼到那一天結束，照貼的人的時區算。 */
+  async saveSign(table: string, { text, until, instead }: SignInput, timeZone: string) {
+    await this.#db.query(
+      `insert into tabloom.signs (database_id, table_name, text, until, ends, instead, user_id)
+       values ($1, $2, $3, $4::date, ($4::date + 1)::timestamp at time zone $5, $6, $7)
+       on conflict (database_id, table_name) do update set text = excluded.text, until = excluded.until, ends = excluded.ends, instead = excluded.instead, user_id = excluded.user_id, at = now()`,
+      [this.#database, table, text, until, timeZone, instead ?? null, this.#user])
+  }
+
+  async removeSign(table: string) {
+    await this.#db.query('delete from tabloom.signs where database_id = $1 and table_name = $2', [this.#database, table])
+  }
+
   async asks() {
     const { rows } = await this.#db.query<{ table: string } & Ask>(
       `select a.id::text, a.table_name as table, a.field_name as field, a.message, u.email as by
@@ -423,10 +445,11 @@ export class Meta {
   }
 
   async forgetTable(table: string) {
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'table_groups']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'table_groups', 'signs']) {
       await this.#db.query(`delete from tabloom.${t} where database_id = $1 and table_name = $2`, [this.#database, table])
     }
     for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = limits - $2 where database_id = $1 and limits ? $2`, [this.#database, table])
+    await this.#db.query('update tabloom.signs set instead = null where database_id = $1 and instead = $2', [this.#database, table])
     await this.#eachTile((t) => (t.table === table ? null : t))
     await this.#eachAutomation((_, c) => (c.create?.table === table ? `「${table}」已經刪除` : c))
     await this.#eachAcross((c) => renameTableIn(c, table, null))
@@ -434,10 +457,11 @@ export class Meta {
 
   async renameTable(from: string, to: string) {
     await this.forgetTable(to)
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'table_groups']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'table_groups', 'signs']) {
       await this.#db.query(`update tabloom.${t} set table_name = $3 where database_id = $1 and table_name = $2`, [this.#database, from, to])
     }
     for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = (limits - $2) || jsonb_build_object($3::text, limits -> $2) where database_id = $1 and limits ? $2`, [this.#database, from, to])
+    await this.#db.query('update tabloom.signs set instead = $3 where database_id = $1 and instead = $2', [this.#database, from, to])
     await this.#eachTile((t) => (t.table === from ? { ...t, table: to } : t))
     await this.#eachAutomation((_, c) => (c.create?.table === from ? { ...c, create: { ...c.create, table: to } } : c))
     await this.#eachAcross((c) => renameTableIn(c, from, to))

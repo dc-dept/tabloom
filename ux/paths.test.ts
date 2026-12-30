@@ -1378,6 +1378,15 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByText(/^✓ .+ 確認過$/).waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-check2.png` })
   },
+  async 盤點中先別引用(p) {
+    await p.click(p.page.locator('.sidebar').getByText('客戶', { exact: true }))
+    await p.click('更多 ⋯'); await p.click('在表上貼告示')
+    await p.type('電話核對中，先別使用')
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-sign.png` })
+    await p.click('貼上告示')
+    await p.page.getByRole('status', { name: '「客戶」的告示' }).getByText('電話核對中，先別使用').waitFor()
+    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-sign2.png` })
+  },
   async 請大家確認(p) {
     await p.click(p.page.locator('.sidebar').getByText('同仁名冊', { exact: true }))
     await p.click('請每個人確認自己的資料')
@@ -7787,4 +7796,40 @@ test('手機上畫面的名稱很長時，表名看得完，也不會疊到「�
     expect(a.x + a.width).toBeLessThanOrEqual(b.x)
     expect(await title.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
   } finally { await page.context().close(); await world.close() }
+})
+
+test('告示：同事開著的表馬上看到，報告、問問看與印出來都有，手機放得下，拿掉就不見', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser, { today: true })
+  try {
+    page.setDefaultTimeout(5000)
+    const sign = page.getByRole('status', { name: '「客戶」的告示' })
+    await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    await page.locator('.grid').waitFor()
+    // 別人貼的：這一頁沒有重新整理也會出現。
+    const day = (n: number) => { const d = new Date(Date.now() + n * 86_400_000); return new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short' }).format(d) }
+    const clock = { today: day(0), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }
+    await world.call('PUT', '/tables/客戶/sign', { text: '這裡不再更新，請改看另一張表', until: day(3), instead: '專案', clock })
+    await sign.waitFor()
+    // 印出來仍然在，按鈕不印。
+    await page.emulateMedia({ media: 'print' })
+    expect([await sign.isVisible(), await sign.getByRole('button').first().isVisible()]).toEqual([true, false])
+    await page.emulateMedia({ media: 'screen' })
+    if (process.env.SHOT) { await page.setViewportSize({ width: 390, height: 800 }); await page.waitForTimeout(400); await page.screenshot({ path: `${process.env.SHOT}-sign-phone.png` }); await page.setViewportSize({ width: 1200, height: 760 }) }
+    await sign.getByRole('button', { name: '打開「專案」' }).click()
+    await page.getByRole('heading', { name: '專案', level: 1 }).waitFor()
+    // 專案的報告放了客戶的數字，所以也要說。
+    const { id } = await world.call('POST', '/tables/專案/views', { kind: 'overview', name: '月報', config: { ...emptyConfig(), tiles: [{ table: '客戶' }] } })
+    await page.goto(page.url().replace(/#.*/, (h) => `${h.split('/')[0]}/${encodeURIComponent('專案')}/${id}`)); await page.reload()
+    await sign.getByText('「客戶」：這裡不再更新').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-sign-report.png` })
+    await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    await sign.getByRole('button', { name: '修改或拿掉' }).click()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-sign-edit.png` })
+    await page.getByRole('button', { name: '現在就拿掉' }).click()
+    await sign.waitFor({ state: 'detached' })
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
 })

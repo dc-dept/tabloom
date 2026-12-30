@@ -2689,6 +2689,51 @@ test('定期確認：約定由誰多久確認一次，來查的人看得到上�
   expect((await ok<DatabaseContents>('GET', url('tables'))).tables[0]!.check).toMatchObject({ who: 'owner@example.com', by: 'keeper@example.com', mine: true })
 })
 
+test('告示：維護的人貼上，看得到這張表的人都看得到，到期就不再出現', async () => {
+  await table('設備'); await table('新設備'); await table('秘密')
+  const editor = await signUp('sign-keeper@example.com'), reader = await signUp('sign-reader@example.com')
+  await ok('POST', url('members'), { email: 'sign-keeper@example.com', access: 'edit' })
+  const { userId } = (await ok('POST', url('members'), { email: 'sign-reader@example.com', access: 'view' }), (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === 'sign-reader@example.com'))
+  const of = async (cookie = owner, name = '設備') => (await ok<DatabaseContents>('GET', url('tables'), undefined, cookie)).tables.find((t) => t.name === name)?.sign
+  const at = url('tables', '設備', 'sign'), clock = { today: '2000-01-01', timeZone: 'Asia/Taipei' }
+  const day = (n: number) => new Intl.DateTimeFormat('sv-SE', { timeZone: clock.timeZone, dateStyle: 'short' }).format(new Date(Date.now() + n * 86_400_000))
+  const sign = { text: ' 盤點中，數量先別引用 ', until: day(3), clock }
+
+  for (const [body, status, who] of [[sign, 403, reader], [{ ...sign, text: '  ' }, 400], [{ ...sign, until: day(-1) }, 400], [{ ...sign, until: '2027-02-31' }, 400], [{ ...sign, until: day(400) }, 400],
+    [{ ...sign, clock: { ...clock, timeZone: 'x' } }, 400], [{ ...sign, instead: '設備' }, 400], [{ ...sign, instead: '沒有的' }, 404], [{ ...sign, text: '長'.repeat(121) }, 400]] as const) expect([body, (await send('PUT', at, body, who)).status]).toEqual([body, status])
+  expect(await of()).toBeUndefined()
+
+  const shape = async () => (await ok('GET', `${url('fresh')}?table=${encodeURIComponent('設備')}`, undefined, reader)).shape
+  const before = await shape()
+  await ok('PUT', at, sign, editor)
+  expect(await of(reader)).toEqual({ text: '盤點中，數量先別引用', until: day(3), ends: new Date(`${day(4)}T00:00:00+08:00`).toISOString().replace('.000Z', '+00:00'), at: expect.any(String), by: 'sign-keeper@example.com' })
+  // 開著這張表的人馬上就會重新讀。
+  expect(await shape()).not.toBe(before)
+
+  // 改看的那張表看不到時，不說出它的名稱；改名與刪除都跟著變。
+  await ok('PUT', at, { ...sign, instead: '秘密' })
+  expect((await of(reader))!.instead).toBe('秘密')
+  await ok('PUT', url('members', userId, 'limits', '秘密'), { match: 'all', filters: [], hidden: true })
+  expect(await of(reader)).toMatchObject({ text: '盤點中，數量先別引用' })
+  expect(await of(reader)).not.toHaveProperty('instead')
+  await ok('PATCH', url('tables', '秘密'), { name: '機密' })
+  await ok('PATCH', url('tables', '設備'), { name: '舊設備' })
+  expect((await of(owner, '舊設備'))!.instead).toBe('機密')
+  await ok('DELETE', url('tables', '機密'))
+  expect(await of(owner, '舊設備')).not.toHaveProperty('instead')
+
+  // 今天是最後一天時還在，過了就不見。
+  const now = url('tables', '舊設備', 'sign')
+  await ok('PUT', now, { ...sign, until: day(0) })
+  expect(await of(reader, '舊設備')).toBeDefined()
+  await pool.query(`update tabloom.signs set ends = now() - interval '1 second'`)
+  expect(await of(reader, '舊設備')).toBeUndefined()
+  await ok('PUT', now, sign)
+  expect((await send('DELETE', now, undefined, reader)).status).toBe(403)
+  await ok('DELETE', now, undefined, editor)
+  expect(await of(owner, '舊設備')).toBeUndefined()
+})
+
 test('請每個人確認自己的資料：只看得到自己的，能回報哪裡要改，維護的人看得到進度', async () => {
   await table('名冊', { name: 'email', kind: 'text' }, { name: '分機', kind: 'text' })
   await add('名冊', { 名稱: '小安', email: ' Asked@example.com ', 分機: '101' })

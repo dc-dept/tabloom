@@ -599,6 +599,19 @@ export async function ensureSettings(db: Db) {
       name text,
       primary key (database_id, table_name)
     );
+    -- 貼在表上的告示，過了 ends 就不再出現。instead 是請大家改看的另一張表。
+    create table if not exists tabloom.signs (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null,
+      text text not null,
+      until date not null,
+      ends timestamptz not null,
+      instead text,
+      user_id bigint references tabloom.users on delete set null,
+      at timestamptz not null default now(),
+      primary key (database_id, table_name)
+    );
+    delete from tabloom.signs where ends < now();
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)

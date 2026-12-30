@@ -357,6 +357,8 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   }
   for (const { table: name, ...ask } of await meta.asks()) { const table = tables.get(name); if (table?.fields.some((f) => f.name === ask.field)) table!.ask = ask }
   for (const { table: name, ...check } of await meta.checks()) { const table = tables.get(name); if (table) table.check = check }
+  // 請大家改看的那張表，看不到的人不會知道有它。
+  for (const { table: name, instead, ...sign } of await meta.signs()) { const table = tables.get(name); if (table) table.sign = { ...sign, ...(instead !== null && tables.has(instead) && { instead }) } }
   for (const g of await meta.gates()) {
     const table = tables.get(g.table), { fields, add, del } = g.config
     if (!table) continue
