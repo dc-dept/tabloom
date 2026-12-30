@@ -43,10 +43,11 @@ export class Reports {
     })
   }
 
-  /** 改好了，或看過覺得不用改。說的人會看到已經處理。 */
-  async settle(cat: Catalog, owner: Owner, id: string) {
-    const { rowCount } = await this.#db.query(`update tabloom.reports set done_at = now() where database_id = $1 and id::text = $2 and done_at is null and table_name = any($3)`,
+  /** 改好了，或看過覺得不用改。說的人會看到已經處理。回傳是誰說的。 */
+  async settle(cat: Catalog, owner: Owner, id: string): Promise<string | null> {
+    const { rows: [done] } = await this.#db.query<{ by: string | null }>(`update tabloom.reports set done_at = now() where database_id = $1 and id::text = $2 and done_at is null and table_name = any($3) returning user_id::text as by`,
       [owner.database, id, cat.tables.filter(canKeep).map((t) => t.name)])
-    if (!rowCount) throw new UserError('這一件已經處理過了。', 404)
+    if (!done) throw new UserError('這一件已經處理過了。', 404)
+    return done.by
   }
 }

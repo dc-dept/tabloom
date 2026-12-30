@@ -52,7 +52,7 @@ export class AdviceBook {
 
   /** 給本人看的，每張表一組。依據與有錯的那幾筆都現查，只要有一筆後來看不到，整個建議就不給，因為文字裡抄了它的內容。 */
   async all({ database, user }: Owner, target: Db, cat: Catalog): Promise<Record<string, Suggestion[]>> {
-    const { rows } = await this.#db.query<{ oid: string; key: string; by: string; payload: Buffer }>('select table_oid::text as oid, key, key_name as by, payload from tabloom.advice where database_id = $1 and user_id = $2', [database, user])
+    const { rows } = await this.#db.query<{ oid: string; key: string; by: string; payload: Buffer }>('select table_oid::text as oid, key, key_name as by, payload from tabloom.advice where database_id = $1 and user_id = $2 order by id', [database, user])
     if (!rows.length) return {}
     const names = await tableNames(target, cat)
     const list = rows.flatMap(({ oid, payload, ...a }) => {

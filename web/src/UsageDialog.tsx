@@ -1,39 +1,8 @@
 import { useEffect, useState } from 'react'
 import { CLICKS, SCREENS, TASKS, WHO, type UsageReport, type UsageRow, type Who } from '../../shared/usage.ts'
 import { account } from './api.ts'
-import { useAction } from './dialogs.tsx'
 import { Dialog, Hint } from './ui.tsx'
-import { currentScreen, send } from './usage.ts'
-
-/** 任何人都能寫；管理員在「使用狀況」看到。 */
-export function FeedbackDialog({ onClose }: { onClose: () => void }) {
-  const [text, setText] = useState('')
-  const [named, setNamed] = useState(false)
-  const [sent, setSent] = useState(false)
-  // 對話框打開時還停在原本的畫面。
-  const [screen] = useState(() => currentScreen() || 'grid')
-  const { error, busy, run } = useAction(async () => { await account.sendFeedback(text, screen, named); setSent(true) }, () => {})
-  if (sent) {
-    return (
-      <Dialog title="收到了，謝謝" onClose={onClose}>
-        <p>負責 tabloom 的管理員會看到你的意見。</p>
-        <div className="actions"><button className="primary" autoFocus onClick={onClose}>關閉</button></div>
-      </Dialog>
-    )
-  }
-  return (
-    <Dialog title="給意見" onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); run() }}>
-        <label>哪裡不好用，或希望多什麼？
-          <textarea autoFocus rows={4} maxLength={2000} value={text} placeholder="例如：我想把到期的設備印成一張清單" onChange={(e) => setText(e.target.value)} /></label>
-        <label className="toggle"><input type="checkbox" checked={named} onChange={(e) => setNamed(e.target.checked)} />附上我的 email，方便回覆我</label>
-        <Hint>沒有勾選就不會記下是誰寫的。</Hint>
-        {error && <p className="error" role="alert">{error}</p>}
-        <div className="actions"><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={busy || !text.trim()}>送出</button></div>
-      </form>
-    </Dialog>
-  )
-}
+import { send } from './usage.ts'
 
 const minutes = (seconds: number) => (seconds < 60 ? `${seconds} 秒` : `${Math.round(seconds / 60).toLocaleString()} 分鐘`)
 
@@ -57,16 +26,6 @@ export function UsageDialog({ onClose }: { onClose: () => void }) {
       {error && <p className="error" role="alert">{error}</p>}
       {report && (
         <div className="usage">
-          <section>
-            <h3>同事的意見{report.feedback.length > 0 && `（${report.feedback.length}）`}</h3>
-            {report.feedback.length ? (
-              <ul>{report.feedback.map((f) => (
-                <li key={f.id}><p>{f.text}</p>
-                  <small className="hint">{new Date(f.at).toLocaleDateString('zh-TW')}，在「{SCREENS[f.screen] ?? f.screen}」{f.email && `，${f.email}`}
-                    <button className="link" onClick={() => account.settleFeedback(f.id).then(load, (e: Error) => setError(e.message))}>處理好了</button></small></li>
-              ))}</ul>
-            ) : <Hint>還沒有。每個人都能按左下角自己的 email，選「給意見」寫下來。</Hint>}
-          </section>
           <label>哪一類使用者
             <select value={who} onChange={(e) => setWho(e.target.value as Who | '')}>
               <option value="">所有人</option>{Object.entries(WHO).map(([k, label]) => <option key={k} value={k}>{label}</option>)}

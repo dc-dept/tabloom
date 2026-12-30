@@ -38,6 +38,8 @@ export function Comments({ db, table, row, owner }: { db: string; table: Table; 
   const [cleared, setCleared] = useState<Record<string, string[]>>({})
   const [typing, setTyping] = useState<{ from: number; word: string } | null>(null)
   const [pick, setPick] = useState(0)
+  /** 正在改哪一則；before 是改之前正在寫的，取消就放回來。 */
+  const [editing, setEditing] = useState<{ id: string; before: string } | null>(null)
   /** 剛送出的這一則，誰會知道。 */
   const [told, setTold] = useState('')
   const box = useRef<HTMLTextAreaElement>(null), section = useRef<HTMLElement>(null)
@@ -71,7 +73,13 @@ export function Comments({ db, table, row, owner }: { db: string; table: Table; 
   }
   useEffect(() => { if (text) ask() }, [])
 
-  const write = (value: string) => { setText(value); setTold(''); if (value.trim()) unsent.set(key, value); else unsent.delete(key) }
+  const write = (value: string) => { setText(value); setTold(''); if (editing) return; if (value.trim()) unsent.set(key, value); else unsent.delete(key) }
+  const startEdit = (c: RowComment) => {
+    ask()
+    setEditing({ id: c.id, before: editing?.before ?? text }); setText(c.text); setTold(''); setCleared({}); setTyping(null)
+    requestAnimationFrame(() => { box.current?.focus(); box.current?.scrollIntoView({ block: 'nearest' }) })
+  }
+  const stopEdit = () => { setText(editing?.before ?? ''); setEditing(null); setCleared({}); setTyping(null) }
   /** 游標前面正在打的 @ 名字。 */
   const watch = (el: HTMLTextAreaElement) => {
     const m = /(?:^|[^\w.])@([\w.+@-]*)$/.exec(el.value.slice(0, el.selectionStart))
@@ -103,10 +111,17 @@ export function Comments({ db, table, row, owner }: { db: string; table: Table; 
   const stuck = mentioned.filter((p) => !agreed(p))
   const send = useAction(async () => {
     try {
-      const added = await api.comment(table.name, row, text.trim(), [
+      const to = [
         ...mentioned.map((p) => ({ user: p.id, mention: true, fields: p.missing })),
         ...others.filter(agreed).map((p) => ({ user: p.id, mention: false, fields: p.missing })),
-      ])
+      ]
+      if (editing) {
+        const now = await api.editComment(editing.id, text.trim(), to)
+        setSaid((all) => all.map((c) => (c.id === now.id ? now : c)))
+        stopEdit()
+        return setTold('改好了。')
+      }
+      const added = await api.comment(table.name, row, text.trim(), to)
       setSaid((now) => [...now, added])
       write('')
       setTold(mentioned.length ? `留言好了，${mentioned.map((p) => shortName(p.email)).join('、')} 會收到提醒。` : '留言好了，打開這一筆的同事看得到。要提醒誰，就用 @ 提到他。')
@@ -118,7 +133,7 @@ export function Comments({ db, table, row, owner }: { db: string; table: Table; 
       throw e
     }
   }, () => {})
-  const remove = useAction(async (id: string) => { await api.removeComment(id); setSaid((now) => now.filter((c) => c.id !== id)) }, () => {})
+  const remove = useAction(async (id: string) => { await api.removeComment(id); if (editing?.id === id) stopEdit(); setSaid((now) => now.filter((c) => c.id !== id)) }, () => {})
   // 挑名字、要確認的與送出的按鈕出現時，都要在看得到的地方。
   const end = useRef<HTMLDivElement>(null)
   useEffect(() => { if (told) box.current?.scrollIntoView({ block: 'nearest' }) }, [told])
@@ -131,17 +146,18 @@ export function Comments({ db, table, row, owner }: { db: string; table: Table; 
       {said.length > 0 && (
         <ul>
           {said.map((c) => (
-            <li key={c.id}>
-              <span className="hint">{c.mine ? '你' : shortName(c.by)}　{when.format(new Date(c.at))}</span>
+            <li key={c.id} data-editing={editing?.id === c.id || undefined}>
+              <span className="hint">{c.mine ? '你' : shortName(c.by)}　{when.format(new Date(c.at))}{c.edited && '　改過'}</span>
               <Said text={c.text} mentions={c.mentions} />
               {!c.mine && c.by && c.by !== me && <button type="button" className="link" onClick={() => reply(c.by!)}>回覆</button>}
+              {c.mine && <button type="button" className="link" aria-label={`修改留言：${c.text.slice(0, 20)}`} onClick={() => startEdit(c)}>修改</button>}
               {(c.mine || owner) && <button type="button" className="link" disabled={remove.busy} aria-label={`刪除留言：${c.text.slice(0, 20)}`} onClick={() => remove.run(c.id)}>刪除</button>}
             </li>
           ))}
         </ul>
       )}
       {told && <p className="hint" role="status">{told}</p>}
-      <textarea ref={box} rows={2} maxLength={2000} aria-label="寫留言" placeholder="寫下留言，輸入 @ 可以提到同事" value={text} onFocus={ask}
+      <textarea ref={box} rows={2} maxLength={2000} aria-label={editing ? '修改留言' : '寫留言'} placeholder="寫下留言，輸入 @ 可以提到同事" value={text} onFocus={ask}
         onChange={(e) => { write(e.target.value); watch(e.target) }}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return
@@ -163,7 +179,7 @@ export function Comments({ db, table, row, owner }: { db: string; table: Table; 
         </label>
       ))}
       {mentioned.length > 0 && <Hint>{mentioned.map((p) => shortName(p.email)).join('、')} 會收到提醒。</Hint>}
-      {(text.trim() || send.busy) && <div className="actions" ref={end}><button type="button" className="primary" disabled={!ready} onClick={send.run}>送出留言</button></div>}
+      {(text.trim() || editing || send.busy) && <div className="actions" ref={end}>{editing && <button type="button" onClick={stopEdit}>取消</button>}<button type="button" className="primary" disabled={!ready} onClick={send.run}>{editing ? '儲存' : '送出留言'}</button></div>}
       {(failed || send.error || remove.error) && <p className="error" role="alert">{send.error || remove.error || failed}</p>}
     </section>
   )

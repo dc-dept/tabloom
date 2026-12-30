@@ -38,6 +38,12 @@ export class Requests {
     throw new UserError(`你還有 ${MAX} 件申請在等，等有人回覆再送。`, 429)
   }
 
+  /** 不需要了，自己收回還在等的那一件。 */
+  async withdraw(database: string, user: string) {
+    const { rowCount } = await this.#db.query(`delete from tabloom.requests where database_id::text = $1 and user_id = $2 and state = 'waiting'`, [database, user])
+    if (!rowCount) throw new UserError('這件申請已經處理過了，請重新整理。', 404)
+  }
+
   async list(database: string): Promise<AccessRequest[]> {
     const { rows } = await this.#db.query<AccessRequest>(
       `select r.id::text, u.email, r.access, r.note, to_json(r.at) #>> '{}' as at, coalesce(s.access, m.access) as has

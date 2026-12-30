@@ -1,3 +1,4 @@
+import { touring } from './touring.ts'
 import { useEffect, useState } from 'react'
 import type { Pin, ShelfItem, Table } from '../../shared/types.ts'
 import { CHANGED, useApi } from './api.ts'
@@ -75,7 +76,7 @@ export function PinButton({ table, row }: Pin) {
   const [on, setOn] = useState<boolean | null>(null)
   const [error, setError] = useState('')
   useEffect(() => {
-    api.sawRow({ table, row }).then(() => dispatchEvent(new Event(SAW)), () => {})
+    if (!touring.now) api.sawRow({ table, row }).then(() => dispatchEvent(new Event(SAW)), () => {})
     api.pins().then((pins) => setOn(pins.some((p) => same(p, { table, row }))), () => {})
   }, [api, table, row])
   if (on === null) return null

@@ -147,6 +147,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 救回刪除(p) {
     await p.click(p.page.getByLabel('打開「安和診所」'))
     await p.click('刪除這筆')
+    await p.click('只刪這一筆')
     await p.click(p.page.locator('.toast').getByText('復原'))
     await p.page.getByText('共 4 筆').waitFor()
   },
@@ -832,7 +833,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.goto(p.page.url().split('#')[0]!); await p.page.reload()
     await expect.poll(() => badge.textContent()).toBe('1')
     await p.page.locator('.sidebar').getByText('專案', { exact: true }).click()
-    await p.page.getByLabel('打開「門市庫存盤點」').click(); await p.page.getByRole('button', { name: '刪除這筆' }).click()
+    await p.page.getByLabel('打開「門市庫存盤點」').click(); await p.page.getByRole('button', { name: '刪除這筆' }).click(); await p.page.getByRole('button', { name: '只刪這一筆' }).click()
     await expect.poll(() => badge.textContent()).toBe('0')
   },
   async 接上報表(p) {
@@ -1417,8 +1418,15 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     expect(await p.page.getByText('（還沒打開他的連結）').count()).toBe(1)
   },
   async 說出不好用的地方(p) {
-    await p.click(p.page.getByRole('button', { name: /你的帳號與設定/ })); await p.click('給意見'); await p.type('希望能寄信通知'); await p.click(p.page.getByLabel(/附上我的 email/)); await p.click('送出')
+    await p.click(p.page.getByRole('button', { name: /你的帳號與設定/ })); await p.click('給意見'); await p.type('希望能寄信通知');  await p.click('送出')
     await p.page.getByText('收到了，謝謝').waitFor()
+  },
+  async 回覆同事的意見(p) {
+    await p.click('首頁'); await p.click(p.page.getByText('有 2 則意見還沒回覆'))
+    await p.click(p.page.getByRole('checkbox', { name: /寄信通知/ })); await p.click(p.page.getByLabel('回覆這 1 則')); await p.type('下個月會加上'); await p.click(p.page.getByRole('button', { name: '回覆「會改」' }))
+    await p.page.getByText('已回覆 1 則').waitFor()
+    await p.click(p.page.getByRole('checkbox', { name: /紫色/ })); await p.click(p.page.getByLabel('回覆這 1 則')); await p.type('可以在「顯示方式」自己換'); await p.click(p.page.getByRole('button', { name: '回覆「這次不改」' }))
+    await p.page.getByText('都回覆了').waitFor()
   },
   async 找誰更正(p) {
     await p.click(p.cell(0, 0))
@@ -1932,7 +1940,7 @@ for (const as of ['view', 'edit', undefined] as const) {
           else if (!(await page.locator('.help').isVisible())) await page.locator('.help-button:visible').last().click()
         }
         await show()
-        const guides = page.locator('.help details')
+        const guides = page.locator('.help details:not(.help-chapters)')
         const n = await guides.count()
         expect(n).toBeGreaterThan(4)
         // 手機上左邊沒有選單，也沒有鍵盤可以按。
@@ -2439,8 +2447,43 @@ test('關係圖可以拖曳、縮放，自己排的位置換一台電腦也在',
     expect(await at('客戶')).toEqual(was)
     await page.getByRole('button', { name: '復原', exact: true }).click()
     expect(await at('客戶')).toEqual(last)
+    // 點一張表，只亮出和它有關的；再打開它。
     await page.locator('.table-box').getByRole('button', { name: '客戶', exact: true }).click()
+    expect([await box('工作').getAttribute('data-dim'), await box('專案').getAttribute('data-dim')]).toEqual(['true', 'false'])
+    expect(await page.locator('.edge-label').first().innerText()).toMatch(/一筆.+\n很多筆.+/)
+    expect(await page.locator('.table-box li').count()).toBe(0)
+    await page.getByRole('button', { name: '看「客戶」的欄位' }).click(); await box('客戶').getByText('聯絡人').waitFor()
+    await page.getByRole('button', { name: '打開「客戶」' }).click()
     await page.getByRole('heading', { name: '客戶' }).waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('表名下面看得到關聯，按了就過去；刪除時可以挑連著的一起刪，一次復原', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser, {})
+  page.setDefaultTimeout(5000)
+  const total = async (table: string) => { await page.locator('.sidebar').getByText(table, { exact: true }).click(); await page.getByRole('heading', { name: table, exact: true }).waitFor() }
+  try {
+    await total('專案')
+    const row = page.getByRole('navigation', { name: '和這張表有關聯的表格' })
+    expect((await row.innerText()).replace(/\s+/g, ' ')).toBe('關聯 客戶 ← 專案 ← 工作 看關係圖')
+    await row.getByRole('link', { name: '客戶' }).click(); await page.getByRole('heading', { name: '客戶', exact: true }).waitFor()
+    await page.getByLabel('打開「山海精機」').click(); await page.getByRole('button', { name: /^刪除這筆/ }).click()
+    const dialog = page.locator('dialog', { hasText: '刪除「山海精機」？' })
+    await dialog.getByText('專案（2 筆）').waitFor()
+    await dialog.getByRole('button', { name: '取消' }).click(); expect(await page.getByText('共 4 筆').count()).toBe(1)
+    await page.getByRole('button', { name: /^刪除這筆/ }).click()
+    await dialog.getByLabel(/^產線看板/).check(); await dialog.getByRole('button', { name: '一共刪除 2 筆' }).click()
+    await page.getByText('已刪除「山海精機」和連著的 1 筆').waitFor()
+    await total('專案'); await page.getByText('共 5 筆').waitFor(); await page.getByRole('gridcell', { name: '設備保養紀錄' }).waitFor()
+    await total('客戶'); await page.getByText('共 3 筆').waitFor()
+    await page.locator('.grid').focus(); await page.keyboard.press('Control+z'); await page.getByText('共 4 筆').waitFor()
+    await total('專案'); await page.getByText('共 6 筆').waitFor()
+    await expect.poll(() => page.getByRole('gridcell', { name: '山海精機' }).count()).toBe(2)
+    await row.getByRole('button', { name: '看關係圖' }).click(); await page.getByRole('heading', { name: '「專案」怎麼連' }).waitFor()
   } finally {
     await page.context().close()
     await world.close()
@@ -6978,7 +7021,7 @@ test('共用金鑰可以只給幾筆、幾欄；有幾欄遮住的同事看得�
     expect(rows.map((r: { values: object }) => r.values)).toEqual([expect.objectContaining({ 姓名: '林小安', 部門: '業務', 手機: '0912-***-678' })])
     expect(JSON.stringify(rows)).not.toMatch(/月薪|52000|0912345678/)
     // 再打開來改，原本的設定還在。
-    await page.getByLabel('更改「客服的 AI」看得到的表格').click()
+    await page.getByLabel('更改「客服的 AI」的名稱與看得到的表格').click()
     await page.getByLabel('「名冊」看得到哪些資料').click()
     expect(await page.getByLabel('「手機」看不看得到').inputValue()).toBe('mask')
 
@@ -7799,6 +7842,87 @@ test('手機上畫面的名稱很長時，表名看得完，也不會疊到「�
     const [a, b] = [(await tabs.boundingBox())!, (await more.boundingBox())!]
     expect(a.x + a.width).toBeLessThanOrEqual(b.x)
     expect(await title.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
+  } finally { await page.context().close(); await world.close() }
+})
+
+test('左邊的「⋯」就能改名、刪除表格；再按一次畫面標籤能改名、刪除，刪錯了放得回來', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  const { id } = await world.call('POST', '/tables/客戶/views', { kind: 'grid', name: '重要客戶', config: emptyConfig() })
+  await world.call('POST', '/tables', { name: '用完就丟', fields: [{ name: '名稱', kind: 'text' }] })
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    const side = page.locator('.sidebar'), menu = page.locator('.side-list .menu'), tabs = page.locator('.tabs'), box = page.locator('dialog')
+    await side.getByRole('button', { name: '「客戶」的選項' }).click()
+    await menu.getByText('改名', { exact: true }).click()
+    await box.getByRole('textbox').fill('往來客戶'); await page.keyboard.press('Enter')
+    // 正在看的表改名後，留在原地。
+    await page.getByRole('heading', { name: '往來客戶' }).waitFor()
+    await side.getByRole('button', { name: '「用完就丟」的選項' }).click()
+    await menu.getByText('刪除表格', { exact: true }).click()
+    await box.getByRole('button', { name: '刪除表格' }).click()
+    await side.getByText('用完就丟', { exact: true }).waitFor({ state: 'detached' })
+    // 刪錯了，從左邊救回來；打開的就是救回來的那張。
+    const gone = side.getByRole('button', { name: /^最近刪除的表格/ })
+    await gone.click(); if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gone.png` })
+    await box.getByRole('button', { name: '救回「用完就丟」' }).click()
+    await page.getByRole('heading', { name: '用完就丟' }).waitFor()
+    await gone.waitFor({ state: 'detached' })
+    await side.getByRole('button', { name: '「用完就丟」的選項' }).click()
+    await menu.getByText('刪除表格', { exact: true }).click()
+    await box.getByRole('button', { name: '刪除表格' }).click()
+    await gone.waitFor()
+    await side.getByText('往來客戶', { exact: true }).click()
+    await page.getByRole('heading', { name: '往來客戶' }).waitFor()
+
+    await view(page, '重要客戶')
+    const tab = tabs.getByRole('button', { name: /重要客戶/ })
+    await tab.locator('.tab-more').waitFor(); await tab.click()
+    await tabs.locator('.popover').getByText('改名', { exact: true }).click()
+    await box.getByRole('textbox').fill('大客戶'); await page.keyboard.press('Enter')
+    await tabs.getByText('大客戶', { exact: true }).click()
+    await tabs.locator('.popover').getByText('刪除', { exact: true }).click()
+    await box.getByRole('button', { name: '刪除這個畫面' }).click()
+    await tabs.getByText('大客戶', { exact: true }).waitFor({ state: 'detached' })
+    await page.locator('.toast').getByRole('button', { name: '復原' }).click()
+    await tabs.getByText('大客戶', { exact: true }).waitFor()
+    expect((await world.pool.query('select id::text from tabloom.views where name = $1', ['大客戶'])).rows).toEqual([{ id }])
+  } finally { await page.context().close(); await world.close() }
+})
+
+test('留言寫錯了改得掉；不能重複的規則、給程式的帳號改得了，不必刪掉重來', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/accounts', { name: '報表程式', access: 'view' })
+  await world.call('POST', '/tables/客戶/rules', { kind: 'unique', fields: ['名稱'] })
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    const shot = async (n: string) => { if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-${n}.png` }) }
+    await page.locator('.grid').getByRole('button', { name: /打開/ }).first().click()
+    const panel = page.getByRole('region', { name: '留言' })
+    if (!await panel.count()) await page.getByRole('button', { name: '留言', exact: true }).click()
+    await panel.getByLabel('寫留言').fill('明天打給他'); await panel.getByRole('button', { name: '送出留言' }).click()
+    await panel.getByRole('button', { name: /^修改留言/ }).click()
+    await panel.getByRole('textbox', { name: '修改留言' }).fill('後天打給他'); await shot('comment')
+    await panel.getByRole('button', { name: '儲存' }).click()
+    await panel.getByText('後天打給他').waitFor(); await panel.getByText('改過').waitFor()
+    await page.keyboard.press('Escape'); await page.reload(); await page.locator('.grid').waitFor()
+
+    await page.getByRole('button', { name: '表格選項' }).click()
+    await page.getByText(/避免重複或撞期/).first().click(); await page.locator('dialog').waitFor(); await shot('rules')
+    await page.locator('dialog').getByRole('button', { name: /^修改/ }).click()
+    await page.locator('dialog').getByLabel('聯絡人', { exact: true }).check(); await shot('rule')
+    await page.locator('dialog').getByRole('button', { name: '儲存' }).click()
+    await page.locator('dialog').waitFor({ state: 'detached' })
+    expect((await world.call('GET', '/tables')).tables.find((t: { name: string }) => t.name === '客戶').rules).toMatchObject([{ kind: 'unique', fields: ['名稱', '聯絡人'] }])
+
+    await page.getByText('邀請同事、設定權限').click(); await page.getByText('給其他程式或 AI 使用').click()
+    await page.locator('dialog .people').getByText('報表程式').waitFor(); await shot('accounts')
+    await page.getByRole('button', { name: /^更改「報表程式」/ }).click(); await shot('account')
+    await page.getByLabel('給誰用').fill('月報程式'); await page.getByLabel('可以做什麼').selectOption('edit')
+    await page.locator('dialog').getByRole('button', { name: '儲存' }).click()
+    await page.locator('dialog .people').getByText('月報程式').waitFor()
+    expect((await world.pool.query('select name, access from tabloom.accounts')).rows).toEqual([{ name: '月報程式', access: 'edit' }])
   } finally { await page.context().close(); await world.close() }
 })
 
