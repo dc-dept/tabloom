@@ -13,7 +13,7 @@ import { PeerNote } from './Peers.tsx'
 import { usePlace } from './together.ts'
 import { PinButton } from './Shelf.tsx'
 import { Comments } from './Comments.tsx'
-import { RowReports, toFix, useReports } from './Reports.tsx'
+import { RowReports, SayWrong, toFix, useReports } from './Reports.tsx'
 import { MadeMark } from './Made.tsx'
 import { holdsNew, RowWaiting, useWaitingCells, WaitingMark, whoText } from './Gate.tsx'
 import { RowHistory } from './RowHistory.tsx'
@@ -222,7 +222,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
         <button className="icon" onClick={onClose} aria-label="關閉">✕</button>
       </header>
       {row?.id && <RowWaiting db={db} table={table} row={row} onDone={(text) => onRelated?.(text)} />}
-      {row?.id && table.primaryKey && canEdit && <RowReports key={`to fix ${row.id}`} table={table} row={row.id} canEdit />}
+      {row?.id && table.primaryKey && <RowReports key={`said ${row.id}`} db={db} table={table} row={row.id} onDone={(text) => onRelated?.(text)} />}
       {reply !== undefined && <p className="notice" role="note">{reply}</p>}
       {row?.id && table.primaryKey && (
         <p className="panel-tools">
@@ -316,7 +316,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
             )}
           </div>
         ))}
-        {row?.id && table.primaryKey && !canEdit && <RowReports key={row.id} table={table} row={row.id} canEdit={false} />}
+        {row?.id && table.primaryKey && !canEdit && <SayWrong key={row.id} table={table} row={row} />}
         {row?.id && table.primaryKey && <Comments key={`comments ${row.id}`} db={db} table={table} row={row.id} owner={manager === null} />}
         {row?.id && table.primaryKey && <RowHistory table={table} row={row} open={history} onRevert={onRevert} onRecent={onRecent} />}
       </form></At>

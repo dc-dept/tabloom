@@ -131,10 +131,11 @@ export function LimitDialog({ database, member, tables, onDone, onClose }: {
         <label>哪一張表
           <select value={name} onChange={(e) => { setName(e.target.value); setDraft(null) }}>
             {!name && <option value="">請選擇</option>}
-            {tables.map((t) => <option key={t.name} value={t.name}>{t.name}{hint(t.name)}</option>)}
+            {tables.map((t) => <option key={t.name} value={t.name}>{t.name}{hint(t.name)}{t.draft && '（草稿）'}</option>)}
           </select>
         </label>
         {saved && !saved.active && <p className="error" role="alert">這個限制已經在 tabloom 之外被移除，對方現在看得到全部。再按一次「儲存」就會恢復。</p>}
+        {table?.draft && <Hint className="notice">這張表還是草稿，變成正式後才照這裡設定的給看。</Hint>}
         {table && !table.can.alter && <p className="error">這張表不是用你的資料庫帳號建立的，不能設定。請資料庫管理者處理。</p>}
         {table && table.can.alter && (
           <>

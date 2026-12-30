@@ -131,6 +131,8 @@ export async function ensureSettings(db: Db) {
       foreign key (database_id, user_id) references tabloom.members (database_id, user_id) on delete cascade
     );
     create index if not exists member_keys_member on tabloom.member_keys (database_id, user_id);
+    -- 不管幾筆，寫入前都先請本人確認。以前開的金鑰照原本的做法。
+    alter table tabloom.member_keys add column if not exists confirm_writes boolean not null default false;
     -- 用個人金鑰送來的修改。waiting 要由本人在畫面上確認才會寫入；payload 加密，寫入後改存怎麼復原。
     create table if not exists tabloom.key_changes (
       id bigint generated always as identity primary key,
@@ -278,6 +280,23 @@ export async function ensureSettings(db: Db) {
       done_at timestamptz
     );
     create index if not exists reports_table on tabloom.reports (database_id, table_name);
+    -- payload 是他直接填好的內容，加密存著。how 是怎麼處理的，reply 是不改的原因。那一筆刪除、改編號時依 table_oid 跟著走，和留言一樣（comments.ts 的 followRows）。
+    alter table tabloom.reports add column if not exists payload bytea, add column if not exists table_oid bigint, add column if not exists gone timestamptz,
+      add column if not exists how text check (how in ('applied', 'done', 'kept')), add column if not exists reply text not null default '', add column if not exists seen boolean not null default false;
+    -- 由他的 AI 替他送的。
+    alter table tabloom.reports add column if not exists ai boolean not null default false;
+    -- 透過 AI 查不到的：缺哪一類資料。不記是誰問的，連這裡也查不到；table_oid 是 null 表示沒有哪張表合適，只給管理者看。
+    -- payload 加密；digest 是帶密鑰的雜湊，同樣的只留一件。處理過的留著，再有人問也不再列。day 只用來清掉太久的。
+    create table if not exists tabloom.missing (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_oid bigint,
+      digest bytea not null,
+      payload bytea not null,
+      day date not null default current_date,
+      done boolean not null default false
+    );
+    create unique index if not exists missing_once on tabloom.missing (database_id, coalesce(table_oid, 0), digest);
     -- 看過、確定沒有錯的可疑資料。key 是依內容算出來的代號，看不出內容；內容改了就會重新檢查。
     create table if not exists tabloom.settled (
       database_id bigint not null references tabloom.databases on delete cascade,
@@ -618,7 +637,31 @@ export async function ensureSettings(db: Db) {
       before jsonb,
       primary key (projection_id, row_id)
     );
+    -- 貼在表上的告示，過了 ends 就不再出現。instead 是請大家改看的另一張表。
+    create table if not exists tabloom.signs (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null,
+      text text not null,
+      until date not null,
+      ends timestamptz not null,
+      instead text,
+      user_id bigint references tabloom.users on delete set null,
+      at timestamptz not null default now(),
+      primary key (database_id, table_name)
+    );
+    delete from tabloom.signs where ends < now();
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
+    -- 還是草稿的表；沒有在這裡的就是正式，所以以前的表都算正式。看得到的是資料庫的負責人、建立與負責這張表的人，以及 guests
+    -- （使用者的編號，或 group: 加上分享的編號）。keys 是改回草稿時先停掉的金鑰，變成正式時接回來。
+    create table if not exists tabloom.drafts (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null,
+      user_id bigint references tabloom.users on delete set null,
+      at timestamptz not null default now(),
+      guests text[] not null default '{}',
+      keys bigint[] not null default '{}',
+      primary key (database_id, table_name)
+    );
   `)
 }

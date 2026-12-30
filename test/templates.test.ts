@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
 import { bareName, mainTable, SAMPLE_PREFIX, sampleDay, sampleYearDay, TEMPLATES, TRIES, type Samples } from '../shared/templates.ts'
-import { formulaKind, OPS, type Awaiting, type Change, type ChangeResult, type ChartData, type Database, type DatabaseContents, type Reminder, type Row, type RowPage, type Table } from '../shared/types.ts'
+import { formulaKind, OPS, type Awaiting, type Change, type ChangeResult, type ChartData, type Database, type DatabaseContents, type Reminder, type Report, type Row, type RowPage, type Table } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/roles.ts'
@@ -240,6 +240,14 @@ test('專案範本的甘特圖有先後、里程碑與大項，工作卡住了�
   expect((await samples(t.name))!.tables.flatMap((x) => x.edited)).toEqual([])
   const done = await change(t.name, { update: [{ id: named('選攤位').id!, values: { 狀態: '卡住了' } }] })
   expect(done.automated).toMatchObject([{ name: '工作卡住了就通知負責人', self: true }])
+})
+
+test('聯絡人範本有一件同事說的錯，也填好了對的；清掉那一筆就不再列', async () => {
+  const made = await use('contacts'), list = () => ok<Report[]>('GET', url('reports'))
+  const [said] = await list()
+  expect(said).toMatchObject({ table: made.table, label: '陳大文', by: null, keep: true, edits: [{ field: '電話', before: '02-5550-0113', after: '02-5550-0123' }] })
+  await change(made.table, { remove: [said!.row] })
+  expect(await list()).toEqual([])
 })
 
 test('檢驗退回時，異常紀錄自動多一筆', async () => {

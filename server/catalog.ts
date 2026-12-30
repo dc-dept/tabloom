@@ -202,12 +202,16 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
     rules: (await db.query<RuleRow>(RULES, [schema])).rows,
   }))
   // 看不到的欄位只用來判斷這張表是不是完整的，之後的每一步都當作沒有這一欄。設定要藏起來的，就算有人在別處開放了也不顯示。
-  const shut = (c: ColumnRow) => !c.readable || (c.field_name !== null && !c.pk && Object.hasOwn(limits.get(c.table_name)?.columns ?? {}, c.field_name))
+  const dark = (c: ColumnRow) => !c.readable || (c.field_name !== null && !c.pk && Object.hasOwn(limits.get(c.table_name)?.columns ?? {}, c.field_name))
   // AI 從看不到的原文產生的欄位也一樣，就算資料庫的權限被人在別處改過。
   const made = await meta.projections()
-  const blind = new Map(made.filter((p) => columns.some((c) => c.table_name === p.table && c.field_name === p.field && shut(c))).map((p) => [p, new Set(p.outputs.map((o) => o.name))]))
-  const covered = (c: ColumnRow) => shut(c) || [...blind].some(([p, names]) => p.table === c.table_name && names.has(c.field_name ?? ''))
-  const all = columns.filter((c) => !covered(c)), kept = columns.filter(covered)
+  const blind = new Map(made.filter((p) => columns.some((c) => c.table_name === p.table && c.field_name === p.field && dark(c))).map((p) => [p, new Set(p.outputs.map((o) => o.name))]))
+  const covered = (c: ColumnRow) => dark(c) || [...blind].some(([p, names]) => p.table === c.table_name && names.has(c.field_name ?? ''))
+  // 看不到的草稿當作沒有這張表，連同它的配對表格。個別的帳號在資料庫裡就讀不到；同一個群組共用一個帳號，靠這裡分出是誰。
+  const drafts = await meta.closedDrafts(), shut = new Set(drafts.closed)
+  if (shut.size) for (const p of pairings) if (shut.has(p.table) || columns.some((c) => c.table_name === p.via && c.link_table !== null && shut.has(c.link_table))) shut.add(p.via)
+  const open = columns.filter((c) => !shut.has(c.table_name))
+  const all = open.filter((c) => !covered(c)), kept = open.filter(covered)
   const paired = new Set(pairings.map((p) => p.via))
   // 個人金鑰只選了寬表時，明細表只留寬表用到的欄位，而且只能查；和公用金鑰的 shareCells 相同。
   const parts = new Map<string, Set<string>>()
@@ -366,6 +370,8 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   }
   for (const { table: name, ...ask } of await meta.asks()) { const table = tables.get(name); if (table?.fields.some((f) => f.name === ask.field)) table!.ask = ask }
   for (const { table: name, ...check } of await meta.checks()) { const table = tables.get(name); if (table) table.check = check }
+  // 請大家改看的那張表，看不到的人不會知道有它。
+  for (const { table: name, instead, ...sign } of await meta.signs()) { const table = tables.get(name); if (table) table.sign = { ...sign, ...(instead !== null && tables.has(instead) && { instead }) } }
   for (const g of await meta.gates()) {
     const table = tables.get(g.table), { fields, add, del } = g.config
     if (!table) continue
@@ -380,6 +386,7 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
       if (detail) detail.gate = { fields: detail.fields.filter(canGate).map((f) => f.name), add: true, del: true, holds, approve: approve(detail), who }
     }
   }
+  for (const { name, by, at, of } of drafts.all) { const table = tables.get(name); if (table) table.draft = { by, at, ...(of && { of }) } }
   // 有沒有藏起來的欄位、叫什麼名稱，都不告訴他。
   for (const [name, { match, filters }] of limits) { const table = tables.get(name); if (table && filters.length) table.limit = { match, filters } }
   for (const { table_name, config: whole, owner, ...rest } of views) {

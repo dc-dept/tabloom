@@ -58,7 +58,9 @@ const closeMade = (table: Table, limit: RowLimit): RowLimit => {
  * 要在交易裡執行，而且設定要先存好：配對與明細會看存好的內容。
  */
 export async function applyLimit(tx: pg.PoolClient, cat: Catalog, table: Table, chosen: RowLimit, member: Managed) {
-  const limit = closeMade(table, chosen)
+  // 還是草稿時，沒受邀的人不管原本的設定是什麼都看不到。
+  const draft = (await cat.meta.drafts()).some((d) => d.name === table.name && !d.open.includes(member.user))
+  const limit: RowLimit = draft ? { match: 'all', filters: [], hidden: true } : closeMade(table, chosen)
   const ref = cat.ref(table)
   const role = quote(member.username)
   const policy = quote(PREFIX + member.username)
@@ -76,7 +78,7 @@ export async function applyLimit(tx: pg.PoolClient, cat: Catalog, table: Table, 
   const [cell] = limit.filters.length ? cat.cellsIn(table.name) : []
   if (cell) throw new UserError(`「${table.name}」存的是「${cell.table.name}」的每一格，請到「${cell.table.name}」設定對方看得到哪幾列，這裡會跟著一樣。`, 409)
   if (!limit.hidden) {
-    const saved = await cat.meta.limitsOf(member.user)
+    const saved = await cat.meta.savedLimitsOf(member.user)
     const wide = cat.cellsIn(table.name).find((c) => saved.some((l) => l.hidden && l.name === c.table.name))
     if (wide) throw new UserError(`對方看不到「${wide.table.name}」，所以也看不到存它每一格的「${table.name}」。請先開放「${wide.table.name}」。`, 409)
   }
@@ -209,7 +211,7 @@ export async function keepColumns<T>(tx: pg.PoolClient, cat: Catalog, reload: ()
   const saved = []
   for (const [name, was] of await columnNumbers(tx, cat, tables)) {
     const limits = []
-    for (const l of (await cat.meta.limits(name)).filter((l) => l.limit.columns)) limits.push({ ...l, known: l.access === 'view' ? [] : (await mixed(name, l.limit)).map((r) => r.id) })
+    for (const l of (await cat.meta.savedLimits(name)).filter((l) => l.limit.columns)) limits.push({ ...l, known: l.access === 'view' ? [] : (await mixed(name, l.limit)).map((r) => r.id) })
     saved.push({ ...was, limits })
   }
   const result = await run()
@@ -227,7 +229,7 @@ export async function keepColumns<T>(tx: pg.PoolClient, cat: Catalog, reload: ()
     }
     for (const { user } of limits) {
       // 執行時條件可能跟著改了，所以重新讀一次；欄位照原本的。
-      const found = (await now.meta.limits(table.name)).find((l) => l.user === user)
+      const found = (await now.meta.savedLimits(table.name)).find((l) => l.user === user)
       if (!found) continue
       const { limit, ...member } = found, columns: Record<string, ColumnLimit> = {}
       const { columns: closed = {} } = limits.find((l) => l.user === user)!.limit
@@ -369,13 +371,16 @@ async function tidy(tx: Db, refs: string[]) {
 }
 
 /** 看不到這張表全部內容的人；明細表跟著寬表。 */
-export const limitsOn = async (cat: Catalog, table: Table) =>
-  (await Promise.all([...new Set([table.name, ...cat.cellsIn(table.name).map((c) => c.table.name)])].map((name) => cat.meta.limits(name)))).flat()
+export const limitsOn = async (cat: Catalog, table: Table, /** 草稿變成正式之後的樣子。 */ later = false) =>
+  (await Promise.all([...new Set([table.name, ...cat.cellsIn(table.name).map((c) => c.table.name)])].map((name) => (later ? cat.meta.savedLimits(name) : cat.meta.limits(name))))).flat()
+
+/** 內容要放進 target 時，看誰的限制：target 還是草稿的話，要照變成正式之後的樣子，不然到時候才露出來。 */
+export const comesLater = async (cat: Catalog, target: string) => (await cat.meta.drafts()).some((d) => d.name === target)
 
 /** 這一欄的內容加進 target 的 label 之後，誰會看到原本看不到的。 */
 export async function newlySeen(cat: Catalog, source: Table, field: string, target: Table, label: string) {
-  const there = await cat.meta.limits(target.name)
-  return (await limitsOn(cat, source)).filter(({ user, limit }) => {
+  const later = await comesLater(cat, target.name), there = await (later ? cat.meta.savedLimits(target.name) : cat.meta.limits(target.name))
+  return (await limitsOn(cat, source, later)).filter(({ user, limit }) => {
     if (!limit.hidden && !limit.filters.length && !limit.columns?.[field]) return false
     const at = there.find((l) => l.user === user)?.limit
     // 遮住的還看得到一部分。
@@ -444,7 +449,7 @@ export const followLimit = (cat: Catalog, table: Table, filters: Filter[], field
 
 /** 選項改名後，條件要的內容也跟著改，否則同事會突然什麼都看不到。 */
 export async function renameLimitValues(tx: pg.PoolClient, cat: Catalog, table: Table, field: string, renames: ReadonlyMap<string, string>) {
-  for (const { limit, ...member } of await cat.meta.limits(table.name)) {
+  for (const { limit, ...member } of await cat.meta.savedLimits(table.name)) {
     const filters = followLimit(cat, table, limit.filters, field, renames)
     if (JSON.stringify(filters) === JSON.stringify(limit.filters)) continue
     await applyLimit(tx, cat, table, { ...limit, filters }, member)
@@ -454,6 +459,6 @@ export async function renameLimitValues(tx: pg.PoolClient, cat: Catalog, table: 
 
 /** 條件用到的欄位不能刪除或換類型，否則限制會跟著消失。 */
 export async function checkUnlimited(cat: Catalog, table: Table, field: string) {
-  const who = (await cat.meta.limits(table.name)).filter((l) => l.limit.filters.some((f) => f.field === field)).map((l) => l.email)
+  const who = (await cat.meta.savedLimits(table.name)).filter((l) => l.limit.filters.some((f) => f.field === field)).map((l) => l.email)
   if (who.length) throw new UserError(`「${field}」用來決定 ${who.join('、')} 看得到哪些資料。請先到「邀請同事、設定權限」改掉條件。`, 409)
 }

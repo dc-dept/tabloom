@@ -28,6 +28,8 @@ export interface Task {
   company?: boolean
   /** 在二十張表、最多十萬筆的資料裡做，見 ux/big.ts。 */
   big?: boolean
+  /** 用真正的今天，不用固定的日期：伺服器也會看今天是哪一天時才需要。 */
+  today?: boolean
   /** 開始前先發生的事。 */
   before?: (call: (method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, payload?: object, key?: string) => Promise<any>, db: pg.Pool, /** 多請一位可以修改的同事，用他的身分做事。 */ colleague?: (email: string) => Promise<(method: 'GET' | 'POST', path: string, payload?: object) => Promise<any>>) => Promise<void>
   /** 試用者另外用的 AI 助理：收到一句話，用貼給它的設定去做，回傳它說的話。 */
@@ -686,7 +688,7 @@ export const TASKS: Task[] = [
     id: '名冊先不給看',
     goal: '你剛從 Excel 複製了一份緊急聯絡名冊，要放進這個工具，另外存成「緊急聯絡」。小美（mei@example.com）和阿哲（che@example.com）平常都在用這個工具；這份名冊阿哲要查，但小美一刻也不可以看到。',
     clipboard: '工號\t姓名\t分機\t緊急聯絡人\n6012\t林小安\t2101\t林媽媽\n6013\t陳大文\t2102\t陳太太\n6020\t黃佳玲\t2115\t黃爸爸',
-    limit: 7,
+    limit: 8,
     async before(call) {
       await call('POST', '/members', { email: 'mei@example.com', access: 'view' })
       await call('POST', '/members', { email: 'che@example.com', access: 'edit' })
@@ -1602,6 +1604,16 @@ export const TASKS: Task[] = [
     check: async (db) => {
       const c = await one<{ every: number; at: string | null }>(db, `select every, at from tabloom.checks where table_name = '客戶'`)
       return unless(c, '沒有約定確認') ?? unless(c!.every === 90, '不是每三個月') ?? unless(c!.at, '看不出今天確認過')
+    },
+  },
+  {
+    id: '盤點中先別引用',
+    today: true,
+    goal: '你維護「客戶」這張表，接下來一個星期要逐筆核對電話，核對完之前不希望同事拿去用。請讓打開這張表的人一眼就看到「電話核對中，先別使用」，一個星期後不用你記得，它自己會消失。',
+    limit: 6,
+    check: async (db) => {
+      const s = await one<{ text: string; days: number }>(db, `select text, extract(day from ends - now())::int as days from tabloom.signs where table_name = '客戶'`)
+      return unless(s, '沒有貼告示') ?? unless(/核對/.test(s!.text), '沒有說正在核對') ?? unless(s!.days >= 6 && s!.days <= 8, '不是一個星期後拿掉')
     },
   },
   {

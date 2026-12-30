@@ -3,6 +3,8 @@ import type { DbState } from './registry.ts'
 
 import type { AcrossConfig } from './across.ts'
 
+import type { Sign } from './sign.ts'
+
 import type { Display } from './theme.ts'
 
 export type FieldKind =
@@ -422,7 +424,20 @@ export interface Ask { id: string; field: string; message: string; by: string | 
 /** sent 是已經回報、對方還沒改好的。 */
 export interface AskedOf { table: string; rows: Row[]; sent: string[] }
 /** 看的人說某一筆有錯。label 是 null 表示那一筆已經刪除；keep 表示由我處理。 */
-export interface Report { id: string; table: string; row: string; label: string | null; note: string; by: string | null; at: string; done: string | null; mine: boolean; keep: boolean }
+export interface Report {
+  id: string; table: string; row: string; label: string | null; note: string; by: string | null; at: string; done: string | null; mine: boolean; keep: boolean
+  /** 他直接填好的內容。before 是現在的；was 是他寫的時候看到的，後來又被改過才有。 */
+  edits: (FieldEdit & { was?: CellValue })[]
+  /** 照他寫的改了、維護的人自己改好，還是看過決定不改（reply 是原因）；這個功能出現以前處理的是 null。 */
+  how: Settled | null; reply: string
+  /** 說的人看過結果了。 */
+  seen: boolean
+  /** 由他的 AI 替他送的。 */
+  ai: boolean
+}
+/** 透過 AI 查不到的：缺哪一類資料。不帶是誰問的，也不帶時間；table 是 null 表示沒有哪張表合適，只有管理者看得到。 */
+export interface Missing { id: string; table: string | null; note: string }
+export type Settled = 'applied' | 'done' | 'kept'
 /** 留言時要讓誰看到、要不要通知他。fields 是寫的人知道對方看不到、也確認過沒有寫到的欄位。 */
 export interface CommentTo { user: string; mention: boolean; fields: string[] }
 /** 一筆資料上的留言。mentions 是提到的同事的 email。 */
@@ -466,12 +481,28 @@ export interface AskProgress {
   unknown: number
 }
 /** 本人可以直接填新內容的欄位；連到別張表的要由維護的人挑。只能看的人每一欄都是 readonly，所以不看它。 */
-export const canPropose = (f: Field) => !f.primaryKey && !f.formula && !isBorrowed(f) && !f.linkTable
+export const canPropose = (f: Field) => !f.primaryKey && !f.formula && !isBorrowed(f) && !f.linkTable && f.kind !== 'masked'
+/** 說「這筆有錯」時可以直接填的欄位。圖片與檔案用文字說，才不必另外管誰打得開。 */
+export const canCorrect = (f: Field) => canPropose(f) && f.kind !== 'image' && f.kind !== 'file' && f.kind !== 'other'
 export interface Proposal { field: string; value: CellValue }
 export const canBeAsked = (f: Field) => !isBorrowed(f) && (f.kind === 'person' || (f.kind === 'text' && /e-?mail|信箱|電子郵件/i.test(f.name)))
 
 /** 每隔幾天確認一次。 */
 export const CHECK_EVERY: Record<number, string> = { 7: '每週', 30: '每個月', 90: '每三個月', 180: '每半年', 365: '每年' }
+/** 很少改的表，不用請人確認；存成一百年。 */
+export const NEVER = 36_500
+/** 表名旁邊的一句：誰負責、最後一次修改的時間（看不到全部的人沒有）；outside 是還有其他程式直接寫入，那些不算在內。 */
+export interface Care { who: string; mine: boolean; at: string | null; outside: boolean }
+/** 以前常常在改、現在停下來的表格：幾天沒有人改了，之後適合多久確認一次。 */
+export interface Quiet { table: string; days: number; every: number }
+/** 一年內有幾個星期改過、第一次到最後一次隔幾天、到現在幾天。 */
+interface Pace { weeks: number; span: number; days: number }
+/** 平常多久改一次的三倍，至少兩個月。 */
+const patience = ({ weeks, span }: Pace) => Math.max(60, 3 * span / (weeks - 1))
+/** 四個星期以上有人改過，才看得出平常多久改一次；剛建好時集中改的幾天不算。 */
+export const isQuiet = (p: Pace) => p.weeks >= 4 && p.days >= patience(p)
+/** 之後多久確認一次：比平常改的間隔長，才不會一直問。 */
+export const sureEvery = (p: Pace) => Object.keys(CHECK_EVERY).map(Number).find((n) => n >= patience(p)) ?? 365
 export interface TableCheck { every: number; /** 負責的人的 email。 */ who: string }
 
 export interface Table {
@@ -499,10 +530,14 @@ export interface Table {
   marks: Mark[]
   /** 約定多久確認一次內容；at 是上次確認的時間，mine 表示由目前這個人負責。 */
   check?: TableCheck & { at: string | null; by: string | null; mine: boolean }
+  /** 貼在整張表上、會到期的告示。 */
+  sign?: Sign
   /** 正在請每個人確認自己的資料。 */
   ask?: Ask
   /** 這張表有些修改要負責人同意才會生效。 */
   gate?: Gate
+  /** 還是草稿：只有負責人與受邀的人看得到。沒有就是正式。of 是跟著哪一張表。 */
+  draft?: { by: string | null; at: string; of?: string }
   /** 從範本建立的，可能還有範例。 */
   sampled?: true
   /** 目前的資料庫角色在這張表能做的事。 */
@@ -586,6 +621,26 @@ export interface PeopleGroups { groups: PeopleGroup[]; company: { value: string;
 export interface AccessRequest { id: string; email: string; access: 'view' | 'edit'; note: string; at: string; has: Access | null }
 /** 自己申請到哪裡了。member 表示已經可以用。 */
 export interface MyRequest { state: 'none' | 'waiting' | 'refused' | 'member'; reply: string }
+/** 一張表是草稿還是正式，以及切換之後會怎樣。名單只給管理資料庫的人；其他負責人只看得到有哪些同事可以邀請。 */
+export interface TableStage {
+  draft: { by: string | null; at: string; guests: string[] } | null
+  /** 一直看得到的：資料庫的負責人。 */
+  owner: string
+  /** 可以邀請的同事與群組；sees 是現在看得到，will 是變成正式之後（草稿）或之前（正式）看不看得到，不知道的不寫。 */
+  people: { user: string; name: string; group: boolean; sees: boolean; will?: 'all' | 'part' | 'none' }[]
+  /** 用自己的資料庫帳號的人：資料庫另外開放的，tabloom 擋不住。 */
+  outside: string[]
+  /** 給其他程式的帳號與金鑰；草稿時都停用，變成正式時恢復。 */
+  apps: string[]
+  /** 和這張表相連、也還是草稿的。 */
+  linked: string[]
+  /** 改回草稿會停下來的：開放填寫的表單、送到 Teams 或寄出的。 */
+  stops: string[]
+  /** 正式的表連到它，改回草稿後其他人在那裡看不到這幾欄。 */
+  from: string[]
+  /** 最近 30 天有幾位別的同事改過。 */
+  busy: number
+}
 /** 給其他程式或 AI 助理直接連線的 PostgreSQL 帳號。 */
 export interface AppAccount { id: string; name: string; username: string; access: Exclude<Access, 'create'> }
 /** 密碼只在建立或更換時出現一次，tabloom 不保存。 */
@@ -595,10 +650,11 @@ export interface AppConnection { name: string; host: string; port: number; datab
 export interface AccessKey { id: string; name: string; tables: string[]; usedAt: string | null; /** 只開放一部分的表格。 */ limits: MemberLimit[]; /** 以前選過、後來拿掉的表格原本的限制；再選回來時沿用。 */ past: MemberLimit[] }
 
 /** 個人金鑰：能做的是本人的權限，再減去沒勾選的。who 是誰的，只有管理者看別人的時候才有。 */
-export interface MemberKey { id: string; name: string; tables: string[]; write: boolean; create: boolean; usedAt: string | null; expiresAt: string; who?: string }
-export interface KeySettings { name: string; tables: string[]; write: boolean; create: boolean }
+export interface MemberKey { id: string; name: string; tables: string[]; write: boolean; create: boolean; confirm: boolean; usedAt: string | null; expiresAt: string; who?: string }
+/** confirm 是每次寫入前都先請本人確認；沒有寫就維持原本的，新開的則是不用。 */
+export interface KeySettings { name: string; tables: string[]; write: boolean; create: boolean; confirm?: boolean }
 export const KEY_DAYS = [30, 90, 365]
-/** 一小時內 AI 可以直接寫入幾筆；超過的都要本人在畫面上確認。 */
+/** 本人沒有要求每次確認時，一小時內 AI 可以直接寫入幾筆；超過的都要本人在畫面上確認。 */
 export const FREE_ROWS = 20
 /** AI 用個人金鑰送來的一次修改。table 是 null 時，那張表已經刪除或看不到了。 */
 export interface KeyChange { id: string; key: string; table: string | null; action: 'insert' | 'update' | 'create'; rows: number; state: 'waiting' | 'done' | 'undone' | 'refused'; at: string; undoable: boolean }

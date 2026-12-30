@@ -122,7 +122,7 @@ async function checkMovable(tx: Db, cat: Catalog, table: Table, by: Field, link:
 
 /** 新的表列出全部的內容，只看得到部分資料的人會因此看到原本看不到的；資料庫另外設的限制也搬不過去。 */
 export async function checkOpenTo(tx: Db, cat: Catalog, table: Table, names: string[], what: '拆開' | '改') {
-  const limited = (await limitsOn(cat, table)).filter((l) => !l.limit.hidden).map((l) => l.email)
+  const limited = (await limitsOn(cat, table, true)).filter((l) => !l.limit.hidden).map((l) => l.email)
   const { rows: [r] } = await tx.query<{ rows: boolean; columns: boolean; checked: boolean }>(
     `select c.relrowsecurity as rows, exists (select from pg_constraint k join pg_attribute a on a.attrelid = c.oid and a.attnum = any(k.conkey)
                                                where k.conrelid = c.oid and k.contype in ('c', 'f', 'u', 'x') and a.attname = any($2)) as checked, exists (select from pg_attribute a, aclexplode(a.attacl) x where a.attrelid = c.oid and x.grantee <> c.relowner) as columns
@@ -146,7 +146,7 @@ export async function sameAccess(tx: Db, cat: Catalog, from: Table, to: string, 
   for (const { sql } of rows) await tx.query(sql)
   // 明細表跟著寬表藏起來與開放，不另外記，重新開放寬表時才會一起回來。
   if (follow) return
-  for (const { user, limit } of await cat.meta.limits(from.name)) if (limit.hidden) await cat.meta.saveLimit(to, user, { match: 'all', filters: [], hidden: true })
+  for (const { user, limit } of await cat.meta.savedLimits(from.name)) if (limit.hidden) await cat.meta.saveLimit(to, user, { match: 'all', filters: [], hidden: true })
 }
 
 /** 回傳新表的名稱，以及復原要用的內容。acceptLoss 是使用者看過預覽後，同意會消失的內容有幾處。 */

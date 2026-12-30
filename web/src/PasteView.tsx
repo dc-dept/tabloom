@@ -3,12 +3,12 @@ import { columnOf, useSamples } from './samples.ts'
 import { fieldNames, kindsForNew, normalizeCell } from '../../shared/csv.ts'
 import { fillIn, GOOD_FIT, planRow, readPasted, type Choice, type Plan, type RowState } from '../../shared/match.ts'
 import { explainColumn, type Guess, type Note } from '../../shared/tidy.ts'
-import { canMatch, isBorrowed, splitMulti, type CompareResult, type Condition, type DatabaseContents, type EditableKind, type Field, type Member, type Row, type Table, type TableMatch } from '../../shared/types.ts'
+import { canMatch, isBorrowed, splitMulti, type CompareResult, type Condition, type DatabaseContents, type EditableKind, type Field, type Row, type Table, type TableMatch } from '../../shared/types.ts'
 import { widen } from './widen.ts'
 import { clock, useApi } from './api.ts'
 import { sentText } from './Gate.tsx'
 import { NewNamesNote } from './Advice.tsx'
-import { Audience } from './Audience.tsx'
+import { Audience, FIRST, stageBody, type NewStage } from './Audience.tsx'
 import { useAction } from './dialogs.tsx'
 import { display, KIND_LABEL, KINDS, personName, rowTitle } from './format.ts'
 import { arrive, recordFor } from './history.ts'
@@ -59,7 +59,7 @@ export function PasteView({ db, manager, contents, from, example = false, check 
   // null 是建立新表。
   const [target, setTarget] = useState<string | null>(null)
   // 改了貼上的內容，選好的人也要留著。
-  const [hidden, setHidden] = useState<Member[]>([])
+  const [stage, setStage] = useState<NewStage>(FIRST)
   // 使用者不要的整理。
   const [keep, setKeep] = useState<Guess[]>([])
   const pasted = useMemo(() => readPasted(text, { keep }), [text, keep])
@@ -118,7 +118,7 @@ export function PasteView({ db, manager, contents, from, example = false, check 
             {check ? null : trying ? <p className="paste-example notice">這是編出來的範例，可以放心試。按「建立」就會多一張表；試完按表格名稱旁的「⋯」，選「刪除表格」。</p>
               : <Destination data={data} contents={contents} target={target} onPick={setTarget} />}
             {table ? <Compare check={check} key={`${table.name} ${text} ${keep} ${data.head !== null}`} db={db} table={table} data={data} about={about} onClose={onClose} onDone={onDone} reload={reload} />
-              : contents.canCreateTables ? <Create tables={contents.tables} key={`${text} ${keep} ${data.head !== null}`} db={db} manager={manager} hidden={hidden} onHide={setHidden} initial={trying ? freeName('範例：設備清單', contents) : pasted && 'rows' in pasted && pasted.title ? freeName(pasted.title, contents) : ''} data={data} about={about} onClose={onClose} onDone={(name, count) => { arrive(db, name, null, `已建立「${name}」，放入 ${count.toLocaleString()} 筆${hidden.length ? `，${hidden.length > 3 ? `${hidden.length} 位同事` : hidden.map((m) => m.email).join('、')} 看不到` : ''}`); return onDone(name, true) }} />
+              : contents.canCreateTables ? <Create tables={contents.tables} key={`${text} ${keep} ${data.head !== null}`} db={db} manager={manager} stage={stage} onStage={setStage} initial={trying ? freeName('範例：設備清單', contents) : pasted && 'rows' in pasted && pasted.title ? freeName(pasted.title, contents) : ''} data={data} about={about} onClose={onClose} onDone={(name, count) => { arrive(db, name, null, `已建立「${name}」，放入 ${count.toLocaleString()} 筆${stage.draft ? '，先是草稿，只有你看得到' : stage.hidden.length ? `，${stage.hidden.length > 3 ? `${stage.hidden.length} 位同事` : stage.hidden.map((m) => m.email).join('、')} 看不到` : ''}`); return onDone(name, true) }} />
                 : (
                   <>
                     <div className="paste-scroll">
@@ -195,7 +195,7 @@ function Destination({ data, contents, target, onPick }: { data: Data; contents:
   )
 }
 
-function Create({ tables, db, manager, hidden, onHide, initial, data, about, onClose, onDone }: { tables: Table[]; about: About; db: string; manager: string | null; hidden: Member[]; onHide: (hidden: Member[]) => void; initial: string; data: Data; onClose: () => void; onDone: (name: string, count: number) => Promise<void> }) {
+function Create({ tables, db, manager, stage, onStage, initial, data, about, onClose, onDone }: { tables: Table[]; about: About; db: string; manager: string | null; stage: NewStage; onStage: (stage: NewStage) => void; initial: string; data: Data; onClose: () => void; onDone: (name: string, count: number) => Promise<void> }) {
   const api = useApi()
   const [name, setName] = useState(initial)
   const [names, setNames] = useState(() => fieldNames(data.head ?? data.rows[0]!.map((_, i) => `欄位 ${i + 1}`)))
@@ -213,7 +213,7 @@ function Create({ tables, db, manager, hidden, onHide, initial, data, about, onC
   // 名稱都對得上就直接接起來；有對不上的，等建好後再一個一個看。
   const [joins, setJoins] = useState<boolean | null>(null), join = !!known && (joins ?? known.all)
   const { error, busy, run } = useAction(async () => {
-    const made = await api.importTable({ name, fields: names, kinds: join ? kinds.with(known.at, 'text') : kinds, rows, hiddenFrom: hidden.map((m) => m.userId), check: false, acceptLoss: 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+    const made = await api.importTable({ name, fields: names, kinds: join ? kinds.with(known.at, 'text') : kinds, rows, ...stageBody(stage), check: false, acceptLoss: 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
     // 接不起來時資料已經放好了，之後表格上方會再問一次。
     if (join) await api.connect(made.table, known.field, { to: known.table, add: true, acceptLoss: 0, same: [], many: false }).then(() => api.setLookups(made.table, known.field, known.shows)).catch(() => {})
     await onDone(made.table, rows.length)
@@ -222,7 +222,7 @@ function Create({ tables, db, manager, hidden, onHide, initial, data, about, onC
     <>
       <div className="paste-scroll">
         <label className="new-name">新表的名稱<input value={name} placeholder="例如：活動報名" onChange={(e) => setName(e.target.value)} /></label>
-        <Audience db={db} manager={manager} hidden={hidden} onChange={onHide} />
+        <Audience db={db} manager={manager} stage={stage} onChange={onStage} />
         {known && <Hint className="notice" role="note">「{known.field}」裡的名稱{known.all ? '都' : '大多'}在「{known.table}」這張表，{join ? '建好就會接起來' : '建好後可以接起來'}。直接看到{known.more}，不用重抄。</Hint>}
         <ReadNotes {...about} notes={[...about.notes, ...names.flatMap((n, i) => explainColumn(n, data.rows.map((r) => r[i]!), kinds[i]!))]} />
         {note}

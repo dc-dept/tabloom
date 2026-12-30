@@ -107,7 +107,7 @@ test('停用帳號或重設密碼時，金鑰與等確認的修改一起消失�
 
 test('只勾查詢時不能修改；硬要呼叫也不行，取消勾選馬上生效', async () => {
   const token = await newKey('editor', { write: false })
-  expect((await rpc(token, 'tools/list')).tools.map((t: { name: string }) => t.name)).toEqual(['list_tables', 'query_table', 'get_row', 'list_changes'])
+  expect((await rpc(token, 'tools/list')).tools.map((t: { name: string }) => t.name)).toEqual(['list_tables', 'query_table', 'get_row', 'list_changes', 'check_answer', 'tell_keeper'])
   const add = { rows: [row({ 品名: '滑鼠' })] }
   expect(await tool(token, 'add_rows', { table: '訂單', ...add })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('不能做這件事') }] })
   expect((await v1(token, 'POST', '/tables/訂單/rows', add)).status).toBe(403)
@@ -133,6 +133,26 @@ test('只勾查詢時不能修改；硬要呼叫也不行，取消勾選馬上�
   const { token: shared } = await ok('POST', at('keys'), { name: '公用', tables: ['訂單'] })
   expect((await v1(shared, 'POST', '/tables/訂單/rows', add)).status).toBe(403)
   expect(await all()).toHaveLength(2)
+})
+
+test('要求每次確認的，一筆也要本人同意才寫入；關掉後才直接寫入，沒有提到時維持原樣', async () => {
+  const token = await newKey('editor', { confirm: true })
+  const add = async (name: string) => (await v1(token, 'POST', '/tables/訂單/rows', { rows: [row({ 品名: name })] })).body
+  const sent = await add('滑鼠')
+  expect([sent.state, sent.message]).toEqual(['waiting', expect.stringContaining('本人要求每次寫入前都先確認')])
+  expect((await v1(token, 'PATCH', '/tables/訂單/rows', { rows: [{ id: first, ...row({ 品名: '大螢幕' }) }] })).body.state).toBe('waiting')
+  expect((await all()).map((r) => r.values.品名)).toEqual(['螢幕'])
+  const { keys: [key], changes } = await mine('editor')
+  expect(key!.confirm).toBe(true)
+  await ok('POST', at('ai-changes', changes.find((c) => c.action === 'insert')!.id, 'accept'), {}, 'editor')
+  expect((await all()).map((r) => r.values.品名).sort()).toEqual(['滑鼠', '螢幕'].sort())
+  const { days: _, ...same } = allowed
+  await ok('PUT', at('my-keys', key!.id), same, 'editor')
+  expect((await add('鍵盤')).state).toBe('waiting')
+  await ok('PUT', at('my-keys', key!.id), { ...same, confirm: false }, 'editor')
+  expect((await add('耳機')).state).toBe('done')
+  // 關掉以前送來的，還是等本人決定。
+  expect((await mine('editor')).changes.filter((c) => c.state === 'waiting')).toHaveLength(2)
 })
 
 test('新增與修改：寫名稱與一般的文字就好，紀錄寫出是透過哪把金鑰，能一次復原', async () => {
@@ -396,7 +416,7 @@ test('建立新表：本人要能建，連結只能連到選好的表格，新�
   const same = async (name: string) => (await tool(token, 'create_table', { name, fields })).content[0].text
   expect(await same('薪資')).toBe(await same('訂單'))
   const made = await tool(token, 'create_table', { name: '活動', fields })
-  expect(made.structuredContent).toMatchObject({ table: '活動', message: expect.stringContaining('同事也會看到') })
+  expect(made.structuredContent).toMatchObject({ table: '活動', message: expect.stringContaining('先是草稿') })
   // 新表馬上可以用，由本人負責，紀錄也留著。
   expect((await tool(token, 'add_rows', { table: '活動', rows: [row({ 名稱: '尾牙', 等級: '高', 客戶: '山海' })] })).structuredContent.state).toBe('done')
   const tables = (await ok<{ tables: Table[] }>('GET', at('tables'), undefined, 'maker')).tables
@@ -628,7 +648,7 @@ test('時間要寫時區；沒有查到時不說沒有改過；公用的金鑰�
   await change('訂單', { update: [{ id: first, values: { 薪等: wang!.id } }] })
   expect(JSON.stringify((await ask({ from: DAY, field: undefined })).body)).not.toMatch(/薪|王小明/)
   const { token: shared } = await ok('POST', at('keys'), { name: '公用', tables: ['訂單'] })
-  expect([(await v1(shared, 'POST', '/tables/訂單/changes', { from: DAY })).status, (await rpc(shared, 'tools/list')).tools.length]).toEqual([403, 3])
+  expect([(await v1(shared, 'POST', '/tables/訂單/changes', { from: DAY })).status, (await rpc(shared, 'tools/list')).tools.length]).toEqual([403, 4])
   expect(await tool(shared, 'list_changes', { table: '訂單', from: DAY })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('只能查現在的內容') }] })
 })
 

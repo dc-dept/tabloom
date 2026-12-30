@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { isStale } from './CheckDialog.tsx'
-import { canKeep, type AskedOf, type DatabaseContents, type KeyChange, type Mention, type Reminder, type Notice } from '../../shared/types.ts'
+import { canKeep, type AskedOf, type DatabaseContents, type KeyChange, type Mention, type Reminder, type Notice, type Quiet, type Report } from '../../shared/types.ts'
 import { waitingText } from './ai.ts'
 import { CHANGED, type DatabaseApi } from './api.ts'
 import { shortName } from './Comments.tsx'
@@ -10,12 +10,13 @@ import { useFresh } from './fresh.ts'
 export interface Duty { key: string; text: string; count: number; title?: string; /** 是哪一個檢視的提醒。 */ view?: string; open: () => void; /** 自動通知：看過就好，不必做什麼。 */ seen?: { id: string; saw: (ids: string[]) => void } }
 
 /** AI 送來的、請他確認的和他設定的提醒；資料改了就重新計算。 */
-export function useDuties(api: DatabaseApi | null, contents: DatabaseContents | null, waiting: KeyChange[], onReview: (c: KeyChange) => void, onOpen: (r: { table: string; view?: string }) => void, /** 打開某一筆。 */ onRow: (table: string, row: string) => void): Duty[] {
+export function useDuties(api: DatabaseApi | null, contents: DatabaseContents | null, waiting: KeyChange[], quiet: Quiet[], onReview: (c: KeyChange) => void, onOpen: (r: { table: string; view?: string }) => void, /** 打開某一筆。 */ onRow: (table: string, row: string) => void): Duty[] {
   const tables = useMemo(() => contents?.tables ?? [], [contents])
   const [list, setList] = useState<Reminder[]>([])
   const [asked, setAsked] = useState<AskedOf[]>([])
   const [mentions, setMentions] = useState<Mention[]>([])
   const [notices, setNotices] = useState<Notice[]>([])
+  const [settled, setSettled] = useState<Report[]>([])
   const asking = tables.some((t) => t.ask)
   const wanted = tables.some((t) => t.views.some((v) => v.config.remind))
   useEffect(() => {
@@ -62,6 +63,19 @@ export function useDuties(api: DatabaseApi | null, contents: DatabaseContents | 
     return () => { live = false; clearInterval(every); removeEventListener(CHANGED, load); removeEventListener('focus', load) }
   }, [api])
 
+  // 自己說有錯的，維護的人處理了；打開那一筆就算看過。
+  useEffect(() => {
+    setSettled([])
+    if (!api) return
+    let live = true
+    const load = () => { if (!document.hidden) api.reports().then((r) => { if (live) setSettled(r.filter((x) => x.mine && !x.keep && x.how && !x.seen)) }, () => {}) }
+    load()
+    const every = setInterval(load, 60_000)
+    addEventListener(CHANGED, load)
+    addEventListener('focus', load)
+    return () => { live = false; clearInterval(every); removeEventListener(CHANGED, load); removeEventListener('focus', load) }
+  }, [api])
+
   // 同事改的也要算進去。每個提醒都要數一次整張表，大家一直在改時最多一分鐘算一次。
   const counting = useRef<ReturnType<typeof setTimeout>>(undefined)
   const counted = useRef(0)
@@ -71,14 +85,16 @@ export function useDuties(api: DatabaseApi | null, contents: DatabaseContents | 
   }, {}, undefined, api)
   useEffect(() => () => clearTimeout(counting.current), [])
 
-  const toCheck = tables.filter((t) => t.check?.mine && canKeep(t) && isStale(t))
+  const toCheck = tables.filter((t) => !t.draft && t.check?.mine && canKeep(t) && isStale(t))
   const saw = (ids: string[]) => { setNotices((now) => now.filter((n) => !ids.includes(n.id))); void api?.sawNotices(ids).catch(() => {}) }
   return [
     ...mentions.map((c) => ({ key: `mention ${c.id}`, text: `${shortName(c.by)} 在「${c.label}」的留言提到你`, count: 1, open: () => onRow(c.table, c.row) })),
+    ...settled.map((r) => ({ key: `report ${r.id}`, text: `你說「${r.label}」有錯，${r.how === 'applied' ? '已照你寫的改好' : r.how === 'kept' ? '維護的人看過，沒有改' : '維護的人處理好了'}`, count: 1, ...(r.reply && { title: r.reply }), open: () => onRow(r.table, r.row) })),
     ...notices.map((n) => ({ key: `notice ${n.id}`, text: `「${n.label}」${n.name ?? '有變動，請看一下'}`, count: 1, ...(n.by && { title: `${shortName(n.by)}修改了「${n.table}」` }), open: () => { saw([n.id]); onRow(n.table, n.row) }, seen: { id: n.id, saw } })),
     ...waiting.map((c) => ({ key: `ai ${c.id}`, text: waitingText(c), count: 1, open: () => onReview(c) })),
     ...asked.map((a) => ({ key: `ask ${a.table}`, text: `請確認你在「${a.table}」的資料`, count: a.rows.length, open: () => onOpen({ table: a.table }) })),
     ...toCheck.map((t) => ({ key: `check ${t.name}`, text: `請確認「${t.name}」的內容`, count: 1, open: () => onOpen({ table: t.name }) })),
+    ...quiet.map((q) => ({ key: `quiet ${q.table}`, text: `「${q.table}」很久沒更新，還對嗎？`, count: 1, title: `${q.days} 天沒有人改了`, open: () => onOpen({ table: q.table }) })),
     ...list.map((r) => ({ key: `view ${r.view}`, text: r.name, count: r.count, title: `「${r.table}」有 ${r.count} 筆`, view: r.view, open: () => onOpen(r) })),
   ]
 }

@@ -100,7 +100,7 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, me: e
 
   // 先關掉畫面，不然還開著的連線會讓伺服器等不到結束。
   const contexts: BrowserContext[] = [], stretched: string[] = []
-  const open = async (browser: Browser, { as, phone, first, like, home }: { /** 停在首頁；沒有寫就先打開第一張表，手機則打開清單。 */ home?: boolean; /** 同一個人在另一台電腦上打開。 */ like?: Page; /** guest 有帳號，但沒有人邀請。 */ as?: 'view' | 'edit' | 'guest'; phone?: boolean; /** 第一次進來，還沒看過開始的畫面。 */ first?: boolean } = {}): Promise<Page> => {
+  const open = async (browser: Browser, { today, as, phone, first, like, home }: { /** 用真正的今天；伺服器也會看今天是哪一天時才需要。 */ today?: boolean; /** 停在首頁；沒有寫就先打開第一張表，手機則打開清單。 */ home?: boolean; /** 同一個人在另一台電腦上打開。 */ like?: Page; /** guest 有帳號，但沒有人邀請。 */ as?: 'view' | 'edit' | 'guest'; phone?: boolean; /** 第一次進來，還沒看過開始的畫面。 */ first?: boolean } = {}): Promise<Page> => {
     const session = like ? (await like.context().cookies()).find((c) => c.name === 'tabloom_session')!.value : as === 'guest' ? (await auth.acceptInvite(await auth.invite('guest@example.com', false), 'ux-password-3')).token : as ? await addMember(as) : token
     const context = await browser.newContext({
       locale: 'zh-TW', timezoneId: 'Asia/Taipei', permissions: ['clipboard-read', 'clipboard-write'],
@@ -109,7 +109,7 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, me: e
     contexts.push(context)
     await context.addCookies([{ name: 'tabloom_session', value: session, url: origin }])
     // 示範資料的日期是固定的，所以「今天」也固定，結果才不會隨執行的日子改變。
-    await context.clock.setFixedTime('2026-12-28T10:00:00+08:00')
+    await context.clock.setFixedTime(today ? new Date() : '2026-12-28T10:00:00+08:00')
     // 測試用的瀏覽器沒有列印視窗，記下來由試用者或測試處理。
     await context.addInitScript(() => { window.print = () => { document.documentElement.dataset.print = '1' } })
     // 圖庫要看得到照片，但測試時不連到外面。

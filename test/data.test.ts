@@ -112,6 +112,25 @@ test('金鑰只讀得到選好的表格，由資料庫的權限決定', async ()
   expect((await v1(token, 'GET', '/tables')).body.tables.map((t: Table) => t.name)).toEqual(['客戶'])
 })
 
+test('維護的人貼的告示，用金鑰查的 AI 與系統也收得到；沒有開放的表格不說出名稱', async () => {
+  const clock = { today: '2026-01-01', timeZone: 'Asia/Taipei' }
+  const until = new Intl.DateTimeFormat('sv-SE', { timeZone: clock.timeZone, dateStyle: 'short' }).format(new Date(Date.now() + 86_400_000))
+  const both = await newKey('訂單', '客戶'), alone = await newKey('訂單')
+  expect(await query(both, '訂單')).not.toHaveProperty('notices')
+  await ok('PUT', at('tables', '客戶', 'sign'), { text: '電話整理中', until, clock })
+  // 帶過來的內容也受影響，所以一起說。
+  expect((await query(both, '訂單')).notices).toEqual([{ table: '客戶', text: '電話整理中', until }])
+  await ok('PUT', at('tables', '訂單', 'sign'), { text: '還沒定案', until, instead: '薪資', clock })
+  const said = await query(alone, '訂單', { groupBy: { field: '狀態' } })
+  expect(Object.keys(said).slice(0, 2)).toEqual(['summary', 'notices'])
+  expect(said.notices).toEqual([{ table: '訂單', text: '還沒定案', until }])
+  expect((await v1(both, 'GET', '/tables/訂單/rows/1')).body.notices).toHaveLength(2)
+  expect((await v1(alone, 'GET', '/tables')).body.tables[0].notices).toEqual([{ table: '訂單', text: '還沒定案', until }])
+  const { body } = await call('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'query_table', arguments: { table: '訂單' } } }, { authorization: `Bearer ${alone}`, accept: 'application/json, text/event-stream' })
+  expect(JSON.stringify(body)).toContain('還沒定案')
+  expect(JSON.stringify(body)).not.toMatch(/薪資|owner@/)
+})
+
 test('查詢的條件、合計與分頁', async () => {
   const token = await newKey('訂單', '客戶')
   const all = await query(token, '訂單')
@@ -137,7 +156,7 @@ test('查詢的條件、合計與分頁', async () => {
   expect(await wrong({ field: '狀態', op: 'is', value: '已完成' })).toBe('「狀態」沒有「已完成」這個選項。有的選項：處理中、完成。')
   expect(await wrong({ field: '數量', op: 'gte' })).toBe('「數量」的條件 gte 要有 value。')
   expect(await wrong({ field: '數量', op: 'contains', value: '1' })).toContain('不能用 contains，可以用：is')
-  expect(await wrong({ field: '顏色', op: 'is', value: '1' })).toContain('沒有「顏色」這個欄位。有的欄位：id、品名')
+  expect(await wrong({ field: '顏色', op: 'is', value: '1' })).toContain('沒有「顏色」這個欄位，或沒有開放給你看。有的欄位：id、品名')
   expect(await wrong({ field: '日期', op: 'gte', value: '明天以後' })).toBe('「日期」要和日期比，「明天以後」不是正確的日期，請寫成 YYYY-MM-DD。')
   expect(await wrong({ field: '日期', op: 'lte', value: '2026-11-31' })).toContain('「2026-11-31」不是正確的日期')
   expect(await wrong({ field: '數量', op: 'gt', value: '很多' })).toContain('「很多」不是數字')
@@ -338,7 +357,7 @@ test('OpenAPI 說明不需要金鑰，也不透露有哪些表格', async () => 
   const { status, body } = await call('GET', '/api/v1/openapi.json', undefined, {})
   expect(status).toBe(200)
   expect(body.servers).toEqual([{ url: 'http://localhost:3000/api/v1' }])
-  expect(Object.keys(body.paths)).toEqual(['/tables', '/tables/{table}/query', '/tables/{table}/rows/{id}'])
+  expect(Object.keys(body.paths)).toEqual(['/tables', '/tables/{table}/query', '/tables/{table}/rows/{id}', '/answers/check'])
   expect(JSON.stringify(body)).not.toContain('訂單')
   // 有些平台不接受好幾種 type 與自由取名的參數。
   const { requestBody } = body.paths['/tables/{table}/query'].post
@@ -367,7 +386,7 @@ test.each(['auto', 'legacy'] as const)('AI 助理用 MCP 連線（%s）', async 
   const { client, sent } = await connect(await newKey('訂單', '客戶'), mode)
   expect(sent[0]).toBe(mode === 'auto' ? 'server/discover' : 'initialize')
   expect(sent.includes('initialize')).toBe(mode === 'legacy')
-  expect((await client.listTools()).tools.map((t) => [t.name, t.annotations?.readOnlyHint])).toEqual([['list_tables', true], ['query_table', true], ['get_row', true]])
+  expect((await client.listTools()).tools.map((t) => [t.name, t.annotations?.readOnlyHint])).toEqual([['list_tables', true], ['query_table', true], ['get_row', true], ['check_answer', true]])
 
   const found = await client.callTool({ name: 'query_table', arguments: { table: '訂單', filters: [{ field: '數量', op: 'lt', value: 10 }], fields: ['品名'] } })
   expect(found.structuredContent).toMatchObject({ total: 1, rows: [{ id: '1', values: { 品名: '螢幕' } }] })

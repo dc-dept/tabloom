@@ -26,7 +26,7 @@ const MAX_WAITING = 20
 const WAITING_DAYS = 7
 const UNDO_DAYS = 30
 
-export interface UsedKey { id: string; name: string; database: string; me: Me; tables: ReadonlySet<string>; write: boolean; create: boolean }
+export interface UsedKey { id: string; name: string; database: string; me: Me; tables: ReadonlySet<string>; write: boolean; create: boolean; confirm: boolean }
 
 /** 一筆新增或修改；id 只有修改時才有，expect 是送出當時的內容，doubt 是 AI 說哪裡不確定，source 是它抄下的原文。 */
 export interface Item { id?: string; doubt?: string; source?: string; values: Record<string, CellValue>; expect?: Record<string, CellValue> }
@@ -55,26 +55,26 @@ export class MemberKeys {
   /** names 是呼叫的人看得到的表格，編號對應名稱；看不到的不列出來。user 是 null 時列出這個資料庫每個人的。 */
   async list(database: string, user: string | null, names: ReadonlyMap<string, string>): Promise<MemberKey[]> {
     const { rows } = await this.#db.query<Omit<MemberKey, 'tables'> & { oids: string[] }>(
-      `select k.id::text, k.name, k.tables::text[] as oids, k.can_write as write, k.can_create as create, to_json(k.used_at) #>> '{}' as "usedAt", to_json(k.expires_at) #>> '{}' as "expiresAt", u.email as who
+      `select k.id::text, k.name, k.tables::text[] as oids, k.can_write as write, k.can_create as create, k.confirm_writes as confirm, to_json(k.used_at) #>> '{}' as "usedAt", to_json(k.expires_at) #>> '{}' as "expiresAt", u.email as who
          from tabloom.member_keys k join tabloom.users u on u.id = k.user_id
         where k.database_id = $1 and ($2::bigint is null or k.user_id = $2) order by k.id`, [database, user])
     return rows.map(({ oids, who, ...k }) => ({ ...k, tables: oids.flatMap((o) => names.get(o) ?? []), ...(user === null && { who }) }))
   }
 
   /** 金鑰只在建立或更換時出現一次。 */
-  async add({ database, user }: Owner, { name, write, create }: KeySettings, oids: string[], days: number): Promise<{ token: string }> {
+  async add({ database, user }: Owner, { name, write, create, confirm = false }: KeySettings, oids: string[], days: number): Promise<{ token: string }> {
     checkSettings(name, oids, create)
     if (!KEY_DAYS.includes(days)) throw new UserError('請選擇可以用多久。')
     const token = newToken()
-    await this.#db.query(`insert into tabloom.member_keys (database_id, user_id, name, token_hash, tables, can_write, can_create, expires_at)
-      values ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(days => $8))`, [database, user, name.trim(), hash(token), oids, write, create, days])
+    await this.#db.query(`insert into tabloom.member_keys (database_id, user_id, name, token_hash, tables, can_write, can_create, expires_at, confirm_writes)
+      values ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(days => $8), $9)`, [database, user, name.trim(), hash(token), oids, write, create, days, confirm])
     return { token }
   }
 
-  async change({ database, user }: Owner, id: string, { name, write, create }: KeySettings, oids: string[]) {
+  async change({ database, user }: Owner, id: string, { name, write, create, confirm }: KeySettings, oids: string[]) {
     checkSettings(name, oids, create)
-    const { rowCount } = await this.#db.query('update tabloom.member_keys set name = $4, tables = $5, can_write = $6, can_create = $7 where id = $1 and database_id = $2 and user_id = $3',
-      [id, database, user, name.trim(), oids, write, create])
+    const { rowCount } = await this.#db.query('update tabloom.member_keys set name = $4, tables = $5, can_write = $6, can_create = $7, confirm_writes = coalesce($8, confirm_writes) where id = $1 and database_id = $2 and user_id = $3',
+      [id, database, user, name.trim(), oids, write, create, confirm ?? null])
     if (!rowCount) throw new UserError(GONE, 404)
     // 收回修改的權限時，還沒確認的也不再等。
     if (!write) await this.#db.query(`delete from tabloom.key_changes where key_id = $1 and state = 'waiting'`, [id])
@@ -115,21 +115,21 @@ export class MemberKeys {
 
   async #use(which: string, value: Buffer | string): Promise<UsedKey | null> {
     const { rows: [k] } = await this.#db.query<Omit<UsedKey, 'tables' | 'me'> & Me & { user: string; oids: string[]; stale: boolean }>(
-      `select k.id::text, k.name, k.database_id::text as database, k.tables::text[] as oids, k.can_write as write, k.can_create as create, u.id::text as user, u.email,
+      `select k.id::text, k.name, k.database_id::text as database, k.tables::text[] as oids, k.can_write as write, k.can_create as create, k.confirm_writes as confirm, u.id::text as user, u.email,
               coalesce(k.used_at < now() - interval '1 minute', true) as stale
          from tabloom.member_keys k join tabloom.users u on u.id = k.user_id
         where ${which} and u.active and k.expires_at > now()`, [value])
     if (!k) return null
     if (k.stale) await this.#db.query('update tabloom.member_keys set used_at = now() where id = $1', [k.id])
     // 就算本人是系統管理員，金鑰也不是。
-    return { id: k.id, name: k.name, database: k.database, me: { id: k.user, email: k.email, admin: false, display: PLAIN }, tables: new Set(k.oids), write: k.write, create: k.create }
+    return { id: k.id, name: k.name, database: k.database, me: { id: k.user, email: k.email, admin: false, display: PLAIN }, tables: new Set(k.oids), write: k.write, create: k.create, confirm: k.confirm }
   }
 
   // ---- 修改 ----
 
   /**
    * 先占好這次的筆數，再去寫入：同一個人的要求在這裡排隊，所以拆成很多小批、同時送或多開幾把金鑰，都不會超過上限。
-   * 超過時整批改成等本人確認。
+   * 超過時整批改成等本人確認；本人要求每次確認時，一筆也要等。
    */
   async reserve(key: UsedKey, table: string, action: 'insert' | 'update', items: Item[], /** 有疑問的不管幾筆都要等。 */ ask = false, basis: Basis = {}): Promise<{ id: string; state: 'waiting' | 'done' }> {
     return transaction(this.#db, async (tx) => {
@@ -137,7 +137,7 @@ export class MemberKeys {
       const { rows: [n] } = await tx.query<{ rows: string; waiting: string }>(
         `select coalesce(sum(rows) filter (where not confirmed and action <> 'create' and state in ('done', 'undone') and at > now() - interval '1 hour'), 0)::text as rows,
                 count(*) filter (where state = 'waiting')::text as waiting from tabloom.key_changes where database_id = $1 and user_id = $2`, [key.database, key.me.id])
-      const state = ask || Number(n!.rows) + items.length > FREE_ROWS ? 'waiting' : 'done'
+      const state = ask || key.confirm || Number(n!.rows) + items.length > FREE_ROWS ? 'waiting' : 'done'
       if (state === 'waiting' && Number(n!.waiting) >= MAX_WAITING) throw new UserError(`已經有 ${MAX_WAITING} 件修改在等本人確認，請先請他到 tabloom 處理。`, 409)
       const payload = state === 'waiting' ? this.#seal({ items, ...basis }, { database: key.database, user: key.me.id }) : null
       const { rows: [r] } = await tx.query<{ id: string }>(

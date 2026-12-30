@@ -3,7 +3,7 @@ import { firstSheet, openBook, otherSheets } from '../../shared/book.ts'
 import { fieldNames, kindsForNew } from '../../shared/csv.ts'
 import { fillIn, GOOD_FIT, matchFields } from '../../shared/match.ts'
 import { explainColumn, tableTitle, tidy, tidyValues, UNNAMED, type TidyOptions } from '../../shared/tidy.ts'
-import { canMatch, type EditableKind, type ImportResult, type Member, type Table } from '../../shared/types.ts'
+import { canMatch, type EditableKind, type ImportResult, type Table } from '../../shared/types.ts'
 import type { Sheet, SheetData } from '../../shared/xlsx.ts'
 import { refHash, withoutRefs } from '../../shared/pictures.ts'
 import { offer, readyPictures, sendPictures, TextOrPicture, withdraw } from './pictures.tsx'
@@ -11,7 +11,7 @@ import { widen } from './widen.ts'
 import { useApi } from './api.ts'
 import { columnOf, useSamples } from './samples.ts'
 import { NewNamesNote } from './Advice.tsx'
-import { Audience } from './Audience.tsx'
+import { Audience, FIRST, stageBody, type NewStage } from './Audience.tsx'
 import { useAction } from './dialogs.tsx'
 import { KIND_LABEL, KINDS } from './format.ts'
 import { MergeList } from './MergeList.tsx'
@@ -60,7 +60,7 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
   const [options, setOptions] = useState<TidyOptions>({})
   const file = useMemo(() => sheet && readSheet(sheet.data, options, source?.name ?? ''), [sheet, options, source])
   const [name, setName] = useState('')
-  const [hiddenFrom, setHiddenFrom] = useState<Member[]>([])
+  const [stage, setStage] = useState<NewStage>(FIRST)
   // 每一欄的去處：新表格是欄位類型，既有表格是欄位名稱；空字串表示不匯入。
   const [targets, setTargets] = useState<string[]>([])
   const [checked, setChecked] = useState<ImportResult | null>(null)
@@ -152,7 +152,7 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
     const shared = { file: from.slice(-200), check, acceptLoss: checked?.blanked ?? 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }
     return table
       ? api.importRows(table.name, { fields: kept.map((i) => targets[i]!), rows, ...(by && { match: by }), addNames: names, ...(!check && skip.length && { skip }), ...(!check && checked?.merge?.seen && { seen: checked.merge.seen }), ...shared })
-      : api.importTable({ name, fields: fieldNames(kept.map((i) => file!.header[i]!)), kinds: kept.map((i) => targets[i] as EditableKind), rows, hiddenFrom: hiddenFrom.map((m) => m.userId), ...shared })
+      : api.importTable({ name, fields: fieldNames(kept.map((i) => file!.header[i]!)), kinds: kept.map((i) => targets[i] as EditableKind), rows, ...stageBody(stage), ...shared })
   }
   /** 看過之後又被別人改過的是哪幾列。 */
   const [changed, setChanged] = useState<number[]>([])
@@ -270,7 +270,7 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
               </table>
             </div>
             </details>
-            {!table && !twin && <Audience db={db} manager={manager} hidden={hiddenFrom} onChange={setHiddenFrom} />}
+            {!table && !twin && <Audience db={db} manager={manager} stage={stage} onChange={setStage} />}
             {sheet!.data.uncalculated > 0 && (
               <div className="notice warn" role="status">
                 <strong>有 {sheet!.data.uncalculated.toLocaleString()} 格公式沒有存下結果</strong>，會是空白。用 Excel 打開並儲存一次就好。

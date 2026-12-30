@@ -1,13 +1,15 @@
 import type { FillResult, MadeField, MadeMarks, ProjectionTry } from '../../shared/project.ts'
+import type { ReadersPage } from '../../shared/readers.ts'
 import type { AcrossConfig, AcrossGroups, AcrossPage } from '../../shared/across.ts'
 import { createContext, useContext } from 'react'
-import type { Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion } from '../../shared/types.ts'
+import type { Access, AccessKey, AccessRequest, Advice, AiNews, Answer, AppAccount, AppConnection, Arrangement, AskPlan, AskProgress, AskedOf, Automated, Automation, AutomationCheck, AutomationConfig, Awaiting, Backlink, Care, CellValue, Change, ChangeResult, Channel, ChartConfig, ChartData, ChartPick, Clock, CommentTo, Commenter, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, Decided, DeletedRow, DeliveryInfo, DeliveryPlan, DiagramPlaces, EditableKind, FieldHint, Filter, FindResult, Formula, FormulaSample, Freshness, GateConfig, GateSetup, GroupPath, Here, HistoryEntry, HookInfo, HostProblems, ImportResult, ImportReverted, KeyChange, KeyPreview, KeySettings, LinkBack, LinkCounts, Look, Mark, MatchResult, Me, MemberKey, Members, Mention, Missing, MyRequest, NameMatch, Narrowing, NewRule, News, Notice, Numbering, OpenForm, Other, PastQuery, PastTable, PasteResult, PeopleGroups, Pin, Proposal, Quiet, Reminder, Report, Rollup, Row, RowComment, RowLimit, RowPage, RuleCheck, SameAs, SavedQuestion, Shared, ShelfItem, Split, SplitBack, SplitPreview, SplitSuggestion, Spread, SpreadPreview, SpreadSuggestion, SslMode, Suggestion, Suspect, Table, TableCheck, TableHistory, TableStage, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, Week, Settled } from '../../shared/types.ts'
 
 import type { Brand, Display } from '../../shared/theme.ts'
 import type { About, AboutInput, Asked, DbState, Policy, Registry } from '../../shared/registry.ts'
 import type { Samples } from '../../shared/templates.ts'
 import { sessionHeader, startSession } from './hosted.ts'
 import { Unreachable } from './unsaved.ts'
+import type { SignInput } from '../../shared/sign.ts'
 import type { UsageReport } from '../../shared/usage.ts'
 
 /** 登入過期時發出，讓畫面回到登入頁。 */
@@ -215,8 +217,11 @@ export const databaseApi = (db: string) => {
   const at = (...parts: string[]) => path('databases', db, ...parts)
   return {
     tables: () => request<DatabaseContents>('GET', at('tables')).then((c) => ({ ...c, tables: c.tables.map(withMasked) })),
-    createTable: (name: string, fields: NewField[], hiddenFrom: string[]) => request<{ name: string }>('POST', at('tables'), { name, fields, hiddenFrom }),
-    useTemplate: (template: string, hiddenFrom: string[]) => changed(request<{ table: string; tables: string[] }>('POST', at('templates'), { template, clock: clock(), hiddenFrom })),
+    createTable: (name: string, fields: NewField[], stage: { draft?: boolean; hiddenFrom: string[] }) => request<{ name: string }>('POST', at('tables'), { name, fields, ...stage }),
+    /** 是草稿還是正式、換過去會影響誰。 */
+    stage: (table: string) => request<TableStage>('GET', at('tables', table, 'stage')),
+    setStage: (table: string, to: { draft: boolean; guests?: string[]; also?: string[]; agreed?: boolean }) => request('PUT', at('tables', table, 'stage'), to),
+    useTemplate: (template: string, stage: { draft?: boolean; hiddenFrom: string[] }) => changed(request<{ table: string; tables: string[] }>('POST', at('templates'), { template, clock: clock(), ...stage })),
     /** 還剩哪些範例；keep 是改過的也留著。 */
     samples: (table: string, keep: boolean, signal?: AbortSignal) => request<{ samples: Samples | null }>('GET', `${at('tables', table, 'samples')}?edited=${keep ? 'keep' : 'remove'}`, undefined, signal).then((r) => r.samples),
     renameTable: (table: string, name: string) => request<{ name: string }>('PATCH', at('tables', table), { name }),
@@ -307,7 +312,7 @@ export const databaseApi = (db: string) => {
     exportCsv: (table: string, { match, filters, sorts, group, subgroup }: ViewConfig, search: string, fields: string[]) =>
       request<Blob>('POST', at('tables', table, 'export'), { match, filters, sorts, group, subgroup, search, fields, ...clock() }),
     importRows: (table: string, data: ImportData) => changed(request<ImportResult>('POST', at('tables', table, 'import'), data)),
-    importTable: (data: ImportData & { name: string; kinds: EditableKind[]; hiddenFrom: string[] }) => request<ImportResult>('POST', at('import'), data),
+    importTable: (data: ImportData & { name: string; kinds: EditableKind[]; hiddenFrom?: string[]; draft?: boolean }) => request<ImportResult>('POST', at('import'), data),
     backlinks: (table: string, id: string) => request<Backlink[]>('GET', at('tables', table, 'rows', id, 'backlinks')),
     past: (table: string, q: PastQuery) => request<PastTable>('POST', at('tables', table, 'past'), q),
     recentEdits: (table: string) => request<TableHistory>('GET', at('tables', table, 'history')),
@@ -319,6 +324,7 @@ export const databaseApi = (db: string) => {
     exportAcross: (table: string, across: AcrossConfig, search: string) => request<Blob>('POST', at('tables', table, 'across', 'export'), { across, search, clock: clock() }),
     narrow: (table: string, query: Pick<Query, 'match' | 'filters' | 'search'>, signal?: AbortSignal) => request<Narrowing[]>('POST', at('tables', table, 'narrow'), { ...query, clock: clock() }, signal),
     ask: (question: string, table?: string, plan?: AskPlan, limit?: number) => request<Answer>('POST', at('ask'), { question, table, plan, limit, clock: clock() }),
+    readers: () => request<ReadersPage>('GET', at('readers')),
     questions: () => request<SavedQuestion[]>('GET', at('questions')),
     keepQuestion: (q: SavedQuestion, on: boolean) => request<object>('PUT', at('questions'), { ...q, on }),
     reminders: () => request<Reminder[]>('POST', at('reminders'), clock()),
@@ -327,9 +333,12 @@ export const databaseApi = (db: string) => {
 
     createView: (table: string, kind: ViewKind, name: string, config: ViewConfig, mine = false) => request<View>('POST', at('tables', table, 'views'), { kind, name, config, ...(mine && { mine }) }),
     checkers: (table: string) => request<{ people: string[] }>('GET', at('tables', table, 'check', 'people')).then((r) => r.people),
+    saveSign: (table: string, sign: SignInput & { clock: Clock }) => request<object>('PUT', at('tables', table, 'sign'), sign),
+    removeSign: (table: string) => request<object>('DELETE', at('tables', table, 'sign')),
     saveCheck: (table: string, check: TableCheck) => request<object>('PUT', at('tables', table, 'check'), check),
     confirmCheck: (table: string) => request<object>('POST', at('tables', table, 'check')),
-    removeCheck: (table: string) => request<object>('DELETE', at('tables', table, 'check')),
+    care: (table: string) => request<Care>('GET', at('tables', table, 'care')),
+    quiet: () => request<Quiet[]>('GET', at('quiet')),
     /** AI 送來、等本人確認的修改。 */
     aiChanges: (after?: string) => request<AiNews>('GET', `${at('ai-changes')}${after ? `?after=${after}` : ''}`),
     aiChange: (id: string) => request<KeyPreview>('GET', at('ai-changes', id)),
@@ -338,8 +347,14 @@ export const databaseApi = (db: string) => {
     refuseAiChange: (id: string) => changed(request('POST', at('ai-changes', id, 'refuse'))),
     suspects: (table: string) => request<Suspect[]>('POST', at('tables', table, 'suspects')),
     reports: () => request<Report[]>('GET', at('reports')),
-    report: (table: string, row: string, note: string) => changed(request<object>('POST', at('tables', table, 'reports'), { row, note })),
-    settleReport: (id: string) => changed(request<object>('POST', at('reports', id, 'done'))),
+    report: (table: string, row: string, note: string, changes: Proposal[]) => changed(request<object>('POST', at('tables', table, 'reports'), { row, note, changes })),
+    settleReport: (id: string, how: Settled = 'done', reply = '') => changed(request<object>('POST', at('reports', id, 'done'), { how, reply })),
+    /** 照他寫的改完又復原：這一件也回到還沒處理。 */
+    reopenReport: (id: string) => changed(request<object>('POST', at('reports', id, 'done'), { undo: true })),
+    /** 同事透過 AI 查不到的。 */
+    missing: () => request<Missing[]>('GET', at('missing')),
+    settleMissing: (id: string, undo = false) => changed(request<object>('POST', at('missing', id, 'done'), { undo })),
+    sawReports: (ids: string[]) => changed(request<object>('POST', at('reports', 'seen'), { ids })),
     comments: (table: string, row: string) => request<RowComment[]>('GET', at('tables', table, 'rows', row, 'comments')),
     commenters: (table: string, row: string) => request<Commenter[]>('GET', at('tables', table, 'rows', row, 'readers')),
     comment: (table: string, row: string, text: string, to: CommentTo[]) => request<RowComment>('POST', at('tables', table, 'rows', row, 'comments'), { text, to }),
