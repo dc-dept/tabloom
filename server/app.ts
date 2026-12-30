@@ -1737,7 +1737,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   const createFor = async (key: UsedKey, { name, fields, evenIfSimilar }: TableInput) => {
     const { database, me } = key
-    const { pool: target, schema } = await databases.connect(database, me.id)
+    const { pool: target, schema, access } = await databases.connect(database, me.id)
     const cat = await Catalog.load(target, schema, metaOf(pool, database, me.id), key.tables)
     for (const f of fields) {
       const links = f.kind === 'link' || f.kind === 'links'
@@ -1747,7 +1747,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     // 只比這把金鑰看得到的表；看不到的連提都不提。
     const like = evenIfSimilar ? [] : similarTables({ name, fields: fields.map((f) => f.name) }, cat.tables)
     // 正好同名的照舊由資料庫擋下，看得到與看不到的才會是同一句話。
-    if (like.length && !cat.tables.some((t) => t.name === name.trim())) return { similar: like.map((s) => ({ table: s.table, fields: s.fields, link: linkTo(database, s.table) })), message: `還沒有建立。已經有${like.map((s) => `「${s.table}」`).join('、')}，記的很可能是同一件事。請先把連結給對方看，問他要用現有的，還是真的要另外建；要另外建時，再呼叫一次並加上 evenIfSimilar: true。` }
+    // 不能建表的人往下走，直接告訴他不行。
+    if (like.length && !cat.tables.some((t) => t.name === name.trim()) && await canCreate(target, cat, access)) return { similar: like.map((s) => ({ table: s.table, fields: s.fields, link: linkTo(database, s.table) })), message: `還沒有建立。已經有${like.map((s) => `「${s.table}」`).join('、')}，記的很可能是同一件事。請先把連結給對方看，問他要用現有的，還是真的要另外建；要另外建時，再呼叫一次並加上 evenIfSimilar: true。` }
     const id = await memberKeys.reserveTable(key)
     try {
       const made = await newTable({ params: { db: database }, me, body: { name, draft: true, fields: fields.map(({ name, kind, options, linkTable }) => ({ name, kind: kind as EditableKind,
