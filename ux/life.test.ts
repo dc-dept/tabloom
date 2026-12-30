@@ -86,6 +86,52 @@ test('封存之後打不開；過了期限、打對名稱才刪除，手機上�
   } finally { await world.close() }
 })
 
+test('負責人的帳號停用後，代理人一打開就被問，也在手機上接得了手', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    const page = await world.open(browser, { as: 'edit', phone: true })
+    page.setDefaultTimeout(5000)
+    const { rows: [me] } = await world.pool.query<{ id: string }>(`select id::text from tabloom.users where email = 'me@example.com'`)
+    await world.pool.query(`update tabloom.databases set deputy_id = (select id from tabloom.users where email = 'reader@example.com')`)
+    // 負責人還在時不會問。
+    await page.reload()
+    await page.locator('.sidebar li').first().getByRole('button').waitFor()
+    expect(await page.getByText('你是代理人，可以接手').count()).toBe(0)
+    await world.pool.query('update tabloom.users set active = false where id = $1', [me!.id])
+    await page.reload()
+    await page.getByText('（me@example.com）帳號已經停用。你是代理人，可以接手。').waitFor()
+    const dialog = page.locator('dialog')
+    await page.getByRole('button', { name: '看要怎麼接手' }).tap()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-take.png` })
+    await dialog.getByRole('button', { name: '由我接手' }).tap()
+    await dialog.getByText('現在由你負責了').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-taken.png` })
+    expect(await dialog.getByRole('button', { name: '由我接手' }).count()).toBe(0)
+    await dialog.getByLabel('代理人').waitFor()
+    await dialog.getByRole('button', { name: '關閉' }).tap()
+    expect(await page.getByText('你是代理人，可以接手').count()).toBe(0)
+    expect((await world.pool.query(`select u.email from tabloom.databases d join tabloom.users u on u.id = d.owner_id`)).rows).toEqual([{ email: 'reader@example.com' }])
+  } finally { await world.close() }
+})
+
+test('負責人的帳號停用後，系統管理員能複製訊息給代理人', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await LIFE.find((t) => t.id === '看整個平台')!.before!(world.call, world.pool)
+    // 設備借用的負責人 chen 已經停用，指定 lin 當代理人。
+    await world.pool.query(`with d as (update tabloom.databases set deputy_id = (select id from tabloom.users where email = 'lin@example.com') where name = '設備借用' returning id, deputy_id) insert into tabloom.members (database_id, user_id) select id, deputy_id from d`)
+    const page = await world.open(browser)
+    page.setDefaultTimeout(5000)
+    await page.goto(`${world.origin}/#platform`); await page.reload()
+    const row = page.locator('.registry > li').filter({ hasText: '設備借用' }).first()
+    await row.getByText('代理人 lin@example.com 可以接手').waitFor()
+    await row.getByRole('button', { name: '複製訊息：請代理人接手' }).click()
+    await row.getByText('已經複製，直接貼給 lin@example.com').waitFor()
+    if (process.env.SHOT) await row.screenshot({ path: `${process.env.SHOT}-gone.png` })
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('負責人（chen@example.com）帳號已經停用')
+  } finally { await world.close() }
+})
+
 test('平台總覽在電腦與手機上都不會超出畫面', { timeout: 60_000 }, async () => {
   const world = await newWorld()
   try {

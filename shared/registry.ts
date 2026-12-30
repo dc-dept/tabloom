@@ -46,7 +46,7 @@ export const ACTIONS = {
 export type LifeAction = keyof typeof ACTIONS
 
 /** 一打開就問負責人的事。 */
-export interface Asked { id: string; name: string; question: Question; /** 從什麼時候開始沒有人用。 */ since: string }
+export interface Asked { id: string; name: string; /** take 是負責人的帳號停用了，問代理人要不要接手。 */ question: Question | 'take'; /** 從什麼時候開始沒有人用。 */ since: string; manager: string }
 
 /** 每位成員都看得到的部分，加上負責人才有的。 */
 export interface About extends AboutInput {
@@ -64,7 +64,7 @@ export interface About extends AboutInput {
   /** 自己說過還要用。 */
   mine: string | null
   /** 能不能改這一頁、決定停用。 */
-  can: { edit: boolean; keep: boolean }
+  can: { edit: boolean; keep: boolean; /** 負責人的帳號停用了，自己是代理人。 */ take: boolean }
   /** 只有負責人看得到。 */
   owner?: {
     question: Question | null

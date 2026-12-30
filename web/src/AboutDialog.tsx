@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ACTIONS, SECRECY, type About, type AboutInput, type DbState, type Keep, type Secrecy } from '../../shared/registry.ts'
 import type { Database } from '../../shared/types.ts'
 import { account } from './api.ts'
+import { leftoverText } from './DatabaseDialogs.tsx'
 import { useAction } from './dialogs.tsx'
 import { ago, day, howLong, sizeText } from './life.ts'
 import { Dialog } from './ui.tsx'
@@ -33,9 +34,10 @@ export function AboutDialog({ database, onChanged, onClose }: { database: Databa
       {said && <p className="notice" role="status">{said}</p>}
       {about && (
         <>
+          {about.can.take && <TakeOver about={about} onDone={done} />}
           {about.owner?.question && <Question about={about} onDone={done} />}
           <dl className="facts">
-            <dt>負責人</dt><dd>{about.manager}{about.can.edit && <small className="hint">（要換人，請到「邀請同事、設定權限」最下面）</small>}</dd>
+            <dt>負責人</dt><dd>{about.manager}{about.can.take && '（帳號已經停用）'}{about.can.edit && <small className="hint">（要換人，請到「邀請同事、設定權限」最下面）</small>}</dd>
             {!about.can.edit && <><dt>代理人</dt><dd>{about.deputyEmail ?? '還沒有指定'}</dd></>}
             {!about.can.edit && <><dt>用途</dt><dd>{about.purpose || '還沒有填'}</dd></>}
             {!about.can.edit && <><dt>機密等級</dt><dd>{about.secrecy ? `${SECRECY[about.secrecy]}：${SECRECY_HINT[about.secrecy]}` : '還沒有填'}</dd></>}
@@ -77,6 +79,22 @@ function Facts({ about, owner }: { about: About; owner: NonNullable<About['owner
 
 /** 這些人的帳號不是 tabloom 建立的，tabloom 改不了它在資料庫裡的權限。 */
 const ownText = (own: string[], to: DbState) => `${own.join('、')} 用的是自己的資料庫帳號。從 tabloom 進來${to === 'archived' ? '打不開' : '不能改'}，但用別的程式直接連線時擋不住，要請資料庫管理者處理。`
+
+/** 負責人的帳號停用了，由代理人決定要不要接手。 */
+function TakeOver({ about, onDone }: { about: About; onDone: (message: string) => Promise<void> }) {
+  const take = useAction(async () => {
+    const { leftover } = await account.takeOver(about.id)
+    await onDone(`現在由你負責了。請在下面選一位新的代理人。前一位負責人可能還知道資料庫的密碼，請資料庫管理者換掉，再到資料庫名稱旁「⋯」裡的「更換我的資料庫帳號」更新。${leftover.length ? leftoverText(leftover) : ''}`)
+  }, () => {})
+  return (
+    <div className="notice warn">
+      <p>負責人（{about.manager}）的帳號已經停用，現在沒有人能管理這個資料庫。你是代理人，可以接手。</p>
+      <p>接手後，你看得到所有表格，也由你決定誰能使用、要不要停用。資料和其他人的權限都不變；{about.manager} 不再是成員，之後要用得由你重新邀請。</p>
+      {take.error && <p className="error" role="alert">{take.error}</p>}
+      <p><button className="primary" disabled={take.busy} onClick={() => take.run()}>{take.busy ? '接手中…' : '由我接手'}</button></p>
+    </div>
+  )
+}
 
 /** 系統在等負責人決定的事。 */
 function Question({ about, onDone }: { about: About; onDone: (message: string) => Promise<void> }) {
@@ -122,7 +140,7 @@ function InfoForm({ about, onDone }: { about: About; onDone: (message: string) =
           </select></label>
         {d.keep === 'until' && <label>保存到<input type="date" required max="9999-12-31" value={d.keepUntil ?? ''} onChange={(e) => setD({ ...d, keepUntil: e.target.value || null })} /></label>}
       </div>
-      <p className="hint">{about.owner!.people.length ? '你不在時，代理人可以替你確認還要不要留著。' : '先邀請同事，才能選代理人。'}不急著填，知道了再補。要保留多久，先問公司有沒有規定；到期只會提醒你，不會自動刪除。</p>
+      <p className="hint">{about.owner!.people.length ? '你不在時，代理人可以替你確認還要不要留著；你的帳號停用後，他可以接手，看得到所有表格。' : '先邀請同事，才能選代理人。'}不急著填，知道了再補。要保留多久，先問公司有沒有規定；到期只會提醒你，不會自動刪除。</p>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions"><button className="primary" disabled={busy || same}>儲存</button></div>
     </form>

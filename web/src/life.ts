@@ -19,7 +19,7 @@ export function sizeText(bytes: number) {
 }
 
 /** 要負責人決定的事，用一句話說。 */
-export const questionText = ({ name, question, since }: Pick<Asked, 'name' | 'question' | 'since'>) => ({
+export const questionText = ({ name, question, since }: Pick<Asked, 'name' | 'since'> & { question: Question }) => ({
   idle: `「${name}」已經 ${howLong(since)}沒有人用了，還要留著嗎？`,
   expired: `「${name}」的保存期限到了，還要留著嗎？`,
   objected: `「${name}」停用後，有人說還要用。`,

@@ -874,7 +874,30 @@ export class Databases {
   }
   readonly #handing = new Set<string>()
 
-  async #handOver(id: string, ownerId: string, memberId: string): Promise<{ kept: boolean; leftover: string[]; to: string }> {
+  /**
+   * 管理者的帳號停用之後，由他指定的代理人接手。停用的人不再是成員，恢復之後要由新的管理者重新邀請。
+   * done 和換人在同一個交易裡，紀錄不會少。
+   */
+  async takeOver(id: string, deputyId: string, done: (tx: pg.PoolClient, db: { id: string; name: string }, from: string) => Promise<void>): Promise<{ leftover: string[] }> {
+    // 使用期限到了，或已經不在分享到的群組裡的人，先移除再判斷。
+    await this.expire(deputyId)
+    await this.sync({ user: deputyId })
+    if (this.#handing.has(id)) throw new UserError('正在交接，請等一下再看。', 409)
+    this.#handing.add(id)
+    return this.#inLine(id, async () => {
+      const { rows: [d] } = await this.#db.query<{ name: string; owner: string; email: string; active: boolean; deputy: string | null; left: boolean }>(
+        `select d.name, d.owner_id::text as owner, o.email, o.active, d.deputy_id::text as deputy, m.password_encrypted is not null as left
+           from tabloom.databases d join tabloom.users o on o.id = d.owner_id left join tabloom.members m on m.database_id = d.id and m.user_id = d.owner_id where d.id = $1`, [id])
+      if (d?.deputy !== deputyId) throw new UserError('只有代理人可以接手。', 403)
+      if (d.active) throw new UserError(`負責人（${d.email}）的帳號還在使用，請他自己交給你。`, 409)
+      if (!d.left) throw new UserError(`負責人（${d.email}）沒有留下連線用的資料庫帳號，所以不能接手。請系統管理員先恢復他的帳號。`, 409)
+      const { leftover } = await this.#handOver(id, d.owner, deputyId, (tx) => done(tx, { id, name: d.name }, d.email))
+      return { leftover }
+    }).finally(() => this.#handing.delete(id))
+  }
+
+  /** 有 gone 時是代理人接手：原本的管理者已經停用，不替他建立帳號，也不再是成員。 */
+  async #handOver(id: string, ownerId: string, memberId: string, gone?: (tx: pg.PoolClient) => Promise<void>): Promise<{ kept: boolean; leftover: string[]; to: string }> {
     const target = await this.#owned(id, ownerId)
     if (memberId === ownerId) throw new UserError('你已經是管理者了。')
     if (!target.username || !target.password_encrypted) throw new UserError('請先輸入你的資料庫帳號，才能交給別人。', 409)
@@ -889,7 +912,7 @@ export class Databases {
     await this.#test(target, main)
     const { rows: [me] } = await this.#db.query<{ email: string }>('select email from tabloom.users where id = $1', [ownerId])
     const { pool, schema } = await this.#admin(id, ownerId)
-    const mine = (await myRole(pool)).canCreateAccounts ? await createRole(pool, schema, me!.email, 'edit') : null
+    const mine = !gone && (await myRole(pool)).canCreateAccounts ? await createRole(pool, schema, me!.email, 'edit') : null
     let old: { username: string | null; access: Access | null } | undefined
     try {
       if (mine) await this.#test(target, mine)
@@ -898,6 +921,8 @@ export class Databases {
         const { rowCount } = await tx.query('select from tabloom.databases where id = $1 and owner_id = $2 for update', [id, ownerId])
         const { rows: [was] } = await tx.query<{ username: string | null; access: Access | null }>('select username, access from tabloom.members where database_id = $1 and user_id = $2 for update', [id, memberId])
         if (!rowCount || !was) throw new UserError('剛才有人改過成員，請重新整理再試一次。', 409)
+        // 連線測試時，負責人的帳號可能剛好恢復了。鎖住他的帳號，交接完才能再改。
+        if (gone && !(await tx.query('select from tabloom.databases d join tabloom.users o on o.id = d.owner_id where d.id = $1 and d.deputy_id = $2 and not o.active for share of o', [id, memberId])).rowCount) throw new UserError('負責人的帳號剛才恢復了，所以沒有接手。', 409)
         const save = (user: string, c: Credentials | null, access: Access | null) => tx.query('update tabloom.members set username = $3, password_encrypted = $4, access = $5, share_id = null, until = null where database_id = $1 and user_id = $2',
           [id, user, c?.username ?? null, c && this.#secrets.encrypt(c.password, `${id}/${user}`), access])
         await save(memberId, main, null)
@@ -906,6 +931,13 @@ export class Databases {
         await tx.query('delete from tabloom.managers where database_id = $1 and user_id = $2', [id, memberId])
         await forget(tx, id, memberId)
         await tx.query('update tabloom.databases set owner_id = $2, deputy_id = nullif(deputy_id, $2) where id = $1', [id, memberId])
+        if (gone) {
+          // 他可能也在分享到的群組裡，不記下來的話帳號恢復後又會進來。
+          await tx.query('insert into tabloom.blocked values ($1, $2) on conflict do nothing', [id, ownerId])
+          await tx.query('delete from tabloom.members where database_id = $1 and user_id = $2', [id, ownerId])
+          await this.#stopMail(tx, id, ownerId)
+          await gone(tx)
+        }
         return was
       })
     } catch (e) {
