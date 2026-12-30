@@ -1,13 +1,15 @@
-FROM node:22-slim AS build
+FROM node:22-trixie-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
 RUN npm run build && npm prune --omit=dev
 
-FROM node:22-slim
+FROM node:22-trixie-slim
 LABEL org.opencontainers.image.source=https://github.com/dc-dept/tabloom
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000
+# 執行時用不到安裝套件的工具；拿掉就少一批要跟著修的漏洞。
+RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn* /opt/yarn*
 WORKDIR /app
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
