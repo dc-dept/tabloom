@@ -212,6 +212,8 @@ export interface AppOptions {
   oidc?: OidcOptions | null
   /** 放在公司的應用程式平台裡執行；null 表示自己有網址。 */
   platform?: PlatformOptions | null
+  /** 平台的 AI 助手要讀的設定，放在 /assistant.json，不用登入。 */
+  assistant?: object | null
   /** 能從畫面備份與還原的資料庫；null 表示備份由別的方法負責。 */
   backup?: Backup | null
   /** 還原之後重新啟動自己。 */
@@ -230,7 +232,7 @@ export interface AppOptions {
   logger?: boolean
 }
 
-export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, backup = null, restart, ai = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) {
+export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, assistant = null, backup = null, restart, ai = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) {
   if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
   const oidc = oidcOptions && new Oidc(oidcOptions, secret, url)
   let restarting = false
@@ -465,6 +467,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       }
     })
   }
+
+  if (assistant) app.get('/assistant.json', { config: open }, async () => assistant)
 
   if (backup) {
     // 備份包含每個人的資料，不看 tabloom 裡的權限，所以只給平台的負責人；資料庫的密碼本來就是他填的。
@@ -1575,7 +1579,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   /** 平台不帶使用者來看有哪些功能；真的要用時才說明為什麼不能用。 */
   const stranger = (reason: UserError): Caller => {
     const no = async (): Promise<never> => { throw reason }
-    return { can: { write: true, create: true, history: true }, personal: false, read: no, save: no, create: no, doubts: no, advise: no, changes: no }
+    // 知道是誰、只是還沒開放，不算出錯：問有哪些表格時告訴他怎麼開放。
+    return { can: { write: true, create: true, history: true }, personal: false, ...(reason.status === 403 && { closed: `現在沒有可以查的表格。${reason.message}` }), read: no, save: no, create: no, doubts: no, advise: no, changes: no }
   }
   const caller = async (req: FastifyRequest, reply: FastifyReply): Promise<Caller> => {
     if (platform) return fromPlatform(req, reply)

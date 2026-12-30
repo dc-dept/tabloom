@@ -507,7 +507,7 @@ test('每一個資料庫的 API 都有試到', () => {
 const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
   'GET /api/me': ['open'], 'PUT /api/me/display': ['me', { mode: 'dark', size: 100, density: 'normal', theme: null }], 'PUT /api/brand': ['admin', { name: '', color: null, logo: null }], 'POST /api/login': ['open'], 'GET /api/auth/oidc/login': ['open'],
   'GET /api/backup': ['admin'], 'PUT /api/backup': ['admin'],
-  'GET /health': ['open'], 'POST /api/auth/launch': ['open'], 'POST /api/invite/check': ['open'], 'POST /api/invite/accept': ['open'],
+  'GET /health': ['open'], 'GET /assistant.json': ['open'], 'POST /api/auth/launch': ['open'], 'POST /api/invite/check': ['open'], 'POST /api/invite/accept': ['open'],
   'GET /api/users': ['admin'], 'POST /api/users/invite': ['admin', { email: 'owner@example.com', admin: true }], 'PATCH /api/users/:id': ['admin', { active: false, admin: true }],
   'GET /api/groups': ['me'], 'POST /api/groups': ['admin', { name: 'x' }], 'PATCH /api/groups/:id': ['admin', { name: 'x' }], 'DELETE /api/groups/:id': ['admin'],
   'GET /api/groups/:id/people': ['admin'], 'POST /api/groups/:id/people': ['admin', { emails: ['stranger@example.com'] }], 'DELETE /api/groups/:id/people/:user': ['admin'],
