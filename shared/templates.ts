@@ -171,7 +171,7 @@ const equipment: Template = {
 const rooms: Template = {
   id: 'rooms', pic: 'calendar', name: '會議室與排班', group: '東西與場地',
   about: '誰訂了哪一間、今天誰值班，大家看同一份。',
-  gives: ['同一間同一個時段不能訂兩次', '日曆上直接看預約與值班', '一份表單讓同事自己訂'],
+  gives: ['同一間同一個時段不能訂兩次', '排班格上拖一下就換班', '一份表單讓同事自己訂'],
   words: '預約 訂會議室 輪班 值班 班表 場地 行事曆 時段',
   tables: [
     {
@@ -226,7 +226,9 @@ const rooms: Template = {
         ['林雅婷', day(4), '早班', null], ['張志偉', day(4), '晚班', null],
       ],
       rules: [{ kind: 'unique', fields: ['日期', '班別'] }],
+      tries: [{ kind: '畫面', what: '排班格', pic: 'wide', view: '排班格', how: '把一個人拖到別天，或點空格填人。' }],
       views: [
+        { kind: 'wide', name: '排班格', config: { wide: { rows: ['班別'], column: '日期', cells: ['值班人'], every: 'day', span: 'week', blocks: true } } },
         { kind: 'calendar', name: '值班日曆', config: { by: '日期', timeline: { color: '班別' } } },
         { kind: 'grid', name: '這個星期', config: { filters: [{ field: '日期', op: 'during', value: '這個星期' }], sorts: [{ field: '日期', desc: false }] } },
         { kind: 'chart', name: '每人值幾次', config: { by: '值班人', chart: { shape: 'column', split: '班別' } } },
@@ -599,6 +601,18 @@ const production: Template = {
         { kind: 'overview', name: '現場報告', config: { tiles: [
           { table: '工單', view: '快到交期', title: '7 天內要交', unit: '張' }, { table: '異常紀錄', view: '快到處理期限', title: '該處理的異常', unit: '件' }, { table: '機台保養', view: '快到保養日', title: '快要保養', unit: '台' },
           { table: '檢驗紀錄', view: '判定結果' }, { table: '異常紀錄', view: '哪一類最多' }, { table: '工單', view: '快到交期', list: true, title: '快到交期的工單' }] } },
+      ],
+    },
+    {
+      name: '每日產量', note: '一條產線一天一筆，不用填好幾欄日期。',
+      fields: [{ name: '產線', kind: 'text' }, { name: '日期', kind: 'date' }, { name: '預計', kind: 'number' }, { name: '實際', kind: 'number' }],
+      // 今天的還沒填，看得出哪幾格要補。
+      rows: ([['一線', 120], ['二線', 200], ['三線', 80]] as const).flatMap(([line, plan]) => [-6, 4, -15, 2, null].map((gap, i) => [line, day(i - 4), plan, gap === null ? null : plan + gap])),
+      rules: [{ kind: 'unique', fields: ['產線', '日期'] }],
+      tries: [{ kind: '畫面', what: '寬表', pic: 'wide', view: '各線每天做多少', how: '直接在格子裡打字，或從 Excel 貼上一整塊。' }],
+      views: [
+        { kind: 'wide', name: '各線每天做多少', config: { wide: { rows: ['產線'], column: '日期', cells: ['預計', '實際'], every: 'day', sums: true } } },
+        { kind: 'chart', name: '每天的產量', config: { by: '日期', chart: { shape: 'line', every: 'day', split: '產線', total: { op: 'sum', field: '實際' } } } },
       ],
     },
     {

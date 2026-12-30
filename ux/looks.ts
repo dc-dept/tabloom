@@ -5,7 +5,7 @@ import type { newWorld } from './world.ts'
 type World = Awaited<ReturnType<typeof newWorld>>
 
 /** 可以直接打開的檢視；名稱同時是截圖的檔名。 */
-const VIEWS = ['看板', '日曆', '時間軸', '圖庫', '每月預算', '交叉表', '月報', '登記表單', '跨表總表'] as const
+const VIEWS = ['看板', '日曆', '時間軸', '圖庫', '每月預算', '交叉表', '月報', '登記表單', '跨表總表', '寬表', '排班格'] as const
 
 export async function fill({ call }: World) {
   const at = '/tables/專案'
@@ -26,6 +26,8 @@ export async function fill({ call }: World) {
   await view('overview', '月報', { tiles: [{ table: '專案', total: { op: 'sum', field: '預算' } }, { table: '專案', total: { op: 'max', field: '預算' } }, { table: '專案', view: chart.id }, { table: '專案', list: true }] })
   const [work, client] = [{ table: '工作', link: '專案', back: true }, { table: '客戶', link: '客戶' }]
   await view('across', '跨表總表', { across: { rows: [work], match: 'all', filters: [], sorts: [], totals: { b: 'sum', e: 'sum' }, columns: [{ id: 'a', path: [], field: '名稱' }, { id: 'b', path: [], field: '預算' }, { id: 'c', path: [client], field: '名稱' }, { id: 'd', path: [work], field: '名稱' }, { id: 'e', path: [work], field: '工時' }] } })
+  await view('wide', '寬表', { wide: { rows: ['狀態'], column: '截止日', cells: ['預算'], every: 'month', sums: true } })
+  await view('wide', '排班格', { wide: { rows: ['狀態'], column: '截止日', cells: ['名稱'], every: 'day', span: 'week', blocks: true } })
   // 成員清單有人時，權限的選單與「移除」才會出現。
   await call('POST', '/members', { email: 'reader@example.com', access: 'view' })
   const members: { userId: string; email: string }[] = (await call('GET', '/members')).members
@@ -42,7 +44,7 @@ export const problems = (page: Page) => page.evaluate(() => {
   const name = (e: Element) => `「${(e.getAttribute('aria-label') || (e instanceof HTMLSelectElement ? e.selectedOptions[0]?.text : (e as HTMLElement).innerText) || e.getAttribute('placeholder') || e.className || e.tagName).trim().split('\n')[0]!.slice(0, 24)}」`
   const seen = (e: Element) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && e.getBoundingClientRect().width > 1
   /** 本來就設計成左右滑動的地方；其他地方要滑才看得到，就是被切掉了。新增這種地方時加在這裡。 */
-  const slides = (e: Element) => !e.closest('.month > header') && !!e.closest('.grid, .kanban, .calendar, .time-box, .cross-box, .gains, .views, .pills')
+  const slides = (e: Element) => !e.closest('.month > header') && !!e.closest('.grid, .roster, .kanban, .calendar, .time-box, .cross-box, .gains, .views, .pills')
 
   if (document.documentElement.scrollWidth > wide + 1) found.add('整頁可以往右滑動')
   const controls = [...root.querySelectorAll('button, select, input, textarea, a[href]')].filter(seen)
@@ -145,7 +147,7 @@ export async function walk(world: World, browser: Browser, phone: boolean, each:
       await look('定時送出')
       await close()
     }
-    if (!phone && !['看板', '登記表單', '跨表總表'].includes(view)) await each(`${view}（列印）`, await onPaper(page), page)
+    if (!phone && !['看板', '登記表單', '跨表總表', '寬表'].includes(view)) await each(`${view}（列印）`, await onPaper(page), page)
   }
   // 更新前的比對、所有表格的搜尋與要處理的。
   await side('專案')

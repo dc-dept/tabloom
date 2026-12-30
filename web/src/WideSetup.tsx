@@ -154,7 +154,7 @@ export function NewWideDialog({ table, onClose, onCreated }: { table: Table; onC
           {page && key && <figure className="wide-preview"><figcaption className="hint">先看一眼排出來的樣子</figcaption>{page.columns.length && page.lines.length ? <WideTable table={table} wide={wide} page={page} most={7} /> : <p className="hint">這一段還沒有資料，建立後可以直接填。</p>}</figure>}
           <label>名稱<input value={name} onFocus={(e) => e.currentTarget.select()} onChange={(e) => setTyped(e.target.value)} /></label>
           <OnlyMe checked={mine} onChange={setMine} />
-        </> : <Hint>要有兩欄可以分類（例如產品和月份），再加上一欄放進格子裡（例如數量），才排得成寬表。</Hint>}
+        </> : <Hint>要有兩欄可以分類（例如產品和月份），再加一欄放進格子裡，才排得成寬表。</Hint>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions stay">
           <button type="button" onClick={onClose}>取消</button>
