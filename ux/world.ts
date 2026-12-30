@@ -172,7 +172,11 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, playg
 /** 換到存好的畫面；手機上要先打開選單才看得到有哪些。 */
 export async function view(page: Page, name: string) {
   const pick = page.getByRole('button', { name: /^換個畫面/ })
-  if (page.viewportSize()!.width <= 760) await pick.click()
+  if (page.viewportSize()!.width <= 760) {
+    // 往下捲時這一排會收起來，捲回最上面就看得到。
+    if (await page.locator('main[data-tuck]').count()) await page.evaluate(() => { for (const e of document.querySelectorAll('main *')) if (e.scrollTop) e.scrollTop = 0 })
+    await pick.click()
+  }
   const tab = page.locator('.tabs').getByText(name, { exact: true }).first(), more = page.locator('.views ~ .more-tabs > button')
   await tab.waitFor({ state: 'attached' })
   // 電腦上放不下的收在「等幾個」裡。

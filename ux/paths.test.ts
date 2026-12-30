@@ -7753,7 +7753,7 @@ test('有人在等的事首頁看得到；手機上同意申請、送出修改�
     const panel = member.getByRole('complementary', { name: '單筆資料' })
     await panel.getByRole('button', { name: '留言', exact: true }).click()
     const talk = member.getByRole('region', { name: '留言' }), box = talk.getByLabel('寫留言')
-    await expect.poll(async () => (await box.boundingBox())!.y + 60 < (await panel.locator('footer').boundingBox())!.y).toBe(true)
+    await expect.poll(async () => (await box.boundingBox())!.y + 60 < (await panel.locator('footer').boundingBox())!.y, { timeout: 5000 }).toBe(true)
     await box.fill('請 @me 看一下')
     await talk.getByText('me 會收到提醒。').waitFor()
     await talk.getByRole('button', { name: '送出留言' }).click()
@@ -8051,11 +8051,12 @@ test('手機上畫面的名稱很長時，表名看得完，也不會疊到「�
     page.setDefaultTimeout(5000)
     await page.getByText('客戶', { exact: true }).first().click()
     await view(page, '剩不到三千元的（撥補參考用）')
-    const title = page.locator('.table-head .title h1'), tabs = page.locator('.title .more-tabs > button'), more = page.getByLabel('表格選項')
+    const title = page.locator('.table-head .title h1'), tabs = page.locator('.table-head > .tabs .more-tabs > button'), more = page.getByLabel('表格選項')
     await tabs.getByText('剩不到').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-long-view.png` })
     const [a, b] = [(await tabs.boundingBox())!, (await more.boundingBox())!]
-    expect(a.x + a.width).toBeLessThanOrEqual(b.x)
+    // 畫面的名稱自己一行，不和表名搶位置。
+    expect(a.y).toBeGreaterThanOrEqual(b.y + b.height)
     expect(await title.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
   } finally { await page.context().close(); await world.close() }
 })

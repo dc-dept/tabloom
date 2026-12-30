@@ -1344,8 +1344,6 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
   const signs = [...new Map([table, ...(layout?.page ? (config.tiles ?? []).flatMap((x) => tables.find((t) => t.name === x.table) ?? []) : [])].flatMap((t) => signsFor(t, tables)).map((s) => [s.table, s])).values()]
   // 先留好位置，讀到時旁邊的按鈕才不會跳走。
   const careLine = !isForm && <div className="care-line"><CheckedOn table={table} version={version} onEdit={keeper ? () => setModal({ type: 'check' }) : null} /></div>
-  /** 手機上放在表名旁邊，不多佔一行。 */
-  const inTitle = phone && tabs.length > 1
   const switcher = (
     <ViewTabs phone={phone} options={view && own ? [
       { text: '改名', run: () => setModal({ type: 'renameView' }) },
@@ -1391,7 +1389,6 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
         <div className="title">
           <TableName key={table.name} table={table} onEdit={table.can.alter ? () => setModal({ type: 'notes' }) : null} />
           <StateTag table={table} crowded={tabs.length > 1} onOpen={() => { setMenu(false); setModal({ type: 'stage' }) }} />
-          {inTitle && switcher}
           <div className="anchor">
             {(editable || own || table.primaryKey) && <button className="icon" aria-label="表格選項" aria-expanded={menu} onClick={() => setMenu(!menu)}>更多 ⋯</button>}
             {!phone && !(editable || own) && table.primaryKey && <WatchTable table={table.name} onOpen={() => setModal({ type: 'watch' })} />}
@@ -1444,7 +1441,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
         </div>
         {phone && careLine}
         {!isForm && !layout?.page && !(phone && (editable || own)) && <LinkedRow db={db} table={table} tables={tables} onMap={onMap} />}
-        {!inTitle && switcher}
+        {switcher}
         {isForm ? (
           <div className="toolbar">
             <button className="tool" onClick={() => setModal({ type: 'editForm' })}>修改表單</button>

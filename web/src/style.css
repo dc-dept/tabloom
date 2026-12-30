@@ -337,7 +337,7 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .grid .new-row .hint { position: absolute; top: 50%; translate: 0 -50%; white-space: nowrap; pointer-events: none; }
 :where(.grid .new-row td:has(.new-hint)) { position: relative; }
 .grid .new-row td:has(.new-hint) { z-index: 3; }
-.grid .new-hint { position: relative; padding-right: 8px; background: var(--bg); }
+.grid .new-hint { position: relative; padding-right: 8px; background: var(--bg); } .grid tr:has(td[aria-selected=true]) .new-hint { visibility: hidden; }
 .arrow { position: absolute; right: 0; top: 0; bottom: 0; display: grid; place-items: center; width: 26px; color: var(--accent); cursor: pointer; }
 .grid td:not(.selected, :hover) > .arrow { visibility: hidden; }
 .link-input > .arrow { pointer-events: none; }
@@ -1007,7 +1007,7 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 .content { position: relative; }
 .none-found { position: absolute; inset: 90px 0 auto; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; padding: 0 16px; color: var(--muted); pointer-events: none; }
 .none-found p { width: 100%; margin: 0; text-align: center; }
-.none-found button { pointer-events: auto; }
+.none-found button { pointer-events: auto; } @media (max-width: 760px) { .none-found { inset: 4px 0 0; align-content: flex-start; overflow-y: auto; pointer-events: auto; } }
 .grid.lookup tbody td { cursor: pointer; }
 .grid.lookup td.readonly { color: inherit; }
 
@@ -2691,7 +2691,7 @@ button.need[data-missing] { min-height: 0; padding: 2px 8px 2px 3px; font-weight
 
 /* 手機：負責人那行放在狀態下面；沒有狀態可以選的，放在工具下面。圖的工具和「哪些能改」同一行。 */
 @media (max-width: 760px) {
-  .table-head[data-short] > .care-line { order: 4; } .table-head[data-short]:not(:has(> .pill-row, > .pills)) > .care-line { order: 8; }
+  .table-head[data-short] > .care-line { order: 4; } .table-head[data-short]:not(:has(> .pill-row, > .pills)) > .care-line { order: 8; } .table-head[data-short] > .pills { flex-basis: 60%; } .kept { min-height: 1.6em; margin: 4px 0 0; color: var(--accent); } .table-head[data-short]:has(> .tabs) > .care-line { order: 3 !important; flex: 1 1 8em; } .table-head[data-short]:has(> .tabs) > :is(.pills, .pill-row) { order: 4; flex: 0 0 100%; } .status:not(:has(> :not(.saved-mark))) { min-height: 0 !important; } .status:not(:has(> :not(.saved-mark))) > .saved-mark { position: absolute; right: var(--edge); }
   .board > .editable:has(> .lane-tool) { padding-top: 6px; } .editable > .lane-tool { margin: 0; padding: 0; }
   .home header:has(> .sprout-card) > .festive { align-self: start; } .home header:has(> .sprout-card) > .festive svg { max-height: 46px; }
 }
@@ -2728,7 +2728,7 @@ form > .actions.stay { flex-wrap: wrap; }
 .two-heads[data-only] small { font-size: 12px; color: var(--muted); font-weight: 400; }
 
 /* 手機上正在勾選：清單占大部分畫面，不選了就全部回來。 */
-.table-head[data-choosing] > :is(.care-line, .linked-row, .marks-legend), .table-head[data-choosing] ~ :is(.table-sign, .notices, .samples, .tries, .gains) { display: none; }
+.table-head[data-choosing] > :is(.care-line, .linked-row, .marks-legend), .table-head[data-choosing] ~ :is(.table-sign, .notices, .samples, .tries, .gains) { display: none; } @media (max-width: 760px) { .table-head[data-choosing] > .tabs { display: none; } }
 
 /* 照順序接著往下排：視窗跟著欄位變寬，每一欄都看得到。 */
 @media (min-width: 761px) {
@@ -2765,3 +2765,5 @@ form > .actions.stay { flex-wrap: wrap; }
 .answered ul { margin: 4px 0 0; padding-left: 18px; max-height: 132px; overflow-y: auto; }
 .stock-now { font-size: 13px; font-weight: 600; color: var(--accent); } .rescued ul { margin: 4px 0 0; padding-left: 20px; }
 @media (max-width: 760px) { .wide-page .grid th .passed { display: none; } }
+/* 疊起來的圖，每一段裡面的數字。 */
+.chart text.part, svg text.part { fill: #fff; font-size: 12px; font-weight: 650; paint-order: stroke; stroke: rgb(0 0 0 / .32); stroke-width: 2px; pointer-events: none; }

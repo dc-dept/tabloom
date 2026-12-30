@@ -82,7 +82,7 @@ export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arran
   ]
 
   const button = (key: Tool, text: string, n: number) => (
-    <button className="tool" data-guide={key} data-active={n > 0} aria-expanded={open === key} onClick={() => setOpen(open === key ? null : key)}>
+    <button className="tool" data-guide={key} data-active={n > 0} aria-expanded={open === key} onClick={() => { setOpen(open === key ? null : key); if (phone && key === 'filter') setMore(false) }}>
       {text}{n > 0 && <span className="count">{n}</span>}
     </button>
   )
@@ -139,7 +139,7 @@ export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arran
         )}
       </div>
       {layout?.cards && hide}
-      {phone && <button className="tool" aria-expanded={more} onClick={() => setMore(!more)}>{more ? '收起工具' : '其他工具'}</button>}
+      {phone && <button className="tool" aria-expanded={more} onClick={() => { if (!more) close(); setMore(!more) }}>{more ? '收起工具' : '其他工具'}</button>}
       {!layout?.summary && <div className="anchor">
         {button('sort', '排序', sorts.length)}
         {open === 'sort' && (
