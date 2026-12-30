@@ -961,6 +961,8 @@ export interface Change {
   insert?: Record<string, CellValue>[]
   /** 最近刪除的資料的編號。 */
   restore?: string[]
+  /** 救回時，當時連著一起刪掉的也跟著救回。 */
+  whole?: boolean
   /** 改回以前的內容時，已經拿掉的選項一起加回來。 */
   revive?: boolean
   /** 合併兩筆時，別張表連過來的資料跟著改；和這張表的修改一起成功或一起不改。 */
@@ -997,6 +999,9 @@ export interface ChangeResult {
   undo: Change | null
   /** 後來被別人改過，所以沒有套用的筆數。 */
   skipped: number
+  /** 跟著救回的，和救不回來的；沒有 table 的是他看不到的。 */
+  along?: { table: string; label: string | null }[]
+  left?: { table?: string; label?: string | null; why: string }[]
   /** 改了名單上的名稱，用到它的條件也跟著改了。 */
   followed?: boolean
   /** 有幾件送給負責人，同意之後才會改。 */

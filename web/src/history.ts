@@ -57,7 +57,7 @@ export function changeText({ update = [], remove = [], restore = [], others, als
   if (others && (restore.length || remove.length)) return restore.length ? `合併的 ${restore.length + 1} 筆分開來` : '再合併一次'
   const fields = [...new Set(update.flatMap((u) => Object.keys(u.values)))]
   const named = fields.slice(0, 3).map((f) => `「${f}」`).join('') + (fields.length > 3 ? `等 ${fields.length} 欄` : '')
-  return [update.length && `${update.length.toLocaleString()} 筆的${named}改回原本的內容`, remove.length && `拿掉新增的 ${remove.length.toLocaleString()} 筆`, restore.length && `救回刪除的 ${(restore.length + also.reduce((n, a) => n + (a.restore?.length ?? 0), 0)).toLocaleString()} 筆`].filter(Boolean).join('，')
+  return [update.length && `${update.length.toLocaleString()} 筆的${named}改回原本的內容`, remove.length && `拿掉新增的 ${(remove.length + also.reduce((n, a) => n + (a.remove?.length ?? 0), 0)).toLocaleString()} 筆`, restore.length && `救回刪除的 ${(restore.length + also.reduce((n, a) => n + (a.restore?.length ?? 0), 0)).toLocaleString()} 筆`].filter(Boolean).join('，')
 }
 
 /** 某張表的修改紀錄。所有會改動資料的操作都經過這裡，才能復原。 */

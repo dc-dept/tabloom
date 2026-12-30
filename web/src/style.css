@@ -874,6 +874,7 @@ legend { padding: 0 0 5px; color: var(--muted); }
 .actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .notice { padding: 9px 12px; border-radius: 7px; background: var(--accent-soft); overflow-wrap: anywhere; }
 .notice.warn { background: var(--warn-soft); }
+.rescued p + p { margin-top: 4px; }
 .read-notes { padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; } .read-notes h3 { margin: 0 0 6px; font-size: 14px; } .read-notes .left-out { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; } .left-out > .hint { flex: 0 0 100%; font-size: 13px; } .left-out > b { padding: 2px 9px; border-radius: 7px; background: var(--quiet); font-weight: 500; font-size: 14px; overflow-wrap: anywhere; }
 .read-notes ul { margin: 4px 0 0; padding-left: 20px; }
 .read-notes li + li { margin-top: 3px; }

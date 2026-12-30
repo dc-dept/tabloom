@@ -2551,6 +2551,49 @@ test('表名下面看得到關聯，按了就過去；刪除時可以挑連著�
   }
 })
 
+for (const phone of [false, true]) test(`${phone ? '手機' : '電腦'}：從「最近刪除的資料」救回時，一起刪的也回來，並說出是哪幾筆；救不回來的也說`, { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser, { phone })
+  page.setDefaultTimeout(6000)
+  const shot = async (name: string) => { if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-${phone ? '手機' : '電腦'}-${name}.png` }) }
+  const tasks = async () => (await world.pool.query(`select t.名稱 as name, p.名稱 as project from 工作 t left join 專案 p on p.id = t.專案 order by t.id`)).rows
+  const remove = page.locator('dialog', { hasText: '刪除「線上課程平台」？' }), trash = page.locator('dialog', { hasText: '最近刪除的資料' })
+  const both = async () => {
+    await (phone ? page.locator('.cards').getByText('線上課程平台', { exact: true }).first() : page.getByLabel('打開「線上課程平台」')).click()
+    await page.getByRole('button', { name: /^刪除這筆/ }).click()
+    await remove.getByLabel(/^設定付款流程/).check()
+    await remove.getByRole('button', { name: '一共刪除 2 筆' }).click()
+    await page.getByText('已刪除「線上課程平台」和連著的 1 筆').waitFor()
+    // 重新整理以後沒有「復原」可以按，只能從這裡救。
+    await page.reload()
+    await page.getByRole('button', { name: '表格選項' }).click()
+    await page.getByRole('button', { name: /^最近刪除的資料/ }).click()
+    await trash.getByRole('listitem').filter({ hasText: '線上課程平台' }).getByRole('button', { name: '復原' }).click()
+    await trash.getByText('「線上課程平台」已經救回來了').waitFor()
+  }
+  try {
+    const before = await tasks()
+    if (phone) await page.getByText('專案', { exact: true }).first().click(); else await page.locator('.sidebar').getByText('專案', { exact: true }).click()
+    await both()
+    await trash.getByText('一起刪掉的也回來了：工作「設定付款流程」').waitFor()
+    await shot('救回')
+    expect(await tasks()).toEqual(before)
+    await trash.getByRole('button', { name: '關閉' }).click()
+    // 有一筆現在放不回去：專案照樣回來，也說出是哪一筆、為什麼。
+    await world.pool.query(`create function 擋() returns trigger language plpgsql as $$ begin if new.名稱 = '設定付款流程' then raise unique_violation; end if; return new; end $$; create trigger 擋 before insert on 工作 for each row execute function 擋()`)
+    await both()
+    await trash.getByText('工作「設定付款流程」沒有救回：已經有相同的值').waitFor()
+    expect(await trash.getByText('一起刪掉的也回來了').count()).toBe(0)
+    await shot('有一筆救不回')
+    const box = (await trash.getByRole('alert').boundingBox())!, size = page.viewportSize()!
+    expect(box.x >= 0 && box.x + box.width <= size.width && box.y + box.height <= size.height).toBe(true)
+    expect(await tasks()).toEqual(before.filter((t) => t.name !== '設定付款流程'))
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
 test('改錯好幾筆時，可以從「最近改了什麼」一次改回去', { timeout: 30_000 }, async () => {
   const world = await newWorld()
   await HARDER.find((t) => t.id === '難題：把改錯的救回來')!.before!(world.call, world.pool)
