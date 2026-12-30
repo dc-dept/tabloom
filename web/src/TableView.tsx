@@ -31,7 +31,7 @@ import { CrossDialog } from './CrossDialog.tsx'
 import { BulkDialog } from './BulkDialog.tsx'
 import { CopyDialog } from './CopyDialog.tsx'
 import { MergeDialog } from './MergeDialog.tsx'
-import { LinkedRow } from './Relations.tsx'
+import { hasLinks, LinkedRow } from './Relations.tsx'
 import { RemoveDialog } from './RemoveDialog.tsx'
 import { Cards } from './Cards.tsx'
 import { closeGains, gainsClosed, gainsOf, type Gain, type GainAction } from './gains.ts'
@@ -1355,6 +1355,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
                 {table.can.alter && !table.draft?.of && <MenuItem text={table.draft ? '變成正式，給大家用' : '草稿或正式'} hint={table.draft ? '現在是草稿，只有你和邀請的人看得到' : '現在是正式；要大改時可以先改回草稿'} onClick={() => { setMenu(false); setModal({ type: 'stage' }) }} />}
                 {table.can.alter && <MenuItem text="寫說明" hint="每一欄是什麼意思，讓同事與 AI 助理看得懂" onClick={() => { setMenu(false); setModal({ type: 'notes' }) }} />}
                 {table.can.alter && <MenuItem text="重新命名表格" onClick={() => { setMenu(false); setModal({ type: 'renameTable' }) }} />}
+                {phone && hasLinks(table.name, tables) && <MenuItem text="看關係圖" hint="這張表連到哪些表、哪些表連到這裡" onClick={() => { setMenu(false); onMap() }} />}
                 <MenuGroup text="核對與修改" />
                 {!isForm && checkable && <MenuItem text="拿一份名單來核對" hint="盤點、點名：標出誰在名單上、誰不在" onClick={() => { setMenu(false); onPasteData(undefined, true) }} />}
                 {replaceable && <MenuItem text="尋找與取代" hint="例如把離職同事換成接手的人" onClick={() => { setMenu(false); setModal({ type: 'replace' }) }} />}
@@ -1380,7 +1381,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
           <Peers />
         </div>
         {phone && careLine}
-        {!isForm && !layout?.page && <LinkedRow db={db} table={table} tables={tables} onMap={onMap} />}
+        {!isForm && !layout?.page && !(phone && (editable || own)) && <LinkedRow db={db} table={table} tables={tables} onMap={onMap} />}
         {!inTitle && switcher}
         {isForm ? (
           <div className="toolbar">

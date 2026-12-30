@@ -17,25 +17,27 @@ export function usePractice(api: DatabaseApi | null, reload: () => Promise<void>
   const [practice, setPractice] = useState<Practice | null>(null)
   const [open, setOpen] = useState(() => localStorage.getItem(HIDDEN) === null)
   const show = (to: boolean) => { setOpen(to); if (to) localStorage.removeItem(HIDDEN); else localStorage.setItem(HIDDEN, '1') }
+  /** 剛改了什麼、還不知道做對了沒；這時先不圈，不然會退回去圈第一個。 */
+  const [checking, setChecking] = useState(false)
   const last = useRef<Practice | null>(null)
   const put = useCallback((p: Practice | null) => { last.current = p; setPractice(p) }, [])
   useEffect(() => {
     put(null)
     if (!api) return
-    let live = true, timer = 0
+    let live = true, timer = 0, turn = 0
     // 看不到進度不影響平常使用，下次再問。
-    const look = () => api.practice().then((p) => {
+    const look = () => { const mine = turn; return api.practice().then((p) => {
       if (!live) return
       const was = last.current
       put(p)
       if (was?.now && JSON.stringify([was.now.steps, was.now.tables]) !== JSON.stringify([p.now?.steps, p.now?.tables])) void reload().then(() => dispatchEvent(new Event(CHANGED)))
-    }, () => {})
+    }, () => {}).finally(() => { if (live && mine === turn) setChecking(false) }) }
     void look()
-    const again = () => { if (last.current?.now) { clearTimeout(timer); timer = window.setTimeout(look, 150) } }
+    const again = () => { if (last.current?.now) { clearTimeout(timer); turn++; setChecking(true); timer = window.setTimeout(look, 150) } }
     addEventListener(ACTED, again)
     return () => { live = false; clearTimeout(timer); removeEventListener(ACTED, again) }
   }, [api, reload, put])
-  return { practice, put, open, show }
+  return { practice, put, open, show, checking }
 }
 
 const stageOf = (no: number) => STAGES.findLast((s) => s.from <= no)!
@@ -97,8 +99,8 @@ const Way = ({ way }: { way: Move[] }) => (
 const One = ({ move: m }: { move: Move }) => ('press' in m ? <kbd>{m.press}</kbd> : 'cell' in m ? <span className="at-cell"><b>{m.cell}</b><i>{m.field}</i></span> : <span className="act">{m.act}</span>)
 
 /** 放在旁邊，邊看邊做。手機上縮在下面，只留正在做的那一步。 */
-export function PracticePanel({ practice, tables, table, onTable, onStarted, onPick, onCleared, onHide }: {
-  practice: Practice & { now: PracticeNow }; tables: Table[]; /** 正在看的表格。 */ table: string | undefined
+export function PracticePanel({ practice, checking, tables, table, onTable, onStarted, onPick, onCleared, onHide }: {
+  practice: Practice & { now: PracticeNow }; checking: boolean; tables: Table[]; /** 正在看的表格。 */ table: string | undefined
   onTable: (name: string) => void; onStarted: (table: string | null, now: Practice) => void
   onPick: () => void; onCleared: (now: Practice) => void; onHide: () => void
 }) {
@@ -119,7 +121,7 @@ export function PracticePanel({ practice, tables, table, onTable, onStarted, onP
   const placeOf = (s: PracticeStep) => (s.at ? now.tables[s.at] : undefined)
   const place = shown && placeOf(shown), away = !!place && place !== table, wanting = !!shown?.give && !given.includes(shown.give), blank = last && !!shown && !hinted.includes(shown.id)
   // 綜合挑戰要自己想，問了才指。
-  useNextMove(shown && !reached.has(shown.id) && !away && !wanting && !blank ? shown.way : null)
+  useNextMove(shown && !checking && !reached.has(shown.id) && !away && !wanting && !blank ? shown.way : null)
   const other = SCENES.filter((s) => s.id !== scene), fresh = other.find((s) => !practice.scenes.includes(s.id)) ?? other[0]!
   return (
     <aside className="help practice" aria-label="動手練習">

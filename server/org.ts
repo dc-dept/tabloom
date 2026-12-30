@@ -1,3 +1,4 @@
+import { dutiesOf } from './handoff.ts'
 import { createHash, randomBytes } from 'node:crypto'
 import type pg from 'pg'
 import type { AccessEvent, OrgNews, Preview, Reach, RegroupInput, RegroupPreview, RegroupStart, RosterInput, RosterPreview, Shift } from '../shared/org.ts'
@@ -280,7 +281,7 @@ export class Org {
     const known = new Set(all.filter((g) => !g.leftover).map((g) => g.name))
     return {
       seen: seenOf([...given].map(([e, g]) => [e, [...g.groups].toSorted(), g.gone]), groups, stop.map((u) => u.email), shifts, alarms), shifts, alarms, groups, added, missing, stopped,
-      stop: stop.map((u) => u.email).toSorted(), spared: spared.map((u) => u.email).toSorted(),
+      stop: stop.map((u) => u.email).toSorted(), duties: await dutiesOf(tx, stop.map((u) => u.id)), spared: spared.map((u) => u.email).toSorted(),
       unknown: named.filter((n) => !known.has(n)).toSorted().map((name) => ({ name, size: count(name) })),
       company: all.filter((g) => g.claim !== null && named.includes(g.name)).map((g) => g.name),
       untouched: mine.filter((g) => !named.includes(g.name)).map((g) => g.name),

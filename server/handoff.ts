@@ -23,6 +23,14 @@ const TOOK = 'took'
 /** 最近改過這張表的人。連結跟著變空白不算有人改過。 */
 const EDITORS = `select h.user_id, count(*)::int as n from tabloom.history h where h.database_id = $1 and h.table_oid = $2 and h.action <> 'link' and h.at > now() - interval '180 days' group by h.user_id`
 
+/** 這些人停用之後，哪些資料庫由誰接、有幾張表要換人。一個一個停用和照名單一次停用，說的是同一件事。 */
+export async function dutiesOf(db: Db, users: string[]): Promise<Duties> {
+  const { rows: databases } = await db.query<Duties['databases'][number]>(
+    `select d.name, (select u.email from tabloom.users u join tabloom.members m on m.user_id = u.id and m.database_id = d.id where u.id = d.deputy_id and u.active and u.id <> all($1)) as deputy from tabloom.databases d where d.owner_id = any($1) order by d.name`, [users])
+  const { rows: [t] } = await db.query<{ n: number }>(`select count(*)::int as n from (${ASSIGNED}) a join tabloom.databases d on d.id = a.database_id where a.user_id = any($1) and d.owner_id <> a.user_id`, [users])
+  return { databases, tables: t!.n }
+}
+
 export class Handoff {
   readonly #db: pg.Pool
   readonly #prefs: Prefs
@@ -73,6 +81,11 @@ export class Handoff {
   /** 整個資料庫交給他。 */
   async tellAll(database: string, to: string, from: string) { await this.#save({ database, user: to }, TOOK, from) }
 
+  /** 有沒有還沒看過的。 */
+  async told({ database, user }: Owner) {
+    return !!(await this.#db.query(`select from tabloom.prefs where database_id = $1 and user_id = $2 and (starts_with(key, '${HANDED}') or key = '${TOOK}') limit 1`, [database, user])).rowCount
+  }
+
   /** 交給我、還沒看過的；後來又換人的不列。 */
   async handed(target: Db, cat: Catalog, owner: Owner): Promise<Handed[]> {
     const { rows } = await this.#db.query<{ key: string; value: string | null }>(`select key, value from tabloom.prefs where database_id = $1 and user_id = $2 and (starts_with(key, '${HANDED}') or key = '${TOOK}')`, [owner.database, owner.user])
@@ -95,6 +108,10 @@ export class Handoff {
 
   // ---- 負責的人離開之後 ----
 
+  /** 有沒有人離開或很久沒進來。 */
+  async anyLeft(database: string) {
+    return !!(await this.#db.query(`select from (${ASSIGNED}) a where database_id = $1 and (not here or idle >= ${AWAY_DAYS}) limit 1`, [database])).rowCount
+  }
   /** 要換人負責的表。cat 是管理者看得到的，只給他看。 */
   async leaving(target: Db, cat: Catalog, owner: Owner): Promise<Leaving[]> {
     const keeper = await keepers(this.#db, owner.database), found: Leaving[] = []
@@ -153,12 +170,7 @@ export class Handoff {
   }
 
   /** 停用一個人之前，先讓系統管理員知道他負責什麼；不說表格的名稱。 */
-  async duties(user: string): Promise<Duties> {
-    const { rows: databases } = await this.#db.query<Duties['databases'][number]>(
-      `select d.name, (select u.email from tabloom.users u join tabloom.members m on m.user_id = u.id and m.database_id = d.id where u.id = d.deputy_id and u.active) as deputy from tabloom.databases d where d.owner_id = $1 order by d.name`, [user])
-    const { rows: [t] } = await this.#db.query<{ n: number }>(`select count(*)::int as n from (${ASSIGNED}) a join tabloom.databases d on d.id = a.database_id where a.user_id = $1 and d.owner_id <> $1`, [user])
-    return { databases, tables: t!.n }
-  }
+  duties(user: string) { return dutiesOf(this.#db, [user]) }
 
   /**
    * 每小時一次：有人離開、還沒換人負責的，寄信給能決定的人，同一件只寄一次。

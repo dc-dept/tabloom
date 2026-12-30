@@ -145,7 +145,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
   .toolbar > .search { flex: 0 1 180px; order: 2; margin: 0; }
   .toolbar > .primary { order: 3; } .toolbar > .steps { display: contents; } .steps > .tool { order: 4; }
   .table-head:has(> .tabs)::after { content: ''; flex: 0 0 100%; order: 6; height: 12px; }
-  .title:has(~ .tabs) > .care-line { order: 6; flex: 0 1 auto; margin-right: 12px; } .table-head > .linked-row { order: 6; flex: 1 1 14em; min-width: 0; padding: 0; } .table-head:has(.care-line)::after { height: 4px !important; }
+  .title:has(~ .tabs) > .care-line { order: 6; flex: 0 1 auto; margin-right: 12px; } .table-head > .linked-row { order: 6; flex: 1 1 14em; min-width: 0; padding: 0; } .title:has(~ .tabs) > .care-line, .table-head:has(> .tabs) > .linked-row { margin-top: 9px; } .table-head:has(.care-line)::after { height: 10px !important; }
   .table-head > .pills { position: relative; left: -12px; flex: 1 1 300px; order: 7; } .steps > .tool:not(:hover) { background: none; }
   .toolbar .layout-by { order: 7; margin-right: auto; }
   .toolbar > .anchor > .tool, .steps > .anchor, .toolbar > .tool:not(.primary) { order: 8; }
@@ -2617,7 +2617,7 @@ button.need[data-missing] { min-height: 0; padding: 2px 8px 2px 3px; font-weight
 .app:has(> .practice) .content:has(~ .panel, > .panel) .pick { display: none; }
 .practice-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 14px; margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 14px; }
 .practice-entry { display: grid; width: 100%; margin-top: 10px; padding: 9px 14px; text-align: left; } .practice-entry small { color: var(--muted); font-size: 13px; }
-.home .practice-entry { max-width: 420px; }
+
 .practice-stage { display: grid; gap: 8px; } .practice-stage > div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .practice-stage button { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 8px; align-content: start; align-items: center; padding: 12px; border-radius: 12px; background: var(--panel); white-space: normal; text-align: left; }
 .practice-stage button[aria-current] { border-color: var(--accent); }
@@ -2670,3 +2670,10 @@ button.need[data-missing] { min-height: 0; padding: 2px 8px 2px 3px; font-weight
 .access-log ul { max-height: 52vh; padding: 0; overflow: auto; list-style: none; } .access-log li { padding: 8px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; } .access-log li small { display: block; }
 .dialog .access-log > form { display: flex; gap: 8px; margin-bottom: 8px; } .access-log > form input { flex: 1; min-width: 0; } .access-log > form button { flex: none; }
 .org-roster > :is(section, details, div) { margin-top: 14px; } .org-roster section ul, .org-shifts ul { display: grid; gap: 6px; padding: 0; list-style: none; } .org-roster li details { display: inline-block; margin-left: 10px; vertical-align: top; max-width: 100%; }
+
+/* 手機：負責人那行放在狀態下面；沒有狀態可以選的，放在工具下面。圖的工具和「哪些能改」同一行。 */
+@media (max-width: 760px) {
+  .table-head[data-short] > .care-line { order: 4; } .table-head[data-short]:not(:has(> .pill-row, > .pills)) > .care-line { order: 8; }
+  .board > .editable:has(> .lane-tool) { padding-top: 6px; } .editable > .lane-tool { margin: 0; padding: 0; }
+  .home header:has(> .sprout-card) > .festive { align-self: start; } .home header:has(> .sprout-card) > .festive svg { max-height: 46px; }
+}

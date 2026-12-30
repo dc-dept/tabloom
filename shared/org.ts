@@ -1,3 +1,4 @@
+import type { Duties } from './handoff.ts'
 import type { Access } from './types.ts'
 
 // 部門調整、名單更新、權限檢查與變動紀錄，畫面與伺服器共用的形狀。
@@ -22,6 +23,7 @@ export interface RosterPreview extends Preview {
   /** 名單沒有提到的群組，這次不動。 */ untouched: string[]
   /** 第一次出現的人。 */ added: string[]
   /** 名單上寫著離職，要停用的人。 */ stop: string[]
+  /** 要停用的人負責什麼。 */ duties: Duties
   /** 不能這樣停用的（系統管理員）。 */ spared: string[]
   /** 帳號早就停用、名單上卻還在的；不會自己恢復。 */ stopped: string[]
   /** 正在用、名單上卻沒有的人；只列出來，不會停用。 */ missing: string[]

@@ -105,7 +105,7 @@ beforeAll(async () => {
   app = created.app
   for (const who of ['powner', 'pview', 'pedit', 'pmake']) cookie[who] = `tabloom_session=${(await created.auth.acceptInvite(await created.auth.invite(`${who}@example.com`, who === 'powner'), 'correct horse battery')).token}`
   db = (await ok('POST', '/api/databases', target)).id
-  for (const [who, access] of [['pview', 'view'], ['pedit', 'edit'], ['pmake', 'create']] as const) await ok('POST', url('members'), { email: `${who}@example.com`, access })
+  for (const [who, access] of [['pview', 'view'], ['pedit', 'edit'], ['pmake', 'edit']] as const) await ok('POST', url('members'), { email: `${who}@example.com`, access })
   for (const m of (await ok<{ members: Member[] }>('GET', url('members'))).members) ids[m.email.split('@')[0]!] = m.userId
 }, 60_000)
 afterAll(async () => { await drop(); await app.close(); await pool.end() })
@@ -232,7 +232,8 @@ test('可以整批復原與重做，復原以後不會被當成人改的；連�
   await change({ update: [{ id: at[0]!, values: { 急迫程度: '中' } }] })
   await ok('DELETE', `${url('tables', '報修', 'projections', id)}?fields=remove`)
   expect((await seen('powner')).fields.map((f) => f.name)).toEqual(['id', '地點', '說明', '備註'])
-  expect((await pool.query('select from tabloom.projections')).rowCount).toBe(0)
+  // 之前刪掉的「報修」還救得回來，紀錄也還在，所以只看這一個。
+  expect((await pool.query('select from tabloom.projections where id = $1', [id])).rowCount).toBe(0)
 })
 
 test('看過以後又變了的不會寫進去：有人改了那一筆、原文改了、AI 又送了別的', async () => {

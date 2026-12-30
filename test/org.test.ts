@@ -273,8 +273,10 @@ test('名單不對勁：空的不動任何人，少了很多人要另外確認�
   expect((await send('POST', '/api/org/roster', { ...few, seen: plan.seen, sure: false })).status).toBe(409)
   expect(await inGroup(sales)).toHaveLength(10)
   const gone = { rows: [...crowd.slice(0, 8).map((p) => row(p, '業務部')), row('p9', '業務部'), { ...row('p10', '業務部'), gone: true }, { ...row('owner'), gone: true }], create: [] }
+  await pool.query(`insert into tabloom.managers (database_id, user_id, table_name, table_oid) select $1, id, '他負責的表', 1 from tabloom.users where email = 'p10@example.com'`, [db])
   const next = await ok<RosterPreview>('POST', '/api/org/roster/preview', gone)
-  expect(next).toMatchObject({ stop: ['p10@example.com'], spared: ['owner@example.com'], alarms: [] })
+  // 和一個一個停用說的一樣：他負責的由誰接。
+  expect(next).toMatchObject({ stop: ['p10@example.com'], duties: { databases: [], tables: 1 }, spared: ['owner@example.com'], alarms: [] })
   const session = await login('p10')
   await ok('POST', '/api/org/roster', { ...gone, seen: next.seen, sure: false })
   expect((await send('GET', '/api/databases', undefined, `tabloom_session=${session.token}`)).status).toBe(401)

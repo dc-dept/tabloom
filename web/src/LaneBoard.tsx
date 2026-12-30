@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { canGroup, type CellValue, type Field, type Group, type Row, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { Editable } from './Editable.tsx'
@@ -36,7 +36,7 @@ export function Board(props: LayoutProps) {
       </label>
     </div>
   )
-  return <div className="board">{tool && <ViewTools inline={phone}>{tool}</ViewTools>}{lane ? <Lanes {...props} lane={lane} /> : <Kanban {...props} />}</div>
+  return <div className="board">{tool && !phone && <ViewTools>{tool}</ViewTools>}{lane ? <Lanes {...props} beside={phone && tool} lane={lane} /> : <Kanban {...props} beside={phone && tool} />}</div>
 }
 
 type Value = string | null
@@ -46,7 +46,7 @@ const same = (a: Spot, b: Spot) => a.column === b.column && a.lane === b.lane
 const spotKey = (s: Spot) => JSON.stringify([s.column, s.lane])
 
 /** 橫的是狀態，直的是負責人：卡片拖一次，兩個一起改。 */
-function Lanes({ lane, ...props }: LayoutProps & { lane: Field }) {
+function Lanes({ lane, beside, ...props }: LayoutProps & { lane: Field; beside: ReactNode }) {
   const { table, by, fields, query, onOpen, onAdd, onChange } = props
   const api = useApi(), phone = usePhone(), paintRow = usePaint(table)
   const { page, error } = useRows(table, query, [], MAX)
@@ -117,7 +117,7 @@ function Lanes({ lane, ...props }: LayoutProps & { lane: Field }) {
 
   return (
     <>
-      <Editable {...props} kind="kanban" how="拖卡片改" opens="點卡片改" drag={[by, lane]} open={[table.fields.find((f) => f.name === table.labelField), ...props.fields]} now={{ by: by.name }} />
+      <Editable {...props} beside={beside} kind="kanban" how="拖卡片改" opens="點卡片改" drag={[by, lane]} open={[table.fields.find((f) => f.name === table.labelField), ...props.fields]} now={{ by: by.name }} />
       {error && <p className="error" role="alert">{error}</p>}
       {page && page.total > rows.length && <p className="notice warn">共 {page.total.toLocaleString()} 筆，只放得下前 {MAX} 筆。用搜尋或篩選縮小範圍，就能看到其他的。</p>}
       <div className="lanes" ref={board} data-holding={phone && dragged ? '' : undefined} style={{ '--columns': columns.length } as React.CSSProperties}>

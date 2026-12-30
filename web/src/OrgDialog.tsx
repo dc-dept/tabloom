@@ -1,3 +1,4 @@
+import { DutiesList } from './Handoff.tsx'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { REACH, readRoster, type OrgNews, type RegroupInput, type RegroupPreview, type RegroupStart, type RosterInput, type RosterPreview, type Shift } from '../../shared/org.ts'
 import type { PeopleGroups } from '../../shared/types.ts'
@@ -123,7 +124,7 @@ function RosterPaste({ onDone }: { onDone: () => void }) {
         {create.length > 0 && <p>會建立：{create.map((c) => <label key={c} className="toggle"><input type="checkbox" checked disabled={look.busy} onChange={() => toggle(c, false)} />「{c}」</label>)}</p>}
         <Shifts shifts={p.shifts} />
         {p.groups.length > 0 && <section><h3>群組的成員</h3><ul>{p.groups.map((g) => <li key={g.name}>「{g.name}」{[g.join.length && `加入 ${g.join.length} 人`, g.leave.length && `離開 ${g.leave.length} 人`].filter(Boolean).join('，')}<People list={[...g.join.map((e) => `${e}（加入）`), ...g.leave.map((e) => `${e}（離開）`)]} text="看是誰" /></li>)}</ul></section>}
-        {p.stop.length > 0 && <section><h3>名單寫著離職，會停用帳號</h3><p className="org-people">{p.stop.join('、')}</p></section>}
+        {p.stop.length > 0 && <section><h3>名單寫著離職，會停用帳號</h3><p className="org-people">{p.stop.join('、')}</p><DutiesList duties={p.duties} /></section>}
         {p.spared.length > 0 && <p className="hint">系統管理員不會因為名單停用：{p.spared.join('、')}。</p>}
         <People list={p.missing} text={`${p.missing.length} 人不在名單上，帳號先不動`} />
         <People list={p.stopped} text={`${p.stopped.length} 人的帳號停用中，不會自動恢復`} />

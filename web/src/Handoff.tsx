@@ -94,6 +94,18 @@ export function HandDraft({ table, days, me, onClose, onDone }: { table: string;
     : <Dialog title="這些表由誰負責" onClose={onClose}>{error ? <p className="error" role="alert">{error}</p> : <p className="hint">正在讀取可以交給誰…</p>}</Dialog>
 }
 
+/** 停用之後，他負責的由誰接。 */
+export function DutiesList({ duties: { databases, tables } }: { duties: Duties }) {
+  const stuck = databases.filter((d) => !d.deputy)
+  return (
+    <ul>
+      {stuck.length > 0 && <li>「{stuck.map((d) => d.name).join('」「')}」停用後沒有人能管理。先換人管理，或指定代理人。</li>}
+      {databases.map((d) => d.deputy && <li key={d.name}>「{d.name}」會請代理人 {shortName(d.deputy)} 接手。</li>)}
+      {tables > 0 && <li>他負責的 {tables} 張表，會請管理者決定由誰接。</li>}
+    </ul>
+  )
+}
+
 /** 停用帳號。他有負責的東西時，先說清楚會怎樣再決定。 */
 export function Deactivate({ user, email, onDone }: { user: string; email: string; onDone: () => Promise<void> }) {
   const [duties, setDuties] = useState<Duties | null>(null)
@@ -103,18 +115,14 @@ export function Deactivate({ user, email, onDone }: { user: string; email: strin
     if (d.databases.length || d.tables) setDuties(d)
     else { await account.setActive(user, false); await onDone() }
   }, () => {})
-  const stuck = duties?.databases.filter((d) => !d.deputy) ?? [], heirs = duties?.databases.filter((d) => d.deputy) ?? [], error = ask.error || off.error
+  const stuck = duties?.databases.filter((d) => !d.deputy) ?? [], error = ask.error || off.error
   return (
     <>
       <button className="link" aria-label={`停用 ${email}`} aria-expanded={!!duties} disabled={ask.busy} onClick={() => (duties ? setDuties(null) : ask.run())}>停用</button>
       {error && <p className="error leaver" role="alert">{error}</p>}
       {duties && (
         <div className={`notice leaver ${stuck.length ? 'warn' : ''}`} role="group" aria-label={`停用 ${email} 之前`}>
-          <ul>
-            {stuck.length > 0 && <li>「{stuck.map((d) => d.name).join('」「')}」停用後沒有人能管理。先請他換人管理，或指定代理人。</li>}
-            {heirs.map((d) => <li key={d.name}>「{d.name}」會請代理人 {shortName(d.deputy!)} 接手。</li>)}
-            {duties.tables > 0 && <li>他負責的 {duties.tables} 張表，會請管理者決定由誰接。</li>}
-          </ul>
+          <DutiesList duties={duties} />
           <div className="actions"><button onClick={() => setDuties(null)}>先不停用</button><button className="danger" disabled={off.busy} onClick={() => off.run()}>{stuck.length ? '還是要停用' : '停用'}</button></div>
         </div>
       )}

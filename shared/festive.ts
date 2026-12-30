@@ -42,7 +42,7 @@ export function festivalsOf(year: number): Festival[] {
   const all: Festival[] = [
     { kind: 'halloween', name: '萬聖節', from: on('1029'), to: on('1031'), mark: '', wishes: ['萬聖節快樂', '不給糖，就幫你整理資料', '今天只有裝扮可以嚇人'] },
     { kind: 'christmas', name: '聖誕節', from: on('1218'), to: on('1226'), mark: '', wishes: ['聖誕快樂', '願你收到想要的禮物', '忙了一年，好好休息一下'] },
-    { kind: 'newyear', name: '新年', from: on('1227'), to: `${next}-01-03`, mark: String(next), wishes: [`迎接 ${next}`, '新的一年，事事順利', '願你今年準時下班', '新年新開始，慢慢來就好'] },
+    { kind: 'newyear', name: '新年', from: on('1227'), to: `${next}-01-03`, mark: String(next), wishes: ['新年快樂', '新的一年，事事順利', '願你今年準時下班', '新年新開始，慢慢來就好'] },
   ]
   if (spring) all.push(
     { kind: 'spring', name: '春節', from: plus(spring, -7), to: plus(spring, 6), mark: animal, wishes: [`${animal}年行大運`, '恭喜發財，萬事如意', '平安健康，闔家團圓', '年年有餘，歲歲平安'] },

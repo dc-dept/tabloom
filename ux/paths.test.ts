@@ -5010,6 +5010,9 @@ test('交接給別人：找一次名字，好幾張表一起換，結案的先�
     await page.getByText(`已經把 ${HARDER_FACTS.handed} 筆的「林雅婷」換成「陳冠宇」`).waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-handed.png` })
     expect(await task.check(world.pool, answer)).toBeNull()
+    await page.getByText('看起來都已經結束，多半不用換').waitFor()
+    // 復原後重新找得慢一點時，也要等找到了才能再換，不然會漏掉幾張表。
+    await page.route(/\/find\b/, async (route) => { await new Promise((done) => setTimeout(done, 1500)); await route.continue() })
     await page.getByRole('button', { name: '復原' }).click()
     await page.getByText('已復原').waitFor()
     expect((await world.pool.query(`select count(*)::int as n from public."設備保管" where "保管人" = '林雅婷'`)).rows[0].n).toBe(9)
@@ -7788,6 +7791,8 @@ test('請大家確認：看不到這張表的同事先說出來；結束前先�
     await page.getByRole('button', { name: '開始請大家確認' }).click()
     await page.locator('dialog').waitFor({ state: 'hidden' }).catch(() => {})
     await world.call('POST', '/tables/保管清冊/ask/answers', { row: '2', ok: false, note: '換人了' })
+    // 回覆讀得慢時馬上按，也要先問。
+    await page.route(/\/ask(\?|$|\/progress)/, async (route) => { if (route.request().method() === 'GET') await new Promise((done) => setTimeout(done, 1200)); await route.continue() })
     await page.reload()
     await open()
     await page.getByRole('button', { name: '結束這次確認' }).click()
