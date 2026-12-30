@@ -1,4 +1,4 @@
-import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
+import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type ColumnLimit, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
 import { keepUnseenAcross, renameFieldIn, renameTableIn, seenAcross, type AcrossConfig } from '../shared/across.ts'
 import { mergeRules, renameAnswers, renameRules, withRules } from '../shared/formRules.ts'
 import type { Db } from './db.ts'
@@ -164,6 +164,14 @@ export const KEY = 'key:'
 /** 分享給整個群組的，後面是 tabloom.shares 的編號。 */
 export const GROUP = 'group:'
 /** 不是某一位同事：限制和角色存在哪一張表。 */
+/** 給其他程式的帳號，後面是 tabloom.accounts 的編號。它沒有自己的限制，只看不到草稿。 */
+export const ACCOUNT = 'account:'
+const HIDDEN: RowLimit = { match: 'all', filters: [], hidden: true }
+
+/** 還是草稿的表。open 是看得到的人（使用者的編號）與資料庫帳號（group: 加上編號）：群組共用一個帳號，裡面有一位看得到，
+ * 那個帳號就要讀得到，其他人由 loadTables 擋下。 */
+export interface Draft { name: string; /** 建立的人的編號。 */ maker: string | null; by: string | null; at: string; guests: string[]; keys: string[]; open: string[]; /** 存「name」每一格的明細表，跟著它。 */ of?: string }
+
 const sharedIn = (user: string) => (user.startsWith(KEY) ? 'keys' : user.startsWith(GROUP) ? 'shares' : null)
 const idOf = (user: string) => (sharedIn(user) ? user.slice(user.indexOf(':') + 1) : user)
 
@@ -204,6 +212,9 @@ export class Meta {
   /** 設定資料庫的連線；建立表格時是同一個交易。 */
   get db() { return this.#db }
 
+  /** 不會只有一個人看到的地方（頻道、開放的表單）用的：每一張草稿都當作沒有。 */
+  forEveryone = false
+
   isMe = (user: string) => user === String(this.#user)
 
   /** 哪些表格的修改要同意，以及誰可以同意。 */
@@ -241,8 +252,55 @@ export class Meta {
     return rows.map((r) => r.email.toLowerCase())
   }
 
-  /** 這張表限制了哪些同事、群組與共用金鑰。 */
+  /** 還是草稿的表，連同存它們每一格的明細表。 */
+  async drafts(): Promise<Draft[]> {
+    const { rows } = await this.#db.query<Draft>(
+      `with d as (select x.*, b.owner_id from tabloom.drafts x join tabloom.databases b on b.id = x.database_id where x.database_id = $1),
+            direct as (select d.table_name, w.who from d cross join lateral (
+              select d.owner_id::text as who union select d.user_id::text where d.user_id is not null union select unnest(d.guests)
+              union select m.user_id::text from tabloom.managers m where m.database_id = d.database_id and m.table_name = d.table_name) w),
+            opened as (select * from direct
+              union select x.table_name, m.user_id::text from direct x join tabloom.members m on m.database_id = $1 and x.who = '${GROUP}' || m.share_id
+              union select x.table_name, '${GROUP}' || m.share_id from direct x join tabloom.members m on m.database_id = $1 and m.share_id is not null and x.who = m.user_id::text)
+       select d.table_name as name, d.user_id::text as maker, u.email as by, to_json(d.at) #>> '{}' as at, d.guests, d.keys::text[] as keys, array(select o.who from opened o where o.table_name = d.table_name) as open
+         from d left join tabloom.users u on u.id = d.user_id order by d.table_name`, [this.#database])
+    if (!rows.length) return []
+    const { rows: details } = await this.#db.query<{ name: string; of: string }>(
+      `select distinct options ->> 'table' as name, table_name as of from tabloom.fields where database_id = $1 and kind = 'cell' and table_name = any($2)`, [this.#database, rows.map((d) => d.name)])
+    return [...rows, ...details.map(({ name, of }) => ({ ...rows.find((d) => d.name === of)!, name, of }))]
+  }
+
+  /** 目前這個人看不到的草稿。共用的金鑰不屬於任何人，所以都看不到。 */
+  async closedDrafts() {
+    const all = await this.drafts()
+    return { all, closed: new Set(all.filter((d) => this.forEveryone || this.#key !== null || !d.open.includes(String(this.#user))).map((d) => d.name)) }
+  }
+
+  async addDraft(table: string, user: string, guests: string[] = [], keys: string[] = []) {
+    await this.#db.query('insert into tabloom.drafts (database_id, table_name, user_id, guests, keys) values ($1, $2, $3, $4, $5)', [this.#database, table, user, guests, keys])
+  }
+  async setGuests(table: string, guests: string[]) { await this.#db.query('update tabloom.drafts set guests = $3 where database_id = $1 and table_name = $2', [this.#database, table, guests]) }
+  async publishDraft(table: string) { await this.#db.query('delete from tabloom.drafts where database_id = $1 and table_name = $2', [this.#database, table]) }
+
+  /** tabloom 建立的每一個帳號：同事的、群組的與給其他程式的。 */
+  async roles(): Promise<Managed[]> {
+    const { rows } = await this.#db.query<Managed>(
+      `select u.id::text as user, u.email, m.username, m.access from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = $1 and m.access is not null and m.username is not null
+       union all select '${GROUP}' || s.id, '群組「' || g.name || '」', s.username, s.access from tabloom.shares s join tabloom.groups g on g.id = s.group_id where s.database_id = $1
+       union all select '${ACCOUNT}' || a.id, '帳號「' || a.name || '」', a.username, case when d.state = 'active' then a.access else 'view' end from tabloom.accounts a join tabloom.databases d on d.id = a.database_id where a.database_id = $1`, [this.#database])
+    return rows
+  }
+
+  /** 這張表對誰有限制，照現在實際的樣子：還是草稿時，看不到的人就是整張藏起來。要改設定或搬設定時用 savedLimits。 */
   async limits(table: string) {
+    const saved = await this.savedLimits(table), draft = (await this.drafts()).find((d) => d.name === table)
+    if (!draft) return saved
+    const roles = (await this.roles()).filter((r) => !saved.some((l) => l.user === r.user)).map((r) => ({ ...r, limit: HIDDEN }))
+    return [...saved, ...roles].flatMap((l) => (!draft.open.includes(l.user) ? [{ ...l, limit: HIDDEN }] : l.limit === HIDDEN ? [] : [l]))
+  }
+
+  /** 設定裡存的限制；草稿變成正式之後才會照它。 */
+  async savedLimits(table: string) {
     const { rows } = await this.#db.query<Managed & { limit: RowLimit }>(
       `select * from (select l.user_id::text as user, u.email, m.username, m.access, l.config as limit
          from tabloom.limits l join tabloom.members m using (database_id, user_id) join tabloom.users u on u.id = l.user_id
@@ -274,8 +332,15 @@ export class Meta {
   /** 名稱或選項改了，移除的同事與金鑰收起來的條件不會跟著改，記下不能照用。 */
   async outdate(names: string[]) { await outdate(this.#db, this.#database, names) }
 
-  /** 透過群組進來的同事，照群組的限制。 */
+  /** 這個人現在的限制，看不到的草稿算整張藏起來。要改設定或搬設定時用 savedLimitsOf。 */
   async limitsOf(user: string) {
+    const saved = await this.savedLimitsOf(user), closed = (await this.drafts()).filter((d) => !d.open.includes(user)).map((d) => d.name)
+    return [...saved.filter((l) => !closed.includes(l.name)), ...closed.map((name) => ({ name, match: 'all' as const, filters: [], hidden: true, columns: {} as Record<string, ColumnLimit> }))]
+  }
+
+  /** 設定裡存的。透過群組進來的同事，照群組的限制。 */
+  async savedLimitsOf(user: string) {
+    if (user.startsWith(ACCOUNT)) return []
     const from = sharedIn(user)
     const { rows } = await this.#db.query<{ name: string; limit: RowLimit }>(from
       ? `select t.key as name, t.value as limit from tabloom.${from}, jsonb_each(limits) t where database_id = $1 and id = $2`
@@ -298,7 +363,7 @@ export class Meta {
   }
 
   async manages(user: string, table: string) {
-    if (sharedIn(user)) return false
+    if (sharedIn(user) || user.startsWith(ACCOUNT)) return false
     return !!(await this.#db.query('select from tabloom.managers where database_id = $1 and user_id = $2 and table_name = $3', [this.#database, user, table])).rowCount
   }
 
@@ -423,7 +488,7 @@ export class Meta {
   }
 
   async forgetTable(table: string) {
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'table_groups']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'table_groups', 'drafts']) {
       await this.#db.query(`delete from tabloom.${t} where database_id = $1 and table_name = $2`, [this.#database, table])
     }
     for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = limits - $2 where database_id = $1 and limits ? $2`, [this.#database, table])
@@ -434,7 +499,7 @@ export class Meta {
 
   async renameTable(from: string, to: string) {
     await this.forgetTable(to)
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'table_groups']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'table_groups', 'drafts']) {
       await this.#db.query(`update tabloom.${t} set table_name = $3 where database_id = $1 and table_name = $2`, [this.#database, from, to])
     }
     for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = (limits - $2) || jsonb_build_object($3::text, limits -> $2) where database_id = $1 and limits ? $2`, [this.#database, from, to])
@@ -498,7 +563,7 @@ export class Meta {
       await this.saveComputed(table, field, { kind: 'formula', options: { ...rest, ...(text && { text: { ...text, ...(text.over && { over: at(text.over) }), parts: text.parts.map((p) => (p.field === from ? { field: to! } : p)) } }), ...(running && { running: { ...running, by: at(running.by), ...(running.each && { each: at(running.each) }) } }), first: first === from ? to! : first, steps: steps.map((s) => (s.field === from ? { ...s, field: to! } : s)) } })
     }
     // 用到這個欄位的限制要先移除才能刪除欄位，所以這裡只會是改名。看不到與遮住的欄位由 keepColumns 處理。
-    for (const { user, limit } of to === null ? [] : await this.limits(table)) await this.saveLimit(table, user, { ...limit, filters: swap(limit.filters) })
+    for (const { user, limit } of to === null ? [] : await this.savedLimits(table)) await this.saveLimit(table, user, { ...limit, filters: swap(limit.filters) })
   }
 
   /** 拆成另一張表之後，表單改問連結的那一欄，搬走的欄位不再問。 */

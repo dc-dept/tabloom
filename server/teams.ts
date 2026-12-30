@@ -44,6 +44,7 @@ export class Teams {
 
   async #message({ db, cat, email }: Target, database: string, id: string, zone: string, now: Date) {
     const table = cat.tables.find((t) => t.views.some((v) => v.id === id))
+    if (table?.draft) throw new UserError(`「${table.name}」還是草稿，先不送。變成正式之後會自動恢復。`, 409)
     const view = table?.views.find((v) => v.id === id)
     if (!table || !view?.config.remind) throw new UserError('這個提醒已經不在了。', 404)
     const { today } = localTime(now, zone)

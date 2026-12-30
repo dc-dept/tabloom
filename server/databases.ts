@@ -2,12 +2,13 @@ import type pg from 'pg'
 import { createHash, randomBytes } from 'node:crypto'
 import type { Access, AccessKey, AppAccount, AppConnection, Database, GroupShare, Member, MemberLimit, Members, RowLimit, Shared, SslMode } from '../shared/types.ts'
 import { Budget } from './budget.ts'
-import { createPool, prepare, quote, restructure, transaction } from './db.ts'
+import { createPool, prepare, quote, restructure, transaction, type Db } from './db.ts'
 import { syncGates, TEAM } from './gates.ts'
 import { explainConnectError, UserError } from './errors.ts'
+import { settle } from './drafts.ts'
 import { applyLimit, dropLimits, hiddenTables, limitedTables, openColumns, type Managed } from './limits.ts'
 import { Catalog } from './catalog.ts'
-import { GROUP, KEY, Meta } from './meta.ts'
+import { ACCOUNT, GROUP, KEY, Meta } from './meta.ts'
 import { changeAccess, changePassword, createReader, createRole, dropRole, grant, myRole, readableBy, setLogin, setReadable, takeOver, useSchema } from './roles.ts'
 import { attempt, forget, putAway, reviveKey, reviveMember, shapes, UNKNOWN } from './past.ts'
 import { WAITING } from './requests.ts'
@@ -91,6 +92,8 @@ const hashToken = (token: string) => createHash('sha256').update(token).digest()
 
 /** 停用之後不再開新的入口。 */
 const inUse = (row: MemberRow, what = '開放給其他程式') => { if (row.state !== 'active') throw new UserError(`這個資料庫已經停用，要先恢復使用才能再${what}。`, 409) }
+
+const noDrafts = (cat: Catalog, tables: string[]) => { const draft = tables.find((t) => cat.tables.find((x) => x.name === t)?.draft); if (draft) throw new UserError(`「${draft}」還是草稿，變成正式之後才能開放給金鑰。`, 409) }
 
 const publicFields = ({ password_encrypted: _, grouped: _g, until, ...d }: MemberRow): Database => ({ ...d, ...(until && { until }) })
 
@@ -337,10 +340,27 @@ export class Databases {
     if (failed.length) throw new UserError(`帳號已經更換，但新帳號無法更新這些帳號的權限：${failed.join('、')}。`, 409)
   }
 
+  /** 還是草稿的表，新的帳號看不到；user 有值的是同事，他本來就受邀的除外。 */
+  async #drafts(id: string, user: string | null = null) {
+    return (await new Meta(this.#db, id, await this.owner(id)).drafts()).filter((d) => user === null || !d.open.includes(user)).map((d) => d.name)
+  }
+
+  async #pairings(id: string) {
+    const { rows } = await this.#db.query<{ via: string }>(`select options ->> 'via' as via from tabloom.fields where database_id = $1 and kind = 'links'`, [id])
+    return rows.map((r) => r.via)
+  }
+
+  /** 草稿給誰看跟著人員變：換了群組、換了負責人之後，資料庫裡的權限要跟上。 */
+  async #syncDrafts(id: string) {
+    const names = await this.#drafts(id)
+    if (!names.length) return
+    const owner = await this.owner(id), { pool, schema } = await this.#admin(id, owner)
+    await transaction(this.#db, (settings) => transaction(pool, async (tx) => settle(tx, await Catalog.load(tx, schema, new Meta(settings, id, owner)), names)))
+  }
+
   /** 重新授權；對這個人藏起來的表格維持看不到。 */
   async #changeAccess(id: string, pool: pg.Pool, schema: string, { username, user }: { username: string; user: string | null }, access: Access) {
-    const { rows } = await this.#db.query<{ via: string }>(`select options ->> 'via' as via from tabloom.fields where database_id = $1 and kind = 'links'`, [id])
-    return changeAccess(pool, schema, username, access, await this.#hidden(id, username), rows.map((r) => r.via), async (tx) => {
+    return changeAccess(pool, schema, username, access, await this.#hidden(id, username), await this.#pairings(id), async (tx) => {
       const meta = new Meta(this.#db, id, await this.owner(id))
       if (!user || !(await meta.limitsOf(user)).some((l) => Object.keys(l.columns).length)) return
       const cat = await Catalog.load(tx, schema, meta)
@@ -350,7 +370,7 @@ export class Databases {
     })
   }
 
-  /** 對這個人藏起來的表格。 */
+  /** 對這個人藏起來的表格，連同他看不到的草稿。 */
   async #hidden(id: string, username: string) {
     // 寬表藏起來時，存每一格的明細表也一起藏。
     const { rows } = await this.#db.query<{ name: string }>(
@@ -358,7 +378,9 @@ export class Databases {
                         where database_id = $1 and m.username = $2 and l.config ->> 'hidden' = 'true'
                        union select t.key from tabloom.shares s, jsonb_each(s.limits) t where s.database_id = $1 and s.username = $2 and t.value ->> 'hidden' = 'true')
        select name from hidden union select f.options ->> 'table' from tabloom.fields f join hidden h on h.name = f.table_name where f.database_id = $1 and f.kind = 'cell'`, [id, username])
-    return rows.map((r) => r.name)
+    const meta = new Meta(this.#db, id, await this.owner(id)), who = (await meta.roles()).find((r) => r.username === username)?.user
+    const drafts = (await meta.drafts()).filter((d) => who === undefined || !d.open.includes(who)).map((d) => d.name)
+    return [...new Set([...rows.map((r) => r.name), ...drafts])]
   }
 
   /** tabloom 建立的所有帳號：成員的、群組的與給其他程式的。直接連線的程式不經過 tabloom，所以停用時在資料庫裡就只給它讀。 */
@@ -432,7 +454,7 @@ export class Databases {
     const name = rawName.trim()
     if (!name) throw new UserError('請輸入用途，例如「報表」。')
     const { pool, schema } = await this.#admin(id, userId)
-    const { unshared, ...credentials } = await createRole(pool, schema, 'app', access)
+    const { unshared, ...credentials } = await createRole(pool, schema, 'app', access, await this.#drafts(id), await this.#pairings(id))
     try {
       await useSchema(pool, credentials.username, schema)
       await this.#test(target, credentials)
@@ -495,6 +517,7 @@ export class Databases {
     if (!name) throw new UserError('請輸入給誰用，例如「公司的 AI 助理」。')
     if (!tables.length) throw new UserError('請至少選一張表格。')
     const { pool, cat } = await this.#catalog(id, userId)
+    noDrafts(cat, tables)
     const { username, password } = await createReader(pool, cat, tables)
     const token = newToken()
     try {
@@ -515,12 +538,20 @@ export class Databases {
   async setKeyTables(id: string, userId: string, keyId: string, tables: string[], limits?: Record<string, RowLimit>) {
     await this.#owned(id, userId)
     if (!tables.length) throw new UserError('請至少選一張表格；不再使用的話，請刪除這把金鑰。')
-    const { username } = await this.#key(id, keyId)
+    await this.#key(id, keyId)
     const { pool, schema } = await this.#admin(id, userId)
     await transaction(this.#db, (settings) => transaction(pool, async (tx) => {
-      const { rows: [saved] } = await settings.query<{ name: string; limits: Record<string, RowLimit> }>('select name, limits from tabloom.keys where id = $1 for update', [keyId])
-      const user = KEY + keyId, meta = new Meta(settings, id, userId)
-      const cat = await Catalog.load(tx, schema, meta)
+      const cat = await Catalog.load(tx, schema, new Meta(settings, id, userId))
+      noDrafts(cat, tables)
+      await this.#setKey(settings, tx, cat, keyId, tables, limits)
+      // 他重新選過了，草稿變成正式時只接回還選著的；看不到草稿，所以原本停掉的照舊。
+    }))
+  }
+
+  async #setKey(settings: pg.PoolClient, tx: pg.PoolClient, cat: Catalog, keyId: string, tables: string[], limits?: Record<string, RowLimit>) {
+      const id = cat.meta.database, meta = cat.meta
+      const { rows: [saved] } = await settings.query<{ name: string; username: string; limits: Record<string, RowLimit> }>('select name, username, limits from tabloom.keys where id = $1 for update', [keyId])
+      const user = KEY + keyId, { username } = saved!
       const now = await shapes(tx, cat), before = await reviveKey(settings, id, user, cat, async () => now)
       await putAway(settings, id, user, Object.entries(saved!.limits).flatMap(([table, limit]) => (tables.includes(table) ? [] : [{ table, limit }])), now)
       for (const name of new Set([...Object.keys(saved!.limits), ...tables])) {
@@ -531,18 +562,52 @@ export class Databases {
       // 先全部拿掉再重新設定，換過好幾次也不會留下舊的條件。
       await dropLimits(tx, username)
       await setReadable(tx, cat, username, tables)
-      for (const { name, match, filters, columns } of await meta.limitsOf(user)) await applyLimit(tx, cat, cat.table(name), { match, filters, columns }, { user, username, email: `金鑰「${saved!.name}」`, access: 'view' })
-    }))
+      for (const { name, match, filters, columns } of await meta.savedLimitsOf(user)) if (tables.includes(name)) await applyLimit(tx, cat, cat.table(name), { match, filters, columns }, { user, username, email: `金鑰「${saved!.name}」`, access: 'view' })
+  }
+
+  /** 現在讀得到這張表的共用金鑰。 */
+  async #keysOf(settings: Db, tx: Db, cat: Catalog) {
+    const { rows } = await settings.query<{ id: string; name: string; username: string }>('select id::text, name, username from tabloom.keys where database_id = $1 order by id', [cat.meta.database])
+    const found: { id: string; name: string; tables: string[] }[] = []
+    for (const { username, ...k } of rows) if ((await tx.query('select from pg_roles where rolname = $1', [username])).rowCount) found.push({ ...k, tables: await readableBy(tx, cat, username) })
+    return found
+  }
+
+  /** 用得到這張表的帳號與金鑰的名稱；還是草稿時，是變成正式之後會用得到的。 */
+  async appsOf(db: Db, cat: Catalog, table: string) {
+    const draft = (await cat.meta.drafts()).find((d) => d.name === table)
+    const accounts = (await cat.meta.roles()).filter((r) => r.user.startsWith(ACCOUNT)).map((r) => r.email)
+    return [...accounts, ...(await this.#keysOf(this.#db, db, cat)).filter((k) => (draft ? draft.keys.includes(k.id) : k.tables.includes(table))).map((k) => `金鑰「${k.name}」`)]
+  }
+
+  /**
+   * 換成草稿或正式。settings 與 tx 是同一次調整的兩個交易，cat 是管理者看得到的結構；中途失敗就兩邊都不變。
+   * 改回草稿時先停掉讀得到它的金鑰，變成正式時用原本的限制接回來。
+   */
+  async setStage(tx: pg.PoolClient, cat: Catalog, names: string[], draft: { user: string; guests: string[] } | null) {
+    const settings = cat.meta.db as pg.PoolClient, drafts = await cat.meta.drafts(), keys = await this.#keysOf(settings, tx, cat)
+    if (draft) {
+      const used = keys.filter((k) => k.tables.some((t) => names.includes(t)))
+      for (const name of names) await cat.meta.addDraft(name, draft.user, draft.guests, used.filter((k) => k.tables.includes(name)).map((k) => k.id))
+      for (const k of used) await this.#setKey(settings, tx, cat, k.id, k.tables.filter((t) => !names.includes(t)))
+    } else {
+      for (const name of names) await cat.meta.publishDraft(name)
+      const back = new Map(keys.map((k) => [k, names.filter((n) => drafts.some((d) => d.name === n && d.keys.includes(k.id)))]))
+      for (const [k, more] of back) if (more.length) await this.#setKey(settings, tx, cat, k.id, [...k.tables, ...more])
+    }
+    await settle(tx, await Catalog.load(tx, cat.schema, cat.meta), names, !draft)
   }
 
   /** 每個限制現在是不是真的有效；可能有人在 tabloom 之外移除了。 */
   async #limits(pool: pg.Pool, schema: string, username: string, saved: Omit<MemberLimit, 'active'>[]): Promise<MemberLimit[]> {
     if (!saved.length) return []
     const rows = await limitedTables(pool, schema, username), tables = await hiddenTables(pool, schema, username)
+    // 還是草稿的表整張收起來，原本的限制等變成正式才會套用，不是有人移除了。
+    const drafts = new Set((await this.#db.query<{ name: string }>(`select d.table_name as name from tabloom.drafts d join tabloom.databases b on b.id = d.database_id and b.schema_name = $1`, [schema])).rows.map((d) => d.name))
     const found: MemberLimit[] = []
     for (const l of saved) {
       const columns = Object.keys(l.columns ?? {})
-      found.push({ ...l, active: l.hidden ? tables.has(l.table) : (!l.filters.length || rows.has(l.table)) && (!columns.length || !(await openColumns(pool, schema, username, l.table, columns)).length) })
+      found.push({ ...l, active: drafts.has(l.table) && tables.has(l.table) || l.hidden ? tables.has(l.table) : (!l.filters.length || rows.has(l.table)) && (!columns.length || !(await openColumns(pool, schema, username, l.table, columns)).length) })
     }
     return found
   }
@@ -676,10 +741,11 @@ export class Databases {
       // 降級後，原本由他調整的表格改由管理者負責。
       if (access !== 'create') await this.#db.query('delete from tabloom.managers where database_id = $1 and user_id = $2', [id, member.id])
       await this.#syncGates(id)
+      await this.#syncDrafts(id)
       return { unshared }
     }
     let restored: string[]
-    const { unshared, ...credentials } = await createRole(pool, schema, member.email, access)
+    const { unshared, ...credentials } = await createRole(pool, schema, member.email, access, await this.#drafts(id, member.id), await this.#pairings(id))
     try {
       await this.#test(target, credentials).catch((e) => {
         throw e instanceof UserError ? new UserError(`已經可以建立帳號，但新帳號連不上資料庫：${e.message}`, 409) : e
@@ -692,6 +758,7 @@ export class Databases {
       })
       await this.#save(id, member.id, credentials)
       await this.#syncGates(id)
+      await this.#syncDrafts(id)
     } catch (e) {
       await dropRole(pool, credentials.username).catch(() => {})
       throw e
@@ -913,7 +980,7 @@ export class Databases {
     await this.#test(target, main)
     const { rows: [me] } = await this.#db.query<{ email: string }>('select email from tabloom.users where id = $1', [ownerId])
     const { pool, schema } = await this.#admin(id, ownerId)
-    const mine = !gone && (await myRole(pool)).canCreateAccounts ? await createRole(pool, schema, me!.email, 'edit') : null
+    const mine = !gone && (await myRole(pool)).canCreateAccounts ? await createRole(pool, schema, me!.email, 'edit', await this.#drafts(id), await this.#pairings(id)) : null
     let old: { username: string | null; access: Access | null } | undefined
     try {
       if (mine) await this.#test(target, mine)
@@ -952,6 +1019,7 @@ export class Databases {
       this.#forget(`${id}/${memberId}`)
     }
     await this.#syncGates(id)
+    await this.#syncDrafts(id)
     return { kept: !!mine, to: to.email, leftover: old.access && old.username ? await this.#dropRoles(id, memberId, [{ username: old.username, user: memberId }]) : [] }
   }
 
@@ -995,7 +1063,7 @@ export class Databases {
     if (!group) throw new UserError('找不到這個群組，可能已經刪除。', 404)
     if (group.used) throw new UserError(`已經分享給「${group.name}」了，直接在下面改權限就好。`, 409)
     const { pool, schema } = await this.#admin(id, ownerId)
-    const { unshared, ...credentials } = await createRole(pool, schema, 'group', access)
+    const { unshared, ...credentials } = await createRole(pool, schema, 'group', access, await this.#drafts(id), await this.#pairings(id))
     let restored: string[]
     try {
       await this.#test(target, credentials).catch((e) => {
@@ -1083,6 +1151,8 @@ export class Databases {
     if (!r!.stale && (user || database)) return
     const { rows: gated } = await this.#db.query<{ id: string }>(`select distinct database_id::text as id from tabloom.gates where config ->> 'only' is not null and ($1::bigint is null or database_id = $1)`, [database])
     for (const g of gated) await this.#syncGates(g.id).catch((e: Error) => console.error(`無法更新要先經過同意的設定：${e.message}`))
+    const { rows: drafted } = await this.#db.query<{ id: string }>(`select distinct database_id::text as id from tabloom.drafts where $1::bigint is null or database_id = $1`, [database])
+    for (const d of drafted) await this.#syncDrafts(d.id).catch((e: Error) => console.error(`無法更新草稿給誰看：${e.message}`))
   }
 
   /** ending 是正要停止的分享。同時在另一個群組的人直接換過去，他的個人金鑰才不會跟著刪除。 */
@@ -1164,6 +1234,7 @@ export class Databases {
         returning m.username, m.access, d.owner_id::text as "ownerId"`, [id, memberId])
     await this.#stopMail(this.#db, id, memberId)
     this.#forget(`${id}/${memberId}`)
+    await this.#syncDrafts(id).catch((e: Error) => console.error(`無法更新草稿給誰看：${e.message}`))
     return gone?.access && gone.username ? this.#dropRoles(id, gone.ownerId, [{ username: gone.username, user: memberId }]) : []
   }
 
@@ -1171,6 +1242,8 @@ export class Databases {
   async #stopMail(db: pg.Pool | pg.PoolClient, id: string, who: string) {
     await db.query('update tabloom.deliveries set people = array_remove(people, $2::bigint) where database_id = $1 and $2::bigint = any(people)', [id, who])
     await db.query(`delete from tabloom.deliveries where database_id = $1 and channel_id is null and people = '{}'`, [id])
+    // 草稿也一樣，要重新邀請。
+    await db.query('update tabloom.drafts set guests = array_remove(guests, $2) where database_id = $1 and $2 = any(guests)', [id, who])
   }
 
   /** 移除之前記下他的限制；資料庫連不上也要能移除，那時加回來會全部先藏起來。 */
@@ -1179,7 +1252,7 @@ export class Databases {
     await this.#leaveGroup(id, memberId)
     // 用自己帳號的人沒有這裡的限制，以前收起來的還留著；群組裡的人上面已經記下。
     if (!m?.access) return
-    const ownerId = await this.owner(id), saved = await new Meta(this.#db, id, ownerId).limitsOf(memberId)
+    const ownerId = await this.owner(id), saved = await new Meta(this.#db, id, ownerId).savedLimitsOf(memberId)
     await forget(this.#db, id, memberId)
     if (!saved.length) return
     const now = await this.#catalog(id, ownerId).then(({ pool, cat }) => shapes(pool, cat)).catch(() => null)
