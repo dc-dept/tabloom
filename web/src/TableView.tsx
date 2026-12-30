@@ -36,7 +36,7 @@ import { RemoveDialog } from './RemoveDialog.tsx'
 import { Cards } from './Cards.tsx'
 import { closeGains, gainsClosed, gainsOf, type Gain, type GainAction } from './gains.ts'
 import { Grid } from './Grid.tsx'
-import { acceptedText, askText, CopyAsk, HowMadeDialog, leftOf, leftText, MadeCellsOf, MakeFieldsDialog, ReviewDialog, useMade } from './Made.tsx'
+import { acceptedText, aiSees, askText, HowMadeDialog, leftOf, leftText, MadeCellsOf, MakeFieldsDialog, ReviewDialog, useMade } from './Made.tsx'
 import { canProject } from '../../shared/project.ts'
 import { AutomationDialog } from './AutomationDialog.tsx'
 import { arrivalAt, arrive, clearArrival, forgetFor, recordFor, useHistory, type Stepped } from './history.ts'
@@ -490,6 +490,12 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
   const say = (text: string, undo: boolean | (() => Promise<unknown>) = true, next?: Next, other?: Extract<Next, { run: unknown }>) => {
     if (sent.current) return saySent(sent.current)
     setError(''); setNotice({ text, undo, next, other })
+  }
+  /** 複製貼給 AI 的那句話；我的 AI 還看不到這張表時，說要先開放。 */
+  const askAi = (made: { fields: string[] }) => {
+    if (!copyToClipboard(askText(table.name, made))) return
+    aiSees(db, table.name).catch(() => true).then((sees) => (sees ? say('已複製。貼到你平常用的 AI，結果會回到這張表上', false)
+      : say('已複製，但你的 AI 還看不到這張表', false, { text: '先開放給我的 AI', run: async () => onMyAi(), stay: true })))
   }
   // AI 改好時，開著的表跟著更新，並說出改了什麼。
   useAiChanged((all) => {
@@ -1428,7 +1434,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
         )}
         {!tool && made?.list.map((p) => (p.ready
           ? <p key={p.id} className="banner" role="status">AI 送回 {p.ready.toLocaleString()} 筆，你看過才會填上。<button className="primary" onClick={() => setModal({ type: 'review', id: p.id })}>看結果</button></p>
-          : leftOf(p) > 0 && <p key={p.id} className="tip">{leftText(p)}。<CopyAsk className="link" text={askText(table.name, p)} /></p>))}
+          : leftOf(p) > 0 && <p key={p.id} className="tip">{leftText(p)}。<button className="link" title={askText(table.name, p)} onClick={() => askAi(p)}>複製給 AI 的話</button></p>))}
         {serial && serial.blanks.length > 0 && table.can.update && !dirty && !tool && (
           <Numbers serial={serial} onRun={(change) => history.apply(change).then(() => { say(`已編好 ${serial.blanks.length} 筆的「${serial.field}」`); refresh() }, fail)} />
         )}
@@ -1797,9 +1803,9 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
         }, () => {}) }} />}
       {modal?.type === 'make' && <MakeFieldsDialog table={table} field={modal.field?.name} onClose={() => setModal(null)} onMade={async ({ id, fields }) => {
         await reload(); refresh()
-        say(`加好${fields.map((f) => `「${f}」`).join('')}了，接著請你的 AI 來填`, () => api.dropMade(table.name, id, true), { text: '複製給 AI 的話', copy: askText(table.name, { fields }) })
+        say(`加好${fields.map((f) => `「${f}」`).join('')}了，接著請你的 AI 來填`, () => api.dropMade(table.name, id, true), { text: '複製給 AI 的話', run: async () => askAi({ fields }) })
       }} />}
-      {modal?.type === 'howMade' && <HowMadeDialog table={table} id={modal.id} onClose={() => setModal(null)} onReview={() => setModal({ type: 'review', id: modal.id })}
+      {modal?.type === 'howMade' && <HowMadeDialog onAsk={askAi} table={table} id={modal.id} onClose={() => setModal(null)} onReview={() => setModal({ type: 'review', id: modal.id })}
         onDone={() => { say('存好了。AI 填過的要重填一次', false); refresh() }}
         onLoose={async (p) => { await reload(); say(`${p.fields.map((f) => `「${f}」`).join('')}現在是一般的欄位，內容都留著`, false) }} />}
       {modal?.type === 'review' && <ReviewDialog table={table} id={modal.id} onClose={() => setModal(null)} onAccepted={async (done, more) => {

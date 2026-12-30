@@ -1,8 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { canProject, MAX_MADE, MAX_MADE_OPTIONS, type MadeAnswers, type MadeCell, type MadeField, type MadeMarks, type MadeReady, type ProjectionState } from '../../shared/project.ts'
 import type { ChangeResult, Row, Table } from '../../shared/types.ts'
-import { CHANGED, useApi } from './api.ts'
-import { copyToClipboard } from './ui.tsx'
+import { account, CHANGED, useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { Dialog, Hint } from './ui.tsx'
 
@@ -132,12 +131,8 @@ export const leftOf = ({ waiting = 0, stale = 0 }: ProjectionState) => waiting +
 export const leftText = (p: ProjectionState) =>
   [p.stale && `「${p.from}」改過，有 ${p.stale.toLocaleString()} 筆要重填`, p.waiting && `${p.fields.map((f) => `「${f}」`).join('')}有 ${p.waiting.toLocaleString()} 筆待填`].filter(Boolean).join('；')
 
-/** 複製後改寫成「已複製」，不用另外跳訊息。 */
-export function CopyAsk({ text, className }: { text: string; className?: string }) {
-  const [done, setDone] = useState(false)
-  useEffect(() => { if (!done) return; const timer = setTimeout(() => setDone(false), 4000); return () => clearTimeout(timer) }, [done])
-  return <button type="button" className={className} title={text} onClick={() => { if (copyToClipboard(text)) setDone(true) }}>{done ? '已複製。貼到你平常用的 AI，結果會回到這張表上' : '複製給 AI 的話'}</button>
-}
+/** 我的 AI 看不看得到這張表；沒有開放就貼給它，它也填不了。 */
+export const aiSees = async (db: string, table: string) => (await account.myKeys(db)).keys.some((k) => k.tables.includes(table) && Date.parse(k.expiresAt) > Date.now())
 
 /** AI 送回來的，和原文放在一起看；勾選的才寫進表格。 */
 export function ReviewDialog({ table, id, onClose, onAccepted }: { table: Table; id: string; onClose: () => void; onAccepted: (result: ChangeResult & { unknown: number }, more: boolean) => Promise<void> }) {
@@ -183,7 +178,7 @@ export function ReviewDialog({ table, id, onClose, onAccepted }: { table: Table;
 }
 
 /** 加好以後：看或改怎麼判斷，或變成一般的欄位。 */
-export function HowMadeDialog({ table, id, onClose, onDone, onLoose, onReview }: { table: Table; id: string; onClose: () => void; onDone: () => void; onLoose: (state: ProjectionState) => Promise<void>; onReview: () => void }) {
+export function HowMadeDialog({ table, id, onClose, onDone, onLoose, onReview, onAsk }: { /** 複製給 AI 的話。 */ onAsk: (state: ProjectionState) => void; table: Table; id: string; onClose: () => void; onDone: () => void; onLoose: (state: ProjectionState) => Promise<void>; onReview: () => void }) {
   const api = useApi()
   const [state, setState] = useState<ProjectionState | null>(null)
   const [failed, setFailed] = useState('')
@@ -215,7 +210,7 @@ export function HowMadeDialog({ table, id, onClose, onDone, onLoose, onReview }:
             <textarea rows={3} maxLength={2000} value={text} placeholder="例如：會影響出貨的才算「高」" onChange={(e) => setText(e.target.value)} />
           </label>
           {changed ? <Hint>改了以後，AI 填過的都要重填；你改過的不會動。</Hint>
-            : leftOf(state) > 0 ? <p className="notice" role="status">{leftText(state)}。<CopyAsk className="link" text={askText(table.name, state)} /></p>
+            : leftOf(state) > 0 ? <p className="notice" role="status">{leftText(state)}。<button type="button" className="link" title={askText(table.name, state)} onClick={() => { onClose(); onAsk(state) }}>複製給 AI 的話</button></p>
               : !state.ready && <p className="hint">都填好了。</p>}
           <button type="button" className="link" onClick={() => setLoosing(true)}>不再由 AI 更新</button>
           <div className="actions">

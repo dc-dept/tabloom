@@ -2645,7 +2645,8 @@ button.need[data-missing] { min-height: 0; padding: 2px 8px 2px 3px; font-weight
 .made-fields { display: grid; gap: 6px; margin: 0; padding: 0; border: 0; }
 .made-fields > div { display: grid; grid-template-columns: minmax(90px, 1fr) 2fr 32px; gap: 6px; align-items: center; }
 .made-fields input { min-width: 0; }
-.tried { display: grid; max-height: min(420px, 50vh); overflow-y: auto; border: 1px solid var(--line); border-radius: 9px; }
+/* 不在框裡再捲一層：最後一筆會停在一半，看不出下面還有。整個視窗一起捲就好。 */
+.tried { display: grid; border: 1px solid var(--line); border-radius: 9px; }
 .tried li { display: grid; gap: 6px; padding: 10px 12px; }
 .tried li + li { border-top: 1px solid var(--line); }
 .tried label { display: flex; align-items: start; gap: 10px; margin: 0; color: inherit; } .tried label input { flex: none; width: 16px; margin-top: 4px; } .tried dl { padding-left: 26px; }
