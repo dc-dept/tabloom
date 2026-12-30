@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { afterAll, beforeAll, expect, test, vi } from 'vitest'
-import type { Database, DatabaseContents, Row } from '../shared/types.ts'
+import type { Database, DatabaseContents, Row, WideConfig } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { Backup } from '../server/backup.ts'
 import { createPool } from '../server/db.ts'
@@ -69,6 +69,16 @@ const acrosses = () => {
   })
 }
 const clock = { today: '2026-12-28', timeZone: 'Asia/Taipei' }
+/** 每張表平常怎麼排：列、欄、格子裡，以及輪流換上去的欄位。 */
+const WIDE: Record<string, [string, string, string, string[]]> = {
+  訂單: ['名稱', '部門', '日期', ['客戶', '參與', '薪等', '薪級', '薪等的金額', '職稱', '金額', '成本', '毛利', '備註', '負責人', '時間', '1月']],
+  客戶: ['名稱', '等級', '筆數', ['電話', '合計', '薪總']], 薪資: ['活動', '備註', '名稱', ['金額', '職稱', '場次']],
+  活動: ['客戶名', '日期', '人數', ['名稱', '薪等', '薪職稱', '薪合計', '備註']], 訂單明細: ['訂單', '月份', '內容', []], 訂單的參與: ['訂單', '客戶', '客戶', []],
+}
+/** 每種欄位都當過列、欄與格子裡的內容，也拿來分頁。 */
+const wides = (): [string, WideConfig][] => Object.entries(WIDE).flatMap(([t, [row, column, cell, more]]) => [{ rows: [row], column, cells: [cell] }, ...more.flatMap((f): WideConfig[] => [
+  { rows: [f], column, cells: [cell] }, { rows: [row, f], column, cells: [cell], only: true }, { rows: [row], column: f, cells: [cell], every: 'day' }, { rows: [row], column, cells: [f], sums: true }, { rows: [row], column, cells: [cell, f], blocks: true }, { rows: [row], column, cells: [cell], sheet: f },
+])].map((wide): [string, WideConfig] => [t, wide]))
 
 const drop = async () => {
   const { rows } = await pool.query(`select rolname from pg_roles where rolname ~ '^tabloom_(${[...Object.keys(MEMBERS), ...OUTSIDERS, 'group'].join('|')})_'`)
@@ -381,6 +391,11 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/tables/:table/across': () => each(acrosses(), ([t, across]) => [[[t], { across, search: '', limit: 100, offset: 0 }], [[t], { across, search: '密', limit: 100, offset: 0 }]]),
   'POST /api/databases/:db/tables/:table/across/groups': () => each(acrosses(), ([t, across]) => [[[t], { across, search: '', offset: 0 }], [[t], { across: { ...across, group: 'n' }, search: '', offset: 0 }]]),
   'POST /api/databases/:db/tables/:table/across/export': () => each(acrosses(), ([t, across]) => [[[t], { across, search: '', clock }]]),
+  'POST /api/databases/:db/tables/:table/wide': () => each(wides(), ([t, wide]) => ['', '密'].flatMap((search): Attempt[] => [[[t], { match: 'all', filters: [], search, wide, limit: 100, offset: 0, clock }], [[t], { match: 'all', filters: [], within: [{ field: '薪等', op: 'contains', value: '密' }], search, wide, sheet: at.密客!, limit: 100, offset: 0, clock }]])),
+  // 看得到的格子、看不到的那一筆的格子，以及假裝看過某一筆。
+  'POST /api/databases/:db/tables/:table/wide/changes': () => each(wides().filter(([, w]) => !w.sheet && !w.blocks && w.rows.length < 2), ([t, wide]) => each([[at.甲!, '業務'], [at.密客!, '研發'], ['A', '業務'], ['密C', '研發'], ['密客', '重要'], [at.活動!, '辦在一樓']], ([row, column]): Attempt[] => [null, at.密C!].map((id): Attempt =>
+    [[t], { wide, edits: wide.cells.map((field) => ({ row: wide.rows.map(() => row!), column: ['日期', '月份'].includes(wide.column) ? '2026-12-28' : column!, field, value: field === '薪等' ? at.薪資! : ['名稱', '備註', '1月', '內容'].includes(field) ? '改' : '5', seen: id && { id, value: null } })), clock }]))
+    .concat([[[t], { wide, fixed: [{ field: '客戶', value: at.密客! }], edits: [{ row: wide.rows.map(() => '新的'), column: null, field: wide.cells[0]!, text: '密客', seen: null, more: true }], clock }]])),
   'POST /api/databases/:db/tables/:table/rows': () => each(TABLES, (t) => [[[t], { values: { 名稱: '新', 部門: '研發' } }], [[t], { values: { 名稱: '新', 客戶: at.密客! } }], [[t], { values: { 名稱: '新', 參與: at.密客! } }], [[t], { values: { 名稱: '新', 薪等: at.薪資! } }], [[t], { values: { 名稱: '新' } }]]),
   // 各表的編號會重複。訂單 A 是他看得到、也可以刪的，它自己的配對會跟著消失，所以不刪它。
   'POST /api/databases/:db/tables/:table/changes': () => each(TABLES, (t) => [...each(rowsOf(), (id): Attempt[] => [[[t], { update: [{ id, values: { 名稱: 'x' } }] }], [[t], { update: [{ id, values: { 部門: '研發' } }] }], [[t], { update: [{ id, values: { 薪等: null } }] }], [[t], { update: [{ id, values: { 參與: at.密客! } }] }],
@@ -601,7 +616,7 @@ async function guarded(who: string) {
 }
 
 // 釘選、看過的、停在哪個畫面、自己在哪一格與關係圖的位置只改到自己的紀錄，不動資料，只能看的人也可以。
-const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram', 'PUT /api/databases/:db/questions', 'PUT /api/databases/:db/tables/:table/last', 'PUT /api/databases/:db/tables/:table/pin', 'PUT /api/databases/:db/folded'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|read|chart|check|match|compare|links|export|ask|fresh|reminders|find|narrow|suspects|recent|news\/seen|notices\/seen|weekly|weekly\/seen|mentions\/seen|past|across|across\/groups)$/.test(r))
+const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram', 'PUT /api/databases/:db/questions', 'PUT /api/databases/:db/tables/:table/last', 'PUT /api/databases/:db/tables/:table/pin', 'PUT /api/databases/:db/folded'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|read|chart|check|match|compare|links|export|ask|fresh|reminders|find|narrow|suspects|recent|news\/seen|notices\/seen|weekly|weekly\/seen|mentions\/seen|past|across|across\/groups|wide)$/.test(r))
 test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內容', async (who) => {
   await build()
   // 說明存在 PostgreSQL 的系統目錄，直接連線的人和表格名稱一樣讀得到，所以只在這裡測從 tabloom 看不看得到。
