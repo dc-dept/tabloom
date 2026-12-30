@@ -854,9 +854,9 @@ legend { padding: 0 0 5px; color: var(--muted); }
   .app { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr) auto; } .app > main { grid-row: 2; }
   .topbar { display: flex; align-items: center; gap: 10px; padding: 0 var(--edge); } .topbar .brand { padding: 0; } .app:has(main .table-head[data-short]) .topbar .brand { visibility: hidden; }
   /* 常去的地方一直在下面，拇指就按得到；右邊的圓鈕是新增一筆。 */
-  .bottombar { grid-row: 4; z-index: 21; display: flex; justify-content: space-around; height: var(--bar); padding: 0 8px; border-top: 1px solid var(--line); background: var(--bg); }
+  .bottombar { grid-row: 4; z-index: 21; display: flex; justify-content: space-around; height: var(--bar); padding: 0 8px; border-top: 1px solid var(--line); background: var(--bg); } body:has(.fab) .bottombar { padding-right: 76px; }
   .bottombar button { flex: 1; min-width: 0; display: grid; justify-items: center; align-content: center; gap: 1px; padding: 0 4px; background: none; color: var(--muted); font-size: 12px; } .bottombar button > .ellipsis { max-width: 100%; } .bottombar button[aria-current] { color: var(--accent); font-weight: 600; }
-  .fab { position: fixed; z-index: 22; right: 16px; bottom: calc(var(--bar) + 14px); width: 52px; height: 52px; box-shadow: 0 4px 14px #0b151633; padding: 0; border-radius: 50%; background: var(--accent) !important; color: var(--on-accent); font-size: 0; } .fab::before { content: '＋'; content: '＋' / ''; font-size: 24px; line-height: 1; } body:has(.sidebar[data-open=true]) .fab { display: none; }
+  .fab { position: fixed; z-index: 22; right: 16px; bottom: 7px; width: 48px; height: 48px; padding: 0; border-radius: 50%; background: var(--accent) !important; color: var(--on-accent); font-size: 0; } .fab::before { content: '＋'; content: '＋' / ''; font-size: 24px; line-height: 1; } body:has(.sidebar[data-open=true]) .fab { display: none; }
   /* 所有表格：蓋住整個畫面再挑，下面那一排還在。 */
   .sidebar { position: fixed; inset: 0 0 var(--bar); z-index: 20; border: 0; background: var(--bg); }
   .sidebar[data-open=false] { display: none; }
@@ -2028,13 +2028,11 @@ th:has(+ .add) > .resizer { right: 0; }
 .todo-body .weekly { display: flow-root; }
 @media (min-width: 761px) { .title .popover.menu .menu-group { margin-top: 0; padding-top: 7px; } }
 @media (max-width: 760px) {
-  .cards, .gallery { padding-bottom: 84px; }
   .chart > h2 > .hint { display: block; }
   .actions:has(> .why-not) { flex-wrap: wrap; } .actions > .why-not { flex: 0 0 100%; }
   .across .cards li[data-again] { border-top: 0; margin-top: -10px; } .across .cards li:has(+ [data-again]) { border-bottom: 0; }
   .calendar { padding-inline: var(--edge); } .calendar .month { padding-inline: 0; } .calendar .month > :is(header, .month-tools, .legend) { padding-inline: 0; }
   .toolbar:not([data-more]) > [data-keep] { display: none; }
-  .gains > :is(button, span):not(:first-of-type, .icon) { display: none; }
   .pills { mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); padding-right: 30px; }
   .timeline > .link, .timeline .time-main > .link { align-self: flex-start; justify-self: start; }
 }

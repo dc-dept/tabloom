@@ -544,7 +544,7 @@ export function Timeline(props: LayoutProps) {
     const room = Math.min(days * width, x(dayKey(new Date(d.getFullYear(), d.getMonth() + 1, 1)))) - at, month = `${d.getMonth() + 1} 月`
     const text = room < 40 ? '' : year === d.getFullYear() ? month : room < 100 ? `${d.getFullYear()}/${d.getMonth() + 1}` : `${d.getFullYear()} 年 ${month}`
     if (text && (room >= 62 || year === d.getFullYear())) year = d.getFullYear()
-    months.push({ at, width: room, text: text.includes('/') && room < 62 ? '' : text })
+    months.push({ at, width: room, text: text.includes('/') && room < 62 ? (width < 2 ? month : '') : text })
   }
   // 放得下就每天一格，擠一點只寫每個星期一，再擠只有月份。
   const daily = width >= 21
