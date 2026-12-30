@@ -12,6 +12,6 @@ export function DeleteTableDialog({ table, onClose, onDone }: { table: Table; on
   const api = useApi()
   const parts = [...new Set(table.fields.flatMap((f) => f.cell?.table ?? []))]
   return <ConfirmDialog title={`刪除表格「${table.name}」？`} action="刪除表格" onClose={onClose}
-    text={`表格裡的所有資料與存好的畫面會一起刪除，無法復原。${parts.map((d) => `「${d}」是這張表每一格的內容，也會一起刪除。`).join('')}`}
+    text={`資料和畫面會一起刪除，7 天內可以從左邊的「最近刪除的表格」救回。${parts.map((d) => `「${d}」是這張表每一格的內容，也會一起刪除。`).join('')}`}
     onConfirm={async () => { await api.deleteTable(table.name); await onDone() }} />
 }

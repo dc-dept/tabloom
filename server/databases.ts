@@ -284,7 +284,7 @@ export class Databases {
         }
       }
       for (const m of managed) await grant(tx, row.schema, m.username, m.access, await this.#hidden(id, m.username), pairings)
-      const cat = await Catalog.load(tx, row.schema, meta)
+      const cat = await Catalog.load(tx, row.schema, meta, null, true)
       for (const table of cat.tables) for (const { limit, ...member } of await meta.limits(table.name)) await applyLimit(tx, cat, table, limit, member)
     }))
   }
@@ -343,7 +343,7 @@ export class Databases {
     return changeAccess(pool, schema, username, access, await this.#hidden(id, username), rows.map((r) => r.via), async (tx) => {
       const meta = new Meta(this.#db, id, await this.owner(id))
       if (!user || !(await meta.limitsOf(user)).some((l) => Object.keys(l.columns).length)) return
-      const cat = await Catalog.load(tx, schema, meta)
+      const cat = await Catalog.load(tx, schema, meta, null, true)
       for (const table of cat.tables) {
         for (const { limit, ...member } of await meta.limits(table.name)) if (member.user === user && limit.columns) await applyLimit(tx, cat, table, limit, { ...member, access })
       }
@@ -371,6 +371,11 @@ export class Databases {
        union all select a.name, a.username, case when d.state = 'active' then a.access else 'view' end, null
          from tabloom.accounts a join tabloom.databases d on d.id = a.database_id where a.database_id = $1`, [id])
     return rows
+  }
+
+  /** 由 tabloom 管權限的每一個人與群組，不包括給其他程式的帳號。 */
+  async people(id: string): Promise<Managed[]> {
+    return (await this.#managed(id)).flatMap(({ name, username, access, user }) => (user === null ? [] : [{ user, username, access, email: name }]))
   }
 
   /** 刪除 tabloom 建立的帳號；刪不掉的回傳名稱，不影響成員已經被移除。 */
@@ -539,7 +544,7 @@ export class Databases {
       if (rawName !== undefined) await settings.query('update tabloom.keys set name = $2 where id = $1', [keyId, rawName.trim()])
       const { rows: [saved] } = await settings.query<{ name: string; limits: Record<string, RowLimit> }>('select name, limits from tabloom.keys where id = $1 for update', [keyId])
       const user = KEY + keyId, meta = new Meta(settings, id, userId)
-      const cat = await Catalog.load(tx, schema, meta)
+      const cat = await Catalog.load(tx, schema, meta, null, true)
       const now = await shapes(tx, cat), before = await reviveKey(settings, id, user, cat, async () => now)
       await putAway(settings, id, user, Object.entries(saved!.limits).flatMap(([table, limit]) => (tables.includes(table) ? [] : [{ table, limit }])), now)
       for (const name of new Set([...Object.keys(saved!.limits), ...tables])) {
@@ -726,7 +731,7 @@ export class Databases {
     const meta = new Meta(settings, id, ownerId), before = (await settings.query('select from tabloom.past_limits where database_id = $1 and who = $2 limit 1', [id, who])).rowCount
     if (!before && !hidden.length) return []
     return transaction(pool, async (tx) => {
-      const cat = await Catalog.load(tx, schema, meta), all = await reviveMember(settings, id, who, cat, tx)
+      const cat = await Catalog.load(tx, schema, meta, null, true), all = await reviveMember(settings, id, who, cat, tx)
       const past = [...all.filter((p) => !hidden.includes(p.table)), ...hidden.map((name) => ({ table: cat.table(name).name, limit: { match: 'all', filters: [], hidden: true } as RowLimit }))]
       // 條件可能互相參照，所以先全部存好再套用。
       for (const { table, limit } of past) await meta.saveLimit(table, member.user, limit)
@@ -737,7 +742,7 @@ export class Databases {
         await applyLimit(tx, cat, t, closed, member)
       }
       await forget(settings, id, who)
-      return all.map((p) => p.table)
+      return all.flatMap((p) => (cat.aside.some((g) => g.table === p.table) ? [] : [p.table]))
     })
   }
 

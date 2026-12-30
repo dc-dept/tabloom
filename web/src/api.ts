@@ -222,6 +222,9 @@ export const databaseApi = (db: string) => {
     samples: (table: string, keep: boolean, signal?: AbortSignal) => request<{ samples: Samples | null }>('GET', `${at('tables', table, 'samples')}?edited=${keep ? 'keep' : 'remove'}`, undefined, signal).then((r) => r.samples),
     renameTable: (table: string, name: string) => request<{ name: string }>('PATCH', at('tables', table), { name }),
     deleteTable: (table: string) => request('DELETE', at('tables', table)),
+    restoreTable: (id: string) => request<{ name: string }>('POST', at('gone', id, 'restore')),
+    /** 永久刪除，之後救不回來。 */
+    dropTable: (id: string) => request('DELETE', at('gone', id)),
 
     /** 圖檔用 base64 傳；回傳要存進格子的代號。 */
     saveImage: (data: string, thumb?: string) => request<{ value: string }>('POST', at('images'), { data, thumb }),

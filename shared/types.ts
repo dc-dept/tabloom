@@ -263,6 +263,8 @@ export interface ViewConfig extends Arrangement {
   marks?: Mark[]
   /** 只存在「全部資料」：從範本建立時放進來的範例是哪幾筆；group 相同的是同一次建立的。 */
   sample?: Sample
+  /** 這張表已經刪除，7 天內還救得回來。 */
+  deleted?: Deleted
 }
 export interface Sample { template: string; group: string; ids: string[] }
 
@@ -521,7 +523,12 @@ export const seesAll = (table: Table) => !table.limit && !table.partial
 /** 搜尋的文字用空格隔開，每一段都要找到。 */
 export const searchTerms = (search: string) => search.split(/\s+/).filter(Boolean)
 
-export interface DatabaseContents { tables: Table[]; canCreateTables: boolean; /** 本人在每張表上次停在哪裡。 */ last: Record<string, LastViews>
+/** 刪除的表格：oid 是它的編號，name 是原本的名稱，who 是當時已經在這個資料庫裡的人，of 是它屬於哪一張（明細表）。 */
+export interface Deleted { oid: string; name: string; at: string; by: string; email: string; who: string[]; of?: string }
+/** 自己救得回來的表格；by 是別人刪除的。 */
+export interface GoneTable { id: string; name: string; at: string; by?: string }
+
+export interface DatabaseContents { /** 7 天內刪除、還救得回來的表格。 */ gone: GoneTable[]; tables: Table[]; canCreateTables: boolean; /** 本人在每張表上次停在哪裡。 */ last: Record<string, LastViews>
   /** 左側清單的分組：表格名稱對應到組名，大家一樣。 */ groups: Record<string, string>; /** 本人釘選在最上面的表格。 */ pinned: string[]; /** 本人收起來的分組。 */ folded: string[] }
 /** 上次停在哪個畫面（null 是全部資料），以及看過哪些。 */
 export interface LastViews { view: string | null; seen: string[]; /** 上次打開的時間。 */ at: string }

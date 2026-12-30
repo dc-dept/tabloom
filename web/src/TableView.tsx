@@ -1294,7 +1294,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
                 {view && own && <MenuItem text="這個畫面改名" onClick={() => { setMenu(false); setModal({ type: 'renameView' }) }} />}
                 {view && own && <MenuItem text="刪除這個畫面" hint="只刪除這個畫面，資料都還在" onClick={() => { setMenu(false); setModal({ type: 'deleteView' }) }} />}
                 <MenuGroup text="刪除" />
-                {table.can.alter && <MenuItem danger text="刪除表格" hint="連同裡面的資料一起刪除，無法復原" onClick={() => { setMenu(false); setModal({ type: 'deleteTable' }) }} />}
+                {table.can.alter && <MenuItem danger text="刪除表格" hint="7 天內可以救回" onClick={() => { setMenu(false); setModal({ type: 'deleteTable' }) }} />}
               </Popover>
             )}
           </div>

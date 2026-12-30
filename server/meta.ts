@@ -1,4 +1,4 @@
-import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
+import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type Deleted, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
 import { keepUnseenAcross, renameFieldIn, renameTableIn, seenAcross, type AcrossConfig } from '../shared/across.ts'
 import { mergeRules, renameAnswers, renameRules, withRules } from '../shared/formRules.ts'
 import type { Db } from './db.ts'
@@ -664,6 +664,12 @@ export class Meta {
 
   /** 記下哪幾筆是範本的範例。 */
   async saveSample(table: string, sample: Sample) { await this.#saveBase(table, { sample }) }
+
+  /** 標成已經刪除；null 是救回來。 */
+  async saveDeleted(table: string, deleted: Deleted | null) {
+    if (deleted) return this.#saveBase(table, { deleted })
+    await this.#db.query(`update tabloom.views set config = config - 'deleted' where database_id = $1 and table_name = $2 and kind = 'base'`, [this.#database, table])
+  }
 
   /** 每張表的範例；只有從範本建立的才有。 */
   async samples() {

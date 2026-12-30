@@ -2141,6 +2141,7 @@ th:has(+ .add) > .resizer { right: 0; }
 .tabs > .popover.menu { position: fixed; right: auto; min-width: 150px; }
 .comments li[data-editing] { opacity: .5; }
 .row-actions { display: inline-flex; flex: none; align-items: center; gap: 10px; }
+.side-gone { color: var(--muted); } .side-gone small { margin-left: 6px; }
 .manage-channel { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; } .manage-channel input { width: 12em; }
 
 /* 一行一行讀的畫面：太寬不好讀，所以放在中間；標題和內容對齊同一條邊。 */

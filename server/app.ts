@@ -17,6 +17,7 @@ import { AdviceBook, readAdvice, todoList, type AdviceInput } from './advice.ts'
 import { isMemberToken, MemberKeys, preview, repeated, unusedLines, suspicious, readItems, tableNames, writeItems, type Item, type RowInput, type UsedKey } from './assistant.ts'
 import { Auth } from './auth.ts'
 import { followNames, guardNames, isUsed, movedIn, viewsUse } from './follow.ts'
+import * as gone from './gone.ts'
 import { keepDeciding } from './deciding.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog, type Held } from './catalog.ts'
@@ -275,8 +276,20 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const advice = new AdviceBook(pool, secret)
   const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await trash.purge(); await history.purge(); await comments.purge(); await usage.purge(); await registrar.purge(); await proposals.purge(); await automations.purge() }
   await purgeAll()
+  /** 刪除超過 7 天的表格這時才真的刪除；連不上、還有別的程式用到的，下次再試。 */
+  const purgeTables = async () => {
+    const { rows } = await pool.query<{ db: string }>(`select distinct v.database_id::text as db from tabloom.views v join tabloom.databases d on d.id = v.database_id
+      where v.kind = 'base' and d.state = 'active' and (v.config -> 'deleted' ->> 'at')::timestamptz < now() - make_interval(days => $1)`, [gone.KEPT_DAYS])
+    for (const { db } of rows) try {
+      const manager = await databases.manager(db)
+      for (const id of gone.overdue(await Catalog.load(manager.pool, manager.schema, metaOf(pool, db, manager.user)))) {
+        await transaction(pool, (settings) => restructure(manager.pool, async (tx) => gone.dropForGood(tx, await Catalog.load(tx, manager.schema, metaOf(settings, db, manager.user)), id, manager.user, true)))
+          .catch((e: Error) => console.error(`刪除的表格沒有清掉：${e.message}`))
+      }
+    } catch (e) { console.error(`刪除的表格沒有清掉：${(e as Error).message}`) }
+  }
   // 期限到了、公司帳號太久沒登入的，一小時整理一次；能不能用不必等整理。
-  const purge = setInterval(() => { void databases.expire().catch(() => {}).then(() => databases.sync({})).catch(() => {}); purgeAll().catch(() => {}) }, 3_600_000).unref()
+  const purge = setInterval(() => { void databases.expire().catch(() => {}).then(() => databases.sync({})).catch(() => {}); purgeAll().catch(() => {}); purgeTables().catch(() => {}) }, 3_600_000).unref()
   const flush = setInterval(() => { usage.flush().catch(() => {}) }, 60_000).unref()
   const beat = setInterval(() => { registrar.beat().then(() => registrar.flush()).catch(() => {}) }, 60_000).unref()
   const inspect = () => { registrar.check().catch((e: Error) => console.error(`沒有檢查完資料庫的狀況：${e.message}`)) }
@@ -1063,7 +1076,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.get('/api/databases/:db/tables', async (req): Promise<DatabaseContents> => {
     const { target, cat, access } = await load(req)
     const groups = await cat.meta.groups(cat.tables)
-    return { tables: cat.tables, canCreateTables: await canCreate(target, cat, access), last: await prefs.views(target, cat, owner(req)),
+    return { gone: gone.mine(cat, req.me!.id, await isManager(req)), tables: cat.tables, canCreateTables: await canCreate(target, cat, access), last: await prefs.views(target, cat, owner(req)),
       groups, pinned: await prefs.tables(target, cat, owner(req)), folded: await prefs.folded(owner(req), Object.values(groups)) }
   })
 
@@ -1156,10 +1169,20 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return alter(req, (c) => { mine = c; own(req, c) }, async (tx, cat) => {
         const unseen = mine && cat.incomingLinks(req.params.table).some((l) => !mine!.tables.some((t) => t.name === l.table.name))
         if (unseen) throw new UserError('還有你看不到的表格連到這張表，請管理者處理。', 409)
-        await schemaOps.dropTable(tx, cat, cat.table(req.params.table))
-        return {}
+        const id = await gone.putAside(tx, cat, cat.table(req.params.table), req.me!, (await databases.people(req.params.db)).map((p) => p.user))
+        return { id }
       })
     })
+  const goneParams = { schema: { params: viewParams } }
+  /** 刪除的表格 7 天內救得回來：刪除的人與管理者都可以。 */
+  app.post<{ Params: ViewParams }>('/api/databases/:db/gone/:id/restore', goneParams, async (req) => {
+    const owner = await isManager(req), people = await databases.people(req.params.db)
+    return alter(req, () => {}, async (tx, cat) => ({ name: await gone.bringBack(tx, cat, req.params.id, req.me!.id, owner, people) }))
+  })
+  app.delete<{ Params: ViewParams }>('/api/databases/:db/gone/:id', goneParams, async (req) => {
+    const owner = await isManager(req)
+    return alter(req, () => {}, async (tx, cat) => { await gone.dropForGood(tx, cat, req.params.id, req.me!.id, owner); return {} })
+  })
 
   app.put<{ Params: TableParams; Body: { table?: string; fields?: Record<string, string> } }>('/api/databases/:db/tables/:table/notes',
     { schema: { body: object({ table: { type: 'string', maxLength: 1000 }, fields: { type: 'object', additionalProperties: { type: 'string', maxLength: 1000 } } }) } },
@@ -2805,5 +2828,5 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       app.get('/', async (_req, reply) => reply.type('text/html; charset=utf-8').header('cache-control', 'no-cache').send(page))
     }
   }
-  return { app, auth, oidc, teams, registrar, deliveries, hooks }
+  return { app, auth, oidc, teams, registrar, deliveries, hooks, purgeTables }
 }
