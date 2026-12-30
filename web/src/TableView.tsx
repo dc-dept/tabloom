@@ -83,7 +83,7 @@ import { dateText } from '../../shared/look.ts'
 import { showCards, useCards, usePhone, useSide } from './phone.ts'
 import { Peers } from './Peers.tsx'
 import { NotesDialog } from './NotesDialog.tsx'
-import { copyToClipboard, MenuGroup, MenuItem, Popover, Hint, Notices, Said } from './ui.tsx'
+import { copyToClipboard, MenuGroup, MenuItem, Popover, Notices, Said } from './ui.tsx'
 import { AddOption, LinkedTables } from './ValueInput.tsx'
 
 import { CODE_NAME } from '../../shared/csv.ts'
