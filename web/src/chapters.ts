@@ -1,6 +1,10 @@
 import { CHAPTERS, type Chapter } from '../../shared/tour.ts'
-import { canArrange, canGate, canGroup, type Database, type Field, type Table, type ViewKind } from '../../shared/types.ts'
+import { canProject } from '../../shared/project.ts'
+import { canArrange, canGate, canGroup, canKeep, type Database, type Field, type Table, type ViewKind } from '../../shared/types.ts'
 import { hosted } from './hosted.ts'
+import { laneFields } from './LaneBoard.tsx'
+import { closable } from './LimitDialog.tsx'
+import { WHO } from './names.ts'
 
 /** 這一步要先到哪裡。沒有寫就是導讀用的那張表。 */
 export type Place = 'home' | 'find' | 'todo' | 'ask' | 'relations' | 'platform' | 'list' | { table: string; view?: string }
@@ -87,6 +91,7 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
     return [
       canCreate && { go: 'list', open: ['.side-menu[data-use=new-table] > button'], at: POPOVER, title: '加一張新的表', text: '有清單就貼上或匯入，沒有就從範本或空白開始。' },
       canCreate && { go: 'list', open: ['.side-menu[data-use=new-table] > button', `${ITEM}從範本開始`], at: DIALOG, title: '從範本開始', text: '裡面有編好的範例，四十多種功能都能動手試。看完再一次換成自己的。' },
+      canCreate && { go: 'list', open: ['.side-menu[data-use=new-table] > button', `${ITEM}匯入 Excel`], at: DIALOG, title: '好幾份 Excel 一次搬', text: '一次選好幾個檔案，會照公式畫出哪一張餵給哪一張，看過再搬。搬錯了能整批改回。' },
       canCreate && { go: 'list', open: ['.side-menu[data-use=new-table] > button', `${ITEM}從空白開始`], at: DIALOG, title: '從空白開始', text: '寫下每一筆要記什麼就好。是日期、數字還是勾選，會依名稱先猜好。' },
       ...(!table.can.alter ? [] : [
         { open: ['[data-guide=add-field]'], at: DIALOG, title: '多記一項內容', text: '按「＋ 新增欄位」。取名叫「客戶」這種已經有的表，會問要不要直接從那裡挑。' },
@@ -94,10 +99,14 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
         { open: ['[data-guide=add-field]'], at: KIND, title: '讓它自己算', text: '同一個選單裡還有「自動計算」和「統計」，例如數量乘單價、相差幾天，內容改了就重算。' },
       ] satisfies Step[]),
       table.can.alter && !!text && !cards && { open: [head(text), `${ITEM}改名稱、類型`], at: DIALOG, title: '改欄位的名稱或類型', text: '換類型之前，會先說哪些內容轉不過去。' },
+      table.can.alter && phone && { open: [MENU, `${ITEM}修改或刪除欄位`], at: DIALOG, title: '改欄位的名稱或類型', text: '挑一欄來改，換類型之前會先說哪些內容轉不過去。要拿掉的，先看誰在用。' },
       table.can.alter && table.can.update && !!text && !cards && { open: [head(text)], at: [`${ITEM}拆成好幾欄`], title: '一格寫了兩件事，拆開', text: '例如「王小明（A101）」拆成姓名和工號，拆不開的會先列出來。' },
+      table.can.alter && table.can.update && !!table.primaryKey && table.fields.some(canProject) && { open: [MENU, `${ITEM}把內容整理成欄位`], at: DIALOG, title: '一大段話，整理成欄位', text: '定好要分出「問題類型」「急迫程度」這幾欄，請你的 AI 逐筆看過。你看過才會填進表格。' },
       canArrange(table) && !!dressed && !cards && { open: [head(dressed), dressed.kind === 'number' ? `${ITEM}顯示成` : dressed.kind === 'select' ? `${ITEM}標籤的顏色` : `${ITEM}日期的寫法`], at: DIALOG, title: '換一種顯示方式', text: '數字顯示成金額或進度條，日期加上星期，標籤換顏色。資料本身不變。' },
       canArrange(table) && { ...tool('mark', phone, '上色'), at: DIALOG, title: '重要的自動上色', text: `例如過期的整列變紅${picked ? `，或依「${picked.name}」分顏色` : ''}。內容改了，顏色也跟著變。` },
       table.can.alter && { open: [MENU, `${ITEM}寫說明`], at: DIALOG, title: '替欄位寫說明', text: '寫下單位、縮寫和什麼時候要填，同事和 AI 助理都會看到。' },
+      table.can.alter && !table.draft?.of && { open: [MENU, `${ITEM}草稿或正式 || ${ITEM}變成正式`], at: DIALOG, title: '先當草稿，好了再公開', text: '草稿只有你和邀請的人看得到。準備好就變成正式，資料不用搬。要大改時也能改回草稿。' },
+      table.can.alter && { open: [MENU], at: [`${ITEM}收進封存區`], title: '用不到了，先收起來', text: '收進封存區以後只能看，隨時可以拿回來，不用急著刪掉。' },
     ]
   },
 
@@ -126,8 +135,14 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
       if (has) return { go: has, at: SHOWN[k] ?? ['main'], title, text }
       return shared && { open: [...ADD_VIEW, `.popover.layouts button::${label}`], at: DIALOG, title, text }
     }
+    /** 分得出狀態又看得出是誰的事，才排得成一人一排。 */
+    const busy = [table, ...tables].find((t) => {
+      const state = t.fields.find((f) => f.kind === 'select' && !f.readonly)
+      return canArrange(t) && !!state && laneFields(t, state.name).some((f) => f.kind === 'person' || WHO.test(f.name))
+    })
     const list = [
       kind('kanban', '看板', '看板：分成幾欄', '照狀態排成一欄一欄，拖曳卡片就改狀態。'),
+      !!busy && { go: { table: busy.name }, open: [...ADD_VIEW, '.popover.layouts button::每個人手上的事'], at: DIALOG, title: '每個人手上有幾件', text: '看板再依負責人分成一人一排，拖一次就換人、改狀態。' },
       kind('calendar', '日曆', '日曆：哪天有什麼事', '好幾天的事會畫成長條，拖到別天就改日期。'),
       kind('timeline', '時間軸', '時間軸：從開始畫到結束', '也叫甘特圖。看得出誰的時間撞到，還能標出哪件要等哪件做完。'),
       kind('gallery', '圖庫', '圖庫：看照片找東西', '一筆一張卡片，適合設備、產品和樣品。'),
@@ -149,42 +164,54 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
     return [
       tables.some((t) => t.can.update) && { go: 'todo', at: ['.todo-body', '.todo'], title: '要處理的都在同一頁', text: '快到期、同事回報、等同意，還有可能打錯的，在原地就能改好。' },
       shared && { ...tool('remind', phone, '提醒'), at: DIALOG, title: '快到期時提醒我', text: '挑日期欄位和提前幾天。之後打開就看到有幾筆，也能只提醒自己負責的。' },
+      keyed && { ...(shared ? { open: [MENU, `${ITEM}訂閱這張表`], at: DIALOG } : { at: ['[data-use=watch]'] }), title: '別人改了就通知我', text: '訂閱整張表，或打開一筆只訂閱那一筆。只有自己看得到，之後在帳號的「我的訂閱」調整。' },
       keyed && { open: ROW, at: ['.panel .comments'], title: '在這一筆底下討論', text: '輸入 @ 就能提到同事，他打開 tabloom 會看到提醒。' },
-      keyed && !table.can.update && { open: ROW, at: ['.panel button::這筆有錯'], title: '看到有錯就說一聲', text: '寫下哪裡不對，維護的人改好以後，你再打開就知道。' },
-      shared && keyed && { open: [MENU, `${ITEM}自動通知`], at: DIALOG, title: '狀態一改，自動通知', text: '例如改成「完成」時通知負責的人，或在另一張表加好下一筆。' },
-      shared && keyed && { open: [MENU, `${ITEM}請每個人確認`], at: DIALOG, title: '請每個人確認自己的資料', text: '每位同事先看到自己那幾筆，按「都對」或寫下要改的，你看得到誰還沒回。' },
-      shared && { open: [MENU, `${ITEM}負責人與定期確認`], at: DIALOG, title: '約好多久看一遍', text: '到期時請負責的人確認，來查的人也看得到哪一天確認過。' },
+      keyed && !table.can.update && { open: ROW, at: ['.panel button::這筆有錯'], title: '看到有錯就說一聲', text: '挑哪一欄不對，也能直接填對的內容。維護的人改好以後，會提醒你。' },
+      canKeep(table) && keyed && { open: [MENU, `${ITEM}自動通知`], at: DIALOG, title: '狀態一改，自動通知', text: '例如改成「完成」時通知負責的人，或在另一張表加好下一筆。' },
+      canKeep(table) && keyed && { open: [MENU, `${ITEM}請每個人確認`], at: DIALOG, title: '請每個人確認自己的資料', text: '每位同事先看到自己那幾筆，按「都對」或寫下要改的，你看得到誰還沒回。' },
+      canKeep(table) && { open: [MENU, `${ITEM}在表上貼告示`], at: DIALOG, title: '在表上貼告示', text: '像「盤點中，先別引用」這種話，貼在表格最上面，報告和 AI 也看得到。到了那天自動拿掉。' },
+      canKeep(table)
+        ? { open: [MENU, `${ITEM}負責人與定期確認`], at: DIALOG, title: '誰負責、多久看一遍', text: '這裡可以換人負責。到期時會請他確認，來查的人也看得到哪一天確認過。' }
+        : { at: ['.care-line'], title: '誰負責、多久前更新', text: '有問題就問這個人，也看得到內容新不新。' },
       table.can.alter && keyed && { open: [MENU, `${ITEM}避免重複`], at: DIALOG, title: '不讓人登記兩次', text: '同一個編號不能重複，同一間會議室同一時段也不能再借。' },
       owner && table.can.alter && keyed && table.fields.some(canGate) && { open: [MENU, `${ITEM}修改要先經過同意`], at: DIALOG, title: '重要的修改先經過同意', text: '挑哪些欄位、哪些人要先同意。送出後維持原本的內容，同意了才會換上。' },
     ]
   },
 
-  share: ({ database, owner }) => [
+  share: ({ database, table, owner }) => [
     owner && { go: 'list', at: ['.side-foot button::邀請同事'], title: '邀請同事從這裡開始', text: '一位、好幾位或整個群組都可以，對方不必另外有資料庫帳號。' },
     owner && { go: 'list', open: INVITE, at: ['dialog.dialog[open] label::對方可以做什麼'], title: '先選對方能做什麼', text: '只能看，或可以改（也能建立新表）。之後隨時能換，也可以只給用到某一天。' },
     owner && { go: 'list', open: INVITE, at: DIALOG, title: '每個人看到的可以不同', text: '能藏起整張表，邀請後再按名字旁的「看得到全部（更改）」，限定哪幾筆、遮住哪幾欄。' },
+    owner && table.can.alter && closable(table).length > 0 && { open: ['[data-guide=hide]', '.popover .not-for || .popover .only-me button'], at: DIALOG, title: '這一欄，不給某些人看', text: '一位一位選看得到、遮住一部分或看不到，下面直接畫出對方打開的樣子。' },
     { open: ROW, at: ['.panel-tools button::複製這一筆的連結', '.panel-tools'], title: '傳一筆給同事', text: '對方打開連結就是這一筆。還不能看的人，當場就能申請。' },
+    canKeep(table) && { open: [MENU, `${ITEM}看懂這張表`], at: DIALOG, title: '接手的人，先看這一頁', text: '做什麼、誰在用、固定要做的事和還沒處理的，都從紀錄整理好，不用另外寫。' },
+    canKeep(table) && { open: [MENU, `${ITEM}大家在用你的資料`], at: DIALOG, title: '有多少人在用', text: '看得到最近大概有多少同事看過、來自哪些部門，不會列出是誰。' },
     { go: 'list', open: DATABASE, at: POPOVER, title: '這個資料庫的設定', text: owner ? '重新命名、給其他程式使用，或加入另一個資料庫，都在這裡。' : '看由誰負責，或加入另一個資料庫，都在這裡。' },
     { go: 'list', open: [...DATABASE, `${ITEM}關於這個資料庫`], at: DIALOG, title: '由誰負責、要留多久', text: owner ? '寫下用途和代理人。不再需要時，也從這裡停用與封存，不會馬上刪掉。' : '有問題要找誰、這份資料會保留多久，都寫在這裡。' },
     database.access === 'view' && database.state === 'active' && { go: 'list', open: [...DATABASE, `${ITEM}申請修改權限`], at: DIALOG, title: '想要能修改', text: '你現在只能看。寫下原因送出，管理者同意後就能改。' },
   ],
 
-  out: ({ table, owner, phone }) => [
+  out: ({ table, owner, phone, canCreate }) => [
     { ...(phone ? {} : { open: ['[data-use=tools]'] }), at: ['.toolbar [data-guide=download]', '.popover.menu [data-use=download]'], title: '下載成 Excel 檔', text: '下載的就是畫面上看到的內容，篩選過就只有那幾筆。' },
     { ...tool('print', phone, '列印'), at: DIALOG, title: '印在紙上', text: '只印內容，不會印出按鈕。可以每組換一頁，也能加一欄簽名。' },
     { go: 'list', open: [...ACCOUNT, `${ITEM}我的 AI`], at: DIALOG, title: '讓我的 AI 幫忙', text: `選它能查、能改哪些表格、用多久。它能做的不會超過你${table.can.update ? '，改了什麼也都有紀錄' : ''}。` },
     owner && { go: 'list', open: [...DATABASE, `${ITEM}給其他程式或 AI 使用`], at: DIALOG, title: '給公司的系統或報表工具', text: '建立一把大家共用的金鑰，選好看得到哪些表格，隨時可以更換或刪除。' },
     { go: 'list', open: [...ACCOUNT, `${ITEM}顯示方式`], at: DIALOG, title: '字太小、畫面太亮', text: '換字的大小、深色、每一列多高和主題色。只改你自己看到的畫面。' },
-    { go: 'list', open: [...ACCOUNT, `${ITEM}給意見`], at: DIALOG, title: '哪裡不好用，告訴我們', text: '隨時可以寫，不用找人轉達。' },
+    { go: 'list', open: [...ACCOUNT, `${ITEM}我的小苗`], at: DIALOG, title: '整理資料，小苗會長大', text: '整理資料、看完導讀都會得到陽光，可以換造型。只有自己看得到，不想玩就收起來。' },
+    { go: 'list', open: [...ACCOUNT, `${ITEM}給意見`], at: DIALOG, title: '哪裡不好用，告訴我們', text: '寫一句話，也能截圖圈出問題。有回覆時，首頁看得到。' },
+    canCreate && { go: 'home', at: ['.home .practice-entry'], title: '想自己試，就動手練習', text: '用假資料一關一關做，做對了自動打勾。只有你看得到，練完一次清掉。' },
   ],
 
   admin: ({ admin }) => !admin ? [] : [
     { go: 'platform', at: ['.platform .vitals', '.platform'], title: '平台總覽', text: '有幾個資料庫、哪些要先處理、最近有多少人用，一頁看完。看不到表格的內容。' },
+    { go: 'platform', at: ['.platform [aria-label=有沒有發揮作用]'], title: '有沒有發揮作用', text: '有人管、有人用、問題有解決，三張圖看整體，不會列出是誰。' },
     { go: 'platform', at: ['.platform [aria-label=每個資料庫]'], title: '每個資料庫由誰負責', text: '沒有人管、太久沒用或權限太大的，會寫出該做什麼。' },
     { go: 'platform', at: ['.platform [aria-label=備份與還原]'], title: '備份有沒有真的還原過', text: '做完還原演練就記在這裡，太久沒做會提醒。' },
     { go: 'list', open: [...ACCOUNT, `${ITEM}使用者`], at: DIALOG, title: '使用者', text: '加入同事、設定誰是系統管理員，離職的人在這裡停用。' },
     { go: 'list', open: [...ACCOUNT, `${ITEM}群組`], at: DIALOG, title: '群組', text: '把同部門的人放在一起，一次分享給整組。加入或離開的人，權限自動跟著變。' },
-    { go: 'list', open: [...ACCOUNT, `${ITEM}使用狀況`], at: DIALOG, title: '使用狀況與意見', text: '哪些功能有人用、同事說了什麼。只統計次數，不記是誰。' },
+    { go: 'list', open: [...ACCOUNT, `${ITEM}部門調整`], at: DIALOG, title: '部門合併或拆分', text: '貼上名單或選要合併的部門，先看誰會多看到、少看到什麼，再決定套用。' },
+    { go: 'list', open: [...ACCOUNT, `${ITEM}大家的意見`], at: DIALOG, title: '大家的意見', text: '決定會不會改並回覆，提的人在首頁看得到。' },
+    { go: 'list', open: [...ACCOUNT, `${ITEM}使用狀況`], at: DIALOG, title: '使用狀況', text: '哪些功能有人用、打開後有沒有做完。只統計次數，不記是誰。' },
     { go: 'list', open: [...ACCOUNT, `${ITEM}公司風格`], at: DIALOG, title: '公司風格', text: '設定名稱、主色和標誌，每個人的畫面都會一致。' },
     !!hosted?.backup && { go: 'list', open: [...ACCOUNT, `${ITEM}備份`], at: DIALOG, title: '備份與還原', text: '下載整份備份，需要時從這裡還原。' },
   ],

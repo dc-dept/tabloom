@@ -108,13 +108,14 @@ test('正在看的表沒有關聯時，「表格之間的關聯」換一張有�
 
 test('已經有看板、日曆、報告這些畫面時，直接打開來看', { timeout: 120_000 }, async () => {
   await fill(world)
+  await world.call('POST', '/tables/專案/fields', { name: '負責人', kind: 'person' })
   for (const phone of [false, true]) {
     const page = await world.open(browser, { home: true, phone })
     page.setDefaultTimeout(15_000)
     await page.locator('.help-button:visible').click()
     await page.getByText('分章節看每個功能').click()
     await page.getByRole('button', { name: /^6\. 換個樣子看/ }).click()
-    expect((await walk(page, `views-${phone ? 'phone' : 'desk'}`, true))[CHAPTERS.views]).toHaveLength(11)
+    expect((await walk(page, `views-${phone ? 'phone' : 'desk'}`, true))[CHAPTERS.views]).toHaveLength(12)
     await page.locator('.home').waitFor()
   }
 })
