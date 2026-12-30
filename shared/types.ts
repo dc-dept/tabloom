@@ -271,6 +271,8 @@ export interface ViewConfig extends Arrangement {
   sample?: Sample
   /** 這張表已經刪除，7 天內還救得回來。 */
   deleted?: Deleted
+  /** 看不到這張表的程式帳號；只存在設定裡。 */
+  closed?: string[]
 }
 export interface Sample { template: string; group: string; ids: string[]; practice?: Practiced }
 /** 動手練習用的表格是誰的、在練習裡是哪一張、什麼時候開始的；只有本人看得到。 */
@@ -637,7 +639,7 @@ export const seesAll = (table: Table) => !table.limit && !table.partial
 /** 搜尋的文字用空格隔開，每一段都要找到。 */
 export const searchTerms = (search: string) => search.split(/\s+/).filter(Boolean)
 
-/** 刪除的表格：oid 是它的編號，name 是原本的名稱，who 是當時已經在這個資料庫裡的人，of 是它屬於哪一張（明細表）。 */
+/** 刪除的表格：oid 是它的編號，name 是原本的名稱，who 是當時已經在這個資料庫裡的人、群組與程式帳號，of 是它屬於哪一張（明細表）。 */
 export interface Deleted { oid: string; name: string; at: string; by: string; email: string; who: string[]; of?: string }
 /** 自己救得回來的表格；by 是別人刪除的。 */
 export interface GoneTable { id: string; name: string; at: string; by?: string }
@@ -723,8 +725,8 @@ export interface TableStage {
   people: { user: string; name: string; group: boolean; sees: boolean; will?: 'all' | 'part' | 'none' }[]
   /** 用自己的資料庫帳號的人：資料庫另外開放的，tabloom 擋不住。 */
   outside: string[]
-  /** 給其他程式的帳號與金鑰；草稿時都停用，變成正式時恢復。 */
-  apps: string[]
+  /** 給其他程式的帳號與金鑰有幾個；草稿時都停用，變成正式時恢復。names 只有管理者看得到。 */
+  apps: { count: number; names: string[] }
   /** 和這張表相連、也還是草稿的。 */
   linked: string[]
   /** 改回草稿會停下來的：開放填寫的表單、送到 Teams 或寄出的。 */
@@ -735,7 +737,7 @@ export interface TableStage {
   busy: number
 }
 /** 給其他程式或 AI 助理直接連線的 PostgreSQL 帳號。 */
-export interface AppAccount { id: string; name: string; username: string; access: Access }
+export interface AppAccount { id: string; name: string; username: string; access: Access; /** 還沒開放給它的表：刪除又救回來的，刪除之後才開的帳號先不給看。 */ closed: string[] }
 /** 密碼只在建立或更換時出現一次，tabloom 不保存。 */
 export interface AppConnection { name: string; host: string; port: number; database: string; schema: string; ssl: SslMode; username: string; password: string }
 

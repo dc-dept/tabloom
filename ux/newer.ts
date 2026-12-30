@@ -193,4 +193,43 @@ export const NEWER: Task[] = [
       return first(unless(rows.length === 5, '多了或少了設備'), unless(found !== missing && of('AS-003') === found && of('AS-004') === found && of('AS-005') === missing, '看不出哪幾台有找到'), unless(/002/.test(answer) && /005/.test(answer) && !/00[134]/.test(answer), '沒找到的編號不對'))
     },
   },
+  {
+    id: '新：一起不見的',
+    goal: '早上有人不小心把專案「線上課程平台」刪掉了，連著的那件工作也一起不見。請都找回來，並在 done 後面寫下一起不見的是哪一件工作。', limit: 8,
+    before: async (call, db) => {
+      const row = await one<{ p: string; w: string }>(db, `select p.id::text as p, w.id::text as w from public."專案" p join public."工作" w on w."專案" = p.id where p."名稱" = '線上課程平台' and w."名稱" = '設定付款流程'`)
+      await call('POST', '/tables/專案/changes', { remove: [row!.p], also: [{ table: '工作', remove: [row!.w] }] })
+    },
+    check: async (db, { answer }) => {
+      const r = await one(db, `select 1 from public."專案" p join public."工作" w on w."專案" = p.id where p."名稱" = '線上課程平台' and w."名稱" = '設定付款流程'`)
+      return first(unless(r, '沒有都找回來，或沒有連在一起'), unless(/付款/.test(answer), '沒有說是哪一件工作'))
+    },
+  },
+  {
+    id: '新：領了三雙',
+    goal: '你管公司的庫存，東西進來和領走都記在「範本-進出紀錄」。陳先生剛領走 3 雙防靜電手套，請登記，並在 done 後面寫下現在還剩幾雙。', limit: 9,
+    before: async (call) => { await call('POST', '/templates', { template: 'stock', clock: { today: '2026-12-28', timeZone: 'Asia/Taipei' } }) },
+    check: async (db, { answer }) => {
+      const { rows } = await db.query<{ v: Record<string, unknown> }>(`select to_jsonb(t) as v from public."範本-進出紀錄" t order by id desc limit 1`), v = rows[0]?.v ?? {}
+      return first(unless(Number(v['領用']) === 3 && !Number(v['進貨'] ?? 0), '沒有登記成領用 3'), unless(/4/.test(answer), '剩幾雙不對'))
+    },
+  },
+  {
+    id: '新：誰改過碳粉匣',
+    goal: '「耗材庫存」的碳粉匣數量看起來怪怪的，聽說有人今天改過。請查出是誰改的、原本是幾個，改回原本的數量，並在 done 後面寫下是誰。', limit: 9,
+    before: async (call, db, colleague) => {
+      await stock(call, db)
+      const mei = await colleague!('mei@example.com'), row = await one<{ id: string }>(db, `select id::text from public."耗材庫存" where "品名" = '碳粉匣'`)
+      await mei('POST', '/tables/耗材庫存/changes', { update: [{ id: row!.id, values: { 數量: '60' } }] })
+    },
+    check: async (db, { answer }) => first(unless(Number((await one<{ n: string }>(db, `select "數量"::text as n from public."耗材庫存" where "品名" = '碳粉匣'`))?.n) === 6, '沒有改回原本的數量'), unless(/mei|阿玫/i.test(answer), '沒有說是誰')),
+  },
+  {
+    id: '新：同一天三件事',
+    goal: '你管「報修」這張表。林小姐的三件事（換燈管、修印表機、修門鎖）今天都做完了，請把它們的狀態一次都改成「已完成」，其他的不要動。', limit: 8, before: fixes,
+    check: async (db) => {
+      const { rows } = await db.query<{ a: string; b: string }>('select "事情" as a, "狀態" as b from public."報修"')
+      return first(unless(rows.length === FIXES.length, '多了或少了事情'), unless(rows.every((r) => r.b === (FIXES.find((f) => f[0] === r.a)![2] === '林小姐' ? '已完成' : FIXES.find((f) => f[0] === r.a)![1])), '狀態不對'))
+    },
+  },
 ]

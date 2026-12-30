@@ -149,15 +149,15 @@ export function Comments({ db, table, row, owner }: { db: string; table: Table; 
             <li key={c.id} data-editing={editing?.id === c.id || undefined}>
               <span className="hint">{c.mine ? '你' : shortName(c.by)}　{when.format(new Date(c.at))}{c.edited && '　改過'}</span>
               <Said text={c.text} mentions={c.mentions} />
-              {!c.mine && c.by && c.by !== me && <button type="button" className="link" onClick={() => reply(c.by!)}>回覆</button>}
-              {c.mine && <button type="button" className="link" aria-label={`修改留言：${c.text.slice(0, 20)}`} onClick={() => startEdit(c)}>修改</button>}
+              {!table.archived && !c.mine && c.by && c.by !== me && <button type="button" className="link" onClick={() => reply(c.by!)}>回覆</button>}
+              {!table.archived && c.mine && <button type="button" className="link" aria-label={`修改留言：${c.text.slice(0, 20)}`} onClick={() => startEdit(c)}>修改</button>}
               {(c.mine || owner) && <button type="button" className="link" disabled={remove.busy} aria-label={`刪除留言：${c.text.slice(0, 20)}`} onClick={() => remove.run(c.id)}>刪除</button>}
             </li>
           ))}
         </ul>
       )}
       {told && <p className="hint" role="status">{told}</p>}
-      <textarea ref={box} rows={2} maxLength={2000} aria-label={editing ? '修改留言' : '寫留言'} placeholder="寫下留言，輸入 @ 可以提到同事" value={text} onFocus={ask}
+      {!table.archived && <textarea ref={box} rows={2} maxLength={2000} aria-label={editing ? '修改留言' : '寫留言'} placeholder="寫下留言，輸入 @ 可以提到同事" value={text} onFocus={ask}
         onChange={(e) => { write(e.target.value); watch(e.target) }}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return
@@ -165,7 +165,7 @@ export function Comments({ db, table, row, owner }: { db: string; table: Table; 
           else if (found.length && ['Enter', 'Tab'].includes(e.key)) { e.preventDefault(); choose(found[pick]!) }
           else if (e.key === 'Escape' && (typing || text.trim())) { e.stopPropagation(); setTyping(null) }
           else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (ready) send.run() }
-        }} />
+        }} />}
       {found.length > 0 && (
         <ul className="at-list" role="listbox" aria-label="要提到的同事">
           {found.map((p, i) => <li key={p.id} role="presentation"><button type="button" role="option" aria-selected={i === pick} onClick={() => choose(p)}>{shortName(p.email)} <span className="hint">{p.email}</span></button></li>)}

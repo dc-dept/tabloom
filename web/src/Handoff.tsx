@@ -101,7 +101,7 @@ export function DutiesList({ duties: { databases, tables } }: { duties: Duties }
     <ul>
       {stuck.length > 0 && <li>「{stuck.map((d) => d.name).join('」「')}」停用後沒有人能管理。先換人管理，或指定代理人。</li>}
       {databases.map((d) => d.deputy && <li key={d.name}>「{d.name}」會請代理人 {shortName(d.deputy)} 接手。</li>)}
-      {tables > 0 && <li><strong>負責的 {tables} 張表先由管理者接手，</strong>管理者會收到提醒去選由誰負責。</li>}
+      {tables > 0 && <li><strong>負責的 {tables} 張表先由管理者接手</strong>，再到「要處理的」選由誰負責。</li>}
     </ul>
   )
 }

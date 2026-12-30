@@ -5,7 +5,7 @@ import { fold } from '../shared/samelist.ts'
 import { emptyConfig, formulaFields, OPS, type Table } from '../shared/types.ts'
 import { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
-import { UserError } from './errors.ts'
+import { UNSEEN_LINK, UserError } from './errors.ts'
 import { saveFormula } from './formulas.ts'
 import type { RowHistory } from './history.ts'
 import { importTable } from './import.ts'
@@ -115,7 +115,7 @@ export async function buildBooks(tx: pg.PoolClient, cat: Catalog, spec: BooksReq
 }
 
 /** 整批改回：剛搬進來、還沒有人動過的表格一次刪掉。有一張動過就都不刪，免得丟掉後來填的內容。 */
-export async function undoBooks(tx: Db, cat: Catalog, settings: Db, made: { name: string; rows: number }[]) {
+export async function undoBooks(tx: Db, cat: Catalog, settings: Db, made: { name: string; rows: number }[], /** 說不說得出這張刪除的表格的名稱。 */ knows: (by: string) => boolean) {
   const counts = new Map(made.map((m) => [m.name, m.rows])), tables = [...counts.keys()].map((n) => cat.table(n))
   const details = new Set(tables.flatMap((t) => t.fields.flatMap((f) => f.cell?.table ?? [])))
   const gone = [...new Set([...tables, ...[...details].map((n) => cat.table(n))])], inside = new Set(gone.map((t) => t.name))
@@ -130,6 +130,7 @@ export async function undoBooks(tx: Db, cat: Catalog, settings: Db, made: { name
   const all = await Catalog.load(tx, cat.schema, cat.meta, null, true)
   const outside = gone.flatMap((t) => all.incomingLinks(t.name)).find((l) => !inside.has(l.table.name))
   const aside = cat.aside.find((g) => g.table === outside?.table.name)
+  if (aside && !knows(aside.by)) throw new UserError(UNSEEN_LINK, 409)
   if (outside) throw new UserError(`${aside ? `刪除的「${aside.name}」` : `「${outside.table.name}」`}已經連到這一批的表格，所以沒有刪除任何一張。`, 409)
   const pairs = gone.flatMap((t) => t.fields.flatMap((f) => (f.via ? [f.via.table] : [])))
   // 彼此有連結，所以一次刪掉。

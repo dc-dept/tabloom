@@ -8,7 +8,7 @@ import { assignNumbers } from './serial.ts'
 import { explainPgError, NEEDS_YES, UserError } from './errors.ts'
 import { addNewNames, convert, findNewNames } from './import.ts'
 import { quote } from './db.ts'
-import { getRows, holdAdd, holdEdit, holdsAdd, insertRows, linkedToAny, writeRows } from './rows.ts'
+import { checkOpen, getRows, holdAdd, holdEdit, holdsAdd, insertRows, linkedToAny, writeRows } from './rows.ts'
 import type { Entry, RowHistory } from './history.ts'
 import type { Along, Owner, Trash } from './trash.ts'
 
@@ -30,6 +30,7 @@ export async function updateRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
     return all
   }
   if (!items.length) return { rows: [], undo: [], skipped: 0 }
+  checkOpen(table)
   const read = async (ids: string[], lock: boolean) => {
     const found = new Map((await getRows(tx, cat, table, ids, lock)).map((r) => [r.id!, r]))
     const gone = ids.filter((id) => !found.has(id)).length
@@ -93,6 +94,7 @@ export const CHANGED = '這幾筆剛被別人改過，還沒有合併。請再�
 
 /** 整批在一個交易裡完成，任何一筆失敗就全部不改。 */
 export async function applyChange(target: pg.Pool, trash: Trash, history: RowHistory, cat: Catalog, table: Table, change: Change & { /** 救回時跟著救回的；哪一筆救不回來就留在原地，不擋其他的。 */ along?: Along[] }, owner: Owner, log: Entry[], /** 提交之前檢查改名會不會動到權限。 */ guard: (tx: pg.PoolClient, table: Table, log: Entry[]) => Promise<void>, /** 一起改到的其他表格。 */ elsewhere: { table: Table; log: Entry[] }[] = [], /** 紀錄上寫是經過誰同意的。 */ via: string | null = null, /** 要鎖住、讀過現在的內容才知道怎麼改的，在同一個交易裡補進 change。 */ plan?: (tx: pg.PoolClient) => Promise<void>): Promise<ChangeResult> {
+  for (const at of [table, ...[...change.others ?? [], ...change.also ?? []].map((o) => cat.table(o.table))]) checkOpen(at, at !== table)
   // 好幾步合在一起的（合併、搬走連結、救回、編號），少做一步就對不起來，所以不能只等其中幾步的同意。
   if (change.others?.length || change.also?.length || change.along?.length || change.number?.length || (change.remove?.length && change.update?.length)) cat.held = null
   if (change.restore?.length && table.gate?.holds && (table.gate.add || table.gate.del)) throw new UserError(NEEDS_YES, 409)

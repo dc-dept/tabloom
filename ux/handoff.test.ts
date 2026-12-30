@@ -117,7 +117,9 @@ test('手機也看得到表和欄位的說明，寫說明的只有負責的人',
       await page.locator('.sidebar').getByText('工作', { exact: true }).tap()
       const head = page.locator('.table-head'), name = page.getByRole('heading', { name: '工作', exact: true }).getByRole('button')
       await name.waitFor()
-      const tall = (await head.boundingBox())!.height
+      // 剛打開時按鈕還在長出來，等高度不再變才量。
+      let tall = 0
+      await expect.poll(async () => { const was = tall; tall = (await head.boundingBox())!.height; return tall === was }, { interval: 400, timeout: 8000 }).toBe(true)
       await name.tap()
       const about = page.getByText('每週例會要追的事，做完也留著')
       await about.waitFor()

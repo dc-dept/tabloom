@@ -179,7 +179,8 @@ export async function hintFor(db: Db, cat: Catalog, name: string): Promise<Field
 export async function connectField(tx: pg.PoolClient, cat: Catalog, table: Table, field: Field, to: string, add: boolean, acceptLoss: number, same: SameAs[] = [], many = false,
   /** 復原時已經知道這幾筆原本挑了哪些，不用名稱對應。 */
   exact: { id: string; links: string[] }[] = [],
-  /** 使用者看過提醒，知道這些人會多看到內容。 */ told: string[] = []) {
+  /** 使用者看過提醒，知道這些人會多看到內容。 */ told: string[] = [],
+  /** 不是管理者時，把程式的名稱換掉；told 也是換過的。 */ hush = (who: string[]) => who) {
   const { target, label } = resolve(cat, table, field, to), codes = codesOf(target)
   const ref = cat.ref(table)
   const rule = table.rules.find((r) => ruleFields(r).includes(field.name))
@@ -212,7 +213,7 @@ export async function connectField(tx: pg.PoolClient, cat: Catalog, table: Table
   if (add && !preview.canAdd) throw new UserError(`「${target.name}」還有其他一定要填的欄位，或你不能新增，所以不能自動加進去。`, 409)
   const lost = preview.ambiguous.rows + (add ? 0 : preview.missing.rows)
   if (lost > acceptLoss) throw new UserError(`有 ${lost} 筆對不到，會變成空白。請看過列出的內容後再試一次。`, 409)
-  const news = add ? preview.seenBy.filter((who) => !told.includes(who)) : []
+  const news = add ? hush(preview.seenBy).filter((who) => !told.includes(who)) : []
   if (news.length) throw new UserError(`${news.join('、')} 原本看不到「${table.name}」的部分內容，把名稱加到「${target.name}」後就會看到。請確認後再試一次。`, 409)
   const mine = mentions(ref, field, many)
   const theirs = named(cat, target, label, codes)

@@ -142,7 +142,11 @@ export function NewWideDialog({ table, onClose, onCreated }: { table: Table; onC
     api.wide(table.name, { match: 'all', filters: [], search: '', wide: JSON.parse(key), limit: 6, offset: 0 }, abort.signal).then((p) => {
       // 資料都在同一個月裡，一個月一欄只會排出一欄，改成一天一欄。
       const now = JSON.parse(key) as WideConfig
-      if (first && now.every === 'month' && key === JSON.stringify(first) && p.columns.length === 1 && p.columns[0]!.key !== null) return setWide({ ...now, every: 'day' })
+      if (first && now.every === 'month' && key === JSON.stringify(first) && p.columns.length === 1 && p.columns[0]!.key !== null) {
+        // 一天一筆數量、只有幾條線的，日期往下排比較像平常記的表；排人的還是人往下、日期橫著。
+        const across = now.rows.length === 1 && p.lines.length <= 5 && now.cells.every((n) => { const f = table.fields.find((x) => x.name === n); return f && canSum(f) }) && table.fields.find((f) => f.name === now.rows[0])
+        return setWide({ ...now, every: 'day', ...(across && canBeColumn(across) && across.kind !== 'person' && { rows: [now.column], column: across.name }) })
+      }
       setPage(p)
     }, () => { if (!abort.signal.aborted) setPage(null) })
     return () => abort.abort()

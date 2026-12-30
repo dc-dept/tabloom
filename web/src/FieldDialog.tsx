@@ -26,6 +26,8 @@ const KIND_GROUPS: [string, FieldKind[]][] = [
 ]
 
 interface Props {
+  /** 起訖寫在同一格的欄位，拆成兩欄。 */
+  split?: { field: string; text: string; run: () => void }
   /** 從這一欄長文字整理出新的欄位。 */
   onMake: ((field: Field) => void) | null
   table: Table
@@ -63,7 +65,7 @@ interface Props {
   onTidied: (field: Field, tidied: { from: string; to: string }[], many: boolean) => void
 }
 
-export function FieldDialog({ onMake, table, tables, seen, field, naming, computing, bringing, connect, tell, remove, onClose, onDone, onRules, onDropped, onMerged, onTidied, onYear, onTold }: Props) {
+export function FieldDialog({ split, onMake, table, tables, seen, field, naming, computing, bringing, connect, tell, remove, onClose, onDone, onRules, onDropped, onMerged, onTidied, onYear, onTold }: Props) {
   const api = useApi(), origin = useOrigin()
   const [name, setName] = useState(field?.name ?? naming ?? '')
   // null 表示還沒選過，依名稱自動判斷。
@@ -491,6 +493,7 @@ export function FieldDialog({ onMake, table, tables, seen, field, naming, comput
           <div className="notice warn" role="status">
             {preview.total} 筆資料中有 <strong>{preview.failing} 筆無法轉換</strong>，轉換後會變成空白，例如：
             {preview.samples.map((s) => `「${s}」`).join('、')}
+            {kind === 'date' && split?.field === field?.name && <button type="button" className="primary" onClick={split!.run}>{split!.text}</button>}
             <Rewritten preview={preview} />
           </div>
         ) : <div className="notice" role="status">{preview.total ? `${preview.total} 筆資料都可以轉換。` : '這個欄位還沒有資料，可以直接轉換。'}<Rewritten preview={preview} /></div>)}

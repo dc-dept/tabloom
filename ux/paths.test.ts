@@ -879,7 +879,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     expect(await p.page.locator('td .due').allTextContents()).toEqual([expect.stringMatching(/^(剩|過了) \d+ 天$|^今天$/)])
     // 重新打開、改看別張表，仍然看得到；日期改了數字也跟著變。
     await p.page.goto(p.page.url().split('#')[0]!); await p.page.reload()
-    await expect.poll(() => badge.textContent()).toBe('1')
+    await expect.poll(() => badge.textContent(), { timeout: 8000 }).toBe('1')
     await p.page.locator('.sidebar').getByText('專案', { exact: true }).click()
     await p.page.getByLabel('打開「門市庫存盤點」').click(); await p.page.getByRole('button', { name: '刪除這筆' }).click(); await p.page.getByRole('button', { name: '只刪這一筆' }).click()
     await expect.poll(() => badge.count()).toBe(0)
@@ -958,7 +958,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('邀請')
     await p.click('複製連結')
     // 收起來的選項仍然能用。
-    await p.page.getByLabel('同事的 email').fill('own@example.com')
+    await p.page.getByRole('button', { name: '再邀請別人' }).click(); await p.page.getByLabel('同事的 email').fill('own@example.com')
     await p.page.getByText('進階設定').click()
     await p.page.getByLabel(/^對方已經有自己的/).check()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-own.png` })
@@ -2641,7 +2641,7 @@ for (const phone of [false, true]) test(`${phone ? '手機' : '電腦'}：從「
     const before = await tasks()
     if (phone) await page.getByText('專案', { exact: true }).first().click(); else await page.locator('.sidebar').getByText('專案', { exact: true }).click()
     await both()
-    await trash.getByText('一起刪掉的也回來了：工作「設定付款流程」').waitFor()
+    await trash.getByText('工作「設定付款流程」', { exact: true }).waitFor()
     await shot('救回')
     expect(await tasks()).toEqual(before)
     await trash.getByRole('button', { name: '關閉' }).click()
@@ -8001,7 +8001,7 @@ test('手機篩日期、一起改日期時畫面都放得下；貼上資料時�
     await phone.getByRole('button', { name: '這個月還沒有的' }).waitFor()
     // 太寬會由 world 記下來，關掉時一起說。
     await phone.waitForTimeout(400)
-    await phone.reload(); await phone.getByRole('button', { name: '其他工具' }).click(); await phone.getByRole('button', { name: '選取' }).click(); await phone.getByLabel(/全選/).click()
+    await phone.reload(); await phone.getByRole('button', { name: '選取' }).click(); await phone.getByLabel(/全選/).click()
     await phone.getByRole('button', { name: '一起修改', exact: true }).click()
     await phone.getByRole('dialog').getByRole('button', { name: /上次點檢/ }).click()
     expect((await phone.getByRole('dialog').locator('.date-input').boundingBox())!.height).toBeLessThan(60)

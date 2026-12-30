@@ -190,7 +190,7 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
     <Dialog use="invite" wide title={`邀請同事使用「${database.name}」`} onClose={onClose}>
       {data?.canCreateAccounts && <Requests database={database.id} tables={tables} onDone={told} />}
       {data?.canCreateAccounts && <div className="way" role="group" aria-label="分享給誰"><button type="button" aria-pressed={!whole} onClick={() => setWhole(false)}>一位或幾位同事</button><button type="button" aria-pressed={whole} onClick={() => setWhole(true)}>整個部門或群組</button></div>}
-      {whole ? <ShareGroup database={database.id} tables={tables} shared={data!.groups} admin={me.admin} admins={data!.admins} onManage={onGroups} onDone={told} /> : <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
+      {whole ? <ShareGroup database={database.id} tables={tables} shared={data!.groups} admin={me.admin} admins={data!.admins} onManage={onGroups} onDone={told} /> : link ? null : <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
         <label>同事的 email（可以一次貼上很多個）
           <textarea autoFocus required inputMode="email" rows={Math.min(6, Math.max(1, typed.split('\n').length))} value={typed} onChange={(e) => setTyped(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !isComposing(e)) { e.preventDefault(); e.currentTarget.form!.requestSubmit() } }} /></label>
@@ -222,6 +222,7 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
           {invited?.access && !invited.limits.length && tables.length > 1 && <p>對方看得到全部 {tables.length} 張表格。<button type="button" className="link" onClick={() => setLimiting(invited)}>先藏起某些表格</button></p>}
         </InviteLink>
       )}
+      {link && !whole && <button type="button" onClick={() => { setLink(null); setMessage('') }}>＋ 再邀請別人</button>}
       {links.length > 0 && <InviteLinks links={links} company={company} onNext={start?.back && onClose} />}
       {data?.superuser && <Hint>連線帳號的權限太大，建議換掉。現在用的是超級使用者帳號。請資料庫管理者另外準備一個一般帳號，做法在 README。</Hint>}
       {message && <p key={message} ref={intoView} className="notice" role="status"><strong>{message.slice(0, message.indexOf('。') + 1 || undefined)}</strong>{message.includes('。') && message.slice(message.indexOf('。') + 1)}</p>}
@@ -363,7 +364,7 @@ function RemoveMember({ email, user, onLeave, onOff }: { email: string; user: st
   const [asking, setAsking] = useState(false), leave = useAction(onLeave, () => {})
   return (
     <>
-      <button className="link danger-text" aria-label={`移除 ${email}`} aria-expanded={asking} onClick={() => setAsking(!asking)}>移除</button>
+      <button className="link danger-text" aria-label={`移除 ${email}`} aria-expanded={asking} onClick={() => setAsking(!asking)}>移除、離職</button>
       {asking && (
         <div ref={intoView} className="leaver leave-ways" role="group" aria-label={`怎麼移除 ${email}`}>
           <button type="button" disabled={leave.busy} onClick={() => leave.run()}><strong>只離開這個資料庫</strong><small>帳號還能登入</small></button>

@@ -6,7 +6,7 @@ import { updateRows } from './changes.ts'
 import type { Db } from './db.ts'
 import { isPgError, UserError } from './errors.ts'
 import { fieldKeys, nameLinks, nameOf } from './history.ts'
-import { getRows, insertRows } from './rows.ts'
+import { checkOpen, getRows, insertRows } from './rows.ts'
 import { held as heldIn, minus, refsIn, type Wanted } from './seen.ts'
 import { Secrets } from './secrets.ts'
 import { assignNumbers } from './serial.ts'
@@ -132,6 +132,7 @@ export class Proposals {
   async take(target: Db, cat: Catalog, { database, user }: Owner, id: string, /** 他看到的是哪一版。 */ version: string, state: 'done' | 'refused', reason: string | null): Promise<Asked> {
     const { rows: [s] } = await this.#db.query<Saved>(`${SELECT} where p.database_id = $1 and p.id = $2 and p.state = 'waiting'`, [database, id])
     const table = s && cat.tables.find((t) => t.name === s.table)
+    if (table) checkOpen(table)
     if (!s || !table?.gate?.approve) throw new UserError('這一件已經處理過，或不是由你同意的。', 404)
     if (s.user === String(user)) throw new UserError('自己送出的要由別人同意。不要了的話，可以取消。', 403)
     if (versionOf(s.payload) !== version) throw new UserError('你看過之後，對方又改了要送的內容。請看過新的再決定。', 409)

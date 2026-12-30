@@ -138,18 +138,25 @@ export class Watches {
    * 調整欄位之前先看有誰訂閱、各自看得到哪些欄位：刪掉之後就查不出來了。回傳的在調整好、還沒提交時呼叫，記下怎麼變了。
    * 要在開始調整之前做，用的是每個人自己的連線，才不會和調整互相等。
    */
-  async reshaping({ database, user }: Owner): Promise<((tx: pg.PoolClient, was: Catalog) => Promise<(settings: Db, now: Catalog) => Promise<void>>) | null> {
-    const { rows } = await this.#db.query<{ user: string; oids: string[] }>(
-      `select user_id::text as user, array_agg(distinct table_oid::text) as oids from tabloom.watches where database_id = $1 and user_id <> $2 and row_id is null group by 1`, [database, user])
+  async reshaping({ database, user }: Owner, /** 先確認他真的能改，才去讀每位訂閱者的結構；不能改的在這裡就會擋下。 */ allowed: () => Promise<Catalog>, name: string | undefined): Promise<((tx: pg.PoolClient, was: Catalog) => Promise<(settings: Db, now: Catalog) => Promise<void>>) | null> {
+    const { rows } = await this.#db.query<{ user: string; same: string[]; oids: string[] }>(
+      // 同一個群組的人權限一樣，讀一次就好。
+      `select min(w.user_id)::text as user, array_agg(distinct w.user_id::text) as same, array_agg(distinct w.table_oid::text) as oids
+         from tabloom.watches w join tabloom.members m on m.database_id = w.database_id and m.user_id = w.user_id
+        where w.database_id = $1 and w.user_id <> $2 and w.row_id is null group by coalesce('group ' || m.share_id, w.user_id::text)`, [database, user])
     if (!rows.length) return null
+    const mine = await allowed()
+    // 改一張表的欄位，只會連帶動到用到它的那幾張。
+    const near = new Set(mine.tables.filter((t) => t.name === name || t.fields.some((f) => [f.linkTable, f.via?.table, f.rollup?.table, f.cell?.table].includes(name))).map((t) => t.name))
     const seen = new Map<string, Map<string, string[]>>(), oids = new Set(rows.flatMap((r) => r.oids))
-    for (const r of rows) {
+    const here = new Set(near.size ? [...await tableNames((await this.#open(database, user)).db, mine)].flatMap(([oid, n]) => (near.has(n) ? oid : [])) : [])
+    for (const r of rows.filter((r) => r.oids.some((oid) => here.has(oid)))) {
       // 打不開的人（已經移除、停用）當作什麼都看不到，不能讓別人因此改不了欄位。
       const target = await this.#open(database, r.user).catch(() => null)
       const names = target && await tableNames(target.db, target.cat).catch(() => null)
       if (names) for (const oid of r.oids) for (const f of names.has(oid) ? target!.cat.table(names.get(oid)!).fields : []) {
         const fields = seen.get(oid) ?? new Map<string, string[]>()
-        seen.set(oid, fields.set(f.name, [...fields.get(f.name) ?? [], r.user]))
+        seen.set(oid, fields.set(f.name, [...fields.get(f.name) ?? [], ...r.same]))
       }
     }
     return async (tx, was) => {

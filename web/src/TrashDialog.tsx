@@ -25,8 +25,8 @@ export function TrashDialog({ table, keeper, onClose, restore }: { table: Table;
     <Dialog title={`「${table.name}」最近刪除的資料`} onClose={onClose}>
       <Hint>{keeper ? '大家刪除的資料 7 天內都能救回。只有刪除的人和你看得到，救回後會記下是誰救回的。超過 7 天的，一年內仍能在「回看某一天的樣子」看到當時的內容。' : '你刪除的資料 7 天內都能救回，只有你和管理者看得到。超過 7 天的不能救回，一年內仍能在「回看某一天的樣子」看到當時的內容。'}</Hint>
       {back && <div className="notice rescued" role="status">
-        <p>{back.what}已經救回來了。</p>
-        {back.along && <p>一起刪掉的也回來了：{[...groupBy(back.along, (a) => a.table)].map(([name, some]) => `${name}${some.slice(0, SAID).map((a) => named(a.label)).join('')}${some.length > SAID ? `等 ${some.length} 筆` : ''}`).join('、')}</p>}
+        <strong>{back.what}已經救回來了{back.along && '，一起刪掉的也回來了：'}</strong>
+        {back.along && <ul>{[...groupBy(back.along, (a) => a.table)].map(([name, some]) => <li key={name}><strong>{name}{some.slice(0, SAID).map((a) => named(a.label)).join('')}{some.length > SAID && `等 ${some.length} 筆`}</strong></li>)}</ul>}
       </div>}
       {back?.left && <div className="error" role="alert">{back.left.slice(0, SAID).map((l, i) => <p key={i}>{l.table && `${l.table}${named(l.label)}沒有救回：`}{l.why}</p>)}{back.left.length > SAID && <p>一共 {back.left.length} 筆沒有救回。</p>}</div>}
       {rows?.length === 0 && !back && <p>沒有可以復原的資料。</p>}

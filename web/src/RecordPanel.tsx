@@ -334,7 +334,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
         {row?.id && table.primaryKey && <Comments key={`comments ${row.id}`} db={db} table={table} row={row.id} owner={manager === null} />}
         {row?.id && table.primaryKey && <RowHistory table={table} row={row} open={history} onRevert={onRevert} onRecent={onRecent} />}
       </form></At>
-      {!canEdit && (row?.id && table.primaryKey ? !wrong && (
+      {!canEdit && (table.archived ? <footer className="hint">這張表收進封存區了，只能看。</footer> : row?.id && table.primaryKey ? !wrong && (
         <footer className="say-wrong"><span className="hint">你只能看{manager && `，有問題可以找管理者（${manager}）`}。</span>
           <button type="button" onClick={() => setWrong(true)}>這筆有錯</button></footer>
       ) : manager && <footer className="hint">內容要更正時，請找管理者（{manager}）。</footer>)}
@@ -386,6 +386,14 @@ function OptionPills({ field, value, onNew, onChange }: { field: Field; value: s
   )
 }
 
+/** 登記進出之後，那一項還剩多少；不是進出的就是空的。 */
+export async function stockLeft(api: ReturnType<typeof useApi>, table: Table, tables: Table[], row: Row) {
+  const stock = table.fields.flatMap((f) => (f.kind === 'number' && row.values[f.name] ? stockOf(table, f, tables) ?? [] : []))[0], id = stock && row.values[stock.link]
+  if (!stock || !id) return ''
+  const { rows: [item] } = await api.query(stock.table.name, { match: 'all', filters: [{ field: stock.table.primaryKey!, op: 'is', value: String(id) }], sorts: [], search: '', offset: 0, limit: 1 })
+  return item ? `，${rowTitle(stock.table, item)}還剩 ${Number(Number(item.values[stock.left.name] ?? 0).toFixed(6)).toLocaleString()}${stock.unit ? ` ${display(stock.unit, item)}` : ''}` : ''
+}
+
 /** 登記進出時，直接看得到這一項現在剩多少、登記之後會剩多少。 */
 function Stock({ table, field, tables, id, change, round }: { table: Table; field: Field; tables: Table[]; id: (link: string) => CellValue; change: number | null; round: number }) {
   const api = useApi()
@@ -401,7 +409,7 @@ function Stock({ table, field, tables, id, change, round }: { table: Table; fiel
   if (!stock || !item || found?.item !== item) return null
   const now = Number(found.row.values[stock.left.name] ?? 0), unit = stock.unit ? ` ${display(stock.unit, found.row)}` : ''
   const text = (n: number) => `${Number(n.toFixed(6)).toLocaleString()}${unit}`
-  return <span className="hint" role="status">{rowTitle(stock.table, found.row)}現在剩 {text(now)}{change ? `，存好後剩 ${text(now + change)}` : ''}</span>
+  return <span className="stock-now" role="status">{rowTitle(stock.table, found.row)}現在剩 {text(now)}{change ? `，存好後剩 ${text(now + change)}` : ''}</span>
 }
 
 /** 有名稱的連結拆成名稱與網址，兩格各放各的；網址改到一半也算。 */
