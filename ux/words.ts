@@ -35,6 +35,8 @@ export const skim = (page: Page) => page.evaluate(() => {
   }
   for (const e of document.querySelectorAll('.hint, .tip, .notice, .banner, .help li, .empty p, .advice p, .toast')) {
     if (e.closest('[role=alert], .error, .grid td, .calendar') || e.hasAttribute('data-skim')) continue
+    // 剛做完跳出來的短訊息會看一眼，長的才跳過。
+    if (e.matches('.toast') && e.textContent!.trim().length <= 30) continue
     if (/[，。；？]/.test(e.textContent ?? '') && e.textContent!.trim().length > 8) e.setAttribute('data-skim', '')
   }
 })

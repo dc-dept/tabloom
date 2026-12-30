@@ -57,7 +57,7 @@ export function SidePins({ db, tables, onGo }: { db: string; tables: Table[]; on
   const shown = pins.flatMap((p) => { const table = tables.find((t) => t.name === p.table); return table ? [{ ...p, table }] : [] })
   if (!shown.length) return null
   return (
-    <section className="pinned" aria-label="你釘選的"><h2>★ 你釘選的</h2>
+    <section className="pinned" aria-label="釘選的資料"><h2>★ 釘選的資料</h2>
       {shown.slice(0, SIDE).map(({ table, row }) => {
         // 同樣的品名很多，用編號才分得出來。
         const code = table.fields.find((f) => f.name !== table.labelField && f.kind === 'text' && /編號|代號|工號|料號|單號/.test(f.name))
