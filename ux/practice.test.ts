@@ -21,10 +21,11 @@ test.each(ALL)('動手練習「$name」：照畫面上圈的做，每一步都�
     const steps = stepsOf(level, scene, true), ticks = page.locator('.practice-dots [data-done=true]')
     await page.locator('.practice').waitFor()
     for (const [i, s] of steps.entries()) {
-      const open = page.locator('.practice-do').getByRole('button', { name: /^打開/ })
-      if (await open.count()) await open.click()
       // 一步做到兩件事時，後面的那一步已經打勾了。
       if (await ticks.count() > i) continue
+      const open = page.locator('.practice-do').getByRole('button', { name: /^打開/ })
+      // 換到那張表之後按鈕才會不見；還沒換好就往下做，會按到上一張表。
+      if (await open.count()) { await open.click(); await open.waitFor({ state: 'detached' }) }
       const walk = WALK[`${scene ?? level}/${s.id}`]
       if (walk) await walk(page, new Person(page))
       else await follow(page, s.way, async () => await ticks.count() > i)
