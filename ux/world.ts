@@ -98,7 +98,7 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, me: e
   }
 
   // 先關掉畫面，不然還開著的連線會讓伺服器等不到結束。
-  const contexts: BrowserContext[] = []
+  const contexts: BrowserContext[] = [], stretched: string[] = []
   const open = async (browser: Browser, { as, phone, first, like, home }: { /** 停在首頁；沒有寫就先打開第一張表，手機則打開清單。 */ home?: boolean; /** 同一個人在另一台電腦上打開。 */ like?: Page; /** guest 有帳號，但沒有人邀請。 */ as?: 'view' | 'edit' | 'guest'; phone?: boolean; /** 第一次進來，還沒看過開始的畫面。 */ first?: boolean } = {}): Promise<Page> => {
     const session = like ? (await like.context().cookies()).find((c) => c.name === 'tabloom_session')!.value : as === 'guest' ? (await auth.acceptInvite(await auth.invite('guest@example.com', false), 'ux-password-3')).token : as ? await addMember(as) : token
     const context = await browser.newContext({
@@ -117,7 +117,27 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, me: e
       return route.fulfill({ contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 30"><rect width="40" height="30" fill="hsl(${n * 67} 35% 72%)"/><rect x="${8 + n % 3 * 2}" y="8" width="${24 - n % 4 * 3}" height="14" rx="2" fill="#fff"/><circle cx="20" cy="15" r="${3 + n % 3}" fill="hsl(${n * 67} 40% 45%)"/></svg>` })
     })
     if (!first) await context.addInitScript(() => localStorage.setItem('tabloom:welcomed', '1'))
+    // 手機上有東西太寬時，整頁會被撐寬、往旁邊偏；自動操作照樣按得到，所以要另外看著。
+    if (phone) await context.addInitScript(() => {
+      // 只看整頁，不看裡面預覽紙張的那一格。
+      if (self !== top) return
+      let last = 0, before = 0
+      setInterval(() => {
+        // 列印時本來就是一張紙的寬度；量完紙張的那一瞬間也不算，連續兩次都一樣才是真的太寬。
+        const now = document.querySelector('[data-printing]') ? 0 : innerWidth, steady = now === before
+        before = now
+        if (!now || !steady || now === last) return
+        last = now
+        const inside = (e: Element | null): boolean => !!e && (getComputedStyle(e).overflowX !== 'visible' && e.clientWidth <= 392 || inside(e.parentElement))
+        const wide = [...document.body.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > 392 && !inside(e.parentElement)).slice(0, 4)
+        console.debug(`WIDE ${innerWidth} ${wide.map((e) => `${e.tagName}.${e.getAttribute('class') ?? ''}`).join(' > ')}`)
+      }, 150)
+    })
     const page = await context.newPage()
+    page.on('console', (m) => {
+      const found = /^WIDE (\d+) (.*)/.exec(m.text()), size = page.viewportSize()
+      if (found && size && Number(found[1]) > size.width + 2) stretched.push(`${found[1]}px：${found[2]}`)
+    })
     // 畫面自己壞掉時整頁空白，把原因留在測試紀錄裡。
     page.on('pageerror', (e) => console.error(e.stack))
     await page.goto(origin)
@@ -132,6 +152,7 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, me: e
     // 瀏覽器先連好、還沒用到的連線會讓伺服器等上 30 到 60 秒才關得掉。
     for (const c of contexts) await c.close().catch(() => {})
     await dropMembers(); await app.close(); await pool.end(); await mail.close()
+    if (stretched.length) throw new Error(`手機上整頁被撐寬了：${[...new Set(stretched)].join('；')}`)
   } }
 }
 

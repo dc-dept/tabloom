@@ -163,7 +163,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByText('建議放進「客戶」').waitFor()
     await p.page.getByText('還有 1 筆要你決定。').waitFor()
     // 沒有對應的欄位也留得下來。
-    await p.click('新增「備註」欄位並寫入'); await p.page.getByRole('cell', { name: '一月起' }).waitFor()
+    await p.click(p.page.getByRole('button', { name: /^新增「備註」欄位/ })); await p.page.getByRole('cell', { name: '一月起' }).waitFor()
     await p.click('同一筆，更新它')
     await p.click('新增 1 筆、修改 2 筆')
     await p.page.getByText('新增了 1 筆，修改了 2 筆').waitFor()
@@ -4787,7 +4787,7 @@ test('各單位回報：欄位名稱不同也直接選對清冊，新的一欄�
     await page.getByRole('button', { name: '＋ 新增表格' }).click(); await page.getByRole('button', { name: '貼上資料' }).first().click()
     await page.getByLabel('你貼的內容').fill(task.clipboard!)
     await page.getByRole('heading', { name: '建議放進「設備清冊」' }).waitFor()
-    await page.getByRole('button', { name: '新增「狀況」欄位並寫入' }).click()
+    await page.getByRole('button', { name: /^新增「狀況」欄位/ }).click()
     await page.getByText('修改了 15 筆').waitFor()
     const head = page.getByRole('columnheader', { name: '狀況' })
     await expect.poll(async () => { const b = (await head.boundingBox())!; return b.x + 60 < 1200 }).toBe(true)
@@ -6142,7 +6142,7 @@ test('貼上實盤數量：認得出是庫存表，沒有的品號先問，沒�
     await page.getByRole('button', { name: '＋ 新增表格' }).click(); await page.getByRole('button', { name: '貼上資料' }).click()
     await page.getByLabel('你貼的內容').fill(task.clipboard as string)
     await page.getByText('建議放進「零件庫存」').waitFor()
-    await page.getByRole('button', { name: '新增「實盤數量」欄位並寫入' }).click()
+    await page.getByRole('button', { name: /^新增「實盤數量」欄位/ }).click()
     await page.getByText('表裡沒有「P-1999」').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-count.png` })
     expect(await page.getByRole('button', { name: /修改 24 筆/ }).isEnabled()).toBe(false)
@@ -6276,7 +6276,7 @@ test('貼上「實際數量」：放在新欄位，帳面數量不會被蓋掉',
     page.setDefaultTimeout(5000)
     await page.getByRole('button', { name: '＋ 新增表格' }).click(); await page.getByRole('button', { name: '貼上資料' }).click()
     await page.getByLabel('你貼的內容').fill('料號\t實際數量\nM-01\t91\nM-02\t30\nM-03\t12\nM-04\t9')
-    await page.getByRole('button', { name: '新增「實際數量」欄位並寫入' }).click()
+    await page.getByRole('button', { name: /^新增「實際數量」欄位/ }).click()
     await page.getByRole('button', { name: '算出差多少（實際數量 − 帳面數量）' }).waitFor()
     const { rows } = await world.pool.query(`select "帳面數量"::int as was, "實際數量"::int as now from public."材料" order by "料號"`)
     expect(rows).toEqual([{ was: 100, now: 91 }, { was: 30, now: 30 }, { was: 12, now: 12 }, { was: 7, now: 9 }])
@@ -7716,4 +7716,33 @@ test('欄位的選單不必捲就看得到全部，存好後看得出哪一欄�
     // 一列一個月，十二個月都在。
     await page.locator('.cross').getByText('2026/12').first().waitFor()
   } finally { await page.context().close(); await world.close() }
+})
+
+test('手機篩日期、一起改日期時畫面都放得下；貼上資料時要決定的那一列看得清楚', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await HARDER.find((t) => t.id === '難題：手機點檢')!.before!(world.call, world.pool)
+  try {
+    const phone = await world.open(browser, { phone: true }), page = await world.open(browser)
+    for (const p of [phone, page]) p.setDefaultTimeout(5000)
+    await phone.getByText('滅火器', { exact: true }).first().click()
+    await phone.getByRole('button', { name: '篩選', exact: true }).click()
+    await phone.getByRole('button', { name: /上次點檢/ }).last().click()
+    await phone.getByRole('button', { name: '這個月還沒有的' }).waitFor()
+    // 太寬會由 world 記下來，關掉時一起說。
+    await phone.waitForTimeout(400)
+    await phone.reload(); await phone.getByRole('button', { name: '選取' }).click(); await phone.getByLabel(/全選/).click()
+    await phone.getByRole('button', { name: '一起修改', exact: true }).click()
+    await phone.getByRole('dialog').getByRole('button', { name: /上次點檢/ }).click()
+    expect((await phone.getByRole('dialog').locator('.date-input').boundingBox())!.height).toBeLessThan(60)
+
+    await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    await page.locator('.grid [data-cell="0-0"]').waitFor()
+    await page.getByLabel('表格選項').click(); await page.getByText('貼上資料').first().click()
+    await page.locator('textarea').first().fill(TASKS.find((t) => t.id === '更新名單')!.clipboard!)
+    const asking = page.locator('.paste-table .asking')
+    await asking.getByRole('button', { name: '同一筆，更新它' }).waitFor()
+    // 曾經和側欄的人數同名，縮成一小塊、白字疊在淺色上。
+    expect(await asking.evaluate((e) => [getComputedStyle(e).display, getComputedStyle(e).color === getComputedStyle(document.body).color])).toEqual(['table-row', true])
+    await page.getByRole('button', { name: '新增「備註」欄位，再看一次' }).waitFor()
+  } finally { await world.close() }
 })
