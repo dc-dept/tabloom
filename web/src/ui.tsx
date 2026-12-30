@@ -23,6 +23,8 @@ export function Dialog({ title, onClose, wide, use, children }: { title: string;
         <h2>{title}</h2>
         {children}
       </div>
+      {/* 排在最後面，打開時游標才會先停在要填的地方。 */}
+      <button type="button" className="icon dialog-x" aria-label="關掉這個視窗" onClick={onClose}>✕</button>
     </dialog>
   )
 }

@@ -3122,7 +3122,7 @@ test('手機建圖庫：先挑好卡片上放什麼、只放可借的，沒有�
     await page.getByRole('button', { name: '看全部' }).click()
     await expect.poll(() => page.locator('.gallery .card').count()).toBe(10)
     await page.getByRole('button', { name: '＋ 新增一筆' }).click()
-    await expect.poll(() => page.locator('.panel').getByLabel('狀態').inputValue()).toBe('可借')
+    await page.locator('.panel').getByRole('button', { name: '可借', pressed: true }).waitFor()
     await page.locator('.panel').getByLabel('照片').fill('https://photos.tabloom.example/item-13.svg')
     await page.locator('.panel .peek').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gallery-add.png` })

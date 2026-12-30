@@ -34,7 +34,8 @@ export function ViewTabs({ tabs, phone, onAdd, children }: { tabs: Tab[]; phone:
     const size = new ResizeObserver(fit)
     size.observe(el.parentElement!)
     return () => size.disconnect()
-  }, [names, phone])
+    // 「等幾個」那顆出現或變寬以後，留給畫面名稱的地方也變了，要再量一次。
+  }, [names, phone, hidden])
   const unseen = hidden ? hidden.split(',').flatMap((i) => tabs[Number(i)] ?? []) : []
   // 只寫「還有 2 個」看不出是什麼；最常找的是報告。
   const first = unseen.find((t) => t.kind === 'overview') ?? unseen[0]
