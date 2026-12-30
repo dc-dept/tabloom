@@ -144,6 +144,7 @@ const equipment: Template = {
         ['王小明', to('電動起子組'), day(-12), day(-9), day(-9), '組裝展示架'],
         ['張志偉', to('展示用筆電'), day(-20), day(-16), day(-16), '外部簡報'],
       ],
+      order: ['id', '借用人', '設備', '提醒的話', '借了幾天', '借出日', '預計歸還', '歸還日', '用途'],
       rules: [{ kind: 'overlap', resource: '設備', start: '借出日', end: '歸還日', open: true }],
       marks: [{ field: '預計歸還', op: 'past', and: [{ field: '歸還日', op: 'empty' }], color: RED, row: false }],
       views: [
@@ -260,9 +261,9 @@ const projects: Template = {
       ],
       views: [
         { kind: 'timeline', name: '專案時間軸', config: { by: '開始日', timeline: { end: '截止日', color: '狀態' } } },
-        { kind: 'across', name: '專案與工作一起看', config: { across: { match: 'all', filters: [], sorts: [{ field: 'c', desc: false }], group: 'a', rows: [{ table: '專案工作', link: '專案', back: true }], columns: [
+        { kind: 'across', name: '專案與工作一起看', config: { across: { match: 'all', filters: [], sorts: [{ field: 'a', desc: false }, { field: 'c', desc: false }], rows: [{ table: '專案工作', link: '專案', back: true }], columns: [
           { id: 'a', path: [], field: '專案名稱' }, { id: 'b', path: [], field: '目標' },
-          ...([['工作內容', 'd'], ['狀態', 'e'], ['負責人', 'f'], ['截止日', 'c']] as const).map(([field, id]) => ({ id, path: [{ table: '專案工作', link: '專案', back: true as const }], field })),
+          ...([['工作內容', 'd'], ['狀態', 'e'], ['負責人', 'f'], ['截止日', 'c']] as const).map(([field, id]) => ({ id, path: [{ table: '專案工作', link: '專案', back: true as const }], field, title: field })),
         ] } } },
       ],
       tries: [
@@ -300,7 +301,7 @@ const projects: Template = {
       tries: [
         { kind: '畫面', what: '甘特圖', pic: 'gantt', view: '甘特圖', how: '拖長條改日期，點一條改先後與里程碑，按「＋」加一件事。' },
         { kind: '畫面', what: '看板', pic: 'kanban', view: '看板', how: '拖卡片到另一欄，狀態就改了。' },
-        { kind: '提醒與把關', what: '自動通知同事', pic: 'bell', how: '把你負責的一件改成「卡住了」，左邊會出現通知。' },
+        { kind: '提醒與把關', what: '自動通知同事', pic: 'bell', how: '同事把你負責的工作改成「卡住了」，你就會收到通知。' },
         { kind: '提醒與把關', what: '留言與提到同事', pic: 'chat', how: '打開「拍產品照片」，拉到最下面。輸入 @ 提到同事。' },
         { kind: '畫面', what: '只看我的', pic: 'remind', view: '我的工作', how: '每個人打開，都只看到自己負責的。' },
         { kind: '畫面', what: '報告', pic: 'report', view: '進度報告', how: '數字、圖和清單在同一頁。' },
@@ -491,6 +492,7 @@ const specs: Template = {
         ['疾風 S', photo('coupe-red'), '跑車', '即將上市', 1690000, 460, 4, 4450, day(10), null, null, '零到一百公里 4.8 秒。'],
         ['好載 L', photo('van-white'), '廂型', '規劃中', 1150000, 310, 3, 5140, day(60), null, null, '側門開口加寬，棧板可以直接推進去。'],
       ],
+      order: ['id', '車款', '照片', '規格書', '試乘評分', '車型', '狀態', '售價', '續航（公里）', '座位數', '車長（公釐）', '上市日', '特色'],
       rules: [{ kind: 'unique', fields: ['車款'] }],
       tries: [
         { kind: '畫面', what: '圖庫與圖片', pic: 'gallery', view: '圖片型錄', how: '點照片放大，打開一筆可以貼上新的圖片。' },

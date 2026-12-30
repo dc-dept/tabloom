@@ -27,6 +27,11 @@ const tryMatches = (t: TryAt, text: string) => {
 /** 從這個範本建立過、範例還在的那張表。 */
 export const madeOf = (tables: Table[], name: string) => tables.find((x) => x.sampled && x.name.startsWith(SAMPLE_PREFIX) && bareName(x.name) === name)
 
+/** 首頁直接看得到的幾種；挑的時候也排在最前面。 */
+const FRONT = ['甘特圖', '看板', '報告', '日曆', '圖庫與圖片', '自動計算與分等級']
+const rank = (t: TryAt) => (FRONT.indexOf(t.what) + 1 || FRONT.length + 1)
+const SORTED = TRIES.toSorted((a, b) => rank(a) - rank(b))
+
 type By = '用途' | '功能'
 
 /** 挑一個做好的範本：左邊只列名稱，選了才看內容。想試某一種功能的，改成照功能找。 */
@@ -40,7 +45,7 @@ export function TemplatesDialog({ db, manager, tables, start, onClose, onUse, on
   const [text, setText] = useState('')
   const [picked, setPicked] = useState<Template | TryAt | null>(() => TRIES.find((t) => t.what === start) ?? null)
   const [hidden, setHidden] = useState<Member[]>([])
-  const found = useMemo((): (Template | TryAt)[] => (by === '用途' ? TEMPLATES.filter((t) => matches(t, text)) : TRIES.filter((t) => tryMatches(t, text))), [by, text])
+  const found = useMemo((): (Template | TryAt)[] => (by === '用途' ? TEMPLATES.filter((t) => matches(t, text)) : SORTED.filter((t) => tryMatches(t, text))), [by, text])
   // 手機放不下兩欄，選了就只看那一個；畫面夠寬時先打開第一個，不會空著一半。
   const roomy = matchMedia('(min-width: 700px)').matches
   const shown = picked && found.includes(picked) ? picked : roomy || (text && found.length === 1) ? found[0] ?? null : null
@@ -54,7 +59,7 @@ export function TemplatesDialog({ db, manager, tables, start, onClose, onUse, on
     <Dialog title={by === '用途' ? '你想管理什麼？' : '你想試哪一種功能？'} use="template" wide onClose={onClose}>
       <div className="templates" data-open={!!shown}>
         <div className="template-list">
-          <div className="segmented" role="group" aria-label="怎麼找範本">
+          <div className="shapes" role="group" aria-label="怎麼找範本">
             {(['用途', '功能'] as const).map((b) => <button key={b} type="button" aria-pressed={by === b} onClick={() => swap(b)}>依{b}找</button>)}
           </div>
           <input autoFocus={roomy} type="search" aria-label="找範本" placeholder={by === '用途' ? '例如：借東西、客戶、請款' : '例如：甘特圖、提醒、附件'} value={text} onChange={(e) => setText(e.target.value)} />
@@ -83,7 +88,7 @@ export function TemplatesDialog({ db, manager, tables, start, onClose, onUse, on
               </>
             )}
             <p className="template-tables" aria-label={`會建立 ${template.tables.length} 張表`}>{template.tables.map((t) => <span key={t.name}>{SAMPLE_PREFIX}{t.name}</span>)}</p>
-            {template.limits && <p className="notice warn">{template.limits}</p>}
+            {!trying && template.limits && <p className="notice warn">{template.limits}</p>}
             {made ? <p className="hint">已經建立過。<button type="button" className="link" disabled={busy} onClick={run}>再建一組</button></p>
               : <Audience db={db} manager={manager} hidden={hidden} onChange={setHidden} />}
           </div>
@@ -133,7 +138,7 @@ export function SamplesBar({ table, tables, db, view, version, onChanged, reload
         <div className="tries screen-only" role="group" aria-label="試試看">
           {tries.map((t) => {
             const to = t.view ? table.views.find((v) => v.name === t.view) : undefined
-            return <button key={t.what} aria-pressed={t === trying} onClick={() => { setTried(t.what); if (to && to.id !== view?.id) go(db, table.name, to.id) }}><Sketch pic={t.pic} />{t.what}</button>
+            return <button key={t.what} aria-pressed={t === trying} onClick={() => { setTried(t.what); if (to?.id !== view?.id) go(db, table.name, to?.id) }}><Sketch pic={t.pic} />{t.what}</button>
           })}
           {trying && <p role="status">{trying.how}</p>}
         </div>
@@ -239,8 +244,6 @@ function DropDialog({ name, samples, onClose, onDone }: { name: string; samples:
   )
 }
 
-/** 首頁直接看得到的幾種。 */
-const FRONT = ['甘特圖', '看板', '報告', '日曆', '圖庫與圖片', '自動計算與分等級']
 const AWAY = 'tabloom 首頁不放範例'
 
 /** 首頁上的範例：看圖就知道有什麼，點了就能試。不想看的人收起來，只影響自己這台。 */
@@ -251,7 +254,7 @@ export function Tryouts({ onTry }: { onTry: (what?: string) => void }) {
     <section aria-label="範例"><h2>範例{away ? <button className="link" onClick={() => put(false)}>打開</button> : <button className="link" onClick={() => put(true)}>收起來</button>}</h2>
       {!away && (
         <div className="tryouts">
-          {TRIES.filter((t) => FRONT.includes(t.what)).toSorted((a, b) => FRONT.indexOf(a.what) - FRONT.indexOf(b.what)).map((t) => <button key={t.what} onClick={() => onTry(t.what)}><Sketch pic={t.pic} />{t.what}</button>)}
+          {SORTED.slice(0, FRONT.length).map((t) => <button key={t.what} onClick={() => onTry(t.what)}><Sketch pic={t.pic} />{t.what}</button>)}
           <button onClick={() => onTry()}><span className="sketch more" aria-hidden>＋{TRIES.length - FRONT.length}</span>看全部</button>
         </div>
       )}

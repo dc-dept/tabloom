@@ -23,7 +23,6 @@ export function Welcome({ owner, onPaste, onExample, onTemplate, onImport, onNew
         <button className="primary" data-use="welcome-paste" onClick={onPaste}>貼上我的清單</button>
         <button data-use="welcome-template" onClick={onTemplate}>沒有清單？挑一個範本</button>
       </div>
-      <p className="hint">範本是做好的表格，裡面有範例可以看，例如設備借用、專案進度、客戶、預算。看完一按就清掉範例，換成自己的。</p>
       <p className="hint">{onlyInvited}</p>
       <h2>你的清單裡有這些，就能得到：</h2>
       <dl>{GIVES.map(([have, get]) => <div key={have}><dt>{have}</dt><dd>{get}</dd></div>)}</dl>
