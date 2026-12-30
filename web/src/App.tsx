@@ -41,6 +41,7 @@ import { AccountsDialog } from './AccountsDialog.tsx'
 import { MyKeysDialog, ReviewDialog } from './MyKeysDialog.tsx'
 import { AcceptInvite, Login } from './SignIn.tsx'
 import { AskMoreDialog, GroupsDialog, RequestPage } from './Sharing.tsx'
+import { SideTables } from './SideTables.tsx'
 import { TemplatesDialog } from './Templates.tsx'
 import { TableView } from './TableView.tsx'
 import { LinkedTables } from './ValueInput.tsx'
@@ -325,13 +326,9 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           {!!current?.tables.length && <button className="find-button" data-guide="find" aria-current={finding ? 'page' : undefined} title="在你看得到的每一張表裡找（Ctrl+K）" onClick={() => startFind()}><span aria-hidden>⌕</span> 找所有表格</button>}
           {!!current?.tables.length && <button className="ask-button" aria-current={asking ? 'page' : undefined} onClick={startAsk}>問問看</button>}
           {!!current?.tables.length && <SidePins key={id} db={id!} tables={current.tables} onGo={() => setListOpen(false)} />}
-          <ul>
-            {current?.tables.map((t) => (
-              <li key={t.name}>
-                <button className="ellipsis" aria-current={t === table && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !overall ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }}>{t.name}</button>
-              </li>
-            ))}
-          </ul>
+          {current && <SideTables key={`tables ${id}`} contents={current} reload={reload}
+            current={table && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !overall ? table.name : null}
+            onOpen={(t) => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }} />}
           {(current?.canCreateTables || current?.tables.some((t) => t.can.insert && t.can.update)) && <button className="link" onClick={() => startPaste(homing ? null : table?.name ?? null)}>＋ 貼上資料</button>}
           {current?.canCreateTables && <button className="link" onClick={() => setModal('newTable')}>＋ 新增表格</button>}
           {current?.canCreateTables && <button className="link" onClick={() => setModal('templates')}>＋ 從範本開始</button>}

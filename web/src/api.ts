@@ -345,6 +345,9 @@ export const databaseApi = (db: string) => {
     pin: (pin: Pin, on: boolean) => request<object>('PUT', at('pins'), { ...pin, on }),
     shelf: (only?: 'pins') => request<{ pins: ShelfItem[]; recent: ShelfItem[] }>('GET', at('shelf') + (only ? `?only=${only}` : '')),
     sawRow: (pin: Pin) => request<object>('POST', at('recent'), pin),
+    groupTables: (tables: string[], group: string | null) => request<object>('PUT', at('groups'), { tables, group }),
+    pinTable: (table: string, on: boolean) => request<object>('PUT', at('tables', table, 'pin'), { on }),
+    fold: (groups: string[]) => request<object>('PUT', at('folded'), { groups }),
     sawView: (table: string, view: string | null) => request<object>('PUT', at('tables', table, 'last'), { view }),
     /** 我的 AI 對可疑的資料提的建議，每張表一組。 */
     suggestions: () => request<Record<string, Suggestion[]>>('GET', at('suggestions')),

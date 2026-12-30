@@ -407,6 +407,9 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'PUT /api/databases/:db/questions': () => each(TABLES, (table) => [[[], { table, text: '有哪些', on: true }], [[], { table, text: '有哪些', on: false }]]),
   'POST /api/databases/:db/recent': () => each(TABLES, (table) => each(rowsOf(), (row): Attempt[] => [[[], { table, row }]])),
   'GET /api/databases/:db/shelf': () => [[[]], [['?only=pins']]],
+  'PUT /api/databases/:db/groups': () => each(TABLES, (t) => [[[], { tables: [t], group: '偷分組' }], [[], { tables: ['活動', t], group: null }]]),
+  'PUT /api/databases/:db/tables/:table/pin': () => each(TABLES, (t) => [[[t], { on: true }]]),
+  'PUT /api/databases/:db/folded': () => [[[], { groups: ['分組甲', '分組乙'] }]],
   'PUT /api/databases/:db/tables/:table/last': () => each(TABLES, (t) => [[[t], { view: at.mine }], [[t], { view: null }]]),
   'POST /api/databases/:db/tables/:table/suspects': () => each(TABLES, (t) => [[[t]]]),
   'GET /api/databases/:db/suggestions': () => [[[]]],
@@ -591,16 +594,19 @@ async function guarded(who: string) {
     views: await all(`select v.id, table_name, jsonb_path_query_array(config, '$.filters[*] ? (@.field like_regex "薪")') as filters, jsonb_path_query_array(config, '$.marks[*] ? (@.field like_regex "薪" || exists (@.and[*] ? (@.field like_regex "薪")))') as marks,
       jsonb_path_query_array(config, '$.order[*] ? (@ like_regex "薪")') as "order", config -> 'widths' -> '薪等' as widths, config -> 'totals' -> '薪等' as totals, config -> 'looks' -> '薪等' as looks,
       config ->> 'by' as by, config #> '{chart,split}' as split, config #> '{chart,total}' as total, config #> '{chart,also}' as also, config #> '{timeline,lane}' as lane, jsonb_path_query_array(config, '$.tiles[*] ? (@.table like_regex "薪" || @.total.field like_regex "薪" || exists (@.fields[*] ? (@ like_regex "薪")))') as tiles, owner, case when owner is not null then name end as private from tabloom.views v where database_id = $1 and v.id = any($2) order by v.id`, [db, [at.view, at.board, at.report, at.mine, at.base]]),
+    group: await all(`select name from tabloom.table_groups where database_id = $1 and table_name = '薪資'`, [db]),
     trash: await all(`select id, user_id from tabloom.trash where database_id = $1 and user_id <> $2 order by 1`, [db, ids[who]]),
   }
 }
 
 // 釘選、看過的、停在哪個畫面、自己在哪一格與關係圖的位置只改到自己的紀錄，不動資料，只能看的人也可以。
-const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram', 'PUT /api/databases/:db/questions', 'PUT /api/databases/:db/tables/:table/last'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|read|chart|check|match|compare|links|export|ask|fresh|reminders|find|narrow|suspects|recent|news\/seen|notices\/seen|weekly|weekly\/seen|mentions\/seen|past|across|across\/groups)$/.test(r))
+const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram', 'PUT /api/databases/:db/questions', 'PUT /api/databases/:db/tables/:table/last', 'PUT /api/databases/:db/tables/:table/pin', 'PUT /api/databases/:db/folded'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|read|chart|check|match|compare|links|export|ask|fresh|reminders|find|narrow|suspects|recent|news\/seen|notices\/seen|weekly|weekly\/seen|mentions\/seen|past|across|across\/groups)$/.test(r))
 test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內容', async (who) => {
   await build()
   // 說明存在 PostgreSQL 的系統目錄，直接連線的人和表格名稱一樣讀得到，所以只在這裡測從 tabloom 看不看得到。
   await ok('PUT', url('tables', '薪資', 'notes'), { table: '密說明', fields: { 職稱: '密說明' } })
+  // 整組都看不到的，連組名也看不到。
+  await ok('PUT', url('groups'), { tables: ['薪資'], group: '薪密組' })
   await ok('PUT', url('tables', '訂單', 'notes'), { table: '每張訂單', fields: { 薪等: '密說明', 薪級: '密說明' } })
   await ok('PUT', url('tables', '活動', 'notes'), { fields: { 薪等: '密說明' } })
   at.rule = (await pool.query(`select indexname from pg_indexes where schemaname = $1 and indexname like 'tabloom_rule_%'`, [SCHEMA])).rows[0].indexname
@@ -690,7 +696,7 @@ test('fedit：看得到全部，能改資料，但不能改結構、權限', asy
   const edit = await sweep('fedit', null)
   expect.soft(edit.found).toEqual([])
   // 能改的只有資料、大家共用的畫面與自動化；自動化用他自己的權限做，通知其他系統（test、retry）只有管理者能設定。
-  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'automations', 'changes', 'check', 'comments', 'done', 'files', 'import', 'layout', 'look', 'marks', 'my-keys', 'paste', 'reports', 'rows', 'settle', 'token', 'views', ':id'].toSorted())
+  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'automations', 'changes', 'check', 'comments', 'done', 'files', 'groups', 'import', 'layout', 'look', 'marks', 'my-keys', 'paste', 'reports', 'rows', 'settle', 'token', 'views', ':id'].toSorted())
   expect(await guarded('fedit')).toMatchObject({ policies, acl, columns, rules, members, limits, fields })
 }, LONG)
 

@@ -10,9 +10,11 @@ const MAX_DECLINED = 500
 const MAX_RECENT = 12, MAX_SEEN = 50
 /** 常問的問題最多存幾個；更多就不好找了。 */
 const MAX_QUESTIONS = 20
+/** 左側最上面最多釘選幾張表。 */
+const MAX_TABLES = 20
 // 後面接表格編號的，搬移資料庫時由 deploy/move.sh 換成新的編號；新增一種時那裡也要加。
-const DECLINED = 'declined:', RECENT = 'recent:', VIEW = 'view:', QUESTION = 'question:'
-const DIAGRAM = 'diagram', WEEKLY = 'weekly'
+const DECLINED = 'declined:', RECENT = 'recent:', VIEW = 'view:', QUESTION = 'question:', TABLE = 'table:'
+const DIAGRAM = 'diagram', WEEKLY = 'weekly', FOLDED = 'folded'
 
 /** 每個人自己的習慣，換一台電腦也一樣。只存表格與資料的編號、欄位名稱，以及他自己存的問題，不存資料的內容。 */
 export class Prefs {
@@ -117,6 +119,34 @@ export class Prefs {
     const { rows: [saved] } = await this.#db.query<{ value: string }>('select value from tabloom.prefs where database_id = $1 and user_id = $2 and key = $3', [owner.database, owner.user, WEEKLY])
     return saved?.value ?? null
   }
+
+  /** 釘選在左側最上面的表格，先釘的在前面；看不到的不列出。 */
+  async tables(target: Db, cat: Catalog, owner: Owner): Promise<string[]> {
+    const { rows } = await this.#db.query<{ key: string }>('select key from tabloom.prefs where database_id = $1 and user_id = $2 and starts_with(key, $3) order by at', [owner.database, owner.user, TABLE])
+    if (!rows.length) return []
+    const names = new Map([...await this.#oids(target, cat)].map(([name, oid]) => [oid, name]))
+    return rows.flatMap((r) => names.get(r.key.slice(TABLE.length)) ?? [])
+  }
+
+  async pinTable(oid: number, owner: Owner, on: boolean) {
+    const key = `${TABLE}${oid}`
+    if (!on) {
+      await this.#db.query('delete from tabloom.prefs where database_id = $1 and user_id = $2 and key = $3', [owner.database, owner.user, key])
+      return
+    }
+    // 已經刪除的表也佔一個位置的話，會滿得莫名其妙，所以擠掉最早的，不擋下來。
+    await this.#db.query(`insert into tabloom.prefs (database_id, user_id, key, value) values ($1, $2, $3, 'true') on conflict (database_id, user_id, key) do nothing`, [owner.database, owner.user, key])
+    await this.#trim(owner, TABLE, MAX_TABLES)
+  }
+
+  /** 左側收起來的分組；只列出現在看得到的，不然收回權限後還看得到名稱。 */
+  async folded(owner: Owner, groups: string[]): Promise<string[]> {
+    if (!groups.length) return []
+    const { rows: [saved] } = await this.#db.query<{ value: string[] }>('select value from tabloom.prefs where database_id = $1 and user_id = $2 and key = $3', [owner.database, owner.user, FOLDED])
+    return saved?.value.filter((g) => groups.includes(g)) ?? []
+  }
+
+  async fold(owner: Owner, groups: string[]) { await this.#save(owner, FOLDED, groups) }
 
   /** 用編號記，改名後位置還在。 */
   async #oids(target: Db, cat: Catalog) {
