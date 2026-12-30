@@ -1213,14 +1213,18 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 path.edge { fill: none; stroke: var(--muted); stroke-width: 1.5; }
 path.edge[data-on=true] { stroke: var(--accent); stroke-width: 2.5; }
 .diagram marker path { fill: var(--muted); } .diagram marker[data-on=true] path { fill: var(--accent); }
-.edge-label { position: absolute; display: grid; width: max-content; padding: 1px 6px; border-radius: 6px; background: var(--panel); color: var(--muted); font-size: 14px; line-height: 1.4; text-align: center; transform: translate(-50%, -50%); }
-.edge-label[data-on=true] { color: var(--accent); }
-.diagram [data-dim=true] { opacity: .22; }
+/* 線很細，旁邊一點也按得到。 */
+.edge-hit { fill: none; stroke: transparent; stroke-width: 22; pointer-events: stroke; cursor: pointer; }
+.edge-label { position: absolute; display: grid; width: max-content; min-height: 0; padding: 1px 6px; border: 0; border-radius: 6px; background: var(--panel); color: var(--muted); font-size: 14px; line-height: 1.4; text-align: center; transform: translate(-50%, -50%); }
+.edge-label:is([data-on=true], :hover) { color: var(--accent); } .edge-label[aria-pressed=true] { background: var(--accent-soft); font-weight: 600; }
+.told:empty { display: none; } .told > p { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--accent-soft); scroll-margin: 12px; }
+.diagram [data-dim=true] { opacity: .22; } .diagram .edge-label[data-dim=true] { opacity: 1; color: color-mix(in srgb, var(--muted) 30%, var(--panel)); }
 .table-box { position: absolute; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .table-box[data-on=true] { border-color: var(--accent); }
 .table-box { background: var(--accent-soft); display: grid; grid-template-columns: 1fr auto; align-content: start; }
 .table-box > button { touch-action: none; user-select: none; border: 0; border-radius: 0; background: none; color: var(--accent); font-weight: 600; text-align: left; }
 .table-box > button.icon { padding: 0 12px; } .table-box > ul { grid-column: 1 / -1; min-width: 0; background: var(--bg); } .table-box[data-open=true] { z-index: 1; } .table-box[data-open=true] > button { border-bottom: 1px solid var(--line); }
+.table-box > button:first-child { padding: 0 0 0 12px; font-size: 14px; line-height: 1.25; } .table-box > button > span { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .table-box > button:focus-visible { outline-offset: -2px; }
 .table-box li { display: flex; align-items: center; gap: 6px; padding: 0 12px; }
 .table-box .kind { flex: none; }
@@ -1233,7 +1237,7 @@ path.edge[data-on=true] { stroke: var(--accent); stroke-width: 2.5; }
 .relation-map > div { display: grid; gap: 12px; min-width: 0; } .relation-map > aside { display: grid; align-content: start; gap: 10px; }
 .relation-map { display: grid; gap: 20px; } .relation-map h2 { font-size: 15px; }
 @media (min-width: 900px) { .relation-map[data-aside] { grid-template-columns: minmax(0, 1fr) 200px; } .relation-map aside .alone { display: grid; } .relation-map aside .alone button { width: 100%; overflow: hidden; text-align: left; text-overflow: ellipsis; } }
-@media (max-width: 760px) { .diagram { max-height: 50vh; } }
+@media (max-width: 760px) { .diagram { max-height: 46vh; } }
 .picked-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
 .linked-row { display: flex; align-items: baseline; gap: 8px; padding: 8px 0 6px; overflow-x: auto; font-size: 13px; white-space: nowrap; scrollbar-width: none; }
 .linked-row > * { flex: none; } .linked-row a { color: var(--accent); text-decoration: none; } .linked-row a:hover { text-decoration: underline; text-underline-offset: 3px; }
