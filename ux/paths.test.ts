@@ -6809,7 +6809,7 @@ test('印報告前先看到有幾頁，和真正印出來的一樣；可以縮�
     expect(pages).toBeGreaterThan(1)
     expect(await page.frameLocator('.paper-view iframe').locator('.paper').count()).toBe(pages)
     // 半頁寬的圖也寫得出每一個月，最後一個月通常最要緊。
-    for (const m of ['2026/07', '8月', '12月']) expect(await page.frameLocator('.paper-view iframe').locator('.chart text', { hasText: new RegExp(`^${m}`) }).count()).toBeGreaterThan(0)
+    for (const m of ['7月', '2026', '8月', '12月']) expect(await page.frameLocator('.paper-view iframe').locator('.chart text', { hasText: new RegExp(`^${m}`) }).count()).toBeGreaterThan(0)
     expect(await real()).toBe(pages)
     await open.click()
     await page.getByLabel('只印成一頁').check()

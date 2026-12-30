@@ -1717,7 +1717,7 @@ a.card-title { color: inherit; text-decoration: none; }
 .dialog.nudge { animation: nudge .25s; }
 @keyframes nudge { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
 .danger > small { margin-left: 5px; font-size: 11.5px; font-weight: 400; opacity: .8; }
-@media (max-width: 699px) { .status:not(:has(.selected-rows)) { padding: 4px 12px; gap: 6px; white-space: nowrap; } .status .pager > button { min-width: 38px; padding-inline: 0; font-size: 18px; } }
+@media (max-width: 699px) { .status:not(:has(.selected-rows)) { padding: 4px 12px; gap: 6px; white-space: nowrap; } .status:not(:has(.selected-rows)) { flex-wrap: wrap; } .cards > .pager { justify-content: center; padding: 16px 0; } }
 /* 顯示方式與公司風格 */
 .brand img { flex: none; max-width: 120px; height: 24px; object-fit: contain; }
 .look-choices { margin: 0; padding: 0; border: 0; display: grid; gap: 6px; }
@@ -2210,4 +2210,13 @@ th:has(+ .add) > .resizer { right: 0; }
   .home .side-menu > .find-button { width: auto; margin-top: 6px; padding-inline: 0; color: var(--accent); background: none; }
   /* 畫面名稱太長時收短，不疊到「更多」。 */
   .title > .tabs > .more-tabs, .title > .tabs .views { max-width: 100%; } .title > .tabs .more-tabs > button > .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+/* 報告的工具：左邊是改內容，右邊一律是純文字；期間沒有改過的也是。 */
+.overview > .chart-tools select:has(option[value=""]:checked) { background-color: transparent; border-color: transparent; }
+/* 首頁：一整張清單的入口和上面一件一件的事排成一樣的一列。 */
+.home .home-lists { display: grid; gap: 0; margin-top: 0; } .home .home-lists button { display: flex; align-items: center; min-height: 56px; padding: 0; border-bottom: 1px solid var(--line); border-radius: 0; font-weight: 600; } .home .home-lists button::after { content: '›'; margin-left: 10px; } .home .home-lists b { margin-left: auto; }
+@media (max-width: 699px) {
+  .tile-number > button { padding-right: 14px; } .tile-number .hint { padding-right: 18px; font-size: 13px; }
+  /* 表單上面兩個給管理者的，不要比要填的還大。 */
+  main:has(.form-page) .table-head > .toolbar { justify-content: flex-end; gap: 4px 20px; } main:has(.form-page) .table-head > .toolbar .tool { min-height: 34px; padding: 0; background: none; color: var(--accent); }
 }

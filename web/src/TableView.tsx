@@ -1240,6 +1240,15 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       </div>}
     </ViewTabs>
   )
+  /** 換頁。手機放在最後一張卡片後面，看完才會用到；放在上面會把「新增一筆」擠出畫面。 */
+  const turn = (to: number) => { setOffset(to); document.querySelectorAll('.content, .cards').forEach((e) => { e.scrollTop = 0 }) }
+  const pager = items > PAGE && (
+    <span className="pager">
+      <button disabled={offset === 0} aria-label="上一頁" onClick={() => turn(offset - PAGE)}>上一頁</button>
+      {Math.floor(offset / PAGE) + 1} / {Math.ceil(items / PAGE)}
+      <button disabled={offset + PAGE >= items} aria-label="下一頁" onClick={() => turn(offset + PAGE)}>下一頁</button>
+    </span>
+  )
   // 手機上放在資料後面，才不會一打開先看到好幾排按鈕。
   const offers = !question && !sampling && !(counts && counts.key === `${queryKey} ${version}`) && (!view || (lasting && view.kind === 'grid')) && !gainsHidden && !(table.check?.mine && isStale(table)) && !fixing && (lasting || (!dirty && !tool)) && total > 0 && gains.length > 0 && (
         <section className="gains" aria-label="這張表還能幫你">
@@ -1420,7 +1429,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         {!layout && !isForm && page && (
           <AddOption value={table.can.alter ? addOption : null}>
             {cards ? (
-              <Cards foot={offers} filtered={config.filters.length > 0 || !!search.trim()} sortedByGroup={config.sorts.some((s) => s.field === groupBy[0]?.name)} table={table} fields={fields} page={page} terms={searchTerms(search)} arrangement={arrangement}
+              <Cards foot={<>{pager}{offers}</>} filtered={config.filters.length > 0 || !!search.trim()} sortedByGroup={config.sorts.some((s) => s.field === groupBy[0]?.name)} table={table} fields={fields} page={page} terms={searchTerms(search)} arrangement={arrangement}
                 groupBy={groupBy} onToggleGroup={toggleGroup} due={due}
                 checked={checked} onCheckAll={!group && total > page.rows.length && total <= MAX_CHANGES ? () => { chooseAll().catch(fail) } : null} total={total}
                 onCheck={(picking || checked.size > 0) && table.primaryKey && (table.can.update || table.can.delete) ? (ids) => { setFar(known()); setChecked(ids) } : null}
@@ -1551,13 +1560,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         )}
         {cards && !layout && table.primaryKey && (table.can.update || table.can.delete) && total > 1 && <button className="link" onClick={() => setPicking(!picking)}>{picking ? '不選了' : '選取'}</button>}
         {!layout && phone && <button className="link" onClick={() => showCards(!cards)}>{cards ? '改看表格' : '改看卡片'}</button>}
-        {items > PAGE && (
-          <span className="pager">
-            <button disabled={offset === 0} aria-label="上一頁" onClick={() => setOffset(offset - PAGE)}>{phone ? '‹' : '上一頁'}</button>
-            {Math.floor(offset / PAGE) + 1} / {Math.ceil(items / PAGE)}
-            <button disabled={offset + PAGE >= items} aria-label="下一頁" onClick={() => setOffset(offset + PAGE)}>{phone ? '›' : '下一頁'}</button>
-          </span>
-        )}
+        {!(phone && cards) && pager}
       </footer>}
       {notice && (
         <p className="toast" role="status"><Said text={notice.text} />{typeof notice.undo === 'function'

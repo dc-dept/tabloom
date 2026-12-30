@@ -630,7 +630,7 @@ function Upright(props: PlotProps & { line: boolean }) {
   const svg = useRef<SVGSVGElement>(null)
   const scale = useRef<{ ticks: number[]; max: number; min: number }>({ ticks: [0, 1], max: 0, min: 0 })
   // 很寬的時候也高一點，才不會變成扁扁的一條。
-  const height = width < 500 ? 250 : /* 寬螢幕的報告裡，圖和旁邊的清單一樣高。 */ innerWidth >= 1900 && width < 1400 ? 350 : Math.round(Math.max(300, Math.min(440, width * 0.24))), top = 22, bottom = 30
+  const height = width < 500 ? 250 : /* 寬螢幕的報告裡，圖和旁邊的清單一樣高。 */ innerWidth >= 1900 && width < 1400 ? 350 : Math.round(Math.max(300, Math.min(440, width * 0.24))), top = 22, bottom = width < 500 && props.slots.every((s) => /^\d{4}\/\d\d$/.test(s.name)) ? 44 : 30
   // 改資料時上面多留一點，才拖得比現在高；拖曳中刻度不變。
   const all = props.slots.flatMap((s) => [...(line || side ? s.values : [s.total])].filter((v) => v !== null)), peak = Math.max(0, ...all) * (pull ? 1.35 : 1)
   const rough = Math.max(niceStep((peak - Math.min(0, ...all) || 1) / 4), props.slots.every((s) => s.values.every((v) => v === null || Number.isInteger(v))) ? 1 : 0)
@@ -659,10 +659,9 @@ function Upright(props: PlotProps & { line: boolean }) {
   const widest = Math.max(...slots.map((s) => widthOf(s.name)))
   // 窄的時候（例如印在紙上）月份只在第一格和一月寫年份，才放得下每個月。
   const monthly = widest + 10 > band && slots.every((s) => /^\d{4}\/\d\d$/.test(s.name))
-  // 手機上每格只夠寫「8月」；第一格寫出年份，往左挪一點就放得下。
+  // 手機上每格只夠寫「8月」；年份寫在下面一行，只寫第一格和一月。
   const tiny = monthly && band < 46 && band >= 30
-  const brief = (s: Slot, n: number) => (tiny && n > 0 ? `${Number(s.name.slice(5))}月` : !monthly ? s.name : n === 0 || s.name.endsWith('/01') ? s.name : `${Number(s.name.slice(5))}月`)
-  const first = tiny && slots[1] ? Math.min(x(0), x(1) - (widthOf(brief(slots[1], 1)) + widthOf(slots[0]!.name)) / 2 - 6) : x(0)
+  const brief = (s: Slot, n: number) => (tiny ? `${Number(s.name.slice(5))}月` : !monthly ? s.name : n === 0 || s.name.endsWith('/01') ? s.name : `${Number(s.name.slice(5))}月`)
   const every = monthly && (band >= 46 || tiny) ? 1 : Math.max(1, Math.ceil(Math.min(widest + 10, 110) / band))
   // 每一根上面的數字放得下才寫。
   // 放不下時至少寫出最高的那一根，那通常就是要找的答案。
@@ -692,7 +691,8 @@ function Upright(props: PlotProps & { line: boolean }) {
                   {(capped || (!line && !side && s === top1 && (s.total ?? 0) > 0)) && (s.counts > 0 || s.total === 0) && pulling.pulled?.slot !== s.key && <text className="tick" x={Math.min(Math.max(x(n), left + widthOf(cap(s)) / 2), inner - widthOf(cap(s)) / 2)} y={(s.total ?? 0) < 0 ? y(down) + 12 : y(up) - 10} textAnchor="middle" dominantBaseline="central">{cap(s)}</text>}
                   {side && !line && !pull && (s.pale || !!s.missing) && band > 40 && <text className="tick" x={x(n)} y={y(up) - 10} textAnchor="middle">{s.pale ? '沒填齊' : `${s.missing} 筆沒填`}</text>}
                   {pulling.pulled?.slot === s.key && <text className="pulled" x={x(n)} y={y(pulling.pulled.value) - 10} textAnchor="middle">{text(pulling.pulled.value)}</text>}
-                  {n % every === 0 && <text className="tick" x={Math.max(n ? x(n) : first, widthOf(cut(monthly && every === 1 ? brief(s, n) : s.name, band * every - 4)) / 2)} y={height - 12} textAnchor="middle">{monthly && every === 1 ? brief(s, n) : cut(s.name, band * every - 4)}<title>{s.name}</title></text>}
+                  {n % every === 0 && <text className="tick" x={Math.max(x(n), widthOf(cut(monthly && every === 1 ? brief(s, n) : s.name, band * every - 4)) / 2)} y={height - (tiny ? 28 : 12)} textAnchor="middle">{monthly && every === 1 ? brief(s, n) : cut(s.name, band * every - 4)}<title>{s.name}</title></text>}
+                  {tiny && (n === 0 || s.name.endsWith('/01')) && <text className="tick year" x={x(n)} y={height - 10} textAnchor="middle">{s.name.slice(0, 4)}</text>}
                 </g>
               )
             })}
