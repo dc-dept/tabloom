@@ -296,6 +296,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/members': () => [[[], { email: 'stranger@example.com', access: 'edit' }], [[], { email: 'lview@example.com', access: 'create' }]],
   'PATCH /api/databases/:db/members/:user': () => each(people(), (p) => [[[p], { access: 'create' }]]),
   'PUT /api/databases/:db/owner': () => each(people(), (p) => [[[], { user: p }]]),
+  'POST /api/databases/:db/owner/take': () => [[[]]],
   'DELETE /api/databases/:db/members/:user': () => each(people(), (p) => [[[p]]]),
   'POST /api/databases/:db/members/:user/follow': () => each(people(), (p) => [[[p]]]),
   'POST /api/databases/:db/groups': () => each(Object.values(groups), (group) => [[[], { group, access: 'edit' }]]),
