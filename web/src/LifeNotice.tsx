@@ -34,14 +34,14 @@ export function OwnerQuestion({ version, here, onOpen }: { /** 正在看的這�
   const [hidden, setHidden] = useState(false)
   const load = () => account.questions().then(setAsked, () => {})
   useEffect(() => { void load() }, [version])
-  const [q, ...more] = asked.filter((a) => a.id !== here)
+  const [q, ...more] = asked.filter((a) => a.id !== here || a.question === 'take')
   const keep = useAction(async () => { await account.keepDatabase(q!.id); await load() }, () => {})
   if (hidden || !q) return null
   return (
     <p className="banner" role="status">
-      <span>{questionText(q)}{more.length > 0 && `還有 ${more.length} 個資料庫也要你決定。`}{keep.error && <span className="error"> {keep.error}</span>}</span>
+      <span>{q.question === 'take' ? `「${q.name}」的負責人（${q.manager}）帳號已經停用。你是代理人，可以接手。` : questionText({ ...q, question: q.question })}{more.length > 0 && `還有 ${more.length} 個資料庫也要你決定。`}{keep.error && <span className="error"> {keep.error}</span>}</span>
       {(q.question === 'idle' || q.question === 'expired') && <button disabled={keep.busy} onClick={() => keep.run()}>還要留著</button>}
-      <button className="link" onClick={() => onOpen(q.id)}>{q.question === 'idle' || q.question === 'expired' ? '不用了…' : '打開來看'}</button>
+      <button className="link" onClick={() => onOpen(q.id)}>{q.question === 'idle' || q.question === 'expired' ? '不用了…' : q.question === 'take' ? '看要怎麼接手' : '打開來看'}</button>
       <button className="link" onClick={() => setHidden(true)}>之後再說</button>
     </p>
   )
