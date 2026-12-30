@@ -203,6 +203,11 @@ async function build() {
   // 看得到全部的人開的金鑰，以及等他確認的修改。
   const mine = (await ok('POST', url('my-keys'), { name: '密助理', tables: ['訂單', '薪資'], write: true, create: false, days: 30 }, cookie.fedit)).token
   // 表格自己的設定存在同一個地方，不能當成檢視來改。
+  // 管理者刪除的表格：7 天內還在資料庫裡，但誰都不該看到。
+  await table('密刪掉', [{ name: '薪水', kind: 'number' }])
+  await add('密刪掉', { 名稱: '密刪', 薪水: '7777' })
+  for (const who of Object.keys(LIMITED)) await ok('PUT', url('members', at[`share ${who}`] ?? ids[who]!, 'limits', '密刪掉'), { hidden: true, match: 'all', filters: [] })
+  at.gone = (await ok('DELETE', url('tables', '密刪掉'))).id
   at.base = (await pool.query(`select id::text from tabloom.views where database_id = $1 and table_name = '訂單' and kind = 'base'`, [db])).rows[0].id
   at.myKey = (await ok('GET', url('my-keys'), undefined, cookie.fedit)).keys[0].id
   const proposed = await app.inject({ method: 'POST', url: encodeURI('/api/v1/tables/薪資/rows'), headers: { host: 'localhost:3000', authorization: `Bearer ${mine}` }, payload: { rows: Array.from({ length: 21 }, () => ({ values: [{ field: '名稱', value: '密新' }] })) } })
@@ -483,6 +488,8 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/notices/seen': () => [[[], { ids: ['1', '2', '3'] }]],
   // 會讓後面的試不下去，放在最後。
   'DELETE /api/databases/:db/tables/:table': () => each(TABLES, (t) => [[[t]]]),
+  'POST /api/databases/:db/gone/:id/restore': () => [[[at.gone!]]],
+  'DELETE /api/databases/:db/gone/:id': () => [[[at.gone!]]],
 }
 /** 對成員來說是離開；可以改的人本來就能刪除共用的檢視。 */
 const SEPARATE = ['GET /api/databases/:db/requests/mine', 'POST /api/databases/:db/requests', 'DELETE /api/databases/:db/requests/mine', 'DELETE /api/databases/:db', 'DELETE /api/databases/:db/views/:id']

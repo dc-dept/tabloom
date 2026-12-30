@@ -19,7 +19,7 @@ export function GoneDialog({ gone, reload, onBack, onClose }: { gone: GoneTable[
 function Item({ table: { id, name, at, by }, reload, onBack }: { table: GoneTable; reload: () => Promise<unknown>; onBack: (table: string) => void }) {
   const api = useApi()
   const { error, busy, run } = useAction(async () => { const back = await api.restoreTable(id); await reload(); onBack(back.name) }, () => {})
-  const left = Math.max(1, Math.ceil((Date.parse(at) + 7 * 86_400_000 - Date.now()) / 86_400_000))
+  const left = Math.min(7, Math.max(1, Math.ceil((Date.parse(at) + 7 * 86_400_000 - Date.now()) / 86_400_000)))
   return (
     <li>
       <span className="ellipsis" title={name}>{name}{error && <span className="error" role="alert"> {error}</span>}</span>

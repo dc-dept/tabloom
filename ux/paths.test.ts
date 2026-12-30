@@ -7806,6 +7806,17 @@ test('左邊的「⋯」就能改名、刪除表格；再按一次畫面標籤�
     await menu.getByText('刪除表格', { exact: true }).click()
     await box.getByRole('button', { name: '刪除表格' }).click()
     await side.getByText('用完就丟', { exact: true }).waitFor({ state: 'detached' })
+    // 刪錯了，從左邊救回來；打開的就是救回來的那張。
+    const gone = side.getByRole('button', { name: /^最近刪除的表格/ })
+    await gone.click(); if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gone.png` })
+    await box.getByRole('button', { name: '救回「用完就丟」' }).click()
+    await page.getByRole('heading', { name: '用完就丟' }).waitFor()
+    await gone.waitFor({ state: 'detached' })
+    await side.getByRole('button', { name: '「用完就丟」的選項' }).click()
+    await menu.getByText('刪除表格', { exact: true }).click()
+    await box.getByRole('button', { name: '刪除表格' }).click()
+    await gone.waitFor()
+    await side.getByText('往來客戶', { exact: true }).click()
     await page.getByRole('heading', { name: '往來客戶' }).waitFor()
 
     await view(page, '重要客戶')

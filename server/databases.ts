@@ -633,11 +633,14 @@ export class Databases {
          from tabloom.members m join tabloom.users u on u.id = m.user_id join tabloom.databases d on d.id = m.database_id
         where d.id = $1 and m.share_id is null order by owner desc, u.email`, [id])
     const { pool, schema } = await this.#admin(id, userId)
+    // 刪除、還沒過 7 天的表格不列出來；救回來時限制還在。
+    const { rows: aside } = await this.#db.query<{ name: string }>(`select table_name as name from tabloom.views where database_id = $1 and kind = 'base' and config ? 'deleted'`, [id])
+    const present = (saved: Omit<MemberLimit, 'active'>[]) => saved.filter((l) => !aside.some((a) => a.name === l.table))
     try {
       const members: Member[] = []
-      for (const { username, saved, ...m } of rows) members.push({ ...m, limits: saved.length ? await this.#limits(pool, schema, username!, saved) : [] })
+      for (const { username, saved, ...m } of rows) members.push({ ...m, limits: saved.length ? await this.#limits(pool, schema, username!, present(saved)) : [] })
       const groups: GroupShare[] = []
-      for (const { username, saved, ...g } of await this.#shares(id)) groups.push({ ...g, limits: await this.#limits(pool, schema, username, saved) })
+      for (const { username, saved, ...g } of await this.#shares(id)) groups.push({ ...g, limits: await this.#limits(pool, schema, username, present(saved)) })
       const { rows: admins } = await this.#db.query<{ email: string }>('select email from tabloom.users where admin and active order by email')
       return { members, groups, ...await myRole(pool), admins: admins.map((a) => a.email) }
     } catch (e) {

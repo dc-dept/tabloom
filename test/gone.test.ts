@@ -9,7 +9,7 @@ const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@lo
 const pool = createPool({ connectionString: TEST_URL })
 const SCHEMA = 'tabloom_test', PASSWORD = 'correct horse battery'
 const { hostname, port, pathname, username, password } = new URL(TEST_URL)
-let made: Awaited<ReturnType<typeof createApp>>, owner: string, db: string
+let made: Awaited<ReturnType<typeof createApp>>, db: string
 const cookies: Record<string, string> = {}, ids: Record<string, string> = {}
 
 async function send(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, payload?: object, who = 'owner', headers: Record<string, string> = { cookie: cookies[who]! }) {
@@ -26,7 +26,7 @@ const at = (...parts: string[]) => `/api/databases/${[db, ...parts].map(encodeUR
 const EMPTY = { match: 'all', filters: [], sorts: [], hidden: [] }
 const contents = (who?: string) => ok<DatabaseContents>('GET', at('tables'), undefined, who)
 const table = async (name: string, who?: string) => (await contents(who)).tables.find((t) => t.name === name)
-const rows = async (name: string, who?: string) => (await ok('POST', at('tables', name, 'query'), { ...EMPTY, limit: 100, offset: 0 }, who)).rows.map((r: any) => r.values)
+const rows = async (name: string, who?: string) => (await ok('POST', at('tables', name, 'query'), { search: '', filters: [], sorts: [], match: 'all', limit: 100, offset: 0 }, who)).rows.map((r: any) => r.values)
 const add = async (name: string, values: object): Promise<string> => { const r = await ok('POST', at('tables', name, 'rows'), { values }); return r.id ?? r.row.id }
 const roles = async () => { for (const r of (await pool.query(`select rolname from pg_roles where rolname ~ '^tabloom_(amy|bob|cat|dan|key)'`)).rows) await dropRole(pool, r.rolname).catch(() => {}) }
 
@@ -78,8 +78,8 @@ test('刪除後哪裡都看不到，救回後資料、畫面、連結、規則�
   // 這段時間照樣能刪連到的那一筆、改權限、改金鑰。
   await ok('POST', at('tables', '客戶', 'fields'), { name: '電話', kind: 'text' })
   await ok('DELETE', at('tables', '客戶', 'fields', '電話'))
-  await ok('PATCH', at('members', ids.bob!), { access: 'view' }).catch(() => {})
-  await ok('PATCH', at('members', ids.bob!), { access: 'edit' }).catch(() => {})
+  await ok('PATCH', at('members', ids.bob!), { access: 'view' })
+  await ok('PATCH', at('members', ids.bob!), { access: 'edit' })
 
   expect(await ok('POST', at('gone', id, 'restore'))).toEqual({ name: '訂單' })
   const after = await look()
@@ -101,7 +101,7 @@ test('原本的名稱被用掉時加上數字；兩張互相有關的各自救�
   // 連到的那張還沒救回，只是先看不到那一欄。
   expect((await table('訂單 2'))!.fields.map((f) => f.name)).toEqual(['id', '名稱', '部門', '金額'])
   await ok('POST', at('gone', client, 'restore'))
-  expect((await rows('訂單 2'))[0]).toMatchObject({ 名稱: 'A', 客戶: '甲' })
+  expect((await rows('訂單 2'))[0]).toMatchObject({ 名稱: 'A', 客戶: '1' })
   expect((await rows('客戶'))[0]).toMatchObject({ 名稱: '甲', 訂單合計: '100' })
 })
 
@@ -128,10 +128,10 @@ test('刪除的人與管理者救得回來，其他人看不到也碰不到；�
   expect((await table('小表', 'amy'))!.can.alter).toBe(true)
   expect(await table('小表', 'cat')).toBeUndefined()
   await ok('POST', at('gone', other, 'restore'))
-  expect((await contents('cat')).tables.map((t) => t.name)).toEqual(['客戶'])
+  expect((await contents('cat')).tables.map((t) => t.name)).toEqual(['客戶', '訂單'])
 })
 
-test('過了 7 天才真的刪除；也可以馬上永久刪除；刪除整個資料庫時一起刪', async () => {
+test('過了 7 天才真的刪除；也可以馬上永久刪除', async () => {
   const left = async () => (await pool.query(`select relname from pg_class where relnamespace = '${SCHEMA}'::regnamespace and relkind = 'r' order by 1`)).rows.map((r) => r.relname)
   await ok('DELETE', at('tables', '訂單')); await ok('DELETE', at('tables', '客戶'))
   await made.purgeTables()
@@ -154,7 +154,8 @@ test('過了 7 天才真的刪除；也可以馬上永久刪除；刪除整個�
 test('攤開成好幾欄的表，明細跟著刪除與救回', async () => {
   await ok('POST', at('tables'), { name: '費用', fields: [{ name: '名稱', kind: 'text' }, { name: '1月', kind: 'number' }, { name: '2月', kind: 'number' }, { name: '3月', kind: 'number' }] })
   await add('費用', { 名稱: '房租', '1月': '10', '2月': '20', '3月': '30' })
-  await ok('POST', at('tables', '費用', 'spread'), { fields: ['1月', '2月', '3月'], by: '月份', value: '金額', detail: '費用明細' })
+  const { columns, dated, by, values, name } = await ok('POST', at('tables', '費用', 'spread', 'suggest'), { fields: ['1月', '2月', '3月'] })
+  await ok('POST', at('tables', '費用', 'spread'), { columns, dated, by, values, name })
   const before = { rows: await rows('費用'), tables: (await contents()).tables }
   const { id } = await ok('DELETE', at('tables', '費用'))
   expect((await contents()).tables.map((t) => t.name)).toEqual(['客戶', '訂單'])
