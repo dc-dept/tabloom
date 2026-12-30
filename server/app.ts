@@ -691,6 +691,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return done
     })
 
+  app.post<Params>('/api/databases/:db/owner/take', async (req) => registrar.takeOver(req.params.db, req.me!))
+
   app.get<Params>('/api/databases/:db/accounts', async (req) => databases.accounts(req.params.db, req.me!.id))
 
   app.post<Params & { Body: { name: string; access: AppAccount['access'] } }>('/api/databases/:db/accounts',
