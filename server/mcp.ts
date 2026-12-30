@@ -22,6 +22,11 @@ export const NOT_ALLOWED = '這把金鑰不能做這件事。要開放的話，�
 /** 共用的金鑰開放的是現在的內容，以前的內容可能是後來才改掉的。 */
 export const NO_HISTORY = '共用的金鑰只能查現在的內容，查不到以前改過什麼。要查的話，請用本人在 tabloom「讓我的 AI 幫忙」開的金鑰，或在那張表的「最近改了什麼」看。'
 
+/** 共用的金鑰不屬於誰，維護的人不知道要回覆誰。 */
+export const NOBODY = '共用的金鑰不是某個人，不能替人送出。請對話的人在 tabloom 打開那一筆，按「這筆有錯」。'
+/** 從平台來的 AI，不管以前勾選過什麼都只能查。 */
+export const READ_ONLY = '這裡只能查詢，不能直接新增、修改或建表。某一筆有錯或缺資料時，用 tell_keeper 告訴維護的人；自己維護的表，請本人在 tabloom 改。'
+
 type Reply = { status: number; body?: object }
 /** 檢查參數，不符合時回傳原因。 */
 type Check = (schema: object, input: unknown) => string | null
@@ -83,7 +88,7 @@ export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, caller: C
         const detail = failure?.(status, message)
         return done({ content: [{ type: 'text', text: detail ? JSON.stringify(detail) : message }], ...(detail && { structuredContent: detail }), isError: true })
       }
-      if (tool.needs && !caller.can[tool.needs]) return refuse(tool.needs === 'history' ? NO_HISTORY : NOT_ALLOWED, 403)
+      if (tool.needs && !caller.can[tool.needs]) return refuse(tool.needs === 'history' ? NO_HISTORY : tool.needs === 'tell' ? NOBODY : caller.readOnly ? READ_ONLY : NOT_ALLOWED, 403)
       const wrong = check(tool.accepts ?? tool.inputSchema, args)
       if (wrong) return refuse(`參數不正確：${wrong}`)
       try {

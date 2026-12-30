@@ -25,6 +25,8 @@ test('甘特圖標出拖著改、點開改與只能看的欄位；建議的欄�
   try {
     await go(page, '工程', '時程')
     const marks = page.getByRole('group', { name: '哪些能改' }), set = (how: string) => marks.locator(`[data-how=${how}] .need`).allTextContents()
+    // 平常收著，也說得出還能加幾欄；展開以後記得。
+    await marks.getByRole('button', { name: '哪些能改，還能加 3 欄' }).click()
     await marks.locator('[data-how=drag]').waitFor()
     await shot(page, 'timeline-before')
     expect((await set('drag')).join()).toContain('開始日')
@@ -43,6 +45,8 @@ test('甘特圖標出拖著改、點開改與只能看的欄位；建議的欄�
     const { rows } = await world.pool.query(`select column_name as n from information_schema.columns where table_name = '工程'`)
     expect(rows.map((r) => r.n)).toEqual(expect.arrayContaining(['結束日', '負責人', '狀態']))
     await shot(page, 'timeline-after')
+    await page.reload()
+    await marks.locator('.need').first().waitFor()
     // 收起來以後，重新打開還是收著。
     await page.getByRole('button', { name: '哪些能改' }).click()
     await expect.poll(() => marks.locator('.need').count()).toBe(0)
@@ -67,6 +71,7 @@ test('圖表：算出來的欄位標成只能看，改資料時能拖的才有�
   const marks = page.getByRole('group', { name: '哪些能改' }), set = async (how: string) => (await marks.locator(`[data-how=${how}] .need`).allTextContents()).join()
   try {
     await go(page, '採購', '每月數量')
+    await marks.getByRole('button', { name: '哪些能改' }).click()
     await marks.getByText('按「改資料」就能改').waitFor()
     await shot(page, 'chart')
     await page.getByRole('button', { name: '改資料' }).click()
@@ -88,7 +93,7 @@ test('圖表：算出來的欄位標成只能看，改資料時能拖的才有�
   } finally { await page.context().close(); await world.close() }
 })
 
-test('手機上先收著，按「哪些能改」才列出來', { timeout: 60_000 }, async () => {
+test('手機上按「哪些能改」才列出來', { timeout: 60_000 }, async () => {
   const world = await newWorld()
   await world.call('POST', '/import', { ...zone, name: '工程', fields: ['工作', '開始日', '結束日', '負責人', '狀態'], kinds: ['text', 'date', 'date', 'select', 'select'], rows: [['打樣', '2027-01-04', '2027-01-08', '林小姐', '進行中'], ['開模', '2027-01-06', '2027-01-15', '陳先生', '待處理']] })
   await world.call('POST', '/tables/工程/views', { kind: 'timeline', name: '時程', config: { ...emptyConfig(), by: '開始日', timeline: { end: '結束日', color: '狀態' } } })

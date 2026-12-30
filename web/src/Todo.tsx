@@ -6,7 +6,7 @@ import { CHANGED, useApi } from './api.ts'
 import { isStale } from './CheckDialog.tsx'
 import { ConfirmDialog } from './dialogs.tsx'
 import { RemoveDialog } from './RemoveDialog.tsx'
-import { daysLeft, daysText, display, personName, rowTitle } from './format.ts'
+import { namedLink, daysLeft, daysText, display, personName, rowTitle } from './format.ts'
 import { findGone, goneText, type Gone } from './gone.ts'
 import { forgetChange, recordFor } from './history.ts'
 import { ApproveList, SentList, sentText, toApprove, useWaiting } from './Gate.tsx'
@@ -15,6 +15,8 @@ import { NextDialog } from './NextDialog.tsx'
 import { linkTo } from './place.ts'
 import type { Duty } from './Reminders.tsx'
 import { ReportLines, toFix, useReports } from './Reports.tsx'
+import { acceptedText, ReviewDialog, useReady } from './Made.tsx'
+import { MissingLines, useMissing } from './Missing.tsx'
 import { copyToClipboard, Hint } from './ui.tsx'
 import { textOf } from './RowHistory.tsx'
 import { Weekly } from './Weekly.tsx'
@@ -40,7 +42,8 @@ export function Todo({ more, quiet, db, owner, tables, waiting, advised, onRevie
   const [dues, setDues] = useState<Due[] | null>(null)
   const [asked, setAsked] = useState<AskedOf[]>([])
   const [fixes, setFixes] = useState<{ table: string; count: number }[]>([])
-  const said = toFix(useReports()), approving = toApprove(useWaiting().list).length
+  const filled = useReady(), [checking, setChecking] = useState<{ table: string; id: string } | null>(null)
+  const lacking = useMissing(), said = toFix(useReports()), approving = toApprove(useWaiting().list).length
   const [news, setNews] = useState<News | null>(null)
   const [found, setFound] = useState<{ table: string; suspects: Suspect[] }[]>([])
   const [looked, setLooked] = useState(0)
@@ -142,7 +145,7 @@ export function Todo({ more, quiet, db, owner, tables, waiting, advised, onRevie
   const tipped = open.flatMap((o) => tips.get(o.item.key) ?? []), told = (what: Suggestion['do']) => tipped.filter((t) => t.do === what).length
   const sound = tipped.filter((t) => t.do === 'fix' && !t.unseen && !t.stray).length
   const askAbout = tipped.filter((t) => t.do === 'ask' && !asking.has(t.key)).map((t) => t.key), line = (o: typeof open[number]) => describe(o, tips.get(o.item.key))
-  const work = (dues ?? []).reduce((n, d) => n + d.total, 0) + asked.reduce((n, a) => n + a.rows.length, 0) + fixes.reduce((n, f) => n + f.count, 0) + said.length + approving + toCheck.length + quiet.length + more.length + lost.length + waiting.length
+  const work = (dues ?? []).reduce((n, d) => n + d.total, 0) + asked.reduce((n, a) => n + a.rows.length, 0) + fixes.reduce((n, f) => n + f.count, 0) + said.length + lacking.length + filled.length + approving + toCheck.length + quiet.length + more.length + lost.length + waiting.length
   const ready = dues !== null && looked >= mine.length
   const edits = news?.tables.reduce((n, t) => n + new Set(t.edits.map((e) => e.row)).size, 0) ?? 0
 
@@ -169,6 +172,8 @@ export function Todo({ more, quiet, db, owner, tables, waiting, advised, onRevie
             {more.map((d) => <Line key={d.key} text={<>{d.text}</>} action="去看看" onClick={d.open} />)}
             {(dues ?? []).map((d) => <DueCard key={d.reminder.view} db={db} {...d} onOpen={onOpen} onApply={change} />)}
             <ReportLines db={db} tables={tables} reports={said} onOpen={(r) => { location.hash = new URL(linkTo(db, r.table, r.row)).hash }} onDone={(text, undo) => setLast({ text, undo: undo && (async () => { await undo(); setLast({ text: '已改回原本的內容', undo: null }) }) })} />
+            <MissingLines db={db} missing={lacking} onDone={(text, undo) => setLast({ text, undo: async () => { await undo(); setLast({ text: '已放回來', undo: null }) } })} />
+            {filled.map((f) => <Line key={f.id} text={<>AI 填好「{f.table}」的{f.fields.map((n) => `「${n}」`).join('')}，{f.ready.toLocaleString()} 筆等你確認</>} action="看結果" onClick={() => setChecking(f)} />)}
             {fixes.map((f) => <Line key={f.table} text={<>同事回報「{f.table}」有 {f.count} 筆要改</>} action="看他們說的" onClick={() => onOpen({ table: f.table })} />)}
             {asked.map((a) => <Line key={a.table} text={<>請確認你自己在「{a.table}」的資料</>} action="去確認" onClick={() => onOpen({ table: a.table })} />)}
             {lost.map((l) => <Line key={l.view} text={<>提醒「{l.name}」找不到資料：{goneText(l.gone)}</>} action="去改條件" onClick={() => onOpen(l)} />)}
@@ -202,6 +207,11 @@ export function Todo({ more, quiet, db, owner, tables, waiting, advised, onRevie
         )}
         {news && !edits && ready && <Hint>{day.format(new Date(news.since))} 以後，沒有別人改過。</Hint>}
       </div>
+      {checking && <ReviewDialog table={tables.find((t) => t.name === checking.table)!} id={checking.id} onClose={() => setChecking(null)} onAccepted={async (done) => {
+        recordFor(db, checking.table, done.undo)
+        const { undo } = done
+        setLast({ text: acceptedText(done), undo: undo && (async () => { await api.change(checking.table, { ...undo, back: true }); forgetChange(db, checking.table, undo); setLast({ text: '已改回原本的內容', undo: null }) }) })
+      }} />}
       {last && <div className="todo-done" role="status"><span>{last.text}。</span>{last.undo && <button onClick={() => void last.undo!().catch((e: Error) => setError(e.message))}>復原</button>}<button className="icon" aria-label="關閉訊息" onClick={() => setLast(null)}>✕</button></div>}
     </section>
   )
@@ -304,7 +314,7 @@ function Title({ db, table, row, field }: { db: string; table: Table; row: Row; 
 }
 
 const shown = (f: Field, v: string) => (f.kind === 'number' ? num(v) : f.kind === 'date' ? v.replaceAll('-', '/') : v)
-const text = (f: Field, r: Row) => (f.kind === 'person' && r.values[f.name] ? personName(f, display(f, r)) : f.kind === 'number' && !f.look && r.values[f.name] != null ? num(String(r.values[f.name])) : display(f, r))
+const text = (f: Field, r: Row) => namedLink(f, r.values[f.name])?.name ?? (f.kind === 'person' && r.values[f.name] ? personName(f, display(f, r)) : f.kind === 'number' && !f.look && r.values[f.name] != null ? num(String(r.values[f.name])) : display(f, r))
 
 /** 認得出是哪一筆的其他內容。 */
 function Context({ table, row, not = [] }: { table: Table; row: Row; not?: (string | undefined)[] }) {

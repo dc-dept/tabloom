@@ -1,5 +1,6 @@
-import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type Deleted, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind, NEVER } from '../shared/types.ts'
+import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type Deleted, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind, NEVER, type ColumnLimit, type WideConfig } from '../shared/types.ts'
 import { keepUnseenAcross, renameFieldIn, renameTableIn, seenAcross, type AcrossConfig } from '../shared/across.ts'
+import { PRACTICE_GROUP } from '../shared/practice.ts'
 import { mergeRules, renameAnswers, renameRules, withRules } from '../shared/formRules.ts'
 import type { Sign, SignInput } from '../shared/sign.ts'
 import type { Db } from './db.ts'
@@ -9,6 +10,7 @@ import { outdate } from './past.ts'
 import { USES, type TableUse } from './idle.ts'
 import type { MaskReader } from './masks.ts'
 import { followPlans, planKept } from './plans.ts'
+import type { Projection } from '../shared/project.ts'
 
 /** 從範本建立的表都這樣開頭，沒有另外分組時自動收在一起。 */
 const SAMPLE_PREFIX = '範本-', SAMPLE_GROUP = '範本'
@@ -78,7 +80,7 @@ const tileFields = (tables: Seen, t: Tile, keep: 'seen' | 'unseen') => {
 export function seenOnly(table: Shown, config: ViewConfig, tables: Seen): ViewConfig {
   const unseen = unseenIn(table), absent = absentIn(table), blind = blindTo(table, tables)
   const seen = (name: string) => !unseen(name), shown = (name: string) => !absent(name)
-  const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, timeline, tiles, anyone, across, ...rest } = config
+  const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, timeline, tiles, anyone, across, wide, ...rest } = config
   const [outer, inner] = [group, subgroup].filter((name) => name !== undefined && seen(name))
   return {
     ...withFilters(rest, rest.filters.filter((f) => !blind(f))),
@@ -89,6 +91,8 @@ export function seenOnly(table: Shown, config: ViewConfig, tables: Seen): ViewCo
     ...(form && { form: { ...withRules(form, renameRules(form, (name) => (seen(name) ? name : null))), fields: form.fields.filter(seen), required: form.required.filter(seen) } }),
     ...(anyone && { anyone: anyone.filter((a) => !blind({ field: a.name, ...(a.options && { value: '' }) })) }),
     ...(chart && { chart: { ...chart, total: chart.total && seen(chart.total.field) ? chart.total : undefined, split: chart.split !== undefined && seen(chart.split) ? chart.split : undefined, ...(chart.also && { also: chart.also.filter(seen) }) } }),
+    // 少了列或欄就排不出來，整個拿掉；格子裡的少一種還是排得出來。
+    ...(wide && [...wide.rows, wide.column].every(seen) && { wide: { ...wide, sheet: wide.sheet !== undefined && seen(wide.sheet) ? wide.sheet : undefined, cells: wide.cells.filter(seen) } }),
     ...(timeline && { timeline: Object.fromEntries(Object.entries(timeline).filter(([, f]) => seen(f))) }),
     ...(across && { across: seenAcross(tables, table.name, across) }),
     ...(tiles && { tiles: tiles.filter(seesTile(tables)).map(({ fields, ...t }) => {
@@ -96,6 +100,13 @@ export function seenOnly(table: Shown, config: ViewConfig, tables: Seen): ViewCo
       return { ...t, ...(left.length > 0 && { fields: left }) }
     }) }),
   }
+}
+
+/** 這個檢視有沒有因為他看不到某一欄而少了數字。整張表都看不到的不算，他本來就不會知道有那張表。 */
+export function lessThan(table: Table, config: ViewConfig, tables: readonly Table[]) {
+  const unseen = unseenIn(table)
+  return !!table.partial && [config.chart?.total?.field, ...(config.chart?.also ?? [])].some(unseen)
+    || (config.tiles ?? []).some((t) => { const of = tables.find((x) => x.name === t.table); return !!of?.partial && !seesTile([of])(t) })
 }
 
 /** 看不到的那幾格留在原本的位置；清單裡看不到的欄位也留著。 */
@@ -132,6 +143,12 @@ export function keepUnseenLayout(table: Shown, saved: Arrangement, next: Arrange
   return { ...(order && { order }), ...(widths && { widths }), ...(totals && { totals }) }
 }
 
+/** 寬表的列或欄他看不到時，他拿到的就是空的，所以照原本的；格子裡看不到的那一種留在最後。 */
+function keepUnseenWide(saved: WideConfig | undefined, next: WideConfig | undefined, unseen: (name: string | undefined) => boolean) {
+  if (saved && [...saved.rows, saved.column].some(unseen)) return saved
+  return next && { ...next, ...(unseen(saved?.sheet) && { sheet: saved!.sheet }), cells: [...next.cells.filter((f) => !unseen(f)), ...saved?.cells.filter(unseen) ?? []] }
+}
+
 /** 儲存的人看不到的欄位，原本的設定照舊，不能因此影響別人的畫面。 */
 export function keepUnseen(table: Shown, saved: ViewConfig, next: ViewConfig, tables: Seen): ViewConfig {
   const unseen = unseenIn(table), absent = absentIn(table), blind = blindTo(table, tables)
@@ -156,6 +173,7 @@ export function keepUnseen(table: Shown, saved: ViewConfig, next: ViewConfig, ta
     // 要不要開放給每個人填，只有管理者能決定。
     ...(saved.anyone && { anyone: saved.anyone }),
     ...(next.chart && { chart: { ...(unseen(saved.chart?.total?.field) && { total: saved.chart!.total }), ...(unseen(saved.chart?.split) && { split: saved.chart!.split }), ...next.chart, ...(saved.chart?.also?.some(unseen) && { also: [...next.chart.also ?? [], ...saved.chart.also.filter(unseen)] }) } }),
+    ...((next.wide || saved.wide) && { wide: keepUnseenWide(saved.wide, next.wide, unseen) }),
     ...(next.timeline && { timeline: { ...Object.fromEntries(Object.entries(saved.timeline ?? {}).filter(([, f]) => unseen(f))), ...next.timeline } }),
     ...(next.across && { across: saved.across ? keepUnseenAcross(tables, table.name, saved.across, next.across) : seenAcross(tables, table.name, next.across) }),
     ...(next.tiles && { tiles: keepUnseenTiles(tables, saved.tiles ?? [], next.tiles) }),
@@ -167,6 +185,14 @@ export const KEY = 'key:'
 /** 分享給整個群組的，後面是 tabloom.shares 的編號。 */
 export const GROUP = 'group:'
 /** 不是某一位同事：限制和角色存在哪一張表。 */
+/** 給其他程式的帳號，後面是 tabloom.accounts 的編號。它沒有自己的限制，只看不到草稿。 */
+export const ACCOUNT = 'account:'
+const HIDDEN: RowLimit = { match: 'all', filters: [], hidden: true }
+
+/** 還是草稿的表。open 是看得到的人（使用者的編號）與資料庫帳號（group: 加上編號）：群組共用一個帳號，裡面有一位看得到，
+ * 那個帳號就要讀得到，其他人由 loadTables 擋下。 */
+export interface Draft { name: string; /** 建立的人的編號。 */ maker: string | null; by: string | null; at: string; guests: string[]; keys: string[]; open: string[]; /** 存「name」每一格的明細表，跟著它。 */ of?: string }
+
 const sharedIn = (user: string) => (user.startsWith(KEY) ? 'keys' : user.startsWith(GROUP) ? 'shares' : null)
 const idOf = (user: string) => (sharedIn(user) ? user.slice(user.indexOf(':') + 1) : user)
 
@@ -207,6 +233,9 @@ export class Meta {
   /** 設定資料庫的連線；建立表格時是同一個交易。 */
   get db() { return this.#db }
 
+  /** 不會只有一個人看到的地方（頻道、開放的表單）用的：每一張草稿都當作沒有。 */
+  forEveryone = false
+
   isMe = (user: string) => user === String(this.#user)
 
   /** 哪些表格的修改要同意，以及誰可以同意。 */
@@ -221,6 +250,22 @@ export class Meta {
       tables.get(r.table_name)!.set(r.field_name, r)
     }
     return tables
+  }
+
+  /** 哪些欄位是 AI 看哪一欄產生的。 */
+  async projections() {
+    const { rows } = await this.#db.query<Projection>(
+      'select id::text, table_name as table, field_name as field, instruction, outputs from tabloom.projections where database_id = $1 order by id', [this.#database])
+    return rows
+  }
+
+  async #renameProjected(table: string, from: string, to: string | null) {
+    for (const p of (await this.projections()).filter((p) => p.table === table)) {
+      const outputs = p.outputs.flatMap((o) => (o.name !== from ? [o] : to === null ? [] : [{ ...o, name: to }]))
+      const field = p.field !== from ? p.field : to
+      if (field === null || !outputs.length) await this.#db.query('delete from tabloom.projections where id = $1', [p.id])
+      else await this.#db.query('update tabloom.projections set field_name = $2, outputs = $3 where id = $1', [p.id, field, JSON.stringify(outputs)])
+    }
   }
 
   /** 有沒有給其他程式、可以直接寫進資料庫的帳號。 */
@@ -244,8 +289,55 @@ export class Meta {
     return rows.map((r) => r.email.toLowerCase())
   }
 
-  /** 這張表限制了哪些同事、群組與共用金鑰。 */
+  /** 還是草稿的表，連同存它們每一格的明細表。 */
+  async drafts(): Promise<Draft[]> {
+    const { rows } = await this.#db.query<Draft>(
+      `with d as (select x.*, b.owner_id from tabloom.drafts x join tabloom.databases b on b.id = x.database_id where x.database_id = $1),
+            direct as (select d.table_name, w.who from d cross join lateral (
+              select d.owner_id::text as who union select d.user_id::text where d.user_id is not null union select unnest(d.guests)
+              union select m.user_id::text from tabloom.managers m where m.database_id = d.database_id and m.table_name = d.table_name) w),
+            opened as (select * from direct
+              union select x.table_name, m.user_id::text from direct x join tabloom.members m on m.database_id = $1 and x.who = '${GROUP}' || m.share_id
+              union select x.table_name, '${GROUP}' || m.share_id from direct x join tabloom.members m on m.database_id = $1 and m.share_id is not null and x.who = m.user_id::text)
+       select d.table_name as name, d.user_id::text as maker, u.email as by, to_json(d.at) #>> '{}' as at, d.guests, d.keys::text[] as keys, array(select o.who from opened o where o.table_name = d.table_name) as open
+         from d left join tabloom.users u on u.id = d.user_id order by d.table_name`, [this.#database])
+    if (!rows.length) return []
+    const { rows: details } = await this.#db.query<{ name: string; of: string }>(
+      `select distinct options ->> 'table' as name, table_name as of from tabloom.fields where database_id = $1 and kind = 'cell' and table_name = any($2)`, [this.#database, rows.map((d) => d.name)])
+    return [...rows, ...details.map(({ name, of }) => ({ ...rows.find((d) => d.name === of)!, name, of }))]
+  }
+
+  /** 目前這個人看不到的草稿。共用的金鑰不屬於任何人，所以都看不到。 */
+  async closedDrafts() {
+    const all = await this.drafts()
+    return { all, closed: new Set(all.filter((d) => this.forEveryone || this.#key !== null || !d.open.includes(String(this.#user))).map((d) => d.name)) }
+  }
+
+  async addDraft(table: string, user: string, guests: string[] = [], keys: string[] = []) {
+    await this.#db.query('insert into tabloom.drafts (database_id, table_name, user_id, guests, keys) values ($1, $2, $3, $4, $5)', [this.#database, table, user, guests, keys])
+  }
+  async setGuests(table: string, guests: string[]) { await this.#db.query('update tabloom.drafts set guests = $3 where database_id = $1 and table_name = $2', [this.#database, table, guests]) }
+  async publishDraft(table: string) { await this.#db.query('delete from tabloom.drafts where database_id = $1 and table_name = $2', [this.#database, table]) }
+
+  /** tabloom 建立的每一個帳號：同事的、群組的與給其他程式的。 */
+  async roles(): Promise<Managed[]> {
+    const { rows } = await this.#db.query<Managed>(
+      `select u.id::text as user, u.email, m.username, m.access from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = $1 and m.access is not null and m.username is not null
+       union all select '${GROUP}' || s.id, '群組「' || g.name || '」', s.username, s.access from tabloom.shares s join tabloom.groups g on g.id = s.group_id where s.database_id = $1
+       union all select '${ACCOUNT}' || a.id, '帳號「' || a.name || '」', a.username, case when d.state = 'active' then a.access else 'view' end from tabloom.accounts a join tabloom.databases d on d.id = a.database_id where a.database_id = $1`, [this.#database])
+    return rows
+  }
+
+  /** 這張表對誰有限制，照現在實際的樣子：還是草稿時，看不到的人就是整張藏起來。要改設定或搬設定時用 savedLimits。 */
   async limits(table: string) {
+    const saved = await this.savedLimits(table), draft = (await this.drafts()).find((d) => d.name === table)
+    if (!draft) return saved
+    const roles = (await this.roles()).filter((r) => !saved.some((l) => l.user === r.user)).map((r) => ({ ...r, limit: HIDDEN }))
+    return [...saved, ...roles].flatMap((l) => (!draft.open.includes(l.user) ? [{ ...l, limit: HIDDEN }] : l.limit === HIDDEN ? [] : [l]))
+  }
+
+  /** 設定裡存的限制；草稿變成正式之後才會照它。 */
+  async savedLimits(table: string) {
     const { rows } = await this.#db.query<Managed & { limit: RowLimit }>(
       `select * from (select l.user_id::text as user, u.email, m.username, m.access, l.config as limit
          from tabloom.limits l join tabloom.members m using (database_id, user_id) join tabloom.users u on u.id = l.user_id
@@ -277,8 +369,15 @@ export class Meta {
   /** 名稱或選項改了，移除的同事與金鑰收起來的條件不會跟著改，記下不能照用。 */
   async outdate(names: string[]) { await outdate(this.#db, this.#database, names) }
 
-  /** 透過群組進來的同事，照群組的限制。 */
+  /** 這個人現在的限制，看不到的草稿算整張藏起來。要改設定或搬設定時用 savedLimitsOf。 */
   async limitsOf(user: string) {
+    const saved = await this.savedLimitsOf(user), closed = (await this.drafts()).filter((d) => !d.open.includes(user)).map((d) => d.name)
+    return [...saved.filter((l) => !closed.includes(l.name)), ...closed.map((name) => ({ name, match: 'all' as const, filters: [], hidden: true, columns: {} as Record<string, ColumnLimit> }))]
+  }
+
+  /** 設定裡存的。透過群組進來的同事，照群組的限制。 */
+  async savedLimitsOf(user: string) {
+    if (user.startsWith(ACCOUNT)) return []
     const from = sharedIn(user)
     const { rows } = await this.#db.query<{ name: string; limit: RowLimit }>(from
       ? `select t.key as name, t.value as limit from tabloom.${from}, jsonb_each(limits) t where database_id = $1 and id = $2`
@@ -301,7 +400,7 @@ export class Meta {
   }
 
   async manages(user: string, table: string) {
-    if (sharedIn(user)) return false
+    if (sharedIn(user) || user.startsWith(ACCOUNT)) return false
     return !!(await this.#db.query('select from tabloom.managers where database_id = $1 and user_id = $2 and table_name = $3', [this.#database, user, table])).rowCount
   }
 
@@ -315,7 +414,10 @@ export class Meta {
     return new Map((await this.limitsOf(this.#key === null ? this.#user : KEY + this.#key)).map((l) => [l.name, l]))
   }
 
-  async saveLimit(table: string, user: string, { columns, ...rest }: RowLimit) {
+  async saveLimit(table: string, user: string, { columns: chosen, ...rest }: RowLimit) {
+    // 看不到原文的人，也看不到 AI 從原文產生的欄位。寫進設定，之後不再由 AI 更新時才不會又看得到。
+    const made = chosen && Object.keys(chosen).length ? (await this.projections()).filter((p) => p.table === table && Object.hasOwn(chosen, p.field)).flatMap((p) => p.outputs) : []
+    const columns = made.length ? { ...chosen, ...Object.fromEntries(made.map((o) => [o.name, 'hide' as const])) } : chosen
     const limit: RowLimit = { ...rest, ...(!rest.hidden && columns && Object.keys(columns).length && { columns }) }
     const kept = limit.hidden || limit.filters.length || limit.columns
     const at = sharedIn(user)
@@ -349,13 +451,14 @@ export class Meta {
     return rows
   }
 
-  /** 貼到那一天結束，照貼的人的時區算。 */
-  async saveSign(table: string, { text, until, instead }: SignInput, timeZone: string) {
+  /** 貼到那一天結束，照貼的人的時區算。只改日期的不算新貼的，訂閱的人不會再收到一次。 */
+  async saveSign(table: string, oid: number, { text, until, instead }: SignInput, timeZone: string) {
     await this.#db.query(
-      `insert into tabloom.signs (database_id, table_name, text, until, ends, instead, user_id)
-       values ($1, $2, $3, $4::date, ($4::date + 1)::timestamp at time zone $5, $6, $7)
-       on conflict (database_id, table_name) do update set text = excluded.text, until = excluded.until, ends = excluded.ends, instead = excluded.instead, user_id = excluded.user_id, at = now()`,
-      [this.#database, table, text, until, timeZone, instead ?? null, this.#user])
+      `insert into tabloom.signs (database_id, table_name, text, until, ends, instead, user_id, table_oid)
+       values ($1, $2, $3, $4::date, ($4::date + 1)::timestamp at time zone $5, $6, $7, $8)
+       on conflict (database_id, table_name) do update set text = excluded.text, until = excluded.until, ends = excluded.ends, instead = excluded.instead, user_id = excluded.user_id, table_oid = excluded.table_oid,
+         at = case when signs.text = excluded.text and signs.instead is not distinct from excluded.instead and signs.ends > now() then signs.at else now() end`,
+      [this.#database, table, text, until, timeZone, instead ?? null, this.#user, oid])
   }
 
   async removeSign(table: string) {
@@ -436,11 +539,11 @@ export class Meta {
   }
 
   /** 左側清單的分組。只給看得到的表，所以整組都看不到的人不會知道有這一組。 */
-  async groups(tables: Pick<Table, 'name'>[]): Promise<Record<string, string>> {
+  async groups(tables: Pick<Table, 'name' | 'practice'>[]): Promise<Record<string, string>> {
     const { rows } = await this.#db.query<{ table: string; name: string | null }>('select table_name as table, name from tabloom.table_groups where database_id = $1', [this.#database])
     const saved = new Map(rows.map((r) => [r.table, r.name]))
-    return Object.fromEntries(tables.flatMap(({ name }) => {
-      const group = saved.has(name) ? saved.get(name) : name.startsWith(SAMPLE_PREFIX) ? SAMPLE_GROUP : null
+    return Object.fromEntries(tables.flatMap(({ name, practice }) => {
+      const group = saved.has(name) ? saved.get(name) : name.startsWith(SAMPLE_PREFIX) ? SAMPLE_GROUP : practice ? PRACTICE_GROUP : null
       return group ? [[name, group]] : []
     }))
   }
@@ -451,7 +554,7 @@ export class Meta {
   }
 
   async forgetTable(table: string) {
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'plans', 'table_groups', 'signs', 'table_use']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'plans', 'table_groups', 'signs', 'table_use', 'drafts', 'projections']) {
       await this.#db.query(`delete from tabloom.${t} where database_id = $1 and table_name = $2`, [this.#database, table])
     }
     for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = limits - $2 where database_id = $1 and limits ? $2`, [this.#database, table])
@@ -463,7 +566,7 @@ export class Meta {
 
   async renameTable(from: string, to: string) {
     await this.forgetTable(to)
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'plans', 'table_groups', 'signs', 'table_use']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'plans', 'table_groups', 'signs', 'table_use', 'drafts', 'projections']) {
       await this.#db.query(`update tabloom.${t} set table_name = $3 where database_id = $1 and table_name = $2`, [this.#database, from, to])
     }
     for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = (limits - $2) || jsonb_build_object($3::text, limits -> $2) where database_id = $1 and limits ? $2`, [this.#database, from, to])
@@ -477,6 +580,7 @@ export class Meta {
   async rewriteViews(table: string, from: string, to: string | null) {
     await renameGated(this.#db, this.#database, table, from, to)
     await followPlans(this.#db, this.#database, table, from, to)
+    await this.#renameProjected(table, from, to)
     await this.#db.query(to === null ? 'delete from tabloom.asks where database_id = $1 and table_name = $2 and field_name = $3 and $4::text is null'
       : 'update tabloom.asks set field_name = $4 where database_id = $1 and table_name = $2 and field_name = $3', [this.#database, table, from, to])
     const swap = <T extends { field: string; than?: { field: string } }>(items: T[]) =>
@@ -502,6 +606,8 @@ export class Meta {
         ...c.chart, also: c.chart.also && names(c.chart.also), split: c.chart.split === from ? to ?? undefined : c.chart.split,
         total: c.chart.total?.field !== from ? c.chart.total : to === null ? undefined : { ...c.chart.total, field: to },
       },
+      // 列或欄的欄位刪掉了就排不出來，畫面會請人重新選。
+      wide: c.wide && (to === null && (c.wide.column === from || c.wide.rows.join() === from) ? undefined : { ...c.wide, rows: names(c.wide.rows), column: c.wide.column === from ? to! : c.wide.column, cells: names(c.wide.cells), sheet: c.wide.sheet === from ? to ?? undefined : c.wide.sheet }),
       form: c.form && { ...withRules(c.form, renameRules(c.form, (name) => (name === from ? to : name))), fields: names(c.form.fields), required: names(c.form.required) },
       anyone: c.anyone?.flatMap((a) => names([a.name]).map((name) => ({ ...a, name }))),
     }))
@@ -529,7 +635,7 @@ export class Meta {
       await this.saveComputed(table, field, { kind: 'formula', options: { ...rest, ...(text && { text: { ...text, ...(text.over && { over: at(text.over) }), parts: text.parts.map((p) => (p.field === from ? { field: to! } : p)) } }), ...(running && { running: { ...running, by: at(running.by), ...(running.each && { each: at(running.each) }) } }), first: first === from ? to! : first, steps: steps.map((s) => (s.field === from ? { ...s, field: to! } : s)) } })
     }
     // 用到這個欄位的限制要先移除才能刪除欄位，所以這裡只會是改名。看不到與遮住的欄位由 keepColumns 處理。
-    for (const { user, limit } of to === null ? [] : await this.limits(table)) await this.saveLimit(table, user, { ...limit, filters: swap(limit.filters) })
+    for (const { user, limit } of to === null ? [] : await this.savedLimits(table)) await this.saveLimit(table, user, { ...limit, filters: swap(limit.filters) })
   }
 
   /** 拆成另一張表之後，表單改問連結的那一欄，搬走的欄位不再問。 */

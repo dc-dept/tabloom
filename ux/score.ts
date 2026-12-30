@@ -4,12 +4,13 @@ import { readFileSync } from 'node:fs'
 import { BIG } from './big.ts'
 import { EDITING } from './editing.ts'
 import { HARDER } from './harder.ts'
+import { KEEPER } from './keeper.ts'
 import { MESSY } from './messy.ts'
 import { ROLES } from './roles.ts'
 import { SCENARIOS } from './scenarios.ts'
 import { TASKS as SHORT } from './tasks.ts'
 
-const TASKS = [...SHORT, ...SCENARIOS, ...HARDER, ...MESSY, ...EDITING, ...BIG, ...ROLES]
+const TASKS = [...SHORT, ...SCENARIOS, ...HARDER, ...MESSY, ...EDITING, ...BIG, ...ROLES, ...KEEPER]
 
 interface Entry { task: string; 完成?: boolean; 自認完成?: boolean; 原因?: string | null; 步數?: number; 好用?: number; 走錯?: number; 卡住?: string; 手機?: boolean; 反應?: number[]; 字數?: number }
 

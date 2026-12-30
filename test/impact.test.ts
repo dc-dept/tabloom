@@ -71,6 +71,8 @@ test('刪除時會被改到的設定，事前都列得出來', async () => {
   await view('設備', '日曆', { by: '日期', timeline: { end: '歸還' } }, 'calendar')
   await view('設備', '時間軸', { by: '日期', timeline: { end: '歸還', lane: '地點', color: '保管人' } }, 'timeline')
   await view('設備', '表單', { form: { intro: '', fields: ['名稱', '地點', '金額'], required: ['地點'], when: { 金額: { field: '地點', op: 'is', values: ['一樓'] } } } }, 'form')
+  await view('設備', '寬表', { wide: { rows: ['保管人'], column: '日期', cells: ['金額', '備註'], every: 'month', sheet: '地點' } }, 'wide')
+  await view('設備', '排班格', { wide: { rows: ['備註'], column: '歸還', cells: ['保管人'], every: 'day', blocks: true } }, 'wide')
   await view('設備', '合計', { totals: { 金額: 'sum' } })
   await view('設備', '只是顯示', {})
   await view('設備', '藏起來', { hidden: ['地點', '金額', '日期', '歸還', '保管人', '備註'] })
@@ -100,7 +102,7 @@ test('刪除時會被改到的設定，事前都列得出來', async () => {
       expect(found.uses.map((u) => `${u.table} ${u.name}`), `刪除「${field}」改到「${was.name}」`).toContain(`${was.table} ${was.name}`)
     }
     if (field === '地點') {
-      expect(named(found)).toEqual(['base 設備 ', 'field 借用 地點', 'view 借用 帶出來的', 'form 設備 表單', 'report 設備 報告', 'view 設備 分組', 'view 設備 圖', 'view 設備 時間軸', 'view 設備 看板', 'view 設備 篩選'].sort())
+      expect(named(found)).toEqual(['base 設備 ', 'field 借用 地點', 'view 借用 帶出來的', 'form 設備 表單', 'report 設備 報告', 'view 設備 分組', 'view 設備 圖', 'view 設備 時間軸', 'view 設備 看板', 'view 設備 篩選', 'view 設備 寬表'].sort())
       expect(found.uses.find((u) => u.name === '帶出來的')).toMatchObject({ how: ['filter'], through: '地點' })
       expect(found.uses.find((u) => u.name === '報告')).toMatchObject({ how: ['graph'] })
       // 比較、排序、日曆、合計、只是顯示。
@@ -201,6 +203,20 @@ test('改好了，還沒看到的人知道已經改了', async () => {
   expect(new Set((await plans('other')).map((p) => p.table))).toEqual(new Set(['通訊錄']))
   await ok('DELETE', url('tables', '通訊錄'), undefined, 'maker')
   expect(await plans('other')).toEqual([])
+})
+
+test('訂閱整張表的人也會收到；只訂閱其中一筆，或看不到這一欄的不會', async () => {
+  await table('價目', [{ name: '售價', kind: 'number' }])
+  const row = await ok('POST', url('tables', '價目', 'rows'), { values: { 名稱: '螺絲' } })
+  const watch = (row: string | null, who: Who) => ok('PUT', url('watches'), { table: '價目', row, timeZone: zone }, who)
+  await watch(String(row.id), 'other')
+  expect((await impact('價目', '售價')).people).toBe(0)
+  await ok('PUT', url('members', user.blind!, 'limits', '價目'), { match: 'all', filters: [], columns: { 售價: 'hide' } })
+  await watch(null, 'blind')
+  await watch(null, 'reader')
+  await ok('POST', url('tables', '價目', 'fields', '售價', 'plan'), { action: 'delete' })
+  expect((await pool.query(`select people::text[] from tabloom.plans where table_name = '價目'`)).rows).toEqual([{ people: [user.reader] }])
+  expect((await plans('reader')).map(planText)).toEqual(['「價目」的「售價」最近要刪除'])
 })
 
 test('沒有別人在用就不必通知', async () => {

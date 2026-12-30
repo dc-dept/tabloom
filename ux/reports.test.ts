@@ -23,6 +23,7 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：同事說這筆�
   }
   try {
     await openRow(seer, 'EQ-101')
+    await shot(seer, '0-打開')
     await seer.getByRole('button', { name: '這筆有錯' }).click()
     await shot(seer, '1-挑欄位')
     await seer.getByRole('group', { name: '哪一欄不對？' }).getByRole('button', { name: '保管人' }).click()
@@ -47,7 +48,8 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：同事說這筆�
     await page.getByText('已照 reader 寫的改好「保管人」').waitFor()
     expect(await now()).toEqual(['林美華 5 樓', '李小華 6 樓'])
     await shot(page, '5-改好')
-    // 復原之後，這一件也回來。
+    // 復原之後，這一件也回來。先等它不見，不然慢的時候看到的是還沒收掉的那一張。
+    await card.getByText('林美華').waitFor({ state: 'detached' })
     await page.getByRole('button', { name: '復原' }).click()
     await card.getByText('林美華').waitFor()
     expect((await now())[0]).toBe('王小明 5 樓')

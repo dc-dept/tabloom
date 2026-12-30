@@ -4,6 +4,7 @@ import type pg from 'pg'
 import { renameTableIn } from '../shared/across.ts'
 import { fileRef } from '../shared/files.ts'
 import { canKeep, emptyConfig, type CellValue, type Clock, type Formula, type GateConfig, type Tile, type ViewConfig } from '../shared/types.ts'
+import { PRACTICE_PREFIX } from '../shared/practice.ts'
 import { SAMPLE_PREFIX, sampleDay, sampleYearDay, TEMPLATES, type Samples, type SampleValue, type Template } from '../shared/templates.ts'
 import { checkAutomation } from './automate.ts'
 import { Catalog } from './catalog.ts'
@@ -26,7 +27,7 @@ export function findTemplate(id: string): Template {
 }
 
 /** 已經有同名的表格時，後面加上 2、3…，不動到原本的。 */
-function freeName(name: string, taken: Set<string>) {
+export function freeName(name: string, taken: Set<string>) {
   let free = name
   for (let n = 2; taken.has(free); n++) free = `${name} ${n}`
   taken.add(free)
@@ -37,11 +38,11 @@ function freeName(name: string, taken: Set<string>) {
 export interface Built { names: Map<string, string>; details: string[]; ids: Map<string, Map<string, string>> }
 
 /** 建立範本的每一張表；全部在同一個交易裡。manager 是建立的人能不能管理這個資料庫，不能的就不設要他同意的修改。 */
-export async function buildTemplate(tx: pg.PoolClient, cat: Catalog, template: Template, { today, timeZone }: Clock, email: string, history: RowHistory, owner: Owner, manager: boolean, pictures: Pictures, files: Files): Promise<Built> {
+export async function buildTemplate(tx: pg.PoolClient, cat: Catalog, template: Template, { today, timeZone }: Clock, email: string, history: RowHistory, owner: Owner, manager: boolean, pictures: Pictures, files: Files, /** 給誰練習用的；不是範本。 */ learner?: string): Promise<Built> {
   const load = () => Catalog.load(tx, cat.schema, cat.meta)
   const { rows: used } = await tx.query<{ name: string }>('select relname as name from pg_class where relnamespace = $1::regnamespace', [quote(cat.schema)])
-  const taken = new Set(used.map((r) => r.name))
-  const names = new Map(template.tables.map((t) => [t.name, freeName(SAMPLE_PREFIX + t.name, taken)]))
+  const taken = new Set(used.map((r) => r.name)), prefix = learner ? PRACTICE_PREFIX : SAMPLE_PREFIX, started = new Date().toISOString()
+  const names = new Map(template.tables.map((t) => [t.name, freeName(prefix + t.name, taken)]))
   const at = (name: string) => names.get(name)!
   const group = randomUUID()
   /** 每張表的第一欄對應到編號，讓後面的表連過來。 */
@@ -81,11 +82,11 @@ export async function buildTemplate(tx: pg.PoolClient, cat: Catalog, template: T
     // 連到自己這張表的，要等每一筆都有編號。
     const own = t.fields.flatMap((f, i) => (f.from === t.name ? [{ name: f.name, i }] : []))
     if (own.length) for (const [n, r] of t.rows.entries()) await updateRow(tx, now, table, added[n]!, Object.fromEntries(own.map(({ name: field, i }) => [field, cell(t.name, r[i]!)])))
-    await history.saveImport(tx, now, table, { file: `範本：${template.name}`, added, edits: [] }, owner, cat.meta.db)
-    await cat.meta.saveSample(name, { template: template.id, group, ids: added })
+    await history.saveImport(tx, now, table, { file: `${learner ? '練習' : '範本'}：${template.name}`, added, edits: [] }, owner, cat.meta.db)
+    await cat.meta.saveSample(name, { template: template.id, group, ids: added, ...(learner && { practice: { user: learner, part: t.name, at: started } }) })
     if (t.months) {
       const columns = t.fields.flatMap(({ name: field }) => { const [, month] = /^(\d{1,2})月$/.exec(field) ?? []; return month ? [{ field, at: `${today.slice(0, 4)}-${month.padStart(2, '0')}-01`, measure: '' }] : [] })
-      details.push(await spreadTable(tx, now, table, { columns, dated: true, by: '月份', values: [{ measure: '', value: t.months.value }] }, freeName(SAMPLE_PREFIX + t.months.name, taken)))
+      details.push(await spreadTable(tx, now, table, { columns, dated: true, by: '月份', values: [{ measure: '', value: t.months.value }] }, freeName(prefix + t.months.name, taken)))
     }
   }
   const zoned = (f: Formula): Formula => ({ ...f, steps: f.steps.map((s) => (s.untilToday === undefined ? s : { ...s, untilToday: timeZone })), ...(f.text && { text: { ...f.text, timeZone } }) })
@@ -137,7 +138,7 @@ export async function buildTemplate(tx: pg.PoolClient, cat: Catalog, template: T
  */
 export async function findSamples(settings: Db, target: Db, cat: Catalog, name: string, keepEdited: boolean): Promise<Samples | null> {
   const saved = await cat.meta.samples(), mine = saved.get(cat.table(name).name)
-  if (!mine) return null
+  if (!mine || mine.practice) return null
   const tables = cat.tables.filter((t) => saved.get(t.name)?.group === mine.group && t.primaryKey)
   if (!tables.every((t) => canKeep(t) && t.can.delete)) return null
   const key = (table: string, id: string) => JSON.stringify([table, id])

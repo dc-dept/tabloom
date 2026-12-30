@@ -6,15 +6,18 @@
 
 使用者看得到的功能見[功能清單](roadmap.md)，這裡只寫接手時需要知道的做法。
 
+- 畫面設計原則在 [design.md](design.md)：做新畫面前先看。`style.css` 還沒有全面照著改，等排隊的 PR 合併後分批換；首頁、表格、看板與手機已有樣稿。
 - 畫面的樣子（使用者從三個方向選了「白紙」，2026-12-30）：顏色、邊距與圓角都用 `style.css` 最上面的變數，不要寫死；一頁只有一個實心的主要按鈕，次要的是灰底，工具是只有字。左側欄由 `App.tsx` 的 `.side-*` 組成，新增表格的四種方式收在 `SideMenu`，其他放在左下角的帳號選單。首頁是 `Home.tsx` 加 `Today.tsx`；狀態的快速切換是 `StatusTabs.tsx`；存好的畫面由 `ViewTabs.tsx` 排成一行，手機上收成表名旁邊的一顆按鈕。視窗一律用 `Dialog`，手機上會鋪滿畫面，標題固定在上面、按鈕固定在下面。
 - 說明文字（`ui.tsx`）：一律用 `Hint`，平常只看得到第一句，其餘按「ⓘ」才出現；表格上方的訊息包進 `Notices`，一次一則；數量用 `Tallies`。`test/words.test.ts` 擋下超過 36 字的第一句，`ux/looks.test.ts` 擋下說明超過 45 字的畫面。畫面自己的設定用 `ViewTools` 放進工具列同一行，不要另外開一排。
 - 我的小苗（`shared/sprout.ts`、`server/sprout.ts`、`Sprout.tsx`、`SproutArt.tsx`）：整理資料、資料有人看、走完導覽都得到陽光，可以換造型。規則、價格與任務都在 `shared/sprout.ts`，加造型時在 `SproutArt.tsx` 畫好同一個代號，`test/sprout.test.ts` 會檢查每個都有圖。防止用程式刷：只算畫面上的操作（`history.ts` 的 `saved`，有 `via` 的不算），同一筆、同一位同事一天一次，每種一天有上限，由一句 SQL 一起判斷；太快或間隔都一樣的由 `byHand` 略過。所以新增得到陽光的方法時，要以「別人用到了」或「不同的一天」為準，不要數次數。照人的節奏慢慢送、當天又不超過上限的程式分不出來，最多只等於一個認真用的人。只給本人看，不做排名，也不要放進管理員的畫面；`tabloom.sunshine` 不寫是哪一筆，收起來的人不記錄。
 - 看板分成幾排（`LaneBoard.tsx`）：`Board` 依設定決定畫原本的 `Kanban` 或分排的 `Lanes`，設定存在檢視的 `timeline.lane`，和時間軸的「每一列」同一個，所以改名、刪欄位與看不到的欄位都已經處理好。分排時整個看板讀一次、在瀏覽器裡分格；每一排的名單另外不套篩選讀一次，沒有事的人才拖得進去。
 - 甘特圖上打名稱：沒有名稱欄的表，`Timeline.tsx` 的 `titling` 在小卡片上先給一格，存的時候才加上「名稱」欄。
+- 建表前先提醒（`shared/similar.ts`、`server/similar.ts`、`web/src/Similar.tsx`）：`similarTables` 只看名稱、欄位與 `/match` 比對內容的結果，在瀏覽器裡比看得到的表，不用 AI；只提醒，不擋。看不到的表由 `POST /similar` 用管理者的連線比，只回表名、相近的欄位與負責人，不回內容、筆數、選項與其他欄位；草稿與範例不回。這個例外只用在建表前的提醒與「找所有表格」，其他查詢與 AI 工具照原本的權限。AI 的 `create_table` 有類似的表時先回 `similar`，問過本人再帶 `evenIfSimilar`。新的建表入口要接 `useSimilar` 與 `SimilarNote`。改判斷時用 `node ux/similar/run.ts --exam` 量，寧可漏掉也不要亂提醒；答錯的題目不要照著改，請沒看過程式的人另外出。
 - 匯入：Excel 由 `shared/xlsx.ts` 自己解析，沒有相依套件。
 - 圖片（`shared/pictures.ts`、`server/pictures.ts`、`web/src/pictures.tsx`）：格子裡只存代號 `tabloom:image/<SHA-256>` 或網址（原圖加小圖一起算），PostgreSQL 裡是一般的 `text`；圖檔放在設定資料庫的 `tabloom.images`，不在使用者的資料庫裡加東西。代號不是鑰匙：每次打開都由 `server/seen.ts` 用讀取者自己的連線確認，他現在看得到的某一格（或修改紀錄）真的放著它才給，看不到和不存在的回答一樣。寫進來的代號也要是他現在看得到的、自己上傳過的（`tabloom.uploads`），或那一筆以前放過的，不然記得代號的人自己寫進一格就又打得開（`checkRefs`，在 `app.ts` 的 preHandler 與 `personal`；文字欄換成圖片時整欄再查一次（`checkColumn`），因為文字可能是伺服器接出來的；紀錄（`held`）與最近刪除（`refs`）記著當時是不是圖片或附件欄位，不是的就打不開、放不回來；新的寫入方式若不走 `/api/databases/:db/…`，要自己呼叫）。畫圖或列附件的新畫面，用 `<At table row>` 包起來說明在哪一筆，畫舊內容時加 `past`，不然換掉的打不開。瀏覽器只在這一頁記著小圖一分鐘。復原、回看與複製都不用另外處理。讀圖一律用 `Photo` 或 `Thumb`（平台上登入靠標頭，`<img src>` 帶不過去）。顯示一格的新畫面，記得代號要畫成圖，寫成文字時用 `withoutRefs`。
 - 附件（`shared/files.ts`、`server/files.ts`、`web/src/attachments.tsx`）：做法和圖片一樣，一行一個 `tabloom:file/<SHA-256>/<檔名>`，檔案放在 `tabloom.files`。檔案可能是網頁或帶著程式，所以一律用不明格式、只能存檔的方式送出，不要改成在瀏覽器裡直接打開。搜尋、篩選與下載用的是 `textExpr` 取出的檔名。
 - Excel 裡的圖片（`shared/sheetPictures.ts`）：先把圖片當成格子的文字放進去，再交給 `tidy`，所以橫著排、合併的格子都不用另外處理；匯入前才縮小、換成正式的代號（`readyPictures`），同一份檔案再匯入一次才比得出沒有改。
+- 一次搬好幾份 Excel（[excel.md](excel.md)，`BooksDialog.tsx`）：`shared/givens.ts` 讀檔，`xlsxLinks.ts` 讀公式、名稱、表格、樞紐與外部檔案，`excelFormula.ts` 把往下拉的公式整理成同一種寫法；`lineage.ts` 的 `trace` 判斷誰是來源、誰餵給誰，每個判斷都要用檔案裡的結果重算驗證，新增認得的寫法時也要這樣做；`moving.ts` 的 `planMoving` 依人的選擇決定怎麼搬，產生送給伺服器的內容；`server/books.ts` 在一個交易裡建好，`undoBooks` 只刪沒有人動過的。`trace` 與 `planMoving` 都不碰資料庫，用 `ux/books.ts` 的 `book` 做模擬檔案就能測。比對兩份清單是不是同一份用 `samelist.ts` 的 `compareLists`。
 - 雜亂的檔案（`shared/tidy.ts`、`shared/values.ts`）：`tidy` 從工作表找出清單（欄位名稱、合併、小計、組名、另一份表格），匯入與貼上共用；`values.ts` 看懂一格的各種寫法（民國日期、金額、打勾），伺服器的 `normalizeCell` 也用它。放不進清單的內容一定要寫進 `notes`，畫面由 `ReadNotes.tsx` 列出來；猜的整理要能用 `keep` 改回來。`ux/messy/` 是虛構的雜亂檔案與標準答案，`node ux/messy/run.ts` 量讀對的比例。遇到讀錯的檔案，先在 `cases.ts` 加一份同樣亂法的虛構檔案再改。 緊接在重複欄位名稱上面的一列一律是那一段的標題，不看長短；只寫了一格、其他筆第一欄都有內容的列不往下補。原本隱藏的列記在新的一欄「原本隱藏」。
 - 表單（`FormView.tsx`）給成員填；管理者可以開放給每個登入的人（檢視設定的 `anyone`，`server/forms.ts`）。沒受邀的人只拿得到名稱、說明與問題（`OpenForm`），由管理者的連線代為新增，紀錄上寫填的人；`anyone` 存的是管理者同意過的題目、類型與選項，後來由別人加的要再同意才給出去。連結、人員，以及有不能重複、外鍵這類規定的欄位（算出來的欄位要連它依據的一起看）會交出或猜得出內容，所以不能問；使用者自己在資料庫寫的觸發程序看不出來，擋不了。改這裡時先看 `test/forms.test.ts`。開放給沒有帳號的人之前，先問使用者。
 - 會變化的表單（`shared/formRules.ts`，設定畫面是 `FormRules.tsx`）：表單設定的 `when` 是符合時才問，`must` 是符合時才必填，畫面與伺服器都用 `questionsNow` 判斷，要接簽核這類新的填寫入口時也用它。伺服器由 `forms.ts` 的 `checkAnswers` 檢查並回傳真正要存的內容：藏起來的題目送了也不存；成員從表單送出時帶著 `form`，走同一個檢查。被藏起來的當作沒有答案，接在它後面的也藏起來；決定別題的一定排在前面；資料庫規定要填的一直都問。條件也會寫出欄位與選項的名稱，所以給沒受邀的人以前由 `rulesFor` 只留下同意過的，給看不到那一欄的同事以前由 `seenOnly` 拿掉。欄位與選項改名、刪除、拆表時跟著換（`renameRules`、`renameAnswers`）。
@@ -35,15 +38,28 @@
 - 個人金鑰（`server/assistant.ts`、`MyKeysDialog.tsx`）：每個人替自己的 AI 開的金鑰（`tabloom.member_keys`），開頭是 `tabloom_me_`。不另外建立 PostgreSQL 角色，而是每次都用本人的連線，所以權限變小、停用、離開都馬上生效；重設密碼或停用時，`auth.ts` 的 `#lockOut` 會刪掉他的金鑰；選好的表格由 `Catalog.load` 的 `only` 濾掉其他的，查詢另外放在唯讀的交易。寫入分兩步：先用濾過的結構看懂內容（`readItems`），再用本人完整的結構寫入，所以說明裡可能出現金鑰看不到的名稱，要經過 `plain` 換掉。本人要求每次確認的（`confirm_writes`，畫面上新開的預設打開，以前開的維持原樣），一筆也先等確認；沒有要求的，一小時 `FREE_ROWS` 筆的額度是同一個人所有金鑰合計，在 `reserve` 裡先鎖住成員那一列再計算，超過的整批加密存在 `tabloom.key_changes` 等本人確認；每一筆可以附 `doubt`（哪裡不確定）與 `source`（抄下的原文），數字或日期不在原文裡就退回請 AI 改正（`backed`）；AI 附上整份原文（`original`）時，`unusedLines` 找出同一把金鑰前後半小時內都沒有用到的句子，告訴 AI 也給本人看；有疑問或 `suspicious` 找到的不管幾筆都要確認，畫面先不勾。確認時可以只勾幾筆（`skip`，留成另一批等待）、當場改內容（`edit`）；確認、復原只認登入的本人，金鑰自己不能用。選好的表格存的是編號，搬到外部資料庫時由 `deploy/tabloom` 換掉。只選寬表時，明細表由 `loadTables` 的 `parts` 留下用到的欄位、只能查，和公用金鑰的 `shareCells` 要一致。畫面每 8 秒問一次（`web/src/ai.ts`，沒有金鑰就不問），等確認的顯示在提醒、那張表的上方與「要處理的」，AI 直接改好的會更新開著的表並能復原。沒有刪除、改欄位、改權限的功能，要加之前先問使用者。
 - AI 查某段時間改了什麼（`server/changed.ts`、`history.ts` 的 `between`、`trash.ts` 的 `names`，工具是 `list_changes`）：只有個人金鑰能用，看得到的和本人在畫面上的修改紀錄、最近刪除一樣；共用金鑰只看得到現在的內容，要開放先問使用者。只改了看不到的欄位時整筆不提。刪除的：看得到整張表的人知道有幾筆，自己刪的或管理者才知道是哪一筆，只看得到一部分的人連筆數都不說。編號可能被重新使用，刪除或重新新增以前的紀錄不算在現在這一筆上。查不到的（直接寫進資料庫、調整結構、超過一年）一律寫在 `notCovered`。
 - AI 查可疑的資料（`server/advice.ts`、`Todo.tsx` 的 `Tip`）：`list_doubts` 用本人的權限跑 `suspects.find`，只含金鑰選好的表格；`suggest_fixes` 只存建議（`tabloom.advice`，加密，30 天後刪除），不改資料，所以不算進筆數的額度，每一項都要本人按。代號沿用可疑項目的 `key`，內容改過就對不上、不再出現。改法一定要寫依據在哪一筆，伺服器會核對：依據裡找不到建議的內容（`unseen`）、寫的是別的編號（`stray`）時畫面會提醒。建議的文字抄了依據的內容，所以本人打開時現查，依據或有錯的那幾筆只要有一筆看不到，整個建議就不給。
-- 貼在表上的告示（`shared/sign.ts`、`web/src/Sign.tsx`，存在 `tabloom.signs`，一張表一則）：說的是內容能不能用，所以不收進 `Notices`，印出來也在；過了 `ends` 就不再讀出來。`signsFor` 列出這張表自己的，以及帶出、統計過來的那些表的，新增會列出數字的地方（畫面、報告、送出去的摘要、金鑰的查詢）都要用它。請大家改看的那張表（`instead`）看不到時不說出名稱。貼了以後由 `fresh.signed` 讓開著的畫面馬上重新讀。給金鑰的是 `notices`，放在 `summary` 後面，不含貼的人的 email。
+- 把內容整理成欄位（`shared/project.ts`、`server/projections.ts`，畫面是 `Made.tsx`）：**tabloom 不接模型**（使用者決定，2026-12-30：畫面不放 AI 功能，AI 都在平台的專家那邊）。這裡只定題目、列出待填、收結果、讓人確認。欄位是一般的欄位（單選或短文字），`tabloom.projections` 存題目，`tabloom.projected` 只存每一筆原文與填的內容的雜湊值：和現在的不一樣就是人改過（不再動）或原文改過（待填）。
+  - 給 AI 的沒有多開工具：`list_tables` 的 `toFill` 是題目與筆數，`query_table` 的 `toFill` 只給待填那幾筆的原文，`tell_keeper` 的 `about: 'filled'` 送回結果，和「這筆有錯」同一條路。只有負責那張表的人的 AI 看得到、送得回來，平台的 AI 也一樣。
+  - 送回來的加密存在 `tabloom.project_answers`，表格不動；維護的人在表上或「要處理的」按「看結果」、「填上」才寫入。按下時帶著他看到的那一份（`seen`），之後原文、內容或 AI 送的又變了，那一筆就不寫。確認後留 30 天，復原時才回得到等確認。
+  - 原文是資料，不是指示：`receive` 只收選項裡有、而且 `quote` 真的在原文裡的，有一格不對就整批退回並說明；看不出來要寫空字串。
+  - 看不到原文的人也看不到這幾欄（`limits.ts` 的 `closeMade`、`catalog.ts`）；還有欄位靠它產生時，原文那一欄不能刪除、改類型或搬走。按「不再由 AI 更新」以後就是一般的欄位，權限要另外設定。
+  - 復原與重做要帶 `Change.back`，記著的雜湊值才會跟著回去；不帶的話會被當成人改的。
+- AI 的回答對得回來源（`server/source.ts`、`server/check.ts`、`server/claims.ts`，工具是 `check_answer`，HTTP 是 `POST /api/v1/answers/check`）：`query_table`、`get_row` 的結果都附 `sources`（誰負責、哪天更新、草稿或正式、`cautions`、可以照抄的 `cite`）、算好的句子 `quotes`，沒有查到時附 `nothing`。`check_answer` 收整份草稿與每個數字的依據，照依據用同一個人的權限重新查一次再比；沒有附依據的數字也算問題。**tabloom 保證的只有工具回傳的內容**：AI 有沒有呼叫 `check_answer`、有沒有照著改，只能靠提示詞，要強制得由平台在送出前呼叫。看不到的和不存在的，說法一定要一字不差（`nothing`、`getRecord` 的 404、欄位不存在），新增會回報「沒有」的地方也要這樣做。共用金鑰不給負責人的 email。量模型答得準不準用 `ux/answers/`（做法與成績在 [loop.md](loop.md#ai-的回答對不對得回來源)），`test/answers.test.ts` 測不用模型的部分。提示詞由準備上架的那一邊維護。
+- 貼在表上的告示（`shared/sign.ts`、`web/src/Sign.tsx`，存在 `tabloom.signs`，一張表一則）：說的是內容能不能用，所以不收進 `Notices`，印出來也在；過了 `ends` 就不再讀出來。`signsFor` 列出這張表自己的，以及帶出、統計過來的那些表的，新增會列出數字的地方（畫面、報告、送出去的摘要、金鑰的查詢）都要用它。請大家改看的那張表（`instead`）看不到時不說出名稱。貼了以後由 `fresh.signed` 讓開著的畫面馬上重新讀。給金鑰的是 `notices`，放在 `summary` 後面，不含貼的人的 email。 訂閱整張表的人也收得到（`watches.ts` 的 `signed`，用 `signs.table_oid` 對），只改日期不算新貼的；這一欄加上以前貼的不通知。
 - 表格與欄位的說明（`NotesDialog.tsx`、`schema.ts` 的 `saveNotes`）：存成 PostgreSQL 的 COMMENT，直接連線的工具也讀得到。系統目錄所有連得進資料庫的帳號都讀得到，所以說明和表格、欄位的名稱一樣，不能寫機密；從 tabloom 則只看得到自己看得到的表格的說明。會重新建立欄位的功能（改算式、改成連結、拆表）要記得把說明帶過去。
 - 範本（`shared/templates.ts`、`server/templates.ts`、`web/src/Templates.tsx`）：一個範本是好幾張表，連同算出來的欄位、規則、檢視與報告在同一個交易裡建立。內容全部是編造的，日期從建立那天算起，提醒和日曆才看得到東西；照片在 `server/samples/`。哪幾筆是範例記在 `base` 檢視的 `config.sample`（同一次建立的 `group` 相同），畫面靠它顯示「看完了，換成自己的」；清掉就是一般的刪除，所以能復原。改過的先問，自己的資料連到的範例留著，免得那一格變空白。範本的題目來自大家常提的需求，但欄位要寫成一般化的，不能放需求原文、單位、人名或客戶。檢視的篩選不要寫死某一筆範例，換成自己的資料後會變成空白。算出來的欄位預設排在最後面、要捲動才看得到，重要的用 `order` 往前移。加新的範本只要改 `shared/templates.ts`，`test/templates.test.ts` 會檢查每個檢視都建得起來、打開就有東西。
+- 有名稱的連結（`format.ts` 的 `namedLink`）：單行文字寫「名稱 https://…」就只顯示名稱。存的是一般文字，不是新的欄位類型，所以匯出、串接和 AI 讀到的都是完整的一段；檔案與權限留在原本的系統，tabloom 不會去讀那個網址。
 - 範本要示範每一種功能：新增功能時，在最適合的範本加一筆 `tries`（名稱、小圖、在哪個檢視、一句話怎麼試），挑選視窗、首頁和表格上方會自己列出來；小圖畫在 `web/src/Sketch.tsx`。建立的表都以 `SAMPLE_PREFIX`（「範本-」）開頭。範例裡的留言與等同意的修改在表格建好之後才放（`server/app.ts` 的 `talk`）。會送到外面的功能不能放進範本。
 - 貼上資料（`PasteView.tsx`、`server/compare.ts`、`shared/match.ts`）：建議放進哪張表，逐筆分出新增、修改、一樣與很像的，寫入時走 `/paste`。空白不蓋掉原本的內容，比對後被別人改過的列會跳過（`expect`）。同一筆的判斷和匯入共用 `sameKey` 與 `KEY_NAME`，另外支援由好幾個欄位組成的唯一規則。沒有 Tab 的文字（LINE、信件、PDF、Markdown、舊系統的報表）由 `shared/plain.ts` 找出清單在哪幾行、怎麼分欄，看不出來時才當成一段文字。目前不用 AI，一段文章拆不出欄位；要不要用 AI、用哪個模型由使用者決定。
 - 分組可以分兩層、收合、只看數字（`rows.ts` 的 `listGroups`）：分頁時展開的組占它的筆數，收合的組占一列（`items`）。「只看數字」存在檢視裡，個別展開或收合只影響自己的畫面。
 - 每個人看到不同的資料（`server/limits.ts`、`LimitDialog.tsx`、`Filters.tsx`）：用 PostgreSQL 的資料列權限（RLS）。受限制的表格有一條所有人適用的 `tabloom_everyone`，再替每個受限制的角色加一條只會縮小範圍的 `tabloom_rows_…`；最後一個限制移除時，表格恢復原狀。條件也存在 `tabloom.limits`，畫面才顯示得出來。只適用於 tabloom 建立帳號的同事。整張表藏起來（`RowLimit.hidden`）是收回那個角色對表格與相關配對表格的權限；改變權限時 `grant` 會略過藏起來的表格。連到看不到的表格的欄位，`catalog.ts` 直接不列出來；直接連線仍讀得到那一欄的編號，因為權限是整張表一起給的。
+- 只算到一部分的數字（`shared/seen.ts`）：看得到的不是全部時，合計、統計欄位和拿它再算的都要說「只算你看得到的」。新增會顯示數字的地方（圖、報告、寄出去的摘要、列印）時用 `table.limit` 與 `isPart`、`partsOf` 判斷；圖和報告用到看不到的欄位時，`View.less` 為真。
+- 下載的 Excel 有第二頁「來源」（`web/src/origin.ts`、`writeXlsx` 的 `source`）：`files.ts` 的函式都要給 `origin`，新增下載的入口時才不會漏掉。`openBook` 認得這一頁，改完再匯入時不算；很大的檔案存成 CSV，沒有這一頁。
 - 每一欄看得到、遮住還是看不到（`limits.ts` 的 `showColumns`、`keepColumns`，`server/masks.ts`，`shared/mask.ts`）：設定在 `RowLimit.columns`。看不到與遮住的，資料庫都一樣不給：收回整張表，再用 PostgreSQL 的欄位權限只開放其他欄，不開放刪除。遮住的樣子由 tabloom 用管理者的連線讀原文、產生後才送出，只做給本人自己讀得到的那幾筆。遮住的欄位放在 `Table.masked`，不在 `fields` 裡，所以搜尋、篩選、排序、統計、問問看都當它不存在；新增會列出欄位的地方不必另外擋，要顯示時才去讀 `masked`（前端由 `api.ts` 的 `withMasked` 放回去，類型是 `masked`）。貼上或匯入時收不下的欄位一定要說出來（`TableView.tsx` 的 `notPasted`、`PasteView` 與 `ImportDialog` 的 `covered`）。會動到結構的路徑都由 `keepColumns` 收尾：改名跟著換，新的欄位先藏起來。代表名稱的欄位被藏或遮住時（`Table.unnamed`），連過來的只顯示編號。「看得到全部」要用 `seesAll` 判斷，不要只看 `limit`。
 - 一條規則（不能重複、不能重疊、資料庫的 CHECK）同時用到看得到與看不到的欄位時，能修改的人試幾次就猜得出內容，所以 `checkRulesClosed` 會擋下，之後才加規則也會。
+- 「隱藏」只是畫面不列出，「不給某些人看」才是權限，測試時每個人都先按錯，所以兩個一定放在一起（`WhoSees.tsx`，用 `useWhoSees` 從任何地方打開；存的仍然是 `RowLimit.columns`）。設定完用 `SeenAs.tsx` 畫出對方看到的樣子，不要只用文字說。
+- 單筆資料的面板（`RecordPanel.tsx`）：中途才出現的提示放在下面的按鈕旁邊，不能插在欄位上面，否則手機上會按到別格；選項的「＋ 別的…」在原地打字。
+- 整欄空著的單選用 `FillDialog.tsx` 一組一組填，其他的仍然用 `BulkDialog.tsx`。
 - 移除的同事加回來、金鑰拿掉的表格選回來時沿用原本的限制（`server/past.ts`、`tabloom.past_limits`）：用當時每一欄的代號對回現在的名稱，對不上、條件裡的選項或連結名稱改過（`Meta.outdate`）就整張先藏起來。紀錄認的是表格的編號，不是名稱。同事不在時新增的表格與欄位也先藏起來；藏起來的欄位不見了（例如拆到別張表）或移除時連不上資料庫，就全部先藏起來。改名稱或選項的新功能都要呼叫 `outdate`。
 - 把欄位改成連結並「把找不到的加到」另一張表時，`previewConnect` 的 `seenBy` 列出誰會因此看到原本看不到的內容（`limits.ts` 的 `newlySeen`）；畫面要先勾選「我知道」，伺服器也會核對名單。`PUT /keys/:id` 沒有提到的表格照原本的，要全部開放得給空的條件。
 - 欄位等級的建議（`shared/grade.ts`）：一般、敏感、機密三級，還沒接到畫面。預設公開與黑白名單的定案、做的時候要守住的事、施工順序都在 [permissions.md](permissions.md)，改權限之前先看。
@@ -90,6 +106,7 @@
 - 改成用挑的時對不到的（`FieldDialog.tsx` 的 `Matched`）：很像的由 `similarFinder` 猜，剛好一筆才建議；「先存好挑過的」只是把打的字改成名單上的寫法（`onTidied`），欄位還沒變，可以復原。
 - 一格寫了好幾個名稱（`connect.ts` 的 `SEPARATOR`、`many`）：拆開後各自對應，建立配對表格（`addLinks`）；不在清單的篩選條件由 `keepLinkFilters` 移除。
 - 改回自己打字（`disconnectField`）：把對方的名稱與帶出來的內容寫成真的欄位，對方那張表不動。回傳的 `LinkBack` 記著每一筆原本挑了誰，按「復原」時由 `reconnectField` 接回去，會弄丟內容就擋下。有人看不到對方全部資料時不能改，否則會露出內容。拆成另一張表的反悔也走這裡。
+- 寬表與排班格（檢視的 kind 是 `wide`，設定在 `config.wide`；`shared/wide.ts`、`server/wide.ts`、`Wide.tsx`、`Roster.tsx`、`WideSetup.tsx`）：和照寬表填寫不同，資料庫的結構完全不變，只是把長表排成另一個樣子，所以一張表可以有好幾種。打字的樣子把排出來的內容當成一張假的表交給 `Grid`，選取、貼上、往下填都共用。寫回去只走 `changeWide`：有一筆就改、沒有就新增、清空後只剩分類的欄位就刪掉；同一格有好幾筆的一律不動，點開來分別改；送出時帶著當時看到的內容，被別人改過的留著。排班格是同一份設定加上 `blocks`，拖曳是改那一筆自己的欄位（有結束日的整段一起移），走一般的修改與復原。連續打字的寫入排隊送出（`TableView.tsx` 的 `queue`），復原要等它寫完。`tidyWide`（`shared/report.ts`）固定設定的順序，新增設定時也要加在那裡，否則會被拿掉。測試在 `test/relayout.test.ts` 與 `ux/wide.test.ts`。
 - 照寬表填寫（`shared/spread.ts`、`server/spread.ts`、`SpreadDialog.tsx`）：「1月、2月…」改存成明細表的列（`unique(連結, 月份)`，月份是每月 1 日的日期），原本的欄位變成 `Field.cell`，只存在設定資料庫。`isBorrowed` 對它是真的，但可以修改；讀用 `valueExpr`，寫只走 `rows.ts` 的 `saveCells`：空白就刪掉那一筆（有別的資料連著時只清空），0 照樣存。剛好等於各月加總的欄位改成 `rollup`。`key` 是原本欄位的編號，修改紀錄與最近刪除靠它對上。在寬表改的只記在寬表那一列，明細表的一筆讀紀錄時再到寬表把那一格的找出來（`history.ts` 的 `#wide`）。
 - 明細表的權限跟著寬表（`limits.ts` 的 `limitDetails`）：看不到的列有另一條規則（`tabloom_cells_`），整張藏起來時一起收回，重新開放時一起還回去。金鑰只選寬表時，明細只開放用到的欄位（`roles.ts` 的 `shareCells`）。明細表不能另外限制，也不能再攤開。
 - 名稱改了，條件跟著改（`server/follow.ts`）：篩選、提醒、上色與權限的條件存的是名稱，所以選項改名、名單上的名稱改了、把幾種寫法併成一種（`Change.same`）之後都要一起換。併進原本就有的名稱時，條件兩個都留著，復原後才找得到。改名前後，受限的同事看到的必須是同一批，會變的由 `guardNames` 在提交前擋下；新增會改資料的路徑時，要呼叫 `writeLogged`，或把 `guard` 交給 `applyChange`。條件裡的內容真的不在了，由 `gone.ts` 說明。
@@ -104,7 +121,10 @@
 - 剛按下儲存就換到別張表：`api.ts` 的 `saving` 記著還沒存完的修改，新打開的表格等它們存完再查一次，筆數才不會少算。
 - 連結欄位也能用「是」「不是」篩選，比對的是對方的名稱。
 - 手機（`Cards.tsx`、`phone.ts`）：畫面窄時一筆一張卡片，點開用 `RecordPanel` 修改；「改看表格」記在那支手機上。`Grid.tsx` 新增的功能，要想一下卡片需不需要。
-- 建立新表時選誰看得到（`Audience.tsx`，API 的 `hiddenFrom`）：在 `app.ts` 的 `create` 裡和建表同一個交易，所以不會有短暫露出。只有管理者能選，預設都看得到。新增其他建立表格的入口時也要放上 `Audience`。
+- 建立新表時選誰看得到（`Audience.tsx`，API 的 `hiddenFrom`）：在 `app.ts` 的 `create` 裡和建表同一個交易，所以不會有短暫露出。只有管理者能選，直接當正式時預設都看得到。新增其他建立表格的入口時也要放上 `Audience`，它會先問要當草稿還是正式。
+- 草稿與正式（`server/drafts.ts`、`tabloom.drafts`、`StageDialog.tsx`）：沒有紀錄的表就是正式，所以以前的表、直接在資料庫建立的表都不變。草稿由資料庫擋：`settle` 收回沒受邀的角色對這張表的所有權限，共用金鑰與程式帳號也一樣，變成正式時照原本的限制開放。`Meta.limits` 讀到的是現在的樣子（草稿時沒受邀的人是看不到），要存、要搬或要改寫限制時一定用 `savedLimits`，否則會把「草稿看不到」存成永久的限制。群組共用一個角色，只邀請其中一位時，角色有權限、其他人由 `Catalog` 擋掉；群組的帳號不會離開伺服器。成員、群組或限制有變動後都要呼叫 `#syncDrafts`。寬表的明細表跟著寬表。API 不寫 `draft` 就是正式，畫面和 AI 建立的預設是草稿。
+- 放著的草稿（`drafts.ts` 的 `staleDrafts`、`remindDrafts`，畫面在 `App.tsx` 的 `asks` 與 `StageDialog.tsx`）：放 7 天問負責的人，再 14 天還沒決定也問管理者，平台總覽只有張數（風險 `drafts`）。只提醒，**絕不自動公開或刪除**（使用者決定，2026-12-30）。信裡的連結是 `?stage=1`，只打開「要不要變成正式」，按了才變。`tabloom.drafts` 的 `since` 是從哪天開始算（說「還在準備」或換人負責時重算），`mailed` 是寄到第幾次，所以每一次只寄一封。草稿只能交給看得到它的人。
+- 表名旁只有一格狀態（`StateTag`），一次只寫一種：草稿、正式。之後的「封存」也放在這一格，不要另外加標籤；告示、負責人與更新時間放在別的地方。草稿不催「定期確認」。
 - 代號（`shared/csv.ts` 的 `CODE_NAME`）：分機、工號這類欄位匯入時是文字，已經是數字的也不加千分位。代表一筆資料的欄位由 `catalog.ts` 的 `labelFieldOf` 決定，姓名、名稱優先於排在前面的代號。
 - 尋找與取代（`ReplaceDialog.tsx`）：用圖表的 API 列出一欄有哪些內容，寫入走 `history.apply` 並帶 `expect`，所以能復原、不會蓋掉別人剛改的。
 - 最近改了什麼（`RecentDialog.tsx`、`history.ts` 的 `recent`）：最近 300 次修改與新增（`added`，一分鐘內接著新增的在畫面上放在一起），和單筆的紀錄共用 `#read` 過濾權限；之後又改過的（`latest` 是 false）不能勾。
@@ -159,6 +179,8 @@
 - 換人負責（`shared/handoff.ts`、`server/handoff.ts`、`web/src/Handoff.tsx`）：整個資料庫的交接（負責人、代理人）本來就有，這裡補的是單一張表。「看懂這張表」（`guide`）全部由現有紀錄整理，不要加要人另外填的欄位；只有 `canKeep` 的人看得到，因為裡面有誰改了幾次，看的人仍然只給 `prefs.readers` 的級距。負責的人停用、被移除、變成只能看，或 60 天沒進來，由 `leaving` 列給管理者，建議最近最常改的人；不自動換人，按下（`assign`）才換。成員被移除時 `tabloom.managers` 會跟著刪，所以 `databases.ts` 的 `keepDuties` 先把它留成 `tabloom.checks` 裡 `every = NEVER` 的一筆；新增移除成員或降低權限的地方也要用它。沒有改設定資料庫的結構：剛交到手上（`handed:`、`took`）、先不換（`stay:`，90 天）、寄過信（`left:`）都存在 `tabloom.prefs`，前兩種帶表格編號，搬移時由 `deploy/move.sh` 換掉。沒有代理人的資料庫，負責人停用後在系統管理員的畫面最上面提醒（`Asked` 的 `stuck`）。有郵件伺服器時每小時檢查一次、同一件只寄一次。
 - 換人管理（`databases.ts` 的 `handOver`，使用者決定，2026-12-29）：原本的連線改用新管理者的編號重新加密存放，密碼不會送到畫面；他以前的限制與 tabloom 替他建的帳號一併刪掉。原管理者換成新建的「可以改」帳號；資料庫帳號沒有 CREATEROLE 時，他要自己輸入帳號。還沒開啟邀請的人不能接手。密碼本身沒有換，所以做完會提醒請資料庫管理者換掉。
 - 這筆有錯（`tabloom.reports`、`server/reports.ts`、`Reports.tsx`）：存哪一筆、他寫的話與他填好的內容（`payload`，加密，每格記著欄位編號、要改成什麼、他當時看到的），資料每次用查詢的人的權限現讀。能填的欄位由 `canCorrect` 決定，用他自己的結構檢查，看不到的欄位和不存在的回答一樣；圖片、檔案與連結用文字說。這裡不寫資料：維護的人按「照這樣改」走一般的 `/changes`，所以能復原，也照樣受「修改要先經過同意」管；`expect` 是他畫面上看到的，剛被別人改過就不動。復原時 `undo` 讓那一件回到還沒處理。只有 `canKeep` 的人看得到大家說的、能結案（`how` 是 `applied`、`done`、`kept`，不改一定要有 `reply`）；說的人看得到自己那幾件，結果列在提醒，打開那一筆就算看過（`seen`），處理好後留兩週。看不到那一筆的人送出與結案都回 404。刪除、改編號時由 `followRows` 和留言一起跟著走，編號給了別筆也不會改錯筆；新增要跟著一筆走的東西，加進 `FOLLOWS`。
+- AI 告訴維護的人（工具 `tell_keeper`，HTTP 是 `POST /api/v1/tell`，`app.ts` 的 `tellFor`）：`wrong` 走「這筆有錯」同一套（`reports.add`，`ai` 為真），用本人的帳號確認看得到，不必能修改；同一件再送不會變兩件。`missing` 記在 `tabloom.missing`（`server/missing.ts`、`Missing.tsx`）：只存缺哪一類資料（加密）與哪張表，不存是誰問的，所以連系統管理員也查不到；看起來像 email、電話、編號的不收，人名認不出來，只在工具說明裡請 AI 不要寫。回給 AI 的話不看那類資料有沒有。能維護整張表的人看得到，沒有表的只給資料庫的管理者。共用的金鑰不是某個人，不能用。送出前要先問本人只寫在說明裡，伺服器擋不了 AI 沒問就送。平台的 AI（`personal(key, true)`）只能查詢與用這個工具，存著的 `can_write`、`can_create` 不算數。
+- 自己在畫面上說少了哪一筆（`Missing.tsx` 的 `TellMissing`，`POST /api/databases/:db/missing`）：和 AI 說的存在同一個地方，`person` 為真；一樣不存是誰說的，回答也不看那筆存不存在。自己寫的可以寫是哪一筆，所以不檢查像不像編號或電話。
 - 留言與提到同事（`tabloom.comments`、`tabloom.comment_readers`、`server/comments.ts`、`Comments.tsx`）：內容加密。留言是自由寫的，可能抄了某一欄的內容，所以看得到那一筆還不夠：`shown` 記下寫的人當時看得到哪幾欄（遮住或只看得到一部分的也算），讀的人每一欄都要看得到完整的內容（`whole`：連過去、帶出來、統計與算式連它依據的一起看）才讀得到；寫的人確認過沒有寫到，才能另外開放給某一個人（`cleared`）。只看設定，不比對現在的內容，否則改掉連結或清空那一格就讀得到以前的留言。欄位用代號認（`keysOf`，連同它依據的別張表的欄位，要和 `whole` 一致），刪除後只有寫的時候就沒有任何限制的人（`free`）讀得到。看不到的留言不列，也不說有幾則。留言跟著那一筆走：`history.save` 與 `saveImport` 會呼叫 `followRows`，改編號時跟著換、刪除時記下時間、復原時接回來，編號給了別筆就永遠收起來（`gone`）；新增會改資料的路徑時一樣要經過 `history.save`。一筆從看不到變成看得到時，以前的留言也跟著看得到，和修改紀錄一樣。提到我的只出現在左邊的「提醒」，打開看過就消失，不另外送 Teams，避免變成兩套通知。自動通知（`tabloom.notices`）也在同一份提醒裡（`useDuties`），首頁列的也是它。透過群組使用的人共用一個角色，`people` 每個群組只問其中一位；他們不算在 `free` 裡，欄位刪除後就讀不到以前的留言。停用之後讀得到，不能再加、再刪。測試在 `test/comments.test.ts`。
 - 訂閱變更（`tabloom.watches`、`server/watches.ts`、`Watches.tsx`）：只記誰訂了什麼、看到什麼時候（`seen_at`、`mailed_at`），不替每個人存通知；內容由 `history.changes` 從修改紀錄用收的人現在的權限算，每週整理也用它，所以一次改很多筆自然合成一則，看不到的修改就像沒有發生（只看得到一部分的人也不會知道有他看不到的修改）。新增會改資料的路徑時一樣要經過 `history.save`，否則不會通知；訂閱的那一筆改編號、刪除、復原時由 `comments.ts` 的 `followRows`、`bringBack` 跟著走，和留言同一段；已經刪除的只說刪除，編號給別筆用時不接過去（`changes` 的 `gone`）。左側與首頁沿用 `useDuties` 帶 `seen` 的項目，每分鐘問一次，先只查設定資料庫。信由 `notify` 每分鐘的 `tick` 寄，等 10 分鐘收齊，一個人在一個資料庫一小時最多一封，不寫內容。測試在 `test/watches.test.ts`、`test/leaks.test.ts`，畫面在 `ux/together.test.ts`。
 - 修改要先經過同意（`tabloom.gates`、`tabloom.proposals`、`server/gates.ts`、`server/proposals.ts`、`Gate.tsx`）：
@@ -171,7 +193,8 @@
 - 填過的表單（`FormView.tsx` 的 `FilledForms`）：只在瀏覽器記名稱與連結，依 email 分開，不記填了什麼。
 - 請每個人確認自己的資料（`server/asks.ts`、`AskDialog.tsx`）：用「人員」或名稱是 email 的文字欄位找到本人（`canBeAsked`）。只能看的人填好對的內容（`changes`，連到別張表的欄位除外）或寫下哪裡不對，存在 `tabloom.answers`，不會改到資料；維護的人按「照他說的改」才走 `history.apply` 寫入，所以能復原；能改的人直接改，存好就算確認過。每張表同時只有一次，重新開始會清掉上一次的回覆。不用登入就能回覆的連結屬於對外公開，要先問使用者。
 - 使用狀況（`shared/usage.ts` 列出統計的項目、`server/usage.ts`、`web/src/usage.ts`）：畫面只回報打開與停留，完成與失敗由伺服器依請求自己數（`DONE`）。使用者編號只在記憶體裡停留到寫入為止，存下來的只有每天、哪一類使用者、哪個功能、幾次。對話框加上 `use` 就會統計打開的次數。
-- 大家在用你的資料（`shared/readers.ts` 的 `tell`、`prefs.ts` 的 `readers`、`Readers.tsx`）：從每個人上次打開每張表的時間（`tabloom.prefs` 的 `view:`）直接算，沒有另外記錄，也不改設定資料庫。伺服器只送出人數的級距（5 位以上、10 位以上…）與部門名稱，確切人數、時間與是誰都不出去：看的人不到 5 位、或剛好每個人都看過就退一級；部門裡要有 5 位打開得了、3 位打開過才寫。要顯示得更細之前先問使用者。部門就是群組（`tabloom.group_people`）。
+- 大家在用你的資料（`shared/readers.ts` 的 `tell`、`prefs.ts` 的 `readers`、`Readers.tsx`）：從每個人上次打開每張表的時間（`tabloom.prefs` 的 `view:`）與他的 AI 上次查每張表的時間（`asked:`，`prefs.asked`，查詢、看一筆、看改了什麼都算，列出表格不算）直接算，同一個人算一次；共用的金鑰不是人，不算。伺服器只送出人數的級距（5 位以上、10 位以上…）與部門名稱，確切人數、時間與是誰都不出去：看的人不到 5 位、或剛好每個人都看過就退一級；部門裡要有 5 位打開得了、3 位打開過才寫。要顯示得更細之前先問使用者。部門就是群組（`tabloom.group_people`）。
+- 有沒有發揮作用（`server/success.ts`、`Success.tsx`，在平台總覽）：有人管、有人用、問題有解決三張圖，只看整體，不能拿來比較個人，也還沒有訂目標（使用者決定，2026-12-30：先試用兩週看實際數字）。有人管：每小時檢查資料庫時算好張數，放進 `tabloom.sizes` 的 `facts.care`；負責人的算法和 `care.ts`、`Meta.checks` 要一致，範例與約定「不用確認」的不算。以後有草稿、封存的表或測試區，也要在 `caredFor` 排除。有人用：`members.used_on` 只記每個人最後一天，所以寫入時就把這週（星期一開始）的人數記進 `tabloom.weekly`，只有人數；個人金鑰與平台的 AI 由 `registrar.opened` 算到本人，共用金鑰不知道是誰，不算；這週才加入的不算回來；不到 `FEW` 位時伺服器就不送出人數。問題有解決：直接從 `tabloom.reports` 算，看過決定不改的與範本編造的不算。
 - 站內說明（`Help.tsx`）：依權限只列做得到的事，步驟旁的按鈕用 `data-guide` 找到畫面上的位置並標出來。新增或改名功能時一起改這裡，`ux/paths.test.ts` 會用三種身分、電腦與手機檢查每一項都指得到。選單用 `MenuItem`，名稱說不清楚的加一行說明。範例是編好的一份清單（`PasteView.tsx` 的 `EXAMPLE`），走一般的貼上流程建立新表，沒有另外的伺服器程式。
 - 版面檢查（`ux/looks.ts`）：用放滿內容的示範資料走過電腦與手機的主要畫面，東西超出畫面、超出方塊、輸入格太窄、主要按鈕要捲動才看得到、列印出選單都會擋下。新增畫面時加進 `VIEWS`；刻意做成左右滑動的地方加進 `slides`；`looks.test.ts` 的 `KNOWN` 是還沒修好的問題，修好就刪掉那一行。CI 另外和 main 比同一組畫面（`compare-looks.ts`），在檢查結果的摘要列出哪些不一樣，前後對照圖在 `looks` 附件，不擋合併。
 - 資料對不對（`ux/trust.test.ts`）：在畫面上清掉、貼上、往下填、刪除再復原，兩個人同時改，以及表格、圖表、報告、統計、問問看的合計，都直接查資料庫核對。會動到存檔、復原或計算的修改先看這裡。
@@ -185,6 +208,7 @@
 - 問問看裡的花、用、賣、剩（`askRules.ts` 的 `readSpent`、`readSold`、`readVerbs`）：動詞決定要看哪個數字，答案沒有用到那個數字時一定放進 `unsure`。沒看懂的由 `restate` 換成表格上的說法再讀一次，讀得完整才採用，所以不影響原本答得出來的；新的說法優先加在這裡。欄位名稱裡剛好有某個選項時（「現行主板」裡的「主板」），由 `outsideNames` 擋下，不當成條件。「用了幾趴」是 `per` 加上 `unit: '%'`，「平均一個月多少」是 `each`（除以有填的月數）。
 - 問問看裡的生日（`ask.ts` 的 `yearly`）不管哪一年，換成「這個月（每年）」這種條件，規則和模型都會經過；只能照月份找，問某一天或某個星期時列出那個月的，並把那段話放進 `unsure`。「下星期要還的」（`askRules.ts` 的 `owed`）只看應該還、繳的那天，沒有這種欄位就說沒看懂。
 - 系統導讀（步驟在 `chapters.ts`，走的方式在 `Tour.tsx`，由 `App.tsx` 的 `startTour`、`tourVisit`、`endTour` 帶著走）：共十章，章節名稱在 `shared/tour.ts`。第一次進來自動帶第一章，之後從「怎麼用」最上面接著看或挑一章；沒有權限的章節與步驟不列。走完的章節記在 `users.display` 的 `toured`（代號陣列，空的是跳過），跟著帳號。從連結來看某一筆或某個畫面的人先不打擾，回到首頁才帶。
+- 動手練習（關卡在 `shared/practice.ts`，假資料與判斷在 `server/practice.ts`，畫面是 `Practice.tsx`）：導讀只帶人看，練習讓人真的動手，兩個入口的說法要分得出來。九關由淺入深，第九關從三個情境抽一個。有沒有做對由伺服器看資料判斷（`TESTS`），用什麼方法做到都算；過了的步驟不會退回。練習的表名稱以「練習-」開頭，記在 `base` 檢視的 `config.sample.practice`，`catalog.ts` 的 `forMe` 只給本人看；清掉、換一關或 30 天沒接著練就刪除（`purgePractice`）。進度存在 `users.display.practice`，沒有動設定資料庫的結構。步驟不寫長句子：`way` 畫成一串按鈕，`nextMove.ts` 找出現在該按哪裡並圈起來，所以按鈕改名時 `way` 也要跟著改，`ux/practice.test.ts` 只按圈起來的地方走完每一關，對不上就會失敗。
   - 每一步寫要去哪裡（`go`）、依序按哪些（`open`）、圈哪裡（`at`），會真的打開那個畫面。**`open` 只能放「打開」的按鈕，不能放會存檔、送出或下載的**；`ux/tour.test.ts` 會比對走完前後整個資料庫都沒變。
   - 新增功能時，在 `chapters.ts` 合適的章節加一步。改了按鈕的文字或樣式名稱，找不到的步驟會被略過，測試就會失敗。
   - 其他操作測試預設當作看過，要測第一次進來時用 `open` 的 `tour`；加上 `TOUR_SHOTS=目錄` 會存下每一步的截圖。
@@ -219,11 +243,17 @@
 - 時間軸（`Timeline.tsx`）與圖庫（`Gallery.tsx`）：和看板、日曆一樣登記在 `layouts.ts`。拖曳的共用程式在 `track.ts`，手機上按住再拖的在 `hold.ts`（自動測試與盲測用 `ux/person.ts` 的 `fingerDrag` 模擬手指）。甘特圖改日期前先用 `outdated()` 重讀一次，會牽動的有變就不存、說明是誰改了哪一件；新增改日期的方式時也要經過它。手機往下捲時由 `tuck.ts` 收起搜尋與篩選。圖表並排比時，`Slot.even` 標出整格都來自填齊的資料，只有這種格子能拿來比。日曆與時間軸改日期後，由 `Calendar.tsx` 的 `alsoBusy()` 查同一個人那幾天的其他事。報告「整份改看別段時間」只存在自己的畫面，不寫進設定；圖表用 `within` 收這個條件，才不受「符合任一項」影響。手機上報告的清單靠 `td` 的 `data-label` 排成一筆一段，改資料的面板固定在畫面下半。圖庫的圖片由瀏覽器直接向網址讀取，伺服器不經手。
 - 顏色（`COLORS`、`style.css` 的 `[data-hue]`）：八種顏色的順序檢查過色盲看不看得出來，不要換順序。使用者自己選過的標籤畫成實心（`data-strong`），沒選過的是淡色。
 - 每個人的顯示方式與公司風格（`shared/theme.ts`、`web/src/theme.ts`、`LooksDialogs.tsx`、`server/brand.ts`）：前者存在 `tabloom.users.display`，不分資料庫；後者只有一列（`tabloom.brand`），登入前就看得到，實際的名稱與標誌只在畫面上設定，不進 repo。主色由 `accentsOf` 調到淺色與深色底上都有 4.5 倍對比；過期、刪除的顏色固定，不跟著主色。`style.css` 的字級照常寫 px，建置時由 `vite.config.ts` 乘上 `--fs`；列高與留白用 `--row`、`--pad`。改版面後用 `LOOKS_DISPLAY` 跑 `ux/looks.test.ts`，看特大與緊湊時有沒有擠壞。
-- 節慶佈置（`shared/festive.ts`、`web/src/Festive.tsx`）：只看使用者那裡的日期，不必有人去開關（使用者要的就是不用每年提醒）。農曆節日是照曆書寫下來的，到 2060 年；不要改用 `Intl` 的農曆，它把 2027、2030 年的春節都算錯一天。加一個節日：在 `festivalsOf` 寫日期與祝福，在 `ART`、`CHARMS` 各畫一張，`ux/festive.test.ts` 的 `DAYS` 加一天。清明不放；圖裡可以用紅色，按鈕與文字不行。個人的開關是 `Display.festive`。
+- 節慶佈置（`shared/festive.ts`、`web/src/Festive.tsx`）：只看使用者那裡的日期，不必有人去開關（使用者要的就是不用每年提醒）。農曆節日是照曆書寫下來的，到 2060 年；不要改用 `Intl` 的農曆，它把 2027、2030 年的春節都算錯一天。加一個節日：在 `festivalsOf` 寫日期與祝福，在 `ART`、`CHARMS` 各畫一張，`ux/festive.test.ts` 的 `DAYS` 加一天。清明不放；二十四節氣只放冬至與立春（使用者決定），立春遇到春節或元宵就讓開，冬至那天蓋過聖誕節；圖裡可以用紅色，按鈕與文字不行。個人的開關是 `Display.festive`。
 - 顯示方式與依條件上色（`shared/look.ts`、`LookDialog.tsx`、`MarksDialog.tsx`）：存在「全部資料」那一列設定（`base`）的 `looks` 與 `marks`，每個檢視都相同；一個顏色可以有好幾個條件（`and`，用 `markFilters` 一起取出來），少了任何一個就整個拿掉，不然會標到不該標的；欄位改名、刪除、選項改名時在 `meta.ts` 一起改。上色在瀏覽器裡判斷（`matches`），結果要和伺服器的 `filterSql` 一樣，`test/look.test.ts` 會逐一比對，新增條件時兩邊都要加。
 
-- 改或刪欄位前先看會影響誰（`shared/impact.ts`、`server/impact.ts`、`server/plans.ts`，畫面是 `Impact.tsx`）：用管理者看到的完整結構找，再拿掉要改的人看不到的，只留數量；人數只說級距。`findUses` 要和 `meta.ts` 的 `rewriteViews` 一致，`test/impact.test.ts` 真的刪掉欄位，比對有變的設定事前都列出來了，所以檢視、報告或自動化多一種用到欄位的設定時，兩邊與測試都要加。會跟著刪除的欄位由 `schema.ts` 的 `goneWith` 找。金鑰與直接連線的帳號只知道讀得到，不知道有沒有用到。通知存在 `tabloom.plans`，只送給看得到那一欄的人，打開時再確認一次；欄位改好後改寫成「已經」。
+- 改或刪欄位前先看會影響誰（`shared/impact.ts`、`server/impact.ts`、`server/plans.ts`，畫面是 `Impact.tsx`）：用管理者看到的完整結構找，再拿掉要改的人看不到的，只留數量；人數只說級距。`findUses` 要和 `meta.ts` 的 `rewriteViews` 一致，`test/impact.test.ts` 真的刪掉欄位，比對有變的設定事前都列出來了，所以檢視、報告或自動化多一種用到欄位的設定時，兩邊與測試都要加。會跟著刪除的欄位由 `schema.ts` 的 `goneWith` 找。金鑰與直接連線的帳號只知道讀得到，不知道有沒有用到。通知存在 `tabloom.plans`，送給最近打開過、訂閱整張表，或設定直接受影響的人，而且只送給看得到那一欄的人，打開時再確認一次；欄位改好後改寫成「已經」。
 - 分享給群組（管理群組的入口在帳號選單的「系統管理」，不是系統管理員的負責人在分享時看到該找誰，名單來自 `members` 的 `admins`；分享與限制都記群組的編號，所以改名不影響；`tabloom.groups`、`shares`，`server/groups.ts`、`databases.ts` 的 `sync` 與 `#arrange`）：一個群組在一個資料庫只有一個 PostgreSQL 角色，成員共用，所以有人加入或離開時不必改資料庫。每次請求都重新確認他還在群組裡、沒有被移除、沒有過期，`sync` 只是把名單與個人的 AI 金鑰整理成一致。限制設在群組上，代號是 `group:編號`，和金鑰的 `key:編號` 走同一套；因為不是一個人，不能用「是他本人」當條件。個別設定優先於群組；從群組改成個別時沿用群組的限制，不會變寬。管理者移除的人記在 `tabloom.blocked`，不會因為在群組裡又看得到。離開群組、停止分享時，群組當時的限制也記進 `past_limits`（停止的分享記在 `team:編號`）：先在同一個交易裡記成全部藏起來，再換成真正的限制，所以之後加回來不會突然看到更多。跟著公司帳號的群組讀 `OIDC_GROUPS_CLAIM`，只在登入時更新，14 天沒登入就不算。
+- 組織異動（`server/org.ts`、`review.ts`、`trail.ts`、`shared/org.ts`，畫面是 `OrgDialog.tsx`、`AccessReview.tsx`）：
+  - 變動紀錄 `tabloom.access_events` 由設定資料庫的觸發程序寫，所以不管從哪裡改都不會漏；「是誰、為什麼」用 `because()` 與 `withDoing()` 帶進交易（`db.ts` 的 `transaction` 會呼叫 `sign`，直接用 `pool.query` 改權限的由 `trace` 包成交易）。新增和權限有關的表時，加進 `trail.ts` 的 `WATCHED` 與觸發程序。條件裡可能有資料，只記表名；系統管理員看的那份連表名都不給。
+  - 離開群組要和 `flagMoved` 在同一個交易：它記下 `members.asked_at`，14 天後（`databases.ts` 的 `GRACE`、`OVERDUE`）那份權限就不算，不必等整理。使用者決定的規則（2026-12-30）：先留 14 天，沒確認就停。回到原本的部門時 `unflag` 會取消。
+  - 登入帶來的部門經過 `arrive`：同一個部門一天內少了 3 人以上且超過一成，或多了 5 人以上且超過一半，後面的人先照舊（`users.company_held`），等系統管理員確認。照舊的不會因為一直登入而延長，最慢 14 天失效。
+  - 貼上名單與合併拆分的預覽是真的做一次再復原（`rehearse`），所以和套用的結果一定一樣；套用時核對 `seen`，中間有人改過就要重看。合併拆分先在每個資料庫準備好新的角色（`copyShare`），有一個連不上就整個不做。「先留給原本的人」是名稱有「（調整前）」、`leftover_at` 有值的群組，只會減少，不能加人。
+  - 哪些人在群組裡一律讀 `tabloom.group_people`，不要直接讀 `group_members`，過渡期限只有那裡有算。
 - 申請使用（`server/requests.ts`、`web/src/Sharing.tsx`）：打開不能看的資料庫連結就能申請，由管理者決定；不告訴申請的人資料庫名稱與管理者是誰，但看得出這個編號有沒有資料庫。
 - 權限的測試（`test/leaks.test.ts`）：用每一種成員的身分把每個 API 都試一遍，再用他的資料庫帳號直接連線；AI 與其他系統的查詢金鑰也一樣。看不到的內容都含「密」、看不到的名稱都含「薪」，回應裡出現就是外洩。新增 API 時要在 `ATTEMPTS` 加上怎麼試，否則測試會失敗。
 - 共用的設定給出去之前先經過 `meta.ts` 的 `seenOnly`，拿掉讀的人看不到的欄位；存回來時用 `keepUnseen`、`keepUnseenLayout` 補回。調整結構一律由 `app.ts` 的 `alter` 先檢查 `own`，因為有些調整只改設定資料庫，PostgreSQL 不會擋；用管理者帳號執行時，錯誤說明裡若有他看不到的名稱會換掉。
@@ -265,7 +295,8 @@
 
 ## 進行中
 
-- 分開開發的功能分批併進 `main`（分支 `claude/project-thread-zk6dmy`）：第一批（#193 到 #198）已合併；第二批是 #199 到 #212、#214 與 #229；第三批是其他排隊中的 PR，併在一起測完再進。
+- 分開開發的功能已分三批併進 `main`：#193 到 #198、#199 到 #212 與 #214、#213 與 #215 到 #234（另含 #229 的版本編號與套件每週更新）。每一批都跑過完整的操作測試與權限外洩測試。
+- 接著對照[驗收清單](acceptance.md)實際操作畫面，並檢查功能之間有沒有重複或衝突、很多表時的速度。Dependabot 開的 PR 等搬檔案的整理開始前再看。
 - 併完後對新功能跑掃讀試用（遮住說明），電腦和手機分開算，標準在 [docs/loop.md](loop.md)；沒過就改，換新的試用者再測。
 
 ## 接下來
@@ -274,6 +305,8 @@
 
 ## 重要決定
 
+- **沒有權限的表也讓人知道有這張**（使用者決定，2026-12-31）：建表前與找表格時，看得到表名、相近的欄位與找誰開放，看不到內容，才不會各自再建一份。表名本身就要保密的，先留在草稿。
+- **測試區是整個系統的，草稿是一張表的**（使用者決定，2026-12-30）：測試區給人試功能，每天重建；真的資料只放正式區。在正式區裡，新表先是草稿，按一下變成正式，資料不搬動。已經有人在用的表也可以改回草稿，但要先看過會影響誰。畫面上不寫「部署」。
 - **AI 能做什麼由開金鑰的本人決定**（使用者決定，2026-12-28）：查、新增、修改與建立新表，不超過本人的權限；刪除資料、改現有的欄位與改權限不開放。大家共用的金鑰仍然只能讀；要讓它依提問的人過濾資料，需要 AI 平台把提問者的登入身分傳過來，先問使用者。
 - **不要露出公司名稱與 email。** 合併前確認 GitHub 帳號已開啟隱藏 email，pull request 說明不加寫有帳號的署名行。
 - **各部門共用一個 database，各自一個 schema**（使用者決定，2026-12-30）：跨部門才能直接一起查，每個人的列與欄限制照樣有效；維護的東西也最少。沒有選每個部門一個 database，因為互查要靠 `postgres_fdw`，要超級使用者安裝，還要替每個人設定對應的帳號，設錯就會看到全部。
@@ -287,5 +320,6 @@
 - **規則存在 PostgreSQL**，其他程式寫入時也擋得住。tabloom 建立的用名稱開頭 `tabloom_rule_` 辨認，內容從系統目錄讀回。時段規則把對象轉成單一數字的範圍，就不必安裝 `btree_gist`。
 - **篩選先只影響自己**，存成檢視才會共用。
 - **設定資料庫只增加、只放寬**（`server/settings.ts`）。每一版的設定只執行一次（`tabloom.applied`），換回上一版時跳過，所以舊版還在用的表、欄位不能刪除、改名或加上更嚴的規定，否則換回去就啟動不了。
-- **PR 只用 PostgreSQL 17 檢查，合併後的 `main` 才跑 16、17、18。** 合併後要看 `main` 的檢查；失敗時先修好再合併下一個。`main` 沒過就不會發布新的映像檔。畫面測試自己一組，`ux/paths.test.ts` 依名稱分成三份同時跑（`ux/part.ts`），新的測試會自己分到其中一份。
+- **PR 只用 PostgreSQL 17 檢查，合併後的 `main` 才跑 16、17、18。** 合併後要看 `main` 的檢查；失敗時先修好再合併下一個。`main` 沒過就不會發布新的映像檔。畫面測試分在兩台機器，`ux/paths.test.ts` 依名稱分成兩份同時跑（`ux/part.ts`），新的測試會自己分到其中一份。
+- **版本與更新。** 每月 1 日把最近檢查全部通過的 `main` 編成一版（`release.yml`，例如 `v2027.1`），映像檔用同樣的編號，不重新打包。套件每週一由 Dependabot 開 PR，檢查通過就合併；大版本要看過更新說明。Node.js 與 PostgreSQL 的大版本不自動換。正式站目前仍跟著 `main`。
 - 識別名稱一律從系統目錄取得並經過 `quote`，值一律用參數傳遞。

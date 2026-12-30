@@ -1,11 +1,12 @@
 import type { Browser, Page } from 'playwright-core'
+import { purchasing } from './books.ts'
 import type { newWorld } from './world.ts'
 
 /** 在電腦與手機寬度檢查的畫面。內容刻意放滿：很多個檢視、比較長的金額，因為擠壓只在功能合在一起時才出現。 */
 type World = Awaited<ReturnType<typeof newWorld>>
 
 /** 可以直接打開的檢視；名稱同時是截圖的檔名。 */
-const VIEWS = ['看板', '日曆', '時間軸', '圖庫', '每月預算', '交叉表', '月報', '登記表單', '跨表總表'] as const
+const VIEWS = ['看板', '日曆', '時間軸', '圖庫', '每月預算', '交叉表', '月報', '登記表單', '跨表總表', '寬表', '排班格'] as const
 
 export async function fill({ call }: World) {
   const at = '/tables/專案'
@@ -28,6 +29,8 @@ export async function fill({ call }: World) {
   await view('overview', '月報', { tiles: [{ table: '專案', total: { op: 'sum', field: '預算' } }, { table: '專案', total: { op: 'max', field: '預算' } }, { table: '專案', view: chart.id }, { table: '專案', list: true }] })
   const [work, client] = [{ table: '工作', link: '專案', back: true }, { table: '客戶', link: '客戶' }]
   await view('across', '跨表總表', { across: { rows: [work], match: 'all', filters: [], sorts: [], totals: { b: 'sum', e: 'sum' }, columns: [{ id: 'a', path: [], field: '名稱' }, { id: 'b', path: [], field: '預算' }, { id: 'c', path: [client], field: '名稱' }, { id: 'd', path: [work], field: '名稱' }, { id: 'e', path: [work], field: '工時' }] } })
+  await view('wide', '寬表', { wide: { rows: ['狀態'], column: '截止日', cells: ['預算'], every: 'month', sums: true } })
+  await view('wide', '排班格', { wide: { rows: ['狀態'], column: '截止日', cells: ['名稱'], every: 'day', span: 'week', blocks: true } })
   // 成員清單有人時，權限的選單與「移除」才會出現。
   await call('POST', '/members', { email: 'reader@example.com', access: 'view' })
   const members: { userId: string; email: string }[] = (await call('GET', '/members')).members
@@ -44,7 +47,7 @@ export const problems = (page: Page) => page.evaluate(() => {
   const name = (e: Element) => `「${(e.getAttribute('aria-label') || (e instanceof HTMLSelectElement ? e.selectedOptions[0]?.text : (e as HTMLElement).innerText) || e.getAttribute('placeholder') || e.className || e.tagName).trim().split('\n')[0]!.slice(0, 24)}」`
   const seen = (e: Element) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && e.getBoundingClientRect().width > 1
   /** 本來就設計成左右滑動的地方；其他地方要滑才看得到，就是被切掉了。新增這種地方時加在這裡。 */
-  const slides = (e: Element) => !e.closest('.month > header') && !!e.closest('.grid, .kanban, .calendar, .time-box, .cross-box, .gains, .views, .pills')
+  const slides = (e: Element) => !e.closest('.month > header') && !!e.closest('.grid, .roster, .kanban, .calendar, .time-box, .cross-box, .gains, .views, .pills')
 
   if (document.documentElement.scrollWidth > wide + 1) found.add('整頁可以往右滑動')
   const controls = [...root.querySelectorAll('button, select, input, textarea, a[href]')].filter(seen)
@@ -167,7 +170,7 @@ export async function walk(world: World, browser: Browser, device: boolean | 'wi
       await look('定時送出')
       await close()
     }
-    if (!device && !['看板', '登記表單', '跨表總表'].includes(view)) await each(`${view}（列印）`, await onPaper(page), page)
+    if (!device && !['看板', '登記表單', '跨表總表', '寬表'].includes(view)) await each(`${view}（列印）`, await onPaper(page), page)
   }
   // 更新前的比對、所有表格的搜尋與要處理的。
   await side('專案')
@@ -178,6 +181,17 @@ export async function walk(world: World, browser: Browser, device: boolean | 'wi
   await page.getByRole('button', { name: '更新原有的資料' }).click()
   await page.getByRole('region', { name: '會更新的' }).waitFor()
   await look('匯入比對')
+  await close()
+  // 一次搬好幾份：兩份不一樣還沒選，和選好之後點開一張。
+  if (phone) await page.getByRole('button', { name: '所有表格', exact: true }).click()
+  await page.getByRole('button', { name: '＋ 新增表格' }).last().click()
+  await page.getByText('匯入 Excel 或 CSV', { exact: true }).last().click()
+  await page.locator('dialog input[type=file]').setInputFiles(Object.entries(purchasing()).map(([name, buffer]) => ({ name, mimeType: 'application/octet-stream', buffer })))
+  await page.locator('.book-box').first().waitFor()
+  await look('一次搬好幾份')
+  await page.getByRole('button', { name: '用「廠商通訊錄」' }).click()
+  await page.locator('.book-box', { hasText: '採購明細' }).click()
+  await look('一次搬好幾份，點開一張')
   await close()
   const open = async (name: string) => {
     if (phone && !await page.locator('.sidebar[data-open=true]').count()) await page.getByRole('button', { name: '所有表格', exact: true }).click()

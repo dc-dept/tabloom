@@ -1,7 +1,7 @@
 import { canKeep, isQuiet, seesAll, sureEvery, type Care, type Quiet, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import type { Db } from './db.ts'
-import { tableOid } from './trash.ts'
+import { tableOid, tableOids } from './trash.ts'
 
 /** 一次最多問這麼多張，先問停最久的；其他的等這幾張處理完。 */
 const AT_ONCE = 3
@@ -10,13 +10,11 @@ export interface Keeper { id: string; email: string }
 /** 指定過的人。here 是他還在用；idle 是幾天沒進來。 */
 export interface Assigned extends Keeper { table: string; oid: string | null; here: boolean; idle: number | null }
 
-/** 約定過的照約定，沒有的話是建立這張表的同事。人離開之後紀錄還在，才知道要問誰接手。已經刪除、封存的表不算。 */
+/** 約定過的照約定，沒有的話是建立這張表的同事。人離開之後紀錄還在，才知道要問誰接手。 */
 export const ASSIGNED = `select x.database_id, x.table_name, x.oid, x.user_id, u.email, u.active and m.user_id is not null and coalesce(s.access, m.access) is distinct from 'view' as here, current_date - m.used_on as idle
   from (select coalesce(c.database_id, g.database_id) as database_id, coalesce(c.table_name, g.table_name) as table_name, case when c.user_id is null then g.table_oid end as oid, coalesce(c.user_id, g.user_id) as user_id
           from tabloom.checks c full join tabloom.managers g on g.database_id = c.database_id and g.table_name = c.table_name) x
-  join tabloom.users u on u.id = x.user_id left join tabloom.members m on m.database_id = x.database_id and m.user_id = x.user_id left join tabloom.shares s on s.id = m.share_id
-  where not exists (select from tabloom.views v where v.database_id = x.database_id and v.table_name = x.table_name and v.kind = 'base' and v.config ? 'deleted')
-    and not exists (select from tabloom.table_use t where t.database_id = x.database_id and t.table_name = x.table_name and t.archived_at is not null)`
+  join tabloom.users u on u.id = x.user_id left join tabloom.members m on m.database_id = x.database_id and m.user_id = x.user_id left join tabloom.shares s on s.id = m.share_id`
 
 /** 每張表由誰負責。指定的人不在了就先由管理者顧著，不會自動換給別人。 */
 export async function keepers(db: Db, database: string) {
@@ -46,12 +44,12 @@ export async function careOf(db: Db, target: Db, cat: Catalog, table: Table, { d
  * 已經約定多久確認一次（或說不用問）的，照約定；沒有別人在看，或有其他程式直接寫入的，也不問。
  */
 export async function quietOf(db: Db, target: Db, cat: Catalog, { database, user }: { database: string; user: string }): Promise<Quiet[]> {
-  const mine = cat.tables.filter((t) => !t.check && !t.sampled && t.primaryKey && canKeep(t))
+  const mine = cat.tables.filter((t) => !t.check && !t.sampled && !t.practice && t.primaryKey && canKeep(t))
   if (!mine.length) return []
   const keeper = await keepers(db, database)
   if (keeper.owner.alone || await cat.meta.hasWriters()) return []
   const oids = new Map<number, string>()
-  for (const t of mine) { const oid = await tableOid(target, cat, t); if (keeper.of(t.name, oid).id === user) oids.set(oid, t.name) }
+  for (const [name, oid] of await tableOids(target, cat, mine)) { if (keeper.of(name, oid).id === user) oids.set(oid, name) }
   if (!oids.size) return []
   const { rows } = await db.query<{ oid: string; weeks: number; span: number; days: number }>(
     `select table_oid::text as oid, count(distinct date_trunc('week', at))::int as weeks,

@@ -100,7 +100,7 @@ export async function guardNames(tx: pg.PoolClient, db: Db, all: Catalog, table:
   for (const source of all.tables) {
     const links = source.fields.filter((f) => f.kind === 'link' && !f.lookup && f.linkTable === table.name)
     if (!links.length) continue
-    for (const { limit, ...member } of await all.meta.limits(source.name)) {
+    for (const { limit, ...member } of await all.meta.savedLimits(source.name)) {
       let filters = limit.filters
       for (const link of links) {
         for (const f of limit.filters.filter((x) => x.field === link.name)) {

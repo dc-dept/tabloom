@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Field, Row } from '../../shared/types.ts'
 import { ENDS } from './names.ts'
 import { NameDialog } from './dialogs.tsx'
@@ -28,7 +28,7 @@ export function CardFace({ table, row, fields }: Pick<LayoutProps, 'table' | 'fi
 }
 
 /** 依單選欄位分成幾欄，拖曳卡片就能改變選項。 */
-export function Kanban(props: LayoutProps) {
+export function Kanban(props: LayoutProps & { beside?: ReactNode }) {
   const { table, by, onChange } = props
   const addOption = useContext(AddOption)
   const [dragged, setDragged] = useState<{ row: Row; from: string | null } | null>(null)

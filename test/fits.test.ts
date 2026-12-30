@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { emptyConfig, type Field, type FieldKind, type Table, type ViewKind } from '../shared/types.ts'
-import { extrasOf, fitOf, openOnly, picksOf } from '../web/src/fits.ts'
+import { extrasOf, fitOf, openOnly, picksOf, guessWide } from '../web/src/fits.ts'
 
 const KINDS: Partial<Record<ViewKind, FieldKind[]>> = { kanban: ['select'], calendar: ['date', 'datetime'], timeline: ['date', 'datetime'], gallery: ['image', 'text', 'longtext'], across: [] }
 const field = (text: string): Field => { const [name, kind = 'date', ...options] = text.split(':'); return { name, kind, pgType: '', primaryKey: false, readonly: false, required: false, ...(kind === 'select' && { options }), ...(kind === 'link' && { linkTable: options[0] }) } as Field }
@@ -61,4 +61,14 @@ test('建議加上的欄位：已經有的用現有的，看得出來的不再�
   expect(extras('calendar', table('活動', '名稱:text', '日期', '承辦人:text'), { by: '日期' })).toEqual([])
   expect(extras('gallery', table('設備', '名稱:text', '圖檔:text'))).toEqual(['用照片'])
   expect(extras('chart', table('清單', '名稱:text'))).toEqual(['加日期', '加金額', '加類別'])
+})
+
+test('寬表先猜一種排法：有日期就橫著排，有班別又有人的排成排班格', () => {
+  const guess = (...fields: string[]) => { const t = { ...table('表', ...fields), primaryKey: '編號', labelField: fields[0]!.split(':')[0]! }; const w = guessWide(t); return w && [w.rows.join(), w.column, w.cells.join(), !!w.blocks] }
+  expect(guess('備註:text', '產線:select:一線:二線', '月份', '產量:number')).toEqual(['產線', '月份', '產量', false])
+  expect(guess('值班人:text', '日期', '班別:select:早班:晚班')).toEqual(['班別', '日期', '值班人', true])
+  // 沒有日期時，兩個分類一個直著、一個橫著。
+  expect(guess('型號:text', '容量:select:小:大', '單位數:number')).toEqual(['型號', '容量', '單位數', false])
+  expect(guess('名稱:text', '數量:number')).toBeNull()
+  expect(guess('日期', '數量:number')).toBeNull()
 })

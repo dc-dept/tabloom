@@ -1,14 +1,14 @@
 import { AWAY_DAYS, rhythmOf, STAY_DAYS, WEEKS, type Duties, type Guide, type Handed, type Job, type Leaving } from '../shared/handoff.ts'
 import type { AutomationConfig, Table } from '../shared/types.ts'
 import { canKeep, NEVER } from '../shared/types.ts'
-import { ASSIGNED, keepers, type Assigned } from './care.ts'
+import { ASSIGNED, keepers, type Assigned, type Keeper } from './care.ts'
 import type { Catalog } from './catalog.ts'
 import { transaction, type Db } from './db.ts'
 import type { Message } from './deliver.ts'
 import { UserError } from './errors.ts'
 import type { Prefs } from './prefs.ts'
 import { countReminders, type Viewer } from './rows.ts'
-import { tableOid, type Owner } from './trash.ts'
+import { tableOid, tableOids, type Owner } from './trash.ts'
 import type pg from 'pg'
 
 // 換人負責：接手的人一打開就看得懂，負責的人離開後不會沒有人管。不會自動換人，由管理者決定。
@@ -22,6 +22,14 @@ const TOOK = 'took'
 
 /** 最近改過這張表的人。連結跟著變空白不算有人改過。 */
 const EDITORS = `select h.user_id, count(*)::int as n from tabloom.history h where h.database_id = $1 and h.table_oid = $2 and h.action <> 'link' and h.at > now() - interval '180 days' group by h.user_id`
+
+/** 這些人停用之後，哪些資料庫由誰接、有幾張表要換人。一個一個停用和照名單一次停用，說的是同一件事。 */
+export async function dutiesOf(db: Db, users: string[]): Promise<Duties> {
+  const { rows: databases } = await db.query<Duties['databases'][number]>(
+    `select d.name, (select u.email from tabloom.users u join tabloom.members m on m.user_id = u.id and m.database_id = d.id where u.id = d.deputy_id and u.active and u.id <> all($1)) as deputy from tabloom.databases d where d.owner_id = any($1) order by d.name`, [users])
+  const { rows: [t] } = await db.query<{ n: number }>(`select count(*)::int as n from (${ASSIGNED}) a join tabloom.databases d on d.id = a.database_id where a.user_id = any($1) and d.owner_id <> a.user_id`, [users])
+  return { databases, tables: t!.n }
+}
 
 export class Handoff {
   readonly #db: pg.Pool
@@ -83,8 +91,9 @@ export class Handoff {
     const { rows } = await this.#db.query<{ key: string; value: string | null }>(`select key, value from tabloom.prefs where database_id = $1 and user_id = $2 and (starts_with(key, '${HANDED}') or key = '${TOOK}')`, [owner.database, owner.user])
     if (!rows.length) return []
     const told = new Map(rows.map((r) => [r.key, r.value])), keeper = await keepers(this.#db, owner.database), found: Handed[] = []
-    for (const t of cat.tables.filter((t) => canKeep(t) && !t.sampled && !cat.cellsIn(t.name).length)) {
-      const oid = await tableOid(target, cat, t), key = told.has(HANDED + oid) ? HANDED + oid : told.has(TOOK) ? TOOK : null
+    const mine = cat.tables.filter((t) => canKeep(t) && !t.sampled && !t.practice && !cat.cellsIn(t.name).length), oids = await tableOids(target, cat, mine)
+    for (const t of mine) {
+      const oid = oids.get(t.name)!, key = told.has(HANDED + oid) ? HANDED + oid : told.has(TOOK) ? TOOK : null
       if (key && keeper.of(t.name, oid).id === owner.user) found.push({ table: t.name, from: told.get(key)! })
     }
     return found
@@ -107,18 +116,31 @@ export class Handoff {
   async leaving(target: Db, cat: Catalog, owner: Owner): Promise<Leaving[]> {
     const keeper = await keepers(this.#db, owner.database), found: Leaving[] = []
     const { rows: stays } = await this.#db.query<{ key: string; value: string }>(`select key, value from tabloom.prefs where database_id = $1 and user_id = $2 and starts_with(key, '${STAY}') and at > now() - interval '${STAY_DAYS} days'`, [owner.database, owner.user])
-    for (const table of cat.tables) {
-      // 每一格的內容跟著攤開來填的那張表。
-      if (!canKeep(table) || cat.cellsIn(table.name).length) continue
-      const oid = await tableOid(target, cat, table), a = keeper.assigned(table.name, oid)
+    // 每一格的內容跟著攤開來填的那張表。
+    const kept = cat.tables.filter((t) => canKeep(t) && !cat.cellsIn(t.name).length), oids = await tableOids(target, cat, kept)
+    for (const table of kept) {
+      const oid = oids.get(table.name)!, a = keeper.assigned(table.name, oid)
       if (!a || a.id === owner.user || (a.here && (a.idle === null || a.idle < AWAY_DAYS || stays.some((s) => s.key === STAY + oid && s.value === a.id)))) continue
-      const able = await cat.meta.checkers(table.name)
-      const { rows: edits } = await this.#db.query<{ id: string; n: number }>(`select user_id::text as id, n from (${EDITORS}) e`, [owner.database, oid])
-      const people = able.filter((p) => p.id !== a.id || a.here).map((p) => ({ ...p, n: edits.find((e) => e.id === p.id)?.n ?? 0 })).sort((x, y) => y.n - x.n)
-      const next = people.find((p) => p.n > 0 && p.id !== a.id)
-      found.push({ table: table.name, who: a.email, days: a.here ? a.idle : null, to: next?.email ?? keeper.owner.email, people: people.map(({ email, n }) => ({ email, n })) })
+      found.push(await this.#next(cat, owner, table, oid, a, keeper.owner))
     }
     return found
+  }
+
+  /** 這張表能交給誰，最近最常改的在前面。 */
+  async #next(cat: Catalog, owner: Owner, table: Table, oid: number, a: Pick<Assigned, 'id' | 'email' | 'here' | 'idle'>, manager: Keeper): Promise<Leaving> {
+    // 還是草稿的，只能交給看得到它的人。
+    const draft = table.draft && (await cat.meta.drafts()).find((d) => d.name === table.name)
+    const able = (await cat.meta.checkers(table.name)).filter((p) => !draft || draft.open.includes(p.id))
+    const { rows: edits } = await this.#db.query<{ id: string; n: number }>(`select user_id::text as id, n from (${EDITORS}) e`, [owner.database, oid])
+    const people = able.filter((p) => p.id !== a.id || a.here).map((p) => ({ ...p, n: edits.find((e) => e.id === p.id)?.n ?? 0 })).sort((x, y) => y.n - x.n)
+    const next = people.find((p) => p.n > 0 && p.id !== a.id)
+    return { table: table.name, who: a.email, days: a.here ? a.idle ?? 0 : null, to: next?.email ?? manager.email, people: people.map(({ email, n }) => ({ email, n })) }
+  }
+
+  /** 管理者要把一張表交給別人時，能交給誰。 */
+  async heirs(target: Db, cat: Catalog, owner: Owner, table: Table): Promise<Leaving> {
+    const keeper = await keepers(this.#db, owner.database), oid = await tableOid(target, cat, table)
+    return this.#next(cat, owner, table, oid, keeper.assigned(table.name, oid) ?? { ...keeper.owner, here: true, idle: 0 }, keeper.owner)
   }
 
   /** 換人負責，由管理者按。選原本那位就是先不換。回傳換了幾張。 */
@@ -126,7 +148,7 @@ export class Handoff {
     const keeper = await keepers(this.#db, owner.database), plan: { table: Table; oid: number; next: { id: string }; was: Assigned | null }[] = []
     for (const { table: name, to } of items) {
       const table = cat.table(name), oid = await tableOid(target, cat, table), next = (await cat.meta.checkers(table.name)).find((p) => p.email === to)
-      if (!next) throw new UserError(`${to} 現在不能改「${table.name}」，或看不到全部的資料，請選別人。`, 409)
+      if (!next || (table.draft && !(await cat.meta.drafts()).some((d) => d.name === table.name && d.open.includes(next.id)))) throw new UserError(`${to} 現在不能改「${table.name}」，或看不到全部的資料，請選別人。`, 409)
       plan.push({ table, oid, next, was: keeper.assigned(table.name, oid) })
     }
     let changed = 0
@@ -139,6 +161,8 @@ export class Handoff {
         await tx.query('update tabloom.checks set user_id = $3 where database_id = $1 and table_name = $2', [owner.database, table.name, next.id])
         await tx.query('delete from tabloom.managers where database_id = $1 and table_name = $2', [owner.database, table.name])
         if (next.id !== keeper.owner.id) await tx.query('insert into tabloom.managers values ($1, $2, $3, $4)', [owner.database, next.id, table.name, oid])
+        // 接手的人也有時間準備。
+        await tx.query('update tabloom.drafts set since = now(), mailed = 0 where database_id = $1 and table_name = $2', [owner.database, table.name])
       }
     })
     for (const { oid, next, was } of plan) if (was?.id !== next.id && next.id !== owner.user) await this.tell(owner.database, oid, next.id, was?.email ?? null)
@@ -146,12 +170,7 @@ export class Handoff {
   }
 
   /** 停用一個人之前，先讓系統管理員知道他負責什麼；不說表格的名稱。 */
-  async duties(user: string): Promise<Duties> {
-    const { rows: databases } = await this.#db.query<Duties['databases'][number]>(
-      `select d.name, (select u.email from tabloom.users u join tabloom.members m on m.user_id = u.id and m.database_id = d.id where u.id = d.deputy_id and u.active) as deputy from tabloom.databases d where d.owner_id = $1 order by d.name`, [user])
-    const { rows: [t] } = await this.#db.query<{ n: number }>(`select count(*)::int as n from (${ASSIGNED}) a join tabloom.databases d on d.id = a.database_id where a.user_id = $1 and d.owner_id <> $1`, [user])
-    return { databases, tables: t!.n }
-  }
+  duties(user: string) { return dutiesOf(this.#db, [user]) }
 
   /**
    * 每小時一次：有人離開、還沒換人負責的，寄信給能決定的人，同一件只寄一次。
