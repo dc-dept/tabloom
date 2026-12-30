@@ -633,7 +633,8 @@ export class Databases {
       for (const { username, saved, ...m } of rows) members.push({ ...m, limits: saved.length ? await this.#limits(pool, schema, username!, saved) : [] })
       const groups: GroupShare[] = []
       for (const { username, saved, ...g } of await this.#shares(id)) groups.push({ ...g, limits: await this.#limits(pool, schema, username, saved) })
-      return { members, groups, ...await myRole(pool) }
+      const { rows: admins } = await this.#db.query<{ email: string }>('select email from tabloom.users where admin and active order by email')
+      return { members, groups, ...await myRole(pool), admins: admins.map((a) => a.email) }
     } catch (e) {
       throw explainConnectError(e) ?? e
     }

@@ -179,7 +179,7 @@ export function MembersDialog({ start, database, tables, me, company, onGroups, 
     <Dialog use="invite" wide title={`邀請同事使用「${database.name}」`} onClose={onClose}>
       {data?.canCreateAccounts && <Requests database={database.id} tables={tables} onDone={told} />}
       {data?.canCreateAccounts && <div className="way" role="group" aria-label="分享給誰"><button type="button" aria-pressed={!whole} onClick={() => setWhole(false)}>一位或幾位同事</button><button type="button" aria-pressed={whole} onClick={() => setWhole(true)}>整個部門或群組</button></div>}
-      {whole ? <ShareGroup database={database.id} tables={tables} shared={data!.groups} admin={me.admin} onManage={onGroups} onDone={told} /> : <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
+      {whole ? <ShareGroup database={database.id} tables={tables} shared={data!.groups} admin={me.admin} admins={data!.admins} onManage={onGroups} onDone={told} /> : <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
         <label>同事的 email（可以一次貼上很多個）
           <textarea autoFocus required inputMode="email" rows={Math.min(6, Math.max(1, typed.split('\n').length))} value={typed} onChange={(e) => setTyped(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !isComposing(e)) { e.preventDefault(); e.currentTarget.form!.requestSubmit() } }} /></label>
@@ -382,8 +382,9 @@ export function UsersDialog({ me, company, onGroups, onClose }: { me: Me; compan
       <ul className="people">
         {users.map((u) => (
           <li key={u.id}>
-            <span className="ellipsis">{u.email}</span>
-            <span className="hint">{!u.active ? '已停用' : u.admin ? '系統管理員' : ''}</span>
+            <span className="ellipsis">{u.email}{(!u.active || u.admin) && <small className="hint">{u.active ? '系統管理員' : '已停用'}</small>}</span>
+            {u.id !== me.id && u.active && <RemoveButton label={`${u.admin ? '取消' : '設為'}系統管理員 ${u.email}`} text={u.admin ? '取消系統管理員' : '設為系統管理員'} confirm={u.admin ? '確定取消' : '他能管理所有帳號，確定'}
+              action={async () => { await account.setAdmin(u.id, !u.admin); await load() }} />}
             {u.id !== me.id && <RemoveButton label={`${u.active ? '停用' : '啟用'} ${u.email}`} text={u.active ? '停用' : '啟用'}
               action={async () => { await account.setActive(u.id, !u.active); await load() }} />}
           </li>

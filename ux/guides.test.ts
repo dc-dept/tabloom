@@ -200,6 +200,77 @@ describe('後來加的功能', () => {
     expect(await page.locator('.home').count()).toBe(1)
   })
 
+  test('系統管理員從帳號選單直接打開「群組」並建立；電腦與手機都看得到，同事看不到', { timeout: 60_000 }, async () => {
+    for (const phone of [false, true]) {
+      const page = await enter({ phone }), name = phone ? '總務部' : '業務部'
+      await page.getByRole('button', { name: /你的帳號與設定/ }).click()
+      const item = page.getByRole('button', { name: /^群組/ })
+      await item.scrollIntoViewIfNeeded()
+      if (process.env.UX_SHOT) await page.screenshot({ path: `${process.env.UX_SHOT}-menu${phone ? '-phone' : ''}.png` })
+      await item.click()
+      const dialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: '群組' }) })
+      await dialog.getByLabel('新群組的名稱').fill(name)
+      await dialog.getByRole('button', { name: '建立' }).click()
+      await dialog.getByRole('button', { name: `「${name}」有誰` }).waitFor()
+      await dialog.getByLabel(/加入同事的 email/).fill('amy@example.com')
+      await dialog.getByRole('button', { name: '加入', exact: true }).click()
+      await dialog.getByText(`「${name}」加入了 1 位。`).waitFor()
+      if (process.env.UX_SHOT) await page.screenshot({ path: `${process.env.UX_SHOT}-groups${phone ? '-phone' : ''}.png` })
+      // 改到一半按 Esc 只取消改名，視窗還在；改好以後成員不變。
+      await dialog.getByRole('button', { name: `把「${name}」改名` }).click()
+      await page.keyboard.press('Escape')
+      await dialog.getByRole('button', { name: `把「${name}」改名` }).click()
+      await dialog.getByLabel(`「${name}」的新名稱`).fill(`${name}一組`)
+      if (process.env.UX_SHOT) await page.screenshot({ path: `${process.env.UX_SHOT}-rename${phone ? '-phone' : ''}.png` })
+      await page.keyboard.press('Enter')
+      await dialog.getByText(`「${name}」改名為「${name}一組」了，成員和分享都沒有變。`).waitFor()
+      await dialog.getByRole('button', { name: `「${name}一組」有誰` }).getByText(/^1 人/).waitFor()
+      if (!phone) continue
+      await dialog.getByRole('button', { name: `刪除「${name}一組」` }).click()
+      await dialog.getByRole('button', { name: `刪除「${name}一組」：確定刪除` }).click()
+      await dialog.getByText(`刪除「${name}一組」了`).waitFor()
+      expect(await dialog.getByRole('button', { name: /有誰$/ }).count()).toBe(1)
+    }
+    const colleague = await enter({ as: 'edit' })
+    await colleague.getByRole('button', { name: /你的帳號與設定/ }).click()
+    await colleague.getByRole('button', { name: /^顯示方式/ }).waitFor()
+    expect(await colleague.getByRole('button', { name: /^群組/ }).count()).toBe(0)
+  })
+
+  test('把既有的帳號設成系統管理員，也能取消；自己那一列沒有按鈕', { timeout: 60_000 }, async () => {
+    await world.addMember('view', 'amy@example.com')
+    for (const phone of [false, true]) {
+      const page = await enter({ phone })
+      await page.getByRole('button', { name: /你的帳號與設定/ }).click()
+      await page.getByRole('button', { name: '使用者', exact: true }).click()
+      const amy = page.locator('.people li').filter({ hasText: 'amy@example.com' })
+      await amy.getByRole('button', { name: /^設為系統管理員/ }).click()
+      await amy.getByRole('button', { name: /確定$/ }).click()
+      await amy.getByText('系統管理員', { exact: true }).waitFor()
+      if (process.env.UX_SHOT) await page.screenshot({ path: `${process.env.UX_SHOT}-users${phone ? '-phone' : ''}.png` })
+      expect(await page.locator('.people li').filter({ hasText: 'me@example.com' }).getByRole('button').count()).toBe(0)
+      await amy.getByRole('button', { name: /^取消系統管理員/ }).click()
+      await amy.getByRole('button', { name: /確定取消$/ }).click()
+      await amy.getByRole('button', { name: /^設為系統管理員/ }).waitFor()
+    }
+  })
+
+  test('負責資料庫、但不是系統管理員的人，分享給群組時看得到要找誰', { timeout: 60_000 }, async () => {
+    await world.pool.query("update tabloom.users set admin = false; insert into tabloom.users (email, admin, password_hash) values ('it@example.com', true, '')")
+    for (const made of [false, true]) {
+      if (made) await world.pool.query("insert into tabloom.groups (name) values ('業務部')")
+      for (const phone of [false, true]) {
+        const page = await enter({ phone })
+        await page.getByRole('button', { name: '邀請同事、設定權限' }).click()
+        await page.getByRole('button', { name: '整個部門或群組' }).click()
+        await page.getByText('只有系統管理員能建立群組、加人或移除人：it@example.com').waitFor()
+        expect(await page.getByLabel('哪一個群組').count()).toBe(made ? 1 : 0)
+        expect(await page.getByRole('button', { name: '管理群組' }).count()).toBe(0)
+        if (process.env.UX_SHOT) await page.screenshot({ path: `${process.env.UX_SHOT}-ask${made ? '-made' : ''}${phone ? '-phone' : ''}.png` })
+      }
+    }
+  })
+
   test('新的圖庫先選已經放了照片的欄位', { timeout: 30_000 }, async () => {
     const page = await enter()
     await table(page, '設備')

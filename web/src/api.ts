@@ -114,6 +114,7 @@ export const account = {
   users: () => request<User[]>('GET', '/users'),
   invite: (email: string, admin: boolean) => request<{ token: string; existing: boolean }>('POST', '/users/invite', { email, admin }),
   setActive: (id: string, active: boolean) => request('PATCH', path('users', id), { active }),
+  setAdmin: (id: string, admin: boolean) => request('PATCH', path('users', id), { admin }),
 
   usage: () => request<UsageReport>('GET', '/usage'),
   host: () => request<HostProblems>('GET', '/host'),
@@ -165,6 +166,7 @@ export const account = {
 
   groups: () => request<PeopleGroups>('GET', '/groups'),
   addGroup: (name: string, claim?: string) => request<{ id: string }>('POST', '/groups', { name, ...(claim && { claim }) }),
+  renameGroup: (id: string, name: string) => request('PATCH', path('groups', id), { name }),
   removeGroup: (id: string) => request<{ leftover: string[] }>('DELETE', path('groups', id)).then((r) => r.leftover),
   groupPeople: (id: string) => request<{ id: string; email: string }[]>('GET', path('groups', id, 'people')),
   addToGroup: (id: string, emails: string[]) => request<{ links: { email: string; token: string }[]; failed: string[] }>('POST', path('groups', id, 'people'), { emails }),

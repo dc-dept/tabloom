@@ -84,6 +84,21 @@ test('分享給群組：裡面的人馬上看得到，離開群組就看不到�
   expect(await seen(ben)).toEqual(['客戶'])
   expect(await roles()).toHaveLength(1)
   expect((await members()).members.map((m) => m.email)).toEqual(['owner@example.com'])
+  // 要改群組時該找誰，只告訴管理資料庫的人。
+  expect((await members()).admins).toEqual(['owner@example.com'])
+  // 哪些資料庫分享給它，也只有系統管理員看得到。
+  const listed = async (who?: string) => (await ok('GET', '/api/groups', undefined, who)).groups[0].databases.length
+  expect([await listed(), await listed(amy)]).toEqual([1, 0])
+  // 改名只換名稱：成員、分享與藏起來的表都不變。
+  await group('財務部')
+  expect((await send('PATCH', `/api/groups/${sales}`, { name: '財務部' })).status).toBe(409)
+  expect((await send('PATCH', `/api/groups/${sales}`, { name: '  ' })).status).toBe(400)
+  expect((await send('PATCH', '/api/groups/999999', { name: '不存在' })).status).toBe(404)
+  await ok('PATCH', `/api/groups/${sales}`, { name: '業務一部' })
+  expect((await members()).groups).toMatchObject([{ id: share, name: '業務一部', limits: [{ table: '薪資', hidden: true, active: true }] }])
+  expect(await seen(amy)).toEqual(['客戶'])
+  await ok('PATCH', `/api/groups/${sales}`, { name: '業務部' })
+  expect((await send('GET', url('members'), undefined, amy)).body.admins).toBeUndefined()
   expect((await members()).groups).toMatchObject([{ name: '業務部', access: 'view', people: [{ email: 'amy@example.com' }, { email: 'ben@example.com' }], removed: [], limits: [{ table: '薪資', hidden: true, active: true }] }])
 
   await ok('PATCH', url('groups', share), { access: 'edit' })
