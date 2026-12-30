@@ -1,87 +1,168 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { canArrange, type Table } from '../../shared/types.ts'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import type { Chapter } from '../../shared/tour.ts'
+import { chaptersFor, type Place, type Step, type Who } from './chapters.ts'
+import { touring } from './touring.ts'
 
-interface Step { /** 圈出畫面上的哪裡，指第一個看得到的。 */ at: string[]; title: string; text: string }
-
-/** 有欄位從別張表挑的那一張；導覽優先走這種，才看得到關聯。 */
-export const mostLinked = (tables: Table[]) => tables.find((t) => linksIn(t).length > 0) ?? tables[0]!
-const linksIn = (table: Table) => table.fields.filter((f) => f.linkTable && !f.lookup)
-
-/** 只說這個人在這張表真的看得到、做得到的。 */
-function stepsOf({ table, tables, canCreate, phone }: { table: Table; tables: Table[]; canCreate: boolean; phone: boolean }): Step[] {
-  const names = [table, ...tables.filter((t) => t !== table)].slice(0, 2).map((t) => `「${t.name}」`).join('')
-  const to = linksIn(table)[0], from = tables.find((t) => t !== table && linksIn(t).some((f) => f.linkTable === table.name))
-  const held = !!table.gate?.holds
-  const type = held ? '點格子直接打字。寫著「等同意」的，負責人同意後才會生效。' : '點格子直接打字，按 Enter 就存好，改錯了可以復原。'
-  return [
-    phone
-      ? { at: ['.bottombar button:last-child'], title: '所有的表格都在這裡', text: `一張表記一種東西，例如${names}。${canCreate ? '要新增表格，或一次找遍每張表，也按這裡。' : '一次找遍每張表，也按這裡。'}` }
-      : { at: ['.side-list'], title: '這裡是所有的表格', text: `一張表記一種東西，例如${names}。按名稱就打開。` },
-    { at: phone ? [] : ['[data-guide=find]'], title: '不知道在哪張表，就按這裡', text: '打人名、編號或電話的一部分，一次找遍每張表。' },
-    { at: phone ? ['.cards .card'] : ['.grid tbody tr:has([aria-label^="打開「"])', '.grid tbody tr'], title: phone ? '一張卡片就是一筆' : '一列就是一筆',
-      text: phone ? `點一下就打開，看完整的內容${table.can.update ? '，也在裡面修改' : ''}。` : table.can.update ? `${type}滑鼠移過去，最左邊會出現「打開」。` : '點一下就打開，看完整的內容。' },
-    { at: ['.linked-row'], title: '這張表和哪些表有關', text: `${to ? `這裡的「${to.name}」是從「${to.linkTable}」挑的，那邊改了，這裡也跟著變。` : `「${from?.name}」的每一筆，會從這張表挑一筆。`}按名稱就跳過去看。` },
-    { at: phone ? ['.toolbar'] : ['.search'], title: '只看需要的那幾筆', text: `${phone ? '在這裡搜尋和篩選。' : '打幾個字就能搜尋，也可以按「篩選」挑條件。'}只有你的畫面會變，不會動到資料。` },
-    canArrange(table)
-      ? { at: ['.table-head .tabs', '.tabs'], title: '同一份資料，換個樣子看', text: '按「＋」能加上日曆、看板或圖表，資料還是同一份。' }
-      : { at: table.views.length ? ['.table-head .tabs', '.tabs'] : [], title: '同一份資料，換個樣子看', text: '同事存好的畫面排在這裡，按一下就換。' },
-    { at: phone || !canCreate ? [] : ['.side-menu[data-use=new-table]'], title: '放進自己的清單', text: '貼上 Excel 的內容、匯入檔案，或挑一個範本，都從這裡開始。' },
-    { at: ['.help-button'], title: '忘了就按「怎麼用」', text: '每件事都有步驟，也能把按鈕圈給你看。這個導覽在最上面，隨時可以重看。' },
-  ]
+/** 找看得到的；「||」依序找，「::」後面是裡面要有的字。 */
+function look(selector: string, seen = true): HTMLElement | undefined {
+  for (const one of selector.split(' || ')) {
+    const [css, text] = one.split('::') as [string, string?]
+    const hit = [...document.querySelectorAll<HTMLElement>(css)].find((e) => !e.closest('.tour') && (!seen || e.checkVisibility()) && (!text || e.textContent!.includes(text)))
+    if (hit) return hit
+  }
 }
-
-const find = (step: Step) => step.at.flatMap((s) => [...document.querySelectorAll<HTMLElement>(s)]).find((e) => e.checkVisibility())
+const find = (step: Step) => { for (const s of step.at) { const e = look(s); if (e) return e } }
 
 interface Box { left: number; top: number; right: number; bottom: number }
 /** 目前真的看得到的範圍；比畫面長或寬的，只圈看得到的那一段。 */
 function boxOf(e: HTMLElement): Box {
   let { left, top, right, bottom } = e.getBoundingClientRect()
   const cut = (b: Box) => { left = Math.max(left, b.left); top = Math.max(top, b.top); right = Math.min(right, b.right); bottom = Math.min(bottom, b.bottom) }
-  for (let up = e.parentElement; up && up !== document.body; up = up.parentElement) if (getComputedStyle(up).overflow !== 'visible') cut(up.getBoundingClientRect())
+  // 浮在畫面上的選單不會被外面那一層裁掉。
+  for (let up: HTMLElement | null = e; up && up !== document.body && getComputedStyle(up).position !== 'fixed'; up = up.parentElement) if (up !== e && getComputedStyle(up).overflow !== 'visible') cut(up.getBoundingClientRect())
   cut({ left: 0, top: 0, right: innerWidth, bottom: innerHeight })
   return { left, top, right, bottom }
 }
 
 const GAP = 14, EDGE = 12
-/** 說明放在圈起來的旁邊，不能蓋住它；四邊都放不下才貼在畫面下面。 */
+/** 說明放在圈起來的旁邊，不能蓋住它；四邊都放不下才貼在畫面邊上，離它遠的那一頭。 */
 function beside(b: Box, width: number, height: number): CSSProperties {
   const x = Math.min(Math.max(b.left, EDGE), innerWidth - width - EDGE), y = Math.min(Math.max(b.top, EDGE), innerHeight - height - EDGE)
   if (b.bottom + GAP + height + EDGE <= innerHeight) return { left: x, top: b.bottom + GAP }
   if (b.right + GAP + width + EDGE <= innerWidth) return { left: b.right + GAP, top: y }
   if (b.top - GAP - height >= EDGE) return { left: x, top: b.top - GAP - height }
   if (b.left - GAP - width >= EDGE) return { left: b.left - GAP - width, top: y }
-  return { left: x, top: innerHeight - height - EDGE }
+  return { left: innerWidth - width - EDGE, top: b.top > innerHeight - b.bottom ? EDGE : innerHeight - height - EDGE }
+}
+
+const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
+/** 等畫面出現；太久就當作這張表沒有。 */
+async function until<T>(get: () => T | undefined, ms: number): Promise<T | undefined> {
+  for (const end = performance.now() + ms; ;) {
+    const got = get()
+    if (got || performance.now() > end) return got
+    await pause(40)
+  }
+}
+
+/** 把導讀打開的都關起來，什麼都不留。 */
+async function tidy() {
+  delete document.querySelector<HTMLElement>('.app')?.dataset.tourTools
+  for (let i = 0; i < 6; i++) {
+    const dialogs = document.querySelectorAll('dialog[open]:not(.tour)'), popover = document.querySelector('.popover')
+    const close = look('.panel > header button[aria-label=關閉] || .selected-rows button::取消選取 || .status button::不選了')
+    if (!dialogs.length && !popover && !close) return
+    dialogs.forEach((d) => d.dispatchEvent(new Event('cancel', { cancelable: true })))
+    if (popover) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    close?.click()
+    await pause(30)
+  }
+}
+
+const LOAD = 8000, APPEAR = 2500
+/** 照著打開那個畫面。只按「打開」的按鈕，不送出任何東西。 */
+async function arrive(step: Step, onVisit: (to: Place | undefined) => void, left: () => boolean): Promise<boolean> {
+  await tidy()
+  if (left()) return false
+  onVisit(step.go)
+  await pause(60)
+  if (step.go === 'list' && !await until(() => look('.sidebar'), LOAD)) return false
+  const table = !step.go || typeof step.go === 'object' && !step.go.view
+  if (table && !await until(() => look('.grid || .cards'), LOAD)) return false
+  // 手機上捲動後收起來的、平常收著的工具，先放出來。
+  document.querySelector('[data-tuck]')?.removeAttribute('data-tuck')
+  const app = document.querySelector<HTMLElement>('.app')!
+  const reach = (selector: string) => {
+    const seen = look(selector)
+    if (!seen && look(selector, false)?.closest('.toolbar')) app.dataset.tourTools = ''
+    return seen
+  }
+  for (const one of step.open ?? []) {
+    const maybe = one.startsWith('?'), selector = maybe ? one.slice(1) : one
+    const button = await until(() => reach(selector), maybe ? 60 : APPEAR)
+    if (maybe && !button) continue
+    if (left() || !button || button.matches(':disabled')) return false
+    button.click()
+    await pause(40)
+  }
+  return !!await until(() => step.at.map(reach).find((e) => e), step.open || step.go ? LOAD / 2 : APPEAR)
 }
 
 /** 一步一步圈出畫面上的東西。開著時底下按不到，才不會走到一半換了畫面。 */
-export function Tour({ onEnd, ...who }: Parameters<typeof stepsOf>[0] & { onEnd: () => void }) {
-  const [steps, setSteps] = useState<Step[] | null>(null)
-  const [n, setN] = useState(0)
-  const all = useMemo(() => stepsOf(who), [who.table, who.tables, who.canCreate, who.phone])
-  // 資料還在讀、或有別的視窗開著時先等著；這張表沒有的步驟就不說。
+export function Tour({ start, onVisit, onDone, onEnd, ...who }: Who & { start: Chapter; onVisit: (to: Place | undefined) => void; /** 走完一章。 */ onDone: (chapter: Chapter) => void; onEnd: () => void }) {
+  // 走到一半有新的內容讀進來，步驟也不能換。
+  const [chapters, setChapters] = useState(() => chaptersFor(who))
+  const [at, setAt] = useState({ chapter: Math.max(0, chapters.findIndex((c) => c.id === start)), n: 0, back: false })
+  /** 已經準備好、正在說的那一步。 */
+  const [shown, setShown] = useState<{ step: Step; chapter: number; n: number } | null>(null)
+  const visit = useRef(onVisit)
+  visit.current = onVisit
+  const chapter = chapters[at.chapter]!, step = chapter.steps[Math.min(at.n, chapter.steps.length - 1)]
+  const opened = useRef('')
   useEffect(() => {
-    if (steps) return
-    const timer = setInterval(() => {
-      if (!document.querySelector('.grid, .cards')?.checkVisibility() || document.querySelector('dialog[open]')) return
-      setSteps(all.filter(find))
-    }, 100)
-    return () => clearInterval(timer)
-  }, [steps, all])
-  return steps && steps.length > 0 && <TourCard key="card" step={steps[Math.min(n, steps.length - 1)]!} n={n} of={steps.length} onGo={setN} onEnd={onEnd} />
+    // 整章都沒有東西可以說，換下一章。
+    if (!step) return at.chapter + 1 < chapters.length ? setAt({ chapter: at.chapter + 1, n: 0, back: false }) : onEnd()
+    let gone = false
+    const key = JSON.stringify([step.go, step.open])
+    void (async () => {
+      // 有別的視窗開著時先等著，例如剛登入時的提問。
+      if (!opened.current && !await until(() => !document.querySelector('dialog[open]:not(.tour)') || gone, 600_000)) return
+      if (gone) return
+      const there = opened.current === key && !!find(step) || await arrive(step, (to) => visit.current(to), () => gone)
+      if (gone) return
+      opened.current = there ? key : 'none'
+      if (there) return setShown({ step, chapter: at.chapter, n: Math.min(at.n, chapter.steps.length - 1) })
+      // 這張表沒有的就不說，接著看下一步。測試會看有沒有跳過不該跳過的。
+      console.debug(`TOUR SKIP ${step.title}`)
+      setChapters((all) => all.map((c) => (c === chapter ? { ...c, steps: c.steps.filter((s) => s !== step) } : c)))
+      setAt((now) => ({ ...now, n: Math.max(0, now.back ? now.n - 1 : now.n) }))
+    })()
+    return () => { gone = true }
+  }, [step])
+  useEffect(() => {
+    touring.now = true
+    return () => { touring.now = false; void tidy() }
+  }, [])
+  const go = (chapter: number, n: number) => setAt({ chapter, n, back: chapter === at.chapter && n < at.n })
+  const now = shown && chapters[shown.chapter]!
+  return shown && now && (
+    <TourCard step={shown.step} busy={shown.step !== step} n={shown.n} of={now.steps.length} name={now.name} no={shown.chapter + 1} next={chapters[shown.chapter + 1]?.name}
+      onGo={(n) => go(shown.chapter, n)} onNext={() => { onDone(now.id); go(shown.chapter + 1, 0) }} onDone={() => { onDone(now.id); onEnd() }} onEnd={onEnd} />
+  )
 }
 
-function TourCard({ step, n, of, onGo, onEnd }: { step: Step; n: number; of: number; onGo: (n: number) => void; onEnd: () => void }) {
+function TourCard({ step, busy, n, of, name, no, next: following, onGo, onNext, onDone, onEnd }: {
+  step: Step; /** 正在打開下一步的畫面。 */ busy: boolean; n: number; of: number; name: string; no: number; /** 下一章的名稱。 */ next: string | undefined
+  onGo: (n: number) => void; onNext: () => void; onDone: () => void; onEnd: () => void
+}) {
   const dialog = useRef<HTMLDialogElement>(null), card = useRef<HTMLDivElement>(null), ring = useRef<HTMLDivElement>(null), next = useRef<HTMLButtonElement>(null)
   const last = n === of - 1
-  useLayoutEffect(() => { if (!dialog.current!.open) dialog.current!.showModal() }, [])
+  useEffect(() => {
+    // 底下的選單按到外面、按 Esc 就會關，所以這裡的動作不讓它們知道。
+    const box = dialog.current!, keep = (e: Event) => e.stopPropagation()
+    box.addEventListener('pointerdown', keep)
+    return () => box.removeEventListener('pointerdown', keep)
+  }, [])
   // 畫面會因為資料讀完、轉方向而移動，所以一直跟著。
   useLayoutEffect(() => {
+    if (busy) return
+    const box = dialog.current!
+    // 後開的視窗會蓋在上面，重新打開才會回到最前面。
+    if (box.open) box.close()
+    box.showModal()
     find(step)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     next.current!.focus()
-    let frame = 0, before = ''
+    let frame = 0, before = '', pulls = 0
+    const above = () => [...document.querySelectorAll('dialog[open]:not(.tour)')], under = new Set(above())
     const follow = () => {
       frame = requestAnimationFrame(follow)
-      const target = find(step), b = target && boxOf(target), { offsetWidth: w, offsetHeight: h } = card.current!
+      // 讀完資料才換上的視窗也會蓋到上面。
+      if (above().some((d) => !under.has(d))) { above().forEach((d) => under.add(d)); box.close(); box.showModal(); next.current!.focus() }
+      const target = find(step)
+      let b = target && boxOf(target)
+      // 上面的內容晚一點才讀完，會把它擠到看不到的地方。
+      if (b && (b.bottom - b.top < 24 || b.right - b.left < 24) && pulls++ < 60) { target!.scrollIntoView({ block: 'nearest', inline: 'nearest' }); b = boxOf(target!) }
+      const { offsetWidth: w, offsetHeight: h } = card.current!
       const now = JSON.stringify([b, w, h, innerWidth, innerHeight])
       if (now === before) return
       before = now
@@ -94,25 +175,26 @@ function TourCard({ step, n, of, onGo, onEnd }: { step: Step; n: number; of: num
     }
     follow()
     return () => cancelAnimationFrame(frame)
-  }, [step])
-  const forward = () => (last ? onEnd() : onGo(n + 1))
+  }, [step, busy])
+  const forward = () => { if (!busy) (last ? following ? onNext : onDone : () => onGo(n + 1))() }
   return (
-    <dialog ref={dialog} className="tour" aria-label="認識畫面" onCancel={(e) => { e.preventDefault(); onEnd() }}
-      onKeyDown={(e) => { if (e.key === 'ArrowRight' && !last) onGo(n + 1); else if (e.key === 'ArrowLeft' && n > 0) onGo(n - 1) }}>
+    <dialog ref={dialog} className="tour" aria-label="系統導讀" aria-busy={busy} onCancel={(e) => { e.preventDefault(); onEnd() }}
+      onKeyDown={(e) => { e.nativeEvent.stopPropagation(); if (busy) return; if (e.key === 'ArrowRight' && !last) onGo(n + 1); else if (e.key === 'ArrowLeft' && n > 0) onGo(n - 1) }}>
       {/* 看到圈起來的會想按，按了就往下一步。 */}
       <div ref={ring} className="tour-ring" onClick={forward} />
       <div ref={card} className="tour-card">
         <div aria-live="polite">
+          <p className="hint tour-chapter">第 {no} 章　{name}</p>
           <h2>{step.title}</h2>
           <p>{step.text}</p>
         </div>
         <div className="tour-foot">
           <span className="hint">{n + 1} / {of}</span>
-          {!last && <button className="link" onClick={onEnd}>跳過</button>}
-          {n > 0 && <button onClick={() => onGo(n - 1)}>上一步</button>}
-          <button ref={next} className="primary" onClick={forward}>{last ? '知道了' : '下一步'}</button>
+          {last && following ? <button className="link" disabled={busy} onClick={onDone}>先到這裡</button> : !last && <button className="link" onClick={onEnd}>跳過</button>}
+          {n > 0 && <button disabled={busy} onClick={() => onGo(n - 1)}>上一步</button>}
+          <button ref={next} className="primary" onClick={forward}>{!last ? '下一步' : following ? '下一章' : '走完了'}</button>
         </div>
-        {n === 0 && <p className="hint">跳過也沒關係，按「怎麼用」就能再看。</p>}
+        {last && following ? <p className="hint">下一章是「{following}」。</p> : n === 0 && no === 1 && <p className="hint">跳過也沒關係，按「怎麼用」就能再看。</p>}
       </div>
     </dialog>
   )

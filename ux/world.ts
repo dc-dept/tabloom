@@ -52,7 +52,7 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, me: e
   const tabloom = await createApp({ mail: mail.options, pool, secret: 'x'.repeat(32), url, oidc, post: async (_, body) => { sent.push(body); return { status: 202 } } })
   const { app, auth } = tabloom
   // 每個人都當作看過新手導覽，才不會擋住要測的畫面；要測導覽的用 open 的 tour。
-  await pool.query(`alter table tabloom.users alter column display set default '{"toured":true}'; update tabloom.users set display = display || '{"toured":true}'`)
+  await pool.query(`alter table tabloom.users alter column display set default '{"toured":[]}'; update tabloom.users set display = display || '{"toured":[]}'`)
   if (!big) await auth.acceptInvite(await auth.invite(email, true), 'ux-password-1')
   const { rows: [me] } = await pool.query<{ id: string }>('select id::text from tabloom.users')
   const { token } = await auth.startSession(me!.id)

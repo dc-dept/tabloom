@@ -1,3 +1,4 @@
+import type { Chapter } from '../../shared/tour.ts'
 import { Brief, Hint } from './ui.tsx'
 import { useState, type ReactNode } from 'react'
 import { doneText } from './next.ts'
@@ -187,22 +188,29 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
 }
 
 /** 放在畫面旁邊，才能一邊看說明一邊做。 */
-export function Help({ small, onTour, onExpand, onPoint, onOpen, onClose, ...who }: Omit<Parameters<typeof guides>[0], 'cards' | 'phone'> & {
+export function Help({ small, chapters, toured, onTour, onExpand, onPoint, onOpen, onClose, ...who }: Omit<Parameters<typeof guides>[0], 'cards' | 'phone'> & {
   /** 手機上縮在畫面下面，只留正在看的步驟。 */
-  small: boolean; /** 再走一次新手導覽；還沒有表格時沒有。 */ onTour: (() => void) | null; onExpand: () => void
+  small: boolean; /** 導讀的章節；還沒有表格時沒有。 */ chapters: { id: Chapter; name: string; steps: unknown[] }[]; /** 走完的。 */ toured: Chapter[]; onTour: (chapter: Chapter) => void; onExpand: () => void
   onPoint: (selectors: string[]) => void; onOpen: (action: HelpAction) => void; onClose: () => void
 }) {
   const cards = useCards(), phone = usePhone()
   const [wanted, setWanted] = useState('')
   const words = wanted.toLowerCase().split(/\s+/).filter(Boolean)
   const has = (g: Guide) => { const text = [g.title, g.also ?? '', ...g.steps.filter((s) => typeof s === 'string')].join(' ').toLowerCase(); return words.every((w) => text.includes(w)) }
+  const done = chapters.filter((c) => toured.includes(c.id)).length, upcoming = chapters.find((c) => !toured.includes(c.id)) ?? chapters[0]
   const groups = guides({ ...who, cards, phone }).map((g) => ({ ...g, list: g.list.filter(has) })).filter((g) => g.list.length)
   // 找的字就在標題上時，先打開那一則。
   const best = words.length ? groups.flatMap((g) => g.list).find((g) => words.every((w) => `${g.title} ${g.also ?? ''}`.toLowerCase().includes(w)))?.title : undefined
   return (
     <aside className="help" data-small={small} aria-label="怎麼用">
       <header><h2>想做什麼？</h2><button className="link help-more" onClick={onExpand}>看其他說明</button><button className="icon" aria-label="關閉說明" onClick={onClose}>✕</button></header>
-      {onTour && <button className="help-tour" data-use="tour" onClick={onTour}>帶我認識畫面<small>一步一步圈給你看，不到一分鐘</small></button>}
+      {!!upcoming && <button className="help-tour" data-use="tour" onClick={() => onTour(upcoming.id)}>{!done ? '帶我認識畫面' : done < chapters.length ? `接著看：${upcoming.name}` : '再帶我認識一次畫面'}<small>一步一步圈給你看，不會改到資料</small></button>}
+      {chapters.length > 1 && (
+        <details className="help-chapters">
+          <summary>分章節看每個功能（看完 {done} / {chapters.length}）</summary>
+          <ol>{chapters.map((c, i) => <li key={c.id}><button data-use="tour" onClick={() => onTour(c.id)}><span>{i + 1}. {c.name}</span><small className="hint">{toured.includes(c.id) ? '✓ 看完了' : `${c.steps.length} 步`}</small></button></li>)}</ol>
+        </details>
+      )}
       <input type="search" className="help-find" aria-label="找說明" placeholder="找說明，例如：提醒、列印" value={wanted} onChange={(e) => setWanted(e.target.value)} />
       {!groups.length && <Hint>沒有提到「{wanted.trim()}」的說明，{who.table ? '換個說法試試。' : '先打開一張表再找，才會列出那張表能做的事。'}</Hint>}
       {groups.map((group) => (

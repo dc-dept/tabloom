@@ -37,11 +37,17 @@ test('看過新手導覽記在自己的帳號，和顯示方式互不影響', as
   const me = async (who: string) => (await send('GET', '/me', undefined, who)).body.me
   const before = await me(admin)
   expect(before.toured).toBeUndefined()
-  expect((await send('PUT', '/me/toured', undefined, admin)).status).toBe(200)
-  expect(await me(admin)).toEqual({ ...before, toured: true })
+  const tell = async (chapter: string | null) => (await send('PUT', '/me/toured', { chapter }, admin)).status
+  // 跳過也算看過；走完的章節各記一次。
+  expect(await tell(null)).toBe(200)
+  expect(await me(admin)).toEqual({ ...before, toured: [] })
+  for (const chapter of ['look', 'find', 'look', null]) expect(await tell(chapter)).toBe(200)
+  expect(await tell('nothing')).toBe(400)
+  const toured = expect.toSatisfy((list: string[]) => [...list].sort().join() === 'find,look')
+  expect(await me(admin)).toEqual({ ...before, toured })
   const next = { ...PLAIN, theme: null, size: 115 }
   expect((await send('PUT', '/me/display', next, admin)).status).toBe(200)
-  expect(await me(admin)).toEqual({ ...before, toured: true, display: next })
+  expect(await me(admin)).toEqual({ ...before, toured, display: next })
   expect((await me(colleague)).toured).toBeUndefined()
 })
 

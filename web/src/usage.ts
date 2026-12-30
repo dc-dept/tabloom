@@ -1,10 +1,13 @@
 import { useEffect } from 'react'
 import { sessionHeader } from './hosted.ts'
+import { touring } from './touring.ts'
 import { CLICKS, type UsageItem } from '../../shared/usage.ts'
 
 // 記下哪個功能用了幾次、每個畫面停留多久，隔一陣子一起送出；不包含是誰，也不包含資料內容。
 const waiting = new Map<string, UsageItem>()
 function add(event: string, n: number, seconds: number) {
+  // 導讀自動打開的不算有人用。
+  if (touring.now) return
   const now = waiting.get(event) ?? { event, n: 0, seconds: 0 }
   waiting.set(event, { event, n: now.n + n, seconds: now.seconds + seconds })
 }
