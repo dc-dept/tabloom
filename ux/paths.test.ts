@@ -1629,7 +1629,7 @@ test('手機上的卡片能修改、新增、分組與多加欄位', { timeout: 
     await group.click()
     await card('山海精機').waitFor({ state: 'detached' })
     // 要調整欄位時可以改看表格，重新打開也記得。
-    await page.getByRole('button', { name: '改看表格' }).click()
+    await page.getByRole('button', { name: '其他工具' }).click(); await page.getByRole('button', { name: '改看表格' }).click()
     await page.getByRole('grid').waitFor()
     await page.reload()
     await page.getByRole('grid').waitFor()
@@ -7731,7 +7731,7 @@ test('手機篩日期、一起改日期時畫面都放得下；貼上資料時�
     await phone.getByRole('button', { name: '這個月還沒有的' }).waitFor()
     // 太寬會由 world 記下來，關掉時一起說。
     await phone.waitForTimeout(400)
-    await phone.reload(); await phone.getByRole('button', { name: '選取' }).click(); await phone.getByLabel(/全選/).click()
+    await phone.reload(); await phone.getByRole('button', { name: '其他工具' }).click(); await phone.getByRole('button', { name: '選取' }).click(); await phone.getByLabel(/全選/).click()
     await phone.getByRole('button', { name: '一起修改', exact: true }).click()
     await phone.getByRole('dialog').getByRole('button', { name: /上次點檢/ }).click()
     expect((await phone.getByRole('dialog').locator('.date-input').boundingBox())!.height).toBeLessThan(60)

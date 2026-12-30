@@ -2217,3 +2217,9 @@ th:has(+ .add) > .resizer { right: 0; }
 @media (max-width: 699px) {
   .tile-number > button { padding-right: 14px; } .tile-number .hint { padding-right: 18px; font-size: 13px; }
 }
+@media (max-width: 760px) {
+  .tile-menu > .icon { color: var(--muted); font-weight: 600; }
+  .table-head > .pill-row { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; } .pill-row > .pills { flex: 1 1 0; } .pill-row > .fab { flex: none; margin-left: auto; }
+  .pill-row:not(:has(> .pills))::before { content: attr(data-total); color: var(--muted); font-size: 14px; }
+  .table-head[data-short] > .pill-row { order: 3; flex: 1 1 100%; } .status:not(:has(> *)) { display: none; }
+}
