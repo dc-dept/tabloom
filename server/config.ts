@@ -6,6 +6,7 @@ import { createPool } from './db.ts'
 import type { MailOptions } from './deliver.ts'
 import type { OidcOptions } from './oidc.ts'
 import { platformFromEnv } from './platform.ts'
+import { SharedDatabase } from './provision.ts'
 import { setUpTrial } from './trial.ts'
 
 function oidcFromEnv(): OidcOptions | null {
@@ -60,6 +61,18 @@ export function assistantFromEnv(env: Record<string, string | undefined>): objec
   throw new Error('ASSISTANT 不是正確的 JSON。')
 }
 
+/**
+ * 這裡是不是測試區。正式區常沿用同一份設定，所以不是開關，而是寫明哪個網址是測試區：
+ * 和 TABLOOM_URL 不一樣，或不是試用站，就當作正式區。
+ */
+export function isPlayground(env: Record<string, string | undefined>, url: string): boolean {
+  if (!env.PLAYGROUND_URL) return false
+  const same = URL.canParse(env.PLAYGROUND_URL) && new URL(env.PLAYGROUND_URL).href === new URL(url).href
+  if (same && env.TRIAL === 'true') return true
+  console.error(`沒有開啟測試區的功能：${same ? '只有 TRIAL=true 的試用站能開。' : 'PLAYGROUND_URL 和 TABLOOM_URL 不一樣，所以把這裡當作正式區。'}`)
+  return false
+}
+
 /** 依環境變數啟動 tabloom；伺服器與示範資料共用。restart 是還原備份後要重新啟動自己。 */
 export async function startFromEnv(restart?: () => void) {
   const { DATABASE_URL, TABLOOM_SECRET, TABLOOM_URL, DATABASE_HOSTS, DATA_URL } = process.env
@@ -71,7 +84,7 @@ export async function startFromEnv(restart?: () => void) {
   const port = Number(process.env.PORT ?? 3000)
   const url = TABLOOM_URL || `http://localhost:${port}`
   let platform
-  try { platform = platformFromEnv(process.env) } catch (e) { console.error((e as Error).message); process.exit(1) }
+  try { platform = platformFromEnv(process.env); } catch (e) { console.error((e as Error).message); process.exit(1) }
   // 只有平台連得到 tabloom，畫面的網址也和 tabloom 自己看到的不同，不能用猜的。
   if (platform && (!TABLOOM_URL || oidcFromEnv())) {
     console.error('設定 PLATFORM 時一定要有 TABLOOM_URL，而且不能同時使用 OIDC_*。')
@@ -82,10 +95,17 @@ export async function startFromEnv(restart?: () => void) {
   if (platform) await untilReady(pool, 80_000)
   const data = DATA_URL || DATABASE_URL
   const hosts = DATABASE_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean)
+  let provisioner: SharedDatabase | null
+  try { provisioner = process.env.PROVISION_URL ? new SharedDatabase(process.env.PROVISION_URL, process.env.PGPASSWORD) : null } catch (e) {
+    console.error(e instanceof TypeError ? 'PROVISION_URL 不是完整的網址。' : (e as Error).message)
+    process.exit(1)
+  }
+  if (provisioner && hosts?.length && !hosts.includes(provisioner.host)) hosts.push(provisioner.host)
   const { app, auth, oidc } = await createApp({
-    pool, secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: aiFromEnv(), mail: mailFromEnv(), platform, assistant: assistantFromEnv(process.env), backup: process.env.BACKUP === 'true' ? new Backup(DATABASE_URL) : null, restart, hostFile: process.env.HOST_FILE || null, hookHosts: process.env.WEBHOOK_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean) ?? [],
+    pool, provisioner, ordering: provisioner !== null || process.env.DATABASE_REQUESTS === 'true', secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: aiFromEnv(), mail: mailFromEnv(), platform, assistant: assistantFromEnv(process.env), backup: process.env.BACKUP === 'true' ? new Backup(DATABASE_URL) : null, restart, hostFile: process.env.HOST_FILE || null, hookHosts: process.env.WEBHOOK_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean) ?? [],
+    playground: isPlayground(process.env, url) ? data : null,
     // 試用站只放示範資料，沒有另外設定時不能連到其他資料庫。
-    databaseHosts: hosts?.length ? hosts : trial ? [new URL(data).hostname] : null,
+    databaseHosts: hosts?.length ? hosts : trial ? [new URL(data).hostname, ...(provisioner ? [provisioner.host] : [])] : null,
   })
   app.addHook('onClose', () => pool.end())
   if (trial) await setUpTrial({ app, auth }, pool, url, data)

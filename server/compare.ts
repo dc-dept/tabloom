@@ -1,10 +1,10 @@
-import { normalizeCell } from '../shared/csv.ts'
+import { KEY_NAME, normalizeCell } from '../shared/csv.ts'
 import { fitness, looksHeaded, matchFields, sameName, similarFinder } from '../shared/match.ts'
 import { isBorrowed, type CellValue, type CompareResult, type CompareRow, type Field, type MatchResult, type Row, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
-import { convert, findNamed, findNewNames, isText, KEY_NAME, sameKey, SIMILAR_LIMIT } from './import.ts'
+import { convert, findNamed, findNewNames, isText, sameKey, SIMILAR_LIMIT } from './import.ts'
 import { getRows, textExpr } from './rows.ts'
 import type pg from 'pg'
 
@@ -28,6 +28,7 @@ export async function matchTables(db: Db, cat: Catalog, rows: string[][], headed
 
   const found = new Map<string, Map<string, Set<string>>>()
   for (const table of cat.tables) {
+    if (table.archived) continue
     const fields = table.fields.filter((f) => !isBorrowed(f) && !['checkbox', 'longtext', 'other', 'multi', 'links', 'image', 'file'].includes(f.kind))
     if (!fields.length) continue
     const { rows: hits } = await db.query<{ n: number; v: string }>(
@@ -47,7 +48,7 @@ export async function matchTables(db: Db, cat: Catalog, rows: string[][], headed
 
   /** 每個欄位現在的內容長什麼樣子，用來分辨手機、編號和名字。 */
   const samples = new Map<string, Map<string, string[]>>()
-  for (const table of cat.tables.filter((t) => t.primaryKey)) {
+  for (const table of cat.tables.filter((t) => t.primaryKey && !t.archived)) {
     const fields = table.fields.filter((f) => !isBorrowed(f) && !['longtext', 'other', 'multi', 'links', 'image', 'file'].includes(f.kind))
     if (!fields.length) continue
     const { rows: some } = await db.query<Record<string, string | null>>(
@@ -55,7 +56,7 @@ export async function matchTables(db: Db, cat: Catalog, rows: string[][], headed
     samples.set(table.name, new Map(fields.map((f, n) => [f.name, some.flatMap((r) => r[n] ?? [])])))
   }
 
-  const tables = cat.tables.filter((t) => t.primaryKey).map((table) => {
+  const tables = cat.tables.filter((t) => t.primaryKey && !t.archived).map((table) => {
     const seen = (i: number, field: string) => {
       const set = found.get(table.name)?.get(field)
       return set?.size && folded[i]!.length ? folded[i]!.filter((v) => set.has(v)).length / folded[i]!.length : 0

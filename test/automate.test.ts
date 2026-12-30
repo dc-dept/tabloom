@@ -59,7 +59,7 @@ beforeAll(async () => {
   await pool.query(`create schema ${SCHEMA}`)
   await new Promise<void>((r) => receiver.listen(0, '127.0.0.1', r))
   const at = (receiver.address() as AddressInfo).port
-  hookUrl = `http://127.0.0.1:${at}/hook?token=abc`
+  hookUrl = `http://127.0.0.1:${at}/hook?token=not-to-be-shown`
   const created = await createApp({ pool, secret: 'x'.repeat(32), url: 'http://localhost:3000', hookHosts: [`127.0.0.1:${at}`] })
   app = created.app
   hooks = created.hooks
@@ -200,9 +200,13 @@ test('欄位、選項與表格改名後照樣能用；刪除就停下來', async
   expect(r!.config).toMatchObject({ filters: [{ field: '進度' }], notify: { fields: ['經辦'] }, send: { fields: ['經辦'] }, create: { table: '驗收單', values: [{ from: '名稱' }, { self: true }, {}, { field: '結論', value: '待驗收' }] } })
   expect((await add({ 名稱: '甲', 進度: '完成', 經辦: 'part@example.com' }, 'boss', '專案')).automated).toMatchObject([{ told: 1, sent: 1, made: { table: '驗收單' } }])
   expect(await notices('part')).toHaveLength(1)
-  await ok('DELETE', url('tables', '驗收單'))
+  const { id } = await ok('DELETE', url('tables', '驗收單'))
   expect((await rules('boss', '專案'))[0]).toMatchObject({ active: false, error: '「驗收單」已經刪除' })
   expect((await add({ 名稱: '乙', 進度: '完成', 經辦: 'part@example.com' }, 'boss', '專案')).automated).toBeUndefined()
+  // 救回來就接著做。
+  await ok('POST', url('gone', id, 'restore'))
+  expect((await rules('boss', '專案'))[0]).toMatchObject({ active: true, error: null, config: { create: { table: '驗收單' } } })
+  expect((await add({ 名稱: '丙', 進度: '完成', 經辦: 'part@example.com' }, 'boss', '專案')).automated).toMatchObject([{ made: { table: '驗收單' } }])
 })
 
 test('用設定的人的權限做，不會讓人看到或做到權限以外的事', async () => {
@@ -369,7 +373,7 @@ test('通知其他系統：簽章、內容、失敗後重送，只有管理者�
   await hooks.settled()
   const { hook } = await ok<{ hook: HookInfo }>('GET', url('automations', id, 'hook'))
   expect(hook).toMatchObject({ host: new URL(hookUrl).host, sends: [{ row: '1', label: '甲', state: 'sent', error: null }] })
-  expect(JSON.stringify(hook)).not.toContain('abc')
+  expect(JSON.stringify(hook)).not.toContain('not-to-be-shown')
   const [{ headers, body }] = got as [typeof got[0] & {}]
   expect(JSON.parse(body)).toMatchObject({ type: 'row.matched', data: { automation: '通知', table: '案子', id: '1', values: { 名稱: '甲', 標籤: ['急', '大'], 金額: '12.5' } } })
   expect(headers['webhook-signature']).toBe(sign(hook.secret, String(headers['webhook-id']), Number(headers['webhook-timestamp']), body))

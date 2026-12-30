@@ -137,6 +137,18 @@ test('叫不存在的工具回協定的錯誤，認不出是誰則是工具失�
   expect(JSON.parse(result.content[0].text)).toEqual(result.structuredContent)
 })
 
+test('平台上的其他程式帶著使用者的身分，就能替他送意見', async () => {
+  people.set('amy', { active: true, preferred_username: 'amy', iss: 'https://sso.example.com' })
+  const me = as(await launch(amy)), body = { text: '找不到按鈕' }
+  const sent = await send('POST', '/api/v1/feedback', body, { 'x-person': 'amy' })
+  expect(sent.statusCode).toBe(200)
+  expect((await send('GET', '/api/feedback', undefined, me)).json().mine.map((f: { id: string; text: string }) => [f.id, f.text])).toEqual([[sent.json().id, '找不到按鈕']])
+  expect((await send('GET', `/api/v1/feedback/${sent.json().id}`, undefined, { 'x-person': 'amy' })).json().state).toBe('new')
+  expect((await send('POST', '/api/v1/feedback', body)).statusCode).toBe(401)
+  expect((await send('POST', '/api/v1/feedback', body, { authorization: 'Bearer tabloom_in_x' })).statusCode).toBe(401)
+  await pool.query('delete from tabloom.feedback')
+})
+
 test('平台的 AI 只能用本人勾選過的表格與動作', async () => {
   const me = as(await launch(amy))
   const ask = async (token: string, name = 'list_tables', args: object = {}) => (await rpc('tools/call', { name, arguments: args }, { 'x-person': token })).json().result
@@ -284,4 +296,21 @@ test('沒有設定平台時和以前一樣', async () => {
     expect((await get('/api/databases', { cookie: `tabloom_session=${token}` })).statusCode).toBe(200)
     expect((await get('/')).body).not.toContain('tabloom-platform')
   } finally { await plain.app.close() }
+})
+
+test('平台有給部門時才讀；有沒有設定，都看得到給了哪些欄位的名稱', async () => {
+  const gus = { username: 'gus', ad: { email: 'gus@example.com', department: ' 業務部 ', title: '不能露出的內容' }, roles: ['owner'] }
+  const plain = await launch(gus)
+  const { rows: [none] } = await pool.query(`select company_at from tabloom.users where email = 'gus@example.com'`)
+  expect(none.company_at).toBeNull()
+  const news = (await send('GET', '/api/org', undefined, as(plain))).json()
+  expect(news.source).toMatchObject({ reads: null, latest: null, fields: expect.arrayContaining(['ad.department', 'username']) })
+  expect(JSON.stringify(news)).not.toContain('不能露出的內容')
+  const other = await createApp({ pool, secret: 'x'.repeat(32), url: HOME, platform: { ...options, groups: 'ad.department' } })
+  try {
+    tickets.set('g', gus)
+    expect((await other.app.inject({ method: 'POST', url: '/api/auth/launch', payload: { ticket: 'g' }, headers: { ...FROM, origin: 'https://portal.example.com' } })).statusCode).toBe(200)
+    expect((await pool.query(`select company_groups from tabloom.users where email = 'gus@example.com'`)).rows).toEqual([{ company_groups: ['業務部'] }])
+  } finally { await other.app.close() }
+  expect(() => platformFromEnv({ PLATFORM: JSON.stringify({ launch: 'ticket', authority: 'A', clientId: 'A', clientSecret: 'A', redeem: 'A', userToken: 'X', requestId: 'X', errorPrefix: 'a', errorSource: 'a', groups: 'ad department' }), A: 'https://sso.example.com' })).toThrow('groups')
 })

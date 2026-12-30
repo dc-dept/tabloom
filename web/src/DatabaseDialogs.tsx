@@ -1,7 +1,8 @@
 import { HOME, hosted } from './hosted.ts'
 import { useCallback, useEffect, useState } from 'react'
-import type { Access, Database, Me, Member, Members, Table, SslMode, User } from '../../shared/types.ts'
-import { account, type NewDatabase } from './api.ts'
+import { ownsTable, type Access, type Database, type Me, type Member, type Members, type Table, type SslMode, type User } from '../../shared/types.ts'
+import { account, useApi, type NewConnection, type NewDatabase } from './api.ts'
+import { Deactivate } from './Handoff.tsx'
 import { useSide } from './phone.ts'
 import { columnsText, LimitDialog } from './LimitDialog.tsx'
 import { useAction } from './dialogs.tsx'
@@ -14,7 +15,7 @@ import { copyToClipboard, Dialog, isComposing, Hint } from './ui.tsx'
 const intoView = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' })
 
 /** 從 postgres://… 連線字串取出各欄位；不是連線字串時回傳 null。 */
-function parseConnection(text: string): Partial<NewDatabase> | null {
+function parseConnection(text: string): Partial<NewConnection> | null {
   const s = text.trim()
   if (!/^postgres(ql)?:\/\//.test(s) || !URL.canParse(s)) return null
   const u = new URL(s)
@@ -30,41 +31,48 @@ function parseConnection(text: string): Partial<NewDatabase> | null {
   }
 }
 
-export function AddDatabaseDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (d: Database) => Promise<void> }) {
-  const [d, setD] = useState<NewDatabase>({ name: '', host: '', port: 5432, database: '', schema: 'public', ssl: 'verify', username: '', password: '' })
-  const { error, busy, run } = useAction(async () => onAdded(await account.addDatabase(d)), onClose)
-  const text = (key: 'name' | 'host' | 'database' | 'schema' | 'username') =>
-    ({ value: d[key], required: true, onChange: (e: React.ChangeEvent<HTMLInputElement>) => setD({ ...d, [key]: e.target.value }) })
+export const noConnection: NewConnection = { host: '', port: 5432, database: '', schema: 'public', ssl: 'verify', username: '', password: '' }
 
+/** 連線的主機、帳號與密碼；主機那一格可以直接貼上整串連線字串。 */
+export function ConnectionFields<T extends NewConnection>({ value: d, onChange }: { value: T; onChange: (value: T) => void }) {
+  const text = (key: 'host' | 'database' | 'schema' | 'username') =>
+    ({ value: d[key], required: true, onChange: (e: React.ChangeEvent<HTMLInputElement>) => onChange({ ...d, [key]: e.target.value }) })
+  return (
+    <>
+      <label>主機（也可以直接貼上 postgres:// 開頭的連線字串）
+        <input {...text('host')} onChange={(e) => onChange({ ...d, ...(parseConnection(e.target.value) ?? { host: e.target.value }) })} />
+      </label>
+      <div className="pair">
+        <label>資料庫<input {...text('database')} /></label>
+        <label>連接埠<input type="number" min={1} max={65535} required value={d.port} onChange={(e) => onChange({ ...d, port: Number(e.target.value) })} /></label>
+      </div>
+      <div className="pair">
+        <label>帳號<input autoComplete="off" {...text('username')} /></label>
+        <label>密碼<input type="password" autoComplete="new-password" required value={d.password} onChange={(e) => onChange({ ...d, password: e.target.value })} /></label>
+      </div>
+      <details>
+        <summary>進階設定</summary>
+        <label>Schema<input {...text('schema')} /></label>
+        <label>加密連線
+          <select value={d.ssl} onChange={(e) => onChange({ ...d, ssl: e.target.value as SslMode })}>
+            <option value="verify">加密，並驗證伺服器憑證</option>
+            <option value="require">加密，不驗證憑證</option>
+            <option value="disable">不加密</option>
+          </select>
+        </label>
+      </details>
+    </>
+  )
+}
+
+export function AddDatabaseDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (d: Database) => Promise<void> }) {
+  const [d, setD] = useState<NewDatabase>({ name: '', ...noConnection })
+  const { error, busy, run } = useAction(async () => onAdded(await account.addDatabase(d)), onClose)
   return (
     <Dialog title="加入資料庫" onClose={onClose}>
       <form autoComplete="off" onSubmit={(e) => { e.preventDefault(); run() }}>
-        <label>名稱<input autoFocus placeholder="例如：業務部資料" {...text('name')} /></label>
-        <label>主機（也可以直接貼上 postgres:// 開頭的連線字串）
-          <input {...text('host')} onChange={(e) => {
-            const parsed = parseConnection(e.target.value)
-            setD(parsed ? { ...d, ...parsed, name: d.name || parsed.database || '' } : { ...d, host: e.target.value })
-          }} />
-        </label>
-        <div className="pair">
-          <label>資料庫<input {...text('database')} /></label>
-          <label>連接埠<input type="number" min={1} max={65535} required value={d.port} onChange={(e) => setD({ ...d, port: Number(e.target.value) })} /></label>
-        </div>
-        <div className="pair">
-          <label>帳號<input autoComplete="off" {...text('username')} /></label>
-          <label>密碼<input type="password" autoComplete="new-password" required value={d.password} onChange={(e) => setD({ ...d, password: e.target.value })} /></label>
-        </div>
-        <details>
-          <summary>進階設定</summary>
-          <label>Schema<input {...text('schema')} /></label>
-          <label>加密連線
-            <select value={d.ssl} onChange={(e) => setD({ ...d, ssl: e.target.value as SslMode })}>
-              <option value="verify">加密，並驗證伺服器憑證</option>
-              <option value="require">加密，不驗證憑證</option>
-              <option value="disable">不加密</option>
-            </select>
-          </label>
-        </details>
+        <label>名稱<input autoFocus required placeholder="例如：業務部資料" value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} /></label>
+        <ConnectionFields value={d} onChange={(now) => setD(now.database !== d.database && now.host !== d.host ? { ...now, name: d.name || now.database } : now)} />
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
@@ -90,7 +98,7 @@ export function CredentialsForm({ database, onSaved }: { database: Database; onS
   )
 }
 
-const ACCESS: Record<Access, string> = { view: '可以看', edit: '可以改', create: '可以改，也能建立新表' }
+const ACCESS: Record<Access, string> = { view: '可以看', edit: '可以改' }
 export const names = (list: string[]) => `「${list.join('」、「')}」`
 export const leftoverText = (roles: string[]) => `資料庫帳號${names(roles)}刪不掉，請資料庫管理者刪除。同事已經無法從 tabloom 使用，但直接連線的程式在刪除前仍然連得進來。`
 
@@ -103,11 +111,11 @@ export const linkOf = (token: string, to?: string) => `${location.origin}/#invit
 /** 先填好要邀請誰、只給看哪張表。 */
 export interface InviteStart { emails: string[]; only?: string; /** 先選好可以做什麼。 */ access?: Access; /** 邀請完關掉時，回到原本在做的事。 */ back?: () => void }
 
-export function MembersDialog({ start, database, tables, me, company, onGroups, onHanded, onAccounts, onClose }: { start?: InviteStart; database: Database; tables: Table[]; me: Me; company: boolean; /** 系統管理員管理有哪些群組。 */ onGroups: () => void; /** 已經交給別人管理。 */ onHanded: () => void; /** 改成給程式使用的帳號。 */ onAccounts: () => void; onClose: () => void }) {
+export function MembersDialog({ onHeirs, start, database, tables, me, company, onGroups, onHanded, onAccounts, onReview, onClose }: { /** 決定離開的人負責的表由誰接。 */ onHeirs: (() => void) | null; start?: InviteStart; database: Database; tables: Table[]; me: Me; company: boolean; /** 系統管理員管理有哪些群組。 */ onGroups: () => void; /** 已經交給別人管理。 */ onHanded: () => void; /** 改成給程式使用的帳號。 */ onAccounts: () => void; /** 檢查權限與看變動紀錄。 */ onReview: () => void; onClose: () => void }) {
   const [data, setData] = useState<Members | null>(null)
   const [typed, setTyped] = useState(start?.emails.join('\n') ?? '')
   const emails = emailsIn(typed)
-  const hideable = (t: Table) => t.can.alter
+  const hideable = (t: Table) => ownsTable(t)
   const [hidden, setHidden] = useState<string[]>(() => (start?.only ? tables.filter((t) => t.name !== start.only && hideable(t)).map((t) => t.name) : []))
   const [done, setDone] = useState(0)
   const [links, setLinks] = useState<{ email: string; url: string }[]>([])
@@ -120,6 +128,9 @@ export function MembersDialog({ start, database, tables, me, company, onGroups, 
   const [message, setMessage] = useState('')
   /** 剛移除的同事；他負責的資料可能還沒換人。 */
   const [left, setLeft] = useState('')
+  /** 他負責、要換人的表有幾張。 */
+  const [waiting, setWaiting] = useState(0)
+  const api = useApi()
   const [handing, setHanding] = useState<string | boolean>(false)
   const [limiting, setLimiting] = useState<Member | null>(null)
   const invited = data?.members.find((m) => m.email === link?.email)
@@ -164,7 +175,7 @@ export function MembersDialog({ start, database, tables, me, company, onGroups, 
   const change = async (m: Member, to: Access) => {
     try {
       const r = await account.setAccess(database.id, m.userId, to)
-      setMessage(`已把 ${m.email} 改成「${ACCESS[to]}」。${m.access === 'create' ? '對方建立的表改由你負責。' : ''}${unshared(r.unshared)}`)
+      setMessage(`已把 ${m.email} 改成「${ACCESS[to]}」。${to === 'view' ? '他建立過的表改由你負責。' : ''}${unshared(r.unshared)}`)
     } catch (e) {
       setMessage((e as Error).message)
     }
@@ -190,10 +201,9 @@ export function MembersDialog({ start, database, tables, me, company, onGroups, 
             <label>對方可以做什麼
               <select value={access} disabled={own} onChange={(e) => setAccess(e.target.value as Access)}>
                 <option value="view">可以看：能查資料，不能修改</option>
-                <option value="edit">可以改：和你一起新增、修改和刪除資料</option>
-                <option value="create">可以改，也能建立新表：建立的表由對方和你一起管理</option>
+                <option value="edit">可以改：一起修改資料，也能建立新表</option>
               </select>
-              <span className="hint">{own ? '看得到什麼、能不能修改，由對方自己的帳號決定。' : `${access === 'view' ? '不確定就先選這個。' : ''}之後隨時能換。`}</span>
+              <span className="hint">{own ? '看得到什麼、能不能修改，由對方自己的帳號決定。' : `${access === 'view' ? '不確定就先選這個。' : '他建立的表由他負責，你也能管理。'}之後隨時能換。`}</span>
             </label>
             {!own && <TablePicker tables={tables} hidden={hidden} open={!!start?.only} onChange={setHidden} />}
             <UntilPicker day={day} onChange={setDay} />
@@ -214,6 +224,7 @@ export function MembersDialog({ start, database, tables, me, company, onGroups, 
       {links.length > 0 && <InviteLinks links={links} company={company} onNext={start?.back && onClose} />}
       {data?.superuser && <Hint>連線帳號的權限太大，建議換掉。現在用的是超級使用者帳號。請資料庫管理者另外準備一個一般帳號，做法在 README。</Hint>}
       {message && <p key={message} ref={intoView} className="notice" role="status">{message}</p>}
+      {left && waiting > 0 && <p className="notice" role="status">他負責的 {waiting} 張表要換人。{onHeirs && <button className="link" onClick={onHeirs}>選由誰接手</button>}</p>}
       {left && tables.length > 0 && <Hint className="notice" role="status">已經移除 {left}。他負責的資料還留著，要換人的話：<button className="link" onClick={() => { location.hash = findHref(database.id, left); onClose() }}>看哪些資料寫著他</button></Hint>}
       {!!data?.members.length && <h3>已經在用的人</h3>}
       <ul className="people">
@@ -248,12 +259,14 @@ export function MembersDialog({ start, database, tables, me, company, onGroups, 
               const roles = await account.removeMember(database.id, m.userId)
               setMessage(roles.length ? leftoverText(roles) : '')
               setLeft(m.email)
+              setWaiting((await api.leaving().catch(() => [])).filter((l) => l.who === m.email).length)
               await load()
             }} />}
           </li>
         ))}
       </ul>
       {data && data.members.length > 1 && <p className="hint"><button className="link" onClick={() => setHanding(true)}>換人管理這個資料庫</button></p>}
+      <p className="hint"><button className="link" onClick={onReview}>檢查權限、看變動紀錄</button></p>
       <p className="hint"><button className="link" onClick={onAccounts}>給其他程式或 AI 使用</button></p>
       <div className="actions"><button onClick={onClose}>關閉</button></div>
     </Dialog>
@@ -385,8 +398,8 @@ export function UsersDialog({ me, company, onGroups, onClose }: { me: Me; compan
             <span className="ellipsis">{u.email}{(!u.active || u.admin) && <small className="hint">{u.active ? '系統管理員' : '已停用'}</small>}</span>
             {u.id !== me.id && u.active && <RemoveButton label={`${u.admin ? '取消' : '設為'}系統管理員 ${u.email}`} text={u.admin ? '取消系統管理員' : '設為系統管理員'} confirm={u.admin ? '確定取消' : '他能管理所有帳號，確定'}
               action={async () => { await account.setAdmin(u.id, !u.admin); await load() }} />}
-            {u.id !== me.id && <RemoveButton label={`${u.active ? '停用' : '啟用'} ${u.email}`} text={u.active ? '停用' : '啟用'}
-              action={async () => { await account.setActive(u.id, !u.active); await load() }} />}
+            {u.id !== me.id && (u.active ? <Deactivate user={u.id} email={u.email} onDone={load} />
+              : <RemoveButton label={`啟用 ${u.email}`} text="啟用" action={async () => { await account.setActive(u.id, true); await load() }} />)}
           </li>
         ))}
       </ul>

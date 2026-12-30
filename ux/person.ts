@@ -69,6 +69,11 @@ export class Person {
     this.steps += 2
     await this.page.locator('input[type=file]').setInputFiles({ name, mimeType: 'application/octet-stream', buffer: Buffer.from(content) })
   }
+  /** 選檔案的視窗裡按住 Ctrl，一次選好幾個。 */
+  async uploadAll(files: Record<string, string | Buffer>) {
+    this.steps += 2
+    await this.page.locator('input[type=file]').setInputFiles(Object.entries(files).map(([name, content]) => ({ name, mimeType: 'application/octet-stream', buffer: Buffer.from(content) })))
+  }
   cell(row: number, column: number) { return this.page.locator(`[data-cell="${row}-${column}"]`) }
 }
 

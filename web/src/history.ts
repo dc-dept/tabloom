@@ -5,13 +5,13 @@ import { useApi } from './api.ts'
 const LIMIT = 100
 /** split 是把拆開的表格整次改回去，link 是改回自己打字的欄位接回原本挑的（was 是當時一起改掉的名稱）；這兩種不能重做。 */
 export type Step = Change & { split?: SplitBack; link?: LinkBack }
-interface Stacks { undo: Step[]; redo: Step[] }
+interface Stacks { undo: Step[]; redo: Step[]; /** 還在存的修改。 */ saving: Set<Promise<unknown>> }
 // 放在元件之外，切換檢視或表格再回來仍然可以復原。
 const stacks = new Map<string, Stacks>()
 
 const stacksOf = (db: string, table: string) => {
   const key = JSON.stringify([db, table])
-  if (!stacks.has(key)) stacks.set(key, { undo: [], redo: [] })
+  if (!stacks.has(key)) stacks.set(key, { undo: [], redo: [], saving: new Set() })
   return stacks.get(key)!
 }
 function push(to: Step[], undo: Step | null) {
@@ -51,13 +51,13 @@ export const clearArrival = (db: string, table: string) => { if (arrivalAt(db, t
 export interface Stepped extends ChangeResult { undone: string }
 
 /** 按下去會動到什麼；看得出是哪一步，才敢按。 */
-export function changeText({ update = [], remove = [], restore = [], others, split, link }: Step): string {
+export function changeText({ update = [], remove = [], restore = [], others, also = [], split, link }: Step): string {
   if (link) return `「${link.was}」再從「${link.to}」挑選，每一筆都接回原本挑的`
   if (split) return `變回一張表，拿掉左邊的「${split.created}」表格，原本不一樣的內容也都放回來`
   if (others && (restore.length || remove.length)) return restore.length ? `合併的 ${restore.length + 1} 筆分開來` : '再合併一次'
   const fields = [...new Set(update.flatMap((u) => Object.keys(u.values)))]
   const named = fields.slice(0, 3).map((f) => `「${f}」`).join('') + (fields.length > 3 ? `等 ${fields.length} 欄` : '')
-  return [update.length && `${update.length.toLocaleString()} 筆的${named}改回原本的內容`, remove.length && `拿掉新增的 ${remove.length.toLocaleString()} 筆`, restore.length && `救回刪除的 ${restore.length.toLocaleString()} 筆`].filter(Boolean).join('，')
+  return [update.length && `${update.length.toLocaleString()} 筆的${named}改回原本的內容`, remove.length && `拿掉新增的 ${remove.length.toLocaleString()} 筆`, restore.length && `救回刪除的 ${(restore.length + also.reduce((n, a) => n + (a.restore?.length ?? 0), 0)).toLocaleString()} 筆`].filter(Boolean).join('，')
 }
 
 /** 某張表的修改紀錄。所有會改動資料的操作都經過這裡，才能復原。 */
@@ -69,14 +69,16 @@ export function useHistory(db: string, table: string) {
   /** 記下已經完成的修改。 */
   const record = useCallback((undo: Change | null) => { recordFor(db, table, undo); render((n) => n + 1) }, [db, table])
   const apply = useCallback(async (change: Change) => {
-    const result = await api.change(table, change)
-    record(result.undo)
-    return result
-  }, [api, table, record])
+    const { saving } = stacksOf(db, table), save = api.change(table, change).then((result) => { record(result.undo); return result }).finally(() => { saving.delete(save) })
+    saving.add(save)
+    return save
+  }, [api, db, table, record])
 
   /** 被規則擋下時，要說清楚是這一步沒有成功。 */
   const step = (from: Step[], to: Step[]) => run(from, to).catch((e: Error) => { e.message = `${from === s.undo ? '沒有復原' : '沒有重做'}：${e.message}`; throw e })
   const run = async (from: Step[], to: Step[]): Promise<Stepped | null> => {
+    // 剛改完馬上按復原：等存好才知道最後一步是哪一個，不然會去還原更早的那一步。
+    await Promise.allSettled(s.saving)
     const change = from.pop()
     if (!change) return null
     // 失敗的那一步直接丟掉，例如欄位已經刪除，否則會一直卡在同一步。
@@ -89,7 +91,7 @@ export function useHistory(db: string, table: string) {
       await api.reconnect(table, change.link)
       return { rows: [], undo: null, skipped: 0, undone: changeText(change) }
     }
-    const result = await api.change(table, { ...change, revive: true })
+    const result = await api.change(table, { ...change, revive: true, back: true })
     push(to, result.undo)
     render((n) => n + 1)
     return { ...result, undone: from === s.undo ? changeText(change) : '' }

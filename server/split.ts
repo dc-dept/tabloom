@@ -1,7 +1,8 @@
 import { renameRules, withRules } from '../shared/formRules.ts'
 import type pg from 'pg'
 import { canSplit, canSplitBy, ruleFields, ruleText, type Field, type Split, type SplitBack, type SplitPreview, type SplitSuggestion, type Table } from '../shared/types.ts'
-import { Catalog, labelFieldOf } from './catalog.ts'
+import { labelFieldOf } from '../shared/csv.ts'
+import { Catalog } from './catalog.ts'
 import { limitsOn } from './limits.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -108,6 +109,7 @@ async function checkMovable(tx: Db, cat: Catalog, table: Table, by: Field, link:
   for (const f of moving) {
     checkUnused(table, f.name)
     checkNoCells(cat, table, f)
+    if (f.ai) throw new UserError(`「${f.name}」是 AI 看「${f.ai.from}」填的，搬走以後就不會再更新。請先在它的選單選「這幾欄怎麼填」，按「不再由 AI 更新」。`, 409)
     const shown = [...lookupsOf(cat, table, f).map((l) => l.table.name), ...rollupsOf(cat, table, f).map((r) => r.table)]
     if (shown.length) throw new UserError(`「${shown[0]}」正在顯示或統計這張表的「${f.name}」，請先移除那個欄位。`, 409)
   }

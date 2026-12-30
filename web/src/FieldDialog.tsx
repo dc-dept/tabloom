@@ -1,8 +1,10 @@
+import { canProject } from '../../shared/project.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { emptyConfig, canBeUnique, canConnect, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ROLLUP_PERIODS, isBorrowed, ruleText, type Formula, type Rollup, type Row, type RollupOp, type ConnectPreview, type ConvertPreview, type EditableKind, type Field, type FieldKind, tableLike, tableNamed, type Table, type LinkBack, mostlyIn, type NameMatch } from '../../shared/types.ts'
 import { FillChoice, HowMany } from './Advice.tsx'
 import { clock, useApi } from './api.ts'
 import { saveSheet } from './files.ts'
+import { useOrigin } from './origin.ts'
 import { parseCsv } from '../../shared/csv.ts'
 import { nextColumns, periodOf, placeIn, restOfYear, restText, spreadsOf } from '../../shared/spread.ts'
 import { kindFromName, OptionsEditor, type Option } from './FieldEditor.tsx'
@@ -11,6 +13,8 @@ import { FormulaEditor, guessFormula, usable } from './FormulaEditor.tsx'
 import { KIND_LABEL, KINDS, totalLabel } from './format.ts'
 import { KIND_GIVES } from './gains.ts'
 import { companions, dating, deeperIn, MESSAGE_NAME, owing, textOf, FLOOR, gapOf, happened, rollupName, scoring, usualRollup } from './names.ts'
+import { Affects, TellThem, Told, UsedBy, useImpact } from './Impact.tsx'
+import { isUsed } from '../../shared/impact.ts'
 import { useHints } from './hints.ts'
 import { Dialog, Hint } from './ui.tsx'
 import { LinkedTables, ValueInput } from './ValueInput.tsx'
@@ -21,12 +25,18 @@ const KIND_GROUPS: [string, FieldKind[]][] = [
 ]
 
 interface Props {
+  /** 從這一欄長文字整理出新的欄位。 */
+  onMake: ((field: Field) => void) | null
   table: Table
   tables: Table[]
   /** null 表示新增欄位。 */
   field: Field | null
   onClose: () => void
+  /** 還沒刪，先通知了同事；關掉視窗並說一聲，免得以為要刪。 */
+  onTold: (text: string) => void
   /** 打開時就先選好從另一張表挑選；空字串表示還不知道是哪張表。 */
+  /** 直接寫通知，告訴同事這一欄要拿掉。 */
+  tell?: boolean | undefined
   /** 直接問要不要刪除。 */
   remove?: boolean
   /** 畫面上正在看的，拿來當例子。 */
@@ -52,8 +62,8 @@ interface Props {
   onTidied: (field: Field, tidied: { from: string; to: string }[], many: boolean) => void
 }
 
-export function FieldDialog({ table, tables, seen, field, naming, computing, bringing, connect, remove, onClose, onDone, onRules, onDropped, onMerged, onTidied, onYear }: Props) {
-  const api = useApi()
+export function FieldDialog({ onMake, table, tables, seen, field, naming, computing, bringing, connect, tell, remove, onClose, onDone, onRules, onDropped, onMerged, onTidied, onYear, onTold }: Props) {
+  const api = useApi(), origin = useOrigin()
   const [name, setName] = useState(field?.name ?? naming ?? '')
   // null 表示還沒選過，依名稱自動判斷。
   const [chosen, setChosen] = useState<Field['kind'] | 'formula' | 'lookup' | 'rollup' | null>(field?.formula ? 'formula' : field?.rollup ? 'rollup' : connect ? (connect.typed ? 'text' : connect.many ? 'links' : 'link') : field?.kind ?? (computing ? 'formula' : bringing ? 'lookup' : null))
@@ -63,6 +73,7 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
     const fields = from ? showableIn(from).filter((x) => !table.fields.some((l) => l.lookup?.link === f.name && l.lookup.field === x.name)) : []
     return f.kind === 'link' && fields.length ? [{ link: f, fields }] : []
   })
+  const written = !field && onMake ? table.fields.find((f) => f.kind === 'longtext' && canProject(f)) : undefined
   const named = links.find((l) => l.fields.some((f) => f.name === name.trim()))
   const [via, setVia] = useState<string | null>(bringing ?? null)
   const source = links.find((l) => l.link.name === via) ?? named
@@ -235,6 +246,14 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
     return to && o.was && o !== kept && options.indexOf(o) === i ? [{ from: o.was, to }] : []
   }) : []
 
+  // 從提問或「還有別的？」打開時只問那一件事，名稱與類型不必看到。
+  const guided = !!connect && (kind === 'link' || kind === 'links' || releasing)
+
+  const renaming = !!field && !guided && !converting && !!name.trim() && name.trim() !== field.name
+  // 改之前先看誰在用；查不到時照樣可以改，但要說出來。
+  const { impact, error: unknown, reload: lookAgain } = useImpact(table.name, field?.name, table.can.alter && (deleting || renaming || converting))
+  const [telling, setTelling] = useState(!!tell)
+
   const run = (action: () => Promise<unknown>) => {
     setBusy(true)
     setError('')
@@ -269,9 +288,6 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
 
   /** 轉換後會少掉內容的有幾筆。 */
   const lossy = (preview?.failing ?? 0) + (preview?.trimmed ?? 0)
-
-  // 從提問或「還有別的？」打開時只問那一件事，名稱與類型不必看到。
-  const guided = !!connect && (kind === 'link' || kind === 'links' || releasing)
 
   const submit = () => run(async () => {
     if (together) return api.addCell(table.name, { detail: together.detail, name: name.trim(), at: together.at, value: together.value })
@@ -320,18 +336,36 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
     return kind === 'link' ? api.setLookups(table.name, saved.name, shown) : undefined
   })
 
+  if (telling && impact) {
+    const action = deleting ? 'delete' : renaming ? 'rename' : 'kind'
+    return (
+      <Dialog title={`先告訴用到「${field!.name}」的同事`} onClose={onClose}>
+        <TellThem table={table.name} field={field!.name} impact={impact} action={action} {...(renaming && { to: name.trim() })} onBack={() => (tell ? onClose() : setTelling(false))} onDone={() => { if (deleting) return onTold(`已通知用到「${field!.name}」的同事，這一欄還在`); setTelling(false); lookAgain() }} />
+      </Dialog>
+    )
+  }
+
   if (deleting) {
+    const waiting = !impact && !unknown
     return (
       <Dialog title={`刪除欄位「${field!.name}」？`} onClose={onClose}>
-        <p>{field!.cell ? `只是不再顯示這一欄，填好的內容仍然在「${field!.cell.table}」。` : field!.formula || field!.rollup ? '這個欄位是算出來的，刪除後可以再建立一個。' : '這個欄位裡的所有資料會一起刪除，無法復原。'}{table.rules.filter((r) => ruleFields(r).includes(field!.name)).map((r) => `這條規則也會跟著移除：${ruleText(r)}。`)}</p>
+        <p>{field!.cell ? `只是不再顯示這一欄，填好的內容仍然在「${field!.cell.table}」。` : field!.formula || field!.rollup ? '這個欄位是算出來的，刪除後可以再建立一個。' : field!.lookup ? '只是不再顯示這一欄，對方的內容還在。' : '這個欄位裡的所有資料會一起刪除，無法復原。'}{table.rules.filter((r) => ruleFields(r).includes(field!.name)).map((r) => `這條規則也會跟著移除：${ruleText(r)}。`)}</p>
+        {waiting && <p className="hint" role="status">正在找誰在用這一欄…</p>}
+        {unknown && <p className="notice warn" role="status">查不到誰在用這一欄：{unknown}</p>}
+        {impact?.blocked && <p className="notice warn" role="status"><strong>現在還不能刪除。</strong>{impact.blocked}</p>}
+        {impact && <Told table={table.name} field={field!.name} impact={impact} onWithdrawn={lookAgain} />}
+        {impact && (isUsed(impact) ? <p>這些地方正在用{impact.shown > 0 && `，另外有 ${impact.shown} 個畫面會少這一欄`}：</p> : <p className="hint">沒有別的地方用它來篩選、計算或畫圖。{impact.shown > 0 && `有 ${impact.shown} 個畫面會少這一欄。`}</p>)}
+        {impact && <UsedBy impact={impact} table={table.name} way="delete" />}
         {!isBorrowed(field!) && !field!.formula && <p><button type="button" className="link" onClick={() => {
           const kept = [...new Set([table.primaryKey, table.labelField, field!.name].filter((n) => n !== null))].map((n) => table.fields.find((f) => f.name === n)!)
-          api.exportCsv(table.name, emptyConfig(), '', kept.map((f) => f.name)).then(async (csv) => { saveSheet(`${table.name} - ${field!.name}（刪除前）`, kept.map((f) => f.kind), parseCsv(await csv.text())) }, (e: Error) => setError(e.message))
+          api.exportCsv(table.name, emptyConfig(), '', kept.map((f) => f.name)).then(async (csv) => { saveSheet(`${table.name} - ${field!.name}（刪除前）`, kept.map((f) => f.kind), parseCsv(await csv.text()), await origin(table, { what: `「${field!.name}」刪除前的內容` })) }, (e: Error) => setError(e.message))
         }}>先下載這一欄的內容留著</button></p>}
+        {impact && impact.people === 0 && <p><strong>最近沒有同事用到，不必先通知。</strong></p>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           <button onClick={() => (remove ? onClose() : setDeleting(false))}>取消</button>
-          <button className="danger" disabled={busy} onClick={() => run(() => api.deleteField(table.name, field!.name))}>刪除欄位</button>
+          {impact && impact.people > 0 && <button className={isUsed(impact) && !impact.plan ? 'primary' : undefined} onClick={() => setTelling(true)}>{impact.plan ? '再通知一次' : '先通知他們'}</button>}
+          <button className="danger" disabled={busy || waiting || !!impact?.blocked} onClick={() => run(() => api.deleteField(table.name, field!.name))}>刪除欄位</button>
         </div>
       </Dialog>
     )
@@ -359,12 +393,17 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
             {(field ? field.formula : textOf(table)) && <option value="text of">自動組成一段文字（例如給每個人的通知）</option>}
           </select>
         </label>}
-        {!field && !guided && !together && !asked && chosen === null && kind === 'text' && (operands.length > 0 && !!formula || !!textOf(table) || links.length > 0 || sources.length > 0) && (
+        {unknown && (renaming || converting) && <p className="hint" role="status">查不到誰在用這一欄：{unknown}</p>}
+        {impact && (renaming || converting) && <Told table={table.name} field={field!.name} impact={impact} onWithdrawn={lookAgain} />}
+        {impact && (renaming || converting) && <Affects table={table.name} impact={impact} way={renaming ? 'rename' : 'kind'} onTell={() => setTelling(true)} />}
+        {!field && !guided && !together && !asked && chosen === null && kind === 'text' && <p className="few-answers"><button type="button" onClick={() => chooseKind('select')}><span className="few-sketch" aria-hidden><i /><i /><i /></span>只有幾種答案，用選的</button></p>}
+        {!field && !guided && !together && !asked && chosen === null && kind === 'text' && (operands.length > 0 && !!formula || !!textOf(table) || links.length > 0 || sources.length > 0 || !!written) && (
           <div className="ideas" role="group" aria-label="不用自己填"><span className="hint">不用自己填的：</span>
             {links.slice(0, 3).map(({ link }) => <button type="button" key={link.name} onClick={() => chooseKind(`lookup:${link.name}`)}>帶出「{link.name}」的內容</button>)}
             {sources.slice(0, 2).map((s, i) => <button type="button" key={`${s.table} ${s.link}`} onClick={() => chooseKind(`rollup:${i}`)}>數「{s.table}」有幾筆、合計多少</button>)}
             {operands.length > 0 && formula && <button type="button" onClick={() => chooseKind('formula')}>自動計算</button>}
             {textOf(table) && <button type="button" onClick={() => chooseKind('text of')}>自動組成一段文字</button>}
+            {written && <button type="button" onClick={() => onMake!(written)}>從「{written.name}」整理出來</button>}
           </div>
         )}
         {asked && !together && (kind === 'text' || ((kind === 'link' || kind === 'links') && linkTable === asked.name)) && (

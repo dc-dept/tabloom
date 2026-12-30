@@ -1,3 +1,6 @@
+import { closable } from './LimitDialog.tsx'
+import { useWhoSees } from './WhoSees.tsx'
+import { isPart } from '../../shared/seen.ts'
 import type { Gain } from './gains.ts'
 import { canPart } from './PartDialog.tsx'
 import { canReplace } from './ReplaceDialog.tsx'
@@ -7,9 +10,11 @@ import { CODE_NAME, parseCsv, toTsv } from '../../shared/csv.ts'
 import { isRoom } from './amount.ts'
 import { canBeUnique, canGate, canGroup, isBorrowed, splitMulti, totalsFor, type Arrangement, type CellValue, type Field, type Group, type GroupPath, type Row, type RowPage, type Table, type Total, canSplitBy, canConnect, type Totals } from '../../shared/types.ts'
 import { useWaitingCells, WaitingMark } from './Gate.tsx'
+import { MadeMark } from './Made.tsx'
+import { canProject } from '../../shared/project.ts'
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { canSpread, nextColumns, restOfYear, restText } from '../../shared/spread.ts'
-import { canDress, copyText, dressLabel, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
+import { canDress, copyText, dressLabel, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, namedLink, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
 import { RETURN, SETTLED, settledBy, STARTS } from './names.ts'
 import { unitOf } from './PrintSheet.tsx'
 import { clock, useApi } from './api.ts'
@@ -17,13 +22,36 @@ import { refHash } from '../../shared/pictures.ts'
 import { Attachments, uploadFiles } from './attachments.tsx'
 import { At, dragsFile, isUpload, pictureOf, Thumb, uploadPicture } from './pictures.tsx'
 import { track } from './track.ts'
-import { Chip, copyToClipboard, Found, isComposing, MenuGroup, MenuItem, OpenLink, Hint } from './ui.tsx'
+import { Chip, copyToClipboard, Found, isComposing, MenuGroup, MenuItem, NamedLink, OpenLink, Hint } from './ui.tsx'
 import { linkTo } from './place.ts'
 import { PeerCell } from './Peers.tsx'
 import { usePlace } from './together.ts'
 import { LinkedTables, ValueInput } from './ValueInput.tsx'
 
+/** 寬表借用同一個表格：欄是另一張表排出來的，一格可能有好幾筆，也可能還沒有。 */
+export interface WideGrid {
+  /** 前面幾欄是列的名稱，往右捲時留住。 */
+  lead: number
+  /** 這一欄的寬度是自己調的。 */
+  tuned: (field: Field) => boolean
+  /** 這一格不能直接打字。 */
+  fixed: (row: Row | undefined, field: Field) => boolean
+  /** 想改不能改的那一格時，說出原因或打開裡面的每一筆。 */
+  onFixed: (row: Row | undefined, field: Field) => void
+  /** 好幾筆擠在一格時寫什麼、有幾筆。 */
+  crowd: (row: Row, field: Field) => { text: string; count: number } | null
+  /** 打開這一格裡的資料。 */
+  open: (row: Row, field: Field) => void
+  /** 「加一欄」的按鈕；不能加時是 null。 */
+  add: string | null
+  /** 格子放好幾種內容時，寫在欄名上面的是哪一欄，例如「3 月」。 */
+  above: (field: Field) => { text: string; own: string; first: boolean } | null
+  /** 點一下就開始打字，給手機用。 */
+  tap: boolean
+}
+
 interface Props {
+  wide?: WideGrid
   /** 右邊開著一筆的內容，表格比較窄。 */
   narrow?: boolean
   /** 這張表還能換到什麼；和欄位有關的列在那一欄的選單。 */
@@ -79,10 +107,15 @@ interface Props {
   /** 從這個連結欄位帶出對方的其他內容；不能調整表格，或沒有可以帶的是 null。 */
   onBring: ((field: Field) => void) | null
   onDeleteField: (field: Field) => void
+  /** 先告訴用到的同事哪天要拿掉；不刪。 */
+  onTellField?: (field: Field) => void
   /** 欄位名稱的選單。 */
   onSort: (field: Field, desc: boolean) => void
   onReplace: ((field: Field) => void) | null
   onPart: ((field: Field) => void) | null
+  /** 讓 AI 看這一欄，產生新的欄位。 */
+  onMade: ((field: Field) => void) | null
+  onHowMade: ((field: Field) => void) | null
   /** 選到的每一筆，這一欄一起改。 */
   onChangeAll: ((field: Field) => void) | null
   onFilter: (field: Field) => void
@@ -118,6 +151,19 @@ type Pos = { r: number; c: number }
 /** row 記住編輯的是哪一筆：編輯時資料可能重新排列，不能只靠位置。 */
 type Edit = Pos & { row: Row | undefined; value: CellValue; label?: string | null }
 
+/** 最左邊勾選與編號那一欄的寬度；和 style.css 的 .grid scroll-padding 一樣。 */
+const LEAD = 76
+/** 把多出來的寬度照欄寬的比例分給各欄；每一欄最多變成兩倍，長的說明和附件可以到三倍，一欄才不會寬到看不出和旁邊是同一列。 */
+export function shareOut(columns: { name: string; width: number; kind: string }[], extra: number) {
+  const more = new Map<string, number>(), most = (c: { kind: string }) => (['longtext', 'image', 'file'].includes(c.kind) ? 2 : 1)
+  for (let left = extra, open = columns; left > 1 && open.length; ) {
+    const all = open.reduce((n, c) => n + c.width * most(c), 0), share = left
+    for (const c of open) { const had = more.get(c.name) ?? 0, add = Math.min(c.width * most(c) - had, share * c.width * most(c) / all); more.set(c.name, had + add); left -= add }
+    open = open.filter((c) => more.get(c.name)! < c.width * most(c) - 1)
+  }
+  return new Map([...more].map(([name, n]) => [name, Math.floor(n)]))
+}
+
 const WIDTH: Partial<Record<Field['kind'], number>> = { text: 200, longtext: 240, checkbox: 96, number: 128, date: 132, datetime: 210, image: 120, file: 220 }
 /** 內容通常只有幾個字的欄位，窄一點才放得下更多欄。 */
 const SHORT = /(姓名|部門|單位|類別|分類|地點|保管人|人|人員|窗口|職稱)$/
@@ -129,7 +175,8 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onSettle, onClear, onFixed, onPaste, unplaced, onError, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onBring, onDeleteField, onSort, onReplace, onPart, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onGate, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh, aim, aimField }: Props) {
+export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onSettle, onClear, onFixed, onPaste, unplaced, onError, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onBring, onTellField, onDeleteField, onSort, onReplace, onPart, onMade, onHowMade, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onGate, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh, aim, aimField }: Props) {
+  const whoSees = useWhoSees()
   const { rows } = page
   const { db, tables } = useContext(LinkedTables)
   /** 挑好的那一筆可以直接打開；看不到的表格不行。 */
@@ -313,12 +360,14 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
     if (field && (row?.values[field.name] ?? null) !== (value === '' && !row ? null : value)) onSave(row, field, value, label)
   }
 
+  const openAt = (row: Row, field: Field) => (across ? across.open(row, field) : onOpen(row))
   const startEdit = (at: Pos, replace = false) => {
     const row = rows[at.r], field = fields[at.c]!
     // 不能改的格子，就打開整筆看完整內容。
+    if (across?.fixed(row, field)) return across.onFixed(row, field)
     if (field.readonly || !(row ? canEdit : canAppend)) {
       if (replace && field.readonly) onFixed(field)
-      else if (row && !replace) onOpen(row)
+      else if (row && !replace) openAt(row, field)
       return
     }
     if (field.kind === 'checkbox') return save(at, row, row?.values[field.name] !== true)
@@ -387,7 +436,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
       case ' ':
         if (field.kind !== 'checkbox' && !rows[pos.r]) return
         e.preventDefault()
-        return field.kind === 'checkbox' ? startEdit(pos) : onOpen(rows[pos.r]!)
+        return field.kind === 'checkbox' ? startEdit(pos) : openAt(rows[pos.r]!, field)
       case 'Delete': case 'Backspace':
         e.preventDefault()
         if (canEdit) wipe(rows.slice(range!.r1, range!.r2 + 1), fields.slice(range!.c1, range!.c2 + 1))
@@ -485,12 +534,19 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
     const need = f.kind === 'text' || f.kind === 'longtext' ? said * 15 + 28 : f.kind === 'number' ? Math.max(said * 21 + 30, arrangement.totals?.[f.name] ? 128 : 92) : f.kind === 'select' ? Math.max(0, ...f.options!.map((o) => wide(o) * 14 + 48)) : f.kind === 'checkbox' ? 88 : natural
     return Math.min(natural, Math.max(wide(f.name) * 15 + 62, need))
   }
+  /** 最左邊放編號與「打開」；寬表只有編號。 */
+  const gutter = across ? 40 : LEAD
   const sum = (of: (f: Field) => number) => fields.reduce((n, f) => n + of(f), 0)
   const loose = sum(naturalOf), tight = sum(tightOf)
   // 「＋ 新增欄位」固定在右邊，會蓋住最後一欄；真的放不下時縮成一個「＋」。
-  const slim = room > 0 && loose + 194 > room, addWidth = slim ? 40 : 86, space = room - 108 - addWidth
+  const slim = room > 0 && loose + 194 > room, addWidth = slim ? 40 : 86, space = room - gutter - addWidth
   const squeeze = room && loose > space && tight <= space ? (loose - space) / (loose - tight) : 0
-  const widthOf = (f: Field) => { const n = naturalOf(f); return resizing || !squeeze ? n : Math.floor(n - (n - tightOf(f)) * squeeze) }
+  // 螢幕寬、欄位少時，把右邊空著的寬度分給各欄；字多的分多一點。自己調過寬度的那一欄不變，拖曳時其他欄也不動。
+  const grown = useRef<Map<string, number>>(new Map())
+  if (!resizing) grown.current = room >= 1000 ? shareOut(fields.filter((f) => (across ? !across.tuned(f) : !arrangement.widths?.[f.name])).map((f) => ({ name: f.name, width: naturalOf(f), kind: f.kind })), space - loose) : new Map()
+  const widthOf = (f: Field) => { const n = naturalOf(f); return resizing || !squeeze ? n + (resizing?.name === f.name ? 0 : grown.current.get(f.name) ?? 0) : Math.floor(n - (n - tightOf(f)) * squeeze) }
+  // 分完還有剩就給最後的空欄，每一列的線才會到底。
+  const rest = resizing || room < 1000 ? 0 : Math.max(0, room - gutter - addWidth - sum(widthOf))
   const [moving, setMoving] = useState<{ from: number; to: number } | null>(null)
   // 拖曳結束時瀏覽器還會送出一次 click，不能當成要修改欄位。
   const moved = useRef(false)
@@ -513,7 +569,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
   /** 右邊界在畫面外時，捲過去才看得出已經變寬。 */
   const show = (f: Field) => setTimeout(() => grid.current?.querySelector(`thead th[data-field="${CSS.escape(f.name)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }), 50)
   const startMove = (e: React.PointerEvent<HTMLElement>, from: number) => {
-    if (e.button !== 0 || e.pointerType === 'touch') return
+    if (across || e.button !== 0 || e.pointerType === 'touch') return
     moved.current = false
     const x = e.clientX
     let to = from
@@ -536,21 +592,21 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
     return (
       <td key={f.name} data-kind={f.kind} className={`total ${frozen(from + i)}`} style={place(from + i)}>
         {/* 只看其中幾筆時，最後一筆不是現在剩多少，寫出來會被抄錯。 */}
-        {total && filtered && f.formula?.running && total === 'sum' ? null : total ? <><span className="hint">{totalLabel(total, f.kind, f)}</span> {totalText(f, total, totals?.[f.name])}</> : <span className="hint calc">＋ 合計</span>}
-        <select aria-label={`「${f.name}」的合計`} value={total ?? ''} onChange={(e) => {
+        {total && filtered && f.formula?.running && total === 'sum' ? null : total ? <>{!across && <span className="hint">{totalLabel(total, f.kind, f)}</span>} {totalText(f, total, totals?.[f.name])}</> : across ? from + i === 0 && Object.keys(arrangement.totals ?? {}).length > 0 && <span className="hint">合計</span> : <span className="hint calc">＋ 合計</span>}
+        {!across && <select aria-label={`「${f.name}」的合計`} value={total ?? ''} onChange={(e) => {
           const { [f.name]: _, ...rest } = arrangement.totals ?? {}
           onArrange({ totals: e.target.value ? { ...rest, [f.name]: e.target.value as Total } : rest })
         }}>
           <option value="">不顯示</option>
           {totalsFor(f.kind).map((t) => <option key={t} value={t}>{totalLabel(t, f.kind, f)}</option>)}
-        </select>
+        </select>}
       </td>
     )
   })
   /** 往右捲時留住第一欄；工號後面才是姓名的話，連姓名一起留住。 */
-  const frozenTo = fields[1]?.name === table.labelField ? 1 : 0
+  const frozenTo = across ? across.lead - 1 : fields[1]?.name === table.labelField ? 1 : 0
   const frozen = (c: number) => (c <= frozenTo ? `frozen${c === frozenTo ? ' frozen-last' : ''}` : '')
-  const place = (c: number) => (c <= frozenTo ? { '--left': `${fields.slice(0, c).reduce((n, f) => n + widthOf(f), 108)}px` } as React.CSSProperties : undefined)
+  const place = (c: number) => (c <= frozenTo ? { '--left': `${fields.slice(0, c).reduce((n, f) => n + widthOf(f), gutter)}px` } as React.CSSProperties : undefined)
   const groupHead = ({ path, label, open, count, totals }: Group) => {
     const depth = path.length - 1
     const field = groupBy[depth]
@@ -609,14 +665,14 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
           <div>
             {table.can.delete && row.id && <input type="checkbox" aria-label={`選取「${rowTitle(table, row)}」`} checked={checked.has(row.id)} onChange={() => toggle(row.id!)} />}
             <span>{page.first + r + 1}</span>
-            <button onClick={() => onOpen(row)} aria-label={`打開「${rowTitle(table, row)}」`} title="打開這筆資料">打開</button>
+            {!across && <button onClick={() => onOpen(row)} aria-label={`打開「${rowTitle(table, row)}」`} title="打開這筆資料">打開</button>}
           </div>
         )}
       </td>
       {fields.map((f, c) => {
         const editing = edit?.c === c && keyOf(edit.row) === keyOf(row)
         const selected = pos?.r === r && pos.c === c
-        const editable = !f.readonly && (row ? canEdit : canAppend)
+        const editable = !f.readonly && (row ? canEdit : canAppend) && !across?.fixed(row, f), crowd = row && across?.crowd(row, f)
         const peer = row?.id && <PeerCell row={row.id} field={f.name} below={r === 0} end={c === fields.length - 1} />
         return (
           <td key={f.name} data-cell={`${r}-${c}`} data-name={f.name === table.labelField || undefined} {...tint(row && painted && cellPaint(f, row, painted).base)} data-kind={f.kind} role="gridcell" aria-selected={inRange(r, c)}
@@ -630,6 +686,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
               select({ r, c }, e.shiftKey)
             }}
             data-over={over?.r === r && over.c === c || undefined}
+            onContextMenu={across && row ? (e) => { e.preventDefault(); across.open(row, f) } : undefined}
             onDragOver={(e) => { if (dragsFile(e.dataTransfer)) { e.preventDefault(); if (over?.r !== r || over.c !== c) setOver({ r, c }) } }}
             onDragLeave={() => setOver(null)}
             onDrop={(e) => {
@@ -643,11 +700,11 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
             onClick={(e) => {
               if (editing || e.shiftKey || (range && (range.r1 !== range.r2 || range.c1 !== range.c2))) return
               // 只來查資料的人，點一下就看完整內容。
-              if (row && !canEdit) return onOpen(row)
+              if (row && !canEdit) return openAt(row, f)
               // 空的附件或圖片：按「選檔案」就直接選，不用在小框裡再按一次。
               if ((e.target as Element).closest('.arrow.put')) { flushSync(() => startEdit({ r, c })); return grid.current?.querySelector<HTMLInputElement>('.editor input[type=file]')?.click() }
               // 勾選，或點 ▾，一下就完成；已經選到的，再點一下格子就打開清單。
-              if ((f.kind === 'checkbox' && row && editable) || (e.target as Element).closest('.arrow') || (again.current && editable && PICKED.includes(f.kind))) startEdit({ r, c })
+              if ((f.kind === 'checkbox' && row && editable) || (e.target as Element).closest('.arrow') || ((again.current || across?.tap) && editable && (across?.tap || PICKED.includes(f.kind)))) startEdit({ r, c })
             }}
             onDoubleClick={() => { if (!editing && (f.kind !== 'checkbox' || !editable)) startEdit({ r, c }) }}>
             {peer}
@@ -683,9 +740,10 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
             ) : (
               <>
                 {row && f.formula?.text && !!row.values[f.name] && <CopyText text={String(row.values[f.name])} />}
-                {sending.has(sendingKey(row, f)) ? <span className="hint">上傳中…</span> : row ? <Cell name={rowTitle(table, row)} field={f} row={row} terms={terms} due={due.has(f.name)} mark={painted && cellPaint(f, row, painted).chip} /> : c === 0 && !selected && <span className="hint new-hint">＋ 在這裡打字新增，按 Tab 填下一格</span>}
+                {crowd ? <><span className="ellipsis">{crowd.text}</span>{crowd.count > 1 && <button type="button" className="many" tabIndex={-1} title="這一格有好幾筆，點開來改" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); across!.open(row, f) }}>{crowd.count} 筆</button>}</> : sending.has(sendingKey(row, f)) ? <span className="hint">上傳中…</span> : row ? <Cell name={rowTitle(table, row)} field={f} row={row} terms={terms} due={due.has(f.name)} mark={painted && cellPaint(f, row, painted).chip} /> : c === 0 && !selected && <span className="hint new-hint">＋ {across ? '在這裡打字，再加一列' : '在這裡打字新增，按 Tab 填下一格'}</span>}
                 {row?.id && c === 0 && <WaitingMark at={waiting.get(row.id)} />}
                 {row?.id && <WaitingMark at={waiting.get(`${row.id}\n${f.name}`)} />}
+                {row?.id && <MadeMark row={row.id} field={f.name} />}
                 {row?.id && unplaced?.has(`${row.id}\n${f.name}`) && <span className="unplaced" title="名單裡還沒有，所以沒有貼上">{unplaced.get(`${row.id}\n${f.name}`)}？</span>}
                 {row?.id && settled?.owe === f && canEdit && !settled.paid.readonly && Number(row.values[f.name]) > 0 && <button type="button" className="link copy-text" tabIndex={-1} title={`把差的補進「${settled.paid.name}」`} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onSettle(row) }}>登記繳清</button>}
                 {row && jumpOf(f, row) && <Jump to={jumpOf(f, row)!} name={display(f, row)} />}
@@ -708,9 +766,9 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
       onFocus={(e) => { if (e.target === grid.current && !sel && last.r >= 0) select({ r: 0, c: 0 }) }}>
       <table>
         <colgroup>
-          <col style={{ width: 108 }} />
+          <col style={{ width: gutter }} />
           {fields.map((f) => <col key={f.name} style={{ width: widthOf(f) }} />)}
-          <col style={{ width: addWidth }} />
+          <col style={{ width: addWidth + rest }} />
         </colgroup>
         <thead>
           <tr>
@@ -721,12 +779,13 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
             </th>
             {fields.map((f, c) => (
               <th key={f.name} data-field={f.name} data-kind={f.kind} onPointerDown={(e) => startMove(e, c)} style={place(c)}
+                data-first={across?.above(f)?.first || undefined}
                 className={`${frozen(c)} ${moving ? (moving.from === c ? 'moving' : moving.to === c ? 'drop-before' : moving.to === c + 1 && c === fields.length - 1 ? 'drop-after' : '') : ''}`}>
-                <button aria-haspopup="menu" onMouseDown={(e) => e.preventDefault()} title={`${f.note ? `${f.note}\n` : ''}${fieldText(f)}。點一下可以排序${table.can.alter ? '、改名稱或類型' : ''}，拖曳可以移動`}
+                <button aria-haspopup={across ? undefined : 'menu'} onMouseDown={(e) => e.preventDefault()} title={across ? f.name : `${f.note ? `${f.note}\n` : ''}${fieldText(f)}。${isPart(table, f, tables) ? '只算你看得到的資料。' : ''}點一下可以排序${table.can.alter ? '、改名稱或類型' : ''}，拖曳可以移動`}
                   onContextMenu={(e) => { e.preventDefault(); e.currentTarget.click() }}
                   onClick={(e) => {
                     const { left, bottom } = e.currentTarget.getBoundingClientRect()
-                    if (!moved.current) setHeadMenu({ x: left, y: bottom, field: f })
+                    if (!moved.current && !across) setHeadMenu({ x: left, y: bottom, field: f })
                     moved.current = false
                   }}
                   onKeyDown={(e) => {
@@ -734,10 +793,10 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
                     if (to !== null && to >= 0 && to <= fields.length) { e.preventDefault(); onMoveField(f, fields[to]) }
                   }}>
                   <span className="kind" data-kind={f.kind} aria-hidden>{fieldIcon(f)}</span>
-                  <span className="ellipsis">{f.name}</span>
+                  {across?.above(f) ? <span className="two-heads"><small>{across.above(f)!.text}</small><span className="ellipsis">{across.above(f)!.own}</span></span> : <span className="ellipsis">{f.name}</span>}
                   {f.note && <span className="noted" aria-hidden>ⓘ</span>}
                   {table.gate?.fields.includes(f.name) && <span className="gated" role="img" aria-label="修改要先經過同意" title="修改要先經過同意" />}
-                  <span className="caret" aria-hidden>▾</span>
+                  {!across && <span className="caret" aria-hidden>▾</span>}
                 </button>
                 {c === frozenTo && passed.length > 0 && (
                   <button className="passed" title={`左邊還有：${passed.join('、')}`} onPointerDown={(e) => e.stopPropagation()} onClick={() => grid.current!.scrollTo({ left: 0 })} aria-label={`左邊還有 ${passed.length} 欄，回到最左邊`}>◂ 還有 {passed.length} 欄</button>
@@ -745,7 +804,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
                 <span className="resizer" title="拖曳調整寬度，點兩下自動符合內容" onPointerDown={(e) => startResize(e, f)} onDoubleClick={() => fit(f, c)} />
               </th>
             ))}
-            <th className="add" data-loose={due.size > 0 || narrow || undefined}>{table.can.alter && <button data-guide="add-field" aria-label="＋ 新增欄位" title={slim ? '新增欄位' : undefined} onClick={onAddField}>{slim ? '＋' : '＋ 新增欄位'}</button>}</th>
+            <th className="add" data-loose={due.size > 0 || narrow || undefined}>{across ? across.add && <button aria-label={across.add} title={across.add} onClick={onAddField}>{slim ? '＋' : across.add}</button> : table.can.alter && <button data-guide="add-field" aria-label="＋ 新增欄位" title={slim ? '新增欄位' : undefined} onClick={onAddField}>{slim ? '＋' : '＋ 新增欄位'}</button>}</th>
           </tr>
         </thead>
         <tbody>
@@ -761,7 +820,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
         </tfoot>
       </table>
       {headMenu && (({ field: f }) => {
-        const item = (text: string, run: (f: Field) => void) => <MenuItem text={text} onClick={() => { closeMenu(); run(f) }} />
+        const item = (text: string, run: (f: Field) => void, hint?: string) => <MenuItem text={text} hint={hint} onClick={() => { closeMenu(); run(f) }} />
         return (
           <RowMenu x={headMenu.x} y={headMenu.y} onClose={closeMenu}>
             {f.note && <p className="hint note">{f.note}</p>}
@@ -779,14 +838,17 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
             {onChangeAll && !f.readonly && !f.primaryKey && f.kind !== 'other' && item(f.kind === 'number' ? '這一欄一起修改、加減、編號' : f.kind === 'date' ? '這一欄一起修改、加減' : f.kind === 'text' ? '這一欄一起修改、編號' : '這一欄一起修改', onChangeAll)}
             {onReplace && canReplace(f) && item('尋找與取代', onReplace)}
             {onPart && canPart(f) && item('拆成好幾欄', onPart)}
+            {onMade && !f.ai && canProject(f) && (f.kind === 'longtext' || f.name !== table.labelField) && item('把內容整理成欄位', onMade)}
             {onBring && f.kind === 'link' && !f.lookup && item(`帶出「${f.name}」的其他內容`, onBring)}
             <MenuGroup text="怎麼顯示" />
             {onLook && canDress(f) && item(dressLabel(f), onLook)}
             {onMark && f.kind !== 'masked' && item('上色', onMark)}
             {item('欄寬調成剛好', () => { fit(f, fields.indexOf(f)); show(f) })}
-            {item('隱藏這一欄', onHide)}
+            {item('隱藏這一欄（只是畫面不列出）', onHide)}
+            {whoSees && closable(table).some((x) => x.name === f.name) && item('不給某些人看這一欄', (f) => whoSees(f.name))}
             <MenuGroup text="這一欄的設定" />
             {table.can.alter && item(f.lookup ? `改要從「${f.lookup.link}」帶出哪些欄位` : f.formula || f.rollup ? '修改怎麼算、名稱' : '改名稱、類型或選項', onEditField)}
+            {onHowMade && f.ai && item('這幾欄怎麼填', onHowMade)}
             {onRules && canBeUnique(f) && item('避免重複或撞期', onRules)}
             {onGate && !f.readonly && canGate(f) && item('修改要先經過同意', onGate)}
             {onNote && !isBorrowed(f) && !f.primaryKey && f.kind !== 'masked' && item(f.note ? '修改說明' : '寫說明', onNote)}
@@ -795,7 +857,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
             {onUnspread && f.cell && item('改回原本的樣子', onUnspread)}
             {onSpread && canSpread(f) && f.kind === 'number' && item('和別的欄位一起，改成一格存一筆', onSpread)}
             {onSplit && canSplitBy(f) && item('同樣的內容只記一次（另開一張表）', onSplit)}
-            {table.can.alter && !f.lookup && !f.primaryKey && !f.readonly && item('刪除這一欄', onDeleteField)}
+            {table.can.alter && !f.lookup && !f.primaryKey && (!f.readonly || !!f.formula || !!f.rollup) && <>{onTellField && item('通知同事這一欄要拿掉', onTellField, '先說一聲，還不會刪')}{item('刪除這一欄', onDeleteField, '先看誰在用')}</>}
           </RowMenu>
         )
       })(headMenu)}
@@ -817,7 +879,7 @@ export function RowMenu({ x, y, onClose, children }: { x: number; y: number; onC
   const [at, setAt] = useState({ left: x, top: y })
   useLayoutEffect(() => {
     const { width, height } = box.current!.getBoundingClientRect()
-    setAt({ left: Math.min(x, innerWidth - width - 8), top: Math.min(y, innerHeight - height - 8) })
+    setAt({ left: Math.min(x, innerWidth - width - 8), top: Math.max(8, Math.min(y, innerHeight - height - 8)) })
   }, [x, y])
   useEffect(() => {
     const down = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) onClose() }
@@ -826,7 +888,8 @@ export function RowMenu({ x, y, onClose, children }: { x: number; y: number; onC
     addEventListener('keydown', key)
     // 點下去的那一刻，表格可能還在對齊欄位。
     const opened = performance.now()
-    const scroll = () => { if (performance.now() - opened > 400) onClose() }
+    // 選單自己也會捲。
+    const scroll = (e: Event) => { if (performance.now() - opened > 400 && !box.current?.contains(e.target as Node)) onClose() }
     addEventListener('scroll', scroll, true)
     return () => { removeEventListener('pointerdown', down); removeEventListener('keydown', key); removeEventListener('scroll', scroll, true) }
   }, [onClose])
@@ -844,6 +907,12 @@ function CopyText({ text }: { text: string }) {
   return <button type="button" className="link copy-text" tabIndex={-1} title="複製這段文字" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); if (copyToClipboard(text)) setDone(true) }}>{done ? '已複製' : '複製'}</button>
 }
 
+/** 圖片已經看得到了，網址只留檔名；搜尋找到的字不在檔名裡時才寫全部。 */
+const fileOf = (url: string, terms: string[]) => {
+  const file = url.split(/[?#]/)[0]!.split('/').at(-1) || url
+  return terms.some((t) => url.toLowerCase().includes(t.toLowerCase()) && !file.toLowerCase().includes(t.toLowerCase())) ? url : file
+}
+
 export function Cell({ field, row, terms, due, mark, name }: { /** 放大圖片時的標題要說是哪一筆。 */ name?: string; field: Field; row: Row; terms: string[]; due: boolean; /** 標籤的顏色 */ mark?: number }) {
   const v = row.values[field.name]
   if (v === undefined && (field.formula || field.rollup)) return <span className="hint">計算中</span>
@@ -851,12 +920,13 @@ export function Cell({ field, row, terms, due, mark, name }: { /** 放大圖片�
   const text = display(field, row)
   if (!text) return null
   const picture = pictureOf(field, v), title = name ? `${name}：${field.name}` : field.name
-  if (picture) return field.kind === 'image' ? <At row={row.id}><Thumb value={picture} title={title} /></At> : <span className="with-thumb"><Thumb value={picture} title={title} /><span className="ellipsis"><OpenLink field={field} value={v} /><Found text={text} terms={terms} /></span></span>
+  if (picture) return field.kind === 'image' ? <At row={row.id}><Thumb value={picture} title={title} /></At> : <span className="with-thumb"><Thumb value={picture} title={title} /><span className="ellipsis" title={text}><OpenLink field={field} value={v} /><Found text={fileOf(text, terms)} terms={terms} /></span></span>
   if (field.kind === 'file') return <At row={row.id}><Attachments value={v} terms={terms} /></At>
   if (field.kind === 'select' || field.kind === 'person') return <Chip field={field} value={text} terms={terms} mark={mark} />
   if (field.kind === 'multi') return <span className="chips">{splitMulti(v).map((o) => <Chip key={o} field={field} value={o} terms={terms} />)}</span>
   if (field.kind === 'links') return <span className="chips">{linkedNames(field, row).map((name, i) => <span className="linked" key={i}><Found text={name} terms={terms} /></span>)}</span>
   if (field.kind === 'link') return <span className="linked"><Found text={text} terms={terms} /></span>
+  if (namedLink(field, v)) return <span className="ellipsis"><NamedLink field={field} value={v} terms={terms} /></span>
   const days = due ? daysLeft(field, v) : null
   if (field.kind === 'number' && field.look?.style === 'bar') return <span className="meter"><i aria-hidden><i style={{ width: `${Math.max(0, Math.min(100, Number(v)))}%` }} /></i>{text}</span>
   if (field.kind === 'number' && field.look?.style === 'stars' && text.includes('☆') || text === '★★★★★') return <span className="stars" title={String(v)} aria-label={`${v} 顆星`}>{text}</span>

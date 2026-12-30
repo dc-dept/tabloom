@@ -18,16 +18,22 @@ export interface Policy {
   readonly: number
   /** 封存多久才能刪除。 */
   archived: number
+  /** 一張表這麼久沒人用，就問負責它的人。 */
+  table: number
+  /** 問了以後多久沒有回答，就把那張表收進封存區。 */
+  notice: number
   /** 多久要實際還原一次備份。 */
   drill: number
 }
-export const POLICY: Policy = { idle: 180, readonly: 30, archived: 90, drill: 180 }
-export const POLICY_RANGE: Record<keyof Policy, [number, number]> = { idle: [30, 3650], readonly: [1, 365], archived: [7, 3650], drill: [7, 730] }
+export const POLICY: Policy = { idle: 180, readonly: 30, archived: 90, table: 180, notice: 30, drill: 180 }
+export const POLICY_RANGE: Record<keyof Policy, [number, number]> = { idle: [30, 3650], readonly: [1, 365], archived: [7, 3650], table: [30, 3650], notice: [7, 365], drill: [7, 730] }
 
 /** 負責人要決定的事。 */
 export type Question = 'idle' | 'expired' | 'archive' | 'delete' | 'objected'
 
 export interface AboutInput {
+  /** 哪個部門的。 */
+  dept: string
   purpose: string
   secrecy: Secrecy | null
   keep: Keep | null
@@ -40,13 +46,21 @@ export interface AboutInput {
 export interface Objection { email: string; note: string; at: string }
 export interface LifeEvent { id: string; name: string; action: LifeAction; who: string | null; note: string; at: string }
 export const ACTIONS = {
-  add: '加入', about: '更新負責人資料', keep: '確認還要留著', readonly: '停用', resume: '恢復使用', archive: '封存', unarchive: '從封存取回，只能看', delete: '刪除全部資料', remove: '移除連線（資料還在 PostgreSQL）',
-  hand: '換人負責', policy: '調整天數', drill: '實際還原過備份',
+  add: '加入', give: '核准申請並配發', about: '更新負責人資料', keep: '確認還要留著', readonly: '停用', resume: '恢復使用', archive: '封存', unarchive: '從封存取回，只能看', delete: '刪除全部資料', remove: '移除連線（資料還在 PostgreSQL）',
+  hand: '換人負責', policy: '調整天數', drill: '實際還原過備份', play: '開始每天重建示範資料', reset: '重建示範資料',
 } as const
 export type LifeAction = keyof typeof ACTIONS
 
+/** 依業務或部門申請一個新的資料庫。 */
+export interface OrderInput { dept: string; /** 哪個業務。 */ name: string; purpose: string; secrecy: Secrecy | null }
+export interface MyOrder extends OrderInput { id: string; state: 'waiting' | 'refused'; /** 沒有核准的原因。 */ reply: string }
+/** 系統管理員看到的申請。 */
+export interface Order extends OrderInput { id: string; at: string; email: string; owns: string[]; alike: { name: string; manager: string }[] }
+/** auto 是核准後由系統建立；否則由管理員填連線。 */
+export interface Orders { auto: boolean; orders: Order[] }
+
 /** 一打開就問負責人的事。 */
-export interface Asked { id: string; name: string; /** take 是負責人的帳號停用了，問代理人要不要接手。 */ question: Question | 'take'; /** 從什麼時候開始沒有人用。 */ since: string; manager: string }
+export interface Asked { id: string; name: string; /** take 是負責人的帳號停用了，問代理人要不要接手；stuck 是沒有代理人，請系統管理員處理。 */ question: Question | 'take' | 'stuck'; /** 從什麼時候開始沒有人用。 */ since: string; manager: string }
 
 /** 每位成員都看得到的部分，加上負責人才有的。 */
 export interface About extends AboutInput {
@@ -88,7 +102,7 @@ export interface About extends AboutInput {
   }
 }
 
-export type RiskCode = 'down' | 'ownerGone' | 'noDeputy' | 'noAbout' | 'question' | 'superuser' | 'leavers' | 'staleKeys' | 'secretOut' | 'outside' | 'exports' | 'connections'
+export type RiskCode = 'down' | 'ownerGone' | 'noDeputy' | 'noAbout' | 'question' | 'superuser' | 'leavers' | 'staleKeys' | 'secretOut' | 'outside' | 'exports' | 'connections' | 'drafts'
 /** n 是幾個；at 是從什麼時候；text 是補充。 */
 export interface Risk { code: RiskCode; n?: number; at?: string; text?: string }
 /** 會用不了或沒有人能處理的，排在前面。 */
@@ -100,6 +114,9 @@ export interface RegistryRow {
   name: string
   /** 主機:連接埠/資料庫/schema。 */
   where: string
+  /** 配發時的編號，也就是 schema 的名稱；自己加入的是 null。 */
+  region: string | null
+  dept: string
   manager: string
   managerActive: boolean
   deputy: string | null
@@ -136,6 +153,22 @@ export type SpeedKind = keyof typeof SPEED
 /** 毫秒；最後一格是更久的。 */
 export const BUCKETS = [100, 300, 1000, 3000, 10_000]
 
+/** 人數不到這麼多就不說，免得猜得出是誰。 */
+export const FEW = 5
+/** 改好的往回看幾天。 */
+export const FIX_DAYS = 30
+/** 幾張表、其中幾張最近確認過、幾張沒有負責人；範例與約定不用確認的不算。 */
+export interface Cared { all: number; sure: number; alone: number }
+/** 系統有沒有發揮作用：有人管、有人用、問題有解決。只有整體的數量。 */
+export interface Success {
+  /** 還沒檢查過時是 null。 */
+  care: Cared | null
+  /** 每週（從星期一開始）回來用的人數，最後一個是還沒過完的這週；null 是人太少，不說。 */
+  weeks: { week: string; people: number | null }[]
+  /** took 是改好的件數，分成一天內、三天內、七天內、更久；half 是一半的件在幾天內改好；waiting 是還沒處理的，oldest 是最久的等了幾天。 */
+  fixes: { took: number[]; half: number | null; waiting: number; oldest: number | null }
+}
+
 export interface Registry {
   databases: RegistryRow[]
   policy: Policy
@@ -145,7 +178,8 @@ export interface Registry {
   servers: { host: string; used: number; max: number; version: number }[]
   /** tabloom 自己的設定、修改紀錄與刪除的資料。 */
   settingsSize: number
-  people: { active: number; weekly: number; admins: number }
+  people: { active: number; admins: number }
+  success: Success
   backup: { /** 由誰備份：這台 VM、從畫面下載，或資料庫服務。 */ by: 'host' | 'screen' | 'service'; last: string | null; failed: boolean; drill: string | null }
   events: LifeEvent[]
 }

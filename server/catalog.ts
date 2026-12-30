@@ -1,9 +1,10 @@
-import { CODE_NAME } from '../shared/csv.ts'
-import { bandNames, canGate, canLookUp, canSingleOut, formulaKind, markFilters, OPS, rollupOps, ruleFields, type CellValue, type Field, type FieldKind, type Formula, type MaskedField, type Numbering, type Awaiting, type Rule, type Table, type View } from '../shared/types.ts'
+import { labelFieldOf } from '../shared/csv.ts'
+import { canProject } from '../shared/project.ts'
+import { bandNames, canGate, canLookUp, canSingleOut, formulaKind, markFilters, OPS, rollupOps, ruleFields, type CellValue, type Field, type FieldKind, type Formula, type MaskedField, type Numbering, type Awaiting, type Deleted, type Rule, type Table, type View } from '../shared/types.ts'
 import { canMask } from '../shared/mask.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
-import { seenOnly, type Meta, type SavedKind } from './meta.ts'
+import { lessThan, seenOnly, type Meta, type SavedKind } from './meta.ts'
 import { unlessChanged } from './structure.ts'
 
 // PostgreSQL 的系統目錄是表格結構的唯一來源；它表達不了的設定由 Meta 補上。
@@ -153,18 +154,6 @@ function readRule(r: RuleRow): Rule | null {
     ...(!r.condition?.includes(`(${end} IS NOT NULL)`) && { open: true }) }
 }
 
-/**
- * 用哪一欄代表一筆資料：有姓名、名稱就用它，否則是第一個文字欄位。
- * 名冊常把工號放在最前面，但認人要看姓名。
- */
-export function labelFieldOf(fields: Pick<Field, 'name' | 'kind'>[]): string | null {
-  const texts = fields.filter((f) => f.kind === 'text' || f.kind === 'longtext').map((f) => f.name)
-  const first = texts[0]
-  if (first === undefined) return null
-  return texts.find((n) => /^(姓名|名字|名稱|品名|標題|name|title)$/i.test(n.trim()))
-    ?? (CODE_NAME.test(first.trim()) ? texts.find((n) => /(姓名|名稱|品名|標題)$/.test(n.trim())) : undefined) ?? first
-}
-
 function kindOf(c: ColumnRow, linkable: boolean, saved: SavedKind | undefined): FieldKind {
   if (linkable) return 'link'
   if (c.enum_options) return 'select'
@@ -190,18 +179,35 @@ export function byNumber(a: string, b: string): number {
   return x.length - y.length
 }
 
-async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<string> | null): Promise<Table[]> {
+/** 刪除、還沒過 7 天的表格；table 是現在的名稱。 */
+export interface Aside extends Deleted { table: string }
+interface Loaded { tables: Table[]; aside: Aside[] }
+
+async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<string> | null, whole: boolean): Promise<Loaded> {
   const saved = await meta.fields()
   const pairings = [...saved].flatMap(([table, fields]) => [...fields].flatMap(([name, f]) => (f.kind === 'links' ? [{ table, name, ...f.options }] : [])))
   const spread = [...saved].flatMap(([table, fields]) => [...fields].flatMap(([name, f]) => (f.kind === 'cell' ? [{ table, name, cell: f.options }] : [])))
   const stored = [pairings.map((p) => p.via), [...new Set(spread.map((s) => s.cell.table))]]
   const limits = await meta.myLimits()
-  const { all: columns, rules } = await unlessChanged(db, JSON.stringify([meta.database, stored]), schema, async () => ({
+  const { all: every, rules } = await unlessChanged(db, JSON.stringify([meta.database, stored]), schema, async () => ({
     all: (await db.query<ColumnRow>(COLUMNS, [schema, ...stored])).rows,
     rules: (await db.query<RuleRow>(RULES, [schema])).rows,
   }))
+  const views = await meta.views()
+  const managed = await meta.managed()
+  // 刪除的表格與存放它的配對當作不存在；名稱後來給別的表用時不算。
+  const aside = views.flatMap((v): Aside[] => { const { deleted } = v.config, at = deleted && v.kind === 'base' && every.find((c) => c.table_name === v.table_name); return at && at.table_oid === deleted!.oid ? [{ ...deleted!, table: v.table_name }] : [] })
+  const away = new Set(aside.map((g) => g.table))
+  for (const p of pairings) if (away.has(p.table)) away.add(p.via)
+  const columns = whole || !away.size ? every : every.filter((c) => !away.has(c.table_name))
+  // 能調整它的人才救得回來。
+  const mine = aside.filter((g) => every.some((c) => c.table_name === g.table && (c.can_alter || managed.get(g.table) === g.oid)))
   // 看不到的欄位只用來判斷這張表是不是完整的，之後的每一步都當作沒有這一欄。設定要藏起來的，就算有人在別處開放了也不顯示。
-  const covered = (c: ColumnRow) => !c.readable || (c.field_name !== null && !c.pk && Object.hasOwn(limits.get(c.table_name)?.columns ?? {}, c.field_name))
+  const dark = (c: ColumnRow) => !c.readable || (c.field_name !== null && !c.pk && Object.hasOwn(limits.get(c.table_name)?.columns ?? {}, c.field_name))
+  // AI 從看不到的原文產生的欄位也一樣，就算資料庫的權限被人在別處改過。
+  const made = await meta.projections()
+  const blind = new Map(made.filter((p) => columns.some((c) => c.table_name === p.table && c.field_name === p.field && dark(c))).map((p) => [p, new Set(p.outputs.map((o) => o.name))]))
+  const covered = (c: ColumnRow) => dark(c) || [...blind].some(([p, names]) => p.table === c.table_name && names.has(c.field_name ?? ''))
   // 看不到的草稿當作沒有這張表，連同它的配對表格。個別的帳號在資料庫裡就讀不到；同一個群組共用一個帳號，靠這裡分出是誰。
   const drafts = await meta.closedDrafts(), shut = new Set(drafts.closed)
   if (shut.size) for (const p of pairings) if (shut.has(p.table) || columns.some((c) => c.table_name === p.via && c.link_table !== null && shut.has(c.link_table))) shut.add(p.via)
@@ -217,8 +223,7 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   }
   // 個人金鑰沒選的表格，當作沒有權限，連過去的欄位也就不會出現。
   const rows = only ? all.filter((c) => only.has(c.table_oid) || paired.has(c.table_name) || (parts.has(c.table_name) && (c.pk || parts.get(c.table_name)!.has(c.field_name ?? '')))) : all
-  const views = await meta.views()
-  const managed = await meta.managed()
+  const uses = await meta.uses()
   const people = [...saved.values()].some((t) => [...t.values()].some((f) => f.kind === 'person')) ? await meta.people() : []
 
   const primaryKeys = new Map<string, string>()
@@ -235,6 +240,17 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
       // 沒有主鍵就無法指定是哪一筆，所以不能修改。
       if (!table.primaryKey || meta.frozen) table.can.insert = table.can.update = table.can.delete = false
       if (meta.frozen) table.can.alter = false
+      const use = uses.get(c.table_name)
+      // 編號不同的，是同名的另一張表。
+      if (use?.oid === c.table_oid) {
+        const { alter } = table.can
+        if (use.keep) table.kept = true
+        if (use.archivedAt) {
+          table.archived = { at: use.archivedAt, by: use.by, can: alter, mine: use.mine && alter, ask: !!use.askedAt }
+          table.can = { insert: false, update: false, delete: false, alter: false }
+          table.restorable = false
+        } else if (use.askedAt && alter) table.idle = { since: use.usedAt, due: use.dueAt, why: use.unsure, mine: use.mine }
+      }
       tables.set(c.table_name, table)
     }
     if (c.field_name === null) continue
@@ -263,6 +279,10 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
     }
     if (kind === 'link') field.linkTable = c.link_table!
     table.fields.push(field)
+  }
+  for (const p of made) {
+    const fields = tables.get(p.table)?.fields ?? []
+    if (fields.some((f) => f.name === p.field && canProject(f))) for (const f of fields) if ((f.kind === 'select' || f.kind === 'text') && p.outputs.some((o) => o.name === f.name)) f.ai = { id: p.id, from: p.field }
   }
   for (const table of tables.values()) table.labelField = labelFieldOf(table.fields)
   for (const name of new Set(kept.map((c) => c.table_name))) {
@@ -384,16 +404,26 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
     const table = tables.get(table_name)
     // 別人只給自己看的，不列出來。
     if (!table || (owner && !meta.isMe(owner))) continue
-    const view = { ...rest, ...(owner && { mine: true }), config: seenOnly(table, whole, [...tables.values()]) }
+    const view = { ...rest, ...(owner && { mine: true }), config: seenOnly(table, whole, [...tables.values()]), ...(lessThan(table, whole, [...tables.values()]) && { less: true as const }) }
     if (view.kind !== 'base') table.views.push(view as View)
     else {
-      if (whole.sample) table.sampled = true
+      // 練習的表格不必清掉範例，換一關就會整張換新。
+      if (whole.sample?.practice) table.practice = whole.sample.practice
+      else if (whole.sample) table.sampled = true
       table.layout = { widths: view.config.widths, order: view.config.order, totals: view.config.totals }
       // 已經不適用的條件就略過。
       table.marks = (view.config.marks ?? []).filter((m) => markFilters(m).every((c) => { const f = table.fields.find((x) => x.name === c.field); return !!f && OPS[f.kind].includes(c.op) }))
     }
   }
-  return [...tables.values()].sort((a, b) => byNumber(a.name, b.name))
+  // 練習時自己攤開的明細表，也是練習的。
+  for (const { practice, fields } of [...tables.values()]) if (practice) for (const f of fields) { const detail = tables.get(f.cell?.table ?? ''); if (detail) detail.practice ??= { ...practice, part: '明細' } }
+  return { tables: [...tables.values()].sort((a, b) => byNumber(a.name, b.name)), aside: only || meta.frozen ? [] : mine }
+}
+
+/** 別人練習用的表格不列出來。內容都是編造的，所以只是免得清單很亂，不是權限；調整結構時仍然看得到全部。 */
+export function forMe(cat: Catalog, user: string) {
+  const others = cat.tables.filter((t) => t.practice && t.practice.user !== user)
+  return others.length ? new Catalog(cat.schema, { tables: cat.tables.filter((t) => !others.includes(t)), aside: cat.aside }, cat.meta) : cat
 }
 
 /** 照分數分出來的等級，和單選一樣用挑的來篩選；選項要改算式才會變。 */
@@ -408,15 +438,23 @@ export class Catalog {
   readonly meta: Meta
   /** 要負責人同意的修改先收在這裡，寫完其他的再一起送出；null 表示這個動作沒辦法等同意，遇到就整個不做。 */
   held: Held[] | null = null
-  constructor(schema: string, tables: Table[], meta: Meta) {
+  /** 他能救回的、刪除的表格，包括跟著一起刪除的明細表。 */
+  readonly aside: Aside[]
+  /** 用名稱查一張表時，記下它有人用。 */
+  used: (table: string) => void = () => {}
+  constructor(schema: string, { tables, aside }: Loaded, meta: Meta) {
+    this.aside = aside
     this.schema = schema
     this.tables = tables
     this.meta = meta
   }
 
-  /** only 是只能用這幾張表，以編號指定。 */
-  static async load(db: Db, schema: string, meta: Meta, only: ReadonlySet<string> | null = null) {
-    return new Catalog(schema, await loadTables(db, schema, meta, only), meta)
+  /** 明細表不另外列出來。 */
+  get gone() { return this.aside.filter((g) => !g.of) }
+
+  /** only 是只能用這幾張表，以編號指定；whole 連刪除、還沒過 7 天的也列出來。 */
+  static async load(db: Db, schema: string, meta: Meta, only: ReadonlySet<string> | null = null, whole = false) {
+    return new Catalog(schema, await loadTables(db, schema, meta, only, whole), meta)
   }
 
   table(name: string): Table {

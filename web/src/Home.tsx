@@ -1,40 +1,46 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import type { SavedQuestion, Table } from '../../shared/types.ts'
+import { FestiveDate } from './Festive.tsx'
 import { toApprove, useWaiting } from './Gate.tsx'
 import { toFix, useReports } from './Reports.tsx'
 import { useFewer, type Duty } from './Reminders.tsx'
 import { HomeReaders } from './Readers.tsx'
 import { Shelf } from './Shelf.tsx'
+import { SproutCard } from './Sprout.tsx'
 import { Tryouts } from './Templates.tsx'
 import { Today, todayText, useToday } from './Today.tsx'
 import { clock, useApi } from './api.ts'
+import { usePhone } from './phone.ts'
 
 const day = new Intl.DateTimeFormat('zh-TW', { month: 'long', day: 'numeric', weekday: 'long' })
 /** 常用的表列幾張；其他的在左邊的清單。 */
 const TABLES = 6
 
 /** 一打開就看到的：要做的事、常用的表、常問的問題和看過的資料。都是照本人平常用的排，不用設定。 */
-export function Home({ db, tables, opened, viewOf, duties, week, asking, onTable, onTodo, onPeople, onFind, onAsk, onTry }: {
-  db: string; tables: Table[]; /** 打開過的表，剛看過的在前面。 */ opened: Table[]; /** 這張表上次停在哪個畫面。 */ viewOf: (t: Table) => string | undefined
-  duties: Duty[]; /** 上週的整理，還沒看過才有。 */ week: string | null; /** 有幾個人申請使用；只有管理者看得到。 */ asking: number; onPeople: () => void
+export function Home({ adder, archived, db, tables, opened, viewOf, duties, week, asking, replies, onReplies, voices, onVoices, onTable, onTodo, onPeople, onFind, onAsk, onTry, onSprout, practice }: {
+  /** 動手練習的入口；全部練完或不能建立表格的人沒有。 */ practice?: ReactNode
+  /** 新增表格的選單。 */ adder?: ReactNode; db: string; tables: Table[]; /** 收進封存區的表。 */ archived: Table[]; /** 打開過的表，剛看過的在前面。 */ opened: Table[]; /** 這張表上次停在哪個畫面。 */ viewOf: (t: Table) => string | undefined
+  onSprout: () => void; duties: Duty[]; /** 上週的整理，還沒看過才有。 */ week: string | null; /** 有幾個人申請使用；只有管理者看得到。 */ asking: number; onPeople: () => void
+  /** 自己提的意見有幾則新回覆。 */ replies: number; onReplies: () => void; /** 還沒回覆的意見有幾則；只有系統管理員看得到。 */ voices: number; onVoices: () => void
   onTable: (t: Table) => void; onTodo: () => void; onFind: (text: string) => void; onAsk: (q: SavedQuestion) => void; /** 不能建立表格的人沒有。 */ onTry?: (what: string) => void
 }) {
-  const [text, setText] = useState('')
+  const [text, setText] = useState(''), phone = usePhone()
   const wrong = toFix(useReports()).length, waiting = useWaiting(), approving = toApprove(waiting.list), back = waiting.list.filter((p) => p.mine && p.state === 'refused' && !waiting.seen.includes(p.id)).length
   // 有人在等的排最前面。
-  const waits = approving.length > 0 || asking > 0 || back > 0
+  const waits = approving.length > 0 || asking > 0 || back > 0 || replies > 0 || voices > 0
   const today = useToday(tables, duties), items = today.items ?? []
   // 有日期的已經一件一件列出來，這裡只留沒有日期的；全部的在最後，按了就到那張表。
   const { shown: todo, tools } = useFewer(duties.filter((d) => d.count > 0 && !(d.view && today.shown.has(d.view))))
   const lists = duties.filter((d) => d.count > 0 && d.view && today.shown.has(d.view))
   const shown = [...opened, ...tables.filter((t) => !opened.includes(t))].slice(0, opened.length ? TABLES : TABLES * 2)
-  const others = approving.length + asking + back + todo.length + (wrong ? 1 : 0), dates = todayText(items)
+  const others = approving.length + asking + back + replies + voices + todo.length + (wrong ? 1 : 0), dates = todayText(items)
   const headline = dates.length ? dates : others ? [`有 ${others.toLocaleString()} 件事等你`] : [duties.length ? '今天沒有到期的事' : '要從哪一張表開始？']
   return (
     <section className="find home" aria-label="首頁">
       <div className="find-body">
         <header>
-          <p className="hint">{day.format(new Date(`${clock().today}T00:00:00`)).replace('日', '日，')}</p>
+          <SproutCard onOpen={onSprout} />
+          <FestiveDate text={day.format(new Date(`${clock().today}T00:00:00`)).replace('日', '日，')} />
           <h1>{headline.map((t, i) => <span key={t}>{t}{i < headline.length - 1 && '，'}</span>)}</h1>
           <form role="search" onSubmit={(e) => { e.preventDefault(); if (text.trim()) onFind(text.trim()) }}>
             <input type="search" className="search" maxLength={200} aria-label="在每一張表裡找" placeholder="找人名、編號或電話" value={text} onChange={(e) => setText(e.target.value)} />
@@ -48,6 +54,8 @@ export function Home({ db, tables, opened, viewOf, duties, week, asking, onTable
                 {approving.length > 0 && <li><button onClick={onTodo}><strong>有 {approving.length.toLocaleString()} 件修改等你同意</strong><span className="hint">{[...new Set(approving.map((p) => `「${p.table}」`))].slice(0, 3).join('')}，同意後表上才會改</span></button></li>}
                 {asking > 0 && <li><button onClick={onPeople}><strong>有 {asking.toLocaleString()} 個人申請使用</strong><span className="hint">你同意之後，他們才打得開</span></button></li>}
                 {back > 0 && <li><button onClick={onTodo}><strong>你送出的有 {back.toLocaleString()} 件被退回</strong><span className="hint">看原因，改好再送一次</span></button></li>}
+                {replies > 0 && <li><button onClick={onReplies}><strong>你的意見有回覆了</strong><span className="hint">看看會不會改</span></button></li>}
+                {voices > 0 && <li><button onClick={onVoices}><strong>有 {voices.toLocaleString()} 則意見還沒回覆</strong><span className="hint">決定改不改，並告訴提的人</span></button></li>}
                 {todo.map((d) => <Fragment key={d.key}><li><button onClick={d.open}><strong>{d.text}</strong>{d.title && <span className="hint">{d.title}</span>}</button></li>{tools(d)}</Fragment>)}
                 {wrong > 0 && <li><button onClick={onTodo}><strong>同事說有資料要改</strong><span className="hint">有 {wrong} 筆</span></button></li>}
                 {week && <li><button onClick={onTodo}><strong>上週整理好了</strong><span className="hint">{week}</span></button></li>}
@@ -62,11 +70,18 @@ export function Home({ db, tables, opened, viewOf, duties, week, asking, onTable
             const view = t.views.find((v) => v.id === viewOf(t))
             return <button key={t.name} onClick={() => onTable(t)}><strong className="ellipsis">{t.name}</strong><span className="hint ellipsis">{view?.name ?? t.note ?? t.fields.filter((f) => f.name !== t.labelField && !f.primaryKey).slice(0, 4).map((f) => f.name).join('、')}</span></button>
           })}</div>
+          {adder}
+          {/* 電腦的封存區在左邊的清單裡；手機看不到左邊，沒有這一行會以為表不見了。 */}
+          {phone && archived.length > 0 && <details className="home-shelf"><summary>封存區（{archived.length} 張）</summary>
+            <div className="home-tables">{archived.map((t) => <button key={t.name} onClick={() => onTable(t)}><strong className="ellipsis">{t.name}</strong><span className="hint">只能看，隨時可以拿回來</span></button>)}</div>
+          </details>}
         </section>
         <HomeReaders db={db} />
         <Questions tables={tables} onAsk={onAsk} />
         <Shelf db={db} tables={tables} />
+        {practice}
         {onTry && <Tryouts onTry={onTry} />}
+        <p className="home-say"><button className="link" onClick={onReplies}>哪裡不好用？給意見</button></p>
       </div>
     </section>
   )

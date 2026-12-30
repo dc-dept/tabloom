@@ -1,11 +1,12 @@
 import type { Browser, Page } from 'playwright-core'
+import { purchasing } from './books.ts'
 import type { newWorld } from './world.ts'
 
 /** 在電腦與手機寬度檢查的畫面。內容刻意放滿：很多個檢視、比較長的金額，因為擠壓只在功能合在一起時才出現。 */
 type World = Awaited<ReturnType<typeof newWorld>>
 
 /** 可以直接打開的檢視；名稱同時是截圖的檔名。 */
-const VIEWS = ['看板', '日曆', '時間軸', '圖庫', '每月預算', '交叉表', '月報', '登記表單', '跨表總表'] as const
+const VIEWS = ['看板', '日曆', '時間軸', '圖庫', '每月預算', '交叉表', '月報', '登記表單', '跨表總表', '寬表', '排班格'] as const
 
 export async function fill({ call }: World) {
   const at = '/tables/專案'
@@ -17,6 +18,8 @@ export async function fill({ call }: World) {
     await call('POST', `${at}/rows`, { values: { 名稱: `展場佈置 ${i + 1}`, 狀態: '進行中', 預算: 1_200_000 + i, 開始日, 截止日: ['2026-12-20', '2027-03-04', '2027-01-08'][i], ...(i < 2 && { 照片: ['https://photos.tabloom.example/1.jpg', 'https://missing.tabloom.example/2.jpg'][i] }) } })
   }
   const view = (kind: string, name: string, config: object): Promise<{ id: string }> => call('POST', `${at}/views`, { kind, name, config: { match: 'all', filters: [], sorts: [], hidden: [], ...config } })
+  // 首頁和「要處理的」要有事情，才是平常看到的樣子。
+  await view('grid', '快到期', { filters: [{ field: '截止日', op: 'within', value: '30' }], remind: true })
   await view('kanban', '看板', { by: '狀態' })
   await view('calendar', '日曆', { by: '開始日', timeline: { end: '截止日', color: '狀態' } })
   await view('timeline', '時間軸', { by: '開始日', timeline: { end: '截止日', color: '狀態' } })
@@ -26,6 +29,8 @@ export async function fill({ call }: World) {
   await view('overview', '月報', { tiles: [{ table: '專案', total: { op: 'sum', field: '預算' } }, { table: '專案', total: { op: 'max', field: '預算' } }, { table: '專案', view: chart.id }, { table: '專案', list: true }] })
   const [work, client] = [{ table: '工作', link: '專案', back: true }, { table: '客戶', link: '客戶' }]
   await view('across', '跨表總表', { across: { rows: [work], match: 'all', filters: [], sorts: [], totals: { b: 'sum', e: 'sum' }, columns: [{ id: 'a', path: [], field: '名稱' }, { id: 'b', path: [], field: '預算' }, { id: 'c', path: [client], field: '名稱' }, { id: 'd', path: [work], field: '名稱' }, { id: 'e', path: [work], field: '工時' }] } })
+  await view('wide', '寬表', { wide: { rows: ['狀態'], column: '截止日', cells: ['預算'], every: 'month', sums: true } })
+  await view('wide', '排班格', { wide: { rows: ['狀態'], column: '截止日', cells: ['名稱'], every: 'day', span: 'week', blocks: true } })
   // 成員清單有人時，權限的選單與「移除」才會出現。
   await call('POST', '/members', { email: 'reader@example.com', access: 'view' })
   const members: { userId: string; email: string }[] = (await call('GET', '/members')).members
@@ -42,7 +47,7 @@ export const problems = (page: Page) => page.evaluate(() => {
   const name = (e: Element) => `「${(e.getAttribute('aria-label') || (e instanceof HTMLSelectElement ? e.selectedOptions[0]?.text : (e as HTMLElement).innerText) || e.getAttribute('placeholder') || e.className || e.tagName).trim().split('\n')[0]!.slice(0, 24)}」`
   const seen = (e: Element) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && e.getBoundingClientRect().width > 1
   /** 本來就設計成左右滑動的地方；其他地方要滑才看得到，就是被切掉了。新增這種地方時加在這裡。 */
-  const slides = (e: Element) => !e.closest('.month > header') && !!e.closest('.grid, .kanban, .calendar, .time-box, .cross-box, .gains, .views, .pills')
+  const slides = (e: Element) => !e.closest('.month > header') && !!e.closest('.grid, .roster, .kanban, .calendar, .time-box, .cross-box, .gains, .views, .pills')
 
   if (document.documentElement.scrollWidth > wide + 1) found.add('整頁可以往右滑動')
   const controls = [...root.querySelectorAll('button, select, input, textarea, a[href]')].filter(seen)
@@ -81,6 +86,25 @@ export const problems = (page: Page) => page.evaluate(() => {
   return [...found]
 })
 
+/** 寬螢幕上內容擠在左邊、右邊空一大片。只看內容，不看上面那排工具；空白左右差不多時是置中，不算。 */
+export const lopsided = (page: Page) => page.evaluate(() => {
+  const main = document.querySelector('main')
+  if (!main || document.querySelector('dialog[open]')) return []
+  const box = main.getBoundingClientRect()
+  let left = box.right, right = box.left
+  for (const e of main.querySelectorAll('td, th, li, ul, section, button, input, img, svg, p, h2, .card')) {
+    if (e.closest('.table-head, .toolbar, .chart-tools, .status, .toast, .popover') || !e.checkVisibility()) continue
+    // 區塊本身會撐滿，裡面卻可能是空的；沒有底色也沒有框線的不算。
+    const s = getComputedStyle(e)
+    if (e.matches('li, ul, section, p, h2') && s.backgroundColor === 'rgba(0, 0, 0, 0)' && !parseFloat(s.borderBottomWidth) && !parseFloat(s.borderRightWidth)) continue
+    const r = e.getBoundingClientRect()
+    if (r.width < 2) continue
+    left = Math.min(left, Math.max(r.left, box.left)); right = Math.max(right, Math.min(r.right, box.right))
+  }
+  const before = left - box.left, after = box.right - right
+  return after - before > box.width * 0.12 ? [`內容偏左：左邊空 ${Math.round(before)}，右邊空 ${Math.round(after)}`] : []
+})
+
 /** 印在紙上時不該出現的選單與輸入格。圖上的長條與日曆上的事情也是按鈕，所以不看按鈕。 */
 async function onPaper(page: Page) {
   await page.keyboard.press('Control+p')
@@ -95,7 +119,8 @@ async function onPaper(page: Page) {
 }
 
 /** 走過每個畫面。each 收到畫面名稱與找到的問題，這時畫面還停在那裡，可以截圖。 */
-export async function walk(world: World, browser: Browser, phone: boolean, each: (name: string, found: string[], page: Page) => Promise<void>) {
+export async function walk(world: World, browser: Browser, device: boolean | 'wide', each: (name: string, found: string[], page: Page) => Promise<void>) {
+  const phone = device === true
   // 上次停在哪個畫面跟著帳號；兩種寬度都從頭走，不接著前一次的。
   await world.pool.query('delete from tabloom.prefs')
   // 例如 LOOKS_DISPLAY='{"size":130,"density":"roomy"}'，看別的顯示方式會不會擠壞。
@@ -103,7 +128,7 @@ export async function walk(world: World, browser: Browser, phone: boolean, each:
   const page = await world.open(browser, { phone })
   page.setDefaultTimeout(5000)
   // 一般筆電的高度；太高的對話框在這裡才看得出來。
-  if (!phone) await page.setViewportSize({ width: 1366, height: 768 })
+  if (!phone) await page.setViewportSize(device === 'wide' ? { width: 2560, height: 1300 } : { width: 1366, height: 768 })
   const look = async (name: string) => {
     // 滑鼠停在剛才按的地方，底下的東西會跟著變色或跳出提示，看起來像是選了兩個。
     await page.mouse.move(1, 1)
@@ -115,7 +140,7 @@ export async function walk(world: World, browser: Browser, phone: boolean, each:
       if (now === last) break
       last = now
     }
-    await each(name, await problems(page), page)
+    await each(name, [...await problems(page), ...(device === 'wide' ? await lopsided(page) : [])], page)
   }
   const side = async (text: string) => {
     if (phone && !await page.locator('.sidebar[data-open=true]').count()) await page.getByRole('button', { name: '所有表格', exact: true }).click()
@@ -145,7 +170,7 @@ export async function walk(world: World, browser: Browser, phone: boolean, each:
       await look('定時送出')
       await close()
     }
-    if (!phone && !['看板', '登記表單', '跨表總表'].includes(view)) await each(`${view}（列印）`, await onPaper(page), page)
+    if (!device && !['看板', '登記表單', '跨表總表', '寬表'].includes(view)) await each(`${view}（列印）`, await onPaper(page), page)
   }
   // 更新前的比對、所有表格的搜尋與要處理的。
   await side('專案')
@@ -156,6 +181,17 @@ export async function walk(world: World, browser: Browser, phone: boolean, each:
   await page.getByRole('button', { name: '更新原有的資料' }).click()
   await page.getByRole('region', { name: '會更新的' }).waitFor()
   await look('匯入比對')
+  await close()
+  // 一次搬好幾份：兩份不一樣還沒選，和選好之後點開一張。
+  if (phone) await page.getByRole('button', { name: '所有表格', exact: true }).click()
+  await page.getByRole('button', { name: '＋ 新增表格' }).last().click()
+  await page.getByText('匯入 Excel 或 CSV', { exact: true }).last().click()
+  await page.locator('dialog input[type=file]').setInputFiles(Object.entries(purchasing()).map(([name, buffer]) => ({ name, mimeType: 'application/octet-stream', buffer })))
+  await page.locator('.book-box').first().waitFor()
+  await look('一次搬好幾份')
+  await page.getByRole('button', { name: '用「廠商通訊錄」' }).click()
+  await page.locator('.book-box', { hasText: '採購明細' }).click()
+  await look('一次搬好幾份，點開一張')
   await close()
   const open = async (name: string) => {
     if (phone && !await page.locator('.sidebar[data-open=true]').count()) await page.getByRole('button', { name: '所有表格', exact: true }).click()

@@ -2,6 +2,7 @@ import { useCallback, useState, type CSSProperties, type DragEvent, type MouseEv
 import { canArrange, type DatabaseContents, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { NameDialog } from './dialogs.tsx'
+import { DeleteTableDialog, RenameTableDialog } from './TableDialogs.tsx'
 import { MenuGroup, MenuItem, Popover } from './ui.tsx'
 
 /** 打開選單的是哪張表或哪一組，以及放在哪裡。 */
@@ -9,22 +10,29 @@ type Menu = { left: number; top: number } & ({ table: Table } | { group: string 
 /** 清單本身會捲動，選單放在裡面會被切掉，所以照按鈕的位置固定在畫面上。 */
 const beside = (e: MouseEvent, room: number) => {
   const box = e.currentTarget.getBoundingClientRect()
-  return { left: box.left, top: Math.max(8, Math.min(box.bottom, innerHeight - room)) }
+  // 選單最高是畫面的六成。下面放不下時往上移，並開在旁邊，才不會蓋住按鈕而關不掉。
+  const top = Math.max(8, Math.min(box.bottom, innerHeight - Math.min(room, innerHeight * 0.6 + 8)))
+  return { left: top < box.bottom && box.right + 300 < innerWidth ? box.right + 4 : box.left, top }
 }
 
+/** 選單大約多高，下面放不下就往上移。 */
+const roomOf = (t: Table) => 50 + (canArrange(t) ? 250 : 0) + (t.can.alter ? 100 : 0)
 const placed = ({ left, top }: Menu) => ({ '--left': `${left}px`, '--top': `${top}px` }) as CSSProperties
 
 const PinIcon = () => <svg className="pin-mark" viewBox="0 0 16 16" aria-label="已釘選" role="img"><path d="M5.5 2h5l-.7 4.2L12 8.5v1H4v-1l2.2-2.3zM8 9.5V14" /></svg>
 
 /** 左側的表格：自己釘選的在最上面，再來是沒有分組的，最後是可以收起來的各組。 */
-export function SideTables({ contents, current, onOpen, reload }: { contents: DatabaseContents; /** 正在看的那張表。 */ current: string | null; onOpen: (table: Table) => void; reload: () => Promise<void> }) {
+export function SideTables({ contents, current, onOpen, onMoved, reload }: { /** 正在看的那張改了名，或刪掉了。 */ onMoved: (to?: string) => void; contents: DatabaseContents; /** 正在看的那張表。 */ current: string | null; onOpen: (table: Table) => void; reload: () => Promise<void> }) {
   const api = useApi()
-  const { tables, groups, pinned } = contents
+  const { groups, pinned } = contents, tables = contents.tables.filter((t) => !t.archived), archived = contents.tables.filter((t) => t.archived)
+  const [shelf, setShelf] = useState(false)
   const [folded, setFolded] = useState(contents.folded)
   const [menu, setMenu] = useState<Menu | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
   /** 正在替哪些表取組名；from 是原本的組名。 */
   const [naming, setNaming] = useState<{ tables: string[]; from?: string } | null>(null)
+  /** 正要改名或刪除哪一張。 */
+  const [changing, setChanging] = useState<{ table: Table; drop?: boolean } | null>(null)
   const [dragged, setDragged] = useState<string | null>(null)
   const [over, setOver] = useState<string | null>(null)
   const [error, setError] = useState('')
@@ -54,8 +62,8 @@ export function SideTables({ contents, current, onOpen, reload }: { contents: Da
     return (
       <li key={t.name} className="side-table" data-open={open || undefined} style={open ? placed(menu) : undefined} draggable={all.length > 0 && canArrange(t)}
         onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.name); setDragged(t.name) }} onDragEnd={() => { setDragged(null); setOver(null) }}>
-        <button className="ellipsis" title={t.name} onContextMenu={(e) => { e.preventDefault(); setMenu({ table: t, ...beside(e, canArrange(t) ? 340 : 90) }) }} aria-current={t.name === current ? 'page' : undefined} onClick={() => onOpen(t)}>{pinned.includes(t.name) && <PinIcon />}{t.draft ? <span>{t.name}</span> : t.name}{t.draft && <small className="side-stage">草稿</small>}</button>
-        <button className="side-more" aria-label={`「${t.name}」的選項`} aria-expanded={open} onClick={(e) => setMenu(open ? null : { table: t, ...beside(e, canArrange(t) ? 340 : 90) })}>⋯</button>
+        <button className="ellipsis" title={t.name} onContextMenu={(e) => { e.preventDefault(); setMenu({ table: t, ...beside(e, roomOf(t)) }) }} aria-current={t.name === current ? 'page' : undefined} onClick={() => onOpen(t)}>{pinned.includes(t.name) && <PinIcon />}{t.draft ? <span>{t.name}</span> : t.name}{t.draft && <small className="side-stage">草稿</small>}</button>
+        <button className="side-more" aria-label={`「${t.name}」的選項`} aria-expanded={open} onClick={(e) => setMenu(open ? null : { table: t, ...beside(e, roomOf(t)) })}>⋯</button>
         {open && tableMenu(t)}
       </li>
     )
@@ -64,12 +72,19 @@ export function SideTables({ contents, current, onOpen, reload }: { contents: Da
     const on = pinned.includes(t.name), group = groups[t.name]
     return (
       <Popover className="menu" onClose={closeMenu}>
+        {t.can.alter && <MenuItem text="改名" onClick={() => { closeMenu(); setChanging({ table: t }) }} />}
         <MenuItem text={on ? '取消釘選' : '釘選到最上面'} hint={on ? undefined : '只有你的畫面會變'} onClick={() => act(api.pinTable(t.name, !on))} />
         {canArrange(t) && <>
           <MenuGroup text="分組（大家都看得到）" />
           {all.map((g) => <button key={g} aria-pressed={g === group} onClick={() => (g === group ? closeMenu() : move([t.name], g))}><span>{g === group ? '✓ ' : ''}{g}</span></button>)}
           <MenuItem text="＋ 新的一組" onClick={() => { closeMenu(); setNaming({ tables: [t.name] }) }} />
           {group && <MenuItem text="移出這一組" onClick={() => move([t.name], null)} />}
+        </>}
+        {t.can.alter && <>
+          <MenuGroup text="很少用、不要了" />
+          <MenuItem text="收進封存區" hint="只能看，隨時可以拿回來" onClick={() => act(api.decideIdle(t.name, 'archive'))} />
+          <MenuItem text={t.kept ? '✓ 一直留著' : '一直留著'} hint="很久沒人用也不會自動封存" onClick={() => act(api.decideIdle(t.name, t.kept ? 'free' : 'keep'))} />
+          <MenuItem danger text="刪除表格" onClick={() => { closeMenu(); setChanging({ table: t, drop: true }) }} />
         </>}
       </Popover>
     )
@@ -99,7 +114,19 @@ export function SideTables({ contents, current, onOpen, reload }: { contents: Da
           </section>
         )
       })}
+      {archived.length > 0 && (
+        <section className="side-group" aria-label="封存區">
+          <div className="side-group-head"><button className="side-fold" aria-expanded={shelf} title="很久沒有人用的表。只能看，隨時可以拿回來" onClick={() => setShelf(!shelf)}><i aria-hidden /><span className="ellipsis">封存區</span>{!shelf && <small>{archived.length}</small>}</button></div>
+          <ul className="side-tables">{(shelf ? archived : archived.filter((t) => t.name === current)).map((t) => (
+            <li key={t.name} className="side-table"><button className="ellipsis" title={t.name} aria-current={t.name === current ? 'page' : undefined} onClick={() => onOpen(t)}>{t.name}</button></li>
+          ))}</ul>
+        </section>
+      )}
       {error && <p className="error" role="alert">{error}</p>}
+      {changing && !changing.drop && <RenameTableDialog table={changing.table} onClose={() => setChanging(null)}
+        onDone={async (name) => { const here = changing.table.name === current; await reload(); if (here) onMoved(name) }} />}
+      {changing?.drop && <DeleteTableDialog table={changing.table} onClose={() => setChanging(null)}
+        onDone={async () => { if (changing.table.name === current) onMoved(); await reload() }} />}
       {naming && <NameDialog title={naming.from === undefined ? '新的一組' : '改組名'} action="儲存" initial={naming.from} onClose={() => setNaming(null)}
         onSubmit={async (name) => {
           await api.groupTables(naming.tables, name)

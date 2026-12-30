@@ -56,6 +56,8 @@ beforeAll(async () => {
     launch: 'ticket', authority: `http://127.0.0.1:${port}/sso`, clientId: 'app', clientSecret: 'secret', redeem: `http://127.0.0.1:${port}/redeem`,
     userToken: 'x-person', requestId: 'x-trace', errorPrefix: 'apps.tabloom.', errorSource: 'apps',
   } })
+  // 新手導覽另外測，這裡當作都看過了。
+  await pool.query(`alter table tabloom.users alter column display set default '{"toured":[]}'`)
   await tabloom.app.listen({ port: 0, host: '127.0.0.1' })
   inner = (tabloom.app.server.address() as AddressInfo).port
   browser = await launch()

@@ -10,7 +10,7 @@ import { dropLimits, PRIVILEGES } from './limits.ts'
 // 替成員建立專屬的 PostgreSQL 角色。權限仍由資料庫執行，tabloom 只負責授權。
 
 /** 只把驗證碼送給資料庫，密碼才不會出現在資料庫的紀錄檔。 */
-function scramVerifier(password: string) {
+export function scramVerifier(password: string) {
   const salt = randomBytes(16)
   const salted = pbkdf2Sync(password, salt, 4096, 32, 'sha256')
   const hmac = (text: string) => createHmac('sha256', salted).update(text).digest()

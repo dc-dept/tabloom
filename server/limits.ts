@@ -11,9 +11,9 @@ import { filterSql, Params } from './rows.ts'
 // 每位同事看得到哪些資料，由 PostgreSQL 的資料列權限（RLS）執行，連直接連線也繞不過。
 // 每張表一條「其他人照常使用」，再替受限制的角色各加一條只會縮小範圍的規則。
 
-export const PRIVILEGES: Record<Access, string[]> = { view: ['select'], edit: ['select', 'insert', 'update', 'delete'],
-  // 建立與調整表格由 tabloom 用管理者的帳號代為執行，所以這個角色在資料庫裡沒有更多權限。
-  create: ['select', 'insert', 'update', 'delete'] }
+export const PRIVILEGES: Record<Access, string[]> = { view: ['select'], 
+  // 建立與調整表格由 tabloom 用管理者的帳號代為執行，所以這個角色在資料庫裡不能建立東西。
+  edit: ['select', 'insert', 'update', 'delete'] }
 
 /** 由 tabloom 建立帳號的同事或群組；群組的 user 是 group: 加上編號。 */
 export interface Managed { user: string; username: string; email: string; access: Access }
@@ -47,14 +47,20 @@ export async function previewLimit(db: Db, cat: Catalog, table: Table, limit: Ro
   return { total: Number(r!.total), visible: Number(r!.visible) }
 }
 
+/** 看不到或遮住原文時，AI 從它產生的欄位一起藏；和 Meta.saveLimit 存的一樣。 */
+const closeMade = (table: Table, limit: RowLimit): RowLimit => {
+  const made = table.fields.filter((f) => f.ai && Object.hasOwn(limit.columns ?? {}, f.ai.from))
+  return made.length ? { ...limit, columns: { ...limit.columns, ...Object.fromEntries(made.map((f) => [f.name, 'hide' as const])) } } : limit
+}
+
 /**
  * 換上新的設定；沒有條件就是每一筆都看得到，hidden 是整張表都看不到，columns 是看不到或遮住的欄位。
  * 要在交易裡執行，而且設定要先存好：配對與明細會看存好的內容。
  */
-export async function applyLimit(tx: pg.PoolClient, cat: Catalog, table: Table, given: RowLimit, member: Managed) {
+export async function applyLimit(tx: pg.PoolClient, cat: Catalog, table: Table, chosen: RowLimit, member: Managed) {
   // 還是草稿時，沒受邀的人不管原本的設定是什麼都看不到。
   const draft = (await cat.meta.drafts()).some((d) => d.name === table.name && !d.open.includes(member.user))
-  const limit: RowLimit = draft ? { match: 'all', filters: [], hidden: true } : given
+  const limit: RowLimit = draft ? { match: 'all', filters: [], hidden: true } : closeMade(table, chosen)
   const ref = cat.ref(table)
   const role = quote(member.username)
   const policy = quote(PREFIX + member.username)
@@ -64,7 +70,7 @@ export async function applyLimit(tx: pg.PoolClient, cat: Catalog, table: Table, 
        from pg_class where oid = $1::regclass`, [ref, member.username])
   if (!now!.mine) throw new UserError(`「${table.name}」不是用你的資料庫帳號建立的，不能設定誰看得到哪些資料。請資料庫管理者處理。`, 403)
   await tx.query(`drop policy if exists ${policy} on ${ref}`)
-  if ((limit.hidden || limit.filters.length || closed.length) && await cat.meta.manages(member.user, table.name)) throw new UserError(`「${table.name}」由對方管理，他一定看得到全部。要限制的話，請先把他的權限改成「可以改」。`, 409)
+  if ((limit.hidden || limit.filters.length || closed.length) && await cat.meta.manages(member.user, table.name)) throw new UserError(`「${table.name}」由對方管理，他一定看得到全部。要限制的話，請先把他的權限改成「可以看」。`, 409)
   if (member.user.startsWith(KEY) && limit.filters.some((f) => f.op === 'isMe')) throw new UserError('金鑰不屬於任何人，所以不能用「是他本人」決定看得到哪些資料。')
   if (member.user.startsWith(GROUP) && limit.filters.some((f) => f.op === 'isMe')) throw new UserError('整個群組看到的都一樣，所以不能用「是他本人」決定看得到哪些資料。要每個人只看自己的，請個別邀請。')
   for (const name of closed) checkClosable(cat, table, name, limit)

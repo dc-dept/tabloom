@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { bareName, mainTable, SAMPLE_PREFIX, TEMPLATE_GROUPS, TEMPLATES, TRIES, TRY_KINDS, type Samples, type Template, type Pic, type TryAt } from '../../shared/templates.ts'
+import { similarTables } from '../../shared/similar.ts'
 import type { Change, Table, View, ViewKind } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { Audience, FIRST, stageBody, type NewStage } from './Audience.tsx'
 import { useAction } from './dialogs.tsx'
 import { forgetChange, forgetFor, recordFor } from './history.ts'
 import { go } from './place.ts'
+import { SimilarNote, useSimilar } from './Similar.tsx'
 import { Sketch } from './Sketch.tsx'
 import { Dialog, Hint } from './ui.tsx'
 
-const KIND: Record<ViewKind, [Pic, string]> = { grid: ['remind', '清單'], kanban: ['kanban', '看板'], calendar: ['calendar', '日曆'], timeline: ['gantt', '甘特圖'], gallery: ['gallery', '圖庫'], chart: ['bars', '圖表'], overview: ['report', '報告'], form: ['form', '表單'], across: ['across', '跨表'] }
+const KIND: Record<ViewKind, [Pic, string]> = { grid: ['remind', '清單'], kanban: ['kanban', '看板'], calendar: ['calendar', '日曆'], timeline: ['gantt', '甘特圖'], gallery: ['gallery', '圖庫'], chart: ['bars', '圖表'], overview: ['report', '報告'], form: ['form', '表單'], across: ['across', '跨表'], wide: ['wide', '寬表'] }
 /** 每一種畫面一張小圖；會提醒的清單說成提醒，那才是它的用處。 */
 const shows = (t: Template) => [...new Map(t.tables.flatMap((x) => x.views).flatMap((v): [string, Pic][] => (v.config.remind ? [['提醒', 'remind']] : v.kind === 'grid' ? [] : [[KIND[v.kind][1], KIND[v.kind][0]]])))]
 
@@ -52,6 +54,9 @@ export function TemplatesDialog({ db, manager, tables, start, onClose, onUse, on
   const trying = shown && 'what' in shown ? shown : null, template = trying ? trying.template : shown as Template | null
   const { error, busy, run } = useAction(() => { if (trying) startTry(trying.what); return onUse(template!.id, stageBody(stage), trying ? { table: trying.table.name, view: trying.view } : undefined) }, onClose)
   const made = template && madeOf(tables, (trying?.table ?? mainTable(template)).name)
+  // 範本通常好幾張表，先看有沒有哪一張已經有類似的；已經建立過的不用再提。
+  const first = template && !made ? template.tables.find((t) => similarTables({ name: t.name, fields: t.fields.map((f) => f.name) }, tables).length) ?? mainTable(template) : null
+  const alike = useSimilar({ name: first?.name ?? '', fields: first?.fields.map((f) => f.name) ?? [] }, tables, !!first)
   const open = () => { if (trying) startTry(trying.what); onClose(); onOpen(made!.name, trying?.view && made!.views.find((v) => v.name === trying.view)?.id) }
   const groups = by === '用途' ? TEMPLATE_GROUPS : TRY_KINDS
   const swap = (to: By) => { setBy(to); setPicked(null); setText('') }
@@ -81,6 +86,7 @@ export function TemplatesDialog({ db, manager, tables, start, onClose, onUse, on
             {!roomy && <button type="button" className="link" onClick={() => { setPicked(null); setText('') }}>‹ 看其他{by === '用途' ? '範本' : '功能'}</button>}
             <Sketch pic={shown.pic} />
             <h3>{trying?.what ?? template.name}</h3>
+            <SimilarNote key={first?.name} db={db} alike={alike} onLeave={onClose} />
             {trying ? <p>{trying.how}</p> : (
               <>
                 <ul>{template.gives.map((g) => <li key={g}>{g}</li>)}</ul>
@@ -231,7 +237,7 @@ function DropDialog({ name, samples, onClose, onDone }: { name: string; samples:
   }, onClose)
   return (
     <Dialog title={`整組刪除「${name}」？`} onClose={onClose}>
-      <p>{names.map((n) => `「${n}」`).join('')}和裡面的範例、畫面都會刪除，不能復原。需要時可以再從範本建立一次。</p>
+      <p>{names.map((n) => `「${n}」`).join('')}和裡面的範例、畫面都會刪除，7 天內可以從左邊救回。</p>
       {edited.length > 0 && <p className="notice warn">包含你改過的 {edited.length} 筆：{listed(edited)}。</p>}
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions">

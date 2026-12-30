@@ -1,4 +1,5 @@
-import { Hint } from './ui.tsx'
+import { Editable } from './Editable.tsx'
+import { Hint, LockIcon } from './ui.tsx'
 import { useState } from 'react'
 import { isPictureValue } from '../../shared/pictures.ts'
 import { display, linkOf, rowTitle } from './format.ts'
@@ -28,6 +29,7 @@ export function Gallery(props: Omit<LayoutProps, 'by'> & { by?: LayoutProps['by'
   const details = fields.filter((f) => f.name !== table.labelField && !f.primaryKey)
   return (
     <div className="gallery">
+      <Editable {...props} kind="gallery" opens="點卡片改" open={[table.fields.find((f) => f.name === table.labelField), by, ...details]} now={{ by: by?.name }} />
       {error && <p className="error" role="alert">{error}</p>}
       {page?.total === 0 && <Hint>沒有符合的資料。</Hint>}
       {!paper && (lacking > 0 || phone && table.can.insert) && (
@@ -47,7 +49,7 @@ export function Gallery(props: Omit<LayoutProps, 'by'> & { by?: LayoutProps['by'
                 <strong>{title}</strong>
                 {by && !row.values[by.name] && <span className="hint no-photo">還沒有照片</span>}
                 {shown.map((f) => (
-                  <span key={f.name} className="detail"><span className="hint">{f.name}</span> {f.kind === 'checkbox' ? '是' : <Cell field={f} row={row} terms={[]} due={false} />}</span>
+                  <span key={f.name} className="detail"><span className="hint">{f.name}{f.readonly && <LockIcon />}</span> {f.kind === 'checkbox' ? '是' : <Cell field={f} row={row} terms={[]} due={false} />}</span>
                 ))}
               </button>
             </li>
