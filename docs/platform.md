@@ -31,6 +31,13 @@ PLATFORM={"launch":"ticket","userToken":"x-user","requestId":"x-request-id","err
 
 有些平台會讀應用程式附的助手設定（名稱、範例問題、提示詞）。把平台要的 JSON 放在 `ASSISTANT`，tabloom 就原樣放在 `/assistant.json`，不用登入就讀得到，所以不要寫機密。
 
+tabloom 只提供工具，回答是平台的 AI 寫的。工具保證回傳的數字、來源與核對結果是對的；AI 有沒有在送出前呼叫 `check_answer`、有沒有照結果修改，要靠提示詞要求。平台能在送出前自動呼叫 `POST /api/v1/answers/check` 的話，才算強制。提示詞至少要有這四句：
+
+- 合計、平均、筆數一律用工具算好的，不要自己數、自己加減乘除；相差多少、占百分之幾，用 `check_answer` 的 `calc` 算。
+- 回答裡有數字或日期時，送出前把整份草稿和每個數字的依據交給 `check_answer`。`ok` 是 false 就照 `problems` 改好再核對；改兩次還不行，把那個數字拿掉，說查不到。
+- `mustSay` 與 `cautions` 裡的事一定要說出來。最後一行附上 `cite`。
+- 沒有查到時照 `nothing` 的 `say` 說，不要把「看不到」說成「沒有」。
+
 還沒在「讓我的 AI 幫忙」開放表格的人，AI 問有哪些表格時會得到空的清單與開放的方法，不算出錯；直接查詢或修改仍然會被拒絕。
 
 ## 自帶 PostgreSQL
