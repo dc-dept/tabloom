@@ -5,13 +5,13 @@ import { useApi } from './api.ts'
 const LIMIT = 100
 /** split 是把拆開的表格整次改回去，link 是改回自己打字的欄位接回原本挑的（was 是當時一起改掉的名稱）；這兩種不能重做。 */
 export type Step = Change & { split?: SplitBack; link?: LinkBack }
-interface Stacks { undo: Step[]; redo: Step[] }
+interface Stacks { undo: Step[]; redo: Step[]; /** 還沒存好的修改；復原要等它們。 */ saving: Set<Promise<unknown>> }
 // 放在元件之外，切換檢視或表格再回來仍然可以復原。
 const stacks = new Map<string, Stacks>()
 
 const stacksOf = (db: string, table: string) => {
   const key = JSON.stringify([db, table])
-  if (!stacks.has(key)) stacks.set(key, { undo: [], redo: [] })
+  if (!stacks.has(key)) stacks.set(key, { undo: [], redo: [], saving: new Set() })
   return stacks.get(key)!
 }
 function push(to: Step[], undo: Step | null) {
@@ -68,15 +68,19 @@ export function useHistory(db: string, table: string) {
 
   /** 記下已經完成的修改。 */
   const record = useCallback((undo: Change | null) => { recordFor(db, table, undo); render((n) => n + 1) }, [db, table])
-  const apply = useCallback(async (change: Change) => {
-    const result = await api.change(table, change)
-    record(result.undo)
-    return result
-  }, [api, table, record])
+  /** 正在存的修改，存好並記下來才算完；這時候按復原，要復原的就是它。 */
+  const track = useCallback(<T,>(work: Promise<T>) => {
+    const { saving } = stacksOf(db, table), done = () => { saving.delete(work) }
+    saving.add(work)
+    work.then(done, done)
+    return work
+  }, [db, table])
+  const apply = useCallback((change: Change) => track(api.change(table, change).then((result) => { record(result.undo); return result })), [api, table, record, track])
 
   /** 被規則擋下時，要說清楚是這一步沒有成功。 */
   const step = (from: Step[], to: Step[]) => run(from, to).catch((e: Error) => { e.message = `${from === s.undo ? '沒有復原' : '沒有重做'}：${e.message}`; throw e })
   const run = async (from: Step[], to: Step[]): Promise<Stepped | null> => {
+    while (s.saving.size) await Promise.allSettled(s.saving)
     const change = from.pop()
     if (!change) return null
     // 失敗的那一步直接丟掉，例如欄位已經刪除，否則會一直卡在同一步。
@@ -95,10 +99,10 @@ export function useHistory(db: string, table: string) {
     return { ...result, undone: from === s.undo ? changeText(change) : '' }
   }
   return {
-    apply, record,
+    apply, record, track,
     undo: s.undo.length ? () => step(s.undo, s.redo) : null,
-    /** 修改還沒存好就按復原時，等存好才知道要還原哪一個。 */
-    undoLater: () => step(s.undo, s.redo),
+    /** 修改還沒存好就按復原時，等存好再復原它；沒有正在存的就是 null。 */
+    undoLater: () => (s.saving.size ? () => step(s.undo, s.redo) : null),
     /** 下一次復原會動到什麼。 */
     undoes: s.undo.length ? changeText(s.undo.at(-1)!) : '',
     redo: s.redo.length ? () => step(s.redo, s.undo) : null,

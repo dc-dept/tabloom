@@ -353,7 +353,7 @@ export function TableView({ onMap, quiet, waiting, onReview, onMyAi, onFind, me,
   /** 存的時候，同事剛把同一格改成別的內容。 */
   const [clash, setClash] = useState<{ row: Row; field: Field; mine: CellValue; label?: string | null; by: string } | null>(null)
   /** 等在後面的修改要和剛存好的比，不是和畫面上的比；saved 是這一輪存好的內容。 */
-  const queue = useRef({ saved: new Map<string, Row>(), last: Promise.resolve(), waiting: 0, /** 寬表正在寫入幾批。 */ writing: 0, ids: new Map<string, string>(), keys: new Map<string, string>() }).current
+  const queue = useRef({ saved: new Map<string, Row>(), last: Promise.resolve(), waiting: 0, ids: new Map<string, string>(), keys: new Map<string, string>() }).current
 
   // 改了一格只重算合計，不重新排列，資料才不會在編輯時跳走。
   // 一筆一筆累加的，改一筆後面都會變，所以算出來的欄位也換成新的。
@@ -824,7 +824,7 @@ export function TableView({ onMap, quiet, waiting, onReview, onMyAi, onFind, me,
       const typing = (e.target as Element).closest?.('input:not([type=checkbox]), textarea, select, dialog')
       // 表單上看不到資料，復原了什麼也看不出來。
       if (isForm || typing || !(e.ctrlKey || e.metaKey)) return
-      const run = e.key.toLowerCase() === 'z' ? (e.shiftKey ? redo : undo ?? (queue.waiting || queue.writing ? history.undoLater : null)) : e.key.toLowerCase() === 'y' ? redo : null
+      const run = e.key.toLowerCase() === 'z' ? (e.shiftKey ? redo : undo ?? history.undoLater()) : e.key.toLowerCase() === 'y' ? redo : null
       if (run) { e.preventDefault(); step(run) }
     }
     addEventListener('keydown', key)
@@ -840,7 +840,8 @@ export function TableView({ onMap, quiet, waiting, onReview, onMyAi, onFind, me,
   /** 要改的剛好都被同事改過：沒有蓋掉，畫面換成最新的，讓人再決定一次。 */
   const overtaken = (name?: string) => { setNotice(null); fail(new Error(`還沒改。${name ? `「${name}」` : '這一格'}剛被同事改過，畫面已經換成最新的；要照樣改，再做一次。`)) }
   /** 在圖或報告上改資料；別張表的修改只能從訊息復原。 */
-  const edit: Edit = async (to, change, done, also) => {
+  const edit: Edit = (to, change, done, also) => { const work = save(to, change, done, also); return to.name === table.name ? history.track(work) : work }
+  const save: Edit = async (to, change, done, also) => {
     try {
       const changed = 'insert' in change ? null : await api.change(to.name, change), made = 'insert' in change ? (await api.insert(to.name, change.insert)).id : null, undo = 'insert' in change ? made ? { remove: [made] } : null : changed!.undo
       if ('update' in change && changed?.skipped && changed.skipped === change.update.length) { overtaken(); return false }
@@ -1461,7 +1462,7 @@ export function TableView({ onMap, quiet, waiting, onReview, onMyAi, onFind, me,
                 await saveTiles((now) => ({ tiles: [...now.tiles ?? [], { table: into, view: list.id, list: true }] }))
                 say('放進來了，也存在表格名稱下面，之後點得到', false)
               }}
-              widths={arrangement.widths} onWidths={(w) => arrange({ widths: w })} onTrouble={setError} onWriting={(done) => { queue.writing++; queue.last = queue.last.then(() => done).then(() => { queue.writing-- }) }}
+              widths={arrangement.widths} onWidths={(w) => arrange({ widths: w })} onTrouble={setError} onWriting={(done) => { void history.track(done); queue.last = queue.last.then(() => done) }}
               onWritten={(undo, text) => { history.record(undo); if (text) say(text, !!undo); else setError(''); if (undo?.remove?.length || undo?.restore?.length) refresh() }}
               onShift={(update, done, also) => history.apply({ update }).then(({ skipped }) => { say(done + leftOut(skipped)); if (also && !skipped) setNotice({ text: done, undo: true, also }); refresh() }, fail)} />
             </Again>
