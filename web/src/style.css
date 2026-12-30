@@ -2235,3 +2235,12 @@ th:has(+ .add) > .resizer { right: 0; }
 @media (min-width: 1900px) {
   .tryouts { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; font-size: 14px; } .tryouts > button { padding: 12px; }
 }
+@media (max-width: 760px) { .toolbar > .fab { order: 9; flex: none; min-height: 42px; margin-left: 0; padding: 4px 11px; border-radius: 10px; } }
+/* 五顆排在一起時各收一點，「搜尋」兩個字才放得下。 */
+@media (max-width: 760px) {
+  .toolbar:has(> .fab):not([data-more]) { gap: 5px !important; } .toolbar:has(> .fab):not([data-more]) .tool { padding-inline: 7px; } .toolbar:has(> .fab) > .fab { padding-inline: 9px; }
+  .toolbar:has(> .fab):not([data-more]) input[type=search].search { padding-left: 32px; padding-right: 0; background-position-x: 10px; }
+  .table-head > .pill-row > .pills button { padding-inline: 9px; }
+}
+input[type=search]:placeholder-shown::-webkit-search-cancel-button { display: none; }
+@media (max-width: 760px) { .table-head > .pill-row > .pills button { padding-inline: 7px; } .table-head > .pill-row > .pills { gap: 0; } .table-head > .pill-row .pills { padding-right: 14px; mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent); } }
