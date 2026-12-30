@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Change, Field, Row, Table } from '../../shared/types.ts'
+import { Said } from './ui.tsx'
 import { CHANGED, useApi } from './api.ts'
 import { daysLeft, display, personName, rowTitle } from './format.ts'
 import { sentText } from './Gate.tsx'
@@ -114,7 +115,7 @@ export function Today({ db, items }: { db: string; items: Item[] }) {
         )
       })}
       {next && <NextDialog table={next.table} rows={[next.row]} by={next.field.name} place={JSON.stringify([db, next.table.name])} onClose={() => setNext(null)} onSave={(update, text) => change(next.table, { update }, text.replace(/。$/, ''))} />}
-      {said && <p className="toast" role="status">{said.text}{said.undo && <button className="link" onClick={() => { const { undo } = said; setSaid(null); undo!().catch((e: Error) => setError(e.message)) }}>復原</button>}<button className="icon" aria-label="關閉訊息" onClick={() => setSaid(null)}>✕</button></p>}
+      {said && <p className="toast" role="status"><Said text={said.text} />{said.undo && <button className="link" onClick={() => { const { undo } = said; setSaid(null); undo!().catch((e: Error) => setError(e.message)) }}>復原</button>}<button className="icon" aria-label="關閉訊息" onClick={() => setSaid(null)}>✕</button></p>}
     </>
   )
 }

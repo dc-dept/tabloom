@@ -383,7 +383,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
           {measured && chart.shape !== 'pie' && [...others, undefined].slice(0, 3).map((now, i) => {
             const rest = numericOf(table).filter((f) => f !== measured && (f === now || !others.includes(f)))
             // 分段和並排比一次只能看一種，否則一格會有太多條。
-            return rest.length > 0 && <label key={i}>{i ? '再加上' : '和哪個比'}<select value={now?.name ?? ''} onChange={(e) => { const next = others.map((f) => f.name).toSpliced(i, 1, ...(e.target.value ? [e.target.value] : [])); set({ also: next.length ? next : undefined, ...(next.length && { split: undefined, years: undefined }) }) }}>
+            return rest.length > 0 && <label key={i}>{i ? '再加上' : '和哪一欄比'}<select value={now?.name ?? ''} onChange={(e) => { const next = others.map((f) => f.name).toSpliced(i, 1, ...(e.target.value ? [e.target.value] : [])); set({ also: next.length ? next : undefined, ...(next.length && { split: undefined, years: undefined }) }) }}>
               <option value="">{i ? '不加' : '不比'}</option>{rest.map((f) => <option key={f.name}>{f.name}</option>)}
             </select></label>
           })}

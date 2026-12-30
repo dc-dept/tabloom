@@ -58,7 +58,7 @@ export function ViewTabs({ tabs, phone, onAdd, children }: { tabs: Tab[]; phone:
   return (
     <div className="tabs">
       <div className="views" role="navigation" aria-label="存好的畫面" ref={bar}>
-        {tabs.map((t) => <button key={t.key} title={t.title} aria-current={t.current ? 'page' : undefined} onClick={t.open}>{t.kind && <ViewIcon kind={t.kind} />}{t.name}{t.mine && <span className="hint only-me" title="只有你看得到">只有我</span>}</button>)}
+        {tabs.map((t) => <button key={t.key} title={t.title ?? t.name} aria-current={t.current ? 'page' : undefined} onClick={t.open}>{t.kind && <ViewIcon kind={t.kind} />}<span className="name">{t.name}</span>{t.mine && <span className="hint only-me" title="只有你看得到">只有我</span>}</button>)}
       </div>
       {(first || listing) && (
         <div className="anchor more-tabs">

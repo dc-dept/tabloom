@@ -2678,7 +2678,7 @@ test('圖上可以並排比預算和實際：還沒有實際的月份不算進�
     const { rows } = await world.pool.query(`select "預算"::int as plan, "實際支出"::int as real from public."部門費用" order by "月份"`)
     expect(rows[0].plan).toBe(1000); expect(rows[0].real).toBeGreaterThan(900); expect(rows.slice(1)).toEqual([{ plan: 1000, real: 1300 }, { plan: 1000, real: null }])
     await page.getByRole('button', { name: '改好了' }).click()
-    await page.getByLabel('和哪個比').selectOption({ label: '不比' })
+    await page.getByLabel('和哪一欄比').selectOption({ label: '不比' })
     await page.getByLabel('分開看').waitFor()
   } finally { await page.context().close(); await world.close() }
 })
@@ -5613,6 +5613,21 @@ test('鑰匙借用：打字選好按 Tab 不會不見；還沒還的不能再借
     await page.context().close()
     await world.close()
   }
+})
+
+test('畫面名稱取得很長時，不會蓋到旁邊的搜尋；完成的訊息第一句是粗體', { timeout: 30_000 }, async () => {
+  const page = await (await newWorld()).open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('工作', { exact: true }).click()
+    await page.getByText('篩選', { exact: true }).click(); await page.locator('.field-choices').getByText('完成').click()
+    await page.getByRole('button', { name: '完成', exact: true }).last().click()
+    await page.getByText('把這個畫面存起來').click(); await page.keyboard.type('還沒完成的工作，工時多的排前面，每天早上看'); await page.keyboard.press('Enter')
+    await page.locator('.toast strong').getByText('已存好', { exact: true }).waitFor()
+    const add = (await page.getByText('＋ 圖表、日曆…').boundingBox())!, search = (await page.locator('.toolbar > .search').boundingBox())!
+    expect(add.x + add.width).toBeLessThanOrEqual(search.x)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-long.png` })
+  } finally { await page.close() }
 })
 
 test('畫圖時發現每月各一欄：整理好就直接接著畫，不用再找一次', { timeout: 40_000 }, async () => {

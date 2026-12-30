@@ -510,6 +510,8 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
     const measure = document.createRange()
     setWidth(f, 28 + Math.max(...[...texts].map((el) => { measure.selectNodeContents(el); return measure.getBoundingClientRect().width + (el.closest('th') ? 43 : 12) })))
   }
+  /** 右邊界在畫面外時，捲過去才看得出已經變寬。 */
+  const show = (f: Field) => setTimeout(() => grid.current?.querySelector(`thead th[data-field="${CSS.escape(f.name)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }), 50)
   const startMove = (e: React.PointerEvent<HTMLElement>, from: number) => {
     if (e.button !== 0 || e.pointerType === 'touch') return
     moved.current = false
@@ -777,7 +779,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
             {gains.filter((g) => g.field === f.name && g.action.type !== 'group' && g.action.type !== 'rules').map((g) => <Fragment key={g.text}>{item(g.text, () => onGain(g))}</Fragment>)}
             {onLook && canDress(f) && item(dressLabel(f), onLook)}
             {onMark && f.kind !== 'masked' && item('上色', onMark)}
-            {item('欄寬調成剛好', () => fit(f, fields.indexOf(f)))}
+            {item('欄寬調成剛好', () => { fit(f, fields.indexOf(f)); show(f) })}
             {item('隱藏這一欄', onHide)}
             {table.can.alter && item(f.lookup ? `改要從「${f.lookup.link}」帶出哪些欄位` : f.formula || f.rollup ? '修改怎麼算、名稱' : '改名稱、類型或選項', onEditField)}
             {onRules && canBeUnique(f) && item('避免重複或撞期', onRules)}
