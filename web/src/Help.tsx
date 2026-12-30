@@ -2,7 +2,7 @@ import { Brief, Hint } from './ui.tsx'
 import { useState, type ReactNode } from 'react'
 import { doneText } from './next.ts'
 import { useCards, usePhone } from './phone.ts'
-import { canArrange, canGate, type Database, type Table, type ViewKind } from '../../shared/types.ts'
+import { canArrange, canGate, canKeep, type Database, type Table, type ViewKind } from '../../shared/types.ts'
 
 export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTable' | 'templates' | 'members' | 'accounts' | 'display' | 'myKeys' | 'users' | 'groups' | 'relations' | 'about' | 'platform'
 
@@ -104,6 +104,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
     !!table?.primaryKey && { title: '那天這張表寫的是什麼', point: '[aria-label=表格選項]', steps: ['按右上角的「更多 ⋯」，選「回看某一天的樣子」，再選日期。', '先列出和現在不一樣的，那天和現在的內容會排在一起；也能看後來刪除的，或那天的整張表。', '只能看，不會改到現在的資料。'] },
     shared && table.can.insert && { title: '請同事自己填', also: '問卷 登記', point: [guide('share-form'), guide('views')], steps: ['按「＋ 圖表、日曆…」，選「表單」，挑好要問哪些問題。有些題目只有部分的人要填，按那一題的「依答案決定」。', `按「請同事填寫」，把連結傳給同事。${database.owner ? '在同一個地方選誰可以填：只有受邀的同事（也看得到、改得到整張表），或有帳號的人登入就能填（看不到別人填的）。' : '對方要先受邀，而且可以新增資料。'}`] },
     shared && !!table?.primaryKey && { title: '請每個人確認自己的資料', point: '[aria-label=表格選項]', steps: [`表格裡要有「人員」欄位，或名稱是 email 的欄位，才知道每一筆是誰的。${table.can.alter ? '' : '沒有的話，請管理者新增。'}還沒受邀的人打不開，要先邀請。`, '按右上角的「更多 ⋯」，選「請每個人確認自己的資料」，再把連結貼到群組。', '每個人打開連結，按「看我的資料」就看到自己那幾筆，按「都對」或寫下哪裡要改。', '在同一個地方看得到誰還沒回覆、哪些要改。都處理好再按「結束這次確認」，這次的回覆會清掉。'] },
+    !!table && canKeep(table) && { title: '看有多少人在用我的資料', point: '[aria-label=表格選項]', steps: ['按右上角的「更多 ⋯」，選「大家在用你的資料」，每張表最近大概有多少人看都在這裡。', '只有大概的人數和部門，不會列出是誰。看的人不多時不寫人數。'] },
     shared && { title: '讓大家知道內容是最新的', point: '[aria-label=表格選項]', steps: ['按右上角的「更多 ⋯」，選「定期確認內容」，挑選多久一次、由誰負責。', `到期時${list}的「提醒」會請他再看一遍，沒問題就按「內容都對」。`, '來查的人在表格名稱旁看得到哪一天確認過。'] },
     !!table && !!doneText(table) && { title: '做完一次，排下一次', steps: [row, `按下面的「${doneText(table)}」，選隔多久，日期就會往後排。排錯了可以復原。`, `好幾筆一起排：先照「快到期時提醒我」設定好，再到${list}的「提醒」打開它，勾選後按「…排下一次」。`] },
     shared && !!table?.primaryKey && { title: '狀態改了，自動通知或接著下一步', point: '[aria-label=表格選項]', steps: ['按右上角的「更多 ⋯」，選「自動通知、自動新增」。', `選什麼情況${state ? `，例如「${state.name}」是「${state.options!.at(-1)}」` : ''}。`, `勾選要通知誰，或要在哪張表新增一筆，每一欄填什麼會先幫你猜好。${database.owner ? '也可以通知其他系統。' : ''}`, `被通知的人在${list}的「提醒」看得到，按了就打開那一筆。`, '要改、暫停或刪除，從同一個地方打開。'] },
