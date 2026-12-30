@@ -5171,7 +5171,7 @@ test('每週第一次打開就先整理好上週的變化；被清掉的看得�
     // 看過就不再提醒，但隨時可以打開來看。
     await page.reload()
     await week.getByRole('button', { name: '看改了什麼' }).waitFor()
-    await page.locator('.sidebar').getByRole('button', { name: '料號' }).click()
+    await page.locator('.sidebar').getByRole('button', { name: '料號', exact: true }).click()
     await page.locator('.todo').waitFor({ state: 'detached' })
     expect(await page.getByText('上週整理好了').count()).toBe(0)
     await page.setViewportSize({ width: 390, height: 844 })
