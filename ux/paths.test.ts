@@ -1933,7 +1933,7 @@ for (const as of ['view', 'edit', undefined] as const) {
           else if (!(await page.locator('.help').isVisible())) await page.locator('.help-button:visible').last().click()
         }
         await show()
-        const guides = page.locator('.help details')
+        const guides = page.locator('.help section details')
         const n = await guides.count()
         expect(n).toBeGreaterThan(4)
         // 手機上左邊沒有選單，也沒有鍵盤可以按。
