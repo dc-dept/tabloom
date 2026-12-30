@@ -181,13 +181,13 @@ test('改名之後仍然找得到同一組的範例', async () => {
   expect((await samples('花費'))!.tables.map((t) => t.name)).toEqual(['範本-每月預算', '花費', '範本-預算項目'])
 })
 
-test('只能看或只能改的人不能用範本；可以建立新表的人能用，也能調整建好的每一張', async () => {
-  const people = { view: await signUp('view@example.com'), edit: await signUp('edit@example.com'), create: await signUp('create@example.com') }
-  for (const access of ['view', 'edit', 'create'] as const) await ok('POST', url('members'), { email: `${access}@example.com`, access })
-  for (const access of ['view', 'edit'] as const) expect((await send('POST', url('templates'), { template: 'rooms', clock }, people[access])).status).toBe(403)
-  await use('projects', {}, people.create)
-  expect((await tables(people.create)).every((t) => t.can.alter)).toBe(true)
-  const { rows } = await query('範本-專案工作', { filters: [{ field: '負責人', op: 'is', value: 'create@example.com' }] })
+test('只能看的人不能用範本；可以改的人能用，也能調整建好的每一張', async () => {
+  const people = { view: await signUp('view@example.com'), edit: await signUp('edit@example.com') }
+  for (const access of ['view', 'edit'] as const) await ok('POST', url('members'), { email: `${access}@example.com`, access })
+  expect((await send('POST', url('templates'), { template: 'rooms', clock }, people.view)).status).toBe(403)
+  await use('projects', {}, people.edit)
+  expect((await tables(people.edit)).every((t) => t.can.alter)).toBe(true)
+  const { rows } = await query('範本-專案工作', { filters: [{ field: '負責人', op: 'is', value: 'edit@example.com' }] })
   expect(rows.length).toBeGreaterThan(0)
   // 只能看的人看得到內容，但沒有清掉範例的按鈕。
   expect((await ok('GET', url('tables', '範本-專案工作', 'samples') + '?edited=keep', undefined, people.view)).samples).toBeNull()
@@ -255,6 +255,50 @@ test('檢驗退回時，異常紀錄自動多一筆', async () => {
   const { rows: [row] } = await query('範本-檢驗紀錄', { filters: [{ field: '判定', op: 'is', value: '合格' }] })
   await change('範本-檢驗紀錄', { update: [{ id: row!.id!, values: { 判定: '退回' } }] })
   expect((await query('範本-異常紀錄')).total).toBe(4)
+})
+
+test('窗口用平常的說法找得到；補上窗口就不算沒有答案，分機跟著出現', async () => {
+  await use('finder')
+  expect((await query('範本-常見事情', { search: '識別證' })).rows.map((r) => r.values.想做什麼)).toEqual(['門禁卡不見了'])
+  const open = { filters: [{ field: '找誰', op: 'empty' }] }, { rows: [row] } = await query('範本-常見事情', open)
+  const { rows: [who] } = await query('範本-窗口名冊')
+  await change('範本-常見事情', { update: [{ id: row!.id!, values: { 找誰: who!.id! } }] })
+  expect((await query('範本-常見事情', open)).total).toBe(1)
+  expect((await query('範本-常見事情')).rows.find((r) => r.id === row!.id)!.values.分機).toBe(who!.values.分機)
+})
+
+test('會議待辦改成需要協助，會通知交辦的人', async () => {
+  await use('meetings')
+  const { rows: [row] } = await query('範本-會議待辦', { filters: [{ field: '狀態', op: 'is', value: '處理中' }] })
+  expect((await change('範本-會議待辦', { update: [{ id: row!.id!, values: { 狀態: '需要協助' } }] })).automated).toMatchObject([{ name: '需要協助就通知交辦的人' }])
+})
+
+test('同一場活動不能重複報名，換一場可以，剩下的名額跟著變', async () => {
+  await use('events')
+  const events = (await query('範本-活動清單')).rows, id = (name: string) => events.find((r) => r.values.活動 === name)!.id!
+  const join = (活動: string) => send('POST', url('tables', '範本-報名名單', 'rows'), { values: { 姓名: '王小明', 活動: id(活動), 共幾人: 2 } })
+  expect((await join('部門聚餐')).status).toBeGreaterThanOrEqual(400)
+  expect((await join('新人訓練')).status).toBe(200)
+  const left = Object.fromEntries((await query('範本-活動清單')).rows.map((r) => [r.values.活動, r.values.還剩幾個名額 === null ? null : Number(r.values.還剩幾個名額)]))
+  expect(left).toMatchObject({ 部門聚餐: 12, 新人訓練: 8 })
+})
+
+test('改了單價，最低的是哪一家馬上重新算', async () => {
+  await use('quotes')
+  const lowest = async () => (await query('範本-廠商報價', { filters: [{ field: '比最低貴', op: 'is', value: '0' }] })).rows.map((r) => r.values.報價編號).toSorted()
+  expect(await lowest()).toEqual(['Q-002', 'Q-004', 'Q-006'])
+  const row = (await query('範本-廠商報價')).rows.find((r) => r.values.報價編號 === 'Q-003')!
+  await change('範本-廠商報價', { update: [{ id: row.id!, values: { 單價: 15 } }] })
+  expect(await lowest()).toEqual(['Q-003', 'Q-004', 'Q-006'])
+})
+
+test('客戶換到現行版本之後，就不在「還在用停用的版本」裡', async () => {
+  await use('releases')
+  const old = () => query('範本-客戶用版', { filters: [{ field: '狀態', op: 'is', value: '已停用' }] })
+  const { rows } = await old(), release = (await query('範本-釋出紀錄')).rows.find((r) => r.values.版本 === 'TC100 v1.1.0')!
+  expect(rows.map((r) => r.values.紀錄).toSorted()).toEqual(['U-002', 'U-004'])
+  await change('範本-客戶用版', { update: [{ id: rows[0]!.id!, values: { 用哪一版: release.id! } }] })
+  expect((await old()).total).toBe(1)
 })
 
 test('預算範本：有一件修改等同意，同意後才生效；每月預算照寬表填，清掉範例也能復原', async () => {

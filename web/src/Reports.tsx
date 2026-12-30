@@ -146,7 +146,7 @@ export function SayWrong({ table, row }: { table: Table; row: Row }) {
   }
   return (
     <div className="row-reports">
-      {waiting.map((r) => <p className="hint" key={r.id} role="status">已經告訴維護的人，等他處理：{saidText(table, r)}</p>)}
+      {waiting.map((r) => <p className="sent" key={r.id} role="status"><strong>✓ 已經告訴維護的人</strong>，等他處理：{saidText(table, r)}</p>)}
       {writing ? (
         // 外面是整筆資料的表單，在這裡按 Enter 不能送出那一個。
         <div className="report-form" onKeyDown={(e) => { if (e.key === 'Enter' && e.target instanceof HTMLInputElement) e.preventDefault() }}>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { canKeep, type AskedOf, type Attached, type CellValue, type Change, type Field, type KeyChange, type News, type Quiet, type Reminder, type Row, type Suspect, type Suggestion, type SuspectItem, type Table, type View } from '../../shared/types.ts'
+import { canKeep, type AskedOf, type Attached, type CellValue, type Change, type Field, type KeyChange, type News, type Reminder, type Row, type Suspect, type Suggestion, type SuspectItem, type Table, type View, type Quiet } from '../../shared/types.ts'
 import { num, reason, whyOf } from '../../shared/suspects.ts'
 import { waitingText } from './ai.ts'
 import { CHANGED, useApi } from './api.ts'

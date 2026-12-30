@@ -12,6 +12,7 @@ import { linkTo } from './place.ts'
 import { PeerNote } from './Peers.tsx'
 import { usePlace } from './together.ts'
 import { PinButton } from './Shelf.tsx'
+import { WatchButton } from './Watches.tsx'
 import { Comments } from './Comments.tsx'
 import { RowReports, SayWrong, toFix, useReports } from './Reports.tsx'
 import { holdsNew, RowWaiting, useWaitingCells, WaitingMark, whoText } from './Gate.tsx'
@@ -229,6 +230,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
             <button className="link" title="對方也要能使用這個資料庫，才打得開" onClick={() => { if (copyToClipboard(link(row))) setCopied(true) }}>{copied ? '已複製，貼給同事就能打開這一筆' : '複製這一筆的連結'}</button>
           )}
           <PinButton table={table.name} row={row.id} />
+          <WatchButton key={`watch ${row.id}`} table={table.name} row={row.id} />
           <button className="link" onClick={() => form.current?.querySelector('.comments')?.scrollIntoView({ block: 'start', behavior: 'smooth' })}>留言</button>
           <button className="link" onClick={() => setHistory(true)}>{table.can.update ? '誰改過、改回' : '誰改過'}</button>
           {related > 3 // 連到它的表很多時只留一個入口，免得把這一筆的內容擠到下面。

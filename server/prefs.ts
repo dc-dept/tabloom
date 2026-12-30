@@ -1,4 +1,6 @@
+import { READER_DAYS, tell, type ReadersPage } from '../shared/readers.ts'
 import type { DiagramPlaces, LastViews, Pin, SavedQuestion } from '../shared/types.ts'
+import { canKeep } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import type { Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -98,6 +100,31 @@ export class Prefs {
     if (!rows.length) return {}
     const saved = new Map(rows.map((r) => [r.key.slice(VIEW.length), { ...r.value, at: r.at }]))
     return Object.fromEntries([...await this.#oids(target, cat)].flatMap(([name, oid]) => (saved.has(oid) ? [[name, saved.get(oid)!]] : [])))
+  }
+
+  /**
+   * 他維護的每張表最近大概有多少同事打開過。直接從每個人上次打開的時間算，沒有另外記錄；
+   * 出去的只有 tell 說的，不能加上是誰、確切人數或時間。
+   * 用自己資料庫帳號的人看不看得到不歸 tabloom 管，打開過才算；還沒登入過的人不算能打開。
+   */
+  async readers(target: Db, cat: Catalog, owner: Owner): Promise<ReadersPage> {
+    const mine = cat.tables.filter(canKeep)
+    if (!mine.length) return { tables: [], teams: false }
+    const oids = await this.#oids(target, cat)
+    const { rows } = await this.#db.query<{ table: string; read: boolean; teams: string[] }>(
+      `select t.name as "table", p.at is not null as read, array(select g.name from tabloom.group_people x join tabloom.groups g on g.id = x.group_id where x.user_id = u.id) as teams
+         from unnest($3::text[], $4::text[]) t (name, oid)
+         join tabloom.members m on m.database_id = $1 and m.user_id <> $2
+         join tabloom.users u on u.id = m.user_id and u.active
+         left join tabloom.shares s on s.id = m.share_id
+         left join tabloom.limits l on l.database_id = m.database_id and l.user_id = m.user_id and l.table_name = t.name
+         left join tabloom.prefs p on p.database_id = m.database_id and p.user_id = m.user_id and p.key = '${VIEW}' || t.oid and p.at > now() - make_interval(days => ${READER_DAYS})
+        where coalesce(l.config ->> 'hidden', s.limits -> t.name ->> 'hidden', '') <> 'true'
+          and (p.at is not null or coalesce(m.access, s.access) is not null and not (u.oidc_subject is null and exists (select from tabloom.invites i where i.email = u.email)))`,
+      [owner.database, owner.user, mine.map((t) => t.name), mine.map((t) => oids.get(t.name)!)])
+    const { rows: [some] } = await this.#db.query<{ teams: boolean }>('select exists (select from tabloom.groups) as teams')
+    const tables = mine.map((t) => tell(t.name, rows.filter((r) => r.table === t.name)))
+    return { tables: tables.sort((a, b) => (b.people ?? 0) - (a.people ?? 0)), teams: some!.teams }
   }
 
   /** 關係圖上，他自己移過的表格放在哪裡；看不到的表格不列出。 */

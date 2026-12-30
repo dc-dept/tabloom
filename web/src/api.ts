@@ -1,15 +1,18 @@
 import type { Chapter } from '../../shared/tour.ts'
 import type { Verdict, Inbox, MyFeedback } from '../../shared/feedback.ts'
 import type { Sprout, Worn } from '../../shared/sprout.ts'
+import type { ReadersPage } from '../../shared/readers.ts'
 import type { AcrossConfig, AcrossGroups, AcrossPage } from '../../shared/across.ts'
 import { createContext, useContext } from 'react'
-import type { Care, Quiet, Settled, Attached, Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion } from '../../shared/types.ts'
+import type { Impact, NewPlan, PlanNotice } from '../../shared/impact.ts'
+import type { Attached, Settled, IdleAction, Care, Quiet, Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion, PlaygroundPlan, WatchList, WatchMail, WatchNews } from '../../shared/types.ts'
 
 import type { Brand, Display } from '../../shared/theme.ts'
-import type { About, AboutInput, Asked, DbState, Policy, Registry } from '../../shared/registry.ts'
+import type { About, AboutInput, Asked, DbState, MyOrder, OrderInput, Orders, Policy, Registry } from '../../shared/registry.ts'
 import type { Samples } from '../../shared/templates.ts'
 import { sessionHeader, startSession } from './hosted.ts'
 import { Unreachable } from './unsaved.ts'
+import type { SignInput } from '../../shared/sign.ts'
 import type { UsageReport } from '../../shared/usage.ts'
 
 /** 登入過期時發出，讓畫面回到登入頁。 */
@@ -89,18 +92,22 @@ interface ImportData { fields: string[]; rows: string[][]; match?: string; addNa
 export type Query = Omit<ViewConfig, 'hidden' | 'by' | 'form' | 'widths' | 'order' | 'remind' | 'chart' | 'looks' | 'marks'> & { search: string; within?: Filter[]; picks?: ChartPick[]; toggled?: GroupPath[]; limit: number; offset: number }
 type Values = Record<string, CellValue>
 
-export interface NewDatabase {
-  name: string; host: string; port: number; database: string; schema: string; ssl: SslMode; username: string; password: string
+export interface NewConnection {
+  host: string; port: number; database: string; schema: string; ssl: SslMode; username: string; password: string
 }
+export interface NewDatabase extends NewConnection { name: string }
 
 /** 帳號與資料庫連線。 */
 export const account = {
-  me: () => request<{ me: Me | null; companySignIn: boolean; brand: Brand }>('GET', '/me'),
+  me: () => request<{ me: Me | null; companySignIn: boolean; /** 資料庫要申請，不能自己加入。 */ ordering: boolean; brand: Brand }>('GET', '/me'),
   saveDisplay: (display: Display) => request('PUT', '/me/display', display),
   /** 看完或跳過新手導覽，以後不再自動出現。 */
   toured: (chapter: Chapter | null) => request('PUT', '/me/toured', { chapter }),
   saveBrand: (brand: Brand) => request('PUT', '/brand', brand),
   login: (email: string, password: string) => request<{ me: Me | null }>('POST', '/login', { email, password }).then((r) => r.me),
+  /** 測試區重建示範資料之前，會清掉什麼。 */
+  playground: () => request<PlaygroundPlan>('GET', '/playground'),
+  resetPlayground: (tables: string[]) => request('POST', '/playground/reset', { tables }),
   /** 整個資料庫的備份；只有平台的負責人能用。 */
   backup: () => request<Blob>('GET', '/backup'),
   /** 還原後 tabloom 會重新啟動，等新的好了才算完成，否則重新整理會看到平台的錯誤頁。 */
@@ -142,6 +149,13 @@ export const account = {
   checkRegistry: () => request('POST', '/registry/check'),
   setPolicy: (days: Policy) => request('PUT', '/registry/policy', days),
   recordDrill: (note: string) => request('POST', '/registry/drill', { note }),
+
+  myOrders: () => request<MyOrder[]>('GET', '/orders/mine'),
+  order: (order: OrderInput) => request('POST', '/orders', order),
+  dropOrder: (id: string) => request('DELETE', path('orders', id)),
+  orders: () => request<Orders>('GET', '/orders'),
+  approveOrder: (id: string, connection?: NewConnection) => request('POST', path('orders', id, 'approve'), { ...(connection && { connection }) }),
+  refuseOrder: (id: string, reply: string) => request('POST', path('orders', id, 'refuse'), { reply }),
 
   /** 自己負責的資料庫有哪些要決定。 */
   questions: () => request<Asked[]>('GET', '/questions'),
@@ -258,6 +272,9 @@ export const databaseApi = (db: string) => {
     saveFormula: (table: string, name: string, formula: Formula, was?: string) => request<{ name: string }>('PUT', at('tables', table, 'formulas'), { name, was, formula }),
     changeField: (table: string, field: string, patch: FieldPatch) =>
       request<{ name: string }>('PATCH', at('tables', table, 'fields', field), patch),
+    impact: (table: string, field: string, signal?: AbortSignal) => request<Impact>('GET', at('tables', table, 'fields', field, 'impact'), undefined, signal),
+    planField: (table: string, field: string, plan: NewPlan) => request<{ people: number }>('POST', at('tables', table, 'fields', field, 'plan'), plan),
+    unplanField: (table: string, field: string) => request('DELETE', at('tables', table, 'fields', field, 'plan')),
     deleteField: (table: string, field: string) => request('DELETE', at('tables', table, 'fields', field)),
     previewConversion: (table: string, field: string, to: EditableKind) =>
       request<ConvertPreview>('GET', `${at('tables', table, 'fields', field, 'conversion')}?to=${to}`),
@@ -302,8 +319,8 @@ export const databaseApi = (db: string) => {
     hook: (id: string) => request<{ hook: HookInfo | null }>('GET', at('automations', id, 'hook')).then((r) => r.hook),
     testHook: (id: string) => request('POST', at('automations', id, 'test')),
     retryHook: (id: string) => request('POST', at('automations', id, 'retry')),
-    notices: () => request<{ notices: Notice[] }>('GET', at('notices')).then((r) => r.notices),
-    sawNotices: (ids: string[]) => request('POST', at('notices', 'seen'), { ids }),
+    notices: () => request<{ notices: Notice[]; plans: PlanNotice[] }>('GET', at('notices')),
+    sawNotices: (ids: string[], plans: string[] = []) => request('POST', at('notices', 'seen'), { ids, plans }),
 
     query: (table: string, q: Query, signal?: AbortSignal) =>
       request<RowPage>('POST', at('tables', table, 'query'), { ...q, clock: clock() }, signal),
@@ -335,6 +352,7 @@ export const databaseApi = (db: string) => {
     exportAcross: (table: string, across: AcrossConfig, search: string) => request<Blob>('POST', at('tables', table, 'across', 'export'), { across, search, clock: clock() }),
     narrow: (table: string, query: Pick<Query, 'match' | 'filters' | 'search'>, signal?: AbortSignal) => request<Narrowing[]>('POST', at('tables', table, 'narrow'), { ...query, clock: clock() }, signal),
     ask: (question: string, table?: string, plan?: AskPlan, limit?: number) => request<Answer>('POST', at('ask'), { question, table, plan, limit, clock: clock() }),
+    readers: () => request<ReadersPage>('GET', at('readers')),
     questions: () => request<SavedQuestion[]>('GET', at('questions')),
     keepQuestion: (q: SavedQuestion, on: boolean) => request<object>('PUT', at('questions'), { ...q, on }),
     reminders: () => request<Reminder[]>('POST', at('reminders'), clock()),
@@ -343,6 +361,8 @@ export const databaseApi = (db: string) => {
 
     createView: (table: string, kind: ViewKind, name: string, config: ViewConfig, mine = false, /** 放回剛刪掉的那一個，連結才接得回去。 */ was?: string) => request<View>('POST', at('tables', table, 'views'), { kind, name, config, ...(mine && { mine }), ...(was && { was }) }),
     checkers: (table: string) => request<{ people: string[] }>('GET', at('tables', table, 'check', 'people')).then((r) => r.people),
+    saveSign: (table: string, sign: SignInput & { clock: Clock }) => request<object>('PUT', at('tables', table, 'sign'), sign),
+    removeSign: (table: string) => request<object>('DELETE', at('tables', table, 'sign')),
     saveCheck: (table: string, check: TableCheck) => request<object>('PUT', at('tables', table, 'check'), check),
     confirmCheck: (table: string) => request<object>('POST', at('tables', table, 'check')),
     care: (table: string) => request<Care>('GET', at('tables', table, 'care')),
@@ -378,9 +398,17 @@ export const databaseApi = (db: string) => {
     shelf: (only?: 'pins') => request<{ pins: ShelfItem[]; recent: ShelfItem[] }>('GET', at('shelf') + (only ? `?only=${only}` : '')),
     sawRow: (pin: Pin) => request<object>('POST', at('recent'), pin),
     groupTables: (tables: string[], group: string | null) => request<object>('PUT', at('groups'), { tables, group }),
+    /** 沒人用的表要不要留。 */
+    decideIdle: (table: string, to: IdleAction) => request<object>('PUT', at('tables', table, 'idle'), { to }),
     pinTable: (table: string, on: boolean) => request<object>('PUT', at('tables', table, 'pin'), { on }),
     fold: (groups: string[]) => request<object>('PUT', at('folded'), { groups }),
     sawView: (table: string, view: string | null) => request<object>('PUT', at('tables', table, 'last'), { view }),
+    /** 我訂閱的，以及訂閱的東西從上次看過之後別人改了什麼。 */
+    watches: () => request<WatchList>('GET', at('watches')),
+    watch: (table: string, row: string | null, mail?: WatchMail) => request<object>('PUT', at('watches'), { table, row, mail, timeZone: clock().timeZone }),
+    unwatch: (id: string) => request<object>('DELETE', at('watches', id)),
+    watched: () => request<WatchNews[]>('GET', at('watched')),
+    sawWatched: (items: { id: string; at: string }[]) => request<object>('POST', at('watched', 'seen'), { items }),
     /** 我的 AI 對可疑的資料提的建議，每張表一組。 */
     suggestions: () => request<Record<string, Suggestion[]>>('GET', at('suggestions')),
     settle: (table: string, keys: string[], undo = false) => request<object>('POST', at('tables', table, 'settle'), { keys, undo }),

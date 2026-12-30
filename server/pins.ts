@@ -16,8 +16,7 @@ export class Pins {
   async list(target: Db, cat: Catalog, owner: Owner): Promise<Pin[]> {
     const { rows } = await this.#db.query<{ oid: string; row: string }>('select table_oid::text as oid, row_id as row from tabloom.pins where database_id = $1 and user_id = $2 order by at', [owner.database, owner.user])
     if (!rows.length) return []
-    const { rows: named } = await target.query<{ oid: string; n: number }>('select r::regclass::oid::text as oid, n::int as n from unnest($1::text[]) with ordinality u(r, n)', [cat.tables.map((t) => cat.ref(t))])
-    const names = new Map(named.map((t) => [t.oid, cat.tables[t.n - 1]!.name]))
+    const names = await tableNames(target, cat)
     return rows.flatMap((r) => (names.has(r.oid) ? { table: names.get(r.oid)!, row: r.row } : []))
   }
 
@@ -32,6 +31,12 @@ export class Pins {
       select $1, $2, $3, $4 where (select count(*) from tabloom.pins where database_id = $1 and user_id = $2) < ${MAX} on conflict (database_id, user_id, table_oid, row_id) do update set at = tabloom.pins.at`, [owner.database, owner.user, oid, row])
     if (!rowCount) throw new UserError(`最多釘選 ${MAX} 筆，請先取消幾筆不常用的。`)
   }
+}
+
+/** 他看得到的表格，由編號找到現在的名稱。 */
+export async function tableNames(target: Db, cat: Catalog) {
+  const { rows } = await target.query<{ oid: string; n: number }>('select r::regclass::oid::text as oid, n::int as n from unnest($1::text[]) with ordinality u(r, n)', [cat.tables.map((t) => cat.ref(t))])
+  return new Map(rows.map((t) => [t.oid, cat.tables[t.n - 1]!.name]))
 }
 
 /** 讀出這幾筆，順序不變；已經刪除或看不到的就略過。 */

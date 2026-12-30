@@ -29,6 +29,7 @@ export class Fresh {
   // 用亂數的金鑰打散，看不出表格實際改了幾筆：可能有他看不到的資料。
   readonly #key = randomBytes(32)
   readonly #states = new Map<string, { at: number; state: Promise<State> }>()
+  readonly #signs = new Map<string, number>()
   readonly #related = new Map<string, { at: number; db: string; asked: Set<string>; tables: Promise<Map<string, Sight>> }>()
 
   /** 經由 tabloom 改過：下一次問要重新讀。改一次記號只變一次，畫面才不會多更新一次。
@@ -37,6 +38,9 @@ export class Fresh {
     this.#states.delete(db)
     if (shape) for (const [k, v] of this.#related) if (v.db === db) this.#related.delete(k)
   }
+
+  /** 貼了、改了或拿掉告示：不在 PostgreSQL 的表格上，所以自己記，開著這張表的人才會馬上看到。 */
+  signed(db: string, table: string) { const key = JSON.stringify([db, table]); this.#signs.set(key, (this.#signs.get(key) ?? 0) + 1) }
 
   /** 改了誰看得到什麼，或改了結構：馬上重新讀；沒有寫是哪個資料庫時，全部都重新讀。 */
   forget(db?: string) { if (db === undefined) return this.#related.clear(); for (const key of this.#related.keys()) if ((JSON.parse(key) as string[])[0] === db) this.#related.delete(key) }
@@ -95,7 +99,7 @@ export class Fresh {
     const mark = (parts: unknown) => createHmac('sha256', this.#key).update(JSON.stringify([user, parts])).digest('base64url').slice(0, 16)
     return {
       data: mark(seen.map((n) => [n, state.get(n)?.data])),
-      shape: mark(seen.map((n) => [n, state.get(n)?.shape])),
+      shape: mark(seen.map((n) => [n, state.get(n)?.shape, this.#signs.get(JSON.stringify([db, n]))])),
     }
   }
 }

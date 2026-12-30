@@ -3,12 +3,14 @@ import { canChartTotal, canGroup, emptyConfig, type ChartConfig, type Field, typ
 import { useApi } from './api.ts'
 import { OnlyMe, useAction } from './dialogs.tsx'
 import { defaultChart, MeasureSelect } from './Chart.tsx'
-import { totalLabel } from './format.ts'
 import { starterTiles, withChart } from './Overview.tsx'
 import { DONE, ENDS, happened, isMoney, isTotal, PLANNED, PICTURES, spentFirst, STARTS, WHO } from './names.ts'
+import { laneFields } from './LaneBoard.tsx'
 import { LAYOUTS } from './layouts.ts'
-import { endOf, startOf, usableFor } from './fits.ts'
+import { endOf, extrasOf, startOf, usableFor, type Extra } from './fits.ts'
 import { Between, Chart } from './Chart.tsx'
+import { freeName } from './Editable.tsx'
+import { fieldIcon, totalLabel } from './format.ts'
 import { Dialog, Hint } from './ui.tsx'
 
 const NEW = '\0new'
@@ -50,8 +52,8 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
   const [endPicked, setEnd] = useState<string | null>(null)
   const end = endPicked ?? (by === NEW ? NEW : endOf(ends)?.name ?? '')
   // 通常想看的是誰的時間撞在一起，有負責人就先依他排。
-  const lanes = kind === 'timeline' ? table.fields.filter((f) => ['select', 'person', 'link'].includes(f.kind) && f.name !== table.labelField) : []
-  const [lane, setLane] = useState((lanes.find((f) => f.kind === 'person') ?? named(lanes, WHO))?.name ?? '')
+  const lanes = kind === 'timeline' ? table.fields.filter((f) => ['select', 'person', 'link'].includes(f.kind) && f.name !== table.labelField) : kind === 'kanban' ? laneFields(table, by) : []
+  const [lane, setLane] = useState(kind === 'kanban' ? '' : (lanes.find((f) => f.kind === 'person') ?? named(lanes, WHO))?.name ?? '')
   // 日曆從開始日排，又找得到結束日，就畫成跨好幾天的長條。
   const until = kind === 'calendar' && STARTS.test(by) ? named(usable.filter((f) => f.name !== by), ENDS) : undefined
   const people = table.fields.filter((f) => f.kind === 'select' || f.kind === 'person'), owner = people.find((f) => f.kind === 'person') ?? named(people, WHO) ?? people[0]
@@ -109,6 +111,11 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
   const onCard = facesPicked ?? faces.slice(0, 4).map((f) => f.name)
   const kinds = kind === 'gallery' ? table.fields.find((f) => f.kind === 'select' && /狀態|進度|階段/.test(f.name) && f.options!.length > 1) : undefined
   const [which, setWhich] = useState('')
+  // 這種畫面常用、表裡還沒有的欄位，勾了就一起加；時間軸的結束日和上面的「到哪天結束」是同一個設定。
+  const extras = table.can.alter && ['timeline', 'calendar', 'kanban'].includes(kind) ? extrasOf(kind, table, { by, end: end === NEW ? undefined : end || until?.name }).filter((x) => !x.field) : []
+  const [wanting, setWanting] = useState<string[]>([])
+  const wanted_ = (x: Extra) => (kind === 'timeline' && x.slot === 'end' ? end === NEW : wanting.includes(x.name))
+  const want = (x: Extra, on: boolean) => (kind === 'timeline' && x.slot === 'end' ? setEnd(on ? NEW : '') : setWanting(on ? [...wanting, x.name] : wanting.filter((n) => n !== x.name)))
   const [mine, setMine] = useState(into === 'mine')
   /** 圖只畫哪段時間。 */
   const [span, setSpan] = useState<Filter[]>([])
@@ -122,9 +129,11 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
     const field = by === NEW ? (await api.addField(table.name, { ...layout.starter!, name: starterName })).name : by || undefined
     const last = kind !== 'timeline' ? '' : end === NEW ? (await api.addField(table.name, { name: endName, kind: 'date' })).name : end
     const color = usable.length && kind === 'timeline' ? table.fields.find((f) => f.kind === 'select' && /狀態|進度|階段/.test(f.name)) ?? table.fields.find((f) => f.kind === 'select') : undefined
+    const made: Partial<Record<NonNullable<Extra['slot']>, string>> = {}
+    for (const x of extras) if (wanting.includes(x.name)) { const { name } = await api.addField(table.name, { name: freeName(x.name, table.fields), kind: x.kind, ...(x.options && { options: x.options }) }); if (x.slot) made[x.slot] = name }
     await onCreated((await api.createView(table.name, kind, name, { ...config, ...(!kept && { filters: [], sorts: [], hidden: [] }), by: field,
       ...(faces.length > 0 && !kept && { hidden: faces.filter((f) => !onCard.includes(f.name)).map((f) => f.name), filters: which ? [{ field: kinds!.name, op: 'is' as const, value: which }] : [] }), ...(chart && { chart, ...(!kept && { filters: inSpan }) }),
-      ...(kind === 'timeline' && { timeline: { ...(last && { end: last }), ...(lane && { lane }), ...(color && { color: color.name }) } }), ...(kind === 'calendar' && until && { timeline: { end: until.name, ...(owner && { color: owner.name }) } }), ...(kind === 'overview' && { tiles: (whereFirst ? [second, drawn, third] : [drawn, second, third]).reduce((all, v) => (v ? withChart(all, { table: table.name, view: v.id, /* 每個月都寫得下數字。 */ ...(v === drawn ? { wide: true } : { during: { field: (monthly as Field).name, value: '今年' } }) }) : all), tiles) }) }, mine)).id, name.trim(), mine)
+      ...(kind === 'timeline' && { timeline: { ...(last && { end: last }), ...(lane && { lane }), ...((made.color ?? color?.name) && { color: made.color ?? color!.name }) } }), ...(kind === 'kanban' && { timeline: lane && lane !== by ? { lane } : undefined }), ...(kind === 'calendar' && made.end && { timeline: { end: made.end } }), ...(kind === 'calendar' && until && { timeline: { end: until.name, ...(owner && { color: owner.name }) } }), ...(kind === 'overview' && { tiles: (whereFirst ? [second, drawn, third] : [drawn, second, third]).reduce((all, v) => (v ? withChart(all, { table: table.name, view: v.id, /* 每個月都寫得下數字。 */ ...(v === drawn ? { wide: true } : { during: { field: (monthly as Field).name, value: '今年' } }) }) : all), tiles) }) }, mine)).id, name.trim(), mine)
   }, onClose)
 
   return (
@@ -168,13 +177,27 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
           </label>
         )}
         {until && <Hint>從「{by}」畫到「{until.name}」，好幾天的事會是一條長條{owner && `，依「${owner.name}」分顏色`}。</Hint>}
-        {by && lanes.length > 0 && (
+        {kind === 'kanban' && by && lanes.length > 0 && (
+          <label>分成幾排
+            <select value={lane} onChange={(e) => setLane(e.target.value)}>
+              <option value="">不分</option>
+              {lanes.map((f) => <option key={f.name} value={f.name}>依「{f.name}」，拖一次就能一起改</option>)}
+            </select>
+          </label>
+        )}
+        {kind === 'timeline' && by && lanes.length > 0 && (
           <label>怎麼排
             <select value={lane} onChange={(e) => setLane(e.target.value)}>
               {lanes.map((f) => <option key={f.name} value={f.name}>依「{f.name}」排，看得出時間有沒有重疊</option>)}
               <option value="">一件事一列</option>
             </select>
           </label>
+        )}
+        {by && extras.length > 0 && (
+          <fieldset className="faces extras">
+            <legend>建議一起加上的欄位</legend>
+            {extras.map((x) => <label className="toggle" key={x.name}><input type="checkbox" checked={wanted_(x)} onChange={(e) => want(x, e.target.checked)} /><span className="need"><span className="kind" data-kind={x.kind} aria-hidden>{fieldIcon(x as unknown as Field)}</span>{x.name}</span><span className="hint">{x.why}</span></label>)}
+          </fieldset>
         )}
         {kind === 'gallery' && by && by !== NEW && !PICTURES.test(by) && table.fields.find((f) => f.name === by)?.kind !== 'image' && <Hint>這一欄要放圖片的網址，例如 https://…/a.jpg。不是網址的會顯示名稱的第一個字。</Hint>}
         {faces.length > 0 && !kept && (

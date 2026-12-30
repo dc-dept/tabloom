@@ -48,7 +48,7 @@ test('平常多久改一次，決定停多久才問；很少改或集中改過�
 test('只有自己一個人用時不問；有同事在看才問負責的人', async () => {
   await edited('常改的', [70, 77, 84, 91, 98]); await edited('剛建好的', [200, 201, 202])
   expect(await quiet(owner)).toEqual([])
-  await call(owner, 'POST', '/members', { email: 'maker@example.com', access: 'create' })
+  await call(owner, 'POST', '/members', { email: 'maker@example.com', access: 'edit' })
   await call(owner, 'POST', '/members', { email: 'reader@example.com', access: 'view' })
   expect(await quiet(owner)).toEqual(['常改的'])
   expect(await quiet(maker)).toEqual([])

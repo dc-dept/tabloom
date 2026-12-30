@@ -4,6 +4,8 @@ import type { DbState } from './registry.ts'
 
 import type { AcrossConfig } from './across.ts'
 
+import type { Sign } from './sign.ts'
+
 import type { Display } from './theme.ts'
 
 export type FieldKind =
@@ -291,7 +293,7 @@ export interface ChartConfig {
 /** 時間軸與日曆從 by 開始；沒有 end 就只有一天。日曆只用到 end。 */
 export interface TimelineConfig {
   end?: string
-  /** 相同內容的放在同一列，例如會議室；沒有就是一筆一列。 */
+  /** 相同內容的放在同一列，例如會議室；沒有就是一筆一列。看板用它再分成幾排，例如負責人。 */
   lane?: string
   color?: string
   /** 連到自己這張表的欄位：這一件要等哪幾件做完。 */
@@ -500,6 +502,15 @@ export const isQuiet = (p: Pace) => p.weeks >= 4 && p.days >= patience(p)
 export const sureEvery = (p: Pace) => Object.keys(CHECK_EVERY).map(Number).find((n) => n >= patience(p)) ?? 365
 export interface TableCheck { every: number; /** 負責的人的 email。 */ who: string }
 
+/** 為什麼看不出有沒有人用：別的程式可能直接讀、報告會定時送出、有自動化、表單開放給大家填、有人設了提醒。 */
+export type IdleWhy = 'direct' | 'report' | 'automation' | 'form' | 'remind'
+/** due 是哪一天自動封存；null 是看不出有沒有人用，所以只問、不自動封存。mine 是由目前這個人決定。 */
+export interface IdleTable { since: string; due: string | null; why: IdleWhy[]; mine: boolean }
+/** by 是 null 表示自動封存的。can 是能不能拿回來或刪除；ask 是封存很久了，該決定要不要刪除。 */
+export interface ArchivedTable { at: string; by: string | null; can: boolean; mine: boolean; ask: boolean }
+/** use 是還在用，之後再問；keep 是一直留著；free 是不用特別留著了。 */
+export type IdleAction = 'use' | 'keep' | 'free' | 'archive' | 'restore'
+
 export interface Table {
   name: string
   /** 這張表記了什麼。 */
@@ -525,12 +536,20 @@ export interface Table {
   marks: Mark[]
   /** 約定多久確認一次內容；at 是上次確認的時間，mine 表示由目前這個人負責。 */
   check?: TableCheck & { at: string | null; by: string | null; mine: boolean }
+  /** 貼在整張表上、會到期的告示。 */
+  sign?: Sign
   /** 正在請每個人確認自己的資料。 */
   ask?: Ask
   /** 這張表有些修改要負責人同意才會生效。 */
   gate?: Gate
   /** 從範本建立的，可能還有範例。 */
   sampled?: true
+  /** 很久沒有人用，正在問負責人；只有能調整這張表的人看得到。 */
+  idle?: IdleTable
+  /** 已經收進封存區：只能看，也不列在平常的清單裡。 */
+  archived?: ArchivedTable
+  /** 說好一直留著，沒人用也不封存。 */
+  kept?: true
   /** 目前的資料庫角色在這張表能做的事。 */
   can: { insert: boolean; update: boolean; delete: boolean; alter: boolean }
   /** 刪除一筆資料後可以復原。 */
@@ -542,6 +561,9 @@ export const canArrange = ({ can }: Table) => can.update || can.alter
 
 /** 能替整張表負責：說內容都對、請大家確認。只看得到一部分的人不知道其他的對不對。 */
 export const canKeep = (table: Table) => canArrange(table) && seesAll(table)
+
+/** 這張表的結構與權限由他決定；封存時不能調整，但仍然由他負責。 */
+export const ownsTable = (table: Table) => table.can.alter || !!table.archived?.can
 
 /** 每一筆的每一欄都看得到。 */
 export const seesAll = (table: Table) => !table.limit && !table.partial
@@ -586,11 +608,18 @@ export interface Database {
   asking: number
   /** 停用之後只能看，封存之後打不開。 */
   state: DbState
+  /** 測試區大家共用的示範資料，每天重建。 */
+  playground?: true
+  /** 由系統管理員配發的，連線的密碼只有 tabloom 知道。 */
+  given: boolean
 }
 
+/** 按下重建之前要看清楚的。 */
+export interface PlaygroundPlan { /** 會清掉的表格。 */ tables: string[]; /** 重建前的內容留給誰看。 */ manager: string; /** 已經有上一次留下的。 */ before: boolean }
+
 /** tabloom 替成員建立帳號時給的權限；null 表示成員使用自己的 PostgreSQL 帳號。 */
-/** create 是可以改，也能建立新表。 */
-export type Access = 'view' | 'edit' | 'create'
+/** edit 的人也能建立新表，並管理自己建立的。 */
+export type Access = 'view' | 'edit'
 
 export interface Member {
   userId: string
@@ -618,7 +647,7 @@ export interface AccessRequest { id: string; email: string; access: 'view' | 'ed
 /** 自己申請到哪裡了。member 表示已經可以用。 */
 export interface MyRequest { state: 'none' | 'waiting' | 'refused' | 'member'; reply: string }
 /** 給其他程式或 AI 助理直接連線的 PostgreSQL 帳號。 */
-export interface AppAccount { id: string; name: string; username: string; access: Exclude<Access, 'create'> }
+export interface AppAccount { id: string; name: string; username: string; access: Access }
 /** 密碼只在建立或更換時出現一次，tabloom 不保存。 */
 export interface AppConnection { name: string; host: string; port: number; database: string; schema: string; ssl: SslMode; username: string; password: string }
 
@@ -626,10 +655,11 @@ export interface AppConnection { name: string; host: string; port: number; datab
 export interface AccessKey { id: string; name: string; tables: string[]; usedAt: string | null; /** 只開放一部分的表格。 */ limits: MemberLimit[]; /** 以前選過、後來拿掉的表格原本的限制；再選回來時沿用。 */ past: MemberLimit[] }
 
 /** 個人金鑰：能做的是本人的權限，再減去沒勾選的。who 是誰的，只有管理者看別人的時候才有。 */
-export interface MemberKey { id: string; name: string; tables: string[]; write: boolean; create: boolean; usedAt: string | null; expiresAt: string; who?: string }
-export interface KeySettings { name: string; tables: string[]; write: boolean; create: boolean }
+export interface MemberKey { id: string; name: string; tables: string[]; write: boolean; create: boolean; confirm: boolean; usedAt: string | null; expiresAt: string; who?: string }
+/** confirm 是每次寫入前都先請本人確認；沒有寫就維持原本的，新開的則是不用。 */
+export interface KeySettings { name: string; tables: string[]; write: boolean; create: boolean; confirm?: boolean }
 export const KEY_DAYS = [30, 90, 365]
-/** 一小時內 AI 可以直接寫入幾筆；超過的都要本人在畫面上確認。 */
+/** 本人沒有要求每次確認時，一小時內 AI 可以直接寫入幾筆；超過的都要本人在畫面上確認。 */
 export const FREE_ROWS = 20
 /** AI 用個人金鑰送來的一次修改。table 是 null 時，那張表已經刪除或看不到了。 */
 export interface KeyChange { id: string; key: string; table: string | null; action: 'insert' | 'update' | 'create'; rows: number; state: 'waiting' | 'done' | 'undone' | 'refused'; at: string; undoable: boolean }
@@ -1348,6 +1378,14 @@ export interface AutomationCheck { seenBy: string[]; now: number; sample: { labe
 /** 一次修改之後自動做了什麼。 */
 export interface Automated { name: string; made?: { table: string; ids: string[] }; /** 通知了幾個人。 */ told: number; /** 要通知的就是改的人自己。 */ self?: true; /** 有幾筆會通知其他系統。 */ sent?: number; note?: string }
 export interface Notice { id: string; /** 看不到條件用的欄位時是 null。 */ name: string | null; table: string; row: string; label: string; by: string | null; at: string }
+
+/** 訂閱之後要不要寄信：不寄、改了就寄（一小時最多一封），或每天早上一封。 */
+export type WatchMail = 'no' | 'soon' | 'day'
+/** 自己訂閱的一張表，或其中一筆。label 是 null 表示那一筆已經刪除，或現在看不到。 */
+export interface Watch { id: string; table: string; row: string | null; label: string | null; mail: WatchMail }
+export interface WatchList { /** 能不能寄信。 */ mail: boolean; watches: Watch[] }
+/** 訂閱的東西從上次看過之後，別人改了什麼；at 是算到什麼時候。 */
+export interface WatchNews { id: string; table: string; row: string | null; label: string | null; at: string; news: WeekTable }
 
 /** 能用來判斷「變成」的欄位：內容存在這張表，由人填的。 */
 export const canTrigger = (f: Field) => !f.readonly && !f.primaryKey && !isBorrowed(f) && !f.via && !f.formula && OPS[f.kind].length > 0 && f.kind !== 'other' && f.kind !== 'masked'

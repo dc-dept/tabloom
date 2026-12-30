@@ -12,7 +12,7 @@ const iso = (column: string) => `to_json(${column}) #>> '{}'`
 const MANY = 1000
 
 /** 畫面自己一直在問的，不算有人在用，也不算進快慢。 */
-const QUIET = /\/(fresh|mentions|ai-changes|about|objection|kept|state)$/
+const QUIET = /\/(fresh|mentions|watched|ai-changes|about|objection|kept|state)$/
 /** 每類操作怎麼認。 */
 const kindOf = (method: string, route: string): SpeedKind =>
   /\/(export|import|images|images\/read|files|files\/:hash)$/.test(route) ? 'load'
@@ -23,7 +23,7 @@ const kindOf = (method: string, route: string): SpeedKind =>
 interface Tally { n: number; failed: number; buckets: number[] }
 interface Row {
   id: string; name: string; where: string; owner: string; manager: string; managerActive: boolean; deputy: string | null; deputyEmail: string | null; deputyReady: boolean
-  why: string | null; purpose: string; secrecy: AboutInput['secrecy']; keep: AboutInput['keep']; keepUntil: string | null; state: DbState; stateAt: string; keptAt: string
+  why: string | null; region: string | null; dept: string; purpose: string; secrecy: AboutInput['secrecy']; keep: AboutInput['keep']; keepUntil: string | null; state: DbState; stateAt: string; keptAt: string
   usedAt: string | null; changedAt: string | null; outsideAt: string | null; downAt: string | null; downWhy: string | null
   sealed: Seal | null; own: string[]
   weekly: number; members: number; leavers: number; objections: number; staleKeys: number; writers: number; keys: number; exports: number; exported: number
@@ -36,7 +36,7 @@ const SELECT = `
          d.deputy_id::text as deputy, p.email as "deputyEmail",
          coalesce(p.active and exists (select from tabloom.members m where m.database_id = d.id and m.user_id = d.deputy_id), false) as "deputyReady",
          case when d.state <> 'active' then (select e.note from tabloom.events e where e.database_id = d.id and e.action in ('readonly', 'archive', 'unarchive') and e.note <> '' order by e.id desc limit 1) end as why,
-         d.purpose, d.secrecy, d.keep, d.keep_until::text as "keepUntil", d.state, ${iso('d.state_at')} as "stateAt", ${iso('d.kept_at')} as "keptAt",
+         case when exists (select from tabloom.orders r where r.database_id = d.id) then d.schema_name end as region, d.dept, d.purpose, d.secrecy, d.keep, d.keep_until::text as "keepUntil", d.state, ${iso('d.state_at')} as "stateAt", ${iso('d.kept_at')} as "keptAt",
          ${iso('d.used_at')} as "usedAt", ${iso('d.changed_at')} as "changedAt", ${iso('d.outside_at')} as "outsideAt", ${iso('d.down_at')} as "downAt", d.down_why as "downWhy", d.sealed,
          array(select u.email from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = d.id and m.user_id <> d.owner_id and m.access is null and m.username is not null order by 1) as own,
          (select count(*)::int from tabloom.members m where m.database_id = d.id and m.used_on > current_date - 7) as weekly,
@@ -60,7 +60,7 @@ const nextStep = (d: Pick<Row, 'state' | 'stateAt' | 'keptAt'>, policy: Policy) 
   // 封存之後才放寬保存規定的，從那時重新算，不會改完馬上就能刪。
   : d.state === 'archived' ? later(Date.parse(d.keptAt) > Date.parse(d.stateAt) ? d.keptAt : d.stateAt, policy.archived) : null)
 /** 保存期限到了沒有；那一天結束以後才算。 */
-const isKept = (d: Pick<Row, 'keep' | 'keepUntil'>, now: number) => d.keep === 'forever' || (d.keep === 'until' && Date.parse(d.keepUntil!) + DAY > now)
+export const isKept = (d: Pick<Row, 'keep' | 'keepUntil'>, now: number) => d.keep === 'forever' || (d.keep === 'until' && Date.parse(d.keepUntil!) + DAY > now)
 
 /** 現在要請負責人決定什麼。 */
 export function questionOf(d: Pick<Row, 'state' | 'stateAt' | 'keep' | 'keepUntil' | 'keptAt' | 'usedAt' | 'outsideAt' | 'objections'>, policy: Policy, now = Date.now()): Question | null {
@@ -214,7 +214,7 @@ export class Registrar {
     await transaction(this.#db, async (tx) => {
       const was = await this.policy(tx)
       await tx.query('insert into tabloom.policy (days) values ($1) on conflict (id) do update set days = excluded.days', [JSON.stringify(days)])
-      await this.log(null, 'policy', who, `沒人用 ${was.idle}→${days.idle} 天、停用 ${was.readonly}→${days.readonly} 天、封存 ${was.archived}→${days.archived} 天、還原演練 ${was.drill}→${days.drill} 天`, tx)
+      await this.log(null, 'policy', who, `沒人用 ${was.idle}→${days.idle} 天、停用 ${was.readonly}→${days.readonly} 天、封存 ${was.archived}→${days.archived} 天、一張表沒人用 ${was.table}→${days.table} 天、通知後 ${was.notice}→${days.notice} 天封存、還原演練 ${was.drill}→${days.drill} 天`, tx)
     })
   }
 
@@ -254,7 +254,7 @@ export class Registrar {
     const { rows: objections } = await this.#db.query<{ user: string; email: string; note: string; at: string }>(
       `select x.user_id::text as user, u.email, x.note, ${iso('x.at')} as at from tabloom.objections x join tabloom.users u on u.id = x.user_id where x.database_id = $1 order by x.at`, [id])
     return {
-      id: d.id, name: d.name, manager: d.manager, deputy: d.deputy, deputyEmail: d.deputyEmail, purpose: d.purpose, secrecy: d.secrecy, keep: d.keep, keepUntil: d.keepUntil,
+      id: d.id, name: d.name, manager: d.manager, deputy: d.deputy, deputyEmail: d.deputyEmail, dept: d.dept, purpose: d.purpose, secrecy: d.secrecy, keep: d.keep, keepUntil: d.keepUntil,
       state: d.state, stateAt: d.stateAt, next: nextStep(d, policy), policy, why: d.why ?? '', mine: objections.find((x) => x.user === user)?.note ?? null,
       can: { edit, keep: edit || (d.deputy === user && d.deputyReady), take: canTake(d, user) },
       ...(edit && { owner: {
@@ -291,8 +291,8 @@ export class Registrar {
     if (input.deputy && !(await this.#db.query('select from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = $1 and m.user_id = $2 and u.active', [id, input.deputy])).rowCount) throw new UserError('代理人要先是這個資料庫的成員。', 409)
     const looser = d.state === 'archived' && !!d.keep && (d.keep !== input.keep || d.keepUntil !== until)
     await transaction(this.#db, async (tx) => {
-      await tx.query('update tabloom.databases set purpose = $2, secrecy = $3, keep = $4, keep_until = $5, deputy_id = $6, kept_at = case when $7 then now() else kept_at end where id = $1', [id, input.purpose.trim(), input.secrecy, input.keep, until, input.deputy, looser])
-      const changed = [d.purpose !== input.purpose.trim() && '用途', d.secrecy !== input.secrecy && '機密等級', (d.keep !== input.keep || d.keepUntil !== until) && '保留多久', d.deputy !== input.deputy && '代理人'].filter((x) => typeof x === 'string')
+      await tx.query('update tabloom.databases set purpose = $2, secrecy = $3, keep = $4, keep_until = $5, deputy_id = $6, kept_at = case when $7 then now() else kept_at end, dept = $8 where id = $1', [id, input.purpose.trim(), input.secrecy, input.keep, until, input.deputy, looser, input.dept.trim()])
+      const changed = [d.dept !== input.dept.trim() && '部門', d.purpose !== input.purpose.trim() && '用途', d.secrecy !== input.secrecy && '機密等級', (d.keep !== input.keep || d.keepUntil !== until) && '保留多久', d.deputy !== input.deputy && '代理人'].filter((x) => typeof x === 'string')
       if (changed.length) await this.log(d, 'about', me.email, changed.join('、'), tx)
     })
   }
@@ -381,7 +381,7 @@ export class Registrar {
     for (const d of rows) if (d.facts) servers.set(d.where.split('/')[0]!, { host: d.where.split('/')[0]!, used: d.facts.used, max: d.facts.max, version: d.facts.version })
     return {
       databases: rows.map((d): RegistryRow => ({
-        id: d.id, name: d.name, where: d.where, manager: d.manager, managerActive: d.managerActive, deputy: d.deputyEmail, deputyReady: d.deputyReady, purpose: d.purpose, secrecy: d.secrecy, keep: d.keep, keepUntil: d.keepUntil,
+        id: d.id, name: d.name, where: d.where, region: d.region, dept: d.dept, manager: d.manager, managerActive: d.managerActive, deputy: d.deputyEmail, deputyReady: d.deputyReady, purpose: d.purpose, secrecy: d.secrecy, keep: d.keep, keepUntil: d.keepUntil,
         state: d.state, stateAt: d.stateAt, next: nextStep(d, policy), question: questionOf(d, policy, now), usedAt: d.usedAt, changedAt: d.changedAt, weekly: d.weekly, members: d.members,
         size: d.facts?.size ?? null, stored: d.stored, growth: d.facts && d.was !== null ? d.facts.size - d.was : null, tables: d.facts?.tables ?? null, rows: d.facts?.rows ?? null, checkedAt: d.checkedAt, risks: risksOf(d, policy, now),
       })),
