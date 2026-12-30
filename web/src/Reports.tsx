@@ -4,6 +4,7 @@ import { CHANGED, useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { sentText, toApprove, useWaiting } from './Gate.tsx'
 import { forgetChange, recordFor } from './history.ts'
+import { useMissing } from './Missing.tsx'
 import { linkTo } from './place.ts'
 import { textOf } from './RowHistory.tsx'
 import { Hint } from './ui.tsx'
@@ -30,8 +31,8 @@ export const toFix = (all: Report[], table?: string) => all.filter((r) => r.keep
 
 /** 左邊「要處理的」旁邊的件數。 */
 export function ReportCount() {
-  const { list, seen } = useWaiting(), wrong = toFix(useReports()).length, asks = toApprove(list).length, back = list.filter((p) => p.mine && p.state === 'refused' && !seen.includes(p.id)).length, n = wrong + asks + back
-  return n ? <span className="count" title={[wrong && `同事說有 ${wrong} 筆要改`, asks && `${asks} 件修改等你同意`, back && `${back} 件被退回`].filter(Boolean).join('，')}>{n}</span> : null
+  const lacking = useMissing().length, { list, seen } = useWaiting(), wrong = toFix(useReports()).length, asks = toApprove(list).length, back = list.filter((p) => p.mine && p.state === 'refused' && !seen.includes(p.id)).length, n = wrong + asks + back + lacking
+  return n ? <span className="count" title={[wrong && `同事說有 ${wrong} 筆要改`, asks && `${asks} 件修改等你同意`, back && `${back} 件被退回`, lacking && `有 ${lacking} 類資料同事查不到`].filter(Boolean).join('，')}>{n}</span> : null
 }
 
 type OnDone = (text: string, undo: (() => Promise<void>) | null) => void
@@ -63,7 +64,7 @@ function Said({ db, table, item: r, named, onOpen, onDone }: { db: string; table
   return (
     <div className="asked">
       <div className="asked-head">
-        <span>{who} 說{gone ? `「${r.table}」已經刪除的一筆有錯` : named ? <>「{r.table}」的<a href={linkTo(db, r.table, r.row)}>「{r.label}」</a>有錯</> : '這一筆有錯'} <span className="hint">{day.format(new Date(r.at))}</span></span>
+        <span>{who}{r.ai && ' 透過 AI '}說{gone ? `「${r.table}」已經刪除的一筆有錯` : named ? <>「{r.table}」的<a href={linkTo(db, r.table, r.row)}>「{r.label}」</a>有錯</> : '這一筆有錯'} <span className="hint">{day.format(new Date(r.at))}</span></span>
         <span className="ask-actions">
           {left.length > 0 && !gone ? <button type="button" className="todo-fix" disabled={act.busy} onClick={() => act.run('applied')}>照這樣改</button>
             : <button type="button" disabled={act.busy} onClick={() => act.run('done')}>處理好了</button>}

@@ -38,7 +38,7 @@ export function HomeReaders({ db }: { db: string }) {
   if (!busy.length) return null
   return (
     <section aria-label="大家在用你的資料"><h2>大家在用你的資料</h2>
-      <Hint>最近 {READER_DAYS} 天打開過的同事</Hint>
+      <Hint>最近 {READER_DAYS} 天打開過，或讓 AI 查過的同事</Hint>
       <List db={db} tables={busy.slice(0, FEW)} />
       {page!.tables.length > Math.min(busy.length, FEW) && <button className="link" onClick={() => setAll(true)}>看每一張表</button>}
       {all && <ReadersDialog db={db} onClose={() => setAll(false)} />}
@@ -50,7 +50,7 @@ export function ReadersDialog({ db, onClose }: { db: string; onClose: () => void
   const { page, error } = useReaders()
   return (
     <Dialog title="大家在用你的資料" onClose={onClose}>
-      <Hint>最近 {READER_DAYS} 天打開過的同事，不含你自己。只有大概的人數，不會列出是誰；人太少的部門也不寫出來。</Hint>
+      <Hint>最近 {READER_DAYS} 天打開過，或讓 AI 查過的同事，不含你自己。只有大概的人數，不會列出是誰；人太少的部門也不寫出來。</Hint>
       {error && <p className="error" role="alert">{error}</p>}
       {!page && !error && <p className="hint">正在讀取…</p>}
       {page && <List db={db} tables={page.tables} onOpen={onClose} />}

@@ -430,7 +430,11 @@ export interface Report {
   how: Settled | null; reply: string
   /** 說的人看過結果了。 */
   seen: boolean
+  /** 由他的 AI 替他送的。 */
+  ai: boolean
 }
+/** 透過 AI 查不到的：缺哪一類資料。不帶是誰問的，也不帶時間；table 是 null 表示沒有哪張表合適，只有管理者看得到。 */
+export interface Missing { id: string; table: string | null; note: string }
 export type Settled = 'applied' | 'done' | 'kept'
 /** 留言時要讓誰看到、要不要通知他。fields 是寫的人知道對方看不到、也確認過沒有寫到的欄位。 */
 export interface CommentTo { user: string; mention: boolean; fields: string[] }

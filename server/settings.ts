@@ -283,6 +283,20 @@ export async function ensureSettings(db: Db) {
     -- payload 是他直接填好的內容，加密存著。how 是怎麼處理的，reply 是不改的原因。那一筆刪除、改編號時依 table_oid 跟著走，和留言一樣（comments.ts 的 followRows）。
     alter table tabloom.reports add column if not exists payload bytea, add column if not exists table_oid bigint, add column if not exists gone timestamptz,
       add column if not exists how text check (how in ('applied', 'done', 'kept')), add column if not exists reply text not null default '', add column if not exists seen boolean not null default false;
+    -- 由他的 AI 替他送的。
+    alter table tabloom.reports add column if not exists ai boolean not null default false;
+    -- 透過 AI 查不到的：缺哪一類資料。不記是誰問的，連這裡也查不到；table_oid 是 null 表示沒有哪張表合適，只給管理者看。
+    -- payload 加密；digest 是帶密鑰的雜湊，同樣的只留一件。處理過的留著，再有人問也不再列。day 只用來清掉太久的。
+    create table if not exists tabloom.missing (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_oid bigint,
+      digest bytea not null,
+      payload bytea not null,
+      day date not null default current_date,
+      done boolean not null default false
+    );
+    create unique index if not exists missing_once on tabloom.missing (database_id, coalesce(table_oid, 0), digest);
     -- 看過、確定沒有錯的可疑資料。key 是依內容算出來的代號，看不出內容；內容改了就會重新檢查。
     create table if not exists tabloom.settled (
       database_id bigint not null references tabloom.databases on delete cascade,

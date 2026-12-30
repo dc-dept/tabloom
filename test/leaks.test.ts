@@ -210,6 +210,14 @@ async function build() {
   at.key = (await ok('GET', url('keys')))[0].id
   // 看得到全部的人開的金鑰，以及等他確認的修改。
   const mine = (await ok('POST', url('my-keys'), { name: '密助理', tables: ['訂單', '薪資'], write: true, create: false, days: 30 }, cookie.fedit)).token
+  // 用 AI 查不到的：薪資的給能維護整張薪資的人，沒有合適的表只給管理者。
+  const asker = (await ok('POST', url('my-keys'), { name: '密查詢', tables: ['薪資'], write: false, create: false, days: 30 }, cookie.fview)).token
+  for (const body of [{ about: 'missing', table: '薪資', note: '密獎金' }, { about: 'missing', note: '密草沒有合適的表' }]) {
+    const res = await app.inject({ method: 'POST', url: '/api/v1/tell', headers: { host: 'localhost:3000', authorization: `Bearer ${asker}` }, payload: body })
+    expect([res.statusCode, res.body]).toEqual([200, expect.stringContaining('密')])
+  }
+  const [pay, none] = await ok('GET', url('missing'))
+  Object.assign(at, { 缺薪資: pay.id, 缺表: none.id })
   // 表格自己的設定存在同一個地方，不能當成檢視來改。
   at.base = (await pool.query(`select id::text from tabloom.views where database_id = $1 and table_name = '訂單' and kind = 'base'`, [db])).rows[0].id
   at.myKey = (await ok('GET', url('my-keys'), undefined, cookie.fedit)).keys[0].id
@@ -467,6 +475,8 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases/:db/mentions': () => [[[]]],
   'POST /api/databases/:db/mentions/seen': () => [[[], { ids: [at.comment密!] }]],
   'POST /api/databases/:db/reports/:id/done': () => [[[at.report密!]], [[at.report密!], { how: 'kept', reply: 'x' }], [[at.report密!], { undo: true }]],
+  'GET /api/databases/:db/missing': () => [[[]]],
+  'POST /api/databases/:db/missing/:id/done': () => [[[at.缺表!]], [[at.缺薪資!], { undo: true }], [[at.缺薪資!]]],
   'POST /api/databases/:db/reports/seen': () => [[[], { ids: [at.report密!] }]],
   'PUT /api/databases/:db/tables/:table/ask': () => each(TABLES, (t) => each(['負責人', '名稱', '薪等'], (field) => [[[t], { field, message: 'x' }]])),
   'DELETE /api/databases/:db/tables/:table/ask': () => each(TABLES, (t) => [[[t]]]),
@@ -531,7 +541,7 @@ const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
   'POST /api/v1/tables/:table/rows': ['key', { rows: [{ values: [{ field: 'x', value: 'x' }] }] }], 'PATCH /api/v1/tables/:table/rows': ['key', { rows: [{ id: '1', values: [{ field: 'x', value: 'x' }] }] }], 'GET /api/v1/tables/:table/rows/:id': ['key'],
   'POST /api/v1/tables/:table/changes': ['key', { from: '2026-01-01T00:00:00Z' }],
   'GET /api/v1/doubts': ['key'], 'POST /api/v1/tables/:table/suggestions': ['key', { suggestions: [{ item: 'x', do: 'ask', basis: 'x' }] }],
-  'POST /api/v1/answers/check': ['key', { answer: 'x' }],
+  'POST /api/v1/answers/check': ['key', { answer: 'x' }], 'POST /api/v1/tell': ['key', { about: 'missing', note: 'x' }],
   'POST /mcp': ['key', { jsonrpc: '2.0', id: 1, method: 'tools/list' }],
   'GET /api/registry': ['admin'], 'POST /api/registry/check': ['admin'], 'POST /api/registry/drill': ['admin', { note: 'x' }], 'GET /api/questions': ['me'],
   'PUT /api/registry/policy': ['admin', { idle: 180, readonly: 30, archived: 90, drill: 180 }],
@@ -1036,6 +1046,15 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
     await ask('list_doubts', 'GET', `/api/v1/doubts?table=${t}`, undefined, [t])
     for (const from of targets) for (const id of rowsOf()) await both('suggest_fixes', 'POST', `/api/v1/tables/${t}/suggestions`, t, { suggestions: [{ item: 'x', do: 'fix', value: '1', basis: 'x', see: [{ table: from, id }] }] }, [t, from])
   }
+  // 告訴維護的人：看不到的那一筆、欄位與表格都送不出去，也不能從回答知道有沒有。
+  for (const t of targets) {
+    await both('tell_keeper', 'POST', '/api/v1/tell', t, { about: 'missing', note: `${t}的說明`, table: t }, [t])
+    for (const id of rowsOf()) {
+      await pool.query('delete from tabloom.reports where ai')
+      await both('tell_keeper', 'POST', '/api/v1/tell', t, { about: 'wrong', table: t, id, note: '寫錯了' }, [t, id])
+      for (const f of columns) await both('tell_keeper', 'POST', '/api/v1/tell', t, { about: 'wrong', table: t, id, changes: [{ field: f, value: '密客' }] }, [t, f, id, '密客'])
+    }
+  }
   for (const t of targets) {
     for (const f of columns) {
       for (const value of ['密客', '密P5', '甲', '1', '研發', '重要']) {
@@ -1048,7 +1067,7 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
   }
   vi.restoreAllMocks()
   expect(found).toEqual([])
-  expect([...worked].toSorted()).toEqual(['check_answer', 'list_changes', 'list_doubts', 'list_tables', 'query_table', ...(access === 'view' ? [] : ['add_rows', 'update_rows']), ...(access === 'create' ? ['create_table'] : [])].toSorted())
+  expect([...worked].toSorted()).toEqual(['check_answer', 'list_changes', 'list_doubts', 'list_tables', 'query_table', 'tell_keeper', ...(access === 'view' ? [] : ['add_rows', 'update_rows']), ...(access === 'create' ? ['create_table'] : [])].toSorted())
   expect(await guarded(who)).toEqual(before)
 }, LONG)
 

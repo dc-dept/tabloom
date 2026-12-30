@@ -164,6 +164,26 @@ test('平台的 AI 只能用本人勾選過的表格與動作', async () => {
   expect((await send('GET', '/api/v1/tables', undefined, { 'x-person': 'amy' })).statusCode).toBe(200)
   expect((await send('GET', '/api/v1/tables')).statusCode).toBe(401)
 
+  // 以前勾選過能改能建表的，現在也只能查詢與告訴維護的人；勾選時也不會存起來。
+  await pool.query('update tabloom.member_keys set can_write = true, can_create = true')
+  const names = async (headers = {}) => (await rpc('tools/list', {}, headers)).json().result.tools.map((t: { name: string }) => t.name)
+  const can = ['list_tables', 'query_table', 'get_row', 'list_changes', 'check_answer', 'tell_keeper']
+  expect([await names(), await names({ 'x-person': 'amy' })]).toEqual([can, can])
+  const count = async () => (await pool.query(`select (select count(*)::int from ${SCHEMA}.open) as rows, (select count(*)::int from tabloom.key_changes) as changes`)).rows[0]
+  const was = await count()
+  for (const [name, args] of [['add_rows', { table: 'open', rows: [{ values: [{ field: 'name', value: '不行' }] }] }], ['update_rows', { table: 'open', rows: [{ id: '1', values: [{ field: 'name', value: '不行' }] }] }],
+    ['create_table', { name: '新表', fields: [{ name: 'x', kind: 'text' }] }], ['list_doubts', {}], ['suggest_fixes', { table: 'open', suggestions: [{ item: 'x', do: 'ask', basis: 'x' }] }]] as const) {
+    expect((await ask('amy', name, args)).structuredContent, name).toMatchObject({ code: 'apps.tabloom.NOT_ALLOWED', userMessage: expect.stringContaining('只能查詢') })
+  }
+  for (const [method, path, body] of [['POST', '/tables/open/rows', { rows: [{ values: [{ field: 'name', value: 'x' }] }] }], ['PATCH', '/tables/open/rows', { rows: [{ id: '1', values: [{ field: 'name', value: 'x' }] }] }], ['POST', '/tables', { name: '新表', fields: [{ name: 'x', kind: 'text' }] }]] as const) {
+    expect((await send(method, `/api/v1${path}`, body, { 'x-person': 'amy' })).statusCode, path).toBe(403)
+  }
+  expect(await count()).toEqual(was)
+  expect(Object.keys((await send('GET', '/api/v1/openapi.json?can=write,create')).json().paths['/tables'])).toEqual(['get'])
+  expect((await ask('amy', 'tell_keeper', { about: 'wrong', table: 'open', id: '1', changes: [{ field: 'name', value: '對的' }] })).isError).toBeUndefined()
+  expect((await send('GET', `/api/databases/${id}/reports`, undefined, me)).json()).toMatchObject([{ table: 'open', row: '1', ai: true }])
+  expect((await pool.query(`select name from ${SCHEMA}.open where id = 1`)).rows[0].name).toBe('看得到')
+
   // 失效、別的登入服務發的、不是真人、沒用過 tabloom 的，都不行。
   people.set('gone', { active: false, preferred_username: 'amy' })
   people.set('other', { active: true, preferred_username: 'amy', iss: 'https://other.example.com' })
@@ -181,6 +201,7 @@ test('平台的 AI 只能用本人勾選過的表格與動作', async () => {
   await send('POST', mine, { name: '大', tables: ['open', 'closed'], write: true, create: false, days: 365 }, me)
   await send('POST', mine, { name: '小', tables: ['open'], write: false, create: false, days: 30 }, me)
   expect((await send('GET', mine, undefined, me)).json().keys.map((k: { name: string }) => k.name)).toEqual(['小'])
+  expect((await pool.query('select from tabloom.member_keys where can_write or can_create')).rowCount).toBe(0)
   await pool.query('update tabloom.member_keys set expires_at = now()')
   expect(await closed('amy')).toContain('讓我的 AI 幫忙')
 })
