@@ -1,6 +1,7 @@
 import type pg from 'pg'
 import { createHash, randomBytes } from 'node:crypto'
 import type { Access, AccessKey, AppAccount, AppConnection, Database, GroupShare, Member, MemberLimit, Members, RowLimit, Shared, SslMode } from '../shared/types.ts'
+import { NEVER } from '../shared/types.ts'
 import { Budget } from './budget.ts'
 import { createPool, prepare, quote, restructure, transaction, type Db } from './db.ts'
 import { syncGates, TEAM } from './gates.ts'
@@ -70,6 +71,10 @@ const BEST = `best as (select distinct on (s.database_id, p.user_id) s.database_
    where ($1::bigint is null or s.database_id = $1) and ($2::bigint is null or p.user_id = $2) and ($3::bigint is null or s.id <> $3) and d.owner_id <> p.user_id
      and not exists (select from tabloom.blocked b where b.database_id = s.database_id and b.user_id = p.user_id)
    order by s.database_id, p.user_id, s.access = 'edit' desc, (select count(*) from jsonb_object_keys(s.limits)), s.id)`
+
+/** 人離開或不能再改時，他負責的表會跟著從 managers 消失。先留在 checks，才知道要請管理者找誰接手；g 是 managers。 */
+const keepDuties = (where: string) => `insert into tabloom.checks (database_id, table_name, every, user_id) select g.database_id, g.table_name, ${NEVER}, g.user_id from tabloom.managers g where ${where}
+  on conflict (database_id, table_name) do update set user_id = excluded.user_id where checks.user_id is null returning 1`
 
 interface MemberRow extends Omit<Database, 'owner'> { owner: boolean; password_encrypted: Buffer | null; /** 透過群組進來的，用群組的帳號。 */ grouped: boolean }
 
@@ -701,6 +706,8 @@ export class Databases {
   }
 
   /** 誰可以同意、哪些人改要同意，都記著資料庫的帳號，換了帳號要重新設定。 */
+  /** 換了調整表格的人，能同意的人也跟著換。 */
+  async managersChanged(id: string) { await this.#syncGates(id) }
   async #syncGates(id: string) {
     if (!(await this.#db.query('select from tabloom.gates where database_id = $1 limit 1', [id])).rowCount) return
     const { pool, schema } = await this.#admin(id, await this.owner(id))
@@ -739,7 +746,7 @@ export class Databases {
       const unshared = await this.#changeAccess(id, pool, schema, { username: current.username, user: member.id }, access)
       await this.#db.query('update tabloom.members set access = $3 where database_id = $1 and user_id = $2', [id, member.id, access])
       // 降級後，原本由他調整的表格改由管理者負責。
-      if (access !== 'create') await this.#db.query('delete from tabloom.managers where database_id = $1 and user_id = $2', [id, member.id])
+      if (access !== 'create') await this.#db.query(`with kept as (${keepDuties('g.database_id = $1 and g.user_id = $2')}) delete from tabloom.managers where database_id = $1 and user_id = $2`, [id, member.id])
       await this.#syncGates(id)
       await this.#syncDrafts(id)
       return { unshared }
@@ -1005,6 +1012,8 @@ export class Databases {
           // 他可能也在分享到的群組裡，不記下來的話帳號恢復後又會進來。
           await tx.query('insert into tabloom.blocked values ($1, $2) on conflict do nothing', [id, ownerId])
           await tx.query('delete from tabloom.members where database_id = $1 and user_id = $2', [id, ownerId])
+          // 他自己負責的表，跟著整個資料庫一起交接。
+          await tx.query('update tabloom.checks set user_id = $3 where database_id = $1 and user_id = $2', [id, ownerId, memberId])
           await this.#stopMail(tx, id, ownerId)
           await gone(tx)
         }
@@ -1158,9 +1167,10 @@ export class Databases {
   /** ending 是正要停止的分享。同時在另一個群組的人直接換過去，他的個人金鑰才不會跟著刪除。 */
   async #arrange(tx: pg.PoolClient, database: string | null, user: string | null, ending: string | null = null): Promise<Aside[]> {
     await tx.query('select pg_advisory_xact_lock($1)', [SYNC])
-    const { rows: gone } = await tx.query<{ database: string; who: string; share: string }>(`with ${BEST} delete from tabloom.members m where m.share_id is not null and ($1::bigint is null or m.database_id = $1) and ($2::bigint is null or m.user_id = $2)
+    const { rows: gone } = await tx.query<{ database: string; who: string; share: string }>(`with ${BEST}, gone as (delete from tabloom.members m where m.share_id is not null and ($1::bigint is null or m.database_id = $1) and ($2::bigint is null or m.user_id = $2)
       and not exists (select from best b where b.database_id = m.database_id and b.user_id = m.user_id)
-      returning m.database_id::text as database, m.user_id::text as who, m.share_id::text as share`, [database, user, ending])
+      returning m.database_id, m.user_id, m.share_id), kept as (${keepDuties('exists (select from gone where gone.database_id = g.database_id and gone.user_id = g.user_id)')})
+      select database_id::text as database, user_id::text as who, share_id::text as share from gone`, [database, user, ending])
     for (const g of gone) await this.#stopMail(tx, g.database, g.who)
     const aside = await this.#asideOf(tx, gone)
     await tx.query(`with ${BEST} insert into tabloom.members (database_id, user_id, share_id) select database_id, user_id, share_id from best
@@ -1229,7 +1239,7 @@ export class Databases {
     // 他可能也在分享到的群組裡，不記下來的話馬上又會進來。
     if (block) await this.#db.query('insert into tabloom.blocked select $1, id from tabloom.users where id = $2 on conflict do nothing', [id, memberId])
     const { rows: [gone] } = await this.#db.query<{ username: string | null; access: Access | null; ownerId: string }>(
-      `delete from tabloom.members m using tabloom.databases d
+      `with kept as (${keepDuties('g.database_id = $1 and g.user_id = $2')}) delete from tabloom.members m using tabloom.databases d
         where d.id = m.database_id and m.database_id = $1 and m.user_id = $2
         returning m.username, m.access, d.owner_id::text as "ownerId"`, [id, memberId])
     await this.#stopMail(this.#db, id, memberId)

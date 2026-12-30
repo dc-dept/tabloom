@@ -12,6 +12,7 @@ import { ApproveList, SentList, sentText, toApprove, useWaiting } from './Gate.t
 import { doneText } from './next.ts'
 import { NextDialog } from './NextDialog.tsx'
 import { linkTo } from './place.ts'
+import type { Duty } from './Reminders.tsx'
 import { ReportLines, toFix, useReports } from './Reports.tsx'
 import { MissingLines, useMissing } from './Missing.tsx'
 import { copyToClipboard, Hint } from './ui.tsx'
@@ -33,7 +34,7 @@ type Tips = ReadonlyMap<string, Suggestion>
 type Apply = (table: Table, change: Change, text: string) => Promise<void>
 
 /** 維護的人每天看一次的地方：要做的事與可能有錯的資料，跨所有能修改的表格，處理完就沒有了。 */
-export function Todo({ quiet, db, owner, tables, waiting, advised, onReview, onOpen, onWeek }: { /** 停下來沒人改的。 */ quiet: Quiet[]; /** 看過每週整理了。 */ onWeek: () => void; db: string; /** 自己是這個資料庫的管理者。 */ owner: boolean; tables: Table[]; /** 變了就表示 AI 又提了建議。 */ advised: string | null; /** AI 送來、等我確認的修改。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; onOpen: (r: { table: string; view?: string }) => void }) {
+export function Todo({ more, quiet, db, owner, tables, waiting, advised, onReview, onOpen, onWeek }: { /** 換人負責的。 */ more: Duty[]; /** 停下來沒人改的。 */ quiet: Quiet[]; /** 看過每週整理了。 */ onWeek: () => void; db: string; /** 自己是這個資料庫的管理者。 */ owner: boolean; tables: Table[]; /** 變了就表示 AI 又提了建議。 */ advised: string | null; /** AI 送來、等我確認的修改。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; onOpen: (r: { table: string; view?: string }) => void }) {
   const api = useApi()
   const mine = useMemo(() => tables.filter((t) => t.can.update && t.primaryKey), [tables])
   const [dues, setDues] = useState<Due[] | null>(null)
@@ -141,7 +142,7 @@ export function Todo({ quiet, db, owner, tables, waiting, advised, onReview, onO
   const tipped = open.flatMap((o) => tips.get(o.item.key) ?? []), told = (what: Suggestion['do']) => tipped.filter((t) => t.do === what).length
   const sound = tipped.filter((t) => t.do === 'fix' && !t.unseen && !t.stray).length
   const askAbout = tipped.filter((t) => t.do === 'ask' && !asking.has(t.key)).map((t) => t.key), line = (o: typeof open[number]) => describe(o, tips.get(o.item.key))
-  const work = (dues ?? []).reduce((n, d) => n + d.total, 0) + asked.reduce((n, a) => n + a.rows.length, 0) + fixes.reduce((n, f) => n + f.count, 0) + said.length + lacking.length + approving + toCheck.length + quiet.length + lost.length + waiting.length
+  const work = (dues ?? []).reduce((n, d) => n + d.total, 0) + asked.reduce((n, a) => n + a.rows.length, 0) + fixes.reduce((n, f) => n + f.count, 0) + said.length + lacking.length + approving + toCheck.length + quiet.length + more.length + lost.length + waiting.length
   const ready = dues !== null && looked >= mine.length
   const edits = news?.tables.reduce((n, t) => n + new Set(t.edits.map((e) => e.row)).size, 0) ?? 0
 
@@ -165,6 +166,7 @@ export function Todo({ quiet, db, owner, tables, waiting, advised, onReview, onO
         {work > approving && (
           <section aria-label="要做的事"><h2>要做的事</h2>
             {waiting.map((c) => <Line key={c.id} text={<>{waitingText(c)}</>} action="看過再決定" onClick={() => onReview(c)} />)}
+            {more.map((d) => <Line key={d.key} text={<>{d.text}</>} action="去看看" onClick={d.open} />)}
             {(dues ?? []).map((d) => <DueCard key={d.reminder.view} db={db} {...d} onOpen={onOpen} onApply={change} />)}
             <ReportLines db={db} tables={tables} reports={said} onOpen={(r) => { location.hash = new URL(linkTo(db, r.table, r.row)).hash }} onDone={(text, undo) => setLast({ text, undo: undo && (async () => { await undo(); setLast({ text: '已改回原本的內容', undo: null }) }) })} />
             <MissingLines db={db} missing={lacking} onDone={(text, undo) => setLast({ text, undo: async () => { await undo(); setLast({ text: '已放回來', undo: null }) } })} />

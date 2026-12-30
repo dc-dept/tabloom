@@ -139,7 +139,7 @@ test('報告每月送到頻道：先試送才存頻道，時間到了送一次�
   expect(text).toContain('上個月（12 月）　訂單的金額加總　1,500 元（再前一個月 100 元；⚠ 超過預算 1,000 元，多了 500 元）')
   expect(text).toContain('上個月（12 月）　接了幾張　2 筆（再前一個月 1 筆）')
   expect(text).toContain('各業務金額　小林 1,300、小王 200')
-  expect(text).toContain('月薪最大　88,888')
+  expect(text).toContain('最大一筆月薪　88,888')
   // 清單只說有幾筆，不列名稱。
   expect(text).not.toContain('十二月')
 

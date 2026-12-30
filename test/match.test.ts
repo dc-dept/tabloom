@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { looksHeaded, matchFields, readPasted, sameName, similarFinder } from '../shared/match.ts'
+import { looksHeaded, matchFields, readPasted, sameName, similarFinder, titlesIn } from '../shared/match.ts'
 import type { Field, FieldKind, Table } from '../shared/types.ts'
 
 const field = (name: string, kind: FieldKind = 'text', options?: string[]): Field => ({ name, kind, pgType: 'text', primaryKey: false, readonly: false, required: false, options })
@@ -89,6 +89,23 @@ test('分辨第一列是不是欄位名稱', () => {
   expect(looksHeaded([['報名者', '梯次'], ['小安', '上午'], ['小柏', '上午']], [contacts], false)).toBe(true)
   expect(looksHeaded([['小安', '2301'], ['小柏', '2302']], [contacts], false)).toBe(false)
   expect(looksHeaded([['影印機', '總務'], ['門禁', '總務'], ['印章', '總務']], [contacts], true)).toBe(false)
+})
+
+test('直接貼在表格裡時，認得出連著複製的標題', () => {
+  const from = (n: number) => contacts.fields.slice(n).map((f) => f.name)
+  // 名稱和位置都對：拿掉標題就好；一欄也算。
+  expect(titlesIn([['負責事項', '部門'], ['影印機', '總務']], from(0), contacts)).toBe('here')
+  expect(titlesIn([['分機'], ['2301']], from(3), contacts)).toBe('here')
+  // 說法或順序不同：先給看。
+  expect(titlesIn([['部門', '負責事項'], ['總務', '影印機']], from(0), contacts)).toBe('look')
+  expect(titlesIn([['單位', '承辦人', '備註'], ['總務', '小安', '']], from(0), contacts)).toBe('look')
+  expect(titlesIn([['分機', '電話'], ['2301', '02-1234']], from(0), contacts)).toBe('look')
+  // 都是資料：照樣貼。
+  expect(titlesIn([['影印機', '總務', '小安'], ['門禁', '人資', '小柏']], from(0), contacts)).toBeNull()
+  expect(titlesIn([['分機', '總務', '小安'], ['門禁', '人資', '小柏']], from(0), contacts)).toBeNull()
+  expect(titlesIn([['分機', '總務'], ['門禁', '人資']], from(0), contacts)).toBeNull()
+  expect(titlesIn([['部門']], from(1), contacts)).toBeNull()
+  expect(titlesIn([['分機'], ['門禁']], from(0), contacts)).toBeNull()
 })
 
 test('找出很像的名稱，編號與短名稱差一個字不算', () => {

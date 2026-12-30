@@ -56,7 +56,8 @@ import * as schemaOps from './schema.ts'
 import { MAX_BACK, previewSplit, seenBack, splitTable, suggestSplits, undoSplit } from './split.ts'
 import { addCell, previewSpread, proposeSpread, spreadTable, suggestSpread, unspread } from './spread.ts'
 import { ensureSettings } from './settings.ts'
-import { careOf, quietOf } from './care.ts'
+import { careOf, keepers, quietOf } from './care.ts'
+import { Handoff } from './handoff.ts'
 import { checkAnswer, checkInput, type CheckRequest } from './check.ts'
 import { NEVER, AGREED, canCorrect, canGate, type Automated, type Decided, type GateConfig, type GateMember, type GateSetup, type Row, adviceKey, markFilters, seesAll, type DiagramPlaces, type LinkBack, type Pin, type SplitBack, type Settled } from '../shared/types.ts'
 import { Pins, read as readPins } from './pins.ts'
@@ -266,6 +267,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const prefs = new Prefs(pool)
   const usage = new Usage(pool)
   const registrar = new Registrar(pool, databases)
+  const handoff = new Handoff(pool, prefs)
   const sender = new Sender(post, mail), channels = new Channels(pool, secret)
   /** shared 是要送到大家都看得到的地方，所以還是草稿的表都當作沒有。 */
   const openAs = async (db: string, user: string, shared = false) => {
@@ -289,7 +291,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const purge = setInterval(() => { void databases.expire().catch(() => {}).then(() => databases.sync({})).catch(() => {}); purgeAll().catch(() => {}) }, 3_600_000).unref()
   const flush = setInterval(() => { usage.flush().catch(() => {}) }, 60_000).unref()
   const beat = setInterval(() => { registrar.beat().then(() => registrar.flush()).catch(() => {}) }, 60_000).unref()
-  const inspect = () => { registrar.check().catch((e: Error) => console.error(`沒有檢查完資料庫的狀況：${e.message}`)) }
+  /** 負責的人離開了，寄信給能決定的人；沒有郵件伺服器時只在畫面上提醒。 */
+  const remindLeft = async () => { if (sender.mails) await handoff.remind((email, db, message) => sender.email(email, message(`${url.replace(/\/+$/, '')}/#${db}`), [2_000, 10_000])) }
+  const inspect = () => {
+    registrar.check().catch((e: Error) => console.error(`沒有檢查完資料庫的狀況：${e.message}`))
+    remindLeft().catch((e: Error) => console.error(`沒有檢查完誰離開了：${e.message}`))
+  }
   // 剛啟動時先讓等著的人用。
   const firstLook = setTimeout(inspect, 30_000).unref(), nextLook = setInterval(inspect, 3_600_000).unref()
   let sending: Promise<unknown> | null = null
@@ -505,6 +512,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return {}
     })
 
+  app.get<{ Params: { id: string } }>('/api/users/:id/duties', { preHandler: adminOnly, schema: { params: object({ id }, ['id']) } }, async (req) => handoff.duties(req.params.id))
+
   // ---- 群組 ----
 
   type GroupRequest = { Params: { id: string } }
@@ -594,7 +603,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   // ---- 負責人、保留多久、停用與刪除 ----
 
   /** 自己負責的資料庫有哪些要決定；一打開就問，不必等管理員來催。 */
-  app.get('/api/questions', async (req) => registrar.questions(req.me!.id))
+  app.get('/api/questions', async (req) => registrar.questions(req.me!.id, req.me!.admin))
   app.get<Params>('/api/databases/:db/about', async (req) => {
     await databases.requireMember(req.params.db, req.me!.id)
     return registrar.about(req.params.db, req.me!.id)
@@ -702,10 +711,15 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     async (req) => {
       const { to, ...done } = await databases.handOver(req.params.db, req.me!.id, req.body.user)
       await registrar.handed(req.params.db, req.me!.email, to)
+      await handoff.tellAll(req.params.db, req.body.user, req.me!.email)
       return done
     })
 
-  app.post<Params>('/api/databases/:db/owner/take', async (req) => registrar.takeOver(req.params.db, req.me!))
+  app.post<Params>('/api/databases/:db/owner/take', async (req) => {
+    const { from, ...done } = await registrar.takeOver(req.params.db, req.me!)
+    await handoff.tellAll(req.params.db, req.me!.id, from)
+    return done
+  })
 
   app.get<Params>('/api/databases/:db/accounts', async (req) => databases.accounts(req.params.db, req.me!.id))
 
@@ -2482,10 +2496,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   /** 只有能修改的人知道內容對不對，也只有他們能約定與確認。 */
   const checkable = async (req: { params: unknown; me: Me | null }) => {
-    const { cat } = await load(req)
+    const { target, cat } = await load(req)
     const table = cat.table((req.params as TableParams).table)
     if (!canKeep(table)) throw new UserError('只有可以修改、也看得到全部資料的人能確認內容。', 403)
-    return { meta: cat.meta, table: table.name }
+    return { target, cat, meta: cat.meta, table: table.name }
   }
   app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/check/people', async (req) => {
     const { meta, table } = await checkable(req)
@@ -2494,10 +2508,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.put<{ Params: TableParams; Body: TableCheck }>('/api/databases/:db/tables/:table/check',
     { schema: { body: object({ every: { type: 'integer', enum: [...Object.keys(CHECK_EVERY).map(Number), NEVER] }, who: name }, ['every', 'who']) } },
     async (req) => {
-      const { meta, table } = await checkable(req)
+      const { meta, table, target, cat } = await checkable(req)
       const who = (await meta.checkers(table)).find((p) => p.email === req.body.who)
       if (!who) throw new UserError('負責的人要能修改這張表，也要看得到全部的資料。')
+      const oid = await tableOid(target, cat, table), was = (await keepers(pool, req.params.db)).of(table, oid)
       await meta.saveCheck(table, req.body.every, who.id)
+      if (who.id !== was.id && who.id !== req.me!.id) await handoff.tell(req.params.db, oid, who.id, was.email)
       return {}
     })
   app.post<{ Params: TableParams }>('/api/databases/:db/tables/:table/check', async (req) => {
@@ -2542,6 +2558,37 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const { cat, table } = await signable(req)
     await cat.meta.removeSign(table)
     fresh.signed(req.params.db, table)
+    return {}
+  })
+
+  // ---- 換人負責 ----
+
+  /** 接手的人要知道的，由現有的紀錄整理。 */
+  app.post<{ Params: TableParams; Body: Clock }>('/api/databases/:db/tables/:table/guide', { schema: { body: clock } }, async (req) => {
+    const { target, cat, table } = await checkable(req)
+    return handoff.guide(target, cat, cat.table(table), owner(req), viewer(req, req.body), await isManager(req))
+  })
+  app.get<Params>('/api/databases/:db/handed', async (req) => { const { target, cat } = await load(req); return handoff.handed(target, cat, owner(req)) })
+  app.post<{ Params: TableParams }>('/api/databases/:db/tables/:table/handed', async (req) => {
+    const { target, cat } = await load(req)
+    await handoff.saw(target, cat, owner(req), cat.table(req.params.table))
+    return {}
+  })
+  /** 負責的人離開或很久沒進來的表，由管理者決定換給誰。 */
+  app.get<Params>('/api/databases/:db/leaving', async (req) => {
+    if (!await isManager(req)) return []
+    const { target, cat } = await load(req)
+    return handoff.leaving(target, cat, owner(req))
+  })
+  app.put<Params & { Body: { items: { table: string; to: string }[] } }>('/api/databases/:db/leaving', { schema: { body: object({ items: { ...list(object({ table: name, to: name }, ['table', 'to']), 1000), minItems: 1 } }, ['items']) } }, async (req) => {
+    await databases.requireOwner(req.params.db, req.me!.id)
+    const { target, cat } = await load(req)
+    if (cat.meta.frozen) throw new UserError(FROZEN, 409)
+    const changed = await handoff.assign(target, cat, owner(req), req.body.items)
+    if (changed) {
+      await databases.managersChanged(req.params.db)
+      await registrar.handed(req.params.db, req.me!.email, `${[...new Set(req.body.items.map((i) => i.to))].join('、')}：${changed} 張表`)
+    }
     return {}
   })
 

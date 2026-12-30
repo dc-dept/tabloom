@@ -231,15 +231,19 @@ export class Registrar {
   // ---- 負責人 ----
 
   /** 自己負責或代理的資料庫，有哪些要決定。 */
-  async questions(user: string): Promise<Asked[]> {
+  async questions(user: string, admin = false): Promise<Asked[]> {
     const policy = await this.policy()
     const { rows } = await this.#db.query<Row>(`${SELECT} where d.owner_id = $1 or d.deputy_id = $1 order by d.name`, [user])
     // 代理人離開之後，不能再知道這個資料庫的事。
-    return rows.filter((d) => d.owner === user || d.deputyReady).flatMap((d) => {
+    const mine = rows.filter((d) => d.owner === user || d.deputyReady).flatMap((d): Asked[] => {
       // 負責人不在了，其他的事等有人接手再問。
       const question = canTake(d, user) ? 'take' : questionOf(d, policy)
       return question ? [{ id: d.id, name: d.name, question, since: d.usedAt ?? d.keptAt, manager: d.manager }] : []
     })
+    if (!admin) return mine
+    // 負責人不在了，又沒有代理人，只有系統管理員能處理。
+    const { rows: stuck } = await this.#db.query<Row>(`${SELECT} where not o.active and d.state <> 'archived' order by d.name`)
+    return [...mine, ...stuck.filter((d) => !d.deputyReady).map((d): Asked => ({ id: d.id, name: d.name, question: 'stuck', since: d.usedAt ?? d.keptAt, manager: d.manager }))]
   }
 
   /** 是不是成員由呼叫的人先確認。 */
@@ -325,7 +329,9 @@ export class Registrar {
 
   /** 負責人的帳號停用之後，代理人自己接手。 */
   async takeOver(id: string, me: { id: string; email: string }) {
-    return this.#databases.takeOver(id, me.id, (tx, db, from) => this.log(db, 'hand', me.email, `${from} 的帳號已經停用，由代理人接手`, tx))
+    let from = ''
+    const done = await this.#databases.takeOver(id, me.id, (tx, db, was) => { from = was; return this.log(db, 'hand', me.email, `${was} 的帳號已經停用，由代理人接手`, tx) })
+    return { ...done, from }
   }
 
   /** 停用期間，成員說還要用；空白是收回。 */
