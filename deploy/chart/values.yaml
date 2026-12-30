@@ -23,12 +23,30 @@ ingress:
     # 匯入 CSV 的上限是 40 MB，ingress-nginx 預設只接受 1 MB
     nginx.ingress.kubernetes.io/proxy-body-size: 40m
 
-# 試用站：自動加入示範資料，並且只能連到 DATABASE_URL 那一台
+# 試用站：自動加入示範資料，並且只能連到放示範資料的那一台
 trial: true
+# 測試區：登入的人自動加入示範資料，每天清晨 4 點後整份重建。只有 trial 開著時有作用
+playground: true
 # trial 關閉時必填：可以連線的資料庫主機，逗號分隔，例如 .db.example.com
 databaseHosts: ""
 
-# 放在同一個 namespace 的 PostgreSQL。改用 DBaaS 時設成 false，並更新 Secret 的 DATABASE_URL
+# 公司帳號登入（OpenID Connect，例如 Keycloak）。issuer 有填才啟用，密鑰是 Secret 的 OIDC_CLIENT_SECRET
+oidc:
+  issuer: ""
+  clientId: tabloom
+  # 使用者不能自己改 email 時才設成 true
+  trustEmail: false
+  groupsClaim: ""
+
+# 內部網站用公司自己的憑證機構時，填放根憑證（PEM）的 ConfigMap
+ca:
+  configMap: ""
+  key: ca.crt
+
+# 其他環境變數（MAIL_*、AI_*、TZ 等），寫法和 Pod 的 env 相同，可以用 valueFrom 讀 Secret
+extraEnv: []
+
+# 放在同一個 namespace 的 PostgreSQL。改用 DBaaS 時設成 false，並在 Secret 放 DATABASE_URL 與 DATA_URL
 postgres:
   enabled: true
   # 留空時使用 <image.repository>:postgres-17

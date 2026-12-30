@@ -189,7 +189,7 @@ curl https://tabloom.example.com/api/v1/feedback/12 -H "Authorization: Bearer $K
 
 ## 正式站
 
-在內網的一台 Ubuntu 24.04 上安裝，包含 https、自動更新、備份與還原，步驟見[正式站](docs/deploy.md)。公司有自己的應用程式平台、由平台負責登入時，見[放在公司的應用程式平台](docs/platform.md)。
+在內網的一台 Ubuntu 24.04 上安裝，包含 https、自動更新、備份與還原，步驟見[正式站](docs/deploy.md)。要給大家試用的測試區放在 Kubernetes，見 [Helm chart](deploy/chart/README.md)。公司有自己的應用程式平台、由平台負責登入時，見[放在公司的應用程式平台](docs/platform.md)。
 
 合併到 `main` 且檢查通過後，GitHub Actions 會把打包好的映像檔發布到 `ghcr.io/dc-dept/tabloom:main`。設定 `TRIAL=true` 時，第一位管理員會自動得到示範資料庫，而且只能連線到同一台的資料庫，不要放真實資料。
 
