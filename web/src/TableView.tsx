@@ -2,7 +2,7 @@ import { dayKey } from './Calendar.tsx'
 import { limitsOf, LowestDialog, lowestOf } from './LowestDialog.tsx'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { fillIn, titlesIn } from '../../shared/match.ts'
-import { ANNUALS, isComplete, ruleText, adviceKey, MAX_CHANGES, canMatch, periodRange, type Attached, type Change, type Quiet, type StaleDraft, type Advice, type Split, type Group, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Rollup, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, isShared, OPS, PERIODS, searchTerms, type SpreadSuggestion, type Totals, type KeyChange, markFilters } from '../../shared/types.ts'
+import { type AnswerShown, ANNUALS, isComplete, ruleText, adviceKey, MAX_CHANGES, canMatch, periodRange, type Attached, type Change, type Quiet, type StaleDraft, type Advice, type Split, type Group, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Rollup, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, isShared, OPS, PERIODS, searchTerms, type SpreadSuggestion, type Totals, type KeyChange, markFilters } from '../../shared/types.ts'
 import { NewWideDialog } from './WideSetup.tsx'
 import { NewAcrossDialog } from './AcrossFields.tsx'
 import { AdviceBar, releasedKeys, wasDeclined, UNIT_WORD } from './Advice.tsx'
@@ -136,7 +136,7 @@ type Month = { by: string; total: string; during: string }
 const leftOut = (skipped = 0) => (skipped ? `。其中 ${skipped} 筆剛被同事改過，沒有動` : '')
 
 
-export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet, waiting, onReview, onMyAi, onFind, me, onInvite, canCreate, start, db, manager, table, view, openId, openField, tables, reload, onPasteData }: { /** 打開關係圖，先亮出這張表。 */ onMap: () => void; /** 放了一陣子的草稿，要我決定。 */ stale?: StaleDraft; /** 從提醒或信裡的連結進來，直接問要不要變成正式。 */ staging?: boolean; /** 剛交到我手上。 */ handed?: Handed; onSaw: () => void; /** 停下來沒人改，要問負責的我。 */ quiet?: Quiet; /** AI 想在這張表做、等我確認的。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; onMyAi: () => void; /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 要看那一筆的哪一欄。 */ openField?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string, check?: boolean) => void }) {
+export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet, waiting, onReview, onMyAi, onFind, me, onInvite, canCreate, start, answer, db, manager, table, view, openId, openField, tables, reload, onPasteData }: { /** 打開關係圖，先亮出這張表。 */ onMap: () => void; /** 放了一陣子的草稿，要我決定。 */ stale?: StaleDraft; /** 從提醒或信裡的連結進來，直接問要不要變成正式。 */ staging?: boolean; /** 剛交到我手上。 */ handed?: Handed; onSaw: () => void; /** 停下來沒人改，要問負責的我。 */ quiet?: Quiet; /** AI 想在這張表做、等我確認的。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; onMyAi: () => void; /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** AI 的回答附的連結：打開就是算進去的那幾筆。 */ answer?: string; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 要看那一筆的哪一欄。 */ openField?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string, check?: boolean) => void }) {
   const api = useApi(), origin = useOrigin()
   const phone = usePhone(), side = useSide()
   const head = useRef<HTMLElement>(null)
@@ -317,6 +317,22 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
   }
   /** 只看剛複製出來的那幾筆；條件一改就回到平常的樣子。 */
   const [only, setOnly] = useState<{ count: number; within: Filter[] } | null>(null)
+  /** 從 AI 附的連結進來時：答案是什麼，以及照它篩選好的樣子。 */
+  const [answered, setAnswered] = useState<{ shown: AnswerShown; config: ViewConfig; only: { count: number; within: Filter[] } | null } | null>(null)
+  const [unanswered, setUnanswered] = useState(answer === undefined ? '' : '正在找這個答案用到的那幾筆…')
+  useEffect(() => {
+    if (answer === undefined) return
+    let live = true
+    api.answer(table.name, answer).then((shown) => {
+      if (!live) return
+      const { match, filters, sorts, group, ids } = shown, config = { ...emptyConfig(), match, filters, sorts, ...(group !== undefined && { group, folded: true }) }
+      // 一筆都沒有時也要指定，不然會變成整張表。
+      const only = ids ? { count: ids.length, within: [{ field: table.primaryKey!, op: 'oneOf' as const, value: ids.join('、') || '-1' }] } : null
+      setAnswered({ shown, config, only }); setUnanswered('')
+      setDraft(config); setSearch(shown.search); setOnly(only); setOffset(0)
+    }, (e: Error) => { if (live) setUnanswered(e.message) })
+    return () => { live = false }
+  }, [api, table.name, answer])
   const within = only?.within
   // 手機上看進出紀錄，多半是要找剛登記的那幾筆。
   const newest = !!cards && !sorts.length && !group && !!table.primaryKey && table.fields.some((f) => isInOut(table, f, tables))
@@ -1409,7 +1425,17 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
             <button className="primary" onClick={() => { setFixing(null); setDraft(null); setModal({ type: 'rules', ...fixing }) }}>改好了，繼續設定</button>
             <button className="link" onClick={() => { setFixing(null); setDraft(null) }}>先不設定，看全部資料</button></p>
         )}
-        {only && <p className="banner" role="status">只列出剛新增的 {only.count} 筆，在這裡修改不會動到原本的。<button className="primary" onClick={() => { setOffset(0); setOnly(null) }}>看全部資料</button></p>}
+        {unanswered && <p className="banner" role="status">{unanswered}</p>}
+        {/* 自己改了條件，下面就不是那個答案了。 */}
+        {answered && draft === answered.config && search === answered.shown.search && only === answered.only && (
+          <div className="banner answered" role="status">
+            <div><b>這個答案現在的結果</b>　{answered.shown.said}{table.limit && <span className="hint partial"> 只算你看得到的。</span>}
+              {answered.shown.groups.length > 0 && <ul>{answered.shown.groups.map((g) => <li key={g}>{g}</li>)}</ul>}
+              {answered.shown.whole && <p className="hint">筆數太多，沒辦法只列出這幾筆，下面是整張表。</p>}</div>
+            <button className="link" onClick={() => go(db, table.name)}>看全部資料</button>
+          </div>
+        )}
+        {only && only !== answered?.only && <p className="banner" role="status">只列出剛新增的 {only.count} 筆，在這裡修改不會動到原本的。<button className="primary" onClick={() => { setOffset(0); setOnly(null) }}>看全部資料</button></p>}
         {unfinished && (
           <p className="banner" role="status">{unfinished.table === table.name ? '' : `「${unfinished.table}」的`}{unfinished.row === null ? '新增到一半的那一筆' : `「${unfinished.title}」`}有還沒儲存的內容。
             <button className="primary" onClick={() => { resume(unfinished); if (unfinished.table !== table.name) go(db, unfinished.table) }}>繼續填</button>

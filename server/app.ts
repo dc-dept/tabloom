@@ -73,6 +73,8 @@ import { addCell, previewSpread, proposeSpread, spreadTable, suggestSpread, unsp
 import { ensureSettings } from './settings.ts'
 import { careOf, keepers, quietOf } from './care.ts'
 import { Handoff } from './handoff.ts'
+import { answerOf, BROKEN_ANSWER } from './answer.ts'
+import { readAnswer } from './source.ts'
 import { checkAnswer, checkInput, type CheckRequest } from './check.ts'
 import { NEVER, AGREED, canCorrect, canGate, type Settled, type Automated, type Decided, type GateConfig, type GateMember, type GateSetup, type Row, adviceKey, markFilters, seesAll, type DiagramPlaces, type LinkBack, type Pin, type SplitBack, type ChangeResult } from '../shared/types.ts'
 import { Pins, read as readPins } from './pins.ts'
@@ -1973,6 +1975,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
       return rows.listRows(target, cat, cat.table(req.params.table), req.body, viewer(req, req.body.clock))
     })
 
+  /** 打開 AI 附的連結：用打開的人自己的權限重新查一次。看不到的欄位和沒有這一欄，說法一樣。 */
+  const asQuery = queryInput(100, true)
+  app.post<{ Params: TableParams; Body: { code: string } }>('/api/databases/:db/tables/:table/answer', { schema: { body: object({ code: { type: 'string', maxLength: 4000 } }, ['code']) } }, async (req) => {
+    const { db } = req.params, { target, cat } = await load(req), table = cat.table(req.params.table), q = readAnswer(req.body.code)
+    if (q === null || !req.compileValidationSchema(asQuery)(q)) throw new UserError(BROKEN_ANSWER, 404)
+    return answerOf({ db: target, cat, link: rowLink(db), care: (t) => careOf(pool, target, cat, t, { database: db, user: req.me!.id }) }, table, q as DataQuery)
+  })
+
   app.post<{ Params: TableParams; Body: rows.ChartQuery & { clock?: Clock } }>('/api/databases/:db/tables/:table/chart',
     { schema: { body: object({ match, filters, within: filters, search: str, by: name, chart: object(chartParts), clock }, ['match', 'filters', 'search', 'by', 'chart']) } },
     async (req) => {
@@ -2008,7 +2018,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     to.hash = [db, table].map(encodeURIComponent).join('/') + (said && `?${said}`)
     return to.href
   }
-  const rowLink = (db: string) => (table: string, row?: string) => linkTo(db, table, row === undefined ? {} : { row })
+  const rowLink = (db: string) => (table: string, row?: string, answer?: string) => linkTo(db, table, row !== undefined ? { row } : answer !== undefined ? { answer } : {})
 
   const refused = async (): Promise<never> => { throw new UserError(NOT_ALLOWED, 403) }
   const countCalls = (id: string, reply: FastifyReply) => {
@@ -3330,7 +3340,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   app.post<Params & { Body: { table: string | null; note: string } }>('/api/databases/:db/missing', { schema: { body: object({ table: { type: ['string', 'null'], minLength: 1, maxLength: 1000 }, note: { type: 'string', minLength: 1, maxLength: MISSING_LENGTH } }, ['table', 'note']) } }, async (req) => {
     const { target, cat } = await load(req), { table, note } = req.body
     await missing.add(target, cat, owner(req), table === null ? null : cat.table(table), note, true)
-    return {}
+    return { receipt: await missing.receipt(target, cat, owner(req), table === null ? null : cat.table(table), note) }
+  })
+  /** 他自己留著的收據，現在找得到了的是哪幾件。 */
+  app.post<{ Params: DatabaseParams; Body: { receipts: string[] } }>('/api/databases/:db/missing/arrived', { schema: { body: object({ receipts: list({ type: 'string', maxLength: 5000 }, 20) }) } }, async (req) => {
+    const { target, cat } = await load(req)
+    return missing.arrived(target, cat, owner(req), req.body.receipts)
   })
   app.post<{ Params: DatabaseParams & { id: string }; Body?: { undo?: boolean } }>('/api/databases/:db/missing/:id/done', { schema: { body: { anyOf: [{ type: 'null' }, object({ undo: { type: 'boolean' } })] } } }, async (req) => {
     const { target, cat } = await load(req)
