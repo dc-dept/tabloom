@@ -54,6 +54,8 @@ interface Props {
   onRecent?: () => void
   /** 從這一筆新增了別張表的資料，統計的數字要重算。 */
   onRelated?: (text: string) => void
+  /** 從連結打開時要看的那一欄，捲過去並標出來。 */
+  aim?: string
   /** 正在處理誰的回覆；改的時候要看得到他說了什麼。 */
   reply?: string
 }
@@ -63,7 +65,7 @@ const linkedOf = (f: Field, row: Row): [string, string][] =>
   f.kind === 'links' ? splitMulti(row.values[f.name]).map((id, i) => [id, linkedNames(f, row)[i]!]) : [[String(row.values[f.name]), display(f, row)]]
 
 /** 單筆資料的完整內容；修改後按儲存才寫入。 */
-export function RecordPanel({ order, manager, table, row, preset, serial, more, presetLabels, onClose, onSave, onNext, like, onDelete, done, showHistory, link, onRevert, onRecent, onRelated, reply, onAddField }: Props) {
+export function RecordPanel({ order, manager, table, row, preset, serial, more, presetLabels, onClose, onSave, onNext, like, onDelete, done, showHistory, link, onRevert, onRecent, onRelated, reply, onAddField, aim }: Props) {
   const api = useApi()
   const [backlinks, setBacklinks] = useState<Backlink[]>([])
   /** 正在替這一筆新增哪張表的資料。 */
@@ -127,6 +129,14 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   }, [api, table.name, row?.id, version])
 
   const form = useRef<HTMLFormElement>(null)
+  useEffect(() => {
+    const at = aim !== undefined && form.current?.querySelector(`[data-field="${CSS.escape(aim)}"]`)
+    if (!at) return
+    at.scrollIntoView({ block: 'center' })
+    at.setAttribute('data-pointed', '')
+    const timer = setTimeout(() => at.removeAttribute('data-pointed'), 4000)
+    return () => { clearTimeout(timer); at.removeAttribute('data-pointed') }
+  }, [aim])
   /** 連續新增時，第幾筆。 */
   const [round, setRound] = useState(0)
   // 接著填下一筆時從最上面開始，第一欄的名稱才不會被捲掉。
@@ -228,7 +238,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
           const id = `record-${i}`
           const href = linkOf(f, row?.values[f.name])
           return (
-            <div className="record-field" key={f.name} onFocus={() => { if (!f.readonly) setFocused(f.name) }} onBlur={() => setFocused(null)}>
+            <div className="record-field" data-field={f.name} key={f.name} onFocus={() => { if (!f.readonly) setFocused(f.name) }} onBlur={() => setFocused(null)}>
               <label htmlFor={id}>
                 <span className="kind" data-kind={f.kind} aria-hidden>{fieldIcon(f)}</span>{f.name}
                 {f.formula?.text ? <span className="hint">照每一筆的內容自動寫好</span> : (f.formula || (isBorrowed(f) && !f.cell)) && <span className="hint">{fieldText(f)}</span>}
