@@ -51,6 +51,8 @@ export interface TemplateTable {
   /** 只在 tabloom 裡通知與新增，不能有會送到外面的。 */
   automations?: { name: string; config: Omit<AutomationConfig, 'zone' | 'send'> }[]
   comments?: { row: string; text: string }[]
+  /** 一位同事說這一筆有錯，也填好了對的。 */
+  wrong?: { row: string; field: string; to: string; note: string }
 }
 /** 算出來的欄位，照順序建立。 */
 export type Computed = { table: string; look?: Look } & ({ link: string; lookup: string[] } | { name: string; formula: Formula } | { name: string; rollup: Rollup })
@@ -761,6 +763,8 @@ const contacts: Template = {
         ['王小明', '山海裝潢', '日常窗口', to('新門市裝潢', '年度展覽'), '02-5550-0111', 'ming@shanhai.example', day(-2), null], ['李小華', '山海裝潢', '請款', to('新門市裝潢'), '02-5550-0112', 'hua@shanhai.example', day(-35), '月底前要送單據'],
         ['陳大文', '順路物流', '日常窗口', to('倉庫搬遷'), '02-5550-0113', 'wen@road.example', day(-1), null], ['林雅婷', '順路物流', '決策', to('倉庫搬遷'), '02-5550-0114', 'ting@road.example', day(-40), null], ['張志偉', '會展中心', '日常窗口', to('年度展覽'), '02-5550-0115', 'wei@expo.example', day(-30), '早上比較好找'],
       ],
+      wrong: { row: '陳大文', field: '電話', to: '02-5550-0123', note: '範例：上週換了新號碼' },
+      tries: [{ kind: '提醒與把關', what: '同事說哪裡有錯', pic: 'approve', how: '打開「陳大文」，按最上面的「照這樣改」，電話就改好了。' }],
       views: [
         { kind: 'kanban', name: '依負責的事', config: { by: '負責什麼' } },
         { kind: 'grid', name: '依公司', config: { group: '公司' } },

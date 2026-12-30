@@ -278,6 +278,9 @@ export async function ensureSettings(db: Db) {
       done_at timestamptz
     );
     create index if not exists reports_table on tabloom.reports (database_id, table_name);
+    -- payload 是他直接填好的內容，加密存著。how 是怎麼處理的，reply 是不改的原因。那一筆刪除、改編號時依 table_oid 跟著走，和留言一樣（comments.ts 的 followRows）。
+    alter table tabloom.reports add column if not exists payload bytea, add column if not exists table_oid bigint, add column if not exists gone timestamptz,
+      add column if not exists how text check (how in ('applied', 'done', 'kept')), add column if not exists reply text not null default '', add column if not exists seen boolean not null default false;
     -- 看過、確定沒有錯的可疑資料。key 是依內容算出來的代號，看不出內容；內容改了就會重新檢查。
     create table if not exists tabloom.settled (
       database_id bigint not null references tabloom.databases on delete cascade,

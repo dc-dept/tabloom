@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs'
 import http from 'node:http'
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
-import { NEVER, adviceKey, type Advice, type Change, type ChangeResult, type Database, type DatabaseContents, type Row, type RowPage, type Table } from '../shared/types.ts'
+import { NEVER, adviceKey, type Advice, type Change, type ChangeResult, type Database, type DatabaseContents, type Row, type RowPage, type Table, type Report } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/roles.ts'
@@ -2814,6 +2814,75 @@ test('看的人說哪一筆有錯，維護的人看得到，處理好了兩邊�
   await ok('POST', url('tables', '設備機台', 'changes'), { remove: ['1'] })
   expect(await list()).toMatchObject([{ label: null, note: '已經報廢' }])
   expect((await list(seer)).filter((r: any) => !r.done)).toEqual([])
+})
+
+test('說有錯的人直接填對的內容，維護的人照著改或不改並說明；填的不會自己跑進表裡', async () => {
+  await table('座位', { name: '保管人', kind: 'text' }, { name: '樓層', kind: 'number' }, { name: '啟用日', kind: 'date' }, { name: '狀態', kind: 'select', options: ['使用中', '停用'] }, { name: '可借', kind: 'checkbox' }, { name: '薪資', kind: 'number' })
+  await add('座位', { 名稱: '甲', 保管人: '小安', 樓層: 5, 狀態: '使用中', 薪資: 7 })
+  await add('座位', { 名稱: '乙', 保管人: '小安' })
+  const seer = await signUp('fixer@example.com')
+  await ok('POST', url('members'), { email: 'fixer@example.com', access: 'view' })
+  const who = ((await ok('GET', url('members'))) as any).members.find((m: any) => m.email === 'fixer@example.com').userId
+  await ok('PUT', url('members', who, 'limits', '座位'), { match: 'all', filters: [], columns: { 薪資: 'hide' } })
+  const at = url('tables', '座位', 'reports'), list = (cookie = owner) => ok('GET', url('reports'), undefined, cookie) as Promise<Report[]>
+  const say = (row: string, changes: object[], note = '', cookie = seer) => send('POST', at, { row, note, changes }, cookie)
+  const done = (id: string, body?: object, cookie = owner) => send('POST', url('reports', id, 'done'), body, cookie)
+
+  // 看不到的欄位和不存在的說法一樣；編號、寫錯的、和現在一樣的當場說。
+  const unseen = await say('1', [{ field: '薪資', value: '1' }]), none = await say('1', [{ field: '沒有', value: '1' }])
+  expect([unseen.status, none.status]).toEqual([400, 400])
+  expect(JSON.stringify(unseen.body).replaceAll('薪資', '沒有')).toBe(JSON.stringify(none.body))
+  for (const [field, value] of [['id', '9'], ['樓層', '五樓'], ['啟用日', '某天'], ['狀態', '不知道'], ['可借', '是'], ['保管人', true], ['保管人', '小安'], ['樓層', '5.0'], ['可借', false], ['保管人', `tabloom:image/${'a'.repeat(64)}`]] as const) {
+    expect((await say('1', [{ field, value }])).status, `${field} ${value}`).toBeGreaterThanOrEqual(400)
+  }
+  expect(await list()).toEqual([])
+
+  expect((await say('1', [{ field: '保管人', value: '小華' }, { field: '樓層', value: '6' }, { field: '啟用日', value: '2026/2/3' }, { field: '可借', value: true }], '上週交接')).status).toBe(200)
+  const [said] = await list()
+  expect(said).toMatchObject({ row: '1', note: '上週交接', edits: [{ field: '保管人', before: '小安', after: '小華' }, { field: '樓層', before: '5', after: '6' }, { field: '啟用日', before: null, after: '2026-02-03' }, { field: '可借', after: true }] })
+  expect(said!.edits[0]).not.toHaveProperty('was')
+  expect((await query('座位')).rows[0]!.values['保管人']).toBe('小安')
+  // 內容加密存著。
+  expect((await pool.query<{ payload: Buffer }>('select payload from tabloom.reports where id = $1', [said!.id])).rows[0]!.payload.toString('utf8')).not.toContain('小華')
+
+  // 後來又被改過，看得出來；欄位改名也還對得到。
+  await ok('POST', url('tables', '座位', 'changes'), { update: [{ id: '1', values: { 保管人: '小文' } }] })
+  await ok('PATCH', url('tables', '座位', 'fields', '保管人'), { name: '負責人' })
+  expect((await list())[0]!.edits[0]).toMatchObject({ field: '負責人', before: '小文', was: '小安', after: '小華' })
+
+  // 說的人不能自己結案；不改要說原因，他看得到，看過就不再提醒。
+  expect((await done(said!.id, { how: 'applied' }, seer)).status).toBe(404)
+  expect((await done(said!.id, { how: 'kept', reply: ' ' })).status).toBe(400)
+  expect((await done(said!.id, { how: 'kept', reply: '下個月才換' })).status).toBe(200)
+  expect(await list()).toEqual([])
+  expect(await list(seer)).toMatchObject([{ how: 'kept', reply: '下個月才換', seen: false, edits: [{ before: '小安', after: '小華' }, {}, {}, {}] }])
+  await ok('POST', url('reports', 'seen'), { ids: [said!.id] }, seer)
+  expect(await list(seer)).toMatchObject([{ seen: true }])
+  expect((await done(said!.id, { undo: true })).status).toBe(404)
+
+  // 照著改之後又復原，回到還沒處理。
+  await say('2', [{ field: '負責人', value: '小美' }])
+  const [next] = await list()
+  await done(next!.id, { how: 'applied' })
+  expect((await done(next!.id, { undo: true }, seer)).status).toBe(404)
+  expect((await done(next!.id, { undo: true })).status).toBe(200)
+  expect(await list()).toMatchObject([{ id: next!.id, how: null, done: null }])
+
+  // 那一筆刪掉、編號給了別筆：不能照著改到別筆；救回來又接得上。
+  const { undo } = await ok<ChangeResult>('POST', url('tables', '座位', 'changes'), { remove: ['2'] })
+  expect(await list()).toMatchObject([{ label: null }])
+  await ok('POST', url('tables', '座位', 'changes'), undo!)
+  expect(await list()).toMatchObject([{ label: '乙' }])
+  await ok('POST', url('tables', '座位', 'changes'), { remove: ['2'] })
+  await pool.query(`select setval(pg_get_serial_sequence('"${SCHEMA}"."座位"', 'id'), 1)`)
+  await add('座位', { 名稱: '丙', 負責人: '小安' })
+  expect((await query('座位')).rows.map((r) => r.id)).toContain('2')
+  expect(await list()).toMatchObject([{ label: null, edits: [{ before: null }] }])
+
+  // 之後看不到那一欄了，自己寫過的也不再列。
+  await say('1', [{ field: '狀態', value: '停用' }], '換了')
+  await ok('PUT', url('members', who, 'limits', '座位'), { match: 'all', filters: [], columns: { 薪資: 'hide', 狀態: 'hide' } })
+  expect((await list(seer)).at(-1)).toMatchObject({ note: '換了', edits: [] })
 })
 
 test('把資料庫交給另一位同事管理，再交回來', async () => {

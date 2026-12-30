@@ -1573,8 +1573,13 @@ input[type=search] { padding-left: 38px; border-color: transparent; background: 
 /* 看的人說哪一筆有錯。 */
 .row-reports { display: grid; gap: 8px; justify-items: start; margin-top: 14px; }
 .row-reports p { margin: 0; }
+.row-reports .todo-context { display: block; }
+.asked-note { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wrong-fields { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.wrong-fields [aria-pressed=true] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.wrong-field { display: grid; gap: 4px; }
+.wrong-field label .hint { margin-left: 8px; }
 .row-reports > .notice { justify-self: stretch; }
-.row-reports > .notice .link { margin-left: 8px; }
 .waiting { display: inline-block; max-width: 100%; margin-left: 6px; padding: 0 6px; border: 1px dashed currentColor; border-radius: 4px; overflow: hidden; color: var(--accent); font-size: 12px; line-height: 18px; text-overflow: ellipsis; vertical-align: middle; white-space: nowrap; }
 .asked { display: grid; gap: 6px; padding: 10px 0; }
 .asked + .asked, h4 + .asked { border-top: 1px solid var(--line); }
