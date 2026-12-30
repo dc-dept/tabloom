@@ -999,7 +999,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   }
 
   /** 收進封存區的表還能做的：查詢、只影響自己的、拿回來，以及設定裡自己會檢查的。沒有列在這裡的都擋下來，以後新加的也一樣。 */
-  const ON_SHELF = new Set(['PUT /idle', 'DELETE ', 'PUT /pin', 'PUT /last', 'POST /views', 'POST /query', 'POST /chart', 'POST /wide', 'POST /links', 'POST /attached/read', 'POST /compare', 'POST /past', 'POST /narrow',
+  const ON_SHELF = new Set(['PUT /idle', 'DELETE ', 'PUT /pin', 'PUT /last', 'POST /views', 'POST /query', 'POST /answer', 'POST /chart', 'POST /wide', 'POST /links', 'POST /attached/read', 'POST /compare', 'POST /past', 'POST /narrow',
     'POST /across', 'POST /across/groups', 'POST /across/export', 'POST /projections/marks', 'POST /suspects', 'POST /handed'])
   const OF_TABLE = '/api/databases/:db/tables/:table'
   app.addHook('preValidation', async (req) => {
