@@ -745,8 +745,8 @@ test('fedit：看得到全部，能改資料、建立新表，但不能改別人
   const { policies, acl, columns, rules, members, limits, fields } = await guarded('fedit')
   const edit = await sweep('fedit', null)
   expect.soft(edit.found).toEqual([])
-  // 能改的只有資料、大家共用的畫面與自動化，以及建立新表（tables、templates）；自動化用他自己的權限做，通知其他系統（test、retry）只有管理者能設定。
-  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'automations', 'changes', 'check', 'comments', 'done', 'files', 'groups', 'import', 'layout', 'look', 'marks', 'my-keys', 'paste', 'reports', 'rows', 'seen', 'settle', 'sign', 'tables', 'templates', 'token', 'views', ':id'].toSorted())
+  // 能改的只有資料、大家共用的畫面與自動化，以及建立新表（tables、templates、books）；自動化用他自己的權限做，通知其他系統（test、retry）只有管理者能設定。
+  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'automations', 'books', 'changes', 'check', 'comments', 'done', 'files', 'groups', 'import', 'layout', 'look', 'marks', 'my-keys', 'paste', 'reports', 'rows', 'seen', 'settle', 'sign', 'tables', 'templates', 'token', 'views', ':id'].toSorted())
   expect(await guarded('fedit')).toMatchObject({ policies, acl, columns, rules, members, limits, fields })
 }, LONG)
 
