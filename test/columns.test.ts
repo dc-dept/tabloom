@@ -471,6 +471,8 @@ describe('不在的時候有人改了資料或結構', () => {
     for (const l of await limitsOf('cedit')) await limit('cedit', l.table, {})
     // 被別張表連著的要晚一點才刪得掉。
     for (let i = 0; i < 3; i++) for (const t of await visible('cowner')) if (/^回/.test(t)) await send('DELETE', url('tables', t))
+    // 還救得回來的也是一張表，會一起算進去，所以真的刪掉。
+    for (let i = 0; i < 3; i++) for (const g of (await ok<DatabaseContents>('GET', url('tables'), undefined, 'cowner')).gone) await send('DELETE', url('gone', g.id))
     expect((await visible('cowner')).filter((t) => /^回/.test(t))).toEqual([])
   }
   beforeEach(async () => { await clear(); await make('回一') })

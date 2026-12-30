@@ -951,7 +951,7 @@ test('連到多筆：存成標準的配對表格，可以匯入、復原、統�
   await change('同事', { update: [{ id: amy.id!, values: { 搭檔: ids(amy, ben) } }] })
   await change('同事', { restore: [await remove('同事', amy.id!)] })
   expect((await query('同事')).rows[0]!.labels['搭檔']).toBe('Amy\nBen, Jr.')
-  await ok('DELETE', url('tables', '同事'))
+  await ok('DELETE', url('gone', (await ok('DELETE', url('tables', '同事'))).id))
   expect((await pool.query(`select from pg_tables where schemaname = '${SCHEMA}' and tablename <> '案子'`)).rowCount).toBe(0)
 })
 

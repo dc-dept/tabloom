@@ -204,10 +204,10 @@ async function build() {
   const mine = (await ok('POST', url('my-keys'), { name: '密助理', tables: ['訂單', '薪資'], write: true, create: false, days: 30 }, cookie.fedit)).token
   // 表格自己的設定存在同一個地方，不能當成檢視來改。
   // 管理者刪除的表格：7 天內還在資料庫裡，但誰都不該看到。
-  await table('密刪掉', [{ name: '薪水', kind: 'number' }])
-  await add('密刪掉', { 名稱: '密刪', 薪水: '7777' })
-  for (const who of Object.keys(LIMITED)) await ok('PUT', url('members', at[`share ${who}`] ?? ids[who]!, 'limits', '密刪掉'), { hidden: true, match: 'all', filters: [] })
-  at.gone = (await ok('DELETE', url('tables', '密刪掉'))).id
+  await table('薪刪掉', [{ name: '薪水', kind: 'number' }])
+  await add('薪刪掉', { 名稱: '密刪', 薪水: '7777' })
+  for (const who of [...Object.keys(LIMITED), ...Object.keys(COVERED)]) await ok('PUT', url('members', at[`share ${who}`] ?? ids[who]!, 'limits', '薪刪掉'), { hidden: true, match: 'all', filters: [] })
+  at.gone = (await ok('DELETE', url('tables', '薪刪掉'))).id
   at.base = (await pool.query(`select id::text from tabloom.views where database_id = $1 and table_name = '訂單' and kind = 'base'`, [db])).rows[0].id
   at.myKey = (await ok('GET', url('my-keys'), undefined, cookie.fedit)).keys[0].id
   const proposed = await app.inject({ method: 'POST', url: encodeURI('/api/v1/tables/薪資/rows'), headers: { host: 'localhost:3000', authorization: `Bearer ${mine}` }, payload: { rows: Array.from({ length: 21 }, () => ({ values: [{ field: '名稱', value: '密新' }] })) } })
