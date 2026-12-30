@@ -314,16 +314,19 @@ function FieldsDialog({ table, view, picked, onClose, onSave }: { table: Table; 
 function ListTile({ version, onEdit, during, span, day, title, table, view, picked, seen, limit, onVisit }: { version: number; onEdit?: Edit; during?: Tile['during']; span: Span | null; day?: Field; title?: string; table: Table; view?: View; picked?: string[]; /** 實際列出來的欄位，挑欄位時才會和看到的一樣。 */ seen: (names: string[]) => void; limit: number; onVisit: LayoutProps['onVisit'] }) {
   const config = view ? clean(view.config, table) : emptyConfig()
   const own = ownTime(table, during)
+  const asked = limit === ON_SCREEN ? ON_SCREEN + 4 : limit
   // 印的時候只列幾筆，沒有另外排序的就列最近的，不然會剩下最舊的。
   const newest = limit < ON_SCREEN || (limit > ON_SCREEN && limit < ON_PAPER) ? !config.sorts.length && !config.group && day : undefined
-  const { page, error } = useRows(table, { config: newest ? { ...config, sorts: [{ field: newest.name, desc: true }] } : config, search: '', version }, span && day ? inside(day, span) : own && !span ? inside(own.day, own) : [], limit)
+  const { page, error } = useRows(table, { config: newest ? { ...config, sorts: [{ field: newest.name, desc: true }] } : config, search: '', version }, span && day ? inside(day, span) : own && !span ? inside(own.day, own) : [], asked)
+  // 只差幾筆就全部列出來，不要為了一兩筆寫「只列出前 8 筆」。
+  const most = page && page.total <= asked ? asked : limit
   const paintRow = usePaint(table)
   const fields = listFields(table, view, picked)
   // 沒有特別挑的時候，列出來的每一筆都沒填的欄位只是空白，不列。
   const shown = page && !picked ? fields.filter((f) => f.name === table.labelField || page.rows.some((r) => ![null, undefined, ''].includes(r.values[f.name] as null))) : fields
   useEffect(() => { if (page || error) seen(shown.map((f) => f.name)) })
   const open = () => onVisit(table.name, view?.id)
-  const loading = !page || page.rows.length < Math.min(page.total, limit)
+  const loading = !page || page.rows.length < Math.min(page.total, most)
   return (
     <div data-loading={loading && !error || undefined}>
       <h2><button className="link" title="打開這份清單" onClick={open}>{title ?? view?.name ?? table.name}</button><span className="hint">{page && `${page.total.toLocaleString()} 筆`}</span></h2>
@@ -332,7 +335,7 @@ function ListTile({ version, onEdit, during, span, day, title, table, view, pick
       {page && page.total > 0 && (
         <table>
           <thead><tr>{shown.map((f) => <th key={f.name} data-kind={f.kind} data-main={f.name === table.labelField || undefined}>{f.name}</th>)}</tr></thead>
-          <tbody>{page.rows.slice(0, limit).map((row, i) => {
+          <tbody>{page.rows.slice(0, most).map((row, i) => {
             const painted = paintRow(row)
             return <tr key={row.id ?? i} onClick={onEdit ? undefined : open}>{shown.map((f) => { const { base, chip } = cellPaint(f, row, painted); return <td key={f.name} data-kind={f.kind} data-label={f.name} data-main={f.name === table.labelField || undefined} {...tint(base)}>{onEdit ? <EditCell table={table} field={f} row={row} mark={chip} onEdit={onEdit} /> : <Cell field={f} row={row} terms={[]} due={false} mark={chip} />}</td> })}</tr>
           })}</tbody>
@@ -340,7 +343,7 @@ function ListTile({ version, onEdit, during, span, day, title, table, view, pick
       )}
       {own && !span && <Kept text={`只列${own.text}。`} />}
       {span && !day && <Kept text="這張表沒有日期，所以仍然是全部。" />}
-      {page && page.total > limit && <Hint>{newest ? `依「${newest.name}」只列出最近的 ${limit} 筆` : `只列出前 ${limit} 筆`}{limit === ON_SCREEN ? page.total <= ON_PAPER ? '，印出來會全列' : `，印出來時會列 ${ON_PAPER} 筆` : ''}。</Hint>}
+      {page && page.total > most && <Hint>{newest ? `依「${newest.name}」只列出最近的 ${limit} 筆` : `只列出前 ${limit} 筆`}{limit === ON_SCREEN ? page.total <= ON_PAPER ? '，印出來會全列' : `，印出來時會列 ${ON_PAPER} 筆` : ''}。</Hint>}
     </div>
   )
 }

@@ -298,6 +298,17 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const signOut = () => void account.logout().then((next) => next ? location.assign(next) : onSignOut(), (e: Error) => setError(e.message))
   if (guest?.at === here) return <GuestForm key={here} db={place.db} view={place.view} form={guest.form} email={me.email} onSignOut={signOut} onHome={databases?.length ? () => { setGuest(null); go(databases[0]!.id) } : null} />
   if (stranger && (!place.view || notForm?.at === here)) return <RequestPage key={place.db} db={place.db} why={place.view ? notForm!.why : ''} email={me.email} onSignOut={signOut} onHome={databases!.length ? () => go(databases![0]!.id) : null} onOpen={() => void reloadDatabases()} />
+  /** 左邊清單最下面；手機的清單平常收著，所以首頁也放一個。 */
+  const adder = (current?.canCreateTables || current?.tables.some((t) => t.can.insert && t.can.update)) && (
+    <SideMenu name={current.canCreateTables ? '＋ 新增表格' : '＋ 加資料'} use="new-table">
+      <MenuItem text="貼上資料" hint={current.canCreateTables ? '從 Excel 或網頁複製過來就好，也能加進現有的表' : '從 Excel 或網頁複製過來，加進現有的表'} onClick={() => startPaste(homing ? null : table?.name ?? null)} />
+      {current.canCreateTables && <>
+        <MenuItem text="匯入 Excel 或 CSV" hint="把整個檔案變成一張表" onClick={() => setModal('import')} />
+        <MenuItem text="從範本開始" hint="看小圖挑，裡面有範例可以試" onClick={() => { setTrying(undefined); setModal('templates') }} />
+        <MenuItem text="從空白開始" hint="自己寫下每一筆要記什麼" onClick={() => setModal('newTable')} />
+      </>}
+    </SideMenu>
+  )
   return (
     <ApiContext value={api}><MyEmail value={me.email}><LinkedTables value={linked}><WaitingProvider key={id} db={id ?? ''} tables={linked.tables}>
       <div className="app" data-help={help}>
@@ -337,16 +348,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             {current && <SideTables key={`tables ${id}`} contents={current} reload={reload} onMoved={(to) => go(id, to, to && place.view)}
               current={table && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !overall ? table.name : null}
               onOpen={(t) => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }} />}
-            {(current?.canCreateTables || current?.tables.some((t) => t.can.insert && t.can.update)) && (
-              <SideMenu name={current.canCreateTables ? '＋ 新增表格' : '＋ 加資料'} use="new-table">
-                <MenuItem text="貼上資料" hint={current.canCreateTables ? '從 Excel 或網頁複製過來就好，也能加進現有的表' : '從 Excel 或網頁複製過來，加進現有的表'} onClick={() => startPaste(homing ? null : table?.name ?? null)} />
-                {current.canCreateTables && <>
-                  <MenuItem text="匯入 Excel 或 CSV" hint="把整個檔案變成一張表" onClick={() => setModal('import')} />
-                  <MenuItem text="從範本開始" hint="看小圖挑，裡面有範例可以試" onClick={() => { setTrying(undefined); setModal('templates') }} />
-                  <MenuItem text="從空白開始" hint="自己寫下每一筆要記什麼" onClick={() => setModal('newTable')} />
-                </>}
-              </SideMenu>
-            )}
+            {adder}
             {!!current?.gone.length && <button className="find-button side-gone" onClick={() => setModal('gone')}>最近刪除的表格<small>{current.gone.length}</small></button>}
           </div>
           <div className="side-foot">
@@ -409,7 +411,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           {current && askedOnce && <Ask onMyAi={() => setModal('myKeys')} key={id} start={question} hidden={!asking} tables={current.tables} onClose={() => setAsking(false)}
             onOpen={(name, row) => { location.hash = new URL(linkTo(id!, name, row)).hash }}
             onShow={(name, condition) => { setAsked({ table: name, condition }); setAsking(false); go(id, name) }} />}
-          {homing && <Home key={id} db={id!} tables={current!.tables} opened={openedTables(current!.tables)} viewOf={lastView} duties={duties} week={week} asking={database!.owner ? database!.asking : 0} onPeople={() => { setInviting(undefined); setModal('members') }}
+          {homing && <Home adder={phone && !listOpen && adder} key={id} db={id!} tables={current!.tables} opened={openedTables(current!.tables)} viewOf={lastView} duties={duties} week={week} asking={database!.owner ? database!.asking : 0} onPeople={() => { setInviting(undefined); setModal('members') }}
             onTable={(t) => go(id, t.name, lastView(t))} onTodo={startTodo} onFind={startFind} onAsk={(q) => { setQuestion({ ...q }); startAsk() }}
             onTry={current!.canCreateTables ? (what) => {
               // 已經建立過的直接打開，不必再選一次。
@@ -434,7 +436,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
         {!!databases?.length && <nav className="bottombar" aria-label="主要的地方">
           {homely && <button aria-current={homing && !listOpen ? 'page' : undefined} onClick={startHome}><BarIcon kind="home" />首頁</button>}
           {nearby.map((t) => <button key={t.name} aria-current={t === table && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !overall && !listOpen ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }}><BarIcon kind={barIconOf(t.name)} /><span className="ellipsis">{t.name}</span></button>)}
-          <button aria-current={listOpen ? 'page' : undefined} onClick={() => { setListOpen(!listOpen); /* 每次都從最上面開始，說明寫的位置才對得上。 */ requestAnimationFrame(() => document.querySelector('.side-scroll')?.scrollTo(0, 0)) }}><BarIcon kind="list" />所有表格</button>
+          <button aria-current={listOpen ? 'page' : undefined} onClick={() => { setListOpen(!listOpen); /* 每次都從最上面開始，說明寫的位置才對得上。 */ requestAnimationFrame(() => document.querySelectorAll('.sidebar, .side-scroll').forEach((e) => e.scrollTo(0, 0))) }}><BarIcon kind="list" />所有表格</button>
         </nav>}
         <AutomatedNote key={`a${id}`} db={id ?? ''} />
         {help && current && <Help database={database!} table={helped} view={table && !homing && !away ? view?.kind : undefined} canCreate={current.canCreateTables} admin={me.admin} small={small} onExpand={() => setSmall(false)} onPoint={point} onOpen={openFromHelp} onClose={() => setHelp(false)} />}
