@@ -5583,6 +5583,8 @@ test('鑰匙借用：打字選好按 Tab 不會不見；還沒還的不能再借
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-open.png` })
     await page.getByRole('button', { name: '開始擋下' }).click()
     await page.getByText('同一個「鑰匙」，還沒填「歸還日」之前不能再登記，以後這樣登記會被擋下').waitFor()
+    // 設好以後，外面看得出來正在擋什麼。
+    await page.getByLabel('表格選項').click(); await page.getByText('避免重複或撞期（正在擋 1 種）').waitFor(); await page.keyboard.press('Escape')
     await page.locator('[data-cell="3-0"]').dblclick()
     await page.keyboard.type('機房')
     await page.keyboard.press('Tab')
