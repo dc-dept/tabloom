@@ -1249,6 +1249,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       <header className="table-head" ref={head} data-short>
         <div className="title">
           <h1 className="ellipsis" title={table.note}>{table.name}</h1>
+          <StateTag table={table} onOpen={() => { setMenu(false); setModal({ type: 'stage' }) }} />
           {inTitle && switcher}
           <div className="anchor">
             {(editable || own) && <button className="icon" aria-label="表格選項" aria-expanded={menu} onClick={() => setMenu(!menu)}>更多 ⋯</button>}
@@ -1288,7 +1289,6 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
               </Popover>
             )}
           </div>
-          <StateTag table={table} onOpen={() => { setMenu(false); setModal({ type: 'stage' }) }} />
           {!phone && <CheckedOn table={table} />}
           <Peers />
         </div>

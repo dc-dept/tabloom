@@ -228,7 +228,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .stage-tag[data-stage=draft], button.stage-tag[data-stage=draft]:hover { border-color: var(--weft); border-style: dashed; background: var(--warn-soft); color: var(--text); }
 .side-stage { margin-left: 6px; color: var(--muted); font-size: 12px; }
 .stages, .stage-pick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
-.stages li, .stage-pick label { display: grid; grid-template-columns: auto 1fr; align-content: start; align-items: center; gap: 2px 8px; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.stages li, .stage-pick label { display: grid; grid-template-columns: auto 1fr; align-content: start; align-items: center; gap: 2px 8px; width: 100%; max-width: none; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
 .stages li[aria-current], .stage-pick label[data-on] { border-color: var(--accent); background: var(--accent-soft); }
 .stages li > span, .stage-pick label > span { grid-column: 1 / -1; color: var(--muted); font-size: 13px; }
 .stages small { color: var(--accent); } .stage-pick legend { padding: 0 0 6px; } .stage-pick label { cursor: pointer; } .stage-pick input { margin: 0; }

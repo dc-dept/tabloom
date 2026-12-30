@@ -86,7 +86,7 @@ export function StageDialog({ table, onClose, onDone }: { table: Table; onClose:
     return (
       <Dialog use="stage" title={title} onClose={onClose}>
         <Both now="draft" />
-        <Hint>資料不會搬動，按一下就換過去。只是想試 tabloom 的功能，請到「測試區」，那裡的內容每天會重來。</Hint>
+        <p className="hint">換過去時資料不會搬動。<br />只是想試功能的話，請用「測試區」，那裡每天重來。</p>
         {people.length > 0 && picker}
         {linked.length > 0 && (
           <fieldset className="audience">
