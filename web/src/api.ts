@@ -1,6 +1,6 @@
 import type { AcrossConfig, AcrossGroups, AcrossPage } from '../../shared/across.ts'
 import { createContext, useContext } from 'react'
-import type { Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion } from '../../shared/types.ts'
+import type { Access, AccessKey, AccessRequest, Advice, AiNews, Answer, AppAccount, AppConnection, Arrangement, AskedOf, AskPlan, AskProgress, Automated, Automation, AutomationCheck, AutomationConfig, Awaiting, Backlink, CellValue, Change, ChangeResult, Channel, ChartConfig, ChartData, ChartPick, Clock, Commenter, CommentTo, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, Decided, DeletedRow, DeliveryInfo, DeliveryPlan, DiagramPlaces, EditableKind, FieldHint, Filter, FindResult, Formula, FormulaSample, Freshness, GateConfig, GateSetup, GroupPath, Here, HistoryEntry, HookInfo, HostProblems, ImportResult, ImportReverted, KeyChange, KeyPreview, KeySettings, LinkBack, LinkCounts, Look, Mark, MatchResult, Me, MemberKey, Members, Mention, MyRequest, NameMatch, Narrowing, NewRule, News, Notice, Numbering, OpenForm, Other, PasteResult, PastQuery, PastTable, PeopleGroups, Pin, PlaygroundPlan, Proposal, Reminder, Report, Rollup, Row, RowComment, RowLimit, RowPage, RuleCheck, SameAs, SavedQuestion, Shared, ShelfItem, Split, SplitBack, SplitPreview, SplitSuggestion, Spread, SpreadPreview, SpreadSuggestion, SslMode, Suggestion, Suspect, Table, TableCheck, TableHistory, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, Week } from '../../shared/types.ts'
 
 import type { Brand, Display } from '../../shared/theme.ts'
 import type { About, AboutInput, Asked, DbState, Policy, Registry } from '../../shared/registry.ts'
@@ -96,6 +96,9 @@ export const account = {
   saveDisplay: (display: Display) => request('PUT', '/me/display', display),
   saveBrand: (brand: Brand) => request('PUT', '/brand', brand),
   login: (email: string, password: string) => request<{ me: Me | null }>('POST', '/login', { email, password }).then((r) => r.me),
+  /** 測試區重建示範資料之前，會清掉什麼。 */
+  playground: () => request<PlaygroundPlan>('GET', '/playground'),
+  resetPlayground: (tables: string[]) => request('POST', '/playground/reset', { tables }),
   /** 整個資料庫的備份；只有平台的負責人能用。 */
   backup: () => request<Blob>('GET', '/backup'),
   /** 還原後 tabloom 會重新啟動，等新的好了才算完成，否則重新整理會看到平台的錯誤頁。 */

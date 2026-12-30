@@ -37,7 +37,7 @@ async function copyTemplate() {
 /** 送到 Teams 的訊息；測試時不會真的送出。 */
 export const sent: string[] = []
 
-export async function newWorld({ port = 0, oidc, demo = true, big = false, me: email = 'me@example.com' }: { /** 管理者的帳號。 */ me?: string; port?: number; demo?: boolean; /** 從資料很多的範本複製一份。 */ big?: boolean } & Pick<AppOptions, 'oidc'> = {}) {
+export async function newWorld({ port = 0, oidc, demo = true, big = false, playground = false, me: email = 'me@example.com' }: { /** 管理者的帳號。 */ me?: string; port?: number; demo?: boolean; /** 測試區：大家共用、每天重建的示範資料。 */ playground?: boolean; /** 從資料很多的範本複製一份。 */ big?: boolean } & Pick<AppOptions, 'oidc'> = {}) {
   if (big) await copyTemplate()
   const pool = createPool({ connectionString: URL_ })
   // 上一個測試關掉畫面時，伺服器可能還在查最後一次；等它的連線都結束再清空，不然兩邊會互相卡住。
@@ -47,9 +47,11 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, me: e
     await new Promise((done) => setTimeout(done, 100))
   }
   if (!big) await pool.query('drop schema if exists tabloom cascade; drop schema if exists public cascade; create schema public')
+  // 測試區重建前留下的那一份。
+  if (!big) for (const { name } of (await pool.query<{ name: string }>(`select nspname as name from pg_namespace where nspname ~ '^tabloom_(next|before)_'`)).rows) await pool.query(`drop schema "${name}" cascade`)
   const url = `http://${HOST}:${port || 3000}`
   const mail = await fakeMail()
-  const tabloom = await createApp({ mail: mail.options, pool, secret: 'x'.repeat(32), url, oidc, post: async (_, body) => { sent.push(body); return { status: 202 } } })
+  const tabloom = await createApp({ playground: playground ? URL_ : null, mail: mail.options, pool, secret: 'x'.repeat(32), url, oidc, post: async (_, body) => { sent.push(body); return { status: 202 } } })
   const { app, auth } = tabloom
   if (!big) await auth.acceptInvite(await auth.invite(email, true), 'ux-password-1')
   const { rows: [me] } = await pool.query<{ id: string }>('select id::text from tabloom.users')
@@ -141,7 +143,7 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, me: e
     // 畫面自己壞掉時整頁空白，把原因留在測試紀錄裡。
     page.on('pageerror', (e) => console.error(e.stack))
     await page.goto(origin)
-    await page.locator(as === 'guest' ? '.empty' : '.home, .grid, .cards, .welcome').first().waitFor()
+    await page.locator(as === 'guest' && !playground ? '.empty' : '.home, .grid, .cards, .welcome').first().waitFor()
     if (!home && await page.locator('.home').count()) {
       if (phone) await page.getByRole('button', { name: '所有表格', exact: true }).click()
       else { await page.locator('.side-tables li button').first().click(); await page.locator('.grid').waitFor() }

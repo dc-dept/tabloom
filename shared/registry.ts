@@ -41,7 +41,7 @@ export interface Objection { email: string; note: string; at: string }
 export interface LifeEvent { id: string; name: string; action: LifeAction; who: string | null; note: string; at: string }
 export const ACTIONS = {
   add: '加入', about: '更新負責人資料', keep: '確認還要留著', readonly: '停用', resume: '恢復使用', archive: '封存', unarchive: '從封存取回，只能看', delete: '刪除全部資料', remove: '移除連線（資料還在 PostgreSQL）',
-  hand: '換人負責', policy: '調整天數', drill: '實際還原過備份',
+  hand: '換人負責', policy: '調整天數', drill: '實際還原過備份', play: '開始每天重建示範資料', reset: '重建示範資料',
 } as const
 export type LifeAction = keyof typeof ACTIONS
 

@@ -553,7 +553,12 @@ export interface Database {
   asking: number
   /** 停用之後只能看，封存之後打不開。 */
   state: DbState
+  /** 測試區大家共用的示範資料，每天重建。 */
+  playground?: true
 }
+
+/** 按下重建之前要看清楚的。 */
+export interface PlaygroundPlan { /** 會清掉的表格。 */ tables: string[]; /** 重建前的內容留給誰看。 */ manager: string; /** 已經有上一次留下的。 */ before: boolean }
 
 /** tabloom 替成員建立帳號時給的權限；null 表示成員使用自己的 PostgreSQL 帳號。 */
 /** create 是可以改，也能建立新表。 */

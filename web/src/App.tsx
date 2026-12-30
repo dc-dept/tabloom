@@ -14,6 +14,7 @@ import { ConfirmDialog, NameDialog } from './dialogs.tsx'
 import { Help, onScreen, pointAt, type HelpAction } from './Help.tsx'
 import { BackupDialog } from './BackupDialog.tsx'
 import { HostNotice } from './HostNotice.tsx'
+import { PlaygroundNotice } from './Playground.tsx'
 import { draftsFor } from './drafts.ts'
 import { hosted, reload, takeTicket } from './hosted.ts'
 import { arrive, forgetAll, recordFor } from './history.ts'
@@ -367,6 +368,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           </div>
         </nav>
         <main>
+          {!overall && database?.playground && <PlaygroundNotice admin={me.admin} onDone={async () => { await reloadDatabases(); go(id); await reload() }} />}
           {me.admin && <HostNotice />}
           {!overall && modal !== 'about' && <OwnerQuestion here={database?.state === 'active' ? undefined : id} version={decided} onOpen={(db) => { go(db); setModal('about') }} />}
           {!overall && database?.state === 'readonly' && <FrozenNotice key={decided} database={database} onOpen={() => setModal('about')} />}

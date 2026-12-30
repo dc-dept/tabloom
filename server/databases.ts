@@ -2,7 +2,7 @@ import type pg from 'pg'
 import { createHash, randomBytes } from 'node:crypto'
 import type { Access, AccessKey, AppAccount, AppConnection, Database, GroupShare, Member, MemberLimit, Members, RowLimit, Shared, SslMode } from '../shared/types.ts'
 import { Budget } from './budget.ts'
-import { createPool, prepare, quote, restructure, transaction } from './db.ts'
+import { createPool, prepare, quote, restructure, transaction, type Db } from './db.ts'
 import { syncGates, TEAM } from './gates.ts'
 import { explainConnectError, UserError } from './errors.ts'
 import { applyLimit, dropLimits, hiddenTables, limitedTables, openColumns, type Managed } from './limits.ts'
@@ -82,6 +82,15 @@ const SELECT = `
    where case when s.id is null then d.owner_id = m.user_id or m.until is null or m.until > now()
               else exists (select from tabloom.group_people p where p.group_id = s.group_id and p.user_id = m.user_id)
                 and not exists (select from tabloom.blocked b where b.database_id = d.id and b.user_id = m.user_id) end`
+
+/** 測試區重建時，新的先在 NEXT 開頭的 schema 準備好；換下來的放在 BEFORE 開頭的，只留最近一次。 */
+const NEXT = 'tabloom_next_', BEFORE = 'tabloom_before_'
+/** 資料庫伺服器上同一個資料庫裡、由重建留下的。 */
+const BESIDE = `select b.id::text, b.owner_id::text as owner, b.schema_name as schema from tabloom.databases b join tabloom.databases d using (host, port, database) where d.id = $1 and starts_with(b.schema_name, $2)`
+/** 重建時照舊的：誰能用、申請與紀錄。 */
+const KEPT = ['databases', 'members', 'shares', 'accounts', 'blocked', 'requests', 'events', 'objections', 'exports']
+/** 重建時跟著表格走的：欄位的設定、畫面、圖片與分組。其他有 database_id 的都清掉。 */
+const CARRIED = ['fields', 'views', 'images', 'files', 'uploads', 'table_groups']
 
 /** 停用時另外開的唯讀連線。 */
 const READ = '/read'
@@ -779,6 +788,98 @@ export class Databases {
   async tableNames(id: string, ownerId: string) {
     const { pool, schema } = await this.#admin(id, ownerId)
     return (await pool.query<{ name: string }>(TABLES, [schema])).rows.map((r) => r.name)
+  }
+
+  // ---- 測試區重建示範資料（playground.ts） ----
+
+  /** 換下來的舊內容，還沒有重建過時是 null。 */
+  async before(id: string) {
+    return (await this.#db.query<{ id: string }>(BESIDE, [id, BEFORE])).rows[0]?.id ?? null
+  }
+
+  /** 同一個伺服器上另開一個空的 schema，用負責人的帳號加入，用來準備新的內容。大家正在用的完全不動。 */
+  async prepareNext(id: string): Promise<{ id: string; owner: string }> {
+    const owner = await this.owner(id), row = await this.#owned(id, owner)
+    inUse(row, '重建')
+    const { pool } = await this.#admin(id, owner)
+    // 上次做到一半就停掉的。
+    for (const old of (await this.#db.query<{ id: string }>(BESIDE, [id, NEXT])).rows) await this.dropNext(old.id)
+    const schema = NEXT + randomBytes(4).toString('hex')
+    await pool.query(`create schema ${quote(schema)}`)
+    return { id: await this.#beside(this.#db, row, owner, `${row.name}（準備中）`, schema), owner }
+  }
+
+  async #beside(db: Db, row: MemberRow, owner: string, name: string, schema: string) {
+    const { rows: [d] } = await db.query<{ id: string }>(
+      `insert into tabloom.databases (name, host, port, database, schema_name, ssl, owner_id) values ($1, $2, $3, $4, $5, $6, $7) returning id::text`,
+      [name, row.host, row.port, row.database, schema, row.ssl, owner])
+    await db.query('insert into tabloom.members (database_id, user_id, username, password_encrypted) values ($1, $2, $3, $4)',
+      [d!.id, owner, row.username, this.#secrets.encrypt(this.#decrypt(row.password_encrypted!, row.id, owner), `${d!.id}/${owner}`)])
+    return d!.id
+  }
+
+  /** 準備到一半不要了。 */
+  async dropNext(id: string) {
+    const owner = await this.owner(id), { pool, schema } = await this.#admin(id, owner)
+    if (!schema.startsWith(NEXT)) throw new Error('只能刪除準備中的內容。')
+    await pool.query(`drop schema if exists ${quote(schema)} cascade`)
+    await this.#remove(id, owner)
+  }
+
+  /**
+   * 把準備好的換上去，一次完成：中途出錯時，正在用的完全不變。成員、群組與帳號照舊；
+   * 原本的表格與畫面換到只有負責人看得到的「重建前」，更早的那一次刪除。seen 是按的人看到的表名。
+   */
+  swapNext(id: string, next: string, seen: string[] | null, done: (tx: pg.PoolClient, tables: number) => Promise<void>) {
+    return this.#inLine(id, async () => {
+      const owner = await this.owner(id), row = await this.#owned(id, owner)
+      inUse(row, '重建')
+      const { pool, schema } = await this.#admin(id, owner), ready = await this.#get(next, owner)
+      if (!ready.schema.startsWith(NEXT)) throw new Error('只能換上準備好的內容。')
+      const old = (await this.#db.query<{ id: string; schema: string }>(BESIDE, [id, BEFORE])).rows
+      const { rows: keys } = await this.#db.query<{ username: string; user: null }>('select username, null as user from tabloom.keys where database_id = $1', [id])
+      const managed = await this.#managed(id), before = BEFORE + randomBytes(4).toString('hex')
+      await transaction(this.#db, async (settings) => {
+        await settings.query('select from tabloom.databases where id = any($1) order by id for update', [[id, next]])
+        const aside = await this.#beside(settings, row, owner, `${row.name}（重建前）`, before)
+        await settings.query('delete from tabloom.teams where view_id in (select v.id from tabloom.views v where v.database_id = $1)', [id])
+        // 定時的報告用到頻道，所以先刪。
+        const { rows: about } = await settings.query<{ name: string }>(
+          `select c.table_name as name from information_schema.columns c join information_schema.tables t using (table_schema, table_name)
+            where c.table_schema = 'tabloom' and c.column_name = 'database_id' and t.table_type = 'BASE TABLE' and c.table_name <> all($1) order by c.table_name <> 'deliveries', 1`, [[...KEPT, ...CARRIED]])
+        for (const { name } of about) await settings.query(`delete from tabloom.${quote(name)} where database_id = $1`, [id])
+        await settings.query(`update tabloom.shares set limits = '{}' where database_id = $1`, [id])
+        for (const name of CARRIED) {
+          await settings.query(`update tabloom.${name} set database_id = $2 where database_id = $1`, [id, aside])
+          await settings.query(`update tabloom.${name} set database_id = $2 where database_id = $1`, [next, id])
+        }
+        await settings.query('delete from tabloom.databases where id = $1', [next])
+        const tables = await restructure(pool, async (tx) => {
+          for (const b of old) await tx.query(`drop schema if exists ${quote(b.schema)} cascade`)
+          await tx.query(`create schema ${quote(before)}`)
+          const names = (await tx.query<{ name: string }>(TABLES, [schema])).rows.map((t) => t.name)
+          if (seen && (names.length !== seen.length || names.some((n) => !seen.includes(n)))) throw new UserError('現在的表格和你剛才看到的不一樣，所以沒有重建。請重新打開再看一次。', 409)
+          for (const [from, to] of [[schema, before], [ready.schema, schema]] as const) {
+            const { rows } = await tx.query<{ name: string; kind: string; mine: boolean }>(
+              `select c.relname as name, c.relkind as kind, pg_has_role(c.relowner, 'usage') as mine from pg_class c where c.relnamespace = $1::regnamespace and c.relkind in ('r', 'p', 'f')
+                  and not exists (select from pg_depend d where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype = 'e') order by 1`, [quote(from)])
+            const others = rows.filter((t) => !t.mine)
+            if (others.length) throw new UserError(`有 ${others.length} 張表不是用負責人的資料庫帳號建立的（${others.slice(0, 5).map((t) => t.name).join('、')}），所以沒有重建。請資料庫管理者處理。`, 409)
+            for (const t of rows) await tx.query(`alter ${t.kind === 'f' ? 'foreign ' : ''}table ${quote(from)}.${quote(t.name)} set schema ${quote(to)}`)
+          }
+          await tx.query(`drop schema ${quote(ready.schema)}`)
+          for (const m of managed) await grant(tx, schema, m.username, m.access)
+          await syncGates(tx, settings, id, schema)
+          return names.length
+        })
+        await done(settings, tables)
+      })
+      this.#forgetAll(next)
+      // 以下只是收拾，沒做完也不影響新的內容。
+      for (const k of keys) this.#forget(`${id}/${k.username}`)
+      await this.#dropRoles(id, owner, keys)
+      for (const b of old) await this.#remove(b.id, owner).catch((e: Error) => console.error(`更早的備份沒有清乾淨：${e.message}`))
+    })
   }
 
   /** 有沒有用別的名稱或別的主機名稱加入同一份資料。連不上的那一個無法確認，名稱相同就當作是。 */

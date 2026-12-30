@@ -45,6 +45,7 @@ import { keepUnseen, keepUnseenLayout, Meta, seenOnly } from './meta.ts'
 import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type OidcOptions } from './oidc.ts'
 import { Platform, type PlatformOptions } from './platform.ts'
 import type { Backup } from './backup.ts'
+import { Playground } from './playground.ts'
 import { mcp, NO_HISTORY, NOT_ALLOWED, type RpcBody } from './mcp.ts'
 import * as rows from './rows.ts'
 import { exportAcross, groupAcross, listAcross, type AcrossQuery } from './across.ts'
@@ -217,6 +218,8 @@ export interface AppOptions {
   backup?: Backup | null
   /** 還原之後重新啟動自己。 */
   restart?: () => void
+  /** 測試區：大家共用、每天重建的示範資料放在哪個資料庫（連線字串）。null 是正式區，這些功能完全不存在。 */
+  playground?: string | null
   /** 用一句話問資料時負責解讀的模型；null 表示用內建的規則。 */
   ai?: AiOptions | null
   /** VM 留下備份紀錄的檔案（deploy/tabloom）；null 表示不是裝在 VM。 */
@@ -231,7 +234,7 @@ export interface AppOptions {
   logger?: boolean
 }
 
-export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, assistant = null, backup = null, restart, ai = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) {
+export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, assistant = null, backup = null, restart, playground: playgroundUrl = null, ai = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) {
   if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
   const oidc = oidcOptions && new Oidc(oidcOptions, secret, url)
   let restarting = false
@@ -294,8 +297,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   // 重新啟動時，把已經收到的要求做完；之後的由 Caddy 等新的一份啟動（deploy/Caddyfile）。
   const app = Fastify({ logger, trustProxy, return503OnClosing: false, ajv: { customOptions: { coerceTypes: false, removeAdditional: false, allowUnionTypes: true } } })
 
+  const playground = playgroundUrl ? new Playground({ app, auth }, pool, url, playgroundUrl, databases, registrar, (db) => { fresh.touch(db, true); fresh.forget(db) }) : null
+  const daily = playground && setInterval(() => { void playground.tick() }, 60_000).unref()
+
   app.decorateRequest('me', null)
-  app.addHook('onClose', async () => { clearInterval(purge); clearInterval(flush); clearInterval(notify); clearInterval(deliver); clearInterval(beat); clearTimeout(firstLook); clearInterval(nextLook); sender.close(); await hooks.close(); await usage.flush().catch(() => {}); await registrar.flush().catch(() => {}); await databases.close() })
+  app.addHook('onClose', async () => { clearInterval(purge); clearInterval(flush); if (daily) clearInterval(daily); clearInterval(notify); clearInterval(deliver); clearInterval(beat); clearTimeout(firstLook); clearInterval(nextLook); sender.close(); await hooks.close(); await usage.flush().catch(() => {}); await registrar.flush().catch(() => {}); await databases.close() })
   app.addHook('onResponse', async (req, reply) => {
     // 只算畫面送出的；加入示範資料時也會呼叫這些 API。
     const route = req.routeOptions.url ?? ''
@@ -557,7 +563,17 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const credentials = { username: { type: 'string', minLength: 1, maxLength: 200 }, password: secretText }
   type Params = { Params: DatabaseParams }
 
-  app.get('/api/databases', async (req) => databases.list(req.me!.id))
+  app.get('/api/databases', async (req) => {
+    if (!playground) return databases.list(req.me!.id)
+    await playground.join(req.me!)
+    const shared = await playground.find(), all = await databases.list(req.me!.id)
+    return all.map((d) => (d.id === shared?.id ? { ...d, playground: true } : d))
+  })
+  if (playground) {
+    app.get('/api/playground', { preHandler: adminOnly }, () => playground.plan())
+    app.post<{ Body: { tables: string[] } }>('/api/playground/reset', { preHandler: adminOnly, schema: { body: object({ tables: list(name, 10_000) }, ['tables']) } },
+      async (req) => { await playground.reset(req.me!.email, req.body.tables); return {} })
+  }
 
   app.post<{ Body: { name: string } & Target & Credentials }>('/api/databases',
     { schema: { body: object({
@@ -2784,5 +2800,5 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       app.get('/', async (_req, reply) => reply.type('text/html; charset=utf-8').header('cache-control', 'no-cache').send(page))
     }
   }
-  return { app, auth, oidc, teams, registrar, deliveries, hooks }
+  return { app, auth, playground, oidc, teams, registrar, deliveries, hooks }
 }
