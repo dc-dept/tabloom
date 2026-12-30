@@ -11,12 +11,14 @@ import { Archived, FrozenNotice, OwnerQuestion } from './LifeNotice.tsx'
 import { Platform } from './Platform.tsx'
 import { AddDatabaseDialog, CredentialsForm, leftoverText, MembersDialog, UsersDialog, type InviteStart } from './DatabaseDialogs.tsx'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
+import { LEVELS, type Practice } from '../../shared/practice.ts'
+import { PracticeDialog, PracticeEntry, PracticePanel, usePractice } from './Practice.tsx'
 import { Help, onScreen, pointAt, type HelpAction } from './Help.tsx'
 import { BackupDialog } from './BackupDialog.tsx'
 import { HostNotice } from './HostNotice.tsx'
 import { draftsFor } from './drafts.ts'
 import { hosted, reload, takeTicket } from './hosted.ts'
-import { arrive, forgetAll, recordFor } from './history.ts'
+import { arrive, forgetAll, forgetFor, recordFor } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { PlanDialog } from './PlanDialog.tsx'
 import { NewTableDialog } from './NewTableDialog.tsx'
@@ -98,7 +100,7 @@ export function App() {
   return <Workspace key={me.id} me={me} company={company} onSignOut={() => setMe(null)} />
 }
 
-type Modal = 'gone' | 'display' | 'brand' | 'about' | 'groups' | 'askMore' | 'backup' | 'feedback' | 'usage' | 'add' | 'members' | 'credentials' | 'accounts' | 'myKeys' | 'rename' | 'remove' | 'users' | 'newTable' | 'plan' | 'import' | 'templates'
+type Modal = 'practice' | 'gone' | 'display' | 'brand' | 'about' | 'groups' | 'askMore' | 'backup' | 'feedback' | 'usage' | 'add' | 'members' | 'credentials' | 'accounts' | 'myKeys' | 'rename' | 'remove' | 'users' | 'newTable' | 'plan' | 'import' | 'templates'
 
 function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSignOut: () => void }) {
   const place = usePlace()
@@ -226,6 +228,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const table = current?.tables.find((t) => t.name === place.table)
     ?? current?.tables.find((t) => t.views.some((v) => v.id === place.view)) ?? current?.tables[0]
   const view = table?.views.find((v) => v.id === place.view)
+  const { practice, put: putPractice, open: practiceOpen, show: showPractice } = usePractice(current?.canCreateTables ? api : null, reload)
   /** 正在走導讀：從哪一章開始、主要用哪張表，走完回到哪裡。 */
   const [touring, setTouring] = useState<{ chapter: Chapter; table: string; back: string } | null>(null)
   const { lastView, rememberView, openedTables } = useLastViews(id, api, current?.last)
@@ -285,6 +288,22 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
     else if (action === 'paste' || action === 'example') { setAsking(false); setPasting({ from: null, example: action === 'example' }) }
     else setModal(action)
   }
+  /** 練習的表格整組換新了：舊的復原紀錄不能再用，正在看的那張也要重新讀。 */
+  const renewed = async (now: Practice) => {
+    for (const t of current?.tables ?? []) if (t.practice) forgetFor(id!, t.name)
+    putPractice(now)
+    setModal(null); setHelp(false); setListOpen(false); setPasting(null); setAsking(false); setRelating(false); setAsked(null)
+    await reload()
+    setImported((n) => n + 1)
+  }
+  const practiceStarted = async (to: string | null, now: Practice) => { showPractice(true); await renewed(now); setSkipped(true); go(id, to ?? undefined) }
+  const openPractice = () => { setListOpen(false); if (practice?.now && !practiceOpen) { setHelp(false); showPractice(true) } else setModal('practice') }
+  /** 指給他看：先回到那張表的「全部資料」，按鈕才在。 */
+  const pointPractice = (to: string | undefined, selectors: string[]) => {
+    setListOpen(false); setPasting(null); setRelating(false); setAsking(false)
+    if (to && (table?.name !== to || !onScreen(selectors[0]!))) go(id, to)
+    pointAt(selectors)
+  }
   const [toured, setToured] = useState(me.toured)
   // 從連結來看某一筆、某個畫面的人，先讓他把事情做完；之後回到首頁才帶。
   const [fetched] = useState(() => !!place.view || place.row !== undefined || away || !!place.ai)
@@ -324,7 +343,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
     addEventListener('popstate', back)
     return () => removeEventListener('popstate', back)
   }, [touring])
-  const newcomer = !toured && !touring && !modal && !reviewing && !help && !listOpen && !menu && !!current?.tables.length && (homing || seeing && !place.view && !fetched)
+  const newcomer = !toured && !touring && !practice?.now && (practice || !current?.canCreateTables) && !modal && !reviewing && !help && !listOpen && !menu && !!current?.tables.length && (homing || seeing && !place.view && !fetched)
   useEffect(() => { if (newcomer) startTour('look') }, [newcomer])
   const guided = touring && guideOn(touring.table)
   const linked = useMemo(() => ({
@@ -341,6 +360,8 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
     addEventListener('keydown', key)
     return () => removeEventListener('keydown', key)
   })
+  const practicing = !!practice?.now && practiceOpen && !help && !touring && !overall ? { ...practice, now: practice.now } : null
+  const practiceEntry = practice && <PracticeEntry practice={practice} onOpen={openPractice} />
   const helpButton = database && ready && <button className="link help-button" data-use="help" aria-expanded={help} onClick={() => { /* 縮在下面時，按了是要看全部，不是關掉。 */ setHelp(!help || phone && small); setSmall(false); setListOpen(false) }}>怎麼用</button>
 
   const signOut = () => void account.logout().then((next) => next ? location.assign(next) : onSignOut(), (e: Error) => setError(e.message))
@@ -359,7 +380,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   )
   return (
     <ApiContext value={api}><MyEmail value={me.email}><LinkedTables value={linked}><WaitingProvider key={id} db={id ?? ''} tables={linked.tables}>
-      <div className="app" data-help={help}>
+      <div className="app" data-help={help || !!practicing}>
         <div className="topbar"><span className="brand"><BrandMark /></span>{databases?.length === 0 && !hosted && <button className="link" onClick={signOut}>登出 {me.email}</button>}{helpButton}</div>
         <nav className="sidebar" aria-label="資料庫與表格" data-open={listOpen && databases?.length !== 0}>
           <div className="brand"><BrandMark />{helpButton}{table && <button className="icon" aria-label="關閉清單" onClick={() => setListOpen(false)}>✕</button>}</div>
@@ -460,7 +481,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             onOpen={(name, row) => { location.hash = new URL(linkTo(id!, name, row)).hash }}
             onShow={(name, condition) => { setAsked({ table: name, condition }); setAsking(false); go(id, name) }} />}
           {homing && <Home adder={phone && !listOpen && adder} key={id} db={id!} tables={current!.tables} opened={openedTables(current!.tables)} viewOf={lastView} duties={duties} week={week} asking={database!.owner ? database!.asking : 0} onPeople={() => { setInviting(undefined); setModal('members') }}
-            onTable={(t) => go(id, t.name, lastView(t))} onTodo={startTodo} onFind={startFind} onAsk={(q) => { setQuestion({ ...q }); startAsk() }}
+            onTable={(t) => go(id, t.name, lastView(t))} onTodo={startTodo} onFind={startFind} onAsk={(q) => { setQuestion({ ...q }); startAsk() }} practice={practice && !practicing && (practice.now || practice.done.length < LEVELS.length) ? practiceEntry : undefined}
             onTry={current!.canCreateTables ? (what) => {
               // 已經建立過的直接打開，不必再選一次。
               const t = TRIES.find((x) => x.what === what), made = t && madeOf(current!.tables, t.table.name)
@@ -470,7 +491,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           {finding && <Find key={`${id} ${findings}`} tables={current.tables} db={id!} start={place.find!} manager={database!.owner ? null : database!.manager} onText={(text) => { setLastFind(text); /* 按了「首頁」要離開時還會閃過一次，不能把網址改回來。 */ if (location.hash.includes('?find=')) history.replaceState(null, '', findHref(id!, text)) }}
             onShow={(name, search) => { setAsked({ table: name, search }); go(id, name) }} onAsk={(text) => { setQuestion({ text }); startAsk() }} />}
           {doing && <Todo waiting={waiting} advised={advised} onReview={(c) => setReviewing(c.id)} key={id} db={id!} owner={database!.owner} tables={current!.tables} onOpen={(r) => go(id, r.table, r.view)} onWeek={sawWeek} />}
-          {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => setModal('import')} onNew={() => setModal('newTable')} onTemplate={() => { setTrying(undefined); setModal('templates') }}
+          {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => setModal('import')} onNew={() => setModal('newTable')} onTemplate={() => { setTrying(undefined); setModal('templates') }} onPractice={practice && !practicing ? openPractice : undefined}
             onSkip={current.tables.length ? () => go(id, current.tables[0]!.name) : null} />}
           {seeing && <At table={table.name}><TableView onMap={() => setRelating(table.name)} onMyAi={() => setModal('myKeys')} waiting={waiting.filter((c) => c.table === table.name)} onReview={(c) => setReviewing(c.id)} me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}`} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} openField={place.field} tables={current!.tables} reload={reload} onPasteData={(text, check) => startPaste(table.name, text, check)} /></At>}
           {!overall && current?.tables.length === 0 && !current.canCreateTables && !pasting && (
@@ -487,7 +508,10 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           <button aria-current={listOpen ? 'page' : undefined} onClick={() => { setListOpen(!listOpen); /* 每次都從最上面開始，說明寫的位置才對得上。 */ requestAnimationFrame(() => document.querySelectorAll('.sidebar, .side-scroll').forEach((e) => e.scrollTo(0, 0))) }}><BarIcon kind="list" />所有表格</button>
         </nav>}
         <AutomatedNote key={`a${id}`} db={id ?? ''} />
-        {help && current && <Help database={database!} table={helped} view={table && !homing && !away ? view?.kind : undefined} canCreate={current.canCreateTables} admin={me.admin} small={small} chapters={current.tables.length ? chaptersFor(guideOn(place.table || place.view ? table?.name : undefined)!) : []} toured={toured ?? []} onTour={startTour} onExpand={() => setSmall(false)} onPoint={point} onOpen={openFromHelp} onClose={() => setHelp(false)} />}
+        {help && current && <Help database={database!} table={helped} view={table && !homing && !away ? view?.kind : undefined} canCreate={current.canCreateTables} admin={me.admin} small={small} chapters={current.tables.length ? chaptersFor(guideOn(place.table || place.view ? table?.name : undefined)!) : []} toured={toured ?? []} onTour={startTour} practice={practiceEntry} onExpand={() => setSmall(false)} onPoint={point} onOpen={openFromHelp} onClose={() => setHelp(false)} />}
+        {practicing && <PracticePanel practice={practicing} tables={current!.tables} table={seeing ? table.name : undefined} onPoint={pointPractice} onTable={(name) => go(id, name)} onStarted={practiceStarted} onPick={() => setModal('practice')}
+          onCleared={async (now) => { await renewed(now); go(id) }} onHide={() => showPractice(false)} />}
+        {modal === 'practice' && practice && <PracticeDialog practice={practice} onStarted={practiceStarted} onContinue={() => { close(); setHelp(false); showPractice(true) }} onClose={close} />}
         {guided && <Tour key={touring.back + touring.chapter} {...guided} start={touring.chapter} onVisit={tourVisit} onDone={keepTour} onEnd={endTour} />}
         {modal === 'add' && <AddDatabaseDialog onClose={close} onAdded={async (d) => { await reloadDatabases(); go(d.id) }} />}
         {modal === 'display' && <DisplayDialog onClose={close} />}

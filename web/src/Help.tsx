@@ -188,9 +188,9 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
 }
 
 /** 放在畫面旁邊，才能一邊看說明一邊做。 */
-export function Help({ small, chapters, toured, onTour, onExpand, onPoint, onOpen, onClose, ...who }: Omit<Parameters<typeof guides>[0], 'cards' | 'phone'> & {
+export function Help({ small, chapters, toured, onTour, practice, onExpand, onPoint, onOpen, onClose, ...who }: Omit<Parameters<typeof guides>[0], 'cards' | 'phone'> & {
   /** 手機上縮在畫面下面，只留正在看的步驟。 */
-  small: boolean; /** 導讀的章節；還沒有表格時沒有。 */ chapters: { id: Chapter; name: string; steps: unknown[] }[]; /** 走完的。 */ toured: Chapter[]; onTour: (chapter: Chapter) => void; onExpand: () => void
+  small: boolean; /** 導讀的章節；還沒有表格時沒有。 */ chapters: { id: Chapter; name: string; steps: unknown[] }[]; /** 走完的。 */ toured: Chapter[]; onTour: (chapter: Chapter) => void; /** 動手練習的入口。 */ practice?: ReactNode; onExpand: () => void
   onPoint: (selectors: string[]) => void; onOpen: (action: HelpAction) => void; onClose: () => void
 }) {
   const cards = useCards(), phone = usePhone()
@@ -211,6 +211,7 @@ export function Help({ small, chapters, toured, onTour, onExpand, onPoint, onOpe
           <ol>{chapters.map((c, i) => <li key={c.id}><button data-use="tour" onClick={() => onTour(c.id)}><span>{i + 1}. {c.name}</span><small className="hint">{toured.includes(c.id) ? '✓ 看完了' : `${c.steps.length} 步`}</small></button></li>)}</ol>
         </details>
       )}
+      {practice}
       <input type="search" className="help-find" aria-label="找說明" placeholder="找說明，例如：提醒、列印" value={wanted} onChange={(e) => setWanted(e.target.value)} />
       {!groups.length && <Hint>沒有提到「{wanted.trim()}」的說明，{who.table ? '換個說法試試。' : '先打開一張表再找，才會列出那張表能做的事。'}</Hint>}
       {groups.map((group) => (

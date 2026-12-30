@@ -5,6 +5,7 @@ import type { Attached, Automated, Automation, AutomationCheck, AutomationConfig
 
 import type { Brand, Display } from '../../shared/theme.ts'
 import type { About, AboutInput, Asked, DbState, Policy, Registry } from '../../shared/registry.ts'
+import type { Practice } from '../../shared/practice.ts'
 import type { Samples } from '../../shared/templates.ts'
 import { sessionHeader, startSession } from './hosted.ts'
 import { Unreachable } from './unsaved.ts'
@@ -18,6 +19,11 @@ export const CHANGED = 'tabloom:changed'
 /** 有修改要等負責人同意時發出；detail 是送出幾筆、有沒有直接存好的。 */
 export const PROPOSED = 'tabloom:proposed'
 export interface ProposedDetail { count: number; some: boolean }
+/** 在資料庫裡做完一個動作；動手練習用來看有沒有做對。 */
+export const ACTED = 'tabloom:acted'
+/** 只是讀取、試算或記住看到哪裡的，不算做了什麼。 */
+const QUIET = /\/(query|chart|fresh|across|groups|narrow|reminders|read|preview|suggest|find|ask|weekly|seen|last|recent|folded|links|match|compare|suspects|past|check|practice|diagram|news)$/
+const act = (method: string, path: string) => { if (method !== 'GET' && path.startsWith('/databases/') && !QUIET.test(path)) dispatchEvent(new Event(ACTED)) }
 /** 存好的條件跟著改了名稱，要重新讀取。 */
 export const FOLLOWED = 'tabloom:followed'
 /** 剛才的修改自動做了什麼，內容在 detail。 */
@@ -55,13 +61,14 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     if (signal?.aborted) throw e
     throw new Unreachable()
   }
-  if (res.ok && res.headers.get('content-type')?.match(/^(text\/csv|application\/(gzip|octet-stream))/)) return await res.blob() as T
+  if (res.ok && res.headers.get('content-type')?.match(/^(text\/csv|application\/(gzip|octet-stream))/)) { const blob = await res.blob(); act(method, path); return blob as T }
   const data = await res.json().catch(() => undefined)
   if (res.status === 401 && path !== '/login') dispatchEvent(new Event(SIGNED_OUT))
   // 讀到一半被取消或斷線時沒有內容，不能當成成功，不然畫面會拿空的結果去畫。
   signal?.throwIfAborted()
   // 前面的代理伺服器回的錯誤沒有說明，代表 tabloom 沒有收到。
   if (!res.ok || data === undefined) throw data?.error ? new Error(data.error + (res.status >= 500 && data.requestId ? `（代碼 ${data.code}，編號 ${data.requestId}）` : '')) : new Unreachable()
+  act(method, path)
   return data as T
 }
 
@@ -221,6 +228,9 @@ export const databaseApi = (db: string) => {
     tables: () => request<DatabaseContents>('GET', at('tables')).then((c) => ({ ...c, tables: c.tables.map(withMasked) })),
     createTable: (name: string, fields: NewField[], hiddenFrom: string[]) => request<{ name: string }>('POST', at('tables'), { name, fields, hiddenFrom }),
     useTemplate: (template: string, hiddenFrom: string[]) => changed(request<{ table: string; tables: string[] }>('POST', at('templates'), { template, clock: clock(), hiddenFrom })),
+    practice: () => request<Practice>('GET', at('practice')),
+    startPractice: (level: number, scene?: string) => request<{ table: string | null; practice: Practice }>('POST', at('practice'), { level, scene, clock: clock() }),
+    endPractice: () => request<Practice>('DELETE', at('practice')),
     /** 還剩哪些範例；keep 是改過的也留著。 */
     samples: (table: string, keep: boolean, signal?: AbortSignal) => request<{ samples: Samples | null }>('GET', `${at('tables', table, 'samples')}?edited=${keep ? 'keep' : 'remove'}`, undefined, signal).then((r) => r.samples),
     renameTable: (table: string, name: string) => request<{ name: string }>('PATCH', at('tables', table), { name }),
