@@ -9,7 +9,9 @@ type Menu = { left: number; top: number } & ({ table: Table } | { group: string 
 /** 清單本身會捲動，選單放在裡面會被切掉，所以照按鈕的位置固定在畫面上。 */
 const beside = (e: MouseEvent, room: number) => {
   const box = e.currentTarget.getBoundingClientRect()
-  return { left: box.left, top: Math.max(8, Math.min(box.bottom, innerHeight - room)) }
+  // 選單最高是畫面的六成。下面放不下時往上移，並開在旁邊，才不會蓋住按鈕而關不掉。
+  const top = Math.max(8, Math.min(box.bottom, innerHeight - Math.min(room, innerHeight * 0.6 + 8)))
+  return { left: top < box.bottom && box.right + 300 < innerWidth ? box.right + 4 : box.left, top }
 }
 
 const placed = ({ left, top }: Menu) => ({ '--left': `${left}px`, '--top': `${top}px` }) as CSSProperties
