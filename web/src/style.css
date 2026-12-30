@@ -2246,3 +2246,20 @@ input[type=search]:placeholder-shown::-webkit-search-cancel-button { display: no
 @media (max-width: 760px) { .table-head > .pill-row > .pills button { padding-inline: 7px; } .table-head > .pill-row > .pills { gap: 0; } .table-head > .pill-row .pills { padding-right: 14px; mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent); } }
 .tile-picker > .tile-words { justify-self: start; background: var(--quiet); }
 .chart-takes .popover { bottom: calc(100% + 6px); top: auto; }
+/* 匯入比對：每一欄都放得下，不貼到框邊。 */
+@media (min-width: 800px) { .dialog.wide:has(.merge-list) { width: min(760px, calc(100vw - 32px)); } .merge-list li label { padding-inline: 16px; } }
+.merge-list h3 small { font-size: 14px; }
+@media (max-width: 760px) {
+  .home .home-lists button { color: var(--text); } .home .home-lists button::after { color: var(--muted); }
+  .home .find-body section > section + section { margin-top: 14px; }
+  .tile-menu > .icon { font-size: 16px; }
+  .shapes + button { min-height: 38px; }
+}
+/* 手機看板一次只有一欄，不用再框一層。 */
+@media (max-width: 699px) { .board:has(> .columns) .kanban section { padding-inline: 0; background: none; } }
+/* 寬螢幕的報告清單放得下，說明就整段寫出來。 */
+@media (min-width: 1900px) { .overview:not([data-printing]) .tile-list td[data-kind=longtext] { white-space: normal; } }
+/* 加總那一列沒有「新增欄位」，不必畫線。 */
+.grid:has(th.add button) tfoot .add { box-shadow: none !important; }
+@media (max-width: 760px) { .overview { padding-top: 4px; } }
+@media (min-width: 1900px) { .overview:not([data-printing]) .tile-list td[data-kind=longtext] * { white-space: normal; overflow: visible; text-overflow: clip; } }

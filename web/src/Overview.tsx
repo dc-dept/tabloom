@@ -168,7 +168,7 @@ export function Overview({ delivery, name, table, tables, query, onConfig, onVis
           {(!phone || more) && <><button data-guide="paper" onClick={() => { setAdding(false); setPaper({ look: true, zoom: 1 }) }}>列印或存成 PDF</button>
           {cutBy.length > 0 && <label title="只換你看到的，同事看到的不變">只看某段時間
             <select value={when} onChange={(e) => setWhen(e.target.value)}>
-              <option value="">不用，照原本的</option>
+              <option value="">照原本的</option>
               <optgroup label="常用">{Object.keys(LASTING).map((p) => <option key={p} value={p}>{spelled(p)}</option>)}</optgroup>
               <optgroup label="某一個月">{Array.from({ length: 24 }, (_, i) => monthKey(i + 2)).map((m) => <option key={m} value={m}>{monthName(m)}</option>)}</optgroup>
             </select>
