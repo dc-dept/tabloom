@@ -279,6 +279,7 @@ const AUTOMATIONS = [
 ]
 
 /** 參數依序填進網址的 :db 以外的位置。 */
+const booksOf = (more: object) => ({ tables: [{ name: '搬來的', file: 'a.xlsx', fields: ['a'], kinds: ['text'], rows: [['1']], order: ['a'] }], links: [], computed: [], views: [], ...zone, ...more })
 const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases': () => [[[]]],
   'POST /api/databases': () => [[[], { ...target, username: 'nobody', password: 'x' }]],
@@ -395,6 +396,11 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases/:db/tables/:table/trash': () => each(TABLES, (t) => [[[t]]]),
   'POST /api/databases/:db/tables/:table/export': () => each(TABLES, (t) => each([['名稱'], ['名稱', '客戶', '參與', '電話'], ['薪等'], ['薪級'], ['職稱'], ['合計', '筆數']], (fields) => [[[t], { match: 'all', filters: [], sorts: [], search: '', fields, ...zone }]])),
   'POST /api/databases/:db/tables/:table/import': () => each(TABLES, (t) => [true, false].flatMap((check): Attempt[] => [[[t], { fields: ['名稱'], rows: [['密C'], ['密客'], ['密P5']], match: '名稱', check, ...zone }], [[t], { fields: ['名稱', '客戶'], rows: [['匯入', '密客']], check, ...zone }], [[t], { fields: ['名稱', '薪等'], rows: [['匯入', '密P5']], check, ...zone }], ...each(['客戶', '參與', '薪等', '薪級'], (f): Attempt[] => [[[t], { fields: ['名稱', f], rows: [['匯入', '新加的']], addNames: true, check, ...zone }]])])),
+  'POST /api/databases/:db/books': () => each([true, false], (check) => [
+    [[], { ...booksOf({}), check }], [[], { ...booksOf({ links: [{ table: '搬來的', name: '連', to: '薪資', by: '名稱', keys: ['1'] }] }), check }],
+    [[], { ...booksOf({ computed: [{ table: '薪資', name: '偷', formula: { first: '金額', steps: [] } }, { table: '搬來的', name: '偷', rollup: { table: '薪資', link: '名稱' } }] }), check }],
+    [[], { ...booksOf({ views: [{ table: '薪資', name: '偷', kind: 'grid', config }] }), check }]]),
+  'POST /api/databases/:db/books/undo': () => each(TABLES, (t) => [[[], { tables: [{ name: t, rows: 1 }] }]]),
   'POST /api/databases/:db/import': () => [[[], { name: '匯入的', fields: ['a'], kinds: ['text'], rows: [['1']], check: true, ...zone }], [[], { name: '匯入的', fields: ['a'], kinds: ['text'], rows: [['1']], check: false, ...zone }]],
   'GET /api/databases/:db/tables/:table/rows/:id/history': () => each(TABLES, (t) => each(rowsOf(), (id) => [[[t, id]]])),
   'POST /api/databases/:db/tables/:table/links': () => each(TABLES, (t) => [[[t], { ids: rowsOf().slice(0, 21) }]]),

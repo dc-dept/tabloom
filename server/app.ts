@@ -1,5 +1,4 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { isNothing } from '../shared/values.ts'
 import { Readable } from 'node:stream'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -34,6 +33,8 @@ import { listChanges } from './changed.ts'
 import { RowHistory, type Entry, lastWeek, weekRange } from './history.ts'
 import { hostBackup, hostProblems } from './host.ts'
 import { compareRows, matchTables, type CompareRequest } from './compare.ts'
+import { buildBooks, keepPercent, undoBooks, type BooksResult } from './books.ts'
+import type { BooksRequest } from '../shared/moving.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
 import { assignNumbers } from './serial.ts'
 import { Fresh } from './fresh.ts'
@@ -2074,8 +2075,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   /** 檢查時真的執行一次再還原，連資料庫的限制條件都會驗到。 */
   class DryRun extends Error {}
   type ImportBody = { check: boolean; acceptLoss?: number; timeZone: string }
-  const dryRun = async (req: { body: ImportBody }, run: (done: (r: ImportResult) => ImportResult) => Promise<ImportResult>) => {
-    let result: ImportResult | undefined
+  const dryRun = async <R extends ImportResult | BooksResult = ImportResult>(req: { body: ImportBody }, run: (done: (r: R) => R) => Promise<R>): Promise<R> => {
+    let result: R | undefined
     try {
       return await run((r) => {
         result = r
@@ -2121,14 +2122,40 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const added: string[] = []
       const result = done(await importTable(tx, cat, req.body, () => Catalog.load(tx, cat.schema, cat.meta), added))
       const table = (await Catalog.load(tx, cat.schema, cat.meta)).table(result.table)
-      // 檔案寫 60%，存成 0.6；畫面照檔案的樣子顯示成 60%。
-      for (const [i, name] of req.body.fields.entries()) {
-        const f = table.fields.find((x) => x.name === name.trim()), cells = req.body.rows.map((r) => r[i]?.trim()).filter((v): v is string => !!v && !isNothing(v))
-        if (f?.kind === 'number' && cells.length && cells.every((v) => /\d\s*[%％]$/.test(v))) await cat.meta.saveLook(table.name, f.name, { style: 'ratio' })
-      }
+      await keepPercent(cat, table, req.body.fields, req.body.rows)
       await history.saveImport(tx, cat, table, { file: req.body.file ?? '', added, edits: [] }, owner(req), cat.meta.db)
       return { result, name: result.table }
     })))
+
+  // ---- 一次搬好幾份 Excel ----
+
+  const booksSpec = {
+    tables: list(object({ name, file: { type: 'string', maxLength: 200 }, fields: list(name, 200), kinds: list(kind, 200), rows: cells(50_000), order: list(name, 400), long: object({ fields: list(name, 200), year: { type: 'integer', minimum: 1900, maximum: 2200 } }, ['fields']) }, ['name', 'file', 'fields', 'kinds', 'rows', 'order']), 60),
+    links: list(object({ table: name, name, to: name, by: name, keys: list({ type: 'string' }, 50_000) }, ['table', 'name', 'to', 'by', 'keys']), 200),
+    computed: list({ ...object({ table: name, name, lookup: object({ link: name, field: name }, ['link', 'field']), formula, rollup }, ['table', 'name']), oneOf: ['lookup', 'formula', 'rollup'].map((r) => ({ required: [r] })) }, 1000),
+    views: list(object({ table: name, name, kind: { type: 'string', enum: ['grid', 'chart'] }, config: viewConfig }, ['table', 'name', 'kind', 'config']), 60),
+  }
+  app.post<Params & { Body: BooksRequest & ImportBody & { hiddenFrom?: string[] } }>('/api/databases/:db/books',
+    { bodyLimit, schema: { body: object({ ...booksSpec, check: { type: 'boolean' }, acceptLoss: { type: 'integer', minimum: 0 }, timeZone: name, hiddenFrom: list(name) }, ['tables', 'links', 'computed', 'views', 'check', 'timeZone']) } },
+    (req) => {
+      for (const c of req.body.computed) if ('formula' in c) zoned(c.formula)
+      return dryRun<BooksResult>(req, (done) => create(req, () => {}, async (tx, cat) => {
+        await useTimeZone(tx, req.body.timeZone)
+        const { result, details } = await buildBooks(tx, cat, req.body, history, owner(req))
+        return { result: done(result), name: [...result.tables.map((t) => t.name), ...details] }
+      }))
+    })
+
+  app.post<Params & { Body: { tables: { name: string; rows: number }[] } }>('/api/databases/:db/books/undo',
+    { schema: { body: object({ tables: { ...list(object({ name, rows: { type: 'integer', minimum: 0 } }, ['name', 'rows']), 60), minItems: 1 } }, ['tables']) } }, (req) => {
+      let mine: Catalog | undefined
+      return alter(req, (c) => { mine = c; for (const t of req.body.tables) if (!c.table(t.name).can.alter) throw new UserError('只有建立這張表的人與管理者可以調整它。', 403) }, async (tx, cat) => {
+        const unseen = req.body.tables.some((t) => cat.incomingLinks(t.name).some((l) => !mine!.tables.some((m) => m.name === l.table.name)))
+        if (unseen) throw new UserError('還有你看不到的表格連到這張表，請管理者處理。', 409)
+        await undoBooks(tx, cat, cat.meta.db, req.body.tables)
+        return {}
+      })
+    })
 
   app.get<{ Params: RowParams }>('/api/databases/:db/tables/:table/rows/:id/history', async (req) => {
     const { target, cat } = await load(req)
