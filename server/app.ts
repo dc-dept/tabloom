@@ -2588,8 +2588,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   })
   /** 負責的人離開或很久沒進來的表，由管理者決定換給誰。 */
   app.get<Params>('/api/databases/:db/leaving', async (req) => {
-    if (!await isManager(req)) return []
     const { target, cat } = await load(req)
+    if (!await isManager(req)) return []
     return handoff.leaving(target, cat, owner(req))
   })
   /** 這張表可以交給誰。 */
