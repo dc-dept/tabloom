@@ -472,6 +472,20 @@ export const canBeAsked = (f: Field) => !isBorrowed(f) && (f.kind === 'person' |
 
 /** 每隔幾天確認一次。 */
 export const CHECK_EVERY: Record<number, string> = { 7: '每週', 30: '每個月', 90: '每三個月', 180: '每半年', 365: '每年' }
+/** 很少改的表，不用請人確認；存成一百年。 */
+export const NEVER = 36_500
+/** 表名旁邊的一句：誰負責、最後一次修改的時間（看不到全部的人沒有）；outside 是還有其他程式直接寫入，那些不算在內。 */
+export interface Care { who: string; mine: boolean; at: string | null; outside: boolean }
+/** 以前常常在改、現在停下來的表格：幾天沒有人改了，之後適合多久確認一次。 */
+export interface Quiet { table: string; days: number; every: number }
+/** 一年內有幾個星期改過、第一次到最後一次隔幾天、到現在幾天。 */
+interface Pace { weeks: number; span: number; days: number }
+/** 平常多久改一次的三倍，至少兩個月。 */
+const patience = ({ weeks, span }: Pace) => Math.max(60, 3 * span / (weeks - 1))
+/** 四個星期以上有人改過，才看得出平常多久改一次；剛建好時集中改的幾天不算。 */
+export const isQuiet = (p: Pace) => p.weeks >= 4 && p.days >= patience(p)
+/** 之後多久確認一次：比平常改的間隔長，才不會一直問。 */
+export const sureEvery = (p: Pace) => Object.keys(CHECK_EVERY).map(Number).find((n) => n >= patience(p)) ?? 365
 export interface TableCheck { every: number; /** 負責的人的 email。 */ who: string }
 
 export interface Table {

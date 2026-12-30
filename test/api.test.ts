@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs'
 import http from 'node:http'
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
-import { adviceKey, type Advice, type Change, type ChangeResult, type Database, type DatabaseContents, type Row, type RowPage, type Table } from '../shared/types.ts'
+import { NEVER, adviceKey, type Advice, type Change, type ChangeResult, type Database, type DatabaseContents, type Row, type RowPage, type Table } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/roles.ts'
@@ -2674,9 +2674,12 @@ test('定期確認：約定由誰多久確認一次，來查的人看得到上�
   // 自己負責就從今天算起；交給別人時要等對方確認。
   await ok('PUT', at, { every: 90, who: 'owner@example.com' })
   expect(await of()).toMatchObject({ every: 90, who: 'owner@example.com', by: 'owner@example.com', mine: true, at: expect.any(String) })
-  await ok('DELETE', at)
-  expect(await of()).toBeUndefined()
+  expect((await send('POST', url('tables', '分機表', 'check'), undefined, reader)).status).toBe(403)
+  // 說不用問的，不算確認過，也不會過期。
+  await pool.query('delete from tabloom.checks')
   expect((await send('POST', at)).status).toBe(404)
+  await ok('PUT', at, { every: NEVER, who: 'owner@example.com' })
+  expect(await of()).toMatchObject({ every: NEVER, at: null, by: null })
   await ok('PUT', at, { every: 30, who: 'keeper@example.com' })
   expect(await of(editor)).toMatchObject({ mine: true, at: null, by: null })
   expect((await send('POST', at, undefined, reader)).status).toBe(403)

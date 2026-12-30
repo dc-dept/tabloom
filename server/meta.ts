@@ -1,4 +1,4 @@
-import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
+import { NEVER, emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
 import { keepUnseenAcross, renameFieldIn, renameTableIn, seenAcross, type AcrossConfig } from '../shared/across.ts'
 import { mergeRules, renameAnswers, renameRules, withRules } from '../shared/formRules.ts'
 import type { Sign, SignInput } from '../shared/sign.ts'
@@ -379,16 +379,12 @@ export class Meta {
   async saveCheck(table: string, every: number, who: string, seen = true) {
     await this.#db.query(
       `insert into tabloom.checks (database_id, table_name, every, user_id, at, by_id)
-       values ($1, $2, $3, $4, case when $4::bigint = $5::bigint then now() end, case when $4::bigint = $5::bigint and $6 then $5::bigint end)
-       on conflict (database_id, table_name) do update set every = excluded.every, user_id = excluded.user_id`, [this.#database, table, every, who, this.#user, seen])
+       values ($1, $2, $3, $4, case when $4::bigint = $5::bigint and $3 < ${NEVER} then now() end, case when $4::bigint = $5::bigint and $3 < ${NEVER} and $6 then $5::bigint end)
+       on conflict (database_id, table_name) do update set every = excluded.every, user_id = excluded.user_id, at = coalesce(checks.at, excluded.at), by_id = case when checks.at is null then excluded.by_id else checks.by_id end`, [this.#database, table, every, who, this.#user, seen])
   }
 
   async confirm(table: string) {
     return !!(await this.#db.query('update tabloom.checks set at = now(), by_id = $3 where database_id = $1 and table_name = $2', [this.#database, table, this.#user])).rowCount
-  }
-
-  async removeCheck(table: string) {
-    await this.#db.query('delete from tabloom.checks where database_id = $1 and table_name = $2', [this.#database, table])
   }
 
   async views(table?: string) {
