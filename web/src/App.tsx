@@ -7,6 +7,7 @@ import { useAiChanged, useAiChanges } from './ai.ts'
 import { Ask } from './Ask.tsx'
 import { Boundary } from './Boundary.tsx'
 import { AboutDialog } from './AboutDialog.tsx'
+import { IdleQuestion } from './IdleTables.tsx'
 import { Archived, FrozenNotice, OwnerQuestion } from './LifeNotice.tsx'
 import { Platform } from './Platform.tsx'
 import { AddDatabaseDialog, CredentialsForm, leftoverText, MembersDialog, UsersDialog, type InviteStart } from './DatabaseDialogs.tsx'
@@ -218,8 +219,10 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   // 切換資料庫後，舊的內容還沒換掉之前不顯示。
   const current = contents?.db === id && ready ? contents : null
   // 表格改名後，之前分享的檢視連結仍然找得到。
+  /** 平常列出來的表；封存的只在封存區，或從連結打開。 */
+  const listed = useMemo(() => (current?.tables ?? []).filter((t) => !t.archived), [current])
   const table = current?.tables.find((t) => t.name === place.table)
-    ?? current?.tables.find((t) => t.views.some((v) => v.id === place.view)) ?? current?.tables[0]
+    ?? current?.tables.find((t) => t.views.some((v) => v.id === place.view)) ?? listed[0] ?? current?.tables[0]
   const view = table?.views.find((v) => v.id === place.view)
   const { lastView, rememberView, openedTables } = useLastViews(id, api, current?.last)
   // 網址裡有寫表格時才算是看過，剛登入停在第一張表不算。
@@ -232,11 +235,11 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const greeting = !!current?.canCreateTables && (!current.tables.length || !skipped) && !pasting && !asking && !relating && !away
   useEffect(() => { if (place.table) { setSkipped(true); setWelcomed() } }, [place.table])
   // 只有一張表時直接看那張表，不用多一層。
-  const homely = (current?.tables.length ?? 0) > 1
+  const homely = listed.length > 1
   const homing = homely && !place.table && !place.view && !away && !greeting && !pasting && !asking && !relating
   const startHome = () => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); go(id) }
   /** 手機下面放最近用的兩張表；位置照原本的順序，才不會每次換地方。 */
-  const near = [...new Set([...openedTables(current?.tables ?? []), ...current?.tables ?? []])].slice(0, homely ? 2 : 1), nearby = (current?.tables ?? []).filter((t) => near.includes(t))
+  const near = [...new Set([...openedTables(listed), ...listed])].slice(0, homely ? 2 : 1), nearby = listed.filter((t) => near.includes(t))
   const duties = useDuties(api, current, waiting, (c) => { setListOpen(false); setReviewing(c.id) }, (r) => { setListOpen(false); go(id, r.table, r.view) },
     (t, row) => { setListOpen(false); location.hash = new URL(linkTo(id!, t, row)).hash })
   const finding = place.find !== undefined && !!current?.tables.length && !greeting && !pasting && !asking && !relating
@@ -369,6 +372,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
         <main>
           {me.admin && <HostNotice />}
           {!overall && modal !== 'about' && <OwnerQuestion here={database?.state === 'active' ? undefined : id} version={decided} onOpen={(db) => { go(db); setModal('about') }} />}
+          {!overall && current && <IdleQuestion key={`idle ${id}`} tables={current.tables} reload={reload} onOpen={(name) => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); go(id, name) }} />}
           {!overall && database?.state === 'readonly' && <FrozenNotice key={decided} database={database} onOpen={() => setModal('about')} />}
           {error && <p className="banner error" role="alert">{error} <button className="link" onClick={() => void (databases ? reload() : reloadDatabases())}>重試</button></p>}
           <Boundary at={JSON.stringify([place, !!pasting, relating, asking])}>
@@ -407,7 +411,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           {current && askedOnce && <Ask onMyAi={() => setModal('myKeys')} key={id} start={question} hidden={!asking} tables={current.tables} onClose={() => setAsking(false)}
             onOpen={(name, row) => { location.hash = new URL(linkTo(id!, name, row)).hash }}
             onShow={(name, condition) => { setAsked({ table: name, condition }); setAsking(false); go(id, name) }} />}
-          {homing && <Home key={id} db={id!} tables={current!.tables} opened={openedTables(current!.tables)} viewOf={lastView} duties={duties} week={week} asking={database!.owner ? database!.asking : 0} onPeople={() => { setInviting(undefined); setModal('members') }}
+          {homing && <Home key={id} db={id!} tables={listed} opened={openedTables(listed)} viewOf={lastView} duties={duties} week={week} asking={database!.owner ? database!.asking : 0} onPeople={() => { setInviting(undefined); setModal('members') }}
             onTable={(t) => go(id, t.name, lastView(t))} onTodo={startTodo} onFind={startFind} onAsk={(q) => { setQuestion({ ...q }); startAsk() }}
             onTry={current!.canCreateTables ? (what) => {
               // 已經建立過的直接打開，不必再選一次。
@@ -417,9 +421,9 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             } : undefined} />}
           {finding && <Find key={`${id} ${findings}`} tables={current.tables} db={id!} start={place.find!} manager={database!.owner ? null : database!.manager} onText={(text) => { setLastFind(text); /* 按了「首頁」要離開時還會閃過一次，不能把網址改回來。 */ if (location.hash.includes('?find=')) history.replaceState(null, '', findHref(id!, text)) }}
             onShow={(name, search) => { setAsked({ table: name, search }); go(id, name) }} onAsk={(text) => { setQuestion({ text }); startAsk() }} />}
-          {doing && <Todo waiting={waiting} advised={advised} onReview={(c) => setReviewing(c.id)} key={id} db={id!} owner={database!.owner} tables={current!.tables} onOpen={(r) => go(id, r.table, r.view)} onWeek={sawWeek} />}
+          {doing && <Todo waiting={waiting} advised={advised} onReview={(c) => setReviewing(c.id)} key={id} db={id!} owner={database!.owner} tables={listed} onOpen={(r) => go(id, r.table, r.view)} onWeek={sawWeek} />}
           {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => setModal('import')} onNew={() => setModal('newTable')} onTemplate={() => { setTrying(undefined); setModal('templates') }}
-            onSkip={current.tables.length ? () => go(id, current.tables[0]!.name) : null} />}
+            onSkip={listed.length ? () => go(id, listed[0]!.name) : null} />}
           {table && !overall && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && <At table={table.name}><TableView onMyAi={() => setModal('myKeys')} waiting={waiting.filter((c) => c.table === table.name)} onReview={(c) => setReviewing(c.id)} me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}`} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} openField={place.field} tables={current!.tables} reload={reload} onPasteData={(text, check) => startPaste(table.name, text, check)} /></At>}
           {!overall && current?.tables.length === 0 && !current.canCreateTables && !pasting && (
             <div className="empty">
@@ -467,7 +471,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             text={database!.owner ? '所有成員都會失去這個連線，存好的畫面、欄位設定，以及 tabloom 替同事建立的資料庫帳號也會刪除。只是要換人負責的話，請改按「邀請同事、設定權限」，交給另一位同事管理。PostgreSQL 裡的資料不受影響。' : '你保存的帳號密碼會刪除，之後要由管理者重新加入。'}
             onConfirm={async () => { const left = await account.removeDatabase(id!); go(''); await reloadDatabases(); if (left.length) setError(leftoverText(left)) }} />
         )}
-        {modal === 'import' && <ImportDialog reload={reload} into={null} db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables} onClose={close} onDone={async ({ table: name, undo, rows, merge, linked = [], proposed }) => {
+        {modal === 'import' && <ImportDialog reload={reload} into={null} db={id!} manager={database!.owner ? null : database!.manager} tables={current ? listed : undefined} onClose={close} onDone={async ({ table: name, undo, rows, merge, linked = [], proposed }) => {
           for (const l of linked) recordFor(id!, l.table, { remove: l.ids })
           const what = proposed ? sentText(proposed, !!(undo?.update?.length || undo?.remove?.length), current?.tables.find((t) => t.name === name)?.gate) : merge ? mergeText(merge) : `已匯入 ${rows.toLocaleString()} 筆`
           arrive(id!, name, undo ?? null, [what, ...linked.map((l) => `也在「${l.table}」加了 ${l.ids.length.toLocaleString()} 筆`)].join('，'))

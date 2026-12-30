@@ -5,6 +5,7 @@ import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
 import { readGates, renameGated } from './gates.ts'
 import { outdate } from './past.ts'
+import { USES, type TableUse } from './idle.ts'
 import type { MaskReader } from './masks.ts'
 
 /** 從範本建立的表都這樣開頭，沒有另外分組時自動收在一起。 */
@@ -407,6 +408,12 @@ export class Meta {
     }
   }
 
+  /** 沒人用、已經封存，或說好一直留著的表。 */
+  async uses() {
+    const { rows } = await this.#db.query<TableUse>(`${USES} where t.database_id = $1 and (t.keep or t.asked_at is not null or t.archived_at is not null)`, [this.#database])
+    return new Map(rows.map((r) => [r.name, { ...r, mine: r.keeper === String(this.#user) }]))
+  }
+
   /** 左側清單的分組。只給看得到的表，所以整組都看不到的人不會知道有這一組。 */
   async groups(tables: Pick<Table, 'name'>[]): Promise<Record<string, string>> {
     const { rows } = await this.#db.query<{ table: string; name: string | null }>('select table_name as table, name from tabloom.table_groups where database_id = $1', [this.#database])
@@ -423,7 +430,7 @@ export class Meta {
   }
 
   async forgetTable(table: string) {
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'table_groups']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'table_groups', 'table_use']) {
       await this.#db.query(`delete from tabloom.${t} where database_id = $1 and table_name = $2`, [this.#database, table])
     }
     for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = limits - $2 where database_id = $1 and limits ? $2`, [this.#database, table])
@@ -434,7 +441,7 @@ export class Meta {
 
   async renameTable(from: string, to: string) {
     await this.forgetTable(to)
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'table_groups']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'table_groups', 'table_use']) {
       await this.#db.query(`update tabloom.${t} set table_name = $3 where database_id = $1 and table_name = $2`, [this.#database, from, to])
     }
     for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = (limits - $2) || jsonb_build_object($3::text, limits -> $2) where database_id = $1 and limits ? $2`, [this.#database, from, to])

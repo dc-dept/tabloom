@@ -409,6 +409,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/recent': () => each(TABLES, (table) => each(rowsOf(), (row): Attempt[] => [[[], { table, row }]])),
   'GET /api/databases/:db/shelf': () => [[[]], [['?only=pins']]],
   'PUT /api/databases/:db/groups': () => each(TABLES, (t) => [[[], { tables: [t], group: '偷分組' }], [[], { tables: ['活動', t], group: null }]]),
+  'PUT /api/databases/:db/tables/:table/idle': () => each(TABLES, (t) => ['use', 'keep', 'archive', 'restore'].map((to): Attempt => [[t], { to }])),
   'PUT /api/databases/:db/tables/:table/pin': () => each(TABLES, (t) => [[[t], { on: true }]]),
   'PUT /api/databases/:db/folded': () => [[[], { groups: ['分組甲', '分組乙'] }]],
   'PUT /api/databases/:db/tables/:table/last': () => each(TABLES, (t) => [[[t], { view: at.mine }], [[t], { view: null }]]),
@@ -595,6 +596,7 @@ async function guarded(who: string) {
     views: await all(`select v.id, table_name, jsonb_path_query_array(config, '$.filters[*] ? (@.field like_regex "薪")') as filters, jsonb_path_query_array(config, '$.marks[*] ? (@.field like_regex "薪" || exists (@.and[*] ? (@.field like_regex "薪")))') as marks,
       jsonb_path_query_array(config, '$.order[*] ? (@ like_regex "薪")') as "order", config -> 'widths' -> '薪等' as widths, config -> 'totals' -> '薪等' as totals, config -> 'looks' -> '薪等' as looks,
       config ->> 'by' as by, config #> '{chart,split}' as split, config #> '{chart,total}' as total, config #> '{chart,also}' as also, config #> '{timeline,lane}' as lane, jsonb_path_query_array(config, '$.tiles[*] ? (@.table like_regex "薪" || @.total.field like_regex "薪" || exists (@.fields[*] ? (@ like_regex "薪")))') as tiles, owner, case when owner is not null then name end as private from tabloom.views v where database_id = $1 and v.id = any($2) order by v.id`, [db, [at.view, at.board, at.report, at.mine, at.base]]),
+    uses: await all(`select table_name, keep, kept_at, archived_at from tabloom.table_use where database_id = $1 and table_name in ('訂單', '客戶', '薪資')`, [db]),
     group: await all(`select name from tabloom.table_groups where database_id = $1 and table_name = '薪資'`, [db]),
     trash: await all(`select id, user_id from tabloom.trash where database_id = $1 and user_id <> $2 order by 1`, [db, ids[who]]),
   }

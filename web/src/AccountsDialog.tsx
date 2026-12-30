@@ -1,6 +1,6 @@
 import { hosted } from './hosted.ts'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import type { AccessKey, AppAccount, AppConnection, Database, MemberKey, RowLimit, Table } from '../../shared/types.ts'
+import { ownsTable, type AccessKey, type AppAccount, type AppConnection, type Database, type MemberKey, type RowLimit, type Table } from '../../shared/types.ts'
 import { account } from './api.ts'
 import { names, RemoveButton } from './DatabaseDialogs.tsx'
 import { useAction } from './dialogs.tsx'
@@ -61,10 +61,10 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
     return (
       <Dialog title={`「${editing?.name || name.trim() || '這把金鑰'}」看得到「${table.name}」的哪些資料`} onClose={back} wide>
         <form onSubmit={(e) => { e.preventDefault(); setLimits({ ...limits, [table.name]: limit }); back() }}>
-          {!table.can.alter ? <p className="error">這張表不是用你的資料庫帳號建立的，不能設定。請資料庫管理者處理。</p>
+          {!ownsTable(table) ? <p className="error">這張表不是用你的資料庫帳號建立的，不能設定。請資料庫管理者處理。</p>
             : <LimitFields database={database.id} table={table} limit={limit} who={A_KEY} preview={(l) => account.previewKeyLimit(database.id, table.name, l)} onChange={(limit) => setLimiting({ table, limit })} />}
           <Hint>按「完成」後，還要再按「{editing ? '儲存' : '建立金鑰'}」才會生效。</Hint>
-          <div className="actions"><button type="button" onClick={back}>取消</button><button className="primary" disabled={!table.can.alter || !isComplete(limit)}>完成</button></div>
+          <div className="actions"><button type="button" onClick={back}>取消</button><button className="primary" disabled={!ownsTable(table) || !isComplete(limit)}>完成</button></div>
         </form>
       </Dialog>
     )

@@ -19,7 +19,8 @@ const PinIcon = () => <svg className="pin-mark" viewBox="0 0 16 16" aria-label="
 /** 左側的表格：自己釘選的在最上面，再來是沒有分組的，最後是可以收起來的各組。 */
 export function SideTables({ contents, current, onOpen, reload }: { contents: DatabaseContents; /** 正在看的那張表。 */ current: string | null; onOpen: (table: Table) => void; reload: () => Promise<void> }) {
   const api = useApi()
-  const { tables, groups, pinned } = contents
+  const { groups, pinned } = contents, tables = contents.tables.filter((t) => !t.archived), archived = contents.tables.filter((t) => t.archived)
+  const [shelf, setShelf] = useState(false)
   const [folded, setFolded] = useState(contents.folded)
   const [menu, setMenu] = useState<Menu | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
@@ -54,8 +55,8 @@ export function SideTables({ contents, current, onOpen, reload }: { contents: Da
     return (
       <li key={t.name} className="side-table" data-open={open || undefined} style={open ? placed(menu) : undefined} draggable={all.length > 0 && canArrange(t)}
         onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.name); setDragged(t.name) }} onDragEnd={() => { setDragged(null); setOver(null) }}>
-        <button className="ellipsis" title={t.name} onContextMenu={(e) => { e.preventDefault(); setMenu({ table: t, ...beside(e, canArrange(t) ? 340 : 90) }) }} aria-current={t.name === current ? 'page' : undefined} onClick={() => onOpen(t)}>{pinned.includes(t.name) && <PinIcon />}{t.name}</button>
-        <button className="side-more" aria-label={`「${t.name}」的選項`} aria-expanded={open} onClick={(e) => setMenu(open ? null : { table: t, ...beside(e, canArrange(t) ? 340 : 90) })}>⋯</button>
+        <button className="ellipsis" title={t.name} onContextMenu={(e) => { e.preventDefault(); setMenu({ table: t, ...beside(e, t.can.alter ? 480 : canArrange(t) ? 340 : 90) }) }} aria-current={t.name === current ? 'page' : undefined} onClick={() => onOpen(t)}>{pinned.includes(t.name) && <PinIcon />}{t.name}</button>
+        <button className="side-more" aria-label={`「${t.name}」的選項`} aria-expanded={open} onClick={(e) => setMenu(open ? null : { table: t, ...beside(e, t.can.alter ? 480 : canArrange(t) ? 340 : 90) })}>⋯</button>
         {open && tableMenu(t)}
       </li>
     )
@@ -70,6 +71,11 @@ export function SideTables({ contents, current, onOpen, reload }: { contents: Da
           {all.map((g) => <button key={g} aria-pressed={g === group} onClick={() => (g === group ? closeMenu() : move([t.name], g))}><span>{g === group ? '✓ ' : ''}{g}</span></button>)}
           <MenuItem text="＋ 新的一組" onClick={() => { closeMenu(); setNaming({ tables: [t.name] }) }} />
           {group && <MenuItem text="移出這一組" onClick={() => move([t.name], null)} />}
+        </>}
+        {t.can.alter && <>
+          <MenuGroup text="很少用" />
+          <MenuItem text="收進封存區" hint="只能看，隨時可以拿回來" onClick={() => act(api.decideIdle(t.name, 'archive'))} />
+          <MenuItem text={t.kept ? '✓ 一直留著' : '一直留著'} hint="很久沒人用也不會自動封存" onClick={() => act(api.decideIdle(t.name, t.kept ? 'free' : 'keep'))} />
         </>}
       </Popover>
     )
@@ -99,6 +105,14 @@ export function SideTables({ contents, current, onOpen, reload }: { contents: Da
           </section>
         )
       })}
+      {archived.length > 0 && (
+        <section className="side-group" aria-label="封存區">
+          <div className="side-group-head"><button className="side-fold" aria-expanded={shelf} title="很久沒有人用的表。只能看，隨時可以拿回來" onClick={() => setShelf(!shelf)}><i aria-hidden /><span className="ellipsis">封存區</span>{!shelf && <small>{archived.length}</small>}</button></div>
+          <ul className="side-tables">{(shelf ? archived : archived.filter((t) => t.name === current)).map((t) => (
+            <li key={t.name} className="side-table"><button className="ellipsis" title={t.name} aria-current={t.name === current ? 'page' : undefined} onClick={() => onOpen(t)}>{t.name}</button></li>
+          ))}</ul>
+        </section>
+      )}
       {error && <p className="error" role="alert">{error}</p>}
       {naming && <NameDialog title={naming.from === undefined ? '新的一組' : '改組名'} action="儲存" initial={naming.from} onClose={() => setNaming(null)}
         onSubmit={async (name) => {

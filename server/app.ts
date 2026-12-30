@@ -8,7 +8,7 @@ import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { MAX_FILE } from '../shared/files.ts'
 import { MAX_READ } from '../shared/pictures.ts'
-import { CONVERTIBLE, isBorrowed, type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
+import { CONVERTIBLE, isBorrowed, type IdleAction, ownsTable, type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
 import type { Here, PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week, DeliveryPlan, CommentTo, SavedQuestion, AutomationConfig } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect, MAX_LINKS_BACK, MAX_LINKS_IN_ROW, hintFor, namesIn, reconnectField } from './connect.ts'
 import { Asks } from './asks.ts'
@@ -16,6 +16,7 @@ import { ask, type AiOptions, type AskRequest } from './ask.ts'
 import { AdviceBook, readAdvice, todoList, type AdviceInput } from './advice.ts'
 import { isMemberToken, MemberKeys, preview, repeated, unusedLines, suspicious, readItems, tableNames, writeItems, type Item, type RowInput, type UsedKey } from './assistant.ts'
 import { Auth } from './auth.ts'
+import { Idle } from './idle.ts'
 import { followNames, guardNames, isUsed, movedIn, viewsUse } from './follow.ts'
 import { keepDeciding } from './deciding.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
@@ -260,7 +261,15 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const prefs = new Prefs(pool)
   const usage = new Usage(pool)
   const registrar = new Registrar(pool, databases)
-  const sender = new Sender(post, mail), channels = new Channels(pool, secret)
+  const sender = new Sender(post, mail)
+  const idle = new Idle(pool, async (db) => {
+    const manager = await databases.manager(db)
+    return { ...manager, cat: await Catalog.load(manager.pool, manager.schema, metaOf(pool, db, manager.user)) }
+  }, () => registrar.policy(), sender.mails ? async (user, db, message) => {
+    const { rows: [u] } = await pool.query<{ email: string }>('select email from tabloom.users where id = $1 and active', [user])
+    if (u) await sender.email(u.email, message(`${url.replace(/\/+$/, '')}/#${db}`), [2_000, 10_000])
+  } : null)
+  const channels = new Channels(pool, secret)
   const openAs = async (db: string, user: string) => {
     const { pool: target, schema } = await databases.connect(db, user)
     const { rows: [u] } = await pool.query<{ email: string }>('select email from tabloom.users where id = $1', [user])
@@ -280,8 +289,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   // 期限到了、公司帳號太久沒登入的，一小時整理一次；能不能用不必等整理。
   const purge = setInterval(() => { void databases.expire().catch(() => {}).then(() => databases.sync({})).catch(() => {}); purgeAll().catch(() => {}) }, 3_600_000).unref()
   const flush = setInterval(() => { usage.flush().catch(() => {}) }, 60_000).unref()
-  const beat = setInterval(() => { registrar.beat().then(() => registrar.flush()).catch(() => {}) }, 60_000).unref()
-  const inspect = () => { registrar.check().catch((e: Error) => console.error(`沒有檢查完資料庫的狀況：${e.message}`)) }
+  const beat = setInterval(() => { registrar.beat().then(() => registrar.flush()).then(() => idle.flush()).catch(() => {}) }, 60_000).unref()
+  const inspect = () => { registrar.check().catch((e: Error) => console.error(`沒有檢查完資料庫的狀況：${e.message}`)).then(() => idle.check()).catch((e: Error) => console.error(`沒有檢查完哪些表沒人用：${e.message}`)) }
   // 剛啟動時先讓等著的人用。
   const firstLook = setTimeout(inspect, 30_000).unref(), nextLook = setInterval(inspect, 3_600_000).unref()
   let sending: Promise<unknown> | null = null
@@ -295,12 +304,13 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const app = Fastify({ logger, trustProxy, return503OnClosing: false, ajv: { customOptions: { coerceTypes: false, removeAdditional: false, allowUnionTypes: true } } })
 
   app.decorateRequest('me', null)
-  app.addHook('onClose', async () => { clearInterval(purge); clearInterval(flush); clearInterval(notify); clearInterval(deliver); clearInterval(beat); clearTimeout(firstLook); clearInterval(nextLook); sender.close(); await hooks.close(); await usage.flush().catch(() => {}); await registrar.flush().catch(() => {}); await databases.close() })
+  app.addHook('onClose', async () => { clearInterval(purge); clearInterval(flush); clearInterval(notify); clearInterval(deliver); clearInterval(beat); clearTimeout(firstLook); clearInterval(nextLook); sender.close(); await hooks.close(); await usage.flush().catch(() => {}); await registrar.flush().catch(() => {}); await idle.flush().catch(() => {}); await databases.close() })
   app.addHook('onResponse', async (req, reply) => {
     // 只算畫面送出的；加入示範資料時也會呼叫這些 API。
     const route = req.routeOptions.url ?? ''
     registrar.finished(req.method, route, reply.statusCode, reply.elapsedTime)
-    const { db } = (req.params ?? {}) as Partial<DatabaseParams>
+    const { db, table } = (req.params ?? {}) as Partial<TableParams>
+    if (req.me && db && table && reply.statusCode === 200) idle.finished(db, table, req.me.id, req.method, route)
     if (req.me && db && route.startsWith('/api/databases/:db/') && reply.statusCode === 200) registrar.opened(db, req.me.id, route)
     if (req.me && req.headers['x-time-zone']) usage.finished(req.me.id, req.method, req.routeOptions.url, req.body, reply.statusCode)
   })
@@ -816,10 +826,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
 
   /** 只能調整自己負責的表格。 */
-  const own = (req: { params: unknown }, mine: Catalog) => {
+  const own = (req: { params: unknown; method?: string }, mine: Catalog) => {
     const { table: name, field } = req.params as TableParams & { field?: string }
     const table = mine.table(name)
-    if (!table.can.alter) throw new UserError('只有建立這張表的人與管理者可以調整它。', 403)
+    // 封存的只能拿回來或刪除。
+    if (table.archived?.can && !(req.method === 'DELETE' && field === undefined)) throw new UserError(`「${name}」已經封存，要調整的話，先從封存區拿回來。`, 409)
+    if (!ownsTable(table)) throw new UserError('只有建立這張表的人與管理者可以調整它。', 403)
     if (field !== undefined) mine.field(table, field)
     return table
   }
@@ -1159,6 +1171,18 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
         return {}
       })
     })
+
+  /** 還要用、一直留著、收進封存區或拿回來：能調整這張表的人都可以決定。 */
+  app.put<{ Params: TableParams; Body: { to: IdleAction } }>('/api/databases/:db/tables/:table/idle', { schema: { body: object({ to: { type: 'string', enum: ['use', 'keep', 'free', 'archive', 'restore'] } }, ['to']) } }, async (req) => {
+    const { db } = req.params, table = (await load(req)).cat.table(req.params.table)
+    if (!ownsTable(table)) throw new UserError('只有建立這張表的人與管理者可以決定。', 403)
+    const manager = await databases.manager(db)
+    const cat = await Catalog.load(manager.pool, manager.schema, metaOf(pool, db, manager.user)), oids = new Map<string, string | number>()
+    for (const t of cat.tables) oids.set(t.name, await tableOid(manager.pool, cat, t))
+    await idle.decide(db, cat, cat.table(table.name), oids, req.me!.id, req.body.to)
+    fresh.touch(db, true)
+    return {}
+  })
 
   app.put<{ Params: TableParams; Body: { table?: string; fields?: Record<string, string> } }>('/api/databases/:db/tables/:table/notes',
     { schema: { body: object({ table: { type: 'string', maxLength: 1000 }, fields: { type: 'object', additionalProperties: { type: 'string', maxLength: 1000 } } }) } },
@@ -1546,6 +1570,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     // 知道是誰、只是還沒開放，不算出錯：問有哪些表格時告訴他怎麼開放。
     return { can: { write: true, create: true, history: true }, personal: false, ...(reason.status === 403 && { closed: `現在沒有可以查的表格。${reason.message}` }), read: no, save: no, create: no, doubts: no, advise: no, changes: no }
   }
+  /** AI 與其他系統查過的表，也算有人用。 */
+  const counted = (cat: Catalog, db: string, user: string | null) => { cat.used = (table) => idle.opened(db, table, user); return cat }
   const caller = async (req: FastifyRequest, reply: FastifyReply): Promise<Caller> => {
     if (platform) return fromPlatform(req, reply)
     const [, token = ''] = /^Bearer +(\S+)$/i.exec(req.headers.authorization ?? '') ?? []
@@ -1561,7 +1587,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     // 這種金鑰不屬於任何人，所以沒有個人的設定，也只能查。
     const { pool: target, schema, database, key } = shared!
     return { can: { write: false, create: false, history: false }, personal: false, save: refused, create: refused, doubts: refused, advise: refused, changes: async () => { throw new UserError(NO_HISTORY, 403) },
-      read: async (run) => run({ db: target, cat: await Catalog.load(target, schema, metaOf(pool, database, '0', key)), link: rowLink(database) }) }
+      read: async (run) => run({ db: target, cat: counted(await Catalog.load(target, schema, metaOf(pool, database, '0', key)), database, null), link: rowLink(database) }) }
   }
 
   /** 用本人的資料庫帳號，所以權限變小時馬上跟著變；再減去沒有選的表格與沒有勾選的事。 */
@@ -1572,7 +1598,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const { pool: target, schema } = await databases.connect(database, me.id)
       return transaction(target, async (tx) => {
         await tx.query('set transaction read only')
-        return run({ db: tx, cat: await Catalog.load(tx, schema, meta, key.tables), link: rowLink(database), write: key.write })
+        return run({ db: tx, cat: counted(await Catalog.load(tx, schema, meta, key.tables), database, me.id), link: rowLink(database), write: key.write })
       })
     }
     const checked = async <T>(input: unknown, run: () => Promise<T>) => {
@@ -2153,7 +2179,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     async (req, reply) => {
       const { target, cat } = await load(req)
       // 還在打字時，前一次的搜尋已經沒有人要看了。
-      return findEverywhere(target, cat, req.body.text, !!req.body.near, () => reply.raw.destroyed)
+      const result = await findEverywhere(target, cat, req.body.text, !!req.body.near, () => reply.raw.destroyed)
+      // 答案常常直接寫在找到的那幾筆，不必再打開。
+      for (const t of result.tables) idle.opened(req.params.db, t.table, req.me!.id)
+      return result
     })
 
   app.post<{ Params: TableParams; Body: Pick<rows.RowQuery, 'match' | 'filters' | 'search'> & { clock?: Clock } }>('/api/databases/:db/tables/:table/narrow',
@@ -2167,7 +2196,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     { schema: { body: object({ question: { type: 'string', maxLength: 500 }, table: name, plan: askPlan, limit: { type: 'integer', minimum: 1, maximum: 500 }, clock }, ['question']) } },
     async (req) => {
       const { target, cat } = await load(req)
-      return ask(target, cat, req.body, viewer(req, req.body.clock), ai)
+      const answer = await ask(target, cat, req.body, viewer(req, req.body.clock), ai)
+      if (answer.table !== null) idle.opened(req.params.db, answer.table, req.me!.id)
+      return answer
     })
 
   // 常問的問題，只有本人看得到。
@@ -2278,6 +2309,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     { schema: { body: object({ ...acrossQuery, limit: { type: 'integer', minimum: 1, maximum: 500 }, offset }, ['across', 'search', 'limit', 'offset']) } },
     async (req) => {
       const { target, cat } = await load(req)
+      for (const c of req.body.across.columns) for (const step of c.path) idle.opened(req.params.db, step.table, req.me!.id)
       return listAcross(target, cat, cat.table(req.params.table), req.body, viewer(req, req.body.clock))
     })
   app.post<{ Params: TableParams; Body: AcrossQuery & { offset: number; clock?: Clock } }>('/api/databases/:db/tables/:table/across/groups',
@@ -2672,7 +2704,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   /** 連結少貼或多貼了幾個字，也說打不開，不說格式不對。 */
   const anyLink = object({ db: name, id: name }, ['db', 'id'])
   app.get<{ Params: ViewParams }>('/api/databases/:db/forms/:id', { schema: { params: anyLink } }, async (req) => {
-    const { view, asked } = await guestForm(req.params)
+    const { view, asked, table } = await guestForm(req.params)
+    idle.opened(req.params.db, table.name, req.me!.id)
     return sheetOf(view.name, view.config, asked)
   })
   app.post<{ Params: ViewParams; Body: { values: Record<string, CellValue> } }>('/api/databases/:db/forms/:id',
@@ -2784,5 +2817,5 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       app.get('/', async (_req, reply) => reply.type('text/html; charset=utf-8').header('cache-control', 'no-cache').send(page))
     }
   }
-  return { app, auth, oidc, teams, registrar, deliveries, hooks }
+  return { app, auth, oidc, teams, registrar, idle, deliveries, hooks }
 }

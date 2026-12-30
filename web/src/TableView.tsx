@@ -66,6 +66,7 @@ import { SplitDialog } from './SplitDialog.tsx'
 import { SpreadDialog, UnspreadDialog } from './SpreadDialog.tsx'
 import type { InviteStart } from './DatabaseDialogs.tsx'
 import { AskDialog, MyRowsDialog } from './AskDialog.tsx'
+import { ArchivedNotice } from './IdleTables.tsx'
 import { CheckDialog, CheckedOn, isStale } from './CheckDialog.tsx'
 import { GateDialog, GateNote, holdsNew, sentText } from './Gate.tsx'
 import { DeliveryDialog, nextText, planText } from './DeliveryDialog.tsx'
@@ -1281,7 +1282,8 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
                   : <MenuItem text="讓大家下次打開先看到這個畫面" hint="不用自己找，看過一次以後就停在各自上次看的地方" onClick={() => { setMenu(false); showFirst(view).then(reload).then(() => say(`大家下次打開「${table.name}」，會先看到「${view.name}」`, false), fail) }} />)}
                 {view && own && <MenuItem text="這個畫面改名" onClick={() => { setMenu(false); setModal({ type: 'renameView' }) }} />}
                 {view && own && <MenuItem text="刪除這個畫面" hint="只刪除這個畫面，資料都還在" onClick={() => { setMenu(false); setModal({ type: 'deleteView' }) }} />}
-                <MenuGroup text="刪除" />
+                <MenuGroup text="封存與刪除" />
+                {table.can.alter && <MenuItem text="收進封存區" hint="先不用了：只能看，隨時可以拿回來" onClick={() => { setMenu(false); api.decideIdle(table.name, 'archive').then(reload).catch((e: Error) => setError(e.message)) }} />}
                 {table.can.alter && <MenuItem danger text="刪除表格" hint="連同裡面的資料一起刪除，無法復原" onClick={() => { setMenu(false); setModal({ type: 'deleteTable' }) }} />}
               </Popover>
             )}
@@ -1309,6 +1311,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
           <button onClick={() => { const { row, field, mine, label } = clash; saveCell(row, field, mine, label) }}>還是用我填的「{clash.label ?? (String(clash.mine ?? '') || '空白')}」</button>
           <button className="icon" aria-label="關閉訊息" onClick={() => setClash(null)}>✕</button></p>
       )}
+      {table.archived && <ArchivedNotice table={table} manager={manager} reload={reload} onDelete={() => setModal({ type: 'deleteTable' })} />}
       <Notices>
         {fixing && (
           <p className="banner" role="status">這裡只列出有衝突的那幾筆。改好後，接著開始擋下。

@@ -134,7 +134,7 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
   )
 }
 
-const howLongText = (p: Policy) => `超過 ${p.idle} 天沒有人用，就問負責人還要不要。停用滿 ${p.readonly} 天才能封存，封存滿 ${p.archived} 天才能刪除。每 ${p.drill} 天要實際還原一次備份。系統只會提醒，不會自動停用或刪除。`
+const howLongText = (p: Policy) => `超過 ${p.idle} 天沒有人用，就問負責人還要不要。停用滿 ${p.readonly} 天才能封存，封存滿 ${p.archived} 天才能刪除。每 ${p.drill} 天要實際還原一次備份。一張表超過 ${p.table} 天沒有人用，會先問負責它的人，${p.notice} 天沒有回答就收進封存區，隨時可以拿回來。系統不會自動停用資料庫，也不會自動刪除任何東西。`
 
 function Entry({ d, onUsers }: { d: RegistryRow; onUsers: () => void }) {
   const [copied, setCopied] = useState<RiskCode | null>(null)
@@ -184,6 +184,8 @@ function PolicyDialog({ policy, onClose, onDone }: { policy: Policy; onClose: ()
         {field('idle', '幾天沒有人用，就問負責人還要不要')}
         {field('readonly', '停用幾天以後才能封存')}
         {field('archived', '封存幾天以後才能刪除')}
+        {field('table', '一張表幾天沒有人用，就問負責它的人')}
+        {field('notice', '問了幾天沒有回答，就把那張表收進封存區')}
         {field('drill', '幾天要實際還原一次備份')}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions"><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={busy}>儲存</button></div>

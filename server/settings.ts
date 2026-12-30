@@ -599,6 +599,23 @@ export async function ensureSettings(db: Db) {
       name text,
       primary key (database_id, table_name)
     );
+    -- 每張表最近什麼時候有人用，見 idle.ts。asked_at 是問負責人的時間（封存以後問的是要不要刪除），due_at 是哪一天會自動封存；看不出有沒有人用時 due_at 是空的，原因在 unsure。
+    -- archived_by 是空的表示自動封存；writes 是 PostgreSQL 自己數的修改筆數，變多就是有人改過。
+    create table if not exists tabloom.table_use (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null,
+      table_oid bigint not null,
+      used_at timestamptz not null default now(),
+      writes float8 not null default 0,
+      keep boolean not null default false,
+      kept_at timestamptz,
+      asked_at timestamptz,
+      due_at timestamptz,
+      unsure text[] not null default '{}',
+      archived_at timestamptz,
+      archived_by bigint references tabloom.users on delete set null,
+      primary key (database_id, table_name)
+    );
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)

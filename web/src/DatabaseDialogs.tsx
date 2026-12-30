@@ -1,6 +1,6 @@
 import { HOME, hosted } from './hosted.ts'
 import { useCallback, useEffect, useState } from 'react'
-import type { Access, Database, Me, Member, Members, Table, SslMode, User } from '../../shared/types.ts'
+import { ownsTable, type Access, type Database, type Me, type Member, type Members, type Table, type SslMode, type User } from '../../shared/types.ts'
 import { account, type NewDatabase } from './api.ts'
 import { useSide } from './phone.ts'
 import { columnsText, LimitDialog } from './LimitDialog.tsx'
@@ -107,7 +107,7 @@ export function MembersDialog({ start, database, tables, me, company, onGroups, 
   const [data, setData] = useState<Members | null>(null)
   const [typed, setTyped] = useState(start?.emails.join('\n') ?? '')
   const emails = emailsIn(typed)
-  const hideable = (t: Table) => t.can.alter
+  const hideable = (t: Table) => ownsTable(t)
   const [hidden, setHidden] = useState<string[]>(() => (start?.only ? tables.filter((t) => t.name !== start.only && hideable(t)).map((t) => t.name) : []))
   const [done, setDone] = useState(0)
   const [links, setLinks] = useState<{ email: string; url: string }[]>([])

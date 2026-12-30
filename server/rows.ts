@@ -665,6 +665,7 @@ export async function groupTotals(db: Db, cat: Catalog, table: Table, q: Selecti
 export async function countReminders(db: Db, cat: Catalog, viewer: Viewer): Promise<Reminder[]> {
   const result: Reminder[] = []
   for (const table of cat.tables) {
+    if (table.archived) continue
     for (const view of table.views.filter((v) => v.config.remind)) {
       try {
         const { params, from } = selection(cat, table, { ...view.config, search: '' }, viewer)
@@ -864,10 +865,12 @@ async function checkDeciding(db: Db, cat: Catalog, table: Table, values: Record<
   if (field) throw new UserError(`「${field}」決定你看得到「${by.name}」的哪些資料，所以你不能修改。請管理者處理。`, 403)
 }
 
+const archivedText = ({ name, archived }: Table) => (archived ? `「${name}」已經封存，只能看。要改的話，先從封存區拿回來。` : null)
+
 /** 要同意的修改先收下來，格式不對的馬上說。有限制的人連不到看不到的資料，這裡也要檢查。 */
 export async function holdEdit(db: Db, cat: Catalog, table: Table, row: string, values: Values, expect: Values, same: string[]) {
   if (!cat.held) throw new UserError(NEEDS_YES, 409)
-  if (!table.can.update) throw new UserError(`你只能查看「${table.name}」。`, 403)
+  if (!table.can.update) throw new UserError(archivedText(table) ?? `你只能查看「${table.name}」。`, 403)
   prepare(cat, table, values)
   await checkDeciding(db, cat, table, values)
   await checkLinks(db, cat, table, values, row)
@@ -876,7 +879,7 @@ export async function holdEdit(db: Db, cat: Catalog, table: Table, row: string, 
 
 export async function holdAdd(db: Db, cat: Catalog, table: Table, values: Values, number?: Numbering) {
   if (!cat.held) throw new UserError(NEEDS_YES, 409)
-  if (!table.can.insert) throw new UserError(`你不能在「${table.name}」新增資料。`, 403)
+  if (!table.can.insert) throw new UserError(archivedText(table) ?? `你不能在「${table.name}」新增資料。`, 403)
   const all = { ...values, ...withinLimit(table, values) }
   prepare(cat, table, all)
   await checkLinks(db, cat, table, all)
@@ -891,7 +894,7 @@ async function addRow(db: Db, cat: Catalog, table: Table, values: Record<string,
   if (holdsAdd(table)) throw new UserError(NEEDS_YES, 409)
   const pk = writable(table)
   // 沒有權限時每一欄都不能改，要先說明原因，不能說成是自動產生的。
-  if (!table.can.insert) throw new UserError(`你不能在「${table.name}」新增資料。`, 403)
+  if (!table.can.insert) throw new UserError(archivedText(table) ?? `你不能在「${table.name}」新增資料。`, 403)
   const cells = prepare(cat, table, { ...values, ...withinLimit(table, values) })
   await checkLinks(db, cat, table, values)
   const body = cells.length
@@ -915,7 +918,7 @@ async function writeRow(db: Db, cat: Catalog, table: Table, id: string, values: 
   await checkDeciding(db, cat, table, values)
   await checkLinks(db, cat, table, values, id)
   if (!cells.length) {
-    if (!table.can.update) throw new UserError(`你只能查看「${table.name}」。`, 403)
+    if (!table.can.update) throw new UserError(archivedText(table) ?? `你只能查看「${table.name}」。`, 403)
     await saveLinks(db, cat, table, id, values)
     await saveCells(db, cat, table, [{ id, values }])
     return id
@@ -988,7 +991,7 @@ export async function writeRows(tx: pg.PoolClient, cat: Catalog, table: Table, i
     }
     await checkDeciding(tx, cat, table, group[0]!.values)
     if (!ownNames(cat, table, group[0]!.values).length) {
-      if (!table.can.update) throw new UserError(`你只能查看「${table.name}」。`, 403)
+      if (!table.can.update) throw new UserError(archivedText(table) ?? `你只能查看「${table.name}」。`, 403)
       for (const { values } of group) prepare(cat, table, values)
       await saveCells(tx, cat, table, group)
       for (const { id } of group) saved.set(id, id)

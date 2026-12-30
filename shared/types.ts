@@ -472,6 +472,15 @@ export const canBeAsked = (f: Field) => !isBorrowed(f) && (f.kind === 'person' |
 export const CHECK_EVERY: Record<number, string> = { 7: '每週', 30: '每個月', 90: '每三個月', 180: '每半年', 365: '每年' }
 export interface TableCheck { every: number; /** 負責的人的 email。 */ who: string }
 
+/** 為什麼看不出有沒有人用：別的程式可能直接讀、報告會定時送出、有自動化、表單開放給大家填、有人設了提醒。 */
+export type IdleWhy = 'direct' | 'report' | 'automation' | 'form' | 'remind'
+/** due 是哪一天自動封存；null 是看不出有沒有人用，所以只問、不自動封存。mine 是由目前這個人決定。 */
+export interface IdleTable { since: string; due: string | null; why: IdleWhy[]; mine: boolean }
+/** by 是 null 表示自動封存的。can 是能不能拿回來或刪除；ask 是封存很久了，該決定要不要刪除。 */
+export interface ArchivedTable { at: string; by: string | null; can: boolean; mine: boolean; ask: boolean }
+/** use 是還在用，之後再問；keep 是一直留著；free 是不用特別留著了。 */
+export type IdleAction = 'use' | 'keep' | 'free' | 'archive' | 'restore'
+
 export interface Table {
   name: string
   /** 這張表記了什麼。 */
@@ -503,6 +512,12 @@ export interface Table {
   gate?: Gate
   /** 從範本建立的，可能還有範例。 */
   sampled?: true
+  /** 很久沒有人用，正在問負責人；只有能調整這張表的人看得到。 */
+  idle?: IdleTable
+  /** 已經收進封存區：只能看，也不列在平常的清單裡。 */
+  archived?: ArchivedTable
+  /** 說好一直留著，沒人用也不封存。 */
+  kept?: true
   /** 目前的資料庫角色在這張表能做的事。 */
   can: { insert: boolean; update: boolean; delete: boolean; alter: boolean }
   /** 刪除一筆資料後可以復原。 */
@@ -514,6 +529,9 @@ export const canArrange = ({ can }: Table) => can.update || can.alter
 
 /** 能替整張表負責：說內容都對、請大家確認。只看得到一部分的人不知道其他的對不對。 */
 export const canKeep = (table: Table) => canArrange(table) && seesAll(table)
+
+/** 這張表的結構與權限由他決定；封存時不能調整，但仍然由他負責。 */
+export const ownsTable = (table: Table) => table.can.alter || !!table.archived?.can
 
 /** 每一筆的每一欄都看得到。 */
 export const seesAll = (table: Table) => !table.limit && !table.partial

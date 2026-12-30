@@ -59,7 +59,7 @@ const nextStep = (d: Pick<Row, 'state' | 'stateAt' | 'keptAt'>, policy: Policy) 
   // 封存之後才放寬保存規定的，從那時重新算，不會改完馬上就能刪。
   : d.state === 'archived' ? later(Date.parse(d.keptAt) > Date.parse(d.stateAt) ? d.keptAt : d.stateAt, policy.archived) : null)
 /** 保存期限到了沒有；那一天結束以後才算。 */
-const isKept = (d: Pick<Row, 'keep' | 'keepUntil'>, now: number) => d.keep === 'forever' || (d.keep === 'until' && Date.parse(d.keepUntil!) + DAY > now)
+export const isKept = (d: Pick<Row, 'keep' | 'keepUntil'>, now: number) => d.keep === 'forever' || (d.keep === 'until' && Date.parse(d.keepUntil!) + DAY > now)
 
 /** 現在要請負責人決定什麼。 */
 export function questionOf(d: Pick<Row, 'state' | 'stateAt' | 'keep' | 'keepUntil' | 'keptAt' | 'usedAt' | 'outsideAt' | 'objections'>, policy: Policy, now = Date.now()): Question | null {
@@ -209,7 +209,7 @@ export class Registrar {
     await transaction(this.#db, async (tx) => {
       const was = await this.policy(tx)
       await tx.query('insert into tabloom.policy (days) values ($1) on conflict (id) do update set days = excluded.days', [JSON.stringify(days)])
-      await this.log(null, 'policy', who, `沒人用 ${was.idle}→${days.idle} 天、停用 ${was.readonly}→${days.readonly} 天、封存 ${was.archived}→${days.archived} 天、還原演練 ${was.drill}→${days.drill} 天`, tx)
+      await this.log(null, 'policy', who, `沒人用 ${was.idle}→${days.idle} 天、停用 ${was.readonly}→${days.readonly} 天、封存 ${was.archived}→${days.archived} 天、一張表沒人用 ${was.table}→${days.table} 天、通知後 ${was.notice}→${days.notice} 天封存、還原演練 ${was.drill}→${days.drill} 天`, tx)
     })
   }
 

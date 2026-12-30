@@ -18,11 +18,15 @@ export interface Policy {
   readonly: number
   /** 封存多久才能刪除。 */
   archived: number
+  /** 一張表這麼久沒人用，就問負責它的人。 */
+  table: number
+  /** 問了以後多久沒有回答，就把那張表收進封存區。 */
+  notice: number
   /** 多久要實際還原一次備份。 */
   drill: number
 }
-export const POLICY: Policy = { idle: 180, readonly: 30, archived: 90, drill: 180 }
-export const POLICY_RANGE: Record<keyof Policy, [number, number]> = { idle: [30, 3650], readonly: [1, 365], archived: [7, 3650], drill: [7, 730] }
+export const POLICY: Policy = { idle: 180, readonly: 30, archived: 90, table: 180, notice: 30, drill: 180 }
+export const POLICY_RANGE: Record<keyof Policy, [number, number]> = { idle: [30, 3650], readonly: [1, 365], archived: [7, 3650], table: [30, 3650], notice: [7, 365], drill: [7, 730] }
 
 /** 負責人要決定的事。 */
 export type Question = 'idle' | 'expired' | 'archive' | 'delete' | 'objected'

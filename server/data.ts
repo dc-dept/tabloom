@@ -67,7 +67,8 @@ const describe = (parts: (string | undefined)[]) => { const description = parts.
 
 export function listTables({ cat, link, write }: Reader) {
   const kinds = new Set<FieldKind>()
-  const tables = cat.tables.map((t) => ({
+  // 封存的不列出來，但知道名稱的仍然查得到。
+  const tables = cat.tables.filter((t) => !t.archived).map((t) => ({
     name: t.name, ...describe([t.note, spreadNote(cat, t)]), link: link(t.name),
     ...(write && { canAdd: t.can.insert, canChange: t.can.update }),
     fields: t.fields.map((f) => {
@@ -214,6 +215,7 @@ function relatedSql(cat: Catalog, table: Table, { source, link, has, match, filt
 
 export function find(cat: Catalog, name: string) {
   const table = cat.tables.find((t) => t.name === name)
+  if (table) cat.used(name)
   if (!table) throw new UserError(`沒有「${name}」這張表，或沒有開放給這把金鑰。可以查的有：${cat.tables.map((t) => t.name).join('、') || '沒有'}。`, 404)
   return table
 }

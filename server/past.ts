@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type pg from 'pg'
 import { canMask } from '../shared/mask.ts'
-import type { ColumnLimit, Field, RowLimit, Table } from '../shared/types.ts'
+import { ownsTable, type ColumnLimit, type Field, type RowLimit, type Table } from '../shared/types.ts'
 import { type Catalog } from './catalog.ts'
 import type { Db } from './db.ts'
 import { closableFields, columnNumbers } from './limits.ts'
@@ -98,7 +98,7 @@ export async function reviveMember(settings: Db, database: string, who: string, 
   const fits = new Map(past.flatMap((p) => { const [name, at] = [...now].find(([, t]) => t.oid === p.oid) ?? []; return name === undefined ? [] : [[name, refit(cat.table(name), at!, p)] as const] }))
   const all = !known || past.some((p) => p.oid === UNKNOWN) || [...fits.values()].some((f) => f.lost)
   // 不是用管理者的帳號建立的表格本來就不能限制；明細表跟著寬表。
-  return cat.tables.filter((t) => t.can.alter && !cat.cellsIn(t.name).length).flatMap((t) => {
+  return cat.tables.filter((t) => ownsTable(t) && !cat.cellsIn(t.name).length).flatMap((t) => {
     const { oid, fields } = now.get(t.name)!, was = known?.[oid]
     const added = was ? closableFields(t).filter((f) => !was.includes(fields[f.name]!.key)) : []
     const limit = all || !was ? HIDDEN : fits.get(t.name)?.limit ?? (added.length ? { ...HIDDEN, hidden: undefined, columns: Object.fromEntries(added.map((f) => [f.name, 'hide' as const])) } : null)
