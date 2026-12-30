@@ -1397,11 +1397,19 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.locator('.sidebar').getByText('同仁名冊', { exact: true }))
     await p.click('請每個人確認自己的資料'); await p.click('開始請大家確認'); await p.click('一次邀請這 3 位，只給看這張表')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-many.png` })
-    await p.click('邀請 3 位'); await p.click('複製 3 個人的登入連結')
+    await p.click('邀請 3 位'); await p.click('複製 3 個人的連結')
     expect((await p.page.evaluate(() => navigator.clipboard.readText())).split('\n')).toHaveLength(3)
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-many2.png` })
-    // 傳完登入連結，接著回到確認畫面，不用自己找。
-    await p.click('下一步：請他們確認資料'); await p.page.getByRole('button', { name: /貼到群組/ }).waitFor()
+    // 打開自己的連結，設好密碼就看到要確認的那一筆。
+    const [who, url] = (await p.page.evaluate(() => navigator.clipboard.readText())).split('\n')[0]!.split('\t')
+    const other = await p.page.context().browser()!.newContext(), theirs = await other.newPage()
+    try {
+      theirs.setDefaultTimeout(5000)
+      await theirs.goto(url!); await theirs.getByLabel(/密碼/).fill('long-enough-pw'); await theirs.getByRole('button', { name: '完成並登入' }).click()
+      await theirs.locator('dialog[open]').getByRole('button', { name: /都對/ }).waitFor(); expect(who).toContain('@')
+    } finally { await other.close() }
+    // 傳完連結，接著回到確認畫面，不用自己找。
+    await p.click('傳好了，看誰回覆了'); await p.page.getByText('0 位已經回覆').waitFor()
   },
   async 說出不好用的地方(p) {
     await p.click(p.page.getByRole('button', { name: /你的帳號與設定/ })); await p.click('給意見'); await p.type('希望能寄信通知'); await p.click(p.page.getByLabel(/附上我的 email/)); await p.click('送出')

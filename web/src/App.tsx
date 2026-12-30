@@ -82,7 +82,7 @@ export function App() {
   }, [])
 
   // 登入用的網址只用一次，登入後不留在網址列。
-  const signedIn = (user: Me | null) => { history.replaceState(null, '', '#'); dispatchEvent(new HashChangeEvent('hashchange')); setMe(user) }
+  const signedIn = (user: Me | null) => { history.replaceState(null, '', `#${place.db === 'invite' ? place.view : ''}`); dispatchEvent(new HashChangeEvent('hashchange')); setMe(user) }
 
   if (error) return <p className="banner error" role="alert">{error} <button className="link" onClick={reload}>重試</button></p>
   if (place.db === 'invite') {
