@@ -138,6 +138,9 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, me: e
 /** 換到存好的畫面；手機上要先打開選單才看得到有哪些。 */
 export async function view(page: Page, name: string) {
   const pick = page.getByRole('button', { name: /^換個畫面/ })
-  if (await pick.isVisible()) await pick.click()
-  await page.locator('.tabs').getByText(name, { exact: true }).first().click()
+  if (page.viewportSize()!.width <= 760) await pick.click()
+  const tab = page.locator('.tabs').getByText(name, { exact: true }).first(), more = page.locator('.views ~ .more-tabs > button')
+  await tab.waitFor({ state: 'attached' })
+  // 電腦上放不下的收在「等幾個」裡。
+  if (await tab.evaluate((b) => b.hasAttribute('data-cut') || !!b.closest('[data-cut]'))) { await more.click(); await page.locator('.more-tabs .popover').getByText(name, { exact: true }).click() } else await tab.click()
 }

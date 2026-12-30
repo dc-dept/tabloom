@@ -387,7 +387,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.locator('.sidebar').getByText('外借紀錄', { exact: true }))
     await p.click(p.cell(4, 0)); await p.type('周書豪'); await p.press('Tab'); await p.type('掃描器'); await p.click('＋ 把「掃描器」加到「設備」')
     await p.click('現在就填')
-    await p.click(p.page.locator('.panel').getByRole('combobox')); await p.click(p.page.locator('.panel .choices').getByText('電腦'))
+    await p.click(p.page.locator('.panel .option-pills').getByText('電腦'))
     await p.click(p.page.locator('.panel').getByRole('button', { name: '儲存' }))
     await p.click(p.page.getByRole('gridcell', { name: '投影機 A' })); await p.type('投影機 甲'); await p.press('Enter')
     await p.page.getByText('2 筆「外借紀錄」也跟著顯示新的名稱「投影機 甲」').waitFor()
@@ -2304,7 +2304,7 @@ test('名稱只是像的，依內容對得上多少先選好；「先不要」�
     await page.getByText('廠商名單（4 個名稱裡有 3 個在這裡）').waitFor({ state: 'attached' })
     await page.locator('dialog').getByRole('button', { name: '取消' }).click()
 
-    await page.getByRole('button', { name: '新增表格' }).click()
+    await page.getByRole('button', { name: '新增表格' }).click(); await page.getByRole('button', { name: /^從空白開始/ }).click()
     await page.getByLabel('表格名稱').fill('維修紀錄')
     await page.getByLabel('欄位 1', { exact: true }).fill('維修項目')
     await page.getByLabel('欄位 2', { exact: true }).fill('承辦廠商')
@@ -2457,7 +2457,8 @@ test('手機上可以就地新增選項、一按填今天，新增的被篩選�
     await page.locator('.sidebar').getByText('滅火器', { exact: true }).click()
     await page.getByRole('button', { name: '滅火器 02' }).click()
     const panel = page.locator('.panel')
-    await panel.getByLabel('狀態').click()
+    // 選項少時直接列出來；要加新的，按「其他…」就能打字。
+    await panel.getByRole('button', { name: '其他…' }).first().click()
     await page.keyboard.insertText('要換')
     await page.getByText('＋ 新增選項「要換」').click()
     await panel.getByRole('button', { name: '今天' }).click()
@@ -2676,7 +2677,7 @@ test('只看每組的數字時，下載的也是每組的數字；圖表的數�
   try {
     page.setDefaultTimeout(5000)
     await page.locator('.sidebar').getByText('維修紀錄', { exact: true }).click()
-    await page.getByRole('button', { name: '各地點' }).click()
+    await page.getByRole('button', { name: '各地點', exact: true }).click()
     // 打開選單時，旁邊的按鈕和下面的表格都不能動。
     const tools = page.locator('[data-use=tools]'), undo = page.locator('[data-guide=undo]'), at = async () => [await undo.boundingBox(), await page.locator('.grid').boundingBox()]
     await undo.waitFor(); await page.locator('.grid').waitFor()
@@ -3672,8 +3673,6 @@ test('時間軸沒有結束日：拖出好幾天時按一下就加上並記好�
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-bare.png` })
     await page.getByRole('button', { name: '加上結束日' }).click()
     await expect.poll(() => page.getByLabel('到哪天結束').inputValue()).toBe('結束日')
-    await page.getByRole('button', { name: '加上名稱' }).click()
-    await page.getByText('這張表沒有名稱').waitFor({ state: 'detached' })
     await fill('值班二', ['名稱', '時間起'], ['text', 'datetime'], [['小王', '2026/12/28 09:00']], '時間起')
     await page.reload(); await go('值班二')
     await bar('小王').hover()
@@ -3683,8 +3682,46 @@ test('時間軸沒有結束日：拖出好幾天時按一下就加上並記好�
     await bar('小王').getByText('12/28 到 12/31，4 天').waitFor()
     await go('值班')
     await page.locator('.time-bar button').first().click()
-    await page.getByRole('form', { name: /^改「/ }).getByLabel('名稱').fill('小王值班')
+    await page.getByRole('form', { name: /^改「/ }).getByLabel('這是什麼事').fill('小王值班')
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-named.png` })
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('甘特圖從只有日期的表開始：點一條就能打上名稱、拖出一條也能，需要的欄位順手加好；負責人也找得到', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '測試甘特', fields: ['時間起', '時間迄', 'a'], kinds: ['datetime', 'datetime', 'number'],
+    rows: [['2026/12/09 09:00', '2026/12/21 09:00', ''], ['2026/12/29 09:00', '2027/01/11 09:00', '']] })
+  await world.call('POST', '/tables/測試甘特/views', { kind: 'timeline', name: '時程', config: { ...emptyConfig(), by: '時間起', timeline: { end: '時間迄' } } })
+  const names = async () => (await world.pool.query(`select "名稱" as n from public."測試甘特" order by "時間起"`).catch(() => ({ rows: [] as { n: string | null }[] }))).rows.map((r) => r.n)
+  const page = await world.open(browser)
+  page.setDefaultTimeout(5000)
+  try {
+    await page.locator('.sidebar').getByText('測試甘特', { exact: true }).click(); await view(page, '時程')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-unnamed.png` })
+    // 打開不打字就關掉，不會多一欄。
+    const card = page.locator('.bar-card')
+    await page.locator('.time-bar button').first().click(); await card.getByLabel('這是什麼事').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-unnamed-card.png` })
+    await card.getByRole('button', { name: '關閉' }).click()
+    expect(await names()).toEqual([])
+    // 游標已經停在名稱上，直接打就好。
+    await page.locator('.time-bar button').first().click(); await page.keyboard.type('整理需求'); await page.keyboard.press('Enter')
+    await expect.poll(names).toEqual(['整理需求', null])
+    await page.getByRole('button', { name: /^整理需求，/ }).waitFor()
+    // 拖出新的一條。
+    const track = (await page.locator('.time-new .time-track').boundingBox())!
+    await page.mouse.move(track.x + 300, track.y + 12); await page.mouse.down(); await page.mouse.move(track.x + 340, track.y + 12); await page.mouse.move(track.x + 380, track.y + 12); await page.mouse.up()
+    await page.keyboard.type('請廠商報價'); await page.keyboard.press('Enter')
+    await expect.poll(async () => (await names()).includes('請廠商報價')).toBe(true)
+    // 負責人和先後、里程碑在同一個地方加。
+    await page.getByRole('button', { name: '標出負責人、先後、里程碑' }).click()
+    await page.getByRole('checkbox', { name: '負責人' }).check()
+    await page.getByRole('button', { name: '好了' }).click()
+    await page.getByRole('button', { name: /^整理需求，/ }).click(); await card.getByLabel('負責人').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-named2.png` })
   } finally {
     await page.context().close()
     await world.close()
@@ -3726,7 +3763,7 @@ test('甘特圖：從空白拖出一條就新增；點一下改內容；標出�
     await edit.getByText('還沒儲存。').waitFor()
     await edit.getByRole('button', { name: '不要了' }).click(); await edit.waitFor({ state: 'detached' })
     // 先後
-    await page.getByRole('button', { name: '標出先後、里程碑、大項' }).click()
+    await page.getByRole('button', { name: '標出負責人、先後、里程碑' }).click()
     await page.getByRole('checkbox', { name: '先後' }).check(); await page.getByRole('button', { name: '好了' }).click()
     // 沒有日期、圖上看不到的前置工作，多拉一條線時要留著。
     await page.getByText(/已存到「時程」/).waitFor()
@@ -3771,7 +3808,7 @@ test('甘特圖：里程碑、大項底下分小項、和原定計畫比；拖�
     await view(page, '時程')
     const bar = (name: string) => page.locator('.time-bar', { has: page.getByRole('button', { name: new RegExp(`^${name}，`) }) })
     await bar('簽約').waitFor()
-    await page.getByRole('button', { name: '標出先後、里程碑、大項' }).click()
+    await page.getByRole('button', { name: '標出負責人、先後、里程碑' }).click()
     for (const name of ['里程碑', '大項小項', '和原定計畫比']) { await page.getByRole('checkbox', { name }).check(); await expect.poll(() => page.getByRole('checkbox', { name }).isChecked()).toBe(true); await expect.poll(() => page.getByRole('checkbox', { name }).isEnabled()).toBe(true) }
     await shot('marks')
     await page.getByRole('button', { name: '好了' }).click()

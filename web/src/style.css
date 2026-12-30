@@ -1933,3 +1933,5 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offs
 }
 .across .grid td:first-child { font-weight: 600; }
 @media (max-width: 760px) { .toolbar input[type=search].search { padding-left: 36px; padding-right: 4px; } }
+/* 還沒有名稱的事：左邊直接按了就能打。 */
+.time-label button[data-unnamed] { color: var(--accent); }

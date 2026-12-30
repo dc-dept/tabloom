@@ -1528,7 +1528,7 @@ export const TASKS: Task[] = [
   {
     id: '先試試看',
     goal: '你第一次打開這個工具，聽說可以把手上的清單變成一張表，想先看看是怎麼回事。但你現在手邊沒有任何清單，也不想自己編內容。請弄出一張有內容的新表來玩玩看。',
-    limit: 3,
+    limit: 4,
     async check(db) {
       if (await fromTemplate(db)) return null
       const t = await tableWith(db, ['投影機 A', '標籤機'])
