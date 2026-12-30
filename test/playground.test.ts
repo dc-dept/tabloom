@@ -31,6 +31,8 @@ const lists = async (who: string) => (await ok(who, 'GET', '/databases')) as { i
 const demo = async () => (await lists('boss')).find((d) => d.playground)!.id
 const names = async (who: string) => (await ok(who, 'GET', `/databases/${await demo()}/tables`)).tables.map((t: { name: string }) => t.name).sort()
 const reset = async () => ok('boss', 'POST', '/playground/reset', { tables: (await ok('boss', 'GET', '/playground')).tables })
+// 帳號是整台 PostgreSQL 共用的，可能有其他測試留下的，所以只比這次多出來的。
+const roles = async (like: string) => (await pool.query<{ name: string }>('select rolname as name from pg_roles where rolname like $1', [like])).rows.map((r) => r.name)
 const DEMO = ['客戶', '專案', '工作'].sort()
 
 const clean = async () => {
@@ -66,10 +68,10 @@ test('正式區連 API 都沒有，也不會自動加入', async () => {
 })
 
 test('登入就看得到、改得了示範資料；同時打開只加入一次，被移除的不會自己回來', async () => {
-  const id = await enter('amy')
+  const id = await enter('amy'), had = await roles('tabloom_amy_%')
   const [a] = await Promise.all([lists('amy'), lists('amy'), lists('amy')])
   expect(a).toMatchObject([{ name: '示範資料庫', playground: true, access: 'create' }])
-  expect((await pool.query(`select from pg_roles where rolname like 'tabloom_amy_%'`)).rowCount).toBe(1)
+  expect((await roles('tabloom_amy_%')).filter((r) => !had.includes(r))).toHaveLength(1)
   await ok('amy', 'POST', `/databases/${a![0]!.id}/tables/客戶/rows`, { values: { 名稱: '我加的' } })
   await ok('boss', 'DELETE', `/databases/${a![0]!.id}/members/${id}`)
   expect(await lists('amy')).toEqual([])
@@ -84,7 +86,9 @@ test('重建：全部換回示範資料，帳號、群組與權限不變，原�
   await ok('amy', 'POST', `${at}/tables`, { name: '亂玩的' })
   const { rows: [first] } = await pool.query('select id::text from public."客戶" order by id limit 1')
   await ok('amy', 'POST', `${at}/tables/客戶/changes`, { update: [{ id: first.id, values: { 名稱: '改壞了' } }] })
+  const had = await roles('tabloom_key_%')
   await ok('boss', 'POST', `${at}/keys`, { name: '測試', tables: ['客戶'] })
+  expect((await roles('tabloom_key_%')).length).toBe(had.length + 1)
   await ok('boss', 'PUT', `${at}/members/${amy}/limits/專案`, { match: 'all', filters: [], hidden: true })
   expect(await names('amy')).not.toContain('專案')
 
@@ -105,7 +109,7 @@ test('重建：全部換回示範資料，帳號、群組與權限不變，原�
   expect((await pool.query('select from tabloom.shares where database_id = $1', [db])).rowCount).toBe(1)
   // 金鑰與它的帳號都沒有留下，原本的角色也讀不到換下來的表格。
   expect((await pool.query(`select from tabloom.keys`)).rowCount).toBe(0)
-  expect((await pool.query(`select from pg_roles where rolname like 'tabloom_key_%'`)).rowCount).toBe(0)
+  expect((await roles('tabloom_key_%')).sort()).toEqual(had.sort())
 
   const before = (await lists('boss')).find((d) => d.name === '示範資料庫（重建前）')!
   expect((await lists('amy')).map((d) => d.id)).toEqual([db])
