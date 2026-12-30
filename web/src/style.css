@@ -2164,7 +2164,7 @@ th:has(+ .add) > .resizer { right: 0; }
 /* 看全部的那幾筆是連結，不是另一件要做的事。 */
 .home-lists button { padding: 4px 0; background: none; color: var(--accent); } .home-lists button::after { content: ' ›'; } .home-lists b { color: inherit; } .home-lists { gap: 4px 22px; }
 /* 右邊還有欄位時，文字淡出，不要硬生生切一半。 */
-@media (min-width: 761px) { .grid:has(th.add:not([data-loose]) button) tbody tr > td.add::before { content: ''; position: absolute; inset: 0 100% 0 auto; width: 26px; background: linear-gradient(to right, transparent, var(--bg)); pointer-events: none; } }
+@media (min-width: 761px) { .grid:has(th.add:not([data-loose]) button) tbody tr > td.add::before { content: ''; position: absolute; inset: 0 100% 0 auto; width: 9px; background: linear-gradient(to right, transparent, var(--bg)); pointer-events: none; } }
 @media (min-width: 761px) {
   /* 報告上面那排：常用的兩個有底色，其他的收斂一點。 */
   .overview > .chart-tools > [data-guide=paper], .overview > .chart-tools > [data-guide=paper] ~ button { background: none; color: var(--muted); } .overview > .chart-tools > :is([data-guide=paper], [data-guide=paper] ~ button):hover { color: var(--text); }
