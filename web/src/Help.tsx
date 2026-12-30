@@ -3,7 +3,7 @@ import { Brief, Hint } from './ui.tsx'
 import { useState, type ReactNode } from 'react'
 import { doneText } from './next.ts'
 import { useCards, usePhone } from './phone.ts'
-import { canArrange, canGate, type Database, type Table, type ViewKind } from '../../shared/types.ts'
+import { canArrange, canGate, canKeep, type Database, type Table, type ViewKind } from '../../shared/types.ts'
 
 export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTable' | 'templates' | 'members' | 'accounts' | 'display' | 'myKeys' | 'users' | 'groups' | 'relations' | 'about' | 'platform'
 
@@ -57,6 +57,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
     },
     { title: '看每一類有幾筆', point: guide('group'), steps: [`按「分組」${tucked}，挑一個欄位${choice ? `，例如${choice.name}` : ''}。`, '只想看數字的話，再勾選「只看每組的筆數與合計」。'] },
     shared && { title: '畫成圖給主管看', point: guide('views'), steps: ['按「＋ 圖表、日曆…」，選「圖表」，挑依哪個欄位分類、要算什麼，例如每個月的費用加總。', `按一下圖上的某一塊，${phone ? '圖的下面' : '旁邊'}會列出是哪些資料。`, '要放進簡報的話，按圖下面的「下載」，選「下載圖片」。', '只是自己想看的，建立時勾選「先只給我自己看」。'] },
+    editable && shared && { title: '知道圖上哪些內容可以改', also: '看板 日曆 甘特圖 欄位 只能看', point: guide('views'), steps: ['打開看板、日曆、時間軸或圖表，按上方的「哪些能改」。', '有握把的，在圖上拖就能改；沒有的，點開再改。', '有鎖頭的是自動算出來的，要改它用到的欄位。', table.can.alter && '「建議加上」是這種畫面常用的欄位，按一下就加到這張表，大家都看得到。'] },
     shared && { title: '每個月要交報告', point: [guide('paper'), guide('views')], steps: ['按「＋ 圖表、日曆…」，選「報告」。', `按「＋ ${phone ? '放進圖或清單' : '放進數字、圖或清單'}」，挑要放哪些：費用加總、畫好的圖，或存好的清單。數字可以只算「這個月」，會一起列出上個月的。`, '只要設定一次，之後每次打開都是最新的，「這個月」也會自己換到下個月。要交出去時按「列印或存成 PDF」。'] },
     shared && editable && database.owner && { title: '固定把報告送給同事', also: '寄信 定時 每週', point: [guide('deliver'), guide('views')], steps: [`打開一份報告，按報告上面的${phone ? '「其他工具」，再按' : ''}「定時送到 Teams 或 email」。還沒有報告的話，先照「每個月要交報告」做一份。`, '選每週或每月、哪一天、幾點，再選 Teams 頻道或要寄給誰。下面看得到會送出什麼，只有摘要和連結。', '之後要停，在同一個地方按「修改或停止」。', '「要處理的」裡的每週整理也能這樣送：按「定時送出」。'] },
     shared && { title: '把好幾張表的內容放在一起看', also: '跨表 合併', point: guide('views'), steps: ['先打開要當主角的那張表：之後一列就是它的一筆。', '按「＋ 圖表、日曆…」，選「跨表畫面」。按「▸」打開連過去的表，勾選要一起看的欄位。', '內容永遠是最新的，不會另外存一份；可以篩選、分組，也能下載 Excel 檔。', table.can.alter ? '找不到要的那張表，是兩張表還沒連起來，照「看表格怎麼連在一起」那一則連。' : '找不到要的那張表，是兩張表還沒連起來，請告訴管理者。'] },
@@ -74,7 +75,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
     phone && !!table && { title: '像電腦一樣，一列一列看', also: '卡片 表格', steps: ['手機上一筆是一張卡片。按「其他工具」裡的「改看表格」，就會變成一列一列的，往右滑看其他欄。', '再按「改看卡片」就換回來。'] },
     { title: '傳一筆給同事', steps: [row, '按上面的「複製這一筆的連結」，貼給同事。對方也要能使用這個資料庫，才打得開。'] },
     !!table?.primaryKey && { title: '在一筆資料上和同事討論', also: '回覆 刪除留言', steps: [row, '拉到下面的「留言」，寫下要說的。輸入 @ 再挑一位同事，他打開 tabloom 就會看到提醒。', '別人說的，按那則下面的「回覆」；自己寫錯的，按「刪除」再重寫，刪了就沒有了。', '挑得到的，都是看得到這一筆的同事。他看不到某些欄位時，送出前會提醒你別把那些內容寫進去。'] },
-    !editable && !!table?.primaryKey && { title: '看到有錯的資料', steps: [row, '往下拉，在「留言」上面按「這筆有錯」，寫下哪裡不對，再按「告訴維護的人」。維護的人會看到；他處理好了，你再打開這一筆就知道。'] },
+    !editable && !!table?.primaryKey && { title: '看到有錯的資料', steps: [row, '往下拉，在「留言」上面按「這筆有錯」，按不對的那一欄，直接填對的；填不了的用文字說。再按「告訴維護的人」。', '維護的人同意後，表上才會改。改好了，或他決定不改，提醒裡都會告訴你。'] },
     !editable && {
       title: '想修改內容',
       steps: [database.access === 'view' ? '你的權限是「可以看」，所以不能修改。' : '你現在用的資料庫帳號不能修改這張表。', table?.primaryKey ? '只是有一筆寫錯了：打開那一筆，往下拉，在「留言」上面按「這筆有錯」，請維護的人改。' : '', <>需要修改的權限，請找管理者：<b>{database.manager}</b></>].filter(Boolean),
@@ -86,7 +87,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
     { title: '收到連結，請我確認自己的資料', steps: ['打開連結，會列出你的那幾筆；沒有自動跳出來的話，按上面的「看我的資料」。', '都沒錯就按「都對」；有錯就按「有要改的」，寫下正確的內容再送出，維護的人確認後才會改進表裡。', `連結找不到了：首頁的「要你做的」和${list}的「提醒」，也會寫著請確認你的資料。`] },
   ]
   const edit: (Guide | false)[] = !table || !editable ? [] : [
-    { title: '看今天要處理什麼', also: '過期 到期 待辦', open: { action: 'todo', label: '打開「要處理的」' }, steps: [`${side}「要處理的」，所有表格漏填、同事回報、等同意的都在同一頁。`, '快到期、過期的，要先照「快到期時提醒我」設定過才會列出來。', '有和其他筆不一樣、可能打錯的，會列在下面並說明原因。直接在那裡改，或按「這是對的」，以後就不再提。', '最下面是上次來之後別人改了什麼。'] },
+    { title: '看今天要處理什麼', also: '過期 到期 待辦', open: { action: 'todo', label: '打開「要處理的」' }, steps: [`${side}「要處理的」，所有表格漏填、同事回報、等同意的都在同一頁。`, '同事說哪一筆有錯、也填了對的內容時，按「照這樣改」就改好；不用改的按「不改」，寫下原因，他會看到。', '快到期、過期的，要先照「快到期時提醒我」設定過才會列出來。', '有和其他筆不一樣、可能打錯的，會列在下面並說明原因。直接在那裡改，或按「這是對的」，以後就不再提。', '最下面是上次來之後別人改了什麼。'] },
     held && {
       title: '改了卻寫著「等同意」', also: '審核 核准 收回 退回 沒有變', open: { action: 'todo', label: '看我送出的' },
       steps: [`這張表的${[asks.length > 0 && (asks.length > 3 ? '好幾欄' : asks.map((f) => `「${f.name}」`).join('')), table.gate!.add && '新增', table.gate!.del && '刪除'].filter(Boolean).join('、')}要負責人同意才會生效。送出後，大家看到的還是原本的內容。`, `${side}「要處理的」，在「你送出的」看得到同意了沒；被退回的會寫原因。`, '送錯了，在那裡按「收回」。「復原」只能退回已經存好的，收不回等同意的。'],
@@ -105,9 +106,12 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
     !!table?.primaryKey && { title: '那天這張表寫的是什麼', point: '[aria-label=表格選項]', steps: ['按右上角的「更多 ⋯」，選「回看某一天的樣子」，再選日期。', '先列出和現在不一樣的，那天和現在的內容會排在一起；也能看後來刪除的，或那天的整張表。', '只能看，不會改到現在的資料。'] },
     shared && table.can.insert && { title: '請同事自己填', also: '問卷 登記', point: [guide('share-form'), guide('views')], steps: ['按「＋ 圖表、日曆…」，選「表單」，挑好要問哪些問題。有些題目只有部分的人要填，按那一題的「依答案決定」。', `按「請同事填寫」，把連結傳給同事。${database.owner ? '在同一個地方選誰可以填：只有受邀的同事（也看得到、改得到整張表），或有帳號的人登入就能填（看不到別人填的）。' : '對方要先受邀，而且可以新增資料。'}`] },
     shared && !!table?.primaryKey && { title: '請每個人確認自己的資料', point: '[aria-label=表格選項]', steps: [`表格裡要有「人員」欄位，或名稱是 email 的欄位，才知道每一筆是誰的。${table.can.alter ? '' : '沒有的話，請管理者新增。'}還沒受邀的人打不開，要先邀請。`, '按右上角的「更多 ⋯」，選「請每個人確認自己的資料」，再把連結貼到群組。', '每個人打開連結，按「看我的資料」就看到自己那幾筆，按「都對」或寫下哪裡要改。', '在同一個地方看得到誰還沒回覆、哪些要改。都處理好再按「結束這次確認」，這次的回覆會清掉。'] },
-    shared && { title: '讓大家知道內容是最新的', point: '[aria-label=表格選項]', steps: ['按右上角的「更多 ⋯」，選「定期確認內容」，挑選多久一次、由誰負責。', `到期時${list}的「提醒」會請他再看一遍，沒問題就按「內容都對」。`, '來查的人在表格名稱旁看得到哪一天確認過。'] },
+    !!table && canKeep(table) && { title: '看有多少人在用我的資料', point: '[aria-label=表格選項]', steps: ['按右上角的「更多 ⋯」，選「大家在用你的資料」，每張表最近大概有多少人看都在這裡。', '只有大概的人數和部門，不會列出是誰。看的人不多時不寫人數。'] },
+    shared && { title: '讓大家知道內容是最新的', point: '[aria-label=表格選項]', steps: ['按右上角的「更多 ⋯」，選「負責人與定期確認」，挑選由誰負責、多久一次；很少改的表選「不用」。', `到期時${list}的「提醒」會請他再看一遍，沒問題就按「內容都對」。`, '表格名稱旁邊寫著誰負責、多久前更新、哪一天確認過。', '以前常常更新、突然停下來的表，會問負責的人一次；按「很少改，不用再問」就不會再問。'] },
+    shared && { title: '告訴大家這張表先別用', also: '告示 盤點 整理中 定案 公告', point: '[aria-label=表格選項]', steps: ['按右上角的「更多 ⋯」，選「在表上貼告示」。', '挑一種說法或自己寫，選貼到哪一天。過了那天會自動拿掉。', '打開這張表、用它做的報告，或用「問問看」查到它的人都看得到；用金鑰查資料的 AI 也會收到。'] },
     !!table && !!doneText(table) && { title: '做完一次，排下一次', steps: [row, `按下面的「${doneText(table)}」，選隔多久，日期就會往後排。排錯了可以復原。`, `好幾筆一起排：先照「快到期時提醒我」設定好，再到${list}的「提醒」打開它，勾選後按「…排下一次」。`] },
     shared && !!table?.primaryKey && { title: '狀態改了，自動通知或接著下一步', point: '[aria-label=表格選項]', steps: ['按右上角的「更多 ⋯」，選「自動通知、自動新增」。', `選什麼情況${state ? `，例如「${state.name}」是「${state.options!.at(-1)}」` : ''}。`, `勾選要通知誰，或要在哪張表新增一筆，每一欄填什麼會先幫你猜好。${database.owner ? '也可以通知其他系統。' : ''}`, `被通知的人在${list}的「提醒」看得到，按了就打開那一筆。`, '要改、暫停或刪除，從同一個地方打開。'] },
+    !!table?.primaryKey && { title: '別人改了資料就通知我', also: '訂閱 變更 寄信', ...((shared || editable) && { point: '[aria-label=表格選項]' }), steps: [`打開那張表，按${shared || editable ? '右上角的「更多 ⋯」，選「訂閱這張表」' : '上面的「訂閱」'}，再按「別人改了就通知我」。`, '只關心某一筆時，打開那一筆，按上面的「改了通知我」。', `有人改了，${list}的「提醒」和首頁會寫著改了幾筆，按了就看到改了什麼。自己改的不算。`, `要改成也寄信，或不想再收到：${below}你的 email，再按「我的訂閱」。`] },
     shared && { title: '快到期時提醒我', point: guide('remind'), steps: [`按「提醒」${boxed}，挑選日期欄位和幾天前要提醒。`, `之後打開 tabloom，${list}和首頁就會寫著有幾筆快到期。`, database.owner && '不想每天打開：在那個提醒的畫面按「自動送到 Teams」，工作天就會自動送到你選的頻道。'].filter(Boolean) },
   ]
   const manage: (Guide | false)[] = [
@@ -136,6 +140,10 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
       title: '多記一項內容', point: guide('add-field'),
       steps: [`按${cards ? '資料最下面' : '表格右邊'}的「＋ 新增欄位」，取個名稱、選好類型。`, '類型選「單選」，之後就用挑的，不會打錯。也可以從另一張表挑選。', '要自動計算：表裡有數量、單價（在另一張表也可以），名稱打「金額」就會算好。', `之後要改，${cards ? '先按上面的「改看表格」，再' : ''}按欄位的名稱，選「改名稱、類型或選項」。原本打字的，在同一個選單按「改成從另一張表挑選」。`],
     },
+    !!table?.can.alter && {
+      title: '改或刪欄位前，先看會影響誰', also: '刪除欄位 通知 誰在用',
+      steps: [`${cards ? '先按「改看表格」，再' : ''}按欄位的名稱，選「刪除這一欄」。還不會刪，會先列出哪些畫面、報告和其他系統在用。`, '按「先通知他們」，寫哪一天改、以後看哪裡。用到的同事會在「提醒」看到。', '時間到了再回來刪。不改了，同一個地方可以收回通知。'],
+    },
     !!table?.can.alter && database.owner && !!table.primaryKey && {
       title: '重要的內容要先問過才能改', point: '[aria-label=表格選項]',
       steps: ['按右上角的「更多 ⋯」，選「修改要先經過同意」，挑哪幾欄、誰可以同意。', `同事改了會先送出，表上維持原本的內容。${side}「要處理的」，按「同意」才會換，或寫下原因退回。`],
@@ -150,8 +158,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
       title: '讓同事一起用', open: { action: 'members', label: '邀請同事' },
       steps: [<>{below}「邀請同事、設定權限」，輸入同事的 email，選對方可以做什麼：<ul>
         <li><b>可以看</b>：只查資料。大部分的人選這個就夠。</li>
-        <li><b>可以改</b>：一起新增、修改和刪除資料。</li>
-        <li><b>可以改，也能建立新表</b>：還能放進自己的清單，並管理自己建立的表。</li>
+        <li><b>可以改</b>：一起新增、修改和刪除資料，也能放進自己的清單，並管理自己建立的表。</li>
       </ul></>, '按「複製」把產生的連結傳給對方，tabloom 不會自己寄信。連結 3 天內有效，只能用一次。', '之後隨時能換權限，也能藏起某些表，或只給用到某一天。'],
     },
     database.owner && {
@@ -174,6 +181,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
       steps: ['選「AI 助理或其他系統」，勾選它看得到哪些表格。', '把金鑰交給管理那個 AI 助理或系統的人。它只能查，讀到的就是這裡最新的資料，不必另外匯出。',
         `名稱看不出意思的欄位，按${cards ? '右上角的「更多 ⋯」' : '那一欄的名稱'}，選「寫說明」，AI 才不會猜錯。`],
     },
+    !!table?.can.alter && { title: '這張表很少用、不再用了', also: '封存 保留 拿回來 沒人用', point: '[aria-label=表格選項]', steps: ['按右上角的「更多 ⋯」，選「收進封存區」。之後只能看，連到它的表照常。', `要拿回來：${list}最下面的「封存區」打開它，按「拿回來用」。`, '很久沒有人看也沒有人改的表，會先問負責的人，過一段時間沒有回答就自動收進封存區，不會自動刪除。', `一年只用一次的表：${list}那張表旁邊的「⋯」選「一直留著」，就不會再問。`] },
     database.owner && { title: '整個資料庫都不再需要了', also: '停用 封存 刪除', open: { action: 'about', label: '關於這個資料庫' }, steps: [`停的是這裡所有的表，不是一張表。${phone ? '按下面的「所有表格」，再按' : '按左上角'}資料庫名稱旁的「⋯」裡的「關於這個資料庫」，拉到最下面按「停用…」。`, '停用後大家還看得到，但不能改，還要用的人可以告訴你。', '過了那裡寫的天數沒有人要用，再「封存」，就打不開了。資料一直都在，隨時可以恢復。', '真的不要了，封存一段時間後才能刪除。系統只會提醒你，不會自動停用或刪除。'] },
     admin && { title: '看每個資料庫由誰負責、有沒有問題', open: { action: 'platform', label: '打開「平台總覽」' }, steps: [`${below}你的 email，再按「平台總覽」。`, '每個資料庫的負責人、大小、多久沒人用，以及要處理的事都在同一頁，要先處理的排在最前面。', '按「複製訊息」，貼給負責人就好。負責人的帳號停用後，由他指定的代理人接手。', '這裡看不到表格的內容；停用與刪除由負責人決定。'] },
     admin && { title: '群組改名、加人或刪除', also: '部門 管理群組', open: { action: 'groups', label: '打開「群組」' }, steps: [`${below}你的 email，再按「群組」。`, '按「改名」換名稱，成員和已經分享的資料庫都不變。', '按名稱下面的人數，就能加人或移除，看得到的資料馬上跟著變。', '按「刪除」，資料庫會停止分享給這個群組，裡面的人的帳號都還在。'] },
@@ -188,10 +196,10 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
 }
 
 /** 放在畫面旁邊，才能一邊看說明一邊做。 */
-export function Help({ small, chapters, toured, onTour, practice, onExpand, onPoint, onOpen, onClose, ...who }: Omit<Parameters<typeof guides>[0], 'cards' | 'phone'> & {
+export function Help({ small, chapters, toured, onTour, practice, onExpand, onPoint, onOpen, onFeedback, onClose, ...who }: Omit<Parameters<typeof guides>[0], 'cards' | 'phone'> & {
   /** 手機上縮在畫面下面，只留正在看的步驟。 */
   small: boolean; /** 導讀的章節；還沒有表格時沒有。 */ chapters: { id: Chapter; name: string; steps: unknown[] }[]; /** 走完的。 */ toured: Chapter[]; onTour: (chapter: Chapter) => void; /** 動手練習的入口。 */ practice?: ReactNode; onExpand: () => void
-  onPoint: (selectors: string[]) => void; onOpen: (action: HelpAction) => void; onClose: () => void
+  onPoint: (selectors: string[]) => void; onOpen: (action: HelpAction) => void; onFeedback: () => void; onClose: () => void
 }) {
   const cards = useCards(), phone = usePhone()
   const [wanted, setWanted] = useState('')
@@ -212,6 +220,7 @@ export function Help({ small, chapters, toured, onTour, practice, onExpand, onPo
         </details>
       )}
       {practice}
+      <button className="link help-say" onClick={onFeedback}>哪裡不好用？給意見</button>
       <input type="search" className="help-find" aria-label="找說明" placeholder="找說明，例如：提醒、列印" value={wanted} onChange={(e) => setWanted(e.target.value)} />
       {!groups.length && <Hint>沒有提到「{wanted.trim()}」的說明，{who.table ? '換個說法試試。' : '先打開一張表再找，才會列出那張表能做的事。'}</Hint>}
       {groups.map((group) => (

@@ -226,6 +226,7 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   }
   // 個人金鑰沒選的表格，當作沒有權限，連過去的欄位也就不會出現。
   const rows = only ? all.filter((c) => only.has(c.table_oid) || paired.has(c.table_name) || (parts.has(c.table_name) && (c.pk || parts.get(c.table_name)!.has(c.field_name ?? '')))) : all
+  const uses = await meta.uses()
   const people = [...saved.values()].some((t) => [...t.values()].some((f) => f.kind === 'person')) ? await meta.people() : []
 
   const primaryKeys = new Map<string, string>()
@@ -242,6 +243,17 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
       // 沒有主鍵就無法指定是哪一筆，所以不能修改。
       if (!table.primaryKey || meta.frozen) table.can.insert = table.can.update = table.can.delete = false
       if (meta.frozen) table.can.alter = false
+      const use = uses.get(c.table_name)
+      // 編號不同的，是同名的另一張表。
+      if (use?.oid === c.table_oid) {
+        const { alter } = table.can
+        if (use.keep) table.kept = true
+        if (use.archivedAt) {
+          table.archived = { at: use.archivedAt, by: use.by, can: alter, mine: use.mine && alter, ask: !!use.askedAt }
+          table.can = { insert: false, update: false, delete: false, alter: false }
+          table.restorable = false
+        } else if (use.askedAt && alter) table.idle = { since: use.usedAt, due: use.dueAt, why: use.unsure, mine: use.mine }
+      }
       tables.set(c.table_name, table)
     }
     if (c.field_name === null) continue
@@ -368,6 +380,8 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   }
   for (const { table: name, ...ask } of await meta.asks()) { const table = tables.get(name); if (table?.fields.some((f) => f.name === ask.field)) table!.ask = ask }
   for (const { table: name, ...check } of await meta.checks()) { const table = tables.get(name); if (table) table.check = check }
+  // 請大家改看的那張表，看不到的人不會知道有它。
+  for (const { table: name, instead, ...sign } of await meta.signs()) { const table = tables.get(name); if (table) table.sign = { ...sign, ...(instead !== null && tables.has(instead) && { instead }) } }
   for (const g of await meta.gates()) {
     const table = tables.get(g.table), { fields, add, del } = g.config
     if (!table) continue
@@ -424,6 +438,8 @@ export class Catalog {
   held: Held[] | null = null
   /** 他能救回的、刪除的表格，包括跟著一起刪除的明細表。 */
   readonly aside: Aside[]
+  /** 用名稱查一張表時，記下它有人用。 */
+  used: (table: string) => void = () => {}
   constructor(schema: string, { tables, aside }: Loaded, meta: Meta) {
     this.aside = aside
     this.schema = schema

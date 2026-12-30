@@ -4,6 +4,7 @@ import { FestiveDate } from './Festive.tsx'
 import { toApprove, useWaiting } from './Gate.tsx'
 import { toFix, useReports } from './Reports.tsx'
 import { useFewer, type Duty } from './Reminders.tsx'
+import { HomeReaders } from './Readers.tsx'
 import { Shelf } from './Shelf.tsx'
 import { SproutCard } from './Sprout.tsx'
 import { Tryouts } from './Templates.tsx'
@@ -70,6 +71,7 @@ export function Home({ adder, db, tables, opened, viewOf, duties, week, asking, 
           })}</div>
           {adder}
         </section>
+        <HomeReaders db={db} />
         <Questions tables={tables} onAsk={onAsk} />
         <Shelf db={db} tables={tables} />
         {practice}

@@ -91,7 +91,7 @@ export function ReminderDialog({ table, view, date: wanted, onClose, onCheck, on
             快到期或已經過期的{!dates.length && <span className="hint">（這張表沒有日期欄位）</span>}</label>
           {low && <label className="toggle"><input type="radio" name="type" checked={type === 'low'} onChange={() => setType('low')} />低於「{floor}」的</label>}
           <label className="toggle"><input type="radio" name="type" checked={type === 'missing'} disabled={!fillable.length} onChange={() => setType('missing')} />漏填的</label>
-          {onCheck && <p className="hint">想要每個月或每一季提醒你把整張表看過一遍？<button type="button" className="link" onClick={onCheck}>改用「定期確認內容」</button></p>}
+          {onCheck && <p className="hint">想要每個月或每一季提醒你把整張表看過一遍？<button type="button" className="link" onClick={onCheck}>改用「定期確認」</button></p>}
         </fieldset>
         {type === 'due' ? (
           <>

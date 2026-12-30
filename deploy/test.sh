@@ -81,7 +81,7 @@ room=$(add "$db/tables/rooms" "{\"values\":{\"name\":\"R1\",\"floor\":\"1\"}}")
 api admin POST "$roster/changes" "{\"update\":[{\"id\":\"$person\",\"values\":{\"phone\":\"11\"}}]}" >/dev/null
 api admin POST "$db/tables/rooms/changes" "{\"update\":[{\"id\":\"$room\",\"values\":{\"floor\":\"2\"}}]}" >/dev/null
 api admin POST "$roster/changes" "{\"remove\":[\"$gone\"]}" >/dev/null
-token=$(api admin POST "$db/members" '{"email":"colleague@example.com","access":"create"}' | jq -r .token)
+token=$(api admin POST "$db/members" '{"email":"colleague@example.com","access":"edit"}' | jq -r .token)
 api colleague POST /invite/accept "{\"token\":\"$token\",\"password\":\"correct horse battery\"}" >/dev/null
 api colleague POST "$db/tables" '{"name":"theirs"}' >/dev/null
 api admin POST "$db/accounts" '{"name":"report","access":"view"}' > "$work/account"
@@ -222,7 +222,7 @@ move() { tabloom move <<< $'tabloom-test-external\n5432\nroster\nexternal\n3'; }
 refuse move
 external -q <<< 'alter role tabloom_admin createrole;'
 # 搬到一半失敗時，原本的資料庫要照常使用。
-taken=$(docker compose --project-directory "$dir" exec -T -u postgres db psql -At tabloom -c "select username from tabloom.members where access = 'create'")
+taken=$(docker compose --project-directory "$dir" exec -T -u postgres db psql -At tabloom -c "select username from tabloom.members where access = 'edit'")
 external -q <<< "create role \"$taken\";"
 refuse move
 same "$(names colleague)" Ann '搬移失敗後的名冊'

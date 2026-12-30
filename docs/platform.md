@@ -25,7 +25,7 @@ PLATFORM={"launch":"ticket","userToken":"x-user","requestId":"x-request-id","err
 | `authority`、`clientId`、`clientSecret`、`redeem` | **環境變數的名稱**，不是內容：登入服務的網址、tabloom 在那裡的帳密、換票的網址 |
 | `issuer` | 選填，也是環境變數的名稱：票上應該寫的發行者。寫了就一定要有內容，否則不會啟動；平台沒有提供時，把這一項拿掉 |
 
-`DATABASE_URL`、`TABLOOM_SECRET` 與 `DATABASE_HOSTS` 和平常一樣。不能同時使用 `OIDC_*`。健康檢查用 `/health`，不必登入，也不查資料庫。映像檔用一般使用者（1000）執行，不需要寫入磁碟。
+`DATABASE_URL`、`TABLOOM_SECRET` 與 `DATABASE_HOSTS` 和平常一樣；要讓各部門申請資料庫時，加上 `PROVISION_URL`（見[依業務申請與配發資料庫](provision.md)）。不能同時使用 `OIDC_*`。健康檢查用 `/health`，不必登入，也不查資料庫。映像檔用一般使用者（1000）執行，不需要寫入磁碟。
 
 ## 平台的 AI 助手
 
@@ -50,6 +50,7 @@ TRIAL=true
 DATA_URL=postgres://tabloom_admin@db:5432/data?sslmode=disable
 ```
 
+- **測試區**：平台的測試區與正式區共用同一份設定時，網址也一樣，tabloom 分不出來，所以正式使用的應用程式不要設定 `PLAYGROUND_URL`。要給大家隨意試用，請另外開一個應用程式，說明見 [README](../README.md#測試區)。
 - **備份**：`BACKUP=true` 時，負責人的左下角有「備份」，可以下載整個資料庫伺服器，以及用同一個檔案還原。檔案裡有每個人的資料，所以其他系統管理員不能用。檔案不完整時不會換上；換上後起不來會自動換回原本的。上傳與下載的大小受平台限制，tabloom 最多收 600 MB。
 - 還原到新的地方時，`TABLOOM_SECRET` 要和備份時一樣，否則存在裡面的密碼解不開。`PGPASSWORD` 可以不同，但負責人第一次打開資料庫時會被拒絕登入，要在資料庫的選單按「更換我的資料庫帳號」，輸入 `tabloom_admin` 與現在的 `PGPASSWORD`。
 - 還原後停用的帳號、收回的權限，以及刪除或換掉的金鑰與密碼也會恢復，請再檢查一次。備份當時的登入一律失效，大家要從平台重新打開。
