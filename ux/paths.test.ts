@@ -904,7 +904,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.type('che@example.com')
     await p.choose('對方可以做什麼', 'edit')
     await p.click('邀請')
-    await p.click('複製')
+    await p.click('複製連結')
     // 收起來的選項仍然能用。
     await p.page.getByLabel('同事的 email').fill('own@example.com')
     await p.page.getByText('進階設定').click()
