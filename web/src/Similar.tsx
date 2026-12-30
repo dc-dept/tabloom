@@ -30,6 +30,25 @@ export function useSimilar({ name, fields, rows, matches }: NewTable, tables: Ta
   return { seen, unseen }
 }
 
+/** 一次建好幾張表的範本：每一張都看，最多提兩張。 */
+export function useSimilarAny(list: NewTable[], tables: Table[]): Alike {
+  const api = useApi()
+  const [unseen, setUnseen] = useState<Unseen[]>([])
+  const wanted = JSON.stringify(list.map(({ name, fields }) => ({ name, fields })))
+  useEffect(() => {
+    setUnseen([])
+    const abort = new AbortController()
+    // 挑範本時會很快換好幾個，停下來才問；其中一張查不到也不影響其他的。
+    const timer = setTimeout(() => {
+      Promise.all((JSON.parse(wanted) as NewTable[]).map((t) => api.unseen(t.name, t.fields, false, abort.signal).catch(() => []))).then((all) => { if (!abort.signal.aborted) setUnseen(once(all.flat(), (u) => u.table)) })
+    }, 400)
+    return () => { clearTimeout(timer); abort.abort() }
+  }, [api, wanted])
+  const seen = useMemo(() => once((JSON.parse(wanted) as NewTable[]).flatMap((t) => similarTables(t, tables)), (s) => s.table).map((about) => ({ about, table: tables.find((t) => t.name === about.table)! })), [wanted, tables])
+  return { seen, unseen }
+}
+const once = <T,>(list: T[], key: (x: T) => string) => list.filter((x, i) => list.findIndex((y) => key(y) === key(x)) === i).slice(0, 2)
+
 /** 已經有類似的表：先讓他看到那張長什麼樣子，可以直接去用；不理它也照樣能建。 */
 export function SimilarNote({ db, alike: { seen, unseen }, rows = 0, onUse, onLeave }: {
   db: string; alike: Alike; /** 要放進去的有幾筆。 */ rows?: number; /** 手上有資料時，直接放進那張表。 */ onUse?: (table: Table) => void; /** 要去看那張表了，先把這裡關掉。 */ onLeave: () => void
