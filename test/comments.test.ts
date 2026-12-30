@@ -329,3 +329,24 @@ test('停用之後讀得到留言，但不能再加、再刪', async () => {
     expect((await send('DELETE', url('comments', id))).status).toBe(409)
   } finally { await state('active') }
 })
+
+test('改自己的留言：要重新確認誰看得到，看過的不再提醒，新提到的才提醒', async () => {
+  const row = (await add('改留言')).id!
+  const c = await say(row, '@amy 請看', 'boss', to('amy'))
+  await ok('POST', url('mentions', 'seen'), { ids: [c.id] }, 'amy')
+  // 改的內容寫到他看不到的欄位時，和新的留言一樣要先確認。
+  expect((await send('PATCH', url('comments', c.id), { text: '@col 薪水', to: [to('col')] })).status).toBe(409)
+  const edited = await ok<RowComment>('PATCH', url('comments', c.id), { text: '@amy @seer 請再看', to: [to('amy'), to('seer')] })
+  expect(edited).toMatchObject({ id: c.id, at: c.at, text: '@amy @seer 請再看', edited: true, mentions: ['amy@example.com', 'seer@example.com'] })
+  expect((await ok<RowComment[]>('GET', on(row), undefined, 'amy'))[0]).toMatchObject({ text: '@amy @seer 請再看', edited: true })
+  expect((await mentions('amy')).some((m) => m.id === c.id)).toBe(false)
+  expect((await mentions('seer')).some((m) => m.id === c.id)).toBe(true)
+  // 不再提到的人，提醒也收回；以前確認過的不算數。
+  await ok('PATCH', url('comments', c.id), { text: '沒事了' })
+  expect((await mentions('seer')).some((m) => m.id === c.id)).toBe(false)
+  // 別人不能改，管理者也只能刪。
+  const hers = await say(row, '我寫的', 'amy')
+  expect((await send('PATCH', url('comments', hers.id), { text: 'x' })).status).toBe(404)
+  expect((await send('PATCH', url('comments', c.id), { text: 'x' }, 'amy')).status).toBe(404)
+  expect((await send('PATCH', url('comments', c.id), { text: ' ' })).status).toBeGreaterThanOrEqual(400)
+})

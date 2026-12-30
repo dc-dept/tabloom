@@ -126,8 +126,11 @@ export async function undoBooks(tx: Db, cat: Catalog, settings: Db, made: { name
     const { rows } = await settings.query<{ action: string }>('select action from tabloom.history where database_id = $1 and table_oid = $2 limit 2', [cat.meta.database, await tableOid(tx, cat, t)])
     if (rows.some((r) => r.action !== 'import') || rows.length > 1 || counts.has(t.name) && counts.get(t.name) !== n!.n) throw new UserError(`「${t.name}」已經有人改過內容，所以沒有刪除任何一張。不要的表格可以一張一張刪除。`, 409)
   }
-  const outside = gone.flatMap((t) => cat.incomingLinks(t.name)).find((l) => !inside.has(l.table.name))
-  if (outside) throw new UserError(`「${outside.table.name}」已經連到這一批的表格，所以沒有刪除任何一張。`, 409)
+  // 刪除、還救得回來的表格也算。
+  const all = await Catalog.load(tx, cat.schema, cat.meta, null, true)
+  const outside = gone.flatMap((t) => all.incomingLinks(t.name)).find((l) => !inside.has(l.table.name))
+  const aside = cat.aside.find((g) => g.table === outside?.table.name)
+  if (outside) throw new UserError(`${aside ? `刪除的「${aside.name}」` : `「${outside.table.name}」`}已經連到這一批的表格，所以沒有刪除任何一張。`, 409)
   const pairs = gone.flatMap((t) => t.fields.flatMap((f) => (f.via ? [f.via.table] : [])))
   // 彼此有連結，所以一次刪掉。
   await tx.query(`drop table ${[...new Set([...pairs, ...inside])].map((n) => cat.ref(n)).join(', ')}`)

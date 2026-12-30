@@ -1659,6 +1659,16 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '回覆同事的意見',
+    goal: '你負責這個工具。有兩位同事說了意見：想收到通知的那一則，告訴他下個月會加上；想換成紫色的那一則不打算改，告訴他可以在「顯示方式」自己換。',
+    before: async (_, db) => { await db.query(`insert into tabloom.feedback (text, screen, user_id) select v, 'grid', u.id from (values ('希望能寄信通知'), ('整個畫面想換成紫色')) t (v), tabloom.users u where u.admin`) },
+    limit: 10,
+    check: async (db) => {
+      const { rows } = await db.query<{ state: string; reply: string | null }>('select state, reply from tabloom.feedback order by id')
+      return unless(rows[0]!.state === 'planned' && !!rows[0]!.reply, '想收到通知的那一則沒有說會改') ?? unless(rows[1]!.state === 'declined' && !!rows[1]!.reply, '想換成紫色的那一則沒有說不改')
+    },
+  },
+  {
     id: '找誰更正',
     goal: '你是來查資料的同事。你發現「客戶」裡山海精機的聯絡人寫錯了，想更正。照畫面做做看；如果你自己改不了，在 done 後面寫下要找誰（寫出 email）。',
     as: 'view',

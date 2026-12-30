@@ -225,7 +225,8 @@ export async function renameTable(db: Db, cat: Catalog, table: Table, rawName: s
   return name
 }
 
-export async function dropTable(db: Db, cat: Catalog, table: Table) {
+/** 刪除前先確定沒有別的資料連到它；回傳要跟著刪除的明細表。 */
+export function checkDroppable(cat: Catalog, table: Table): string[] {
   checkNoCells(cat, table)
   // 明細就是這張表的內容，跟著刪除；另外還有別的資料連到明細時才擋下來。
   const details = [...new Set(table.fields.flatMap((f) => f.cell?.table ?? []))]
@@ -234,6 +235,11 @@ export async function dropTable(db: Db, cat: Catalog, table: Table) {
     const list = links.map((l) => `「${l.table.name}」的「${l.field.name}」`).join('、')
     throw new UserError(`還有欄位連到這張表：${list}。請先刪除這些欄位。`, 409)
   }
+  return details
+}
+
+export async function dropTable(db: Db, cat: Catalog, table: Table) {
+  const details = checkDroppable(cat, table)
   for (const f of table.fields) if (f.via) await db.query(`drop table ${cat.ref(f.via.table)}`)
   for (const name of details) {
     const detail = cat.table(name)
@@ -250,7 +256,7 @@ export async function dropTable(db: Db, cat: Catalog, table: Table) {
 export interface NewField { name: string; kind: EditableKind; options?: string[]; linkTable?: string }
 
 /** 太長時 PostgreSQL 會自己截斷，可能剩下半個中文字或變成同名。 */
-function fit(name: string, bytes = 63) {
+export function fit(name: string, bytes = 63) {
   while (Buffer.byteLength(name) > bytes) name = name.slice(0, -1)
   return name
 }

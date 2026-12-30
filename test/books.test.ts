@@ -109,6 +109,13 @@ test('整批改回：一次刪掉；有人改過內容就一張都不刪', async
   expect(refused).toMatchObject({ status: 409 })
   expect(refused.body.error).toContain('「零件」已經有人改過內容')
   expect(await tables()).toHaveLength(3)
+  // 刪除、還救得回來的表格連到這一批時，也說得出是哪一張。
+  await ok('POST', url('tables'), { name: '盤點', fields: [{ name: '編號', kind: 'text' }, { name: '零件', kind: 'link', linkTable: '零件' }] })
+  await pool.query("delete from tabloom.history where action <> 'import'")
+  await ok('DELETE', url('tables', '盤點'))
+  const held = await send('POST', url('books', 'undo'), { tables: body.tables })
+  expect(held.status).toBe(409); expect(held.body.error).toContain('刪除的「盤點」已經連到這一批')
+  expect(await tables()).toHaveLength(3)
   await pool.query(`drop schema ${SCHEMA} cascade; create schema ${SCHEMA}; delete from tabloom.fields; delete from tabloom.views; delete from tabloom.history`)
   await ok('POST', url('books', 'undo'), { tables: (await move(p)).body.tables })
   expect(await tables()).toEqual([])

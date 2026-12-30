@@ -200,9 +200,13 @@ test('欄位、選項與表格改名後照樣能用；刪除就停下來', async
   expect(r!.config).toMatchObject({ filters: [{ field: '進度' }], notify: { fields: ['經辦'] }, send: { fields: ['經辦'] }, create: { table: '驗收單', values: [{ from: '名稱' }, { self: true }, {}, { field: '結論', value: '待驗收' }] } })
   expect((await add({ 名稱: '甲', 進度: '完成', 經辦: 'part@example.com' }, 'boss', '專案')).automated).toMatchObject([{ told: 1, sent: 1, made: { table: '驗收單' } }])
   expect(await notices('part')).toHaveLength(1)
-  await ok('DELETE', url('tables', '驗收單'))
+  const { id } = await ok('DELETE', url('tables', '驗收單'))
   expect((await rules('boss', '專案'))[0]).toMatchObject({ active: false, error: '「驗收單」已經刪除' })
   expect((await add({ 名稱: '乙', 進度: '完成', 經辦: 'part@example.com' }, 'boss', '專案')).automated).toBeUndefined()
+  // 救回來就接著做。
+  await ok('POST', url('gone', id, 'restore'))
+  expect((await rules('boss', '專案'))[0]).toMatchObject({ active: true, error: null, config: { create: { table: '驗收單' } } })
+  expect((await add({ 名稱: '丙', 進度: '完成', 經辦: 'part@example.com' }, 'boss', '專案')).automated).toMatchObject([{ made: { table: '驗收單' } }])
 })
 
 test('用設定的人的權限做，不會讓人看到或做到權限以外的事', async () => {
