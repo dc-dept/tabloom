@@ -70,8 +70,10 @@ function keptAnswers(view: string, email: string): Kept {
 const alike = (fields: Field[], values: Record<string, CellValue>) => Object.fromEntries(Object.entries(values).filter(([name]) => fields.some((f) => f.name === name && f.kind !== 'longtext') && !/備註|附註|註記|備考|說明/.test(name)))
 
 /** 把表格變成一頁表單。只負責新增，看不到其他人填的內容。 */
-export function FormView<T>({ table, view, guest, kept, onSubmit, onWithdraw }: {
+export function FormView<T>({ table, view, keeper, guest, kept, onSubmit, onWithdraw }: {
   table: Table; view: View
+  /** 可以改這份表單。 */
+  keeper?: boolean
   /** 填的人不是成員，或只能看：送出後看不到自己填的那一筆。 */
   guest?: boolean
   /** 重新整理前填到一半的內容。 */
@@ -157,7 +159,7 @@ export function FormView<T>({ table, view, guest, kept, onSubmit, onWithdraw }: 
             )
           })}
           {pending.length > 0 && <p className="notice warn">{pending.map((f) => `「${f.name}」`).join('')}有新的內容，還沒受邀的同事看不到；管理者按「請同事填寫」就能給他們看。</p>}
-          {!all.length && <Hint>這份表單還沒有問題，請按上方的「修改表單」選擇要問什麼。</Hint>}
+          {!all.length && <Hint>{keeper ? '這份表單還沒有問題，請按上方的「修改表單」選擇要問什麼。' : '這份表單還沒有問題，請等管理者選好。'}</Hint>}
           {error && <p className="error" role="alert">{error.startsWith('沒有送出') ? error : `沒有送出：${error}`}</p>}
           {questions.length > 0 && <div className="form-actions"><button className="primary" disabled={busy}>送出</button></div>}
         </form>

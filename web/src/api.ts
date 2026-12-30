@@ -3,7 +3,7 @@ import type { Verdict, Inbox, MyFeedback } from '../../shared/feedback.ts'
 import type { Sprout, Worn } from '../../shared/sprout.ts'
 import type { MadeAnswers, MadeField, MadeMarks, MadeReady } from '../../shared/project.ts'
 import type { ReadersPage } from '../../shared/readers.ts'
-import type { AccessEvent, AccessTodo, OrgNews, RegroupInput, RegroupPreview, RegroupStart, Review, ReviewAnswer, RosterInput, RosterPreview } from '../../shared/org.ts'
+import type { AccessEvent, AccessTodo, Whom, OrgNews, RegroupInput, RegroupPreview, RegroupStart, Review, ReviewAnswer, RosterInput, RosterPreview } from '../../shared/org.ts'
 import type { AcrossConfig, AcrossGroups, AcrossPage } from '../../shared/across.ts'
 import { createContext, useContext } from 'react'
 import type { Impact, NewPlan, PlanNotice } from '../../shared/impact.ts'
@@ -203,7 +203,7 @@ export const account = {
   addMember: (id: string, email: string, access: Access | null, hidden: string[] = [], until?: string) =>
     request<Shared>('POST', path('databases', id, 'members'), { email, ...(access && { access, hidden }), ...(until && { until }) }),
   /** until 是 null 時不再有期限；沒有寫就照原本的。 */
-  setAccess: (id: string, user: string, access: Access, until?: null) => request<Shared>('PATCH', path('databases', id, 'members', user), { access, ...(until === null && { until }) }),
+  setAccess: (id: string, user: string, access: Access, until?: string | null) => request<Shared>('PATCH', path('databases', id, 'members', user), { access, ...(until !== undefined && { until }) }),
   followGroup: (id: string, user: string) => request<{ leftover: string[] }>('POST', path('databases', id, 'members', user, 'follow'), {}).then((r) => r.leftover),
   shareGroup: (id: string, group: string, access: 'view' | 'edit', hidden: string[]) => request<Omit<Shared, 'token'>>('POST', path('databases', id, 'groups'), { group, access, hidden }),
   setGroupAccess: (id: string, share: string, access: 'view' | 'edit') => request<{ unshared: string[] }>('PATCH', path('databases', id, 'groups', share), { access }),
@@ -212,7 +212,7 @@ export const account = {
   myRequest: (id: string) => request<MyRequest>('GET', path('databases', id, 'requests', 'mine')),
   ask: (id: string, access: 'view' | 'edit', note: string) => request('POST', path('databases', id, 'requests'), { access, note }),
   requests: (id: string) => request<AccessRequest[]>('GET', path('databases', id, 'requests')),
-  approve: (id: string, ask: string, access: 'view' | 'edit', hidden: string[], until?: string) => request<Shared>('POST', path('databases', id, 'requests', ask, 'approve'), { access, hidden, ...(until && { until }) }),
+  approve: (id: string, ask: string, access: 'view' | 'edit', hidden: string[], open: string[], until?: string) => request<Shared>('POST', path('databases', id, 'requests', ask, 'approve'), { access, hidden, open, ...(until && { until }) }),
   refuse: (id: string, ask: string, reply: string) => request('POST', path('databases', id, 'requests', ask, 'refuse'), { reply }),
 
   /** 組織異動與權限檢查。 */
@@ -224,6 +224,7 @@ export const account = {
   startRegroup: (from: string[]) => request<RegroupStart>('POST', '/org/regroup/start', { from }),
   previewRegroup: (input: RegroupInput) => request<RegroupPreview>('POST', '/org/regroup/preview', input),
   applyRegroup: (input: RegroupInput & { seen: string }) => request('POST', '/org/regroup', input),
+  whom: () => request<Whom>('GET', '/access/whom'),
   accessTodo: () => request<AccessTodo>('GET', '/access/todo'),
   review: (id: string) => request<Review>('GET', path('databases', id, 'review')),
   answerReview: (id: string, answer: ReviewAnswer) => request<{ leftover: string[] }>('POST', path('databases', id, 'review'), answer).then((r) => r.leftover),

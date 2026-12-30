@@ -46,9 +46,14 @@ export class Requests {
 
   async list(database: string): Promise<AccessRequest[]> {
     const { rows } = await this.#db.query<AccessRequest>(
-      `select r.id::text, u.email, r.access, r.note, to_json(r.at) #>> '{}' as at, coalesce(s.access, m.access) as has
+      `select r.id::text, u.email, r.access, r.note, to_json(r.at) #>> '{}' as at, coalesce(s.access, m.access) as has,
+              case when m.user_id is null and (e.what = 'lose' or exists (select from tabloom.past_limits p where p.database_id = r.database_id and p.who = r.user_id::text)) then json_build_object(
+                'hidden', array(select p.table_name from tabloom.past_limits p where p.database_id = r.database_id and p.who = r.user_id::text and p.config ->> 'hidden' = 'true' order by 1),
+                'part', array(select p.table_name from tabloom.past_limits p where p.database_id = r.database_id and p.who = r.user_id::text and p.config ->> 'hidden' is distinct from 'true' order by 1),
+                'ended', case when e.what = 'lose' and e.why = 'overdue' then to_json(e.at) #>> '{}' end) end as before
          from (${WAITING}) r join tabloom.users u on u.id = r.user_id
          left join tabloom.members m on m.database_id = r.database_id and m.user_id = r.user_id left join tabloom.shares s on s.id = m.share_id
+         left join lateral (select e.what, e.why, e.at from tabloom.access_events e where e.database_id = r.database_id and e.user_id = r.user_id and e.what in ('get', 'lose', 'change') order by e.id desc limit 1) e on true
         where r.database_id = $1 order by r.id`, [database])
     return rows
   }

@@ -89,6 +89,10 @@ export interface ReviewPerson { id: string; email: string; access: Reach; why: D
 export interface ReviewTeam { id: string; name: string; access: 'view' | 'edit'; size: number; /** 部門調整前的人。 */ leftover: boolean }
 export interface Review { people: ReviewPerson[]; teams: ReviewTeam[] }
 export interface ReviewAnswer { keep: string[]; remove: string[]; follow: string[]; keepTeams: string[]; stopTeams: string[] }
+/** 期限到了、現在打不開的資料庫；at 是停止的時間。 */
+export interface Ended { id: string; name: string; at: string; /** 要找誰。 */ manager: string }
+/** 沒有資料可以看的人，為什麼、可以找誰。 */
+export interface Whom { ended: Ended[]; admins: string[] }
 export interface AccessTodo { /** 自己管理的資料庫有幾項要確認。 */ reviews: { id: string; name: string; count: number; until: string | null }[]; /** 系統管理員要看的。 */ held: number; renamed: number }
 /** 這麼多天沒有打開過，就請負責人看看。 */
 export const IDLE_DAYS = 90

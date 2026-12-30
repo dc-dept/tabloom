@@ -1445,7 +1445,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
         {phone && careLine}
         {!isForm && !layout?.page && !(phone && (editable || own)) && <LinkedRow db={db} table={table} tables={tables} onMap={onMap} />}
         {!inTitle && switcher}
-        {isForm ? (
+        {isForm ? own && (
           <div className="toolbar">
             <button className="tool" onClick={() => setModal({ type: 'editForm' })}>修改表單</button>
             <button className="tool" data-guide="share-form" onClick={() => setModal({ type: 'shareForm' })}>請同事填寫</button>
@@ -1585,7 +1585,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
           </AddOption>
         ) : <div className="empty"><h2>這個{layout.label}原本使用的欄位{table.partial ? '沒有開放給你' : '已經不能用了'}</h2><p>請在上方選擇「{layout.by}」。</p></div>)}
         {isForm && (
-          <FormView key={formed} table={table} view={view}
+          <FormView key={formed} keeper={own} table={table} view={view}
             onSubmit={async (values) => { const row = await api.insert(table.name, values, undefined, view!.id); if (row.id) history.record({ remove: [row.id] }); return row }}
             onWithdraw={table.can.delete && table.restorable ? (row) => history.apply({ remove: [row.id!] }) : null} />
         )}
