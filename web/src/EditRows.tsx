@@ -4,7 +4,7 @@ import { isBorrowed, type CellValue, type ChartPick, type Field, type Filter, ty
 import { display, rowTitle } from './format.ts'
 import { Cell } from './Grid.tsx'
 import { useRows, type Edit, type LayoutProps } from './layout.ts'
-import { isComposing, Hint } from './ui.tsx'
+import { isComposing, Hint, LockIcon } from './ui.tsx'
 import { AddOption, ValueInput } from './ValueInput.tsx'
 
 const STEP = 20
@@ -24,7 +24,7 @@ export function nameOf(table: Table, row: Row) {
 export function EditCell({ table, field, row, mark, open, onEdit }: { table: Table; field: Field; row: Row; mark?: number; /** 一出現就能直接打。 */ open?: boolean; onEdit: Edit }) {
   const [draft, setDraft] = useState<{ value: CellValue; label: string | null } | null>(open && !field.readonly && !field.primaryKey ? { value: row.values[field.name] ?? null, label: row.labels[field.name] ?? null } : null)
   const done = useRef(false)
-  if (field.readonly || field.primaryKey || isUpload(field.kind)) return <span className="edit-fixed" title={isUpload(field.kind) ? undefined : '這一格是自動算出來的，不能直接改'}><Cell field={field} row={row} terms={[]} due={false} mark={mark} /></span>
+  if (field.readonly || field.primaryKey || isUpload(field.kind)) return <span className="edit-fixed" title={isUpload(field.kind) ? undefined : '這一格是自動算出來的，不能直接改'}><Cell field={field} row={row} terms={[]} due={false} mark={mark} />{!isUpload(field.kind) && <LockIcon />}</span>
   const was = row.values[field.name] ?? null
   const finish = (save: boolean, value = draft?.value ?? null, label = draft?.label ?? null) => {
     if (done.current) return

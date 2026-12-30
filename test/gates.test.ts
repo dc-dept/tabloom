@@ -365,7 +365,7 @@ test('看過之後對方又改了內容，不能照舊同意；刪掉的那一�
 
 test('能建新表的人把自己的欄位連過來時，也不能順便新增', async () => {
   await signUp('cre')
-  await ok('own', 'POST', url('members'), { email: 'gate_cre@example.com', access: 'create' })
+  await ok('own', 'POST', url('members'), { email: 'gate_cre@example.com', access: 'edit' })
   await gate({ fields: ['版本'], add: true })
   await ok('cre', 'POST', url('tables'), { name: '我的', fields: [{ name: '名稱', kind: 'text' }, { name: '料', kind: 'text' }] })
   const mine = (await ok<Row>('cre', 'POST', url('tables', '我的', 'rows'), { values: { 名稱: 'x', 料: '偷加的料號' } })).id!

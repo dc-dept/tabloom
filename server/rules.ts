@@ -94,7 +94,8 @@ export async function checkRule(db: Db, cat: Catalog, table: Table, rule: NewRul
   }
 }
 
-export async function createRule(tx: pg.PoolClient, cat: Catalog, table: Table, rule: NewRule) {
+/** was 是要換掉的那一條。 */
+export async function createRule(tx: pg.PoolClient, cat: Catalog, table: Table, rule: NewRule, was?: string) {
   const { fields, period } = resolve(cat, table, rule)
   const same = (a: NewRule) => a.kind === rule.kind && JSON.stringify(a.kind === 'unique' ? ruleFields(a).toSorted() : ruleFields(a))
     === JSON.stringify(rule.kind === 'unique' ? ruleFields(rule).toSorted() : ruleFields(rule))
@@ -106,7 +107,7 @@ export async function createRule(tx: pg.PoolClient, cat: Catalog, table: Table, 
   const { total, reversed } = await checkRule(tx, cat, table, rule)
   if (total + reversed.total) throw new UserError('現有的資料還不符合這條規則，請先處理列出的資料。', 409)
 
-  for (const r of old) await dropRule(tx, cat, table, r.name)
+  for (const name of new Set([...old.map((r) => r.name), ...(was === undefined ? [] : [was])])) await dropRule(tx, cat, table, name)
   const name = quote(RULE_PREFIX + randomBytes(6).toString('hex'))
   const where = `where (${fields.map((f) => filled(f)).join(' and ')})`
   if (!period) {

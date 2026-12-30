@@ -53,8 +53,8 @@ export function PrintDialog({ order, name, fields, items, total, folded, people,
 }
 
 /** 印在紙上的樣子：只有標題與表格，沒有選單與按鈕。平常看不到，列印時才出現。 */
-export function PrintSheet({ table, title, note, fields: all, groupBy, page, arrangement, each, sign, onDone }: {
-  table: Table; title: string; note: string; fields: Field[]; groupBy: Field[]; page: RowPage; arrangement: Arrangement; each: boolean; sign: boolean; onDone: () => void
+export function PrintSheet({ table, title, note, fields: all, groupBy, page, arrangement, each, sign, notices, onDone }: {
+  table: Table; title: string; note: string; fields: Field[]; groupBy: Field[]; page: RowPage; arrangement: Arrangement; each: boolean; sign: boolean; /** 貼在表上的告示。 */ notices: string[]; onDone: () => void
 }) {
   // 分組的內容已經寫在小標題，不必每一列再印一次。
   const fields = all.filter((f) => !groupBy.includes(f))
@@ -91,6 +91,7 @@ export function PrintSheet({ table, title, note, fields: all, groupBy, page, arr
       <style>{`@page { size: A4 ${fields.length > 6 ? 'landscape' : 'portrait'}; margin: 12mm; }`}</style>
       <h1>{title}</h1>
       <p>{note}</p>
+      {notices.map((n) => <p key={n}><strong>{n}</strong></p>)}
       <table>
         <thead><tr>{fields.map((f) => <th key={f.name} data-kind={f.kind}>{f.name}</th>)}{sign && <th className="sign">簽名</th>}</tr></thead>
         {page.groups.map((g) => {

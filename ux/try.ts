@@ -2,6 +2,7 @@
 //   node ux/try.ts serve <成績檔.jsonl>     在背景執行
 //   node ux/try.ts start <任務> [手機]      開始，印出目標；加上「手機」就用手機大小的畫面做
 //   node ux/try.ts click <x> <y>            另有 doubleclick、rightclick、drag、type、key、scroll、choose、file、look
+//   node ux/try.ts as <看／改／管>      換一個人看同一份資料，前一個人的畫面留著（驗收用）
 //   node ux/try.ts ai <要說的話>            跟任務裡的 AI 助理說話；話裡寫「（貼上）」就會換成剪貼簿的內容
 //   node ux/try.ts open <網址>             點 AI 助理給的連結
 //   node ux/try.ts done [感想] ／ giveup [原因]
@@ -13,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Browser, FileChooser, Page } from 'playwright-core'
 import { fingerDrag, Person, typeText } from './person.ts'
+import { ACCEPT } from './accept.ts'
 import { BIG } from './big.ts'
 import { GUIDES } from './guides.ts'
 import { skim } from './words.ts'
@@ -20,13 +22,14 @@ import { EDITING } from './editing.ts'
 import { LIFE } from './life.ts'
 import { HARDER } from './harder.ts'
 import { MIXED } from './mixed.ts'
+import { NEWER } from './newer.ts'
 import { MESSY } from './messy.ts'
 import { ROLES } from './roles.ts'
 import { SCENARIOS } from './scenarios.ts'
 import { TASKS as SHORT, type Task } from './tasks.ts'
 import { launch, newWorld } from './world.ts'
 
-const TASKS = [...SHORT, ...SCENARIOS, ...HARDER, ...MESSY, ...EDITING, ...BIG, ...ROLES, ...GUIDES, ...LIFE, ...MIXED]
+const TASKS = [...SHORT, ...SCENARIOS, ...HARDER, ...MESSY, ...EDITING, ...BIG, ...ROLES, ...GUIDES, ...LIFE, ...MIXED, ...NEWER, ...ACCEPT]
 
 const PORT = Number(process.env.UX_TRY_PORT ?? 4555)
 const [command = '', ...args] = process.argv.slice(2)
@@ -75,17 +78,10 @@ const look = async () => {
   return `畫面：${path}`
 }
 
-async function start(id: string, device?: string) {
-  const found = TASKS.find((t) => t.id === id), task = found && device === '手機' ? { ...found, phone: true } : found
-  if (!task) return `沒有這個任務。可以選：${TASKS.map((t) => t.id).join('、')}`
-  const old = now
-  now = null
-  await old?.page.context().close()
-  await old?.world.close()
-  const world = await newWorld({ big: task.big, /* 叫 me 的話，「等 me 同意」會被看成等自己。大資料的範本已經建好帳號。 */ ...(!task.big && task.id !== '看整個平台' && { me: 'lin@example.com' }), ...(task.company && { oidc: { issuer: 'https://sso.tabloom.example', clientId: 'x', clientSecret: 'x' } }) })
-  await task.before?.(world.call, world.pool, world.colleague)
-  const page = await world.open(browser, { ...task, home: true })
-  now = { task, world, page, person: new Person(page), log: [], chooser: null, started: Date.now(), waits: [], typed: 0 }
+/** 每個身分各自的畫面。 */
+const people = new Map<string, { page: Page; person: Person }>()
+
+async function prepare(page: Page, task: Task) {
   busy.clear()
   page.on('request', (r) => { if (['fetch', 'xhr'].includes(r.resourceType())) busy.add(r) })
   page.on('requestfinished', (r) => { busy.delete(r) }).on('requestfailed', (r) => { busy.delete(r) })
@@ -95,7 +91,22 @@ async function start(id: string, device?: string) {
     const stub = () => { HTMLInputElement.prototype.showPicker = function () { (window as { picker?: HTMLInputElement }).picker = this } }
     await page.addInitScript(stub); await page.evaluate(stub)
   }
-  page.on('filechooser', (c) => { now!.chooser = c })
+  page.on('filechooser', (c) => { if (now?.page === page) now.chooser = c })
+  return page
+}
+
+async function start(id: string, device?: string) {
+  const found = TASKS.find((t) => t.id === id), task = found && device === '手機' ? { ...found, phone: true } : found
+  if (!task) return `沒有這個任務。可以選：${TASKS.map((t) => t.id).join('、')}`
+  const old = now
+  now = null
+  await old?.page.context().close()
+  await old?.world.close()
+  const world = await newWorld({ big: task.big, /* 叫 me 的話，「等 me 同意」會被看成等自己。大資料的範本已經建好帳號。 */ ...(!task.big && task.id !== '看整個平台' && { me: 'lin@example.com' }), ...(task.company && { oidc: { issuer: 'https://sso.tabloom.example', clientId: 'x', clientSecret: 'x' } }) })
+  await task.before?.(world.call, world.pool, world.colleague)
+  const page = await prepare(await world.open(browser, { ...task, home: true, tour: task.first }), task)
+  now = { task, world, page, person: new Person(page), log: [], chooser: null, started: Date.now(), waits: [], typed: 0 }
+  people.clear(); people.set(task.as === 'view' ? '看' : task.as === 'edit' ? '改' : '管', { page, person: now.person })
   if (task.clipboard) await page.evaluate((t) => navigator.clipboard.writeText(t), task.clipboard)
   return `目標：${task.goal}\n${await look()}`
 }
@@ -109,12 +120,24 @@ async function act(name: string, a: string[]): Promise<string> {
   let note = '', since = Date.now()
   switch (name) {
     case 'look': return look()
+    case 'as': {
+      const who = a[0] ?? '', as = ({ 看: 'view', 改: 'edit', 管: undefined } as const)[who as '看']
+      if (!['看', '改', '管'].includes(who)) return '寫法：as 看、as 改 或 as 管'
+      if (!people.has(who)) {
+        const page = await prepare(await now.world.open(browser, { ...task, as, email: who === '看' ? 'reader@example.com' : 'editor@example.com', home: true }), task)
+        people.set(who, { page, person: new Person(page) })
+      }
+      Object.assign(now, people.get(who)!, { chooser: null })
+      busy.clear()
+      await now.page.bringToFront()
+      return look()
+    }
     case 'click': {
       // 系統的下拉選單不會出現在截圖裡，所以把選項念出來。
       const options = await page.evaluate(([px, py]) => {
         const el = document.elementFromPoint(px!, py!)?.closest('select, label')
         const select = el instanceof HTMLSelectElement ? el : null
-        return select && !select.disabled ? [...select.options].map((o) => o.text) : null
+        return select && !select.disabled ? [...select.options].map((o) => (o.parentElement instanceof HTMLOptGroupElement ? `${o.parentElement.label}：${o.text}` : o.text)) : null
       }, [x, y])
       await page.mouse.click(x, y)
       if (options) { await page.keyboard.press('Escape').catch(() => {}); note = `下拉選單打開了，選項有：${options.map((o) => o || '（空白）').join('、')}。用 choose ${x} ${y} <選項> 選取。` }

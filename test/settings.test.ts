@@ -27,6 +27,15 @@ test('更新、存進新的種類之後，換回上一版還是啟動得了', as
   await pool.query(`insert into tabloom.things values ('file')`)
 })
 
+test('換回還沒有版本紀錄的舊版、再換到新版，放寬的規定會回來', async () => {
+  await pool.query(clean)
+  await applyOnce(pool, after)
+  await pool.query(before)
+  await expect(pool.query(`insert into tabloom.things values ('file')`)).rejects.toThrow('kinds')
+  await applyOnce(pool, after)
+  await pool.query(`insert into tabloom.things values ('file')`)
+})
+
 test('執行到一半失敗時什麼都不留下，下次會重新執行', async () => {
   const broken = 'create table tabloom.half (id int); select 1 / 0'
   await expect(applyOnce(pool, broken)).rejects.toThrow()

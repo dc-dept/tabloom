@@ -1,7 +1,10 @@
+import type { Chapter } from './tour.ts'
 // 前後端共用的型別與欄位規則。
 import type { DbState } from './registry.ts'
 
 import type { AcrossConfig } from './across.ts'
+
+import type { Sign } from './sign.ts'
 
 import type { Display } from './theme.ts'
 
@@ -263,6 +266,8 @@ export interface ViewConfig extends Arrangement {
   marks?: Mark[]
   /** 只存在「全部資料」：從範本建立時放進來的範例是哪幾筆；group 相同的是同一次建立的。 */
   sample?: Sample
+  /** 這張表已經刪除，7 天內還救得回來。 */
+  deleted?: Deleted
 }
 export interface Sample { template: string; group: string; ids: string[] }
 
@@ -288,7 +293,7 @@ export interface ChartConfig {
 /** 時間軸與日曆從 by 開始；沒有 end 就只有一天。日曆只用到 end。 */
 export interface TimelineConfig {
   end?: string
-  /** 相同內容的放在同一列，例如會議室；沒有就是一筆一列。 */
+  /** 相同內容的放在同一列，例如會議室；沒有就是一筆一列。看板用它再分成幾排，例如負責人。 */
   lane?: string
   color?: string
   /** 連到自己這張表的欄位：這一件要等哪幾件做完。 */
@@ -420,11 +425,20 @@ export interface Ask { id: string; field: string; message: string; by: string | 
 /** sent 是已經回報、對方還沒改好的。 */
 export interface AskedOf { table: string; rows: Row[]; sent: string[] }
 /** 看的人說某一筆有錯。label 是 null 表示那一筆已經刪除；keep 表示由我處理。 */
-export interface Report { id: string; table: string; row: string; label: string | null; note: string; by: string | null; at: string; done: string | null; mine: boolean; keep: boolean }
+export interface Report {
+  id: string; table: string; row: string; label: string | null; note: string; by: string | null; at: string; done: string | null; mine: boolean; keep: boolean
+  /** 他直接填好的內容。before 是現在的；was 是他寫的時候看到的，後來又被改過才有。 */
+  edits: (FieldEdit & { was?: CellValue })[]
+  /** 照他寫的改了、維護的人自己改好，還是看過決定不改（reply 是原因）；這個功能出現以前處理的是 null。 */
+  how: Settled | null; reply: string
+  /** 說的人看過結果了。 */
+  seen: boolean
+}
+export type Settled = 'applied' | 'done' | 'kept'
 /** 留言時要讓誰看到、要不要通知他。fields 是寫的人知道對方看不到、也確認過沒有寫到的欄位。 */
 export interface CommentTo { user: string; mention: boolean; fields: string[] }
 /** 一筆資料上的留言。mentions 是提到的同事的 email。 */
-export interface RowComment { id: string; by: string | null; at: string; text: string; mine: boolean; mentions: string[]; /** 提到我，還沒看過。 */ unseen?: boolean }
+export interface RowComment { id: string; by: string | null; at: string; text: string; mine: boolean; mentions: string[]; /** 送出以後又改過。 */ edited?: boolean; /** 提到我，還沒看過。 */ unseen?: boolean }
 /** 留言時可以提到的同事；missing 是我看得到、他看不到的欄位。 */
 export interface Commenter { id: string; email: string; missing: string[] }
 /** 有人在留言裡提到我，還沒看過。 */
@@ -464,13 +478,38 @@ export interface AskProgress {
   unknown: number
 }
 /** 本人可以直接填新內容的欄位；連到別張表的要由維護的人挑。只能看的人每一欄都是 readonly，所以不看它。 */
-export const canPropose = (f: Field) => !f.primaryKey && !f.formula && !isBorrowed(f) && !f.linkTable
+export const canPropose = (f: Field) => !f.primaryKey && !f.formula && !isBorrowed(f) && !f.linkTable && f.kind !== 'masked'
+/** 說「這筆有錯」時可以直接填的欄位。圖片與檔案用文字說，才不必另外管誰打得開。 */
+export const canCorrect = (f: Field) => canPropose(f) && f.kind !== 'image' && f.kind !== 'file' && f.kind !== 'other'
 export interface Proposal { field: string; value: CellValue }
 export const canBeAsked = (f: Field) => !isBorrowed(f) && (f.kind === 'person' || (f.kind === 'text' && /e-?mail|信箱|電子郵件/i.test(f.name)))
 
 /** 每隔幾天確認一次。 */
 export const CHECK_EVERY: Record<number, string> = { 7: '每週', 30: '每個月', 90: '每三個月', 180: '每半年', 365: '每年' }
+/** 很少改的表，不用請人確認；存成一百年。 */
+export const NEVER = 36_500
+/** 表名旁邊的一句：誰負責、最後一次修改的時間（看不到全部的人沒有）；outside 是還有其他程式直接寫入，那些不算在內。 */
+export interface Care { who: string; mine: boolean; at: string | null; outside: boolean }
+/** 以前常常在改、現在停下來的表格：幾天沒有人改了，之後適合多久確認一次。 */
+export interface Quiet { table: string; days: number; every: number }
+/** 一年內有幾個星期改過、第一次到最後一次隔幾天、到現在幾天。 */
+interface Pace { weeks: number; span: number; days: number }
+/** 平常多久改一次的三倍，至少兩個月。 */
+const patience = ({ weeks, span }: Pace) => Math.max(60, 3 * span / (weeks - 1))
+/** 四個星期以上有人改過，才看得出平常多久改一次；剛建好時集中改的幾天不算。 */
+export const isQuiet = (p: Pace) => p.weeks >= 4 && p.days >= patience(p)
+/** 之後多久確認一次：比平常改的間隔長，才不會一直問。 */
+export const sureEvery = (p: Pace) => Object.keys(CHECK_EVERY).map(Number).find((n) => n >= patience(p)) ?? 365
 export interface TableCheck { every: number; /** 負責的人的 email。 */ who: string }
+
+/** 為什麼看不出有沒有人用：別的程式可能直接讀、報告會定時送出、有自動化、表單開放給大家填、有人設了提醒。 */
+export type IdleWhy = 'direct' | 'report' | 'automation' | 'form' | 'remind'
+/** due 是哪一天自動封存；null 是看不出有沒有人用，所以只問、不自動封存。mine 是由目前這個人決定。 */
+export interface IdleTable { since: string; due: string | null; why: IdleWhy[]; mine: boolean }
+/** by 是 null 表示自動封存的。can 是能不能拿回來或刪除；ask 是封存很久了，該決定要不要刪除。 */
+export interface ArchivedTable { at: string; by: string | null; can: boolean; mine: boolean; ask: boolean }
+/** use 是還在用，之後再問；keep 是一直留著；free 是不用特別留著了。 */
+export type IdleAction = 'use' | 'keep' | 'free' | 'archive' | 'restore'
 
 export interface Table {
   name: string
@@ -497,12 +536,20 @@ export interface Table {
   marks: Mark[]
   /** 約定多久確認一次內容；at 是上次確認的時間，mine 表示由目前這個人負責。 */
   check?: TableCheck & { at: string | null; by: string | null; mine: boolean }
+  /** 貼在整張表上、會到期的告示。 */
+  sign?: Sign
   /** 正在請每個人確認自己的資料。 */
   ask?: Ask
   /** 這張表有些修改要負責人同意才會生效。 */
   gate?: Gate
   /** 從範本建立的，可能還有範例。 */
   sampled?: true
+  /** 很久沒有人用，正在問負責人；只有能調整這張表的人看得到。 */
+  idle?: IdleTable
+  /** 已經收進封存區：只能看，也不列在平常的清單裡。 */
+  archived?: ArchivedTable
+  /** 說好一直留著，沒人用也不封存。 */
+  kept?: true
   /** 目前的資料庫角色在這張表能做的事。 */
   can: { insert: boolean; update: boolean; delete: boolean; alter: boolean }
   /** 刪除一筆資料後可以復原。 */
@@ -515,13 +562,21 @@ export const canArrange = ({ can }: Table) => can.update || can.alter
 /** 能替整張表負責：說內容都對、請大家確認。只看得到一部分的人不知道其他的對不對。 */
 export const canKeep = (table: Table) => canArrange(table) && seesAll(table)
 
+/** 這張表的結構與權限由他決定；封存時不能調整，但仍然由他負責。 */
+export const ownsTable = (table: Table) => table.can.alter || !!table.archived?.can
+
 /** 每一筆的每一欄都看得到。 */
 export const seesAll = (table: Table) => !table.limit && !table.partial
 
 /** 搜尋的文字用空格隔開，每一段都要找到。 */
 export const searchTerms = (search: string) => search.split(/\s+/).filter(Boolean)
 
-export interface DatabaseContents { tables: Table[]; canCreateTables: boolean; /** 本人在每張表上次停在哪裡。 */ last: Record<string, LastViews>
+/** 刪除的表格：oid 是它的編號，name 是原本的名稱，who 是當時已經在這個資料庫裡的人，of 是它屬於哪一張（明細表）。 */
+export interface Deleted { oid: string; name: string; at: string; by: string; email: string; who: string[]; of?: string }
+/** 自己救得回來的表格；by 是別人刪除的。 */
+export interface GoneTable { id: string; name: string; at: string; by?: string }
+
+export interface DatabaseContents { /** 7 天內刪除、還救得回來的表格。 */ gone: GoneTable[]; tables: Table[]; canCreateTables: boolean; /** 本人在每張表上次停在哪裡。 */ last: Record<string, LastViews>
   /** 左側清單的分組：表格名稱對應到組名，大家一樣。 */ groups: Record<string, string>; /** 本人釘選在最上面的表格。 */ pinned: string[]; /** 本人收起來的分組。 */ folded: string[] }
 /** 上次停在哪個畫面（null 是全部資料），以及看過哪些。 */
 export interface LastViews { view: string | null; seen: string[]; /** 上次打開的時間。 */ at: string }
@@ -530,8 +585,8 @@ export interface SavedQuestion { table: string; text: string }
 
 export type SslMode = 'verify' | 'require' | 'disable'
 
-export interface Me { id: string; email: string; admin: boolean; display: Display; /** 這個應用程式在平台上的負責人。 */ owner?: true }
-export interface User extends Omit<Me, 'owner' | 'display'> { active: boolean }
+export interface Me { id: string; email: string; admin: boolean; display: Display; /** 走完的導讀章節；沒有的話就是還沒看過也沒跳過。 */ toured?: Chapter[]; /** 這個應用程式在平台上的負責人。 */ owner?: true }
+export interface User extends Omit<Me, 'owner' | 'display' | 'toured'> { active: boolean }
 
 export interface Database {
   id: string
@@ -553,11 +608,18 @@ export interface Database {
   asking: number
   /** 停用之後只能看，封存之後打不開。 */
   state: DbState
+  /** 測試區大家共用的示範資料，每天重建。 */
+  playground?: true
+  /** 由系統管理員配發的，連線的密碼只有 tabloom 知道。 */
+  given: boolean
 }
 
+/** 按下重建之前要看清楚的。 */
+export interface PlaygroundPlan { /** 會清掉的表格。 */ tables: string[]; /** 重建前的內容留給誰看。 */ manager: string; /** 已經有上一次留下的。 */ before: boolean }
+
 /** tabloom 替成員建立帳號時給的權限；null 表示成員使用自己的 PostgreSQL 帳號。 */
-/** create 是可以改，也能建立新表。 */
-export type Access = 'view' | 'edit' | 'create'
+/** edit 的人也能建立新表，並管理自己建立的。 */
+export type Access = 'view' | 'edit'
 
 export interface Member {
   userId: string
@@ -585,7 +647,7 @@ export interface AccessRequest { id: string; email: string; access: 'view' | 'ed
 /** 自己申請到哪裡了。member 表示已經可以用。 */
 export interface MyRequest { state: 'none' | 'waiting' | 'refused' | 'member'; reply: string }
 /** 給其他程式或 AI 助理直接連線的 PostgreSQL 帳號。 */
-export interface AppAccount { id: string; name: string; username: string; access: Exclude<Access, 'create'> }
+export interface AppAccount { id: string; name: string; username: string; access: Access }
 /** 密碼只在建立或更換時出現一次，tabloom 不保存。 */
 export interface AppConnection { name: string; host: string; port: number; database: string; schema: string; ssl: SslMode; username: string; password: string }
 
@@ -593,10 +655,11 @@ export interface AppConnection { name: string; host: string; port: number; datab
 export interface AccessKey { id: string; name: string; tables: string[]; usedAt: string | null; /** 只開放一部分的表格。 */ limits: MemberLimit[]; /** 以前選過、後來拿掉的表格原本的限制；再選回來時沿用。 */ past: MemberLimit[] }
 
 /** 個人金鑰：能做的是本人的權限，再減去沒勾選的。who 是誰的，只有管理者看別人的時候才有。 */
-export interface MemberKey { id: string; name: string; tables: string[]; write: boolean; create: boolean; usedAt: string | null; expiresAt: string; who?: string }
-export interface KeySettings { name: string; tables: string[]; write: boolean; create: boolean }
+export interface MemberKey { id: string; name: string; tables: string[]; write: boolean; create: boolean; confirm: boolean; usedAt: string | null; expiresAt: string; who?: string }
+/** confirm 是每次寫入前都先請本人確認；沒有寫就維持原本的，新開的則是不用。 */
+export interface KeySettings { name: string; tables: string[]; write: boolean; create: boolean; confirm?: boolean }
 export const KEY_DAYS = [30, 90, 365]
-/** 一小時內 AI 可以直接寫入幾筆；超過的都要本人在畫面上確認。 */
+/** 本人沒有要求每次確認時，一小時內 AI 可以直接寫入幾筆；超過的都要本人在畫面上確認。 */
 export const FREE_ROWS = 20
 /** AI 用個人金鑰送來的一次修改。table 是 null 時，那張表已經刪除或看不到了。 */
 export interface KeyChange { id: string; key: string; table: string | null; action: 'insert' | 'update' | 'create'; rows: number; state: 'waiting' | 'done' | 'undone' | 'refused'; at: string; undoable: boolean }
@@ -823,10 +886,28 @@ export interface Change {
   revive?: boolean
   /** 合併兩筆時，別張表連過來的資料跟著改；和這張表的修改一起成功或一起不改。 */
   others?: { table: string; update: NonNullable<Change['update']> }[]
+  /** 別張表連著的資料一起刪除，或一起救回；和這張表的一起成功或一起不改。 */
+  also?: { table: string; remove?: string[]; restore?: string[] }[]
   /** 這一欄填的是接著編的號碼；有人先用掉時，從最後一號接著編。 */
   number?: Numbering[]
   /** 這一欄只是換了寫法，或把選項併在一起，不是內容變了；用到原本寫法的條件跟著改。 */
   same?: string
+}
+
+/** 刪除之前，別的資料有哪些連著要刪的這幾筆。 */
+export interface Attached {
+  table: string
+  /** 用哪幾欄連過來。 */
+  fields: string[]
+  total: number
+  /** 一定要挑一筆，不能變空白的那一欄。 */
+  required?: string
+  /** 不能一起刪除的原因：沒有權限、要先經過同意、刪了救不回來。 */
+  blocked?: 'can' | 'gate' | 'lost'
+  /** 認得出是哪一筆的內容；太多筆時只有前面的。deeper 是還有別的資料連著它。 */
+  rows: { id: string; label: string | null; about: Record<string, CellValue>; deeper?: true }[]
+  /** 其餘的編號，不列出內容。 */
+  rest: string[]
 }
 
 export interface ChangeResult {
@@ -1297,6 +1378,14 @@ export interface AutomationCheck { seenBy: string[]; now: number; sample: { labe
 /** 一次修改之後自動做了什麼。 */
 export interface Automated { name: string; made?: { table: string; ids: string[] }; /** 通知了幾個人。 */ told: number; /** 要通知的就是改的人自己。 */ self?: true; /** 有幾筆會通知其他系統。 */ sent?: number; note?: string }
 export interface Notice { id: string; /** 看不到條件用的欄位時是 null。 */ name: string | null; table: string; row: string; label: string; by: string | null; at: string }
+
+/** 訂閱之後要不要寄信：不寄、改了就寄（一小時最多一封），或每天早上一封。 */
+export type WatchMail = 'no' | 'soon' | 'day'
+/** 自己訂閱的一張表，或其中一筆。label 是 null 表示那一筆已經刪除，或現在看不到。 */
+export interface Watch { id: string; table: string; row: string | null; label: string | null; mail: WatchMail }
+export interface WatchList { /** 能不能寄信。 */ mail: boolean; watches: Watch[] }
+/** 訂閱的東西從上次看過之後，別人改了什麼；at 是算到什麼時候。 */
+export interface WatchNews { id: string; table: string; row: string | null; label: string | null; at: string; news: WeekTable }
 
 /** 能用來判斷「變成」的欄位：內容存在這張表，由人填的。 */
 export const canTrigger = (f: Field) => !f.readonly && !f.primaryKey && !isBorrowed(f) && !f.via && !f.formula && OPS[f.kind].length > 0 && f.kind !== 'other' && f.kind !== 'masked'

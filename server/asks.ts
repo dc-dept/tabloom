@@ -1,5 +1,5 @@
 import type pg from 'pg'
-import { canBeAsked, canPropose, type AskProgress, type AskedOf, type Proposal, type Table } from '../shared/types.ts'
+import { canBeAsked, canPropose, type AskProgress, type AskedOf, type Field, type Proposal, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, transaction, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -17,6 +17,23 @@ const fieldOf = (table: Table, name: string) => {
   const field = table.fields.find((f) => f.name === name)
   if (!table.primaryKey || !field || !canBeAsked(field)) throw new UserError('原本用來找本人的欄位已經不在，或換了類型。')
   return field
+}
+
+/** 對方填好的新內容。送出前就說哪裡看不懂，不要等維護的人照著改時才發現。 */
+export async function readProposals(target: pg.Pool, cat: Catalog, table: Table, changes: Proposal[], can: (f: Field) => boolean): Promise<Proposal[]> {
+  if (!changes.length) return []
+  return transaction(target, async (tx) => {
+    const done: Proposal[] = []
+    for (const c of changes) {
+      const f = table.fields.find((x) => x.name === c.field && can(x))
+      if (!f || (c.value !== null && (typeof c.value === 'boolean') !== (f.kind === 'checkbox'))) throw new UserError(`「${c.field}」不能這樣改，請用文字說明。`)
+      if (typeof c.value !== 'string' || !c.value.trim() || !['number', 'date', 'datetime', 'select', 'person'].includes(f.kind)) { done.push(c); continue }
+      const [value] = await convert(tx, cat, f, [c.value])
+      if (value === undefined) throw new UserError(`「${c.field}」寫的「${c.value}」${f.kind === 'number' ? '不是數字，請只填數字' : f.kind === 'date' || f.kind === 'datetime' ? '不是看得懂的日期，請寫成像 2020/2/28' : '不在可以選的裡面'}。`)
+      done.push({ ...c, value })
+    }
+    return done
+  })
 }
 
 export class Asks {
@@ -73,19 +90,7 @@ export class Asks {
 
   async answer(cat: Catalog, table: Table, email: string, user: string, row: string, ok: boolean, note: string, changes: Proposal[]) {
     if (!table.ask) throw new UserError('對方已經不需要確認了。', 404)
-    for (const c of changes) if (!table.fields.some((f) => f.name === c.field && canPropose(f))) throw new UserError(`「${c.field}」不能這樣改，請用文字說明。`)
-    // 送出前就說哪裡看不懂，不要等維護的人照著改時才發現。
-    const read = await transaction(this.#target, async (tx) => {
-      const done: Proposal[] = []
-      for (const c of changes) {
-        const f = table.fields.find((x) => x.name === c.field)!
-        if (typeof c.value !== 'string' || !c.value.trim() || !['number', 'date', 'datetime', 'select', 'person'].includes(f.kind)) { done.push(c); continue }
-        const [value] = await convert(tx, cat, f, [c.value])
-        if (value === undefined) throw new UserError(`「${c.field}」寫的「${c.value}」${f.kind === 'number' ? '不是數字，請只填數字' : f.kind === 'date' || f.kind === 'datetime' ? '不是看得懂的日期，請寫成像 2020/2/28' : '不在可以選的裡面'}。`)
-        done.push({ ...c, value })
-      }
-      return done
-    })
+    const read = await readProposals(this.#target, cat, table, changes, canPropose)
     const mine = (await this.mine(cat, email)).find((m) => m.table === table.name)
     if (!mine?.rows.some((r) => r.id === row)) throw new UserError('這一筆已經回覆過，或不是你的資料。', 409)
     await this.#db.query('insert into tabloom.answers (ask_id, row_id, user_id, ok, note, changes) values ($1, $2, $3, $4, $5, $6) on conflict do nothing', [table.ask.id, row, user, ok, note, JSON.stringify(read)])

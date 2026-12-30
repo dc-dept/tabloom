@@ -1,4 +1,5 @@
 import { createPortal } from 'react-dom'
+import { Charm } from './Festive.tsx'
 import { brandName, useLook } from './theme.ts'
 import { Children, isValidElement, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type MouseEvent as Clicked, type ReactNode } from 'react'
 import type { CellValue, Field, ViewKind } from '../../shared/types.ts'
@@ -204,7 +205,7 @@ export const isComposing = (e: React.KeyboardEvent) => e.nativeEvent.isComposing
 /** 公司的標誌與名稱；沒有設定時是 tabloom 的。 */
 export function BrandMark() {
   const { brand } = useLook()
-  return <>{brand.logo ? <img src={brand.logo} alt="" /> : <Logo />}<span className="ellipsis">{brandName(brand)}</span></>
+  return <>{brand.logo ? <img src={brand.logo} alt="" /> : <Logo />}<span className="ellipsis">{brandName(brand)}</span><Charm /></>
 }
 
 const BAR = { home: 'M3 11l9-8 9 8M5.5 9.5V20h5v-6h3v6h5V9.5', table: 'M4 5h16v14H4zM4 10h16M10 10v9', list: 'M4 6h16M4 12h16M4 18h16',
@@ -227,6 +228,9 @@ const VIEW_ICONS: Record<ViewKind, string> = {
 /** 從分頁就看得出點進去是圖表、日曆還是表格。 */
 export const ViewIcon = ({ kind }: { kind: ViewKind }) =>
   <svg className="view-icon" data-kind={kind} width="14" height="14" viewBox="0 0 16 16" aria-hidden><path d={VIEW_ICONS[kind]} /></svg>
+
+/** 只能看、不能直接改的。 */
+export const LockIcon = () => <svg className="lock-icon screen-only" width="12" height="12" viewBox="0 0 16 16" aria-hidden><path d="M3.5 7.5h9V14h-9zM5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5" /></svg>
 
 /** 做完的訊息：第一句是結果，粗體，掃一眼就知道；後面的補充淡一點。引號裡的標點不算。 */
 export function Said({ text }: { text: string }) {
