@@ -475,8 +475,8 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
         }} />}
         {modal === 'templates' && <TemplatesDialog start={trying} db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables ?? []} onClose={close}
           onOpen={(name, view) => { setPasting(null); go(id, name, view) }}
-          onUse={async (template, hidden, at) => {
-            const made = await api!.useTemplate(template, hidden), now = await refetch()
+          onUse={async (template, stage, at) => {
+            const made = await api!.useTemplate(template, stage), now = await refetch()
             setPasting(null)
             const to = now?.tables.find((t) => t.name === (at ? made.tables.find((n) => bareName(n) === at.table) : made.table))
             go(id, to?.name ?? made.table, to && (at?.view ? to.views.find((v) => v.name === at.view)?.id : at ? undefined : lastView(to)))
@@ -484,7 +484,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
         {modal === 'plan' && <PlanDialog tables={current?.tables ?? []} onClose={close} onCreated={async (name, view) => { await reload(); go(id, name, view) }} />}
         {modal === 'newTable' && (
           <NewTableDialog onPlan={() => setModal('plan')} db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables ?? []} onClose={close} onTemplate={() => { setTrying(undefined); setModal('templates') }}
-            onCreate={async (name, fields, hiddenFrom) => { const t = await api!.createTable(name, fields, hiddenFrom); await reload(); go(id, t.name) }} />
+            onCreate={async (name, fields, stage) => { const t = await api!.createTable(name, fields, stage); await reload(); go(id, t.name) }} />
         )}
       </div>
       <PictureViewer />
