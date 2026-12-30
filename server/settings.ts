@@ -1,8 +1,27 @@
+import { createHash } from 'node:crypto'
 import type { Db } from './db.ts'
+
+/**
+ * 每一版的設定只執行一次，用內容的雜湊值記住是哪一版。
+ * 換回上一版時，那一版以前執行過，所以跳過，不會把新版放寬的規定改回去而無法啟動。
+ * 因此設定只能增加或放寬：舊版還在用的表、欄位不能刪除、改名或加上更嚴的規定。
+ */
+export async function applyOnce(db: Db, sql: string) {
+  const version = createHash('sha256').update(sql).digest('hex')
+  const { rows: [made] } = await db.query<{ made: boolean }>(`select to_regclass('tabloom.applied') is not null as made`)
+  if (made!.made && (await db.query('select from tabloom.applied where version = $1', [version])).rowCount) return
+  // 一次送出的好幾句是同一個交易；新舊兩個版本同時啟動時輪流執行。
+  await db.query(`
+    select pg_advisory_xact_lock(hashtext('tabloom.settings'));
+    ${sql};
+    create table if not exists tabloom.applied (version text primary key, at timestamptz not null default now());
+    insert into tabloom.applied (version) values ('${version}') on conflict do nothing;
+  `)
+}
 
 /** 建立 tabloom 自己的設定表，都放在設定資料庫的 tabloom schema。 */
 export async function ensureSettings(db: Db) {
-  await db.query(`
+  await applyOnce(db, `
     create schema if not exists tabloom;
     create table if not exists tabloom.users (
       id bigint generated always as identity primary key,
@@ -602,4 +621,6 @@ export async function ensureSettings(db: Db) {
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)
+  // 上面跳過時也要清掉過期的。
+  await db.query('delete from tabloom.sessions where expires_at < now(); delete from tabloom.invites where expires_at < now()')
 }
