@@ -131,6 +131,8 @@ export async function ensureSettings(db: Db) {
       foreign key (database_id, user_id) references tabloom.members (database_id, user_id) on delete cascade
     );
     create index if not exists member_keys_member on tabloom.member_keys (database_id, user_id);
+    -- 不管幾筆，寫入前都先請本人確認。以前開的金鑰照原本的做法。
+    alter table tabloom.member_keys add column if not exists confirm_writes boolean not null default false;
     -- 用個人金鑰送來的修改。waiting 要由本人在畫面上確認才會寫入；payload 加密，寫入後改存怎麼復原。
     create table if not exists tabloom.key_changes (
       id bigint generated always as identity primary key,
