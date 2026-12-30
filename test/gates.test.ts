@@ -417,6 +417,25 @@ test('等同意的圖片與附件：要同意的人先看得到，其他人不�
   }
   expect((await decide('boss', [{ id: one!.id }])).body).toEqual({ done: 1, left: [] })
   expect([await opens('bob', ref), await opens('boss', ref, one!.id)]).toEqual([true, true])
+  // 送出時是文字，同意之前那一欄換成圖片：新增、修改、同意時才編好的號碼都不寫進去。
+  const second = await upload(2), third = await upload(3)
+  await change('amy', { update: [{ id: row, values: { 文: second } }] }, P)
+  await ok('amy', 'POST', url('tables', P, 'rows'), { values: { 名稱: '乙', 文: third } })
+  await ok('own', 'PATCH', url('tables', P, 'fields', '文'), { kind: 'image' })
+  for (const p of await here()) {
+    expect(await opens('boss', p.action === 'add' ? third : second, p.id)).toBe(false)
+    const { status, body } = await decide('boss', [{ id: p.id }])
+    expect([status, body.error]).toEqual([409, expect.stringContaining('還只是文字')])
+  }
+  expect(await here()).toHaveLength(2)
+  expect((await now(P)).map((r) => r['文'])).toEqual([null])
+  // 換成圖片後重新送的可以；之前就在等的那一欄不會跟著變成可以。
+  await change('amy', { update: [{ id: row, values: { 圖: await upload(4) } }] }, P)
+  expect((await decide('boss', (await here()).filter((p) => p.action === 'edit').map((p) => ({ id: p.id })))).status).toBe(409)
+  await change('amy', { update: [{ id: row, values: { 文: second } }] }, P)
+  expect((await decide('boss', (await here()).filter((p) => p.action === 'edit').map((p) => ({ id: p.id })))).body).toEqual({ done: 1, left: [] })
+  expect((await now(P)).map((r) => r['文'])).toEqual([second])
+  for (const p of await here()) await decide('boss', [{ id: p.id }], false, '重送')
   await gate({}, P)
 })
 

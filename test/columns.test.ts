@@ -3,6 +3,7 @@ import type { AccessKey, DatabaseContents, Member, Row, RowPage, Table } from '.
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/roles.ts'
+import { timeless } from './timeless.ts'
 
 // 每位同事、每把共用金鑰看得到哪幾欄。看不到與遮住的原文，從任何地方都不能拿到，直接連資料庫也不行。
 
@@ -127,7 +128,7 @@ test('下載、修改紀錄、最近刪除也看不到原文', async () => {
     const { status, text } = await send('GET', path, undefined, 'cview')
     expect(status, path).toBe(200)
     // 時間的小數（例如 57.345527）會剛好和內容一樣，所以不看。
-    expect(text.replace(/T\d\d:\d\d:\d\d\.\d+/g, ''), path).not.toMatch(SECRET)
+    expect(timeless(text), path).not.toMatch(SECRET)
     expect(text, path).not.toMatch(/手機|薪資/)
   }
 })
@@ -257,7 +258,7 @@ test('共用金鑰也能限制哪幾筆與哪幾欄', async () => {
   for (const q of [{ filters: [{ field: '手機', op: 'contains', value: '345' }] }, { sorts: [{ field: '薪資' }] }, { groupBy: { field: '手機' } }, { totals: [{ field: '薪資', op: 'sum' }] }, { totals: [{ field: '手機', op: 'filled' }] }]) {
     const res = await ai('/api/v1/tables/員工/query', q)
     expect(res.statusCode).toBeGreaterThanOrEqual(400)
-    expect(res.body).not.toMatch(SECRET)
+    expect(timeless(res.body)).not.toMatch(SECRET)
   }
   expect((await ai('/api/v1/tables/員工/query', { search: '345' })).json().total).toBe(0)
   const lent = (await ai('/api/v1/tables/假單/query', {})).json().rows[0].values
@@ -356,15 +357,15 @@ test('自己的 AI 金鑰和本人一樣，看不到也改不到', async () => {
   expect((await ai('POST', '/tables/員工/query', {})).json().rows[0].values).toMatchObject({ 名稱: '王○明', 部門: '業務' })
   for (const res of [await ai('GET', '/tables'), await ai('POST', '/tables/員工/query', {}), await ai('GET', `/tables/員工/rows/${at.A}`), await ai('POST', '/tables/公告/query', {}), await ai('GET', '/doubts')]) {
     expect(res.statusCode, res.body).toBe(200)
-    expect(res.body).not.toMatch(/王小明|0912345678|7777|手機|薪資|年薪/)
+    expect(timeless(res.body)).not.toMatch(/王小明|0912345678|7777|手機|薪資|年薪/)
   }
   for (const field of ['名稱', '手機', '薪資']) for (const res of [await ai('PATCH', '/tables/員工/rows', { rows: [{ id: at.A, values: cells({ [field]: '1' }) }] }), await ai('POST', '/tables/員工/rows', { rows: [{ values: cells({ [field]: '1' }) }] })]) {
     expect(res.statusCode, res.body).toBeGreaterThanOrEqual(400)
-    expect(res.body).not.toMatch(/王小明|0912345678|7777/)
+    expect(timeless(res.body)).not.toMatch(/王小明|0912345678|7777/)
   }
   const saved = await ai('PATCH', '/tables/員工/rows', { rows: [{ id: at.A, values: cells({ 部門: '研發' }) }] })
-  expect([saved.statusCode, /王小明|0912345678|7777/.test(saved.body)], saved.body).toEqual([200, false])
-  for (const path of [url('my-keys'), url('ai-changes'), url('news'), url('tables', '員工', 'history')]) expect((await send('GET', path, undefined, 'cedit')).text, path).not.toMatch(/王小明|0912345678|7777|手機|薪資/)
+  expect([saved.statusCode, /王小明|0912345678|7777/.test(timeless(saved.body))], saved.body).toEqual([200, false])
+  for (const path of [url('my-keys'), url('ai-changes'), url('news'), url('tables', '員工', 'history')]) expect(timeless((await send('GET', path, undefined, 'cedit')).text), path).not.toMatch(/王小明|0912345678|7777|手機|薪資/)
   // 主管看得到的紀錄是完整的。
   expect((await query('員工', {}, 'cowner')).rows.find((r) => r.id === at.A)!.values).toMatchObject({ 名稱: '王小明', 手機: '0912345678', 薪資: '7777', 部門: '研發' })
 })

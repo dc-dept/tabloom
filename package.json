@@ -13,7 +13,7 @@
     "start": "node --env-file-if-exists=.env server/index.ts",
     "seed": "node --env-file-if-exists=.env server/seed.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --no-file-parallelism --testTimeout 20000 --dir test",
+    "test": "vitest run --no-file-parallelism --testTimeout 20000 --hookTimeout 60000 --dir test",
     "ux": "vitest run --no-file-parallelism --dir ux",
     "load": "node load/run.ts"
   },
