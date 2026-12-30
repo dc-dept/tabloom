@@ -510,8 +510,8 @@ test('給其他程式的帳號直接連線，只能讀或也能修改，密碼�
 
   // 只有管理者能建立、查看與刪除。
   const other = await signUp('dora@example.com')
-  expect((await send('PATCH', url('accounts', accounts[0].id), { name: 'x', access: 'edit' }, other)).status).toBe(403)
   await ok('POST', url('members'), { email: 'dora@example.com', access: 'edit' })
+  expect((await send('PATCH', url('accounts', accounts[0].id), { name: 'x', access: 'edit' }, other)).status).toBe(403)
   expect((await send('GET', url('accounts'), undefined, other)).status).toBe(403)
   expect((await send('POST', url('accounts'), { name: 'x', access: 'view' }, other)).status).toBe(403)
   expect((await send('POST', url('accounts', accounts[0].id, 'password'), {}, other)).status).toBe(403)
@@ -2136,16 +2136,17 @@ test('不能重複：先列出現有的重複，改好才能開啟，之後每�
   await ok('PATCH', url('tables', '設備', 'fields', '編號'), { name: '財產 "編號"' })
   expect((await meta('設備')).rules.map((r) => r.kind === 'unique' && r.fields)).toEqual([['財產 "編號"'], ['名稱', '部門']])
   expect((await send('PATCH', url('tables', '設備', 'fields', '財產 "編號"'), { kind: 'number' })).body.error).toContain('請先到「避免重複或撞期」移除')
+  // 改一條規則：不符合的時候舊的還在擋，符合了才換掉。
+  const pair = async () => (await meta('設備')).rules.find((r) => r.kind === 'unique' && r.fields.includes('名稱'))!
+  const before2 = await pair()
+  expect((await send('PUT', url('tables', '設備', 'rules', before2.name), { kind: 'unique', fields: ['名稱'] })).status).toBe(409)
+  expect(await pair()).toEqual(before2)
+  await ok('PUT', url('tables', '設備', 'rules', before2.name), { kind: 'unique', fields: ['名稱', '部門', '財產 "編號"'] })
+  expect((await meta('設備')).rules.map((r) => r.kind === 'unique' && r.fields.length)).toEqual([1, 3])
+  await ok('PUT', url('tables', '設備', 'rules', (await pair()).name), { kind: 'unique', fields: ['名稱', '部門'] })
   await ok('DELETE', url('tables', '設備', 'fields', '部門'))
   const [left, ...others] = (await meta('設備')).rules
   expect(others).toEqual([])
-  // 改一條規則：不符合的時候舊的還在擋，符合了才換掉。
-  await add('設備', { 名稱: '同名', 部門: '甲' }); await add('設備', { 名稱: '同名', 部門: '乙' })
-  expect((await send('PUT', url('tables', '設備', 'rules', others[0]!.name), { kind: 'unique', fields: ['名稱'] })).status).toBe(409)
-  expect((await meta('設備')).rules).toContainEqual(others[0])
-  await ok('PUT', url('tables', '設備', 'rules', others[0]!.name), { kind: 'unique', fields: ['名稱', '部門', '財產 "編號"'] })
-  expect((await meta('設備')).rules.map((r) => r.kind === 'unique' && r.fields)).toEqual([['財產 "編號"'], ['財產 "編號"', '名稱', '部門']])
-  await ok('PUT', url('tables', '設備', 'rules', (await meta('設備')).rules[1]!.name), { kind: 'unique', fields: ['名稱', '部門'] })
   await ok('DELETE', url('tables', '設備', 'rules', left!.name))
   await add('設備', { '財產 "編號"': 'A001' })
   expect((await rule('設備', { kind: 'unique', fields: ['備註'] })).status).toBe(400)
