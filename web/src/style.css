@@ -2142,3 +2142,6 @@ th:has(+ .add) > .resizer { right: 0; }
 .popover > label + .tool { align-self: end; }
 /* 裡面有一排可以左右滑的按鈕時，不能把整個畫面撐寬，手機上會整頁往左偏。 */
 .table-head > .toolbar, .toolbar > .popover, .toolbar > .popover > * { min-width: 0; max-width: 100%; }
+
+/* 大家在用你的資料。 */
+.shelf.readers a { justify-content: space-between; } .shelf.readers a strong { flex: 0 1 auto; min-width: 0; } .shelf.readers a .hint { flex: 0 1 auto; text-align: right; } .shelf.readers b { font-weight: 600; color: var(--text); }

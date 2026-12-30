@@ -7468,6 +7468,42 @@ test('修改要先經過同意：設定、送出、同意、退回、一次處�
   } finally { await world.close() }
 })
 
+test('維護的人在首頁和表格選單看得到大概有多少人在用自己的資料', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser, { home: true })
+  let phone: Page | undefined
+  try {
+    page.setDefaultTimeout(5000)
+    const home = page.getByRole('region', { name: '首頁', exact: true })
+    await home.getByRole('region', { name: '表格', exact: true }).waitFor()
+    // 沒什麼人看時首頁不多一段。
+    expect(await home.getByRole('region', { name: '大家在用你的資料' }).count()).toBe(0)
+    await world.pool.query(`
+      insert into tabloom.users (email, password_hash) select 'peer' || i || '@example.com', 'x' from generate_series(1, 24) i;
+      insert into tabloom.members (database_id, user_id, access) select d.id, u.id, 'view' from tabloom.databases d, tabloom.users u where u.email like 'peer%';
+      insert into tabloom.groups (name) values ('業務部'), ('資訊部');
+      insert into tabloom.group_members select g.id, u.id from tabloom.groups g join tabloom.users u on u.email like 'peer%' and (u.id % 2 = 0) = (g.name = '業務部');
+      insert into tabloom.prefs (database_id, user_id, key, value) select m.database_id, m.user_id, 'view:' || 'public."專案"'::regclass::oid, '{"view":null,"seen":[]}' from tabloom.members m where m.access = 'view'`)
+    await page.reload()
+    await home.getByRole('region', { name: '大家在用你的資料' }).getByRole('link', { name: /專案.*20 位以上，來自/ }).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-readers.png` })
+    await home.getByRole('button', { name: '看每一張表' }).click()
+    await page.getByRole('dialog').getByRole('link', { name: /客戶.*看的人還不多/ }).click()
+    await page.getByRole('heading', { name: '客戶' }).waitFor()
+    await page.getByRole('button', { name: '表格選項' }).click()
+    await page.getByRole('menuitem', { name: /大家在用你的資料/ }).or(page.getByRole('button', { name: /大家在用你的資料/ })).click()
+    await page.getByRole('dialog').getByRole('link', { name: /專案/ }).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-readers-dialog.png` })
+
+    phone = await world.open(browser, { like: page, home: true, phone: true })
+    await phone.getByRole('region', { name: '大家在用你的資料' }).scrollIntoViewIfNeeded()
+    if (process.env.SHOT) await phone.screenshot({ path: `${process.env.SHOT}-readers-phone.png` })
+  } finally {
+    for (const p of [page, phone]) await p?.context().close()
+    await world.close()
+  }
+})
+
 test('有人在等的事首頁看得到；手機上同意申請、送出修改、留言都不會被擠出畫面', { timeout: 60_000 }, async () => {
   const world = await newWorld()
   const shot = async (p: Page, name: string) => { if (process.env.SHOT) await p.screenshot({ path: `${process.env.SHOT}-${name}.png` }) }
