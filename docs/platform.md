@@ -27,6 +27,12 @@ PLATFORM={"launch":"ticket","userToken":"x-user","requestId":"x-request-id","err
 
 `DATABASE_URL`、`TABLOOM_SECRET` 與 `DATABASE_HOSTS` 和平常一樣。不能同時使用 `OIDC_*`。健康檢查用 `/health`，不必登入，也不查資料庫。映像檔用一般使用者（1000）執行，不需要寫入磁碟。
 
+## 平台的 AI 助手
+
+有些平台會讀應用程式附的助手設定（名稱、範例問題、提示詞）。把平台要的 JSON 放在 `ASSISTANT`，tabloom 就原樣放在 `/assistant.json`，不用登入就讀得到，所以不要寫機密。
+
+還沒在「讓我的 AI 幫忙」開放表格的人，AI 問有哪些表格時會得到空的清單與開放的方法，不算出錯；直接查詢或修改仍然會被拒絕。
+
 ## 自帶 PostgreSQL
 
 還沒有可以用的資料庫服務時，可以在平台上多放一個容器：`ghcr.io/dc-dept/tabloom:hosted-db`（[deploy/hosted](../deploy/hosted)，PostgreSQL 18）。它用 999 執行，資料放在 `/var/lib/postgresql`，這個路徑要由平台保留。平台通常不備份，所以適合試用；重要的資料請放在有人備份的資料庫。
