@@ -8,7 +8,7 @@ import type { Message } from './deliver.ts'
 import { UserError } from './errors.ts'
 import type { Prefs } from './prefs.ts'
 import { countReminders, type Viewer } from './rows.ts'
-import { tableOid, type Owner } from './trash.ts'
+import { tableOid, tableOids, type Owner } from './trash.ts'
 import type pg from 'pg'
 
 // 換人負責：接手的人一打開就看得懂，負責的人離開後不會沒有人管。不會自動換人，由管理者決定。
@@ -78,8 +78,9 @@ export class Handoff {
     const { rows } = await this.#db.query<{ key: string; value: string | null }>(`select key, value from tabloom.prefs where database_id = $1 and user_id = $2 and (starts_with(key, '${HANDED}') or key = '${TOOK}')`, [owner.database, owner.user])
     if (!rows.length) return []
     const told = new Map(rows.map((r) => [r.key, r.value])), keeper = await keepers(this.#db, owner.database), found: Handed[] = []
-    for (const t of cat.tables.filter((t) => canKeep(t) && !t.sampled && !t.practice && !cat.cellsIn(t.name).length)) {
-      const oid = await tableOid(target, cat, t), key = told.has(HANDED + oid) ? HANDED + oid : told.has(TOOK) ? TOOK : null
+    const mine = cat.tables.filter((t) => canKeep(t) && !t.sampled && !t.practice && !cat.cellsIn(t.name).length), oids = await tableOids(target, cat, mine)
+    for (const t of mine) {
+      const oid = oids.get(t.name)!, key = told.has(HANDED + oid) ? HANDED + oid : told.has(TOOK) ? TOOK : null
       if (key && keeper.of(t.name, oid).id === owner.user) found.push({ table: t.name, from: told.get(key)! })
     }
     return found
@@ -98,10 +99,10 @@ export class Handoff {
   async leaving(target: Db, cat: Catalog, owner: Owner): Promise<Leaving[]> {
     const keeper = await keepers(this.#db, owner.database), found: Leaving[] = []
     const { rows: stays } = await this.#db.query<{ key: string; value: string }>(`select key, value from tabloom.prefs where database_id = $1 and user_id = $2 and starts_with(key, '${STAY}') and at > now() - interval '${STAY_DAYS} days'`, [owner.database, owner.user])
-    for (const table of cat.tables) {
-      // 每一格的內容跟著攤開來填的那張表。
-      if (!canKeep(table) || cat.cellsIn(table.name).length) continue
-      const oid = await tableOid(target, cat, table), a = keeper.assigned(table.name, oid)
+    // 每一格的內容跟著攤開來填的那張表。
+    const kept = cat.tables.filter((t) => canKeep(t) && !cat.cellsIn(t.name).length), oids = await tableOids(target, cat, kept)
+    for (const table of kept) {
+      const oid = oids.get(table.name)!, a = keeper.assigned(table.name, oid)
       if (!a || a.id === owner.user || (a.here && (a.idle === null || a.idle < AWAY_DAYS || stays.some((s) => s.key === STAY + oid && s.value === a.id)))) continue
       found.push(await this.#next(cat, owner, table, oid, a, keeper.owner))
     }

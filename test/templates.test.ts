@@ -115,16 +115,16 @@ test('範本不會有真的聯絡方式或網址', () => {
   for (const [at] of text.matchAll(/[\w.]+@[\w.]+|https?:\/\/[\w.]+/g)) expect(at).toMatch(/\.example$|^https:\/\/example\.com$/)
 })
 
-test('任何一天建立都不會撞到規則，範例的日期都是平日', async () => {
-  for (const today of ['2027-01-01', '2027-02-28', '2028-02-29', '2027-10-31']) {
-    for (const t of TEMPLATES) await use(t.id, { clock: { ...clock, today } })
-    await pool.query(`drop schema ${SCHEMA} cascade; create schema ${SCHEMA}; delete from tabloom.fields; delete from tabloom.views`)
-  }
+test.each(['2027-01-01', '2027-02-28', '2028-02-29', '2027-10-31'])('任何一天建立都不會撞到規則：%s', async (today) => {
+  for (const t of TEMPLATES) await use(t.id, { clock: { ...clock, today } })
+}, 60_000)
+
+test('範例的日期都是平日', () => {
   expect(sampleDay('2027-03-17', 3)).toBe('2027-03-22')
   expect(sampleDay('2027-03-20', 0)).toBe('2027-03-22')
   expect(sampleDay('2027-03-22', -1)).toBe('2027-03-19')
   expect(sampleYearDay('2027-01-01', 0.9)).toBe('2027-01-01')
-}, 60_000)
+})
 
 test('已經有同名的表格時另外取名，連結、統計與報告都用新的那一組', async () => {
   await use('equipment')

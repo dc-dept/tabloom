@@ -1,7 +1,7 @@
 import { canKeep, isQuiet, seesAll, sureEvery, type Care, type Quiet, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import type { Db } from './db.ts'
-import { tableOid } from './trash.ts'
+import { tableOid, tableOids } from './trash.ts'
 
 /** 一次最多問這麼多張，先問停最久的；其他的等這幾張處理完。 */
 const AT_ONCE = 3
@@ -49,7 +49,7 @@ export async function quietOf(db: Db, target: Db, cat: Catalog, { database, user
   const keeper = await keepers(db, database)
   if (keeper.owner.alone || await cat.meta.hasWriters()) return []
   const oids = new Map<number, string>()
-  for (const t of mine) { const oid = await tableOid(target, cat, t); if (keeper.of(t.name, oid).id === user) oids.set(oid, t.name) }
+  for (const [name, oid] of await tableOids(target, cat, mine)) { if (keeper.of(name, oid).id === user) oids.set(oid, name) }
   if (!oids.size) return []
   const { rows } = await db.query<{ oid: string; weeks: number; span: number; days: number }>(
     `select table_oid::text as oid, count(distinct date_trunc('week', at))::int as weeks,

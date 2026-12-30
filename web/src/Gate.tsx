@@ -269,7 +269,7 @@ export function GateDialog({ table, field, onClose, onDone }: { table: Table; /*
     <Dialog use="gate" title={`「${table.name}」的修改要不要先經過同意`} onClose={onClose}>
       <form className="gate-form" onSubmit={(e) => { e.preventDefault(); save.run() }}>
         <Hint>要同意的修改會先送給負責人，表上維持原本的內容，同意後才會換。貼上、匯入、表單、AI 和其他程式都一樣。</Hint>
-        {/* 還沒讀到原本的設定就先選，讀到時會被蓋掉。 */}
+        {/* 讀到原本的設定以前不能選，不然選好的會被蓋掉。 */}
         <fieldset className="rule-kinds" disabled={!setup}><legend>哪些修改要先同意</legend>
           {setup?.config && <label className="toggle"><input type="radio" name="gate" checked={off} onChange={() => set({ off: true })} />都不用，直接生效</label>}
           <label className="toggle"><input type="radio" name="gate" checked={!off && !some} onChange={() => set({ off: false, fields: 'all' })} />每一欄都要</label>
@@ -281,7 +281,7 @@ export function GateDialog({ table, field, onClose, onDone }: { table: Table; /*
             : <Hint>刪除一筆也要同意，不然刪掉再重新新增就能繞過。</Hint>)}
         </fieldset>
         {!off && <>
-          <fieldset className="rule-kinds"><legend>誰改的要先同意</legend>
+          <fieldset className="rule-kinds" disabled={!setup}><legend>誰改的要先同意</legend>
             <label className="toggle"><input type="radio" name="gate-who" checked={only === null} onChange={() => set({ only: null })} />每個人，除了下面可以同意的人</label>
             <label className="toggle"><input type="radio" name="gate-who" checked={only !== null} onChange={() => set({ only: only ?? [] })} />只有這幾位</label>
             {only !== null && <div className="picks">{members.filter((m) => !m.always).map((m) => <label className="toggle" key={m.id}><input type="checkbox" checked={only.includes(m.id)} disabled={people.includes(m.id)} onChange={(e) => set({ only: toggle(only, m.id, e.target.checked) })} />{m.email}</label>)}</div>}

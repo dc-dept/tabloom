@@ -119,9 +119,9 @@ test('訂閱的表和那一筆被別人改了，左邊的提醒會說；看過�
     await shot(phone, 'phone')
     await phone.getByRole('button', { name: '所有表格', exact: true }).click()
     await phone.locator('.sidebar[data-open="true"]').getByText('客戶', { exact: true }).click()
-    await phone.getByRole('button', { name: '訂閱', exact: true }).waitFor()
+    await phone.getByRole('button', { name: '✓ 已訂閱', exact: true }).waitFor()
     await shot(phone, 'phone-table')
-    await phone.getByRole('button', { name: '訂閱', exact: true }).click()
+    await phone.getByRole('button', { name: '✓ 已訂閱', exact: true }).click()
     await phone.getByText('你還訂閱了').waitFor()
     await shot(phone, 'phone-dialog')
   } finally {

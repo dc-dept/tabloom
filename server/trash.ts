@@ -330,6 +330,12 @@ export async function tableOid(db: Db, cat: Catalog, table: Table | string) {
   return Number(rows[0]!.oid)
 }
 
+/** 一次查很多張表的編號；一張一張查，表很多時會很慢。 */
+export async function tableOids(db: Db, cat: Catalog, tables: readonly Table[]) {
+  const { rows } = await db.query<{ oid: string }>('select r::regclass::oid::text as oid from unnest($1::text[]) with ordinality as x(r, n) order by n', [tables.map((t) => cat.ref(t))])
+  return new Map(tables.map((t, i) => [t.name, Number(rows[i]!.oid)]))
+}
+
 export async function columnNames(db: Db, ref: string) {
   const { rows } = await db.query<{ attnum: number; attname: string }>(
     `select attnum, attname from pg_attribute where attrelid = $1::regclass and attnum > 0 and not attisdropped and attgenerated = ''`, [ref])
