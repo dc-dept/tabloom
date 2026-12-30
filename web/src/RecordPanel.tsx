@@ -12,8 +12,9 @@ import { linkTo } from './place.ts'
 import { PeerNote } from './Peers.tsx'
 import { usePlace } from './together.ts'
 import { PinButton } from './Shelf.tsx'
+import { WatchButton } from './Watches.tsx'
 import { Comments } from './Comments.tsx'
-import { RowReports, toFix, useReports } from './Reports.tsx'
+import { RowReports, SayWrong, toFix, useReports } from './Reports.tsx'
 import { holdsNew, RowWaiting, useWaitingCells, WaitingMark, whoText } from './Gate.tsx'
 import { RowHistory } from './RowHistory.tsx'
 import { copyToClipboard, OpenLink, Hint } from './ui.tsx'
@@ -221,7 +222,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
         <button className="icon" onClick={onClose} aria-label="關閉">✕</button>
       </header>
       {row?.id && <RowWaiting db={db} table={table} row={row} onDone={(text) => onRelated?.(text)} />}
-      {row?.id && table.primaryKey && canEdit && <RowReports key={`to fix ${row.id}`} table={table} row={row.id} canEdit />}
+      {row?.id && table.primaryKey && <RowReports key={`said ${row.id}`} db={db} table={table} row={row.id} onDone={(text) => onRelated?.(text)} />}
       {reply !== undefined && <p className="notice" role="note">{reply}</p>}
       {row?.id && table.primaryKey && (
         <p className="panel-tools">
@@ -229,6 +230,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
             <button className="link" title="對方也要能使用這個資料庫，才打得開" onClick={() => { if (copyToClipboard(link(row))) setCopied(true) }}>{copied ? '已複製，貼給同事就能打開這一筆' : '複製這一筆的連結'}</button>
           )}
           <PinButton table={table.name} row={row.id} />
+          <WatchButton key={`watch ${row.id}`} table={table.name} row={row.id} />
           <button className="link" onClick={() => form.current?.querySelector('.comments')?.scrollIntoView({ block: 'start', behavior: 'smooth' })}>留言</button>
           <button className="link" onClick={() => setHistory(true)}>{table.can.update ? '誰改過、改回' : '誰改過'}</button>
           {related > 3 // 連到它的表很多時只留一個入口，免得把這一筆的內容擠到下面。
@@ -315,7 +317,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
             )}
           </div>
         ))}
-        {row?.id && table.primaryKey && !canEdit && <RowReports key={row.id} table={table} row={row.id} canEdit={false} />}
+        {row?.id && table.primaryKey && !canEdit && <SayWrong key={row.id} table={table} row={row} />}
         {row?.id && table.primaryKey && <Comments key={`comments ${row.id}`} db={db} table={table} row={row.id} owner={manager === null} />}
         {row?.id && table.primaryKey && <RowHistory table={table} row={row} open={history} onRevert={onRevert} onRecent={onRecent} />}
       </form></At>

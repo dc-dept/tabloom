@@ -19,6 +19,15 @@ export function BarCard({ table, fields, by, end, row, preset, labels, at, part,
     const { width, height } = box.current!.getBoundingClientRect()
     setPlace({ left: Math.max(8, Math.min(at.x + 10, innerWidth - width - 12)), top: Math.max(8, at.y + 24 + height > innerHeight ? Math.min(at.y - height - 24, innerHeight - height - 12) : at.y + 24) })
   }, [at])
+  // 說出哪裡不對、多一欄時卡片會變高，往上移才按得到「儲存」。
+  useEffect(() => {
+    const see = new ResizeObserver(() => {
+      const { height } = box.current!.getBoundingClientRect()
+      setPlace((p) => (p.top + height <= innerHeight - 12 ? p : { ...p, top: Math.max(8, innerHeight - height - 12) }))
+    })
+    see.observe(box.current!)
+    return () => see.disconnect()
+  }, [])
   // 卡片還開著，又在圖上畫了另一段：日期換成最後畫的，其他打好的留著。
   const first = useRef(preset), [again, setAgain] = useState(0)
   useEffect(() => {

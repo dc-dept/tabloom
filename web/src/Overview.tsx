@@ -13,7 +13,7 @@ import { dayKey, parseDay } from './Calendar.tsx'
 import { usePhone } from './phone.ts'
 import { usePrinting } from './printing.ts'
 import { ReportPrint, type PaperChoice } from './ReportPrint.tsx'
-import { Dialog, MenuItem, Popover, Hint } from './ui.tsx'
+import { Dialog, LockIcon, MenuItem, Popover, Hint } from './ui.tsx'
 
 const spelled = (period: string) => spelledOn(period, dayKey(new Date()))
 
@@ -143,6 +143,7 @@ export function Overview({ delivery, name, table, tables, query, onConfig, onVis
       data-locked={editing && !canEditHere(t) || undefined} draggable={editable && !editing} onDragStart={(e) => { e.dataTransfer.setData('text/plain', ''); setFrom(i) }} onDragEnd={() => { setFrom(null); setOver(null) }}
       onDragOver={(e) => { if (from !== null && group.some((g) => g.i === from)) { e.preventDefault(); setOver(i) } }}
       onDrop={(e) => { e.preventDefault(); if (from !== null && from !== i) move(from, i); setFrom(null); setOver(null) }}>
+      {editing && !canEditHere(t) && <span className="tile-locked"><LockIcon />只能看</span>}
       {editable && !editing && <TileMenu name={view?.name ?? tile.table} items={[
         n > 0 && { text: phone && !isNumber(group[n]!) ? '往上移' : '往前移', run: () => move(i, group[n - 1]!.i) },
         n < group.length - 1 && { text: phone && !isNumber(group[n]!) ? '往下移' : '往後移', run: () => move(i, group[n + 1]!.i) },

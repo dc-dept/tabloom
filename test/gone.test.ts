@@ -41,7 +41,7 @@ beforeEach(async () => {
   await roles()
   await pool.query(`drop schema if exists ${SCHEMA} cascade; create schema ${SCHEMA}`)
   db = (await ok<Database>('POST', '/api/databases', { name: '測試', host: hostname, port: Number(port), database: pathname.slice(1), schema: SCHEMA, ssl: 'disable', username, password })).id
-  await ok('POST', at('members'), { email: 'amy@example.com', access: 'create' })
+  await ok('POST', at('members'), { email: 'amy@example.com', access: 'edit' })
   await ok('POST', at('members'), { email: 'bob@example.com', access: 'edit' })
   await ok('POST', at('tables'), { name: '客戶', fields: [{ name: '名稱', kind: 'text' }] })
   await ok('POST', at('tables'), { name: '訂單', fields: [{ name: '名稱', kind: 'text' }, { name: '部門', kind: 'select', options: ['業務', '研發'] }, { name: '金額', kind: 'number' }, { name: '客戶', kind: 'link', linkTable: '客戶' }, { name: '參與', kind: 'links', linkTable: '客戶' }] })
