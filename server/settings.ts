@@ -556,7 +556,6 @@ export async function ensureSettings(db: Db) {
       user_id bigint not null references tabloom.users on delete cascade,
       primary key (database_id, hash, user_id)
     );
-    insert into tabloom.uploads select database_id, hash, user_id from tabloom.images where user_id is not null on conflict do nothing;
     -- 自動化：table_name 的某一筆變成符合條件時通知或在別張表新增，用 user_id 這個人的權限做。last 是上次做了什麼。
     create table if not exists tabloom.automations (
       id bigint generated always as identity primary key,
@@ -666,7 +665,6 @@ export async function ensureSettings(db: Db) {
       add column if not exists state text not null default 'new' check (state in ('new', 'planned', 'done', 'declined')),
       add column if not exists reply text, add column if not exists replied_at timestamptz, add column if not exists seen_at timestamptz,
       add column if not exists key_id bigint references tabloom.feedback_keys on delete set null, add column if not exists source text, add column if not exists reporter text;
-    update tabloom.feedback set state = 'done' where done_at is not null and state = 'new';
     create table if not exists tabloom.feedback_shots (
       feedback_id bigint not null references tabloom.feedback on delete cascade,
       n smallint not null,
@@ -754,9 +752,12 @@ export async function ensureSettings(db: Db) {
       archived_by bigint references tabloom.users on delete set null,
       primary key (database_id, table_name)
     );
+  `)
+  // 每次啟動都要做：清掉過期的，以及補上換回舊版期間由舊版寫下的。
+  await db.query(`
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
+    update tabloom.feedback set state = 'done' where done_at is not null and state = 'new';
+    insert into tabloom.uploads select database_id, hash, user_id from tabloom.images where user_id is not null on conflict do nothing;
   `)
-  // 上面跳過時也要清掉過期的。
-  await db.query('delete from tabloom.sessions where expires_at < now(); delete from tabloom.invites where expires_at < now()')
 }
