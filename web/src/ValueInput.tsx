@@ -289,7 +289,10 @@ function Picker({ stale = false, id, autoFocus, placeholder, text, picked, searc
     }
     place()
     addEventListener('scroll', place, true); addEventListener('resize', place)
-    return () => { removeEventListener('scroll', place, true); removeEventListener('resize', place) }
+    // 視窗置中，裡面的內容晚一點才出現時會長高，輸入框跟著往上移。
+    const grown = new ResizeObserver(place), around = box.current!.closest('.dialog')
+    if (around) for (const e of [around, ...around.querySelectorAll('.dialog-body')]) grown.observe(e)
+    return () => { grown.disconnect(); removeEventListener('scroll', place, true); removeEventListener('resize', place) }
     // 挑了以後，上面的內容可能變多或變少。
   }, [open, text])
   // 靠近畫面底部時，清單會被切掉。

@@ -47,7 +47,7 @@ beforeAll(async () => {
 afterAll(async () => { await ok('DELETE', `/api/databases/${db}`); await pool.query(`drop schema if exists ${SCHEMA} cascade`); await roles(); await made.app.close(); await pool.end() })
 
 /** 不改這張表的：查詢、只影響自己的、拿回來與刪除整張。其他的（包括以後新加的）都要擋。畫面在下面另外試。 */
-const OPEN = ['DELETE ', 'PUT /idle', 'PUT /pin', 'PUT /last', 'POST /views', 'POST /query', 'POST /chart', 'POST /wide', 'POST /links', 'POST /attached/read', 'POST /compare', 'POST /past', 'POST /narrow',
+const OPEN = ['DELETE ', 'PUT /idle', 'PUT /pin', 'PUT /last', 'POST /views', 'POST /query', 'POST /answer', 'POST /chart', 'POST /wide', 'POST /links', 'POST /attached/read', 'POST /compare', 'POST /past', 'POST /narrow',
   'POST /across', 'POST /across/groups', 'POST /across/export', 'POST /projections/marks', 'POST /suspects', 'POST /handed']
 
 test('每一個會寫入這張表的 API 都擋下來，誰來都一樣', async () => {
@@ -66,6 +66,9 @@ test('每一個會寫入這張表的 API 都擋下來，誰來都一樣', async 
     tried++
   }
   expect(tried).toBe(routes.length - OPEN.length)
+  // 查詢照常，AI 之前附的連結也打得開。
+  const link = Buffer.from(JSON.stringify([[['名稱', 'is', '螺絲']]])).toString('base64url')
+  for (const who of ['owner', 'editor', 'viewer']) expect(await ok('POST', at('tables', T, 'answer'), { code: link }, who)).toMatchObject({ total: 1 })
   // 內容寫對的也一樣。
   await no(SHELVED, 'POST', at('tables', T, 'changes'), { update: [{ id, values: { 數量: '2' } }] })
   await no(SHELVED, 'POST', at('tables', T, 'changes'), { remove: [id] })

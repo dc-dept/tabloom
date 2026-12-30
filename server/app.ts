@@ -665,6 +665,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   const eventsQuery = { querystring: object({ person: { type: 'string', maxLength: 320 }, before: id }, []) }
   type EventsQuery = { Querystring: { person?: string; before?: string } }
   app.get<EventsQuery>('/api/org/events', { preHandler: adminOnly, schema: eventsQuery }, async (req) => org.events(null, req.query))
+  // 先整理到最新，剛到期的才看得到。
+  app.get('/api/access/whom', async (req) => { await databases.expire(req.me!.id); return reviews.whom(req.me!.id) })
   app.get('/api/access/todo', async (req): Promise<AccessTodo> => {
     const news = req.me!.admin ? await org.news({ reads: null, fields: [] }) : null
     return { reviews: await reviews.todo(req.me!.id), held: news?.held.reduce((n, h) => n + h.people.length, 0) ?? 0, renamed: news?.renamed.length ?? 0 }
@@ -917,8 +919,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     async (req) => { await requests.ask(req.params.db, req.me!.id, req.body.access, req.body.note.trim(), await accessOf(req)); return {} })
   app.delete<Params>('/api/databases/:db/requests/mine', async (req) => { await requests.withdraw(req.params.db, req.me!.id); return {} })
   app.get<Params>('/api/databases/:db/requests', async (req) => { await databases.requireOwner(req.params.db, req.me!.id); return requests.list(req.params.db) })
-  app.post<ShareRequest & { Body: { access: 'view' | 'edit'; hidden?: string[]; until?: string | null } }>('/api/databases/:db/requests/:id/approve',
-    { schema: { params: object({ db: id, id }, ['db', 'id']), body: object({ access, hidden: list(name, 1000), until }, ['access']) } },
+  app.post<ShareRequest & { Body: { access: 'view' | 'edit'; hidden?: string[]; open?: string[]; until?: string | null } }>('/api/databases/:db/requests/:id/approve',
+    { schema: { params: object({ db: id, id }, ['db', 'id']), body: object({ access, hidden: list(name, 1000), open: list(name, 1000), until }, ['access']) } },
     async (req): Promise<Shared> => {
       await databases.requireOpen(req.params.db, req.me!.id)
       const member = await requests.waiting(req.params.db, req.params.id)
@@ -999,7 +1001,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   }
 
   /** 收進封存區的表還能做的：查詢、只影響自己的、拿回來，以及設定裡自己會檢查的。沒有列在這裡的都擋下來，以後新加的也一樣。 */
-  const ON_SHELF = new Set(['PUT /idle', 'DELETE ', 'PUT /pin', 'PUT /last', 'POST /views', 'POST /query', 'POST /chart', 'POST /wide', 'POST /links', 'POST /attached/read', 'POST /compare', 'POST /past', 'POST /narrow',
+  const ON_SHELF = new Set(['PUT /idle', 'DELETE ', 'PUT /pin', 'PUT /last', 'POST /views', 'POST /query', 'POST /answer', 'POST /chart', 'POST /wide', 'POST /links', 'POST /attached/read', 'POST /compare', 'POST /past', 'POST /narrow',
     'POST /across', 'POST /across/groups', 'POST /across/export', 'POST /projections/marks', 'POST /suspects', 'POST /handed'])
   const OF_TABLE = '/api/databases/:db/tables/:table'
   app.addHook('preValidation', async (req) => {
