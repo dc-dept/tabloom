@@ -1,11 +1,20 @@
+import type { Chapter } from '../../shared/tour.ts'
+import type { Verdict, Inbox, MyFeedback } from '../../shared/feedback.ts'
+import type { Sprout, Worn } from '../../shared/sprout.ts'
 import type { MadeAnswers, MadeField, MadeMarks, MadeReady } from '../../shared/project.ts'
 import type { ReadersPage } from '../../shared/readers.ts'
+import type { AccessEvent, AccessTodo, OrgNews, RegroupInput, RegroupPreview, RegroupStart, Review, ReviewAnswer, RosterInput, RosterPreview } from '../../shared/org.ts'
 import type { AcrossConfig, AcrossGroups, AcrossPage } from '../../shared/across.ts'
 import { createContext, useContext } from 'react'
-import type { Access, AccessKey, AccessRequest, Advice, AiNews, Answer, AppAccount, AppConnection, Arrangement, AskPlan, AskProgress, AskedOf, Automated, Automation, AutomationCheck, AutomationConfig, Awaiting, Backlink, Care, CellValue, Change, ChangeResult, Channel, ChartConfig, ChartData, ChartPick, Clock, CommentTo, Commenter, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, Decided, DeletedRow, DeliveryInfo, DeliveryPlan, DiagramPlaces, EditableKind, FieldHint, Filter, FindResult, Formula, FormulaSample, Freshness, GateConfig, GateSetup, GroupPath, Here, HistoryEntry, HookInfo, HostProblems, ImportResult, ImportReverted, KeyChange, KeyPreview, KeySettings, LinkBack, LinkCounts, Look, Mark, MatchResult, Me, MemberKey, Members, Mention, Missing, MyRequest, NameMatch, Narrowing, NewRule, News, Notice, Numbering, OpenForm, Other, PastQuery, PastTable, PasteResult, PeopleGroups, Pin, Proposal, Quiet, Reminder, Report, Rollup, Row, RowComment, RowLimit, RowPage, RuleCheck, SameAs, SavedQuestion, Shared, ShelfItem, Split, SplitBack, SplitPreview, SplitSuggestion, Spread, SpreadPreview, SpreadSuggestion, SslMode, Suggestion, Suspect, Table, TableCheck, TableHistory, TableStage, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, Week, Settled } from '../../shared/types.ts'
+import type { Impact, NewPlan, PlanNotice } from '../../shared/impact.ts'
+import type { Duties, Guide, Handed, Leaving } from '../../shared/handoff.ts'
+import type { Unseen } from '../../shared/similar.ts'
+import type { Attached, Settled, IdleAction, Missing, Care, Quiet, WideConfig, WideEdit, WidePage, WideResult, Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, TableStage, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion, PlaygroundPlan, WatchList, WatchMail, WatchNews, StaleDraft } from '../../shared/types.ts'
 
+import type { BooksDone, BooksRequest } from '../../shared/moving.ts'
 import type { Brand, Display } from '../../shared/theme.ts'
-import type { About, AboutInput, Asked, DbState, Policy, Registry } from '../../shared/registry.ts'
+import type { About, AboutInput, Asked, DbState, MyOrder, OrderInput, Orders, Policy, Registry } from '../../shared/registry.ts'
+import type { Practice } from '../../shared/practice.ts'
 import type { Samples } from '../../shared/templates.ts'
 import { sessionHeader, startSession } from './hosted.ts'
 import { Unreachable } from './unsaved.ts'
@@ -20,6 +29,11 @@ export const CHANGED = 'tabloom:changed'
 /** 有修改要等負責人同意時發出；detail 是送出幾筆、有沒有直接存好的。 */
 export const PROPOSED = 'tabloom:proposed'
 export interface ProposedDetail { count: number; some: boolean }
+/** 在資料庫裡做完一個動作；動手練習用來看有沒有做對。 */
+export const ACTED = 'tabloom:acted'
+/** 只是讀取、試算或記住看到哪裡的，不算做了什麼。 */
+const QUIET = /\/(query|chart|fresh|across|groups|narrow|reminders|read|preview|suggest|find|ask|weekly|seen|last|recent|folded|links|match|compare|suspects|past|check|practice|diagram|news)$/
+const act = (method: string, path: string) => { if (method !== 'GET' && path.startsWith('/databases/') && !QUIET.test(path)) dispatchEvent(new Event(ACTED)) }
 /** 存好的條件跟著改了名稱，要重新讀取。 */
 export const FOLLOWED = 'tabloom:followed'
 /** 剛才的修改自動做了什麼，內容在 detail。 */
@@ -57,13 +71,14 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     if (signal?.aborted) throw e
     throw new Unreachable()
   }
-  if (res.ok && res.headers.get('content-type')?.match(/^(text\/csv|application\/(gzip|octet-stream))/)) return await res.blob() as T
+  if (res.ok && res.headers.get('content-type')?.match(/^(text\/csv|application\/(gzip|octet-stream))/)) { const blob = await res.blob(); act(method, path); return blob as T }
   const data = await res.json().catch(() => undefined)
   if (res.status === 401 && path !== '/login') dispatchEvent(new Event(SIGNED_OUT))
   // 讀到一半被取消或斷線時沒有內容，不能當成成功，不然畫面會拿空的結果去畫。
   signal?.throwIfAborted()
   // 前面的代理伺服器回的錯誤沒有說明，代表 tabloom 沒有收到。
   if (!res.ok || data === undefined) throw data?.error ? new Error(data.error + (res.status >= 500 && data.requestId ? `（代碼 ${data.code}，編號 ${data.requestId}）` : '')) : new Unreachable()
+  act(method, path)
   return data as T
 }
 
@@ -89,16 +104,22 @@ interface ImportData { fields: string[]; rows: string[][]; match?: string; addNa
 export type Query = Omit<ViewConfig, 'hidden' | 'by' | 'form' | 'widths' | 'order' | 'remind' | 'chart' | 'looks' | 'marks'> & { search: string; within?: Filter[]; picks?: ChartPick[]; toggled?: GroupPath[]; limit: number; offset: number }
 type Values = Record<string, CellValue>
 
-export interface NewDatabase {
-  name: string; host: string; port: number; database: string; schema: string; ssl: SslMode; username: string; password: string
+export interface NewConnection {
+  host: string; port: number; database: string; schema: string; ssl: SslMode; username: string; password: string
 }
+export interface NewDatabase extends NewConnection { name: string }
 
 /** 帳號與資料庫連線。 */
 export const account = {
-  me: () => request<{ me: Me | null; companySignIn: boolean; brand: Brand }>('GET', '/me'),
+  me: () => request<{ me: Me | null; companySignIn: boolean; /** 資料庫要申請，不能自己加入。 */ ordering: boolean; brand: Brand }>('GET', '/me'),
   saveDisplay: (display: Display) => request('PUT', '/me/display', display),
+  /** 看完或跳過新手導覽，以後不再自動出現。 */
+  toured: (chapter: Chapter | null) => request('PUT', '/me/toured', { chapter }),
   saveBrand: (brand: Brand) => request('PUT', '/brand', brand),
   login: (email: string, password: string) => request<{ me: Me | null }>('POST', '/login', { email, password }).then((r) => r.me),
+  /** 測試區重建示範資料之前，會清掉什麼。 */
+  playground: () => request<PlaygroundPlan>('GET', '/playground'),
+  resetPlayground: (tables: string[]) => request('POST', '/playground/reset', { tables }),
   /** 整個資料庫的備份；只有平台的負責人能用。 */
   backup: () => request<Blob>('GET', '/backup'),
   /** 還原後 tabloom 會重新啟動，等新的好了才算完成，否則重新整理會看到平台的錯誤頁。 */
@@ -121,16 +142,36 @@ export const account = {
 
   usage: () => request<UsageReport>('GET', '/usage'),
   host: () => request<HostProblems>('GET', '/host'),
-  sendFeedback: (text: string, screen: string, named: boolean) => request('POST', '/feedback', { text, screen, named }),
-  settleFeedback: (id: string) => request('POST', path('feedback', id, 'done')),
+  sendFeedback: (text: string, screen: string, named: boolean, shots: string[]) => request('POST', '/feedback', { text, screen, named, shots }),
+  /** 自己提過的意見；waiting 是還沒看的有幾則，管理員才有。 */
+  feedback: () => request<{ mine: MyFeedback[]; waiting: number }>('GET', '/feedback'),
+  sawReplies: () => request('POST', '/feedback/seen', {}),
+  feedbackShot: (id: string, n: number) => request<{ data: string }>('GET', path('feedback', id, 'shots', String(n))).then((r) => r.data),
+  inbox: () => request<Inbox>('GET', '/feedback/inbox'),
+  answerFeedback: (ids: string[], state: Verdict, reply: string) => request('POST', '/feedback/answer', { ids, state, reply }),
+  addFeedbackKey: (name: string) => request<{ token: string }>('POST', '/feedback/keys', { name }).then((r) => r.token),
+  dropFeedbackKey: (id: string) => request('DELETE', path('feedback', 'keys', id)),
+
+  sprout: () => request<Sprout>('GET', '/sprout'),
+  buySkin: (skin: string) => request<Sprout>('POST', '/sprout/skins', { skin }),
+  wearSkins: (worn: Worn) => request<Sprout>('PUT', '/sprout/worn', worn),
+  hideSprout: (off: boolean) => request<Sprout>('PUT', '/sprout/off', { off }),
 
   registry: () => request<Registry>('GET', '/registry'),
   checkRegistry: () => request('POST', '/registry/check'),
   setPolicy: (days: Policy) => request('PUT', '/registry/policy', days),
   recordDrill: (note: string) => request('POST', '/registry/drill', { note }),
 
+  myOrders: () => request<MyOrder[]>('GET', '/orders/mine'),
+  order: (order: OrderInput) => request('POST', '/orders', order),
+  dropOrder: (id: string) => request('DELETE', path('orders', id)),
+  orders: () => request<Orders>('GET', '/orders'),
+  approveOrder: (id: string, connection?: NewConnection) => request('POST', path('orders', id, 'approve'), { ...(connection && { connection }) }),
+  refuseOrder: (id: string, reply: string) => request('POST', path('orders', id, 'refuse'), { reply }),
+
   /** 自己負責的資料庫有哪些要決定。 */
   questions: () => request<Asked[]>('GET', '/questions'),
+  duties: (id: string) => request<Duties>('GET', `/users/${id}/duties`),
   about: (id: string) => request<About>('GET', path('databases', id, 'about')),
   saveAbout: (id: string, about: AboutInput) => request('PUT', path('databases', id, 'about'), about),
   keepDatabase: (id: string) => request('POST', path('databases', id, 'kept')),
@@ -160,11 +201,28 @@ export const account = {
   shareGroup: (id: string, group: string, access: 'view' | 'edit', hidden: string[]) => request<Omit<Shared, 'token'>>('POST', path('databases', id, 'groups'), { group, access, hidden }),
   setGroupAccess: (id: string, share: string, access: 'view' | 'edit') => request<{ unshared: string[] }>('PATCH', path('databases', id, 'groups', share), { access }),
   unshareGroup: (id: string, share: string) => request<{ leftover: string[] }>('DELETE', path('databases', id, 'groups', share)).then((r) => r.leftover),
+  withdrawRequest: (id: string) => request('DELETE', path('databases', id, 'requests', 'mine')),
   myRequest: (id: string) => request<MyRequest>('GET', path('databases', id, 'requests', 'mine')),
   ask: (id: string, access: 'view' | 'edit', note: string) => request('POST', path('databases', id, 'requests'), { access, note }),
   requests: (id: string) => request<AccessRequest[]>('GET', path('databases', id, 'requests')),
   approve: (id: string, ask: string, access: 'view' | 'edit', hidden: string[], until?: string) => request<Shared>('POST', path('databases', id, 'requests', ask, 'approve'), { access, hidden, ...(until && { until }) }),
   refuse: (id: string, ask: string, reply: string) => request('POST', path('databases', id, 'requests', ask, 'refuse'), { reply }),
+
+  /** 組織異動與權限檢查。 */
+  orgNews: () => request<OrgNews>('GET', '/org'),
+  acceptChange: (claim: string, change: 'lose' | 'gain') => request('POST', '/org/accept', { claim, change }),
+  followClaim: (group: string, claim: string) => request('POST', '/org/follow', { group, claim }),
+  previewRoster: (input: RosterInput) => request<RosterPreview>('POST', '/org/roster/preview', input),
+  applyRoster: (input: RosterInput & { seen: string; sure: boolean }) => request('POST', '/org/roster', input),
+  startRegroup: (from: string[]) => request<RegroupStart>('POST', '/org/regroup/start', { from }),
+  previewRegroup: (input: RegroupInput) => request<RegroupPreview>('POST', '/org/regroup/preview', input),
+  applyRegroup: (input: RegroupInput & { seen: string }) => request('POST', '/org/regroup', input),
+  accessTodo: () => request<AccessTodo>('GET', '/access/todo'),
+  review: (id: string) => request<Review>('GET', path('databases', id, 'review')),
+  answerReview: (id: string, answer: ReviewAnswer) => request<{ leftover: string[] }>('POST', path('databases', id, 'review'), answer).then((r) => r.leftover),
+  /** 沒有寫資料庫時是全部的。 */
+  accessEvents: (id: string | undefined, person: string, before?: string) =>
+    request<AccessEvent[]>('GET', `${id ? path('databases', id, 'access-events') : '/org/events'}?${new URLSearchParams({ ...(person && { person }), ...(before && { before }) })}`),
 
   groups: () => request<PeopleGroups>('GET', '/groups'),
   addGroup: (name: string, claim?: string) => request<{ id: string }>('POST', '/groups', { name, ...(claim && { claim }) }),
@@ -180,10 +238,11 @@ export const account = {
   addAccount: (id: string, name: string, access: AppAccount['access']) =>
     request<{ connection: AppConnection; unshared: string[] }>('POST', path('databases', id, 'accounts'), { name, access }),
   resetAccount: (id: string, account: string) => request<AppConnection>('POST', path('databases', id, 'accounts', account, 'password'), {}),
+  changeAccount: (id: string, account: string, name: string, access: AppAccount['access']) => request<{ unshared: string[] }>('PATCH', path('databases', id, 'accounts', account), { name, access }),
   removeAccount: (id: string, account: string) => request('DELETE', path('databases', id, 'accounts', account)),
   keys: (id: string) => request<AccessKey[]>('GET', path('databases', id, 'keys')),
   addKey: (id: string, name: string, tables: string[], limits: Record<string, RowLimit>) => request<{ token: string }>('POST', path('databases', id, 'keys'), { name, tables, limits }),
-  setKeyTables: (id: string, key: string, tables: string[], limits: Record<string, RowLimit>) => request('PUT', path('databases', id, 'keys', key), { tables, limits }),
+  setKeyTables: (id: string, key: string, name: string, tables: string[], limits: Record<string, RowLimit>) => request('PUT', path('databases', id, 'keys', key), { name, tables, limits }),
   previewKeyLimit: (id: string, table: string, { match, filters }: RowLimit) => request<{ total: number; visible: number }>('POST', path('databases', id, 'keys', 'preview', table), { match, filters }),
   renewKey: (id: string, key: string) => request<{ token: string }>('POST', path('databases', id, 'keys', key, 'token'), {}),
   removeKey: (id: string, key: string) => request<{ leftover: string[] }>('DELETE', path('databases', id, 'keys', key)),
@@ -221,11 +280,19 @@ export const databaseApi = (db: string) => {
     /** 是草稿還是正式、換過去會影響誰。 */
     stage: (table: string) => request<TableStage>('GET', at('tables', table, 'stage')),
     setStage: (table: string, to: { draft: boolean; guests?: string[]; also?: string[]; agreed?: boolean }) => request('PUT', at('tables', table, 'stage'), to),
+    staleDrafts: () => request<StaleDraft[]>('GET', at('drafts')),
+    waitDraft: (table: string) => changed(request<object>('POST', at('tables', table, 'stage', 'wait'))),
     useTemplate: (template: string, stage: { draft?: boolean; hiddenFrom: string[] }) => changed(request<{ table: string; tables: string[] }>('POST', at('templates'), { template, clock: clock(), ...stage })),
+    practice: () => request<Practice>('GET', at('practice')),
+    startPractice: (level: number, scene?: string) => request<{ table: string | null; practice: Practice }>('POST', at('practice'), { level, scene, clock: clock() }),
+    endPractice: () => request<Practice>('DELETE', at('practice')),
     /** 還剩哪些範例；keep 是改過的也留著。 */
     samples: (table: string, keep: boolean, signal?: AbortSignal) => request<{ samples: Samples | null }>('GET', `${at('tables', table, 'samples')}?edited=${keep ? 'keep' : 'remove'}`, undefined, signal).then((r) => r.samples),
     renameTable: (table: string, name: string) => request<{ name: string }>('PATCH', at('tables', table), { name }),
     deleteTable: (table: string) => request('DELETE', at('tables', table)),
+    restoreTable: (id: string) => request<{ name: string }>('POST', at('gone', id, 'restore')),
+    /** 永久刪除，之後救不回來。 */
+    dropTable: (id: string) => request('DELETE', at('gone', id)),
 
     /** 圖檔用 base64 傳；回傳要存進格子的代號。 */
     saveImage: (data: string, thumb?: string) => request<{ value: string }>('POST', at('images'), { data, thumb }),
@@ -251,6 +318,9 @@ export const databaseApi = (db: string) => {
     madeMarks: (table: string, ids: string[]) => request<MadeMarks>('POST', at('tables', table, 'projections', 'marks'), { ids }),
     changeField: (table: string, field: string, patch: FieldPatch) =>
       request<{ name: string }>('PATCH', at('tables', table, 'fields', field), patch),
+    impact: (table: string, field: string, signal?: AbortSignal) => request<Impact>('GET', at('tables', table, 'fields', field, 'impact'), undefined, signal),
+    planField: (table: string, field: string, plan: NewPlan) => request<{ people: number }>('POST', at('tables', table, 'fields', field, 'plan'), plan),
+    unplanField: (table: string, field: string) => request('DELETE', at('tables', table, 'fields', field, 'plan')),
     deleteField: (table: string, field: string) => request('DELETE', at('tables', table, 'fields', field)),
     previewConversion: (table: string, field: string, to: EditableKind) =>
       request<ConvertPreview>('GET', `${at('tables', table, 'fields', field, 'conversion')}?to=${to}`),
@@ -282,6 +352,7 @@ export const databaseApi = (db: string) => {
     unspread: (table: string, detail: string) => request('POST', at('tables', table, 'unspread'), { detail }),
 
     checkRule: (table: string, rule: NewRule, signal?: AbortSignal) => request<RuleCheck>('POST', at('tables', table, 'rules', 'check'), rule, signal),
+    changeRule: (table: string, was: string, rule: NewRule) => request('PUT', at('tables', table, 'rules', was), rule),
     addRule: (table: string, rule: NewRule) => request('POST', at('tables', table, 'rules'), rule),
     deleteRule: (table: string, name: string) => request('DELETE', at('tables', table, 'rules', name)),
 
@@ -294,17 +365,20 @@ export const databaseApi = (db: string) => {
     hook: (id: string) => request<{ hook: HookInfo | null }>('GET', at('automations', id, 'hook')).then((r) => r.hook),
     testHook: (id: string) => request('POST', at('automations', id, 'test')),
     retryHook: (id: string) => request('POST', at('automations', id, 'retry')),
-    notices: () => request<{ notices: Notice[] }>('GET', at('notices')).then((r) => r.notices),
-    sawNotices: (ids: string[]) => request('POST', at('notices', 'seen'), { ids }),
+    notices: () => request<{ notices: Notice[]; plans: PlanNotice[] }>('GET', at('notices')),
+    sawNotices: (ids: string[], plans: string[] = []) => request('POST', at('notices', 'seen'), { ids, plans }),
 
     query: (table: string, q: Query, signal?: AbortSignal) =>
       request<RowPage>('POST', at('tables', table, 'query'), { ...q, clock: clock() }, signal),
     insert: (table: string, values: Values, number?: Numbering, form?: string) => changed(request<Row & { proposed?: number }>('POST', at('tables', table, 'rows'), { values, number, form })),
     mergeRows: (table: string, data: { keep: string; remove: string[]; values: Record<string, CellValue>; seen: Record<string, Values> }) => changed(request<ChangeResult>('POST', at('tables', table, 'merge'), data)),
+    attached: (table: string, ids: string[]) => request<Attached[]>('POST', at('tables', table, 'attached', 'read'), { ids }),
     linkCounts: (table: string, ids: string[]) => request<LinkCounts>('POST', at('tables', table, 'links'), { ids }),
     change: (table: string, change: Change) => changed(request<ChangeResult>('POST', at('tables', table, 'changes'), change)),
     paste: (table: string, fields: string[], ids: string[], rows: string[][]) =>
       changed(request<PasteResult>('POST', at('tables', table, 'paste'), { fields, ids, rows, timeZone: clock().timeZone })),
+    /** 沒有權限、但和要建的很像的表；find 是搜尋時打的一個詞。 */
+    unseen: (name: string, fields: string[], find: boolean, signal: AbortSignal) => request<{ unseen: Unseen[] }>('POST', at('similar'), { name, fields, ...(find && { find }) }, signal).then((r) => r.unseen),
     match: (rows: string[][], headed: boolean | undefined, signal: AbortSignal) => request<MatchResult>('POST', at('match'), { rows, headed }, signal),
     compare: (table: string, fields: string[], rows: string[][], key: string[] | undefined, signal: AbortSignal) =>
       request<CompareResult>('POST', at('tables', table, 'compare'), { fields, rows, key, timeZone: clock().timeZone }, signal),
@@ -315,6 +389,8 @@ export const databaseApi = (db: string) => {
       request<Blob>('POST', at('tables', table, 'export'), { match, filters, sorts, group, subgroup, search, fields, ...clock() }),
     importRows: (table: string, data: ImportData) => changed(request<ImportResult>('POST', at('tables', table, 'import'), data)),
     importTable: (data: ImportData & { name: string; kinds: EditableKind[]; hiddenFrom?: string[]; draft?: boolean }) => request<ImportResult>('POST', at('import'), data),
+    moveBooks: (data: BooksRequest & { check: boolean; acceptLoss?: number; timeZone: string; hiddenFrom: string[]; draft?: boolean }) => { const sent = request<BooksDone>('POST', at('books'), data); return data.check ? sent : changed(sent) },
+    undoBooks: (tables: BooksDone['tables']) => changed(request<object>('POST', at('books', 'undo'), { tables })),
     backlinks: (table: string, id: string) => request<Backlink[]>('GET', at('tables', table, 'rows', id, 'backlinks')),
     past: (table: string, q: PastQuery) => request<PastTable>('POST', at('tables', table, 'past'), q),
     recentEdits: (table: string) => request<TableHistory>('GET', at('tables', table, 'history')),
@@ -333,7 +409,7 @@ export const databaseApi = (db: string) => {
     choices: (table: string, search: string, signal?: AbortSignal) =>
       request<{ id: string; label: string | null }[]>('GET', `${at('tables', table, 'choices')}?search=${encodeURIComponent(search)}`, undefined, signal),
 
-    createView: (table: string, kind: ViewKind, name: string, config: ViewConfig, mine = false) => request<View>('POST', at('tables', table, 'views'), { kind, name, config, ...(mine && { mine }) }),
+    createView: (table: string, kind: ViewKind, name: string, config: ViewConfig, mine = false, /** 放回剛刪掉的那一個，連結才接得回去。 */ was?: string) => request<View>('POST', at('tables', table, 'views'), { kind, name, config, ...(mine && { mine }), ...(was && { was }) }),
     checkers: (table: string) => request<{ people: string[] }>('GET', at('tables', table, 'check', 'people')).then((r) => r.people),
     saveSign: (table: string, sign: SignInput & { clock: Clock }) => request<object>('PUT', at('tables', table, 'sign'), sign),
     removeSign: (table: string) => request<object>('DELETE', at('tables', table, 'sign')),
@@ -341,6 +417,12 @@ export const databaseApi = (db: string) => {
     confirmCheck: (table: string) => request<object>('POST', at('tables', table, 'check')),
     care: (table: string) => request<Care>('GET', at('tables', table, 'care')),
     quiet: () => request<Quiet[]>('GET', at('quiet')),
+    guide: (table: string) => request<Guide>('POST', at('tables', table, 'guide'), clock()),
+    handed: () => request<Handed[]>('GET', at('handed')),
+    sawHanded: (table: string) => request<object>('POST', at('tables', table, 'handed')),
+    leaving: () => request<Leaving[]>('GET', at('leaving')),
+    heirs: (table: string) => request<Leaving>('GET', at('tables', table, 'heirs')),
+    assign: (items: { table: string; to: string }[]) => changed(request<object>('PUT', at('leaving'), { items })),
     /** AI 送來、等本人確認的修改。 */
     aiChanges: (after?: string) => request<AiNews>('GET', `${at('ai-changes')}${after ? `?after=${after}` : ''}`),
     aiChange: (id: string) => request<KeyPreview>('GET', at('ai-changes', id)),
@@ -355,11 +437,13 @@ export const databaseApi = (db: string) => {
     reopenReport: (id: string) => changed(request<object>('POST', at('reports', id, 'done'), { undo: true })),
     /** 同事透過 AI 查不到的。 */
     missing: () => request<Missing[]>('GET', at('missing')),
+    addMissing: (table: string | null, note: string) => changed(request<object>('POST', at('missing'), { table, note })),
     settleMissing: (id: string, undo = false) => changed(request<object>('POST', at('missing', id, 'done'), { undo })),
     sawReports: (ids: string[]) => changed(request<object>('POST', at('reports', 'seen'), { ids })),
     comments: (table: string, row: string) => request<RowComment[]>('GET', at('tables', table, 'rows', row, 'comments')),
     commenters: (table: string, row: string) => request<Commenter[]>('GET', at('tables', table, 'rows', row, 'readers')),
     comment: (table: string, row: string, text: string, to: CommentTo[]) => request<RowComment>('POST', at('tables', table, 'rows', row, 'comments'), { text, to }),
+    editComment: (id: string, text: string, to: CommentTo[]) => request<RowComment>('PATCH', at('comments', id), { text, to }),
     removeComment: (id: string) => request<object>('DELETE', at('comments', id)),
     /** 同事在留言裡提到我、還沒看過的。 */
     mentions: () => request<Mention[]>('GET', at('mentions')),
@@ -374,9 +458,17 @@ export const databaseApi = (db: string) => {
     shelf: (only?: 'pins') => request<{ pins: ShelfItem[]; recent: ShelfItem[] }>('GET', at('shelf') + (only ? `?only=${only}` : '')),
     sawRow: (pin: Pin) => request<object>('POST', at('recent'), pin),
     groupTables: (tables: string[], group: string | null) => request<object>('PUT', at('groups'), { tables, group }),
+    /** 沒人用的表要不要留。 */
+    decideIdle: (table: string, to: IdleAction) => request<object>('PUT', at('tables', table, 'idle'), { to }),
     pinTable: (table: string, on: boolean) => request<object>('PUT', at('tables', table, 'pin'), { on }),
     fold: (groups: string[]) => request<object>('PUT', at('folded'), { groups }),
     sawView: (table: string, view: string | null) => request<object>('PUT', at('tables', table, 'last'), { view }),
+    /** 我訂閱的，以及訂閱的東西從上次看過之後別人改了什麼。 */
+    watches: () => request<WatchList>('GET', at('watches')),
+    watch: (table: string, row: string | null, mail?: WatchMail) => request<object>('PUT', at('watches'), { table, row, mail, timeZone: clock().timeZone }),
+    unwatch: (id: string) => request<object>('DELETE', at('watches', id)),
+    watched: () => request<WatchNews[]>('GET', at('watched')),
+    sawWatched: (items: { id: string; at: string }[]) => request<object>('POST', at('watched', 'seen'), { items }),
     /** 我的 AI 對可疑的資料提的建議，每張表一組。 */
     suggestions: () => request<Record<string, Suggestion[]>>('GET', at('suggestions')),
     settle: (table: string, keys: string[], undo = false) => request<object>('POST', at('tables', table, 'settle'), { keys, undo }),
@@ -397,12 +489,15 @@ export const databaseApi = (db: string) => {
     saveDelivery: (what: string, plan: DeliveryPlan) => request<object>('PUT', at('deliveries', what), { ...plan, timeZone: clock().timeZone }),
     removeDelivery: (what: string) => request<object>('DELETE', at('deliveries', what)),
     addChannel: (name: string, url: string) => request<Channel>('POST', at('channels'), { name, url }),
+    renameChannel: (id: string, name: string) => request<object>('PATCH', at('channels', id), { name }),
     removeChannel: (id: string) => request<object>('DELETE', at('channels', id)),
     teams: (view: string) => request<{ notice: TeamsNotice | null; preview: TeamsPreview }>('GET', at('views', view, 'teams')),
     saveTeams: (view: string, notice: { url?: string; hour: number }) => request<object>('PUT', at('views', view, 'teams'), { ...notice, timeZone: clock().timeZone }),
     removeTeams: (view: string) => request<object>('DELETE', at('views', view, 'teams')),
     updateView: (id: string, patch: { name?: string; config?: ViewConfig; mine?: false }) => request<View>('PATCH', at('views', id), patch),
     saveLayout: (table: string, layout: Arrangement) => request('PUT', at('tables', table, 'layout'), layout),
+    wide: (table: string, q: Condition & { within?: Filter[]; search: string; wide: WideConfig; sheet?: string | null; at?: string; limit: number; offset: number }, signal?: AbortSignal) => request<WidePage>('POST', at('tables', table, 'wide'), { ...q, clock: clock() }, signal),
+    changeWide: (table: string, change: { wide: WideConfig; sheet?: string | null; fixed?: { field: string; value: string }[]; edits: WideEdit[] }) => changed(request<WideResult>('POST', at('tables', table, 'wide', 'changes'), { ...change, clock: clock() })),
     chart: (table: string, { match, filters, within }: Condition & { within?: Filter[] }, search: string, by: string, chart: Omit<ChartConfig, 'shape'>, signal?: AbortSignal) =>
       request<ChartData>('POST', at('tables', table, 'chart'), { match, filters, within, search, by, chart, clock: clock() }, signal),
     saveLook: (table: string, field: string, look: Look) => request('PUT', at('tables', table, 'fields', field, 'look'), look),

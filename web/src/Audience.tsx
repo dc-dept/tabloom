@@ -5,7 +5,7 @@ import { account } from './api.ts'
 import { asMember } from './Sharing.tsx'
 import { STAGES } from './StageDialog.tsx'
 
-const CAN = { view: '只能看', edit: '可以改', create: '可以改' }
+const CAN = { view: '只能看', edit: '可以改' }
 
 /** 新表先當草稿還是直接正式，以及直接正式時不給誰看。 */
 export interface NewStage { draft: boolean; hidden: Member[] }

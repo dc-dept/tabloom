@@ -15,7 +15,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        postgres: [16, 17, 18]
+        # PR 只用正式站的 17，合併後的 main 每個版本都跑。
+        postgres: ${{ fromJSON(github.event_name == 'pull_request' && '[17]' || '[16, 17, 18]') }}
     # 帳號是整台 PostgreSQL 共用的，所以同時跑的五組測試各用一台。
     services:
       postgres:
@@ -66,18 +67,85 @@ jobs:
           for pid in $a $b $c $d $e; do wait "$pid" || failed=1; done
           cat /tmp/test-*.log
           exit $failed
-      # 新手任務的最短路徑，以及用測試用的 Keycloak 登入，都用系統的 Chrome 執行。
-      - if: matrix.postgres == 18
+      # 用打包好的映像檔實際啟動一次，確認它啟動得了。
+      - run: docker build -t tabloom .
+      - name: Start the image
         run: |
-          psql postgres://tabloom:tabloom@localhost:5432/tabloom_test -c 'create database tabloom_ux'
+          docker run -d --name tabloom --network host -e TRIAL=true -e PORT=3100 \
+            -e DATABASE_URL=postgres://tabloom:tabloom@localhost:5432/tabloom_test \
+            -e TABLOOM_SECRET="$(openssl rand -hex 32)" tabloom
+          curl --fail --silent --show-error --output /dev/null --retry 20 --retry-delay 1 --retry-all-errors http://localhost:3100/ \
+            || { docker logs tabloom; exit 1; }
+      # 正式站：安裝、憑證、備份、還原、更新，再搬到這個版本的外部 PostgreSQL。會重新啟動 Docker，所以放在最後。
+      - run: sudo THROWAWAY=yes EXTERNAL_POSTGRES=${{ matrix.postgres }} deploy/test.sh
+  # 新手任務的最短路徑最花時間，自己一台機器，依名稱分成兩份（ux/part.ts）同時跑。
+  # 一台機器同時開太多份，畫面會慢到偶爾等不到，所以不要再往上加；要更快就多分一台。
+  paths:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env: { POSTGRES_USER: tabloom, POSTGRES_PASSWORD: tabloom, POSTGRES_DB: tabloom_ux }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U tabloom" --health-interval 2s --health-retries 20
+      postgres2:
+        image: postgres:18
+        env: { POSTGRES_USER: tabloom, POSTGRES_PASSWORD: tabloom, POSTGRES_DB: tabloom_ux }
+        ports: ["5433:5432"]
+        options: --health-cmd "pg_isready -U tabloom" --health-interval 2s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: |
+          part() { UX_PART=$2 UX_DATABASE_URL="postgres://tabloom:tabloom@localhost:$1/tabloom_ux" npm run ux -- paths.test.ts > "/tmp/ux-$1.log" 2>&1; }
+          part 5432 1/2 & a=$!
+          part 5433 2/2 & b=$!
+          failed=0
+          for pid in $a $b; do wait "$pid" || failed=1; done
+          cat /tmp/ux-*.log
+          exit $failed
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failed-paths
+          path: /tmp/tabloom-ux-*.png
+          if-no-files-found: ignore
+          retention-days: 7
+  # 其他的畫面測試，以及放在公司平台的那一種。
+  screens:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env: { POSTGRES_USER: tabloom, POSTGRES_PASSWORD: tabloom, POSTGRES_DB: tabloom_ux }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U tabloom" --health-interval 2s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      # 用測試用的 Keycloak 登入，都用系統的 Chrome 執行。
+      - run: |
           docker run -d --name keycloak --network host -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
             quay.io/keycloak/keycloak:26.8 start-dev --http-host 127.0.0.1 --http-port 8180
           curl --fail --silent --show-error --output /dev/null --retry 60 --retry-delay 2 --retry-all-errors http://localhost:8180/realms/master \
             || { docker logs keycloak; exit 1; }
-          LOOKS_DIR=/tmp/looks/after KEYCLOAK_URL=http://localhost:8180 npm run ux
+          failed=0
+          UX_DATABASE_URL=postgres://tabloom:tabloom@localhost:5432/tabloom_ux LOOKS_DIR=/tmp/looks/after KEYCLOAK_URL=http://localhost:8180 \
+            npm run ux -- --exclude '**/paths.test.ts' || failed=1
           docker rm -f keycloak
+          exit $failed
       # 和 main 比同一組畫面，列出哪些不一樣。只供參考，不擋合併：改了畫面本來就會不同。
-      - if: matrix.postgres == 18 && github.event_name == 'pull_request'
+      - if: github.event_name == 'pull_request'
         continue-on-error: true
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -88,7 +156,7 @@ jobs:
           cp ux/looks.ts ux/looks.test.ts /tmp/base/ux/
           (cd /tmp/base && npm ci && npm run build && LOOKS_DIR=/tmp/looks/before npx vitest run --dir ux looks) || echo "main 有些畫面走不完，只比走得到的。"
           node ux/compare-looks.ts /tmp/looks/before /tmp/looks/after /tmp/looks/changed
-      - if: matrix.postgres == 18 && github.event_name == 'pull_request'
+      - if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: looks
@@ -96,53 +164,30 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       # 畫面測試失敗時留下當時的截圖，偶爾才失敗的才查得出原因。測試用的都是編造的資料。
-      - if: failure() && matrix.postgres == 18
+      - if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: failed-screens
           path: /tmp/tabloom-ux-*.png
           if-no-files-found: ignore
           retention-days: 7
-      # 用打包好的映像檔實際啟動一次，確認它啟動得了。
-      - run: docker build -t tabloom .
-      - name: Start the image
-        run: |
-          docker run -d --name tabloom --network host -e TRIAL=true -e PORT=3100 \
-            -e DATABASE_URL=postgres://tabloom:tabloom@localhost:5432/tabloom_test \
-            -e TABLOOM_SECRET="$(openssl rand -hex 32)" tabloom
-          curl --fail --silent --show-error --output /dev/null --retry 20 --retry-delay 1 --retry-all-errors http://localhost:3100/ \
-            || { docker logs tabloom; exit 1; }
       # 放在公司的應用程式平台、自帶 PostgreSQL 的那一種：登入、分享、重新啟動、備份、還原，再搬到別的 PostgreSQL。
-      - if: matrix.postgres == 18
-        run: |
-          docker rm -f tabloom
+      - run: |
+          docker build -t tabloom .
           docker build -t tabloom-db deploy/hosted
           OUTSIDE_IMAGE=postgres:18 node deploy/hosted/test.ts tabloom tabloom-db
-      - if: github.event_name == 'push' && matrix.postgres == 18
+      - if: github.event_name == 'push'
         run: docker save tabloom tabloom-db | gzip > tabloom.tar.gz
-      - if: github.event_name == 'push' && matrix.postgres == 18
+      - if: github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
           name: image
           path: tabloom.tar.gz
           retention-days: 1
-      # 正式站：安裝、憑證、備份、還原、更新，再搬到這個版本的外部 PostgreSQL。會重新啟動 Docker，所以放在最後。
-      # main 每個版本都跑；PR 只用正式站的 17 跑，改到安裝、啟動或設定資料庫時才每個版本都跑。
-      - id: site
-        run: |
-          all=true
-          if [ "${{ github.event_name }}" = pull_request ] && [ "${{ matrix.postgres }}" != 17 ]; then
-            git fetch --depth 1 origin "${{ github.event.pull_request.base.sha }}"
-            files=$(git diff --name-only FETCH_HEAD HEAD)
-            grep -qE '^(deploy/|\.github/|Dockerfile|\.dockerignore|docker-compose|package|server/(settings|config|index|databases|roles)\.ts)' <<< "$files" || all=false
-          fi
-          echo "run=$all" >> "$GITHUB_OUTPUT"
-      - if: steps.site.outputs.run == 'true'
-        run: sudo THROWAWAY=yes EXTERNAL_POSTGRES=${{ matrix.postgres }} deploy/test.sh
   # 發布剛才檢查過的同一份映像檔，正式站每晚自己抓取。
   publish:
     if: github.event_name == 'push'
-    needs: check
+    needs: [check, paths, screens]
     runs-on: ubuntu-latest
     concurrency: publish
     permissions:
@@ -161,6 +206,9 @@ jobs:
           docker push "$IMAGE:main"
           docker tag tabloom-db "$IMAGE:hosted-db"
           docker push "$IMAGE:hosted-db"
+          # 每個版本各留一份，之後才換得回指定的那一版；每月編號（release.yml）也用這一份。
+          docker buildx imagetools create -t "$IMAGE:sha-${{ github.sha }}" "$IMAGE:main"
+          docker buildx imagetools create -t "$IMAGE:hosted-db-sha-${{ github.sha }}" "$IMAGE:hosted-db"
       # 一起放在 ghcr.io，公司防火牆就不必另外開放 Docker Hub。
       - run: |
           docker buildx imagetools create -t "$IMAGE:postgres-17" postgres:17

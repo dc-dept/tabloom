@@ -5,10 +5,12 @@ import { AcrossFieldsDialog, rowText } from './AcrossFields.tsx'
 import { useApi } from './api.ts'
 import { NameDialog } from './dialogs.tsx'
 import { excelFrom, saveFile } from './files.ts'
+import { useOrigin } from './origin.ts'
 import { FieldChoices, Filters } from './Filters.tsx'
-import { groupText, sortLabel, totalLabel, totalText } from './format.ts'
+import { conditionText, groupText, sortLabel, totalLabel, totalText } from './format.ts'
 import { Cell, RowMenu } from './Grid.tsx'
 import type { LayoutProps } from './layout.ts'
+import { partsOf } from '../../shared/seen.ts'
 import { useCards } from './phone.ts'
 import { linkTo } from './place.ts'
 import { Dialog, Popover } from './ui.tsx'
@@ -22,7 +24,7 @@ interface Shown { column: AcrossColumn; field: Field; shown: Field; title: strin
 type Asking = { type: 'fields' } | { type: 'name' | 'only'; column: AcrossColumn }
 
 export function Across({ table, tables, query, name, onConfig, dirty }: LayoutProps) {
-  const api = useApi(), { db } = useContext(LinkedTables), cards = useCards()
+  const api = useApi(), origin = useOrigin(), { db } = useContext(LinkedTables), cards = useCards()
   const base = table.name, { version } = query
   const config = useMemo(() => seenAcross(tables, base, query.config.across ?? { rows: [], columns: [], match: 'all', filters: [], sorts: [] }), [tables, base, query.config.across])
   const [tool, setTool] = useState<'filter' | 'sort' | 'group' | null>(null)
@@ -73,7 +75,7 @@ export function Across({ table, tables, query, name, onConfig, dirty }: LayoutPr
   const download = () => {
     setSaid('')
     api.exportAcross(base, asked, search).then(async (csv) => {
-      const blob = await excelFrom(csv, shown.map((s) => s.shown))
+      const blob = await excelFrom(csv, shown.map((s) => s.shown), await origin(table, { view: { name }, said: asked.filters.length ? conditionText({ match: asked.match, filters: swap(asked.filters, named) }, shown.map((s) => s.named)) : '', search, also: shown.map((s) => s.source) }))
       setSaid(`已下載「${saveFile(blob, `${name}${asked.filters.length || search ? '（篩選後）' : ''}.${blob === csv ? 'csv' : 'xlsx'}`)}」`)
     }, (e: Error) => setError(e.message))
   }
@@ -124,7 +126,7 @@ export function Across({ table, tables, query, name, onConfig, dirty }: LayoutPr
   const label = (g: AcrossGroup) => groupText(groupField!.shown, g.key, g.label)
   const ready = grouped ? groups?.key === key : page?.key === key
   const unit = config.rows.length ? '列' : '筆'
-  const limited = [...new Set([table, ...config.columns.flatMap((c) => c.path.map((p) => tables.find((t) => t.name === p.table)!))])].filter((t) => t?.limit || t?.partial)
+  const limited = [...new Set([table, ...config.columns.flatMap((c) => c.path.map((p) => tables.find((t) => t.name === p.table)!))])].filter((t) => t && (t.limit || t.partial || partsOf(t, tables).length > 0))
 
   const tab = (t: NonNullable<typeof tool>, text: string, n: number, inside: ReactNode) => (
     <div className="anchor">

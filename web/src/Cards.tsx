@@ -2,7 +2,7 @@ import { Fragment, type ReactNode } from 'react'
 import type { Arrangement, Field, Group, GroupPath, Row, RowPage, Table, Totals } from '../../shared/types.ts'
 import { ENDS, lowOf } from './names.ts'
 import { statusField } from './StatusTabs.tsx'
-import { display, groupText, linkOf, personName, rowTitle, totalLabel, totalText } from './format.ts'
+import { display, groupText, linkOf, namedLink, personName, rowTitle, totalLabel, totalText } from './format.ts'
 import { useWaitingCells, WaitingMark } from './Gate.tsx'
 import { MadeMark } from './Made.tsx'
 import { Cell } from './Grid.tsx'
@@ -52,8 +52,8 @@ export function Cards({ filtered, table, fields, page, terms, groupBy, due, arra
   const plain = (f: Field) => ['person', 'link', 'links', 'text', 'select', 'multi'].includes(f.kind)
   const listed = (row: Row) => {
     const filled = fields.filter((f) => f !== title && f !== end && f !== when && (f.kind === 'checkbox' ? row.values[f.name] === true : display(f, row) || waiting.has(`${row.id}\n${f.name}`)))
-    // 在手機上多半是要打電話，所以能撥的一定列出來；照片、搜尋找到的和等同意的也是。
-    const own = filled.filter((f) => pictureOf(f, row.values[f.name]) || waiting.has(`${row.id}\n${f.name}`) || linkOf(f, row.values[f.name])?.startsWith('tel:') || f.kind === 'file' || f.kind === 'longtext' && found(display(f, row)))
+    // 在手機上多半是要打電話，所以能撥的一定列出來；文件的連結、照片、搜尋找到的和等同意的也是。
+    const own = filled.filter((f) => pictureOf(f, row.values[f.name]) || waiting.has(`${row.id}\n${f.name}`) || linkOf(f, row.values[f.name])?.startsWith('tel:') || namedLink(f, row.values[f.name]) || f.kind === 'file' || f.kind === 'longtext' && found(display(f, row)))
     return { own, brief: filled.filter((f) => !own.includes(f) && f.kind !== 'longtext').sort((a, b) => Number(found(display(b, row))) - Number(found(display(a, row)))).slice(0, SHOWN) }
   }
   const card = (row: Row, i: number) => {
@@ -81,7 +81,7 @@ export function Cards({ filtered, table, fields, page, terms, groupBy, due, arra
             return (
               <div className="pair" key={f.name}>
                 <dt>{f.name}</dt>
-                <dd data-kind={f.kind} data-picture={!!pictureOf(f, row.values[f.name]) || undefined} {...tint(cellPaint(f, row, { cells: painted.cells }).base)}>{href && !pictureOf(f, row.values[f.name])
+                <dd data-kind={f.kind} data-picture={!!pictureOf(f, row.values[f.name]) || undefined} {...tint(cellPaint(f, row, { cells: painted.cells }).base)}>{href && !pictureOf(f, row.values[f.name]) && !namedLink(f, row.values[f.name])
                   ? <a href={href} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}><Found text={display(f, row)} terms={terms} /></a>
                   : <Cell name={rowTitle(table, row)} field={f} row={row} terms={terms} due={due.has(f.name)} mark={cellPaint(f, row, painted).chip} />}<WaitingMark at={waiting.get(`${row.id}\n${f.name}`)} /><MadeMark row={row.id} field={f.name} /></dd>
               </div>

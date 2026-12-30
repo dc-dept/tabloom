@@ -157,6 +157,8 @@ test('報告每月送到頻道：先試送才存頻道，時間到了送一次�
 
   expect((await send('DELETE', at('channels', channel.id))).body.error).toContain('月報')
   await ok('DELETE', at('deliveries', id))
+  await ok('PATCH', at('channels', channel.id), { name: ' 專案進度 ' })
+  expect((await ok('GET', at('deliveries', 'weekly'))).channels).toEqual([{ id: channel.id, name: '專案進度' }])
   await ok('DELETE', at('channels', channel.id))
 })
 
@@ -236,6 +238,7 @@ test('只有管理者能設定；同事不能靠改報告或裡面的圖，把�
   }
   expect((await send('POST', at('channels'), { name: 'x', url: HOOK }, amy)).status).toBe(403)
   expect((await send('DELETE', at('channels', channel.id), undefined, amy)).status).toBe(403)
+  expect((await send('PATCH', at('channels', channel.id), { name: 'x' }, amy)).status).toBe(403)
   const own = await ok('GET', at('tables'), undefined, amy)
   const seen = own.tables.find((t: any) => t.name === '訂單').views
   const tiles = [...seen.find((v: any) => v.id === id).config.tiles, { table: '訂單', list: true, title: '加的' }]
@@ -312,4 +315,23 @@ test('沒有設定郵件伺服器時，其他照常，只是不能選 email', as
     expect([status, body.error]).toEqual([502, expect.stringContaining('連不上郵件伺服器')])
     expect(body.error).not.toContain('127.0.0.1')
   } finally { await broken.app.close() }
+})
+
+test('刪掉的畫面放得回來，還在原本的報告裡；會送到頻道的只有管理者能放回來', async () => {
+  const { id, chart } = await report()
+  const channel = await ok('POST', at('channels'), { name: '業務', url: HOOK })
+  await ok('PUT', at('deliveries', id), { ...plan, channel: channel.id })
+  const find = async (view: string) => (await ok('GET', at('tables'))).tables.find((t: any) => t.name === '訂單').views.find((v: any) => v.id === view)
+  const old = await find(chart)
+  await ok('DELETE', at('views', chart))
+  expect(await find(chart)).toBeUndefined()
+  const again = { kind: 'chart', name: old.name, config: old.config, was: chart }
+  expect((await send('POST', at('tables', '訂單', 'views'), again, amy)).status).toBe(403)
+  expect((await ok('POST', at('tables', '訂單', 'views'), again)).id).toBe(chart)
+  expect((await find(chart)).config).toEqual(old.config)
+  // 還在的不會被蓋掉，沒用過的編號也拿不到；之後新增的照樣往下編。
+  const more = [again, { ...again, was: '999999' }, { ...again, was: undefined }]
+  const ids_ = [] as string[]
+  for (const m of more) ids_.push((await ok('POST', at('tables', '訂單', 'views'), m)).id)
+  expect(new Set([chart, '999999', ...ids_]).size).toBe(5)
 })

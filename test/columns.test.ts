@@ -68,7 +68,7 @@ beforeAll(async () => {
   app = created.app
   for (const who of ['cowner', 'cview', 'cedit', 'cmake']) cookie[who] = `tabloom_session=${(await created.auth.acceptInvite(await created.auth.invite(`${who}@example.com`, who === 'cowner'), 'correct horse battery')).token}`
   db = (await ok('POST', '/api/databases', target)).id
-  for (const [who, access] of [['cview', 'view'], ['cedit', 'edit'], ['cmake', 'create']] as const) await ok('POST', url('members'), { email: `${who}@example.com`, access })
+  for (const [who, access] of [['cview', 'view'], ['cedit', 'edit'], ['cmake', 'edit']] as const) await ok('POST', url('members'), { email: `${who}@example.com`, access })
   for (const m of (await ok('GET', url('members'))).members) ids[m.email.split('@')[0]] = m.userId
   await ok('POST', url('tables'), { name: '員工', fields: [{ name: '名稱', kind: 'text' }, { name: '部門', kind: 'select', options: ['業務', '研發'] }, { name: '手機', kind: 'text' }, { name: '薪資', kind: 'number' }, { name: '評語', kind: 'longtext' }] })
   await ok('PUT', url('tables', '員工', 'formulas'), { name: '年薪', formula: { first: '薪資', steps: [{ op: '*', number: '12' }] } })
@@ -270,6 +270,10 @@ test('共用金鑰也能限制哪幾筆與哪幾欄', async () => {
 
   // 只改表格時照原本的限制；欄位改名、選項改名、新增欄位也跟著。
   await ok('PUT', url('keys', key!.id), { tables: ['員工'] })
+  expect((await ok<AccessKey[]>('GET', url('keys')))[0]!.name).toBe('客服的 AI')
+  await ok('PUT', url('keys', key!.id), { tables: ['員工'], name: ' 客服小幫手 ' })
+  expect((await ok<AccessKey[]>('GET', url('keys')))[0]!.name).toBe('客服小幫手')
+  await ok('PUT', url('keys', key!.id), { tables: ['員工'], name: '客服的 AI' })
   await ok('PATCH', url('tables', '員工', 'fields', '薪資'), { name: '月薪' })
   await ok('POST', url('tables', '員工', 'fields'), { name: '獎金', kind: 'number' })
   await ok('PATCH', url('tables', '員工', 'fields', '部門'), { options: [{ name: '業務部', was: '業務' }, { name: '研發', was: '研發' }] })
@@ -467,6 +471,8 @@ describe('不在的時候有人改了資料或結構', () => {
     for (const l of await limitsOf('cedit')) await limit('cedit', l.table, {})
     // 被別張表連著的要晚一點才刪得掉。
     for (let i = 0; i < 3; i++) for (const t of await visible('cowner')) if (/^回/.test(t)) await send('DELETE', url('tables', t))
+    // 還救得回來的也是一張表，會一起算進去，所以真的刪掉。
+    for (let i = 0; i < 3; i++) for (const g of (await ok<DatabaseContents>('GET', url('tables'), undefined, 'cowner')).gone) await send('DELETE', url('gone', g.id))
     expect((await visible('cowner')).filter((t) => /^回/.test(t))).toEqual([])
   }
   beforeEach(async () => { await clear(); await make('回一') })

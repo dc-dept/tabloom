@@ -1,3 +1,4 @@
+import type { Chapter } from './tour.ts'
 // 前後端共用的型別與欄位規則。
 import type { DbState } from './registry.ts'
 
@@ -114,7 +115,7 @@ export const isBorrowed = (f: Field) => !!(f.lookup || f.rollup || f.cell || f.l
 /** 可以設定要負責人同意才能改的欄位；算出來與帶出來的跟著原本的那一欄。 */
 export const canGate = (f: Field) => !!f.cell || (!isBorrowed(f) && !f.formula)
 /** 可以從連結對象帶出來的欄位。對方也是帶出來或統計來的也可以，所以能一層一層往外接。 */
-export const canLookUp = (f: Field) => !f.primaryKey && !f.cell && !f.days && f.kind !== 'other' && f.kind !== 'masked'
+export const canLookUp = (f: Field) => !f.primaryKey && !f.cell && !f.days && !['other', 'masked', 'image', 'file'].includes(f.kind)
 
 /** 加、減、乘、除；日期的加減是天數，to 是到另一個日期相差多久（日期算天數，日期時間算小時）。 */
 export type FormulaOp = '+' | '-' | '*' | '/' | 'to'
@@ -256,6 +257,7 @@ export interface ViewConfig extends Arrangement {
   /** 每個人下次打開這張表，先看到這個畫面；看過一次以後停在自己上次看的地方。 */
   first?: boolean
   chart?: ChartConfig
+  wide?: WideConfig
   timeline?: TimelineConfig
   /** 「報告」放了哪些圖、數字與清單，以及最上面的說明。 */
   tiles?: Tile[]
@@ -267,8 +269,52 @@ export interface ViewConfig extends Arrangement {
   marks?: Mark[]
   /** 只存在「全部資料」：從範本建立時放進來的範例是哪幾筆；group 相同的是同一次建立的。 */
   sample?: Sample
+  /** 這張表已經刪除，7 天內還救得回來。 */
+  deleted?: Deleted
 }
-export interface Sample { template: string; group: string; ids: string[] }
+export interface Sample { template: string; group: string; ids: string[]; practice?: Practiced }
+/** 動手練習用的表格是誰的、在練習裡是哪一張、什麼時候開始的；只有本人看得到。 */
+export interface Practiced { user: string; part: string; at: string }
+
+/** 寬表：長表的每一筆放進一格。同一張長表可以有好幾種排法，存的仍然是一筆一筆。 */
+export interface WideConfig {
+  /** 用哪幾欄當列。帶出來的欄位（例如品名）只是跟著顯示。 */
+  rows: string[]
+  /** 用哪一欄的內容當欄，例如月份、週次、人員。 */
+  column: string
+  /** 格子裡放什麼；兩種以上時，每一欄再並排分開，例如預計與實際。 */
+  cells: string[]
+  /** 日期多長的時間算一格。 */
+  every?: Every
+  /** 只列已經有資料的，不把名單與選項裡其他的也列出來。 */
+  only?: boolean
+  /** 依這一欄分成好幾頁，像 Excel 的工作表，例如年度或產品。 */
+  sheet?: string
+  /** 數字的合計；單價這種加起來沒有意思的不列。 */
+  sums?: boolean
+  /** 排班格：一筆畫成一塊，拖到別格就換日期或換班；沒有就是直接打字的格子。 */
+  blocks?: boolean
+  /** 日期當欄時一次看多長，前後翻；沒有就是有資料的全部列出來。 */
+  span?: Span
+}
+export type Span = 'week' | 'month' | 'year'
+/** 寬表的一格。只有一筆時直接改它；好幾筆時 rows 只有前幾筆，sums 是數字欄位的加總。 */
+export interface WideCell { count: number; rows: Row[]; sums: Record<string, string | null> }
+/** sums 是整列的合計，沒有列出來的欄也算在內。 */
+export interface WideLine { keys: ChartKey[]; cells: (WideCell | null)[]; sums: Record<string, string | null> }
+/** total 是總共幾列；left 是欄太多、沒有列出來的有幾欄；sheet 是正在看哪一頁。 */
+export interface WidePage { columns: ChartKey[]; left: number; lines: WideLine[]; total: number; sheets?: ChartKey[]; sheet?: string | null
+  /** 每一欄的合計，不只這一頁；最後面的 all 是全部。 */ sums: Record<string, string | null>[]; all: Record<string, string | null> }
+/** 改一格。seen 是改的人看到的：沒有資料時是 null。text 是貼上的文字，由伺服器換成欄位的類型。 */
+export interface WideEdit { row: (string | null)[]; column: string | null; field: string; value?: CellValue; text?: string; seen: { id: string; value: CellValue } | null; /** 這一格已經有了，還要再多一筆，例如同一班有兩個人。 */ more?: boolean }
+/** taken 是別人先填了、或被篩選藏起來而沒有放進去的格子。 */
+export interface WideResult extends ChangeResult { taken: number; rejected: number; samples: { field: string; value: string }[] }
+/** 可以當列或欄的欄位。 */
+export const canBeAxis = (f: Field) => canGroup(f.kind) && !(f.primaryKey && f.readonly)
+/** 有時間的也能當欄，例如會議室的開始時間；那時候新增要另外填幾點。 */
+export const canBeColumn = (f: Field) => canBeAxis(f) || f.kind === 'datetime'
+/** 可以放在格子裡的欄位。 */
+export const canBeInCell = (f: Field) => !f.primaryKey && !f.cell && f.kind !== 'other' && f.kind !== 'masked'
 
 export type ChartShape = 'bar' | 'column' | 'line' | 'pie' | 'table'
 /** 日期依多長的時間合在一起。 */
@@ -292,7 +338,7 @@ export interface ChartConfig {
 /** 時間軸與日曆從 by 開始；沒有 end 就只有一天。日曆只用到 end。 */
 export interface TimelineConfig {
   end?: string
-  /** 相同內容的放在同一列，例如會議室；沒有就是一筆一列。 */
+  /** 相同內容的放在同一列，例如會議室；沒有就是一筆一列。看板用它再分成幾排，例如負責人。 */
   lane?: string
   color?: string
   /** 連到自己這張表的欄位：這一件要等哪幾件做完。 */
@@ -347,9 +393,9 @@ export const isAgreed = (f: Pick<Field, 'name' | 'kind' | 'options'>, agreed: Ag
 /** 開放給每個人填的表單；沒受邀的人只拿得到這些。 */
 export interface OpenForm { name: string; intro: string; questions: { name: string; kind: FieldKind; required: boolean; options?: string[] }[]; when?: Record<string, FormRule>; must?: Record<string, FormRule> }
 
-export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' | 'chart' | 'overview' | 'form' | 'across'
+export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' | 'chart' | 'overview' | 'form' | 'across' | 'wide'
 
-export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig; /** 只有自己看得到。 */ mine?: boolean; /** 這個提醒工作天幾點送到 Teams。 */ teams?: number | null; /** 這份報告什麼時候會自動送出。 */ delivery?: Pick<DeliveryPlan, 'every' | 'day' | 'hour'> | null }
+export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig; /** 只有自己看得到。 */ mine?: boolean; /** 有些內容用到他看不到的欄位，已經拿掉；不說是哪一欄。 */ less?: true; /** 這個提醒工作天幾點送到 Teams。 */ teams?: number | null; /** 這份報告什麼時候會自動送出。 */ delivery?: Pick<DeliveryPlan, 'every' | 'day' | 'hour'> | null }
 /** 提醒送到 Teams 的時間與上一次的結果；網址不會傳回畫面。 */
 /** 現在送出的話，頻道裡會看到的內容。 */
 export interface TeamsPreview { title: string; lines: string[] }
@@ -436,12 +482,12 @@ export interface Report {
   ai: boolean
 }
 /** 透過 AI 查不到的：缺哪一類資料。不帶是誰問的，也不帶時間；table 是 null 表示沒有哪張表合適，只有管理者看得到。 */
-export interface Missing { id: string; table: string | null; note: string }
+export interface Missing { id: string; table: string | null; note: string; /** 他自己在畫面上寫的，不是 AI 替他說的。 */ person?: boolean }
 export type Settled = 'applied' | 'done' | 'kept'
 /** 留言時要讓誰看到、要不要通知他。fields 是寫的人知道對方看不到、也確認過沒有寫到的欄位。 */
 export interface CommentTo { user: string; mention: boolean; fields: string[] }
 /** 一筆資料上的留言。mentions 是提到的同事的 email。 */
-export interface RowComment { id: string; by: string | null; at: string; text: string; mine: boolean; mentions: string[]; /** 提到我，還沒看過。 */ unseen?: boolean }
+export interface RowComment { id: string; by: string | null; at: string; text: string; mine: boolean; mentions: string[]; /** 送出以後又改過。 */ edited?: boolean; /** 提到我，還沒看過。 */ unseen?: boolean }
 /** 留言時可以提到的同事；missing 是我看得到、他看不到的欄位。 */
 export interface Commenter { id: string; email: string; missing: string[] }
 /** 有人在留言裡提到我，還沒看過。 */
@@ -492,9 +538,13 @@ export const CHECK_EVERY: Record<number, string> = { 7: '每週', 30: '每個月
 /** 很少改的表，不用請人確認；存成一百年。 */
 export const NEVER = 36_500
 /** 表名旁邊的一句：誰負責、最後一次修改的時間（看不到全部的人沒有）；outside 是還有其他程式直接寫入，那些不算在內。 */
-export interface Care { who: string; mine: boolean; at: string | null; outside: boolean }
+export interface Care { who: string; mine: boolean; at: string | null; outside: boolean; /** 原本負責的人離開了，先由管理者顧著；nobody 是連管理者的帳號都停用了。 */ left?: 'keeper' | 'nobody' }
 /** 以前常常在改、現在停下來的表格：幾天沒有人改了，之後適合多久確認一次。 */
 export interface Quiet { table: string; days: number; every: number }
+/** 放了一陣子、還沒變成正式的草稿。mine 是由我負責；again 是問過又沒有動，也讓管理者決定。who 是負責的人。 */
+export interface StaleDraft { table: string; days: number; mine: boolean; again: boolean; who: string }
+/** 草稿放幾天問一次負責的人，再過幾天還沒動就再問一次並告訴管理者；說「還在準備」就再等幾天才問。只問，不會自動公開。 */
+export const DRAFT_ASK = 7, DRAFT_AGAIN = 14, DRAFT_WAIT = 14
 /** 一年內有幾個星期改過、第一次到最後一次隔幾天、到現在幾天。 */
 interface Pace { weeks: number; span: number; days: number }
 /** 平常多久改一次的三倍，至少兩個月。 */
@@ -504,6 +554,15 @@ export const isQuiet = (p: Pace) => p.weeks >= 4 && p.days >= patience(p)
 /** 之後多久確認一次：比平常改的間隔長，才不會一直問。 */
 export const sureEvery = (p: Pace) => Object.keys(CHECK_EVERY).map(Number).find((n) => n >= patience(p)) ?? 365
 export interface TableCheck { every: number; /** 負責的人的 email。 */ who: string }
+
+/** 為什麼看不出有沒有人用：別的程式可能直接讀、報告會定時送出、有自動化、表單開放給大家填、有人設了提醒。 */
+export type IdleWhy = 'direct' | 'report' | 'automation' | 'form' | 'remind'
+/** due 是哪一天自動封存；null 是看不出有沒有人用，所以只問、不自動封存。mine 是由目前這個人決定。 */
+export interface IdleTable { since: string; due: string | null; why: IdleWhy[]; mine: boolean }
+/** by 是 null 表示自動封存的。can 是能不能拿回來或刪除；ask 是封存很久了，該決定要不要刪除。 */
+export interface ArchivedTable { at: string; by: string | null; can: boolean; mine: boolean; ask: boolean }
+/** use 是還在用，之後再問；keep 是一直留著；free 是不用特別留著了。 */
+export type IdleAction = 'use' | 'keep' | 'free' | 'archive' | 'restore'
 
 export interface Table {
   name: string
@@ -540,6 +599,14 @@ export interface Table {
   draft?: { by: string | null; at: string; of?: string }
   /** 從範本建立的，可能還有範例。 */
   sampled?: true
+  /** 很久沒有人用，正在問負責人；只有能調整這張表的人看得到。 */
+  idle?: IdleTable
+  /** 已經收進封存區：只能看，也不列在平常的清單裡。 */
+  archived?: ArchivedTable
+  /** 說好一直留著，沒人用也不封存。 */
+  kept?: true
+  /** 自己動手練習用的，換一關就會換新。 */
+  practice?: Practiced
   /** 目前的資料庫角色在這張表能做的事。 */
   can: { insert: boolean; update: boolean; delete: boolean; alter: boolean }
   /** 刪除一筆資料後可以復原。 */
@@ -552,13 +619,21 @@ export const canArrange = ({ can }: Table) => can.update || can.alter
 /** 能替整張表負責：說內容都對、請大家確認。只看得到一部分的人不知道其他的對不對。 */
 export const canKeep = (table: Table) => canArrange(table) && seesAll(table)
 
+/** 這張表的結構與權限由他決定；封存時不能調整，但仍然由他負責。 */
+export const ownsTable = (table: Table) => table.can.alter || !!table.archived?.can
+
 /** 每一筆的每一欄都看得到。 */
 export const seesAll = (table: Table) => !table.limit && !table.partial
 
 /** 搜尋的文字用空格隔開，每一段都要找到。 */
 export const searchTerms = (search: string) => search.split(/\s+/).filter(Boolean)
 
-export interface DatabaseContents { tables: Table[]; canCreateTables: boolean; /** 本人在每張表上次停在哪裡。 */ last: Record<string, LastViews>
+/** 刪除的表格：oid 是它的編號，name 是原本的名稱，who 是當時已經在這個資料庫裡的人，of 是它屬於哪一張（明細表）。 */
+export interface Deleted { oid: string; name: string; at: string; by: string; email: string; who: string[]; of?: string }
+/** 自己救得回來的表格；by 是別人刪除的。 */
+export interface GoneTable { id: string; name: string; at: string; by?: string }
+
+export interface DatabaseContents { /** 7 天內刪除、還救得回來的表格。 */ gone: GoneTable[]; tables: Table[]; canCreateTables: boolean; /** 本人在每張表上次停在哪裡。 */ last: Record<string, LastViews>
   /** 左側清單的分組：表格名稱對應到組名，大家一樣。 */ groups: Record<string, string>; /** 本人釘選在最上面的表格。 */ pinned: string[]; /** 本人收起來的分組。 */ folded: string[] }
 /** 上次停在哪個畫面（null 是全部資料），以及看過哪些。 */
 export interface LastViews { view: string | null; seen: string[]; /** 上次打開的時間。 */ at: string }
@@ -567,8 +642,8 @@ export interface SavedQuestion { table: string; text: string }
 
 export type SslMode = 'verify' | 'require' | 'disable'
 
-export interface Me { id: string; email: string; admin: boolean; display: Display; /** 這個應用程式在平台上的負責人。 */ owner?: true }
-export interface User extends Omit<Me, 'owner' | 'display'> { active: boolean }
+export interface Me { id: string; email: string; admin: boolean; display: Display; /** 走完的導讀章節；沒有的話就是還沒看過也沒跳過。 */ toured?: Chapter[]; /** 這個應用程式在平台上的負責人。 */ owner?: true }
+export interface User extends Omit<Me, 'owner' | 'display' | 'toured'> { active: boolean }
 
 export interface Database {
   id: string
@@ -590,11 +665,18 @@ export interface Database {
   asking: number
   /** 停用之後只能看，封存之後打不開。 */
   state: DbState
+  /** 測試區大家共用的示範資料，每天重建。 */
+  playground?: true
+  /** 由系統管理員配發的，連線的密碼只有 tabloom 知道。 */
+  given: boolean
 }
 
+/** 按下重建之前要看清楚的。 */
+export interface PlaygroundPlan { /** 會清掉的表格。 */ tables: string[]; /** 重建前的內容留給誰看。 */ manager: string; /** 已經有上一次留下的。 */ before: boolean }
+
 /** tabloom 替成員建立帳號時給的權限；null 表示成員使用自己的 PostgreSQL 帳號。 */
-/** create 是可以改，也能建立新表。 */
-export type Access = 'view' | 'edit' | 'create'
+/** edit 的人也能建立新表，並管理自己建立的。 */
+export type Access = 'view' | 'edit'
 
 export interface Member {
   userId: string
@@ -614,7 +696,7 @@ export interface Member {
 /** 分享給整個群組，裡面的人看到的都一樣。company 是跟著公司帳號的；removed 是在群組裡、但以前移除過的人。 */
 export interface GroupShare { id: string; name: string; company: boolean; access: 'view' | 'edit'; limits: MemberLimit[]; people: { id: string; email: string }[]; removed: { id: string; email: string }[]; /** 也在別的群組，照那邊的設定。 */ elsewhere: { email: string; group: string }[] }
 /** 系統管理員維護的群組。claim 有值的，成員跟著公司帳號裡的這個部門或群組。used 是分享了幾個資料庫，databases 是它們的名稱，只有系統管理員看得到。 */
-export interface PeopleGroup { id: string; name: string; claim: string | null; size: number; used: number; databases: string[] }
+export interface PeopleGroup { id: string; name: string; claim: string | null; /** 部門調整前的人暫時留著的。 */ leftover: boolean; size: number; used: number; databases: string[] }
 /** company 是大家用公司帳號登入時帶來的部門或群組，還沒有設定時是空的。 */
 export interface PeopleGroups { groups: PeopleGroup[]; company: { value: string; size: number }[] }
 /** 有人申請使用資料庫。has 是他現在的權限。 */
@@ -642,7 +724,7 @@ export interface TableStage {
   busy: number
 }
 /** 給其他程式或 AI 助理直接連線的 PostgreSQL 帳號。 */
-export interface AppAccount { id: string; name: string; username: string; access: Exclude<Access, 'create'> }
+export interface AppAccount { id: string; name: string; username: string; access: Access }
 /** 密碼只在建立或更換時出現一次，tabloom 不保存。 */
 export interface AppConnection { name: string; host: string; port: number; database: string; schema: string; ssl: SslMode; username: string; password: string }
 
@@ -875,18 +957,38 @@ export interface Change {
   /** expect 是預期的目前內容；別人改過就跳過這一筆，不蓋掉。 */
   update?: { id: string; values: Record<string, CellValue>; expect?: Record<string, CellValue> }[]
   remove?: string[]
+  /** 新增的內容；只有伺服器自己組的修改會用到。 */
+  insert?: Record<string, CellValue>[]
   /** 最近刪除的資料的編號。 */
   restore?: string[]
   /** 改回以前的內容時，已經拿掉的選項一起加回來。 */
   revive?: boolean
   /** 合併兩筆時，別張表連過來的資料跟著改；和這張表的修改一起成功或一起不改。 */
   others?: { table: string; update: NonNullable<Change['update']> }[]
+  /** 別張表連著的資料一起刪除，或一起救回；和這張表的一起成功或一起不改。 */
+  also?: { table: string; remove?: string[]; restore?: string[] }[]
   /** 這一欄填的是接著編的號碼；有人先用掉時，從最後一號接著編。 */
   number?: Numbering[]
   /** 按「復原」或「重做」來的；AI 填的那幾格跟著回到之前的狀態。 */
   back?: boolean
   /** 這一欄只是換了寫法，或把選項併在一起，不是內容變了；用到原本寫法的條件跟著改。 */
   same?: string
+}
+
+/** 刪除之前，別的資料有哪些連著要刪的這幾筆。 */
+export interface Attached {
+  table: string
+  /** 用哪幾欄連過來。 */
+  fields: string[]
+  total: number
+  /** 一定要挑一筆，不能變空白的那一欄。 */
+  required?: string
+  /** 不能一起刪除的原因：沒有權限、要先經過同意、刪了救不回來。 */
+  blocked?: 'can' | 'gate' | 'lost'
+  /** 認得出是哪一筆的內容；太多筆時只有前面的。deeper 是還有別的資料連著它。 */
+  rows: { id: string; label: string | null; about: Record<string, CellValue>; deeper?: true }[]
+  /** 其餘的編號，不列出內容。 */
+  rest: string[]
 }
 
 export interface ChangeResult {
@@ -1357,6 +1459,14 @@ export interface AutomationCheck { seenBy: string[]; now: number; sample: { labe
 /** 一次修改之後自動做了什麼。 */
 export interface Automated { name: string; made?: { table: string; ids: string[] }; /** 通知了幾個人。 */ told: number; /** 要通知的就是改的人自己。 */ self?: true; /** 有幾筆會通知其他系統。 */ sent?: number; note?: string }
 export interface Notice { id: string; /** 看不到條件用的欄位時是 null。 */ name: string | null; table: string; row: string; label: string; by: string | null; at: string }
+
+/** 訂閱之後要不要寄信：不寄、改了就寄（一小時最多一封），或每天早上一封。 */
+export type WatchMail = 'no' | 'soon' | 'day'
+/** 自己訂閱的一張表，或其中一筆。label 是 null 表示那一筆已經刪除，或現在看不到。 */
+export interface Watch { id: string; table: string; row: string | null; label: string | null; mail: WatchMail }
+export interface WatchList { /** 能不能寄信。 */ mail: boolean; watches: Watch[] }
+/** 訂閱的東西從上次看過之後，別人改了什麼；at 是算到什麼時候。 */
+export interface WatchNews { id: string; table: string; row: string | null; label: string | null; at: string; news: WeekTable; /** 這段時間別人貼了告示。 */ sign?: Pick<Sign, 'text' | 'until' | 'by'> }
 
 /** 能用來判斷「變成」的欄位：內容存在這張表，由人填的。 */
 export const canTrigger = (f: Field) => !f.readonly && !f.primaryKey && !isBorrowed(f) && !f.via && !f.formula && OPS[f.kind].length > 0 && f.kind !== 'other' && f.kind !== 'masked'

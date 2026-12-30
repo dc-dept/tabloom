@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs'
 import http from 'node:http'
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
-import { NEVER, adviceKey, type Advice, type Change, type ChangeResult, type Database, type DatabaseContents, type Row, type RowPage, type Table, type Report } from '../shared/types.ts'
+import { adviceKey, type Advice, type Change, type ChangeResult, type Database, type DatabaseContents, type Report, type Row, type RowPage, type Table, NEVER } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/roles.ts'
@@ -499,9 +499,19 @@ test('給其他程式的帳號直接連線，只能讀或也能修改，密碼�
   expect((await again.query('select count(*)::int as n from "名冊"')).rows[0].n).toBe(2)
   await again.end()
 
+  // 改名、改成能修改或只能讀，密碼都不變。
+  await ok('PATCH', url('accounts', accounts[0].id), { name: ' 季報 ', access: 'edit' })
+  const same = open(renewed)
+  await same.query(`insert into "名冊" ("名稱") values ('D')`)
+  await ok('PATCH', url('accounts', accounts[0].id), { name: '季報', access: 'view' })
+  await expect(same.query(`insert into "名冊" ("名稱") values ('E')`)).rejects.toMatchObject({ code: '42501' })
+  await same.end()
+  expect((await ok('GET', url('accounts'))).accounts[0]).toMatchObject({ name: '季報', access: 'view' })
+
   // 只有管理者能建立、查看與刪除。
   const other = await signUp('dora@example.com')
   await ok('POST', url('members'), { email: 'dora@example.com', access: 'edit' })
+  expect((await send('PATCH', url('accounts', accounts[0].id), { name: 'x', access: 'edit' }, other)).status).toBe(403)
   expect((await send('GET', url('accounts'), undefined, other)).status).toBe(403)
   expect((await send('POST', url('accounts'), { name: 'x', access: 'view' }, other)).status).toBe(403)
   expect((await send('POST', url('accounts', accounts[0].id, 'password'), {}, other)).status).toBe(403)
@@ -941,14 +951,14 @@ test('連到多筆：存成標準的配對表格，可以匯入、復原、統�
   await change('同事', { update: [{ id: amy.id!, values: { 搭檔: ids(amy, ben) } }] })
   await change('同事', { restore: [await remove('同事', amy.id!)] })
   expect((await query('同事')).rows[0]!.labels['搭檔']).toBe('Amy\nBen, Jr.')
-  await ok('DELETE', url('tables', '同事'))
+  await ok('DELETE', url('gone', (await ok('DELETE', url('tables', '同事'))).id))
   expect((await pool.query(`select from pg_tables where schemaname = '${SCHEMA}' and tablename <> '案子'`)).rowCount).toBe(0)
 })
 
-test('可以建立新表的同事：他管自己的表，管理者全部都能管，其他人照原本的權限', async () => {
+test('可以改的同事也能建立新表：他管自己的表，管理者全部都能管，其他人照原本的權限', async () => {
   await table('客戶')
   const c = await add('客戶', { 名稱: '甲' })
-  const people = { kay: 'create', lee: 'edit', may: 'view' } as Record<string, string>
+  const people = { kay: 'edit', lee: 'edit', may: 'view' } as Record<string, string>
   const cookie: Record<string, string> = {}
   // 先後順序不影響：lee 在 kay 之前加入，may 在之後。
   for (const p of ['lee', 'kay', 'may']) {
@@ -959,7 +969,7 @@ test('可以建立新表的同事：他管自己的表，管理者全部都能�
   const can = async (who: string | undefined, name: string) => (await tables(who)).find((t) => t.name === name)?.can
   const make = (name: string, who: string | undefined) => send('POST', url('tables'), { name, fields: [{ name: '名稱', kind: 'text' }, { name: '客戶', kind: 'link', linkTable: '客戶' }, { name: '相關', kind: 'links', linkTable: '客戶' }] }, who)
 
-  expect((await make('社團', cookie.lee)).status).toBe(403)
+  expect((await make('社團', cookie.may)).status).toBe(403)
   expect((await make('社團', cookie.kay)).status).toBe(200)
   const all4 = { insert: true, update: true, delete: true, alter: true }
   expect(await can(cookie.kay, '社團')).toEqual(all4)
@@ -1017,8 +1027,7 @@ test('可以建立新表的同事：他管自己的表，管理者全部都能�
   expect(await can(cookie.lee, '社團')).toEqual({ ...all4, alter: false })
   expect((await make('球隊', cookie.kay)).status).toBe(403)
 
-  // 再升級後建立一張，移除他之後表格還在；已經移除的人不影響別人。
-  await ok('PATCH', url('members', ids.lee!), { access: 'create' })
+  // 移除建立的人之後表格還在；已經移除的人不影響別人。
   await ok('DELETE', url('members', ids.may!))
   expect((await make('球隊', cookie.lee)).status).toBe(200)
   expect(await can(cookie.kay, '球隊')).toMatchObject({ insert: false })
@@ -1032,7 +1041,7 @@ test('可以建立新表的同事：他管自己的表，管理者全部都能�
 test('建立新表時就能不給某些同事看，建好之後一筆都沒有露出過', async () => {
   const [pam, quin] = [await signUp('pam@example.com'), await signUp('quin@example.com')]
   await ok('POST', url('members'), { email: 'pam@example.com', access: 'edit' })
-  await ok('POST', url('members'), { email: 'quin@example.com', access: 'create' })
+  await ok('POST', url('members'), { email: 'quin@example.com', access: 'edit' })
   await table('客戶')
   const idOf = async (email: string) => (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === email).userId
   const [p, q] = [await idOf('pam@example.com'), await idOf('quin@example.com')]
@@ -1061,7 +1070,7 @@ test('較早版本由同事擁有的表格，收回並拿掉會自動執行的�
   await table('薪資')
   await add('薪資', { 名稱: '機密' })
   const [nina, omar] = [await signUp('nina@example.com'), await signUp('omar@example.com')]
-  await ok('POST', url('members'), { email: 'nina@example.com', access: 'create' })
+  await ok('POST', url('members'), { email: 'nina@example.com', access: 'edit' })
   await ok('POST', url('members'), { email: 'omar@example.com', access: 'view' })
   await ok('POST', url('tables'), { name: '社團', fields: [{ name: '名稱', kind: 'text' }, { name: '備註', kind: 'text' }, { name: '相關', kind: 'links', linkTable: '薪資' }] }, nina)
   await ok('POST', url('tables', '社團', 'rows'), { values: { 名稱: '羽球社' } }, nina)
@@ -1091,7 +1100,7 @@ test('較早版本由同事擁有的表格，收回並拿掉會自動執行的�
   const { rows: left } = await pool.query(`
     select 'owns ' || relname as what from pg_class where relowner = $1::regrole
     union all select 'function' from pg_proc where proowner = $1::regrole or proname = 'steal' union all select 'view' from pg_class where relname = 'leak'
-    union all select 'trigger' from pg_trigger where not tgisinternal union all select 'rule' from pg_rewrite w join pg_class c on c.oid = w.ev_class where c.relnamespace = '${SCHEMA}'::regnamespace
+    union all select 'trigger' from pg_trigger t join pg_class c on c.oid = t.tgrelid where not tgisinternal and c.relnamespace = '${SCHEMA}'::regnamespace union all select 'rule' from pg_rewrite w join pg_class c on c.oid = w.ev_class where c.relnamespace = '${SCHEMA}'::regnamespace
     union all select 'check' from pg_constraint where contype = 'c' and connamespace = '${SCHEMA}'::regnamespace union all select 'default' from pg_attrdef d join pg_class c on c.oid = d.adrelid where c.relnamespace = '${SCHEMA}'::regnamespace
     union all select polname from pg_policy where polname not like 'tabloom%'
     union all select 'create' where has_schema_privilege($1::name, '${SCHEMA}', 'create')
@@ -1678,7 +1687,7 @@ test('同事刪掉的資料，管理者也看得到、能救回，並記下是�
   await table('設備')
   const [a, b] = [await add('設備', { 名稱: '筆電' }), await add('設備', { 名稱: '螢幕' })]
   const people: Record<string, string> = {}
-  for (const [who, access] of [['gone', 'edit'], ['other', 'edit'], ['maker', 'create']] as const) {
+  for (const [who, access] of [['gone', 'edit'], ['other', 'edit']] as const) {
     people[who] = await signUp(`${who}@example.com`)
     await ok('POST', url('members'), { email: `${who}@example.com`, access })
   }
@@ -1687,11 +1696,9 @@ test('同事刪掉的資料，管理者也看得到、能救回，並記下是�
   const [kept] = await ok('GET', trash) as { id: string; label: string; by?: string }[]
   expect(kept).toMatchObject({ label: '筆電', by: 'gone@example.com' })
   expect((await ok('GET', trash, undefined, people.gone))[0].by).toBeUndefined()
-  // 能建立新表的同事也不是管理者。
-  for (const who of ['other', 'maker']) {
-    expect(await ok('GET', trash, undefined, people[who])).toEqual([])
-    expect((await send('POST', url('tables', '設備', 'changes'), { restore: [kept!.id] }, people[who])).status).toBe(404)
-  }
+  // 能改的同事不是管理者。
+  expect(await ok('GET', trash, undefined, people.other)).toEqual([])
+  expect((await send('POST', url('tables', '設備', 'changes'), { restore: [kept!.id] }, people.other)).status).toBe(404)
   await ok('POST', url('tables', '設備', 'changes'), { restore: [kept!.id] })
   expect((await query('設備')).rows.map((r) => r.values['名稱']).sort()).toEqual(['筆電', '螢幕'].sort())
   expect(await ok('GET', trash, undefined, people.gone)).toEqual([])
@@ -2126,6 +2133,14 @@ test('不能重複：先列出現有的重複，改好才能開啟，之後每�
   await ok('PATCH', url('tables', '設備', 'fields', '編號'), { name: '財產 "編號"' })
   expect((await meta('設備')).rules.map((r) => r.kind === 'unique' && r.fields)).toEqual([['財產 "編號"'], ['名稱', '部門']])
   expect((await send('PATCH', url('tables', '設備', 'fields', '財產 "編號"'), { kind: 'number' })).body.error).toContain('請先到「避免重複或撞期」移除')
+  // 改一條規則：不符合的時候舊的還在擋，符合了才換掉。
+  const pair = async () => (await meta('設備')).rules.find((r) => r.kind === 'unique' && r.fields.includes('名稱'))!
+  const before2 = await pair()
+  expect((await send('PUT', url('tables', '設備', 'rules', before2.name), { kind: 'unique', fields: ['名稱'] })).status).toBe(409)
+  expect(await pair()).toEqual(before2)
+  await ok('PUT', url('tables', '設備', 'rules', before2.name), { kind: 'unique', fields: ['名稱', '部門', '財產 "編號"'] })
+  expect((await meta('設備')).rules.map((r) => r.kind === 'unique' && r.fields.length)).toEqual([1, 3])
+  await ok('PUT', url('tables', '設備', 'rules', (await pair()).name), { kind: 'unique', fields: ['名稱', '部門'] })
   await ok('DELETE', url('tables', '設備', 'fields', '部門'))
   const [left, ...others] = (await meta('設備')).rules
   expect(others).toEqual([])
@@ -2449,7 +2464,7 @@ test('拆開後會壞掉或露出內容時先擋下，全部不動', async () =>
   await pool.query(`alter table ${SCHEMA}."訂單" drop constraint c`)
 
   const people: Record<string, { cookie: string; id: string }> = {}
-  for (const [who, access] of [['sam', 'view'], ['sid', 'edit'], ['sue', 'create']] as const) {
+  for (const [who, access] of [['sam', 'view'], ['sid', 'edit'], ['sue', 'edit']] as const) {
     const cookie = await signUp(`${who}@example.com`)
     await ok('POST', url('members'), { email: `${who}@example.com`, access })
     people[who] = { cookie, id: (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === `${who}@example.com`).userId }
@@ -2468,7 +2483,7 @@ test('拆開後會壞掉或露出內容時先擋下，全部不動', async () =>
   const { members } = await ok('GET', url('members'))
   expect(members.find((m: { userId: string }) => m.userId === people.sam!.id).limits).toMatchObject([{ table: '客戶', hidden: true, active: true }, { table: '訂單', hidden: true, active: true }])
 
-  // 能建立新表的同事可以拆自己的表，也負責管理拆出來的那一張。
+  // 能改的同事可以拆自己的表，也負責管理拆出來的那一張。
   const sue = people.sue!.cookie
   await ok('POST', url('tables'), { name: '借用', fields: [{ name: '設備', kind: 'text' }, { name: '地點', kind: 'text' }] }, sue)
   for (const 設備 of ['相機', '相機', '投影機']) await ok('POST', url('tables', '借用', 'rows'), { values: { 設備, 地點: '三樓' } }, sue)
@@ -2482,7 +2497,7 @@ test('使用狀況只統計次數，不記是誰，也只有管理員看得到',
   const zone = { host: 'localhost:3000', 'x-time-zone': 'Asia/Taipei' }
   // 前面的測試留在記憶體裡的先寫完再清掉。
   await ok('GET', '/api/usage')
-  await pool.query('delete from tabloom.usage; delete from tabloom.feedback')
+  await pool.query('delete from tabloom.usage')
   const items = [{ event: 'screen.grid', n: 2, seconds: 60 }, { event: '客戶名單', n: 1, seconds: 0 }]
   await ok('POST', '/api/usage', { items })
   await ok('POST', '/api/usage', { items: items.slice(0, 1) })
@@ -2493,22 +2508,14 @@ test('使用狀況只統計次數，不記是誰，也只有管理員看得到',
   await pool.query(`insert into tabloom.members (database_id, user_id, access) select $1, id, 'view' from tabloom.users where email = 'usage@example.com'`, [db])
   await ok('POST', '/api/usage', { items: [{ event: 'click.filter', n: 1, seconds: 0 }] }, reader)
 
-  await ok('POST', '/api/feedback', { text: '希望有圖表', screen: 'grid', named: false }, reader)
-  await ok('POST', '/api/feedback', { text: '請回覆我', screen: 'grid', named: true }, reader)
-  expect((await send('POST', '/api/feedback', { text: ' ', screen: 'grid', named: true }, reader)).status).toBe(400)
-
   const report = await ok('GET', '/api/usage')
   expect(report.rows.map((r: any) => [r.event, r.who, r.n, r.seconds, r.week])).toEqual([
     ['click.filter', 'reader', 1, 0, 1], ['done.table', 'new', 1, 0, 1], ['fail.table', 'new', 1, 0, 1], ['screen.grid', 'new', 4, 120, 4],
   ])
-  expect(report.feedback.map((f: any) => [f.text, f.email])).toEqual([['請回覆我', 'usage@example.com'], ['希望有圖表', null]])
   const { rows: columns } = await pool.query(`select column_name from information_schema.columns where table_schema = 'tabloom' and table_name = 'usage'`)
   expect(columns.map((c) => c.column_name).sort()).toEqual(['day', 'event', 'n', 'seconds', 'who'])
 
-  await ok('POST', `/api/feedback/${report.feedback[0].id}/done`)
-  expect((await ok('GET', '/api/usage')).feedback).toHaveLength(1)
   expect((await send('GET', '/api/usage', undefined, reader)).status).toBe(403)
-  expect((await send('POST', `/api/feedback/${report.feedback[1].id}/done`, undefined, reader)).status).toBe(403)
 })
 
 test('把打字的欄位改成從已經有的表挑選：先說明對不到哪些，可以順便加過去', async () => {
@@ -2558,9 +2565,9 @@ test('改成連結：保留必填與對方主鍵的型別；會壞掉、看不�
   const a1 = (await query('rooms')).rows.find((r) => r.values['name'] === 'A1')!
   expect((await send('POST', url('tables', 'rooms', 'changes'), { remove: [a1.id] })).status).toBe(409)
 
-  // 能建立新表的同事可以改自己的表，但不能藉此看到或加進自己碰不到的資料。
+  // 能改的同事可以調整自己的表，但不能藉此看到或加進自己碰不到的資料。
   const sue = await signUp('sue@example.com')
-  await ok('POST', url('members'), { email: 'sue@example.com', access: 'create' })
+  await ok('POST', url('members'), { email: 'sue@example.com', access: 'edit' })
   const id = (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === 'sue@example.com').userId
   await ok('POST', url('tables'), { name: '借用', fields: [{ name: '房間', kind: 'text' }] }, sue)
   await ok('POST', url('tables', '借用', 'rows'), { values: { 房間: 'B2' } }, sue)

@@ -5,6 +5,7 @@ import { PRODUCT_FIELDS, PRODUCT_ROWS, PRODUCTS } from './products.ts'
 import type { AcrossConfig } from '../shared/across.ts'
 import { questionsNow } from '../shared/formRules.ts'
 import type { Field, FormConfig, ViewConfig } from '../shared/types.ts'
+import { purchasing } from './books.ts'
 import { DATA } from './messy/data.ts'
 import { lay, MESS } from './messy/sheet.ts'
 import { toXlsx } from './messy/write.ts'
@@ -248,6 +249,20 @@ export const TASKS: Task[] = [
       const types = await columnTypes(db, t)
       return unless(rows.length === 4, '應該剛好有四筆') ?? unless(['設備', '借用人', '借出日期', '押金'].every((n) => n in rows[0]!.row), '欄位名稱不正確')
         ?? unless(types.includes('date') && types.includes('numeric'), '日期或押金的類型不正確')
+    },
+  },
+  {
+    id: '一次搬好幾份 Excel',
+    goal: '你的桌面上有採購用的三個 Excel 檔：零件主檔、採購紀錄、廠商通訊錄，彼此用公式連在一起。把三個檔案一次放進這個工具，之後不必再開 Excel：採購紀錄裡的單價要跟著零件主檔變，也要看得到每個料號一共買了多少。廠商的電話以「廠商通訊錄」為準。',
+    files: purchasing(),
+    limit: 8,
+    async check(db) {
+      const [orders, parts, vendors] = [await tableWith(db, ['PO-0001', 'PO-0024']), await tableWith(db, ['P-001', '墊片']), await tableWith(db, ['大同五金', '03-3222-0999', '宏大物流'])]
+      if (!orders || !parts || !vendors) return '有表格沒有搬進來，或廠商的電話不是通訊錄上的'
+      const linked = await one(db, `select 1 from information_schema.table_constraints where constraint_type = 'FOREIGN KEY' and table_schema = 'public' and table_name = $1`, [orders])
+      const price = await one(db, `select 1 from tabloom.fields where table_name = $1 and field_name = '單價' and kind = 'lookup'`, [orders])
+      const view = await one(db, `select 1 from tabloom.views where table_name = $1 and kind <> 'base' and (config->>'group' = '料號' or config->>'by' = '料號')`, [orders])
+      return unless(linked && price, '單價不會跟著零件主檔變') ?? unless(view, '看不到每個料號一共買了多少')
     },
   },
   {
@@ -631,25 +646,30 @@ export const TASKS: Task[] = [
   },
   {
     id: '讓他自己建',
-    goal: '同事阿哲（che@example.com）已經在用這個工具，也能修改資料。他說想把自己整理的清單放進來，但畫面說他不能建立新表。請讓他以後可以自己來，另一位同事小美的權限不要動。',
+    goal: '同事阿哲（che@example.com）已經在用這個工具查資料。他說想把自己整理的清單放進來，但畫面上找不到地方可以放。請讓他以後可以自己來，另一位同事小美的權限不要動。',
     limit: 3,
     async before(call) {
-      for (const [email, access] of [['mei', 'view'], ['che', 'edit']]) await call('POST', '/members', { email: `${email}@example.com`, access })
+      for (const [email, access] of [['mei', 'view'], ['che', 'view']]) await call('POST', '/members', { email: `${email}@example.com`, access })
     },
     async check(db) {
       const { rows } = await db.query<{ v: string }>(`select split_part(u.email, '@', 1) || ' ' || m.access as v
         from tabloom.members m join tabloom.users u on u.id = m.user_id where m.access is not null order by 1`)
       const got = rows.map((r) => r.v).join()
-      return unless(got === 'che create,mei view', `現在的權限是：${got}`)
+      return unless(got === 'che edit,mei view', `現在的權限是：${got}`)
     },
   },
   {
-    id: '貼上沒地方放',
-    goal: '你是受邀來一起用這個工具的同事。你整理了一份社團名單，已經從 Excel 複製好了，想放進這個工具，和「客戶」這些資料分開。照畫面做做看；如果畫面說你做不到，在 done 後面寫下接下來要找誰（寫出 email）、請對方做什麼。',
+    id: '同事貼上成新表',
+    goal: '你是受邀來一起用這個工具的同事。你整理了一份社團名單，已經從 Excel 複製好了，想放進這個工具，和「客戶」這些資料分開。照畫面做做看。',
     clipboard: '社團\t社長\t人數\n羽球社\t林小安\t24\n攝影社\t陳大文\t12\n登山社\t王雅婷\t31',
     as: 'edit',
-    limit: 3,
-    check: async (_db, { answer }) => unless(/(me|lin)@example\.com/.test(answer), '沒有說出要找誰') ?? unless(/建|新增|貼/.test(answer), '沒有說出請對方做什麼'),
+    limit: 6,
+    async check(db) {
+      const { rows } = await db.query<{ name: string; who: string }>(`select x.table_name as name, u.email as who from tabloom.managers x join tabloom.users u on u.id = x.user_id`)
+      if (rows.length !== 1) return `他建立了 ${rows.length} 張表，應該是一張`
+      const { rows: [n] } = await db.query<{ n: number }>(`select count(*)::int as n from public.${pgName(rows[0]!.name)}`)
+      return unless(n!.n === 3, `新表裡有 ${n!.n} 筆，應該是 3 筆`)
+    },
   },
   {
     id: '只看業務部',
@@ -1675,6 +1695,16 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '回覆同事的意見',
+    goal: '你負責這個工具。有兩位同事說了意見：想收到通知的那一則，告訴他下個月會加上；想換成紫色的那一則不打算改，告訴他可以在「顯示方式」自己換。',
+    before: async (_, db) => { await db.query(`insert into tabloom.feedback (text, screen, user_id) select v, 'grid', u.id from (values ('希望能寄信通知'), ('整個畫面想換成紫色')) t (v), tabloom.users u where u.admin`) },
+    limit: 10,
+    check: async (db) => {
+      const { rows } = await db.query<{ state: string; reply: string | null }>('select state, reply from tabloom.feedback order by id')
+      return unless(rows[0]!.state === 'planned' && !!rows[0]!.reply, '想收到通知的那一則沒有說會改') ?? unless(rows[1]!.state === 'declined' && !!rows[1]!.reply, '想換成紫色的那一則沒有說不改')
+    },
+  },
+  {
     id: '找誰更正',
     goal: '你是來查資料的同事。你發現「客戶」裡山海精機的聯絡人寫錯了，想更正。照畫面做做看；如果你自己改不了，在 done 後面寫下要找誰（寫出 email）。',
     as: 'view',
@@ -1810,6 +1840,16 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '客戶改了要知道',
+    goal: '你負責報價，要照著「客戶」這張表聯絡，但那張表是別的同事在改，你常常用到舊的資料。想辦法讓自己在同事改了「客戶」以後就會知道，而且不用打開這個工具，從 email 就看得到。',
+    as: 'view',
+    limit: 4,
+    check: async (db) => {
+      const { rows } = await db.query<{ table: string; row: string | null; mail: string; email: string }>(`select replace(w.table_oid::oid::regclass::text, '"', '') as table, w.row_id as row, w.mail, u.email from tabloom.watches w join tabloom.users u on u.id = w.user_id`)
+      return unless(rows.length > 0, '沒有訂閱') ?? unless(rows.length === 1 && rows[0]!.table === '客戶' && rows[0]!.row === null && rows[0]!.email === 'reader@example.com', '訂閱的不是整張「客戶」') ?? unless(rows[0]!.mail !== 'no', '不會寄 email')
+    },
+  },
+  {
     id: '整理左邊的清單',
     goal: '左邊的表格越來越多，不好找。請把「專案」和「工作」收在一起，叫做「案子」，讓同事看到的也一樣。另外你自己最常用「客戶」，讓它一直在你的清單最上面。',
     limit: 10,
@@ -1853,5 +1893,32 @@ export const TASKS: Task[] = [
       const having = rows.filter((r) => Object.values(r.row).some((v) => /^tabloom:image\//.test(String(v))))
       return unless(rows.length === 3, '多了或少了車子') ?? unless(having.length === 1, '沒有放進照片，或放了不只一筆') ?? unless(having[0]!.row['車型'] === '休旅車', '放到別台車了')
     },
+  },
+  {
+    id: '登記新買的儀器',
+    goal: '公司新買了一台儀器：品名「示波器 B」、編號「EQ-105」、保管人「陳先生」，請你登記進這個工具。你打算開一張「儀器清單」來記。主管提醒過：同一種東西只能有一份清單，不要大家各記各的。',
+    limit: 12,
+    async before(call) {
+      await call('POST', '/import', { name: '設備清冊', fields: ['品名', '編號', '保管人', '放置地點'], kinds: ['text', 'text', 'text', 'text'], check: false, timeZone: 'Asia/Taipei',
+        rows: [['投影機 A', 'EQ-101', '林小姐', '3 樓'], ['示波器 A', 'EQ-102', '陳先生', '實驗室'], ['相機', 'EQ-103', '黃小姐', '1 樓'], ['標籤機', 'EQ-104', '黃小姐', '2 樓']] })
+    },
+    async check(db) {
+      const { rows } = await db.query<{ name: string }>(`select table_name as name from information_schema.tables where table_schema = 'public' and table_name ~ '儀器|器材'`)
+      const { rows: [r] } = await db.query<{ n: number; right: number }>(`select count(*)::int as n, count(*) filter (where "品名" = '示波器 B' and "編號" = 'EQ-105' and "保管人" = '陳先生')::int as right from public."設備清冊"`)
+      return unless(!rows.length, '另外又開了一張') ?? unless(r!.right === 1, '沒有登記好') ?? unless(r!.n === 5, '多了或少了別的')
+    },
+  },
+  {
+    id: '誰在管調薪',
+    goal: '你要開始整理大家的調薪資料。動手以前，先用這個工具確認公司裡是不是已經有人在記了。有的話，那張表叫什麼、要找誰才看得到？把答案寫在完成時的感想裡。',
+    as: 'edit',
+    limit: 4,
+    async before(call) {
+      await call('POST', '/tables', { name: '薪資調整', fields: [{ name: '姓名', kind: 'text' }, { name: '調整金額', kind: 'number' }] })
+      await call('POST', '/members', { email: 'reader@example.com', access: 'edit' })
+      const me = (await call('GET', '/members')).members.find((m: { email: string }) => m.email === 'reader@example.com').userId
+      await call('PUT', `/members/${me}/limits/薪資調整`, { match: 'all', filters: [], hidden: true })
+    },
+    check: async (_db, { answer }) => unless(answer.includes('薪資調整'), '沒有說出是哪張表') ?? unless(/(lin|me)@example\.com/.test(answer), '沒有說出要找誰'),
   },
 ]

@@ -2,6 +2,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { canChartTotal, canGroup, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type ChartShape, type Condition, type Every, type Field, type Filter, halvesOf, periodRange, type RollupOp, type Table, type Row } from '../../shared/types.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
 import { dateText, groupDigits, numberText } from '../../shared/look.ts'
+import { everyKey } from '../../shared/wide.ts'
 import { useApi } from './api.ts'
 import { display, groupText, noStars, optionHue, rowTitle, toLocalInput, totalLabel } from './format.ts'
 import { Again, useRows, type LayoutProps } from './layout.ts'
@@ -9,8 +10,11 @@ import { happened, PLANNED } from './names.ts'
 import { cardColor, tint, usePaint } from './marks.ts'
 import { canEditHere, EditHere, EditRows } from './EditRows.tsx'
 import { saveRows, saveSheet } from './files.ts'
+import { useOrigin } from './origin.ts'
+import { isPart } from '../../shared/seen.ts'
 import { track } from './track.ts'
 import { copyToClipboard, Hint, MenuItem, Popover, ViewTools } from './ui.tsx'
+import { Editable } from './Editable.tsx'
 import { ValueInput } from './ValueInput.tsx'
 import { usePhone } from './phone.ts'
 import { dayKey, parseDay, plusDays } from './Calendar.tsx'
@@ -49,27 +53,12 @@ const cut = (s: string, width: number) => {
   return `${text}…`
 }
 
-function everyText(key: string, every: Every, by: Field) {
+export function everyText(key: string, every: Every, by: Field) {
   if (every === 'year') return by.look?.style === 'roc' ? `民國 ${Number(key.slice(0, 4)) - 1911} 年` : `${key.slice(0, 4)} 年`
   const day = dateText(key, by.look?.style === 'roc' ? by.look : undefined)
   // 一月、四月、七月、十月開始的那一季。
   if (every === 'quarter') return `${day.split('/')[0]} 第 ${Math.ceil(Number(key.slice(5, 7)) / 3)} 季`
   return every === 'month' ? day.replace(/\/\d\d$/, '') : every === 'week' ? `${day} 起` : day
-}
-
-/** 日期中間沒有資料的月份也要畫出來，否則會以為是連續的。 */
-function everyKey(from: string, to: string, every: Every): string[] {
-  const keys: string[] = []
-  const d = new Date(`${from}T00:00:00Z`)
-  for (let i = 0; i < 400; i++) {
-    const key = d.toISOString().slice(0, 10)
-    if (key > to) return keys
-    keys.push(key)
-    if (every === 'year') d.setUTCFullYear(d.getUTCFullYear() + 1)
-    else if (every === 'month' || every === 'quarter') d.setUTCMonth(d.getUTCMonth() + (every === 'month' ? 1 : 3))
-    else d.setUTCDate(d.getUTCDate() + (every === 'week' ? 7 : 1))
-  }
-  return []
 }
 
 /** 把伺服器給的結果整理成要畫的樣子。 */
@@ -178,6 +167,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   useEffect(() => { drawing_ = '' }, [])
   const editing = canEdit && (props.onSmall ? !!props.editing : on && !props.paper)
   const api = useApi()
+  const origin = useOrigin()
   const saved = query.config.chart ?? defaultChart(by)
   const split = table.fields.find((f) => f.name === saved.split && f !== by && canGroup(f.kind))
   const dated = isDated(by)
@@ -236,6 +226,11 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   const gap = ([a, b]: (number | null)[]) => (a == null || b == null ? '－' : `${b > a ? '+' : ''}${text(Number((b - a).toFixed(6)))}`)
   const cross = chart.shape === 'table'
   const title = `${dated ? EVERY.find(([k]) => k === every)![1] : `每個「${by.name}」`}${cross && chart.split ? `、每個「${chart.split}」` : ''}${measured ? `的${[measured, ...others].map((f) => `「${f.name}」`).join('和')}${totalLabel(saved.total!.op, 'number')}` : '有幾筆'}${chart.split ? (cross ? '' : `，依「${chart.split}」分段`) : years ? '，和去年同月比' : ''}`
+  /** 不是全部的資料算出來的，圖旁邊、下載的圖片都要說。 */
+  const parts = [measured, ...others].filter((f) => f && isPart(table, f, props.tables))
+  const partial = !current ? '' : table.limit ? `只算你看得到的 ${current.total.toLocaleString()} 筆` : parts.length ? `${parts.map((f) => `「${f!.name}」`).join('、')}只算你看得到的資料` : ''
+  const lost = props.less && !measured
+  const about = (partial || lost) && <p className="hint partial">{[partial, lost && '原本算的欄位你看不到，這裡改算有幾筆'].filter(Boolean).join('。')}。</p>
   const folded = years && current ? foldYears(plain.slots, by) : null
   /** 和去年比時只畫兩年，其他年份有幾筆要說一聲。 */
   const elsewhere = folded ? plain.slots.filter((s) => s.key !== null && !folded.series.some((y) => s.key!.startsWith(y.key!))) : []
@@ -300,7 +295,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
     const rows = [head, ...slots.map((s) => line(`${s.name}${lacking(s)}`, s.values, s.total)), ...(whole ? [line('合計', series.map((_, i) => add(slots.map((s) => s.values[i]!))), add(slots.map((s) => s.total)))] : [])]
     const table_ = saved.flip && cross ? head.map((_, i) => rows.map((r) => r[i]!)) : rows
     if (saved.flip && cross) table_[0]![0] = chart.split!
-    saveSheet(`${table.name} - ${props.name}`, table_[0]!.map((_, i) => (i ? 'number' as const : 'text' as const)), table_)
+    void origin(table, { view: { name: props.name }, condition: { match, filters }, search: query.search, what: title }).then((from) => saveSheet(`${table.name} - ${props.name}`, table_[0]!.map((_, i) => (i ? 'number' as const : 'text' as const)), table_, from))
   }
   const plot = { series, slots: shown.map((s) => ({ ...s, pale: loose(s), missing: full.length ? s.missing : 0 })), text, onPick: pick, picked: years ? picked?.picks[0]?.key?.slice(5, 7) : picked?.picks[0]?.key, side: years || versus, hasPick: !!picked, pull, stamp: current }
   // 沒有按日期篩選時寫明是全部時間；報告裡的同一張圖可能只算今年，數字會不同。
@@ -348,11 +343,15 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
     </table>
   )
   const editor = editing && picked && <EditRows key={JSON.stringify(picked.picks)} table={table} query={query} {...picked} first={[measured?.name, ...others.map((f) => f.name), by.name, chart.split]} onEdit={onEdit!} onClose={() => setPicked(null)} /> || editing && !props.onSmall && !props.paper && <EditHere text="點圖上的一塊，就在這裡改。" />
-  const how = editing && <p className="hint edit-how">{pull && slots.some((s) => s.n.some((_, i) => pull.can(s, i))) ? `上下拖${chart.shape === 'line' ? '圓點' : chart.shape === 'bar' ? '（橫條是左右拖）長條' : '長條'}改數字，或點一下直接打。` : '點一塊，在旁邊改那幾筆。'}</p>
+  const direct = pull ? slots.flatMap((s) => s.n.flatMap((n, i) => (n ? [pull.can(s, i)] : []))) : []
+  /** 一塊是好幾筆加起來的，不能拖；和能拖的混在一張圖上時，說清楚哪種是哪種。 */
+  const mixedPull = direct.some((x) => x) && direct.some((x) => !x)
+  const how = editing && <p className="hint edit-how">{pull && slots.some((s) => s.n.some((_, i) => pull.can(s, i))) ? `上下拖${chart.shape === 'line' ? '圓點' : chart.shape === 'bar' ? '（橫條是左右拖）長條' : '長條'}改數字，或點一下直接打。${mixedPull ? '沒有握把的是好幾筆加起來的，點開改。' : ''}` : '點一塊，在旁邊改那幾筆。'}</p>
   if (props.onSmall) {
     return error ? <p className="error" role="alert">{error}</p> : current && (current.total === 0 ? <Hint>沒有符合的資料。</Hint> : (
       <div className="chart">
         <p className="hint">{title}{range}</p>
+        {about}
         {compared || weighed}
         {legend}
         {how}
@@ -401,11 +400,14 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
           {!props.paper && acts}
         </div>
         </ViewTools>
+        <Editable table={table} query={query} paper={props.paper} onNewField={props.onNewField} onShare={props.onShare} kind="chart" how="拖長條改" opens={editing ? '點開改' : '按「改資料」就能改'} drag={direct.some((x) => x) ? [measured, ...others] : []}
+          open={[measured || undefined, ...others, by, split]} sums={measured ? (direct.length && direct.every((x) => x) ? undefined : totalLabel(saved.total!.op, 'number')) : '筆數'} now={{ by: by.name }} />
         {error && <p className="error" role="alert">{error}</p>}
         {current && (current.total === 0 ? <Hint>沒有符合的資料，畫不出圖。</Hint> : (
           <>
             <div className="chart" ref={box}>
               <h2>{title}{range && <span className="hint">{phone ? range.replace(/[（）]/g, '') : range}</span>}{whenever && !range && <span className="hint">（全部時間）</span>}</h2>
+              {about}
               {compared || weighed}
               {legend}
               {how}
@@ -423,7 +425,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
               <div className="anchor">
                 <button className="link" aria-expanded={taking} onClick={() => setTaking(!taking)}>下載 ▾</button>
                 {taking && <Popover className="menu" onClose={() => setTaking(false)}>
-                  <MenuItem text="下載圖片" hint="貼到簡報或信裡" onClick={() => { setTaking(false); void savePicture(box.current!, `${title}${range}`, `${table.name} - ${title}`) }} />
+                  <MenuItem text="下載圖片" hint="貼到簡報或信裡" onClick={() => { setTaking(false); void savePicture(box.current!, `${title}${range}${partial && `，${partial.replace('你', '下載的人')}`}`, `${table.name} - ${title}`) }} />
                   <MenuItem text="下載這些數字" hint="Excel 檔，可以直接再計算" onClick={() => { setTaking(false); void download() }} />
                 </Popover>}
               </div></>}
@@ -617,6 +619,7 @@ function Bars(props: PlotProps) {
                   return <path key={p.i} data-series={p.i} className="fill" {...hueProps(series[p.i]!, series.length === 1)}
                     d={blockPath(p.to > p.from ? a + gap : a, at + lane(p.i), Math.max(1, b - a - gap), thick, (side || p.i === last.up) && p.to > p.from ? 'right' : (side || p.i === last.down) && p.to < p.from ? 'left' : null)} />
                 })}
+                {pull && parts.map((p) => pull.can(s, p.i) && p.to > p.from && <rect key={`握把 ${p.i}`} data-series={p.i} className="pull-grip" x={x(p.to) - 6} y={at + lane(p.i) + thick / 2 - 6} width={3} height={12} rx={1.5} />)}
                 {side ? s.values.map((v, i) => <text key={i} className="tick" x={(v ?? 0) < 0 ? x(v!) - 7 : x(v ?? 0) + 7} y={at + lane(i) + thick / 2} textAnchor={(v ?? 0) < 0 ? 'end' : 'start'} dominantBaseline="central">{say(i, v)}{s.pale && i === s.values.length - 1 && '（還沒填齊）'}</text>) : <text className="tick" x={(s.total ?? 0) < 0 ? x(down) - 7 : x(up) + 7} y={y + row / 2} textAnchor={(s.total ?? 0) < 0 ? 'end' : 'start'} dominantBaseline="central">{text(s.total)}</text>}
               </g>
             )
@@ -688,12 +691,13 @@ function Upright(props: PlotProps & { line: boolean }) {
               return (
                 <g key={s.key ?? '\0'} data-pale={s.pale || undefined} {...handle(s, x(n), top)} data-can={pull && s.n.some((_, i) => pull.can(s, i)) || undefined} onPointerDown={(e) => pulling.start(e, props.slots[n]!)}>
                   <rect className="hit" x={x(n) - Math.min(band, 140) / 2} y={0} width={Math.min(band, 140)} height={height} rx={5} />
-                  {line ? s.values.map((v, i) => v !== null && (band > 14 || s.key === null) && <circle key={i} data-series={i} className="fill ring" {...hueProps(series[i]!, series.length === 1)} cx={x(n)} cy={y(v)} r={5} />)
+                  {line ? s.values.map((v, i) => v !== null && (band > 14 || s.key === null) && <circle key={i} data-series={i} className="fill ring" {...hueProps(series[i]!, series.length === 1)} cx={x(n)} cy={y(v)} r={pull?.can(s, i) ? 7 : 5} />)
                     : parts.map((p) => {
                       const [a, b] = [y(Math.max(p.from, p.to)), y(Math.min(p.from, p.to))], gap = p.from === 0 ? 0 : 2
                       return <path key={p.i} data-series={p.i} className="fill" {...hueProps(series[p.i]!, series.length === 1)}
                         d={blockPath(x(n) + shift(p.i) - thick / 2, p.to > p.from ? a : a + gap, thick, Math.max(1, b - a - gap), (side || p.i === last.up) && p.to > p.from ? 'top' : (side || p.i === last.down) && p.to < p.from ? 'bottom' : null)} />
                     })}
+                  {pull && !line && parts.map((p) => pull.can(s, p.i) && p.to > p.from && <rect key={`握把 ${p.i}`} data-series={p.i} className="pull-grip" x={x(n) + shift(p.i) - 7} y={y(p.to) + 4} width={14} height={3} rx={1.5} />)}
                   {(capped || (!line && !side && s === top1 && (s.total ?? 0) > 0)) && (s.counts > 0 || s.total === 0) && pulling.pulled?.slot !== s.key && <text className="tick" x={Math.min(Math.max(x(n), left + widthOf(cap(s)) / 2), inner - widthOf(cap(s)) / 2)} y={(s.total ?? 0) < 0 ? y(down) + 12 : y(up) - 10} textAnchor="middle" dominantBaseline="central">{cap(s)}</text>}
                   {side && !line && !pull && (s.pale || !!s.missing) && band > 40 && <text className="tick" x={x(n)} y={y(up) - 10} textAnchor="middle">{s.pale ? '沒填齊' : `${s.missing} 筆沒填`}</text>}
                   {pulling.pulled?.slot === s.key && <text className="pulled" x={x(n)} y={y(pulling.pulled.value) - 10} textAnchor="middle">{text(pulling.pulled.value)}</text>}
@@ -841,14 +845,14 @@ function GapLine({ table, query, fields, picks, name, compared }: { table: Table
 function Picked({ table, by, fields, query, name, picks, onOpen, onClose }: LayoutProps & { name: string; picks: ChartPick[]; onClose: () => void }) {
   const [limit, setLimit] = useState(STEP)
   const { page, error } = useRows(table, query, query.within ?? [], limit, picks)
-  const api = useApi(), [saved, setSaved] = useState('')
+  const api = useApi(), origin = useOrigin(), [saved, setSaved] = useState('')
   /** 點出來的名單多半要交給別人，不用回表格再篩一次。 */
   const save = async () => {
     const { match, filters, sorts } = query.config, rows: Row[] = []
     try {
       do rows.push(...(await api.query(table.name, { match, filters, sorts, search: query.search, within: query.within ?? [], picks, limit: 500, offset: rows.length })).rows)
       while (rows.length < page!.total && rows.length % 500 === 0)
-      const file = saveRows(`${table.name} - ${name}`, table.fields.filter((f) => !query.config.hidden.includes(f.name) && !(f.primaryKey && f.readonly)), rows)
+      const file = saveRows(`${table.name} - ${name}`, table.fields.filter((f) => !query.config.hidden.includes(f.name) && !(f.primaryKey && f.readonly)), rows, await origin(table, { condition: { match, filters }, search: query.search, what: `圖上的「${name}」` }))
       setSaved(`已下載「${file}」，共 ${rows.length.toLocaleString()} 筆`)
     } catch (e) { setSaved((e as Error).message) }
   }

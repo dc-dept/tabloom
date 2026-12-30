@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import type { Table, TableStage } from '../../shared/types.ts'
-import { useApi } from './api.ts'
+import type { StaleDraft, Table, TableStage } from '../../shared/types.ts'
+import { CHANGED, useApi, type DatabaseApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { Dialog, Hint } from './ui.tsx'
 
@@ -9,6 +9,21 @@ export const STAGES = {
   draft: { name: '草稿', what: '還在準備，只有你和邀請的人看得到' },
   live: { name: '正式', what: '開始給大家用，看得到什麼照各自的權限' },
 } as const
+
+/** 放了一陣子、該由我決定的草稿。 */
+export function useStaleDrafts(api: DatabaseApi | null, tables: Table[] | undefined) {
+  const [stale, setStale] = useState<StaleDraft[]>([])
+  const any = !!tables?.some((t) => t.draft && t.can.alter)
+  useEffect(() => {
+    if (!api || !any) return setStale([])
+    let live = true
+    const load = () => { api.staleDrafts().then((d) => { if (live) setStale(d) }, () => {}) }
+    load()
+    addEventListener(CHANGED, load)
+    return () => { live = false; removeEventListener(CHANGED, load) }
+  }, [api, tables, any])
+  return stale
+}
 
 /** 表名旁邊唯一的狀態：不管是哪一種，都只佔這一格。能調整這張表的人按下去可以改。 */
 export function StateTag({ table, crowded, onOpen }: { table: Table; /** 旁邊還有好幾個畫面的名稱：正式的不寫，草稿一定要寫；選單裡都還能改。 */ crowded: boolean; onOpen: () => void }) {
@@ -35,7 +50,7 @@ const listed = (names: string[], most = 4) => names.slice(0, most).join('、') +
 const quoted = (names: string[]) => names.map((n) => `「${n}」`).join('、')
 
 /** 這張表現在是草稿還是正式，以及換到另一邊。 */
-export function StageDialog({ table, onClose, onDone }: { table: Table; onClose: () => void; onDone: (text: string) => Promise<void> }) {
+export function StageDialog({ table, stale, onHand, onDelete, onClose, onDone }: { table: Table; /** 放了一陣子，要他決定。 */ stale?: StaleDraft; /** 只有管理者能交給別人。 */ onHand: (() => void) | null; onDelete: () => void; onClose: () => void; onDone: (text: string) => Promise<void> }) {
   const api = useApi()
   const [stage, setStage] = useState<TableStage | null>(null), [lost, setLost] = useState('')
   const [guests, setGuests] = useState<string[]>([]), [alone, setAlone] = useState<string[]>([])
@@ -59,7 +74,8 @@ export function StageDialog({ table, onClose, onDone }: { table: Table; onClose:
     await api.setStage(table.name, { draft: true, guests, agreed: true })
     await onDone(`「${table.name}」改回草稿了，資料都還在`)
   }, onClose)
-  const busy = invite.busy || publish.busy || withdraw.busy, error = lost || invite.error || publish.error || withdraw.error
+  const wait = useAction(async () => { await api.waitDraft(table.name); await onDone('好，兩個星期後再問你') }, onClose)
+  const busy = wait.busy || invite.busy || publish.busy || withdraw.busy, error = lost || wait.error || invite.error || publish.error || withdraw.error
 
   const now = table.draft ? 'draft' as const : 'live' as const
   const title = `「${table.name}」現在是${STAGES[now].name}`
@@ -85,6 +101,16 @@ export function StageDialog({ table, onClose, onDone }: { table: Table; onClose:
     const will = people.filter((p) => p.will !== 'none').map((p) => p.name)
     return (
       <Dialog use="stage" title={title} onClose={onClose}>
+        {stale && (
+          <div className="notice stale" role="status">
+            <strong>放了 {stale.days} 天，大家都還看不到。</strong>{!stale.mine && <span>由 {stale.who} 負責</span>}
+            <div>
+              <button type="button" disabled={busy} onClick={() => wait.run()}>還在準備，兩週後再問</button>
+              {onHand && <button type="button" onClick={onHand}>交給別人負責</button>}
+              <button type="button" className="danger-text" onClick={onDelete}>不要了，刪除</button>
+            </div>
+          </div>
+        )}
         <Both now="draft" />
         <p className="hint">換過去時資料不會搬動。<br />只是想試功能的話，請用「測試區」，那裡每天重來。</p>
         {people.length > 0 && picker}

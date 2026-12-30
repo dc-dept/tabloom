@@ -6,7 +6,7 @@ import { dayKey } from './Calendar.tsx'
 import { useAction } from './dialogs.tsx'
 import { Dialog, Hint } from './ui.tsx'
 
-const dayText = (day: string) => { const [y, m, d] = day.split('-').map(Number); return `${y === new Date().getFullYear() ? '' : `${y}年`}${m}月${d}日` }
+export const dayText = (day: string) => { const [y, m, d] = day.split('-').map(Number); return `${y === new Date().getFullYear() ? '' : `${y}年`}${m}月${d}日` }
 const after = (days: number) => { const d = new Date(); return dayKey(new Date(d.getFullYear(), d.getMonth(), d.getDate() + days)) }
 
 /** 告示都列出來、不收合，因為它說的是下面的內容能不能用；印出來時也在。home 是正在看的表，別張表的要寫出是哪一張。 */

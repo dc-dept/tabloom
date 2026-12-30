@@ -1,6 +1,7 @@
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { accentsOf, BRAND_NAME, GROUNDS, LOGO_LENGTH, looksLikeAlarm, SIZES, THEMES, type Brand, type Display } from '../../shared/theme.ts'
-import { account } from './api.ts'
+import { festivalAfter } from '../../shared/festive.ts'
+import { account, clock } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { brandName, show, useLook } from './theme.ts'
 import { Dialog, Hint } from './ui.tsx'
@@ -19,6 +20,7 @@ const SIZE_NAMES: Record<number, string> = { 90: '小', 100: '標準', 115: '大
 export function DisplayDialog({ onClose }: { onClose: () => void }) {
   const { display, brand } = useLook()
   const [error, setError] = useState('')
+  const next = festivalAfter(clock().today)
   const pick = (part: Partial<Display>) => {
     const next = { ...display, ...part }
     show({ display: next }); setError('')
@@ -41,6 +43,8 @@ export function DisplayDialog({ onClose }: { onClose: () => void }) {
         </div>
       </fieldset>
       <Hint>過期、刪除這些警示的顏色不會變。</Hint>
+      <Choices label="節慶佈置" value={display.festive ? 'on' : 'off'} options={[['on', '自動換上'], ['off', '不要']]} onPick={(v) => pick({ festive: v === 'on' })} />
+      <Hint>{`下一個是${next.name}，${Number(next.from.slice(5, 7))}月${Number(next.from.slice(8))}日開始。`}</Hint>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions"><button className="primary" onClick={onClose}>完成</button></div>
     </Dialog>

@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Field, Row } from '../../shared/types.ts'
 import { ENDS } from './names.ts'
 import { NameDialog } from './dialogs.tsx'
@@ -8,15 +8,27 @@ import { holdDrag } from './hold.ts'
 import { useRows, type LayoutProps } from './layout.ts'
 import { cardColor, tint, usePaint } from './marks.ts'
 import { usePhone } from './phone.ts'
-import { Chip } from './ui.tsx'
+import { Editable } from './Editable.tsx'
+import { Chip, LockIcon } from './ui.tsx'
 import { AddOption } from './ValueInput.tsx'
 
 const STEP = 50
 /** 一個日期都沒有的，列出第一個日期，才知道這件還沒排；其他欄位空著就不佔位置。 */
 const unset = (f: Field) => (f.kind === 'date' || f.kind === 'datetime') && !/完成|完工|結束|歸還|實際/.test(f.name)
 
+/** 卡片上寫什麼：名稱，加上最多四個有填的欄位。 */
+export function CardFace({ table, row, fields }: Pick<LayoutProps, 'table' | 'fields'> & { row: Row }) {
+  const dates = fields.filter(unset), missing = dates.some((f) => display(f, row)) ? undefined : dates.find((f) => ENDS.test(f.name)) ?? dates[0]
+  return <>
+    <strong>{rowTitle(table, row)}</strong>
+    {fields.filter((f) => f.name !== table.labelField && f.kind !== 'checkbox' && (display(f, row) || f === missing)).slice(0, 4).map((f) => (
+      <span key={f.name} className="detail"><span className="hint">{f.name}{f.readonly && <LockIcon />}</span> {display(f, row) ? <Cell field={f} row={row} terms={[]} due={false} /> : <span className="hint">還沒填</span>}</span>
+    ))}
+  </>
+}
+
 /** 依單選欄位分成幾欄，拖曳卡片就能改變選項。 */
-export function Kanban(props: LayoutProps) {
+export function Kanban(props: LayoutProps & { beside?: ReactNode }) {
   const { table, by, onChange } = props
   const addOption = useContext(AddOption)
   const [dragged, setDragged] = useState<{ row: Row; from: string | null } | null>(null)
@@ -61,6 +73,7 @@ export function Kanban(props: LayoutProps) {
   })
   return (
     <div className="board">
+      <Editable {...props} kind="kanban" how="拖卡片改" opens="點卡片改" drag={[by]} open={[table.fields.find((f) => f.name === table.labelField), ...props.fields]} now={{ by: by.name }} />
       {phone && by.options!.length > 2 && <nav className="columns" aria-label="跳到哪一欄">{[...by.options!, null].map((o) => (o !== null || counts[''] ? (
         <button key={o ?? ''} aria-current={(here ?? `:${by.options![0]}`) === `:${o ?? ''}`} onClick={() => { const box = board.current!, to = box.querySelector<HTMLElement>(`[data-column="${CSS.escape(`:${o ?? ''}`)}"]`); if (to) box.scrollTo({ left: to.offsetLeft - box.offsetLeft - 10, top: 0, behavior: 'smooth' }) }}>{o ?? '未分類'} <span className="hint">{counts[o ?? '']?.toLocaleString()}</span></button>
       ) : null))}</nav>}
@@ -90,7 +103,6 @@ function Column({ table, by, fields, query, onOpen, onAdd, option, dragging, onD
   const { page, error } = useRows(table, query, [option === null ? { field: by.name, op: 'empty' } : { field: by.name, op: 'is', value: option }], limit)
   useEffect(() => { if (page) onCount(page.total) }, [page])
   // 都已經分類時，「未分類」只在拖曳時出現；手指容易拖過頭，手機上不臨時多一欄，要的話用「移到」。
-  const dates = fields.filter(unset), missing = (row: Row) => (dates.some((f) => display(f, row)) ? undefined : dates.find((f) => ENDS.test(f.name)) ?? dates[0])
   if (option === null && !page?.total && (!dragging || onHold)) return null
   return (
     <section aria-label={option ?? '未分類'} data-column={`:${option ?? ''}`} data-over={above || over && dragging}
@@ -104,10 +116,7 @@ function Column({ table, by, fields, query, onOpen, onAdd, option, dragging, onD
           <li key={row.id} draggable={onDrag !== null && !onHold} onTouchStart={onHold ? (e) => { if (!(e.target as Element).closest('select')) onHold(e, row) } : undefined} onContextMenu={onHold ? (e) => e.preventDefault() : undefined}
             onDragStart={(e) => { e.dataTransfer.setData('text/plain', row.id!); e.dataTransfer.effectAllowed = 'move'; onDrag!(row) }} onDragEnd={() => onDrag!(null)}>
             <button className="card" {...tint(cardColor(paintRow(row)))} onClick={() => onOpen(row)}>
-              <strong>{rowTitle(table, row)}</strong>
-              {fields.filter((f) => f.name !== table.labelField && f.kind !== 'checkbox' && (display(f, row) || f === missing(row))).slice(0, 4).map((f) => (
-                <span key={f.name} className="detail"><span className="hint">{f.name}</span> {display(f, row) ? <Cell field={f} row={row} terms={[]} due={false} /> : <span className="hint">還沒填</span>}</span>
-              ))}
+              <CardFace table={table} row={row} fields={fields} />
             </button>
             {onMove && <select className="move-to" aria-label={`把「${rowTitle(table, row)}」移到`} value="" onChange={(e) => { void onMove(row, e.target.value.slice(1) || null) }}>
               <option value="" disabled>移到</option>

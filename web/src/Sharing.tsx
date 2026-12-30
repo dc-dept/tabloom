@@ -55,7 +55,7 @@ export function ShareGroup({ database, tables, shared, admin, admins, onManage, 
   const [hidden, setHidden] = useState<string[]>([])
   const list = useAction(async () => setGroups((await account.groups()).groups), () => {})
   useEffect(() => { list.run() }, [])
-  const free = groups?.filter((g) => !shared.some((s) => s.name === g.name)) ?? [], group = free.find((g) => g.id === id)
+  const free = groups?.filter((g) => !g.leftover && !shared.some((s) => s.name === g.name)) ?? [], group = free.find((g) => g.id === id)
   const share = useAction(async () => {
     const { unshared, restored } = await account.shareGroup(database, id, access, hidden)
     setId(''); setHidden([])
@@ -85,9 +85,9 @@ export function ShareGroup({ database, tables, shared, admin, admins, onManage, 
       <label>他們可以做什麼
         <select value={access} onChange={(e) => setAccess(e.target.value as 'view' | 'edit')}>
           <option value="view">可以看：能查資料，不能修改</option>
-          <option value="edit">可以改：和你一起新增、修改和刪除資料</option>
+          <option value="edit">可以改：一起修改資料，也能建立新表</option>
         </select>
-        <span className="hint">之後新增的表格也看得到，建立時可以選誰看不到。</span>
+        <span className="hint">{access === 'edit' ? '誰建立的表就由誰負責，你也能管理。' : '之後新增的表格也看得到，建立時可以選誰看不到。'}</span>
       </label>
       <TablePicker tables={tables} hidden={hidden} onChange={setHidden} />
       {share.error && <p className="error" role="alert">{share.error}</p>}
@@ -108,7 +108,7 @@ export function GroupRow({ database, group: g, sees, broken, onLimit, onDone }: 
       <button className={broken ? 'sees danger-text' : 'sees'} aria-label={`群組「${g.name}」看得到哪些資料`} onClick={onLimit}>{broken ? '限制已失效，重新設定' : `${sees}（更改）`}</button>
       <select aria-label={`群組「${g.name}」的權限`} value={g.access} disabled={act.busy} onChange={(e) => {
         const to = e.target.value as 'view' | 'edit'
-        act.run(async () => { const { unshared } = await account.setGroupAccess(database, g.id, to); return `「${g.name}」改成「${to === 'view' ? '可以看' : '可以改'}」了。${unshared.length ? `你的資料庫帳號不能完整分享${names(unshared)}，請資料庫管理者開放。` : ''}` })
+        act.run(async () => { const { unshared } = await account.setGroupAccess(database, g.id, to); return `「${g.name}」改成「${to === 'view' ? '可以看' : '可以改'}」了。${to === 'view' ? '他們建立過的表改由你負責。' : ''}${unshared.length ? `你的資料庫帳號不能完整分享${names(unshared)}，請資料庫管理者開放。` : ''}` })
       }}><option value="view">可以看</option><option value="edit">可以改</option></select>
       <RemoveButton label={`停止分享給「${g.name}」`} text="停止分享" confirm={`${g.people.length} 人會看不到，確定停止`} action={async () => onDone(left(await account.unshareGroup(database, g.id)))} />
       {act.error && <p className="error" role="alert">{act.error}</p>}
@@ -181,6 +181,7 @@ function AskForm({ db, has, onOpen }: { db: string; has: boolean; /** 已經可�
   const load = useAction(async () => { setMine(await account.myRequest(db)); setAgain(false) }, () => {})
   useEffect(() => { load.run() }, [db])
   const send = useAction(async () => { await account.ask(db, access, note.trim()); setMine(await account.myRequest(db)); setAgain(false) }, () => {})
+  const withdraw = useAction(async () => { await account.withdrawRequest(db); setMine(await account.myRequest(db)) }, () => {})
   if (load.error) return <p className="error" role="alert">{load.error}</p>
   if (!mine) return <p className="hint">正在讀取…</p>
   if (mine.state === 'member' && !has) return <><p>已經可以用了。</p><button className="primary" onClick={onOpen}>打開資料</button></>
@@ -189,6 +190,8 @@ function AskForm({ db, has, onOpen }: { db: string; has: boolean; /** 已經可�
       {mine.state === 'waiting' ? <Hint className="notice" role="status">已經送出申請。管理者同意之後，重新整理就能{has ? '修改' : '打開'}；急的話，請告訴{has ? '管理者' : '傳連結給你的同事'}。</Hint>
         : <p className="notice warn" role="status">管理者沒有同意{mine.reply ? `：${mine.reply}` : '。'}</p>}
       <button onClick={() => setAgain(true)}>{mine.state === 'waiting' ? '修改申請的內容' : '再申請一次'}</button>
+      {mine.state === 'waiting' && <button className="link" disabled={withdraw.busy} onClick={withdraw.run}>收回申請</button>}
+      {withdraw.error && <p className="error" role="alert">{withdraw.error}</p>}
     </>
   )
   return (
@@ -253,7 +256,7 @@ export function GroupsDialog({ company, onClose }: { company: boolean; onClose: 
         {data?.groups.map((g) => (
           <li key={g.id}>
             {renaming === g.id ? <RenameGroup group={g} onDone={async (to) => { setRenaming(''); if (to) { setMessage(`「${g.name}」改名為「${to}」了，成員和分享都沒有變。`); await load() } }} /> : <>
-              <span className="ellipsis" title={g.claim ?? g.name}>{g.name}{g.claim !== null && <small className="hint">跟著公司帳號的「{g.claim}」</small>}</span>
+              <span className="ellipsis" title={g.claim ?? g.name}>{g.name}{g.claim !== null && <small className="hint">跟著公司帳號的「{g.claim}」</small>}{g.leftover && <small className="hint">部門調整前就在用的人，不會再加人</small>}</span>
               <button type="button" className="link" aria-label={`把「${g.name}」改名`} onClick={() => setRenaming(g.id)}>改名</button>
               <RemoveButton label={`刪除「${g.name}」`} text="刪除" confirm={g.used ? `${g.used} 個資料庫會停止分享，確定刪除` : '確定刪除'} action={async () => { const left = await account.removeGroup(g.id); setMessage(`刪除「${g.name}」了，裡面的人的帳號都還在。${left.length ? leftoverText(left) : ''}`); await load() }} />
             </>}
@@ -296,7 +299,7 @@ function RenameGroup({ group: g, onDone }: { group: PeopleGroup; /** 沒有改�
   )
 }
 
-function GroupPeople({ group: { id, name, used, databases, claim }, company, onChanged }: { group: PeopleGroup; company: boolean; onChanged: () => Promise<void> }) {
+function GroupPeople({ group: { id, name, used, databases, claim, leftover }, company, onChanged }: { group: PeopleGroup; company: boolean; onChanged: () => Promise<void> }) {
   const fixed = claim !== null
   const [told, setTold] = useState('')
   const [people, setPeople] = useState<{ id: string; email: string }[] | null>(null)
@@ -321,7 +324,7 @@ function GroupPeople({ group: { id, name, used, databases, claim }, company, onC
       {databases.length > 0 && <p className="hint">看得到：{databases.map((d) => `「${d}」`).join('')}</p>}
       <ul>{people?.map((p) => <li key={p.id}><span className="ellipsis">{p.email}</span>{!fixed && <RemoveButton label={`從群組移除 ${p.email}`} text="移除" confirm={used ? '會看不到分享給群組的資料，確定移除' : undefined} action={async () => { await account.removeFromGroup(id, p.id); await load(); await onChanged() }} />}</li>)}
         {people && !people.length && <li className="hint">還沒有人。{fixed && '符合的同事登入後就會出現。'}</li>}</ul>
-      {!fixed && (
+      {!fixed && !leftover && (
         <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
           <label>加入同事的 email（可以一次貼上很多個）<textarea autoFocus rows={Math.min(6, Math.max(2, typed.split('\n').length))} value={typed} onChange={(e) => setTyped(e.target.value)} /></label>
           {used > 0 && <Hint>加入後，就看得到分享給這個群組的 {used} 個資料庫。</Hint>}

@@ -2,8 +2,9 @@ import { useEffect, useMemo, useState } from 'react'
 import type { SplitSuggestion, Table } from '../../shared/types.ts'
 import { HowMany } from './Advice.tsx'
 import { useApi } from './api.ts'
-import { arrange, type Edge } from './diagram.ts'
-import { Diagram, End, keyOf, type Focus } from './RelationDiagram.tsx'
+import { tableHref } from './place.ts'
+import { arrange, linksOf, neighborsOf, type Edge } from './diagram.ts'
+import { Diagram, keyOf, type Focus } from './RelationDiagram.tsx'
 import { useAction } from './dialogs.tsx'
 import { forgetFor } from './history.ts'
 import { SplitDialog } from './SplitDialog.tsx'
@@ -14,15 +15,49 @@ const explain = (e: Edge) => (e.many
   ? `一筆「${e.from}」可以挑好幾筆「${e.to}」，一筆「${e.to}」也可以被好幾筆「${e.from}」挑到`
   : `每一筆「${e.from}」挑一筆「${e.to}」，一筆「${e.to}」可以有好幾筆「${e.from}」`)
 
+/** 一排最多列幾張，其餘的到圖上看。 */
+const SHOWN = 3
+
+export const hasLinks = (table: string, tables: Table[]) => { const { to, from } = neighborsOf(table, linksOf(tables)); return to.length + from.length > 0 }
+
+/** 表名下面的一行：左邊是這張表挑的，右邊是挑這張表的；按了就過去。箭頭和關係圖上的一樣，指向被挑的。 */
+export function LinkedRow({ db, table, tables, onMap }: { db: string; table: Table; tables: Table[]; onMap: () => void }) {
+  const edges = useMemo(() => linksOf(tables), [tables]), { to, from } = neighborsOf(table.name, edges)
+  if (!to.length && !from.length) return null
+  const side = (names: string[], out: boolean) => (
+    <>
+      {names.slice(0, SHOWN).map((n) => <a key={n} href={tableHref(db, n)} title={edges.filter((e) => (out ? e.from === table.name && e.to === n : e.from === n && e.to === table.name)).map(explain).join('；')}>{n}</a>)}
+      {names.length > SHOWN && <button className="link" onClick={onMap}>還有 {names.length - SHOWN} 張</button>}
+    </>
+  )
+  return (
+    <nav className="linked-row" aria-label="和這張表有關聯的表格">
+      <span className="hint">關聯</span>
+      {to.length > 0 && <>{side(to, true)}<span className="points" aria-label="被挑選">←</span></>}
+      <strong aria-current="page">{table.name}</strong>
+      {from.length > 0 && <><span className="points" aria-label="被挑選">←</span>{side(from, false)}</>}
+      <button className="link" onClick={onMap}>看關係圖</button>
+    </nav>
+  )
+}
+
 /** 畫出每張表記了什麼、怎麼連在一起，也在這裡連起兩張表或拆開重複的內容。 */
-export function Relations({ db, tables, canCreate, reload, onOpen, onClose }: {
-  db: string; tables: Table[]; canCreate: boolean; reload: () => Promise<void>
+export function Relations({ db, tables, start, canCreate, reload, onOpen, onClose }: {
+  db: string; /** 從哪張表打開的，先亮出和它有關的。 */ start: string | null; tables: Table[]; canCreate: boolean; reload: () => Promise<void>
   onOpen: (table: string) => void; onClose: () => void
 }) {
   const api = useApi()
-  const diagram = useMemo(() => arrange(tables), [tables])
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
+  /** 圖大約有多大的地方，決定往右排還是往下排；打開之後不再變，圖才不會自己換方向。 */
+  const [room] = useState(() => ({ width: innerWidth > 760 ? innerWidth - 300 : innerWidth - 32, height: innerHeight * (innerWidth > 760 ? 0.6 : 0.5) }))
+  const diagram = useMemo(() => arrange(tables, open, room), [tables, open, room])
   const { boxes, edges, alone } = diagram
   const [focus, setFocus] = useState<Focus>(null)
+  const [wanted, setPicked] = useState(start)
+  /** 沒有連結的表不在圖上，不能亮。 */
+  const picked = boxes.some((b) => b.table.name === wanted) ? wanted : null
+  const toggle = (name: string) => setOpen((o) => { const next = new Set(o); if (!next.delete(name)) next.add(name); return next })
+  const listed = picked ? edges.filter((e) => e.from === picked || e.to === picked) : edges
   const [connecting, setConnecting] = useState(false)
   const [splitting, setSplitting] = useState<SplitSuggestion | null>(null)
   const [done, setDone] = useState('')
@@ -62,28 +97,34 @@ export function Relations({ db, tables, canCreate, reload, onOpen, onClose }: {
         </section>
       )}
       {boxes.length > 0 ? (
+        <div className="relation-map" data-aside={alone.length > 0 || undefined}>
+          <div>
+            <Diagram diagram={diagram} focus={focus} picked={picked} open={open} onFocus={setFocus} onPick={setPicked} onToggle={toggle} />
+            <div className="picked-head">
+              <h2>{picked ? `「${picked}」怎麼連` : '怎麼連的'}</h2>
+              {picked && <><button onClick={() => onOpen(picked)}>打開「{picked}」</button><button className="link" onClick={() => setPicked(null)}>看全部</button></>}
+            </div>
+            <ul className="links">
+              {listed.map((e) => <li key={keyOf(e)} tabIndex={0} {...watch({ edge: keyOf(e) })}>{explain(e)}<span className="hint">（{e.from}的「{e.field}」）</span></li>)}
+            </ul>
+          </div>
+          {alone.length > 0 && (
+            <aside>
+              <h2>沒有連到別張表</h2>
+              <ul className="alone">{alone.map((t) => <li key={t.name}><button onClick={() => onOpen(t.name)}>{t.name}</button></li>)}</ul>
+            </aside>
+          )}
+        </div>
+      ) : (
         <>
-          <Hint className="hint diagram-legend">
-            <svg width="66" height="14" aria-hidden><g className="edge"><path d="M2 7 H64" /><End x={2} y={7} side={1} many /><End x={64} y={7} side={-1} many={false} /></g></svg>
-            叉開的那一端可以有很多筆。按表格名稱可以打開它。
-          </Hint>
-          <Diagram diagram={diagram} focus={focus} onFocus={setFocus} onOpen={onOpen} />
-          <h2>怎麼連的</h2>
-          <ul className="links">
-            {edges.map((e) => <li key={keyOf(e)} tabIndex={0} {...watch({ edge: keyOf(e) })}>{explain(e)}<span className="hint">（{e.from}的「{e.field}」）</span></li>)}
-          </ul>
-        </>
-      ) : <p>還沒有連在一起的表格。{editable && '例如每一筆借用紀錄挑一台設備，連起來之後，設備的資料只要記一次。'}</p>}
-      {alone.length > 0 && (
-        <>
-          <h2>沒有和其他表連在一起</h2>
-          <ul className="alone">{alone.map((t) => <li key={t.name}><button onClick={() => onOpen(t.name)}>{t.name}</button></li>)}</ul>
+          <p>還沒有連在一起的表格。{editable && '例如每一筆借用紀錄挑一台設備，連起來之後，設備的資料只要記一次。'}</p>
+          {alone.length > 0 && <ul className="alone">{alone.map((t) => <li key={t.name}><button onClick={() => onOpen(t.name)}>{t.name}</button></li>)}</ul>}
         </>
       )}
       {connecting && <ConnectDialog tables={tables} onClose={() => setConnecting(false)} onDone={async (text) => { await reload(); setDone(text) }} />}
       {splitting && splitTable && (
         <SplitDialog table={splitTable} tables={tables} start={splitting} onClose={() => setSplitting(null)}
-          onDone={async (created) => { forgetFor(db, splitTable.name); await reload(); setFocus({ table: created }); setDone(`已從「${splitTable.name}」拆出「${created}」，兩張表也連好了。`) }} />
+          onDone={async (created) => { forgetFor(db, splitTable.name); await reload(); setPicked(created); setDone(`已從「${splitTable.name}」拆出「${created}」，兩張表也連好了。`) }} />
       )}
     </section>
   )

@@ -46,7 +46,7 @@ export class Trash {
   }
 
   /** 刪除資料並保留一份；回傳保留的編號，無法復原的表格回傳 null。交易失敗時要用 forget 清掉。 */
-  async remove(tx: pg.PoolClient, cat: Catalog, table: Table, ids: string[], owner: Owner): Promise<string[] | null> {
+  async remove(tx: pg.PoolClient, cat: Catalog, table: Table, ids: string[], owner: Owner, /** 保留好之後、刪除之前要做的事：連著的一起刪時，先記下連結再刪它們，兩邊不管先救回哪一邊都接得回來。 */ between = async () => {}): Promise<string[] | null> {
     const pk = quote(table.primaryKey!)
     const key = `any($1::text[]::${cat.field(table, table.primaryKey!).pgType}[])`
     const remove = async () => {
@@ -54,6 +54,7 @@ export class Trash {
       if (rowCount !== ids.length) throw new UserError(ids.length > 1 ? '有些資料已經被刪除，請重新整理後再試。' : '這筆資料已經被刪除。', 404)
     }
     if (!table.restorable) {
+      await between()
       await remove()
       return null
     }
@@ -111,6 +112,7 @@ export class Trash {
       [owner.database, owner.user, await tableOid(tx, cat, table), payloads, DAYS])
     const trash = saved.map((r) => r.id)
     try {
+      await between()
       await remove()
     } catch (e) {
       await this.forget(trash, owner)
@@ -326,6 +328,12 @@ const pairings = (cat: Catalog, table: Table) => cat.tables.flatMap((source) => 
 export async function tableOid(db: Db, cat: Catalog, table: Table | string) {
   const { rows } = await db.query<{ oid: string }>('select $1::regclass::oid::text as oid', [cat.ref(table)])
   return Number(rows[0]!.oid)
+}
+
+/** 一次查很多張表的編號；一張一張查，表很多時會很慢。 */
+export async function tableOids(db: Db, cat: Catalog, tables: readonly Table[]) {
+  const { rows } = await db.query<{ oid: string }>('select r::regclass::oid::text as oid from unnest($1::text[]) with ordinality as x(r, n) order by n', [tables.map((t) => cat.ref(t))])
+  return new Map(tables.map((t, i) => [t.name, Number(rows[i]!.oid)]))
 }
 
 export async function columnNames(db: Db, ref: string) {

@@ -1,5 +1,7 @@
 import type pg from 'pg'
 import { BUCKETS, POLICY, POLICY_RANGE, type About, type AboutInput, type Asked, type DbState, type LifeAction, type LifeEvent, type Policy, type Question, type Registry, type RegistryRow, type Risk, type Speed, type SpeedKind } from '../shared/registry.ts'
+import { caredFor, countWeek, readSuccess } from './success.ts'
+import { DRAFT_AGAIN, DRAFT_ASK } from '../shared/types.ts'
 import type { Databases, Facts, Seal } from './databases.ts'
 import { transaction, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -11,7 +13,7 @@ const iso = (column: string) => `to_json(${column}) #>> '{}'`
 const MANY = 1000
 
 /** 畫面自己一直在問的，不算有人在用，也不算進快慢。 */
-const QUIET = /\/(fresh|mentions|ai-changes|about|objection|kept|state)$/
+const QUIET = /\/(fresh|mentions|watched|ai-changes|about|objection|kept|state)$/
 /** 每類操作怎麼認。 */
 const kindOf = (method: string, route: string): SpeedKind =>
   /\/(export|import|images|images\/read|files|files\/:hash)$/.test(route) ? 'load'
@@ -22,10 +24,10 @@ const kindOf = (method: string, route: string): SpeedKind =>
 interface Tally { n: number; failed: number; buckets: number[] }
 interface Row {
   id: string; name: string; where: string; owner: string; manager: string; managerActive: boolean; deputy: string | null; deputyEmail: string | null; deputyReady: boolean
-  why: string | null; purpose: string; secrecy: AboutInput['secrecy']; keep: AboutInput['keep']; keepUntil: string | null; state: DbState; stateAt: string; keptAt: string
+  why: string | null; region: string | null; dept: string; purpose: string; secrecy: AboutInput['secrecy']; keep: AboutInput['keep']; keepUntil: string | null; state: DbState; stateAt: string; keptAt: string
   usedAt: string | null; changedAt: string | null; outsideAt: string | null; downAt: string | null; downWhy: string | null
   sealed: Seal | null; own: string[]
-  weekly: number; members: number; leavers: number; objections: number; staleKeys: number; writers: number; keys: number; exports: number; exported: number
+  weekly: number; members: number; leavers: number; drafts: number; objections: number; staleKeys: number; writers: number; keys: number; exports: number; exported: number
   /** 存在 tabloom 裡的圖片與附件。 */ stored: number
   checkedAt: string | null; facts: Facts | null; was: number | null
 }
@@ -35,12 +37,13 @@ const SELECT = `
          d.deputy_id::text as deputy, p.email as "deputyEmail",
          coalesce(p.active and exists (select from tabloom.members m where m.database_id = d.id and m.user_id = d.deputy_id), false) as "deputyReady",
          case when d.state <> 'active' then (select e.note from tabloom.events e where e.database_id = d.id and e.action in ('readonly', 'archive', 'unarchive') and e.note <> '' order by e.id desc limit 1) end as why,
-         d.purpose, d.secrecy, d.keep, d.keep_until::text as "keepUntil", d.state, ${iso('d.state_at')} as "stateAt", ${iso('d.kept_at')} as "keptAt",
+         case when exists (select from tabloom.orders r where r.database_id = d.id) then d.schema_name end as region, d.dept, d.purpose, d.secrecy, d.keep, d.keep_until::text as "keepUntil", d.state, ${iso('d.state_at')} as "stateAt", ${iso('d.kept_at')} as "keptAt",
          ${iso('d.used_at')} as "usedAt", ${iso('d.changed_at')} as "changedAt", ${iso('d.outside_at')} as "outsideAt", ${iso('d.down_at')} as "downAt", d.down_why as "downWhy", d.sealed,
          array(select u.email from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = d.id and m.user_id <> d.owner_id and m.access is null and m.username is not null order by 1) as own,
          (select count(*)::int from tabloom.members m where m.database_id = d.id and m.used_on > current_date - 7) as weekly,
          (select count(*)::int from tabloom.members m where m.database_id = d.id) as members,
          (select count(*)::int from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = d.id and m.share_id is null and not u.active and u.id <> d.owner_id) as leavers,
+         (select count(*)::int from tabloom.drafts f where f.database_id = d.id and coalesce(f.since, f.at) <= now() - interval '${DRAFT_ASK + DRAFT_AGAIN} days') as drafts,
          (select count(*)::int from tabloom.objections x where x.database_id = d.id) as objections,
          (select count(*)::int from tabloom.keys k where k.database_id = d.id and k.used_at < now() - interval '90 days') as "staleKeys",
          (select count(*)::int from tabloom.accounts a where a.database_id = d.id) as writers, (select count(*)::int from tabloom.keys k where k.database_id = d.id) as keys,
@@ -59,7 +62,7 @@ const nextStep = (d: Pick<Row, 'state' | 'stateAt' | 'keptAt'>, policy: Policy) 
   // 封存之後才放寬保存規定的，從那時重新算，不會改完馬上就能刪。
   : d.state === 'archived' ? later(Date.parse(d.keptAt) > Date.parse(d.stateAt) ? d.keptAt : d.stateAt, policy.archived) : null)
 /** 保存期限到了沒有；那一天結束以後才算。 */
-const isKept = (d: Pick<Row, 'keep' | 'keepUntil'>, now: number) => d.keep === 'forever' || (d.keep === 'until' && Date.parse(d.keepUntil!) + DAY > now)
+export const isKept = (d: Pick<Row, 'keep' | 'keepUntil'>, now: number) => d.keep === 'forever' || (d.keep === 'until' && Date.parse(d.keepUntil!) + DAY > now)
 
 /** 現在要請負責人決定什麼。 */
 export function questionOf(d: Pick<Row, 'state' | 'stateAt' | 'keep' | 'keepUntil' | 'keptAt' | 'usedAt' | 'outsideAt' | 'objections'>, policy: Policy, now = Date.now()): Question | null {
@@ -85,6 +88,7 @@ function risksOf(d: Row, policy: Policy, now: number): Risk[] {
     questionOf(d, policy, now) && { code: 'question' },
     d.state === 'active' && !!d.deputy && !d.deputyReady && { code: 'noDeputy' },
     d.state === 'active' && missing.length > 0 && { code: 'noAbout', text: missing.join('、') },
+    d.state === 'active' && d.drafts > 0 && { code: 'drafts', n: d.drafts },
     d.leavers > 0 && { code: 'leavers', n: d.leavers },
     d.staleKeys > 0 && { code: 'staleKeys', n: d.staleKeys },
     secret && d.keys + d.writers > 0 && { code: 'secretOut', n: d.keys + d.writers },
@@ -146,6 +150,7 @@ export class Registrar {
       await this.#db.query('update tabloom.databases set used_at = now(), changed_at = case when $2 then now() else changed_at end where id = $1', [db, changed])
       if (users.size) await this.#db.query('update tabloom.members set used_on = current_date where database_id = $1 and user_id = any($2) and used_on is distinct from current_date', [db, [...users]])
     }
+    if (used.some(([, u]) => u.users.size)) await countWeek(this.#db)
   }
 
   /** 每分鐘一次：數得到幾分鐘，就是執行了多久。 */
@@ -162,6 +167,7 @@ export class Registrar {
     await this.#db.query(`delete from tabloom.health where hour < now() - interval '90 days'`)
     await this.#db.query(`delete from tabloom.sizes where day < current_date - 400`)
     await this.#db.query(`delete from tabloom.exports where at < now() - interval '1 year'`)
+    await this.#db.query('delete from tabloom.weekly where week < current_date - 400')
   }
 
   /** 每小時看一次每個資料庫連不連得上、多大、有沒有人不經過 tabloom 寫入。同時只跑一次。 */
@@ -182,6 +188,8 @@ export class Registrar {
       await this.#db.query('update tabloom.databases set down_at = coalesce(down_at, now()), down_why = $2 where id = $1', [id, e instanceof UserError ? e.message : '讀不到資料庫的狀況。'])
       return
     }
+    // 這個算不出來，不影響其他的檢查，也不算連不上。
+    try { facts.care = await caredFor(this.#db, id, await this.#databases.tableList(id, await this.#databases.owner(id))) } catch (e) { console.error(`沒有算出有沒有人管：${(e as Error).message}`) }
     // 檢查的同時剛好有人在用，要先記下來，才不會當成別的程式寫的。
     await this.flush()
     // 這段時間沒有人從 tabloom 打開過（停用後則是誰都不能改），修改筆數卻變多，就是別的程式寫的。變少是資料庫重新啟動後重新數，不算。
@@ -209,7 +217,7 @@ export class Registrar {
     await transaction(this.#db, async (tx) => {
       const was = await this.policy(tx)
       await tx.query('insert into tabloom.policy (days) values ($1) on conflict (id) do update set days = excluded.days', [JSON.stringify(days)])
-      await this.log(null, 'policy', who, `沒人用 ${was.idle}→${days.idle} 天、停用 ${was.readonly}→${days.readonly} 天、封存 ${was.archived}→${days.archived} 天、還原演練 ${was.drill}→${days.drill} 天`, tx)
+      await this.log(null, 'policy', who, `沒人用 ${was.idle}→${days.idle} 天、停用 ${was.readonly}→${days.readonly} 天、封存 ${was.archived}→${days.archived} 天、一張表沒人用 ${was.table}→${days.table} 天、通知後 ${was.notice}→${days.notice} 天封存、還原演練 ${was.drill}→${days.drill} 天`, tx)
     })
   }
 
@@ -231,15 +239,19 @@ export class Registrar {
   // ---- 負責人 ----
 
   /** 自己負責或代理的資料庫，有哪些要決定。 */
-  async questions(user: string): Promise<Asked[]> {
+  async questions(user: string, admin = false): Promise<Asked[]> {
     const policy = await this.policy()
     const { rows } = await this.#db.query<Row>(`${SELECT} where d.owner_id = $1 or d.deputy_id = $1 order by d.name`, [user])
     // 代理人離開之後，不能再知道這個資料庫的事。
-    return rows.filter((d) => d.owner === user || d.deputyReady).flatMap((d) => {
+    const mine = rows.filter((d) => d.owner === user || d.deputyReady).flatMap((d): Asked[] => {
       // 負責人不在了，其他的事等有人接手再問。
       const question = canTake(d, user) ? 'take' : questionOf(d, policy)
       return question ? [{ id: d.id, name: d.name, question, since: d.usedAt ?? d.keptAt, manager: d.manager }] : []
     })
+    if (!admin) return mine
+    // 負責人不在了，又沒有代理人，只有系統管理員能處理。
+    const { rows: stuck } = await this.#db.query<Row>(`${SELECT} where not o.active and d.state <> 'archived' order by d.name`)
+    return [...mine, ...stuck.filter((d) => !d.deputyReady).map((d): Asked => ({ id: d.id, name: d.name, question: 'stuck', since: d.usedAt ?? d.keptAt, manager: d.manager }))]
   }
 
   /** 是不是成員由呼叫的人先確認。 */
@@ -249,7 +261,7 @@ export class Registrar {
     const { rows: objections } = await this.#db.query<{ user: string; email: string; note: string; at: string }>(
       `select x.user_id::text as user, u.email, x.note, ${iso('x.at')} as at from tabloom.objections x join tabloom.users u on u.id = x.user_id where x.database_id = $1 order by x.at`, [id])
     return {
-      id: d.id, name: d.name, manager: d.manager, deputy: d.deputy, deputyEmail: d.deputyEmail, purpose: d.purpose, secrecy: d.secrecy, keep: d.keep, keepUntil: d.keepUntil,
+      id: d.id, name: d.name, manager: d.manager, deputy: d.deputy, deputyEmail: d.deputyEmail, dept: d.dept, purpose: d.purpose, secrecy: d.secrecy, keep: d.keep, keepUntil: d.keepUntil,
       state: d.state, stateAt: d.stateAt, next: nextStep(d, policy), policy, why: d.why ?? '', mine: objections.find((x) => x.user === user)?.note ?? null,
       can: { edit, keep: edit || (d.deputy === user && d.deputyReady), take: canTake(d, user) },
       ...(edit && { owner: {
@@ -286,8 +298,8 @@ export class Registrar {
     if (input.deputy && !(await this.#db.query('select from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = $1 and m.user_id = $2 and u.active', [id, input.deputy])).rowCount) throw new UserError('代理人要先是這個資料庫的成員。', 409)
     const looser = d.state === 'archived' && !!d.keep && (d.keep !== input.keep || d.keepUntil !== until)
     await transaction(this.#db, async (tx) => {
-      await tx.query('update tabloom.databases set purpose = $2, secrecy = $3, keep = $4, keep_until = $5, deputy_id = $6, kept_at = case when $7 then now() else kept_at end where id = $1', [id, input.purpose.trim(), input.secrecy, input.keep, until, input.deputy, looser])
-      const changed = [d.purpose !== input.purpose.trim() && '用途', d.secrecy !== input.secrecy && '機密等級', (d.keep !== input.keep || d.keepUntil !== until) && '保留多久', d.deputy !== input.deputy && '代理人'].filter((x) => typeof x === 'string')
+      await tx.query('update tabloom.databases set purpose = $2, secrecy = $3, keep = $4, keep_until = $5, deputy_id = $6, kept_at = case when $7 then now() else kept_at end, dept = $8 where id = $1', [id, input.purpose.trim(), input.secrecy, input.keep, until, input.deputy, looser, input.dept.trim()])
+      const changed = [d.dept !== input.dept.trim() && '部門', d.purpose !== input.purpose.trim() && '用途', d.secrecy !== input.secrecy && '機密等級', (d.keep !== input.keep || d.keepUntil !== until) && '保留多久', d.deputy !== input.deputy && '代理人'].filter((x) => typeof x === 'string')
       if (changed.length) await this.log(d, 'about', me.email, changed.join('、'), tx)
     })
   }
@@ -325,7 +337,9 @@ export class Registrar {
 
   /** 負責人的帳號停用之後，代理人自己接手。 */
   async takeOver(id: string, me: { id: string; email: string }) {
-    return this.#databases.takeOver(id, me.id, (tx, db, from) => this.log(db, 'hand', me.email, `${from} 的帳號已經停用，由代理人接手`, tx))
+    let from = ''
+    const done = await this.#databases.takeOver(id, me.id, (tx, db, was) => { from = was; return this.log(db, 'hand', me.email, `${was} 的帳號已經停用，由代理人接手`, tx) })
+    return { ...done, from }
   }
 
   /** 停用期間，成員說還要用；空白是收回。 */
@@ -359,9 +373,9 @@ export class Registrar {
     const { rows } = await this.#db.query<Row>(`${SELECT} order by d.name, d.id`)
     const { rows: health } = await this.#db.query<Tally & { kind: string; hour: string; full: boolean }>(
       `select kind, n, failed, buckets, ${iso('hour')} as hour, hour > (select min(hour) from tabloom.health where kind = 'up') and hour < date_trunc('hour', now()) as full from tabloom.health where hour > now() - interval '7 days'`)
-    const { rows: [r] } = await this.#db.query<{ size: number; active: number; weekly: number; admins: number; drill: string | null; hours: number }>(
+    const { rows: [r] } = await this.#db.query<{ size: number; active: number; admins: number; drill: string | null; hours: number }>(
       `select (select coalesce(sum(pg_total_relation_size(c.oid)), 0)::float8 from pg_class c where c.relnamespace = 'tabloom'::regnamespace and c.relkind = 'r') as size,
-              (select count(*)::int from tabloom.users where active) as active, (select count(distinct user_id)::int from tabloom.members where used_on > current_date - 7) as weekly,
+              (select count(*)::int from tabloom.users where active) as active,
               (select count(*)::int from tabloom.users where active and admin) as admins, (select ${iso('max(at)')} from tabloom.events where action = 'drill') as drill,
               (select case when min(hour) is null then 0 else greatest(0, extract(epoch from date_trunc('hour', now()) - greatest(min(hour) + interval '1 hour', date_trunc('hour', now() - interval '7 days') + interval '1 hour')) / 3600)::int end from tabloom.health where kind = 'up') as hours`)
     const speeds = new Map<SpeedKind, Tally>()
@@ -376,12 +390,12 @@ export class Registrar {
     for (const d of rows) if (d.facts) servers.set(d.where.split('/')[0]!, { host: d.where.split('/')[0]!, used: d.facts.used, max: d.facts.max, version: d.facts.version })
     return {
       databases: rows.map((d): RegistryRow => ({
-        id: d.id, name: d.name, where: d.where, manager: d.manager, managerActive: d.managerActive, deputy: d.deputyEmail, deputyReady: d.deputyReady, purpose: d.purpose, secrecy: d.secrecy, keep: d.keep, keepUntil: d.keepUntil,
+        id: d.id, name: d.name, where: d.where, region: d.region, dept: d.dept, manager: d.manager, managerActive: d.managerActive, deputy: d.deputyEmail, deputyReady: d.deputyReady, purpose: d.purpose, secrecy: d.secrecy, keep: d.keep, keepUntil: d.keepUntil,
         state: d.state, stateAt: d.stateAt, next: nextStep(d, policy), question: questionOf(d, policy, now), usedAt: d.usedAt, changedAt: d.changedAt, weekly: d.weekly, members: d.members,
         size: d.facts?.size ?? null, stored: d.stored, growth: d.facts && d.was !== null ? d.facts.size - d.was : null, tables: d.facts?.tables ?? null, rows: d.facts?.rows ?? null, checkedAt: d.checkedAt, risks: risksOf(d, policy, now),
       })),
       policy, health: { up: r!.hours ? Math.min(1, up / r!.hours) : null, speeds: [...speeds].map(([kind, t]) => speedOf(kind, t)) }, servers: [...servers.values()],
-      settingsSize: r!.size, people: { active: r!.active, weekly: r!.weekly, admins: r!.admins },
+      settingsSize: r!.size, people: { active: r!.active, admins: r!.admins }, success: await readSuccess(this.#db),
       backup: { ...host, drill: [host.drill, r!.drill].filter((x) => x !== null).toSorted((a, b) => Date.parse(a) - Date.parse(b)).at(-1) ?? null }, events: await this.#events(null),
     }
   }
