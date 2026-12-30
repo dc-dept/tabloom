@@ -2225,9 +2225,9 @@ th:has(+ .add) > .resizer { right: 0; }
   .table-head[data-short] > .pill-row { order: 3; flex: 1 1 100%; } .status:not(:has(> *)) { display: none; }
 }
 /* 圖下面的三件事排成一樣的三顆，手機上剛好一排。 */
-.chart-takes > .link { padding: 6px 12px; border-radius: 8px; background: var(--quiet); color: var(--text); font-size: 14px; text-decoration: none; } .chart-takes > .link:hover { background: var(--quieter); }
+.chart-takes :is(.link, .anchor > .link) { padding: 6px 12px; border-radius: 8px; background: var(--quiet); color: var(--text); font-size: 14px; text-decoration: none; } .chart-takes .link:hover { background: var(--quieter); }
 @media (max-width: 699px) {
-  .chart-takes > .link { flex: 1 1 0; min-height: 40px; padding: 6px 4px; white-space: nowrap; text-align: center; } .chart-takes > .hint { flex: 1 0 100%; }
+  .chart-takes > :is(.link, .anchor) { flex: 1 1 0; } .chart-takes > .anchor > .link { width: 100%; } .chart-takes .link { min-height: 40px; padding: 6px 4px; white-space: nowrap; text-align: center; } .chart-takes > .hint { flex: 1 0 100%; }
   /* 整份報告都是同一張表時，標題不必每次都寫表名。 */
   .overview[data-one]:not([data-printing]) .tile-of { display: none; }
 }
@@ -2244,3 +2244,5 @@ th:has(+ .add) > .resizer { right: 0; }
 }
 input[type=search]:placeholder-shown::-webkit-search-cancel-button { display: none; }
 @media (max-width: 760px) { .table-head > .pill-row > .pills button { padding-inline: 7px; } .table-head > .pill-row > .pills { gap: 0; } .table-head > .pill-row .pills { padding-right: 14px; mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent); } }
+.tile-picker > .tile-words { justify-self: start; background: var(--quiet); }
+.chart-takes .popover { bottom: calc(100% + 6px); top: auto; }

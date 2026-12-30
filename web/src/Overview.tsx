@@ -173,7 +173,6 @@ export function Overview({ delivery, name, table, tables, query, onConfig, onVis
               <optgroup label="某一個月">{Array.from({ length: 24 }, (_, i) => monthKey(i + 2)).map((m) => <option key={m} value={m}>{monthName(m)}</option>)}</optgroup>
             </select>
           </label>}
-          {editable && !editing && !query.config.note && !noting && <button className="tool" onClick={() => setNoting(true)}>＋ 寫一段說明</button>}
           {delivery}</>}
         </div>
       )}
@@ -192,6 +191,7 @@ export function Overview({ delivery, name, table, tables, query, onConfig, onVis
     {editable && adding && (
       <aside className="tile-picker" aria-label="放進數字、圖或清單">
         <header><h2>要放什麼？</h2><button onClick={() => setAdding(false)}>放好了</button></header>
+        {!query.config.note && !noting && <button className="tile-words" onClick={() => setNoting(true)}>＋ 寫一段說明</button>}
         <Picker table={table} tables={tables} tiles={saved} onToggle={add} onNewChart={onNewChart!} onNewPlan={onNewPlan ?? null} onNewList={onNewList!} />
       </aside>
     )}

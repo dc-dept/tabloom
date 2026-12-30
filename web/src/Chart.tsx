@@ -10,7 +10,7 @@ import { cardColor, tint, usePaint } from './marks.ts'
 import { canEditHere, EditHere, EditRows } from './EditRows.tsx'
 import { saveRows, saveSheet } from './files.ts'
 import { track } from './track.ts'
-import { copyToClipboard, Hint, ViewTools } from './ui.tsx'
+import { copyToClipboard, Hint, MenuItem, Popover, ViewTools } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 import { usePhone } from './phone.ts'
 import { dayKey, parseDay, plusDays } from './Calendar.tsx'
@@ -193,6 +193,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   /** 交叉表橫的可以列什麼，類別少的排前面。 */
   const crossable = table.fields.filter((f) => f !== by && ['select', 'person', 'link', 'checkbox'].includes(f.kind))
   const set = (patch: Partial<ChartConfig>) => onConfig({ chart: { ...saved, ...patch } })
+  const [taking, setTaking] = useState(false)
   const [data, setData] = useState<{ key: string; by: Field; data: ChartData; more: ChartData[]; /** 只算每個數字都有填的那幾筆。 */ even: ChartData[] } | null>(null)
   const [error, setError] = useState('')
   const [all, setAll] = useState(false)
@@ -418,9 +419,14 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
             <div className="chart-tools chart-takes">
               {elsewhere.length > 0 && <span className="hint">{[...new Set(elsewhere.map((s) => s.key!.slice(0, 4)))].join('、')} 年的 {elsewhere.reduce((n, s) => n + s.counts, 0).toLocaleString()} 筆沒有畫在這裡，取消「和去年同月比」就看得到。</span>}
               <span className="hint chart-count">共 {current.total.toLocaleString()} 筆，按{cross ? '數字' : '圖'}看是哪些</span>
-              <button className="link" title="存成 Excel 檔，數字可以直接再計算" onClick={download}>下載這些數字</button>
-              {cross ? <CopyTable box={box} /> : <><button className="link" aria-expanded={numbers} onClick={() => setNumbers(!numbers)}>{numbers ? '收起數字' : '列出數字'}</button>
-              <button className="link" onClick={() => { void savePicture(box.current!, `${title}${range}`, `${table.name} - ${title}`) }}>下載圖片</button></>}
+              {cross ? <><button className="link" title="存成 Excel 檔，數字可以直接再計算" onClick={download}>下載這些數字</button><CopyTable box={box} /></> : <><button className="link" aria-expanded={numbers} onClick={() => setNumbers(!numbers)}>{numbers ? '收起數字' : '列出數字'}</button>
+              <div className="anchor">
+                <button className="link" aria-expanded={taking} onClick={() => setTaking(!taking)}>下載 ▾</button>
+                {taking && <Popover className="menu" onClose={() => setTaking(false)}>
+                  <MenuItem text="下載圖片" hint="貼到簡報或信裡" onClick={() => { setTaking(false); void savePicture(box.current!, `${title}${range}`, `${table.name} - ${title}`) }} />
+                  <MenuItem text="下載這些數字" hint="Excel 檔，可以直接再計算" onClick={() => { setTaking(false); void download() }} />
+                </Popover>}
+              </div></>}
             </div>
             {numbers && !cross && figures()}
           </>
