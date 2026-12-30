@@ -17,13 +17,13 @@ export function PlanDialog({ tables, onClose, onCreated }: { tables: Table[]; on
   const { error, busy, run } = useAction(async () => {
     const [y, m] = start.split('-').map(Number) as [number, number]
     const rows = Array.from({ length: count }, (_, i) => [dayKey(new Date(y, m - 1 + i, 1)), String(guess)])
-    const made = await api.importTable({ name: name.trim(), fields: ['月份', what.trim()], kinds: ['date', 'number'], rows, hiddenFrom: [], check: false, acceptLoss: 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+    const made = await api.importTable({ name: name.trim(), fields: ['月份', what.trim()], kinds: ['date', 'number'], rows, draft: true, check: false, acceptLoss: 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
     const view = await api.createView(made.table, 'chart', `每月${what.trim()}`, { ...emptyConfig(), by: '月份', chart: { shape: 'column', every: 'month', total: { op: 'sum', field: what.trim() } } })
     drawNext(view.name)
     await onCreated(made.table, view.id)
   }, onClose)
   return (
-    <Dialog title="在圖上畫計畫" onClose={onClose}>
+    <Dialog use="table" title="在圖上畫計畫" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         <Hint>先給每個月一樣的高度，建好後在圖上把每一根拖到想要的數字。拖好就存進表格，不用另外打一次。</Hint>
         <label>名稱<input autoFocus required value={name} onChange={(e) => setName(e.target.value)} /></label>
@@ -31,7 +31,7 @@ export function PlanDialog({ tables, onClose, onCreated }: { tables: Table[]; on
         <label>從哪個月開始<input type="month" required value={start} onChange={(e) => setStart(e.target.value)} /></label>
         <label>幾個月<select value={count} onChange={(e) => setCount(Number(e.target.value))}>{[3, 6, 12, 18, 24].map((n) => <option key={n} value={n}>{n} 個月</option>)}</select></label>
         <label>每個月大概多少<input inputMode="decimal" value={about} onChange={(e) => setAbout(e.target.value)} /></label>
-        <Hint>只是起點，之後每個月都能拖高或拖低。</Hint>
+        <Hint>只是起點，之後每個月都能拖高或拖低。建好先是草稿，只有你看得到；要給大家看時，按表名旁的「草稿」。</Hint>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions"><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={busy || bad || !what.trim() || what.trim() === '月份'}>{busy ? '建立中…' : '建立，開始畫'}</button></div>
       </form>

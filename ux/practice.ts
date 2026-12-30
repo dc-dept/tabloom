@@ -120,7 +120,7 @@ export const WALK: Record<string, (p: Page, h: Person) => Promise<unknown>> = {
   '6/bar': async (p) => {
     await draw(p, '圖表'); await say(p, '用這張表的其他欄位'); await box(p).getByLabel('依哪個欄位分類').selectOption('項目'); await box(p).getByLabel('算什麼').selectOption('sum:上限'); await main(p)
     await p.getByRole('button', { name: '改資料', exact: true }).click(); await p.waitForTimeout(300)
-    const at = (await p.locator('.chart svg g', { hasText: '餐費' }).locator('.fill').boundingBox())!, y = at.y + at.height / 2
+    const at = (await p.locator('.chart svg g', { hasText: '餐費' }).locator('path[data-series]').boundingBox())!, y = at.y + at.height / 2
     await p.mouse.move(at.x + at.width - 2, y); await p.mouse.down(); await p.mouse.move(at.x + at.width * 2, y, { steps: 6 }); await p.mouse.up()
   },
   '6/slice': async (p) => {

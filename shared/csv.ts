@@ -1,7 +1,7 @@
 // CSV 的解析、輸出與欄位類型判斷；沒有相依套件，前後端都能用。
 import { refHash } from './pictures.ts'
 import { fileNames } from './files.ts'
-import type { EditableKind } from './types.ts'
+import type { EditableKind, FieldKind } from './types.ts'
 import { TIMES, isNothing, markPair, readDate, readMark, readNumber } from './values.ts'
 
 /** 哪個分隔符號讓最多行分成一樣多格；上面的標題或說明不影響。 */
@@ -110,6 +110,9 @@ const LONG = /^\d{16,}$/
 /** Excel 算不出來的公式；判斷類型時不看，匯入前的檢查會列出來。 */
 export const FORMULA_ERROR = /^#(N\/A|DIV\/0!|REF!|VALUE!|NAME\?|NUM!|NULL!|SPILL!|CALC!|GETTING_DATA)$/
 
+/** 通常不會重複、可以代表一筆資料的欄位名稱。 */
+export const KEY_NAME = /編號|代號|工號|料號|統編|帳號|email|信箱/i
+
 /** 看起來是數字，其實是代號的欄位名稱：不會拿來加總，也不該加上千分位。 */
 export const CODE_NAME = /診間(?!數)|^(工廠|廠別|倉別|庫別)$|單據$|(?<!鞋)號(?![\u4e00-\u9fff])|號[碼次別牌]|碼$|統編|分機|電話(?!問安|訪|諮詢|關懷|費|數|量|通數)|手機|門號|傳真|[a-z]\s*no\.?$|郵遞區號|[\u4e00-\u9fff]\s?ID$|班級(?!數)|員編|齒位|階層|年月$|房間|病房|床位|座位(?=號|$)|教室(?![\u4e00-\u9fff])|會議室$|會計科目|^科目$|^isbn|^(id|ext|tel|phone|code|zip)\.?$/i
 
@@ -198,6 +201,18 @@ export function kindsForNew(header: string[], rows: string[][]): EditableKind[] 
     if (/狀態|階段|類別|分類/.test(header[i]!) && filled.length > 0 && filled.length < 5 && filled.every((v) => v.length <= 8 && !/[\d、,，]/.test(v))) return 'select'
     return filled.length >= 5 && different.size <= 12 && different.size <= filled.length / 2 && [...different].every((v) => v.length <= 20) ? 'select' : kind
   })
+}
+
+/**
+ * 用哪一欄代表一筆資料：有姓名、名稱就用它，否則是第一個文字欄位。
+ * 名冊常把工號放在最前面，但認人要看姓名。
+ */
+export function labelFieldOf(fields: { name: string; kind: FieldKind }[]): string | null {
+  const texts = fields.filter((f) => f.kind === 'text' || f.kind === 'longtext').map((f) => f.name)
+  const first = texts[0]
+  if (first === undefined) return null
+  return texts.find((n) => /^(姓名|名字|名稱|品名|標題|name|title)$/i.test(n.trim()))
+    ?? (CODE_NAME.test(first.trim()) ? texts.find((n) => /(姓名|名稱|品名|標題)$/.test(n.trim())) : undefined) ?? first
 }
 
 /** 補上空白的欄位名稱，並避開重複與系統使用的 id。 */

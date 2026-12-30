@@ -21,6 +21,7 @@ import { skim } from './words.ts'
 import { EDITING } from './editing.ts'
 import { LIFE } from './life.ts'
 import { HARDER } from './harder.ts'
+import { KEEPER } from './keeper.ts'
 import { MIXED } from './mixed.ts'
 import { NEWER } from './newer.ts'
 import { MESSY } from './messy.ts'
@@ -29,7 +30,7 @@ import { SCENARIOS } from './scenarios.ts'
 import { TASKS as SHORT, type Task } from './tasks.ts'
 import { launch, newWorld } from './world.ts'
 
-const TASKS = [...SHORT, ...SCENARIOS, ...HARDER, ...MESSY, ...EDITING, ...BIG, ...ROLES, ...GUIDES, ...LIFE, ...MIXED, ...NEWER, ...ACCEPT]
+const TASKS = [...SHORT, ...SCENARIOS, ...HARDER, ...MESSY, ...EDITING, ...BIG, ...ROLES, ...GUIDES, ...LIFE, ...MIXED, ...NEWER, ...ACCEPT, ...KEEPER]
 
 const PORT = Number(process.env.UX_TRY_PORT ?? 4555)
 const [command = '', ...args] = process.argv.slice(2)
@@ -152,7 +153,8 @@ async function act(name: string, a: string[]): Promise<string> {
         return true
       }, `${(a[2] ?? '').split(/[/-]/).map((n) => n.padStart(2, '0')).join('-')}${a[3] ? `T${a[3].padStart(5, '0')}` : ''}`)) break
       await page.evaluate(([px, py]) => { document.querySelector('[data-ux]')?.removeAttribute('data-ux'); document.elementFromPoint(px as number, py as number)?.closest('select')?.setAttribute('data-ux', '') }, [x, y])
-      await page.locator('select[data-ux]').selectOption({ label: a.slice(2).join(' ') }, { timeout: 2000 })
+      const grouped = await page.locator('select[data-ux] optgroup').count() > 0
+      await page.locator('select[data-ux]').selectOption({ /* 念出來時帶著分組的名稱。 */ label: a.slice(2).join(' ').replace(/^[^：]+：/, (g) => (grouped ? '' : g)) }, { timeout: 2000 })
       break
     case 'doubleclick': await page.mouse.dblclick(x, y); break
     case 'drag': {
@@ -169,9 +171,9 @@ async function act(name: string, a: string[]): Promise<string> {
     case 'scroll': await page.mouse.move(x, y); await page.mouse.wheel(Number(a[3] ?? 0), Number(a[2])); break
     case 'rightclick': await page.mouse.click(x, y, { button: 'right' }); break
     case 'file': {
-      const content = task.files?.[a[0]!]
-      if (!now.chooser || content === undefined) return '現在沒有開著選擇檔案的視窗，或桌面上沒有這個檔案。'
-      await now.chooser.setFiles({ name: a[0]!, mimeType: a[0]!.endsWith('.png') ? 'image/png' : 'text/csv', buffer: Buffer.from(content) })
+      if (!now.chooser || !a.length || a.some((name) => task.files?.[name] === undefined)) return '現在沒有開著選擇檔案的視窗，或桌面上沒有這個檔案。'
+      if (a.length > 1 && !now.chooser.isMultiple()) return '這個視窗一次只能選一個檔案。'
+      await now.chooser.setFiles(a.map((name) => ({ name, mimeType: name.endsWith('.png') ? 'image/png' : 'text/csv', buffer: Buffer.from(task.files![name]!) })))
       now.chooser = null
       break
     }
@@ -223,7 +225,7 @@ async function act(name: string, a: string[]): Promise<string> {
     // 印完畫面會恢復原狀，要重新看一次。
     screen = `電腦跳出列印視窗，你按下「列印」，印出來的紙是：${paper}\n${await look()}`
   }
-  if (now.chooser) note = `電腦跳出選擇檔案的視窗。桌面上有：${Object.keys(task.files ?? {}).join('、') || '沒有檔案'}。用 file <檔名> 選取。`
+  if (now.chooser) note = `電腦跳出選擇檔案的視窗。桌面上有：${Object.keys(task.files ?? {}).join('、') || '沒有檔案'}。用 file <檔名> 選取；一次選好幾個時，檔名用空白隔開。`
   if (person.downloads.length > seen) note += `瀏覽器下載了「${person.downloads.at(-1)!.name}」。`
   return [note, screen].filter(Boolean).join('\n')
 }

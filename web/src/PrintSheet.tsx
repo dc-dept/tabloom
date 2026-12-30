@@ -5,7 +5,7 @@ import { tint, usePaint } from './marks.ts'
 import { LOT_NAME } from './lots.ts'
 import { At, pictureOf, Thumb } from './pictures.tsx'
 import { Dialog, Hint } from './ui.tsx'
-import { display, groupText, totalLabel, totalText } from './format.ts'
+import { fullName, display, groupText, totalLabel, totalText } from './format.ts'
 
 /** 怎麼印：依哪一欄分開、每一組是不是換一張紙、要不要留簽名的空格。 */
 export interface PrintChoice { by: string; each: boolean; sign: boolean; /** 改依名稱排，不照畫面上的順序。 */ named: boolean; /** 畫面上只有每組的數字，紙上要每一筆。 */ whole: boolean }
@@ -93,7 +93,7 @@ export function PrintSheet({ table, title, note, fields: all, groupBy, page, arr
       <p>{note}</p>
       {notices.map((n) => <p key={n}><strong>{n}</strong></p>)}
       <table>
-        <thead><tr>{fields.map((f) => <th key={f.name} data-kind={f.kind}>{f.name}</th>)}{sign && <th className="sign">簽名</th>}</tr></thead>
+        <thead><tr>{fields.map((f) => <th key={f.name} data-kind={f.kind}>{fullName(f)}</th>)}{sign && <th className="sign">簽名</th>}</tr></thead>
         {page.groups.map((g) => {
           const from = r
           if (g.path.length === groupBy.length) while (page.rows[r]?.group?.every((k, i) => k === g.path[i])) r++

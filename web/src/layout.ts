@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
 import { createContext, useContext, useEffect, useState } from 'react'
-import type { Arrangement, CellValue, ChartPick, Field, FieldKind, Filter, Row, RowPage, Table, ViewConfig } from '../../shared/types.ts'
+import type { Arrangement, CellValue, Change, ChartPick, Field, FieldKind, Filter, Row, RowPage, Table, ViewConfig } from '../../shared/types.ts'
 import { useApi, type NewField } from './api.ts'
+import type { Aim } from './history.ts'
 
 /** 改完後可以接著做的事，例如後面的工作也一起延後。 */
 export interface FollowUp { why: string; text: string; update: { id: string; values: Record<string, CellValue>; /** 預期的目前內容；同事改過的就跳過，不蓋掉。 */ expect?: Record<string, CellValue> }[]; done: string }
@@ -32,6 +33,15 @@ export interface LayoutProps {
   onNewField?: ((field: NewField) => Promise<string | null>) | null
   /** 先畫圖再有資料：建立一張計畫表；不能建立表格時是 null。 */
   onNewPlan?: (() => void) | null
+  /** 自己寫進去的（例如寬表的格子），記進復原紀錄；有 text 才顯示訊息。 */
+  onWritten?: (undo: Change | null, text: string | null) => void
+  /** 正在寫入：復原要等它寫完，才知道要還原哪一個。 */
+  onWriting?: (done: Promise<void>) => void
+  /** 沒有存成，或沒有全部放進去。 */
+  onTrouble?: (text: string) => void
+  /** 欄寬，調整後直接存起來。 */
+  widths?: Record<string, number>
+  onWidths?: (widths: Record<string, number>) => void
   /** 一次改好幾筆，復原時一起復原。 */
   onShift: (update: FollowUp['update'], done: string, also?: FollowUp) => Promise<void>
   /** 調整這個檢視的設定；先只影響自己，存成檢視才會共用。 */
@@ -42,7 +52,10 @@ export interface LayoutProps {
   dirty?: boolean
   /** 這個資料庫看得到的所有表格。 */
   tables: Table[]
-  onVisit: (table: string, view?: string) => void
+  /** 有些內容用到他看不到的欄位，已經拿掉。 */
+  less?: boolean
+  /** aim 是只看其中哪幾筆，例如報告上那個數字算的。 */
+  onVisit: (table: string, view?: string, aim?: Aim) => void
   /** 新增一張圖並放進這個報告；不能調整時是 null。 */
   onNewChart: (() => void) | null
   /** 只列符合條件的清單：存成那張表的檢視，並放進這個報告。 */
@@ -68,6 +81,8 @@ export interface Layout {
   page?: boolean
   /** 調整後先只影響自己，按了「更新」大家才看到。 */
   drafts?: boolean
+  /** 依據的欄位在畫面裡自己選，上面不必再放一個。 */
+  own?: boolean
   /** by 可以用的欄位類型，最適合的排在前面，以及怎麼向使用者說明。 */
   kinds: FieldKind[]
   by: string

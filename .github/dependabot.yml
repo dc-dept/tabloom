@@ -1,0 +1,23 @@
+# 每週一早上各開一個 PR，把小更新放在一起；大版本另外各開一個。檢查通過才合併。
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: Asia/Taipei }
+    open-pull-requests-limit: 3
+    groups:
+      npm: { patterns: ["*"], update-types: [minor, patch] }
+    ignore:
+      # 跟著執行用的 Node.js 22，不要先換。
+      - { dependency-name: "@types/node", update-types: ["version-update:semver-major"] }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: Asia/Taipei }
+    groups:
+      actions: { patterns: ["*"] }
+  - package-ecosystem: docker
+    directories: [/, /deploy/hosted]
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: Asia/Taipei }
+    # Node.js 與 PostgreSQL 換大版本要連資料一起搬，由人決定時間。
+    ignore:
+      - { dependency-name: "*", update-types: ["version-update:semver-major"] }

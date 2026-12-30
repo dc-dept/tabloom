@@ -8,7 +8,7 @@ import { formulaSql } from './formulaSql.ts'
 import type { Catalog } from './catalog.ts'
 import { isPooled, quote, type Db } from './db.ts'
 import { decidingColumns } from './deciding.ts'
-import { isPgError, NEEDS_YES, UserError } from './errors.ts'
+import { isPgError, NEEDS_YES, SHELVED, UserError } from './errors.ts'
 import { covered } from './masks.ts'
 
 // SQL 只由系統目錄查到的名稱（加引號）和固定片段組成，使用者的值一律走參數。
@@ -172,7 +172,7 @@ export function countedText(cat: Catalog, table: Table, f: Field, test: (sql: st
 }
 
 /** 連到的那一筆叫什麼；id 是它的編號。 */
-function linkedName(cat: Catalog, f: Field, id: string) {
+export function linkedName(cat: Catalog, f: Field, id: string) {
   const target = cat.table(f.linkTable!)
   return `(select ${labelOf(target, 'l')} from ${cat.ref(target)} l where l.${quote(target.primaryKey!)} = ${id})`
 }
@@ -303,7 +303,7 @@ export function groupKey(cat: Catalog, table: Table, f: Field, row = 'r') {
 const ownOrder = (cat: Catalog, table: Table, f: Field, params: Params) => (['text', 'longtext', 'checkbox'].includes(f.kind) ? 'null::text' : sortExpr(cat, table, f, params))
 
 /** 整組的順序；連結的名稱每一組只查一次，不必每一筆都查。 */
-const groupOrder = (cat: Catalog, table: Table, f: Field, params: Params) =>
+export const groupOrder = (cat: Catalog, table: Table, f: Field, params: Params) =>
   (f.kind === 'link' ? linkedName(cat, f, `any_value(${valueExpr(cat, table, f)})`) : `any_value(${ownOrder(cat, table, f, params)})`)
 
 /** 由外到內的分組欄位。 */
@@ -339,11 +339,13 @@ function selectList(cat: Catalog, table: Table) {
     }),
     ...links.map((f) => (f.via ? linkNames(cat, table, f, 'r', `E'\\n'`) : textExpr(cat, table, f))),
   ]
+  // 對方那張表只看得到一部分時，連到看不到的那一筆會沒有名稱；直接說看不到，不要只寫編號。
+  const dim = links.map((f) => !f.via && !!cat.tables.find((t) => t.name === f.linkTable)?.limit)
   const toRow = (cells: any[]): Row => {
     const values: Row['values'] = Object.create(null)
     const labels: Row['labels'] = Object.create(null)
     table.fields.forEach((f, i) => { values[f.name] = cells[i + 1] })
-    links.forEach((f, i) => { labels[f.name] = cells[1 + table.fields.length + i] })
+    links.forEach((f, i) => { labels[f.name] = cells[1 + table.fields.length + i] ?? (dim[i] && values[f.name] != null ? '你看不到的一筆' : null) })
     return { id: cells[0], values, labels }
   }
   return { sql: columns.join(', '), toRow }
@@ -383,7 +385,7 @@ export interface RowQuery {
   at?: string
 }
 
-type Selection = Omit<RowQuery, 'limit' | 'offset' | 'totals' | 'folded' | 'toggled'>
+export type Selection = Omit<RowQuery, 'limit' | 'offset' | 'totals' | 'folded' | 'toggled'>
 
 export function selection(cat: Catalog, table: Table, q: Selection, viewer: Viewer) {
   // 一筆一筆累加的表照那個日期排，補登的才會在對的位置，看起來才不會像算錯。
@@ -670,10 +672,11 @@ export async function groupTotals(db: Db, cat: Catalog, table: Table, q: Selecti
 }
 
 /** 各個提醒目前有幾筆；讀不到的欄位或已經不適用的條件就略過那個提醒。 */
-export async function countReminders(db: Db, cat: Catalog, viewer: Viewer): Promise<Reminder[]> {
+export async function countReminders(db: Db, cat: Catalog, viewer: Viewer, only?: string): Promise<Reminder[]> {
   const result: Reminder[] = []
   for (const table of cat.tables) {
     if (table.archived) continue
+    if (only !== undefined && table.name !== only) continue
     for (const view of table.views.filter((v) => v.config.remind)) {
       try {
         const { params, from } = selection(cat, table, { ...view.config, search: '' }, viewer)
@@ -827,6 +830,11 @@ function prepare(cat: Catalog, table: Table, values: Record<string, CellValue>) 
     }
     const [fits, example] = EXAMPLE[f.kind] ?? []
     if (fits && value !== null && !fits.test(String(value))) throw new UserError(`「${name}」要填${example}。「${String(value).slice(0, 40)}」看不懂。`)
+    if (f.kind === 'date' || f.kind === 'datetime') {
+      // 2027/2/30 的寫法沒錯，但沒有這一天；在這裡擋，才說得出是哪一欄。
+      const [, y, m, d] = /^\s*(\d{4})[-/](\d{1,2})[-/](\d{1,2})/.exec(String(value ?? '')) ?? []
+      if (y && (+m! < 1 || +m! > 12 || +d! < 1 || +d! > new Date(Date.UTC(+y, +m!, 0)).getUTCDate())) throw new UserError(`「${name}」填的「${y}/${m}/${d}」沒有這一天，請再看一次。`)
+    }
     if (f.kind === 'multi') {
       const unknown = splitMulti(value).find((o) => !f.options!.includes(o))
       if (unknown !== undefined) throw new UserError(`「${unknown}」不在「${name}」的選項裡。`)
@@ -873,12 +881,14 @@ async function checkDeciding(db: Db, cat: Catalog, table: Table, values: Record<
   if (field) throw new UserError(`「${field}」決定你看得到「${by.name}」的哪些資料，所以你不能修改。請管理者處理。`, 403)
 }
 
-const archivedText = ({ name, archived }: Table) => (archived ? `「${name}」已經封存，只能看。要改的話，先從封存區拿回來。` : null)
+/** 收進封存區的只能看；每一個會寫入的地方都先檢查。other 是順帶改到的別張表，要說出是哪一張。 */
+export function checkOpen(table: Table, other = false) { if (table.archived) throw new UserError(other ? SHELVED.replace('這張表', `「${table.name}」`) : SHELVED, 409) }
 
 /** 要同意的修改先收下來，格式不對的馬上說。有限制的人連不到看不到的資料，這裡也要檢查。 */
 export async function holdEdit(db: Db, cat: Catalog, table: Table, row: string, values: Values, expect: Values, same: string[]) {
+  checkOpen(table)
   if (!cat.held) throw new UserError(NEEDS_YES, 409)
-  if (!table.can.update) throw new UserError(archivedText(table) ?? `你只能查看「${table.name}」。`, 403)
+  if (!table.can.update) throw new UserError(`你只能查看「${table.name}」。`, 403)
   prepare(cat, table, values)
   await checkDeciding(db, cat, table, values)
   await checkLinks(db, cat, table, values, row)
@@ -886,8 +896,9 @@ export async function holdEdit(db: Db, cat: Catalog, table: Table, row: string, 
 }
 
 export async function holdAdd(db: Db, cat: Catalog, table: Table, values: Values, number?: Numbering) {
+  checkOpen(table)
   if (!cat.held) throw new UserError(NEEDS_YES, 409)
-  if (!table.can.insert) throw new UserError(archivedText(table) ?? `你不能在「${table.name}」新增資料。`, 403)
+  if (!table.can.insert) throw new UserError(`你不能在「${table.name}」新增資料。`, 403)
   const all = { ...values, ...withinLimit(table, values) }
   prepare(cat, table, all)
   await checkLinks(db, cat, table, all)
@@ -899,10 +910,11 @@ export const holdsAdd = (table: Table) => !!table.gate?.holds && table.gate.add
 
 /** 新增一筆，回傳編號。 */
 async function addRow(db: Db, cat: Catalog, table: Table, values: Record<string, CellValue>): Promise<string> {
+  checkOpen(table)
   if (holdsAdd(table)) throw new UserError(NEEDS_YES, 409)
   const pk = writable(table)
   // 沒有權限時每一欄都不能改，要先說明原因，不能說成是自動產生的。
-  if (!table.can.insert) throw new UserError(archivedText(table) ?? `你不能在「${table.name}」新增資料。`, 403)
+  if (!table.can.insert) throw new UserError(`你不能在「${table.name}」新增資料。`, 403)
   const cells = prepare(cat, table, { ...values, ...withinLimit(table, values) })
   await checkLinks(db, cat, table, values)
   const body = cells.length
@@ -921,12 +933,13 @@ export async function insertRow(db: Db, cat: Catalog, table: Table, values: Reco
 
 /** 寫入一筆，回傳寫入後的編號。 */
 async function writeRow(db: Db, cat: Catalog, table: Table, id: string, values: Record<string, CellValue>): Promise<string> {
+  checkOpen(table)
   const pk = writable(table)
   const cells = prepare(cat, table, values)
   await checkDeciding(db, cat, table, values)
   await checkLinks(db, cat, table, values, id)
   if (!cells.length) {
-    if (!table.can.update) throw new UserError(archivedText(table) ?? `你只能查看「${table.name}」。`, 403)
+    if (!table.can.update) throw new UserError(`你只能查看「${table.name}」。`, 403)
     await saveLinks(db, cat, table, id, values)
     await saveCells(db, cat, table, [{ id, values }])
     return id
@@ -982,6 +995,7 @@ function asTable(cat: Catalog, table: Table, items: Values[], ids: string[]) {
 
 /** 寫入很多筆，每筆只能出現一次。回傳寫入後的編號，順序相同。 */
 export async function writeRows(tx: pg.PoolClient, cat: Catalog, table: Table, items: { id: string; values: Values }[]): Promise<string[]> {
+  if (items.length) checkOpen(table)
   const pk = writable(table)
   const saved = new Map<string, string>()
   const groups = new Map<string, typeof items>()
@@ -999,7 +1013,7 @@ export async function writeRows(tx: pg.PoolClient, cat: Catalog, table: Table, i
     }
     await checkDeciding(tx, cat, table, group[0]!.values)
     if (!ownNames(cat, table, group[0]!.values).length) {
-      if (!table.can.update) throw new UserError(archivedText(table) ?? `你只能查看「${table.name}」。`, 403)
+      if (!table.can.update) throw new UserError(`你只能查看「${table.name}」。`, 403)
       for (const { values } of group) prepare(cat, table, values)
       await saveCells(tx, cat, table, group)
       for (const { id } of group) saved.set(id, id)
@@ -1027,6 +1041,7 @@ export async function writeRows(tx: pg.PoolClient, cat: Catalog, table: Table, i
 
 /** 依序新增很多筆，回傳編號。 */
 export async function insertRows(tx: pg.PoolClient, cat: Catalog, table: Table, list: Values[]): Promise<string[]> {
+  if (list.length) checkOpen(table)
   const pk = writable(table)
   if (list.length && holdsAdd(table)) throw new UserError(NEEDS_YES, 409)
   const runs: { key: string; items: Values[] }[] = []

@@ -1,0 +1,172 @@
+import type { Browser } from 'playwright-core'
+import { afterAll, beforeAll, expect, test } from 'vitest'
+import { typeText } from './person.ts'
+import { launch, newWorld } from './world.ts'
+
+/** 照畫面做，存進去的要是對的。 */
+let browser: Browser
+beforeAll(async () => { browser = await launch() }, 60_000)
+afterAll(() => browser?.close())
+
+for (const phone of [false, true]) test(`${phone ? '手機' : '電腦'}：庫存範本登記領用 3，剩下的從 7 變成 4`, { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await world.call('POST', '/templates', { template: 'stock', clock: { today: '2026-12-28', timeZone: 'Asia/Taipei' } })
+    const page = await world.open(browser, { home: true, phone }); page.setDefaultTimeout(8000)
+    if (phone) await page.getByRole('button', { name: '所有表格', exact: true }).click()
+    await page.locator('.sidebar').getByText('範本-進出紀錄', { exact: true }).click()
+    await page.getByRole('button', { name: '新增一筆' }).first().click()
+    const field = (name: string) => page.locator(`.record-field[data-field="${name}"]`)
+    await field('品項').getByRole('combobox').first().click()
+    await field('品項').getByText(/防靜電手套/).first().click()
+    await field('領用').getByText(/防靜電手套.*現在剩 7/).waitFor()
+    expect(await page.getByText('領用（扣掉）').count()).toBe(0)
+    await field('領用').locator('input').fill('3')
+    await field('領用').getByText(/存好後剩 4/).waitFor()
+    expect(await page.getByText(/現在剩/).count()).toBe(1)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-stock-${phone}.png`, scale: 'css' })
+    await page.getByRole('button', { name: '新增', exact: true }).click()
+    await expect.poll(async () => (await world.call('POST', '/tables/範本-庫存品項/query', { match: 'all', filters: [], sorts: [], search: '防靜電手套', limit: 1, offset: 0 }) as { rows: { values: Record<string, unknown> }[] }).rows[0]!.values['剩多少']).satisfy((n: unknown) => Number(n) === 4)
+  } finally { await world.close() }
+})
+
+test('打的是編號也對得到；一筆都對不到時不替他選不相干的表', { timeout: 90_000 }, async () => {
+  const world = await newWorld()
+  try {
+    const text = (...names: string[]) => names.map((name) => ({ name, kind: 'text' }))
+    await world.call('POST', '/tables', { name: '設備台帳', fields: text('名稱', '設備編號', '地點') })
+    for (const [i, 名稱] of ['投影機', '示波器', '筆電'].entries()) await world.call('POST', '/tables/設備台帳/rows', { values: { 名稱, 設備編號: `E-0${i + 1}`, 地點: '3F' } })
+    await world.call('POST', '/tables', { name: '外借紀錄', fields: text('外借單', '設備', '設備台') })
+    for (const [i, 設備] of ['E-01', 'e-02', 'E-01', '筆電'].entries()) await world.call('POST', '/tables/外借紀錄/rows', { values: { 外借單: `L-${i}`, 設備, 設備台: `甲${i}` } })
+    const page = await world.open(browser, { home: true }); page.setDefaultTimeout(8000)
+    await page.locator('.sidebar').getByText('外借紀錄').click()
+    const connect = async (name: string) => { await page.locator('.grid thead').getByRole('button', { name, exact: true }).click(); await page.getByText('改成從另一張表挑選').click() }
+    // 名稱很像，但內容一筆都對不到：要自己選，按不下去。
+    await connect('設備台')
+    const from = page.getByLabel('從哪張表挑選')
+    await expect.poll(async () => (await from.locator('option').allInnerTexts())[0]).toBe('請選擇')
+    expect(await from.inputValue()).toBe('')
+    expect(await page.getByRole('button', { name: '改成用挑的', exact: true }).isDisabled()).toBe(true)
+    await page.getByRole('button', { name: '取消' }).click()
+    await connect('設備')
+    await page.getByText('4 筆全部對到').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-code.png`, scale: 'css' })
+    await page.getByRole('button', { name: '改成用挑的', exact: true }).click()
+    await page.locator('dialog').waitFor({ state: 'detached' })
+    const rows = async (t: string) => (await world.call('POST', `/tables/${t}/query`, { match: 'all', filters: [], sorts: [], search: '', limit: 50, offset: 0 }) as { rows: { id: string; labels?: Record<string, string>; values: Record<string, unknown> }[] }).rows
+    expect(await rows('設備台帳')).toHaveLength(3)
+    expect((await rows('外借紀錄')).map((r) => String(r.values['設備'])).sort()).toEqual(['1', '1', '2', '3'])
+  } finally { await world.close() }
+})
+
+test('選了一塊再打字：Ctrl+A、拖曳、按 Shift 都寫在原本那一格，不會改到別筆', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await world.call('POST', '/tables', { name: '報修', fields: ['單號', '故障', '備註'].map((name) => ({ name, kind: 'text' })) })
+    for (const n of [1, 2, 3, 4, 5]) await world.call('POST', '/tables/報修/rows', { values: { 單號: `R-${n}`, 故障: `壞${n}`, 備註: '原本' } })
+    const page = await world.open(browser, { home: true }); page.setDefaultTimeout(6000)
+    await page.locator('.sidebar').getByText('報修').click()
+    const cell = (text: string) => page.getByRole('gridcell', { name: text, exact: true })
+    const now = async () => (await world.pool.query<{ v: string }>('select "故障" as v from "報修" order by "單號"').catch(() => world.pool.query<{ v: string }>('select "故障" as v from demo."報修" order by "單號"'))).rows.map((r) => r.v)
+    const write = async (text: string) => { await typeText(page, text); await page.keyboard.press('Enter'); await cell(text).waitFor() }
+    await cell('壞1').click(); await page.keyboard.press('ControlOrMeta+a'); await write('全選後')
+    await page.getByText('✓ 已存好').waitFor()
+    await expect.poll(now).toEqual(['全選後', '壞2', '壞3', '壞4', '壞5'])
+    await cell('壞2').click(); await page.keyboard.press('Shift+ArrowDown'); await page.keyboard.press('Shift+ArrowDown'); await write('按Shift後')
+    await expect.poll(now).toEqual(['全選後', '按Shift後', '壞3', '壞4', '壞5'])
+    await cell('壞3').hover(); await page.mouse.down(); await cell('壞5').hover(); await page.mouse.up(); await write('拖曳後')
+    await expect.poll(now).toEqual(['全選後', '按Shift後', '拖曳後', '壞4', '壞5'])
+  } finally { await world.close() }
+})
+
+for (const phone of [false, true]) test(`${phone ? '手機' : '電腦'}：停在別張表時同事加了欄位，從清單點過去就看得到`, { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await world.call('POST', '/tables', { name: '巡檢點', fields: [{ name: '地點', kind: 'text' }] })
+    await world.call('POST', '/tables/巡檢點/rows', { values: { 地點: '一樓' } })
+    const page = await world.open(browser, { phone }); page.setDefaultTimeout(6000)
+    if (phone) await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    await page.locator('.grid tbody td, .card, .cards [data-id]').first().waitFor()
+    await world.call('POST', '/tables/巡檢點/fields', { name: '負責班別', kind: 'text' })
+    if (phone) await page.getByRole('button', { name: /^所有表格/ }).first().click()
+    await page.locator('.sidebar').getByText('巡檢點', { exact: true }).click()
+    if (phone) await page.getByText('一樓').first().click()
+    await page.getByText('負責班別').first().waitFor()
+  } finally { await world.close() }
+})
+
+test('手機：按「改看表格」後工具收起來，看得到好幾列；按選單外面只是關掉選單', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    const page = await world.open(browser, { phone: true }); page.setDefaultTimeout(6000)
+    await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    await page.getByRole('button', { name: '其他工具' }).click()
+    await page.getByRole('button', { name: '改看表格' }).click()
+    await expect.poll(async () => (await page.locator('.grid').boundingBox())?.height ?? 0).toBeGreaterThan(300)
+    await page.getByRole('button', { name: '表格選項' }).click()
+    const add = (await page.getByRole('button', { name: /新增一筆/ }).first().boundingBox())!
+    await page.touchscreen.tap(add.x + add.width / 2, add.y + add.height / 2)
+    await expect.poll(() => page.locator('.popover.menu').count()).toBe(0)
+    await page.waitForTimeout(400)
+    expect(await page.locator('.panel, dialog[open]').count()).toBe(0)
+  } finally { await world.close() }
+})
+
+for (const phone of [false, true]) test(`${phone ? '手機' : '電腦'}：只能看的人也找得到「回看某一天的樣子」`, { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    const page = await world.open(browser, { as: 'view', phone }); page.setDefaultTimeout(6000)
+    if (phone) await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    await page.getByRole('button', { name: '表格選項' }).click()
+    if (process.env['UX_SHOT']) await page.screenshot({ path: `/tmp/shotz/view-${phone}.png` })
+    await page.getByText('回看某一天的樣子').click()
+    await page.locator('dialog[open]').getByText(/那天|某一天/).first().waitFor()
+  } finally { await world.close() }
+})
+
+test('自動新增不會預設加到同一張表；沒做成的原因看得到', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    const page = await world.open(browser); page.setDefaultTimeout(6000)
+    await page.locator('.sidebar').getByText('工作', { exact: true }).click()
+    await page.getByRole('button', { name: '表格選項' }).click(); await page.getByText('自動通知、自動新增').click()
+    const dialog = page.locator('dialog[open]')
+    await dialog.locator('.field-choices').getByText('完成').click()
+    await dialog.getByLabel(/^在另一張表新增一筆/).click()
+    const which = dialog.getByLabel('新增到哪張表？')
+    expect(await which.inputValue()).not.toBe('工作')
+    expect(await which.locator('option').last().textContent()).toBe('工作（就是這張表）')
+    await dialog.getByLabel(/^在另一張表新增一筆/).click()
+    await dialog.getByLabel(/^通知其他系統/).click()
+    await dialog.getByLabel('對方給的網址').fill('http://10.0.0.1/x')
+    await page.setViewportSize({ width: 1200, height: 520 })
+    await dialog.getByRole('button', { name: '開始自動做' }).click()
+    const why = dialog.getByRole('alert')
+    await why.waitFor()
+    await expect.poll(async () => { const b = (await why.boundingBox())!; return b.y > 0 && b.y + b.height < 470 }).toBe(true)
+  } finally { await world.close() }
+})
+
+test('直接在格子裡改狀態，上面每一種有幾筆跟著變；手機的卡片寫「✓ 已歸還」，提示不蓋住清單', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await world.call('POST', '/tables', { name: '借用', fields: [{ name: '品名', kind: 'text' }, { name: '狀態', kind: 'select', options: ['借出', '歸還'] }, { name: '是否已歸還', kind: 'checkbox' }] })
+    for (const i of [1, 2, 3]) await world.call('POST', '/tables/借用/rows', { values: { 品名: `筆電 ${i}`, 狀態: i === 3 ? '歸還' : '借出', 是否已歸還: i === 3 } })
+    const page = await world.open(browser); page.setDefaultTimeout(8000)
+    await page.locator('.sidebar').getByText('借用', { exact: true }).click()
+    const pill = (name: string) => page.locator('.pills button', { hasText: name })
+    await expect.poll(() => pill('借出').innerText()).toMatch(/2/)
+    await page.locator('[data-cell="0-1"]').click(); await page.keyboard.press('Enter')
+    await page.locator('.choices, .editor').getByText('歸還', { exact: true }).first().click()
+    await expect.poll(() => pill('借出').innerText(), { timeout: 5000 }).toMatch(/1/)
+    const phone = await world.open(browser, { phone: true }); phone.setDefaultTimeout(8000)
+    await phone.locator('.sidebar').getByText('借用', { exact: true }).click()
+    await phone.locator('.card', { hasText: '筆電 3' }).getByText('✓ 已歸還').waitFor()
+    await phone.getByRole('button', { name: '新增一筆' }).click()
+    await phone.locator('.record-field[data-field="品名"] input').fill('滑鼠')
+    await phone.getByRole('button', { name: '新增', exact: true }).click()
+    const toast = (await phone.locator('.toast').boundingBox())!, tools = (await phone.locator('.toolbar').boundingBox())!
+    if (process.env.SHOT) await phone.screenshot({ path: `${process.env.SHOT}-toast.png` })
+    expect(toast.y + toast.height).toBeLessThanOrEqual(tools.y + 1)
+  } finally { await world.close() }
+})

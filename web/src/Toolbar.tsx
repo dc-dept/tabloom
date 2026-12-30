@@ -8,6 +8,8 @@ import type { History, Stepped } from './history.ts'
 import type { Layout } from './layout.ts'
 import { usePhone } from './phone.ts'
 import { MenuItem, Popover, Hint } from './ui.tsx'
+import { Eye } from './SeenAs.tsx'
+import { useWhoSees } from './WhoSees.tsx'
 
 export type Tool = 'filter' | 'sort' | 'group' | 'hide'
 
@@ -53,7 +55,7 @@ interface Props {
 }
 
 export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arrangement, onArrange, fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, narrowed, byGroup, onPrint, onRemind, onCross, onMark, marked, reminded, editable, extra }: Props) {
-  const phone = usePhone()
+  const phone = usePhone(), whoSees = useWhoSees()
   // 手機畫面小，只留搜尋與篩選，其他的按一下才列出來。
   const [more, setMore] = useState(false)
   const close = () => setOpen(null)
@@ -80,7 +82,7 @@ export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arran
   ]
 
   const button = (key: Tool, text: string, n: number) => (
-    <button className="tool" data-guide={key} data-active={n > 0} aria-expanded={open === key} onClick={() => setOpen(open === key ? null : key)}>
+    <button className="tool" data-guide={key} data-active={n > 0} aria-expanded={open === key} onClick={() => { setOpen(open === key ? null : key); if (phone && key === 'filter') setMore(false) }}>
       {text}{n > 0 && <span className="count">{n}</span>}
     </button>
   )
@@ -89,7 +91,13 @@ export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arran
       {button('hide', layout?.cards ? '卡片上放什麼' : '隱藏欄位', layout?.cards ? 0 : hidden.length)}
       {open === 'hide' && (
         <Popover stay onClose={close}>
-          <Hint>{layout?.cards ? '勾選的會放在卡片上；沒勾的，點開卡片還是看得到。' : '取消勾選就會隱藏，資料都還在。'}</Hint>
+          {whoSees && !layout?.cards && hidden.length > 0 && (
+            <div className="only-me">
+              <span data-as="hide"><Eye as="hide" />這個畫面<b>不列出</b></span><span data-as="show"><Eye as="show" />同事<b>還看得到</b></span>
+              <button type="button" onClick={() => { close(); whoSees(hidden.at(-1)) }}><Eye as="hide" />「{hidden.at(-1)}」不給某些人看</button>
+            </div>
+          )}
+          {!(whoSees && !layout?.cards && hidden.length > 0) && <Hint>{layout?.cards ? '勾選的會放在卡片上；沒勾的，點開卡片還是看得到。' : '只是這個畫面不列出來，同事還是查得到。'}</Hint>}
           {yearsOf(listed).map(({ year, fields }) => {
             const shown = fields.filter((n) => !hidden.includes(n))
             return <button type="button" className="link" key={year} onClick={() => set({ hidden: shown.length ? [...hidden, ...shown] : hidden.filter((h) => !fields.includes(h)) })}>{shown.length ? '藏起' : '顯示'} {year} 年的 {shown.length || fields.length} 個月</button>
@@ -101,6 +109,7 @@ export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arran
               {f.name}
             </label>
           ))}
+          {whoSees && !layout?.cards && !hidden.length && <button type="button" className="not-for" onClick={() => { close(); whoSees() }}><Eye as="hide" />不給某些人看…</button>}
         </Popover>
       )}
     </div>
@@ -109,7 +118,7 @@ export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arran
     <div className="toolbar" data-more={phone ? more : undefined}>
       {onAdd && <button className="tool primary" data-guide="add" onClick={onAdd}>＋ 新增一筆</button>}
       {/* 圖庫的照片放哪一欄很少改，手機上收在其他工具裡。 */}
-      {layout && !(phone && config.by && !more) && (
+      {layout && !layout.own && !(phone && config.by && !more) && (
         <select className="layout-by" aria-label={layout.by} title={layout.by} value={config.by ?? ''} onChange={(e) => set({ by: e.target.value || undefined })}>
           {(!config.by || layout.free !== undefined) && <option value="">{layout.free ?? layout.by}</option>}
           {fields.filter((f) => layout.kinds.includes(f.kind)).map((f) => <option key={f.name} value={f.name}>{layout.cards ? '照片：' : '依'}「{f.name}」</option>)}
@@ -130,7 +139,7 @@ export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arran
         )}
       </div>
       {layout?.cards && hide}
-      {phone && <button className="tool" aria-expanded={more} onClick={() => setMore(!more)}>{more ? '收起工具' : '其他工具'}</button>}
+      {phone && <button className="tool" aria-expanded={more} onClick={() => { if (!more) close(); setMore(!more) }}>{more ? '收起工具' : '其他工具'}</button>}
       {!layout?.summary && <div className="anchor">
         {button('sort', '排序', sorts.length)}
         {open === 'sort' && (
@@ -185,22 +194,23 @@ export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arran
                   ))}
                   <button className="link" onClick={() => { set({ group: undefined, subgroup: undefined, folded: undefined }); close() }}>取消分組</button>
                 </>
-              ) : <FieldChoices text="把相同內容的資料排在一起，看每組幾筆、合計多少。依哪個欄位？" fields={groupable} onPick={(f) => set({ group: f.name })} />}
+              ) : <FieldChoices text="把相同內容的資料排在一起，看每組幾筆、合計多少。依哪個欄位？" fields={groupable} onPick={(f) => { set({ group: f.name }); /* 手機上收起來，才看得到分好的樣子。 */ if (phone) { close(); setMore(false) } }} />}
             </Popover>
           )}
         </div>
       )}
       {!layout?.cards && hide}
       {/* 用到了才留在外面，看得出正在生效；沒用到的收在後面那一顆。 */}
-      {marking && (phone || marked) && <div className="anchor"><button className="tool" data-guide="mark" data-active={marked} title="例如過期的標成紅色" onClick={marking}>上色</button></div>}
-      {onRemind && (phone || reminded) && <div className="anchor"><button className="tool" data-guide="remind" data-active={reminded} onClick={onRemind}>提醒</button></div>}
+      {marking && (phone || marked) && <div className="anchor"><button className="tool" data-guide="mark" data-active={marked} title="例如過期的標成紅色" onClick={() => { setMore(false); marking() }}>上色</button></div>}
+      {onRemind && (phone || reminded) && <div className="anchor"><button className="tool" data-guide="remind" data-active={reminded} onClick={() => { setMore(false); onRemind() }}>提醒</button></div>}
       <div className="steps">
         {editable && <><button className="tool" data-guide="undo" disabled={!history.undo} title={history.undoes ? `${history.undoes}（Ctrl+Z）` : 'Ctrl+Z'} onClick={() => onStep(history.undo!)}>↶ 復原</button>
         {(phone || history.redo) && <button className="tool" disabled={!history.redo} title="重做（Ctrl+Shift+Z）" aria-label="重做" onClick={() => onStep(history.redo!)}>↷</button>}</>}
         {phone ? <>
           <button className="tool" data-guide="download" title="下載畫面上看到的內容，可以用 Excel 打開" onClick={onDownload}>⤓ {download}</button>
           {onPrint && <button className="tool" data-guide="print" title="只印內容，不會印出選單與按鈕" onClick={onPrint}>列印</button>}
-          {extra}
+          {/* 按了之後就收起工具，不然工具占滿畫面，看不到剛換好的清單。 */}
+          {extra && <span className="contents" onClick={() => setMore(false)}>{extra}</span>}
         </> : <div className="anchor">
           {/* 裡面有什麼直接寫在按鈕上，不用打開來找。 */}
           <button className="tool" data-use="tools" data-guide={rest.map((r) => r.use).join(' ')} aria-expanded={more} onClick={() => setMore(!more)}>{layout && rest.length > 2 ? `${rest.slice(0, 1).map((r) => r.name).join('、')}、下載…` : rest.map((r) => r.name).join('、')} ▾</button>

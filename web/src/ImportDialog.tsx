@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { firstSheet, openBook, otherSheets } from '../../shared/book.ts'
 import { fieldNames, kindsForNew } from '../../shared/csv.ts'
-import { fillIn, GOOD_FIT, matchFields } from '../../shared/match.ts'
+import { fillIn, matchFields } from '../../shared/match.ts'
 import { explainColumn, tableTitle, tidy, tidyValues, UNNAMED, type TidyOptions } from '../../shared/tidy.ts'
-import { canMatch, type EditableKind, type ImportResult, type Member, type Table } from '../../shared/types.ts'
+import { canMatch, type EditableKind, type ImportResult, type Table, type TableMatch } from '../../shared/types.ts'
 import type { Sheet, SheetData } from '../../shared/xlsx.ts'
 import { refHash, withoutRefs } from '../../shared/pictures.ts'
 import { offer, readyPictures, sendPictures, TextOrPicture, withdraw } from './pictures.tsx'
@@ -11,25 +11,32 @@ import { widen } from './widen.ts'
 import { useApi } from './api.ts'
 import { columnOf, useSamples } from './samples.ts'
 import { NewNamesNote } from './Advice.tsx'
-import { Audience } from './Audience.tsx'
+import { Audience, FIRST, stageBody, type NewStage } from './Audience.tsx'
 import { useAction } from './dialogs.tsx'
-import { KIND_LABEL, KINDS } from './format.ts'
+import { KIND_LABEL } from '../../shared/columns.ts'
+import { KINDS } from './format.ts'
+import { LastBooks } from './LastBooks.tsx'
 import { MergeList } from './MergeList.tsx'
 import { useDoubts } from './Doubts.tsx'
 import { ReadNotes } from './ReadNotes.tsx'
+import { SimilarNote, useSimilar } from './Similar.tsx'
 import { Dialog, FilePick, Tallies } from './ui.tsx'
 
 /** 一般的檔案 10 MB 就有好幾萬筆；有圖片的 Excel 檔大得多。 */
 const MAX_MB = 10, MAX_PICTURES_MB = 100
-const MAX_ROWS = 50_000
+export const MAX_ROWS = 50_000
+export const SHEET_TYPES = '.xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt,text/csv'
 
-interface Source { name: string; /** 完整的檔名。 */ file: string; sheets: Sheet[] }
+interface Source { name: string; /** 完整的檔名。 */ file: string; sheets: Sheet[]; from: File }
 
-async function openFile(file: File): Promise<Source> {
+export function checkSize(file: File) {
   const most = /\.xls[xm]$/i.test(file.name) ? MAX_PICTURES_MB : MAX_MB
-  if (file.size > most * 1024 * 1024) throw new Error(`檔案超過 ${most} MB，請分成幾個檔案匯入。`)
+  if (file.size > most * 1024 * 1024) throw new Error(`「${file.name}」超過 ${most} MB，請分成幾個檔案匯入。`)
+}
+async function openFile(file: File): Promise<Source> {
+  checkSize(file)
   const name = file.name.replace(/\.[^.]+$/, '')
-  return { name, file: file.name, sheets: await openBook(new Uint8Array(await file.arrayBuffer()), name) }
+  return { name, file: file.name, from: file, sheets: await openBook(new Uint8Array(await file.arrayBuffer()), name) }
 }
 
 /** 整理成一份清單，連同畫面上要說明的事。 */
@@ -51,7 +58,7 @@ const SKIP = '', NONE: string[][] = []
 /** 先給看幾筆。 */
 const FIRST_ROWS = 4
 
-export function ImportDialog({ into, db, manager, tables = [], reload, onClose, onDone }: { /** 加了欄位以後，後面的畫面也要更新。 */ reload: () => Promise<void>; into: Table | null; db: string; manager: string | null; tables?: Table[]; onClose: () => void; onDone: (result: ImportResult) => Promise<void> }) {
+export function ImportDialog({ onBooks, into, db, manager, tables = [], reload, onClose, onDone }: { /** 加了欄位以後，後面的畫面也要更新。 */ reload: () => Promise<void>; /** 一次搬好幾份；加到既有的表格時沒有。 */ onBooks?: (files: File[]) => void; into: Table | null; db: string; manager: string | null; tables?: Table[]; onClose: () => void; onDone: (result: ImportResult) => Promise<void> }) {
   const api = useApi()
   const [table, setTable] = useState(into)
   const [source, setSource] = useState<Source | null>(null)
@@ -60,35 +67,31 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
   const [options, setOptions] = useState<TidyOptions>({})
   const file = useMemo(() => sheet && readSheet(sheet.data, options, source?.name ?? ''), [sheet, options, source])
   const [name, setName] = useState('')
-  const [hiddenFrom, setHiddenFrom] = useState<Member[]>([])
+  const [stage, setStage] = useState<NewStage>(FIRST)
   // 每一欄的去處：新表格是欄位類型，既有表格是欄位名稱；空字串表示不匯入。
   const [targets, setTargets] = useState<string[]>([])
   const [checked, setChecked] = useState<ImportResult | null>(null)
   // 用哪個欄位找出已經在表格裡的同一筆；空字串表示全部當成新的。
   const [match, setMatch] = useState('')
+  // 檢查完最要緊的那一段常在下面，捲到看得見才不會照著按鈕就按。
+  const form = useRef<HTMLFormElement>(null)
+  useEffect(() => { if (checked) form.current?.querySelector('[data-first]')?.scrollIntoView({ block: 'center' }) }, [checked])
   // 看過之後決定不要放進去的列。
   const [skip, setSkip] = useState<number[]>([])
 
   const writableIn = (t: Table | null) => t?.fields.filter((f) => !f.readonly) ?? []
   const writable = writableIn(table)
   const twin = table ? undefined : tables.find((t) => t.name === name.trim() && t.can.insert)
-  // 每月一份的檔案名稱會變，欄位不變。
-  const alike = table || twin || !file || file.header.length < 2 ? undefined
-    : tables.find((t) => t.can.insert && file.header.every((h) => writableIn(t).some((f) => f.name === h.trim())))
-
-  // 欄位改了名稱或順序，內容大多已經在某張表裡的，也是同一份檔案。
-  const [similar, setSimilar] = useState<{ table: string; known: number; rows: number } | null>(null)
+  // 每月一份的檔案名稱會變，欄位也可能改了名稱或順序，所以內容、欄位與名稱都看。
+  const [found, setFound] = useState<{ rows: number; matches: TableMatch[] }>()
   useEffect(() => {
-    setSimilar(null)
+    setFound(undefined)
     if (table || !file || file.header.length < 2 || !file.rows.length || !tables.length) return
     const abort = new AbortController(), rows = file.rows.slice(0, 200)
-    api.match([file.header, ...rows], true, abort.signal).then((found) => {
-      const best = found.tables.find((t) => t.score >= GOOD_FIT && t.known * 3 >= rows.length && t.map.filter(Boolean).length * 2 >= file.header.length && tables.some((x) => x.name === t.table && x.can.insert))
-      if (best) setSimilar({ table: best.table, known: best.known, rows: rows.length })
-    }, () => {}) // 只是提醒，查不到也不影響匯入。
+    api.match([file.header, ...rows], true, abort.signal).then((m) => setFound({ rows: rows.length, matches: m.tables }), () => {}) // 只是提醒，查不到也不影響匯入。
     return () => abort.abort()
   }, [api, file, table])
-  const close = twin || alike || !similar ? undefined : tables.find((t) => t.name === similar.table)
+  const alike = useSimilar({ name, fields: file?.header ?? [], ...found }, tables, !table && !twin && !!file)
 
   const samples = useSamples(table)
   /** 自己改過去處以後，不再重新對應。 */
@@ -152,7 +155,7 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
     const shared = { file: from.slice(-200), check, acceptLoss: checked?.blanked ?? 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }
     return table
       ? api.importRows(table.name, { fields: kept.map((i) => targets[i]!), rows, ...(by && { match: by }), addNames: names, ...(!check && skip.length && { skip }), ...(!check && checked?.merge?.seen && { seen: checked.merge.seen }), ...shared })
-      : api.importTable({ name, fields: fieldNames(kept.map((i) => file!.header[i]!)), kinds: kept.map((i) => targets[i] as EditableKind), rows, hiddenFrom: hiddenFrom.map((m) => m.userId), ...shared })
+      : api.importTable({ name, fields: fieldNames(kept.map((i) => file!.header[i]!)), kinds: kept.map((i) => targets[i] as EditableKind), rows, ...stageBody(stage), ...shared })
   }
   /** 看過之後又被別人改過的是哪幾列。 */
   const [changed, setChanged] = useState<number[]>([])
@@ -192,12 +195,13 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
 
   return (
     <Dialog use="import" title={table ? `匯入檔案到「${table.name}」` : '匯入 Excel 或 CSV'} onClose={onClose} wide>
-      <form onSubmit={(e) => { e.preventDefault(); if (checked) commit.run(); else if (file) check.run(match) }}>
-        {!file ? (
-          <label>{open.busy ? '讀取中…' : 'Excel 或 CSV 檔，10 MB 以內（有圖片 100 MB）'}
-            <FilePick accept=".xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt,text/csv" autoFocus disabled={open.busy} onPick={(picked) => open.run(picked)} />
+      <form ref={form} onSubmit={(e) => { e.preventDefault(); if (checked) commit.run(); else if (file) check.run(match) }}>
+        {!file ? <>
+          <label>{open.busy ? '讀取中…' : `Excel 或 CSV 檔${onBooks ? '，可以一次選好幾個' : ''}，10 MB 以內（有圖片 100 MB）`}
+            <FilePick accept={SHEET_TYPES} autoFocus disabled={open.busy} onPick={(picked) => open.run(picked)} onMany={onBooks} />
           </label>
-        ) : (
+          {onBooks && <LastBooks db={db} tables={tables} onDone={reload} />}
+        </> : (
           <>
             {source!.sheets.length > 1 && (
               <label>這個檔案有 {source!.sheets.length} 張工作表，選擇要匯入的一張
@@ -206,6 +210,7 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
                 </select>
               </label>
             )}
+            {onBooks && source!.sheets.length > 1 && <div className="inline"><button type="button" disabled={busy} onClick={() => onBooks([source!.from])}>{source!.sheets.length} 張一起搬，先看關聯</button></div>}
             {!table && <label>表格名稱<input value={name} required onChange={(e) => { setName(e.target.value); setChecked(null) }} /></label>}
             {twin && (
               <div className="notice warn" role="status">
@@ -213,18 +218,7 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
                 <div className="inline"><button type="button" className="primary" onClick={() => { setTable(twin); reread(sheet!.data, options, twin) }}>放進「{twin.name}」</button></div>
               </div>
             )}
-            {close && (
-              <div className="notice warn" role="status">
-                <strong>這個檔案和「{close.name}」像是同一份：{similar!.rows.toLocaleString()} 筆裡有 {similar!.known.toLocaleString()} 筆已經在裡面。</strong>要更新那張表嗎？直接按「檢查」會另開一張新的表。
-                <div className="inline"><button type="button" onClick={() => { setTable(close); reread(sheet!.data, options, close) }}>放進「{close.name}」</button></div>
-              </div>
-            )}
-            {alike && (
-              <div className="notice" role="status">
-                <strong>這個檔案的欄位和「{alike.name}」一樣。</strong>要加進那張表嗎？直接按「檢查」會另外開一張新的表。
-                <div className="inline"><button type="button" onClick={() => { setTable(alike); reread(sheet!.data, options, alike) }}>放進「{alike.name}」</button></div>
-              </div>
-            )}
+            {!table && !twin && <SimilarNote db={db} alike={alike} rows={found?.rows} onLeave={onClose} onUse={(to) => { setTable(to); reread(sheet!.data, options, to) }} />}
             {file.parts.length > 1 && (
               <label>這張工作表有 {file.parts.length} 份表格，選擇要匯入的一份
                 <select value={file.part} disabled={busy} onChange={(e) => reread(sheet!.data, { part: Number(e.target.value) })}>
@@ -270,7 +264,7 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
               </table>
             </div>
             </details>
-            {!table && !twin && <Audience db={db} manager={manager} hidden={hiddenFrom} onChange={setHiddenFrom} />}
+            {!table && !twin && <Audience db={db} manager={manager} stage={stage} onChange={setStage} />}
             {sheet!.data.uncalculated > 0 && (
               <div className="notice warn" role="status">
                 <strong>有 {sheet!.data.uncalculated.toLocaleString()} 格公式沒有存下結果</strong>，會是空白。用 Excel 打開並儲存一次就好。
@@ -292,9 +286,8 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
               </div>
             )}
             {checked?.existing && (
-              <div className="notice warn" role="status">
+              <div className="notice warn" role="status" data-first>
                 <strong>檔案裡有 {checked.existing.count.toLocaleString()} 筆{checked.existing.field ? `的「${checked.existing.field}」` : '，整筆的內容都'}已經在表格裡。</strong>直接匯入會變成兩份。{!checked.existing.field && '沒有一欄能認出是哪一筆，所以不能更新。'}
-                {checked.existing.field && <div className="inline"><button type="button" className="primary" disabled={busy} onClick={() => check.run(checked.existing!.field!)}>更新原有的資料</button></div>}
               </div>
             )}
             {match && table && (
@@ -306,7 +299,7 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
               </label>
             )}
             {checked?.merge && (
-              <div className="outcome" role="status">
+              <div className="outcome" role="status" data-first>
                 <Tallies list={[[checked.merge.updated, '更新', 'main'], [checked.merge.added, '新增', 'main'], [checked.merge.same, '內容相同'], [checked.merge.untouched, '不在檔案裡，不動']]} />
                 <details>
                   <summary>哪些不會動</summary>
@@ -325,11 +318,11 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
             )}
             {checked?.newNames && <NewNamesNote list={checked.newNames} add={addNames} onAdd={(add) => { setAddNames(add); check.run(match, add) }} />}
             {checked && (checked.blanked > 0 ? (
-              <div className="notice warn" role="status">
+              <div className="notice warn" role="status" data-first>
                 <strong>有 {checked.blanked.toLocaleString()} 格不符合欄位類型</strong>，匯入後會變成空白，例如：
                 <ul>{checked.samples.map((s, i) => <li key={i}>第 {s.row} 筆的「{s.field}」：{s.value}</li>)}</ul>
               </div>
-            ) : !checked.merge && !checked.existing && <div className="notice" role="status" ref={(e) => { e?.scrollIntoView({ block: 'center' }) }}>✓ 檢查完成，{checked.rows.toLocaleString()} 筆都可以匯入。按下面的「匯入 {checked.rows.toLocaleString()} 筆」才會真的放進去。</div>)}
+            ) : !checked.merge && !checked.existing && <div className="notice" role="status" data-first>✓ 檢查完成，{checked.rows.toLocaleString()} 筆都可以匯入。按下面的「匯入 {checked.rows.toLocaleString()} 筆」才會真的放進去。</div>)}
           </>
         )}
         {error && <p key={error} className="error" role="alert" ref={(e) => { e?.scrollIntoView({ block: 'end' }) }}>{error}</p>}
@@ -340,6 +333,8 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
               : <button className={checked.blanked ? 'danger' : checked.existing ? '' : 'primary'} disabled={busy || (checked.merge && checked.merge.updated + checked.merge.added <= skip.length)}>
                 {commit.busy ? working || '匯入中…' : checked.merge ? (skip.length ? `更新表格，跳過 ${skip.length.toLocaleString()} 筆` : '更新表格') : `${checked.existing ? '仍然全部新增，' : '匯入 '}${checked.rows.toLocaleString()} 筆${checked.blanked ? `，清空 ${checked.blanked.toLocaleString()} 格` : ''}`}
               </button>}
+          {/* 直接新增會重複，所以更新才是主要的按鈕，而且一定看得到。 */}
+          {checked?.existing?.field && <button type="button" className="primary" disabled={busy} onClick={() => check.run(checked.existing!.field!)}>更新原有的資料</button>}
         </div>
       </form>
     </Dialog>

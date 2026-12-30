@@ -1,14 +1,17 @@
+import { canProject } from '../../shared/project.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { emptyConfig, canBeUnique, canConnect, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ROLLUP_PERIODS, isBorrowed, ruleText, type Formula, type Rollup, type Row, type RollupOp, type ConnectPreview, type ConvertPreview, type EditableKind, type Field, type FieldKind, tableLike, tableNamed, type Table, type LinkBack, mostlyIn, type NameMatch } from '../../shared/types.ts'
 import { FillChoice, HowMany } from './Advice.tsx'
 import { clock, useApi } from './api.ts'
 import { saveSheet } from './files.ts'
+import { useOrigin } from './origin.ts'
 import { parseCsv } from '../../shared/csv.ts'
 import { nextColumns, periodOf, placeIn, restOfYear, restText, spreadsOf } from '../../shared/spread.ts'
 import { kindFromName, OptionsEditor, type Option } from './FieldEditor.tsx'
 import { addAmount, AMOUNT_NAME, amountOf, LEFT_NAME, leftOver, ROOM_NAME, seatsIn } from './amount.ts'
 import { FormulaEditor, guessFormula, usable } from './FormulaEditor.tsx'
-import { KIND_LABEL, KINDS, totalLabel } from './format.ts'
+import { KIND_LABEL } from '../../shared/columns.ts'
+import { KINDS, totalLabel } from './format.ts'
 import { KIND_GIVES } from './gains.ts'
 import { companions, dating, deeperIn, MESSAGE_NAME, owing, textOf, FLOOR, gapOf, happened, rollupName, scoring, usualRollup } from './names.ts'
 import { Affects, TellThem, Told, UsedBy, useImpact } from './Impact.tsx'
@@ -23,12 +26,20 @@ const KIND_GROUPS: [string, FieldKind[]][] = [
 ]
 
 interface Props {
+  /** 起訖寫在同一格的欄位，拆成兩欄。 */
+  split?: { field: string; text: string; run: () => void }
+  /** 從這一欄長文字整理出新的欄位。 */
+  onMake: ((field: Field) => void) | null
   table: Table
   tables: Table[]
   /** null 表示新增欄位。 */
   field: Field | null
   onClose: () => void
+  /** 還沒刪，先通知了同事；關掉視窗並說一聲，免得以為要刪。 */
+  onTold: (text: string) => void
   /** 打開時就先選好從另一張表挑選；空字串表示還不知道是哪張表。 */
+  /** 直接寫通知，告訴同事這一欄要拿掉。 */
+  tell?: boolean | undefined
   /** 直接問要不要刪除。 */
   remove?: boolean
   /** 畫面上正在看的，拿來當例子。 */
@@ -54,8 +65,8 @@ interface Props {
   onTidied: (field: Field, tidied: { from: string; to: string }[], many: boolean) => void
 }
 
-export function FieldDialog({ table, tables, seen, field, naming, computing, bringing, connect, remove, onClose, onDone, onRules, onDropped, onMerged, onTidied, onYear }: Props) {
-  const api = useApi()
+export function FieldDialog({ split, onMake, table, tables, seen, field, naming, computing, bringing, connect, tell, remove, onClose, onDone, onRules, onDropped, onMerged, onTidied, onYear, onTold }: Props) {
+  const api = useApi(), origin = useOrigin()
   const [name, setName] = useState(field?.name ?? naming ?? '')
   // null 表示還沒選過，依名稱自動判斷。
   const [chosen, setChosen] = useState<Field['kind'] | 'formula' | 'lookup' | 'rollup' | null>(field?.formula ? 'formula' : field?.rollup ? 'rollup' : connect ? (connect.typed ? 'text' : connect.many ? 'links' : 'link') : field?.kind ?? (computing ? 'formula' : bringing ? 'lookup' : null))
@@ -65,6 +76,7 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
     const fields = from ? showableIn(from).filter((x) => !table.fields.some((l) => l.lookup?.link === f.name && l.lookup.field === x.name)) : []
     return f.kind === 'link' && fields.length ? [{ link: f, fields }] : []
   })
+  const written = !field && onMake ? table.fields.find((f) => f.kind === 'longtext' && canProject(f)) : undefined
   const named = links.find((l) => l.fields.some((f) => f.name === name.trim()))
   const [via, setVia] = useState<string | null>(bringing ?? null)
   const source = links.find((l) => l.link.name === via) ?? named
@@ -131,7 +143,7 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
   // 打字的欄位改成連結時，用名稱對應到已經有的表。
   const connectable = field !== null && canConnect(field)
   const linkable = tables.filter((t) => t.primaryKey && (!connectable || (t.labelField && t !== table)))
-  const [pickedTable, setLinkTable] = useState(field?.linkTable ?? (connect?.to || undefined) ?? (connectable ? undefined : linkable[0]?.name) ?? '')
+  const [pickedTable, setLinkTable] = useState(field?.linkTable ?? (connect?.to || undefined) ?? (connectable || linkable.length > 1 ? undefined : linkable[0]?.name) ?? '')
   /** 這一欄打的名稱，在每張表各找得到幾個。 */
   const [matches, setMatches] = useState<NameMatch[] | null>(null)
   const linkTable = (chosen === null ? (listed ?? hinted)?.name : undefined) ?? pickedTable
@@ -164,6 +176,8 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
   // 改回只挑一個：每一筆都只剩一個時才能改。
   const toOne = field?.kind === 'links' && kind === 'link'
   const connecting = connectable && (kind === 'link' || many)
+  /** 不是人選的，是看名稱猜的那一張。 */
+  const [likely, setLikely] = useState('')
   // 還不知道是哪張表時，先選好內容最吻合的；都不太像，再看名稱。
   useEffect(() => {
     if (!connecting || matches) return
@@ -175,6 +189,7 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
       const to = found.find(mostlyIn)?.to ?? linkable.find((t) => field.name.includes(t.name) || t.name.includes(field.name))?.name ?? ''
       const both = alike(to)
       setLinkTable((was) => was || to)
+      if (found.length || to) setLikely(to)
       if (both.length) setShown(both)
     }
     api.matches(table.name, field.name).then(pick, () => pick([]))
@@ -189,6 +204,12 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
     api.previewConnect(table.name, field.name, linkTable, many, abort.signal).then((found) => setMatch({ to: linkTable, many, found }), (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
     return () => abort.abort()
   }, [api, table.name, field?.name, connecting, many, linkTable])
+  // 只是名稱像、內容一筆都對不到，就不要替他決定，不然會把不相干的東西加過去。
+  useEffect(() => {
+    const f = match?.found
+    if (!f || !likely || match.to !== likely || linkTable !== likely || f.empty || f.found || f.ambiguous.rows || !f.missing.rows) return
+    setLikely(''); setLinkTable(''); setShown([])
+  }, [match, likely, linkTable])
   /** 找不到的名稱其實是對方的哪一筆。 */
   const [same, setSame] = useState<Same>({})
   const matched = match?.to === linkTable && match.many === many ? match.found : null
@@ -243,7 +264,7 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
   const renaming = !!field && !guided && !converting && !!name.trim() && name.trim() !== field.name
   // 改之前先看誰在用；查不到時照樣可以改，但要說出來。
   const { impact, error: unknown, reload: lookAgain } = useImpact(table.name, field?.name, table.can.alter && (deleting || renaming || converting))
-  const [telling, setTelling] = useState(false)
+  const [telling, setTelling] = useState(!!tell)
 
   const run = (action: () => Promise<unknown>) => {
     setBusy(true)
@@ -331,7 +352,7 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
     const action = deleting ? 'delete' : renaming ? 'rename' : 'kind'
     return (
       <Dialog title={`先告訴用到「${field!.name}」的同事`} onClose={onClose}>
-        <TellThem table={table.name} field={field!.name} impact={impact} action={action} {...(renaming && { to: name.trim() })} onBack={() => setTelling(false)} onDone={() => { setTelling(false); lookAgain() }} />
+        <TellThem table={table.name} field={field!.name} impact={impact} action={action} {...(renaming && { to: name.trim() })} onBack={() => (tell ? onClose() : setTelling(false))} onDone={() => { if (deleting) return onTold(`已通知用到「${field!.name}」的同事，這一欄還在`); setTelling(false); lookAgain() }} />
       </Dialog>
     )
   }
@@ -349,7 +370,7 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
         {impact && <UsedBy impact={impact} table={table.name} way="delete" />}
         {!isBorrowed(field!) && !field!.formula && <p><button type="button" className="link" onClick={() => {
           const kept = [...new Set([table.primaryKey, table.labelField, field!.name].filter((n) => n !== null))].map((n) => table.fields.find((f) => f.name === n)!)
-          api.exportCsv(table.name, emptyConfig(), '', kept.map((f) => f.name)).then(async (csv) => { saveSheet(`${table.name} - ${field!.name}（刪除前）`, kept.map((f) => f.kind), parseCsv(await csv.text())) }, (e: Error) => setError(e.message))
+          api.exportCsv(table.name, emptyConfig(), '', kept.map((f) => f.name)).then(async (csv) => { saveSheet(`${table.name} - ${field!.name}（刪除前）`, kept.map((f) => f.kind), parseCsv(await csv.text()), await origin(table, { what: `「${field!.name}」刪除前的內容` })) }, (e: Error) => setError(e.message))
         }}>先下載這一欄的內容留著</button></p>}
         {impact && impact.people === 0 && <p><strong>最近沒有同事用到，不必先通知。</strong></p>}
         {error && <p className="error" role="alert">{error}</p>}
@@ -387,12 +408,14 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
         {unknown && (renaming || converting) && <p className="hint" role="status">查不到誰在用這一欄：{unknown}</p>}
         {impact && (renaming || converting) && <Told table={table.name} field={field!.name} impact={impact} onWithdrawn={lookAgain} />}
         {impact && (renaming || converting) && <Affects table={table.name} impact={impact} way={renaming ? 'rename' : 'kind'} onTell={() => setTelling(true)} />}
-        {!field && !guided && !together && !asked && chosen === null && kind === 'text' && (operands.length > 0 && !!formula || !!textOf(table) || links.length > 0 || sources.length > 0) && (
+        {!field && !guided && !together && !asked && chosen === null && kind === 'text' && <p className="few-answers"><button type="button" onClick={() => chooseKind('select')}><span className="few-sketch" aria-hidden><i /><i /><i /></span>只有幾種答案，用選的</button></p>}
+        {!field && !guided && !together && !asked && chosen === null && kind === 'text' && (operands.length > 0 && !!formula || !!textOf(table) || links.length > 0 || sources.length > 0 || !!written) && (
           <div className="ideas" role="group" aria-label="不用自己填"><span className="hint">不用自己填的：</span>
             {links.slice(0, 3).map(({ link }) => <button type="button" key={link.name} onClick={() => chooseKind(`lookup:${link.name}`)}>帶出「{link.name}」的內容</button>)}
             {sources.slice(0, 2).map((s, i) => <button type="button" key={`${s.table} ${s.link}`} onClick={() => chooseKind(`rollup:${i}`)}>數「{s.table}」有幾筆、合計多少</button>)}
             {operands.length > 0 && formula && <button type="button" onClick={() => chooseKind('formula')}>自動計算</button>}
             {textOf(table) && <button type="button" onClick={() => chooseKind('text of')}>自動組成一段文字</button>}
+            {written && <button type="button" onClick={() => onMake!(written)}>從「{written.name}」整理出來</button>}
           </div>
         )}
         {asked && !together && (kind === 'text' || ((kind === 'link' || kind === 'links') && linkTable === asked.name)) && (
@@ -422,7 +445,7 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
         {kind === 'formula' && formula && !together && !whole && <FormulaEditor table={table} seen={seen} self={field?.name} value={formula} onChange={setFormula} />}
         {(kind === 'link' || kind === 'links') && !together && asked?.name !== linkTable && (
           <label>從哪張表挑選
-            <select value={linkTable} disabled={!!field && !connecting} onChange={(e) => { setLinkTable(e.target.value); setShown(alike(e.target.value)); setAdding(null); setSame({}); setError('') }}>
+            <select value={linkTable} disabled={!!field && !connecting} onChange={(e) => { setLikely(''); setLinkTable(e.target.value); setShown(alike(e.target.value)); setAdding(null); setSame({}); setError('') }}>
               {!linkTable && <option value="" disabled>{connecting && !matches ? '正在找最像的…' : '請選擇'}</option>}
               {linkable.map((t) => { const m = matches?.find((x) => x.to === t.name); return <option key={t.name} value={t.name}>{t.name}{m && connecting && `（${m.values.toLocaleString()} 個名稱裡有 ${m.found.toLocaleString()} 個在這裡）`}</option> })}
             </select>
@@ -470,6 +493,7 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
           <div className="notice warn" role="status">
             {preview.total} 筆資料中有 <strong>{preview.failing} 筆無法轉換</strong>，轉換後會變成空白，例如：
             {preview.samples.map((s) => `「${s}」`).join('、')}
+            {kind === 'date' && split?.field === field?.name && <button type="button" className="primary" onClick={split!.run}>{split!.text}</button>}
             <Rewritten preview={preview} />
           </div>
         ) : <div className="notice" role="status">{preview.total ? `${preview.total} 筆資料都可以轉換。` : '這個欄位還沒有資料，可以直接轉換。'}<Rewritten preview={preview} /></div>)}
@@ -487,7 +511,7 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
         <div className="actions">
           {field && !field.primaryKey && !guided && <button type="button" className="danger quiet" onClick={() => setDeleting(true)}>刪除欄位</button>}
           <button type="button" onClick={onClose}>取消</button>
-          <button className={(connecting ? lost : converting && !toOne && preview?.failing && !keeping) ? 'danger' : 'primary'} disabled={busy || untold || (!together && !!pairing && (!join || blocked)) || (kind === 'lookup' ? !picked.length : !name.trim()) || (!together && kind === 'formula' && !whole && !formulaKind(table.fields, formula!)) || (toOne ? !preview || preview.failing > 0 : connecting ? !found : converting && !preview && kind !== 'links' && !releasing)}>
+          <button className={(connecting ? lost : converting && !toOne && preview?.failing && !keeping) ? 'danger' : 'primary'} disabled={busy || untold || ((kind === 'link' || kind === 'links') && !together && !linkTable) || (!together && !!pairing && (!join || blocked)) || (kind === 'lookup' ? !picked.length : !name.trim()) || (!together && kind === 'formula' && !whole && !formulaKind(table.fields, formula!)) || (toOne ? !preview || preview.failing > 0 : connecting ? !found : converting && !preview && kind !== 'links' && !releasing)}>
             {!field ? '新增' : connecting ? (lost ? `改成用挑的，並清空 ${lost.toLocaleString()} 筆` : '改成用挑的') : converting && !toOne && preview?.failing && !keeping ? `轉換並清空 ${preview.failing} 筆` : releasing && guided ? '改回自己打字' : '儲存'}
           </button>
         </div>
@@ -502,7 +526,7 @@ type Same = Record<string, { id: string; name: string } | null>
 const FEW = 8
 
 /** 原本打的字對應到哪些，對不到的怎麼辦。 */
-function Matched({ many, to, found: { label, found, missing, ambiguous, canAdd, several, cells, names }, all, same, onSame, onLater, add, onAdd }: {
+function Matched({ many, to, found: { label, codes, found, missing, ambiguous, canAdd, several, cells, names }, all, same, onSame, onLater, add, onAdd }: {
   many: boolean; to: string; found: ConnectPreview; add: boolean; onAdd: (add: boolean) => void
   /** 一開始找不到的，包含已經指出是哪一筆的。 */
   all: ConnectPreview['missing']['samples']; same: Same; onSame: (next: Same) => void
@@ -522,7 +546,7 @@ function Matched({ many, to, found: { label, found, missing, ambiguous, canAdd, 
   return (
     <>
       <div className="notice" role="status">
-        {found + missing.rows + ambiguous.rows === 0 ? '這個欄位還沒有資料，之後直接從那張表挑選。' : `${missing.rows + ambiguous.rows ? `${found.toLocaleString()} ${many ? '處' : '筆'}已經對到${names.length ? `：${names.join('、')}${names.length >= 8 ? "等" : ""}` : ''}` : `${found.toLocaleString()} ${many ? '處' : '筆'}全部對到，沒有遺漏`}（用「${to}」的「${label}」，不看大小寫與前後的空格）。`}
+        {found + missing.rows + ambiguous.rows === 0 ? '這個欄位還沒有資料，之後直接從那張表挑選。' : `${missing.rows + ambiguous.rows ? `${found.toLocaleString()} ${many ? '處' : '筆'}已經對到${names.length ? `：${names.join('、')}${names.length >= 8 ? "等" : ""}` : ''}` : `${found.toLocaleString()} ${many ? '處' : '筆'}全部對到，沒有遺漏`}（用「${to}」的${[label, ...codes].map((n) => `「${n}」`).join('或')}，不看大小寫與前後的空格）。`}
         {cells.length > 0 && <div className="cells-after" aria-hidden>{cells.map((c) => <p key={c}><span>{c}</span>→{(many ? c.split(/\s*[、,，;；\n]\s*/).filter(Boolean) : [c]).map((n) => <span className="linked" key={n}>{all.some((m) => m.value.toLowerCase() === n.toLowerCase() && same[m.value]) ? same[all.find((m) => m.value.toLowerCase() === n.toLowerCase())!.value]!.name : n}{all.some((m) => m.value.toLowerCase() === n.toLowerCase() && !same[m.value]) && '（不在名單，看下面）'}</span>)}</p>)}</div>}
       </div>
       {several > 0 && <Hint className="notice" role="status">有 {several.toLocaleString()} 筆像是一格寫了好幾個。上面選「可能好幾個」，就會分開來對應。</Hint>}

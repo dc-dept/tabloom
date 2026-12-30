@@ -13,7 +13,7 @@ const daysOf = (v: View | undefined, date: string) => v?.config.filters.find((f)
 const alike = (a: Filter, b: Filter) => a.field === b.field && a.op === b.op && a.value === b.value && a.than?.field === b.than?.field
 
 /** 提醒就是一個存起來的篩選，另外在側欄顯示有幾筆。 */
-export function ReminderDialog({ table, view, date: wanted, onClose, onCheck, onCreated, onStop }: { /** 刪掉這個提醒。 */ onStop: (view: View) => Promise<void>; table: Table; /** 正在看的檢視；是提醒的話就改它。 */ view?: View; /** 先選好的日期。 */ date?: string; onClose: () => void; /** 改成約定多久確認一次整張表。 */ onCheck: (() => void) | null; onCreated: (id: string) => Promise<void> }) {
+export function ReminderDialog({ split, table, view, date: wanted, onClose, onCheck, onCreated, onStop }: { /** 起訖寫在同一格時，先拆開才有日期可以提醒。 */ split?: { text: string; run: () => void }; /** 刪掉這個提醒。 */ onStop: (view: View) => Promise<void>; table: Table; /** 正在看的檢視；是提醒的話就改它。 */ view?: View; /** 先選好的日期。 */ date?: string; onClose: () => void; /** 改成約定多久確認一次整張表。 */ onCheck: (() => void) | null; onCreated: (id: string) => Promise<void> }) {
   const side = useSide()
   const api = useApi()
   const dates = table.fields.filter((f) => f.kind === 'date' || f.kind === 'datetime')
@@ -68,6 +68,15 @@ export function ReminderDialog({ table, view, date: wanted, onClose, onCheck, on
     }, 200)
     return () => { clearTimeout(timer); abort.abort() }
   }, [api, table.name, asked])
+  // 只提醒負責的人時，沒填負責人的就沒有人會看到。
+  const [left, setLeft] = useState(0)
+  const nobody = asked && person && mine ? JSON.stringify([...config.filters.filter((f) => f.op !== 'isMe'), { field: person.name, op: 'empty' }]) : ''
+  useEffect(() => {
+    if (!nobody || config.match === 'any') return setLeft(0)
+    const abort = new AbortController()
+    const timer = setTimeout(() => { api.query(table.name, { match: 'all', filters: JSON.parse(nobody), sorts: [], search: '', offset: 0, limit: 1 }, abort.signal).then((p) => setLeft(p.total), () => {}) }, 200)
+    return () => { clearTimeout(timer); abort.abort() }
+  }, [api, table.name, nobody, config.match])
   const { error, busy, run } = useAction(async () => {
     if (same) {
       await api.updateView(same.id, { config: { ...same.config, filters: config.filters } })
@@ -85,10 +94,12 @@ export function ReminderDialog({ table, view, date: wanted, onClose, onCheck, on
     <Dialog use="remind" title={`提醒「${table.name}」裡要處理的資料`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         <Hint>設定好後，每次打開 tabloom，{side}都會顯示有幾筆。其他成員也看得到。</Hint>
+        {same && <p className="notice" role="status"><strong>正在改「{same.name}」{same.mine ? '' : '，大家共用的'}</strong> <button type="button" className="link" onClick={() => setAnother(true)}>另外建立一個</button></p>}
         <fieldset className="choices-list">
           <legend>要提醒什麼？</legend>
           <label className="toggle"><input type="radio" name="type" checked={type === 'due'} disabled={!dates.length} onChange={() => setType('due')} />
             快到期或已經過期的{!dates.length && <span className="hint">（這張表沒有日期欄位）</span>}</label>
+          {!dates.length && split && <button type="button" className="primary" onClick={split.run}>先{split.text}</button>}
           {low && <label className="toggle"><input type="radio" name="type" checked={type === 'low'} onChange={() => setType('low')} />低於「{floor}」的</label>}
           <label className="toggle"><input type="radio" name="type" checked={type === 'missing'} disabled={!fillable.length} onChange={() => setType('missing')} />漏填的</label>
           {onCheck && <p className="hint">想要每個月或每一季提醒你把整張表看過一遍？<button type="button" className="link" onClick={onCheck}>改用「定期確認」</button></p>}
@@ -103,8 +114,8 @@ export function ReminderDialog({ table, view, date: wanted, onClose, onCheck, on
         : <label>哪個欄位沒填<select value={missing} onChange={(e) => setMissing(e.target.value)}>{fillable.map((f) => <option key={f.name}>{f.name}</option>)}</select></label>}
         {open && <label className="toggle"><input type="checkbox" checked={skipDone} onChange={(e) => setSkipDone(e.target.checked)} />{open.text}</label>}
         {person && <label className="toggle"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />每個人只看到「{person.name}」是自己的</label>}
+        {person && mine && (left > 0 || !!same && !same.mine) && <p className="notice warn" role="status">{left > 0 && <strong>有 {left.toLocaleString()} 筆沒填「{person.name}」，不會提醒任何人。</strong>}{same && !same.mine && '報告和定時寄出的件數，也會變成每個人只算自己的。'}</p>}
         {asked && now?.asked === asked && <Hint role="status">這樣設定，現在有 {now.count.toLocaleString()} 筆要處理{now.count ? '' : now.soon ? `，30 天內有 ${now.soon.toLocaleString()} 筆` : type === 'due' ? '，快到時才會出現' : type === 'low' ? '，不夠時才會出現' : ''}。</Hint>}
-        {same && <Hint className="notice" role="status">「{same.name}」已經在提醒這個日期，會直接改它。<button type="button" className="link" onClick={() => setAnother(true)}>另外建立一個</button></Hint>}
         {stop.error && <p className="error" role="alert">{stop.error}</p>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">

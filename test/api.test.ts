@@ -1008,7 +1008,7 @@ test('可以改的同事也能建立新表：他管自己的表，管理者全�
   expect((await kayDo('POST', ['社團', 'fields'], { name: 'x', kind: 'link', linkTable: '薪資' })).status).toBe(404)
   expect((await kayDo('PUT', ['社團', 'rollups'], { name: 'x', rollup: { table: '薪資', link: '社團', total: { op: 'sum', field: '金額' } } })).status).toBe(404)
   const refused = (await kayDo('DELETE', ['社團'])).body.error
-  expect(refused).toContain('看不到的表格')
+  expect(refused).toContain('你看不到的表')
   expect(refused).not.toContain('薪資')
   // 自己的表可以調整，改名後仍然是他的；刪掉後別人建立同名的就不是。
   await ok('PATCH', url('tables', '社團'), { name: '社團活動' }, cookie.kay)
@@ -1100,7 +1100,7 @@ test('較早版本由同事擁有的表格，收回並拿掉會自動執行的�
   const { rows: left } = await pool.query(`
     select 'owns ' || relname as what from pg_class where relowner = $1::regrole
     union all select 'function' from pg_proc where proowner = $1::regrole or proname = 'steal' union all select 'view' from pg_class where relname = 'leak'
-    union all select 'trigger' from pg_trigger where not tgisinternal union all select 'rule' from pg_rewrite w join pg_class c on c.oid = w.ev_class where c.relnamespace = '${SCHEMA}'::regnamespace
+    union all select 'trigger' from pg_trigger t join pg_class c on c.oid = t.tgrelid where not tgisinternal and c.relnamespace = '${SCHEMA}'::regnamespace union all select 'rule' from pg_rewrite w join pg_class c on c.oid = w.ev_class where c.relnamespace = '${SCHEMA}'::regnamespace
     union all select 'check' from pg_constraint where contype = 'c' and connamespace = '${SCHEMA}'::regnamespace union all select 'default' from pg_attrdef d join pg_class c on c.oid = d.adrelid where c.relnamespace = '${SCHEMA}'::regnamespace
     union all select polname from pg_policy where polname not like 'tabloom%'
     union all select 'create' where has_schema_privilege($1::name, '${SCHEMA}', 'create')
@@ -2510,7 +2510,7 @@ test('使用狀況只統計次數，不記是誰，也只有管理員看得到',
 
   const report = await ok('GET', '/api/usage')
   expect(report.rows.map((r: any) => [r.event, r.who, r.n, r.seconds, r.week])).toEqual([
-    ['click.filter', 'reader', 1, 0, 1], ['done.table', 'new', 1, 0, 1], ['fail.table', 'new', 1, 0, 1], ['screen.grid', 'new', 4, 120, 4],
+    ['click.filter', 'reader', 1, 0, 1], ['done.table', 'new', 1, 0, 1], ['fail.table', 'new', 1, 0, 1], ['open.table', 'new', 2, 0, 2], ['screen.grid', 'new', 4, 120, 4],
   ])
   const { rows: columns } = await pool.query(`select column_name from information_schema.columns where table_schema = 'tabloom' and table_name = 'usage'`)
   expect(columns.map((c) => c.column_name).sort()).toEqual(['day', 'event', 'n', 'seconds', 'who'])
@@ -2525,7 +2525,7 @@ test('把打字的欄位改成從已經有的表挑選：先說明對不到哪�
   for (const 客戶 of ['山海', ' 山海 ', '日日', '新的A', '新的a', '同名', null, '  ']) await add('訂單', { 名稱: '單', 客戶, 金額: 1 })
   await ok('POST', url('tables', '訂單', 'views'), { name: '山海的', config: { match: 'all', filters: [{ field: '客戶', op: 'is', value: '山海' }, { field: '客戶', op: 'oneOf', value: '山海、日日' }], sorts: [{ field: '客戶', desc: false }], hidden: [] } })
   const at = (...more: string[]) => url('tables', '訂單', 'fields', '客戶', 'connect', ...more)
-  expect(await ok('POST', at('preview'), { to: '客戶' })).toEqual({
+  expect(await ok('POST', at('preview'), { to: '客戶' })).toEqual({ codes: [], empty: false,
     twins: [], label: '名稱', names: ['山海', '日日'], found: 3, missing: { rows: 2, values: 1, samples: [{ value: '新的A', rows: 2 }] }, ambiguous: { rows: 1, samples: ['同名'] }, several: 0, canAdd: true, seenBy: [], cells: ['新的A', '新的a'] })
   expect((await send('POST', at(), { to: '客戶' })).body.error).toContain('3 筆對不到')
   expect((await send('POST', at(), { to: '客戶', add: true })).body.error).toContain('1 筆對不到')
@@ -2759,7 +2759,7 @@ test('請每個人確認自己的資料：只看得到自己的，能回報哪�
   expect(await ok('GET', `${at}?field=email`)).toMatchObject({ total: 2, unknown: 1 })
   await ok('PUT', at, { field: 'email', message: '請看一下' })
   expect(await ok('GET', at)).toEqual({ total: 2, unknown: 1, fixes: [],
-    waiting: [{ email: 'asked@example.com', label: '小安', member: true, left: 1 }, { email: 'not-asked@example.com', label: '小安的代理人', member: false, left: 1 }] })
+    waiting: [{ email: 'asked@example.com', rows: ['小安'], member: true, left: 1 }, { email: 'not-asked@example.com', rows: ['小安的代理人'], member: false, left: 1 }] })
   expect((await send('GET', at, undefined, an)).status).toBe(403)
 
   const [{ table: name, rows }] = await mine() as any

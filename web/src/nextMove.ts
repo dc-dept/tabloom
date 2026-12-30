@@ -54,7 +54,9 @@ export function nextMove(way: Move[]): HTMLElement | undefined {
   }
   // 第一樣通常是打開選單，一直都在；後面的看得到，就表示已經打開過了。
   const here = open(document)
-  return (here.find((o) => o.first) ?? here[0])?.e ?? (way[0] && !('act' in way[0]) ? all(document, '.views > button:not([aria-current]), main button').find((e) => ['全部資料', '改看表格'].includes(plain(e.textContent)) && !e.hasAttribute('aria-current')) : undefined)
+  return (here.find((o) => o.first) ?? here[0])?.e ?? (way[0] && !('act' in way[0]) ? all(document, '.views > button:not([aria-current]), main button').find((e) => ['全部資料', '改看表格'].includes(plain(e.textContent)) && !e.hasAttribute('aria-current'))
+    // 手機上「改看表格」收在這裡面。
+    ?? all(document, 'main .toolbar button[aria-expanded=false]').find((e) => plain(e.textContent) === '其他工具') : undefined)
 }
 
 /** 把下一個要按的地方圈起來，跟著他做的事換；沒有要指的時候給 null。 */

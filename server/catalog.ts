@@ -1,9 +1,10 @@
-import { CODE_NAME } from '../shared/csv.ts'
+import { labelFieldOf } from '../shared/csv.ts'
+import { canProject } from '../shared/project.ts'
 import { bandNames, canGate, canLookUp, canSingleOut, formulaKind, markFilters, OPS, rollupOps, ruleFields, type CellValue, type Field, type FieldKind, type Formula, type MaskedField, type Numbering, type Awaiting, type Deleted, type Rule, type Table, type View } from '../shared/types.ts'
 import { canMask } from '../shared/mask.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
-import { seenOnly, type Meta, type SavedKind } from './meta.ts'
+import { lessThan, seenName, seenOnly, type Meta, type SavedKind } from './meta.ts'
 import { unlessChanged } from './structure.ts'
 
 // PostgreSQL 的系統目錄是表格結構的唯一來源；它表達不了的設定由 Meta 補上。
@@ -153,18 +154,6 @@ function readRule(r: RuleRow): Rule | null {
     ...(!r.condition?.includes(`(${end} IS NOT NULL)`) && { open: true }) }
 }
 
-/**
- * 用哪一欄代表一筆資料：有姓名、名稱就用它，否則是第一個文字欄位。
- * 名冊常把工號放在最前面，但認人要看姓名。
- */
-export function labelFieldOf(fields: Pick<Field, 'name' | 'kind'>[]): string | null {
-  const texts = fields.filter((f) => f.kind === 'text' || f.kind === 'longtext').map((f) => f.name)
-  const first = texts[0]
-  if (first === undefined) return null
-  return texts.find((n) => /^(姓名|名字|名稱|品名|標題|name|title)$/i.test(n.trim()))
-    ?? (CODE_NAME.test(first.trim()) ? texts.find((n) => /(姓名|名稱|品名|標題)$/.test(n.trim())) : undefined) ?? first
-}
-
 function kindOf(c: ColumnRow, linkable: boolean, saved: SavedKind | undefined): FieldKind {
   if (linkable) return 'link'
   if (c.enum_options) return 'select'
@@ -214,8 +203,16 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   // 能調整它的人才救得回來。
   const mine = aside.filter((g) => every.some((c) => c.table_name === g.table && (c.can_alter || managed.get(g.table) === g.oid)))
   // 看不到的欄位只用來判斷這張表是不是完整的，之後的每一步都當作沒有這一欄。設定要藏起來的，就算有人在別處開放了也不顯示。
-  const covered = (c: ColumnRow) => !c.readable || (c.field_name !== null && !c.pk && Object.hasOwn(limits.get(c.table_name)?.columns ?? {}, c.field_name))
-  const all = columns.filter((c) => !covered(c)), kept = columns.filter(covered)
+  const dark = (c: ColumnRow) => !c.readable || (c.field_name !== null && !c.pk && Object.hasOwn(limits.get(c.table_name)?.columns ?? {}, c.field_name))
+  // AI 從看不到的原文產生的欄位也一樣，就算資料庫的權限被人在別處改過。
+  const made = await meta.projections()
+  const blind = new Map(made.filter((p) => columns.some((c) => c.table_name === p.table && c.field_name === p.field && dark(c))).map((p) => [p, new Set(p.outputs.map((o) => o.name))]))
+  const covered = (c: ColumnRow) => dark(c) || [...blind].some(([p, names]) => p.table === c.table_name && names.has(c.field_name ?? ''))
+  // 看不到的草稿當作沒有這張表，連同它的配對表格。個別的帳號在資料庫裡就讀不到；同一個群組共用一個帳號，靠這裡分出是誰。
+  const drafts = await meta.closedDrafts(), shut = new Set(drafts.closed)
+  if (shut.size) for (const p of pairings) if (shut.has(p.table) || columns.some((c) => c.table_name === p.via && c.link_table !== null && shut.has(c.link_table))) shut.add(p.via)
+  const open = columns.filter((c) => !shut.has(c.table_name))
+  const all = open.filter((c) => !covered(c)), kept = open.filter(covered)
   const paired = new Set(pairings.map((p) => p.via))
   // 個人金鑰只選了寬表時，明細表只留寬表用到的欄位，而且只能查；和公用金鑰的 shareCells 相同。
   const parts = new Map<string, Set<string>>()
@@ -282,6 +279,10 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
     }
     if (kind === 'link') field.linkTable = c.link_table!
     table.fields.push(field)
+  }
+  for (const p of made) {
+    const fields = tables.get(p.table)?.fields ?? []
+    if (fields.some((f) => f.name === p.field && canProject(f))) for (const f of fields) if ((f.kind === 'select' || f.kind === 'text') && p.outputs.some((o) => o.name === f.name)) f.ai = { id: p.id, from: p.field }
   }
   for (const table of tables.values()) table.labelField = labelFieldOf(table.fields)
   for (const name of new Set(kept.map((c) => c.table_name))) {
@@ -396,13 +397,15 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
       if (detail) detail.gate = { fields: detail.fields.filter(canGate).map((f) => f.name), add: true, del: true, holds, approve: approve(detail), who }
     }
   }
+  for (const { name, by, at, of } of drafts.all) { const table = tables.get(name); if (table) table.draft = { by, at, ...(of && { of }) } }
   // 有沒有藏起來的欄位、叫什麼名稱，都不告訴他。
   for (const [name, { match, filters }] of limits) { const table = tables.get(name); if (table && filters.length) table.limit = { match, filters } }
   for (const { table_name, config: whole, owner, ...rest } of views) {
     const table = tables.get(table_name)
     // 別人只給自己看的，不列出來。
     if (!table || (owner && !meta.isMe(owner))) continue
-    const view = { ...rest, ...(owner && { mine: true }), config: seenOnly(table, whole, [...tables.values()]) }
+    const config = seenOnly(table, whole, [...tables.values()])
+    const view = { ...rest, ...(rest.kind !== 'base' && { name: seenName([...tables.values()], table, { ...rest, owner, config: whole }, config) }), ...(owner && { mine: true }), config, ...(lessThan(table, whole, [...tables.values()]) && { less: true as const }) }
     if (view.kind !== 'base') table.views.push(view as View)
     else {
       // 練習的表格不必清掉範例，換一關就會整張換新。
@@ -421,7 +424,7 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
 /** 別人練習用的表格不列出來。內容都是編造的，所以只是免得清單很亂，不是權限；調整結構時仍然看得到全部。 */
 export function forMe(cat: Catalog, user: string) {
   const others = cat.tables.filter((t) => t.practice && t.practice.user !== user)
-  return others.length ? new Catalog(cat.schema, { tables: cat.tables.filter((t) => !others.includes(t)), aside: cat.aside }, cat.meta) : cat
+  return others.length ? new Catalog(cat.schema, { tables: cat.tables.filter((t) => !others.includes(t)), aside: cat.aside }, cat.meta, cat.chosen) : cat
 }
 
 /** 照分數分出來的等級，和單選一樣用挑的來篩選；選項要改算式才會變。 */
@@ -438,9 +441,12 @@ export class Catalog {
   held: Held[] | null = null
   /** 他能救回的、刪除的表格，包括跟著一起刪除的明細表。 */
   readonly aside: Aside[]
+  /** 是不是個人金鑰，只看得到本人勾選的那幾張表。 */
+  readonly chosen: boolean
   /** 用名稱查一張表時，記下它有人用。 */
   used: (table: string) => void = () => {}
-  constructor(schema: string, { tables, aside }: Loaded, meta: Meta) {
+  constructor(schema: string, { tables, aside }: Loaded, meta: Meta, chosen = false) {
+    this.chosen = chosen
     this.aside = aside
     this.schema = schema
     this.tables = tables
@@ -452,13 +458,18 @@ export class Catalog {
 
   /** only 是只能用這幾張表，以編號指定；whole 連刪除、還沒過 7 天的也列出來。 */
   static async load(db: Db, schema: string, meta: Meta, only: ReadonlySet<string> | null = null, whole = false) {
-    return new Catalog(schema, await loadTables(db, schema, meta, only, whole), meta)
+    return new Catalog(schema, await loadTables(db, schema, meta, only, whole), meta, only !== null)
   }
 
   table(name: string): Table {
     const table = this.tables.find((t) => t.name === name)
-    if (!table) throw new UserError(`找不到表格「${name}」，它可能已被改名或刪除。`, 404)
+    if (!table) throw new UserError(this.chosen ? this.unopened(name) : `找不到表格「${name}」，它可能已被改名或刪除。`, 404)
     return table
+  }
+
+  /** 金鑰找不到表時說的話。沒有這張表、本人看不到、只是還沒勾選，都要是同一句，才不會讓人知道有哪些表。 */
+  unopened(name: string) {
+    return `沒有「${name}」這張表，或沒有開放給這把金鑰。可以查的有：${this.tables.map((t) => t.name).join('、') || '沒有'}。${this.chosen ? '如果本人在 tabloom 看得到這張表，請他到「讓我的 AI 幫忙」勾選它，再試一次。' : ''}`
   }
 
   field(table: Table, name: string): Field {

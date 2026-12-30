@@ -115,7 +115,7 @@ export function PracticePanel({ practice, checking, tables, table, onTable, onSt
   const give = (what: 'sheet' | 'photo') => {
     const { today } = clock()
     setGiven([...given, what])
-    if (what === 'sheet') saveSheet(practice.sheet, TASK_FIELDS.map(([, kind]) => kind), [TASK_FIELDS.map(([name]) => name), ...TASKS.map((t) => t.map((v) => (v && typeof v === 'object' && 'day' in v ? sampleDay(today, v.day) : String(v))))])
+    if (what === 'sheet') saveSheet(practice.sheet, TASK_FIELDS.map(([, kind]) => kind), [TASK_FIELDS.map(([name]) => name), ...TASKS.map((t) => t.map((v) => (v && typeof v === 'object' && 'day' in v ? sampleDay(today, v.day) : String(v))))], [])
     else run(fetch(hall).then((r) => r.blob()), (blob) => saveFile(blob, '練習照片-大禮堂.webp'))
   }
   const placeOf = (s: PracticeStep) => (s.at ? now.tables[s.at] : undefined)

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { isStale } from './CheckDialog.tsx'
 import { canKeep, type AskedOf, type DatabaseContents, type KeyChange, type Mention, type Reminder, type Report, type Notice, type WatchNews, type Quiet } from '../../shared/types.ts'
 import { planText, type PlanNotice } from '../../shared/impact.ts'
@@ -13,7 +13,7 @@ const PLAN = 'plan '
 export interface Duty { key: string; text: string; count: number; title?: string; /** 是哪一個檢視的提醒。 */ view?: string; open: () => void; /** 整段都要看得到，不能只留兩行。 */ whole?: true; /** 自動通知：看過就好，不必做什麼。 */ seen?: { id: string; saw: (ids: string[]) => void } }
 
 /** AI 送來的、請他確認的和他設定的提醒；資料改了就重新計算。 */
-export function useDuties(api: DatabaseApi | null, contents: DatabaseContents | null, waiting: KeyChange[], quiet: Quiet[], onReview: (c: KeyChange) => void, onOpen: (r: { table: string; view?: string }) => void, /** 打開某一筆。 */ onRow: (table: string, row: string) => void, /** 訂閱的有變動，看改了什麼。 */ onWatched: (n: WatchNews) => void): Duty[] {
+export function useDuties(api: DatabaseApi | null, contents: DatabaseContents | null, waiting: KeyChange[], quiet: Quiet[], /** 剛交給自己負責的表：接手時一起確認，不再另外列。 */ handed: { table: string }[], onReview: (c: KeyChange) => void, onOpen: (r: { table: string; view?: string }) => void, /** 打開某一筆。 */ onRow: (table: string, row: string) => void, /** 訂閱的有變動，看改了什麼。 */ onWatched: (n: WatchNews) => void): Duty[] {
   const tables = useMemo(() => contents?.tables ?? [], [contents])
   const [list, setList] = useState<Reminder[]>([])
   const [asked, setAsked] = useState<AskedOf[]>([])
@@ -104,7 +104,7 @@ export function useDuties(api: DatabaseApi | null, contents: DatabaseContents | 
   }, {}, undefined, api)
   useEffect(() => () => clearTimeout(counting.current), [])
 
-  const toCheck = tables.filter((t) => t.check?.mine && canKeep(t) && isStale(t))
+  const toCheck = tables.filter((t) => !t.draft && t.check?.mine && canKeep(t) && isStale(t) && !handed.some((h) => h.table === t.name))
   // 三種通知分開存，可以一起當作看過；編號前面加上「plan 」「watch 」，才不會混在一起。
   const watchKey = (n: WatchNews) => `watch ${n.id}`
   const saw = (keys: string[]) => {
@@ -145,25 +145,4 @@ export function useFewer(duties: Duty[]) {
     <li className="notice-tools">{more > 0 && !all && <button className="link" onClick={() => setAll(true)}>再看 {more} 則</button>}<button className="link" onClick={() => last.seen!.saw(notices.map((n) => n.seen!.id))}>通知全部看過了</button></li>
   )
   return { shown, tools }
-}
-
-/** 側欄的提醒。 */
-export function Reminders({ duties, current }: { duties: Duty[]; current?: string }) {
-  const { shown, tools } = useFewer(duties)
-  if (!duties.length) return null
-  return (
-    <section className="reminders" aria-label="提醒">
-      <h2 className="hint">提醒</h2>
-      <ul>
-        {shown.map((d) => (<Fragment key={d.key}>
-          <li>
-            <button aria-current={d.view !== undefined && d.view === current ? 'page' : undefined} title={d.title} onClick={d.open}>
-              <span className={d.whole ? "whole-text" : "two-lines"}>{d.text}</span><span className="badge" data-any={d.count > 0}>{d.seen ? '新' : d.count.toLocaleString()}</span>
-            </button>
-          </li>
-          {tools(d)}
-        </Fragment>))}
-      </ul>
-    </section>
-  )
 }

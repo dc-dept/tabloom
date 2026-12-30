@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { searchTerms, splitMulti, type Field, type FindResult, type Row, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
-import { aboutPeople, finished, HandOver, holds, placesOf } from './HandOver.tsx'
+import { aboutPeople, finished, HandOver, holds, isTitle, placesOf } from './HandOver.tsx'
 import { display, linkedNames, personName, rowTitle } from './format.ts'
 import { linkTo } from './place.ts'
 import { PICTURES } from './names.ts'
 import { usePhone } from './phone.ts'
+import { TellMissing } from './Missing.tsx'
 import { Shelf } from './Shelf.tsx'
+import type { Unseen } from '../../shared/similar.ts'
+import { Locked } from './Similar.tsx'
 import { Chip, Found, Hint } from './ui.tsx'
 
 /** 一個搜尋框找遍看得到的每一張表。不必先知道資料放在哪裡。 */
@@ -18,7 +21,7 @@ export function Find({ db, tables, start, manager, onText, onShow, onAsk }: {
   const [text, setText] = useState(start)
   /** 看完相符的，還想看寫法很像的。 */
   const [near, setNear] = useState(false)
-  const [found, setFound] = useState<{ text: string; near: boolean; result: FindResult } | null>(null)
+  const [found, setFound] = useState<{ text: string; near: boolean; version: number; result: FindResult } | null>(null)
   const [error, setError] = useState('')
   /** 改完之後重新找一次。 */
   const [version, setVersion] = useState(0)
@@ -32,32 +35,41 @@ export function Find({ db, tables, start, manager, onText, onShow, onAsk }: {
     if (!typed) { setFound(null); setError(''); return }
     const abort = new AbortController()
     const timer = setTimeout(() => {
-      api.find(typed, near, abort.signal).then((result) => { setFound({ text: typed, near, result }); setError('') }, (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
+      api.find(typed, near, abort.signal).then((result) => { setFound({ text: typed, near, version, result }); setError('') }, (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
     }, found ? 250 : 0)
     return () => { clearTimeout(timer); abort.abort() }
   }, [api, typed, near, version])
+  /** 有這種表，但還沒有開放給他。 */
+  const [locked, setLocked] = useState<Unseen[]>([])
+  useEffect(() => {
+    setLocked([])
+    if (typed.length < 2) return
+    const abort = new AbortController(), timer = setTimeout(() => { api.unseen(typed, [], true, abort.signal).then(setLocked, () => {}) }, 400)
+    return () => { clearTimeout(timer); abort.abort() }
+  }, [api, typed])
   const busy = !!typed && !error && (found?.text !== typed || found.near !== near)
 
   return (
     <section className="find" aria-label="找所有表格">
       <header className="table-head">
         <h1>找所有表格</h1>
-        <input ref={input} type="search" autoFocus maxLength={200} aria-label="在所有表格裡找" value={text} placeholder="人名、編號、電話，記得一部分就可以" onChange={(e) => { setText(e.target.value); setNear(false) }} />
+        <input ref={input} type="search" autoFocus maxLength={200} aria-label="在所有表格裡找" value={text} placeholder="人名、編號、電話或表格名稱" onChange={(e) => { setText(e.target.value); setNear(false) }} />
         <Hint>一次找遍你看得到的 {tables.length} 張表。用空格隔開幾個詞，會找同時有這些詞的那一筆。</Hint>
       </header>
       <div className="find-body" aria-live="polite" aria-busy={busy}>
         {error && <p className="error" role="alert">{error}</p>}
         {done && <Hint className="notice" role="status">{done.text}。{done.undo && <button className="link" onClick={() => { const { undo } = done; setDone(null); undo!().then(() => { setDone({ text: '已復原', undo: null }); setVersion((n) => n + 1) }, (e: Error) => setError(e.message)) }}>復原</button>}</Hint>}
         {busy && <p className="find-busy" role="status">正在找「{typed}」…</p>}
-        {typed && found && <Results key={found.text} onChanged={(text, undo) => { setDone({ text, undo }); setVersion((n) => n + 1) }} db={db} tables={tables} manager={manager} {...found} onShow={onShow} onAsk={onAsk} onNear={() => setNear(true)} onOnly={(t) => { setText(t); input.current!.focus() }} />}
+        {locked.length > 0 && <div className="similar" role="status"><Locked list={locked} /></div>}
+        {typed && found && <Results key={found.text} onChanged={(text, undo) => { setDone({ text, undo }); setVersion((n) => n + 1) }} db={db} tables={tables} manager={manager} {...found} locked={locked.length > 0} stale={found.version !== version} onShow={onShow} onAsk={onAsk} onNear={() => setNear(true)} onOnly={(t) => { setText(t); input.current!.focus() }} />}
         {(!typed || typed === start.trim() && found) && <Shelf db={db} tables={tables} />}
       </div>
     </section>
   )
 }
 
-function Results({ db, tables, manager, text, near, result, onShow, onAsk, onNear, onOnly, onChanged }: {
-  db: string; tables: Table[]; manager: string | null; text: string; near: boolean; result: FindResult
+function Results({ db, tables, manager, text, near, stale, result, locked, onShow, onAsk, onNear, onOnly, onChanged }: {
+  db: string; tables: Table[]; manager: string | null; text: string; near: boolean; /** 剛改過，還在重新找；這時接著換會漏掉幾張表。 */ stale: boolean; result: FindResult; /** 上面已經列出沒有開放給他的表。 */ locked: boolean
   onShow: (table: string, search: string) => void; onAsk: (question: string) => void; onNear: () => void; onOnly: (text: string) => void
   onChanged: (text: string, undo: (() => Promise<void>) | null) => void
 }) {
@@ -71,9 +83,12 @@ function Results({ db, tables, manager, text, near, result, onShow, onAsk, onNea
   const short = fewer.map((f) => ({ word: typed[f.without]!, rest: typed.toSpliced(f.without, 1).join(' '), total: f.total }))
   const terms = how === 'exact' ? searchTerms(text) : how === 'fewer' ? searchTerms(short[0]!.rest) : []
   // 打的正好是某幾欄的內容時，可以一次換掉；只是備註裡提到的不算。
-  const places = how === 'exact' && all.length ? placesOf(all.map((t) => t.table), text).filter(({ table, field }) => all.some((t) => t.table === table && (t.rows.some((r) => holds(field, r, text)) || (t.total > t.rows.length && field.options?.length)))) : []
+  const held = how === 'exact' && all.length ? placesOf(all.map((t) => t.table), text).filter(({ table, field }) => all.some((t) => t.table === table && (t.rows.some((r) => holds(field, r, text)) || (t.total > t.rows.length && field.options?.length)))) : []
+  // 標題只有一筆是這個名字的，多半是名冊裡他自己，光有這一筆不必問要不要換。
+  const inside = held.filter((p) => !isTitle(p))
+  const places = inside.length || held.some(({ table, field }) => all.some((t) => t.table === table && t.rows.filter((r) => holds(field, r, text)).length > 1)) ? held : []
   /** 只剩已經結束的，就不用再催他換。 */
-  const over = places.length > 0 && places.every(({ table, field }) => all.every((t) => t.table !== table || t.rows.every((r) => !holds(field, r, text) || finished(r, table)) && t.total <= t.rows.length))
+  const over = inside.length > 0 && inside.every(({ table, field }) => all.every((t) => t.table !== table || t.rows.every((r) => !holds(field, r, text) || finished(r, table)) && t.total <= t.rows.length))
   const [handing, setHanding] = useState(false)
   const total = main.reduce((n, t) => n + t.total, 0)
   const late = unfinished.length > 0 && <p className="notice warn" role="status">「{unfinished.join('」「')}」的資料很多，這次沒有找完。可以直接打開那張表再搜尋。</p>
@@ -89,20 +104,21 @@ function Results({ db, tables, manager, text, near, result, onShow, onAsk, onNea
         <div className="notice warn" role="status"><strong>沒有一筆符合「{short[0]!.word}」。</strong>下面是不看這個詞找到的。
           {maybe.length > 0 && <p className="find-tables">也許是指：{maybe.map((m) => <button key={m} onClick={() => onOnly(`${short[0]!.rest} ${m}`)}>{m}</button>)}</p>}</div>
       )}
-      {!all.length && !named.length && (
+      {!all.length && !named.length && locked && <Hint role="status">你看得到的表裡沒有「{text}」。</Hint>}
+      {!all.length && !named.length && !locked && (
         <div className="find-none" role="status">
           {short.length > 0 ? (
             <><h2>沒有一筆同時有{searchTerms(text).map((t) => `「${t}」`).join('和')}</h2><p>少看一個詞的話：</p>
               {short.map((a) => <button key={a.word} onClick={() => onOnly(a.rest)}>「{a.rest}」有 {a.total.toLocaleString()} 筆</button>)}</>
           ) : (
-            <><h2>{unfinished.length ? '找過的表格裡' : `你看得到的 ${tables.length} 張表裡都`}沒有「{text}」</h2><p>也沒有讀音或寫法很像的。{manager && `沒有開放給你的資料不會列在這裡，要確認的話請問管理者（${manager}）。`}</p>
-              {near ? null : ask}</>
+            <><h2>{unfinished.length ? '找過的表格裡' : `你看得到的 ${tables.length} 張表裡都`}沒有「{text}」</h2><p>也沒有讀音或寫法很像的。{manager && `沒有開放給你的資料找不到，要確認的話請問管理者（${manager}）。`}</p>
+              {near ? null : ask} <TellMissing key={text} tables={tables} text={text} /></>
           )}
         </div>
       )}
       {how !== 'near' && total > 0 && <Hint role="status">{own.length ? `找到 ${total.toLocaleString()} 筆` : `有 ${all.length} 張表提到`}，最像的在前面。</Hint>}
-      {places.length > 0 && <p className="find-hand">「{text}」填在{[...new Set(places.map((p) => `「${p.table.name}」的「${p.field.name}」`))].slice(0, 4).join('、')}。{over && '看起來都已經結束，多半不用換。'}<button className={over ? 'link' : undefined} onClick={() => setHanding(true)}>{aboutPeople(places) ? '全部交給別人' : '全部換成別的'}</button></p>}
-      {handing && <HandOver name={text} tables={tables} places={places} onClose={() => setHanding(false)} onDone={onChanged} />}
+      {places.length > 0 && <p className="find-hand">「{text}」填在{[...new Set(places.map((p) => `「${p.table.name}」的「${p.field.name}」`))].slice(0, 4).join('、')}。{over && '看起來都已經結束，多半不用換。'}<button className={over ? 'link' : undefined} disabled={stale} onClick={() => setHanding(true)}>{aboutPeople(places) ? '全部交給別人' : '全部換成別的'}</button></p>}
+      {handing && <HandOver all name={text} tables={tables} places={places} onClose={() => setHanding(false)} onDone={onChanged} />}
       {main.map((t) => <Section key={t.table.name} db={db} tables={tables} {...t} terms={terms} onShow={onShow} />)}
       {others.length > 0 && (
         <div className="find-others"><h2>也提到「{terms.join(' ') || text}」的紀錄</h2>

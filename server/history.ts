@@ -1,5 +1,5 @@
 import type pg from 'pg'
-import { periodRange, seesAll, splitMulti, type CellValue, type Clock, type FieldEdit, type HistoryEntry, type News, type Row, type Table, type TableAdd, type TableEdit, type TableImport, type WeekTable } from '../shared/types.ts'
+import { periodRange, seesAll, splitMulti, type CellValue, type Clock, type FieldEdit, type FieldKind, type HistoryEntry, type News, type Row, type Table, type TableAdd, type TableEdit, type TableImport, type WeekTable } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { bringBack, followRows } from './comments.ts'
 import { quote, type Db } from './db.ts'
@@ -17,6 +17,12 @@ const DAYS = 365
 export interface Entry { id: string; action: HistoryEntry['action'] | 'link'; was?: string; deletedAt?: string; before?: Row; after?: Row }
 
 interface SavedUpdate { id: string; row: string; at: string; by: string; via: string | null; payload: Buffer }
+
+/** 一欄從 was 變成 now：沒有 was 是新增，沒有 now 是刪除。seen 是當時看得到這一欄、又訂閱這張表的人。 */
+export interface ColumnChange { was: { name: string; kind: FieldKind } | null; now: { name: string; kind: FieldKind } | null; seen: string[] }
+export interface ColumnStep extends ColumnChange { user: string; by: string; inside: boolean }
+/** 記欄位怎麼改的那種紀錄。 */
+export const COLUMNS = 'columns'
 
 interface Change { attnum: number; before: CellValue; after: CellValue; /** 當時是圖片或附件欄位；文字欄裡的代號不算，後來換了類型也不能從這裡打開。 */ held?: true }
 
@@ -138,6 +144,21 @@ export class RowHistory {
     this.#secrets = new Secrets(secret, 'tabloom row history')
   }
 
+  /** 記下誰改了這張表的欄位，給訂閱的人看。不是某一筆的修改，所以 table_oid 是 0、row_id 是表格的編號，其他讀取紀錄的地方都讀不到。 */
+  async saveColumns(db: Db, owner: Owner, oid: string, changes: ColumnChange[]) {
+    // 調整可能花很久，記的是改好的時候，才不會算成已經看過的。
+    await db.query(`insert into tabloom.history (database_id, user_id, table_oid, row_id, action, payload, at) values ($1, $2, 0, $3, $4, $5, clock_timestamp())`,
+      [owner.database, owner.user, oid, COLUMNS, this.#secrets.encrypt(JSON.stringify(changes), owner.database)])
+  }
+
+  /** from 起這張表的欄位怎麼變了，照先後；inside 是在 to 以前。 */
+  async columns(database: string, oid: string, { from, to }: { from: string; to: string }): Promise<ColumnStep[]> {
+    const { rows } = await this.#db.query<{ user: string; by: string; inside: boolean; payload: Buffer }>(
+      `select h.user_id::text as "user", u.email as by, h.at < $4::timestamptz as inside, h.payload from tabloom.history h join tabloom.users u on u.id = h.user_id
+        where h.database_id = $1 and h.table_oid = 0 and h.row_id = $2 and h.action = '${COLUMNS}' and h.at >= $3 order by h.id`, [database, oid, from, to])
+    return rows.flatMap(({ payload, ...r }) => (this.#open(payload, database) as unknown as ColumnChange[]).map((c) => ({ ...r, ...c })))
+  }
+
   async purge() {
     await this.#db.query('delete from tabloom.history where at < now() - make_interval(days => $1)', [DAYS])
   }
@@ -170,6 +191,7 @@ export class RowHistory {
     // 匯入時新增的編號記在一起，要另外改；新增的資料由 #starts 分辨，不必逐次檢查。
     const [taken, since] = [[...moved.values(), ...back.map((k) => k.id)], back.map((k) => k.deletedAt).sort()[0]]
     if (taken.length) await this.#renumber(this.#db, owner.database, oid, taken, moved, moved.size ? undefined : since)
+    await this.#fresh(this.#db, owner.database, table.name, kept.filter((k) => k.action === 'insert').map((k) => k.id))
     const timed = (action: Entry['action']) => kept.filter((k) => k.action === action).map((k) => ({ id: k.id, at: k.deletedAt ?? null }))
     await followRows(this.#db, owner.database, oid, { taken: timed('insert').map((k) => k.id), moved, gone: timed('delete'), back: timed('restore') })
     const { rows } = await this.#db.query<{ id: string }>(
@@ -192,6 +214,11 @@ export class RowHistory {
       `update tabloom.history h set table_oid = -h.table_oid from unnest($3::text[], $4::timestamptz[]) as x(id, since)
         where h.database_id = $1 and h.table_oid = $2 and h.row_id = x.id and h.action <> 'delete' and (x.since is null or h.at > x.since)`,
       [database, oid, ids, ids.map((_, i) => since[i] ?? null)])
+  }
+
+  /** 編號以前給別筆用過時，AI 替那一筆填了什麼和現在這一筆無關。 */
+  async #fresh(db: Db, database: string, table: string, ids: string[]) {
+    if (ids.length) for (const t of ['projected', 'project_answers']) await db.query(`delete from tabloom.${t} d using tabloom.projections p where p.id = d.projection_id and p.database_id = $1 and p.table_name = $2 and d.row_id = any($3)`, [database, table, ids])
   }
 
   /** 以前的匯入新增過這幾個編號的，不再算是現在這一筆；moved 是改過編號的，舊的換成新的。 */
@@ -227,6 +254,7 @@ export class RowHistory {
     await this.#release(db, owner.database, oid, added)
     if (added.length) await this.#renumber(db, owner.database, oid, added)
     await followRows(db, owner.database, oid, { taken: added })
+    await this.#fresh(db, owner.database, table.name, added)
     const payload = this.#secrets.encrypt(JSON.stringify({ file, added: pack(added), edits: pack(edits) }), owner.database)
     const { rows } = await db.query<{ id: string }>(
       `insert into tabloom.history (database_id, user_id, table_oid, row_id, action, payload) values ($1, $2, $3, $4, $5, $6) returning id::text`,

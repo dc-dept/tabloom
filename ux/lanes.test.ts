@@ -79,7 +79,14 @@ test('原本的看板選「分成幾排」就分開，選回「不分」就和�
     await page.getByLabel('分成幾排').last().selectOption('負責人')
     await page.getByRole('button', { name: '建立看板' }).click()
     await page.locator('.lane').first().waitFor()
-    expect((await world.pool.query(`select config->'timeline' as t from tabloom.views where kind = 'kanban' order by id desc limit 1`)).rows[0].t).toEqual({ lane: '負責人' })
+    const last = async () => (await world.pool.query(`select name, config->>'by' as by, config->'timeline' as t from tabloom.views where kind = 'kanban' order by id desc limit 1`)).rows[0]
+    expect((await last()).t).toEqual({ lane: '負責人' })
+    // 選單直接列出「每個人手上的事」，不用知道要分成幾排。
+    await page.locator('[data-guide=views]').click()
+    await page.locator('.layouts button', { hasText: '每個人手上的事' }).click()
+    await page.getByRole('button', { name: '建立看板' }).click()
+    await expect.poll(async () => (await last()).name).toBe('每個人手上的事')
+    expect(await last()).toMatchObject({ by: '狀態', t: { lane: '負責人' } })
   } finally { await page.context().close(); await world.close() }
 })
 
@@ -104,9 +111,11 @@ test('手機上按住卡片拖到別人那一排，或用「移到」選', { tim
     await card.waitFor()
     await shot(page, 'lanes-phone')
     const names = await page.locator('.lane h3 .ellipsis').allTextContents(), next = names[names.indexOf('林小姐') + 1] ?? names[names.indexOf('林小姐') - 1]!
-    await card.evaluate((e) => e.scrollIntoView({ block: 'center' }))
+    // 每種狀態由上往下排，不用左右捲；讓兩個人都在畫面裡再拖。
+    expect(await page.locator('.lanes').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true)
+    await cell(page, next, '待處理').evaluate((e) => e.scrollIntoView({ block: 'end' }))
     const a = (await card.boundingBox())!, b = (await cell(page, next, '待處理').boundingBox())!
-    await fingerDrag(page, [a.x + 50, a.y + 20], [b.x + 60, b.y + 20])
+    await fingerDrag(page, [a.x + 50, a.y + 20], [b.x + 60, b.y + 14])
     await expect.poll(async () => (await now('修印表機')).w).toBe(next)
     expect((await now('修印表機')).s).toBe('待處理')
     expect(await page.locator('[role=dialog], .panel').count()).toBe(0)
@@ -115,4 +124,21 @@ test('手機上按住卡片拖到別人那一排，或用「移到」選', { tim
     await card.locator('select.move-to').selectOption({ label: '林小姐' })
     await expect.poll(() => now('修印表機')).toEqual({ s: '進行中', w: '林小姐' })
   } finally { await page.context().close(); await world.close() }
+})
+
+test('卡片的字很長時，每一排的欄仍然對齊上面的標題，不會拖到標題下面卻存成別的狀態', { timeout: 60_000 }, async () => {
+  const { world, now } = await repairs()
+  await world.pool.query(`update public."報修" set "事情" = '換地毯，要先把會議室的桌椅搬到走廊再請廠商量尺寸，量完請款，搬回來之前先吸塵' where "事情" = '換地毯'`)
+  const page = await world.open(browser)
+  try {
+    await go(page)
+    await page.locator('.lane li', { hasText: '領鑰匙' }).waitFor()
+    await shot(page, 'aligned')
+    const heads = await page.locator('.lanes-head h2').evaluateAll((all) => all.map((h) => Math.round(h.getBoundingClientRect().left)))
+    for (const lane of await page.locator('.lane').all()) expect(await lane.locator('.lane-cell').evaluateAll((all) => all.map((c) => Math.round(c.getBoundingClientRect().left)))).toEqual(heads)
+    const title = (await page.locator('.lanes-head h2', { hasText: '已完成' }).boundingBox())!, row = (await cell(page, '林小姐', '待處理').boundingBox())!
+    await page.locator('.lane li', { hasText: '修印表機' }).hover(); await page.mouse.down()
+    await page.mouse.move(title.x + 40, row.y + 30, { steps: 6 }); await page.mouse.move(title.x + 42, row.y + 32); await page.mouse.up()
+    await expect.poll(async () => (await now('修印表機')).s).toBe('已完成')
+  } finally { await world.close() }
 })
