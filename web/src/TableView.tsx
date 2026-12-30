@@ -117,7 +117,7 @@ type Month = { by: string; total: string; during: string }
 const leftOut = (skipped = 0) => (skipped ? `。其中 ${skipped} 筆剛被同事改過，沒有動` : '')
 
 
-export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** AI 想在這張表做、等我確認的。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; onMyAi: () => void; /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string, check?: boolean) => void }) {
+export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, canCreate, start, db, manager, table, view, openId, openField, tables, reload, onPasteData }: { /** AI 想在這張表做、等我確認的。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; onMyAi: () => void; /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 要看那一筆的哪一欄。 */ openField?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string, check?: boolean) => void }) {
   const api = useApi()
   const phone = usePhone(), side = useSide()
   const head = useRef<HTMLElement>(null)
@@ -156,10 +156,14 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   const next = doneText(table, dueBy)
   const history = useHistory(db, table.name)
   const [printing, setPrinting] = useState<{ page: RowPage; title: string; note: string; groupBy: Field[]; each: boolean; sign: boolean } | null>(null)
+  /** 還沒換到那一頁的那一筆。 */
+  const seeking = useRef(table.primaryKey ? openId : undefined)
   // 從同事給的連結進來，直接打開那一筆。
   useEffect(() => {
     if (openId === undefined || !table.primaryKey) return
     let current = true
+    // 表格也換到那一筆所在的那一頁。
+    if (now.current.page && !now.current.page.rows.some((r) => r.id === openId)) { seeking.current = openId; refresh() }
     api.query(table.name, { match: 'all', filters: [{ field: table.primaryKey, op: 'is', value: openId }], sorts: [], search: '', offset: 0, limit: 1 }).then(
       ({ rows: [row] }) => { if (!current) return; if (row) setPanel({ row }); else setError('連結裡的那一筆已經不在了，或是你沒有權限看。') },
       (e: Error) => { if (current) setError(e.message) })
@@ -365,8 +369,10 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     if (layout || isForm) return
     const abort = new AbortController()
     const timer = setTimeout(() => {
-      api.query(table.name, { ...JSON.parse(queryKey), limit: PAGE }, abort.signal).then(
+      const at = seeking.current
+      api.query(table.name, { ...JSON.parse(queryKey), limit: PAGE, ...(at !== undefined && { at }) }, abort.signal).then(
         (p) => {
+          if (at !== undefined && seeking.current === at) { seeking.current = undefined; if (!group) setOffset(p.first) }
           // 只清掉讀取失敗的訊息；「沒有儲存」的原因要留著給人看。
           if (loadFailed.current) setError('')
           loadFailed.current = false
@@ -1432,7 +1438,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
               arrangement={arrangement} onArrange={arrange} onMoveField={moveField} onAdd={(preset, labels) => setPanel({ row: null, preset, labels })} canAppend={table.can.insert && !needsForm && lastPage}
               checked={checked} onCheckAll={!group && total > page.rows.length && total <= MAX_CHANGES ? () => { chooseAll().catch(fail) } : null} onCheck={(ids) => { setFar(known()); setChecked(ids) }} onSave={saveCell} onSettle={payOff} onClear={clear} onFixed={(f) => setError(`${whyFixed(f)}。`)} onPaste={paste} unplaced={notice?.next && 'cells' in notice.next ? notice.next.cells : undefined}
               onError={(m) => setError(m)} onOpen={openRow} onDuplicate={duplicate} added={arrived} onContinue={series ? () => setModal({ type: 'series' }) : null} onDelete={askRemove}
-              onAddField={() => setModal({ type: 'field', field: null })}
+              onAddField={() => setModal({ type: 'field', field: null })} aim={openId} aimField={openField}
               onSort={(f, desc) => change({ ...config, sorts: [{ field: f.name, desc }] })} fresh={fresh} onLook={shared ? (field) => setModal({ type: 'look', field }) : null} onMark={shared ? (field) => setModal({ type: 'marks', field }) : null} onHide={(f) => { change({ ...config, hidden: [...config.hidden, f.name] }); setTool('hide') }}
               gains={gains} onGain={(g) => gain(g.action)}
               onChangeAll={table.can.update && table.primaryKey && total > 0 && total <= MAX_CHANGES ? (field) => { everyRow().then((rows) => setModal({ type: 'bulk', rows, field })).catch(fail) } : null}
@@ -1468,7 +1474,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         )}
         {panel && (
           <AddOption value={table.can.alter ? addOption : null}>
-          <RecordPanel onAddField={table.can.alter && panel.row ? () => { reopen.current = panel.row; setPanel(null); setModal({ type: 'field', field: null }) } : undefined} order={ordered} key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} more serial={!panel.row && serial ? { field: serial.field, at: (values) => { const code = codeFor(serial, values); return code && codeAt(code) } } : undefined} presetLabels={panel.labels} showHistory={panel.showHistory} done={panel.row?.id && next ? { text: next, run: () => setModal({ type: 'next', rows: [panel.row!] }) } : null} reply={panel.settle} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onNext={following ? openNext : undefined} like={like ? JSON.parse(like) : undefined} onDelete={() => askRemove([panel.row!])}
+          <RecordPanel aim={panel.row && panel.row.id === openId ? openField : undefined} onAddField={table.can.alter && panel.row ? () => { reopen.current = panel.row; setPanel(null); setModal({ type: 'field', field: null }) } : undefined} order={ordered} key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} more serial={!panel.row && serial ? { field: serial.field, at: (values) => { const code = codeFor(serial, values); return code && codeAt(code) } } : undefined} presetLabels={panel.labels} showHistory={panel.showHistory} done={panel.row?.id && next ? { text: next, run: () => setModal({ type: 'next', rows: [panel.row!] }) } : null} reply={panel.settle} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onNext={following ? openNext : undefined} like={like ? JSON.parse(like) : undefined} onDelete={() => askRemove([panel.row!])}
             onRecent={() => setModal({ type: 'recent' })} onRelated={(text) => {
               say(text, false); refresh()
               // 統計的欄位也跟著變，不必重新打開。

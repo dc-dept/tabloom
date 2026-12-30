@@ -510,11 +510,11 @@ export function Timeline(props: LayoutProps) {
     const tooMany = page && page.total > page.rows.length ? `超過 ${MAX} 筆，先篩選再記` : undefined
     const people = owner
     return [
-      { name: '負責人', what: people ? `用「${people.name}」這一欄，寫在日期旁邊。想看誰的時間撞在一起：圖上方「每一列」選「同一個『${people.name}』的事」。` : '每件事誰做，寫在日期旁邊；也能一個人排一列，看誰的時間撞在一起。', on: !!people, always: !!people, blocked, turn: async () => { const field = await make('負責人', 'select'); if (field && !saved.color) await share({ color: field }) } },
-      one('wait', wait, ownLinks.filter((f) => f !== part && (f.kind === 'links' || f.name !== '屬於哪個大項')), '要等哪幾件', '先後', '哪件要等哪件做完。前面延後了，後面跟著延。', 'links'),
-      one('mark', mark, table.fields.filter((f) => f.kind === 'checkbox' && /里程碑|重要|關鍵/.test(f.name)), '里程碑', '里程碑', '重要的日子，例如驗收、啟用，圖上畫成 ◆。', 'checkbox'),
-      one('part', lane ? undefined : part, ownLinks.filter((f) => f.kind === 'link' && f !== wait), '屬於哪個大項', '大項小項', `${phone ? '' : '按名稱旁邊的「＋」在那一件底下加小項，或'}點一下橫條${phone ? '，' : ''}選它屬於哪個大項。大項的起訖自動照小項算。${lane ? '勾選後，每一列會改回一件事。' : ''}`, 'link', { lane: undefined }),
-      { name: '和原定計畫比', what: planStart && bars.some((b) => b.was) ? '原定的日期已經記好了。改了日期，就看得出每件晚了或早了幾天。計畫重新談定時，才需要按下面的按鈕。' : '把現在的日期記下來當作原定計畫，之後改了日期，就看得出每件晚了或早了幾天。', on: !!planStart, blocked: oldStart ? undefined : blocked ?? tooMany,
+      { name: '負責人', what: people ? `用「${people.name}」這一欄，寫在日期旁邊。` : '每件事誰做，寫在日期旁邊。', on: !!people, always: !!people, blocked, turn: async () => { const field = await make('負責人', 'select'); if (field && !saved.color) await share({ color: field }) } },
+      one('wait', wait, ownLinks.filter((f) => f !== part && (f.kind === 'links' || f.name !== '屬於哪個大項')), '要等哪幾件', '先後', '前面延後了，後面跟著延。', 'links'),
+      one('mark', mark, table.fields.filter((f) => f.kind === 'checkbox' && /里程碑|重要|關鍵/.test(f.name)), '里程碑', '里程碑', '重要的日子，畫成 ◆。', 'checkbox'),
+      one('part', lane ? undefined : part, ownLinks.filter((f) => f.kind === 'link' && f !== wait), '屬於哪個大項', '大項小項', `${phone ? '點一下橫條，選它屬於哪個大項。' : '按名稱旁邊的「＋」加小項。'}${lane ? '每一列會改回一件事。' : ''}`, 'link', { lane: undefined }),
+      { name: '和原定計畫比', what: planStart && bars.some((b) => b.was) ? '原定的日期已經記好了。' : '記下現在的日期，之後看得出晚了幾天。', on: !!planStart, blocked: oldStart ? undefined : blocked ?? tooMany,
         turn: async (on) => {
           if (!on) return share({ planStart: undefined, planEnd: undefined })
           const from = oldStart?.name ?? await make('原定開始日', 'date'), until = !end ? undefined : oldEnd?.name ?? await make('原定完成日', 'date') ?? undefined

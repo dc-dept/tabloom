@@ -90,6 +90,9 @@ interface Props {
   onHide: (field: Field) => void
   /** 剛新增的那一筆，捲過去並標出來。 */
   fresh: string | null
+  /** 從連結打開的那一筆與那一欄，捲過去並標出來。 */
+  aim?: string
+  aimField?: string
   /** 不能調整大家看到的畫面時是 null。 */
   onLook: ((field: Field) => void) | null
   onMark: ((field: Field) => void) | null
@@ -126,7 +129,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onSettle, onClear, onFixed, onPaste, unplaced, onError, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onBring, onDeleteField, onSort, onReplace, onPart, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onGate, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh }: Props) {
+export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onSettle, onClear, onFixed, onPaste, unplaced, onError, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onBring, onDeleteField, onSort, onReplace, onPart, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onGate, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh, aim, aimField }: Props) {
   const { rows } = page
   const { db, tables } = useContext(LinkedTables)
   /** 挑好的那一筆可以直接打開；看不到的表格不行。 */
@@ -255,6 +258,20 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
     const timer = setTimeout(() => row.removeAttribute('data-pointed'), 4000)
     return () => { clearTimeout(timer); row.removeAttribute('data-pointed') }
   }, [fresh, rows.some((x) => x.id === fresh)])
+
+  const aimed = rows.findIndex((x) => aim !== undefined && x.id === aim)
+  useEffect(() => {
+    if (aimed < 0) return
+    const c = fields.findIndex((f) => f.name === aimField)
+    // 選起來，右邊打開那一筆讓表格變窄時，這一格還是看得到。
+    if (c >= 0) select({ r: aimed, c })
+    const at = grid.current!.querySelector(c >= 0 ? `[data-cell="${aimed}-${c}"]` : `tr[data-id="${CSS.escape(aim!)}"]`)
+    if (!at) return
+    at.scrollIntoView({ block: 'center', inline: 'nearest' })
+    at.setAttribute('data-pointed', '')
+    const timer = setTimeout(() => at.removeAttribute('data-pointed'), 4000)
+    return () => { clearTimeout(timer); at.removeAttribute('data-pointed') }
+  }, [aim, aimField, aimed >= 0, offset])
 
   // 合計排到最前面了，原本捲在右邊的話會看不到。
   useEffect(() => { if (brief) grid.current!.scrollLeft = 0 }, [brief])

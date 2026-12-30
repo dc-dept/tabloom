@@ -2039,3 +2039,7 @@ th:has(+ .add) > .resizer { right: 0; }
   .timeline > .link, .timeline .time-main > .link { align-self: flex-start; justify-self: start; }
 }
 .gallery .no-photo { font-size: 13px; }
+/* 要處理的：內容與說明點了就到那一格，看起來還是原本的樣子。 */
+.todo-what a:has(> b) { color: inherit; font-weight: inherit; }
+.todo-what a.todo-why { color: var(--danger); font-weight: inherit; }
+.todo-what a:is(:hover, :focus-visible) { text-decoration: underline; }

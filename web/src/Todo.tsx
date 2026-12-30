@@ -216,7 +216,7 @@ function DueCard({ db, reminder, table, view, field, rows, total, onOpen, onAppl
       <ul>{rows.map((r) => {
         const days = field && daysLeft(field, r.values[field.name])
         return (
-          <li key={r.id}><div className="todo-body-of"><div className="todo-what"><Title db={db} table={table} row={r} />{field && <b data-late={days !== null && days < 0 ? true : undefined}>{display(field, r)}{days !== null && `（${daysText(days)}）`}</b>}</div><Context table={table} row={r} not={[field?.name]} /></div>
+          <li key={r.id}><div className="todo-body-of"><div className="todo-what"><Title db={db} table={table} row={r} field={field?.name} />{field && <b data-late={days !== null && days < 0 ? true : undefined}>{display(field, r)}{days !== null && `（${daysText(days)}）`}</b>}</div><Context table={table} row={r} not={[field?.name]} /></div>
             {done && field && <div className="todo-acts"><button onClick={() => setDoing(r)}>{done}</button></div>}</li>
         )
       })}</ul>
@@ -295,8 +295,8 @@ function Tip({ db, table, tip, from, busy, onTake, onRight }: { db: string; tabl
 const fixed = (i: SuspectItem) => i.fix!.label ? `已改回「${i.fix!.label}」` : `${i.ids.length > 1 ? `${i.ids.length.toLocaleString()} 筆` : ''}已改成「${/^-?\d+$/.test(i.fix!.value) && !i.fix!.sure ? num(i.fix!.value) : i.fix!.value}」`
 const DoneItem = ({ name, text, undo }: { name: string; text: string; undo: () => Promise<void> }) => <li className="todo-over"><span>✓ {name}　{text}</span><button className="link" onClick={() => void undo()}>復原</button></li>
 
-function Title({ db, table, row }: { db: string; table: Table; row: Row }) {
-  return <a href={linkTo(db, table.name, row.id!)} title="打開這一筆">{titleOf(table, row)}</a>
+function Title({ db, table, row, field }: { db: string; table: Table; row: Row; /** 要看的那一欄。 */ field?: string }) {
+  return <a href={linkTo(db, table.name, row.id!, field)} title="打開這一筆">{titleOf(table, row)}</a>
 }
 
 const shown = (f: Field, v: string) => (f.kind === 'number' ? num(v) : f.kind === 'date' ? v.replaceAll('-', '/') : v)
@@ -324,6 +324,7 @@ function Item({ db, table, field, other, kind, item, now, why, tip, onTake, aske
   const row = item.rows[0]
   if (!row) return null
   const many = kind === 'spelling' && item.ids.length > 1
+  const cell = (f: Field) => linkTo(db, table.name, row.id!, f.name)
   const form = editing && <EditHere key={`${editing.field.name} ${editing.row.id}`} field={editing.field} row={editing.row} busy={busy} onCancel={() => setEditing(null)} onSave={(v) => run(() => onSave(editing.field, editing.row, v))} />
   const ask = <button className="link" title="只記在這裡，不會改到資料" disabled={busy} onClick={() => onAsk(!asked)}>{asked ? '不用問了' : '加進要問人的'}</button>
   const right = <button className="link" disabled={busy} onClick={onRight}>{kind === 'repeat' ? '沒有重複，都是對的' : kind === 'spelling' ? '本來就是兩種' : '這是對的'}</button>
@@ -337,7 +338,7 @@ function Item({ db, table, field, other, kind, item, now, why, tip, onTake, aske
     return (
       <li ref={box}><div className="todo-what"><b>{text(field, row)}</b><span>有 {item.rows.length} 筆</span></div>
         {item.rows.map((r) => (
-          <div key={r.id} className="todo-twin"><Title db={db} table={table} row={r} /><p className="todo-context">{differ.filter((f) => f.kind !== 'longtext').slice(0, 5).map((f) => <span key={f.name}><span className="hint">{f.name}</span> {text(f, r) || '（空白）'}</span>)}</p>
+          <div key={r.id} className="todo-twin"><Title db={db} table={table} row={r} field={field.name} /><p className="todo-context">{differ.filter((f) => f.kind !== 'longtext').slice(0, 5).map((f) => <span key={f.name}><span className="hint">{f.name}</span> {text(f, r) || '（空白）'}</span>)}</p>
             <span className="todo-acts">{edit(field, r, `改這筆的「${field.name}」`)}{table.can.delete && table.restorable && item.rows.every((x) => titleOf(table, x) === titleOf(table, r)) && <button disabled={busy} onClick={() => run(() => remove(r))}>刪掉這筆</button>}</span>
             {r === twin && said}{editing?.row === r && form}</div>
         ))}
@@ -349,11 +350,11 @@ function Item({ db, table, field, other, kind, item, now, why, tip, onTake, aske
   }
   return (
     <li ref={box}><div className="todo-body-of">
-      <div className="todo-what">{many ? <span>「<b>{String(now)}</b>」{item.ids.length.toLocaleString()} 筆</span> : <><Title db={db} table={table} row={row} />
-        {other && kind === 'order' && <span><span className="hint">{other.name}</span> <b>{text(other, row)}</b></span>}
-        {!item.past && <span><span className="hint">{field.name}</span> <b>{text(field, row) || '（空白）'}</b></span>}</>}
+      <div className="todo-what">{many ? <span>「<b>{String(now)}</b>」{item.ids.length.toLocaleString()} 筆</span> : <><Title db={db} table={table} row={row} field={field.name} />
+        {other && kind === 'order' && <span><span className="hint">{other.name}</span> <a href={cell(other)} title="到這一格"><b>{text(other, row)}</b></a></span>}
+        {!item.past && <span><span className="hint">{field.name}</span> <a href={cell(field)} title="到這一格"><b>{text(field, row) || '（空白）'}</b></a></span>}</>}
         {item.past && <span className="todo-past">{item.past.map((p, i) => <span key={i}>{i === 0 && <><del>{textOf(field, p.before, p)}</del> → </>}{textOf(field, p.after, p)} <span className="hint">{short(p.by)} {day.format(new Date(p.at))}</span>{i < item.past!.length - 1 && ' → '}</span>)}</span>}
-        {why && <span className="todo-why">{why}</span>}{asked && <span className="todo-asked">要問人</span>}
+        {why && (many ? <span className="todo-why">{why}</span> : <a className="todo-why" href={cell(field)} title="到這一格">{why}</a>)}{asked && <span className="todo-asked">要問人</span>}
         {kind === 'spelling' && <span className="hint">「{item.fix!.value}」有 {item.count!.toLocaleString()} 筆</span>}
         {kind === 'number' && item.usual && <span className="hint">{other && row.values[other.name] ? `${text(other, row)}多半` : '平常'}在 {num(item.usual[0])} 到 {num(item.usual[1])} 之間</span>}</div>
       {!many && <Context table={table} row={row} not={[field.name, kind === 'order' ? other?.name : undefined]} />}
@@ -395,7 +396,7 @@ function NewsList({ db, news, tables, rows, onSeen }: { db: string; news: News; 
           <div key={name} className="todo-card"><h4>{name} <span className="hint">{people.map(short).join('、')}改了 {count >= 300 ? '300 筆以上' : `${count} 筆`}的{fields.slice(0, 4).map((f) => `「${f}」`).join('')}{fields.length > 4 && `等 ${fields.length} 欄`}</span></h4>
             <ul className="todo-news">{edits.slice(0, open === name ? 100 : 3).map((e) => {
               const f = table.fields.find((x) => x.name === e.field)!
-              return <li key={`${e.id} ${e.field}`}><a href={linkTo(db, name, e.row)}>{e.name || '未命名'}</a>的「{e.field}」<del>{textOf(f, e.before, e)}</del> → {textOf(f, e.after, e)} <span className="hint">{day.format(new Date(e.at))}　{short(e.by)}</span></li>
+              return <li key={`${e.id} ${e.field}`}><a href={linkTo(db, name, e.row, e.field)}>{e.name || '未命名'}</a>的「{e.field}」<del>{textOf(f, e.before, e)}</del> → {textOf(f, e.after, e)} <span className="hint">{day.format(new Date(e.at))}　{short(e.by)}</span></li>
             })}</ul>
             {edits.length > 3 && <button className="link" onClick={() => setOpen(open === name ? '' : name)}>{open === name ? '收起' : `再看其他 ${Math.min(edits.length, 100) - 3} 項`}</button>}</div>
         )
