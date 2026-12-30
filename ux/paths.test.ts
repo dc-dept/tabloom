@@ -4117,8 +4117,8 @@ test('本人填好新的內容，維護的人按一下就照改', { timeout: 30_
     await page.getByRole('button', { name: '看誰回覆了' }).click()
     await page.getByRole('button', { name: '照他說的改' }).first().waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-apply.png` })
-    await page.getByRole('button', { name: '這 2 位都照他們說的改' }).click()
-    await page.getByText('已照 2 位說的改好').waitFor()
+    await page.getByRole('button', { name: '這 2 筆都照他們說的改' }).click()
+    await page.getByText('已照 2 筆回覆改好').waitFor()
     await expect.poll(() => page.getByText(/要你修改的/).count()).toBe(0)
     expect((await world.pool.query(`select from 通訊錄 where 分機 = '3999' or 座位 = '5 樓 C9'`)).rowCount).toBeGreaterThan(1)
   } finally {
