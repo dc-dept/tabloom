@@ -2134,3 +2134,10 @@ th:has(+ .add) > .resizer { right: 0; }
 .popover > label + .tool { align-self: end; }
 /* 裡面有一排可以左右滑的按鈕時，不能把整個畫面撐寬，手機上會整頁往左偏。 */
 .table-head > .toolbar, .toolbar > .popover, .toolbar > .popover > * { min-width: 0; max-width: 100%; }
+
+/* 正在看的畫面標籤：再按一次就能改名、刪除。 */
+.tab-more { margin-left: 4px; font-size: 11px; opacity: .7; }
+.tabs > .popover.menu { position: fixed; right: auto; min-width: 150px; }
+.comments li[data-editing] { opacity: .5; }
+.row-actions { display: inline-flex; flex: none; align-items: center; gap: 10px; }
+.manage-channel { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; } .manage-channel input { width: 12em; }

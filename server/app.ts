@@ -672,6 +672,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.get<Params>('/api/databases/:db/requests/mine', async (req) => requests.mine(req.params.db, req.me!.id, await accessOf(req)))
   app.post<Params & { Body: { access: 'view' | 'edit'; note: string } }>('/api/databases/:db/requests', { schema: { body: object({ access: shareAccess, note: { type: 'string', maxLength: 500 } }, ['access', 'note']) } },
     async (req) => { await requests.ask(req.params.db, req.me!.id, req.body.access, req.body.note.trim(), await accessOf(req)); return {} })
+  app.delete<Params>('/api/databases/:db/requests/mine', async (req) => { await requests.withdraw(req.params.db, req.me!.id); return {} })
   app.get<Params>('/api/databases/:db/requests', async (req) => { await databases.requireOwner(req.params.db, req.me!.id); return requests.list(req.params.db) })
   app.post<ShareRequest & { Body: { access: 'view' | 'edit'; hidden?: string[]; until?: string | null } }>('/api/databases/:db/requests/:id/approve',
     { schema: { params: object({ db: id, id }, ['db', 'id']), body: object({ access: shareAccess, hidden: list(name, 1000), until }, ['access']) } },
@@ -704,6 +705,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.post<AccountRequest>('/api/databases/:db/accounts/:id/password', accountParams,
     async (req) => databases.resetAccount(req.params.db, req.me!.id, req.params.id))
 
+  app.patch<AccountRequest & { Body: { name: string; access: AppAccount['access'] } }>('/api/databases/:db/accounts/:id',
+    { schema: { ...accountParams.schema, body: object({ name, access: { type: 'string', enum: ['view', 'edit'] } }, ['name', 'access']) } },
+    async (req) => databases.changeAccount(req.params.db, req.me!.id, req.params.id, req.body.name, req.body.access))
+
   app.delete<AccountRequest>('/api/databases/:db/accounts/:id', accountParams,
     async (req) => { await databases.removeAccount(req.params.db, req.me!.id, req.params.id); return {} })
 
@@ -713,8 +718,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   // 金鑰看不到的表格直接不選，所以沒有 hidden。
   const fixedCondition = { match, filters: fixedFilters }, closedColumns = { type: 'object', maxProperties: 2000, propertyNames: name, additionalProperties: { type: 'string', enum: ['mask', 'hide'] } }
   const keyLimits = { type: 'object', maxProperties: 1000, propertyNames: name, additionalProperties: object({ ...fixedCondition, columns: closedColumns }, ['match', 'filters']) }
-  type KeyBody = { tables: string[]; limits?: Record<string, RowLimit> }
-  app.post<Params & { Body: { name: string } & KeyBody }>('/api/databases/:db/keys',
+  type KeyBody = { name?: string; tables: string[]; limits?: Record<string, RowLimit> }
+  app.post<Params & { Body: KeyBody & { name: string } }>('/api/databases/:db/keys',
     { schema: { body: object({ name, tables: keyTables, limits: keyLimits }, ['name', 'tables']) } },
     async (req) => databases.addKey(req.params.db, req.me!.id, req.body.name, req.body.tables, req.body.limits))
 
@@ -726,8 +731,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   })
 
   app.put<AccountRequest & { Body: KeyBody }>('/api/databases/:db/keys/:id',
-    { schema: { ...accountParams.schema, body: object({ tables: keyTables, limits: keyLimits }, ['tables']) } },
-    async (req) => { await databases.setKeyTables(req.params.db, req.me!.id, req.params.id, req.body.tables, req.body.limits); return {} })
+    { schema: { ...accountParams.schema, body: object({ name, tables: keyTables, limits: keyLimits }, ['tables']) } },
+    async (req) => { await databases.setKeyTables(req.params.db, req.me!.id, req.params.id, req.body.tables, req.body.limits, req.body.name); return {} })
 
   app.post<AccountRequest>('/api/databases/:db/keys/:id/token', accountParams,
     async (req) => databases.renewKey(req.params.db, req.me!.id, req.params.id))
@@ -1439,6 +1444,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const { target, cat } = await load(req)
       return checkRule(target, cat, cat.table(req.params.table), req.body)
     })
+
+  // 改一條規則：新的檢查過才換掉舊的，不符合時舊的照樣在擋。
+  app.put<{ Params: TableParams & { rule: string }; Body: NewRule }>('/api/databases/:db/tables/:table/rules/:rule', { schema: { body: newRule } },
+    (req) => alter(req, (mine) => {
+      const table = own(req, mine)
+      if (!table.rules.some((r) => r.name === req.params.rule)) throw new UserError('這條規則已經移除，或用到你看不到的欄位。', 404)
+      for (const f of ruleFields(req.body)) mine.field(table, f)
+    }, async (tx, cat) => { await createRule(tx, cat, cat.table(req.params.table), req.body, req.params.rule); return {} }))
 
   app.post<{ Params: TableParams; Body: NewRule }>('/api/databases/:db/tables/:table/rules', { schema: { body: newRule } },
     (req) => alter(req, (mine) => { const table = own(req, mine); for (const f of ruleFields(req.body)) mine.field(table, f) }, async (tx, cat) => { await createRule(tx, cat, cat.table(req.params.table), req.body); return {} }))
@@ -2298,17 +2311,19 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return raw.trim()
   }
 
-  app.post<{ Params: TableParams; Body: { kind?: ViewKind; name: string; config: ViewConfig; mine?: boolean } }>('/api/databases/:db/tables/:table/views',
-    { schema: { body: object({ kind: { type: 'string', enum: ['grid', 'kanban', 'calendar', 'timeline', 'gallery', 'chart', 'overview', 'form', 'across'] }, name, config: viewConfig, mine: { type: 'boolean' } }, ['name', 'config']) } },
+  app.post<{ Params: TableParams; Body: { kind?: ViewKind; name: string; config: ViewConfig; mine?: boolean; was?: string } }>('/api/databases/:db/tables/:table/views',
+    { schema: { body: object({ kind: { type: 'string', enum: ['grid', 'kanban', 'calendar', 'timeline', 'gallery', 'chart', 'overview', 'form', 'across'] }, name, config: viewConfig, mine: { type: 'boolean' }, was: { type: 'string', pattern: '^\\d{1,18}$' } }, ['name', 'config']) } },
     async (req) => {
       const { cat } = await load(req)
       const table = cat.table(req.params.table)
       // 只給自己看的不影響別人，看得到這張表就能存；表單是要給別人填的。
       const mine = !!req.body.mine && req.body.kind !== 'form'
       if (!mine) checkArrange(table)
+      // 用回原本的編號，就會出現在原本放它的報告裡；報告會送到頻道時，和修改一樣只有管理者能決定。
+      if (req.body.was && !await databases.isOwner(req.params.db, req.me!.id) && await deliveries.toChannel(req.params.db, req.body.was)) throw new UserError('這會自動送到 Teams 的頻道，所以只有管理者能放回來。', 403)
       // 看不到的題目不能寫進來，之後開放時才不會帶出去。
       const { form } = req.body.config, known = (name: string) => table.fields.some((f) => f.name === name)
-      const view = await cat.meta.createView(table.name, req.body.kind ?? 'grid', viewName(req.body.name), { ...req.body.config, form: form && { ...withRules(form, renameRules(form, (name) => (known(name) ? name : null))), fields: form.fields.filter(known), required: form.required.filter(known) }, across: req.body.config.across && seenAcross(cat.tables, table.name, req.body.config.across), anyone: undefined }, mine)
+      const view = await cat.meta.createView(table.name, req.body.kind ?? 'grid', viewName(req.body.name), { ...req.body.config, form: form && { ...withRules(form, renameRules(form, (name) => (known(name) ? name : null))), fields: form.fields.filter(known), required: form.required.filter(known) }, across: req.body.config.across && seenAcross(cat.tables, table.name, req.body.config.across), anyone: undefined }, mine, req.body.was)
       return { ...view, config: seenOnly(table, view.config, cat.tables) }
     })
 
@@ -2565,13 +2580,19 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const { mine, all, open } = await seats(req)
     return comments.people(mine, await all(), open, owner(req), req.params.table, req.params.id)
   })
+  const commentBody = object({ text: { type: 'string', maxLength: 2000 }, to: list(object({ user: id, mention: { type: 'boolean' }, fields: list(name, 2000) }, ['user', 'mention', 'fields']), 50) }, ['text'])
   app.post<{ Params: RowParams; Body: { text: string; to?: CommentTo[] } }>('/api/databases/:db/tables/:table/rows/:id/comments',
-    { schema: { body: object({ text: { type: 'string', maxLength: 2000 }, to: list(object({ user: id, mention: { type: 'boolean' }, fields: list(name, 2000) }, ['user', 'mention', 'fields']), 50) }, ['text']) } },
+    { schema: { body: commentBody } },
     async (req) => {
       await canTalk(req)
       const { mine, all, open } = await seats(req)
       return comments.add(mine, await all(), open, owner(req), req.params.table, req.params.id, req.body.text.trim(), req.body.to ?? [])
     })
+  app.patch<{ Params: DatabaseParams & { id: string }; Body: { text: string; to?: CommentTo[] } }>('/api/databases/:db/comments/:id', { schema: { body: commentBody } }, async (req) => {
+    await canTalk(req)
+    const { mine, all, open } = await seats(req)
+    return comments.edit(mine, await all(), open, owner(req), req.params.id, req.body.text.trim(), req.body.to ?? [])
+  })
   app.delete<{ Params: DatabaseParams & { id: string } }>('/api/databases/:db/comments/:id', async (req) => {
     await canTalk(req)
     const { mine, all } = await seats(req)
@@ -2758,6 +2779,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.post<Params & { Body: { name: string; url: string } }>('/api/databases/:db/channels', { schema: { body: object({ name, url: { type: 'string', minLength: 1, maxLength: 4000 } }, ['name', 'url']) } }, async (req) => {
     await databases.requireOwner(req.params.db, req.me!.id)
     return deliveries.addChannel(req.params.db, viewName(req.body.name), req.body.url)
+  })
+  app.patch<{ Params: DatabaseParams & { id: string }; Body: { name: string } }>('/api/databases/:db/channels/:id', { schema: { params: viewParams, body: object({ name }, ['name']) } }, async (req) => {
+    await databases.requireOwner(req.params.db, req.me!.id)
+    await deliveries.renameChannel(req.params.db, req.params.id, viewName(req.body.name))
+    return {}
   })
   app.delete<{ Params: DatabaseParams & { id: string } }>('/api/databases/:db/channels/:id', { schema: { params: viewParams } }, async (req) => {
     await databases.requireOwner(req.params.db, req.me!.id)

@@ -15,6 +15,7 @@ import { columnOf } from './samples.ts'
 import { clean } from './config.ts'
 import { betterName } from './Chart.tsx'
 import { ConfirmDialog, NameDialog, SaveViewDialog } from './dialogs.tsx'
+import { DeleteTableDialog, RenameTableDialog } from './TableDialogs.tsx'
 import { FieldDialog } from './FieldDialog.tsx'
 import { excelFrom, saveFile, saveRows, saveSheet } from './files.ts'
 import { minutesOf } from '../../shared/minutes.ts'
@@ -1223,6 +1224,15 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
               <button className="link" title="只是把篩選、排序這些設定改回來，填好的資料都還在" onClick={() => { setDraft(null); setOffset(0); setTool(null); setNotice(null) }}>回到原本的畫面</button>
             </span>
           )
+  /** 按錯了可以馬上放回來。 */
+  const dropView = async (gone: View) => {
+    await api.deleteView(gone.id)
+    const back = () => api.createView(table.name, gone.kind, gone.name, gone.config, gone.mine, gone.id).then(() => go(db, table.name, gone.id))
+    const text = gone.config.remind ? `不再提醒「${gone.name}」了` : `已刪除畫面「${gone.name}」，資料都還在`
+    if (view && view.id !== gone.id) say(text, back)
+    else { arrive(db, table.name, back, text); go(db, table.name) }
+    await reload()
+  }
   const tabs: Tab[] = [
       { key: '', name: '全部資料', current: !view, open: () => { if (!view) { setDraft(null); setOffset(0); setTool(null); setSearch('') } go(db, table.name) } },
       ...table.views.map((v) => ({ key: v.id, name: v.name, kind: v.kind, current: v.id === view?.id, mine: v.mine, open: () => go(db, table.name, v.id) })),
@@ -1232,7 +1242,10 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   /** 手機上放在表名旁邊，不多佔一行。 */
   const inTitle = phone && tabs.length > 1
   const switcher = (
-    <ViewTabs phone={phone} onAdd={shared ? () => { setTool(null); setAdding(true) } : null} tabs={tabs}>
+    <ViewTabs phone={phone} options={view && own ? [
+      { text: '改名', run: () => setModal({ type: 'renameView' }) },
+      { text: '刪除', danger: true, run: () => setModal({ type: 'deleteView' }) },
+    ] : []} onAdd={shared ? () => { setTool(null); setAdding(true) } : null} tabs={tabs}>
       {shared && <div className="anchor">
         <button className="link" data-guide="views" aria-expanded={adding} onClick={() => { setTool(null); setAdding(!adding) }} title="加上圖表、日曆、看板…">＋<span className="more-kinds"> 圖表、日曆…</span></button>
         {adding && (
@@ -1702,7 +1715,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         }, () => {}) }} />}
       {modal?.type === 'notes' && <NotesDialog table={table} field={modal.field?.name} onClose={() => setModal(null)} onDone={async () => { await reload(); say('說明已經儲存', false) }} />}
       {modal?.type === 'rules' && (
-        <RulesDialog table={table} field={modal.field} start={modal.kind} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }}
+        <RulesDialog table={table} field={modal.field} start={modal.kind} onClose={() => setModal(null)} onDone={async (text, undo) => { await reload(); say(text, undo ?? false) }}
           onShow={(rows, sortBy, kind) => {
             setModal(null); setTool(null); setFixing({ field: modal.field, kind }); setSearch('')
             change({ ...config, match: 'any', group: undefined, hidden: config.hidden.filter((n) => !sortBy.includes(n)),
@@ -1739,8 +1752,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
           text="這張表的資料刪除後無法復原，連到它的其他資料可能也會一起刪除。" action="刪除" onClose={() => setConfirming(null)} onConfirm={() => remove(confirming)} />
       )}
       {modal?.type === 'renameTable' && (
-        <NameDialog title="重新命名表格" action="儲存" initial={table.name} onClose={() => setModal(null)}
-          onSubmit={async (name) => { const t = await api.renameTable(table.name, name); await reload(); go(db, t.name, view?.id) }} />
+        <RenameTableDialog table={table} onClose={() => setModal(null)} onDone={async (name) => { await reload(); go(db, name, view?.id) }} />
       )}
       {modal?.type === 'plan' && <PlanDialog tables={tables} onClose={() => setModal(null)} onCreated={async (to, id) => {
         if (modal.into) await saveTiles((now) => ({ tiles: withChart(now.tiles ?? [], { table: to, view: id }) }))
@@ -1782,7 +1794,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       {modal?.type === 'check' && <CheckDialog table={table} me={me} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }} />}
       {modal?.type === 'delivery' && view && <DeliveryDialog what={view.id} name={view.name} tiles={view.config.tiles} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }} />}
       {modal?.type === 'teams' && view && <TeamsDialog view={view} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }} />}
-      {modal?.type === 'remind' && <ReminderDialog table={table} view={view} onCheck={keeper ? () => setModal({ type: 'check' }) : null} date={modal.date} onClose={() => setModal(null)} onCreated={async (id) => { await reload(); go(db, table.name, id) }} />}
+      {modal?.type === 'remind' && <ReminderDialog onStop={dropView} table={table} view={view} onCheck={keeper ? () => setModal({ type: 'check' }) : null} date={modal.date} onClose={() => setModal(null)} onCreated={async (id) => { await reload(); go(db, table.name, id) }} />}
       {modal?.type === 'newForm' && <FormDialog table={table} onClose={() => setModal(null)} onSaved={async (id) => { await reload(); go(db, table.name, id) }} />}
       {modal?.type === 'editForm' && <FormDialog owner={!!onInvite} table={table} view={view} onClose={() => setModal(null)} onSaved={async (_, asked) => { await reload(); /* 停在「已送出」會看不到剛改的問題。 */ setFormed((n) => n + 1); say(asked.length ? `表單改好了，已加上${asked.map((f) => `「${f}」`).join('')}` : '表單改好了，現在就是同事看到的樣子', false)
         // 新加的題目多半在最下面，直接捲過去讓人看到。
@@ -1798,12 +1810,11 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
           onSubmit={async (name) => { await api.updateView(view!.id, { name }); await reload() }} />
       )}
       {modal?.type === 'deleteView' && (
-        <ConfirmDialog title={`刪除畫面「${view!.name}」？`} text={view!.config.remind ? '不會再提醒，資料不受影響。' : '只會刪除這個畫面設定，資料不受影響。'} action="刪除這個畫面" onClose={() => setModal(null)}
-          onConfirm={async () => { await api.deleteView(view!.id); go(db, table.name); await reload() }} />
+        <ConfirmDialog title={`刪除畫面「${view!.name}」？`} text={`${view!.config.remind ? '不會再提醒，資料不受影響。' : '只會刪除這個畫面設定，資料不受影響。'}${typeof view!.teams === 'number' || view!.delivery ? '自動送出也會停掉。' : ''}${view!.config.anyone ? '同事拿到的連結會打不開。' : ''}`} action="刪除這個畫面" onClose={() => setModal(null)}
+          onConfirm={() => dropView(view!)} />
       )}
       {modal?.type === 'deleteTable' && (
-        <ConfirmDialog title={`刪除表格「${table.name}」？`} text={`表格裡的所有資料與存好的畫面會一起刪除，無法復原。${[...new Set(table.fields.flatMap((f) => f.cell?.table ?? []))].map((d) => `「${d}」是這張表每一格的內容，也會一起刪除。`).join('')}`} action="刪除表格" onClose={() => setModal(null)}
-          onConfirm={async () => { await api.deleteTable(table.name); go(db); await reload() }} />
+        <DeleteTableDialog table={table} onClose={() => setModal(null)} onDone={async () => { go(db); await reload() }} />
       )}
     </LinkedTables>
     </CheckAgainst>

@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ViewKind } from '../../shared/types.ts'
-import { MenuItem, Popover, ViewIcon } from './ui.tsx'
+import { MenuGroup, MenuItem, Popover, ViewIcon } from './ui.tsx'
 
 export interface Tab { key: string; name: string; kind?: ViewKind; current?: boolean; mine?: boolean; title?: string; open: () => void }
 
 /** 存好的畫面排成一列，放不下的收在最後一顆，寫出是什麼、有幾個；手機上只留正在看的，按了再挑。 */
-export function ViewTabs({ tabs, phone, onAdd, children }: { tabs: Tab[]; phone: boolean; /** 手機上「＋ 圖表、日曆…」收在同一個選單裡。 */ onAdd: (() => void) | null; children: ReactNode }) {
+export function ViewTabs({ tabs, phone, options, onAdd, children }: { tabs: Tab[]; phone: boolean; /** 正在看的這個畫面可以改名、刪除；不能更動時是空的。 */ options: { text: string; danger?: boolean; run: () => void }[]; /** 手機上「＋ 圖表、日曆…」收在同一個選單裡。 */ onAdd: (() => void) | null; children: ReactNode }) {
   const bar = useRef<HTMLDivElement>(null)
   /** 還沒看到的那幾個的位置，用逗號隔開。 */
   const [hidden, setHidden] = useState('')
   const [listing, setListing] = useState(false)
-  const names = JSON.stringify(tabs.map((t) => [t.name, t.current]))
+  /** 再按一次正在看的標籤，選單就開在它下面；整排會捲，放在裡面會被切掉。 */
+  const [at, setAt] = useState<{ left: number; top: number } | null>(null)
+  const names = JSON.stringify([options.length, tabs.map((t) => [t.name, t.current])])
   useEffect(() => {
     const el = bar.current
     if (!el) return
@@ -54,16 +56,21 @@ export function ViewTabs({ tabs, phone, onAdd, children }: { tabs: Tab[]; phone:
         {listing && <Popover className="menu" onClose={() => setListing(false)}>
           {tabs.map((t) => <button key={t.key} aria-current={t.current ? 'page' : undefined} onClick={() => { setListing(false); t.open() }}>{t.kind && <ViewIcon kind={t.kind} />}<span>{t.name}</span>{t.mine && <span className="hint only-me">只有我</span>}</button>)}
           {onAdd && <button onClick={() => { setListing(false); onAdd() }}><span className="accent">＋ 圖表、日曆…</span></button>}
+          {options.length > 0 && <MenuGroup text={`「${now.name}」`} />}
+          {options.map((o) => <MenuItem key={o.text} text={o.text} danger={o.danger} onClick={() => { setListing(false); o.run() }} />)}
         </Popover>}
       </div>}
       {children}
     </div>
   )
+  const menu = (t: Tab) => !!t.current && options.length > 0
   return (
-    <div className="tabs">
+    <div className="tabs" onPointerDown={(e) => { if (at && !(e.target as Element).closest('.popover, [aria-current]')) setAt(null) }}>
       <div className="views" role="navigation" aria-label="存好的畫面" ref={bar}>
-        {tabs.map((t) => <button key={t.key} title={t.title ?? t.name} aria-current={t.current ? 'page' : undefined} onClick={t.open}>{t.kind && <ViewIcon kind={t.kind} />}<span className="name">{t.name}</span>{t.mine && <span className="hint only-me" title="只有你看得到">只有我</span>}</button>)}
+        {tabs.map((t) => <button key={t.key} title={t.title ?? t.name} aria-current={t.current ? 'page' : undefined} aria-haspopup={menu(t) ? 'menu' : undefined} aria-expanded={menu(t) ? !!at : undefined}
+          onClick={(e) => { if (!menu(t)) return t.open(); const box = e.currentTarget.getBoundingClientRect(); setAt(at ? null : { left: box.left, top: box.bottom + 4 }) }}>{t.kind && <ViewIcon kind={t.kind} />}<span className="name">{t.name}</span>{t.mine && <span className="hint only-me" title="只有你看得到">只有我</span>}{menu(t) && <span className="tab-more" aria-hidden>▾</span>}</button>)}
       </div>
+      {at && options.length > 0 && <Popover className="menu" style={at} onClose={() => setAt(null)} onPick={() => setAt(null)}>{options.map((o) => <MenuItem key={o.text} text={o.text} danger={o.danger} onClick={o.run} />)}</Popover>}
       {(first || listing) && (
         <div className="anchor more-tabs">
           <button aria-expanded={listing} onClick={() => setListing(!listing)}>{first ? <><span className="name">{first.name}</span>{unseen.length > 1 ? `等 ${unseen.length} 個 ▾` : ' ▾'}</> : '全部 ▾'}</button>

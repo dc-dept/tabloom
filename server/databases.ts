@@ -453,6 +453,23 @@ export class Databases {
     return this.#connection(target, account.name, { username: account.username, password: await changePassword(pool, account.username) })
   }
 
+  /** 改用途的名稱，或能不能修改；密碼不變，對方不用重新設定。 */
+  changeAccount(id: string, userId: string, accountId: string, rawName: string, access: AppAccount['access']) { return this.#inLine(id, () => this.#changeAccount(id, userId, accountId, rawName, access)) }
+  async #changeAccount(id: string, userId: string, accountId: string, rawName: string, access: AppAccount['access']): Promise<{ unshared: string[] }> {
+    const row = await this.#owned(id, userId)
+    const name = rawName.trim()
+    if (!name) throw new UserError('請輸入用途，例如「報表」。')
+    const account = await this.#account(id, accountId)
+    let unshared: string[] = []
+    if (account.access !== access) {
+      inUse(row)
+      const { pool, schema } = await this.#admin(id, userId)
+      unshared = await this.#changeAccess(id, pool, schema, { username: account.username, user: null }, access)
+    }
+    await this.#db.query('update tabloom.accounts set name = $2, access = $3 where id = $1', [accountId, name, access])
+    return { unshared }
+  }
+
   /** 刪不掉時留在清單裡：這個帳號不經過 tabloom，仍然連得進來。 */
   removeAccount(id: string, userId: string, accountId: string) { return this.#inLine(id, () => this.#removeAccount(id, userId, accountId)) }
   async #removeAccount(id: string, userId: string, accountId: string) {
@@ -512,12 +529,14 @@ export class Databases {
   }
 
   /** limits 是每張表看得到哪幾筆、哪幾欄；沒有提到的表格照原本的，以前拿掉又選回來的也是。要全部開放就給空的條件。 */
-  async setKeyTables(id: string, userId: string, keyId: string, tables: string[], limits?: Record<string, RowLimit>) {
+  async setKeyTables(id: string, userId: string, keyId: string, tables: string[], limits?: Record<string, RowLimit>, rawName?: string) {
     await this.#owned(id, userId)
+    if (rawName !== undefined && !rawName.trim()) throw new UserError('請輸入給誰用，例如「公司的 AI 助理」。')
     if (!tables.length) throw new UserError('請至少選一張表格；不再使用的話，請刪除這把金鑰。')
     const { username } = await this.#key(id, keyId)
     const { pool, schema } = await this.#admin(id, userId)
     await transaction(this.#db, (settings) => transaction(pool, async (tx) => {
+      if (rawName !== undefined) await settings.query('update tabloom.keys set name = $2 where id = $1', [keyId, rawName.trim()])
       const { rows: [saved] } = await settings.query<{ name: string; limits: Record<string, RowLimit> }>('select name, limits from tabloom.keys where id = $1 for update', [keyId])
       const user = KEY + keyId, meta = new Meta(settings, id, userId)
       const cat = await Catalog.load(tx, schema, meta)
@@ -585,8 +604,8 @@ export class Databases {
   }
 
   async #account(id: string, accountId: string) {
-    const { rows: [row] } = await this.#db.query<{ name: string; username: string }>(
-      'select name, username from tabloom.accounts where id = $1 and database_id = $2', [accountId, id])
+    const { rows: [row] } = await this.#db.query<Pick<AppAccount, 'name' | 'username' | 'access'>>(
+      'select name, username, access from tabloom.accounts where id = $1 and database_id = $2', [accountId, id])
     if (!row) throw new UserError('找不到這個帳號，可能已經刪除。', 404)
     return row
   }

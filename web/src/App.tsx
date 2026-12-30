@@ -333,7 +333,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             <Reminders duties={duties} current={view?.id} />
             {!!current?.tables.length && <SidePins key={id} db={id!} tables={current.tables} onGo={() => setListOpen(false)} />}
             {!!current?.tables.length && <h2>表格</h2>}
-            {current && <SideTables key={`tables ${id}`} contents={current} reload={reload}
+            {current && <SideTables key={`tables ${id}`} contents={current} reload={reload} onMoved={(to) => go(id, to, to && place.view)}
               current={table && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !overall ? table.name : null}
               onOpen={(t) => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }} />}
             {(current?.canCreateTables || current?.tables.some((t) => t.can.insert && t.can.update)) && (

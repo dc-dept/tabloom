@@ -424,7 +424,7 @@ export interface Report { id: string; table: string; row: string; label: string 
 /** 留言時要讓誰看到、要不要通知他。fields 是寫的人知道對方看不到、也確認過沒有寫到的欄位。 */
 export interface CommentTo { user: string; mention: boolean; fields: string[] }
 /** 一筆資料上的留言。mentions 是提到的同事的 email。 */
-export interface RowComment { id: string; by: string | null; at: string; text: string; mine: boolean; mentions: string[]; /** 提到我，還沒看過。 */ unseen?: boolean }
+export interface RowComment { id: string; by: string | null; at: string; text: string; mine: boolean; mentions: string[]; /** 送出以後又改過。 */ edited?: boolean; /** 提到我，還沒看過。 */ unseen?: boolean }
 /** 留言時可以提到的同事；missing 是我看得到、他看不到的欄位。 */
 export interface Commenter { id: string; email: string; missing: string[] }
 /** 有人在留言裡提到我，還沒看過。 */

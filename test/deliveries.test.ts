@@ -145,6 +145,8 @@ test('報告每月送到頻道：先試送才存頻道，時間到了送一次�
 
   expect((await send('DELETE', at('channels', channel.id))).body.error).toContain('月報')
   await ok('DELETE', at('deliveries', id))
+  await ok('PATCH', at('channels', channel.id), { name: ' 專案進度 ' })
+  expect((await ok('GET', at('deliveries', 'weekly'))).channels).toEqual([{ id: channel.id, name: '專案進度' }])
   await ok('DELETE', at('channels', channel.id))
 })
 
@@ -224,6 +226,7 @@ test('只有管理者能設定；同事不能靠改報告或裡面的圖，把�
   }
   expect((await send('POST', at('channels'), { name: 'x', url: HOOK }, amy)).status).toBe(403)
   expect((await send('DELETE', at('channels', channel.id), undefined, amy)).status).toBe(403)
+  expect((await send('PATCH', at('channels', channel.id), { name: 'x' }, amy)).status).toBe(403)
   const own = await ok('GET', at('tables'), undefined, amy)
   const seen = own.tables.find((t: any) => t.name === '訂單').views
   const tiles = [...seen.find((v: any) => v.id === id).config.tiles, { table: '訂單', list: true, title: '加的' }]

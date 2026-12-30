@@ -489,8 +489,18 @@ test('給其他程式的帳號直接連線，只能讀或也能修改，密碼�
   expect((await again.query('select count(*)::int as n from "名冊"')).rows[0].n).toBe(2)
   await again.end()
 
+  // 改名、改成能修改或只能讀，密碼都不變。
+  await ok('PATCH', url('accounts', accounts[0].id), { name: ' 季報 ', access: 'edit' })
+  const same = open(renewed)
+  await same.query(`insert into "名冊" ("名稱") values ('D')`)
+  await ok('PATCH', url('accounts', accounts[0].id), { name: '季報', access: 'view' })
+  await expect(same.query(`insert into "名冊" ("名稱") values ('E')`)).rejects.toMatchObject({ code: '42501' })
+  await same.end()
+  expect((await ok('GET', url('accounts'))).accounts[0]).toMatchObject({ name: '季報', access: 'view' })
+
   // 只有管理者能建立、查看與刪除。
   const other = await signUp('dora@example.com')
+  expect((await send('PATCH', url('accounts', accounts[0].id), { name: 'x', access: 'edit' }, other)).status).toBe(403)
   await ok('POST', url('members'), { email: 'dora@example.com', access: 'edit' })
   expect((await send('GET', url('accounts'), undefined, other)).status).toBe(403)
   expect((await send('POST', url('accounts'), { name: 'x', access: 'view' }, other)).status).toBe(403)
@@ -2119,6 +2129,13 @@ test('不能重複：先列出現有的重複，改好才能開啟，之後每�
   await ok('DELETE', url('tables', '設備', 'fields', '部門'))
   const [left, ...others] = (await meta('設備')).rules
   expect(others).toEqual([])
+  // 改一條規則：不符合的時候舊的還在擋，符合了才換掉。
+  await add('設備', { 名稱: '同名', 部門: '甲' }); await add('設備', { 名稱: '同名', 部門: '乙' })
+  expect((await send('PUT', url('tables', '設備', 'rules', others[0]!.name), { kind: 'unique', fields: ['名稱'] })).status).toBe(409)
+  expect((await meta('設備')).rules).toContainEqual(others[0])
+  await ok('PUT', url('tables', '設備', 'rules', others[0]!.name), { kind: 'unique', fields: ['名稱', '部門', '財產 "編號"'] })
+  expect((await meta('設備')).rules.map((r) => r.kind === 'unique' && r.fields)).toEqual([['財產 "編號"'], ['財產 "編號"', '名稱', '部門']])
+  await ok('PUT', url('tables', '設備', 'rules', (await meta('設備')).rules[1]!.name), { kind: 'unique', fields: ['名稱', '部門'] })
   await ok('DELETE', url('tables', '設備', 'rules', left!.name))
   await add('設備', { '財產 "編號"': 'A001' })
   expect((await rule('設備', { kind: 'unique', fields: ['備註'] })).status).toBe(400)

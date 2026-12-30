@@ -156,6 +156,7 @@ export const account = {
   shareGroup: (id: string, group: string, access: 'view' | 'edit', hidden: string[]) => request<Omit<Shared, 'token'>>('POST', path('databases', id, 'groups'), { group, access, hidden }),
   setGroupAccess: (id: string, share: string, access: 'view' | 'edit') => request<{ unshared: string[] }>('PATCH', path('databases', id, 'groups', share), { access }),
   unshareGroup: (id: string, share: string) => request<{ leftover: string[] }>('DELETE', path('databases', id, 'groups', share)).then((r) => r.leftover),
+  withdrawRequest: (id: string) => request('DELETE', path('databases', id, 'requests', 'mine')),
   myRequest: (id: string) => request<MyRequest>('GET', path('databases', id, 'requests', 'mine')),
   ask: (id: string, access: 'view' | 'edit', note: string) => request('POST', path('databases', id, 'requests'), { access, note }),
   requests: (id: string) => request<AccessRequest[]>('GET', path('databases', id, 'requests')),
@@ -175,10 +176,11 @@ export const account = {
   addAccount: (id: string, name: string, access: AppAccount['access']) =>
     request<{ connection: AppConnection; unshared: string[] }>('POST', path('databases', id, 'accounts'), { name, access }),
   resetAccount: (id: string, account: string) => request<AppConnection>('POST', path('databases', id, 'accounts', account, 'password'), {}),
+  changeAccount: (id: string, account: string, name: string, access: AppAccount['access']) => request<{ unshared: string[] }>('PATCH', path('databases', id, 'accounts', account), { name, access }),
   removeAccount: (id: string, account: string) => request('DELETE', path('databases', id, 'accounts', account)),
   keys: (id: string) => request<AccessKey[]>('GET', path('databases', id, 'keys')),
   addKey: (id: string, name: string, tables: string[], limits: Record<string, RowLimit>) => request<{ token: string }>('POST', path('databases', id, 'keys'), { name, tables, limits }),
-  setKeyTables: (id: string, key: string, tables: string[], limits: Record<string, RowLimit>) => request('PUT', path('databases', id, 'keys', key), { tables, limits }),
+  setKeyTables: (id: string, key: string, name: string, tables: string[], limits: Record<string, RowLimit>) => request('PUT', path('databases', id, 'keys', key), { name, tables, limits }),
   previewKeyLimit: (id: string, table: string, { match, filters }: RowLimit) => request<{ total: number; visible: number }>('POST', path('databases', id, 'keys', 'preview', table), { match, filters }),
   renewKey: (id: string, key: string) => request<{ token: string }>('POST', path('databases', id, 'keys', key, 'token'), {}),
   removeKey: (id: string, key: string) => request<{ leftover: string[] }>('DELETE', path('databases', id, 'keys', key)),
@@ -265,6 +267,7 @@ export const databaseApi = (db: string) => {
     unspread: (table: string, detail: string) => request('POST', at('tables', table, 'unspread'), { detail }),
 
     checkRule: (table: string, rule: NewRule, signal?: AbortSignal) => request<RuleCheck>('POST', at('tables', table, 'rules', 'check'), rule, signal),
+    changeRule: (table: string, was: string, rule: NewRule) => request('PUT', at('tables', table, 'rules', was), rule),
     addRule: (table: string, rule: NewRule) => request('POST', at('tables', table, 'rules'), rule),
     deleteRule: (table: string, name: string) => request('DELETE', at('tables', table, 'rules', name)),
 
@@ -315,7 +318,7 @@ export const databaseApi = (db: string) => {
     choices: (table: string, search: string, signal?: AbortSignal) =>
       request<{ id: string; label: string | null }[]>('GET', `${at('tables', table, 'choices')}?search=${encodeURIComponent(search)}`, undefined, signal),
 
-    createView: (table: string, kind: ViewKind, name: string, config: ViewConfig, mine = false) => request<View>('POST', at('tables', table, 'views'), { kind, name, config, ...(mine && { mine }) }),
+    createView: (table: string, kind: ViewKind, name: string, config: ViewConfig, mine = false, /** 放回剛刪掉的那一個，連結才接得回去。 */ was?: string) => request<View>('POST', at('tables', table, 'views'), { kind, name, config, ...(mine && { mine }), ...(was && { was }) }),
     checkers: (table: string) => request<{ people: string[] }>('GET', at('tables', table, 'check', 'people')).then((r) => r.people),
     saveCheck: (table: string, check: TableCheck) => request<object>('PUT', at('tables', table, 'check'), check),
     confirmCheck: (table: string) => request<object>('POST', at('tables', table, 'check')),
@@ -333,6 +336,7 @@ export const databaseApi = (db: string) => {
     comments: (table: string, row: string) => request<RowComment[]>('GET', at('tables', table, 'rows', row, 'comments')),
     commenters: (table: string, row: string) => request<Commenter[]>('GET', at('tables', table, 'rows', row, 'readers')),
     comment: (table: string, row: string, text: string, to: CommentTo[]) => request<RowComment>('POST', at('tables', table, 'rows', row, 'comments'), { text, to }),
+    editComment: (id: string, text: string, to: CommentTo[]) => request<RowComment>('PATCH', at('comments', id), { text, to }),
     removeComment: (id: string) => request<object>('DELETE', at('comments', id)),
     /** 同事在留言裡提到我、還沒看過的。 */
     mentions: () => request<Mention[]>('GET', at('mentions')),
@@ -370,6 +374,7 @@ export const databaseApi = (db: string) => {
     saveDelivery: (what: string, plan: DeliveryPlan) => request<object>('PUT', at('deliveries', what), { ...plan, timeZone: clock().timeZone }),
     removeDelivery: (what: string) => request<object>('DELETE', at('deliveries', what)),
     addChannel: (name: string, url: string) => request<Channel>('POST', at('channels'), { name, url }),
+    renameChannel: (id: string, name: string) => request<object>('PATCH', at('channels', id), { name }),
     removeChannel: (id: string) => request<object>('DELETE', at('channels', id)),
     teams: (view: string) => request<{ notice: TeamsNotice | null; preview: TeamsPreview }>('GET', at('views', view, 'teams')),
     saveTeams: (view: string, notice: { url?: string; hour: number }) => request<object>('PUT', at('views', view, 'teams'), { ...notice, timeZone: clock().timeZone }),

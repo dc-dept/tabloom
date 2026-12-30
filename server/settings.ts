@@ -573,6 +573,8 @@ export async function ensureSettings(db: Db) {
       at timestamptz not null default now(),
       gone timestamptz
     );
+    -- 送出以後又改過的時間；沒改過是空的。
+    alter table tabloom.comments add column if not exists edited_at timestamptz;
     create index if not exists comments_row on tabloom.comments (database_id, table_oid, row_id);
     -- 提到的同事，以及寫的人確認過可以給他看的。cleared 是他看不到、但留言沒有寫到的欄位。
     create table if not exists tabloom.comment_readers (

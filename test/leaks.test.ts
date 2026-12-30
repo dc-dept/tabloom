@@ -309,6 +309,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases/:db/accounts': () => [[[]]],
   'POST /api/databases/:db/accounts': () => [[[], { name: 'x', access: 'edit' }]],
   'POST /api/databases/:db/accounts/:id/password': () => [[['1']]],
+  'PATCH /api/databases/:db/accounts/:id': () => [[['1'], { name: 'x', access: 'edit' }]],
   'DELETE /api/databases/:db/accounts/:id': () => [[['1']]],
   'GET /api/databases/:db/keys': () => [[[]]],
   'POST /api/databases/:db/keys/preview/:table': () => each(TABLES, (t) => [[[t], limitBody], [[t], { match: 'all', filters: [{ field: '名稱', op: 'contains', value: '密' }] }]]),
@@ -369,6 +370,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/tables/:table/unspread': () => each(TABLES, (t) => [[[t], { detail: '訂單明細' }], [[t], { detail: '薪資' }]]),
   'POST /api/databases/:db/tables/:table/rules/check': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t], { kind: 'unique', fields: [f] }]])),
   'POST /api/databases/:db/tables/:table/rules': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t], { kind: 'unique', fields: [f] }]])),
+  'PUT /api/databases/:db/tables/:table/rules/:rule': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t, at.rule ?? 'x'], { kind: 'unique', fields: [f] }]])),
   'DELETE /api/databases/:db/tables/:table/rules/:rule': () => each(TABLES, (t) => [[[t, at.rule ?? 'x']]]),
   'POST /api/databases/:db/tables/:table/query': () => each(TABLES, (t) => [
     [[t], everything], [[t], { ...everything, search: '密' }], [[t], { ...everything, totals: { 金額: 'max', 薪等: 'filled', 電話: 'max', 合計: 'max', 筆數: 'sum' } }],
@@ -448,6 +450,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases/:db/tables/:table/rows/:id/comments': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t, row]]])),
   'GET /api/databases/:db/tables/:table/rows/:id/readers': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t, row]]])),
   'POST /api/databases/:db/tables/:table/rows/:id/comments': () => each(TABLES, (t) => each([at.A!, at.密C!], (row) => [[[t, row], { text: '看一下' }], ...each(people(), (user): Attempt[] => [[[t, row], { text: '看一下', to: [{ user, mention: true, fields: [] }] }]])])),
+  'PATCH /api/databases/:db/comments/:id': () => [[[at.comment密!], { text: '偷改' }]],
   'DELETE /api/databases/:db/comments/:id': () => [[[at.comment密!]]],
   'GET /api/databases/:db/mentions': () => [[[]]],
   'POST /api/databases/:db/mentions/seen': () => [[[], { ids: [at.comment密!] }]],
@@ -465,6 +468,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'PUT /api/databases/:db/deliveries/:what': () => each([at.report!, 'weekly'], (v) => [[[v], { every: 'week', day: 1, hour: 8, span: null, detail: true, channel: '1', people: [], ...zone }]]),
   'DELETE /api/databases/:db/deliveries/:what': () => each([at.report!, 'weekly'], (v) => [[[v]]]),
   'POST /api/databases/:db/channels': () => [[[], { name: 'x', url: 'https://a.logic.azure.com/x' }]],
+  'PATCH /api/databases/:db/channels/:id': () => [[['1'], { name: 'x' }]],
   'DELETE /api/databases/:db/channels/:id': () => [[['1']]],
   'GET /api/databases/:db/tables/:table/automations': () => each(TABLES, (t) => [[[t]]]),
   'POST /api/databases/:db/tables/:table/automations/check': () => each(TABLES, (t) => AUTOMATIONS.map((c): Attempt => [[t], c])),
@@ -481,7 +485,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'DELETE /api/databases/:db/tables/:table': () => each(TABLES, (t) => [[[t]]]),
 }
 /** 對成員來說是離開；可以改的人本來就能刪除共用的檢視。 */
-const SEPARATE = ['GET /api/databases/:db/requests/mine', 'POST /api/databases/:db/requests', 'DELETE /api/databases/:db', 'DELETE /api/databases/:db/views/:id']
+const SEPARATE = ['GET /api/databases/:db/requests/mine', 'POST /api/databases/:db/requests', 'DELETE /api/databases/:db/requests/mine', 'DELETE /api/databases/:db', 'DELETE /api/databases/:db/views/:id']
 
 const routes = () => {
   const dir = new URL('../server/', import.meta.url)

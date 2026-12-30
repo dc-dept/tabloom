@@ -3,7 +3,7 @@ import type { Channel, DeliveryInfo, DeliveryPlan, TeamsPreview, Tile } from '..
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { clockText } from './TeamsDialog.tsx'
-import { Dialog, Hint } from './ui.tsx'
+import { Dialog, Hint, isComposing } from './ui.tsx'
 
 const when = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
 const HOURS = Array.from({ length: 14 }, (_, i) => i + 6)
@@ -79,7 +79,7 @@ export function DeliveryDialog({ what, name, tiles = [], onClose, onDone }: { wh
         {adding && info && <NewChannel onAdded={(c) => { setInfo({ ...info, channels: [...info.channels, c] }); setAdding(false); setAdded(c.id); set({ channel: c.id }) }} />}
         {channel !== null && channel === added && <Hint className="notice" role="status">已經送了一則過去，請到 Teams 看看有沒有收到。</Hint>}
         {channel !== null && <Hint>頻道裡的每個人都看得到，沒有 tabloom 帳號的人也一樣。內容用你的權限產生。
-          {' '}<ForgetChannel key={channel} id={channel} onGone={() => { setInfo({ ...info!, channels: info!.channels.filter((c) => c.id !== channel) }); set({ channel: null }) }} /></Hint>}
+          {' '}<ManageChannel key={channel} channel={info!.channels.find((c) => c.id === channel) ?? { id: channel, name: '' }} onRenamed={(name) => setInfo({ ...info!, channels: info!.channels.map((c) => (c.id === channel ? { ...c, name } : c)) })} onGone={() => { setInfo({ ...info!, channels: info!.channels.filter((c) => c.id !== channel) }); set({ channel: null }) }} /></Hint>}
         {info?.mail ? (
           <fieldset className="delivery-people">
             <legend>寄 email 給</legend>
@@ -127,8 +127,19 @@ function NewChannel({ onAdded }: { onAdded: (c: Channel) => void }) {
   )
 }
 
-function ForgetChannel({ id, onGone }: { id: string; onGone: () => void }) {
+function ManageChannel({ channel: { id, name: was }, onRenamed, onGone }: { channel: Channel; onRenamed: (name: string) => void; onGone: () => void }) {
   const api = useApi()
+  const [name, setName] = useState<string | null>(null)
   const forget = useAction(async () => { await api.removeChannel(id); onGone() }, () => {})
-  return <><button type="button" className="link" disabled={forget.busy} onClick={() => forget.run()}>從清單移除這個頻道</button>{forget.error && <span className="error" role="alert">{forget.error}</span>}</>
+  const rename = useAction(async () => { await api.renameChannel(id, name!.trim()); onRenamed(name!.trim()) }, () => setName(null))
+  const error = forget.error || rename.error
+  return (
+    <span className="manage-channel">
+      {name === null ? <><button type="button" className="link" onClick={() => setName(was)}>頻道改名</button>{' '}
+        <button type="button" className="link" disabled={forget.busy} onClick={() => forget.run()}>從清單移除這個頻道</button></>
+        : <><input aria-label="頻道的名稱" autoFocus maxLength={60} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !isComposing(e)) { e.preventDefault(); if (name.trim()) rename.run() } }} />
+          <button type="button" disabled={rename.busy || !name.trim()} onClick={() => rename.run()}>儲存名稱</button><button type="button" className="link" onClick={() => setName(null)}>取消</button></>}
+      {error && <span className="error" role="alert">{error}</span>}
+    </span>
+  )
 }

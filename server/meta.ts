@@ -591,10 +591,12 @@ export class Meta {
     }
   }
 
-  async createView(table: string, kind: ViewKind, name: string, config: ViewConfig, mine = false): Promise<View> {
+  async createView(table: string, kind: ViewKind, name: string, config: ViewConfig, mine = false, /** 剛刪掉的那一個的編號；用回原本的，連結與報告裡的圖才接得回去。 */ was: string | null = null): Promise<View> {
     const { rows } = await this.#db.query<View>(
-      'insert into tabloom.views (database_id, table_name, kind, name, config, owner) values ($1, $2, $3, $4, $5, $6) returning id::text, kind, name, config',
-      [this.#database, table, kind, name, config, mine ? this.#user : null])
+      `insert into tabloom.views (id, database_id, table_name, kind, name, config, owner) overriding system value
+       select case when $7::bigint < n and not exists (select from tabloom.views where id = $7::bigint) then $7::bigint else n end, $1, $2, $3, $4, $5, $6
+         from nextval(pg_get_serial_sequence('tabloom.views', 'id')) n returning id::text, kind, name, config`,
+      [this.#database, table, kind, name, config, mine ? this.#user : null, was])
     return { ...rows[0]!, ...(mine && { mine }) }
   }
 

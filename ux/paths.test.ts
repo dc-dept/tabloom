@@ -6965,7 +6965,7 @@ test('共用金鑰可以只給幾筆、幾欄；有幾欄遮住的同事看得�
     expect(rows.map((r: { values: object }) => r.values)).toEqual([expect.objectContaining({ 姓名: '林小安', 部門: '業務', 手機: '0912-***-678' })])
     expect(JSON.stringify(rows)).not.toMatch(/月薪|52000|0912345678/)
     // 再打開來改，原本的設定還在。
-    await page.getByLabel('更改「客服的 AI」看得到的表格').click()
+    await page.getByLabel('更改「客服的 AI」的名稱與看得到的表格').click()
     await page.getByLabel('「名冊」看得到哪些資料').click()
     expect(await page.getByLabel('「手機」看不看得到').inputValue()).toBe('mask')
 
