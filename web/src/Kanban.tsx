@@ -34,6 +34,14 @@ export function Kanban(props: LayoutProps) {
   }
   /** 每一欄有幾筆，手機上列在最上面，點了就跳過去。 */
   const [counts, setCounts] = useState<Record<string, number>>({})
+  /** 手機上現在看的是哪一欄，上面那一排跟著標出來。 */
+  const [here, setHere] = useState<string | null>(null)
+  const lookAt = () => {
+    const box = board.current
+    if (!phone || !box) return
+    const all = [...box.querySelectorAll<HTMLElement>('[data-column]')], ended = box.scrollLeft + box.clientWidth >= box.scrollWidth - 4
+    setHere((ended && box.scrollLeft > 0 ? all.at(-1) : all.find((c) => c.offsetLeft - box.offsetLeft + c.offsetWidth / 2 > box.scrollLeft))?.dataset.column ?? null)
+  }
   const columnAt = (x: number, y: number) => {
     // 手指不容易放準，落在兩欄之間或某一欄的下方時，算最近的那一欄；拖到看板外面放開就不移動。
     const box = board.current!.getBoundingClientRect()
@@ -54,9 +62,9 @@ export function Kanban(props: LayoutProps) {
   return (
     <div className="board">
       {phone && by.options!.length > 2 && <nav className="columns" aria-label="跳到哪一欄">{[...by.options!, null].map((o) => (o !== null || counts[''] ? (
-        <button key={o ?? ''} onClick={() => { const box = board.current!, to = box.querySelector<HTMLElement>(`[data-column="${CSS.escape(`:${o ?? ''}`)}"]`); if (to) box.scrollTo({ left: to.offsetLeft - box.offsetLeft - 10, top: 0, behavior: 'smooth' }) }}>{o ?? '未分類'} <span className="hint">{counts[o ?? '']?.toLocaleString()}</span></button>
+        <button key={o ?? ''} aria-current={(here ?? `:${by.options![0]}`) === `:${o ?? ''}`} onClick={() => { const box = board.current!, to = box.querySelector<HTMLElement>(`[data-column="${CSS.escape(`:${o ?? ''}`)}"]`); if (to) box.scrollTo({ left: to.offsetLeft - box.offsetLeft - 10, top: 0, behavior: 'smooth' }) }}>{o ?? '未分類'} <span className="hint">{counts[o ?? '']?.toLocaleString()}</span></button>
       ) : null))}</nav>}
-    <div className="kanban" ref={board} data-holding={phone && dragged ? '' : undefined}>
+    <div className="kanban" ref={board} onScroll={lookAt} data-holding={phone && dragged ? '' : undefined}>
       {phone && dragged && <div className="held card" ref={ghost} aria-hidden><strong>{rowTitle(table, dragged.row)}</strong><span className="hint">{above === undefined || above === dragged.from ? '拖到別欄再放開' : `放開就移到「${above ?? '未分類'}」`}</span></div>}
       {[...by.options!, null].map((option) => (
         <Column key={option ?? ''} {...props} onCount={(n) => setCounts((was) => (was[option ?? ''] === n ? was : { ...was, [option ?? '']: n }))} option={option} dragging={dragged !== null && dragged.from !== option}
@@ -73,7 +81,7 @@ function Column({ table, by, fields, query, onOpen, onAdd, option, dragging, onD
   option: string | null; dragging: boolean; onDrag: ((row: Row | null) => void) | null; onDrop: () => Promise<void>
   /** 手機上按住卡片再拖。 */
   onHold: ((e: React.TouchEvent, row: Row) => void) | null; above: boolean
-  /** 欄位很多、要拖很遠時，在卡片下方直接選要移到哪一欄。 */
+  /** 欄位很多、要拖很遠時，在卡片右上角直接選要移到哪一欄。 */
   onMove: ((row: Row, to: string | null) => Promise<void>) | null
 }) {
   const [limit, setLimit] = useState(STEP)
@@ -102,7 +110,7 @@ function Column({ table, by, fields, query, onOpen, onAdd, option, dragging, onD
               ))}
             </button>
             {onMove && <select className="move-to" aria-label={`把「${rowTitle(table, row)}」移到`} value="" onChange={(e) => { void onMove(row, e.target.value.slice(1) || null) }}>
-              <option value="" disabled>移到…</option>
+              <option value="" disabled>移到</option>
               {[...by.options!, null].filter((o) => o !== option).map((o) => <option key={o ?? ''} value={`:${o ?? ''}`}>{o ?? '未分類'}</option>)}
             </select>}
           </li>

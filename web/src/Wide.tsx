@@ -286,7 +286,14 @@ function Cells({ table, wide, parts, page, columns, columnKeys, every, newLines,
     ...table, fields: cols.filter((c) => c.type === 'lead').map((c) => c.field), labelField: leads[0]!.name, marks: [], gate: undefined, masked: undefined, primaryKey: null,
     can: { ...table.can, alter: false, delete: false, insert: !blank, update: table.can.update || table.can.insert },
   }), [table, cols, blank])
-  const natural = useMemo(() => Object.fromEntries(cols.map((c) => [c.field.name, c.type === 'lead' ? phone ? 112 : Math.min(220, Math.max(100, ...lines.slice(0, 100).map((l) => wideOf(leadText(c.at, l)) * 15 + 34))) : c.field.kind === 'number' ? 92 : c.field.kind === 'checkbox' ? 72 : c.field.kind === 'date' ? 118 : 132])), [cols, page])
+  /** 放得下這一欄最長的數字；合計在最下面，通常最長。 */
+  const numberWidth = (c: Exclude<Col, { type: 'lead' }>) => {
+    const say = (n: number | string) => wideOf(display(c.of, { id: null, values: { [c.of.name]: String(n) }, labels: {} })) * 15 + 28, sumOf = (l: WidePage['lines'][number]) => (c.type === 'sum' ? l.sums[c.of.name] : l.cells[c.index]?.sums[c.of.name] ?? l.cells[c.index]?.rows[0]?.values[c.of.name]) as string | null | undefined
+    const shown = page.lines.flatMap((l) => { const v = sumOf(l); return v === null || v === undefined ? [] : [say(v) + (c.type === 'cell' && l.cells[c.index]!.count > 1 ? 46 : 0)] })
+    const total = sums.includes(c.of) ? say(page.lines.reduce((n, l) => n + Number(sumOf(l) ?? 0), 0).toFixed(c.of.look?.decimals ?? 0)) : 0
+    return Math.min(240, Math.max(92, total, ...shown))
+  }
+  const natural = useMemo(() => Object.fromEntries(cols.map((c) => [c.field.name, c.type === 'lead' ? phone ? 112 : Math.min(220, Math.max(100, ...lines.slice(0, 100).map((l) => wideOf(leadText(c.at, l)) * 15 + 34))) : c.field.kind === 'number' ? numberWidth(c) : c.field.kind === 'checkbox' ? 72 : c.field.kind === 'date' ? 118 : 132])), [cols, page])
   // 欄寬記在原本的欄位上：調一欄，放同一種內容的每一欄都一樣寬。
   const sizeOf = (c: Col) => (c.type === 'lead' ? leads[c.at]! : c.of).name
   const grown = { ...natural, ...Object.fromEntries(cols.flatMap((c) => (widths?.[sizeOf(c)] ? [[c.field.name, widths[sizeOf(c)]!]] : []))) }
@@ -379,7 +386,7 @@ function Cells({ table, wide, parts, page, columns, columnKeys, every, newLines,
     else if (rest) onTrouble?.(rest)
   }
   const across: WideGrid = {
-    lead: leads.length, tap: phone, add: addColumn && nextName,
+    lead: leads.length, tap: phone, tuned: (field) => !!widths?.[sizeOf(byName.get(field.name)!)], add: addColumn && nextName,
     fixed: (row, field) => why(row, field) !== null,
     onFixed: (row, field) => { const text = why(row, field); if (text) onTrouble?.(text); else if (row) open(row, field) },
     crowd: (row, field) => {

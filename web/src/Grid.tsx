@@ -27,6 +27,8 @@ import { LinkedTables, ValueInput } from './ValueInput.tsx'
 export interface WideGrid {
   /** 前面幾欄是列的名稱，往右捲時留住。 */
   lead: number
+  /** 這一欄的寬度是自己調的。 */
+  tuned: (field: Field) => boolean
   /** 這一格不能直接打字。 */
   fixed: (row: Row | undefined, field: Field) => boolean
   /** 想改不能改的那一格時，說出原因或打開裡面的每一筆。 */
@@ -138,6 +140,19 @@ interface Props {
 type Pos = { r: number; c: number }
 /** row 記住編輯的是哪一筆：編輯時資料可能重新排列，不能只靠位置。 */
 type Edit = Pos & { row: Row | undefined; value: CellValue; label?: string | null }
+
+/** 最左邊勾選與編號那一欄的寬度；和 style.css 的 .grid scroll-padding 一樣。 */
+const LEAD = 76
+/** 把多出來的寬度照欄寬的比例分給各欄；每一欄最多變成兩倍，長的說明和附件可以到三倍，一欄才不會寬到看不出和旁邊是同一列。 */
+export function shareOut(columns: { name: string; width: number; kind: string }[], extra: number) {
+  const more = new Map<string, number>(), most = (c: { kind: string }) => (['longtext', 'image', 'file'].includes(c.kind) ? 2 : 1)
+  for (let left = extra, open = columns; left > 1 && open.length; ) {
+    const all = open.reduce((n, c) => n + c.width * most(c), 0), share = left
+    for (const c of open) { const had = more.get(c.name) ?? 0, add = Math.min(c.width * most(c) - had, share * c.width * most(c) / all); more.set(c.name, had + add); left -= add }
+    open = open.filter((c) => more.get(c.name)! < c.width * most(c) - 1)
+  }
+  return new Map([...more].map(([name, n]) => [name, Math.floor(n)]))
+}
 
 const WIDTH: Partial<Record<Field['kind'], number>> = { text: 200, longtext: 240, checkbox: 96, number: 128, date: 132, datetime: 210, image: 120, file: 220 }
 /** 內容通常只有幾個字的欄位，窄一點才放得下更多欄。 */
@@ -509,13 +524,18 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
     return Math.min(natural, Math.max(wide(f.name) * 15 + 62, need))
   }
   /** 最左邊放編號與「打開」；寬表只有編號。 */
-  const gutter = across ? 40 : 108
+  const gutter = across ? 40 : LEAD
   const sum = (of: (f: Field) => number) => fields.reduce((n, f) => n + of(f), 0)
   const loose = sum(naturalOf), tight = sum(tightOf)
   // 「＋ 新增欄位」固定在右邊，會蓋住最後一欄；真的放不下時縮成一個「＋」。
   const slim = room > 0 && loose + 194 > room, addWidth = slim ? 40 : 86, space = room - gutter - addWidth
   const squeeze = room && loose > space && tight <= space ? (loose - space) / (loose - tight) : 0
-  const widthOf = (f: Field) => { const n = naturalOf(f); return resizing || !squeeze ? n : Math.floor(n - (n - tightOf(f)) * squeeze) }
+  // 螢幕寬、欄位少時，把右邊空著的寬度分給各欄；字多的分多一點。自己調過寬度的那一欄不變，拖曳時其他欄也不動。
+  const grown = useRef<Map<string, number>>(new Map())
+  if (!resizing) grown.current = room >= 1000 ? shareOut(fields.filter((f) => (across ? !across.tuned(f) : !arrangement.widths?.[f.name])).map((f) => ({ name: f.name, width: naturalOf(f), kind: f.kind })), space - loose) : new Map()
+  const widthOf = (f: Field) => { const n = naturalOf(f); return resizing || !squeeze ? n + (resizing?.name === f.name ? 0 : grown.current.get(f.name) ?? 0) : Math.floor(n - (n - tightOf(f)) * squeeze) }
+  // 分完還有剩就給最後的空欄，每一列的線才會到底。
+  const rest = resizing || room < 1000 ? 0 : Math.max(0, room - gutter - addWidth - sum(widthOf))
   const [moving, setMoving] = useState<{ from: number; to: number } | null>(null)
   // 拖曳結束時瀏覽器還會送出一次 click，不能當成要修改欄位。
   const moved = useRef(false)
@@ -736,7 +756,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
         <colgroup>
           <col style={{ width: gutter }} />
           {fields.map((f) => <col key={f.name} style={{ width: widthOf(f) }} />)}
-          <col style={{ width: addWidth }} />
+          <col style={{ width: addWidth + rest }} />
         </colgroup>
         <thead>
           <tr>
@@ -871,6 +891,12 @@ function CopyText({ text }: { text: string }) {
   return <button type="button" className="link copy-text" tabIndex={-1} title="複製這段文字" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); if (copyToClipboard(text)) setDone(true) }}>{done ? '已複製' : '複製'}</button>
 }
 
+/** 圖片已經看得到了，網址只留檔名；搜尋找到的字不在檔名裡時才寫全部。 */
+const fileOf = (url: string, terms: string[]) => {
+  const file = url.split(/[?#]/)[0]!.split('/').at(-1) || url
+  return terms.some((t) => url.toLowerCase().includes(t.toLowerCase()) && !file.toLowerCase().includes(t.toLowerCase())) ? url : file
+}
+
 export function Cell({ field, row, terms, due, mark, name }: { /** 放大圖片時的標題要說是哪一筆。 */ name?: string; field: Field; row: Row; terms: string[]; due: boolean; /** 標籤的顏色 */ mark?: number }) {
   const v = row.values[field.name]
   if (v === undefined && (field.formula || field.rollup)) return <span className="hint">計算中</span>
@@ -878,7 +904,7 @@ export function Cell({ field, row, terms, due, mark, name }: { /** 放大圖片�
   const text = display(field, row)
   if (!text) return null
   const picture = pictureOf(field, v), title = name ? `${name}：${field.name}` : field.name
-  if (picture) return field.kind === 'image' ? <At row={row.id}><Thumb value={picture} title={title} /></At> : <span className="with-thumb"><Thumb value={picture} title={title} /><span className="ellipsis"><OpenLink field={field} value={v} /><Found text={text} terms={terms} /></span></span>
+  if (picture) return field.kind === 'image' ? <At row={row.id}><Thumb value={picture} title={title} /></At> : <span className="with-thumb"><Thumb value={picture} title={title} /><span className="ellipsis" title={text}><OpenLink field={field} value={v} /><Found text={fileOf(text, terms)} terms={terms} /></span></span>
   if (field.kind === 'file') return <At row={row.id}><Attachments value={v} terms={terms} /></At>
   if (field.kind === 'select' || field.kind === 'person') return <Chip field={field} value={text} terms={terms} mark={mark} />
   if (field.kind === 'multi') return <span className="chips">{splitMulti(v).map((o) => <Chip key={o} field={field} value={o} terms={terms} />)}</span>
