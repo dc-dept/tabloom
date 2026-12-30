@@ -3785,7 +3785,8 @@ test('時間軸沒有結束日：拖出好幾天時按一下就加上並記好�
     await card.waitFor({ state: 'detached' })
     const days = async () => (await world.pool.query(`select "名稱" as n, "結束日" - ("提醒時間" at time zone 'Asia/Taipei')::date as d from public."提醒單二" order by 1`)).rows
     expect(await days()).toEqual(expect.arrayContaining([{ n: '出差', d: 3 }]))
-    // 原本只有一天的也能拉長。
+    // 原本只有一天的也能拉長。新增的那一筆畫上去時列會往下移，先等它出現才量位置。
+    await bar('出差').waitFor()
     await bar('訂便當').hover()
     const grip = (await bar('訂便當').locator('.time-grip[data-side=end]').boundingBox())!
     await page.mouse.move(grip.x + grip.width / 2, grip.y + 8); await page.mouse.down(); await page.mouse.move(grip.x + day, grip.y + 8); await page.mouse.move(grip.x + grip.width / 2 + day * 2, grip.y + 8); await page.mouse.up()
