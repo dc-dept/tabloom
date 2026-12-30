@@ -1629,7 +1629,7 @@ test('手機上的卡片能修改、新增、分組與多加欄位', { timeout: 
     await group.click()
     await card('山海精機').waitFor({ state: 'detached' })
     // 要調整欄位時可以改看表格，重新打開也記得。
-    await page.getByRole('button', { name: '其他工具' }).click(); await page.getByRole('button', { name: '改看表格' }).click()
+    await page.getByRole('button', { name: '改看表格' }).click()
     await page.getByRole('grid').waitFor()
     await page.reload()
     await page.getByRole('grid').waitFor()
