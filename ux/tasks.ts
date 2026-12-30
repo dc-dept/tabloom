@@ -1779,6 +1779,16 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '客戶改了要知道',
+    goal: '你負責報價，要照著「客戶」這張表聯絡，但那張表是別的同事在改，你常常用到舊的資料。想辦法讓自己在同事改了「客戶」以後就會知道，而且不用打開這個工具，從 email 就看得到。',
+    as: 'view',
+    limit: 4,
+    check: async (db) => {
+      const { rows } = await db.query<{ table: string; row: string | null; mail: string; email: string }>(`select replace(w.table_oid::oid::regclass::text, '"', '') as table, w.row_id as row, w.mail, u.email from tabloom.watches w join tabloom.users u on u.id = w.user_id`)
+      return unless(rows.length > 0, '沒有訂閱') ?? unless(rows.length === 1 && rows[0]!.table === '客戶' && rows[0]!.row === null && rows[0]!.email === 'reader@example.com', '訂閱的不是整張「客戶」') ?? unless(rows[0]!.mail !== 'no', '不會寄 email')
+    },
+  },
+  {
     id: '整理左邊的清單',
     goal: '左邊的表格越來越多，不好找。請把「專案」和「工作」收在一起，叫做「案子」，讓同事看到的也一樣。另外你自己最常用「客戶」，讓它一直在你的清單最上面。',
     limit: 10,

@@ -41,7 +41,7 @@ const LIVE = `(w.gone is null or w.gone > '-infinity')`
 const covered = (more = '') => `(w.row_id is not null and exists (select from tabloom.watches t where t.user_id = w.user_id and t.database_id = w.database_id and t.table_oid = w.table_oid and t.row_id is null ${more}))`
 
 const NOTHING = { added: 0, names: [], changed: 0, fields: [], edits: [], removed: 0, people: [] }
-interface Pending { id: string; oid: string; row: string | null; since: string; to: string; /** 別人動過幾次，最多數到 MANY 多一次。 */ n: number }
+interface Pending { id: string; oid: string; row: string | null; since: string; to: string; gone: boolean; /** 別人動過幾次，最多數到 MANY 多一次。 */ n: number }
 interface Mailing extends Pending { database: string; name: string; user: string; email: string; mail: WatchMail; zone: string; first: string; sent: string | null }
 
 export class Watches {
@@ -104,18 +104,18 @@ export class Watches {
   /** 有沒有人動過他訂閱的東西。畫面常常來問，大多數時候沒有，不必連到使用者的資料庫。 */
   async pending(owner: Owner): Promise<Pending[]> {
     const since = `greatest(w.seen_at, now() - interval '${BACK} days')`, to = `now() - interval '${SETTLE} seconds'`
-    return (await this.#db.query<Pending>(`select w.id::text, w.table_oid::text as oid, w.row_id as row, ${iso(since)} as since, ${iso(to)} as "to", ${times(since, to)} from tabloom.watches w
+    return (await this.#db.query<Pending>(`select w.id::text, w.table_oid::text as oid, w.row_id as row, ${iso(since)} as since, ${iso(to)} as "to", w.gone is not null as gone, ${times(since, to)} from tabloom.watches w
       where w.database_id = $1 and w.user_id = $2 and ${LIVE} and not ${covered()} and exists (select from tabloom.history h where ${touched(since, to)}) order by w.id`, [owner.database, owner.user])).rows
   }
 
   /** 看過之後別人改了什麼，用他自己的權限算；看不到的修改就像沒有發生。 */
   async news({ db, cat, email }: Target, owner: Owner, pending: Pending[]): Promise<WatchNews[]> {
     const names = await tableNames(db, cat), out: WatchNews[] = []
-    for (const { id, oid, row, since, to, n } of pending) {
+    for (const { id, oid, row, since, to, gone, n } of pending) {
       const name = names.get(oid), table = name === undefined ? undefined : cat.table(name)
       if (!table?.primaryKey) continue
       // 只看得到一部分的人照樣逐筆算，才不會從「改了很多」知道有他看不到的修改。
-      const news = n > MANY && seesAll(table) ? { ...NOTHING, table: table.name, tooMany: true as const } : await this.#history.changes(db, cat, table, owner, { from: since, to, ...(row !== null && { row }) }, email)
+      const news = n > MANY && seesAll(table) ? { ...NOTHING, table: table.name, tooMany: true as const } : await this.#history.changes(db, cat, table, owner, { from: since, to, ...(row !== null && { row, gone }) }, email)
       if (news) out.push({ id, table: table.name, row, label: null, at: to, news })
     }
     const labels = await this.#labels(db, cat, out.flatMap((n) => (n.row !== null && !n.news.removed ? { table: n.table, row: n.row } : [])))
@@ -142,7 +142,7 @@ export class Watches {
     const since = `greatest(w.mailed_at, w.seen_at, $1::timestamptz - interval '${BACK} days')`, to = `($1::timestamptz - interval '${SETTLE} seconds')`
     const { rows } = await this.#db.query<Mailing>(
       `select w.id::text, w.table_oid::text as oid, w.row_id as row, w.mail, w.zone, w.database_id::text as database, d.name, u.id::text as "user", u.email,
-              ${iso(since)} as since, ${iso(to)} as "to", ${times(since, to)}, ${iso('f.first')} as first, ${iso('w.sent_at')} as sent
+              ${iso(since)} as since, ${iso(to)} as "to", w.gone is not null as gone, ${times(since, to)}, ${iso('f.first')} as first, ${iso('w.sent_at')} as sent
          from tabloom.watches w join tabloom.users u on u.id = w.user_id and u.active join tabloom.databases d on d.id = w.database_id and d.state <> 'archived'
            join tabloom.members m on m.database_id = w.database_id and m.user_id = w.user_id
            cross join lateral (select min(h.at) as first from tabloom.history h where ${touched(since, to)}) f

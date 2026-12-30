@@ -506,10 +506,11 @@ export class RowHistory {
   }
 
   /** 一張表（或其中一筆）在這段時間的變化，只包含讀取者看得到的；沒有變是 null。not 是不算這個人自己改的。 */
-  async changes(target: Db, cat: Catalog, table: Table, owner: Owner, span: { from: string; to: string; row?: string }, not?: string): Promise<WeekTable | null> {
+  async changes(target: Db, cat: Catalog, table: Table, owner: Owner, span: { from: string; to: string; row?: string; /** 那一筆已經刪除，現在同一個編號的是別筆。 */ gone?: boolean }, not?: string): Promise<WeekTable | null> {
     const none: WeekTable = { table: table.name, added: 0, names: [], changed: 0, fields: [], edits: [], removed: 0, people: [] }
     const got = await this.between(target, cat, table, owner, span).catch((e) => { if (e instanceof UserError) return null; throw e })
     if (!got) return { ...none, tooMany: true }
+    if (span.gone) return seesAll(table) && got.removals.some((r) => r.by !== not) ? { ...none, removed: 1 } : null
     const spans = not === undefined ? got.spans : got.spans.map((s) => ({ ...s, came: s.came?.by === not ? undefined : s.came, edits: s.edits.filter((e) => e.by !== not) }))
     // 只看一筆時，救回來之後又改了什麼比較要緊。
     const arrived = (s: Span) => !!s.came && !(span.row !== undefined && net(s.edits).length)

@@ -15,6 +15,14 @@ import { line, xlsx } from './xlsx.ts'
 
 /** 每個任務的最短路徑：做得到，而且步數不超過上限。 */
 const PATHS: Record<string, (p: Person) => Promise<void>> = {
+  async 客戶改了要知道(p) {
+    await p.click(p.page.locator('.sidebar').getByText('客戶', { exact: true }))
+    await p.click(p.page.getByRole('button', { name: '訂閱', exact: true }))
+    await p.click('別人改了就通知我')
+    const mail = p.page.getByLabel('「客戶」要不要寄信')
+    await mail.selectOption({ label: '也寄信，一小時最多一封' }); p.steps++
+    await p.page.waitForFunction(() => !document.querySelector<HTMLSelectElement>('dialog .watch select')?.disabled)
+  },
   async 整理左邊的清單(p) {
     const more = (name: string) => p.page.locator('.sidebar').getByRole('button', { name: `「${name}」的選項` })
     await p.click(more('專案')); await p.click('＋ 新的一組'); await p.type('案子'); await p.press('Enter')

@@ -156,7 +156,9 @@ test('訂閱的那一筆刪除時通知一次，救回來接著通知；編號�
   expect((await ok('POST', at('tables', '設備', 'rows'), { values: { 品名: '別的東西' } })).id).toBe(rows.筆電)
   await pool.query(`select setval(pg_get_serial_sequence('${SCHEMA}."設備"', 'id'), (select max(id) from ${SCHEMA}."設備"))`)
   await set('筆電', { 狀態: '借出' })
-  expect(JSON.stringify([await news(), await list()])).not.toContain('別的東西')
+  const reused = await news()
+  expect(reused).toMatchObject([{ label: null, news: { removed: 1, edits: [] } }])
+  expect(JSON.stringify([reused, await list()])).not.toContain('別的東西')
 })
 
 test('表格改名之後照樣通知', async () => {
