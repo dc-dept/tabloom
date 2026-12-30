@@ -57,6 +57,7 @@ import { MAX_BACK, previewSplit, seenBack, splitTable, suggestSplits, undoSplit 
 import { addCell, previewSpread, proposeSpread, spreadTable, suggestSpread, unspread } from './spread.ts'
 import { ensureSettings } from './settings.ts'
 import { careOf, quietOf } from './care.ts'
+import { checkAnswer, checkInput, type CheckRequest } from './check.ts'
 import { NEVER, AGREED, canGate, type Automated, type Decided, type GateConfig, type GateMember, type GateSetup, type Row, adviceKey, markFilters, seesAll, type DiagramPlaces, type LinkBack, type Pin, type SplitBack } from '../shared/types.ts'
 import { Pins, read as readPins } from './pins.ts'
 import { Files } from './files.ts'
@@ -1635,7 +1636,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     // 這種金鑰不屬於任何人，所以沒有個人的設定，也只能查。
     const { pool: target, schema, database, key } = shared!
     return { can: { write: false, create: false, history: false }, personal: false, save: refused, create: refused, doubts: refused, advise: refused, changes: async () => { throw new UserError(NO_HISTORY, 403) },
-      read: async (run) => run({ db: target, cat: await Catalog.load(target, schema, metaOf(pool, database, '0', key)), link: rowLink(database) }) }
+      read: async (run) => {
+        const cat = await Catalog.load(target, schema, metaOf(pool, database, '0', key))
+        // 金鑰不是某個人，所以不給同事的 email。
+        return run({ db: target, cat, link: rowLink(database), care: async (t) => ({ ...await careOf(pool, target, cat, t, { database, user: '0' }), who: null }) })
+      } }
   }
 
   /** 用本人的資料庫帳號，所以權限變小時馬上跟著變；再減去沒有選的表格與沒有勾選的事。 */
@@ -1646,7 +1651,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const { pool: target, schema } = await databases.connect(database, me.id)
       return transaction(target, async (tx) => {
         await tx.query('set transaction read only')
-        return run({ db: tx, cat: await Catalog.load(tx, schema, meta, key.tables), link: rowLink(database), write: key.write })
+        const cat = await Catalog.load(tx, schema, meta, key.tables)
+        return run({ db: tx, cat, link: rowLink(database), write: key.write, care: (t) => careOf(pool, tx, cat, t, { database, user: me.id }) })
       })
     }
     const checked = async <T>(input: unknown, run: () => Promise<T>) => {
@@ -1776,6 +1782,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.get<{ Params: { table: string; id: string } }>('/api/v1/tables/:table/rows/:id', { config: open },
     async (req, reply) => (await caller(req, reply)).read((r) => getRecord(r, req.params.table, req.params.id)))
 
+  app.post<{ Body: CheckRequest }>('/api/v1/answers/check', { config: open, schema: { body: checkInput(true) } },
+    async (req, reply) => checkAnswer(await caller(req, reply), req.body))
   app.get<{ Querystring: { table?: string } }>('/api/v1/doubts', { config: open, schema: { querystring: object({ table: { type: 'string', maxLength: 200 } }) } },
     async (req, reply) => (await caller(req, reply)).doubts(req.query.table))
   app.post<{ Params: { table: string }; Body: { suggestions: AdviceInput[] } }>('/api/v1/tables/:table/suggestions', { config: open, schema: { body: adviceInput(true) } },

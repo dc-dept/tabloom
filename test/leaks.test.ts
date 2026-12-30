@@ -504,6 +504,17 @@ test('每一個資料庫的 API 都有試到', () => {
   expect(routes().filter((r) => r.includes('/api/databases')).toSorted()).toEqual([...Object.keys(ATTEMPTS), ...SEPARATE].toSorted())
 })
 
+/** 核對草稿會照依據重新查，所以每一種依據都拿看不到的表格、欄位與每一筆試一遍。 */
+const claimsOn = (table: string, field: string, ids: string[]) => {
+  const text = '9 個'
+  return { answer: `有 ${text}`, numbers: [
+    ...ids.map((id) => ({ text, table, id, field })),
+    ...['sum', 'max', 'min', 'filled', 'empty'].map((op) => ({ text, table, op, field })),
+    { text, table, filters: [{ field, op: 'contains', value: '密' }] }, { text, table, search: '密P' }, { text, table, op: 'groups', groupBy: { field } }, { text, table, groupBy: { field }, group: '密客' },
+    { text, table, related: [{ table: '薪資', has: true }] }, { text, table: '訂單', related: [{ table, link: field, has: false }] }, { text, calc: 'share', of: [1, 2] }, { text, given: true },
+  ] }
+}
+
 /** 和資料庫無關的 API：誰能用。admin 是只有系統管理員，me 是登入的人，open 是還沒登入也能用，key 是只認金鑰，登入了也不能用（內容見 data.test.ts）。 */
 const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
   'GET /api/me': ['open'], 'PUT /api/me/display': ['me', { mode: 'dark', size: 100, density: 'normal', theme: null }], 'PUT /api/brand': ['admin', { name: '', color: null, logo: null }], 'POST /api/login': ['open'], 'GET /api/auth/oidc/login': ['open'],
@@ -516,6 +527,7 @@ const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
   'POST /api/v1/tables/:table/rows': ['key', { rows: [{ values: [{ field: 'x', value: 'x' }] }] }], 'PATCH /api/v1/tables/:table/rows': ['key', { rows: [{ id: '1', values: [{ field: 'x', value: 'x' }] }] }], 'GET /api/v1/tables/:table/rows/:id': ['key'],
   'POST /api/v1/tables/:table/changes': ['key', { from: '2026-01-01T00:00:00Z' }],
   'GET /api/v1/doubts': ['key'], 'POST /api/v1/tables/:table/suggestions': ['key', { suggestions: [{ item: 'x', do: 'ask', basis: 'x' }] }],
+  'POST /api/v1/answers/check': ['key', { answer: 'x' }],
   'POST /mcp': ['key', { jsonrpc: '2.0', id: 1, method: 'tools/list' }],
   'GET /api/registry': ['admin'], 'POST /api/registry/check': ['admin'], 'POST /api/registry/drill': ['admin', { note: 'x' }], 'GET /api/questions': ['me'],
   'PUT /api/registry/policy': ['admin', { idle: 180, readonly: 30, archived: 90, drill: 180 }],
@@ -943,6 +955,7 @@ test('金鑰只讀得到選好的表格，也不能拿來做別的事', async ()
       await look(`${t} ${JSON.stringify(q)}`, res, typed(q))
       await look(`MCP ${t} ${JSON.stringify(q)}`, await tool('query_table', { table: t, ...q }), typed(q))
     }
+    for (const f of names) await look(`核對 ${t} ${f}`, await tool('check_answer', claimsOn(t, f, ['1', '2', '3'])), [t, f, '找得到「密P」', '「密客」', '「密」', '「薪資」'])
     for (const id of ['1', '2', '3']) {
       await look(`${t} ${id}`, await ask('GET', `/api/v1/tables/${t}/rows/${id}`), [t])
       await look(`MCP ${t} ${id}`, await tool('get_row', { table: t, id }), [t])
@@ -1008,6 +1021,8 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
       for (const q of [{ filters: [{ field: f, op: 'contains', value: '密' }] }, { totals: [{ field: f, op: 'max' }] }, { groupBy: { field: f } }, { fields: [f] },
         { days: [{ name: '天數', from: f, to: '2026-12-31' }] }, { related: [{ table: '訂單', has: true, filters: [{ field: f, op: 'contains', value: '密' }] }] }, { related: [{ table: '訂單', link: f, has: false }] }]) await both('query_table', 'POST', `/api/v1/tables/${t}/query`, t, q, [t, f, '含有「密」', '「密」'])
       await both('list_changes', 'POST', `/api/v1/tables/${t}/changes`, t, { from: LONG_AGO, field: f }, [t, f])
+      const body = claimsOn(t, f, rowsOf().slice(0, 20)), said = [t, f, '找得到「密P」', '含有「密」', '「密客」', '「密」', '「薪資」']
+      await (turn++ % 2 ? ask('check_answer', 'POST', '/api/v1/answers/check', body, said) : ask('check_answer', 'POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'check_answer', arguments: body } }, said))
     }
     await both('list_changes', 'POST', `/api/v1/tables/${t}/changes`, t, { from: LONG_AGO, limit: 100 }, [t])
     for (const id of rowsOf()) await both('list_changes', 'POST', `/api/v1/tables/${t}/changes`, t, { from: LONG_AGO, id }, [t, id])
@@ -1029,7 +1044,7 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
   }
   vi.restoreAllMocks()
   expect(found).toEqual([])
-  expect([...worked].toSorted()).toEqual(['list_changes', 'list_doubts', 'list_tables', 'query_table', ...(access === 'view' ? [] : ['add_rows', 'update_rows']), ...(access === 'create' ? ['create_table'] : [])].toSorted())
+  expect([...worked].toSorted()).toEqual(['check_answer', 'list_changes', 'list_doubts', 'list_tables', 'query_table', ...(access === 'view' ? [] : ['add_rows', 'update_rows']), ...(access === 'create' ? ['create_table'] : [])].toSorted())
   expect(await guarded(who)).toEqual(before)
 }, LONG)
 
