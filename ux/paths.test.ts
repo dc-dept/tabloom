@@ -6787,8 +6787,16 @@ test('印報告前先看到有幾頁，和真正印出來的一樣；可以縮�
   const page = await world.open(browser)
   /** 瀏覽器真的排出來有幾頁。 */
   const real = async () => {
+    const rows = (e: Element) => [...e.querySelectorAll('.tile-list tr')].slice(0, 6).map((r) => Math.round(r.getBoundingClientRect().height))
+    const drawn = await said.innerText().then((t) => (/印/.test(t) ? page.frameLocator('.paper-view iframe').locator('.overview').first().evaluate(rows) : null))
     await page.getByRole('button', { name: '印出來' }).click()
     await page.locator('html[data-print]').waitFor({ state: 'attached' })
+    // 清單每一列要和預覽一樣高，不然頁數會算錯；電腦裝的字型不同時才看得出來。
+    if (drawn) {
+      await page.emulateMedia({ media: 'print' })
+      expect(await page.locator('.overview').first().evaluate(rows)).toEqual(drawn)
+      await page.emulateMedia({ media: null })
+    }
     const pages = (await page.pdf({ preferCSSPageSize: true, printBackground: true, ...(process.env.SHOT && { path: `${process.env.SHOT}-real.pdf` }) })).toString('latin1').match(/\/Type \/Page\b/g)!.length
     await page.evaluate(() => { delete document.documentElement.dataset.print; dispatchEvent(new Event('afterprint')) })
     return pages

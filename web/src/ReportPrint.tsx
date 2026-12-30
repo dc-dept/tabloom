@@ -82,6 +82,8 @@ export function ReportPrint({ page, lists, rows, onRows, onClose, onPrint }: {
 
 /** 把報告照紙上的樣式畫進 to，一頁一張；回傳會有幾頁、縮成一頁要多小。 */
 function paperOf(from: HTMLElement, to: Document, fit: boolean) {
+  // 空白的 iframe 沒有 doctype，瀏覽器會用舊的排法：表格不照網頁的行高，量出來比真的印出來矮。
+  if (to.compatMode !== 'CSS1Compat') { to.open(); to.write('<!doctype html><title>紙上的樣子</title>'); to.close() }
   const copy = from.cloneNode(true) as HTMLElement
   // 複製時不會帶到後來打的字。
   const typed = [...from.querySelectorAll('textarea')]
