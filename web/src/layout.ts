@@ -42,6 +42,8 @@ export interface LayoutProps {
   dirty?: boolean
   /** 這個資料庫看得到的所有表格。 */
   tables: Table[]
+  /** 有些內容用到他看不到的欄位，已經拿掉。 */
+  less?: boolean
   onVisit: (table: string, view?: string) => void
   /** 新增一張圖並放進這個報告；不能調整時是 null。 */
   onNewChart: (() => void) | null

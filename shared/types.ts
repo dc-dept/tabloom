@@ -347,7 +347,7 @@ export interface OpenForm { name: string; intro: string; questions: { name: stri
 
 export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' | 'chart' | 'overview' | 'form' | 'across'
 
-export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig; /** 只有自己看得到。 */ mine?: boolean; /** 這個提醒工作天幾點送到 Teams。 */ teams?: number | null; /** 這份報告什麼時候會自動送出。 */ delivery?: Pick<DeliveryPlan, 'every' | 'day' | 'hour'> | null }
+export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig; /** 只有自己看得到。 */ mine?: boolean; /** 有些內容用到他看不到的欄位，已經拿掉；不說是哪一欄。 */ less?: true; /** 這個提醒工作天幾點送到 Teams。 */ teams?: number | null; /** 這份報告什麼時候會自動送出。 */ delivery?: Pick<DeliveryPlan, 'every' | 'day' | 'hour'> | null }
 /** 提醒送到 Teams 的時間與上一次的結果；網址不會傳回畫面。 */
 /** 現在送出的話，頻道裡會看到的內容。 */
 export interface TeamsPreview { title: string; lines: string[] }
@@ -434,7 +434,7 @@ export interface Report {
   ai: boolean
 }
 /** 透過 AI 查不到的：缺哪一類資料。不帶是誰問的，也不帶時間；table 是 null 表示沒有哪張表合適，只有管理者看得到。 */
-export interface Missing { id: string; table: string | null; note: string }
+export interface Missing { id: string; table: string | null; note: string; /** 他自己在畫面上寫的，不是 AI 替他說的。 */ person?: boolean }
 export type Settled = 'applied' | 'done' | 'kept'
 /** 留言時要讓誰看到、要不要通知他。fields 是寫的人知道對方看不到、也確認過沒有寫到的欄位。 */
 export interface CommentTo { user: string; mention: boolean; fields: string[] }
@@ -493,6 +493,10 @@ export const NEVER = 36_500
 export interface Care { who: string; mine: boolean; at: string | null; outside: boolean; /** 原本負責的人離開了，先由管理者顧著；nobody 是連管理者的帳號都停用了。 */ left?: 'keeper' | 'nobody' }
 /** 以前常常在改、現在停下來的表格：幾天沒有人改了，之後適合多久確認一次。 */
 export interface Quiet { table: string; days: number; every: number }
+/** 放了一陣子、還沒變成正式的草稿。mine 是由我負責；again 是問過又沒有動，也讓管理者決定。who 是負責的人。 */
+export interface StaleDraft { table: string; days: number; mine: boolean; again: boolean; who: string }
+/** 草稿放幾天問一次負責的人，再過幾天還沒動就再問一次並告訴管理者；說「還在準備」就再等幾天才問。只問，不會自動公開。 */
+export const DRAFT_ASK = 7, DRAFT_AGAIN = 14, DRAFT_WAIT = 14
 /** 一年內有幾個星期改過、第一次到最後一次隔幾天、到現在幾天。 */
 interface Pace { weeks: number; span: number; days: number }
 /** 平常多久改一次的三倍，至少兩個月。 */

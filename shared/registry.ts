@@ -88,7 +88,7 @@ export interface About extends AboutInput {
   }
 }
 
-export type RiskCode = 'down' | 'ownerGone' | 'noDeputy' | 'noAbout' | 'question' | 'superuser' | 'leavers' | 'staleKeys' | 'secretOut' | 'outside' | 'exports' | 'connections'
+export type RiskCode = 'down' | 'ownerGone' | 'noDeputy' | 'noAbout' | 'question' | 'superuser' | 'leavers' | 'staleKeys' | 'secretOut' | 'outside' | 'exports' | 'connections' | 'drafts'
 /** n 是幾個；at 是從什麼時候；text 是補充。 */
 export interface Risk { code: RiskCode; n?: number; at?: string; text?: string }
 /** 會用不了或沒有人能處理的，排在前面。 */

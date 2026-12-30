@@ -119,19 +119,20 @@ export function RowReports({ db, table, row, onDone }: { db: string; table: Tabl
 
 interface Half { note: string; draft: Record<string, CellValue> }
 const half = new Map<string, Half>()
+/** 寫到一半的，再打開時接著寫。 */
+export const halfWritten = (table: string, row: string) => half.has(`${table}/${row}`)
 const EMPTY: Half = { note: '', draft: {} }
 const blank = (v: CellValue | undefined): CellValue => (v === undefined || v === '' ? null : v)
 
 /** 不能改的人說這筆有錯：挑哪一欄不對，直接填對的；填不了的用文字說。 */
-export function SayWrong({ table, row }: { table: Table; row: Row }) {
+export function SayWrong({ table, row, writing, onWriting }: { table: Table; row: Row; /** 按了最下面的「這筆有錯」。 */ writing: boolean; onWriting: (on: boolean) => void }) {
   const api = useApi()
   const waiting = useReports().filter((r) => r.table === table.name && r.row === row.id && r.mine && !r.done)
   // 寫到一半關掉，再打開這一筆時還在。
   const key = `${table.name}/${row.id}`
-  const [writing, setWriting] = useState(half.has(key))
   const [{ note, draft }, write] = useState(half.get(key) ?? EMPTY)
   const set = (next: Partial<Half>) => write((now) => { const all = { ...now, ...next }; if (all.note.trim() || Object.keys(all.draft).length) half.set(key, all); else half.delete(key); return all })
-  const close = () => { half.delete(key); write(EMPTY); setWriting(false) }
+  const close = () => { half.delete(key); write(EMPTY); onWriting(false) }
   const fields = table.fields.filter(canCorrect), picked = fields.filter((f) => f.name in draft)
   const others = table.fields.filter((f) => !canCorrect(f) && !f.primaryKey && f.kind !== 'masked')
   const changes = picked.filter((f) => blank(draft[f.name]) !== blank(row.values[f.name])).map((f) => ({ field: f.name, value: blank(draft[f.name]) }))
@@ -145,6 +146,7 @@ export function SayWrong({ table, row }: { table: Table; row: Row }) {
     // 打勾的不對，就是相反。
     set({ draft: { ...draft, [name]: f.kind === 'checkbox' ? now !== true : now } })
   }
+  if (!writing && !waiting.length) return null
   return (
     <div className="row-reports">
       {waiting.map((r) => <p className="hint" key={r.id} role="status">已經告訴維護的人，等他處理：{saidText(table, r)}</p>)}
@@ -166,7 +168,7 @@ export function SayWrong({ table, row }: { table: Table; row: Row }) {
           {send.error && <p className="error" role="alert">{send.error}</p>}
           <div className="actions" ref={end}><button type="button" onClick={close}>取消</button><button type="button" className="primary" disabled={send.busy || (!note.trim() && !changes.length)} onClick={send.run}>告訴維護的人</button></div>
         </div>
-      ) : <button type="button" onClick={() => setWriting(true)}>這筆有錯</button>}
+      ) : null}
     </div>
   )
 }

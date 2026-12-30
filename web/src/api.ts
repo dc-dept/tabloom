@@ -2,7 +2,7 @@ import type { ReadersPage } from '../../shared/readers.ts'
 import type { AcrossConfig, AcrossGroups, AcrossPage } from '../../shared/across.ts'
 import { createContext, useContext } from 'react'
 import type { Duties, Guide, Handed, Leaving } from '../../shared/handoff.ts'
-import type { Access, AccessKey, AccessRequest, Advice, AiNews, Answer, AppAccount, AppConnection, Arrangement, AskPlan, AskProgress, AskedOf, Automated, Automation, AutomationCheck, AutomationConfig, Awaiting, Backlink, Care, CellValue, Change, ChangeResult, Channel, ChartConfig, ChartData, ChartPick, Clock, CommentTo, Commenter, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, Decided, DeletedRow, DeliveryInfo, DeliveryPlan, DiagramPlaces, EditableKind, FieldHint, Filter, FindResult, Formula, FormulaSample, Freshness, GateConfig, GateSetup, GroupPath, Here, HistoryEntry, HookInfo, HostProblems, ImportResult, ImportReverted, KeyChange, KeyPreview, KeySettings, LinkBack, LinkCounts, Look, Mark, MatchResult, Me, MemberKey, Members, Mention, Missing, MyRequest, NameMatch, Narrowing, NewRule, News, Notice, Numbering, OpenForm, Other, PastQuery, PastTable, PasteResult, PeopleGroups, Pin, Proposal, Quiet, Reminder, Report, Rollup, Row, RowComment, RowLimit, RowPage, RuleCheck, SameAs, SavedQuestion, Shared, ShelfItem, Split, SplitBack, SplitPreview, SplitSuggestion, Spread, SpreadPreview, SpreadSuggestion, SslMode, Suggestion, Suspect, Table, TableCheck, TableHistory, TableStage, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, Week, Settled } from '../../shared/types.ts'
+import type { Access, AccessKey, AccessRequest, Advice, AiNews, Answer, AppAccount, AppConnection, Arrangement, AskPlan, AskProgress, AskedOf, Automated, Automation, AutomationCheck, AutomationConfig, Awaiting, Backlink, Care, CellValue, Change, ChangeResult, Channel, ChartConfig, ChartData, ChartPick, Clock, CommentTo, Commenter, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, Decided, DeletedRow, DeliveryInfo, DeliveryPlan, DiagramPlaces, EditableKind, FieldHint, Filter, FindResult, Formula, FormulaSample, Freshness, GateConfig, GateSetup, GroupPath, Here, HistoryEntry, HookInfo, HostProblems, ImportResult, ImportReverted, KeyChange, KeyPreview, KeySettings, LinkBack, LinkCounts, Look, Mark, MatchResult, Me, MemberKey, Members, Mention, Missing, MyRequest, NameMatch, Narrowing, NewRule, News, Notice, Numbering, OpenForm, Other, PastQuery, PastTable, PasteResult, PeopleGroups, Pin, Proposal, Quiet, Reminder, Report, Rollup, Row, RowComment, RowLimit, RowPage, RuleCheck, SameAs, SavedQuestion, Shared, ShelfItem, Split, SplitBack, SplitPreview, SplitSuggestion, Spread, SpreadPreview, SpreadSuggestion, SslMode, StaleDraft, Suggestion, Suspect, Table, TableCheck, TableHistory, TableStage, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, Week, Settled } from '../../shared/types.ts'
 
 import type { Brand, Display } from '../../shared/theme.ts'
 import type { About, AboutInput, Asked, DbState, Policy, Registry } from '../../shared/registry.ts'
@@ -222,6 +222,8 @@ export const databaseApi = (db: string) => {
     /** 是草稿還是正式、換過去會影響誰。 */
     stage: (table: string) => request<TableStage>('GET', at('tables', table, 'stage')),
     setStage: (table: string, to: { draft: boolean; guests?: string[]; also?: string[]; agreed?: boolean }) => request('PUT', at('tables', table, 'stage'), to),
+    staleDrafts: () => request<StaleDraft[]>('GET', at('drafts')),
+    waitDraft: (table: string) => changed(request<object>('POST', at('tables', table, 'stage', 'wait'))),
     useTemplate: (template: string, stage: { draft?: boolean; hiddenFrom: string[] }) => changed(request<{ table: string; tables: string[] }>('POST', at('templates'), { template, clock: clock(), ...stage })),
     /** 還剩哪些範例；keep 是改過的也留著。 */
     samples: (table: string, keep: boolean, signal?: AbortSignal) => request<{ samples: Samples | null }>('GET', `${at('tables', table, 'samples')}?edited=${keep ? 'keep' : 'remove'}`, undefined, signal).then((r) => r.samples),
@@ -337,6 +339,7 @@ export const databaseApi = (db: string) => {
     handed: () => request<Handed[]>('GET', at('handed')),
     sawHanded: (table: string) => request<object>('POST', at('tables', table, 'handed')),
     leaving: () => request<Leaving[]>('GET', at('leaving')),
+    heirs: (table: string) => request<Leaving>('GET', at('tables', table, 'heirs')),
     assign: (items: { table: string; to: string }[]) => changed(request<object>('PUT', at('leaving'), { items })),
     /** AI 送來、等本人確認的修改。 */
     aiChanges: (after?: string) => request<AiNews>('GET', `${at('ai-changes')}${after ? `?after=${after}` : ''}`),
@@ -352,6 +355,7 @@ export const databaseApi = (db: string) => {
     reopenReport: (id: string) => changed(request<object>('POST', at('reports', id, 'done'), { undo: true })),
     /** 同事透過 AI 查不到的。 */
     missing: () => request<Missing[]>('GET', at('missing')),
+    addMissing: (table: string | null, note: string) => changed(request<object>('POST', at('missing'), { table, note })),
     settleMissing: (id: string, undo = false) => changed(request<object>('POST', at('missing', id, 'done'), { undo })),
     sawReports: (ids: string[]) => changed(request<object>('POST', at('reports', 'seen'), { ids })),
     comments: (table: string, row: string) => request<RowComment[]>('GET', at('tables', table, 'rows', row, 'comments')),

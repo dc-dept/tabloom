@@ -1,7 +1,7 @@
 import { AWAY_DAYS, rhythmOf, STAY_DAYS, WEEKS, type Duties, type Guide, type Handed, type Job, type Leaving } from '../shared/handoff.ts'
 import type { AutomationConfig, Table } from '../shared/types.ts'
 import { canKeep, NEVER } from '../shared/types.ts'
-import { ASSIGNED, keepers, type Assigned } from './care.ts'
+import { ASSIGNED, keepers, type Assigned, type Keeper } from './care.ts'
 import type { Catalog } from './catalog.ts'
 import { transaction, type Db } from './db.ts'
 import type { Message } from './deliver.ts'
@@ -103,13 +103,26 @@ export class Handoff {
       if (!canKeep(table) || cat.cellsIn(table.name).length) continue
       const oid = await tableOid(target, cat, table), a = keeper.assigned(table.name, oid)
       if (!a || a.id === owner.user || (a.here && (a.idle === null || a.idle < AWAY_DAYS || stays.some((s) => s.key === STAY + oid && s.value === a.id)))) continue
-      const able = await cat.meta.checkers(table.name)
-      const { rows: edits } = await this.#db.query<{ id: string; n: number }>(`select user_id::text as id, n from (${EDITORS}) e`, [owner.database, oid])
-      const people = able.filter((p) => p.id !== a.id || a.here).map((p) => ({ ...p, n: edits.find((e) => e.id === p.id)?.n ?? 0 })).sort((x, y) => y.n - x.n)
-      const next = people.find((p) => p.n > 0 && p.id !== a.id)
-      found.push({ table: table.name, who: a.email, days: a.here ? a.idle : null, to: next?.email ?? keeper.owner.email, people: people.map(({ email, n }) => ({ email, n })) })
+      found.push(await this.#next(cat, owner, table, oid, a, keeper.owner))
     }
     return found
+  }
+
+  /** 這張表能交給誰，最近最常改的在前面。 */
+  async #next(cat: Catalog, owner: Owner, table: Table, oid: number, a: Pick<Assigned, 'id' | 'email' | 'here' | 'idle'>, manager: Keeper): Promise<Leaving> {
+    // 還是草稿的，只能交給看得到它的人。
+    const draft = table.draft && (await cat.meta.drafts()).find((d) => d.name === table.name)
+    const able = (await cat.meta.checkers(table.name)).filter((p) => !draft || draft.open.includes(p.id))
+    const { rows: edits } = await this.#db.query<{ id: string; n: number }>(`select user_id::text as id, n from (${EDITORS}) e`, [owner.database, oid])
+    const people = able.filter((p) => p.id !== a.id || a.here).map((p) => ({ ...p, n: edits.find((e) => e.id === p.id)?.n ?? 0 })).sort((x, y) => y.n - x.n)
+    const next = people.find((p) => p.n > 0 && p.id !== a.id)
+    return { table: table.name, who: a.email, days: a.here ? a.idle ?? 0 : null, to: next?.email ?? manager.email, people: people.map(({ email, n }) => ({ email, n })) }
+  }
+
+  /** 管理者要把一張表交給別人時，能交給誰。 */
+  async heirs(target: Db, cat: Catalog, owner: Owner, table: Table): Promise<Leaving> {
+    const keeper = await keepers(this.#db, owner.database), oid = await tableOid(target, cat, table)
+    return this.#next(cat, owner, table, oid, keeper.assigned(table.name, oid) ?? { ...keeper.owner, here: true, idle: 0 }, keeper.owner)
   }
 
   /** 換人負責，由管理者按。選原本那位就是先不換。回傳換了幾張。 */
@@ -117,7 +130,7 @@ export class Handoff {
     const keeper = await keepers(this.#db, owner.database), plan: { table: Table; oid: number; next: { id: string }; was: Assigned | null }[] = []
     for (const { table: name, to } of items) {
       const table = cat.table(name), oid = await tableOid(target, cat, table), next = (await cat.meta.checkers(table.name)).find((p) => p.email === to)
-      if (!next) throw new UserError(`${to} 現在不能改「${table.name}」，或看不到全部的資料，請選別人。`, 409)
+      if (!next || (table.draft && !(await cat.meta.drafts()).some((d) => d.name === table.name && d.open.includes(next.id)))) throw new UserError(`${to} 現在不能改「${table.name}」，或看不到全部的資料，請選別人。`, 409)
       plan.push({ table, oid, next, was: keeper.assigned(table.name, oid) })
     }
     let changed = 0
@@ -130,6 +143,8 @@ export class Handoff {
         await tx.query('update tabloom.checks set user_id = $3 where database_id = $1 and table_name = $2', [owner.database, table.name, next.id])
         await tx.query('delete from tabloom.managers where database_id = $1 and table_name = $2', [owner.database, table.name])
         if (next.id !== keeper.owner.id) await tx.query('insert into tabloom.managers values ($1, $2, $3, $4)', [owner.database, next.id, table.name, oid])
+        // 接手的人也有時間準備。
+        await tx.query('update tabloom.drafts set since = now(), mailed = 0 where database_id = $1 and table_name = $2', [owner.database, table.name])
       }
     })
     for (const { oid, next, was } of plan) if (was?.id !== next.id && next.id !== owner.user) await this.tell(owner.database, oid, next.id, was?.email ?? null)

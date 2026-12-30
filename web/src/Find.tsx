@@ -6,6 +6,7 @@ import { display, linkedNames, personName, rowTitle } from './format.ts'
 import { linkTo } from './place.ts'
 import { PICTURES } from './names.ts'
 import { usePhone } from './phone.ts'
+import { TellMissing } from './Missing.tsx'
 import { Shelf } from './Shelf.tsx'
 import { Chip, Found, Hint } from './ui.tsx'
 
@@ -96,7 +97,7 @@ function Results({ db, tables, manager, text, near, result, onShow, onAsk, onNea
               {short.map((a) => <button key={a.word} onClick={() => onOnly(a.rest)}>「{a.rest}」有 {a.total.toLocaleString()} 筆</button>)}</>
           ) : (
             <><h2>{unfinished.length ? '找過的表格裡' : `你看得到的 ${tables.length} 張表裡都`}沒有「{text}」</h2><p>也沒有讀音或寫法很像的。{manager && `沒有開放給你的資料不會列在這裡，要確認的話請問管理者（${manager}）。`}</p>
-              {near ? null : ask}</>
+              {near ? null : ask} <TellMissing key={text} tables={tables} text={text} /></>
           )}
         </div>
       )}

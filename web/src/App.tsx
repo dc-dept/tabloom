@@ -31,12 +31,13 @@ import { ReportCount } from './Reports.tsx'
 import { FilledForms, GuestForm } from './FormView.tsx'
 import { MyEmail } from './marks.ts'
 import { usePhone } from './phone.ts'
-import { findHref, todoHref, go, lastDatabase, linkTo, PLATFORM, rememberDatabase, useLastViews, usePlace } from './place.ts'
+import { findHref, todoHref, go, lastDatabase, linkTo, PLATFORM, rememberDatabase, stageHref, useLastViews, usePlace } from './place.ts'
 import { At, PictureViewer } from './pictures.tsx'
 import { PasteView } from './PasteView.tsx'
 import { Relations } from './Relations.tsx'
 import { HandedDialog, HeirsDialog, useHandoff } from './Handoff.tsx'
 import { useQuiet } from './CheckDialog.tsx'
+import { useStaleDrafts } from './StageDialog.tsx'
 import { Reminders, useDuties } from './Reminders.tsx'
 import { AutomatedNote } from './AutomationDialog.tsx'
 import { AccountsDialog } from './AccountsDialog.tsx'
@@ -243,7 +244,9 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const handoff = useHandoff(api, current?.tables, !!database?.owner, { onHeirs: () => { setListOpen(false); setModal('heirs') }, onHanded: () => { setListOpen(false); setModal('handed') }, onTable: (t) => { setListOpen(false); go(id, t) } })
   const others = useDuties(api, current, waiting, quiet, (c) => { setListOpen(false); setReviewing(c.id) }, (r) => { setListOpen(false); go(id, r.table, r.view) },
     (t, row) => { setListOpen(false); location.hash = new URL(linkTo(id!, t, row)).hash })
-  const duties = useMemo(() => [...handoff.duties, ...others], [handoff.duties, others])
+  const drafts = useStaleDrafts(api, current?.tables)
+  const asks = useMemo(() => [...handoff.duties, ...drafts.map((d) => ({ key: `draft ${d.table}`, text: `「${d.table}」${d.mine ? '準備好了嗎？' : '還是草稿，要留著嗎？'}`, count: 1, title: `放了 ${d.days} 天，還是草稿`, open: () => { setListOpen(false); location.hash = stageHref(id!, d.table) } }))], [handoff.duties, drafts, id])
+  const duties = useMemo(() => [...asks, ...others], [asks, others])
   const finding = place.find !== undefined && !!current?.tables.length && !greeting && !pasting && !asking && !relating
   const keeps = !!current?.tables.some((t) => t.can.update)
   const doing = place.todo !== undefined && keeps && !greeting && !pasting && !asking && !relating
@@ -424,10 +427,10 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             } : undefined} />}
           {finding && <Find key={`${id} ${findings}`} tables={current.tables} db={id!} start={place.find!} manager={database!.owner ? null : database!.manager} onText={(text) => { setLastFind(text); /* 按了「首頁」要離開時還會閃過一次，不能把網址改回來。 */ if (location.hash.includes('?find=')) history.replaceState(null, '', findHref(id!, text)) }}
             onShow={(name, search) => { setAsked({ table: name, search }); go(id, name) }} onAsk={(text) => { setQuestion({ text }); startAsk() }} />}
-          {doing && <Todo more={handoff.duties} quiet={quiet} waiting={waiting} advised={advised} onReview={(c) => setReviewing(c.id)} key={id} db={id!} owner={database!.owner} tables={current!.tables} onOpen={(r) => go(id, r.table, r.view)} onWeek={sawWeek} />}
+          {doing && <Todo more={asks} quiet={quiet} waiting={waiting} advised={advised} onReview={(c) => setReviewing(c.id)} key={id} db={id!} owner={database!.owner} tables={current!.tables} onOpen={(r) => go(id, r.table, r.view)} onWeek={sawWeek} />}
           {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => setModal('import')} onNew={() => setModal('newTable')} onTemplate={() => { setTrying(undefined); setModal('templates') }}
             onSkip={current.tables.length ? () => go(id, current.tables[0]!.name) : null} />}
-          {table && !overall && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && <At table={table.name}><TableView handed={handoff.handed.find((h) => h.table === table.name)} onSaw={() => handoff.saw(table.name)} quiet={quiet.find((q) => q.table === table.name)} onMyAi={() => setModal('myKeys')} waiting={waiting.filter((c) => c.table === table.name)} onReview={(c) => setReviewing(c.id)} me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}`} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} openField={place.field} tables={current!.tables} reload={reload} onPasteData={(text, check) => startPaste(table.name, text, check)} /></At>}
+          {table && !overall && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && <At table={table.name}><TableView handed={handoff.handed.find((h) => h.table === table.name)} onSaw={() => handoff.saw(table.name)} stale={drafts.find((d) => d.table === table.name)} staging={place.stage !== undefined} quiet={quiet.find((q) => q.table === table.name)} onMyAi={() => setModal('myKeys')} waiting={waiting.filter((c) => c.table === table.name)} onReview={(c) => setReviewing(c.id)} me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}`} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} openField={place.field} tables={current!.tables} reload={reload} onPasteData={(text, check) => startPaste(table.name, text, check)} /></At>}
           {!overall && current?.tables.length === 0 && !current.canCreateTables && !pasting && (
             <div className="empty">
               <h1>沒有可以顯示的表格</h1>

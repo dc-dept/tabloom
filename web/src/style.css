@@ -1579,6 +1579,12 @@ input[type=search] { padding-left: 38px; border-color: transparent; background: 
 .two-by-two { border-collapse: collapse; width: 100%; } .two-by-two :is(th, td) { padding: 6px 10px; border-bottom: 1px solid var(--line, #ddd); text-align: left; font-weight: 400; } .two-by-two [data-kind=number] { text-align: right; } .two-by-two :is(thead, tfoot) :is(th, td) { font-weight: 600; }
 
 /* 看的人說哪一筆有錯。 */
+.panel footer.say-wrong { display: flex; align-items: center; gap: 10px; } .panel footer.say-wrong button { margin-left: auto; flex: none; }
+.notice.stale > div { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+form.tell-missing { display: grid; gap: 10px; width: min(360px, 100%); margin: 8px 0 0; text-align: left; pointer-events: auto; }
+.none-found form.tell-missing { flex: 0 0 100%; justify-content: center; grid-template-columns: min(360px, 100%); }
+form.tell-missing label { display: grid; gap: 4px; } form.tell-missing p { width: auto; text-align: left; margin: 0; }
+p.tell-missing { margin: 8px 0 0; }
 .row-reports { display: grid; gap: 8px; justify-items: start; margin-top: 14px; }
 .row-reports p { margin: 0; }
 .row-reports .todo-context { display: block; }

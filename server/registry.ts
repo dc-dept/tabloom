@@ -1,5 +1,6 @@
 import type pg from 'pg'
 import { BUCKETS, POLICY, POLICY_RANGE, type About, type AboutInput, type Asked, type DbState, type LifeAction, type LifeEvent, type Policy, type Question, type Registry, type RegistryRow, type Risk, type Speed, type SpeedKind } from '../shared/registry.ts'
+import { DRAFT_AGAIN, DRAFT_ASK } from '../shared/types.ts'
 import type { Databases, Facts, Seal } from './databases.ts'
 import { transaction, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -25,7 +26,7 @@ interface Row {
   why: string | null; purpose: string; secrecy: AboutInput['secrecy']; keep: AboutInput['keep']; keepUntil: string | null; state: DbState; stateAt: string; keptAt: string
   usedAt: string | null; changedAt: string | null; outsideAt: string | null; downAt: string | null; downWhy: string | null
   sealed: Seal | null; own: string[]
-  weekly: number; members: number; leavers: number; objections: number; staleKeys: number; writers: number; keys: number; exports: number; exported: number
+  weekly: number; members: number; leavers: number; drafts: number; objections: number; staleKeys: number; writers: number; keys: number; exports: number; exported: number
   /** 存在 tabloom 裡的圖片與附件。 */ stored: number
   checkedAt: string | null; facts: Facts | null; was: number | null
 }
@@ -41,6 +42,7 @@ const SELECT = `
          (select count(*)::int from tabloom.members m where m.database_id = d.id and m.used_on > current_date - 7) as weekly,
          (select count(*)::int from tabloom.members m where m.database_id = d.id) as members,
          (select count(*)::int from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = d.id and m.share_id is null and not u.active and u.id <> d.owner_id) as leavers,
+         (select count(*)::int from tabloom.drafts f where f.database_id = d.id and coalesce(f.since, f.at) <= now() - interval '${DRAFT_ASK + DRAFT_AGAIN} days') as drafts,
          (select count(*)::int from tabloom.objections x where x.database_id = d.id) as objections,
          (select count(*)::int from tabloom.keys k where k.database_id = d.id and k.used_at < now() - interval '90 days') as "staleKeys",
          (select count(*)::int from tabloom.accounts a where a.database_id = d.id) as writers, (select count(*)::int from tabloom.keys k where k.database_id = d.id) as keys,
@@ -85,6 +87,7 @@ function risksOf(d: Row, policy: Policy, now: number): Risk[] {
     questionOf(d, policy, now) && { code: 'question' },
     d.state === 'active' && !!d.deputy && !d.deputyReady && { code: 'noDeputy' },
     d.state === 'active' && missing.length > 0 && { code: 'noAbout', text: missing.join('、') },
+    d.state === 'active' && d.drafts > 0 && { code: 'drafts', n: d.drafts },
     d.leavers > 0 && { code: 'leavers', n: d.leavers },
     d.staleKeys > 0 && { code: 'staleKeys', n: d.staleKeys },
     secret && d.keys + d.writers > 0 && { code: 'secretOut', n: d.keys + d.writers },

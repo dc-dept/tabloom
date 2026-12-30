@@ -1,3 +1,4 @@
+import { isPart } from '../../shared/seen.ts'
 import type { Gain } from './gains.ts'
 import { canPart } from './PartDialog.tsx'
 import { canReplace } from './ReplaceDialog.tsx'
@@ -740,7 +741,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
             {fields.map((f, c) => (
               <th key={f.name} data-field={f.name} data-kind={f.kind} onPointerDown={(e) => startMove(e, c)} style={place(c)}
                 className={`${frozen(c)} ${moving ? (moving.from === c ? 'moving' : moving.to === c ? 'drop-before' : moving.to === c + 1 && c === fields.length - 1 ? 'drop-after' : '') : ''}`}>
-                <button aria-haspopup="menu" onMouseDown={(e) => e.preventDefault()} title={`${f.note ? `${f.note}\n` : ''}${fieldText(f)}。點一下可以排序${table.can.alter ? '、改名稱或類型' : ''}，拖曳可以移動`}
+                <button aria-haspopup="menu" onMouseDown={(e) => e.preventDefault()} title={`${f.note ? `${f.note}\n` : ''}${fieldText(f)}。${isPart(table, f, tables) ? '只算你看得到的資料。' : ''}點一下可以排序${table.can.alter ? '、改名稱或類型' : ''}，拖曳可以移動`}
                   onContextMenu={(e) => { e.preventDefault(); e.currentTarget.click() }}
                   onClick={(e) => {
                     const { left, bottom } = e.currentTarget.getBoundingClientRect()

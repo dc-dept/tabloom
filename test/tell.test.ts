@@ -119,7 +119,7 @@ test('查不到時記下缺什麼：能維護整張表的人看得到，沒有�
   // 送出去的只有這三項；存的地方也沒有是誰問的，內容加密。
   expect(Object.keys((await missing('owner'))[0]!).toSorted()).toEqual(['id', 'note', 'table'])
   const { rows: stored, fields } = await pool.query('select * from tabloom.missing')
-  expect(fields.map((f) => f.name).toSorted()).toEqual(['database_id', 'day', 'digest', 'done', 'id', 'payload', 'table_oid'])
+  expect(fields.map((f) => f.name).toSorted()).toEqual(['database_id', 'day', 'digest', 'done', 'id', 'payload', 'person', 'table_oid'])
   expect(stored.map((r) => (r.payload as Buffer).toString()).join()).not.toMatch(/傳真|公務車/)
   // 改成看不到整張表之後，就看不到了。
   await ok('owner', 'PUT', at('members', ids.half!, 'limits', '設備'), { match: 'all', filters: [{ field: '地點', op: 'is', value: '台北' }] })
@@ -148,6 +148,23 @@ test('看得出在問誰的不收；一天記太多件也不收', async () => {
   let left = 0
   while (!(await tell('keeper', { about: 'missing', table: '設備', note: `第 ${left} 類` })).failed && left < 50) left++
   expect(left).toBe(20)
+})
+
+test('自己在畫面上說少了哪一筆：有沒有都回答一樣，看不到的表和不存在的一樣，也不說是誰', async () => {
+  const say = async (who: Who, table: string | null, note: string) => { const { status, body } = await call('POST', at('missing'), { table, note }, { cookie: cookie[who]! }); return [status, body] }
+  // 高雄的伺服器其實有，只是他看不到。
+  expect(await say('limited', '設備', '高雄的伺服器')).toEqual([200, {}])
+  expect(await say('limited', '設備', '沒有這台')).toEqual([200, {}])
+  const [hidden, none] = [await say('limited', '薪資', '小王'), await say('limited', '沒有這張', '小王')]
+  expect(hidden[0]).toBe(404)
+  expect(JSON.stringify(hidden).replaceAll('薪資', '')).toBe(JSON.stringify(none).replaceAll('沒有這張', ''))
+  // 自己寫的，可以寫是哪一筆；空白與太長的不收。
+  expect((await say('viewer', null, '王小明 0912-345-678'))[0]).toBe(200)
+  for (const note of ['　', '字'.repeat(101)]) expect((await say('viewer', '設備', note))[0]).toBe(400)
+  expect(await said('keeper')).toEqual([['設備', '高雄的伺服器'], ['設備', '沒有這台']])
+  expect((await missing('owner')).map((m) => [m.table, m.person])).toEqual([['設備', true], ['設備', true], [null, true]])
+  expect(JSON.stringify(await missing('owner'))).not.toMatch(/limited|viewer/)
+  expect(await said('viewer')).toEqual([])
 })
 
 test('共用的金鑰不是某個人，不能替人送出，清單上也沒有', async () => {

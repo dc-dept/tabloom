@@ -3,7 +3,7 @@ import { bandNames, canGate, canLookUp, canSingleOut, formulaKind, markFilters, 
 import { canMask } from '../shared/mask.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
-import { seenOnly, type Meta, type SavedKind } from './meta.ts'
+import { lessThan, seenOnly, type Meta, type SavedKind } from './meta.ts'
 import { unlessChanged } from './structure.ts'
 
 // PostgreSQL 的系統目錄是表格結構的唯一來源；它表達不了的設定由 Meta 補上。
@@ -384,7 +384,7 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
     const table = tables.get(table_name)
     // 別人只給自己看的，不列出來。
     if (!table || (owner && !meta.isMe(owner))) continue
-    const view = { ...rest, ...(owner && { mine: true }), config: seenOnly(table, whole, [...tables.values()]) }
+    const view = { ...rest, ...(owner && { mine: true }), config: seenOnly(table, whole, [...tables.values()]), ...(lessThan(table, whole, [...tables.values()]) && { less: true as const }) }
     if (view.kind !== 'base') table.views.push(view as View)
     else {
       if (whole.sample) table.sampled = true

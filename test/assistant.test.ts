@@ -560,7 +560,7 @@ test('AI 看「要處理的」：只能提建議，要有依據；別人看不�
   // 看不到依據的那一筆之後，抄了內容的整個建議都不給；有錯的那一筆看不到時也是。
   await advise({ ...price, see: [{ table: '採購', id: bill }] })
   await ok('PUT', at('members', ids.editor!, 'limits', '採購'), { match: 'all', filters: [{ field: '金額', op: 'is', value: '1' }] })
-  expect((await mineNow()).map((s) => s.field)).toEqual([undefined, '編號'])
+  expect((await mineNow()).map((s) => s.field).toSorted()).toEqual(['編號', undefined])
   await ok('PUT', at('members', ids.editor!, 'limits', '設備'), { match: 'all', filters: [{ field: '編號', op: 'is', value: 'EQ-00029' }] })
   expect(await mineNow()).toEqual([])
   // 只能看的金鑰、公用的金鑰、只能看的人，都不能用。

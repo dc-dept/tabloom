@@ -13,7 +13,8 @@ import { PeerNote } from './Peers.tsx'
 import { usePlace } from './together.ts'
 import { PinButton } from './Shelf.tsx'
 import { Comments } from './Comments.tsx'
-import { RowReports, SayWrong, toFix, useReports } from './Reports.tsx'
+import { isPart } from '../../shared/seen.ts'
+import { halfWritten, RowReports, SayWrong, toFix, useReports } from './Reports.tsx'
 import { holdsNew, RowWaiting, useWaitingCells, WaitingMark, whoText } from './Gate.tsx'
 import { RowHistory } from './RowHistory.tsx'
 import { copyToClipboard, OpenLink, Hint } from './ui.tsx'
@@ -68,6 +69,8 @@ const linkedOf = (f: Field, row: Row): [string, string][] =>
 export function RecordPanel({ order, manager, table, row, preset, serial, more, presetLabels, onClose, onSave, onNext, like, onDelete, done, showHistory, link, onRevert, onRecent, onRelated, reply, onAddField, aim }: Props) {
   const api = useApi()
   const [backlinks, setBacklinks] = useState<Backlink[]>([])
+  /** 正在說這一筆哪裡不對。 */
+  const [wrong, setWrong] = useState(() => !!row?.id && halfWritten(table.name, row.id))
   /** 正在替這一筆新增哪張表的資料。 */
   const [adding, setAdding] = useState<Backlink | null>(null)
   const { db, tables, onShow } = useContext(LinkedTables)
@@ -256,6 +259,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
             <div className="record-field" data-field={f.name} data-half={halves.has(f.name) || undefined} key={f.name} onFocus={() => { if (!f.readonly) setFocused(f.name) }} onBlur={() => setFocused(null)}>
               <label htmlFor={pills.has(f.name) ? undefined : id}>{f.name}
                 {f.formula?.text ? <span className="hint">照每一筆的內容自動寫好</span> : (f.formula || (isBorrowed(f) && !f.cell)) && <span className="hint">{fieldText(f)}</span>}
+                {isPart(table, f, tables) && <span className="hint partial">只算你看得到的資料</span>}
                 {canEdit && !f.readonly && <OpenLink field={f} value={f.name in draft ? draft[f.name] : row?.values[f.name]} />}
                 {f.required && <span className="required">必填</span>}
                 {row?.id && <WaitingMark at={marks.get(`${row.id}\n${f.name}`)} />}
@@ -314,11 +318,14 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
             )}
           </div>
         ))}
-        {row?.id && table.primaryKey && !canEdit && <SayWrong key={row.id} table={table} row={row} />}
+        {row?.id && table.primaryKey && !canEdit && <SayWrong key={row.id} table={table} row={row} writing={wrong} onWriting={setWrong} />}
         {row?.id && table.primaryKey && <Comments key={`comments ${row.id}`} db={db} table={table} row={row.id} owner={manager === null} />}
         {row?.id && table.primaryKey && <RowHistory table={table} row={row} open={history} onRevert={onRevert} onRecent={onRecent} />}
       </form></At>
-      {!canEdit && manager && <footer className="hint">{row && '你只能看，不能修改。'}{row && table.primaryKey ? '內容有錯時，往下拉，在「留言」上面按「這筆有錯」，或' : '內容要更正時，請'}找管理者（{manager}）。</footer>}
+      {!canEdit && (row?.id && table.primaryKey ? !wrong && (
+        <footer className="say-wrong"><span className="hint">你只能看。內容不對的話，告訴維護的人</span>
+          <button type="button" onClick={() => setWrong(true)}>這筆有錯</button></footer>
+      ) : manager && <footer className="hint">內容要更正時，請找管理者（{manager}）。</footer>)}
       {(canEdit || (row && table.can.delete)) && (
         <footer>
           {error && <p className="error" role="alert">{error}</p>}

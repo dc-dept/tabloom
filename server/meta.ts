@@ -96,6 +96,13 @@ export function seenOnly(table: Shown, config: ViewConfig, tables: Seen): ViewCo
   }
 }
 
+/** 這個檢視有沒有因為他看不到某一欄而少了數字。整張表都看不到的不算，他本來就不會知道有那張表。 */
+export function lessThan(table: Table, config: ViewConfig, tables: readonly Table[]) {
+  const unseen = unseenIn(table)
+  return !!table.partial && [config.chart?.total?.field, ...(config.chart?.also ?? [])].some(unseen)
+    || (config.tiles ?? []).some((t) => { const of = tables.find((x) => x.name === t.table); return !!of?.partial && !seesTile([of])(t) })
+}
+
 /** 看不到的那幾格留在原本的位置；清單裡看不到的欄位也留著。 */
 function keepUnseenTiles(tables: Seen, saved: Tile[], next: Tile[]) {
   const sees = seesTile(tables)

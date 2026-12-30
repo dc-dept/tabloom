@@ -40,7 +40,7 @@ import { assignNumbers } from './serial.ts'
 import { Fresh } from './fresh.ts'
 import { Presence } from './presence.ts'
 import { mergeChange, type MergeRequest } from './merge.ts'
-import { checkStage, linkedDrafts, outsiders, settle } from './drafts.ts'
+import { checkStage, linkedDrafts, outsiders, remindDrafts, settle, staleDrafts, waitDraft } from './drafts.ts'
 import { applyLimit, keepColumns, previewLimit, touchesUnseen, type Managed } from './limits.ts'
 import { readMasks } from './masks.ts'
 import { GROUP, keepUnseen, keepUnseenLayout, Meta, seenOnly } from './meta.ts'
@@ -64,7 +64,7 @@ import { Pins, read as readPins } from './pins.ts'
 import { Files } from './files.ts'
 import { Pictures } from './pictures.ts'
 import { Comments, narrowedIn } from './comments.ts'
-import { MissingData } from './missing.ts'
+import { MISSING_LENGTH, MissingData } from './missing.ts'
 import { Reports } from './reports.ts'
 import { Requests } from './requests.ts'
 import { Groups } from './groups.ts'
@@ -293,9 +293,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const beat = setInterval(() => { registrar.beat().then(() => registrar.flush()).catch(() => {}) }, 60_000).unref()
   /** 負責的人離開了，寄信給能決定的人；沒有郵件伺服器時只在畫面上提醒。 */
   const remindLeft = async () => { if (sender.mails) await handoff.remind((email, db, message) => sender.email(email, message(`${url.replace(/\/+$/, '')}/#${db}`), [2_000, 10_000])) }
+  /** 草稿放了一陣子，寄信問負責的人；沒有郵件伺服器時只在畫面上問。連結打開就是那張草稿。 */
+  const remindStale = async () => { if (sender.mails) await remindDrafts(pool, openAs, (email, db, message) => sender.email(email, message((table) => `${url.replace(/\/+$/, '')}/#${db}${table === undefined ? '' : `/${encodeURIComponent(table)}?stage=1`}`), [2_000, 10_000])) }
   const inspect = () => {
     registrar.check().catch((e: Error) => console.error(`沒有檢查完資料庫的狀況：${e.message}`))
     remindLeft().catch((e: Error) => console.error(`沒有檢查完誰離開了：${e.message}`))
+    remindStale().catch((e: Error) => console.error(`沒有檢查完放著的草稿：${e.message}`))
   }
   // 剛啟動時先讓等著的人用。
   const firstLook = setTimeout(inspect, 30_000).unref(), nextLook = setInterval(inspect, 3_600_000).unref()
@@ -1197,6 +1200,15 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       await syncGates(tx, cat.meta.db, cat.meta.database, cat.schema)
       return {}
     }).then((r) => { fresh.touch(db); return r })
+  })
+
+  /** 放了一陣子、該由他決定的草稿。 */
+  app.get<Params>('/api/databases/:db/drafts', async (req) => { const { cat } = await load(req); return staleDrafts(pool, cat, owner(req)) })
+  /** 還在準備，過一陣子再問。 */
+  app.post<{ Params: TableParams }>('/api/databases/:db/tables/:table/stage/wait', async (req) => {
+    const { cat } = await load(req)
+    await waitDraft(pool, req.params.db, own(req, cat).name)
+    return {}
   })
 
   // ---- 範本 ----
@@ -2580,6 +2592,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const { target, cat } = await load(req)
     return handoff.leaving(target, cat, owner(req))
   })
+  /** 這張表可以交給誰。 */
+  app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/heirs', async (req) => {
+    await databases.requireOwner(req.params.db, req.me!.id)
+    const { target, cat } = await load(req)
+    return handoff.heirs(target, cat, owner(req), cat.table(req.params.table))
+  })
   app.put<Params & { Body: { items: { table: string; to: string }[] } }>('/api/databases/:db/leaving', { schema: { body: object({ items: { ...list(object({ table: name, to: name }, ['table', 'to']), 1000), minItems: 1 } }, ['items']) } }, async (req) => {
     await databases.requireOwner(req.params.db, req.me!.id)
     const { target, cat } = await load(req)
@@ -2764,6 +2782,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   // ---- 透過 AI 查不到的，缺哪一類資料 ----
 
   app.get<{ Params: DatabaseParams }>('/api/databases/:db/missing', async (req) => { const { target, cat } = await load(req); return missing.list(target, cat, req.params.db, await databases.isOwner(req.params.db, req.me!.id)) })
+  /** 他自己在畫面上說少了什麼。那筆資料存不存在，回答都一樣。 */
+  app.post<Params & { Body: { table: string | null; note: string } }>('/api/databases/:db/missing', { schema: { body: object({ table: { type: ['string', 'null'], minLength: 1, maxLength: 1000 }, note: { type: 'string', minLength: 1, maxLength: MISSING_LENGTH } }, ['table', 'note']) } }, async (req) => {
+    const { target, cat } = await load(req), { table, note } = req.body
+    await missing.add(target, cat, owner(req), table === null ? null : cat.table(table), note, true)
+    return {}
+  })
   app.post<{ Params: DatabaseParams & { id: string }; Body?: { undo?: boolean } }>('/api/databases/:db/missing/:id/done', { schema: { body: { anyOf: [{ type: 'null' }, object({ undo: { type: 'boolean' } })] } } }, async (req) => {
     const { target, cat } = await load(req)
     await missing.settle(target, cat, req.params.db, await databases.isOwner(req.params.db, req.me!.id), req.params.id, !!req.body?.undo)
@@ -3014,5 +3038,5 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       app.get('/', async (_req, reply) => reply.type('text/html; charset=utf-8').header('cache-control', 'no-cache').send(page))
     }
   }
-  return { app, auth, oidc, teams, registrar, deliveries, hooks }
+  return { app, auth, oidc, teams, registrar, deliveries, hooks, remindStale }
 }

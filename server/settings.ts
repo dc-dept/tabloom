@@ -296,6 +296,8 @@ export async function ensureSettings(db: Db) {
       day date not null default current_date,
       done boolean not null default false
     );
+    -- 他自己在畫面上按的，不是 AI 替他說的；一樣不記是誰。
+    alter table tabloom.missing add column if not exists person boolean not null default false;
     create unique index if not exists missing_once on tabloom.missing (database_id, coalesce(table_oid, 0), digest);
     -- 看過、確定沒有錯的可疑資料。key 是依內容算出來的代號，看不出內容；內容改了就會重新檢查。
     create table if not exists tabloom.settled (
@@ -644,5 +646,7 @@ export async function ensureSettings(db: Db) {
       keys bigint[] not null default '{}',
       primary key (database_id, table_name)
     );
+    -- 從什麼時候開始算放了多久：說「還在準備」或換人負責就重新算。mailed 是寄到第幾次提醒了。
+    alter table tabloom.drafts add column if not exists since timestamptz, add column if not exists mailed smallint not null default 0;
   `)
 }

@@ -57,10 +57,10 @@ export function HandedDialog({ db, list, onClose }: { db: string; list: Handed[]
 }
 
 /** 一張一張決定由誰接；先選好最常改的那一位，按一次就好。 */
-export function HeirsDialog({ list, me, onClose, onDone }: { list: Leaving[]; me: string; onClose: () => void; onDone: () => Promise<void> }) {
+export function HeirsDialog({ list, me, draft, onClose, onDone }: { list: Leaving[]; /** 是一張放了這麼多天的草稿。 */ draft?: number; me: string; onClose: () => void; onDone: () => Promise<void> }) {
   const [picked, setPicked] = useState<Record<string, string>>({})
   // 還在的人先不換，要換再選。
-  const pick = (l: Leaving) => picked[l.table] ?? (l.days === null ? l.to : l.who)
+  const pick = (l: Leaving) => picked[l.table] ?? (l.days === null || draft !== undefined ? l.to : l.who)
   const changes = list.filter((l) => pick(l) !== l.who).length
   const api = useApi()
   const save = useAction(async () => { await api.assign(list.map((l) => ({ table: l.table, to: pick(l) }))); await onDone() }, () => {})
@@ -68,9 +68,10 @@ export function HeirsDialog({ list, me, onClose, onDone }: { list: Leaving[]; me
     <Dialog title="這些表由誰負責" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); save.run() }}>
         <Hint>先選好最近最常改的人。按下後，他打開 tabloom 就會知道。</Hint>
+        {draft !== undefined && list.every((l) => l.people.every((p) => p.email === l.who || p.email === me)) && <p className="notice" role="status">現在沒有別的同事看得到這張草稿。先邀請他看，再交給他。</p>}
         <ul className="heirs">{list.map((l) => (
           <li key={l.table}>
-            <span><strong>{l.table}</strong><span className="hint">{shortName(l.who)} {l.days === null ? '離開了' : `${l.days} 天沒進來`}</span></span>
+            <span><strong>{l.table}</strong><span className="hint">{shortName(l.who)} {l.days === null ? '離開了' : draft !== undefined ? `放了 ${draft} 天` : `${l.days} 天沒進來`}</span></span>
             <span aria-hidden>→</span>
             <select aria-label={`「${l.table}」由誰負責`} value={pick(l)} onChange={(e) => setPicked({ ...picked, [l.table]: e.target.value })}>
               {l.days !== null && <option value={l.who}>先不換</option>}
@@ -83,6 +84,14 @@ export function HeirsDialog({ list, me, onClose, onDone }: { list: Leaving[]; me
       </form>
     </Dialog>
   )
+}
+
+/** 把一張草稿交給別人準備。 */
+export function HandDraft({ table, days, me, onClose, onDone }: { table: string; days: number; me: string; onClose: () => void; onDone: () => Promise<void> }) {
+  const api = useApi(), [found, setFound] = useState<Leaving | null>(null), [error, setError] = useState('')
+  useEffect(() => { let live = true; api.heirs(table).then((l) => { if (live) setFound(l) }, (e: Error) => { if (live) setError(e.message) }); return () => { live = false } }, [api, table])
+  return found ? <HeirsDialog list={[found]} draft={days} me={me} onClose={onClose} onDone={onDone} />
+    : <Dialog title="這些表由誰負責" onClose={onClose}>{error ? <p className="error" role="alert">{error}</p> : <p className="hint">正在讀取可以交給誰…</p>}</Dialog>
 }
 
 /** 停用帳號。他有負責的東西時，先說清楚會怎樣再決定。 */

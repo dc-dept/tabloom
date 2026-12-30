@@ -218,6 +218,8 @@ async function build() {
   }
   const [pay, none] = await ok('GET', url('missing'))
   Object.assign(at, { 缺薪資: pay.id, 缺表: none.id })
+  // 放很久的草稿，只有負責的人和管理者會被問。
+  await pool.query(`update tabloom.drafts set at = now() - interval '30 days' where database_id = $1`, [db])
   // 表格自己的設定存在同一個地方，不能當成檢視來改。
   at.base = (await pool.query(`select id::text from tabloom.views where database_id = $1 and table_name = '訂單' and kind = 'base'`, [db])).rows[0].id
   at.myKey = (await ok('GET', url('my-keys'), undefined, cookie.fedit)).keys[0].id
@@ -481,6 +483,10 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/mentions/seen': () => [[[], { ids: [at.comment密!] }]],
   'POST /api/databases/:db/reports/:id/done': () => [[[at.report密!]], [[at.report密!], { how: 'kept', reply: 'x' }], [[at.report密!], { undo: true }]],
   'GET /api/databases/:db/missing': () => [[[]]],
+  'POST /api/databases/:db/missing': () => [...TABLES, null].map((table): Attempt => [[], { table, note: '少了一筆' }]),
+  'GET /api/databases/:db/drafts': () => [[[]]],
+  'POST /api/databases/:db/tables/:table/stage/wait': () => each(TABLES, (t) => [[[t]]]),
+  'GET /api/databases/:db/tables/:table/heirs': () => each(TABLES, (t) => [[[t]]]),
   'POST /api/databases/:db/missing/:id/done': () => [[[at.缺表!]], [[at.缺薪資!], { undo: true }], [[at.缺薪資!]]],
   'POST /api/databases/:db/reports/seen': () => [[[], { ids: [at.report密!] }]],
   'PUT /api/databases/:db/tables/:table/ask': () => each(TABLES, (t) => each(['負責人', '名稱', '薪等'], (field) => [[[t], { field, message: 'x' }]])),
