@@ -223,6 +223,24 @@ test('看不到的那幾筆改不到、連不到，說明也不透露', async ()
   expect(await all()).toHaveLength(2)
 })
 
+test('沒有勾選、本人看不到、根本沒有的表，說的是同一句，並說去哪裡開放', async () => {
+  await ok('PUT', at('members', ids.editor!, 'limits', '客戶'), { match: 'all', filters: [], hidden: true })
+  const token = await newKey('editor', { tables: ['訂單'], create: true })
+  const uses: [string, (table: string) => object][] = [
+    ['query_table', (table) => ({ table })], ['get_row', (table) => ({ table, id: '1' })], ['list_changes', (table) => ({ table, from: DAY })], ['list_doubts', (table) => ({ table })],
+    ['add_rows', (table) => ({ table, rows: [row({ 名稱: 'x' })] })], ['update_rows', (table) => ({ table, rows: [{ id: '1', ...row({ 名稱: 'x' }) }] })],
+    ['suggest_fixes', (table) => ({ table, suggestions: [{ item: 'x', do: 'ask', basis: 'x' }] })], ['tell_keeper', (table) => ({ about: 'missing', table, note: '統一編號' })],
+    ['create_table', (linkTable) => ({ name: '新的', fields: [{ name: '連', kind: 'link', linkTable }] })],
+  ]
+  for (const [name, args] of uses) {
+    // 薪資：本人看得到但沒勾選；客戶：本人看不到；倉庫：沒有這張表。
+    const [closed, unseen, none] = await Promise.all(['薪資', '客戶', '倉庫'].map(async (table) => { const r = await tool(token, name, args(table)); return [!!r.isError, (r.content[0].text as string).replaceAll(table, '某表')] }))
+    expect(closed, name).toEqual([true, expect.stringContaining('沒有開放給這把金鑰。可以查的有：訂單。如果本人在 tabloom 看得到這張表，請他到「讓我的 AI 幫忙」勾選它')])
+    expect(unseen, name).toEqual(closed)
+    expect(none, name).toEqual(closed)
+  }
+})
+
 const many = (n: number, from = 0) => Array.from({ length: n }, (_, i) => row({ 品名: `第 ${from + i} 項` }))
 test('一小時超過 20 筆要本人確認，拆開送、同時送、多開幾把金鑰都一樣', async () => {
   const token = await newKey('editor')

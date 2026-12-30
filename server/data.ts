@@ -250,7 +250,7 @@ function relatedSql(cat: Catalog, table: Table, { source, link, has, match, filt
 export function find(cat: Catalog, name: string) {
   const table = cat.tables.find((t) => t.name === name)
   if (table) cat.used(name)
-  if (!table) throw new UserError(`沒有「${name}」這張表，或沒有開放給這把金鑰。可以查的有：${cat.tables.map((t) => t.name).join('、') || '沒有'}。`, 404)
+  if (!table) throw new UserError(cat.unopened(name), 404)
   return table
 }
 
