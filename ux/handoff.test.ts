@@ -50,10 +50,15 @@ test('負責的人離開：管理者選由誰接，接手的人打開就知道�
       if (!phone) {
         await page.reload()
         await page.locator('[data-guide=todo]').first().click()
-        await page.locator('.todo-line', { hasText: '「工作」交給你負責' }).getByRole('button').click()
+        const mine = page.locator('.todo-line', { hasText: '「工作」' })
+        await mine.filter({ hasText: '交給你負責' }).waitFor()
+        // 也該確認內容了，但接手時一起確認，同一張表只列一件。
+        expect(await mine.count()).toBe(1)
+        await mine.getByRole('button').click()
         await page.getByText('這張表現在由你負責，原本是 leaver').waitFor()
         await page.locator('.grid td').first().waitFor()
         await shot(page, 'handed')
+        expect(await page.getByText('輪到你確認').count()).toBe(0)
         await page.getByRole('button', { name: '看懂這張表' }).click()
       } else {
         await page.locator('.sidebar').getByText('工作', { exact: true }).click()
@@ -68,7 +73,15 @@ test('負責的人離開：管理者選由誰接，接手的人打開就知道�
       if (process.env.SHOT) { await page.emulateMedia({ colorScheme: 'dark' }); await shot(page, `guide-dark${phone ? '-phone' : ''}`); await page.emulateMedia({ colorScheme: 'light' }) }
       expect(await guide.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(true)
       await guide.getByRole('button', { name: '關閉', exact: true }).click()
-      if (!phone) await page.getByText('這張表現在由你負責').waitFor({ state: 'detached' })
+      if (!phone) {
+        await page.getByRole('button', { name: '內容都對' }).click()
+        await page.getByText('這張表現在由你負責').waitFor({ state: 'detached' })
+        await page.locator('.checked-on').getByText(/確認過$/).waitFor()
+        expect(await page.getByText('輪到你確認').count()).toBe(0)
+        await page.locator('[data-guide=todo]').first().click()
+        await page.getByRole('heading', { name: '要處理的' }).waitFor()
+        await page.locator('.todo-line', { hasText: '「工作」' }).waitFor({ state: 'detached' })
+      }
     }
   } finally { await world.close() }
 })

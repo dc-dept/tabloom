@@ -146,3 +146,27 @@ test('自動新增不會預設加到同一張表；沒做成的原因看得到',
     await expect.poll(async () => { const b = (await why.boundingBox())!; return b.y > 0 && b.y + b.height < 470 }).toBe(true)
   } finally { await world.close() }
 })
+
+test('直接在格子裡改狀態，上面每一種有幾筆跟著變；手機的卡片寫「✓ 已歸還」，提示不蓋住清單', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await world.call('POST', '/tables', { name: '借用', fields: [{ name: '品名', kind: 'text' }, { name: '狀態', kind: 'select', options: ['借出', '歸還'] }, { name: '是否已歸還', kind: 'checkbox' }] })
+    for (const i of [1, 2, 3]) await world.call('POST', '/tables/借用/rows', { values: { 品名: `筆電 ${i}`, 狀態: i === 3 ? '歸還' : '借出', 是否已歸還: i === 3 } })
+    const page = await world.open(browser); page.setDefaultTimeout(8000)
+    await page.locator('.sidebar').getByText('借用', { exact: true }).click()
+    const pill = (name: string) => page.locator('.pills button', { hasText: name })
+    await expect.poll(() => pill('借出').innerText()).toMatch(/2/)
+    await page.locator('[data-cell="0-1"]').click(); await page.keyboard.press('Enter')
+    await page.locator('.choices, .editor').getByText('歸還', { exact: true }).first().click()
+    await expect.poll(() => pill('借出').innerText(), { timeout: 5000 }).toMatch(/1/)
+    const phone = await world.open(browser, { phone: true }); phone.setDefaultTimeout(8000)
+    await phone.locator('.sidebar').getByText('借用', { exact: true }).click()
+    await phone.locator('.card', { hasText: '筆電 3' }).getByText('✓ 已歸還').waitFor()
+    await phone.getByRole('button', { name: '新增一筆' }).click()
+    await phone.locator('.record-field[data-field="品名"] input').fill('滑鼠')
+    await phone.getByRole('button', { name: '新增', exact: true }).click()
+    const toast = (await phone.locator('.toast').boundingBox())!, tools = (await phone.locator('.toolbar').boundingBox())!
+    if (process.env.SHOT) await phone.screenshot({ path: `${process.env.SHOT}-toast.png` })
+    expect(toast.y + toast.height).toBeLessThanOrEqual(tools.y + 1)
+  } finally { await world.close() }
+})

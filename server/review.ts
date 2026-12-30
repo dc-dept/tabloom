@@ -1,5 +1,5 @@
 import type pg from 'pg'
-import { IDLE_DAYS, RECHECK_DAYS, type AccessTodo, type Review, type ReviewAnswer, type ReviewPerson } from '../shared/org.ts'
+import { IDLE_DAYS, RECHECK_DAYS, type AccessTodo, type Ended, type Whom, type Review, type ReviewAnswer, type ReviewPerson } from '../shared/org.ts'
 import { GRACE, type Databases } from './databases.ts'
 import type { Sender } from './deliver.ts'
 import { because } from './trail.ts'
@@ -51,6 +51,21 @@ export class Reviews {
       await this.#db.query('update tabloom.shares set asked_at = null, asked_mail = null where database_id = $1 and id = any($2)', [db, teams(keepTeams)])
       return { leftover }
     })
+  }
+
+  /** 這個人最近因為期限到了而不能用的資料庫。名稱是他還能用時看到的；後來被移除的、又能用的都不算。 */
+  async ended(user: string): Promise<Ended[]> {
+    return (await this.#db.query<Ended>(
+      `select id, name, at, (select u.email from tabloom.databases d join tabloom.users u on u.id = d.owner_id where d.id::text = x.id) as manager from (select distinct on (e.database_id) e.database_id::text as id, e.place as name, to_json(e.at) #>> '{}' as at, e.what, e.why, e.at as sort
+           from tabloom.access_events e where e.user_id = $1 and e.what in ('get', 'lose', 'change') order by e.database_id, e.id desc) x
+        where what = 'lose' and why = 'overdue' and sort > now() - interval '30 days' and exists (select from tabloom.databases d where d.id::text = x.id)
+          and not exists (select from tabloom.members m where m.database_id::text = x.id and m.user_id = $1) order by sort desc`, [user])).rows
+  }
+
+  /** 期限到了的要找誰，以及誰是系統管理員。別的資料庫由誰管理不說。 */
+  async whom(user: string): Promise<Whom> {
+    const { rows } = await this.#db.query<{ email: string }>('select email from tabloom.users where admin and active order by email limit 5')
+    return { ended: await this.ended(user), admins: rows.map((r) => r.email) }
   }
 
   async todo(user: string): Promise<AccessTodo['reviews']> {

@@ -54,7 +54,7 @@ import { checkStage, linkedDrafts, outsiders, remindDrafts, settle, staleDrafts,
 import { unseenTables } from './similar.ts'
 import { applyLimit, keepColumns, previewLimit, touchesUnseen, type Managed } from './limits.ts'
 import { readMasks } from './masks.ts'
-import { GROUP, keepUnseen, keepUnseenLayout, Meta, seenOnly } from './meta.ts'
+import { GROUP, keepUnseen, keepUnseenLayout, Meta, seenName, seenOnly } from './meta.ts'
 import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type OidcOptions } from './oidc.ts'
 import { Platform, type PlatformOptions } from './platform.ts'
 import type { Backup } from './backup.ts'
@@ -665,6 +665,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   const eventsQuery = { querystring: object({ person: { type: 'string', maxLength: 320 }, before: id }, []) }
   type EventsQuery = { Querystring: { person?: string; before?: string } }
   app.get<EventsQuery>('/api/org/events', { preHandler: adminOnly, schema: eventsQuery }, async (req) => org.events(null, req.query))
+  // 先整理到最新，剛到期的才看得到。
+  app.get('/api/access/whom', async (req) => { await databases.expire(req.me!.id); return reviews.whom(req.me!.id) })
   app.get('/api/access/todo', async (req): Promise<AccessTodo> => {
     const news = req.me!.admin ? await org.news({ reads: null, fields: [] }) : null
     return { reviews: await reviews.todo(req.me!.id), held: news?.held.reduce((n, h) => n + h.people.length, 0) ?? 0, renamed: news?.renamed.length ?? 0 }
@@ -917,8 +919,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     async (req) => { await requests.ask(req.params.db, req.me!.id, req.body.access, req.body.note.trim(), await accessOf(req)); return {} })
   app.delete<Params>('/api/databases/:db/requests/mine', async (req) => { await requests.withdraw(req.params.db, req.me!.id); return {} })
   app.get<Params>('/api/databases/:db/requests', async (req) => { await databases.requireOwner(req.params.db, req.me!.id); return requests.list(req.params.db) })
-  app.post<ShareRequest & { Body: { access: 'view' | 'edit'; hidden?: string[]; until?: string | null } }>('/api/databases/:db/requests/:id/approve',
-    { schema: { params: object({ db: id, id }, ['db', 'id']), body: object({ access, hidden: list(name, 1000), until }, ['access']) } },
+  app.post<ShareRequest & { Body: { access: 'view' | 'edit'; hidden?: string[]; open?: string[]; until?: string | null } }>('/api/databases/:db/requests/:id/approve',
+    { schema: { params: object({ db: id, id }, ['db', 'id']), body: object({ access, hidden: list(name, 1000), open: list(name, 1000), until }, ['access']) } },
     async (req): Promise<Shared> => {
       await databases.requireOpen(req.params.db, req.me!.id)
       const member = await requests.waiting(req.params.db, req.params.id)
@@ -999,7 +1001,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   }
 
   /** 收進封存區的表還能做的：查詢、只影響自己的、拿回來，以及設定裡自己會檢查的。沒有列在這裡的都擋下來，以後新加的也一樣。 */
-  const ON_SHELF = new Set(['PUT /idle', 'DELETE ', 'PUT /pin', 'PUT /last', 'POST /views', 'POST /query', 'POST /chart', 'POST /wide', 'POST /links', 'POST /attached/read', 'POST /compare', 'POST /past', 'POST /narrow',
+  const ON_SHELF = new Set(['PUT /idle', 'DELETE ', 'PUT /pin', 'PUT /last', 'POST /views', 'POST /query', 'POST /answer', 'POST /chart', 'POST /wide', 'POST /links', 'POST /attached/read', 'POST /compare', 'POST /past', 'POST /narrow',
     'POST /across', 'POST /across/groups', 'POST /across/export', 'POST /projections/marks', 'POST /suspects', 'POST /handed'])
   const OF_TABLE = '/api/databases/:db/tables/:table'
   app.addHook('preValidation', async (req) => {
@@ -1420,7 +1422,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
       return { user, name: title, group, sees: draft ? draft.open.includes(user) && later !== 'none' : later !== 'none', ...(whole && { will: later }) }
     }
     const groups = roles.filter((r) => r.user.startsWith(GROUP)), apps = await databases.appsOf(target, cat, name)
-    const views = (await cat.meta.views(name)).filter((v) => v.kind !== 'base')
+    const views = (await cat.meta.views(name)).filter((v) => v.kind !== 'base').map((v) => ({ ...v, name: seenName(cat.tables, table, v) }))
     const { rows: [n] } = await pool.query<{ n: number }>(`select count(distinct user_id)::int as n from tabloom.history where database_id = $1 and table_oid = $2 and user_id <> $3 and at > now() - interval '30 days'`, [db, await tableOid(target, cat, table), me])
     return {
       draft: draft ? { by: draft.by, at: draft.at, guests: draft.guests } : null, owner: (await pool.query<{ email: string }>('select email from tabloom.users where id = $1', [owner])).rows[0]!.email,
@@ -3470,7 +3472,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     const table = cat.tables.find((t) => t.name === view?.table_name)
     if (!table) throw new UserError('這個畫面已經被刪除。', 404)
     if (!view!.mine) checkArrange(table)
-    return { meta: cat.meta, cat, table, saved: view!.config, mine: view!.mine, called: view!.name }
+    return { meta: cat.meta, cat, table, saved: view!.config, mine: view!.mine, called: view!.name, /** 他看到的名稱。 */ known: seenName(cat.tables, table, view!) }
   }
 
   type ViewParams = DatabaseParams & { id: string }
@@ -3478,8 +3480,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   app.patch<{ Params: ViewParams; Body: { name?: string; config?: ViewConfig; mine?: false } }>('/api/databases/:db/views/:id',
     { schema: { params: viewParams, body: object({ name, config: viewConfig, mine: { type: 'boolean', const: false } }) } },
     async (req) => {
-      const { name, config } = req.body
-      const { meta, cat, table, saved, mine, called } = await viewMeta(req)
+      const { meta, cat, table, saved, mine, called, known } = await viewMeta(req)
+      // 他看到的是中性的名稱時，原樣送回來不算改名。
+      const { config } = req.body, name = known !== called && req.body.name === known ? undefined : req.body.name
       if (mine && req.body.mine === false) { checkArrange(table); await meta.shareView(req.params.id) }
       // 頻道裡會出現什麼由管理者決定：不能靠改條件把別的資料送出去，也不能用名稱與說明以 tabloom 的名義送出別的話。
       const shown = (c: ViewConfig) => JSON.stringify([c.match, c.filters, c.sorts])
@@ -3497,7 +3500,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
         view.config.anyone = [...view.config.anyone.filter((a) => asked.some((f) => f.name === a.name) && !added.some((f) => f.name === a.name)), ...agree(added, leaks)]
         await meta.setAnyone(req.params.id, view.config.anyone, true)
       }
-      return view && { ...view, ...(mine && req.body.mine !== false && { mine }), config: seenOnly(table, view.config, cat.tables) }
+      return view && { ...view, ...(mine && req.body.mine !== false && { mine }), name: seenName(cat.tables, table, { ...view, mine }), config: seenOnly(table, view.config, cat.tables) }
     })
 
   app.delete<{ Params: ViewParams }>('/api/databases/:db/views/:id', { schema: { params: viewParams } }, async (req) => {
