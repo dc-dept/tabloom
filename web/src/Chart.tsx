@@ -10,7 +10,7 @@ import { cardColor, tint, usePaint } from './marks.ts'
 import { canEditHere, EditHere, EditRows } from './EditRows.tsx'
 import { saveRows, saveSheet } from './files.ts'
 import { track } from './track.ts'
-import { copyToClipboard, Hint, ViewTools } from './ui.tsx'
+import { copyToClipboard, Hint, MenuItem, Popover, ViewTools } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 import { usePhone } from './phone.ts'
 import { dayKey, parseDay, plusDays } from './Calendar.tsx'
@@ -193,6 +193,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   /** 交叉表橫的可以列什麼，類別少的排前面。 */
   const crossable = table.fields.filter((f) => f !== by && ['select', 'person', 'link', 'checkbox'].includes(f.kind))
   const set = (patch: Partial<ChartConfig>) => onConfig({ chart: { ...saved, ...patch } })
+  const [taking, setTaking] = useState(false)
   const [data, setData] = useState<{ key: string; by: Field; data: ChartData; more: ChartData[]; /** 只算每個數字都有填的那幾筆。 */ even: ChartData[] } | null>(null)
   const [error, setError] = useState('')
   const [all, setAll] = useState(false)
@@ -415,12 +416,17 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
             {shown.length < slots.length && <p><button className="link" onClick={() => setAll(true)}>再顯示 {slots.length - shown.length} 組</button></p>}
             {cross && !stackable && current.splits.length > series.length && chart.split && <p className="notice warn">「{chart.split}」有 {current.splits.length} 種，只列出 {series.length} 種。用篩選縮小範圍。</p>}
             {current.groups > current.keys.length && <p className="notice warn">共有 {current.groups.toLocaleString()} 組，只畫出{dated ? '最近的' : '前面'} {current.keys.length} 組。用篩選縮小範圍，或換一個欄位分類。</p>}
-            <div className="chart-tools">
+            <div className="chart-tools chart-takes">
               {elsewhere.length > 0 && <span className="hint">{[...new Set(elsewhere.map((s) => s.key!.slice(0, 4)))].join('、')} 年的 {elsewhere.reduce((n, s) => n + s.counts, 0).toLocaleString()} 筆沒有畫在這裡，取消「和去年同月比」就看得到。</span>}
               <span className="hint chart-count">共 {current.total.toLocaleString()} 筆，按{cross ? '數字' : '圖'}看是哪些</span>
-              <button className="link" title="存成 Excel 檔，數字可以直接再計算" onClick={download}>下載這些數字</button>
-              {cross ? <CopyTable box={box} /> : <><button className="link" aria-expanded={numbers} onClick={() => setNumbers(!numbers)}>{numbers ? '收起數字' : '列出數字'}</button>
-              <button className="link" onClick={() => { void savePicture(box.current!, `${title}${range}`, `${table.name} - ${title}`) }}>下載圖片</button></>}
+              {cross ? <><button className="link" title="存成 Excel 檔，數字可以直接再計算" onClick={download}>下載這些數字</button><CopyTable box={box} /></> : <><button className="link" aria-expanded={numbers} onClick={() => setNumbers(!numbers)}>{numbers ? '收起數字' : '列出數字'}</button>
+              <div className="anchor">
+                <button className="link" aria-expanded={taking} onClick={() => setTaking(!taking)}>下載 ▾</button>
+                {taking && <Popover className="menu" onClose={() => setTaking(false)}>
+                  <MenuItem text="下載圖片" hint="貼到簡報或信裡" onClick={() => { setTaking(false); void savePicture(box.current!, `${title}${range}`, `${table.name} - ${title}`) }} />
+                  <MenuItem text="下載這些數字" hint="Excel 檔，可以直接再計算" onClick={() => { setTaking(false); void download() }} />
+                </Popover>}
+              </div></>}
             </div>
             {numbers && !cross && figures()}
           </>
@@ -630,7 +636,7 @@ function Upright(props: PlotProps & { line: boolean }) {
   const svg = useRef<SVGSVGElement>(null)
   const scale = useRef<{ ticks: number[]; max: number; min: number }>({ ticks: [0, 1], max: 0, min: 0 })
   // 很寬的時候也高一點，才不會變成扁扁的一條。
-  const height = width < 500 ? 250 : /* 寬螢幕的報告裡，圖和旁邊的清單一樣高。 */ innerWidth >= 1900 && width < 1400 ? 350 : Math.round(Math.max(300, Math.min(440, width * 0.24))), top = 22, bottom = width < 500 && props.slots.every((s) => /^\d{4}\/\d\d$/.test(s.name)) ? 44 : 30
+  const height = width < 500 ? 250 : /* 寬螢幕的報告裡，圖和旁邊的清單一樣高。 */ innerWidth >= 1900 && width < 1400 ? Math.round(Math.max(350, Math.min(480, innerHeight * 0.34))) : Math.round(Math.max(300, width < 760 ? 0 : Math.min(620, width * 0.34, innerHeight * 0.46))), top = 22, bottom = width < 500 && props.slots.every((s) => /^\d{4}\/\d\d$/.test(s.name)) ? 44 : 30
   // 改資料時上面多留一點，才拖得比現在高；拖曳中刻度不變。
   const all = props.slots.flatMap((s) => [...(line || side ? s.values : [s.total])].filter((v) => v !== null)), peak = Math.max(0, ...all) * (pull ? 1.35 : 1)
   const rough = Math.max(niceStep((peak - Math.min(0, ...all) || 1) / 4), props.slots.every((s) => s.values.every((v) => v === null || Number.isInteger(v))) ? 1 : 0)

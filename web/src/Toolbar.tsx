@@ -21,6 +21,8 @@ interface Props {
   layout?: Layout
   /** 每一筆的名稱是哪一欄；卡片上一定有，不必挑。 */
   labelField: string
+  /** 手機上的「新增」，和搜尋排在一起。 */
+  adder?: React.ReactNode
   onConfig: (config: ViewConfig) => void
   onSearch: (search: string) => void
   history: History
@@ -50,7 +52,7 @@ interface Props {
   onStep: (step: () => Promise<Stepped | null>) => void
 }
 
-export function Toolbar({ labelField, open, onOpen: setOpen, onAdd, arrangement, onArrange, fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, narrowed, byGroup, onPrint, onRemind, onCross, onMark, marked, reminded, editable, extra }: Props) {
+export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arrangement, onArrange, fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, narrowed, byGroup, onPrint, onRemind, onCross, onMark, marked, reminded, editable, extra }: Props) {
   const phone = usePhone()
   // 手機畫面小，只留搜尋與篩選，其他的按一下才列出來。
   const [more, setMore] = useState(false)
@@ -205,6 +207,7 @@ export function Toolbar({ labelField, open, onOpen: setOpen, onAdd, arrangement,
           {more && <Popover className="menu" onClose={() => setMore(false)}>{rest.map((r) => <MenuItem key={r.use} use={r.use} text={r.text} hint={r.hint} onClick={() => { setMore(false); r.run() }} />)}</Popover>}
         </div>}
       </div>
+      {adder}
       <input type="search" className="search" placeholder={phone ? '搜尋' : '搜尋這張表'} title="用空格隔開幾個詞，可以找得更準" aria-label="搜尋這張表" value={search} onChange={(e) => onSearch(e.target.value)} />
     </div>
   )
