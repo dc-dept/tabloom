@@ -44,7 +44,7 @@ const drop = async () => {
   await pool.query(`drop schema if exists ${SCHEMA} cascade; drop schema if exists ${SCHEMA}_2 cascade`)
   for (const r of (await pool.query(`select rolname from pg_roles where rolname ~ '^tabloom_(rowner|rmember|rviewer|app|key)_'`)).rows) await dropRole(pool, r.rolname).catch(() => {})
 }
-const INFO = { purpose: '記錄測試結果', secrecy: 'internal', keep: 'none', keepUntil: null, deputy: null }
+const INFO = { dept: '品保部', purpose: '記錄測試結果', secrecy: 'internal', keep: 'none', keepUntil: null, deputy: null }
 
 beforeAll(async () => {
   await pool.query('drop schema if exists tabloom cascade')

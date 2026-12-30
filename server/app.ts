@@ -599,7 +599,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   type OrderRequest = { Params: { id: string } }
   const orderParams = object({ id }, ['id'])
   app.get('/api/orders/mine', async (req) => orders.mine(req.me!.id))
-  app.post<{ Body: OrderInput }>('/api/orders', { schema: { body: object({ name: { type: 'string', maxLength: 60 }, purpose: { type: 'string', maxLength: 500 }, secrecy: { type: ['string', 'null'], enum: [...Object.keys(SECRECY), null] } }, ['name', 'purpose', 'secrecy']) } },
+  app.post<{ Body: OrderInput }>('/api/orders', { schema: { body: object({ dept: { type: 'string', maxLength: 60 }, name: { type: 'string', maxLength: 60 }, purpose: { type: 'string', maxLength: 500 }, secrecy: { type: ['string', 'null'], enum: [...Object.keys(SECRECY), null] } }, ['dept', 'name', 'purpose', 'secrecy']) } },
     async (req) => {
       if (!ordering) throw new UserError('這裡不用申請，可以自己加入資料庫。', 409)
       await orders.ask(req.me!.id, req.body)
@@ -622,9 +622,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
           const { username, password, ...target } = req.body.connection
           return give(target, { username, password })
         }
-        const made = await provisioner.create({ id: order.id, name: order.name, owner: order.email })
+        const made = await provisioner.create(order)
         try { return await give(made.target, made.credentials) } catch (e) {
-          await provisioner.discard(made).catch((left: Error) => console.error(`「${made.target.database}」沒有加入 tabloom，也收不回來，請資料庫管理者刪除：${left.message}`))
+          await provisioner.discard({ ...made.target, username: made.credentials.username }).catch((left: Error) => console.error(`「${made.target.schema}」沒有加入 tabloom，也收不回來，請資料庫管理者刪除：${left.message}`))
           throw e
         }
       })
@@ -643,9 +643,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   })
   const orNull = (values: string[]) => ({ type: ['string', 'null'], enum: [...values, null] })
   app.put<Params & { Body: AboutInput }>('/api/databases/:db/about', { schema: { body: object({
-    purpose: { type: 'string', maxLength: 500 }, secrecy: orNull(Object.keys(SECRECY)), keep: orNull(['none', 'until', 'forever']),
+    dept: { type: 'string', maxLength: 60 }, purpose: { type: 'string', maxLength: 500 }, secrecy: orNull(Object.keys(SECRECY)), keep: orNull(['none', 'until', 'forever']),
     keepUntil: { type: ['string', 'null'], pattern: '^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$' }, deputy: { ...id, type: ['string', 'null'] },
-  }, ['purpose', 'secrecy', 'keep', 'keepUntil', 'deputy']) } }, async (req) => {
+  }, ['dept', 'purpose', 'secrecy', 'keep', 'keepUntil', 'deputy']) } }, async (req) => {
     await databases.requireMember(req.params.db, req.me!.id)
     await registrar.saveAbout(req.params.db, req.me!, req.body)
     return {}
@@ -674,7 +674,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   })
   app.delete<Params & { Body: { name: string; tables: string[] } }>('/api/databases/:db/data', { schema: { body: object({ name, tables: { type: 'array', items: { type: 'string' } } }, ['name', 'tables']) } }, async (req) => {
     await databases.requireOwner(req.params.db, req.me!.id)
-    return registrar.destroy(req.params.db, req.me!, req.body.name, req.body.tables)
+    const place = provisioner && (await databases.list(req.me!.id)).find((d) => d.id === req.params.db && d.given)
+    const done = await registrar.destroy(req.params.db, req.me!, req.body.name, req.body.tables)
+    // 資料已經刪了；空的地方與帳號沒收回也不影響別人，留給資料庫管理者看。
+    if (place) await provisioner!.discard(place).catch((e: Error) => console.error(`「${place.schema}」的資料已經刪除，但空的 schema 與帳號還在，請資料庫管理者處理：${e.message}`))
+    return done
   })
 
   // 平台總覽：只有管理用的資訊，看不到表格名稱與內容。

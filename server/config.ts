@@ -6,7 +6,7 @@ import { createPool } from './db.ts'
 import type { MailOptions } from './deliver.ts'
 import type { OidcOptions } from './oidc.ts'
 import { platformFromEnv } from './platform.ts'
-import { OwnCluster } from './provision.ts'
+import { SharedDatabase } from './provision.ts'
 import { setUpTrial } from './trial.ts'
 
 function oidcFromEnv(): OidcOptions | null {
@@ -83,8 +83,8 @@ export async function startFromEnv(restart?: () => void) {
   if (platform) await untilReady(pool, 80_000)
   const data = DATA_URL || DATABASE_URL
   const hosts = DATABASE_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean)
-  let provisioner: OwnCluster | null
-  try { provisioner = process.env.PROVISION_URL ? new OwnCluster(process.env.PROVISION_URL, process.env.PGPASSWORD) : null } catch (e) {
+  let provisioner: SharedDatabase | null
+  try { provisioner = process.env.PROVISION_URL ? new SharedDatabase(process.env.PROVISION_URL, process.env.PGPASSWORD) : null } catch (e) {
     console.error(e instanceof TypeError ? 'PROVISION_URL 不是完整的網址。' : (e as Error).message)
     process.exit(1)
   }

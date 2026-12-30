@@ -17,17 +17,18 @@ export function OrderDialog({ onClose }: { onClose: () => void }) {
 export function OrderForm() {
   const [mine, setMine] = useState<MyOrder[] | null>(null)
   const [writing, setWriting] = useState(false)
+  const [dept, setDept] = useState('')
   const [name, setName] = useState('')
   const [purpose, setPurpose] = useState('')
   const [secrecy, setSecrecy] = useState<Secrecy | ''>('')
   const load = useAction(async () => setMine(await account.myOrders()), () => {})
   useEffect(() => { load.run() }, [])
   const send = useAction(async () => {
-    await account.order({ name, purpose, secrecy: secrecy || null })
-    setMine(await account.myOrders()); setWriting(false); setName(''); setPurpose(''); setSecrecy('')
+    await account.order({ dept, name, purpose, secrecy: secrecy || null })
+    setMine(await account.myOrders()); setWriting(false); setDept(''); setName(''); setPurpose(''); setSecrecy('')
   }, () => {})
   const drop = useAction(async (id: string) => { await account.dropOrder(id); setMine(await account.myOrders()) }, () => {})
-  const again = (o: MyOrder) => { setName(o.name); setPurpose(o.purpose); setSecrecy(o.secrecy ?? ''); setWriting(true) }
+  const again = (o: MyOrder) => { setDept(o.dept); setName(o.name); setPurpose(o.purpose); setSecrecy(o.secrecy ?? ''); setWriting(true) }
   if (load.error) return <p className="error" role="alert">{load.error}</p>
   if (!mine) return <p className="hint">正在讀取…</p>
   return (
@@ -44,8 +45,9 @@ export function OrderForm() {
       {drop.error && <p className="error" role="alert">{drop.error}</p>}
       {mine.length > 0 && !writing ? <p><button type="button" className="link" onClick={() => setWriting(true)}>再申請另一個</button></p> : (
         <form className="stack" onSubmit={(e) => { e.preventDefault(); send.run() }}>
-          <Hint>一個業務或部門申請一個就好。同一個資料庫裡可以放很多張表，表格之間才能互相連結。</Hint>
-          <label>哪個業務或部門<input autoFocus required maxLength={60} value={name} placeholder="例如：總務部設備管理" onChange={(e) => setName(e.target.value)} /></label>
+          <Hint>一個業務申請一個就好。同一個資料庫裡可以放很多張表，表格之間才能互相連結。</Hint>
+          <label>哪個部門<input autoFocus required maxLength={60} value={dept} placeholder="例如：總務部" onChange={(e) => setDept(e.target.value)} /></label>
+          <label>哪個業務<input required maxLength={60} value={name} placeholder="例如：設備管理" onChange={(e) => setName(e.target.value)} /></label>
           <label>要用來做什麼<textarea required rows={2} maxLength={500} value={purpose} placeholder="例如：記錄設備借用與保養，部門 12 個人會用" onChange={(e) => setPurpose(e.target.value)} /></label>
           <label>機密等級
             <select value={secrecy} onChange={(e) => setSecrecy(e.target.value as Secrecy | '')}>
@@ -101,7 +103,7 @@ function OrderCard({ order: o, auto, onDone }: { order: Order; auto: boolean; on
   }, () => {})
   return (
     <form className="notice request" aria-label={`申請「${o.name}」`} autoComplete="off" onSubmit={(e) => { e.preventDefault(); if (step || auto) run.run(); else setStep('connect') }}>
-      <p><strong>{o.name}</strong>：{o.purpose}</p>
+      <p><strong>{o.name}</strong>（{o.dept}）：{o.purpose}</p>
       <p className="hint">{o.email}，{ago(o.at)}申請。機密等級：{o.secrecy ? SECRECY[o.secrecy] : '還不確定'}</p>
       {o.owns.length > 0 && <p>他已經負責{names(o.owns)}，也許可以放在一起。</p>}
       {o.alike.length > 0 && <p>名稱相近的已經有：{o.alike.map((d) => `「${d.name}」（${d.manager}）`).join('、')}。</p>}

@@ -25,7 +25,7 @@ PLATFORM={"launch":"ticket","userToken":"x-user","requestId":"x-request-id","err
 | `authority`、`clientId`、`clientSecret`、`redeem` | **環境變數的名稱**，不是內容：登入服務的網址、tabloom 在那裡的帳密、換票的網址 |
 | `issuer` | 選填，也是環境變數的名稱：票上應該寫的發行者。寫了就一定要有內容，否則不會啟動；平台沒有提供時，把這一項拿掉 |
 
-`DATABASE_URL`、`TABLOOM_SECRET` 與 `DATABASE_HOSTS` 和平常一樣。不能同時使用 `OIDC_*`。健康檢查用 `/health`，不必登入，也不查資料庫。映像檔用一般使用者（1000）執行，不需要寫入磁碟。
+`DATABASE_URL`、`TABLOOM_SECRET` 與 `DATABASE_HOSTS` 和平常一樣；要讓各部門申請資料庫時，加上 `PROVISION_URL`（見[依業務申請與配發資料庫](provision.md)）。不能同時使用 `OIDC_*`。健康檢查用 `/health`，不必登入，也不查資料庫。映像檔用一般使用者（1000）執行，不需要寫入磁碟。
 
 ## 平台的 AI 助手
 

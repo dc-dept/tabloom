@@ -42,6 +42,7 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
   const [data, setData] = useState<Registry | null>(null)
   const [error, setError] = useState('')
   const [only, setOnly] = useState('')
+  const [dept, setDept] = useState('')
   const [text, setText] = useState('')
   const [sort, setSort] = useState('')
   const [modal, setModal] = useState<'policy' | 'drill' | null>(null)
@@ -51,9 +52,10 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
 
   const weight = (d: RegistryRow) => Math.min(...d.risks.map((r) => { const n = URGENT.indexOf(r.code); return n < 0 ? URGENT.length : n }), URGENT.length + 1)
   const shown = data?.databases
-    .filter((d) => (!only || (only === 'risk' ? d.risks.length > 0 : d.state === only)) && [d.name, d.manager, d.deputy ?? '', d.purpose].some((t) => t.toLowerCase().includes(text.trim().toLowerCase())))
+    .filter((d) => (!only || (only === 'risk' ? d.risks.length > 0 : d.state === only)) && (!dept || d.dept === dept) && [d.name, d.manager, d.deputy ?? '', d.dept, d.purpose, d.region ?? ''].some((t) => t.toLowerCase().includes(text.trim().toLowerCase())))
     .toSorted((a, b) => (sort === 'size' ? (b.size ?? 0) + b.stored - (a.size ?? 0) - a.stored : sort === 'idle' ? (a.usedAt ?? a.stateAt).localeCompare(b.usedAt ?? b.stateAt) : 0) || weight(a) - weight(b) || b.risks.length - a.risks.length || a.name.localeCompare(b.name, 'zh-TW')) ?? []
   const checked = data?.databases.map((d) => d.checkedAt).filter((t) => t !== null).toSorted().at(-1)
+  const depts = [...new Set(data?.databases.map((d) => d.dept).filter(Boolean))].toSorted((a, b) => a.localeCompare(b, 'zh-TW'))
   const problems = data ? backupProblems(data) : []
   const urgent = data?.databases.filter((d) => d.risks.some((r) => URGENT.includes(r.code))).length ?? 0
 
@@ -84,8 +86,9 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
               <select aria-label="只看哪些" value={only} onChange={(e) => setOnly(e.target.value)}>
                 <option value="">全部</option><option value="risk">有事要處理的</option><option value="active">使用中</option><option value="readonly">已停用</option><option value="archived">已封存</option>
               </select>
+              {depts.length > 1 && <select aria-label="哪個部門" value={dept} onChange={(e) => setDept(e.target.value)}><option value="">每個部門</option>{depts.map((x) => <option key={x}>{x}</option>)}</select>}
               <select aria-label="排列順序" value={sort} onChange={(e) => setSort(e.target.value)}><option value="">要先處理的在前</option><option value="idle">最久沒人用的在前</option><option value="size">最大的在前</option></select>
-              <input type="search" aria-label="找資料庫" placeholder="找名稱、用途或負責人" value={text} onChange={(e) => setText(e.target.value)} />
+              <input type="search" aria-label="找資料庫" placeholder="找名稱、部門、用途或負責人" value={text} onChange={(e) => setText(e.target.value)} />
             </div>
             {!shown.length && <Hint>{data.databases.length ? '沒有符合的資料庫。' : '還沒有加入任何資料庫。'}</Hint>}
             <ul className="registry">{shown.map((d) => <Entry key={d.id} d={d} onUsers={onUsers} />)}</ul>
@@ -146,7 +149,7 @@ function Entry({ d, onUsers }: { d: RegistryRow; onUsers: () => void }) {
       <div className="who">
         <h3>{d.name}{d.state !== 'active' && <span className="chip" data-state={d.state}>{STATES[d.state]}</span>}</h3>
         <p className={d.purpose ? undefined : 'hint'}>{d.purpose || '沒有填用途'}</p>
-        <p className="hint" title={d.where}>負責人 {d.manager}{d.deputy && `，代理人 ${d.deputy}`}</p>
+        <p className="hint" title={d.where}>{d.dept && `${d.dept}，`}負責人 {d.manager}{d.deputy && `，代理人 ${d.deputy}`}{d.region && `，編號 ${d.region}`}</p>
       </div>
       <dl>
         <div><dt>最近使用</dt><dd>{d.usedAt ? ago(d.usedAt) : '沒有紀錄'}<small className="hint">{d.members} 個成員，{!d.weekly && d.usedAt && Date.parse(d.usedAt) > Date.now() - 7 * DAY ? '最近是程式在用，沒有人打開' : `7 天內 ${d.weekly} 人用過`}</small></dd></div>

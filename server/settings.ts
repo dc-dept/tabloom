@@ -387,6 +387,8 @@ export async function ensureSettings(db: Db) {
     -- 每個資料庫的負責人資料與狀態；負責人就是 owner_id。state 不是 active 時，tabloom 的連線都是唯讀。
     alter table tabloom.databases
       add column if not exists purpose text not null default '',
+      -- 哪個部門的。
+      add column if not exists dept text not null default '',
       add column if not exists secrecy text check (secrecy in ('public', 'internal', 'secret', 'top')),
       add column if not exists keep text check (keep in ('none', 'until', 'forever')),
       add column if not exists keep_until date,
@@ -422,6 +424,7 @@ export async function ensureSettings(db: Db) {
     create table if not exists tabloom.orders (
       id bigint generated always as identity primary key,
       user_id bigint not null references tabloom.users on delete cascade,
+      dept text not null default '',
       name text not null,
       purpose text not null,
       secrecy text,

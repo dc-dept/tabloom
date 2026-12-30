@@ -285,7 +285,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'PATCH /api/databases/:db': () => [[[], { name: 'x' }]],
   // 由誰負責、停用與刪除：成員只看得到公開的部分，決定都由負責人做。
   'GET /api/databases/:db/about': () => [[[]]],
-  'PUT /api/databases/:db/about': () => [[[], { purpose: '偷改', secrecy: 'public', keep: 'none', keepUntil: null, deputy: null }]],
+  'PUT /api/databases/:db/about': () => [[[], { dept: '偷改', purpose: '偷改', secrecy: 'public', keep: 'none', keepUntil: null, deputy: null }]],
   'POST /api/databases/:db/kept': () => [[[]]],
   'PUT /api/databases/:db/state': () => ['active', 'readonly', 'archived'].map((state): Attempt => [[], { state, note: '' }]),
   'PUT /api/databases/:db/objection': () => [[[], { note: '還要用' }], [[], { note: '' }]],

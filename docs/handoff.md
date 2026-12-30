@@ -222,6 +222,7 @@
 - 還原（`deploy/tabloom` 的 `restore`）會清空 `tabloom.sessions`，備份當時的登入不能再用；別的還原方式也要這樣做。
 - `load/backup.sh` 在用完即丟的正式站環境走一次備份與還原，並逐張表比對。
 - 每位同事看得到哪些資料的條件，是設定當時產生的 SQL。這個版本之前設定的仍然正確但比較慢，重新儲存一次就會換成快的寫法。
+- 依業務申請與配發（`server/orders.ts`、`server/provision.ts`、`web/src/Orders.tsx`，說明在 [provision.md](provision.md)）：設定 `PROVISION_URL` 或 `DATABASE_REQUESTS` 才啟用，沒有設定時照舊。`Orders` 只管誰要什麼，由 `Provisioner` 開好一區，再用 `databases.add` 加入，負責人是申請的人。schema 與帳號同名（`ws_編號`），名稱不放部門或用途；部門是 `databases.dept`。是不是配發的看 `tabloom.orders.database_id`（`Database.given`）。開好後，開區的帳號會收回自己的成員身分，平常讀不到內容。`discard` 不加 cascade，裡面還有東西就整個不動。
 - 每個資料庫由誰負責、停用到刪除（`server/registry.ts` 的 `Registrar`、`shared/registry.ts`，畫面是 `Platform.tsx`、`AboutDialog.tsx`、`LifeNotice.tsx`，測試在 `test/registry.test.ts` 與 `ux/life.test.ts`）：
   - 負責人就是 `databases.owner_id`，代理人（`deputy_id`）只能確認「還要留著」；負責人的帳號停用後，他可以自己按接手（`Databases.takeOver`，`POST /owner/take`），原本的負責人同時不再是成員。沒有代理人時，要由系統管理員先恢復負責人的帳號。這是使用者選的做法。系統管理員在平台總覽只看得到管理用的資訊，沒有表格名稱與內容，也不能替負責人決定。圖片與附件存在 tabloom 裡，大小另外算（`stored`）；以後多一種存檔案的表，要加進 `registry.ts` 的 `SELECT`。
   - 使用中 → 停用（`readonly`）→ 封存（`archived`）→ 刪除，每一步都由負責人按，系統只問、不自動做。天數在 `tabloom.policy`。
@@ -243,6 +244,7 @@
 
 - **AI 能做什麼由開金鑰的本人決定**（使用者決定，2026-12-28）：查、新增、修改與建立新表，不超過本人的權限；刪除資料、改現有的欄位與改權限不開放。大家共用的金鑰仍然只能讀；要讓它依提問的人過濾資料，需要 AI 平台把提問者的登入身分傳過來，先問使用者。
 - **不要露出公司名稱與 email。** 合併前確認 GitHub 帳號已開啟隱藏 email，pull request 說明不加寫有帳號的署名行。
+- **各部門共用一個 database，各自一個 schema**（使用者決定，2026-12-30）：跨部門才能直接一起查，每個人的列與欄限制照樣有效；維護的東西也最少。沒有選每個部門一個 database，因為互查要靠 `postgres_fdw`，要超級使用者安裝，還要替每個人設定對應的帳號，設錯就會看到全部。
 - **表格是真的。** 每張表格是 PostgreSQL 的資料表，欄位用原生型別，連結是外鍵，連到好幾筆是標準的配對表格。不在使用者的資料庫裡加任何額外的東西；顯示設定、檢視與最近刪除的資料都放在 tabloom 自己的設定資料庫（`tabloom` schema）。
 - **結構每次現讀。** 每個請求都從系統目錄讀取，所以在 tabloom 之外的修改會直接反映。
 - **權限由 PostgreSQL 決定。** 成員用自己的角色連線，介面只負責隱藏不能用的操作。tabloom 建立的角色只有 `server/roles.ts` 授與的權限；收不回修改權限時會拒絕設成「可以看」。

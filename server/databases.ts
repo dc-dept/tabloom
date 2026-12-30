@@ -1,4 +1,4 @@
-import type pg from 'pg'
+import pg from 'pg'
 import { createHash, randomBytes } from 'node:crypto'
 import type { Access, AccessKey, AppAccount, AppConnection, Database, GroupShare, Member, MemberLimit, Members, RowLimit, Shared, SslMode } from '../shared/types.ts'
 import { Budget } from './budget.ts'
@@ -397,9 +397,11 @@ export class Databases {
 
   // 主機位址不開放修改，否則其他成員保存的密碼會被送到新的主機。
   async rename(id: string, userId: string, name: string) {
-    await this.#owned(id, userId)
+    const row = await this.#owned(id, userId)
     if (!name.trim()) throw new UserError('請輸入名稱。')
     await this.#db.query('update tabloom.databases set name = $2 where id = $1', [id, name.trim()])
+    // 配發的 schema 只有編號，用別的工具看時靠這個說明認得是哪一個；寫不進去不影響改名。
+    if (row.given && row.schema === row.username) await this.#admin(id, userId).then(({ pool }) => pool.query(`comment on schema ${quote(row.schema)} is ${pg.escapeLiteral(name.trim())}`)).catch(() => {})
   }
 
   /** 移除連線與檢視，以及 tabloom 建立的帳號；不會動到資料。回傳刪不掉的帳號。 */

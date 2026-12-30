@@ -28,6 +28,8 @@ export const POLICY_RANGE: Record<keyof Policy, [number, number]> = { idle: [30,
 export type Question = 'idle' | 'expired' | 'archive' | 'delete' | 'objected'
 
 export interface AboutInput {
+  /** 哪個部門的。 */
+  dept: string
   purpose: string
   secrecy: Secrecy | null
   keep: Keep | null
@@ -46,7 +48,7 @@ export const ACTIONS = {
 export type LifeAction = keyof typeof ACTIONS
 
 /** 依業務或部門申請一個新的資料庫。 */
-export interface OrderInput { /** 業務或部門。 */ name: string; purpose: string; secrecy: Secrecy | null }
+export interface OrderInput { dept: string; /** 哪個業務。 */ name: string; purpose: string; secrecy: Secrecy | null }
 export interface MyOrder extends OrderInput { id: string; state: 'waiting' | 'refused'; /** 沒有核准的原因。 */ reply: string }
 /** 系統管理員看到的申請。 */
 export interface Order extends OrderInput { id: string; at: string; email: string; owns: string[]; alike: { name: string; manager: string }[] }
@@ -108,6 +110,9 @@ export interface RegistryRow {
   name: string
   /** 主機:連接埠/資料庫/schema。 */
   where: string
+  /** 配發時的編號，也就是 schema 的名稱；自己加入的是 null。 */
+  region: string | null
+  dept: string
   manager: string
   managerActive: boolean
   deputy: string | null

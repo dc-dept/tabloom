@@ -39,6 +39,7 @@ export function AboutDialog({ database, onChanged, onClose }: { database: Databa
           <dl className="facts">
             <dt>負責人</dt><dd>{about.manager}{about.can.take && '（帳號已經停用）'}{about.can.edit && <small className="hint">（要換人，請到「邀請同事、設定權限」最下面）</small>}</dd>
             {!about.can.edit && <><dt>代理人</dt><dd>{about.deputyEmail ?? '還沒有指定'}</dd></>}
+            {!about.can.edit && about.dept && <><dt>部門</dt><dd>{about.dept}</dd></>}
             {!about.can.edit && <><dt>用途</dt><dd>{about.purpose || '還沒有填'}</dd></>}
             {!about.can.edit && <><dt>機密等級</dt><dd>{about.secrecy ? `${SECRECY[about.secrecy]}：${SECRECY_HINT[about.secrecy]}` : '還沒有填'}</dd></>}
             {!about.can.edit && <><dt>保留多久</dt><dd>{keepText(about)}</dd></>}
@@ -48,7 +49,7 @@ export function AboutDialog({ database, onChanged, onClose }: { database: Databa
           </dl>
           {about.state === 'readonly' && !about.can.edit && <Objection about={about} onDone={done} />}
           {about.owner && about.state !== 'active' && <Life about={about} onStep={(s) => { setSaid(''); setStep(s) }} />}
-          {about.owner && <InfoForm key={JSON.stringify([about.purpose, about.secrecy, about.keep, about.keepUntil, about.deputy])} about={about} onDone={done} />}
+          {about.owner && <InfoForm key={JSON.stringify([about.dept, about.purpose, about.secrecy, about.keep, about.keepUntil, about.deputy])} about={about} onDone={done} />}
           {about.owner && about.state === 'active' && <Life about={about} onStep={(s) => { setSaid(''); setStep(s) }} />}
           {about.owner && about.owner.exports.length > 0 && (
             <details><summary>最近誰下載過</summary>
@@ -111,11 +112,12 @@ function Question({ about, onDone }: { about: About; onDone: (message: string) =
 }
 
 function InfoForm({ about, onDone }: { about: About; onDone: (message: string) => Promise<void> }) {
-  const [d, setD] = useState<AboutInput>({ purpose: about.purpose, secrecy: about.secrecy, keep: about.keep, keepUntil: about.keepUntil, deputy: about.deputy })
-  const same = d.purpose === about.purpose && d.secrecy === about.secrecy && d.keep === about.keep && d.keepUntil === about.keepUntil && d.deputy === about.deputy
+  const [d, setD] = useState<AboutInput>({ dept: about.dept, purpose: about.purpose, secrecy: about.secrecy, keep: about.keep, keepUntil: about.keepUntil, deputy: about.deputy })
+  const same = d.dept === about.dept && d.purpose === about.purpose && d.secrecy === about.secrecy && d.keep === about.keep && d.keepUntil === about.keepUntil && d.deputy === about.deputy
   const { error, busy, run } = useAction(async () => { await account.saveAbout(about.id, { ...d, keepUntil: d.keep === 'until' ? d.keepUntil : null }); await onDone('已儲存。') }, () => {})
   return (
     <form className="about-form" onSubmit={(e) => { e.preventDefault(); run() }}>
+      <label>部門<input value={d.dept} maxLength={60} placeholder="例如：總務部" onChange={(e) => setD({ ...d, dept: e.target.value })} /></label>
       <label>用途<input value={d.purpose} maxLength={500} placeholder="例如：記錄每台設備借給誰、什麼時候要還" onChange={(e) => setD({ ...d, purpose: e.target.value })} /></label>
       <div className="pair">
         <label>代理人
