@@ -29,6 +29,8 @@ export interface ProjectionState { id: string; from: string; fields: string[]; i
 export interface MadeMarks { list: ProjectionState[]; rows: Record<string, { made: string[]; stale: string[] }> }
 /** 等著確認的；cells 照 fields 的順序，total 是一共幾筆；seen 是他看到的是哪一份，按下時換了別份就不算。 */
 export interface MadeAnswers { fields: string[]; total: number; rows: { id: string; seen: string; text: string; cells: MadeCell[] }[] }
+/** 「要處理的」列出來的：哪張表、哪一組有幾筆等我確認。 */
+export interface MadeReady { table: string; id: string; fields: string[]; ready: number }
 /** 給 AI 的題目。 */
 export interface ToFill { set: string; readFrom: string; how?: string; fields: { field: string; options?: string[] }[]; left: number }
 /** AI 送回來的；value 是空字串表示看不出來。 */

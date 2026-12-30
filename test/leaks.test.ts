@@ -38,7 +38,7 @@ const COLUMNS = {
   薪資: { 名稱: 'mask', 金額: 'hide', 職稱: 'hide' },
 }
 /** 藏起來的欄位名稱，以及藏起來或遮住的內容。 */
-const COVERED_SECRET = /密草|草案|草欄|密備註|密P|密職|密02|密三|9876|7777|8888|電話|職稱|成本|毛利|薪合計/
+const COVERED_SECRET = /密類型|密高階|密說明|密草|草案|草欄|密備註|密P|密職|密02|密三|9876|7777|8888|電話|職稱|成本|毛利|薪合計/
 const MEMBERS = { ...LIMITED, fview: 'view', fedit: 'edit', ...COVERED } as const
 /** 登入了但不是成員、已經被移除、用自己的帳號但還沒設定。 */
 const OUTSIDERS = ['stranger', 'gone', 'pending'] as const
@@ -192,6 +192,11 @@ async function build() {
   })) at[key] = (await ok('POST', url('tables', t, 'automations'), body)).id
   await ok('POST', url('tables', '訂單', 'changes'), { update: [{ id: at.密C, values: { 薪等: at.薪資 } }] })
 
+  // 從看不到的內容整理出來的欄位，以及 AI 送回來、等著確認的：有原文、有依據，都不能讓別人看到。
+  at.整理 = (await ok('POST', url('tables', '薪資', 'projections'), { field: '職稱', instruction: '密說明：怎麼分', fields: [{ name: '密類型', options: ['密高階', '密一般'] }] })).id
+  const helper = await ok('POST', url('my-keys'), { name: '密整理', tables: ['薪資'], write: false, create: false, days: 30 })
+  const filled = await app.inject({ method: 'POST', url: '/api/v1/tell', headers: { host: 'localhost:3000', authorization: `Bearer ${helper.token}` }, payload: { about: 'filled', table: '薪資', set: at.整理, filled: [{ id: at.薪資, values: [{ field: '密類型', value: '密高階', quote: '密職' }] }] } })
+  expect([filled.statusCode, filled.json().left]).toEqual([200, 1])
   // 限制之前先用自己的身分刪除，之後就不該再看到。
   for (const who of ['ledit', 'lcreate']) {
     const id = await add('訂單', { ...order, 名稱: `密刪${who}`, 部門: '研發' })
@@ -375,6 +380,14 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases/:db/fresh': () => [[['?table=薪資']], [['?table=訂單&table=薪資']]],
   'POST /api/databases/:db/fresh': () => each([...TABLES, '不存在'], (t) => [[[], { tables: [t], here: { tab: 'x', table: t, row: '1', field: '名稱' } }]]),
   'GET /api/databases/:db/splits': () => [[[]]],
+  'GET /api/databases/:db/projections/ready': () => [[[]]],
+  'POST /api/databases/:db/tables/:table/projections': () => each(TABLES, (t) => each(FIELDS, (field) => [[[t], { field, instruction: '', fields: [{ name: '偷整理', options: [] }] }]])),
+  'POST /api/databases/:db/tables/:table/projections/marks': () => each(TABLES, (t) => [[[t], { ids: rowsOf() }]]),
+  'PUT /api/databases/:db/tables/:table/projections/:id': () => each(TABLES, (t) => [[[t, at.整理!], { instruction: '偷改' }]]),
+  'GET /api/databases/:db/tables/:table/projections/:id/answers': () => each(TABLES, (t) => [[[t, at.整理!]]]),
+  'POST /api/databases/:db/tables/:table/projections/:id/accept': () => each(TABLES, (t) => [[[t, at.整理!], { rows: [{ id: at.薪資!, seen: 'x' }] }]]),
+  'POST /api/databases/:db/tables/:table/projections/:id/reject': () => each(TABLES, (t) => [[[t, at.整理!], { rows: [{ id: at.薪資!, seen: 'x' }] }]]),
+  'DELETE /api/databases/:db/tables/:table/projections/:id': () => each(TABLES, (t) => [[[t, at.整理!]], [[t, at.整理!, '?fields=remove']]]),
   'POST /api/databases/:db/tables/:table/split/preview': () => each(TABLES, (t) => each(FIELDS, (by) => [[[t], { by, fields: ['備註'] }]])),
   'POST /api/databases/:db/tables/:table/split': () => each(TABLES, (t) => each(FIELDS, (by) => [[[t], { by, fields: ['備註'], name: `拆${by}`, acceptLoss: 99 }]])),
   'POST /api/databases/:db/tables/:table/reconnect': () => each(TABLES, (t) => each(TABLES, (to) => each(FIELDS, (f) => [[[t], { field: f, was: f, to, many: false, lookups: [{ name: '備註', field: f }], cells: [{ id: '1', now: null, links: ['1'] }] }]]))),
@@ -618,6 +631,7 @@ async function guarded(who: string) {
       where relnamespace = $1::regnamespace and (relname = any('{訂單,客戶,薪資,訂單的參與,訂單的薪級,薪資的場次}') or attname like '%薪%') order by 1, 2`, [s]),
     shares: await all('select * from tabloom.shares where database_id = $1 order by id', [db]),
     requests: await all('select * from tabloom.requests where database_id = $1 order by id', [db]),
+    整理: await all('select p.id, p.instruction, p.outputs, a.row_id, a.payload from tabloom.projections p left join tabloom.project_answers a on a.projection_id = p.id where p.id = $1', [at.整理]),
     keys: await all('select id, name, token_hash, username from tabloom.keys where database_id = $1 order by 1', [db]),
     rules: await all(`select indexname from pg_indexes where schemaname = $1 and indexname like 'tabloom_rule_%' and indexdef like '%薪%'`, [s]),
     about: await all('select name, owner_id, purpose, secrecy, keep, keep_until, deputy_id, state, kept_at from tabloom.databases where id = $1', [db]),
@@ -641,7 +655,7 @@ async function guarded(who: string) {
 }
 
 // 釘選、看過的、停在哪個畫面、自己在哪一格與關係圖的位置只改到自己的紀錄，不動資料，只能看的人也可以。
-const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram', 'PUT /api/databases/:db/questions', 'PUT /api/databases/:db/tables/:table/last', 'PUT /api/databases/:db/tables/:table/pin', 'PUT /api/databases/:db/folded'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|read|chart|check|match|compare|links|export|ask|fresh|reminders|find|narrow|suspects|recent|news\/seen|notices\/seen|weekly|weekly\/seen|mentions\/seen|past|across|across\/groups)$/.test(r))
+const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram', 'PUT /api/databases/:db/questions', 'PUT /api/databases/:db/tables/:table/last', 'PUT /api/databases/:db/tables/:table/pin', 'PUT /api/databases/:db/folded'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|read|chart|check|match|compare|links|export|ask|fresh|reminders|find|narrow|suspects|recent|news\/seen|notices\/seen|weekly|weekly\/seen|mentions\/seen|past|across|across\/groups|marks)$/.test(r) && !r.startsWith('PUT'))
 test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內容', async (who) => {
   await build()
   // 說明存在 PostgreSQL 的系統目錄，直接連線的人和表格名稱一樣讀得到，所以只在這裡測從 tabloom 看不看得到。

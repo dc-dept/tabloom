@@ -4,6 +4,7 @@ import { CHANGED, useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { sentText, toApprove, useWaiting } from './Gate.tsx'
 import { forgetChange, recordFor } from './history.ts'
+import { useReady } from './Made.tsx'
 import { useMissing } from './Missing.tsx'
 import { linkTo } from './place.ts'
 import { textOf } from './RowHistory.tsx'
@@ -31,8 +32,8 @@ export const toFix = (all: Report[], table?: string) => all.filter((r) => r.keep
 
 /** 左邊「要處理的」旁邊的件數。 */
 export function ReportCount() {
-  const lacking = useMissing().length, { list, seen } = useWaiting(), wrong = toFix(useReports()).length, asks = toApprove(list).length, back = list.filter((p) => p.mine && p.state === 'refused' && !seen.includes(p.id)).length, n = wrong + asks + back + lacking
-  return n ? <span className="count" title={[wrong && `同事說有 ${wrong} 筆要改`, asks && `${asks} 件修改等你同意`, back && `${back} 件被退回`, lacking && `有 ${lacking} 類資料同事查不到`].filter(Boolean).join('，')}>{n}</span> : null
+  const lacking = useMissing().length, filled = useReady().length, { list, seen } = useWaiting(), wrong = toFix(useReports()).length, asks = toApprove(list).length, back = list.filter((p) => p.mine && p.state === 'refused' && !seen.includes(p.id)).length, n = wrong + asks + back + lacking + filled
+  return n ? <span className="count" title={[wrong && `同事說有 ${wrong} 筆要改`, asks && `${asks} 件修改等你同意`, back && `${back} 件被退回`, lacking && `有 ${lacking} 類資料同事查不到`, filled && `AI 填好 ${filled} 組欄位等你確認`].filter(Boolean).join('，')}>{n}</span> : null
 }
 
 type OnDone = (text: string, undo: (() => Promise<void>) | null) => void

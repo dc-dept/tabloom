@@ -1,10 +1,28 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
-import { canProject, MAX_MADE, MAX_MADE_OPTIONS, type MadeAnswers, type MadeCell, type MadeField, type MadeMarks, type ProjectionState } from '../../shared/project.ts'
+import { canProject, MAX_MADE, MAX_MADE_OPTIONS, type MadeAnswers, type MadeCell, type MadeField, type MadeMarks, type MadeReady, type ProjectionState } from '../../shared/project.ts'
 import type { ChangeResult, Row, Table } from '../../shared/types.ts'
-import { useApi } from './api.ts'
+import { CHANGED, useApi } from './api.ts'
 import { copyToClipboard } from './ui.tsx'
 import { useAction } from './dialogs.tsx'
 import { Dialog, Hint } from './ui.tsx'
+
+/** AI 送回來、等我確認的，跨每一張我負責的表。 */
+export function useReady(): MadeReady[] {
+  const api = useApi()
+  const [all, setAll] = useState<MadeReady[]>([])
+  useEffect(() => {
+    let live = true
+    const load = () => { api.madeReady().then((r) => { if (live) setAll(r) }, () => {}) }
+    load()
+    addEventListener(CHANGED, load); addEventListener('focus', load)
+    return () => { live = false; removeEventListener(CHANGED, load); removeEventListener('focus', load) }
+  }, [api])
+  return all
+}
+
+/** 填好以後說的一句話。 */
+export const acceptedText = ({ rows, skipped, unknown }: ChangeResult & { unknown: number }) => (rows.length || skipped
+  ? `填好 ${rows.length.toLocaleString()} 筆${unknown ? `，有 ${unknown.toLocaleString()} 格看不出來，留著空白` : ''}${skipped ? `；${skipped} 筆剛才有人改過，沒有動` : ''}` : '沒有填上，會請 AI 重看')
 
 /** 哪幾格現在還是 AI 填的，以及看的是哪一欄。 */
 const MadeCells = createContext<{ from: ReadonlyMap<string, string>; rows: MadeMarks['rows'] }>({ from: new Map(), rows: {} })

@@ -1,4 +1,4 @@
-import type { MadeAnswers, MadeField, MadeMarks } from '../../shared/project.ts'
+import type { MadeAnswers, MadeField, MadeMarks, MadeReady } from '../../shared/project.ts'
 import type { ReadersPage } from '../../shared/readers.ts'
 import type { AcrossConfig, AcrossGroups, AcrossPage } from '../../shared/across.ts'
 import { createContext, useContext } from 'react'
@@ -242,9 +242,10 @@ export const databaseApi = (db: string) => {
     saveFormula: (table: string, name: string, formula: Formula, was?: string) => request<{ name: string }>('PUT', at('tables', table, 'formulas'), { name, was, formula }),
     addMade: (table: string, body: { field: string; instruction: string; fields: MadeField[] }) => request<{ id: string; fields: string[] }>('POST', at('tables', table, 'projections'), body),
     instructMade: (table: string, id: string, instruction: string) => request('PUT', at('tables', table, 'projections', id), { instruction }),
+    madeReady: () => request<MadeReady[]>('GET', at('projections', 'ready')),
     madeAnswers: (table: string, id: string) => request<MadeAnswers>('GET', at('tables', table, 'projections', id, 'answers')),
     acceptMade: (table: string, id: string, rows: { id: string; seen: string }[]) => changed(request<ChangeResult & { unknown: number }>('POST', at('tables', table, 'projections', id, 'accept'), { rows })),
-    rejectMade: (table: string, id: string, rows: { id: string; seen: string }[]) => request('POST', at('tables', table, 'projections', id, 'reject'), { rows }),
+    rejectMade: (table: string, id: string, rows: { id: string; seen: string }[]) => changed(request('POST', at('tables', table, 'projections', id, 'reject'), { rows })),
     /** withFields 是連欄位一起拿掉；不然就變成一般的欄位，內容都留著。 */
     dropMade: (table: string, id: string, withFields = false) => request('DELETE', at('tables', table, 'projections', id) + (withFields ? '?fields=remove' : '')),
     madeMarks: (table: string, ids: string[]) => request<MadeMarks>('POST', at('tables', table, 'projections', 'marks'), { ids }),

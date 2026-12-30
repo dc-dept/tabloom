@@ -49,7 +49,7 @@ import { Platform, type PlatformOptions } from './platform.ts'
 import type { Backup } from './backup.ts'
 import { mcp, NO_HISTORY, NOBODY, NOT_ALLOWED, READ_ONLY, type RpcBody } from './mcp.ts'
 import * as rows from './rows.ts'
-import { MADE_VIA, MAX_MADE, MAX_MADE_OPTIONS, REVIEW_ROWS, type MadeAnswers, type MadeField, type MadeMarks } from '../shared/project.ts'
+import { MADE_VIA, MAX_MADE, MAX_MADE_OPTIONS, REVIEW_ROWS, type MadeReady, type MadeAnswers, type MadeField, type MadeMarks } from '../shared/project.ts'
 import { Projections, sourceOf } from './projections.ts'
 import { exportAcross, groupAcross, listAcross, type AcrossQuery } from './across.ts'
 import { MAX_COLUMNS, MAX_STEPS, seenAcross } from '../shared/across.ts'
@@ -1366,6 +1366,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       await projections.instruct(cat, req.params.id, req.body.instruction)
       return {}
     })
+
+  app.get<{ Params: DatabaseParams }>('/api/databases/:db/projections/ready', async (req): Promise<MadeReady[]> => {
+    const { target, cat } = await load(req), list: MadeReady[] = []
+    for (const t of cat.tables) if (makes(t)) for (const p of (await projections.marks(target, cat, t, [], true)).list) if (p.ready) list.push({ table: t.name, id: p.id, fields: p.fields, ready: p.ready })
+    return list
+  })
 
   app.get<MadeRequest>('/api/databases/:db/tables/:table/projections/:id/answers', { schema: { params: madeParams } }, async (req): Promise<MadeAnswers> => {
     const { target, cat } = await load(req)

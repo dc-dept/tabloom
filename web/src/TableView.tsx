@@ -28,7 +28,7 @@ import { MergeDialog } from './MergeDialog.tsx'
 import { Cards } from './Cards.tsx'
 import { closeGains, gainsClosed, gainsOf, type Gain, type GainAction } from './gains.ts'
 import { Grid } from './Grid.tsx'
-import { askText, CopyAsk, HowMadeDialog, leftOf, leftText, MadeCellsOf, MakeFieldsDialog, ReviewDialog, useMade } from './Made.tsx'
+import { acceptedText, askText, CopyAsk, HowMadeDialog, leftOf, leftText, MadeCellsOf, MakeFieldsDialog, ReviewDialog, useMade } from './Made.tsx'
 import { canProject } from '../../shared/project.ts'
 import { AutomationDialog } from './AutomationDialog.tsx'
 import { arrivalAt, arrive, clearArrival, forgetFor, recordFor, useHistory, type Stepped } from './history.ts'
@@ -1742,7 +1742,7 @@ export function TableView({ quiet, waiting, onReview, onMyAi, onFind, me, onInvi
         onLoose={async (p) => { await reload(); say(`${p.fields.map((f) => `「${f}」`).join('')}現在是一般的欄位，內容都留著`, false) }} />}
       {modal?.type === 'review' && <ReviewDialog table={table} id={modal.id} onClose={() => setModal(null)} onAccepted={async (done, more) => {
         history.record(done.undo); refresh()
-        say(done.rows.length ? `填好 ${done.rows.length.toLocaleString()} 筆${done.unknown ? `，有 ${done.unknown.toLocaleString()} 格看不出來，留著空白` : ''}${leftOut(done.skipped)}` : '沒有填上，會請 AI 重看', !!done.undo, more ? { text: '看下一批', run: async () => setModal({ type: 'review', id: modal.id }) } : undefined)
+        say(acceptedText(done), !!done.undo, more ? { text: '看下一批', run: async () => setModal({ type: 'review', id: modal.id }) } : undefined)
       }} />}
       {modal?.type === 'notes' && <NotesDialog table={table} field={modal.field?.name} onClose={() => setModal(null)} onDone={async () => { await reload(); say('說明已經儲存', false) }} />}
       {modal?.type === 'rules' && (
