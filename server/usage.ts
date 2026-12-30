@@ -1,4 +1,4 @@
-import { REPORTABLE, type UsageItem, type UsageReport, type UsageRow, type Feedback } from '../shared/usage.ts'
+import { REPORTABLE, type UsageItem, type UsageReport, type UsageRow } from '../shared/usage.ts'
 import type { Db } from './db.ts'
 
 const DAYS = 365
@@ -87,17 +87,6 @@ export class Usage {
               coalesce(sum(n) filter (where day > current_date - 7), 0)::int as week,
               coalesce(sum(n) filter (where day <= current_date - 7 and day > current_date - 14), 0)::int as before
          from tabloom.usage where day > current_date - 30 group by event, who order by event, who`)
-    const { rows: feedback } = await this.#db.query<Feedback>(
-      `select f.id::text, f.text, f.screen, u.email, f.at from tabloom.feedback f left join tabloom.users u on u.id = f.user_id
-        where f.done_at is null order by f.id desc limit 200`)
-    return { rows, feedback }
-  }
-
-  /** user 是 null 表示沒有附上 email。 */
-  async say(text: string, screen: string, user: string | null) {
-    await this.#db.query('insert into tabloom.feedback (text, screen, user_id) values ($1, $2, $3)', [text, screen, user])
-  }
-  async settle(id: string) {
-    await this.#db.query('update tabloom.feedback set done_at = now() where id = $1', [id])
+    return { rows }
   }
 }

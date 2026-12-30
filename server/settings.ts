@@ -599,6 +599,26 @@ export async function ensureSettings(db: Db) {
       name text,
       primary key (database_id, table_name)
     );
+    -- 給其他系統的金鑰：只能送意見進來，看不到任何資料。
+    create table if not exists tabloom.feedback_keys (
+      id bigint generated always as identity primary key,
+      name text not null,
+      hash bytea not null unique,
+      created_at timestamptz not null default now(),
+      used_at timestamptz
+    );
+    -- 從其他系統送來的沒有畫面；source 是那個系統的名稱，金鑰刪掉後仍然看得出從哪裡來。done_at 是處理完的時間。
+    alter table tabloom.feedback alter column screen drop not null,
+      add column if not exists state text not null default 'new' check (state in ('new', 'planned', 'done', 'declined')),
+      add column if not exists reply text, add column if not exists replied_at timestamptz, add column if not exists seen_at timestamptz,
+      add column if not exists key_id bigint references tabloom.feedback_keys on delete set null, add column if not exists source text, add column if not exists reporter text;
+    update tabloom.feedback set state = 'done' where done_at is not null and state = 'new';
+    create table if not exists tabloom.feedback_shots (
+      feedback_id bigint not null references tabloom.feedback on delete cascade,
+      n smallint not null,
+      data bytea not null,
+      primary key (feedback_id, n)
+    );
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)

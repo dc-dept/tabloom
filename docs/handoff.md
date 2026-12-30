@@ -230,6 +230,7 @@
   - 停用與新增帳號、換人負責在 `databases.ts` 的 `#inLine` 排隊，會新增資料庫帳號的新功能也要放進去。用自己資料庫帳號的成員直接連線時擋不住，畫面會列出是誰。
   - `registrar.check()` 每小時看一次大小、連線與寫入筆數。沒有人從 tabloom 打開、筆數卻變多，就是別的程式寫的。`opened` 記誰用過，畫面自己一直在問的 API 要加進 `QUIET`，否則沒人用的資料庫會看起來一直有人用。
 - 還原演練（`deploy/tabloom` 的 `drill`）：每週把最近的備份還原到沒有網路的 PostgreSQL，讀過每一張表，結果寫在 `state/host.json`。`deploy/test.sh` 會實際跑一次。
+- 大家的意見（`shared/feedback.ts`、`server/feedback.ts`，畫面是 `FeedbackDialog.tsx`、`InboxDialog.tsx`、`Shots.tsx`，流程與判斷準則在 [feedback.md](feedback.md)）：沒有附上 email 的不記是誰，次數限制只在記憶體裡數。圈的與塗的在瀏覽器裡畫進圖才送出，伺服器拿不到塗掉的內容；截圖只有系統管理員與本人看得到，處理完 30 天後刪除。`/api/v1/feedback` 認自己的金鑰（`tabloom_in_`，只能送意見與查自己送的回覆），放在平台時改認平台給的身分，不必先開放表格給 AI。整理給開發的文字不附截圖與提的人，內文由管理員看過才複製；要自動送到公司外面以前，先問使用者。
 
 ## 進行中
 

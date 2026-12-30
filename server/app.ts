@@ -7,7 +7,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { MAX_FILE } from '../shared/files.ts'
-import { MAX_READ } from '../shared/pictures.ts'
+import { MAX_PICTURE, MAX_READ } from '../shared/pictures.ts'
 import { CONVERTIBLE, isBorrowed, type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
 import type { Here, PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week, DeliveryPlan, CommentTo, SavedQuestion, AutomationConfig } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect, MAX_LINKS_BACK, MAX_LINKS_IN_ROW, hintFor, namesIn, reconnectField } from './connect.ts'
@@ -71,7 +71,9 @@ import { BRAND_NAME, LOGO_LENGTH, LOGO_PATTERN, SIZES, THEMES, type Brand, type 
 import { buildTemplate, findSamples, findTemplate, type Built } from './templates.ts'
 import { mainTable, type Template } from '../shared/templates.ts'
 import { Trash, tableOid } from './trash.ts'
+import { FeedbackBox } from './feedback.ts'
 import { Usage } from './usage.ts'
+import { MAX_FEEDBACK, MAX_REPLY, MAX_SHOTS, type Verdict } from '../shared/feedback.ts'
 import { Registrar } from './registry.ts'
 import { POLICY, SECRECY, type AboutInput, type DbState, type Policy } from '../shared/registry.ts'
 import { Teams } from './teams.ts'
@@ -259,6 +261,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const proposals = new Proposals(pool, secret)
   const prefs = new Prefs(pool)
   const usage = new Usage(pool)
+  const feedback = new FeedbackBox(pool)
   const registrar = new Registrar(pool, databases)
   const sender = new Sender(post, mail), channels = new Channels(pool, secret)
   const openAs = async (db: string, user: string) => {
@@ -275,7 +278,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }, (db) => fresh.touch(db), async (target, cat, held, by) => { const ids: string[] = []; await tryHeld(by.database, held); await proposals.add(target, cat, held, by, ids); return ids })
   const memberKeys = new MemberKeys(pool, secret)
   const advice = new AdviceBook(pool, secret)
-  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await trash.purge(); await history.purge(); await comments.purge(); await usage.purge(); await registrar.purge(); await proposals.purge(); await automations.purge() }
+  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await trash.purge(); await history.purge(); await comments.purge(); await usage.purge(); await feedback.purge(); await registrar.purge(); await proposals.purge(); await automations.purge() }
   await purgeAll()
   // 期限到了、公司帳號太久沒登入的，一小時整理一次；能不能用不必等整理。
   const purge = setInterval(() => { void databases.expire().catch(() => {}).then(() => databases.sync({})).catch(() => {}); purgeAll().catch(() => {}) }, 3_600_000).unref()
@@ -541,16 +544,44 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.get('/api/usage', { preHandler: adminOnly }, async () => usage.read())
   app.get('/api/host', { preHandler: adminOnly }, () => hostProblems(hostFile))
 
-  app.post<{ Body: { text: string; screen: string; named: boolean } }>('/api/feedback',
-    { schema: { body: object({ text: { type: 'string', maxLength: 2000 }, screen: { type: 'string', enum: Object.keys(SCREENS) }, named: { type: 'boolean' } }, ['text', 'screen', 'named']) } },
-    async (req) => {
-      if (!req.body.text.trim()) throw new UserError('請先寫下你的意見。')
-      await usage.say(req.body.text.trim(), req.body.screen, req.body.named ? req.me!.id : null)
-      return {}
-    })
+  const said = { type: 'string', maxLength: MAX_FEEDBACK } as const, shots = list({ type: 'string', maxLength: Math.ceil(MAX_PICTURE / 3) * 4 }, MAX_SHOTS)
+  const SHOTS_LIMIT = MAX_SHOTS * 3 * 1024 * 1024
+  app.post<{ Body: { text: string; screen: string; named: boolean; shots?: string[] } }>('/api/feedback',
+    { bodyLimit: SHOTS_LIMIT, schema: { body: object({ text: said, screen: { type: 'string', enum: Object.keys(SCREENS) }, named: { type: 'boolean' }, shots }, ['text', 'screen', 'named']) } },
+    async (req) => { await feedback.add(`user/${req.me!.id}`, { text: req.body.text, screen: req.body.screen, user: req.body.named ? req.me!.id : null, shots: req.body.shots ?? [] }); return {} })
+  app.get('/api/feedback', async (req) => ({ mine: await feedback.mine(req.me!.id), waiting: req.me!.admin ? await feedback.waiting() : 0 }))
+  app.post('/api/feedback/seen', async (req) => { await feedback.seen(req.me!.id); return {} })
+  app.get<{ Params: { id: string; n: string } }>('/api/feedback/:id/shots/:n', { schema: { params: object({ id, n: { type: 'string', pattern: '^[0-9]$' } }, ['id', 'n']) } },
+    async (req) => ({ data: await feedback.shot(req.params.id, Number(req.params.n), req.me!) }))
 
-  app.post<{ Params: { id: string } }>('/api/feedback/:id/done', { preHandler: adminOnly, schema: { params: object({ id }, ['id']) } },
-    async (req) => { await usage.settle(req.params.id); return {} })
+  app.get('/api/feedback/inbox', { preHandler: adminOnly }, async () => feedback.inbox())
+  app.post<{ Body: { ids: string[]; state: Verdict; reply: string } }>('/api/feedback/answer', { preHandler: adminOnly, schema: { body: object({ ids: list(id, 500), state: { type: 'string', enum: ['planned', 'done', 'declined'] }, reply: { type: 'string', maxLength: MAX_REPLY } }, ['ids', 'state', 'reply']) } },
+    async (req) => { await feedback.answer(req.body.ids, req.body.state, req.body.reply); return {} })
+  app.post<{ Body: { name: string } }>('/api/feedback/keys', { preHandler: adminOnly, schema: { body: object({ name }, ['name']) } }, async (req) => ({ token: await feedback.addKey(req.body.name) }))
+  app.delete<{ Params: { id: string } }>('/api/feedback/keys/:id', { preHandler: adminOnly, schema: { params: object({ id }, ['id']) } }, async (req) => { await feedback.dropKey(req.params.id); return {} })
+
+  // 其他系統送進來的。放在平台時認平台給的身分，其他時候認只能送意見的金鑰；先認出是誰，才收內容。
+  type Outside = { key: { id: string; name: string } } | { user: string }
+  const senders = new WeakMap<FastifyRequest, Outside>()
+  const fromOutside = async (req: FastifyRequest, reply: FastifyReply) => {
+    if (platform) {
+      const who = await platform.person(req.headers), me = who && await auth.known(who)
+      if (!me) throw new UserError('認不出你是誰，請先從平台打開一次 tabloom。', 401)
+      return void senders.set(req, { user: me.id })
+    }
+    const [, token = ''] = /^Bearer +(\S+)$/i.exec(req.headers.authorization ?? '') ?? [], key = await feedback.useKey(token)
+    if (!key) { reply.header('www-authenticate', 'Bearer'); throw new UserError('金鑰不正確或已經失效。請把送意見用的金鑰放在 Authorization: Bearer 標頭。', 401) }
+    senders.set(req, { key })
+  }
+  app.post<{ Body: { text: string; from?: string; shots?: string[] } }>('/api/v1/feedback', { config: { public: true }, onRequest: fromOutside, bodyLimit: SHOTS_LIMIT, schema: { body: object({ text: said, from: name, shots }, ['text']) } },
+    async (req) => {
+      const by = senders.get(req)!, shots = req.body.shots ?? []
+      const sent = 'key' in by ? await feedback.add(`key/${by.key.id}`, { text: req.body.text, screen: null, user: null, shots, key: by.key, reporter: req.body.from })
+        : await feedback.add(`user/${by.user}`, { text: req.body.text, screen: null, user: by.user, shots, source: '平台上的其他程式' })
+      return { id: sent, state: 'new' }
+    })
+  app.get<{ Params: { id: string } }>('/api/v1/feedback/:id', { config: { public: true }, onRequest: fromOutside, schema: { params: object({ id }, ['id']) } },
+    async (req) => { const by = senders.get(req)!; return feedback.progress(req.params.id, 'key' in by ? { key: by.key.id } : by) })
 
   // ---- 資料庫連線 ----
 

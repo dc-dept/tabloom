@@ -1417,8 +1417,15 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     expect(await p.page.getByText('（還沒打開他的連結）').count()).toBe(1)
   },
   async 說出不好用的地方(p) {
-    await p.click(p.page.getByRole('button', { name: /你的帳號與設定/ })); await p.click('給意見'); await p.type('希望能寄信通知'); await p.click(p.page.getByLabel(/附上我的 email/)); await p.click('送出')
+    await p.click(p.page.getByRole('button', { name: /你的帳號與設定/ })); await p.click('給意見'); await p.type('希望能寄信通知');  await p.click('送出')
     await p.page.getByText('收到了，謝謝').waitFor()
+  },
+  async 回覆同事的意見(p) {
+    await p.click('首頁'); await p.click(p.page.getByText('有 2 則意見還沒回覆'))
+    await p.click(p.page.getByRole('checkbox', { name: /寄信通知/ })); await p.click(p.page.getByLabel('回覆這 1 則')); await p.type('下個月會加上'); await p.click(p.page.getByRole('button', { name: '回覆「會改」' }))
+    await p.page.getByText('已回覆 1 則').waitFor()
+    await p.click(p.page.getByRole('checkbox', { name: /紫色/ })); await p.click(p.page.getByLabel('回覆這 1 則')); await p.type('可以在「顯示方式」自己換'); await p.click(p.page.getByRole('button', { name: '回覆「這次不改」' }))
+    await p.page.getByText('都回覆了').waitFor()
   },
   async 找誰更正(p) {
     await p.click(p.cell(0, 0))
