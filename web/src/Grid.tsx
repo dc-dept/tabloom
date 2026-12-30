@@ -9,7 +9,7 @@ import { canBeUnique, canGate, canGroup, isBorrowed, splitMulti, totalsFor, type
 import { useWaitingCells, WaitingMark } from './Gate.tsx'
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { canSpread, nextColumns, restOfYear, restText } from '../../shared/spread.ts'
-import { canDress, copyText, dressLabel, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
+import { canDress, copyText, dressLabel, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, namedLink, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
 import { RETURN, SETTLED, settledBy, STARTS } from './names.ts'
 import { unitOf } from './PrintSheet.tsx'
 import { clock, useApi } from './api.ts'
@@ -17,7 +17,7 @@ import { refHash } from '../../shared/pictures.ts'
 import { Attachments, uploadFiles } from './attachments.tsx'
 import { At, dragsFile, isUpload, pictureOf, Thumb, uploadPicture } from './pictures.tsx'
 import { track } from './track.ts'
-import { Chip, copyToClipboard, Found, isComposing, MenuGroup, MenuItem, OpenLink, Hint } from './ui.tsx'
+import { Chip, copyToClipboard, Found, isComposing, MenuGroup, MenuItem, NamedLink, OpenLink, Hint } from './ui.tsx'
 import { linkTo } from './place.ts'
 import { PeerCell } from './Peers.tsx'
 import { usePlace } from './together.ts'
@@ -881,6 +881,7 @@ export function Cell({ field, row, terms, due, mark, name }: { /** 放大圖片�
   if (field.kind === 'multi') return <span className="chips">{splitMulti(v).map((o) => <Chip key={o} field={field} value={o} terms={terms} />)}</span>
   if (field.kind === 'links') return <span className="chips">{linkedNames(field, row).map((name, i) => <span className="linked" key={i}><Found text={name} terms={terms} /></span>)}</span>
   if (field.kind === 'link') return <span className="linked"><Found text={text} terms={terms} /></span>
+  if (namedLink(field, v)) return <span className="ellipsis"><NamedLink field={field} value={v} terms={terms} /></span>
   const days = due ? daysLeft(field, v) : null
   if (field.kind === 'number' && field.look?.style === 'bar') return <span className="meter"><i aria-hidden><i style={{ width: `${Math.max(0, Math.min(100, Number(v)))}%` }} /></i>{text}</span>
   if (field.kind === 'number' && field.look?.style === 'stars' && text.includes('☆') || text === '★★★★★') return <span className="stars" title={String(v)} aria-label={`${v} 顆星`}>{text}</span>

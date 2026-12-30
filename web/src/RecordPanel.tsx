@@ -2,7 +2,7 @@ import { useContext, useEffect, useRef, useState } from 'react'
 import { usePhone } from './phone.ts'
 import { isBorrowed, splitMulti, OPS, type Backlink, type CellValue, type Field, type Row, type Table } from '../../shared/types.ts'
 import { clock, useApi } from './api.ts'
-import { display, fieldText, linkedNames, linkOf, optionHue, rowTitle } from './format.ts'
+import { display, fieldText, linkedNames, linkOf, namedLink, optionHue, rowTitle } from './format.ts'
 import { draftOf, dropDraft, keepDraft } from './drafts.ts'
 import { recordFor } from './history.ts'
 import { isInOut, PICTURES, stockOf } from './names.ts'
@@ -263,7 +263,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
                 {row?.id && <PeerNote row={row.id} field={f.name} />}
               </label>
               {f.readonly || !canEdit
-                ? <output id={id}>{row && (f.kind === 'file' ? <Attachments value={row.values[f.name]} tab /> : pictureOf(f, row.values[f.name]) ? <Thumb value={pictureOf(f, row.values[f.name])!} title={`${rowTitle(table, row)}：${f.name}`} /> : href ? <a href={href} target="_blank" rel="noopener noreferrer">{display(f, row)}</a> : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : display(f, row))}</output>
+                ? <output id={id}>{row && (f.kind === 'file' ? <Attachments value={row.values[f.name]} tab /> : pictureOf(f, row.values[f.name]) ? <Thumb value={pictureOf(f, row.values[f.name])!} title={`${rowTitle(table, row)}：${f.name}`} /> : href ? <a href={href} target="_blank" rel="noopener noreferrer">{namedLink(f, row.values[f.name])?.name ?? display(f, row)}</a> : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : display(f, row))}</output>
                 : pills.has(f.name)
                 ? <OptionPills field={f} value={String((f.name in draft ? draft[f.name] : row?.values[f.name]) ?? '')} onOther={addOption && !f.fixedOptions ? () => setOther((o) => [...o, f.name]) : undefined} onChange={(v) => setDraft((now) => ({ ...now, [f.name]: v }))} />
                 : <ValueInput self={f.linkTable === table.name ? row?.id ?? undefined : undefined} id={id} field={f} autoFocus={f === first || other.at(-1) === f.name} value={f.name in draft ? draft[f.name]! : row?.values[f.name] ?? null}
@@ -276,6 +276,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
                       if (f.linkTable) setLabels((now) => ({ ...now, [f.name]: label ?? null }))
                     }} />}
               {(f.kind === 'text' || f.kind === 'longtext') && PICTURES.test(f.name) && !f.readonly && canEdit && <Peek key={String(f.name in draft ? draft[f.name] : row?.values[f.name])} url={linkOf(f, f.name in draft ? draft[f.name] : row?.values[f.name])} />}
+              {canEdit && !f.readonly && f.kind === 'text' && !PICTURES.test(f.name) && <LinkName field={f} value={f.name in draft ? draft[f.name] : row?.values[f.name]} onChange={(v) => setDraft((now) => ({ ...now, [f.name]: v }))} />}
               {code && numbered(f.name) && <span className="hint">接著上一筆編的，可以改</span>}
               {canEdit && isInOut(table, f, tables) && (() => {
                 const now = String(f.name in draft ? draft[f.name] ?? '' : row?.values[f.name] ?? '').trim(), out = now.startsWith('-')
@@ -361,6 +362,19 @@ function Stock({ table, field, tables, id, change, round }: { table: Table; fiel
   const now = Number(found.row.values[stock.left.name] ?? 0), unit = stock.unit ? ` ${display(stock.unit, found.row)}` : ''
   const text = (n: number) => `${Number(n.toFixed(6)).toLocaleString()}${unit}`
   return <span className="hint" role="status">{rowTitle(stock.table, found.row)}現在剩 {text(now)}{change ? `，存好後剩 ${text(now + change)}` : ''}</span>
+}
+
+/** 貼上網址後，取一個看得懂的名稱；表格裡就只顯示名稱。 */
+function LinkName({ field, value, onChange }: { field: Field; value: CellValue | undefined; onChange: (v: string) => void }) {
+  const url = linkOf(field, value), named = namedLink(field, value)?.name ?? ''
+  // 打到一半的空白還不在內容裡，先留在這裡。
+  const [typed, setTyped] = useState(named)
+  if (!url || !/^https?:/.test(url)) return null
+  return (
+    <label className="link-name">顯示的名稱
+      <input value={typed.trim() === named ? typed : named} maxLength={60} placeholder="例如：操作說明書" onChange={(e) => { setTyped(e.target.value); onChange([e.target.value.trim(), url].filter(Boolean).join(' ')) }} />
+    </label>
+  )
 }
 
 /** 照片欄貼上網址就先看到圖，不必存了才知道對不對。 */

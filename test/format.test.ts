@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { labelFieldOf } from '../server/catalog.ts'
-import { daysLeft, daysText, display } from '../web/src/format.ts'
+import { copyText, daysLeft, daysText, display, linkOf, namedLink } from '../web/src/format.ts'
 import type { Field } from '../shared/types.ts'
 
 const field = (kind: 'date' | 'datetime'): Field => ({ name: '到期', kind, pgType: '', primaryKey: false, readonly: false, required: false })
@@ -30,4 +30,14 @@ test('還剩幾天以日曆上的日期計算，和現在幾點無關', () => {
   expect(text('2026-11-30')).toBe('過了 28 天')
   expect(text(new Date(2026, 11, 29, 0, 5).toISOString(), 'datetime')).toBe('剩 1 天')
   expect(daysLeft(field('date'), null, now)).toBeNull()
+})
+
+test('網址前面寫了名稱，就只顯示名稱；存的、複製的還是整段文字', () => {
+  const f: Field = { ...field('date'), name: '說明書', kind: 'text' }, both = '操作 說明書 https://example.com/a?b=1'
+  expect(namedLink(f, both)).toEqual({ name: '操作 說明書', url: 'https://example.com/a?b=1' })
+  expect(linkOf(f, both)).toBe('https://example.com/a?b=1')
+  expect(copyText(f, { id: null, values: { 說明書: both }, labels: {} })).toBe(both)
+  // 只有網址、不是網頁的、兩個網址、中間夾著網址的，都照原樣。
+  for (const v of ['https://example.com/a', '說明書 javascript:alert(1)', '說明書 file:///etc/passwd', 'https://a.example.com https://b.example.com', '看 https://example.com/a 第三頁', '說明書', '', null]) expect(namedLink(f, v), String(v)).toBeNull()
+  expect(namedLink({ ...f, kind: 'longtext' }, both)).toBeNull()
 })

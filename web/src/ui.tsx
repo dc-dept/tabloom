@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom'
 import { brandName, useLook } from './theme.ts'
 import { Children, isValidElement, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type MouseEvent as Clicked, type ReactNode } from 'react'
 import type { CellValue, Field, ViewKind } from '../../shared/types.ts'
-import { linkOf, optionHue, personName } from './format.ts'
+import { linkOf, namedLink, optionHue, personName } from './format.ts'
 import { used } from './usage.ts'
 
 export function Dialog({ title, onClose, wide, use, children }: { title: string; onClose: () => void; wide?: boolean; /** 統計打開後有沒有做完。 */ use?: string; children: ReactNode }) {
@@ -195,6 +195,17 @@ export function OpenLink({ field, value }: { field: Field; value: CellValue | un
   return href && (
     <a className="open-link" href={href} target="_blank" rel="noopener noreferrer" tabIndex={-1} title={title}
       onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>{icon}</a>
+  )
+}
+
+/** 有名稱的連結：點名稱就在原本的系統打開，那邊的權限照舊。搜尋找到的字只在網址裡時，網址也要看得到。 */
+export function NamedLink({ field, value, terms = [] }: { field: Field; value: CellValue | undefined; terms?: string[] }) {
+  const link = namedLink(field, value)
+  if (!link) return null
+  const inUrl = terms.some((t) => link.url.toLowerCase().includes(t.toLowerCase()) && !link.name.toLowerCase().includes(t.toLowerCase()))
+  return (
+    <a className="named-link" href={link.url} target="_blank" rel="noopener noreferrer" tabIndex={-1} title={link.url}
+      onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}><Found text={inUrl ? `${link.name} ${link.url}` : link.name} terms={terms} /><i aria-hidden> ↗</i></a>
   )
 }
 

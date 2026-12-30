@@ -2263,3 +2263,6 @@ input[type=search]:placeholder-shown::-webkit-search-cancel-button { display: no
 .grid:has(th.add button) tfoot .add { box-shadow: none !important; }
 @media (max-width: 760px) { .overview { padding-top: 4px; } }
 @media (min-width: 1900px) { .overview:not([data-printing]) .tile-list td[data-kind=longtext] * { white-space: normal; overflow: visible; text-overflow: clip; } }
+/* 有名稱的連結，以及取名稱的那一格。 */
+.named-link { font-weight: 500; } .named-link i { font-style: normal; font-size: .85em; }
+.link-name { display: flex; align-items: center; gap: 8px; margin-top: 6px; color: var(--muted); font-size: 13px; white-space: nowrap; } .link-name input { flex: 1; min-width: 0; color: var(--text); }
