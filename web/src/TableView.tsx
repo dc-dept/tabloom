@@ -344,7 +344,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   /** 存的時候，同事剛把同一格改成別的內容。 */
   const [clash, setClash] = useState<{ row: Row; field: Field; mine: CellValue; label?: string | null; by: string } | null>(null)
   /** 等在後面的修改要和剛存好的比，不是和畫面上的比；saved 是這一輪存好的內容。 */
-  const queue = useRef({ saved: new Map<string, Row>(), last: Promise.resolve(), waiting: 0, ids: new Map<string, string>(), keys: new Map<string, string>() }).current
+  const queue = useRef({ saved: new Map<string, Row>(), last: Promise.resolve(), waiting: 0, /** 改過幾次；讀的時候變了，讀到的就可能是改之前的。 */ turn: 0, ids: new Map<string, string>(), keys: new Map<string, string>() }).current
 
   // 改了一格只重算合計，不重新排列，資料才不會在編輯時跳走。
   // 一筆一筆累加的，改一筆後面都會變，所以算出來的欄位也換成新的。
@@ -369,9 +369,11 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     if (layout || isForm) return
     const abort = new AbortController()
     const timer = setTimeout(() => {
-      const at = seeking.current
+      const at = seeking.current, { turn } = queue
       api.query(table.name, { ...JSON.parse(queryKey), limit: PAGE, ...(at !== undefined && { at }) }, abort.signal).then(
         (p) => {
+          // 等的時候自己又改了，存好再讀一次。
+          if (queue.turn !== turn) return void queue.last.then(() => { if (!abort.signal.aborted) refresh() })
           if (at !== undefined && seeking.current === at) { seeking.current = undefined; if (!group) setOffset(p.first) }
           // 只清掉讀取失敗的訊息；「沒有儲存」的原因要留著給人看。
           if (loadFailed.current) setError('')
@@ -406,10 +408,12 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   const catchUp = async () => {
     // 自己的修改還沒存完時，讀到的可能是舊的。
     do await queue.last; while (queue.waiting)
+    const { turn } = queue
     const p = await api.query(table.name, { ...JSON.parse(queryKey), limit: PAGE })
     // 自己剛新增的那一筆要先畫到畫面上，才不會被當成別人加的。
     await new Promise((r) => setTimeout(r, 60))
-    if (queue.waiting) return catchUp()
+    // 等的時候自己改過而且已經存好，讀到的也是舊的，不能蓋上去。
+    if (queue.waiting || queue.turn !== turn) return catchUp()
     const { page: seen, queryKey: asked } = now.current
     if (!seen || asked !== queryKey) return
     if (!table.primaryKey) return now.current.occupied() ? setNews(JSON.stringify(p) !== JSON.stringify(seen)) : setPage(p)
@@ -496,7 +500,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
 
   // 畫面先更新，再依序存檔。剛新增的資料要等拿到編號，才能存後面填的欄位。
   const enqueue = (key: string, regroup: boolean, save: (id: string) => Promise<Row>) => {
-    queue.waiting++
+    queue.waiting++; queue.turn++
     queue.last = queue.last.then(async () => {
       try {
         const row = await save(queue.ids.get(key) ?? key)
@@ -521,6 +525,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     // 接著打的還沒存好時，只換這次改的欄位，不蓋掉剛打的。
     const pick = <T,>(old: Record<string, T>, next: Record<string, T>) => (queue.waiting ? { ...old, ...Object.fromEntries(names.filter((n) => n in next).map((n) => [n, next[n]!])) } : next)
     setPage((p) => p && { ...p, rows: p.rows.map((r) => { const x = r.id && changed.get(r.id); return x ? { ...r, values: pick(r.values, x.values), labels: pick(r.labels, x.labels) } : r }) })
+    queue.turn++
     recount()
   }
 
