@@ -62,7 +62,7 @@ export const LEVELS: PracticeLevel[] = [
   ] },
   { no: 3, name: '找資料', steps: [
     { id: 'search', at: '活動待辦', goal: '林小華還沒完成的，都勾「要追」', way: [{ press: '搜尋', at: '.search', first: true }, act('林小華'), act('☑ 要追', column('要追'))] },
-    { id: 'filter', at: '活動待辦', goal: '只看 7 天內到期、還沒完成的', way: [press('篩選', '[data-guide~=filter]'), act('到期日　幾天內到期　7'), act('狀態　不是　完成'), press('把這個畫面存起來')] },
+    { id: 'filter', at: '活動待辦', goal: '只看 7 天內到期、還沒完成的', way: [press('篩選', '[data-guide~=filter]'), act('到期日　幾天內到期　7'), act('狀態　不是　完成'), press('把這個畫面存起來'), ...fill('名稱', '快到期')] },
     { id: 'soon', at: '活動待辦', goal: '這幾筆都勾「這週做」', way: [act('☑ 這週做', column('這週做'))] },
     { id: 'sort', at: '活動待辦', goal: '最晚到期的，備註寫「可以延後」', way: [{ press: '全部資料', first: true }, press('排序', '[data-guide~=sort]'), act('到期日　從晚到早'), act('第一筆的備註')] },
   ] },
@@ -75,16 +75,16 @@ export const LEVELS: PracticeLevel[] = [
   { no: 5, name: '用寬表填', steps: [
     { id: 'spread', at: '活動預算', goal: '六個月改成一格存一筆', way: [head('1月'), press('和別的欄位一起，改成一格存一筆'), press('2月'), press('3月'), press('4月'), press('5月'), press('6月')] },
     { id: 'cells', at: '活動預算', after: 'spread', goal: '照樣填寬表：餐費 3 月、4 月', way: [cell('餐費', '3月'), act('12000'), cell('餐費', '4月'), act('15000')] },
-    { id: 'total', at: '活動預算', goal: '「3月」下面自動合計', way: [press('＋ 合計', '[aria-label="「3月」的合計"]'), act('合計')] },
+    { id: 'total', at: '活動預算', goal: '「3月」下面自動合計', way: [{ press: '＋ 合計', at: '[aria-label="「3月」的合計"]', fill: true }, act('加總')] },
     { id: 'detail', at: '明細', after: 'spread', goal: '底下是一筆一筆：印刷 4 月多打一個 0', way: [act('80,000 改成 8,000')] },
   ] },
-  { no: 6, name: '畫成圖，也在圖上改', steps: [
+  { no: 6, name: '在圖上改資料', steps: [
     { id: 'kanban', at: '活動待辦', goal: '看板：「訂便當」拖到完成', way: [DRAW, press('看板'), act('拖「訂便當」')] },
     { id: 'gantt', at: '活動待辦', goal: '甘特圖：「佈置場地」拉長幾天', way: [DRAW, press('時間軸'), act('拖右邊')] },
     { id: 'bar', at: '活動預算', goal: '長條圖：「餐費」上限拖過 50000', way: [DRAW, press('圖表'), press('用這張表的其他欄位'), ...fill('依哪個欄位分類', '項目'), ...fill('算什麼', '上限：加總'), press('改資料'), act('拖「餐費」')] },
     { id: 'pie', at: '明細', goal: '圓餅圖：錢花在哪個項目', way: [DRAW, press('圖表'), ...BY('項目'), press('圓餅'), press('更新')] },
     { id: 'slice', at: '明細', after: 'pie', goal: '點「場地」，2 月改成 20000', way: [press('場地'), act('2 月那張'), ...fill('金額', '20000')] },
-    { id: 'table', at: '明細', goal: '對照表：每個項目、每個月', way: [press('對照表'), ...BY('月份'), press('調整'), ...fill('橫的放', '項目'), press('另外存成新的')] },
+    { id: 'table', at: '明細', goal: '對照表：每個項目、每個月', way: [press('對照表'), ...BY('月份'), press('調整'), ...fill('橫的放', '項目'), press('另外存成新的'), ...fill('名稱', '項目和月份')] },
     { id: 'gallery', at: '場地', goal: '圖庫：每個場地一張照片', way: [DRAW, press('圖庫')] },
   ] },
   { no: 7, name: '自動計算和把關', steps: [
@@ -96,9 +96,9 @@ export const LEVELS: PracticeLevel[] = [
   ] },
   { no: 8, name: '和同事一起用', steps: [
     { id: 'talk', at: '活動待辦', goal: '在「佈置場地」留言', way: [press('佈置場地', '[aria-label="打開「佈置場地」"]'), press('留言'), act('寫一句'), press('送出')] },
-    { id: 'share', at: '活動待辦', goal: '依負責人分組，存給大家看', way: [press('分組', '[data-guide~=group]'), act('負責人'), press('把這個畫面存起來')] },
+    { id: 'share', at: '活動待辦', goal: '依負責人分組，存給大家看', way: [press('分組', '[data-guide~=group]'), act('負責人'), press('把這個畫面存起來'), ...fill('名稱', '依負責人')] },
     { id: 'gate', at: '活動預算', owner: true, goal: '改「上限」要先經過你', way: [MORE, press('修改要先經過同意'), press('只有這幾欄'), press('上限')] },
-    { id: 'agree', at: '活動預算', owner: true, after: 'gate', goal: '同事想改「餐費」，看過再同意', way: [press('要處理的', '[data-guide~=todo]'), press('同意')] },
+    { id: 'agree', owner: true, after: 'gate', goal: '同事想改「餐費」，看過再同意', way: [press('要處理的', '[data-guide~=todo]'), press('同意')] },
     { id: 'export', at: '活動待辦', goal: '下載成 Excel', way: [press('上色、提醒、下載…', '[data-guide~=download]'), press('下載 Excel 檔')] },
   ] },
   { no: 9, name: '綜合挑戰', steps: [] },
@@ -119,7 +119,7 @@ export const SCENES: Scene[] = [
     { id: 'who', at: '專案工作', from: 4, goal: '負責人從名單挑，旁邊有分機', way: [head('負責人'), press('改成從另一張表挑選'), press('帶出「負責人」的其他內容'), press('分機')] },
     { id: 'cost', at: '專案工作', from: 7, goal: '自動算費用：時數 × 每小時費用', way: [ADD_FIELD, ...fill('名稱', '總費用'), ...fill('類型', '自動計算')] },
     { id: 'plan', at: '專案工作', from: 6, goal: '甘特圖：「印海報」延後', way: [DRAW, press('時間軸'), act('拖「印海報」')] },
-    { id: 'mine', at: '專案工作', from: 3, goal: '存一個畫面，只看沒完成的', way: [press('篩選', '[data-guide~=filter]'), act('狀態　不是　完成'), press('把這個畫面存起來')] },
+    { id: 'mine', at: '專案工作', from: 3, goal: '存一個畫面，只看沒完成的', way: [press('篩選', '[data-guide~=filter]'), act('狀態　不是　完成'), press('把這個畫面存起來'), ...fill('名稱', '快到期')] },
   ] },
   { id: 'budget', name: '每月預算', story: '主管想知道錢花在哪裡，還說有一格怪怪的。', steps: [
     { id: 'long', at: '講座預算', from: 5, goal: '六個月改成一格存一筆', way: [head('1月'), press('和別的欄位一起，改成一格存一筆'), press('2月'), press('3月'), press('4月'), press('5月'), press('6月')] },

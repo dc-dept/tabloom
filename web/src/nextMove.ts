@@ -27,20 +27,24 @@ function find(move: Move, root: ParentNode): HTMLElement | undefined {
 const controlOf = (e: HTMLElement) => (e instanceof HTMLSelectElement || e instanceof HTMLInputElement ? e : (e as HTMLLabelElement).control ?? e.querySelector('input, select, textarea')) as HTMLInputElement | HTMLSelectElement | null
 
 /** 這一樣已經選好、填好或打勾了，就換下一樣。next 是接著要打的字。 */
-function settled(e: HTMLElement, next: Move | undefined) {
+function settled(e: HTMLElement, move: Move, next: Move | undefined) {
   if (e.getAttribute('aria-pressed') === 'true' || e.hasAttribute('aria-current')) return true
   const want = next && 'act' in next ? plain(next.act) : ''
   if (e.tagName === 'TD') return !!want && (plain(e.textContent) === want || (want.startsWith('今天') && /\d/.test(e.textContent!)))
   const control = controlOf(e)
   if (!control) return false
   if (control instanceof HTMLInputElement && ['checkbox', 'radio'].includes(control.type)) return control.checked
+  // 取什麼名稱都可以。
+  if ('press' in move && move.press === '名稱') return !!control.value.trim()
   return !!want && plain(control instanceof HTMLSelectElement ? control.selectedOptions[0]?.textContent : control.value).includes(want)
 }
 
 /** 現在該按畫面上的哪裡：先看打開的選單，再看視窗、旁邊的內容，最後才是整個畫面。 */
 export function nextMove(way: Move[]): HTMLElement | undefined {
-  const open = (root: ParentNode) => way.flatMap((move, i) => { const e = find(move, root); return e && !settled(e, way[i + 1]) ? [{ first: i > 0 || ('press' in move && !!move.first), e }] : [] })
+  const open = (root: ParentNode) => way.map((move) => find(move, root)).flatMap((e, i, found) => { const move = way[i]!; return e && found.indexOf(e) === i && !settled(e, move, way[i + 1]) ? [{ first: i > 0 || ('press' in move && !!move.first), e }] : [] })
   const dialog = [...document.querySelectorAll<HTMLElement>('dialog[open]')].at(-1)
+  // 正在挑關卡，不是在做這一步。
+  if (dialog?.querySelector('.practice-stage, .practice-scenes')) return undefined
   for (const layer of all(dialog ?? document, '.popover').toReversed()) { const [first] = open(layer); if (first) return first.e }
   if (dialog) return open(dialog)[0]?.e ?? all(dialog, '.primary:not(:disabled)')[0]
   for (const panel of all(document, '.panel')) {
@@ -50,7 +54,7 @@ export function nextMove(way: Move[]): HTMLElement | undefined {
   }
   // 第一樣通常是打開選單，一直都在；後面的看得到，就表示已經打開過了。
   const here = open(document)
-  return (here.find((o) => o.first) ?? here[0])?.e ?? (way[0] && !('act' in way[0]) ? all(document, '.views > button:not([aria-current])').find((e) => plain(e.textContent) === '全部資料') : undefined)
+  return (here.find((o) => o.first) ?? here[0])?.e ?? (way[0] && !('act' in way[0]) ? all(document, '.views > button:not([aria-current]), main button').find((e) => ['全部資料', '改看表格'].includes(plain(e.textContent)) && !e.hasAttribute('aria-current')) : undefined)
 }
 
 /** 把下一個要按的地方圈起來，跟著他做的事換；沒有要指的時候給 null。 */

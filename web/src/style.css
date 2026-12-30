@@ -2292,7 +2292,7 @@ body:has(.tour) .dialog { margin: 24px auto auto 24px; max-width: calc(100vw - 4
 .practice-stage button { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 8px; align-content: start; align-items: center; padding: 12px; border-radius: 12px; background: var(--panel); white-space: normal; text-align: left; }
 .practice-stage button[aria-current] { border-color: var(--accent); }
 .practice-stage button > b { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--quieter); font-size: 13px; } .practice-stage button[data-done=true] > b { background: var(--accent-soft); color: var(--accent); }
-.practice-stage .practice-pic { grid-column: 1 / -1; justify-self: center; }
+.practice-stage .practice-pic { grid-column: 1 / -1; justify-self: center; max-width: 100px; }
 .practice-scenes { display: grid; gap: 10px; } .practice-scenes button { display: grid; gap: 4px; padding: 14px; border-radius: 12px; background: var(--panel); white-space: normal; text-align: left; }
 .practice-scenes i { margin-left: 8px; color: var(--accent); font-size: 13px; font-style: normal; font-weight: 400; } .practice-scenes span { color: var(--muted); }
 @media (min-width: 761px) {
@@ -2301,9 +2301,10 @@ body:has(.tour) .dialog { margin: 24px auto auto 24px; max-width: calc(100vw - 4
 }
 @media (max-width: 760px) {
   .practice { position: relative; max-height: 36vh; padding: 6px 16px 10px; border: 0; border-top: 2px solid var(--accent); }
-  .practice > h2 { display: none; } .practice-dots { margin: 2px 0 8px; } .practice-dots button { width: 24px; height: 24px; }
+  /* 手機的地方小，做到第幾步和「換一關」放同一行。 */
+  .practice > :is(h2, .practice-story), .practice > header > p { display: none; } .practice > header { justify-content: flex-end; } .practice-dots { width: fit-content; max-width: calc(100% - 120px); margin: -30px 0 12px; } .practice-dots button { width: 24px; height: 24px; }
   .practice-step { gap: 8px; padding: 0; background: none; } .practice-step h3 { font-size: 16px; }
   .practice .practice-way { display: flex; flex-wrap: wrap; gap: 6px 18px; } .practice-way li + li::before { left: -14px; top: 15px; width: 10px; height: 0; border: 0; border-top: 2px solid var(--muted); }
   .practice-foot { margin-top: 10px; padding-top: 6px; }
-  .practice-stage button { grid-template-columns: minmax(0, 1fr); justify-items: center; padding: 8px 4px; } .practice-stage button > strong { font-size: 13.5px; text-align: center; } .practice-stage button > b { position: absolute; width: 20px; height: 20px; justify-self: start; }
+  .practice-stage button { grid-template-columns: minmax(0, 1fr); justify-items: center; padding: 8px 4px; } .practice-stage button > strong { font-size: 13.5px; text-align: center; } .practice-stage button > b { position: absolute; width: 20px; height: 20px; justify-self: start; align-self: start; }
 }

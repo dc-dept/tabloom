@@ -109,7 +109,8 @@ const DO: Record<string, (h: Hands) => Promise<unknown>> = {
   '6/kanban': async (h) => { await h.view('活動待辦', 'kanban', { by: '狀態' }); await h.set('活動待辦', '訂便當', { 狀態: '完成' }) },
   '6/gantt': async (h) => { await h.view('活動待辦', 'timeline', { by: '開始', timeline: { end: '到期日' } }); await h.set('活動待辦', '佈置場地', { 到期日: day(17) }) },
   '6/bar': async (h) => { await h.view('活動預算', 'chart', { by: '項目', chart: { shape: 'bar', total: { op: 'sum', field: '上限' } } }); await h.set('活動預算', '餐費', { 上限: 52000 }) },
-  '6/pie': async (h) => { await h.view('明細', 'chart', { by: '項目', chart: { shape: 'pie', total: { op: 'sum', field: '金額' } } }); await h.set('活動預算', '場地', { '2月': 20000 }) },
+  '6/pie': (h) => h.view('明細', 'chart', { by: '項目', chart: { shape: 'pie', total: { op: 'sum', field: '金額' } } }),
+  '6/slice': (h) => h.set('活動預算', '場地', { '2月': 20000 }),
   '6/table': (h) => h.view('明細', 'chart', { by: '項目', chart: { shape: 'table', split: '月份', total: { op: 'sum', field: '金額' } } }),
   '6/gallery': (h) => h.view('場地', 'gallery', {}),
 

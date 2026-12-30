@@ -41,14 +41,16 @@ export async function follow(p: Page, way: Move[], done: () => Promise<boolean>)
   for (let n = 0; n < 40; n++) {
     if (await done()) return
     const ring = p.locator('[data-next]').first()
-    if (!await ring.count()) { await p.waitForTimeout(150); continue }
+    // 人會等畫面停下來才按。
+    await p.waitForTimeout(500)
+    if (!await ring.count()) continue
     const at = await ring.evaluate((e) => ({ tag: e.tagName, label: (e as HTMLInputElement).labels?.[0]?.textContent ?? e.getAttribute('aria-label') ?? '', text: e.textContent ?? '', html: e.outerHTML.slice(0, 300) })).catch(() => null)
     if (!at) continue
     // 按了還沒反應就再等一下，不連按。
     if (at.html === last && same++ < 6) { await p.waitForTimeout(150); continue }
     last = at.html; same = 0
-    const i = way.findIndex((m) => ('press' in m && !!m.fill && (at.label.startsWith(m.press) || !!m.at && at.label && m.at.includes(at.label))) || ('press' in m && !!m.at?.includes(at.label) && at.tag === 'SELECT')), next = way[i + 1], value = next && 'act' in next ? next.act : ''
-    if (at.tag === 'SELECT') await ring.selectOption(await ring.locator('option').evaluateAll((all, v) => (all as HTMLOptionElement[]).find((o) => o.textContent!.includes(v))!.value, value))
+    const i = way.findIndex((m) => ('press' in m && !!m.fill && (m.press.length > 1 && at.label.startsWith(m.press) || !!m.at && at.label && m.at.includes(at.label))) || ('press' in m && !!m.at?.includes(at.label) && at.tag === 'SELECT')), next = way[i + 1], value = next && 'act' in next ? next.act : ''
+    if (at.tag === 'SELECT') await ring.selectOption(await ring.locator('option').evaluateAll((all, v) => (all as HTMLOptionElement[]).find((o) => o.textContent!.includes(v))?.value ?? `沒有「${v}」：${all.map((o) => o.textContent).join('、')}`, value))
     else if (at.tag === 'INPUT') { await ring.fill(value) }
     else if (at.tag === 'TD') {
       const k = await ring.evaluate((td) => { const x = td.getBoundingClientRect().x; return [...document.querySelectorAll('.grid thead [data-field]')].find((h) => Math.abs(h.getBoundingClientRect().x - x) < 3)?.getAttribute('data-field') })
