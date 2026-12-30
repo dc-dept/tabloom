@@ -11,10 +11,10 @@ export const STAGES = {
 } as const
 
 /** 表名旁邊唯一的狀態：不管是哪一種，都只佔這一格。能調整這張表的人按下去可以改。 */
-export function StateTag({ table, onOpen }: { table: Table; onOpen: () => void }) {
+export function StateTag({ table, crowded, onOpen }: { table: Table; /** 旁邊還有好幾個畫面的名稱：正式的不寫，草稿一定要寫；選單裡都還能改。 */ crowded: boolean; onOpen: () => void }) {
   const { draft } = table, state = draft ? 'draft' : 'live'
   // 用的人預設看到的就是正式的，不必每張表都寫一次。
-  if (!draft && !table.can.alter) return null
+  if (!draft && (crowded || !table.can.alter)) return null
   if (draft?.of) return <span className="stage-tag" data-stage={state} title={`跟著「${draft.of}」，它變成正式就一起開放`}>{STAGES[state].name}</span>
   if (!table.can.alter) return <span className="stage-tag" data-stage={state} title={`還在準備，內容可能會改；${draft?.by ?? '負責的人'}邀請你先看`}>{STAGES[state].name}</span>
   return <button type="button" className="stage-tag" data-stage={state} data-guide="stage" aria-label={`這張表現在是${STAGES[state].name}`} title={`${STAGES[state].what}。按一下可以改`} onClick={onOpen}>{STAGES[state].name}</button>

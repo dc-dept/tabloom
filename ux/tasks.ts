@@ -686,7 +686,7 @@ export const TASKS: Task[] = [
     id: '名冊先不給看',
     goal: '你剛從 Excel 複製了一份緊急聯絡名冊，要放進這個工具，另外存成「緊急聯絡」。小美（mei@example.com）和阿哲（che@example.com）平常都在用這個工具；這份名冊阿哲要查，但小美一刻也不可以看到。',
     clipboard: '工號\t姓名\t分機\t緊急聯絡人\n6012\t林小安\t2101\t林媽媽\n6013\t陳大文\t2102\t陳太太\n6020\t黃佳玲\t2115\t黃爸爸',
-    limit: 7,
+    limit: 8,
     async before(call) {
       await call('POST', '/members', { email: 'mei@example.com', access: 'view' })
       await call('POST', '/members', { email: 'che@example.com', access: 'edit' })

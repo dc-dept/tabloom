@@ -1147,7 +1147,6 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       from: [...new Set(cat.incomingLinks(name).filter((l) => l.table.name !== name && !l.table.draft).map((l) => l.table.name))], busy: n!.n,
     }
   }
-  const stagePath = '/api/databases/:db/tables/:table/stage'
   /** 名單與影響要看得到整個結構才算得出來；能建立新表的同事由管理者的連線代查，只給他自己那張表的。 */
   const stager = async (req: DbRequest) => {
     const { db, table } = req.params as TableParams, { target, cat } = await load(req)
@@ -1158,8 +1157,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const mine = (names: string[]) => names.filter((n) => sees.has(n))
     return { cat, stage: { ...stage, linked: mine(stage.linked).filter((n) => cat.table(n).can.alter), from: mine(stage.from) } }
   }
-  app.get<{ Params: TableParams }>(stagePath, async (req): Promise<TableStage> => (await stager(req)).stage)
-  app.put<StageRequest>(stagePath, { schema: { body: object({ draft: { type: 'boolean' }, guests: list({ type: 'string', pattern: '^(group:)?\\d{1,18}$' }, 1000), also: list(name, 200), agreed: { type: 'boolean' } }, ['draft']) } }, async (req) => {
+  app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/stage', async (req): Promise<TableStage> => (await stager(req)).stage)
+  app.put<StageRequest>('/api/databases/:db/tables/:table/stage', { schema: { body: object({ draft: { type: 'boolean' }, guests: list({ type: 'string', pattern: '^(group:)?\\d{1,18}$' }, 1000), also: list(name, 200), agreed: { type: 'boolean' } }, ['draft']) } }, async (req) => {
     const { stage } = await stager(req), { draft, guests, also = [], agreed } = req.body, { db, table } = req.params
     // 只能邀請名單上的人；已經離開的留在原本的名單裡也不算。
     const invited = guests && [...new Set(guests)].filter((g) => stage.people.some((p) => p.user === g))
