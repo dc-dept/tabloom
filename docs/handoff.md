@@ -296,7 +296,7 @@
   - `registrar.check()` 每小時看一次大小、連線與寫入筆數。沒有人從 tabloom 打開、筆數卻變多，就是別的程式寫的。`opened` 記誰用過，畫面自己一直在問的 API 要加進 `QUIET`，否則沒人用的資料庫會看起來一直有人用。
 - 沒有人用的表（`server/idle.ts`、`tabloom.table_use`，畫面是 `IdleTables.tsx` 與 `SideTables.tsx` 的封存區，測試在 `test/idle.test.ts`、`ux/life.test.ts`）：
   - 每小時檢查一次：超過 `policy.table` 天沒人用就問負責的人（`KEEPER`：`tabloom.managers` 裡建立它的人，他不在了就是資料庫的負責人），有郵件伺服器時也寄信；`policy.notice` 天沒有回答就封存。之後 `policy.archived` 天才問要不要刪除；系統不自己刪（使用者決定，2026-12-30）。
-  - 封存只是設定（`Table.archived`，`catalog.ts` 讓 `can` 都是 false），不動使用者的資料庫，所以連到它的表與直接連線的程式照常。會寫入的地方都用 `rows.ts` 的 `checkOpen` 擋；網址有 `:table` 的由 `app.ts` 的 `ON_SHELF` 統一擋，新的 API 只有查詢或只影響自己時才加進去，`test/shelf.test.ts` 會把每一個都試一次。判斷「這張表歸不歸他管」時用 `ownsTable`，不要只看 `can.alter`，不然封存的表會漏掉權限設定。列出平常的表時用 `App.tsx` 的 `listed`。
+  - 封存只是設定（`Table.archived`，`catalog.ts` 讓 `can` 都是 false），不動使用者的資料庫，所以連到它的表與直接連線的程式照常。會寫入的地方都用 `rows.ts` 的 `checkOpen` 擋；網址有 `:table` 的由 `app.ts` 的 `ON_SHELF` 統一擋，新的 API 只有查詢或只影響自己時才加進去，`test/shelf.test.ts` 會把每一個都試一次。AI 之前附的連結封存後照樣打得開。判斷「這張表歸不歸他管」時用 `ownsTable`，不要只看 `can.alter`，不然封存的表會漏掉權限設定。列出平常的表時用 `App.tsx` 的 `listed`。
   - 怎樣算有人用：網址有 `:table` 的請求都算，除非列在 `idle.ts` 的 `QUIET`（畫面自己會問的要加進去）；網址沒有寫是哪張表的新功能，要自己呼叫 `idle.opened`；金鑰查的由 `Catalog.used` 記下。直接寫進資料庫的看 PostgreSQL 數的修改筆數。連過去、統計、攤開來填的，由 `lastUses` 從用到它的那張表算過去。
   - 看不出有沒有人用的只問、不自動封存（`unsure`）：別的帳號讀得到而且最近有人讀過、定時送出的報告、自動化、開放填寫的表單、提醒。已知的限制：別的程式用和 tabloom 同一個帳號或超級使用者只讀不寫時，看不出來。
 - 還原演練（`deploy/tabloom` 的 `drill`）：每週把最近的備份還原到沒有網路的 PostgreSQL，讀過每一張表，結果寫在 `state/host.json`。`deploy/test.sh` 會實際跑一次。
