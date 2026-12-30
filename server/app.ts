@@ -60,6 +60,8 @@ import { Files } from './files.ts'
 import { Pictures } from './pictures.ts'
 import { Comments, narrowedIn } from './comments.ts'
 import { Reports } from './reports.ts'
+import { Orders } from './orders.ts'
+import type { Provisioner } from './provision.ts'
 import { Requests } from './requests.ts'
 import { Groups } from './groups.ts'
 import { checkAsked, Proposals, rehearse, type Asked } from './proposals.ts'
@@ -73,7 +75,7 @@ import { mainTable, type Template } from '../shared/templates.ts'
 import { Trash, tableOid } from './trash.ts'
 import { Usage } from './usage.ts'
 import { Registrar } from './registry.ts'
-import { POLICY, SECRECY, type AboutInput, type DbState, type Policy } from '../shared/registry.ts'
+import { POLICY, SECRECY, type AboutInput, type DbState, type OrderInput, type Policy } from '../shared/registry.ts'
 import { Teams } from './teams.ts'
 import { Channels, Sender, type MailOptions, type Post } from './deliver.ts'
 import { Deliveries } from './deliveries.ts'
@@ -205,6 +207,10 @@ export interface AppOptions {
   url: string
   /** 允許連線的資料庫主機；以 . 開頭表示整個網域。null 表示不限制。 */
   databaseHosts?: string[] | null
+  /** 一般人不能自己加入資料庫，要申請，由系統管理員核准（docs/provision.md）。 */
+  ordering?: boolean
+  /** 核准之後由誰建立資料庫；null 表示由管理員填連線。 */
+  provisioner?: Provisioner | null
   /** 前面有反向代理時，從 X-Forwarded-For 取得使用者的 IP。只有代理連得到時才能開啟。 */
   trustProxy?: boolean
   /** 用公司帳號登入；null 表示只用 tabloom 的密碼。 */
@@ -231,7 +237,7 @@ export interface AppOptions {
   logger?: boolean
 }
 
-export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, assistant = null, backup = null, restart, ai = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) {
+export async function createApp({ pool, secret, url, databaseHosts = null, ordering = false, provisioner = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, assistant = null, backup = null, restart, ai = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) {
   if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
   const oidc = oidcOptions && new Oidc(oidcOptions, secret, url)
   let restarting = false
@@ -255,6 +261,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const reports = new Reports(pool)
   const comments = new Comments(pool, secret)
   const requests = new Requests(pool)
+  const orders = new Orders(pool)
   const groups = new Groups(pool)
   const proposals = new Proposals(pool, secret)
   const prefs = new Prefs(pool)
@@ -370,7 +377,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
   const adminOnly = async (req: FastifyRequest) => { if (!req.me!.admin) throw new UserError('只有管理員可以執行這個動作。', 403) }
 
-  app.get('/api/me', { config: open }, async (req) => ({ me: req.me, companySignIn: oidc !== null || platform !== null, brand: await readBrand(pool) }))
+  app.get('/api/me', { config: open }, async (req) => ({ me: req.me, companySignIn: oidc !== null || platform !== null, ordering, brand: await readBrand(pool) }))
 
   app.put<{ Body: Display }>('/api/me/display', { schema: { body: object({ mode: { type: 'string', enum: ['auto', 'light', 'dark'] }, size: { type: 'integer', enum: SIZES }, density: { type: 'string', enum: ['compact', 'normal', 'roomy'] }, theme: { enum: [null, ...Object.keys(THEMES)] } }, ['mode', 'size', 'density', 'theme']) } },
     async (req) => { await saveDisplay(pool, req.me!.id, req.body); return {} })
@@ -559,12 +566,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.get('/api/databases', async (req) => databases.list(req.me!.id))
 
+  const connection = {
+    host: { ...name, minLength: 1 }, port: { type: 'integer', minimum: 1, maximum: 65535 }, database: { ...name, minLength: 1 },
+    schema: { ...name, minLength: 1 }, ssl: { type: 'string', enum: ['verify', 'require', 'disable'] }, ...credentials,
+  }
   app.post<{ Body: { name: string } & Target & Credentials }>('/api/databases',
-    { schema: { body: object({
-      name, host: { ...name, minLength: 1 }, port: { type: 'integer', minimum: 1, maximum: 65535 }, database: { ...name, minLength: 1 },
-      schema: { ...name, minLength: 1 }, ssl: { type: 'string', enum: ['verify', 'require', 'disable'] }, ...credentials,
-    }, ['name', 'host', 'port', 'database', 'schema', 'ssl', 'username', 'password']) } },
+    { schema: { body: object({ name, ...connection }, ['name', ...Object.keys(connection)]) } },
     async (req) => {
+      if (ordering && !req.me!.admin) throw new UserError('這裡的資料庫由系統管理員配發，請按「申請資料庫」。', 403)
       const { name, username, password, ...target } = req.body
       const added = await databases.add(req.me!.id, name, target, { username, password })
       await registrar.log(added, 'add', req.me!.email)
@@ -577,11 +586,52 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.delete<Params>('/api/databases/:db', async (req) => {
     const { db } = req.params, me = req.me!
     const gone = await databases.isOwner(db, me.id) ? (await databases.list(me.id)).find((d) => d.id === db) : null
+    // 帳號密碼只有 tabloom 知道，移除連線之後沒有人打得開。
+    if (gone?.given) throw new UserError('這是配發的資料庫，移除連線之後沒有人打得開。不再需要時，請到「關於這個資料庫」停用。', 409)
     const leftover = await databases.remove(db, me.id)
     // 資料還在，但以後 tabloom 看不到它；留下位置，資料庫管理者才知道要去哪裡找。
     if (gone) await registrar.log(gone, 'remove', me.email, `${gone.host}:${gone.port}/${gone.database}/${gone.schema}`)
     return { leftover }
   })
+
+  // ---- 依業務申請新的資料庫 ----
+
+  type OrderRequest = { Params: { id: string } }
+  const orderParams = object({ id }, ['id'])
+  app.get('/api/orders/mine', async (req) => orders.mine(req.me!.id))
+  app.post<{ Body: OrderInput }>('/api/orders', { schema: { body: object({ name: { type: 'string', maxLength: 60 }, purpose: { type: 'string', maxLength: 500 }, secrecy: { type: ['string', 'null'], enum: [...Object.keys(SECRECY), null] } }, ['name', 'purpose', 'secrecy']) } },
+    async (req) => {
+      if (!ordering) throw new UserError('這裡不用申請，可以自己加入資料庫。', 409)
+      await orders.ask(req.me!.id, req.body)
+      return {}
+    })
+  app.delete<OrderRequest>('/api/orders/:id', { schema: { params: orderParams } }, async (req) => { await orders.drop(req.me!.id, req.params.id); return {} })
+  app.get('/api/orders', { preHandler: adminOnly }, async () => ({ auto: provisioner !== null, orders: await orders.list() }))
+  app.post<OrderRequest & { Body: { connection?: Target & Credentials } }>('/api/orders/:id/approve',
+    { preHandler: adminOnly, schema: { params: orderParams, body: object({ connection: object(connection, Object.keys(connection)) }, []) } },
+    async (req) => {
+      const by = req.me!
+      await orders.approve(req.params.id, by.id, async (order) => {
+        const give = async (target: Target, credentials: Credentials) => {
+          const added = await databases.add(order.user, order.name, target, credentials, true)
+          await registrar.log(added, 'give', by.email, `給 ${order.email}`)
+          return added
+        }
+        if (!provisioner) {
+          if (!req.body.connection) throw new UserError('請填寫要配發的資料庫連線。')
+          const { username, password, ...target } = req.body.connection
+          return give(target, { username, password })
+        }
+        const made = await provisioner.create({ id: order.id, name: order.name, owner: order.email })
+        try { return await give(made.target, made.credentials) } catch (e) {
+          await provisioner.discard(made).catch((left: Error) => console.error(`「${made.target.database}」沒有加入 tabloom，也收不回來，請資料庫管理者刪除：${left.message}`))
+          throw e
+        }
+      })
+      return {}
+    })
+  app.post<OrderRequest & { Body: { reply: string } }>('/api/orders/:id/refuse', { preHandler: adminOnly, schema: { params: orderParams, body: object({ reply: { type: 'string', maxLength: 500 } }, ['reply']) } },
+    async (req) => { await orders.refuse(req.params.id, req.me!.id, req.body.reply.trim()); return {} })
 
   // ---- 負責人、保留多久、停用與刪除 ----
 

@@ -418,6 +418,21 @@ export async function ensureSettings(db: Db) {
       at timestamptz not null default now()
     );
     create index if not exists events_database on tabloom.events (database_id, id);
+    -- 依業務或部門申請新的資料庫。核准後才有 database_id；資料庫移除之後紀錄還在。
+    create table if not exists tabloom.orders (
+      id bigint generated always as identity primary key,
+      user_id bigint not null references tabloom.users on delete cascade,
+      name text not null,
+      purpose text not null,
+      secrecy text,
+      state text not null default 'waiting' check (state in ('waiting', 'approved', 'refused')),
+      reply text not null default '',
+      by_id bigint references tabloom.users on delete set null,
+      database_id bigint references tabloom.databases on delete set null,
+      at timestamptz not null default now(),
+      done_at timestamptz
+    );
+    create index if not exists orders_user on tabloom.orders (user_id, state);
     -- 停用期間還要用的人說的話。
     create table if not exists tabloom.objections (
       database_id bigint not null,

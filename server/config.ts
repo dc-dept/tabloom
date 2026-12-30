@@ -6,6 +6,7 @@ import { createPool } from './db.ts'
 import type { MailOptions } from './deliver.ts'
 import type { OidcOptions } from './oidc.ts'
 import { platformFromEnv } from './platform.ts'
+import { OwnCluster } from './provision.ts'
 import { setUpTrial } from './trial.ts'
 
 function oidcFromEnv(): OidcOptions | null {
@@ -82,10 +83,16 @@ export async function startFromEnv(restart?: () => void) {
   if (platform) await untilReady(pool, 80_000)
   const data = DATA_URL || DATABASE_URL
   const hosts = DATABASE_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean)
+  let provisioner: OwnCluster | null
+  try { provisioner = process.env.PROVISION_URL ? new OwnCluster(process.env.PROVISION_URL, process.env.PGPASSWORD) : null } catch (e) {
+    console.error(e instanceof TypeError ? 'PROVISION_URL 不是完整的網址。' : (e as Error).message)
+    process.exit(1)
+  }
+  if (provisioner && hosts?.length && !hosts.includes(provisioner.host)) hosts.push(provisioner.host)
   const { app, auth, oidc } = await createApp({
-    pool, secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: aiFromEnv(), mail: mailFromEnv(), platform, assistant: assistantFromEnv(process.env), backup: process.env.BACKUP === 'true' ? new Backup(DATABASE_URL) : null, restart, hostFile: process.env.HOST_FILE || null, hookHosts: process.env.WEBHOOK_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean) ?? [],
+    pool, provisioner, ordering: provisioner !== null || process.env.DATABASE_REQUESTS === 'true', secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: aiFromEnv(), mail: mailFromEnv(), platform, assistant: assistantFromEnv(process.env), backup: process.env.BACKUP === 'true' ? new Backup(DATABASE_URL) : null, restart, hostFile: process.env.HOST_FILE || null, hookHosts: process.env.WEBHOOK_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean) ?? [],
     // 試用站只放示範資料，沒有另外設定時不能連到其他資料庫。
-    databaseHosts: hosts?.length ? hosts : trial ? [new URL(data).hostname] : null,
+    databaseHosts: hosts?.length ? hosts : trial ? [new URL(data).hostname, ...(provisioner ? [provisioner.host] : [])] : null,
   })
   app.addHook('onClose', () => pool.end())
   if (trial) await setUpTrial({ app, auth }, pool, url, data)

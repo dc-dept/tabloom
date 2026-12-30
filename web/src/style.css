@@ -1603,6 +1603,7 @@ h4 + .asked { margin-top: 8px; }
 /* 只管側欄上的人數；貼上資料的表格也有叫這個名字的一列。 */
 .find-button .asking { display: inline-block; min-width: 20px; margin-left: 6px; padding: 0 6px; border-radius: 99px; background: var(--accent); color: var(--bg); font-size: 12px; text-align: center; }
 .requests { display: grid; gap: 8px; } .requests h3 { margin: 0; font-size: 15px; } .request { display: grid; gap: 8px; } .request p { margin: 0; }
+.ordering { width: min(440px, 100%); text-align: left; display: grid; gap: 12px; } .ordering h2 { margin: 12px 0 0; font-size: 16px; }
 .group-people { flex: 1 0 100%; display: grid; gap: 8px; margin: 0; padding: 0 0 4px 14px; list-style: none; border-left: 2px solid var(--line); } .group-people ul { margin: 0; padding: 0; list-style: none; max-height: 200px; overflow: auto; } .group-people li { padding: 2px 0; border: 0; }
 .people.groups { max-height: 420px; } .dialog .people.groups .danger-text { white-space: normal; text-align: right; } .group-people > p { margin: 0; } .people.groups li > .group-people { grid-column: 1 / -1; } .dialog .people.groups li > .link[aria-label^=刪除] { color: var(--danger); }
 .dialog .people.groups > li:has(.sees) { grid-template-columns: minmax(0, 1fr) auto auto; } .dialog .people.groups > li:has(.sees) > .ellipsis { grid-column: 1; } .people.groups > li > .sees { grid-row: 2; }

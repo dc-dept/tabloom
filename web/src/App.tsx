@@ -8,6 +8,7 @@ import { Ask } from './Ask.tsx'
 import { Boundary } from './Boundary.tsx'
 import { AboutDialog } from './AboutDialog.tsx'
 import { Archived, FrozenNotice, OwnerQuestion } from './LifeNotice.tsx'
+import { OrderDialog, OrderForm, OrdersNotice } from './Orders.tsx'
 import { Platform } from './Platform.tsx'
 import { AddDatabaseDialog, CredentialsForm, leftoverText, MembersDialog, UsersDialog, type InviteStart } from './DatabaseDialogs.tsx'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
@@ -67,16 +68,17 @@ export function App() {
     setUser(user)
   }, [])
   const [company, setCompany] = useState(false)
+  const [ordering, setOrdering] = useState(false)
   const [error, setError] = useState('')
   const [refused, setRefused] = useState('')
 
   useEffect(() => {
     if (hosted) {
       setCompany(true)
-      account.me().then((r) => show({ brand: r.brand }), () => {})
+      account.me().then((r) => { show({ brand: r.brand }); setOrdering(r.ordering) }, () => {})
       if (entering) entering.then(setMe, (e: Error) => { setRefused(e.message); setMe(null) })
       else setMe(null)
-    } else account.me().then((r) => { show({ brand: r.brand }); setCompany(r.companySignIn); setMe(r.me) }, (e: Error) => setError(e.message))
+    } else account.me().then((r) => { show({ brand: r.brand }); setCompany(r.companySignIn); setOrdering(r.ordering); setMe(r.me) }, (e: Error) => setError(e.message))
     const signedOut = () => setMe(null)
     addEventListener(SIGNED_OUT, signedOut)
     return () => removeEventListener(SIGNED_OUT, signedOut)
@@ -91,12 +93,12 @@ export function App() {
   }
   if (me === undefined) return null
   if (me === null) return <Login company={company} problem={hosted ? refused : place.db === 'sign-in' ? place.table : undefined} onSignedIn={place.db === 'sign-in' ? signedIn : setMe} />
-  return <Workspace key={me.id} me={me} company={company} onSignOut={() => setMe(null)} />
+  return <Workspace key={me.id} me={me} company={company} ordering={ordering} onSignOut={() => setMe(null)} />
 }
 
-type Modal = 'display' | 'brand' | 'about' | 'groups' | 'askMore' | 'backup' | 'feedback' | 'usage' | 'add' | 'members' | 'credentials' | 'accounts' | 'myKeys' | 'rename' | 'remove' | 'users' | 'newTable' | 'plan' | 'import' | 'templates'
+type Modal = 'display' | 'brand' | 'about' | 'groups' | 'askMore' | 'backup' | 'feedback' | 'usage' | 'add' | 'order' | 'members' | 'credentials' | 'accounts' | 'myKeys' | 'rename' | 'remove' | 'users' | 'newTable' | 'plan' | 'import' | 'templates'
 
-function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSignOut: () => void }) {
+function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: boolean; /** 一般人要申請資料庫，不能自己加入。 */ ordering: boolean; onSignOut: () => void }) {
   const place = usePlace()
   /** 正在看不屬於某張表的畫面。 */
   const overall = me.admin && place.db === PLATFORM
@@ -313,14 +315,15 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
                 <Popover onClose={closeMenu} className="menu">
                   {!!current?.tables.length && <MenuItem text="表格之間的關係" hint="一張圖看每張表記了什麼、怎麼連在一起" onClick={() => { closeMenu(); setListOpen(false); setPasting(null); setAsking(false); setRelating(true) }} />}
                   <MenuItem text="關於這個資料庫" hint={database.owner ? '由誰負責、要保留多久，不再需要時在這裡停用' : '由誰負責、用來做什麼、要保留多久'} onClick={() => choose('about')} />
-                  <MenuItem text="加入另一個資料庫" hint="連到別的 PostgreSQL，再從左上角切換" onClick={() => choose('add')} />
+                  {ordering && <MenuItem text="申請新的資料庫" hint="給另一個業務或部門用，由系統管理員核准" onClick={() => choose('order')} />}
+                  {(!ordering || me.admin) && <MenuItem text="加入另一個資料庫" hint="連到別的 PostgreSQL，再從左上角切換" onClick={() => choose('add')} />}
                   {ready && !database.access && <MenuItem text="更換我的資料庫帳號" hint="密碼換了，或要改用別的帳號連線時" onClick={() => choose('credentials')} />}
                   {ready && <MenuItem text="讓我的 AI 幫忙" hint="讓你的 AI 助理查資料，也可以讓它新增、修改或建表" onClick={() => choose('myKeys')} />}
                   {database.access === 'view' && database.state === 'active' && <MenuItem text="申請修改權限" hint="你現在只能看；想要能改，請管理者同意" onClick={() => choose('askMore')} />}
                   {database.owner && <MenuItem text="給其他程式或 AI 使用" hint="大家共用的：公司的 AI 平台、其他系統或報表工具" onClick={() => choose('accounts')} />}
                   {database.owner && <MenuItem text="重新命名" hint="只改這裡顯示的名稱，同事也會看到" onClick={() => choose('rename')} />}
-                  <MenuItem danger text={database.owner ? '移除連線' : '離開這個資料庫'} onClick={() => choose('remove')}
-                    hint={database.owner ? '以後不從 tabloom 管理，資料仍留在 PostgreSQL；只是不再需要的話，請先停用' : '之後要由管理者重新邀請才看得到'} />
+                  {!(database.owner && database.given) && <MenuItem danger text={database.owner ? '移除連線' : '離開這個資料庫'} onClick={() => choose('remove')}
+                    hint={database.owner ? '以後不從 tabloom 管理，資料仍留在 PostgreSQL；只是不再需要的話，請先停用' : '之後要由管理者重新邀請才看得到'} />}
                 </Popover>
               )}
             </div>
@@ -368,6 +371,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
         </nav>
         <main>
           {me.admin && <HostNotice />}
+          {ordering && me.admin && !overall && <OrdersNotice onOpen={startPlatform} />}
           {!overall && modal !== 'about' && <OwnerQuestion here={database?.state === 'active' ? undefined : id} version={decided} onOpen={(db) => { go(db); setModal('about') }} />}
           {!overall && database?.state === 'readonly' && <FrozenNotice key={decided} database={database} onOpen={() => setModal('about')} />}
           {error && <p className="banner error" role="alert">{error} <button className="link" onClick={() => void (databases ? reload() : reloadDatabases())}>重試</button></p>}
@@ -385,11 +389,12 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
                 <>
                   <h1>還沒有人和你分享資料</h1>
                   <p>請同事邀請你：<b>{me.email}</b>。或打開同事給你的連結申請。</p>
-                  <Hint>有 PostgreSQL 的主機、帳號與密碼時，也可以自己加入。</Hint>
+                  {!ordering && <Hint>有 PostgreSQL 的主機、帳號與密碼時，也可以自己加入。</Hint>}
                 </>
               )}
               {!me.admin && <FilledForms email={me.email} />}
-              <button className={me.admin ? 'primary' : undefined} onClick={() => setModal('add')}>加入資料庫</button>
+              {(!ordering || me.admin) && <button className={me.admin ? 'primary' : undefined} onClick={() => setModal('add')}>加入資料庫</button>}
+              {ordering && <section className="ordering"><h2>要管理自己部門的資料？申請一個資料庫</h2><OrderForm /></section>}
             </div>
           )}
           {!overall && database && !ready && !archived && (
@@ -437,6 +442,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
         <AutomatedNote key={`a${id}`} db={id ?? ''} />
         {help && current && <Help database={database!} table={helped} view={table && !homing && !away ? view?.kind : undefined} canCreate={current.canCreateTables} admin={me.admin} small={small} onExpand={() => setSmall(false)} onPoint={point} onOpen={openFromHelp} onClose={() => setHelp(false)} />}
         {modal === 'add' && <AddDatabaseDialog onClose={close} onAdded={async (d) => { await reloadDatabases(); go(d.id) }} />}
+        {modal === 'order' && <OrderDialog onClose={close} />}
         {modal === 'display' && <DisplayDialog onClose={close} />}
         {modal === 'brand' && <BrandDialog onClose={close} />}
         {modal === 'about' && <AboutDialog database={database!} onChanged={async () => { await reloadDatabases(); setDecided((n) => n + 1) }} onClose={close} />}

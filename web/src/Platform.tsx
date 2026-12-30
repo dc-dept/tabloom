@@ -3,6 +3,7 @@ import { ACTIONS, POLICY_RANGE, SECRECY, SPEED, STATES, URGENT, type Policy, typ
 import { account } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { HOME } from './hosted.ts'
+import { OrderRequests } from './Orders.tsx'
 import { ago, day, howLong, questionText, sizeText } from './life.ts'
 import { copyToClipboard, Dialog, Hint } from './ui.tsx'
 
@@ -65,6 +66,7 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
       </header>
       <Hint>只有系統管理員看得到。這裡看得到由誰負責與用了多少，看不到表格的內容。{checked && `每小時檢查一次，上次是 ${new Date(checked).toLocaleTimeString('zh-TW', { hour: 'numeric', minute: '2-digit' })}。`}</Hint>
       {(error || check.error) && <p className="error" role="alert">{error || check.error}</p>}
+      <OrderRequests onDone={load} />
       {data && (
         <>
           <ul className="vitals">

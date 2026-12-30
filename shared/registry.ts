@@ -40,10 +40,18 @@ export interface AboutInput {
 export interface Objection { email: string; note: string; at: string }
 export interface LifeEvent { id: string; name: string; action: LifeAction; who: string | null; note: string; at: string }
 export const ACTIONS = {
-  add: '加入', about: '更新負責人資料', keep: '確認還要留著', readonly: '停用', resume: '恢復使用', archive: '封存', unarchive: '從封存取回，只能看', delete: '刪除全部資料', remove: '移除連線（資料還在 PostgreSQL）',
+  add: '加入', give: '核准申請並配發', about: '更新負責人資料', keep: '確認還要留著', readonly: '停用', resume: '恢復使用', archive: '封存', unarchive: '從封存取回，只能看', delete: '刪除全部資料', remove: '移除連線（資料還在 PostgreSQL）',
   hand: '換人負責', policy: '調整天數', drill: '實際還原過備份',
 } as const
 export type LifeAction = keyof typeof ACTIONS
+
+/** 依業務或部門申請一個新的資料庫。 */
+export interface OrderInput { /** 業務或部門。 */ name: string; purpose: string; secrecy: Secrecy | null }
+export interface MyOrder extends OrderInput { id: string; state: 'waiting' | 'refused'; /** 沒有核准的原因。 */ reply: string }
+/** 系統管理員看到的申請。 */
+export interface Order extends OrderInput { id: string; at: string; email: string; owns: string[]; alike: { name: string; manager: string }[] }
+/** auto 是核准後由系統建立；否則由管理員填連線。 */
+export interface Orders { auto: boolean; orders: Order[] }
 
 /** 一打開就問負責人的事。 */
 export interface Asked { id: string; name: string; /** take 是負責人的帳號停用了，問代理人要不要接手。 */ question: Question | 'take'; /** 從什麼時候開始沒有人用。 */ since: string; manager: string }

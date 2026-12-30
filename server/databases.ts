@@ -77,7 +77,8 @@ const SELECT = `
   select d.id::text, d.name, d.host, d.port, d.database, d.schema_name as schema, d.ssl,
          d.owner_id = m.user_id as owner, (select email from tabloom.users where id = d.owner_id) as manager, coalesce(s.username, m.username) as username, coalesce(s.access, m.access) as access,
          coalesce(s.password_encrypted, m.password_encrypted) as password_encrypted, s.id is not null as grouped, to_json(m.until) #>> '{}' as until,
-         (select count(*)::int from (${WAITING}) w where w.database_id = d.id and d.owner_id = m.user_id) as asking, d.state
+         (select count(*)::int from (${WAITING}) w where w.database_id = d.id and d.owner_id = m.user_id) as asking, d.state,
+         exists (select from tabloom.orders o where o.database_id = d.id) as given
     from tabloom.databases d join tabloom.members m on m.database_id = d.id left join tabloom.shares s on s.id = m.share_id
    where case when s.id is null then d.owner_id = m.user_id or m.until is null or m.until > now()
               else exists (select from tabloom.group_people p where p.group_id = s.group_id and p.user_id = m.user_id)
@@ -150,19 +151,22 @@ export class Databases {
     }, budget)
   }
 
-  async #test(target: Target, credentials: Credentials) {
+  /** full 是配發給別人的：要能建立表格與同事的帳號，不然建表和權限都做不到。 */
+  async #test(target: Target, credentials: Credentials, full = false) {
     if (this.#allowedHosts && !this.#allowedHosts.some((h) => (h.startsWith('.') ? target.host.endsWith(h) : target.host === h))) {
       throw new UserError(`管理員沒有開放連線到「${target.host}」。`, 403)
     }
     const pool = this.#open(target, credentials)
     try {
-      const { rows: [r] } = await pool.query<{ version: number; found: boolean; usable: boolean | null }>(
+      const { rows: [r] } = await pool.query<{ version: number; found: boolean; usable: boolean | null; tables: boolean | null; accounts: boolean }>(
         `select current_setting('server_version_num')::int as version, n.oid is not null as found,
-                has_schema_privilege(n.oid, 'usage') as usable
+                has_schema_privilege(n.oid, 'usage') as usable, has_schema_privilege(n.oid, 'create') as tables,
+                (select rolsuper or rolcreaterole from pg_roles where rolname = current_user) as accounts
            from (select 1) x left join pg_namespace n on n.nspname = $1`, [target.schema])
       if (r!.version < 160000) throw new UserError(`這個資料庫是 PostgreSQL ${Math.floor(r!.version / 10000)}，tabloom 需要 16 以上。`)
       if (!r!.found) throw new UserError(`資料庫裡沒有「${target.schema}」這個 schema。`)
       if (!r!.usable) throw new UserError(`帳號「${credentials.username}」沒有使用「${target.schema}」的權限。`, 403)
+      if (full && !(r!.tables && r!.accounts)) throw new UserError(`帳號「${credentials.username}」${r!.tables ? '不能替同事建立帳號（CREATEROLE）' : `不能在「${target.schema}」建立表格`}，負責人會用不了。請資料庫管理者開放。`, 409)
     } catch (e) {
       throw explainConnectError(e) ?? e
     } finally {
@@ -309,9 +313,9 @@ export class Databases {
     return entry.pool
   }
 
-  async add(userId: string, name: string, target: Target, credentials: Credentials): Promise<Database> {
+  async add(userId: string, name: string, target: Target, credentials: Credentials, full = false): Promise<Database> {
     if (!name.trim()) throw new UserError('請輸入名稱。')
-    await this.#test(target, credentials)
+    await this.#test(target, credentials, full)
     const { rows: [d] } = await this.#db.query<{ id: string }>(
       `with d as (insert into tabloom.databases (name, host, port, database, schema_name, ssl, owner_id)
                   values ($1, $2, $3, $4, $5, $6, $7) returning id)

@@ -3,7 +3,7 @@ import { createContext, useContext } from 'react'
 import type { Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion } from '../../shared/types.ts'
 
 import type { Brand, Display } from '../../shared/theme.ts'
-import type { About, AboutInput, Asked, DbState, Policy, Registry } from '../../shared/registry.ts'
+import type { About, AboutInput, Asked, DbState, MyOrder, OrderInput, Orders, Policy, Registry } from '../../shared/registry.ts'
 import type { Samples } from '../../shared/templates.ts'
 import { sessionHeader, startSession } from './hosted.ts'
 import { Unreachable } from './unsaved.ts'
@@ -86,13 +86,14 @@ interface ImportData { fields: string[]; rows: string[][]; match?: string; addNa
 export type Query = Omit<ViewConfig, 'hidden' | 'by' | 'form' | 'widths' | 'order' | 'remind' | 'chart' | 'looks' | 'marks'> & { search: string; within?: Filter[]; picks?: ChartPick[]; toggled?: GroupPath[]; limit: number; offset: number }
 type Values = Record<string, CellValue>
 
-export interface NewDatabase {
-  name: string; host: string; port: number; database: string; schema: string; ssl: SslMode; username: string; password: string
+export interface NewConnection {
+  host: string; port: number; database: string; schema: string; ssl: SslMode; username: string; password: string
 }
+export interface NewDatabase extends NewConnection { name: string }
 
 /** 帳號與資料庫連線。 */
 export const account = {
-  me: () => request<{ me: Me | null; companySignIn: boolean; brand: Brand }>('GET', '/me'),
+  me: () => request<{ me: Me | null; companySignIn: boolean; /** 資料庫要申請，不能自己加入。 */ ordering: boolean; brand: Brand }>('GET', '/me'),
   saveDisplay: (display: Display) => request('PUT', '/me/display', display),
   saveBrand: (brand: Brand) => request('PUT', '/brand', brand),
   login: (email: string, password: string) => request<{ me: Me | null }>('POST', '/login', { email, password }).then((r) => r.me),
@@ -125,6 +126,13 @@ export const account = {
   checkRegistry: () => request('POST', '/registry/check'),
   setPolicy: (days: Policy) => request('PUT', '/registry/policy', days),
   recordDrill: (note: string) => request('POST', '/registry/drill', { note }),
+
+  myOrders: () => request<MyOrder[]>('GET', '/orders/mine'),
+  order: (order: OrderInput) => request('POST', '/orders', order),
+  dropOrder: (id: string) => request('DELETE', path('orders', id)),
+  orders: () => request<Orders>('GET', '/orders'),
+  approveOrder: (id: string, connection?: NewConnection) => request('POST', path('orders', id, 'approve'), { ...(connection && { connection }) }),
+  refuseOrder: (id: string, reply: string) => request('POST', path('orders', id, 'refuse'), { reply }),
 
   /** 自己負責的資料庫有哪些要決定。 */
   questions: () => request<Asked[]>('GET', '/questions'),

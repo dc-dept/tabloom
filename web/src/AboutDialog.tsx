@@ -8,7 +8,7 @@ import { useAction } from './dialogs.tsx'
 import { ago, day, howLong, sizeText } from './life.ts'
 import { Dialog, Hint } from './ui.tsx'
 
-const SECRECY_HINT: Record<Secrecy, string> = { public: '公司外的人看到也沒關係', internal: '同事都可以看', secret: '只給有需要的人看', top: '外洩會造成嚴重損失' }
+export const SECRECY_HINT: Record<Secrecy, string> = { public: '公司外的人看到也沒關係', internal: '同事都可以看', secret: '只給有需要的人看', top: '外洩會造成嚴重損失' }
 const keepText = ({ keep, keepUntil }: Pick<About, 'keep' | 'keepUntil'>) =>
   keep === 'forever' ? '長期保留，不能刪除' : keep === 'until' ? `要保存到 ${day(keepUntil!)}` : keep === 'none' ? '沒有規定，不用了就可以刪除' : '還沒有填'
 export const stateText = (state: DbState) => ({ active: '使用中', readonly: '已停用，只能看', archived: '已封存，打不開，資料還在' })[state]

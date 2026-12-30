@@ -553,6 +553,8 @@ export interface Database {
   asking: number
   /** 停用之後只能看，封存之後打不開。 */
   state: DbState
+  /** 由系統管理員配發的，連線的密碼只有 tabloom 知道。 */
+  given: boolean
 }
 
 /** tabloom 替成員建立帳號時給的權限；null 表示成員使用自己的 PostgreSQL 帳號。 */
