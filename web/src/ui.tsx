@@ -1,4 +1,5 @@
 import { createPortal } from 'react-dom'
+import { Charm } from './Festive.tsx'
 import { brandName, useLook } from './theme.ts'
 import { Children, isValidElement, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type MouseEvent as Clicked, type ReactNode } from 'react'
 import type { CellValue, Field, ViewKind } from '../../shared/types.ts'
@@ -215,7 +216,7 @@ export const isComposing = (e: React.KeyboardEvent) => e.nativeEvent.isComposing
 /** 公司的標誌與名稱；沒有設定時是 tabloom 的。 */
 export function BrandMark() {
   const { brand } = useLook()
-  return <>{brand.logo ? <img src={brand.logo} alt="" /> : <Logo />}<span className="ellipsis">{brandName(brand)}</span></>
+  return <>{brand.logo ? <img src={brand.logo} alt="" /> : <Logo />}<span className="ellipsis">{brandName(brand)}</span><Charm /></>
 }
 
 const BAR = { home: 'M3 11l9-8 9 8M5.5 9.5V20h5v-6h3v6h5V9.5', table: 'M4 5h16v14H4zM4 10h16M10 10v9', list: 'M4 6h16M4 12h16M4 18h16',

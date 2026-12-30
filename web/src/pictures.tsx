@@ -8,7 +8,7 @@ import { usePhone } from './phone.ts'
 import { Dialog } from './ui.tsx'
 
 /** 選檔案時能挑的種類；寫清楚的話，iPhone 會自己把 HEIC 轉成 JPG。 */
-const ACCEPT = 'image/jpeg,image/png,image/gif,image/webp'
+export const ACCEPT = 'image/jpeg,image/png,image/gif,image/webp'
 
 /** 準備好、可以上傳的一張圖。 */
 export interface Prepared { ref: string; data: Blob; thumb: Blob | null }
@@ -90,7 +90,7 @@ async function read(api: DatabaseApi, asked: Asked[], small: boolean) {
     for (const [i, a] of asked.entries()) { const data = images[i]; if (data) a.done(urlOf(data)); else a.fail(new Error('圖片打不開')) }
   } catch (e) { for (const a of asked) a.fail(e as Error) }
 }
-function urlOf(encoded: string) {
+export function urlOf(encoded: string) {
   const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))
   return URL.createObjectURL(new Blob([bytes], { type: pictureType(bytes) ?? 'application/octet-stream' }))
 }
@@ -197,7 +197,7 @@ export const TextOrPicture = ({ text, title }: { text: string; title: string }) 
 
 // ---- 上傳 ----
 
-const toBlob = (canvas: HTMLCanvasElement, quality: number) =>
+export const toBlob = (canvas: HTMLCanvasElement, quality: number) =>
   new Promise<Blob>((done, fail) => canvas.toBlob((b) => (b ? done(b) : fail(new Error('這張圖片太大，讀不進來。'))), 'image/jpeg', quality))
 function shrink(image: ImageBitmap, side: number) {
   const scale = Math.min(1, side / Math.max(image.width, image.height))

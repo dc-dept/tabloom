@@ -108,6 +108,8 @@ export class Deliveries {
     return this.#channels.add(database, name, url)
   }
 
+  renameChannel(database: string, id: string, name: string) { return this.#channels.rename(database, id, name) }
+
   /** 還有哪幾份送到這個頻道就不能移除，不然會悄悄停掉。 */
   async removeChannel(database: string, id: string) {
     const { rows } = await this.#db.query<{ name: string | null }>('select v.name from tabloom.deliveries s left join tabloom.views v on v.id = s.view_id where s.database_id = $1 and s.channel_id = $2', [database, id])

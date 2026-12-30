@@ -137,6 +137,18 @@ test('叫不存在的工具回協定的錯誤，認不出是誰則是工具失�
   expect(JSON.parse(result.content[0].text)).toEqual(result.structuredContent)
 })
 
+test('平台上的其他程式帶著使用者的身分，就能替他送意見', async () => {
+  people.set('amy', { active: true, preferred_username: 'amy', iss: 'https://sso.example.com' })
+  const me = as(await launch(amy)), body = { text: '找不到按鈕' }
+  const sent = await send('POST', '/api/v1/feedback', body, { 'x-person': 'amy' })
+  expect(sent.statusCode).toBe(200)
+  expect((await send('GET', '/api/feedback', undefined, me)).json().mine.map((f: { id: string; text: string }) => [f.id, f.text])).toEqual([[sent.json().id, '找不到按鈕']])
+  expect((await send('GET', `/api/v1/feedback/${sent.json().id}`, undefined, { 'x-person': 'amy' })).json().state).toBe('new')
+  expect((await send('POST', '/api/v1/feedback', body)).statusCode).toBe(401)
+  expect((await send('POST', '/api/v1/feedback', body, { authorization: 'Bearer tabloom_in_x' })).statusCode).toBe(401)
+  await pool.query('delete from tabloom.feedback')
+})
+
 test('平台的 AI 只能用本人勾選過的表格與動作', async () => {
   const me = as(await launch(amy))
   const ask = async (token: string, name = 'list_tables', args: object = {}) => (await rpc('tools/call', { name, arguments: args }, { 'x-person': token })).json().result

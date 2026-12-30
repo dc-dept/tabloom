@@ -1,16 +1,23 @@
 import { isBorrowed, type DiagramPlaces, type Field, type Table } from '../../shared/types.ts'
 
-// 表格關係圖的排列：挑別人的放左邊，被挑的放右邊，線就大多往同一個方向走。
+// 表格關係圖的排列：被挑的（清單）放左邊，挑別人的放右邊，線上的「一筆客戶，很多筆專案」從左讀到右。
+// 一層接一層很深時往右會太長、字太小，改成由上往下排。
 
-export const BOX = { width: 210, head: 36, row: 26, gapX: 110, gapY: 28, pad: 16 }
+export const BOX = { width: 160, head: 44, row: 26, gapX: 150, gapY: 36, pad: 16 }
+/** 由上往下排時的間隔；上下要放得下說明。 */
+const DOWN = { gapX: 70, gapY: 96 }
+/** 線上的說明有兩行。 */
+export const LABEL = { width: 130, height: 42 }
 /** 一張表最多列出幾欄，免得圖太長；連到別張表的一定會列。 */
 const MAX_FIELDS = 7
 
 export interface Edge { from: string; to: string; field: string; many: boolean }
+/** 圖上的一條線。同兩張表用好幾欄連在一起時只畫一條。 */
+export interface Line { from: string; to: string; many: boolean; fields: string[] }
 export interface Box { table: Table; fields: Field[]; more: number; x: number; y: number; height: number }
-export interface Diagram { boxes: Box[]; edges: Edge[]; alone: Table[]; width: number; height: number }
+export interface Diagram { boxes: Box[]; edges: Edge[]; lines: Line[]; alone: Table[]; width: number; height: number; /** 由上往下排。 */ down?: boolean; /** 位置是自己排的。 */ own?: boolean }
 
-const EDGE = 60
+const EDGE = 110
 
 /** 換成他自己排的位置。之後才有的表照自動排的放，壓到別人就往下移。 */
 export function placed(diagram: Diagram, places: DiagramPlaces): Diagram {
@@ -24,12 +31,33 @@ export function placed(diagram: Diagram, places: DiagramPlaces): Diagram {
   }
   // 順序照原本的，用鍵盤一張一張走才不會跳來跳去。
   const boxes = diagram.boxes.map((b) => kept.find((k) => k.table === b.table)!)
-  return { ...diagram, boxes, width: Math.max(...boxes.map((b) => b.x + BOX.width)) + EDGE + BOX.pad, height: Math.max(...boxes.map((b) => b.y + b.height)) + BOX.pad }
+  return { ...diagram, own: true, boxes, width: Math.max(...boxes.map((b) => b.x + BOX.width)) + EDGE + BOX.pad, height: Math.max(...boxes.map((b) => b.y + b.height)) + BOX.pad }
 }
 
 export function linksOf(tables: Table[]): Edge[] {
   return tables.flatMap((t) => t.fields.flatMap((f) => (f.linkTable && !f.lookup && tables.some((x) => x.name === f.linkTable)
     ? [{ from: t.name, to: f.linkTable, field: f.name, many: f.kind === 'links' }] : [])))
+}
+
+function linesOf(edges: Edge[]): Line[] {
+  const lines: Line[] = []
+  for (const { field, ...e } of edges) {
+    const same = lines.find((l) => l.from === e.from && l.to === e.to && l.many === e.many)
+    if (same) same.fields.push(field)
+    else lines.push({ ...e, fields: [field] })
+  }
+  return lines
+}
+
+/** 線上的兩行字：左右兩邊各有幾筆。 */
+export const labelsOf = (l: Line): [string, string] => (l.from === l.to
+  ? ['同一張表', l.many ? '互相挑好幾筆' : '一筆挑另一筆']
+  : [`${l.many ? '很多筆' : '一筆'}${l.to}`, `很多筆${l.from}`])
+
+/** 這張表直接連著的表：to 是它挑的，from 是挑它的。連到自己的不算。 */
+export function neighborsOf(name: string, edges: Edge[]) {
+  const others = edges.filter((e) => e.from !== e.to)
+  return { to: [...new Set(others.filter((e) => e.from === name).map((e) => e.to))], from: [...new Set(others.filter((e) => e.to === name).map((e) => e.from))] }
 }
 
 /** 帶出來與統計的內容不存在這張表，所以不列。 */
@@ -41,7 +69,7 @@ export function fieldsOf(table: Table) {
   return { fields: own.filter((f) => kept.has(f)), more: own.length - kept.size }
 }
 
-export function arrange(tables: Table[]): Diagram {
+export function arrange(tables: Table[], /** 哪幾張要列出欄位。 */ open: ReadonlySet<string> = new Set(), /** 畫面大約有多大。 */ room = { width: 900, height: 480 }): Diagram {
   const edges = linksOf(tables)
   const joined = tables.filter((t) => edges.some((e) => e.from === t.name || e.to === t.name))
   const names = joined.map((t) => t.name)
@@ -83,45 +111,77 @@ export function arrange(tables: Table[]): Diagram {
   }
 
   const sized = new Map(joined.map((t) => {
-    const { fields, more } = fieldsOf(t)
-    return [t.name, { table: t, fields, more, height: BOX.head + (fields.length + (more ? 1 : 0)) * BOX.row + 6 }]
+    const { fields, more } = open.has(t.name) ? fieldsOf(t) : { fields: [], more: 0 }
+    return [t.name, { table: t, fields, more, height: BOX.head + (fields.length ? (fields.length + (more ? 1 : 0)) * BOX.row + 6 : 0) }]
   }))
-  const heightOf = (c: string[]) => c.reduce((h, n) => h + sized.get(n)!.height + BOX.gapY, -BOX.gapY)
-  const height = Math.max(0, ...columns.map(heightOf))
-  const boxes = columns.flatMap((c, i) => {
-    let y = BOX.pad + (height - heightOf(c)) / 2
-    return c.map((n): Box => {
-      const box = { ...sized.get(n)!, x: BOX.pad + i * (BOX.width + BOX.gapX), y }
-      y += box.height + BOX.gapY
-      return box
+  const layout = (down: boolean, /** 都不列出欄位時多大。 */ closed = false) => {
+    const tall = (n: string) => (closed ? BOX.head : sized.get(n)!.height)
+    const gap = down ? DOWN : BOX
+    const heightOf = (c: string[]) => (down ? Math.max(...c.map(tall)) : c.reduce((h, n) => h + tall(n) + gap.gapY, -gap.gapY))
+    const widthOf = (c: string[]) => (down ? c.length * (BOX.width + gap.gapX) - gap.gapX : BOX.width)
+    const layers = columns.toReversed()
+    const full = { width: Math.max(0, ...layers.map(widthOf)), height: Math.max(0, ...layers.map(heightOf)) }
+    let [x, y] = [BOX.pad, BOX.pad]
+    const boxes = layers.flatMap((c) => {
+      if (down) x = BOX.pad + (full.width - widthOf(c)) / 2
+      else y = BOX.pad + (full.height - heightOf(c)) / 2
+      const placed = c.map((n): Box => {
+        const box = { ...sized.get(n)!, height: tall(n), x, y }
+        if (down) x += BOX.width + gap.gapX
+        else y += box.height + gap.gapY
+        return box
+      })
+      if (down) y += heightOf(c) + gap.gapY
+      else x += BOX.width + gap.gapX
+      return placed
     })
-  })
-  return {
-    boxes, edges, alone: tables.filter((t) => !joined.includes(t)), height: height + BOX.pad * 2,
-    // 同一欄裡的線會從右邊繞出去，多留一點位置。
-    width: BOX.pad * 2 + columns.length * BOX.width + Math.max(0, columns.length - 1) * BOX.gapX + EDGE,
+    // 連到自己的線會從右邊繞出去，多留一點位置。
+    const right = edges.some((e) => e.from === e.to) ? EDGE : 0
+    return { boxes, down, width: Math.max(0, ...boxes.map((b) => b.x + BOX.width)) + right + BOX.pad, height: Math.max(0, ...boxes.map((b) => b.y + b.height)) + BOX.pad }
   }
+  const fits = (l: { width: number; height: number }) => Math.min(1, room.width / l.width, room.height / l.height)
+  // 列出欄位時不換方向，免得整張圖跳到別的地方。
+  return { ...layout(fits(layout(true, true)) > fits(layout(false, true)) * 1.1), edges, lines: linesOf(edges), alone: tables.filter((t) => !joined.includes(t)) }
 }
 
-interface Route { x1: number; y1: number; d1: number; x2: number; y2: number; d2: number; path: string }
+export interface Route { x1: number; y1: number; /** 從哪一側出發：1 是右邊或下面，-1 是左邊或上面。 */ d1: number; x2: number; y2: number; d2: number; path: string; /** 說明放在哪裡（中心點）。 */ x: number; y: number }
 
-/** 線從欄位那一列出發，接到對方的邊上；好幾條接到同一邊時錯開，才看得出各自是一筆還是很多筆。 */
-export function routeAll(boxes: Box[], edges: Edge[]): Route[] {
-  const ends = edges.map((e) => {
-    const a = boxes.find((b) => b.table.name === e.from)!
-    const b = boxes.find((x) => x.table.name === e.to)!
-    const y1 = a.y + BOX.head + (a.fields.findIndex((f) => f.name === e.field) + 0.5) * BOX.row
-    // 上下疊在一起的兩張表，線從右邊繞過去。
-    const stacked = Math.abs(a.x - b.x) < BOX.width
-    return { a, b, y1, stacked, d1: !stacked && b.x < a.x ? -1 : 1, d2: !stacked && b.x > a.x ? -1 : 1 }
+/** 線接在靠近對方的那一側；同一側有好幾條時錯開。說明放在線的中間，擠在一起時沿著線挪開。 */
+export function routeAll({ boxes, lines, down, own }: Pick<Diagram, 'boxes' | 'lines' | 'down' | 'own'>): Route[] {
+  const ends = lines.map((l) => {
+    const a = boxes.find((b) => b.table.name === l.from)!, b = boxes.find((x) => x.table.name === l.to)!
+    const [across, below] = [Math.abs(a.x - b.x) - BOX.width, Math.max(b.y - a.y - a.height, a.y - b.y - b.height)]
+    // 沒有空隙的（連到自己，或疊在一起）從右邊繞一圈。
+    const loop = across <= 0 && below <= 0
+    const vertical = !loop && below > 0 && (own ? below > across : down || across <= 0)
+    const [d1, d2] = loop ? [1, 1] : vertical ? (b.y < a.y ? [-1, 1] : [1, -1]) : b.x < a.x ? [-1, 1] : [1, -1]
+    return { a, b, loop, vertical, d1: d1!, d2: d2! }
   })
-  return ends.map(({ a, b, y1, stacked, d1, d2 }, i) => {
-    const beside = ends.flatMap((o, k) => (o.b === b && o.d2 === d2 ? [{ k, y: o.y1 }] : [])).sort((p, q) => p.y - q.y || p.k - q.k)
-    const gap = Math.min(16, (b.height - BOX.head) / beside.length)
-    const y2 = b.y + BOX.head / 2 + beside.findIndex((o) => o.k === i) * gap
-    const x1 = a.x + (d1 > 0 ? BOX.width : 0)
-    const x2 = b.x + (d2 > 0 ? BOX.width : 0)
-    const bend = stacked ? 56 + Math.abs(a.x - b.x) / 2 : Math.max(40, Math.abs(x2 - x1) / 2)
-    return { x1, y1, d1, x2, y2, d2, path: `M${x1} ${y1} C${x1 + d1 * bend} ${y1} ${x2 + d2 * bend} ${y2} ${x2} ${y2}` }
+  const sides = ends.flatMap((e, line) => [{ line, end: 1, box: e.a, side: e.d1, vertical: e.vertical, other: e.b }, { line, end: 2, box: e.b, side: e.d2, vertical: e.vertical, other: e.a }])
+  const spot = (line: number, end: number) => {
+    const me = sides.find((s) => s.line === line && s.end === end)!
+    const beside = sides.filter((s) => s.box === me.box && s.side === me.side && s.vertical === me.vertical)
+      .sort((p, q) => (me.vertical ? p.other.x - q.other.x : p.other.y - q.other.y) || p.line - q.line || p.end - q.end)
+    const part = (beside.indexOf(me) + 1) / (beside.length + 1)
+    return me.vertical ? { x: me.box.x + part * BOX.width, y: me.box.y + (me.side > 0 ? me.box.height : 0) } : { x: me.box.x + (me.side > 0 ? BOX.width : 0), y: me.box.y + part * BOX.head }
+  }
+  const placedAt: { x: number; y: number }[] = []
+  return ends.map(({ loop, vertical, d1, d2 }, i) => {
+    const { x: x1, y: y1 } = spot(i, 1), { x: x2, y: y2 } = spot(i, 2)
+    const bend = loop ? 90 : Math.max(30, Math.abs(vertical ? y2 - y1 : x2 - x1) / 2)
+    const [c1, c2] = vertical ? [{ x: x1, y: y1 + d1 * bend }, { x: x2, y: y2 + d2 * bend }] : [{ x: x1 + d1 * bend, y: y1 }, { x: x2 + d2 * bend, y: y2 }]
+    const at = (t: number) => { const u = 1 - t, mix = (p: number, q: number, r: number, s: number) => u ** 3 * p + 3 * u * u * t * q + 3 * u * t * t * r + t ** 3 * s; return { x: mix(x1, c1.x, c2.x, x2), y: mix(y1, c1.y, c2.y, y2) } }
+    const covers = (p: { x: number; y: number }) =>
+      placedAt.reduce((n, q) => n + Math.max(0, LABEL.width - Math.abs(p.x - q.x)) * Math.max(0, LABEL.height + 4 - Math.abs(p.y - q.y)), 0)
+      + boxes.reduce((n, o) => n + Math.max(0, Math.min(p.x + LABEL.width / 2, o.x + BOX.width) - Math.max(p.x - LABEL.width / 2, o.x)) * Math.max(0, Math.min(p.y + LABEL.height / 2, o.y + o.height) - Math.max(p.y - LABEL.height / 2, o.y)), 0)
+    // 盡量放在線上靠中間；真的沒地方才稍微離開線。
+    let best = at(0.5), least = Infinity
+    for (const off of [0, -24, 24, -48, 48]) for (const t of [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.18, 0.82]) {
+      if (!least) break
+      const p = at(t), q = { x: p.x, y: Math.max(LABEL.height / 2, p.y + off) }, n = covers(q)
+      if (n < least) [best, least] = [q, n]
+    }
+    placedAt.push(best)
+    return { x1, y1, d1, x2, y2, d2, path: `M${x1} ${y1} C${c1.x} ${c1.y} ${c2.x} ${c2.y} ${x2} ${y2}`, ...best }
   })
 }

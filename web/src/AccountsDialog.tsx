@@ -26,6 +26,8 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
   const chosen = () => Object.fromEntries(picked.map((t) => [t, limits[t] ?? savedLimit(undefined, undefined)]))
   const [access, setAccess] = useState<AppAccount['access']>('view')
   const [editing, setEditing] = useState<AccessKey | null>(null)
+  /** 正在改名稱或權限的帳號。 */
+  const [changing, setChanging] = useState<AppAccount | null>(null)
   const [shown, setShown] = useState<Shown | null>(null)
   const [message, setMessage] = useState('')
   const load = useCallback(async () => {
@@ -48,18 +50,35 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
     await load()
   }, () => {})
   const save = useAction(async () => {
-    await account.setKeyTables(database.id, editing!.id, picked, chosen())
-    setMessage(`已更改「${editing!.name}」看得到的資料，馬上生效。`)
+    await account.setKeyTables(database.id, editing!.id, name, picked, chosen())
+    setMessage(`已更改「${name.trim()}」，馬上生效。`)
     await load()
   }, () => stopEditing())
-  const stopEditing = () => { setEditing(null); setPicked([]); setLimits({}); setLimiting(null) }
+  const change = useAction(async () => {
+    const { unshared } = await account.changeAccount(database.id, changing!.id, name, access)
+    setMessage(`已更改「${name.trim()}」，密碼不變。${unshared.length ? `你的資料庫帳號不能完整分享${names(unshared)}，請資料庫管理者開放。` : ''}`)
+    await load()
+  }, () => stopEditing())
+  const stopEditing = () => { if (editing || changing) setName(''); setChanging(null); setAccess('view'); setEditing(null); setPicked([]); setLimits({}); setLimiting(null) }
   const limitable = { limits, onLimit: (table: Table) => setLimiting({ table, limit: limits[table.name] ?? savedLimit(undefined, undefined) }) }
-  const error = add.error || save.error || list.error
+  const error = add.error || save.error || change.error || list.error
+
+  const accessChoice = (
+    <>
+      <label>可以做什麼
+        <select value={access} onChange={(e) => setAccess(e.target.value as AppAccount['access'])}>
+          <option value="view">只能讀：可以查詢，不能修改</option>
+          <option value="edit">可以讀和修改：能新增、修改和刪除資料</option>
+        </select>
+      </label>
+      {access === 'edit' && <p className="notice warn"><strong>它的修改不經過 tabloom</strong>：沒有修改紀錄，也不能復原。</p>}
+    </>
+  )
 
   if (limiting) {
     const { table, limit } = limiting, back = () => setLimiting(null)
     return (
-      <Dialog title={`「${editing?.name || name.trim() || '這把金鑰'}」看得到「${table.name}」的哪些資料`} onClose={back} wide>
+      <Dialog title={`「${name.trim() || '這把金鑰'}」看得到「${table.name}」的哪些資料`} onClose={back} wide>
         <form onSubmit={(e) => { e.preventDefault(); setLimits({ ...limits, [table.name]: limit }); back() }}>
           {!table.can.alter ? <p className="error">這張表不是用你的資料庫帳號建立的，不能設定。請資料庫管理者處理。</p>
             : <LimitFields database={database.id} table={table} limit={limit} who={A_KEY} preview={(l) => account.previewKeyLimit(database.id, table.name, l)} onChange={(limit) => setLimiting({ table, limit })} />}
@@ -75,9 +94,16 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
         ? <Hint>你的資料庫帳號不能建立其他帳號。請資料庫管理者開放 CREATEROLE，或直接向他申請一個帳號。</Hint>
         : editing ? (
           <form onSubmit={(e) => { e.preventDefault(); save.run() }}>
-            <TablePicker legend={`「${editing.name}」看得到哪些表格？`} tables={tables} picked={picked} onChange={setPicked} {...limitable} />
+            <label>給誰用<input required value={name} onChange={(e) => setName(e.target.value)} /></label>
+            <TablePicker legend="看得到哪些表格？" tables={tables} picked={picked} onChange={setPicked} {...limitable} />
             {editing.past.some((l) => picked.includes(l.table)) && <Hint className="notice" role="status">{names(editing.past.map((l) => l.table).filter((t) => picked.includes(t)))}以前開放過，先沿用當時的限制；要改請按那張表右邊的字。</Hint>}
-            <div className="actions"><button type="button" onClick={stopEditing}>取消</button><button className="primary" disabled={save.busy || !picked.length}>儲存</button></div>
+            <div className="actions"><button type="button" onClick={stopEditing}>取消</button><button className="primary" disabled={save.busy || !picked.length || !name.trim()}>儲存</button></div>
+          </form>
+        ) : changing ? (
+          <form onSubmit={(e) => { e.preventDefault(); change.run() }}>
+            <label>給誰用<input autoFocus required value={name} onChange={(e) => setName(e.target.value)} /></label>
+            {accessChoice}
+            <div className="actions"><button type="button" onClick={stopEditing}>取消</button><button className="primary" disabled={change.busy || !name.trim()}>儲存</button></div>
           </form>
         ) : !shown && (
           <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
@@ -91,17 +117,7 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
                 <span>報表工具<span className="hint">可以選只能讀；直接連到資料庫，看得到所有表格，以及之後新增的</span></span></label>
             </fieldset>
             {how === 'key' && <p className="notice">只有你自己的 AI 助理要用，或想讓它幫你改資料？<button type="button" className="link" onClick={onMine}>讓我的 AI 幫忙</button></p>}
-            {how === 'key' ? <TablePicker legend="看得到哪些表格？" tables={tables} picked={picked} onChange={setPicked} {...limitable} /> : (
-              <>
-                <label>可以做什麼
-                  <select value={access} onChange={(e) => setAccess(e.target.value as AppAccount['access'])}>
-                    <option value="view">只能讀：可以查詢，不能修改</option>
-                    <option value="edit">可以讀和修改：能新增、修改和刪除資料</option>
-                  </select>
-                </label>
-                {access === 'edit' && <p className="notice warn"><strong>它的修改不經過 tabloom</strong>：沒有修改紀錄，也不能復原。</p>}
-              </>
-            )}
+            {how === 'key' ? <TablePicker legend="看得到哪些表格？" tables={tables} picked={picked} onChange={setPicked} {...limitable} /> : accessChoice}
             <div className="actions"><button className="primary" disabled={add.busy || !data || !name.trim() || (how === 'key' && !picked.length)}>
               {add.busy ? '建立中…' : how === 'key' ? '建立金鑰' : '建立帳號'}</button></div>
           </form>
@@ -115,7 +131,7 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
           <li key={k.id}>
             <span className="ellipsis" title={k.name}>{k.name}</span>
             <span className="hint">{k.usedAt ? `上次使用 ${new Date(k.usedAt).toLocaleString('zh-TW', { dateStyle: 'short', timeStyle: 'short', hour12: false })}` : '還沒用過'}</span>
-            <button className="link" aria-label={`更改「${k.name}」看得到的表格`} title={k.tables.map((t) => { const l = k.limits.find((x) => x.table === t); return l ? `${t}（${limitText(l)}）` : t }).join('、')} onClick={() => { setShown(null); setMessage(''); setPicked(k.tables); setLimits(Object.fromEntries([...k.past, ...k.limits].map((l) => [l.table, savedLimit(tables.find((t) => t.name === l.table), l)]))); setEditing(k) }}>
+            <button className="link" aria-label={`更改「${k.name}」的名稱與看得到的表格`} title={k.tables.map((t) => { const l = k.limits.find((x) => x.table === t); return l ? `${t}（${limitText(l)}）` : t }).join('、')} onClick={() => { setShown(null); setMessage(''); setChanging(null); setName(k.name); setPicked(k.tables); setLimits(Object.fromEntries([...k.past, ...k.limits].map((l) => [l.table, savedLimit(tables.find((t) => t.name === l.table), l)]))); setEditing(k) }}>
               {!k.tables.length ? '什麼都看不到' : k.tables.length > 2 ? `看得到 ${k.tables.length} 張表` : `只看得到${names(k.tables)}`}{k.limits.some((l) => !l.active) ? '，限制已失效，重新設定' : `${k.limits.length ? '的一部分' : ''}，更改`}</button>
             <RemoveButton label={`更換「${k.name}」的金鑰`} text="換新金鑰" confirm="舊金鑰會馬上失效，確定？" action={async () => {
               const { token } = await account.renewKey(database.id, k.id)
@@ -146,7 +162,7 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
         {data?.accounts.map((a) => (
           <li key={a.id}>
             <span className="ellipsis" title={a.username}>{a.name}</span>
-            <span className="hint">{ACCESS[a.access]}</span>
+            <button className="link" aria-label={`更改「${a.name}」的名稱或權限`} onClick={() => { stopEditing(); setShown(null); setMessage(''); setName(a.name); setAccess(a.access); setChanging(a) }}>{ACCESS[a.access]}，更改</button>
             <RemoveButton label={`更換「${a.name}」的密碼`} text="換新密碼" confirm="舊密碼會馬上失效，確定？" action={async () => { const next = await account.resetAccount(database.id, a.id); stopEditing(); setShown(next) }} />
             <RemoveButton label={`刪除「${a.name}」`} text="刪除" confirm="對方會馬上連不進來，確定？" action={async () => {
               await account.removeAccount(database.id, a.id)

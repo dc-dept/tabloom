@@ -813,7 +813,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
             {onUnspread && f.cell && item('改回原本的樣子', onUnspread)}
             {onSpread && canSpread(f) && f.kind === 'number' && item('和別的欄位一起，改成一格存一筆', onSpread)}
             {onSplit && canSplitBy(f) && item('同樣的內容只記一次（另開一張表）', onSplit)}
-            {table.can.alter && !f.lookup && !f.primaryKey && !f.readonly && item('刪除這一欄', onDeleteField)}
+            {table.can.alter && !f.lookup && !f.primaryKey && (!f.readonly || !!f.formula || !!f.rollup) && item('刪除這一欄', onDeleteField)}
           </RowMenu>
         )
       })(headMenu)}

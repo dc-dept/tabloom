@@ -231,7 +231,7 @@ function DropDialog({ name, samples, onClose, onDone }: { name: string; samples:
   }, onClose)
   return (
     <Dialog title={`整組刪除「${name}」？`} onClose={onClose}>
-      <p>{names.map((n) => `「${n}」`).join('')}和裡面的範例、畫面都會刪除，不能復原。需要時可以再從範本建立一次。</p>
+      <p>{names.map((n) => `「${n}」`).join('')}和裡面的範例、畫面都會刪除，7 天內可以從左邊救回。</p>
       {edited.length > 0 && <p className="notice warn">包含你改過的 {edited.length} 筆：{listed(edited)}。</p>}
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions">
