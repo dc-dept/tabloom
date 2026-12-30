@@ -1034,7 +1034,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   const alter = async <T>(req: DbRequest & { body?: unknown }, check: (mine: Catalog) => void, run: (tx: pg.PoolClient, cat: Catalog) => Promise<T>) => {
     const { db } = req.params as DatabaseParams
     const manager = await databases.asManager(db, req.me!.id)
-    if (!manager) return change(req, (tx, cat) => { check(cat); return keeping(tx, cat, () => run(tx, cat)) })
+    const watching = await watches.reshaping({ database: db, user: req.me!.id })
+    /** 調整好了，記下欄位怎麼變了，訂閱的人才收得到。 */
+    const told = async <R>(tx: pg.PoolClient, cat: Catalog, run: () => Promise<R>) => {
+      const save = await watching?.(tx, cat), result = await run()
+      await save?.(cat.meta.db, await Catalog.load(tx, cat.schema, cat.meta))
+      return result
+    }
+    if (!manager) return change(req, (tx, cat) => { check(cat); return told(tx, cat, () => keeping(tx, cat, () => run(tx, cat))) })
     const mine = (await load(req)).cat
     check(mine)
     let all: Catalog | undefined
@@ -1043,7 +1050,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
         const cat = all = await Catalog.load(tx, manager.schema, metaOf(settings, db, manager.user))
         const mine = await databases.username(db, req.me!.id)
         if (mine) await actFor(tx, mine)
-        return keeping(tx, cat, () => run(tx, cat))
+        return told(tx, cat, () => keeping(tx, cat, () => run(tx, cat)))
       }))
     } catch (e) {
       throw all && e instanceof UserError && mentionsUnseen(e.message, mine, all, req) ? new UserError(UNSEEN, 409) : e

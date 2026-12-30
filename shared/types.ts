@@ -1466,7 +1466,9 @@ export type WatchMail = 'no' | 'soon' | 'day'
 export interface Watch { id: string; table: string; row: string | null; label: string | null; mail: WatchMail }
 export interface WatchList { /** 能不能寄信。 */ mail: boolean; watches: Watch[] }
 /** 訂閱的東西從上次看過之後，別人改了什麼；at 是算到什麼時候。 */
-export interface WatchNews { id: string; table: string; row: string | null; label: string | null; at: string; news: WeekTable; /** 這段時間別人貼了告示。 */ sign?: Pick<Sign, 'text' | 'until' | 'by'> }
+export interface WatchNews { id: string; table: string; row: string | null; label: string | null; at: string; news: WeekTable; /** 這段時間別人貼了告示。 */ sign?: Pick<Sign, 'text' | 'until' | 'by'>; /** 這段時間別人怎麼改了欄位。 */ columns?: ColumnNews[] }
+/** was 是原本的名稱；kinds 是換類型之前與之後。by 是改的人，照先後。 */
+export interface ColumnNews { how: 'added' | 'deleted' | 'changed'; name: string; was: string; kinds?: [FieldKind, FieldKind]; by: string[] }
 
 /** 能用來判斷「變成」的欄位：內容存在這張表，由人填的。 */
 export const canTrigger = (f: Field) => !f.readonly && !f.primaryKey && !isBorrowed(f) && !f.via && !f.formula && OPS[f.kind].length > 0 && f.kind !== 'other' && f.kind !== 'masked'

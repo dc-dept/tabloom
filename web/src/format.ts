@@ -1,3 +1,4 @@
+import { KIND_LABEL } from '../../shared/columns.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
 import { dateText, groupDigits, numberText } from '../../shared/look.ts'
 import { fileNames } from '../../shared/files.ts'
@@ -6,11 +7,6 @@ import { noStars, totalLabel } from '../../shared/report.ts'
 import { opNeedsValue, type Condition, formulaText, splitMulti, type CellValue, type EditableKind, type Field, type FieldKind, type Filter, type FilterOp, type Rollup, type Row, type Table, type Total } from '../../shared/types.ts'
 
 export { noStars, totalLabel }
-
-export const KIND_LABEL: Record<FieldKind, string> = {
-  text: '單行文字', longtext: '多行文字', number: '數字', checkbox: '勾選（是或否）', date: '日期',
-  datetime: '日期時間', select: '單選（從自己列的選項挑一個）', multi: '複選（可以挑好幾個選項）', person: '人員（只能挑有 tabloom 帳號的同事）', image: '圖片（上傳、拍照或貼上）', file: '附件（PDF、Word、規格書等檔案）', link: '從另一張表挑一筆', links: '從另一張表挑好幾筆', other: '其他（唯讀）', masked: '管理者把內容遮住了，只看得到一部分',
-}
 
 const KIND_ICON: Record<FieldKind, string> = {
   text: 'A', longtext: '¶', number: '#', checkbox: '✓', date: '日', datetime: '時', select: '◉', multi: '☰', person: '人', image: '▣', file: '⎘', link: '⇄', links: '⇶', other: '…', masked: '▒',

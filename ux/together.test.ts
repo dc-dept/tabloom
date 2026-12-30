@@ -128,3 +128,49 @@ test('訂閱的表和那一筆被別人改了，左邊的提醒會說；看過�
     await world.close()
   }
 })
+
+test('訂閱的表，別人改了欄位也會說；改好幾欄合成一則', { timeout: 120_000 }, async () => {
+  const world = await newWorld()
+  try {
+    const me = await world.open(browser), her = await world.open(browser, { as: 'view' }), phone = await world.open(browser, { like: her, phone: true })
+    for (const page of [me, her, phone]) page.setDefaultTimeout(8000)
+    const shot = async (page: typeof me, name: string) => { if (SHOT) await page.screenshot({ path: `${SHOT}-columns-${name}.png` }) }
+    await her.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    await her.getByRole('button', { name: '改了通知我', exact: true }).click()
+    await her.getByRole('button', { name: '別人改了就通知我' }).click()
+    await her.getByText('✓ 已訂閱這張表').waitFor()
+
+    // 在畫面上改名，和同事平常做的一樣。
+    await me.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    await me.getByRole('columnheader', { name: '聯絡人' }).click()
+    await me.locator('.menu').getByText(/改名稱、類型/).click()
+    await me.getByRole('dialog').getByLabel(/名稱/).first().fill('窗口')
+    await me.getByRole('dialog').locator('.primary').click()
+    await me.getByRole('columnheader', { name: '窗口' }).waitFor()
+    await new Promise((done) => setTimeout(done, 2500))
+    await her.reload()
+    await her.locator('.sidebar').getByText('me 把「客戶」的「聯絡人」改名成「窗口」').waitFor()
+    await shot(her, 'one')
+    await phone.reload()
+    await phone.getByText('me 把「客戶」的「聯絡人」改名成「窗口」').filter({ visible: true }).first().waitFor()
+    await shot(phone, 'phone-one')
+
+    await world.call('POST', '/tables/客戶/fields', { name: '統一編號', kind: 'text' })
+    await world.call('PATCH', '/tables/客戶/fields/窗口', { kind: 'longtext' })
+    await world.call('DELETE', '/tables/客戶/fields/合作中')
+    await new Promise((done) => setTimeout(done, 2500))
+    for (const [page, name] of [[phone, 'phone-many'], [her, 'many']] as const) {
+      await page.reload()
+      await page.getByText('「客戶」改了 3 個欄位').filter({ visible: true }).first().click()
+      const dialog = page.getByRole('dialog')
+      await dialog.getByText('me 把欄位「聯絡人」改名成「窗口」，並從單行文字換成多行文字').waitFor()
+      await dialog.getByText('me 刪除了欄位「合作中」').waitFor()
+      await dialog.getByText('me 新增了欄位「統一編號」').waitFor()
+      await shot(page, name)
+      if (page === phone) await world.pool.query(`update tabloom.watches set seen_at = now() - interval '1 hour'`)
+      await dialog.getByRole('button', { name: '關閉' }).last().click()
+    }
+  } finally {
+    await world.close()
+  }
+})
