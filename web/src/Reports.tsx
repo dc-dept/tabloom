@@ -7,8 +7,10 @@ import { forgetChange, recordFor } from './history.ts'
 import { useReady } from './Made.tsx'
 import { useMissing } from './Missing.tsx'
 import { linkTo } from './place.ts'
+import type { Duty } from './Reminders.tsx'
 import { textOf } from './RowHistory.tsx'
 import { Hint } from './ui.tsx'
+import { useDoing } from './usage.ts'
 import { ValueInput } from './ValueInput.tsx'
 
 const short = (email: string | null) => email?.split('@')[0] ?? '已經離開的同事'
@@ -31,9 +33,14 @@ export function useReports(): Report[] {
 export const toFix = (all: Report[], table?: string) => all.filter((r) => r.keep && !r.done && (table === undefined || r.table === table))
 
 /** 左邊「要處理的」旁邊的件數。 */
-export function ReportCount() {
+export function ReportCount({ duties }: { duties: Duty[] }) {
+  const n = useWorkCount(duties)
+  return n ? <span className="count">{n.toLocaleString()}</span> : null
+}
+/** 有幾件要做：左邊、首頁與「要處理的」都用這一個數字。 */
+export function useWorkCount(duties: Duty[]) {
   const lacking = useMissing().length, filled = useReady().length, { list, seen } = useWaiting(), wrong = toFix(useReports()).length, asks = toApprove(list).length, back = list.filter((p) => p.mine && p.state === 'refused' && !seen.includes(p.id)).length, n = wrong + asks + back + lacking + filled
-  return n ? <span className="count" title={[wrong && `同事說有 ${wrong} 筆要改`, asks && `${asks} 件修改等你同意`, back && `${back} 件被退回`, lacking && `有 ${lacking} 類資料同事查不到`, filled && `AI 填好 ${filled} 組欄位等你確認`].filter(Boolean).join('，')}>{n}</span> : null
+  return n + duties.reduce((sum, d) => sum + d.count, 0)
 }
 
 type OnDone = (text: string, undo: (() => Promise<void>) | null) => void
@@ -133,6 +140,7 @@ export function SayWrong({ table, row, writing, onWriting }: { table: Table; row
   const key = `${table.name}/${row.id}`
   const [{ note, draft }, write] = useState(half.get(key) ?? EMPTY)
   const set = (next: Partial<Half>) => write((now) => { const all = { ...now, ...next }; if (all.note.trim() || Object.keys(all.draft).length) half.set(key, all); else half.delete(key); return all })
+  useDoing('report', writing)
   const close = () => { half.delete(key); write(EMPTY); onWriting(false) }
   const fields = table.fields.filter(canCorrect), picked = fields.filter((f) => f.name in draft)
   const others = table.fields.filter((f) => !canCorrect(f) && !f.primaryKey && f.kind !== 'masked')

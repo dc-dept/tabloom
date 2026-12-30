@@ -1,9 +1,9 @@
 /** 手指按多久才算要拖；短一點會和捲動、點一下混在一起。 */
 const HOLD = 350
 /** 靠近邊緣多少就往那邊捲。 */
-const EDGE = 48
+const EDGE = 28
 /** 在邊緣停多久才開始捲；很快放開的，畫面不能在放開前跑掉。 */
-const DWELL = 450
+const DWELL = 600
 
 interface Held {
   /** 按住夠久，開始拖。 */
@@ -31,7 +31,7 @@ export function holdDrag(e: React.TouchEvent, box: HTMLElement, { onStart, onMov
     const dx = toward(near(x, Math.max(0, r.left), Math.min(innerWidth, r.right)), x - fromX), dy = toward(near(y, Math.max(0, r.top), Math.min(innerHeight, r.bottom)), y - fromY)
     if (!dx && !dy) since = 0
     else if (!since) since = performance.now()
-    if (since && performance.now() - since > DWELL) { box.scrollBy(dx * 5, dy * 6); onMove(x, y) }
+    if (since && performance.now() - since > DWELL) { box.scrollBy(dx * 3, dy * 5); onMove(x, y) }
     frame = requestAnimationFrame(scroll)
   }
   const timer = setTimeout(() => { on = true; navigator.vibrate?.(12); onStart(); /* 等跟著手指的卡片畫出來。 */ frame = requestAnimationFrame(() => { onMove(x, y); scroll() }) }, HOLD)

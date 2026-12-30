@@ -185,7 +185,7 @@ export const KEY = 'key:'
 /** 分享給整個群組的，後面是 tabloom.shares 的編號。 */
 export const GROUP = 'group:'
 /** 不是某一位同事：限制和角色存在哪一張表。 */
-/** 給其他程式的帳號，後面是 tabloom.accounts 的編號。它沒有自己的限制，只看不到草稿。 */
+/** 給其他程式的帳號，後面是 tabloom.accounts 的編號。它看不到草稿，也看不到 closed 記著它的表（救回來的表，刪除之後才開的帳號）。 */
 export const ACCOUNT = 'account:'
 const HIDDEN: RowLimit = { match: 'all', filters: [], hidden: true }
 
@@ -343,7 +343,9 @@ export class Meta {
          from tabloom.limits l join tabloom.members m using (database_id, user_id) join tabloom.users u on u.id = l.user_id
         where l.database_id = $1 and l.table_name = $2 and m.access is not null and m.username is not null
        union all select '${KEY}' || id, '金鑰「' || name || '」', username, 'view', limits -> $2 from tabloom.keys where database_id = $1 and limits ? $2
-       union all select '${GROUP}' || s.id, '群組「' || g.name || '」', s.username, s.access, s.limits -> $2 from tabloom.shares s join tabloom.groups g on g.id = s.group_id where s.database_id = $1 and s.limits ? $2) l order by email`, [this.#database, table])
+       union all select '${GROUP}' || s.id, '群組「' || g.name || '」', s.username, s.access, s.limits -> $2 from tabloom.shares s join tabloom.groups g on g.id = s.group_id where s.database_id = $1 and s.limits ? $2
+       union all select '${ACCOUNT}' || a.id, '帳號「' || a.name || '」', a.username, case when d.state = 'active' then a.access else 'view' end, $3::jsonb from tabloom.accounts a join tabloom.databases d on d.id = a.database_id
+         join tabloom.views v on v.database_id = a.database_id and v.kind = 'base' and v.table_name = $2 where a.database_id = $1 and v.config -> 'closed' ? ('${ACCOUNT}' || a.id)) l order by email`, [this.#database, table, HIDDEN])
     return rows
   }
 
@@ -377,7 +379,10 @@ export class Meta {
 
   /** 設定裡存的。透過群組進來的同事，照群組的限制。 */
   async savedLimitsOf(user: string) {
-    if (user.startsWith(ACCOUNT)) return []
+    if (user.startsWith(ACCOUNT)) {
+      const { rows } = await this.#db.query<{ name: string }>(`select table_name as name from tabloom.views where database_id = $1 and kind = 'base' and config -> 'closed' ? $2`, [this.#database, user])
+      return rows.map(({ name }) => ({ name, match: 'all' as const, filters: [], hidden: true, columns: {} as Record<string, ColumnLimit> }))
+    }
     const from = sharedIn(user)
     const { rows } = await this.#db.query<{ name: string; limit: RowLimit }>(from
       ? `select t.key as name, t.value as limit from tabloom.${from}, jsonb_each(limits) t where database_id = $1 and id = $2`
@@ -420,6 +425,12 @@ export class Meta {
     const columns = made.length ? { ...chosen, ...Object.fromEntries(made.map((o) => [o.name, 'hide' as const])) } : chosen
     const limit: RowLimit = { ...rest, ...(!rest.hidden && columns && Object.keys(columns).length && { columns }) }
     const kept = limit.hidden || limit.filters.length || limit.columns
+    // 給其他程式的帳號只有看得到與看不到。
+    if (user.startsWith(ACCOUNT)) {
+      const { rows: [v] } = await this.#db.query<{ closed: string[] }>(`select coalesce(config -> 'closed', '[]') as closed from tabloom.views where database_id = $1 and table_name = $2 and kind = 'base'`, [this.#database, table])
+      const others = v?.closed.filter((u) => u !== user) ?? []
+      return void (await this.#saveBase(table, { closed: limit.hidden ? [...others, user] : others }))
+    }
     const at = sharedIn(user)
     if (at) {
       await this.#db.query(`update tabloom.${at} set limits = (limits - $3) ${kept ? '|| jsonb_build_object($3::text, $4::jsonb)' : ''} where database_id = $1 and id = $2`,
@@ -813,6 +824,12 @@ export class Meta {
     await this.#db.query(`update tabloom.automations a set active = true, error = null from tabloom.views v where a.database_id = $1 and v.database_id = $1 and v.table_name = $2 and v.kind = 'base'
       and not a.active and a.config #>> '{create,table}' = $2 and a.error = '「' || (v.config #>> '{deleted,name}') || '」已經刪除'`, [this.#database, table])
     await this.#db.query(`update tabloom.views set config = config - 'deleted' where database_id = $1 and table_name = $2 and kind = 'base'`, [this.#database, table])
+  }
+
+  /** 刪除、還沒過 7 天的表格，table 是它現在的名稱。 */
+  async deleted() {
+    const { rows } = await this.#db.query<{ d: Deleted; table: string }>(`select v.config -> 'deleted' as d, v.table_name as "table" from tabloom.views v where v.database_id = $1 and v.kind = 'base' and v.config ? 'deleted'`, [this.#database])
+    return rows.map(({ d, table }) => ({ ...d, table }))
   }
 
   /** 每張表的範例；只有從範本建立的才有。 */

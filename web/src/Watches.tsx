@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Pin, Table, Watch, WatchList, WatchMail, WatchNews } from '../../shared/types.ts'
+import { columnText } from '../../shared/columns.ts'
 import { useApi } from './api.ts'
 import { linkTo, tableHref } from './place.ts'
 import { dayText } from './Sign.tsx'
@@ -11,10 +12,14 @@ export const WATCHED = 'tabloom:watched'
 const MAILS: Record<WatchMail, string> = { no: '放在首頁的「提醒」', soon: '也寄信給我，一小時最多一封', day: '也寄信給我，每天早上一封' }
 
 /** 左側與首頁的那一行：同一張表不管改了幾次，都只有一則。 */
-export function watchText({ table, row, label, news, sign }: WatchNews) {
-  if (sign) return { text: `「${table}」貼了告示：${sign.text}`, title: `${sign.by ? `${sign.by.split('@')[0]} 貼的` : '貼了告示'}${count(news) ? `；另外${count(news)}` : ''}` }
-  const who = news.people.map((p) => p.split('@')[0]), title = who.length ? `${who.slice(0, 3).join('、')}${who.length > 3 ? ` 等 ${who.length} 人` : ''}改了「${table}」` : undefined
-  const text = row === null ? `「${table}」${news.tooMany ? '改了很多' : count(news)}`
+export function watchText({ table, row, label, news, sign, columns = [] }: WatchNews) {
+  const who = (people: string[]) => `${people.slice(0, 3).map((p) => p.split('@')[0]).join('、')}${people.length > 3 ? ` 等 ${people.length} 人` : ''}`
+  const all = [columns.length && `改了 ${columns.length} 個欄位`, news.tooMany ? '改了很多' : count(news)].filter(Boolean).join('、')
+  if (sign) return { text: `「${table}」貼了告示：${sign.text}`, title: `${sign.by ? `${sign.by.split('@')[0]} 貼的` : '貼了告示'}${all ? `；另外${all}` : ''}` }
+  // 只改了一欄時直接說清楚，不必點開。
+  if (columns.length === 1 && !news.tooMany && !count(news)) return { text: `${who(columns[0]!.by)} ${columnText(columns[0]!, table)}`, whole: true }
+  const people = [...new Set([...columns.flatMap((c) => c.by), ...news.people])], title = people.length ? `${who(people)}改了「${table}」` : undefined
+  const text = row === null ? `「${table}」${all}`
     : news.removed ? `你在「${table}」訂閱的一筆刪除了`
     : news.added ? `「${label ?? table}」救回來了`
     : `「${label ?? table}」${news.fields.length ? `改了${news.fields.slice(0, 2).map((f) => `「${f.field}」`).join('')}${news.fields.length > 2 ? `等 ${news.fields.length} 欄` : ''}` : '有變動'}`
@@ -23,11 +28,12 @@ export function watchText({ table, row, label, news, sign }: WatchNews) {
 
 /** 按了通知之後，看改了什麼。 */
 export function WatchedDialog({ db, table, item, onClose }: { db: string; table: Table; item: WatchNews; onClose: () => void }) {
-  const { row, news, sign } = item, changed = news.tooMany || news.added || news.changed || news.removed, gone = row !== null && news.removed > 0
+  const { row, news, sign, columns = [] } = item, changed = news.tooMany || news.added || news.changed || news.removed, gone = row !== null && news.removed > 0
   return (
-    <Dialog title={row === null ? changed ? `「${table.name}」改了什麼` : `「${table.name}」貼了告示` : gone ? '訂閱的一筆刪除了' : `「${item.label ?? table.name}」改了什麼`} onClose={onClose}>
+    <Dialog title={row === null ? changed || columns.length ? `「${table.name}」改了什麼` : `「${table.name}」貼了告示` : gone ? '訂閱的一筆刪除了' : `「${item.label ?? table.name}」改了什麼`} onClose={onClose}>
       {sign && <p className="table-sign"><strong>{sign.text}</strong><small>{dayText(sign.until)}之後自動拿掉</small></p>}
-      {!changed && sign ? null : gone ? <p>你在「{table.name}」訂閱的一筆已經刪除。救回來之後會繼續通知你。</p>
+      {columns.length > 0 && <div className="todo-card"><h4>欄位</h4><ul className="todo-news">{columns.map((c) => <li key={`${c.how} ${c.name}`}>{c.by.map((p) => p.split('@')[0]).join('、')} {columnText(c)}</li>)}</ul></div>}
+      {!changed && (sign || columns.length) ? null : gone ? <p>你在「{table.name}」訂閱的一筆已經刪除。救回來之後會繼續通知你。</p>
         : row !== null && news.added ? <p>刪除的這一筆已經救回來了，之後會繼續通知你。</p>
         // 按了裡面的連結就到那一筆，視窗不要擋著。
         : <div onClick={(e) => { if ((e.target as Element).closest('a')) onClose() }}><WeekCard db={db} table={table} week={news} /></div>}
@@ -94,10 +100,10 @@ export function WatchDialog({ db, table, onClose }: { db: string; table: Table |
   ) : <p>有人改了，會出現在首頁的「提醒」。</p>
   const stop = (w: Watch) => <button className="link" disabled={busy} aria-label={`取消訂閱「${nameOf(w)}」`} onClick={() => run(api.unwatch(w.id))}>取消訂閱</button>
   return (
-    <Dialog title={table ? `訂閱「${table.name}」` : '我的訂閱'} use="watch" onClose={onClose}>
+    <Dialog title={table ? `訂閱「${table.name}」` : '我的訂閱'} use={table ? 'watch' : undefined} onClose={onClose}>
       {!list && !error && <p className="hint">讀取中…</p>}
       {list && <>
-        <Hint>別人新增、修改或刪除，就在「提醒」告訴你。一次改很多筆只算一則，自己改的不算，也只會提到你看得到的內容。算出來的、從別張表帶來的欄位，和直接寫進資料庫的修改不會通知。</Hint>
+        <Hint>別人改了資料或欄位，就在「提醒」告訴你。一次改很多筆只算一則，自己改的不算，也只會提到你看得到的內容。算出來的、從別張表帶來的欄位，和直接寫進資料庫的修改不會通知。</Hint>
         {table && (here ? <div className="watch" data-here><strong>✓ 已訂閱這張表</strong>{stop(here)}{ways(here)}</div>
           : <p><button className="primary" disabled={busy} onClick={() => run(api.watch(table.name, null))}>別人改了就通知我</button></p>)}
         {!table && !others.length && <p>還沒有訂閱。打開一張表，按「更多 ⋯」選「訂閱這張表」；只關心某一筆時，打開它按「這筆改了通知我」。</p>}

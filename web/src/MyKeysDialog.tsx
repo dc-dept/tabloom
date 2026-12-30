@@ -69,7 +69,7 @@ export function MyKeysDialog({ database, tables, onReview, onChanged, onClose }:
             {form.write && <label className="toggle within"><input type="checkbox" checked={!!form.confirm} onChange={(e) => setForm({ ...form, confirm: e.target.checked })} />
               <span>寫入前都先讓我確認<span className="hint">{form.confirm ? '它先列出要改什麼，你同意才會寫入' : `直接寫入；有疑問或一小時超過 ${FREE_ROWS} 筆時才會先問你`}</span></span></label>}
             <label className="toggle"><input type="checkbox" checked={form.create} disabled={!data?.canCreate && !form.create} onChange={(e) => setForm({ ...form, create: e.target.checked })} />
-              <span>建立新表<span className="hint">{data && !data.canCreate ? '你自己不能建立新表，所以它也不能' : '新表算是你建立的，同事也看得到'}</span></span></label>
+              <span>建立新表<span className="hint">{data && !data.canCreate ? '你自己不能建立新表，所以它也不能' : '新表先是草稿，只有你看得到；你看過再變成正式'}</span></span></label>
             <Hint>不管怎麼勾，它都不能刪除資料、更改現有的欄位或調整權限。</Hint></>}
           </fieldset>
           <TablePicker legend="可以用哪些表格？" tables={tables} picked={form.tables} onChange={(picked) => setForm({ ...form, tables: picked })} hint="之後新增的表格不會自動開放，它自己建立的除外。" />

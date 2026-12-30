@@ -190,7 +190,7 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
     <Dialog use="invite" wide title={`邀請同事使用「${database.name}」`} onClose={onClose}>
       {data?.canCreateAccounts && <Requests database={database.id} tables={tables} onDone={told} />}
       {data?.canCreateAccounts && <div className="way" role="group" aria-label="分享給誰"><button type="button" aria-pressed={!whole} onClick={() => setWhole(false)}>一位或幾位同事</button><button type="button" aria-pressed={whole} onClick={() => setWhole(true)}>整個部門或群組</button></div>}
-      {whole ? <ShareGroup database={database.id} tables={tables} shared={data!.groups} admin={me.admin} admins={data!.admins} onManage={onGroups} onDone={told} /> : <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
+      {whole ? <ShareGroup database={database.id} tables={tables} shared={data!.groups} admin={me.admin} admins={data!.admins} onManage={onGroups} onDone={told} /> : link ? null : <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
         <label>同事的 email（可以一次貼上很多個）
           <textarea autoFocus required inputMode="email" rows={Math.min(6, Math.max(1, typed.split('\n').length))} value={typed} onChange={(e) => setTyped(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !isComposing(e)) { e.preventDefault(); e.currentTarget.form!.requestSubmit() } }} /></label>
@@ -217,15 +217,17 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
         <div className="actions"><button className="primary" disabled={add.busy || !data}>{add.busy ? (emails.length > 1 ? `邀請中 ${done}／${emails.length}` : '邀請中…') : emails.length > 1 ? `邀請 ${emails.length} 位` : '邀請'}</button></div>
       </form>}
       {link && (
-        <InviteLink {...link} company={company}>
+        <InviteLink key={link.url} {...link} company={company}>
+          {invited && <p className="invited-as"><strong>{invited.access ? ACCESS[invited.access] : '使用自己的帳號'}</strong><strong>{seesText(invited, tables)}</strong><strong>{invited.until ? `用到 ${untilText(invited.until)}` : '沒有期限'}</strong></p>}
           {invited?.access && !invited.limits.length && tables.length > 1 && <p>對方看得到全部 {tables.length} 張表格。<button type="button" className="link" onClick={() => setLimiting(invited)}>先藏起某些表格</button></p>}
         </InviteLink>
       )}
+      {link && !whole && <button type="button" onClick={() => { setLink(null); setMessage('') }}>＋ 再邀請別人</button>}
       {links.length > 0 && <InviteLinks links={links} company={company} onNext={start?.back && onClose} />}
       {data?.superuser && <Hint>連線帳號的權限太大，建議換掉。現在用的是超級使用者帳號。請資料庫管理者另外準備一個一般帳號，做法在 README。</Hint>}
-      {message && <p key={message} ref={intoView} className="notice" role="status">{message}</p>}
+      {message && <p key={message} ref={intoView} className="notice" role="status"><strong>{message.slice(0, message.indexOf('。') + 1 || undefined)}</strong>{message.includes('。') && message.slice(message.indexOf('。') + 1)}</p>}
       {left && waiting > 0 && <p className="notice" role="status">他負責的 {waiting} 張表要換人。{onHeirs && <button className="link" onClick={onHeirs}>選由誰接手</button>}</p>}
-      {left && tables.length > 0 && <Hint className="notice" role="status">已經移除 {left}。他負責的資料還留著，要換人的話：<button className="link" onClick={() => { location.hash = findHref(database.id, left); onClose() }}>看哪些資料寫著他</button></Hint>}
+      {left && tables.length > 0 && <Hint className="notice" role="status">寫著他的資料都還在，要換人的話：<button className="link" onClick={() => { location.hash = findHref(database.id, left); onClose() }}>看哪些資料寫著他</button></Hint>}
       {!!data?.members.length && <h3>已經在用的人</h3>}
       <ul className="people">
         {data?.groups.map((g) => <GroupRow key={g.id} database={database.id} group={g} sees={seesText(asMember(g), tables)} broken={g.limits.some((l) => !l.active)} onLimit={() => { setMessage(''); setLimiting(asMember(g)) }} onDone={told} />)}
@@ -241,7 +243,7 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
               {m.until && <small className="hint">可以用到 {untilText(m.until)}{m.access && <button className="link" aria-label={`${m.email} 不設期限`} onClick={() => void account.setAccess(database.id, m.userId, m.access!, null).then(load, (e: Error) => setMessage(e.message))}>不設期限</button>}</small>}
               {m.group && <small className="hint">也在「{m.group}」，但照這裡的設定<button className="link" aria-label={`${m.email} 改成跟著群組`} onClick={() => void account.followGroup(database.id, m.userId).then((l) => told(l.length ? leftoverText(l) : `${m.email} 改成和「${m.group}」其他人一樣了。`), (e: Error) => setMessage(e.message))}>改成跟著群組</button></small>}
             </span>
-            {m.owner || !m.access
+            {m.off ? <strong className="hint">已停用，不能登入</strong> : m.owner || !m.access
               ? <span className="hint">{m.owner ? '管理者' : m.connected ? '使用自己的帳號' : '尚未輸入帳號'}</span>
               : (
                 <>
@@ -255,13 +257,13 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
                 </select>
                 </>
               )}
-            {!m.owner && <RemoveButton label={`移除 ${m.email}`} text="移除" action={async () => {
+            {!m.owner && <RemoveMember email={m.email} user={me.admin && !m.off ? m.userId : null} onLeave={async () => {
               const roles = await account.removeMember(database.id, m.userId)
-              setMessage(roles.length ? leftoverText(roles) : '')
+              setMessage(`${m.email} 打不開「${database.name}」了，帳號還能登入。${roles.length ? leftoverText(roles) : ''}`)
               setLeft(m.email)
               setWaiting((await api.leaving().catch(() => [])).filter((l) => l.who === m.email).length)
               await load()
-            }} />}
+            }} onOff={async (said) => { setLeft(m.email); await told(said) }} />}
           </li>
         ))}
       </ul>
@@ -343,7 +345,7 @@ function InviteLink({ email, url, company, children }: { email: string; url: str
     navigator.clipboard?.writeText(url).then(() => setCopied(true), () => {})
   }
   return (
-    hosted ? <div className="notice" role="status">請 {email} 從這裡打開 tabloom，用公司帳號就會登入：{HOME}{children}</div> : <div className="notice" role="status">
+    hosted ? <div ref={intoView} className="notice" role="status">請 {email} 從這裡打開 tabloom，用公司帳號就會登入：{HOME}{children}</div> : <div ref={intoView} className="notice" role="status">
       <strong>已邀請，把連結傳給 {email}</strong>
       {company && '也可以直接用公司帳號登入。'}
       {['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) && <p><strong>同事還打不開這個連結</strong>：這是只有這台電腦能用的網址。請用正式的網址登入後再邀請。</p>}
@@ -354,6 +356,23 @@ function InviteLink({ email, url, company, children }: { email: string; url: str
       </span>
       <span className="hint">不會自動寄信。3 天內有效，只能用一次。</span>
     </div>
+  )
+}
+
+/** 移除同事：先問是只離開這個資料庫，還是人已經離職、連帳號都停用。user 是 null 時不能停用帳號。 */
+function RemoveMember({ email, user, onLeave, onOff }: { email: string; user: string | null; onLeave: () => Promise<void>; onOff: (said: string) => Promise<void> }) {
+  const [asking, setAsking] = useState(false), leave = useAction(onLeave, () => {})
+  return (
+    <>
+      <button className="link danger-text" aria-label={`移除 ${email}`} aria-expanded={asking} onClick={() => setAsking(!asking)}>移除、離職</button>
+      {asking && (
+        <div ref={intoView} className="leaver leave-ways" role="group" aria-label={`怎麼移除 ${email}`}>
+          <button type="button" disabled={leave.busy} onClick={() => leave.run()}><strong>只離開這個資料庫</strong><small>帳號還能登入</small></button>
+          {user && <Deactivate user={user} email={email} text="離職了，停用帳號" onDone={async (said) => { setAsking(false); await onOff(said) }} />}
+          {leave.error && <p className="error" role="alert">{leave.error}</p>}
+        </div>
+      )}
+    </>
   )
 }
 
@@ -378,6 +397,7 @@ export function UsersDialog({ me, company, onGroups, onClose }: { me: Me; compan
   const [admin, setAdmin] = useState(false)
   const [link, setLink] = useState<{ email: string; url: string } | null>(null)
   const [known, setKnown] = useState(false)
+  const [said, setSaid] = useState('')
   const load = useCallback(() => account.users().then(setUsers), [])
   const list = useAction(load, () => {})
   const invite = useAction(async () => {
@@ -398,11 +418,12 @@ export function UsersDialog({ me, company, onGroups, onClose }: { me: Me; compan
             <span className="ellipsis">{u.email}{(!u.active || u.admin) && <small className="hint">{u.active ? '系統管理員' : '已停用'}</small>}</span>
             {u.id !== me.id && u.active && <RemoveButton label={`${u.admin ? '取消' : '設為'}系統管理員 ${u.email}`} text={u.admin ? '取消系統管理員' : '設為系統管理員'} confirm={u.admin ? '確定取消' : '他能管理所有帳號，確定'}
               action={async () => { await account.setAdmin(u.id, !u.admin); await load() }} />}
-            {u.id !== me.id && (u.active ? <Deactivate user={u.id} email={u.email} onDone={load} />
+            {u.id !== me.id && (u.active ? <Deactivate user={u.id} email={u.email} onDone={async (said) => { setSaid(said); await load() }} />
               : <RemoveButton label={`啟用 ${u.email}`} text="啟用" action={async () => { await account.setActive(u.id, true); await load() }} />)}
           </li>
         ))}
       </ul>
+      {said && <p key={said} ref={intoView} className="notice" role="status"><strong>{said}</strong></p>}
       <form onSubmit={(e) => { e.preventDefault(); invite.run() }}>
         <label>{hosted ? '先加入使用者，例如要當系統管理員的人' : '邀請使用者，或替既有使用者重設密碼'}<span className="inline">
           <input type="email" required placeholder="email" value={email} onChange={(e) => setEmail(e.target.value)} />
@@ -412,7 +433,7 @@ export function UsersDialog({ me, company, onGroups, onClose }: { me: Me; compan
         {(invite.error || list.error) && <p className="error" role="alert">{invite.error || list.error}</p>}
       </form>
       {link && <p className={known ? 'notice' : 'notice warn'} role="status">{known ? `「${link.email}」已經有帳號，這個連結是用來重設密碼的。` : `「${link.email}」還沒有帳號，這個連結會建立新帳號。如果是要重設密碼，請先看 email 有沒有打錯。`}</p>}
-      {link && <InviteLink {...link} company={company} />}
+      {link && <InviteLink key={link.url} {...link} company={company} />}
       <div className="actions"><button onClick={onClose}>關閉</button></div>
     </Dialog>
   )

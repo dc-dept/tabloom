@@ -99,3 +99,46 @@ test('手機上也看得到', { timeout: 60_000 }, async () => {
   await page.waitForTimeout(500)
   await shot(page, '8-phone')
 })
+
+test('範本：每一張表都看，建立過一次之後還是會提醒；看不到的表也算', { timeout: 90_000 }, async () => {
+  const page = await world.open(browser), dialog = page.locator('dialog')
+  const pick = async () => { await start(page, '從範本開始'); await dialog.getByPlaceholder(/例如：借東西/).fill('專案進度'); await dialog.getByRole('button', { name: '專案進度' }).click() }
+  await pick()
+  await note(page).getByText('已經有「專案」').waitFor()
+  await shot(page, '9-template-new')
+  await dialog.getByRole('button', { name: '用這個範本' }).click()
+  await dialog.waitFor({ state: 'detached', timeout: 20_000 })
+  await page.reload(); await pick()
+  await dialog.getByText('已經建立過').waitFor()
+  await note(page).getByText('已經有「專案」').waitFor()
+  // 範本自己建的那幾張不算。
+  expect(await note(page).innerText()).not.toContain('範本-')
+  await shot(page, '10-template-again')
+
+  const other = await world.open(browser, { as: 'edit', email: 'maker@example.com' })
+  // 範本的第二張表和他看不到的表像，一樣要說，但只說表名、相近的欄位和負責人。
+  await load('拜訪登記', ['客戶', '拜訪日期', '談了什麼'], [['密客戶', '2026/1/2', '密內容']])
+  const { members } = await world.call('GET', '/members')
+  const me = members.find((m: { email: string }) => m.email === 'maker@example.com').userId
+  await world.call('PUT', `/members/${me}/limits/拜訪登記`, { match: 'all', filters: [], hidden: true })
+  await other.reload()
+  await start(other, '從範本開始')
+  await other.locator('dialog').getByPlaceholder(/例如：借東西/).fill('客戶與商機')
+  await other.locator('dialog').getByRole('button', { name: '客戶與商機' }).click()
+  await note(other).getByText('已經有「拜訪登記」').waitFor()
+  await shot(other, '11-template-locked')
+  await other.setViewportSize({ width: 390, height: 780 })
+  await note(other).getByText('已經有「拜訪登記」').waitFor()
+  await shot(other, '13-template-phone')
+  expect(await note(other).locator('.locked').innerText()).not.toContain('密')
+})
+
+test('設定完全不給看時，先說清楚對方建類似的表會知道有這張', { timeout: 60_000 }, async () => {
+  const page = await world.open(browser); page.setDefaultTimeout(8000)
+  await page.getByRole('button', { name: /邀請同事、設定權限/ }).click()
+  await page.getByRole('button', { name: /看得到|限制|哪些資料/ }).first().click()
+  await page.getByLabel('哪一張表').selectOption('薪資調整')
+  await page.getByLabel('完全不給看這張表').check()
+  await page.getByText('但要建類似的表時會知道有「薪資調整」').waitFor()
+  await shot(page, '12-hide')
+})

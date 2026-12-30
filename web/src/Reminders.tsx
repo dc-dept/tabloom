@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { isStale } from './CheckDialog.tsx'
 import { canKeep, type AskedOf, type DatabaseContents, type KeyChange, type Mention, type Reminder, type Report, type Notice, type WatchNews, type Quiet } from '../../shared/types.ts'
 import { planText, type PlanNotice } from '../../shared/impact.ts'
@@ -145,25 +145,4 @@ export function useFewer(duties: Duty[]) {
     <li className="notice-tools">{more > 0 && !all && <button className="link" onClick={() => setAll(true)}>再看 {more} 則</button>}<button className="link" onClick={() => last.seen!.saw(notices.map((n) => n.seen!.id))}>通知全部看過了</button></li>
   )
   return { shown, tools }
-}
-
-/** 側欄的提醒。 */
-export function Reminders({ duties, current }: { duties: Duty[]; current?: string }) {
-  const { shown, tools } = useFewer(duties)
-  if (!duties.length) return null
-  return (
-    <section className="reminders" aria-label="提醒">
-      <h2 className="hint">提醒</h2>
-      <ul>
-        {shown.map((d) => (<Fragment key={d.key}>
-          <li>
-            <button aria-current={d.view !== undefined && d.view === current ? 'page' : undefined} title={d.title} onClick={d.open}>
-              <span className={d.whole ? "whole-text" : "two-lines"}>{d.text}</span><span className="badge" data-any={d.count > 0}>{d.seen ? '新' : d.count.toLocaleString()}</span>
-            </button>
-          </li>
-          {tools(d)}
-        </Fragment>))}
-      </ul>
-    </section>
-  )
 }

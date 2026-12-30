@@ -1,5 +1,5 @@
 import type pg from 'pg'
-import { periodRange, seesAll, splitMulti, type CellValue, type Clock, type FieldEdit, type HistoryEntry, type News, type Row, type Table, type TableAdd, type TableEdit, type TableImport, type WeekTable } from '../shared/types.ts'
+import { periodRange, seesAll, splitMulti, type CellValue, type Clock, type FieldEdit, type FieldKind, type HistoryEntry, type News, type Row, type Table, type TableAdd, type TableEdit, type TableImport, type WeekTable } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { bringBack, followRows } from './comments.ts'
 import { quote, type Db } from './db.ts'
@@ -17,6 +17,12 @@ const DAYS = 365
 export interface Entry { id: string; action: HistoryEntry['action'] | 'link'; was?: string; deletedAt?: string; before?: Row; after?: Row }
 
 interface SavedUpdate { id: string; row: string; at: string; by: string; via: string | null; payload: Buffer }
+
+/** 一欄從 was 變成 now：沒有 was 是新增，沒有 now 是刪除。seen 是當時看得到這一欄、又訂閱這張表的人。 */
+export interface ColumnChange { was: { name: string; kind: FieldKind } | null; now: { name: string; kind: FieldKind } | null; seen: string[] }
+export interface ColumnStep extends ColumnChange { user: string; by: string; inside: boolean }
+/** 記欄位怎麼改的那種紀錄。 */
+export const COLUMNS = 'columns'
 
 interface Change { attnum: number; before: CellValue; after: CellValue; /** 當時是圖片或附件欄位；文字欄裡的代號不算，後來換了類型也不能從這裡打開。 */ held?: true }
 
@@ -136,6 +142,21 @@ export class RowHistory {
     this.#db = db
     this.#saved = saved
     this.#secrets = new Secrets(secret, 'tabloom row history')
+  }
+
+  /** 記下誰改了這張表的欄位，給訂閱的人看。不是某一筆的修改，所以 table_oid 是 0、row_id 是表格的編號，其他讀取紀錄的地方都讀不到。 */
+  async saveColumns(db: Db, owner: Owner, oid: string, changes: ColumnChange[]) {
+    // 調整可能花很久，記的是改好的時候，才不會算成已經看過的。
+    await db.query(`insert into tabloom.history (database_id, user_id, table_oid, row_id, action, payload, at) values ($1, $2, 0, $3, $4, $5, clock_timestamp())`,
+      [owner.database, owner.user, oid, COLUMNS, this.#secrets.encrypt(JSON.stringify(changes), owner.database)])
+  }
+
+  /** from 起這張表的欄位怎麼變了，照先後；inside 是在 to 以前。 */
+  async columns(database: string, oid: string, { from, to }: { from: string; to: string }): Promise<ColumnStep[]> {
+    const { rows } = await this.#db.query<{ user: string; by: string; inside: boolean; payload: Buffer }>(
+      `select h.user_id::text as "user", u.email as by, h.at < $4::timestamptz as inside, h.payload from tabloom.history h join tabloom.users u on u.id = h.user_id
+        where h.database_id = $1 and h.table_oid = 0 and h.row_id = $2 and h.action = '${COLUMNS}' and h.at >= $3 order by h.id`, [database, oid, from, to])
+    return rows.flatMap(({ payload, ...r }) => (this.#open(payload, database) as unknown as ColumnChange[]).map((c) => ({ ...r, ...c })))
   }
 
   async purge() {

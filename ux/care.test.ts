@@ -20,7 +20,7 @@ test('表名旁邊寫著誰負責、多久前更新；停下來的表問一次�
     for (const phone of [false, true]) {
       const page = await world.open(browser, { phone })
       page.setDefaultTimeout(8000)
-      if (!phone) await page.getByRole('button', { name: /「工作」很久沒更新/ }).first().waitFor()
+      if (!phone) { await page.locator('[data-guide=todo]').click(); await page.getByText('「工作」以前常常更新，現在 70 天沒有人改了').waitFor() }
       await page.locator('.sidebar').getByText('工作', { exact: true }).click()
       await page.locator('.checked-on').getByText('2 個月前更新').waitFor()
       await page.getByText('現在 70 天沒有人改了').waitFor()
@@ -32,7 +32,7 @@ test('表名旁邊寫著誰負責、多久前更新；停下來的表問一次�
       await page.getByText('現在 70 天沒有人改了').waitFor({ state: 'detached' })
       await page.locator('.checked-on').click()
       await page.getByRole('dialog').getByLabel('誰負責').waitFor()
-      expect(await page.getByRole('dialog').getByLabel('多久確認一次').inputValue()).toBe('36500')
+      expect(await page.getByRole('dialog').getByLabel(/^多久提醒.*確認一次/).inputValue()).toBe('36500')
       const d = shot('dialog')
       if (d) await page.screenshot(d)
     }

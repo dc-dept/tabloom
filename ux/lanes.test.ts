@@ -125,3 +125,20 @@ test('手機上按住卡片拖到別人那一排，或用「移到」選', { tim
     await expect.poll(() => now('修印表機')).toEqual({ s: '進行中', w: '林小姐' })
   } finally { await page.context().close(); await world.close() }
 })
+
+test('卡片的字很長時，每一排的欄仍然對齊上面的標題，不會拖到標題下面卻存成別的狀態', { timeout: 60_000 }, async () => {
+  const { world, now } = await repairs()
+  await world.pool.query(`update public."報修" set "事情" = '換地毯，要先把會議室的桌椅搬到走廊再請廠商量尺寸，量完請款，搬回來之前先吸塵' where "事情" = '換地毯'`)
+  const page = await world.open(browser)
+  try {
+    await go(page)
+    await page.locator('.lane li', { hasText: '領鑰匙' }).waitFor()
+    await shot(page, 'aligned')
+    const heads = await page.locator('.lanes-head h2').evaluateAll((all) => all.map((h) => Math.round(h.getBoundingClientRect().left)))
+    for (const lane of await page.locator('.lane').all()) expect(await lane.locator('.lane-cell').evaluateAll((all) => all.map((c) => Math.round(c.getBoundingClientRect().left)))).toEqual(heads)
+    const title = (await page.locator('.lanes-head h2', { hasText: '已完成' }).boundingBox())!, row = (await cell(page, '林小姐', '待處理').boundingBox())!
+    await page.locator('.lane li', { hasText: '修印表機' }).hover(); await page.mouse.down()
+    await page.mouse.move(title.x + 40, row.y + 30, { steps: 6 }); await page.mouse.move(title.x + 42, row.y + 32); await page.mouse.up()
+    await expect.poll(async () => (await now('修印表機')).s).toBe('已完成')
+  } finally { await world.close() }
+})

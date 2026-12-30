@@ -98,7 +98,7 @@ test('平台總覽只有系統管理員看得到，而且看不到表格名稱�
   expect(d.size).toBeGreaterThan(0)
   expect(d.usedAt).toBeTruthy()
   expect(d.changedAt).toBeTruthy()
-  expect(d.weekly).toBeGreaterThan(0)
+  expect(d.weekly).toBeNull()
   expect(all.servers[0]!.max).toBeGreaterThan(0)
   expect(all.health.speeds.find((s) => s.kind === 'write')!.n).toBeGreaterThan(0)
   expect(all.events.map((e) => e.action)).toEqual(expect.arrayContaining(['add', 'about']))

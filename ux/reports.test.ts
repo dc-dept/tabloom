@@ -67,10 +67,11 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：同事說這筆�
     // 不必記得去看：提醒裡就有，按了打開那一筆。
     await seer.reload()
     if (phone && !await seer.locator('.sidebar').isVisible()) await seer.getByRole('button', { name: '所有表格', exact: true }).click()
-    await seer.getByRole('button', { name: /你說「EQ-101」有錯，維護的人看過，沒有改/ }).click()
+    await seer.locator('[data-guide=todo]').click()
+    await seer.locator('.todo-line').filter({ hasText: '你說「EQ-101」有錯，維護的人看過，沒有改' }).getByRole('button').click()
     await seer.getByText('維護的人看過，沒有改：下個月才換人').waitFor()
     await shot(seer, '8-說的人看到')
     await expect.poll(async () => (await world.pool.query('select from tabloom.reports where seen')).rowCount).toBe(1)
-    await expect.poll(() => seer.getByRole('button', { name: /你說「EQ-101」有錯/ }).count()).toBe(0)
+    await expect.poll(() => seer.locator('[data-guide=todo] .count').count()).toBe(0)
   } finally { await seer.context().close(); await page.context().close(); await world.close() }
 })

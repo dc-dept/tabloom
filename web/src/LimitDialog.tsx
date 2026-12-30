@@ -146,7 +146,7 @@ export function LimitDialog({ database, member, tables, onDone, onClose }: {
         {table && ownsTable(table) && (
           <>
             <label className="toggle"><input type="checkbox" checked={!!limit.hidden} onChange={(e) => setDraft(e.target.checked ? HIDDEN : saved?.hidden ? NONE : null)} />完全不給看這張表</label>
-            {limit.hidden ? <Hint className="notice" role="status">對方不會看到「{name}」，其他表格裡連到它的欄位也不會出現。</Hint> : <>
+            {limit.hidden ? <Hint className="notice" role="status">對方看不到內容，但要建類似的表時會知道有「{name}」。那時只說表名、相近的欄位和找誰開放。其他表格裡連到它的欄位也不會出現。連名稱都要保密的，請留在草稿。</Hint> : <>
             <LimitFields key={name} database={database} table={table} limit={limit} who={member.email} preview={(l) => account.previewLimit(database, member.userId, name, l)} onChange={setDraft} />
             </>}
           </>

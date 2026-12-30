@@ -103,6 +103,13 @@ test('負責的人停用後先由管理者顧著，不自動換人；只有管�
   await active('maker', true); maker = await signIn('maker@example.com')
 })
 
+test('已經刪除、還能救回的表不算他負責的', async () => {
+  await make(maker, '不要的')
+  expect((await hit<Duties>(owner, 'GET', `/api/users/${ids.maker}/duties`)).tables).toBe(1)
+  await call(maker, 'DELETE', '/tables/不要的')
+  expect((await hit<Duties>(owner, 'GET', `/api/users/${ids.maker}/duties`)).tables).toBe(0)
+})
+
 test('移除或改成只能看的人，原本負責的表也找得到', async () => {
   await make(maker, '退貨')
   await call(owner, 'PATCH', `/members/${ids.maker}`, { access: 'view' })

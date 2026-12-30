@@ -123,3 +123,12 @@ test('一筆的幾格一起比對，但不會把前一格的尾巴和下一格�
   // 中間隔著符號，讀音一樣也找得到。
   expect(names(await find('同線全'))).toEqual({ 零件: ['鋼索'] })
 })
+
+test('只有連結、日期、數字的表也找得到，不會說它沒有找完', async () => {
+  const [one] = (await call('POST', `/databases/${db}/tables/員工/query`, { match: 'all', filters: [], sorts: [], search: '陳小華', limit: 1, offset: 0 })).rows
+  await call('POST', `/databases/${db}/tables`, { name: '值班', fields: [{ name: '誰', kind: 'link', linkTable: '員工' }, { name: '日期', kind: 'date' }, { name: '時數', kind: 'number' }] })
+  await call('POST', `/databases/${db}/tables/值班/rows`, { values: { 誰: one.id, 日期: '2026-12-28', 時數: 8 } })
+  const r = await find('陳小華')
+  expect(r.unfinished).toEqual([])
+  expect(r.tables.map((t) => t.table)).toContain('值班')
+})

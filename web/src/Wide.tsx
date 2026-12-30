@@ -44,7 +44,10 @@ export function axisText(f: Field, { key, label }: ChartKey, every: Every, all: 
 /** 正在看的這一頁，以及現在再讀一次。 */
 export function useWide(table: Table, { config, search, version, within }: LayoutProps['query'], wide: WideConfig, more: { sheet?: string | null; at?: string; offset: number; limit?: number }) {
   const api = useApi(), again = useContext(Again)
-  const [page, setPage] = useState<WidePage | null>(null), [error, setError] = useState('')
+  const shape = JSON.stringify([wide.rows, wide.column, wide.cells, wide.every, wide.blocks, wide.sheet])
+  // 換了排法、新的還沒讀到時，舊的那一頁欄和列都對不上，不能拿來畫。
+  const [held, setHeld] = useState<{ shape: string; page: WidePage } | null>(null), [error, setError] = useState('')
+  const page = held?.shape === shape ? held.page : null, setPage = (p: WidePage) => setHeld({ shape, page: p })
   const { match, filters } = config
   const body = JSON.stringify({ match, filters, within, search, wide, limit: PAGE, ...more })
   const read = useCallback(() => api.wide(table.name, JSON.parse(body)), [api, table.name, body])
@@ -217,7 +220,7 @@ function Sheet(props: SheetProps) {
       {page && page.left > 0 && <Hint className="hint wide-left">還有 {page.left} 欄太多了沒有列出來，請用篩選縮小範圍。</Hint>}
       {asking && page && <KeyDialog field={asking === 'row' ? leads[0]! : column} column={asking === 'column'} onClose={() => setAsking(null)} onDone={(k) => {
         setAsking(null)
-        if (asking === 'row') setNewLines((l) => [...l, [k, ...leads.slice(1).map(() => ({ key: null, label: null }))]])
+        if (asking === 'row') setNewLines((l) => [...l, [isDay(leads[0]!) && k.key ? { ...k, key: periodKey(k.key.slice(0, 10), every) } : k, ...leads.slice(1).map(() => ({ key: null, label: null }))]])
         else setNewColumns((c) => [...c, k])
       }} />}
     </div>

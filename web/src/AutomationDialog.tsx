@@ -31,7 +31,7 @@ export function AutomationDialog({ table, tables, owner, onClose, onDone }: Prop
     onClose={() => (list?.length ? setEditing(null) : onClose())}
     onDone={(text, id, sends) => { if (sends) { setEditing(null); setOutside(id); void load().catch(() => {}) } else { onClose(); onDone(text) } }} />
   return (
-    <Dialog title={`「${table.name}」的自動化`} use="automate" onClose={onClose}>
+    <Dialog title={`「${table.name}」的自動化`} onClose={onClose}>
       {!list && !failed && <p className="hint">讀取中…</p>}
       <ul className="automations">
         {list?.map((a) => {
@@ -43,7 +43,7 @@ export function AutomationDialog({ table, tables, owner, onClose, onDone }: Prop
                 <p>{a.config ? `變成${conditionText(a.config, table.fields)}時，${doingText(a.config)}` : '內容和你看不到的表格有關。'}</p>
                 {a.error && <p className="error">{a.active ? '上次沒有做成：' : '已經停下來：'}{a.error}</p>}
                 {!!a.unsent && <p className="error">有 {a.unsent} 筆沒有通知到其他系統{owner ? '' : '，請管理者處理'}。</p>}
-                <Hint>{a.last ? `上次在 ${when.format(new Date(a.last.at))}，${[a.last.told && `通知 ${a.last.told} 人`, a.last.made && `新增 ${a.last.made} 筆`, a.last.sent && `送出 ${a.last.sent} 筆`].filter(Boolean).join('、') || (a.config ? '沒有要做的' : '做過一次')}${a.last.note ? `。${a.last.note}` : ''}` : '還沒有遇到符合的'}{a.by && `　用 ${personName(a.by)} 的權限做`}</Hint>
+                <Hint>{a.last ? `上次在 ${when.format(new Date(a.last.at))}，${[a.last.told && `通知 ${a.last.told} 人`, a.last.made && `新增 ${a.last.made} 筆`, a.last.sent && !a.unsent && `送出 ${a.last.sent} 筆`].filter(Boolean).join('、') || (a.config ? '沒有要做的' : '做過一次')}${a.last.note ? `。${a.last.note}` : ''}` : '還沒有遇到符合的'}{a.by && `　用 ${personName(a.by)} 的權限做`}</Hint>
               </div>
               <div className="automation-tools">
                 <label className="toggle"><input type="checkbox" checked={a.active} disabled={busy || (!a.active && (locked || !!a.error))} onChange={(e) => { const on = e.target.checked; run(() => api.turnAutomation(a.id, on)) }} />啟用</label>
@@ -145,14 +145,15 @@ function Edit({ table, tables, owner, people, was, title, onClose, onDone }: Omi
             <Hint>看不到那一筆的人不會收到。自己改的不會通知自己。</Hint>
           </div>}
           <label className="toggle"><input type="checkbox" checked={!!create} disabled={!targets.length} onChange={(e) => {
-            const first = targets.find((t) => t.fields.some((f) => f.linkTable === table.name && canFill(f))) ?? (targets.length === 1 ? targets[0] : undefined)
+            // 不替他選同一張表：做完一件就會多一筆一樣的。
+            const others = targets.filter((t) => t.name !== table.name), first = others.find((t) => t.fields.some((f) => f.linkTable === table.name && canFill(f))) ?? (others.length === 1 ? others[0] : undefined)
             setCreate(e.target.checked ? { table: first?.name ?? '', values: first ? guess(table, first) : [] } : undefined)
           }} />
             <span>在另一張表新增一筆<span className="hint">{targets.length ? '例如案子完成了，就在「驗收」加一筆' : '你沒有可以新增資料的表'}</span></span></label>
           {create && <div className="automate-part">
             <label>新增到哪張表？<select value={create.table} onChange={(e) => setCreate({ table: e.target.value, values: guess(table, tables.find((t) => t.name === e.target.value)!) })}>
               {!create.table && <option value="" disabled>請選擇</option>}
-              {targets.map((t) => <option key={t.name}>{t.name}</option>)}
+              {targets.toSorted((a, b) => Number(a.name === table.name) - Number(b.name === table.name)).map((t) => <option key={t.name} value={t.name}>{t.name}{t.name === table.name && '（就是這張表）'}</option>)}
             </select></label>
             {to && <Fills from={table} to={to} values={create.values} onChange={(values) => setCreate({ ...create, values })} />}
           </div>}

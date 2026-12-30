@@ -7,7 +7,10 @@ import type { Target } from './digest.ts'
 import { UserError } from './errors.ts'
 import type { RowHistory } from './history.ts'
 import type pg from 'pg'
-import { nameOf } from './history.ts'
+import { columnText } from '../shared/columns.ts'
+import { columnNews, reshapedBy } from './columnNews.ts'
+import { COLUMNS, nameOf } from './history.ts'
+import { columnNumbers } from './limits.ts'
 import { read, tableNames } from './pins.ts'
 import { localTime } from './teams.ts'
 import { DAYS, tableOid, type Owner } from './trash.ts'
@@ -38,13 +41,16 @@ const touched = (since: string, to: string) => `h.database_id = w.database_id an
 /** 別人在這段時間替整張表貼了告示，而且還貼著。 */
 const signed = (since: string, to: string) => `s.database_id = w.database_id and s.table_oid = w.table_oid and w.row_id is null and s.user_id is distinct from w.user_id and s.ends > now() and s.at >= ${since} and s.at < ${to}`
 const hasSign = (since: string, to: string) => `exists (select from tabloom.signs s where ${signed(since, to)})`
+/** 別人在這段時間改了整張表的欄位；見 history.ts 的 saveColumns。 */
+const reshaped = (since: string, to: string) => `h.database_id = w.database_id and h.table_oid = 0 and h.row_id = w.table_oid::text and h.action = '${COLUMNS}' and w.row_id is null and h.user_id <> w.user_id and h.at >= ${since} and h.at < ${to}`
+const hasColumns = (since: string, to: string) => `exists (select from tabloom.history h where ${reshaped(since, to)})`
 const times = (since: string, to: string) => `(select count(*)::int from (select from tabloom.history h where ${touched(since, to)} limit ${MANY + 1}) x) as n`
 const LIVE = `(w.gone is null or w.gone > '-infinity')`
 /** 訂了整張表，就不必再為其中一筆另外通知一次。 */
 const covered = (more = '') => `(w.row_id is not null and exists (select from tabloom.watches t where t.user_id = w.user_id and t.database_id = w.database_id and t.table_oid = w.table_oid and t.row_id is null ${more}))`
 
 const NOTHING = { added: 0, names: [], changed: 0, fields: [], edits: [], removed: 0, people: [] }
-interface Pending { id: string; oid: string; row: string | null; since: string; to: string; gone: boolean; /** 別人動過幾次，最多數到 MANY 多一次。 */ n: number; /** 有新貼的告示。 */ signed: boolean }
+interface Pending { id: string; oid: string; row: string | null; since: string; to: string; gone: boolean; /** 別人動過幾次，最多數到 MANY 多一次。 */ n: number; /** 有新貼的告示。 */ signed: boolean; /** 有人改了欄位。 */ reshaped: boolean }
 interface Mailing extends Pending { database: string; name: string; user: string; email: string; mail: WatchMail; zone: string; first: string; sent: string | null }
 
 export class Watches {
@@ -107,24 +113,63 @@ export class Watches {
   /** 有沒有人動過他訂閱的東西。畫面常常來問，大多數時候沒有，不必連到使用者的資料庫。 */
   async pending(owner: Owner): Promise<Pending[]> {
     const since = `greatest(w.seen_at, now() - interval '${BACK} days')`, to = `now() - interval '${SETTLE} seconds'`
-    return (await this.#db.query<Pending>(`select w.id::text, w.table_oid::text as oid, w.row_id as row, ${iso(since)} as since, ${iso(to)} as "to", w.gone is not null as gone, ${times(since, to)}, ${hasSign(since, to)} as signed from tabloom.watches w
-      where w.database_id = $1 and w.user_id = $2 and ${LIVE} and not ${covered()} and (exists (select from tabloom.history h where ${touched(since, to)}) or ${hasSign(since, to)}) order by w.id`, [owner.database, owner.user])).rows
+    return (await this.#db.query<Pending>(`select w.id::text, w.table_oid::text as oid, w.row_id as row, ${iso(since)} as since, ${iso(to)} as "to", w.gone is not null as gone, ${times(since, to)}, ${hasSign(since, to)} as signed, ${hasColumns(since, to)} as reshaped from tabloom.watches w
+      where w.database_id = $1 and w.user_id = $2 and ${LIVE} and not ${covered()} and (exists (select from tabloom.history h where ${touched(since, to)}) or ${hasSign(since, to)} or ${hasColumns(since, to)}) order by w.id`, [owner.database, owner.user])).rows
   }
 
   /** 看過之後別人改了什麼，用他自己的權限算；看不到的修改就像沒有發生。 */
   async news({ db, cat, email }: Target, owner: Owner, pending: Pending[]): Promise<WatchNews[]> {
     const names = await tableNames(db, cat), out: WatchNews[] = []
-    for (const { id, oid, row, since, to, gone, n, signed: posted } of pending) {
+    for (const { id, oid, row, since, to, gone, n, signed: posted, reshaped: altered } of pending) {
       const name = names.get(oid), table = name === undefined ? undefined : cat.table(name)
       if (!table?.primaryKey) continue
       // 只看得到一部分的人照樣逐筆算，才不會從「改了很多」知道有他看不到的修改。
       const news = n > MANY && seesAll(table) ? { ...NOTHING, table: table.name, tooMany: true as const } : await this.#history.changes(db, cat, table, owner, { from: since, to, ...(row !== null && { row, gone }) }, email)
       // 告示寫給看得到這張表的每個人看，所以只看得到一部分的人也通知。
       const sign = posted && table.sign ? { text: table.sign.text, until: table.sign.until, by: table.sign.by } : undefined
-      if (news || sign) out.push({ id, table: table.name, row, label: null, at: to, news: news ?? { ...NOTHING, table: table.name }, ...(sign && { sign }) })
+      const columns = altered ? columnNews(await this.#history.columns(owner.database, oid, { from: since, to }), table, owner.user) : []
+      if (news || sign || columns.length) out.push({ id, table: table.name, row, label: null, at: to, news: news ?? { ...NOTHING, table: table.name }, ...(sign && { sign }), ...(columns.length > 0 && { columns }) })
     }
     const labels = await this.#labels(db, cat, out.flatMap((n) => (n.row !== null && !n.news.removed ? { table: n.table, row: n.row } : [])))
     return out.map((n) => ({ ...n, label: n.row === null ? null : labels.get(JSON.stringify([n.table, n.row])) ?? null }))
+  }
+
+  /**
+   * 調整欄位之前先看有誰訂閱、各自看得到哪些欄位：刪掉之後就查不出來了。回傳的在調整好、還沒提交時呼叫，記下怎麼變了。
+   * 要在開始調整之前做，用的是每個人自己的連線，才不會和調整互相等。
+   */
+  async reshaping({ database, user }: Owner, /** 先確認他真的能改，才去讀每位訂閱者的結構；不能改的在這裡就會擋下。 */ allowed: () => Promise<Catalog>, name: string | undefined): Promise<((tx: pg.PoolClient, was: Catalog) => Promise<(settings: Db, now: Catalog) => Promise<void>>) | null> {
+    const { rows } = await this.#db.query<{ user: string; same: string[]; oids: string[] }>(
+      // 同一個群組的人權限一樣，讀一次就好。
+      `select min(w.user_id)::text as user, array_agg(distinct w.user_id::text) as same, array_agg(distinct w.table_oid::text) as oids
+         from tabloom.watches w join tabloom.members m on m.database_id = w.database_id and m.user_id = w.user_id
+        where w.database_id = $1 and w.user_id <> $2 and w.row_id is null group by coalesce('group ' || m.share_id, w.user_id::text)`, [database, user])
+    if (!rows.length) return null
+    const mine = await allowed()
+    // 改一張表的欄位，只會連帶動到用到它的那幾張。
+    const near = new Set(mine.tables.filter((t) => t.name === name || t.fields.some((f) => [f.linkTable, f.via?.table, f.rollup?.table, f.cell?.table].includes(name))).map((t) => t.name))
+    const seen = new Map<string, Map<string, string[]>>(), oids = new Set(rows.flatMap((r) => r.oids))
+    const here = new Set(near.size ? [...await tableNames((await this.#open(database, user)).db, mine)].flatMap(([oid, n]) => (near.has(n) ? oid : [])) : [])
+    for (const r of rows.filter((r) => r.oids.some((oid) => here.has(oid)))) {
+      // 打不開的人（已經移除、停用）當作什麼都看不到，不能讓別人因此改不了欄位。
+      const target = await this.#open(database, r.user).catch(() => null)
+      const names = target && await tableNames(target.db, target.cat).catch(() => null)
+      if (names) for (const oid of r.oids) for (const f of names.has(oid) ? target!.cat.table(names.get(oid)!).fields : []) {
+        const fields = seen.get(oid) ?? new Map<string, string[]>()
+        seen.set(oid, fields.set(f.name, [...fields.get(f.name) ?? [], ...r.same]))
+      }
+    }
+    return async (tx, was) => {
+      const before = await columnNumbers(tx, was, was.tables)
+      return async (settings, now) => {
+        const after = new Map([...await columnNumbers(tx, now, now.tables)].map(([, t]) => [String(t.oid), t.fields]))
+        for (const [, { oid, fields }] of before) {
+          const id = String(oid), next = after.get(id)
+          const changes = next && oids.has(id) ? reshapedBy(fields, next).map((c) => ({ ...c, seen: c.was ? seen.get(id)?.get(c.was.name) ?? [] : [] })) : []
+          if (changes.length) await this.#history.saveColumns(settings, { database, user }, id, changes)
+        }
+      }
+    }
   }
 
   /** 只算看到的那個時候以前的；看的時候又有人改，下次還會通知。 */
@@ -147,10 +192,10 @@ export class Watches {
     const since = `greatest(w.mailed_at, w.seen_at, $1::timestamptz - interval '${BACK} days')`, to = `($1::timestamptz - interval '${SETTLE} seconds')`
     const { rows } = await this.#db.query<Mailing>(
       `select w.id::text, w.table_oid::text as oid, w.row_id as row, w.mail, w.zone, w.database_id::text as database, d.name, u.id::text as "user", u.email,
-              ${iso(since)} as since, ${iso(to)} as "to", w.gone is not null as gone, ${times(since, to)}, ${hasSign(since, to)} as signed, ${iso('f.first')} as first, ${iso('w.sent_at')} as sent
+              ${iso(since)} as since, ${iso(to)} as "to", w.gone is not null as gone, ${times(since, to)}, ${hasSign(since, to)} as signed, ${hasColumns(since, to)} as reshaped, ${iso('f.first')} as first, ${iso('w.sent_at')} as sent
          from tabloom.watches w join tabloom.users u on u.id = w.user_id and u.active join tabloom.databases d on d.id = w.database_id and d.state <> 'archived'
            join tabloom.members m on m.database_id = w.database_id and m.user_id = w.user_id
-           cross join lateral (select least((select min(h.at) from tabloom.history h where ${touched(since, to)}), (select min(s.at) from tabloom.signs s where ${signed(since, to)})) as first) f
+           cross join lateral (select least((select min(h.at) from tabloom.history h where ${touched(since, to)}), (select min(s.at) from tabloom.signs s where ${signed(since, to)}), (select min(h.at) from tabloom.history h where ${reshaped(since, to)})) as first) f
         where w.mail <> 'no' and ${LIVE} and not ${covered(`and t.mail <> 'no'`)} and f.first is not null order by w.id`, [now])
     const people = new Map<string, Mailing[]>()
     for (const r of rows) people.set(`${r.database} ${r.user}`, [...people.get(`${r.database} ${r.user}`) ?? [], r])
@@ -182,16 +227,16 @@ function morning(at: Date, zone: string) {
   return hour < MORNING ? new Date(Date.parse(today) - 86_400_000).toISOString().slice(0, 10) : today
 }
 
-/** 信會留在 tabloom 外面，所以只寫是哪幾筆、改了哪幾欄，不寫內容；告示本來就是要給大家看的，所以寫出來。 */
+/** 信會留在 tabloom 外面，所以只寫是哪幾筆、改了哪幾欄、欄位怎麼變，不寫內容；告示本來就是要給大家看的，所以寫出來。 */
 function letter(all: WatchNews[], database: string, home: string): Message {
   const one = all.length === 1 ? all[0]! : null
   return {
     title: one ? `「${one.label ?? one.table}」${one.sign ? '貼了告示' : '有變動'}` : `你訂閱的 ${all.length} 項有變動`,
-    lines: all.flatMap(({ table, row, label, news, sign }): Line[] => {
+    lines: all.flatMap(({ table, row, label, news, sign, columns = [] }): Line[] => {
       const url = `${home}/${encodeURIComponent(table)}`, by = news.people.length ? `（${news.people.slice(0, 3).map((p) => p.split('@')[0]).join('、')}${news.people.length > 3 ? ` 等 ${news.people.length} 人` : ''}）` : ''
       if (row !== null) return [news.removed ? { text: table, url, note: '你訂閱的那一筆已經刪除' } : { text: label ?? table, url: `${url}?row=${encodeURIComponent(row)}`, note: `${news.added ? '救回來了' : news.fields.length ? `改了${news.fields.map((f) => `「${f.field}」`).join('')}` : '有變動'}${by}` }]
       const changed = news.tooMany || news.added || news.changed || news.removed
-      return [...(sign ? [{ text: table, url, note: `貼了告示：${sign.text}` }] : []), ...(!changed ? [] : [{ text: table, url, note: news.tooMany ? '改了很多' : `${countText(news)}${by}` }]), ...named('新增', news.names.map((n) => withoutRefs(n.name ?? '未命名')), news.added), ...named('修改', changedRows(news), news.changed)]
+      return [...(sign ? [{ text: table, url, note: `貼了告示：${sign.text}` }] : []), ...columns.map((c) => ({ text: table, url, note: `${c.by.map((p) => p.split('@')[0]).join('、')}${columnText(c)}` })), ...(!changed ? [] : [{ text: table, url, note: news.tooMany ? '改了很多' : `${countText(news)}${by}` }]), ...named('新增', news.names.map((n) => withoutRefs(n.name ?? '未命名')), news.added), ...named('修改', changedRows(news), news.changed)]
     }),
     more: `資料庫「${database}」。內容照你的權限產生，自己改的不算。不想再收到：打開 tabloom，按左下角的帳號，選「我的訂閱」。`,
     link: { text: '打開 tabloom', url: one ? `${home}/${encodeURIComponent(one.table)}${one.row !== null && !one.news.removed ? `?row=${encodeURIComponent(one.row)}` : ''}` : home },

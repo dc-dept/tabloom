@@ -19,7 +19,7 @@ export const launch = () => chromium.launch({
   // CI 用系統的 Chrome；其他環境用 CHROME_PATH 指定。
   ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' }),
   // 剪貼簿只有加密連線能用，測試時當作有加密。
-  args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`, `--unsafely-treat-insecure-origin-as-secure=*.tabloom.example`, /* 截這個畫面時不必等人按「允許」，沒有人看得到那個視窗。 */ '--auto-accept-this-tab-capture'],
+  args: ['--lang=zh-TW', `--host-resolver-rules=MAP ${HOST} 127.0.0.1`, `--unsafely-treat-insecure-origin-as-secure=*.tabloom.example`, /* 截這個畫面時不必等人按「允許」，沒有人看得到那個視窗。 */ '--auto-accept-this-tab-capture'],
 })
 
 async function copyTemplate() {
@@ -46,7 +46,11 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, playg
     if (!r!.n) break
     await new Promise((done) => setTimeout(done, 100))
   }
-  if (!big) await pool.query('drop schema if exists tabloom cascade; drop schema if exists public cascade; create schema public')
+  if (!big) {
+    const wipe = () => pool.query('drop schema if exists tabloom cascade; drop schema if exists public cascade; create schema public')
+    // 電腦很忙時等不到就先清了，撞在一起的話 PostgreSQL 會擋下其中一邊（40P01），再清一次。
+    await wipe().catch(async (e: { code?: string }) => { if (e.code !== '40P01') throw e; await new Promise((done) => setTimeout(done, 1000)); await wipe() })
+  }
   // 測試區重建前留下的那一份。
   if (!big) for (const { name } of (await pool.query<{ name: string }>(`select nspname as name from pg_namespace where nspname ~ '^tabloom_(next|before)_'`)).rows) await pool.query(`drop schema "${name}" cascade`)
   const url = `http://${HOST}:${port || 3000}`
@@ -124,6 +128,8 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, playg
     // 打不開的照片馬上就失敗，不必等網路。
     await context.route('https://missing.tabloom.example/**', (route) => route.abort())
     if (!first) await context.addInitScript(() => localStorage.setItem('tabloom:welcomed', '1'))
+    // 第一次用到某個功能時的提示，只有要測導讀時才出現，不然會擋住要測的畫面。
+    if (!tour) await context.addInitScript(() => localStorage.setItem('tabloom:nudged', JSON.stringify({ told: ['find', 'edit', 'build', 'links', 'views', 'remind', 'share', 'out', 'admin'] })))
     // 手機上有東西太寬時，整頁會被撐寬、往旁邊偏；自動操作照樣按得到，所以要另外看著。
     if (phone) await context.addInitScript(() => {
       // 只看整頁，不看裡面預覽紙張的那一格。

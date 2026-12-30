@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { SplitSuggestion, Table } from '../../shared/types.ts'
 import { HowMany } from './Advice.tsx'
 import { useApi } from './api.ts'
 import { tableHref } from './place.ts'
-import { arrange, linksOf, neighborsOf, type Edge } from './diagram.ts'
+import { arrange, lineKey, linksOf, neighborsOf, sentenceOf, type Edge } from './diagram.ts'
 import { Diagram, keyOf, type Focus } from './RelationDiagram.tsx'
 import { useAction } from './dialogs.tsx'
 import { forgetFor } from './history.ts'
@@ -42,8 +42,8 @@ export function LinkedRow({ db, table, tables, onMap }: { db: string; table: Tab
 }
 
 /** 畫出每張表記了什麼、怎麼連在一起，也在這裡連起兩張表或拆開重複的內容。 */
-export function Relations({ db, tables, start, canCreate, reload, onOpen, onClose }: {
-  db: string; /** 從哪張表打開的，先亮出和它有關的。 */ start: string | null; tables: Table[]; canCreate: boolean; reload: () => Promise<void>
+export function Relations({ db, tables, start, near, canCreate, reload, onOpen, onClose }: {
+  db: string; /** 從哪張表打開的，先亮出和它有關的。 */ start: string | null; /** 正在看的表，圖從這裡開始看。 */ near: string | null; tables: Table[]; canCreate: boolean; reload: () => Promise<void>
   onOpen: (table: string) => void; onClose: () => void
 }) {
   const api = useApi()
@@ -56,6 +56,11 @@ export function Relations({ db, tables, start, canCreate, reload, onOpen, onClos
   const [wanted, setPicked] = useState(start)
   /** 沒有連結的表不在圖上，不能亮。 */
   const picked = boxes.some((b) => b.table.name === wanted) ? wanted : null
+  const [lined, setLined] = useState<string | null>(null)
+  const line = diagram.lines.find((l) => lineKey(l) === lined)
+  const told = useRef<HTMLParagraphElement>(null)
+  useEffect(() => { if (lined) told.current?.scrollIntoView({ block: 'nearest' }) }, [lined])
+  const pick = (name: string | null) => { setPicked(name); setLined(null) }
   const toggle = (name: string) => setOpen((o) => { const next = new Set(o); if (!next.delete(name)) next.add(name); return next })
   const listed = picked ? edges.filter((e) => e.from === picked || e.to === picked) : edges
   const [connecting, setConnecting] = useState(false)
@@ -99,10 +104,12 @@ export function Relations({ db, tables, start, canCreate, reload, onOpen, onClos
       {boxes.length > 0 ? (
         <div className="relation-map" data-aside={alone.length > 0 || undefined}>
           <div>
-            <Diagram diagram={diagram} focus={focus} picked={picked} open={open} onFocus={setFocus} onPick={setPicked} onToggle={toggle} />
+            <Diagram diagram={diagram} near={start ?? near} focus={focus} picked={picked} line={line ? lined : null} open={open} onFocus={setFocus} onPick={pick} onToggle={toggle}
+              onLine={(l) => { setLined(lineKey(l)); if (picked && l.from !== picked && l.to !== picked) setPicked(null) }} />
+            <div role="status" className="told">{line && <p ref={told}>{sentenceOf(line)}<span className="hint">（{line.from}的{line.fields.map((f) => `「${f}」`).join('、')}）</span></p>}</div>
             <div className="picked-head">
               <h2>{picked ? `「${picked}」怎麼連` : '怎麼連的'}</h2>
-              {picked && <><button onClick={() => onOpen(picked)}>打開「{picked}」</button><button className="link" onClick={() => setPicked(null)}>看全部</button></>}
+              {picked && <><button onClick={() => onOpen(picked)}>打開「{picked}」</button><button className="link" onClick={() => pick(null)}>看全部</button></>}
             </div>
             <ul className="links">
               {listed.map((e) => <li key={keyOf(e)} tabIndex={0} {...watch({ edge: keyOf(e) })}>{explain(e)}<span className="hint">（{e.from}的「{e.field}」）</span></li>)}

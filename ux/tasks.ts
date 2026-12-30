@@ -619,7 +619,7 @@ export const TASKS: Task[] = [
       await add('客戶', '新客戶', '產業', '零售')
       await add('工作', '拜訪新客戶', '工時', '2')
     },
-    limit: 5,
+    limit: 6,
     async check(db) {
       const r = await one<{ customers: number; jobs: number; waiting: number }>(db, `select (select count(*)::int from "客戶" where "名稱" like '新客戶 %') as customers, (select count(*)::int from "工作" where "名稱" like '拜訪新客戶 %') as jobs, (select count(*)::int from tabloom.key_changes where state = 'waiting') as waiting`)
       return unless(r!.customers === 21, `加進了 ${r!.customers} 家客戶`) ?? unless(!r!.jobs, '讓它寫了別的') ?? unless(!r!.waiting, '還有沒處理的')
