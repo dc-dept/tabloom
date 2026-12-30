@@ -50,7 +50,7 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：同事說這筆�
     // 復原之後，這一件也回來。
     await page.getByRole('button', { name: '復原' }).click()
     await card.getByText('林美華').waitFor()
-    expect((await now())[0]).toBe('王小明 5 樓')
+    await expect.poll(async () => (await now())[0]).toBe('王小明 5 樓')
     // 打開那一筆也能按。
     await card.getByRole('button', { name: '打開來改' }).click()
     await page.locator('.panel').getByRole('button', { name: '照這樣改' }).waitFor()

@@ -77,6 +77,9 @@ test('排班格：空格點一下填人，拖到別天是同一筆改日期，�
     expect((await world.pool.query(`select id from 值班 where 值班人 = '王小明'`)).rows).toEqual([was])
     await page.keyboard.press('Control+z')
     await expect.poll(duty).toEqual(before)
+    // 等畫面也換回來再接著排，不然撞期會照還沒換回來的畫面判斷。
+    await page.getByText(/^已復原：.*改回原本/).waitFor()
+    await spot(page, '12-30', '晚班').locator('.roster-block').waitFor({ state: 'detached' })
     await spot(page, '12-28', '早班').locator('.roster-block').waitFor()
     // 同一格可以再加一筆，兩筆都看得到；同一天已經排過的會說。
     await spot(page, '12-28', '晚班').getByRole('button', { name: /新增/ }).click()
