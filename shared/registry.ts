@@ -60,7 +60,7 @@ export interface Order extends OrderInput { id: string; at: string; email: strin
 export interface Orders { auto: boolean; orders: Order[] }
 
 /** 一打開就問負責人的事。 */
-export interface Asked { id: string; name: string; /** take 是負責人的帳號停用了，問代理人要不要接手。 */ question: Question | 'take'; /** 從什麼時候開始沒有人用。 */ since: string; manager: string }
+export interface Asked { id: string; name: string; /** take 是負責人的帳號停用了，問代理人要不要接手；stuck 是沒有代理人，請系統管理員處理。 */ question: Question | 'take' | 'stuck'; /** 從什麼時候開始沒有人用。 */ since: string; manager: string }
 
 /** 每位成員都看得到的部分，加上負責人才有的。 */
 export interface About extends AboutInput {
@@ -102,7 +102,7 @@ export interface About extends AboutInput {
   }
 }
 
-export type RiskCode = 'down' | 'ownerGone' | 'noDeputy' | 'noAbout' | 'question' | 'superuser' | 'leavers' | 'staleKeys' | 'secretOut' | 'outside' | 'exports' | 'connections'
+export type RiskCode = 'down' | 'ownerGone' | 'noDeputy' | 'noAbout' | 'question' | 'superuser' | 'leavers' | 'staleKeys' | 'secretOut' | 'outside' | 'exports' | 'connections' | 'drafts'
 /** n 是幾個；at 是從什麼時候；text 是補充。 */
 export interface Risk { code: RiskCode; n?: number; at?: string; text?: string }
 /** 會用不了或沒有人能處理的，排在前面。 */

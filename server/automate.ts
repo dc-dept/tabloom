@@ -7,7 +7,7 @@ import { quote, transaction, type Db } from './db.ts'
 import { explainConnectError, explainPgError, isPgError, UserError } from './errors.ts'
 import { nameOf, type Entry, type RowHistory } from './history.ts'
 import { HANDED, type Hooks } from './hooks.ts'
-import { limitsOn } from './limits.ts'
+import { comesLater, limitsOn } from './limits.ts'
 import { read } from './pins.ts'
 import { filterSql, getRows, holdAdd, insertRows, Params } from './rows.ts'
 import { explainViolation } from './rules.ts'
@@ -76,32 +76,33 @@ export function checkAutomation(cat: Catalog, table: Table, { filters, notify, c
 }
 
 /** 哪些人看不到這一欄的全部內容；named 是連到別筆時，連那一筆的名稱也算。 */
-async function unseenBy(cat: Catalog, table: Table, name: string, named: boolean, passed: string[] = []) {
+async function unseenBy(cat: Catalog, table: Table, name: string, named: boolean, later: boolean, passed: string[] = []) {
   const field = cat.field(table, name), found = new Map<string, string>()
   // 算出來的看得到結果就推得回去；不知道怎麼算的（在 tabloom 之外建立的、帶出來的），任何一欄看不到都算。
   const known = !isBorrowed(field) && (!field.readonly || field.primaryKey || !!field.formula)
   const needs = new Set([name, ...(field.formula ? formulaDepends(table.fields, field.formula) : [])])
-  for (const { user, email, limit } of await limitsOn(cat, table)) if (limit.hidden || limit.filters.length) found.set(user, email)
+  for (const { user, email, limit } of await limitsOn(cat, table, later)) if (limit.hidden || limit.filters.length) found.set(user, email)
+  const limits = (name: string) => (later ? cat.meta.savedLimits(name) : cat.meta.limits(name))
   // 欄位只看這張表自己的；寬表的欄位只是同名。
-  for (const { user, email, limit } of await cat.meta.limits(table.name)) if (Object.keys(limit.columns ?? {}).some((c) => !known || needs.has(c))) found.set(user, email)
+  for (const { user, email, limit } of await limits(table.name)) if (Object.keys(limit.columns ?? {}).some((c) => !known || needs.has(c))) found.set(user, email)
   if (!named || !field.linkTable || passed.includes(field.linkTable)) return found
   const target = cat.tables.find((t) => t.name === field.linkTable), label = target && (target.labelField ?? target.primaryKey)
-  if (target && label) for (const [user, email] of await unseenBy(cat, target, label, true, [...passed, table.name])) found.set(user, email)
+  if (target && label) for (const [user, email] of await unseenBy(cat, target, label, true, later, [...passed, table.name])) found.set(user, email)
   // 設定的人自己也看不到那張表。
-  else for (const { user, email } of await cat.meta.limits(field.linkTable)) found.set(user, email)
+  else for (const { user, email } of await limits(field.linkTable)) found.set(user, email)
   return found
 }
 
 /** 誰會因為自動新增，看到原本看不到的內容。條件用到的也算：只要看得到多了一筆，就猜得出來。 */
 async function whoSees(cat: Catalog, table: Table, { filters, create }: AutomationConfig) {
   if (!create) return []
-  const to = cat.table(create.table), there = await limitsOn(cat, to), own = await cat.meta.limits(to.name), found = new Set<string>()
+  const to = cat.table(create.table), later = await comesLater(cat, to.name), there = await limitsOn(cat, to, later), own = await (later ? cat.meta.savedLimits(to.name) : cat.meta.limits(to.name)), found = new Set<string>()
   const reads = (user: string, field?: string) => !there.some((l) => l.user === user && l.limit.hidden) && !(field !== undefined && own.some((l) => l.user === user && l.limit.columns?.[field] === 'hide'))
-  for (const { field } of filters) for (const [user, email] of await unseenBy(cat, table, field, true)) if (reads(user)) found.add(email)
+  for (const { field } of filters) for (const [user, email] of await unseenBy(cat, table, field, true, later)) if (reads(user)) found.add(email)
   for (const { from, field } of create.values) {
     if (from === undefined) continue
     // 填進連結欄位時只存編號，名稱由看的人用自己的權限讀。
-    for (const [user, email] of await unseenBy(cat, table, from, !cat.field(to, field).linkTable)) if (reads(user, field)) found.add(email)
+    for (const [user, email] of await unseenBy(cat, table, from, !cat.field(to, field).linkTable, later)) if (reads(user, field)) found.add(email)
   }
   return [...found].sort()
 }

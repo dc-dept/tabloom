@@ -7,7 +7,7 @@ import type { Db } from './db.ts'
 /** 圖上最多往回看幾週。 */
 const WEEKS = 8
 
-/** 一個資料庫的表有沒有人管。負責人的算法和 care.ts、meta.checks 一樣；範例、約定不用確認的、封存的，和刪除後還留著幾天的不算。 */
+/** 一個資料庫的表有沒有人管。負責人的算法和 care.ts、meta.checks 一樣；範例、草稿、收進封存區和約定不用確認的不算。 */
 export async function caredFor(db: Db, database: string, tables: { name: string; oid: number }[]): Promise<Cared> {
   const { rows: [r] } = await db.query<Cared>(
     `select count(*)::int as all, (count(*) filter (where owned and sure))::int as sure, (count(*) filter (where not owned))::int as alone
@@ -19,8 +19,9 @@ export async function caredFor(db: Db, database: string, tables: { name: string;
                join tabloom.databases d on d.id = $1 join tabloom.users o on o.id = d.owner_id
                left join tabloom.checks c on c.database_id = d.id and c.table_name = t.name
               where c.every is distinct from ${NEVER}
-                and not exists (select from tabloom.views v where v.database_id = d.id and v.table_name = t.name and v.kind = 'base' and v.config ?| '{sample,deleted}')
-                and not exists (select from tabloom.table_use a where a.database_id = d.id and a.table_name = t.name and a.table_oid = t.oid and a.archived_at is not null)) x`,
+                and not exists (select from tabloom.drafts f where f.database_id = d.id and f.table_name = t.name)
+                and not exists (select from tabloom.table_use a where a.database_id = d.id and a.table_name = t.name and a.table_oid = t.oid and a.archived_at is not null)
+                and not exists (select from tabloom.views v where v.database_id = d.id and v.table_name = t.name and v.kind = 'base' and v.config ?| '{sample,deleted}')) x`,
     [database, tables.map((t) => t.name), tables.map((t) => t.oid)])
   return r!
 }
@@ -50,7 +51,7 @@ export async function readSuccess(db: Db): Promise<Success> {
   // 範本裡編造的（沒有是誰說的）與範例表上試著說的不算。看過覺得不用改的不算改好；那一筆或整張表已經刪掉、整張表封存的，也沒有什麼好等的。
   const { rows: [fix] } = await db.query<Success['fixes']>(
     `with r as (select r.at, r.done_at, r.gone, d.state, extract(epoch from r.done_at - r.at) / 86400 as days,
-                       exists (select from tabloom.views v where v.database_id = r.database_id and v.table_name = r.table_name and v.kind = 'base' and v.config ? 'deleted')
+                        exists (select from tabloom.views v where v.database_id = r.database_id and v.table_name = r.table_name and v.kind = 'base' and v.config ? 'deleted')
                        or exists (select from tabloom.table_use a where a.database_id = r.database_id and a.table_name = r.table_name and a.archived_at is not null) as dropped
                   from tabloom.reports r join tabloom.databases d on d.id = r.database_id
                  where r.user_id is not null and r.how is distinct from 'kept'

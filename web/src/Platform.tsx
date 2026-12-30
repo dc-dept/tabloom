@@ -18,6 +18,7 @@ const RISKS: Record<RiskCode, { label: (r: Risk, d: RegistryRow) => string; todo
   question: { label: (_, d) => questionText({ name: d.name, question: d.question!, since: d.usedAt ?? d.stateAt }), todo: '由負責人決定；他打開 tabloom 時就會被問。', ask: '請他決定', message: (d) => `${questionText({ name: d.name, question: d.question!, since: d.usedAt ?? d.stateAt })}打開 tabloom，最上面就會問你。` },
   noDeputy: { label: (_, d) => `代理人 ${d.deputy} 已經不能使用`, todo: '負責人請假或離職時，沒有人能接手。', ask: '請他換代理人', message: (d) => `「${d.name}」的代理人已經不能使用，你不在時沒有人能處理。請到資料庫名稱旁「⋯」裡的「關於這個資料庫」換一位。` },
   noAbout: { label: (r) => `還沒有填：${r.text}`, todo: '少了這些，出事或負責人不在時，不知道該怎麼處理。', ask: '請他補填', message: (d, r) => `「${d.name}」還沒有填${r.text}。請到資料庫名稱旁「⋯」裡的「關於這個資料庫」填寫，一分鐘就好。` },
+  drafts: { label: (r) => `${r.n} 張草稿放了三個星期以上，還沒變成正式`, todo: '負責人打開 tabloom 會看到是哪幾張，由他決定變成正式、交給別人或刪除。', ask: '請他決定草稿', message: (d, r) => `「${d.name}」有 ${r.n} 張草稿放了三個星期以上，大家都還看不到。請打開 tabloom，在「要處理的」決定要變成正式、交給別人，還是刪除。` },
   leavers: { label: (r) => `${r.n} 個已經停用的使用者還是成員`, todo: '他們已經登入不了；確認資料有人接手之後，請負責人移除。', ask: '請他移除成員', message: (d, r) => `「${d.name}」還有 ${r.n} 個已經停用的成員。確認他們負責的資料有人接手後，請到「邀請同事、設定權限」移除。` },
   staleKeys: { label: (r) => `${r.n} 把金鑰超過 90 天沒有使用`, todo: '沒在用的金鑰留著，外洩了也不會有人發現。', ask: '請他檢查金鑰', message: (d, r) => `「${d.name}」有 ${r.n} 把金鑰超過 90 天沒有使用。不需要的話，請到「給其他程式或 AI 使用」刪除。` },
   secretOut: { label: (r) => `機密資料開放給 ${r.n} 個程式或金鑰`, todo: '確認每一個都還需要，而且只看得到需要的表格。', ask: '請他確認開放對象', message: (d, r) => `「${d.name}」是機密資料，現在開放給 ${r.n} 個程式或金鑰。請到「給其他程式或 AI 使用」確認每一個都還需要。` },

@@ -1,6 +1,6 @@
 import type { IncomingHttpHeaders } from 'node:http'
 import { UserError } from './errors.ts'
-import { SignInError, type Identity } from './oidc.ts'
+import { groupsIn, SignInError, type Identity } from './oidc.ts'
 
 // 放在公司的應用程式平台裡執行。平台負責登入，並把 tabloom 放在它網站的某個路徑底下。
 // 各平台用的名稱不同，所以全部由設定（PLATFORM）提供，程式裡不寫死。說明見 docs/platform.md。
@@ -16,6 +16,8 @@ export interface PlatformOptions {
   issuer?: string
   /** 把一次性的票換成身分的網址。 */
   redeem: string
+  /** 換到的身分裡，部門放在哪裡，例如 ad.department；沒有設定就不讀。 */
+  groups?: string
   /** 平台的 AI 替某個人呼叫時，他的票放在哪個標頭。 */
   userToken: string
   /** 平台給每個請求的編號放在哪個標頭。 */
@@ -47,7 +49,8 @@ export function platformFromEnv(env: Env): PlatformOptions | null {
   const options = Object.fromEntries([...NAMES.map((k) => [k, text(k)]), ...VARIABLES.map((k) => [k, variable(k)])]) as unknown as PlatformOptions
   if (!/^\w+$/.test(options.launch)) throw new Error('PLATFORM 的「launch」只能用英文、數字與底線。')
   for (const key of ['authority', 'redeem'] as const) if (!URL.canParse(options[key])) throw new Error(`PLATFORM 的「${key}」要是完整的網址。`)
-  return { ...options, authority: options.authority.replace(/\/+$/, ''), userToken: options.userToken.toLowerCase(), requestId: options.requestId.toLowerCase(),
+  if (given.groups !== undefined && (typeof given.groups !== 'string' || !/^[\w-]+(\.[\w-]+)*$/.test(given.groups))) throw new Error('PLATFORM 的「groups」要是欄位的名稱，例如 ad.department。')
+  return { ...options, ...(given.groups !== undefined && { groups: given.groups as string }), authority: options.authority.replace(/\/+$/, ''), userToken: options.userToken.toLowerCase(), requestId: options.requestId.toLowerCase(),
     // 寫了卻沒有內容時不啟動，免得以為有檢查。
     ...(given.issuer !== undefined && { issuer: variable('issuer') }) }
 }
@@ -68,6 +71,9 @@ export class Platform {
   #service: { token: string; until: number } | null = null
   constructor(options: PlatformOptions) { this.#options = options }
 
+  /** 最近一次換到的身分有哪些欄位；只有名稱，沒有內容。 */
+  fields: string[] = []
+  get groupsClaim() { return this.#options.groups ?? null }
   get launch() { return this.#options.launch }
   get userTokenHeader() { return this.#options.userToken }
 
@@ -124,6 +130,7 @@ export class Platform {
     if (status === 429 || status >= 500 || status === 401) throw new SignInError('unavailable', new Error(`平台沒有回答這是誰（${status}）`))
     if (status !== 200) throw new SignInError('expired', new Error(`票不能用（${status}）`))
     const person = record(body.ad)
+    this.fields = Object.entries(body).flatMap(([k, v]) => (k === 'access_token' ? [] : v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v).map((x) => `${k}.${x}`) : [k])).sort()
     const account = accountOf(body.username)
     if (!account) throw new SignInError('failed', new Error('平台沒有提供帳號'))
     // 平台同時給了他自己的票時，用裡面的編號認人，之後 AI 帶著同一種票來才對得上。
@@ -131,7 +138,7 @@ export class Platform {
     if (holder === null || (holder && holder.account !== account)) throw new SignInError('failed', new Error('平台給的帳號和票對不上'))
     // 不用 UPN：它長得像 email，卻可能和別人的 email 相同。
     const email = ['email', 'mail'].map((k) => person[k]).find((v): v is string => typeof v === 'string' && v.includes('@')) ?? null
-    return { identity: { issuer: this.#options.authority, subject: holder?.id ?? account, email }, owner: Array.isArray(body.roles) && body.roles.includes('owner'), byName: !holder?.id }
+    return { identity: { issuer: this.#options.authority, subject: holder?.id ?? account, email, ...(this.#options.groups !== undefined && { groups: groupsIn(this.#options.groups.split('.').reduce<unknown>((v, k) => record(v)[k], body)) }) }, owner: Array.isArray(body.roles) && body.roles.includes('owner'), byName: !holder?.id }
   }
 
   /** 平台的 AI 正在替誰做事；沒有帶票、票失效或不是真人時是 null。每次都問，所以在公司登出後馬上失效。 */

@@ -1,6 +1,6 @@
 import type { FieldKind } from './types.ts'
 
-// 寫出最簡單的 Excel 檔：一張工作表、固定的標題列。不壓縮，所以不需要相依套件。
+// 寫出最簡單的 Excel 檔：一張工作表、固定的標題列，需要時再加一頁「來源」。不壓縮，所以不需要相依套件。
 
 const encoder = new TextEncoder()
 const CRC = Uint32Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? (n >>> 1) ^ 0xedb88320 : n >>> 1; return n })
@@ -58,17 +58,26 @@ function cell(v: string, kind: FieldKind) {
 /** 每一欄依內容決定寬度，中文字算兩格。 */
 const width = (values: string[]) => Math.min(60, Math.max(8, ...values.map((v) => [...v.split('\n')[0]!].reduce((n, c) => n + (c > '\u2e7f' ? 2 : 1), 0) + 2)))
 
-export function writeXlsx(header: string[], kinds: FieldKind[], rows: string[][]): Blob {
+/** 「來源」那一頁最上面的一句；再匯入這份檔案時用它認出來，不會當成資料。 */
+export const ORIGIN = { sheet: '來源', title: '這份檔案從 tabloom 下載' }
+
+/** source 是「來源」那一頁，一列一件事；網址可以點。 */
+export function writeXlsx(header: string[], kinds: FieldKind[], rows: string[][], source: [name: string, value: string][] = []): Blob {
   const main = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"', head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
   const office = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', pack = 'http://schemas.openxmlformats.org/package/2006'
   const type = 'application/vnd.openxmlformats-officedocument.spreadsheetml'
-  const sample = rows.slice(0, 200)
+  const sample = rows.slice(0, 200), about: [string, string][] = [[ORIGIN.title, ''], ...source]
+  const urls = source.length ? about.flatMap(([, v], i) => (/^https?:\/\/\S+$/.test(v) && v.length < 2000 ? [{ at: `B${i + 1}`, url: v }] : [])) : []
   return zip([
-    ['[Content_Types].xml', `${head}<Types xmlns="${pack}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="${type}.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="${type}.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="${type}.styles+xml"/></Types>`],
+    ['[Content_Types].xml', `${head}<Types xmlns="${pack}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="${type}.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="${type}.worksheet+xml"/>${source.length ? `<Override PartName="/xl/worksheets/sheet2.xml" ContentType="${type}.worksheet+xml"/>` : ''}<Override PartName="/xl/styles.xml" ContentType="${type}.styles+xml"/></Types>`],
     ['_rels/.rels', `${head}<Relationships xmlns="${pack}/relationships"><Relationship Id="rId1" Type="${office}/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
-    ['xl/workbook.xml', `${head}<workbook ${main} xmlns:r="${office}"><sheets><sheet name="資料" sheetId="1" r:id="rId1"/></sheets></workbook>`],
-    ['xl/_rels/workbook.xml.rels', `${head}<Relationships xmlns="${pack}/relationships"><Relationship Id="rId1" Type="${office}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${office}/styles" Target="styles.xml"/></Relationships>`],
+    ['xl/workbook.xml', `${head}<workbook ${main} xmlns:r="${office}"><sheets><sheet name="資料" sheetId="1" r:id="rId1"/>${source.length ? `<sheet name="${ORIGIN.sheet}" sheetId="2" r:id="rId3"/>` : ''}</sheets></workbook>`],
+    ['xl/_rels/workbook.xml.rels', `${head}<Relationships xmlns="${pack}/relationships"><Relationship Id="rId1" Type="${office}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${office}/styles" Target="styles.xml"/>${source.length ? `<Relationship Id="rId3" Type="${office}/worksheet" Target="worksheets/sheet2.xml"/>` : ''}</Relationships>`],
     ['xl/styles.xml', `${head}<styleSheet ${main}><numFmts count="2"><numFmt numFmtId="164" formatCode="yyyy/mm/dd"/><numFmt numFmtId="165" formatCode="yyyy/mm/dd hh:mm"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs></styleSheet>`],
     ['xl/worksheets/sheet1.xml', `${head}<worksheet ${main}><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${header.map((h, i) => `<col min="${i + 1}" max="${i + 1}" width="${width([h, ...sample.map((r) => r[i] ?? '')])}" customWidth="1"/>`).join('')}</cols><sheetData><row>${header.map((h) => text(h, 1)).join('')}</row>${rows.map((r) => `<row>${kinds.map((k, i) => cell(r[i] ?? '', k)).join('')}</row>`).join('')}</sheetData></worksheet>`],
+    ...(!source.length ? [] : [
+      ['xl/worksheets/sheet2.xml', `${head}<worksheet ${main} xmlns:r="${office}"><cols><col min="1" max="1" width="28" customWidth="1"/><col min="2" max="2" width="80" customWidth="1"/></cols><sheetData>${about.map(([name, value]) => `<row>${text(name, 1)}${text(value)}</row>`).join('')}</sheetData>${urls.length ? `<hyperlinks>${urls.map((u, i) => `<hyperlink ref="${u.at}" r:id="rId${i + 1}"/>`).join('')}</hyperlinks>` : ''}</worksheet>`],
+      ...(!urls.length ? [] : [['xl/worksheets/_rels/sheet2.xml.rels', `${head}<Relationships xmlns="${pack}/relationships">${urls.map((u, i) => `<Relationship Id="rId${i + 1}" Type="${office}/hyperlink" Target="${escape(u.url).replaceAll('"', '&quot;')}" TargetMode="External"/>`).join('')}</Relationships>`] satisfies [string, string]]),
+    ] satisfies [string, string][]),
   ])
 }

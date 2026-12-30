@@ -219,6 +219,14 @@ test('很久沒人用的表先問負責的人；收進封存區後只能看，�
 
     const phone = await world.open(browser, { phone: true })
     phone.setDefaultTimeout(5000)
+    // 手機的首頁看不到左邊的清單，封存的表要在首頁就找得到。
+    await phone.getByRole('button', { name: '首頁' }).last().tap()
+    await phone.locator('.home').getByText('封存區（1 張）').tap()
+    await phone.locator('.home-shelf').getByRole('button', { name: /客戶/ }).tap()
+    await phone.getByText('只能看，不能改').waitFor()
+    await phone.goBack()
+    if (process.env.UX_SHOT) await phone.locator('.home-shelf').screenshot({ path: `${process.env.UX_SHOT}/idle-phone-home.png` })
+    await phone.getByRole('button', { name: '所有表格' }).tap()
     await phone.locator('.sidebar').getByRole('button', { name: '封存區' }).tap()
     if (process.env.UX_SHOT) await phone.screenshot({ path: `${process.env.UX_SHOT}/idle-phone-list.png` })
     await phone.locator('.sidebar').getByText('客戶', { exact: true }).tap()

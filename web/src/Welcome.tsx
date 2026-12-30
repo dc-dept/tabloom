@@ -9,9 +9,9 @@ const GIVES: [string, string][] = [
 ]
 
 /** 第一次進來時看到的畫面：先說能得到什麼，再給一個不會做錯的開始。 */
-export function Welcome({ owner, onPaste, onExample, onTemplate, onImport, onNew, onSkip }: {
+export function Welcome({ owner, onPaste, onExample, onTemplate, onImport, onNew, onPractice, onSkip }: {
   owner: boolean
-  onPaste: () => void; onExample: () => void; onTemplate: () => void; onImport: () => void; onNew: () => void
+  onPaste: () => void; onExample: () => void; onTemplate: () => void; onImport: () => void; onNew: () => void; /** 還沒讀到進度時沒有。 */ onPractice?: () => void
   /** 已經有表格時可以直接去看。 */
   onSkip: (() => void) | null
 }) {
@@ -23,6 +23,7 @@ export function Welcome({ owner, onPaste, onExample, onTemplate, onImport, onNew
       <div className="welcome-start">
         <button className="primary" data-use="welcome-paste" onClick={onPaste}>貼上我的清單</button>
         <button data-use="welcome-template" onClick={onTemplate}>沒有清單？挑一個範本</button>
+        {onPractice && <button data-use="practice" onClick={onPractice}>先動手練習</button>}
       </div>
       <p className="hint">{onlyInvited}</p>
       <h2>你的清單裡有這些，就能得到：</h2>

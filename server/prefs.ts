@@ -1,5 +1,5 @@
 import { READER_DAYS, tell, type ReadersPage } from '../shared/readers.ts'
-import type { DiagramPlaces, LastViews, Pin, SavedQuestion } from '../shared/types.ts'
+import type { DiagramPlaces, LastViews, Pin, SavedQuestion, Table } from '../shared/types.ts'
 import { canKeep } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import type { Db } from './db.ts'
@@ -15,7 +15,7 @@ const MAX_QUESTIONS = 20
 /** 左側最上面最多釘選幾張表。 */
 const MAX_TABLES = 20
 // 後面接表格編號的，搬移資料庫時由 deploy/move.sh 換成新的編號；新增一種時那裡也要加。
-const DECLINED = 'declined:', RECENT = 'recent:', VIEW = 'view:', QUESTION = 'question:', TABLE = 'table:'
+const DECLINED = 'declined:', RECENT = 'recent:', VIEW = 'view:', ASKED = 'asked:', QUESTION = 'question:', TABLE = 'table:'
 const DIAGRAM = 'diagram', WEEKLY = 'weekly', FOLDED = 'folded'
 
 /** 每個人自己的習慣，換一台電腦也一樣。只存表格與資料的編號、欄位名稱，以及他自己存的問題，不存資料的內容。 */
@@ -94,6 +94,13 @@ export class Prefs {
     await this.#save(owner, `${VIEW}${oid}`, { view, seen: view === null ? seen : [...seen.filter((v) => v !== view), view].slice(-MAX_SEEN) } satisfies Omit<LastViews, 'at'>)
   }
 
+  /** 他的 AI 查過這些表；只記最近一次是什麼時候，給 readers 算人數。一小時內接著查的不必再寫。 */
+  async asked(target: Db, cat: Catalog, owner: Owner, tables: Table[]) {
+    const { rows } = await target.query<{ oid: string }>('select distinct r::regclass::oid::text as oid from unnest($1::text[]) r', [tables.map((t) => cat.ref(t))])
+    await this.#db.query(`insert into tabloom.prefs as p (database_id, user_id, key, value) select $1, $2, k, 'true' from unnest($3::text[]) k
+      on conflict (database_id, user_id, key) do update set at = now() where p.at < now() - interval '1 hour'`, [owner.database, owner.user, rows.map((r) => ASKED + r.oid)])
+  }
+
   /** 每張表上次停在哪個畫面。 */
   async views(target: Db, cat: Catalog, owner: Owner): Promise<Record<string, LastViews>> {
     const { rows } = await this.#db.query<{ key: string; value: Omit<LastViews, 'at'>; at: string }>(`select key, value, to_char(at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as at from tabloom.prefs where database_id = $1 and user_id = $2 and starts_with(key, $3)`, [owner.database, owner.user, VIEW])
@@ -103,7 +110,7 @@ export class Prefs {
   }
 
   /**
-   * 他維護的每張表最近大概有多少同事打開過。直接從每個人上次打開的時間算，沒有另外記錄；
+   * 他維護的每張表最近大概有多少同事打開過，或讓 AI 查過。從每個人上次打開與上次查的時間算，同一個人只算一次；
    * 出去的只有 tell 說的，不能加上是誰、確切人數或時間。
    * 用自己資料庫帳號的人看不看得到不歸 tabloom 管，打開過才算；還沒登入過的人不算能打開。
    */
@@ -118,7 +125,7 @@ export class Prefs {
          join tabloom.users u on u.id = m.user_id and u.active
          left join tabloom.shares s on s.id = m.share_id
          left join tabloom.limits l on l.database_id = m.database_id and l.user_id = m.user_id and l.table_name = t.name
-         left join tabloom.prefs p on p.database_id = m.database_id and p.user_id = m.user_id and p.key = '${VIEW}' || t.oid and p.at > now() - make_interval(days => ${READER_DAYS})
+         left join lateral (select max(at) as at from tabloom.prefs where database_id = m.database_id and user_id = m.user_id and key in ('${VIEW}' || t.oid, '${ASKED}' || t.oid) and at > now() - make_interval(days => ${READER_DAYS})) p on true
         where coalesce(l.config ->> 'hidden', s.limits -> t.name ->> 'hidden', '') <> 'true'
           and (p.at is not null or coalesce(m.access, s.access) is not null and not (u.oidc_subject is null and exists (select from tabloom.invites i where i.email = u.email)))`,
       [owner.database, owner.user, mine.map((t) => t.name), mine.map((t) => oids.get(t.name)!)])

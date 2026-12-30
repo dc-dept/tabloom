@@ -1,6 +1,7 @@
 import pg from 'pg'
 import { SharedPool, type Budget } from './budget.ts'
 import { isUnanswered } from './errors.ts'
+import { sign } from './trail.ts'
 
 // 日期與時間保留 PostgreSQL 給的文字，避免被轉成執行環境的時區。
 const keepText = new Set<number>([pg.types.builtins.DATE, pg.types.builtins.TIMESTAMP, pg.types.builtins.TIMESTAMPTZ])
@@ -63,6 +64,7 @@ export async function transaction<T>(pool: pg.Pool, run: (tx: pg.PoolClient) => 
   let broken: Error | undefined
   try {
     await begin(tx)
+    await sign(pool, tx)
     const result = await run(tx)
     await tx.query('commit')
     // 讓 PostgreSQL 馬上更新改了幾筆，同事的畫面才知道要更新（fresh.ts）。已經存好了，這一步沒做成也不影響。

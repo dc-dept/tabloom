@@ -24,10 +24,11 @@ export async function myRole(pool: pg.Pool) {
   return rows[0]!
 }
 
-export async function createRole(pool: pg.Pool, schema: string, owner: string, access: Access) {
+/** hidden 是還不給他看的表格（草稿），pairings 是存放配對的表格。 */
+export async function createRole(pool: pg.Pool, schema: string, owner: string, access: Access, hidden: string[], pairings: string[]) {
   return transaction(pool, async (tx) => {
     const credentials = await addRole(tx, owner)
-    return { ...credentials, unshared: await grant(tx, schema, credentials.username, access) }
+    return { ...credentials, unshared: await grant(tx, schema, credentials.username, access, hidden, pairings) }
   })
 }
 

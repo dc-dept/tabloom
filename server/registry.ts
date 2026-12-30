@@ -1,6 +1,7 @@
 import type pg from 'pg'
 import { BUCKETS, POLICY, POLICY_RANGE, type About, type AboutInput, type Asked, type DbState, type LifeAction, type LifeEvent, type Policy, type Question, type Registry, type RegistryRow, type Risk, type Speed, type SpeedKind } from '../shared/registry.ts'
 import { caredFor, countWeek, readSuccess } from './success.ts'
+import { DRAFT_AGAIN, DRAFT_ASK } from '../shared/types.ts'
 import type { Databases, Facts, Seal } from './databases.ts'
 import { transaction, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -26,7 +27,7 @@ interface Row {
   why: string | null; region: string | null; dept: string; purpose: string; secrecy: AboutInput['secrecy']; keep: AboutInput['keep']; keepUntil: string | null; state: DbState; stateAt: string; keptAt: string
   usedAt: string | null; changedAt: string | null; outsideAt: string | null; downAt: string | null; downWhy: string | null
   sealed: Seal | null; own: string[]
-  weekly: number; members: number; leavers: number; objections: number; staleKeys: number; writers: number; keys: number; exports: number; exported: number
+  weekly: number; members: number; leavers: number; drafts: number; objections: number; staleKeys: number; writers: number; keys: number; exports: number; exported: number
   /** 存在 tabloom 裡的圖片與附件。 */ stored: number
   checkedAt: string | null; facts: Facts | null; was: number | null
 }
@@ -42,6 +43,7 @@ const SELECT = `
          (select count(*)::int from tabloom.members m where m.database_id = d.id and m.used_on > current_date - 7) as weekly,
          (select count(*)::int from tabloom.members m where m.database_id = d.id) as members,
          (select count(*)::int from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = d.id and m.share_id is null and not u.active and u.id <> d.owner_id) as leavers,
+         (select count(*)::int from tabloom.drafts f where f.database_id = d.id and coalesce(f.since, f.at) <= now() - interval '${DRAFT_ASK + DRAFT_AGAIN} days') as drafts,
          (select count(*)::int from tabloom.objections x where x.database_id = d.id) as objections,
          (select count(*)::int from tabloom.keys k where k.database_id = d.id and k.used_at < now() - interval '90 days') as "staleKeys",
          (select count(*)::int from tabloom.accounts a where a.database_id = d.id) as writers, (select count(*)::int from tabloom.keys k where k.database_id = d.id) as keys,
@@ -86,6 +88,7 @@ function risksOf(d: Row, policy: Policy, now: number): Risk[] {
     questionOf(d, policy, now) && { code: 'question' },
     d.state === 'active' && !!d.deputy && !d.deputyReady && { code: 'noDeputy' },
     d.state === 'active' && missing.length > 0 && { code: 'noAbout', text: missing.join('、') },
+    d.state === 'active' && d.drafts > 0 && { code: 'drafts', n: d.drafts },
     d.leavers > 0 && { code: 'leavers', n: d.leavers },
     d.staleKeys > 0 && { code: 'staleKeys', n: d.staleKeys },
     secret && d.keys + d.writers > 0 && { code: 'secretOut', n: d.keys + d.writers },
@@ -236,15 +239,19 @@ export class Registrar {
   // ---- 負責人 ----
 
   /** 自己負責或代理的資料庫，有哪些要決定。 */
-  async questions(user: string): Promise<Asked[]> {
+  async questions(user: string, admin = false): Promise<Asked[]> {
     const policy = await this.policy()
     const { rows } = await this.#db.query<Row>(`${SELECT} where d.owner_id = $1 or d.deputy_id = $1 order by d.name`, [user])
     // 代理人離開之後，不能再知道這個資料庫的事。
-    return rows.filter((d) => d.owner === user || d.deputyReady).flatMap((d) => {
+    const mine = rows.filter((d) => d.owner === user || d.deputyReady).flatMap((d): Asked[] => {
       // 負責人不在了，其他的事等有人接手再問。
       const question = canTake(d, user) ? 'take' : questionOf(d, policy)
       return question ? [{ id: d.id, name: d.name, question, since: d.usedAt ?? d.keptAt, manager: d.manager }] : []
     })
+    if (!admin) return mine
+    // 負責人不在了，又沒有代理人，只有系統管理員能處理。
+    const { rows: stuck } = await this.#db.query<Row>(`${SELECT} where not o.active and d.state <> 'archived' order by d.name`)
+    return [...mine, ...stuck.filter((d) => !d.deputyReady).map((d): Asked => ({ id: d.id, name: d.name, question: 'stuck', since: d.usedAt ?? d.keptAt, manager: d.manager }))]
   }
 
   /** 是不是成員由呼叫的人先確認。 */
@@ -330,7 +337,9 @@ export class Registrar {
 
   /** 負責人的帳號停用之後，代理人自己接手。 */
   async takeOver(id: string, me: { id: string; email: string }) {
-    return this.#databases.takeOver(id, me.id, (tx, db, from) => this.log(db, 'hand', me.email, `${from} 的帳號已經停用，由代理人接手`, tx))
+    let from = ''
+    const done = await this.#databases.takeOver(id, me.id, (tx, db, was) => { from = was; return this.log(db, 'hand', me.email, `${was} 的帳號已經停用，由代理人接手`, tx) })
+    return { ...done, from }
   }
 
   /** 停用期間，成員說還要用；空白是收回。 */

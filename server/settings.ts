@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { Db } from './db.ts'
+import { TRAIL } from './trail.ts'
 
 /** 目前所有規定的樣子。還沒有 applied 的舊版會把規定改回去，樣子就會和最後一次執行完不同。 */
 const SHAPE = `(select md5(coalesce(string_agg(t.relname || c.conname || pg_get_constraintdef(c.oid), ',' order by t.relname, c.conname), ''))
@@ -312,6 +313,22 @@ export async function ensureSettings(db: Db) {
     -- payload 是他直接填好的內容，加密存著。how 是怎麼處理的，reply 是不改的原因。那一筆刪除、改編號時依 table_oid 跟著走，和留言一樣（comments.ts 的 followRows）。
     alter table tabloom.reports add column if not exists payload bytea, add column if not exists table_oid bigint, add column if not exists gone timestamptz,
       add column if not exists how text check (how in ('applied', 'done', 'kept')), add column if not exists reply text not null default '', add column if not exists seen boolean not null default false;
+    -- 由他的 AI 替他送的。
+    alter table tabloom.reports add column if not exists ai boolean not null default false;
+    -- 透過 AI 查不到的：缺哪一類資料。不記是誰問的，連這裡也查不到；table_oid 是 null 表示沒有哪張表合適，只給管理者看。
+    -- payload 加密；digest 是帶密鑰的雜湊，同樣的只留一件。處理過的留著，再有人問也不再列。day 只用來清掉太久的。
+    create table if not exists tabloom.missing (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_oid bigint,
+      digest bytea not null,
+      payload bytea not null,
+      day date not null default current_date,
+      done boolean not null default false
+    );
+    -- 他自己在畫面上按的，不是 AI 替他說的；一樣不記是誰。
+    alter table tabloom.missing add column if not exists person boolean not null default false;
+    create unique index if not exists missing_once on tabloom.missing (database_id, coalesce(table_oid, 0), digest);
     -- 看過、確定沒有錯的可疑資料。key 是依內容算出來的代號，看不出內容；內容改了就會重新檢查。
     create table if not exists tabloom.settled (
       database_id bigint not null references tabloom.databases on delete cascade,
@@ -374,9 +391,6 @@ export async function ensureSettings(db: Db) {
       user_id bigint not null references tabloom.users on delete cascade,
       primary key (group_id, user_id)
     );
-    create or replace view tabloom.group_people as
-      select m.group_id, m.user_id from tabloom.group_members m join tabloom.groups g on g.id = m.group_id where g.claim is null
-      union select g.id, u.id from tabloom.groups g join tabloom.users u on g.claim = any(u.company_groups) and u.company_at > now() - interval '14 days';
     -- 分享給整個群組：同一個群組共用一個 PostgreSQL 帳號，所以有人離開時不必動到資料庫。limits 的格式和 keys 相同。
     create table if not exists tabloom.shares (
       id bigint generated always as identity primary key,
@@ -707,6 +721,34 @@ export async function ensureSettings(db: Db) {
     );
     create index if not exists watches_user on tabloom.watches (user_id, database_id);
     create index if not exists watches_row on tabloom.watches (database_id, table_oid, row_id);
+    -- AI 看一欄文字、照 instruction 產生的幾欄。outputs 是 [{key, name}]，key 不會變。
+    create table if not exists tabloom.projections (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null,
+      field_name text not null,
+      instruction text not null,
+      outputs jsonb not null
+    );
+    create index if not exists projections_table on tabloom.projections (database_id, table_name);
+    -- 每一筆是看著哪一份原文、填了什麼；只存加了密鑰的雜湊值。現在的內容對不上，就是有人改過。before 是上一次的狀態，復原時用。
+    create table if not exists tabloom.projected (
+      projection_id bigint not null references tabloom.projections on delete cascade,
+      row_id text not null,
+      source text,
+      cells jsonb not null,
+      before jsonb,
+      primary key (projection_id, row_id)
+    );
+    -- AI 送回來、等著確認的，加密。source 是它看的那一份原文；確認後留著，復原時才回得來，30 天後刪除。
+    create table if not exists tabloom.project_answers (
+      projection_id bigint not null references tabloom.projections on delete cascade,
+      row_id text not null,
+      source text not null,
+      payload bytea not null,
+      at timestamptz not null default now(),
+      primary key (projection_id, row_id)
+    );
     -- 貼在表上的告示，過了 ends 就不再出現。instead 是請大家改看的另一張表。
     create table if not exists tabloom.signs (
       database_id bigint not null references tabloom.databases on delete cascade,
@@ -719,6 +761,8 @@ export async function ensureSettings(db: Db) {
       at timestamptz not null default now(),
       primary key (database_id, table_name)
     );
+    -- 訂閱認的是表格的編號，貼告示時一起記下，才對得到。
+    alter table tabloom.signs add column if not exists table_oid bigint;
     delete from tabloom.signs where ends < now();
     -- 改或刪欄位之前，先告訴用到的同事。people 是還沒看過的人，sent 是當時告訴了幾位；done 是已經改了。
     create table if not exists tabloom.plans (
@@ -754,6 +798,34 @@ export async function ensureSettings(db: Db) {
       archived_by bigint references tabloom.users on delete set null,
       primary key (database_id, table_name)
     );
+    -- 還是草稿的表；沒有在這裡的就是正式，所以以前的表都算正式。看得到的是資料庫的負責人、建立與負責這張表的人，以及 guests
+    -- （使用者的編號，或 group: 加上分享的編號）。keys 是改回草稿時先停掉的金鑰，變成正式時接回來。
+    create table if not exists tabloom.drafts (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null,
+      user_id bigint references tabloom.users on delete set null,
+      at timestamptz not null default now(),
+      guests text[] not null default '{}',
+      keys bigint[] not null default '{}',
+      primary key (database_id, table_name)
+    );
+    -- 從什麼時候開始算放了多久：說「還在準備」或換人負責就重新算。mailed 是寄到第幾次提醒了。
+    alter table tabloom.drafts add column if not exists since timestamptz, add column if not exists mailed smallint not null default 0;
+    -- 部門調整的過渡期：跟著公司帳號的群組，先照調整前的名單算到 until；was 是那時登入系統給的名稱。
+    alter table tabloom.group_members add column if not exists until timestamptz, add column if not exists was text;
+    -- 部門調整之後，原本的人暫時留著的那一個群組。
+    alter table tabloom.groups add column if not exists leftover_at timestamptz;
+    create or replace view tabloom.group_people as
+      select m.group_id, m.user_id from tabloom.group_members m join tabloom.groups g on g.id = m.group_id where case when m.until is null then g.claim is null else m.until > now() end
+      union select g.id, u.id from tabloom.groups g join tabloom.users u on g.claim = any(u.company_groups) and u.company_at > now() - interval '14 days';
+    -- 登入時帶來的部門變動太大、先不套用的那一份，等系統管理員確認（org.ts）。
+    alter table tabloom.users add column if not exists company_held text[], add column if not exists held_at timestamptz;
+    -- 系統管理員確認過的變動：這段時間同樣的變動直接套用。
+    create table if not exists tabloom.claim_ok (claim text not null, change text not null check (change in ('lose', 'gain')), until timestamptz not null, primary key (claim, change));
+    -- 個別開的權限：kept_at 是最近一次有人確認，asked_at 有值的在等負責人確認，過了期限就停（databases.ts 的 GRACE）。
+    alter table tabloom.members add column if not exists kept_at timestamptz not null default now(), add column if not exists asked_at timestamptz, add column if not exists asked_why text, add column if not exists asked_mail timestamptz;
+    -- 部門調整後給了新的群組，或留給調整前的人：請負責人看過，不會自己停。
+    alter table tabloom.shares add column if not exists asked_at timestamptz, add column if not exists asked_mail timestamptz;
   `)
   // 每次啟動都要做：清掉過期的，以及補上換回舊版期間由舊版寫下的。
   await db.query(`
@@ -762,4 +834,5 @@ export async function ensureSettings(db: Db) {
     update tabloom.feedback set state = 'done' where done_at is not null and state = 'new';
     insert into tabloom.uploads select database_id, hash, user_id from tabloom.images where user_id is not null on conflict do nothing;
   `)
+  await applyOnce(db, TRAIL)
 }

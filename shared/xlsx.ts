@@ -95,7 +95,7 @@ export const unescapeXml = (s: string) => (s.includes('&')
   : s)
 
 type Attribute = (name: RegExp) => string | undefined
-export const ATTR = Object.fromEntries(['r', 's', 't', 'id', 'name', 'state', 'Type', 'Target', 'Id', 'ref', 'numFmtId', 'formatCode', 'date1904', 'hidden', 'min', 'max', 'fillId', 'fontId', 'patternType', 'rgb', 'theme', 'tint', 'indexed', 'val', 'location', 'display', 'ht', 'width', 'defaultColWidth', 'defaultRowHeight', 'cx', 'cy', 'embed', 'v', 'i', 'vm']
+export const ATTR = Object.fromEntries(['r', 's', 't', 'id', 'name', 'state', 'Type', 'Target', 'Id', 'ref', 'numFmtId', 'formatCode', 'date1904', 'hidden', 'min', 'max', 'fillId', 'fontId', 'patternType', 'rgb', 'theme', 'tint', 'indexed', 'val', 'location', 'display', 'ht', 'width', 'defaultColWidth', 'defaultRowHeight', 'cx', 'cy', 'embed', 'v', 'i', 'vm', 'si', 'displayName', 'sheet', 'fld', 'subtotal', 'x', 'h', 'TargetMode']
   .map((n) => [n, new RegExp(`\\s(?:\\w+:)?${n}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`)])) as Record<string, RegExp>
 
 /** 依序走過每個標籤；忽略命名空間的前綴。text 與 before() 是前一個標籤之後的文字。 */
@@ -365,21 +365,24 @@ export async function safely<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
+/** 讀取某個檔案指向的其他檔案。 */
+export async function relations(zip: Zip, path: string) {
+  const folder = path.slice(0, path.lastIndexOf('/') + 1)
+  const found = new Map<string, { type: string; path: string; url: string }>()
+  walk(await zip(`${folder}_rels/${path.slice(folder.length)}.rels`) ?? '', (tag, attr) => {
+    if (tag !== 'Relationship') return
+    const type = attr(ATTR.Type!)?.split('/').at(-1) ?? ''
+    const url = attr(ATTR.Target!) ?? ''
+    // 連到別的檔案的網址可能寫錯，不能因此打不開整個檔案。
+    const outside = type === 'hyperlink' || attr(ATTR.TargetMode!) === 'External'
+    found.set(attr(ATTR.Id!)!, { type, url, path: outside ? '' : decodeURIComponent(new URL(url, `http://x/${folder}`).pathname.slice(1)) })
+  }, () => {})
+  return found
+}
+
 /** 列出工作表；內容在 read 時才讀取。 */
 export async function openXlsx(bytes: Uint8Array<ArrayBuffer>): Promise<Sheet[]> {
-  /** 讀取某個檔案指向的其他檔案。 */
-  const links = async (path: string) => {
-    const folder = path.slice(0, path.lastIndexOf('/') + 1)
-    const found = new Map<string, { type: string; path: string; url: string }>()
-    walk(await zip(`${folder}_rels/${path.slice(folder.length)}.rels`) ?? '', (tag, attr) => {
-      if (tag !== 'Relationship') return
-      const type = attr(ATTR.Type!)?.split('/').at(-1) ?? ''
-      const url = attr(ATTR.Target!) ?? ''
-      // 超連結的網址可能寫錯，不能因此打不開整個檔案。
-      found.set(attr(ATTR.Id!)!, { type, url, path: type === 'hyperlink' ? '' : decodeURIComponent(new URL(url, `http://x/${folder}`).pathname.slice(1)) })
-    }, () => {})
-    return found
-  }
+  const links = (path: string) => relations(zip, path)
   let zip: ReturnType<typeof openZip>
   return safely(async () => {
     zip = openZip(bytes)

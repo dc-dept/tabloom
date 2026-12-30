@@ -4,7 +4,7 @@ import { unlike } from '../shared/identity.ts'
 import { similarFinder } from '../shared/match.ts'
 import { isFilesValue } from '../shared/files.ts'
 import { isPictureValue } from '../shared/pictures.ts'
-import { normalizeCell, splitCell } from '../shared/csv.ts'
+import { KEY_NAME, normalizeCell, splitCell } from '../shared/csv.ts'
 import { canAddName, canBeUnique, canMatch, MAX_CHANGES, ruleText, sortIds, splitMulti, type AddedNames, type EditableKind, type Field, type ImportResult, type NewNames, type Row, type Table } from '../shared/types.ts'
 import { wholePercent } from '../shared/values.ts'
 import type { Catalog } from './catalog.ts'
@@ -384,9 +384,6 @@ async function findSame(tx: pg.PoolClient, cat: Catalog, table: Table, fields: F
       where r.${quote(table.primaryKey)}::text <> all($1) order by r.${quote(table.primaryKey)} limit 5`, [rows.map((r) => r.id)])
   return { found, untouched: Number(rest[0]?.n ?? 0), untouchedNames: rest.map((r) => r.label || '未命名') }
 }
-
-/** 通常不會重複、可以代表一筆資料的欄位名稱。 */
-export const KEY_NAME = /編號|代號|工號|料號|統編|帳號|email|信箱/i
 
 /**
  * 已經在表格裡的有幾筆。半數以上時，多半是同一份檔案的新版本。
