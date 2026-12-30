@@ -16,7 +16,7 @@ import { Comments } from './Comments.tsx'
 import { RowReports, toFix, useReports } from './Reports.tsx'
 import { holdsNew, RowWaiting, useWaitingCells, WaitingMark, whoText } from './Gate.tsx'
 import { RowHistory } from './RowHistory.tsx'
-import { copyToClipboard, OpenLink, Hint } from './ui.tsx'
+import { copyToClipboard, isComposing, OpenLink, Hint } from './ui.tsx'
 import { AddOption, LinkedTables, ValueInput } from './ValueInput.tsx'
 
 interface Props {
@@ -125,9 +125,8 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
 
   // 自動編號對新手沒有意義，表格上也不顯示。
   const all = order ?? table.fields, hidden = (f: Field) => f.readonly && (!row || f.primaryKey)
-  /** 選項少的單選直接列出來，按一下就好；要打字新增選項時才換回輸入框。 */
-  const [other, setOther] = useState<string[]>([])
-  const pills = new Set(all.filter((f) => canEdit && f.kind === 'select' && !f.readonly && !other.includes(f.name) && f.options && f.options.length > 0 && f.options.length <= 6 && f.options.join('').length <= 30
+  /** 選項少的單選直接列出來，按一下就好；要加新的就在旁邊打字，其他的格子不會移動。 */
+  const pills = new Set(all.filter((f) => canEdit && f.kind === 'select' && !f.readonly && f.options && f.options.length > 0 && f.options.length <= 6 && f.options.join('').length <= 30
     && [f.name in draft ? draft[f.name] : row?.values[f.name]].every((v) => !v || f.options!.includes(String(v)))).map((f) => f.name))
   /** 日期、數字這種短的，兩個一排；落單的那個自己一排。 */
   const halves = new Set<string>()
@@ -241,12 +240,6 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
           <button className="link" onClick={startOver}>不要了，{row ? '看原本的' : '重新填'}</button></Hint>
       )}
       {round > 0 && <Hint className="notice" role="status">已新增 {round} 筆，接著填下一筆。</Hint>}
-      {alike && <Hint className="notice same" role="status">已照剛才那筆填好，還沒存。</Hint>}
-      {same.length > 0 && !alike && (
-        <button className="same" onClick={() => { setAlike(true); setDraft((now) => ({ ...now, ...Object.fromEntries(same.map((f) => [f.name, like![f.name]!])) })) }}>
-          照剛才那筆填：{same.map((f) => `${f.name}「${f.kind === 'checkbox' ? '是' : display(f, { ...row!, values: { ...row!.values, ...like } })}」`).join('、')}
-        </button>
-      )}
       <At table={table.name} row={row?.id}><form id="record" key={round} ref={form} onSubmit={(e) => { e.preventDefault(); save() }}>
         {all.map((f, i) => {
           if (hidden(f)) return null
@@ -265,8 +258,8 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
               {f.readonly || !canEdit
                 ? <output id={id}>{row && (f.kind === 'file' ? <Attachments value={row.values[f.name]} tab /> : pictureOf(f, row.values[f.name]) ? <Thumb value={pictureOf(f, row.values[f.name])!} title={`${rowTitle(table, row)}：${f.name}`} /> : href ? <a href={href} target="_blank" rel="noopener noreferrer">{display(f, row)}</a> : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : display(f, row))}</output>
                 : pills.has(f.name)
-                ? <OptionPills field={f} value={String((f.name in draft ? draft[f.name] : row?.values[f.name]) ?? '')} onOther={addOption && !f.fixedOptions ? () => setOther((o) => [...o, f.name]) : undefined} onChange={(v) => setDraft((now) => ({ ...now, [f.name]: v }))} />
-                : <ValueInput self={f.linkTable === table.name ? row?.id ?? undefined : undefined} id={id} field={f} autoFocus={f === first || other.at(-1) === f.name} value={f.name in draft ? draft[f.name]! : row?.values[f.name] ?? null}
+                ? <OptionPills field={f} value={String((f.name in draft ? draft[f.name] : row?.values[f.name]) ?? '')} onNew={makeOption && !f.fixedOptions ? (option) => { setError(''); return makeOption(f, option).catch((e: Error) => { setError(e.message); throw e }) } : undefined} onChange={(v) => setDraft((now) => ({ ...now, [f.name]: v }))} />
+                : <ValueInput self={f.linkTable === table.name ? row?.id ?? undefined : undefined} id={id} field={f} autoFocus={f === first} value={f.name in draft ? draft[f.name]! : row?.values[f.name] ?? null}
                     label={f.name in labels ? labels[f.name] : row?.labels[f.name]}
                     onChange={(v, label) => {
                       // 新增選項要等伺服器，這段時間填的別格不能被舊的內容蓋掉。
@@ -323,6 +316,13 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
         <footer>
           {error && <p className="error" role="alert">{error}</p>}
           {dirty && said.length > 0 && <label className="toggle"><input type="checkbox" checked={telling} onChange={(e) => setTelling(e.target.checked)} />存好後，告訴 {[...new Set(said.map((r) => r.by?.split('@')[0] ?? '同事'))].join('、')} 已經處理好了</label>}
+          {/* 放在下面的按鈕旁邊：放在最上面會把每一格往下推，照上一筆的位置按就按錯。 */}
+          {alike && <Hint className="notice same" role="status">已照剛才那筆填好，還沒存。</Hint>}
+          {same.length > 0 && !alike && (
+            <button className="same alike" onClick={() => { setAlike(true); setDraft((now) => ({ ...now, ...Object.fromEntries(same.map((f) => [f.name, like![f.name]!])) })) }}>
+              ↻ 照剛才那筆填：{same.map((f) => `${f.name}「${f.kind === 'checkbox' ? '是' : display(f, { ...row!, values: { ...row!.values, ...like } })}」`).join('、')}
+            </button>
+          )}
           <div className="actions">
             {row && table.can.delete && <button className="danger quiet" data-dirty={dirty || undefined} onClick={onDelete}>刪除這筆{table.restorable && <small aria-hidden>可復原</small>}</button>}
             {done && !dirty && <button data-use="next" onClick={done.run}>{done.text}</button>}
@@ -336,11 +336,26 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   )
 }
 
-function OptionPills({ field, value, onOther, onChange }: { field: Field; value: string; onOther?: () => void; onChange: (value: string | null) => void }) {
+function OptionPills({ field, value, onNew, onChange }: { field: Field; value: string; onNew?: ((option: string) => Promise<void>) | undefined; onChange: (value: string | null) => void }) {
+  const [typing, setTyping] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const add = () => {
+    const name = typing?.trim()
+    if (!name) return setTyping(null)
+    if (field.options!.includes(name)) { onChange(name); return setTyping(null) }
+    setBusy(true)
+    onNew!(name).then(() => { onChange(name); setTyping(null) }, () => {}).finally(() => setBusy(false))
+  }
   return (
     <div className="option-pills" role="group" aria-label={field.name}>
       {field.options!.map((o) => <button type="button" key={o} data-hue={optionHue(field, o)} aria-pressed={value === o} title={value === o && !field.required ? '再按一次就清成空白' : undefined} onClick={() => { if (value !== o) onChange(o); else if (!field.required) onChange(null) }}>{o}</button>)}
-      {onOther && <button type="button" className="link" onClick={onOther}>＋ 別的…</button>}
+      {onNew && (typing === null
+        ? <button type="button" className="link" onClick={() => setTyping('')}>＋ 別的…</button>
+        : <span className="new-pill">
+            <input autoFocus aria-label={`「${field.name}」的新選項`} placeholder="打上新的" disabled={busy} value={typing} onChange={(e) => setTyping(e.target.value)} /* 沒按「加上」就去按別的，也算數。 */ onBlur={add}
+              onKeyDown={(e) => { if (isComposing(e)) return; if (e.key === 'Enter') { e.preventDefault(); add() } else if (e.key === 'Escape') { e.stopPropagation(); setTyping(null) } }} />
+            <button type="button" className="primary" disabled={busy || !typing.trim()} onClick={add}>加上</button>
+          </span>)}
     </div>
   )
 }

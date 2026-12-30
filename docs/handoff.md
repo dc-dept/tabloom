@@ -38,6 +38,9 @@
 - 每個人看到不同的資料（`server/limits.ts`、`LimitDialog.tsx`、`Filters.tsx`）：用 PostgreSQL 的資料列權限（RLS）。受限制的表格有一條所有人適用的 `tabloom_everyone`，再替每個受限制的角色加一條只會縮小範圍的 `tabloom_rows_…`；最後一個限制移除時，表格恢復原狀。條件也存在 `tabloom.limits`，畫面才顯示得出來。只適用於 tabloom 建立帳號的同事。整張表藏起來（`RowLimit.hidden`）是收回那個角色對表格與相關配對表格的權限；改變權限時 `grant` 會略過藏起來的表格。連到看不到的表格的欄位，`catalog.ts` 直接不列出來；直接連線仍讀得到那一欄的編號，因為權限是整張表一起給的。
 - 每一欄看得到、遮住還是看不到（`limits.ts` 的 `showColumns`、`keepColumns`，`server/masks.ts`，`shared/mask.ts`）：設定在 `RowLimit.columns`。看不到與遮住的，資料庫都一樣不給：收回整張表，再用 PostgreSQL 的欄位權限只開放其他欄，不開放刪除。遮住的樣子由 tabloom 用管理者的連線讀原文、產生後才送出，只做給本人自己讀得到的那幾筆。遮住的欄位放在 `Table.masked`，不在 `fields` 裡，所以搜尋、篩選、排序、統計、問問看都當它不存在；新增會列出欄位的地方不必另外擋，要顯示時才去讀 `masked`（前端由 `api.ts` 的 `withMasked` 放回去，類型是 `masked`）。貼上或匯入時收不下的欄位一定要說出來（`TableView.tsx` 的 `notPasted`、`PasteView` 與 `ImportDialog` 的 `covered`）。會動到結構的路徑都由 `keepColumns` 收尾：改名跟著換，新的欄位先藏起來。代表名稱的欄位被藏或遮住時（`Table.unnamed`），連過來的只顯示編號。「看得到全部」要用 `seesAll` 判斷，不要只看 `limit`。
 - 一條規則（不能重複、不能重疊、資料庫的 CHECK）同時用到看得到與看不到的欄位時，能修改的人試幾次就猜得出內容，所以 `checkRulesClosed` 會擋下，之後才加規則也會。
+- 「隱藏」只是畫面不列出，「不給某些人看」才是權限，測試時每個人都先按錯，所以兩個一定放在一起（`WhoSees.tsx`，用 `useWhoSees` 從任何地方打開；存的仍然是 `RowLimit.columns`）。設定完用 `SeenAs.tsx` 畫出對方看到的樣子，不要只用文字說。
+- 單筆資料的面板（`RecordPanel.tsx`）：中途才出現的提示放在下面的按鈕旁邊，不能插在欄位上面，否則手機上會按到別格；選項的「＋ 別的…」在原地打字。
+- 整欄空著的單選用 `FillDialog.tsx` 一組一組填，其他的仍然用 `BulkDialog.tsx`。
 - 移除的同事加回來、金鑰拿掉的表格選回來時沿用原本的限制（`server/past.ts`、`tabloom.past_limits`）：用當時每一欄的代號對回現在的名稱，對不上、條件裡的選項或連結名稱改過（`Meta.outdate`）就整張先藏起來。紀錄認的是表格的編號，不是名稱。同事不在時新增的表格與欄位也先藏起來；藏起來的欄位不見了（例如拆到別張表）或移除時連不上資料庫，就全部先藏起來。改名稱或選項的新功能都要呼叫 `outdate`。
 - 把欄位改成連結並「把找不到的加到」另一張表時，`previewConnect` 的 `seenBy` 列出誰會因此看到原本看不到的內容（`limits.ts` 的 `newlySeen`）；畫面要先勾選「我知道」，伺服器也會核對名單。`PUT /keys/:id` 沒有提到的表格照原本的，要全部開放得給空的條件。
 - 共用金鑰的限制和同事走同一套（`Managed.user` 是 `key:編號`），存在 `tabloom.keys.limits`。

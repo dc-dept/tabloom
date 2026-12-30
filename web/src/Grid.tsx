@@ -1,3 +1,5 @@
+import { closable } from './LimitDialog.tsx'
+import { useWhoSees } from './WhoSees.tsx'
 import type { Gain } from './gains.ts'
 import { canPart } from './PartDialog.tsx'
 import { canReplace } from './ReplaceDialog.tsx'
@@ -130,6 +132,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
 export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onSettle, onClear, onFixed, onPaste, unplaced, onError, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onBring, onDeleteField, onSort, onReplace, onPart, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onGate, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh, aim, aimField }: Props) {
+  const whoSees = useWhoSees()
   const { rows } = page
   const { db, tables } = useContext(LinkedTables)
   /** 挑好的那一筆可以直接打開；看不到的表格不行。 */
@@ -784,7 +787,8 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
             {onLook && canDress(f) && item(dressLabel(f), onLook)}
             {onMark && f.kind !== 'masked' && item('上色', onMark)}
             {item('欄寬調成剛好', () => { fit(f, fields.indexOf(f)); show(f) })}
-            {item('隱藏這一欄', onHide)}
+            {item('隱藏這一欄（只是畫面不列出）', onHide)}
+            {whoSees && closable(table).some((x) => x.name === f.name) && item('不給某些人看這一欄', (f) => whoSees(f.name))}
             <MenuGroup text="這一欄的設定" />
             {table.can.alter && item(f.lookup ? `改要從「${f.lookup.link}」帶出哪些欄位` : f.formula || f.rollup ? '修改怎麼算、名稱' : '改名稱、類型或選項', onEditField)}
             {onRules && canBeUnique(f) && item('避免重複或撞期', onRules)}

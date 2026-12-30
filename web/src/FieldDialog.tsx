@@ -359,6 +359,7 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
             {(field ? field.formula : textOf(table)) && <option value="text of">自動組成一段文字（例如給每個人的通知）</option>}
           </select>
         </label>}
+        {!field && !guided && !together && !asked && chosen === null && kind === 'text' && <p className="few-answers"><button type="button" onClick={() => chooseKind('select')}><span className="few-sketch" aria-hidden><i /><i /><i /></span>只有幾種答案，用選的</button></p>}
         {!field && !guided && !together && !asked && chosen === null && kind === 'text' && (operands.length > 0 && !!formula || !!textOf(table) || links.length > 0 || sources.length > 0) && (
           <div className="ideas" role="group" aria-label="不用自己填"><span className="hint">不用自己填的：</span>
             {links.slice(0, 3).map(({ link }) => <button type="button" key={link.name} onClick={() => chooseKind(`lookup:${link.name}`)}>帶出「{link.name}」的內容</button>)}
