@@ -5,7 +5,7 @@ import { launch, newWorld } from './world.ts'
 
 // 照著「怎麼用」做時，曾經卡住或做錯的地方。
 let browser: Browser, world: Awaited<ReturnType<typeof newWorld>>
-beforeAll(async () => { browser = await launch() })
+beforeAll(async () => { browser = await launch() }, 60_000)
 afterAll(() => browser.close())
 beforeEach(async () => { world = await newWorld(); await office!(world.call, world.pool) })
 afterEach(() => world.close())

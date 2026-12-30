@@ -97,6 +97,8 @@ export function useHistory(db: string, table: string) {
   return {
     apply, record,
     undo: s.undo.length ? () => step(s.undo, s.redo) : null,
+    /** 修改還沒存好就按復原時，等存好才知道要還原哪一個。 */
+    undoLater: () => step(s.undo, s.redo),
     /** 下一次復原會動到什麼。 */
     undoes: s.undo.length ? changeText(s.undo.at(-1)!) : '',
     redo: s.redo.length ? () => step(s.redo, s.undo) : null,

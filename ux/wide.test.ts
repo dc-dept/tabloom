@@ -43,6 +43,8 @@ test('寬表：空格打字新增一筆、清空拿掉、從 Excel 貼一塊、�
     const cell = (at: string) => page.locator(`[data-cell="${at}"]`)
     await cell('1-1').waitFor()
     // 二線 11 月還沒有：打了就多一筆，復原就拿掉。
+    // 存得慢時，還沒存完就按復原也要算數。
+    await page.evaluate(() => { const real = window.fetch; window.fetch = async (...a) => { const r = await real(...a); if (String(a[0] instanceof Request ? a[0].url : a[0]).includes('/wide/changes')) await new Promise((done) => setTimeout(done, 600)); return r } })
     await cell('1-2').click(); await page.keyboard.type('66'); await page.keyboard.press('Enter')
     await expect.poll(output).toEqual([...before, '二線11:66'])
     await page.keyboard.press('Control+z')
