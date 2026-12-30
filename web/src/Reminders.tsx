@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { isStale } from './CheckDialog.tsx'
-import { canKeep, type AskedOf, type DatabaseContents, type KeyChange, type Mention, type Reminder, type Report, type Notice } from '../../shared/types.ts'
+import { canKeep, type AskedOf, type DatabaseContents, type KeyChange, type Mention, type Reminder, type Report, type Notice, type Quiet } from '../../shared/types.ts'
 import { waitingText } from './ai.ts'
 import { CHANGED, type DatabaseApi } from './api.ts'
 import { shortName } from './Comments.tsx'
@@ -10,7 +10,7 @@ import { useFresh } from './fresh.ts'
 export interface Duty { key: string; text: string; count: number; title?: string; /** 是哪一個檢視的提醒。 */ view?: string; open: () => void; /** 自動通知：看過就好，不必做什麼。 */ seen?: { id: string; saw: (ids: string[]) => void } }
 
 /** AI 送來的、請他確認的和他設定的提醒；資料改了就重新計算。 */
-export function useDuties(api: DatabaseApi | null, contents: DatabaseContents | null, waiting: KeyChange[], onReview: (c: KeyChange) => void, onOpen: (r: { table: string; view?: string }) => void, /** 打開某一筆。 */ onRow: (table: string, row: string) => void): Duty[] {
+export function useDuties(api: DatabaseApi | null, contents: DatabaseContents | null, waiting: KeyChange[], quiet: Quiet[], onReview: (c: KeyChange) => void, onOpen: (r: { table: string; view?: string }) => void, /** 打開某一筆。 */ onRow: (table: string, row: string) => void): Duty[] {
   const tables = useMemo(() => contents?.tables ?? [], [contents])
   const [list, setList] = useState<Reminder[]>([])
   const [asked, setAsked] = useState<AskedOf[]>([])
@@ -94,6 +94,7 @@ export function useDuties(api: DatabaseApi | null, contents: DatabaseContents | 
     ...waiting.map((c) => ({ key: `ai ${c.id}`, text: waitingText(c), count: 1, open: () => onReview(c) })),
     ...asked.map((a) => ({ key: `ask ${a.table}`, text: `請確認你在「${a.table}」的資料`, count: a.rows.length, open: () => onOpen({ table: a.table }) })),
     ...toCheck.map((t) => ({ key: `check ${t.name}`, text: `請確認「${t.name}」的內容`, count: 1, open: () => onOpen({ table: t.name }) })),
+    ...quiet.map((q) => ({ key: `quiet ${q.table}`, text: `「${q.table}」很久沒更新，還對嗎？`, count: 1, title: `${q.days} 天沒有人改了`, open: () => onOpen({ table: q.table }) })),
     ...list.map((r) => ({ key: `view ${r.view}`, text: r.name, count: r.count, title: `「${r.table}」有 ${r.count} 筆`, view: r.view, open: () => onOpen(r) })),
   ]
 }
