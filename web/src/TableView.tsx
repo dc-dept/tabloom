@@ -2,7 +2,7 @@ import { dayKey } from './Calendar.tsx'
 import { limitsOf, LowestDialog, lowestOf } from './LowestDialog.tsx'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { fillIn, titlesIn } from '../../shared/match.ts'
-import { ANNUALS, isComplete, ruleText, adviceKey, MAX_CHANGES, canMatch, periodRange, type Change, type Advice, type Split, type Group, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Rollup, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, isShared, OPS, PERIODS, searchTerms, type SpreadSuggestion, type Totals, type KeyChange, markFilters } from '../../shared/types.ts'
+import { ANNUALS, isComplete, ruleText, adviceKey, MAX_CHANGES, canMatch, periodRange, type Attached, type Change, type Advice, type Split, type Group, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Rollup, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, isShared, OPS, PERIODS, searchTerms, type SpreadSuggestion, type Totals, type KeyChange, markFilters } from '../../shared/types.ts'
 import { NewAcrossDialog } from './AcrossFields.tsx'
 import { AdviceBar, releasedKeys, wasDeclined, UNIT_WORD } from './Advice.tsx'
 import { ViewTabs, type Tab } from './ViewTabs.tsx'
@@ -26,6 +26,8 @@ import { CrossDialog } from './CrossDialog.tsx'
 import { BulkDialog } from './BulkDialog.tsx'
 import { CopyDialog } from './CopyDialog.tsx'
 import { MergeDialog } from './MergeDialog.tsx'
+import { LinkedRow } from './Relations.tsx'
+import { RemoveDialog } from './RemoveDialog.tsx'
 import { Cards } from './Cards.tsx'
 import { closeGains, gainsClosed, gainsOf, type Gain, type GainAction } from './gains.ts'
 import { Grid } from './Grid.tsx'
@@ -119,7 +121,7 @@ type Month = { by: string; total: string; during: string }
 const leftOut = (skipped = 0) => (skipped ? `。其中 ${skipped} 筆剛被同事改過，沒有動` : '')
 
 
-export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, canCreate, start, db, manager, table, view, openId, openField, tables, reload, onPasteData }: { /** AI 想在這張表做、等我確認的。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; onMyAi: () => void; /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 要看那一筆的哪一欄。 */ openField?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string, check?: boolean) => void }) {
+export function TableView({ onMap, waiting, onReview, onMyAi, onFind, me, onInvite, canCreate, start, db, manager, table, view, openId, openField, tables, reload, onPasteData }: { /** 打開關係圖，先亮出這張表。 */ onMap: () => void; /** AI 想在這張表做、等我確認的。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; onMyAi: () => void; /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 要看那一筆的哪一欄。 */ openField?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string, check?: boolean) => void }) {
   const api = useApi()
   const phone = usePhone(), side = useSide()
   const head = useRef<HTMLElement>(null)
@@ -151,7 +153,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   const [arrived] = useState(() => arrivalAt(db, table.name)?.added)
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
   const [far, setFar] = useState<Row[]>([])
-  const [confirming, setConfirming] = useState<Row[] | null>(null)
+  const [confirming, setConfirming] = useState<{ rows: Row[]; found: Attached[] } | null>(null)
   // 在提醒裡處理完，要往後排的是那個提醒看的日期。
   const dueBy = view?.config.remind ? view.config.filters.find((f) => table.fields.find((x) => x.name === f.field)?.kind === 'date')?.field : undefined
   const next = doneText(table, dueBy)
@@ -710,9 +712,11 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     }, fail)
   }
 
-  const remove = (rows: Row[]) => {
-    const label = rows.length === 1 ? `「${rowTitle(table, rows[0]!)}」` : ` ${rows.length} 筆`
-    return history.apply({ remove: rows.map((r) => r.id!) }).then(({ undo }) => {
+  /** 有沒有別張表（或這張表自己）連過來。 */
+  const linkedIn = tables.some((t) => t.fields.some((f) => f.linkTable === table.name && !f.lookup))
+  const remove = (rows: Row[], change: Pick<Change, 'remove' | 'also'> = { remove: rows.map((r) => r.id!) }, along = 0) => {
+    const label = (rows.length === 1 ? `「${rowTitle(table, rows[0]!)}」` : ` ${rows.length} 筆`) + (along ? `和連著的 ${along.toLocaleString()} 筆` : '')
+    return history.apply(change).then(({ undo }) => {
       setPanel(null); setChecked(new Set()); say(`已刪除${label}${undo && phone ? '，7 天內都救得回來' : ''}`, undo !== null); refresh()
     })
   }
@@ -757,8 +761,11 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     setFar(all)
     setChecked(new Set(all.flatMap((r) => r.id ?? [])))
   }
-  // 救得回來就直接刪，救不回來才要先確認。
-  const askRemove = (rows: Row[]) => { if (table.restorable) remove(rows).catch(fail); else setConfirming(rows) }
+  // 救得回來、也沒有別的資料連著就直接刪，不然先確認。要經過同意的，等同意的人決定。
+  const askRemove = (rows: Row[]) => {
+    const held = table.gate?.holds && table.gate.del
+    void (held || !linkedIn ? Promise.resolve([]) : api.attached(table.name, rows.map((r) => r.id!))).then((found) => (found.length || !table.restorable ? setConfirming({ rows, found }) : remove(rows))).catch(fail)
+  }
 
   const duplicate = async (row: Row) => {
     // 再製的這一筆要有自己的號碼，不能和原來的一樣。
@@ -1319,6 +1326,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
           <Peers />
         </div>
         {phone && <CheckedOn table={table} />}
+        {!isForm && !layout?.page && <LinkedRow db={db} table={table} tables={tables} onMap={onMap} />}
         {!inTitle && switcher}
         {isForm ? (
           <div className="toolbar">
@@ -1754,8 +1762,10 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       {modal?.type === 'past' && <PastDialog db={db} table={table} onClose={() => setModal(null)} />}
       {modal?.type === 'trash' && <TrashDialog table={table} keeper={manager === null} onClose={() => setModal(null)} restore={async (restore) => { await history.apply({ restore }); setNotice(null); refresh() }} />}
       {confirming && (
-        <ConfirmDialog title={confirming.length === 1 ? `刪除「${rowTitle(table, confirming[0]!)}」？` : `刪除 ${confirming.length} 筆資料？`}
-          text="這張表的資料刪除後無法復原，連到它的其他資料可能也會一起刪除。" action="刪除" onClose={() => setConfirming(null)} onConfirm={() => remove(confirming)} />
+        confirming.found.length
+          ? <RemoveDialog table={table} tables={tables} {...confirming} onClose={() => setConfirming(null)} onConfirm={(change, along) => remove(confirming.rows, change, along)} />
+          : <ConfirmDialog title={confirming.rows.length === 1 ? `刪除「${rowTitle(table, confirming.rows[0]!)}」？` : `刪除 ${confirming.rows.length} 筆資料？`}
+            text="這張表的資料刪除後無法復原，連到它的其他資料可能也會一起刪除。" action="刪除" onClose={() => setConfirming(null)} onConfirm={() => remove(confirming.rows)} />
       )}
       {modal?.type === 'renameTable' && (
         <RenameTableDialog table={table} onClose={() => setModal(null)} onDone={async (name) => { await reload(); go(db, name, view?.id) }} />

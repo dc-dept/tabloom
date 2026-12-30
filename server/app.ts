@@ -8,7 +8,7 @@ import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { MAX_FILE } from '../shared/files.ts'
 import { MAX_READ } from '../shared/pictures.ts'
-import { CONVERTIBLE, isBorrowed, type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
+import { type Attached, CONVERTIBLE, isBorrowed, type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
 import type { Here, PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week, DeliveryPlan, CommentTo, SavedQuestion, AutomationConfig } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect, MAX_LINKS_BACK, MAX_LINKS_IN_ROW, hintFor, namesIn, reconnectField } from './connect.ts'
 import { Asks } from './asks.ts'
@@ -1952,7 +1952,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
   app.post<{ Params: TableParams; Body: Change }>('/api/databases/:db/tables/:table/changes',
     { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES), revive: { type: 'boolean' }, same: name, number: list(numbering, 200),
-      others: list(object({ table: name, update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES) }, ['table', 'update']), 200) }) } },
+      others: list(object({ table: name, update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES) }, ['table', 'update']), 200),
+      also: list(object({ table: name, remove: ids, restore: list(id, MAX_CHANGES) }, ['table']), 200) }) } },
     async (req) => {
       const { target, cat, access } = await load(req)
       const table = cat.table(req.params.table)
@@ -1960,7 +1961,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       if (req.body.revive) await schemaOps.reviveOptions(cat, table, req.body.update?.map((u) => u.values) ?? [])
       const log: Entry[] = [], others: Touched = []
       cat.held = []
-      const done = await applyChange(target, trash, history, cat, table, req.body, req.body.restore?.length ? await rescuer(req) : owner(req), log, async (tx, at, entries) => { await guard(req, tx, cat, at, entries); await tryHeld((req.params as DatabaseParams).db, cat.held) }, others)
+      const done = await applyChange(target, trash, history, cat, table, req.body, req.body.restore?.length || req.body.also?.some((a) => a.restore?.length) ? await rescuer(req) : owner(req), log, async (tx, at, entries) => { await guard(req, tx, cat, at, entries); await tryHeld((req.params as DatabaseParams).db, cat.held) }, others)
       return { ...done, ...await followAll(req, cat, [{ table, log, same: req.body.same }, ...others]), ...await automate(req, cat, changed([{ table, log }, ...others])), ...await propose(req, target, cat) }
     })
 
@@ -1988,6 +1989,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.post<{ Params: TableParams; Body: { ids: string[] } }>('/api/databases/:db/tables/:table/links', { schema: { body: object({ ids: list(name, 21) }, ['ids']) } }, async (req) => {
     const { target, cat } = await load(req)
     return rows.linkCounts(target, cat, cat.table(req.params.table), req.body.ids)
+  })
+
+  /** 刪除之前先看有哪些資料連著，才決定要不要一起刪。 */
+  app.post<{ Params: TableParams; Body: { ids: string[] } }>('/api/databases/:db/tables/:table/attached/read', { schema: { body: object({ ids }, ['ids']) } }, async (req): Promise<Attached[]> => {
+    const { target, cat } = await load(req)
+    return rows.attachedTo(target, cat, cat.table(req.params.table), req.body.ids, MAX_CHANGES)
   })
 
   // ---- 貼上前的比對，不修改資料 ----
