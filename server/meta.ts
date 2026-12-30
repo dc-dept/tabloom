@@ -1,4 +1,4 @@
-import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
+import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, type WideConfig, OPS, type ViewKind } from '../shared/types.ts'
 import { keepUnseenAcross, renameFieldIn, renameTableIn, seenAcross, type AcrossConfig } from '../shared/across.ts'
 import { mergeRules, renameAnswers, renameRules, withRules } from '../shared/formRules.ts'
 import type { Db } from './db.ts'
@@ -75,7 +75,7 @@ const tileFields = (tables: Seen, t: Tile, keep: 'seen' | 'unseen') => {
 export function seenOnly(table: Shown, config: ViewConfig, tables: Seen): ViewConfig {
   const unseen = unseenIn(table), absent = absentIn(table), blind = blindTo(table, tables)
   const seen = (name: string) => !unseen(name), shown = (name: string) => !absent(name)
-  const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, timeline, tiles, anyone, across, ...rest } = config
+  const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, timeline, tiles, anyone, across, wide, ...rest } = config
   const [outer, inner] = [group, subgroup].filter((name) => name !== undefined && seen(name))
   return {
     ...withFilters(rest, rest.filters.filter((f) => !blind(f))),
@@ -86,6 +86,8 @@ export function seenOnly(table: Shown, config: ViewConfig, tables: Seen): ViewCo
     ...(form && { form: { ...withRules(form, renameRules(form, (name) => (seen(name) ? name : null))), fields: form.fields.filter(seen), required: form.required.filter(seen) } }),
     ...(anyone && { anyone: anyone.filter((a) => !blind({ field: a.name, ...(a.options && { value: '' }) })) }),
     ...(chart && { chart: { ...chart, total: chart.total && seen(chart.total.field) ? chart.total : undefined, split: chart.split !== undefined && seen(chart.split) ? chart.split : undefined, ...(chart.also && { also: chart.also.filter(seen) }) } }),
+    // 少了列或欄就排不出來，整個拿掉；格子裡的少一種還是排得出來。
+    ...(wide && [...wide.rows, wide.column].every(seen) && { wide: { ...wide, sheet: wide.sheet !== undefined && seen(wide.sheet) ? wide.sheet : undefined, cells: wide.cells.filter(seen) } }),
     ...(timeline && { timeline: Object.fromEntries(Object.entries(timeline).filter(([, f]) => seen(f))) }),
     ...(across && { across: seenAcross(tables, table.name, across) }),
     ...(tiles && { tiles: tiles.filter(seesTile(tables)).map(({ fields, ...t }) => {
@@ -129,6 +131,12 @@ export function keepUnseenLayout(table: Shown, saved: Arrangement, next: Arrange
   return { ...(order && { order }), ...(widths && { widths }), ...(totals && { totals }) }
 }
 
+/** 寬表的列或欄他看不到時，他拿到的就是空的，所以照原本的；格子裡看不到的那一種留在最後。 */
+function keepUnseenWide(saved: WideConfig | undefined, next: WideConfig | undefined, unseen: (name: string | undefined) => boolean) {
+  if (saved && [...saved.rows, saved.column].some(unseen)) return saved
+  return next && { ...next, ...(unseen(saved?.sheet) && { sheet: saved!.sheet }), cells: [...next.cells.filter((f) => !unseen(f)), ...saved?.cells.filter(unseen) ?? []] }
+}
+
 /** 儲存的人看不到的欄位，原本的設定照舊，不能因此影響別人的畫面。 */
 export function keepUnseen(table: Shown, saved: ViewConfig, next: ViewConfig, tables: Seen): ViewConfig {
   const unseen = unseenIn(table), absent = absentIn(table), blind = blindTo(table, tables)
@@ -153,6 +161,7 @@ export function keepUnseen(table: Shown, saved: ViewConfig, next: ViewConfig, ta
     // 要不要開放給每個人填，只有管理者能決定。
     ...(saved.anyone && { anyone: saved.anyone }),
     ...(next.chart && { chart: { ...(unseen(saved.chart?.total?.field) && { total: saved.chart!.total }), ...(unseen(saved.chart?.split) && { split: saved.chart!.split }), ...next.chart, ...(saved.chart?.also?.some(unseen) && { also: [...next.chart.also ?? [], ...saved.chart.also.filter(unseen)] }) } }),
+    ...((next.wide || saved.wide) && { wide: keepUnseenWide(saved.wide, next.wide, unseen) }),
     ...(next.timeline && { timeline: { ...Object.fromEntries(Object.entries(saved.timeline ?? {}).filter(([, f]) => unseen(f))), ...next.timeline } }),
     ...(next.across && { across: saved.across ? keepUnseenAcross(tables, table.name, saved.across, next.across) : seenAcross(tables, table.name, next.across) }),
     ...(next.tiles && { tiles: keepUnseenTiles(tables, saved.tiles ?? [], next.tiles) }),
@@ -471,6 +480,8 @@ export class Meta {
         ...c.chart, also: c.chart.also && names(c.chart.also), split: c.chart.split === from ? to ?? undefined : c.chart.split,
         total: c.chart.total?.field !== from ? c.chart.total : to === null ? undefined : { ...c.chart.total, field: to },
       },
+      // 列或欄的欄位刪掉了就排不出來，畫面會請人重新選。
+      wide: c.wide && (to === null && (c.wide.column === from || c.wide.rows.join() === from) ? undefined : { ...c.wide, rows: names(c.wide.rows), column: c.wide.column === from ? to! : c.wide.column, cells: names(c.wide.cells), sheet: c.wide.sheet === from ? to ?? undefined : c.wide.sheet }),
       form: c.form && { ...withRules(c.form, renameRules(c.form, (name) => (name === from ? to : name))), fields: names(c.form.fields), required: names(c.form.required) },
       anyone: c.anyone?.flatMap((a) => names([a.name]).map((name) => ({ ...a, name }))),
     }))

@@ -47,6 +47,7 @@ import { Platform, type PlatformOptions } from './platform.ts'
 import type { Backup } from './backup.ts'
 import { mcp, NO_HISTORY, NOT_ALLOWED, type RpcBody } from './mcp.ts'
 import * as rows from './rows.ts'
+import { planWide, readWide, type WideAsk, type WideNote, type WideQuery } from './wide.ts'
 import { exportAcross, groupAcross, listAcross, type AcrossQuery } from './across.ts'
 import { MAX_COLUMNS, MAX_STEPS, seenAcross } from '../shared/across.ts'
 import { checkRule, createRule, dropRule, explainViolation } from './rules.ts'
@@ -132,7 +133,8 @@ const across = object({
   rows: path, match, filters, sorts, group: name, totals: { type: 'object', maxProperties: MAX_COLUMNS, propertyNames: name, additionalProperties: rollupOp },
   columns: list(object({ id: { type: 'string', minLength: 1, maxLength: 40 }, path, field: name, op: { type: 'string', enum: ['count', ...rollupOp.enum] }, only: object({ match, filters }, ['match', 'filters']), title: name }, ['id', 'path']), MAX_COLUMNS),
 }, ['rows', 'columns', 'match', 'filters', 'sorts'])
-const viewConfig = object({ across, match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, first: { type: 'boolean' }, ...arrangement, form: formConfig, anyone: list({ type: 'object' }, 2000), timeline: object({ end: name, lane: name, color: name, wait: name, part: name, mark: name, planStart: name, planEnd: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, also: list(name, 3), whole: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
+const wide = object({ rows: { ...list(name, 5), minItems: 1 }, column: name, cells: { ...list(name, 6), minItems: 0 }, every, only: { type: 'boolean' }, sheet: name, sums: { type: 'boolean' }, blocks: { type: 'boolean' }, span: { type: 'string', enum: ['week', 'month', 'year'] } }, ['rows', 'column', 'cells'])
+const viewConfig = object({ across, wide, match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, first: { type: 'boolean' }, ...arrangement, form: formConfig, anyone: list({ type: 'object' }, 2000), timeline: object({ end: name, lane: name, color: name, wait: name, part: name, mark: name, planStart: name, planEnd: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, also: list(name, 3), whole: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
 const clock = object({ today: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, timeZone: name }, ['today', 'timeZone'])
 const numbering = object({ field: name, prefix: { type: 'string', maxLength: 100 }, width: { type: 'integer', minimum: 1, maximum: 15 } }, ['field', 'prefix', 'width'])
@@ -1938,6 +1940,34 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return paste(tx, cat, table, req.body, log)
     }))
 
+  const offset = { type: 'integer', minimum: 0 }
+
+  // ---- 寬表：同一張長表橫著排，直接改 ----
+
+  const wideKey = { type: ['string', 'null'] }
+  app.post<{ Params: TableParams; Body: WideQuery & { clock?: Clock } }>('/api/databases/:db/tables/:table/wide',
+    { schema: { body: object({ match, filters, within: filters, search: str, wide, sheet: wideKey, at: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, limit: { type: 'integer', minimum: 1, maximum: 500 }, offset, clock }, ['match', 'filters', 'search', 'wide', 'limit', 'offset']) } },
+    async (req) => {
+      const { target, cat } = await load(req)
+      return readWide(target, cat, cat.table(req.params.table), req.body, viewer(req, req.body.clock))
+    })
+
+  app.post<{ Params: TableParams; Body: WideAsk & { clock: Clock } }>('/api/databases/:db/tables/:table/wide/changes',
+    { bodyLimit: 10 * 1024 * 1024, schema: { body: object({ wide, clock, sheet: wideKey, fixed: list(object({ field: name, value: str }, ['field', 'value']), 20), edits: list(object({ row: { type: 'array', items: wideKey, minItems: 1, maxItems: 5 }, column: wideKey, field: name, value: { type: ['string', 'number', 'boolean', 'null'] }, text: str, more: { type: 'boolean' },
+      seen: { type: ['object', 'null'], additionalProperties: false, required: ['id', 'value'], properties: { id: name, value: { type: ['string', 'number', 'boolean', 'null'] } } } }, ['row', 'column', 'field', 'seen']), MAX_CHANGES) }, ['wide', 'edits', 'clock']) } },
+    async (req) => {
+      const { target, cat, access } = await load(req)
+      const table = cat.table(req.params.table), change: Change = {}, log: Entry[] = []
+      const who = viewer(req, req.body.clock)
+      let note!: WideNote
+      cat.held = []
+      const done = await applyChange(target, trash, history, cat, table, change, owner(req), log, async (tx, at, entries) => { await guard(req, tx, cat, at, entries); await tryHeld((req.params as DatabaseParams).db, cat.held) }, [], null, async (tx) => {
+        await useTimeZone(tx, req.body.clock.timeZone)
+        note = await planWide(tx, cat, table, req.body, change, who, (ids) => checkRemoval(req, target, access, table, ids).then(() => true, () => false))
+      })
+      return { ...done, ...note, ...await followAll(req, cat, [{ table, log }]), ...await automate(req, cat, [{ table: table.name, log }]), ...await propose(req, target, cat) }
+    })
+
   app.post<{ Params: TableParams; Body: MergeRequest }>('/api/databases/:db/tables/:table/merge',
     { schema: { body: object({ keep: name, remove: list(name, 20), values, seen: { type: 'object', additionalProperties: values, maxProperties: 21 } }, ['keep', 'remove', 'values']) } },
     async (req) => {
@@ -2272,7 +2302,6 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   // ---- 跨表畫面 ----
 
   const acrossQuery = { across, search: str, inside: object({ key: { ...str, type: ['string', 'null'] } }, ['key']), clock }
-  const offset = { type: 'integer', minimum: 0 }
 
   app.post<{ Params: TableParams; Body: AcrossQuery & { limit: number; offset: number; clock?: Clock } }>('/api/databases/:db/tables/:table/across',
     { schema: { body: object({ ...acrossQuery, limit: { type: 'integer', minimum: 1, maximum: 500 }, offset }, ['across', 'search', 'limit', 'offset']) } },
@@ -2306,7 +2335,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
 
   app.post<{ Params: TableParams; Body: { kind?: ViewKind; name: string; config: ViewConfig; mine?: boolean } }>('/api/databases/:db/tables/:table/views',
-    { schema: { body: object({ kind: { type: 'string', enum: ['grid', 'kanban', 'calendar', 'timeline', 'gallery', 'chart', 'overview', 'form', 'across'] }, name, config: viewConfig, mine: { type: 'boolean' } }, ['name', 'config']) } },
+    { schema: { body: object({ kind: { type: 'string', enum: ['grid', 'kanban', 'calendar', 'timeline', 'gallery', 'chart', 'overview', 'form', 'across', 'wide'] }, name, config: viewConfig, mine: { type: 'boolean' } }, ['name', 'config']) } },
     async (req) => {
       const { cat } = await load(req)
       const table = cat.table(req.params.table)

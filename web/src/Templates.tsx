@@ -9,7 +9,7 @@ import { go } from './place.ts'
 import { Sketch } from './Sketch.tsx'
 import { Dialog, Hint } from './ui.tsx'
 
-const KIND: Record<ViewKind, [Pic, string]> = { grid: ['remind', '清單'], kanban: ['kanban', '看板'], calendar: ['calendar', '日曆'], timeline: ['gantt', '甘特圖'], gallery: ['gallery', '圖庫'], chart: ['bars', '圖表'], overview: ['report', '報告'], form: ['form', '表單'], across: ['across', '跨表'] }
+const KIND: Record<ViewKind, [Pic, string]> = { grid: ['remind', '清單'], kanban: ['kanban', '看板'], calendar: ['calendar', '日曆'], timeline: ['gantt', '甘特圖'], gallery: ['gallery', '圖庫'], chart: ['bars', '圖表'], overview: ['report', '報告'], form: ['form', '表單'], across: ['across', '跨表'], wide: ['wide', '寬表'] }
 /** 每一種畫面一張小圖；會提醒的清單說成提醒，那才是它的用處。 */
 const shows = (t: Template) => [...new Map(t.tables.flatMap((x) => x.views).flatMap((v): [string, Pic][] => (v.config.remind ? [['提醒', 'remind']] : v.kind === 'grid' ? [] : [[KIND[v.kind][1], KIND[v.kind][0]]])))]
 

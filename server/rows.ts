@@ -164,7 +164,7 @@ export function countedText(cat: Catalog, table: Table, f: Field, test: (sql: st
 }
 
 /** 連到的那一筆叫什麼；id 是它的編號。 */
-function linkedName(cat: Catalog, f: Field, id: string) {
+export function linkedName(cat: Catalog, f: Field, id: string) {
   const target = cat.table(f.linkTable!)
   return `(select ${labelOf(target, 'l')} from ${cat.ref(target)} l where l.${quote(target.primaryKey!)} = ${id})`
 }
@@ -295,7 +295,7 @@ export function groupKey(cat: Catalog, table: Table, f: Field, row = 'r') {
 const ownOrder = (cat: Catalog, table: Table, f: Field, params: Params) => (['text', 'longtext', 'checkbox'].includes(f.kind) ? 'null::text' : sortExpr(cat, table, f, params))
 
 /** 整組的順序；連結的名稱每一組只查一次，不必每一筆都查。 */
-const groupOrder = (cat: Catalog, table: Table, f: Field, params: Params) =>
+export const groupOrder = (cat: Catalog, table: Table, f: Field, params: Params) =>
   (f.kind === 'link' ? linkedName(cat, f, `any_value(${valueExpr(cat, table, f)})`) : `any_value(${ownOrder(cat, table, f, params)})`)
 
 /** 由外到內的分組欄位。 */
@@ -375,7 +375,7 @@ export interface RowQuery {
   at?: string
 }
 
-type Selection = Omit<RowQuery, 'limit' | 'offset' | 'totals' | 'folded' | 'toggled'>
+export type Selection = Omit<RowQuery, 'limit' | 'offset' | 'totals' | 'folded' | 'toggled'>
 
 export function selection(cat: Catalog, table: Table, q: Selection, viewer: Viewer) {
   // 一筆一筆累加的表照那個日期排，補登的才會在對的位置，看起來才不會像算錯。

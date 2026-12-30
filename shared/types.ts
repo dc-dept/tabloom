@@ -252,6 +252,7 @@ export interface ViewConfig extends Arrangement {
   /** 每個人下次打開這張表，先看到這個畫面；看過一次以後停在自己上次看的地方。 */
   first?: boolean
   chart?: ChartConfig
+  wide?: WideConfig
   timeline?: TimelineConfig
   /** 「報告」放了哪些圖、數字與清單，以及最上面的說明。 */
   tiles?: Tile[]
@@ -265,6 +266,46 @@ export interface ViewConfig extends Arrangement {
   sample?: Sample
 }
 export interface Sample { template: string; group: string; ids: string[] }
+
+/** 寬表：長表的每一筆放進一格。同一張長表可以有好幾種排法，存的仍然是一筆一筆。 */
+export interface WideConfig {
+  /** 用哪幾欄當列。帶出來的欄位（例如品名）只是跟著顯示。 */
+  rows: string[]
+  /** 用哪一欄的內容當欄，例如月份、週次、人員。 */
+  column: string
+  /** 格子裡放什麼；兩種以上時，每一欄再並排分開，例如預計與實際。 */
+  cells: string[]
+  /** 日期多長的時間算一格。 */
+  every?: Every
+  /** 只列已經有資料的，不把名單與選項裡其他的也列出來。 */
+  only?: boolean
+  /** 依這一欄分成好幾頁，像 Excel 的工作表，例如年度或產品。 */
+  sheet?: string
+  /** 數字的合計；單價這種加起來沒有意思的不列。 */
+  sums?: boolean
+  /** 排班格：一筆畫成一塊，拖到別格就換日期或換班；沒有就是直接打字的格子。 */
+  blocks?: boolean
+  /** 日期當欄時一次看多長，前後翻；沒有就是有資料的全部列出來。 */
+  span?: Span
+}
+export type Span = 'week' | 'month' | 'year'
+/** 寬表的一格。只有一筆時直接改它；好幾筆時 rows 只有前幾筆，sums 是數字欄位的加總。 */
+export interface WideCell { count: number; rows: Row[]; sums: Record<string, string | null> }
+/** sums 是整列的合計，沒有列出來的欄也算在內。 */
+export interface WideLine { keys: ChartKey[]; cells: (WideCell | null)[]; sums: Record<string, string | null> }
+/** total 是總共幾列；left 是欄太多、沒有列出來的有幾欄；sheet 是正在看哪一頁。 */
+export interface WidePage { columns: ChartKey[]; left: number; lines: WideLine[]; total: number; sheets?: ChartKey[]; sheet?: string | null
+  /** 每一欄的合計，不只這一頁；最後面的 all 是全部。 */ sums: Record<string, string | null>[]; all: Record<string, string | null> }
+/** 改一格。seen 是改的人看到的：沒有資料時是 null。text 是貼上的文字，由伺服器換成欄位的類型。 */
+export interface WideEdit { row: (string | null)[]; column: string | null; field: string; value?: CellValue; text?: string; seen: { id: string; value: CellValue } | null; /** 這一格已經有了，還要再多一筆，例如同一班有兩個人。 */ more?: boolean }
+/** taken 是別人先填了、或被篩選藏起來而沒有放進去的格子。 */
+export interface WideResult extends ChangeResult { taken: number; rejected: number; samples: { field: string; value: string }[] }
+/** 可以當列或欄的欄位。 */
+export const canBeAxis = (f: Field) => canGroup(f.kind) && !(f.primaryKey && f.readonly)
+/** 有時間的也能當欄，例如會議室的開始時間；那時候新增要另外填幾點。 */
+export const canBeColumn = (f: Field) => canBeAxis(f) || f.kind === 'datetime'
+/** 可以放在格子裡的欄位。 */
+export const canBeInCell = (f: Field) => !f.primaryKey && !f.cell && f.kind !== 'other' && f.kind !== 'masked'
 
 export type ChartShape = 'bar' | 'column' | 'line' | 'pie' | 'table'
 /** 日期依多長的時間合在一起。 */
@@ -343,7 +384,7 @@ export const isAgreed = (f: Pick<Field, 'name' | 'kind' | 'options'>, agreed: Ag
 /** 開放給每個人填的表單；沒受邀的人只拿得到這些。 */
 export interface OpenForm { name: string; intro: string; questions: { name: string; kind: FieldKind; required: boolean; options?: string[] }[]; when?: Record<string, FormRule>; must?: Record<string, FormRule> }
 
-export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' | 'chart' | 'overview' | 'form' | 'across'
+export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' | 'chart' | 'overview' | 'form' | 'across' | 'wide'
 
 export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig; /** 只有自己看得到。 */ mine?: boolean; /** 這個提醒工作天幾點送到 Teams。 */ teams?: number | null; /** 這份報告什麼時候會自動送出。 */ delivery?: Pick<DeliveryPlan, 'every' | 'day' | 'hour'> | null }
 /** 提醒送到 Teams 的時間與上一次的結果；網址不會傳回畫面。 */
@@ -817,6 +858,8 @@ export interface Change {
   /** expect 是預期的目前內容；別人改過就跳過這一筆，不蓋掉。 */
   update?: { id: string; values: Record<string, CellValue>; expect?: Record<string, CellValue> }[]
   remove?: string[]
+  /** 新增的內容；只有伺服器自己組的修改會用到。 */
+  insert?: Record<string, CellValue>[]
   /** 最近刪除的資料的編號。 */
   restore?: string[]
   /** 改回以前的內容時，已經拿掉的選項一起加回來。 */
