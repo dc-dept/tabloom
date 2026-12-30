@@ -358,6 +358,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
                 <MenuGroup text="系統管理" />
                 <MenuItem text="平台總覽" hint="每個資料庫由誰負責、有沒有問題" onClick={startPlatform} />
                 <MenuItem text="使用者" onClick={() => setModal('users')} />
+                <MenuItem text="群組" hint="把同部門的人放在一起，一次分享給整組" onClick={() => setModal('groups')} />
                 <MenuItem text="使用狀況" onClick={() => setModal('usage')} />
                 <MenuItem text="公司風格" onClick={() => setModal('brand')} />
               </>}

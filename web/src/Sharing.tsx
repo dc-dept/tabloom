@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { AccessRequest, GroupShare, Member, MyRequest, PeopleGroups, Table } from '../../shared/types.ts'
+import type { AccessRequest, GroupShare, Member, MyRequest, PeopleGroup, PeopleGroups, Table } from '../../shared/types.ts'
 import { account } from './api.ts'
 import { emailsIn, InviteLinks, leftoverText, linkOf, names, RemoveButton } from './DatabaseDialogs.tsx'
 import { useAction } from './dialogs.tsx'
 import { hosted } from './hosted.ts'
-import { BrandMark, Dialog, Hint } from './ui.tsx'
+import { BrandMark, Dialog, Hint, isComposing } from './ui.tsx'
 
 /** 群組在選人的地方和同事用同一個樣子。 */
 export const asMember = (g: GroupShare): Member =>
@@ -48,7 +48,7 @@ export function UntilPicker({ day, onChange }: { day: string; onChange: (day: st
 }
 
 /** 一次分享給整個部門或群組。 */
-export function ShareGroup({ database, tables, shared, admin, onManage, onDone }: { database: string; tables: Table[]; shared: GroupShare[]; admin: boolean; onManage: () => void; onDone: (message: string) => Promise<void> }) {
+export function ShareGroup({ database, tables, shared, admin, admins, onManage, onDone }: { database: string; tables: Table[]; shared: GroupShare[]; admin: boolean; /** 不是系統管理員時，要找誰。 */ admins: string[]; onManage: () => void; onDone: (message: string) => Promise<void> }) {
   const [groups, setGroups] = useState<PeopleGroups['groups'] | null>(null)
   const [id, setId] = useState('')
   const [access, setAccess] = useState<'view' | 'edit'>('view')
@@ -62,8 +62,16 @@ export function ShareGroup({ database, tables, shared, admin, onManage, onDone }
     await onDone(`「${group!.name}」的 ${group!.size} 個人登入後就會看到。${restored?.length ? '以前分享過，沿用當時藏起來的內容，請在下面的清單確認。' : ''}${unshared.length ? `你的資料庫帳號不能完整分享${names(unshared)}，請資料庫管理者開放。` : ''}`)
   }, () => {})
   const manage = admin ? <button type="button" className="link" onClick={onManage}>管理群組</button> : null
+  // 群組是大家共用的，只有系統管理員能改；說清楚找誰，才不會一直找按鈕。
+  const whom = admins.length ? `：${admins.slice(0, 3).join('、')}${admins.length > 3 ? ` 等 ${admins.length} 位` : ''}` : ''
+  const askAdmin = admin ? null : <span className="hint ask-admin">只有系統管理員能建立群組、加人或移除人{whom}</span>
   if (!groups) return list.error ? <p className="error" role="alert">{list.error}</p> : <p className="hint">正在讀取群組…</p>
-  if (!free.length) return <Hint className="notice">{groups.length ? '每個群組都已經分享了，在下面的名單改權限。' : admin ? '還沒有群組。先建立一個，例如「業務部」，之後每個資料庫都能用。' : '還沒有群組。請系統管理員從「使用者」建立，或先用 email 邀請。'} {manage}</Hint>
+  if (!free.length) return (
+    <div className="notice">
+      <Hint className="">{groups.length ? '每個群組都已經分享了，在下面的名單改權限。' : admin ? '還沒有群組。先建立一個，例如「業務部」，之後每個資料庫都能用。' : '還沒有群組。請系統管理員建立，或先用 email 邀請。'} {manage}</Hint>
+      {askAdmin}
+    </div>
+  )
   return (
     <form onSubmit={(e) => { e.preventDefault(); share.run() }}>
       <label>哪一個群組
@@ -71,7 +79,8 @@ export function ShareGroup({ database, tables, shared, admin, onManage, onDone }
           <option value="">請選擇</option>
           {free.map((g) => <option key={g.id} value={g.id}>{g.name}（{g.size} 人{g.claim !== null ? '，跟著公司帳號' : ''}）</option>)}
         </select>
-        <span className="hint">加入的人自動看得到，離開就看不到。{group?.claim != null ? '成員跟著公司帳號。' : '成員由系統管理員維護。'} {manage}</span>
+        <span className="hint">加入的人自動看得到，離開就看不到。{group?.claim != null ? '成員跟著公司帳號。' : admin ? '成員由系統管理員維護。' : ''} {manage}</span>
+        {askAdmin}
       </label>
       <label>他們可以做什麼
         <select value={access} onChange={(e) => setAccess(e.target.value as 'view' | 'edit')}>
@@ -224,6 +233,7 @@ export function GroupsDialog({ company, onClose }: { company: boolean; onClose: 
   const [name, setName] = useState('')
   const [claim, setClaim] = useState('')
   const [open, setOpen] = useState('')
+  const [renaming, setRenaming] = useState('')
   const [message, setMessage] = useState('')
   const load = useCallback(() => account.groups().then(setData), [])
   const list = useAction(load, () => {})
@@ -238,14 +248,17 @@ export function GroupsDialog({ company, onClose }: { company: boolean; onClose: 
     <Dialog wide title="群組" onClose={onClose}>
       <Hint>把同一個部門或專案的人放在一起，每個資料庫的管理者就能一次分享給整個群組。這裡加人或移除人，他們看得到的資料會馬上跟著變。</Hint>
       {message && <p className="notice" role="status">{message}</p>}
+      {data && !data.groups.length && <p className="hint">還沒有群組，在下面建立第一個。</p>}
       <ul className="people groups">
         {data?.groups.map((g) => (
           <li key={g.id}>
-            <span className="ellipsis" title={g.claim ?? g.name}>{g.name}{g.claim !== null && <small className="hint">跟著公司帳號的「{g.claim}」</small>}</span>
-            <button type="button" className="sees" aria-expanded={open === g.id} aria-label={`「${g.name}」有誰`} onClick={() => setOpen(open === g.id ? '' : g.id)}>{g.size} 人（{g.claim === null ? '更改' : '看有誰'}）</button>
-            <span className="hint">{g.used ? `${g.used} 個資料庫分享給它` : '還沒用到'}</span>
-            <RemoveButton label={`刪除「${g.name}」`} text="刪除" confirm={g.used ? `${g.used} 個資料庫會停止分享，確定刪除` : '確定刪除'} action={async () => { const left = await account.removeGroup(g.id); setMessage(left.length ? leftoverText(left) : ''); await load() }} />
-            {open === g.id && <GroupPeople id={g.id} fixed={g.claim !== null} company={company} used={g.used} onChanged={load} />}
+            {renaming === g.id ? <RenameGroup group={g} onDone={async (to) => { setRenaming(''); if (to) { setMessage(`「${g.name}」改名為「${to}」了，成員和分享都沒有變。`); await load() } }} /> : <>
+              <span className="ellipsis" title={g.claim ?? g.name}>{g.name}{g.claim !== null && <small className="hint">跟著公司帳號的「{g.claim}」</small>}</span>
+              <button type="button" className="link" aria-label={`把「${g.name}」改名`} onClick={() => setRenaming(g.id)}>改名</button>
+              <RemoveButton label={`刪除「${g.name}」`} text="刪除" confirm={g.used ? `${g.used} 個資料庫會停止分享，確定刪除` : '確定刪除'} action={async () => { const left = await account.removeGroup(g.id); setMessage(`刪除「${g.name}」了，裡面的人的帳號都還在。${left.length ? leftoverText(left) : ''}`); await load() }} />
+            </>}
+            <button type="button" className="sees" aria-expanded={open === g.id} aria-label={`「${g.name}」有誰`} onClick={() => setOpen(open === g.id ? '' : g.id)}>{g.size} 人，{g.used ? `分享了 ${g.used} 個資料庫` : '還沒分享資料'}（{open === g.id ? '收起' : g.claim === null ? '加人、移除' : '看有誰'}）</button>
+            {open === g.id && <GroupPeople group={g} company={company} onChanged={load} />}
           </li>
         ))}
       </ul>
@@ -265,7 +278,27 @@ export function GroupsDialog({ company, onClose }: { company: boolean; onClose: 
   )
 }
 
-function GroupPeople({ id, fixed, company, used, onChanged }: { id: string; fixed: boolean; company: boolean; used: number; onChanged: () => Promise<void> }) {
+function RenameGroup({ group: g, onDone }: { group: PeopleGroup; /** 沒有改時是空的。 */ onDone: (name: string) => Promise<void> }) {
+  const [name, setName] = useState(g.name)
+  const save = useAction(async () => {
+    const to = name.trim()
+    if (to !== g.name) await account.renameGroup(g.id, to)
+    await onDone(to === g.name ? '' : to)
+  }, () => {})
+  return (
+    <form className="group-rename" onSubmit={(e) => { e.preventDefault(); save.run() }}>
+      {/* 按 Esc 只取消改名，不關掉整個視窗。 */}
+      <input autoFocus required maxLength={100} aria-label={`「${g.name}」的新名稱`} value={name} onFocus={(e) => e.target.select()} onChange={(e) => setName(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Escape' && !isComposing(e)) { e.preventDefault(); void onDone('') } }} />
+      <button disabled={save.busy || !name.trim()}>儲存</button><button type="button" className="link" onClick={() => void onDone('')}>取消</button>
+      {save.error && <p className="error" role="alert">{save.error}</p>}
+    </form>
+  )
+}
+
+function GroupPeople({ group: { id, name, used, databases, claim }, company, onChanged }: { group: PeopleGroup; company: boolean; onChanged: () => Promise<void> }) {
+  const fixed = claim !== null
+  const [told, setTold] = useState('')
   const [people, setPeople] = useState<{ id: string; email: string }[] | null>(null)
   const [typed, setTyped] = useState('')
   const [links, setLinks] = useState<{ email: string; url: string }[]>([])
@@ -278,12 +311,15 @@ function GroupPeople({ id, fixed, company, used, onChanged }: { id: string; fixe
     const r = await account.addToGroup(id, emails)
     setLinks(r.links.map((l) => ({ email: l.email, url: linkOf(l.token) })))
     setTyped(r.failed.map((f) => f.split('：')[0]).join('\n'))
+    const added = emails.length - r.failed.length
+    setTold(added ? `「${name}」加入了 ${added} 位。` : '')
     await load(); await onChanged()
     if (r.failed.length) throw new Error(`有 ${r.failed.length} 位沒有加入。${r.failed.slice(0, 5).join('；')}`)
   }, () => {})
   return (
     <div className="group-people">
-      <ul>{people?.map((p) => <li key={p.id}><span className="ellipsis">{p.email}</span>{!fixed && <RemoveButton label={`從群組移除 ${p.email}`} text="移除" action={async () => { await account.removeFromGroup(id, p.id); await load(); await onChanged() }} />}</li>)}
+      {databases.length > 0 && <p className="hint">看得到：{databases.map((d) => `「${d}」`).join('')}</p>}
+      <ul>{people?.map((p) => <li key={p.id}><span className="ellipsis">{p.email}</span>{!fixed && <RemoveButton label={`從群組移除 ${p.email}`} text="移除" confirm={used ? '會看不到分享給群組的資料，確定移除' : undefined} action={async () => { await account.removeFromGroup(id, p.id); await load(); await onChanged() }} />}</li>)}
         {people && !people.length && <li className="hint">還沒有人。{fixed && '符合的同事登入後就會出現。'}</li>}</ul>
       {!fixed && (
         <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
@@ -292,7 +328,8 @@ function GroupPeople({ id, fixed, company, used, onChanged }: { id: string; fixe
           <div className="actions"><button disabled={add.busy || !typed.trim()}>{add.busy ? '加入中…' : emails.length > 1 ? `加入 ${emails.length} 位` : '加入'}</button></div>
         </form>
       )}
-      {links.length > 0 && <InviteLinks links={links} company={company} text={`其中 ${links.length} 位第一次使用 tabloom。`} />}
+      {told && !links.length && <p className="notice" role="status">{told}</p>}
+      {links.length > 0 && <InviteLinks links={links} company={company} text={`${told}其中 ${links.length} 位第一次使用 tabloom。`} />}
       {(add.error || list.error) && <p className="error" role="alert">{add.error || list.error}</p>}
     </div>
   )
