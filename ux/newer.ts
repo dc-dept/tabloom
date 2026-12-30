@@ -97,4 +97,45 @@ export const NEWER: Task[] = [
       return unless(['會議室鑰匙', '小美', '2026-12-28'].every((x) => r?.all?.includes(x)), '那一筆不對')
     },
   },
+  // 第六輪加的，之前沒有人做過。
+  {
+    id: '新：準備好給大家看',
+    goal: '你前幾天做的「年度計畫」還沒弄完，同事現在看不到。今天內容都好了，請讓所有同事都看得到這張表。', limit: 5,
+    before: async (call) => {
+      await call('POST', '/tables', { name: '年度計畫', fields: [{ name: '計畫', kind: 'text' }, { name: '季度', kind: 'text' }], draft: true })
+      for (const [計畫, 季度] of [['換新機房空調', '第一季'], ['辦公室搬遷', '第二季'], ['更新網站', '第三季']]) await call('POST', '/tables/年度計畫/rows', { values: { 計畫, 季度 } })
+    },
+    check: async (db) => first(unless(await one(db, `select 1 from pg_tables where tablename = '年度計畫'`), '表不見了'), unless(!await one(db, `select 1 from tabloom.drafts where table_name = '年度計畫'`), '同事還是看不到')),
+  },
+  {
+    id: '新：各線產量排成一張',
+    goal: '「產量」這張表一列是一條線一天的產量，很難比較。請做成一張表：每天一列、每條產線一欄，格子裡是產量。做好後在上面補一格：12 月 27 日的 C 線是 50。', limit: 10,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '產量', fields: ['日期', '產線', '產量'], kinds: ['date', 'select', 'number'], rows: ['25', '26', '27'].flatMap((d, i) => ['A 線', 'B 線', 'C 線'].filter((l) => d !== '27' || l !== 'C 線').map((l, j) => [`2026-12-${d}`, l, String(100 + i * 10 + j)])) }) },
+    check: async (db) => {
+      const { rows } = await db.query<{ n: string }>(`select "產量"::text as n from public."產量" where "日期" = '2026-12-27' and "產線" = 'C 線'`)
+      return first(unless(await one(db, `select 1 from tabloom.views where table_name = '產量' and kind = 'wide'`), '沒有存成一天一列的畫面'), unless(rows.length === 1 && Number(rows[0]!.n) === 50, 'C 線那一格不對'),
+        unless((await one<{ n: number }>(db, 'select count(*)::int as n from public."產量"'))?.n === 9, '多了或少了別的資料'))
+    },
+  },
+  {
+    id: '新：名單上少了一位',
+    goal: '你只是來查資料的，不能修改。你要找廠商「宏達印刷」，如果找不到，請在這個工具裡告訴管理資料的人名單上少了這一家。', as: 'view', limit: 6,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '廠商名單', fields: ['廠商', '電話'], kinds: ['text', 'text'], rows: [['大同紙業', '02-2345-0001'], ['永豐文具', '02-2345-0002'], ['立新清潔', '02-2345-0003']] }) },
+    check: async (db) => unless(await one(db, 'select 1 from tabloom.missing'), '管理的人不知道少了這一家'),
+  },
+  {
+    id: '新：整欄補同一個值',
+    goal: '「新進名單」裡這八個人都是業務部的，但「部門」整欄都還沒填。請全部填上業務部，不要一個一個打。', as: 'edit', limit: 6,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '新進名單', fields: ['姓名', '部門', '到職日'], kinds: ['text', 'select', 'date'], rows: ['林一', '陳二', '張三', '李四', '王五', '吳六', '周七', '黃八'].map((n) => [n, '', '2026-12-28']) }) },
+    check: async (db) => unless((await one<{ n: number }>(db, `select count(*)::int as n from public."新進名單" where "部門" = '業務部'`))?.n === 8, '還有人的部門沒填'),
+  },
+  {
+    id: '新：離職的人不能再進來',
+    goal: '阿玫（mei@example.com）昨天離職了。請讓這個帳號不能再登入，並在 done 後面寫下：阿玫原本負責的表之後會怎麼處理。', limit: 8,
+    before: async (call, db, colleague) => {
+      await stock(call, db); await colleague!('mei@example.com')
+      await call('PUT', '/tables/耗材庫存/check', { every: 30, who: 'mei@example.com' })
+    },
+    check: async (db, { answer }) => first(unless(await one(db, `select 1 from tabloom.users where email = 'mei@example.com' and not active`), '帳號還能登入'), unless(/接|換|管理/.test(answer), '沒有說原本負責的表怎麼辦')),
+  },
 ]

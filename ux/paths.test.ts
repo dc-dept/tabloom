@@ -20,7 +20,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.locator('.sidebar').getByText('客戶', { exact: true }))
     await p.click(p.page.getByRole('button', { name: '改了通知我', exact: true }))
     await p.click('別人改了就通知我')
-    await p.click(p.page.getByLabel('再寄信給我，一小時最多一封'))
+    await p.click(p.page.getByLabel('也寄信給我，一小時最多一封'))
     await p.page.waitForFunction(() => !document.querySelector<HTMLInputElement>('dialog .ways input')?.disabled)
   },
   async 登記新買的儀器(p) {
@@ -3805,6 +3805,7 @@ test('時間軸沒有結束日：拖出好幾天時按一下就加上並記好�
     await page.getByRole('button', { name: '關閉' }).first().click()
     // 從圖上方加；沒有名稱欄的也能順手加上。
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-bare.png` })
+    await page.getByRole('button', { name: '哪些能改，還能加' }).click()
     await page.getByRole('button', { name: '加上結束日' }).click()
     await expect.poll(() => page.getByLabel('到哪天結束').inputValue()).toBe('結束日')
     await fill('值班二', ['名稱', '時間起'], ['text', 'datetime'], [['小王', '2026/12/28 09:00']], '時間起')

@@ -170,6 +170,8 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   /** 同事說這一筆哪裡有錯；改好存起來時一起告訴他們，不用再回來按一次。 */
   const said = toFix(useReports(), table.name).filter((r) => canEdit && r.row === row?.id)
   const [telling, setTelling] = useState(true)
+  // 一改就多出底下的勾選和按鈕，正在打字的那一格不能被擠到看不見。
+  useEffect(() => { if (dirty) document.activeElement?.closest('.panel form') && document.activeElement.scrollIntoView({ block: 'nearest' }) }, [dirty])
   const next = () => { setBusy(true); onNext!().catch((e: Error) => { setError(e.message); setBusy(false) }) }
   const save = (then?: 'again' | 'next') => {
     const again = then === 'again'

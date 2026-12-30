@@ -33,7 +33,7 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
       !phone && { at: ['[data-guide=find]'], title: '不知道在哪張表，就按這裡', text: '打人名、編號或電話的一部分，一次找遍每張表。' },
       { at: phone ? ['.cards .card'] : ['.grid tbody tr:has([aria-label^="打開「"])', '.grid tbody tr'], title: phone ? '一張卡片就是一筆' : '一列就是一筆',
         text: phone ? `點一下就打開，看完整的內容${table.can.update ? '，也在裡面修改' : ''}。` : table.can.update ? `${type}滑鼠移過去，最左邊會出現「打開」。` : '點一下就打開，看完整的內容。' },
-      (!!to || !!from) && { at: ['.linked-row'], title: '這張表和哪些表有關', text: `${to ? `這裡的「${to.name}」是從「${to.linkTable}」挑的，那邊改了，這裡也跟著變。` : `「${from!.name}」的每一筆，會從這張表挑一筆。`}按名稱就跳過去看。` },
+      (!!to || !!from) && { at: ['.linked-row', '[aria-label="表格選項"]'], title: '這張表和哪些表有關', text: `${to ? `這裡的「${to.name}」是從「${to.linkTable}」挑的，那邊改了，這裡也跟著變。` : `「${from!.name}」的每一筆，會從這張表挑一筆。`}${phone && canArrange(table) ? '按「更多」裡的「看關係圖」，看它們怎麼連。' : '按名稱就跳過去看。'}` },
       { at: phone ? ['.toolbar'] : ['.search'], title: '只看需要的那幾筆', text: `${phone ? '在這裡搜尋和篩選。' : '打幾個字就能搜尋，也可以按「篩選」挑條件。'}只有你的畫面會變，不會動到資料。` },
       canArrange(table)
         ? { at: ['.table-head .tabs', '.tabs'], title: '同一份資料，換個樣子看', text: '按「＋」能加上日曆、看板或圖表，資料還是同一份。' }

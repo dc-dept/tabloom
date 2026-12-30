@@ -101,11 +101,11 @@ export function CheckDialog({ table, me, onSign, onClose, onDone }: { table: Tab
   return (
     <Dialog use="check" title={`「${table.name}」由誰負責`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); save.run() }}>
+        <button type="button" className="sign-way" onClick={onSign}>⚑ 先別引用？在表上貼告示</button>
         <Hint>來查的人在表名旁邊看得到要問誰、哪一天確認過。到期時請負責的人看一遍，沒問題就按一下。</Hint>
         <label>多久確認一次<select value={every} onChange={(e) => setEvery(Number(e.target.value))}>{Object.entries(CHECK_EVERY).map(([days, text]) => <option key={days} value={days}>{text}</option>)}<option value={NEVER}>不用，這張表很少改</option></select></label>
         <label>誰負責<select value={who} onChange={(e) => setWho(e.target.value)}>{[...new Set([me, who, ...people])].map((p) => <option key={p} value={p}>{p === me ? `我（${short(p)}）` : p}</option>)}</select></label>
         {!check?.at && who === me && every !== NEVER && <Hint>按下後，今天就算確認過一次。</Hint>}
-        <p><button type="button" className="link" onClick={onSign}>在表上貼告示</button></p>
         {save.error && <p className="error" role="alert">{save.error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>

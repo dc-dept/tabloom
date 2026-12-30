@@ -1,3 +1,4 @@
+import { READER_DAYS } from '../shared/readers.ts'
 import { renameFieldIn } from '../shared/across.ts'
 import { about, type How, type Impact, type Plan, type Reader, type Use } from '../shared/impact.ts'
 import { markFilters, type AccessKey, type AppAccount, type AutomationConfig, type Field, type Filter, type Table, type Tile, type ViewConfig, type ViewKind } from '../shared/types.ts'
@@ -124,8 +125,6 @@ export const readersOf = (keys: AccessKey[], accounts: AppAccount[], table: stri
   ...accounts.map((a): Reader => ({ kind: 'account', name: a.name })),
 ]
 
-/** 往回看幾天，打開過這張表的人才算在用。 */
-const RECENT_DAYS = 30
 /**
  * 要通知哪些同事：直接受影響的、自己的 AI 讀得到這張表的、訂閱整張表的，以及最近打開過的。只訂閱其中一筆的不算。
  * 看不到這張表或這一欄的不算，不然通知會說出他看不到的名稱。
@@ -141,7 +140,7 @@ export async function peopleFor(settings: Db, target: Db, all: Catalog, user: st
       where m.database_id = $1 and m.user_id <> $2 and (m.until is null or m.until > now())
         and coalesce(c.config ->> 'hidden', '') <> 'true' and coalesce(c.config -> 'columns' ->> $5, '') <> 'hide'
         and (k.ai or m.user_id = any($6::bigint[]) or exists (select from tabloom.prefs p
-              where p.database_id = m.database_id and p.user_id = m.user_id and p.key = any($7) and p.at > now() - make_interval(days => ${RECENT_DAYS}))
+              where p.database_id = m.database_id and p.user_id = m.user_id and p.key = any($7) and p.at > now() - make_interval(days => ${READER_DAYS}))
           or exists (select from tabloom.watches w where w.database_id = m.database_id and w.user_id = m.user_id and w.table_oid = any($8::bigint[]) and w.row_id is null))
       order by m.user_id`, [all.meta.database, user, table, oids[0], field, who, oids.map((o) => `view:${o}`), oids])
   return { people: rows.map((r) => r.user), ai: rows.filter((r) => r.ai).length }
