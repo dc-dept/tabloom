@@ -1,20 +1,11 @@
 import { useEffect, useState } from 'react'
-import { emptyConfig, OPS, type Field, type Filter, type Table, type View, type ViewConfig } from '../../shared/types.ts'
+import { emptyConfig, OPS, type Filter, type Table, type View, type ViewConfig } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { useSide } from './phone.ts'
 import { useAction } from './dialogs.tsx'
+import { dueName, openOnly } from './fits.ts'
 import { lowOf, usualDue } from './names.ts'
 import { Dialog, Hint } from './ui.tsx'
-
-/** 猜出怎樣算是做完了，做完的不必再提醒。 */
-function openOnly(fields: Field[]): { text: string; filter: Filter } | null {
-  for (const f of fields) {
-    if (f.kind === 'checkbox' && /完成|結案|歸還|繳|付清|取消/.test(f.name)) return { text: `已勾選「${f.name}」的不用提醒`, filter: { field: f.name, op: 'isFalse' } }
-    const done = f.kind === 'select' && f.options!.find((o) => /^(已|全部)?(完成|結案|歸還|結束|付清)/.test(o))
-    if (done) return { text: `「${f.name}」是「${done}」的不用提醒`, filter: { field: f.name, op: 'isNot', value: done } }
-  }
-  return null
-}
 
 /** 要先約時間或跑流程的，一週前才提醒來不及。 */
 const SLOW = /校驗|校正|合約|契約|續約|證照|執照|憑證|授權|保險/
@@ -28,7 +19,6 @@ export function ReminderDialog({ table, view, date: wanted, onClose, onCheck, on
   const dates = table.fields.filter((f) => f.kind === 'date' || f.kind === 'datetime')
   const fillable = table.fields.filter((f) => !f.readonly && OPS[f.kind].includes('empty'))
   const people = table.fields.filter((f) => f.kind === 'person')
-  const open = openOnly(table.fields)
 
   const low = lowOf(table.fields)
   const [level, setLevel] = useState(low?.level[0]!.name ?? '')
@@ -43,6 +33,8 @@ export function ReminderDialog({ table, view, date: wanted, onClose, onCheck, on
   const [typed, setDays] = useState<string | null>(null)
   const days = typed ?? daysOf(same, date) ?? (SLOW.test(table.name + date) ? '30' : '7')
   const [missing, setMissing] = useState((people[0] ?? fillable[0])?.name ?? '')
+  // 正在看的那一欄不能又當成做完的日子，不然一筆都不會提醒。
+  const open = openOnly(table.fields, type === 'due' ? date : type === 'missing' ? missing : undefined)
   const [skipPicked, setSkipDone] = useState<boolean | null>(null)
   const skipDone = skipPicked ?? (!same || same.config.filters.some((f) => !!open && alike(f, open.filter)))
   const [minePicked, setMine] = useState<boolean | null>(null)
@@ -81,7 +73,7 @@ export function ReminderDialog({ table, view, date: wanted, onClose, onCheck, on
       await api.updateView(same.id, { config: { ...same.config, filters: config.filters } })
       return onCreated(same.id)
     }
-    const name = type === 'due' ? `快到期的${table.name}` : type === 'low' ? `該補的${table.name}` : `沒填${missing}的${table.name}`
+    const name = type === 'due' ? (/還/.test(date) ? dueName(date) : `快到期的${table.name}`) : type === 'low' ? `該補的${table.name}` : `沒填${missing}的${table.name}`
     // 同一張表有兩個日期要提醒時，名稱要分得出是哪一個。
     const which = config.filters[0]?.field, taken = (n: string) => table.views.some((v) => v.name === n)
     await onCreated((await api.createView(table.name, 'grid', taken(name) && which ? `${name}（${which}）` : name, config)).id)

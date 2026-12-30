@@ -6,6 +6,7 @@ import { ANNUALS, isComplete, adviceKey, MAX_CHANGES, canMatch, periodRange, typ
 import { NewAcrossDialog } from './AcrossFields.tsx'
 import { AdviceBar, releasedKeys, wasDeclined, UNIT_WORD } from './Advice.tsx'
 import { ViewTabs, type Tab } from './ViewTabs.tsx'
+import { ViewMenu } from './ViewMenu.tsx'
 import { CHANGED, clock, useApi, saving, account, PROPOSED, type ProposedDetail } from './api.ts'
 import { findGone, goneText, type Gone } from './gone.ts'
 import { useAiChanged, waitingText } from './ai.ts'
@@ -31,9 +32,9 @@ import { AutomationDialog } from './AutomationDialog.tsx'
 import { arrivalAt, arrive, clearArrival, forgetFor, recordFor, useHistory, type Stepped } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { LookDialog } from './LookDialog.tsx'
-import { paidOff, settledBy, byTotal, DONE, isInOut, totalIn, moneyIn, rollupName, routineOf, usualRollup, isMoney, ENDS, STARTS } from './names.ts'
+import { paidOff, settledBy, byTotal, DONE, isInOut, totalIn, moneyIn, rollupName, routineOf, usualRollup, isMoney } from './names.ts'
 import { MarksDialog, MarksLegend } from './MarksDialog.tsx'
-import { Again, type Edit, type FollowUp, type Layout } from './layout.ts'
+import { Again, type Edit, type FollowUp } from './layout.ts'
 import { PlanDialog } from './PlanDialog.tsx'
 import { LAYOUTS } from './layouts.ts'
 import { usePrinting } from './printing.ts'
@@ -82,7 +83,7 @@ import { dateText } from '../../shared/look.ts'
 import { showCards, useCards, usePhone, useSide } from './phone.ts'
 import { Peers } from './Peers.tsx'
 import { NotesDialog } from './NotesDialog.tsx'
-import { copyToClipboard, MenuGroup, MenuItem, Popover, ViewIcon, Hint, Notices } from './ui.tsx'
+import { copyToClipboard, MenuGroup, MenuItem, Popover, Hint, Notices } from './ui.tsx'
 import { AddOption, LinkedTables } from './ValueInput.tsx'
 
 import { CODE_NAME } from '../../shared/csv.ts'
@@ -109,7 +110,7 @@ type Next = { text: string; href: string } | { text: string; copy: string } | { 
 /** 自己看得到的範圍，用一句話說明。 */
 const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
-type Modal = { type: 'automate' } | { type: 'gate'; field?: Field } | { type: 'cross'; by: string; sub: string; groups: Group[]; title: string } | { type: 'lowest'; by: string; price: string; limits: Field[] } | { type: 'hand'; field: Field; name: string; since?: string } | { type: 'part'; field: Field } | { type: 'copy' | 'merge'; rows: Row[] } | { type: 'plan'; into?: boolean } | { type: 'series' } | { type: 'spread'; start?: SpreadSuggestion; field?: Field } | { type: 'unspread'; field: Field } | { type: 'field'; field: Field | null; name?: string; computing?: boolean; bringing?: string; remove?: boolean; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean; /** 有明細時，畫這張表自己的。 */ own?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'next'; rows: Row[] } | { type: 'bulk'; rows: Row[]; field?: Field; /** 要新增來編號的那一欄。 */ name?: string; /** 直接登記成繳清了。 */ settle?: boolean } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'newView' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'delivery' } | { type: 'print' } | { type: 'replace'; field?: Field; dropped?: string[] } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' } | { type: 'past' }
+type Modal = { type: 'automate' } | { type: 'gate'; field?: Field } | { type: 'cross'; by: string; sub: string; groups: Group[]; title: string } | { type: 'lowest'; by: string; price: string; limits: Field[] } | { type: 'hand'; field: Field; name: string; since?: string } | { type: 'part'; field: Field } | { type: 'copy' | 'merge'; rows: Row[] } | { type: 'plan'; into?: boolean } | { type: 'series' } | { type: 'spread'; start?: SpreadSuggestion; field?: Field } | { type: 'unspread'; field: Field } | { type: 'field'; field: Field | null; name?: string; computing?: boolean; bringing?: string; remove?: boolean; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 建好後放進正在看的報告。 */ into?: boolean; /** 有明細時，畫這張表自己的。 */ own?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'next'; rows: Row[] } | { type: 'bulk'; rows: Row[]; field?: Field; /** 要新增來編號的那一欄。 */ name?: string; /** 直接登記成繳清了。 */ settle?: boolean } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'newView'; /** 不是存目前的畫面，而是存這樣的篩選。 */ name?: string; config?: ViewConfig } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'delivery' } | { type: 'print' } | { type: 'replace'; field?: Field; dropped?: string[] } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' } | { type: 'past' }
 
 /** 剛好同時改到的不蓋掉，但要說出來。 */
 /** 哪一欄的合計、照哪個日期算哪段時間。 */
@@ -137,7 +138,6 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   const [menu, setMenu] = useState(false)
   /** 表單改過幾次；改完重新開始填。 */
   const [formed, setFormed] = useState(0)
-  const dates = table.fields.filter((f) => f.kind === 'date' || f.kind === 'datetime'), spanned = dates.some((f) => STARTS.test(f.name)) && dates.some((f) => ENDS.test(f.name))
   const [panel, setPanel] = useState<{ row: Row | null; preset?: Record<string, CellValue>; labels?: Record<string, string | null>; showHistory?: boolean; /** 正在處理的那則回覆。 */ settle?: string; /** 打開時清單上的順序；改完重新排序或不符合篩選了，還是照這個順序看下一筆。 */ walk?: string[] } | null>(null)
   /** 剛才在單筆資料改成什麼。一筆一筆點檢時下一筆多半一樣，提最常見的那一種，不是剛好壞掉的那一筆。 */
   const [likes, setLikes] = useState<{ values: string; at: number }[]>([])
@@ -1235,15 +1235,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       {shared && <div className="anchor">
         <button className="link" data-guide="views" aria-expanded={adding} onClick={() => { setTool(null); setAdding(!adding) }}>＋ 圖表、日曆…</button>
         {adding && (
-          <Popover onClose={closeAdding} className="layouts">
-            <Hint>同一份資料，換個方式看或填寫。</Hint>
-            {(Object.entries(LAYOUTS) as [ViewKind, Layout][]).toSorted(([a], [b]) => /* 有開始又有結束的，最常要的就是甘特圖。 */ (spanned ? Number(b === 'timeline') - Number(a === 'timeline') : 0)).map(([kind, l]) => (
-              <button key={kind} onClick={() => { setAdding(false); setModal({ type: 'layout', kind }) }}><strong><ViewIcon kind={kind} /><span>{l.label}</span>{l.also && `（${l.also}）`}</strong><span className="hint">{l.hint}</span></button>
-            ))}
-            {table.can.insert && <button onClick={() => { setAdding(false); setModal({ type: 'newForm' }) }}><strong><ViewIcon kind="form" />表單</strong><span className="hint">一頁一筆，讓同事照著填</span></button>}
-            {canCreate && <button onClick={() => { setAdding(false); setModal({ type: 'plan' }) }}><strong><ViewIcon kind="chart" />在圖上畫計畫</strong><span className="hint">還沒有資料也可以：拖出每個月的數字，自動存成一張新表</span></button>}
-            <button onClick={() => { setAdding(false); setModal({ type: 'newView' }) }}><strong><ViewIcon kind="grid" />表格</strong><span className="hint">把目前的篩選、排序與隱藏的欄位存起來</span></button>
-          </Popover>
+          <ViewMenu table={table} tables={tables} canCreate={canCreate} onClose={closeAdding} onPick={(choice) => { setAdding(false); setModal(choice) }} onOpen={(id) => { setAdding(false); go(db, table.name, id) }} />
         )}
       </div>}
     </ViewTabs>
@@ -1794,8 +1786,8 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
         if (asked.length) setTimeout(() => document.querySelector(`[data-question="${CSS.escape(asked[0]!)}"]`)?.scrollIntoView({ block: 'center' }), 100) }} />}
       {modal?.type === 'shareForm' && <ShareFormDialog tableFields={table.fields} url={viewLink(db, view!.id)} view={view!} onChanged={reload} table={table.name} database={db} onClose={() => setModal(null)} onInvite={onInvite && (() => { setModal(null); onInvite({ emails: [], only: table.name, access: 'edit' }) })} />}
       {modal?.type === 'newView' && (
-        <SaveViewDialog shared={shared} onClose={() => setModal(null)}
-          onSubmit={async (name, mine, first) => { const v = await api.createView(table.name, layout ? view!.kind : 'grid', name, { ...config, ...arrangement, remind: undefined, first: undefined }, mine); if (first) await showFirst(v)
+        <SaveViewDialog shared={shared} initial={modal.name} onClose={() => setModal(null)}
+          onSubmit={async (name, mine, first) => { const v = await api.createView(table.name, layout && !modal.config ? view!.kind : 'grid', name, modal.config ?? { ...config, ...arrangement, remind: undefined, first: undefined }, mine); if (first) await showFirst(v)
             arrive(db, table.name, null, mine ? `已存好「${name}」，只有你看得到` : first ? `已存好。大家打開「${table.name}」就先看到「${name}」` : `已存好。大家打開「${table.name}」，按「${name}」就看得到`, undefined, mine ? undefined : { text: '複製連結', copy: viewLink(db, v.id) }); await reload(); go(db, table.name, v.id) }} />
       )}
       {modal?.type === 'renameView' && (

@@ -713,9 +713,20 @@ html, body { overscroll-behavior-x: none; }
 /* 正在設定條件時不要只露出一小塊，才不會漏看下面還有一題。 */
 .questions ul:has(.form-rule) { max-height: none; }
 .layouts button { display: grid; align-content: start; text-align: left; white-space: normal; }
-/* 手機上每一種只寫一行說明，才一眼看得完有哪些。 */
-@media (max-width: 699px) { .popover.layouts { position: fixed; z-index: 30; top: auto; right: 12px; bottom: 12px; left: 12px; max-height: 76dvh; gap: 5px; } .layouts button { padding-block: 5px; } .layouts button .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
-@media (min-width: 700px) { .popover.layouts { grid-template-columns: 1fr 1fr; width: 560px; max-width: none; } .layouts > .hint { grid-column: 1 / -1; } }
+.layouts .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 3px 8px; }
+.needs { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.need { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px 1px 2px; border: 1px solid transparent; border-radius: 6px; font-size: 12px; background: var(--panel); }
+.need .kind { width: 16px; height: 16px; font-size: 10px; }
+.need[data-missing] { border: 1px dashed var(--muted); background: none; color: var(--muted); }
+/* 一眼看得完有哪些、差什麼：手機上一種一行，標了欄位的就不寫說明。 */
+@media (max-width: 699px) {
+  .popover.layouts { position: fixed; z-index: 30; top: auto; right: 12px; bottom: 12px; left: 12px; max-height: 80dvh; gap: 4px; }
+  .layouts button { display: flex; align-items: center; gap: 10px; min-height: 38px; padding-block: 4px; } .layouts .top { flex: none; max-width: 100%; }
+  .layouts button:has(.need) .top { flex: 1; } .layouts button:has(.need) > .hint { display: none; }
+  .layouts button > .hint { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-size: 12px; }
+  .layouts .menu-group { margin: 0; padding-block: 4px 1px; }
+}
+@media (min-width: 700px) { .popover.layouts { grid-template-columns: 1fr 1fr; gap: 6px; width: 660px; max-width: none; max-height: calc(100dvh - 110px); } .layouts > .menu-group { grid-column: 1 / -1; margin: 0; padding-block: 5px 1px; } .layouts button { padding-block: 6px; } }
 .layout-by { width: auto !important; }
 
 .kind { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; font-size: 11px; font-weight: 700; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; background: var(--bg); }
