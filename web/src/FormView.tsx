@@ -6,7 +6,7 @@ import { account, useApi } from './api.ts'
 import { display } from './format.ts'
 import { deciders, RuleEditor, ruleText, unfinishedRule } from './FormRules.tsx'
 import { useAction } from './dialogs.tsx'
-import { BrandMark, Dialog } from './ui.tsx'
+import { BrandMark, Dialog, Hint } from './ui.tsx'
 import { asMember } from './Sharing.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
@@ -157,7 +157,7 @@ export function FormView<T>({ table, view, guest, kept, onSubmit, onWithdraw }: 
             )
           })}
           {pending.length > 0 && <p className="notice warn">{pending.map((f) => `「${f.name}」`).join('')}有新的內容，還沒受邀的同事看不到；管理者按「請同事填寫」就能給他們看。</p>}
-          {!all.length && <p className="hint">這份表單還沒有問題，請按上方的「修改表單」選擇要問什麼。</p>}
+          {!all.length && <Hint>這份表單還沒有問題，請按上方的「修改表單」選擇要問什麼。</Hint>}
           {error && <p className="error" role="alert">{error.startsWith('沒有送出') ? error : `沒有送出：${error}`}</p>}
           {questions.length > 0 && <div className="form-actions"><button className="primary" disabled={busy}>送出</button></div>}
         </form>
@@ -199,16 +199,16 @@ export function FormDialog({ table, view, owner, onClose, onSaved }: {
   return (
     <Dialog use={view ? undefined : 'view'} title={view ? '修改表單' : '新增表單'} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); setTried(true); if (!wrong) run() }}>
-        {!view && <p className="hint">讓同事照著填。每送出一次，「{table.name}」就會多一筆。建好後按「請同事填寫」，{owner ? '就能決定誰可以填' : '把連結傳給可以新增資料的同事'}。</p>}
+        {!view && <Hint>讓同事照著填。每送出一次，「{table.name}」就會多一筆。建好後按「請同事填寫」，{owner ? '就能決定誰可以填' : '把連結傳給可以新增資料的同事'}。</Hint>}
         <label>表單名稱<input autoFocus onFocus={(e) => { if (!view) e.currentTarget.select() }} value={name} onChange={(e) => setName(e.target.value)} /></label>
-        {view?.config.anyone && <p className="hint">這份表單開放給每個同事填。{owner ? '這裡新加的題目，他們馬上就看得到。' : '新加的題目，要管理者再同意才會給他們看。'}</p>}
+        {view?.config.anyone && <Hint>這份表單開放給每個同事填。{owner ? '這裡新加的題目，他們馬上就看得到。' : '新加的題目，要管理者再同意才會給他們看。'}</Hint>}
         <label>給填寫的人看的說明（可以不填）
           <textarea rows={2} value={form.intro} onChange={(e) => setForm({ ...form, intro: e.target.value })} />
         </label>
         <fieldset className="questions">
           <legend>要問哪些問題？</legend>
-          {fields.filter(asks).length > 1 && <p className="hint">有些題目只有部分的人要填？按那一題的「依答案決定」，例如選了「其他」才問「原因」，就按「原因」那一列的。</p>}
-          {left.length > 0 && <p className="hint">{left.map((f) => `「${f.name}」`).join('')}看起來是收到以後自己填的，先沒有勾。</p>}
+          {fields.filter(asks).length > 1 && <Hint>選了「其他」才問「原因」？按「原因」那一列的「依答案決定」。</Hint>}
+          {left.length > 0 && <Hint>{left.map((f) => `「${f.name}」`).join('')}看起來是收到以後自己填的，先沒有勾。</Hint>}
           <ul>
             {fields.map((f) => { const asked = fields.filter(asks), text = asks(f) ? ruleText(asked, form, f.name) : ''; return (
               <li key={f.name}>
@@ -284,11 +284,11 @@ export function ShareFormDialog({ url, table, tableFields, view, database, onCha
       {onInvite && <fieldset className="who-fills" disabled={busy}>
         <legend>誰可以填？</legend>
         <label className="toggle"><input type="radio" name="who" checked={!anyone} onChange={() => run(false)} /><span>只有受邀的同事<span className="hint">也能看到與修改「{table}」</span></span></label>
-        <label className="toggle"><input type="radio" name="who" checked={anyone} onChange={() => run(true)} /><span>{company ? '每個同事，用公司帳號登入就能填' : '每個有 tabloom 帳號的人，登入就能填'}<span className="hint">不必先邀請{!company && '；還沒有帳號的，要請系統管理員先給'}。只能填這份表單，看得到問題和選項，看不到別人填的</span></span></label>
+        <label className="toggle"><input type="radio" name="who" checked={anyone} onChange={() => run(true)} /><span>{company ? '每個同事，用公司帳號登入就能填' : '每個有 tabloom 帳號的人，登入就能填'}<span className="hint">只能填，看不到別人填的{!company && '；沒有帳號的，先請系統管理員給'}</span></span></label>
         {blocked && <div className="notice warn" role="alert"><p>{blocked.problem}</p>{blocked.drop.length > 0 && <button type="button" className="primary" onClick={() => run(true, blocked.drop)}>不問{blocked.drop.map((f) => `「${f}」`).join('')}，開放給每個同事</button>}</div>}
         {anyone && !busy && late.length > 0 && <div className="notice warn"><p>{late.map((f) => `「${f.name}」`).join('')}是開放之後才加的，或類型、選項改過，同事還看不到新的部分。</p><button type="button" className="primary" onClick={() => run(true)}>也給同事看</button></div>}
         {anyone && !busy && dropped.length > 0 && <p className="ok">已經不問{dropped.map((f) => `「${f}」`).join('')}，其他題目都還在。</p>}
-        {anyone && !busy && <p className="hint">是誰填的會記下來：在「{table}」打開那一筆，按「誰改過這筆資料」就看得到。</p>}
+        {anyone && !busy && <Hint>是誰填的會記下來：在「{table}」打開那一筆，按「誰改過這筆資料」就看得到。</Hint>}
         {error && <p className="error" role="alert">{error}</p>}
       </fieldset>}
       {nobody && <p className="notice warn">還沒有同事可以填。改成每個同事都能填，或按「邀請同事來填」。</p>}

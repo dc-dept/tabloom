@@ -1,3 +1,4 @@
+import { Hint } from './ui.tsx'
 import { dependsOn, inOrder, ruleOf, ruleOps, unfinished, type Rules } from '../../shared/formRules.ts'
 import type { Field, FormConfig, FormRule } from '../../shared/types.ts'
 
@@ -57,7 +58,7 @@ export function RuleEditor({ field, asked, form, onChange }: { field: Field; ask
         </label>
         {must && <Answer verb="必填" rule={must} by={asked.find((f) => f.name === must.field)!} onChange={(r) => set('must', r)} />}
       </>}
-      {moved && <p className="hint">填的時候，「{moved.field}」會排到「{field.name}」前面。</p>}
+      {moved && <Hint>填的時候，「{moved.field}」會排到「{field.name}」前面。</Hint>}
     </div>
   )
 }
@@ -85,5 +86,5 @@ function Answer({ rule, by, verb, onChange }: { rule: FormRule; by: Field; verb:
       {rule.op !== 'filled' && <input aria-label={`「${by.name}」多少${verb}`} inputMode="decimal" placeholder="例如 5000" value={values[0] ?? ''} onChange={(e) => onChange({ ...rule, values: [e.target.value.replaceAll(',', '').trim()] })} />}
     </div>
   )
-  return <p className="hint">「{by.name}」有填{verb}。</p>
+  return <Hint>「{by.name}」有填{verb}。</Hint>
 }

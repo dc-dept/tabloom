@@ -4,7 +4,7 @@ import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { groupText } from './format.ts'
 import { WHO } from './names.ts'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
 export const canReplace = (f: Field) => ['text', 'select', 'person', 'link'].includes(f.kind) && !f.readonly && !f.primaryKey
@@ -64,8 +64,8 @@ export function ReplaceDialog({ table, field: first, dropped, onClose, onSave }:
   return (
     <Dialog title="把某個內容全部換成另一個" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run(false) }}>
-        {dropped && !done && <p className="notice" role="status">拿掉的{dropped.map((o) => `「${o}」`).join('')}還有資料在用。要換成哪一個？不換也可以，內容會照原樣留著。</p>}
-        {done && <p className="notice" role="status">{done}。</p>}
+        {dropped && !done && <Hint className="notice" role="status">拿掉的{dropped.map((o) => `「${o}」`).join('')}還有資料在用。要換成哪一個？不換也可以，內容會照原樣留著。</Hint>}
+        {done && <Hint className="notice" role="status">{done}。</Hint>}
         {fields.length > 1 && (
           <label>哪一欄
             <select value={field.name} onChange={(e) => { setName(e.target.value); setDone(''); setFrom([]); setFind(''); setValue(null); setLabel(null) }}>
@@ -80,11 +80,11 @@ export function ReplaceDialog({ table, field: first, dropped, onClose, onSave }:
             <label key={k.key} className="toggle"><input type="checkbox" checked={from.includes(k.key!)} onChange={(e) => setFrom(e.target.checked ? [...from, k.key!] : from.filter((x) => x !== k.key))} />{nameOf(k)}<span className="hint">{k.count.toLocaleString()} 筆</span></label>
           ))}</div> : <p className="hint">讀取中…</p>}
         </fieldset>
-        {found?.more && <p className="hint">內容太多種，這裡只列出一部分。找不到時，先用搜尋找出來，再勾選一起改。</p>}
+        {found?.more && <Hint>內容太多種，這裡只列出一部分。找不到時，先用搜尋找出來，再勾選一起改。</Hint>}
         <label htmlFor="replace-value">全部換成</label>
         <ValueInput key={`${field.name}/${rounds}`} id="replace-value" field={field} value={value} label={label} onChange={(v, l) => { setValue(v); setLabel(l ?? null) }} />
         {tidies && <label className="toggle"><input type="checkbox" checked={tidy} onChange={(e) => setTidy(e.target.checked)} />換掉的寫法以後不再出現在選項裡</label>}
-        <p className="hint">整張表都會改，改完可以按「復原」。</p>
+        <Hint>整張表都會改，改完可以按「復原」。</Hint>
         {total > MOST && <p className="error" role="alert">一次最多換 {MOST.toLocaleString()} 筆，請用「匯入 Excel 或 CSV」更新。</p>}
         {(failed || error) && <p className="error" role="alert">{failed || error}</p>}
         <div className="actions">

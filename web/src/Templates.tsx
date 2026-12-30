@@ -6,7 +6,7 @@ import { Audience } from './Audience.tsx'
 import { useAction } from './dialogs.tsx'
 import { forgetChange, forgetFor, recordFor } from './history.ts'
 import { go } from './place.ts'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 const KIND: Record<ViewKind, string> = { grid: '清單', kanban: '看板', calendar: '日曆', timeline: '時間軸', gallery: '圖庫', chart: '圖表', overview: '報告', form: '表單', across: '跨表' }
 /** 每一種畫面一個標籤；會提醒的清單說成提醒，那才是它的用處。 */
@@ -69,7 +69,7 @@ export function TemplatesDialog({ db, manager, tables, onClose, onUse }: {
               </section>
             )
           })}
-          {!found.length && <p className="hint">沒有這種範本。<button type="button" className="link" onClick={() => setText('')}>看全部範本</button></p>}
+          {!found.length && <Hint>沒有這種範本。<button type="button" className="link" onClick={() => setText('')}>看全部範本</button></Hint>}
         </div>
         {shown && (
           <div className="template-detail" key={shown.id}>
@@ -78,9 +78,9 @@ export function TemplatesDialog({ db, manager, tables, onClose, onUse }: {
             <p>{shown.about}</p>
             <ul>{shown.gives.map((g) => <li key={g}>{g}</li>)}</ul>
             <Peek table={mainTable(shown)} />
-            <p className="hint">會建立 {shown.tables.length} 張表：{shown.tables.map((t) => `「${t.name}」`).join('')}，附上{shows(shown).join('、')}。</p>
+            <Hint>會建立 {shown.tables.length} 張表：{shown.tables.map((t) => `「${t.name}」`).join('')}，附上{shows(shown).join('、')}。</Hint>
             {shown.limits && <p className="notice warn">{shown.limits}</p>}
-            {again && <p className="notice">已經有同名的表格，新的會在名稱後面加上數字，原本的不會動到。</p>}
+            {again && <Hint className="notice">已經有同名的表格，新的會在名稱後面加上數字，原本的不會動到。</Hint>}
             <Audience db={db} manager={manager} hidden={hidden} onChange={setHidden} />
           </div>
         )}
@@ -117,8 +117,8 @@ export function SamplesBar({ table, tables, db, version, onChanged, reload, onEr
   return (
     <>
       <p className="banner samples" role="status">
-        <span>這裡有編造的範例，可以隨便改。上面的標籤是不同的畫面{others.length > 0 && <>，還有{others.map((n, i) => <span key={n} className="whole"><button className="link" onClick={() => go(db, n)}>「{n}」</button>{i === others.length - 1 && '。'}</span>)}</>}{!others.length && '。'}</span>
-        <button className="primary" onClick={() => setOpen('clear')}>看完了，換成自己的</button>
+        <span><b className="tag">範例</b> 隨便改沒關係。{others.length > 0 && <>另外還有{others.map((n) => <span key={n} className="whole"><button className="link" onClick={() => go(db, n)}>「{n}」</button></span>)}</>}</span>
+        <button className="primary" onClick={() => setOpen('clear')}>換成自己的</button>
         {samples.tables.every((t) => !t.own) && <button className="link" onClick={() => setOpen('drop')}>不需要這{samples.tables.length > 1 ? ` ${samples.tables.length} 張表` : '張表'}</button>}
       </p>
       {open === 'clear' && <ClearDialog table={table} db={db} start={samples} onClose={() => setOpen(null)} onDone={onChanged} />}
@@ -169,11 +169,11 @@ function ClearDialog({ table, db, start, onClose, onDone }: { table: Table; db: 
   return (
     <Dialog title="清掉範例，換成自己的？" use="samples" onClose={onClose}>
       {plan ? <p>會刪除 {count(plan)} 筆範例：{plan.tables.filter((t) => t.ids.length).map((t) => `「${t.name}」${t.ids.length} 筆`).join('、') || '沒有'}。欄位、看板、日曆和報告都留著，按「復原」就會回來。</p> : <p className="hint">正在看哪些是範例…</p>}
-      {start.tables.some((t) => t.own) && <p className="notice">你自己加的 {start.tables.reduce((n, t) => n + t.own, 0)} 筆不會刪除。</p>}
+      {start.tables.some((t) => t.own) && <Hint className="notice">你自己加的 {start.tables.reduce((n, t) => n + t.own, 0)} 筆不會刪除。</Hint>}
       {edited.length > 0 && (
         <label className="toggle"><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />留下我改過的 {edited.length} 筆：{listed(edited)}</label>
       )}
-      {busyRows.length > 0 && <p className="hint">{listed(busyRows)}正被留下來的資料用到，所以也會留著，之後可以自己刪。</p>}
+      {busyRows.length > 0 && <Hint>{listed(busyRows)}正被留下來的資料用到，所以也會留著，之後可以自己刪。</Hint>}
       {(error || problem) && <p className="error" role="alert">{error || problem}</p>}
       <div className="actions">
         <button autoFocus onClick={onClose}>先不要</button>

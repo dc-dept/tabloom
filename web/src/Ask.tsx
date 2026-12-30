@@ -1,3 +1,4 @@
+import { Hint } from './ui.tsx'
 import { useEffect, useState, type FormEvent } from 'react'
 import type { Answer, AskFilter, AskPlan, Condition, Field, Row, Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
@@ -70,7 +71,7 @@ export function Ask({ start, onMyAi, hidden, tables, onClose, onOpen, onShow }: 
     <section className="ask" hidden={hidden} aria-label="問問看">
       <header className="table-head">
         <div className="title"><h1>問問看</h1><button className="icon ask-close" aria-label="關閉問問看" onClick={onClose}>✕</button></div>
-        <p className="hint">用一句話說出需求，也可以問總共多少、每一種各多少、誰最多。答案都來自表格裡真的有的資料。</p>
+        <Hint>用一句話說出需求，也可以問總共多少、每一種各多少、誰最多。答案都來自表格裡真的有的資料。</Hint>
         <form onSubmit={submit}>
           <input autoFocus aria-label="想問什麼" maxLength={500} value={text} placeholder="像問同事一樣，寫下要找什麼、有哪些條件" onChange={(e) => setText(e.target.value)} />
           <button className="primary" disabled={busy || !text.trim()}>{busy ? '找資料中…' : '問'}</button>
@@ -113,7 +114,7 @@ function Result({ answer, cleared, table, tables, onTable, onOther, onCondition,
       這張表只記錄了{table?.fields.filter((f) => !f.primaryKey).map((f) => f.name).join('、')}{total > 0 && '。下面的資料不一定符合'}{keepers.length ? `，回覆前先問${keepers.map((k) => `「${k}」`).join('、')}` : '，請再確認'}。
       {didYouMean}</div>
   )
-  const offline = by === 'fallback' && <p className="hint">AI 暫時連不上，這次用關鍵字理解你的問題。</p>
+  const offline = by === 'fallback' && <Hint>AI 暫時連不上，這次用關鍵字理解你的問題。</Hint>
   const background = aside.length > 0 && <p className="hint ask-aside">這些看起來是說明，沒有拿來查：{aside.map((u) => `「${u}」`).join('')}</p>
   if (answer.which) {
     return (
@@ -123,7 +124,7 @@ function Result({ answer, cleared, table, tables, onTable, onOther, onCondition,
   }
   // 只看得到部分資料的人，「沒有符合」和合計都只算了看得到的；連結到的表也一樣。
   const seen = table ? [table, ...tables.filter((t) => table.fields.some((f) => f.linkTable === t.name) || filters.some((f) => f.from !== undefined && f.field === t.name))] : tables
-  const limited = seen.some((t) => t.limit) && <p className="hint ask-limited">管理者設定你只看得到部分資料，這裡只用你看得到的回答。</p>
+  const limited = seen.some((t) => t.limit) && <Hint className="hint ask-limited">管理者設定你只看得到部分資料，這裡只用你看得到的回答。</Hint>
   const second = answer.other && tables.find((t) => t.name === answer.other!.table)
   const other = second && answer.other && (
     <div className="notice ask-other" role="status"><strong>這個問題有兩種讀法，結果不一樣。</strong>下面是其中一種，請看條件對不對。
@@ -185,11 +186,11 @@ function Figure({ answer: { calc, value, groups, sides, unsure, also, skipped },
   if (!calc) return null
   // 兩邊都只有一筆時（例如兩個型號比售價），不必說是合計。
   const what = sides && calc.field !== undefined && sides.items.every((s) => s.count <= 1) ? calc.field : calcText(table, calc, tables)
-  const but = unsure.length > 0 && <p className="hint">只看得懂的條件算出來的，不一定是你要的。</p>
+  const but = unsure.length > 0 && <Hint>只看得懂的條件算出來的，不一定是你要的。</Hint>
   // 兩個數字並排時，一起寫出差多少。
   const second = calc.also === undefined ? null : { ...calc, field: calc.also }
   const gap = (a: string | null, b?: string | null) => (a === null || b == null ? '－' : valueText(table, calc, String(Number((Number(b) - Number(a)).toPrecision(12)))))
-  const partly = skipped ? <p className="hint">有 {skipped.toLocaleString()} 筆沒有同時填「{calc.field}」和「{calc.also ?? calc.minus ?? calc.per}」，沒有算進來。</p> : null
+  const partly = skipped ? <Hint>有 {skipped.toLocaleString()} 筆沒有同時填「{calc.field}」和「{calc.also ?? calc.minus ?? calc.per}」，沒有算進來。</Hint> : null
   const head = second && calc.op === 'sum' ? calc.field : what
   const both = second && <><th scope="col">{calc.op === 'sum' ? calc.also : calcText(table, second, tables)}</th><th scope="col">{calc.also} − {calc.field}</th></>
   if (sides) {

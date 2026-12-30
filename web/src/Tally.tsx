@@ -4,7 +4,7 @@ import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { display } from './format.ts'
 import { arrive } from './history.ts'
-import { copyToClipboard } from './ui.tsx'
+import { copyToClipboard, Hint } from './ui.tsx'
 
 const SHOWN = 100
 /** 選單裡沒有要的寫法時，改成自己打。 */
@@ -164,7 +164,7 @@ export function useTally({ db, table, rows, found, texts, keyName, onDone, reloa
         <li><span>在名單上</span><strong>{there.length.toLocaleString()} 筆</strong><span className="hint">填</span>{box ? <span>勾選</span> : word('在名單上的填什麼', yes, setYes)}</li>
         <li><span>不在名單上</span><strong>{missing.length.toLocaleString()} 筆</strong><span className="hint">填</span>{box ? <span>不勾選</span> : word('不在名單上的填什麼', no, setNo, '不寫，保持原樣')}</li>
       </ul>
-      {unplaced && <p className="notice warn" role="status">這張表看不出哪一欄在記有沒有{people ? '到' : '盤到'}，請自己選。原本的內容會換掉，所以不要選工號、類別這種欄位；沒有合適的，請管理者先新增一欄「{usual.name}」。</p>}
+      {unplaced && <p className="notice warn" role="status">請選一欄記有沒有{people ? '到' : '盤到'}，原本的內容會換掉。沒有合適的，請管理者先加「{usual.name}」。</p>}
       {over > 0 && <p className="notice warn" role="status">「{into}」已經有 {over.toLocaleString()} 筆填過，會換成這次的結果。{table.can.alter && '想留著上次的，請在「寫在」選「新增一欄」。'}</p>}
       {unknown.length > 0 && (
         <div className="notice warn" role="status">
@@ -172,7 +172,7 @@ export function useTally({ db, table, rows, found, texts, keyName, onDone, reloa
           <button className="link" onClick={() => { if (copyToClipboard(unknown.join('\n'))) setCopied(true) }}>{copied ? '已複製' : '複製這幾個'}</button>
         </div>
       )}
-      {repeats > 0 && <p className="hint">名單上重複的 {repeats.toLocaleString()} 個只算一次。</p>}
+      {repeats > 0 && <Hint>名單上重複的 {repeats.toLocaleString()} 個只算一次。</Hint>}
       {missing.length > 0 && (
         <>
           <h3>不在名單上的 {missing.length.toLocaleString()} 筆</h3>
@@ -182,7 +182,7 @@ export function useTally({ db, table, rows, found, texts, keyName, onDone, reloa
               <tbody>{missing.slice(0, SHOWN).map((r) => <tr key={r.id}>{[keyField, ...table.fields.filter((f) => f.name === table.labelField && f !== keyField), ...labels].map((f) => <td key={f.name}>{f.kind === 'checkbox' ? (r.values[f.name] ? '✓' : '') : display(f, r)}</td>)}</tr>)}</tbody>
             </table>
           </div>
-          {missing.length > SHOWN && <p className="hint">還有 {(missing.length - SHOWN).toLocaleString()} 筆沒有列在這裡，一樣會標記。</p>}
+          {missing.length > SHOWN && <Hint>還有 {(missing.length - SHOWN).toLocaleString()} 筆沒有列在這裡，一樣會標記。</Hint>}
         </>
       )}
       {error && <p className="error" role="alert">{error}</p>}

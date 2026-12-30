@@ -4,7 +4,7 @@ import { canGroup, type Arrangement, type Field, type Group, type RowPage, type 
 import { tint, usePaint } from './marks.ts'
 import { LOT_NAME } from './lots.ts'
 import { At, pictureOf, Thumb } from './pictures.tsx'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 import { display, groupText, totalLabel, totalText } from './format.ts'
 
 /** 怎麼印：依哪一欄分開、每一組是不是換一張紙、要不要留簽名的空格。 */
@@ -29,7 +29,7 @@ export function PrintDialog({ order, name, fields, items, total, folded, people,
         {folded && by === now && <label>印什麼
           <select value={String(whole)} onChange={(e) => setWhole(e.target.value === 'true')}><option value="false">只印每組的筆數與合計，沒有每一筆的內容</option><option value="true">每一筆都印出來</option></select>
         </label>}
-        {folded && by === now && !whole ? null : <p className="hint">印出{folded ? ' ' : '現在看到的 '}{(folded ? total : items).toLocaleString()} 筆，共 {fields.length} 欄。不想印的欄位，先用「隱藏欄位」拿掉。</p>}
+        {folded && by === now && !whole ? null : <Hint>印出{folded ? ' ' : '現在看到的 '}{(folded ? total : items).toLocaleString()} 筆，共 {fields.length} 欄。不想印的欄位，先用「隱藏欄位」拿掉。</Hint>}
         <label>依哪一欄分開
           <select value={by} onChange={(e) => setBy(e.target.value)}>
             <option value="">不分開</option>
@@ -41,7 +41,7 @@ export function PrintDialog({ order, name, fields, items, total, folded, people,
           <label>順序
             <select value={String(named)} onChange={(e) => setNamed(e.target.value === 'true')}><option value="false">照畫面上的{order && `，依${order}`}</option><option value="true">依「{name}」排</option></select>
           </label>
-        ) : order && <p className="hint">順序和畫面上一樣，依{order}。</p>}
+        ) : order && <Hint>順序和畫面上一樣，依{order}。</Hint>}
         <label className="toggle"><input type="checkbox" checked={sign} onChange={(e) => setSign(e.target.checked)} />最後加一欄空白，讓人簽名</label>
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>

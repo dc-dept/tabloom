@@ -1,3 +1,4 @@
+import { Hint } from './ui.tsx'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { Commenter, RowComment, Table } from '../../shared/types.ts'
@@ -154,14 +155,14 @@ export function Comments({ db, table, row, owner }: { db: string; table: Table; 
           {found.map((p, i) => <li key={p.id} role="presentation"><button type="button" role="option" aria-selected={i === pick} onClick={() => choose(p)}>{shortName(p.email)} <span className="hint">{p.email}</span></button></li>)}
         </ul>
       )}
-      {typing && people && !found.length && !mentioned.length && <p className="hint">{people.length ? '沒有這個名字。只能提到看得到這一筆的同事。' : '目前沒有其他同事看得到這一筆。'}</p>}
+      {typing && people && !found.length && !mentioned.length && <Hint>{people.length ? '沒有這個名字。只能提到看得到這一筆的同事。' : '目前沒有其他同事看得到這一筆。'}</Hint>}
       {[...mentioned.filter((p) => p.missing.length), ...others].map((p) => (
         <label className="unsaid" key={p.id}>
           <input type="checkbox" checked={agreed(p)} onChange={(e) => setCleared({ ...cleared, [p.id]: e.target.checked ? p.missing : [] })} />
           <span>{shortName(p.email)} 看不到{list(p.missing)}的全部內容。我沒有寫到這{p.missing.length > 1 ? '幾' : '一'}欄的內容，{mentioned.includes(p) ? '可以給他看' : '也讓他看到這則留言'}。</span>
         </label>
       ))}
-      {mentioned.length > 0 && <p className="hint">{mentioned.map((p) => shortName(p.email)).join('、')} 會收到提醒。</p>}
+      {mentioned.length > 0 && <Hint>{mentioned.map((p) => shortName(p.email)).join('、')} 會收到提醒。</Hint>}
       {(text.trim() || send.busy) && <div className="actions" ref={end}><button type="button" className="primary" disabled={!ready} onClick={send.run}>送出留言</button></div>}
       {(failed || send.error || remove.error) && <p className="error" role="alert">{send.error || remove.error || failed}</p>}
     </section>

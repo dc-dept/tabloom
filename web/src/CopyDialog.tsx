@@ -4,7 +4,7 @@ import { adjusted, type Adjust } from './adjust.ts'
 import { useAction } from './dialogs.tsx'
 import { dateText } from '../../shared/look.ts'
 import { display, rowTitle } from './format.ts'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
 type Do = 'keep' | 'move' | 'clear' | 'set' | 'swap'
@@ -58,7 +58,7 @@ export function CopyDialog({ table, rows, onClose, onSave }: { table: Table; row
   return (
     <Dialog title={`用選取的 ${rows.length} 筆，複製成新的 ${rows.length} 筆`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
-        <p className="hint">原本的 {rows.length} 筆不會變。</p>
+        <Hint>原本的 {rows.length} 筆不會變。</Hint>
         {moving && (
           <div className="adjust" role="group" aria-label="日期怎麼移">
             <span>日期往後移</span>

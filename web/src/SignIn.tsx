@@ -3,7 +3,7 @@ import type { Me } from '../../shared/types.ts'
 import { account } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { hosted, reload } from './hosted.ts'
-import { BrandMark } from './ui.tsx'
+import { BrandMark, Hint } from './ui.tsx'
 
 function Card({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -69,7 +69,7 @@ function PasswordLogin({ onSignedIn }: { onSignedIn: (me: Me | null) => void }) 
         {error && <p className="error" role="alert">{error}</p>}
         <button className="primary" disabled={busy}>登入</button>
       </form>
-      <p className="hint">沒有帳號或忘記密碼時，請管理員給你一個設定連結。</p>
+      <Hint>沒有帳號或忘記密碼時，請管理員給你一個設定連結。</Hint>
     </>
   )
 }

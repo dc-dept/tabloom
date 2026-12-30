@@ -5,7 +5,7 @@ import { useAction } from './dialogs.tsx'
 import { linkTo, todoHref } from './place.ts'
 import { At, pictureOf } from './pictures.tsx'
 import { textOf, Was } from './RowHistory.tsx'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 /** 一次最多送出幾件決定，和伺服器收的一樣多。 */
 const BATCH = 200
@@ -210,9 +210,9 @@ export function ApproveList({ db, tables }: { db: string; tables: Table[] }) {
             {...(easy.length > 1 && !isStale(p) && { picked: picked.has(p.id), onPick: (on: boolean) => { const next = new Set(picked); if (on) next.add(p.id); else next.delete(p.id); setPicked(next) } })} />)}</div>
       ) })}
       {all.length > FEW && <button className="link" onClick={() => setOpen(!open)}>{open ? '收起' : `再看其他 ${(all.length - FEW).toLocaleString()} 件`}</button>}
-      {more && <p className="hint">還有更多，處理掉一些就會接著出現。</p>}
+      {more && <Hint>還有更多，處理掉一些就會接著出現。</Hint>}
       {/* 寫在最下面，接著要按的那一件才不會往下跳。 */}
-      {said && <p className="notice" role="status">{said}。</p>}
+      {said && <Hint className="notice" role="status">{said}。</Hint>}
     </section>
   )
 }
@@ -240,7 +240,7 @@ export function RowWaiting({ db, table, row, onDone }: { db: string; table: Tabl
   return (
     <div className="row-reports" role="group" aria-label="等同意的修改">
       {here.map((p) => p.approve ? <ToApprove key={p.id} db={db} table={table} item={p} named={false} onDone={onDone} /> : p.mine ? <Mine key={p.id} db={db} table={table} item={p} named={false} />
-        : <p className="hint" key={p.id}>{short(p.by)} 送出了{p.action === 'del' ? '刪除這一筆' : `${names(p.edits.map((e) => e.field))}的修改`}，等負責人同意。</p>)}
+        : <Hint key={p.id}>{short(p.by)} 送出了{p.action === 'del' ? '刪除這一筆' : `${names(p.edits.map((e) => e.field))}的修改`}，等負責人同意。</Hint>)}
     </div>
   )
 }
@@ -268,16 +268,16 @@ export function GateDialog({ table, field, onClose, onDone }: { table: Table; /*
   return (
     <Dialog use="gate" title={`「${table.name}」的修改要不要先經過同意`} onClose={onClose}>
       <form className="gate-form" onSubmit={(e) => { e.preventDefault(); save.run() }}>
-        <p className="hint">要同意的修改會先送給負責人，表上維持原本的內容，同意後才會換。貼上、匯入、表單、AI 和其他程式都一樣。</p>
+        <Hint>要同意的修改會先送給負責人，表上維持原本的內容，同意後才會換。貼上、匯入、表單、AI 和其他程式都一樣。</Hint>
         <fieldset className="rule-kinds"><legend>哪些修改要先同意</legend>
           {setup?.config && <label className="toggle"><input type="radio" name="gate" checked={off} onChange={() => set({ off: true })} />都不用，直接生效</label>}
           <label className="toggle"><input type="radio" name="gate" checked={!off && !some} onChange={() => set({ off: false, fields: 'all' })} />每一欄都要</label>
           <label className="toggle"><input type="radio" name="gate" checked={!off && some} onChange={() => set({ off: false, fields: some ? fields : [] })} />只有這幾欄</label>
           {!off && some && <div className="picks">{own.map((f) => <label className="toggle" key={f.name}><input type="checkbox" checked={fields.includes(f.name)} onChange={(e) => set({ fields: toggle(fields, f.name, e.target.checked) })} />{f.name}</label>)}</div>}
           {!off && <label className="toggle"><input type="checkbox" checked={add} onChange={(e) => set({ add: e.target.checked })} />新增一筆也要</label>}
-          {!off && !add && (some && fields.length > 0 || !some) && <p className="hint">沒有勾的話，新增時可以自己填這幾欄；也可能有人把原本那筆改名，再新增一筆同名的。</p>}
+          {!off && !add && (some && fields.length > 0 || !some) && <Hint>沒有勾的話，新增時可以自己填這幾欄。</Hint>}
           {!off && (some && !fields.length ? <label className="toggle"><input type="checkbox" checked={del} onChange={(e) => set({ del: e.target.checked })} />刪除一筆也要</label>
-            : <p className="hint">刪除一筆也要同意，不然刪掉再重新新增就能繞過。</p>)}
+            : <Hint>刪除一筆也要同意，不然刪掉再重新新增就能繞過。</Hint>)}
         </fieldset>
         {!off && <>
           <fieldset className="rule-kinds"><legend>誰改的要先同意</legend>
@@ -286,7 +286,7 @@ export function GateDialog({ table, field, onClose, onDone }: { table: Table; /*
             {only !== null && <div className="picks">{members.filter((m) => !m.always).map((m) => <label className="toggle" key={m.id}><input type="checkbox" checked={only.includes(m.id)} disabled={people.includes(m.id)} onChange={(e) => set({ only: toggle(only, m.id, e.target.checked) })} />{m.email}</label>)}</div>}
           </fieldset>
           <fieldset className="rule-kinds"><legend>誰可以同意</legend>
-            <p className="hint">負責人和代理人都勾起來，任何一位同意就生效。他們自己改的會直接生效。</p>
+            <Hint>負責人和代理人都勾起來，任何一位同意就生效。他們自己改的會直接生效。</Hint>
             <div className="picks">
               {always.map((m) => <label className="toggle" key={m.id}><input type="checkbox" checked disabled />{m.email}<span className="hint">管理這張表，一定可以</span></label>)}
               {members.filter((m) => !m.always).map((m) => <label className="toggle" key={m.id}><input type="checkbox" checked={people.includes(m.id) && !m.why} disabled={!!m.why} onChange={(e) => set({ people: toggle(people, m.id, e.target.checked), ...(e.target.checked && only && { only: only.filter((x) => x !== m.id) }) })} />{m.email}{m.why && <span className="hint">{m.why}</span>}</label>)}

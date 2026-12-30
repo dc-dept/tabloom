@@ -5,7 +5,7 @@ import { useSide } from './phone.ts'
 import { useAction } from './dialogs.tsx'
 import { dueName, openOnly } from './fits.ts'
 import { lowOf, usualDue } from './names.ts'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 /** 要先約時間或跑流程的，一週前才提醒來不及。 */
 const SLOW = /校驗|校正|合約|契約|續約|證照|執照|憑證|授權|保險/
@@ -82,7 +82,7 @@ export function ReminderDialog({ table, view, date: wanted, onClose, onCheck, on
   return (
     <Dialog use="remind" title={`提醒「${table.name}」裡要處理的資料`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
-        <p className="hint">設定好後，每次打開 tabloom，{side}都會顯示有幾筆。其他成員也看得到。</p>
+        <Hint>設定好後，每次打開 tabloom，{side}都會顯示有幾筆。其他成員也看得到。</Hint>
         <fieldset className="choices-list">
           <legend>要提醒什麼？</legend>
           <label className="toggle"><input type="radio" name="type" checked={type === 'due'} disabled={!dates.length} onChange={() => setType('due')} />
@@ -101,8 +101,8 @@ export function ReminderDialog({ table, view, date: wanted, onClose, onCheck, on
         : <label>哪個欄位沒填<select value={missing} onChange={(e) => setMissing(e.target.value)}>{fillable.map((f) => <option key={f.name}>{f.name}</option>)}</select></label>}
         {open && <label className="toggle"><input type="checkbox" checked={skipDone} onChange={(e) => setSkipDone(e.target.checked)} />{open.text}</label>}
         {person && <label className="toggle"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />每個人只看到「{person.name}」是自己的</label>}
-        {asked && now?.asked === asked && <p className="hint" role="status">這樣設定，現在有 {now.count.toLocaleString()} 筆要處理{now.count ? '' : now.soon ? `，30 天內有 ${now.soon.toLocaleString()} 筆` : type === 'due' ? '，快到時才會出現' : type === 'low' ? '，不夠時才會出現' : ''}。</p>}
-        {same && <p className="notice" role="status">「{same.name}」已經在提醒這個日期，會直接改它。<button type="button" className="link" onClick={() => setAnother(true)}>另外建立一個</button></p>}
+        {asked && now?.asked === asked && <Hint role="status">這樣設定，現在有 {now.count.toLocaleString()} 筆要處理{now.count ? '' : now.soon ? `，30 天內有 ${now.soon.toLocaleString()} 筆` : type === 'due' ? '，快到時才會出現' : type === 'low' ? '，不夠時才會出現' : ''}。</Hint>}
+        {same && <Hint className="notice" role="status">「{same.name}」已經在提醒這個日期，會直接改它。<button type="button" className="link" onClick={() => setAnother(true)}>另外建立一個</button></Hint>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>

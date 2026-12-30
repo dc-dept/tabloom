@@ -4,7 +4,7 @@ import { adjusted, amountOf, digitsOf, type Adjust } from './adjust.ts'
 import { FieldChoices } from './Filters.tsx'
 import { useAction } from './dialogs.tsx'
 import { display, rowTitle } from './format.ts'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 import { paidOff, settledBy } from './names.ts'
 import { unitOf } from './PrintSheet.tsx'
@@ -107,9 +107,9 @@ export function BulkDialog({ table, fields, rows, first, adding, settling = fals
                 {paid.size > 0 ? <ul className="next-list" aria-label="改好的樣子">
                   {rows.filter((r) => paid.has(r.id!)).slice(0, 6).map((r) => <li key={r.id}><span className="ellipsis">{rowTitle(table, r)}</span><span><s>{display(field, r)}</s> → <b>{display(field, { ...r, values: { ...r.values, [field.name]: paid.get(r.id!)! } })}</b></span></li>)}
                   {paid.size > 6 && <li className="hint">還有 {paid.size - 6} 筆</li>}
-                </ul> : unsure < rows.length && <p className="hint">{unsure ? '其他幾筆' : '選的這幾筆'}都已經繳清了。</p>}
+                </ul> : unsure < rows.length && <Hint>{unsure ? '其他幾筆' : '選的這幾筆'}都已經繳清了。</Hint>}
                 {unsure > 0 && <p className="error" role="status">有 {unsure} 筆算不出「{owed!.owe.name}」（有欄位還空著），沒有登記，請先補齊。</p>}
-                {paid.size > 0 && <p className="hint">把「{owed!.owe.name}」補進「{field.name}」，補完就是 0。{rows.length - paid.size - unsure > 0 && `有 ${rows.length - paid.size - unsure} 筆本來就繳清了，不會動。`}</p>}
+                {paid.size > 0 && <Hint>把「{owed!.owe.name}」補進「{field.name}」，補完就是 0。{rows.length - paid.size - unsure > 0 && `有 ${rows.length - paid.size - unsure} 筆本來就繳清了，不會動。`}</Hint>}
               </>
             ) : lots ? (
               <>
@@ -126,7 +126,7 @@ export function BulkDialog({ table, fields, rows, first, adding, settling = fals
                     <li className="hint">一共 {made.length.toLocaleString()} 組{made.at(-1)!.length < size && `，最後一組 ${made.at(-1)!.length} ${unit}`}</li>
                   </ul>
                 )}
-                {!/\d/.test(lots.start) && <p className="hint">第一組要有號碼，例如「第 1 組」，後面的才能接著編。</p>}
+                {!/\d/.test(lots.start) && <Hint>第一組要有號碼，例如「第 1 組」，後面的才能接著編。</Hint>}
               </>
             ) : how ? (
               <>
@@ -146,13 +146,13 @@ export function BulkDialog({ table, fields, rows, first, adding, settling = fals
                     {changes.length > 6 && <li className="hint">還有 {changes.length - 6} 筆</li>}
                   </ul>
                 )}
-                {blank > 0 && <p className="hint">有 {blank} 筆的「{field.name}」是空白的，不會改。</p>}
-                {amountOf(how.amount) && !changes.length && <p className="hint">照這樣算，沒有一筆會變。</p>}
+                {blank > 0 && <Hint>有 {blank} 筆的「{field.name}」是空白的，不會改。</Hint>}
+                {amountOf(how.amount) && !changes.length && <Hint>照這樣算，沒有一筆會變。</Hint>}
               </>
             ) : <><label htmlFor="bulk-value">{rows.length} 筆的「{field.name}」都改成</label>
             <ValueInput key={isNew ? '' : field.name} id="bulk-value" field={field} value={value} label={label} autoFocus onChange={(v, l) => { setValue(v); setLabel(l ?? null) }} /></>}
             {(left.length > 1 || isNew) && <button type="button" className="link" disabled={taken || (isNew && !field.name.trim()) || (lots || paid ? !each : how ? !changes.length : field.kind !== 'checkbox' && empty)} onClick={() => { setOthers([...others, { field, value, label, how, each }]); setField(null); setLots(null) }}>＋ 同時再改一欄</button>}
-            {lots ? <p className={covered ? 'error' : 'hint'}>{covered ? `有 ${covered.toLocaleString()} 筆已經填了「${field.name}」，會被蓋掉。` : ''}編好可以按「復原」；之後有人加入或取消，再編一次就好。</p> : <p className="hint">原本的內容會被蓋掉，改完可以按「復原」。</p>}
+            {lots ? <p className={covered ? 'error' : 'hint'}>{covered ? `有 ${covered.toLocaleString()} 筆已經填了「${field.name}」，會被蓋掉。` : ''}編好可以按「復原」；之後有人加入或取消，再編一次就好。</p> : <Hint>原本的內容會被蓋掉，改完可以按「復原」。</Hint>}
           </>
         )}
         {error && <p className="error" role="alert">{error}</p>}

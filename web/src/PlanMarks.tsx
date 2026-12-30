@@ -1,9 +1,11 @@
 import { useState } from 'react'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 /** 一種標示：開著時用哪個欄位記；可以選的不只一個時才列出來挑。 */
 export interface Marking {
   name: string; what: string; on: boolean
+  /** 表裡本來就有，不必也不能取消。 */
+  always?: boolean
   /** 不能開的原因，例如沒有加欄位的權限。 */
   blocked?: string
   turn: (on: boolean) => Promise<unknown>
@@ -24,7 +26,7 @@ export function PlanMarks({ list, onClose }: { list: Marking[]; onClose: () => v
       <ul className="markings">
         {list.map((m) => (
           <li key={m.name}>
-            <label className="toggle"><input type="checkbox" aria-label={m.name} checked={want?.name === m.name ? want.on : m.on} disabled={busy || !!m.blocked && !m.on} onChange={(e) => { const on = e.target.checked; setWant({ name: m.name, on }); run(() => m.turn(on)) }} /><strong>{m.name}</strong></label>
+            <label className="toggle"><input type="checkbox" aria-label={m.name} checked={want?.name === m.name ? want.on : m.on} disabled={busy || m.always || !!m.blocked && !m.on} onChange={(e) => { const on = e.target.checked; setWant({ name: m.name, on }); run(() => m.turn(on)) }} /><strong>{m.name}</strong></label>
             <p className="hint">{m.what}{m.blocked && !m.on && `（${m.blocked}）`}</p>
             {m.on && m.choices && m.choices.names.length > 1 && <label className="marking-field">記在哪個欄位<select value={m.choices.value} disabled={busy} onChange={(e) => m.choices!.pick(e.target.value)}>{m.choices.names.map((n) => <option key={n}>{n}</option>)}</select></label>}
             {m.on && m.next && <button type="button" disabled={busy} onClick={m.next.run}>{m.next.text}</button>}
@@ -32,7 +34,7 @@ export function PlanMarks({ list, onClose }: { list: Marking[]; onClose: () => v
           </li>
         ))}
       </ul>
-      <p className="hint">勾選時會自動加上需要的欄位，大家都看得到。取消勾選只是不顯示，記過的內容都還在。</p>
+      <Hint>勾選時會自動加上需要的欄位，大家都看得到。取消勾選只是不顯示，記過的內容都還在。</Hint>
       <div className="actions"><button className="primary" onClick={onClose}>好了</button></div>
     </Dialog>
   )

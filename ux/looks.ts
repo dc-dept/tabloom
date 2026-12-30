@@ -42,7 +42,7 @@ export const problems = (page: Page) => page.evaluate(() => {
   const name = (e: Element) => `「${(e.getAttribute('aria-label') || (e instanceof HTMLSelectElement ? e.selectedOptions[0]?.text : (e as HTMLElement).innerText) || e.getAttribute('placeholder') || e.className || e.tagName).trim().split('\n')[0]!.slice(0, 24)}」`
   const seen = (e: Element) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && e.getBoundingClientRect().width > 1
   /** 本來就設計成左右滑動的地方；其他地方要滑才看得到，就是被切掉了。新增這種地方時加在這裡。 */
-  const slides = (e: Element) => !e.closest('.month > header') && !!e.closest('.grid, .kanban, .calendar, .time-box, .cross-box, .gains, .views')
+  const slides = (e: Element) => !e.closest('.month > header') && !!e.closest('.grid, .kanban, .calendar, .time-box, .cross-box, .gains, .views, .pills')
 
   if (document.documentElement.scrollWidth > wide + 1) found.add('整頁可以往右滑動')
   const controls = [...root.querySelectorAll('button, select, input, textarea, a[href]')].filter(seen)
@@ -105,6 +105,8 @@ export async function walk(world: World, browser: Browser, phone: boolean, each:
   // 一般筆電的高度；太高的對話框在這裡才看得出來。
   if (!phone) await page.setViewportSize({ width: 1366, height: 768 })
   const look = async (name: string) => {
+    // 滑鼠停在剛才按的地方，底下的東西會跟著變色或跳出提示，看起來像是選了兩個。
+    await page.mouse.move(1, 1)
     await page.evaluate(() => document.fonts.ready)
     // 等到連續兩次看起來一樣，例如時間軸捲到今天、選單打開的動畫結束。
     for (let last = '', i = 0; i < 20; i++) {
@@ -116,7 +118,7 @@ export async function walk(world: World, browser: Browser, phone: boolean, each:
     await each(name, await problems(page), page)
   }
   const side = async (text: string) => {
-    if (phone && !await page.locator('.sidebar[data-open=true]').count()) await page.getByRole('button', { name: '所有表格' }).click()
+    if (phone && !await page.locator('.sidebar[data-open=true]').count()) await page.getByRole('button', { name: '所有表格', exact: true }).click()
     await page.locator('.sidebar').getByText(text, { exact: true }).first().click()
   }
   const close = async () => { await page.keyboard.press('Escape'); await page.locator('dialog[open]').waitFor({ state: 'detached' }).catch(() => {}) }
@@ -132,10 +134,12 @@ export async function walk(world: World, browser: Browser, phone: boolean, each:
   await look('更多選單')
   await page.keyboard.press('Escape')
   for (const view of VIEWS) {
-    await page.locator('main').getByText(view, { exact: true }).first().click()
+    if (phone) await page.getByRole('button', { name: /換個畫面/ }).click()
+    await page.locator('main .tabs').getByText(view, { exact: true }).first().click()
     await page.waitForLoadState('networkidle')
     await look(view)
     if (view === '月報') {
+      if (phone) await page.getByRole('button', { name: '其他工具' }).click()
       await page.getByRole('button', { name: '定時送到 Teams 或 email' }).click()
       await page.getByLabel('會送出的內容').waitFor()
       await look('定時送出')
@@ -154,7 +158,7 @@ export async function walk(world: World, browser: Browser, phone: boolean, each:
   await look('匯入比對')
   await close()
   const open = async (name: string) => {
-    if (phone && !await page.locator('.sidebar[data-open=true]').count()) await page.getByRole('button', { name: '☰ 所有表格' }).click()
+    if (phone && !await page.locator('.sidebar[data-open=true]').count()) await page.getByRole('button', { name: '所有表格', exact: true }).click()
     await page.locator('.sidebar').getByRole('button', { name }).click()
   }
   await open('找所有表格')
@@ -164,12 +168,12 @@ export async function walk(world: World, browser: Browser, phone: boolean, each:
   await open('要處理的')
   await page.getByText(/^看過/).waitFor()
   await look('要處理的')
-  for (const text of ['＋ 新增表格', '＋ 匯入 Excel 或 CSV', '＋ 邀請同事、設定權限', '怎麼用']) {
+  for (const text of ['從空白開始', '匯入 Excel 或 CSV', '邀請同事、設定權限', '怎麼用']) {
     if (text === '怎麼用') {
       if (phone) await page.getByRole('button', { name: '關閉清單' }).click()
       await page.getByRole('button', { name: text, exact: true }).filter({ visible: true }).first().click()
-    } else await side(text)
-    await look(text.replace('＋ ', ''))
+    } else if (text !== '邀請同事、設定權限') { await side('＋ 新增表格'); await page.locator('.sidebar').getByText(text, { exact: true }).click() } else await side(text)
+    await look(text === '從空白開始' ? '新增表格' : text)
     await close()
   }
 }

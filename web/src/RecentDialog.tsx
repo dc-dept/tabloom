@@ -5,7 +5,7 @@ import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { linkTo } from './place.ts'
 import { AUTOMATIC, isAgreed, textOf, viaText } from './RowHistory.tsx'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 const when = new Intl.DateTimeFormat('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 /** 同一個人在一分鐘內接著新增的放在一起，例如 AI 一次加了好幾筆。 */
@@ -42,7 +42,7 @@ function Imported({ db, table, batch, busy, onRevert, onGo, children }: { db: st
       {onRevert && !asking && <button type="button" disabled={busy} onClick={() => setAsking(true)}>整批改回</button>}
       {onRevert && asking && (
         <div className="notice warn" role="group" aria-label="確認整批改回">
-          {[added && `刪除新增的 ${added.toLocaleString()} 筆`, updated && `把更新的 ${updated.toLocaleString()} 筆改回原本的內容`].filter(Boolean).join('，')}。匯入以後又有人改過，或有別的資料連到的，會留著不動。{added > MAX_CHANGES && '筆數很多，改回之後不能一次復原；要放回來的話，再匯入一次這個檔案。'}
+          {[added && `刪除新增的 ${added.toLocaleString()} 筆`, updated && `把更新的 ${updated.toLocaleString()} 筆改回原本的內容`].filter(Boolean).join('，')}。後來又改過或被連到的不動。{added > MAX_CHANGES && '筆數很多，改回後不能一次復原。'}
           <div className="inline"><button type="button" className="primary" disabled={busy} onClick={onRevert}>{busy ? '改回中…' : '確定整批改回'}</button><button type="button" disabled={busy} onClick={() => setAsking(false)}>先不要</button></div>
         </div>
       )}
@@ -109,8 +109,8 @@ export function RecentDialog({ db, table, onMyAi, onClose, onRevert, onRevertImp
       {edits?.length === 0 && !added.length && !imports.length && <p>最近一年還沒有人在 tabloom 裡新增或改過資料。</p>}
       {edits && edits.length + added.length + imports.length > 0 && (
         <>
-          <p className="hint">最新的在最上面。{all.length > 0 && `勾起來就能一次改回原本的內容${removable.length ? '，新增的會刪掉' : ''}。`}刪掉的在「最近刪除的資料」。</p>
-          {[...edits, ...added].some((e) => e.via && e.via !== AUTOMATIC && !isAgreed(e.via)) && <p className="hint">AI 一次改了好幾張表時，到<button type="button" className="link" onClick={onMyAi}>我的 AI 做了什麼</button>一起復原。</p>}
+          <Hint>最新的在最上面。{all.length > 0 && `勾起來就能一次改回原本的內容${removable.length ? '，新增的會刪掉' : ''}。`}刪掉的在「最近刪除的資料」。</Hint>
+          {[...edits, ...added].some((e) => e.via && e.via !== AUTOMATIC && !isAgreed(e.via)) && <Hint>AI 一次改了好幾張表時，到<button type="button" className="link" onClick={onMyAi}>我的 AI 做了什麼</button>一起復原。</Hint>}
           <div className="recent-tools">
             {people.length > 1 && <select aria-label="誰改的" value={who} onChange={(e) => setWho(e.target.value)}><option value="">所有人改的</option>{people.map((p) => <option key={p}>{p}</option>)}</select>}
             {fields.length > 1 && <select aria-label="改了哪一欄" value={field} onChange={(e) => setField(e.target.value)}><option value="">每一欄</option>{fields.map((f) => <option key={f}>{f}</option>)}</select>}
@@ -121,7 +121,7 @@ export function RecentDialog({ db, table, onMyAi, onClose, onRevert, onRevertImp
               if (batch) return (
                 <Imported key={batch.id} db={db} table={table} batch={batch.whole} busy={undoing.busy} onGo={onClose}
                   onRevert={batch.added > 0 && table.can.delete && table.restorable || batch.whole.edits.some(can) ? () => undoing.run(batch.id) : null}>
-                  {batch.edits.length > 0 && <details><summary>看改了哪些</summary><ul>{grouped(batch.edits).map(line)}</ul>{batch.whole.edits.length < batch.updated && <p className="hint">只列出前面的。</p>}</details>}
+                  {batch.edits.length > 0 && <details><summary>看改了哪些</summary><ul>{grouped(batch.edits).map(line)}</ul>{batch.whole.edits.length < batch.updated && <Hint>只列出前面的。</Hint>}</details>}
                 </Imported>
               )
               if (!g) return <Added key={adds![0]!.id} db={db} table={table.name} rows={adds!} onGo={onClose} checked={adds!.every((a) => picked.has(a.id))} onCheck={removable.length ? (on) => { const next = new Set(picked); for (const a of adds!) if (on) next.add(a.id); else next.delete(a.id); setPicked(next) } : null} />

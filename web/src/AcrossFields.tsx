@@ -5,7 +5,7 @@ import { useApi } from './api.ts'
 import { OnlyMe, useAction } from './dialogs.tsx'
 import { fieldIcon, titleField, totalLabel } from './format.ts'
 import { isMoney, isTotal } from './names.ts'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 // 跨表畫面挑欄位：從一張表開始，每一個連結都能再打開，往下一張表走。
 
@@ -121,8 +121,8 @@ export function AcrossFields({ table, tables, value: config, onChange }: { table
               </div>
             )}
             {p.many && other && (
-              <p className="hint">現在是{rowText(base, rows)}一列，所以這裡看的是統計。
-                <button type="button" className="link" onClick={() => onChange(addColumn(tables, base, withColumns(tables, base, config, columns.filter((c) => !lost.includes(c))), { path: next, field: titleField(p.table) ?? usable(p.table)[0]!.name }))}>改成一筆「{p.table.name}」一列{lost.length > 0 && `（會拿掉 ${lost.length} 欄）`}</button></p>
+              <Hint>現在是{rowText(base, rows)}一列，所以這裡看的是統計。
+                <button type="button" className="link" onClick={() => onChange(addColumn(tables, base, withColumns(tables, base, config, columns.filter((c) => !lost.includes(c))), { path: next, field: titleField(p.table) ?? usable(p.table)[0]!.name }))}>改成一筆「{p.table.name}」一列{lost.length > 0 && `（會拿掉 ${lost.length} 欄）`}</button></Hint>
             )}
             {mode === 'stat' ? stats(next, p.table) : <div className="across-fields">{usable(p.table).map((f) => box(next, f))}</div>}
             {branches(next)}
@@ -157,7 +157,7 @@ export function AcrossFields({ table, tables, value: config, onChange }: { table
         {columns.map((c) => <li key={c.id}>{columnTitle(tables, base, columns, c)}<button type="button" className="icon" aria-label={`拿掉「${columnTitle(tables, base, columns, c)}」`} onClick={() => drop(c)}>✕</button></li>)}
         {!columns.length && <li className="hint">還沒有挑欄位</li>}
       </ul>
-      <p className="hint across-row-is" role="status">一列是{rowText(base, rows)}{rows.length > 0 && `。沒有「${rows.at(-1)!.table}」的「${base}」也會留一列`}</p>
+      <Hint className="hint across-row-is" role="status">一列是{rowText(base, rows)}{rows.length > 0 && `。沒有「${rows.at(-1)!.table}」的「${base}」也會留一列`}</Hint>
       <input type="search" aria-label="找欄位" placeholder="找欄位，也找得到連過去的表" value={find} onChange={(e) => setFind(e.target.value)} />
       {wanted ? (
         <ul className="across-found">
@@ -174,10 +174,10 @@ export function AcrossFields({ table, tables, value: config, onChange }: { table
           <h3>{base}</h3>
           <div className="across-fields">{usable(table).map((f) => box([], f))}</div>
           {branches([])}
-          {!placesFrom(tables, base, []).length && <p className="hint">「{base}」還沒有和別張表連起來。先在欄位的設定裡，把其中一欄改成連到另一張表，再回來這裡。</p>}
+          {!placesFrom(tables, base, []).length && <Hint>「{base}」還沒有和別張表連起來。先在欄位的設定裡，把其中一欄改成連到另一張表，再回來這裡。</Hint>}
         </div>
       )}
-      {full && <p className="hint">最多 {MAX_COLUMNS} 欄。</p>}
+      {full && <Hint>最多 {MAX_COLUMNS} 欄。</Hint>}
     </div>
   )
 }
@@ -213,7 +213,7 @@ export function NewAcrossDialog({ table, tables, onClose, onCreated }: { table: 
   return (
     <Dialog use="view" title="新增跨表畫面" wide onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
-        <p className="hint">從「{table.name}」開始，把連過去的表的欄位也挑進來。內容永遠是最新的，不會另外存一份。</p>
+        <Hint>從「{table.name}」開始，把連過去的表的欄位也挑進來。內容永遠是最新的，不會另外存一份。</Hint>
         <label>名稱<input value={name} onFocus={(e) => e.currentTarget.select()} onChange={(e) => setName(e.target.value)} /></label>
         <AcrossFields table={table} tables={tables} value={config} onChange={setConfig} />
         <OnlyMe checked={mine} onChange={setMine} />

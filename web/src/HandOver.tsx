@@ -3,7 +3,7 @@ import { splitMulti, type CellValue, type Change, type Field, type Row, type Tab
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { display, linkedNames, personName, rowTitle } from './format.ts'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 import { AddOption, ValueInput } from './ValueInput.tsx'
 
 interface Place { table: Table; field: Field }
@@ -142,7 +142,7 @@ export function HandOver({ name, tables, places, since = '', onClose, onDone }: 
         {failed && <p className="error" role="alert">{failed}</p>}
         {!parts && !failed && <p className="hint" role="status">正在找每一張表…</p>}
         {parts?.length === 0 && <p>沒有哪一欄正好填「{name}」，只是在別的內容裡提到。</p>}
-        {parts && parts.length > 0 && <p className="hint">只換填在欄位裡的「{name}」。備註之類只是提到的不動。</p>}
+        {parts && parts.length > 0 && <Hint>只換填在欄位裡的「{name}」。備註之類只是提到的不動。</Hint>}
         {total > 0 && <p role="status">{parts!.filter((p) => picked(p).length).map((p) => `${p.table.name} ${picked(p).length.toLocaleString()}`).join('、')}，一共換 <strong>{total.toLocaleString()} 筆</strong></p>}
         {parts?.map((p) => {
           const keys = p.rows.map((r) => id(p, r)), on = picked(p).length, over = p.rows.filter((r) => finished(r, p.table)).length, several = p.rows.filter((r) => !finished(r, p.table) && shared(p.field, r, name)).length
@@ -150,9 +150,9 @@ export function HandOver({ name, tables, places, since = '', onClose, onDone }: 
             <section className="hand" key={keyOf(p)} aria-label={`${p.table.name}的${p.field.name}`}>
               <label className="toggle"><input type="checkbox" checked={on > 0} ref={(el) => { if (el) el.indeterminate = on > 0 && on < p.rows.length }} onChange={() => toggle(keys, on < p.rows.length)} />
                 <strong>{p.table.name}</strong>的「{p.field.name}」：換 {on.toLocaleString()} 筆{on < p.rows.length && `，另外 ${(p.rows.length - on).toLocaleString()} 筆不換`}</label>
-              {over > 0 && <p className="hint">有 {over} 筆看起來已經結束，先不換，保留原本的紀錄。要換就勾起來。</p>}
-              {day && from && p.rows.some((r) => before(p, r, from)) && <p className="hint">{from.replaceAll('-', '/')} 以前的 {p.rows.filter((r) => before(p, r, from)).length} 筆不換。</p>}
-              {several > 0 && <p className="hint">另外 {several} 筆同一格還寫了別人，先不換。勾起來就只換掉「{name}」，其他人留著。</p>}
+              {over > 0 && <Hint>有 {over} 筆看起來已經結束，先不換，保留原本的紀錄。要換就勾起來。</Hint>}
+              {day && from && p.rows.some((r) => before(p, r, from)) && <Hint>{from.replaceAll('-', '/')} 以前的 {p.rows.filter((r) => before(p, r, from)).length} 筆不換。</Hint>}
+              {several > 0 && <Hint>另外 {several} 筆同一格還寫了別人，先不換。勾起來就只換掉「{name}」，其他人留著。</Hint>}
               <ul>{(from ? p.rows.toSorted((a, b) => Number(before(p, a, from)) - Number(before(p, b, from))) : p.rows).map((r) => (
                 <li key={r.id}><label className="toggle"><input type="checkbox" checked={!skip.has(id(p, r))} onChange={(e) => toggle([id(p, r)], e.target.checked)} />
                   <span>{rowTitle(p.table, r)} {shared(p.field, r, name) && <strong>{display(p.field, r)} </strong>}<span className="hint">{about(p, r)}</span></span></label></li>

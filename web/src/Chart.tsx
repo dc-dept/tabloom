@@ -10,7 +10,7 @@ import { cardColor, tint, usePaint } from './marks.ts'
 import { canEditHere, EditHere, EditRows } from './EditRows.tsx'
 import { saveRows, saveSheet } from './files.ts'
 import { track } from './track.ts'
-import { copyToClipboard } from './ui.tsx'
+import { copyToClipboard, Hint, ViewTools } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 import { usePhone } from './phone.ts'
 import { dayKey, parseDay, plusDays } from './Calendar.tsx'
@@ -234,7 +234,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   const left = versus && current && data!.even[0]?.total ? current.total - data!.even[0].total : 0
   const gap = ([a, b]: (number | null)[]) => (a == null || b == null ? '－' : `${b > a ? '+' : ''}${text(Number((b - a).toFixed(6)))}`)
   const cross = chart.shape === 'table'
-  const title = `${dated ? EVERY.find(([k]) => k === every)![1] : `每個「${by.name}」`}${measured ? `的${[measured, ...others].map((f) => `「${f.name}」`).join('和')}${totalLabel(saved.total!.op, 'number')}` : '有幾筆'}${chart.split ? `，${cross ? `${saved.flip ? '直' : '橫'}的是每個` : '依'}「${chart.split}」${cross ? '' : '分段'}` : years ? '，和去年同月比' : ''}`
+  const title = `${dated ? EVERY.find(([k]) => k === every)![1] : `每個「${by.name}」`}${cross && chart.split ? `、每個「${chart.split}」` : ''}${measured ? `的${[measured, ...others].map((f) => `「${f.name}」`).join('和')}${totalLabel(saved.total!.op, 'number')}` : '有幾筆'}${chart.split ? (cross ? '' : `，依「${chart.split}」分段`) : years ? '，和去年同月比' : ''}`
   const folded = years && current ? foldYears(plain.slots, by) : null
   /** 和去年比時只畫兩年，其他年份有幾筆要說一聲。 */
   const elsewhere = folded ? plain.slots.filter((s) => s.key !== null && !folded.series.some((y) => s.key!.startsWith(y.key!))) : []
@@ -309,7 +309,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   const drawing = current && (cross ? <Cross {...plot} by={by.name} split={chart.split} flip={saved.flip && !versus} adds={stackable} apart={versus} only={full.length ? { slots: full, text: partly ? `（${partlyText}）` : '' } : undefined} part={picked?.picks[1]} measure={measured ? `${measured.name}${totalLabel(saved.total!.op, 'number')}` : '筆數'} /> : chart.shape === 'pie' ? <Pie {...plot} whole={stackable} /> : chart.shape === 'bar' ? <Bars {...plot} /> : <Upright {...plot} line={chart.shape === 'line'} />)
   const legend = !cross && series.length > 1 && <div className="legend" aria-label="顏色的意思">{series.map((s) => <span key={s.name}><span className="dot" data-hue={s.hue} /> {s.name}</span>)}</div>
   const diff = folded?.same && stackable ? Number((folded.same.now - folded.same.old).toFixed(2)) : null
-  const compared = folded && (folded.same === null ? <p className="hint">還沒有前一年同月的資料可以比。</p> : diff !== null && (
+  const compared = folded && (folded.same === null ? <Hint>還沒有前一年同月的資料可以比。</Hint> : diff !== null && (
     <p className="compared">{folded.same.months}合計 <strong>{text(folded.same.now)}</strong>，{diff === 0 ? '和前一年同期一樣' : <>比前一年同期{diff > 0 ? '多' : '少'} <strong>{text(Math.abs(diff))}</strong>{folded.same.old > 0 && `（${diff > 0 ? '+' : '-'}${Math.round(Math.abs(diff) / folded.same.old * 100)}%）`}</>}。{folded.same.early && <span className="hint">{folded.same.early}</span>}</p>
   ))
   // 兩個數字並排時，差多少、是幾成才是要看的。
@@ -335,7 +335,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   )
   // 有那幾筆、只是數字還沒填的，圖上是空的；說一聲才不會以為壞了或是零。
   const empty = measured && dated && !years && !versus && !cross ? slots.filter((s) => s.key !== null && notFilled(s)) : []
-  const unfilled = empty.length > 0 && <p className="hint">{empty.length > 3 ? `${empty[0]!.name} 到 ${empty.at(-1)!.name}有 ${empty.length} 格` : empty.map((s) => s.name).join('、')} 還沒有填「{measured!.name}」。</p>
+  const unfilled = empty.length > 0 && <Hint>{empty.length > 3 ? `${empty[0]!.name} 到 ${empty.at(-1)!.name}有 ${empty.length} 格` : empty.map((s) => s.name).join('、')} 還沒有填「{measured!.name}」。</Hint>
   // 圖上那一段太窄時，手指點不到，所以按數字也能看是哪些資料。
   const open = (v: number | null, slot: Slot, part?: Series) => (!v || years || props.paper || (part && part.key === undefined) ? text(v) : <button className="plain" onClick={() => pick(slot, part)}>{text(v)}</button>)
   const figures = () => (versus ? versusFigures() :
@@ -347,9 +347,9 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
     </table>
   )
   const editor = editing && picked && <EditRows key={JSON.stringify(picked.picks)} table={table} query={query} {...picked} first={[measured?.name, ...others.map((f) => f.name), by.name, chart.split]} onEdit={onEdit!} onClose={() => setPicked(null)} /> || editing && !props.onSmall && !props.paper && <EditHere text="點圖上的一塊，就在這裡改。" />
-  const how = editing && <p className="hint edit-how">{pull && slots.some((s) => s.n.some((_, i) => pull.can(s, i))) ? `上下拖${chart.shape === 'line' ? '圓點' : chart.shape === 'bar' ? '（橫條是左右拖）長條' : '長條'}就能改數字；點一下可以直接打。` : '這裡每一塊都是好幾筆加起來的，點一下就列出那幾筆，在旁邊改。'}</p>
+  const how = editing && <p className="hint edit-how">{pull && slots.some((s) => s.n.some((_, i) => pull.can(s, i))) ? `上下拖${chart.shape === 'line' ? '圓點' : chart.shape === 'bar' ? '（橫條是左右拖）長條' : '長條'}改數字，或點一下直接打。` : '點一塊，在旁邊改那幾筆。'}</p>
   if (props.onSmall) {
-    return error ? <p className="error" role="alert">{error}</p> : current && (current.total === 0 ? <p className="hint">沒有符合的資料。</p> : (
+    return error ? <p className="error" role="alert">{error}</p> : current && (current.total === 0 ? <Hint>沒有符合的資料。</Hint> : (
       <div className="chart">
         <p className="hint">{title}{range}</p>
         {compared || weighed}
@@ -358,20 +358,26 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
         {drawing}
         {unfilled}
         {editor}
-        {slots.length > shown.length && <p className="hint">只畫{dated ? '最近' : '前'} {shown.length} 組，共 {slots.length} 組<span className="screen-only">，打開看全部</span>。</p>}
+        {slots.length > shown.length && <Hint>只畫{dated ? '最近' : '前'} {shown.length} 組，共 {slots.length} 組<span className="screen-only">，打開看全部</span>。</Hint>}
         {!cross && (props.smallNumbers ?? (years || versus)) && figures()}
       </div>
     ))
   }
+  const acts = <>
+    {canYears && <label className="toggle"><input type="checkbox" checked={years} onChange={(e) => set({ years: e.target.checked || undefined })} />和去年同月比</label>}
+    {canEdit && <button className={editing ? 'primary' : ''} aria-pressed={editing} onClick={() => setEditing(!on)}>{editing ? '改好了' : '改資料'}</button>}
+    {cross && chart.split && <button onClick={() => set({ flip: !saved.flip || undefined })}>直的橫的對調</button>}
+  </>
   return (
     <>
       <div className="chart-page">
+        <ViewTools inline={phone || props.paper}>
         <div className="chart-tools" data-tuning={phone && tuning || undefined} data-folded={phone && !tuning && !editing || undefined}>
           <span className="shapes" role="group" aria-label="圖的種類">
             {SHAPES.map(([k, label]) => <button key={k} aria-pressed={chart.shape === k} onClick={() => set({ shape: k, ...(k === 'table' && !split && !versus && { split: crossable[0]?.name }) })}>{label}</button>)}
           </span>
           {phone && <button aria-expanded={tuning} aria-label={tuning ? '收起設定' : '調整這張圖'} onClick={() => setTuning(!tuning)}>{tuning ? '收起' : '調整'}</button>}
-          <label>算什麼
+          <label className="plain-label">算什麼
             <MeasureSelect table={table} value={saved.total} onChange={(total) => set({ total, also: total && saved.also?.filter((n) => n !== total.field) })} />
           </label>
           {measured && chart.shape !== 'pie' && [...others, undefined].slice(0, 3).map((now, i) => {
@@ -381,7 +387,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
               <option value="">{i ? '不加' : '不比'}</option>{rest.map((f) => <option key={f.name}>{f.name}</option>)}
             </select></label>
           })}
-          {dated && <label>多久一格<select value={every} onChange={(e) => set({ every: e.target.value as Every })}>{EVERY.map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select></label>}
+          {dated && <label className="plain-label">多久一格<select value={every} onChange={(e) => set({ every: e.target.value as Every })}>{EVERY.map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select></label>}
           {chart.shape !== 'pie' && !versus && (stackable || cross) && (
             <label>{cross ? '橫的放' : '分開看'}
               <select value={split?.name ?? ''} onChange={(e) => set({ split: e.target.value || undefined })}>
@@ -391,12 +397,12 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
             </label>
           )}
           <Between day={dated ? by : table.fields.find(isDated)} condition={query.config} onChange={(filters) => onConfig({ filters })} />
-          {canYears && <label className="toggle"><input type="checkbox" checked={years} onChange={(e) => set({ years: e.target.checked || undefined })} />和去年同月比</label>}
-          {canEdit && <button className={editing ? 'primary' : ''} aria-pressed={editing} onClick={() => setEditing(!on)}>{editing ? '改好了' : '改資料'}</button>}
-          {cross && chart.split && <button onClick={() => set({ flip: !saved.flip || undefined })}>直的橫的對調</button>}
+          {phone && acts}
         </div>
+        </ViewTools>
+        {!phone && !props.paper && (canEdit || canYears || cross && chart.split) && <div className="chart-do screen-only">{acts}</div>}
         {error && <p className="error" role="alert">{error}</p>}
-        {current && (current.total === 0 ? <p className="hint">沒有符合的資料，畫不出圖。</p> : (
+        {current && (current.total === 0 ? <Hint>沒有符合的資料，畫不出圖。</Hint> : (
           <>
             <div className="chart" ref={box}>
               <h2>{title}{range && <span className="hint">{range}</span>}{whenever && !range && <span className="hint">（全部時間）</span>}</h2>
@@ -412,7 +418,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
             {current.groups > current.keys.length && <p className="notice warn">共有 {current.groups.toLocaleString()} 組，只畫出{dated ? '最近的' : '前面'} {current.keys.length} 組。用篩選縮小範圍，或換一個欄位分類。</p>}
             <div className="chart-tools">
               {elsewhere.length > 0 && <span className="hint">{[...new Set(elsewhere.map((s) => s.key!.slice(0, 4)))].join('、')} 年的 {elsewhere.reduce((n, s) => n + s.counts, 0).toLocaleString()} 筆沒有畫在這裡，取消「和去年同月比」就看得到。</span>}
-              <span className="hint">共 {current.total.toLocaleString()} 筆。{cross ? '按一下數字' : '按一下圖上的某一塊'}，看是哪些資料。</span>
+              <span className="hint chart-count">共 {current.total.toLocaleString()} 筆，按{cross ? '數字' : '圖'}看是哪些</span>
               <button className="link" title="存成 Excel 檔，數字可以直接再計算" onClick={download}>下載這些數字</button>
               {cross ? <CopyTable box={box} /> : <><button className="link" aria-expanded={numbers} onClick={() => setNumbers(!numbers)}>{numbers ? '收起數字' : '列出數字'}</button>
               <button className="link" onClick={() => { void savePicture(box.current!, `${title}${range}`, `${table.name} - ${title}`) }}>下載圖片</button></>}
@@ -663,7 +669,7 @@ function Upright(props: PlotProps & { line: boolean }) {
   const top1 = slots.reduce((a, b) => ((b.total ?? 0) > (a.total ?? 0) ? b : a), slots[0]!)
   const roomy = (all: string[]) => !line && !side && band > Math.max(...all.map(widthOf)) * 0.92 + 3
   const full = roomy(slots.map((s) => text(s.total))), capped = full || roomy(slots.map((s) => tick(s.total ?? 0)))
-  const cap = (s: Slot) => (full || !capped ? text(s.total) : tick(s.total ?? 0))
+  const cap = (s: Slot) => (full ? text(s.total) : tick(s.total ?? 0))
   return (
     <div ref={ref}>
       <div style={{ overflowX: inner > width ? 'auto' : undefined }}>
@@ -707,9 +713,9 @@ function linePath(points: ([number, number] | null)[]) {
 
 function Pie({ slots, text, onPick, picked, hasPick, whole }: PlotProps & { whole: boolean }) {
   const some = slots.filter((s) => s.total)
-  if (!whole) return <p className="hint">圓餅看的是各占多少，只能用筆數或加總。請在「算什麼」換一個，或改用橫條。</p>
-  if (some.some((s) => s.total! < 0)) return <p className="hint">有些是負數，畫不成圓餅。請改用橫條。</p>
-  if (!some.length) return <p className="hint">加起來是 0，畫不成圓餅。</p>
+  if (!whole) return <Hint>圓餅看的是各占多少，只能用筆數或加總。請在「算什麼」換一個，或改用橫條。</Hint>
+  if (some.some((s) => s.total! < 0)) return <Hint>有些是負數，畫不成圓餅。請改用橫條。</Hint>
+  if (!some.length) return <Hint>加起來是 0，畫不成圓餅。</Hint>
   const sorted = some.toSorted((a, b) => b.total! - a.total!)
   const rest = sorted.length > MAX_SLICES + 1 ? sorted.slice(MAX_SLICES) : []
   const parts = [...sorted.slice(0, sorted.length - rest.length).map((s, i) => ({ name: s.name, value: s.total!, slot: s as Slot | null, hue: (s.key === null ? undefined : i) as number | undefined })),
@@ -773,7 +779,7 @@ function Cross({ slots, series, text, onPick, picked, hasPick, part, by, split, 
   }, [slots.length, series.length, flip])
   return (
     <>
-    {behind > 0 && <p className="hint more-right screen-only">右邊還有 {behind} 欄，手指往左滑就看得到 →</p>}
+    {behind > 0 && <p className="hint more-right screen-only">右邊還有 {behind} 欄 →</p>}
     <div className="cross-box" ref={box}>
       <table className="cross">
         {flip && many ? (

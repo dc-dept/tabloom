@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Field, Row, Table } from '../../shared/types.ts'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 /** 每一種東西裡最低的那幾筆，一樣低的都算。 */
 export function lowestOf(rows: Row[], by: string, price: string): Row[] {
@@ -30,7 +30,7 @@ export function LowestDialog({ by, price, limits, onClose, onPick }: { by: strin
   return (
     <Dialog title={`挑出每個「${by}」最低的「${price}」`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); onPick(fits, used.map((f) => `「${f.name}」${atLeast(f) ? '至少' : '不超過'} ${values[f.name]!.trim()}`).join('、')) }}>
-        <p className="hint">還有別的條件嗎？沒有的話空著就好。</p>
+        <Hint>還有別的條件嗎？沒有的話空著就好。</Hint>
         {limits.map((f, i) => (
           <label key={f.name}>{f.name}{atLeast(f) ? '至少' : '不超過'}
             <input autoFocus={i === 0} type={f.kind === 'number' ? 'number' : 'date'} step="any" placeholder="不限" value={values[f.name] ?? ''} onChange={(e) => setValues({ ...values, [f.name]: e.target.value })} />

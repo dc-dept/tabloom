@@ -168,22 +168,24 @@ describe('後來加的功能', () => {
       const { id } = await world.call('POST', '/tables/費用/views', { name: phone ? '月報二' : '月報', kind: 'overview', config: { match: 'all', filters: [], sorts: [], hidden: [], tiles: [{ table: '費用', total: { op: 'sum', field: '金額' } }] } })
       const page = await enter({ phone })
       await page.goto(`${world.origin}/#1/${encodeURIComponent('費用')}/${id}`); await page.reload()
-      await page.locator('[data-guide=deliver]').waitFor()
+      await page.locator('[data-guide~=deliver]').waitFor()
       await (await guideOf(page, '固定把報告送給同事')).getByRole('button', { name: '在畫面上指給我看' }).click()
-      await page.locator('[data-guide=deliver][data-pointed]').waitFor()
+      await page.locator('[data-guide~=deliver][data-pointed]').waitFor()
       expect(page.url()).toContain(`/${id}`)
     }
   })
 
   test('在平台總覽也能打開「問問看」；拿掉唯一的條件就看全部；從找資料回得了首頁', { timeout: 40_000 }, async () => {
     const page = await enter()
+    await page.getByRole('button', { name: /你的帳號與設定/ }).click()
     await page.getByRole('button', { name: '平台總覽' }).click()
     await page.getByRole('heading', { name: '平台總覽' }).waitFor()
     await page.getByRole('button', { name: '問問看', exact: true }).click()
     await page.getByLabel('想問什麼').fill('設備狀態是維修中而且很貴的'); await page.keyboard.press('Enter')
     await page.getByText(/找到 1 筆|符合其他條件的有 1 筆/).waitFor()
     // 停在平台總覽上面時，再按一次「平台總覽」也要回得去。
-    await page.getByRole('button', { name: '平台總覽', exact: true }).click()
+    await page.getByRole('button', { name: /你的帳號與設定/ }).click()
+    await page.getByRole('button', { name: /^平台總覽/ }).click()
     await page.getByRole('heading', { name: '平台總覽' }).waitFor()
     await page.getByRole('button', { name: '問問看', exact: true }).click()
     await page.getByTitle('拿掉這個條件').click()
@@ -227,10 +229,10 @@ describe('後來加的功能', () => {
     // 打開選單不會把整個畫面往上推。
     await page.getByLabel('表格選項').click()
     await page.locator('.popover.menu').waitFor()
-    expect((await page.getByRole('button', { name: '☰ 所有表格' }).boundingBox())!.y).toBeGreaterThanOrEqual(0)
+    expect((await page.getByRole('button', { name: '所有表格', exact: true }).boundingBox())!.y).toBeGreaterThanOrEqual(0)
     await page.keyboard.press('Escape')
     // 說明縮在下面時，從清單按「怎麼用」是打開全部，不是關掉。
-    await page.getByRole('button', { name: '☰ 所有表格' }).click()
+    await page.getByRole('button', { name: '所有表格', exact: true }).click()
     await page.locator('.sidebar .help-button').click()
     await page.locator('.help[data-small=false]').waitFor()
     await (await guideOf(page, '印在紙上')).getByRole('button', { name: '在畫面上指給我看' }).click()

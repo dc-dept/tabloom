@@ -526,7 +526,7 @@ export const TASKS: Task[] = [
     id: '更新名冊',
     goal: '你負責維護公司的「分機表」。人事剛寄來新版的 Excel「分機表.xlsx」（在你的桌面上）：有人換了分機，也多了新同事。讓這個工具裡的「分機表」變成最新的，每個人只能出現一次，也不要弄丟原本記的座位。',
     files: { '分機表.xlsx': xlsx([{ name: '分機表', rows: line('工號', '姓名', '分機') + line('E001', '陳一', '101') + line('E002', '林二', '888') + line('E003', '張三', '103') + line('E005', '吳五', '105') }]) },
-    limit: 7,
+    limit: 8,
     before: (call) => call('POST', '/import', { name: '分機表', fields: ['工號', '姓名', '分機', '座位'], kinds: ['text', 'text', 'text', 'text'], check: false, timeZone: 'Asia/Taipei',
       rows: [['E001', '陳一', '101', '3 樓 A1'], ['E002', '林二', '102', '3 樓 A2'], ['E003', '張三', '103', '4 樓 B1'], ['E004', '黃四', '104', '4 樓 B2']] }),
     async check(db) {
@@ -561,7 +561,7 @@ export const TASKS: Task[] = [
   {
     id: '讓 AI 幫忙改',
     goal: '你自己用的 AI 助理，想讓它幫你在「客戶」這張表加資料、改聯絡人。專案和工作的內容不要讓它碰到，也不需要它建新的表。先試用一個月。準備好，把要交給 AI 助理的內容複製起來。做完時把複製到的內容寫在 done 後面。',
-    limit: 9,
+    limit: 10,
     async check(db, { answer }) {
       const { rows } = await db.query<{ tables: string[]; can_write: boolean; can_create: boolean; days: number }>(`select array(select relname::text from pg_class where oid::bigint = any(k.tables)) as tables, can_write, can_create, round(extract(epoch from expires_at - created_at) / 86400)::int as days from tabloom.member_keys k`)
       if (rows.length !== 1) return `開了 ${rows.length} 把個人金鑰`
@@ -681,7 +681,7 @@ export const TASKS: Task[] = [
     id: '名冊先不給看',
     goal: '你剛從 Excel 複製了一份緊急聯絡名冊，要放進這個工具，另外存成「緊急聯絡」。小美（mei@example.com）和阿哲（che@example.com）平常都在用這個工具；這份名冊阿哲要查，但小美一刻也不可以看到。',
     clipboard: '工號\t姓名\t分機\t緊急聯絡人\n6012\t林小安\t2101\t林媽媽\n6013\t陳大文\t2102\t陳太太\n6020\t黃佳玲\t2115\t黃爸爸',
-    limit: 6,
+    limit: 7,
     async before(call) {
       await call('POST', '/members', { email: 'mei@example.com', access: 'view' })
       await call('POST', '/members', { email: 'che@example.com', access: 'edit' })
@@ -1252,7 +1252,7 @@ export const TASKS: Task[] = [
     id: '廠商換電話',
     goal: '桌面上的「叫修紀錄.csv」是你一直在用的清單，每叫一次修就多一列。最麻煩的是廠商換電話時，要把那家廠商的每一列都改一遍。請把這份清單放進這個工具，並弄成以後廠商換電話只要改一個地方。弄好之後，把「快修影印」的電話改成 02-9999-0000。',
     files: { '叫修紀錄.csv': repairs },
-    limit: 11,
+    limit: 12,
     async check(db) {
       const { rows } = await db.query<{ from: string; to: string }>(`select a.relname as from, b.relname as to from pg_constraint k join pg_class a on a.oid = k.conrelid join pg_class b on b.oid = k.confrelid where k.contype = 'f' and k.connamespace = 'public'::regnamespace and a.relname not in ('專案', '工作')`)
       if (rows.length !== 1) return '沒有整理成兩張連在一起的表'
@@ -1266,7 +1266,7 @@ export const TASKS: Task[] = [
   {
     id: '開始記拜訪',
     goal: '你要開始記錄每次拜訪客戶的情形：拜訪了哪個客戶、哪一天去、談了什麼。公司的客戶已經有一份「客戶」清單，你希望拜訪紀錄裡的客戶和那份清單是同一批，不要各寫各的。請弄出這張新表，然後記第一筆：今天拜訪了「新月書店」（第一次合作，清單裡還沒有），談了「書架報價」。',
-    limit: 17,
+    limit: 18,
     async check(db) {
       const { rows } = await db.query<{ from: string; field: string }>(`select a.relname as from, c.attname as field from pg_constraint k join pg_class a on a.oid = k.conrelid join pg_attribute c on c.attrelid = a.oid and c.attnum = k.conkey[1] where k.contype = 'f' and k.confrelid = 'public."客戶"'::regclass and a.relname <> '專案'`)
       if (rows.length !== 1) return '新的表沒有從客戶清單挑選'
@@ -1279,7 +1279,7 @@ export const TASKS: Task[] = [
     id: '誰參加過',
     goal: '桌面上的「會議紀錄.csv」記著每次會議有誰參加。請放進這個工具，而且參加的人要和「同仁」那份名單是同一批人，以後也從名單挑，不要再自己打字。每次會議原本記的人都不能少。',
     files: { '會議紀錄.csv': '會議,日期,參加的人\n週會,2026/12/01,林小安、陳大文\n預算討論,2026/12/03,王雅婷\n新系統說明,2026/12/08,陳大文、李美玲、林小安\n週會,2026/12/15,張志明、陳大文' },
-    limit: 7,
+    limit: 8,
     async before(call) {
       await call('POST', '/tables', { name: '同仁', fields: [{ name: '姓名', kind: 'text' }, { name: '部門', kind: 'text' }] })
       for (const [姓名, 部門] of [['林小安', '資訊'], ['王雅婷', '行政'], ['陳大文', '資訊'], ['張志明', '業務'], ['李美玲', '行政']]) await call('POST', '/tables/同仁/rows', { values: { 姓名, 部門 } })
@@ -1528,7 +1528,7 @@ export const TASKS: Task[] = [
   {
     id: '先試試看',
     goal: '你第一次打開這個工具，聽說可以把手上的清單變成一張表，想先看看是怎麼回事。但你現在手邊沒有任何清單，也不想自己編內容。請弄出一張有內容的新表來玩玩看。',
-    limit: 3,
+    limit: 4,
     async check(db) {
       if (await fromTemplate(db)) return null
       const t = await tableWith(db, ['投影機 A', '標籤機'])

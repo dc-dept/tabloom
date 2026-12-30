@@ -3,7 +3,7 @@ import { CHECK_EVERY, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { useSide } from './phone.ts'
 import { useAction } from './dialogs.tsx'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 const day = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium' })
 const short = (email: string) => email.split('@')[0]!
@@ -39,10 +39,10 @@ export function CheckDialog({ table, me, onClose, onDone }: { table: Table; me: 
   return (
     <Dialog use="check" title={`定期確認「${table.name}」`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); save.run() }}>
-        <p className="hint">到期時請負責的人看一遍，沒問題就按一下。來查的人會看到哪一天確認過，不用再問「這是最新的嗎？」</p>
+        <Hint>到期時請負責的人看一遍，沒問題就按一下。來查的人會看到哪一天確認過，不用再問「這是最新的嗎？」</Hint>
         <label>多久確認一次<select value={every} onChange={(e) => setEvery(Number(e.target.value))}>{Object.entries(CHECK_EVERY).map(([days, text]) => <option key={days} value={days}>{text}</option>)}</select></label>
         <label>誰負責<select value={who} onChange={(e) => setWho(e.target.value)}>{[...new Set([me, who, ...people])].map((p) => <option key={p} value={p}>{p === me ? `我（${short(p)}）` : p}</option>)}</select></label>
-        {!check && who === me && <p className="hint">按下後，今天就算確認過一次。</p>}
+        {!check && who === me && <Hint>按下後，今天就算確認過一次。</Hint>}
         {(save.error || stop.error) && <p className="error" role="alert">{save.error || stop.error}</p>}
         <div className="actions">
           {check && <button type="button" className="danger-text" disabled={stop.busy} onClick={stop.run}>不要再確認了</button>}

@@ -1,3 +1,4 @@
+import { Hint } from './ui.tsx'
 import { useEffect, useState } from 'react'
 import { ANNUALS, opNeedsValue, type Filter, type Narrowing, type Table, type ViewConfig } from '../../shared/types.ts'
 import { useApi } from './api.ts'
@@ -41,7 +42,7 @@ export function NarrowBar({ table, config: { match, filters, sorts }, search, to
           ))}
           {sorts[0] && <span className="hint">{sorts.map((s) => { const f = table.fields.find((x) => x.name === s.field); return f && (filters.some((x) => x.field === f.name && x.op === 'during' && ANNUALS.includes(x.value!)) ? `依「${f.name}」是幾月幾號排` : `依「${f.name}」${sortLabel(f.kind, s.desc)}排`) }).filter(Boolean).join('，再')}</span>}</p>
       )}
-      {options.length > 0 && <p className="hint">{narrowed && `還有 ${total.toLocaleString()} 筆。`}知道下面哪一項，按一下就少很多：</p>}
+      {options.length > 0 && <Hint>{narrowed && `還有 ${total.toLocaleString()} 筆。`}知道下面哪一項，按一下就少很多：</Hint>}
       {options.map(({ field, kinds, choices }) => {
         const all = open === field
         const f = table.fields.find((x) => x.name === field)!
