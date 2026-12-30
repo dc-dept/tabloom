@@ -189,6 +189,9 @@ jobs:
           docker push "$IMAGE:main"
           docker tag tabloom-db "$IMAGE:hosted-db"
           docker push "$IMAGE:hosted-db"
+          # 每個版本各留一份，之後才換得回指定的那一版；每月編號（release.yml）也用這一份。
+          docker buildx imagetools create -t "$IMAGE:sha-${{ github.sha }}" "$IMAGE:main"
+          docker buildx imagetools create -t "$IMAGE:hosted-db-sha-${{ github.sha }}" "$IMAGE:hosted-db"
       # 一起放在 ghcr.io，公司防火牆就不必另外開放 Docker Hub。
       - run: |
           docker buildx imagetools create -t "$IMAGE:postgres-17" postgres:17
