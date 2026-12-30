@@ -1,3 +1,5 @@
+import { signsFor } from '../../shared/sign.ts'
+import { Signs } from './Sign.tsx'
 import { Hint } from './ui.tsx'
 import { useEffect, useState, type FormEvent } from 'react'
 import type { Answer, AskFilter, AskPlan, Condition, Field, Row, Table } from '../../shared/types.ts'
@@ -152,6 +154,7 @@ function Result({ answer, cleared, table, tables, onTable, onOther, onCondition,
   return (
     <>
       {offline}
+      {table && <Signs list={signsFor(table, tables)} />}
       {other}
       <div className="ask-how">
         {pick}

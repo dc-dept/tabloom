@@ -156,12 +156,21 @@ test('每月一張的接成一張；查不到的補進名冊；彙總只看那�
   expect(groups.map((g) => [g.path[0], Number(g.totals.金額)])).toEqual([['E1', 206], ['E2', 204]])
 })
 
-test('不能建立新表的同事不能搬；別人的表格也不能用整批改回刪掉', async () => {
-  const invited = await ok<{ token: string }>('POST', url('members'), { email: 'editor@example.com', access: 'edit' })
-  const editor = `tabloom_session=${(await auth.acceptInvite(invited.token, 'correct horse battery')).token}`
-  const p = await plan(purchasing(), keepB)
-  expect((await send('POST', url('books'), { ...p.request, check: false, timeZone: 'Asia/Taipei' }, editor)).status).toBe(403)
+test('只能看的同事不能搬；能改的可以搬、可以改回自己搬的，別人的不行', async () => {
+  const join = async (name: string, access: 'view' | 'edit') => {
+    const invited = await ok<{ token: string }>('POST', url('members'), { email: `${name}@example.com`, access })
+    return `tabloom_session=${(await auth.acceptInvite(invited.token, 'correct horse battery')).token}`
+  }
+  const viewer = await join('viewer', 'view'), editor = await join('editor', 'edit')
+  const p = await plan(purchasing(), keepB), as = (who: string) => send('POST', url('books'), { ...p.request, check: false, timeZone: 'Asia/Taipei' }, who)
+  expect((await as(viewer)).status).toBe(403)
   const { body } = await move(p)
   expect((await send('POST', url('books', 'undo'), { tables: body.tables }, editor)).status).toBe(403)
   expect(await tables()).toHaveLength(3)
+  await ok('POST', url('books', 'undo'), { tables: body.tables })
+  const own = await as(editor)
+  expect(own.body.error).toBeUndefined(); expect(own.status).toBe(200)
+  expect((await send('POST', url('books', 'undo'), { tables: own.body.tables }, viewer)).status).toBe(403)
+  expect((await send('POST', url('books', 'undo'), { tables: own.body.tables }, editor)).status).toBe(200)
+  expect(await tables()).toEqual([])
 })

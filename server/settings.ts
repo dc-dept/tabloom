@@ -1,8 +1,32 @@
+import { createHash } from 'node:crypto'
 import type { Db } from './db.ts'
+
+/** 目前所有規定的樣子。還沒有 applied 的舊版會把規定改回去，樣子就會和最後一次執行完不同。 */
+const SHAPE = `(select md5(coalesce(string_agg(t.relname || c.conname || pg_get_constraintdef(c.oid), ',' order by t.relname, c.conname), ''))
+  from pg_constraint c join pg_class t on t.oid = c.conrelid where c.connamespace = 'tabloom'::regnamespace and t.relname <> 'applied')`
+
+/**
+ * 每一版的設定只執行一次，用內容的雜湊值記住是哪一版。
+ * 換回上一版時，那一版以前執行過，所以跳過，不會把新版放寬的規定改回去而無法啟動。
+ * 因此設定只能增加或放寬：舊版還在用的表、欄位不能刪除、改名或加上更嚴的規定。
+ * 中間換回過沒有這個紀錄的舊版時，規定已經被它改掉，所以再執行一次。
+ */
+export async function applyOnce(db: Db, sql: string) {
+  const version = createHash('sha256').update(sql).digest('hex')
+  const { rows: [made] } = await db.query<{ made: boolean }>(`select to_regclass('tabloom.applied') is not null as made`)
+  if (made!.made && (await db.query(`select from tabloom.applied where version = $1 and (select shape from tabloom.applied order by at desc limit 1) = ${SHAPE}`, [version])).rowCount) return
+  // 一次送出的好幾句是同一個交易；新舊兩個版本同時啟動時輪流執行。
+  await db.query(`
+    select pg_advisory_xact_lock(hashtext('tabloom.settings'));
+    ${sql};
+    create table if not exists tabloom.applied (version text primary key, shape text not null, at timestamptz not null);
+    insert into tabloom.applied values ('${version}', ${SHAPE}, clock_timestamp()) on conflict (version) do update set shape = excluded.shape, at = excluded.at;
+  `)
+}
 
 /** 建立 tabloom 自己的設定表，都放在設定資料庫的 tabloom schema。 */
 export async function ensureSettings(db: Db) {
-  await db.query(`
+  await applyOnce(db, `
     create schema if not exists tabloom;
     create table if not exists tabloom.users (
       id bigint generated always as identity primary key,
@@ -64,7 +88,10 @@ export async function ensureSettings(db: Db) {
     alter table tabloom.users add column if not exists oidc_issuer text, add column if not exists oidc_subject text;
     create unique index if not exists users_oidc on tabloom.users (oidc_issuer, oidc_subject);
     alter table tabloom.members add column if not exists access text;
-    alter table tabloom.members drop constraint if exists members_access_check, add constraint members_access_check check (access in ('view', 'edit', 'create'));
+    alter table tabloom.members drop constraint if exists members_access_check;
+    -- 以前分成「可以改」與「可以改，也能建立新表」（create），現在能改的人都能建立。
+    update tabloom.members set access = 'edit' where access = 'create';
+    alter table tabloom.members add constraint members_access_check check (access in ('view', 'edit'));
     alter table tabloom.views add column if not exists kind text not null default 'grid';
     -- 「全部資料」的排版也存在這裡，kind 是 base，每張表一筆。
     create unique index if not exists views_base on tabloom.views (database_id, table_name) where kind = 'base';
@@ -93,6 +120,8 @@ export async function ensureSettings(db: Db) {
     );
     create index if not exists history_row on tabloom.history (database_id, table_oid, row_id, id);
     create index if not exists history_at on tabloom.history (at);
+    -- 訂閱的人常常來問「這張表之後有沒有人改過」。
+    create index if not exists history_table_at on tabloom.history (database_id, table_oid, at);
     -- 給其他程式使用的 PostgreSQL 帳號；密碼不保存。
     create table if not exists tabloom.accounts (
       id bigint generated always as identity primary key,
@@ -131,6 +160,8 @@ export async function ensureSettings(db: Db) {
       foreign key (database_id, user_id) references tabloom.members (database_id, user_id) on delete cascade
     );
     create index if not exists member_keys_member on tabloom.member_keys (database_id, user_id);
+    -- 不管幾筆，寫入前都先請本人確認。以前開的金鑰照原本的做法。
+    alter table tabloom.member_keys add column if not exists confirm_writes boolean not null default false;
     -- 用個人金鑰送來的修改。waiting 要由本人在畫面上確認才會寫入；payload 加密，寫入後改存怎麼復原。
     create table if not exists tabloom.key_changes (
       id bigint generated always as identity primary key,
@@ -171,7 +202,7 @@ export async function ensureSettings(db: Db) {
       snapshot jsonb,
       primary key (database_id, who, table_oid)
     );
-    -- 能建立新表的同事可以調整哪些表格。表格由管理者的帳號擁有；記下編號，刪除後再建立同名的表格不會沿用。
+    -- 同事可以調整哪些表格，也就是他建立的；透過群組使用的人也記是哪一位。這裡有的，他一定能改、也沒有被限制。表格由管理者的帳號擁有；記下編號，刪除後再建立同名的表格不會沿用。
     create table if not exists tabloom.managers (
       database_id bigint not null,
       user_id bigint not null,
@@ -278,6 +309,9 @@ export async function ensureSettings(db: Db) {
       done_at timestamptz
     );
     create index if not exists reports_table on tabloom.reports (database_id, table_name);
+    -- payload 是他直接填好的內容，加密存著。how 是怎麼處理的，reply 是不改的原因。那一筆刪除、改編號時依 table_oid 跟著走，和留言一樣（comments.ts 的 followRows）。
+    alter table tabloom.reports add column if not exists payload bytea, add column if not exists table_oid bigint, add column if not exists gone timestamptz,
+      add column if not exists how text check (how in ('applied', 'done', 'kept')), add column if not exists reply text not null default '', add column if not exists seen boolean not null default false;
     -- 看過、確定沒有錯的可疑資料。key 是依內容算出來的代號，看不出內容；內容改了就會重新檢查。
     create table if not exists tabloom.settled (
       database_id bigint not null references tabloom.databases on delete cascade,
@@ -387,6 +421,8 @@ export async function ensureSettings(db: Db) {
     -- 每個資料庫的負責人資料與狀態；負責人就是 owner_id。state 不是 active 時，tabloom 的連線都是唯讀。
     alter table tabloom.databases
       add column if not exists purpose text not null default '',
+      -- 哪個部門的。
+      add column if not exists dept text not null default '',
       add column if not exists secrecy text check (secrecy in ('public', 'internal', 'secret', 'top')),
       add column if not exists keep text check (keep in ('none', 'until', 'forever')),
       add column if not exists keep_until date,
@@ -418,6 +454,22 @@ export async function ensureSettings(db: Db) {
       at timestamptz not null default now()
     );
     create index if not exists events_database on tabloom.events (database_id, id);
+    -- 依業務或部門申請新的資料庫。核准後才有 database_id；資料庫移除之後紀錄還在。
+    create table if not exists tabloom.orders (
+      id bigint generated always as identity primary key,
+      user_id bigint not null references tabloom.users on delete cascade,
+      dept text not null default '',
+      name text not null,
+      purpose text not null,
+      secrecy text,
+      state text not null default 'waiting' check (state in ('waiting', 'approved', 'refused')),
+      reply text not null default '',
+      by_id bigint references tabloom.users on delete set null,
+      database_id bigint references tabloom.databases on delete set null,
+      at timestamptz not null default now(),
+      done_at timestamptz
+    );
+    create index if not exists orders_user on tabloom.orders (user_id, state);
     -- 停用期間還要用的人說的話。
     create table if not exists tabloom.objections (
       database_id bigint not null,
@@ -504,7 +556,6 @@ export async function ensureSettings(db: Db) {
       user_id bigint not null references tabloom.users on delete cascade,
       primary key (database_id, hash, user_id)
     );
-    insert into tabloom.uploads select database_id, hash, user_id from tabloom.images where user_id is not null on conflict do nothing;
     -- 自動化：table_name 的某一筆變成符合條件時通知或在別張表新增，用 user_id 這個人的權限做。last 是上次做了什麼。
     create table if not exists tabloom.automations (
       id bigint generated always as identity primary key,
@@ -614,7 +665,6 @@ export async function ensureSettings(db: Db) {
       add column if not exists state text not null default 'new' check (state in ('new', 'planned', 'done', 'declined')),
       add column if not exists reply text, add column if not exists replied_at timestamptz, add column if not exists seen_at timestamptz,
       add column if not exists key_id bigint references tabloom.feedback_keys on delete set null, add column if not exists source text, add column if not exists reporter text;
-    update tabloom.feedback set state = 'done' where done_at is not null and state = 'new';
     create table if not exists tabloom.feedback_shots (
       feedback_id bigint not null references tabloom.feedback on delete cascade,
       n smallint not null,
@@ -638,7 +688,76 @@ export async function ensureSettings(db: Db) {
       keys text[] not null,
       primary key (user_id, day, kind)
     );
+    -- 每個人自己訂閱的表或某一筆（row_id 是 null 就是整張表）。只存訂了什麼，改了什麼用本人的權限從 history 現讀，見 watches.ts。
+    -- seen_at、mailed_at 之後的才算新的；sent_at 是上次寄信的時間；gone 和 comments 一樣，是那一筆刪除的時間。
+    create table if not exists tabloom.watches (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      user_id bigint not null references tabloom.users on delete cascade,
+      table_oid bigint not null,
+      row_id text,
+      mail text not null default 'no' check (mail in ('no', 'soon', 'day')),
+      zone text not null,
+      seen_at timestamptz not null default now(),
+      mailed_at timestamptz not null default now(),
+      sent_at timestamptz,
+      gone timestamptz
+    );
+    create index if not exists watches_user on tabloom.watches (user_id, database_id);
+    create index if not exists watches_row on tabloom.watches (database_id, table_oid, row_id);
+    -- 貼在表上的告示，過了 ends 就不再出現。instead 是請大家改看的另一張表。
+    create table if not exists tabloom.signs (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null,
+      text text not null,
+      until date not null,
+      ends timestamptz not null,
+      instead text,
+      user_id bigint references tabloom.users on delete set null,
+      at timestamptz not null default now(),
+      primary key (database_id, table_name)
+    );
+    delete from tabloom.signs where ends < now();
+    -- 改或刪欄位之前，先告訴用到的同事。people 是還沒看過的人，sent 是當時告訴了幾位；done 是已經改了。
+    create table if not exists tabloom.plans (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null,
+      field_name text not null,
+      action text not null check (action in ('delete', 'rename', 'kind')),
+      to_name text,
+      on_day date,
+      note text not null default '',
+      user_id bigint references tabloom.users on delete set null,
+      people bigint[] not null,
+      sent int not null,
+      done boolean not null default false,
+      at timestamptz not null default now()
+    );
+    create unique index if not exists plans_field on tabloom.plans (database_id, table_name, field_name) where not done;
+    -- 每張表最近什麼時候有人用，見 idle.ts。asked_at 是問負責人的時間（封存以後問的是要不要刪除），due_at 是哪一天會自動封存；看不出有沒有人用時 due_at 是空的，原因在 unsure。
+    -- archived_by 是空的表示自動封存；writes 是 PostgreSQL 自己數的修改筆數，變多就是有人改過。
+    create table if not exists tabloom.table_use (
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null,
+      table_oid bigint not null,
+      used_at timestamptz not null default now(),
+      writes float8 not null default 0,
+      keep boolean not null default false,
+      kept_at timestamptz,
+      asked_at timestamptz,
+      due_at timestamptz,
+      unsure text[] not null default '{}',
+      archived_at timestamptz,
+      archived_by bigint references tabloom.users on delete set null,
+      primary key (database_id, table_name)
+    );
+  `)
+  // 每次啟動都要做：清掉過期的，以及補上換回舊版期間由舊版寫下的。
+  await db.query(`
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
+    update tabloom.feedback set state = 'done' where done_at is not null and state = 'new';
+    insert into tabloom.uploads select database_id, hash, user_id from tabloom.images where user_id is not null on conflict do nothing;
   `)
 }

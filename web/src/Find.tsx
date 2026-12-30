@@ -18,7 +18,7 @@ export function Find({ db, tables, start, manager, onText, onShow, onAsk }: {
   const [text, setText] = useState(start)
   /** 看完相符的，還想看寫法很像的。 */
   const [near, setNear] = useState(false)
-  const [found, setFound] = useState<{ text: string; near: boolean; result: FindResult } | null>(null)
+  const [found, setFound] = useState<{ text: string; near: boolean; version: number; result: FindResult } | null>(null)
   const [error, setError] = useState('')
   /** 改完之後重新找一次。 */
   const [version, setVersion] = useState(0)
@@ -32,7 +32,7 @@ export function Find({ db, tables, start, manager, onText, onShow, onAsk }: {
     if (!typed) { setFound(null); setError(''); return }
     const abort = new AbortController()
     const timer = setTimeout(() => {
-      api.find(typed, near, abort.signal).then((result) => { setFound({ text: typed, near, result }); setError('') }, (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
+      api.find(typed, near, abort.signal).then((result) => { setFound({ text: typed, near, version, result }); setError('') }, (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
     }, found ? 250 : 0)
     return () => { clearTimeout(timer); abort.abort() }
   }, [api, typed, near, version])
@@ -49,15 +49,15 @@ export function Find({ db, tables, start, manager, onText, onShow, onAsk }: {
         {error && <p className="error" role="alert">{error}</p>}
         {done && <Hint className="notice" role="status">{done.text}。{done.undo && <button className="link" onClick={() => { const { undo } = done; setDone(null); undo!().then(() => { setDone({ text: '已復原', undo: null }); setVersion((n) => n + 1) }, (e: Error) => setError(e.message)) }}>復原</button>}</Hint>}
         {busy && <p className="find-busy" role="status">正在找「{typed}」…</p>}
-        {typed && found && <Results key={found.text} onChanged={(text, undo) => { setDone({ text, undo }); setVersion((n) => n + 1) }} db={db} tables={tables} manager={manager} {...found} onShow={onShow} onAsk={onAsk} onNear={() => setNear(true)} onOnly={(t) => { setText(t); input.current!.focus() }} />}
+        {typed && found && <Results key={found.text} onChanged={(text, undo) => { setDone({ text, undo }); setVersion((n) => n + 1) }} db={db} tables={tables} manager={manager} {...found} stale={found.version !== version} onShow={onShow} onAsk={onAsk} onNear={() => setNear(true)} onOnly={(t) => { setText(t); input.current!.focus() }} />}
         {(!typed || typed === start.trim() && found) && <Shelf db={db} tables={tables} />}
       </div>
     </section>
   )
 }
 
-function Results({ db, tables, manager, text, near, result, onShow, onAsk, onNear, onOnly, onChanged }: {
-  db: string; tables: Table[]; manager: string | null; text: string; near: boolean; result: FindResult
+function Results({ db, tables, manager, text, near, stale, result, onShow, onAsk, onNear, onOnly, onChanged }: {
+  db: string; tables: Table[]; manager: string | null; text: string; near: boolean; /** 剛改過，還在重新找；這時接著換會漏掉幾張表。 */ stale: boolean; result: FindResult
   onShow: (table: string, search: string) => void; onAsk: (question: string) => void; onNear: () => void; onOnly: (text: string) => void
   onChanged: (text: string, undo: (() => Promise<void>) | null) => void
 }) {
@@ -101,7 +101,7 @@ function Results({ db, tables, manager, text, near, result, onShow, onAsk, onNea
         </div>
       )}
       {how !== 'near' && total > 0 && <Hint role="status">{own.length ? `找到 ${total.toLocaleString()} 筆` : `有 ${all.length} 張表提到`}，最像的在前面。</Hint>}
-      {places.length > 0 && <p className="find-hand">「{text}」填在{[...new Set(places.map((p) => `「${p.table.name}」的「${p.field.name}」`))].slice(0, 4).join('、')}。{over && '看起來都已經結束，多半不用換。'}<button className={over ? 'link' : undefined} onClick={() => setHanding(true)}>{aboutPeople(places) ? '全部交給別人' : '全部換成別的'}</button></p>}
+      {places.length > 0 && <p className="find-hand">「{text}」填在{[...new Set(places.map((p) => `「${p.table.name}」的「${p.field.name}」`))].slice(0, 4).join('、')}。{over && '看起來都已經結束，多半不用換。'}<button className={over ? 'link' : undefined} disabled={stale} onClick={() => setHanding(true)}>{aboutPeople(places) ? '全部交給別人' : '全部換成別的'}</button></p>}
       {handing && <HandOver name={text} tables={tables} places={places} onClose={() => setHanding(false)} onDone={onChanged} />}
       {main.map((t) => <Section key={t.table.name} db={db} tables={tables} {...t} terms={terms} onShow={onShow} />)}
       {others.length > 0 && (
