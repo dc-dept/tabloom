@@ -94,6 +94,8 @@ export interface NewDatabase {
 export const account = {
   me: () => request<{ me: Me | null; companySignIn: boolean; brand: Brand }>('GET', '/me'),
   saveDisplay: (display: Display) => request('PUT', '/me/display', display),
+  /** 看完或跳過新手導覽，以後不再自動出現。 */
+  toured: () => request('PUT', '/me/toured'),
   saveBrand: (brand: Brand) => request('PUT', '/brand', brand),
   login: (email: string, password: string) => request<{ me: Me | null }>('POST', '/login', { email, password }).then((r) => r.me),
   /** 整個資料庫的備份；只有平台的負責人能用。 */

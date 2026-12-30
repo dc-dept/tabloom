@@ -1046,6 +1046,7 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 .help header { display: flex; align-items: center; justify-content: space-between; }
 /* 只有手機縮到下面時才需要。 */
 .help-find { width: 100%; margin-top: 10px; }
+.help-tour { display: grid; width: 100%; margin-top: 10px; padding: 9px 14px; text-align: left; } .help-tour small { color: var(--muted); font-size: 13px; }
 .help-more { display: none; margin-left: auto; }
 .help section { margin-top: 14px; }
 .help h3 { padding-bottom: 4px; }
@@ -1069,7 +1070,7 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
   /* 指給人看時留在下面，邊看步驟邊做。 */
   .app[data-help=true] { grid-template-rows: auto minmax(0, 1fr) auto; }
   .help[data-small=true] { position: relative; max-height: 38vh; padding: 4px 16px 10px; border: 0; border-top: 2px solid var(--accent); }
-  .help[data-small=true] :is(h2, h3, .help-find, details:not([open])) { display: none; }
+  .help[data-small=true] :is(h2, h3, .help-find, .help-tour, details:not([open])) { display: none; }
   .help[data-small=true] section { margin: 0; }
   .help[data-small=true] details { padding: 0; border: 0; }
   .help[data-small=true] details button { display: none; }
@@ -2245,3 +2246,12 @@ th:has(+ .add) > .resizer { right: 0; }
   /* 表單上面兩個給管理者的，不要比要填的還大。 */
   main:has(.form-page) .table-head > .toolbar { justify-content: flex-end; gap: 4px 20px; } main:has(.form-page) .table-head > .toolbar .tool { min-height: 34px; padding: 0; background: none; color: var(--accent); }
 }
+/* 新手導覽：圈起來的亮著，其他地方變暗。 */
+.tour { position: fixed; inset: 0; width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; overflow: hidden; border: 0; background: none; color: var(--text); }
+.tour::backdrop { background: none; }
+.tour-ring { position: absolute; border-radius: 10px; outline: 3px solid var(--weft); box-shadow: 0 0 0 200vmax #0b15168c; cursor: pointer; }
+.tour-card { position: absolute; display: grid; gap: 12px; width: min(340px, calc(100vw - 24px)); padding: 18px 20px 16px; border-radius: 12px; background: var(--bg); box-shadow: var(--shadow); }
+.tour-card h2 { margin-bottom: 4px; } .tour-card p { margin: 0; }
+.tour-foot { display: flex; align-items: center; gap: 8px; } .tour-foot > .hint { margin-right: auto; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: no-preference) { .tour-ring, .tour-card { transition: left .18s, top .18s, width .18s, height .18s; } }
+@media print { .tour { display: none; } }

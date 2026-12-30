@@ -49,6 +49,7 @@ import { TableView } from './TableView.tsx'
 import { LinkedTables } from './ValueInput.tsx'
 import { FeedbackDialog, UsageDialog } from './UsageDialog.tsx'
 import { used, useUsage } from './usage.ts'
+import { mostLinked, Tour } from './Tour.tsx'
 import { setWelcomed, Welcome, welcomed } from './Welcome.tsx'
 import { BarIcon, barIconOf, BrandMark, Dialog, MenuGroup, MenuItem, Popover, SideMenu, Hint } from './ui.tsx'
 
@@ -223,10 +224,12 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const table = current?.tables.find((t) => t.name === place.table)
     ?? current?.tables.find((t) => t.views.some((v) => v.id === place.view)) ?? current?.tables[0]
   const view = table?.views.find((v) => v.id === place.view)
+  /** 正在走新手導覽：在哪張表，走完回到哪裡。 */
+  const [touring, setTouring] = useState<{ table: string; back: string } | null>(null)
   const { lastView, rememberView, openedTables } = useLastViews(id, api, current?.last)
   // 網址裡有寫表格時才算是看過，剛登入停在第一張表不算。
   // 提醒從左上角打開；記住它的話，處理完再按表格名稱會看到一張空的表。
-  useEffect(() => { if (id && table && place.table === table.name && !view?.config.remind) rememberView(table.name, view?.id) }, [id, table?.name, place.table, view?.id])
+  useEffect(() => { if (id && table && place.table === table.name && !view?.config.remind && !touring) rememberView(table.name, view?.id) }, [id, table?.name, place.table, view?.id])
   // 從 AI 給的連結來確認時，先收起開著的視窗，寫入後直接看得到結果。
   useEffect(() => { if (reviewing ?? place.ai) setModal(null) }, [reviewing, place.ai])
   // 能建立表格的人第一次進來，先看能得到什麼；從連結打開某張表的人直接看那張表。
@@ -280,6 +283,32 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
     else if (action === 'paste' || action === 'example') { setAsking(false); setPasting({ from: null, example: action === 'example' }) }
     else setModal(action)
   }
+  const [toured, setToured] = useState(!!me.toured)
+  // 從連結來看某一筆、某個畫面的人，先讓他把事情做完；之後回到首頁才帶。
+  const [fetched] = useState(() => !!place.view || place.row !== undefined || away || !!place.ai)
+  const seeing = !!table && !overall && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing
+  const startTour = () => {
+    const tables = current!.tables, open = place.table || place.view ? table : undefined
+    const to = open ?? mostLinked([...openedTables(tables), ...tables])
+    setHelp(false); setListOpen(false); setPasting(null); setRelating(false); setAsking(false)
+    setTouring({ table: to.name, back: location.hash })
+    if (place.table !== to.name || place.view || place.row !== undefined) go(id, to.name)
+  }
+  const endTour = () => {
+    // 沒記到只是下次再出現一次，不必打擾。
+    if (!toured) { setToured(true); account.toured().catch(() => {}) }
+    if (touring && touring.back !== location.hash) location.replace(touring.back || '#')
+    setTouring(null)
+  }
+  const arrived = !!touring && seeing && place.table === touring.table && !place.view
+  const wasThere = useRef(false)
+  useEffect(() => {
+    // 中途按了瀏覽器的「上一頁」，導覽就停在那裡，不把人拉回來。
+    if (wasThere.current && touring && !arrived) setTouring(null)
+    wasThere.current = arrived
+  }, [arrived, touring])
+  const newcomer = !toured && !touring && !modal && !reviewing && !help && !listOpen && !menu && !!current?.tables.length && (homing || seeing && !place.view && !fetched)
+  useEffect(() => { if (newcomer) startTour() }, [newcomer])
   const linked = useMemo(() => ({
     db: id ?? '', tables: current?.tables ?? [],
     onShow: (name: string, condition: Condition) => { setAsked({ table: name, condition }); go(id!, name) },
@@ -425,7 +454,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           {doing && <Todo waiting={waiting} advised={advised} onReview={(c) => setReviewing(c.id)} key={id} db={id!} owner={database!.owner} tables={current!.tables} onOpen={(r) => go(id, r.table, r.view)} onWeek={sawWeek} />}
           {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => setModal('import')} onNew={() => setModal('newTable')} onTemplate={() => { setTrying(undefined); setModal('templates') }}
             onSkip={current.tables.length ? () => go(id, current.tables[0]!.name) : null} />}
-          {table && !overall && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && <At table={table.name}><TableView onMap={() => setRelating(table.name)} onMyAi={() => setModal('myKeys')} waiting={waiting.filter((c) => c.table === table.name)} onReview={(c) => setReviewing(c.id)} me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}`} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} openField={place.field} tables={current!.tables} reload={reload} onPasteData={(text, check) => startPaste(table.name, text, check)} /></At>}
+          {seeing && <At table={table.name}><TableView onMap={() => setRelating(table.name)} onMyAi={() => setModal('myKeys')} waiting={waiting.filter((c) => c.table === table.name)} onReview={(c) => setReviewing(c.id)} me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}`} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} openField={place.field} tables={current!.tables} reload={reload} onPasteData={(text, check) => startPaste(table.name, text, check)} /></At>}
           {!overall && current?.tables.length === 0 && !current.canCreateTables && !pasting && (
             <div className="empty">
               <h1>沒有可以顯示的表格</h1>
@@ -440,7 +469,8 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           <button aria-current={listOpen ? 'page' : undefined} onClick={() => { setListOpen(!listOpen); /* 每次都從最上面開始，說明寫的位置才對得上。 */ requestAnimationFrame(() => document.querySelectorAll('.sidebar, .side-scroll').forEach((e) => e.scrollTo(0, 0))) }}><BarIcon kind="list" />所有表格</button>
         </nav>}
         <AutomatedNote key={`a${id}`} db={id ?? ''} />
-        {help && current && <Help database={database!} table={helped} view={table && !homing && !away ? view?.kind : undefined} canCreate={current.canCreateTables} admin={me.admin} small={small} onExpand={() => setSmall(false)} onPoint={point} onOpen={openFromHelp} onClose={() => setHelp(false)} />}
+        {help && current && <Help database={database!} table={helped} view={table && !homing && !away ? view?.kind : undefined} canCreate={current.canCreateTables} admin={me.admin} small={small} onTour={current.tables.length ? startTour : null} onExpand={() => setSmall(false)} onPoint={point} onOpen={openFromHelp} onClose={() => setHelp(false)} />}
+        {arrived && current && <Tour table={table!} tables={current.tables} canCreate={current.canCreateTables} phone={phone} onEnd={endTour} />}
         {modal === 'add' && <AddDatabaseDialog onClose={close} onAdded={async (d) => { await reloadDatabases(); go(d.id) }} />}
         {modal === 'display' && <DisplayDialog onClose={close} />}
         {modal === 'brand' && <BrandDialog onClose={close} />}

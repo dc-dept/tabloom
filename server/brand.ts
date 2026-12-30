@@ -13,4 +13,7 @@ export async function saveBrand(db: Db, { name, color, logo }: Brand) {
 }
 
 /** 顯示方式跟著人，不分是哪個資料庫。 */
-export const saveDisplay = (db: Db, user: string, display: Display) => db.query('update tabloom.users set display = $2 where id = $1', [user, JSON.stringify(display)])
+export const saveDisplay = (db: Db, user: string, display: Display) => db.query("update tabloom.users set display = jsonb_strip_nulls(jsonb_build_object('toured', display->'toured')) || $2 where id = $1", [user, JSON.stringify(display)])
+
+/** 看過或跳過新手導覽。和顯示方式放在一起，換一台電腦也記得。 */
+export const saveToured = (db: Db, user: string) => db.query(`update tabloom.users set display = display || '{"toured":true}' where id = $1`, [user])

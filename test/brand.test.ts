@@ -33,6 +33,18 @@ test('顯示方式跟著自己的帳號，不影響別人；沒有這個選項�
   expect((await send('GET', '/me', undefined, admin)).body.me.display).toEqual(mine)
 })
 
+test('看過新手導覽記在自己的帳號，和顯示方式互不影響', async () => {
+  const me = async (who: string) => (await send('GET', '/me', undefined, who)).body.me
+  const before = await me(admin)
+  expect(before.toured).toBeUndefined()
+  expect((await send('PUT', '/me/toured', undefined, admin)).status).toBe(200)
+  expect(await me(admin)).toEqual({ ...before, toured: true })
+  const next = { ...PLAIN, theme: null, size: 115 }
+  expect((await send('PUT', '/me/display', next, admin)).status).toBe(200)
+  expect(await me(admin)).toEqual({ ...before, toured: true, display: next })
+  expect((await me(colleague)).toured).toBeUndefined()
+})
+
 test('公司風格只有管理員能改，登入前也看得到；不是色碼或圖片的不收', async () => {
   const brand = { name: '山海精機', color: '#1d4ed8', logo: 'data:image/png;base64,iVBORw0KGgo=' }
   expect((await send('PUT', '/brand', brand, colleague)).status).toBe(403)

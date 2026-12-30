@@ -537,8 +537,8 @@ export interface SavedQuestion { table: string; text: string }
 
 export type SslMode = 'verify' | 'require' | 'disable'
 
-export interface Me { id: string; email: string; admin: boolean; display: Display; /** 這個應用程式在平台上的負責人。 */ owner?: true }
-export interface User extends Omit<Me, 'owner' | 'display'> { active: boolean }
+export interface Me { id: string; email: string; admin: boolean; display: Display; /** 看過或跳過新手導覽了。 */ toured?: true; /** 這個應用程式在平台上的負責人。 */ owner?: true }
+export interface User extends Omit<Me, 'owner' | 'display' | 'toured'> { active: boolean }
 
 export interface Database {
   id: string

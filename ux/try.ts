@@ -84,7 +84,7 @@ async function start(id: string, device?: string) {
   await old?.world.close()
   const world = await newWorld({ big: task.big, /* 叫 me 的話，「等 me 同意」會被看成等自己。大資料的範本已經建好帳號。 */ ...(!task.big && task.id !== '看整個平台' && { me: 'lin@example.com' }), ...(task.company && { oidc: { issuer: 'https://sso.tabloom.example', clientId: 'x', clientSecret: 'x' } }) })
   await task.before?.(world.call, world.pool, world.colleague)
-  const page = await world.open(browser, { ...task, home: true })
+  const page = await world.open(browser, { ...task, home: true, tour: task.first })
   now = { task, world, page, person: new Person(page), log: [], chooser: null, started: Date.now(), waits: [], typed: 0 }
   busy.clear()
   page.on('request', (r) => { if (['fetch', 'xhr'].includes(r.resourceType())) busy.add(r) })
