@@ -14,7 +14,7 @@ import { MadeMark } from './Made.tsx'
 import { canProject } from '../../shared/project.ts'
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { canSpread, nextColumns, restOfYear, restText } from '../../shared/spread.ts'
-import { canDress, copyText, dressLabel, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, namedLink, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
+import { canDress, copyText, dressLabel, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, namedLink, onlyText, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
 import { RETURN, SETTLED, settledBy, STARTS } from './names.ts'
 import { unitOf } from './PrintSheet.tsx'
 import { clock, useApi } from './api.ts'
@@ -793,7 +793,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
                     if (to !== null && to >= 0 && to <= fields.length) { e.preventDefault(); onMoveField(f, fields[to]) }
                   }}>
                   <span className="kind" data-kind={f.kind} aria-hidden>{fieldIcon(f)}</span>
-                  {across?.above(f) ? <span className="two-heads"><small>{across.above(f)!.text}</small><span className="ellipsis">{across.above(f)!.own}</span></span> : <span className="ellipsis">{f.name}</span>}
+                  {across?.above(f) ? <span className="two-heads"><small>{across.above(f)!.text}</small><span className="ellipsis">{across.above(f)!.own}</span></span> : onlyText(f) ? <span className="two-heads" data-only><span className="ellipsis">{f.name}</span><small>{onlyText(f)}</small></span> : <span className="ellipsis">{f.name}</span>}
                   {f.note && <span className="noted" aria-hidden>ⓘ</span>}
                   {table.gate?.fields.includes(f.name) && <span className="gated" role="img" aria-label="修改要先經過同意" title="修改要先經過同意" />}
                   {!across && <span className="caret" aria-hidden>▾</span>}

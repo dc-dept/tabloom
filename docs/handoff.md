@@ -54,6 +54,7 @@
 - 分組可以分兩層、收合、只看數字（`rows.ts` 的 `listGroups`）：分頁時展開的組占它的筆數，收合的組占一列（`items`）。「只看數字」存在檢視裡，個別展開或收合只影響自己的畫面。
 - 每個人看到不同的資料（`server/limits.ts`、`LimitDialog.tsx`、`Filters.tsx`）：用 PostgreSQL 的資料列權限（RLS）。受限制的表格有一條所有人適用的 `tabloom_everyone`，再替每個受限制的角色加一條只會縮小範圍的 `tabloom_rows_…`；最後一個限制移除時，表格恢復原狀。條件也存在 `tabloom.limits`，畫面才顯示得出來。只適用於 tabloom 建立帳號的同事。整張表藏起來（`RowLimit.hidden`）是收回那個角色對表格與相關配對表格的權限；改變權限時 `grant` 會略過藏起來的表格。連到看不到的表格的欄位，`catalog.ts` 直接不列出來；直接連線仍讀得到那一欄的編號，因為權限是整張表一起給的。
 - 只算到一部分的數字（`shared/seen.ts`）：看得到的不是全部時，合計、統計欄位和拿它再算的都要說「只算你看得到的」。新增會顯示數字的地方（圖、報告、寄出去的摘要、列印）時用 `table.limit` 與 `isPart`、`partsOf` 判斷；圖和報告用到看不到的欄位時，`View.less` 為真。
+- 統計欄只算某段時間或某一種、名稱又看不出來時（`format.ts` 的 `onlyText`、`fullName`），欄名下面會寫「只算今年的」；新增會顯示欄名的地方時用 `fullName`。
 - 下載的 Excel 有第二頁「來源」（`web/src/origin.ts`、`writeXlsx` 的 `source`）：`files.ts` 的函式都要給 `origin`，新增下載的入口時才不會漏掉。`openBook` 認得這一頁，改完再匯入時不算；很大的檔案存成 CSV，沒有這一頁。
 - 每一欄看得到、遮住還是看不到（`limits.ts` 的 `showColumns`、`keepColumns`，`server/masks.ts`，`shared/mask.ts`）：設定在 `RowLimit.columns`。看不到與遮住的，資料庫都一樣不給：收回整張表，再用 PostgreSQL 的欄位權限只開放其他欄，不開放刪除。遮住的樣子由 tabloom 用管理者的連線讀原文、產生後才送出，只做給本人自己讀得到的那幾筆。遮住的欄位放在 `Table.masked`，不在 `fields` 裡，所以搜尋、篩選、排序、統計、問問看都當它不存在；新增會列出欄位的地方不必另外擋，要顯示時才去讀 `masked`（前端由 `api.ts` 的 `withMasked` 放回去，類型是 `masked`）。貼上或匯入時收不下的欄位一定要說出來（`TableView.tsx` 的 `notPasted`、`PasteView` 與 `ImportDialog` 的 `covered`）。會動到結構的路徑都由 `keepColumns` 收尾：改名跟著換，新的欄位先藏起來。代表名稱的欄位被藏或遮住時（`Table.unnamed`），連過來的只顯示編號。「看得到全部」要用 `seesAll` 判斷，不要只看 `limit`。
 - 一條規則（不能重複、不能重疊、資料庫的 CHECK）同時用到看得到與看不到的欄位時，能修改的人試幾次就猜得出內容，所以 `checkRulesClosed` 會擋下，之後才加規則也會。
@@ -235,6 +236,7 @@
 - 圖表（`Chart.tsx`，伺服器是 `rows.ts` 的 `chart()`）：自己畫 SVG，沒有圖表套件。伺服器只回傳每一格的筆數與數字；點圖上的一塊時用 `picks` 查那些資料，條件由伺服器組成，所以時區與空白都和畫圖時一致。日期的每一格用使用者的時區切。並排比（`also`）在瀏覽器分開問每個數字再併起來；預設另外問一次「都有填的」來比，`whole` 才全部算。`NewViewDialog.tsx` 直接用 `Chart` 的 `onSmall` 畫預覽。
 - 報告（`Overview.tsx`，種類是 `overview`）：內容存在檢視設定的 `tiles`，每一塊只記表格、檢視的編號與要算什麼，打開時才讀資料，所以每個人看到的都受自己的權限限制。存檔時由 `app.ts` 的 `keepUnseen` 留住這個人看不到的那幾塊。表格或欄位改名、刪除時由 `meta.ts` 的 `#eachTile` 一起改。列印要等每一塊都讀完（`data-printing`、`data-print`）。
 - 報告的每一格（`Tile`）可以有自己的 `during`；整份換時間時以整份的為準。`numbers` 決定圖旁邊要不要列數字。數字卡看一個月或一季時，有去年的資料就自動多比一行。
+- 從報告的數字打開清單（`history.ts` 的 `Aim`）：`onVisit` 的第三個參數帶著那段時間與合計，`TableView` 一打開就加上同樣的條件，並多顯示那個合計；合計只在自己畫面上，不會存進大家的排版。原本是「符合任何一項」的檢視改放在 `only`，下載也帶著 `within`。測試是 `ux/figures.test.ts`。
 - 貼上與匯入建立新表前（`shared/doubts.ts`、`Doubts.tsx`）：只差寫法的合併成一種，編號與內容都相同的只留一筆；編號相同但內容不同的只說出來，不替人決定。
 - 時間範圍（條件 `during`，`shared/types.ts` 的 `PERIODS` 與 `periodRange`）：「這個月」「上個星期」這類條件，今天是哪一天由瀏覽器告訴伺服器。報告的數字用 `during` 只算一段時間，再用前一段的日期查一次來比較。問問看內建的規則還沒用到它。
 - 印出畫面（`printing.ts`）：先換成紙的寬度、等圖片與清單讀完再列印。報告先開 `ReportPrint.tsx`：把畫面複製到一個框裡，套上列印用的樣式，自己算從哪裡換頁；印成一頁時用 `zoom`，瀏覽器印的每一列會高一點，所以留 6% 的空間。`layouts.ts` 有寫 `paper` 的檢視才有列印按鈕。

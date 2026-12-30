@@ -385,8 +385,8 @@ export const databaseApi = (db: string) => {
     merge: (table: string, data: { fields: string[]; ids: string[]; expect: Values[]; rows: string[][]; addNames: boolean }) =>
       changed(request<PasteResult>('POST', at('tables', table, 'paste'), { ...data, timeZone: clock().timeZone })),
     trash: (table: string) => request<DeletedRow[]>('GET', at('tables', table, 'trash')),
-    exportCsv: (table: string, { match, filters, sorts, group, subgroup }: ViewConfig, search: string, fields: string[]) =>
-      request<Blob>('POST', at('tables', table, 'export'), { match, filters, sorts, group, subgroup, search, fields, ...clock() }),
+    exportCsv: (table: string, { match, filters, sorts, group, subgroup }: ViewConfig, search: string, fields: string[], within?: Filter[]) =>
+      request<Blob>('POST', at('tables', table, 'export'), { within, match, filters, sorts, group, subgroup, search, fields, ...clock() }),
     importRows: (table: string, data: ImportData) => changed(request<ImportResult>('POST', at('tables', table, 'import'), data)),
     importTable: (data: ImportData & { name: string; kinds: EditableKind[]; hiddenFrom?: string[]; draft?: boolean }) => request<ImportResult>('POST', at('import'), data),
     moveBooks: (data: BooksRequest & { check: boolean; acceptLoss?: number; timeZone: string; hiddenFrom: string[]; draft?: boolean }) => { const sent = request<BooksDone>('POST', at('books'), data); return data.check ? sent : changed(sent) },

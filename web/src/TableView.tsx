@@ -39,7 +39,7 @@ import { Grid } from './Grid.tsx'
 import { acceptedText, askText, CopyAsk, HowMadeDialog, leftOf, leftText, MadeCellsOf, MakeFieldsDialog, ReviewDialog, useMade } from './Made.tsx'
 import { canProject } from '../../shared/project.ts'
 import { AutomationDialog } from './AutomationDialog.tsx'
-import { arrivalAt, arrive, clearArrival, forgetFor, recordFor, useHistory, type Stepped } from './history.ts'
+import { aimAt, aimOf, arrivalAt, arrive, clearAim, clearArrival, forgetFor, recordFor, useHistory, type Stepped } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { LookDialog } from './LookDialog.tsx'
 import { paidOff, settledBy, byTotal, DONE, isInOut, totalIn, moneyIn, rollupName, routineOf, usualRollup, isMoney } from './names.ts'
@@ -143,7 +143,12 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
   const cards = useCards()
   const saved = clean(view?.config ?? emptyConfig(), table)
   // 尚未儲存的篩選與排序只影響自己的畫面；按「更新」才會套用給所有人。
-  const [draft, setDraft] = useState<ViewConfig | null>(() => start?.condition ? { ...emptyConfig(), ...start.condition } : null)
+  const [aim] = useState(() => aimOf(db, table.name, view?.id))
+  useEffect(clearAim, [])
+  // 「符合任何一項」的檢視不能直接多加一個條件，放在 only 裡一定要符合。
+  const joins = saved.match === 'all' || saved.filters.length <= 1
+  const [draft, setDraft] = useState<ViewConfig | null>(() => start?.condition ? { ...emptyConfig(), ...start.condition } : aim?.within.length && joins ? { ...saved, match: 'all', filters: [...saved.filters, ...aim.within] } : null)
+  const [aimedAt] = useState(() => (({ match, filters }) => JSON.stringify([match, filters]))(draft ? clean(draft, table) : saved))
   const [search, setSearch] = useState(start?.search ?? '')
   const [offset, setOffset] = useState(0)
   const [page, setPage] = useState<RowPage | null>(null)
@@ -260,10 +265,16 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
   const dirty = draft !== null && !same(config, saved)
   // 欄寬、順序與合計調整後直接存起來；不能修改資料的人只改變自己的畫面。
   const [arranged, setArranged] = useState<Arrangement | null>(null)
-  const { widths, order, totals } = arranged ?? view?.config ?? table.layout
+  const { widths, order, totals: kept } = arranged ?? view?.config ?? table.layout
+  /** 還是報告上那個數字的那幾筆；改了條件就不是了。 */
+  const aiming = aim && !search.trim() && JSON.stringify([config.match, config.filters]) === aimedAt ? aim : null
+  // 只在自己畫面上多一個合計，不會跟著存給大家。
+  const totals = aiming?.total ? { ...kept, [aiming.total.field]: aiming.total.op } : kept
   const arrangement: Arrangement = { ...(widths && { widths }), ...(order && { order }), ...(totals && { totals }) }
   const arrange = (patch: Arrangement) => {
-    const next = { ...arrangement, ...patch }
+    const { totals: mine, ...others } = { ...arrangement, ...patch }, extra = aiming?.total
+    const own_ = extra && mine?.[extra.field] === extra.op && kept?.[extra.field] !== extra.op ? (({ [extra.field]: _, ...rest }) => ({ ...rest, ...(kept?.[extra.field] && { [extra.field]: kept[extra.field]! }) }))(mine) : mine
+    const next: Arrangement = { ...others, ...(own_ && { totals: own_ }) }
     setArranged(next)
     if (!own) return
     const save = view ? api.updateView(view.id, { config: { ...saved, ...next } }) : api.saveLayout(table.name, next)
@@ -316,7 +327,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
     setToggles({ grouping, paths: rest.length < toggled.length ? rest : [...toggled, path] })
   }
   /** 只看剛複製出來的那幾筆；條件一改就回到平常的樣子。 */
-  const [only, setOnly] = useState<{ count: number; within: Filter[] } | null>(null)
+  const [only, setOnly] = useState<{ count: number; within: Filter[] } | null>(() => (aim?.within.length && !joins ? { count: 0, within: aim.within } : null))
   const within = only?.within
   // 手機上看進出紀錄，多半是要找剛登記的那幾筆。
   const newest = !!cards && !sorts.length && !group && !!table.primaryKey && table.fields.some((f) => isInOut(table, f, tables))
@@ -887,6 +898,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
     const names = ordered.filter((f) => f !== from).map((f) => f.name)
     arrange({ order: names.toSpliced(before ? names.indexOf(before.name) : names.length, 0, from.name) })
   }
+  const aimField = aiming?.total && table.fields.find((f) => f.name === aiming.total!.field)
   const total = page?.total ?? 0
   const items = page?.items ?? 0
   const groupBy = [group, subgroup].flatMap((name) => table.fields.find((f) => f.name === name) ?? [])
@@ -981,7 +993,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
     // 檔名寫出篩選的內容，交給別人時看得出是哪一份。
     const said = [...(dirty ? config.filters : []).flatMap((f) => (f.op === 'is' && f.value && ['text', 'select', 'person'].includes(table.fields.find((x) => x.name === f.field)?.kind ?? '') ? [f.value] : [])), search.trim()]
       .filter(Boolean).join('、').replace(/[\\/:*?"<>|\n]/g, ' ').slice(0, 40)
-    api.exportCsv(table.name, layout ? { ...config, group: undefined } : config, search, fields.map((f) => f.name)).then(async (csv) => {
+    api.exportCsv(table.name, layout ? { ...config, group: undefined } : config, search, fields.map((f) => f.name), within).then(async (csv) => {
       const blob = await excelFrom(csv, fields, await origin(table, from))
       const file = saveFile(blob, `${table.name}${view ? ` - ${view.name}` : ''}${dirty && config.filters.length || search.trim() ? said ? `（${said}）` : '（篩選後）' : ''}.${blob === csv ? 'csv' : 'xlsx'}`)
       say(`已下載「${file}」${page ? `，共 ${total.toLocaleString()} 筆` : ''}${blob === csv ? '。資料太多所以存成 CSV，裡面沒有「來源」那一頁' : ''}`, false)
@@ -1409,7 +1421,10 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
             <button className="primary" onClick={() => { setFixing(null); setDraft(null); setModal({ type: 'rules', ...fixing }) }}>改好了，繼續設定</button>
             <button className="link" onClick={() => { setFixing(null); setDraft(null) }}>先不設定，看全部資料</button></p>
         )}
-        {only && <p className="banner" role="status">只列出剛新增的 {only.count} 筆，在這裡修改不會動到原本的。<button className="primary" onClick={() => { setOffset(0); setOnly(null) }}>看全部資料</button></p>}
+        {aiming && !layout && !isForm && page && (only || joins || !aiming.within.length) && (
+          <p className="tip" role="status"><span>報告的「{aiming.name}」就是這 {total.toLocaleString()} 筆{aimField && <>，{totalLabel(aiming.total!.op, aimField.kind)} <strong>{totalText(aimField, aiming.total!.op, page.totals[aimField.name])}</strong></>}。</span>{only && <button className="link" onClick={() => { setOffset(0); setOnly(null) }}>看全部資料</button>}</p>
+        )}
+        {only && !aiming && <p className="banner" role="status">{only.count ? `只列出剛新增的 ${only.count} 筆，在這裡修改不會動到原本的。` : `只列出「${aim!.name}」的那幾筆。`}<button className="primary" onClick={() => { setOffset(0); setOnly(null) }}>看全部資料</button></p>}
         {unfinished && (
           <p className="banner" role="status">{unfinished.table === table.name ? '' : `「${unfinished.table}」的`}{unfinished.row === null ? '新增到一半的那一筆' : `「${unfinished.title}」`}有還沒儲存的內容。
             <button className="primary" onClick={() => { resume(unfinished); if (unfinished.table !== table.name) go(db, unfinished.table) }}>繼續填</button>
@@ -1489,7 +1504,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
         {layout && (layout.free !== undefined || by && layout.kinds.includes(by.kind) ? (
           <AddOption value={table.can.alter ? addOption : null}>
             <Again value={version}>
-            <layout.component less={view?.less} onConfig={(patch) => (layout.page && !layout.drafts ? editPage(patch) : change({ ...config, ...patch }))} paper={paper} table={table} tables={tables} name={view!.name} dirty={dirty} onVisit={(name, v) => go(db, name, v)}
+            <layout.component less={view?.less} onConfig={(patch) => (layout.page && !layout.drafts ? editPage(patch) : change({ ...config, ...patch }))} paper={paper} table={table} tables={tables} name={view!.name} dirty={dirty} onVisit={(name, v, aim) => { if (aim) aimAt(db, name, v, aim); go(db, name, v) }}
               onShare={(patch, said) => { if (!view || !own || dirty) return change({ ...config, ...patch }); return api.updateView(view.id, { config: { ...saved, ...arrangement, ...patch } }).then(reload).then(() => say(`${said ? `${said}，` : ''}已存到「${view.name}」${view.mine ? '' : '，大家看到的都是這樣'}`, false), fail) }}
               onNewField={table.can.alter ? async (field) => { try { const { name } = await api.addField(table.name, field); await reload(); return name } catch (e) { fail(e as Error); return null } } : null}
               delivery={sending} onNewPlan={shared && canCreate ? () => setModal({ type: 'plan', into: true }) : null} onEdit={edit} onNewChart={shared ? () => setModal({ type: 'layout', kind: 'chart', into: true }) : null} by={by!} fields={fields.filter((f) => f !== by)} query={{ config, search, version }}

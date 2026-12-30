@@ -323,10 +323,10 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
     </p>
   )
   const versusFigures = () => (
-    <table className="numbers">
+    <table className="numbers" data-many={pair || series.length > 3 ? true : undefined}>
       <thead><tr><th>{by.name}</th>{series.map((s) => <th key={s.name}>{s.name}</th>)}{pair && <><th>比{one}多或少</th><th>佔{one}</th></>}</tr></thead>
-      <tbody>{slots.map((s) => <tr key={s.key}><td>{s.name}{lacking(s) && <span className="hint">{lacking(s)}</span>}</td>{s.values.map((v, i) => <td key={i}>{series[i]!.text!(v)}</td>)}{pair && <><td>{loose(s) ? '－' : pair(s.values[0]!, s.values[1]!).gap}</td><td>{loose(s) ? '－' : pair(s.values[0]!, s.values[1]!).share}</td></>}</tr>)}</tbody>
-      {stackable && <tfoot><tr><th>合計{partly && `（${partlyText}）`}</th>{sums.map((v, i) => <td key={i}>{series[i]!.text!(v)}</td>)}{pair && <><td>{pair(sums[0]!, sums[1]!).gap}</td><td>{pair(sums[0]!, sums[1]!).share}</td></>}</tr></tfoot>}
+      <tbody>{slots.map((s) => <tr key={s.key}><td>{s.name}{lacking(s) && <span className="hint">{lacking(s)}</span>}</td>{s.values.map((v, i) => <td key={i} data-label={series[i]!.name}>{series[i]!.text!(v)}</td>)}{pair && <><td data-label={`比${one}`}>{loose(s) ? '－' : pair(s.values[0]!, s.values[1]!).gap}</td><td data-label={`佔${one}`}>{loose(s) ? '－' : pair(s.values[0]!, s.values[1]!).share}</td></>}</tr>)}</tbody>
+      {stackable && <tfoot><tr><th>合計{partly && `（${partlyText}）`}</th>{sums.map((v, i) => <td key={i} data-label={series[i]!.name}>{series[i]!.text!(v)}</td>)}{pair && <><td data-label={`比${one}`}>{pair(sums[0]!, sums[1]!).gap}</td><td data-label={`佔${one}`}>{pair(sums[0]!, sums[1]!).share}</td></>}</tr></tfoot>}
     </table>
   )
   // 有那幾筆、只是數字還沒填的，圖上是空的；說一聲才不會以為壞了或是零。
@@ -335,11 +335,11 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   // 圖上那一段太窄時，手指點不到，所以按數字也能看是哪些資料。
   const open = (v: number | null, slot: Slot, part?: Series) => (!v || years || props.paper || (part && part.key === undefined) ? text(v) : <button className="plain" onClick={() => pick(slot, part)}>{text(v)}</button>)
   const figures = () => (versus ? versusFigures() :
-    <table className="numbers">
+    <table className="numbers" data-many={series.length > 2 || undefined} data-tight={series.length === 2 || undefined}>
       <thead><tr><th>{by.name}</th>{series.length > 1 && series.map((s) => <th key={s.name}>{s.name}</th>)}<th>{years ? '多或少' : measured ? `${measured.name}${totalLabel(saved.total!.op, 'number')}` : '筆數'}</th></tr></thead>
-      <tbody>{slots.map((s) => <tr key={s.key}><td>{s.name}</td>{series.length > 1 && s.values.map((v, i) => <td key={i}>{open(v, s, series[i]!)}</td>)}<td>{years ? gap(s.values) : notFilled(s) ? '還沒填' : open(s.total, s)}</td></tr>)}</tbody>
+      <tbody>{slots.map((s) => <tr key={s.key}><td>{s.name}</td>{series.length > 1 && s.values.map((v, i) => <td key={i} data-label={series[i]!.name}>{open(v, s, series[i]!)}</td>)}<td data-label={series.length > 1 ? '合計' : undefined}>{years ? gap(s.values) : notFilled(s) ? '還沒填' : open(s.total, s)}</td></tr>)}</tbody>
       {stackable && folded?.same && <tfoot><tr><th>合計（{folded.same.months}）</th><td>{text(folded.same.old)}</td><td>{text(folded.same.now)}</td><td>{gap([folded.same.old, folded.same.now])}</td></tr></tfoot>}
-      {stackable && !years && <tfoot><tr><th>合計</th>{series.length > 1 && series.map((s, i) => <td key={s.name}>{text(add(slots.map((x) => x.values[i]!)))}</td>)}<td>{text(add(slots.map((x) => x.total)))}</td></tr></tfoot>}
+      {stackable && !years && <tfoot><tr><th>合計</th>{series.length > 1 && series.map((s, i) => <td key={s.name} data-label={s.name}>{text(add(slots.map((x) => x.values[i]!)))}</td>)}<td data-label={series.length > 1 ? '合計' : undefined}>{text(add(slots.map((x) => x.total)))}</td></tr></tfoot>}
     </table>
   )
   const editor = editing && picked && <EditRows key={JSON.stringify(picked.picks)} table={table} query={query} {...picked} first={[measured?.name, ...others.map((f) => f.name), by.name, chart.split]} onEdit={onEdit!} onClose={() => setPicked(null)} /> || editing && !props.onSmall && !props.paper && <EditHere text="點圖上的一塊，就在這裡改。" />

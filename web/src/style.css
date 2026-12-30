@@ -2678,3 +2678,16 @@ button.need[data-missing] { min-height: 0; padding: 2px 8px 2px 3px; font-weight
   .home header:has(> .sprout-card) > .festive { align-self: start; } .home header:has(> .sprout-card) > .festive svg { max-height: 46px; }
 }
 .sign-way { justify-self: start; background: var(--warn-soft); }
+/* 報告的數字：說明再長也在方塊裡換行，進度條不會被撐出去。 */
+.tile-number > button { grid-template-columns: minmax(0, 1fr); white-space: normal; } .tile-number :is(.goal, .before) { min-width: 0; overflow-wrap: anywhere; }
+/* 手機放不下好幾欄數字，改成一項一段，每個數字前面寫是哪一欄。 */
+@media screen and (max-width: 699px) {
+  .numbers[data-many] { display: block; width: 100%; } .numbers[data-many] thead { position: absolute; clip-path: inset(50%); } .numbers[data-many] :is(tbody, tfoot) { display: block; }
+  .numbers[data-many] tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 14px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .numbers[data-many] :is(th, td):is(:first-child, :not(:first-child)) { display: flex; flex-wrap: wrap; gap: 0 4px; min-width: 0; padding: 0; border: 0; text-align: left; overflow-wrap: anywhere; white-space: normal; } .numbers[data-many] tr > :first-child { grid-column: 1 / -1; font-weight: 600; }
+  .numbers[data-many] td[data-label]::before { content: attr(data-label); color: var(--muted); font-weight: 400; }
+}
+/* 四欄還放得下：靠近一點，數字真的很長才換行。 */
+@media screen and (max-width: 699px) { .numbers[data-tight] { width: 100%; table-layout: fixed; } .numbers[data-tight] :is(th, td) { padding-right: 0; padding-left: 6px; overflow-wrap: anywhere; } .numbers[data-tight] :is(th, td):first-child { width: 4.5em; padding-left: 0; } }
+/* 統計欄自己取的名字看不出只算哪些時，寫在名字下面。 */
+.two-heads[data-only] small { font-size: 12px; color: var(--muted); font-weight: 400; }

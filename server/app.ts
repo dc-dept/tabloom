@@ -2675,7 +2675,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
 
   app.post<{ Params: TableParams; Body: Omit<rows.RowQuery, 'limit' | 'offset'> & { fields: string[]; timeZone: string; today?: string } }>(
     '/api/databases/:db/tables/:table/export',
-    { schema: { body: object({ match, filters, sorts, group: name, subgroup: name, search: str, fields: list(name, 2000), ...clock.properties },
+    { schema: { body: object({ match, filters, within: filters, sorts, group: name, subgroup: name, search: str, fields: list(name, 2000), ...clock.properties },
       ['match', 'filters', 'sorts', 'search', 'fields', 'timeZone']) } },
     async (req, reply) => {
       const { target, cat } = await load(req)

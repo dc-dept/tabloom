@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import type { Change, ChangeResult, LinkBack, SplitBack } from '../../shared/types.ts'
+import type { Change, ChangeResult, Filter, LinkBack, SplitBack, Total } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 
 const LIMIT = 100
@@ -44,6 +44,13 @@ export function arrive(db: string, table: string, undo: Change | (() => Promise<
   if (undo && typeof undo !== 'function') recordFor(db, table, undo)
   arrival = { place: JSON.stringify([db, table]), text, undo: typeof undo === 'function' ? undo : undo !== null, added, next }
 }
+/** 從報告的數字打開的清單：要剛好是那幾筆，也看得到同一個合計。 */
+export interface Aim { /** 報告上怎麼寫那個數字。 */ name: string; within: Filter[]; total?: { field: string; op: Total } }
+let aimed: { place: string; aim: Aim } | null = null
+export const aimAt = (db: string, table: string, view: string | undefined, aim: Aim) => { aimed = { place: JSON.stringify([db, table, view ?? '']), aim } }
+export const aimOf = (db: string, table: string, view: string | undefined) => (aimed?.place === JSON.stringify([db, table, view ?? '']) ? aimed.aim : null)
+export const clearAim = () => { aimed = null }
+
 export const arrivalAt = (db: string, table: string) => (arrival?.place === JSON.stringify([db, table]) ? arrival : null)
 export const clearArrival = (db: string, table: string) => { if (arrivalAt(db, table)) arrival = null }
 
