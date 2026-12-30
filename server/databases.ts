@@ -717,7 +717,7 @@ export class Databases {
     const { rows } = await this.#db.query<Omit<Member, 'limits'> & { username: string | null; saved: Omit<MemberLimit, 'active'>[] }>(
       `select u.id::text as "userId", m.username, coalesce((select json_agg(l.config || jsonb_build_object('table', l.table_name) order by l.table_name)
                 from tabloom.limits l where l.database_id = m.database_id and l.user_id = m.user_id), '[]') as saved,
-              u.email, u.id = d.owner_id as owner, m.username is not null as connected, m.access,
+              u.email, u.id = d.owner_id as owner, not u.active as off, m.username is not null as connected, m.access,
               u.oidc_subject is null and exists (select from tabloom.invites i where i.email = u.email) as pending, to_json(m.until) #>> '{}' as until,
               (select g.name from tabloom.shares s join tabloom.groups g on g.id = s.group_id join tabloom.group_people p on p.group_id = s.group_id
                 where s.database_id = d.id and p.user_id = m.user_id and d.owner_id <> m.user_id order by g.name limit 1) as "group"
@@ -729,7 +729,7 @@ export class Databases {
     const present = (saved: Omit<MemberLimit, 'active'>[]) => saved.filter((l) => !aside.some((a) => a.name === l.table))
     try {
       const members: Member[] = []
-      for (const { username, saved, ...m } of rows) members.push({ ...m, limits: saved.length ? await this.#limits(pool, schema, username!, present(saved)) : [] })
+      for (const { username, saved, off, ...m } of rows) members.push({ ...m, ...(off && { off }), limits: saved.length ? await this.#limits(pool, schema, username!, present(saved)) : [] })
       const groups: GroupShare[] = []
       for (const { username, saved, ...g } of await this.#shares(id)) groups.push({ ...g, limits: await this.#limits(pool, schema, username, present(saved)) })
       const { rows: admins } = await this.#db.query<{ email: string }>('select email from tabloom.users where admin and active order by email')

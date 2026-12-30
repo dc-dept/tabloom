@@ -7,6 +7,7 @@ import { forgetChange, recordFor } from './history.ts'
 import { useReady } from './Made.tsx'
 import { useMissing } from './Missing.tsx'
 import { linkTo } from './place.ts'
+import type { Duty } from './Reminders.tsx'
 import { textOf } from './RowHistory.tsx'
 import { Hint } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
@@ -31,9 +32,14 @@ export function useReports(): Report[] {
 export const toFix = (all: Report[], table?: string) => all.filter((r) => r.keep && !r.done && (table === undefined || r.table === table))
 
 /** 左邊「要處理的」旁邊的件數。 */
-export function ReportCount() {
+export function ReportCount({ duties }: { duties: Duty[] }) {
+  const n = useWorkCount(duties)
+  return n ? <span className="count">{n.toLocaleString()}</span> : null
+}
+/** 有幾件要做：左邊、首頁與「要處理的」都用這一個數字。 */
+export function useWorkCount(duties: Duty[]) {
   const lacking = useMissing().length, filled = useReady().length, { list, seen } = useWaiting(), wrong = toFix(useReports()).length, asks = toApprove(list).length, back = list.filter((p) => p.mine && p.state === 'refused' && !seen.includes(p.id)).length, n = wrong + asks + back + lacking + filled
-  return n ? <span className="count" title={[wrong && `同事說有 ${wrong} 筆要改`, asks && `${asks} 件修改等你同意`, back && `${back} 件被退回`, lacking && `有 ${lacking} 類資料同事查不到`, filled && `AI 填好 ${filled} 組欄位等你確認`].filter(Boolean).join('，')}>{n}</span> : null
+  return n + duties.reduce((sum, d) => sum + d.count, 0)
 }
 
 type OnDone = (text: string, undo: (() => Promise<void>) | null) => void

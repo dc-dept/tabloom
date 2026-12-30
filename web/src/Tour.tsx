@@ -82,6 +82,8 @@ async function arrive(step: Step, onVisit: (to: Place | undefined) => void, left
     const button = await until(() => reach(selector), maybe ? 60 : APPEAR)
     if (maybe && !button) continue
     if (left() || !button || button.matches(':disabled')) return false
+    // 選單照按鈕的位置打開；按鈕捲到看不見時，選單也會開在畫面外。
+    button.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     button.click()
     await pause(40)
   }
@@ -162,6 +164,7 @@ function TourCard({ step, busy, n, of, name, no, next: following, onGo, onNext, 
       let b = target && boxOf(target)
       // 上面的內容晚一點才讀完，會把它擠到看不到的地方。
       if (b && (b.bottom - b.top < 24 || b.right - b.left < 24) && pulls++ < 60) { target!.scrollIntoView({ block: 'nearest', inline: 'nearest' }); b = boxOf(target!) }
+      if (b && (b.bottom <= b.top || b.right <= b.left)) b = undefined
       const { offsetWidth: w, offsetHeight: h } = card.current!
       const now = JSON.stringify([b, w, h, innerWidth, innerHeight])
       if (now === before) return

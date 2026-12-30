@@ -4,7 +4,8 @@ import { SidePins } from './Shelf.tsx'
 import { mergeText } from './MergeList.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Condition, Database, DatabaseContents, Me, OpenForm, WatchNews } from '../../shared/types.ts'
-import { account, ApiContext, databaseApi, SIGNED_OUT, FOLLOWED } from './api.ts'
+import { useFresh } from './fresh.ts'
+import { account, ApiContext, databaseApi, REMOVED, SIGNED_OUT, FOLLOWED } from './api.ts'
 import { useAiChanged, useAiChanges } from './ai.ts'
 import { Ask } from './Ask.tsx'
 import { Boundary } from './Boundary.tsx'
@@ -48,7 +49,7 @@ import { Relations } from './Relations.tsx'
 import { HandedDialog, HeirsDialog, useHandoff } from './Handoff.tsx'
 import { useQuiet } from './CheckDialog.tsx'
 import { useStaleDrafts } from './StageDialog.tsx'
-import { Reminders, useDuties } from './Reminders.tsx'
+import { useDuties } from './Reminders.tsx'
 import { WatchDialog, WatchedDialog } from './Watches.tsx'
 import { AutomatedNote } from './AutomationDialog.tsx'
 import { AccountsDialog } from './AccountsDialog.tsx'
@@ -147,6 +148,8 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const [imported, setImported] = useState(0)
   /** 正在看 AI 送來的哪一次修改。 */
   const [reviewing, setReviewing] = useState<string | null>(null)
+  /** 在「要處理的」裡決定完，要在那一頁說結果。 */
+  const [outcome, setOutcome] = useState<{ text: string } | null>(null)
   const [askedOnce, setAskedOnce] = useState(false)
   /** 從「問問看」打開表格時帶著的條件。 */
   const [asked, setAsked] = useState<{ table: string; condition?: Condition; search?: string } | null>(null)
@@ -164,7 +167,12 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const startPaste = (from: string | null, text?: string, check?: boolean) => { setListOpen(false); setRelating(false); setAsking(false); setPasting({ from, text, check }) }
 
   const reloadDatabases = useCallback(() => account.databases().then((d) => { setDatabases(d); setError('') }, (e: Error) => setError(e.message)), [])
-  useEffect(() => { void reloadDatabases() }, [reloadDatabases])
+  useEffect(() => {
+    void reloadDatabases()
+    const removed = () => void reloadDatabases()
+    addEventListener(REMOVED, removed)
+    return () => removeEventListener(REMOVED, removed)
+  }, [reloadDatabases])
   // 有人申請使用時，管理者回到這個分頁就看得到。
   useEffect(() => {
     let last = Date.now()
@@ -208,6 +216,8 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
     }
   }, [id, api])
   const reload = useCallback(async () => { await refetch() }, [refetch])
+  // 首頁、報告這些沒有打開表格的畫面，也要知道自己還是不是成員。
+  useFresh(!overall && ready && !place.table && contents?.db === id ? contents!.tables.slice(0, 1).map((t) => t.name) : [], () => {}, {}, undefined, api)
   // 只看平台總覽時不打開資料庫，不然會算成有人用過。
   useEffect(() => { setError(''); if (ready && !overall) void reload() }, [ready, reload, overall, database?.state])
   useEffect(() => {
@@ -285,7 +295,8 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const duties = useMemo(() => [...asks, ...others], [asks, others])
   const finding = place.find !== undefined && !!current?.tables.length && !greeting && !pasting && !asking && !relating
   const keeps = !!current?.tables.some((t) => t.can.update)
-  const doing = place.todo !== undefined && keeps && !greeting && !pasting && !asking && !relating
+  const busy = keeps || duties.length > 0 // 只能看的人也會有要確認、要知道的事。
+  const doing = place.todo !== undefined && !!current && !greeting && !pasting && !asking && !relating
   const { week, sawWeek } = useWeek(id && keeps ? api : null, id)
   const startPlatform = () => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); go(PLATFORM) }
   const startTodo = () => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); location.hash = todoHref(id!) }
@@ -438,10 +449,9 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
           )}
           <div className="side-scroll">
             {homely && <button className="find-button" aria-current={homing ? 'page' : undefined} title="要你做的、常用的表和常問的問題" onClick={startHome}>首頁</button>}
-            {keeps && <button className="find-button" data-guide="todo" aria-current={doing ? 'page' : undefined} title="到期、漏填和可能打錯的，所有表格一次看完" onClick={startTodo}>要處理的{week !== null && !doing && <span className="week-new" title={week}>上週整理好了</span>}<ReportCount key={id} /></button>}
+            {(busy || doing) && <button className="find-button" data-guide="todo" aria-current={doing ? 'page' : undefined} title="通知、到期、漏填和可能打錯的，所有表格一次看完" onClick={startTodo}>要處理的{week !== null && !doing && <span className="week-new" title={week}>上週整理好了</span>}<ReportCount key={id} duties={duties} /></button>}
             {!!current?.tables.length && <button className="find-button" data-guide="find" aria-current={finding ? 'page' : undefined} title="在你看得到的每一張表裡找（Ctrl+K）" onClick={() => startFind()}>找所有表格</button>}
             {!!current?.tables.length && <button className="find-button" aria-current={asking ? 'page' : undefined} onClick={startAsk}>問問看</button>}
-            <Reminders duties={duties} current={view?.id} />
             {!!current?.tables.length && <SidePins key={id} db={id!} tables={current.tables} onGo={() => setListOpen(false)} />}
             {!!current?.tables.length && <h2>表格</h2>}
             {current && <SideTables key={`tables ${id}`} contents={current} reload={reload} onMoved={(to) => go(id, to, to && place.view)}
@@ -530,7 +540,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
             } : undefined} />}
           {finding && <Find key={`${id} ${findings}`} tables={current.tables} db={id!} start={place.find!} manager={database!.owner ? null : database!.manager} onText={(text) => { setLastFind(text); /* 按了「首頁」要離開時還會閃過一次，不能把網址改回來。 */ if (location.hash.includes('?find=')) history.replaceState(null, '', findHref(id!, text)) }}
             onShow={(name, search) => { setAsked({ table: name, search }); go(id, name) }} onAsk={(text) => { setQuestion({ text }); startAsk() }} />}
-          {doing && <Todo more={asks} quiet={quiet} waiting={waiting} advised={advised} onReview={(c) => setReviewing(c.id)} key={id} db={id!} owner={database!.owner} tables={listed} onOpen={(r) => go(id, r.table, r.view)} onWeek={sawWeek} />}
+          {doing && <Todo outcome={outcome} duties={duties} quiet={quiet} waiting={waiting} advised={advised} onReview={(c) => setReviewing(c.id)} key={id} db={id!} owner={database!.owner} tables={listed} onOpen={(r) => go(id, r.table, r.view)} onWeek={sawWeek} />}
           {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => setModal('import')} onNew={() => setModal('newTable')} onTemplate={() => { setTrying(undefined); setModal('templates') }} onPractice={practice && !practicing ? openPractice : undefined}
             onSkip={listed.length ? () => go(id, listed[0]!.name) : null} />}
           <WhoSees db={id!} owner={!!database?.owner} table={table} onInvite={() => { setInviting(undefined); setModal('members') }}>
@@ -580,7 +590,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
         {modal === 'myKeys' && <MyKeysDialog database={database!} tables={current?.tables ?? []} onClose={close} onReview={(c) => { close(); setReviewing(c.id) }} onChanged={async () => { await reload(); setImported((n) => n + 1) }} />}
         {current && (reviewing ?? place.ai) && <ReviewDialog key={reviewing ?? place.ai} id={(reviewing ?? place.ai)!} tables={current.tables}
           onClose={() => { setReviewing(null); if (place.ai) go(id, place.table) }}
-          onRefused={(done) => { if (table) arrive(id!, table.name, null, done); setImported((n) => n + 1) }}
+          onRefused={(done) => { if (doing) setOutcome({ text: done }); else if (table) arrive(id!, table.name, null, done); setImported((n) => n + 1) }}
           onDone={async (name, undo, done) => { arrive(id!, name, undo, done); await reload(); setImported((n) => n + 1); go(id, name) }} />}
         {modal === 'credentials' && (
           <Dialog title="更換我的資料庫帳號" onClose={close}>

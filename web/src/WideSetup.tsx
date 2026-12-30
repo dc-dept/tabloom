@@ -12,6 +12,7 @@ import { axisText, isDay, textOf } from './Wide.tsx'
 
 const EVERY: [Every, string][] = [['day', '一天一欄'], ['week', '一週一欄'], ['month', '一個月一欄'], ['quarter', '一季一欄'], ['year', '一年一欄']]
 const SPANS: Record<Span, string> = { week: '一次看一週', month: '一次看一個月', year: '一次看一年' }
+const inRow = (text: string) => text.replace('一欄', '一列')
 /** 一段至少要比一欄長。 */
 const FITS: Record<Every, Span[]> = { day: ['week', 'month'], week: ['month', 'year'], month: ['year'], quarter: ['year'], year: [] }
 
@@ -20,9 +21,9 @@ export function WideFields({ table, value: wide, onChange }: { table: Table; val
   const field = (n: string) => table.fields.find((f) => f.name === n), column = field(wide.column), dated = column && isDay(column)
   const free = (f: Field) => !used.includes(f.name), axes = own.filter(canBeAxis), inside = own.filter(canBeInCell)
   const set = (patch: Partial<WideConfig>) => {
-    const next = { ...wide, ...patch }, by = field(next.column), every = next.every ?? (by?.kind === 'datetime' ? 'day' : 'month')
-    // 換掉以後用不到的設定一起拿掉。
-    if (!by || !isDay(by)) { delete next.every; delete next.span } else { next.every = every; if (next.span && !FITS[every].includes(next.span)) next.span = FITS[every][0] }
+    const next = { ...wide, ...patch }, by = field(next.column), every = next.every ?? (by?.kind === 'datetime' ? 'day' : 'month'), lead = (rows: string[]) => rows.some((n) => { const f = field(n); return !!f && isDay(f) })
+    // 換掉以後用不到的設定一起拿掉。日期搬到左邊時，先一天一列。
+    if (!by || !isDay(by)) { delete next.span; if (!lead(next.rows)) delete next.every; else if (dated || !lead(wide.rows)) next.every = 'day'; else next.every = every } else { next.every = every; if (next.span && !FITS[every].includes(next.span)) next.span = FITS[every][0] }
     if (!next.span) delete next.span
     for (const key of ['only', 'sums', 'blocks', 'sheet'] as const) if (!next[key]) delete next[key]
     onChange(next)
@@ -64,6 +65,9 @@ export function WideFields({ table, value: wide, onChange }: { table: Table; val
         <button type="button" aria-pressed={!!wide.blocks} onClick={() => set({ blocks: true, ...(dated && !wide.span && { every: 'day', span: 'week' }) })}>一筆一塊，拖著換</button>
       </div>
       {list('每一列', wide.rows, axes, (rows) => set({ rows }), '前面再放一欄', 4)}
+      {!dated && wide.rows.some((n) => { const f = field(n); return !!f && isDay(f) }) && <div className="wide-pick"><span /><div>
+        <select aria-label="多久一列" value={wide.every ?? 'month'} onChange={(e) => set({ every: e.target.value as Every })}>{EVERY.map(([k, text]) => <option key={k} value={k}>{inRow(text)}</option>)}</select>
+      </div></div>}
       <div className="wide-pick"><span>橫著排開</span><div>
         <select aria-label="橫著排開" value={wide.column} onChange={(e) => (free(field(e.target.value)!) ? set({ column: e.target.value }) : swap(wide.column, e.target.value))}>{own.filter(canBeColumn).map((f) => <option key={f.name} value={f.name} disabled={!free(f) && f.name !== wide.column && !fitsBack(wide.column, f.name)}>{f.name}</option>)}</select>
         {dated && <select aria-label="多久一欄" value={wide.every ?? 'month'} onChange={(e) => set({ every: e.target.value as Every })}>{EVERY.map(([k, text]) => <option key={k} value={k}>{text}</option>)}</select>}
@@ -135,7 +139,12 @@ export function NewWideDialog({ table, onClose, onCreated }: { table: Table; onC
   useEffect(() => {
     if (!key) return setPage(null)
     const abort = new AbortController()
-    api.wide(table.name, { match: 'all', filters: [], search: '', wide: JSON.parse(key), limit: 6, offset: 0 }, abort.signal).then(setPage, () => { if (!abort.signal.aborted) setPage(null) })
+    api.wide(table.name, { match: 'all', filters: [], search: '', wide: JSON.parse(key), limit: 6, offset: 0 }, abort.signal).then((p) => {
+      // 資料都在同一個月裡，一個月一欄只會排出一欄，改成一天一欄。
+      const now = JSON.parse(key) as WideConfig
+      if (first && now.every === 'month' && key === JSON.stringify(first) && p.columns.length === 1 && p.columns[0]!.key !== null) return setWide({ ...now, every: 'day' })
+      setPage(p)
+    }, () => { if (!abort.signal.aborted) setPage(null) })
     return () => abort.abort()
   }, [api, table.name, key])
   const name = typed ?? (wide ? wide.blocks ? `${table.name.replace(/(紀錄|記錄|表)$/, '')}排班格` : `各${wide.rows.join('、')}的${wide.cells[0]}` : '寬表')

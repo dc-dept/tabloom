@@ -1,9 +1,9 @@
-import { Fragment, useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { SavedQuestion, Table } from '../../shared/types.ts'
 import { FestiveDate } from './Festive.tsx'
 import { toApprove, useWaiting } from './Gate.tsx'
-import { toFix, useReports } from './Reports.tsx'
-import { useFewer, type Duty } from './Reminders.tsx'
+import { toFix, useReports, useWorkCount } from './Reports.tsx'
+import type { Duty } from './Reminders.tsx'
 import { HomeReaders } from './Readers.tsx'
 import { Shelf } from './Shelf.tsx'
 import { SproutCard } from './Sprout.tsx'
@@ -15,6 +15,8 @@ import { usePhone } from './phone.ts'
 const day = new Intl.DateTimeFormat('zh-TW', { month: 'long', day: 'numeric', weekday: 'long' })
 /** 常用的表列幾張；其他的在左邊的清單。 */
 const TABLES = 6
+/** 先列幾件；其他的在「要處理的」。 */
+const FIRST = 3
 
 /** 一打開就看到的：要做的事、常用的表、常問的問題和看過的資料。都是照本人平常用的排，不用設定。 */
 export function Home({ adder, archived, db, tables, opened, viewOf, duties, week, asking, replies, onReplies, voices, onVoices, onTable, onTodo, onPeople, onFind, onAsk, onTry, onSprout, practice }: {
@@ -30,11 +32,11 @@ export function Home({ adder, archived, db, tables, opened, viewOf, duties, week
   const waits = approving.length > 0 || asking > 0 || back > 0 || replies > 0 || voices > 0
   const today = useToday(tables, duties), items = today.items ?? []
   // 有日期的已經一件一件列出來，這裡只留沒有日期的；全部的在最後，按了就到那張表。
-  const { shown: todo, tools } = useFewer(duties.filter((d) => d.count > 0 && !(d.view && today.shown.has(d.view))))
+  const todos = duties.filter((d) => d.count > 0 && !(d.view && today.shown.has(d.view))), todo = todos.slice(0, FIRST), total = useWorkCount(duties)
   const lists = duties.filter((d) => d.count > 0 && d.view && today.shown.has(d.view))
   const shown = [...opened, ...tables.filter((t) => !opened.includes(t))].slice(0, opened.length ? TABLES : TABLES * 2)
-  const others = approving.length + asking + back + replies + voices + todo.length + (wrong ? 1 : 0), dates = todayText(items)
-  const headline = dates.length ? dates : others ? [`有 ${others.toLocaleString()} 件事等你`] : [duties.length ? '今天沒有到期的事' : '要從哪一張表開始？']
+  const others = approving.length + asking + back + replies + voices + todos.length + (wrong ? 1 : 0), dates = todayText(items)
+  const headline = dates.length ? dates : others ? [`有 ${Math.max(total, others).toLocaleString()} 件事等你`] : [duties.length ? '今天沒有到期的事' : '要從哪一張表開始？']
   return (
     <section className="find home" aria-label="首頁">
       <div className="find-body">
@@ -56,12 +58,13 @@ export function Home({ adder, archived, db, tables, opened, viewOf, duties, week
                 {back > 0 && <li><button onClick={onTodo}><strong>你送出的有 {back.toLocaleString()} 件被退回</strong><span className="hint">看原因，改好再送一次</span></button></li>}
                 {replies > 0 && <li><button onClick={onReplies}><strong>你的意見有回覆了</strong><span className="hint">看看會不會改</span></button></li>}
                 {voices > 0 && <li><button onClick={onVoices}><strong>有 {voices.toLocaleString()} 則意見還沒回覆</strong><span className="hint">決定改不改，並告訴提的人</span></button></li>}
-                {todo.map((d) => <Fragment key={d.key}><li><button onClick={d.open}><strong>{d.text}</strong>{d.title && <span className="hint">{d.title}</span>}</button></li>{tools(d)}</Fragment>)}
+                {todo.map((d) => <li key={d.key}><button onClick={d.open}><strong>{d.text}</strong>{d.title && <span className="hint">{d.title}</span>}</button></li>)}
                 {wrong > 0 && <li><button onClick={onTodo}><strong>同事說有資料要改</strong><span className="hint">有 {wrong} 筆</span></button></li>}
                 {week && <li><button onClick={onTodo}><strong>上週整理好了</strong><span className="hint">{week}</span></button></li>}
               </ul>
             )}
             <Today db={db} items={items} />
+            {todos.length > todo.length && <p className="home-lists"><button className="home-all" onClick={onTodo}>看全部要處理的 <b>{total.toLocaleString()}</b></button></p>}
             {lists.length > 0 && <p className="home-lists">{lists.map((d) => <button key={d.key} title={d.title} onClick={d.open}>{d.text} <b>{d.count.toLocaleString()}</b></button>)}</p>}
           </section>
         )}

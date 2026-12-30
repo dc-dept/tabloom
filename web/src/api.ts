@@ -23,6 +23,8 @@ import type { UsageReport } from '../../shared/usage.ts'
 
 /** 登入過期時發出，讓畫面回到登入頁。 */
 export const SIGNED_OUT = 'tabloom:signed-out'
+/** 打開著的時候被移出這個資料庫：畫面上的內容要馬上收掉。 */
+export const REMOVED = 'tabloom:removed'
 
 /** 資料改變後發出，讓提醒重新計算。 */
 export const CHANGED = 'tabloom:changed'
@@ -74,6 +76,7 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   if (res.ok && res.headers.get('content-type')?.match(/^(text\/csv|application\/(gzip|octet-stream))/)) { const blob = await res.blob(); act(method, path); return blob as T }
   const data = await res.json().catch(() => undefined)
   if (res.status === 401 && path !== '/login') dispatchEvent(new Event(SIGNED_OUT))
+  if (res.status === 404 && /^\/databases\/\d+\/(fresh|tables)(\?|$)/.test(path)) dispatchEvent(new Event(REMOVED))
   // 讀到一半被取消或斷線時沒有內容，不能當成成功，不然畫面會拿空的結果去畫。
   signal?.throwIfAborted()
   // 前面的代理伺服器回的錯誤沒有說明，代表 tabloom 沒有收到。

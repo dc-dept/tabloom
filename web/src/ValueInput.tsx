@@ -173,8 +173,8 @@ function SelectInput({ id, field, value, autoFocus, multi, onDone, onChange }: {
   const choose = (o: string) => (multi ? toggle(o) : onChange(o))
   const isNew = q !== '' && addOption !== null && field.kind !== 'person' && !field.fixedOptions && !field.options!.some((o) => o.toLowerCase() === q)
   return (
-    <Picker onDone={onDone} id={id} autoFocus={autoFocus} placeholder={!field.options?.length && addOption && field.kind !== 'person' ? '直接打字' : multi ? '可以挑好幾個' : '挑選'} text={multi ? picked.join('、') : value} picked={multi ? picked : undefined} search={search} onSearch={setSearch}
-      choices={choices} empty={isNew ? null : field.kind === 'person' ? '沒有符合的同事' : field.options!.length || !addOption ? '沒有符合的選項' : '還沒有選項，直接打字就能新增'} clear={value ? '清除' : null}
+    <Picker addTyped={!multi && !field.options?.length} onDone={onDone} id={id} autoFocus={autoFocus} placeholder={!field.options?.length && addOption && field.kind !== 'person' ? '直接打字' : multi ? '可以挑好幾個' : '挑選'} text={multi ? picked.join('、') : value} picked={multi ? picked : undefined} search={search} onSearch={setSearch}
+      choices={choices} empty={isNew ? null : field.kind === 'person' ? '沒有符合的同事' : !addOption ? field.options!.length ? '沒有符合的選項' : '這一欄還沒有選項，要請管理這張表的人先加' : field.options!.length ? '沒有符合的選項' : '還沒有選項，直接打字就能新增'} clear={value ? '清除' : null}
       create={isNew ? { label: `＋ 新增選項「${search.trim()}」`, run: async () => { await addOption(field, search.trim()); choose(search.trim()) } } : null}
       hint={addOption && field.kind !== 'person' && !field.fixedOptions ? '＋ 新增別的選項…' : undefined}
       onPick={(c) => (c ? choose(c.id) : onChange(''))} />
@@ -258,11 +258,13 @@ function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, se
 }
 
 /** 可以打字搜尋的下拉選單。 */
-function Picker({ stale = false, id, autoFocus, placeholder, text, picked, search, choices, empty, clear, create, note, hint, createFirst, onFinish, onDone, onSearch, onOpen, onPick }: {
+function Picker({ stale = false, id, autoFocus, placeholder, text, picked, search, choices, empty, clear, create, note, hint, createFirst, addTyped, onFinish, onDone, onSearch, onOpen, onPick }: {
   onDone?: () => void
   onFinish?: () => void
   /** 先反白「新增」，免得順手按 Enter 挑到只是名字有點像的。 */
   createFirst?: boolean
+  /** 打完沒有按「新增」就離開，也照打的新增。 */
+  addTyped?: boolean
   /** 清單還是上一次打的字找到的。 */
   stale?: boolean
   id?: string; autoFocus?: boolean; placeholder: string; text: string; search: string; hint?: string
@@ -306,7 +308,7 @@ function Picker({ stale = false, id, autoFocus, placeholder, text, picked, searc
   useEffect(() => { if (waiting && !stale) { setWaiting(false); take() } }, [waiting, stale])
 
   return (
-    <div className="link-input" ref={box} onBlur={(e) => { if (!box.current!.contains(e.relatedTarget)) { setOpen(false); onSearch('') } }}>
+    <div className="link-input" ref={box} onBlur={(e) => { if (!box.current!.contains(e.relatedTarget)) { /* 整欄還沒有選項時寫著「直接打字」，打完就離開也算數。 */ if (addTyped && search.trim() && create) add(); else { setOpen(false); onSearch('') } } }}>
       <input id={id} role="combobox" aria-expanded={open} autoFocus={autoFocus} placeholder={open && naming ? '新的名稱' : open && text ? text : placeholder} value={open ? search : text}
         onFocus={() => setOpen(true)} onClick={() => setOpen(true)}
         onChange={(e) => { setOpen(true); setActive(-1); setWaiting(false); onSearch(e.target.value) }}

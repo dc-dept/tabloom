@@ -37,17 +37,26 @@ const mentions = (ref: string, field: Field, many: boolean) => {
   return `select t, btrim(p) as v, lower(btrim(p)) as k from ${ref} t cross join lateral ${many ? `regexp_split_to_table(${text}, '${SEPARATOR}')` : `(select ${text})`} x(p) where btrim(p) <> ''`
 }
 
-/** 對方的每個名稱是哪一筆；同名的有好幾筆時不知道是哪一筆，所以不對應。$1 是使用者指出寫法不同的。 */
-const named = (cat: Catalog, target: Table, label: string) =>
+/** 登記時常打編號而不是名稱，所以對方的編號也拿來對。 */
+const CODE = /(編號|代號|代碼|序號|單號|工號|料號|卡號|型號|財編|員編|統編)$/
+const codesOf = (target: Table) => target.fields.filter((f) => f.kind === 'text' && f.name !== target.labelField && !isBorrowed(f) && !f.formula && !f.primaryKey && CODE.test(f.name)).map((f) => f.name)
+/** 每個編號是哪一筆；名稱已經有的以名稱為準。 */
+const byCode = (cat: Catalog, target: Table, label: string, codes: string[]) =>
+  `select k, min(id) as id, count(distinct id) as n from (${codes.map((c) => `select ${keyOf(c)} as k, ${quote(target.primaryKey!)}::text as id from ${cat.ref(target)} where ${filled(c)}`).join(' union all ')}) c
+    where not exists (select from ${cat.ref(target)} where ${keyOf(label)} = c.k) group by 1`
+
+/** 對方的每個名稱是哪一筆；同名的有好幾筆時不知道是哪一筆，所以不對應。$1 是使用者指出寫法不同的，比編號優先。 */
+const named = (cat: Catalog, target: Table, label: string, codes: string[] = []) =>
   `select ${keyOf(label)} as k, min(${quote(target.primaryKey!)}::text) as id, count(*) as n from ${cat.ref(target)} where ${filled(label)} group by 1
    union all select distinct on (1) lower(btrim(s.value)), s.id, 1 from json_to_recordset($1::json) as s(value text, id text)
-    where not exists (select from ${cat.ref(target)} where ${keyOf(label)} = lower(btrim(s.value)))`
+    where not exists (select from ${cat.ref(target)} where ${keyOf(label)} = lower(btrim(s.value)))
+   ${codes.length ? `union all select * from (${byCode(cat, target, label, codes)}) b where not exists (select from json_to_recordset($1::json) as s(value text) where lower(btrim(s.value)) = b.k)` : ''}`
 
 export async function previewConnect(db: Db, cat: Catalog, table: Table, field: Field, to: string, many = false, same: SameAs[] = []): Promise<ConnectPreview> {
-  const { target, label } = resolve(cat, table, field, to)
+  const { target, label } = resolve(cat, table, field, to), codes = codesOf(target)
   const { rows: [r] } = await db.query<{ found: string; missing: string; ambiguous: string; values: string; several: string; foundSamples: string[] | null; missingSamples: { value: string; rows: number }[] | null; ambiguousSamples: string[] | null }>(
     `with mine as (select k, min(v collate "C") as v, count(*) as rows from (${mentions(cat.ref(table), field, many)}) m group by 1),
-          theirs as (${named(cat, target, label)}),
+          theirs as (${named(cat, target, label, codes)}),
           both_ as (select v, rows, coalesce(n, 0) as n from mine left join theirs using (k))
      select coalesce(sum(rows) filter (where n = 1), 0) as found, coalesce(sum(rows) filter (where n = 0), 0) as missing, coalesce(sum(rows) filter (where n > 1), 0) as ambiguous,
             count(*) filter (where n = 0) as "values", coalesce(sum(rows) filter (where n = 0 and v ~ '${SEPARATOR}'), 0) as several,
@@ -69,14 +78,15 @@ export async function previewConnect(db: Db, cat: Catalog, table: Table, field: 
   const twins = []
   for (const f of both.slice(0, 5)) {
     const { rows } = await db.query<{ name: string; mine: string; theirs: string | null; total: string }>(
-      `with theirs as (${named(cat, target, label)}),
+      `with theirs as (${named(cat, target, label, codes)}),
             pairs as (select btrim(t.${quote(field.name)}::text) as name, nullif(btrim(${textExpr(cat, table, cat.field(table, f.name), 't')}), '') as mine, nullif(btrim(${textExpr(cat, target, f, 'o')}), '') as theirs
               from ${cat.ref(table)} t left join theirs n on n.k = ${keyOf(field.name).replace('btrim(', 'btrim(t.')} and n.n = 1 left join ${cat.ref(target)} o on o.${quote(target.primaryKey!)}::text = n.id)
        select name, mine, theirs, count(*) over () as total from pairs where mine is not null and mine is distinct from theirs order by name, mine limit 30`, [JSON.stringify(same)])
     twins.push({ field: f.name, differ: Number(rows[0]?.total ?? 0), samples: rows.map(({ name, mine, theirs }) => ({ name, mine, theirs })) })
   }
+  const { rows: [any] } = await db.query<{ any: boolean }>(`select exists (select from ${cat.ref(target)} where ${filled(label)}) as any`)
   return {
-    twins, cells: cells.map((c) => c.v), label, found: Number(r!.found), names: r!.foundSamples ?? [], several: Number(r!.several),
+    twins, cells: cells.map((c) => c.v), label, codes, empty: !any!.any, found: Number(r!.found), names: r!.foundSamples ?? [], several: Number(r!.several),
     missing: { rows: Number(r!.missing), values: Number(r!.values), samples: missing },
     ambiguous: { rows: Number(r!.ambiguous), samples: r!.ambiguousSamples ?? [] },
     // 其他欄位一定要填時，只有名稱加不進去。
@@ -107,7 +117,9 @@ async function typedIn(db: Db, cat: Catalog, table: Table, fields: Field[]) {
 
 /** 這些名稱裡，對方剛好各有一筆的是哪些。 */
 async function knownIn(db: Db, cat: Catalog, target: Table, names: string[]) {
-  const { rows } = await db.query<{ k: string }>(`select ${keyOf(target.labelField!)} as k from ${cat.ref(target)} where ${keyOf(target.labelField!)} = any($1) group by 1 having count(*) = 1`, [names])
+  const codes = codesOf(target)
+  const { rows } = await db.query<{ k: string }>(`select ${keyOf(target.labelField!)} as k from ${cat.ref(target)} where ${keyOf(target.labelField!)} = any($1) group by 1 having count(*) = 1
+    ${codes.length ? `union select k from (${byCode(cat, target, target.labelField!, codes)}) b where n = 1 and k = any($1)` : ''}`, [names])
   return new Set(rows.map((r) => r.k))
 }
 const canPick = (t: Table) => !!t.primaryKey && !!t.labelField && !t.limit
@@ -168,7 +180,7 @@ export async function connectField(tx: pg.PoolClient, cat: Catalog, table: Table
   /** 復原時已經知道這幾筆原本挑了哪些，不用名稱對應。 */
   exact: { id: string; links: string[] }[] = [],
   /** 使用者看過提醒，知道這些人會多看到內容。 */ told: string[] = []) {
-  const { target, label } = resolve(cat, table, field, to)
+  const { target, label } = resolve(cat, table, field, to), codes = codesOf(target)
   const ref = cat.ref(table)
   const rule = table.rules.find((r) => ruleFields(r).includes(field.name))
   if (rule) throw new UserError(`這個欄位有一條規則：${ruleText(rule)}。請先到「避免重複或撞期」移除，再改成連結。`, 409)
@@ -203,7 +215,7 @@ export async function connectField(tx: pg.PoolClient, cat: Catalog, table: Table
   const news = add ? preview.seenBy.filter((who) => !told.includes(who)) : []
   if (news.length) throw new UserError(`${news.join('、')} 原本看不到「${table.name}」的部分內容，把名稱加到「${target.name}」後就會看到。請確認後再試一次。`, 409)
   const mine = mentions(ref, field, many)
-  const theirs = named(cat, target, label)
+  const theirs = named(cat, target, label, codes)
   if (add) {
     await tx.query(`insert into ${cat.ref(target)} (${quote(label)})
       select v from (select k, min(v collate "C") as v, min(rank) as rank from (select *, row_number() over () as rank from (${mine}) x) m group by 1) m

@@ -2525,7 +2525,7 @@ test('把打字的欄位改成從已經有的表挑選：先說明對不到哪�
   for (const 客戶 of ['山海', ' 山海 ', '日日', '新的A', '新的a', '同名', null, '  ']) await add('訂單', { 名稱: '單', 客戶, 金額: 1 })
   await ok('POST', url('tables', '訂單', 'views'), { name: '山海的', config: { match: 'all', filters: [{ field: '客戶', op: 'is', value: '山海' }, { field: '客戶', op: 'oneOf', value: '山海、日日' }], sorts: [{ field: '客戶', desc: false }], hidden: [] } })
   const at = (...more: string[]) => url('tables', '訂單', 'fields', '客戶', 'connect', ...more)
-  expect(await ok('POST', at('preview'), { to: '客戶' })).toEqual({
+  expect(await ok('POST', at('preview'), { to: '客戶' })).toEqual({ codes: [], empty: false,
     twins: [], label: '名稱', names: ['山海', '日日'], found: 3, missing: { rows: 2, values: 1, samples: [{ value: '新的A', rows: 2 }] }, ambiguous: { rows: 1, samples: ['同名'] }, several: 0, canAdd: true, seenBy: [], cells: ['新的A', '新的a'] })
   expect((await send('POST', at(), { to: '客戶' })).body.error).toContain('3 筆對不到')
   expect((await send('POST', at(), { to: '客戶', add: true })).body.error).toContain('1 筆對不到')

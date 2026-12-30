@@ -682,6 +682,8 @@ export interface Member {
   userId: string
   email: string
   owner: boolean
+  /** 帳號停用了，不能登入。 */
+  off?: boolean
   connected: boolean
   access: Access | null
   /** 還有沒用過的設定連結，通常是還沒設定密碼。 */
@@ -1177,6 +1179,10 @@ export const canConnect = (f: Field) => !f.primaryKey && !f.readonly && !f.linkT
 export interface ConnectPreview {
   /** 用對方的哪一欄對應。 */
   label: string
+  /** 名稱對不到時，也拿對方的這幾欄（編號）來對。 */
+  codes: string[]
+  /** 對方還沒有任何內容。 */
+  empty: boolean
   found: number
   /** 對到的名稱，舉幾個。 */
   names: string[]

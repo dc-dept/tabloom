@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ACTIONS, POLICY_RANGE, SECRECY, SPEED, STATES, URGENT, type Policy, type Registry, type RegistryRow, type Risk, type RiskCode } from '../../shared/registry.ts'
 import { account } from './api.ts'
 import { useAction } from './dialogs.tsx'
@@ -49,14 +49,17 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
   const [sort, setSort] = useState('')
   const [modal, setModal] = useState<'policy' | 'drill' | null>(null)
   const load = () => account.registry().then((r) => { setData(r); setError('') }, (e: Error) => setError(e.message))
-  useEffect(() => { void load() }, [])
   const check = useAction(async () => { await account.checkRegistry(); await load() }, () => {})
+  useEffect(() => { void load() }, [])
+  const checked = data?.databases.map((d) => d.checkedAt).filter((t) => t !== null).toSorted().at(-1)
+  // 剛剛才改好的事，打開就要看得到，不能還是一小時前的數字。
+  const again = useRef(false)
+  useEffect(() => { if (checked && !again.current) { again.current = true; if (Date.now() - Date.parse(checked) > 60_000) check.run() } }, [checked])
 
   const weight = (d: RegistryRow) => Math.min(...d.risks.map((r) => { const n = URGENT.indexOf(r.code); return n < 0 ? URGENT.length : n }), URGENT.length + 1)
   const shown = data?.databases
     .filter((d) => (!only || (only === 'risk' ? d.risks.length > 0 : d.state === only)) && (!dept || d.dept === dept) && [d.name, d.manager, d.deputy ?? '', d.dept, d.purpose, d.region ?? ''].some((t) => t.toLowerCase().includes(text.trim().toLowerCase())))
     .toSorted((a, b) => (sort === 'size' ? (b.size ?? 0) + b.stored - (a.size ?? 0) - a.stored : sort === 'idle' ? (a.usedAt ?? a.stateAt).localeCompare(b.usedAt ?? b.stateAt) : 0) || weight(a) - weight(b) || b.risks.length - a.risks.length || a.name.localeCompare(b.name, 'zh-TW')) ?? []
-  const checked = data?.databases.map((d) => d.checkedAt).filter((t) => t !== null).toSorted().at(-1)
   const depts = [...new Set(data?.databases.map((d) => d.dept).filter(Boolean))].toSorted((a, b) => a.localeCompare(b, 'zh-TW'))
   const problems = data ? backupProblems(data) : []
   const urgent = data?.databases.filter((d) => d.risks.some((r) => URGENT.includes(r.code))).length ?? 0
@@ -66,9 +69,10 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
       <header>
         <h1>平台總覽</h1>
         <button disabled={check.busy} onClick={() => check.run()}>{check.busy ? '檢查中…' : '重新檢查'}</button>
+        {checked && <span className="hint">{new Date(checked).toLocaleTimeString('zh-TW', { hour: 'numeric', minute: '2-digit' })} 查的</span>}
         <button className="icon" aria-label="關閉" onClick={onClose}>✕</button>
       </header>
-      <Hint>只有系統管理員看得到。這裡看得到由誰負責與用了多少，看不到表格的內容。{checked && `每小時檢查一次，上次是 ${new Date(checked).toLocaleTimeString('zh-TW', { hour: 'numeric', minute: '2-digit' })}。`}</Hint>
+      <Hint>只有系統管理員看得到。這裡看得到由誰負責與用了多少，看不到表格的內容。每小時檢查一次，打開時也會。</Hint>
       {(error || check.error) && <p className="error" role="alert">{error || check.error}</p>}
       <OrderRequests onDone={load} />
       {data && (

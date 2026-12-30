@@ -252,7 +252,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
         {all.map((f, i) => {
           if (hidden(f)) return null
           const id = `record-${i}`
-          const href = linkOf(f, row?.values[f.name])
+          const href = linkOf(f, row?.values[f.name]), part = apart(f, f.name in draft ? draft[f.name] : row?.values[f.name])
           return (
             <div className="record-field" data-field={f.name} data-half={halves.has(f.name) || undefined} key={f.name} onFocus={() => { if (!f.readonly) setFocused(f.name) }} onBlur={() => setFocused(null)}>
               <label htmlFor={pills.has(f.name) ? undefined : id}>{f.name}
@@ -269,13 +269,13 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
                 ? <output id={id}>{row && (f.kind === 'file' ? <Attachments value={row.values[f.name]} tab /> : pictureOf(f, row.values[f.name]) ? <Thumb value={pictureOf(f, row.values[f.name])!} title={`${rowTitle(table, row)}：${f.name}`} /> : href ? <a href={href} target="_blank" rel="noopener noreferrer">{namedLink(f, row.values[f.name])?.name ?? display(f, row)}</a> : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : display(f, row))}</output>
                 : pills.has(f.name)
                 ? <OptionPills field={f} value={String((f.name in draft ? draft[f.name] : row?.values[f.name]) ?? '')} onNew={makeOption && !f.fixedOptions ? (option) => { setError(''); return makeOption(f, option).catch((e: Error) => { setError(e.message); throw e }) } : undefined} onChange={(v) => setDraft((now) => ({ ...now, [f.name]: v }))} />
-                : <ValueInput self={f.linkTable === table.name ? row?.id ?? undefined : undefined} id={id} field={f} autoFocus={f === first} value={f.name in draft ? draft[f.name]! : row?.values[f.name] ?? null}
+                : <ValueInput self={f.linkTable === table.name ? row?.id ?? undefined : undefined} id={id} field={f} autoFocus={f === first} value={part ? part.url : f.name in draft ? draft[f.name]! : row?.values[f.name] ?? null}
                     label={f.name in labels ? labels[f.name] : row?.labels[f.name]}
                     onChange={(v, label) => {
                       // 新增選項要等伺服器，這段時間填的別格不能被舊的內容蓋掉。
                       // 選過領用之後只改數量，還是領用。
                       const out = isInOut(table, f, tables) && /^\d/.test(String(v ?? '')) && (sided[f.name] ?? (String(row?.values[f.name] ?? '').startsWith('-') ? 'out' : 'in')) === 'out'
-                      setDraft((now) => ({ ...now, [f.name]: out ? `-${v}` : v }))
+                      setDraft((now) => ({ ...now, [f.name]: out ? `-${v}` : part && v ? `${part.name} ${v}` : v }))
                       if (f.linkTable) setLabels((now) => ({ ...now, [f.name]: label ?? null }))
                     }} />}
               {(f.kind === 'text' || f.kind === 'longtext') && PICTURES.test(f.name) && !f.readonly && canEdit && <Peek key={String(f.name in draft ? draft[f.name] : row?.values[f.name])} url={linkOf(f, f.name in draft ? draft[f.name] : row?.values[f.name])} />}
@@ -292,6 +292,14 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
                     <Stock table={table} field={f} tables={tables} id={(n) => (n in draft ? draft[n] : row?.values[n]) ?? null} change={undecided === f || !/\d/.test(now) ? null : Number(now) - (row ? Number(row.values[f.name] ?? 0) : 0)} round={round} />
                   </span>
                 )
+              })()}
+              {canEdit && f.kind === 'number' && !f.readonly && (() => {
+                // 進貨、領用各一欄的：寫在正在填的那一欄下面，都還沒填就只寫在領用下面，不要說兩次。
+                const way = stockOf(table, f, tables)?.way
+                if (!way) return null
+                const at = (name: string) => String(name in draft ? draft[name] ?? '' : row?.values[name] ?? '').trim(), filled = (name: string) => /\d/.test(at(name))
+                const other = table.fields.some((x) => x !== f && x.kind === 'number' && filled(x.name) && stockOf(table, x, tables)?.way)
+                return (filled(f.name) || way < 0 && !other) && <Stock table={table} field={f} tables={tables} id={(n) => (n in draft ? draft[n] : row?.values[n]) ?? null} change={way * (Number(at(f.name) || 0) - (row ? Number(row.values[f.name] ?? 0) : 0)) || null} round={round} />
               })()}
               {f.linkTable && !isBorrowed(f) && row && !(f.name in draft) && row.values[f.name] && tables.some((t) => t.name === f.linkTable && t.primaryKey) && (
                 <span className="jump">打開{linkedOf(f, row).map(([to, name]) => <a key={to} href={linkTo(db, f.linkTable!, to)} {...jump}>「{name}」</a>)}</span>
@@ -390,6 +398,12 @@ function Stock({ table, field, tables, id, change, round }: { table: Table; fiel
   const now = Number(found.row.values[stock.left.name] ?? 0), unit = stock.unit ? ` ${display(stock.unit, found.row)}` : ''
   const text = (n: number) => `${Number(n.toFixed(6)).toLocaleString()}${unit}`
   return <span className="hint" role="status">{rowTitle(stock.table, found.row)}現在剩 {text(now)}{change ? `，存好後剩 ${text(now + change)}` : ''}</span>
+}
+
+/** 有名稱的連結拆成名稱與網址，兩格各放各的；網址改到一半也算。 */
+const apart = (field: Field, v: CellValue | undefined) => {
+  const m = field.kind === 'text' && typeof v === 'string' ? /^([^\n]{1,60}?)[ \t\u3000]+((?:https?:\/\/|www\.)\S*)$/i.exec(v) : null
+  return m && !/https?:\/\//i.test(m[1]!) ? { name: m[1]!, url: m[2]! } : null
 }
 
 /** 貼上網址後，取一個看得懂的名稱；表格裡就只顯示名稱。 */

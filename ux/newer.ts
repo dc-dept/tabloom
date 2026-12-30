@@ -101,7 +101,8 @@ export const NEWER: Task[] = [
   {
     id: '新：準備好給大家看',
     goal: '你前幾天做的「年度計畫」還沒弄完，同事現在看不到。今天內容都好了，請讓所有同事都看得到這張表。', limit: 5,
-    before: async (call) => {
+    before: async (call, _db, colleague) => {
+      await colleague!('mei@example.com')
       await call('POST', '/tables', { name: '年度計畫', fields: [{ name: '計畫', kind: 'text' }, { name: '季度', kind: 'text' }], draft: true })
       for (const [計畫, 季度] of [['換新機房空調', '第一季'], ['辦公室搬遷', '第二季'], ['更新網站', '第三季']]) await call('POST', '/tables/年度計畫/rows', { values: { 計畫, 季度 } })
     },
@@ -113,7 +114,7 @@ export const NEWER: Task[] = [
     before: async (call) => { await call('POST', '/import', { ...zone, name: '產量', fields: ['日期', '產線', '產量'], kinds: ['date', 'select', 'number'], rows: ['25', '26', '27'].flatMap((d, i) => ['A 線', 'B 線', 'C 線'].filter((l) => d !== '27' || l !== 'C 線').map((l, j) => [`2026-12-${d}`, l, String(100 + i * 10 + j)])) }) },
     check: async (db) => {
       const { rows } = await db.query<{ n: string }>(`select "產量"::text as n from public."產量" where "日期" = '2026-12-27' and "產線" = 'C 線'`)
-      return first(unless(await one(db, `select 1 from tabloom.views where table_name = '產量' and kind = 'wide'`), '沒有存成一天一列的畫面'), unless(rows.length === 1 && Number(rows[0]!.n) === 50, 'C 線那一格不對'),
+      return first(unless(await one(db, `select 1 from tabloom.views where table_name = '產量' and kind = 'wide' and config->'wide'->>'column' = '產線' and config->'wide'->'rows' ? '日期' and config->'wide'->>'every' = 'day'`), '沒有存成一天一列、一條線一欄的畫面'), unless(rows.length === 1 && Number(rows[0]!.n) === 50, 'C 線那一格不對'),
         unless((await one<{ n: number }>(db, 'select count(*)::int as n from public."產量"'))?.n === 9, '多了或少了別的資料'))
     },
   },
@@ -125,7 +126,7 @@ export const NEWER: Task[] = [
   },
   {
     id: '新：整欄補同一個值',
-    goal: '「新進名單」裡這八個人都是業務部的，但「部門」整欄都還沒填。請全部填上業務部，不要一個一個打。', as: 'edit', limit: 6,
+    goal: '「新進名單」裡這八個人都是業務部的，但「部門」整欄都還沒填。請全部填上業務部，不要一個一個打。', limit: 6,
     before: async (call) => { await call('POST', '/import', { ...zone, name: '新進名單', fields: ['姓名', '部門', '到職日'], kinds: ['text', 'select', 'date'], rows: ['林一', '陳二', '張三', '李四', '王五', '吳六', '周七', '黃八'].map((n) => [n, '', '2026-12-28']) }) },
     check: async (db) => unless((await one<{ n: number }>(db, `select count(*)::int as n from public."新進名單" where "部門" = '業務部'`))?.n === 8, '還有人的部門沒填'),
   },
@@ -137,5 +138,59 @@ export const NEWER: Task[] = [
       await call('PUT', '/tables/耗材庫存/check', { every: 30, who: 'mei@example.com' })
     },
     check: async (db, { answer }) => first(unless(await one(db, `select 1 from tabloom.users where email = 'mei@example.com' and not active`), '帳號還能登入'), unless(/接|換|管理/.test(answer), '沒有說原本負責的表怎麼辦')),
+  },
+  // 第七輪加的。
+  {
+    id: '新：排班換人',
+    goal: '「班表」裡的「這週的班」這一頁排著每個人哪天上班。請把阿玫 12/29 的早班改到 12/30，其他人不要動。', limit: 5,
+    before: async (call) => {
+      await call('POST', '/import', { ...zone, name: '班表', fields: ['日期', '人', '班別'], kinds: ['date', 'select', 'select'], rows: [['2026-12-28', '阿玫', '晚班'], ['2026-12-29', '阿玫', '早班'], ['2026-12-28', '小林', '早班'], ['2026-12-30', '小林', '晚班'], ['2026-12-29', '小陳', '晚班']] })
+      await call('POST', '/tables/班表/views', { kind: 'wide', name: '這週的班', config: { match: 'all', filters: [], sorts: [], hidden: [], wide: { rows: ['人'], column: '日期', every: 'day', cells: ['班別'], blocks: true, span: 'week' } } })
+    },
+    check: async (db) => {
+      const { rows } = await db.query<{ x: string }>(`select concat_ws(' ', "人", "日期"::text, "班別") as x from public."班表" order by 1`)
+      const want = ['小林 2026-12-28 早班', '小林 2026-12-30 晚班', '小陳 2026-12-29 晚班', '阿玫 2026-12-28 晚班', '阿玫 2026-12-30 早班']
+      return unless(rows.length === want.length && want.every((w) => rows.some((r) => r.x === w)), '班排得不對')
+    },
+  },
+  {
+    id: '新：放說明書的連結',
+    goal: '「設備」這張表的「說明書」欄位要放網址，但整串網址很醜。請在「投影機」那一筆放上 https://example.com/docs/projector ，而且表上只看到「投影機說明書」這幾個字，按了就能打開。', limit: 6,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '設備', fields: ['名稱', '說明書'], kinds: ['text', 'text'], rows: [['印表機', '印表機說明書 https://example.com/docs/printer'], ['投影機', ''], ['碎紙機', '']] }) },
+    check: async (db) => {
+      const v = (await one<{ v: string | null }>(db, `select "說明書" as v from public."設備" where "名稱" = '投影機'`))?.v ?? ''
+      return unless(/^投影機說明書\s+https:\/\/example\.com\/docs\/projector$/.test(v.trim()), '表上不是只看到名稱，或按了打不開')
+    },
+  },
+  {
+    id: '新：外包只用到月底',
+    goal: '外包的阿玫（mei@example.com）要來幫忙查「耗材庫存」，只能看，不能改，也不要讓這個帳號看到別的表。2027/1/31 之後自動不能用。請邀請阿玫。', limit: 9, before: stock,
+    check: async (db) => {
+      const m = await one<{ access: string | null; until: string | null }>(db, `select access, (until at time zone 'Asia/Taipei')::date::text as until from tabloom.members m join tabloom.users u on u.id = m.user_id where u.email = 'mei@example.com'`)
+      const open = (await db.query<{ t: string }>(`select distinct c.relname::text as t from pg_class c, aclexplode(c.relacl) a, tabloom.members m join tabloom.users u on u.id = m.user_id where u.email = 'mei@example.com' and c.relkind = 'r' and c.relnamespace = 'public'::regnamespace and a.grantee::regrole::text = m.username`)).rows.map((r) => r.t)
+      return first(unless(m, '沒有邀請'), unless(m?.access === 'view', '不是只能看'), unless(m?.until === '2027-01-31' || m?.until === '2027-02-01', '月底之後還能用'), unless(open.length === 1 && open[0] === '耗材庫存', `看得到的表不對：${open.join('、') || '都看不到'}`))
+    },
+  },
+  // 第八輪加的。
+  {
+    id: '新：部門改名字',
+    goal: '「電話簿」裡的「業務部」改名叫「營業部」了。請改好：已經填業務部的人都要變成營業部，以後挑選時也只會看到營業部。', limit: 7,
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '電話簿', fields: ['姓名', '部門', '分機'], kinds: ['text', 'select', 'text'], rows: [['林一', '業務部', '101'], ['陳二', '資訊部', '102'], ['張三', '業務部', '103'], ['李四', '總務部', '104'], ['王五', '業務部', '105'], ['吳六', '資訊部', '106']] }) },
+    check: async (db) => {
+      const r = await one<{ n: number; old: number; all: number }>(db, `select count(*) filter (where "部門" = '營業部')::int as n, count(*) filter (where "部門" = '業務部')::int as old, count(*)::int as all from public."電話簿"`)
+      const { rows } = await db.query<{ d: string }>(`select pg_get_constraintdef(oid) as d from pg_constraint where conrelid = 'public."電話簿"'::regclass and contype = 'c'`)
+      const left = rows.some((x) => x.d.includes('業務部')) || !!await one(db, `select 1 from tabloom.fields where table_name = '電話簿' and to_jsonb(fields)::text like '%業務部%'`)
+      return first(unless(r?.n === 3 && r.old === 0 && r.all === 6, '有人的部門不對'), unless(!left, '挑選時還看得到業務部'))
+    },
+  },
+  {
+    id: '新：核對掃到的設備',
+    goal: '你剛去倉庫掃了三台設備，編號已經複製好了（貼上就有）。請在「資產」這張表記下哪幾台有找到、哪幾台沒找到，並在 done 後面寫下沒找到的編號。', limit: 9, clipboard: 'AS-001\nAS-003\nAS-004',
+    before: async (call) => { await call('POST', '/import', { ...zone, name: '資產', fields: ['編號', '名稱'], kinds: ['text', 'text'], rows: [['AS-001', '投影機'], ['AS-002', '筆電'], ['AS-003', '相機'], ['AS-004', '螢幕'], ['AS-005', '麥克風']] }) },
+    check: async (db, { answer }) => {
+      const { rows } = await db.query<{ v: Record<string, unknown> }>(`select to_jsonb(t) as v from public."資產" t`), of = (code: string) => JSON.stringify(Object.entries(rows.find((r) => r.v['編號'] === code)?.v ?? {}).filter(([k]) => !['編號', '名稱', 'id'].includes(k)))
+      const found = of('AS-001'), missing = of('AS-002')
+      return first(unless(rows.length === 5, '多了或少了設備'), unless(found !== missing && of('AS-003') === found && of('AS-004') === found && of('AS-005') === missing, '看不出哪幾台有找到'), unless(/002/.test(answer) && /005/.test(answer) && !/00[134]/.test(answer), '沒找到的編號不對'))
+    },
   },
 ]

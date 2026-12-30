@@ -99,17 +99,29 @@ export const deeperIn = (from: Table, tables: Table[]) => (!from.can.alter || !f
     return from.fields.some((x) => x.name === name) ? [] : [{ name, rollup, of: f.name }]
   })))))
 
-/** 進出的數量加到哪一張表的哪一欄，登記時才能說現在剩多少。 */
+/**
+ * 進出的數量加到哪一張表的哪一欄，登記時才能說現在剩多少。
+ * way 是這一欄怎麼算進去：進貨、領用各一欄再相減的，各自是加或減；只有一欄、有正有負的沒有 way。
+ */
 export const stockOf = (table: Pick<Table, 'name'>, f: Field, tables: Table[]) => {
   for (const t of tables) {
-    const left = t.fields.find((x) => x.rollup?.table === table.name && !x.rollup.during && !x.rollup.only && x.rollup.total?.op === 'sum' && x.rollup.total.field === f.name)
-    if (left && t.fields.some((x) => FLOOR.test(x.name))) return { table: t, left, link: left.rollup!.link, unit: t.fields.find((x) => /單位$/.test(x.name)) }
+    const sums = t.fields.filter((x) => x.rollup?.table === table.name && !x.rollup.during && !x.rollup.only && x.rollup.total?.op === 'sum'), sum = sums.find((x) => x.rollup!.total!.field === f.name)
+    if (!sum || !t.fields.some((x) => FLOOR.test(x.name))) continue
+    const at = { table: t, link: sum.rollup!.link, unit: t.fields.find((x) => /單位$/.test(x.name)) }
+    // 剩多少是兩個合計加減出來的。
+    for (const left of t.fields) {
+      const steps = left.formula && [{ op: '+', field: left.formula.first }, ...left.formula.steps], mine = steps?.find((s) => s.field === sum.name)
+      if (steps && mine && steps.every((s) => s.op === '+' || s.op === '-') && steps.some((s) => s !== mine && sums.some((x) => x.name === s.field))) return { ...at, left, way: mine.op === '-' ? -1 : 1 }
+    }
+    return { ...at, left: sum, way: undefined }
   }
   return null
 }
-/** 別張表用這一欄加出「還剩多少」時，領用的要填負的；填成正的，剩下的反而變多。 */
-export const isInOut = (table: Pick<Table, 'name'>, f: Field, tables: Table[]) => f.kind === 'number' && !f.readonly
-  && stockOf(table, f, tables) !== null
+/** 別張表用這一欄加出「還剩多少」時，領用的要填負的；填成正的，剩下的反而變多。進貨、領用各有一欄的不必。 */
+export const isInOut = (table: Pick<Table, 'name'>, f: Field, tables: Table[]) => {
+  const stock = f.kind === 'number' && !f.readonly ? stockOf(table, f, tables) : null
+  return !!stock && stock.way === undefined
+}
 
 /** 「上次點檢」這類欄位記的是哪件事；看不出來就是空的。 */
 export const routineOf = (name: string) => /^(?:上次|上一次|前次)(?!的?日期|的?時間)(.+?)(?:的?日期|的?時間|日)?$/.exec(name)?.[1] ?? ''

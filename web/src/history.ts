@@ -68,17 +68,20 @@ export function useHistory(db: string, table: string) {
 
   /** 記下已經完成的修改。 */
   const record = useCallback((undo: Change | null) => { recordFor(db, table, undo); render((n) => n + 1) }, [db, table])
-  const apply = useCallback(async (change: Change) => {
-    const { saving } = stacksOf(db, table), save = api.change(table, change).then((result) => { record(result.undo); return result }).finally(() => { saving.delete(save) })
-    saving.add(save)
-    return save
-  }, [api, db, table, record])
+  /** 正在存的修改，存好並記下來才算完；這時候按復原，要復原的就是它。 */
+  const track = useCallback(<T,>(work: Promise<T>) => {
+    const { saving } = stacksOf(db, table), done = () => { saving.delete(work) }
+    saving.add(work)
+    work.then(done, done)
+    return work
+  }, [db, table])
+  const apply = useCallback((change: Change) => track(api.change(table, change).then((result) => { record(result.undo); return result })), [api, table, record, track])
 
   /** 被規則擋下時，要說清楚是這一步沒有成功。 */
   const step = (from: Step[], to: Step[]) => run(from, to).catch((e: Error) => { e.message = `${from === s.undo ? '沒有復原' : '沒有重做'}：${e.message}`; throw e })
   const run = async (from: Step[], to: Step[]): Promise<Stepped | null> => {
     // 剛改完馬上按復原：等存好才知道最後一步是哪一個，不然會去還原更早的那一步。
-    await Promise.allSettled(s.saving)
+    while (s.saving.size) await Promise.allSettled(s.saving)
     const change = from.pop()
     if (!change) return null
     // 失敗的那一步直接丟掉，例如欄位已經刪除，否則會一直卡在同一步。
@@ -97,8 +100,10 @@ export function useHistory(db: string, table: string) {
     return { ...result, undone: from === s.undo ? changeText(change) : '' }
   }
   return {
-    apply, record,
+    apply, record, track,
     undo: s.undo.length ? () => step(s.undo, s.redo) : null,
+    /** 修改還沒存好就按復原時，等存好再復原它；沒有正在存的就是 null。 */
+    undoLater: () => (s.saving.size ? () => step(s.undo, s.redo) : null),
     /** 下一次復原會動到什麼。 */
     undoes: s.undo.length ? changeText(s.undo.at(-1)!) : '',
     redo: s.redo.length ? () => step(s.redo, s.undo) : null,

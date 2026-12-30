@@ -186,6 +186,8 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
   const [sel, setSel] = useState<Pos | null>(null)
   // 選取範圍的另一個角；沒有範圍時和 sel 相同。
   const [anchor, setAnchor] = useState<Pos | null>(null)
+  /** 按 Ctrl+A 全選之前停在哪一格；接著打字還是寫在那裡，和 Excel 一樣。 */
+  const [held, setHeld] = useState<Pos | null>(null)
   const [edit, setEdit] = useState<Edit | null>(null)
   /** 現在打開的那一格；圖片傳完時才問，那時可能已經換了一格。 */
   const opened = useRef(edit)
@@ -206,9 +208,11 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
   const from = pos && clamp(anchor ?? pos)
   const range = pos && from && { r1: Math.min(pos.r, from.r), r2: Math.max(pos.r, from.r), c1: Math.min(pos.c, from.c), c2: Math.max(pos.c, from.c) }
   const inRange = (r: number, c: number) => range !== null && r >= range.r1 && r <= range.r2 && c >= range.c1 && c <= range.c2
-  const select = (p: Pos, extend = false) => { setSel(p); if (!extend) setAnchor(p) }
+  // 選了一塊時，打字、Enter 都是改開始選的那一格，不是最後拉到的那一格。
+  const active = held && inRange(held.r, held.c) ? held : from
+  const select = (p: Pos, extend = false) => { setHeld(null); setSel(p); if (!extend) setAnchor(p) }
   // 讓同事知道自己在哪一格。新增的還沒有編號，別人的畫面上也沒有那一列。
-  const mine = edit ? { row: edit.row, c: edit.c } : pos && { row: rows[pos.r], c: pos.c }
+  const mine = edit ? { row: edit.row, c: edit.c } : active && { row: rows[active.r], c: active.c }
   usePlace('grid', canEdit && mine?.row?.id && fields[mine.c] ? { row: mine.row.id, field: fields[mine.c]!.name, editing: !!edit } : null)
   // 用 Tab 一路往右填，按 Enter 就回到開始的那一欄，接著填下一筆。
   const tabFrom = useRef<number | null>(null)
@@ -230,6 +234,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
     const [r, far] = [find(was.pos.r), find(was.from.r)]
     if (r === was.pos.r && far === was.from.r) return
     const next = r < 0 ? null : { r, c: was.pos.c }
+    setHeld(null)
     setSel(next)
     setAnchor(next && far - r === was.from.r - was.pos.r ? { r: far, c: was.from.c } : next)
   })
@@ -403,20 +408,21 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
   }
 
   const onGridKey = (e: React.KeyboardEvent) => {
-    if (edit || !pos || e.target !== grid.current) return
+    if (edit || !pos || !active || e.target !== grid.current) return
     const move = (dr: number, dc: number) => {
       e.preventDefault()
       if (e.key !== 'Tab') tabFrom.current = null
-      select(clamp({ r: pos.r + dr, c: pos.c + dc }), e.shiftKey && e.key !== 'Tab')
+      const extend = e.shiftKey && e.key !== 'Tab', at = extend ? pos : active
+      select(clamp({ r: at.r + dr, c: at.c + dc }), extend)
     }
-    const field = fields[pos.c]!
+    const field = fields[active.c]!
     // 和 Excel 一樣，按著 Ctrl 直接到最邊緣；最下面那一列空白的不算。
-    const far = e.ctrlKey || e.metaKey
+    const far = e.ctrlKey || e.metaKey, at = e.shiftKey ? pos : active
     switch (e.key) {
-      case 'ArrowUp': return move(far ? -pos.r : -1, 0)
-      case 'ArrowDown': return move(far ? Math.max(0, rows.length - 1 - pos.r) : 1, 0)
-      case 'ArrowLeft': return move(0, far ? -pos.c : -1)
-      case 'ArrowRight': return move(0, far ? last.c - pos.c : 1)
+      case 'ArrowUp': return move(far ? -at.r : -1, 0)
+      case 'ArrowDown': return move(far ? Math.max(0, rows.length - 1 - at.r) : 1, 0)
+      case 'ArrowLeft': return move(0, far ? -at.c : -1)
+      case 'ArrowRight': return move(0, far ? last.c - at.c : 1)
       // 往下填滿：選取範圍的第一列，填到下面每一列。
       case 'd': if (far) {
         e.preventDefault()
@@ -427,29 +433,30 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
       } else break
       // 到了邊界就讓 Tab 離開表格，鍵盤使用者才不會被困住。
       case 'Tab': {
-        const next = pos.c + (e.shiftKey ? -1 : 1)
+        const next = active.c + (e.shiftKey ? -1 : 1)
         return next < 0 || next >= fields.length ? undefined : move(0, e.shiftKey ? -1 : 1)
       }
       // 勾選格按 Enter 和 Excel 一樣往下走，要勾選按空白鍵；不然填完一路按下去會勾到不該勾的。
-      case 'Enter': if (field.kind === 'checkbox' && rows[pos.r]) return move(e.shiftKey ? -1 : 1, 0); e.preventDefault(); return startEdit(pos)
-      case 'F2': e.preventDefault(); return startEdit(pos)
+      case 'Enter': if (field.kind === 'checkbox' && rows[active.r]) return move(e.shiftKey ? -1 : 1, 0); e.preventDefault(); return startEdit(active)
+      case 'F2': e.preventDefault(); return startEdit(active)
       case ' ':
-        if (field.kind !== 'checkbox' && !rows[pos.r]) return
+        if (field.kind !== 'checkbox' && !rows[active.r]) return
         e.preventDefault()
-        return field.kind === 'checkbox' ? startEdit(pos) : openAt(rows[pos.r]!, field)
+        return field.kind === 'checkbox' ? startEdit(active) : openAt(rows[active.r]!, field)
       case 'Delete': case 'Backspace':
         e.preventDefault()
         if (canEdit) wipe(rows.slice(range!.r1, range!.r2 + 1), fields.slice(range!.c1, range!.c2 + 1))
         return
       case 'a': if (e.ctrlKey || e.metaKey) {
         e.preventDefault()
+        setHeld(active)
         setAnchor({ r: 0, c: 0 })
         return setSel({ r: Math.max(0, rows.length - 1), c: last.c })
       }
     }
     // 直接打字就開始編輯。同步顯示輸入框，讓這次按鍵（包含中文輸入法）落在裡面。
     const typing = (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) || e.key === 'Process' || e.keyCode === 229
-    if (typing && !['checkbox', 'image', 'file', 'other'].includes(field.kind)) flushSync(() => startEdit(pos, true))
+    if (typing && !['checkbox', 'image', 'file', 'other'].includes(field.kind)) flushSync(() => startEdit(active, true))
   }
 
   /** 正在上傳的格子。 */
@@ -483,13 +490,13 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
   }
 
   const onPasteCells = (e: ClipboardEvent) => {
-    const active = document.activeElement
+    const focused = document.activeElement
     const text = e.clipboardData?.getData('text/plain')
-    const at = edit ?? pos
+    const at = edit ?? active
     // 從網頁或截圖複製的圖片沒有文字；Excel 的格子兩種都有，那是要貼內容。
-    const pasted = !text && !edit && at && active === grid.current ? [...e.clipboardData?.files ?? []] : []
+    const pasted = !text && !edit && at && focused === grid.current ? [...e.clipboardData?.files ?? []] : []
     if (pasted.length) { e.preventDefault(); return put(at!.r, at!.c, pasted) }
-    if (!at || !text || !(edit ? grid.current!.contains(active) : active === grid.current)) return
+    if (!at || !text || !(edit ? grid.current!.contains(focused) : focused === grid.current)) return
     // 正在編輯格子時，只有多格的內容才當成表格貼上。
     if (edit && !text.includes('\t') && !(text.trimEnd().includes('\n') && fields[edit.c]!.kind !== 'longtext')) return
     e.preventDefault()
@@ -671,7 +678,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
       </td>
       {fields.map((f, c) => {
         const editing = edit?.c === c && keyOf(edit.row) === keyOf(row)
-        const selected = pos?.r === r && pos.c === c
+        const selected = active?.r === r && active.c === c
         const editable = !f.readonly && (row ? canEdit : canAppend) && !across?.fixed(row, f), crowd = row && across?.crowd(row, f)
         const peer = row?.id && <PeerCell row={row.id} field={f.name} below={r === 0} end={c === fields.length - 1} />
         return (

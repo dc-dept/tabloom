@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { firstSheet, openBook, otherSheets } from '../../shared/book.ts'
 import { fieldNames, kindsForNew } from '../../shared/csv.ts'
 import { fillIn, matchFields } from '../../shared/match.ts'
@@ -72,6 +72,9 @@ export function ImportDialog({ onBooks, into, db, manager, tables = [], reload, 
   const [checked, setChecked] = useState<ImportResult | null>(null)
   // 用哪個欄位找出已經在表格裡的同一筆；空字串表示全部當成新的。
   const [match, setMatch] = useState('')
+  // 檢查完最要緊的那一段常在下面，捲到看得見才不會照著按鈕就按。
+  const form = useRef<HTMLFormElement>(null)
+  useEffect(() => { if (checked) form.current?.querySelector('[data-first]')?.scrollIntoView({ block: 'center' }) }, [checked])
   // 看過之後決定不要放進去的列。
   const [skip, setSkip] = useState<number[]>([])
 
@@ -191,7 +194,7 @@ export function ImportDialog({ onBooks, into, db, manager, tables = [], reload, 
 
   return (
     <Dialog use="import" title={table ? `匯入檔案到「${table.name}」` : '匯入 Excel 或 CSV'} onClose={onClose} wide>
-      <form onSubmit={(e) => { e.preventDefault(); if (checked) commit.run(); else if (file) check.run(match) }}>
+      <form ref={form} onSubmit={(e) => { e.preventDefault(); if (checked) commit.run(); else if (file) check.run(match) }}>
         {!file ? <>
           <label>{open.busy ? '讀取中…' : `Excel 或 CSV 檔${onBooks ? '，可以一次選好幾個' : ''}，10 MB 以內（有圖片 100 MB）`}
             <FilePick accept={SHEET_TYPES} autoFocus disabled={open.busy} onPick={(picked) => open.run(picked)} onMany={onBooks} />
@@ -282,9 +285,8 @@ export function ImportDialog({ onBooks, into, db, manager, tables = [], reload, 
               </div>
             )}
             {checked?.existing && (
-              <div className="notice warn" role="status">
+              <div className="notice warn" role="status" data-first>
                 <strong>檔案裡有 {checked.existing.count.toLocaleString()} 筆{checked.existing.field ? `的「${checked.existing.field}」` : '，整筆的內容都'}已經在表格裡。</strong>直接匯入會變成兩份。{!checked.existing.field && '沒有一欄能認出是哪一筆，所以不能更新。'}
-                {checked.existing.field && <div className="inline"><button type="button" className="primary" disabled={busy} onClick={() => check.run(checked.existing!.field!)}>更新原有的資料</button></div>}
               </div>
             )}
             {match && table && (
@@ -296,7 +298,7 @@ export function ImportDialog({ onBooks, into, db, manager, tables = [], reload, 
               </label>
             )}
             {checked?.merge && (
-              <div className="outcome" role="status">
+              <div className="outcome" role="status" data-first>
                 <Tallies list={[[checked.merge.updated, '更新', 'main'], [checked.merge.added, '新增', 'main'], [checked.merge.same, '內容相同'], [checked.merge.untouched, '不在檔案裡，不動']]} />
                 <details>
                   <summary>哪些不會動</summary>
@@ -315,11 +317,11 @@ export function ImportDialog({ onBooks, into, db, manager, tables = [], reload, 
             )}
             {checked?.newNames && <NewNamesNote list={checked.newNames} add={addNames} onAdd={(add) => { setAddNames(add); check.run(match, add) }} />}
             {checked && (checked.blanked > 0 ? (
-              <div className="notice warn" role="status">
+              <div className="notice warn" role="status" data-first>
                 <strong>有 {checked.blanked.toLocaleString()} 格不符合欄位類型</strong>，匯入後會變成空白，例如：
                 <ul>{checked.samples.map((s, i) => <li key={i}>第 {s.row} 筆的「{s.field}」：{s.value}</li>)}</ul>
               </div>
-            ) : !checked.merge && !checked.existing && <div className="notice" role="status" ref={(e) => { e?.scrollIntoView({ block: 'center' }) }}>✓ 檢查完成，{checked.rows.toLocaleString()} 筆都可以匯入。按下面的「匯入 {checked.rows.toLocaleString()} 筆」才會真的放進去。</div>)}
+            ) : !checked.merge && !checked.existing && <div className="notice" role="status" data-first>✓ 檢查完成，{checked.rows.toLocaleString()} 筆都可以匯入。按下面的「匯入 {checked.rows.toLocaleString()} 筆」才會真的放進去。</div>)}
           </>
         )}
         {error && <p key={error} className="error" role="alert" ref={(e) => { e?.scrollIntoView({ block: 'end' }) }}>{error}</p>}
@@ -330,6 +332,8 @@ export function ImportDialog({ onBooks, into, db, manager, tables = [], reload, 
               : <button className={checked.blanked ? 'danger' : checked.existing ? '' : 'primary'} disabled={busy || (checked.merge && checked.merge.updated + checked.merge.added <= skip.length)}>
                 {commit.busy ? working || '匯入中…' : checked.merge ? (skip.length ? `更新表格，跳過 ${skip.length.toLocaleString()} 筆` : '更新表格') : `${checked.existing ? '仍然全部新增，' : '匯入 '}${checked.rows.toLocaleString()} 筆${checked.blanked ? `，清空 ${checked.blanked.toLocaleString()} 格` : ''}`}
               </button>}
+          {/* 直接新增會重複，所以更新才是主要的按鈕，而且一定看得到。 */}
+          {checked?.existing?.field && <button type="button" className="primary" disabled={busy} onClick={() => check.run(checked.existing!.field!)}>更新原有的資料</button>}
         </div>
       </form>
     </Dialog>

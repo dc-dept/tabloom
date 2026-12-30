@@ -6,7 +6,7 @@ import { Dialog, Hint } from './ui.tsx'
 
 /** 兩種狀態各是做什麼用的；建立時、狀態視窗與說明都用同一句。 */
 export const STAGES = {
-  draft: { name: '草稿', what: '還在準備，只有你和邀請的人看得到' },
+  draft: { name: '草稿', what: '還在準備，只有你、邀請的人和管理者看得到' },
   live: { name: '正式', what: '開始給大家用，看得到什麼照各自的權限' },
 } as const
 
@@ -121,7 +121,7 @@ export function StageDialog({ table, stale, onHand, onDelete, onClose, onDone }:
             {alone.length > 0 && <Hint>留在草稿的，大家在這張表看不到連過去的內容。</Hint>}
           </fieldset>
         )}
-        <p>變成正式後，{will.length ? `${listed(will)} 就看得到` : '之後邀請的同事就看得到'}{apps.length ? `，給其他程式用的${quoted(apps)}也讀得到` : ''}。</p>
+        <p>變成正式後，{will.length ? `${will.length} 位同事就看得到：${listed(will)}` : '同事就看得到。現在還沒有邀請別人，之後加入的一來就看得到'}{apps.length ? `，給其他程式用的${quoted(apps)}也讀得到` : ''}。</p>
         {outside.length > 0 && <Hint>{listed(outside)} 用自己的資料庫帳號，現在直接連資料庫就讀得到。要擋住的話，請資料庫管理者處理。</Hint>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">

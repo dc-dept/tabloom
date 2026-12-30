@@ -130,12 +130,14 @@ function closeness(cat: Catalog, table: Table, terms: string[], params: Params) 
   const lower = (sql: string) => `lower(${sql})`
   const label = table.labelField === null ? null : cat.field(table, table.labelField)
   const name = label && lower(textExpr(cat, table, label))
-  const whole = params.add([terms.join(' '), ...terms].map((t) => t.toLowerCase()))
   // 內容在別張表的欄位要另外查，整格一樣也只是連過來，不算這一筆本身。
   const own = table.fields.filter((f) => f.kind === 'text' && !f.lookup && f !== label)
   const texts = table.fields.filter((f) => ['text', 'longtext', 'select'].includes(f.kind) && !f.lookup && f !== label)
+  // 只有連結、日期、數字的表格，下面幾種都沒有；沒用到的參數也不能帶著，資料庫會看不懂。
+  if (!name && !texts.length) return String(MENTION)
+  const whole = params.add([terms.join(' '), ...terms].map((t) => t.toLowerCase()))
   const any = params.add(terms.map((t) => likePattern(t.toLowerCase())))
-  return `case ${name ? `when ${name} = any(${whole}) then 0` : ''} ${own.length ? `when ${own.map((f) => `${lower(valueExpr(cat, table, f))} = any(${whole})`).join(' or ')} then 1` : ''}
+  return `case when false then ${MENTION} ${name ? `when ${name} = any(${whole}) then 0` : ''} ${own.length ? `when ${own.map((f) => `${lower(valueExpr(cat, table, f))} = any(${whole})`).join(' or ')} then 1` : ''}
     ${name ? `when ${name} like ${params.add(likePattern(terms[0]!.toLowerCase()).slice(1))} then 2 when ${name} like any(${any}) then 3` : ''} ${texts.length ? `when ${texts.map((f) => `${lower(valueExpr(cat, table, f))} like any(${any})`).join(' or ')} then 4` : ''} else ${MENTION} end`
 }
 

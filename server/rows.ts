@@ -828,6 +828,11 @@ function prepare(cat: Catalog, table: Table, values: Record<string, CellValue>) 
     }
     const [fits, example] = EXAMPLE[f.kind] ?? []
     if (fits && value !== null && !fits.test(String(value))) throw new UserError(`「${name}」要填${example}。「${String(value).slice(0, 40)}」看不懂。`)
+    if (f.kind === 'date' || f.kind === 'datetime') {
+      // 2027/2/30 的寫法沒錯，但沒有這一天；在這裡擋，才說得出是哪一欄。
+      const [, y, m, d] = /^\s*(\d{4})[-/](\d{1,2})[-/](\d{1,2})/.exec(String(value ?? '')) ?? []
+      if (y && (+m! < 1 || +m! > 12 || +d! < 1 || +d! > new Date(Date.UTC(+y, +m!, 0)).getUTCDate())) throw new UserError(`「${name}」填的「${y}/${m}/${d}」沒有這一天，請再看一次。`)
+    }
     if (f.kind === 'multi') {
       const unknown = splitMulti(value).find((o) => !f.options!.includes(o))
       if (unknown !== undefined) throw new UserError(`「${unknown}」不在「${name}」的選項裡。`)

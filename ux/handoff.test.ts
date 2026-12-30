@@ -26,7 +26,7 @@ test('負責的人離開：管理者選由誰接，接手的人打開就知道�
     await boss.getByRole('button', { name: /你的帳號與設定/ }).click()
     await boss.getByRole('button', { name: '使用者', exact: true }).click()
     await boss.getByRole('button', { name: '停用 leaver@example.com' }).click()
-    await boss.getByText('他負責的 1 張表，會請管理者決定由誰接。').waitFor()
+    await boss.getByText('負責的 1 張表先由管理者接手').waitFor()
     await shot(boss, 'deactivate')
     await boss.getByRole('button', { name: '停用', exact: true }).click()
     await boss.getByRole('button', { name: '啟用 leaver@example.com' }).waitFor()
@@ -66,5 +66,39 @@ test('負責的人離開：管理者選由誰接，接手的人打開就知道�
       await guide.getByRole('button', { name: '關閉', exact: true }).click()
       if (!phone) await page.getByText('這張表現在由你負責').waitFor({ state: 'detached' })
     }
+  } finally { await world.close() }
+})
+
+test('移除同事時分清楚只離開這個資料庫，還是離職了要停用帳號', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await world.addMember('edit', 'leaver@example.com')
+    const boss = await world.open(browser)
+    boss.setDefaultTimeout(8000)
+    const count = async (sql: string) => (await world.pool.query(sql)).rowCount
+    const MEMBER = `select from tabloom.members m join tabloom.users u on u.id = m.user_id where u.email = 'leaver@example.com'`
+    await boss.getByText('邀請同事、設定權限').click()
+    await boss.getByRole('button', { name: '移除 leaver@example.com' }).click()
+    expect(await count(MEMBER)).toBe(1)
+    const ways = boss.getByRole('group', { name: '怎麼移除 leaver@example.com' })
+    await shot(boss, 'ways')
+    await ways.getByRole('button', { name: /只離開這個資料庫/ }).click()
+    await boss.getByText('帳號還能登入。').waitFor()
+    await shot(boss, 'removed')
+    expect(await count(MEMBER)).toBe(0)
+
+    // 另一位離職了：在同一個地方就能停用，並知道負責的表怎麼辦。
+    await world.addMember('edit', 'gone@example.com')
+    await world.pool.query(`insert into tabloom.checks (database_id, table_name, user_id, every) select d.id, '工作', u.id, 90 from tabloom.databases d, tabloom.users u where u.email = 'gone@example.com'`)
+    await boss.reload()
+    await boss.getByText('邀請同事、設定權限').click()
+    await boss.getByRole('button', { name: '移除 gone@example.com' }).click()
+    await boss.getByRole('button', { name: '停用 gone@example.com' }).click()
+    await boss.getByText('負責的 1 張表先由管理者接手').waitFor()
+    await shot(boss, 'gone')
+    await boss.getByRole('button', { name: '停用', exact: true }).click()
+    await boss.getByText('gone@example.com 不能再登入了。').waitFor()
+    await shot(boss, 'gone-done')
+    expect(await count(`select from tabloom.users where email = 'gone@example.com' and not active`)).toBe(1)
   } finally { await world.close() }
 })
