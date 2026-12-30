@@ -168,9 +168,9 @@ describe('後來加的功能', () => {
       const { id } = await world.call('POST', '/tables/費用/views', { name: phone ? '月報二' : '月報', kind: 'overview', config: { match: 'all', filters: [], sorts: [], hidden: [], tiles: [{ table: '費用', total: { op: 'sum', field: '金額' } }] } })
       const page = await enter({ phone })
       await page.goto(`${world.origin}/#1/${encodeURIComponent('費用')}/${id}`); await page.reload()
-      await page.locator('[data-guide=deliver]').waitFor()
+      await page.locator('[data-guide~=deliver]').waitFor()
       await (await guideOf(page, '固定把報告送給同事')).getByRole('button', { name: '在畫面上指給我看' }).click()
-      await page.locator('[data-guide=deliver][data-pointed]').waitFor()
+      await page.locator('[data-guide~=deliver][data-pointed]').waitFor()
       expect(page.url()).toContain(`/${id}`)
     }
   })

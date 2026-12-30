@@ -163,8 +163,8 @@ export function Overview({ delivery, name, table, tables, query, onConfig, onVis
       {(
         <div className="chart-tools">
           {changeable && <button className={editing ? 'primary' : ''} aria-pressed={editing} onClick={() => { setOn(!on); setAdding(false); setRows(null) }}>{editing ? '改好了' : '改資料'}</button>}
-          {editable && !editing && <button aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 放進數字、圖或清單</button>}
-          {phone && <button className="tool" aria-expanded={more} onClick={() => setMore(!more)}>{more ? '收起工具' : '其他工具'}</button>}
+          {editable && !editing && <button aria-expanded={adding} onClick={() => setAdding(!adding)}>{phone ? '＋ 放進圖或清單' : '＋ 放進數字、圖或清單'}</button>}
+          {phone && <button className="tool" data-guide={more ? undefined : delivery ? 'paper deliver' : 'paper'} aria-expanded={more} onClick={() => setMore(!more)}>{more ? '收起工具' : '其他工具'}</button>}
           {(!phone || more) && <><button data-guide="paper" onClick={() => { setAdding(false); setPaper({ look: true, zoom: 1 }) }}>列印或存成 PDF</button>
           {cutBy.length > 0 && <label title="只換你看到的，同事看到的不變">只看某段時間
             <select value={when} onChange={(e) => setWhen(e.target.value)}>
@@ -180,7 +180,7 @@ export function Overview({ delivery, name, table, tables, query, onConfig, onVis
       {editing && <p className="notice screen-only editing" role="status"><strong>正在改資料。</strong>點格子就能改；點數字或圖，會列出那幾筆。</p>}
       {span && <Hint className="hint screen-only">現在只看 {span.text}（依「{cutBy.join('、')}」），印出來也是。同事看到的不變，<button className="link" onClick={() => setWhen('')}>回到原本的設定</button></Hint>}
       {editable && (noting || query.config.note) ? <Note autoFocus={noting} value={query.config.note ?? ''} onSave={(note) => onConfig({ note: note || undefined })} /> : query.config.note && <p className="report-note">{query.config.note}</p>}
-      {!tiles.length && <Hint>這一頁還是空的。{editable && '按「放進數字、圖或清單」，挑選要放在一起看的內容。'}</Hint>}
+      {!tiles.length && <Hint>這一頁還是空的。{editable && `按「${phone ? '放進圖或清單' : '放進數字、圖或清單'}」，挑選要放在一起看的內容。`}</Hint>}
       {numbers.length > 0 && <div className="tiles-numbers">{numbers.map(block)}</div>}
       {blocks.length > 0 && <div className="tiles">{blocks.map(block)}</div>}
       {!blocks.length && editable && <button className="tile tile-empty" onClick={onNewChart}>＋ 畫第一張圖</button>}

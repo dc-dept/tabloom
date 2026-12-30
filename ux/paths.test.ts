@@ -446,7 +446,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await mei.goto(await p.page.getByLabel('設定連結').inputValue())
     await mei.getByLabel(/^密碼/).fill('mei-password-1')
     await mei.getByRole('button', { name: '完成並登入' }).click()
-    await mei.locator('.home-tables').getByText('客戶').click()
+    await mei.locator('.home-tables').getByRole('button', { name: /^客戶/ }).click()
     await mei.getByRole('gridcell', { name: '山海精機' }).waitFor()
     if (process.env.SHOT) await mei.screenshot({ path: `${process.env.SHOT}-mei.png` })
     expect(await mei.getByText('新增一筆').count()).toBe(0)
@@ -1355,7 +1355,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByLabel('會送出的內容').getByText(/^上個月（/).first().waitFor()
     await shot('delivery')
     await p.click('每月 1 號早上 9 點自動送')
-    await p.page.getByText('每月 1 號早上 9 點會自動送出這份報告的摘要，下次是').waitFor()
+    await p.page.getByText('每月 1 號早上 9 點自動送出').waitFor()
     await shot('delivery-done')
   },
   async 看得出是最新的(p) {
@@ -2119,7 +2119,7 @@ test('報告可以放進、拿掉內容，也能放別張表的', { timeout: 60_
     await picker.getByText('還沒修好的：總共幾筆').click()
     await picker.locator('.tile-lists').getByText('專案的全部資料').click()
     await p.choose(picker.getByLabel('哪一張表'), '專案'); await p.click(picker.locator('.tile-new', { has: p.page.getByLabel('哪一張表') }).getByRole('button', { name: '放進來' }))
-    await p.page.getByLabel('說明', { exact: true }).fill('八月換了冷氣')
+    await p.click('＋ 寫一段說明'); await p.page.getByLabel('說明', { exact: true }).fill('八月換了冷氣')
     await p.click(picker.getByText('＋ 用「維修紀錄」畫一張新的圖')); await p.click('建立圖表')
     await expect.poll(() => tiles.count()).toBe(8)
     // 建好就有的「各地點」，加上剛畫的這一張。
@@ -2975,7 +2975,7 @@ test('手機日曆上點空白的日子就能新增，換頁回來還在同一�
     page.setDefaultTimeout(5000)
     await page.getByText('搬遷工作', { exact: true }).first().click()
     await view(page, '搬遷日曆')
-    await page.getByText('點空白日子新增').waitFor()
+    await page.getByRole('heading', { name: '2026 年 12 月' }).waitFor()
     // 設定收起來，月曆一進來就看得到。
     expect(await page.getByLabel('一次看幾個月').count()).toBe(0)
     await page.getByRole('button', { name: '下個月' }).click()
@@ -6171,7 +6171,8 @@ test('手機上從頭做一份報告，往前移之後停在搬過去的那一�
     await expect.poll(() => charts.first().getAttribute('aria-label')).toBe('每月實際支出'); await page.waitForTimeout(900)
     const [up, down] = [(await charts.nth(0).boundingBox())!, (await charts.nth(1).boundingBox())!]
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-down.png` })
-    expect(up.y).toBeGreaterThan(80); expect(down.y).toBeLessThan(height - 60)
+    // 上面固定的那一排高 50。
+    expect(up.y).toBeGreaterThan(50); expect(down.y).toBeLessThan(height - 60)
   } finally { await page.context().close() }
 })
 
@@ -6653,7 +6654,7 @@ test('印報告前先看到有幾頁，和真正印出來的一樣；可以縮�
     const phone = await world.open(browser, { phone: true }); phone.setDefaultTimeout(8000)
     await phone.getByText('維修紀錄', { exact: true }).first().click()
     await view(phone, '維修月報')
-    await phone.getByRole('button', { name: '列印或存成 PDF' }).click()
+    await phone.getByRole('button', { name: '其他工具' }).click(); await phone.getByRole('button', { name: '列印或存成 PDF' }).click()
     await phone.getByLabel('只印成一頁').check()
     await phone.locator('dialog').getByRole('status').getByText('清單各列 5 筆').waitFor()
     if (process.env.SHOT) await phone.screenshot({ path: `${process.env.SHOT}-print-phone.png` })
@@ -7035,10 +7036,10 @@ test('一打開就是首頁：要做的事、常用的表和常問的問題，�
     page.setDefaultTimeout(5000)
     const home = page.getByRole('region', { name: '首頁', exact: true })
     // 還沒打開過任何表時，先列出有哪些表。
-    await home.getByRole('region', { name: '表格', exact: true }).getByRole('button', { name: /客戶/ }).click()
+    await home.getByRole('region', { name: '表格', exact: true }).getByRole('button', { name: /^客戶/ }).click()
     await page.locator('.grid').waitFor()
     await page.locator('.sidebar').getByRole('button', { name: '首頁' }).click()
-    await home.getByRole('region', { name: '常用的表' }).getByRole('button', { name: /客戶/ }).waitFor()
+    await home.getByRole('region', { name: '常用的表' }).getByRole('button', { name: /^客戶/ }).waitFor()
     // 要做的事按了就去。
     await home.getByRole('region', { name: '要你做的' }).getByRole('button', { name: /快截止的專案/ }).click()
     await page.getByRole('heading', { name: '專案' }).waitFor()
