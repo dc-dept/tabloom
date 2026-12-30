@@ -1,23 +1,28 @@
 import { createHash, hkdfSync } from 'node:crypto'
 import type pg from 'pg'
-import { canProject, FILL_ROWS, MAX_MADE, MAX_MADE_OPTIONS, TRY_ROWS, type MadeField, type MadeMarks, type Projection, type ProjectionState, type ProjectionTry } from '../shared/project.ts'
+import { canProject, FILL_ROWS, MAX_MADE, MAX_MADE_OPTIONS, MAX_SHORT, REVIEW_ROWS, type Filled, type MadeAnswers, type MadeCell, type MadeField, type MadeMarks, type Projection, type ProjectionState, type ToFill } from '../shared/project.ts'
 import type { CellValue, Field, Row, Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { updateRows } from './changes.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import type { Entry } from './history.ts'
-import { askCells, askPlan, type Projector } from './projector.ts'
 import { getRows } from './rows.ts'
 import { addField, checkName, dropField } from './schema.ts'
+import { Secrets } from './secrets.ts'
 
-// AI 從一欄文字產生的欄位是一般的欄位，誰都能照常修改。這裡只記得每一筆是看著哪一份原文、填了什麼：
+// 從一欄文字整理出來的欄位是一般的欄位，誰都能照常修改。題目定在這裡，內容由維護的人的 AI 送回來（tell_keeper），他確認後才寫入。
+// 這裡只記得每一筆是看著哪一份原文、填了什麼：
 // 現在的內容和當時填的不一樣，就是有人改過，不再動它；原文或指示和當時的不一樣，就提醒要重算。
 
 /** source 是當時原文的雜湊值，cells 是每一欄填了什麼的雜湊值。seen、then 是那一次填之前與之後的內容。 */
 interface Mark { source: string | null; cells: Record<string, string>; before: { source: string | null; cells: Record<string, string>; seen: Record<string, string>; then: Record<string, string> } | null }
 type Output = Projection['outputs'][number]
-interface Judged { id: string; text: string | null; open: Output[]; known: boolean; row: Row }
+interface Judged { id: string; text: string | null; open: Output[]; known: boolean; row: Row; answer: (string | null)[] }
+/** AI 送回來、等著確認的；cells 用 key 對應欄位。加密保存，因為 quote 抄了原文。 */
+type Answer = Record<string, MadeCell>
+/** 放著沒有確認，過這麼多天就刪除。 */
+const KEEP_DAYS = 30
 /** 找還沒填的時候一次看幾筆。 */
 const PAGE = 2000
 
@@ -26,8 +31,8 @@ const hash = (salt: string, id: string, text: string) => createHash('sha256').up
 
 export function cleanFields(fields: MadeField[]): MadeField[] {
   const clean = fields.map((f) => ({ name: checkName(f.name, '欄位'), options: [...new Set(f.options.map((o) => o.trim()).filter(Boolean))] }))
-  if (!clean.length) throw new UserError('看不出要產生哪些欄位。請在指示裡寫出來，例如「產生三個欄位：問題類型、急迫程度、對方心情」。')
-  if (clean.length > MAX_MADE) throw new UserError(`一次最多產生 ${MAX_MADE} 欄。`)
+  if (!clean.length) throw new UserError('請寫下要多出哪些欄位，例如「問題類型」。')
+  if (clean.length > MAX_MADE) throw new UserError(`一次最多加 ${MAX_MADE} 欄。`)
   if (new Set(clean.map((f) => f.name)).size !== clean.length) throw new UserError('有兩欄的名稱一樣，請改成不同的。')
   const many = clean.find((f) => f.options.length > MAX_MADE_OPTIONS)
   if (many) throw new UserError(`「${many.name}」的選項太多，最多 ${MAX_MADE_OPTIONS} 個，之後才好分組。`)
@@ -36,29 +41,19 @@ export function cleanFields(fields: MadeField[]): MadeField[] {
 
 export function sourceOf(cat: Catalog, table: Table, name: string): Field {
   const f = cat.field(table, name)
-  if (!canProject(f)) throw new UserError(`「${name}」不能給 AI 看。請選自己打字的文字欄位。`)
+  if (!canProject(f)) throw new UserError(`「${name}」不能拿來整理。請選自己打字的文字欄位。`)
   if (!table.primaryKey) throw new UserError(`「${table.name}」沒有單一欄位的主鍵，只能檢視。`, 409)
   return f
-}
-
-/** 先看幾筆，什麼都不會存。fields 是使用者改過的欄位，沒有就由 AI 建議。 */
-export async function tryOut(ai: Projector, db: Db, cat: Catalog, table: Table, input: { field: string; instruction: string; fields?: MadeField[] }): Promise<ProjectionTry> {
-  const col = `r.${quote(sourceOf(cat, table, input.field).name)}`, pk = `r.${quote(table.primaryKey!)}`
-  const { rows } = await db.query<{ id: string; text: string; total: string }>(
-    `select ${pk}::text as id, ${col} as text, count(*) over () as total from ${cat.ref(table)} r where btrim(${col}) <> '' order by ${pk} desc limit ${TRY_ROWS}`)
-  if (!rows.length) throw new UserError(`「${input.field}」還沒有內容，先填幾筆再試。`)
-  const texts = rows.map((r) => r.text)
-  const fields = cleanFields(input.fields ?? await askPlan(ai, input.instruction, texts))
-  const cells = await askCells(ai, input.instruction, fields, texts)
-  return { fields, rows: rows.map(({ id, text }, i) => ({ id, text, cells: cells[i]! })), total: Number(rows[0]!.total) }
 }
 
 export class Projections {
   readonly #db: pg.Pool
   readonly #key: Buffer
+  readonly #secrets: Secrets
   constructor(db: pg.Pool, secret: string) {
     this.#db = db
     this.#key = Buffer.from(hkdfSync('sha256', secret, '', 'tabloom projections', 32))
+    this.#secrets = new Secrets(secret, 'tabloom project answers')
   }
 
   /** 指示算在裡面，改了指示，每一筆就都要重算。 */
@@ -102,9 +97,17 @@ export class Projections {
     await cat.meta.db.query('delete from tabloom.projections where id = $1', [id])
   }
 
+  async purge() { await this.#db.query('delete from tabloom.project_answers where at < now() - make_interval(days => $1)', [KEEP_DAYS]) }
+
   async #marks(id: string, rows: string[]) {
     const { rows: found } = await this.#db.query<Mark & { row: string }>('select row_id as row, source, cells, before from tabloom.projected where projection_id = $1 and row_id = any($2)', [id, rows])
     return new Map(found.map(({ row, ...m }) => [row, m]))
+  }
+
+  /** 原文或說明在這之後改過的，就不算數。 */
+  async #answers(id: string, rows: string[]) {
+    const { rows: found } = await this.#db.query<{ row: string; source: string; payload: Buffer }>('select row_id as row, source, payload from tabloom.project_answers where projection_id = $1 and row_id = any($2)', [id, rows])
+    return new Map(found.map(({ row, source, payload }) => [row, { source, cells: JSON.parse(this.#secrets.decrypt(payload, id)) as Answer }]))
   }
 
   #cell = (p: Projection, id: string, key: number | string, value: CellValue | undefined) => hash(this.#salts(p).cell(key), id, blank(value) ? '' : String(value))
@@ -120,7 +123,8 @@ export class Projections {
               array[${p.outputs.map((o) => `r.${quote(o.name)}::text`).join(', ')}]::text[] as cells
          from ${cat.ref(table)} r where ${ids ? `${pk} = any($2::text[]::${type}[])` : `($2::text is null or ${pk} > $2::text::${type})`} order by ${pk} ${ids ? '' : `limit ${PAGE}`}`,
       [this.#salts(p).source, ids ?? after])
-    const marks = await this.#marks(p.id, rows.map((r) => r.id))
+    const list = rows.map((r) => r.id), marks = await this.#marks(p.id, list), answers = await this.#answers(p.id, list)
+    const outputs = p.outputs.map((o) => ({ o, f: cat.field(table, o.name) }))
     return rows.map((r) => {
       const mark = marks.get(r.id), values = Object.fromEntries(p.outputs.map((o, i) => [o.name, r.cells[i] ?? null])) as Row['values']
       const known = this.#known(mark), at = mark && { ...mark, id: r.id }
@@ -128,7 +132,12 @@ export class Projections {
       const fresh = known && mark!.source === (r.source ?? '')
       /** 可以填的：AI 填過而且沒有人動過，或是從來沒有填過、現在空白的。 */
       const open = fresh ? [] : p.outputs.filter((o) => (known ? this.#same(p, at, o, values) : blank(values[o.name])))
-      return { id: r.id, values, mark: at, known, fresh, open: open.map((o) => o.name), wants: open.length > 0 && (known || r.source !== null) }
+      // 送回來以後選項被改掉的，要重新填。
+      const sent = answers.get(r.id), answer = sent && r.source !== null && sent.source === r.source ? sent.cells : undefined
+      const ready = !!answer && open.length > 0 && open.every((o) => { const { f } = outputs.find((x) => x.o === o)!, a = answer[o.key]; return !!a && (a.value === null || f.kind !== 'select' || !!f.options?.includes(a.value)) })
+      // 原文清掉了，AI 填的也該清掉，不必再問 AI。
+      const blanked = known && r.source === null && open.some((o) => !blank(values[o.name]))
+      return { id: r.id, source: r.source, values, mark: at, known, fresh, open, wants: r.source !== null && open.length > 0 && !ready, answer: ready ? answer : undefined, blanked, ready: ready || blanked }
     })
   }
 
@@ -141,15 +150,15 @@ export class Projections {
     }
   }
 
-  /** 畫面上這幾筆哪些是 AI 填的；counts 是連還沒填、要重算的筆數一起算。 */
+  /** 畫面上這幾筆哪些是 AI 填的；counts 是連還沒填、要重填、等確認的筆數一起算。 */
   async marks(db: Db, cat: Catalog, table: Table, ids: string[], counts: boolean): Promise<MadeMarks> {
     const result: MadeMarks = { list: [], rows: {} }
     for (const id of new Set(table.fields.flatMap((f) => f.ai?.id ?? []))) {
       const p = await this.find(cat, table, id)
       const state: ProjectionState = { id, from: p.field, fields: p.outputs.map((o) => o.name) }
       if (counts) {
-        Object.assign(state, { instruction: p.instruction, waiting: 0, stale: 0 })
-        for await (const page of this.#pages(db, cat, table, p)) for (const r of page) if (r.wants) state[r.known ? 'stale' : 'waiting']!++
+        Object.assign(state, { instruction: p.instruction, waiting: 0, stale: 0, ready: 0 })
+        for await (const page of this.#pages(db, cat, table, p)) for (const r of page) if (r.wants || r.ready) state[r.ready ? 'ready' : r.known ? 'stale' : 'waiting']!++
       }
       result.list.push(state)
       for (const r of ids.length ? await this.page(db, cat, table, p, null, ids) : []) {
@@ -162,33 +171,92 @@ export class Projections {
     return result
   }
 
-  /** 接著要填的一批，並先問好 AI；這時還沒有鎖住任何資料。 */
-  async prepare(ai: Projector, db: Db, cat: Catalog, table: Table, p: Projection, after: string | null) {
-    const picked: { id: string; known: boolean; open: string[] }[] = []
-    let next: string | null = after
-    while (picked.length < FILL_ROWS) {
-      const page = await this.page(db, cat, table, p, next)
-      for (const r of page) {
-        next = r.id
-        if (r.wants) picked.push(r)
-        if (picked.length === FILL_ROWS) break
-      }
-      if (page.length < PAGE && (!page.length || next === page.at(-1)!.id)) { next = null; break }
+  /** 給 AI 看的題目：每一組要從哪一欄看出什麼、還有幾筆。 */
+  async tasks(db: Db, cat: Catalog, table: Table): Promise<ToFill[]> {
+    const list: ToFill[] = []
+    for (const id of new Set(table.fields.flatMap((f) => f.ai?.id ?? []))) {
+      const p = await this.find(cat, table, id)
+      let left = 0
+      for await (const page of this.#pages(db, cat, table, p)) left += page.filter((r) => r.wants).length
+      list.push({ set: id, readFrom: p.field, ...(p.instruction && { how: p.instruction }), fields: p.outputs.map((o) => { const f = cat.field(table, o.name); return { field: o.name, ...(f.kind === 'select' && { options: f.options ?? [] }) } }), left })
     }
-    const rows = new Map((await getRows(db, cat, table, picked.map((r) => r.id))).map((r) => [r.id, r]))
-    const items = picked.flatMap((r): Judged[] => {
+    return list
+  }
+
+  /** 接下來要填的幾筆，只給原文，不給別的欄位。 */
+  async next(db: Db, cat: Catalog, table: Table, id: string, limit = FILL_ROWS) {
+    const task = (await this.tasks(db, cat, table)).find((t) => t.set === id), p = await this.find(cat, table, id)
+    const picked: string[] = []
+    for await (const page of this.#pages(db, cat, table, p)) {
+      for (const r of page) if (r.wants && picked.length < limit) picked.push(r.id)
+      if (picked.length === limit) break
+    }
+    const rows = picked.length ? await getRows(db, cat, table, picked) : []
+    return { ...task!, rows: rows.map((r) => ({ id: r.id!, text: String(r.values[p.field] ?? '') })) }
+  }
+
+  /** 收下 AI 送回來的，先不寫進表格。原文可能藏著給 AI 的指令，所以只收選項裡有、說得出依據哪幾個字的。 */
+  async receive(db: Db, cat: Catalog, table: Table, id: string, list: Filled[]) {
+    const p = await this.find(cat, table, id), ids = list.map((x) => x.id)
+    if (new Set(ids).size !== ids.length) throw new UserError('同一筆只能寫一次。')
+    const rows = new Map((await getRows(db, cat, table, ids)).map((r) => [r.id, r])), open = new Map((await this.page(db, cat, table, p, null, ids)).map((r) => [r.id, r.open.length > 0]))
+    const bare = (s: string) => s.normalize('NFKC').replace(/\s+/g, '').toLowerCase()
+    const { source } = this.#salts(p), saved: { row: string; source: string; payload: Buffer }[] = []
+    let skipped = 0
+    for (const { id: row, values } of list) {
+      const text = rows.get(row)?.values[p.field]
+      if (!rows.has(row)) throw new UserError(`「${table.name}」裡沒有 id 是「${row}」的資料。id 照 query_table 的 toFill 回傳的寫。`, 404)
+      if (blank(text) || !open.get(row)) { skipped++; continue }
+      const other = values.find((v) => !p.outputs.some((o) => o.name === v.field))
+      if (other) throw new UserError(`id「${row}」的「${other.field}」不在這一組裡。只能填：${p.outputs.map((o) => o.name).join('、')}。`)
+      const cells: Answer = {}
+      for (const o of p.outputs) {
+        const at = `id「${row}」的「${o.name}」`, f = cat.field(table, o.name), v = values.find((x) => x.field === o.name)
+        if (!v) throw new UserError(`${at}沒有寫。原文看不出來的，把 value 寫成空字串，不要猜。`)
+        const value = v.value.normalize('NFC').replace(/\s+/g, ' ').trim(), quoted = v.quote?.trim() ?? ''
+        if (!value) { cells[o.key] = { value: null }; continue }
+        if (f.kind === 'select' && !f.options?.includes(value)) throw new UserError(`${at}不能填「${value}」。只能填：${f.options?.join('、')}；都不符合就寫空字串。`)
+        if (value.length > MAX_SHORT) throw new UserError(`${at}太長，最多 ${MAX_SHORT} 字。`)
+        if (!bare(quoted) || !bare(String(text)).includes(bare(quoted))) throw new UserError(`${at}的 quote 要照抄原文裡的幾個字，說明為什麼填「${value}」；原文沒有依據就把 value 寫成空字串。`)
+        cells[o.key] = { value, quote: quoted }
+      }
+      saved.push({ row, source: hash(source, row, String(text)), payload: this.#secrets.encrypt(JSON.stringify(cells), p.id) })
+    }
+    if (saved.length) await this.#db.query(`insert into tabloom.project_answers (projection_id, row_id, source, payload) select $1, * from unnest($2::text[], $3::text[], $4::bytea[])
+      on conflict (projection_id, row_id) do update set source = excluded.source, payload = excluded.payload, at = now()`, [p.id, saved.map((s) => s.row), saved.map((s) => s.source), saved.map((s) => s.payload)])
+    return { received: saved.length, skipped, left: (await this.tasks(db, cat, table)).find((t) => t.set === id)!.left }
+  }
+
+  /** 等著確認的，和原文放在一起看。 */
+  async answers(db: Db, cat: Catalog, table: Table, id: string): Promise<MadeAnswers> {
+    const p = await this.find(cat, table, id), picked: Awaited<ReturnType<Projections['page']>> = []
+    let total = 0
+    for await (const page of this.#pages(db, cat, table, p)) for (const r of page) if (r.ready && total++ < REVIEW_ROWS) picked.push(r)
+    const rows = new Map((picked.length ? await getRows(db, cat, table, picked.map((r) => r.id)) : []).map((r) => [r.id, r]))
+    return { fields: p.outputs.map((o) => o.name), total, rows: picked.flatMap((r) => {
+      const row = rows.get(r.id)
+      return row ? [{ id: r.id, seen: this.#seen(p, r), text: String(row.values[p.field] ?? ''), cells: p.outputs.map((o): MadeCell => (r.open.includes(o) ? r.answer?.[o.key] ?? { value: null } : { value: blank(r.values[o.name]) ? null : String(r.values[o.name]), kept: true })) }] : []
+    }) }
+  }
+
+  /** 不要的，回到還沒填，AI 下次會再看一次。 */
+  async reject(id: string, ids: string[]) { await this.#db.query('delete from tabloom.project_answers where projection_id = $1 and row_id = any($2)', [id, ids]) }
+
+  /** 他看到的那一份：原文、會填進去的內容，和會動到哪幾格。 */
+  #seen = (p: Projection, r: Awaited<ReturnType<Projections['page']>>[number]) =>
+    hash(this.#salts(p).source, r.id, JSON.stringify([r.source, r.values, r.open.map((o) => [o.key, r.answer?.[o.key]?.value ?? null])])).slice(0, 24)
+
+  /** 他勾選的那幾筆。看過以後原文、內容或 AI 送來的又改了的，不算數。 */
+  async chosen(db: Db, cat: Catalog, table: Table, p: Projection, asked: { id: string; seen: string }[]): Promise<Judged[]> {
+    const was = new Map(asked.map((a) => [a.id, a.seen])), picked = (await this.page(db, cat, table, p, null, [...was.keys()])).filter((r) => r.ready && this.#seen(p, r) === was.get(r.id)), rows = new Map((picked.length ? await getRows(db, cat, table, picked.map((r) => r.id)) : []).map((r) => [r.id, r]))
+    return picked.flatMap((r): Judged[] => {
       const row = rows.get(r.id), text = row?.values[p.field]
-      return row ? [{ id: r.id, known: r.known, open: p.outputs.filter((o) => r.open.includes(o.name)), text: blank(text) ? null : String(text), row }] : []
+      return row ? [{ id: r.id, known: r.known, open: r.open, text: blank(text) ? null : String(text), row, answer: p.outputs.map((o) => r.answer?.[o.key]?.value ?? null) }] : []
     })
-    const fields = p.outputs.map((o) => { const f = cat.field(table, o.name); return { name: o.name, options: f.kind === 'select' ? f.options ?? [] : [], free: f.kind !== 'select' } })
-    const asking = items.filter((i) => i.text !== null)
-    const answers = asking.length ? await askCells(ai, p.instruction, fields, asking.map((i) => i.text!)) : []
-    const cells = new Map(asking.map((item, i) => [item.id, answers[i]!]))
-    return { next, items: items.map((item) => ({ ...item, answer: p.outputs.map((_, i) => cells.get(item.id)?.[i]?.value ?? null) })) }
   }
 
   /** 寫進去並記下填了什麼。這段時間裡原文或內容被改過的跳過，下次再算。 */
-  async write(tx: pg.PoolClient, cat: Catalog, table: Table, p: Projection, items: Awaited<ReturnType<Projections['prepare']>>['items'], log: Entry[]) {
+  async write(tx: pg.PoolClient, cat: Catalog, table: Table, p: Projection, items: Judged[], log: Entry[]) {
     const still = new Set((await getRows(tx, cat, table, items.map((i) => i.id), true)).map((r) => r.id))
     const answered = (i: (typeof items)[number]) => Object.fromEntries(p.outputs.flatMap((o, n) => (i.open.includes(o) ? [[o.name, i.answer[n]!]] : [])))
     const update = items.filter((i) => still.has(i.id)).map((i) => ({ id: i.id, values: answered(i), expect: Object.fromEntries([p.field, ...p.outputs.map((o) => o.name)].map((n) => [n, i.row.values[n] ?? null])) }))

@@ -22,7 +22,7 @@ const KIND_GROUPS: [string, FieldKind[]][] = [
 ]
 
 interface Props {
-  /** 讓 AI 看這一欄長文字，產生新的欄位。 */
+  /** 從這一欄長文字整理出新的欄位。 */
   onMake: ((field: Field) => void) | null
   table: Table
   tables: Table[]
@@ -369,7 +369,7 @@ export function FieldDialog({ onMake, table, tables, seen, field, naming, comput
             {sources.slice(0, 2).map((s, i) => <button type="button" key={`${s.table} ${s.link}`} onClick={() => chooseKind(`rollup:${i}`)}>數「{s.table}」有幾筆、合計多少</button>)}
             {operands.length > 0 && formula && <button type="button" onClick={() => chooseKind('formula')}>自動計算</button>}
             {textOf(table) && <button type="button" onClick={() => chooseKind('text of')}>自動組成一段文字</button>}
-            {written && <button type="button" onClick={() => onMake!(written)}>讓 AI 看「{written.name}」分類</button>}
+            {written && <button type="button" onClick={() => onMake!(written)}>從「{written.name}」整理出來</button>}
           </div>
         )}
         {asked && !together && (kind === 'text' || ((kind === 'link' || kind === 'links') && linkTable === asked.name)) && (

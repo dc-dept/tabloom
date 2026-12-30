@@ -27,11 +27,21 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 從文字分出類型(p) {
     await p.click(p.page.locator('.sidebar').getByText('報修紀錄', { exact: true }))
-    await p.click(p.page.getByRole('columnheader', { name: '問題描述' }).getByRole('button')); await p.click('讓 AI 看內容，產生新欄位')
-    await p.type('問題類型、急迫程度')
-    await p.click('先看 5 筆')
-    await p.click('加上這 2 欄，填 7 筆')
-    await p.page.getByText(/填好 7 筆/).waitFor()
+    await p.click(p.page.getByRole('columnheader', { name: '問題描述' }).getByRole('button')); await p.click('把內容整理成欄位')
+    await p.click('問題類型'); await p.click('急迫程度')
+    await p.click('加上這 2 欄')
+    await p.click(p.page.getByRole('status').getByRole('button', { name: '複製給 AI 的話' }).first())
+    const asked = await p.page.evaluate(() => navigator.clipboard.readText())
+    await TASKS.find((t) => t.id === '從文字分出類型')!.assistant!(asked, (method, path, payload, key) => p.page.evaluate(async (a) => {
+      const res = await fetch(`/api/v1${a.path}`, { method: a.method, headers: { authorization: `Bearer ${a.key}`, ...(a.payload && { 'content-type': 'application/json' }) }, body: a.payload && JSON.stringify(a.payload) })
+      return res.json()
+    }, { method, path, payload, key }))
+    // 從 AI 那邊切回來，就看得到送回來的。
+    await p.page.evaluate(() => dispatchEvent(new Event('focus')))
+    await p.click('看結果')
+    await p.click(p.page.getByRole('checkbox', { name: /異音/ }))
+    await p.click('填上這 6 筆')
+    await p.page.getByText(/填好 6 筆/).waitFor()
   },
   async 放車子照片(p) {
     await p.click(p.page.locator('.sidebar').getByText('車子規格', { exact: true }))

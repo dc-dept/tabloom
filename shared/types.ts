@@ -559,7 +559,7 @@ export const seesAll = (table: Table) => !table.limit && !table.partial
 export const searchTerms = (search: string) => search.split(/\s+/).filter(Boolean)
 
 export interface DatabaseContents { tables: Table[]; canCreateTables: boolean; /** 本人在每張表上次停在哪裡。 */ last: Record<string, LastViews>
-  /** 左側清單的分組：表格名稱對應到組名，大家一樣。 */ groups: Record<string, string>; /** 本人釘選在最上面的表格。 */ pinned: string[]; /** 本人收起來的分組。 */ folded: string[]; /** 能產生欄位的 AI 叫什麼；沒有設定時是 null。 */ projector: string | null }
+  /** 左側清單的分組：表格名稱對應到組名，大家一樣。 */ groups: Record<string, string>; /** 本人釘選在最上面的表格。 */ pinned: string[]; /** 本人收起來的分組。 */ folded: string[] }
 /** 上次停在哪個畫面（null 是全部資料），以及看過哪些。 */
 export interface LastViews { view: string | null; seen: string[]; /** 上次打開的時間。 */ at: string }
 /** 常問的問題，和它問的是哪張表。 */

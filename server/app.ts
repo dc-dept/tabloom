@@ -49,9 +49,8 @@ import { Platform, type PlatformOptions } from './platform.ts'
 import type { Backup } from './backup.ts'
 import { mcp, NO_HISTORY, NOBODY, NOT_ALLOWED, READ_ONLY, type RpcBody } from './mcp.ts'
 import * as rows from './rows.ts'
-import { MADE_VIA, MAX_MADE, MAX_MADE_OPTIONS, type FillResult, type MadeField, type MadeMarks, type ProjectionTry } from '../shared/project.ts'
-import { Projections, sourceOf, tryOut } from './projections.ts'
-import type { Projector } from './projector.ts'
+import { MADE_VIA, MAX_MADE, MAX_MADE_OPTIONS, REVIEW_ROWS, type MadeAnswers, type MadeField, type MadeMarks } from '../shared/project.ts'
+import { Projections, sourceOf } from './projections.ts'
 import { exportAcross, groupAcross, listAcross, type AcrossQuery } from './across.ts'
 import { MAX_COLUMNS, MAX_STEPS, seenAcross } from '../shared/across.ts'
 import { checkRule, createRule, dropRule, explainViolation } from './rules.ts'
@@ -227,8 +226,6 @@ export interface AppOptions {
   restart?: () => void
   /** 用一句話問資料時負責解讀的模型；null 表示用內建的規則。 */
   ai?: AiOptions | null
-  /** 看文字內容產生欄位的模型；資料會送給它。null 表示不開放。和 ai 是分開的兩件事。 */
-  projector?: Projector | null
   /** VM 留下備份紀錄的檔案（deploy/tabloom）；null 表示不是裝在 VM。 */
   hostFile?: string | null
   /** 自動化可以通知的內部主機（WEBHOOK_HOSTS）。 */
@@ -241,7 +238,7 @@ export interface AppOptions {
   logger?: boolean
 }
 
-export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, assistant = null, backup = null, restart, ai = null, projector = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) {
+export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, assistant = null, backup = null, restart, ai = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) {
   if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
   const oidc = oidcOptions && new Oidc(oidcOptions, secret, url)
   let restarting = false
@@ -289,7 +286,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }, (db) => fresh.touch(db), async (target, cat, held, by) => { const ids: string[] = []; await tryHeld(by.database, held); await proposals.add(target, cat, held, by, ids); return ids })
   const memberKeys = new MemberKeys(pool, secret)
   const advice = new AdviceBook(pool, secret)
-  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await trash.purge(); await history.purge(); await comments.purge(); await usage.purge(); await registrar.purge(); await proposals.purge(); await automations.purge(); await reports.purge(); await missing.purge() }
+  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await projections.purge(); await trash.purge(); await history.purge(); await comments.purge(); await usage.purge(); await registrar.purge(); await proposals.purge(); await automations.purge(); await reports.purge(); await missing.purge() }
   await purgeAll()
   // 期限到了、公司帳號太久沒登入的，一小時整理一次；能不能用不必等整理。
   const purge = setInterval(() => { void databases.expire().catch(() => {}).then(() => databases.sync({})).catch(() => {}); purgeAll().catch(() => {}) }, 3_600_000).unref()
@@ -1086,7 +1083,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const { target, cat, access } = await load(req)
     const groups = await cat.meta.groups(cat.tables)
     return { tables: cat.tables, canCreateTables: await canCreate(target, cat, access), last: await prefs.views(target, cat, owner(req)),
-      groups, pinned: await prefs.tables(target, cat, owner(req)), folded: await prefs.folded(owner(req), Object.values(groups)), projector: projector?.label ?? null }
+      groups, pinned: await prefs.tables(target, cat, owner(req)), folded: await prefs.folded(owner(req), Object.values(groups)) }
   })
 
   // ---- 左側的清單：分組大家一樣，釘選與收合只影響自己 ----
@@ -1343,62 +1340,60 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       })
     })
 
-  // ---- AI 看一欄文字，產生幾欄不同面向的內容 ----
+  // ---- 從一欄文字整理出幾欄不同面向的內容：這裡定題目與確認，內容由 AI 用 tell_keeper 送回來 ----
 
-  const instruction = { type: 'string', minLength: 1, maxLength: 2000, pattern: '\\S' }
+  const instruction = { type: 'string', maxLength: 2000 }
   const madeFields = { ...list(object({ name, options: list({ type: 'string', maxLength: 60 }, MAX_MADE_OPTIONS) }, ['name', 'options']), MAX_MADE), minItems: 1 }
+  const madeRows = object({ rows: { ...list(object({ id: name, seen: { type: 'string', maxLength: 64 } }, ['id', 'seen']), REVIEW_ROWS), minItems: 1 } }, ['rows'])
+  type MadeRows = { rows: { id: string; seen: string }[] }
   type MadeRequest = { Params: TableParams & { id: string } }
   const madeParams = object({ db: id, table: name, id }, ['db', 'table', 'id'])
-  /** 資料會送給 AI，所以只有負責這張表的人能用，而且只送他自己看得到的。 */
-  const asking = async (req: DbRequest) => {
-    if (!projector) throw new UserError('這裡還沒有設定可以看資料內容的 AI，請管理者先決定要用哪一個。', 409)
-    const { target, cat } = await load(req), table = own(req, cat)
+  /** 只有負責這張表的人能定題目、看送回來的內容與確認。 */
+  const making = (req: { params: unknown }, cat: Catalog) => {
+    const table = own(req, cat)
     if (!table.can.update) throw new UserError(`你現在不能修改「${table.name}」的資料。`, 403)
-    return { ai: projector, target, cat, table }
+    return table
   }
 
-  app.post<{ Params: TableParams; Body: { field: string; instruction: string; fields?: MadeField[] } }>('/api/databases/:db/tables/:table/projections/preview',
-    { schema: { body: object({ field: name, instruction, fields: madeFields }, ['field', 'instruction']) } }, async (req): Promise<ProjectionTry> => {
-      const { ai, target, cat, table } = await asking(req)
-      return tryOut(ai, target, cat, table, req.body)
-    })
-
   app.post<{ Params: TableParams; Body: { field: string; instruction: string; fields: MadeField[] } }>('/api/databases/:db/tables/:table/projections',
-    { schema: { body: object({ field: name, instruction, fields: madeFields }, ['field', 'instruction', 'fields']) } }, async (req) => {
-      await asking(req)
-      return alter(req, (mine) => { sourceOf(mine, own(req, mine), req.body.field) }, (tx, cat) => projections.create(tx, cat, cat.table(req.params.table), req.body))
-    })
+    { schema: { body: object({ field: name, instruction, fields: madeFields }, ['field', 'instruction', 'fields']) } },
+    (req) => alter(req, (mine) => { sourceOf(mine, making(req, mine), req.body.field) }, (tx, cat) => projections.create(tx, cat, cat.table(req.params.table), req.body)))
 
   app.put<MadeRequest & { Body: { instruction: string } }>('/api/databases/:db/tables/:table/projections/:id', { schema: { params: madeParams, body: object({ instruction }, ['instruction']) } },
     async (req) => {
-      const { cat, table } = await asking(req)
-      await projections.find(cat, table, req.params.id)
+      const { cat } = await load(req)
+      await projections.find(cat, making(req, cat), req.params.id)
       await projections.instruct(cat, req.params.id, req.body.instruction)
       return {}
     })
 
-  // 一次填一批，畫面接著要下一批，所以隨時可以停，也不必有人在背景看著。
-  app.post<MadeRequest & { Body: { after: string | null } }>('/api/databases/:db/tables/:table/projections/:id/fill',
-    { schema: { params: madeParams, body: object({ after: { type: ['string', 'null'], maxLength: 200 } }, ['after']) } }, async (req): Promise<FillResult & ChangeResult> => {
-      const { ai, target, cat, table } = await asking(req), p = await projections.find(cat, table, req.params.id)
-      const { items, next } = await projections.prepare(ai, target, cat, table, p, req.body.after)
-      if (!items.length) return { rows: [], undo: null, skipped: 0, filled: 0, unknown: 0, next }
-      let back = async () => {}
-      try {
-        const { back: _, ...done } = await writeLogged(req, async (tx, now, at, log) => {
-          // 問 AI 的這段時間裡，指示或欄位可能已經被改掉。
-          const latest = await projections.find(now, at, p.id)
-          if (JSON.stringify(latest) !== JSON.stringify(p)) throw new UserError('AI 的指示或欄位剛被改過，請再按一次。', 409)
-          const written = await projections.write(tx, now, at, p, items, log)
-          back = written.back
-          return written
-        }, MADE_VIA)
-        return { ...done, skipped: items.length - done.filled, next }
-      } catch (e) {
-        await back()
-        throw e
-      }
-    })
+  app.get<MadeRequest>('/api/databases/:db/tables/:table/projections/:id/answers', { schema: { params: madeParams } }, async (req): Promise<MadeAnswers> => {
+    const { target, cat } = await load(req)
+    return projections.answers(target, cat, making(req, cat), req.params.id)
+  })
+
+  app.post<MadeRequest & { Body: MadeRows }>('/api/databases/:db/tables/:table/projections/:id/reject', { schema: { params: madeParams, body: madeRows } }, async (req) => {
+    const { cat } = await load(req)
+    await projections.reject((await projections.find(cat, making(req, cat), req.params.id)).id, req.body.rows.map((r) => r.id))
+    return {}
+  })
+
+  app.post<MadeRequest & { Body: MadeRows }>('/api/databases/:db/tables/:table/projections/:id/accept', { schema: { params: madeParams, body: madeRows } }, async (req): Promise<ChangeResult & { unknown: number }> => {
+    { const { cat } = await load(req); making(req, cat) }
+    let back = async () => {}
+    try {
+      const { back: _, filled, ...done } = await writeLogged(req, async (tx, now, at, log) => {
+        const p = await projections.find(now, at, req.params.id)
+        const written = await projections.write(tx, now, at, p, await projections.chosen(tx, now, at, p, req.body.rows), log)
+        back = written.back
+        return written
+      }, MADE_VIA)
+      return { ...done, skipped: req.body.rows.length - filled }
+    } catch (e) {
+      await back()
+      throw e
+    }
+  })
 
   app.delete<MadeRequest & { Querystring: { fields?: string } }>('/api/databases/:db/tables/:table/projections/:id', { schema: { params: madeParams, querystring: object({ fields: { type: 'string', enum: ['remove'] } }) } },
     (req) => alter(req, (mine) => { if (!own(req, mine).fields.some((f) => f.ai?.id === req.params.id)) throw new UserError('這幾欄已經不是由 AI 產生的了，請重新整理。', 404) }, async (tx, cat) => {
@@ -1723,6 +1718,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       } }
   }
 
+  /** 負責這張表、也能改內容的人。 */
+  const makes = (t: Table) => t.can.alter && t.can.update && !!t.primaryKey
+
   /** 用本人的資料庫帳號，所以權限變小時馬上跟著變；再減去沒有選的表格與沒有勾選的事。 */
   const personal = (given: UsedKey, /** 平台的 AI 只能查詢與告訴維護的人，不管以前勾選過什麼。 */ readOnly = false): Caller => {
     const key = readOnly ? { ...given, write: false, create: false } : given
@@ -1733,7 +1731,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return transaction(target, async (tx) => {
         await tx.query('set transaction read only')
         const cat = await Catalog.load(tx, schema, meta, key.tables)
-        return run({ db: tx, cat, link: rowLink(database), write: key.write, used: (tables) => prefs.asked(tx, cat, { database, user: me.id }, tables).catch((e: unknown) => console.error(e)), care: (t) => careOf(pool, tx, cat, t, { database, user: me.id }) })
+        return run({ db: tx, cat, link: rowLink(database), write: key.write, toFill: async (t) => (makes(t) ? projections.tasks(tx, cat, t) : []), nextToFill: (t, set, limit) => projections.next(tx, cat, makes(t) ? t : { ...t, fields: [] }, set, limit), used: (tables) => prefs.asked(tx, cat, { database, user: me.id }, tables).catch((e: unknown) => console.error(e)), care: (t) => careOf(pool, tx, cat, t, { database, user: me.id }) })
       })
     }
     const checked = async <T>(input: unknown, run: () => Promise<T>) => {
@@ -1777,8 +1775,23 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return { message: `已經把 ${list.length} 項建議放到本人的「要處理的」，資料還沒有改，請本人打開 link 逐項決定。${unseen.length ? `${unseen.join('、')}的依據裡找不到你建議的內容，或寫的是別的編號，畫面上會提醒本人；抄錯了請重新提，沒有依據請改用 ask。` : ''}`, link: todoLink(database) }
   }
 
+  /** AI 照題目填好的，先放著等維護的人確認；只收負責那張表的人的 AI 送來的。 */
+  const receiveFor = async ({ database, me, tables }: UsedKey, { table: name, set, filled = [] }: TellInput) => {
+    if (name === undefined || set === undefined || !filled.length) throw new UserError('about 是 filled 時要寫 table、set 與 filled；先用 list_tables 看 toFill，再用 query_table 的 toFill 拿到要填的那幾筆。')
+    const { pool: target, schema } = await databases.connect(database, me.id)
+    return transaction(target, async (tx) => {
+      await tx.query('set transaction read only')
+      const cat = await Catalog.load(tx, schema, metaOf(pool, database, me.id), tables), table = find(cat, name)
+      if (!makes(table)) throw new UserError(`本人不負責「${name}」，所以不能替它填。`, 403)
+      const { received, skipped, left } = await projections.receive(tx, cat, table, set, filled)
+      return { message: `收到 ${received} 筆${skipped ? `，另外 ${skipped} 筆已經有人填過或沒有原文，不必填` : ''}。表格還沒有改，請本人打開 link 看過，按「填上」才寫入。${left ? `還有 ${left} 筆要填，再用 query_table 的 toFill 拿下一批。` : '都填完了。'}`, left, link: rowLink(database)(name) }
+    })
+  }
+
   /** 替本人告訴維護的人，走的是「這筆有錯」那一套：用本人的帳號確認看得到，不必能修改。 */
-  const tellFor = async ({ database, me, tables }: UsedKey, { about, table: name, id, changes = [], note = '' }: TellInput) => {
+  const tellFor = async (key: UsedKey, input: TellInput) => {
+    if (input.about === 'filled') return receiveFor(key, input)
+    const { database, me, tables } = key, { about, table: name, id, changes = [], note = '' } = input
     const { pool: target, schema } = await databases.connect(database, me.id)
     const cat = await Catalog.load(target, schema, metaOf(pool, database, me.id), tables)
     const table = name === undefined ? null : find(cat, name), by = { database, user: me.id }

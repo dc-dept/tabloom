@@ -1,4 +1,5 @@
 import type pg from 'pg'
+import type { ToFill } from '../shared/project.ts'
 import type { Person } from './person.ts'
 import { PRODUCT_FIELDS, PRODUCT_ROWS, PRODUCTS } from './products.ts'
 import type { AcrossConfig } from '../shared/across.ts'
@@ -179,6 +180,24 @@ const addColleagues: NonNullable<Task['before']> = (call) => call('POST', '/impo
 /** 大標題、民國日期、兩列欄位名稱、合併的格子、合計與簽核欄。 */
 const messyExpenses = lay(DATA.expenses, { 日期: 'roc', 金額: 'nt', 已核銷: 'letterV' })
 for (const change of [MESS.mergeSame('經辦人'), MESS.twoRowHead({ 費用: ['金額', '稅額'] }), MESS.total('合計', '費用 金額'), MESS.title('114 年第一季零用金'), MESS.foot([], ['製表：黃詩涵', null, '覆核：'])]) change(messyExpenses)
+
+let fillKey = ''
+/** 照題目看原文填好送回來；機台異音那一筆會看錯成不急，要本人看出來。 */
+const filler: NonNullable<Task['assistant']> = async (message, call) => {
+  if (!/填|分|看|整理/.test(message)) return '我可以幫你看表格裡的內容，照你定好的欄位填。'
+  try {
+    const { tables } = await call('GET', '/tables', undefined, fillKey) as { tables: { name: string; toFill?: ToFill[] }[] }
+    const set = tables[0]?.toFill?.find((t) => t.left)
+    if (!set) return '「報修紀錄」現在沒有等我填的欄位。要多出哪幾欄、有哪些選項，請先在 tabloom 定好。'
+    const { rows, fields } = await call('POST', '/tables/報修紀錄/query', { toFill: set.set }, fillKey) as ToFill & { rows: { id: string; text: string }[] }
+    const RULES: Record<string, RegExp> = { 設備故障: /卡紙|異音|漏水/, 網路連線: /網路/, 帳號權限: /帳號|密碼/, 高: /馬上/, 中: /今天/, 低: /方便時|不急|異音/ }
+    const { message: told, link } = await call('POST', '/tell', { about: 'filled', table: '報修紀錄', set: set.set, filled: rows.map(({ id, text }) => ({ id, values: fields.map(({ field, options = [] }) => {
+      const value = options.find((o) => RULES[o]?.test(text))
+      return value ? { field, value, quote: RULES[value]!.exec(text)![0] } : { field, value: '' }
+    }) })) }, fillKey)
+    return `${told} ${link}`
+  } catch (e) { return `沒有成功：${(e as Error).message}` }
+}
 
 export const TASKS: Task[] = [
   {
@@ -1803,18 +1822,20 @@ export const TASKS: Task[] = [
   },
   {
     id: '從文字分出類型',
-    goal: '「報修紀錄」裡，大家都用自己的話寫哪裡壞了，沒辦法統計。請不要一筆一筆看，讓工具自己看過每一筆寫的內容，多出「問題類型」和「急迫程度」兩欄。原本寫的字要留著。',
-    limit: 7,
+    goal: '「報修紀錄」裡，大家都用自己的話寫哪裡壞了，沒辦法統計。請多出「問題類型」和「急迫程度」兩欄，但不要自己一筆一筆看，交給你平常用的 AI 助理看。它已經能連到這裡，跟它說話就好。它有時會看錯，錯的不要收。原本寫的字要留著。',
+    limit: 11,
     async before(call) {
       await call('POST', '/tables', { name: '報修紀錄', fields: [{ name: '單號', kind: 'text' }, { name: '問題描述', kind: 'longtext' }] })
       const said = ['三樓影印機又卡紙，今天要印會議資料', '會議室的網路連不上，全部都不能用，請馬上來看', '請問怎麼申請新的帳號？不急', '產線的機台有異音，怕會停線', '冷氣漏水，方便時再來修就好', '螢幕好像怪怪的', '忘記密碼，登入不了']
       for (const [i, 問題描述] of said.entries()) await call('POST', '/tables/報修紀錄/rows', { values: { 單號: `R-${i + 1}`, 問題描述 } })
+      fillKey = (await call('POST', '/my-keys', { name: '我的助理', tables: ['報修紀錄'], write: false, create: false, days: 30 })).token
     },
+    assistant: filler,
     async check(db) {
       const { rows } = await db.query<{ row: Record<string, unknown> }>('select to_jsonb(t) as row from public."報修紀錄" t order by "單號"')
       const at = (n: number) => rows[n]?.row ?? {}
       return unless(rows.length === 7, '多了或少了資料') ?? unless(['問題類型', '急迫程度'].every((f) => f in at(0)), '沒有多出那兩欄')
-        ?? unless(at(1)['問題類型'] === '網路連線' && at(1)['急迫程度'] === '高', '沒有填好每一筆') ?? unless(at(5)['問題類型'] === null, '看不出來的被亂填了')
+        ?? unless(at(1)['問題類型'] === '網路連線' && at(1)['急迫程度'] === '高', '沒有填好每一筆') ?? unless(at(5)['問題類型'] === null, '看不出來的被亂填了') ?? unless(at(3)['急迫程度'] !== '低', '把 AI 看錯的收進來了')
         ?? unless(at(0)['問題描述'] === '三樓影印機又卡紙，今天要印會議資料', '原本寫的字變了')
     },
   },

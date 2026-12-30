@@ -803,7 +803,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
             {onChangeAll && !f.readonly && !f.primaryKey && f.kind !== 'other' && item(f.kind === 'number' ? '這一欄一起修改、加減、編號' : f.kind === 'date' ? '這一欄一起修改、加減' : f.kind === 'text' ? '這一欄一起修改、編號' : '這一欄一起修改', onChangeAll)}
             {onReplace && canReplace(f) && item('尋找與取代', onReplace)}
             {onPart && canPart(f) && item('拆成好幾欄', onPart)}
-            {onMade && !f.ai && canProject(f) && (f.kind === 'longtext' || f.name !== table.labelField) && item('讓 AI 看內容，產生新欄位', onMade)}
+            {onMade && !f.ai && canProject(f) && (f.kind === 'longtext' || f.name !== table.labelField) && item('把內容整理成欄位', onMade)}
             {onBring && f.kind === 'link' && !f.lookup && item(`帶出「${f.name}」的其他內容`, onBring)}
             <MenuGroup text="怎麼顯示" />
             {onLook && canDress(f) && item(dressLabel(f), onLook)}
@@ -812,7 +812,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
             {item('隱藏這一欄', onHide)}
             <MenuGroup text="這一欄的設定" />
             {table.can.alter && item(f.lookup ? `改要從「${f.lookup.link}」帶出哪些欄位` : f.formula || f.rollup ? '修改怎麼算、名稱' : '改名稱、類型或選項', onEditField)}
-            {onHowMade && f.ai && item('AI 怎麼產生的', onHowMade)}
+            {onHowMade && f.ai && item('這幾欄怎麼填', onHowMade)}
             {onRules && canBeUnique(f) && item('避免重複或撞期', onRules)}
             {onGate && !f.readonly && canGate(f) && item('修改要先經過同意', onGate)}
             {onNote && !isBorrowed(f) && !f.primaryKey && f.kind !== 'masked' && item(f.note ? '修改說明' : '寫說明', onNote)}

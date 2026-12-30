@@ -20,7 +20,7 @@ interface Guide {
 const guide = (at: string) => `[data-guide~=${at}]`
 
 /** 只列出這個人在這張表真的做得到的事；做不到的說明要找誰。 */
-function guides({ database, table, view, canCreate, fields, admin, cards, phone }: { database: Database; table?: Table; /** 正在看哪一種畫面。 */ view?: ViewKind; canCreate: boolean; /** 開放了讓 AI 看內容。 */ fields: boolean; admin: boolean; /** 手機上一筆一張卡片。 */ cards: boolean; /** 手機大小的畫面，左邊沒有清單；改看表格時也一樣。 */ phone: boolean }) {
+function guides({ database, table, view, canCreate, admin, cards, phone }: { database: Database; table?: Table; /** 正在看哪一種畫面。 */ view?: ViewKind; canCreate: boolean; admin: boolean; /** 手機上一筆一張卡片。 */ cards: boolean; /** 手機大小的畫面，左邊沒有清單；改看表格時也一樣。 */ phone: boolean }) {
   const shared = !!table && canArrange(table)
   // 手機上左邊的清單平常收著。
   const side = phone ? '按下面的「所有表格」，再按' : '按左邊的'
@@ -141,7 +141,7 @@ function guides({ database, table, view, canCreate, fields, admin, cards, phone 
       title: '多記一項內容', point: guide('add-field'),
       steps: [`按${cards ? '資料最下面' : '表格右邊'}的「＋ 新增欄位」，取個名稱、選好類型。`, '類型選「單選」，之後就用挑的，不會打錯。也可以從另一張表挑選。', '要自動計算：表裡有數量、單價（在另一張表也可以），名稱打「金額」就會算好。', `之後要改，${cards ? '先按上面的「改看表格」，再' : ''}按欄位的名稱，選「改名稱、類型或選項」。原本打字的，在同一個選單按「改成從另一張表挑選」。`],
     },
-    fields && !!table?.can.alter && table.can.update && !!table.primaryKey && { title: '把自由填寫的內容自動分類', also: 'AI 類型 標籤 統計', point: '[aria-label=表格選項]', steps: ['按右上角的「更多 ⋯」，選「讓 AI 看內容，產生新欄位」。', '寫下想看出什麼，例如「問題類型、急迫程度」，按「先看 5 筆」。', '覺得可以就加上去。寫著「AI」的是它填的，直接改就好，你改過的它不會再動。'] },
+    !!table?.can.alter && table.can.update && !!table.primaryKey && { title: '把自由填寫的內容整理成欄位', also: 'AI 類型 標籤 統計', point: '[aria-label=表格選項]', steps: ['按右上角的「更多 ⋯」，選「把內容整理成欄位」，寫下要多出哪幾欄、各有哪些選項。', '按「複製給 AI 的話」，貼給你平常用的 AI。它看完會把結果送回來。', '回到這張表按「看結果」，對的填上，不對的不要勾。寫著「AI」的是它填的，你改過的它不會再動。'] },
     !!table?.can.alter && database.owner && !!table.primaryKey && {
       title: '重要的內容要先問過才能改', point: '[aria-label=表格選項]',
       steps: ['按右上角的「更多 ⋯」，選「修改要先經過同意」，挑哪幾欄、誰可以同意。', `同事改了會先送出，表上維持原本的內容。${side}「要處理的」，按「同意」才會換，或寫下原因退回。`],

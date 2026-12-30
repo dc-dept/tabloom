@@ -637,6 +637,15 @@ export async function ensureSettings(db: Db) {
       before jsonb,
       primary key (projection_id, row_id)
     );
+    -- AI 送回來、等著確認的，加密。source 是它看的那一份原文；確認後留著，復原時才回得來，30 天後刪除。
+    create table if not exists tabloom.project_answers (
+      projection_id bigint not null references tabloom.projections on delete cascade,
+      row_id text not null,
+      source text not null,
+      payload bytea not null,
+      at timestamptz not null default now(),
+      primary key (projection_id, row_id)
+    );
     -- 貼在表上的告示，過了 ends 就不再出現。instead 是請大家改看的另一張表。
     create table if not exists tabloom.signs (
       database_id bigint not null references tabloom.databases on delete cascade,

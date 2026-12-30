@@ -2294,15 +2294,17 @@ input[type=search]:placeholder-shown::-webkit-search-cancel-button { display: no
 .made-fields { display: grid; gap: 6px; margin: 0; padding: 0; border: 0; }
 .made-fields > div { display: grid; grid-template-columns: minmax(90px, 1fr) 2fr 32px; gap: 6px; align-items: center; }
 .made-fields input { min-width: 0; }
-.tried { display: grid; max-height: 300px; overflow-y: auto; border: 1px solid var(--line); border-radius: 9px; }
+.tried { display: grid; max-height: min(420px, 50vh); overflow-y: auto; border: 1px solid var(--line); border-radius: 9px; }
 .tried li { display: grid; gap: 6px; padding: 10px 12px; }
 .tried li + li { border-top: 1px solid var(--line); }
+.tried label { display: flex; align-items: start; gap: 10px; margin: 0; color: inherit; } .tried label input { flex: none; width: 16px; margin-top: 4px; } .tried dl { padding-left: 26px; }
+.tried [data-out] :is(.quoted, dl) { opacity: .5; }
 .tried .quoted { white-space: pre-wrap; overflow-wrap: anywhere; }
 .tried dl { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; }
 .tried dl > div { display: flex; gap: 6px; }
 .tried dt { color: var(--muted); }
 .tried dd { margin: 0; font-weight: 600; }
-.tried dd[data-blank] { color: var(--muted); font-weight: 400; }
+.tried dd:is([data-blank], [data-kept]) { color: var(--muted); font-weight: 400; }
 
 /* 大家在用你的資料。 */
 .shelf.readers a { justify-content: space-between; } .shelf.readers a strong { flex: 0 1 auto; min-width: 0; } .shelf.readers a .hint { flex: 0 1 auto; text-align: right; } .shelf.readers b { font-weight: 600; color: var(--text); }

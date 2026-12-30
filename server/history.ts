@@ -192,7 +192,7 @@ export class RowHistory {
 
   /** 編號以前給別筆用過時，AI 替那一筆填了什麼和現在這一筆無關。 */
   async #fresh(db: Db, database: string, table: string, ids: string[]) {
-    if (ids.length) await db.query('delete from tabloom.projected d using tabloom.projections p where p.id = d.projection_id and p.database_id = $1 and p.table_name = $2 and d.row_id = any($3)', [database, table, ids])
+    if (ids.length) for (const t of ['projected', 'project_answers']) await db.query(`delete from tabloom.${t} d using tabloom.projections p where p.id = d.projection_id and p.database_id = $1 and p.table_name = $2 and d.row_id = any($3)`, [database, table, ids])
   }
 
   /** 以前的匯入新增過這幾個編號的，不再算是現在這一筆；moved 是改過編號的，舊的換成新的。 */

@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
-import { canProject, MAX_MADE_OPTIONS, TRY_ROWS, type MadeCell, type MadeField, type MadeMarks, type ProjectionState, type ProjectionTry } from '../../shared/project.ts'
-import type { Row, Table } from '../../shared/types.ts'
+import { canProject, MAX_MADE, MAX_MADE_OPTIONS, type MadeAnswers, type MadeCell, type MadeField, type MadeMarks, type ProjectionState } from '../../shared/project.ts'
+import type { ChangeResult, Row, Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
+import { copyToClipboard } from './ui.tsx'
 import { useAction } from './dialogs.tsx'
 import { Dialog, Hint } from './ui.tsx'
 
@@ -12,6 +13,9 @@ const MadeCells = createContext<{ from: ReadonlyMap<string, string>; rows: MadeM
 export function useMade(table: Table, rows: Row[], version: number) {
   const api = useApi()
   const [marks, setMarks] = useState<MadeMarks | null>(null)
+  // 去 AI 那邊再回來時，可能已經送回來了。
+  const [back, setBack] = useState(0)
+  useEffect(() => { const seen = () => { if (document.visibilityState === 'visible') setBack((n) => n + 1) }; addEventListener('focus', seen); document.addEventListener('visibilitychange', seen); return () => { removeEventListener('focus', seen); document.removeEventListener('visibilitychange', seen) } }, [])
   const seen = table.fields.filter((f) => f.ai).flatMap((f) => [f.ai!.from, f.name]), any = seen.length > 0
   const key = any ? JSON.stringify(rows.flatMap((r) => (r.id === null ? [] : [[r.id, ...seen.map((n) => r.values[n])]]))) : ''
   useEffect(() => {
@@ -20,7 +24,7 @@ export function useMade(table: Table, rows: Row[], version: number) {
     // 看不到標示不影響修改資料，所以讀不到時不打斷。
     api.madeMarks(table.name, (JSON.parse(key) as [string][]).map(([id]) => id)).then((m) => { if (current) setMarks(m) }, () => {})
     return () => { current = false }
-  }, [api, table, any, key, version])
+  }, [api, table, any, key, version, back])
   return marks
 }
 
@@ -33,7 +37,7 @@ export function MadeCellsOf({ table, marks, children }: { table: Table; marks: M
 export function MadeMark({ row, field }: { row: string | null; field: string }) {
   const { from, rows } = useContext(MadeCells), at = row === null ? undefined : rows[row], source = from.get(field)
   if (!at || !source) return null
-  if (at.stale.includes(field)) return <span className="ai-made" data-stale title={`「${source}」後來改過，這一格要重算`}>重算</span>
+  if (at.stale.includes(field)) return <span className="ai-made" data-stale title={`「${source}」後來改過，這一格要重填`}>重填</span>
   return at.made.includes(field) ? <span className="ai-made" title={`AI 看「${source}」填的。你改過以後，AI 就不會再動這一格`}>AI</span> : null
 }
 
@@ -53,118 +57,152 @@ function Quoted({ text, cells }: { text: string; cells: MadeCell[] }) {
   return <p className="quoted">{parts.map((p, i) => (p.on ? <mark key={i}>{p.text}</mark> : p.text))}</p>
 }
 
-function Tried({ result, names }: { result: ProjectionTry; names: string[] }) {
-  return (
-    <ul className="tried" aria-label="試填的結果">
-      {result.rows.map((r) => (
-        <li key={r.id}>
-          <Quoted text={r.text} cells={r.cells} />
-          <dl>{r.cells.map((c, i) => <div key={i}><dt>{names[i]}</dt><dd data-blank={c.value === null || undefined}>{c.value ?? '看不出來'}</dd></div>)}</dl>
-        </li>
-      ))}
-    </ul>
-  )
-}
-
-const EXAMPLES = ['問題類型、急迫程度、對方心情', '滿意程度、提到的原因']
+/** 一按就有名稱和選項，不用自己想。 */
+const EXAMPLES: MadeField[] = [{ name: '問題類型', options: ['設備故障', '網路連線', '帳號權限', '詢問建議'] }, { name: '急迫程度', options: ['高', '中', '低'] }, { name: '對方心情', options: ['不滿', '普通', '滿意'] }]
 const splitOptions = (text: string) => [...new Set(text.split(/[、,，;；\n]+/).map((o) => o.trim()).filter(Boolean))]
 interface Draft { name: string; options: string }
-const draftOf = (f: MadeField): Draft => ({ name: f.name, options: f.options.join('、') })
-const fieldOf = (d: Draft): MadeField => ({ name: d.name.trim(), options: splitOptions(d.options) })
 
-/** 選一欄文字、寫一句指示，先看幾筆，滿意了才加上去。 */
-export function MakeFieldsDialog({ table, field, projector, onClose, onMade }: { table: Table; field?: string; projector: string; onClose: () => void; onMade: (made: { id: string; fields: string[] }, total: number) => Promise<void> }) {
+/** 選一欄文字，定好要多出哪幾欄；內容之後由 AI 送回來。 */
+export function MakeFieldsDialog({ table, field, onClose, onMade }: { table: Table; field?: string; onClose: () => void; onMade: (made: { id: string; fields: string[] }) => Promise<void> }) {
   const api = useApi()
   const sources = table.fields.filter(canProject)
   const [from, setFrom] = useState(field ?? (sources.find((f) => f.kind === 'longtext') ?? sources.find((f) => f.name !== table.labelField) ?? sources[0])!.name)
-  const [instruction, setInstruction] = useState('')
-  const [drafts, setDrafts] = useState<Draft[] | null>(null)
-  const [result, setResult] = useState<ProjectionTry | null>(null)
-  const again = () => { setDrafts(null); setResult(null) }
-  const edit = (i: number, patch: Partial<Draft> | null) => { setDrafts(drafts!.flatMap((d, n) => (n !== i ? [d] : patch ? [{ ...d, ...patch }] : []))) }
-  const fields = drafts?.map(fieldOf)
-  // 改了選項，結果就不一樣；只改名稱不用再看一次。
-  const looked = !!result && !!fields && JSON.stringify(fields.map((f) => f.options)) === JSON.stringify(result.fields.map((f) => f.options))
-  const look = useAction(async () => {
-    const r = await api.tryMade(table.name, { field: from, instruction, ...(fields && { fields }) })
-    setResult(r); setDrafts(r.fields.map(draftOf))
-  }, () => {})
-  const make = useAction(async () => onMade(await api.addMade(table.name, { field: from, instruction, fields: fields! }), result!.total), onClose)
-  const busy = look.busy || make.busy, error = make.error || look.error
+  const [drafts, setDrafts] = useState<Draft[]>([{ name: '', options: '' }])
+  const [how, setHow] = useState('')
+  const edit = (i: number, patch: Partial<Draft> | null) => setDrafts(drafts.flatMap((d, n) => (n !== i ? [d] : patch ? [{ ...d, ...patch }] : [])))
+  const named = drafts.filter((d) => d.name.trim())
+  const make = useAction(async () => onMade(await api.addMade(table.name, { field: from, instruction: how, fields: named.map((d) => ({ name: d.name.trim(), options: splitOptions(d.options) })) })), onClose)
+  const ideas = EXAMPLES.filter((e) => !drafts.some((d) => d.name.trim() === e.name) && !table.fields.some((f) => f.name === e.name))
   return (
-    <Dialog title="讓 AI 看內容，產生新欄位" onClose={onClose} use="made">
-      <form onSubmit={(e) => { e.preventDefault(); if (looked) make.run(); else look.run() }}>
-        <label>從「{from}」看出什麼
-          <textarea required rows={2} maxLength={2000} disabled={busy} value={instruction} placeholder={`例如：${EXAMPLES[0]}`} onChange={(e) => { setInstruction(e.target.value); again() }} />
-        </label>
-        {!instruction && <div className="ideas" role="group" aria-label="例子">{EXAMPLES.map((e) => <button type="button" key={e} onClick={() => setInstruction(`產生${e.split('、').length === 3 ? '三' : '兩'}個欄位：${e}`)}>{e}</button>)}</div>}
+    <Dialog title="把內容整理成欄位" onClose={onClose} use="made">
+      <form onSubmit={(e) => { e.preventDefault(); make.run() }}>
+        <fieldset className="made-fields" disabled={make.busy}><legend>從「{from}」看出什麼</legend>
+          {drafts.map((d, i) => (
+            <div key={i}>
+              <input aria-label={`第 ${i + 1} 欄的名稱`} maxLength={60} value={d.name} placeholder="欄位名稱" onChange={(e) => edit(i, { name: e.target.value })} />
+              <input aria-label={`第 ${i + 1} 欄有哪些選項`} value={d.options} placeholder="選項，例如：高、中、低" title={`用「、」隔開，最多 ${MAX_MADE_OPTIONS} 個。不填就寫成一句短的話`} onChange={(e) => edit(i, { options: e.target.value })} />
+              {drafts.length > 1 && <button type="button" className="icon" aria-label={`不要第 ${i + 1} 欄`} title="不要這一欄" onClick={() => edit(i, null)}>✕</button>}
+            </div>
+          ))}
+        </fieldset>
+        {drafts.length < MAX_MADE && <div className="ideas" role="group" aria-label="再加一欄">
+          {ideas.map((e) => <button type="button" key={e.name} onClick={() => setDrafts([...drafts.filter((d) => d.name.trim() || d.options.trim()), { name: e.name, options: e.options.join('、') }])}>{e.name}</button>)}
+          {named.length === drafts.length && <button type="button" onClick={() => setDrafts([...drafts, { name: '', options: '' }])}>＋ 別的</button>}
+        </div>}
         {!field && sources.length > 1 && <label>看哪一欄
-          <select value={from} disabled={busy} onChange={(e) => { setFrom(e.target.value); again() }}>{sources.map((f) => <option key={f.name}>{f.name}</option>)}</select>
+          <select value={from} onChange={(e) => setFrom(e.target.value)}>{sources.map((f) => <option key={f.name}>{f.name}</option>)}</select>
         </label>}
-        {drafts && (
-          <fieldset className="made-fields" disabled={busy}><legend>會多出這 {drafts.length} 欄</legend>
-            {drafts.map((d, i) => (
-              <div key={i}>
-                <input aria-label={`第 ${i + 1} 欄的名稱`} required maxLength={60} value={d.name} onChange={(e) => edit(i, { name: e.target.value })} />
-                <input aria-label={`「${d.name}」有哪些選項`} value={d.options} placeholder="沒有選項，寫成一句話" title={`用「、」隔開，最多 ${MAX_MADE_OPTIONS} 個`} onChange={(e) => edit(i, { options: e.target.value })} />
-                {drafts.length > 1 && <button type="button" className="icon" aria-label={`不要「${d.name}」`} title="不要這一欄" onClick={() => { edit(i, null); setResult(result && { ...result, fields: result.fields.filter((_, n) => n !== i), rows: result.rows.map((r) => ({ ...r, cells: r.cells.filter((_, n) => n !== i) })) }) }}>✕</button>}
-              </div>
-            ))}
-          </fieldset>
-        )}
-        {result && looked && <Tried result={result} names={fields!.map((f) => f.name)} />}
-        <Hint>由「{projector}」來看。原文不會變，看不出來的留空白；人改過的，AI 不會再動。</Hint>
-        {error && <p className="error" role="alert">{error}</p>}
+        <label>怎麼判斷（可以不填）
+          <textarea rows={2} maxLength={2000} value={how} placeholder="例如：會影響出貨的才算「高」" onChange={(e) => setHow(e.target.value)} />
+        </label>
+        <Hint>加好以後，請你的 AI 來填，你看過才會寫進來。原文不會變。</Hint>
+        {make.error && <p className="error" role="alert">{make.error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
-          <button className="primary" disabled={busy || !instruction.trim()}>{look.busy ? 'AI 正在看…' : make.busy ? '正在加上…' : looked ? `加上這 ${drafts!.length} 欄，填 ${result!.total.toLocaleString()} 筆` : drafts ? '照新的選項再看一次' : `先看 ${TRY_ROWS} 筆`}</button>
+          <button className="primary" disabled={make.busy || !named.length}>{named.length ? `加上這 ${named.length} 欄` : '加上欄位'}</button>
         </div>
       </form>
     </Dialog>
   )
 }
 
-/** 產生以後：看或改指示、重算，或變成一般的欄位。 */
-export function HowMadeDialog({ table, id, projector, onClose, onFill, onLoose }: { table: Table; id: string; projector: string | null; onClose: () => void; onFill: (state: ProjectionState) => Promise<void>; onLoose: (state: ProjectionState) => Promise<void> }) {
+/** 貼給 AI 就會開始填的一句話。 */
+export const askText = (table: string, { fields }: Pick<ProjectionState, 'fields'>) => `請用 tabloom 幫我填「${table}」的${fields.map((f) => `「${f}」`).join('')}。先看還有哪幾筆待填，依原文一筆一筆填好，再送回去給我確認。`
+
+/** 還要 AI 填的有幾筆。 */
+export const leftOf = ({ waiting = 0, stale = 0 }: ProjectionState) => waiting + stale
+export const leftText = (p: ProjectionState) =>
+  [p.stale && `「${p.from}」改過，有 ${p.stale.toLocaleString()} 筆要重填`, p.waiting && `${p.fields.map((f) => `「${f}」`).join('')}有 ${p.waiting.toLocaleString()} 筆待填`].filter(Boolean).join('；')
+
+/** 複製後改寫成「已複製」，不用另外跳訊息。 */
+export function CopyAsk({ text, className }: { text: string; className?: string }) {
+  const [done, setDone] = useState(false)
+  useEffect(() => { if (!done) return; const timer = setTimeout(() => setDone(false), 4000); return () => clearTimeout(timer) }, [done])
+  return <button type="button" className={className} title={text} onClick={() => { if (copyToClipboard(text)) setDone(true) }}>{done ? '已複製，貼給你的 AI' : '複製給 AI 的話'}</button>
+}
+
+/** AI 送回來的，和原文放在一起看；勾選的才寫進表格。 */
+export function ReviewDialog({ table, id, onClose, onAccepted }: { table: Table; id: string; onClose: () => void; onAccepted: (result: ChangeResult & { unknown: number }, more: boolean) => Promise<void> }) {
+  const api = useApi()
+  const [list, setList] = useState<MadeAnswers | null>(null)
+  const [failed, setFailed] = useState('')
+  const [out, setOut] = useState<ReadonlySet<string>>(new Set())
+  useEffect(() => { api.madeAnswers(table.name, id).then(setList, (e: Error) => setFailed(e.message)) }, [id])
+  const pick = (wanted: boolean) => list?.rows.filter((r) => out.has(r.id) !== wanted).map(({ id, seen }) => ({ id, seen })) ?? []
+  const yes = pick(true)
+  const save = useAction(async () => {
+    const done = yes.length ? await api.acceptMade(table.name, id, yes) : { rows: [], undo: null, skipped: 0, unknown: 0 }
+    if (out.size) await api.rejectMade(table.name, id, pick(false))
+    await onAccepted(done, list!.total > list!.rows.length)
+  }, onClose)
+  const error = failed || save.error
+  return (
+    <Dialog title="AI 送回來的，對嗎？" onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); save.run() }}>
+        {!list ? !failed && <p className="hint">讀取中…</p> : !list.rows.length ? <p>現在沒有要確認的。</p> : <>
+          <Hint>不對的不要勾，會請 AI 重看。標出來的字是它的依據。</Hint>
+          <ul className="tried" aria-label="送回來的內容">
+            {list.rows.map((r) => (
+              <li key={r.id} data-out={out.has(r.id) || undefined}>
+                <label>
+                  <input type="checkbox" checked={!out.has(r.id)} onChange={() => { const next = new Set(out); if (!next.delete(r.id)) next.add(r.id); setOut(next) }} />
+                  <Quoted text={r.text || '（原文已經清空）'} cells={r.cells} />
+                </label>
+                <dl>{r.cells.map((c, i) => <div key={i} title={c.kept ? '這一格有人填過，不會動' : undefined}><dt>{list.fields[i]}</dt><dd data-blank={c.value === null || undefined} data-kept={c.kept}>{c.value ?? (c.kept ? '空白' : '看不出來')}</dd></div>)}</dl>
+              </li>
+            ))}
+          </ul>
+          {list.total > list.rows.length && <p className="hint">先看 {list.rows.length} 筆，後面還有 {(list.total - list.rows.length).toLocaleString()} 筆。</p>}
+        </>}
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="actions">
+          <button type="button" onClick={onClose}>{list?.rows.length ? '晚點再看' : '關閉'}</button>
+          {!!list?.rows.length && <button className="primary" disabled={save.busy}>{yes.length ? `填上這 ${yes.length} 筆` : '都不對，請 AI 重看'}</button>}
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
+/** 加好以後：看或改怎麼判斷，或變成一般的欄位。 */
+export function HowMadeDialog({ table, id, onClose, onDone, onLoose, onReview }: { table: Table; id: string; onClose: () => void; onDone: () => void; onLoose: (state: ProjectionState) => Promise<void>; onReview: () => void }) {
   const api = useApi()
   const [state, setState] = useState<ProjectionState | null>(null)
   const [failed, setFailed] = useState('')
   const [text, setText] = useState('')
-  const [result, setResult] = useState<ProjectionTry | null>(null)
   const [loosing, setLoosing] = useState(false)
-  const read = () => api.madeMarks(table.name, []).then((m) => m.list.find((p) => p.id === id) ?? Promise.reject(new Error('這幾欄已經不是由 AI 產生的了，請重新整理。')))
-  useEffect(() => { read().then((p) => { setState(p); setText(p.instruction ?? '') }, (e: Error) => setFailed(e.message)) }, [id])
+  useEffect(() => {
+    api.madeMarks(table.name, []).then((m) => {
+      const p = m.list.find((p) => p.id === id)
+      if (!p) return setFailed('這幾欄已經是一般的欄位了，請重新整理。')
+      setState(p); setText(p.instruction ?? '')
+    }, (e: Error) => setFailed(e.message))
+  }, [id])
   const changed = !!state && text.trim() !== (state.instruction ?? '').trim()
-  const left = (state?.waiting ?? 0) + (state?.stale ?? 0)
-  const look = useAction(async () => {
-    setResult(await api.tryMade(table.name, { field: state!.from, instruction: text, fields: state!.fields.map((name) => ({ name, options: table.fields.find((f) => f.name === name)?.options ?? [] })) }))
-  }, () => {})
-  const fill = useAction(async () => {
-    if (changed) await api.instructMade(table.name, id, text)
-    await onFill(changed ? await read() : state!)
-  }, onClose)
+  const save = useAction(async () => { await api.instructMade(table.name, id, text); onDone() }, onClose)
   const loose = useAction(async () => { await api.dropMade(table.name, id); await onLoose(state!) }, onClose)
-  const busy = look.busy || fill.busy || loose.busy, error = failed || look.error || fill.error || loose.error
+  const error = failed || save.error || loose.error
   return (
-    <Dialog title="AI 怎麼產生的" onClose={onClose}>
+    <Dialog title="這幾欄怎麼填" onClose={onClose}>
       {!state ? (failed ? null : <p className="hint">讀取中…</p>) : loosing ? (
         <form onSubmit={(e) => { e.preventDefault(); loose.run() }}>
           <p>{state.fields.map((f) => `「${f}」`).join('')}會變成一般的欄位，內容都留著。</p>
           <p className="notice">「{state.from}」不給某些人看的話，這 {state.fields.length} 欄之後要自己另外設定。</p>
-          <div className="actions"><button type="button" onClick={() => setLoosing(false)}>先不要</button><button className="primary" disabled={busy}>不再由 AI 更新</button></div>
+          <div className="actions"><button type="button" onClick={() => setLoosing(false)}>先不要</button><button className="primary" disabled={loose.busy}>不再由 AI 更新</button></div>
         </form>
       ) : (
-        <form onSubmit={(e) => { e.preventDefault(); if (changed && !result) look.run(); else fill.run() }}>
+        <form onSubmit={(e) => { e.preventDefault(); save.run() }}>
           <p>AI 看「{state.from}」，填{state.fields.map((f) => `「${f}」`).join('')}。</p>
-          <label>想看出什麼
-            <textarea rows={3} required maxLength={2000} disabled={busy || !projector} value={text} onChange={(e) => { setText(e.target.value); setResult(null) }} />
+          <label>怎麼判斷
+            <textarea rows={3} maxLength={2000} value={text} placeholder="例如：會影響出貨的才算「高」" onChange={(e) => setText(e.target.value)} />
           </label>
-          {result && <Tried result={result} names={state.fields} />}
-          {changed ? <Hint>存好以後會全部重算，人改過的不會動。</Hint> : left > 0 && <p className="notice" role="status">{leftText(state)}。</p>}
-          <button type="button" className="link" disabled={busy} onClick={() => setLoosing(true)}>不再由 AI 更新</button>
+          {changed ? <Hint>改了以後，AI 填過的都要重填；你改過的不會動。</Hint>
+            : leftOf(state) > 0 ? <p className="notice" role="status">{leftText(state)}。<CopyAsk className="link" text={askText(table.name, state)} /></p>
+              : !state.ready && <p className="hint">都填好了。</p>}
+          <button type="button" className="link" onClick={() => setLoosing(true)}>不再由 AI 更新</button>
           <div className="actions">
             <button type="button" onClick={onClose}>關閉</button>
-            {projector && (changed || left > 0) && <button className="primary" disabled={busy || !text.trim()}>{look.busy ? 'AI 正在看…' : changed ? (result ? '改好，全部重算' : `先看 ${TRY_ROWS} 筆`) : `填這 ${left.toLocaleString()} 筆`}</button>}
+            {changed ? <button className="primary" disabled={save.busy}>存好</button> : !!state.ready && <button type="button" className="primary" onClick={onReview}>看結果（{state.ready} 筆）</button>}
           </div>
         </form>
       )}
@@ -172,7 +210,3 @@ export function HowMadeDialog({ table, id, projector, onClose, onFill, onLoose }
     </Dialog>
   )
 }
-
-/** 還有幾筆沒填、幾筆要重算。 */
-export const leftText = ({ from, waiting = 0, stale = 0 }: ProjectionState) =>
-  [stale && `「${from}」改過，有 ${stale.toLocaleString()} 筆要重算`, waiting && `${waiting.toLocaleString()} 筆 AI 還沒看`].filter(Boolean).join('，')
