@@ -94,8 +94,7 @@ test('負責人的帳號停用後，代理人一打開就被問，也在手機�
     const { rows: [me] } = await world.pool.query<{ id: string }>(`select id::text from tabloom.users where email = 'me@example.com'`)
     await world.pool.query(`update tabloom.databases set deputy_id = (select id from tabloom.users where email = 'reader@example.com')`)
     // 負責人還在時不會問。
-    await page.reload()
-    await page.locator('.sidebar li').first().getByRole('button').waitFor()
+    await Promise.all([page.waitForResponse('**/api/questions'), page.reload()])
     expect(await page.getByText('你是代理人，可以接手').count()).toBe(0)
     await world.pool.query('update tabloom.users set active = false where id = $1', [me!.id])
     await page.reload()
