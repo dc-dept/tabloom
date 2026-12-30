@@ -41,6 +41,7 @@ import { AccountsDialog } from './AccountsDialog.tsx'
 import { MyKeysDialog, ReviewDialog } from './MyKeysDialog.tsx'
 import { AcceptInvite, Login } from './SignIn.tsx'
 import { AskMoreDialog, GroupsDialog, RequestPage } from './Sharing.tsx'
+import { SideTables } from './SideTables.tsx'
 import { bareName, TRIES } from '../../shared/templates.ts'
 import { madeOf, startTry, TemplatesDialog } from './Templates.tsx'
 import { TableView } from './TableView.tsx'
@@ -332,13 +333,9 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             <Reminders duties={duties} current={view?.id} />
             {!!current?.tables.length && <SidePins key={id} db={id!} tables={current.tables} onGo={() => setListOpen(false)} />}
             {!!current?.tables.length && <h2>表格</h2>}
-            <ul className="side-tables">
-              {current?.tables.map((t) => (
-                <li key={t.name}>
-                  <button className="ellipsis" title={t.name} aria-current={t === table && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !overall ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }}>{t.name}</button>
-                </li>
-              ))}
-            </ul>
+            {current && <SideTables key={`tables ${id}`} contents={current} reload={reload}
+              current={table && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !overall ? table.name : null}
+              onOpen={(t) => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }} />}
             {(current?.canCreateTables || current?.tables.some((t) => t.can.insert && t.can.update)) && (
               <SideMenu name={current.canCreateTables ? '＋ 新增表格' : '＋ 加資料'} use="new-table">
                 <MenuItem text="貼上資料" hint={current.canCreateTables ? '從 Excel 或網頁複製過來就好，也能加進現有的表' : '從 Excel 或網頁複製過來，加進現有的表'} onClick={() => startPaste(homing ? null : table?.name ?? null)} />
@@ -448,7 +445,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
         {modal === 'users' && <UsersDialog me={me} company={company} onGroups={() => setModal('groups')} onClose={close} />}
         {modal === 'groups' && <GroupsDialog company={company} onClose={close} />}
         {modal === 'askMore' && <AskMoreDialog db={id!} name={database!.name} onClose={close} />}
-        {modal === 'members' && <MembersDialog start={inviting} tables={current?.tables ?? []} database={database!} me={me} company={company} onGroups={() => setModal('groups')} onHanded={() => { close(); void reloadDatabases().then(reload) }} onAccounts={() => setModal('accounts')} onClose={() => { close(); void reloadDatabases() }} />}
+        {modal === 'members' && <MembersDialog start={inviting} tables={current?.tables ?? []} database={database!} me={me} company={company} onGroups={() => setModal('groups')} onHanded={() => { close(); void reloadDatabases().then(reload) }} onAccounts={() => setModal('accounts')} onClose={() => { close(); void reloadDatabases(); inviting?.back?.() }} />}
         {modal === 'accounts' && <AccountsDialog onMine={() => setModal('myKeys')} database={database!} tables={current?.tables ?? []} onClose={close} />}
         {modal === 'myKeys' && <MyKeysDialog database={database!} tables={current?.tables ?? []} onClose={close} onReview={(c) => { close(); setReviewing(c.id) }} onChanged={async () => { await reload(); setImported((n) => n + 1) }} />}
         {current && (reviewing ?? place.ai) && <ReviewDialog key={reviewing ?? place.ai} id={(reviewing ?? place.ai)!} tables={current.tables}

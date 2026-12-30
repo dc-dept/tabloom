@@ -30,11 +30,13 @@ export const skim = (page: Page) => page.evaluate(() => {
   if (!document.querySelector('#skim')) {
     const css = document.createElement('style')
     css.id = 'skim'
-    css.textContent = '[data-skim] { color: transparent !important; text-decoration: line-through .55em #b9c2c1; } [data-skim] :is(button, a) { display: inline-block; text-decoration: none; color: var(--accent) !important; } [data-skim] button.primary { color: var(--on-accent, #fff) !important; }'
+    css.textContent = '[data-skim] { color: transparent !important; text-decoration: line-through .55em #b9c2c1; } /* 刪除線會畫到裡面的按鈕上，所以有按鈕的那一段只把字變透明。 */ [data-skim]:has(button, a) { text-decoration: none; } [data-skim] :is(button, a) { display: inline-block; text-decoration: none; color: var(--accent) !important; } [data-skim] button.primary { color: var(--on-accent, #fff) !important; }'
     document.head.append(css)
   }
   for (const e of document.querySelectorAll('.hint, .tip, .notice, .banner, .help li, .empty p, .advice p, .toast')) {
     if (e.closest('[role=alert], .error, .grid td, .calendar') || e.hasAttribute('data-skim')) continue
+    // 剛做完跳出來的短訊息會看一眼，長的才跳過。
+    if (e.matches('.toast') && e.textContent!.trim().length <= 30) continue
     if (/[，。；？]/.test(e.textContent ?? '') && e.textContent!.trim().length > 8) e.setAttribute('data-skim', '')
   }
 })

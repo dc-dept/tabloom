@@ -7,6 +7,9 @@ import { readGates, renameGated } from './gates.ts'
 import { outdate } from './past.ts'
 import type { MaskReader } from './masks.ts'
 
+/** 從範本建立的表都這樣開頭，沒有另外分組時自動收在一起。 */
+const SAMPLE_PREFIX = '範本-', SAMPLE_GROUP = '範本'
+
 /** 少了條件的提醒會把不相干的資料也算進來，所以不再提醒。 */
 const withFilters = (c: ViewConfig, filters: ViewConfig['filters']): ViewConfig =>
   ({ ...c, filters, ...(filters.length < c.filters.length && { remind: undefined }) })
@@ -396,8 +399,23 @@ export class Meta {
     }
   }
 
+  /** 左側清單的分組。只給看得到的表，所以整組都看不到的人不會知道有這一組。 */
+  async groups(tables: Pick<Table, 'name'>[]): Promise<Record<string, string>> {
+    const { rows } = await this.#db.query<{ table: string; name: string | null }>('select table_name as table, name from tabloom.table_groups where database_id = $1', [this.#database])
+    const saved = new Map(rows.map((r) => [r.table, r.name]))
+    return Object.fromEntries(tables.flatMap(({ name }) => {
+      const group = saved.has(name) ? saved.get(name) : name.startsWith(SAMPLE_PREFIX) ? SAMPLE_GROUP : null
+      return group ? [[name, group]] : []
+    }))
+  }
+
+  async saveGroup(tables: string[], group: string | null) {
+    await this.#db.query(`insert into tabloom.table_groups (database_id, table_name, name) select $1, t, $3 from unnest($2::text[]) t
+      on conflict (database_id, table_name) do update set name = excluded.name`, [this.#database, tables, group])
+  }
+
   async forgetTable(table: string) {
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'table_groups']) {
       await this.#db.query(`delete from tabloom.${t} where database_id = $1 and table_name = $2`, [this.#database, table])
     }
     for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = limits - $2 where database_id = $1 and limits ? $2`, [this.#database, table])
@@ -408,7 +426,7 @@ export class Meta {
 
   async renameTable(from: string, to: string) {
     await this.forgetTable(to)
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'table_groups']) {
       await this.#db.query(`update tabloom.${t} set table_name = $3 where database_id = $1 and table_name = $2`, [this.#database, from, to])
     }
     for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = (limits - $2) || jsonb_build_object($3::text, limits -> $2) where database_id = $1 and limits ? $2`, [this.#database, from, to])

@@ -1055,8 +1055,33 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.get('/api/databases/:db/tables', async (req): Promise<DatabaseContents> => {
     const { target, cat, access } = await load(req)
-    return { tables: cat.tables, canCreateTables: await canCreate(target, cat, access), last: await prefs.views(target, cat, owner(req)) }
+    const groups = await cat.meta.groups(cat.tables)
+    return { tables: cat.tables, canCreateTables: await canCreate(target, cat, access), last: await prefs.views(target, cat, owner(req)),
+      groups, pinned: await prefs.tables(target, cat, owner(req)), folded: await prefs.folded(owner(req), Object.values(groups)) }
   })
+
+  // ---- 左側的清單：分組大家一樣，釘選與收合只影響自己 ----
+
+  app.put<Params & { Body: { tables: string[]; group: string | null } }>('/api/databases/:db/groups',
+    { schema: { body: object({ tables: { type: 'array', items: name, minItems: 1, maxItems: 500 }, group: { anyOf: [{ type: 'string', maxLength: 60 }, { type: 'null' }] } }, ['tables', 'group']) } },
+    async (req) => {
+      const { cat } = await load(req)
+      const tables = req.body.tables.map((t) => cat.table(t))
+      for (const table of tables) checkArrange(table)
+      await cat.meta.saveGroup([...new Set(tables.map((t) => t.name))], req.body.group === null ? null : viewName(req.body.group))
+      return {}
+    })
+  app.put<{ Params: TableParams; Body: { on: boolean } }>('/api/databases/:db/tables/:table/pin', { schema: { body: object({ on: { type: 'boolean' } }, ['on']) } }, async (req) => {
+    const { target, cat } = await load(req)
+    await prefs.pinTable(await tableOid(target, cat, cat.table(req.params.table)), owner(req), req.body.on)
+    return {}
+  })
+  app.put<Params & { Body: { groups: string[] } }>('/api/databases/:db/folded', { schema: { body: object({ groups: { type: 'array', items: { type: 'string', maxLength: 60 }, maxItems: 200 } }, ['groups']) } }, async (req) => {
+    await load(req)
+    await prefs.fold(owner(req), req.body.groups)
+    return {}
+  })
+
   /** 自己填帳號連線的人，看資料庫給他什麼權限。 */
   const canCreate = async (target: pg.Pool, { schema, meta: { database } }: Catalog, access: Access | null) => {
     if (databases.isFrozen(database)) return false

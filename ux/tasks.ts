@@ -1774,6 +1774,17 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '整理左邊的清單',
+    goal: '左邊的表格越來越多，不好找。請把「專案」和「工作」收在一起，叫做「案子」，讓同事看到的也一樣。另外你自己最常用「客戶」，讓它一直在你的清單最上面。',
+    limit: 10,
+    async check(db) {
+      const { rows } = await db.query<{ table: string; name: string }>('select table_name as table, name from tabloom.table_groups where name is not null order by 1')
+      const pins = (await db.query<{ name: string }>(`select substr(key, 7)::oid::regclass::text as name from tabloom.prefs where key like 'table:%'`)).rows.map((r) => r.name.replaceAll('"', ''))
+      return unless(['專案', '工作'].every((t) => rows.some((r) => r.table === t && r.name === '案子')), '「專案」和「工作」沒有都收在「案子」')
+        ?? unless(rows.length === 2, '別的表也被收進去了') ?? unless(pins.length === 1 && pins[0] === '客戶', '最上面不是只有「客戶」')
+    },
+  },
+  {
     id: '放車子照片',
     goal: '你管公司的車。「車子規格」裡還沒有照片，桌面上有休旅車的照片「休旅車.png」。請把它放到休旅車那一筆，讓大家打開清單就看得到車子長什麼樣子，不必再點開檔案。',
     files: { '休旅車.png': photo(3, 2400, 1600, true) },

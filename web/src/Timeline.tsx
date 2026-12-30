@@ -347,7 +347,9 @@ export function Timeline(props: LayoutProps) {
   const state = color ?? table.fields.find((f) => f.kind === 'select' && /狀態|進度|階段/.test(f.name))
   /** 沒有名稱欄的表：卡片上先給一格打名稱，存的時候才真的加上這一欄。 */
   const titling: Field | null = !table.labelField && !!props.onNewField && !!onEdit && !props.paper ? { ...by, name: free('名稱'), kind: 'text', required: false, readonly: false, primaryKey: false } : null
-  const quick = [titling ?? table.fields.find((f) => f.name === table.labelField), owner, state, by, end, mark, part, wait].filter((f, i, all): f is Field => !!f && !f.readonly && !f.primaryKey && all.indexOf(f) === i)
+  /** 沒有記負責人的表：卡片上也先給一格，填了才加上這一欄，不用先去別處打開。 */
+  const owning: Field | null = !owner && !table.fields.some((f) => WHO.test(f.name)) && !!props.onNewField && !!onEdit && !props.paper ? { ...by, name: free('負責人'), kind: 'text', required: false, readonly: false, primaryKey: false } : null
+  const quick = [titling ?? table.fields.find((f) => f.name === table.labelField), owner ?? owning, state, by, end, mark, part, wait].filter((f, i, all): f is Field => !!f && !f.readonly && !f.primaryKey && all.indexOf(f) === i)
   /** 這一件還沒打名稱，而且可以在小卡片上補。 */
   const naming = table.fields.find((f) => f.name === table.labelField), nameless = (row: Row) => !!titling || !props.paper && !!onEdit && table.can.update && naming?.kind === 'text' && !naming.readonly && !row.values[naming.name]
   const quickFor = (row: Row | null) => (row && known.get(row.id!)?.kids.length ? quick.filter((f) => f !== by && f !== end && f !== mark) : quick)
@@ -359,13 +361,18 @@ export function Timeline(props: LayoutProps) {
     const hidden = splitMulti(String(known.get(id)!.row.values[wait!.name] ?? '')).filter((x) => !known.has(x))
     return { id, values: { [wait!.name]: sortIds([...waits, ...hidden]).join('\n') || null } }
   }) }, `已存好 ${list.length} 件的先後`)
-  /** 沒有名稱欄的表：打了名稱就先加上這一欄。沒加成是 null。 */
+  /** 沒有名稱或負責人的表：打了就先加上那一欄。沒加成是 null。 */
   const withTitle = async (values: Record<string, CellValue>) => {
-    if (!titling || !(titling.name in values)) return values
-    const { [titling.name]: text, ...rest } = values
-    if (!String(text ?? '').trim()) return rest
-    const name = await make('名稱', 'text')
-    return name && { ...rest, [name]: String(text).trim() }
+    let all: Record<string, CellValue> = values
+    for (const [field, base, kind] of [[titling, '名稱', 'text'], [owning, '負責人', 'select']] as const) {
+      if (!field || !(field.name in all)) continue
+      const { [field.name]: given, ...rest } = all, text = String(given ?? '').trim()
+      if (!text) { all = rest; continue }
+      const name = await make(base, kind, kind === 'select' ? [text] : undefined)
+      if (!name) return null
+      all = { ...rest, [name]: text }
+    }
+    return all
   }
   const saveCard = async (given: Record<string, CellValue>) => {
     const row = card!.row, values = await withTitle(given)
@@ -482,8 +489,8 @@ export function Timeline(props: LayoutProps) {
     return <span className="hint" title={done === null ? `底下有 ${list.length} 件` : `底下 ${list.length} 件，做完 ${done} 件`}>{done === null ? list.length : `${done}/${list.length}`}</span>
   }
   /** 加一個這份時程要用的欄位；同名的已經有了就加上數字。 */
-  const make = (name: string, kind: 'links' | 'link' | 'checkbox' | 'date' | 'text' | 'select') => {
-    return props.onNewField!({ name: free(name), kind, ...((kind === 'links' || kind === 'link') && { linkTable: table.name }) })
+  const make = (name: string, kind: 'links' | 'link' | 'checkbox' | 'date' | 'text' | 'select', options?: string[]) => {
+    return props.onNewField!({ name: free(name), kind, ...((kind === 'links' || kind === 'link') && { linkTable: table.name }), ...(options && { options }) })
   }
   const addEnd = async (until?: string) => {
     const name = spareEnd?.name ?? await make('結束日', 'date')
