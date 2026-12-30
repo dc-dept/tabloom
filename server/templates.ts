@@ -114,7 +114,8 @@ export async function buildTemplate(tx: pg.PoolClient, cat: Catalog, template: T
       for (const rule of t.rules ?? []) await createRule(tx, all, table, rule)
       if (t.marks) await cat.meta.saveMarks(table, t.marks, all.tables)
       if (t.totals || t.order) await cat.meta.saveLayout(table.name, { ...(t.totals && { totals: t.totals }), ...(t.order && { order: t.order }) })
-      if (t.check) await cat.meta.saveCheck(table.name, t.check, owner.user)
+      // 範例資料還沒有人看過，不寫「確認過」。
+      if (t.check) await cat.meta.saveCheck(table.name, t.check, owner.user, false)
       if (t.gate && manager) {
         const gate: GateConfig = { fields: t.gate.fields, add: false, del: false, only: null, people: [] }
         await cat.meta.db.query('insert into tabloom.gates values ($1, $2, $3)', [cat.meta.database, table.name, gate])

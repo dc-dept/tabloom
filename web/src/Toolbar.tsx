@@ -34,6 +34,8 @@ interface Props {
   /** 只能看的人不能設定大家共用的提醒。 */
   onRemind: (() => void) | null
   /** 依條件上色，同樣是大家共用的。 */
+  /** 依兩個欄位分組時，改排成一列一個、一欄一個的小表。 */
+  onCross: ((by: string, split: string, sum?: string) => void) | null
   onMark: (() => void) | null
   /** 這張表已經有上色的條件、有提醒。 */
   marked: boolean
@@ -47,7 +49,7 @@ interface Props {
   onStep: (step: () => Promise<Stepped | null>) => void
 }
 
-export function Toolbar({ labelField, open, onOpen: setOpen, onAdd, arrangement, onArrange, fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, narrowed, byGroup, onPrint, onRemind, onMark, marked, reminded, editable }: Props) {
+export function Toolbar({ labelField, open, onOpen: setOpen, onAdd, arrangement, onArrange, fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, narrowed, byGroup, onPrint, onRemind, onCross, onMark, marked, reminded, editable }: Props) {
   const phone = usePhone()
   // 手機畫面小，只留搜尋與篩選，其他的按一下才列出來。
   const [more, setMore] = useState(false)
@@ -58,6 +60,7 @@ export function Toolbar({ labelField, open, onOpen: setOpen, onAdd, arrangement,
   const usable = listed.filter((f) => f.kind !== 'masked')
   const groupable = listed.filter((f) => canGroup(f.kind))
   const { filters, sorts, hidden } = config
+  const isDay = (name: string) => byName(name)?.kind === 'date'
   const byName = (name: string) => fields.find((f) => f.name === name)!
   const set = (patch: Partial<ViewConfig>) => onConfig({ ...config, ...patch })
   // 可以加總的欄位；分機、年份這類代號加起來沒有意義。
@@ -164,6 +167,12 @@ export function Toolbar({ labelField, open, onOpen: setOpen, onAdd, arrangement,
                       {groupable.filter((x) => x.name !== config.group).map((x) => <option key={x.name}>{x.name}</option>)}
                     </select>
                   </label>
+                  {onCross && config.subgroup && !(isDay(config.group) && isDay(config.subgroup)) && (
+                    <button className="tool" onClick={() => {
+                      const [by, split] = isDay(config.subgroup!) ? [config.subgroup!, config.group!] : [config.group!, config.subgroup!]
+                      onCross(by, split, summable.find((f) => arrangement.totals?.[f.name] === 'sum')?.name)
+                    }}>排成對照表（{isDay(config.group) || isDay(config.subgroup) ? '一個月一列' : `一個「${config.group}」一列`}）</button>
+                  )}
                   <label className="toggle"><input type="checkbox" checked={!!config.folded} onChange={(e) => set({ folded: e.target.checked || undefined })} />只看每組的筆數與合計</label>
                   {summable.map((f) => (
                     <label className="toggle" key={f.name}><input type="checkbox" checked={arrangement.totals?.[f.name] === 'sum'} onChange={(e) => {

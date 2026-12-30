@@ -260,6 +260,9 @@ export const TASKS: Task[] = [
     limit: 14,
     async check(db) {
       const { rows } = await db.query<{ across: AcrossConfig }>(`select config->'across' as across from tabloom.views where kind = 'across' and table_name = '專案'`)
+      // 直接在「專案」加上這兩欄也算：一列一個專案、點得到、跟著資料變，主管要看的都在。
+      const { rows: added } = await db.query<{ kind: string; o: { field?: string; total?: { op: string; field?: string } } }>(`select kind, options as o from tabloom.fields where table_name = '專案' and kind in ('lookup', 'rollup')`)
+      if (added.some((f) => f.kind === 'lookup' && f.o.field === '產業') && added.some((f) => f.kind === 'rollup' && f.o.total?.op === 'sum' && f.o.total.field === '工時')) return null
       return !rows.length ? '沒有做出合起來的畫面' : unless(rows.some(({ across: { rows: each, columns } }) => !each.length && columns.some((c) => c.field === '名稱' && !c.path.length) && columns.some((c) => c.field === '產業') && columns.some((c) => c.field === '工時' && c.op === 'sum')), '欄位不對，或不是一列一個專案')
     },
   },

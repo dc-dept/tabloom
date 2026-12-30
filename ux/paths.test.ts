@@ -91,6 +91,9 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.getByLabel('表格選項')); await p.click(p.page.getByRole('button', { name: /^修改要先經過同意/ }))
     await p.click(p.page.getByLabel('只有這幾欄')); await p.click(p.page.getByRole('dialog').getByLabel('韌體版本', { exact: true }))
     await p.click(p.page.getByLabel('新增一筆也要')); await p.click('儲存')
+    // 存好後，欄位名稱旁邊看得出哪一欄受保護。
+    await p.page.locator('.grid thead').getByRole('img', { name: '修改要先經過同意' }).waitFor()
+    expect(await p.page.locator('.grid thead').getByRole('img', { name: '修改要先經過同意' }).count()).toBe(1)
   },
   async 看過再點頭(p) {
     await p.click(p.page.locator('.find-button', { hasText: '要處理的' }))
@@ -1372,7 +1375,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('讓大家看得出內容是最新的')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-check.png` })
     await p.click('開始定期確認')
-    await p.page.getByText('確認過內容是對的').waitFor()
+    await p.page.getByText(/^✓ .+ 確認過$/).waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-check2.png` })
   },
   async 請大家確認(p) {
@@ -2084,7 +2087,7 @@ test('輪到自己確認時，左邊會提醒，按一下大家就看得到', { 
     await page.getByText('可能不是最新的').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-check3.png` })
     await page.getByRole('button', { name: '內容都對' }).click()
-    await page.getByText('確認過內容是對的').waitFor()
+    await page.getByText(/^✓ .+ 確認過$/).waitFor()
     await page.getByRole('region', { name: '提醒' }).waitFor({ state: 'detached' })
   } finally {
     await page.close()
@@ -7688,4 +7691,29 @@ test('新增畫面的選單標出用到與還差的欄位；「還沒還的」�
     await page.context().close()
     await world.close()
   }
+})
+
+test('欄位的選單不必捲就看得到全部，存好後看得出哪一欄受保護；依兩欄分組能直接排成對照表', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await EDITING.find((t) => t.id === '手機做對照表：每個部門每個月')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('部門費用', { exact: true }).click()
+    await page.locator('.grid thead').getByRole('button', { name: /^部門/ }).click()
+    const menu = page.locator('.popover.at-pointer')
+    await menu.getByText('刪除這一欄').waitFor()
+    expect(await menu.evaluate((e) => e.scrollHeight <= e.clientHeight + 1 && e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().bottom <= innerHeight)).toBe(true)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-head-menu.png` })
+    await menu.getByText('依這一欄分組').click()
+    await page.getByLabel('每一組裡再依哪個欄位分組').selectOption('月份')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-to-cross.png` })
+    await page.getByRole('button', { name: /^排成對照表/ }).click()
+    await page.locator('.preview .cross').getByText('資訊部').first().waitFor()
+    await page.getByRole('button', { name: '建立圖表' }).click()
+    await page.locator('dialog').waitFor({ state: 'detached' })
+    await page.locator('.cross thead').getByText('資訊部').waitFor()
+    // 一列一個月，十二個月都在。
+    await page.locator('.cross').getByText('2026/12').first().waitFor()
+  } finally { await page.context().close(); await world.close() }
 })

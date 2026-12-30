@@ -6,6 +6,8 @@ import { useAction } from './dialogs.tsx'
 import { Dialog, Hint } from './ui.tsx'
 
 const day = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium' })
+/** 同一年的不寫年，標題那一排才放得下。 */
+const when = (at: string) => { const d = new Date(at); return d.getFullYear() === new Date().getFullYear() ? `${d.getMonth() + 1}月${d.getDate()}日` : day.format(d) }
 const short = (email: string) => email.split('@')[0]!
 
 /** 上次確認到現在有沒有超過約定的時間；還沒確認過也算。 */
@@ -18,7 +20,9 @@ export function CheckedOn({ table }: { table: Table }) {
   const stale = isStale(table)
   return (
     <span className="checked-on" data-stale={stale} title={`${CHECK_EVERY[check.every]}確認一次，由 ${check.who} 負責`}>
-      {check.at ? `${stale ? '上次確認是 ' : '✓ '}${day.format(new Date(check.at))}${check.by ? `，${short(check.by)}` : ''}${stale ? '，可能不是最新的' : ' 確認過內容是對的'}` : `還沒確認過內容，由 ${short(check.who)} 負責`}
+      {!check.at || (stale && !check.by) ? `還沒確認過內容，由 ${short(check.who)} 負責`
+        : !check.by ? `${CHECK_EVERY[check.every]}確認一次內容`
+        : stale ? `上次確認是 ${when(check.at)}，${short(check.by)}，可能不是最新的` : `✓ ${when(check.at)} ${short(check.by)} 確認過`}
     </span>
   )
 }
