@@ -5,7 +5,7 @@ import { useApi } from './api.ts'
 import { holdsNew, whoText } from './Gate.tsx'
 import { fromLocalInput, toLocalInput } from './format.ts'
 import { recordFor } from './history.ts'
-import { NewLinked } from './NewLinked.tsx'
+import { MoreOf, NewLinked } from './NewLinked.tsx'
 import { FilesInput } from './attachments.tsx'
 import { PictureInput } from './pictures.tsx'
 import { usePhone } from './phone.ts'
@@ -15,7 +15,7 @@ import { isComposing } from './ui.tsx'
 export const AddOption = createContext<((field: Field, option: string) => Promise<void>) | null>(null)
 
 /** 挑選時名單裡沒有，就當場加到那張表。db 用來記下可以復原的修改。 */
-export const LinkedTables = createContext<{ db: string; tables: Table[]; onAdded?: (table: string, name: string, id: string, /** 沒有還空著的內容。 */ full: boolean) => void; /** 想在只能挑一筆的欄位放好幾筆；不能調整欄位時沒有。 */ onWantMore?: (field: string) => void; /** 到那張表只看符合條件的。 */ onShow?: (table: string, condition: Condition) => void }>({ db: '', tables: [] })
+export const LinkedTables = createContext<{ db: string; tables: Table[]; onAdded?: (table: string, name: string, id: string, /** 沒有還空著的內容；在原地就能補的是 here。 */ full: boolean | 'here') => void; /** 想在只能挑一筆的欄位放好幾筆；不能調整欄位時沒有。 */ onWantMore?: (field: string) => void; /** 到那張表只看符合條件的。 */ onShow?: (table: string, condition: Condition) => void }>({ db: '', tables: [] })
 
 interface Fresh { name: string; first: { id: string; label: string | null }[]; not?: string }
 interface Props {
@@ -222,8 +222,13 @@ function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, se
   const added = (row: Row, name: string, use: (c: Choice) => void) => {
     recordFor(db, table, { remove: [row.id!] })
     use({ id: row.id!, label: name })
-    onAdded?.(table, name, row.id!, target!.fields.every((f) => f.readonly || f.kind === 'checkbox' || row.values[f.name] != null))
+    // 正在填一整筆時，就在這一格下面補它的其他內容；格子裡放不下，改用提示。
+    const here = !!id && !!document.getElementById(id)?.closest('.record-field')
+    if (here) setMade({ row, name })
+    onAdded?.(table, name, row.id!, here ? 'here' : target!.fields.every((f) => f.readonly || f.kind === 'checkbox' || row.values[f.name] != null))
   }
+  const [made, setMade] = useState<{ row: Row; name: string } | null>(null)
+  const more = made && target && splitMulti(value).includes(made.row.id!) && <MoreOf key={made.row.id} table={target} row={made.row} name={made.name} />
   const twinOf = async (name: string) => (await api.choices(table, name)).find((c) => c.label?.trim().toLowerCase() === name.toLowerCase())
   const createWith = (use: (c: Choice) => void) => (addable && !closed.length ? { label: `${fresh ? `＋ 新增${fresh.name}「${typed}」` : `＋ 把「${typed}」加到「${table}」`}${needs.length ? `，再填${needs.slice(0, 3).map((f) => `「${f.name}」`).join('、')}${needs.length > 3 ? `等 ${needs.length} 格` : ''}` : ''}`, run: async () => {
     // 打開清單之後，同事可能剛好也加了；已經有的就用那一筆。
@@ -247,13 +252,13 @@ function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, se
     return (
       <><Picker id={id} autoFocus={autoFocus} placeholder="可以挑好幾筆" onFinish={onFinish} text={picked.map((c) => c.label || `#${c.id}`).join('、')} picked={picked.map((c) => c.id)} search={search} onSearch={setSearch}
         stale={found?.search !== search} onOpen={setOpen} choices={choices && (search ? choices : [...opened, ...choices.filter((c) => !opened.some((o) => o.id === c.id))])} empty={none} clear={value ? '清除' : null} create={createWith(pickNew)}
-        onPick={(c) => save(!c ? [] : isPicked(c) ? picked.filter((p) => p.id !== c.id) : [...picked, c])} />{form(pickNew)}</>
+        onPick={(c) => save(!c ? [] : isPicked(c) ? picked.filter((p) => p.id !== c.id) : [...picked, c])} />{form(pickNew)}{more}</>
     )
   }
   return (
     <><Picker id={id} autoFocus={autoFocus} placeholder={fresh ? `選一個，或打字新增${fresh.name}` : `搜尋「${table}」`} createFirst={!!fresh && !choices?.some((c) => c.label?.startsWith(typed))} text={value ? label || `#${value}` : ''} search={search} onSearch={setSearch}
       stale={found?.search !== search} onOpen={setOpen} choices={choices} empty={none} clear={value ? '清除' : null} create={createWith((c) => onChange(c.id, c.label))} note={value && onWantMore ? { text: '還有別的？改成可以挑好幾個', run: () => onWantMore(field!) } : undefined}
-      onPick={(c) => onChange(c?.id ?? null, c?.label ?? null)} />{form((c) => onChange(c.id, c.label))}</>
+      onPick={(c) => onChange(c?.id ?? null, c?.label ?? null)} />{form((c) => onChange(c.id, c.label))}{more}</>
   )
 }
 
@@ -289,7 +294,10 @@ function Picker({ stale = false, id, autoFocus, placeholder, text, picked, searc
     }
     place()
     addEventListener('scroll', place, true); addEventListener('resize', place)
-    return () => { removeEventListener('scroll', place, true); removeEventListener('resize', place) }
+    // 視窗置中，裡面的內容晚一點才出現時會長高，輸入框跟著往上移。
+    const grown = new ResizeObserver(place), around = box.current!.closest('.dialog')
+    if (around) for (const e of [around, ...around.querySelectorAll('.dialog-body')]) grown.observe(e)
+    return () => { grown.disconnect(); removeEventListener('scroll', place, true); removeEventListener('resize', place) }
     // 挑了以後，上面的內容可能變多或變少。
   }, [open, text])
   // 靠近畫面底部時，清單會被切掉。

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
+import { readEmails, typedSoFar, wrongText } from '../../shared/emails.ts'
 import type { AccessRequest, GroupShare, Member, MyRequest, PeopleGroup, PeopleGroups, Table } from '../../shared/types.ts'
+import type { Whom } from '../../shared/org.ts'
 import { account } from './api.ts'
-import { emailsIn, InviteLinks, leftoverText, linkOf, names, RemoveButton } from './DatabaseDialogs.tsx'
+import { InviteLinks, leftoverText, linkOf, names, RemoveButton } from './DatabaseDialogs.tsx'
 import { useAction } from './dialogs.tsx'
 import { hosted } from './hosted.ts'
 import { BrandMark, Dialog, Hint, isComposing } from './ui.tsx'
@@ -140,12 +142,14 @@ export function Requests({ database, tables, onDone }: { database: string; table
 
 function RequestCard({ database, tables, request: r, onDone }: { database: string; tables: Table[]; request: AccessRequest; onDone: (message: string) => Promise<void> }) {
   const [access, setAccess] = useState(r.access)
-  const [hidden, setHidden] = useState<string[]>([])
-  const [day, setDay] = useState('')
+  // 以前用過的人，先照當時的限制；期限到了才停的，這次也先給期限。
+  const was = (r.before?.hidden ?? []).filter((n) => tables.some((t) => t.name === n)), part = (r.before?.part ?? []).filter((n) => tables.some((t) => t.name === n))
+  const [hidden, setHidden] = useState<string[]>(was)
+  const [day, setDay] = useState(r.before?.ended ? dayOf(new Date(Date.now() + 30 * 86_400_000)) : '')
   const [reply, setReply] = useState<string | null>(null)
   const yes = useAction(async () => {
-    const { restored } = await account.approve(database, r.id, access, hidden, day ? endOf(day) : undefined)
-    await onDone(`${r.email} 現在${access === 'edit' ? '可以改' : '可以看'}了${day ? `，用到 ${untilText(endOf(day))}為止` : ''}。${restored?.length ? `原本看不到的部分照舊，要開放的話按他旁邊的「更改」。` : ''}`)
+    const { restored } = await account.approve(database, r.id, access, hidden, was.filter((n) => !hidden.includes(n)), day ? endOf(day) : undefined)
+    await onDone(`${r.email} 現在${access === 'edit' ? '可以改' : '可以看'}了${day ? `，用到 ${untilText(endOf(day))}為止` : ''}。${restored?.some((t) => !was.includes(t)) ? `原本看不到的部分照舊，要開放的話按他旁邊的「更改」。` : ''}`)
   }, () => {})
   const no = useAction(async () => { await account.refuse(database, r.id, reply ?? ''); await onDone(`已經回覆 ${r.email}。`) }, () => {})
   const busy = yes.busy || no.busy
@@ -154,6 +158,7 @@ function RequestCard({ database, tables, request: r, onDone }: { database: strin
       <p><strong>{r.email}</strong> {r.has === 'view' ? '現在可以看，想要可以改' : r.access === 'edit' ? '想看資料，也想要可以改' : '想看這裡的資料'}{r.note && <>：{r.note}</>}</p>
       {reply === null ? (
         <>
+          {r.before && <p className="hint">{r.before.ended ? `以前的期限在 ${untilText(r.before.ended)} 到了，這次先給 30 天。` : '以前用過，後來移除了。'}{was.length > 0 && `當時看不到${names(was)}，先照舊。`}{part.length > 0 && `${names(part)}只看得到部分，也照舊。`}</p>}
           {!r.has && <>
             <label>可以做什麼<select value={access} onChange={(e) => setAccess(e.target.value as 'view' | 'edit')}><option value="view">可以看</option><option value="edit">可以改</option></select></label>
             <TablePicker tables={tables} hidden={hidden} onChange={setHidden} />
@@ -180,14 +185,26 @@ function AskForm({ db, has, onOpen }: { db: string; has: boolean; /** 已經可�
   const [again, setAgain] = useState(false)
   const load = useAction(async () => { setMine(await account.myRequest(db)); setAgain(false) }, () => {})
   useEffect(() => { load.run() }, [db])
+  const [agreed, setAgreed] = useState(false)
+  // 等回覆時自己看，對方同意了不必重新整理。
+  const waiting = mine?.state === 'waiting' && !again
+  useEffect(() => {
+    if (!waiting) return
+    const look = () => { if (!document.hidden) account.myRequest(db).then((now) => { setMine(now); setAgreed(now.state === 'member') }, () => {}) }
+    const timer = setInterval(look, 10_000)
+    document.addEventListener('visibilitychange', look)
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', look) }
+  }, [db, waiting])
+  // 整頁都在等這件事，同意了就直接打開。
+  useEffect(() => { if (agreed && !has) onOpen() }, [agreed])
   const send = useAction(async () => { await account.ask(db, access, note.trim()); setMine(await account.myRequest(db)); setAgain(false) }, () => {})
   const withdraw = useAction(async () => { await account.withdrawRequest(db); setMine(await account.myRequest(db)) }, () => {})
   if (load.error) return <p className="error" role="alert">{load.error}</p>
   if (!mine) return <p className="hint">正在讀取…</p>
-  if (mine.state === 'member' && !has) return <><p>已經可以用了。</p><button className="primary" onClick={onOpen}>打開資料</button></>
+  if (mine.state === 'member' && (!has || agreed)) return <><p role="status">{has ? '管理者同意了，現在可以修改。' : '已經可以用了。'}</p><button className="primary" onClick={onOpen}>{has ? '開始修改' : '打開資料'}</button></>
   if (!again && (mine.state === 'waiting' || mine.state === 'refused')) return (
     <>
-      {mine.state === 'waiting' ? <Hint className="notice" role="status">已經送出申請。管理者同意之後，重新整理就能{has ? '修改' : '打開'}；急的話，請告訴{has ? '管理者' : '傳連結給你的同事'}。</Hint>
+      {mine.state === 'waiting' ? <Hint className="notice" role="status">已經送出申請，管理者同意後這裡會自己更新。急的話，請告訴{has ? '管理者' : '傳連結給你的同事'}。</Hint>
         : <p className="notice warn" role="status">管理者沒有同意{mine.reply ? `：${mine.reply}` : '。'}</p>}
       <button onClick={() => setAgain(true)}>{mine.state === 'waiting' ? '修改申請的內容' : '再申請一次'}</button>
       {mine.state === 'waiting' && <button className="link" disabled={withdraw.busy} onClick={withdraw.run}>收回申請</button>}
@@ -204,27 +221,65 @@ function AskForm({ db, has, onOpen }: { db: string; has: boolean; /** 已經可�
   )
 }
 
+/** 為什麼看不到、可以找誰。 */
+function useWhom() {
+  const [whom, setWhom] = useState<Whom>({ ended: [], admins: [] })
+  useEffect(() => { account.whom().then(setWhom, () => {}) }, [])
+  return whom
+}
+const adminText = (admins: string[]) => (admins.length ? `系統管理員：${admins.slice(0, 3).join('、')}` : '系統管理員')
+
+/** 一份資料都沒有的人：說清楚為什麼、可以找誰，同意後自己出現。 */
+export function NothingYet({ email, onAsk, onLook }: { email: string; onAsk: (db: string) => void; onLook: () => void }) {
+  const { admins } = useWhom()
+  useEffect(() => { const timer = setInterval(() => { if (!document.hidden) onLook() }, 15_000); return () => clearInterval(timer) }, [onLook])
+  return (
+    <>
+      <EndedNotice only onAsk={onAsk} />
+      <h1>現在沒有你能看的資料</h1>
+      <p>請同事邀請你：<b>{email}</b>。或打開同事給你的連結申請。</p>
+      <p>不知道找哪一位同事，可以問{adminText(admins)}</p>
+    </>
+  )
+}
+
+const KNOWN = 'tabloom:ended'
+const known = (): string[] => { try { return JSON.parse(localStorage.getItem(KNOWN) ?? '[]') as string[] } catch { return [] } }
+/** 昨天還看得到、今天不見了的，說清楚為什麼、還要用怎麼辦。only 是一份資料都沒有的人，一直留著。 */
+export function EndedNotice({ only, onAsk }: { only?: boolean; onAsk: (db: string) => void }) {
+  const { ended } = useWhom(), [seen, setSeen] = useState(known)
+  const [first, ...more] = ended.filter((e) => only || !seen.includes(`${e.id} ${e.at}`))
+  if (!first) return null
+  return (
+    <p className={only ? 'notice warn' : 'banner'} role="status"><span>「{first.name}」可以用的期限到了，{untilText(first.at)} 起不能再打開。管理者是 {first.manager}。</span> <button onClick={() => onAsk(first.id)}>申請繼續用</button>
+      {!only && <button className="link" onClick={() => { const next = [...seen, `${first.id} ${first.at}`].slice(-50); localStorage.setItem(KNOWN, JSON.stringify(next)); setSeen(next) }}>知道了</button>}
+      {only && more.map((e) => <button key={e.id} className="link" onClick={() => onAsk(e.id)}>「{e.name}」也到期了</button>)}</p>
+  )
+}
+
 /** 打開同事給的連結，但還不是成員：整個畫面只有申請。 */
 export function RequestPage({ db, why, email, onSignOut, onHome, onOpen }: { db: string; /** 打開的是表單或某個畫面時，為什麼打不開。 */ why: string; email: string; onSignOut: () => void; /** 自己有別的資料可以看時才有。 */ onHome: (() => void) | null; onOpen: () => void }) {
+  const { ended: past, admins } = useWhom(), ended = past.find((e) => e.id === db)
   return (
     <main className="guest">
       <header><span className="brand"><BrandMark /></span><span className="ellipsis hint" title={email}>{email}</span>
         {onHome && <button className="link" onClick={onHome}>回到我的資料</button>}{!hosted && <button className="link" onClick={onSignOut}>登出</button>}</header>
       <div className="empty ask-access">
-        <h1>你還不能看這份資料</h1>
+        <h1>{ended ? `「${ended.name}」可以用的期限到了` : '你還不能看這份資料'}</h1>
         {why && <p className="notice warn" role="status">{why}</p>}
-        <p>{why ? '只是要填表單的話，請傳連結的同事開放給你；要看整份資料，' : ''}可以在這裡申請，由管理這份資料的同事決定。</p>
+        <p>{why ? '只是要填表單的話，請傳連結的同事開放給你；要看整份資料，' : ''}{ended ? `${untilText(ended.at)} 起不能再打開。還要用的話，` : ''}可以在這裡申請，由{ended ? `管理者 ${ended.manager} ` : '管理這份資料的同事'}決定。</p>
         <AskForm key={db} db={db} has={false} onOpen={onOpen} />
+        {!ended && <p className="hint">有問題先問傳連結給你的同事，或{adminText(admins)}</p>}
       </div>
     </main>
   )
 }
 
-export function AskMoreDialog({ db, name, onClose }: { db: string; name: string; onClose: () => void }) {
+export function AskMoreDialog({ db, name, onOpen, onClose }: { db: string; name: string; /** 已經可以改了，重新讀一次。 */ onOpen: () => void; onClose: () => void }) {
   return (
     <Dialog title={`申請修改「${name}」的資料`} onClose={onClose}>
       <Hint>你現在可以看，不能修改。</Hint>
-      <AskForm db={db} has onOpen={onClose} />
+      <AskForm db={db} has onOpen={onOpen} />
       <div className="actions"><button onClick={onClose}>關閉</button></div>
     </Dialog>
   )
@@ -308,16 +363,16 @@ function GroupPeople({ group: { id, name, used, databases, claim, leftover }, co
   const load = useCallback(() => account.groupPeople(id).then(setPeople), [id])
   const list = useAction(load, () => {})
   useEffect(() => { list.run() }, [load])
-  const emails = emailsIn(typed)
+  const { emails, wrong } = readEmails(typed), noted = typedSoFar(typed)
   const add = useAction(async () => {
-    if (!emails.length) throw new Error('請輸入正確的 email。')
+    if (!emails.length) throw new Error(wrong.length ? `${wrongText(wrong)}不是正確的 email，請改好再加入。` : '請輸入正確的 email。')
     const r = await account.addToGroup(id, emails)
     setLinks(r.links.map((l) => ({ email: l.email, url: linkOf(l.token) })))
-    setTyped(r.failed.map((f) => f.split('：')[0]).join('\n'))
+    setTyped([...wrong, ...r.failed.map((f) => f.split('：')[0])].join('\n'))
     const added = emails.length - r.failed.length
     setTold(added ? `「${name}」加入了 ${added} 位。` : '')
     await load(); await onChanged()
-    if (r.failed.length) throw new Error(`有 ${r.failed.length} 位沒有加入。${r.failed.slice(0, 5).join('；')}`)
+    if (wrong.length || r.failed.length) throw new Error([wrong.length > 0 && `${wrongText(wrong)}寫錯了，沒有加入。改好再按一次。`, r.failed.length > 0 && `有 ${r.failed.length} 位沒有加入。${r.failed.slice(0, 5).join('；')}`].filter(Boolean).join(''))
   }, () => {})
   return (
     <div className="group-people">
@@ -327,6 +382,7 @@ function GroupPeople({ group: { id, name, used, databases, claim, leftover }, co
       {!fixed && !leftover && (
         <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
           <label>加入同事的 email（可以一次貼上很多個）<textarea autoFocus rows={Math.min(6, Math.max(2, typed.split('\n').length))} value={typed} onChange={(e) => setTyped(e.target.value)} /></label>
+          {noted.length > 0 && !add.busy && !add.error && <p className="notice warn" role="status">{wrongText(noted)}寫錯了，不會加入。</p>}
           {used > 0 && <Hint>加入後，就看得到分享給這個群組的 {used} 個資料庫。</Hint>}
           <div className="actions"><button disabled={add.busy || !typed.trim()}>{add.busy ? '加入中…' : emails.length > 1 ? `加入 ${emails.length} 位` : '加入'}</button></div>
         </form>

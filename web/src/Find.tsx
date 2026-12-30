@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { searchTerms, splitMulti, type Field, type FindResult, type Row, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
-import { aboutPeople, finished, HandOver, holds, placesOf } from './HandOver.tsx'
+import { aboutPeople, finished, HandOver, holds, isTitle, placesOf } from './HandOver.tsx'
 import { display, linkedNames, personName, rowTitle } from './format.ts'
 import { linkTo } from './place.ts'
 import { PICTURES } from './names.ts'
@@ -83,9 +83,12 @@ function Results({ db, tables, manager, text, near, stale, result, locked, onSho
   const short = fewer.map((f) => ({ word: typed[f.without]!, rest: typed.toSpliced(f.without, 1).join(' '), total: f.total }))
   const terms = how === 'exact' ? searchTerms(text) : how === 'fewer' ? searchTerms(short[0]!.rest) : []
   // 打的正好是某幾欄的內容時，可以一次換掉；只是備註裡提到的不算。
-  const places = how === 'exact' && all.length ? placesOf(all.map((t) => t.table), text).filter(({ table, field }) => all.some((t) => t.table === table && (t.rows.some((r) => holds(field, r, text)) || (t.total > t.rows.length && field.options?.length)))) : []
+  const held = how === 'exact' && all.length ? placesOf(all.map((t) => t.table), text).filter(({ table, field }) => all.some((t) => t.table === table && (t.rows.some((r) => holds(field, r, text)) || (t.total > t.rows.length && field.options?.length)))) : []
+  // 標題只有一筆是這個名字的，多半是名冊裡他自己，光有這一筆不必問要不要換。
+  const inside = held.filter((p) => !isTitle(p))
+  const places = inside.length || held.some(({ table, field }) => all.some((t) => t.table === table && t.rows.filter((r) => holds(field, r, text)).length > 1)) ? held : []
   /** 只剩已經結束的，就不用再催他換。 */
-  const over = places.length > 0 && places.every(({ table, field }) => all.every((t) => t.table !== table || t.rows.every((r) => !holds(field, r, text) || finished(r, table)) && t.total <= t.rows.length))
+  const over = inside.length > 0 && inside.every(({ table, field }) => all.every((t) => t.table !== table || t.rows.every((r) => !holds(field, r, text) || finished(r, table)) && t.total <= t.rows.length))
   const [handing, setHanding] = useState(false)
   const total = main.reduce((n, t) => n + t.total, 0)
   const late = unfinished.length > 0 && <p className="notice warn" role="status">「{unfinished.join('」「')}」的資料很多，這次沒有找完。可以直接打開那張表再搜尋。</p>
@@ -115,7 +118,7 @@ function Results({ db, tables, manager, text, near, stale, result, locked, onSho
       )}
       {how !== 'near' && total > 0 && <Hint role="status">{own.length ? `找到 ${total.toLocaleString()} 筆` : `有 ${all.length} 張表提到`}，最像的在前面。</Hint>}
       {places.length > 0 && <p className="find-hand">「{text}」填在{[...new Set(places.map((p) => `「${p.table.name}」的「${p.field.name}」`))].slice(0, 4).join('、')}。{over && '看起來都已經結束，多半不用換。'}<button className={over ? 'link' : undefined} disabled={stale} onClick={() => setHanding(true)}>{aboutPeople(places) ? '全部交給別人' : '全部換成別的'}</button></p>}
-      {handing && <HandOver name={text} tables={tables} places={places} onClose={() => setHanding(false)} onDone={onChanged} />}
+      {handing && <HandOver all name={text} tables={tables} places={places} onClose={() => setHanding(false)} onDone={onChanged} />}
       {main.map((t) => <Section key={t.table.name} db={db} tables={tables} {...t} terms={terms} onShow={onShow} />)}
       {others.length > 0 && (
         <div className="find-others"><h2>也提到「{terms.join(' ') || text}」的紀錄</h2>

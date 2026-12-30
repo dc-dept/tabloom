@@ -82,7 +82,7 @@ export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arran
   ]
 
   const button = (key: Tool, text: string, n: number) => (
-    <button className="tool" data-guide={key} data-active={n > 0} aria-expanded={open === key} onClick={() => setOpen(open === key ? null : key)}>
+    <button className="tool" data-guide={key} data-active={n > 0} aria-expanded={open === key} onClick={() => { setOpen(open === key ? null : key); if (phone && key === 'filter') setMore(false) }}>
       {text}{n > 0 && <span className="count">{n}</span>}
     </button>
   )
@@ -139,7 +139,7 @@ export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arran
         )}
       </div>
       {layout?.cards && hide}
-      {phone && <button className="tool" aria-expanded={more} onClick={() => setMore(!more)}>{more ? '收起工具' : '其他工具'}</button>}
+      {phone && <button className="tool" aria-expanded={more} onClick={() => { if (!more) close(); setMore(!more) }}>{more ? '收起工具' : '其他工具'}</button>}
       {!layout?.summary && <div className="anchor">
         {button('sort', '排序', sorts.length)}
         {open === 'sort' && (
@@ -194,15 +194,15 @@ export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arran
                   ))}
                   <button className="link" onClick={() => { set({ group: undefined, subgroup: undefined, folded: undefined }); close() }}>取消分組</button>
                 </>
-              ) : <FieldChoices text="把相同內容的資料排在一起，看每組幾筆、合計多少。依哪個欄位？" fields={groupable} onPick={(f) => set({ group: f.name })} />}
+              ) : <FieldChoices text="把相同內容的資料排在一起，看每組幾筆、合計多少。依哪個欄位？" fields={groupable} onPick={(f) => { set({ group: f.name }); /* 手機上收起來，才看得到分好的樣子。 */ if (phone) { close(); setMore(false) } }} />}
             </Popover>
           )}
         </div>
       )}
       {!layout?.cards && hide}
       {/* 用到了才留在外面，看得出正在生效；沒用到的收在後面那一顆。 */}
-      {marking && (phone || marked) && <div className="anchor"><button className="tool" data-guide="mark" data-active={marked} title="例如過期的標成紅色" onClick={marking}>上色</button></div>}
-      {onRemind && (phone || reminded) && <div className="anchor"><button className="tool" data-guide="remind" data-active={reminded} onClick={onRemind}>提醒</button></div>}
+      {marking && (phone || marked) && <div className="anchor"><button className="tool" data-guide="mark" data-active={marked} title="例如過期的標成紅色" onClick={() => { setMore(false); marking() }}>上色</button></div>}
+      {onRemind && (phone || reminded) && <div className="anchor"><button className="tool" data-guide="remind" data-active={reminded} onClick={() => { setMore(false); onRemind() }}>提醒</button></div>}
       <div className="steps">
         {editable && <><button className="tool" data-guide="undo" disabled={!history.undo} title={history.undoes ? `${history.undoes}（Ctrl+Z）` : 'Ctrl+Z'} onClick={() => onStep(history.undo!)}>↶ 復原</button>
         {(phone || history.redo) && <button className="tool" disabled={!history.redo} title="重做（Ctrl+Shift+Z）" aria-label="重做" onClick={() => onStep(history.redo!)}>↷</button>}</>}

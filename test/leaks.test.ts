@@ -630,7 +630,7 @@ const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
   'GET /api/org': ['admin'], 'POST /api/org/accept': ['admin', { claim: 'x', change: 'gain' }], 'POST /api/org/follow': ['admin', { group: '1', claim: 'x' }], 'GET /api/org/events': ['admin'],
   'POST /api/org/roster/preview': ['admin', { rows: [{ email: 'stranger@example.com', groups: ['x'], gone: false }], create: ['x'] }], 'POST /api/org/roster': ['admin', { rows: [{ email: 'stranger@example.com', groups: ['x'], gone: false }], create: ['x'], seen: 'x', sure: true }],
   'POST /api/org/regroup/start': ['admin', { from: ['1'] }], 'POST /api/org/regroup/preview': ['admin', { from: ['1'], to: [{ name: 'x', claim: null, people: null }], shares: [] }], 'POST /api/org/regroup': ['admin', { from: ['1'], to: [{ name: 'x', claim: null, people: null }], shares: [], seen: 'x' }],
-  'GET /api/access/todo': ['me'],
+  'GET /api/access/todo': ['me'], 'GET /api/access/whom': ['me'],
   'GET /api/v1/openapi.json': ['open'], 'GET /api/v1/tables': ['key'], 'POST /api/v1/tables/:table/query': ['key', {}], 'POST /api/v1/tables': ['key', { name: 'x', fields: [{ name: 'x', kind: 'text' }] }],
   'POST /api/v1/tables/:table/rows': ['key', { rows: [{ values: [{ field: 'x', value: 'x' }] }] }], 'PATCH /api/v1/tables/:table/rows': ['key', { rows: [{ id: '1', values: [{ field: 'x', value: 'x' }] }] }], 'GET /api/v1/tables/:table/rows/:id': ['key'],
   'POST /api/v1/tables/:table/changes': ['key', { from: '2026-01-01T00:00:00Z' }],

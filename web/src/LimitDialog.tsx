@@ -116,7 +116,7 @@ function ColumnLimits({ database, table, limit, it, canEdit, onChange }: { datab
 
 /** 替一位同事設定每張表看得到哪些資料。 */
 export function LimitDialog({ database, member, tables, onDone, onClose }: {
-  database: string; member: Member; tables: Table[]; onDone: () => Promise<void>; onClose: () => void
+  database: string; member: Member; tables: Table[]; onDone: (text: string) => Promise<void>; onClose: () => void
 }) {
   const [name, setName] = useState(member.limits[0]?.table ?? (tables.length === 1 ? tables[0]!.name : ''))
   const table = tables.find((t) => t.name === name)
@@ -125,7 +125,7 @@ export function LimitDialog({ database, member, tables, onDone, onClose }: {
   const limit = draft ?? savedLimit(table, saved)
   const save = useAction(async () => {
     await account.setLimit(database, member.userId, name, limit)
-    await onDone()
+    await onDone(`已存好 ${member.email} 看「${name}」的範圍。${limit.hidden ? '他看不到這張表。' : limit.filters.length || Object.keys(limit.columns ?? {}).length ? '馬上開始，他正開著的畫面也會換成新的範圍。' : '他看得到全部。'}`)
   }, onClose)
   const others = member.limits.filter((l) => l.table !== name).map((l) => `「${l.table}」`)
 
