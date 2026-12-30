@@ -1,4 +1,4 @@
-import { CODE_NAME } from '../shared/csv.ts'
+import { labelFieldOf } from '../shared/csv.ts'
 import { bandNames, canGate, canLookUp, canSingleOut, formulaKind, markFilters, OPS, rollupOps, ruleFields, type CellValue, type Field, type FieldKind, type Formula, type MaskedField, type Numbering, type Awaiting, type Rule, type Table, type View } from '../shared/types.ts'
 import { canMask } from '../shared/mask.ts'
 import { quote, type Db } from './db.ts'
@@ -151,18 +151,6 @@ function readRule(r: RuleRow): Rule | null {
   return { name: r.name, own, kind: 'overlap', start: period[0], end: period[1], resource: r.used_fields.find((f) => !period.includes(f)) ?? null,
     // 沒有要求填好結束，就是空白的也算使用中。
     ...(!r.condition?.includes(`(${end} IS NOT NULL)`) && { open: true }) }
-}
-
-/**
- * 用哪一欄代表一筆資料：有姓名、名稱就用它，否則是第一個文字欄位。
- * 名冊常把工號放在最前面，但認人要看姓名。
- */
-export function labelFieldOf(fields: Pick<Field, 'name' | 'kind'>[]): string | null {
-  const texts = fields.filter((f) => f.kind === 'text' || f.kind === 'longtext').map((f) => f.name)
-  const first = texts[0]
-  if (first === undefined) return null
-  return texts.find((n) => /^(姓名|名字|名稱|品名|標題|name|title)$/i.test(n.trim()))
-    ?? (CODE_NAME.test(first.trim()) ? texts.find((n) => /(姓名|名稱|品名|標題)$/.test(n.trim())) : undefined) ?? first
 }
 
 function kindOf(c: ColumnRow, linkable: boolean, saved: SavedKind | undefined): FieldKind {

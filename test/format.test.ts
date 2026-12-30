@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { labelFieldOf } from '../server/catalog.ts'
+import { labelFieldOf } from '../shared/csv.ts'
 import { daysLeft, daysText, display } from '../web/src/format.ts'
 import type { Field } from '../shared/types.ts'
 

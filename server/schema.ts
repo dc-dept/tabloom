@@ -1,5 +1,5 @@
 import pg from 'pg'
-import { splitMulti, canLookUp, canSingleOut, CONVERTIBLE, isBorrowed, rollupOps, ROLLUP_PERIODS, ruleFields, ruleText, type ConvertPreview, type CellValue, type EditableKind, type Field, type FieldKind, type Rollup, type Table } from '../shared/types.ts'
+import { splitMulti, canLookUp, canSingleOut, CONVERTIBLE, isBorrowed, rollupOps, ROLLUP_PERIODS, ruleFields, ruleText, type ConvertPreview, type CellValue, type EditableKind, type Field, type FieldKind, type Lookup, type Rollup, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { inJson, readTexts } from './convertible.ts'
 import { quote, type Db } from './db.ts'
@@ -189,6 +189,18 @@ export async function setLookups(cat: Catalog, table: Table, link: Field, fields
     taken.add(name)
     await cat.meta.saveComputed(table.name, name, { kind: 'lookup', options: { link: link.name, field } })
   }
+}
+
+/** 帶出一欄並取好名稱；從 Excel 搬進來時，要沿用原本那一欄的名稱。 */
+export async function addLookup(cat: Catalog, table: Table, rawName: string, lookup: Lookup) {
+  checkCanAlter(table)
+  const name = checkName(rawName, '欄位'), link = cat.field(table, lookup.link)
+  checkFree(table, name)
+  if (link.kind !== 'link') throw new UserError(`「${link.name}」不是連結欄位。`)
+  if (!canLookUp(cat.field(cat.table(link.linkTable!), lookup.field))) throw new UserError(`「${lookup.field}」不能帶出來。`)
+  checkNoLoop(cat, table, null, { lookup })
+  await cat.meta.saveComputed(table.name, name, { kind: 'lookup', options: lookup })
+  return name
 }
 
 /** starter 表示附上一個「名稱」欄位，讓新表格可以馬上填寫。 */
