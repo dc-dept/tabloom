@@ -1772,7 +1772,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
             }
             arrive(db, drawn.name, null, `「${name}」已經存好，${mine ? '只有你看得到' : '大家都看得到'}`); await reload(); go(db, drawn.name, id) }} />
       )}
-      {modal?.type === 'askPeople' && <AskDialog note={modal.note && { text: modal.note.text, open: () => { const { row } = modal.note!; setModal(null); setPanel({ row }) } }} onInvite={onInvite && ((emails) => { setModal(null); onInvite({ emails, only: table.name }) })} table={table} link={`${location.origin}${location.pathname}#${[db, table.name].map(encodeURIComponent).join('/')}`} onClose={() => setModal(null)}
+      {modal?.type === 'askPeople' && <AskDialog note={modal.note && { text: modal.note.text, open: () => { const { row } = modal.note!; setModal(null); setPanel({ row }) } }} onInvite={onInvite && ((emails) => { setModal(null); onInvite({ emails, only: table.name, back: () => setModal({ type: 'askPeople' }) }) })} table={table} link={`${location.origin}${location.pathname}#${[db, table.name].map(encodeURIComponent).join('/')}`} onClose={() => setModal(null)}
         onChanged={async (text) => { await reload(); if (text) say(text, false) }} onApply={async (fixes) => {
           const { rows, skipped } = await history.apply({ update: fixes.map((f) => ({ id: f.row, values: Object.fromEntries(f.changes.map((c) => [c.field, c.after])), expect: Object.fromEntries(f.changes.map((c) => [c.field, c.before])) })) })
           if (skipped) { refresh(); throw new Error('有幾筆剛被別人改過，沒有動。請重新看一次再改。') }

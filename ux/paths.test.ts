@@ -1390,6 +1390,8 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('邀請 3 位'); await p.click('複製 3 個人的登入連結')
     expect((await p.page.evaluate(() => navigator.clipboard.readText())).split('\n')).toHaveLength(3)
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-many2.png` })
+    // 傳完登入連結，接著回到確認畫面，不用自己找。
+    await p.click('下一步：請他們確認資料'); await p.page.getByRole('button', { name: /貼到群組/ }).waitFor()
   },
   async 說出不好用的地方(p) {
     await p.click(p.page.getByRole('button', { name: /你的帳號與設定/ })); await p.click('給意見'); await p.type('希望能寄信通知'); await p.click(p.page.getByLabel(/附上我的 email/)); await p.click('送出')
