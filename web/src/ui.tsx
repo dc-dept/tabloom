@@ -1,5 +1,5 @@
 import { brandName, useLook } from './theme.ts'
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as Clicked, type ReactNode } from 'react'
 import type { CellValue, Field, ViewKind } from '../../shared/types.ts'
 import { linkOf, optionHue, personName } from './format.ts'
 import { used } from './usage.ts'
@@ -23,6 +23,8 @@ export function Dialog({ title, onClose, wide, use, children }: { title: string;
         <h2>{title}</h2>
         {children}
       </div>
+      {/* 排在最後面，打開時游標才會先停在要填的地方。 */}
+      <button type="button" className="icon dialog-x" aria-label="關掉這個視窗" onClick={onClose}>✕</button>
     </dialog>
   )
 }
@@ -40,7 +42,7 @@ export function copyToClipboard(text: string) {
 }
 
 /** 點擊外部或按 Esc 會關閉的浮動面板。 */
-export function Popover({ onClose, className = '', stay = false, children }: { onClose: () => void; className?: string; /** 不蓋住內容的，點旁邊時留著。 */ stay?: boolean; children: ReactNode }) {
+export function Popover({ onClose, className = '', stay = false, style, onPick, children }: { onClose: () => void; className?: string; style?: CSSProperties; /** 按了裡面任何一項。 */ onPick?: () => void; /** 不蓋住內容的，點旁邊時留著。 */ stay?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const down = (e: PointerEvent) => {
@@ -72,7 +74,7 @@ export function Popover({ onClose, className = '', stay = false, children }: { o
     if (innerHeight - 8 - box.top > 320) el.style.maxHeight = `${innerHeight - 8 - box.top}px`
     else el.scrollIntoView({ block: 'nearest' })
   }, [stay])
-  return <div ref={ref} className={`popover ${className}`}>{children}{stay && <button type="button" className="link close" onClick={onClose}>收起</button>}</div>
+  return <div ref={ref} className={`popover ${className}`} style={style} onClick={onPick && ((e) => { if ((e.target as Element).closest('button')) onPick() })}>{children}{stay && <button type="button" className="link close" onClick={onClose}>收起</button>}</div>
 }
 
 /** 選檔案。瀏覽器自己的按鈕跟著瀏覽器的語言走，樣子也不一樣，所以蓋在下面；直接把檔案拖進來也可以。 */
@@ -96,6 +98,21 @@ export const MenuGroup = ({ text }: { text: string }) => <p className="menu-grou
 export const MenuItem = ({ text, hint, danger, use, onClick }: { text: string; hint?: string; danger?: boolean; use?: string; onClick: () => void }) =>
   <button data-use={use} onClick={onClick}><span className={danger ? 'danger-text' : undefined}>{text}</span>{hint && <small className="hint">{hint}</small>}</button>
 
+/** 側欄裡的選單：側欄自己會捲、會裁掉超出的部分，所以貼著按鈕浮在畫面上；下面放不下就往上開。 */
+export function SideMenu({ name, label, use, face, children }: { name: string; label?: string; use: string; /** 有的話，前面放一個圓圈寫第一個字。 */ face?: string; children: ReactNode }) {
+  const [at, setAt] = useState<CSSProperties | null>(null)
+  const open = (e: Clicked<HTMLButtonElement>) => {
+    const r = e.currentTarget.getBoundingClientRect(), below = innerHeight - r.bottom
+    setAt(at ? null : below > 340 ? { left: r.left, top: r.bottom + 4 } : { left: r.left, top: 'auto', bottom: innerHeight - r.top + 4, maxHeight: r.top - 12 })
+  }
+  return (
+    <div className="side-menu" data-use={use}>
+      <button className="find-button" aria-label={label} title={face && name} aria-expanded={!!at} onClick={open}>{face && <i className="face" aria-hidden>{face[0]!.toUpperCase()}</i>}<span className="ellipsis">{name}</span></button>
+      {at && <Popover className="menu" style={at} onClose={() => setAt(null)} onPick={() => setAt(null)}>{children}</Popover>}
+    </div>
+  )
+}
+
 /** 把搜尋到的字標出來。 */
 export function Found({ text, terms }: { text: string; terms: string[] }) {
   if (!terms.length) return text
@@ -105,7 +122,7 @@ export function Found({ text, terms }: { text: string; terms: string[] }) {
 
 /** 選過的顏色畫成實心，才會和預設的淡色分得出來。 */
 export const Chip = ({ field, value, terms = [], mark }: { field: Field; value: string; terms?: string[]; /** 依條件上的顏色，優先於選項的顏色。 */ mark?: number }) =>
-  <span className="chip" data-hue={mark ?? optionHue(field, value)} data-strong={mark !== undefined || field.look?.colors?.[value] !== undefined || undefined} title={value}><Found text={field.kind === 'person' ? personName(field, value) : value} terms={terms} /></span>
+  <span className="chip" data-hue={mark ?? optionHue(field, value)} data-strong={mark !== undefined || field.look?.colors?.[value] !== undefined || undefined} data-marked={mark !== undefined || undefined} data-initial={field.kind === 'person' ? [...personName(field, value)][0]?.toUpperCase() : undefined} title={value}><Found text={field.kind === 'person' ? personName(field, value) : value} terms={terms} /></span>
 
 /** 網址、Email 與電話旁邊的按鈕；沒有可以打開的內容時不顯示。 */
 export function OpenLink({ field, value }: { field: Field; value: CellValue | undefined }) {
@@ -125,6 +142,10 @@ export function BrandMark() {
   const { brand } = useLook()
   return <>{brand.logo ? <img src={brand.logo} alt="" /> : <Logo />}<span className="ellipsis">{brandName(brand)}</span></>
 }
+
+const BAR = { home: 'M3 11l9-8 9 8M5.5 9.5V20h5v-6h3v6h5V9.5', table: 'M4 5h16v14H4zM4 10h16M10 10v9', list: 'M4 6h16M4 12h16M4 18h16' }
+/** 手機下面那一排的圖示。 */
+export const BarIcon = ({ kind }: { kind: keyof typeof BAR }) => <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={BAR[kind]} /></svg>
 
 const Logo = () => (
   <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden fill="none" strokeWidth="3.5">

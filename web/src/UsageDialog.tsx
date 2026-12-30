@@ -65,7 +65,7 @@ export function UsageDialog({ onClose }: { onClose: () => void }) {
                   <small className="hint">{new Date(f.at).toLocaleDateString('zh-TW')}，在「{SCREENS[f.screen] ?? f.screen}」{f.email && `，${f.email}`}
                     <button className="link" onClick={() => account.settleFeedback(f.id).then(load, (e: Error) => setError(e.message))}>處理好了</button></small></li>
               ))}</ul>
-            ) : <p className="hint">還沒有。每個人都能從左下角的「給意見」寫下來。</p>}
+            ) : <p className="hint">還沒有。每個人都能按左下角自己的 email，選「給意見」寫下來。</p>}
           </section>
           <label>哪一類使用者
             <select value={who} onChange={(e) => setWho(e.target.value as Who | '')}>

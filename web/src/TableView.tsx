@@ -5,7 +5,7 @@ import { fillIn } from '../../shared/match.ts'
 import { ANNUALS, isComplete, adviceKey, MAX_CHANGES, canMatch, periodRange, type Change, type Advice, type Split, type Group, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Rollup, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, isShared, OPS, PERIODS, searchTerms, type SpreadSuggestion, type Totals, type KeyChange, markFilters } from '../../shared/types.ts'
 import { NewAcrossDialog } from './AcrossFields.tsx'
 import { AdviceBar, releasedKeys, wasDeclined, UNIT_WORD } from './Advice.tsx'
-import { ViewTabs } from './ViewTabs.tsx'
+import { ViewTabs, type Tab } from './ViewTabs.tsx'
 import { CHANGED, clock, useApi, saving, account, PROPOSED, type ProposedDetail } from './api.ts'
 import { findGone, goneText, type Gone } from './gone.ts'
 import { useAiChanged, waitingText } from './ai.ts'
@@ -71,6 +71,7 @@ import { DeliveryDialog, nextText, planText } from './DeliveryDialog.tsx'
 import { clockText, TeamsDialog } from './TeamsDialog.tsx'
 import { FarMatch } from './FarMatch.tsx'
 import { NarrowBar } from './NarrowBar.tsx'
+import { StatusTabs, statusField } from './StatusTabs.tsx'
 import { Toolbar, type Tool } from './Toolbar.tsx'
 import { PastDialog } from './PastDialog.tsx'
 import { RecentDialog } from './RecentDialog.tsx'
@@ -115,8 +116,6 @@ type Modal = { type: 'automate' } | { type: 'gate'; field?: Field } | { type: 'c
 type Month = { by: string; total: string; during: string }
 const leftOut = (skipped = 0) => (skipped ? `。其中 ${skipped} 筆剛被同事改過，沒有動` : '')
 
-/** 名稱佔幾個中文字寬。手機上夠短的就放進最上面那一排，少佔一排。 */
-const nameWidth = (name: string) => [...name].reduce((n, c) => n + (c > '\u00ff' ? 1 : .6), 0)
 
 export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, canCreate, start, db, manager, table, view, openId, tables, reload, onPasteData }: { /** AI 想在這張表做、等我確認的。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; onMyAi: () => void; /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string, check?: boolean) => void }) {
   const api = useApi()
@@ -131,6 +130,8 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   const [page, setPage] = useState<RowPage | null>(null)
   /** 按了一個建議以後，其他的還列著，不必先回到全部資料。 */
   const [lasting, setLasting] = useState(false)
+  /** 手機上按了「選取」才出現勾選的格子。 */
+  const [picking, setPicking] = useState(false)
   const [error, setError] = useState('')
   const [modal, setModal] = useState<Modal | null>(null)
   const [menu, setMenu] = useState(false)
@@ -991,6 +992,10 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     }, fail)
   }
   const gainsKey = `${db}/${table.name}`
+  /** 只按了上面的「進行中 5」：這是翻著看，不必問要不要存，也不必再列一次條件。 */
+  const [pill, setPill] = useState('')
+  const byPill = !!pill && pill === JSON.stringify([db, table.name, view?.id, config.filters]) && !tool
+  const status = layout || isForm || (view && saved.filters.length) || config.match === 'any' ? undefined : statusField(table)
   const [gainsHidden, setGainsHidden] = useState(() => gainsClosed(gainsKey))
   /** 攤開的欄位接著加下一個月；不動表格的結構，所以隨時可以拿掉。 */
   const addCell = (field: Field, { name, at }: { name: string; at: string }) => {
@@ -1197,7 +1202,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
     )
 
   // 手機上放在篩選的下面：放在上面的話，一按篩選整頁往下跳，接著按搜尋會按到「回到原本的畫面」。
-  const keepBar = dirty && (!layout?.page || layout.drafts) && (
+  const keepBar = dirty && !byPill && (!layout?.page || layout.drafts) && (
             <span className="draft">
               <span title="資料改了就已經存好，這裡存的只是畫面的樣子，例如篩選與顏色">{layout ? '資料都已存好。' : ''}這樣的畫面要常用嗎？</span>
               {own && view && <button onClick={() => api.updateView(view.id, { config: { ...config, ...arrangement } }).then(reload).then(() => {
@@ -1211,13 +1216,40 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
               <button className="link" title="只是把篩選、排序這些設定改回來，填好的資料都還在" onClick={() => { setDraft(null); setOffset(0); setTool(null); setNotice(null) }}>回到原本的畫面</button>
             </span>
           )
+  const tabs: Tab[] = [
+      { key: '', name: '全部資料', current: !view, open: () => { if (!view) { setDraft(null); setOffset(0); setTool(null); setSearch('') } go(db, table.name) } },
+      ...table.views.map((v) => ({ key: v.id, name: v.name, kind: v.kind, current: v.id === view?.id, mine: v.mine, open: () => go(db, table.name, v.id) })),
+      // 每個月的圖存在明細表，從填寫的這張表也找得到。
+      ...details.flatMap((d) => d.views.filter((v) => v.kind === 'chart' || v.kind === 'overview').map((v) => ({ key: v.id, name: v.name, kind: v.kind, title: `在「${d.name}」`, open: () => go(db, d.name, v.id) }))),
+    ]
+  /** 手機上放在表名旁邊，不多佔一行。 */
+  const inTitle = phone && tabs.length > 1
+  const switcher = (
+    <ViewTabs phone={phone} onAdd={shared ? () => { setTool(null); setAdding(true) } : null} tabs={tabs}>
+      {shared && <div className="anchor">
+        <button className="link" data-guide="views" aria-expanded={adding} onClick={() => { setTool(null); setAdding(!adding) }}>＋ 圖表、日曆…</button>
+        {adding && (
+          <Popover onClose={closeAdding} className="layouts">
+            <p className="hint">同一份資料，換個方式看或填寫。</p>
+            {(Object.entries(LAYOUTS) as [ViewKind, Layout][]).toSorted(([a], [b]) => /* 有開始又有結束的，最常要的就是甘特圖。 */ (spanned ? Number(b === 'timeline') - Number(a === 'timeline') : 0)).map(([kind, l]) => (
+              <button key={kind} onClick={() => { setAdding(false); setModal({ type: 'layout', kind }) }}><strong><ViewIcon kind={kind} /><span>{l.label}</span>{l.also && `（${l.also}）`}</strong><span className="hint">{l.hint}</span></button>
+            ))}
+            {table.can.insert && <button onClick={() => { setAdding(false); setModal({ type: 'newForm' }) }}><strong><ViewIcon kind="form" />表單</strong><span className="hint">一頁一筆，讓同事照著填</span></button>}
+            {canCreate && <button onClick={() => { setAdding(false); setModal({ type: 'plan' }) }}><strong><ViewIcon kind="chart" />在圖上畫計畫</strong><span className="hint">還沒有資料也可以：拖出每個月的數字，自動存成一張新表</span></button>}
+            <button onClick={() => { setAdding(false); setModal({ type: 'newView' }) }}><strong><ViewIcon kind="grid" />表格</strong><span className="hint">把目前的篩選、排序與隱藏的欄位存起來</span></button>
+          </Popover>
+        )}
+      </div>}
+    </ViewTabs>
+  )
   return (
     <HandTo value={table.can.update && table.primaryKey && !only ? (field, name, since) => setModal({ type: 'hand', field: table.fields.find((f) => f.name === field)!, name, since }) : null}>
     <CheckAgainst value={checkable ? (text) => onPasteData(text, true) : null}>
     <LinkedTables value={linked}>
-      <header className="table-head" ref={head} data-short={nameWidth(table.name) <= 6.5 || undefined}>
+      <header className="table-head" ref={head} data-short>
         <div className="title">
           <h1 className="ellipsis" title={table.note}>{table.name}</h1>
+          {inTitle && switcher}
           <div className="anchor">
             {(editable || own) && <button className="icon" aria-label="表格選項" aria-expanded={menu} onClick={() => setMenu(!menu)}>更多 ⋯</button>}
             {menu && (
@@ -1259,36 +1291,16 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
           <Peers />
         </div>
         {phone && <CheckedOn table={table} />}
-        <ViewTabs tabs={[
-          { key: '', name: '全部資料', current: !view, open: () => { if (!view) { setDraft(null); setOffset(0); setTool(null); setSearch('') } go(db, table.name) } },
-          ...table.views.map((v) => ({ key: v.id, name: v.name, kind: v.kind, current: v.id === view?.id, mine: v.mine, open: () => go(db, table.name, v.id) })),
-          // 每個月的圖存在明細表，從填寫的這張表也找得到。
-          ...details.flatMap((d) => d.views.filter((v) => v.kind === 'chart' || v.kind === 'overview').map((v) => ({ key: v.id, name: v.name, kind: v.kind, title: `在「${d.name}」`, open: () => go(db, d.name, v.id) }))),
-        ]}>
-          {shared && <div className="anchor">
-            <button className="link" data-guide="views" aria-expanded={adding} onClick={() => { setTool(null); setAdding(!adding) }}>＋ 圖表、報告、日曆、更多</button>
-            {adding && (
-              <Popover onClose={closeAdding} className="layouts">
-                <p className="hint">同一份資料，換個方式看或填寫。</p>
-                {(Object.entries(LAYOUTS) as [ViewKind, Layout][]).toSorted(([a], [b]) => /* 有開始又有結束的，最常要的就是甘特圖。 */ (spanned ? Number(b === 'timeline') - Number(a === 'timeline') : 0)).map(([kind, l]) => (
-                  <button key={kind} onClick={() => { setAdding(false); setModal({ type: 'layout', kind }) }}><strong><ViewIcon kind={kind} /><span>{l.label}</span>{l.also && `（${l.also}）`}</strong><span className="hint">{l.hint}</span></button>
-                ))}
-                {table.can.insert && <button onClick={() => { setAdding(false); setModal({ type: 'newForm' }) }}><strong><ViewIcon kind="form" />表單</strong><span className="hint">一頁一筆，讓同事照著填</span></button>}
-                {canCreate && <button onClick={() => { setAdding(false); setModal({ type: 'plan' }) }}><strong><ViewIcon kind="chart" />在圖上畫計畫</strong><span className="hint">還沒有資料也可以：拖出每個月的數字，自動存成一張新表</span></button>}
-                <button onClick={() => { setAdding(false); setModal({ type: 'newView' }) }}><strong><ViewIcon kind="grid" />表格</strong><span className="hint">把目前的篩選、排序與隱藏的欄位存起來</span></button>
-              </Popover>
-            )}
-          </div>}
-          {!phone && keepBar}
-        </ViewTabs>
+        {!inTitle && switcher}
         {isForm ? (
           <div className="toolbar">
             <button className="tool" onClick={() => setModal({ type: 'editForm' })}>修改表單</button>
             <button className="tool" data-guide="share-form" onClick={() => setModal({ type: 'shareForm' })}>請同事填寫</button>
           </div>
         ) : layout?.page ? null : <Toolbar labelField={table.labelField ?? ''} open={tool} onOpen={setTool} arrangement={arrangement} onArrange={arrange} onAdd={!layout?.summary && !cards && table.can.insert ? () => setPanel({ row: null }) : null} fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={() => { taken.current = true; exportCsv() }} byGroup={!layout && !!folded && groupBy.length > 0} narrowed={narrowed && page ? total : null} onPrint={layout ? (layout.paper ? printLayout : null) : () => setModal({ type: 'print' })} onMark={shared ? () => setModal({ type: 'marks' }) : null} onRemind={shared ? () => setModal({ type: 'remind' }) : null} marked={table.marks.length > 0} reminded={table.views.some((v) => v.config.remind)} editable={editable} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />}
+      {status && <StatusTabs key={status.name} table={table} field={status} config={config} search={search} version={version} onPick={(filters) => { setPill(JSON.stringify([db, table.name, view?.id, filters])); change({ ...config, filters }) }} />}
       {!isForm && !layout?.summary && !layout?.page && <MarksLegend table={table} onPick={(m) => { change({ ...config, match: 'all', filters: markFilters(m) }) }} />}
-      {phone && keepBar}
+      {keepBar}
       </header>
       {!table.primaryKey && <p className="banner">這張表沒有單一欄位的主鍵，無法辨識每一筆資料，所以只能檢視。</p>}
       {error && <p className="banner error" role="alert">{error} <button className="icon" aria-label="關閉訊息" onClick={() => setError('')}>✕</button></p>}
@@ -1375,10 +1387,10 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
             <button className="icon" aria-label="收起" onClick={() => setCounts(null)}>✕</button>
           </section>)
       })()}
-      {!question && !layout && !isForm && !fixing && further.length > 0 && (dirty || !!tool) && !checked.size && total > 1 && (
+      {!question && !layout && !isForm && !fixing && further.length > 0 && !byPill && (dirty || !!tool) && !checked.size && total > 1 && (
         <section className="gains" aria-label="篩出來的還可以這樣看">{further.map((g) => <button key={g.text} data-use="gain" title={g.why} onClick={() => gain(g.action)}>從這 {total.toLocaleString()} 筆{g.text}</button>)}</section>
       )}
-      {!layout && !isForm && !fixing && !tool && page && <NarrowBar onEdit={() => setTool('filter')} table={table} config={config} search={search} total={total} named={!!view && !dirty} idle={!gains.length || gainsHidden || !!view} version={version}
+      {!layout && !isForm && !fixing && !tool && !byPill && page && <NarrowBar onEdit={() => setTool('filter')} table={table} config={config} search={search} total={total} named={!!view && !dirty} idle={!gains.length || gainsHidden || !!view} version={version}
         onChange={(filters) => change({ ...config, match: 'all', filters })} />}
       {!layout && !isForm && page && search.trim() && <FarMatch page={page} terms={searchTerms(search)} />}
       <div className="content" data-paper={paper ? layout?.paper : undefined} data-printing={paper || undefined}>
@@ -1412,7 +1424,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
               <Cards sortedByGroup={config.sorts.some((s) => s.field === groupBy[0]?.name)} table={table} fields={fields} page={page} terms={searchTerms(search)} arrangement={arrangement}
                 groupBy={groupBy} onToggleGroup={toggleGroup} due={due}
                 checked={checked} onCheckAll={!group && total > page.rows.length && total <= MAX_CHANGES ? () => { chooseAll().catch(fail) } : null} total={total}
-                onCheck={table.primaryKey && (table.can.update || table.can.delete) ? (ids) => { setFar(known()); setChecked(ids) } : null}
+                onCheck={(picking || checked.size > 0) && table.primaryKey && (table.can.update || table.can.delete) ? (ids) => { setFar(known()); setChecked(ids) } : null}
                 onOpen={(row) => openRow(row)} onAddField={() => setModal({ type: 'field', field: null })} />
             ) : <Grid filtered={config.filters.length > 0 || !!search.trim()} narrow={panel !== null} brief={!!folded && groupBy.length > 0} table={table} fields={folded && groupBy.length ? byTotal(fields, totals, page.groups.some((g) => g.open)) : fields} page={page} terms={searchTerms(search)} offset={offset}
               groupBy={groupBy} onToggleGroup={toggleGroup}
@@ -1529,13 +1541,14 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
             {copyable && checked.size <= 1000 && <button onClick={() => setModal({ type: 'copy', rows: chosen() })}>複製成新的</button>}
             {next && (view?.config.remind || repeating(table, dueBy)!.last || repeating(table, dueBy)!.period || renews(table, repeating(table, dueBy)!)) && <button data-use="next" title={`${next}：把「${repeating(table, dueBy)!.next.name}」往後排`} onClick={() => setModal({ type: 'next', rows: chosen() })}>「{repeating(table, dueBy)!.next.name}」排下一次</button>}
             <button className="danger" title={table.restorable ? '刪除後可以復原' : undefined} onClick={() => askRemove(chosen())}>刪除 {checked.size} 筆{table.restorable && <small aria-hidden>可復原</small>}</button>
-            <button className="link" onClick={() => setChecked(new Set())}>取消選取</button></span>
+            <button className="link" onClick={() => { setChecked(new Set()); setPicking(false) }}>取消選取</button></span>
         ) : page && <span>共 {total.toLocaleString()} 筆{table.limit && <span className="hint" title={limitText(table)}>。管理者設定你只看得到部分資料</span>}</span>}
         {/* 視窗或側邊開著時不說，關掉就會自己換上。 */}
         {news && !panel && !modal && !adding && <button className="link news" onClick={() => { setNews(false); void reload(); refresh() }}>有新的內容，按這裡更新</button>}
         {cards && !layout && table.can.insert && (
-          <button className="link" data-guide="add" onClick={() => setPanel({ row: null })}>＋ 新增一筆</button>
+          <button className="fab" data-guide="add" onClick={() => setPanel({ row: null })}>＋ 新增一筆</button>
         )}
+        {cards && !layout && table.primaryKey && (table.can.update || table.can.delete) && total > 1 && <button className="link" onClick={() => setPicking(!picking)}>{picking ? '不選了' : '選取'}</button>}
         {!layout && phone && <button className="link" onClick={() => showCards(!cards)}>{cards ? '改看表格' : '改看卡片'}</button>}
         {items > PAGE && (
           <span className="pager">

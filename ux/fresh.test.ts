@@ -1,6 +1,6 @@
 import type { Browser, Page } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import { launch, newWorld } from './world.ts'
+import { launch, newWorld, view } from './world.ts'
 
 let browser: Browser
 beforeAll(async () => { browser = await launch() }, 60_000)
@@ -87,7 +87,7 @@ test('日曆、圖表與報告開著時，也會跟著更新', { timeout: 60_000
       await page.bringToFront()
       await page.reload()
       await page.locator('.sidebar').getByText('工作', { exact: true }).click()
-      await page.locator('.views').getByText(`試 ${kind}`).click()
+      await view(page, `試 ${kind}`)
       await page.waitForTimeout(1500)
       expect(id).toBeTruthy()
       await send(colleague, 'rows', { values: { 名稱: `新工作 ${i + 1}` } })
@@ -137,7 +137,7 @@ test('自己改的不會說有新的內容；同事改的才會', { timeout: 60_
     await page.setViewportSize({ width: 900, height: 360 })
     await page.reload()
     await page.locator('.sidebar').getByText('工作', { exact: true }).click()
-    await page.locator('.views').getByText('每週重點').click()
+    await view(page, '每週重點')
     await page.waitForTimeout(1500)
     const news = page.getByRole('button', { name: '有新的內容，按這裡更新' })
     // 捲到一半算是正在看，這時才會問要不要更新。

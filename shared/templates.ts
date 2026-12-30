@@ -346,7 +346,7 @@ const budget: Template = {
       gate: { fields: ['年度預算'], waiting: { row: '參展', field: '年度預算', to: 450000 } },
       tries: [
         { kind: '提醒與把關', what: '修改要先經過同意', pic: 'approve', how: '左邊「要處理的」有一件在等，按同意或退回。' },
-        { kind: '欄位與計算', what: '自動計算與分等級', pic: 'calc', how: '改「年度預算」，後面幾欄馬上重算。' },
+        { kind: '欄位與計算', what: '自動計算', pic: 'calc', how: '改「年度預算」，後面幾欄馬上重算。' },
         { kind: '畫面', what: '圖表比較兩個數字', pic: 'bars', view: '預算和實際', how: '點一條，列出底下是哪幾筆。' },
       ],
       totals: { 年度預算: 'sum', 今年已支出: 'sum', 還剩多少: 'sum' },

@@ -28,7 +28,7 @@ const tryMatches = (t: TryAt, text: string) => {
 export const madeOf = (tables: Table[], name: string) => tables.find((x) => x.sampled && x.name.startsWith(SAMPLE_PREFIX) && bareName(x.name) === name)
 
 /** 首頁直接看得到的幾種；挑的時候也排在最前面。 */
-const FRONT = ['甘特圖', '看板', '報告', '日曆', '圖庫與圖片', '自動計算與分等級']
+const FRONT = ['甘特圖', '看板', '報告', '日曆', '圖庫與圖片', '自動計算']
 const rank = (t: TryAt) => (FRONT.indexOf(t.what) + 1 || FRONT.length + 1)
 const SORTED = TRIES.toSorted((a, b) => rank(a) - rank(b))
 
@@ -50,9 +50,9 @@ export function TemplatesDialog({ db, manager, tables, start, onClose, onUse, on
   const roomy = matchMedia('(min-width: 700px)').matches
   const shown = picked && found.includes(picked) ? picked : roomy || (text && found.length === 1) ? found[0] ?? null : null
   const trying = shown && 'what' in shown ? shown : null, template = trying ? trying.template : shown as Template | null
-  const { error, busy, run } = useAction(() => onUse(template!.id, hidden.map((m) => m.userId), trying ? { table: trying.table.name, view: trying.view } : undefined), onClose)
+  const { error, busy, run } = useAction(() => { if (trying) startTry(trying.what); return onUse(template!.id, hidden.map((m) => m.userId), trying ? { table: trying.table.name, view: trying.view } : undefined) }, onClose)
   const made = template && madeOf(tables, (trying?.table ?? mainTable(template)).name)
-  const open = () => { onClose(); onOpen(made!.name, trying?.view && made!.views.find((v) => v.name === trying.view)?.id) }
+  const open = () => { if (trying) startTry(trying.what); onClose(); onOpen(made!.name, trying?.view && made!.views.find((v) => v.name === trying.view)?.id) }
   const groups = by === '用途' ? TEMPLATE_GROUPS : TRY_KINDS
   const swap = (to: By) => { setBy(to); setPicked(null); setText('') }
   return (
@@ -110,6 +110,7 @@ const listed = (rows: { label: string | null }[]) => rows.slice(0, 3).map((r) =>
 type Done = (text: string, undo: () => Promise<unknown>, /** 這張表改成什麼名稱。 */ to?: string) => Promise<void>
 /** 最近試的是哪一種；換畫面時元件會重建，所以放在外面。 */
 let lastTried: string | null = null
+export const startTry = (what: string) => { lastTried = what }
 
 /** 從範本建立的表格上方：說明這些是範例，看完一鍵清掉。 */
 export function SamplesBar({ table, tables, db, view, version, onChanged, reload, onError, onFound }: {

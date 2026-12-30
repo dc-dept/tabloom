@@ -25,7 +25,7 @@ const upload = async (text: string, name: string) => fileRef({ hash: (await worl
 const put = async (r: number, value: string) => world.call('POST', '/tables/產品/changes', { update: [{ id: (await query())[r]!.id, values: { 規格書: value } }] })
 const go = async (page: Page) => {
   page.setDefaultTimeout(8000)
-  const menu = page.getByRole('button', { name: '☰ 所有表格' })
+  const menu = page.getByRole('button', { name: '所有表格', exact: true })
   if (await menu.isVisible() && !await page.locator('.sidebar[data-open=true]').count()) await menu.click()
   await page.locator('.sidebar').getByText('產品', { exact: true }).click()
   await page.getByRole('heading', { name: '產品' }).waitFor()
