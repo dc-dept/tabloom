@@ -717,6 +717,8 @@ export async function ensureSettings(db: Db) {
       at timestamptz not null default now(),
       primary key (database_id, table_name)
     );
+    -- 訂閱認的是表格的編號，貼告示時一起記下，才對得到。
+    alter table tabloom.signs add column if not exists table_oid bigint;
     delete from tabloom.signs where ends < now();
     -- 改或刪欄位之前，先告訴用到的同事。people 是還沒看過的人，sent 是當時告訴了幾位；done 是已經改了。
     create table if not exists tabloom.plans (

@@ -349,13 +349,14 @@ export class Meta {
     return rows
   }
 
-  /** 貼到那一天結束，照貼的人的時區算。 */
-  async saveSign(table: string, { text, until, instead }: SignInput, timeZone: string) {
+  /** 貼到那一天結束，照貼的人的時區算。只改日期的不算新貼的，訂閱的人不會再收到一次。 */
+  async saveSign(table: string, oid: number, { text, until, instead }: SignInput, timeZone: string) {
     await this.#db.query(
-      `insert into tabloom.signs (database_id, table_name, text, until, ends, instead, user_id)
-       values ($1, $2, $3, $4::date, ($4::date + 1)::timestamp at time zone $5, $6, $7)
-       on conflict (database_id, table_name) do update set text = excluded.text, until = excluded.until, ends = excluded.ends, instead = excluded.instead, user_id = excluded.user_id, at = now()`,
-      [this.#database, table, text, until, timeZone, instead ?? null, this.#user])
+      `insert into tabloom.signs (database_id, table_name, text, until, ends, instead, user_id, table_oid)
+       values ($1, $2, $3, $4::date, ($4::date + 1)::timestamp at time zone $5, $6, $7, $8)
+       on conflict (database_id, table_name) do update set text = excluded.text, until = excluded.until, ends = excluded.ends, instead = excluded.instead, user_id = excluded.user_id, table_oid = excluded.table_oid,
+         at = case when signs.text = excluded.text and signs.instead is not distinct from excluded.instead and signs.ends > now() then signs.at else now() end`,
+      [this.#database, table, text, until, timeZone, instead ?? null, this.#user, oid])
   }
 
   async removeSign(table: string) {

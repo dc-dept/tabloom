@@ -233,6 +233,7 @@ button.checked-on::after { content: '▾'; margin-left: 5px; } .checked-on > spa
 /* 貼在表上的告示：不收合，印出來也在。 */
 .table-sign { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin: 0; padding: 8px var(--edge); background: var(--warn-soft); overflow-wrap: anywhere; }
 .table-sign small { color: var(--muted); font-size: 13px; } .ask .table-sign { padding-inline: 14px; border-radius: 10px; }
+.dialog-body .table-sign { margin-bottom: 12px; padding-inline: 14px; border-radius: 10px; }
 .sign-picks { display: flex; flex-wrap: wrap; gap: 6px; } .sign-picks button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 @media print { .table-sign { padding: 0 0 3mm; } .table-sign button { display: none; } }
 .tip { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; margin: 0; padding: 8px var(--edge); color: var(--muted); font-size: 13px; }

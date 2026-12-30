@@ -67,6 +67,36 @@ afterAll(async () => {
   await pool.end(); await mail.close()
 })
 
+test('貼告示：訂閱整張表的人收得到，只改日期不再說，拿掉或自己貼的不算，也會寄信', async () => {
+  const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)
+  const post = (text: string, until = day(3)) => ok('PUT', at('tables', '設備', 'sign'), { text, until, clock: { today: day(0), timeZone: 'UTC' } })
+  const earlier = () => pool.query(`update tabloom.signs set at = at - interval '1 minute'`)
+  const told = async (who = amy) => { await earlier(); return (await news(who)).map((n) => [n.row, n.sign?.text, n.news.changed]) }
+  await watch(null); await watch(null, bob); await watch(null, owner); await watch(rows.筆電!, bob)
+  await post('盤點中，數量先別引用')
+  expect(await told()).toEqual([[null, '盤點中，數量先別引用', 0]])
+  // 只看得到一部分的人也要知道；貼的人自己不用。
+  expect(await told(bob)).toEqual([[null, '盤點中，數量先別引用', 0]])
+  expect(await told(owner)).toEqual([])
+  const [item] = await news()
+  await ok('POST', at('watched', 'seen'), { items: [{ id: item!.id, at: item!.at }] }, amy)
+  await post('盤點中，數量先別引用', day(5))
+  expect((await ok<WatchNews[]>('GET', at('watched'), undefined, amy))).toEqual([])
+  await pool.query('delete from tabloom.history')
+  await post('數字還沒定案')
+  await set('筆電', { 狀態: '借出' })
+  await watch(null, amy, { mail: 'soon' })
+  await pool.query(`update tabloom.signs set at = now() - interval '20 minutes'; update tabloom.watches set seen_at = now() - interval '30 minutes', mailed_at = now() - interval '30 minutes'`)
+  await settle('5 seconds')
+  await made.watches.tick()
+  expect(mail.mails).toHaveLength(1)
+  const letter = Buffer.from(/base64\s+([A-Za-z0-9+/=\s]+?)\s--/.exec(mail.mails[0]!.data)![1]!, 'base64').toString()
+  expect(letter).toContain('貼了告示：數字還沒定案')
+  expect(await told()).toEqual([[null, '數字還沒定案', 1]])
+  await ok('DELETE', at('tables', '設備', 'sign'))
+  expect((await news()).map((n) => [n.sign, n.news.changed])).toEqual([[undefined, 1]])
+})
+
 test('訂閱整張表：改很多次合成一則，自己改的不算，看過就沒有', async () => {
   await watch(null)
   expect(await news()).toEqual([])

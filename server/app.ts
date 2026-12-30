@@ -2667,15 +2667,15 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   // ---- 貼在表上的告示 ----
 
   const signable = async (req: { params: unknown; me: Me | null }) => {
-    const { cat } = await load(req)
+    const { target, cat } = await load(req)
     const table = cat.table((req.params as TableParams).table)
     if (!canKeep(table)) throw new UserError('只有可以修改、也看得到全部資料的人能貼告示。', 403)
-    return { cat, table: table.name }
+    return { target, cat, table: table.name }
   }
   app.put<{ Params: TableParams; Body: SignInput & { clock: Clock } }>('/api/databases/:db/tables/:table/sign',
     { schema: { body: object({ text: { type: 'string', minLength: 1, maxLength: SIGN_LENGTH }, until: { type: 'string', maxLength: 10 }, instead: name, clock }, ['text', 'until', 'clock']) } },
     async (req) => {
-      const { cat, table } = await signable(req)
+      const { target, cat, table } = await signable(req)
       const { until, instead, clock: now } = req.body, text = req.body.text.trim()
       checkClock(now)
       if (!text) throw new UserError('請寫出要讓大家知道什麼。')
@@ -2686,7 +2686,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
       if (Date.parse(until) - Date.parse(today) > SIGN_DAYS * 86_400_000) throw new UserError('告示最久貼一年。一直都要讓大家知道的，請寫在「寫說明」。')
       if (instead === table) throw new UserError('請選另一張表。')
       if (instead !== undefined) cat.table(instead)
-      await cat.meta.saveSign(table, { text, until, instead }, now.timeZone)
+      await cat.meta.saveSign(table, await tableOid(target, cat, table), { text, until, instead }, now.timeZone)
       fresh.signed(req.params.db, table)
       return {}
     })

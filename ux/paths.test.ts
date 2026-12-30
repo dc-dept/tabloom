@@ -8083,3 +8083,25 @@ test('刪除欄位前先看到誰在用，先通知同事；同事在提醒裡�
     await box.getByRole('region', { name: '會影響誰' }).getByText('總機查詢').waitFor(); await shot('rename')
   } finally { await mate.context().close(); await page.context().close(); await world.close() }
 })
+
+test('別人貼告示時，訂閱這張表的人在提醒看得到，點開寫著告示', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser, { today: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await world.call('PUT', '/watches', { table: '客戶', row: null, timeZone: 'Asia/Taipei' })
+    const until = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10)
+    await world.call('PUT', '/tables/客戶/sign', { text: '盤點中，數量先別引用', until, clock: { today: until, timeZone: 'Asia/Taipei' } })
+    // 當成同事在一分鐘前貼的；自己貼的不會通知自己。
+    await world.pool.query(`update tabloom.signs set user_id = null, at = now() - interval '1 minute'; update tabloom.watches set seen_at = now() - interval '2 minutes'`)
+    await page.reload()
+    await page.getByRole('region', { name: '提醒' }).getByRole('button', { name: /「客戶」貼了告示：盤點中/ }).click()
+    await page.getByRole('dialog').getByText('盤點中，數量先別引用').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-sign-watch.png` })
+    await page.getByRole('button', { name: '打開這張表' }).click()
+    await page.getByRole('status', { name: '「客戶」的告示' }).waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
