@@ -3,7 +3,6 @@ import { canKeep, type AskedOf, type Attached, type CellValue, type Change, type
 import { num, reason, whyOf } from '../../shared/suspects.ts'
 import { waitingText } from './ai.ts'
 import { CHANGED, useApi } from './api.ts'
-import { isStale } from './CheckDialog.tsx'
 import { ConfirmDialog } from './dialogs.tsx'
 import { RemoveDialog } from './RemoveDialog.tsx'
 import { namedLink, daysLeft, daysText, display, personName, rowTitle } from './format.ts'
@@ -138,7 +137,7 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
     } catch (e) { setError((e as Error).message) }
   }
 
-  const toCheck = mine.filter((t) => t.check?.mine && canKeep(t) && isStale(t))
+  const toCheck = mine.filter((t) => duties.some((d) => d.key === `check ${t.name}`))
   const order = new Map(tables.map((t, i) => [t.name, i]))
   const listed = found.toSorted((a, b) => order.get(a.table)! - order.get(b.table)!)
   const open = listed.flatMap(({ table, suspects }) => suspects.flatMap((suspect) => suspect.items.filter((i) => !done.has(i.key)).map((item) => ({ table: tables.find((t) => t.name === table)!, suspect, item }))))
