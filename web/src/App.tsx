@@ -116,7 +116,8 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   /** 正在貼上資料；from 是從哪張表打開的。 */
   const [pasting, setPasting] = useState<{ from: string | null; example?: boolean; text?: string; /** 不是要新增，是要核對誰在名單上。 */ check?: boolean } | null>(null)
   /** 正在看表格之間的關係。 */
-  const [relating, setRelating] = useState(false)
+  /** 關係圖；從某張表打開時是那張表的名稱。 */
+  const [relating, setRelating] = useState<boolean | string>(false)
   const [asking, setAsking] = useState(false)
   // 打開過就留著，看完一筆回來時答案還在。
   /** 匯入到正在看的那張表時，重新打開才看得到完成的訊息。 */
@@ -401,7 +402,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             <PasteView db={id!} manager={database!.owner ? null : database!.manager} contents={current} from={pasting.from} example={pasting.example} check={pasting.check} initial={pasting.text} key={`${pasting.example} ${pasting.check}`} onClose={() => setPasting(null)}
               onDone={async (name, created, condition) => { if (created) await reload(); setAsked(condition ? { table: name, condition } : null); if (name === table?.name) setPasting(null); go(id, name) }} reload={reload} />
           )}
-          {current && relating && <Relations db={id!} tables={current.tables} canCreate={current.canCreateTables} reload={reload} onClose={() => setRelating(false)}
+          {current && relating && <Relations start={typeof relating === 'string' ? relating : null} db={id!} tables={current.tables} canCreate={current.canCreateTables} reload={reload} onClose={() => setRelating(false)}
             onOpen={(name) => { setRelating(false); const to = current.tables.find((t) => t.name === name); go(id, name, to && lastView(to)) }} />}
           {current && askedOnce && <Ask onMyAi={() => setModal('myKeys')} key={id} start={question} hidden={!asking} tables={current.tables} onClose={() => setAsking(false)}
             onOpen={(name, row) => { location.hash = new URL(linkTo(id!, name, row)).hash }}
@@ -419,7 +420,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           {doing && <Todo waiting={waiting} advised={advised} onReview={(c) => setReviewing(c.id)} key={id} db={id!} owner={database!.owner} tables={current!.tables} onOpen={(r) => go(id, r.table, r.view)} onWeek={sawWeek} />}
           {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => setModal('import')} onNew={() => setModal('newTable')} onTemplate={() => { setTrying(undefined); setModal('templates') }}
             onSkip={current.tables.length ? () => go(id, current.tables[0]!.name) : null} />}
-          {table && !overall && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && <At table={table.name}><TableView onMyAi={() => setModal('myKeys')} waiting={waiting.filter((c) => c.table === table.name)} onReview={(c) => setReviewing(c.id)} me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}`} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} openField={place.field} tables={current!.tables} reload={reload} onPasteData={(text, check) => startPaste(table.name, text, check)} /></At>}
+          {table && !overall && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && <At table={table.name}><TableView onMap={() => setRelating(table.name)} onMyAi={() => setModal('myKeys')} waiting={waiting.filter((c) => c.table === table.name)} onReview={(c) => setReviewing(c.id)} me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}`} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} openField={place.field} tables={current!.tables} reload={reload} onPasteData={(text, check) => startPaste(table.name, text, check)} /></At>}
           {!overall && current?.tables.length === 0 && !current.canCreateTables && !pasting && (
             <div className="empty">
               <h1>沒有可以顯示的表格</h1>

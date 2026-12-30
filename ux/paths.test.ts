@@ -147,6 +147,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 救回刪除(p) {
     await p.click(p.page.getByLabel('打開「安和診所」'))
     await p.click('刪除這筆')
+    await p.click('只刪這一筆')
     await p.click(p.page.locator('.toast').getByText('復原'))
     await p.page.getByText('共 4 筆').waitFor()
   },
@@ -2439,8 +2440,43 @@ test('關係圖可以拖曳、縮放，自己排的位置換一台電腦也在',
     expect(await at('客戶')).toEqual(was)
     await page.getByRole('button', { name: '復原', exact: true }).click()
     expect(await at('客戶')).toEqual(last)
+    // 點一張表，只亮出和它有關的；再打開它。
     await page.locator('.table-box').getByRole('button', { name: '客戶', exact: true }).click()
+    expect([await box('工作').getAttribute('data-dim'), await box('專案').getAttribute('data-dim')]).toEqual(['true', 'false'])
+    expect(await page.locator('.edge-label').first().innerText()).toMatch(/一筆.+\n很多筆.+/)
+    expect(await page.locator('.table-box li').count()).toBe(0)
+    await page.getByRole('button', { name: '看「客戶」的欄位' }).click(); await box('客戶').getByText('聯絡人').waitFor()
+    await page.getByRole('button', { name: '打開「客戶」' }).click()
     await page.getByRole('heading', { name: '客戶' }).waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('表名下面看得到關聯，按了就過去；刪除時可以挑連著的一起刪，一次復原', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser, {})
+  page.setDefaultTimeout(5000)
+  const total = async (table: string) => { await page.locator('.sidebar').getByText(table, { exact: true }).click(); await page.getByRole('heading', { name: table, exact: true }).waitFor() }
+  try {
+    await total('專案')
+    const row = page.getByRole('navigation', { name: '和這張表有關聯的表格' })
+    expect((await row.innerText()).replace(/\s+/g, ' ')).toBe('關聯 客戶 ← 專案 ← 工作 看關係圖')
+    await row.getByRole('link', { name: '客戶' }).click(); await page.getByRole('heading', { name: '客戶', exact: true }).waitFor()
+    await page.getByLabel('打開「山海精機」').click(); await page.getByRole('button', { name: /^刪除這筆/ }).click()
+    const dialog = page.locator('dialog', { hasText: '刪除「山海精機」？' })
+    await dialog.getByText('專案（2 筆）').waitFor()
+    await dialog.getByRole('button', { name: '取消' }).click(); expect(await page.getByText('共 4 筆').count()).toBe(1)
+    await page.getByRole('button', { name: /^刪除這筆/ }).click()
+    await dialog.getByLabel(/^產線看板/).check(); await dialog.getByRole('button', { name: '一共刪除 2 筆' }).click()
+    await page.getByText('已刪除「山海精機」和連著的 1 筆').waitFor()
+    await total('專案'); await page.getByText('共 5 筆').waitFor(); await page.getByRole('gridcell', { name: '設備保養紀錄' }).waitFor()
+    await total('客戶'); await page.getByText('共 3 筆').waitFor()
+    await page.locator('.grid').focus(); await page.keyboard.press('Control+z'); await page.getByText('共 4 筆').waitFor()
+    await total('專案'); await page.getByText('共 6 筆').waitFor()
+    await expect.poll(() => page.getByRole('gridcell', { name: '山海精機' }).count()).toBe(2)
+    await row.getByRole('button', { name: '看關係圖' }).click(); await page.getByRole('heading', { name: '「專案」怎麼連' }).waitFor()
   } finally {
     await page.context().close()
     await world.close()

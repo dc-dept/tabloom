@@ -1111,7 +1111,7 @@ export async function attachedTo(db: Db, cat: Catalog, table: Table, ids: string
     const blocked = !source.can.delete ? 'can' : source.gate?.holds && source.gate.del || table.gate?.holds && table.gate.del ? 'gate' : !source.restorable || !table.restorable || all.length + rows.length < total ? 'lost' : undefined
     found.push({
       table: source.name, fields: mine.map((f) => f.name), total, ...(required && { required: required.name }), ...(blocked && { blocked }),
-      rows: rows.map((r) => ({ id: r.id, label: r.label, about: about.flatMap((_, i) => r[`v${i}`] || []), ...(deeper.has(r.id) && { deeper: true as const }) })),
+      rows: rows.map((r) => ({ id: r.id, label: r.label, about: Object.fromEntries(about.flatMap((f, i) => (r[`v${i}`] ? [[f.name, r[`v${i}`]!]] : []))), ...(deeper.has(r.id) && { deeper: true as const }) })),
       rest: blocked ? [] : all,
     })
   }

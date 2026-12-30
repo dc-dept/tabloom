@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import type { DiagramPlaces } from '../../shared/types.ts'
 import { useApi } from './api.ts'
-import { BOX, placed, routeAll, type Box, type Diagram as Arranged, type Edge } from './diagram.ts'
+import { BOX, LABEL, labelsOf, neighborsOf, placed, routeAll, type Box, type Diagram as Arranged, type Edge } from './diagram.ts'
 import { fieldIcon } from './format.ts'
 
 export const keyOf = (e: Edge) => JSON.stringify([e.from, e.field])
+/** 滑過的表格或線。 */
 export type Focus = { table?: string; edge?: string } | null
 
 /** 對齊格子，自己排也容易排整齊。 */
@@ -12,13 +13,11 @@ const STEP = 10
 const [SMALLEST, LARGEST] = [0.2, 1.6]
 const snap = (n: number) => Math.min(20_000, Math.max(0, Math.round(n / STEP) * STEP))
 
-/** 一端可以有很多筆時畫成叉開的樣子，只有一筆時畫一條短線。 */
-export function End({ x, y, side, many }: { x: number; y: number; side: number; many: boolean }) {
-  return <path d={many ? `M${x + side * 12} ${y} L${x} ${y - 6} M${x + side * 12} ${y} L${x} ${y + 6}` : `M${x + side * 8} ${y - 6} V${y + 6}`} />
-}
-
 /** 可以拖曳與縮放的關係圖；自己排的位置跟著帳號。 */
-export function Diagram({ diagram, focus, onFocus, onOpen }: { diagram: Arranged; focus: Focus; onFocus: (f: Focus) => void; onOpen: (table: string) => void }) {
+export function Diagram({ diagram, focus, picked, open, onFocus, onPick, onToggle }: {
+  diagram: Arranged; focus: Focus; /** 點了哪一張；只亮出和它有關的。 */ picked: string | null; /** 列出欄位的表格。 */ open: ReadonlySet<string>
+  onFocus: (f: Focus) => void; onPick: (table: string | null) => void; onToggle: (table: string) => void
+}) {
   const api = useApi()
   // null 表示還在讀，讀到了才畫，免得位置跳一下。
   const [places, setPlaces] = useState<DiagramPlaces | null>(null)
@@ -30,8 +29,8 @@ export function Diagram({ diagram, focus, onFocus, onOpen }: { diagram: Arranged
     return () => { current = false }
   }, [api])
   const shown = useMemo(() => placed(diagram, places ?? {}), [diagram, places])
-  const { boxes, edges, width, height } = shown
-  const routes = useMemo(() => routeAll(boxes, edges), [boxes, edges])
+  const { boxes, edges, lines, width, height } = shown
+  const routes = useMemo(() => routeAll(shown), [shown])
   const own = !!places && diagram.boxes.some((b) => places[b.table.name])
 
   // 連按方向鍵時，停下來才存；離開這一頁前也要存好。
@@ -132,7 +131,9 @@ export function Diagram({ diagram, focus, onFocus, onOpen }: { diagram: Arranged
     requestAnimationFrame(() => box.scrollIntoView({ block: 'nearest', inline: 'nearest' }))
   }
 
-  const isOn = (e: Edge) => focus !== null && (focus.edge === keyOf(e) || focus.table === e.from || focus.table === e.to)
+  const near = useMemo(() => { const n = picked ? neighborsOf(picked, edges) : null; return n && new Set([picked!, ...n.to, ...n.from]) }, [picked, edges])
+  const isOn = (l: (typeof lines)[number]) => [picked, focus?.table].some((t) => t && (t === l.from || t === l.to)) || l.fields.some((field) => focus?.edge === keyOf({ from: l.from, to: l.to, many: l.many, field }))
+  const isDim = (l: (typeof lines)[number]) => picked !== null && l.from !== picked && l.to !== picked
   if (!ready) return null
   return (
     <>
@@ -144,31 +145,35 @@ export function Diagram({ diagram, focus, onFocus, onOpen }: { diagram: Arranged
         {own && <button className="link" onClick={() => { setBefore(places); save({}) }}>排回原本的樣子</button>}
         {before && <span role="status">已排回原本的樣子　<button className="link" onClick={() => { save(before); setBefore(null) }}>復原</button></span>}
         {failed && <span className="error" role="alert">連不上伺服器，剛才排的位置還沒存好。<button className="link" onClick={() => save(places)}>再存一次</button></span>}
-        <span className="hint" id="diagram-how">按住表格可以移動，自己排的位置會記住。</span>
+        <span className="hint" id="diagram-how">按一張表，只看和它有關的；按住可以移動，位置會記住。</span>
       </div>
-      <div className="diagram" ref={view} onPointerDown={(e) => start(e, null)} onPointerMove={move} onPointerUp={stop} onPointerCancel={stop}>
+      <div className="diagram" ref={view} onPointerDown={(e) => start(e, null)} onPointerMove={move} onPointerUp={stop} onPointerCancel={stop}
+        onClick={(e) => { if (!justDragged.current && !(e.target as Element).closest('.table-box')) onPick(null) }}>
         <div style={{ width: width * scale, height: height * scale }}>
           <div className="diagram-canvas" style={{ width, height, transform: `scale(${scale})` }}>
             <svg width={width} height={height} aria-hidden>
-              {edges.map((e, i) => {
-                const r = routes[i]!
-                return (
-                  <g key={keyOf(e)} className="edge" data-on={isOn(e)}>
-                    <path d={r.path} /><End x={r.x1} y={r.y1} side={r.d1} many /><End x={r.x2} y={r.y2} side={r.d2} many={e.many} />
-                  </g>
-                )
-              })}
+              <defs>{['off', 'on'].map((k) => <marker key={k} id={`arrow-${k}`} data-on={k === 'on'} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 L8 4 L0 8 Z" /></marker>)}</defs>
+              {lines.map((l, i) => <path key={i} className="edge" data-on={isOn(l)} data-dim={isDim(l)} d={routes[i]!.path} markerEnd={`url(#arrow-${isOn(l) ? 'on' : 'off'})`} />)}
             </svg>
-            {boxes.map((b) => (
-              <div key={b.table.name} className="table-box" style={{ left: b.x, top: b.y, width: BOX.width, height: b.height }} data-on={focus?.table === b.table.name}
-                onPointerDown={(e) => start(e, b.table.name)} onMouseEnter={() => onFocus({ table: b.table.name })} onMouseLeave={() => onFocus(null)} onFocus={() => onFocus({ table: b.table.name })} onBlur={() => onFocus(null)}>
-                <button className="ellipsis" title={`打開「${b.table.name}」`} aria-describedby="diagram-how" style={{ height: BOX.head }} onClick={() => { if (!justDragged.current) onOpen(b.table.name) }} onKeyDown={(e) => nudge(e, b.table.name)}>{b.table.name}</button>
-                <ul>
-                  {b.fields.map((f) => <li key={f.name} style={{ height: BOX.row }} data-link={!!f.linkTable} data-name={f.name === b.table.labelField}><span className="kind" data-kind={f.kind} aria-hidden>{fieldIcon(f)}</span><span className="ellipsis" title={f.name}>{f.name}</span></li>)}
-                  {b.more > 0 && <li className="hint" style={{ height: BOX.row }}>還有 {b.more} 欄</li>}
-                </ul>
-              </div>
+            {lines.map((l, i) => (
+              <span key={i} className="edge-label" data-on={isOn(l)} data-dim={isDim(l)} title={l.fields.map((f) => `「${l.from}」的「${f}」`).join('、')} style={{ left: routes[i]!.x, top: routes[i]!.y, maxWidth: LABEL.width }}>
+                {labelsOf(l).map((t) => <span key={t} className="ellipsis">{t}</span>)}
+              </span>
             ))}
+            {boxes.map((b) => {
+              const { name, labelField } = b.table, wide = open.has(name)
+              return (
+                <div key={name} className="table-box" style={{ left: b.x, top: b.y, width: BOX.width, height: b.height }} data-on={focus?.table === name || picked === name} data-dim={!!near && !near.has(name)} data-open={wide}
+                  onPointerDown={(e) => start(e, name)} onMouseEnter={() => onFocus({ table: name })} onMouseLeave={() => onFocus(null)} onFocus={() => onFocus({ table: name })} onBlur={() => onFocus(null)}>
+                  <button className="ellipsis" title={name} aria-describedby="diagram-how" aria-pressed={picked === name} style={{ height: BOX.head }} onClick={() => { if (!justDragged.current) onPick(picked === name ? null : name) }} onKeyDown={(e) => nudge(e, name)}>{name}</button>
+                  <button className="icon" aria-label={`${wide ? '收起' : '看'}「${name}」的欄位`} title={wide ? '收起欄位' : '看欄位'} aria-expanded={wide} style={{ height: BOX.head }} onClick={() => { if (!justDragged.current) onToggle(name) }}>{wide ? '▴' : '▾'}</button>
+                  {wide && <ul>
+                    {b.fields.map((f) => <li key={f.name} style={{ height: BOX.row }} data-link={!!f.linkTable} data-name={f.name === labelField}><span className="kind" data-kind={f.kind} aria-hidden>{fieldIcon(f)}</span><span className="ellipsis" title={f.name}>{f.name}</span></li>)}
+                    {b.more > 0 && <li className="hint" style={{ height: BOX.row }}>還有 {b.more} 欄</li>}
+                  </ul>}
+                </div>
+              )
+            })}
           </div>
         </div>
       </div>

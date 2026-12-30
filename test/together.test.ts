@@ -68,7 +68,7 @@ beforeEach(async () => {
 const FULL = { 設備: ['相機', '投影機'], 借用: ['小安:相機', '小博:相機', '小晴:投影機'], 歸還: ['完好:小安'] }
 
 test('刪除前列出連著的資料，認得出是哪一筆', async () => {
-  expect(await attached([相機])).toEqual([{ table: '借用', fields: ['設備'], total: 2, rows: [{ id: 乙, label: '小博', about: ['2026-12-02'] }, { id: 甲, label: '小安', about: ['2026-12-01'], deeper: true }], rest: [] }])
+  expect(await attached([相機])).toEqual([{ table: '借用', fields: ['設備'], total: 2, rows: [{ id: 乙, label: '小博', about: { 日期: '2026-12-02' } }, { id: 甲, label: '小安', about: { 日期: '2026-12-01' }, deeper: true }], rest: [] }])
   await add('活動', { 主題: '成果展', 器材: 相機 })
   expect((await attached([相機, 投影機])).map((a) => [a.table, a.total])).toEqual([['借用', 3], ['活動', 1]])
   expect(await attached([丙], undefined, '借用')).toEqual([])

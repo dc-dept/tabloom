@@ -842,7 +842,7 @@ export interface Attached {
   /** 不能一起刪除的原因：沒有權限、要先經過同意、刪了救不回來。 */
   blocked?: 'can' | 'gate' | 'lost'
   /** 認得出是哪一筆的內容；太多筆時只有前面的。deeper 是還有別的資料連著它。 */
-  rows: { id: string; label: string | null; about: string[]; deeper?: true }[]
+  rows: { id: string; label: string | null; about: Record<string, CellValue>; deeper?: true }[]
   /** 其餘的編號，不列出內容。 */
   rest: string[]
 }
