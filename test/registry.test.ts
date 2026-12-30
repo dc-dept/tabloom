@@ -247,6 +247,18 @@ test('負責人的帳號停用後，只有代理人能接手，原本的負責�
   await pool.query(`update tabloom.databases set deputy_id = $2 where id = $1`, [db, next])
   expect((await pool.query('select owner_id::text as id from tabloom.databases where id = $1', [db])).rows[0].id).toBe(me)
 
+  // 交接到一半時代理人的帳號也停用了，就不換人；不然沒有人能管理。
+  const tx = await pool.connect()
+  await tx.query('begin'); await tx.query('select from tabloom.databases where id = $1 for update', [db])
+  const late = send(...take(member))
+  const stuck = async () => (await pool.query(`select from pg_stat_activity where wait_event_type = 'Lock' and query like '%from tabloom.databases where id = $1 and owner_id%'`)).rowCount
+  while (!await stuck()) await new Promise((done) => setTimeout(done, 20))
+  await pool.query('update tabloom.users set active = false where id = $1', [next])
+  await tx.query('commit'); tx.release()
+  expect(await late).toMatchObject({ status: 409, text: expect.stringContaining('剛才停用了') })
+  await pool.query('update tabloom.users set active = true where id = $1', [next])
+  expect((await row()).manager).toBe('rowner@example.com')
+
   // 停用中也能接手；連按兩次只算一次。
   await pool.query(`update tabloom.databases set state = 'readonly' where id = $1`, [db])
   // 離開的人不會多出一個還能用的資料庫帳號。

@@ -84,7 +84,7 @@ const ownText = (own: string[], to: DbState) => `${own.join('、')} 用的是自
 function TakeOver({ about, onDone }: { about: About; onDone: (message: string) => Promise<void> }) {
   const take = useAction(async () => {
     const { leftover } = await account.takeOver(about.id)
-    await onDone(`現在由你負責了。請在下面選一位新的代理人。前一位負責人可能還知道資料庫的密碼，請資料庫管理者換掉，再到資料庫名稱旁「⋯」裡的「更換我的資料庫帳號」更新。${leftover.length ? leftoverText(leftover) : ''}`)
+    await onDone(`現在由你負責了。請在下面選一位新的代理人。前一位負責人可能還知道資料庫的密碼，也可能留著給其他程式的金鑰。密碼請資料庫管理者換掉，再到資料庫名稱旁「⋯」裡的「更換我的資料庫帳號」更新；金鑰到「給其他程式或 AI 使用」重設。${leftover.length ? leftoverText(leftover) : ''}`)
   }, () => {})
   return (
     <div className="notice warn">

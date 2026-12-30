@@ -921,6 +921,8 @@ export class Databases {
         const { rowCount } = await tx.query('select from tabloom.databases where id = $1 and owner_id = $2 for update', [id, ownerId])
         const { rows: [was] } = await tx.query<{ username: string | null; access: Access | null }>('select username, access from tabloom.members where database_id = $1 and user_id = $2 for update', [id, memberId])
         if (!rowCount || !was) throw new UserError('剛才有人改過成員，請重新整理再試一次。', 409)
+        // 對方也可能剛被停用；交給他的話，就沒有人能管理了。
+        if (!(await tx.query('select from tabloom.users where id = $1 and active for share', [memberId])).rowCount) throw new UserError('對方的帳號剛才停用了，所以沒有換人。', 409)
         // 連線測試時，負責人的帳號可能剛好恢復了。鎖住他的帳號，交接完才能再改。
         if (gone && !(await tx.query('select from tabloom.databases d join tabloom.users o on o.id = d.owner_id where d.id = $1 and d.deputy_id = $2 and not o.active for share of o', [id, memberId])).rowCount) throw new UserError('負責人的帳號剛才恢復了，所以沒有接手。', 409)
         const save = (user: string, c: Credentials | null, access: Access | null) => tx.query('update tabloom.members set username = $3, password_encrypted = $4, access = $5, share_id = null, until = null where database_id = $1 and user_id = $2',
