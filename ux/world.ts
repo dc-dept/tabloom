@@ -150,7 +150,7 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, me: e
     }
     return page
   }
-  return { pool, origin, url: URL_, call, colleague, open, close: async () => {
+  return { pool, origin, url: URL_, call, colleague, addMember, open, close: async () => {
     // 瀏覽器先連好、還沒用到的連線會讓伺服器等上 30 到 60 秒才關得掉。
     for (const c of contexts) await c.close().catch(() => {})
     await dropMembers(); await app.close(); await pool.end(); await mail.close()

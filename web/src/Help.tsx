@@ -4,7 +4,7 @@ import { doneText } from './next.ts'
 import { useCards, usePhone } from './phone.ts'
 import { canArrange, canGate, type Database, type Table, type ViewKind } from '../../shared/types.ts'
 
-export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTable' | 'templates' | 'members' | 'accounts' | 'display' | 'myKeys' | 'users' | 'relations' | 'about' | 'platform'
+export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTable' | 'templates' | 'members' | 'accounts' | 'display' | 'myKeys' | 'users' | 'groups' | 'relations' | 'about' | 'platform'
 
 interface Guide {
   title: string
@@ -155,7 +155,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
     },
     database.owner && {
       title: '讓整個部門一起用', also: '群組 分享', open: { action: 'members', label: '打開「邀請同事」' },
-      steps: [`${admin ? `先建立群組：${below}你的 email，再按「使用者」，按「建立群組」，把同事加進去。已經有的就不用。` : '要先有那個部門的群組；還沒有的話，請系統管理員建立。'}`, `${below}「邀請同事、設定權限」，選「整個部門或群組」，挑群組和可以做什麼。`, '之後有人加入或離開群組，看不看得到會自己跟著變。'],
+      steps: [`${admin ? `先建立群組：${below}你的 email，再按「群組」，輸入名稱按「建立」，把同事加進去。已經有的就不用。` : '要先有那個部門的群組；還沒有的話，請系統管理員建立。'}`, `${below}「邀請同事、設定權限」，選「整個部門或群組」，挑群組和可以做什麼。`, '之後有人加入或離開群組，看不看得到會自己跟著變。'],
     },
     database.owner && {
       title: '同事說打不開、想要能看', also: '申請 同意 權限', open: { action: 'members', label: '看有沒有人申請' },
@@ -175,6 +175,8 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
     },
     database.owner && { title: '整個資料庫都不再需要了', also: '停用 封存 刪除', open: { action: 'about', label: '關於這個資料庫' }, steps: [`停的是這裡所有的表，不是一張表。${phone ? '按下面的「所有表格」，再按' : '按左上角'}資料庫名稱旁的「⋯」裡的「關於這個資料庫」，拉到最下面按「停用…」。`, '停用後大家還看得到，但不能改，還要用的人可以告訴你。', '過了那裡寫的天數沒有人要用，再「封存」，就打不開了。資料一直都在，隨時可以恢復。', '真的不要了，封存一段時間後才能刪除。系統只會提醒你，不會自動停用或刪除。'] },
     admin && { title: '看每個資料庫由誰負責、有沒有問題', open: { action: 'platform', label: '打開「平台總覽」' }, steps: [`${below}你的 email，再按「平台總覽」。`, '每個資料庫的負責人、大小、多久沒人用，以及要處理的事都在同一頁，要先處理的排在最前面。', '按「複製訊息」，貼給負責人就好。負責人的帳號停用後，由他指定的代理人接手。', '這裡看不到表格的內容；停用與刪除由負責人決定。'] },
+    admin && { title: '群組改名、加人或刪除', also: '部門 管理群組', open: { action: 'groups', label: '打開「群組」' }, steps: [`${below}你的 email，再按「群組」。`, '按「改名」換名稱，成員和已經分享的資料庫都不變。', '按名稱下面的人數，就能加人或移除，看得到的資料馬上跟著變。', '按「刪除」，資料庫會停止分享給這個群組，裡面的人的帳號都還在。'] },
+    admin && { title: '讓同事也當系統管理員', also: '管理員 權限', open: { action: 'users', label: '打開「使用者」' }, steps: [`${below}你的 email，再按「使用者」，在他的 email 旁邊按「設為系統管理員」。`, '系統管理員能管理所有帳號與群組，只給信得過的人。隨時能取消，但至少要留一位。'] },
     admin && { title: '同事忘記密碼', open: { action: 'users', label: '打開「使用者」' }, steps: [`${below}你的 email，再按「使用者」，輸入對方的 email，按「產生連結」。`, '把連結傳給對方，重新設定密碼。'] },
   ]
   const kept = (list: (Guide | false)[]) => list.filter((g) => g !== false)

@@ -14,7 +14,9 @@ export class Groups {
   async list(admin: boolean): Promise<PeopleGroups> {
     const { rows: groups } = await this.#db.query<PeopleGroups['groups'][number]>(
       `select g.id::text, g.name, g.claim, (select count(*)::int from tabloom.group_people p join tabloom.users u on u.id = p.user_id where p.group_id = g.id and u.active) as size,
-              (select count(*)::int from tabloom.shares s where s.group_id = g.id) as used from tabloom.groups g order by g.name`)
+              (select count(*)::int from tabloom.shares s where s.group_id = g.id) as used,
+              case when $1 then array(select d.name from tabloom.shares s join tabloom.databases d on d.id = s.database_id where s.group_id = g.id order by d.name) else '{}' end as databases
+         from tabloom.groups g order by g.name`, [admin])
     if (!admin) return { groups, company: [] }
     const { rows: company } = await this.#db.query<PeopleGroups['company'][number]>(
       'select c as value, count(*)::int as size from tabloom.users u, unnest(u.company_groups) c where u.active group by c order by c')
@@ -32,7 +34,9 @@ export class Groups {
   async rename(id: string, rawName: string) {
     const name = rawName.trim()
     if (!name) throw new UserError('請輸入群組的名稱，例如「業務部」。')
-    await this.#db.query('update tabloom.groups set name = $2 where id = $1', [id, name]).catch((e) => { throw taken(e) })
+    // 分享、限制與同意的規則都記編號，改名不影響任何人看得到什麼。
+    const { rowCount } = await this.#db.query('update tabloom.groups set name = $2 where id = $1', [id, name]).catch((e) => { throw taken(e) })
+    if (!rowCount) throw new UserError('找不到這個群組，可能已經刪除。', 404)
   }
 
   async remove(id: string) {
