@@ -129,7 +129,7 @@ export function Timeline(props: LayoutProps) {
   if (whole && today > last && between(last, today) <= 120) to = plusDays(parseDay(today), 14)
   // 橫條右邊還要寫日期和負責人，最後一件也要放得下。
   const label = phone ? 104 : 190, beside = lane ? (phone ? 84 : 0) : phone ? 100 : who ? 190 : 150, space = room - label - 4
-  if (space > beside * 2) { const least = Math.ceil(beside * between(dayKey(from), last) / (space - beside)); if (whole && between(last, dayKey(to)) < least) to = plusDays(parseDay(last), least) }
+  if (space > beside * (phone ? 1.4 : 2)) { const least = Math.ceil(beside * between(dayKey(from), last) / (space - beside)); if (whole && between(last, dayKey(to)) < least) to = plusDays(parseDay(last), least) }
   if (!bars.length) to = plusDays(parseDay(today), 45)
   const origin = dayKey(from), days = between(origin, dayKey(to)) + 1
   // 先試著一次看到全部；擠到看不清楚時，才改成要左右捲的比例。
@@ -138,7 +138,7 @@ export function Timeline(props: LayoutProps) {
   const opened = useRef<number | null>(null)
   if (opened.current === null && page && room) opened.current = fit >= (phone ? 1 : 9) ? 0 : between(first, last) <= 45 ? 1 : between(first, last) <= 300 ? 2 : 3
   const zoom = props.paper ? 0 : chosen ?? opened.current ?? 0
-  const width = zoom ? ZOOMS[zoom]![1] : Math.max(2, fit)
+  const width = zoom ? ZOOMS[zoom]![1] : Math.max(phone ? 1.2 : 2, fit)
   const x = (day: string) => between(origin, day) * width
 
   const lanes: Lane[] = []
@@ -185,7 +185,7 @@ export function Timeline(props: LayoutProps) {
     const target = picked?.start ?? (today >= origin && today <= dayKey(to) ? today : first)
     // 從星期一開始，左邊才不會露出半個日期。
     const lead = Math.max(0, Math.floor((x(target) - box.current.clientWidth * 0.3) / width))
-    box.current.scrollLeft = Math.max(0, lead - (plusDays(from, lead).getDay() + 6) % 7) * width
+    box.current.scrollLeft = Math.max(0, lead - (plusDays(from, lead).getDay() + 6) % 7) * width - 4
   }, [ready, zoom, origin, room > 0])
 
   const clashes = lanes.flatMap((l) => l.clashes.map((c) => ({ ...c, who: l.name })))
@@ -616,7 +616,7 @@ export function Timeline(props: LayoutProps) {
         {page && !bars.length && <Hint>還沒有資料填了「{by.name}」。{canAdd && !phone && '在下面按住拖出一條，就是第一件事。'}</Hint>}
         {said && <p className="notice warn" role="status">{said}</p>}
         {canEnd && bars.length > 0 && <Hint className="hint time-how">現在只有開始日。<button className="link" onClick={() => void addEnd()}>{spareEnd ? `用「${spareEnd.name}」當結束日` : '加上結束日'}</button></Hint>}
-        {phone && table.can.update && !!onEdit && bars.length > 0 && <Hint>{canMove ? '點一下改內容，按住可以拖' : '點一下改內容'}。{table.can.insert && <button className="link" onClick={() => onAdd({})}>＋ 新增一筆</button>}</Hint>}
+        {phone && table.can.update && !!onEdit && bars.length > 0 && <Hint>{canMove ? '點一下改內容，按住可以拖' : '點一下改內容'}。</Hint>}{phone && table.can.insert && bars.length > 0 && <button className="link" onClick={() => onAdd({})}>＋ 新增一筆</button>}
         {compared && <p className="time-compared" role="status"><i className="time-plan-key" aria-hidden />灰線是原定的日期。和原定計畫比：{compared}。</p>}
         {clashes.length > 0 && (
           <div className="notice warn clashes" role="status">

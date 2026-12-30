@@ -6240,7 +6240,7 @@ test('手機上改月報：設預算、放進清單與別張表的圖、拿掉�
     await page.getByLabel('目標或預算').selectOption('預算或上限：不能超過'); await page.getByLabel('不能超過多少').fill('40000')
     await page.getByRole('button', { name: '儲存', exact: true }).click()
     await page.locator('.goal', { hasText: '還剩 20,850' }).waitFor()
-    await page.getByRole('button', { name: '＋ 放進數字、圖或清單' }).click()
+    await page.getByRole('button', { name: '＋ 放進圖或清單' }).click()
     const picker = page.locator('.tile-picker'), done = picker.getByRole('button', { name: '放好了' })
     await picker.getByLabel('每月支出').check(); await picker.getByLabel('各地點費用').uncheck()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-picker.png` })

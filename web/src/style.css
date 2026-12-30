@@ -46,7 +46,7 @@ button {
 button:hover:not(:disabled) { background: var(--quieter); }
 button:disabled, .picture-tools button[aria-disabled=true] { opacity: .5; cursor: default; }
 /* 還不能按的主要按鈕是灰的，不是褪色的綠。 */
-button.primary:disabled { opacity: 1; background: color-mix(in srgb, var(--accent) 38%, var(--bg)); border-color: transparent; color: var(--on-accent); }
+button.primary:disabled { opacity: 1; background: var(--quiet); border-color: transparent; color: color-mix(in srgb, var(--muted) 72%, var(--quiet)); }
 .grid th button:disabled { opacity: 1; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 button.danger { background: var(--danger); border-color: var(--danger); color: var(--bg); }
@@ -854,9 +854,9 @@ legend { padding: 0 0 5px; color: var(--muted); }
   .app { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr) auto; } .app > main { grid-row: 2; }
   .topbar { display: flex; align-items: center; gap: 10px; padding: 0 var(--edge); } .topbar .brand { padding: 0; } .app:has(main .table-head[data-short]) .topbar .brand { visibility: hidden; }
   /* 常去的地方一直在下面，拇指就按得到；右邊的圓鈕是新增一筆。 */
-  .bottombar { grid-row: 4; z-index: 21; display: flex; justify-content: space-around; height: var(--bar); padding: 0 8px; border-top: 1px solid var(--line); background: var(--bg); } body:has(.fab) .bottombar { padding-right: 76px; }
+  .bottombar { grid-row: 4; z-index: 21; display: flex; justify-content: space-around; height: var(--bar); padding: 0 8px; border-top: 1px solid var(--line); background: var(--bg); }
   .bottombar button { flex: 1; min-width: 0; display: grid; justify-items: center; align-content: center; gap: 1px; padding: 0 4px; background: none; color: var(--muted); font-size: 12px; } .bottombar button > .ellipsis { max-width: 100%; } .bottombar button[aria-current] { color: var(--accent); font-weight: 600; }
-  .fab { position: fixed; z-index: 22; right: 16px; bottom: 7px; width: 48px; height: 48px; padding: 0; border-radius: 50%; background: var(--accent) !important; color: var(--on-accent); font-size: 0; } .fab::before { content: '＋'; content: '＋' / ''; font-size: 24px; line-height: 1; } body:has(.sidebar[data-open=true]) .fab { display: none; }
+  .fab { position: fixed; z-index: 22; right: 16px; bottom: calc(var(--bar) + 14px); width: 52px; height: 52px; box-shadow: 0 4px 14px #0b151633; padding: 0; border-radius: 50%; background: var(--accent) !important; color: var(--on-accent); font-size: 0; } .fab::before { content: '＋'; content: '＋' / ''; font-size: 24px; line-height: 1; } body:has(.sidebar[data-open=true]) .fab { display: none; }
   /* 所有表格：蓋住整個畫面再挑，下面那一排還在。 */
   .sidebar { position: fixed; inset: 0 0 var(--bar); z-index: 20; border: 0; background: var(--bg); }
   .sidebar[data-open=false] { display: none; }
@@ -1644,7 +1644,7 @@ h4 + .asked { margin-top: 8px; }
 .across [data-loading] { opacity: .6; }
 .across .grid td[data-opens] { cursor: pointer; }
 /* 和上一列是同一筆，淡一點，才看得出不是另外一筆。 */
-.across .grid td[data-same] > :not(.goto) { opacity: .58; }
+.across .grid td[data-same] > :not(.goto) { opacity: 0; } .across .grid tr:hover td[data-same] > :not(.goto) { opacity: .58; }
 .across .grid tfoot td[data-kind=number], .across .grid tr.group td[data-kind=number] { text-align: right; }
 .across .grid tfoot small, .across .grid tr.group small { color: var(--muted); }
 a.card-title { color: inherit; text-decoration: none; }
@@ -2017,3 +2017,25 @@ th:has(+ .add) > .resizer { right: 0; }
   .new-field .inline { flex-wrap: nowrap; } .new-field .inline .field-name { flex: 1 1 0; min-width: 0; } .new-field .inline select { order: 0; flex: 0 0 112px; }
   .file-pick { min-height: 180px; border: 1.5px dashed var(--line); background: var(--panel); padding: 16px; } .file-button { background: var(--bg); }
 }
+
+/* 評審第四輪 */
+.find-row dl div { align-items: baseline; }
+.file-pick { border-color: color-mix(in srgb, var(--muted) 45%, transparent); }
+.inline.or { align-items: center; }
+.chart > h2 > .hint { font-weight: 400; }
+.menu-group { margin-top: 0; }
+.span { margin-inline: -4px; }
+.todo-body .weekly { display: flow-root; }
+@media (min-width: 761px) { .title .popover.menu .menu-group { margin-top: 0; padding-top: 7px; } }
+@media (max-width: 760px) {
+  .cards, .gallery { padding-bottom: 84px; }
+  .chart > h2 > .hint { display: block; }
+  .actions:has(> .why-not) { flex-wrap: wrap; } .actions > .why-not { flex: 0 0 100%; }
+  .across .cards li[data-again] { border-top: 0; margin-top: -10px; } .across .cards li:has(+ [data-again]) { border-bottom: 0; }
+  .calendar { padding-inline: var(--edge); } .calendar .month { padding-inline: 0; } .calendar .month > :is(header, .month-tools, .legend) { padding-inline: 0; }
+  .toolbar:not([data-more]) > [data-keep] { display: none; }
+  .gains > :is(button, span):not(:first-of-type, .icon) { display: none; }
+  .pills { mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); padding-right: 30px; }
+  .timeline > .link, .timeline .time-main > .link { align-self: flex-start; justify-self: start; }
+}
+.gallery .no-photo { font-size: 13px; }

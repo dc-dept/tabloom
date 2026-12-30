@@ -143,7 +143,7 @@ function Item({ db, tables, table, row, rows, terms }: { db: string; tables: Tab
   // 找到的地方排最前面，再來是問到的欄位；同名時先列出不一樣的地方。
   const weight = (f: Field) => (has(display(f, row)) ? 0 : has(f.name) ? 1 : f.kind === 'longtext' ? 4 : rows.length > 1 && rows.some((r) => text(f, r) !== text(f)) ? 2 : 3)
   const fields = table.fields.filter((f) => f.name !== table.labelField && !(f.primaryKey && f.readonly) && f.kind !== 'checkbox' && text(f) )
-  const shown = fields.toSorted((a, b) => weight(a) - weight(b)).slice(0, phone ? 5 : 8)
+  const shown = fields.filter((f) => f.kind !== 'image').toSorted((a, b) => weight(a) - weight(b)).slice(0, phone ? 5 : 8)
     // 挑出來以後照表格的順序排，每一筆同一格都是同一欄，往下看才快。
     .toSorted((a, b) => fields.indexOf(a) - fields.indexOf(b))
   const title = titleOf(table, row)

@@ -109,12 +109,14 @@ export function Across({ table, tables, query, name, onConfig, dirty }: LayoutPr
       </tr>
     )
   })
-  const cardOf = (row: AcrossRow, i: number) => {
-    const [first, ...rest] = shown, href = open(first!, row)
+  /** 和上一筆是同一筆專案、同一個客戶的，不再寫一次。 */
+  const cardOf = (row: AcrossRow, i: number, all: AcrossRow[]) => {
+    const again = (s: (typeof shown)[number]) => config.rows.length > 0 && !!row.ids[s.column.id] && all[i - 1]?.ids[s.column.id] === row.ids[s.column.id] && s.opens !== config.rows.at(-1)!.table
+    const same = again(shown[0]!), [first, ...rest] = shown, href = open(first!, row)
     return (
-      <li className="card" key={i}>
-        {href ? <a className="card-title" href={href} target={dirty ? '_blank' : undefined} rel="noreferrer">{cell(first!, row) ?? '未命名'}</a> : <strong>{cell(first!, row)}</strong>}
-        <dl>{rest.filter((s) => row.values[s.column.id] !== null).map((s) => { const to = open(s, row); return <div className="pair" key={s.column.id}><dt>{s.title}</dt><dd onClick={to ? (e) => visit(to, e) : undefined}>{cell(s, row)}</dd></div> })}</dl>
+      <li className="card" key={i} data-again={same || undefined}>
+        {same ? null : href ? <a className="card-title" href={href} target={dirty ? '_blank' : undefined} rel="noreferrer">{cell(first!, row) ?? '未命名'}</a> : <strong>{cell(first!, row)}</strong>}
+        <dl>{rest.filter((s) => !again(s) && row.values[s.column.id] !== null).map((s) => { const to = open(s, row); return <div className="pair" key={s.column.id}><dt>{s.title}</dt><dd onClick={to ? (e) => visit(to, e) : undefined}>{cell(s, row)}</dd></div> })}</dl>
       </li>
     )
   }
