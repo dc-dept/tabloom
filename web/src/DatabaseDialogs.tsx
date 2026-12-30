@@ -97,7 +97,8 @@ export const leftoverText = (roles: string[]) => `資料庫帳號${names(roles)}
 /** 從貼上的內容找出 email，可以是一欄 Excel、逗號隔開，或「姓名 <email>」。 */
 export const emailsIn = (text: string) => [...new Set((text.match(/[^\s@<>,;、，；"'()（）]+@[^\s@<>,;、，；"'()（）]+/g) ?? []).map((e) => e.toLowerCase()))]
 
-export const linkOf = (token: string) => `${location.origin}/#invite/${token}`
+/** to 是設好密碼後要直接打開的地方，例如「1/同仁名冊」，每一段都先編碼過。 */
+export const linkOf = (token: string, to?: string) => `${location.origin}/#invite/${token}${to ? `/${encodeURIComponent(to)}` : ''}`
 
 /** 先填好要邀請誰、只給看哪張表。 */
 export interface InviteStart { emails: string[]; only?: string; /** 先選好可以做什麼。 */ access?: Access; /** 邀請完關掉時，回到原本在做的事。 */ back?: () => void }
@@ -143,7 +144,7 @@ export function MembersDialog({ start, database, tables, me, company, onGroups, 
           const { userId } = member
           for (const table of hidden) await account.setLimit(database.id, userId, table, { match: 'all', filters: [], hidden: true })
         }
-        if (r.token) made.push({ email, url: linkOf(r.token) })
+        if (r.token) made.push({ email, url: linkOf(r.token, start?.only && [database.id, start.only].map(encodeURIComponent).join('/')) })
         else ready.push(email)
       } catch (e) {
         if (emails.length === 1) throw e
@@ -311,11 +312,11 @@ export function InviteLinks({ onNext, links, company, text = `已經邀請 ${lin
     <div ref={intoView} className="notice" role="status">
       <strong>{text}</strong>
       {company ? <span>他們可以直接打開 {hosted ? HOME : location.origin}，用公司帳號登入，不必個別傳連結。</span>
-        : <span>還沒寄出：複製下面的連結，一人一個傳給他們。</span>}
-      <button type="button" className="primary" onClick={() => { if (copyToClipboard(hosted ? HOME : company ? location.origin : links.map((l) => `${l.email}\t${l.url}`).join('\n'))) setCopied(true) }}>{copied ? '已複製' : company ? '複製網址，貼到群組' : `複製 ${links.length} 個人的登入連結`}</button>
+        : <span>{onNext ? '一人一個，私下傳給他們就好，不用再貼到群組。' : '還沒寄出：複製下面的連結，一人一個傳給他們。'}</span>}
+      <button type="button" className="primary" onClick={() => { if (copyToClipboard(hosted ? HOME : company ? location.origin : links.map((l) => `${l.email}\t${l.url}`).join('\n'))) setCopied(true) }}>{copied ? '已複製' : company ? '複製網址，貼到群組' : `複製 ${links.length} 個人的連結`}</button>
       {/* 看得到每個人各有一個，才知道不能把同一個貼給大家。 */}
-      {!company && !hosted && <ul className="invite-links">{links.map((l) => <li key={l.email}><span className="ellipsis">{l.email}</span><span className="ellipsis hint">{l.url.replace(/^https?:\/\//, '').replace(/^(.{12}).*(.{6})$/, '$1…$2')}</span></li>)}</ul>}
-      {onNext && <button type="button" onClick={onNext}>下一步：請他們確認資料</button>}
+      {!company && !hosted && <ul className="invite-links">{links.map((l) => <li key={l.email}><span className="ellipsis">{l.email}</span><span className="ellipsis hint">…{l.url.split('/#invite/')[1]?.slice(0, 8)}</span></li>)}</ul>}
+      {onNext && <button type="button" onClick={onNext}>傳好了，看誰回覆了</button>}
     </div>
   )
 }

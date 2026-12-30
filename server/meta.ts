@@ -233,6 +233,14 @@ export class Meta {
     return rows.map((r) => r.email)
   }
 
+  /** 邀請了，但還沒打開連結設密碼的同事。 */
+  async pending() {
+    const { rows } = await this.#db.query<{ email: string }>(
+      `select u.email from tabloom.members m join tabloom.users u on u.id = m.user_id
+        where m.database_id = $1 and u.oidc_subject is null and exists (select from tabloom.invites i where i.email = u.email)`, [this.#database])
+    return rows.map((r) => r.email.toLowerCase())
+  }
+
   /** 這張表限制了哪些同事、群組與共用金鑰。 */
   async limits(table: string) {
     const { rows } = await this.#db.query<Managed & { limit: RowLimit }>(

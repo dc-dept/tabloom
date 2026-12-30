@@ -23,7 +23,8 @@ export function AdviceBar({ advice, sums, seats, onLook, onDecline }: { advice: 
         : 'spread' in advice
         ? <><strong>想看「{advice.spread.columns[0]!.field}、{advice.spread.columns[1]!.field}…」每一{UNIT_WORD[advice.spread.unit] ?? '個'}的合計或圖嗎？</strong>整理一下就能看。大家填的表不變，以後多加一欄也按一下就好。</>
         : <><strong>「{advice.split.example}」的{quoted(advice.split.fields)}重複打了 {advice.split.count.toLocaleString()} 次，要不要只記在一個地方？</strong>以後挑「{advice.split.example}」就會自己帶出來，要改也只改一次。</>}</p>
-      <button className="primary" onClick={onLook}>看看會變怎樣</button>
+      {/* 上面那句多半不會讀，所以按鈕自己說得出要做什麼；按了還會先看改完的樣子。 */}
+      <button className="primary" onClick={onLook}>{'connect' in advice ? `「${advice.connect.field}」改成用挑的…` : 'spread' in advice ? `看每一${UNIT_WORD[advice.spread.unit] ?? '個'}的合計和圖…` : '重複的只記一次…'}</button>
       <button className="link" onClick={onDecline}>先不要</button>
     </section>
   )

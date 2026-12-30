@@ -224,3 +224,9 @@ const VIEW_ICONS: Record<ViewKind, string> = {
 /** 從分頁就看得出點進去是圖表、日曆還是表格。 */
 export const ViewIcon = ({ kind }: { kind: ViewKind }) =>
   <svg className="view-icon" data-kind={kind} width="14" height="14" viewBox="0 0 16 16" aria-hidden><path d={VIEW_ICONS[kind]} /></svg>
+
+/** 做完的訊息：第一句是結果，粗體，掃一眼就知道；後面的補充淡一點。引號裡的標點不算。 */
+export function Said({ text }: { text: string }) {
+  const head = /^(?:「[^」]*」|[^，；。「])+/.exec(text)?.[0] ?? text
+  return <span><strong>{head}</strong>{text.length > head.length && <span className="rest">{text.slice(head.length)}</span>}</span>
+}

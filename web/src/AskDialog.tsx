@@ -28,6 +28,7 @@ export function AskDialog({ note, table, link, onClose, onChanged, onOpenRow, on
   }, [api, table.name, table.ask?.id, field])
   const waiting = progress?.waiting ?? []
   const strangers = waiting.filter((p) => !p.member), blind = waiting.filter((p) => p.member && p.blind)
+  const fresh = waiting.length > 0 && waiting.every((p) => p.pending)
   const [ending, setEnding] = useState(false)
   const unseen = blind.length > 0 && <p className="notice warn" role="status">{blind.slice(0, 5).map((p) => p.email).join('、')} {blind.length > 5 && `等 ${blind.length} 位`}看不到這張表。請管理者先讓他們看得到自己的那一筆。</p>
   const start = useAction(async () => { await api.startAsk(table.name, { field, message }); await onChanged() }, () => {})
@@ -73,6 +74,8 @@ export function AskDialog({ note, table, link, onClose, onChanged, onOpenRow, on
         <>
           <p><strong>{total - waiting.length} 位已經回覆，共 {total} 位。</strong></p>
           <Hint>對方打開 tabloom 時，{side}會出現提醒。平常不太打開的人，把連結貼給他最快。</Hint>
+          {/* 剛邀請的人用自己的連結就能確認，先說清楚，才不會分不出要傳哪一個。 */}
+          {fresh && <p>他們打開你傳的個人連結就能確認。下面這個給已經登入過的人用。</p>}
           <button onClick={() => { if (copyToClipboard(link)) setCopied(true) }}>{copied ? '已複製，貼到群組就可以了' : '複製確認連結，貼到群組'}</button>
           {fixes.length > 0 && (
             <section><h3>要你修改的（{fixes.length}）</h3>
@@ -87,7 +90,7 @@ export function AskDialog({ note, table, link, onClose, onChanged, onOpenRow, on
           )}
           {waiting.length > 0 && (
             <section><h3>還沒回覆的（{waiting.length}）</h3>
-              <p>{waiting.slice(0, 50).map((p) => `${p.label}${p.member || strangers.length === waiting.length ? '' : '（還沒邀請）'}${p.blind ? '（看不到這張表）' : ''}`).join('、')}{waiting.length > 50 && `，還有 ${waiting.length - 50} 位`}</p>
+              <p>{waiting.slice(0, 50).map((p) => `${p.label}${p.member || strangers.length === waiting.length ? '' : '（還沒邀請）'}${p.pending ? '（還沒打開他的連結）' : ''}${p.blind ? '（看不到這張表）' : ''}`).join('、')}{waiting.length > 50 && `，還有 ${waiting.length - 50} 位`}</p>
               {strangers.length > 0 && <Hint>{strangers.length === waiting.length ? '他們' : `還沒邀請的 ${strangers.length} 位`}還不能使用這個資料庫，打不開連結。{onInvite ? '' : '請管理者先邀請他們。'}</Hint>}
               {strangers.length > 0 && onInvite && <button onClick={() => onInvite(strangers.map((p) => p.email))}>一次邀請這 {strangers.length} 位，只給看這張表</button>}
               {unseen}</section>

@@ -444,6 +444,8 @@ export const TASKS: Task[] = [
     before: addContacts,
     async check(db) {
       const v = await one<{ config: { group?: string; subgroup?: string; folded?: boolean } }>(db, `select config from tabloom.views where kind = 'grid' and table_name = '通訊錄' and config ->> 'group' is not null`)
+      // 長條圖每個部門一條、再分身分，一樣看得到人數，也看不到人名。
+      if (!v && await one(db, `select from tabloom.views where kind = 'chart' and table_name = '通訊錄' and config ->> 'by' = '部門' and config -> 'chart' ->> 'split' = '身分'`)) return null
       return unless(v, '沒有存下分組的畫面') ?? unless(v!.config.group === '部門' && v!.config.subgroup === '身分', '不是先依部門、再依身分') ?? unless(v!.config.folded, '還是會看到每一個人')
     },
   },
