@@ -7938,3 +7938,41 @@ test('選一格直接貼上連標題一起複製的：標題不會蓋掉那一�
     expect(await names()).toMatch(/^東籬、西窗、/)
   } finally { await page.context().close(); await world.close() }
 })
+
+test('刪除欄位前先看到誰在用，先通知同事；同事在提醒裡看得到，改名時也會說', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  const plain = { match: 'all', filters: [], sorts: [], hidden: [] }
+  const about = (await world.call('GET', '/tables')).tables.find((t: { name: string }) => t.name === '客戶').fields.map((f: { name: string }) => f.name) as string[]
+  expect(about).toContain('產業')
+  await world.call('POST', '/tables/客戶/views', { name: '零售業', config: { ...plain, filters: [{ field: '產業', op: 'is', value: '零售' }] } })
+  await world.call('POST', '/tables/客戶/views', { name: '各產業', kind: 'chart', config: { ...plain, by: '產業', chart: { shape: 'bar' } } })
+  await world.call('POST', '/keys', { name: '總機查詢', tables: ['客戶'] })
+  const mate = await world.open(browser, { as: 'edit' })
+  await mate.locator('.sidebar').getByText('客戶', { exact: true }).click(); await mate.locator('.grid').waitFor()
+  await expect.poll(async () => (await world.pool.query(`select count(*)::int as n from tabloom.prefs where key like 'view:%'`)).rows[0].n).toBeGreaterThan(0)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    const shot = async (n: string, p = page) => { if (process.env.SHOT) await p.screenshot({ path: `${process.env.SHOT}-${n}.png` }) }
+    await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    const menu = async (name: string, item: string) => { await page.locator('.grid').getByRole('button', { name: new RegExp(`^${name}`) }).first().click(); await page.getByRole('menuitem', { name: item }).or(page.getByRole('button', { name: item })).first().click() }
+    await menu('產業', '刪除這一欄')
+    const box = page.locator('dialog'), used = box.getByRole('group', { name: '誰在用這一欄' })
+    await used.getByText('零售業').waitFor(); await used.getByText('各產業').waitFor(); await used.getByText('總機查詢').waitFor(); await shot('used')
+    await box.getByRole('button', { name: '先通知他們' }).click()
+    await box.getByLabel(/哪一天改/).fill('2027-01-09'); await box.getByLabel(/想說的話/).fill('以後看「規模」'); await shot('tell')
+    await box.getByRole('button', { name: /^通知同事/ }).click()
+    await box.getByText(/通知過同事/).waitFor(); await shot('told')
+    await box.getByRole('button', { name: '取消' }).click()
+    expect((await world.call('GET', '/tables')).tables.find((t: { name: string }) => t.name === '客戶').fields.map((f: { name: string }) => f.name)).toContain('產業')
+
+    await mate.reload()
+    const told = mate.locator('.reminders').getByText('「客戶」的「產業」1/9 要刪除：以後看「規模」')
+    await told.waitFor(); await shot('mate', mate)
+    await told.click(); await told.waitFor({ state: 'detached' })
+
+    await menu('產業', '名稱、類型')
+    await box.getByLabel('名稱').first().fill('行業別')
+    await box.getByRole('region', { name: '會影響誰' }).getByText('總機查詢').waitFor(); await shot('rename')
+  } finally { await mate.context().close(); await page.context().close(); await world.close() }
+})

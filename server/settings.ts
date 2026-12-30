@@ -601,6 +601,23 @@ export async function ensureSettings(db: Db) {
       name text,
       primary key (database_id, table_name)
     );
+    -- 改或刪欄位之前，先告訴用到的同事。people 是還沒看過的人，sent 是當時告訴了幾位；done 是已經改了。
+    create table if not exists tabloom.plans (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null,
+      field_name text not null,
+      action text not null check (action in ('delete', 'rename', 'kind')),
+      to_name text,
+      on_day date,
+      note text not null default '',
+      user_id bigint references tabloom.users on delete set null,
+      people bigint[] not null,
+      sent int not null,
+      done boolean not null default false,
+      at timestamptz not null default now()
+    );
+    create unique index if not exists plans_field on tabloom.plans (database_id, table_name, field_name) where not done;
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)

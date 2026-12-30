@@ -6,6 +6,7 @@ import type { Managed } from './limits.ts'
 import { readGates, renameGated } from './gates.ts'
 import { outdate } from './past.ts'
 import type { MaskReader } from './masks.ts'
+import { followPlans, planKept } from './plans.ts'
 
 /** 從範本建立的表都這樣開頭，沒有另外分組時自動收在一起。 */
 const SAMPLE_PREFIX = '範本-', SAMPLE_GROUP = '範本'
@@ -423,7 +424,7 @@ export class Meta {
   }
 
   async forgetTable(table: string) {
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'table_groups']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'plans', 'table_groups']) {
       await this.#db.query(`delete from tabloom.${t} where database_id = $1 and table_name = $2`, [this.#database, table])
     }
     for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = limits - $2 where database_id = $1 and limits ? $2`, [this.#database, table])
@@ -434,7 +435,7 @@ export class Meta {
 
   async renameTable(from: string, to: string) {
     await this.forgetTable(to)
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'table_groups']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'plans', 'table_groups']) {
       await this.#db.query(`update tabloom.${t} set table_name = $3 where database_id = $1 and table_name = $2`, [this.#database, from, to])
     }
     for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = (limits - $2) || jsonb_build_object($3::text, limits -> $2) where database_id = $1 and limits ? $2`, [this.#database, from, to])
@@ -446,6 +447,7 @@ export class Meta {
   /** 欄位改名（to 有值）或刪除（to 為 null）後，同步更新檢視裡的引用。 */
   async rewriteViews(table: string, from: string, to: string | null) {
     await renameGated(this.#db, this.#database, table, from, to)
+    await followPlans(this.#db, this.#database, table, from, to)
     await this.#db.query(to === null ? 'delete from tabloom.asks where database_id = $1 and table_name = $2 and field_name = $3 and $4::text is null'
       : 'update tabloom.asks set field_name = $4 where database_id = $1 and table_name = $2 and field_name = $3', [this.#database, table, from, to])
     const swap = <T extends { field: string; than?: { field: string } }>(items: T[]) =>
@@ -522,6 +524,7 @@ export class Meta {
 
   /** 換了類型之後，舊的篩選條件、顯示方式與上色多半不再適用，直接移除。 */
   async dropFilters(table: string, field: string) {
+    await planKept(this.#db, this.#database, table, field)
     await this.#eachAcrossFilter(table, field, (filters, name) => filters.filter((f) => !uses(f, (x) => x === name)))
     await this.#eachView(table, (c) => ({
       ...withFilters(c, c.filters.filter((f) => !uses(f, (x) => x === field))),
@@ -533,6 +536,7 @@ export class Meta {
 
   /** 文字改成連結之後，名稱的比對仍然適用，只移除連結沒有的條件。 */
   async keepLinkFilters(table: string, field: string, kind: 'link' | 'links' | 'text') {
+    await planKept(this.#db, this.#database, table, field)
     await this.#eachAcrossFilter(table, field, (filters, name) => filters.filter((f) => f.field !== name || OPS[kind].includes(f.op)))
     await this.#eachView(table, (c) => withFilters(c, c.filters.filter((f) => f.field !== field || OPS[kind].includes(f.op))))
   }

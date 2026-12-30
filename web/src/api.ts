@@ -1,5 +1,6 @@
 import type { AcrossConfig, AcrossGroups, AcrossPage } from '../../shared/across.ts'
 import { createContext, useContext } from 'react'
+import type { Impact, NewPlan, PlanNotice } from '../../shared/impact.ts'
 import type { Attached, Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion } from '../../shared/types.ts'
 
 import type { Brand, Display } from '../../shared/theme.ts'
@@ -241,6 +242,9 @@ export const databaseApi = (db: string) => {
     saveFormula: (table: string, name: string, formula: Formula, was?: string) => request<{ name: string }>('PUT', at('tables', table, 'formulas'), { name, was, formula }),
     changeField: (table: string, field: string, patch: FieldPatch) =>
       request<{ name: string }>('PATCH', at('tables', table, 'fields', field), patch),
+    impact: (table: string, field: string, signal?: AbortSignal) => request<Impact>('GET', at('tables', table, 'fields', field, 'impact'), undefined, signal),
+    planField: (table: string, field: string, plan: NewPlan) => request<{ people: number }>('POST', at('tables', table, 'fields', field, 'plan'), plan),
+    unplanField: (table: string, field: string) => request('DELETE', at('tables', table, 'fields', field, 'plan')),
     deleteField: (table: string, field: string) => request('DELETE', at('tables', table, 'fields', field)),
     previewConversion: (table: string, field: string, to: EditableKind) =>
       request<ConvertPreview>('GET', `${at('tables', table, 'fields', field, 'conversion')}?to=${to}`),
@@ -285,8 +289,8 @@ export const databaseApi = (db: string) => {
     hook: (id: string) => request<{ hook: HookInfo | null }>('GET', at('automations', id, 'hook')).then((r) => r.hook),
     testHook: (id: string) => request('POST', at('automations', id, 'test')),
     retryHook: (id: string) => request('POST', at('automations', id, 'retry')),
-    notices: () => request<{ notices: Notice[] }>('GET', at('notices')).then((r) => r.notices),
-    sawNotices: (ids: string[]) => request('POST', at('notices', 'seen'), { ids }),
+    notices: () => request<{ notices: Notice[]; plans: PlanNotice[] }>('GET', at('notices')),
+    sawNotices: (ids: string[], plans: string[] = []) => request('POST', at('notices', 'seen'), { ids, plans }),
 
     query: (table: string, q: Query, signal?: AbortSignal) =>
       request<RowPage>('POST', at('tables', table, 'query'), { ...q, clock: clock() }, signal),

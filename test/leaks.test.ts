@@ -351,6 +351,9 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'PATCH /api/databases/:db/tables/:table/fields/:field': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t, f], { kind: 'select' }], [[t, f], { kind: 'links' }], [[t, f], { name: '偷改' }]])),
   'PUT /api/databases/:db/tables/:table/fields/:field/lookups': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t, f], { fields: ['名稱'] }], [[t, f], { fields: [] }]])),
   'PUT /api/databases/:db/tables/:table/rollups': () => each(TABLES, (t) => each(rollupBodies, (r) => [[[t], { name: '偷統計', rollup: r }], [[t], { name: '薪合計', was: '薪合計', rollup: { table: '新的4', link: 'x' } }]])),
+  'GET /api/databases/:db/tables/:table/fields/:field/impact': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t, f]]])),
+  'POST /api/databases/:db/tables/:table/fields/:field/plan': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t, f], { action: 'delete', note: '要刪了' }]])),
+  'DELETE /api/databases/:db/tables/:table/fields/:field/plan': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t, f]]])),
   'DELETE /api/databases/:db/tables/:table/fields/:field': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t, f]]])),
   'POST /api/databases/:db/tables/:table/fields/:field/connect/preview': () => each(TABLES, (t) => each([...FIELDS, '客戶名'], (f) => each(['客戶', '薪資'], (to) => [[[t, f], { to }], [[t, f], { to, many: true }]]))),
   'POST /api/databases/:db/tables/:table/fields/:field/connect': () => each(TABLES, (t) => each([...FIELDS, '客戶名'], (f) => each(['客戶', '薪資'], (to) => [[[t, f], { to, add: true, acceptLoss: 0 }], [[t, f], { to, many: true, add: true, acceptLoss: 0 }]]))),
@@ -486,7 +489,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/automations/:id/test': () => each([at.rule密!, at.rule外!], (r) => [[[r]]]),
   'POST /api/databases/:db/automations/:id/retry': () => each([at.rule密!, at.rule外!], (r) => [[[r]]]),
   'GET /api/databases/:db/notices': () => [[[]]],
-  'POST /api/databases/:db/notices/seen': () => [[[], { ids: ['1', '2', '3'] }]],
+  'POST /api/databases/:db/notices/seen': () => [[[], { ids: ['1', '2', '3'], plans: ['1', '2', '3'] }]],
   // 會讓後面的試不下去，放在最後。
   'DELETE /api/databases/:db/tables/:table': () => each(TABLES, (t) => [[[t]]]),
   'POST /api/databases/:db/gone/:id/restore': () => [[[at.gone!]]],

@@ -18,6 +18,9 @@ import { isMemberToken, MemberKeys, preview, repeated, unusedLines, suspicious, 
 import { Auth } from './auth.ts'
 import { followNames, guardNames, isUsed, movedIn, viewsUse } from './follow.ts'
 import * as gone from './gone.ts'
+import { Plans } from './plans.ts'
+import { findUses, impactOf, peopleFor, readersOf } from './impact.ts'
+import { about, MAX_PLAN_NOTE, type Impact, type NewPlan } from '../shared/impact.ts'
 import { keepDeciding } from './deciding.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
 import { Catalog, type Held } from './catalog.ts'
@@ -252,6 +255,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const presence = new Presence()
   const suspects = new Suspects(pool, secret, history)
   const pins = new Pins(pool)
+  const plans = new Plans(pool)
   const pictures = new Pictures(pool), files = new Files(pool)
   const reports = new Reports(pool)
   const comments = new Comments(pool, secret)
@@ -276,7 +280,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }, (db) => fresh.touch(db), async (target, cat, held, by) => { const ids: string[] = []; await tryHeld(by.database, held); await proposals.add(target, cat, held, by, ids); return ids })
   const memberKeys = new MemberKeys(pool, secret)
   const advice = new AdviceBook(pool, secret)
-  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await trash.purge(); await history.purge(); await comments.purge(); await usage.purge(); await registrar.purge(); await proposals.purge(); await automations.purge() }
+  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await trash.purge(); await history.purge(); await comments.purge(); await usage.purge(); await registrar.purge(); await proposals.purge(); await automations.purge(); await plans.purge() }
   await purgeAll()
   /** 刪除超過 7 天的表格這時才真的刪除；連不上、還有別的程式用到的，下次再試。 */
   const purgeTables = async () => {
@@ -1047,11 +1051,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   })
   app.get<Params>('/api/databases/:db/notices', async (req) => {
     const { target, cat } = await load(req)
-    return { notices: await automations.notices(target, cat, req.params.db, req.me!.id) }
+    return { notices: await automations.notices(target, cat, req.params.db, req.me!.id), plans: await plans.list(cat, req.params.db, req.me!.id) }
   })
-  app.post<Params & { Body: { ids: string[] } }>('/api/databases/:db/notices/seen', { schema: { body: object({ ids: { type: 'array', items: id, maxItems: 1000 } }, ['ids']) } }, async (req) => {
+  app.post<Params & { Body: { ids: string[]; plans?: string[] } }>('/api/databases/:db/notices/seen', { schema: { body: object({ ids: { type: 'array', items: id, maxItems: 1000 }, plans: { type: 'array', items: id, maxItems: 1000 } }, ['ids']) } }, async (req) => {
     await load(req)
     await automations.seen(req.params.db, req.me!.id, req.body.ids)
+    if (req.body.plans?.length) await plans.seen(req.params.db, req.me!.id, req.body.plans)
     return {}
   })
 
@@ -1271,15 +1276,50 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       return { name: await schemaOps.saveRollup(tx, cat, table, was === undefined ? null : cat.field(table, was), req.body.name, req.body.rollup) }
     }))
 
+  /** 改或刪之前，用管理者看得到的完整結構找誰在用；他看不到的只說數量。 */
+  const usedBy = async (req: { params: FieldParams; me: Me | null }) => {
+    const { db, table: at, field } = req.params, me = req.me!.id
+    const { cat: mine } = await load(req)
+    own(req, mine)
+    const manager = await databases.manager(db), owner = manager.user === me
+    const cat = owner ? mine : await Catalog.load(manager.pool, manager.schema, metaOf(pool, db, manager.user))
+    const table = cat.table(at), found = await findUses(pool, cat, mine, me, table, cat.field(table, field))
+    if (hiddenUse(mine, cat, table, table.fields.find((f) => f.name === field)!) || (found.blocked && !owner && mentionsUnseen(found.blocked, mine, cat, req))) found.blocked = UNSEEN
+    return { found, owner, managerId: manager.user, people: await peopleFor(pool, manager.pool, cat, me, at, field, found) }
+  }
+  /** 看不到的表格正在顯示或統計這一欄時，刪掉會連那邊也不見。 */
+  const hiddenUse = (mine: Catalog, cat: Catalog, table: Table, field: Table['fields'][number]) =>
+    [...schemaOps.lookupsOf(cat, table, field).map((l) => l.table.name), ...schemaOps.rollupsOf(cat, table, field).map((r) => r.table)].some((name) => !mine.tables.some((t) => t.name === name))
+
+  app.get<{ Params: FieldParams }>('/api/databases/:db/tables/:table/fields/:field/impact', async (req): Promise<Impact> => {
+    const { db, table, field } = req.params, { found, owner, managerId, people } = await usedBy(req)
+    const readers = readersOf(await databases.keys(db, managerId), (await databases.accounts(db, managerId)).accounts, table, field)
+    // 開了哪些金鑰與帳號，只有管理者看得到。
+    const plan = await plans.of(db, table, field)
+    return owner ? impactOf(found, readers, people, plan) : impactOf({ ...found, unseen: { ...found.unseen, other: found.unseen.other + readers.length } }, [], people, plan)
+  })
+  app.post<{ Params: FieldParams; Body: NewPlan }>('/api/databases/:db/tables/:table/fields/:field/plan',
+    { schema: { body: object({ action: { type: 'string', enum: ['delete', 'rename', 'kind'] }, to: name, on: { type: 'string', format: 'date' }, note: { type: 'string', maxLength: MAX_PLAN_NOTE } }, ['action']) } }, async (req) => {
+      const { db, table, field } = req.params, { people: { people } } = await usedBy(req)
+      if (req.body.action === 'rename' && !req.body.to?.trim()) throw new UserError('請先填新的名稱。')
+      if (!people.length) throw new UserError('最近沒有別的同事在用，不需要通知。', 409)
+      await plans.send(db, req.me!.id, table, field, req.body, people)
+      return { people: about(people.length) }
+    })
+  /** 不改了：還沒看到的就不會再看到。 */
+  app.delete<{ Params: FieldParams }>('/api/databases/:db/tables/:table/fields/:field/plan', async (req) => {
+    own(req, (await load(req)).cat)
+    await plans.withdraw(req.params.db, req.params.table, req.params.field)
+    return {}
+  })
+
   app.delete<{ Params: FieldParams }>('/api/databases/:db/tables/:table/fields/:field',
     async (req) => {
       let mine: Catalog | undefined
       return alter(req, (c) => { mine = c; own(req, c) }, async (tx, cat) => {
         const table = cat.table(req.params.table)
         const field = cat.field(table, req.params.field)
-        // 看不到的表格正在顯示或統計這一欄時，刪掉會連那邊也不見。
-        const shown = [...schemaOps.lookupsOf(cat, table, field).map((l) => l.table.name), ...schemaOps.rollupsOf(cat, table, field).map((r) => r.table)]
-        if (shown.some((name) => !mine!.tables.some((t) => t.name === name))) throw new UserError(UNSEEN, 409)
+        if (hiddenUse(mine!, cat, table, field)) throw new UserError(UNSEEN, 409)
         await schemaOps.dropField(tx, cat, table, field)
         return {}
       })
