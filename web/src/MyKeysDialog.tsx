@@ -13,11 +13,11 @@ import { ValueInput } from './ValueInput.tsx'
 const when = new Intl.DateTimeFormat('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 const day = (at: string) => new Date(at).toLocaleDateString('zh-TW')
 const lasts = (days: number) => (days === 365 ? '一年' : `${days} 天`)
-export const canText = (k: Pick<MemberKey, 'write' | 'create'>) => ['查', ...(k.write ? ['新增與修改'] : []), ...(k.create ? ['建表'] : [])].join('、')
+export const canText = (k: Pick<MemberKey, 'write' | 'create'> & { confirm?: boolean }) => ['查', ...(k.write ? [`新增與修改${k.confirm ? '（每次先確認）' : ''}`] : []), ...(k.create ? ['建表'] : [])].join('、')
 export const untilText = (k: MemberKey) => (new Date(k.expiresAt) < new Date() ? '已經到期' : `${day(k.expiresAt)} 到期`)
 const what = (c: KeyChange) => (c.action === 'create' ? `建立了${c.table ? `「${c.table}」` : '一張表'}` : `在${c.table ? `「${c.table}」` : '看不到或已刪除的表格'}${c.action === 'insert' ? '新增' : '修改'} ${c.rows} 筆`)
 const STATE: Record<KeyChange['state'], string> = { waiting: '等你確認', done: '', undone: '已復原', refused: '你沒有同意' }
-const EMPTY: KeySettings = { name: '', tables: [], write: false, create: false }
+const EMPTY: KeySettings = { name: '', tables: [], write: false, create: false, confirm: true }
 
 /** 每個人都能開自己的金鑰，讓 AI 用自己的權限做事；能做什麼由本人勾選。 */
 export function MyKeysDialog({ database, tables, onReview, onChanged, onClose }: { database: Database; tables: Table[]; onReview: (c: KeyChange) => void; onChanged: (table: string | null) => Promise<void>; onClose: () => void }) {
@@ -63,8 +63,10 @@ export function MyKeysDialog({ database, tables, onReview, onChanged, onClose }:
           <fieldset className="rule-kinds">
             <legend>它可以做什麼？</legend>
             <label className="toggle"><input type="checkbox" checked disabled /><span>查資料</span></label>
-            <label className="toggle"><input type="checkbox" checked={form.write} disabled={!writable && !form.write} onChange={(e) => setForm({ ...form, write: e.target.checked })} />
-              <span>新增與修改資料<span className="hint">{writable ? `有紀錄、可以復原；一小時超過 ${FREE_ROWS} 筆會先問你` : '你自己只能檢視，所以它也不能修改'}</span></span></label>
+            <label className="toggle"><input type="checkbox" checked={form.write} disabled={!writable && !form.write} onChange={(e) => setForm({ ...form, write: e.target.checked, confirm: editing?.write ? editing.confirm : true })} />
+              <span>新增與修改資料<span className="hint">{writable ? '有紀錄、可以復原' : '你自己只能檢視，所以它也不能修改'}</span></span></label>
+            {form.write && <label className="toggle within"><input type="checkbox" checked={!!form.confirm} onChange={(e) => setForm({ ...form, confirm: e.target.checked })} />
+              <span>寫入前都先讓我確認<span className="hint">{form.confirm ? '它先列出要改什麼，你同意才會寫入' : `直接寫入；有疑問或一小時超過 ${FREE_ROWS} 筆時才會先問你`}</span></span></label>}
             <label className="toggle"><input type="checkbox" checked={form.create} disabled={!data?.canCreate && !form.create} onChange={(e) => setForm({ ...form, create: e.target.checked })} />
               <span>建立新表<span className="hint">{data && !data.canCreate ? '你自己不能建立新表，所以它也不能' : '新表算是你建立的，同事也看得到'}</span></span></label>
             <Hint>不管怎麼勾，它都不能刪除資料、更改現有的欄位或調整權限。</Hint>
@@ -111,7 +113,7 @@ export function MyKeysDialog({ database, tables, onReview, onChanged, onClose }:
         {data?.keys.map((k) => (
           <li key={k.id}>
             <span className="what">{k.name}<span className="hint">可以{canText(k)}：{k.tables.length ? k.tables.join('、') : '還沒有表格'}<br />{untilText(k)}　{k.usedAt ? `上次使用 ${when.format(new Date(k.usedAt))}` : '還沒用過'}</span></span>
-            <button className="link" aria-label={`更改「${k.name}」可以做什麼`} title={k.tables.join('、')} onClick={() => { setShown(null); setMessage(''); setForm({ name: k.name, tables: k.tables, write: k.write, create: k.create }); setEditing(k) }}>更改</button>
+            <button className="link" aria-label={`更改「${k.name}」可以做什麼`} title={k.tables.join('、')} onClick={() => { setShown(null); setMessage(''); setForm({ name: k.name, tables: k.tables, write: k.write, create: k.create, confirm: k.confirm }); setEditing(k) }}>更改</button>
             <RemoveButton label={`更換「${k.name}」的金鑰`} text={hosted ? '延長' : '換新金鑰'} confirm={hosted ? `從今天起再用${lasts(days)}，確定？` : `舊的馬上失效，新的可以用${lasts(days)}，確定？`} action={async () => {
               const { token } = await account.renewMyKey(database.id, k.id, days)
               stop(); setMessage(hosted ? `「${k.name}」可以繼續用${lasts(days)}。` : ''); if (!hosted) setShown({ key: k, token })
@@ -130,9 +132,9 @@ export function MyKeysDialog({ database, tables, onReview, onChanged, onClose }:
   )
 }
 
-function keyText({ name, write, create }: KeySettings, token: string) {
+function keyText({ name, write, create, confirm }: KeySettings, token: string) {
   const more = [write && 'write', create && 'create', 'history'].filter(Boolean).join(',')
-  return [`這是「${name}」使用 tabloom 的金鑰，可以${canText({ write, create })}。支援 MCP 的 AI 助理用 MCP 網址，其他的匯入 API 說明。請不要公開金鑰。`,
+  return [`這是「${name}」使用 tabloom 的金鑰，可以${canText({ write, create, confirm })}。支援 MCP 的 AI 助理用 MCP 網址，其他的匯入 API 說明。請不要公開金鑰。`,
     `MCP 網址：${location.origin}/mcp`, `API 說明（OpenAPI）：${location.origin}/api/v1/openapi.json?can=${more}`, `金鑰：${token}`, `標頭：Authorization: Bearer ${token}`].join('\n')
 }
 

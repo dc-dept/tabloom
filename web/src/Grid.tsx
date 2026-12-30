@@ -808,7 +808,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
         </tfoot>
       </table>
       {headMenu && (({ field: f }) => {
-        const item = (text: string, run: (f: Field) => void) => <MenuItem text={text} onClick={() => { closeMenu(); run(f) }} />
+        const item = (text: string, run: (f: Field) => void, hint?: string) => <MenuItem text={text} hint={hint} onClick={() => { closeMenu(); run(f) }} />
         return (
           <RowMenu x={headMenu.x} y={headMenu.y} onClose={closeMenu}>
             {f.note && <p className="hint note">{f.note}</p>}
@@ -842,7 +842,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
             {onUnspread && f.cell && item('改回原本的樣子', onUnspread)}
             {onSpread && canSpread(f) && f.kind === 'number' && item('和別的欄位一起，改成一格存一筆', onSpread)}
             {onSplit && canSplitBy(f) && item('同樣的內容只記一次（另開一張表）', onSplit)}
-            {table.can.alter && !f.lookup && !f.primaryKey && (!f.readonly || !!f.formula || !!f.rollup) && item('刪除這一欄', onDeleteField)}
+            {table.can.alter && !f.lookup && !f.primaryKey && (!f.readonly || !!f.formula || !!f.rollup) && item('刪除這一欄', onDeleteField, '先看誰在用，也能先通知同事')}
           </RowMenu>
         )
       })(headMenu)}
@@ -864,7 +864,7 @@ export function RowMenu({ x, y, onClose, children }: { x: number; y: number; onC
   const [at, setAt] = useState({ left: x, top: y })
   useLayoutEffect(() => {
     const { width, height } = box.current!.getBoundingClientRect()
-    setAt({ left: Math.min(x, innerWidth - width - 8), top: Math.min(y, innerHeight - height - 8) })
+    setAt({ left: Math.min(x, innerWidth - width - 8), top: Math.max(8, Math.min(y, innerHeight - height - 8)) })
   }, [x, y])
   useEffect(() => {
     const down = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) onClose() }
@@ -873,7 +873,8 @@ export function RowMenu({ x, y, onClose, children }: { x: number; y: number; onC
     addEventListener('keydown', key)
     // 點下去的那一刻，表格可能還在對齊欄位。
     const opened = performance.now()
-    const scroll = () => { if (performance.now() - opened > 400) onClose() }
+    // 選單自己也會捲。
+    const scroll = (e: Event) => { if (performance.now() - opened > 400 && !box.current?.contains(e.target as Node)) onClose() }
     addEventListener('scroll', scroll, true)
     return () => { removeEventListener('pointerdown', down); removeEventListener('keydown', key); removeEventListener('scroll', scroll, true) }
   }, [onClose])

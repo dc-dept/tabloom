@@ -19,7 +19,7 @@ export const launch = () => chromium.launch({
   // CI 用系統的 Chrome；其他環境用 CHROME_PATH 指定。
   ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' }),
   // 剪貼簿只有加密連線能用，測試時當作有加密。
-  args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`, `--unsafely-treat-insecure-origin-as-secure=*.tabloom.example`],
+  args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`, `--unsafely-treat-insecure-origin-as-secure=*.tabloom.example`, /* 截這個畫面時不必等人按「允許」，沒有人看得到那個視窗。 */ '--auto-accept-this-tab-capture'],
 })
 
 async function copyTemplate() {
@@ -37,7 +37,7 @@ async function copyTemplate() {
 /** 送到 Teams 的訊息；測試時不會真的送出。 */
 export const sent: string[] = []
 
-export async function newWorld({ port = 0, oidc, demo = true, big = false, me: email = 'me@example.com' }: { /** 管理者的帳號。 */ me?: string; port?: number; demo?: boolean; /** 從資料很多的範本複製一份。 */ big?: boolean } & Pick<AppOptions, 'oidc'> = {}) {
+export async function newWorld({ port = 0, oidc, demo = true, big = false, playground = false, me: email = 'me@example.com', ordering, provisioner }: { /** 管理者的帳號。 */ me?: string; port?: number; demo?: boolean; /** 測試區：大家共用、每天重建的示範資料。 */ playground?: boolean; /** 從資料很多的範本複製一份。 */ big?: boolean } & Pick<AppOptions, 'oidc' | 'ordering' | 'provisioner'> = {}) {
   if (big) await copyTemplate()
   const pool = createPool({ connectionString: URL_ })
   // 上一個測試關掉畫面時，伺服器可能還在查最後一次；等它的連線都結束再清空，不然兩邊會互相卡住。
@@ -47,9 +47,11 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, me: e
     await new Promise((done) => setTimeout(done, 100))
   }
   if (!big) await pool.query('drop schema if exists tabloom cascade; drop schema if exists public cascade; create schema public')
+  // 測試區重建前留下的那一份。
+  if (!big) for (const { name } of (await pool.query<{ name: string }>(`select nspname as name from pg_namespace where nspname ~ '^tabloom_(next|before)_'`)).rows) await pool.query(`drop schema "${name}" cascade`)
   const url = `http://${HOST}:${port || 3000}`
   const mail = await fakeMail()
-  const tabloom = await createApp({ mail: mail.options, pool, secret: 'x'.repeat(32), url, oidc, post: async (_, body) => { sent.push(body); return { status: 202 } } })
+  const tabloom = await createApp({ playground: playground ? URL_ : null, mail: mail.options, pool, secret: 'x'.repeat(32), url, oidc, ordering, provisioner, post: async (_, body) => { sent.push(body); return { status: 202 } } })
   const { app, auth } = tabloom
   // 每個人都當作看過新手導覽，才不會擋住要測的畫面；要測導覽的用 open 的 tour。
   await pool.query(`alter table tabloom.users alter column display set default '{"toured":[]}'; update tabloom.users set display = display || '{"toured":[]}'`)
@@ -101,8 +103,8 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, me: e
 
   // 先關掉畫面，不然還開著的連線會讓伺服器等不到結束。
   const contexts: BrowserContext[] = [], stretched: string[] = []
-  const open = async (browser: Browser, { as, phone, first, like, home, tour }: { /** 還沒看過新手導覽；沒有寫就當作看過，才不會擋住要測的畫面。 */ tour?: boolean; /** 停在首頁；沒有寫就先打開第一張表，手機則打開清單。 */ home?: boolean; /** 同一個人在另一台電腦上打開。 */ like?: Page; /** guest 有帳號，但沒有人邀請。 */ as?: 'view' | 'edit' | 'guest'; phone?: boolean; /** 第一次進來，還沒看過開始的畫面。 */ first?: boolean } = {}): Promise<Page> => {
-    const session = like ? (await like.context().cookies()).find((c) => c.name === 'tabloom_session')!.value : as === 'guest' ? (await auth.acceptInvite(await auth.invite('guest@example.com', false), 'ux-password-3')).token : as ? await addMember(as) : token
+  const open = async (browser: Browser, { today, as, email, phone, first, like, home, tour }: { /** 同事的帳號；兩位同事一起開時要分開。 */ email?: string; /** 還沒看過新手導覽；沒有寫就當作看過，才不會擋住要測的畫面。 */ tour?: boolean; /** 用真正的今天；伺服器也會看今天是哪一天時才需要。 */ today?: boolean; /** 停在首頁；沒有寫就先打開第一張表，手機則打開清單。 */ home?: boolean; /** 同一個人在另一台電腦上打開。 */ like?: Page; /** guest 有帳號，但沒有人邀請。 */ as?: 'view' | 'edit' | 'guest'; phone?: boolean; /** 第一次進來，還沒看過開始的畫面。 */ first?: boolean } = {}): Promise<Page> => {
+    const session = like ? (await like.context().cookies()).find((c) => c.name === 'tabloom_session')!.value : as === 'guest' ? (await auth.acceptInvite(await auth.invite('guest@example.com', false), 'ux-password-3')).token : as ? await addMember(as, email) : token
     if (tour) await pool.query(`update tabloom.users set display = display - 'toured'`)
     const context = await browser.newContext({
       locale: 'zh-TW', timezoneId: 'Asia/Taipei', permissions: ['clipboard-read', 'clipboard-write'],
@@ -111,7 +113,7 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, me: e
     contexts.push(context)
     await context.addCookies([{ name: 'tabloom_session', value: session, url: origin }])
     // 示範資料的日期是固定的，所以「今天」也固定，結果才不會隨執行的日子改變。
-    await context.clock.setFixedTime('2026-12-28T10:00:00+08:00')
+    await context.clock.setFixedTime(today ? new Date() : '2026-12-28T10:00:00+08:00')
     // 測試用的瀏覽器沒有列印視窗，記下來由試用者或測試處理。
     await context.addInitScript(() => { window.print = () => { document.documentElement.dataset.print = '1' } })
     // 圖庫要看得到照片，但測試時不連到外面。
@@ -146,7 +148,7 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, me: e
     // 畫面自己壞掉時整頁空白，把原因留在測試紀錄裡。
     page.on('pageerror', (e) => console.error(e.stack))
     await page.goto(origin)
-    await page.locator(as === 'guest' ? '.empty' : '.home, .grid, .roster, .cards, .welcome').first().waitFor()
+    await page.locator(as === 'guest' && !playground ? '.empty' : '.home, .grid, .roster, .cards, .welcome').first().waitFor()
     if (!home && await page.locator('.home').count()) {
       if (phone) await page.getByRole('button', { name: '所有表格', exact: true }).click()
       else { await page.locator('.side-tables li button').first().click(); await page.locator('.grid').waitFor() }

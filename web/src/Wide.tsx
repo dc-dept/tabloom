@@ -8,6 +8,8 @@ import { EditRows } from './EditRows.tsx'
 import { saveSheet } from './files.ts'
 import { canSum } from './fits.ts'
 import { copyText, display, groupText } from './format.ts'
+import { follows } from '../../shared/wide.ts'
+import { Editable } from './Editable.tsx'
 import { Grid, type WideGrid } from './Grid.tsx'
 import { Again, type LayoutProps } from './layout.ts'
 import { usePhone } from './phone.ts'
@@ -203,6 +205,7 @@ function Sheet(props: SheetProps) {
       {!props.paper && (phone ? <div className="wide-tools">{tools}</div> : <ViewTools>{tools}</ViewTools>)}
       {bar}
       {error && <p className="error" role="alert">{error}</p>}
+      {wide.blocks && page && <Editable {...props} kind="wide" how="拖到別格改" opens="點一塊改" drag={[...leads.filter((f) => !follows(leads, f)), column]} open={cells} now={{}} />}
       {page && <div className="wide-body">
         {wide.blocks ? <Roster {...inner} /> : props.paper ? <WideTable table={table} wide={wide} page={page} /> : <Cells {...inner} offset={offset} />}
         {many && <EditRows key={JSON.stringify(many.picks)} table={table} query={query} picks={many.picks} name={many.name} first={cells.map((f) => f.name)} onEdit={props.onEdit!} onClose={() => setMany(null)}

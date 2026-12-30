@@ -12,6 +12,7 @@ import { canEditHere, EditHere, EditRows } from './EditRows.tsx'
 import { saveRows, saveSheet } from './files.ts'
 import { track } from './track.ts'
 import { copyToClipboard, Hint, MenuItem, Popover, ViewTools } from './ui.tsx'
+import { Editable } from './Editable.tsx'
 import { ValueInput } from './ValueInput.tsx'
 import { usePhone } from './phone.ts'
 import { dayKey, parseDay, plusDays } from './Calendar.tsx'
@@ -334,7 +335,10 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
     </table>
   )
   const editor = editing && picked && <EditRows key={JSON.stringify(picked.picks)} table={table} query={query} {...picked} first={[measured?.name, ...others.map((f) => f.name), by.name, chart.split]} onEdit={onEdit!} onClose={() => setPicked(null)} /> || editing && !props.onSmall && !props.paper && <EditHere text="點圖上的一塊，就在這裡改。" />
-  const how = editing && <p className="hint edit-how">{pull && slots.some((s) => s.n.some((_, i) => pull.can(s, i))) ? `上下拖${chart.shape === 'line' ? '圓點' : chart.shape === 'bar' ? '（橫條是左右拖）長條' : '長條'}改數字，或點一下直接打。` : '點一塊，在旁邊改那幾筆。'}</p>
+  const direct = pull ? slots.flatMap((s) => s.n.flatMap((n, i) => (n ? [pull.can(s, i)] : []))) : []
+  /** 一塊是好幾筆加起來的，不能拖；和能拖的混在一張圖上時，說清楚哪種是哪種。 */
+  const mixedPull = direct.some((x) => x) && direct.some((x) => !x)
+  const how = editing && <p className="hint edit-how">{pull && slots.some((s) => s.n.some((_, i) => pull.can(s, i))) ? `上下拖${chart.shape === 'line' ? '圓點' : chart.shape === 'bar' ? '（橫條是左右拖）長條' : '長條'}改數字，或點一下直接打。${mixedPull ? '沒有握把的是好幾筆加起來的，點開改。' : ''}` : '點一塊，在旁邊改那幾筆。'}</p>
   if (props.onSmall) {
     return error ? <p className="error" role="alert">{error}</p> : current && (current.total === 0 ? <Hint>沒有符合的資料。</Hint> : (
       <div className="chart">
@@ -387,6 +391,8 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
           {!props.paper && acts}
         </div>
         </ViewTools>
+        <Editable table={table} query={query} paper={props.paper} onNewField={props.onNewField} onShare={props.onShare} kind="chart" how="拖長條改" opens={editing ? '點開改' : '按「改資料」就能改'} drag={direct.some((x) => x) ? [measured, ...others] : []}
+          open={[measured || undefined, ...others, by, split]} sums={measured ? (direct.length && direct.every((x) => x) ? undefined : totalLabel(saved.total!.op, 'number')) : '筆數'} now={{ by: by.name }} />
         {error && <p className="error" role="alert">{error}</p>}
         {current && (current.total === 0 ? <Hint>沒有符合的資料，畫不出圖。</Hint> : (
           <>
@@ -603,6 +609,7 @@ function Bars(props: PlotProps) {
                   return <path key={p.i} data-series={p.i} className="fill" {...hueProps(series[p.i]!, series.length === 1)}
                     d={blockPath(p.to > p.from ? a + gap : a, at + lane(p.i), Math.max(1, b - a - gap), thick, (side || p.i === last.up) && p.to > p.from ? 'right' : (side || p.i === last.down) && p.to < p.from ? 'left' : null)} />
                 })}
+                {pull && parts.map((p) => pull.can(s, p.i) && p.to > p.from && <rect key={`握把 ${p.i}`} data-series={p.i} className="pull-grip" x={x(p.to) - 6} y={at + lane(p.i) + thick / 2 - 6} width={3} height={12} rx={1.5} />)}
                 {side ? s.values.map((v, i) => <text key={i} className="tick" x={(v ?? 0) < 0 ? x(v!) - 7 : x(v ?? 0) + 7} y={at + lane(i) + thick / 2} textAnchor={(v ?? 0) < 0 ? 'end' : 'start'} dominantBaseline="central">{say(i, v)}{s.pale && i === s.values.length - 1 && '（還沒填齊）'}</text>) : <text className="tick" x={(s.total ?? 0) < 0 ? x(down) - 7 : x(up) + 7} y={y + row / 2} textAnchor={(s.total ?? 0) < 0 ? 'end' : 'start'} dominantBaseline="central">{text(s.total)}</text>}
               </g>
             )
@@ -674,12 +681,13 @@ function Upright(props: PlotProps & { line: boolean }) {
               return (
                 <g key={s.key ?? '\0'} data-pale={s.pale || undefined} {...handle(s, x(n), top)} data-can={pull && s.n.some((_, i) => pull.can(s, i)) || undefined} onPointerDown={(e) => pulling.start(e, props.slots[n]!)}>
                   <rect className="hit" x={x(n) - Math.min(band, 140) / 2} y={0} width={Math.min(band, 140)} height={height} rx={5} />
-                  {line ? s.values.map((v, i) => v !== null && (band > 14 || s.key === null) && <circle key={i} data-series={i} className="fill ring" {...hueProps(series[i]!, series.length === 1)} cx={x(n)} cy={y(v)} r={5} />)
+                  {line ? s.values.map((v, i) => v !== null && (band > 14 || s.key === null) && <circle key={i} data-series={i} className="fill ring" {...hueProps(series[i]!, series.length === 1)} cx={x(n)} cy={y(v)} r={pull?.can(s, i) ? 7 : 5} />)
                     : parts.map((p) => {
                       const [a, b] = [y(Math.max(p.from, p.to)), y(Math.min(p.from, p.to))], gap = p.from === 0 ? 0 : 2
                       return <path key={p.i} data-series={p.i} className="fill" {...hueProps(series[p.i]!, series.length === 1)}
                         d={blockPath(x(n) + shift(p.i) - thick / 2, p.to > p.from ? a : a + gap, thick, Math.max(1, b - a - gap), (side || p.i === last.up) && p.to > p.from ? 'top' : (side || p.i === last.down) && p.to < p.from ? 'bottom' : null)} />
                     })}
+                  {pull && !line && parts.map((p) => pull.can(s, p.i) && p.to > p.from && <rect key={`握把 ${p.i}`} data-series={p.i} className="pull-grip" x={x(n) + shift(p.i) - 7} y={y(p.to) + 4} width={14} height={3} rx={1.5} />)}
                   {(capped || (!line && !side && s === top1 && (s.total ?? 0) > 0)) && (s.counts > 0 || s.total === 0) && pulling.pulled?.slot !== s.key && <text className="tick" x={Math.min(Math.max(x(n), left + widthOf(cap(s)) / 2), inner - widthOf(cap(s)) / 2)} y={(s.total ?? 0) < 0 ? y(down) + 12 : y(up) - 10} textAnchor="middle" dominantBaseline="central">{cap(s)}</text>}
                   {side && !line && !pull && (s.pale || !!s.missing) && band > 40 && <text className="tick" x={x(n)} y={y(up) - 10} textAnchor="middle">{s.pale ? '沒填齊' : `${s.missing} 筆沒填`}</text>}
                   {pulling.pulled?.slot === s.key && <text className="pulled" x={x(n)} y={y(pulling.pulled.value) - 10} textAnchor="middle">{text(pulling.pulled.value)}</text>}

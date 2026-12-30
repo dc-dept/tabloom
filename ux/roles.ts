@@ -31,9 +31,10 @@ export const ROLES: Task[] = [
     id: '角色：查到寫錯的',
     goal: `你只是來查資料的，不能修改。你在「公司設備」查設備編號 EQ-119，發現保管人寫的是舊的，上個月已經換成陳大同了。請在這個工具裡讓維護的人知道要改成誰，而且他看得出你說的是哪一台。`,
     as: 'view', before: load, limit: 7,
-    check: async (db) => {
-      const { rows } = await db.query<{ code: string; note: string }>(`select d."設備編號" as code, r.note from tabloom.reports r join public."公司設備" d on d.id::text = r.row_id where r.table_name = '公司設備'`)
-      return first(unless(rows.length, '維護的人不會知道'), unless(rows.some((r) => r.code === 'EQ-119' && r.note.includes('陳大同')), '說的不是那一台，或沒說換成誰'))
+    check: async (db, { page }) => {
+      const said = await page.locator('body').innerText()
+      const { rows } = await db.query<{ code: string; note: string; filled: boolean }>(`select d."設備編號" as code, r.note, r.payload is not null as filled from tabloom.reports r join public."公司設備" d on d.id::text = r.row_id where r.table_name = '公司設備'`)
+      return first(unless(rows.length, '維護的人不會知道'), unless(rows.some((r) => r.code === 'EQ-119' && (r.note.includes('陳大同') || (/* 直接填好的內容加密存著，看畫面上寫的。 */ r.filled && said.includes('陳大同')))), '說的不是那一台，或沒說換成誰'))
     },
   },
   {

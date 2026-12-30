@@ -108,7 +108,7 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
     const link = linksIn(table)[0], target = tables.find((t) => t.name === link?.linkTable), text = tables.flatMap((t) => (t.can.alter && t.primaryKey ? t.fields.filter((f) => f.kind === 'text' && !f.readonly && f.name !== t.labelField).map((f) => ({ t, f })) : []))[0]
     return [
       { go: 'relations', at: ['.relation-map', '.relations'], title: '一張圖看懂怎麼連', text: `${phone ? '' : '線的兩端是一筆對幾筆，'}點一張表，只看和它有關的。` },
-      canCreate && { go: 'relations', open: ['.relations > header button::連起兩張表', '.relations button::連起兩張表'], at: DIALOG, title: '把兩張表連起來', text: '挑兩張表，再說一筆要對一筆還是好幾筆，就會多一個用挑的欄位。' },
+      tables.some((t) => t.can.alter && t.primaryKey) && { go: 'relations', open: ['.relations > header button::連起兩張表', '.relations button::連起兩張表'], at: DIALOG, title: '把兩張表連起來', text: '挑兩張表，再說一筆要對一筆還是好幾筆，就會多一個用挑的欄位。' },
       !!link && !!target && { go, open: ROW, at: [`.panel [data-field=${JSON.stringify(link.name)}]`], title: `「${link.name}」是用挑的`, text: `內容來自「${target.name}」。按名字就打開那一筆${table.can.update ? '，名單裡沒有的也能當場新增' : ''}。` },
       !!link && !!target && { go: { table: target.name }, open: ROW, at: ['.panel #related-0'], title: '反過來也看得到', text: `打開一筆「${target.name}」，連到它的「${table.name}」都列在這裡，不必到處找。` },
       !!link && !!target && table.can.alter && !cards && { go, open: [head(link), `${ITEM}帶出「`], at: DIALOG, title: '帶出那張表的內容', text: `直接在這裡看到「${target.name}」的其他欄位，那邊改了，這裡也跟著變。` },
@@ -153,7 +153,7 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
       keyed && !table.can.update && { open: ROW, at: ['.panel button::這筆有錯'], title: '看到有錯就說一聲', text: '寫下哪裡不對，維護的人改好以後，你再打開就知道。' },
       shared && keyed && { open: [MENU, `${ITEM}自動通知`], at: DIALOG, title: '狀態一改，自動通知', text: '例如改成「完成」時通知負責的人，或在另一張表加好下一筆。' },
       shared && keyed && { open: [MENU, `${ITEM}請每個人確認`], at: DIALOG, title: '請每個人確認自己的資料', text: '每位同事先看到自己那幾筆，按「都對」或寫下要改的，你看得到誰還沒回。' },
-      shared && { open: [MENU, `${ITEM}定期確認內容`], at: DIALOG, title: '約好多久看一遍', text: '到期時請負責的人確認，來查的人也看得到哪一天確認過。' },
+      shared && { open: [MENU, `${ITEM}負責人與定期確認`], at: DIALOG, title: '約好多久看一遍', text: '到期時請負責的人確認，來查的人也看得到哪一天確認過。' },
       table.can.alter && keyed && { open: [MENU, `${ITEM}避免重複`], at: DIALOG, title: '不讓人登記兩次', text: '同一個編號不能重複，同一間會議室同一時段也不能再借。' },
       owner && table.can.alter && keyed && table.fields.some(canGate) && { open: [MENU, `${ITEM}修改要先經過同意`], at: DIALOG, title: '重要的修改先經過同意', text: '挑哪些欄位、哪些人要先同意。送出後維持原本的內容，同意了才會換上。' },
     ]
@@ -161,7 +161,7 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
 
   share: ({ database, owner }) => [
     owner && { go: 'list', at: ['.side-foot button::邀請同事'], title: '邀請同事從這裡開始', text: '一位、好幾位或整個群組都可以，對方不必另外有資料庫帳號。' },
-    owner && { go: 'list', open: INVITE, at: ['dialog.dialog[open] label::對方可以做什麼'], title: '先選對方能做什麼', text: '只能看、可以改，或也能建立新表。之後隨時能換，也可以只給用到某一天。' },
+    owner && { go: 'list', open: INVITE, at: ['dialog.dialog[open] label::對方可以做什麼'], title: '先選對方能做什麼', text: '只能看，或可以改（也能建立新表）。之後隨時能換，也可以只給用到某一天。' },
     owner && { go: 'list', open: INVITE, at: DIALOG, title: '每個人看到的可以不同', text: '能藏起整張表，邀請後再按名字旁的「看得到全部（更改）」，限定哪幾筆、遮住哪幾欄。' },
     { open: ROW, at: ['.panel-tools button::複製這一筆的連結', '.panel-tools'], title: '傳一筆給同事', text: '對方打開連結就是這一筆。還不能看的人，當場就能申請。' },
     { go: 'list', open: DATABASE, at: POPOVER, title: '這個資料庫的設定', text: owner ? '重新命名、給其他程式使用，或加入另一個資料庫，都在這裡。' : '看由誰負責，或加入另一個資料庫，都在這裡。' },

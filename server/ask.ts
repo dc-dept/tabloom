@@ -38,7 +38,7 @@ const SHOWN = 20
 export async function ask(db: Db, cat: Catalog, q: AskRequest, viewer: Viewer, ai: AiOptions | null): Promise<Answer> {
   const question = q.question.normalize('NFKC').trim()
   if (!question) throw new UserError('請輸入想問的問題。')
-  const tables = q.table === undefined ? cat.tables : [cat.table(q.table)]
+  const tables = q.table === undefined ? cat.tables.filter((t) => !t.archived) : [cat.table(q.table)]
   let by: Answer['by'] = 'rules'
   let found: Understanding | null = null
   if (q.plan) found = { ...q.plan, table: cat.table(q.table ?? '').name, unsure: [] }
