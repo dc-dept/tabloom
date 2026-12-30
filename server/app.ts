@@ -68,8 +68,8 @@ import { Prefs } from './prefs.ts'
 import { checkColumn, checkRefs, hasRefs, keepColumn, seen, type Wanted } from './seen.ts'
 import { readBrand, saveBrand, saveDisplay } from './brand.ts'
 import { BRAND_NAME, LOGO_LENGTH, LOGO_PATTERN, SIZES, THEMES, type Brand, type Display } from '../shared/theme.ts'
-import { buildTemplate, findSamples, findTemplate } from './templates.ts'
-import { mainTable } from '../shared/templates.ts'
+import { buildTemplate, findSamples, findTemplate, type Built } from './templates.ts'
+import { mainTable, type Template } from '../shared/templates.ts'
 import { Trash, tableOid } from './trash.ts'
 import { Usage } from './usage.ts'
 import { Registrar } from './registry.ts'
@@ -1078,15 +1078,33 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   // ---- 範本 ----
 
+  /** 範本裡的留言，以及一件已經離開的同事送出、等著同意的修改。 */
+  const talk = async (req: DbRequest, template: Template, { names, ids }: Built, manager: boolean) => {
+    const { mine, all } = await seats(req)
+    for (const t of template.tables) {
+      const table = mine.cat.table(names.get(t.name)!), id = (row: string) => ids.get(t.name)!.get(row)!
+      for (const c of t.comments ?? []) await comments.add(mine, await all(), seatOf((req.params as DatabaseParams).db), owner(req), table.name, id(c.row), c.text, [])
+      if (!t.gate || !manager) continue
+      const { row, field, to } = t.gate.waiting, [now] = await rows.getRows(mine.db, mine.cat, table, [id(row)])
+      await proposals.add(mine.db, mine.cat, [{ table, action: 'edit', row: id(row), values: { [field]: to }, expect: { [field]: now!.values[field] ?? null } }], { ...owner(req), user: null })
+    }
+  }
+
   app.post<Params & { Body: { template: string; clock: Clock; hiddenFrom?: string[] } }>('/api/databases/:db/templates',
     { schema: { body: object({ template: name, clock, hiddenFrom: list(name) }, ['template', 'clock']) } }, async (req) => {
       checkClock(req.body.clock)
       const template = findTemplate(req.body.template)
-      return create(req, () => {}, async (tx, cat) => {
+      const manager = await databases.isOwner(req.params.db, req.me!.id)
+      let built: Built | undefined
+      const done = await create(req, () => {}, async (tx, cat) => {
         await useTimeZone(tx, req.body.clock.timeZone)
-        const names = await buildTemplate(tx, cat, template, req.body.clock, req.me!.email, history, owner(req), pictures)
-        return { result: { table: names.get(mainTable(template).name)!, tables: [...names.values()] }, name: [...names.values()] }
+        const made = await buildTemplate(tx, cat, template, req.body.clock, req.me!.email, history, owner(req), manager, pictures, files), { names, details } = made
+        built = made
+        return { result: { table: names.get(mainTable(template).name)!, tables: [...names.values()] }, name: [...names.values(), ...details] }
       })
+      // 留言和等同意的修改另外存，要等表格建好；沒有放進去也不影響範本。
+      if (built) await talk(req, template, built, manager).catch((e: unknown) => req.log.error(e, '範本的留言或等同意的修改沒有放進去'))
+      return done
     })
 
   /** 還剩哪些範例；edited 是改過的要留著還是一起刪。 */
