@@ -833,7 +833,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.goto(p.page.url().split('#')[0]!); await p.page.reload()
     await expect.poll(() => badge.textContent()).toBe('1')
     await p.page.locator('.sidebar').getByText('專案', { exact: true }).click()
-    await p.page.getByLabel('打開「門市庫存盤點」').click(); await p.page.getByRole('button', { name: '刪除這筆' }).click()
+    await p.page.getByLabel('打開「門市庫存盤點」').click(); await p.page.getByRole('button', { name: '刪除這筆' }).click(); await p.page.getByRole('button', { name: '只刪這一筆' }).click()
     await expect.poll(() => badge.textContent()).toBe('0')
   },
   async 接上報表(p) {
