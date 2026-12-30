@@ -47,7 +47,7 @@ import { LinkedTables } from './ValueInput.tsx'
 import { FeedbackDialog, UsageDialog } from './UsageDialog.tsx'
 import { used, useUsage } from './usage.ts'
 import { setWelcomed, Welcome, welcomed } from './Welcome.tsx'
-import { BarIcon, BrandMark, Dialog, MenuGroup, MenuItem, Popover, SideMenu } from './ui.tsx'
+import { BarIcon, BrandMark, Dialog, MenuGroup, MenuItem, Popover, SideMenu, Hint } from './ui.tsx'
 
 // 票只能用一次，所以在畫面開始前就取出並登入。
 const ticket = takeTicket()
@@ -383,8 +383,8 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
               ) : (
                 <>
                   <h1>還沒有人和你分享資料</h1>
-                  <p>打開同事給你的連結就能申請；也可以請管理資料的同事按「邀請同事」，輸入你的 email：<b>{me.email}</b>。邀請後重新整理就會看到。</p>
-                  <p className="hint">有 PostgreSQL 的主機、帳號與密碼時，也可以自己加入。</p>
+                  <p>請同事邀請你：<b>{me.email}</b>。或打開同事給你的連結申請。</p>
+                  <Hint>有 PostgreSQL 的主機、帳號與密碼時，也可以自己加入。</Hint>
                 </>
               )}
               {!me.admin && <FilledForms email={me.email} />}

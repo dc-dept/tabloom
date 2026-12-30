@@ -4,7 +4,7 @@ import { account } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { HOME } from './hosted.ts'
 import { ago, day, howLong, questionText, sizeText } from './life.ts'
-import { copyToClipboard, Dialog } from './ui.tsx'
+import { copyToClipboard, Dialog, Hint } from './ui.tsx'
 
 /** 每一種狀況：怎麼說、該怎麼辦。message 是可以直接傳給負責人的話，ask 用幾個字說這段話要他做什麼。 */
 const RISKS: Record<RiskCode, { label: (r: Risk, d: RegistryRow) => string; todo: string | ((d: RegistryRow) => string); ask?: string; message?: (d: RegistryRow, r: Risk) => string }> = {
@@ -63,7 +63,7 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
         <button disabled={check.busy} onClick={() => check.run()}>{check.busy ? '檢查中…' : '重新檢查'}</button>
         <button className="icon" aria-label="關閉" onClick={onClose}>✕</button>
       </header>
-      <p className="hint">只有系統管理員看得到。這裡看得到由誰負責與用了多少，看不到表格的內容。{checked && `每小時檢查一次，上次是 ${new Date(checked).toLocaleTimeString('zh-TW', { hour: 'numeric', minute: '2-digit' })}。`}</p>
+      <Hint>只有系統管理員看得到。這裡看得到由誰負責與用了多少，看不到表格的內容。{checked && `每小時檢查一次，上次是 ${new Date(checked).toLocaleTimeString('zh-TW', { hour: 'numeric', minute: '2-digit' })}。`}</Hint>
       {(error || check.error) && <p className="error" role="alert">{error || check.error}</p>}
       {data && (
         <>
@@ -85,7 +85,7 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
               <select aria-label="排列順序" value={sort} onChange={(e) => setSort(e.target.value)}><option value="">要先處理的在前</option><option value="idle">最久沒人用的在前</option><option value="size">最大的在前</option></select>
               <input type="search" aria-label="找資料庫" placeholder="找名稱、用途或負責人" value={text} onChange={(e) => setText(e.target.value)} />
             </div>
-            {!shown.length && <p className="hint">{data.databases.length ? '沒有符合的資料庫。' : '還沒有加入任何資料庫。'}</p>}
+            {!shown.length && <Hint>{data.databases.length ? '沒有符合的資料庫。' : '還沒有加入任何資料庫。'}</Hint>}
             <ul className="registry">{shown.map((d) => <Entry key={d.id} d={d} onUsers={onUsers} />)}</ul>
           </section>
 
@@ -97,8 +97,8 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
                   <tr key={kind}><th>{label}</th><td>{s.n.toLocaleString()}</td><td>{percent(s.quick / s.n)}</td><td data-bad={kind !== 'load' && (s.p95 === null || s.p95 > 1000)}>{msText(s.p95)}</td><td data-bad={s.failed / s.n > 0.01}>{s.failed ? `${s.failed.toLocaleString()}（${percent(s.failed / s.n)}）` : '0'}</td><td>{s.failed / s.n > 0.01 ? '常出錯，請找維護 tabloom 的人' : kind !== 'load' && (s.p95 === null || s.p95 > 1000) ? '偏慢，請找維護 tabloom 的人' : '正常'}</td></tr>
                 ) })}
               </tbody></table></div>
-            ) : <p className="hint">還沒有紀錄。</p>}
-            <p className="hint">「沒做成」只算系統的錯誤，不算填錯或沒有權限。原因在伺服器的紀錄裡，找使用者說的「編號」。</p>
+            ) : <Hint>還沒有紀錄。</Hint>}
+            <Hint>「沒做成」只算系統的錯誤，不算填錯或沒有權限。原因在伺服器的紀錄裡，找使用者說的「編號」。</Hint>
           </section>
 
           <section aria-label="資料庫伺服器">
@@ -106,7 +106,7 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
             <div className="scroll"><table><thead><tr><th>主機</th><th>版本</th><th>正在使用的連線</th><th>狀況</th><th>資料庫</th></tr></thead><tbody>
               {data.servers.map((s) => <tr key={s.host}><th>{s.host}</th><td>PostgreSQL {s.version}</td><td data-bad={s.used / s.max >= 0.8}>{s.used}，最多 {s.max}</td><td>{s.used / s.max >= 0.8 ? '快用完了，請找資料庫管理者' : '正常'}</td><td>{data.databases.filter((d) => d.where.startsWith(`${s.host}/`)).length} 個</td></tr>)}
             </tbody></table></div>
-            <p className="hint">{data.databases.some((d) => !d.checkedAt) && `還有 ${data.databases.filter((d) => !d.checkedAt).length} 個資料庫沒有檢查到，按上面的「重新檢查」。`}磁碟空間、慢查詢與資料庫本身的備份，由資料庫管理者（管 PostgreSQL 的人）看。</p>
+            <Hint>{data.databases.some((d) => !d.checkedAt) && `還有 ${data.databases.filter((d) => !d.checkedAt).length} 個資料庫沒有檢查到，按上面的「重新檢查」。`}磁碟空間、慢查詢與資料庫本身的備份，由資料庫管理者（管 PostgreSQL 的人）看。</Hint>
           </section>
 
           <section aria-label="備份與還原">
@@ -124,7 +124,7 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
 
           <section aria-label="最近的決定">
             <h2>最近的決定</h2>
-            {data.events.length ? <ul className="log">{data.events.map((e) => <li key={e.id}><span>{e.name && `「${e.name}」`}{ACTIONS[e.action]}{e.note && `：${e.note}`}</span><small className="hint">{e.who}，{day(e.at)}</small></li>)}</ul> : <p className="hint">還沒有。停用、封存、刪除與移除連線都會記在這裡。</p>}
+            {data.events.length ? <ul className="log">{data.events.map((e) => <li key={e.id}><span>{e.name && `「${e.name}」`}{ACTIONS[e.action]}{e.note && `：${e.note}`}</span><small className="hint">{e.who}，{day(e.at)}</small></li>)}</ul> : <Hint>還沒有。停用、封存、刪除與移除連線都會記在這裡。</Hint>}
           </section>
           {modal === 'policy' && <PolicyDialog policy={data.policy} onClose={() => setModal(null)} onDone={load} />}
           {modal === 'drill' && <DrillDialog onClose={() => setModal(null)} onDone={load} />}
@@ -180,7 +180,7 @@ function PolicyDialog({ policy, onClose, onDone }: { policy: Policy; onClose: ()
   return (
     <Dialog title="調整天數" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
-        <p className="hint">這些是參考值。公司有規定時，照公司的規定。</p>
+        <Hint>這些是參考值。公司有規定時，照公司的規定。</Hint>
         {field('idle', '幾天沒有人用，就問負責人還要不要')}
         {field('readonly', '停用幾天以後才能封存')}
         {field('archived', '封存幾天以後才能刪除')}

@@ -1,3 +1,4 @@
+import { Hint } from './ui.tsx'
 import { useState } from 'react'
 import { normalizeCell } from '../../shared/csv.ts'
 import type { ImportResult, Table } from '../../shared/types.ts'
@@ -47,11 +48,11 @@ export function MergeList({ table, match, merge, cell, skip, onSkip }: { table: 
   return (
     <div className="merge-list">
       {changes.length + fresh.length > 10 && <input type="search" aria-label="在不一樣的裡面找" placeholder={`在這 ${(changes.length + fresh.length).toLocaleString()} 筆裡找${match ? `，例如${match}` : ''}`} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault() }} />}
-      {doubts.length > 0 && <div className="notice warn" role="status"><strong>有 {doubts.length.toLocaleString()} 筆的「{match}」一樣，內容卻不像同一筆</strong>，可能是同名的另一個人，或編號被別人用過。所以先不更新，排在最前面；確定是同一筆的，把勾打上。
+      {doubts.length > 0 && <div className="notice warn" role="status"><strong>有 {doubts.length.toLocaleString()} 筆的「{match}」一樣，內容卻不像同一筆</strong>，先不更新。確定是同一筆的，把勾打上。
         <div className="inline"><button type="button" onClick={() => onSkip(doubts.every((d) => !skip.includes(d.at)) ? [...skip, ...doubts.map((d) => d.at)] : skip.filter((at) => !apart.has(at)))}>{doubts.every((d) => !skip.includes(d.at)) ? '這幾筆都先不更新' : '都是同一筆，全部更新'}</button></div></div>}
-      {off.size > 0 && <p className="notice warn" role="status"><strong>有 {off.size.toLocaleString()} 筆和原本差很多，可能是檔案打錯</strong>，排在{doubts.length ? '接下來的位置' : '最前面'}。</p>}
+      {off.size > 0 && <p className="notice warn" role="status"><strong>有 {off.size.toLocaleString()} 筆和原本差很多</strong>，可能是檔案打錯。</p>}
       {changes.length > 0 && <section aria-label="會更新的">
-        <h3>會更新的 {merge.updated.toLocaleString()} 筆 <small>不要改的，把勾拿掉。</small></h3>
+        <h3>會更新的 {merge.updated.toLocaleString()} 筆 <small>不要改的不勾</small></h3>
         {touched.length > 1 && <p className="merge-fields"><span>只看改到：</span>
           {touched.map((t) => <button type="button" key={t.field} aria-pressed={only === t.field} onClick={() => setOnly(only === t.field ? null : t.field)}>{t.field} {t.count.toLocaleString()}</button>)}
         </p>}
@@ -64,7 +65,7 @@ export function MergeList({ table, match, merge, cell, skip, onSkip }: { table: 
           })}</span></label></li>
         })}</ul>
         {rest(listed.length)}
-        {merge.updated > changes.length && <p className="hint">只列出前 {changes.length.toLocaleString()} 筆，其他的也會更新。</p>}
+        {merge.updated > changes.length && <Hint>只列出前 {changes.length.toLocaleString()} 筆，其他的也會更新。</Hint>}
       </section>}
       {fresh.length > 0 && <section aria-label="會新增的">
         <h3>會新增的 {merge.added.toLocaleString()} 筆</h3>
@@ -74,7 +75,7 @@ export function MergeList({ table, match, merge, cell, skip, onSkip }: { table: 
           return <li key={at} data-off={skip.includes(at)}><label>{pick(at, name)}<span><strong>{name}</strong>{near.has(at) && <span className="edit">表裡有很像的「<b>{near.get(at)}</b>」</span>}{table.fields.filter((f) => f.name !== table.labelField && cell(at, f.name) && cell(at, f.name) !== name).slice(0, 4).map((f) => <span key={f.name} className="edit">{f.name} {read(at, f.name)}</span>)}</span></label></li>
         })}</ul>
         {rest(added.length)}
-        {merge.added > fresh.length && <p className="hint">只列出前 {fresh.length.toLocaleString()} 筆，其他的也會新增。</p>}
+        {merge.added > fresh.length && <Hint>只列出前 {fresh.length.toLocaleString()} 筆，其他的也會新增。</Hint>}
       </section>}
     </div>
   )

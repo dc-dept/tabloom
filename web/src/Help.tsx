@@ -1,3 +1,4 @@
+import { Brief, Hint } from './ui.tsx'
 import { useState, type ReactNode } from 'react'
 import { doneText } from './next.ts'
 import { useCards, usePhone } from './phone.ts'
@@ -199,14 +200,14 @@ export function Help({ small, onExpand, onPoint, onOpen, onClose, ...who }: Omit
     <aside className="help" data-small={small} aria-label="怎麼用">
       <header><h2>想做什麼？</h2><button className="link help-more" onClick={onExpand}>看其他說明</button><button className="icon" aria-label="關閉說明" onClick={onClose}>✕</button></header>
       <input type="search" className="help-find" aria-label="找說明" placeholder="找說明，例如：提醒、列印" value={wanted} onChange={(e) => setWanted(e.target.value)} />
-      {!groups.length && <p className="hint">沒有提到「{wanted.trim()}」的說明，{who.table ? '換個說法試試。' : '先打開一張表再找，才會列出那張表能做的事。'}</p>}
-      {groups.map((group, g) => (
+      {!groups.length && <Hint>沒有提到「{wanted.trim()}」的說明，{who.table ? '換個說法試試。' : '先打開一張表再找，才會列出那張表能做的事。'}</Hint>}
+      {groups.map((group) => (
         <section key={group.title}>
           <h3>{group.title}</h3>
-          {group.list.map(({ title, steps, point, open }, i) => (
-            <details key={title} name="guide" open={(best ? title === best : g + i === 0) || undefined}>
+          {group.list.map(({ title, steps, point, open }) => (
+            <details key={title} name="guide" open={title === best || undefined}>
               <summary>{title}</summary>
-              <ol>{steps.map((s, j) => <li key={j}>{s}</li>)}</ol>
+              <ol>{steps.map((s, j) => <li key={j}><Brief>{s}</Brief></li>)}</ol>
               {point && <button onClick={() => onPoint([point].flat())}>在畫面上指給我看</button>}
               {open && <button onClick={() => onOpen(open.action)}>{open.label}</button>}
             </details>

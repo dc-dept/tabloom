@@ -1,3 +1,4 @@
+import { Hint } from './ui.tsx'
 import { useEffect, useState } from 'react'
 import type { Member } from '../../shared/types.ts'
 import { account } from './api.ts'
@@ -25,7 +26,7 @@ export function Audience({ db, manager, hidden, onChange }: {
     return () => { current = false }
   }, [db, manager])
 
-  if (manager !== null) return <p className="notice">這個資料庫的同事都看得到新表。內容不能讓所有人看到的話，請先找管理者（{manager}）。</p>
+  if (manager !== null) return <Hint className="notice">這個資料庫的同事都看得到新表。內容不能讓所有人看到的話，請先找管理者（{manager}）。</Hint>
   if (error) return <p className="error" role="alert">讀不到同事名單，所以不能選誰看得到：{error}</p>
   if (!members) return <p className="hint">正在讀取誰看得到…</p>
   if (!members.length && !accounts.length) return null
@@ -35,7 +36,7 @@ export function Audience({ db, manager, hidden, onChange }: {
   return (
     <fieldset className="audience">
       <legend>誰看得到這張新表</legend>
-      {listed.length > 0 && <p className="hint">同事都看得到。不想給誰看，就取消勾選。</p>}
+      {listed.length > 0 && <Hint>不想給誰看，就取消勾選。</Hint>}
       <div className="people">
         {listed.map((m) => (
           <label className="toggle" key={m.userId}>
@@ -45,9 +46,9 @@ export function Audience({ db, manager, hidden, onChange }: {
         ))}
       </div>
       {listed.length > 3 && <button type="button" className="link" onClick={() => onChange(hidden.length ? [] : listed)}>{hidden.length ? '全部都給看' : '全部都不給看'}</button>}
-      {others.length > 0 && <p className="hint">{others.join('、')} 用自己的資料庫帳號，看不看得到由資料庫管理者決定。</p>}
-      {accounts.length > 0 && <p className="hint">給其他程式的帳號（{accounts.join('、')}）也讀得到。</p>}
-      {hidden.length > 0 && <p className="hint">之後才邀請的同事仍然看得到，到「邀請同事、設定權限」可以再改。</p>}
+      {others.length > 0 && <Hint>{others.join('、')} 用自己的資料庫帳號，看不看得到由資料庫管理者決定。</Hint>}
+      {accounts.length > 0 && <Hint>給其他程式的帳號（{accounts.join('、')}）也讀得到。</Hint>}
+      {hidden.length > 0 && <Hint>之後才邀請的同事仍然看得到，到「邀請同事、設定權限」可以再改。</Hint>}
     </fieldset>
   )
 }

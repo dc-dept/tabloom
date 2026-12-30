@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 /** A4 直的，四邊留 12 公釐，剩下的寬與高（網頁上一公分約 37.8 點）。 */
 const WIDTH = 703, HEIGHT = 1031, EDGE = 45
@@ -60,13 +60,13 @@ export function ReportPrint({ page, lists, rows, onRows, onClose, onPrint }: {
         <div className="paper-view"><iframe ref={frame} title="紙上的樣子" tabIndex={-1} /></div>
         <p role="status">{!size ? '正在排版…' : zoom < 1 ? <>印成 <strong>1 頁</strong>（A4），{rows && lists ? `清單各列 ${rows} 筆，` : ''}{zoom >= 0.8 ? '字比原本小一點' : zoom >= CLEAR ? '字小一些，還看得清楚' : '字很小，可以少列幾筆'}。</> : <>印出來大約 <strong>{size.pages} 頁</strong>（A4）。</>}</p>
         {size && (size.pages > 1 || fit) && <label className="toggle"><input type="checkbox" checked={fit} onChange={(e) => turn(e.target.checked)} />只印成一頁</label>}
-        {fit && small && <p className="hint">內容太多，放進一頁字會小到看不清楚，所以照原本的大小印。</p>}
+        {fit && small && <Hint>內容太多，放進一頁字會小到看不清楚，所以照原本的大小印。</Hint>}
         {lists && <label>清單各列幾筆
           <select value={rows ?? ''} onChange={(e) => { setChosen(true); setSize(null); onRows(Number(e.target.value) || undefined) }}>
             <option value="">全部</option>{ROWS.map((n) => <option key={n} value={n}>{n} 筆</option>)}
           </select>
         </label>}
-        <p className="hint">只影響這次印的紙，報告和同事看到的都不會變。{lists && rows && '清單有日期的列最近的；自己排過順序的，照那個順序。'}</p>
+        <Hint>只影響這次印的紙，報告和同事看到的都不會變。{lists && rows && '清單有日期的列最近的；自己排過順序的，照那個順序。'}</Hint>
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
           <button className="primary" autoFocus>印出來</button>

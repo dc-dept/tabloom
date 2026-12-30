@@ -1,3 +1,4 @@
+import { Hint } from './ui.tsx'
 import { useCallback, useContext, useEffect, useState } from 'react'
 import type { Table, Week, WeekTable } from '../../shared/types.ts'
 import { useApi, type databaseApi } from './api.ts'
@@ -64,14 +65,14 @@ export function Weekly({ db, owner, tables, onSeen }: { db: string; /** 只有�
   const list = week.tables.flatMap((w) => { const table = tables.find((t) => t.name === w.table); return table ? [{ table, w }] : [] })
   return (
     <section className="weekly" aria-label="每週整理">
-      <h2>{ago ? `${ago + 1} 週前` : '上週'}的變化 <span className="hint">{day(week.from)} 到 {day(week.to)}{list.length > 0 ? `，${total(list.map((x) => x.w)) || '改了很多'}` : '，你能修改的表都沒有變'}</span>
+      <h2>{ago ? `${ago + 1} 週前` : '上週'}的變化 <span className="hint">{day(week.from)} 到 {day(week.to)}{list.length > 0 ? `，${total(list.map((x) => x.w)) || '改了很多'}` : '，沒有變'}</span>
         <span className="weekly-go">{list.length > 0 && <button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起' : '看改了什麼'}</button>}
           <button onClick={() => { setAgo(ago + 1); setOpen(true) }} disabled={ago >= 51}>前一週</button>{ago > 0 && <button onClick={() => setAgo(ago - 1)}>後一週</button>}
           {owner && <button onClick={() => { setSaid(''); setSending(true) }}>定時送出</button>}</span></h2>
       {said && <p className="notice" role="status">{said}</p>}
       {sending && <DeliveryDialog what="weekly" name="每週整理" onClose={() => setSending(false)} onDone={setSaid} />}
       {open && list.map(({ table, w }) => <WeekCard key={`${week.from} ${table.name}`} db={db} table={table} week={w} />)}
-      {open && list.length > 0 && <p className="hint">同一格改了好幾次時，只列一週開始和結束時的內容。直接寫進資料庫的修改沒有紀錄，不在這裡。</p>}
+      {open && list.length > 0 && <Hint>同一格改了好幾次時，只列一週開始和結束時的內容。直接寫進資料庫的修改沒有紀錄，不在這裡。</Hint>}
     </section>
   )
 }
@@ -91,7 +92,7 @@ function WeekCard({ db, table, week }: { db: string; table: Table; week: WeekTab
         return f && <li key={`${e.row} ${e.field}`}><a href={linkTo(db, table.name, e.row)}>{e.name || '未命名'}</a>的「{e.field}」<del>{textOf(f, e.before, e)}</del> → {textOf(f, e.after, e)} <span className="hint">{who(e.by)}</span></li>
       })}</ul>}
       {week.edits.length > FEW && <button className="link" onClick={() => setAll(!all)}>{all ? '收起' : `再看其他 ${week.edits.length - FEW} 項`}</button>}
-      {all && week.changed > listed && <p className="hint">只列出最近改的 {listed} 筆，其他的請打開這張表看「最近改了什麼」。</p>}
+      {all && week.changed > listed && <Hint>只列出最近改的 {listed} 筆，其他的請打開這張表看「最近改了什麼」。</Hint>}
     </div>
   )
 }

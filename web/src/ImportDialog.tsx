@@ -17,7 +17,7 @@ import { KIND_LABEL, KINDS } from './format.ts'
 import { MergeList } from './MergeList.tsx'
 import { useDoubts } from './Doubts.tsx'
 import { ReadNotes } from './ReadNotes.tsx'
-import { Dialog, FilePick } from './ui.tsx'
+import { Dialog, FilePick, Tallies } from './ui.tsx'
 
 /** 一般的檔案 10 MB 就有好幾萬筆；有圖片的 Excel 檔大得多。 */
 const MAX_MB = 10, MAX_PICTURES_MB = 100
@@ -194,7 +194,7 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
     <Dialog use="import" title={table ? `匯入檔案到「${table.name}」` : '匯入 Excel 或 CSV'} onClose={onClose} wide>
       <form onSubmit={(e) => { e.preventDefault(); if (checked) commit.run(); else if (file) check.run(match) }}>
         {!file ? (
-          <label>{open.busy ? '讀取中…' : '選擇 Excel 或 CSV 檔，最大 10 MB（有圖片的 Excel 檔可以到 100 MB）'}
+          <label>{open.busy ? '讀取中…' : '選擇 Excel 或 CSV 檔（最大 10 MB，有圖片時 100 MB）'}
             <FilePick accept=".xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt,text/csv" autoFocus disabled={open.busy} onPick={(picked) => open.run(picked)} />
           </label>
         ) : (
@@ -209,13 +209,13 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
             {!table && <label>表格名稱<input value={name} required onChange={(e) => { setName(e.target.value); setChecked(null) }} /></label>}
             {twin && (
               <div className="notice warn" role="status">
-                <strong>已經有「{twin.name}」這張表格。</strong>要把檔案的內容放進去，或更新裡面的資料嗎？不要的話，請換一個名稱。
+                <strong>已經有「{twin.name}」這張表格。</strong>要放進去嗎？不要的話，請換一個名稱。
                 <div className="inline"><button type="button" className="primary" onClick={() => { setTable(twin); reread(sheet!.data, options, twin) }}>放進「{twin.name}」</button></div>
               </div>
             )}
             {close && (
               <div className="notice warn" role="status">
-                <strong>這個檔案和「{close.name}」像是同一份：{similar!.rows.toLocaleString()} 筆裡有 {similar!.known.toLocaleString()} 筆已經在裡面。</strong>要更新那張表嗎？名稱或順序不同的欄位會先對好。直接按「檢查」會另外開一張新的表。
+                <strong>這個檔案和「{close.name}」像是同一份：{similar!.rows.toLocaleString()} 筆裡有 {similar!.known.toLocaleString()} 筆已經在裡面。</strong>要更新那張表嗎？直接按「檢查」會另開一張新的表。
                 <div className="inline"><button type="button" onClick={() => { setTable(close); reread(sheet!.data, options, close) }}>放進「{close.name}」</button></div>
               </div>
             )}
@@ -273,10 +273,10 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
             {!table && !twin && <Audience db={db} manager={manager} hidden={hiddenFrom} onChange={setHiddenFrom} />}
             {sheet!.data.uncalculated > 0 && (
               <div className="notice warn" role="status">
-                <strong>有 {sheet!.data.uncalculated.toLocaleString()} 格公式沒有存下結果</strong>，匯入後會是空白。在 Excel 打開檔案並儲存一次，再重新匯入就會有內容。
+                <strong>有 {sheet!.data.uncalculated.toLocaleString()} 格公式沒有存下結果</strong>，會是空白。用 Excel 打開並儲存一次就好。
               </div>
             )}
-            {flat.length > 0 && <div className="notice warn" role="status"><strong>{flat.map((h) => `「${h}」`).join('、')}裡的圖片不會放進去</strong>，因為{table ? '選的欄位不是圖片欄位。請改選圖片欄位，或先把那個欄位的類型改成「圖片」' : '類型不是圖片。要帶進來的話，類型請選「圖片」'}。</div>}
+            {flat.length > 0 && <div className="notice warn" role="status"><strong>{flat.map((h) => `「${h}」`).join('、')}裡的圖片不會放進去</strong>，因為{table ? '選的不是圖片欄位' : '類型不是「圖片」'}。</div>}
             {checked && [...swap.values()].some((v) => !v) && <div className="notice warn" role="status"><strong>有 {[...swap.values()].filter((v) => !v).length.toLocaleString()} 張圖片打不開</strong>，那幾格會是空白。</div>}
             {duplicate && <p className="error" role="alert">有兩欄匯入到同一個欄位，請只保留一欄。</p>}
             {covered.length > 0 && <div className="notice warn" role="status"><strong>檔案裡的{covered.map((f) => `「${f.name}」`).join('、')}不會放進去</strong>，因為內容遮住了，你不能修改。</div>}
@@ -288,12 +288,12 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
             )}
             {changed.length > 0 && (
               <div className="notice warn" role="alert" ref={(e) => { e?.scrollIntoView({ block: 'nearest' }) }}>
-                <strong>你看過之後，有 {changed.length.toLocaleString()} 筆被別人改了，所以還沒有寫入：</strong>{changed.slice(0, 10).map((at) => `「${dated!.rows[at]?.[targets.indexOf(match)] || `第 ${at + 1} 筆`}」`).join('、')}{changed.length > 10 && '…'}。下面是重新比對的結果，請再看一次。
+                <strong>你看過之後，有 {changed.length.toLocaleString()} 筆被別人改了，所以還沒有寫入：</strong>{changed.slice(0, 10).map((at) => `「${dated!.rows[at]?.[targets.indexOf(match)] || `第 ${at + 1} 筆`}」`).join('、')}{changed.length > 10 && '…'}。請再看一次。
               </div>
             )}
             {checked?.existing && (
               <div className="notice warn" role="status">
-                <strong>檔案裡有 {checked.existing.count.toLocaleString()} 筆{checked.existing.field ? `的「${checked.existing.field}」` : '，整筆的內容都'}已經在表格裡。</strong>直接匯入會變成兩份。{!checked.existing.field && '檔案裡沒有一欄是每一筆都不同的，認不出要更新哪一筆。'}
+                <strong>檔案裡有 {checked.existing.count.toLocaleString()} 筆{checked.existing.field ? `的「${checked.existing.field}」` : '，整筆的內容都'}已經在表格裡。</strong>直接匯入會變成兩份。{!checked.existing.field && '沒有一欄能認出是哪一筆，所以不能更新。'}
                 {checked.existing.field && <div className="inline"><button type="button" className="primary" disabled={busy} onClick={() => check.run(checked.existing!.field!)}>更新原有的資料</button></div>}
               </div>
             )}
@@ -306,14 +306,17 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
               </label>
             )}
             {checked?.merge && (
-              <div className="notice" role="status">
-                <strong>更新 {checked.merge.updated.toLocaleString()} 筆，新增 {checked.merge.added.toLocaleString()} 筆</strong>，{checked.merge.same.toLocaleString()} 筆內容相同。
-                <ul>
-                  {checked.merge.untouched > 0 && <li>表格裡另外 {checked.merge.untouched.toLocaleString()} 筆不在檔案裡，會保留不動：{checked.merge.untouchedNames.join('、')}{checked.merge.untouched > checked.merge.untouchedNames.length && '…'}</li>}
-                  {checked.merge.repeated && <li>檔案裡有 {checked.merge.repeated.toLocaleString()} 筆和前面的整筆都一樣，只算一次。</li>}
-                  <li>檔案裡空白的格子，會保留表格原本的內容。</li>
-                  {checked.merge.kept > 0 && <li>有 {checked.merge.kept.toLocaleString()} 格不符合欄位類型，也會保留原本的內容。</li>}
-                </ul>
+              <div className="outcome" role="status">
+                <Tallies list={[[checked.merge.updated, '更新', 'main'], [checked.merge.added, '新增', 'main'], [checked.merge.same, '內容相同'], [checked.merge.untouched, '不在檔案裡，不動']]} />
+                <details>
+                  <summary>哪些不會動</summary>
+                  <ul>
+                    {checked.merge.untouched > 0 && <li>不在檔案裡的 {checked.merge.untouched.toLocaleString()} 筆：{checked.merge.untouchedNames.join('、')}{checked.merge.untouched > checked.merge.untouchedNames.length && '…'}</li>}
+                    {checked.merge.repeated && <li>檔案裡有 {checked.merge.repeated.toLocaleString()} 筆和前面的整筆都一樣，只算一次。</li>}
+                    <li>檔案裡空白的格子，會保留表格原本的內容。</li>
+                    {checked.merge.kept > 0 && <li>有 {checked.merge.kept.toLocaleString()} 格不符合欄位類型，也會保留原本的內容。</li>}
+                  </ul>
+                </details>
               </div>
             )}
             {checked?.merge && table && (

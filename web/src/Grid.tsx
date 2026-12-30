@@ -17,7 +17,7 @@ import { refHash } from '../../shared/pictures.ts'
 import { Attachments, uploadFiles } from './attachments.tsx'
 import { At, dragsFile, isUpload, pictureOf, Thumb, uploadPicture } from './pictures.tsx'
 import { track } from './track.ts'
-import { Chip, copyToClipboard, Found, isComposing, MenuItem, OpenLink } from './ui.tsx'
+import { Chip, copyToClipboard, Found, isComposing, MenuItem, OpenLink, Hint } from './ui.tsx'
 import { linkTo } from './place.ts'
 import { PeerCell } from './Peers.tsx'
 import { usePlace } from './together.ts'
@@ -750,7 +750,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
               const next = nextColumns(table, f.cell.table).find((n) => n.value === f.cell!.value), rest = next ? restOfYear(table, next) : []
               return rest.length > 0 && item(restText(rest), () => onNextCell(f, next, rest))
             })()}
-            {f.kind === 'masked' ? <p className="hint note">管理者把內容遮住了，所以不能用來排序、篩選或修改。</p> : <>{[false, true].map((desc) => <Fragment key={String(desc)}>{item(`${sortLabel(f.kind, desc)}排序`, () => onSort(f, desc))}</Fragment>)}
+            {f.kind === 'masked' ? <Hint className="hint note">管理者把內容遮住了，所以不能用來排序、篩選或修改。</Hint> : <>{[false, true].map((desc) => <Fragment key={String(desc)}>{item(`${sortLabel(f.kind, desc)}排序`, () => onSort(f, desc))}</Fragment>)}
             {item('篩選這一欄', onFilter)}</>}
             {canGroup(f.kind) && item('依這一欄分組', onGroup)}
             {onBring && f.kind === 'link' && !f.lookup && item(`帶出「${f.name}」的其他內容`, onBring)}

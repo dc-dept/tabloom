@@ -3,7 +3,7 @@ import type { Field, PastQuery, PastRow, PastTable, Row, Table } from '../../sha
 import { useApi } from './api.ts'
 import { display } from './format.ts'
 import { linkTo } from './place.ts'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 const day = new Intl.DateTimeFormat('zh-TW', { year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short' })
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -53,7 +53,7 @@ export function PastDialog({ db, table, onClose }: { db: string; table: Table; o
   return (
     <Dialog title={`回看「${table.name}」某一天的樣子`} onClose={onClose}>
       <div className="past">
-        <p className="hint">看的是那一天結束時的內容，只能看，不會改到現在的資料。</p>
+        <Hint>看的是那一天結束時的內容，只能看，不會改到現在的資料。</Hint>
         <div className="past-day">
           <label className="toggle">哪一天<input type="date" aria-label="哪一天" value={date} min={oldest} max={latest} onChange={(e) => setDate(e.target.value)} /></label>
           {picks.map(([text, d]) => <button key={text} type="button" aria-pressed={date === d} onClick={() => setDate(d)}>{text}</button>)}
@@ -66,7 +66,7 @@ export function PastDialog({ db, table, onClose }: { db: string; table: Table; o
             <p role="status"><strong>{said}</strong>有 {data.count.then.toLocaleString()} 筆，到現在{data.count.changed + data.count.added + data.count.removed + hidden ? <>改過 {data.count.changed.toLocaleString()} 筆、新增 {data.count.added.toLocaleString()} 筆、刪除 {(data.count.removed + hidden).toLocaleString()} 筆。</> : '沒有查到不一樣的地方。'}</p>
             {data.first === null && data.whole ? <p className="notice warn">這張表最近一年沒有任何修改紀錄，所以看到的就是現在的內容。</p>
               : data.first !== null && Date.parse(data.first) > Date.parse(endOf(date)) && <p className="notice warn">這張表的紀錄從 {day.format(new Date(data.first))}開始，更早有沒有改過查不到。</p>}
-            {data.missing.gone > 0 && <p className="notice warn">有 {data.missing.gone.toLocaleString()} 筆後來刪除了，這裡列不出內容：可能是別人刪除的，只有管理者看得到；或是在這個功能推出以前刪除的，當時沒有留下內容。</p>}
+            {data.missing.gone > 0 && <p className="notice warn">有 {data.missing.gone.toLocaleString()} 筆後來刪除了，這裡列不出內容。別人刪除的，管理者才看得到。</p>}
             {data.missing.lost > 0 && <p className="notice warn">有 {data.missing.lost.toLocaleString()} 筆不是在 tabloom 裡刪除的，沒有留下內容。</p>}
             <div className="past-tools">
               <div className="past-tabs" role="group" aria-label="要看什麼">{tabs.map(([key, text, n]) => <button key={key} type="button" aria-pressed={show === key} onClick={() => setShow(key)}>{text} {n.toLocaleString()}</button>)}</div>

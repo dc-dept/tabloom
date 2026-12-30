@@ -8,7 +8,7 @@ import { useAction } from './dialogs.tsx'
 import { kindFromName, OptionsEditor, type Option } from './FieldEditor.tsx'
 import { KIND_LABEL, KINDS } from './format.ts'
 import { useHints } from './hints.ts'
-import { Dialog, isComposing } from './ui.tsx'
+import { Dialog, isComposing, Hint } from './ui.tsx'
 
 /** kind 是 null 時依名稱自動判斷。 */
 interface Draft { name: string; kind: EditableKind | null; options: Option[]; linkTable: string }
@@ -53,7 +53,7 @@ export function NewTableDialog({ db, manager, tables, onClose, onTemplate, onPla
             onKeyDown={(e) => { if (e.key === 'Enter' && !isComposing(e)) { e.preventDefault(); focus(0) } }} />
         </label>
         <div className="new-fields" ref={list}>
-          <p className="hint">每一筆要記錄哪些內容？之後隨時可以增減。</p>
+          <Hint>每一筆要記錄什麼？</Hint>
           {fields.map((f, i) => (
             <div key={i} className="new-field">
               <div className="inline">
@@ -79,7 +79,7 @@ export function NewTableDialog({ db, manager, tables, onClose, onTemplate, onPla
         </div>
         <Audience db={db} manager={manager} hidden={hidden} onChange={setHidden} />
         {error && <p className="error" role="alert">{error}</p>}
-        <p className="hint">不知道要有哪些欄位？<button type="button" className="link" onClick={onTemplate}>挑一個做好的範本</button><br />想排每個月的數字，例如預算？<button type="button" className="link" onClick={onPlan}>在圖上畫計畫</button></p>
+        <p className="hint"><button type="button" className="link" onClick={onTemplate}>挑一個做好的範本</button> <button type="button" className="link" onClick={onPlan}>在圖上畫計畫</button></p>
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
           <button className="primary" disabled={busy || !name.trim()}>建立表格</button>

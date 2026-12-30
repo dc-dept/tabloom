@@ -7,7 +7,7 @@ import { linkTo } from './place.ts'
 import { PICTURES } from './names.ts'
 import { usePhone } from './phone.ts'
 import { Shelf } from './Shelf.tsx'
-import { Chip, Found } from './ui.tsx'
+import { Chip, Found, Hint } from './ui.tsx'
 
 /** 一個搜尋框找遍看得到的每一張表。不必先知道資料放在哪裡。 */
 export function Find({ db, tables, start, manager, onText, onShow, onAsk }: {
@@ -43,11 +43,11 @@ export function Find({ db, tables, start, manager, onText, onShow, onAsk }: {
       <header className="table-head">
         <h1>找所有表格</h1>
         <input ref={input} type="search" autoFocus maxLength={200} aria-label="在所有表格裡找" value={text} placeholder="人名、編號、電話，記得一部分就可以" onChange={(e) => { setText(e.target.value); setNear(false) }} />
-        <p className="hint">一次找遍你看得到的 {tables.length} 張表。用空格隔開幾個詞，會找同時有這些詞的那一筆。</p>
+        <Hint>一次找遍你看得到的 {tables.length} 張表。用空格隔開幾個詞，會找同時有這些詞的那一筆。</Hint>
       </header>
       <div className="find-body" aria-live="polite" aria-busy={busy}>
         {error && <p className="error" role="alert">{error}</p>}
-        {done && <p className="notice" role="status">{done.text}。{done.undo && <button className="link" onClick={() => { const { undo } = done; setDone(null); undo!().then(() => { setDone({ text: '已復原', undo: null }); setVersion((n) => n + 1) }, (e: Error) => setError(e.message)) }}>復原</button>}</p>}
+        {done && <Hint className="notice" role="status">{done.text}。{done.undo && <button className="link" onClick={() => { const { undo } = done; setDone(null); undo!().then(() => { setDone({ text: '已復原', undo: null }); setVersion((n) => n + 1) }, (e: Error) => setError(e.message)) }}>復原</button>}</Hint>}
         {busy && <p className="find-busy" role="status">正在找「{typed}」…</p>}
         {typed && found && <Results key={found.text} onChanged={(text, undo) => { setDone({ text, undo }); setVersion((n) => n + 1) }} db={db} tables={tables} manager={manager} {...found} onShow={onShow} onAsk={onAsk} onNear={() => setNear(true)} onOnly={(t) => { setText(t); input.current!.focus() }} />}
         {(!typed || typed === start.trim() && found) && <Shelf db={db} tables={tables} />}
@@ -83,7 +83,7 @@ function Results({ db, tables, manager, text, near, result, onShow, onAsk, onNea
       {late}
       {named.length > 0 && <p className="find-tables">{named.map((name) => <button key={name} onClick={() => onShow(name, '')}>打開表格「{name}」</button>)}</p>}
       {how === 'near' && all.length > 0 && (
-        <p className="notice warn" role="status"><strong>{near ? `讀音或寫法和「${text}」很像的：` : `你看得到的 ${tables.length} 張表裡都沒有「${text}」。`}</strong>{!near && '下面是讀音或寫法很像的，先確認是不是你要的。'}</p>
+        <p className="notice warn" role="status"><strong>{near ? `讀音或寫法和「${text}」很像的：` : `你看得到的 ${tables.length} 張表裡都沒有「${text}」。`}</strong>{!near && '下面是很像的。'}</p>
       )}
       {how === 'fewer' && (
         <div className="notice warn" role="status"><strong>沒有一筆符合「{short[0]!.word}」。</strong>下面是不看這個詞找到的。
@@ -100,7 +100,7 @@ function Results({ db, tables, manager, text, near, result, onShow, onAsk, onNea
           )}
         </div>
       )}
-      {how !== 'near' && total > 0 && <p className="hint" role="status">{own.length ? `找到 ${total.toLocaleString()} 筆` : `有 ${all.length} 張表提到`}，最像的在前面。</p>}
+      {how !== 'near' && total > 0 && <Hint role="status">{own.length ? `找到 ${total.toLocaleString()} 筆` : `有 ${all.length} 張表提到`}，最像的在前面。</Hint>}
       {places.length > 0 && <p className="find-hand">「{text}」填在{[...new Set(places.map((p) => `「${p.table.name}」的「${p.field.name}」`))].slice(0, 4).join('、')}。{over && '看起來都已經結束，多半不用換。'}<button className={over ? 'link' : undefined} onClick={() => setHanding(true)}>{aboutPeople(places) ? '全部交給別人' : '全部換成別的'}</button></p>}
       {handing && <HandOver name={text} tables={tables} places={places} onClose={() => setHanding(false)} onDone={onChanged} />}
       {main.map((t) => <Section key={t.table.name} db={db} tables={tables} {...t} terms={terms} onShow={onShow} />)}
@@ -126,7 +126,7 @@ function Section({ db, tables, table, total, rows, search, terms, onShow }: {
       <ul>{rows.map((row, i) => <Item key={row.id ?? i} db={db} tables={tables} table={table} row={row} rows={rows} terms={terms} />)}</ul>
       {total > rows.length && (search !== null
         ? <button className="link" onClick={() => onShow(table.name, search)}>看全部 {total.toLocaleString()} 筆，再挑條件縮小</button>
-        : <p className="hint">這裡先列出 {rows.length} 筆，多打幾個字會更準。</p>)}
+        : <Hint>這裡先列出 {rows.length} 筆，多打幾個字會更準。</Hint>)}
     </section>
   )
 }

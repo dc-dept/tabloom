@@ -1,5 +1,5 @@
 import { brandName, useLook } from './theme.ts'
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as Clicked, type ReactNode } from 'react'
+import { Children, isValidElement, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type MouseEvent as Clicked, type ReactNode } from 'react'
 import type { CellValue, Field, ViewKind } from '../../shared/types.ts'
 import { linkOf, optionHue, personName } from './format.ts'
 import { used } from './usage.ts'
@@ -7,7 +7,13 @@ import { used } from './usage.ts'
 export function Dialog({ title, onClose, wide, use, children }: { title: string; onClose: () => void; wide?: boolean; /** 統計打開後有沒有做完。 */ use?: string; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => { if (use) used(`open.${use}`) }, [])
-  useEffect(() => { if (!ref.current!.open) ref.current!.showModal() }, [])
+  useEffect(() => {
+    const box = ref.current!
+    if (box.open) return
+    box.showModal()
+    // 說明後面的「ⓘ」排在前面時，游標仍要停在第一個要填的地方。
+    if (document.activeElement?.matches('.why')) [...box.querySelectorAll<HTMLElement>('input, select, textarea, button, a[href]')].find((e) => !e.matches('.why, :disabled') && e.checkVisibility())?.focus()
+  }, [])
   // 填過東西以後，點到外面不能整個關掉：視窗會跟著內容變高變矮，很容易按空。
   const filled = useRef(false)
   const [nudge, setNudge] = useState(false)
@@ -30,6 +36,56 @@ export function Dialog({ title, onClose, wide, use, children }: { title: string;
 }
 
 /** 放進剪貼簿。內網沒有加密連線時，瀏覽器不提供新的寫法，改用舊的。 */
+/** 說明只留第一句，後面的按「ⓘ」才展開；大段的字沒有人會讀完。
+ *  後面有按鈕或連結時不收，免得要用的東西找不到。整段很短時也不收。 */
+export function Hint({ children, className = 'hint', ...rest }: HTMLAttributes<HTMLParagraphElement>) {
+  return <p className={className} {...rest}><Brief>{children}</Brief></p>
+}
+
+/** 一段字裡只留第一句。 */
+export function Brief({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const parts = Children.toArray(children), first: ReactNode[] = [], more: ReactNode[] = []
+  for (const part of parts) {
+    if (more.length) { more.push(part); continue }
+    const end = typeof part === 'string' ? part.search(/[。？！](?=\s*\S)/) : -1
+    if (end >= 0) { first.push((part as string).slice(0, end + 1)); more.push((part as string).slice(end + 1)); continue }
+    first.push(part)
+    if (typeof part === 'string' && /[。？！]\s*$/.test(part) && part !== parts.at(-1)) more.push('')
+  }
+  const text = (list: ReactNode[]): string => list.map((p) => (typeof p === 'string' || typeof p === 'number' ? String(p) : isValidElement<{ children?: ReactNode }>(p) ? text(Children.toArray(p.props.children)) : '')).join('')
+  const plain = more.every((p) => !isValidElement(p) || p.type === 'b' || p.type === 'strong')
+  if (!plain || text(more).trim().length < 8 || text(parts).length < 28) return <>{children}</>
+  return (
+    <>{first}{open && more}<button type="button" className="why" aria-expanded={open} aria-label={open ? '收起說明' : '更多說明'} title={open ? '收起說明' : '更多說明'} onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen(!open) }}>{open ? '收起' : 'ⓘ'}</button></>
+  )
+}
+
+/** 幾個數字一眼看完：更新 3、新增 1。零的不列。 */
+export function Tallies({ list }: { list: [count: number, label: string, tone?: 'main' | 'bad'][] }) {
+  return <ul className="tallies">{list.filter(([n]) => n > 0).map(([n, label, tone]) => <li key={label} data-tone={tone}><b>{n.toLocaleString()}</b> {label}</li>)}</ul>
+}
+
+/** 表格上方的訊息：一次只露出最要緊的一則，其他的按「還有幾則」才列出來。 */
+export function Notices({ children }: { children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null)
+  const [count, setCount] = useState(0)
+  const [open, setOpen] = useState(false)
+  useLayoutEffect(() => {
+    const measure = () => setCount([...box.current!.children].filter((e) => !e.matches('dialog, .notices-more')).length)
+    measure()
+    const seen = new MutationObserver(measure)
+    seen.observe(box.current!, { childList: true })
+    return () => seen.disconnect()
+  }, [])
+  return (
+    <div className="notices" ref={box} data-open={open || undefined}>
+      {count > 1 && <button className="notices-more" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起' : `還有 ${count - 1} 則`}</button>}
+      {children}
+    </div>
+  )
+}
+
 export function copyToClipboard(text: string) {
   if (navigator.clipboard) { void navigator.clipboard.writeText(text); return true }
   const box = document.createElement('textarea')

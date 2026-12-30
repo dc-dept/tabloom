@@ -1937,3 +1937,23 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offs
 .time-label button[data-unnamed] { color: var(--accent); }
 /* 最後一欄的右邊緊貼著「＋」，拉寬的地方要留在自己這邊，才按得到。 */
 th:has(+ .add) > .resizer { right: 0; }
+
+/* 說明後面的「ⓘ」：按了才展開其餘的句子 */
+.why { min-height: 0; margin: 0 0 0 4px; padding: 0 6px; border: 0; border-radius: 99px; background: none; color: var(--accent); font-size: 13px; line-height: inherit; vertical-align: baseline; }
+.why:hover { background: var(--accent-soft); }
+.tag { margin-right: 4px; padding: 2px 8px; border-radius: 99px; background: var(--weft); color: #fff; font-size: 12px; font-weight: 600; }
+/* 表格上方的訊息：一次一則 */
+.notices { position: relative; }
+.notices:not([data-open]) > :not(dialog, .notices-more) ~ :not(dialog, .notices-more) { display: none; }
+.notices:has(> .notices-more) > :not(dialog, .notices-more) { padding-right: calc(var(--edge) + 96px); }
+.notices > :is(.banner, .advice, .tip) { align-items: center; min-height: 40px; padding-block: 4px; border: 0; background: var(--warn-soft); color: inherit; font-size: 14px; }
+.notices > .advice { background: var(--accent-soft); } .notices > .tip { background: var(--panel); }
+.notices > * + * { border-top: 1px solid var(--line); }
+.notices button.primary { min-height: 30px; padding: 3px 12px; border: 1px solid var(--line); background: var(--bg); color: var(--accent); }
+.notices-more { position: absolute; z-index: 1; top: 5px; right: var(--edge); min-height: 30px; padding: 3px 10px; border: 0; background: none; color: var(--muted); font-size: 13px; }
+@media print { .why, .notices { display: none; } }
+/* 幾個數字一眼看完 */
+.tallies { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.tallies li { padding: 8px 14px; border-radius: 10px; background: var(--quiet); font-size: 14px; } .tallies b { margin-right: 2px; font-size: 20px; font-variant-numeric: tabular-nums; }
+.tallies li[data-tone=main] { background: var(--accent-soft); } .tallies li[data-tone=main] b { color: var(--accent); } .tallies li[data-tone=bad] { background: var(--warn-soft); }
+.outcome { display: grid; gap: 8px; } .outcome summary { color: var(--muted); font-size: 14px; cursor: pointer; }

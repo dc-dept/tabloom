@@ -4,7 +4,7 @@ import { useApi } from './api.ts'
 import { drawNext } from './Chart.tsx'
 import { dayKey } from './Calendar.tsx'
 import { useAction } from './dialogs.tsx'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 /** 先畫圖，再有資料：建立一張每月一筆的表，打開圖就能拖出每個月的數字。 */
 export function PlanDialog({ tables, onClose, onCreated }: { tables: Table[]; onClose: () => void; onCreated: (table: string, view: string) => Promise<void> }) {
@@ -25,13 +25,13 @@ export function PlanDialog({ tables, onClose, onCreated }: { tables: Table[]; on
   return (
     <Dialog title="在圖上畫計畫" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
-        <p className="hint">先給每個月一樣的高度，建好後在圖上把每一根拖到想要的數字。拖好就存進表格，不用另外打一次。</p>
+        <Hint>先給每個月一樣的高度，建好後在圖上把每一根拖到想要的數字。拖好就存進表格，不用另外打一次。</Hint>
         <label>名稱<input autoFocus required value={name} onChange={(e) => setName(e.target.value)} /></label>
         <label>要計畫什麼數字<input required maxLength={50} value={what} placeholder="例如：預算、產量" onChange={(e) => setWhat(e.target.value)} /></label>
         <label>從哪個月開始<input type="month" required value={start} onChange={(e) => setStart(e.target.value)} /></label>
         <label>幾個月<select value={count} onChange={(e) => setCount(Number(e.target.value))}>{[3, 6, 12, 18, 24].map((n) => <option key={n} value={n}>{n} 個月</option>)}</select></label>
         <label>每個月大概多少<input inputMode="decimal" value={about} onChange={(e) => setAbout(e.target.value)} /></label>
-        <p className="hint">只是起點，之後每個月都能拖高或拖低。</p>
+        <Hint>只是起點，之後每個月都能拖高或拖低。</Hint>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions"><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={busy || bad || !what.trim() || what.trim() === '月份'}>{busy ? '建立中…' : '建立，開始畫'}</button></div>
       </form>

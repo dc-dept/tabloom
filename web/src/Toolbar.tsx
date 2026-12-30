@@ -7,7 +7,7 @@ import { sortLabel } from './format.ts'
 import type { History, Stepped } from './history.ts'
 import type { Layout } from './layout.ts'
 import { usePhone } from './phone.ts'
-import { MenuItem, Popover } from './ui.tsx'
+import { MenuItem, Popover, Hint } from './ui.tsx'
 
 export type Tool = 'filter' | 'sort' | 'group' | 'hide'
 
@@ -83,7 +83,7 @@ export function Toolbar({ labelField, open, onOpen: setOpen, onAdd, arrangement,
       {button('hide', layout?.cards ? '卡片上放什麼' : '隱藏欄位', layout?.cards ? 0 : hidden.length)}
       {open === 'hide' && (
         <Popover stay onClose={close}>
-          <p className="hint">{layout?.cards ? '勾選的會放在卡片上；沒勾的，點開卡片還是看得到。' : '取消勾選就會隱藏，資料都還在。'}</p>
+          <Hint>{layout?.cards ? '勾選的會放在卡片上；沒勾的，點開卡片還是看得到。' : '取消勾選就會隱藏，資料都還在。'}</Hint>
           {yearsOf(listed).map(({ year, fields }) => {
             const shown = fields.filter((n) => !hidden.includes(n))
             return <button type="button" className="link" key={year} onClick={() => set({ hidden: shown.length ? [...hidden, ...shown] : hidden.filter((h) => !fields.includes(h)) })}>{shown.length ? '藏起' : '顯示'} {year} 年的 {shown.length || fields.length} 個月</button>

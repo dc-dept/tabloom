@@ -5,7 +5,7 @@ import { useAction } from './dialogs.tsx'
 import { A_KEY, Filters } from './Filters.tsx'
 import { conditionText } from './format.ts'
 import { linkTo } from './place.ts'
-import { copyToClipboard, Dialog } from './ui.tsx'
+import { copyToClipboard, Dialog, Hint } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
 const when = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
@@ -43,7 +43,7 @@ export function AutomationDialog({ table, tables, owner, onClose, onDone }: Prop
                 <p>{a.config ? `變成${conditionText(a.config, table.fields)}時，${doingText(a.config)}` : '內容和你看不到的表格有關。'}</p>
                 {a.error && <p className="error">{a.active ? '上次沒有做成：' : '已經停下來：'}{a.error}</p>}
                 {!!a.unsent && <p className="error">有 {a.unsent} 筆沒有通知到其他系統{owner ? '' : '，請管理者處理'}。</p>}
-                <p className="hint">{a.last ? `上次在 ${when.format(new Date(a.last.at))}，${[a.last.told && `通知 ${a.last.told} 人`, a.last.made && `新增 ${a.last.made} 筆`, a.last.sent && `送出 ${a.last.sent} 筆`].filter(Boolean).join('、') || (a.config ? '沒有要做的' : '做過一次')}${a.last.note ? `。${a.last.note}` : ''}` : '還沒有遇到符合的'}{a.by && `　用 ${personName(a.by)} 的權限做`}</p>
+                <Hint>{a.last ? `上次在 ${when.format(new Date(a.last.at))}，${[a.last.told && `通知 ${a.last.told} 人`, a.last.made && `新增 ${a.last.made} 筆`, a.last.sent && `送出 ${a.last.sent} 筆`].filter(Boolean).join('、') || (a.config ? '沒有要做的' : '做過一次')}${a.last.note ? `。${a.last.note}` : ''}` : '還沒有遇到符合的'}{a.by && `　用 ${personName(a.by)} 的權限做`}</Hint>
               </div>
               <div className="automation-tools">
                 <label className="toggle"><input type="checkbox" checked={a.active} disabled={busy || (!a.active && (locked || !!a.error))} onChange={(e) => { const on = e.target.checked; run(() => api.turnAutomation(a.id, on)) }} />啟用</label>
@@ -129,7 +129,7 @@ function Edit({ table, tables, owner, people, was, title, onClose, onDone }: Omi
         <fieldset className="automate-when">
           <legend>「{table.name}」的某一筆，變成怎樣的時候？</legend>
           <Filters text="看哪個欄位？" fields={fields} value={condition} who={A_KEY} onChange={setCondition} />
-          {ready && <p className="hint">原本不是，改成是的那一刻才做；新增的時候就是，也算。</p>}
+          {ready && <Hint>原本不是，改成是的那一刻才做；新增的時候就是，也算。</Hint>}
         </fieldset>
         {ready && <fieldset className="automate-do">
           <legend>要自動做什麼？</legend>
@@ -142,7 +142,7 @@ function Edit({ table, tables, owner, people, was, title, onClose, onDone }: Omi
               <option value="" disabled>{persons.length || notify.people.length ? '＋ 每次也通知…' : '每次都通知誰？'}</option>
               {people.filter((p) => !notify.people.includes(p)).map((p) => <option key={p}>{p}</option>)}
             </select>
-            <p className="hint">看不到那一筆的人不會收到。自己改的不會通知自己。</p>
+            <Hint>看不到那一筆的人不會收到。自己改的不會通知自己。</Hint>
           </div>}
           <label className="toggle"><input type="checkbox" checked={!!create} disabled={!targets.length} onChange={(e) => {
             const first = targets.find((t) => t.fields.some((f) => f.linkTable === table.name && canFill(f))) ?? (targets.length === 1 ? targets[0] : undefined)
@@ -162,7 +162,7 @@ function Edit({ table, tables, owner, people, was, title, onClose, onDone }: Omi
             <label>{was?.config?.send ? '換成另一個網址（不換就留空白）' : '對方給的網址'}<input type="url" value={url} autoComplete="off" placeholder="https://" onChange={(e) => setUrl(e.target.value)} /></label>
             <p className="part-title">送出哪些欄位？</p>
             <div className="field-choices">{table.fields.filter(canSend).map((f) => <label className="toggle" key={f.name}><input type="checkbox" checked={send.fields.includes(f.name)} onChange={(e) => setSend({ fields: table.fields.map((x) => x.name).filter((n) => (n === f.name ? e.target.checked : send.fields.includes(n))) })} />{f.name}</label>)}</div>
-            <p className="hint">勾選的內容會離開 tabloom，對方系統的人不受這裡的權限限制。</p>
+            <Hint>勾選的內容會離開 tabloom，對方系統的人不受這裡的權限限制。</Hint>
           </div>}
         </fieldset>}
         {whole && <label>名稱（通知裡會看到）<input value={name} maxLength={100} onChange={(e) => setNamed(e.target.value)} /></label>}
@@ -242,11 +242,11 @@ function Outside({ id, name, table, fields, onChanged }: { id: string; name: str
   return (
     <div className="outside">
       <p>送到 {hook.host}。<button type="button" className="link" disabled={act.busy} onClick={() => act.run(() => api.testHook(id), '對方收到測試了')}>送一則測試</button></p>
-      <p className="hint">把這組密鑰交給對方的工程師，他的程式才能確認是 tabloom 送的（格式是 Standard Webhooks）。</p>
+      <Hint>把這組密鑰交給對方的工程師，他的程式才能確認是 tabloom 送的（格式是 Standard Webhooks）。</Hint>
       <p className="secret"><code>{shown ? hook.secret : '•'.repeat(24)}</code><button type="button" className="link" onClick={() => setShown(!shown)}>{shown ? '藏起來' : '顯示'}</button><button type="button" className="link" onClick={() => { if (copyToClipboard(hook.secret)) setSaid('已複製密鑰') }}>複製</button></p>
-      <details><summary>對方會收到什麼</summary><pre>{JSON.stringify(sample, null, 2)}</pre><p className="hint">每一筆各送一次（POST）。對方回覆 2xx 才算收到；太忙或連不上時，會隔 1 分鐘到 12 小時再試 5 次。同一筆重送時 webhook-id 不變。</p></details>
+      <details><summary>對方會收到什麼</summary><pre>{JSON.stringify(sample, null, 2)}</pre><Hint>每一筆各送一次（POST）。對方回覆 2xx 才算收到；太忙或連不上時，會隔 1 分鐘到 12 小時再試 5 次。同一筆重送時 webhook-id 不變。</Hint></details>
       {act.error ? <p className="error" role="alert">{act.error}</p> : said && <p className="notice" role="status">{said}</p>}
-      {hook.sends.length === 0 ? <p className="hint">還沒有送過。</p> : <ul className="sends">{hook.sends.map((s) => <li key={s.id}><span className="ellipsis">{s.label ?? `第 ${s.row} 筆`}</span><span data-state={s.state}>{STATES[s.state]}</span><span className="hint">{when.format(new Date(s.at))}{s.error && `　${s.error}`}</span></li>)}</ul>}
+      {hook.sends.length === 0 ? <Hint>還沒有送過。</Hint> : <ul className="sends">{hook.sends.map((s) => <li key={s.id}><span className="ellipsis">{s.label ?? `第 ${s.row} 筆`}</span><span data-state={s.state}>{STATES[s.state]}</span><span className="hint">{when.format(new Date(s.at))}{s.error && `　${s.error}`}</span></li>)}</ul>}
       {lost > 0 && <button type="button" disabled={act.busy} onClick={() => act.run(() => api.retryHook(id), '正在重送，等一下再打開看結果')}>重送沒送到的</button>}
     </div>
   )

@@ -12,7 +12,7 @@ import { KIND_LABEL, KINDS, totalLabel } from './format.ts'
 import { KIND_GIVES } from './gains.ts'
 import { companions, dating, deeperIn, MESSAGE_NAME, owing, textOf, FLOOR, gapOf, happened, rollupName, scoring, usualRollup } from './names.ts'
 import { useHints } from './hints.ts'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 import { LinkedTables, ValueInput } from './ValueInput.tsx'
 
 /** 類型很多，依「怎麼填」分開比較好找。 */
@@ -370,7 +370,7 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
         {asked && !together && (kind === 'text' || ((kind === 'link' || kind === 'links') && linkTable === asked.name)) && (
           <FillChoice table={table.name} field={name.trim()} to={asked.name} hint={hint} kind={kind} onPick={(next) => { setLinkTable(asked.name); setChosen(next); setShown([]) }} />
         )}
-        {!field && !chosen && !together && kind === 'number' && sources[0] && /金額|費|總額|合計|多少錢/.test(name) && usualOf(sources[0]).rollup.total && <p className="notice" role="status">不用自己填：「{midway?.rollup.table ?? sources[0].table}」裡有金額，可以自動加總過來。<button type="button" className="link" onClick={() => chooseKind('rollup:0')}>自動加總</button></p>}
+        {!field && !chosen && !together && kind === 'number' && sources[0] && /金額|費|總額|合計|多少錢/.test(name) && usualOf(sources[0]).rollup.total && <Hint className="notice" role="status">不用自己填：「{midway?.rollup.table ?? sources[0].table}」裡有金額，可以自動加總過來。<button type="button" className="link" onClick={() => chooseKind('rollup:0')}>自動加總</button></Hint>}
         {!field && !asked && !together && KIND_GIVES[kind as keyof typeof KIND_GIVES] && <p className="gives">{KIND_GIVES[kind as keyof typeof KIND_GIVES]}</p>}
         {kind === 'rollup' && !together && !seats && <RollupEditor stock={table.fields.some((f) => FLOOR.test(f.name))} from={tables.find((t) => t.name === rollup!.table)!} deeper={deeperIn(tables.find((t) => t.name === rollup!.table)!, tables)} value={rollup!} onChange={(next) => {
           // 名稱是自動取的才跟著改，自己打的不動。
@@ -387,10 +387,10 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
           : `「${joining.table}」的「${joining.link}」會改成從這張表挑選，才知道要算到哪一筆。${join.missing.rows ? `這裡還沒有的 ${join.missing.values.toLocaleString()} 種會一起加進來。` : `${join.found.toLocaleString()} 筆都對得到。`}`}</p>}
         {whole && !together && (
           <div className="notice" role="status"><strong>＝ {whole.by} {whole.op === '-' ? '−' : '×'} {whole.price}</strong>
-            <div className="hint">{whole.from ? `「${whole.price}」從「${whole.from.table}」帶過來，也會多一欄。以後那裡改了價格，這裡會跟著變。` : '每一筆自動算好，內容改了就跟著變。'}</div>
+            <div className="hint">{whole.from ? `「${whole.price}」從「${whole.from.table}」帶過來，那裡改了價格，這裡跟著變。` : '每一筆自動算好，內容改了就跟著變。'}</div>
             {formula && <button type="button" className="link" onClick={() => setMine(true)}>不是，我要自己選怎麼算</button>}</div>
         )}
-        {kind === 'formula' && !together && !whole && sources[0] && <p className="hint">這裡用同一筆的欄位來算。<button type="button" className="link" onClick={() => chooseKind('rollup:0')}>要加總「{sources[0].table}」的內容，按這裡</button></p>}
+        {kind === 'formula' && !together && !whole && sources[0] && <Hint>這裡用同一筆的欄位來算。<button type="button" className="link" onClick={() => chooseKind('rollup:0')}>要加總「{sources[0].table}」的內容，按這裡</button></Hint>}
         {kind === 'formula' && formula && !together && !whole && <FormulaEditor table={table} seen={seen} self={field?.name} value={formula} onChange={setFormula} />}
         {(kind === 'link' || kind === 'links') && !together && asked?.name !== linkTable && (
           <label>從哪張表挑選
@@ -405,22 +405,22 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
         {showable.length > 0 && <ShowFields from={linkTable} fields={showable} value={shown} onChange={setShown} />}
         {twins.length > 0 && (
           <fieldset className="fill-choice"><legend>這張表原本自己填的{twins.map((f) => `「${f.name}」`).join('、')}怎麼辦？</legend>
-            <label className="toggle"><input type="radio" checked={replace} onChange={() => setReplace(true)} /><span>換成「{linkTable}」的，以後自動跟著變<span className="hint">{differ.length ? `${changed.toLocaleString()} 筆會不一樣。原本填的另外留在「${keptAs(differ[0]!.field)}」${differ.length > 1 ? '等欄位' : ''}，確認後再刪掉就好` : '兩邊寫的都一樣，不會少掉內容'}</span></span></label>
+            <label className="toggle"><input type="radio" checked={replace} onChange={() => setReplace(true)} /><span>換成「{linkTable}」的，以後自動跟著變<span className="hint">{differ.length ? `${changed.toLocaleString()} 筆會不一樣，原本填的留在「${keptAs(differ[0]!.field)}」${differ.length > 1 ? '等欄位' : ''}` : '兩邊寫的都一樣，不會少掉內容'}</span></span></label>
             <label className="toggle"><input type="radio" checked={!replace} onChange={() => setReplace(false)} /><span>不換，照原本填的<span className="hint">兩欄並排，「{linkTable}」改了只有新的那一欄會變</span></span></label>
             {differ.length > 0 && <ul className="differ">{differ.flatMap((t) => t.samples.map((s, i) => <li key={`${t.field}${i}`}>{s.name}：<del>{s.mine}</del> → <strong>{s.theirs ?? '（空白）'}</strong></li>))}{changed > shownDiffer && <li className="hint">還有 {(changed - shownDiffer).toLocaleString()} 筆</li>}</ul>}
           </fieldset>
         )}
         {connecting && linkTable && <After to={linkTable} />}
         {kind === 'lookup' && <ShowFields from={source!.link.linkTable!} fields={source!.fields} value={picked} onChange={setShown} />}
-        {kind === 'person' && <p className="hint">可以挑選已經加入這個資料庫的同事。要挑選沒有 tabloom 帳號的人，請改用單選。</p>}
+        {kind === 'person' && <Hint>可以挑選已經加入這個資料庫的同事。要挑選沒有 tabloom 帳號的人，請改用單選。</Hint>}
         {showOptions && !together && <OptionsEditor options={options} onChange={setOptions} />}
-        {merged.length > 0 && !together && <p className="notice" role="status">{merged.map((m) => `「${m.from}」會併進「${m.to}」`).join('、')}，用到的資料一起改。</p>}
+        {merged.length > 0 && !together && <Hint className="notice" role="status">{merged.map((m) => `「${m.from}」會併進「${m.to}」`).join('、')}，用到的資料一起改。</Hint>}
         {field && !converting && table.rules.filter((r) => ruleFields(r).includes(field.name)).map((r) => <p className="hint" key={r.name}>規則：{ruleText(r)}</p>)}
         {field && onRules && canBeUnique(field) && !converting && <button type="button" className="link" onClick={() => onRules(field)}>避免重複或撞期…</button>}
         {converting && !connecting && kind === 'links' && (
           <div className="notice" role="status">
             <strong>原本挑好的都會保留，</strong>之後每一筆可以再多挑幾個。
-            <ul className="hint split-notes"><li>不能用這一欄分組。之後要改回只挑一個，每一筆都要先剩一個。</li><li>這個欄位以前的修改紀錄不再顯示。</li></ul>
+            <ul className="hint split-notes"><li>不能用這一欄分組。要改回來，每一筆要先剩一個。</li><li>這個欄位以前的修改紀錄不再顯示。</li></ul>
             {untouched.length > 0 && <strong>　從「{linkTable}」帶出來的{untouched.map((n) => `「${n}」`).join('、')}會移除，內容仍然在「{linkTable}」。</strong>}
           </div>
         )}
@@ -428,8 +428,8 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
           <div className="notice" role="status">
             <strong>內容都會留著，</strong>改成一般的文字，之後自己打字。
             <ul className="hint split-notes">
-              {untouched.length > 0 && <li>從「{linkTable}」帶出來的{table.fields.filter((f) => f.lookup?.link === field.name).map((f) => `「${f.name}」`).join('、')}也會留著，但不再自動跟著變：改了這裡的「{field.name}」或「{linkTable}」那張表，都要自己改。</li>}
-              <li>「{linkTable}」那張表不會刪除，之後也能再改成從那裡挑。</li>
+              {untouched.length > 0 && <li>從「{linkTable}」帶出來的{table.fields.filter((f) => f.lookup?.link === field.name).map((f) => `「${f.name}」`).join('、')}也會留著，但不再自動跟著變。</li>}
+              <li>「{linkTable}」那張表還在，之後能再改回來。</li>
             </ul>
           </div>
         )}
@@ -437,7 +437,7 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
           <div className="notice warn" role="status">
             <strong>有 {preview.failing.toLocaleString()} 筆挑了好幾個，</strong>不知道要留哪一個：{preview.samples.map((s) => `「${s}」`).join('、')}{preview.failing > preview.samples.length && '…'}。請先把這幾筆改成只剩一個，再回來改。
           </div>
-        ) : <div className="notice" role="status"><strong>原本挑好的都會保留，</strong>之後每一筆只能挑一個。<ul className="hint split-notes"><li>這個欄位以前的修改紀錄不再顯示；之前刪除的資料救回來時，這一欄會是空白。</li></ul></div>)}
+        ) : <div className="notice" role="status"><strong>原本挑好的都會保留，</strong>之後每一筆只能挑一個。<ul className="hint split-notes"><li>以前的修改紀錄不再顯示；救回刪除的資料時，這一欄是空白。</li></ul></div>)}
         {converting && !toOne && preview && (preview.failing > 0 ? (
           <div className="notice warn" role="status">
             {preview.total} 筆資料中有 <strong>{preview.failing} 筆無法轉換</strong>，轉換後會變成空白，例如：
@@ -451,7 +451,7 @@ export function FieldDialog({ table, tables, seen, field, naming, computing, bri
         {seers.length > 0 && (
           <div className="notice warn" role="status">
             <strong>{seers.length > 3 ? `${seers.slice(0, 3).join('、')} 等 ${seers.length} 位` : seers.join('、')} 會看到原本看不到的內容。</strong>
-            <p>他們看不到「{connecting ? table.name : joining?.table}」的全部資料，但看得到「{connecting ? linkTable : table.name}」，所以新加過去的 {(connecting ? found! : join!).missing.values.toLocaleString()} 個名稱他們都看得到。{connecting && '不想讓他們看到的話，取消勾選上面的「把找不到的加到…」，或先到「邀請同事、設定權限」調整。'}</p>
+            <p>新加到「{connecting ? linkTable : table.name}」的 {(connecting ? found! : join!).missing.values.toLocaleString()} 個名稱，他們都看得到。{connecting && '不想的話，取消勾選「把找不到的加到…」。'}</p>
             <label className="toggle"><input type="checkbox" checked={!untold} onChange={(e) => setTold(e.target.checked ? asking : '')} />我知道，可以讓他們看到</label>
           </div>
         )}
@@ -497,7 +497,7 @@ function Matched({ many, to, found: { label, found, missing, ambiguous, canAdd, 
         {found + missing.rows + ambiguous.rows === 0 ? '這個欄位還沒有資料，之後直接從那張表挑選。' : `${missing.rows + ambiguous.rows ? `${found.toLocaleString()} ${many ? '處' : '筆'}已經對到${names.length ? `：${names.join('、')}${names.length >= 8 ? "等" : ""}` : ''}` : `${found.toLocaleString()} ${many ? '處' : '筆'}全部對到，沒有遺漏`}（用「${to}」的「${label}」，不看大小寫與前後的空格）。`}
         {cells.length > 0 && <div className="cells-after" aria-hidden>{cells.map((c) => <p key={c}><span>{c}</span>→{(many ? c.split(/\s*[、,，;；\n]\s*/).filter(Boolean) : [c]).map((n) => <span className="linked" key={n}>{all.some((m) => m.value.toLowerCase() === n.toLowerCase() && same[m.value]) ? same[all.find((m) => m.value.toLowerCase() === n.toLowerCase())!.value]!.name : n}{all.some((m) => m.value.toLowerCase() === n.toLowerCase() && !same[m.value]) && '（不在名單，看下面）'}</span>)}</p>)}</div>}
       </div>
-      {several > 0 && <p className="notice" role="status">有 {several.toLocaleString()} 筆像是一格寫了好幾個。上面選「可能好幾個」，就會分開來對應。</p>}
+      {several > 0 && <Hint className="notice" role="status">有 {several.toLocaleString()} 筆像是一格寫了好幾個。上面選「可能好幾個」，就會分開來對應。</Hint>}
       {all.length > 0 && (
         <div className={missing.rows && !add ? 'notice warn' : 'notice'} role="status">
           <strong>{missing.rows ? `「${to}」裡找不到這 ${missing.values.toLocaleString()} 個` : '寫法不同的都對好了'}</strong>
@@ -545,7 +545,7 @@ function ShowFields({ from, fields, value, onChange }: { from: string; fields: F
           <input type="checkbox" checked={value.includes(f.name)} onChange={(e) => onChange(e.target.checked ? [...value, f.name] : value.filter((n) => n !== f.name))} />{f.name}
         </label>
       ))}
-      <p className="hint">選好是哪一筆「{from}」後，這些內容會自動帶出來。內容仍然在「{from}」，要修改請到那張表。</p>
+      <Hint>選好是哪一筆「{from}」後，這些內容會自動帶出來。內容仍然在「{from}」，要修改請到那張表。</Hint>
     </fieldset>
   )
 }
@@ -606,8 +606,8 @@ function RollupEditor({ stock, from, deeper, value, onChange }: { /** 有寫安�
           </select>
         </label>
       )}
-      {through && <p className="notice" role="status">先把每一筆「{from.name}」的{through.rollup.table}加起來，再加總到這裡。「{from.name}」會一起多一欄「{through.name}」。</p>}
-      <p className="hint">「{through ? through.rollup.table : from.name}」新增或修改時會自動更新。{stock && value.total?.op === 'sum' && '領用要登記成負的，加起來才是剩下的數量。'}</p>
+      {through && <Hint className="notice" role="status">「{from.name}」會一起多一欄「{through.name}」。先把每一筆「{from.name}」的{through.rollup.table}加起來，再加總到這裡。</Hint>}
+      <Hint>「{through ? through.rollup.table : from.name}」新增或修改時會自動更新。{stock && value.total?.op === 'sum' && '領用要登記成負的，加起來才是剩下的數量。'}</Hint>
     </>
   )
 }

@@ -1,3 +1,4 @@
+import { Hint } from './ui.tsx'
 import { useState } from 'react'
 import { isPictureValue } from '../../shared/pictures.ts'
 import { display, linkOf, rowTitle } from './format.ts'
@@ -28,7 +29,7 @@ export function Gallery(props: Omit<LayoutProps, 'by'> & { by?: LayoutProps['by'
   return (
     <div className="gallery">
       {error && <p className="error" role="alert">{error}</p>}
-      {page?.total === 0 && <p className="hint">沒有符合的資料。</p>}
+      {page?.total === 0 && <Hint>沒有符合的資料。</Hint>}
       {!paper && (lacking > 0 || phone && table.can.insert) && (
         <div className="gallery-top">
           {lacking > 0 && <span>{lacking.toLocaleString()} 筆還沒有照片 <button className="link" onClick={() => setBare(!only)}>{only ? '看全部' : '只看這些'}</button></span>}

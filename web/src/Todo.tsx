@@ -13,7 +13,7 @@ import { doneText } from './next.ts'
 import { NextDialog } from './NextDialog.tsx'
 import { linkTo } from './place.ts'
 import { ReportLines, toFix, useReports } from './Reports.tsx'
-import { copyToClipboard } from './ui.tsx'
+import { copyToClipboard, Hint } from './ui.tsx'
 import { textOf } from './RowHistory.tsx'
 import { Weekly } from './Weekly.tsx'
 import { ValueInput } from './ValueInput.tsx'
@@ -149,14 +149,14 @@ export function Todo({ db, owner, tables, waiting, advised, onReview, onOpen, on
       <header className="table-head">
         <h1>要處理的</h1>
         <p role="status" className="hint">{!ready ? `正在看過每一張表…（${looked} / ${mine.length}）`
-          : `看過 ${mine.length} 張你能修改的表。${work + doubts ? `${[work && `${work.toLocaleString()} 件要做`, doubts && `${doubts.toLocaleString()} 項可能有錯`].filter(Boolean).join('，')}。` : ''}`}{done.size > 0 && `這次處理了 ${done.size.toLocaleString()} 項。`}</p>
+          : `看過 ${mine.length} 張表${work + doubts ? `：${[work && `${work.toLocaleString()} 件要做`, doubts && `${doubts.toLocaleString()} 項可能有錯`].filter(Boolean).join('、')}` : ''}`}{done.size > 0 && `，這次處理了 ${done.size.toLocaleString()} 項`}</p>
       </header>
       <div className="todo-body">
         {error && <p className="error" role="alert">{error}</p>}
         {failed.length > 0 && <p className="notice warn" role="status">「{failed.join('」「')}」這次沒有看完，等一下再打開這一頁試試。</p>}
         {ready && !work && !doubts && (
           <div className="todo-none"><h2>✓ {failed.length ? '看過的表格沒有要處理的' : '今天沒有要處理的了'}</h2>
-            <p className="hint">沒有到期、漏填或看起來打錯的資料。{!tables.some((t) => t.views.some((v) => v.config.remind)) && '想在快到期時看到提醒：打開那張表，按「提醒」。'}</p></div>
+            <Hint>目前都沒問題。{!tables.some((t) => t.views.some((v) => v.config.remind)) && '想在快到期時看到提醒：打開那張表，按「提醒」。'}</Hint></div>
         )}
         <ApproveList db={db} tables={tables} />
         <SentList db={db} tables={tables} />
@@ -175,11 +175,11 @@ export function Todo({ db, owner, tables, waiting, advised, onReview, onOpen, on
         {ready && found.length > 0 && ( // 全部看完才列出來，免得正要按時往下移。
           <section aria-label="可能有錯的"><h2>可能有錯的 <span className="hint">和其他筆不一樣，看一下是不是打錯。沒有錯就按「這是對的」，以後不再提。</span></h2>
             {tipped.length > 0 && (
-              <p className="notice todo-helped" role="status"><span>「{tipped[0]!.by}」查過其中 {tipped.length} 項：{[sound > 0 && `${sound} 項找到依據`, told('fix') > sound && `${told('fix') - sound} 項的依據對不起來`, told('right') && `${told('right')} 項覺得沒有錯`, told('ask') && `${told('ask')} 項要問人`].filter(Boolean).join('，')}。請對過依據再按。</span>
-                {askAbout.length > 0 && <button onClick={() => { setCopied(false); askFirst(askAbout, true) }}>它說要問人的 {askAbout.length} 項加進清單</button>}</p>
+              <Hint className="notice todo-helped" role="status"><span>「{tipped[0]!.by}」查過其中 {tipped.length} 項：{[sound > 0 && `${sound} 項找到依據`, told('fix') > sound && `${told('fix') - sound} 項的依據對不起來`, told('right') && `${told('right')} 項覺得沒有錯`, told('ask') && `${told('ask')} 項要問人`].filter(Boolean).join('，')}。請對過依據再按。</span>
+                {askAbout.length > 0 && <button onClick={() => { setCopied(false); askFirst(askAbout, true) }}>它說要問人的 {askAbout.length} 項加進清單</button>}</Hint>
             )}
             {doubts > 0 && (
-              <div className="notice todo-ask" role="status"><span>{!toAsk.length ? '看不出正確內容的，按「加進要問人的」，最後整份複製去問。' : toAsk.length === doubts ? `剩下的 ${doubts} 項都要先問人。` : `有 ${toAsk.length} 項要先問人。`}</span>
+              <div className="notice todo-ask" role="status"><span>{!toAsk.length ? '不確定的，先「加進要問人的」，最後一起問。' : toAsk.length === doubts ? `剩下的 ${doubts} 項都要先問人。` : `有 ${toAsk.length} 項要先問人。`}</span>
                 {toAsk.length < doubts && <button className="link" onClick={() => { setCopied(false); askFirst(open.map((o) => o.item.key), true) }}>剩下的 {doubts - toAsk.length} 項都加進要問人的</button>}
                 {toAsk.length > 0 && <button onClick={() => { if (copyToClipboard(toAsk.map(line).join('\n'))) setCopied(true) }}>{copied ? '已複製，可以貼到信件或訊息' : '複製這份清單'}</button>}
                 {copied && <pre>{toAsk.map(line).join('\n')}</pre>}</div>
@@ -196,7 +196,7 @@ export function Todo({ db, owner, tables, waiting, advised, onReview, onOpen, on
         {news && edits > 0 && (
           <NewsList db={db} news={news} tables={tables} rows={edits} onSeen={() => { api.sawNews(news.at).then(() => setNews({ ...news, tables: [] }), (e: Error) => setError(e.message)) }} />
         )}
-        {news && !edits && ready && <p className="hint">{day.format(new Date(news.since))} 以後，沒有別人改過你能修改的表。</p>}
+        {news && !edits && ready && <Hint>{day.format(new Date(news.since))} 以後，沒有別人改過。</Hint>}
       </div>
       {last && <div className="todo-done" role="status"><span>{last.text}。</span>{last.undo && <button onClick={() => void last.undo!().catch((e: Error) => setError(e.message))}>復原</button>}<button className="icon" aria-label="關閉訊息" onClick={() => setLast(null)}>✕</button></div>}
     </section>

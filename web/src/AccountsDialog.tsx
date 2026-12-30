@@ -7,7 +7,7 @@ import { useAction } from './dialogs.tsx'
 import { canText, untilText } from './MyKeysDialog.tsx'
 import { A_KEY } from './Filters.tsx'
 import { columnsText, isComplete, isOpen, LimitFields, savedLimit } from './LimitDialog.tsx'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 const ACCESS: Record<AppAccount['access'], string> = { view: '只能讀', edit: '可以讀和修改' }
 
@@ -63,7 +63,7 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
         <form onSubmit={(e) => { e.preventDefault(); setLimits({ ...limits, [table.name]: limit }); back() }}>
           {!table.can.alter ? <p className="error">這張表不是用你的資料庫帳號建立的，不能設定。請資料庫管理者處理。</p>
             : <LimitFields database={database.id} table={table} limit={limit} who={A_KEY} preview={(l) => account.previewKeyLimit(database.id, table.name, l)} onChange={(limit) => setLimiting({ table, limit })} />}
-          <p className="hint">按「完成」後，還要再按「{editing ? '儲存' : '建立金鑰'}」才會生效。</p>
+          <Hint>按「完成」後，還要再按「{editing ? '儲存' : '建立金鑰'}」才會生效。</Hint>
           <div className="actions"><button type="button" onClick={back}>取消</button><button className="primary" disabled={!table.can.alter || !isComplete(limit)}>完成</button></div>
         </form>
       </Dialog>
@@ -72,11 +72,11 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
   return (
     <Dialog title={`讓其他程式或 AI 使用「${database.name}」`} onClose={onClose} wide>
       {data && !data.canCreateAccounts
-        ? <p className="hint">你的資料庫帳號不能建立其他帳號。請資料庫管理者開放 CREATEROLE，或直接向他申請一個帳號。</p>
+        ? <Hint>你的資料庫帳號不能建立其他帳號。請資料庫管理者開放 CREATEROLE，或直接向他申請一個帳號。</Hint>
         : editing ? (
           <form onSubmit={(e) => { e.preventDefault(); save.run() }}>
             <TablePicker legend={`「${editing.name}」看得到哪些表格？`} tables={tables} picked={picked} onChange={setPicked} {...limitable} />
-            {editing.past.some((l) => picked.includes(l.table)) && <p className="notice" role="status">{names(editing.past.map((l) => l.table).filter((t) => picked.includes(t)))}以前開放過，先沿用當時的限制；要改請按那張表右邊的字。</p>}
+            {editing.past.some((l) => picked.includes(l.table)) && <Hint className="notice" role="status">{names(editing.past.map((l) => l.table).filter((t) => picked.includes(t)))}以前開放過，先沿用當時的限制；要改請按那張表右邊的字。</Hint>}
             <div className="actions"><button type="button" onClick={stopEditing}>取消</button><button className="primary" disabled={save.busy || !picked.length}>儲存</button></div>
           </form>
         ) : !shown && (
@@ -84,7 +84,7 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
             <label>給誰用<input autoFocus required placeholder="例如：公司的 AI 助理、每月報表" value={name} onChange={(e) => setName(e.target.value)} /></label>
             <fieldset className="rule-kinds">
               <legend>什麼要用這裡的資料？</legend>
-              {hosted ? <p className="hint">平台不會把金鑰轉給 tabloom，所以其他系統只能直接連到資料庫。AI 助理請每個人在「讓我的 AI 幫忙」各自開放。</p>
+              {hosted ? <Hint>平台不會把金鑰轉給 tabloom，所以其他系統只能直接連到資料庫。AI 助理請每個人在「讓我的 AI 幫忙」各自開放。</Hint>
                 : <label className="toggle"><input type="radio" name="how" checked={how === 'key'} onChange={() => setHow('key')} />
                   <span>AI 助理或其他系統<span className="hint">大家共用的，只能查；看得到哪些表格、哪幾欄由你選</span></span></label>}
               <label className="toggle"><input type="radio" name="how" checked={how === 'account'} onChange={() => setHow('account')} />
@@ -99,7 +99,7 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
                     <option value="edit">可以讀和修改：能新增、修改和刪除資料</option>
                   </select>
                 </label>
-                {access === 'edit' && <p className="notice warn"><strong>它的修改不經過 tabloom</strong>，所以不會留下修改紀錄，也不能在這裡復原。只給信得過的程式使用。</p>}
+                {access === 'edit' && <p className="notice warn"><strong>它的修改不經過 tabloom</strong>：沒有修改紀錄，也不能復原。</p>}
               </>
             )}
             <div className="actions"><button className="primary" disabled={add.busy || !data || !name.trim() || (how === 'key' && !picked.length)}>
@@ -179,9 +179,9 @@ export function TablePicker({ legend, tables, picked, onChange, hint, limits, on
           </div>
         ))}
       </div>
-      {hiddenDetails.length > 0 && <p className="notice">{hiddenDetails.map((d) => `「${d}」`).join('、')}存的是寬表的每一格，那幾欄的內容也會一起開放；裡面另外加的欄位不會。</p>}
-      {missing.length > 0 && <p className="notice">{missing.map((m) => `「${m.table}」的「${m.field}」`).join('、')}要一起勾選{[...new Set(missing.map((m) => `「${m.to}」`))].join('、')}才看得到。</p>}
-      {picked.length > 0 && <p className="hint">{hint ?? `拿到金鑰的程式看得到這${picked.length > 1 ? `${picked.length} 張` : '張'}表${picked.some((t) => limits?.[t] && !isOpen(limits[t]!)) ? '的內容，除了上面設定不給看的' : '的全部內容，包含你對某些同事藏起來的'}。之後新增的表格不會自動開放。`}</p>}
+      {hiddenDetails.length > 0 && <Hint className="notice">{hiddenDetails.map((d) => `「${d}」`).join('、')}存的是寬表的每一格，那幾欄的內容也會一起開放；裡面另外加的欄位不會。</Hint>}
+      {missing.length > 0 && <Hint className="notice">{missing.map((m) => `「${m.table}」的「${m.field}」`).join('、')}要一起勾選{[...new Set(missing.map((m) => `「${m.to}」`))].join('、')}才看得到。</Hint>}
+      {picked.length > 0 && <Hint>{hint ?? `拿到金鑰的程式看得到這${picked.length > 1 ? `${picked.length} 張` : '張'}表${picked.some((t) => limits?.[t] && !isOpen(limits[t]!)) ? '的內容，除了上面設定不給看的' : '的全部內容，包含你對某些同事藏起來的'}。之後新增的表格不會自動開放。`}</Hint>}
     </fieldset>
   )
 }

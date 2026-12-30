@@ -7,7 +7,7 @@ import { display, optionHue, rowTitle } from './format.ts'
 import { useApi } from './api.ts'
 import { WaitsDialog } from './WaitsDialog.tsx'
 import { useRows, type FollowUp, type LayoutProps } from './layout.ts'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 import { ENDS, WHO } from './names.ts'
 import { cardColor, usePaint } from './marks.ts'
 import { holdDrag } from './hold.ts'
@@ -609,11 +609,11 @@ export function Timeline(props: LayoutProps) {
         {error && <p className="error" role="alert">{error}</p>}
         {page && page.total > page.rows.length && <p className="notice warn">共 {page.total.toLocaleString()} 筆，只畫出開始日最早的 {MAX} 筆。用搜尋或篩選縮小範圍，就能看到其他的。</p>}
         {page && !whole && <p className="notice warn">日期跨得太久，只畫出 {slashed(origin)} 到 {slashed(dayKey(to))}。用篩選縮小範圍，就能看到其他的。</p>}
-        {page && !bars.length && <p className="hint">還沒有資料填了「{by.name}」。{canAdd && !phone && '在下面按住拖出一條，就是第一件事。'}</p>}
+        {page && !bars.length && <Hint>還沒有資料填了「{by.name}」。{canAdd && !phone && '在下面按住拖出一條，就是第一件事。'}</Hint>}
         {said && <p className="notice warn" role="status">{said}</p>}
-        {canMove && !phone && !props.paper && bars.length > 0 && <p className="hint time-how">{canMove && !phone && titling ? '點一下橫條或左邊，就能打上這是什麼事；拖曳橫條改日期。' : (canStretch ? '拖曳橫條改日期，拉兩端改長短；點一下改名稱、負責人與進度。' + (canJoin ? '把右邊的小圓點拖到另一條，就是「那一件要等這件做完」。' : '') : '拖曳就能改日期。')}</p>}
-        {canEnd && bars.length > 0 && <p className="hint time-how">每件事現在只畫一天，因為還沒有結束日。<button className="link" onClick={() => void addEnd()}>{spareEnd ? `用「${spareEnd.name}」當結束日` : '加上結束日'}</button>，{phone ? '點橫條就能填到哪一天' : '就能把橫條拉成好幾天'}。</p>}
-        {phone && table.can.update && !!onEdit && bars.length > 0 && <p className="hint">{canMove ? `${canStretch ? '點橫條改從哪天到哪天' : '點橫條改日期'}，按住可以左右拖` : '點一件就能改日期、負責人與進度'}{wait && !wait.readonly && '，也能選它要等哪幾件做完'}。{table.can.insert && <button className="link" onClick={() => onAdd({})}>＋ 新增一筆</button>}</p>}
+        {canMove && !phone && !props.paper && bars.length > 0 && <Hint className="hint time-how">{canMove && !phone && titling ? '點一下打名稱，拖曳改日期。' : (canStretch ? '拖曳改日期，點一下改內容。拉兩端可以改長短。' + (canJoin ? '把右邊的小圓點拖到另一條，就是「那一件要等這件做完」。' : '') : '拖曳就能改日期。')}</Hint>}
+        {canEnd && bars.length > 0 && <Hint className="hint time-how">現在只有開始日。<button className="link" onClick={() => void addEnd()}>{spareEnd ? `用「${spareEnd.name}」當結束日` : '加上結束日'}</button></Hint>}
+        {phone && table.can.update && !!onEdit && bars.length > 0 && <Hint>{canMove ? '點一下改內容，按住可以拖' : '點一下改內容'}。{table.can.insert && <button className="link" onClick={() => onAdd({})}>＋ 新增一筆</button>}</Hint>}
         {compared && <p className="time-compared" role="status"><i className="time-plan-key" aria-hidden />灰線是原定的日期。和原定計畫比：{compared}。</p>}
         {clashes.length > 0 && (
           <div className="notice warn clashes" role="status">
@@ -707,7 +707,7 @@ export function Timeline(props: LayoutProps) {
                   <div className="time-label"><span className="hint">＋ 新的事</span></div>
                   <div className="time-track" data-draw onPointerDown={(e) => startDraw(e)}>
                     {drawn?.lane === '' && <i className="time-drawn" style={{ left: drawn.from * width, width: (drawn.to - drawn.from + 1) * width - 2 }} />}
-                    {!drawn && <span className="time-invite">按住這裡往右拖，拖出一條就是新增一件事；只有一天的，點一下就好</span>}
+                    {!drawn && <span className="time-invite">往右拖出一條，就是一件新的事</span>}
                   </div>
                 </div>
               )}
@@ -754,7 +754,7 @@ function ShiftMany({ bars, title, onClose, onOne, onSave }: { bars: Bar[]; title
   return (
     <Dialog title="延後或提前幾天" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); setBusy(true); void onSave(list).then((text) => { setBusy(false); setError(text); if (!text) onClose() }) }}>
-        <p className="hint">按一下是一天，中間的字按了可以直接打天數。改好幾件再一起存。<button type="button" className="link" onClick={onOne}>只改一件，後面的一起動</button></p>
+        <Hint>按一下是一天，中間的字按了可以直接打天數。改好幾件再一起存。<button type="button" className="link" onClick={onOne}>只改一件，後面的一起動</button></Hint>
         <ul className="shift-many">{bars.map((b) => {
           const id = b.row.id!, days = moves[id] ?? 0, by = (n: number) => setMoves({ ...moves, [id]: days + n })
           return (
@@ -805,7 +805,7 @@ function ShiftDialog({ first, bars, title, behind, onClose, onShift }: { first: 
         {text && !ok && <p className="error" role="alert">請填 1 到 3650 的整數。</p>}
         <div className="shift-result">
         {hit && <p className="notice warn">{chosen!.kids.length ? `「${title(chosen!)}」這樣改` : '只改這一件的話'}，會和「{title(hit)}」（{spanText(hit)}）時間重疊。{!back && rest.length > 0 && '上面沒有勾的話，它的日期不會動。'}</p>}
-        {!chosen || !ok ? <p className="hint">選好哪一件、填好幾天，這裡會列出改完的日期。</p> : <div>{inside.length > 0 && <p>底下的 {inside.length} 件（{inside.map(title).slice(0, 6).join('、')}{inside.length > 6 && '…'}）一起{back ? '提前' : '延後'} {count} 天。</p>}<strong>改完會是</strong><ul>{shown.slice(0, 6).map((b) => <li key={b.row.id}>{title(b)}：{spanText(b, days)}</li>)}{shown.length > 6 && <li>還有 {shown.length - 6} 件</li>}</ul></div>}
+        {!chosen || !ok ? <Hint>選好哪一件、填好幾天，這裡會列出改完的日期。</Hint> : <div>{inside.length > 0 && <p>底下的 {inside.length} 件（{inside.map(title).slice(0, 6).join('、')}{inside.length > 6 && '…'}）一起{back ? '提前' : '延後'} {count} 天。</p>}<strong>改完會是</strong><ul>{shown.slice(0, 6).map((b) => <li key={b.row.id}>{title(b)}：{spanText(b, days)}</li>)}{shown.length > 6 && <li>還有 {shown.length - 6} 件</li>}</ul></div>}
         </div>
         {error ? <p className="error" role="alert">{error}</p> : saved && <p className="hint" role="status">{saved}</p>}
         <div className="actions"><button type="button" onClick={onClose}>{saved ? '關閉' : '取消'}</button>{ok && chosen && <button type="button" disabled={busy} onClick={() => void save().then((done) => { if (!done) return; setSaved(`已把「${title(chosen)}」${back ? '提前' : '延後'} ${count} 天，再選下一件。`); setId(''); setText(''); setBack(false); setAll(false) })}>改好，再改一件</button>}<button className="primary" disabled={!ok || !chosen || busy}>{ok ? `${total > 1 ? `${total} 件都` : ''}${back ? '提前' : '延後'} ${count} 天` : '儲存'}</button></div>

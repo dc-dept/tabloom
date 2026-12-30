@@ -911,7 +911,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 貼上沒地方放(p) {
     await p.click('＋ 加資料'); await p.click('貼上資料'); await p.press('Control+v')
-    await p.page.getByText('你不能建立新表').waitFor()
+    await p.page.getByText('你不能自己建立').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-stuck.png` })
     p.answer = await p.page.locator('.paste .notice').innerText()
   },
@@ -1161,7 +1161,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('放進「分機表」'); await p.click('檢查')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-merge1.png` })
     await p.click('更新原有的資料')
-    await p.page.getByText('更新 1 筆，新增 1 筆').waitFor()
+    await p.page.locator('.tallies').getByText('1 新增').waitFor()
     // 只列出不一樣的，看得到原本的內容；不要的可以拿掉。
     const changed = p.page.getByRole('region', { name: '會更新的' })
     expect(await changed.locator('del').allInnerTexts()).toEqual(['102'])
@@ -1324,8 +1324,8 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('沒有清單？挑一個範本')
     await p.click('設備借用與校驗'); await shot('template')
     await p.click('用這個範本')
-    await p.page.getByText('這裡有編造的範例').waitFor(); await shot('samples')
-    await p.click('看完了，換成自己的'); await p.click('清掉範例')
+    await p.page.getByText('隨便改沒關係').waitFor(); await shot('samples')
+    await p.click('換成自己的'); await p.click('清掉範例')
     await p.page.getByText(/清掉了 \d+ 筆範例/).waitFor()
     await p.click(p.page.locator('.sidebar').getByText('設備清單', { exact: true }))
     await p.page.getByRole('heading', { name: '設備清單' }).waitFor()
@@ -1713,7 +1713,7 @@ test('同一份檔案連續更新三個月：欄位改名換位置、多一欄�
     await press('放進「庫存表」')
     await press('在「庫存表」加上「備註」')
     await compare()
-    await page.getByText('只算一次').waitFor()
+    await page.getByText('哪些不會動').click(); await page.getByText('只算一次').waitFor()
     // 新舊內容用同樣的寫法。
     await page.getByText('2026/11/02').waitFor()
     await press(/^更新表格/)
@@ -1918,7 +1918,7 @@ for (const as of ['view', 'edit', undefined] as const) {
           if (!(await guide.evaluate((d: HTMLDetailsElement) => d.open))) await guide.locator('summary').click()
           const title = await guide.locator('summary').textContent()
           if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-help-${as ?? 'owner'}${phone ? '-phone' : ''}-${i}.png` })
-          const button = guide.locator('button')
+          const button = guide.locator('button:not(.why)')
           if (!(await button.count())) continue
           const pointing = (await button.textContent()) === '在畫面上指給我看'
           await button.click()
@@ -2648,7 +2648,7 @@ test('圖上可以並排比預算和實際：還沒有實際的月份不算進�
     await page.locator('.pick').getByRole('button', { name: '關閉' }).click()
     // 拖「實際支出」那一條，「預算」不變。
     await page.getByRole('button', { name: '改資料' }).click()
-    await page.getByText(/就能改數字/).waitFor()
+    await page.getByText(/改數字，或點一下/).waitFor()
     await page.waitForTimeout(200)
     const bar = (await page.locator('.fill[data-series="1"]').first().boundingBox())!
     await page.mouse.move(bar.x + bar.width / 2, bar.y + 5); await page.mouse.down(); await page.mouse.move(bar.x + bar.width / 2, bar.y - 20, { steps: 4 }); await page.mouse.up()
@@ -5144,7 +5144,7 @@ test('每週第一次打開就先整理好上週的變化；被清掉的看得�
     await cleared.locator('li', { hasText: 'P-0002' }).getByRole('button', { name: '這是對的' }).click()
     await page.locator('.todo-card', { hasText: '差了好幾倍' }).getByText('可能多打了 1 個 0').waitFor()
     await week.getByRole('button', { name: '前一週' }).click()
-    await week.getByText(/你能修改的表都沒有變/).waitFor()
+    await week.getByText(/沒有變/).waitFor()
     // 看過就不再提醒，但隨時可以打開來看。
     await page.reload()
     await week.getByRole('button', { name: '看改了什麼' }).waitFor()

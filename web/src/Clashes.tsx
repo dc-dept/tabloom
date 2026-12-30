@@ -1,3 +1,4 @@
+import { Hint } from './ui.tsx'
 import { useState } from 'react'
 import type { Field, SplitKeep, SplitPreview } from '../../shared/types.ts'
 import { groupText } from './format.ts'
@@ -44,7 +45,7 @@ export function Clashes({ by, fields, clashes, total, kept, onKeep }: { by: stri
           })}</li>
       ))}</ul>
       {!all && groups.length > FEW && <button type="button" onClick={() => setAll(true)}>還有 {(groups.length - FEW).toLocaleString()} 個「{by}」要挑，全部列出來</button>}
-      {total > clashes.length && <p className="hint">這裡只列前 {clashes.length} 處，其他的留最常出現的，拆開後再到新的表改。</p>}
+      {total > clashes.length && <Hint>這裡只列前 {clashes.length} 處，其他的留最常出現的，拆開後再到新的表改。</Hint>}
     </section>
   )
 }

@@ -3,7 +3,7 @@ import type { Channel, DeliveryInfo, DeliveryPlan, TeamsPreview, Tile } from '..
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { clockText } from './TeamsDialog.tsx'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 const when = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
 const HOURS = Array.from({ length: 14 }, (_, i) => i + 6)
@@ -58,9 +58,9 @@ export function DeliveryDialog({ what, name, tiles = [], onClose, onDone }: { wh
   return (
     <Dialog use="delivery" title={`定時送出「${name}」`} onClose={onClose}>
       <form className="delivery" onSubmit={(e) => { e.preventDefault(); save.run() }}>
-        <p className="hint">送出去的是摘要和連結，要看細節再打開 tabloom。</p>
+        <Hint>只送摘要和連結。</Hint>
         {last?.error && <p className="error">上次有沒送成功的（{when.format(new Date(last.at!))}）：{last.error.split('\n').map((l) => <span key={l} className="hint">{l}</span>)}</p>}
-        {last?.at && !last.error && <p className="hint">上次：{when.format(new Date(last.at))}，{last.sent ? `送出 ${last.sent} 份` : '沒有變化，所以沒有送'}。</p>}
+        {last?.at && !last.error && <Hint>上次：{when.format(new Date(last.at))}，{last.sent ? `送出 ${last.sent} 份` : '沒有變化，所以沒有送'}。</Hint>}
         <div className="delivery-when">
           {!weekly && <label>多久送一次<select value={plan.every} onChange={(e) => { const every = e.target.value as DeliveryPlan['every']; set({ every, day: 1, span: usualSpan(every, tiles) }) }}><option value="week">每週</option><option value="month">每月</option></select></label>}
           <label>哪一天<select value={plan.day} onChange={(e) => set({ day: Number(e.target.value) })}>
@@ -77,25 +77,25 @@ export function DeliveryDialog({ what, name, tiles = [], onClose, onDone }: { wh
           <option value="new">＋ 加一個頻道…</option>
         </select></label>
         {adding && info && <NewChannel onAdded={(c) => { setInfo({ ...info, channels: [...info.channels, c] }); setAdding(false); setAdded(c.id); set({ channel: c.id }) }} />}
-        {channel !== null && channel === added && <p className="notice" role="status">已經送了一則過去，請到 Teams 看看有沒有收到。</p>}
-        {channel !== null && <p className="hint">頻道裡的每個人都看得到，沒有 tabloom 帳號的人也一樣。內容用你的權限產生。
-          {' '}<ForgetChannel key={channel} id={channel} onGone={() => { setInfo({ ...info!, channels: info!.channels.filter((c) => c.id !== channel) }); set({ channel: null }) }} /></p>}
+        {channel !== null && channel === added && <Hint className="notice" role="status">已經送了一則過去，請到 Teams 看看有沒有收到。</Hint>}
+        {channel !== null && <Hint>頻道裡的每個人都看得到，沒有 tabloom 帳號的人也一樣。內容用你的權限產生。
+          {' '}<ForgetChannel key={channel} id={channel} onGone={() => { setInfo({ ...info!, channels: info!.channels.filter((c) => c.id !== channel) }); set({ channel: null }) }} /></Hint>}
         {info?.mail ? (
           <fieldset className="delivery-people">
             <legend>寄 email 給</legend>
             <div>{info.people.map((p) => <label key={p.id} className="toggle"><input type="checkbox" checked={plan.people.includes(p.id)} onChange={(e) => set({ people: e.target.checked ? [...plan.people, p.id] : plan.people.filter((x) => x !== p.id) })} />{p.email}</label>)}</div>
-            <p className="hint">每個人收到的只有他自己看得到的資料。{weekly && '只列出能修改資料的人。'}</p>
+            <Hint>各自只收到看得到的資料。{weekly && '只列出能修改資料的人。'}</Hint>
           </fieldset>
-        ) : info && <p className="hint">想用 email 寄給同事，要先請架設 tabloom 的人設定郵件伺服器。</p>}
+        ) : info && <Hint>想用 email 寄給同事，要先請架設 tabloom 的人設定郵件伺服器。</Hint>}
         <label className="toggle"><input type="checkbox" checked={detail} onChange={(e) => set({ detail: e.target.checked })} />也列出是哪幾筆的名稱（每項最多 5 筆）</label>
         {preview !== undefined && (
           <div className="teams-preview" aria-label="會送出的內容">
-            <p className="hint">現在送出的話，會看到：</p>
+            <p className="hint">會送出的內容</p>
             {preview ? <><strong>{preview.title}</strong><ul>{preview.lines.map((l, i) => <li key={i}>{l}</li>)}</ul></> : <p>{weekly ? '上週沒有變化。沒有變化的那一週不會送。' : '這份報告還是空的。'}</p>}
           </div>
         )}
         {(failed || save.error || stop.error) && <p className="error" role="alert">{failed || save.error || stop.error}</p>}
-        {info && nowhere && <p className="hint">{adding ? '頻道接好以後，才能按下面的按鈕。' : '還沒選要送到哪裡。'}</p>}
+        {info && nowhere && <Hint>{adding ? '頻道接好以後，才能按下面的按鈕。' : '還沒選要送到哪裡。'}</Hint>}
         <div className="actions">
           {last && <button type="button" className="danger-text" disabled={stop.busy} onClick={stop.run}>不要再送了</button>}
           <button type="button" onClick={onClose}>取消</button>
@@ -121,7 +121,7 @@ function NewChannel({ onAdded }: { onAdded: (c: Channel) => void }) {
       <label>Teams 給的網址<input type="url" autoFocus value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" autoComplete="off" /></label>
       <label>這是哪個頻道<input value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder="例如 專案進度" /></label>
       {add.error && <p className="error" role="alert">{add.error}</p>}
-      <p className="hint">頻道會先出現一行「這個頻道接上 tabloom 了」，還不會送出報告。</p>
+      <Hint>頻道會先出現一行「這個頻道接上 tabloom 了」，還不會送出報告。</Hint>
       <button type="button" disabled={add.busy || !name.trim() || !url.trim()} onClick={() => add.run()}>{add.busy ? '正在送…' : '先送一則過去，確定收得到'}</button>
     </div>
   )

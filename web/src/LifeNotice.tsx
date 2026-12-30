@@ -11,7 +11,7 @@ export function FrozenNotice({ database, onOpen }: { database: Database; onOpen:
   useEffect(() => { account.about(database.id).then(setAbout, () => {}) }, [database])
   return (
     <p className="banner" role="status">
-      <span>這個資料庫已經停用，只能看、不能改。{about?.why && `原因：${about.why}。`}{about?.next && Date.parse(about.next) > Date.now() && `最快 ${day(about.next)}可能封存：那時打不開，但資料還在，負責人隨時可以取回。`}{about?.owner && about.owner.objections.length > 0 && `${about.owner.objections[0]!.email} ${about.owner.objections.length > 1 ? `等 ${about.owner.objections.length} 人` : ''}說還要用：「${about.owner.objections[0]!.note}」。`}{about?.owner?.question === 'archive' && '停用的時間到了，沒有人說還要用，可以封存了。'}{about?.mine && '你已經說還要用，等負責人決定。'}</span>
+      <span><b className="tag">停用中</b> 只能看，不能改。{about?.why && `原因：${about.why}。`}{about?.next && Date.parse(about.next) > Date.now() && `最快 ${day(about.next)}可能封存。`}{about?.owner && about.owner.objections.length > 0 && `${about.owner.objections[0]!.email} ${about.owner.objections.length > 1 ? `等 ${about.owner.objections.length} 人` : ''}說還要用：「${about.owner.objections[0]!.note}」。`}{about?.owner?.question === 'archive' && '時間到了，沒有人說還要用，可以封存了。'}{about?.mine && '你已經說還要用，等負責人決定。'}</span>
       <button onClick={onOpen}>{database.owner ? (about?.next && Date.parse(about.next) > Date.now() ? '看狀態或恢復使用' : '恢復使用或封存') : about?.mine ? '看狀態' : '我還要用'}</button>
     </p>
   )
