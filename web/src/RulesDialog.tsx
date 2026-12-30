@@ -126,7 +126,7 @@ export function RulesDialog({ table, field, start: resume, onClose, onDone, onSh
         {rule && checked?.result && <Result table={table} rule={rule} check={checked.result} onShow={onShow} />}
         {(error || checked?.error) && <p className="error" role="alert">{error || checked?.error}</p>}
         <div className="actions">
-          {wrong > 0 && <span className="hint why-not">先改好上面 {wrong} {kind === 'unique' ? '組' : '筆'}</span>}
+          {wrong > 0 && <span className="hint why-not">先改好上面列的</span>}
           <button type="button" onClick={onClose}>{table.rules.length && !kind ? '關閉' : '取消'}</button>
           {kind && <button className="primary" disabled={busy || !checked?.result || wrong > 0}>開始擋下</button>}
         </div>

@@ -3687,7 +3687,7 @@ test('時間軸沒有結束日：拖出好幾天時按一下就加上並記好�
     await bar('小王').getByText('12/28 到 12/31，4 天').waitFor()
     await go('值班')
     await page.locator('.time-bar button').first().click()
-    await page.getByRole('form', { name: /^改「/ }).getByLabel('這是什麼事').fill('小王值班')
+    await page.getByRole('form', { name: /^改「/ }).getByLabel('名稱').fill('小王值班')
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-named.png` })
   } finally {
     await page.context().close()
@@ -3708,7 +3708,7 @@ test('甘特圖從只有日期的表開始：點一條就能打上名稱、拖�
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-unnamed.png` })
     // 打開不打字就關掉，不會多一欄。
     const card = page.locator('.bar-card')
-    await page.locator('.time-bar button').first().click(); await card.getByLabel('這是什麼事').waitFor()
+    await page.locator('.time-bar button').first().click(); await card.getByLabel('名稱').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-unnamed-card.png` })
     await card.getByRole('button', { name: '關閉' }).click()
     expect(await names()).toEqual([])
@@ -3721,10 +3721,13 @@ test('甘特圖從只有日期的表開始：點一條就能打上名稱、拖�
     await page.mouse.move(track.x + 300, track.y + 12); await page.mouse.down(); await page.mouse.move(track.x + 340, track.y + 12); await page.mouse.move(track.x + 380, track.y + 12); await page.mouse.up()
     await page.keyboard.type('請廠商報價'); await page.keyboard.press('Enter')
     await expect.poll(async () => (await names()).includes('請廠商報價')).toBe(true)
-    // 負責人和先後、里程碑在同一個地方加。
-    await page.getByRole('button', { name: '標出負責人、先後、里程碑' }).click()
-    await page.getByRole('checkbox', { name: '負責人' }).check()
-    await page.getByRole('button', { name: '好了' }).click()
+    // 還沒有負責人這一欄也直接打，存的時候才加上；第二件就能挑。
+    const whose = async (which: RegExp) => { await page.getByRole('button', { name: which }).click(); await card.getByLabel('負責人').fill('林小姐') }
+    await whose(/^整理需求，/); await card.getByRole('button', { name: '儲存' }).click(); await card.waitFor({ state: 'detached' })
+    await page.locator('.time-bar').getByText('林小姐').waitFor()
+    await whose(/^請廠商報價，/); await page.locator('.choices').getByText('林小姐', { exact: true }).click(); await card.getByRole('button', { name: '儲存' }).click()
+    await expect.poll(() => page.locator('.time-bar').getByText('林小姐').count()).toBe(2)
+    await page.getByRole('button', { name: '打上名稱' }).waitFor()
     await page.getByRole('button', { name: /^整理需求，/ }).click(); await card.getByLabel('負責人').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-named2.png` })
   } finally {

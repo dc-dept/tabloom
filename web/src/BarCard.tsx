@@ -71,7 +71,7 @@ export function BarCard({ table, fields, by, end, row, preset, labels, at, part,
       onSubmit={(e) => { e.preventDefault(); if (busy || missing) return; if (row && !changed.current) return onClose(); setBusy(true); setError(''); void onSave(edits).then((ok) => { setBusy(false); if (ok === true) onClose(); else if (ok) setError(ok) }) }}>
       <header><strong>{row ? '改這件事' : '新增一件事'}</strong><button type="button" className="icon" aria-label="關閉" onClick={close}>✕</button></header>
       {fields.map((f, i) => (
-        <div className="bar-line" key={`${f.name} ${again}`}><label htmlFor={`bar-${f.name}`}>{table.fields.some((x) => x.name === f.name) ? f.name : '這是什麼事'}</label>
+        <div className="bar-line" key={`${f.name} ${again}`}><label htmlFor={`bar-${f.name}`}>{f.name}</label>
           <ValueInput fresh={f.name === part?.name ? { name: '大項', first: part.first, not: row?.id ?? undefined } : undefined} onFinish={row && !missing ? () => box.current!.requestSubmit() : undefined} self={f.linkTable === table.name ? row?.id ?? undefined : undefined} id={`bar-${f.name}`} field={f} value={values[f.name] ?? null} label={names[f.name] ?? null} autoFocus={i === 0 && (!row || !table.fields.includes(f))} onChange={(v, l) => { if (f === follows) setOwn(true); change(f, v); if (l !== undefined) setNames((now) => ({ ...now, [f.name]: l })) }} /></div>
       ))}
       {span && <p className="hint bar-span">{span}</p>}
