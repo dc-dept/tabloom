@@ -223,7 +223,7 @@ test('帳號重新發給別人時，不會接手前一個人的', async () => {
   expect((await zoe('id-1', 'zoe.new@example.com')).json().me).toEqual(old)
   expect((await zoe('id-2', 'zoe2@example.com')).json().me.id).not.toBe(old.id)
   expect((await zoe('id-3', 'zoe@example.com')).json().error).toContain('另一個公司帳號')
-  expect((await rpc('tools/call', { name: 'list_tables', arguments: {} }, { 'x-person': 'id-3' })).json().result.structuredContent.userMessage).toContain('還沒有用過')
+  expect((await rpc('tools/call', { name: 'list_tables', arguments: {} }, { 'x-person': 'id-3' })).json().result.structuredContent.message).toContain('還沒有用過')
   // 平台說的帳號和票不是同一個人。
   expect((await launch({ username: 'ben', ad: { email: 'ben@example.com' }, access_token: 'id-1' })).statusCode).toBe(403)
 })
