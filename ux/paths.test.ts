@@ -5078,6 +5078,53 @@ test('要處理的：可疑的在原地改、一次改完、標成對的；看�
   }
 })
 
+test('要處理的：點內容或說明，直接到那一筆的那一格並標出來；資料很多、欄位很多也看得到', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const extra = Array.from({ length: 14 }, (_, i) => `說明欄${i + 1}`)
+  await world.call('POST', '/tables', { name: '零件', fields: [{ name: '品名', kind: 'text' }, ...extra.map((name) => ({ name, kind: 'text' })), { name: '代號', kind: 'text' }] })
+  await world.pool.query(`insert into 零件 (品名, 代號) select '零件' || i, 'part' || (100 + i) from generate_series(1, 260) i`)
+  await world.pool.query(`update 零件 set 代號 = 'part1234' where id = 171; update 零件 set 代號 = 'part5678' where id = 5`)
+  const page = await world.open(browser, { as: 'edit' })
+  try {
+    page.setDefaultTimeout(5000)
+    /** 捲進來了，沒有被旁邊的單筆資料或固定的欄位蓋住。 */
+    const inSight = (at: ReturnType<Page['locator']>) => at.evaluate((el) => {
+      const b = el.getBoundingClientRect(), hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)
+      return !!hit && (el === hit || el.contains(hit))
+    })
+    const arrives = async (name: string, value: string) => {
+      await page.locator('.panel h2', { hasText: name }).waitFor()
+      const cell = page.locator('.grid td.selected')
+      await expect.poll(() => cell.textContent()).toContain(value)
+      await expect.poll(() => inSight(cell)).toBe(true)
+      const field = page.locator('.panel .record-field[data-pointed]')
+      expect(await field.locator('label').first().textContent()).toContain('代號')
+      expect(await inSight(field)).toBe(true)
+    }
+    await page.getByRole('button', { name: '要處理的' }).click()
+    const line = (name: string) => page.locator('.todo-card li', { hasText: name })
+    await line('part1234').getByText('數字多了 1 個').click()
+    await arrives('零件171', 'part1234')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-todo-cell.png` })
+    await page.goBack()
+    await line('part5678').getByRole('link', { name: 'part5678' }).click()
+    await arrives('零件5', 'part5678')
+    await page.goBack()
+    await line('part1234').getByRole('link', { name: '零件171', exact: true }).click()
+    await arrives('零件171', 'part1234')
+    // 重新整理、關掉右邊以後，還是停在那一頁。
+    await page.reload()
+    await arrives('零件171', 'part1234')
+    await page.getByRole('button', { name: '關閉', exact: true }).click()
+    await page.locator('.panel').waitFor({ state: 'detached' })
+    expect(await page.locator('.pager').textContent()).toContain('2 / 3')
+    expect(await inSight(page.locator('.grid td.selected'))).toBe(true)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
 test('每週第一次打開就先整理好上週的變化；被清掉的看得到原本是什麼，按一下改回', { timeout: 40_000 }, async () => {
   const world = await newWorld()
   await world.call('POST', '/tables', { name: '料號', fields: [{ name: '編號', kind: 'text' }, { name: '窗口', kind: 'text' }, { name: '單價', kind: 'number' }, { name: '版本', kind: 'text' }] })

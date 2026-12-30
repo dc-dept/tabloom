@@ -1837,3 +1837,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offs
   .panel footer .actions > [data-dirty] { display: none; }
   .table-head > .checked-on { display: block; margin: 0 0 6px; justify-self: start; width: fit-content; }
 }
+
+/* 要處理的：內容與說明點了就到那一格，看起來還是原本的樣子。 */
+.todo-what a:has(> b) { color: inherit; font-weight: inherit; }
+.todo-what a.todo-why { color: var(--danger); font-weight: inherit; }
+.todo-what a:is(:hover, :focus-visible) { text-decoration: underline; }
