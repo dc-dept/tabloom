@@ -270,6 +270,10 @@ test('共用金鑰也能限制哪幾筆與哪幾欄', async () => {
 
   // 只改表格時照原本的限制；欄位改名、選項改名、新增欄位也跟著。
   await ok('PUT', url('keys', key!.id), { tables: ['員工'] })
+  expect((await ok<AccessKey[]>('GET', url('keys')))[0]!.name).toBe('客服的 AI')
+  await ok('PUT', url('keys', key!.id), { tables: ['員工'], name: ' 客服小幫手 ' })
+  expect((await ok<AccessKey[]>('GET', url('keys')))[0]!.name).toBe('客服小幫手')
+  await ok('PUT', url('keys', key!.id), { tables: ['員工'], name: '客服的 AI' })
   await ok('PATCH', url('tables', '員工', 'fields', '薪資'), { name: '月薪' })
   await ok('POST', url('tables', '員工', 'fields'), { name: '獎金', kind: 'number' })
   await ok('PATCH', url('tables', '員工', 'fields', '部門'), { options: [{ name: '業務部', was: '業務' }, { name: '研發', was: '研發' }] })

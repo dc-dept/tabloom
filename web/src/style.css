@@ -80,7 +80,7 @@ p.error { max-height: 40vh; overflow-y: auto; scroll-margin-bottom: 90px; }
 .weft { stroke: var(--weft); }
 .side-scroll { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; margin: 6px -10px 0; padding: 0 10px 12px; scrollbar-width: thin; }
 .side-scroll > * { flex: none; }
-.sidebar h2 { margin: 0; padding: 16px 10px 4px; font-size: 13px; font-weight: 500; color: var(--muted); }
+.sidebar h2:not(:where(dialog h2)) { margin: 0; padding: 16px 10px 4px; font-size: 13px; font-weight: 500; color: var(--muted); }
 :is(.find-button, .side-tables button, .reminders li > button, .pinned a) { display: flex; align-items: center; gap: 8px; width: 100%; min-height: calc((var(--row) - 5px) * var(--fs)); padding: 3px 10px; border: 0; border-radius: 9px; background: none; color: inherit; text-align: left; text-decoration: none; }
 .side-tables button { display: block; }
 :is(.find-button, .side-tables button, .reminders li > button, .pinned a):hover:not(:disabled) { background: var(--panel); }

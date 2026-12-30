@@ -77,7 +77,7 @@ export function SideTables({ contents, current, onOpen, onMoved, reload }: { /**
           <MenuItem text="＋ 新的一組" onClick={() => { closeMenu(); setNaming({ tables: [t.name] }) }} />
           {group && <MenuItem text="移出這一組" onClick={() => move([t.name], null)} />}
         </>}
-        {t.can.alter && <><MenuGroup text="刪除" /><MenuItem danger text="刪除表格" onClick={() => { closeMenu(); setChanging({ table: t, drop: true }) }} /></>}
+        {t.can.alter && <><MenuGroup text="" /><MenuItem danger text="刪除表格" onClick={() => { closeMenu(); setChanging({ table: t, drop: true }) }} /></>}
       </Popover>
     )
   }

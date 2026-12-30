@@ -7788,3 +7788,73 @@ test('手機上畫面的名稱很長時，表名看得完，也不會疊到「�
     expect(await title.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
   } finally { await page.context().close(); await world.close() }
 })
+
+test('左邊的「⋯」就能改名、刪除表格；再按一次畫面標籤能改名、刪除，刪錯了放得回來', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  const { id } = await world.call('POST', '/tables/客戶/views', { kind: 'grid', name: '重要客戶', config: emptyConfig() })
+  await world.call('POST', '/tables', { name: '用完就丟', fields: [{ name: '名稱', kind: 'text' }] })
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    const side = page.locator('.sidebar'), menu = page.locator('.side-list .menu'), tabs = page.locator('.tabs'), box = page.locator('dialog')
+    await side.getByRole('button', { name: '「客戶」的選項' }).click()
+    await menu.getByText('改名', { exact: true }).click()
+    await box.getByRole('textbox').fill('往來客戶'); await page.keyboard.press('Enter')
+    // 正在看的表改名後，留在原地。
+    await page.getByRole('heading', { name: '往來客戶' }).waitFor()
+    await side.getByRole('button', { name: '「用完就丟」的選項' }).click()
+    await menu.getByText('刪除表格', { exact: true }).click()
+    await box.getByRole('button', { name: '刪除表格' }).click()
+    await side.getByText('用完就丟', { exact: true }).waitFor({ state: 'detached' })
+    await page.getByRole('heading', { name: '往來客戶' }).waitFor()
+
+    await view(page, '重要客戶')
+    const tab = tabs.getByRole('button', { name: /重要客戶/ })
+    await tab.locator('.tab-more').waitFor(); await tab.click()
+    await tabs.locator('.popover').getByText('改名', { exact: true }).click()
+    await box.getByRole('textbox').fill('大客戶'); await page.keyboard.press('Enter')
+    await tabs.getByText('大客戶', { exact: true }).click()
+    await tabs.locator('.popover').getByText('刪除', { exact: true }).click()
+    await box.getByRole('button', { name: '刪除這個畫面' }).click()
+    await tabs.getByText('大客戶', { exact: true }).waitFor({ state: 'detached' })
+    await page.locator('.toast').getByRole('button', { name: '復原' }).click()
+    await tabs.getByText('大客戶', { exact: true }).waitFor()
+    expect((await world.pool.query('select id::text from tabloom.views where name = $1', ['大客戶'])).rows).toEqual([{ id }])
+  } finally { await page.context().close(); await world.close() }
+})
+
+test('留言寫錯了改得掉；不能重複的規則、給程式的帳號改得了，不必刪掉重來', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/accounts', { name: '報表程式', access: 'view' })
+  await world.call('POST', '/tables/客戶/rules', { kind: 'unique', fields: ['名稱'] })
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    const shot = async (n: string) => { if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-${n}.png` }) }
+    await page.locator('.grid').getByRole('button', { name: /打開/ }).first().click()
+    const panel = page.getByRole('region', { name: '留言' })
+    if (!await panel.count()) await page.getByRole('button', { name: '留言', exact: true }).click()
+    await panel.getByLabel('寫留言').fill('明天打給他'); await panel.getByRole('button', { name: '送出留言' }).click()
+    await panel.getByRole('button', { name: /^修改留言/ }).click()
+    await panel.getByRole('textbox', { name: '修改留言' }).fill('後天打給他'); await shot('comment')
+    await panel.getByRole('button', { name: '儲存' }).click()
+    await panel.getByText('後天打給他').waitFor(); await panel.getByText('改過').waitFor()
+    await page.keyboard.press('Escape'); await page.reload(); await page.locator('.grid').waitFor()
+
+    await page.getByRole('button', { name: '表格選項' }).click()
+    await page.getByText(/避免重複或撞期/).first().click(); await page.locator('dialog').waitFor(); await shot('rules')
+    await page.locator('dialog').getByRole('button', { name: /^修改/ }).click()
+    await page.locator('dialog').getByLabel('聯絡人', { exact: true }).check(); await shot('rule')
+    await page.locator('dialog').getByRole('button', { name: '儲存' }).click()
+    await page.locator('dialog').waitFor({ state: 'detached' })
+    expect((await world.call('GET', '/tables')).tables.find((t: { name: string }) => t.name === '客戶').rules).toMatchObject([{ kind: 'unique', fields: ['名稱', '聯絡人'] }])
+
+    await page.getByText('邀請同事、設定權限').click(); await page.getByText('給其他程式或 AI 使用').click()
+    await page.locator('dialog .people').getByText('報表程式').waitFor(); await shot('accounts')
+    await page.getByRole('button', { name: /^更改「報表程式」/ }).click(); await shot('account')
+    await page.getByLabel('給誰用').fill('月報程式'); await page.getByLabel('可以做什麼').selectOption('edit')
+    await page.locator('dialog').getByRole('button', { name: '儲存' }).click()
+    await page.locator('dialog .people').getByText('月報程式').waitFor()
+    expect((await world.pool.query('select name, access from tabloom.accounts')).rows).toEqual([{ name: '月報程式', access: 'edit' }])
+  } finally { await page.context().close(); await world.close() }
+})
