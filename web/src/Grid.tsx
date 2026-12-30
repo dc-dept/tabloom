@@ -118,6 +118,8 @@ type Pos = { r: number; c: number }
 /** row 記住編輯的是哪一筆：編輯時資料可能重新排列，不能只靠位置。 */
 type Edit = Pos & { row: Row | undefined; value: CellValue; label?: string | null }
 
+/** 最左邊勾選與編號那一欄的寬度；和 style.css 的 .grid scroll-padding 一樣。 */
+const LEAD = 76
 /** 把多出來的寬度照欄寬的比例分給各欄；每一欄最多變成兩倍，長的說明和附件可以到三倍，一欄才不會寬到看不出和旁邊是同一列。 */
 export function shareOut(columns: { name: string; width: number; kind: string }[], extra: number) {
   const more = new Map<string, number>(), most = (c: { kind: string }) => (['longtext', 'image', 'file'].includes(c.kind) ? 2 : 1)
@@ -499,14 +501,14 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
   const sum = (of: (f: Field) => number) => fields.reduce((n, f) => n + of(f), 0)
   const loose = sum(naturalOf), tight = sum(tightOf)
   // 「＋ 新增欄位」固定在右邊，會蓋住最後一欄；真的放不下時縮成一個「＋」。
-  const slim = room > 0 && loose + 194 > room, addWidth = slim ? 40 : 86, space = room - 108 - addWidth
+  const slim = room > 0 && loose + 194 > room, addWidth = slim ? 40 : 86, space = room - LEAD - addWidth
   const squeeze = room && loose > space && tight <= space ? (loose - space) / (loose - tight) : 0
   // 螢幕寬、欄位少時，把右邊空著的寬度分給各欄；字多的分多一點。自己調過寬度的那一欄不變，拖曳時其他欄也不動。
   const grown = useRef<Map<string, number>>(new Map())
   if (!resizing) grown.current = room >= 1000 ? shareOut(fields.filter((f) => !arrangement.widths?.[f.name]).map((f) => ({ name: f.name, width: naturalOf(f), kind: f.kind })), space - loose) : new Map()
   const widthOf = (f: Field) => { const n = naturalOf(f); return resizing || !squeeze ? n + (resizing?.name === f.name ? 0 : grown.current.get(f.name) ?? 0) : Math.floor(n - (n - tightOf(f)) * squeeze) }
   // 分完還有剩就給最後的空欄，每一列的線才會到底。
-  const rest = resizing || room < 1000 ? 0 : Math.max(0, room - 108 - addWidth - sum(widthOf))
+  const rest = resizing || room < 1000 ? 0 : Math.max(0, room - LEAD - addWidth - sum(widthOf))
   const [moving, setMoving] = useState<{ from: number; to: number } | null>(null)
   // 拖曳結束時瀏覽器還會送出一次 click，不能當成要修改欄位。
   const moved = useRef(false)
@@ -566,7 +568,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
   /** 往右捲時留住第一欄；工號後面才是姓名的話，連姓名一起留住。 */
   const frozenTo = fields[1]?.name === table.labelField ? 1 : 0
   const frozen = (c: number) => (c <= frozenTo ? `frozen${c === frozenTo ? ' frozen-last' : ''}` : '')
-  const place = (c: number) => (c <= frozenTo ? { '--left': `${fields.slice(0, c).reduce((n, f) => n + widthOf(f), 108)}px` } as React.CSSProperties : undefined)
+  const place = (c: number) => (c <= frozenTo ? { '--left': `${fields.slice(0, c).reduce((n, f) => n + widthOf(f), LEAD)}px` } as React.CSSProperties : undefined)
   const groupHead = ({ path, label, open, count, totals }: Group) => {
     const depth = path.length - 1
     const field = groupBy[depth]
@@ -724,7 +726,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
       onFocus={(e) => { if (e.target === grid.current && !sel && last.r >= 0) select({ r: 0, c: 0 }) }}>
       <table>
         <colgroup>
-          <col style={{ width: 108 }} />
+          <col style={{ width: LEAD }} />
           {fields.map((f) => <col key={f.name} style={{ width: widthOf(f) }} />)}
           <col style={{ width: addWidth + rest }} />
         </colgroup>
@@ -860,6 +862,12 @@ function CopyText({ text }: { text: string }) {
   return <button type="button" className="link copy-text" tabIndex={-1} title="複製這段文字" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); if (copyToClipboard(text)) setDone(true) }}>{done ? '已複製' : '複製'}</button>
 }
 
+/** 圖片已經看得到了，網址只留檔名；搜尋找到的字不在檔名裡時才寫全部。 */
+const fileOf = (url: string, terms: string[]) => {
+  const file = url.split(/[?#]/)[0]!.split('/').at(-1) || url
+  return terms.some((t) => url.toLowerCase().includes(t.toLowerCase()) && !file.toLowerCase().includes(t.toLowerCase())) ? url : file
+}
+
 export function Cell({ field, row, terms, due, mark, name }: { /** 放大圖片時的標題要說是哪一筆。 */ name?: string; field: Field; row: Row; terms: string[]; due: boolean; /** 標籤的顏色 */ mark?: number }) {
   const v = row.values[field.name]
   if (v === undefined && (field.formula || field.rollup)) return <span className="hint">計算中</span>
@@ -867,7 +875,7 @@ export function Cell({ field, row, terms, due, mark, name }: { /** 放大圖片�
   const text = display(field, row)
   if (!text) return null
   const picture = pictureOf(field, v), title = name ? `${name}：${field.name}` : field.name
-  if (picture) return field.kind === 'image' ? <At row={row.id}><Thumb value={picture} title={title} /></At> : <span className="with-thumb"><Thumb value={picture} title={title} /><span className="ellipsis"><OpenLink field={field} value={v} /><Found text={text} terms={terms} /></span></span>
+  if (picture) return field.kind === 'image' ? <At row={row.id}><Thumb value={picture} title={title} /></At> : <span className="with-thumb"><Thumb value={picture} title={title} /><span className="ellipsis" title={text}><OpenLink field={field} value={v} /><Found text={fileOf(text, terms)} terms={terms} /></span></span>
   if (field.kind === 'file') return <At row={row.id}><Attachments value={v} terms={terms} /></At>
   if (field.kind === 'select' || field.kind === 'person') return <Chip field={field} value={text} terms={terms} mark={mark} />
   if (field.kind === 'multi') return <span className="chips">{splitMulti(v).map((o) => <Chip key={o} field={field} value={o} terms={terms} />)}</span>

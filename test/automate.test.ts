@@ -59,7 +59,7 @@ beforeAll(async () => {
   await pool.query(`create schema ${SCHEMA}`)
   await new Promise<void>((r) => receiver.listen(0, '127.0.0.1', r))
   const at = (receiver.address() as AddressInfo).port
-  hookUrl = `http://127.0.0.1:${at}/hook?token=abc`
+  hookUrl = `http://127.0.0.1:${at}/hook?token=not-to-be-shown`
   const created = await createApp({ pool, secret: 'x'.repeat(32), url: 'http://localhost:3000', hookHosts: [`127.0.0.1:${at}`] })
   app = created.app
   hooks = created.hooks
@@ -373,7 +373,7 @@ test('通知其他系統：簽章、內容、失敗後重送，只有管理者�
   await hooks.settled()
   const { hook } = await ok<{ hook: HookInfo }>('GET', url('automations', id, 'hook'))
   expect(hook).toMatchObject({ host: new URL(hookUrl).host, sends: [{ row: '1', label: '甲', state: 'sent', error: null }] })
-  expect(JSON.stringify(hook)).not.toContain('abc')
+  expect(JSON.stringify(hook)).not.toContain('not-to-be-shown')
   const [{ headers, body }] = got as [typeof got[0] & {}]
   expect(JSON.parse(body)).toMatchObject({ type: 'row.matched', data: { automation: '通知', table: '案子', id: '1', values: { 名稱: '甲', 標籤: ['急', '大'], 金額: '12.5' } } })
   expect(headers['webhook-signature']).toBe(sign(hook.secret, String(headers['webhook-id']), Number(headers['webhook-timestamp']), body))
