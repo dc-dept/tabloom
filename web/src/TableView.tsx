@@ -5,7 +5,7 @@ import { fillIn } from '../../shared/match.ts'
 import { ANNUALS, isComplete, adviceKey, MAX_CHANGES, canMatch, periodRange, type Change, type Advice, type Split, type Group, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Rollup, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, isShared, OPS, PERIODS, searchTerms, type SpreadSuggestion, type Totals, type KeyChange, markFilters } from '../../shared/types.ts'
 import { NewAcrossDialog } from './AcrossFields.tsx'
 import { AdviceBar, releasedKeys, wasDeclined, UNIT_WORD } from './Advice.tsx'
-import { ViewTabs } from './ViewTabs.tsx'
+import { ViewTabs, type Tab } from './ViewTabs.tsx'
 import { CHANGED, clock, useApi, saving, account, PROPOSED, type ProposedDetail } from './api.ts'
 import { findGone, goneText, type Gone } from './gone.ts'
 import { useAiChanged, waitingText } from './ai.ts'
@@ -1216,6 +1216,32 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
               <button className="link" title="只是把篩選、排序這些設定改回來，填好的資料都還在" onClick={() => { setDraft(null); setOffset(0); setTool(null); setNotice(null) }}>回到原本的畫面</button>
             </span>
           )
+  const tabs: Tab[] = [
+      { key: '', name: '全部資料', current: !view, open: () => { if (!view) { setDraft(null); setOffset(0); setTool(null); setSearch('') } go(db, table.name) } },
+      ...table.views.map((v) => ({ key: v.id, name: v.name, kind: v.kind, current: v.id === view?.id, mine: v.mine, open: () => go(db, table.name, v.id) })),
+      // 每個月的圖存在明細表，從填寫的這張表也找得到。
+      ...details.flatMap((d) => d.views.filter((v) => v.kind === 'chart' || v.kind === 'overview').map((v) => ({ key: v.id, name: v.name, kind: v.kind, title: `在「${d.name}」`, open: () => go(db, d.name, v.id) }))),
+    ]
+  /** 手機上放在表名旁邊，不多佔一行。 */
+  const inTitle = phone && tabs.length > 1
+  const switcher = (
+    <ViewTabs phone={phone} onAdd={shared ? () => { setTool(null); setAdding(true) } : null} tabs={tabs}>
+      {shared && <div className="anchor">
+        <button className="link" data-guide="views" aria-expanded={adding} onClick={() => { setTool(null); setAdding(!adding) }}>＋ 圖表、日曆…</button>
+        {adding && (
+          <Popover onClose={closeAdding} className="layouts">
+            <p className="hint">同一份資料，換個方式看或填寫。</p>
+            {(Object.entries(LAYOUTS) as [ViewKind, Layout][]).toSorted(([a], [b]) => /* 有開始又有結束的，最常要的就是甘特圖。 */ (spanned ? Number(b === 'timeline') - Number(a === 'timeline') : 0)).map(([kind, l]) => (
+              <button key={kind} onClick={() => { setAdding(false); setModal({ type: 'layout', kind }) }}><strong><ViewIcon kind={kind} /><span>{l.label}</span>{l.also && `（${l.also}）`}</strong><span className="hint">{l.hint}</span></button>
+            ))}
+            {table.can.insert && <button onClick={() => { setAdding(false); setModal({ type: 'newForm' }) }}><strong><ViewIcon kind="form" />表單</strong><span className="hint">一頁一筆，讓同事照著填</span></button>}
+            {canCreate && <button onClick={() => { setAdding(false); setModal({ type: 'plan' }) }}><strong><ViewIcon kind="chart" />在圖上畫計畫</strong><span className="hint">還沒有資料也可以：拖出每個月的數字，自動存成一張新表</span></button>}
+            <button onClick={() => { setAdding(false); setModal({ type: 'newView' }) }}><strong><ViewIcon kind="grid" />表格</strong><span className="hint">把目前的篩選、排序與隱藏的欄位存起來</span></button>
+          </Popover>
+        )}
+      </div>}
+    </ViewTabs>
+  )
   return (
     <HandTo value={table.can.update && table.primaryKey && !only ? (field, name, since) => setModal({ type: 'hand', field: table.fields.find((f) => f.name === field)!, name, since }) : null}>
     <CheckAgainst value={checkable ? (text) => onPasteData(text, true) : null}>
@@ -1223,6 +1249,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       <header className="table-head" ref={head} data-short>
         <div className="title">
           <h1 className="ellipsis" title={table.note}>{table.name}</h1>
+          {inTitle && switcher}
           <div className="anchor">
             {(editable || own) && <button className="icon" aria-label="表格選項" aria-expanded={menu} onClick={() => setMenu(!menu)}>更多 ⋯</button>}
             {menu && (
@@ -1264,27 +1291,7 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
           <Peers />
         </div>
         {phone && <CheckedOn table={table} />}
-        <ViewTabs phone={phone} onAdd={shared ? () => { setTool(null); setAdding(true) } : null} tabs={[
-          { key: '', name: '全部資料', current: !view, open: () => { if (!view) { setDraft(null); setOffset(0); setTool(null); setSearch('') } go(db, table.name) } },
-          ...table.views.map((v) => ({ key: v.id, name: v.name, kind: v.kind, current: v.id === view?.id, mine: v.mine, open: () => go(db, table.name, v.id) })),
-          // 每個月的圖存在明細表，從填寫的這張表也找得到。
-          ...details.flatMap((d) => d.views.filter((v) => v.kind === 'chart' || v.kind === 'overview').map((v) => ({ key: v.id, name: v.name, kind: v.kind, title: `在「${d.name}」`, open: () => go(db, d.name, v.id) }))),
-        ]}>
-          {shared && <div className="anchor">
-            <button className="link" data-guide="views" aria-expanded={adding} onClick={() => { setTool(null); setAdding(!adding) }}>＋ 圖表、日曆…</button>
-            {adding && (
-              <Popover onClose={closeAdding} className="layouts">
-                <p className="hint">同一份資料，換個方式看或填寫。</p>
-                {(Object.entries(LAYOUTS) as [ViewKind, Layout][]).toSorted(([a], [b]) => /* 有開始又有結束的，最常要的就是甘特圖。 */ (spanned ? Number(b === 'timeline') - Number(a === 'timeline') : 0)).map(([kind, l]) => (
-                  <button key={kind} onClick={() => { setAdding(false); setModal({ type: 'layout', kind }) }}><strong><ViewIcon kind={kind} /><span>{l.label}</span>{l.also && `（${l.also}）`}</strong><span className="hint">{l.hint}</span></button>
-                ))}
-                {table.can.insert && <button onClick={() => { setAdding(false); setModal({ type: 'newForm' }) }}><strong><ViewIcon kind="form" />表單</strong><span className="hint">一頁一筆，讓同事照著填</span></button>}
-                {canCreate && <button onClick={() => { setAdding(false); setModal({ type: 'plan' }) }}><strong><ViewIcon kind="chart" />在圖上畫計畫</strong><span className="hint">還沒有資料也可以：拖出每個月的數字，自動存成一張新表</span></button>}
-                <button onClick={() => { setAdding(false); setModal({ type: 'newView' }) }}><strong><ViewIcon kind="grid" />表格</strong><span className="hint">把目前的篩選、排序與隱藏的欄位存起來</span></button>
-              </Popover>
-            )}
-          </div>}
-        </ViewTabs>
+        {!inTitle && switcher}
         {isForm ? (
           <div className="toolbar">
             <button className="tool" onClick={() => setModal({ type: 'editForm' })}>修改表單</button>
