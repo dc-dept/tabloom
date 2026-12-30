@@ -201,3 +201,25 @@ test('正在讀新內容時自己改好了一格：讀到的是改之前的，�
     await world.close()
   }
 })
+
+test('原本的設定還沒讀到時不能先選，選好的才不會被蓋掉', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(8000)
+    await page.locator('.sidebar').getByText('工作', { exact: true }).click()
+    await page.getByRole('heading', { name: '工作' }).waitFor()
+    await page.evaluate(() => {
+      const real = window.fetch
+      window.fetch = async (...args) => { const response = await real(...args); if (String(args[0]).endsWith('/gate')) await new Promise((done) => setTimeout(done, 1500)); return response }
+    })
+    await page.getByLabel('表格選項').click()
+    await page.getByRole('button', { name: /^修改要先經過同意/ }).click()
+    await page.getByLabel('只有這幾欄').click()
+    await page.waitForTimeout(2000)
+    expect(await page.getByLabel('只有這幾欄').isChecked()).toBe(true)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
