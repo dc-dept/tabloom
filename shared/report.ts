@@ -1,8 +1,12 @@
-import { canChartTotal, canGroup, periodRange, type Field, type FieldKind, type Goal, type Look, type Table, type Tile, type Total, type View, type ViewConfig } from './types.ts'
+import { canChartTotal, canGroup, periodRange, type Field, type FieldKind, type Goal, type Look, type Table, type Tile, type Total, type View, type ViewConfig, type WideConfig } from './types.ts'
 
 // 報告的說法與算法；畫面和定時送出的摘要共用，兩邊的數字與標題才會一樣。
 
 /** 拿掉已不存在的欄位，例如在 tabloom 之外被刪除的。 */
+/** 存起來再讀出來，內容的順序可能不同；照固定的順序排好才比得出有沒有改過。 */
+const tidyWide = ({ rows, column, cells, every, only, sheet, sums, blocks, span }: WideConfig): WideConfig =>
+  ({ rows, column, cells, ...(every && { every }), ...(only && { only }), ...(sheet && { sheet }), ...(sums && { sums }), ...(blocks && { blocks }), ...(span && { span }) })
+
 export function clean(config: ViewConfig, table: Table): ViewConfig {
   const known = (name: string) => table.fields.some((f) => f.name === name)
   const [group, subgroup] = [config.group, config.subgroup].filter((name, i, all) => all.indexOf(name) === i && table.fields.some((f) => f.name === name && canGroup(f.kind)))
@@ -18,6 +22,7 @@ export function clean(config: ViewConfig, table: Table): ViewConfig {
     ...(group && { group, ...(subgroup && { subgroup }), ...(config.folded && { folded: true }) }),
     ...(config.remind && { remind: true }),
     ...(timeline && { timeline: Object.fromEntries((['end', 'lane', 'color', 'wait', 'part', 'mark', 'planStart', 'planEnd'] as const).flatMap((k) => (timeline[k] && known(timeline[k]!) ? [[k, timeline[k]]] : []))) }),
+    ...(config.wide && { wide: tidyWide(config.wide) }),
     ...(config.across && { across: config.across }), ...(tiles && { tiles }), ...(config.note && { note: config.note }),
     ...(chart && { chart: { shape: chart.shape, ...(total && { total: { op: total.op, field: total.field } }), ...(also?.length && { also, ...(chart.whole && { whole: true }) }), ...(chart.split && known(chart.split) && { split: chart.split }), ...(chart.every && { every: chart.every }), ...(chart.flip && { flip: true }), ...(chart.years && { years: true }) } }),
   }

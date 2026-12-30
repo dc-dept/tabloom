@@ -3,6 +3,7 @@ import { limitsOf, LowestDialog, lowestOf } from './LowestDialog.tsx'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { fillIn } from '../../shared/match.ts'
 import { ANNUALS, isComplete, ruleText, adviceKey, MAX_CHANGES, canMatch, periodRange, type Change, type Advice, type Split, type Group, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Rollup, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, isShared, OPS, PERIODS, searchTerms, type SpreadSuggestion, type Totals, type KeyChange, markFilters } from '../../shared/types.ts'
+import { NewWideDialog } from './WideSetup.tsx'
 import { NewAcrossDialog } from './AcrossFields.tsx'
 import { AdviceBar, releasedKeys, wasDeclined, UNIT_WORD } from './Advice.tsx'
 import { ViewTabs, type Tab } from './ViewTabs.tsx'
@@ -97,7 +98,7 @@ const PAGE = 100
 const greeted = new Set<string>()
 
 const same = (a: ViewConfig, b: ViewConfig) =>
-  a.match === b.match && a.by === b.by && a.group === b.group && a.subgroup === b.subgroup && !a.folded === !b.folded && ['chart', 'timeline', 'tiles', 'note', 'across'].every((k) => JSON.stringify(a[k as 'chart']) === JSON.stringify(b[k as 'chart'])) && ['filters', 'sorts', 'hidden'].every((k) => {
+  a.match === b.match && a.by === b.by && a.group === b.group && a.subgroup === b.subgroup && !a.folded === !b.folded && ['chart', 'timeline', 'tiles', 'note', 'across', 'wide'].every((k) => JSON.stringify(a[k as 'chart']) === JSON.stringify(b[k as 'chart'])) && ['filters', 'sorts', 'hidden'].every((k) => {
     const key = k as 'filters' | 'sorts' | 'hidden'
     return JSON.stringify(a[key]) === JSON.stringify(b[key])
   })
@@ -1408,6 +1409,8 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
                 await saveTiles((now) => ({ tiles: [...now.tiles ?? [], { table: into, view: list.id, list: true }] }))
                 say('放進來了，也存在表格名稱下面，之後點得到', false)
               }}
+              widths={arrangement.widths} onWidths={(w) => arrange({ widths: w })} onTrouble={setError} onWriting={(done) => { queue.last = queue.last.then(() => done) }}
+              onWritten={(undo, text) => { history.record(undo); if (text) say(text, !!undo); else setError(''); if (undo?.remove?.length || undo?.restore?.length) refresh() }}
               onShift={(update, done, also) => history.apply({ update }).then(({ skipped }) => { say(done + leftOut(skipped)); if (also && !skipped) setNotice({ text: done, undo: true, also }); refresh() }, fail)} />
             </Again>
           </AddOption>
@@ -1751,7 +1754,10 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
       {modal?.type === 'layout' && modal.kind === 'across' && <NewAcrossDialog table={table} tables={tables} onClose={() => setModal(null)} onCreated={async (id, name, mine) => {
         arrive(db, table.name, null, `「${name}」已經存好，${mine ? '只有你看得到' : '大家都看得到'}`); await reload(); go(db, table.name, id)
       }} />}
-      {modal?.type === 'layout' && modal.kind !== 'across' && (
+      {modal?.type === 'layout' && modal.kind === 'wide' && <NewWideDialog table={table} onClose={() => setModal(null)} onCreated={async (id, name, mine) => {
+        arrive(db, table.name, null, `「${name}」已經存好，${mine ? '只有你看得到' : '大家都看得到'}`); await reload(); go(db, table.name, id)
+      }} />}
+      {modal?.type === 'layout' && modal.kind !== 'across' && modal.kind !== 'wide' && (
         <NewViewDialog key={drawn.name} table={drawn} kind={modal.kind} by={drawn === table ? modal.by : undefined} cross={drawn === table ? modal.cross : undefined} measure={drawn === table ? modal.cross?.sum : drawnValue}
           about={modal.kind !== 'chart' ? undefined : details[0] ? (
             <fieldset className="fill-choice"><legend>要畫哪一種？</legend>

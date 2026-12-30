@@ -378,8 +378,8 @@ export const databaseApi = (db: string) => {
     removeTeams: (view: string) => request<object>('DELETE', at('views', view, 'teams')),
     updateView: (id: string, patch: { name?: string; config?: ViewConfig; mine?: false }) => request<View>('PATCH', at('views', id), patch),
     saveLayout: (table: string, layout: Arrangement) => request('PUT', at('tables', table, 'layout'), layout),
-    wide: (table: string, q: Condition & { within?: Filter[]; search: string; wide: WideConfig; limit: number; offset: number }, signal?: AbortSignal) => request<WidePage>('POST', at('tables', table, 'wide'), { ...q, clock: clock() }, signal),
-    changeWide: (table: string, wide: WideConfig, edits: WideEdit[]) => changed(request<WideResult>('POST', at('tables', table, 'wide', 'changes'), { wide, edits, clock: clock() })),
+    wide: (table: string, q: Condition & { within?: Filter[]; search: string; wide: WideConfig; sheet?: string | null; at?: string; limit: number; offset: number }, signal?: AbortSignal) => request<WidePage>('POST', at('tables', table, 'wide'), { ...q, clock: clock() }, signal),
+    changeWide: (table: string, change: { wide: WideConfig; sheet?: string | null; fixed?: { field: string; value: string }[]; edits: WideEdit[] }) => changed(request<WideResult>('POST', at('tables', table, 'wide', 'changes'), { ...change, clock: clock() })),
     chart: (table: string, { match, filters, within }: Condition & { within?: Filter[] }, search: string, by: string, chart: Omit<ChartConfig, 'shape'>, signal?: AbortSignal) =>
       request<ChartData>('POST', at('tables', table, 'chart'), { match, filters, within, search, by, chart, clock: clock() }, signal),
     saveLook: (table: string, field: string, look: Look) => request('PUT', at('tables', table, 'fields', field, 'look'), look),

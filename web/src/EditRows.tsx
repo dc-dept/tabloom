@@ -63,7 +63,7 @@ export function EditCell({ table, field, row, mark, open, onEdit }: { table: Tab
 }
 
 /** 圖上一塊底下的每一筆，直接在旁邊改；圖留在原地跟著更新。first 是最可能要改的欄位。 */
-export function EditRows({ table, query, picks, name, first, onEdit, onClose }: { table: Table; query: LayoutProps['query']; picks?: ChartPick[]; name: string; first: (string | undefined)[]; onEdit: Edit; onClose: () => void }) {
+export function EditRows({ table, query, picks, name, first, onEdit, onAdd, onClose }: { table: Table; query: LayoutProps['query']; picks?: ChartPick[]; name: string; first: (string | undefined)[]; onEdit: Edit; /** 在這一塊再加一筆。 */ onAdd?: () => void; onClose: () => void }) {
   const [limit, setLimit] = useState(STEP)
   const [find, setFind] = useState('')
   const amount = table.fields.find((f) => f.name === first[0] && f.kind === 'number')
@@ -80,7 +80,7 @@ export function EditRows({ table, query, picks, name, first, onEdit, onClose }: 
     <aside className="pick edit-rows" aria-label={`改「${name}」的資料`}>
       <header><div><h2>{name}</h2>{page && amount && !isBorrowed(amount) && page.total > 1 && <strong>「{amount.name}」合計 {Number(page.totals[amount.name] ?? 0).toLocaleString()}</strong>}</div><button className="link" aria-label="收起，關閉這份清單" onClick={onClose}>收起</button></header>
       {error && <p className="error" role="alert">{error}</p>}
-      <Hint>{page ? `「${table.name}」裡的 ${page.total.toLocaleString()} 筆。點一下內容就能改，改完圖會跟著變。` : '讀取中…'}</Hint>
+      <Hint>{page ? `「${table.name}」裡的 ${page.total.toLocaleString()} 筆。點一下內容就能改，改完${onAdd ? '格子' : '圖'}會跟著變。` : '讀取中…'}</Hint>
       {(all.current > 5 || find) && <input type="search" aria-label="找其中一筆" placeholder="找其中一筆" value={find} onChange={(e) => setFind(e.target.value)} />}
       <ul>{page?.rows.map((row) => (
         <li key={row.id} className="card">
@@ -89,6 +89,7 @@ export function EditRows({ table, query, picks, name, first, onEdit, onClose }: 
         </li>
       ))}</ul>
       {page && page.total > page.rows.length && limit < 500 && <button className="link" onClick={() => setLimit(Math.min(500, limit + STEP))}>再顯示 {Math.min(STEP, page.total - page.rows.length)} 筆</button>}
+      {onAdd && <button className="link" onClick={onAdd}>＋ 這裡再加一筆</button>}
     </aside>
   )
 }

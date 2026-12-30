@@ -110,7 +110,7 @@ export const isBorrowed = (f: Field) => !!(f.lookup || f.rollup || f.cell || f.l
 /** 可以設定要負責人同意才能改的欄位；算出來與帶出來的跟著原本的那一欄。 */
 export const canGate = (f: Field) => !!f.cell || (!isBorrowed(f) && !f.formula)
 /** 可以從連結對象帶出來的欄位。對方也是帶出來或統計來的也可以，所以能一層一層往外接。 */
-export const canLookUp = (f: Field) => !f.primaryKey && !f.cell && !f.days && f.kind !== 'other' && f.kind !== 'masked'
+export const canLookUp = (f: Field) => !f.primaryKey && !f.cell && !f.days && !['other', 'masked', 'image', 'file'].includes(f.kind)
 
 /** 加、減、乘、除；日期的加減是天數，to 是到另一個日期相差多久（日期算天數，日期時間算小時）。 */
 export type FormulaOp = '+' | '-' | '*' | '/' | 'to'

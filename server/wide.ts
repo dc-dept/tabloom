@@ -134,7 +134,7 @@ export async function readWide(db: Db, cat: Catalog, table: Table, q: Asked, vie
         select ${key} as k, ${col} as c, ${pk} as id${value} ${from} and ${key} = any(${params.add([...at.keys()])}::text[])) x group by grouping sets ((k, c), (k))`,
       values: params.values, rowMode: 'array',
     })
-    const all = new Map((await getRows(db, cat, part(cat, table, cells), got.flatMap((r) => (r.at(-1) ? [] : r[3])))).map((r) => [r.id, r]))
+    const all = new Map((await getRows(db, cat, part(cat, table, [...cells, column]), got.flatMap((r) => (r.at(-1) ? [] : r[3])))).map((r) => [r.id, r]))
     for (const [line, c, count, ids, ...sums] of got) {
       const i = place.get(c)
       if (sums.pop()) out[at.get(line)!]!.sums = named(sums)

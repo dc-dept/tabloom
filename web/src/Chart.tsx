@@ -2,6 +2,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { canChartTotal, canGroup, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type ChartShape, type Condition, type Every, type Field, type Filter, halvesOf, periodRange, type RollupOp, type Table, type Row } from '../../shared/types.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
 import { dateText, groupDigits, numberText } from '../../shared/look.ts'
+import { everyKey } from '../../shared/wide.ts'
 import { useApi } from './api.ts'
 import { display, groupText, noStars, optionHue, rowTitle, toLocalInput, totalLabel } from './format.ts'
 import { Again, useRows, type LayoutProps } from './layout.ts'
@@ -49,27 +50,12 @@ const cut = (s: string, width: number) => {
   return `${text}…`
 }
 
-function everyText(key: string, every: Every, by: Field) {
+export function everyText(key: string, every: Every, by: Field) {
   if (every === 'year') return by.look?.style === 'roc' ? `民國 ${Number(key.slice(0, 4)) - 1911} 年` : `${key.slice(0, 4)} 年`
   const day = dateText(key, by.look?.style === 'roc' ? by.look : undefined)
   // 一月、四月、七月、十月開始的那一季。
   if (every === 'quarter') return `${day.split('/')[0]} 第 ${Math.ceil(Number(key.slice(5, 7)) / 3)} 季`
   return every === 'month' ? day.replace(/\/\d\d$/, '') : every === 'week' ? `${day} 起` : day
-}
-
-/** 日期中間沒有資料的月份也要畫出來，否則會以為是連續的。 */
-function everyKey(from: string, to: string, every: Every): string[] {
-  const keys: string[] = []
-  const d = new Date(`${from}T00:00:00Z`)
-  for (let i = 0; i < 400; i++) {
-    const key = d.toISOString().slice(0, 10)
-    if (key > to) return keys
-    keys.push(key)
-    if (every === 'year') d.setUTCFullYear(d.getUTCFullYear() + 1)
-    else if (every === 'month' || every === 'quarter') d.setUTCMonth(d.getUTCMonth() + (every === 'month' ? 1 : 3))
-    else d.setUTCDate(d.getUTCDate() + (every === 'week' ? 7 : 1))
-  }
-  return []
 }
 
 /** 把伺服器給的結果整理成要畫的樣子。 */
