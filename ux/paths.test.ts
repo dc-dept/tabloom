@@ -785,7 +785,10 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await head('說明').locator('.resizer').scrollIntoViewIfNeeded()
     // 停下來後會對齊欄位的邊緣。
     await p.page.waitForTimeout(300)
+    // 存好才重新整理，不然瀏覽器會取消還沒送完的那一次。
+    const saved = p.page.waitForResponse((r) => r.url().endsWith('/layout') && r.ok())
     await p.slide(head('說明').locator('.resizer'), head('說明').locator('.resizer'), 120)
+    await saved
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-layout.png` })
     // 重新整理後還在。
     await expect.poll(async () => { await p.page.reload(); return (await head('說明').boundingBox())?.width }).toBeGreaterThan(260)
