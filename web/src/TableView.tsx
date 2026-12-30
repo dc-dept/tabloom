@@ -83,6 +83,8 @@ import { dateText } from '../../shared/look.ts'
 import { showCards, useCards, usePhone, useSide } from './phone.ts'
 import { Peers } from './Peers.tsx'
 import { NotesDialog } from './NotesDialog.tsx'
+import { GuideDialog, HandedNote } from './Handoff.tsx'
+import type { Handed } from '../../shared/handoff.ts'
 import { ReadersDialog } from './Readers.tsx'
 import { copyToClipboard, MenuGroup, MenuItem, Popover, Notices, Said } from './ui.tsx'
 import { AddOption, LinkedTables } from './ValueInput.tsx'
@@ -111,7 +113,7 @@ type Next = { text: string; href: string } | { text: string; copy: string } | { 
 /** 自己看得到的範圍，用一句話說明。 */
 const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
 
-type Modal = { type: 'automate' } | { type: 'readers' } | { type: 'gate'; field?: Field } | { type: 'cross'; by: string; sub: string; groups: Group[]; title: string } | { type: 'lowest'; by: string; price: string; limits: Field[] } | { type: 'hand'; field: Field; name: string; since?: string } | { type: 'part'; field: Field } | { type: 'copy' | 'merge'; rows: Row[] } | { type: 'plan'; into?: boolean } | { type: 'series' } | { type: 'spread'; start?: SpreadSuggestion; field?: Field; /** 正要畫圖：整理好就接著畫。 */ draw?: boolean } | { type: 'unspread'; field: Field } | { type: 'field'; field: Field | null; name?: string; computing?: boolean; bringing?: string; remove?: boolean; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 畫成對照表：上面那一排是什麼、加總哪一欄。 */ cross?: { split: string; sum?: string }; /** 建好後放進正在看的報告。 */ into?: boolean; /** 有明細時，畫這張表自己的。 */ own?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'next'; rows: Row[] } | { type: 'bulk'; rows: Row[]; field?: Field; /** 要新增來編號的那一欄。 */ name?: string; /** 直接登記成繳清了。 */ settle?: boolean } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'newView'; /** 不是存目前的畫面，而是存這樣的篩選。 */ name?: string; config?: ViewConfig } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'delivery' } | { type: 'print' } | { type: 'replace'; field?: Field; dropped?: string[] } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' } | { type: 'past' }
+type Modal = { type: 'guide' } | { type: 'automate' } | { type: 'readers' } | { type: 'gate'; field?: Field } | { type: 'cross'; by: string; sub: string; groups: Group[]; title: string } | { type: 'lowest'; by: string; price: string; limits: Field[] } | { type: 'hand'; field: Field; name: string; since?: string } | { type: 'part'; field: Field } | { type: 'copy' | 'merge'; rows: Row[] } | { type: 'plan'; into?: boolean } | { type: 'series' } | { type: 'spread'; start?: SpreadSuggestion; field?: Field; /** 正要畫圖：整理好就接著畫。 */ draw?: boolean } | { type: 'unspread'; field: Field } | { type: 'field'; field: Field | null; name?: string; computing?: boolean; bringing?: string; remove?: boolean; connect?: { to: string; many?: boolean; typed?: boolean } } | { type: 'rules'; field?: Field; kind?: NewRule['kind'] } | { type: 'layout'; kind: ViewKind; by?: string; /** 畫成對照表：上面那一排是什麼、加總哪一欄。 */ cross?: { split: string; sum?: string }; /** 建好後放進正在看的報告。 */ into?: boolean; /** 有明細時，畫這張表自己的。 */ own?: boolean } | { type: 'look'; field: Field } | { type: 'notes'; field?: Field } | { type: 'marks'; field?: Field } | { type: 'next'; rows: Row[] } | { type: 'bulk'; rows: Row[]; field?: Field; /** 要新增來編號的那一欄。 */ name?: string; /** 直接登記成繳清了。 */ settle?: boolean } | { type: 'split'; field?: Field; start?: Split } | { type: 'renameTable' | 'deleteTable' | 'renameView' | 'deleteView' | 'import' | 'trash' | 'newForm' | 'editForm' | 'shareForm' } | { type: 'newView'; /** 不是存目前的畫面，而是存這樣的篩選。 */ name?: string; config?: ViewConfig } | { type: 'remind'; date?: string } | { type: 'teams' } | { type: 'delivery' } | { type: 'print' } | { type: 'replace'; field?: Field; dropped?: string[] } | { type: 'check' } | { type: 'askPeople'; /** 剛改好的內容要再看一眼的地方。 */ note?: { text: string; row: Row } } | { type: 'myRows' } | { type: 'recent' } | { type: 'past' }
 
 /** 剛好同時改到的不蓋掉，但要說出來。 */
 /** 哪一欄的合計、照哪個日期算哪段時間。 */
@@ -119,7 +121,7 @@ type Month = { by: string; total: string; during: string }
 const leftOut = (skipped = 0) => (skipped ? `。其中 ${skipped} 筆剛被同事改過，沒有動` : '')
 
 
-export function TableView({ quiet, waiting, onReview, onMyAi, onFind, me, onInvite, canCreate, start, db, manager, table, view, openId, openField, tables, reload, onPasteData }: { /** 停下來沒人改，要問負責的我。 */ quiet?: Quiet; /** AI 想在這張表做、等我確認的。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; onMyAi: () => void; /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 要看那一筆的哪一欄。 */ openField?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string, check?: boolean) => void }) {
+export function TableView({ handed, onSaw, quiet, waiting, onReview, onMyAi, onFind, me, onInvite, canCreate, start, db, manager, table, view, openId, openField, tables, reload, onPasteData }: { /** 剛交到我手上。 */ handed?: Handed; onSaw: () => void; /** 停下來沒人改，要問負責的我。 */ quiet?: Quiet; /** AI 想在這張表做、等我確認的。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; onMyAi: () => void; /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 要看那一筆的哪一欄。 */ openField?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string, check?: boolean) => void }) {
   const api = useApi()
   const phone = usePhone(), side = useSide()
   const head = useRef<HTMLElement>(null)
@@ -1269,6 +1271,7 @@ export function TableView({ quiet, waiting, onReview, onMyAi, onFind, me, onInvi
                 {table.primaryKey && <MenuItem text="回看某一天的樣子" hint="整張表那天的內容，和現在並排比較" onClick={() => { setMenu(false); setModal({ type: 'past' }) }} />}
                 {table.can.delete && table.restorable && <MenuItem text="最近刪除的資料" hint={manager === null ? '你和同事刪除的資料，7 天內都能救回來' : '你刪除的資料，7 天內都能救回來'} onClick={() => { setMenu(false); setModal({ type: 'trash' }) }} />}
                 <MenuGroup text="管理這張表" />
+                {keeper && <MenuItem text="看懂這張表" hint="誰在用、固定要做的事、還沒處理的" onClick={() => { setMenu(false); setModal({ type: 'guide' }) }} />}
                 {table.can.alter && table.primaryKey && <MenuItem text={`避免重複或撞期${ruled.length ? `（正在擋 ${ruled.length} 種）` : ''}`} hint={ruled.length ? `正在擋：${ruled.map(ruleText).join('、')}` : '先列出現在重複的，之後也不能再登記兩次'} onClick={() => { setMenu(false); setModal({ type: 'rules' }) }} />}
                 {keeper && table.primaryKey && <MenuItem text="自動通知、自動新增" hint="狀態一改，就通知同事或加好下一筆" onClick={() => { setMenu(false); setModal({ type: 'automate' }) }} />}
                 {keeper && table.primaryKey && <MenuItem text="請每個人確認自己的資料" hint={table.ask ? '看誰回覆了、哪些要改' : '每個人先看到自己那一筆，按一下就回覆'} onClick={() => { setMenu(false); setModal({ type: 'askPeople' }) }} />}
@@ -1348,7 +1351,8 @@ export function TableView({ quiet, waiting, onReview, onMyAi, onFind, me, onInvi
         {table.ask && keeper && (
           <p className="tip">正在請每個人確認自己的資料。<button className="link" onClick={() => setModal({ type: 'askPeople' })}>看誰回覆了</button></p>
         )}
-        {quiet && !table.check && keeper && !question && <QuietNote table={table} quiet={quiet} me={me} onDone={async (text) => { await reload(); say(text, false) }} />}
+        {handed && keeper && !question && <HandedNote from={handed.from} onOpen={() => { setModal({ type: 'guide' }); onSaw() }} onSaw={onSaw} />}
+        {quiet && !handed && !table.check && keeper && !question && <QuietNote table={table} quiet={quiet} me={me} onDone={async (text) => { await reload(); say(text, false) }} />}
         {table.check?.mine && isStale(table) && keeper && (
           <p className="banner" role="status">輪到你確認「{table.name}」了。看過一遍，內容都對就按一下；有錯的直接改。
             <button className="primary" onClick={() => { api.confirmCheck(table.name).then(reload).then(() => say('謝謝，大家會看到你今天確認過了', false), fail) }}>內容都對</button></p>
@@ -1731,6 +1735,7 @@ export function TableView({ quiet, waiting, onReview, onMyAi, onFind, me, onInvi
         if (modal.draw) setTimeout(() => setModal({ type: 'layout', kind: 'chart' }))
       }} />}
       {modal?.type === 'unspread' && <UnspreadDialog table={table} detail={modal.field.cell!.table} onClose={() => setModal(null)} onDone={async () => { await reload(); say('改回原本的樣子了，內容都還在', false) }} />}
+      {modal?.type === 'guide' && <GuideDialog db={db} table={table} tables={tables} onClose={() => setModal(null)} onGo={(type) => setModal({ type })} />}
       {modal?.type === 'readers' && <ReadersDialog db={db} onClose={() => setModal(null)} />}
       {modal?.type === 'recent' && <RecentDialog db={db} table={table} onClose={() => setModal(null)} onMyAi={onMyAi} onRevertImport={(r) => {
         history.record(r.undo)

@@ -2145,3 +2145,19 @@ th:has(+ .add) > .resizer { right: 0; }
 
 /* 大家在用你的資料。 */
 .shelf.readers a { justify-content: space-between; } .shelf.readers a strong { flex: 0 1 auto; min-width: 0; } .shelf.readers a .hint { flex: 0 1 auto; text-align: right; } .shelf.readers b { font-weight: 600; color: var(--text); }
+
+/* 看懂這張表：四件事一頁看完；要處理的排最前面。 */
+.guide { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 32px; }
+.guide > section { display: grid; gap: 8px; align-content: start; min-width: 0; } .guide > section:first-child { grid-column: 1 / -1; }
+.guide-work { display: flex; flex-wrap: wrap; gap: 8px; } .guide-work button { display: grid; justify-items: start; padding: 10px 16px; border-radius: 12px; background: var(--warn-soft); text-align: left; white-space: normal; } .guide-work button:hover:not(:disabled) { background: var(--warn-soft); outline: 1px solid var(--weft); } .guide-work b { font-size: 24px; line-height: 1.2; }
+.guide-chips, .guide-near { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; } .guide-chips { gap: 6px; } .guide-near a { color: var(--accent); } .guide-note { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.guide-people { display: grid; gap: 6px; } .guide-people li:not(.hint) { display: grid; grid-template-columns: minmax(0, 7em) minmax(30px, 1fr) auto; align-items: center; gap: 10px; }
+.guide-bar { height: 8px; } .guide-bar i { display: block; height: 100%; min-width: 4px; border-radius: 0 4px 4px 0; background: var(--accent); }
+.guide-weeks > div { display: grid; grid-template-columns: repeat(26, minmax(0, 1fr)); gap: 2px; height: 48px; border-bottom: 1px solid var(--line); } .guide-weeks span { display: flex; align-items: end; } .guide-weeks i { width: 100%; border-radius: 3px 3px 0 0; background: var(--accent); } .guide-weeks span:hover i { filter: brightness(1.2); } .guide-weeks p { display: flex; justify-content: space-between; font-size: 12px; }
+.guide-jobs { display: grid; gap: 4px; } .guide-jobs button { white-space: normal; text-align: left; } .guide-jobs small { margin-left: 8px; }
+@media (min-width: 761px) { .dialog:has(.guide) { width: 760px; } .dialog:has(.heirs) { width: 560px; } .guide > section:last-child { grid-area: 2 / 2 / 4; } }
+@media (max-width: 760px) { .guide { grid-template-columns: minmax(0, 1fr); } }
+/* 由誰接手。 */
+.heirs { display: grid; } .heirs li { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.1fr); align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); } .heirs li > span:first-child { display: grid; min-width: 0; overflow-wrap: anywhere; }
+/* 停用一個人之前，先看他負責什麼。 */
+.people li:has(> .leaver) { flex-wrap: wrap; } .leaver { flex: 1 0 100%; display: grid; gap: 6px; }

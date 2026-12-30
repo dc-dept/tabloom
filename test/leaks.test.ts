@@ -432,6 +432,11 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/tables/:table/check': () => each(TABLES, (t) => [[[t]]]),
   'GET /api/databases/:db/tables/:table/care': () => each(TABLES, (t) => [[[t]]]),
   'GET /api/databases/:db/quiet': () => [[[]]],
+  'POST /api/databases/:db/tables/:table/guide': () => each(TABLES, (t) => [[[t], clock]]),
+  'GET /api/databases/:db/handed': () => [[[]]],
+  'POST /api/databases/:db/tables/:table/handed': () => each(TABLES, (t) => [[[t]]]),
+  'GET /api/databases/:db/leaving': () => [[[]]],
+  'PUT /api/databases/:db/leaving': () => each(TABLES, (table) => [[[], { items: [{ table, to: 'ledit@example.com' }] }]]),
   'GET /api/databases/:db/asks': () => [[[]]],
   'GET /api/databases/:db/tables/:table/ask': () => each(TABLES, (t) => [[[t]], ...each(['負責人', '名稱', '薪等'], (f): Attempt[] => [[[t, `?field=${encodeURIComponent(f)}`]]])]),
   'POST /api/databases/:db/tables/:table/ask/answers': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t], { row, ok: false, note: '不是我的' }], [[t], { row, ok: false, note: '', changes: [{ field: '薪等', value: 'x' }] }], [[t], { row, ok: false, note: '', changes: [{ field: '名稱', value: 'x' }] }]])),
@@ -499,7 +504,7 @@ const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
   'GET /api/me': ['open'], 'PUT /api/me/display': ['me', { mode: 'dark', size: 100, density: 'normal', theme: null }], 'PUT /api/brand': ['admin', { name: '', color: null, logo: null }], 'POST /api/login': ['open'], 'GET /api/auth/oidc/login': ['open'],
   'GET /api/backup': ['admin'], 'PUT /api/backup': ['admin'],
   'GET /health': ['open'], 'GET /assistant.json': ['open'], 'POST /api/auth/launch': ['open'], 'POST /api/invite/check': ['open'], 'POST /api/invite/accept': ['open'],
-  'GET /api/users': ['admin'], 'POST /api/users/invite': ['admin', { email: 'owner@example.com', admin: true }], 'PATCH /api/users/:id': ['admin', { active: false, admin: true }],
+  'GET /api/users': ['admin'], 'POST /api/users/invite': ['admin', { email: 'owner@example.com', admin: true }], 'GET /api/users/:id/duties': ['admin'], 'PATCH /api/users/:id': ['admin', { active: false, admin: true }],
   'GET /api/groups': ['me'], 'POST /api/groups': ['admin', { name: 'x' }], 'PATCH /api/groups/:id': ['admin', { name: 'x' }], 'DELETE /api/groups/:id': ['admin'],
   'GET /api/groups/:id/people': ['admin'], 'POST /api/groups/:id/people': ['admin', { emails: ['stranger@example.com'] }], 'DELETE /api/groups/:id/people/:user': ['admin'],
   'GET /api/v1/openapi.json': ['open'], 'GET /api/v1/tables': ['key'], 'POST /api/v1/tables/:table/query': ['key', {}], 'POST /api/v1/tables': ['key', { name: 'x', fields: [{ name: 'x', kind: 'text' }] }],
@@ -603,7 +608,7 @@ async function guarded(who: string) {
 }
 
 // 釘選、看過的、停在哪個畫面、自己在哪一格與關係圖的位置只改到自己的紀錄，不動資料，只能看的人也可以。
-const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram', 'PUT /api/databases/:db/questions', 'PUT /api/databases/:db/tables/:table/last', 'PUT /api/databases/:db/tables/:table/pin', 'PUT /api/databases/:db/folded'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|read|chart|check|match|compare|links|export|ask|fresh|reminders|find|narrow|suspects|recent|news\/seen|notices\/seen|weekly|weekly\/seen|mentions\/seen|past|across|across\/groups)$/.test(r))
+const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram', 'PUT /api/databases/:db/questions', 'PUT /api/databases/:db/tables/:table/last', 'PUT /api/databases/:db/tables/:table/pin', 'PUT /api/databases/:db/folded'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|read|chart|check|match|compare|links|export|ask|fresh|reminders|find|narrow|suspects|recent|news\/seen|notices\/seen|guide|handed|weekly|weekly\/seen|mentions\/seen|past|across|across\/groups)$/.test(r))
 test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內容', async (who) => {
   await build()
   // 說明存在 PostgreSQL 的系統目錄，直接連線的人和表格名稱一樣讀得到，所以只在這裡測從 tabloom 看不看得到。

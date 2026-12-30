@@ -1,7 +1,8 @@
 import { HOME, hosted } from './hosted.ts'
 import { useCallback, useEffect, useState } from 'react'
 import type { Access, Database, Me, Member, Members, Table, SslMode, User } from '../../shared/types.ts'
-import { account, type NewDatabase } from './api.ts'
+import { account, useApi, type NewDatabase } from './api.ts'
+import { Deactivate } from './Handoff.tsx'
 import { useSide } from './phone.ts'
 import { columnsText, LimitDialog } from './LimitDialog.tsx'
 import { useAction } from './dialogs.tsx'
@@ -103,7 +104,7 @@ export const linkOf = (token: string, to?: string) => `${location.origin}/#invit
 /** 先填好要邀請誰、只給看哪張表。 */
 export interface InviteStart { emails: string[]; only?: string; /** 先選好可以做什麼。 */ access?: Access; /** 邀請完關掉時，回到原本在做的事。 */ back?: () => void }
 
-export function MembersDialog({ start, database, tables, me, company, onGroups, onHanded, onAccounts, onClose }: { start?: InviteStart; database: Database; tables: Table[]; me: Me; company: boolean; /** 系統管理員管理有哪些群組。 */ onGroups: () => void; /** 已經交給別人管理。 */ onHanded: () => void; /** 改成給程式使用的帳號。 */ onAccounts: () => void; onClose: () => void }) {
+export function MembersDialog({ onHeirs, start, database, tables, me, company, onGroups, onHanded, onAccounts, onClose }: { /** 決定離開的人負責的表由誰接。 */ onHeirs: (() => void) | null; start?: InviteStart; database: Database; tables: Table[]; me: Me; company: boolean; /** 系統管理員管理有哪些群組。 */ onGroups: () => void; /** 已經交給別人管理。 */ onHanded: () => void; /** 改成給程式使用的帳號。 */ onAccounts: () => void; onClose: () => void }) {
   const [data, setData] = useState<Members | null>(null)
   const [typed, setTyped] = useState(start?.emails.join('\n') ?? '')
   const emails = emailsIn(typed)
@@ -120,6 +121,9 @@ export function MembersDialog({ start, database, tables, me, company, onGroups, 
   const [message, setMessage] = useState('')
   /** 剛移除的同事；他負責的資料可能還沒換人。 */
   const [left, setLeft] = useState('')
+  /** 他負責、要換人的表有幾張。 */
+  const [waiting, setWaiting] = useState(0)
+  const api = useApi()
   const [handing, setHanding] = useState<string | boolean>(false)
   const [limiting, setLimiting] = useState<Member | null>(null)
   const invited = data?.members.find((m) => m.email === link?.email)
@@ -214,6 +218,7 @@ export function MembersDialog({ start, database, tables, me, company, onGroups, 
       {links.length > 0 && <InviteLinks links={links} company={company} onNext={start?.back && onClose} />}
       {data?.superuser && <Hint>連線帳號的權限太大，建議換掉。現在用的是超級使用者帳號。請資料庫管理者另外準備一個一般帳號，做法在 README。</Hint>}
       {message && <p key={message} ref={intoView} className="notice" role="status">{message}</p>}
+      {left && waiting > 0 && <p className="notice" role="status">他負責的 {waiting} 張表要換人。{onHeirs && <button className="link" onClick={onHeirs}>選由誰接手</button>}</p>}
       {left && tables.length > 0 && <Hint className="notice" role="status">已經移除 {left}。他負責的資料還留著，要換人的話：<button className="link" onClick={() => { location.hash = findHref(database.id, left); onClose() }}>看哪些資料寫著他</button></Hint>}
       {!!data?.members.length && <h3>已經在用的人</h3>}
       <ul className="people">
@@ -248,6 +253,7 @@ export function MembersDialog({ start, database, tables, me, company, onGroups, 
               const roles = await account.removeMember(database.id, m.userId)
               setMessage(roles.length ? leftoverText(roles) : '')
               setLeft(m.email)
+              setWaiting((await api.leaving().catch(() => [])).filter((l) => l.who === m.email).length)
               await load()
             }} />}
           </li>
@@ -385,8 +391,8 @@ export function UsersDialog({ me, company, onGroups, onClose }: { me: Me; compan
             <span className="ellipsis">{u.email}{(!u.active || u.admin) && <small className="hint">{u.active ? '系統管理員' : '已停用'}</small>}</span>
             {u.id !== me.id && u.active && <RemoveButton label={`${u.admin ? '取消' : '設為'}系統管理員 ${u.email}`} text={u.admin ? '取消系統管理員' : '設為系統管理員'} confirm={u.admin ? '確定取消' : '他能管理所有帳號，確定'}
               action={async () => { await account.setAdmin(u.id, !u.admin); await load() }} />}
-            {u.id !== me.id && <RemoveButton label={`${u.active ? '停用' : '啟用'} ${u.email}`} text={u.active ? '停用' : '啟用'}
-              action={async () => { await account.setActive(u.id, !u.active); await load() }} />}
+            {u.id !== me.id && (u.active ? <Deactivate user={u.id} email={u.email} onDone={load} />
+              : <RemoveButton label={`啟用 ${u.email}`} text="啟用" action={async () => { await account.setActive(u.id, true); await load() }} />)}
           </li>
         ))}
       </ul>

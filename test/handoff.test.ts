@@ -27,7 +27,7 @@ const leaving = (cookie = owner) => call<Leaving[]>(cookie, 'GET', '/leaving')
 const handed = (cookie: string) => call<Handed[]>(cookie, 'GET', '/handed')
 const keeper = async (table: string) => (await call<{ who: string }>(owner, 'GET', `/tables/${table}/care`)).who
 const active = (who: string, on: boolean) => hit(owner, 'PATCH', `/api/users/${ids[who]}`, { active: on })
-const signIn = async (email: string) => `tabloom_session=${(await tabloom.auth.login(email, 'correct horse battery')).token}`
+const signIn = async (email: string) => `tabloom_session=${(await tabloom.auth.login(email, 'correct horse battery', '')).token}`
 
 beforeAll(async () => {
   await pool.query(`drop schema if exists tabloom cascade; drop schema if exists ${SCHEMA} cascade; create schema ${SCHEMA}`)

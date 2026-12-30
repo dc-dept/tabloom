@@ -1,6 +1,7 @@
 import type { ReadersPage } from '../../shared/readers.ts'
 import type { AcrossConfig, AcrossGroups, AcrossPage } from '../../shared/across.ts'
 import { createContext, useContext } from 'react'
+import type { Duties, Guide, Handed, Leaving } from '../../shared/handoff.ts'
 import type { Care, Quiet, Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion } from '../../shared/types.ts'
 
 import type { Brand, Display } from '../../shared/theme.ts'
@@ -129,6 +130,7 @@ export const account = {
 
   /** 自己負責的資料庫有哪些要決定。 */
   questions: () => request<Asked[]>('GET', '/questions'),
+  duties: (id: string) => request<Duties>('GET', `/users/${id}/duties`),
   about: (id: string) => request<About>('GET', path('databases', id, 'about')),
   saveAbout: (id: string, about: AboutInput) => request('PUT', path('databases', id, 'about'), about),
   keepDatabase: (id: string) => request('POST', path('databases', id, 'kept')),
@@ -325,6 +327,11 @@ export const databaseApi = (db: string) => {
     confirmCheck: (table: string) => request<object>('POST', at('tables', table, 'check')),
     care: (table: string) => request<Care>('GET', at('tables', table, 'care')),
     quiet: () => request<Quiet[]>('GET', at('quiet')),
+    guide: (table: string) => request<Guide>('POST', at('tables', table, 'guide'), clock()),
+    handed: () => request<Handed[]>('GET', at('handed')),
+    sawHanded: (table: string) => request<object>('POST', at('tables', table, 'handed')),
+    leaving: () => request<Leaving[]>('GET', at('leaving')),
+    assign: (items: { table: string; to: string }[]) => changed(request<object>('PUT', at('leaving'), { items })),
     /** AI 送來、等本人確認的修改。 */
     aiChanges: (after?: string) => request<AiNews>('GET', `${at('ai-changes')}${after ? `?after=${after}` : ''}`),
     aiChange: (id: string) => request<KeyPreview>('GET', at('ai-changes', id)),
