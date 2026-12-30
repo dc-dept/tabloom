@@ -2482,8 +2482,8 @@ test('手機上可以就地新增選項、一按填今天，新增的被篩選�
     await page.locator('.sidebar').getByText('滅火器', { exact: true }).click()
     await page.getByRole('button', { name: '滅火器 02' }).click()
     const panel = page.locator('.panel')
-    // 選項少時直接列出來；要加新的，按「其他…」就能打字。
-    await panel.getByRole('button', { name: '其他…' }).first().click()
+    // 選項少時直接列出來；要加新的，按「＋ 別的…」就能打字。
+    await panel.getByRole('button', { name: '＋ 別的…' }).first().click()
     await page.keyboard.insertText('要換')
     await page.getByText('＋ 新增選項「要換」').click()
     await panel.getByRole('button', { name: '今天' }).click()
@@ -7745,4 +7745,29 @@ test('手機篩日期、一起改日期時畫面都放得下；貼上資料時�
     expect(await asking.evaluate((e) => [getComputedStyle(e).display, getComputedStyle(e).color === getComputedStyle(document.body).color])).toEqual(['table-row', true])
     await page.getByRole('button', { name: '新增「備註」欄位，再看一次' }).waitFor()
   } finally { await world.close() }
+})
+
+test('行事曆的長條放在自己蓋住的那幾天上也會移；選項清單裡看得到怎麼新增', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await TASKS.find((t) => t.id === '畫行事曆')!.before!(world.call, world.pool)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('裝修工程', { exact: true }).click()
+    // 挑選時不用猜：最後一項就是新增。
+    await page.locator('.grid tbody tr').filter({ hasText: '驗收' }).getByText('林小姐').dblclick()
+    await page.getByText('＋ 新增別的選項…').click(); await typeText(page, '吳先生'); await page.keyboard.press('Enter')
+    await page.locator('.grid tbody tr').filter({ hasText: '驗收' }).getByText('吳先生').waitFor()
+    await page.getByRole('button', { name: '＋ 圖表、日曆…' }).click()
+    await page.locator('.layouts').getByText('日曆', { exact: true }).click()
+    await page.getByRole('button', { name: '建立日曆' }).click()
+    await page.locator('dialog').waitFor({ state: 'detached' })
+    await page.getByRole('button', { name: '下個月' }).click()
+    // 1/11 到 1/13 的搬遷，從 11 日拖到 13 日：名稱寫過了 12、13 日，以前會被當成放回原處。
+    const at = async (day: string) => { const r = (await page.locator(`[data-day="${day}"]`).first().boundingBox())!; return r.x + r.width / 2 }
+    const bar = (await page.locator('[data-day="2027-01-11"] .span', { hasText: '搬遷' }).boundingBox())!, y = bar.y + 8
+    const x = await at('2027-01-11'), to = await at('2027-01-13')
+    await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move((x + to) / 2, y, { steps: 5 }); await page.mouse.move(to, y, { steps: 5 }); await page.mouse.up()
+    await page.getByText('已把「搬遷」改到 2027/01/13 到 2027/01/15').waitFor()
+  } finally { await page.context().close(); await world.close() }
 })

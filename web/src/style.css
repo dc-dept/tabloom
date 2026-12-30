@@ -646,7 +646,8 @@ html, body { overscroll-behavior-x: none; }
 .days > li:hover .day .icon, .day .icon:focus-visible { opacity: 1; }
 @media (hover: none) { .day .icon { opacity: 1; } }
 /* 名稱寫在第一天那一格，最多寫到最後一天，不蓋到別人的日子。 */
-.span .ellipsis { display: block; } .span:has(.ellipsis) { position: relative; z-index: 1; }
+/* 名稱會寫過後面幾天；不擋滑鼠，抓的、放的才是真正那一天。 */
+.span .ellipsis { display: block; pointer-events: none; } .span:has(.ellipsis) { position: relative; z-index: 1; }
 .span { flex: none; height: 24px; margin: 0 -4px 0 -5px; padding: 0 7px; border: 0; border-radius: 0; background: var(--tint, var(--accent-soft)); color: var(--text); font-size: 13px; text-align: left; cursor: grab; }
 .span[data-first] { margin-left: 0; border-radius: 5px 0 0 5px; } .span[data-last] { margin-right: 0; border-radius: 0 5px 5px 0; } .span[data-first][data-last] { border-radius: 5px; } .span-gap { flex: none; height: 24px; }
 .month > header select { width: auto; } .month > h2 { margin: 14px 0 0; font-size: 16px; }
