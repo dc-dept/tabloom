@@ -70,6 +70,7 @@ test('選了一塊再打字：Ctrl+A、拖曳、按 Shift 都寫在原本那一�
     const now = async () => (await world.pool.query<{ v: string }>('select "故障" as v from "報修" order by "單號"').catch(() => world.pool.query<{ v: string }>('select "故障" as v from demo."報修" order by "單號"'))).rows.map((r) => r.v)
     const write = async (text: string) => { await typeText(page, text); await page.keyboard.press('Enter'); await cell(text).waitFor() }
     await cell('壞1').click(); await page.keyboard.press('ControlOrMeta+a'); await write('全選後')
+    await page.getByText('✓ 已存好').waitFor()
     await expect.poll(now).toEqual(['全選後', '壞2', '壞3', '壞4', '壞5'])
     await cell('壞2').click(); await page.keyboard.press('Shift+ArrowDown'); await page.keyboard.press('Shift+ArrowDown'); await write('按Shift後')
     await expect.poll(now).toEqual(['全選後', '按Shift後', '壞3', '壞4', '壞5'])

@@ -1,5 +1,5 @@
 import { NEVER, type Field, type Table, type Total } from '../shared/types.ts'
-import type { Reader } from './data.ts'
+import type { DataQuery, Reader } from './data.ts'
 
 // 給 AI 的每個結果都附上來源：哪張表、誰負責、多久前更新、能不能放心引用。
 // 看不到的只說「可能有看不到的」，而且不管實際上有沒有都說一樣的話，才不會洩漏那筆資料存在。
@@ -72,4 +72,29 @@ export function totalText(f: Field, op: Total, value: string | number | null) {
   if (value === null) return `「${f.name}」沒有填過，算不出${name.replace('是', '')}`
   if (['checked', 'filled', 'empty'].includes(op)) return `「${f.name}」${name}有 ${grouped(String(value))} 筆`
   return `「${f.name}」${name} ${f.kind === 'number' ? numberText(f, value) : value}${op === 'avg' ? '（空白的不算）' : ''}`
+}
+
+/** 連結太長時很容易抄錯，這時只連到那張表。 */
+const LONGEST = 1_500
+/**
+ * 把查的條件放進連結，打開就是那幾筆。只有問的人自己寫的條件，沒有結果；打開時用打開的人自己的權限重新查。
+ * 寫成一小段英數字，AI 照抄時才不容易斷掉。
+ */
+export function answerCode({ match, filters, related, days, search, sorts, totals, groupBy }: DataQuery): string | undefined {
+  const q = [filters?.map((f) => [f.field, f.op, ...(f.value === undefined ? [] : [f.value])]), match === 'any' ? 1 : 0, search?.trim() || 0, totals?.map((t) => [t.field, t.op]), groupBy, sorts?.map((x) => [x.field, x.desc ? 1 : 0]), related, days]
+    .map((part) => (Array.isArray(part) && !part.length ? 0 : part ?? 0))
+  if (!q.some((part, i) => i !== 1 && part)) return undefined
+  while (!q.at(-1)) q.pop()
+  const code = Buffer.from(JSON.stringify(q)).toString('base64url')
+  return code.length > LONGEST ? undefined : code
+}
+/** 讀回來的還沒檢查過，要再照 query_table 的格式看一次。抄壞了的是 null。 */
+export function readAnswer(code: string): unknown {
+  try {
+    const [filters, any, search, totals, groupBy, sorts, related, days] = JSON.parse(Buffer.from(code, 'base64url').toString('utf8')) as any[]
+    return {
+      ...(filters && { filters: filters.map(([field, op, value]: unknown[]) => ({ field, op, ...(value !== undefined && { value }) })) }), ...(any && { match: 'any' }), ...(search && { search }),
+      ...(totals && { totals: totals.map(([field, op]: unknown[]) => ({ field, op })) }), ...(groupBy && { groupBy }), ...(sorts && { sorts: sorts.map(([field, desc]: unknown[]) => ({ field, desc: !!desc })) }), ...(related && { related }), ...(days && { days }),
+    }
+  } catch { return null }
 }

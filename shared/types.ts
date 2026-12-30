@@ -483,6 +483,15 @@ export interface Report {
 }
 /** 透過 AI 查不到的：缺哪一類資料。不帶是誰問的，也不帶時間；table 是 null 表示沒有哪張表合適，只有管理者看得到。 */
 export interface Missing { id: string; table: string | null; note: string; /** 他自己在畫面上寫的，不是 AI 替他說的。 */ person?: boolean }
+/** 我說過少了的，現在找得到了；at 是第幾張收據。 */
+export interface Arrived { at: number; table: string; note: string }
+/** 打開 AI 附的連結時看到的：那個答案怎麼說，以及算進去的是哪幾筆。 */
+export interface AnswerShown {
+  said: string; /** 分組時每一組的結果。 */ groups: string[]; total: number
+  match: 'all' | 'any'; filters: Filter[]; search: string; sorts: Sort[]; group?: string
+  /** 畫面上的篩選做不到的條件，直接指定是哪幾筆。 */ ids?: string[]
+  /** 筆數太多，指定不了，下面是整張表。 */ whole?: true
+}
 export type Settled = 'applied' | 'done' | 'kept'
 /** 留言時要讓誰看到、要不要通知他。fields 是寫的人知道對方看不到、也確認過沒有寫到的欄位。 */
 export interface CommentTo { user: string; mention: boolean; fields: string[] }

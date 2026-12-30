@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
+import { readAnswer } from '../server/source.ts'
 import { judge, openBank, QUESTIONS } from '../ux/answers/bank.ts'
 
 // AI 的回答對得回來源：核對工具擋得住什麼、每個結果附的來源對不對。會清空測試資料庫，說明見 api.test.ts。
@@ -128,7 +129,8 @@ test('照抄來源說明、欄位說明寫的單位、編號，都不會被誤�
 })
 
 test('看不到的和不存在的，回答一模一樣；看得到全部的才會說沒有', async () => {
-  const ask = async (id: string) => JSON.stringify(await bank.tool('query_table', { table: '合約', filters: [{ field: '編號', op: 'is', value: id }] })).replaceAll(id, '〇')
+  // 連結裡放的是他自己寫的條件，還原後再比，才看得出有沒有多帶別的。
+  const ask = async (id: string) => JSON.stringify(await bank.tool('query_table', { table: '合約', filters: [{ field: '編號', op: 'is', value: id }] })).replace(/answer=([\w-]+)/g, (_, code: string) => encodeURIComponent(JSON.stringify(readAnswer(code)))).replaceAll(id, '〇')
   expect(await ask('CT-011')).toBe(await ask('CT-099'))
   expect(JSON.parse(await ask('CT-011')).nothing).toEqual({ reason: 'maybe_not_visible', say: expect.stringContaining('不能說沒有這筆資料') })
   const row = (id: string) => bank.tool('get_row', { table: '合約', id }).then(() => 'x', (e: Error) => e.message.replaceAll(id, '〇'))

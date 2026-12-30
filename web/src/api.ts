@@ -9,7 +9,7 @@ import { createContext, useContext } from 'react'
 import type { Impact, NewPlan, PlanNotice } from '../../shared/impact.ts'
 import type { Duties, Guide, Handed, Leaving } from '../../shared/handoff.ts'
 import type { Unseen } from '../../shared/similar.ts'
-import type { Attached, Settled, IdleAction, Missing, Care, Quiet, WideConfig, WideEdit, WidePage, WideResult, Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, TableStage, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion, PlaygroundPlan, WatchList, WatchMail, WatchNews, StaleDraft } from '../../shared/types.ts'
+import type { AnswerShown, Arrived, Attached, Settled, IdleAction, Missing, Care, Quiet, WideConfig, WideEdit, WidePage, WideResult, Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, TableStage, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion, PlaygroundPlan, WatchList, WatchMail, WatchNews, StaleDraft } from '../../shared/types.ts'
 
 import type { BooksDone, BooksRequest } from '../../shared/moving.ts'
 import type { Brand, Display } from '../../shared/theme.ts'
@@ -41,12 +41,15 @@ const act = (method: string, path: string) => { if (method !== 'GET' && path.sta
 export const FOLLOWED = 'tabloom:followed'
 /** 剛才的修改自動做了什麼，內容在 detail。 */
 export const AUTOMATED = 'tabloom:automated'
+/** 自己的修改存好了；CHANGED 是連同事改的也會發出。 */
+export const SAVED = 'tabloom:saved'
 /** 還沒存完的修改。存檔途中就換到別張表時，那張表要等存完再查一次。 */
 export const saving = new Set<Promise<unknown>>()
 const changed = <T>(done: Promise<T>) => {
   saving.add(done)
   return done.finally(() => saving.delete(done)).then((r) => {
     dispatchEvent(new Event(CHANGED))
+    dispatchEvent(new Event(SAVED))
     const { proposed, undo } = (r ?? {}) as { proposed?: number; undo?: { update?: unknown[]; remove?: unknown[] } | null }
     if (proposed) dispatchEvent(new CustomEvent<ProposedDetail>(PROPOSED, { detail: { count: proposed, some: !!(undo?.update?.length || undo?.remove?.length) } }))
     const automated = (r as { automated?: Automated[] } | null)?.automated
@@ -441,7 +444,8 @@ export const databaseApi = (db: string) => {
     reopenReport: (id: string) => changed(request<object>('POST', at('reports', id, 'done'), { undo: true })),
     /** 同事透過 AI 查不到的。 */
     missing: () => request<Missing[]>('GET', at('missing')),
-    addMissing: (table: string | null, note: string) => changed(request<object>('POST', at('missing'), { table, note })),
+    addMissing: (table: string | null, note: string) => changed(request<{ receipt: string }>('POST', at('missing'), { table, note })),
+    arrivedMissing: (receipts: string[]) => request<Arrived[]>('POST', at('missing', 'arrived'), { receipts }),
     settleMissing: (id: string, undo = false) => changed(request<object>('POST', at('missing', id, 'done'), { undo })),
     sawReports: (ids: string[]) => changed(request<object>('POST', at('reports', 'seen'), { ids })),
     comments: (table: string, row: string) => request<RowComment[]>('GET', at('tables', table, 'rows', row, 'comments')),
@@ -500,6 +504,7 @@ export const databaseApi = (db: string) => {
     removeTeams: (view: string) => request<object>('DELETE', at('views', view, 'teams')),
     updateView: (id: string, patch: { name?: string; config?: ViewConfig; mine?: false }) => request<View>('PATCH', at('views', id), patch),
     saveLayout: (table: string, layout: Arrangement) => request('PUT', at('tables', table, 'layout'), layout),
+    answer: (table: string, code: string) => request<AnswerShown>('POST', at('tables', table, 'answer'), { code }),
     wide: (table: string, q: Condition & { within?: Filter[]; search: string; wide: WideConfig; sheet?: string | null; at?: string; limit: number; offset: number }, signal?: AbortSignal) => request<WidePage>('POST', at('tables', table, 'wide'), { ...q, clock: clock() }, signal),
     changeWide: (table: string, change: { wide: WideConfig; sheet?: string | null; fixed?: { field: string; value: string }[]; edits: WideEdit[] }) => changed(request<WideResult>('POST', at('tables', table, 'wide', 'changes'), { ...change, clock: clock() })),
     chart: (table: string, { match, filters, within }: Condition & { within?: Filter[] }, search: string, by: string, chart: Omit<ChartConfig, 'shape'>, signal?: AbortSignal) =>

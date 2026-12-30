@@ -119,7 +119,7 @@ test('查不到時記下缺什麼：能維護整張表的人看得到，沒有�
   // 送出去的只有這三項；存的地方也沒有是誰問的，內容加密。
   expect(Object.keys((await missing('owner'))[0]!).toSorted()).toEqual(['id', 'note', 'table'])
   const { rows: stored, fields } = await pool.query('select * from tabloom.missing')
-  expect(fields.map((f) => f.name).toSorted()).toEqual(['database_id', 'day', 'digest', 'done', 'id', 'payload', 'person', 'table_oid'])
+  expect(fields.map((f) => f.name).toSorted()).toEqual(['absent', 'database_id', 'day', 'digest', 'done', 'id', 'payload', 'person', 'table_oid'])
   expect(stored.map((r) => (r.payload as Buffer).toString()).join()).not.toMatch(/傳真|公務車/)
   // 改成看不到整張表之後，就看不到了。
   await ok('owner', 'PUT', at('members', ids.half!, 'limits', '設備'), { match: 'all', filters: [{ field: '地點', op: 'is', value: '台北' }] })
@@ -153,8 +153,8 @@ test('看得出在問誰的不收；一天記太多件也不收', async () => {
 test('自己在畫面上說少了哪一筆：有沒有都回答一樣，看不到的表和不存在的一樣，也不說是誰', async () => {
   const say = async (who: Who, table: string | null, note: string) => { const { status, body } = await call('POST', at('missing'), { table, note }, { cookie: cookie[who]! }); return [status, body] }
   // 高雄的伺服器其實有，只是他看不到。
-  expect(await say('limited', '設備', '高雄的伺服器')).toEqual([200, {}])
-  expect(await say('limited', '設備', '沒有這台')).toEqual([200, {}])
+  expect(await say('limited', '設備', '高雄的伺服器')).toEqual([200, { receipt: expect.any(String) }])
+  expect(await say('limited', '設備', '沒有這台')).toEqual([200, { receipt: expect.any(String) }])
   const [hidden, none] = [await say('limited', '薪資', '小王'), await say('limited', '沒有這張', '小王')]
   expect(hidden[0]).toBe(404)
   expect(JSON.stringify(hidden).replaceAll('薪資', '')).toBe(JSON.stringify(none).replaceAll('沒有這張', ''))
@@ -165,6 +165,43 @@ test('自己在畫面上說少了哪一筆：有沒有都回答一樣，看不�
   expect((await missing('owner')).map((m) => [m.table, m.person])).toEqual([['設備', true], ['設備', true], [null, true]])
   expect(JSON.stringify(await missing('owner'))).not.toMatch(/limited|viewer/)
   expect(await said('viewer')).toEqual([])
+})
+
+test('補好了就自己收掉，說的人用自己的權限看得到才說補好了，哪裡都不記是誰', async () => {
+  const say = async (who: Who, table: string | null, note: string) => (await ok<{ receipt: string }>(who, 'POST', at('missing'), { table, note })).receipt
+  const arrived = async (who: Who, ...receipts: string[]) => (await ok<{ at: number }[]>(who, 'POST', at('missing', 'arrived'), { receipts })).map((r) => r.at)
+  const add = (values: object) => ok('owner', 'POST', at('tables', '設備', 'rows'), { values })
+  const { rows: [name] } = await pool.query<{ label: string }>(`select 名稱 as label from ${SCHEMA}.設備 where 地點 = '高雄' limit 1`)
+  // 高雄那台早就有，只是他看不到：不能自己收掉，也不能告訴他。
+  const [hidden, taipei, kaohsiung, nowhere] = [await say('limited', '設備', name!.label), await say('limited', '設備', '新的投影機'), await say('limited', '設備', '新的咖啡機'), await say('limited', null, '新的除濕機')]
+  const all = [hidden, taipei, kaohsiung, nowhere]
+  expect((await said('owner')).length).toBe(4)
+  expect(await arrived('limited', ...all)).toEqual([])
+  await add({ 名稱: '新的投影機', 地點: '台北' }); await add({ 名稱: '新的咖啡機', 地點: '高雄' })
+  expect(await said('owner')).toEqual([['設備', name!.label], [null, '新的除濕機']])
+  expect(await said('keeper')).toEqual([['設備', name!.label]])
+  // 咖啡機補好了，但他看不到，所以不說。
+  expect(await arrived('limited', ...all)).toEqual([1])
+  await add({ 名稱: '新的除濕機', 地點: '台北' })
+  expect(await said('owner')).toEqual([['設備', name!.label]])
+  expect(await arrived('limited', ...all)).toEqual([1, 3])
+  // 別人拿去沒有用，改過的也不算。
+  expect(await arrived('viewer', ...all)).toEqual([])
+  expect(await arrived('limited', `${taipei.slice(0, -4)}AAAA`, 'x')).toEqual([])
+  // 說的時候自己就找得到的，之後不說。
+  expect(await arrived('limited', await say('limited', '設備', '新的投影機'))).toEqual([])
+  expect((await pool.query('select * from tabloom.missing')).fields.map((f) => f.name)).not.toContain('user_id')
+})
+
+test('補好又刪掉的，再說一次還是看得到；AI 說的缺哪一類不會自己收掉', async () => {
+  const say = () => ok('viewer', 'POST', at('missing'), { table: '設備', note: '備用螢幕' })
+  await say(); await tell('viewer', { about: 'missing', table: '設備', note: '備用鍵盤' })
+  expect((await said('owner')).length).toBe(2)
+  const [a, b] = await Promise.all(['備用螢幕', '備用鍵盤'].map((名稱) => ok<Row>('owner', 'POST', at('tables', '設備', 'rows'), { values: { 名稱, 地點: '台北' } })))
+  expect(await said('owner')).toEqual([['設備', '備用鍵盤']])
+  await ok('owner', 'POST', at('tables', '設備', 'changes'), { remove: [a!.id, b!.id] })
+  await say()
+  expect(await said('owner')).toEqual([['設備', '備用鍵盤'], ['設備', '備用螢幕']])
 })
 
 test('共用的金鑰不是某個人，不能替人送出，清單上也沒有', async () => {

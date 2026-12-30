@@ -124,6 +124,15 @@ async function search(db: Db, cat: Catalog, table: Table, terms: string[], match
   return { table: table.name, total: rows[0]!.n, rank: rows[0]!.rank, rows: await getRows(db, cat, table, rows.map((r) => r.id)), search: null }
 }
 
+/** 這張表現在有沒有一筆同時有這些字；和畫面上的搜尋一樣，只算看得到的。 */
+export async function holds(db: Db, cat: Catalog, table: Table, typed: string) {
+  const terms = [...new Set(searchTerms(typed.normalize('NFKC').trim()))], params = new Params()
+  const where = terms.map((term) => orAll(searchable(table).map((f) => searchSql(cat, table, f, term, params))))
+  if (!where.length || where.some((w) => w === null)) return false
+  const { rows: [r] } = await db.query<{ has: boolean }>(`select exists (select from ${cat.ref(table)} r where ${where.map((w) => `(${w})`).join(' and ')}) as has`, params.values)
+  return r!.has
+}
+
 const MENTION = 5
 /** 數字越小越像：整格都一樣、名稱以它開頭、名稱裡有、其他文字裡有，最後才是連到它的。 */
 function closeness(cat: Catalog, table: Table, terms: string[], params: Params) {

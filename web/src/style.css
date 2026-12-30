@@ -2757,3 +2757,9 @@ form > .actions.stay { flex-wrap: wrap; }
   .plans .asking div { position: static; max-width: none; }
 }
 .series[data-stack] td[data-name]::before { content: attr(data-name); display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+.saved-mark { flex: none; color: var(--accent); font-weight: 600; }
+
+/* AI 的回答附的連結：先看到同一句話，下面就是那幾筆。 */
+.notices > .banner.answered { align-items: flex-start; padding-block: 8px; }
+.answered > div { flex: 1; min-width: 0; overflow-wrap: anywhere; } .answered > button { flex: none; } .answered p { margin: 4px 0 0; }
+.answered ul { margin: 4px 0 0; padding-left: 18px; max-height: 132px; overflow-y: auto; }
