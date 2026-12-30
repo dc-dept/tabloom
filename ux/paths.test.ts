@@ -4486,7 +4486,7 @@ test('接著編號：漏掉的一次補上，新增時先填好下一號，再�
     await page.getByRole('button', { name: '接著編：收-2026-184 到 收-2026-188' }).click()
     await page.getByText('已編好 5 筆的「收文號」').waitFor()
     const panel = page.locator('.panel')
-    const pick = async (label: string, value: string) => { await panel.getByLabel(label).click(); await panel.locator('.choices li', { hasText: value }).first().click() }
+    const pick = async (label: string, value: string) => { const own = panel.getByRole('group', { name: label }); if (await own.count()) return own.getByRole('button', { name: value }).first().click(); await panel.getByLabel(label).click(); await panel.locator('.choices li', { hasText: value }).first().click() }
     const add = async (from: string, title: string, who: string) => {
       await page.getByRole('button', { name: '新增一筆' }).first().click()
       await panel.getByText('接著上一筆編的，可以改').waitFor()
@@ -6196,7 +6196,7 @@ test('手機上改圖：每季一格、分部門、直接選到哪一天，存�
     page.setDefaultTimeout(5000)
     await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
     await page.getByText('部門費用', { exact: true }).first().click()
-    await page.getByRole('button', { name: '每月支出' }).click()
+    await view(page, '每月支出')
     await page.getByRole('button', { name: '折線' }).click()
     await page.getByRole('button', { name: '調整這張圖' }).click()
     await page.getByLabel('多久一格').selectOption('每季')
@@ -6215,7 +6215,7 @@ test('手機上改圖：每季一格、分部門、直接選到哪一天，存�
     await page.getByRole('button', { name: '更新「每月支出」，大家都會看到' }).click()
     await expect.poll(async () => task.check(world.pool, { answer: `資訊部 ${await sum(world.pool)}` } as never)).toBeNull()
     await page.getByRole('button', { name: '改名「每季支出」' }).click()
-    await page.getByRole('button', { name: '每季支出', exact: true }).waitFor()
+    await page.getByRole('button', { name: /^換個畫面，正在看「每季支出」/ }).waitFor()
     // 換回全部時，條件就拿掉。
     await page.getByRole('button', { name: '調整這張圖' }).click()
     await page.getByLabel('畫哪段時間').selectOption('全部')
@@ -6296,8 +6296,7 @@ test('停車證：每個部門各編各的，新來的一按就各自接著最�
     const panel = page.getByRole('complementary', { name: '單筆資料' })
     expect(await panel.getByLabel('證號').inputValue()).toBe('')
     await panel.getByLabel('姓名').fill('凌語晴')
-    await panel.getByLabel('部門').fill('研發')
-    await page.keyboard.press('Enter')
+    await panel.locator('.option-pills').getByRole('button', { name: '研發部' }).click()
     await expect.poll(() => panel.getByLabel('證號').inputValue()).toBe(after(rd, 3))
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-codenew.png` })
     await panel.getByRole('button', { name: '新增', exact: true }).click()
@@ -6663,7 +6662,7 @@ test('印報告前先看到有幾頁，和真正印出來的一樣；可以縮�
     await phone.locator('html[data-print]').waitFor({ state: 'attached' })
     await phone.emulateMedia({ media: 'print' })
     // 紙上不能有網頁的工具列。
-    expect(await phone.getByText('所有表格').isVisible()).toBe(false)
+    expect(await phone.getByRole('button', { name: '所有表格', exact: true }).isVisible()).toBe(false)
     await phone.emulateMedia({ media: null })
     await phone.evaluate(() => { delete document.documentElement.dataset.print; dispatchEvent(new Event('afterprint')) })
     await phone.getByRole('button', { name: '列印或存成 PDF' }).click()
@@ -7090,8 +7089,7 @@ test('手機：按篩選時搜尋不會跳走；填過的視窗點外面不會�
     await page.getByText('把「掃描器」加到「設備」').click()
     await page.getByText('現在就填').click()
     await panel.getByRole('heading', { name: '掃描器' }).waitFor()
-    await panel.getByRole('combobox').click()
-    await panel.locator('.choices').getByText('電腦').click()
+    await panel.locator('.option-pills').getByText('電腦').click()
     await panel.getByRole('button', { name: '儲存' }).click()
     // 不用自己找路回來，剛才填的還在。
     await page.getByRole('heading', { name: '外借紀錄' }).waitFor()

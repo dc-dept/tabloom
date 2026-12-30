@@ -1,11 +1,13 @@
 # 交接
 
-最後更新：2026-12-29。每次合併都要更新這一頁。
+最後更新：2026-12-30。每次合併都要更新這一頁。
 
 ## 已完成
 
 使用者看得到的功能見[功能清單](roadmap.md)，這裡只寫接手時需要知道的做法。
 
+- 畫面的樣子（使用者從三個方向選了「白紙」，2026-12-30）：顏色、邊距與圓角都用 `style.css` 最上面的變數，不要寫死；一頁只有一個實心的主要按鈕，次要的是灰底，工具是只有字。左側欄由 `App.tsx` 的 `.side-*` 組成，新增表格的四種方式收在 `SideMenu`，其他放在左下角的帳號選單。首頁是 `Home.tsx` 加 `Today.tsx`；狀態的快速切換是 `StatusTabs.tsx`；存好的畫面由 `ViewTabs.tsx` 排成一行，手機上收成表名旁邊的一顆按鈕。視窗一律用 `Dialog`，手機上會鋪滿畫面，標題固定在上面、按鈕固定在下面。
+- 甘特圖上打名稱：沒有名稱欄的表，`Timeline.tsx` 的 `titling` 在小卡片上先給一格，存的時候才加上「名稱」欄。
 - 匯入：Excel 由 `shared/xlsx.ts` 自己解析，沒有相依套件。
 - 圖片（`shared/pictures.ts`、`server/pictures.ts`、`web/src/pictures.tsx`）：格子裡只存代號 `tabloom:image/<SHA-256>` 或網址（原圖加小圖一起算），PostgreSQL 裡是一般的 `text`；圖檔放在設定資料庫的 `tabloom.images`，不在使用者的資料庫裡加東西。代號不是鑰匙：每次打開都由 `server/seen.ts` 用讀取者自己的連線確認，他現在看得到的某一格（或修改紀錄）真的放著它才給，看不到和不存在的回答一樣。寫進來的代號也要是他現在看得到的、自己上傳過的（`tabloom.uploads`），或那一筆以前放過的，不然記得代號的人自己寫進一格就又打得開（`checkRefs`，在 `app.ts` 的 preHandler 與 `personal`；文字欄換成圖片時整欄再查一次（`checkColumn`），因為文字可能是伺服器接出來的；紀錄（`held`）與最近刪除（`refs`）記著當時是不是圖片或附件欄位，不是的就打不開、放不回來；新的寫入方式若不走 `/api/databases/:db/…`，要自己呼叫）。畫圖或列附件的新畫面，用 `<At table row>` 包起來說明在哪一筆，畫舊內容時加 `past`，不然換掉的打不開。瀏覽器只在這一頁記著小圖一分鐘。復原、回看與複製都不用另外處理。讀圖一律用 `Photo` 或 `Thumb`（平台上登入靠標頭，`<img src>` 帶不過去）。顯示一格的新畫面，記得代號要畫成圖，寫成文字時用 `withoutRefs`。
 - 附件（`shared/files.ts`、`server/files.ts`、`web/src/attachments.tsx`）：做法和圖片一樣，一行一個 `tabloom:file/<SHA-256>/<檔名>`，檔案放在 `tabloom.files`。檔案可能是網頁或帶著程式，所以一律用不明格式、只能存檔的方式送出，不要改成在瀏覽器裡直接打開。搜尋、篩選與下載用的是 `textExpr` 取出的檔名。
@@ -20,7 +22,7 @@
 - 公司帳號登入（`server/oidc.ts`，OpenID Connect，用 `openid-client`）：設定 `OIDC_*` 才啟用，說明在 README。已用 Keycloak 26 跑過完整流程；`test/oidc.test.ts` 用最小的登入服務測試偽造與異常的回應；`ux/sign-in.test.ts` 在自動檢查裡用拋棄式的 Keycloak 與假帳號走完整流程。
 - 放在公司的應用程式平台（`server/platform.ts`、`web/src/hosted.ts`，說明在 [platform.md](platform.md)）：設定 `PLATFORM` 才啟用，沒有設定時行為完全不變。畫面的網址因此一律用相對路徑（`api/…`，不是 `/api/…`），給人的連結用 `HOME`；會含有資料內容的瀏覽器儲存一律用 `privateStorage`，不要直接用 `sessionStorage`。`/mcp` 每個參數都要有型別與說明，`test/platform.test.ts` 會檢查。`ux/hosted.test.ts` 用假的平台走一遍。平台的負責人是這次登入的管理員，寫在登入代碼的開頭（`owner.`），不存進 `users.admin`，換人後才收得回來。自帶的 PostgreSQL 在 `deploy/hosted/`（映像檔 `:hosted-db`），備份與還原由 `server/backup.ts` 呼叫裡面的 `backup.make()`、`backup.restore()`；`node deploy/hosted/test.ts` 用假的平台從頭走到搬移。
 - 避免重複與撞期（`server/rules.ts`、`RulesDialog.tsx`）：唯一索引與排除限制，開啟前先列出現有的衝突，擋下時說出和哪一筆衝突。
-- 查詢的情境：能不能更動共用的檢視、提醒與排版由 `canArrange` 決定，只能看的人只剩搜尋、篩選等；手機的表格清單收在「☰ 所有表格」。
+- 查詢的情境：能不能更動共用的檢視、提醒與排版由 `canArrange` 決定，只能看的人只剩搜尋、篩選等；手機最下面一排有首頁、最近的兩張表與「所有表格」。
 - 用新的檔案更新（`import.ts` 的 `findSame`）：依一個欄位找出同一筆，只改不一樣的格子，空白與格式不符的格子保留原樣，整批可以復原。「同一筆」的定義在 `sameKey`，貼上資料也用同一個。
 - 給其他程式的帳號（`tabloom.accounts`、`roles.ts`、`AccountsDialog.tsx`）：密碼只顯示一次、不保存，可以更換。直接寫入不經過 tabloom，沒有修改紀錄。
 - 給 AI 助理與其他系統的唯讀入口（`server/data.ts`、`server/mcp.ts`）：查詢的內容寫在 `data.ts`，MCP（`/mcp`）與 HTTP（`/api/v1`，說明檔是 `openapi.json`）只是兩種接法，新增功能時改一個地方。每把金鑰（`tabloom.keys`）有自己的 PostgreSQL 角色，只有選到的表格有 SELECT，所以看得到什麼由資料庫決定；配對表格要兩邊都選到才開放，新增的表格不會自動開放。金鑰只存雜湊值，每把每分鐘最多 300 次。金鑰代表一個系統而不是提問的人，所以同事的資料列限制不適用於它，畫面上有寫明。條件寫錯時回覆可以用哪些，AI 才能自己改正，不能悄悄忽略。MCP 自己實作、不保存連線狀態，2026-07-28 版與之前的版本（`initialize`）都支援，測試用官方的客戶端連線；對方只支援舊版也能用。另外在臨時站實際連過（2026-12-28）：Python `mcp` 1.8、1.30、2.4，TypeScript SDK 1.10、1.32 與 2.x，FastMCP 2.14、4.2，LangChain、OpenAI Agents、Vercel AI SDK、兩種 Go SDK、`mcp-remote` 與 Inspector；說明檔用 FastMCP、openapi-generator（Java、C#、Python）、openapi-python-client、Postman 轉換器匯入過。給對方看的參數格式只用基本寫法（OpenAPI 3.0、每格一種 type、不用自由取名的物件），收的時候才寬鬆，修改 `queryInput` 時要維持。「連結欄位.對方的欄位」是臨時當成帶出來的欄位（`withLinked`），所以權限與平常相同。每次結果的第一格是 `summary`，用一句話說明查的是什麼、共幾筆、這次列出幾筆，要維持在最前面：助理曾把別題的結果當成這一題的。相差幾天（`days`）與「連結欄位.對方的欄位」一樣，只是這次查詢臨時加的欄位（`temporary`，搜尋文字時不看），所以篩選、分組、平均都直接能用；依複選或連到好幾筆的欄位分組時用 `canSpread` 展開，一筆算進每一組，總筆數另外算；「從來沒有」用 `related`，名稱寫錯會變成每一筆都沒有，所以那裡的條件不管有沒有結果都要檢查。給所有人看的說明檔不能舉真的表格名稱當例子。
@@ -226,7 +228,7 @@
 
 ## 進行中
 
-10 個完整情境與更難的情境都已經連續兩輪達標（[docs/loop.md](loop.md) 有每一輪的成績）。圖表、上色、報告、圖庫與時間軸由另一個分支進行。
+10 個完整情境與更難的情境都已經連續兩輪達標（[docs/loop.md](loop.md) 有每一輪的成績）。新畫面「白紙」已套到全部畫面。接著減少說明文字：使用者指出 AI 讀字快，測不出人會跳過文字，所以每個畫面要有字數上限，並加一輪遮住說明的試用（分支 `claude/project-thread-zk6dmy`）。
 
 ## 接下來
 

@@ -551,7 +551,7 @@ p.report-note { white-space: pre-wrap; margin: 0; }
 @media screen { .content:has(> [data-printing]) { overflow: hidden; } }
 @media print {
   @page { size: A4 portrait; margin: 12mm; }
-  body:has([data-printing]) :is(.sidebar, .topbar, .table-head, .help, .toast, .banner, .gains, .chart-tools, .screen-only, .gallery > p, .month > header :is(button, select, .hint), .undated, .time-grip, .tile-menu, .tile-empty, .tile-picker) { display: none; }
+  body:has([data-printing]) :is(.sidebar, .topbar, .bottombar, .table-head, .help, .toast, .banner, .gains, .chart-tools, .screen-only, .gallery > p, .month > header :is(button, select, .hint), .undated, .time-grip, .tile-menu, .tile-empty, .tile-picker) { display: none; }
   :is(html, body, body *):has([data-printing]) { display: block; height: auto; min-height: 0; overflow: visible; background: #fff; }
   .content:has([data-printing]), .content[data-printing] { border: 0; }
   [data-printing] :is(.timeline, .gallery, .calendar, .chart-page, .cross-box, .time-box, .month) { display: block; padding: 0; overflow: visible; min-height: 0; height: auto; }
@@ -1579,7 +1579,7 @@ h4 + .asked { margin-top: 8px; }
 .peer-note { padding: 1px 6px; border-radius: 4px; background: var(--solid); color: #fff; font-size: 12px; line-height: 16px; }
 :is(.peer-face, .peer-cell > span, .peer-note):is([data-hue="1"], [data-hue="2"], [data-hue="3"], [data-hue="4"], :is([data-hue="1"], [data-hue="2"], [data-hue="3"], [data-hue="4"]) > span) { background: var(--c); color: #1d1a16; }
 .print-sheet :is(.peer-cell, .peer-note), .print-sheet .peers { display: none; }
-@media print { .peers, .peer-cell, .peer-note { display: none; } }
+@media print { .bottombar, .fab, .peers, .peer-cell, .peer-note { display: none; } }
 /* 分享給群組、申請使用 */
 .asking { display: inline-block; min-width: 20px; margin-left: 6px; padding: 0 6px; border-radius: 99px; background: var(--accent); color: var(--bg); font-size: 12px; text-align: center; }
 .requests { display: grid; gap: 8px; } .requests h3 { margin: 0; font-size: 15px; } .request { display: grid; gap: 8px; } .request p { margin: 0; }
