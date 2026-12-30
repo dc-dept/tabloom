@@ -1,3 +1,4 @@
+import './part.ts'
 import { DOUBTS } from './doubts.ts'
 import { readFile } from 'node:fs/promises'
 import type { Browser, Page } from 'playwright-core'
