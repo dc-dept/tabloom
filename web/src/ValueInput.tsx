@@ -293,7 +293,7 @@ function Picker({ stale = false, id, autoFocus, placeholder, text, picked, searc
     // 挑了以後，上面的內容可能變多或變少。
   }, [open, text])
   // 靠近畫面底部時，清單會被切掉。
-  useEffect(() => { if (open && !box.current!.closest('.popover, .dialog, .bar-card, .edit-rows')) list.current?.scrollIntoView({ block: 'nearest' }) }, [open, choices === null])
+  useEffect(() => { if (open && !box.current!.closest('.popover, .dialog, .bar-card, .edit-rows')) { list.current?.scrollIntoView({ block: 'nearest' }); /* 選單比剩下的地方高時，寧可選單往下捲，也不要把輸入格推到固定的標題下面。 */ box.current!.scrollIntoView({ block: 'nearest', inline: 'nearest' }) } }, [open, choices === null])
   /** 按了「新增別的選項」，等著打名稱。 */
   const [naming, setNaming] = useState(false)
   const setOpen = (o: boolean) => { setOpenState(o); if (!o) setNaming(false); onOpen?.(o) }

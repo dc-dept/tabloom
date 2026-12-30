@@ -9,6 +9,7 @@ import { holdDrag } from './hold.ts'
 import { useRows } from './layout.ts'
 import { tint } from './marks.ts'
 import { ENDS } from './names.ts'
+import { useMoreRight } from './more.ts'
 import { usePhone } from './phone.ts'
 import { Chip, isComposing } from './ui.tsx'
 import { AddOption, ValueInput } from './ValueInput.tsx'
@@ -23,6 +24,7 @@ export function Roster({ table, query, parts, wide, page, columns, columnKeys, e
   const { rows: leads, column, cells } = parts, api = useApi(), phone = usePhone(), today = dayKey(new Date()), daily = isDay(column) && every === 'day', addOption = useContext(AddOption)
   const [held, setHeld] = useState<Held | null>(null), [over, setOver] = useState<string | null>(null), [editing, setEditing] = useState<string | null>(null)
   const box = useRef<HTMLDivElement>(null), ghost = useRef<HTMLDivElement>(null)
+  useMoreRight(box)
   const known = new Set(page.lines.map((l) => joinKeys(l.keys.map((k) => k.key))))
   const lines = [...page.lines, ...newLines.filter((l) => !known.has(joinKeys(l.map((k) => k.key)))).map((keys) => ({ keys, cells: [] as typeof page.lines[number]['cells'], sums: {} }))]
   const at = new Map(page.columns.map((c, i) => [c.key, i]))

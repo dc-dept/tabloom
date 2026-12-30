@@ -126,7 +126,7 @@
 - 刪除連著的資料：`TableView.tsx` 的 `askRemove` 先問 `/attached/read`（`rows.ts` 的 `attachedTo`），有連著的才打開 `RemoveDialog.tsx`。一起刪走 `Change.also`，和原本那一筆在同一個交易；`applyChange` 會確認勾的那幾筆現在還連著，改連到別筆的就整批不刪。先保留被連的那一筆、再刪連過來的（`trash.remove` 的 `between`），分開救回時先救哪一邊都接得回來。兩張表都要能復原（`restorable`）才讓人一起刪，所以有看不到的資料連著時不能用。刪除要先經過同意的表不能一起刪。測試在 `test/together.test.ts`。 從「最近刪除的資料」救回時帶 `Change.whole`，伺服器用 `trash.along` 找出當時一起刪的（保留的內容裡兩邊的連結都還在，不必另外記），逐張表用 savepoint 救回，救不回來的放在 `ChangeResult.left`，不擋其他的。
 - 剛按下儲存就換到別張表：`api.ts` 的 `saving` 記著還沒存完的修改，新打開的表格等它們存完再查一次，筆數才不會少算。
 - 連結欄位也能用「是」「不是」篩選，比對的是對方的名稱。
-- 手機（`Cards.tsx`、`phone.ts`）：畫面窄時一筆一張卡片，點開用 `RecordPanel` 修改；「改看表格」記在那支手機上。`Grid.tsx` 新增的功能，要想一下卡片需不需要。
+- 手機（`Cards.tsx`、`phone.ts`）：畫面窄時一筆一張卡片，點開用 `RecordPanel` 修改；「改看表格」記在那支手機上。`Grid.tsx` 新增的功能，要想一下卡片需不需要。往右捲時留在左邊的由 `Grid.tsx` 的 `pinned` 決定：一般表格是看得出是哪一筆的那一欄（最寬 160），寬表是放得下的前幾欄；編號和「打開」讓出位置。右邊還有欄時的淡影是 `more.ts` 的 `useMoreRight`，新的橫向捲動畫面也用它。測試在 `ux/swipe.test.ts`。
 - 建立新表時選誰看得到（`Audience.tsx`，API 的 `hiddenFrom`）：在 `app.ts` 的 `create` 裡和建表同一個交易，所以不會有短暫露出。只有管理者能選，直接當正式時預設都看得到。新增其他建立表格的入口時也要放上 `Audience`，它會先問要當草稿還是正式。
 - 草稿與正式（`server/drafts.ts`、`tabloom.drafts`、`StageDialog.tsx`）：沒有紀錄的表就是正式，所以以前的表、直接在資料庫建立的表都不變。草稿由資料庫擋：`settle` 收回沒受邀的角色對這張表的所有權限，共用金鑰與程式帳號也一樣，變成正式時照原本的限制開放。`Meta.limits` 讀到的是現在的樣子（草稿時沒受邀的人是看不到），要存、要搬或要改寫限制時一定用 `savedLimits`，否則會把「草稿看不到」存成永久的限制。群組共用一個角色，只邀請其中一位時，角色有權限、其他人由 `Catalog` 擋掉；群組的帳號不會離開伺服器。成員、群組或限制有變動後都要呼叫 `#syncDrafts`。寬表的明細表跟著寬表。API 不寫 `draft` 就是正式，畫面和 AI 建立的預設是草稿。
 - 放著的草稿（`drafts.ts` 的 `staleDrafts`、`remindDrafts`，畫面在 `App.tsx` 的 `asks` 與 `StageDialog.tsx`）：放 7 天問負責的人，再 14 天還沒決定也問管理者，平台總覽只有張數（風險 `drafts`）。只提醒，**絕不自動公開或刪除**（使用者決定，2026-12-30）。信裡的連結是 `?stage=1`，只打開「要不要變成正式」，按了才變。`tabloom.drafts` 的 `since` 是從哪天開始算（說「還在準備」或換人負責時重算），`mailed` 是寄到第幾次，所以每一次只寄一封。草稿只能交給看得到它的人。
