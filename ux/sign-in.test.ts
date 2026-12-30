@@ -64,7 +64,7 @@ async function signIn(page: Page, username: string, from = world.origin) {
 test.skipIf(!KEYCLOAK)('公司帳號：第一次登入看不到資料，受邀後看得到，從連結登入會回到同一處，登出後可以換人', async () => {
   const page = await newPage()
   await signIn(page, 'amy')
-  await page.getByText('還沒有人和你分享資料').waitFor()
+  await page.getByText('現在沒有你能看的資料').waitFor()
 
   await world.call('POST', '/members', { email: 'amy@example.com', access: 'view' })
   await page.reload()

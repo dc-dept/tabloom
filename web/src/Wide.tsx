@@ -301,7 +301,7 @@ function Cells({ table, wide, parts, page, columns, columnKeys, every, newLines,
     const total = sums.includes(c.of) ? say(page.lines.reduce((n, l) => n + Number(sumOf(l) ?? 0), 0).toFixed(c.of.look?.decimals ?? 0)) : 0
     return Math.min(240, Math.max(92, total, ...shown))
   }
-  const natural = useMemo(() => Object.fromEntries(cols.map((c) => [c.field.name, c.type === 'lead' ? phone ? 112 : Math.min(220, Math.max(100, ...lines.slice(0, 100).map((l) => wideOf(leadText(c.at, l)) * 15 + 34))) : c.field.kind === 'number' ? numberWidth(c) : c.field.kind === 'checkbox' ? 72 : c.field.kind === 'date' ? 118 : 132])), [cols, page])
+  const natural = useMemo(() => Object.fromEntries(cols.map((c) => [c.field.name, c.type === 'lead' ? phone ? leads.length > 1 ? 100 : 112 : Math.min(220, Math.max(100, ...lines.slice(0, 100).map((l) => wideOf(leadText(c.at, l)) * 15 + 34))) : c.field.kind === 'number' ? numberWidth(c) : c.field.kind === 'checkbox' ? 72 : c.field.kind === 'date' ? 118 : 132])), [cols, page])
   // 欄寬記在原本的欄位上：調一欄，放同一種內容的每一欄都一樣寬。
   const sizeOf = (c: Col) => (c.type === 'lead' ? leads[c.at]! : c.of).name
   const grown = { ...natural, ...Object.fromEntries(cols.flatMap((c) => (widths?.[sizeOf(c)] ? [[c.field.name, widths[sizeOf(c)]!]] : []))) }

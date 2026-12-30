@@ -143,7 +143,7 @@ export function FieldDialog({ split, onMake, table, tables, seen, field, naming,
   // 打字的欄位改成連結時，用名稱對應到已經有的表。
   const connectable = field !== null && canConnect(field)
   const linkable = tables.filter((t) => t.primaryKey && (!connectable || (t.labelField && t !== table)))
-  const [pickedTable, setLinkTable] = useState(field?.linkTable ?? (connect?.to || undefined) ?? (connectable ? undefined : linkable[0]?.name) ?? '')
+  const [pickedTable, setLinkTable] = useState(field?.linkTable ?? (connect?.to || undefined) ?? (connectable || linkable.length > 1 ? undefined : linkable[0]?.name) ?? '')
   /** 這一欄打的名稱，在每張表各找得到幾個。 */
   const [matches, setMatches] = useState<NameMatch[] | null>(null)
   const linkTable = (chosen === null ? (listed ?? hinted)?.name : undefined) ?? pickedTable
@@ -511,7 +511,7 @@ export function FieldDialog({ split, onMake, table, tables, seen, field, naming,
         <div className="actions">
           {field && !field.primaryKey && !guided && <button type="button" className="danger quiet" onClick={() => setDeleting(true)}>刪除欄位</button>}
           <button type="button" onClick={onClose}>取消</button>
-          <button className={(connecting ? lost : converting && !toOne && preview?.failing && !keeping) ? 'danger' : 'primary'} disabled={busy || untold || (!together && !!pairing && (!join || blocked)) || (kind === 'lookup' ? !picked.length : !name.trim()) || (!together && kind === 'formula' && !whole && !formulaKind(table.fields, formula!)) || (toOne ? !preview || preview.failing > 0 : connecting ? !found : converting && !preview && kind !== 'links' && !releasing)}>
+          <button className={(connecting ? lost : converting && !toOne && preview?.failing && !keeping) ? 'danger' : 'primary'} disabled={busy || untold || ((kind === 'link' || kind === 'links') && !together && !linkTable) || (!together && !!pairing && (!join || blocked)) || (kind === 'lookup' ? !picked.length : !name.trim()) || (!together && kind === 'formula' && !whole && !formulaKind(table.fields, formula!)) || (toOne ? !preview || preview.failing > 0 : connecting ? !found : converting && !preview && kind !== 'links' && !releasing)}>
             {!field ? '新增' : connecting ? (lost ? `改成用挑的，並清空 ${lost.toLocaleString()} 筆` : '改成用挑的') : converting && !toOne && preview?.failing && !keeping ? `轉換並清空 ${preview.failing} 筆` : releasing && guided ? '改回自己打字' : '儲存'}
           </button>
         </div>

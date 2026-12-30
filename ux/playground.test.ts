@@ -14,7 +14,7 @@ test('測試區：第一次登入就看得到示範資料與說明；管理員�
       // guest 有帳號，但沒有人邀請。
       const guest = await world.open(browser, { as: 'guest', phone, home: true })
       await guest.getByText('隨意玩，玩壞也沒關係').waitFor()
-      expect(await guest.getByText('還沒有人和你分享資料').count()).toBe(0)
+      expect(await guest.getByText('現在沒有你能看的資料').count()).toBe(0)
       expect(await guest.getByRole('button', { name: '現在重建' }).count()).toBe(0)
       if (SHOTS) await guest.screenshot({ path: `${SHOTS}/guest-${phone ? 'phone' : 'desktop'}.png` })
       await guest.close()

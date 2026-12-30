@@ -126,7 +126,7 @@
 - 刪除連著的資料：`TableView.tsx` 的 `askRemove` 先問 `/attached/read`（`rows.ts` 的 `attachedTo`），有連著的才打開 `RemoveDialog.tsx`。一起刪走 `Change.also`，和原本那一筆在同一個交易；`applyChange` 會確認勾的那幾筆現在還連著，改連到別筆的就整批不刪。先保留被連的那一筆、再刪連過來的（`trash.remove` 的 `between`），分開救回時先救哪一邊都接得回來。兩張表都要能復原（`restorable`）才讓人一起刪，所以有看不到的資料連著時不能用。刪除要先經過同意的表不能一起刪。測試在 `test/together.test.ts`。 從「最近刪除的資料」救回時帶 `Change.whole`，伺服器用 `trash.along` 找出當時一起刪的（保留的內容裡兩邊的連結都還在，不必另外記），逐張表用 savepoint 救回，救不回來的放在 `ChangeResult.left`，不擋其他的。
 - 剛按下儲存就換到別張表：`api.ts` 的 `saving` 記著還沒存完的修改，新打開的表格等它們存完再查一次，筆數才不會少算。
 - 連結欄位也能用「是」「不是」篩選，比對的是對方的名稱。
-- 手機（`Cards.tsx`、`phone.ts`）：畫面窄時一筆一張卡片，點開用 `RecordPanel` 修改；「改看表格」記在那支手機上。`Grid.tsx` 新增的功能，要想一下卡片需不需要。
+- 手機（`Cards.tsx`、`phone.ts`）：畫面窄時一筆一張卡片，點開用 `RecordPanel` 修改；「改看表格」記在那支手機上。`Grid.tsx` 新增的功能，要想一下卡片需不需要。往右捲時留在左邊的由 `Grid.tsx` 的 `pinned` 決定：一般表格是看得出是哪一筆的那一欄（最寬 160），寬表是放得下的前幾欄；編號和「打開」讓出位置。右邊還有欄時的淡影是 `more.ts` 的 `useMoreRight`，新的橫向捲動畫面也用它。測試在 `ux/swipe.test.ts`。
 - 建立新表時選誰看得到（`Audience.tsx`，API 的 `hiddenFrom`）：在 `app.ts` 的 `create` 裡和建表同一個交易，所以不會有短暫露出。只有管理者能選，直接當正式時預設都看得到。新增其他建立表格的入口時也要放上 `Audience`，它會先問要當草稿還是正式。
 - 草稿與正式（`server/drafts.ts`、`tabloom.drafts`、`StageDialog.tsx`）：沒有紀錄的表就是正式，所以以前的表、直接在資料庫建立的表都不變。草稿由資料庫擋：`settle` 收回沒受邀的角色對這張表的所有權限，共用金鑰與程式帳號也一樣，變成正式時照原本的限制開放。`Meta.limits` 讀到的是現在的樣子（草稿時沒受邀的人是看不到），要存、要搬或要改寫限制時一定用 `savedLimits`，否則會把「草稿看不到」存成永久的限制。群組共用一個角色，只邀請其中一位時，角色有權限、其他人由 `Catalog` 擋掉；群組的帳號不會離開伺服器。成員、群組或限制有變動後都要呼叫 `#syncDrafts`。寬表的明細表跟著寬表。API 不寫 `draft` 就是正式，畫面和 AI 建立的預設是草稿。
 - 放著的草稿（`drafts.ts` 的 `staleDrafts`、`remindDrafts`，畫面在 `App.tsx` 的 `asks` 與 `StageDialog.tsx`）：放 7 天問負責的人，再 14 天還沒決定也問管理者，平台總覽只有張數（風險 `drafts`）。只提醒，**絕不自動公開或刪除**（使用者決定，2026-12-30）。信裡的連結是 `?stage=1`，只打開「要不要變成正式」，按了才變。`tabloom.drafts` 的 `since` 是從哪天開始算（說「還在準備」或換人負責時重算），`mailed` 是寄到第幾次，所以每一次只寄一封。草稿只能交給看得到它的人。
@@ -168,7 +168,7 @@
 - 一格寫了兩件事（`parts.ts`、`PartDialog.tsx`）：`waysFor` 從內容猜怎麼拆（括號、斜線、空白），拆不開的整個留在第一段並先列出來。只在畫面上拆，寫入走一般的新增欄位與 `history.apply`，所以可以復原。
 - 會議紀錄（`shared/minutes.ts`）：大部分的行都寫了人和期限才算，在 `plain.ts` 的 `readText` 裡比一般的分欄先試。
 - 稱呼一筆資料（`format.ts` 的 `rowTitle`、`titleField`）：只有備註是文字的表（值班表）改用挑的那一欄加日期。
-- 換成別人（`HandOver.tsx`）：從「找所有表格」或篩選裡打開；只有一張表時可以設從哪一天起。
+- 換成別人（`HandOver.tsx`）：從「找所有表格」或篩選裡打開；只有一張表時可以設從哪一天起。用標題欄記名字的表（值班表、名冊）也列出來，但先不勾（`isTitle`）；整理狀態字樣的是 `DONE`。
 - 統計只算某一種（`Rollup.only`）：條件由 `rows.ts` 的 `rollupWhere` 組成；欄位或選項改名時在 `schema.ts` 跟著改。
 - 同名的手打欄位（`connect.ts` 的 `twins`）：改成用挑的時，不一樣的另外留成「（原本填的）」，一樣的才刪掉。
 - 統計只算一段時間（`Rollup.during`）：時區存在欄位設定裡，每次查詢時用那個時區的今天算出起訖。日期欄位改名時跟著改，刪除時統計欄位一起拿掉
@@ -257,6 +257,7 @@
 
 - 改或刪欄位前先看會影響誰（`shared/impact.ts`、`server/impact.ts`、`server/plans.ts`，畫面是 `Impact.tsx`）：用管理者看到的完整結構找，再拿掉要改的人看不到的，只留數量；人數只說級距。`findUses` 要和 `meta.ts` 的 `rewriteViews` 一致，`test/impact.test.ts` 真的刪掉欄位，比對有變的設定事前都列出來了，所以檢視、報告或自動化多一種用到欄位的設定時，兩邊與測試都要加。會跟著刪除的欄位由 `schema.ts` 的 `goneWith` 找。金鑰與直接連線的帳號只知道讀得到，不知道有沒有用到。通知存在 `tabloom.plans`，送給最近打開過、訂閱整張表，或設定直接受影響的人，而且只送給看得到那一欄的人，打開時再確認一次；欄位改好後改寫成「已經」。
 - 分享給群組（管理群組的入口在帳號選單的「系統管理」，不是系統管理員的負責人在分享時看到該找誰，名單來自 `members` 的 `admins`；分享與限制都記群組的編號，所以改名不影響；`tabloom.groups`、`shares`，`server/groups.ts`、`databases.ts` 的 `sync` 與 `#arrange`）：一個群組在一個資料庫只有一個 PostgreSQL 角色，成員共用，所以有人加入或離開時不必改資料庫。每次請求都重新確認他還在群組裡、沒有被移除、沒有過期，`sync` 只是把名單與個人的 AI 金鑰整理成一致。限制設在群組上，代號是 `group:編號`，和金鑰的 `key:編號` 走同一套；因為不是一個人，不能用「是他本人」當條件。個別設定優先於群組；從群組改成個別時沿用群組的限制，不會變寬。管理者移除的人記在 `tabloom.blocked`，不會因為在群組裡又看得到。離開群組、停止分享時，群組當時的限制也記進 `past_limits`（停止的分享記在 `team:編號`）：先在同一個交易裡記成全部藏起來，再換成真正的限制，所以之後加回來不會突然看到更多。跟著公司帳號的群組讀 `OIDC_GROUPS_CLAIM`，只在登入時更新，14 天沒登入就不算。
+- 貼上的 email 由 `shared/emails.ts` 的 `readEmails` 分成正確與寫錯的，寫錯的一定要說出來。沒有資料可以看的人，為什麼、可以找誰，由 `/api/access/whom` 回答（`review.ts` 的 `whom`），只說本人用過、期限到了的資料庫。
 - 組織異動（`server/org.ts`、`review.ts`、`trail.ts`、`shared/org.ts`，畫面是 `OrgDialog.tsx`、`AccessReview.tsx`）：
   - 變動紀錄 `tabloom.access_events` 由設定資料庫的觸發程序寫，所以不管從哪裡改都不會漏；「是誰、為什麼」用 `because()` 與 `withDoing()` 帶進交易（`db.ts` 的 `transaction` 會呼叫 `sign`，直接用 `pool.query` 改權限的由 `trace` 包成交易）。新增和權限有關的表時，加進 `trail.ts` 的 `WATCHED` 與觸發程序。條件裡可能有資料，只記表名；系統管理員看的那份連表名都不給。
   - 離開群組要和 `flagMoved` 在同一個交易：它記下 `members.asked_at`，14 天後（`databases.ts` 的 `GRACE`、`OVERDUE`）那份權限就不算，不必等整理。使用者決定的規則（2026-12-30）：先留 14 天，沒確認就停。回到原本的部門時 `unflag` 會取消。
@@ -296,7 +297,7 @@
   - `registrar.check()` 每小時看一次大小、連線與寫入筆數。沒有人從 tabloom 打開、筆數卻變多，就是別的程式寫的。`opened` 記誰用過，畫面自己一直在問的 API 要加進 `QUIET`，否則沒人用的資料庫會看起來一直有人用。
 - 沒有人用的表（`server/idle.ts`、`tabloom.table_use`，畫面是 `IdleTables.tsx` 與 `SideTables.tsx` 的封存區，測試在 `test/idle.test.ts`、`ux/life.test.ts`）：
   - 每小時檢查一次：超過 `policy.table` 天沒人用就問負責的人（`KEEPER`：`tabloom.managers` 裡建立它的人，他不在了就是資料庫的負責人），有郵件伺服器時也寄信；`policy.notice` 天沒有回答就封存。之後 `policy.archived` 天才問要不要刪除；系統不自己刪（使用者決定，2026-12-30）。
-  - 封存只是設定（`Table.archived`，`catalog.ts` 讓 `can` 都是 false），不動使用者的資料庫，所以連到它的表與直接連線的程式照常。會寫入的地方都用 `rows.ts` 的 `checkOpen` 擋；網址有 `:table` 的由 `app.ts` 的 `ON_SHELF` 統一擋，新的 API 只有查詢或只影響自己時才加進去，`test/shelf.test.ts` 會把每一個都試一次。判斷「這張表歸不歸他管」時用 `ownsTable`，不要只看 `can.alter`，不然封存的表會漏掉權限設定。列出平常的表時用 `App.tsx` 的 `listed`。
+  - 封存只是設定（`Table.archived`，`catalog.ts` 讓 `can` 都是 false），不動使用者的資料庫，所以連到它的表與直接連線的程式照常。會寫入的地方都用 `rows.ts` 的 `checkOpen` 擋；網址有 `:table` 的由 `app.ts` 的 `ON_SHELF` 統一擋，新的 API 只有查詢或只影響自己時才加進去，`test/shelf.test.ts` 會把每一個都試一次。AI 之前附的連結封存後照樣打得開。判斷「這張表歸不歸他管」時用 `ownsTable`，不要只看 `can.alter`，不然封存的表會漏掉權限設定。列出平常的表時用 `App.tsx` 的 `listed`。
   - 怎樣算有人用：網址有 `:table` 的請求都算，除非列在 `idle.ts` 的 `QUIET`（畫面自己會問的要加進去）；網址沒有寫是哪張表的新功能，要自己呼叫 `idle.opened`；金鑰查的由 `Catalog.used` 記下。直接寫進資料庫的看 PostgreSQL 數的修改筆數。連過去、統計、攤開來填的，由 `lastUses` 從用到它的那張表算過去。
   - 看不出有沒有人用的只問、不自動封存（`unsure`）：別的帳號讀得到而且最近有人讀過、定時送出的報告、自動化、開放填寫的表單、提醒。已知的限制：別的程式用和 tabloom 同一個帳號或超級使用者只讀不寫時，看不出來。
 - 還原演練（`deploy/tabloom` 的 `drill`）：每週把最近的備份還原到沒有網路的 PostgreSQL，讀過每一張表，結果寫在 `state/host.json`。`deploy/test.sh` 會實際跑一次。
@@ -308,6 +309,7 @@
 - 第一輪[驗收](acceptance.md)（四組人實際操作畫面）進行中：這段期間 `main` 只收驗收找到的修正，修完再換一組人重驗。整輪過了才做「程式依功能分開」、交接文件縮短與設計感分批換上，最後用同一份清單再完整驗收一次。Dependabot 開的 PR 等搬檔案的整理開始前再看。
 - 併完後對新功能跑掃讀試用（遮住說明），電腦和手機分開算，標準在 [docs/loop.md](loop.md)；沒過就改，換新的試用者再測。
 
+- 第二批修正在 #252（併入 #254、#255 的內容）。畫面的名稱會寫出看不到的欄位時，`meta.ts` 的 `seenName` 換成「圖表」這類中性名稱；新增會把檢視名稱給別人看的地方都要經過它。手機的提示固定在最上面、表名那一行。
 - 第一輪驗收的修正已進 `main`（#242，含 #220、#224、#238 到 #249 的內容）。左邊的提醒收成一行「要處理的」加數字（`Reports.tsx` 的 `ReportCount`、`Todo.tsx`）：首頁最多列 3 件，三處同一個數字；新的提醒一律放進「要處理的」，不要再加到左邊。
 - 驗收的 G06、K03 已修：「大家確認得怎麼樣了」列出人名與各剩幾筆，可以複製提醒的話，沒有人可以問的另外列（`AskDialog.tsx`）；剛交給自己、又該確認內容的表只列一件，接手時按「內容都對」一起確認（`App.tsx` 的 `stopped`、`Reminders.tsx` 的 `toCheck`、`Handoff.tsx` 的 `HandedNote`）。
 

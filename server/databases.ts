@@ -818,9 +818,9 @@ export class Databases {
 
   /**
    * 加入成員或改變權限。access 是 null 時，對方要自己輸入 PostgreSQL 帳號。回傳沒有資格分享的表格。
-   * hidden 是新加入時不給看的表格，在他連得進來之前就藏好；until 沒有寫時，已經是成員的照原本的。
+   * hidden 是新加入時不給看的表格，在他連得進來之前就藏好；open 是以前藏起來、這次管理者看過決定要給的；until 沒有寫時，已經是成員的照原本的。
    */
-  async share(id: string, ownerId: string, member: { id: string; email: string }, access: Access | null, given: { hidden?: string[]; until?: string | null } = {}): Promise<Omit<Shared, 'token'>> {
+  async share(id: string, ownerId: string, member: { id: string; email: string }, access: Access | null, given: { hidden?: string[]; open?: string[]; until?: string | null } = {}): Promise<Omit<Shared, 'token'>> {
     const { until } = given
     if (until && !(Date.parse(until) > Date.now())) throw new UserError('期限要在今天以後。')
     const shared = await this.#invite(id, ownerId, member, access, given)
@@ -833,7 +833,7 @@ export class Databases {
     return shared
   }
 
-  async #invite(id: string, ownerId: string, member: { id: string; email: string }, access: Access | null, { hidden = [], until = null }: { hidden?: string[]; until?: string | null }): Promise<Omit<Shared, 'token'>> {
+  async #invite(id: string, ownerId: string, member: { id: string; email: string }, access: Access | null, { hidden = [], open = [], until = null }: { hidden?: string[]; open?: string[]; until?: string | null }): Promise<Omit<Shared, 'token'>> {
     const target = await this.#owned(id, ownerId)
     if (member.id === ownerId) throw new UserError('你是管理者，本來就可以使用全部的內容。')
     const { rows: [current] } = await this.#db.query<{ username: string | null; access: Access | null; share: string | null }>(
@@ -865,7 +865,7 @@ export class Databases {
         await settings.query(
           `insert into tabloom.members (database_id, user_id, access, until) values ($1, $2, $3, $4)
            on conflict (database_id, user_id) do update set access = excluded.access, until = excluded.until, share_id = null`, [id, member.id, access, until])
-        return this.#restore(settings, pool, schema, id, ownerId, { user: member.id, username: credentials.username, email: member.email, access }, member.id, hidden)
+        return this.#restore(settings, pool, schema, id, ownerId, { user: member.id, username: credentials.username, email: member.email, access }, member.id, hidden, open)
       })
       await this.#save(id, member.id, credentials)
       await this.#syncGates(id)
@@ -882,11 +882,11 @@ export class Databases {
    * 以前移除過的同事加回來、再分享給同一個群組時，沿用當時的限制；who 是記在誰的名下，hidden 是這次選的。
    * 他還連不進來，所以不會有人先看到。
    */
-  async #restore(settings: pg.PoolClient, pool: pg.Pool, schema: string, id: string, ownerId: string, member: Managed, who: string, hidden: string[]) {
+  async #restore(settings: pg.PoolClient, pool: pg.Pool, schema: string, id: string, ownerId: string, member: Managed, who: string, hidden: string[], open: string[] = []) {
     const meta = new Meta(settings, id, ownerId), before = (await settings.query('select from tabloom.past_limits where database_id = $1 and who = $2 limit 1', [id, who])).rowCount
     if (!before && !hidden.length) return []
     return transaction(pool, async (tx) => {
-      const cat = await Catalog.load(tx, schema, meta, null, true), all = await reviveMember(settings, id, who, cat, tx)
+      const cat = await Catalog.load(tx, schema, meta, null, true), all = (await reviveMember(settings, id, who, cat, tx)).filter((p) => !(p.limit.hidden && open.includes(p.table)))
       const past = [...all.filter((p) => !hidden.includes(p.table)), ...hidden.map((name) => ({ table: cat.table(name).name, limit: { match: 'all', filters: [], hidden: true } as RowLimit }))]
       // 受限制的表不再由他負責，否則他看得到全部。
       if (!member.user.startsWith(GROUP)) await settings.query('delete from tabloom.managers where database_id = $1 and user_id = $2 and table_name = any($3)', [id, member.user, past.map((p) => p.table)])

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useContext, useEffect, useState } from 'react'
 import type { Pin, Table, Watch, WatchList, WatchMail, WatchNews } from '../../shared/types.ts'
 import { columnText } from '../../shared/columns.ts'
 import { useApi } from './api.ts'
+import { MyEmail } from './marks.ts'
 import { linkTo, tableHref } from './place.ts'
 import { dayText } from './Sign.tsx'
 import { Dialog, Hint } from './ui.tsx'
@@ -57,7 +58,7 @@ function useWatches() {
   const run = (what: Promise<unknown>) => {
     setBusy(true)
     setError('')
-    what.then(load).then(() => dispatchEvent(new Event(WATCHED)), (e: Error) => setError(e.message)).finally(() => setBusy(false))
+    return what.then(load).then(() => dispatchEvent(new Event(WATCHED)), (e: Error) => setError(e.message)).finally(() => setBusy(false))
   }
   return { api, list, error, busy, run }
 }
@@ -85,6 +86,7 @@ export function WatchButton({ table, row }: Pin) {
 /** 訂閱這張表，以及管理訂閱過的每一項。 */
 export function WatchDialog({ db, table, onClose }: { db: string; table: Table | null; onClose: () => void }) {
   const { api, list, error, busy, run } = useWatches()
+  const me = useContext(MyEmail), [kept, setKept] = useState(false)
   const here = table && list?.watches.find((w) => w.table === table.name && w.row === null)
   const others = list?.watches.filter((w) => w !== here) ?? []
   const mail = (w: Watch) => list!.mail && (
@@ -95,7 +97,8 @@ export function WatchDialog({ db, table, onClose }: { db: string; table: Table |
   // 收得到通知的方式直接列出來；放在下拉選單裡，很多人不知道可以寄信。
   const ways = (w: Watch) => list!.mail ? (
     <fieldset className="ways"><legend>怎麼告訴我</legend>
-      {Object.entries(MAILS).map(([k, text]) => <label className="toggle" key={k}><input type="radio" name="mail" checked={w.mail === k} disabled={busy} onChange={() => run(api.watch(w.table, w.row, k as WatchMail))} />{text}</label>)}
+      {Object.entries(MAILS).map(([k, text]) => <label className="toggle" key={k}><input type="radio" name="mail" checked={w.mail === k} disabled={busy} onChange={() => run(api.watch(w.table, w.row, k as WatchMail)).then(() => setKept(true))} />{text}</label>)}
+      <p className="kept" role="status">{kept && !busy && !error && <strong>✓ 已存好{w.mail === 'no' ? '' : `，會寄到 ${me}`}</strong>}</p>
     </fieldset>
   ) : <p>有人改了，會出現在首頁的「提醒」。</p>
   const stop = (w: Watch) => <button className="link" disabled={busy} aria-label={`取消訂閱「${nameOf(w)}」`} onClick={() => run(api.unwatch(w.id))}>取消訂閱</button>

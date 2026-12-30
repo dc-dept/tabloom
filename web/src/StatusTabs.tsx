@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Field, Filter, Group, Table, ViewConfig } from '../../shared/types.ts'
-import { useApi } from './api.ts'
+import { SAVED, useApi } from './api.ts'
 
 /** 一排放得下、也一眼看得完的種類數。 */
 const MOST = 8
@@ -16,12 +16,15 @@ export function StatusTabs({ table, field, config, search, version, onPick }: { 
   const others = config.filters.filter((x) => !picks(field, x))
   const [groups, setGroups] = useState<Group[]>([])
   const key = JSON.stringify({ match: config.match, filters: others, search, group: field.name })
+  // 直接在格子裡改的不會整張重讀，所以自己聽存好了沒。
+  const [saved, setSaved] = useState(0)
+  useEffect(() => { const on = () => setSaved((n) => n + 1); addEventListener(SAVED, on); return () => removeEventListener(SAVED, on) }, [])
   useEffect(() => {
     let live = true
     // 只是方便看，讀不到就不顯示。
     const timer = setTimeout(() => { api.query(table.name, { ...JSON.parse(key), sorts: [], folded: true, offset: 0, limit: 100 }).then((p) => { if (live) setGroups(p.groups) }, () => { if (live) setGroups([]) }) }, search ? 250 : 0)
     return () => { live = false; clearTimeout(timer) }
-  }, [api, table.name, key, version])
+  }, [api, table.name, key, version, saved])
   // 選到的那一種捲到看得到的地方，筆數才不會被旁邊的「新增一筆」擋住。
   const row = useRef<HTMLDivElement>(null)
   useEffect(() => {
