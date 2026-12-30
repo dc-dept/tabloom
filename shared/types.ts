@@ -823,10 +823,28 @@ export interface Change {
   revive?: boolean
   /** 合併兩筆時，別張表連過來的資料跟著改；和這張表的修改一起成功或一起不改。 */
   others?: { table: string; update: NonNullable<Change['update']> }[]
+  /** 別張表連著的資料一起刪除，或一起救回；和這張表的一起成功或一起不改。 */
+  also?: { table: string; remove?: string[]; restore?: string[] }[]
   /** 這一欄填的是接著編的號碼；有人先用掉時，從最後一號接著編。 */
   number?: Numbering[]
   /** 這一欄只是換了寫法，或把選項併在一起，不是內容變了；用到原本寫法的條件跟著改。 */
   same?: string
+}
+
+/** 刪除之前，別的資料有哪些連著要刪的這幾筆。 */
+export interface Attached {
+  table: string
+  /** 用哪幾欄連過來。 */
+  fields: string[]
+  total: number
+  /** 一定要挑一筆，不能變空白的那一欄。 */
+  required?: string
+  /** 不能一起刪除的原因：沒有權限、要先經過同意、刪了救不回來。 */
+  blocked?: 'can' | 'gate' | 'lost'
+  /** 認得出是哪一筆的內容；太多筆時只有前面的。deeper 是還有別的資料連著它。 */
+  rows: { id: string; label: string | null; about: string[]; deeper?: true }[]
+  /** 其餘的編號，不列出內容。 */
+  rest: string[]
 }
 
 export interface ChangeResult {

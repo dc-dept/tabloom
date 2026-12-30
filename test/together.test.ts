@@ -1,78 +1,167 @@
-import { afterAll, beforeAll, expect, test } from 'vitest'
-import type { Row } from '../shared/types.ts'
+import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
+import type { Attached, ChangeResult, DeletedRow, PastTable, Row, RowPage } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
+import { dropRole } from '../server/roles.ts'
+
+// 刪除一筆時，連著它的資料可以留著，也可以挑幾筆一起刪；不管怎麼刪都要救得回來。
 
 const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'
 const pool = createPool({ connectionString: TEST_URL })
-const SCHEMA = 'tabloom_test'
-let tabloom: Awaited<ReturnType<typeof createApp>>
-let owner: string, db: string
+const SCHEMA = 'tabloom_together'
+const { hostname, port, pathname, username, password } = new URL(TEST_URL)
 
-async function call<T = any>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, payload?: object, status = 200): Promise<T> {
-  const res = await tabloom.app.inject({ method, url: encodeURI(`/api/databases/${db}${path}`), payload, headers: { host: 'localhost:3000', cookie: owner } })
-  expect(res.statusCode, res.body).toBe(status)
-  return res.body ? res.json() : null as T
+let app: Awaited<ReturnType<typeof createApp>>['app']
+let db: string
+const cookie: Record<string, string> = {}, person: Record<string, string> = {}
+type Who = 'boss' | 'mate' | 'part'
+const url = (...parts: string[]) => ['/api/databases', db, ...parts.map(encodeURIComponent)].join('/')
+const send = async (method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, payload?: object, who: Who = 'boss') => {
+  const res = await app.inject({ method, url: path, payload, headers: { host: 'localhost:3000', cookie: cookie[who]! } })
+  return { status: res.statusCode, body: res.json() }
 }
-const query = (table: string, more: object = {}) => call('POST', `/tables/${table}/query`, { match: 'all', filters: [], sorts: [], search: '', limit: 50, offset: 0, ...more })
-const values = async (table: string, name: string, more: object = {}) => (await query(table, more)).rows.map((r: { values: Record<string, unknown> }) => r.values[name])
-let firms: string[]
+async function ok<T = any>(...args: Parameters<typeof send>): Promise<T> {
+  const res = await send(...args)
+  expect([res.status, res.status === 200 ? '' : res.body], `${args[0]} ${decodeURIComponent(args[1])}`).toEqual([200, ''])
+  return res.body
+}
+const change = (payload: object, who?: Who, table = '設備') => ok<ChangeResult>('POST', url('tables', table, 'changes'), payload, who)
+const add = async (table: string, values: object) => (await ok<Row>('POST', url('tables', table, 'rows'), { values })).id!
+const attached = (ids: string[], who?: Who, table = '設備') => ok<Attached[]>('POST', url('tables', table, 'attached', 'read'), { ids }, who)
+const trash = async (table: string, who?: Who) => (await ok<DeletedRow[]>('GET', url('tables', table, 'trash'), undefined, who)).map((r) => r.label)
+const all = async () => ({
+  設備: (await pool.query(`select "名稱" from ${SCHEMA}."設備" order by id`)).rows.map((r) => r['名稱']),
+  借用: (await pool.query(`select b."借用人", d."名稱" from ${SCHEMA}."借用" b left join ${SCHEMA}."設備" d on d.id = b."設備" order by b.id`)).rows.map((r) => `${r['借用人']}:${r['名稱'] ?? ''}`),
+  歸還: (await pool.query(`select r."狀況", b."借用人" from ${SCHEMA}."歸還" r left join ${SCHEMA}."借用" b on b.id = r."借用" order by r.id`)).rows.map((r) => `${r['狀況']}:${r['借用人'] ?? ''}`),
+})
 
+const drop = async () => {
+  await pool.query(`drop schema if exists ${SCHEMA} cascade`)
+  for (const { rolname } of (await pool.query(`select rolname from pg_roles where rolname ~ '^tabloom_(mate|part)_'`)).rows) await dropRole(pool, rolname).catch(() => {})
+}
 beforeAll(async () => {
-  await pool.query(`drop schema if exists tabloom cascade; drop schema if exists ${SCHEMA} cascade; create schema ${SCHEMA}`)
-  tabloom = await createApp({ pool, secret: 'x'.repeat(32), url: 'http://localhost:3000' })
-  const signUp = async (token: string) => `tabloom_session=${(await tabloom.auth.acceptInvite(token, 'correct horse battery')).token}`
-  owner = await signUp(await tabloom.auth.invite('owner@example.com', true))
-  const { hostname: host, port, pathname, username, password } = new URL(TEST_URL)
-  const made = await tabloom.app.inject({ method: 'POST', url: '/api/databases', headers: { host: 'localhost:3000', cookie: owner }, payload: { name: '測試', host, port: Number(port), database: pathname.slice(1), schema: SCHEMA, ssl: 'disable', username, password } })
-  db = made.json().id
-  const table = async (name: string, fields: object[], rows: Record<string, unknown>[]) => {
-    await call('POST', '/tables', { name, fields })
-    const ids: string[] = []
-    for (const values of rows) ids.push((await call('POST', `/tables/${name}/rows`, { values })).id)
-    return ids
+  await pool.query('drop schema if exists tabloom cascade')
+  await drop()
+  await pool.query(`create schema ${SCHEMA}`)
+  const created = await createApp({ pool, secret: 'x'.repeat(32), url: 'http://localhost:3000' })
+  app = created.app
+  for (const who of ['boss', 'mate', 'part']) cookie[who] = `tabloom_session=${(await created.auth.acceptInvite(await created.auth.invite(`${who}@example.com`, who === 'boss'), 'correct horse battery')).token}`
+  db = (await ok('POST', '/api/databases', { name: '測試', host: hostname, port: Number(port), database: pathname.slice(1), schema: SCHEMA, ssl: 'disable', username, password })).id
+  await ok('POST', url('tables'), { name: '設備', fields: [{ name: '名稱', kind: 'text' }] })
+  await ok('POST', url('tables'), { name: '借用', fields: [{ name: '借用人', kind: 'text' }, { name: '日期', kind: 'date' }, { name: '設備', kind: 'link', linkTable: '設備' }] })
+  await ok('POST', url('tables'), { name: '歸還', fields: [{ name: '狀況', kind: 'text' }, { name: '借用', kind: 'link', linkTable: '借用' }] })
+  await ok('POST', url('tables'), { name: '活動', fields: [{ name: '主題', kind: 'text' }] })
+  await ok('POST', url('tables', '活動', 'fields'), { name: '器材', kind: 'links', linkTable: '設備' })
+  for (const who of ['mate', 'part']) await ok('POST', url('members'), { email: `${who}@example.com`, access: 'edit' })
+  for (const m of (await ok('GET', url('members'))).members) person[m.email.split('@')[0]] = m.userId
+  await ok('PUT', url('members', person['part']!, 'limits', '借用'), { match: 'all', filters: [{ field: '借用人', op: 'is', value: '小安' }] })
+})
+afterAll(async () => { await app.close(); await drop(); await pool.end() })
+
+let 相機: string, 投影機: string, 甲: string, 乙: string, 丙: string
+beforeEach(async () => {
+  await pool.query(`truncate ${SCHEMA}."設備", ${SCHEMA}."借用", ${SCHEMA}."歸還", ${SCHEMA}."活動" restart identity cascade; truncate tabloom.trash, tabloom.history`)
+  相機 = await add('設備', { 名稱: '相機' }); 投影機 = await add('設備', { 名稱: '投影機' })
+  甲 = await add('借用', { 借用人: '小安', 日期: '2026-12-01', 設備: 相機 }); 乙 = await add('借用', { 借用人: '小博', 日期: '2026-12-02', 設備: 相機 }); 丙 = await add('借用', { 借用人: '小晴', 設備: 投影機 })
+  await add('歸還', { 狀況: '完好', 借用: 甲 })
+})
+const FULL = { 設備: ['相機', '投影機'], 借用: ['小安:相機', '小博:相機', '小晴:投影機'], 歸還: ['完好:小安'] }
+
+test('刪除前列出連著的資料，認得出是哪一筆', async () => {
+  expect(await attached([相機])).toEqual([{ table: '借用', fields: ['設備'], total: 2, rows: [{ id: 乙, label: '小博', about: ['2026-12-02'] }, { id: 甲, label: '小安', about: ['2026-12-01'], deeper: true }], rest: [] }])
+  await add('活動', { 主題: '成果展', 器材: 相機 })
+  expect((await attached([相機, 投影機])).map((a) => [a.table, a.total])).toEqual([['借用', 3], ['活動', 1]])
+  expect(await attached([丙], undefined, '借用')).toEqual([])
+})
+
+test('很多筆連著時，內容只列前面的，其餘給編號', async () => {
+  for (let i = 0; i < 60; i++) await pool.query(`insert into ${SCHEMA}."借用" ("設備") values ($1)`, [投影機])
+  const [a] = await attached([投影機])
+  expect([a!.total, a!.rows.length, a!.rest.length]).toEqual([61, 50, 11])
+  await change({ remove: [投影機], also: [{ table: '借用', remove: [...a!.rows.map((r) => r.id), ...a!.rest] }] })
+  expect((await all()).借用).toEqual(['小安:相機', '小博:相機'])
+})
+
+test('只刪這一筆，連著的留下來變空白', async () => {
+  await change({ remove: [相機] })
+  expect(await all()).toEqual({ 設備: ['投影機'], 借用: ['小安:', '小博:', '小晴:投影機'], 歸還: ['完好:小安'] })
+})
+
+test('挑幾筆一起刪，一次復原，也能重做', async () => {
+  const { undo } = await change({ remove: [相機], also: [{ table: '借用', remove: [甲] }] })
+  const after = { 設備: ['投影機'], 借用: ['小博:', '小晴:投影機'], 歸還: ['完好:'] }
+  expect(await all()).toEqual(after)
+  const { undo: redo } = await change({ ...undo, revive: true })
+  expect(await all()).toEqual(FULL)
+  expect([await trash('設備'), await trash('借用')]).toEqual([[], []])
+  const { undo: again } = await change({ ...redo, revive: true })
+  expect(await all()).toEqual(after)
+  await change({ ...again, revive: true })
+  expect(await all()).toEqual(FULL)
+})
+
+test('分開從最近刪除救回時，先救哪一邊都接得回來', async () => {
+  for (const order of [['設備', '借用'], ['借用', '設備']]) {
+    await change({ remove: [相機], also: [{ table: '借用', remove: [甲, 乙] }] })
+    for (const t of order) await change({ restore: (await ok<DeletedRow[]>('GET', url('tables', t, 'trash'))).map((r) => r.id) }, undefined, t)
+    expect(await all(), order.join('、')).toEqual(FULL)
   }
-  await table('收文', [{ name: '主旨', kind: 'text' }, { name: '收文號', kind: 'text' }], [1, 2, 3].map((n) => ({ 主旨: `x${n}`, 收文號: `收-2026-00${n}` })))
-  firms = await table('廠商', [{ name: '名稱', kind: 'text' }, { name: '電話', kind: 'text' }], [{ 名稱: '大同', 電話: '02-1' }, { 名稱: '大同', 電話: '02-2' }, { 名稱: '永昌' }])
-  await table('採購', [{ name: '單號', kind: 'text' }, { name: '廠商', kind: 'link', linkTable: '廠商' }, { name: '參與', kind: 'links', linkTable: '廠商' }],
-    [{ 單號: 'p1', 廠商: firms[0], 參與: `${firms[0]}\n${firms[1]}` }, { 單號: 'p2', 廠商: firms[1], 參與: firms[1] }, { 單號: 'p3', 廠商: firms[2], 參與: firms[2] }])
-  await table('資產', [{ name: '名稱', kind: 'text' }, { name: '編號', kind: 'text' }], ['A1', 'A10', 'A01', 'B-2', 'B2', 'C3', 'C3'].map((c, i) => ({ 名稱: `物${i}`, 編號: c })))
-})
-afterAll(async () => { await tabloom.app.close(); await pool.end() })
-
-test('幾個人同時登記，每一筆都有自己的號碼', async () => {
-  const number = { field: '收文號', prefix: '收-2026-', width: 3 }
-  const added = await Promise.all([1, 2, 3, 4, 5].map((n) => call<Row>('POST', '/tables/收文/rows', { values: { 主旨: `同時${n}`, 收文號: '收-2026-004' }, number })))
-  expect(added.map((r) => r.values['收文號']).sort()).toEqual(['收-2026-004', '收-2026-005', '收-2026-006', '收-2026-007', '收-2026-008'])
-  // 整批補號時，中間有人用掉了一個，就整批往後接。
-  const blank = await call<Row>('POST', '/tables/收文/rows', { values: { 主旨: '沒編號' } }), other = await call<Row>('POST', '/tables/收文/rows', { values: { 主旨: '也沒編號' } })
-  await call('POST', '/tables/收文/rows', { values: { 主旨: '同事', 收文號: '收-2026-010' } })
-  const { rows } = await call('POST', '/tables/收文/changes', { number: [number], update: [blank, other].map((r, i) => ({ id: r.id, values: { 收文號: `收-2026-0${i ? 10 : '09'}` } })) })
-  expect(rows.map((r: Row) => r.values['收文號'])).toEqual(['收-2026-011', '收-2026-012'])
-  // 每一種各編各的：只有被用掉的那一種往後接，另一種不動。
-  const mixed = await call('POST', '/tables/收文/changes', { number: [number, { field: '收文號', prefix: '急-', width: 2 }], update: [{ id: blank.id, values: { 收文號: '收-2026-010' } }, { id: other.id, values: { 收文號: '急-01' } }] })
-  expect(mixed.rows.map((r: Row) => r.values['收文號'])).toEqual(['收-2026-013', '急-01'])
-  // 自己打的號碼不會被換掉。
-  expect((await call<Row>('POST', '/tables/收文/rows', { values: { 主旨: '自己打的', 收文號: '收-2026-004' } })).values['收文號']).toBe('收-2026-004')
 })
 
-test('連過來的資料，用兩個欄位連的只算一次', async () => {
-  expect(await call('POST', '/tables/廠商/links', { ids: firms.slice(0, 2) })).toEqual({ each: [1, 2], tables: [{ table: '採購', total: 2 }] })
+test('挑好幾筆的連結也能一起刪、一起救回', async () => {
+  const id = await add('活動', { 主題: '成果展', 器材: `${相機}\n${投影機}` })
+  const { undo } = await change({ remove: [相機], also: [{ table: '活動', remove: [id] }] })
+  await change({ ...undo, revive: true })
+  const { rows } = await ok<RowPage>('POST', url('tables', '活動', 'query'), { match: 'all', filters: [], sorts: [], search: '', offset: 0, limit: 10 })
+  expect(rows[0]!.values['器材']).toBe(`${相機}\n${投影機}`)
 })
 
-test('挑選的時候同事改了內容，就先不合併；再挑一次就可以', async () => {
-  const rows = async () => (await query('廠商')).rows as Row[]
-  const request = async (values: object, from: Row[]) => ({ keep: firms[1], remove: [firms[0]], values, seen: Object.fromEntries(from.map((r) => [r.id, r.values])) })
-  const before = await rows()
-  await call('POST', '/tables/廠商/changes', { update: [{ id: firms[0], values: { 電話: '02-9999' } }] })
-  expect((await call('POST', '/tables/廠商/merge', await request({ 名稱: '大同', 電話: '02-1' }, before), 409)).error).toContain('剛被別人改過')
-  expect(await values('廠商', '電話')).toEqual(['02-9999', '02-2', null])
-  await call('POST', '/tables/廠商/merge', await request({ 名稱: '大同', 電話: '02-9999' }, await rows()))
-  expect(await values('廠商', '電話')).toEqual(['02-9999', null])
+test('看過之後改連到別筆的，不會跟著不見；整批都不動', async () => {
+  await change({ update: [{ id: 甲, values: { 設備: 投影機 } }] }, undefined, '借用')
+  const res = await send('POST', url('tables', '設備', 'changes'), { remove: [相機], also: [{ table: '借用', remove: [甲, 乙] }] })
+  expect([res.status, res.body.error]).toEqual([409, expect.stringContaining('剛被別人改過')])
+  expect([(await all()).設備, (await all()).借用.length, await trash('設備'), await trash('借用')]).toEqual([['相機', '投影機'], 3, [], []])
 })
 
-test('編號有兩筆一樣時仍然對得起來，重複的列出來讓人挑', async () => {
-  const { key, rows } = await call('POST', '/tables/資產/compare', { fields: ['編號'], rows: ['A1', 'a10', 'B2', 'C3', 'Z9'].map((c) => [c]), timeZone: 'Asia/Taipei' })
-  expect(key).toEqual(['編號'])
-  expect(rows.map((r: { exact: boolean; matches: Row[] }) => [r.exact, r.matches.length])).toEqual([[true, 1], [true, 1], [true, 1], [true, 2], expect.any(Array)])
+test('只看得到一部分的人，不能把看不到的一起刪，也不知道有幾筆', async () => {
+  const [a] = await attached([相機], 'part')
+  expect(a).toMatchObject({ total: 1, blocked: 'lost', rows: [{ label: '小安' }] })
+  for (const remove of [[甲], [乙]]) expect((await send('POST', url('tables', '設備', 'changes'), { remove: [相機], also: [{ table: '借用', remove }] }, 'part')).status).toBe(409)
+  expect(await all()).toEqual(FULL)
+})
+
+test('同事一起刪的，管理者在兩張表都看得到、救得回來', async () => {
+  await change({ remove: [相機], also: [{ table: '借用', remove: [甲] }] }, 'mate')
+  expect([await trash('設備'), await trash('借用'), await trash('借用', 'mate')]).toEqual([['相機'], ['小安'], ['小安']])
+})
+
+test('只能看的人不能靠一起刪來刪別張表', async () => {
+  await ok('POST', url('members'), { email: 'mate@example.com', access: 'view' })
+  expect((await send('POST', url('tables', '設備', 'changes'), { remove: [相機], also: [{ table: '借用', remove: [甲] }] }, 'mate')).status).toBeGreaterThanOrEqual(400)
+  expect((await attached([相機], 'mate'))[0]!.blocked).toBe('can')
+  await ok('POST', url('members'), { email: 'mate@example.com', access: 'edit' })
+  expect(await all()).toEqual(FULL)
+})
+
+test('對不起來的要求不收', async () => {
+  for (const also of [[{ table: '設備', remove: [投影機] }], [{ table: '借用', remove: [甲] }, { table: '借用', remove: [乙] }], [{ table: '沒有', remove: ['1'] }], [{ table: '歸還', remove: ['1'] }]]) {
+    expect((await send('POST', url('tables', '設備', 'changes'), { remove: [相機], also })).status, JSON.stringify(also)).toBeGreaterThanOrEqual(400)
+  }
+  expect((await send('POST', url('tables', '設備', 'changes'), { also: [{ table: '借用', remove: [甲] }] })).status).toBeGreaterThanOrEqual(400)
+  expect(await all()).toEqual(FULL)
+})
+
+test('回看刪除之前，兩張表都是原本的樣子', async () => {
+  await new Promise((r) => setTimeout(r, 5))
+  const at = new Date((await pool.query('select now() as at')).rows[0].at).toISOString()
+  await new Promise((r) => setTimeout(r, 5))
+  const { undo } = await change({ remove: [相機], also: [{ table: '借用', remove: [甲] }] })
+  const past = async (table: string) => (await ok<PastTable>('POST', url('tables', table, 'past'), { at, show: 'all' })).rows.map((r) => r.was && { ...r.was.values, 設備: r.was.labels['設備'], unsure: r.unsure })
+  for (const step of ['刪除後', '救回後']) {
+    expect((await past('設備')).map((r) => r && (r as Record<string, unknown>)['名稱']).toSorted(), step).toEqual(['投影機', '相機'])
+    const rows = await past('借用')
+    expect(rows.map((r) => (r as unknown as Record<string, unknown>)['借用人']).toSorted(), step).toEqual(['小博', '小安', '小晴'].toSorted())
+    expect(rows.every((r) => !r!.unsure?.length), step).toBe(true)
+    if (step === '刪除後') await change({ ...undo, revive: true })
+  }
 })
