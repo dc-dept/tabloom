@@ -333,7 +333,17 @@ test('邀請連結只能用一次，也能用來重設密碼；停用後立即�
   expect((await send('GET', '/api/databases', undefined, old)).status).toBe(401)
   expect((await send('GET', '/api/users', undefined, cookie)).status).toBe(403)
   const users = await ok<{ id: string; email: string }[]>('GET', '/api/users')
-  await ok('PATCH', `/api/users/${users.find((u) => u.email === 'new@example.com')!.id}`, { active: false })
+  const them = `/api/users/${users.find((u) => u.email === 'new@example.com')!.id}`, mine = `/api/users/${(await ok('GET', '/api/me')).me.id}`
+  // 既有的帳號也能設成系統管理員，馬上有效；自己的要請別人改，所以至少會留一位。
+  await ok('PATCH', them, { admin: true })
+  expect((await send('GET', '/api/users', undefined, cookie)).status).toBe(200)
+  expect((await send('PATCH', them, { admin: false }, cookie)).status).toBe(400)
+  // 兩位同時取消對方，只有一位成功。
+  const both = await Promise.all([send('PATCH', mine, { admin: false }, cookie), send('PATCH', them, { admin: false })])
+  expect(both.filter((r) => r.status === 200).length).toBe(1)
+  expect((await pool.query('select count(*)::int as n from tabloom.users where admin and active')).rows[0].n).toBe(1)
+  await pool.query("update tabloom.users set admin = email <> 'new@example.com' where admin or id::text = $1", [mine.split('/').at(-1)])
+  await ok('PATCH', them, { active: false })
   expect((await send('GET', '/api/databases', undefined, cookie)).status).toBe(401)
 })
 

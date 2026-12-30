@@ -483,11 +483,13 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     { preHandler: adminOnly, schema: { body: object({ email: name, admin: { type: 'boolean' } }, ['email', 'admin']) } },
     async (req) => ({ existing: await auth.hasAccount(req.body.email), token: await auth.invite(req.body.email, req.body.admin) }))
 
-  app.patch<{ Params: { id: string }; Body: { active: boolean } }>('/api/users/:id',
-    { preHandler: adminOnly, schema: { params: object({ id }, ['id']), body: object({ active: { type: 'boolean' } }, ['active']) } },
+  app.patch<{ Params: { id: string }; Body: { active?: boolean; admin?: boolean } }>('/api/users/:id',
+    { preHandler: adminOnly, schema: { params: object({ id }, ['id']), body: object({ active: { type: 'boolean' }, admin: { type: 'boolean' } }, []) } },
     async (req) => {
-      if (req.params.id === req.me!.id) throw new UserError('不能停用自己的帳號。')
-      await auth.setActive(req.params.id, req.body.active)
+      const { active, admin } = req.body
+      if (req.params.id === req.me!.id) throw new UserError(active === undefined ? '不能更改自己是不是系統管理員，請另一位系統管理員操作。' : '不能停用自己的帳號。')
+      if (admin !== undefined) await auth.setAdmin(req.params.id, admin)
+      if (active !== undefined) await auth.setActive(req.params.id, active)
       return {}
     })
 

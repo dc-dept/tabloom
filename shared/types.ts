@@ -576,8 +576,8 @@ export interface Member {
 }
 /** 分享給整個群組，裡面的人看到的都一樣。company 是跟著公司帳號的；removed 是在群組裡、但以前移除過的人。 */
 export interface GroupShare { id: string; name: string; company: boolean; access: 'view' | 'edit'; limits: MemberLimit[]; people: { id: string; email: string }[]; removed: { id: string; email: string }[]; /** 也在別的群組，照那邊的設定。 */ elsewhere: { email: string; group: string }[] }
-/** 系統管理員維護的群組。claim 有值的，成員跟著公司帳號裡的這個部門或群組。used 是分享了幾個資料庫。 */
-export interface PeopleGroup { id: string; name: string; claim: string | null; size: number; used: number }
+/** 系統管理員維護的群組。claim 有值的，成員跟著公司帳號裡的這個部門或群組。used 是分享了幾個資料庫，databases 是它們的名稱，只有系統管理員看得到。 */
+export interface PeopleGroup { id: string; name: string; claim: string | null; size: number; used: number; databases: string[] }
 /** company 是大家用公司帳號登入時帶來的部門或群組，還沒有設定時是空的。 */
 export interface PeopleGroups { groups: PeopleGroup[]; company: { value: string; size: number }[] }
 /** 有人申請使用資料庫。has 是他現在的權限。 */
@@ -608,7 +608,7 @@ export interface KeyPreview { change: KeyChange; fields: string[]; rows: { name:
 /** active 是 false 表示有人在 tabloom 之外移除了限制，對方看得到全部。 */
 export interface MemberLimit extends RowLimit { table: string; active: boolean }
 /** superuser 是管理者的連線用了超級使用者帳號。 */
-export interface Members { members: Member[]; groups: GroupShare[]; canCreateAccounts: boolean; superuser: boolean }
+export interface Members { members: Member[]; groups: GroupShare[]; canCreateAccounts: boolean; superuser: boolean; /** 系統管理員的 email；群組要請他們建立。 */ admins: string[] }
 /** unshared 是目前的帳號沒有資格分享的表格。 */
 /** restored 是沿用他上次被移除時的限制的表格。 */
 export interface Shared { token: string | null; unshared: string[]; restored?: string[] }
