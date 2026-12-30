@@ -113,7 +113,7 @@ const equipment: Template = {
       check: 30,
       tries: [
         { kind: '提醒與把關', what: '到期提醒', pic: 'remind', view: '快到校驗日', how: '把一台的「上次校驗」改成今天，它就離開清單。' },
-        { kind: '提醒與把關', what: '定期確認內容', pic: 'approve', how: '每個月請負責人確認一次。在「更多 ⋯」裡改。' },
+        { kind: '提醒與把關', what: '定期確認內容', pic: 'approve', how: '每個月請負責人確認一次。按表名旁邊的「負責」就能改。' },
         { kind: '欄位與計算', what: '從這一筆走到那一筆', pic: 'link', how: '打開一台設備，往下看它借出過的每一次。' },
       ],
     },

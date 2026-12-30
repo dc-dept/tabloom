@@ -54,7 +54,8 @@ import * as schemaOps from './schema.ts'
 import { MAX_BACK, previewSplit, seenBack, splitTable, suggestSplits, undoSplit } from './split.ts'
 import { addCell, previewSpread, proposeSpread, spreadTable, suggestSpread, unspread } from './spread.ts'
 import { ensureSettings } from './settings.ts'
-import { AGREED, canGate, type Automated, type Decided, type GateConfig, type GateMember, type GateSetup, type Row, adviceKey, markFilters, seesAll, type DiagramPlaces, type LinkBack, type Pin, type SplitBack } from '../shared/types.ts'
+import { careOf, quietOf } from './care.ts'
+import { NEVER, AGREED, canGate, type Automated, type Decided, type GateConfig, type GateMember, type GateSetup, type Row, adviceKey, markFilters, seesAll, type DiagramPlaces, type LinkBack, type Pin, type SplitBack } from '../shared/types.ts'
 import { Pins, read as readPins } from './pins.ts'
 import { Files } from './files.ts'
 import { Pictures } from './pictures.ts'
@@ -2367,7 +2368,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return { people: (await meta.checkers(table)).map((p) => p.email) }
   })
   app.put<{ Params: TableParams; Body: TableCheck }>('/api/databases/:db/tables/:table/check',
-    { schema: { body: object({ every: { type: 'integer', enum: Object.keys(CHECK_EVERY).map(Number) }, who: name }, ['every', 'who']) } },
+    { schema: { body: object({ every: { type: 'integer', enum: [...Object.keys(CHECK_EVERY).map(Number), NEVER] }, who: name }, ['every', 'who']) } },
     async (req) => {
       const { meta, table } = await checkable(req)
       const who = (await meta.checkers(table)).find((p) => p.email === req.body.who)
@@ -2380,7 +2381,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     if (!await meta.confirm(table)) throw new UserError('這張表已經不用定期確認了。', 404)
     return {}
   })
-  app.delete<{ Params: TableParams }>('/api/databases/:db/tables/:table/check', async (req) => { const { meta, table } = await checkable(req); await meta.removeCheck(table); return {} })
+  app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/care', async (req) => {
+    const { target, cat } = await load(req)
+    return careOf(pool, target, cat, cat.table(req.params.table), owner(req))
+  })
+  /** 太久沒有人改、該問問負責的人的表格。 */
+  app.get<Params>('/api/databases/:db/quiet', async (req) => { const { target, cat } = await load(req); return quietOf(pool, target, cat, owner(req)) })
 
   // ---- 請每個人確認自己的資料 ----
 
