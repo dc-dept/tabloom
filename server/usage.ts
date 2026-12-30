@@ -50,11 +50,12 @@ export class Usage {
     for (const item of items) if (REPORTABLE.has(item.event)) this.#add(user, item)
   }
 
-  /** 請求結束後，記下完成或沒有成功。 */
+  /** 請求結束後，記下完成或沒有成功；回傳做的是哪一件事。 */
   finished(user: string, method: string, route: string | undefined, body: unknown, status: number) {
     const done = DONE[`${method} ${route}`]
     const event = typeof done === 'function' ? done(body ?? {}) : done
     if (event) this.#add(user, { event: `${status < 400 ? 'done' : 'fail'}.${event}`, n: 1, seconds: 0 })
+    return event ?? null
   }
 
   async flush() {

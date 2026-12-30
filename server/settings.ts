@@ -599,6 +599,23 @@ export async function ensureSettings(db: Db) {
       name text,
       primary key (database_id, table_name)
     );
+    -- 每個人的小苗：換過的造型、花掉的陽光、現在戴著什麼。off 是收起來，也不再記錄。
+    create table if not exists tabloom.sprouts (
+      user_id bigint primary key references tabloom.users on delete cascade,
+      off boolean not null default false,
+      owned text[] not null default '{}',
+      spent int not null default 0,
+      worn jsonb not null default '{}'
+    );
+    -- 哪一天因為什麼得到幾次陽光，只給本人看。keys 是打散過的代號，同一筆才不會重複算，隔兩天就清掉。
+    create table if not exists tabloom.sunshine (
+      user_id bigint not null references tabloom.users on delete cascade,
+      day date not null,
+      kind text not null,
+      n smallint not null,
+      keys text[] not null,
+      primary key (user_id, day, kind)
+    );
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)
