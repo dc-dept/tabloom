@@ -41,12 +41,16 @@ export function ReportPrint({ page, lists, rows, onRows, onClose, onPrint }: {
       setSize(next)
     }
     const later = () => { clearTimeout(timer); timer = window.setTimeout(draw, 300) }
-    // 換成紙的寬度後圖會重畫、清單會再讀，畫好了才算得準。
-    const watch = new MutationObserver(later)
+    // 換成紙的寬度後圖會重畫、清單會再讀，畫好了才算得準；還沒畫好就不能印。
+    const watch = new MutationObserver(() => { setSize(null); later() })
     watch.observe(from, { childList: true, subtree: true, attributes: true, characterData: true })
     later()
     return () => { clearTimeout(timer); watch.disconnect() }
   }, [fit, rows])
+
+  // 太早按也沒關係，等排好了才印，印出來才會和這裡說的一樣。
+  const [wanted, setWanted] = useState(false)
+  useEffect(() => { if (wanted && size) onPrint(zoom) }, [wanted, size])
 
   const turn = (on: boolean) => {
     localStorage.setItem(KEY, on ? '1' : '')
@@ -56,7 +60,7 @@ export function ReportPrint({ page, lists, rows, onRows, onClose, onPrint }: {
 
   return (
     <Dialog title="列印或存成 PDF" onClose={onClose}>
-      <form className="paper-form" onSubmit={(e) => { e.preventDefault(); onPrint(zoom) }}>
+      <form className="paper-form" onSubmit={(e) => { e.preventDefault(); setWanted(true) }}>
         <div className="paper-view"><iframe ref={frame} title="紙上的樣子" tabIndex={-1} /></div>
         <p role="status">{!size ? '正在排版…' : zoom < 1 ? <>印成 <strong>1 頁</strong>（A4），{rows && lists ? `清單各列 ${rows} 筆，` : ''}{zoom >= 0.8 ? '字比原本小一點' : zoom >= CLEAR ? '字小一些，還看得清楚' : '字很小，可以少列幾筆'}。</> : <>印出來大約 <strong>{size.pages} 頁</strong>（A4）。</>}</p>
         {size && (size.pages > 1 || fit) && <label className="toggle"><input type="checkbox" checked={fit} onChange={(e) => turn(e.target.checked)} />只印成一頁</label>}
@@ -69,7 +73,7 @@ export function ReportPrint({ page, lists, rows, onRows, onClose, onPrint }: {
         <Hint>只影響這次印的紙，報告和同事看到的都不會變。{lists && rows && '清單有日期的列最近的；自己排過順序的，照那個順序。'}</Hint>
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
-          <button className="primary" autoFocus>印出來</button>
+          <button className="primary" autoFocus aria-busy={wanted || undefined}>印出來</button>
         </div>
       </form>
     </Dialog>
@@ -78,6 +82,8 @@ export function ReportPrint({ page, lists, rows, onRows, onClose, onPrint }: {
 
 /** 把報告照紙上的樣式畫進 to，一頁一張；回傳會有幾頁、縮成一頁要多小。 */
 function paperOf(from: HTMLElement, to: Document, fit: boolean) {
+  // 空白的 iframe 沒有 doctype，瀏覽器會用舊的排法：表格不照網頁的行高，量出來比真的印出來矮。
+  if (to.compatMode !== 'CSS1Compat') { to.open(); to.write('<!doctype html><title>紙上的樣子</title>'); to.close() }
   const copy = from.cloneNode(true) as HTMLElement
   // 複製時不會帶到後來打的字。
   const typed = [...from.querySelectorAll('textarea')]

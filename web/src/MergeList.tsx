@@ -54,7 +54,7 @@ export function MergeList({ table, match, merge, cell, skip, onSkip }: { table: 
         <div className="inline"><button type="button" onClick={() => onSkip(doubts.every((d) => !skip.includes(d.at)) ? [...skip, ...doubts.map((d) => d.at)] : skip.filter((at) => !apart.has(at)))}>{doubts.every((d) => !skip.includes(d.at)) ? '這幾筆都先不更新' : '都是同一筆，全部更新'}</button></div></div>}
       {off.size > 0 && <p className="notice warn" role="status"><strong>有 {off.size.toLocaleString()} 筆和原本差很多</strong>，可能是檔案打錯。</p>}
       {changes.length > 0 && <section aria-label="會更新的">
-        <h3>會更新的 {merge.updated.toLocaleString()} 筆 <small>不要改的不勾</small></h3>
+        <h3>會更新的 {merge.updated.toLocaleString()} 筆 <small>取消勾選就不更新</small></h3>
         {touched.length > 1 && changes.length > 5 && <p className="merge-fields"><span>只看改到：</span>
           {touched.map((t) => <button type="button" key={t.field} aria-pressed={only === t.field} onClick={() => setOnly(only === t.field ? null : t.field)}>{t.field} {t.count.toLocaleString()}</button>)}
         </p>}

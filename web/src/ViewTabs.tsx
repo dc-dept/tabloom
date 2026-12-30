@@ -12,14 +12,20 @@ export function ViewTabs({ tabs, phone, options, onAdd, children }: { tabs: Tab[
   const [listing, setListing] = useState(false)
   /** 再按一次正在看的標籤，選單就開在它下面；整排會捲，放在裡面會被切掉。 */
   const [at, setAt] = useState<{ left: number; top: number } | null>(null)
+  /** 這個寬度下，正在看的要不要移到前面；記住才不會量一次換一次。 */
+  const front = useRef('')
   const names = JSON.stringify([options.length, tabs.map((t) => [t.name, t.current])])
   useEffect(() => {
     const el = bar.current
     if (!el) return
     const count = () => {
-      // 先放開寬度再量；放不下時，正在看的排在「全部資料」後面，最後一顆緊接著看得到的。
+      // 先放開寬度再量。畫面照原本的順序排，換來換去位置才不會跳；正在看的放不下時，才移到「全部資料」後面。
+      const spot = `${names} ${(el.closest('.table-head') ?? el.parentElement!).clientWidth}`
+      el.toggleAttribute('data-front', front.current === spot)
       el.style.maxWidth = ''; el.style.minWidth = ''; el.removeAttribute('data-tight')
       el.toggleAttribute('data-slides', el.scrollWidth > el.clientWidth + 1)
+      const mine = el.querySelector('[aria-current]')
+      if (mine && mine.getBoundingClientRect().right > el.getBoundingClientRect().right + 1) { front.current = spot; el.setAttribute('data-front', '') }
       // 正在看的一定要看得到完整的名稱；位置不夠時，連「全部資料」也收起來。
       const now = el.querySelector<HTMLElement>('[aria-current]')
       if (now && now.getBoundingClientRect().right > el.getBoundingClientRect().right + 1) { el.setAttribute('data-tight', ''); el.style.minWidth = `${now.offsetWidth}px` }

@@ -1,4 +1,6 @@
 import type { Chapter } from '../../shared/tour.ts'
+import type { Verdict, Inbox, MyFeedback } from '../../shared/feedback.ts'
+import type { Sprout, Worn } from '../../shared/sprout.ts'
 import type { AcrossConfig, AcrossGroups, AcrossPage } from '../../shared/across.ts'
 import { createContext, useContext } from 'react'
 import type { Attached, Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion } from '../../shared/types.ts'
@@ -128,8 +130,20 @@ export const account = {
 
   usage: () => request<UsageReport>('GET', '/usage'),
   host: () => request<HostProblems>('GET', '/host'),
-  sendFeedback: (text: string, screen: string, named: boolean) => request('POST', '/feedback', { text, screen, named }),
-  settleFeedback: (id: string) => request('POST', path('feedback', id, 'done')),
+  sendFeedback: (text: string, screen: string, named: boolean, shots: string[]) => request('POST', '/feedback', { text, screen, named, shots }),
+  /** 自己提過的意見；waiting 是還沒看的有幾則，管理員才有。 */
+  feedback: () => request<{ mine: MyFeedback[]; waiting: number }>('GET', '/feedback'),
+  sawReplies: () => request('POST', '/feedback/seen', {}),
+  feedbackShot: (id: string, n: number) => request<{ data: string }>('GET', path('feedback', id, 'shots', String(n))).then((r) => r.data),
+  inbox: () => request<Inbox>('GET', '/feedback/inbox'),
+  answerFeedback: (ids: string[], state: Verdict, reply: string) => request('POST', '/feedback/answer', { ids, state, reply }),
+  addFeedbackKey: (name: string) => request<{ token: string }>('POST', '/feedback/keys', { name }).then((r) => r.token),
+  dropFeedbackKey: (id: string) => request('DELETE', path('feedback', 'keys', id)),
+
+  sprout: () => request<Sprout>('GET', '/sprout'),
+  buySkin: (skin: string) => request<Sprout>('POST', '/sprout/skins', { skin }),
+  wearSkins: (worn: Worn) => request<Sprout>('PUT', '/sprout/worn', worn),
+  hideSprout: (off: boolean) => request<Sprout>('PUT', '/sprout/off', { off }),
 
   registry: () => request<Registry>('GET', '/registry'),
   checkRegistry: () => request('POST', '/registry/check'),

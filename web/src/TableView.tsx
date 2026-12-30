@@ -1260,6 +1260,10 @@ export function TableView({ onMap, waiting, onReview, onMyAi, onFind, me, onInvi
       </div>}
     </ViewTabs>
   )
+  const pickable = cards && !layout && !!table.primaryKey && (table.can.update || table.can.delete) && total > 1
+  const add = (short: boolean) => cards && !layout && table.can.insert && <button className="fab" data-guide="add" aria-label="＋ 新增一筆" onClick={() => setPanel({ row: null })}>＋ 新增{short ? '' : '一筆'}</button>
+  /** 手機上，狀態那一排已經寫了有幾筆，新增放在搜尋那一排，不蓋住狀態。 */
+  const beside = phone && cards && !layout && !!status && !table.limit && !checked.size && !picking && (!narrowed || byPill)
   /** 換頁。手機放在最後一張卡片後面，看完才會用到；放在上面會把「新增一筆」擠出畫面。 */
   const turn = (to: number) => { setOffset(to); document.querySelectorAll('.content, .cards').forEach((e) => { e.scrollTop = 0 }) }
   const pager = items > PAGE && (
@@ -1333,8 +1337,8 @@ export function TableView({ onMap, waiting, onReview, onMyAi, onFind, me, onInvi
             <button className="tool" onClick={() => setModal({ type: 'editForm' })}>修改表單</button>
             <button className="tool" data-guide="share-form" onClick={() => setModal({ type: 'shareForm' })}>請同事填寫</button>
           </div>
-        ) : layout?.page ? null : <Toolbar labelField={table.labelField ?? ''} open={tool} onOpen={setTool} arrangement={arrangement} onArrange={arrange} onAdd={!layout?.summary && !cards && table.can.insert ? () => setPanel({ row: null }) : null} fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={() => { taken.current = true; exportCsv() }} byGroup={!layout && !!folded && groupBy.length > 0} narrowed={narrowed && page ? total : null} onPrint={layout ? (layout.paper ? printLayout : null) : () => setModal({ type: 'print' })} onCross={shared && !layout ? (by, split, sum) => { setTool(null); setModal({ type: 'layout', kind: 'chart', by, cross: { split, ...(sum && { sum }) }, own: true }) } : null} onMark={shared ? () => setModal({ type: 'marks' }) : null} onRemind={shared ? () => setModal({ type: 'remind' }) : null} marked={table.marks.length > 0} reminded={table.views.some((v) => v.config.remind)} editable={editable} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />}
-      {status && <StatusTabs key={status.name} table={table} field={status} config={config} search={search} version={version} onPick={(filters) => { setPill(JSON.stringify([db, table.name, view?.id, filters])); change({ ...config, filters }) }} />}
+        ) : layout?.page ? null : <Toolbar labelField={table.labelField ?? ''} open={tool} onOpen={setTool} adder={beside && add(true)} extra={phone && cards && !layout && <>{pickable && !picking && <button className="tool" onClick={() => setPicking(true)}>選取</button>}<button className="tool" onClick={() => showCards(false)}>改看表格</button></>} arrangement={arrangement} onArrange={arrange} onAdd={!layout?.summary && !cards && table.can.insert ? () => setPanel({ row: null }) : null} fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={() => { taken.current = true; exportCsv() }} byGroup={!layout && !!folded && groupBy.length > 0} narrowed={narrowed && page ? total : null} onPrint={layout ? (layout.paper ? printLayout : null) : () => setModal({ type: 'print' })} onCross={shared && !layout ? (by, split, sum) => { setTool(null); setModal({ type: 'layout', kind: 'chart', by, cross: { split, ...(sum && { sum }) }, own: true }) } : null} onMark={shared ? () => setModal({ type: 'marks' }) : null} onRemind={shared ? () => setModal({ type: 'remind' }) : null} marked={table.marks.length > 0} reminded={table.views.some((v) => v.config.remind)} editable={editable} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />}
+      {beside ? <div className="pill-row" data-total={page ? `共 ${total.toLocaleString()} 筆` : ''}><StatusTabs key={status!.name} table={table} field={status!} config={config} search={search} version={version} onPick={(filters) => { setPill(JSON.stringify([db, table.name, view?.id, filters])); change({ ...config, filters }) }} /></div> : status && <StatusTabs key={status.name} table={table} field={status} config={config} search={search} version={version} onPick={(filters) => { setPill(JSON.stringify([db, table.name, view?.id, filters])); change({ ...config, filters }) }} />}
       {!isForm && !layout?.summary && !layout?.page && <MarksLegend table={table} onPick={(m) => { change({ ...config, match: 'all', filters: markFilters(m) }) }} />}
       {keepBar}
       </header>
@@ -1572,15 +1576,13 @@ export function TableView({ onMap, waiting, onReview, onMyAi, onFind, me, onInvi
             {next && (view?.config.remind || repeating(table, dueBy)!.last || repeating(table, dueBy)!.period || renews(table, repeating(table, dueBy)!)) && <button data-use="next" title={`${next}：把「${repeating(table, dueBy)!.next.name}」往後排`} onClick={() => setModal({ type: 'next', rows: chosen() })}>「{repeating(table, dueBy)!.next.name}」排下一次</button>}
             <button className="danger" title={table.restorable ? '刪除後可以復原' : undefined} onClick={() => askRemove(chosen())}>刪除 {checked.size} 筆{table.restorable && <small aria-hidden>可復原</small>}</button>
             <button className="link" onClick={() => { setChecked(new Set()); setPicking(false) }}>取消選取</button></span>
-        ) : page && <span>共 {total.toLocaleString()} 筆{table.limit && <span className="hint" title={limitText(table)}>。管理者設定你只看得到部分資料</span>}</span>}
+        ) : page && !beside && <span>共 {total.toLocaleString()} 筆{table.limit && <span className="hint" title={limitText(table)}>。管理者設定你只看得到部分資料</span>}</span>}
         {!(phone && cards) && !checked.size && offers}
         {/* 視窗或側邊開著時不說，關掉就會自己換上。 */}
         {news && !panel && !modal && !adding && <button className="link news" onClick={() => { setNews(false); void reload(); refresh() }}>有新的內容，按這裡更新</button>}
-        {cards && !layout && table.can.insert && (
-          <button className="fab" data-guide="add" onClick={() => setPanel({ row: null })}>＋ 新增一筆</button>
-        )}
-        {cards && !layout && table.primaryKey && (table.can.update || table.can.delete) && total > 1 && <button className="link" onClick={() => setPicking(!picking)}>{picking ? '不選了' : '選取'}</button>}
-        {!layout && phone && <button className="link" onClick={() => showCards(!cards)}>{cards ? '改看表格' : '改看卡片'}</button>}
+        {!beside && add(false)}
+        {pickable && (picking || narrowed) && <button className="link" onClick={() => setPicking(!picking)}>{picking ? '不選了' : '選取'}</button>}
+        {!layout && phone && !cards && <button className="link" onClick={() => showCards(true)}>改看卡片</button>}
         {!(phone && cards) && pager}
       </footer>}
       {notice && (

@@ -1,3 +1,4 @@
+import type { MyFeedback } from '../../shared/feedback.ts'
 import { SidePins } from './Shelf.tsx'
 import { mergeText } from './MergeList.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -44,12 +45,15 @@ import { MyKeysDialog, ReviewDialog } from './MyKeysDialog.tsx'
 import { AcceptInvite, Login } from './SignIn.tsx'
 import { AskMoreDialog, GroupsDialog, RequestPage } from './Sharing.tsx'
 import { GoneDialog } from './GoneDialog.tsx'
+import { SproutDialog } from './Sprout.tsx'
 import { SideTables } from './SideTables.tsx'
 import { bareName, TRIES } from '../../shared/templates.ts'
 import { madeOf, startTry, TemplatesDialog } from './Templates.tsx'
 import { TableView } from './TableView.tsx'
 import { LinkedTables } from './ValueInput.tsx'
-import { FeedbackDialog, UsageDialog } from './UsageDialog.tsx'
+import { FeedbackDialog } from './FeedbackDialog.tsx'
+import { InboxDialog } from './InboxDialog.tsx'
+import { UsageDialog } from './UsageDialog.tsx'
 import { used, useUsage } from './usage.ts'
 import { Tour } from './Tour.tsx'
 import { chaptersFor, mostLinked, type Place, type Who } from './chapters.ts'
@@ -100,7 +104,7 @@ export function App() {
   return <Workspace key={me.id} me={me} company={company} onSignOut={() => setMe(null)} />
 }
 
-type Modal = 'practice' | 'gone' | 'display' | 'brand' | 'about' | 'groups' | 'askMore' | 'backup' | 'feedback' | 'usage' | 'add' | 'members' | 'credentials' | 'accounts' | 'myKeys' | 'rename' | 'remove' | 'users' | 'newTable' | 'plan' | 'import' | 'templates'
+type Modal = 'practice' | 'gone' | 'sprout' | 'display' | 'brand' | 'about' | 'groups' | 'askMore' | 'backup' | 'feedback' | 'inbox' | 'usage' | 'add' | 'members' | 'credentials' | 'accounts' | 'myKeys' | 'rename' | 'remove' | 'users' | 'newTable' | 'plan' | 'import' | 'templates'
 
 function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSignOut: () => void }) {
   const place = usePlace()
@@ -156,6 +160,14 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
     const timer = setInterval(again, 300_000)
     return () => { document.removeEventListener('visibilitychange', again); clearInterval(timer) }
   }, [reloadDatabases])
+
+  // 自己提過的意見與回覆；管理員還有幾則沒看。
+  const [voices, setVoices] = useState<{ mine: MyFeedback[]; waiting: number }>()
+  const hear = useCallback(() => void account.feedback().then(setVoices, () => setVoices((now) => now ?? { mine: [], waiting: 0 })), [])
+  useEffect(() => { hear(); const timer = setInterval(() => { if (!document.hidden) hear() }, 300_000); return () => clearInterval(timer) }, [hear])
+  const replies = voices?.mine.filter((f) => f.fresh).length ?? 0
+  // 從群組或別的網站點「給意見」的連結進來。
+  useEffect(() => { if (place.db === 'feedback') { setModal('feedback'); history.replaceState(null, '', '#'); dispatchEvent(new HashChangeEvent('hashchange')) } }, [place.db])
 
   /** 打開的是自己還不能用的資料庫。 */
   const stranger = !!databases && /^\d{1,18}$/.test(place.db) && !databases.some((d) => d.id === place.db)
@@ -419,13 +431,15 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             {ready && database?.owner && <button className="find-button" onClick={() => { setInviting(undefined); setModal('members') }}>邀請同事、設定權限{database.asking > 0 && <span className="count" title={`${database.asking} 個人申請使用`}>{database.asking}</span>}</button>}
             <SideMenu name={me.email} label={`你的帳號與設定（${me.email}）`} use="account" face={me.email}>
               {ready && !!current?.tables.length && <MenuItem text={aiUsed ? '我的 AI 做了什麼' : '讓我的 AI 幫忙'} hint={aiUsed ? undefined : '讓你的 AI 助理查資料、修改或建表'} onClick={() => setModal('myKeys')} />}
+              <MenuItem text="我的小苗" hint="整理資料會得到陽光，可以換造型" onClick={() => setModal('sprout')} />
               <MenuItem text="顯示方式" hint="深色、字的大小、每一列多高" onClick={() => setModal('display')} />
-              <MenuItem text="給意見" onClick={() => setModal('feedback')} />
+              <MenuItem text="給意見" hint={replies ? `有 ${replies} 則新回覆` : '哪裡不好用，截圖告訴我們'} onClick={() => setModal('feedback')} />
               {me.admin && <>
                 <MenuGroup text="系統管理" />
                 <MenuItem text="平台總覽" hint="每個資料庫由誰負責、有沒有問題" onClick={startPlatform} />
                 <MenuItem text="使用者" onClick={() => setModal('users')} />
                 <MenuItem text="群組" hint="把同部門的人放在一起，一次分享給整組" onClick={() => setModal('groups')} />
+                <MenuItem text="大家的意見" hint={voices?.waiting ? `${voices.waiting} 則還沒回覆` : undefined} onClick={() => setModal('inbox')} />
                 <MenuItem text="使用狀況" onClick={() => setModal('usage')} />
                 <MenuItem text="公司風格" onClick={() => setModal('brand')} />
               </>}
@@ -475,7 +489,8 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           {current && askedOnce && <Ask onMyAi={() => setModal('myKeys')} key={id} start={question} hidden={!asking} tables={current.tables} onClose={() => setAsking(false)}
             onOpen={(name, row) => { location.hash = new URL(linkTo(id!, name, row)).hash }}
             onShow={(name, condition) => { setAsked({ table: name, condition }); setAsking(false); go(id, name) }} />}
-          {homing && <Home adder={phone && !listOpen && adder} key={id} db={id!} tables={current!.tables} opened={openedTables(current!.tables)} viewOf={lastView} duties={duties} week={week} asking={database!.owner ? database!.asking : 0} onPeople={() => { setInviting(undefined); setModal('members') }}
+          {homing && <Home adder={phone && !listOpen && adder} key={id} onSprout={() => setModal('sprout')} db={id!} tables={current!.tables} opened={openedTables(current!.tables)} viewOf={lastView} duties={duties} week={week} asking={database!.owner ? database!.asking : 0} onPeople={() => { setInviting(undefined); setModal('members') }}
+            replies={replies} onReplies={() => setModal('feedback')} voices={voices?.waiting ?? 0} onVoices={() => setModal('inbox')}
             onTable={(t) => go(id, t.name, lastView(t))} onTodo={startTodo} onFind={startFind} onAsk={(q) => { setQuestion({ ...q }); startAsk() }} practice={practice && !practicing && (practice.now || practice.done.length < LEVELS.length) ? practiceEntry : undefined}
             onTry={current!.canCreateTables ? (what) => {
               // 已經建立過的直接打開，不必再選一次。
@@ -509,10 +524,12 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
         {modal === 'practice' && practice && <PracticeDialog practice={practice} onStarted={practiceStarted} onContinue={() => { close(); setHelp(false); showPractice(true) }} onClose={close} />}
         {guided && <Tour key={touring.back + touring.chapter} {...guided} start={touring.chapter} onVisit={tourVisit} onDone={keepTour} onEnd={endTour} />}
         {modal === 'add' && <AddDatabaseDialog onClose={close} onAdded={async (d) => { await reloadDatabases(); go(d.id) }} />}
+        {modal === 'sprout' && <SproutDialog onClose={close} />}
         {modal === 'display' && <DisplayDialog onClose={close} />}
         {modal === 'brand' && <BrandDialog onClose={close} />}
         {modal === 'about' && <AboutDialog database={database!} onChanged={async () => { await reloadDatabases(); setDecided((n) => n + 1) }} onClose={close} />}
-        {modal === 'feedback' && <FeedbackDialog onClose={close} />}
+        {modal === 'feedback' && voices && <FeedbackDialog mine={voices.mine} onSeen={hear} onSent={hear} onClose={close} />}
+        {modal === 'inbox' && <InboxDialog onChanged={hear} onClose={close} />}
         {modal === 'usage' && <UsageDialog onClose={close} />}
         {modal === 'backup' && <BackupDialog onClose={close} />}
         {modal === 'users' && <UsersDialog me={me} company={company} onGroups={() => setModal('groups')} onClose={close} />}

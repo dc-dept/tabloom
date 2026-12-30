@@ -7,7 +7,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { MAX_FILE } from '../shared/files.ts'
-import { MAX_READ } from '../shared/pictures.ts'
+import { MAX_PICTURE, MAX_READ } from '../shared/pictures.ts'
 import { type Attached, CONVERTIBLE, isBorrowed, type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
 import type { Here, PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week, DeliveryPlan, CommentTo, SavedQuestion, AutomationConfig } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect, MAX_LINKS_BACK, MAX_LINKS_IN_ROW, hintFor, namesIn, reconnectField } from './connect.ts'
@@ -75,7 +75,11 @@ import { buildTemplate, findSamples, findTemplate, type Built } from './template
 import { mainTable, type Template } from '../shared/templates.ts'
 import { LEVELS, PRACTICE_DAYS, SCENES, startAt, type Practice } from '../shared/practice.ts'
 import { Trash, tableOid } from './trash.ts'
+import { FeedbackBox } from './feedback.ts'
 import { Usage } from './usage.ts'
+import { MAX_FEEDBACK, MAX_REPLY, MAX_SHOTS, type Verdict } from '../shared/feedback.ts'
+import { Sprouts } from './sprout.ts'
+import { SLOTS, type Worn } from '../shared/sprout.ts'
 import { Registrar } from './registry.ts'
 import { POLICY, SECRECY, type AboutInput, type DbState, type Policy } from '../shared/registry.ts'
 import { Teams } from './teams.ts'
@@ -250,7 +254,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return meta
   }
   const trash = new Trash(pool, secret)
-  const history = new RowHistory(pool, secret)
+  const sprouts = new Sprouts(pool, secret)
+  const history = new RowHistory(pool, secret, (by, what) => sprouts.cared(by.user, what))
   const fresh = new Fresh()
   const presence = new Presence()
   const suspects = new Suspects(pool, secret, history)
@@ -263,6 +268,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const proposals = new Proposals(pool, secret)
   const prefs = new Prefs(pool)
   const usage = new Usage(pool)
+  const feedback = new FeedbackBox(pool)
   const registrar = new Registrar(pool, databases)
   const sender = new Sender(post, mail), channels = new Channels(pool, secret)
   const openAs = async (db: string, user: string) => {
@@ -279,7 +285,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }, (db) => fresh.touch(db), async (target, cat, held, by) => { const ids: string[] = []; await tryHeld(by.database, held); await proposals.add(target, cat, held, by, ids); return ids })
   const memberKeys = new MemberKeys(pool, secret)
   const advice = new AdviceBook(pool, secret)
-  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await trash.purge(); await history.purge(); await comments.purge(); await usage.purge(); await registrar.purge(); await proposals.purge(); await automations.purge() }
+  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await trash.purge(); await history.purge(); await comments.purge(); await usage.purge(); await feedback.purge(); await registrar.purge(); await proposals.purge(); await automations.purge(); await sprouts.purge() }
   await purgeAll()
   /** 刪除超過 7 天的表格這時才真的刪除；連不上、還有別的程式用到的，下次再試。 */
   const purgeTables = async () => {
@@ -322,14 +328,17 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const app = Fastify({ logger, trustProxy, return503OnClosing: false, ajv: { customOptions: { coerceTypes: false, removeAdditional: false, allowUnionTypes: true } } })
 
   app.decorateRequest('me', null)
-  app.addHook('onClose', async () => { clearInterval(purge); clearInterval(flush); clearInterval(notify); clearInterval(deliver); clearInterval(beat); clearTimeout(firstLook); clearInterval(nextLook); sender.close(); await hooks.close(); await usage.flush().catch(() => {}); await registrar.flush().catch(() => {}); await databases.close() })
+  app.addHook('onClose', async () => { clearInterval(purge); clearInterval(flush); clearInterval(notify); clearInterval(deliver); clearInterval(beat); clearTimeout(firstLook); clearInterval(nextLook); sender.close(); await hooks.close(); await usage.flush().catch(() => {}); await sprouts.settled(); await registrar.flush().catch(() => {}); await databases.close() })
   app.addHook('onResponse', async (req, reply) => {
     // 只算畫面送出的；加入示範資料時也會呼叫這些 API。
     const route = req.routeOptions.url ?? ''
     registrar.finished(req.method, route, reply.statusCode, reply.elapsedTime)
     const { db } = (req.params ?? {}) as Partial<DatabaseParams>
     if (req.me && db && route.startsWith('/api/databases/:db/') && reply.statusCode === 200) registrar.opened(db, req.me.id, route)
-    if (req.me && req.headers['x-time-zone']) usage.finished(req.me.id, req.method, req.routeOptions.url, req.body, reply.statusCode)
+    if (req.me && req.headers['x-time-zone']) {
+      const event = usage.finished(req.me.id, req.method, req.routeOptions.url, req.body, reply.statusCode)
+      if (event && reply.statusCode === 200) sprouts.tried(req.me.id, event)
+    }
   })
 
   // 回覆之前就記下來，改完馬上問的人才會知道。欄位改了也算，不然十秒後會把自己加的欄位說成別人改的。
@@ -368,6 +377,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     if (!req.routeOptions.url?.startsWith('/api/')) return
     const token = sessionToken(req)
     if (token) req.me = await auth.user(token)
+    if (req.me && req.headers['x-time-zone']) sprouts.here(req.me.id, String(req.headers['x-time-zone']))
     if (!req.me && !(req.routeOptions.config as { public?: boolean }).public) throw new UserError('請先登入。', 401)
   })
 
@@ -399,10 +409,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.get('/api/me', { config: open }, async (req) => ({ me: req.me, companySignIn: oidc !== null || platform !== null, brand: await readBrand(pool) }))
 
-  app.put<{ Body: Display }>('/api/me/display', { schema: { body: object({ mode: { type: 'string', enum: ['auto', 'light', 'dark'] }, size: { type: 'integer', enum: SIZES }, density: { type: 'string', enum: ['compact', 'normal', 'roomy'] }, theme: { enum: [null, ...Object.keys(THEMES)] } }, ['mode', 'size', 'density', 'theme']) } },
+  app.put<{ Body: Display }>('/api/me/display', { schema: { body: object({ mode: { type: 'string', enum: ['auto', 'light', 'dark'] }, size: { type: 'integer', enum: SIZES }, density: { type: 'string', enum: ['compact', 'normal', 'roomy'] }, theme: { enum: [null, ...Object.keys(THEMES)] }, festive: { type: 'boolean' } }, ['mode', 'size', 'density', 'theme']) } },
     async (req) => { await saveDisplay(pool, req.me!.id, req.body); return {} })
   app.put<{ Body: { chapter: Chapter | null } }>('/api/me/toured', { schema: { body: object({ chapter: { anyOf: [{ type: 'string', enum: Object.keys(CHAPTERS) }, { type: 'null' }] } }, ['chapter']) } },
-    async (req) => { await saveToured(pool, req.me!.id, req.body.chapter); return {} })
+    async (req) => { await saveToured(pool, req.me!.id, req.body.chapter); if (req.body.chapter) sprouts.toured(req.me!.id, req.body.chapter); return {} })
 
   app.put<{ Body: Brand }>('/api/brand', { preHandler: adminOnly, schema: { body: object({ name: { type: 'string', maxLength: BRAND_NAME }, color: { anyOf: [{ type: 'string', pattern: '^#[0-9a-f]{6}$' }, { type: 'null' }] }, logo: { anyOf: [{ type: 'string', maxLength: LOGO_LENGTH, pattern: LOGO_PATTERN }, { type: 'null' }] } }, ['name', 'color', 'logo']) } },
     async (req) => { await saveBrand(pool, req.body); return {} })
@@ -570,16 +580,51 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.get('/api/usage', { preHandler: adminOnly }, async () => usage.read())
   app.get('/api/host', { preHandler: adminOnly }, () => hostProblems(hostFile))
 
-  app.post<{ Body: { text: string; screen: string; named: boolean } }>('/api/feedback',
-    { schema: { body: object({ text: { type: 'string', maxLength: 2000 }, screen: { type: 'string', enum: Object.keys(SCREENS) }, named: { type: 'boolean' } }, ['text', 'screen', 'named']) } },
-    async (req) => {
-      if (!req.body.text.trim()) throw new UserError('請先寫下你的意見。')
-      await usage.say(req.body.text.trim(), req.body.screen, req.body.named ? req.me!.id : null)
-      return {}
-    })
+  const said = { type: 'string', maxLength: MAX_FEEDBACK } as const, shots = list({ type: 'string', maxLength: Math.ceil(MAX_PICTURE / 3) * 4 }, MAX_SHOTS)
+  const SHOTS_LIMIT = MAX_SHOTS * 3 * 1024 * 1024
+  app.post<{ Body: { text: string; screen: string; named: boolean; shots?: string[] } }>('/api/feedback',
+    { bodyLimit: SHOTS_LIMIT, schema: { body: object({ text: said, screen: { type: 'string', enum: Object.keys(SCREENS) }, named: { type: 'boolean' }, shots }, ['text', 'screen', 'named']) } },
+    async (req) => { await feedback.add(`user/${req.me!.id}`, { text: req.body.text, screen: req.body.screen, user: req.body.named ? req.me!.id : null, shots: req.body.shots ?? [] }); return {} })
+  app.get('/api/feedback', async (req) => ({ mine: await feedback.mine(req.me!.id), waiting: req.me!.admin ? await feedback.waiting() : 0 }))
+  app.post('/api/feedback/seen', async (req) => { await feedback.seen(req.me!.id); return {} })
+  app.get<{ Params: { id: string; n: string } }>('/api/feedback/:id/shots/:n', { schema: { params: object({ id, n: { type: 'string', pattern: '^[0-9]$' } }, ['id', 'n']) } },
+    async (req) => ({ data: await feedback.shot(req.params.id, Number(req.params.n), req.me!) }))
 
-  app.post<{ Params: { id: string } }>('/api/feedback/:id/done', { preHandler: adminOnly, schema: { params: object({ id }, ['id']) } },
-    async (req) => { await usage.settle(req.params.id); return {} })
+  app.get('/api/feedback/inbox', { preHandler: adminOnly }, async () => feedback.inbox())
+  app.post<{ Body: { ids: string[]; state: Verdict; reply: string } }>('/api/feedback/answer', { preHandler: adminOnly, schema: { body: object({ ids: list(id, 500), state: { type: 'string', enum: ['planned', 'done', 'declined'] }, reply: { type: 'string', maxLength: MAX_REPLY } }, ['ids', 'state', 'reply']) } },
+    async (req) => { await feedback.answer(req.body.ids, req.body.state, req.body.reply); return {} })
+  app.post<{ Body: { name: string } }>('/api/feedback/keys', { preHandler: adminOnly, schema: { body: object({ name }, ['name']) } }, async (req) => ({ token: await feedback.addKey(req.body.name) }))
+  app.delete<{ Params: { id: string } }>('/api/feedback/keys/:id', { preHandler: adminOnly, schema: { params: object({ id }, ['id']) } }, async (req) => { await feedback.dropKey(req.params.id); return {} })
+
+  // 其他系統送進來的。放在平台時認平台給的身分，其他時候認只能送意見的金鑰；先認出是誰，才收內容。
+  type Outside = { key: { id: string; name: string } } | { user: string }
+  const senders = new WeakMap<FastifyRequest, Outside>()
+  const fromOutside = async (req: FastifyRequest, reply: FastifyReply) => {
+    if (platform) {
+      const who = await platform.person(req.headers), me = who && await auth.known(who)
+      if (!me) throw new UserError('認不出你是誰，請先從平台打開一次 tabloom。', 401)
+      return void senders.set(req, { user: me.id })
+    }
+    const [, token = ''] = /^Bearer +(\S+)$/i.exec(req.headers.authorization ?? '') ?? [], key = await feedback.useKey(token)
+    if (!key) { reply.header('www-authenticate', 'Bearer'); throw new UserError('金鑰不正確或已經失效。請把送意見用的金鑰放在 Authorization: Bearer 標頭。', 401) }
+    senders.set(req, { key })
+  }
+  app.post<{ Body: { text: string; from?: string; shots?: string[] } }>('/api/v1/feedback', { config: { public: true }, onRequest: fromOutside, bodyLimit: SHOTS_LIMIT, schema: { body: object({ text: said, from: name, shots }, ['text']) } },
+    async (req) => {
+      const by = senders.get(req)!, shots = req.body.shots ?? []
+      const sent = 'key' in by ? await feedback.add(`key/${by.key.id}`, { text: req.body.text, screen: null, user: null, shots, key: by.key, reporter: req.body.from })
+        : await feedback.add(`user/${by.user}`, { text: req.body.text, screen: null, user: by.user, shots, source: '平台上的其他程式' })
+      return { id: sent, state: 'new' }
+    })
+  app.get<{ Params: { id: string } }>('/api/v1/feedback/:id', { config: { public: true }, onRequest: fromOutside, schema: { params: object({ id }, ['id']) } },
+    async (req) => { const by = senders.get(req)!; return feedback.progress(req.params.id, 'key' in by ? { key: by.key.id } : by) })
+
+  // ---- 每個人自己的小苗，只有本人看得到 ----
+
+  app.get('/api/sprout', async (req) => sprouts.read(req.me!.id))
+  app.post<{ Body: { skin: string } }>('/api/sprout/skins', { schema: { body: object({ skin: name }, ['skin']) } }, async (req) => sprouts.buy(req.me!.id, req.body.skin))
+  app.put<{ Body: Worn }>('/api/sprout/worn', { schema: { body: object(Object.fromEntries(Object.keys(SLOTS).map((s) => [s, name]))) } }, async (req) => sprouts.wear(req.me!.id, req.body))
+  app.put<{ Body: { off: boolean } }>('/api/sprout/off', { schema: { body: object({ off: { type: 'boolean' } }, ['off']) } }, async (req) => sprouts.hide(req.me!.id, req.body.off))
 
   // ---- 資料庫連線 ----
 
@@ -2294,7 +2339,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   /** 打開一筆時記下來。 */
   app.post<Params & { Body: Pin }>('/api/databases/:db/recent', { schema: { body: pin } }, async (req) => {
     const { target, cat } = await load(req)
-    await prefs.sawRow(await tableOid(target, cat, cat.table(req.body.table)), owner(req), req.body.row)
+    const oid = await tableOid(target, cat, cat.table(req.body.table))
+    await prefs.sawRow(oid, owner(req), req.body.row)
+    sprouts.looked(req.me!.id, req.params.db, oid)
     return {}
   })
 
@@ -2308,7 +2355,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.put<{ Params: TableParams; Body: { view: string | null } }>('/api/databases/:db/tables/:table/last', { schema: { body: object({ view: { anyOf: [id, { type: 'null' }] } }, ['view']) } }, async (req) => {
     const { target, cat } = await load(req)
-    await prefs.sawView(await tableOid(target, cat, cat.table(req.params.table)), owner(req), req.body.view)
+    const oid = await tableOid(target, cat, cat.table(req.params.table))
+    await prefs.sawView(oid, owner(req), req.body.view)
+    sprouts.looked(req.me!.id, req.params.db, oid)
     return {}
   })
 
@@ -2588,6 +2637,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
             const out: { followed?: unknown; automated?: Automated[] } = await carryOut(req, target, cat, access, asked, seen)
             followed ||= !!out.followed
             automated.push(...out.automated ?? [])
+            if (asked.user && asked.user !== req.me!.id) sprouts.approved(asked.user, `${db}:${asked.table}:${asked.row ?? id}`)
           }
           done++
         } catch (e) {
@@ -2631,7 +2681,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   app.post<{ Params: TableParams; Body: { row: string; note: string } }>('/api/databases/:db/tables/:table/reports',
     { schema: { body: object({ ...answered, note: { type: 'string', maxLength: 1000 } }, ['row', 'note']) } },
     async (req) => { const { target, cat } = await load(req); await reports.add(target, cat, owner(req), req.params.table, req.body.row, req.body.note.trim()); return {} })
-  app.post<{ Params: DatabaseParams & { id: string } }>('/api/databases/:db/reports/:id/done', async (req) => { const { cat } = await load(req); await reports.settle(cat, owner(req), req.params.id); return {} })
+  app.post<{ Params: DatabaseParams & { id: string } }>('/api/databases/:db/reports/:id/done', async (req) => { const { cat } = await load(req); const by = await reports.settle(cat, owner(req), req.params.id); if (by && by !== req.me!.id) sprouts.helped(by, req.params.id); return {} })
 
   // ---- 在一筆資料上留言、提到同事 ----
 

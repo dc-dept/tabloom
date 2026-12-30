@@ -8,6 +8,7 @@
 
 - 畫面的樣子（使用者從三個方向選了「白紙」，2026-12-30）：顏色、邊距與圓角都用 `style.css` 最上面的變數，不要寫死；一頁只有一個實心的主要按鈕，次要的是灰底，工具是只有字。左側欄由 `App.tsx` 的 `.side-*` 組成，新增表格的四種方式收在 `SideMenu`，其他放在左下角的帳號選單。首頁是 `Home.tsx` 加 `Today.tsx`；狀態的快速切換是 `StatusTabs.tsx`；存好的畫面由 `ViewTabs.tsx` 排成一行，手機上收成表名旁邊的一顆按鈕。視窗一律用 `Dialog`，手機上會鋪滿畫面，標題固定在上面、按鈕固定在下面。
 - 說明文字（`ui.tsx`）：一律用 `Hint`，平常只看得到第一句，其餘按「ⓘ」才出現；表格上方的訊息包進 `Notices`，一次一則；數量用 `Tallies`。`test/words.test.ts` 擋下超過 36 字的第一句，`ux/looks.test.ts` 擋下說明超過 45 字的畫面。畫面自己的設定用 `ViewTools` 放進工具列同一行，不要另外開一排。
+- 我的小苗（`shared/sprout.ts`、`server/sprout.ts`、`Sprout.tsx`、`SproutArt.tsx`）：整理資料、資料有人看、走完導覽都得到陽光，可以換造型。規則、價格與任務都在 `shared/sprout.ts`，加造型時在 `SproutArt.tsx` 畫好同一個代號，`test/sprout.test.ts` 會檢查每個都有圖。防止用程式刷：只算畫面上的操作（`history.ts` 的 `saved`，有 `via` 的不算），同一筆、同一位同事一天一次，每種一天有上限，由一句 SQL 一起判斷；太快或間隔都一樣的由 `byHand` 略過。所以新增得到陽光的方法時，要以「別人用到了」或「不同的一天」為準，不要數次數。照人的節奏慢慢送、當天又不超過上限的程式分不出來，最多只等於一個認真用的人。只給本人看，不做排名，也不要放進管理員的畫面；`tabloom.sunshine` 不寫是哪一筆，收起來的人不記錄。
 - 甘特圖上打名稱：沒有名稱欄的表，`Timeline.tsx` 的 `titling` 在小卡片上先給一格，存的時候才加上「名稱」欄。
 - 匯入：Excel 由 `shared/xlsx.ts` 自己解析，沒有相依套件。
 - 圖片（`shared/pictures.ts`、`server/pictures.ts`、`web/src/pictures.tsx`）：格子裡只存代號 `tabloom:image/<SHA-256>` 或網址（原圖加小圖一起算），PostgreSQL 裡是一般的 `text`；圖檔放在設定資料庫的 `tabloom.images`，不在使用者的資料庫裡加東西。代號不是鑰匙：每次打開都由 `server/seen.ts` 用讀取者自己的連線確認，他現在看得到的某一格（或修改紀錄）真的放著它才給，看不到和不存在的回答一樣。寫進來的代號也要是他現在看得到的、自己上傳過的（`tabloom.uploads`），或那一筆以前放過的，不然記得代號的人自己寫進一格就又打得開（`checkRefs`，在 `app.ts` 的 preHandler 與 `personal`；文字欄換成圖片時整欄再查一次（`checkColumn`），因為文字可能是伺服器接出來的；紀錄（`held`）與最近刪除（`refs`）記著當時是不是圖片或附件欄位，不是的就打不開、放不回來；新的寫入方式若不走 `/api/databases/:db/…`，要自己呼叫）。畫圖或列附件的新畫面，用 `<At table row>` 包起來說明在哪一筆，畫舊內容時加 `past`，不然換掉的打不開。瀏覽器只在這一頁記著小圖一分鐘。復原、回看與複製都不用另外處理。讀圖一律用 `Photo` 或 `Thumb`（平台上登入靠標頭，`<img src>` 帶不過去）。顯示一格的新畫面，記得代號要畫成圖，寫成文字時用 `withoutRefs`。
@@ -211,6 +212,7 @@
 - 時間軸（`Timeline.tsx`）與圖庫（`Gallery.tsx`）：和看板、日曆一樣登記在 `layouts.ts`。拖曳的共用程式在 `track.ts`，手機上按住再拖的在 `hold.ts`（自動測試與盲測用 `ux/person.ts` 的 `fingerDrag` 模擬手指）。甘特圖改日期前先用 `outdated()` 重讀一次，會牽動的有變就不存、說明是誰改了哪一件；新增改日期的方式時也要經過它。手機往下捲時由 `tuck.ts` 收起搜尋與篩選。圖表並排比時，`Slot.even` 標出整格都來自填齊的資料，只有這種格子能拿來比。日曆與時間軸改日期後，由 `Calendar.tsx` 的 `alsoBusy()` 查同一個人那幾天的其他事。報告「整份改看別段時間」只存在自己的畫面，不寫進設定；圖表用 `within` 收這個條件，才不受「符合任一項」影響。手機上報告的清單靠 `td` 的 `data-label` 排成一筆一段，改資料的面板固定在畫面下半。圖庫的圖片由瀏覽器直接向網址讀取，伺服器不經手。
 - 顏色（`COLORS`、`style.css` 的 `[data-hue]`）：八種顏色的順序檢查過色盲看不看得出來，不要換順序。使用者自己選過的標籤畫成實心（`data-strong`），沒選過的是淡色。
 - 每個人的顯示方式與公司風格（`shared/theme.ts`、`web/src/theme.ts`、`LooksDialogs.tsx`、`server/brand.ts`）：前者存在 `tabloom.users.display`，不分資料庫；後者只有一列（`tabloom.brand`），登入前就看得到，實際的名稱與標誌只在畫面上設定，不進 repo。主色由 `accentsOf` 調到淺色與深色底上都有 4.5 倍對比；過期、刪除的顏色固定，不跟著主色。`style.css` 的字級照常寫 px，建置時由 `vite.config.ts` 乘上 `--fs`；列高與留白用 `--row`、`--pad`。改版面後用 `LOOKS_DISPLAY` 跑 `ux/looks.test.ts`，看特大與緊湊時有沒有擠壞。
+- 節慶佈置（`shared/festive.ts`、`web/src/Festive.tsx`）：只看使用者那裡的日期，不必有人去開關（使用者要的就是不用每年提醒）。農曆節日是照曆書寫下來的，到 2060 年；不要改用 `Intl` 的農曆，它把 2027、2030 年的春節都算錯一天。加一個節日：在 `festivalsOf` 寫日期與祝福，在 `ART`、`CHARMS` 各畫一張，`ux/festive.test.ts` 的 `DAYS` 加一天。清明不放；圖裡可以用紅色，按鈕與文字不行。個人的開關是 `Display.festive`。
 - 顯示方式與依條件上色（`shared/look.ts`、`LookDialog.tsx`、`MarksDialog.tsx`）：存在「全部資料」那一列設定（`base`）的 `looks` 與 `marks`，每個檢視都相同；一個顏色可以有好幾個條件（`and`，用 `markFilters` 一起取出來），少了任何一個就整個拿掉，不然會標到不該標的；欄位改名、刪除、選項改名時在 `meta.ts` 一起改。上色在瀏覽器裡判斷（`matches`），結果要和伺服器的 `filterSql` 一樣，`test/look.test.ts` 會逐一比對，新增條件時兩邊都要加。
 
 - 分享給群組（管理群組的入口在帳號選單的「系統管理」，不是系統管理員的負責人在分享時看到該找誰，名單來自 `members` 的 `admins`；分享與限制都記群組的編號，所以改名不影響；`tabloom.groups`、`shares`，`server/groups.ts`、`databases.ts` 的 `sync` 與 `#arrange`）：一個群組在一個資料庫只有一個 PostgreSQL 角色，成員共用，所以有人加入或離開時不必改資料庫。每次請求都重新確認他還在群組裡、沒有被移除、沒有過期，`sync` 只是把名單與個人的 AI 金鑰整理成一致。限制設在群組上，代號是 `group:編號`，和金鑰的 `key:編號` 走同一套；因為不是一個人，不能用「是他本人」當條件。個別設定優先於群組；從群組改成個別時沿用群組的限制，不會變寬。管理者移除的人記在 `tabloom.blocked`，不會因為在群組裡又看得到。離開群組、停止分享時，群組當時的限制也記進 `past_limits`（停止的分享記在 `team:編號`）：先在同一個交易裡記成全部藏起來，再換成真正的限制，所以之後加回來不會突然看到更多。跟著公司帳號的群組讀 `OIDC_GROUPS_CLAIM`，只在登入時更新，14 天沒登入就不算。
@@ -245,12 +247,13 @@
   - 停用與新增帳號、換人負責在 `databases.ts` 的 `#inLine` 排隊，會新增資料庫帳號的新功能也要放進去。用自己資料庫帳號的成員直接連線時擋不住，畫面會列出是誰。
   - `registrar.check()` 每小時看一次大小、連線與寫入筆數。沒有人從 tabloom 打開、筆數卻變多，就是別的程式寫的。`opened` 記誰用過，畫面自己一直在問的 API 要加進 `QUIET`，否則沒人用的資料庫會看起來一直有人用。
 - 還原演練（`deploy/tabloom` 的 `drill`）：每週把最近的備份還原到沒有網路的 PostgreSQL，讀過每一張表，結果寫在 `state/host.json`。`deploy/test.sh` 會實際跑一次。
+- 大家的意見（`shared/feedback.ts`、`server/feedback.ts`，畫面是 `FeedbackDialog.tsx`、`InboxDialog.tsx`、`Shots.tsx`，流程與判斷準則在 [feedback.md](feedback.md)）：沒有附上 email 的不記是誰，次數限制只在記憶體裡數。圈的與塗的在瀏覽器裡畫進圖才送出，伺服器拿不到塗掉的內容；截圖只有系統管理員與本人看得到，處理完 30 天後刪除。`/api/v1/feedback` 認自己的金鑰（`tabloom_in_`，只能送意見與查自己送的回覆），放在平台時改認平台給的身分，不必先開放表格給 AI。整理給開發的文字不附截圖與提的人，內文由管理員看過才複製；要自動送到公司外面以前，先問使用者。
 
 ## 進行中
 
-動手練習（分支 `claude/project-thread-yhckid`，疊在系統導讀的 PR 195 上）：九關都能走完。寬表檢視（PR 215）合併後，在第五關加一步「自己挑怎麼排成寬表」；過關的獎勵可以接 PR 198 的小苗。
-
-修掃讀試用（遮住說明）卡住的地方，目標是好用 4.5，電腦已到 4.50，手機 4.33（分支 `claude/project-thread-zk6dmy`）。美感的評分和同類產品的宣傳截圖相當（[docs/loop.md](loop.md#好不好看)），使用者選的標準是不低於同類產品：最新畫面和 Baserow 官方截圖混在一起給新的評審打分，第六次還差一點（好看 3.81 比 3.97，一致 4.22 比 4.25）。
+- 分開開發的功能分批併進 `main`（分支 `claude/project-thread-zk6dmy`）：第一批是 #193 到 #198，第二批是 #199 到 #212 與 #214，第三批是 #213、#215、#216。每一批併在一起跑完全部測試才進 `main`。
+- 併完後對新功能跑掃讀試用（遮住說明），電腦和手機分開算，標準在 [docs/loop.md](loop.md)；沒過就改，換新的試用者再測。
+- 動手練習（分支 `claude/project-thread-yhckid`，疊在第一批 PR 217 上）：九關都能走完。寬表檢視（PR 215）合併後，在第五關加一步「自己挑怎麼排成寬表」；過關的獎勵可以接小苗。
 
 ## 接下來
 

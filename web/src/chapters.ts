@@ -68,7 +68,7 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
     table.can.update && !cards && { at: ['.grid tbody'], title: '直接在格子裡改', text: '像 Excel 一樣點了就打字，也能整塊複製貼上，或按 Ctrl+D 往下填滿。' },
     table.can.insert && table.can.update && { go: 'list', open: ['.side-menu[data-use=new-table] > button', `${ITEM}貼上資料`], at: ['.paste'], title: '貼上整份清單', text: '從 Excel、網頁或訊息複製過來就好。會先標出哪些是新的、哪些要改，按寫入之前都不會動到資料。' },
     table.can.insert && { open: [MENU, `${ITEM}匯入 Excel`], at: DIALOG, title: '匯入整個檔案', text: 'Excel 或 CSV 都可以。用新版的檔案更新時，會先列出哪幾筆不一樣。' },
-    table.can.delete && table.can.update && { open: cards ? ['.status button::選取', '.card input[type=checkbox]'] : ['.grid tbody input[type=checkbox]'], at: ['.selected-rows'], title: '勾選幾筆，一起處理', text: '可以一起修改、複製成新的或刪除。勾兩筆以上，還能合併成一筆。' },
+    table.can.delete && table.can.update && { open: cards ? ['.toolbar button::其他工具', '.toolbar button::選取', '.card input[type=checkbox]'] : ['.grid tbody input[type=checkbox]'], at: ['.selected-rows'], title: '勾選幾筆，一起處理', text: '可以一起修改、複製成新的或刪除。勾兩筆以上，還能合併成一筆。' },
     table.can.update && { open: [MENU, `${ITEM}尋找與取代`], at: DIALOG, title: '尋找與取代', text: '例如把離職同事換成接手的人。會先說有幾筆，換完也能復原。' },
     table.can.update && { open: [MENU, `${ITEM}拿一份名單`], at: ['.paste'], title: '盤點、點名：核對名單', text: '貼上掃到的編號或簽到的名字，一次標好誰在名單上、誰不在。' },
     !!duty && { go: { table: duty.name }, open: [MENU, `${ITEM}照順序接著往下排`], at: DIALOG, title: '值日、輪班接著排', text: '看得出多久一次、誰接著誰，填再排幾次就好。' },

@@ -28,5 +28,4 @@ export const WHO: Record<Who, string> = { new: '第一天使用的人', keeper: 
 export interface UsageItem { event: string; n: number; seconds: number }
 /** week 是最近 7 天，before 是再往前 7 天，n 與 seconds 是最近 30 天。 */
 export interface UsageRow extends UsageItem { who: Who; week: number; before: number }
-export interface Feedback { id: string; text: string; screen: string; email: string | null; at: string }
-export interface UsageReport { rows: UsageRow[]; feedback: Feedback[] }
+export interface UsageReport { rows: UsageRow[] }

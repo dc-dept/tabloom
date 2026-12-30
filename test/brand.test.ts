@@ -22,12 +22,12 @@ beforeAll(async () => {
 afterAll(async () => { await tabloom.app.close(); await pool.end() })
 
 test('顯示方式跟著自己的帳號，不影響別人；沒有這個選項的不收', async () => {
-  const mine = { mode: 'dark', size: 130, density: 'compact', theme: 'plum' }
+  const mine = { mode: 'dark', size: 130, density: 'compact', theme: 'plum', festive: false }
   expect((await send('GET', '/me', undefined, admin)).body.me.display).toEqual(PLAIN)
   expect((await send('PUT', '/me/display', mine, admin)).status).toBe(200)
   expect((await send('GET', '/me', undefined, admin)).body.me.display).toEqual(mine)
   expect((await send('GET', '/me', undefined, colleague)).body.me.display).toEqual(PLAIN)
-  for (const wrong of [{ mode: 'blink' }, { size: 500 }, { density: 'none' }, { theme: '#ff0000' }, { theme: 'toString' }]) {
+  for (const wrong of [{ mode: 'blink' }, { size: 500 }, { density: 'none' }, { theme: '#ff0000' }, { theme: 'toString' }, { festive: 'yes' }]) {
     expect((await send('PUT', '/me/display', { ...mine, ...wrong }, admin)).status, JSON.stringify(wrong)).toBe(400)
   }
   expect((await send('GET', '/me', undefined, admin)).body.me.display).toEqual(mine)

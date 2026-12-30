@@ -1418,8 +1418,15 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     expect(await p.page.getByText('（還沒打開他的連結）').count()).toBe(1)
   },
   async 說出不好用的地方(p) {
-    await p.click(p.page.getByRole('button', { name: /你的帳號與設定/ })); await p.click('給意見'); await p.type('希望能寄信通知'); await p.click(p.page.getByLabel(/附上我的 email/)); await p.click('送出')
+    await p.click(p.page.getByRole('button', { name: /你的帳號與設定/ })); await p.click('給意見'); await p.type('希望能寄信通知');  await p.click('送出')
     await p.page.getByText('收到了，謝謝').waitFor()
+  },
+  async 回覆同事的意見(p) {
+    await p.click('首頁'); await p.click(p.page.getByText('有 2 則意見還沒回覆'))
+    await p.click(p.page.getByRole('checkbox', { name: /寄信通知/ })); await p.click(p.page.getByLabel('回覆這 1 則')); await p.type('下個月會加上'); await p.click(p.page.getByRole('button', { name: '回覆「會改」' }))
+    await p.page.getByText('已回覆 1 則').waitFor()
+    await p.click(p.page.getByRole('checkbox', { name: /紫色/ })); await p.click(p.page.getByLabel('回覆這 1 則')); await p.type('可以在「顯示方式」自己換'); await p.click(p.page.getByRole('button', { name: '回覆「這次不改」' }))
+    await p.page.getByText('都回覆了').waitFor()
   },
   async 找誰更正(p) {
     await p.click(p.cell(0, 0))
@@ -1933,7 +1940,7 @@ for (const as of ['view', 'edit', undefined] as const) {
           else if (!(await page.locator('.help').isVisible())) await page.locator('.help-button:visible').last().click()
         }
         await show()
-        const guides = page.locator('.help section details')
+        const guides = page.locator('.help details:not(.help-chapters)')
         const n = await guides.count()
         expect(n).toBeGreaterThan(4)
         // 手機上左邊沒有選單，也沒有鍵盤可以按。
@@ -6823,8 +6830,16 @@ test('印報告前先看到有幾頁，和真正印出來的一樣；可以縮�
   const page = await world.open(browser)
   /** 瀏覽器真的排出來有幾頁。 */
   const real = async () => {
+    const rows = (e: Element) => [...e.querySelectorAll('.tile-list tr')].slice(0, 6).map((r) => Math.round(r.getBoundingClientRect().height))
+    const drawn = await said.innerText().then((t) => (/印/.test(t) ? page.frameLocator('.paper-view iframe').locator('.overview').first().evaluate(rows) : null))
     await page.getByRole('button', { name: '印出來' }).click()
     await page.locator('html[data-print]').waitFor({ state: 'attached' })
+    // 清單每一列要和預覽一樣高，不然頁數會算錯；電腦裝的字型不同時才看得出來。
+    if (drawn) {
+      await page.emulateMedia({ media: 'print' })
+      expect(await page.locator('.overview').first().evaluate(rows)).toEqual(drawn)
+      await page.emulateMedia({ media: null })
+    }
     const pages = (await page.pdf({ preferCSSPageSize: true, printBackground: true, ...(process.env.SHOT && { path: `${process.env.SHOT}-real.pdf` }) })).toString('latin1').match(/\/Type \/Page\b/g)!.length
     await page.evaluate(() => { delete document.documentElement.dataset.print; dispatchEvent(new Event('afterprint')) })
     return pages
@@ -6858,6 +6873,10 @@ test('印報告前先看到有幾頁，和真正印出來的一樣；可以縮�
     await open.click()
     await page.getByLabel('清單各列幾筆').selectOption('10')
     await expect.poll(() => said.innerText()).toMatch(/印成 1 頁（A4），清單各列 10 筆/)
+    expect(await real()).toBe(1)
+    // 換了筆數馬上就按，也會等排好才印，不會用上一次的大小。
+    await open.click()
+    await page.getByLabel('清單各列幾筆').selectOption('10')
     expect(await real()).toBe(1)
     // 手機上整個視窗都在畫面裡，按鈕不用捲就按得到；下次打開記得要印成一頁。
     const phone = await world.open(browser, { phone: true }); phone.setDefaultTimeout(8000)
@@ -7767,7 +7786,7 @@ test('手機篩日期、一起改日期時畫面都放得下；貼上資料時�
     await phone.getByRole('button', { name: '這個月還沒有的' }).waitFor()
     // 太寬會由 world 記下來，關掉時一起說。
     await phone.waitForTimeout(400)
-    await phone.reload(); await phone.getByRole('button', { name: '選取' }).click(); await phone.getByLabel(/全選/).click()
+    await phone.reload(); await phone.getByRole('button', { name: '其他工具' }).click(); await phone.getByRole('button', { name: '選取' }).click(); await phone.getByLabel(/全選/).click()
     await phone.getByRole('button', { name: '一起修改', exact: true }).click()
     await phone.getByRole('dialog').getByRole('button', { name: /上次點檢/ }).click()
     expect((await phone.getByRole('dialog').locator('.date-input').boundingBox())!.height).toBeLessThan(60)
