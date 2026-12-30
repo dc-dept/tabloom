@@ -38,7 +38,7 @@ const COLUMNS = {
   薪資: { 名稱: 'mask', 金額: 'hide', 職稱: 'hide' },
 }
 /** 藏起來的欄位名稱，以及藏起來或遮住的內容。 */
-const COVERED_SECRET = /密類型|密高階|密說明|密草|草案|草欄|密備註|密P|密職|密02|密三|9876|7777|8888|電話|職稱|成本|毛利|薪合計/
+const COVERED_SECRET = /薪類型|密高階|密說明|密草|草案|草欄|密備註|密P|密職|密02|密三|9876|7777|8888|電話|職稱|成本|毛利|薪合計/
 const MEMBERS = { ...LIMITED, fview: 'view', fedit: 'edit', ...COVERED } as const
 /** 登入了但不是成員、已經被移除、用自己的帳號但還沒設定。 */
 const OUTSIDERS = ['stranger', 'gone', 'pending'] as const
@@ -193,9 +193,9 @@ async function build() {
   await ok('POST', url('tables', '訂單', 'changes'), { update: [{ id: at.密C, values: { 薪等: at.薪資 } }] })
 
   // 從看不到的內容整理出來的欄位，以及 AI 送回來、等著確認的：有原文、有依據，都不能讓別人看到。
-  at.整理 = (await ok('POST', url('tables', '薪資', 'projections'), { field: '職稱', instruction: '密說明：怎麼分', fields: [{ name: '密類型', options: ['密高階', '密一般'] }] })).id
+  at.整理 = (await ok('POST', url('tables', '薪資', 'projections'), { field: '職稱', instruction: '密說明：怎麼分', fields: [{ name: '薪類型', options: ['密高階', '密一般'] }] })).id
   const helper = await ok('POST', url('my-keys'), { name: '密整理', tables: ['薪資'], write: false, create: false, days: 30 })
-  const filled = await app.inject({ method: 'POST', url: '/api/v1/tell', headers: { host: 'localhost:3000', authorization: `Bearer ${helper.token}` }, payload: { about: 'filled', table: '薪資', set: at.整理, filled: [{ id: at.薪資, values: [{ field: '密類型', value: '密高階', quote: '密職' }] }] } })
+  const filled = await app.inject({ method: 'POST', url: '/api/v1/tell', headers: { host: 'localhost:3000', authorization: `Bearer ${helper.token}` }, payload: { about: 'filled', table: '薪資', set: at.整理, filled: [{ id: at.薪資, values: [{ field: '薪類型', value: '密高階', quote: '密職' }] }] } })
   expect([filled.statusCode, filled.json().left]).toEqual([200, 1])
   // 限制之前先用自己的身分刪除，之後就不該再看到。
   for (const who of ['ledit', 'lcreate']) {
