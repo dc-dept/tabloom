@@ -288,7 +288,7 @@ export interface ChartConfig {
 /** 時間軸與日曆從 by 開始；沒有 end 就只有一天。日曆只用到 end。 */
 export interface TimelineConfig {
   end?: string
-  /** 相同內容的放在同一列，例如會議室；沒有就是一筆一列。 */
+  /** 相同內容的放在同一列，例如會議室；沒有就是一筆一列。看板用它再分成幾排，例如負責人。 */
   lane?: string
   color?: string
   /** 連到自己這張表的欄位：這一件要等哪幾件做完。 */

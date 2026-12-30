@@ -5,6 +5,7 @@ import { OnlyMe, useAction } from './dialogs.tsx'
 import { defaultChart, MeasureSelect } from './Chart.tsx'
 import { starterTiles, withChart } from './Overview.tsx'
 import { DONE, ENDS, happened, isMoney, isTotal, PLANNED, PICTURES, spentFirst, STARTS, WHO } from './names.ts'
+import { laneFields } from './LaneBoard.tsx'
 import { LAYOUTS } from './layouts.ts'
 import { endOf, extrasOf, startOf, usableFor, type Extra } from './fits.ts'
 import { Between, Chart } from './Chart.tsx'
@@ -51,8 +52,8 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
   const [endPicked, setEnd] = useState<string | null>(null)
   const end = endPicked ?? (by === NEW ? NEW : endOf(ends)?.name ?? '')
   // 通常想看的是誰的時間撞在一起，有負責人就先依他排。
-  const lanes = kind === 'timeline' ? table.fields.filter((f) => ['select', 'person', 'link'].includes(f.kind) && f.name !== table.labelField) : []
-  const [lane, setLane] = useState((lanes.find((f) => f.kind === 'person') ?? named(lanes, WHO))?.name ?? '')
+  const lanes = kind === 'timeline' ? table.fields.filter((f) => ['select', 'person', 'link'].includes(f.kind) && f.name !== table.labelField) : kind === 'kanban' ? laneFields(table, by) : []
+  const [lane, setLane] = useState(kind === 'kanban' ? '' : (lanes.find((f) => f.kind === 'person') ?? named(lanes, WHO))?.name ?? '')
   // 日曆從開始日排，又找得到結束日，就畫成跨好幾天的長條。
   const until = kind === 'calendar' && STARTS.test(by) ? named(usable.filter((f) => f.name !== by), ENDS) : undefined
   const people = table.fields.filter((f) => f.kind === 'select' || f.kind === 'person'), owner = people.find((f) => f.kind === 'person') ?? named(people, WHO) ?? people[0]
@@ -132,7 +133,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
     for (const x of extras) if (wanting.includes(x.name)) { const { name } = await api.addField(table.name, { name: freeName(x.name, table.fields), kind: x.kind, ...(x.options && { options: x.options }) }); if (x.slot) made[x.slot] = name }
     await onCreated((await api.createView(table.name, kind, name, { ...config, ...(!kept && { filters: [], sorts: [], hidden: [] }), by: field,
       ...(faces.length > 0 && !kept && { hidden: faces.filter((f) => !onCard.includes(f.name)).map((f) => f.name), filters: which ? [{ field: kinds!.name, op: 'is' as const, value: which }] : [] }), ...(chart && { chart, ...(!kept && { filters: inSpan }) }),
-      ...(kind === 'timeline' && { timeline: { ...(last && { end: last }), ...(lane && { lane }), ...((made.color ?? color?.name) && { color: made.color ?? color!.name }) } }), ...(kind === 'calendar' && made.end && { timeline: { end: made.end } }), ...(kind === 'calendar' && until && { timeline: { end: until.name, ...(owner && { color: owner.name }) } }), ...(kind === 'overview' && { tiles: (whereFirst ? [second, drawn, third] : [drawn, second, third]).reduce((all, v) => (v ? withChart(all, { table: table.name, view: v.id, /* 每個月都寫得下數字。 */ ...(v === drawn ? { wide: true } : { during: { field: (monthly as Field).name, value: '今年' } }) }) : all), tiles) }) }, mine)).id, name.trim(), mine)
+      ...(kind === 'timeline' && { timeline: { ...(last && { end: last }), ...(lane && { lane }), ...((made.color ?? color?.name) && { color: made.color ?? color!.name }) } }), ...(kind === 'kanban' && { timeline: lane && lane !== by ? { lane } : undefined }), ...(kind === 'calendar' && made.end && { timeline: { end: made.end } }), ...(kind === 'calendar' && until && { timeline: { end: until.name, ...(owner && { color: owner.name }) } }), ...(kind === 'overview' && { tiles: (whereFirst ? [second, drawn, third] : [drawn, second, third]).reduce((all, v) => (v ? withChart(all, { table: table.name, view: v.id, /* 每個月都寫得下數字。 */ ...(v === drawn ? { wide: true } : { during: { field: (monthly as Field).name, value: '今年' } }) }) : all), tiles) }) }, mine)).id, name.trim(), mine)
   }, onClose)
 
   return (
@@ -176,7 +177,15 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
           </label>
         )}
         {until && <Hint>從「{by}」畫到「{until.name}」，好幾天的事會是一條長條{owner && `，依「${owner.name}」分顏色`}。</Hint>}
-        {by && lanes.length > 0 && (
+        {kind === 'kanban' && by && lanes.length > 0 && (
+          <label>分成幾排
+            <select value={lane} onChange={(e) => setLane(e.target.value)}>
+              <option value="">不分</option>
+              {lanes.map((f) => <option key={f.name} value={f.name}>依「{f.name}」，拖一次就能一起改</option>)}
+            </select>
+          </label>
+        )}
+        {kind === 'timeline' && by && lanes.length > 0 && (
           <label>怎麼排
             <select value={lane} onChange={(e) => setLane(e.target.value)}>
               {lanes.map((f) => <option key={f.name} value={f.name}>依「{f.name}」排，看得出時間有沒有重疊</option>)}

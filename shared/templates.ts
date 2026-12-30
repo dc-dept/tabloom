@@ -545,12 +545,13 @@ const production: Template = {
       ],
       rules: [{ kind: 'unique', fields: ['工單編號'] }],
       tries: [
+        { kind: '畫面', what: '分成幾排的看板', pic: 'kanban', view: '工單看板', how: '拖卡片到別格，產線和狀態一起改。' },
         { kind: '畫面', what: '分組與加總', pic: 'group', view: '依產線與狀態', how: '點組名收起來。' },
         { kind: '畫面', what: '樞紐分析', pic: 'pivot', view: '產線對照狀態', how: '點一個數字，列出是哪幾張工單。' },
         { kind: '欄位與計算', what: '進度條', pic: 'calc', how: '改「做好幾個」，進度條跟著變。' },
       ],
       views: [
-        { kind: 'kanban', name: '工單看板', config: { by: '狀態' } },
+        { kind: 'kanban', name: '工單看板', config: { by: '狀態', timeline: { lane: '產線' } } },
         { kind: 'timeline', name: '產線排程', config: { by: '開工日', timeline: { end: '交期', lane: '產線', color: '狀態' } } },
         { kind: 'grid', name: '依產線與狀態', config: { group: '產線', subgroup: '狀態' } },
         { kind: 'chart', name: '產線對照狀態', config: { by: '產線', chart: { shape: 'table', split: '狀態' } } },

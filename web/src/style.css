@@ -2265,3 +2265,25 @@ button.need[data-missing] { min-height: 0; padding: 2px 8px 2px 3px; font-weight
   .kanban li[draggable=true]:hover .card::after { background: var(--accent); box-shadow: -5px 0 var(--accent); }
 }
 @media (hover: none) { button.need[data-missing] { min-height: 34px; } .editable > .link, .editable .icon { min-height: 34px; } }
+/* 分成幾排的看板：上面一列是狀態，左邊一欄是負責人，兩邊捲動時都看得到。 */
+.board > .board { min-height: 0; } .board > .lane-tool { flex: none; padding: 10px var(--edge) 0; } .board > :is(.error, .notice) { flex: none; margin: 10px var(--edge) 0; }
+.lanes { flex: 1; min-height: 0; position: relative; padding: 0 var(--edge) 24px; overflow: auto; --side: 124px; --cell: minmax(196px, 1fr); }
+.lanes-head, .lane { display: grid; grid-template-columns: var(--side) repeat(var(--columns), var(--cell)); gap: 8px; min-width: max-content; }
+.lanes-head { position: sticky; top: 0; z-index: 3; padding: 14px 0 8px; background: var(--bg); } .lanes-head h2 { display: flex; align-items: center; gap: 8px; padding-left: 10px; font-size: 14px; }
+.lanes-corner { position: sticky; left: 0; background: var(--bg); align-self: center; margin: 0; }
+.lane { padding: 8px 0; border-top: 1px solid var(--line); }
+.lane h3 { position: sticky; left: 0; z-index: 2; display: flex; flex-direction: column; min-width: 0; padding: 8px 8px 8px 0; background: var(--bg); color: var(--text); font-size: 15px; } .lane h3 .ellipsis { white-space: normal; overflow-wrap: anywhere; } .lane h3 .hint { margin: 0; font-weight: 400; font-size: 13px; }
+.lane-cell { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 60px; padding: 8px; border-radius: 10px; background: var(--panel); } .lane-cell[data-over=true] { box-shadow: inset 0 0 0 2px var(--accent); }
+.lane-cell ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; } .lane-cell .card { width: 100%; } .lane-cell .link { text-align: left; } .lanes-more { margin-top: 8px; }
+.lane-cell .detail { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; } .lane-cell .detail .hint { flex: none; } .lane-cell .detail > .ellipsis { min-width: 0; }
+@media (hover: hover) {
+  .lane-add { opacity: 0; } .lane-cell:hover .lane-add, .lane-add:focus-visible { opacity: 1; }
+  .lane-cell li[draggable=true] .card { position: relative; cursor: grab; } .lane-cell li[draggable=true] .card::after { content: ''; position: absolute; top: 12px; right: 9px; width: 3px; height: 12px; border-radius: 2px; background: var(--line); box-shadow: -5px 0 var(--line); } .lane-cell li[draggable=true] .card > strong { padding-right: 16px; }
+  .lane-cell li[draggable=true]:hover .card::after { background: var(--accent); box-shadow: -5px 0 var(--accent); }
+}
+.lane-cell li:has(.move-to) { position: relative; } .lane-cell li:has(.move-to) .card { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; } .lane-cell li:has(.move-to) .card > strong { padding-right: 66px; }
+/* 手機上負責人寫在那一排的上面，不佔一欄。 */
+@media (max-width: 699px) {
+  .board > .lane-tool select { max-width: 220px; } .lanes { --cell: 62vw; } .lanes-head, .lane { grid-template-columns: repeat(var(--columns), var(--cell)); } .lanes-corner { display: none; }
+  .lane h3 { grid-column: 1 / -1; justify-self: start; flex-direction: row; align-items: baseline; gap: 8px; padding: 4px 8px 0 0; max-width: calc(100vw - 2 * var(--edge)); }
+}
