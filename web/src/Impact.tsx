@@ -79,7 +79,7 @@ export function TellThem({ table, field, impact, action, to, onDone, onBack }: {
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions">
         <button type="button" onClick={onBack}>返回</button>
-        <button className="primary" disabled={busy}>通知同事（{aboutText(impact.people)}）</button>
+        <button className="primary" disabled={busy}>通知最近看過的同事（{aboutText(impact.people)}）</button>
       </div>
     </form>
   )

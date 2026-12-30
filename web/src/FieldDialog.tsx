@@ -32,7 +32,11 @@ interface Props {
   /** null 表示新增欄位。 */
   field: Field | null
   onClose: () => void
+  /** 還沒刪，先通知了同事；關掉視窗並說一聲，免得以為要刪。 */
+  onTold: (text: string) => void
   /** 打開時就先選好從另一張表挑選；空字串表示還不知道是哪張表。 */
+  /** 直接寫通知，告訴同事這一欄要拿掉。 */
+  tell?: boolean | undefined
   /** 直接問要不要刪除。 */
   remove?: boolean
   /** 畫面上正在看的，拿來當例子。 */
@@ -58,7 +62,7 @@ interface Props {
   onTidied: (field: Field, tidied: { from: string; to: string }[], many: boolean) => void
 }
 
-export function FieldDialog({ onMake, table, tables, seen, field, naming, computing, bringing, connect, remove, onClose, onDone, onRules, onDropped, onMerged, onTidied, onYear }: Props) {
+export function FieldDialog({ onMake, table, tables, seen, field, naming, computing, bringing, connect, tell, remove, onClose, onDone, onRules, onDropped, onMerged, onTidied, onYear, onTold }: Props) {
   const api = useApi(), origin = useOrigin()
   const [name, setName] = useState(field?.name ?? naming ?? '')
   // null 表示還沒選過，依名稱自動判斷。
@@ -248,7 +252,7 @@ export function FieldDialog({ onMake, table, tables, seen, field, naming, comput
   const renaming = !!field && !guided && !converting && !!name.trim() && name.trim() !== field.name
   // 改之前先看誰在用；查不到時照樣可以改，但要說出來。
   const { impact, error: unknown, reload: lookAgain } = useImpact(table.name, field?.name, table.can.alter && (deleting || renaming || converting))
-  const [telling, setTelling] = useState(false)
+  const [telling, setTelling] = useState(!!tell)
 
   const run = (action: () => Promise<unknown>) => {
     setBusy(true)
@@ -336,7 +340,7 @@ export function FieldDialog({ onMake, table, tables, seen, field, naming, comput
     const action = deleting ? 'delete' : renaming ? 'rename' : 'kind'
     return (
       <Dialog title={`先告訴用到「${field!.name}」的同事`} onClose={onClose}>
-        <TellThem table={table.name} field={field!.name} impact={impact} action={action} {...(renaming && { to: name.trim() })} onBack={() => setTelling(false)} onDone={() => { setTelling(false); lookAgain() }} />
+        <TellThem table={table.name} field={field!.name} impact={impact} action={action} {...(renaming && { to: name.trim() })} onBack={() => (tell ? onClose() : setTelling(false))} onDone={() => { if (deleting) return onTold(`已通知用到「${field!.name}」的同事，這一欄還在`); setTelling(false); lookAgain() }} />
       </Dialog>
     )
   }

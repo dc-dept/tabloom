@@ -18,11 +18,10 @@ import { line, xlsx } from './xlsx.ts'
 const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 客戶改了要知道(p) {
     await p.click(p.page.locator('.sidebar').getByText('客戶', { exact: true }))
-    await p.click(p.page.getByRole('button', { name: '訂閱', exact: true }))
+    await p.click(p.page.getByRole('button', { name: '改了通知我', exact: true }))
     await p.click('別人改了就通知我')
-    const mail = p.page.getByLabel('「客戶」要不要寄信')
-    await mail.selectOption({ label: '提醒之外也寄信，一小時最多一封' }); p.steps++
-    await p.page.waitForFunction(() => !document.querySelector<HTMLSelectElement>('dialog .watch select')?.disabled)
+    await p.click(p.page.getByLabel('再寄信給我，一小時最多一封'))
+    await p.page.waitForFunction(() => !document.querySelector<HTMLInputElement>('dialog .ways input')?.disabled)
   },
   async 登記新買的儀器(p) {
     await p.click('＋ 新增表格'); await p.click('從空白開始'); await p.fill('表格名稱', '儀器清單')
@@ -8111,9 +8110,13 @@ test('刪除欄位前先看到誰在用，先通知同事；同事在提醒裡�
     await used.getByText('零售業').waitFor(); await used.getByText('各產業').waitFor(); await used.getByText('總機查詢').waitFor(); await shot('used')
     await box.getByRole('button', { name: '先通知他們' }).click()
     await box.getByLabel(/哪一天改/).fill('2027-01-09'); await box.getByLabel(/想說的話/).fill('以後看「規模」'); await shot('tell')
-    await box.getByRole('button', { name: /^通知同事/ }).click()
-    await box.getByText(/已通知同事/).waitFor(); await shot('told')
+    await box.getByRole('button', { name: /^通知最近看過的同事/ }).click()
+    // 視窗關掉並說已通知；再打開也看得到。
+    await page.getByText('已通知用到「產業」的同事，這一欄還在').waitFor(); await box.waitFor({ state: 'detached' })
+    await menu('產業', '刪除這一欄'); await box.getByText(/已通知同事/).waitFor(); await shot('told')
     await box.getByRole('button', { name: '取消' }).click()
+    // 不用先按刪除，也能直接寫通知。
+    await menu('產業', '通知同事這一欄要拿掉'); await box.getByLabel(/哪一天改/).waitFor(); await box.getByRole('button', { name: '返回' }).click(); await box.waitFor({ state: 'detached' })
     expect((await world.call('GET', '/tables')).tables.find((t: { name: string }) => t.name === '客戶').fields.map((f: { name: string }) => f.name)).toContain('產業')
 
     await mate.reload()

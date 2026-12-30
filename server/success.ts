@@ -48,10 +48,11 @@ export async function readSuccess(db: Db): Promise<Success> {
     `select g::date::text as week, coalesce(w.people, 0) as people
        from generate_series(greatest((select min(week) from tabloom.weekly), date_trunc('week', current_date)::date - ${7 * (WEEKS - 1)}), date_trunc('week', current_date), interval '7 days') g
        left join tabloom.weekly w on w.week = g::date where exists (select from tabloom.weekly) order by g`)
-  // 範本裡編造的（沒有是誰說的）與範例表上試著說的不算。看過覺得不用改的不算改好；那一筆或整張表已經刪掉的，也沒有什麼好等的。
+  // 範本裡編造的（沒有是誰說的）與範例表上試著說的不算。看過覺得不用改的不算改好；那一筆或整張表已經刪掉、整張表封存的，也沒有什麼好等的。
   const { rows: [fix] } = await db.query<Success['fixes']>(
     `with r as (select r.at, r.done_at, r.gone, d.state, extract(epoch from r.done_at - r.at) / 86400 as days,
-                        exists (select from tabloom.views v where v.database_id = r.database_id and v.table_name = r.table_name and v.kind = 'base' and v.config ? 'deleted') as dropped
+                        exists (select from tabloom.views v where v.database_id = r.database_id and v.table_name = r.table_name and v.kind = 'base' and v.config ? 'deleted')
+                       or exists (select from tabloom.table_use a where a.database_id = r.database_id and a.table_name = r.table_name and a.archived_at is not null) as dropped
                   from tabloom.reports r join tabloom.databases d on d.id = r.database_id
                  where r.user_id is not null and r.how is distinct from 'kept'
                    and not exists (select from tabloom.views v where v.database_id = r.database_id and v.table_name = r.table_name and v.kind = 'base' and v.config ? 'sample')),

@@ -23,6 +23,8 @@ export function howUsed(kind: ViewKind | 'base', c: ViewConfig, name: string): H
   if (chart && (chart.total?.field === name || chart.split === name || chart.also?.includes(name))) how.add('chart')
   if (Object.entries(timeline ?? {}).some(([key, f]) => f === name && !['lane', 'color'].includes(key))) how.add('date')
   if (timeline?.lane === name || timeline?.color === name) how.add('group')
+  if (c.wide && [...c.wide.rows, c.wide.column, c.wide.sheet].includes(name)) how.add('group')
+  if (c.wide?.cells.includes(name)) how.add('column')
   if (c.totals && name in c.totals) how.add('total')
   if (c.marks?.some((m) => markFilters(m).some((f) => uses(f, name)))) how.add('color')
   return [...how]
@@ -82,7 +84,7 @@ export async function findUses(settings: Db, all: Catalog, mine: Catalog, user: 
     const use = direct && graph ? { ...direct, how: [...direct.how, 'graph' as const] } : direct ?? (graph ? { how: ['graph' as const] } : null)
     const other = v.owner !== null && v.owner !== user
     if (!use) {
-      if (!other && v.table_name === table.name && !['base', 'form', 'chart', 'overview', 'across'].includes(v.kind) && !v.config.hidden.includes(field.name)) shown++
+      if (!other && v.table_name === table.name && !['base', 'form', 'chart', 'overview', 'across', 'wide'].includes(v.kind) && !v.config.hidden.includes(field.name)) shown++
       continue
     }
     if (other) { unseen.mine++; who.add(v.owner!); continue }

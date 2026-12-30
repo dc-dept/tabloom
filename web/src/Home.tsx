@@ -81,6 +81,7 @@ export function Home({ adder, archived, db, tables, opened, viewOf, duties, week
         <Shelf db={db} tables={tables} />
         {practice}
         {onTry && <Tryouts onTry={onTry} />}
+        <p className="home-say"><button className="link" onClick={onReplies}>哪裡不好用？給意見</button></p>
       </div>
     </section>
   )

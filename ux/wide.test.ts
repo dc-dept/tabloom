@@ -47,6 +47,8 @@ test('寬表：空格打字新增一筆、清空拿掉、從 Excel 貼一塊、�
     await expect.poll(output).toEqual([...before, '二線11:66'])
     await page.keyboard.press('Control+z')
     await expect.poll(output).toEqual(before)
+    // 等畫面上也拿掉了再貼，不然會說剛被改過、留著不動。
+    await expect.poll(() => cell('1-2').innerText()).toBe('')
     // 二線 10 月有兩筆，貼上時留著不動；其他三格照貼。
     await cell('0-1').click(); await paste(page, '1\t2\n3\t4')
     await expect.poll(output).toEqual(['一線10:1', '一線11:2', '二線10:70', '二線10:9', '二線11:4'])

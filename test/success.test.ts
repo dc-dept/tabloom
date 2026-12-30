@@ -102,10 +102,15 @@ test('問題有解決：從說有錯到改好；不用改的、範本編造的�
   expect((await success()).fixes.took).toEqual([2, 1, 0, 1])
 })
 
-test('刪除後還留著幾天的表不算，上面等著處理的也不算', async () => {
+test('封存的、刪除後還留著幾天的表不算，上面等著處理的也不算', async () => {
   const before = (await care())!
   await send('POST', at('/tables/密甲/reports'), { row: '1', note: '密' }, staff[1])
   const { waiting } = (await success()).fixes
+  await pool.query(`insert into tabloom.table_use (database_id, table_name, table_oid, archived_at) select $1, '密甲', $2::regclass::oid, now() on conflict (database_id, table_name) do update set archived_at = now()`, [db, `${SCHEMA}."密甲"`])
+  expect((await care())!.all).toBe(before.all - 1)
+  expect((await success()).fixes.waiting).toBe(waiting - 2)
+  await pool.query('update tabloom.table_use set archived_at = null')
+  expect((await care())!.all).toBe(before.all)
   await send('DELETE', at('/tables/密甲'))
   expect((await care())!.all).toBe(before.all - 1)
   expect((await success()).fixes.waiting).toBe(waiting - 2)

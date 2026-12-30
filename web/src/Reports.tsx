@@ -160,7 +160,7 @@ export function SayWrong({ table, row, writing, onWriting }: { table: Table; row
           )}
           {picked.map((f) => {
             const i = fields.indexOf(f)
-            return <div className="wrong-field" key={f.name}><label htmlFor={`wrong-${i}`}>「{f.name}」應該是 <span className="hint">現在是「{textOf(f, row.values[f.name] ?? null, { field: f.name, before: null, after: null, labels: {} })}」</span></label>
+            return <div className="wrong-field" key={f.name} /* 先填著原本的，直接打字就整個換掉。 */ onFocus={(e) => { if (e.target instanceof HTMLInputElement && e.target.type !== 'checkbox') e.target.select() }}><label htmlFor={`wrong-${i}`}>「{f.name}」應該是 <span className="hint">現在是「{textOf(f, row.values[f.name] ?? null, { field: f.name, before: null, after: null, labels: {} })}」</span></label>
               <ValueInput id={`wrong-${i}`} field={f} autoFocus value={draft[f.name]!} onChange={(v) => write((now) => { const all = { ...now, draft: { ...now.draft, [f.name]: v } }; half.set(key, all); return all })} /></div>
           })}
           <label>{picked.length ? '還有要說的嗎？（可以不寫）' : fields.length ? '或用文字說' : '哪裡不對？'}<textarea rows={2} maxLength={1000} value={note} onChange={(e) => set({ note: e.target.value })} placeholder={picked.length ? '例如：上週已經交接' : '例如：這台已經報廢了'} /></label>

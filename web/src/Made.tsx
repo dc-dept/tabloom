@@ -136,7 +136,7 @@ export const leftText = (p: ProjectionState) =>
 export function CopyAsk({ text, className }: { text: string; className?: string }) {
   const [done, setDone] = useState(false)
   useEffect(() => { if (!done) return; const timer = setTimeout(() => setDone(false), 4000); return () => clearTimeout(timer) }, [done])
-  return <button type="button" className={className} title={text} onClick={() => { if (copyToClipboard(text)) setDone(true) }}>{done ? '已複製，貼給你的 AI' : '複製給 AI 的話'}</button>
+  return <button type="button" className={className} title={text} onClick={() => { if (copyToClipboard(text)) setDone(true) }}>{done ? '已複製。貼到你平常用的 AI，結果會回到這張表上' : '複製給 AI 的話'}</button>
 }
 
 /** AI 送回來的，和原文放在一起看；勾選的才寫進表格。 */

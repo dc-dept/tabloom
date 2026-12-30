@@ -136,13 +136,14 @@ function Lanes({ lane, ...props }: LayoutProps & { lane: Field }) {
                   onDragOver={(e) => { if (ready(spot)) { e.preventDefault(); if (!above || !same(above, spot)) setAbove(spot) } }}
                   onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setAbove(null) }}
                   onDrop={(e) => { e.preventDefault(); const row = dragged?.row; setAbove(null); setDragged(null); if (row) void move(row, spot) }}>
+                  {phone && <span className="lane-state">{c === null ? <span className="hint">未分類</span> : <Chip field={by} value={c} />}</span>}
                   {all.length > 0 && <ul>
                     {all.slice(0, limit).map((row) => (
                       <li key={row.id} draggable={canMove && !phone} onTouchStart={canMove && phone ? (e) => { if (!(e.target as Element).closest('select')) hold(e, row) } : undefined} onContextMenu={phone ? (e) => e.preventDefault() : undefined}
                         onDragStart={(e) => { e.dataTransfer.setData('text/plain', row.id!); e.dataTransfer.effectAllowed = 'move'; setDragged({ row, from: spot }) }} onDragEnd={() => { setDragged(null); setAbove(null) }}>
                         <button className="card" {...tint(cardColor(paintRow(row)))} onClick={() => onOpen(row)}><CardFace table={table} row={row} fields={fields.filter((f) => f !== lane)} /></button>
                         {phone && canMove && <select className="move-to" aria-label={`把「${rowTitle(table, row)}」移到`} value="" onChange={(e) => { const [column, to] = JSON.parse(e.target.value) as [Value, Value]; void move(row, { column, lane: to }) }}>
-                          <option value="" disabled>移到</option>
+                          <option value="" disabled>換人、改{by.name}</option>
                           {canColumn && <optgroup label={by.name}>{columns.filter((o) => o !== c).map((o) => <option key={o ?? ''} value={spotKey({ column: o, lane: l })}>{columnName(o)}</option>)}</optgroup>}
                           {canLane && <optgroup label={lane.name}>{order.filter((o) => o !== l).map((o) => <option key={o} value={spotKey({ column: c, lane: o })}>{laneName(o)}</option>)}</optgroup>}
                         </select>}

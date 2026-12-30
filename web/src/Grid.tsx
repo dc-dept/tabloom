@@ -107,6 +107,8 @@ interface Props {
   /** 從這個連結欄位帶出對方的其他內容；不能調整表格，或沒有可以帶的是 null。 */
   onBring: ((field: Field) => void) | null
   onDeleteField: (field: Field) => void
+  /** 先告訴用到的同事哪天要拿掉；不刪。 */
+  onTellField?: (field: Field) => void
   /** 欄位名稱的選單。 */
   onSort: (field: Field, desc: boolean) => void
   onReplace: ((field: Field) => void) | null
@@ -173,7 +175,7 @@ const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', '
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onSettle, onClear, onFixed, onPaste, unplaced, onError, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onBring, onDeleteField, onSort, onReplace, onPart, onMade, onHowMade, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onGate, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh, aim, aimField }: Props) {
+export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onSettle, onClear, onFixed, onPaste, unplaced, onError, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onBring, onTellField, onDeleteField, onSort, onReplace, onPart, onMade, onHowMade, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onGate, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh, aim, aimField }: Props) {
   const whoSees = useWhoSees()
   const { rows } = page
   const { db, tables } = useContext(LinkedTables)
@@ -855,7 +857,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
             {onUnspread && f.cell && item('改回原本的樣子', onUnspread)}
             {onSpread && canSpread(f) && f.kind === 'number' && item('和別的欄位一起，改成一格存一筆', onSpread)}
             {onSplit && canSplitBy(f) && item('同樣的內容只記一次（另開一張表）', onSplit)}
-            {table.can.alter && !f.lookup && !f.primaryKey && (!f.readonly || !!f.formula || !!f.rollup) && item('刪除這一欄', onDeleteField, '先看誰在用，也能先通知同事')}
+            {table.can.alter && !f.lookup && !f.primaryKey && (!f.readonly || !!f.formula || !!f.rollup) && <>{onTellField && item('通知同事這一欄要拿掉', onTellField, '先說一聲，還不會刪')}{item('刪除這一欄', onDeleteField, '先看誰在用')}</>}
           </RowMenu>
         )
       })(headMenu)}

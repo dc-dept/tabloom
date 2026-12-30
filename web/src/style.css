@@ -237,8 +237,8 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .stages li > span, .stage-pick label > span { grid-column: 1 / -1; color: var(--muted); font-size: 13px; }
 .stages small { color: var(--accent); } .stage-pick legend { padding: 0 0 6px; } .stage-pick label { cursor: pointer; } .stage-pick input { margin: 0; }
 .checked-on { align-self: center; color: var(--muted); font-size: 13px; }
-button.checked-on { border: 0; background: none; padding: 0; text-align: left; font-weight: 400; }
-button.checked-on:hover:not(:disabled) { background: none; text-decoration: underline; text-underline-offset: 3px; }
+button.checked-on { border: 0; border-radius: 999px; background: var(--panel); padding: 0 9px; color: var(--text); text-align: left; font-weight: 400; }
+button.checked-on:hover:not(:disabled) { background: var(--line); }
 button.checked-on::after { content: '▾'; margin-left: 5px; } .checked-on > span + span::before { content: '·'; margin: 0 5px; display: inline-block; }
 .checked-on[data-stale=true] { color: var(--text); padding: 1px 8px; border-radius: 6px; background: var(--warn-soft); }
 /* 貼在表上的告示：不收合，印出來也在。 */
@@ -2130,6 +2130,8 @@ th:has(+ .add) > .resizer { right: 0; }
 .time-how { margin: 0; }
 .home-tables { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); } .home h2 { margin-bottom: 10px; }
 .home-shelf { margin-top: 12px; } .home-shelf summary { padding: 10px 0; color: var(--muted); cursor: pointer; }
+.home-say { margin: 18px 0 4px; }
+.watch[data-here] .ways { flex-basis: 100%; display: grid; gap: 2px; margin: 6px 0 0; padding: 0; border: 0; }
 .inline.or { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
 .grid td .ellipsis, .grid td > span { text-overflow: ellipsis; }
 @media (max-width: 760px) {
@@ -2457,7 +2459,12 @@ button.need[data-missing] { min-height: 0; padding: 2px 8px 2px 3px; font-weight
 .lane-cell li:has(.move-to) { position: relative; } .lane-cell li:has(.move-to) .card { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; } .lane-cell li:has(.move-to) .card > strong { padding-right: 66px; }
 /* 手機上負責人寫在那一排的上面，不佔一欄。 */
 @media (max-width: 699px) {
-  .board > .lane-tool select { max-width: 220px; } .lanes { --cell: 62vw; } .lanes-head, .lane { grid-template-columns: repeat(var(--columns), var(--cell)); } .lanes-corner { display: none; }
+  .board > .lane-tool select { max-width: 220px; } .lanes-corner { display: none; }
+  /* 一個人的每一種狀態由上往下排，不用左右捲就看得完。 */
+  .lanes-head { display: flex; flex-wrap: wrap; min-width: 0; padding: 10px 0; } .lanes-head h2 { padding: 0; }
+  .lane { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
+  .lane-cell { display: grid; grid-template-columns: 82px minmax(0, 1fr); align-items: start; min-height: 44px; padding: 6px; } .lane-state { padding-top: 6px; } .lane-cell > :not(.lane-state) { grid-column: 2; } .lane-cell > ul { grid-row: 1 / span 2; } .lane-cell > .lane-add { grid-column: 1; grid-row: 2; justify-self: start; } .lane-cell:not(:has(ul)) > .lane-add { grid-column: 2; grid-row: 1; }
+  .lane-cell li:has(.move-to) .card > strong { padding-right: 116px; }
   .lane h3 { grid-column: 1 / -1; justify-self: start; flex-direction: row; align-items: baseline; gap: 8px; padding: 4px 8px 0 0; max-width: calc(100vw - 2 * var(--edge)); }
 }
 

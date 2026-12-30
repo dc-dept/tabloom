@@ -51,7 +51,6 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：只看得到一�
     // 找不到：S-3 其實有，畫面說的是「在你看得到的部分」。
     await go(seer, phone, '出貨')
     await look(seer, '全部資料')
-    if (phone && !await seer.locator('.search input, input[type=search]').first().isVisible()) await seer.getByRole('button', { name: /搜尋/ }).first().click()
     await seer.locator('.search input, input[type=search]').first().fill('S-3')
     await seer.getByText('在你看得到的部分，沒有找到「S-3」').waitFor()
     await shot(seer, '3-沒找到')

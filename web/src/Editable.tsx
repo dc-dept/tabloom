@@ -68,7 +68,7 @@ export function Editable({ kind, drag = [], how = '拖著改', open, opens = '�
         {!can ? <span className="editable-set" data-how="fixed"><b><LockIcon />你只能看</b></span> : (fixed.length > 0 || sums) && <span className="editable-set" data-how="fixed"><b>只能看</b><Names fields={fixed} tip={whyFixed} locked />
           {sums && <span className="need" data-locked title="自動加總；改底下的資料，數字就跟著變"><span className="kind" aria-hidden><LockIcon /></span>{sums}</span>}</span>}
       </>}
-      {extras.length > 0 && (
+      {extras.length > 0 && (!phone || on) && (
         <span className="editable-set" data-how="more" role="group" aria-label="建議加上">
           <b>建議加上</b>
           {extras.map((x) => <button key={x.name} className="need" data-missing disabled={busy} onClick={() => void add(x)} title={x.field ? `用表裡的「${x.field.name}」，${x.why}` : `新增「${x.name}」欄位，${x.why}`} aria-label={x.field ? `用「${x.field.name}」，${x.why}` : `加上${x.name}，${x.why}`}>
