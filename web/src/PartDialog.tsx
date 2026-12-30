@@ -3,7 +3,7 @@ import { type Field, type Row, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { areDays, cutAll, isCount, namesFor, waysFor } from './parts.ts'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 export const canPart = (f: Field) => (f.kind === 'text' || f.kind === 'longtext') && !f.readonly && !f.primaryKey
 const MOST = 2000
@@ -54,7 +54,7 @@ export function PartDialog({ table, field, onClose, onSave }: { table: Table; fi
     <Dialog wide title={`把「${field.name}」拆成好幾欄`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         {!rows && !failed && <p className="hint">讀取中…</p>}
-        {rows && !way && <p className="notice" role="status">看不出可以從哪裡拆開。適合拆的是一格寫了兩件事，中間有括號、空格或符號，例如「王小明（A101）」。</p>}
+        {rows && !way && <Hint className="notice" role="status">看不出可以從哪裡拆開。適合拆的是一格寫了兩件事，中間有括號、空格或符號，例如「王小明（A101）」。</Hint>}
         {way && cut && (
           <>
             {ways.length > 1 && <label>從哪裡拆開<select value={way.key} onChange={(e) => setChosen(e.target.value)}>{ways.map((w) => <option key={w.key} value={w.key}>{w.label}</option>)}</select></label>}
@@ -64,7 +64,7 @@ export function PartDialog({ table, field, onClose, onSave }: { table: Table; fi
               <tbody>{shown.map(({ v, parts }, i) => <tr key={i}><td className="hint">{v}</td>{names.map((n, j) => <td key={j}>{n ? parts[j] : <del>{parts[j]}</del>}</td>)}</tr>)}</tbody>
             </table></div>
             {odd.length > 0 && <p className="notice warn" role="status">有 {odd.length.toLocaleString()} 筆拆不開，{way.key === 'span' ? '開始與結束會空著' : '會整個留在第一段'}：{odd.slice(0, 5).map((v) => `「${v}」`).join('、')}{odd.length > 5 && '…'}</p>}
-            <p className="hint">{kept.includes(field.name) ? '' : `「${field.name}」原本的內容不會動。`}改完可以按「復原」，內容會回到原本的樣子。</p>
+            <Hint>{kept.includes(field.name) ? '' : `「${field.name}」原本的內容不會動。`}改完可以按「復原」，內容會回到原本的樣子。</Hint>
           </>
         )}
         {wrong && <p className="error" role="alert">已經有「{wrong}」這一欄，請換一個名稱。</p>}

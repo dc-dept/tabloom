@@ -17,8 +17,11 @@ import { ReadNotes } from './ReadNotes.tsx'
 import { canTally, useTally } from './Tally.tsx'
 import { DONE, MEASURED } from './names.ts'
 import { assign, byKind, codeAt, codeFor, isSerialName, numberedOf, used as usedUp } from './serial.ts'
-import { copyToClipboard } from './ui.tsx'
+import { copyToClipboard, Hint } from './ui.tsx'
 import { used } from './usage.ts'
+
+/** 複製給管理者的話，不顯示在畫面上。 */
+const ASK_TABLE = '想請你幫忙：請在 tabloom 按「＋ 新增表格」，選「貼上資料」，貼上下面的內容，建立一張新表。'
 
 const MAX_ROWS = 1000
 /** 先畫出這麼多筆；要決定的一定會列出來。 */
@@ -99,7 +102,7 @@ export function PasteView({ db, manager, contents, from, example = false, check 
     <section className="paste" aria-label="貼上資料">
       <header className="table-head">
         <h1>{check ? `拿名單來核對「${from}」` : '貼上資料'}</h1>
-        <p className="hint">{check ? '貼上編號或名字，一行一個。會先列出誰在名單上、誰不在，按下標記之前都不會改。' : '按下寫入之前，表格裡的資料都不會改。'}</p>
+        <Hint>{check ? '貼上編號或名字，一行一個。會先列出誰在名單上、誰不在，按下標記之前都不會改。' : '按下寫入之前，表格裡的資料都不會改。'}</Hint>
       </header>
       <div className="paste-body">
         <div className="paste-source">
@@ -120,9 +123,9 @@ export function PasteView({ db, manager, contents, from, example = false, check 
                   <>
                     <div className="paste-scroll">
                       <div className="notice warn" role="status">
-                        <strong>這份資料需要一張新表，但你不能建立新表。</strong>
-                        {manager ? `請把這份內容傳給管理者（${manager}），請對方按「＋ 貼上資料」建立新表。建好後你就看得到。常常需要的話，也可以請對方把你的權限改成「可以改，也能建立新表」。` : '你的資料庫帳號沒有建立表格的權限，請資料庫管理者開放。'}
-                        <p><button onClick={() => { if (copyToClipboard(`想請你幫忙：請在 tabloom 按「＋ 貼上資料」，貼上下面的內容，建立一張新表。\n\n${text}`)) setCopied(true) }}>{copied ? '已複製，貼給管理者就好' : '複製要傳給管理者的內容'}</button></p>
+                        <strong>要先有一張新表，你不能自己建立。</strong>
+                        {manager ? `請管理者（${manager}）幫你建。` : '請資料庫管理者開放建立表格的權限。'}
+                        <p><button onClick={() => { if (copyToClipboard(`${ASK_TABLE}\n\n${text}`)) setCopied(true) }}>{copied ? '已複製，貼給管理者就好' : '複製要傳給管理者的內容'}</button></p>
                       </div>
                     </div>
                     <Foot onClose={onClose} message={data.tables.some((t) => writable(contents.tables.find((x) => x.name === t.table)!)) ? '其實有合適的表時，也可以按上面的「放進別的表」。' : ''} />
@@ -134,9 +137,9 @@ export function PasteView({ db, manager, contents, from, example = false, check 
             <div className="paste-scroll">
               {error ? <p className="error" role="alert">{error}</p>
                 : pasted && 'text' in pasted ? (
-                  <div className="notice warn" role="status"><strong>這是一段文字，看不出每一格是什麼。</strong>請從試算表、網頁或信件的清單複製，或一行寫一筆，每一格之間用逗號或空格隔開。</div>
-                ) : data ? <p className="hint">只有欄位名稱，沒有資料。</p>
-                  : <p className="hint">{text.trim() ? '讀取中…' : check ? '貼上後，這裡會列出誰在名單上、誰不在。' : '貼上後，這裡會列出適合放進哪張表，以及哪些是新的、哪些已經有了。'}</p>}
+                  <div className="notice warn" role="status"><strong>分不出每一格是什麼。</strong>請一行一筆，每一格用逗號或空格隔開。</div>
+                ) : data ? <Hint>只有欄位名稱，沒有資料。</Hint>
+                  : <Hint>{text.trim() ? '讀取中…' : check ? '貼上後，這裡會列出誰在名單上、誰不在。' : '貼上後，這裡會列出適合放進哪張表，以及哪些是新的、哪些已經有了。'}</Hint>}
               {!text && contents.canCreateTables && <p>手邊沒有清單？<button className="link" onClick={() => setText(EXAMPLE)}>用範例試一次</button></p>}
             </div>
             <Foot onClose={onClose} />
@@ -220,7 +223,7 @@ function Create({ tables, db, manager, hidden, onHide, initial, data, about, onC
       <div className="paste-scroll">
         <label className="new-name">新表的名稱<input value={name} placeholder="例如：活動報名" onChange={(e) => setName(e.target.value)} /></label>
         <Audience db={db} manager={manager} hidden={hidden} onChange={onHide} />
-        {known && <p className="notice" role="note">「{known.field}」裡的名稱{known.all ? '都' : '大多'}在「{known.table}」這張表。{join ? `建好就會接起來，直接看到${known.more}，不用重抄。` : `建好後可以把兩張表接起來，直接看到${known.more}，不用重抄。`}</p>}
+        {known && <Hint className="notice" role="note">「{known.field}」裡的名稱{known.all ? '都' : '大多'}在「{known.table}」這張表，{join ? '建好就會接起來' : '建好後可以接起來'}。直接看到{known.more}，不用重抄。</Hint>}
         <ReadNotes {...about} notes={[...about.notes, ...names.flatMap((n, i) => explainColumn(n, data.rows.map((r) => r[i]!), kinds[i]!))]} />
         {note}
         <div className="paste-table">
@@ -533,7 +536,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
         {covered.length > 0 && <div className="notice warn" role="status"><strong>{covered.map((i) => `「${titleOf(i).trim()}」`).join('、')}不會寫入</strong>，因為內容遮住了，你不能修改。</div>}
         {unused.length > 0 && (
           <div className="notice warn unmatched" role="status">
-            <span><strong>{unused.map((i) => `「${titleOf(i)}」`).join('、')}不會寫入</strong>，{free.length ? '看不出是這張表的哪一欄。要放進來的話，選一欄' + (addable.length ? '；都不是的話，用下面的按鈕新增欄位。' : '。') : '這張表沒有對應的欄位。'}</span>
+            <span><strong>{unused.map((i) => `「${titleOf(i)}」`).join('、')}不會寫入</strong>，{free.length ? '要放進來的話，選一欄' + (addable.length ? '，或新增欄位。' : '。') : '這張表沒有對應的欄位。'}</span>
             {free.length > 0 && unused.map((i) => (
               <label key={i}>{titleOf(i)} → <select value="" onChange={(e) => place(i, e.target.value || null)}><option value="">不放進來</option>{free.map((f) => <option key={f.name}>{f.name}</option>)}</select></label>
             ))}
@@ -555,10 +558,10 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
             {common.some((f) => !constant.some((s) => s.name === f.name)) && <label>名單上每一筆都要改成一樣的{common.some((f) => f.kind === 'date') && `，例如「${common.find((f) => f.kind === 'date')!.name}」`} <select value="" onChange={(e) => { const f = common.find((x) => x.name === e.target.value); if (f) fill(f, '') }}><option value="">{constant.length ? '再選一欄…' : '選一欄…'}</option>{common.filter((f) => !constant.some((s) => s.name === f.name)).map((f) => <option key={f.name}>{f.name}</option>)}</select></label>}
           </div>
         )}
-        {made.length > 0 && <p className="hint" role="status">已經在「{table.name}」新增{made.map((n) => `「${n}」`).join('、')}欄位，現在取消也會留著。</p>}
+        {made.length > 0 && <Hint role="status">已經在「{table.name}」新增{made.map((n) => `「${n}」`).join('、')}欄位，現在取消也會留著。</Hint>}
         {adding.error && <p className="error" role="alert">{adding.error}</p>}
-        {ready && !key && !ready.key.length && <p className="notice warn" role="status">看不出用哪一欄判斷是不是同一筆，所以會全部新增。要比對的話，請按「調整」選一欄。</p>}
-        {ready?.exactOnly && <p className="hint">這張表很大，只比對完全相同的，沒有找很像的。</p>}
+        {ready && !key && !ready.key.length && <p className="notice warn" role="status">會全部新增。要更新原有的，按「調整」選一欄來比對。</p>}
+        {ready?.exactOnly && <Hint>這張表很大，只比對完全相同的，沒有找很像的。</Hint>}
         {newOptions.some((l) => l.length > 0) && (
           <label className="notice warn toggle"><input type="checkbox" checked={addOptions} onChange={(e) => setAddOptions(e.target.checked)} />
             <span>{newOptions.flatMap((l, c) => (l.length ? [`把${l.map((o) => `「${o}」`).join('、')}加進「${fields[c]!.name}」的選項`] : [])).join('，')}。不勾選就留空白。</span></label>
@@ -598,7 +601,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
             ))}
           </div>
         )}
-        {(edited.length > 0 || over.length > 0) && <p className="hint">{over.length ? '其他原本填好的內容都不會動。' : '原本填好的內容都不會被換掉。'}{filling.length > 0 && `補上原本空白的：${filling.join('、')}。`}</p>}
+        {(edited.length > 0 || over.length > 0) && <Hint>{filling.length > 0 && `補上原本空白的：${filling.join('、')}。`}{over.length ? '其他原本填好的內容都不會動。' : '原本填好的內容都不會被換掉。'}</Hint>}
         {ready && plans.length > 10 && same > 0 && same < plans.length && <label className="toggle"><input type="checkbox" checked={moving} onChange={(e) => setMoving(e.target.checked)} />只看有變動的（{(plans.length - same).toLocaleString()} 筆）</label>}
         {clashes.length > 0 && (
           <div className="notice warn inline" role="group" aria-label="和別人一樣">

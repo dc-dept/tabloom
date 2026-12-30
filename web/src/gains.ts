@@ -146,7 +146,7 @@ export function gainsOf(table: Table, owner: boolean, tables: Table[] = []): Gai
     due && /截止|到期|期限|下次/.test(due.name) && !table.marks.length && { text: '過期的標成紅色', why: `「${due.name}」過了的自動變紅，還能只標還沒處理的，大家一打開就看得到。`, field: due.name, action: { type: 'mark', field: due.name } },
     money && dates.length > 0 && !has('overview') && { text: '每個月的報告不用重做', why: `「${money.name}」的加總、每個月的圖和清單放在同一頁，設定一次，之後打開就是最新的，可以直接列印。`, field: money.name, action: { type: 'layout', kind: 'overview' } },
     spans && !has('timeline') && { text: who ? `看「${who.name}」的時間有沒有撞在一起` : '看每件事從哪天到哪天', why: '從開始到結束畫成橫條，重疊的會標出來，拖曳就能改日期。', field: start.name, action: { type: 'layout', kind: 'timeline', by: start.name } },
-    picture && !has('gallery') && { text: '看照片找東西', why: '每一筆變成一張有照片的卡片，叫不出名字也找得到。', field: picture.name, action: { type: 'layout', kind: 'gallery', by: picture.name } },
+    picture && !has('gallery') && { text: '做成圖庫，看照片找', why: '每一筆變成一張有照片的卡片，叫不出名字也找得到。', field: picture.name, action: { type: 'layout', kind: 'gallery', by: picture.name } },
     spans && !/歸還/.test(last!.name) && can.alter && table.primaryKey && !table.rules.some((r) => r.kind === 'overlap') && { text: '同一段時間不能重複登記', why: '登記的時候當場擋下，不用事後協調。', action: { type: 'rules', kind: 'overlap' } },
     status && !has('kanban') && { text: `排成「${status.name}」看板`, why: '每一筆是一張卡片，拖過去就改好狀態，開會時直接看。', field: status.name, action: { type: 'layout', kind: 'kanban', by: status.name } },
     day && !has('calendar') && { text: last ? `用日曆看「${start.name}」到「${last.name}」` : `用日曆看「${day.name}」`, why: '哪一天有哪些事一眼看完，拖曳就能改日期。', field: (last ? start : day).name, action: { type: 'layout', kind: 'calendar', by: (last ? start : day).name } },

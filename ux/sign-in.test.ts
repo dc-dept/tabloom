@@ -73,10 +73,11 @@ test.skipIf(!KEYCLOAK)('公司帳號：第一次登入看不到資料，受邀�
   await page.getByRole('heading', { name: '工作' }).waitFor()
   const place = page.url()
 
+  await page.getByRole('button', { name: /你的帳號與設定/ }).click()
   await page.getByText('登出', { exact: true }).click()
   await page.getByText('用公司帳號登入').waitFor()
   await signIn(page, 'carol')
-  await page.locator('.account').getByText('carol@example.com').waitFor()
+  await page.locator('.side-foot').getByText('carol@example.com').waitFor()
 
   // 同事傳來的連結，登入後直接打開。
   const other = await newPage()
@@ -93,5 +94,5 @@ test.skipIf(!KEYCLOAK)('公司帳號：email 沒有驗證過的人不能登入�
   await page.getByText('換另一個公司帳號').click()
   await page.getByText('用公司帳號登入').waitFor()
   await signIn(page, 'carol')
-  await page.locator('.account').getByText('carol@example.com').waitFor()
+  await page.locator('.side-foot').getByText('carol@example.com').waitFor()
 }, 60_000)

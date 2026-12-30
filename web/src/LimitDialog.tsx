@@ -4,7 +4,7 @@ import { formulaDepends, isBorrowed, opNeedsValue, type ColumnLimit, type Field,
 import { account, databaseApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { A_KEY, Filters } from './Filters.tsx'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 const NONE: RowLimit = { match: 'all', filters: [] }
 const HIDDEN: RowLimit = { ...NONE, hidden: true }
@@ -49,8 +49,8 @@ export function LimitFields({ database, table, limit, who, preview, onChange }: 
     <>
       <Filters text="看得到哪幾筆：現在每一筆都看得到。只想給其中幾筆的話，依哪個欄位決定？" fields={choosable(table)} value={limit} who={who} onChange={({ match, filters }) => onChange({ ...limit, match, filters })} />
       {typeof count === 'string' ? <p className="error" role="alert">{count}</p>
-        : count && <p className="notice" role="status">{it}看得到 <strong>{count.visible.toLocaleString()} 筆</strong>，全部有 {count.total.toLocaleString()} 筆。</p>}
-      {limit.filters.length > 0 && <p className="hint">不符合條件的資料，{it}完全看不到，也不會算進筆數與合計。之後新增或修改的資料會自動依條件判斷。</p>}
+        : count && <Hint className="notice" role="status">{it}看得到 <strong>{count.visible.toLocaleString()} 筆</strong>，全部有 {count.total.toLocaleString()} 筆。</Hint>}
+      {limit.filters.length > 0 && <Hint>不符合條件的資料，{it}完全看不到，也不會算進筆數與合計。之後新增或修改的資料會自動依條件判斷。</Hint>}
       <ColumnLimits database={database} table={table} limit={limit} it={it} canEdit={who !== A_KEY} onChange={onChange} />
     </>
   )
@@ -98,11 +98,11 @@ function ColumnLimits({ database, table, limit, it, canEdit, onChange }: { datab
         ))}
       </ul>
       {closed > 0 && (
-        <p className="hint">
+        <Hint>
           {Object.values(columns).includes('hide') && `看不到的欄位，${it}連名稱都不會看到。`}
-          {masking && `遮住的欄位只看得到上面示範的樣子，看得出有沒有填，不能搜尋、篩選或下載原文。`}
+          {masking && `遮住的欄位只看得出有沒有填，不能搜尋、篩選或下載原文。`}
           {canEdit && table.can.update && '看不到全部欄位的人，不能修改這些欄位，也不能刪除整筆資料。'}之後新增的欄位先不給看，要給的話再到這裡打開。
-        </p>
+        </Hint>
       )}
     </details>
   )
@@ -139,12 +139,12 @@ export function LimitDialog({ database, member, tables, onDone, onClose }: {
         {table && table.can.alter && (
           <>
             <label className="toggle"><input type="checkbox" checked={!!limit.hidden} onChange={(e) => setDraft(e.target.checked ? HIDDEN : saved?.hidden ? NONE : null)} />完全不給看這張表</label>
-            {limit.hidden ? <p className="notice" role="status">對方不會看到「{name}」，其他表格裡連到它的欄位也不會出現。</p> : <>
+            {limit.hidden ? <Hint className="notice" role="status">對方不會看到「{name}」，其他表格裡連到它的欄位也不會出現。</Hint> : <>
             <LimitFields key={name} database={database} table={table} limit={limit} who={member.email} preview={(l) => account.previewLimit(database, member.userId, name, l)} onChange={setDraft} />
             </>}
           </>
         )}
-        <p className="hint">{others.length ? `${others.join('、')}也有限制；其他表格` : name ? '其他表格' : '沒有設定的表格'}與之後新增的表格，對方都看得到全部。還沒建立的表，在建立的時候就能選誰看不到。</p>
+        <Hint>{others.length ? `${others.join('、')}也有限制；其他表格` : name ? '其他表格' : '沒有設定的表格'}與之後新增的表格，對方都看得到全部。還沒建立的表，在建立的時候就能選誰看不到。</Hint>
         {save.error && <p className="error" role="alert">{save.error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>

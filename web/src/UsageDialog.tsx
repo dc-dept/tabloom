@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { CLICKS, SCREENS, TASKS, WHO, type UsageReport, type UsageRow, type Who } from '../../shared/usage.ts'
 import { account } from './api.ts'
 import { useAction } from './dialogs.tsx'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 import { currentScreen, send } from './usage.ts'
 
 /** 任何人都能寫；管理員在「使用狀況」看到。 */
@@ -27,7 +27,7 @@ export function FeedbackDialog({ onClose }: { onClose: () => void }) {
         <label>哪裡不好用，或希望多什麼？
           <textarea autoFocus rows={4} maxLength={2000} value={text} placeholder="例如：我想把到期的設備印成一張清單" onChange={(e) => setText(e.target.value)} /></label>
         <label className="toggle"><input type="checkbox" checked={named} onChange={(e) => setNamed(e.target.checked)} />附上我的 email，方便回覆我</label>
-        <p className="hint">沒有勾選就不會記下是誰寫的。</p>
+        <Hint>沒有勾選就不會記下是誰寫的。</Hint>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions"><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={busy || !text.trim()}>送出</button></div>
       </form>
@@ -53,7 +53,7 @@ export function UsageDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <Dialog wide title="使用狀況" onClose={onClose}>
-      <p className="hint">最近 30 天。只統計功能用了幾次、停留多久，不記是誰、也不記資料內容。人很少時，仍然可能猜得出是誰。</p>
+      <Hint>最近 30 天。只統計功能用了幾次、停留多久，不記是誰、也不記資料內容。人很少時，仍然可能猜得出是誰。</Hint>
       {error && <p className="error" role="alert">{error}</p>}
       {report && (
         <div className="usage">
@@ -65,7 +65,7 @@ export function UsageDialog({ onClose }: { onClose: () => void }) {
                   <small className="hint">{new Date(f.at).toLocaleDateString('zh-TW')}，在「{SCREENS[f.screen] ?? f.screen}」{f.email && `，${f.email}`}
                     <button className="link" onClick={() => account.settleFeedback(f.id).then(load, (e: Error) => setError(e.message))}>處理好了</button></small></li>
               ))}</ul>
-            ) : <p className="hint">還沒有。每個人都能從左下角的「給意見」寫下來。</p>}
+            ) : <Hint>還沒有。每個人都能按左下角自己的 email，選「給意見」寫下來。</Hint>}
           </section>
           <label>哪一類使用者
             <select value={who} onChange={(e) => setWho(e.target.value as Who | '')}>

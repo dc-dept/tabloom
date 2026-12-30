@@ -7,7 +7,7 @@ import { Diagram, End, keyOf, type Focus } from './RelationDiagram.tsx'
 import { useAction } from './dialogs.tsx'
 import { forgetFor } from './history.ts'
 import { SplitDialog } from './SplitDialog.tsx'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 /** 用一句話說明一條線，不必看懂圖上的符號。 */
 const explain = (e: Edge) => (e.many
@@ -63,10 +63,10 @@ export function Relations({ db, tables, canCreate, reload, onOpen, onClose }: {
       )}
       {boxes.length > 0 ? (
         <>
-          <p className="hint diagram-legend">
+          <Hint className="hint diagram-legend">
             <svg width="66" height="14" aria-hidden><g className="edge"><path d="M2 7 H64" /><End x={2} y={7} side={1} many /><End x={64} y={7} side={-1} many={false} /></g></svg>
             叉開的那一端可以有很多筆。按表格名稱可以打開它。
-          </p>
+          </Hint>
           <Diagram diagram={diagram} focus={focus} onFocus={setFocus} onOpen={onOpen} />
           <h2>怎麼連的</h2>
           <ul className="links">
@@ -108,7 +108,7 @@ function ConnectDialog({ tables, onClose, onDone }: { tables: Table[]; onClose: 
   return (
     <Dialog title="連起兩張表" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
-        <p className="hint">例如每一筆「借用紀錄」要挑一筆「設備」。</p>
+        <Hint>例如每一筆「借用紀錄」要挑一筆「設備」。</Hint>
         <label>哪一張表的每一筆，需要挑選？
           <select autoFocus value={from} onChange={(e) => setFrom(e.target.value)}>{!from && <option value="" disabled>請選擇，例如借用紀錄</option>}{sources.map((t) => <option key={t.name}>{t.name}</option>)}</select>
         </label>
@@ -119,7 +119,7 @@ function ConnectDialog({ tables, onClose, onDone }: { tables: Table[]; onClose: 
         {from && to && (
           <>
             <label>「{from}」會多一欄，叫什麼？<input value={title} onChange={(e) => setName(e.target.value)} /></label>
-            <p className="notice" role="status">{explain({ from, to, field: title, many })}。</p>
+            <Hint className="notice" role="status">{explain({ from, to, field: title, many })}。</Hint>
           </>
         )}
         {error && <p className="error" role="alert">{error}</p>}

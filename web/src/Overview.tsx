@@ -13,7 +13,7 @@ import { dayKey, parseDay } from './Calendar.tsx'
 import { usePhone } from './phone.ts'
 import { usePrinting } from './printing.ts'
 import { ReportPrint, type PaperChoice } from './ReportPrint.tsx'
-import { Dialog, MenuItem, Popover } from './ui.tsx'
+import { Dialog, MenuItem, Popover, Hint } from './ui.tsx'
 
 const spelled = (period: string) => spelledOn(period, dayKey(new Date()))
 
@@ -60,7 +60,7 @@ export const withChart = (tiles: Tile[], chart: Tile) => { const i = tiles.findI
 const same = (t: Tile) => JSON.stringify([t.table, t.view, t.total, t.list, t.during])
 
 /** 把數字、圖和清單放在同一頁；可以放別張表的。 */
-export function Overview({ name, table, tables, query, onConfig, onVisit, onNewChart, onNewList, onEdit, onNewPlan }: LayoutProps) {
+export function Overview({ delivery, name, table, tables, query, onConfig, onVisit, onNewChart, onNewList, onEdit, onNewPlan }: LayoutProps) {
   const saved = query.config.tiles ?? []
   // 看不到的表格、已經刪掉的檢視就略過，但保留設定。
   const tiles = saved.flatMap((tile, i) => {
@@ -69,6 +69,10 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
   })
   const editable = onNewChart !== null
   const [adding, setAdding] = useState(false)
+  /** 按了「寫一段說明」，還沒寫。 */
+  const [noting, setNoting] = useState(false)
+  /** 手機上不常用的收著。 */
+  const [more, setMore] = useState(false)
   // 平常打開只是看；按了「改資料」才能改，離開這一頁就回到只看。
   const [on, setOn] = useState(false)
   const [rows, setRows] = useState<{ table: Table; config: ViewConfig; within: Filter[]; name: string; first: (string | undefined)[] } | null>(null)
@@ -159,8 +163,9 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
       {(
         <div className="chart-tools">
           {changeable && <button className={editing ? 'primary' : ''} aria-pressed={editing} onClick={() => { setOn(!on); setAdding(false); setRows(null) }}>{editing ? '改好了' : '改資料'}</button>}
-          {editable && !editing && <button aria-expanded={adding} onClick={() => setAdding(!adding)}>＋ 放進數字、圖或清單</button>}
-          <button data-guide="paper" onClick={() => { setAdding(false); setPaper({ look: true, zoom: 1 }) }}>列印或存成 PDF</button>
+          {editable && !editing && <button aria-expanded={adding} onClick={() => setAdding(!adding)}>{phone ? '＋ 放進圖或清單' : '＋ 放進數字、圖或清單'}</button>}
+          {phone && <button className="tool" data-guide={more ? undefined : delivery ? 'paper deliver' : 'paper'} aria-expanded={more} onClick={() => setMore(!more)}>{more ? '收起工具' : '其他工具'}</button>}
+          {(!phone || more) && <><button data-guide="paper" onClick={() => { setAdding(false); setPaper({ look: true, zoom: 1 }) }}>列印或存成 PDF</button>
           {cutBy.length > 0 && <label title="只換你看到的，同事看到的不變">只看某段時間
             <select value={when} onChange={(e) => setWhen(e.target.value)}>
               <option value="">不用，照原本的</option>
@@ -168,13 +173,14 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
               <optgroup label="某一個月">{Array.from({ length: 24 }, (_, i) => monthKey(i + 2)).map((m) => <option key={m} value={m}>{monthName(m)}</option>)}</optgroup>
             </select>
           </label>}
-          {editable && !editing && tiles.length > 1 && <><span className="hint mouse-only">拖曳可以換位置。</span><span className="hint finger-only">按每一塊右上的 ⋯ 可以換位置、改標題、設預算。</span></>}
+          {editable && !editing && !query.config.note && !noting && <button className="tool" onClick={() => setNoting(true)}>＋ 寫一段說明</button>}
+          {delivery}</>}
         </div>
       )}
-      {editing && <p className="notice screen-only editing" role="status"><strong>正在改資料。</strong>點清單的格子就能改；點數字或圖上的一塊，會列出底下的那幾筆。每改一格就存進表格，可以復原。</p>}
-      {span && <p className="hint screen-only">現在只看 {span.text}（依「{cutBy.join('、')}」），印出來也是。同事看到的不變，<button className="link" onClick={() => setWhen('')}>回到原本的設定</button></p>}
-      {editable ? <Note value={query.config.note ?? ''} onSave={(note) => onConfig({ note: note || undefined })} /> : query.config.note && <p className="report-note">{query.config.note}</p>}
-      {!tiles.length && <p className="hint">這一頁還是空的。{editable && '按「放進數字、圖或清單」，挑選要放在一起看的內容。'}</p>}
+      {editing && <p className="notice screen-only editing" role="status"><strong>正在改資料。</strong>點格子就能改；點數字或圖，會列出那幾筆。</p>}
+      {span && <Hint className="hint screen-only">現在只看 {span.text}（依「{cutBy.join('、')}」），印出來也是。同事看到的不變，<button className="link" onClick={() => setWhen('')}>回到原本的設定</button></Hint>}
+      {editable && (noting || query.config.note) ? <Note autoFocus={noting} value={query.config.note ?? ''} onSave={(note) => onConfig({ note: note || undefined })} /> : query.config.note && <p className="report-note">{query.config.note}</p>}
+      {!tiles.length && <Hint>這一頁還是空的。{editable && `按「${phone ? '放進圖或清單' : '放進數字、圖或清單'}」，挑選要放在一起看的內容。`}</Hint>}
       {numbers.length > 0 && <div className="tiles-numbers">{numbers.map(block)}</div>}
       {blocks.length > 0 && <div className="tiles">{blocks.map(block)}</div>}
       {!blocks.length && editable && <button className="tile tile-empty" onClick={onNewChart}>＋ 畫第一張圖</button>}
@@ -194,9 +200,9 @@ export function Overview({ name, table, tables, query, onConfig, onVisit, onNewC
 }
 
 /** 最上面的說明，離開輸入框就存好。 */
-function Note({ value, onSave }: { value: string; onSave: (note: string) => void }) {
+function Note({ value, onSave, autoFocus }: { autoFocus: boolean; value: string; onSave: (note: string) => void }) {
   const [text, setText] = useState(value)
-  return <textarea className="report-note" aria-label="說明" rows={1} maxLength={5000} placeholder="在這裡寫一段說明，例如這個月的重點（可以不寫）" value={text} onChange={(e) => setText(e.target.value)} onBlur={() => { if (text.trim() !== value) onSave(text.trim()) }} />
+  return <textarea autoFocus={autoFocus} className="report-note" aria-label="說明" rows={1} maxLength={5000} placeholder="在這裡寫一段說明，例如這個月的重點（可以不寫）" value={text} onChange={(e) => setText(e.target.value)} onBlur={() => { if (text.trim() !== value) onSave(text.trim()) }} />
 }
 
 function TileMenu({ name, items }: { name: string; items: (false | { text: string; hint?: string; run: () => void })[] }) {
@@ -230,7 +236,7 @@ function ChartTile({ version, onEdit, editing, numbers, during, span, day, title
       {by && config.chart ? (
         <Chart name={view.name} table={table} by={by} fields={[]} onEdit={onEdit} editing={editing} query={{ config, search: '', version, within }} tables={tables} onVisit={onVisit} onNewChart={null}
           onOpen={() => {}} onAdd={() => {}} onChange={async () => {}} onShift={async () => {}} onConfig={() => {}} onSmall={open} smallNumbers={numbers} />
-      ) : <p className="hint">這張圖用的欄位已經不能用了，打開它重新選擇。</p>}
+      ) : <Hint>這張圖用的欄位已經不能用了，打開它重新選擇。</Hint>}
       {!span && own ? <Kept text={`只算${own.text}。`} /> : !span && loose && <Kept text="算的是全部時間。" />}
       {span && by && !within && <Kept text={trend ? '這張看的是每段時間的變化，所以仍然畫全部。' : '這張表沒有日期，所以仍然是全部。'} />}
     </>
@@ -263,7 +269,7 @@ function LabelDialog({ days, tile, number, usual, onClose, onSave }: { days: Fie
         onClose()
       }}>
         <label>標題<input autoFocus maxLength={60} value={title} placeholder={usual} onChange={(e) => setTitle(e.target.value)} /></label>
-        <p className="hint">只改這一頁上的字，原本的名稱不變。空白就用「{usual}」。</p>
+        <p className="hint">大家看到的報告也會跟著改。</p>
         {number && <label>單位<input maxLength={20} value={unit} placeholder="例如 元（未稅）" onChange={(e) => setUnit(e.target.value)} /></label>}
         {days.length > 0 && <label>算哪段時間<select value={time} onChange={(e) => setTime(e.target.value)}>
           <option value="">全部時間</option>
@@ -298,7 +304,7 @@ function FieldsDialog({ table, view, picked, onClose, onSave }: { table: Table; 
         {table.fields.filter((f) => !f.primaryKey).map((f) => (
           <label key={f.name} className="toggle"><input type="checkbox" checked={names.includes(f.name)} onChange={(e) => setNames(e.target.checked ? [...names, f.name] : names.filter((n) => n !== f.name))} />{f.name}</label>
         ))}
-        {names.length > 7 && <p className="hint">超過 7 個時，印在紙上每一欄會很窄。</p>}
+        {names.length > 7 && <Hint>超過 7 個時，印在紙上每一欄會很窄。</Hint>}
         <div className="actions"><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={!names.length}>儲存</button></div>
       </form>
     </Dialog>
@@ -321,7 +327,7 @@ function ListTile({ version, onEdit, during, span, day, title, table, view, pick
   return (
     <div data-loading={loading && !error || undefined}>
       <h2><button className="link" title="打開這份清單" onClick={open}>{title ?? view?.name ?? table.name}</button><span className="hint">{page && `${page.total.toLocaleString()} 筆`}</span></h2>
-      {onEdit && view && view.config.filters.length > 0 && <p className="hint screen-only">這裡只列「{view.name}」。要改別筆，點上面的數字或圖，就會列出來。</p>}
+      {onEdit && view && view.config.filters.length > 0 && <Hint className="hint screen-only">這裡只列「{view.name}」。要改別筆，點上面的數字或圖，就會列出來。</Hint>}
       {error && <p className="error" role="alert">{error}</p>}
       {page && page.total > 0 && (
         <table>
@@ -334,7 +340,7 @@ function ListTile({ version, onEdit, during, span, day, title, table, view, pick
       )}
       {own && !span && <Kept text={`只列${own.text}。`} />}
       {span && !day && <Kept text="這張表沒有日期，所以仍然是全部。" />}
-      {page && page.total > limit && <p className="hint">{newest ? `依「${newest.name}」只列出最近的 ${limit} 筆` : `只列出前 ${limit} 筆`}{limit === ON_SCREEN ? page.total <= ON_PAPER ? '，印出來時會全部列出' : `，印出來時會列 ${ON_PAPER} 筆` : ''}。</p>}
+      {page && page.total > limit && <Hint>{newest ? `依「${newest.name}」只列出最近的 ${limit} 筆` : `只列出前 ${limit} 筆`}{limit === ON_SCREEN ? page.total <= ON_PAPER ? '，印出來會全列' : `，印出來時會列 ${ON_PAPER} 筆` : ''}。</Hint>}
     </div>
   )
 }

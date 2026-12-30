@@ -109,12 +109,14 @@ export function Across({ table, tables, query, name, onConfig, dirty }: LayoutPr
       </tr>
     )
   })
-  const cardOf = (row: AcrossRow, i: number) => {
-    const [first, ...rest] = shown, href = open(first!, row)
+  /** 和上一筆是同一筆專案、同一個客戶的，不再寫一次。 */
+  const cardOf = (row: AcrossRow, i: number, all: AcrossRow[]) => {
+    const again = (s: (typeof shown)[number]) => config.rows.length > 0 && !!row.ids[s.column.id] && all[i - 1]?.ids[s.column.id] === row.ids[s.column.id] && s.opens !== config.rows.at(-1)!.table
+    const same = again(shown[0]!), [first, ...rest] = shown, href = open(first!, row)
     return (
-      <li className="card" key={i}>
-        {href ? <a className="card-title" href={href} target={dirty ? '_blank' : undefined} rel="noreferrer">{cell(first!, row) ?? '未命名'}</a> : <strong>{cell(first!, row)}</strong>}
-        <dl>{rest.filter((s) => row.values[s.column.id] !== null).map((s) => { const to = open(s, row); return <div className="pair" key={s.column.id}><dt>{s.title}</dt><dd onClick={to ? (e) => visit(to, e) : undefined}>{cell(s, row)}</dd></div> })}</dl>
+      <li className="card" key={i} data-again={same || undefined}>
+        {same ? null : href ? <a className="card-title" href={href} target={dirty ? '_blank' : undefined} rel="noreferrer">{cell(first!, row) ?? '未命名'}</a> : <strong>{cell(first!, row)}</strong>}
+        <dl>{rest.filter((s) => !again(s) && row.values[s.column.id] !== null).map((s) => { const to = open(s, row); return <div className="pair" key={s.column.id}><dt>{s.title}</dt><dd onClick={to ? (e) => visit(to, e) : undefined}>{cell(s, row)}</dd></div> })}</dl>
       </li>
     )
   }
@@ -131,11 +133,13 @@ export function Across({ table, tables, query, name, onConfig, dirty }: LayoutPr
     </div>
   )
   const unsorted = usable.filter((s) => !config.sorts.some((x) => x.field === s.column.id))
+  const [opened, setOpened] = useState(false)
   const picked = menu && shown.find((s) => s.column.id === menu.id)
 
   return (
     <div className="across">
-      <div className="toolbar">
+      <div className="toolbar" data-more={opened || undefined}>
+        {cards && <button className="tool more-tools" aria-expanded={opened} onClick={() => setOpened(!opened)}>{opened ? '收起工具' : '其他工具'}</button>}
         <button className="tool" data-guide="across-fields" onClick={() => setAsking({ type: 'fields' })}>挑欄位</button>
         {tab('filter', '篩選', config.filters.length, <Filters text="只看符合條件的。依哪一欄？" fields={usable.map((s) => s.named)} value={{ match: config.match, filters: swap(config.filters, named) }} onChange={({ match, filters }) => set({ match, filters: swap(filters, idOf) })} />)}
         {tab('sort', '排序', config.sorts.length, <>
@@ -174,7 +178,7 @@ export function Across({ table, tables, query, name, onConfig, dirty }: LayoutPr
               <colgroup>{shown.map((s) => <col key={s.column.id} style={{ width: widthOf(s) }} />)}</colgroup>
               <thead><tr>{shown.map((s) => {
                 const sort = config.sorts.find((x) => x.field === s.column.id)
-                return <th key={s.column.id} title={[base, ...s.column.path.map((p) => p.table), s.shown.name].join(' › ')}>
+                return <th key={s.column.id} data-kind={s.field.kind} title={[base, ...s.column.path.map((p) => p.table), s.shown.name].join(' › ')}>
                   <button onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ id: s.column.id, x: r.left, y: r.bottom + 2 }) }}><span className="ellipsis">{s.title}</span>{sort && <span className="hint">{sort.desc ? '↓' : '↑'}</span>}<span className="caret" aria-hidden>▾</span></button></th>
               })}</tr></thead>
               {!grouped && page && <tbody>{lines(page.rows)}</tbody>}

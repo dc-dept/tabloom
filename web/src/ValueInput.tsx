@@ -173,7 +173,7 @@ function SelectInput({ id, field, value, autoFocus, multi, onDone, onChange }: {
   const choose = (o: string) => (multi ? toggle(o) : onChange(o))
   const isNew = q !== '' && addOption !== null && field.kind !== 'person' && !field.fixedOptions && !field.options!.some((o) => o.toLowerCase() === q)
   return (
-    <Picker onDone={onDone} id={id} autoFocus={autoFocus} placeholder={multi ? '可以挑好幾個' : '挑選'} text={multi ? picked.join('、') : value} picked={multi ? picked : undefined} search={search} onSearch={setSearch}
+    <Picker onDone={onDone} id={id} autoFocus={autoFocus} placeholder={!field.options?.length && addOption && field.kind !== 'person' ? '直接打字' : multi ? '可以挑好幾個' : '挑選'} text={multi ? picked.join('、') : value} picked={multi ? picked : undefined} search={search} onSearch={setSearch}
       choices={choices} empty={isNew ? null : field.kind === 'person' ? '沒有符合的同事' : field.options!.length || !addOption ? '沒有符合的選項' : '還沒有選項，直接打字就能新增'} clear={value ? '清除' : null}
       create={isNew ? { label: `＋ 新增選項「${search.trim()}」`, run: async () => { await addOption(field, search.trim()); choose(search.trim()) } } : null}
       hint={addOption && field.kind !== 'person' && !field.fixedOptions ? '沒有想要的？直接打字就能新增' : undefined}

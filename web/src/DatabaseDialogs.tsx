@@ -8,7 +8,7 @@ import { useAction } from './dialogs.tsx'
 import { conditionText } from './format.ts'
 import { findHref } from './place.ts'
 import { asMember, endOf, GroupRow, Requests, ShareGroup, TablePicker, untilText, UntilPicker } from './Sharing.tsx'
-import { copyToClipboard, Dialog, isComposing } from './ui.tsx'
+import { copyToClipboard, Dialog, isComposing, Hint } from './ui.tsx'
 
 /** 剛出現的訊息要在看得到的地方。 */
 const intoView = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' })
@@ -100,7 +100,7 @@ export const emailsIn = (text: string) => [...new Set((text.match(/[^\s@<>,;、�
 export const linkOf = (token: string) => `${location.origin}/#invite/${token}`
 
 /** 先填好要邀請誰、只給看哪張表。 */
-export interface InviteStart { emails: string[]; only?: string; /** 先選好可以做什麼。 */ access?: Access }
+export interface InviteStart { emails: string[]; only?: string; /** 先選好可以做什麼。 */ access?: Access; /** 邀請完關掉時，回到原本在做的事。 */ back?: () => void }
 
 export function MembersDialog({ start, database, tables, me, company, onGroups, onHanded, onAccounts, onClose }: { start?: InviteStart; database: Database; tables: Table[]; me: Me; company: boolean; /** 系統管理員管理有哪些群組。 */ onGroups: () => void; /** 已經交給別人管理。 */ onHanded: () => void; /** 改成給程式使用的帳號。 */ onAccounts: () => void; onClose: () => void }) {
   const [data, setData] = useState<Members | null>(null)
@@ -183,7 +183,7 @@ export function MembersDialog({ start, database, tables, me, company, onGroups, 
           <textarea autoFocus required inputMode="email" rows={Math.min(6, Math.max(1, typed.split('\n').length))} value={typed} onChange={(e) => setTyped(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !isComposing(e)) { e.preventDefault(); e.currentTarget.form!.requestSubmit() } }} /></label>
         {data && !data.canCreateAccounts
-          ? <p className="hint">你的資料庫帳號不能替同事建立帳號，所以對方要輸入自己的 PostgreSQL 帳號。資料庫管理者開放 CREATEROLE 後，就能直接選擇權限。</p>
+          ? <Hint>你的資料庫帳號不能替同事建立帳號，所以對方要輸入自己的 PostgreSQL 帳號。資料庫管理者開放 CREATEROLE 後，就能直接選擇權限。</Hint>
           : (
             <>
             <label>對方可以做什麼
@@ -192,7 +192,7 @@ export function MembersDialog({ start, database, tables, me, company, onGroups, 
                 <option value="edit">可以改：和你一起新增、修改和刪除資料</option>
                 <option value="create">可以改，也能建立新表：建立的表由對方和你一起管理</option>
               </select>
-              <span className="hint">{own ? '看得到什麼、能不能修改，由對方自己的帳號決定。' : `${access === 'view' ? '不確定就先選這個，之後隨時能換。' : ''}之後新增的表格也看得到，建立時可以選誰看不到。`}</span>
+              <span className="hint">{own ? '看得到什麼、能不能修改，由對方自己的帳號決定。' : `${access === 'view' ? '不確定就先選這個。' : ''}之後隨時能換。`}</span>
             </label>
             {!own && <TablePicker tables={tables} hidden={hidden} open={!!start?.only} onChange={setHidden} />}
             <UntilPicker day={day} onChange={setDay} />
@@ -210,10 +210,10 @@ export function MembersDialog({ start, database, tables, me, company, onGroups, 
           {invited?.access && !invited.limits.length && tables.length > 1 && <p>對方看得到全部 {tables.length} 張表格。<button type="button" className="link" onClick={() => setLimiting(invited)}>先藏起某些表格</button></p>}
         </InviteLink>
       )}
-      {links.length > 0 && <InviteLinks links={links} company={company} />}
-      {data?.superuser && <p className="hint">這個連線用的是資料庫的超級使用者帳號，權限比 tabloom 需要的大得多。建議請資料庫管理者另外準備一個一般帳號，做法在 README。</p>}
+      {links.length > 0 && <InviteLinks links={links} company={company} onNext={start?.back && onClose} />}
+      {data?.superuser && <Hint>連線帳號的權限太大，建議換掉。現在用的是超級使用者帳號。請資料庫管理者另外準備一個一般帳號，做法在 README。</Hint>}
       {message && <p key={message} ref={intoView} className="notice" role="status">{message}</p>}
-      {left && tables.length > 0 && <p className="notice" role="status">已經移除 {left}。他負責的資料還留著，要換人的話：<button className="link" onClick={() => { location.hash = findHref(database.id, left); onClose() }}>看哪些資料寫著他</button></p>}
+      {left && tables.length > 0 && <Hint className="notice" role="status">已經移除 {left}。他負責的資料還留著，要換人的話：<button className="link" onClick={() => { location.hash = findHref(database.id, left); onClose() }}>看哪些資料寫著他</button></Hint>}
       {!!data?.members.length && <h3>已經在用的人</h3>}
       <ul className="people">
         {data?.groups.map((g) => <GroupRow key={g.id} database={database.id} group={g} sees={seesText(asMember(g), tables)} broken={g.limits.some((l) => !l.active)} onLimit={() => { setMessage(''); setLimiting(asMember(g)) }} onDone={told} />)}
@@ -252,8 +252,8 @@ export function MembersDialog({ start, database, tables, me, company, onGroups, 
           </li>
         ))}
       </ul>
-      {data && data.members.length > 1 && <p className="hint">你要離開，或換人負責？<button className="link" onClick={() => setHanding(true)}>交給另一位同事管理</button></p>}
-      <p className="hint">不是同事，而是報表工具、其他系統或 AI 助理？<button className="link" onClick={onAccounts}>給其他程式或 AI 使用</button></p>
+      {data && data.members.length > 1 && <p className="hint"><button className="link" onClick={() => setHanding(true)}>換人管理這個資料庫</button></p>}
+      <p className="hint"><button className="link" onClick={onAccounts}>給其他程式或 AI 使用</button></p>
       <div className="actions"><button onClick={onClose}>關閉</button></div>
     </Dialog>
   )
@@ -279,7 +279,7 @@ function HandOverDatabase({ start, database, members, canStay, onClose, onDone }
     <Dialog title={`把「${database.name}」交給別人管理`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         <label>交給誰<select value={to} required onChange={(e) => setTo(e.target.value)}><option value="">選一位…</option>{ready.map((m) => <option key={m.userId} value={m.userId}>{m.email}</option>)}</select></label>
-        {ready.length < others.length && <p className="hint">還沒開啟邀請連結的同事不能接手，請他先登入一次。</p>}
+        {ready.length < others.length && <Hint>還沒開啟邀請連結的同事不能接手，請他先登入一次。</Hint>}
         <ul className="handing">
           <li>對方看得到、也改得到全部的資料，能邀請與移除同事、改每個人的權限。</li>
           <li>對方沿用現在的資料庫連線，但看不到密碼。</li>
@@ -288,7 +288,7 @@ function HandOverDatabase({ start, database, members, canStay, onClose, onDone }
         </ul>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions"><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={busy || !to}>{busy ? '交接中…' : '交給對方'}</button></div>
-        <p className="hint">之後要拿回來，只能請對方交還給你。</p>
+        <Hint>之後要拿回來，只能請對方交還給你。</Hint>
       </form>
     </Dialog>
   )
@@ -305,14 +305,17 @@ function seesText({ limits }: Member, tables: Table[]) {
 }
 
 /** 很多位的連結：每個人不同，整份複製到 Excel 或信件合併。 */
-export function InviteLinks({ links, company, text = `已經邀請 ${links.length} 位。` }: { links: { email: string; url: string }[]; company: boolean; text?: string }) {
+export function InviteLinks({ onNext, links, company, text = `已經邀請 ${links.length} 位。` }: { links: { email: string; url: string }[]; company: boolean; text?: string; /** 從「請每個人確認」過來的：傳完連結，回去把確認連結貼到群組。 */ onNext?: () => void }) {
   const [copied, setCopied] = useState(false)
   return (
     <div ref={intoView} className="notice" role="status">
       <strong>{text}</strong>
       {company ? <span>他們可以直接打開 {hosted ? HOME : location.origin}，用公司帳號登入，不必個別傳連結。</span>
-        : <span>每個人的連結不同，3 天內有效，只能用一次。tabloom 不會自動寄信，請複製整份清單，貼到 Excel 再分別傳給他們。</span>}
-      <button type="button" onClick={() => { if (copyToClipboard(hosted ? HOME : company ? location.origin : links.map((l) => `${l.email}\t${l.url}`).join('\n'))) setCopied(true) }}>{copied ? '已複製' : company ? '複製網址，貼到群組' : `複製 ${links.length} 個人的連結`}</button>
+        : <span>還沒寄出：複製下面的連結，一人一個傳給他們。</span>}
+      <button type="button" className="primary" onClick={() => { if (copyToClipboard(hosted ? HOME : company ? location.origin : links.map((l) => `${l.email}\t${l.url}`).join('\n'))) setCopied(true) }}>{copied ? '已複製' : company ? '複製網址，貼到群組' : `複製 ${links.length} 個人的登入連結`}</button>
+      {/* 看得到每個人各有一個，才知道不能把同一個貼給大家。 */}
+      {!company && !hosted && <ul className="invite-links">{links.map((l) => <li key={l.email}><span className="ellipsis">{l.email}</span><span className="ellipsis hint">{l.url.replace(/^https?:\/\//, '').replace(/^(.{12}).*(.{6})$/, '$1…$2')}</span></li>)}</ul>}
+      {onNext && <button type="button" onClick={onNext}>下一步：請他們確認資料</button>}
     </div>
   )
 }
@@ -327,9 +330,9 @@ function InviteLink({ email, url, company, children }: { email: string; url: str
   }
   return (
     hosted ? <div className="notice" role="status">請 {email} 從這裡打開 tabloom，用公司帳號就會登入：{HOME}{children}</div> : <div className="notice" role="status">
-      把這個連結傳給 {email}，對方設定密碼後就能使用。tabloom 不會自動寄信。連結 3 天內有效，只能用一次。
-      {company && '對方也可以不用連結，直接用公司帳號登入。'}
-      {['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) && <p><strong>同事還打不開這個連結</strong>：你現在用的是只有這台電腦能用的試用網址。請向架設 tabloom 的人要正式的網址，從那裡登入後再邀請。</p>}
+      <strong>把這個連結傳給 {email}</strong>（不會自動寄信）。3 天內有效，只能用一次。
+      {company && '也可以直接用公司帳號登入。'}
+      {['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) && <p><strong>同事還打不開這個連結</strong>：這是只有這台電腦能用的網址。請用正式的網址登入後再邀請。</p>}
       {children}
       <span className="inline">
         <input readOnly aria-label="設定連結" value={url} onFocus={(e) => e.target.select()} />
@@ -373,7 +376,7 @@ export function UsersDialog({ me, company, onGroups, onClose }: { me: Me; compan
 
   return (
     <Dialog title="使用者" onClose={onClose}>
-      <p className="hint">這裡管理誰能登入。誰看得到、改得了哪些資料，在{side}的「邀請同事、設定權限」。要一次分享給整個部門，先<button className="link" onClick={onGroups}>建立群組</button>。</p>
+      <Hint>這裡管理誰能登入。誰看得到、改得了哪些資料，在{side}的「邀請同事、設定權限」。要一次分享給整個部門，先<button className="link" onClick={onGroups}>建立群組</button>。</Hint>
       <ul className="people">
         {users.map((u) => (
           <li key={u.id}>

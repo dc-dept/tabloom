@@ -4,7 +4,7 @@ import { clock } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { rowTitle } from './format.ts'
 import { fromOriginal, gapOf, gapText, nextDate, repeating, type Gap } from './next.ts'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 const GAPS: Gap[] = [1, 3, 6, 12, 24].map((n) => ({ n, unit: 'month' }))
 const KEY = 'tabloom:next-gap'
@@ -56,7 +56,7 @@ export function NextDialog({ table, rows, by, place, onClose, onSave }: {
             <button type="button" aria-pressed={typed !== null} onClick={() => setTyped('')}>其他</button>
           </div>
           {typed !== null && <label>幾個月<input inputMode="numeric" className="num" autoFocus value={typed} onChange={(e) => setTyped(e.target.value.trim())} /></label>}
-          {known && period && !picked && typed === null && <p className="hint">依「{period.name}」算出來的。</p>}
+          {known && period && !picked && typed === null && <Hint>依「{period.name}」算出來的。</Hint>}
         </fieldset>
         {rows.some((r) => r.values[next.name] && r.values[next.name] !== done) && (
           <fieldset className="choices-list">
@@ -72,7 +72,7 @@ export function NextDialog({ table, rows, by, place, onClose, onSave }: {
             {last && <li className="hint">「{last.name}」也會記成 {slashed(done)}。</li>}
           </ul>
         )}
-        {behind > 0 && <p className="notice" role="status">{rows.length > 1 ? `有 ${behind} 筆` : ''}排好的日期已經過了，還是會出現在提醒裡。請看看間隔對不對。</p>}
+        {behind > 0 && <Hint className="notice" role="status">{rows.length > 1 ? `有 ${behind} 筆` : ''}排好的日期已經過了，還是會出現在提醒裡。請看看間隔對不對。</Hint>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>

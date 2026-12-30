@@ -8,7 +8,7 @@ import { starterTiles, withChart } from './Overview.tsx'
 import { DONE, ENDS, happened, isMoney, isTotal, PLANNED, PICTURES, spentFirst, STARTS, WHO } from './names.ts'
 import { LAYOUTS } from './layouts.ts'
 import { Between, Chart } from './Chart.tsx'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 const NEW = '\0new'
 
@@ -128,7 +128,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
   return (
     <Dialog use="view" wide={kind === 'chart'} title={`新增${layout.label}`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
-        <p className="hint">{layout.hint}。{layout.page ? '會先放進這張表已經有的內容，之後也能放別張表的' : `資料和原本的表格是同一份，${layout.summary ? '資料改了，圖也跟著變' : '兩邊都能修改'}`}。</p>
+        <Hint>{layout.hint}。{layout.page ? '會先放進這張表已經有的內容，之後也能放別張表的' : `資料和原本的表格是同一份，${layout.summary ? '資料改了，圖也跟著變' : '兩邊都能修改'}`}。</Hint>
         {about}
         {ideas.length > 1 && (
           <div className="ideas" role="group" aria-label="常用的圖">
@@ -140,7 +140,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
         {/* 先畫出來給人看，不必存了才知道對不對；只想看一眼的，看完就能關掉。 */}
         {chart && (
           <div className="preview" role="group" aria-label="畫出來的樣子">
-            <p className="hint">先看看，還沒有存。只想看一眼的話，看完按「取消」就好。</p>
+            <Hint>先看看，還沒有存。只想看一眼的話，看完按「取消」就好。</Hint>
             <Chart name={name} table={table} by={byField!} fields={[]} query={{ config: { ...(kept ? config : { ...emptyConfig(), filters: inSpan }), by, chart }, search: '', version: 0 }} tables={[]} onVisit={() => {}} onNewChart={null}
               onOpen={() => {}} onAdd={() => {}} onChange={async () => {}} onShift={async () => {}} onConfig={() => {}} onSmall={() => {}} smallNumbers={false} />
           </div>
@@ -165,7 +165,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
             </select>
           </label>
         )}
-        {until && <p className="hint">從「{by}」畫到「{until.name}」，好幾天的事會是一條長條{owner && `，依「${owner.name}」分顏色`}。</p>}
+        {until && <Hint>從「{by}」畫到「{until.name}」，好幾天的事會是一條長條{owner && `，依「${owner.name}」分顏色`}。</Hint>}
         {by && lanes.length > 0 && (
           <label>怎麼排
             <select value={lane} onChange={(e) => setLane(e.target.value)}>
@@ -174,7 +174,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
             </select>
           </label>
         )}
-        {kind === 'gallery' && by && by !== NEW && !PICTURES.test(by) && table.fields.find((f) => f.name === by)?.kind !== 'image' && <p className="hint">這一欄要放圖片的網址，例如 https://…/a.jpg。不是網址的會顯示名稱的第一個字。</p>}
+        {kind === 'gallery' && by && by !== NEW && !PICTURES.test(by) && table.fields.find((f) => f.name === by)?.kind !== 'image' && <Hint>這一欄要放圖片的網址，例如 https://…/a.jpg。不是網址的會顯示名稱的第一個字。</Hint>}
         {faces.length > 0 && !kept && (
           <fieldset className="faces">
             <legend>卡片上放什麼</legend>
@@ -189,10 +189,10 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
             </select>
           </label>
         )}
-        {chart && chart.split && cross && <p className="hint">排成一張表，直的是{chart.every ? '每個月' : `每個「${by}」`}，橫的是每個「{chart.split}」。</p>}
-        {chart && chart.every && !(chart.split && cross) && <p className="hint">每個月一格。建好後可以改成每天、每週、每季或每年。</p>}
+        {chart && chart.split && cross && <Hint>排成一張表，直的是{chart.every ? '每個月' : `每個「${by}」`}，橫的是每個「{chart.split}」。</Hint>}
+        {chart && chart.every && !(chart.split && cross) && <Hint>每個月一格。建好後可以改成每天、每週、每季或每年。</Hint>}
         {chart && <label>算什麼<MeasureSelect table={table} value={total} onChange={(t) => { setTotal(t); setAlso([]) }} /></label>}
-        {chart && chart.also && <p className="hint">和「{chart.also.join('、')}」並排比，會寫出差多少。</p>}
+        {chart && chart.also && <Hint>和「{chart.also.join('、')}」並排比，會寫出差多少。</Hint>}
         {chart && splits.length > 0 && (total ? total.op === 'sum' : true) && (
           <label>分開看（可以不選）
             <select value={chart.split ?? ''} onChange={(e) => { setSplit(e.target.value); if (!e.target.value) setCross(false) }}>

@@ -5,7 +5,7 @@ import { useApi } from './api.ts'
 import { Clashes, clashKey, keepList, type Kept } from './Clashes.tsx'
 import { useAction } from './dialogs.tsx'
 import { groupText } from './format.ts'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 const quoted = (names: string[]) => names.map((n) => `「${n}」`).join('、')
 
@@ -112,7 +112,7 @@ export function SplitDialog({ table, tables, start, field, onClose, onDone }: {
             })}
           </fieldset>
         )}
-        {existing && <p className="notice">已經有「{existing}」這張表了。如果「{by}」就是裡面的名稱，不用拆開：在「{by}」的欄位設定裡，把類型改成「從另一張表挑一筆」。</p>}
+        {existing && <Hint className="notice">已經有「{existing}」這張表了。如果「{by}」就是裡面的名稱，不用拆開：在「{by}」的欄位設定裡，把類型改成「從另一張表挑一筆」。</Hint>}
         {by && <label>新的表叫什麼？<input value={title} onChange={(e) => setName(e.target.value)} /></label>}
     </>
   )
@@ -127,13 +127,13 @@ export function SplitDialog({ table, tables, start, field, onClose, onDone }: {
             {preview.groups > 0 ? (
               <div className="split-result" role="status">
                 <strong>「{table.name}」的 {preview.rows.toLocaleString()} 筆，會整理出 {preview.groups.toLocaleString()} 筆「{title || '新的表'}」</strong>
-                {preview.groups === preview.rows && <p className="hint">「{by}」目前沒有重複，拆開的好處不大。</p>}
+                {preview.groups === preview.rows && <Hint>「{by}」目前沒有重複，拆開的好處不大。</Hint>}
                 {ready && fields.length > 0 && ready.samples[0] && <SplitPicture table={table.name} to={title || '新的表'} sample={ready.samples[plain]!} />}
                 {ready && !ready.conflicts.length && outcome}
                 {ready && ready.filled > 0 && <p>原本空白的 {ready.filled.toLocaleString()} 格，會補上同一個「{by}」的內容。</p>}
                 {ready && ready.merged.length > 0 && <p>只差大小寫或空格的會當成同一筆：{ready.merged.join('；')}。</p>}
               </div>
-            ) : <p className="notice">「{by}」都是空白的，沒有內容可以搬。</p>}
+            ) : <Hint className="notice">「{by}」都是空白的，沒有內容可以搬。</Hint>}
             {ready && ready.conflicts.length > 0 && <Clashes key={by} by={by} fields={table.fields} clashes={ready.conflicts} total={ready.lost - ready.orphans} kept={kept} onKeep={setKept} />}
             {ready && ready.conflicts.length > 0 && <div className="split-result"><strong>照上面挑的，「{title || '新的表'}」會是這樣</strong>{outcome}</div>}
             {ready && ready.orphans > 0 && <p className="notice warn" role="status">有 {ready.orphans.toLocaleString()} 筆沒有填「{by}」，它們的{quoted(columns.slice(1))}搬不過去，會變成空白。要留著的話，先回去補上「{by}」。</p>}

@@ -4,7 +4,7 @@ import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { display, rowTitle } from './format.ts'
 import { RETURN } from './names.ts'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 interface Props {
   table: Table
@@ -96,7 +96,7 @@ export function RulesDialog({ table, field, start: resume, onClose, onDone, onSh
                   onChange={(e) => setSame(e.target.checked ? [...same, f.name] : same.filter((n) => n !== f.name))} />{f.name}</label>
               ))}
             </div>
-            <p className="hint">{same.length > 1 ? '勾選的欄位全部一樣，才算重複。' : '勾選好幾個時，全部一樣才算重複。'}空白的不算。</p>
+            <Hint>{same.length > 1 ? '勾選的欄位全部一樣，才算重複。' : '勾選好幾個時，全部一樣才算重複。'}空白的不算。</Hint>
           </fieldset>
         )}
         {kind === 'overlap' && (
@@ -119,13 +119,14 @@ export function RulesDialog({ table, field, start: resume, onClose, onDone, onSh
                 {ends.map((f) => <option key={f.name}>{f.name}</option>)}</select></label>
             </div>
             {end && <label className="toggle"><input type="checkbox" checked={open} onChange={(e) => setOpen(e.target.checked)} /><span>還沒填「{end}」的，也算還在使用中<span className="hint">（例如還沒歸還，就不能再借給別人）</span></span></label>}
-            <p className="hint">{periods.find((f) => f.name === start)?.kind !== 'date' ? '前一筆結束的同時，下一筆可以開始。' : open ? `「${end}」那一天就可以再登記。` : '結束那一天也算使用中。'}{open ? `「${start}」空白的先不檢查。` : '有一格空白就先不檢查，還沒填結束的不會被擋下。'}</p>
+            <Hint>{periods.find((f) => f.name === start)?.kind !== 'date' ? '前一筆結束的同時，下一筆可以開始。' : open ? `「${end}」那一天就可以再登記。` : '結束那一天也算使用中。'}{open ? `「${start}」空白的先不檢查。` : '有一格空白就先不檢查，還沒填結束的不會被擋下。'}</Hint>
           </>
         )}
         {rule && !checked && <p className="hint" role="status">正在檢查現有的資料…</p>}
         {rule && checked?.result && <Result table={table} rule={rule} check={checked.result} onShow={onShow} />}
         {(error || checked?.error) && <p className="error" role="alert">{error || checked?.error}</p>}
         <div className="actions">
+          {wrong > 0 && <span className="hint why-not">先改好上面列的</span>}
           <button type="button" onClick={onClose}>{table.rules.length && !kind ? '關閉' : '取消'}</button>
           {kind && <button className="primary" disabled={busy || !checked?.result || wrong > 0}>開始擋下</button>}
         </div>
@@ -137,7 +138,7 @@ export function RulesDialog({ table, field, start: resume, onClose, onDone, onSh
 /** 現有資料的檢查結果。只列出來，由使用者決定怎麼改。 */
 function Result({ table, rule, check, onShow }: { table: Table; rule: NewRule; check: RuleCheck; onShow: Props['onShow'] }) {
   const { total, groups, reversed } = check
-  if (!total && !reversed.total) return <p className="notice" role="status">現有的資料都沒有問題，可以開始擋下。</p>
+  if (!total && !reversed.total) return <Hint className="notice" role="status">現有的資料都沒有問題，可以開始擋下。</Hint>
   const field = (name: string) => table.fields.find((f) => f.name === name)!
   const text = (row: Row, name: string) => display(field(name), row)
   const rows = [...new Map([...groups.flatMap((g) => g.rows), ...reversed.rows].map((r) => [r.id, r])).values()]
@@ -145,7 +146,6 @@ function Result({ table, rule, check, onShow }: { table: Table; rule: NewRule; c
   return (
     <div className="notice warn" role="status">
       <strong>{[total && (rule.kind === 'unique' ? `有 ${total} 組資料重複` : `有 ${total} 筆和別人的時段重疊`), reversed.total && `有 ${reversed.total} 筆結束早於開始`].filter(Boolean).join('，')}</strong>
-      <p>要先改好這些資料，才能開始擋下。tabloom 不會自己修改或刪除。</p>
       <ul className="clashes">
         {groups.map((g, i) => (
           <li key={i}>{rule.kind === 'unique' ? `${rule.fields.map((n) => text(g.rows[0]!, n)).join('、')}：${g.count} 筆`

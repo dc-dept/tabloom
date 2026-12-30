@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { TeamsNotice, TeamsPreview, View } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 const when = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' })
 const HOURS = Array.from({ length: 14 }, (_, i) => i + 6)
@@ -28,7 +28,7 @@ export function TeamsDialog({ view, onClose, onDone }: { view: View; onClose: ()
   return (
     <Dialog use="teams" title={`把「${view.name}」送到 Teams`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); save.run() }}>
-        <p className="hint">每個工作天送一次，週末不送，沒有要處理的也不送。頻道裡的每個人都看得到，沒有 tabloom 帳號的人也一樣。</p>
+        <Hint>每個工作天送一次，週末不送，沒有要處理的也不送。頻道裡的每個人都看得到，沒有 tabloom 帳號的人也一樣。</Hint>
         {now && <p className={now.error ? 'error' : 'hint'}>{now.error ? `上次沒有送成功：${now.error}` : `上次${now.count ? `送出 ${now.count} 筆` : '沒有要處理的，所以沒有送'}（${when.format(new Date(now.at))}）`}</p>}
         {!now && (
           <ol className="steps-list">
@@ -42,12 +42,12 @@ export function TeamsDialog({ view, onClose, onDone }: { view: View; onClose: ()
             <p className="hint">現在送出的話，頻道裡會看到：</p>
             <strong>{preview.title}</strong>
             <ul>{preview.lines.slice(0, 4).map((l, i) => <li key={i} className="ellipsis">{l}</li>)}{preview.lines.length > 4 && <li className="hint">⋯⋯共 {preview.lines.length} 行</li>}</ul>
-            {preview.lines.length > 0 && <p className="hint">有不該出現的，先按「取消」，調整這個提醒的篩選。</p>}
+            {preview.lines.length > 0 && <Hint>有不該出現的，先按「取消」，調整這個提醒的篩選。</Hint>}
           </div>
         )}
         <label>{now ? '換成另一個頻道的網址（不換就留空白）' : 'Teams 給的網址'}
           <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" autoComplete="off" /></label>
-        <label>什麼時候送<select value={hour} onChange={(e) => setHour(Number(e.target.value))}>{HOURS.map((h) => <option key={h} value={h}>{clockText(h)}</option>)}</select></label>
+        <label>幾點送（週末不送）<select value={hour} onChange={(e) => setHour(Number(e.target.value))}>{HOURS.map((h) => <option key={h} value={h}>{clockText(h)}</option>)}</select></label>
         {(failed || save.error || stop.error) && <p className="error" role="alert">{failed || save.error || stop.error}</p>}
         <div className="actions">
           {now && <button type="button" className="danger-text" disabled={stop.busy} onClick={stop.run}>不要再送了</button>}

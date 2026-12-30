@@ -3,7 +3,7 @@ import { COLORS, type Field, type Look, type NumberStyle, type Row, type Table }
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { Cell } from './Grid.tsx'
-import { Chip, Dialog } from './ui.tsx'
+import { Chip, Dialog, Hint } from './ui.tsx'
 
 type Choice = NumberStyle | 'money'
 const NUMBERS: [Choice, string][] = [
@@ -75,8 +75,8 @@ export function LookDialog({ table, field, samples, onClose, onDone }: { table: 
         {!field.options && filled.length > 0 && (
           <p className="notice look-sample" role="status">看起來會是：{filled.map((r) => <span key={r.id}><Cell field={shown} row={r} terms={[]} due={false} /></span>)}</p>
         )}
-        {field.options && <p className="hint">選過顏色的標籤會比較醒目；再按一次同一個顏色，就恢復成原本的淡色。</p>}
-        <p className="hint">只改變畫面，資料本身不變。大家看到的都一樣。</p>
+        {field.options && <Hint>選過顏色的標籤會比較醒目；再按一次同一個顏色，就恢復成原本的淡色。</Hint>}
+        <Hint>只改變畫面，資料本身不變。大家看到的都一樣。</Hint>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>

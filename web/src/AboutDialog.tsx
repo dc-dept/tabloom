@@ -6,7 +6,7 @@ import { account } from './api.ts'
 import { leftoverText } from './DatabaseDialogs.tsx'
 import { useAction } from './dialogs.tsx'
 import { ago, day, howLong, sizeText } from './life.ts'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 const SECRECY_HINT: Record<Secrecy, string> = { public: '公司外的人看到也沒關係', internal: '同事都可以看', secret: '只給有需要的人看', top: '外洩會造成嚴重損失' }
 const keepText = ({ keep, keepUntil }: Pick<About, 'keep' | 'keepUntil'>) =>
@@ -88,8 +88,8 @@ function TakeOver({ about, onDone }: { about: About; onDone: (message: string) =
   }, () => {})
   return (
     <div className="notice warn">
-      <p>負責人（{about.manager}）的帳號已經停用，現在沒有人能管理這個資料庫。你是代理人，可以接手。</p>
-      <p>接手後，你看得到所有表格，也由你決定誰能使用、要不要停用。資料和其他人的權限都不變；{about.manager} 不再是成員，之後要用得由你重新邀請。</p>
+      <p>負責人（{about.manager}）帳號已經停用。你是代理人，可以接手。</p>
+      <p>接手後，你看得到所有表格，也由你管理。資料和其他人的權限都不變。</p>
       {take.error && <p className="error" role="alert">{take.error}</p>}
       <p><button className="primary" disabled={take.busy} onClick={() => take.run()}>{take.busy ? '接手中…' : '由我接手'}</button></p>
     </div>
@@ -103,7 +103,7 @@ function Question({ about, onDone }: { about: About; onDone: (message: string) =
   if (question !== 'idle' && question !== 'expired') return null
   return (
     <div className="notice warn">
-      <p>{question === 'idle' ? `已經 ${howLong(usedAt ?? about.stateAt)}沒有人用了，還要留著嗎？` : '保存期限到了，還要留著嗎？'}不用的話，可以在下面停用；沒有人會自動刪除它。</p>
+      <p>{question === 'idle' ? `已經 ${howLong(usedAt ?? about.stateAt)}沒有人用了，還要留著嗎？` : '保存期限到了，還要留著嗎？'}不用的話，可以在下面停用。</p>
       {keep.error && <p className="error" role="alert">{keep.error}</p>}
       <p><button disabled={keep.busy} onClick={() => keep.run()}>還要留著</button></p>
     </div>
@@ -140,7 +140,7 @@ function InfoForm({ about, onDone }: { about: About; onDone: (message: string) =
           </select></label>
         {d.keep === 'until' && <label>保存到<input type="date" required max="9999-12-31" value={d.keepUntil ?? ''} onChange={(e) => setD({ ...d, keepUntil: e.target.value || null })} /></label>}
       </div>
-      <p className="hint">{about.owner!.people.length ? '你不在時，代理人可以替你確認還要不要留著；你的帳號停用後，他可以接手，看得到所有表格。' : '先邀請同事，才能選代理人。'}不急著填，知道了再補。要保留多久，先問公司有沒有規定；到期只會提醒你，不會自動刪除。</p>
+      <Hint>{about.owner!.people.length ? '你不在時，由代理人決定。你的帳號停用後，他可以接手，看得到所有表格。' : '先邀請同事，才能選代理人。'}不急著填，知道了再補。要保留多久，先問公司有沒有規定；到期只會提醒你，不會自動刪除。</Hint>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions"><button className="primary" disabled={busy || same}>儲存</button></div>
     </form>
@@ -165,8 +165,8 @@ function Life({ about, onStep }: { about: About; onStep: (to: DbState | 'delete'
         {owner!.objections.length > 0
           ? <><p>有 {owner!.objections.length} 個人說還要用：</p><ul className="log">{owner!.objections.map((o) => <li key={o.email}><span>{o.email}：{o.note}</span><small className="hint">{ago(o.at)}</small></li>)}</ul></>
           : <p>到現在還沒有人說要用。</p>}
-        {wait && <p className="hint">最快 {day(next)}可以封存，讓還需要的人來得及說。</p>}
-        <p className="hint">封存以後打不開，但資料還在，可以取回。每一步都由你決定，不會自動封存或刪除。</p>
+        {wait && <Hint>最快 {day(next)}可以封存，讓還需要的人來得及說。</Hint>}
+        <Hint>封存以後打不開，但資料還在，可以取回。每一步都由你決定，不會自動封存或刪除。</Hint>
         <p className="buttons"><button className={owner!.objections.length ? 'primary' : undefined} onClick={() => onStep('active')}>恢復使用</button><button disabled={wait} onClick={() => onStep('archived')}>封存…</button></p>
       </>}
       {state === 'archived' && <>
@@ -235,7 +235,7 @@ function DeleteDialog({ about, onBack, onDone }: { about: About; onBack: () => v
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         <p>這一步<b>不能復原</b>。{tables && `會刪掉這 ${tables.length} 張表和裡面的全部內容：`}</p>
         {tables && <ul className="doomed">{tables.map((t) => <li key={t}>{t}</li>)}</ul>}
-        <p className="hint">在 tabloom 裡的看板、提醒、修改紀錄與設定{about.owner!.stored > 0 && `，還有圖片與附件（${sizeText(about.owner!.stored)}）`}，也會一起刪除。</p>
+        <Hint>在 tabloom 裡的看板、提醒、修改紀錄與設定{about.owner!.stored > 0 && `，還有圖片與附件（${sizeText(about.owner!.stored)}）`}，也會一起刪除。</Hint>
         <label>確定要刪除的話，請打一次名稱「{about.name}」<input autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} /></label>
         {(error || problem) && <p className="error" role="alert">{error || problem}</p>}
         <div className="actions"><button type="button" autoFocus onClick={onBack}>取消</button><button className="danger" disabled={busy || !tables || name.trim() !== about.name}>{busy ? '刪除中…' : '刪除全部資料'}</button></div>
@@ -262,7 +262,7 @@ function Objection({ about, onDone }: { about: About; onDone: (message: string) 
     <form onSubmit={(e) => { e.preventDefault(); run(note) }}>
       <label>你還要用嗎？寫下要用來做什麼，負責人封存之前會看到
         <input autoFocus required value={note} maxLength={500} placeholder="例如：每個月報告還要查去年的數字" onChange={(e) => setNote(e.target.value)} /></label>
-      <p className="hint">你現在還是可以看和下載。按下去只會告訴負責人，要不要恢復由他決定。</p>
+      <Hint>你現在還是可以看和下載。按下去只會告訴負責人，要不要恢復由他決定。</Hint>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions">{about.mine && <button type="button" onClick={() => { setNote(about.mine!); setEditing(false) }}>取消</button>}<button className="primary" disabled={busy || !note.trim() || note === about.mine}>{about.mine ? '更新' : '我還要用'}</button></div>
     </form>

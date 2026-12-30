@@ -486,3 +486,23 @@ for (const id of ['直接改：開會時更正月報', '直接改：搬遷時程
 EDITING.push({ ...EDITING.find((t) => t.id === '月報印成一張紙')!, id: '手機把月報印成一張紙', phone: true })
 
 EDITING.push({ ...EDITING.find((t) => t.id === '時間軸：事情要做好幾天')!, id: '手機時間軸：事情要做好幾天', phone: true })
+
+// 使用者自己的情形：匯入的表只有日期，沒有名稱，也還沒有甘特圖以外的欄位。
+EDITING.push({
+  id: '甘特圖：從只有日期的表打上任務',
+  goal: '「測試甘特」裡有一個「時程」（甘特圖），現在兩條都只有日期，看不出是什麼事。(1) 比較早的那一條是「整理需求」，比較晚的是「系統測試」，把名稱打上去。(2) 再加一件「請廠商報價」，從 12 月 22 日做到 12 月 25 日。(3) 三件都要看得出是誰負責：整理需求是林小姐，另外兩件是陳先生。',
+  limit: 24,
+  before: async (call) => {
+    await call('POST', '/import', { ...zone, name: '測試甘特', fields: ['時間起', '時間迄', 'a'], kinds: ['date', 'date', 'number'], rows: [['2026-12-09', '2026-12-21', ''], ['2026-12-29', '2027-01-11', '']] })
+    await call('POST', '/tables/測試甘特/views', { kind: 'timeline', name: '時程', config: { ...base, by: '時間起', timeline: { end: '時間迄' } } })
+  },
+  check: async (db) => {
+    const now = await read(db, '測試甘特'), of = (name: string) => now.find((r) => Object.values(r).includes(name))
+    const wants = [['整理需求', '2026-12-09', '2026-12-21', '林小姐'], ['系統測試', '2026-12-29', '2027-01-11', '陳先生'], ['請廠商報價', '2026-12-22', '2026-12-25', '陳先生']] as const
+    return first(unless(now.length === 3, `有 ${now.length} 筆，應該是 3 筆`), ...wants.map(([name, from, to, who]) => {
+      const r = of(name)
+      return !r ? `找不到「${name}」` : first(unless(String(r['時間起']).slice(0, 10) === from && String(r['時間迄']).slice(0, 10) === to, `「${name}」是 ${r['時間起']} 到 ${r['時間迄']}`), unless(Object.values(r).some((v) => String(v).includes(who)), `「${name}」看不出是${who}負責`))
+    }))
+  },
+})
+EDITING.push({ ...EDITING.at(-1)!, id: '手機甘特圖：從只有日期的表打上任務', phone: true })

@@ -28,7 +28,7 @@ export const THEMES: Record<string, { name: string; color: string }> = {
 }
 
 /** 畫面底色，和 style.css 的 --bg、--panel 一樣；主題色要在這些上面都看得清楚。 */
-export const GROUNDS = { light: ['#ffffff', '#f3f6f6'], dark: ['#14191a', '#1b2223'] } as const
+export const GROUNDS = { light: ['#ffffff', '#f5f7f7'], dark: ['#14191a', '#1b2223'] } as const
 /** 一般大小的字在底色上要有的對比（WCAG AA）。 */
 export const READABLE = 4.5
 

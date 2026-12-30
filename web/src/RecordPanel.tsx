@@ -2,7 +2,7 @@ import { useContext, useEffect, useRef, useState } from 'react'
 import { usePhone } from './phone.ts'
 import { isBorrowed, splitMulti, OPS, type Backlink, type CellValue, type Field, type Row, type Table } from '../../shared/types.ts'
 import { clock, useApi } from './api.ts'
-import { display, fieldIcon, fieldText, linkedNames, linkOf, rowTitle } from './format.ts'
+import { display, fieldText, linkedNames, linkOf, optionHue, rowTitle } from './format.ts'
 import { draftOf, dropDraft, keepDraft } from './drafts.ts'
 import { recordFor } from './history.ts'
 import { isInOut, PICTURES, stockOf } from './names.ts'
@@ -16,7 +16,7 @@ import { Comments } from './Comments.tsx'
 import { RowReports, toFix, useReports } from './Reports.tsx'
 import { holdsNew, RowWaiting, useWaitingCells, WaitingMark, whoText } from './Gate.tsx'
 import { RowHistory } from './RowHistory.tsx'
-import { copyToClipboard, OpenLink } from './ui.tsx'
+import { copyToClipboard, OpenLink, Hint } from './ui.tsx'
 import { AddOption, LinkedTables, ValueInput } from './ValueInput.tsx'
 
 interface Props {
@@ -123,6 +123,22 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   const phone = usePhone()
   const first = row || phone ? undefined : (order ?? table.fields).find((f) => !f.readonly && f.name !== serial?.field)
 
+  // 自動編號對新手沒有意義，表格上也不顯示。
+  const all = order ?? table.fields, hidden = (f: Field) => f.readonly && (!row || f.primaryKey)
+  /** 選項少的單選直接列出來，按一下就好；要打字新增選項時才換回輸入框。 */
+  const [other, setOther] = useState<string[]>([])
+  const pills = new Set(all.filter((f) => canEdit && f.kind === 'select' && !f.readonly && !other.includes(f.name) && f.options && f.options.length > 0 && f.options.length <= 6 && f.options.join('').length <= 30
+    && [f.name in draft ? draft[f.name] : row?.values[f.name]].every((v) => !v || f.options!.includes(String(v)))).map((f) => f.name))
+  /** 日期、數字這種短的，兩個一排；落單的那個自己一排。 */
+  const halves = new Set<string>()
+  let left: string | undefined
+  for (const f of all) {
+    if (hidden(f)) continue
+    if (!['number', 'date', 'person', 'checkbox'].includes(f.kind) && (f.kind !== 'select' || pills.has(f.name)) || isInOut(table, f, tables)) { left = undefined; continue }
+    if (left === undefined) left = f.name
+    else { halves.add(left).add(f.name); left = undefined }
+  }
+
   const [version, setVersion] = useState(0)
   useEffect(() => {
     if (row?.id && table.primaryKey) api.backlinks(table.name, row.id).then((all) => setBacklinks(all.filter((b) => b.total > 0 || b.table !== table.name)), (e: Error) => setError(e.message))
@@ -221,26 +237,24 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
         </p>
       )}
       {kept && typed.length > 0 && (
-        <p className="notice" role="status">這是上次填到一半、還沒儲存的內容。{moved.length > 0 && `這段時間有人改了${moved.map((f) => `「${f.name}」，現在是「${display(f, row!) || '空白'}」`).join('；')}。`}
-          <button className="link" onClick={startOver}>不要了，{row ? '看原本的' : '重新填'}</button></p>
+        <Hint className="notice" role="status">這是上次填到一半、還沒儲存的內容。{moved.length > 0 && `這段時間有人改了${moved.map((f) => `「${f.name}」，現在是「${display(f, row!) || '空白'}」`).join('；')}。`}
+          <button className="link" onClick={startOver}>不要了，{row ? '看原本的' : '重新填'}</button></Hint>
       )}
-      {round > 0 && <p className="notice" role="status">已新增 {round} 筆，接著填下一筆。</p>}
-      {alike && <p className="notice same" role="status">已照剛才那筆填好，還沒存。</p>}
+      {round > 0 && <Hint className="notice" role="status">已新增 {round} 筆，接著填下一筆。</Hint>}
+      {alike && <Hint className="notice same" role="status">已照剛才那筆填好，還沒存。</Hint>}
       {same.length > 0 && !alike && (
         <button className="same" onClick={() => { setAlike(true); setDraft((now) => ({ ...now, ...Object.fromEntries(same.map((f) => [f.name, like![f.name]!])) })) }}>
           照剛才那筆填：{same.map((f) => `${f.name}「${f.kind === 'checkbox' ? '是' : display(f, { ...row!, values: { ...row!.values, ...like } })}」`).join('、')}
         </button>
       )}
       <At table={table.name} row={row?.id}><form id="record" key={round} ref={form} onSubmit={(e) => { e.preventDefault(); save() }}>
-        {(order ?? table.fields).map((f, i) => {
-          // 自動編號對新手沒有意義，表格上也不顯示。
-          if (f.readonly && (!row || f.primaryKey)) return null
+        {all.map((f, i) => {
+          if (hidden(f)) return null
           const id = `record-${i}`
           const href = linkOf(f, row?.values[f.name])
           return (
-            <div className="record-field" data-field={f.name} key={f.name} onFocus={() => { if (!f.readonly) setFocused(f.name) }} onBlur={() => setFocused(null)}>
-              <label htmlFor={id}>
-                <span className="kind" data-kind={f.kind} aria-hidden>{fieldIcon(f)}</span>{f.name}
+            <div className="record-field" data-field={f.name} data-half={halves.has(f.name) || undefined} key={f.name} onFocus={() => { if (!f.readonly) setFocused(f.name) }} onBlur={() => setFocused(null)}>
+              <label htmlFor={pills.has(f.name) ? undefined : id}>{f.name}
                 {f.formula?.text ? <span className="hint">照每一筆的內容自動寫好</span> : (f.formula || (isBorrowed(f) && !f.cell)) && <span className="hint">{fieldText(f)}</span>}
                 {canEdit && !f.readonly && <OpenLink field={f} value={f.name in draft ? draft[f.name] : row?.values[f.name]} />}
                 {f.required && <span className="required">必填</span>}
@@ -250,7 +264,9 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
               </label>
               {f.readonly || !canEdit
                 ? <output id={id}>{row && (f.kind === 'file' ? <Attachments value={row.values[f.name]} tab /> : pictureOf(f, row.values[f.name]) ? <Thumb value={pictureOf(f, row.values[f.name])!} title={`${rowTitle(table, row)}：${f.name}`} /> : href ? <a href={href} target="_blank" rel="noopener noreferrer">{display(f, row)}</a> : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : display(f, row))}</output>
-                : <ValueInput self={f.linkTable === table.name ? row?.id ?? undefined : undefined} id={id} field={f} autoFocus={f === first} value={f.name in draft ? draft[f.name]! : row?.values[f.name] ?? null}
+                : pills.has(f.name)
+                ? <OptionPills field={f} value={String((f.name in draft ? draft[f.name] : row?.values[f.name]) ?? '')} onOther={addOption && !f.fixedOptions ? () => setOther((o) => [...o, f.name]) : undefined} onChange={(v) => setDraft((now) => ({ ...now, [f.name]: v }))} />
+                : <ValueInput self={f.linkTable === table.name ? row?.id ?? undefined : undefined} id={id} field={f} autoFocus={f === first || other.at(-1) === f.name} value={f.name in draft ? draft[f.name]! : row?.values[f.name] ?? null}
                     label={f.name in labels ? labels[f.name] : row?.labels[f.name]}
                     onChange={(v, label) => {
                       // 新增選項要等伺服器，這段時間填的別格不能被舊的內容蓋掉。
@@ -286,7 +302,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
               {tables.some((t) => t.name === b.table && t.can.insert && t.fields.some((f) => f.name === b.field && !f.readonly)) && (
                 <button type="button" className="link" title={`替「${rowTitle(table, row!)}」新增一筆「${b.table}」`} onClick={() => setAdding(b)}>＋ 新增一筆</button>
               )}</h3>
-            {b.total === 0 ? <p className="hint">還沒有資料。</p> : (
+            {b.total === 0 ? <Hint>還沒有資料。</Hint> : (
               <ul className={b.sums ? 'backlinks sums' : 'backlinks'}>
                 {b.rows.map((r) => {
                   const cell = (name: string | undefined) => { const f = tables.find((t) => t.name === b.table)?.fields.find((x) => x.name === name); return f ? display(f, { id: r.id, values: r.values ?? {}, labels: {} }) : '' }
@@ -320,6 +336,15 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   )
 }
 
+function OptionPills({ field, value, onOther, onChange }: { field: Field; value: string; onOther?: () => void; onChange: (value: string | null) => void }) {
+  return (
+    <div className="option-pills" role="group" aria-label={field.name}>
+      {field.options!.map((o) => <button type="button" key={o} data-hue={optionHue(field, o)} aria-pressed={value === o} title={value === o && !field.required ? '再按一次就清成空白' : undefined} onClick={() => { if (value !== o) onChange(o); else if (!field.required) onChange(null) }}>{o}</button>)}
+      {onOther && <button type="button" className="link" onClick={onOther}>其他…</button>}
+    </div>
+  )
+}
+
 /** 登記進出時，直接看得到這一項現在剩多少、登記之後會剩多少。 */
 function Stock({ table, field, tables, id, change, round }: { table: Table; field: Field; tables: Table[]; id: (link: string) => CellValue; change: number | null; round: number }) {
   const api = useApi()
@@ -342,5 +367,5 @@ function Stock({ table, field, tables, id, change, round }: { table: Table; fiel
 function Peek({ url }: { url: string | null }) {
   const [failed, setFailed] = useState(false)
   if (!url || !/^https?:/.test(url)) return <p className="hint">貼上圖片的網址，例如 https://…/a.jpg</p>
-  return failed ? <p className="hint">這個網址打不開圖片，請再看一下。</p> : <img className="peek" src={url} alt="照片" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+  return failed ? <Hint>這個網址打不開圖片，請再看一下。</Hint> : <img className="peek" src={url} alt="照片" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
 }

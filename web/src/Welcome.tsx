@@ -1,3 +1,4 @@
+import { Hint } from './ui.tsx'
 /** 手上的清單常見的內容，以及放進來之後能換到什麼。 */
 const GIVES: [string, string][] = [
   ['到期日、歸還日', '按一下就會在快到時提醒，也能排成日曆'],
@@ -23,12 +24,12 @@ export function Welcome({ owner, onPaste, onExample, onTemplate, onImport, onNew
         <button className="primary" data-use="welcome-paste" onClick={onPaste}>貼上我的清單</button>
         <button data-use="welcome-template" onClick={onTemplate}>沒有清單？挑一個範本</button>
       </div>
-      <p className="hint">範本是做好的表格，裡面有範例可以看，例如設備借用、專案進度、客戶、預算。看完一按就清掉範例，換成自己的。</p>
+      <Hint>範本是做好的表格，裡面有範例可以看，例如設備借用、專案進度、客戶、預算。看完一按就清掉範例，換成自己的。</Hint>
       <p className="hint">{onlyInvited}</p>
       <h2>你的清單裡有這些，就能得到：</h2>
       <dl>{GIVES.map(([have, get]) => <div key={have}><dt>{have}</dt><dd>{get}</dd></div>)}</dl>
-      <p className="hint">也可以<button className="link" onClick={onImport}>匯入 Excel 檔</button>、<button className="link" onClick={onNew}>從空白的表格開始</button>、<button className="link" data-use="welcome-example" onClick={onExample}>先試貼一份範例清單</button>
-        {onSkip && <>，或<button className="link" data-use="welcome-skip" onClick={onSkip}>先看看現有的表格</button></>}。</p>
+      <Hint>也可以<button className="link" onClick={onImport}>匯入 Excel 檔</button>、<button className="link" onClick={onNew}>從空白的表格開始</button>、<button className="link" data-use="welcome-example" onClick={onExample}>先試貼一份範例清單</button>
+        {onSkip && <>，或<button className="link" data-use="welcome-skip" onClick={onSkip}>先看看現有的表格</button></>}。</Hint>
     </section>
   )
 }

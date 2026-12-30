@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import type { Field, Group } from '../../shared/types.ts'
 import { groupText } from './format.ts'
-import { copyToClipboard, Dialog } from './ui.tsx'
+import { copyToClipboard, Dialog, Hint } from './ui.tsx'
 
 /** 每一組各有幾個，例如每桌幾份素食：一組一列，沒有的寫 0，直接給餐廳。 */
 export function CrossDialog({ title, by, sub, unit, groups, onClose }: { title: string; by: Field; sub: Field; unit: string; groups: Group[]; onClose: () => void }) {
@@ -25,7 +25,7 @@ export function CrossDialog({ title, by, sub, unit, groups, onClose }: { title: 
   return (
     <Dialog title={title} onClose={onClose}>
       {sheet}
-      {heads.map((h, i) => { const top = rows.filter((r) => r.each[i] === most[i]); return top.length <= 3 && top.length < rows.length && <p className="hint" key={h}>「{h}」最多的是 {top.map((r) => r.name).join('、')}，{top.length > 1 ? '各 ' : ''}{most[i]!.toLocaleString()} {unit}。</p> })}
+      {heads.map((h, i) => { const top = rows.filter((r) => r.each[i] === most[i]); return top.length <= 3 && top.length < rows.length && <Hint key={h}>「{h}」最多的是 {top.map((r) => r.name).join('、')}，{top.length > 1 ? '各 ' : ''}{most[i]!.toLocaleString()} {unit}。</Hint> })}
       <div className="actions">
         <button type="button" onClick={() => { if (copyToClipboard(lines.map((l) => l.join('\t')).join('\n'))) setCopied(true) }}>{copied ? '已複製' : '複製'}</button>
         <button type="button" onClick={() => { flushSync(() => setPrinting(true)); addEventListener('afterprint', () => setPrinting(false), { once: true }); print() }}>列印這張小表</button>

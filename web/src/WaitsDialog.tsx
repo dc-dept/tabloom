@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 /** 一件事現在要等哪幾件；when 是日期，用來分辨名稱相同的。 */
 export interface Wait { id: string; name: string; when: string; waits: string[] }
@@ -36,7 +36,7 @@ export function WaitsDialog({ list, onClose, onSave }: { list: Wait[]; onClose: 
           </li>
         ))}</ul>
         {loop && <p className="error" role="alert">「{loop.name}」等來等去會等到自己，請改掉其中一個。</p>}
-        <p className="hint">一件要等好幾件時，存好後點圖上的那一件再加。</p>
+        <Hint>一件要等好幾件時，存好後點圖上的那一件再加。</Hint>
         <div className="actions"><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={busy || !!loop || !changed.length}>{changed.length ? `儲存 ${changed.length} 件` : '儲存'}</button></div>
       </form>
     </Dialog>

@@ -4,7 +4,7 @@ import { account } from './api.ts'
 import { emailsIn, InviteLinks, leftoverText, linkOf, names, RemoveButton } from './DatabaseDialogs.tsx'
 import { useAction } from './dialogs.tsx'
 import { hosted } from './hosted.ts'
-import { BrandMark, Dialog } from './ui.tsx'
+import { BrandMark, Dialog, Hint } from './ui.tsx'
 
 /** 群組在選人的地方和同事用同一個樣子。 */
 export const asMember = (g: GroupShare): Member =>
@@ -42,7 +42,7 @@ export function UntilPicker({ day, onChange }: { day: string; onChange: (day: st
         <button type="button" onClick={() => onChange(after(14))}>兩週</button><button type="button" onClick={() => onChange(after(30))}>30 天</button>
         {day && <button type="button" className="link" onClick={() => onChange('')}>不設期限</button>}
       </div>
-      <p className="hint">適合外部稽核、短期支援的人；過了那一天就打不開，不必記得回來移除。</p>
+      <Hint>適合外部稽核、短期支援的人；過了那一天就打不開，不必記得回來移除。</Hint>
     </details>
   )
 }
@@ -63,7 +63,7 @@ export function ShareGroup({ database, tables, shared, admin, onManage, onDone }
   }, () => {})
   const manage = admin ? <button type="button" className="link" onClick={onManage}>管理群組</button> : null
   if (!groups) return list.error ? <p className="error" role="alert">{list.error}</p> : <p className="hint">正在讀取群組…</p>
-  if (!free.length) return <p className="notice">{groups.length ? '每個群組都已經分享了，在下面的名單改權限。' : admin ? '還沒有群組。先建立一個，例如「業務部」，之後每個資料庫都能用。' : '還沒有群組。請系統管理員從「使用者」建立，或先用 email 邀請。'} {manage}</p>
+  if (!free.length) return <Hint className="notice">{groups.length ? '每個群組都已經分享了，在下面的名單改權限。' : admin ? '還沒有群組。先建立一個，例如「業務部」，之後每個資料庫都能用。' : '還沒有群組。請系統管理員從「使用者」建立，或先用 email 邀請。'} {manage}</Hint>
   return (
     <form onSubmit={(e) => { e.preventDefault(); share.run() }}>
       <label>哪一個群組
@@ -71,7 +71,7 @@ export function ShareGroup({ database, tables, shared, admin, onManage, onDone }
           <option value="">請選擇</option>
           {free.map((g) => <option key={g.id} value={g.id}>{g.name}（{g.size} 人{g.claim !== null ? '，跟著公司帳號' : ''}）</option>)}
         </select>
-        <span className="hint">之後加入這個群組的人自動看得到，離開的人馬上看不到。同時在好幾個群組的人，照能做最多、限制最少的。{group?.claim != null ? '成員跟著公司帳號。' : '成員由系統管理員維護。'} {manage}</span>
+        <span className="hint">加入的人自動看得到，離開就看不到。{group?.claim != null ? '成員跟著公司帳號。' : '成員由系統管理員維護。'} {manage}</span>
       </label>
       <label>他們可以做什麼
         <select value={access} onChange={(e) => setAccess(e.target.value as 'view' | 'edit')}>
@@ -177,7 +177,7 @@ function AskForm({ db, has, onOpen }: { db: string; has: boolean; /** 已經可�
   if (mine.state === 'member' && !has) return <><p>已經可以用了。</p><button className="primary" onClick={onOpen}>打開資料</button></>
   if (!again && (mine.state === 'waiting' || mine.state === 'refused')) return (
     <>
-      {mine.state === 'waiting' ? <p className="notice" role="status">已經送出申請。管理者同意之後，重新整理就能{has ? '修改' : '打開'}；急的話，請告訴{has ? '管理者' : '傳連結給你的同事'}。</p>
+      {mine.state === 'waiting' ? <Hint className="notice" role="status">已經送出申請。管理者同意之後，重新整理就能{has ? '修改' : '打開'}；急的話，請告訴{has ? '管理者' : '傳連結給你的同事'}。</Hint>
         : <p className="notice warn" role="status">管理者沒有同意{mine.reply ? `：${mine.reply}` : '。'}</p>}
       <button onClick={() => setAgain(true)}>{mine.state === 'waiting' ? '修改申請的內容' : '再申請一次'}</button>
     </>
@@ -211,7 +211,7 @@ export function RequestPage({ db, why, email, onSignOut, onHome, onOpen }: { db:
 export function AskMoreDialog({ db, name, onClose }: { db: string; name: string; onClose: () => void }) {
   return (
     <Dialog title={`申請修改「${name}」的資料`} onClose={onClose}>
-      <p className="hint">你現在可以看，不能修改。</p>
+      <Hint>你現在可以看，不能修改。</Hint>
       <AskForm db={db} has onOpen={onClose} />
       <div className="actions"><button onClick={onClose}>關閉</button></div>
     </Dialog>
@@ -236,7 +236,7 @@ export function GroupsDialog({ company, onClose }: { company: boolean; onClose: 
   const free = data?.company.filter((c) => !data.groups.some((g) => g.claim === c.value)) ?? []
   return (
     <Dialog wide title="群組" onClose={onClose}>
-      <p className="hint">把同一個部門或專案的人放在一起，每個資料庫的管理者就能一次分享給整個群組。這裡加人或移除人，他們看得到的資料會馬上跟著變。</p>
+      <Hint>把同一個部門或專案的人放在一起，每個資料庫的管理者就能一次分享給整個群組。這裡加人或移除人，他們看得到的資料會馬上跟著變。</Hint>
       {message && <p className="notice" role="status">{message}</p>}
       <ul className="people groups">
         {data?.groups.map((g) => (
@@ -288,7 +288,7 @@ function GroupPeople({ id, fixed, company, used, onChanged }: { id: string; fixe
       {!fixed && (
         <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
           <label>加入同事的 email（可以一次貼上很多個）<textarea autoFocus rows={Math.min(6, Math.max(2, typed.split('\n').length))} value={typed} onChange={(e) => setTyped(e.target.value)} /></label>
-          {used > 0 && <p className="hint">加入後，就看得到分享給這個群組的 {used} 個資料庫。</p>}
+          {used > 0 && <Hint>加入後，就看得到分享給這個群組的 {used} 個資料庫。</Hint>}
           <div className="actions"><button disabled={add.busy || !typed.trim()}>{add.busy ? '加入中…' : emails.length > 1 ? `加入 ${emails.length} 位` : '加入'}</button></div>
         </form>
       )}

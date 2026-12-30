@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { CellValue, Field, Row, Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
-import { Dialog, isComposing } from './ui.tsx'
+import { Dialog, isComposing, Hint } from './ui.tsx'
 import { ValueInput, type Choice } from './ValueInput.tsx'
 
 const stop = (e: { stopPropagation: () => void }) => e.stopPropagation()
@@ -28,7 +28,7 @@ export function NewLinked({ table, name: typed, needs, twinOf, onUse, onClose, o
       onBlur={stop} onPointerDown={stop} onMouseDown={stop} onClick={stop} onDoubleClick={stop} onPaste={stop} onCopy={stop} onCut={stop}>
       <Dialog title={`加到「${table.name}」`} onClose={onClose}>
         <div className="stack">
-          <p className="hint">「{table.name}」每一筆都要填這幾格，填好就會直接用在這裡。</p>
+          <Hint>「{table.name}」每一筆都要填這幾格，填好就會直接用在這裡。</Hint>
           <div className="record-field"><label htmlFor="linked-name">{table.labelField}</label><input id="linked-name" value={name} onChange={(e) => setName(e.target.value)} /></div>
           {needs.map((f, i) => (
             <div className="record-field" key={f.name}>

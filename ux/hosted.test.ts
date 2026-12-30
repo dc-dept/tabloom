@@ -69,7 +69,7 @@ test('放在平台底下：打開就登入，重新整理還在同一張表，�
   page.on('pageerror', (e) => console.error(e.stack))
   const app = page.frameLocator('iframe')
   await page.goto(home)
-  await app.locator('.account').getByText('amy@example.com').waitFor()
+  await app.locator('.side-foot').getByText('amy@example.com').waitFor()
   expect(await app.getByText('登出', { exact: true }).count()).toBe(0)
   expect(page.frames()[1]!.url()).not.toContain('ticket')
 
@@ -93,6 +93,7 @@ test('放在平台底下：打開就登入，重新整理還在同一張表，�
   await expect.poll(async () => (await pool.query('select from "設備" where "名稱" = \'平板\'')).rowCount).toBe(1)
 
   // 開放給 AI 時不必複製金鑰。
+  await app.getByRole('button', { name: /你的帳號與設定/ }).click()
   await app.getByText('讓我的 AI 幫忙').first().click()
   if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/ai.png` })
   await app.getByRole('button', { name: '開放給 AI' }).waitFor()
