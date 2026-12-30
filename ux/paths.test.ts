@@ -1037,7 +1037,8 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 名冊先不給看(p) {
     await p.click('＋ 新增表格'); await p.click('貼上資料'); await p.press('Control+v')
     await p.fill('新表的名稱', '緊急聯絡')
-    await p.click(p.page.getByRole('checkbox', { name: /mei@example.com/ }))
+    // 阿哲現在就要查，所以直接當正式的，只不給小美看。
+    await p.click(p.page.getByRole('radio', { name: /正式/ })); await p.click(p.page.getByRole('checkbox', { name: /mei@example.com/ }))
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-audience.png` })
     await p.click('建立並放入 3 筆')
     await p.page.getByText('mei@example.com 看不到').waitFor()

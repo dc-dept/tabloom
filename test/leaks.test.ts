@@ -37,7 +37,7 @@ const COLUMNS = {
   薪資: { 名稱: 'mask', 金額: 'hide', 職稱: 'hide' },
 }
 /** 藏起來的欄位名稱，以及藏起來或遮住的內容。 */
-const COVERED_SECRET = /密備註|密P|密職|密02|密三|9876|7777|8888|電話|職稱|成本|毛利|薪合計/
+const COVERED_SECRET = /密草|草案|草欄|密備註|密P|密職|密02|密三|9876|7777|8888|電話|職稱|成本|毛利|薪合計/
 const MEMBERS = { ...LIMITED, fview: 'view', fedit: 'edit', ...COVERED } as const
 /** 登入了但不是成員、已經被移除、用自己的帳號但還沒設定。 */
 const OUTSIDERS = ['stranger', 'gone', 'pending'] as const
@@ -135,6 +135,10 @@ async function build() {
   const { columns, dated, by, values, name: detail } = await ok('POST', url('tables', '訂單', 'spread', 'suggest'), { fields: ['1月', '2月', '3月'] })
   await ok('POST', url('tables', '訂單', 'spread'), { columns, dated, by, values, name: detail })
   await ok('POST', url('tables', '訂單', 'changes'), { update: [{ id: at.密C, values: { '1月': '密改訂金' } }] })
+  // 負責人還在準備的草稿：除了他，每個人都不該知道有這張表，連看得到全部的人也一樣。
+  await ok('POST', url('tables'), { name: '草案', draft: true, fields: [{ name: '名稱', kind: 'text' }, { name: '草欄', kind: 'text' }, { name: '客戶', kind: 'link', linkTable: '客戶' }] })
+  at.草案 = await add('草案', { 名稱: '密草一', 草欄: '密草二', 客戶: at.密客 })
+  await ok('POST', url('tables', '草案', 'rows', at.草案, 'comments'), { text: '密草留言' })
   // 留下修改紀錄，以及大家共用、用到薪資的檢視與排版。
   await ok('POST', url('tables', '訂單', 'changes'), { update: [{ id: at.A, values: { 薪等: null, 參與: at.甲 } }] })
   await ok('POST', url('tables', '訂單', 'changes'), { update: [{ id: at.A, values: { 薪等: at.薪資, 參與: `${at.甲}\n${at.密客}` } }] })
@@ -254,7 +258,7 @@ const PLANS = [
   { calc: { op: 'count' }, versus: { sides: [{ label: '1', filters: [{ field: '薪等', op: 'contains', value: '密' }] }, { label: '2', filters: [{ field: '電話', link: '客戶', op: 'contains', value: '密' }] }], desc: true } },
 ]
 
-const TABLES = ['訂單', '客戶', '薪資', '活動', '訂單的參與', '訂單的薪級', '訂單明細']
+const TABLES = ['訂單', '客戶', '薪資', '活動', '訂單的參與', '訂單的薪級', '訂單明細', '草案']
 const FIELDS = ['名稱', '部門', '客戶', '參與', '薪等', '薪級', '金額', '職稱', '備註', '薪合計', '1月', '內容']
 const FILTERS = [{ field: '名稱', op: 'contains', value: '密' }, { field: '客戶', op: 'contains', value: '密' }, { field: '薪等', op: 'contains', value: '密' }, { field: '電話', op: 'contains', value: '密' }, { field: '部門', op: 'is', value: '研發' }]
 type Attempt = [params: string[], body?: object]
@@ -435,6 +439,9 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/tables/:table/ask/answers': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t], { row, ok: false, note: '不是我的' }], [[t], { row, ok: false, note: '', changes: [{ field: '薪等', value: 'x' }] }], [[t], { row, ok: false, note: '', changes: [{ field: '名稱', value: 'x' }] }]])),
   'POST /api/databases/:db/tables/:table/ask/settle': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t], { row }]])),
   'GET /api/databases/:db/reports': () => [[[]]],
+  'GET /api/databases/:db/tables/:table/stage': () => each(TABLES, (t) => [[[t]]]),
+  // 活動由 lcreate 負責，他本來就能改成草稿，測試在 drafts.test.ts。
+  'PUT /api/databases/:db/tables/:table/stage': () => each(TABLES.filter((t) => t !== '活動'), (t) => [[[t], { draft: false }], [[t], { draft: true, agreed: true }], [[t], { draft: false, also: ['草案'] }], [[t], { draft: true, guests: people(), agreed: true }]]),
   'GET /api/databases/:db/tables/:table/gate': () => each(TABLES, (t) => [[[t]]]),
   'PUT /api/databases/:db/tables/:table/gate': () => each(TABLES, (t) => [[[t], { fields: [], add: false, del: false, only: null, people: [] }], [[t], { fields: 'all', add: true, del: true, only: null, people: people() }]]),
   'GET /api/databases/:db/proposals': () => [[[]]],
@@ -622,11 +629,11 @@ test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內
   const mine = await ok('GET', url('tables', '訂單', 'history'), undefined, cookie[who])
   expect(mine.imports).toMatchObject([{ file: '混合更新.xlsx', added: 0, updated: 1 }, { file: '混合.xlsx', added: 1, updated: 0 }])
   const before = await guarded(who)
-  const reads = await sweep(who, /密|薪|9876|7777|8888/, isRead)
+  const reads = await sweep(who, /密|草案|草欄|薪|9876|7777|8888/, isRead)
   expect.soft(reads.found).toEqual([])
   expect(reads.allowed.length).toBeGreaterThan(50)
   expect.soft(await guarded(who)).toEqual(before)
-  const changes = await sweep(who, /密|薪|9876|7777|8888/, (r) => !isRead(r))
+  const changes = await sweep(who, /密|草案|草欄|薪|9876|7777|8888/, (r) => !isRead(r))
   expect.soft(changes.found).toEqual([])
   if (who !== 'lview') expect(changes.allowed.length).toBeGreaterThan(5)
   expect(await guarded(who)).toEqual(before)
@@ -684,7 +691,7 @@ test('hedit 直接連資料庫：藏起來與遮住的欄位讀不到，也改�
 test('fview：看得到全部，但什麼都不能改', async () => {
   await build()
   const before = await guarded('fview')
-  const view = await sweep('fview', null)
+  const view = await sweep('fview', /密草|草案|草欄/)
   expect.soft(view.found).toEqual([])
   // 誰都能開自己的金鑰，能做的不會超過本人；也能說哪一筆有錯、留言，只留下他寫的話，資料不變。
   expect.soft(view.allowed.filter((r) => !isRead(r) && !r.endsWith('/my-keys') && !['POST /api/databases/:db/tables/:table/reports', 'POST /api/databases/:db/tables/:table/rows/:id/comments'].includes(r))).toEqual([])
@@ -694,7 +701,7 @@ test('fview：看得到全部，但什麼都不能改', async () => {
 test('fedit：看得到全部，能改資料，但不能改結構、權限', async () => {
   await build()
   const { policies, acl, columns, rules, members, limits, fields } = await guarded('fedit')
-  const edit = await sweep('fedit', null)
+  const edit = await sweep('fedit', /密草|草案|草欄/)
   expect.soft(edit.found).toEqual([])
   // 能改的只有資料、大家共用的畫面與自動化；自動化用他自己的權限做，通知其他系統（test、retry）只有管理者能設定。
   expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'automations', 'changes', 'check', 'comments', 'done', 'files', 'groups', 'import', 'layout', 'look', 'marks', 'my-keys', 'paste', 'reports', 'rows', 'settle', 'token', 'views', ':id'].toSorted())
@@ -707,7 +714,7 @@ test('沒有登入、不是成員、已經移除、還沒設定帳號的人，�
   // 自己加入另一個連線不受影響；列出來的只有自己的。
   const outside = (r: string) => r.includes(':db')
   for (const who of [...OUTSIDERS, 'nobody']) {
-    const { allowed, found } = await sweep(who, /密|薪|9876|7777|8888|owner@/, outside)
+    const { allowed, found } = await sweep(who, /密|草案|草欄|薪|9876|7777|8888|owner@/, outside)
     expect.soft([who, allowed, found]).toEqual([who, [], []])
     if (who !== 'pending') expect.soft((await send('GET', '/api/databases', undefined, cookie[who] ?? '')).text).not.toContain(SCHEMA)
   }

@@ -68,7 +68,7 @@ const describe = (parts: (string | undefined)[]) => { const description = parts.
 export function listTables({ cat, link, write }: Reader) {
   const kinds = new Set<FieldKind>()
   const tables = cat.tables.map((t) => ({
-    name: t.name, ...describe([t.note, spreadNote(cat, t)]), link: link(t.name),
+    name: t.name, ...describe([t.draft && '這張表還是草稿，內容可能還會改，其他同事也還看不到', t.note, spreadNote(cat, t)]), link: link(t.name),
     ...(write && { canAdd: t.can.insert, canChange: t.can.update }),
     fields: t.fields.map((f) => {
       kinds.add(f.kind)

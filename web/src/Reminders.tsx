@@ -71,7 +71,7 @@ export function useDuties(api: DatabaseApi | null, contents: DatabaseContents | 
   }, {}, undefined, api)
   useEffect(() => () => clearTimeout(counting.current), [])
 
-  const toCheck = tables.filter((t) => t.check?.mine && canKeep(t) && isStale(t))
+  const toCheck = tables.filter((t) => !t.draft && t.check?.mine && canKeep(t) && isStale(t))
   const saw = (ids: string[]) => { setNotices((now) => now.filter((n) => !ids.includes(n.id))); void api?.sawNotices(ids).catch(() => {}) }
   return [
     ...mentions.map((c) => ({ key: `mention ${c.id}`, text: `${shortName(c.by)} 在「${c.label}」的留言提到你`, count: 1, open: () => onRow(c.table, c.row) })),

@@ -25,7 +25,7 @@ export function TablePicker({ tables, hidden, open, onChange }: { tables: Table[
       <summary>看得到哪些表格：{hidden.length ? `${tables.length - hidden.length} 張，共 ${tables.length} 張` : `全部 ${tables.length} 張`}（更改）</summary>
       {tables.length > 2 && <p><button type="button" className="link" onClick={() => onChange(hidden.length ? [] : tables.filter(hideable).map((t) => t.name))}>{hidden.length ? '全部都勾' : '全部不勾，只勾要給的'}</button></p>}
       <div className="choices-list">{tables.map((t) => (
-        <label key={t.name} className="toggle"><input type="checkbox" checked={!hidden.includes(t.name)} disabled={!hideable(t)} onChange={(e) => onChange(e.target.checked ? hidden.filter((n) => n !== t.name) : [...hidden, t.name])} />{t.name}</label>
+        <label key={t.name} className="toggle"><input type="checkbox" checked={!hidden.includes(t.name)} disabled={!hideable(t)} onChange={(e) => onChange(e.target.checked ? hidden.filter((n) => n !== t.name) : [...hidden, t.name])} />{t.name}{t.draft && <small className="side-stage">草稿，變成正式才看得到</small>}</label>
       ))}</div>
     </details>
   )
