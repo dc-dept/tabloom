@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import type { Database, DatabaseContents, Row } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
+import { Secrets } from '../server/secrets.ts'
 import { Backup } from '../server/backup.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/roles.ts'
@@ -211,10 +212,10 @@ async function build() {
   // 看得到全部的人開的金鑰，以及等他確認的修改。
   const mine = (await ok('POST', url('my-keys'), { name: '密助理', tables: ['訂單', '薪資'], write: true, create: false, days: 30 }, cookie.fedit)).token
   // 用 AI 查不到的：薪資的給能維護整張薪資的人，沒有合適的表只給管理者。
-  const asker = (await ok('POST', url('my-keys'), { name: '密查詢', tables: ['薪資'], write: false, create: false, days: 30 }, cookie.fview)).token
-  for (const body of [{ about: 'missing', table: '薪資', note: '密獎金' }, { about: 'missing', note: '密草沒有合適的表' }]) {
-    const res = await app.inject({ method: 'POST', url: '/api/v1/tell', headers: { host: 'localhost:3000', authorization: `Bearer ${asker}` }, payload: body })
-    expect([res.statusCode, res.body]).toEqual([200, expect.stringContaining('密')])
+  // 每個人一天能記的件數有限，這裡每一輪都要重建，所以直接放進去；實際送出的在 tell.test.ts。
+  for (const [table, note] of [['薪資', '密獎金'], [null, '密草沒有合適的表']] as const) {
+    await pool.query(`insert into tabloom.missing (database_id, table_oid, digest, payload) values ($1, to_regclass($2)::oid::bigint, $3, $4)`,
+      [db, table && `${SCHEMA}."${table}"`, Buffer.from(note), new Secrets('x'.repeat(32), 'tabloom missing data').encrypt(note, db)])
   }
   const [pay, none] = await ok('GET', url('missing'))
   Object.assign(at, { 缺薪資: pay.id, 缺表: none.id })
