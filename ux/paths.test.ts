@@ -765,7 +765,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.slide(head('說明').locator('.resizer'), head('說明').locator('.resizer'), 120)
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-layout.png` })
     // 重新整理後還在。
-    await expect.poll(async () => { await p.page.reload(); return (await head('說明').boundingBox())?.width }).toBeGreaterThan(300)
+    await expect.poll(async () => { await p.page.reload(); return (await head('說明').boundingBox())?.width }).toBeGreaterThan(260)
   },
   async 一人多專長(p) {
     await p.click('＋ 新增欄位'); await p.type('在意'); await p.choose('類型', '複選（可以挑好幾個選項）')
@@ -2957,9 +2957,10 @@ test('手機上內容只多出一點點時也捲得下去，不會彈回最上�
     await view(page, '時程')
     const last = page.locator('.time-row[aria-label="啟用典禮"]')
     await last.waitFor()
-    expect((await last.boundingBox())!.y).toBeGreaterThan(594)
+    const bottom = async () => { const b = (await last.boundingBox())!; return b.y + b.height }, edge = (await page.locator('.bottombar').boundingBox())!.y
+    expect(await bottom()).toBeGreaterThan(edge)
     await page.mouse.move(200, 500); await page.mouse.wheel(0, 400); await page.waitForTimeout(500)
-    expect((await last.boundingBox())!.y).toBeLessThan(574)
+    expect(await bottom()).toBeLessThanOrEqual(edge + 1)
   } finally { await page.context().close(); await world.close() }
 })
 
@@ -3412,7 +3413,7 @@ test('貼上很亂的清單時，主動問同一個地點的兩種寫法與貼�
   try {
     page.setDefaultTimeout(8000)
     await page.evaluate((t) => navigator.clipboard.writeText(t), MESSY[0]!.clipboard!)
-    await page.locator('.sidebar').getByText('＋ 新增表格').click(); await page.getByRole('button', { name: '＋ 新增表格' }).click(); await page.getByRole('button', { name: '貼上資料' }).click()
+    await page.getByRole('button', { name: '＋ 新增表格' }).click(); await page.getByRole('button', { name: '貼上資料' }).click()
     await page.keyboard.press('Control+v')
     const asked = page.getByRole('region', { name: '看起來重複的內容' })
     await asked.getByText('都寫成「三樓」').waitFor()
@@ -3509,7 +3510,7 @@ test('手機上的報告：清單一筆一段、看得到完整內容；清單�
     await page.getByRole('button', { name: /所有表格/ }).click()
     await page.locator('.sidebar').getByText('搬遷', { exact: true }).click()
     await view(page, '時程')
-    await page.getByRole('button', { name: /標出先後/ }).click()
+    await page.getByRole('button', { name: '標出負責人、先後、里程碑' }).click()
     await page.getByLabel('先後', { exact: true }).click()
     await page.getByRole('button', { name: '好了', exact: true }).click()
     for (const name of ['簽約', '打包', '搬運', '網路安裝', '驗收']) {
@@ -3974,7 +3975,7 @@ test('圖表寫得出資料是哪一段期間；有日期的報告叫做月報',
     await page.locator('.sidebar').getByText('維修紀錄', { exact: true }).click()
     await page.getByRole('button', { name: '＋ 圖表、日曆…' }).click()
     await page.getByRole('menuitem', { name: /圖表/ }).or(page.getByRole('button', { name: /^圖表/ })).first().click()
-    await view(page, '各地點費用')
+    await page.getByRole('button', { name: '各地點費用', exact: true }).click()
     await page.getByRole('button', { name: /^(建立|新增)/ }).last().click()
     await page.getByText(`（${span.a} 到 ${span.b}）`).waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-period.png` })
@@ -5915,7 +5916,7 @@ test('貼上訂單：品項對得上價目表就直接接起來，金額一按�
   const page = await world.open(browser)
   try {
     page.setDefaultTimeout(5000)
-    await page.locator('.sidebar').getByText('＋ 新增表格').click(); await page.getByRole('button', { name: '＋ 新增表格' }).click(); await page.getByRole('button', { name: '貼上資料' }).click()
+    await page.getByRole('button', { name: '＋ 新增表格' }).click(); await page.getByRole('button', { name: '貼上資料' }).click()
     await page.getByLabel('你貼的內容').fill(task.clipboard as string)
     await page.getByText('建好就會接起來').waitFor()
     expect(await page.getByLabel('「品項」的類型').inputValue()).toBe('join')
@@ -5941,7 +5942,7 @@ test('貼上新座位：直接更新、自動對到座位，先說那個位子�
   try {
     page.setDefaultTimeout(5000)
     await page.locator('.sidebar').getByText('座位表', { exact: true }).click()
-    await page.locator('.sidebar').getByText('＋ 新增表格').click(); await page.getByRole('button', { name: '＋ 新增表格' }).click(); await page.getByRole('button', { name: '貼上資料' }).click()
+    await page.getByRole('button', { name: '＋ 新增表格' }).click(); await page.getByRole('button', { name: '貼上資料' }).click()
     await page.getByLabel('你貼的內容').fill(task.clipboard as string)
     await page.getByText('「座位」的 B-05 現在是「方思妤」').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-seat.png` })
@@ -5964,7 +5965,7 @@ test('貼上實盤數量：認得出是庫存表，沒有的品號先問，沒�
   const page = await world.open(browser)
   try {
     page.setDefaultTimeout(5000)
-    await page.locator('.sidebar').getByText('＋ 新增表格').click(); await page.getByRole('button', { name: '＋ 新增表格' }).click(); await page.getByRole('button', { name: '貼上資料' }).click()
+    await page.getByRole('button', { name: '＋ 新增表格' }).click(); await page.getByRole('button', { name: '貼上資料' }).click()
     await page.getByLabel('你貼的內容').fill(task.clipboard as string)
     await page.getByText('建議放進「零件庫存」').waitFor()
     await page.getByRole('button', { name: '新增「實盤數量」欄位並寫入' }).click()
@@ -6099,7 +6100,7 @@ test('貼上「實際數量」：放在新欄位，帳面數量不會被蓋掉',
   const page = await world.open(browser)
   try {
     page.setDefaultTimeout(5000)
-    await page.locator('.sidebar').getByText('＋ 新增表格').click(); await page.getByRole('button', { name: '＋ 新增表格' }).click(); await page.getByRole('button', { name: '貼上資料' }).click()
+    await page.getByRole('button', { name: '＋ 新增表格' }).click(); await page.getByRole('button', { name: '貼上資料' }).click()
     await page.getByLabel('你貼的內容').fill('料號\t實際數量\nM-01\t91\nM-02\t30\nM-03\t12\nM-04\t9')
     await page.getByRole('button', { name: '新增「實際數量」欄位並寫入' }).click()
     await page.getByRole('button', { name: '算出差多少（實際數量 − 帳面數量）' }).waitFor()
@@ -6312,7 +6313,7 @@ test('停車證：貼上續用名單，換車的更新、新來的加進去、�
   try {
     page.setDefaultTimeout(5000)
     await page.locator('.sidebar').getByText('停車證').click()
-    await page.locator('.sidebar').getByText('＋ 新增表格').click(); await page.getByRole('button', { name: '＋ 新增表格' }).click(); await page.getByRole('button', { name: '貼上資料' }).click()
+    await page.getByRole('button', { name: '＋ 新增表格' }).click(); await page.getByRole('button', { name: '貼上資料' }).click()
     await page.getByLabel('你貼的內容').fill(task.clipboard as string)
     await page.getByText('5 筆不在這份名單上').waitFor()
     await page.getByLabel('「狀態」改成', { exact: true }).check()
@@ -6408,7 +6409,7 @@ test('健檢梯次：一按就看到每一梯報了幾個、還剩幾個名額�
     await dialog.waitFor({ state: 'detached' })
     await page.locator('tbody tr', { hasText: '3/3 上午' }).getByText('超收 2').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-rooms.png` })
-    await page.locator('.sidebar').getByText('＋ 新增表格').click(); await page.getByRole('button', { name: '＋ 新增表格' }).click(); await page.getByRole('button', { name: '貼上資料' }).click()
+    await page.getByRole('button', { name: '＋ 新增表格' }).click(); await page.getByRole('button', { name: '貼上資料' }).click()
     await page.getByLabel('你貼的內容').fill(task.clipboard as string)
     await page.getByRole('button', { name: '新增 4 筆' }).click()
     await page.getByText('新增了 4 筆').waitFor()

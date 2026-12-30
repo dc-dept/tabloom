@@ -242,9 +242,9 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 /* 手機看板與日曆的下面是內容，改資料的面板也在下半部，所以放在標題那一行，不蓋住「所有表格」。 */
 @media (max-width: 699px) { body:has(.kanban, .calendar, .timeline, .edit-rows, .tile-picker) .toast { inset: 54px 8px auto; } }
 /* 名稱放到最上面那一排時，不要蓋住分頁。 */
-@media (max-width: 699px) { body:has(.kanban, .calendar, .timeline):has(.table-head[data-short]):not(:has(.edit-rows, .tile-picker)) .toast { top: 103px; } }
+@media (max-width: 699px) { body:has(.kanban, .calendar, .timeline):has(.table-head[data-short]):not(:has(.edit-rows, .tile-picker)) .toast { top: 50px; } }
 /* 勾選資料時，下面那一排按鈕不能被蓋住。 */
-@media (min-width: 700px) { .status:has(.selected-rows) ~ .toast { bottom: 52px; } }
+@media (min-width: 700px) { .status:has(.selected-rows) ~ .toast { bottom: 104px; } }
 .status .news { margin-right: auto; padding: 2px 10px; border-radius: 999px; background: var(--accent-soft, color-mix(in srgb, currentColor 12%, transparent)); font-weight: 600; }
 .toast .link { color: light-dark(#7fe0d5, #0f766e); font-weight: 600; }
 .toast .icon { color: inherit; opacity: .7; }
@@ -592,7 +592,7 @@ p.report-note { white-space: pre-wrap; margin: 0; }
   .tiles { grid-template-columns: minmax(0, 1fr); } .tile-number { flex: 1 1 140px; min-width: 0; } .tile-number:has(b[data-long]) { flex-basis: 100%; }
   .gallery ul { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .tile-picker .toggle { min-height: 34px; } .tile-picker .toggle input { width: 20px; height: 20px; } body:has(.tile-picker) .toast { display: none; }
-  .tile-picker { position: fixed; inset: auto 0 0; z-index: 30; width: auto; max-height: 55dvh; border: 0; border-top: 1px solid var(--line); box-shadow: var(--shadow); } .content:has(.tile-picker) .overview { padding-bottom: 58dvh; }
+  .tile-picker { position: fixed; inset: auto 0 var(--bar); z-index: 30; width: auto; max-height: 55dvh; border: 0; border-top: 1px solid var(--line); box-shadow: var(--shadow); } .content:has(.tile-picker) .overview { padding-bottom: 58dvh; }
   /* 手機上先看圖，怎麼排在電腦上調整。 */
   .timeline .chart-tools label { display: none; }
   .content:has(> .timeline) { flex-direction: column; overflow: auto; } .timeline { flex: none; }
@@ -662,7 +662,7 @@ html, body { overscroll-behavior-x: none; }
 .edit-rows .card { display: grid; gap: 4px; cursor: default; } .edit-rows .card strong { font-weight: 600; }
 .overview ~ .edit-rows, .tile .edit-rows { width: 330px; } .tile .edit-rows { position: fixed; top: 0; right: 0; bottom: 0; z-index: 20; box-shadow: var(--shadow); }
 .overview[data-editing] { outline: 2px solid var(--accent); outline-offset: -2px; } .overview[data-editing] .editing { position: sticky; top: 0; z-index: 6; margin: 0; }
-.overview:has(.tile .edit-rows) { padding-right: 348px; } @media (max-width: 760px) { .overview:has(.tile .edit-rows) { padding-right: 18px; } .tile .edit-rows, .overview ~ .edit-rows { position: fixed; inset: auto 0 0; width: auto; max-height: 76dvh; overflow: auto; overscroll-behavior: contain; z-index: 30; }
+.overview:has(.tile .edit-rows) { padding-right: 348px; } @media (max-width: 760px) { .overview:has(.tile .edit-rows) { padding-right: 18px; } .tile .edit-rows, .overview ~ .edit-rows { position: fixed; inset: auto 0 var(--bar); width: auto; max-height: calc(76dvh - var(--bar)); overflow: auto; overscroll-behavior: contain; z-index: 30; }
   /* 面板開著時，分頁先收起來，留多一點地方給清單；標題與關閉一直看得到。 */
   .table-head:has(~ .content :is(.edit-rows:not(.edit-here), .overview[data-editing])) .views { display: none; }
   /* 問要不要存的那一段自己占一整行，不要擠成直的一條。 */
@@ -821,7 +821,7 @@ legend { padding: 0 0 5px; color: var(--muted); }
 .read-notes ul { margin: 4px 0 0; padding-left: 20px; }
 .read-notes li + li { margin-top: 3px; }
 
-.panel { display: flex; flex-direction: column; width: min(420px, 100vw); border-left: 1px solid var(--line); background: var(--bg); }
+.panel { display: flex; flex-direction: column; width: min(420px, max(36vw, 340px), 100vw); border-left: 1px solid var(--line); background: var(--bg); }
 .panel header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 22px 16px 6px 24px; }
 .panel h2 { margin: 0; font-size: 22px; line-height: 1.35; overflow-wrap: anywhere; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .panel form { flex: 1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; gap: 18px 14px; padding: 16px 24px 28px; overflow: auto; }
@@ -1431,7 +1431,7 @@ details[open] > summary::before { transform: translateY(-1px) rotate(45deg); }
 .todo-ask { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .todo-done button { color: var(--text); }
 .todo-done .icon { margin-left: auto; color: inherit; }
-.none-found:has(~ .panel) { right: 420px; }
+.none-found:has(~ .panel) { right: min(420px, max(36vw, 340px)); }
 
 /* 匯入新版檔案時，和表格不一樣的那幾筆。 */
 .merge-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
@@ -1935,3 +1935,5 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offs
 @media (max-width: 760px) { .toolbar input[type=search].search { padding-left: 36px; padding-right: 4px; } }
 /* 還沒有名稱的事：左邊直接按了就能打。 */
 .time-label button[data-unnamed] { color: var(--accent); }
+/* 最後一欄的右邊緊貼著「＋」，拉寬的地方要留在自己這邊，才按得到。 */
+th:has(+ .add) > .resizer { right: 0; }
