@@ -299,11 +299,6 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const practiceStarted = async (to: string | null, now: Practice) => { showPractice(true); await renewed(now); setSkipped(true); go(id, to ?? undefined) }
   const openPractice = () => { setListOpen(false); if (practice?.now && !practiceOpen) { setHelp(false); showPractice(true) } else setModal('practice') }
   /** 指給他看：先回到那張表的「全部資料」，按鈕才在。 */
-  const pointPractice = (to: string | undefined, selectors: string[]) => {
-    setListOpen(false); setPasting(null); setRelating(false); setAsking(false)
-    if (to && (table?.name !== to || !onScreen(selectors[0]!))) go(id, to)
-    pointAt(selectors)
-  }
   const [toured, setToured] = useState(me.toured)
   // 從連結來看某一筆、某個畫面的人，先讓他把事情做完；之後回到首頁才帶。
   const [fetched] = useState(() => !!place.view || place.row !== undefined || away || !!place.ai)
@@ -509,7 +504,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
         </nav>}
         <AutomatedNote key={`a${id}`} db={id ?? ''} />
         {help && current && <Help database={database!} table={helped} view={table && !homing && !away ? view?.kind : undefined} canCreate={current.canCreateTables} admin={me.admin} small={small} chapters={current.tables.length ? chaptersFor(guideOn(place.table || place.view ? table?.name : undefined)!) : []} toured={toured ?? []} onTour={startTour} practice={practiceEntry} onExpand={() => setSmall(false)} onPoint={point} onOpen={openFromHelp} onClose={() => setHelp(false)} />}
-        {practicing && <PracticePanel practice={practicing} tables={current!.tables} table={seeing ? table.name : undefined} onPoint={pointPractice} onTable={(name) => go(id, name)} onStarted={practiceStarted} onPick={() => setModal('practice')}
+        {practicing && <PracticePanel practice={practicing} tables={current!.tables} table={seeing ? table.name : undefined} onTable={(name) => go(id, name)} onStarted={practiceStarted} onPick={() => setModal('practice')}
           onCleared={async (now) => { await renewed(now); go(id) }} onHide={() => showPractice(false)} />}
         {modal === 'practice' && practice && <PracticeDialog practice={practice} onStarted={practiceStarted} onContinue={() => { close(); setHelp(false); showPractice(true) }} onClose={close} />}
         {guided && <Tour key={touring.back + touring.chapter} {...guided} start={touring.chapter} onVisit={tourVisit} onDone={keepTour} onEnd={endTour} />}

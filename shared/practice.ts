@@ -10,16 +10,22 @@ export const PRACTICE_PREFIX = '練習-', PRACTICE_GROUP = '練習'
 /** 這麼多天沒有接著練，練習的表格就自動清掉。 */
 export const PRACTICE_DAYS = 30
 
+/** 畫面上要按的一樣東西，旁邊畫成按鈕的樣子，畫面上也圈出來；at 是只看字找不到時的位置。 */
+export interface Press { press: string; at?: string; /** 還沒按過的時候，先按它再做後面的。 */ first?: true; /** 後面那一項填在這裡，畫在同一行。 */ fill?: true }
+/** 某一格：這一列的第一欄寫 row，在 field 那一欄。 */
+export interface Cell { cell: string; field: string }
+/** 自己打的字、選的項目，或拖曳。 */
+export interface Act { act: string; at?: string }
+export type Move = Press | Cell | Act
+
 export interface PracticeStep {
   id: string
   /** 在哪一張表上做；沒有寫就是還沒有表格。 */
   at?: string
   /** 要做到什麼。 */
   goal: string
-  /** 怎麼做。 */
-  how: string
-  /** 在畫面上指給他看的地方。 */
-  point?: string[]
+  /** 依序做哪些，畫成一串按鈕；人不會細讀長句子，所以不寫成文字。 */
+  way: Move[]
   /** 做這一步要用的檔案。 */
   give?: 'sheet' | 'photo'
   /** 只有資料庫的管理者做得到，其他人沒有這一步。 */
@@ -27,93 +33,100 @@ export interface PracticeStep {
   /** 要在它做完之後才算。 */
   after?: string
 }
-export interface PracticeLevel { no: number; name: string; about: string; steps: PracticeStep[] }
+export interface PracticeLevel { no: number; name: string; steps: PracticeStep[] }
 
-const HEAD = (name: string) => [`.grid thead [data-field="${name}"]`, '.grid thead'], ADD_FIELD = ['[data-guide~=add-field]', '[aria-label=表格選項]'], VIEWS = ['[data-guide~=views]'], MORE = ['[aria-label=表格選項]']
+const press = (text: string, at?: string): Press => ({ press: text, ...(at && { at }) }), act = (text: string, at?: string): Act => ({ act: text, ...(at && { at }) }), cell = (row: string, field: string): Cell => ({ cell: row, field })
+/** 視窗裡的一格：在 label 填或選 value。 */
+const fill = (label: string, value: string): Move[] => [{ press: label, fill: true }, act(value)]
+/** 圖表上面「依哪個欄位」那一格。 */
+const BY = (field: string): Move[] => [{ press: '依', at: '[aria-label=依哪個欄位分類]', fill: true }, act(field)]
+const column = (name: string) => `.grid thead [data-field="${name}"] button`, head = (name: string) => press(name, column(name))
+const ADD_FIELD = press('＋ 新增欄位', '[data-guide~=add-field]'), DRAW = press('＋ 圖表、日曆…', '[data-guide~=views]'), MORE = press('更多 ⋯', '[aria-label=表格選項]'), ADD = press('＋ 新增一筆', '[data-guide~=add]'), TOOLS = press('上色、提醒、下載…', '[data-guide~=remind]')
 
 export const STAGES = [{ name: '入門：把一張表顧好', from: 1 }, { name: '進階：連起來，換個樣子看', from: 4 }, { name: '高手：自動把關，交給大家', from: 7 }] as const
 
 export const LEVELS: PracticeLevel[] = [
-  { no: 1, name: '填一張表', about: '從 Excel 匯入待辦，改一格，再復原', steps: [
-    { id: 'import', give: 'sheet', goal: '把練習用的 Excel 匯入成一張表', how: '先按下面的「下載練習檔」，再按「＋ 新增表格」，選「匯入 Excel 或 CSV」，挑剛才的檔案。', point: ['.side-menu[data-use=new-table]', '.bottombar button:last-child'] },
-    { id: 'edit', at: '活動待辦', goal: '把「訂便當」的負責人改成「林小華」', how: '點那一格直接打字，按 Enter 就存好。' },
-    { id: 'undo', at: '活動待辦', after: 'edit', goal: '改錯了不用怕：按「復原」，變回原本的人', how: '按上面的「復原」，或按 Ctrl+Z。', point: ['[data-guide~=undo]'] },
-    { id: 'add', at: '活動待辦', goal: '新增一筆「準備麥克風」', how: '按「＋ 新增一筆」，或在最下面空白的那一列打字。', point: ['[data-guide~=add]'] },
+  { no: 1, name: '填一張表', steps: [
+    { id: 'import', give: 'sheet', goal: '把 Excel 變成一張表', way: [press('＋ 新增表格', '.side-menu[data-use=new-table] > button, .bottombar button:last-child'), press('匯入 Excel 或 CSV'), act('放進練習檔', '[role=dialog] .drop, dialog .drop'), press('檢查')] },
+    { id: 'edit', at: '活動待辦', goal: '「訂便當」換成林小華負責', way: [cell('訂便當', '負責人'), act('林小華'), act('Enter')] },
+    { id: 'undo', at: '活動待辦', after: 'edit', goal: '改錯了，變回來', way: [press('復原', '[data-guide~=undo]')] },
+    { id: 'add', at: '活動待辦', goal: '加一筆「準備麥克風」', way: [ADD, act('準備麥克風'), act('Enter')] },
   ] },
-  { no: 2, name: '做成清單', about: '狀態用選的，漏填會提醒，再放上照片', steps: [
-    { id: 'choice', at: '活動待辦', goal: '把「狀態」改成用選的', how: '按欄位名稱「狀態」，選「改名稱、類型或選項」，類型換成「單選」。', point: HEAD('狀態') },
-    { id: 'options', at: '活動待辦', goal: '加一欄「優先」，可以選高、中、低', how: '按「＋ 新增欄位」，名稱打「優先」，類型選「單選」，選項填高、中、低。', point: ADD_FIELD },
-    { id: 'date', at: '活動待辦', goal: '讓「到期日」只收得下日期', how: '按欄位名稱「到期日」，選「改名稱、類型或選項」，類型換成「日期」。之後打錯字就存不進去。', point: HEAD('到期日') },
-    { id: 'form', at: '活動待辦', goal: '做一張表單，「負責人」一定要填', how: '按「＋ 圖表、日曆…」，選「表單」，把「負責人」設成必填。漏填的話，送出前會提醒。', point: VIEWS },
-    { id: 'fill', at: '活動待辦', after: 'form', goal: '用表單填一筆，故意漏掉負責人試試看', how: '先不填負責人就按「送出」，看它怎麼提醒，補上以後再送出。' },
-    { id: 'photo', at: '場地', give: 'photo', goal: '加一欄「照片」，替「大禮堂」放上照片', how: '按「＋ 新增欄位」，類型選「圖片」。再把下載的練習照片放進「大禮堂」那一格，表格裡就看得到小圖。', point: ADD_FIELD },
+  { no: 2, name: '做成清單', steps: [
+    { id: 'choice', at: '活動待辦', goal: '「狀態」改成用選的', way: [head('狀態'), press('改名稱、類型或選項'), ...fill('類型', '單選')] },
+    { id: 'options', at: '活動待辦', goal: '加一欄「優先」：高、中、低', way: [ADD_FIELD, ...fill('名稱', '優先'), ...fill('類型', '單選'), act('高　中　低')] },
+    { id: 'date', at: '活動待辦', goal: '「到期日」只能填日期', way: [head('到期日'), press('改名稱、類型或選項'), ...fill('類型', '日期')] },
+    { id: 'form', at: '活動待辦', goal: '做表單，「負責人」一定要填', way: [DRAW, press('表單'), act('☑ 負責人'), act('☑ 必填')] },
+    { id: 'fill', at: '活動待辦', after: 'form', goal: '填一筆，故意漏掉負責人', way: [press('送出'), act('被提醒'), act('補上再送')] },
+    { id: 'photo', at: '場地', give: 'photo', goal: '替「大禮堂」放照片', way: [ADD_FIELD, ...fill('名稱', '照片'), ...fill('類型', '圖片'), cell('大禮堂', '照片')] },
   ] },
-  { no: 3, name: '找資料', about: '搜尋、篩選、排序，找出該追的那幾件', steps: [
-    { id: 'search', at: '活動待辦', goal: '找出林小華還沒完成的每一件，「要追」都打勾', how: '在搜尋格打「林小華」，看「狀態」不是「完成」的，把那幾筆的「要追」打勾。', point: ['.search', '.toolbar'] },
-    { id: 'filter', at: '活動待辦', goal: '只看 7 天內到期、還沒完成的，存成一個畫面', how: '按「篩選」，「到期日」選「幾天內到期」填 7，再加「狀態」不是「完成」。按「把這個畫面存起來」。', point: ['[data-guide~=filter]'] },
-    { id: 'soon', at: '活動待辦', goal: '把那幾筆的「這週做」都打勾', how: '在剛才存好的畫面上，每一筆的「這週做」都打勾，其他的不要勾。' },
-    { id: 'sort', at: '活動待辦', goal: '找出最晚到期的那一件，備註寫「可以延後」', how: '回到「全部資料」，按「排序」，選「到期日」由晚到早，第一筆就是。', point: ['[data-guide~=sort]', '.toolbar'] },
+  { no: 3, name: '找資料', steps: [
+    { id: 'search', at: '活動待辦', goal: '林小華還沒完成的，都勾「要追」', way: [{ press: '搜尋', at: '.search', first: true }, act('林小華'), act('☑ 要追', column('要追'))] },
+    { id: 'filter', at: '活動待辦', goal: '只看 7 天內到期、還沒完成的', way: [press('篩選', '[data-guide~=filter]'), act('到期日　幾天內到期　7'), act('狀態　不是　完成'), press('把這個畫面存起來')] },
+    { id: 'soon', at: '活動待辦', goal: '這幾筆都勾「這週做」', way: [act('☑ 這週做', column('這週做'))] },
+    { id: 'sort', at: '活動待辦', goal: '最晚到期的，備註寫「可以延後」', way: [{ press: '全部資料', first: true }, press('排序', '[data-guide~=sort]'), act('到期日　從晚到早'), act('第一筆的備註')] },
   ] },
-  { no: 4, name: '兩張表相連', about: '負責人從同事名單挑，分機自動帶出', steps: [
-    { id: 'connect', at: '活動待辦', goal: '讓「負責人」從「同事名單」裡挑', how: '按欄位名稱「負責人」，選「改成從另一張表挑選」，選同事名單。打好的名字都會自動對上。', point: HEAD('負責人') },
-    { id: 'lookup', at: '活動待辦', after: 'connect', goal: '讓每一件旁邊都看得到負責人的「分機」', how: '按欄位名稱「負責人」，選「帶出『負責人』的其他內容」，勾選「分機」。', point: HEAD('負責人') },
-    { id: 'follow', at: '同事名單', after: 'lookup', goal: '王小明換了分機，改成 2345', how: '在「同事名單」改一格就好。回到「活動待辦」看，他的每一件都跟著變。' },
-    { id: 'count', at: '同事名單', after: 'connect', goal: '算出每位同事負責幾件', how: '在「同事名單」按「＋ 新增欄位」，名稱打「幾件」，類型選統計「活動待辦」。', point: ADD_FIELD },
+  { no: 4, name: '兩張表相連', steps: [
+    { id: 'connect', at: '活動待辦', goal: '「負責人」改從同事名單挑', way: [head('負責人'), press('改成從另一張表挑選')] },
+    { id: 'lookup', at: '活動待辦', after: 'connect', goal: '旁邊自動帶出「分機」', way: [head('負責人'), press('帶出「負責人」的其他內容'), press('分機')] },
+    { id: 'follow', at: '同事名單', after: 'lookup', goal: '王小明的分機換成 2345', way: [cell('王小明', '分機'), act('2345')] },
+    { id: 'count', at: '同事名單', after: 'connect', goal: '算出每人負責幾件', way: [ADD_FIELD, ...fill('名稱', '幾件'), ...fill('類型', '統計「練習-活動待辦」')] },
   ] },
-  { no: 5, name: '用寬表填', about: '每月一欄照樣填，底下存成一筆一筆', steps: [
-    { id: 'spread', at: '活動預算', goal: '1 月到 6 月，改成一格存一筆', how: '按欄位名稱「1月」，選「和別的欄位一起，改成一格存一筆」，六個月都要選到。畫面看起來和原本一樣。', point: HEAD('1月') },
-    { id: 'cells', at: '活動預算', after: 'spread', goal: '照平常填寬表：「餐費」3 月填 12000、4 月填 15000', how: '找到「餐費」那一列，直接在「3月」「4月」的格子打字。' },
-    { id: 'total', at: '活動預算', goal: '讓「3月」下面自動算出合計', how: '按「3月」最下面的格子，選「加總」。', point: ['.grid tfoot', '.grid'] },
-    { id: 'detail', at: '明細', after: 'spread', goal: '到一筆一筆的那張表，把「印刷」4 月多打的一個 0 拿掉', how: '左邊會多一張明細表，找到「印刷」4 月的 80000，改成 8000。回到寬表，那一格也跟著變。' },
+  { no: 5, name: '用寬表填', steps: [
+    { id: 'spread', at: '活動預算', goal: '六個月改成一格存一筆', way: [head('1月'), press('和別的欄位一起，改成一格存一筆'), press('2月'), press('3月'), press('4月'), press('5月'), press('6月')] },
+    { id: 'cells', at: '活動預算', after: 'spread', goal: '照樣填寬表：餐費 3 月、4 月', way: [cell('餐費', '3月'), act('12000'), cell('餐費', '4月'), act('15000')] },
+    { id: 'total', at: '活動預算', goal: '「3月」下面自動合計', way: [press('＋ 合計', '[aria-label="「3月」的合計"]'), act('合計')] },
+    { id: 'detail', at: '明細', after: 'spread', goal: '底下是一筆一筆：印刷 4 月多打一個 0', way: [act('80,000 改成 8,000')] },
   ] },
-  { no: 6, name: '畫成圖，也在圖上改', about: '看板、甘特圖、長條、圓餅、對照表和圖庫', steps: [
-    { id: 'kanban', at: '活動待辦', goal: '畫成看板，把「訂便當」拖到「完成」', how: '按「＋ 圖表、日曆…」，選「看板」，依「狀態」分欄，再拖卡片。', point: VIEWS },
-    { id: 'gantt', at: '活動待辦', goal: '畫成甘特圖，把「佈置場地」往後拉長幾天', how: '按「＋ 圖表、日曆…」，選「時間軸（甘特圖）」，從「開始」到「到期日」。再拖那一條的右邊。', point: VIEWS },
-    { id: 'bar', at: '活動預算', goal: '畫成長條圖，把「餐費」的上限拖到 50000 以上', how: '選「圖表」，依「項目」分類，算「上限」的加總。按「改資料」，再拖「餐費」那一條。', point: VIEWS },
-    { id: 'pie', at: '明細', goal: '到「活動預算明細」畫成圓餅圖，點開「場地」，把 2 月改成 20000', how: '選「圖表」，圖形選「圓餅」，依「項目」分類、加總「金額」。點「場地」那一塊，直接改下面的資料。', point: VIEWS },
-    { id: 'table', at: '明細', goal: '做一張對照表：每個項目、每個月各多少', how: '再加一張「圖表」，圖形選「對照表」，橫的放「月份」。數字越大，底色越深。', point: VIEWS },
-    { id: 'gallery', at: '場地', goal: '把場地換成圖庫，每個場地一張照片', how: '按「＋ 圖表、日曆…」，選「圖庫」。', point: VIEWS },
+  { no: 6, name: '畫成圖，也在圖上改', steps: [
+    { id: 'kanban', at: '活動待辦', goal: '看板：「訂便當」拖到完成', way: [DRAW, press('看板'), act('拖「訂便當」')] },
+    { id: 'gantt', at: '活動待辦', goal: '甘特圖：「佈置場地」拉長幾天', way: [DRAW, press('時間軸'), act('拖右邊')] },
+    { id: 'bar', at: '活動預算', goal: '長條圖：「餐費」上限拖過 50000', way: [DRAW, press('圖表'), press('用這張表的其他欄位'), ...fill('依哪個欄位分類', '項目'), ...fill('算什麼', '上限：加總'), press('改資料'), act('拖「餐費」')] },
+    { id: 'pie', at: '明細', goal: '圓餅圖：錢花在哪個項目', way: [DRAW, press('圖表'), ...BY('項目'), press('圓餅'), press('更新')] },
+    { id: 'slice', at: '明細', after: 'pie', goal: '點「場地」，2 月改成 20000', way: [press('場地'), act('2 月那張'), ...fill('金額', '20000')] },
+    { id: 'table', at: '明細', goal: '對照表：每個項目、每個月', way: [press('對照表'), ...BY('月份'), press('調整'), ...fill('橫的放', '項目'), press('另外存成新的')] },
+    { id: 'gallery', at: '場地', goal: '圖庫：每個場地一張照片', way: [DRAW, press('圖庫')] },
   ] },
-  { no: 7, name: '自動計算和把關', about: '投影機沒還，就不能再借出去', steps: [
-    { id: 'formula', at: '活動採購', goal: '加一欄「金額」，自動算好數量 × 單價', how: '按「＋ 新增欄位」，名稱打「金額」，它會猜好怎麼算。', point: ADD_FIELD },
-    { id: 'remind', at: '活動待辦', goal: '快到期時自動提醒', how: '按「提醒」，日期選「到期日」。', point: ['[data-guide~=remind]', '.toolbar'] },
-    { id: 'loan', at: '設備借用', goal: '還沒還的設備，不能再借給別人', how: '按右上角的「更多 ⋯」，選「避免重複或撞期」。同一個「設備」，從「借出日」到「歸還日」不能重疊，還沒還的也要擋。', point: MORE },
-    { id: 'lend', at: '設備借用', after: 'loan', goal: '再借一次「投影機」給李大同，先看它擋下來，還了再借', how: '新增一筆，會說投影機還沒還。把王小明那一筆的「歸還日」填今天，再借一次就成功了。' },
-    { id: 'room', at: '會議室預約', goal: '同一間會議室，時段不能重複', how: '一樣選「避免重複或撞期」。同一個「會議室」，從「開始」到「結束」不能重疊。', point: MORE },
+  { no: 7, name: '自動計算和把關', steps: [
+    { id: 'formula', at: '活動採購', goal: '「金額」自動算：數量 × 單價', way: [ADD_FIELD, ...fill('名稱', '金額')] },
+    { id: 'remind', at: '活動待辦', goal: '快到期自動提醒', way: [TOOLS, press('提醒', '[data-use=remind]')] },
+    { id: 'loan', at: '設備借用', goal: '沒還的設備，不能再借', way: [MORE, press('避免重複或撞期'), press('重疊的時段'), ...fill('結束', '歸還日')] },
+    { id: 'lend', at: '設備借用', after: 'loan', goal: '投影機再借給李大同', way: [act('借借看，會被擋'), cell('王小明', '歸還日'), act('今天歸還'), ADD] },
+    { id: 'room', at: '會議室預約', goal: '同一間會議室，時段不能重複', way: [MORE, press('避免重複或撞期'), press('重疊的時段')] },
   ] },
-  { no: 8, name: '和同事一起用', about: '留言、存成大家的畫面、先同意再改，再匯出', steps: [
-    { id: 'talk', at: '活動待辦', goal: '在「佈置場地」留一則言', how: '打開那一筆，拉到最下面的「留言」。輸入 @ 可以提到同事，這次先不用。' },
-    { id: 'share', at: '活動待辦', goal: '依負責人分組，存成大家都看得到的畫面', how: '按「分組」選「負責人」，再按「把這個畫面存起來」，選大家都看得到。', point: ['[data-guide~=group]', '.toolbar'] },
-    { id: 'gate', at: '活動預算', owner: true, goal: '設成改「上限」要先經過你同意', how: '按右上角的「更多 ⋯」，選「修改要先經過同意」，勾「上限」。', point: MORE },
-    { id: 'agree', at: '活動預算', owner: true, after: 'gate', goal: '有人想把「餐費」上限改成 40000，看過後同意', how: '設好以後，練習的同事會馬上送來一件。到「要處理的」按「同意」，數字才會換。', point: ['[data-guide~=todo]'] },
-    { id: 'export', at: '活動待辦', goal: '下載成 Excel，交給沒有帳號的人', how: '在寫著「下載、列印」的那顆按鈕裡，按「下載 Excel 檔」。', point: ['[data-guide~=download]', '.toolbar'] },
+  { no: 8, name: '和同事一起用', steps: [
+    { id: 'talk', at: '活動待辦', goal: '在「佈置場地」留言', way: [press('佈置場地', '[aria-label="打開「佈置場地」"]'), press('留言'), act('寫一句'), press('送出')] },
+    { id: 'share', at: '活動待辦', goal: '依負責人分組，存給大家看', way: [press('分組', '[data-guide~=group]'), act('負責人'), press('把這個畫面存起來')] },
+    { id: 'gate', at: '活動預算', owner: true, goal: '改「上限」要先經過你', way: [MORE, press('修改要先經過同意'), press('只有這幾欄'), press('上限')] },
+    { id: 'agree', at: '活動預算', owner: true, after: 'gate', goal: '同事想改「餐費」，看過再同意', way: [press('要處理的', '[data-guide~=todo]'), press('同意')] },
+    { id: 'export', at: '活動待辦', goal: '下載成 Excel', way: [press('上色、提醒、下載…', '[data-guide~=download]'), press('下載 Excel 檔')] },
   ] },
-  { no: 9, name: '綜合挑戰', about: '只給目標、不給步驟，自己做出來', steps: [] },
+  { no: 9, name: '綜合挑戰', steps: [] },
 ]
 
 /** 第九關的情境，抽一個或自己挑；每個都混合前面好幾關的做法，只看結果。from 是想不起來時回去看哪一關。 */
 export interface Scene { id: string; name: string; story: string; steps: (PracticeStep & { from: number })[] }
 export const SCENES: Scene[] = [
-  { id: 'lending', name: '設備借用', story: '借用登記一直是用打字的，投影機還被借給了兩個人。請你把它管好。', steps: [
-    { id: 'pick', at: '借用登記', from: 4, goal: '設備從「設備清單」裡挑，不再用打字的', how: '回想第 4 關：把打字的欄位改成從另一張表挑選。' },
-    { id: 'back', at: '借用登記', from: 7, goal: '王小明的投影機今天還了，之後還沒還的都不能再借給別人', how: '回想第 7 關：先填好「歸還日」，再設定不能撞期。' },
-    { id: 'due', at: '借用登記', from: 7, goal: '快到「預計歸還」的，會自動提醒', how: '回想第 7 關的提醒。' },
-    { id: 'often', at: '設備清單', from: 4, goal: '看得出每台設備被借過幾次', how: '統計連過來的有幾筆，或畫成圖，都算做到。' },
-    { id: 'when', at: '借用登記', from: 6, goal: '一張圖看出哪天有什麼被借走', how: '日曆或甘特圖都可以。' },
+  { id: 'lending', name: '設備借用', story: '投影機被借給了兩個人，把它管好。', steps: [
+    { id: 'pick', at: '借用登記', from: 4, goal: '設備從「設備清單」裡挑', way: [head('設備'), press('改成從另一張表挑選')] },
+    { id: 'back', at: '借用登記', from: 7, goal: '王小明今天還了，沒還的不能再借', way: [cell('王小明', '歸還日'), act('今天'), MORE, press('避免重複或撞期'), press('重疊的時段'), ...fill('結束', '歸還日')] },
+    { id: 'due', at: '借用登記', from: 7, goal: '快到「預計歸還」自動提醒', way: [TOOLS, press('提醒', '[data-use=remind]')] },
+    { id: 'often', at: '設備清單', from: 4, goal: '看出每台設備借過幾次', way: [ADD_FIELD, ...fill('類型', '統計「練習-借用登記」')] },
+    { id: 'when', at: '借用登記', from: 6, goal: '一張圖看出哪天借了什麼', way: [DRAW, press('日曆')] },
   ] },
-  { id: 'project', name: '專案進度', story: '下一場講座交給你了，但狀態每個人寫的都不一樣，主管又想看整體進度。', steps: [
-    { id: 'state', at: '專案工作', from: 2, goal: '「狀態」只能選，而且只剩未開始、進行中、完成三種', how: '回想第 2 關；寫法不同的要合在一起。' },
-    { id: 'who', at: '專案工作', from: 4, goal: '負責人從「同事名單」挑，旁邊看得到分機', how: '回想第 4 關：先連起來，再帶出分機。' },
-    { id: 'cost', at: '專案工作', from: 7, goal: '自動算出每一件的費用：時數 × 每小時費用', how: '回想第 7 關的自動計算。' },
-    { id: 'plan', at: '專案工作', from: 6, goal: '畫成甘特圖，並把「印海報」的到期日延後', how: '回想第 6 關：在圖上拖就好。' },
-    { id: 'mine', at: '專案工作', from: 3, goal: '存一個畫面，只看還沒完成的', how: '回想第 3 關：篩選，再存起來。' },
+  { id: 'project', name: '專案進度', story: '狀態每個人寫的都不一樣，主管又想看進度。', steps: [
+    { id: 'state', at: '專案工作', from: 2, goal: '「狀態」只剩未開始、進行中、完成', way: [head('狀態'), press('改名稱、類型或選項'), ...fill('類型', '單選'), act('已完成 → 完成'), act('還在做 → 進行中'), act('還沒開始 → 未開始')] },
+    { id: 'who', at: '專案工作', from: 4, goal: '負責人從名單挑，旁邊有分機', way: [head('負責人'), press('改成從另一張表挑選'), press('帶出「負責人」的其他內容'), press('分機')] },
+    { id: 'cost', at: '專案工作', from: 7, goal: '自動算費用：時數 × 每小時費用', way: [ADD_FIELD, ...fill('名稱', '總費用'), ...fill('類型', '自動計算')] },
+    { id: 'plan', at: '專案工作', from: 6, goal: '甘特圖：「印海報」延後', way: [DRAW, press('時間軸'), act('拖「印海報」')] },
+    { id: 'mine', at: '專案工作', from: 3, goal: '存一個畫面，只看沒完成的', way: [press('篩選', '[data-guide~=filter]'), act('狀態　不是　完成'), press('把這個畫面存起來')] },
   ] },
-  { id: 'budget', name: '每月預算', story: '這份預算是每月一欄的寬表。主管想知道錢花在哪裡，還說有一格怪怪的。', steps: [
-    { id: 'long', at: '講座預算', from: 5, goal: '六個月都改成一格存一筆，畫面照樣是寬表', how: '回想第 5 關。' },
-    { id: 'typo', at: '講座預算', from: 3, goal: '有一格多打了一個 0，找出來改好', how: '每個項目每個月都差不多，哪一格特別大？' },
-    { id: 'most', from: 6, at: '講座預算', goal: '一張圖看出哪個項目花最多', how: '回想第 6 關：在一筆一筆的那張表上，依項目加總金額。' },
-    { id: 'month', from: 6, at: '講座預算', goal: '一張圖或對照表，看出每個月花多少', how: '用一筆一筆的那張表，依月份加總金額。' },
-    { id: 'left', at: '講座預算', from: 7, goal: '加一欄，自動算出「上限」扣掉「已簽約」還剩多少', how: '回想第 7 關的自動計算。' },
+  { id: 'budget', name: '每月預算', story: '主管想知道錢花在哪裡，還說有一格怪怪的。', steps: [
+    { id: 'long', at: '講座預算', from: 5, goal: '六個月改成一格存一筆', way: [head('1月'), press('和別的欄位一起，改成一格存一筆'), press('2月'), press('3月'), press('4月'), press('5月'), press('6月')] },
+    { id: 'typo', at: '講座預算', from: 3, goal: '有一格多打一個 0，改好', way: [act('哪一格特別大？')] },
+    { id: 'most', from: 6, at: '明細', goal: '一張圖看出哪個項目花最多', way: [DRAW, press('圖表'), ...BY('項目'), press('更新')] },
+    { id: 'month', from: 6, at: '明細', goal: '一張圖看出每個月花多少', way: [DRAW, press('圖表')] },
+    { id: 'left', at: '講座預算', from: 7, goal: '自動算還剩多少：上限 − 已簽約', way: [ADD_FIELD, ...fill('名稱', '還剩')] },
   ] },
 ]
 export const sceneOf = (id: string | undefined) => SCENES.find((s) => s.id === id)

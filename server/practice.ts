@@ -30,7 +30,8 @@ function tasks(level: number): TemplateTable {
   const linked = level > 4, listed = level > 2
   const fields: TemplateField[] = TASK_FIELDS.map(([name, kind]) => name === '負責人' && linked ? { name, kind: 'link', from: '同事名單' } : name === '狀態' && listed ? { name, kind: 'select', options: STATES } : name === '到期日' && !listed ? { name, kind: 'text' } : { name, kind: kind as 'text' | 'date' })
   const rows = TASKS.map((t) => t.map((v, i): SampleValue => (i === 1 && linked ? to(String(v)) : v)))
-  if (level === 3) for (const name of ['要追', '這週做']) { fields.push({ name, kind: 'checkbox' }); rows.forEach((r) => r.push(false)) }
+  // 放在前面，畫面窄的時候不用往右捲。
+  if (level === 3) for (const name of ['這週做', '要追']) { fields.splice(1, 0, { name, kind: 'checkbox' }); rows.forEach((r) => r.splice(1, 0, false)) }
   return table('活動待辦', '辦一場活動要做的事，一件一筆。', fields, rows)
 }
 const EXTENSION: Computed = { table: '活動待辦', link: '負責人', lookup: ['分機'] }
@@ -150,7 +151,8 @@ const TESTS: Record<string, Test> = {
   '6/kanban': every((s) => viewOf(s, TODO, ['kanban'], (v) => v.config.by === '狀態'), async (s) => shown(await find(s, TODO, '工作', '訂便當'), '狀態') === '完成'),
   '6/gantt': every((s) => viewOf(s, TODO, ['timeline'], (v) => v.config.by === '開始' && v.config.timeline?.end === '到期日'), later(TODO, '佈置場地', 14)),
   '6/bar': every((s) => viewOf(s, '活動預算', ['chart'], (v) => v.config.by === '項目' && v.config.chart?.total?.field === '上限'), async (s) => amount(await find(s, '活動預算', '項目', '餐費'), '上限') >= 50000),
-  '6/pie': every(chart('明細', '項目', '金額', ['pie']), async (s) => amount(await find(s, '活動預算', '項目', '場地'), '2月') === 20000),
+  '6/pie': chart('明細', '項目', '金額', ['pie']),
+  '6/slice': async (s) => amount(await find(s, '活動預算', '項目', '場地'), '2月') === 20000,
   '6/table': every(chart('明細', '項目', '金額', ['table']), chart('明細', '月份', '金額', ['table'])),
   '6/gallery': (s) => viewOf(s, '場地', ['gallery']),
 

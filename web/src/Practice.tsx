@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import hall from '../../server/samples/venue-hall.webp'
-import { LEVELS, SCENES, sceneOf, STAGES, stepsOf, TASK_FIELDS, TASKS, type Practice, type PracticeNow, type PracticeStep } from '../../shared/practice.ts'
+import { LEVELS, SCENES, sceneOf, STAGES, stepsOf, TASK_FIELDS, TASKS, type Practice, type Move, type PracticeNow, type PracticeStep } from '../../shared/practice.ts'
 import { sampleDay } from '../../shared/templates.ts'
 import type { Table } from '../../shared/types.ts'
 import { ACTED, CHANGED, clock, useApi, type DatabaseApi } from './api.ts'
 import { saveFile, saveSheet } from './files.ts'
+import { useNextMove } from './nextMove.ts'
+import { LevelPic } from './PracticePics.tsx'
 import { Dialog, Hint } from './ui.tsx'
 
 const HIDDEN = 'tabloom:practice-hidden'
@@ -72,7 +74,7 @@ export function PracticeDialog({ practice, onStarted, onContinue, onClose }: { p
             <h3>{stage.name}</h3>
             <div>{LEVELS.filter((l) => stageOf(l.no) === stage).map((l) => (
               <button key={l.no} data-done={done.includes(l.no)} aria-current={l.no === (now?.level ?? next) || undefined} disabled={busy} onClick={() => start(l.no)}>
-                <b aria-hidden>{done.includes(l.no) ? '✓' : l.no}</b><strong>{l.name}</strong><span>{l.about}</span>
+                <LevelPic no={l.no} /><b aria-hidden>{done.includes(l.no) ? '✓' : l.no}</b><strong>{l.name}</strong>
               </button>
             ))}</div>
           </section>
@@ -85,15 +87,24 @@ export function PracticeDialog({ practice, onStarted, onContinue, onClose }: { p
   )
 }
 
+/** 要做的事畫成一串：按鈕畫成按鈕的樣子，自己打的字加底色，一眼就看得完。 */
+const Way = ({ way }: { way: Move[] }) => (
+  <ol className="practice-way">{way.flatMap((m, i) => {
+    const before = way[i - 1], joined = 'press' in m && m.fill ? way[i + 1] : undefined
+    return before && 'press' in before && before.fill ? [] : [<li key={i}><One move={m} />{joined && <One move={joined} />}</li>]
+  })}</ol>
+)
+const One = ({ move: m }: { move: Move }) => ('press' in m ? <kbd>{m.press}</kbd> : 'cell' in m ? <span className="at-cell"><b>{m.cell}</b><i>{m.field}</i></span> : <span className="act">{m.act}</span>)
+
 /** 放在旁邊，邊看邊做。手機上縮在下面，只留正在做的那一步。 */
-export function PracticePanel({ practice, tables, table, onPoint, onTable, onStarted, onPick, onCleared, onHide }: {
+export function PracticePanel({ practice, tables, table, onTable, onStarted, onPick, onCleared, onHide }: {
   practice: Practice & { now: PracticeNow }; tables: Table[]; /** 正在看的表格。 */ table: string | undefined
-  onPoint: (table: string | undefined, selectors: string[]) => void; onTable: (name: string) => void; onStarted: (table: string | null, now: Practice) => void
+  onTable: (name: string) => void; onStarted: (table: string | null, now: Practice) => void
   onPick: () => void; onCleared: (now: Practice) => void; onHide: () => void
 }) {
   const api = useApi(), { now, owner } = practice, { level, scene } = now, last = level === LAST
   const steps = stepsOf(level, scene, owner), reached = new Set(now.steps), current = steps.find((s) => !reached.has(s.id))
-  const [picked, setPicked] = useState<string | null>(null), [hinted, setHinted] = useState<string[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const [picked, setPicked] = useState<string | null>(null), [hinted, setHinted] = useState<string[]>([]), [given, setGiven] = useState<string[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState('')
   // 做到新的一步，就接著看下一步。
   useEffect(() => { setPicked(null); setError('') }, [now.steps.join(), level, scene])
   const shown = steps.find((s) => s.id === picked) ?? current
@@ -101,36 +112,36 @@ export function PracticePanel({ practice, tables, table, onPoint, onTable, onSta
   const start = (to: number, on?: string) => run(api.startPractice(to, on), (r) => onStarted(r.table, r.practice))
   const give = (what: 'sheet' | 'photo') => {
     const { today } = clock()
+    setGiven([...given, what])
     if (what === 'sheet') saveSheet(practice.sheet, TASK_FIELDS.map(([, kind]) => kind), [TASK_FIELDS.map(([name]) => name), ...TASKS.map((t) => t.map((v) => (v && typeof v === 'object' && 'day' in v ? sampleDay(today, v.day) : String(v))))])
     else run(fetch(hall).then((r) => r.blob()), (blob) => saveFile(blob, '練習照片-大禮堂.webp'))
   }
   const placeOf = (s: PracticeStep) => (s.at ? now.tables[s.at] : undefined)
+  const place = shown && placeOf(shown), away = !!place && place !== table, wanting = !!shown?.give && !given.includes(shown.give), blank = last && !!shown && !hinted.includes(shown.id)
+  // 綜合挑戰要自己想，問了才指。
+  useNextMove(shown && !reached.has(shown.id) && !away && !wanting && !blank ? shown.way : null)
   const other = SCENES.filter((s) => s.id !== scene), fresh = other.find((s) => !practice.scenes.includes(s.id)) ?? other[0]!
   return (
     <aside className="help practice" aria-label="動手練習">
       <header><p className="hint">動手練習　{level} / {LAST}</p><button className="link practice-pick" onClick={onPick}>換一關</button><button className="icon" aria-label="先收起練習" title="先收起來，之後從「怎麼用」接著練" onClick={onHide}>✕</button></header>
       <h2>{sceneOf(scene)?.name ?? LEVELS[level - 1]!.name}</h2>
       {last && <p className="practice-story">{sceneOf(scene)!.story}</p>}
-      <ol>{steps.map((s, i) => {
-        const done = reached.has(s.id), on = shown === s, to = placeOf(s)
-        return (
-          <li key={s.id} data-done={done} data-on={on}>
-            <button className="practice-step" aria-expanded={on} onClick={() => setPicked(on && s !== current ? null : s.id)}><b>{done ? '✓' : i + 1}</b><span>{s.goal}</span></button>
-            {on && (
-              <div className="practice-how">
-                {last && !done && !hinted.includes(s.id) ? <button className="link" onClick={() => setHinted([...hinted, s.id])}>想不起來？</button> : <p>{s.how}</p>}
-                <p className="practice-do">
-                  {s.give && <button onClick={() => give(s.give!)}>{s.give === 'sheet' ? '下載練習檔' : '下載練習照片'}</button>}
-                  {to && to !== table && <button onClick={() => onTable(to)}>打開「{to}」</button>}
-                  {s.point && (!to || to === table) && <button onClick={() => onPoint(to, s.point!)}>指給我看</button>}
-                </p>
-              </div>
-            )}
-          </li>
-        )
-      })}</ol>
+      <div className="practice-dots" role="group" aria-label={`做到 ${reached.size} / ${steps.length}`}>{steps.map((s, i) => (
+        <button key={s.id} data-done={reached.has(s.id)} aria-current={s === shown || undefined} aria-label={`第 ${i + 1} 步：${s.goal}${reached.has(s.id) ? '，做好了' : ''}`} title={s.goal} onClick={() => setPicked(s === current ? null : s.id)}>{reached.has(s.id) ? '✓' : i + 1}</button>
+      ))}</div>
+      {shown && (
+        <section className="practice-step" key={shown.id} data-done={reached.has(shown.id)} aria-live="polite">
+          <h3>{shown.goal}</h3>
+          {(shown.give || away) && <p className="practice-do">
+            {shown.give && <button data-next={wanting || undefined} onClick={() => give(shown.give!)}>{shown.give === 'sheet' ? '↓ 下載練習檔' : '↓ 下載練習照片'}</button>}
+            {away && <button data-next={!wanting || undefined} onClick={() => onTable(place)}>打開「{place}」</button>}
+          </p>}
+          {blank ? <button className="link" onClick={() => setHinted([...hinted, shown.id])}>想不起來？</button> : <Way way={shown.way} />}
+        </section>
+      )}
       {!current && (
         <div className="practice-won" role="status">
+          <LevelPic no={level} />
           <strong>{last ? '都做出來了！' : `第 ${level} 關過了！`}</strong>
           {last ? <button disabled={busy} onClick={() => start(LAST, fresh.id)}>換一題：{fresh.name}</button> : <button disabled={busy} onClick={() => (level + 1 === LAST ? onPick() : start(level + 1))}>下一關：{LEVELS[level]!.name}</button>}
         </div>
