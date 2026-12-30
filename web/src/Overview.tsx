@@ -386,7 +386,7 @@ function NumberTile({ version, onRows, span, usualDay, tile, table, view, total,
 }
 
 /** 金額長到方塊放不下時縮小字，不截斷也不超出去；一個字大約是字級的 0.62 倍寬。 */
-const fitted = (text: string) => <b data-long={text.length > 11 || undefined} style={{ '--long': Math.max(1, [...text].length) } as React.CSSProperties}>{text}</b>
+const fitted = (text: string) => <b data-long={text.length > 12 || undefined} style={{ '--long': Math.max(1, [...text].length) } as React.CSSProperties}>{text}</b>
 
 /** 比前一段時間多還是少，直接寫出來，不必自己減。 */
 function Before({ version, quiet, table, config, totals, day, before, range, now, amount, text }: {

@@ -303,7 +303,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .grid .rownum { position: sticky; left: 0; z-index: 2; background: var(--bg); color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
 .grid th.rownum { z-index: 4; background: var(--bg); }
 .grid td.rownum { padding: 0; }
-.rownum > div { display: grid; grid-template-columns: 16px 1fr 34px; align-items: center; gap: 4px; padding: 0 4px 0 10px; }
+.rownum > div { display: grid; grid-template-columns: 16px 1fr; align-items: center; gap: 4px; padding: 0 4px 0 10px; }
 .rownum input { opacity: .45; margin: 0; }
 tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1; }
 .rownum button { border: 0; padding: 2px 3px; font-size: 13px; background: none; color: var(--muted); }
@@ -584,7 +584,7 @@ p.report-note { white-space: pre-wrap; margin: 0; }
 @media (max-width: 699px) {
   /* 調整時先收起搜尋與篩選，邊改邊看得到圖。 */
   body:has(.chart-tools[data-tuning]) .toolbar { display: none; }
-  .chart-tools[data-folded] > :not(.shapes, .shapes + button) { display: none; }
+  .chart-tools[data-folded] > :not(.shapes, .shapes + button) { display: none; } /* 手機只留圖的種類 */
   .chart-page .between { order: 1; width: 100%; } .chart-page .between label { flex: 1; min-width: 0; } .chart-page .between .date-input > input:first-child { width: 100%; }
   .draft:has(button + button) > span { display: none; }
 }
@@ -605,7 +605,8 @@ p.report-note { white-space: pre-wrap; margin: 0; }
 }
 
 .board { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.columns { flex: none; display: flex; gap: 6px; padding: 10px var(--edge) 0; overflow-x: auto; scrollbar-width: none; } .columns button { flex: none; padding: 5px 10px; border-radius: 999px; }
+.columns { flex: none; display: flex; gap: 2px; padding: 4px var(--edge) 0; overflow-x: auto; scrollbar-width: none; } .columns button { flex: none; padding: 5px 12px; border-radius: 999px; background: none; color: var(--muted); }
+.columns button[aria-current=true] { background: var(--accent-soft); color: var(--accent); font-weight: 600; } .columns button[aria-current=true] .hint { color: inherit; } .columns ~ .kanban h2 { display: none; }
 .kanban { flex: 1; min-height: 0; position: relative; display: flex; align-items: flex-start; gap: 12px; min-width: 0; padding: 14px var(--edge); overflow: auto; }
 .kanban section { flex: none; display: flex; flex-direction: column; gap: 8px; width: 228px; max-height: 100%; padding: 10px; border-radius: 10px; background: var(--panel); }
 .kanban section[data-over=true] { box-shadow: inset 0 0 0 2px var(--accent); }
@@ -656,7 +657,7 @@ html, body { overscroll-behavior-x: none; }
 .days[data-dense] .entry { flex-direction: row; align-items: baseline; gap: 6px; padding-block: 2px; }
 .days[data-dense] .entry strong { flex: none; max-width: 100%; }
 /* 接在卡片下緣，看得出是移哪一張。 */
-.kanban li:has(.move-to) .card { border-bottom: 0; border-radius: 10px 10px 0 0; } .move-to { display: block; width: 100%; min-height: 34px; padding-block: 3px; border-top-style: dashed; border-radius: 0 0 10px 10px; color: var(--muted); }
+.kanban li:has(.move-to) { position: relative; } .kanban li:has(.move-to) .card > strong { padding-right: 74px; } .move-to { field-sizing: content; position: absolute; top: 2px; right: 0; width: auto; min-height: 44px; padding: 3px 26px 3px 12px; border: 0; background-color: transparent; background-position: right 8px center; color: var(--accent); font-size: 14px; }
 /* 在圖與報告上改資料：可以改的地方有虛線，平常看的時候沒有。 */
 .edit-cell { display: block; width: 100%; min-height: 26px; padding: 2px 6px; border: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 5px; background: none; color: inherit; font: inherit; text-align: inherit; overflow: hidden; text-overflow: ellipsis; cursor: text; }
 .edit-cell:hover { border-style: solid; background: var(--accent-soft); }
@@ -764,7 +765,7 @@ html, body { overscroll-behavior-x: none; }
 
 .empty.narrow { width: min(400px, 100%); text-align: left; justify-items: stretch; }
 
-.popover { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; display: grid; gap: 8px; min-width: 260px; max-height: 60dvh; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); box-shadow: var(--shadow); }
+.popover { position: absolute; z-index: 26; top: calc(100% + 6px); left: 0; display: grid; gap: 8px; min-width: 260px; max-height: 60dvh; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); box-shadow: var(--shadow); }
 .popover.wide { width: min(560px, 80vw); }
 .popover .link { justify-self: start; }
 /* 篩選、排序與分組的設定接在工具列下面，不蓋住正要看的前幾筆。 */
@@ -873,9 +874,9 @@ legend { padding: 0 0 5px; color: var(--muted); }
   .app { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr) auto; } .app > main { grid-row: 2; }
   .topbar { display: flex; align-items: center; gap: 10px; padding: 0 var(--edge); } .topbar .brand { padding: 0; } .app:has(main .table-head[data-short]) .topbar .brand { visibility: hidden; }
   /* 常去的地方一直在下面，拇指就按得到；右邊的圓鈕是新增一筆。 */
-  .bottombar { grid-row: 4; z-index: 21; display: flex; justify-content: space-around; height: var(--bar); padding: 0 8px; border-top: 1px solid var(--line); background: var(--bg); } body:has(.fab) .bottombar { padding-right: 76px; }
+  .bottombar { grid-row: 4; z-index: 21; display: flex; justify-content: space-around; height: var(--bar); padding: 0 8px; border-top: 1px solid var(--line); background: var(--bg); }
   .bottombar button { flex: 1; min-width: 0; display: grid; justify-items: center; align-content: center; gap: 1px; padding: 0 4px; background: none; color: var(--muted); font-size: 12px; } .bottombar button > .ellipsis { max-width: 100%; } .bottombar button[aria-current] { color: var(--accent); font-weight: 600; }
-  .fab { position: fixed; z-index: 22; right: 16px; bottom: 7px; width: 48px; height: 48px; padding: 0; border-radius: 50%; background: var(--accent) !important; color: var(--on-accent); font-size: 0; } .fab::before { content: '＋'; content: '＋' / ''; font-size: 24px; line-height: 1; } body:has(.sidebar[data-open=true]) .fab { display: none; }
+  .fab { order: 9; min-height: 36px; margin-left: 14px; padding: 4px 14px; border-radius: 99px; background: var(--accent) !important; color: var(--on-accent); font-size: 14px; font-weight: 600; }
   /* 所有表格：蓋住整個畫面再挑，下面那一排還在。 */
   .sidebar { position: fixed; inset: 0 0 var(--bar); z-index: 20; border: 0; background: var(--bg); }
   .sidebar[data-open=false] { display: none; }
@@ -888,7 +889,7 @@ legend { padding: 0 0 5px; color: var(--muted); }
   /* 往下捲時只留表格名稱。 */
   main[data-tuck] > .table-head > :not(.title), main[data-tuck] > .gains { display: none; } main[data-tuck] > .table-head { padding: 6px 18px; border-bottom: 1px solid var(--line); }
   .steps { margin: 0; }
-  /* 說明指到工具列上的按鈕時才全部打開，平常收著，不然說明佔掉一半後看不到資料。 */
+  /* 說明指到工具列上的按鈕時才全部打開，平常收著，和編號放在同一個位置，不然說明佔掉一半後看不到資料。 */
   .app:not([data-help=true][data-tools]) .toolbar[data-more=false] > :is(.steps, .anchor:not([data-keep], :has([data-guide=filter], [data-active=true], [aria-expanded=true]))) { display: none; }
   .condition { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
   .condition [data-alone] { grid-column: auto; }
@@ -923,10 +924,10 @@ legend { padding: 0 0 5px; color: var(--muted); }
 .grid td.total:has(select:focus-visible) { box-shadow: inset 0 0 0 2px var(--accent); }
 .total .calc { visibility: hidden; }
 .total[data-kind=number] .calc, .total:hover .calc { visibility: visible; }
-.grid { scroll-padding: calc(var(--row) * var(--fs)) 0 calc(var(--row) * var(--fs) + 1px) 108px; }
+.grid { scroll-padding: calc(var(--row) * var(--fs)) 0 calc(var(--row) * var(--fs) + 1px) 76px; }
 /* 往右捲時留住第一欄（與姓名），才知道每一列是誰。窄螢幕放不下，就不固定。 */
 @media (min-width: 800px) {
-  .grid { scroll-padding-left: calc(108px + var(--first)); }
+  .grid { scroll-padding-left: calc(76px + var(--first)); }
   .grid tr > .frozen { position: sticky; left: var(--left); z-index: 2; }
   .grid tbody tr:not(.group, .checked, :hover) > .frozen:not(.in-range, [data-mark]) { background: var(--bg); }
   .grid :is(thead, tfoot) tr > .frozen { z-index: 4; }
@@ -1468,6 +1469,13 @@ details[open] > summary::before { transform: translateY(-1px) rotate(45deg); }
 .merge-fields button[aria-pressed=true] { border-color: transparent; background: var(--accent-soft); color: var(--accent); }
 .merge-list .key { color: var(--muted); }
 .merge-list .odd { color: var(--danger); font-size: 13px; }
+
+.merge-list li[data-far] { background: color-mix(in srgb, #f0a020 13%, var(--bg)); }
+@media (min-width: 700px) {
+  .merge-list ul[data-lined] { display: grid; grid-template-columns: auto minmax(auto, 1fr) repeat(2, auto); }
+  .merge-list ul[data-lined] li, .merge-list ul[data-lined] label { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+  .merge-list ul[data-lined] label > span { display: grid; grid-column: 2 / -1; grid-template-columns: subgrid; }
+}
 
 /* 釘選的與最近看過的。 */
 .home .find-body { gap: 26px; padding: 40px var(--edge); } .home .find-body > * { width: 100%; }
@@ -2041,7 +2049,6 @@ th:has(+ .add) > .resizer { right: 0; }
 .actions > .why-not { margin-right: auto; }
 .time-lines .time-today, .time-now { background: var(--accent); } .time-now { color: var(--on-accent); }
 .home .find-body h2 { margin-bottom: 12px; }
-.move-to { border-top-style: solid; }
 .gallery ul { align-items: start; } .inline.or { order: -1; } .gallery-top > button { color: var(--text); font-size: 14px; }
 .cross-box .cross tr > :last-child { min-width: 52px; }
 .find .table-head { padding-bottom: 6px; }
@@ -2049,7 +2056,7 @@ th:has(+ .add) > .resizer { right: 0; }
 .month > header h2 { white-space: nowrap; }
 @media (min-width: 761px) {
   .undated { width: 224px; padding-right: var(--edge); }
-  .chart-page .chart-tools { gap: 6px; } .view-tools select { max-width: 190px; } .view-tools .plain-label { font-size: 0; }  .view-tools .plain-label > select { font-size: 14px; }
+  .chart-page .chart-tools { gap: 6px; } .view-tools select { max-width: 190px; } .view-tools .plain-label { gap: 0; font-size: 0; }  .view-tools .plain-label > select { font-size: 14px; }
   .table-head > .pills { margin-left: 0; }
   .overview .chart-tools > [data-guide=paper] { margin-left: auto; }
   .across > .toolbar > .search { order: -1; margin: 0 auto 0 0; }
@@ -2150,4 +2157,47 @@ th:has(+ .add) > .resizer { right: 0; }
   .cross { min-width: 100%; } .across .grid table { min-width: 100%; }
 }
 /* 數字靠右、下一欄靠左，寬螢幕有位置就不要讓兩個值黏在一起。 */
-@media (min-width: 1500px) { :is(.grid, .tile-list) td[data-kind=number] + td:not(.editing, [data-kind=number]), .grid th[data-kind=number] + th:not([data-kind=number], .add) > button { padding-left: 28px; } }
+@media (min-width: 1500px) { :is(.grid, .tile-list) td[data-kind=number] + td:not(.editing, [data-kind=number]), .tile-list th[data-kind=number] + th:not([data-kind=number]), .grid th[data-kind=number] + th:not([data-kind=number], .add) > button { padding-left: 28px; } }
+/* 看全部的那幾筆是連結，不是另一件要做的事。 */
+.home-lists button { padding: 4px 0; background: none; color: var(--accent); } .home-lists button::after { content: ' ›'; } .home-lists b { color: inherit; } .home-lists { gap: 4px 22px; }
+/* 右邊還有欄位時，文字淡出，不要硬生生切一半。 */
+@media (min-width: 761px) { .grid:has(th.add:not([data-loose]) button) tbody tr > td.add::before { content: ''; position: absolute; inset: 0 100% 0 auto; width: 26px; background: linear-gradient(to right, transparent, var(--bg)); pointer-events: none; } }
+@media (min-width: 761px) {
+  /* 報告上面那排：常用的兩個有底色，其他的收斂一點。 */
+  .overview > .chart-tools > [data-guide=paper], .overview > .chart-tools > [data-guide=paper] ~ button { background: none; color: var(--muted); } .overview > .chart-tools > :is([data-guide=paper], [data-guide=paper] ~ button):hover { color: var(--text); }
+  .overview:not([data-printing]) .tiles-numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+}
+/* 螢幕很寬時，報告的圖和清單並排，不必把一張圖拉到兩公尺長。 */
+@media (min-width: 1900px) { .overview:not([data-printing]) .tile[data-wide=true]:not(:last-child:nth-child(odd)) { grid-column: auto; } }
+@media (max-width: 699px) { .gains:not(.counts) { flex-wrap: wrap; padding: 14px 0 4px; white-space: normal; } }
+.status > .link + .link { margin-left: 14px; }
+/* 「打開」平常收著，滑到那一列、選到那一列或用鍵盤移過去才出現；手指沒有「滑過」，所以一直都在。 */
+.rownum > div > :is(span, button) { grid-area: 1 / 2; }
+@media (hover: hover) { .rownum button:not(:focus-visible) { opacity: 0; } tr:is(:hover, :has(td.selected)) .rownum button { opacity: 1; } tr:is(:hover, :has(td.selected)) .rownum span, .rownum span:has(+ button:focus-visible) { opacity: 0; } }
+.rownum div > span { pointer-events: none; }
+@media (hover: none) { .rownum div > span { display: none; } }
+@media (min-width: 761px) {
+  .status > .gains { padding: 0; margin-left: 20px; } .status > .gains ~ * { flex: none; } .status > span:has(+ .gains) { flex: none; }
+  .chart-tools[data-folded] > :not(.shapes, .shapes + button, [data-set]) { display: none; }
+  .kanban::after { content: ''; flex: 0 0 16px; }
+  main:has(.form-page) .table-head > .tabs + .toolbar { display: flex; order: 3; flex: 0 0 auto; padding: 0; }
+}
+/* 畫面很多時，一次只排得下看得完的幾個，其他的收在最後一顆。 */
+@media (min-width: 1700px) { main .table-head .tabs { max-width: 920px; margin-right: auto; } }
+@media (min-width: 1900px) {
+  .overview:not([data-printing]) .tiles { align-items: stretch; }
+}
+/* 手機看板：一次剛好看一欄，要看別欄就按上面那一排或往旁邊滑。 */
+@media (max-width: 699px) {
+  .board:has(> .columns) .kanban section { width: calc(100vw - 2 * var(--edge)); } .board:has(> .columns) .kanban { gap: calc(2 * var(--edge)); } .columns .hint { margin-left: 2px; font-size: 13px; }
+  main:has(.form-page) .table-head { padding-bottom: 10px; }
+}
+.kanban .detail .thumb { height: 24px; min-width: 0; }
+@media (max-width: 699px) { .board:has(> .columns) .kanban:not([data-holding]) { scroll-snap-type: x mandatory; scroll-padding-inline: var(--edge); } .board:has(> .columns) .kanban section { scroll-snap-align: start; } }
+.chart > .compared { margin-top: 10px; }
+.tryouts > button { grid-template-columns: minmax(0, 1fr); white-space: nowrap; }
+@media (min-width: 1900px) { .overview:not([data-printing]) .tile-list th[data-main] { width: 20%; } .overview:not([data-printing]) .tile-list th[data-kind=longtext] { width: 26%; } .grid td .thumb { height: calc((var(--row) - 14px) * var(--fs)); } .tryouts { font-size: 13px; } }
+/* 最下面那一列有建議時，訊息往上讓開，兩個都按得到。 */
+@media (min-width: 761px) { body:has(.status > .gains) .toast { bottom: 50px; } }
+/* 右邊開著一筆資料時，訊息留在表格那一邊，不蓋住那一筆下面的按鈕。 */
+@media (min-width: 761px) { body:has(aside.panel) { --aside: min(420px, max(36vw, 340px)); } body:has(aside.panel) .toast { left: calc(50% - var(--aside) / 2); max-width: calc(100% - var(--aside) - 32px); } }

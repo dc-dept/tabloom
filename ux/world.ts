@@ -116,6 +116,8 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, me: e
       const n = Number(/\d+/.exec(route.request().url())?.[0] ?? 0)
       return route.fulfill({ contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 30"><rect width="40" height="30" fill="hsl(${n * 67} 35% 72%)"/><rect x="${8 + n % 3 * 2}" y="8" width="${24 - n % 4 * 3}" height="14" rx="2" fill="#fff"/><circle cx="20" cy="15" r="${3 + n % 3}" fill="hsl(${n * 67} 40% 45%)"/></svg>` })
     })
+    // 打不開的照片馬上就失敗，不必等網路。
+    await context.route('https://missing.tabloom.example/**', (route) => route.abort())
     if (!first) await context.addInitScript(() => localStorage.setItem('tabloom:welcomed', '1'))
     // 手機上有東西太寬時，整頁會被撐寬、往旁邊偏；自動操作照樣按得到，所以要另外看著。
     if (phone) await context.addInitScript(() => {
