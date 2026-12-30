@@ -331,14 +331,15 @@ function InviteLink({ email, url, company, children }: { email: string; url: str
   }
   return (
     hosted ? <div className="notice" role="status">請 {email} 從這裡打開 tabloom，用公司帳號就會登入：{HOME}{children}</div> : <div className="notice" role="status">
-      <strong>把這個連結傳給 {email}</strong>（不會自動寄信）。3 天內有效，只能用一次。
+      <strong>已邀請，把連結傳給 {email}</strong>
       {company && '也可以直接用公司帳號登入。'}
       {['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) && <p><strong>同事還打不開這個連結</strong>：這是只有這台電腦能用的網址。請用正式的網址登入後再邀請。</p>}
       {children}
       <span className="inline">
         <input readOnly aria-label="設定連結" value={url} onFocus={(e) => e.target.select()} />
-        <button type="button" onClick={(e) => copy(e.currentTarget.previousElementSibling as HTMLInputElement)}>{copied ? '已複製' : '複製'}</button>
+        <button type="button" className="primary" onClick={(e) => copy(e.currentTarget.previousElementSibling as HTMLInputElement)}>{copied ? '已複製' : '複製連結'}</button>
       </span>
+      <span className="hint">不會自動寄信。3 天內有效，只能用一次。</span>
     </div>
   )
 }
