@@ -2681,7 +2681,9 @@ test('只看每組的數字時，下載的也是每組的數字；圖表的數�
     // 打開選單時，旁邊的按鈕和下面的表格都不能動。
     const tools = page.locator('[data-use=tools]'), undo = page.locator('[data-guide=undo]'), at = async () => [await undo.boundingBox(), await page.locator('.grid').boundingBox()]
     await undo.waitFor(); await page.locator('.grid').waitFor()
-    const still = await at()
+    // 換畫面時工具列會重畫，等它停下來再量，不然量到的是換掉的那一個。
+    let still = await at()
+    await expect.poll(async () => { const last = still; still = await at(); return still.every(Boolean) && JSON.stringify(still) === JSON.stringify(last) }).toBe(true)
     await tools.click()
     expect(await at()).toEqual(still)
     const groups = await cells(() => page.getByRole('button', { name: '下載每組的數字' }).click())
