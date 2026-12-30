@@ -130,8 +130,11 @@ export async function weekRange(db: Db, { today, timeZone }: Clock, ago = 0) {
 export class RowHistory {
   readonly #db: Db
   readonly #secrets: Secrets
-  constructor(db: Db, secret: string) {
+  readonly #saved?: (owner: Owner, what: string) => void
+  /** saved 是有人自己動手改好時要做的；透過金鑰、自動化或別人同意才寫入的不算。 */
+  constructor(db: Db, secret: string, saved?: (owner: Owner, what: string) => void) {
     this.#db = db
+    this.#saved = saved
     this.#secrets = new Secrets(secret, 'tabloom row history')
   }
 
@@ -173,6 +176,8 @@ export class RowHistory {
       `insert into tabloom.history (database_id, user_id, table_oid, via, row_id, action, payload)
        select $1, $2, $3, $7, * from unnest($4::text[], $5::text[], $6::bytea[]) returning id::text`,
       [owner.database, owner.user, oid, kept.map((k) => k.id), kept.map((k) => k.action), kept.map((k) => k.payload), via])
+    const changed = kept.filter((k) => k.action === 'insert' || k.action === 'update' || k.action === 'delete')
+    if (via === null && changed.length) this.#saved?.(owner, `${owner.database}:${oid}:${changed.length === 1 ? changed[0]!.id : WHOLE}`)
     return rows.map((r) => r.id)
   }
 
@@ -226,6 +231,7 @@ export class RowHistory {
     const { rows } = await db.query<{ id: string }>(
       `insert into tabloom.history (database_id, user_id, table_oid, row_id, action, payload) values ($1, $2, $3, $4, $5, $6) returning id::text`,
       [owner.database, owner.user, oid, WHOLE, IMPORT, payload])
+    this.#saved?.(owner, `${owner.database}:${oid}:${WHOLE}`)
     return rows.map((r) => r.id)
   }
 

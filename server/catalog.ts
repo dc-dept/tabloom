@@ -1,5 +1,5 @@
 import { CODE_NAME } from '../shared/csv.ts'
-import { bandNames, canGate, canLookUp, canSingleOut, formulaKind, markFilters, OPS, rollupOps, ruleFields, type CellValue, type Field, type FieldKind, type Formula, type MaskedField, type Numbering, type Awaiting, type Rule, type Table, type View } from '../shared/types.ts'
+import { bandNames, canGate, canLookUp, canSingleOut, formulaKind, markFilters, OPS, rollupOps, ruleFields, type CellValue, type Field, type FieldKind, type Formula, type MaskedField, type Numbering, type Awaiting, type Deleted, type Rule, type Table, type View } from '../shared/types.ts'
 import { canMask } from '../shared/mask.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -190,16 +190,29 @@ export function byNumber(a: string, b: string): number {
   return x.length - y.length
 }
 
-async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<string> | null): Promise<Table[]> {
+/** 刪除、還沒過 7 天的表格；table 是現在的名稱。 */
+export interface Aside extends Deleted { table: string }
+interface Loaded { tables: Table[]; aside: Aside[] }
+
+async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<string> | null, whole: boolean): Promise<Loaded> {
   const saved = await meta.fields()
   const pairings = [...saved].flatMap(([table, fields]) => [...fields].flatMap(([name, f]) => (f.kind === 'links' ? [{ table, name, ...f.options }] : [])))
   const spread = [...saved].flatMap(([table, fields]) => [...fields].flatMap(([name, f]) => (f.kind === 'cell' ? [{ table, name, cell: f.options }] : [])))
   const stored = [pairings.map((p) => p.via), [...new Set(spread.map((s) => s.cell.table))]]
   const limits = await meta.myLimits()
-  const { all: columns, rules } = await unlessChanged(db, JSON.stringify([meta.database, stored]), schema, async () => ({
+  const { all: every, rules } = await unlessChanged(db, JSON.stringify([meta.database, stored]), schema, async () => ({
     all: (await db.query<ColumnRow>(COLUMNS, [schema, ...stored])).rows,
     rules: (await db.query<RuleRow>(RULES, [schema])).rows,
   }))
+  const views = await meta.views()
+  const managed = await meta.managed()
+  // 刪除的表格與存放它的配對當作不存在；名稱後來給別的表用時不算。
+  const aside = views.flatMap((v): Aside[] => { const { deleted } = v.config, at = deleted && v.kind === 'base' && every.find((c) => c.table_name === v.table_name); return at && at.table_oid === deleted!.oid ? [{ ...deleted!, table: v.table_name }] : [] })
+  const away = new Set(aside.map((g) => g.table))
+  for (const p of pairings) if (away.has(p.table)) away.add(p.via)
+  const columns = whole || !away.size ? every : every.filter((c) => !away.has(c.table_name))
+  // 能調整它的人才救得回來。
+  const mine = aside.filter((g) => every.some((c) => c.table_name === g.table && (c.can_alter || managed.get(g.table) === g.oid)))
   // 看不到的欄位只用來判斷這張表是不是完整的，之後的每一步都當作沒有這一欄。設定要藏起來的，就算有人在別處開放了也不顯示。
   const covered = (c: ColumnRow) => !c.readable || (c.field_name !== null && !c.pk && Object.hasOwn(limits.get(c.table_name)?.columns ?? {}, c.field_name))
   const all = columns.filter((c) => !covered(c)), kept = columns.filter(covered)
@@ -213,8 +226,6 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   }
   // 個人金鑰沒選的表格，當作沒有權限，連過去的欄位也就不會出現。
   const rows = only ? all.filter((c) => only.has(c.table_oid) || paired.has(c.table_name) || (parts.has(c.table_name) && (c.pk || parts.get(c.table_name)!.has(c.field_name ?? '')))) : all
-  const views = await meta.views()
-  const managed = await meta.managed()
   const people = [...saved.values()].some((t) => [...t.values()].some((f) => f.kind === 'person')) ? await meta.people() : []
 
   const primaryKeys = new Map<string, string>()
@@ -386,7 +397,7 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
       table.marks = (view.config.marks ?? []).filter((m) => markFilters(m).every((c) => { const f = table.fields.find((x) => x.name === c.field); return !!f && OPS[f.kind].includes(c.op) }))
     }
   }
-  return [...tables.values()].sort((a, b) => byNumber(a.name, b.name))
+  return { tables: [...tables.values()].sort((a, b) => byNumber(a.name, b.name)), aside: only || meta.frozen ? [] : mine }
 }
 
 /** 照分數分出來的等級，和單選一樣用挑的來篩選；選項要改算式才會變。 */
@@ -401,15 +412,21 @@ export class Catalog {
   readonly meta: Meta
   /** 要負責人同意的修改先收在這裡，寫完其他的再一起送出；null 表示這個動作沒辦法等同意，遇到就整個不做。 */
   held: Held[] | null = null
-  constructor(schema: string, tables: Table[], meta: Meta) {
+  /** 他能救回的、刪除的表格，包括跟著一起刪除的明細表。 */
+  readonly aside: Aside[]
+  constructor(schema: string, { tables, aside }: Loaded, meta: Meta) {
+    this.aside = aside
     this.schema = schema
     this.tables = tables
     this.meta = meta
   }
 
-  /** only 是只能用這幾張表，以編號指定。 */
-  static async load(db: Db, schema: string, meta: Meta, only: ReadonlySet<string> | null = null) {
-    return new Catalog(schema, await loadTables(db, schema, meta, only), meta)
+  /** 明細表不另外列出來。 */
+  get gone() { return this.aside.filter((g) => !g.of) }
+
+  /** only 是只能用這幾張表，以編號指定；whole 連刪除、還沒過 7 天的也列出來。 */
+  static async load(db: Db, schema: string, meta: Meta, only: ReadonlySet<string> | null = null, whole = false) {
+    return new Catalog(schema, await loadTables(db, schema, meta, only, whole), meta)
   }
 
   table(name: string): Table {

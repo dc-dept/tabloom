@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { canKeep, type AskedOf, type CellValue, type Change, type Field, type KeyChange, type News, type Reminder, type Row, type Suspect, type Suggestion, type SuspectItem, type Table, type View } from '../../shared/types.ts'
+import { canKeep, type AskedOf, type Attached, type CellValue, type Change, type Field, type KeyChange, type News, type Reminder, type Row, type Suspect, type Suggestion, type SuspectItem, type Table, type View } from '../../shared/types.ts'
 import { num, reason, whyOf } from '../../shared/suspects.ts'
 import { waitingText } from './ai.ts'
 import { CHANGED, useApi } from './api.ts'
 import { isStale } from './CheckDialog.tsx'
 import { ConfirmDialog } from './dialogs.tsx'
+import { RemoveDialog } from './RemoveDialog.tsx'
 import { daysLeft, daysText, display, personName, rowTitle } from './format.ts'
 import { findGone, goneText, type Gone } from './gone.ts'
 import { forgetChange, recordFor } from './history.ts'
@@ -188,7 +189,7 @@ export function Todo({ db, owner, tables, waiting, advised, onReview, onOpen, on
               const table = tables.find((t) => t.name === name)!
               return (
                 <div key={name} className="todo-table"><h3>{name}</h3>
-                  {suspects.toSorted((a, b) => WEIGHT.indexOf(a.kind) - WEIGHT.indexOf(b.kind)).map((s) => <Card key={`${s.kind} ${s.field} ${s.other}`} db={db} table={table} suspect={s} done={done} tips={tips} asking={asking} onAsk={(key, on) => { setCopied(false); askFirst([key], on) }} onChange={(c, text, items) => change(table, c, text, items)} onRight={(items) => right(table, items)} />)}</div>
+                  {suspects.toSorted((a, b) => WEIGHT.indexOf(a.kind) - WEIGHT.indexOf(b.kind)).map((s) => <Card key={`${s.kind} ${s.field} ${s.other}`} db={db} table={table} tables={tables} suspect={s} done={done} tips={tips} asking={asking} onAsk={(key, on) => { setCopied(false); askFirst([key], on) }} onChange={(c, text, items) => change(table, c, text, items)} onRight={(items) => right(table, items)} />)}</div>
               )
             })}
           </section>
@@ -226,8 +227,8 @@ function DueCard({ db, reminder, table, view, field, rows, total, onOpen, onAppl
   )
 }
 
-function Card({ db, table, suspect, done, tips, asking, onAsk, onChange, onRight }: {
-  db: string; table: Table; suspect: Suspect; done: Done; tips: Tips; asking: ReadonlySet<string>; onAsk: (key: string, on: boolean) => void; onChange: (c: Change, text: string, items: SuspectItem[]) => Promise<void>; onRight: (items: SuspectItem[]) => Promise<void>
+function Card({ db, tables, table, suspect, done, tips, asking, onAsk, onChange, onRight }: {
+  db: string; tables: Table[]; table: Table; suspect: Suspect; done: Done; tips: Tips; asking: ReadonlySet<string>; onAsk: (key: string, on: boolean) => void; onChange: (c: Change, text: string, items: SuspectItem[]) => Promise<void>; onRight: (items: SuspectItem[]) => Promise<void>
 }) {
   const [all, setAll] = useState(false)
   const { kind, items } = suspect, left = items.filter((i) => !done.has(i.key))
@@ -251,10 +252,10 @@ function Card({ db, table, suspect, done, tips, asking, onAsk, onChange, onRight
       <h4>{title} <span className="hint">{why}</span></h4>
       {sure.length > 1 && <p className="todo-all"><button onClick={() => void onChange(updates(sure), `已照建議改好 ${rows.toLocaleString()} 筆的「${field.name}」`, sure).catch(() => {})}>下面 {sure.length} 項都{kind === 'cleared' ? '改回原本的' : '照建議改'}（{rows.toLocaleString()} 筆）</button></p>}
       <ul>{items.slice(0, all ? undefined : FEW).map((item) => done.has(item.key) ? <DoneItem key={item.key} name={kind === 'spelling' ? `「${item.from}」` : titleOf(table, item.rows[0]!)} {...done.get(item.key)!} /> : (
-        <Item key={item.key} {...{ db, table, field, other, kind, item }} now={now(item)} why={whyOf(suspect, field, item)} tip={tips.get(item.key)} onTake={(t) => take(item, t)} asked={asking.has(item.key)} onAsk={(on) => onAsk(item.key, on)}
+        <Item key={item.key} {...{ db, tables, table, field, other, kind, item }} now={now(item)} why={whyOf(suspect, field, item)} tip={tips.get(item.key)} onTake={(t) => take(item, t)} asked={asking.has(item.key)} onAsk={(on) => onAsk(item.key, on)}
           onFix={() => onChange(updates([item]), fixed(item), [item])}
           onSave={(f, row, value) => onChange({ update: [{ id: row.id!, values: { [f.name]: value }, expect: { [f.name]: row.values[f.name] ?? null } }] }, `「${f.name}」${f.kind === 'link' || f.via ? '已改好' : `已改成「${textOf(f, value, { field: f.name, before: null, after: null, labels: {} })}」`}`, [item])}
-          onRemove={(row) => onChange({ remove: [row.id!] }, `已刪掉「${titleOf(table, row)}」那一筆`, [item])}
+          onRemove={(row, change, along) => onChange(change, `已刪掉「${titleOf(table, row)}」那一筆${along ? `和連著的 ${along.toLocaleString()} 筆` : ''}`, [item])}
           onRight={() => void onRight([item])} />
       ))}</ul>
       {items.length > FEW && <button className="link" onClick={() => setAll(!all)}>{all ? '收起' : `再看其他 ${(items.length - FEW).toLocaleString()} 項${hidden ? `（其中 ${hidden} 項助理查過）` : ''}`}</button>}
@@ -310,12 +311,12 @@ function Context({ table, row, not = [] }: { table: Table; row: Row; not?: (stri
   return <p className="todo-context">{[...list, ...notes].map((f) => <span key={f.name}><span className="hint">{f.name}</span> {text(f, row)}</span>)}</p>
 }
 
-function Item({ db, table, field, other, kind, item, now, why, tip, onTake, asked, onAsk, onFix, onSave, onRemove, onRight }: {
-  db: string; table: Table; field: Field; other?: Field; kind: Suspect['kind']; item: SuspectItem; now: CellValue; why: string; tip?: Suggestion; onTake: (t: Suggestion) => Promise<void>; asked: boolean; onAsk: (on: boolean) => void
-  onFix: () => Promise<void>; onSave: (f: Field, row: Row, value: CellValue) => Promise<void>; onRemove: (row: Row) => Promise<void>; onRight: () => void
+function Item({ db, tables, table, field, other, kind, item, now, why, tip, onTake, asked, onAsk, onFix, onSave, onRemove, onRight }: {
+  db: string; tables: Table[]; table: Table; field: Field; other?: Field; kind: Suspect['kind']; item: SuspectItem; now: CellValue; why: string; tip?: Suggestion; onTake: (t: Suggestion) => Promise<void>; asked: boolean; onAsk: (on: boolean) => void
+  onFix: () => Promise<void>; onSave: (f: Field, row: Row, value: CellValue) => Promise<void>; onRemove: (row: Row, change: Pick<Change, 'remove' | 'also'>, along: number) => Promise<void>; onRight: () => void
 }) {
   const [editing, setEditing] = useState<{ field: Field; row: Row } | null>(null)
-  const [removing, setRemoving] = useState<{ row: Row; linked: number } | null>(null)
+  const [removing, setRemoving] = useState<{ row: Row; found: Attached[] } | null>(null)
   const [busy, setBusy] = useState(false)
   const api = useApi()
   const box = useRef<HTMLLIElement>(null)
@@ -334,7 +335,7 @@ function Item({ db, table, field, other, kind, item, now, why, tip, onTake, aske
 
   if (kind === 'repeat') {
     const differ = table.fields.filter((f) => f !== field && f.name !== table.labelField && !(f.primaryKey && f.readonly) && item.rows.some((r) => text(f, r) !== text(f, row)))
-    const remove = async (r: Row) => setRemoving({ row: r, linked: (await api.backlinks(table.name, r.id!)).reduce((n, b) => n + b.total, 0) })
+    const remove = async (r: Row) => setRemoving({ row: r, found: await api.attached(table.name, [r.id!]) })
     return (
       <li ref={box}><div className="todo-what"><b>{text(field, row)}</b><span>有 {item.rows.length} 筆</span></div>
         {item.rows.map((r) => (
@@ -344,8 +345,10 @@ function Item({ db, table, field, other, kind, item, now, why, tip, onTake, aske
         ))}
         {!twin && said}
         <div className="todo-acts">{asked && <span className="todo-asked">要問人</span>}{ask}{tip?.do !== 'right' && right}</div>
-        {removing && <ConfirmDialog title={`刪掉「${titleOf(table, removing.row)}」？`} action="刪掉這筆" onClose={() => setRemoving(null)} onConfirm={() => onRemove(removing.row)}
-          text={removing.linked ? `有 ${removing.linked.toLocaleString()} 筆其他資料連到這一筆，刪掉之後那些連結會清空或跟著刪除。可以復原。` : '沒有其他資料連到這一筆。刪掉之後可以復原。'} />}</li>
+        {removing && (removing.found.length
+          ? <RemoveDialog table={table} tables={tables} rows={[removing.row]} found={removing.found} onClose={() => setRemoving(null)} onConfirm={(change, along) => onRemove(removing.row, change, along)} />
+          : <ConfirmDialog title={`刪掉「${titleOf(table, removing.row)}」？`} action="刪掉這筆" onClose={() => setRemoving(null)} onConfirm={() => onRemove(removing.row, { remove: [removing.row.id!] }, 0)}
+            text="沒有其他資料連到這一筆。刪掉之後可以復原。" />)}</li>
     )
   }
   return (

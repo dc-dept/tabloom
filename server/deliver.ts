@@ -157,6 +157,11 @@ export class Channels {
     try { return this.#secrets.decrypt(r.url, database) } catch { throw new UserError('無法讀取保存的網址，請移除這個頻道再加一次。', 409) }
   }
 
+  async rename(database: string, id: string, name: string) {
+    const { rowCount } = await this.#db.query('update tabloom.channels set name = $3 where id = $1 and database_id = $2', [id, database, name])
+    if (!rowCount) throw new UserError('這個頻道已經移除，請重新整理。', 404)
+  }
+
   async remove(database: string, id: string) {
     await this.#db.query('delete from tabloom.channels where id = $1 and database_id = $2', [id, database])
   }
