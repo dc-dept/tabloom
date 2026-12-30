@@ -2035,6 +2035,7 @@ th:has(+ .add) > .resizer { right: 0; }
   .across .cards li[data-again] { border-top: 0; margin-top: -10px; } .across .cards li:has(+ [data-again]) { border-bottom: 0; }
   .calendar { padding-inline: var(--edge); } .calendar .month { padding-inline: 0; } .calendar .month > :is(header, .month-tools, .legend) { padding-inline: 0; }
   .toolbar:not([data-more]) > [data-keep] { display: none; }
+  .toolbar:has(> [data-keep]) > .search { flex-basis: 100%; }
   .pills { mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); padding-right: 30px; }
   .timeline > .link, .timeline .time-main > .link { align-self: flex-start; justify-self: start; }
 }

@@ -1335,7 +1335,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 通知頻道(p) {
     await p.page.getByRole('region', { name: '提醒' }).getByRole('button').click()
     await p.click('自動送到 Teams'); await p.click('Teams 給的網址'); await p.press('Control+V')
-    await p.choose('什麼時候送', '9'); if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-teams.png` })
+    await p.choose('幾點送', '9'); if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-teams.png` })
     await p.click('馬上送一則到頻道，之後工作天自動送')
     await p.page.getByText('已經送出第一則').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-teams2.png` })
@@ -3104,7 +3104,7 @@ test('手機建圖庫：先挑好卡片上放什麼、只放可借的，沒有�
   try {
     page.setDefaultTimeout(5000)
     await page.getByText('可借設備', { exact: true }).first().click()
-    await page.getByRole('button', { name: '看照片找東西' }).click()
+    await page.getByRole('button', { name: '做成圖庫，看照片找' }).click()
     await page.keyboard.type('借用型錄')
     await page.getByLabel('採購金額').uncheck()
     await page.getByLabel('放哪些').selectOption('可借')

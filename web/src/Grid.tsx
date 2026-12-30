@@ -10,7 +10,7 @@ import { useWaitingCells, WaitingMark } from './Gate.tsx'
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { canSpread, nextColumns, restOfYear, restText } from '../../shared/spread.ts'
 import { canDress, copyText, dressLabel, daysLeft, daysText, display, fieldIcon, fieldText, groupText, linkedNames, rowTitle, sortLabel, totalLabel, totalText } from './format.ts'
-import { RETURN, settledBy, STARTS } from './names.ts'
+import { RETURN, SETTLED, settledBy, STARTS } from './names.ts'
 import { unitOf } from './PrintSheet.tsx'
 import { clock, useApi } from './api.ts'
 import { refHash } from '../../shared/pictures.ts'
@@ -854,7 +854,7 @@ export function Cell({ field, row, terms, due, mark, name }: { /** 放大圖片�
   if (field.kind === 'number' && field.look?.style === 'stars' && text.includes('☆') || text === '★★★★★') return <span className="stars" title={String(v)} aria-label={`${v} 顆星`}>{text}</span>
   if (days !== null) return <span className="ellipsis"><Found text={text} terms={terms} /> <span className="due" data-late={days < 0}>{daysText(days)}</span></span>
   // 證照、合約過了到期日，不用先篩選或上色就看得出來。
-  const expired = field.kind === 'date' && /到期|有效/.test(field.name) && !/實際|已/.test(field.name) && String(v) < clock().today
+  const expired = field.kind === 'date' && /到期|有效/.test(field.name) && !/實際|已/.test(field.name) && String(v) < clock().today && !Object.values(row.values).some((x) => typeof x === 'string' && SETTLED.test(x))
   if (isRoom(field) && Number(v) <= 0) return <span className="ellipsis" data-minus>{Number(v) ? <span title={text}>超收 {text.replace('-', '')}</span> : `額滿 ${text}`}</span>
   // 算出來是負的，就是超支或不夠了。
   return <span className={field.formula?.text ? 'ellipsis both' : 'ellipsis'} title={expired ? '已經過了' : field.formula?.text ? text : undefined} data-minus={expired || (!!field.formula && field.kind === 'number' && Number(v) < 0) || undefined}><OpenLink field={field} value={v} /><Found text={text} terms={terms} /></span>

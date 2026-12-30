@@ -47,7 +47,7 @@ export function TeamsDialog({ view, onClose, onDone }: { view: View; onClose: ()
         )}
         <label>{now ? '換成另一個頻道的網址（不換就留空白）' : 'Teams 給的網址'}
           <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" autoComplete="off" /></label>
-        <label>什麼時候送<select value={hour} onChange={(e) => setHour(Number(e.target.value))}>{HOURS.map((h) => <option key={h} value={h}>{clockText(h)}</option>)}</select></label>
+        <label>幾點送（週末不送）<select value={hour} onChange={(e) => setHour(Number(e.target.value))}>{HOURS.map((h) => <option key={h} value={h}>{clockText(h)}</option>)}</select></label>
         {(failed || save.error || stop.error) && <p className="error" role="alert">{failed || save.error || stop.error}</p>}
         <div className="actions">
           {now && <button type="button" className="danger-text" disabled={stop.busy} onClick={stop.run}>不要再送了</button>}
