@@ -17,15 +17,18 @@ export interface Similar {
 
 /** 不會改變「記的是什麼」的字：年份、第幾版、哪個部門的、是清單還是一覽表。 */
 const NOISE = [
+  /[\s_]+/g,
   /^範本-|^範例[：:]/g, /[(（[【][^)）\]】]*[)）\]】]/g, /(民國)?\d{2,4}\s*(年度?|\/\d+|-\d+)?/g, /第?[一二三四\d]+季|[上下]半年|\d+月|q[1-4]/g,
-  /副本|複製|copy( of)?|final|最新版?|新版|舊版|v\s*\d+|list$/g, /[\s_\-./／、]+/g,
-  /(業務|採購|研發|品保|品管|製造|倉管|資訊|總務|人資|人事|財務|會計|法務|封裝|客服|行銷|廠務|工安|稽核|行政|管理|生產|工程|物流|企劃|秘書)[一二三四五]?(部門?|課|處|室|組|科)的?/g, /^(我們?的?|本|各|全)?(部門|公司|單位|課內|組內|實驗室)的?(?=..)|^(新的?|大家的|共用)(?=..)/g,
+  /^\d+\s*(f|樓)|^(櫃台|櫃檯|門口|大廳|前台)的?(?=..)|^(新人|新進)(人員|員工|同仁)?(?=..)/g, /^qc|^qa|^it(?![a-z])|^hr(?![a-z])/g, /副本|複製|copy( of)?|final|最新版?|新版|舊版|v\s*\d+|(list|tracker|log|table)$/g, /[\s_\-./／、]+/g,
+  /(業務|採購|研發|品保|品管|製造|倉管|資訊|總務|人資|人事|財務|會計|設計|業管|採管|法務|封裝|客服|行銷|廠務|工安|稽核|行政|管理|生產|工程|物流|企劃|秘書)[一二三四五]?(部門?|課|處|室|組|科)的?/g, /^(我們?的?|本|各|全)?(部門|公司|單位|課內|組內|實驗室)的?(?=..)|^(新的?|大家的|共用)(?=..)/g,
 ]
 /** 「維修紀錄表」和「維修登記」都是維修。 */
-const FORM = /(基本資料|資料[表庫]?|管理表?|使用|總表|一覽表?|明細表?|對照表|統計表?|彙整表?|清單|名單|名冊|清冊|通訊錄|聯絡簿|列表|目錄|主檔|台帳|紀錄[表簿]?|記錄[表簿]?|登記[表簿]?|追蹤表?|表單?|冊|簿|單)$/
+const FORM = /(基本資料表?|簽到[表簿]?|結果|發放|資料[表庫]?|管理表?|使用|總表|一覽表?|明細表?|對照表|統計表?|彙整表?|清單|名單|名錄|名冊|清冊|通訊錄|聯絡簿|列表|目錄|主檔|台帳|紀錄[表簿]?|記錄[表簿]?|登記[表簿]?|追蹤表?|表單?|冊|簿|單)$/
 /** 表格名稱裡才有的說法，換成 meaning 看得懂的。 */
 const SAID: [RegExp, string][] = [
-  [/固定資產|財產|資產|器材|儀器|量具|機台/g, '設備'], [/同仁|職員|人員/g, '員工'], [/報修|叫修|送修/g, '維修'], [/來訪|來賓|訪客/g, '訪客'], [/請購/g, '採購'], [/預約|預訂|預借/g, '借用'], [/教育訓練|培訓|受訓/g, '訓練'], [/協力廠商|下包商|包商/g, '廠商'], [/備品/g, '耗材'],
+  [/固定資產|財產|資產|器材|儀器|量具|機台|((投影機|筆記?型?電腦?|平板|相機|螢幕|印表機|電腦)[和、與及]?)+/g, '設備'], [/同仁|職員|人員|^人事$/g, '員工'], [/報修|叫修|送修|修繕|修理/g, '維修'], [/來訪|來賓|訪客|換證/g, '訪客'],
+  [/請購|叫貨|訂貨/g, '採購'], [/預約|預訂|預借|外借|出借|租借|booking|reservation/g, '借用'], [/(員工|人員)?(教育訓練|培訓|受訓|上課|進修|研習|課程|training|訓練)+/g, '訓練'], [/協力廠商|下包商|包商|合作廠商/g, '廠商'], [/備品|文具|耗品|消耗品/g, '耗材'],
+  [/檢測|檢驗|量測|試驗/g, '測試'], [/meetingroom/g, '會議室'], [/(軟體)?(授權|licen[sc]es?|序號)/g, '軟體授權'], [/bugs?|issues?|異常|缺失/g, '問題'], [/(識別證|員工證|感應卡|門禁卡|門卡)+/g, '門禁卡'], [/送樣|樣本|打樣|樣品/g, '樣品'], [/派車|用車|公務車/g, '公務車'], [/協議書?|契約書?|合約書/g, '合約'],
 ]
 
 /** 隨手打的，看不出是什麼。 */
@@ -35,10 +38,11 @@ const BLANK = /^(工作表|sheet|新表|表格|測試|test|未命名|清單|名�
 export function subject(name: string): Set<string> {
   let s = name.normalize('NFKC').toLowerCase().trim()
   if (BLANK.test(s)) return new Set()
+  s = s.replace(/公司車/g, '公務車').replace(/visitors?/g, '訪客')
   for (const n of NOISE) s = s.replace(n, '')
   for (let was = ''; was !== s;) { was = s; if (s.replace(FORM, '').length) s = s.replace(FORM, '') }
   for (const [from, to] of SAID) s = s.replace(from, to)
-  return new Set(BLANK.test(s) ? [] : meaning(s))
+  return new Set(s !== '測試' && BLANK.test(s) ? [] : meaning(s))
 }
 
 /** 每張表都可能有的欄位，對得上也看不出是同一件事。 */
@@ -47,11 +51,20 @@ const weigh = (field: string) => ([...meaning(field)].every((a) => COMMON.has(a)
 /** 客戶和廠商的表長得一樣，記的是兩種對象。 */
 const apart = (a: string, b: string) => { const x = meaning(a), y = meaning(b); return x.has('客戶') && y.has('供應商') || x.has('供應商') && y.has('客戶') }
 
+/** 「哪天借」是「借日期」，「誰借的」是「借人」。 */
+const plainly = (field: string) => field.replace(/^(哪一?天|何時|什麼時候|幾號)(.+)$/, '$2日期').replace(/^誰(.+?)的?$/, '$1人')
+
 /** 欄位一對一對起來。 */
-function pair(fields: string[], table: Table, about = subject(table.name)) {
+function pair(heads: string[], table: Table, about = subject(table.name), same?: Set<string>) {
+  const fields = heads.map(plainly)
   const own = table.fields.filter((f) => !f.primaryKey)
   const all = fields.flatMap((h, i) => own.flatMap((f) => { const score = apart(h, f.name) ? 0 : sameName(h, f.name, table); return score >= 1.5 ? [{ i, f: f.name, score }] : [] })).sort((a, b) => b.score - a.score)
   const map = new Map<number, string>()
+  // 名稱已經說是同一件事時，「來訪日期」就是訪客登記的「日期」。
+  if (same) {
+    const bare = (f: string) => { let x = f; for (const [from, to] of SAID) x = x.replace(from, to); for (const a of same) x = x.replace(a, ''); return x.length > 1 ? x : f }
+    fields.forEach((h, i) => { const b = bare(h); for (const f of own) { const score = apart(h, f.name) ? 0 : sameName(b, bare(f.name), table) - 0.5; if (score >= 1) all.push({ i, f: f.name, score }) } })
+  }
   for (const p of all) if (!map.has(p.i) && ![...map.values()].includes(p.f)) map.set(p.i, p.f)
   // 「儀器名稱」「器材」就是設備清冊的「品名」：都只是在說每一筆叫什麼。
   const title = (f: string) => { const m = [...meaning(f)]; return m.length > 0 && m.every((a) => a === '名' || a === '貨' || about.has(a)) }
@@ -86,14 +99,15 @@ const proper = (t: Table) => t.primaryKey !== null && !t.sampled
 export function similarTables({ name, fields, rows = 0, matches = [] }: NewTable, tables: Table[]): Similar[] {
   const heads = fields.map((f) => f.trim()).filter(Boolean), about = subject(name)
   const found = tables.filter(proper).flatMap((t) => {
-    const map = pair(heads, t), own = t.fields.filter((f) => !f.primaryKey).map((f) => f.name), hit = [...map.values()]
+    const said = sameSubject(about, t), map = pair(heads, t, undefined, said === 1 ? about : undefined), own = t.fields.filter((f) => !f.primaryKey).map((f) => f.name), hit = [...map.values()]
     const mine = sum([...map.keys()].map((i) => heads[i]!)) / (sum(heads) || 1), theirs = sum(hit) / (sum(own) || 1)
-    const said = sameSubject(about, t), m = matches.find((x) => x.table === t.name)
+    const m = matches.find((x) => x.table === t.name)
     const one = (why: Similar['why'], score: number, all = hit) => [{ score, similar: { table: t.name, why, fields: all, known: m?.known ?? 0 } }]
     const what = thingOf(t), core = !what || hit.includes(what)
     const placed = m?.map.filter((f) => f !== null) ?? []
     if (m && m.score >= GOOD_FIT && m.known * 3 >= rows && rows && placed.length * 2 >= heads.length) return one('rows', 3 + m.known / rows, placed)
-    if (said === 1 && (heads.length < 2 || mine >= 0.3)) return one(heads.length > 1 && mine >= 0.6 ? 'fields' : 'name', 2 + mine)
+    // 名稱說的是同一件事，欄位只要有一點對得上；完全對不上才是另一種。
+    if (said === 1 && (heads.length < 2 || mine >= 0.15)) return one(heads.length > 1 && mine >= 0.6 ? 'fields' : 'name', 2 + mine)
     // 每月一份的檔案換了檔名，欄位一模一樣。
     if (heads.length > 2 && core && heads.every((h) => own.includes(h)) && (said !== -1 || theirs >= 0.4)) return one('fields', 1 + theirs)
     if (said === 0.5 && core && hit.length > 1 && mine >= 0.6) return one('fields', 1 + mine)

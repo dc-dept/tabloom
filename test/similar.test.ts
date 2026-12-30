@@ -5,6 +5,7 @@ import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/roles.ts'
 import { EXAM, PRACTICE } from '../ux/similar/cases.ts'
+import { OTHERS } from '../ux/similar/others.ts'
 import { COMPANY, measure } from '../ux/similar/run.ts'
 
 // 建新表以前，先說已經有類似的表。
@@ -49,6 +50,9 @@ test('考題：該提醒的提醒，不該的不吵', () => {
   expect([practice.missed, practice.wrong]).toEqual([[], []])
   expect(exam.wrong).toEqual([])
   expect(exam.missed.length).toBeLessThan(3)
+  const others = measure(OTHERS)
+  expect(others.wrong).toEqual([])
+  expect(others.missed.length).toBeLessThan(6)
 })
 
 test('名稱說的是什麼：拿掉年份、版本、部門，以及清單、名冊這種字', () => {

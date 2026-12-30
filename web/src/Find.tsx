@@ -52,23 +52,23 @@ export function Find({ db, tables, start, manager, onText, onShow, onAsk }: {
     <section className="find" aria-label="找所有表格">
       <header className="table-head">
         <h1>找所有表格</h1>
-        <input ref={input} type="search" autoFocus maxLength={200} aria-label="在所有表格裡找" value={text} placeholder="人名、編號、電話，記得一部分就可以" onChange={(e) => { setText(e.target.value); setNear(false) }} />
+        <input ref={input} type="search" autoFocus maxLength={200} aria-label="在所有表格裡找" value={text} placeholder="人名、編號、電話或表格名稱" onChange={(e) => { setText(e.target.value); setNear(false) }} />
         <Hint>一次找遍你看得到的 {tables.length} 張表。用空格隔開幾個詞，會找同時有這些詞的那一筆。</Hint>
       </header>
       <div className="find-body" aria-live="polite" aria-busy={busy}>
         {error && <p className="error" role="alert">{error}</p>}
         {done && <Hint className="notice" role="status">{done.text}。{done.undo && <button className="link" onClick={() => { const { undo } = done; setDone(null); undo!().then(() => { setDone({ text: '已復原', undo: null }); setVersion((n) => n + 1) }, (e: Error) => setError(e.message)) }}>復原</button>}</Hint>}
         {busy && <p className="find-busy" role="status">正在找「{typed}」…</p>}
-        {typed && found && <Results key={found.text} onChanged={(text, undo) => { setDone({ text, undo }); setVersion((n) => n + 1) }} db={db} tables={tables} manager={manager} {...found} onShow={onShow} onAsk={onAsk} onNear={() => setNear(true)} onOnly={(t) => { setText(t); input.current!.focus() }} />}
         {locked.length > 0 && <div className="similar" role="status"><Locked list={locked} /></div>}
+        {typed && found && <Results key={found.text} onChanged={(text, undo) => { setDone({ text, undo }); setVersion((n) => n + 1) }} db={db} tables={tables} manager={manager} {...found} locked={locked.length > 0} onShow={onShow} onAsk={onAsk} onNear={() => setNear(true)} onOnly={(t) => { setText(t); input.current!.focus() }} />}
         {(!typed || typed === start.trim() && found) && <Shelf db={db} tables={tables} />}
       </div>
     </section>
   )
 }
 
-function Results({ db, tables, manager, text, near, result, onShow, onAsk, onNear, onOnly, onChanged }: {
-  db: string; tables: Table[]; manager: string | null; text: string; near: boolean; result: FindResult
+function Results({ db, tables, manager, text, near, result, locked, onShow, onAsk, onNear, onOnly, onChanged }: {
+  db: string; tables: Table[]; manager: string | null; text: string; near: boolean; result: FindResult; /** 上面已經列出沒有開放給他的表。 */ locked: boolean
   onShow: (table: string, search: string) => void; onAsk: (question: string) => void; onNear: () => void; onOnly: (text: string) => void
   onChanged: (text: string, undo: (() => Promise<void>) | null) => void
 }) {
@@ -100,7 +100,8 @@ function Results({ db, tables, manager, text, near, result, onShow, onAsk, onNea
         <div className="notice warn" role="status"><strong>沒有一筆符合「{short[0]!.word}」。</strong>下面是不看這個詞找到的。
           {maybe.length > 0 && <p className="find-tables">也許是指：{maybe.map((m) => <button key={m} onClick={() => onOnly(`${short[0]!.rest} ${m}`)}>{m}</button>)}</p>}</div>
       )}
-      {!all.length && !named.length && (
+      {!all.length && !named.length && locked && <Hint role="status">你看得到的表裡沒有「{text}」。</Hint>}
+      {!all.length && !named.length && !locked && (
         <div className="find-none" role="status">
           {short.length > 0 ? (
             <><h2>沒有一筆同時有{searchTerms(text).map((t) => `「${t}」`).join('和')}</h2><p>少看一個詞的話：</p>

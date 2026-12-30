@@ -2,6 +2,7 @@ import { similarTables } from '../../shared/similar.ts'
 import type { Field, Table } from '../../shared/types.ts'
 import { TABLES } from '../big.ts'
 import { EXAM, PRACTICE, type Case } from './cases.ts'
+import { OTHERS } from './others.ts'
 
 const ready = { views: [], rules: [], marks: [], primaryKey: 'id', can: { insert: true, update: true, delete: true, alter: true } }
 export const COMPANY = TABLES.map((t) => ({ ...ready, name: t.name, labelField: t.columns[0]![0],
@@ -20,7 +21,7 @@ export function measure(cases: Case[], tables = COMPANY): Score {
 }
 
 if (import.meta.main) {
-  for (const [title, cases] of [['練習', PRACTICE], ...(process.argv.includes('--exam') ? [['正式', EXAM] as const] : [])] as const) {
+  for (const [title, cases] of [['練習', PRACTICE], ...(process.argv.includes('--exam') ? [['正式', EXAM] as const, ['別人出的', OTHERS] as const] : [])] as const) {
     const s = measure([...cases])
     console.log(`${title}：${s.asked} 題，漏掉 ${s.missed.length}／${s.due}，多報或報錯 ${s.wrong.length}／${s.asked}`)
     for (const l of s.missed) console.log('  漏  ', l)

@@ -43,7 +43,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
   const amount = table?.fields.find((f) => f.kind === 'number' && !f.primaryKey)
   const examples = !table ? [] : [choice ? `${choice.name}是${choice.options![0]}的${table.name}有哪些？` : `${table.name}總共幾筆？`, choice && amount && `每個${choice.name}的${amount.name}加起來各是多少？`].filter((e) => typeof e === 'string')
   const find: (Guide | false)[] = !table ? [] : [
-    { title: '不知道在哪張表', open: { action: 'find', label: '找所有表格' }, steps: [`${side}「找所有表格」，打人名、編號或電話的一部分，會一次找遍你看得到的每張表。`, '字聽錯或打錯也沒關係，沒有一模一樣的時候會列出很像的。', '按結果就打開那一筆；按瀏覽器的「上一頁」回到剛才的結果。', `常常要看的，打開後按「☆ 釘選」，就會一直留在${list}；最近看過的在這一頁，還沒打字時會列出來。`] },
+    { title: '不知道在哪張表', open: { action: 'find', label: '找所有表格' }, steps: [`${side}「找所有表格」，打人名、編號、電話或表格名稱，會一次找遍你看得到的每張表；還沒開放給你的，會說有這張、找誰開放。`, '字聽錯或打錯也沒關係，沒有一模一樣的時候會列出很像的。', '按結果就打開那一筆；按瀏覽器的「上一頁」回到剛才的結果。', `常常要看的，打開後按「☆ 釘選」，就會一直留在${list}；最近看過的在這一頁，還沒打字時會列出來。`] },
     {
       title: '找一筆資料', also: '分機 電話 查詢 搜尋', point: '.search',
       steps: ['在「搜尋這張表」打幾個字，不必打完整。', '找到太多時，用空格隔開幾個詞，例如「採購 陳」；超過 20 筆時，上面還會列出可以按的條件。', cards ? '點一下那張卡片，看完整的內容。' : editable ? '按那一列最左邊的「打開」，看完整的內容。' : '點一下那一列，看完整的內容。'],
