@@ -11,7 +11,12 @@ function add(event: string, n: number, seconds: number) {
   const now = waiting.get(event) ?? { event, n: 0, seconds: 0 }
   waiting.set(event, { event, n: now.n + n, seconds: now.seconds + seconds })
 }
-export const used = (event: string) => add(event, 1, 0)
+/** 用到某個功能時也說一聲，第一次用的人才看得到相關的導讀。 */
+export const USED = 'tabloom:used'
+export const used = (event: string) => {
+  add(event, 1, 0)
+  if (!touring.now) dispatchEvent(new CustomEvent(USED, { detail: event }))
+}
 
 let screen = ''
 export const currentScreen = () => screen

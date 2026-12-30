@@ -176,7 +176,8 @@ function TourCard({ step, busy, n, of, name, no, next: following, onGo, onNext, 
     follow()
     return () => cancelAnimationFrame(frame)
   }, [step, busy])
-  const forward = () => { if (!busy) (last ? following ? onNext : onDone : () => onGo(n + 1))() }
+  // 走完一章就停，要不要看下一章由人自己決定。
+  const forward = () => { if (!busy) (last ? onDone : () => onGo(n + 1))() }
   return (
     <dialog ref={dialog} className="tour" aria-label="系統導讀" aria-busy={busy} onCancel={(e) => { e.preventDefault(); onEnd() }}
       onKeyDown={(e) => { e.nativeEvent.stopPropagation(); if (busy) return; if (e.key === 'ArrowRight' && !last) onGo(n + 1); else if (e.key === 'ArrowLeft' && n > 0) onGo(n - 1) }}>
@@ -190,11 +191,11 @@ function TourCard({ step, busy, n, of, name, no, next: following, onGo, onNext, 
         </div>
         <div className="tour-foot">
           <span className="hint">{n + 1} / {of}</span>
-          {last && following ? <button className="link" disabled={busy} onClick={onDone}>先到這裡</button> : !last && <button className="link" onClick={onEnd}>跳過</button>}
+          {!last && <button className="link" onClick={onEnd}>跳過</button>}
           {n > 0 && <button disabled={busy} onClick={() => onGo(n - 1)}>上一步</button>}
-          <button ref={next} className="primary" onClick={forward}>{!last ? '下一步' : following ? '下一章' : '走完了'}</button>
+          <button ref={next} className="primary" onClick={forward}>{last ? '走完了' : '下一步'}</button>
         </div>
-        {last && following ? <p className="hint">下一章是「{following}」。</p> : n === 0 && no === 1 && <p className="hint">跳過也沒關係，按「怎麼用」就能再看。</p>}
+        {last && following ? <button className="link tour-more" disabled={busy} onClick={onNext}>接著看「{following}」</button> : n === 0 && no === 1 && <p className="hint">跳過也沒關係，按「怎麼用」就能再看。</p>}
       </div>
     </dialog>
   )
