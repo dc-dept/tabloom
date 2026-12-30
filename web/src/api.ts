@@ -1,6 +1,6 @@
 import type { AcrossConfig, AcrossGroups, AcrossPage } from '../../shared/across.ts'
 import { createContext, useContext } from 'react'
-import type { Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion } from '../../shared/types.ts'
+import type { Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, Here, Other, Commenter, CommentTo, Mention, RowComment, WatchList, WatchMail, WatchNews, SavedQuestion } from '../../shared/types.ts'
 
 import type { Brand, Display } from '../../shared/theme.ts'
 import type { About, AboutInput, Asked, DbState, Policy, Registry } from '../../shared/registry.ts'
@@ -352,6 +352,12 @@ export const databaseApi = (db: string) => {
     pinTable: (table: string, on: boolean) => request<object>('PUT', at('tables', table, 'pin'), { on }),
     fold: (groups: string[]) => request<object>('PUT', at('folded'), { groups }),
     sawView: (table: string, view: string | null) => request<object>('PUT', at('tables', table, 'last'), { view }),
+    /** 我訂閱的，以及訂閱的東西從上次看過之後別人改了什麼。 */
+    watches: () => request<WatchList>('GET', at('watches')),
+    watch: (table: string, row: string | null, mail?: WatchMail) => request<object>('PUT', at('watches'), { table, row, mail, timeZone: clock().timeZone }),
+    unwatch: (id: string) => request<object>('DELETE', at('watches', id)),
+    watched: () => request<WatchNews[]>('GET', at('watched')),
+    sawWatched: (items: { id: string; at: string }[]) => request<object>('POST', at('watched', 'seen'), { items }),
     /** 我的 AI 對可疑的資料提的建議，每張表一組。 */
     suggestions: () => request<Record<string, Suggestion[]>>('GET', at('suggestions')),
     settle: (table: string, keys: string[], undo = false) => request<object>('POST', at('tables', table, 'settle'), { keys, undo }),

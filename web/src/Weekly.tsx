@@ -11,7 +11,7 @@ import { MyEmail } from './marks.ts'
 const FEW = 5
 const day = (iso: string) => `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`
 const short = (email: string) => email.split('@')[0]
-const count = ({ added, changed, removed }: WeekTable) => [added && `新增 ${added.toLocaleString()} 筆`, changed && `修改 ${changed.toLocaleString()} 筆`, removed && `刪除 ${removed.toLocaleString()} 筆`].filter(Boolean).join('、')
+export const count = ({ added, changed, removed }: WeekTable) => [added && `新增 ${added.toLocaleString()} 筆`, changed && `修改 ${changed.toLocaleString()} 筆`, removed && `刪除 ${removed.toLocaleString()} 筆`].filter(Boolean).join('、')
 /** 所有表格合起來的筆數。 */
 const total = (tables: WeekTable[]) => count(tables.reduce((a, t) => ({ ...a, added: a.added + t.added, changed: a.changed + t.changed, removed: a.removed + t.removed })))
 
@@ -77,7 +77,7 @@ export function Weekly({ db, owner, tables, onSeen }: { db: string; /** 只有�
   )
 }
 
-function WeekCard({ db, table, week }: { db: string; table: Table; week: WeekTable }) {
+export function WeekCard({ db, table, week }: { db: string; table: Table; week: WeekTable }) {
   const [all, setAll] = useState(false)
   const me = useContext(MyEmail), who = (email: string) => (email === me ? '你' : short(email))
   if (week.tooMany) return <div className="todo-card"><h4>{table.name} <span className="hint">改得太多，沒有整理。請打開這張表，看「最近改了什麼」。</span></h4></div>

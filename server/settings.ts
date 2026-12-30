@@ -93,6 +93,8 @@ export async function ensureSettings(db: Db) {
     );
     create index if not exists history_row on tabloom.history (database_id, table_oid, row_id, id);
     create index if not exists history_at on tabloom.history (at);
+    -- 訂閱的人常常來問「這張表之後有沒有人改過」。
+    create index if not exists history_table_at on tabloom.history (database_id, table_oid, at);
     -- 給其他程式使用的 PostgreSQL 帳號；密碼不保存。
     create table if not exists tabloom.accounts (
       id bigint generated always as identity primary key,
@@ -599,6 +601,23 @@ export async function ensureSettings(db: Db) {
       name text,
       primary key (database_id, table_name)
     );
+    -- 每個人自己訂閱的表或某一筆（row_id 是 null 就是整張表）。只存訂了什麼，改了什麼用本人的權限從 history 現讀，見 watches.ts。
+    -- seen_at、mailed_at 之後的才算新的；sent_at 是上次寄信的時間；gone 和 comments 一樣，是那一筆刪除的時間。
+    create table if not exists tabloom.watches (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      user_id bigint not null references tabloom.users on delete cascade,
+      table_oid bigint not null,
+      row_id text,
+      mail text not null default 'no' check (mail in ('no', 'soon', 'day')),
+      zone text not null,
+      seen_at timestamptz not null default now(),
+      mailed_at timestamptz not null default now(),
+      sent_at timestamptz,
+      gone timestamptz
+    );
+    create index if not exists watches_user on tabloom.watches (user_id, database_id);
+    create index if not exists watches_row on tabloom.watches (database_id, table_oid, row_id);
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)

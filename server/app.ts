@@ -9,7 +9,7 @@ import type pg from 'pg'
 import { MAX_FILE } from '../shared/files.ts'
 import { MAX_READ } from '../shared/pictures.ts'
 import { CONVERTIBLE, isBorrowed, type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
-import type { Here, PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week, DeliveryPlan, CommentTo, SavedQuestion, AutomationConfig } from '../shared/types.ts'
+import type { Here, PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week, DeliveryPlan, CommentTo, SavedQuestion, AutomationConfig, WatchMail } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect, MAX_LINKS_BACK, MAX_LINKS_IN_ROW, hintFor, namesIn, reconnectField } from './connect.ts'
 import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
@@ -77,6 +77,7 @@ import { POLICY, SECRECY, type AboutInput, type DbState, type Policy } from '../
 import { Teams } from './teams.ts'
 import { Channels, Sender, type MailOptions, type Post } from './deliver.ts'
 import { Deliveries } from './deliveries.ts'
+import { Watches } from './watches.ts'
 import { Automations, type Actor, type Touched as Changed } from './automate.ts'
 import { Hooks, type Send } from './hooks.ts'
 import { SCREENS, type UsageItem } from '../shared/usage.ts'
@@ -268,6 +269,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
   const teams = new Teams(pool, secret, url, openAs, sender)
   const deliveries = new Deliveries(pool, url, openAs, sender, channels, history)
+  const watches = new Watches(pool, url, openAs, sender, history)
   const hooks = new Hooks(pool, secret, hookHosts, sendHook)
   const automations = new Automations(pool, history, hooks, async (db, user) => {
     const { pool: target, schema } = await databases.connect(db, user)
@@ -275,7 +277,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }, (db) => fresh.touch(db), async (target, cat, held, by) => { const ids: string[] = []; await tryHeld(by.database, held); await proposals.add(target, cat, held, by, ids); return ids })
   const memberKeys = new MemberKeys(pool, secret)
   const advice = new AdviceBook(pool, secret)
-  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await trash.purge(); await history.purge(); await comments.purge(); await usage.purge(); await registrar.purge(); await proposals.purge(); await automations.purge() }
+  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await trash.purge(); await history.purge(); await comments.purge(); await watches.purge(); await usage.purge(); await registrar.purge(); await proposals.purge(); await automations.purge() }
   await purgeAll()
   // 期限到了、公司帳號太久沒登入的，一小時整理一次；能不能用不必等整理。
   const purge = setInterval(() => { void databases.expire().catch(() => {}).then(() => databases.sync({})).catch(() => {}); purgeAll().catch(() => {}) }, 3_600_000).unref()
@@ -285,7 +287,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   // 剛啟動時先讓等著的人用。
   const firstLook = setTimeout(inspect, 30_000).unref(), nextLook = setInterval(inspect, 3_600_000).unref()
   let sending: Promise<unknown> | null = null
-  const notify = setInterval(() => { sending ??= Promise.allSettled([teams.tick(), deliveries.tick()]).finally(() => { sending = null }) }, 60_000).unref()
+  const notify = setInterval(() => { sending ??= Promise.allSettled([teams.tick(), deliveries.tick(), watches.tick()]).finally(() => { sending = null }) }, 60_000).unref()
   const deliver = setInterval(() => { hooks.tick().catch(() => {}) }, 60_000).unref()
   const { hostname: publicHost, protocol } = new URL(url)
   const secure = protocol === 'https:'
@@ -2223,6 +2225,37 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return {}
   })
 
+  // ---- 訂閱：別人改了就通知，只有本人看得到 ----
+
+  app.get<Params>('/api/databases/:db/watches', async (req) => {
+    const { target, cat } = await load(req)
+    return watches.list(target, cat, owner(req))
+  })
+
+  app.put<Params & { Body: { table: string; row: string | null; mail?: WatchMail; timeZone: string } }>('/api/databases/:db/watches',
+    { schema: { body: object({ table: name, row: { type: ['string', 'null'], maxLength: 300 }, mail: { type: 'string', enum: ['no', 'soon', 'day'] }, timeZone: name }, ['table', 'row', 'timeZone']) } },
+    async (req) => {
+      const { table, row, mail, timeZone } = req.body
+      const { target, cat } = await load(req)
+      await watches.set(target, cat, owner(req), { table, row, mail, zone: knownZone(timeZone) })
+      return {}
+    })
+
+  app.delete<{ Params: DatabaseParams & { id: string } }>('/api/databases/:db/watches/:id', { schema: { params: viewParams } }, async (req) => {
+    await databases.connect(req.params.db, req.me!.id)
+    await watches.remove(owner(req), req.params.id)
+    return {}
+  })
+
+  app.get<Params>('/api/databases/:db/watched', async (req) => {
+    await databases.connect(req.params.db, req.me!.id)
+    const pending = await watches.pending(owner(req))
+    return pending.length ? watches.news(await openAs(req.params.db, req.me!.id), owner(req), pending) : []
+  })
+
+  app.post<Params & { Body: { items: { id: string; at: string }[] } }>('/api/databases/:db/watched/seen', { schema: { body: object({ items: list(object({ id, at: { type: 'string', maxLength: 40 } }, ['id', 'at']), 200) }, ['items']) } },
+    async (req) => { await databases.connect(req.params.db, req.me!.id); await watches.seen(owner(req), req.body.items); return {} })
+
   // ---- 維護的人要處理的 ----
 
   app.post<{ Params: TableParams }>('/api/databases/:db/tables/:table/suspects', async (req) => {
@@ -2784,5 +2817,5 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       app.get('/', async (_req, reply) => reply.type('text/html; charset=utf-8').header('cache-control', 'no-cache').send(page))
     }
   }
-  return { app, auth, oidc, teams, registrar, deliveries, hooks }
+  return { app, auth, oidc, teams, registrar, deliveries, watches, hooks }
 }

@@ -1,7 +1,7 @@
 import { SidePins } from './Shelf.tsx'
 import { mergeText } from './MergeList.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Condition, Database, DatabaseContents, Me, OpenForm } from '../../shared/types.ts'
+import type { Condition, Database, DatabaseContents, Me, OpenForm, WatchNews } from '../../shared/types.ts'
 import { account, ApiContext, databaseApi, SIGNED_OUT, FOLLOWED } from './api.ts'
 import { useAiChanged, useAiChanges } from './ai.ts'
 import { Ask } from './Ask.tsx'
@@ -36,6 +36,7 @@ import { At, PictureViewer } from './pictures.tsx'
 import { PasteView } from './PasteView.tsx'
 import { Relations } from './Relations.tsx'
 import { Reminders, useDuties } from './Reminders.tsx'
+import { WatchDialog, WatchedDialog } from './Watches.tsx'
 import { AutomatedNote } from './AutomationDialog.tsx'
 import { AccountsDialog } from './AccountsDialog.tsx'
 import { MyKeysDialog, ReviewDialog } from './MyKeysDialog.tsx'
@@ -94,7 +95,7 @@ export function App() {
   return <Workspace key={me.id} me={me} company={company} onSignOut={() => setMe(null)} />
 }
 
-type Modal = 'display' | 'brand' | 'about' | 'groups' | 'askMore' | 'backup' | 'feedback' | 'usage' | 'add' | 'members' | 'credentials' | 'accounts' | 'myKeys' | 'rename' | 'remove' | 'users' | 'newTable' | 'plan' | 'import' | 'templates'
+type Modal = 'display' | 'brand' | 'about' | 'groups' | 'askMore' | 'backup' | 'feedback' | 'usage' | 'add' | 'members' | 'credentials' | 'accounts' | 'myKeys' | 'rename' | 'remove' | 'users' | 'newTable' | 'plan' | 'import' | 'templates' | 'watches'
 
 function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSignOut: () => void }) {
   const place = usePlace()
@@ -237,8 +238,10 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
   const startHome = () => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); go(id) }
   /** 手機下面放最近用的兩張表；位置照原本的順序，才不會每次換地方。 */
   const near = [...new Set([...openedTables(current?.tables ?? []), ...current?.tables ?? []])].slice(0, homely ? 2 : 1), nearby = (current?.tables ?? []).filter((t) => near.includes(t))
+  /** 正在看訂閱的哪一則改了什麼。 */
+  const [watched, setWatched] = useState<WatchNews | null>(null)
   const duties = useDuties(api, current, waiting, (c) => { setListOpen(false); setReviewing(c.id) }, (r) => { setListOpen(false); go(id, r.table, r.view) },
-    (t, row) => { setListOpen(false); location.hash = new URL(linkTo(id!, t, row)).hash })
+    (t, row) => { setListOpen(false); location.hash = new URL(linkTo(id!, t, row)).hash }, (n) => { setListOpen(false); setWatched(n) })
   const finding = place.find !== undefined && !!current?.tables.length && !greeting && !pasting && !asking && !relating
   const keeps = !!current?.tables.some((t) => t.can.update)
   const doing = place.todo !== undefined && keeps && !greeting && !pasting && !asking && !relating
@@ -351,6 +354,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
             {ready && database?.owner && <button className="find-button" onClick={() => { setInviting(undefined); setModal('members') }}>邀請同事、設定權限{database.asking > 0 && <span className="count" title={`${database.asking} 個人申請使用`}>{database.asking}</span>}</button>}
             <SideMenu name={me.email} label={`你的帳號與設定（${me.email}）`} use="account" face={me.email}>
               {ready && !!current?.tables.length && <MenuItem text={aiUsed ? '我的 AI 做了什麼' : '讓我的 AI 幫忙'} hint={aiUsed ? undefined : '讓你的 AI 助理查資料、修改或建表'} onClick={() => setModal('myKeys')} />}
+              {ready && !!current?.tables.length && <MenuItem text="我的訂閱" hint="哪些表或哪一筆改了要通知你、要不要寄信" onClick={() => setModal('watches')} />}
               <MenuItem text="顯示方式" hint="深色、字的大小、每一列多高" onClick={() => setModal('display')} />
               <MenuItem text="給意見" onClick={() => setModal('feedback')} />
               {me.admin && <>
@@ -437,6 +441,8 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
         <AutomatedNote key={`a${id}`} db={id ?? ''} />
         {help && current && <Help database={database!} table={helped} view={table && !homing && !away ? view?.kind : undefined} canCreate={current.canCreateTables} admin={me.admin} small={small} onExpand={() => setSmall(false)} onPoint={point} onOpen={openFromHelp} onClose={() => setHelp(false)} />}
         {modal === 'add' && <AddDatabaseDialog onClose={close} onAdded={async (d) => { await reloadDatabases(); go(d.id) }} />}
+        {modal === 'watches' && <WatchDialog db={id!} table={null} onClose={close} />}
+        {watched && current?.tables.some((t) => t.name === watched.table) && <WatchedDialog db={id!} table={current.tables.find((t) => t.name === watched.table)!} item={watched} onClose={() => setWatched(null)} />}
         {modal === 'display' && <DisplayDialog onClose={close} />}
         {modal === 'brand' && <BrandDialog onClose={close} />}
         {modal === 'about' && <AboutDialog database={database!} onChanged={async () => { await reloadDatabases(); setDecided((n) => n + 1) }} onClose={close} />}

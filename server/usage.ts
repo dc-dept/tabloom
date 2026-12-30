@@ -28,6 +28,7 @@ const DONE: Record<string, string | ((body: any) => string | null)> = {
   [`POST ${TABLE}/check`]: 'confirm',
   'PUT /api/databases/:db/views/:id/teams': 'teams',
   'PUT /api/databases/:db/deliveries/:what': 'delivery',
+  'PUT /api/databases/:db/watches': 'watch',
   'POST /api/databases/:db/members': 'invite',
   'POST /api/databases/:db/ask': 'ask',
   [`POST ${TABLE}/query`]: (b) => (b.search?.trim() && !b.offset ? 'search' : null),

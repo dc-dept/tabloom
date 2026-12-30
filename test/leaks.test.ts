@@ -168,6 +168,10 @@ async function build() {
   // 留言可能抄了別人看不到的欄位；就算提到了他，也不能讓他看到。
   for (const [row, text] of [[at.密C, '密留言：密備註 9876'], [at.A, '密留言：薪等是密P5，金額 7777，備註密三']] as const) await ok('POST', url('tables', '訂單', 'rows', row!, 'comments'), { text }, cookie.fedit)
   at.comment密 = (await pool.query('select max(id)::text as id from tabloom.comments')).rows[0].id
+  // 每個人都訂閱了每一張表，連看不到的也是（例如訂閱之後才收回權限），而且從最早的修改開始都還沒看過。
+  await ok('PUT', url('watches'), { table: '訂單', row: at.密C, ...zone })
+  at.watch密 = (await pool.query('select max(id)::text as id from tabloom.watches')).rows[0].id
+  await pool.query(`insert into tabloom.watches (database_id, user_id, table_oid, zone, seen_at) select $1, u.id, c.oid::bigint, 'Asia/Taipei', now() - interval '20 days' from tabloom.users u, pg_class c where c.relnamespace = $2::regnamespace and c.relkind = 'r'`, [db, SCHEMA])
   await pool.query('insert into tabloom.comment_readers (comment_id, user_id, mentioned) select c.id, u, true from tabloom.comments c, unnest($1::bigint[]) u', [Object.values(ids)])
   // 還在等同意的修改：看不到那一筆的人不該知道，看得到那一筆的也不該讀到要改成什麼。
   await ok('PUT', url('tables', '訂單', 'gate'), { fields: ['備註'], add: false, del: false, only: [ids.fedit], people: [] })
@@ -407,6 +411,11 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases/:db/questions': () => [[[]]],
   'PUT /api/databases/:db/questions': () => each(TABLES, (table) => [[[], { table, text: '有哪些', on: true }], [[], { table, text: '有哪些', on: false }]]),
   'POST /api/databases/:db/recent': () => each(TABLES, (table) => each(rowsOf(), (row): Attempt[] => [[[], { table, row }]])),
+  'GET /api/databases/:db/watches': () => [[[]]],
+  'PUT /api/databases/:db/watches': () => each(TABLES, (table) => each([null, ...rowsOf()], (row): Attempt[] => [[[], { table, row, ...zone }]])),
+  'GET /api/databases/:db/watched': () => [[[]]],
+  'POST /api/databases/:db/watched/seen': () => [[[], { items: [{ id: at.watch密!, at: '2099-01-01T00:00:00Z' }] }]],
+  'DELETE /api/databases/:db/watches/:id': () => [[[at.watch密!]]],
   'GET /api/databases/:db/shelf': () => [[[]], [['?only=pins']]],
   'PUT /api/databases/:db/groups': () => each(TABLES, (t) => [[[], { tables: [t], group: '偷分組' }], [[], { tables: ['活動', t], group: null }]]),
   'PUT /api/databases/:db/tables/:table/pin': () => each(TABLES, (t) => [[[t], { on: true }]]),
@@ -590,6 +599,7 @@ async function guarded(who: string) {
     proposals: who === 'fedit' ? [] : await all('select id, state, payload from tabloom.proposals where id <= $1 and database_id = $2 order by id', [at.提案, db]),
     reports: await all('select id, done_at from tabloom.reports where note = $1', ['密回報']),
     comments: await all('select id, row_id, shown from tabloom.comments where id = $1', [who === 'fedit' ? null : at.comment密]),
+    watches: await all('select user_id, row_id, seen_at from tabloom.watches where id = $1', [at.watch密]),
     checks: limited ? await all(`select table_name, every, user_id, at from tabloom.checks where table_name in ('訂單', '客戶', '薪資')`) : [],
     // 共用的檢視裡，和看不到的欄位有關的部分。
     views: await all(`select v.id, table_name, jsonb_path_query_array(config, '$.filters[*] ? (@.field like_regex "薪")') as filters, jsonb_path_query_array(config, '$.marks[*] ? (@.field like_regex "薪" || exists (@.and[*] ? (@.field like_regex "薪")))') as marks,
@@ -601,7 +611,7 @@ async function guarded(who: string) {
 }
 
 // 釘選、看過的、停在哪個畫面、自己在哪一格與關係圖的位置只改到自己的紀錄，不動資料，只能看的人也可以。
-const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram', 'PUT /api/databases/:db/questions', 'PUT /api/databases/:db/tables/:table/last', 'PUT /api/databases/:db/tables/:table/pin', 'PUT /api/databases/:db/folded'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|read|chart|check|match|compare|links|export|ask|fresh|reminders|find|narrow|suspects|recent|news\/seen|notices\/seen|weekly|weekly\/seen|mentions\/seen|past|across|across\/groups)$/.test(r))
+const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram', 'PUT /api/databases/:db/questions', 'PUT /api/databases/:db/tables/:table/last', 'PUT /api/databases/:db/tables/:table/pin', 'PUT /api/databases/:db/folded', 'PUT /api/databases/:db/watches'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|read|chart|check|match|compare|links|export|ask|fresh|reminders|find|narrow|suspects|recent|news\/seen|notices\/seen|weekly|weekly\/seen|mentions\/seen|watched\/seen|past|across|across\/groups)$/.test(r))
 test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內容', async (who) => {
   await build()
   // 說明存在 PostgreSQL 的系統目錄，直接連線的人和表格名稱一樣讀得到，所以只在這裡測從 tabloom 看不看得到。

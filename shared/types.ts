@@ -1298,6 +1298,14 @@ export interface AutomationCheck { seenBy: string[]; now: number; sample: { labe
 export interface Automated { name: string; made?: { table: string; ids: string[] }; /** 通知了幾個人。 */ told: number; /** 要通知的就是改的人自己。 */ self?: true; /** 有幾筆會通知其他系統。 */ sent?: number; note?: string }
 export interface Notice { id: string; /** 看不到條件用的欄位時是 null。 */ name: string | null; table: string; row: string; label: string; by: string | null; at: string }
 
+/** 訂閱之後要不要寄信：不寄、改了就寄（一小時最多一封），或每天早上一封。 */
+export type WatchMail = 'no' | 'soon' | 'day'
+/** 自己訂閱的一張表，或其中一筆。label 是 null 表示那一筆已經刪除，或現在看不到。 */
+export interface Watch { id: string; table: string; row: string | null; label: string | null; mail: WatchMail }
+export interface WatchList { /** 能不能寄信。 */ mail: boolean; watches: Watch[] }
+/** 訂閱的東西從上次看過之後，別人改了什麼；at 是算到什麼時候。 */
+export interface WatchNews { id: string; table: string; row: string | null; label: string | null; at: string; news: WeekTable }
+
 /** 能用來判斷「變成」的欄位：內容存在這張表，由人填的。 */
 export const canTrigger = (f: Field) => !f.readonly && !f.primaryKey && !isBorrowed(f) && !f.via && !f.formula && OPS[f.kind].length > 0 && f.kind !== 'other' && f.kind !== 'masked'
 /** 能送給其他系統的欄位。 */
