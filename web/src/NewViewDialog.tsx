@@ -7,6 +7,7 @@ import { totalLabel } from './format.ts'
 import { starterTiles, withChart } from './Overview.tsx'
 import { DONE, ENDS, happened, isMoney, isTotal, PLANNED, PICTURES, spentFirst, STARTS, WHO } from './names.ts'
 import { LAYOUTS } from './layouts.ts'
+import { endOf, startOf, usableFor } from './fits.ts'
 import { Between, Chart } from './Chart.tsx'
 import { Dialog } from './ui.tsx'
 
@@ -17,7 +18,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
 }) {
   const api = useApi()
   const layout = LAYOUTS[kind]!
-  const usable = table.fields.filter((f) => layout.kinds.includes(f.kind) && !(f.primaryKey && f.readonly)).toSorted((a, b) => layout.kinds.indexOf(a.kind) - layout.kinds.indexOf(b.kind))
+  const usable = usableFor(layout.kinds, table)
   const [typed, setName] = useState<string | null>(null)
   // 名稱看得出來的先選好：從哪天開始、到哪天結束、哪一欄是圖片。
   const named = (fields: Field[], words: RegExp) => fields.find((f) => words.test(f.name))
@@ -29,7 +30,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
   const amounts = table.fields.filter((f) => canChartTotal(f) && isMoney(f) && !/單價/.test(f.name)), plan = amounts.find((f) => PLANNED.test(f.name)), actual = amounts.find((f) => !PLANNED.test(f.name))
   /** 沒有指定要畫什麼、又有日期時，先選好預算和實際的比較。 */
   const pair = kind === 'chart' && !wanted && measure === undefined && !config.group && dated && plan && actual
-  const guess = kind === 'chart' ? usable.find((f) => f.name === config.group) ?? (sum && dated) ?? sorts[0] ?? dated ?? usable.find((f) => f.name !== table.labelField) ?? usable[0] : kind === 'timeline' ? named(usable, STARTS) ?? usable.find((f) => !ENDS.test(f.name)) ?? usable[0] : kind === 'calendar' ? named(usable, STARTS) ?? usable[0] : kind === 'gallery' ? named(usable, PICTURES) : kind === 'kanban' ? usable.find((f) => f.name === config.group) ?? named(usable, /狀態|進度|階段/) ?? usable[0] : usable[0]
+  const guess = kind === 'chart' ? usable.find((f) => f.name === config.group) ?? (sum && dated) ?? sorts[0] ?? dated ?? usable.find((f) => f.name !== table.labelField) ?? usable[0] : kind === 'timeline' ? startOf(usable) : kind === 'calendar' ? named(usable, STARTS) ?? usable[0] : kind === 'gallery' ? named(usable, PICTURES) : kind === 'kanban' ? usable.find((f) => f.name === config.group) ?? named(usable, /狀態|進度|階段/) ?? usable[0] : usable[0]
   const [by, setBy] = useState(wanted ?? guess?.name ?? (layout.free !== undefined ? '' : table.can.alter && layout.starter ? NEW : ''))
   // 好幾欄都能放照片時，先選放得最多的，不然建好整頁都沒有照片。
   const pictures = kind === 'gallery' && !wanted ? usable.filter((f) => f.kind === 'image' || PICTURES.test(f.name)) : [], several = pictures.length > 1 ? pictures.map((f) => f.name).join('\n') : ''
@@ -46,7 +47,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
   }, [api, table.name, several])
   const ends = kind === 'timeline' ? usable.filter((f) => f.name !== by) : []
   const [endPicked, setEnd] = useState<string | null>(null)
-  const end = endPicked ?? (by === NEW ? NEW : (named(ends, ENDS) ?? ends[0])?.name ?? '')
+  const end = endPicked ?? (by === NEW ? NEW : endOf(ends)?.name ?? '')
   // 通常想看的是誰的時間撞在一起，有負責人就先依他排。
   const lanes = kind === 'timeline' ? table.fields.filter((f) => ['select', 'person', 'link'].includes(f.kind) && f.name !== table.labelField) : []
   const [lane, setLane] = useState((lanes.find((f) => f.kind === 'person') ?? named(lanes, WHO))?.name ?? '')

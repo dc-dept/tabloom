@@ -18,8 +18,8 @@ export function OnlyMe({ checked, onChange }: { checked: boolean; onChange: (min
 }
 
 /** 把目前的篩選與排序存起來；不能更動大家畫面的人，只能存給自己。 */
-export function SaveViewDialog({ shared, onClose, onSubmit }: { shared: boolean; onClose: () => void; onSubmit: (name: string, mine: boolean, first: boolean) => Promise<void> }) {
-  const [name, setName] = useState('')
+export function SaveViewDialog({ shared, initial = '', onClose, onSubmit }: { shared: boolean; /** 先取好的名稱。 */ initial?: string; onClose: () => void; onSubmit: (name: string, mine: boolean, first: boolean) => Promise<void> }) {
+  const [name, setName] = useState(initial)
   const [mine, setMine] = useState(!shared), [first, setFirst] = useState(false)
   const { error, busy, run } = useAction(() => onSubmit(name, mine, first && !mine), onClose)
   return (
