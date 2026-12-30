@@ -662,9 +662,10 @@ export async function groupTotals(db: Db, cat: Catalog, table: Table, q: Selecti
 }
 
 /** 各個提醒目前有幾筆；讀不到的欄位或已經不適用的條件就略過那個提醒。 */
-export async function countReminders(db: Db, cat: Catalog, viewer: Viewer): Promise<Reminder[]> {
+export async function countReminders(db: Db, cat: Catalog, viewer: Viewer, only?: string): Promise<Reminder[]> {
   const result: Reminder[] = []
   for (const table of cat.tables) {
+    if (only !== undefined && table.name !== only) continue
     for (const view of table.views.filter((v) => v.config.remind)) {
       try {
         const { params, from } = selection(cat, table, { ...view.config, search: '' }, viewer)

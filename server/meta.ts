@@ -330,7 +330,7 @@ export class Meta {
     const { rows } = await this.#db.query<{ table: string } & NonNullable<Table['check']>>(
       `select c.table_name as table, c.every, w.email as who, c.at, b.email as by, w.id = $2 as mine
          from tabloom.checks c join tabloom.databases d on d.id = c.database_id
-         join tabloom.users w on w.id = coalesce((select m.user_id from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = d.id and m.user_id = c.user_id and u.active), d.owner_id)
+         join tabloom.users w on w.id = coalesce((select m.user_id from tabloom.members m join tabloom.users u on u.id = m.user_id left join tabloom.shares s on s.id = m.share_id where m.database_id = d.id and m.user_id = c.user_id and u.active and coalesce(s.access, m.access) is distinct from 'view'), d.owner_id)
          left join tabloom.users b on b.id = c.by_id
         where c.database_id = $1`, [this.#database, this.#user])
     return rows
