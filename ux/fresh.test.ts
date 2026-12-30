@@ -112,7 +112,8 @@ test('同事加了一筆，左邊提醒的筆數也跟著變', { timeout: 30_000
     await page.bringToFront()
     await page.reload()
     const badge = page.locator('.reminders .badge')
-    await expect.poll(() => badge.innerText()).toBe('0')
+    // 整頁重新打開要一點時間，預設只等 1 秒。
+    await expect.poll(() => badge.innerText(), { timeout: 5000 }).toBe('0')
     await page.waitForTimeout(800)
     // 用不會觸發「切回視窗就重算」的方式改，才測得到定期看的那一段。
     await send(colleague, 'rows', { values: { 名稱: '要處理的' } })

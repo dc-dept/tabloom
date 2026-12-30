@@ -46,6 +46,8 @@ export async function follow(p: Page, way: Move[], done: () => Promise<boolean>)
     if (!await ring.count()) continue
     const at = await ring.evaluate((e) => ({ tag: e.tagName, label: (e as HTMLInputElement).labels?.[0]?.textContent ?? e.getAttribute('aria-label') ?? '', text: e.textContent ?? '', html: e.outerHTML.slice(0, 300) })).catch(() => null)
     if (!at) continue
+    // 等的時候可能剛好打勾了，圈的就是下一步的，不能替它按。
+    if (await done()) return
     // 按了還沒反應就再等一下，不連按。
     if (at.html === last && same++ < 6) { await p.waitForTimeout(150); continue }
     last = at.html; same = 0
