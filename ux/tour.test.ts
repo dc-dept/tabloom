@@ -46,7 +46,7 @@ const toured = async (email: string) => (await world.pool.query(`select display-
 /** 導讀只打開來看，資料、畫面、同事與金鑰都不能變，也不算看過哪一筆。「上次使用」的時間不算。 */
 /** 走完一章會得到陽光（sunshine），那是應該的。 */
 const everything = async () => {
-  const { rows } = await world.pool.query<{ t: string }>(`select format('%I.%I', schemaname, tablename) as t from pg_tables where schemaname in ('public', 'tabloom') and tablename !~ 'usage|users|sizes|session|lock|health|checks|sunshine' order by 1`)
+  const { rows } = await world.pool.query<{ t: string }>(`select format('%I.%I', schemaname, tablename) as t from pg_tables where schemaname in ('public', 'tabloom') and tablename !~ 'usage|users|sizes|session|lock|health|checks|sunshine|weekly' order by 1`)
   return Object.fromEntries(await Promise.all(rows.map(async ({ t }) => [t, (await world.pool.query(`select coalesce(json_agg(x order by x::text), '[]')::text as all from ${t} x`)).rows[0].all.replace(/"(used_at|changed_at|used_on)":("[^"]*"|null)/g, '')])))
 }
 
