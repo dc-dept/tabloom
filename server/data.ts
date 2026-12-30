@@ -18,7 +18,7 @@ export interface Reader {
   write?: boolean
 }
 
-export interface TableInput { name: string; fields: { name: string; kind: string; options?: string[]; linkTable?: string }[] }
+export interface TableInput { name: string; fields: { name: string; kind: string; options?: string[]; linkTable?: string }[]; evenIfSimilar?: boolean }
 /** 用某一把金鑰能做的事。沒有勾選的，呼叫了會被拒絕。 */
 export interface Caller {
   can: { write: boolean; create: boolean; /** 查以前改過什麼。 */ history: boolean }
@@ -403,6 +403,7 @@ export const tableInput = { type: 'object', additionalProperties: false, require
     options: { type: 'array', maxItems: 100, items: { type: 'string', maxLength: 200 }, description: '單選與複選的選項' },
     linkTable: { type: 'string', maxLength: 200, description: 'link 與 links 要連到哪一張表' },
   } } },
+  evenIfSimilar: { type: 'boolean', description: '已經有類似的表，而且對方看過後仍然要另外建時才寫 true' },
 } }
 const inTable = (schema: ReturnType<typeof rowsInput>) => ({ ...schema, properties: { table, ...schema.properties }, required: ['table', 'rows'] })
 
@@ -440,7 +441,7 @@ export const TOOLS: Tool[] = [
   { name: 'update_rows', title: '修改資料', needs: 'write', description: '修改現有的資料，只寫要改的欄位；會蓋掉那幾格原本的內容，本人可以在 tabloom 復原，不會刪除資料。只在對話的人要求時使用；先用 query_table 查出 id，確認是哪幾筆。' + WAITS,
     inputSchema: inTable(rowsInput('update')), accepts: inTable(rowsInput('update', true)),
     run: (c, { table, rows, original }: { table: string; rows: RowInput[]; original?: string }) => c.save(table, 'update', rows, original) },
-  { name: 'create_table', title: '建立新表', needs: 'create', description: '建立一張新的空白表格與它的欄位，不會動到原有的表格；建好後用 add_rows 放資料。只在對話的人要求時使用；先用 list_tables 確認沒有可以直接用的表。編號會自動產生，不必自己加。',
+  { name: 'create_table', title: '建立新表', needs: 'create', description: '建立一張新的空白表格與它的欄位，不會動到原有的表格；建好後用 add_rows 放資料。只在對話的人要求時使用；先用 list_tables 確認沒有可以直接用的表；已經有類似的時不會建立，會列在 similar，請先問對方。編號會自動產生，不必自己加。',
     inputSchema: tableInput, run: (c, a: TableInput) => c.create(a) },
   { name: 'list_doubts', title: '哪些資料可能有錯', needs: 'write', description: '列出本人能修改的表格裡，看起來打錯、漏填或重複的資料，以及為什麼可疑。只是和其他筆不一樣，不一定是錯的。本人要你幫忙檢查或整理有問題的資料時使用；接著到其他欄位、備註與相關的表格找依據，再用 suggest_fixes 提建議。',
     inputSchema: { type: 'object', additionalProperties: false, properties: { table: { ...table, description: '只看這張表；沒有寫就是全部' } } }, run: (c, a: { table?: string }) => c.doubts(a.table) },
@@ -470,7 +471,7 @@ export function openApi(url: string, can: Caller['can'] = { write: false, create
     components: { securitySchemes: { key: header ? { type: 'apiKey', in: 'header', name: header, description: '平台放的使用者的票' } : { type: 'http', scheme: 'bearer', description: '在 tabloom 建立的金鑰' } } },
     paths: {
       '/tables': { get: { ...about(tables), responses: responses({ tables: { type: 'array', items: { type: 'object' } }, filterOps: { type: 'object' } }) },
-        ...(can.create && { post: { ...about(create), requestBody: { required: true, content: json(tableInput) }, responses: responses({ table: { type: 'string' }, link: { type: 'string' }, message: { type: 'string' } }) } }) },
+        ...(can.create && { post: { ...about(create), requestBody: { required: true, content: json(tableInput) }, responses: responses({ table: { type: 'string' }, link: { type: 'string' }, message: { type: 'string' }, similar: { type: 'array', description: '已經有的類似的表；有列出時還沒有建立', items: { type: 'object' } } }) } }) },
       '/tables/{table}/query': { post: { ...about(query), parameters: [at('table', table)], requestBody: { required: true, content: json(queryInput(500)) },
         responses: responses({ summary: { type: 'string', description: '查的是什麼、共幾筆、這次列出幾筆' }, table: { type: 'string' }, link: { type: 'string' }, total: { type: 'integer', description: '符合條件的總筆數' }, hint: { type: 'string', description: '哪個條件的名稱對不到' }, totals: { type: 'object' }, nextOffset: { type: 'integer' }, groupCount: { type: 'integer' }, groups: { type: 'array', items: { type: 'object' } }, rows: { type: 'array', items: { type: 'object', properties: rowProperties } } }) } },
       ...(can.history && { '/tables/{table}/changes': { post: { ...about(changes), parameters: [at('table', table)], requestBody: { required: true, content: json(changesInput(500)) },

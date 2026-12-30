@@ -1,5 +1,6 @@
 import type { AcrossConfig, AcrossGroups, AcrossPage } from '../../shared/across.ts'
 import { createContext, useContext } from 'react'
+import type { Unseen } from '../../shared/similar.ts'
 import type { Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, TableStage, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion } from '../../shared/types.ts'
 
 import type { Brand, Display } from '../../shared/theme.ts'
@@ -293,6 +294,8 @@ export const databaseApi = (db: string) => {
     change: (table: string, change: Change) => changed(request<ChangeResult>('POST', at('tables', table, 'changes'), change)),
     paste: (table: string, fields: string[], ids: string[], rows: string[][]) =>
       changed(request<PasteResult>('POST', at('tables', table, 'paste'), { fields, ids, rows, timeZone: clock().timeZone })),
+    /** 沒有權限、但和要建的很像的表；find 是搜尋時打的一個詞。 */
+    unseen: (name: string, fields: string[], find: boolean, signal: AbortSignal) => request<{ unseen: Unseen[] }>('POST', at('similar'), { name, fields, ...(find && { find }) }, signal).then((r) => r.unseen),
     match: (rows: string[][], headed: boolean | undefined, signal: AbortSignal) => request<MatchResult>('POST', at('match'), { rows, headed }, signal),
     compare: (table: string, fields: string[], rows: string[][], key: string[] | undefined, signal: AbortSignal) =>
       request<CompareResult>('POST', at('tables', table, 'compare'), { fields, rows, key, timeZone: clock().timeZone }, signal),

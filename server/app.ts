@@ -9,6 +9,7 @@ import type pg from 'pg'
 import { MAX_FILE } from '../shared/files.ts'
 import { MAX_READ } from '../shared/pictures.ts'
 import { CONVERTIBLE, isBorrowed, type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS } from '../shared/types.ts'
+import { similarTables } from '../shared/similar.ts'
 import type { Here, PastQuery, PastTable, Access, TableStage, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week, DeliveryPlan, CommentTo, SavedQuestion, AutomationConfig } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect, MAX_LINKS_BACK, MAX_LINKS_IN_ROW, hintFor, namesIn, reconnectField } from './connect.ts'
 import { Asks } from './asks.ts'
@@ -40,6 +41,7 @@ import { Fresh } from './fresh.ts'
 import { Presence } from './presence.ts'
 import { mergeChange, type MergeRequest } from './merge.ts'
 import { checkStage, linkedDrafts, outsiders, settle } from './drafts.ts'
+import { unseenTables } from './similar.ts'
 import { applyLimit, keepColumns, previewLimit, touchesUnseen, type Managed } from './limits.ts'
 import { readMasks } from './masks.ts'
 import { GROUP, keepUnseen, keepUnseenLayout, Meta, seenOnly } from './meta.ts'
@@ -1733,7 +1735,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return done
   }
 
-  const createFor = async (key: UsedKey, { name, fields }: TableInput) => {
+  const createFor = async (key: UsedKey, { name, fields, evenIfSimilar }: TableInput) => {
     const { database, me } = key
     const { pool: target, schema } = await databases.connect(database, me.id)
     const cat = await Catalog.load(target, schema, metaOf(pool, database, me.id), key.tables)
@@ -1742,6 +1744,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       if (links && !f.linkTable) throw new UserError(`「${f.name}」要寫 linkTable，說明連到哪一張表。`)
       if (links) cat.table(f.linkTable!)
     }
+    // 只比這把金鑰看得到的表；看不到的連提都不提。
+    const like = evenIfSimilar ? [] : similarTables({ name, fields: fields.map((f) => f.name) }, cat.tables)
+    // 正好同名的照舊由資料庫擋下，看得到與看不到的才會是同一句話。
+    if (like.length && !cat.tables.some((t) => t.name === name.trim())) return { similar: like.map((s) => ({ table: s.table, fields: s.fields, link: linkTo(database, s.table) })), message: `還沒有建立。已經有${like.map((s) => `「${s.table}」`).join('、')}，記的很可能是同一件事。請先把連結給對方看，問他要用現有的，還是真的要另外建；要另外建時，再呼叫一次並加上 evenIfSimilar: true。` }
     const id = await memberKeys.reserveTable(key)
     try {
       const made = await newTable({ params: { db: database }, me, body: { name, draft: true, fields: fields.map(({ name, kind, options, linkTable }) => ({ name, kind: kind as EditableKind,
@@ -2024,6 +2030,17 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const { target, cat } = await load(req)
     return rows.linkCounts(target, cat, cat.table(req.params.table), req.body.ids)
   })
+
+  // ---- 建表前看有沒有類似的 ----
+
+  /** 看得到的表由畫面自己比；這裡只補上沒有權限的。find 是搜尋時打的一個詞。 */
+  app.post<Params & { Body: { name: string; fields: string[]; find?: boolean } }>('/api/databases/:db/similar',
+    { schema: { body: object({ name: { type: 'string', maxLength: 200 }, fields: list({ type: 'string', maxLength: 200 }, 200), find: { type: 'boolean' } }, ['name', 'fields']) } },
+    async (req) => {
+      const { cat } = await load(req), { db } = req.params, manager = await databases.manager(db)
+      if (manager.user === req.me!.id) return { unseen: [] }
+      return { unseen: await unseenTables(pool, db, await Catalog.load(manager.pool, manager.schema, metaOf(pool, db, manager.user)), cat, req.body) }
+    })
 
   // ---- 貼上前的比對，不修改資料 ----
 

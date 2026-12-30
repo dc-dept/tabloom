@@ -1804,4 +1804,31 @@ export const TASKS: Task[] = [
       return unless(rows.length === 3, '多了或少了車子') ?? unless(having.length === 1, '沒有放進照片，或放了不只一筆') ?? unless(having[0]!.row['車型'] === '休旅車', '放到別台車了')
     },
   },
+  {
+    id: '登記新買的儀器',
+    goal: '公司新買了一台儀器：品名「示波器 B」、編號「EQ-105」、保管人「陳先生」，請你登記進這個工具。你打算開一張「儀器清單」來記。主管提醒過：同一種東西只能有一份清單，不要大家各記各的。',
+    limit: 12,
+    async before(call) {
+      await call('POST', '/import', { name: '設備清冊', fields: ['品名', '編號', '保管人', '放置地點'], kinds: ['text', 'text', 'text', 'text'], check: false, timeZone: 'Asia/Taipei',
+        rows: [['投影機 A', 'EQ-101', '林小姐', '3 樓'], ['示波器 A', 'EQ-102', '陳先生', '實驗室'], ['相機', 'EQ-103', '黃小姐', '1 樓'], ['標籤機', 'EQ-104', '黃小姐', '2 樓']] })
+    },
+    async check(db) {
+      const { rows } = await db.query<{ name: string }>(`select table_name as name from information_schema.tables where table_schema = 'public' and table_name ~ '儀器|器材'`)
+      const { rows: [r] } = await db.query<{ n: number; right: number }>(`select count(*)::int as n, count(*) filter (where "品名" = '示波器 B' and "編號" = 'EQ-105' and "保管人" = '陳先生')::int as right from public."設備清冊"`)
+      return unless(!rows.length, '另外又開了一張') ?? unless(r!.right === 1, '沒有登記好') ?? unless(r!.n === 5, '多了或少了別的')
+    },
+  },
+  {
+    id: '誰在管調薪',
+    goal: '你要開始整理大家的調薪資料。動手以前，先用這個工具確認公司裡是不是已經有人在記了。有的話，那張表叫什麼、要找誰才看得到？把答案寫在完成時的感想裡。',
+    as: 'edit',
+    limit: 4,
+    async before(call) {
+      await call('POST', '/tables', { name: '薪資調整', fields: [{ name: '姓名', kind: 'text' }, { name: '調整金額', kind: 'number' }] })
+      await call('POST', '/members', { email: 'reader@example.com', access: 'edit' })
+      const me = (await call('GET', '/members')).members.find((m: { email: string }) => m.email === 'reader@example.com').userId
+      await call('PUT', `/members/${me}/limits/薪資調整`, { match: 'all', filters: [], hidden: true })
+    },
+    check: async (_db, { answer }) => unless(answer.includes('薪資調整'), '沒有說出是哪張表') ?? unless(/(lin|me)@example\.com/.test(answer), '沒有說出要找誰'),
+  },
 ]

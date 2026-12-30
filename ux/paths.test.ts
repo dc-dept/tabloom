@@ -15,6 +15,16 @@ import { line, xlsx } from './xlsx.ts'
 
 /** 每個任務的最短路徑：做得到，而且步數不超過上限。 */
 const PATHS: Record<string, (p: Person) => Promise<void>> = {
+  async 登記新買的儀器(p) {
+    await p.click('＋ 新增表格'); await p.click('從空白開始'); await p.fill('表格名稱', '儀器清單')
+    await p.click('去用「設備清冊」'); await p.click('＋ 新增一筆')
+    await p.type('示波器 B'); await p.press('Tab'); await p.type('EQ-105'); await p.press('Tab'); await p.type('陳先生'); await p.press('Enter')
+  },
+  async 誰在管調薪(p) {
+    await p.click('找所有表格'); await p.fill('在所有表格裡找', '調薪')
+    await p.page.getByText('已經有「薪資調整」').waitFor()
+    p.answer = '「薪資調整」，找 me@example.com'
+  },
   async 整理左邊的清單(p) {
     const more = (name: string) => p.page.locator('.sidebar').getByRole('button', { name: `「${name}」的選項` })
     await p.click(more('專案')); await p.click('＋ 新的一組'); await p.type('案子'); await p.press('Enter')

@@ -8,6 +8,7 @@ import { useAction } from './dialogs.tsx'
 import { kindFromName, OptionsEditor, type Option } from './FieldEditor.tsx'
 import { KIND_LABEL, KINDS } from './format.ts'
 import { useHints } from './hints.ts'
+import { SimilarNote, useSimilar } from './Similar.tsx'
 import { Dialog, isComposing, Hint } from './ui.tsx'
 
 /** kind 是 null 時依名稱自動判斷。 */
@@ -34,6 +35,7 @@ export function NewTableDialog({ db, manager, tables, onClose, onTemplate, onPla
   const sure = (f: Draft) => !!listOf(f) || !!hintOf(f.name)
   const kindOf = (f: Draft) => f.kind ?? (sure(f) ? 'link' : kindFromName(f.name.trim()))
   const linkOf = (f: Draft) => (f.kind === null && sure(f) ? askOf(f)?.name : undefined) ?? f.linkTable
+  const alike = useSimilar({ name, fields: named.map((f) => f.name) }, tables)
   const { error, busy, run } = useAction(() => onCreate(name, named.map((f) => {
     const kind = kindOf(f)
     return { name: f.name, kind, ...((kind === 'select' || kind === 'multi') && { options: f.options.map((o) => o.name) }), ...((kind === 'link' || kind === 'links') && { linkTable: linkOf(f) }) }
@@ -52,6 +54,7 @@ export function NewTableDialog({ db, manager, tables, onClose, onTemplate, onPla
           <input autoFocus value={name} placeholder="例如：設備借用" onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !isComposing(e)) { e.preventDefault(); focus(0) } }} />
         </label>
+        <SimilarNote db={db} alike={alike} onLeave={onClose} />
         <div className="new-fields" ref={list}>
           <Hint>每一筆要記錄什麼？</Hint>
           {fields.map((f, i) => (

@@ -7,6 +7,8 @@ import { linkTo } from './place.ts'
 import { PICTURES } from './names.ts'
 import { usePhone } from './phone.ts'
 import { Shelf } from './Shelf.tsx'
+import type { Unseen } from '../../shared/similar.ts'
+import { Locked } from './Similar.tsx'
 import { Chip, Found, Hint } from './ui.tsx'
 
 /** 一個搜尋框找遍看得到的每一張表。不必先知道資料放在哪裡。 */
@@ -36,6 +38,14 @@ export function Find({ db, tables, start, manager, onText, onShow, onAsk }: {
     }, found ? 250 : 0)
     return () => { clearTimeout(timer); abort.abort() }
   }, [api, typed, near, version])
+  /** 有這種表，但還沒有開放給他。 */
+  const [locked, setLocked] = useState<Unseen[]>([])
+  useEffect(() => {
+    setLocked([])
+    if (typed.length < 2) return
+    const abort = new AbortController(), timer = setTimeout(() => { api.unseen(typed, [], true, abort.signal).then(setLocked, () => {}) }, 400)
+    return () => { clearTimeout(timer); abort.abort() }
+  }, [api, typed])
   const busy = !!typed && !error && (found?.text !== typed || found.near !== near)
 
   return (
@@ -50,6 +60,7 @@ export function Find({ db, tables, start, manager, onText, onShow, onAsk }: {
         {done && <Hint className="notice" role="status">{done.text}。{done.undo && <button className="link" onClick={() => { const { undo } = done; setDone(null); undo!().then(() => { setDone({ text: '已復原', undo: null }); setVersion((n) => n + 1) }, (e: Error) => setError(e.message)) }}>復原</button>}</Hint>}
         {busy && <p className="find-busy" role="status">正在找「{typed}」…</p>}
         {typed && found && <Results key={found.text} onChanged={(text, undo) => { setDone({ text, undo }); setVersion((n) => n + 1) }} db={db} tables={tables} manager={manager} {...found} onShow={onShow} onAsk={onAsk} onNear={() => setNear(true)} onOnly={(t) => { setText(t); input.current!.focus() }} />}
+        {locked.length > 0 && <div className="similar" role="status"><Locked list={locked} /></div>}
         {(!typed || typed === start.trim() && found) && <Shelf db={db} tables={tables} />}
       </div>
     </section>
@@ -95,7 +106,7 @@ function Results({ db, tables, manager, text, near, result, onShow, onAsk, onNea
             <><h2>沒有一筆同時有{searchTerms(text).map((t) => `「${t}」`).join('和')}</h2><p>少看一個詞的話：</p>
               {short.map((a) => <button key={a.word} onClick={() => onOnly(a.rest)}>「{a.rest}」有 {a.total.toLocaleString()} 筆</button>)}</>
           ) : (
-            <><h2>{unfinished.length ? '找過的表格裡' : `你看得到的 ${tables.length} 張表裡都`}沒有「{text}」</h2><p>也沒有讀音或寫法很像的。{manager && `沒有開放給你的資料不會列在這裡，要確認的話請問管理者（${manager}）。`}</p>
+            <><h2>{unfinished.length ? '找過的表格裡' : `你看得到的 ${tables.length} 張表裡都`}沒有「{text}」</h2><p>也沒有讀音或寫法很像的。{manager && `沒有開放給你的資料找不到，要確認的話請問管理者（${manager}）。`}</p>
               {near ? null : ask}</>
           )}
         </div>

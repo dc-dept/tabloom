@@ -391,6 +391,8 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
     [[t], { update: [{ id, values: { 客戶: at.密客! } }] }], [[t], { restore: [id] }]]), ...each([at.密C!, at.密客!, at.乙!, at.B!, at.甲!, at.活動!].filter((id) => t !== '訂單' || id !== at.A), (id): Attempt[] => [[[t], { remove: [id] }]])]),
   'POST /api/databases/:db/tables/:table/paste': () => each(TABLES, (t) => each(rowsOf(), (id) => [[[t], { fields: ['名稱'], ids: [id], rows: [['貼上']], ...zone }]]).concat([[[t], { fields: ['名稱', '客戶'], ids: [], rows: [['貼上', '密客']], ...zone }], [[t], { fields: ['薪等'], ids: [at.A!], rows: [['密P6']], ...zone }], ...each(['客戶', '參與', '薪等', '薪級'], (f): Attempt[] => [[[t], { fields: ['名稱', f], ids: [], rows: [['貼上', '新加的']], addNames: true, ...zone }]])])),
   'POST /api/databases/:db/tables/:table/merge': () => each(TABLES, (t) => each(rowsOf(), (id): Attempt[] => [[[t], { keep: id, remove: [at.乙!], values: { 名稱: 'x' } }], [[t], { keep: at.甲!, remove: [id], values: {} }]])),
+  // 有這張表、他自己寫的欄位哪幾個相近，是使用者決定可以說的；其他的都不行。
+  'POST /api/databases/:db/similar': () => [...each(TABLES, (t): Attempt[] => [[[], { name: t, fields: [] }], [[], { name: t, fields: ['名稱', '金額'] }], [[], { name: t, fields: ['名稱', '金額'], find: true }]]), [[], { name: '新表', fields: ['名稱', '金額', '日期'] }], [[], { name: '密P5', fields: ['密客'], find: true }]],
   'POST /api/databases/:db/match': () => [[[], { rows: [['密客', '密P5'], ['甲', '密C']] }]],
   'POST /api/databases/:db/tables/:table/compare': () => each(TABLES, (t) => [[[t], { fields: ['名稱'], rows: [['密C'], ['密客'], ['密P5'], ['密 P']], ...zone }], [[t], { fields: ['名稱', '客戶', '薪等'], rows: [['A', '密客', '密P5']], key: ['名稱'], ...zone }]]),
   'GET /api/databases/:db/tables/:table/history': () => each(TABLES, (t) => [[[t]]]),

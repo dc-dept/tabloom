@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { firstSheet, openBook, otherSheets } from '../../shared/book.ts'
 import { fieldNames, kindsForNew } from '../../shared/csv.ts'
-import { fillIn, GOOD_FIT, matchFields } from '../../shared/match.ts'
+import { fillIn, matchFields } from '../../shared/match.ts'
 import { explainColumn, tableTitle, tidy, tidyValues, UNNAMED, type TidyOptions } from '../../shared/tidy.ts'
-import { canMatch, type EditableKind, type ImportResult, type Table } from '../../shared/types.ts'
+import { canMatch, type EditableKind, type ImportResult, type Table, type TableMatch } from '../../shared/types.ts'
 import type { Sheet, SheetData } from '../../shared/xlsx.ts'
 import { refHash, withoutRefs } from '../../shared/pictures.ts'
 import { offer, readyPictures, sendPictures, TextOrPicture, withdraw } from './pictures.tsx'
@@ -17,6 +17,7 @@ import { KIND_LABEL, KINDS } from './format.ts'
 import { MergeList } from './MergeList.tsx'
 import { useDoubts } from './Doubts.tsx'
 import { ReadNotes } from './ReadNotes.tsx'
+import { SimilarNote, useSimilar } from './Similar.tsx'
 import { Dialog, FilePick, Tallies } from './ui.tsx'
 
 /** 一般的檔案 10 MB 就有好幾萬筆；有圖片的 Excel 檔大得多。 */
@@ -72,23 +73,16 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
   const writableIn = (t: Table | null) => t?.fields.filter((f) => !f.readonly) ?? []
   const writable = writableIn(table)
   const twin = table ? undefined : tables.find((t) => t.name === name.trim() && t.can.insert)
-  // 每月一份的檔案名稱會變，欄位不變。
-  const alike = table || twin || !file || file.header.length < 2 ? undefined
-    : tables.find((t) => t.can.insert && file.header.every((h) => writableIn(t).some((f) => f.name === h.trim())))
-
-  // 欄位改了名稱或順序，內容大多已經在某張表裡的，也是同一份檔案。
-  const [similar, setSimilar] = useState<{ table: string; known: number; rows: number } | null>(null)
+  // 每月一份的檔案名稱會變，欄位也可能改了名稱或順序，所以內容、欄位與名稱都看。
+  const [found, setFound] = useState<{ rows: number; matches: TableMatch[] }>()
   useEffect(() => {
-    setSimilar(null)
+    setFound(undefined)
     if (table || !file || file.header.length < 2 || !file.rows.length || !tables.length) return
     const abort = new AbortController(), rows = file.rows.slice(0, 200)
-    api.match([file.header, ...rows], true, abort.signal).then((found) => {
-      const best = found.tables.find((t) => t.score >= GOOD_FIT && t.known * 3 >= rows.length && t.map.filter(Boolean).length * 2 >= file.header.length && tables.some((x) => x.name === t.table && x.can.insert))
-      if (best) setSimilar({ table: best.table, known: best.known, rows: rows.length })
-    }, () => {}) // 只是提醒，查不到也不影響匯入。
+    api.match([file.header, ...rows], true, abort.signal).then((m) => setFound({ rows: rows.length, matches: m.tables }), () => {}) // 只是提醒，查不到也不影響匯入。
     return () => abort.abort()
   }, [api, file, table])
-  const close = twin || alike || !similar ? undefined : tables.find((t) => t.name === similar.table)
+  const alike = useSimilar({ name, fields: file?.header ?? [], ...found }, tables, !table && !twin && !!file)
 
   const samples = useSamples(table)
   /** 自己改過去處以後，不再重新對應。 */
@@ -213,18 +207,7 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
                 <div className="inline"><button type="button" className="primary" onClick={() => { setTable(twin); reread(sheet!.data, options, twin) }}>放進「{twin.name}」</button></div>
               </div>
             )}
-            {close && (
-              <div className="notice warn" role="status">
-                <strong>這個檔案和「{close.name}」像是同一份：{similar!.rows.toLocaleString()} 筆裡有 {similar!.known.toLocaleString()} 筆已經在裡面。</strong>要更新那張表嗎？直接按「檢查」會另開一張新的表。
-                <div className="inline"><button type="button" onClick={() => { setTable(close); reread(sheet!.data, options, close) }}>放進「{close.name}」</button></div>
-              </div>
-            )}
-            {alike && (
-              <div className="notice" role="status">
-                <strong>這個檔案的欄位和「{alike.name}」一樣。</strong>要加進那張表嗎？直接按「檢查」會另外開一張新的表。
-                <div className="inline"><button type="button" onClick={() => { setTable(alike); reread(sheet!.data, options, alike) }}>放進「{alike.name}」</button></div>
-              </div>
-            )}
+            {!table && !twin && <SimilarNote db={db} alike={alike} rows={found?.rows} onLeave={onClose} onUse={(to) => { setTable(to); reread(sheet!.data, options, to) }} />}
             {file.parts.length > 1 && (
               <label>這張工作表有 {file.parts.length} 份表格，選擇要匯入的一份
                 <select value={file.part} disabled={busy} onChange={(e) => reread(sheet!.data, { part: Number(e.target.value) })}>
