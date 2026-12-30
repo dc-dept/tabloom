@@ -423,7 +423,7 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
 /** 別人練習用的表格不列出來。內容都是編造的，所以只是免得清單很亂，不是權限；調整結構時仍然看得到全部。 */
 export function forMe(cat: Catalog, user: string) {
   const others = cat.tables.filter((t) => t.practice && t.practice.user !== user)
-  return others.length ? new Catalog(cat.schema, { tables: cat.tables.filter((t) => !others.includes(t)), aside: cat.aside }, cat.meta) : cat
+  return others.length ? new Catalog(cat.schema, { tables: cat.tables.filter((t) => !others.includes(t)), aside: cat.aside }, cat.meta, cat.chosen) : cat
 }
 
 /** 照分數分出來的等級，和單選一樣用挑的來篩選；選項要改算式才會變。 */
@@ -440,9 +440,12 @@ export class Catalog {
   held: Held[] | null = null
   /** 他能救回的、刪除的表格，包括跟著一起刪除的明細表。 */
   readonly aside: Aside[]
+  /** 是不是個人金鑰，只看得到本人勾選的那幾張表。 */
+  readonly chosen: boolean
   /** 用名稱查一張表時，記下它有人用。 */
   used: (table: string) => void = () => {}
-  constructor(schema: string, { tables, aside }: Loaded, meta: Meta) {
+  constructor(schema: string, { tables, aside }: Loaded, meta: Meta, chosen = false) {
+    this.chosen = chosen
     this.aside = aside
     this.schema = schema
     this.tables = tables
@@ -454,13 +457,18 @@ export class Catalog {
 
   /** only 是只能用這幾張表，以編號指定；whole 連刪除、還沒過 7 天的也列出來。 */
   static async load(db: Db, schema: string, meta: Meta, only: ReadonlySet<string> | null = null, whole = false) {
-    return new Catalog(schema, await loadTables(db, schema, meta, only, whole), meta)
+    return new Catalog(schema, await loadTables(db, schema, meta, only, whole), meta, only !== null)
   }
 
   table(name: string): Table {
     const table = this.tables.find((t) => t.name === name)
-    if (!table) throw new UserError(`找不到表格「${name}」，它可能已被改名或刪除。`, 404)
+    if (!table) throw new UserError(this.chosen ? this.unopened(name) : `找不到表格「${name}」，它可能已被改名或刪除。`, 404)
     return table
+  }
+
+  /** 金鑰找不到表時說的話。沒有這張表、本人看不到、只是還沒勾選，都要是同一句，才不會讓人知道有哪些表。 */
+  unopened(name: string) {
+    return `沒有「${name}」這張表，或沒有開放給這把金鑰。可以查的有：${this.tables.map((t) => t.name).join('、') || '沒有'}。${this.chosen ? '如果本人在 tabloom 看得到這張表，請他到「讓我的 AI 幫忙」勾選它，再試一次。' : ''}`
   }
 
   field(table: Table, name: string): Field {

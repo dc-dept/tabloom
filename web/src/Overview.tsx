@@ -1,6 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { emptyConfig, periodRange, PERIODS, type Arrangement, type Field, type Filter, type RowPage, type Table, type Goal, type Tile, type View, type ViewConfig } from '../../shared/types.ts'
-import { noStars } from './format.ts'
+import { fullName, noStars } from './format.ts'
 import { numberText } from '../../shared/look.ts'
 import { BEFORE, datesOf as dates, goalText, isMoneyTile, spelled as spelledOn, usualTitle } from '../../shared/report.ts'
 import { Chart, MeasureSelect } from './Chart.tsx'
@@ -227,11 +227,12 @@ const Kept = ({ text }: { text: string }) => <p className="hint">{text}</p>
 function ChartTile({ version, onEdit, editing, numbers, during, span, day, title, table, view, tables, onVisit, home }: { version: number; onEdit?: Edit; editing: boolean; numbers?: boolean; during?: Tile['during']; span: Span | null; day?: Field; title?: string; table: Table; view: View; tables: Table[]; onVisit: LayoutProps['onVisit']; home: boolean }) {
   const config = clean(view.config, table)
   const by = table.fields.find((f) => f.name === config.by)
-  const open = () => onVisit(table.name, view.id)
   // 每個月一格的圖只看一個月就剩一格，看不出變化，所以照樣畫全部。
   const each = { day: 0, week: 0, month: 1, quarter: 3, year: 12 }[config.chart?.every ?? 'month'], trend = !!span && !!by && (by.kind === 'date' || by.kind === 'datetime') && (each >= span.months || !!config.chart?.years)
   const own = ownTime(table, during)
   const within = useMemo(() => (span && day && !trend ? inside(day, span) : own && !span ? inside(own.day, own) : undefined), [span?.from, span?.to, day, trend, own?.day, own?.from, own?.to])
+  // 打開來也要是同一段時間，數字才會和報告上的一樣。
+  const open = () => onVisit(table.name, view.id, within && { name: title ?? view.name, when: span ? span.text : own!.text, within: own && !span ? [{ field: own.day.name, op: 'during', value: during!.value }] : within })
   // 圖上沒有日期的，要寫明算的是哪段時間，才不會把好幾年的合計看成今年的。
   const loose = !!by && by.kind !== 'date' && by.kind !== 'datetime' && dates(table).length > 0 && !config.filters.some((f) => dates(table).some((d) => d.name === f.field))
   return (
@@ -329,7 +330,9 @@ function ListTile({ version, onEdit, during, span, day, title, table, view, pick
   // 沒有特別挑的時候，列出來的每一筆都沒填的欄位只是空白，不列。
   const shown = page && !picked ? fields.filter((f) => f.name === table.labelField || page.rows.some((r) => ![null, undefined, ''].includes(r.values[f.name] as null))) : fields
   useEffect(() => { if (page || error) seen(shown.map((f) => f.name)) })
-  const open = () => onVisit(table.name, view?.id)
+  const within = span && day ? inside(day, span) : own && !span ? inside(own.day, own) : []
+  // 只列一段時間的，打開來也要是同樣那幾筆。
+  const open = () => onVisit(table.name, view?.id, within.length ? { name: title ?? view?.name ?? table.name, within: own && !span ? [{ field: own.day.name, op: 'during', value: during!.value }] : within } : undefined)
   const { tables } = useContext(LinkedTables), partly = partsOf(table, tables).filter((f) => shown.includes(f))
   const loading = !page || !fresh || page.rows.length < Math.min(page.total, most)
   return (
@@ -339,10 +342,10 @@ function ListTile({ version, onEdit, during, span, day, title, table, view, pick
       {error && <p className="error" role="alert">{error}</p>}
       {page && page.total > 0 && (
         <table>
-          <thead><tr>{shown.map((f) => <th key={f.name} data-kind={f.kind} data-main={f.name === table.labelField || undefined}>{f.name}</th>)}</tr></thead>
+          <thead><tr>{shown.map((f) => <th key={f.name} data-kind={f.kind} data-main={f.name === table.labelField || undefined}>{fullName(f)}</th>)}</tr></thead>
           <tbody>{page.rows.slice(0, most).map((row, i) => {
             const painted = paintRow(row)
-            return <tr key={row.id ?? i} onClick={onEdit ? undefined : open}>{shown.map((f) => { const { base, chip } = cellPaint(f, row, painted); return <td key={f.name} data-kind={f.kind} data-label={f.name} data-main={f.name === table.labelField || undefined} {...tint(base)}>{onEdit ? <EditCell table={table} field={f} row={row} mark={chip} onEdit={onEdit} /> : <Cell field={f} row={row} terms={[]} due={false} mark={chip} />}</td> })}</tr>
+            return <tr key={row.id ?? i} onClick={onEdit ? undefined : open}>{shown.map((f) => { const { base, chip } = cellPaint(f, row, painted); return <td key={f.name} data-kind={f.kind} data-label={fullName(f)} data-main={f.name === table.labelField || undefined} {...tint(base)}>{onEdit ? <EditCell table={table} field={f} row={row} mark={chip} onEdit={onEdit} /> : <Cell field={f} row={row} terms={[]} due={false} mark={chip} />}</td> })}</tr>
           })}</tbody>
         </table>
       )}
@@ -382,9 +385,11 @@ function NumberTile({ version, onRows, span, usualDay, tile, table, view, total,
   const lastYear = now && [1, 3].includes(months) ? { from: yearBack(now.from), to: yearBack(now.to), text: months === 1 ? `去年 ${Number(now.from.slice(5, 7))} 月` : '去年同一季' } : undefined
   // 一個月的預算不能拿來和一季的花費比。
   const fair = !span || (during ? LASTING[during.value] === span.months : !day)
+  // 和卡片上寫的一樣，打開後才認得是哪一個。
+  const called = tile.title ? `${tile.title}${day ? /（.*）$/.exec(period)?.[0] ?? (span ? `（${period}）` : '') : ''}` : `${period && `${period} `}${usualTitle(table, view, field && total)}`
   return (
-    <button onClick={() => (onRows ? onRows(config, within, `${period ? `${period} ` : ''}${tile.title ?? usualTitle(table, view, field && total)}`) : onVisit(table.name, view?.id))} title={onRows ? '列出這幾筆來改' : '打開看是哪些資料'}>
-      <span className="hint">{tile.title ? `${tile.title}${day ? /（.*）$/.exec(period)?.[0] ?? (span ? `（${period}）` : '') : ''}` : <>{day ? `${period}　` : (whole || span) && '全部　'}{!view && field ? <><span className="tile-of">{table.name}的</span>{usualTitle(table, view, field && total).slice(table.name.length + 1)}</> : usualTitle(table, view, field && total)}</>}</span>
+    <button onClick={() => (onRows ? onRows(config, within, `${period ? `${period} ` : ''}${tile.title ?? usualTitle(table, view, field && total)}`) : onVisit(table.name, view?.id, within.length || field ? { name: called, within, ...(field && { total: total! }) } : undefined))} title={onRows ? '列出這幾筆來改' : '打開看是哪些資料'}>
+      <span className="hint">{tile.title ? called : <>{day ? `${period}　` : (whole || span) && '全部　'}{!view && field ? <><span className="tile-of">{table.name}的</span>{usualTitle(table, view, field && total).slice(table.name.length + 1)}</> : usualTitle(table, view, field && total)}</>}</span>
       <strong data-warn={!!view?.config.remind && !!page?.total || undefined}>{error ? '讀不到' : !page ? '…' : field && amount(page) === null ? <b className="no-value">還沒有資料</b> : fitted(written(amount(page)))}{page && !error && (tile.unit || !field) && <small> {tile.unit ?? '筆'}</small>}</strong>
       {page && !error && (table.limit ? <span className="hint partial">只算你看得到的{field ? ` ${page.total.toLocaleString()} 筆` : ''}</span> : field && isPart(table, field, tables) && <span className="hint partial">只算你看得到的資料</span>)}
       {onRows && <span className="tile-lists-it">列出這幾筆來改 ›</span>}

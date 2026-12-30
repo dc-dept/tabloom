@@ -101,27 +101,28 @@ export function DutiesList({ duties: { databases, tables } }: { duties: Duties }
     <ul>
       {stuck.length > 0 && <li>「{stuck.map((d) => d.name).join('」「')}」停用後沒有人能管理。先換人管理，或指定代理人。</li>}
       {databases.map((d) => d.deputy && <li key={d.name}>「{d.name}」會請代理人 {shortName(d.deputy)} 接手。</li>)}
-      {tables > 0 && <li>他負責的 {tables} 張表，會請管理者決定由誰接。</li>}
+      {tables > 0 && <li><strong>負責的 {tables} 張表先由管理者接手</strong>，再到「要處理的」選由誰負責。</li>}
     </ul>
   )
 }
 
 /** 停用帳號。他有負責的東西時，先說清楚會怎樣再決定。 */
-export function Deactivate({ user, email, onDone }: { user: string; email: string; onDone: () => Promise<void> }) {
+export function Deactivate({ user, email, text = '停用', onDone }: { user: string; email: string; text?: string; onDone: (/** 停用之後怎麼了，一句話。 */ said: string) => Promise<void> }) {
   const [duties, setDuties] = useState<Duties | null>(null)
-  const off = useAction(async () => { await account.setActive(user, false); await onDone() }, () => {})
+  const off = useAction(async () => { await account.setActive(user, false); await onDone(said(duties)) }, () => {})
+  const said = (d: Duties | null) => `${email} 不能再登入了。${d?.tables ? `原本負責的 ${d.tables} 張表先由管理者接手，管理者會收到提醒去選由誰負責。` : ''}`
   const ask = useAction(async () => {
     const d = await account.duties(user)
     if (d.databases.length || d.tables) setDuties(d)
-    else { await account.setActive(user, false); await onDone() }
+    else { await account.setActive(user, false); await onDone(said(null)) }
   }, () => {})
   const stuck = duties?.databases.filter((d) => !d.deputy) ?? [], error = ask.error || off.error
   return (
     <>
-      <button className="link" aria-label={`停用 ${email}`} aria-expanded={!!duties} disabled={ask.busy} onClick={() => (duties ? setDuties(null) : ask.run())}>停用</button>
+      <button className="link" aria-label={`停用 ${email}`} aria-expanded={!!duties} disabled={ask.busy} onClick={() => (duties ? setDuties(null) : ask.run())}>{text}</button>
       {error && <p className="error leaver" role="alert">{error}</p>}
       {duties && (
-        <div className={`notice leaver ${stuck.length ? 'warn' : ''}`} role="group" aria-label={`停用 ${email} 之前`}>
+        <div ref={(el) => el?.scrollIntoView({ block: 'nearest' })} className={`notice leaver ${stuck.length ? 'warn' : ''}`} role="group" aria-label={`停用 ${email} 之前`}>
           <DutiesList duties={duties} />
           <div className="actions"><button onClick={() => setDuties(null)}>先不停用</button><button className="danger" disabled={off.busy} onClick={() => off.run()}>{stuck.length ? '還是要停用' : '停用'}</button></div>
         </div>

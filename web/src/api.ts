@@ -9,7 +9,7 @@ import { createContext, useContext } from 'react'
 import type { Impact, NewPlan, PlanNotice } from '../../shared/impact.ts'
 import type { Duties, Guide, Handed, Leaving } from '../../shared/handoff.ts'
 import type { Unseen } from '../../shared/similar.ts'
-import type { Attached, Settled, IdleAction, Missing, Care, Quiet, WideConfig, WideEdit, WidePage, WideResult, Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, TableStage, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion, PlaygroundPlan, WatchList, WatchMail, WatchNews, StaleDraft } from '../../shared/types.ts'
+import type { AnswerShown, Arrived, Attached, Settled, IdleAction, Missing, Care, Quiet, WideConfig, WideEdit, WidePage, WideResult, Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, TableStage, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion, PlaygroundPlan, WatchList, WatchMail, WatchNews, StaleDraft } from '../../shared/types.ts'
 
 import type { BooksDone, BooksRequest } from '../../shared/moving.ts'
 import type { Brand, Display } from '../../shared/theme.ts'
@@ -17,12 +17,15 @@ import type { About, AboutInput, Asked, DbState, MyOrder, OrderInput, Orders, Po
 import type { Practice } from '../../shared/practice.ts'
 import type { Samples } from '../../shared/templates.ts'
 import { sessionHeader, startSession } from './hosted.ts'
+import { doingHeader } from './usage.ts'
 import { Unreachable } from './unsaved.ts'
 import type { SignInput } from '../../shared/sign.ts'
 import type { UsageReport } from '../../shared/usage.ts'
 
 /** 登入過期時發出，讓畫面回到登入頁。 */
 export const SIGNED_OUT = 'tabloom:signed-out'
+/** 打開著的時候被移出這個資料庫：畫面上的內容要馬上收掉。 */
+export const REMOVED = 'tabloom:removed'
 
 /** 資料改變後發出，讓提醒重新計算。 */
 export const CHANGED = 'tabloom:changed'
@@ -38,12 +41,15 @@ const act = (method: string, path: string) => { if (method !== 'GET' && path.sta
 export const FOLLOWED = 'tabloom:followed'
 /** 剛才的修改自動做了什麼，內容在 detail。 */
 export const AUTOMATED = 'tabloom:automated'
+/** 自己的修改存好了；CHANGED 是連同事改的也會發出。 */
+export const SAVED = 'tabloom:saved'
 /** 還沒存完的修改。存檔途中就換到別張表時，那張表要等存完再查一次。 */
 export const saving = new Set<Promise<unknown>>()
 const changed = <T>(done: Promise<T>) => {
   saving.add(done)
   return done.finally(() => saving.delete(done)).then((r) => {
     dispatchEvent(new Event(CHANGED))
+    dispatchEvent(new Event(SAVED))
     const { proposed, undo } = (r ?? {}) as { proposed?: number; undo?: { update?: unknown[]; remove?: unknown[] } | null }
     if (proposed) dispatchEvent(new CustomEvent<ProposedDetail>(PROPOSED, { detail: { count: proposed, some: !!(undo?.update?.length || undo?.remove?.length) } }))
     const automated = (r as { automated?: Automated[] } | null)?.automated
@@ -64,7 +70,7 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
       signal,
       keepalive,
       // 錯誤訊息裡的時間要用使用者的時區。
-      headers: { 'x-time-zone': Intl.DateTimeFormat().resolvedOptions().timeZone, ...sessionHeader(), ...(body !== undefined && { 'content-type': body instanceof Blob ? 'application/gzip' : 'application/json' }) },
+      headers: { 'x-time-zone': Intl.DateTimeFormat().resolvedOptions().timeZone, ...doingHeader(), ...sessionHeader(), ...(body !== undefined && { 'content-type': body instanceof Blob ? 'application/gzip' : 'application/json' }) },
       ...(body !== undefined && { body: body instanceof Blob ? body : JSON.stringify(body) }),
     })
   } catch (e) {
@@ -74,6 +80,7 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   if (res.ok && res.headers.get('content-type')?.match(/^(text\/csv|application\/(gzip|octet-stream))/)) { const blob = await res.blob(); act(method, path); return blob as T }
   const data = await res.json().catch(() => undefined)
   if (res.status === 401 && path !== '/login') dispatchEvent(new Event(SIGNED_OUT))
+  if (res.status === 404 && /^\/databases\/\d+\/(fresh|tables)(\?|$)/.test(path)) dispatchEvent(new Event(REMOVED))
   // 讀到一半被取消或斷線時沒有內容，不能當成成功，不然畫面會拿空的結果去畫。
   signal?.throwIfAborted()
   // 前面的代理伺服器回的錯誤沒有說明，代表 tabloom 沒有收到。
@@ -238,7 +245,7 @@ export const account = {
   addAccount: (id: string, name: string, access: AppAccount['access']) =>
     request<{ connection: AppConnection; unshared: string[] }>('POST', path('databases', id, 'accounts'), { name, access }),
   resetAccount: (id: string, account: string) => request<AppConnection>('POST', path('databases', id, 'accounts', account, 'password'), {}),
-  changeAccount: (id: string, account: string, name: string, access: AppAccount['access']) => request<{ unshared: string[] }>('PATCH', path('databases', id, 'accounts', account), { name, access }),
+  changeAccount: (id: string, account: string, name: string, access: AppAccount['access'], open: string[] = []) => request<{ unshared: string[] }>('PATCH', path('databases', id, 'accounts', account), { name, access, ...(open.length && { open }) }),
   removeAccount: (id: string, account: string) => request('DELETE', path('databases', id, 'accounts', account)),
   keys: (id: string) => request<AccessKey[]>('GET', path('databases', id, 'keys')),
   addKey: (id: string, name: string, tables: string[], limits: Record<string, RowLimit>) => request<{ token: string }>('POST', path('databases', id, 'keys'), { name, tables, limits }),
@@ -385,8 +392,8 @@ export const databaseApi = (db: string) => {
     merge: (table: string, data: { fields: string[]; ids: string[]; expect: Values[]; rows: string[][]; addNames: boolean }) =>
       changed(request<PasteResult>('POST', at('tables', table, 'paste'), { ...data, timeZone: clock().timeZone })),
     trash: (table: string) => request<DeletedRow[]>('GET', at('tables', table, 'trash')),
-    exportCsv: (table: string, { match, filters, sorts, group, subgroup }: ViewConfig, search: string, fields: string[]) =>
-      request<Blob>('POST', at('tables', table, 'export'), { match, filters, sorts, group, subgroup, search, fields, ...clock() }),
+    exportCsv: (table: string, { match, filters, sorts, group, subgroup }: ViewConfig, search: string, fields: string[], within?: Filter[]) =>
+      request<Blob>('POST', at('tables', table, 'export'), { within, match, filters, sorts, group, subgroup, search, fields, ...clock() }),
     importRows: (table: string, data: ImportData) => changed(request<ImportResult>('POST', at('tables', table, 'import'), data)),
     importTable: (data: ImportData & { name: string; kinds: EditableKind[]; hiddenFrom?: string[]; draft?: boolean }) => request<ImportResult>('POST', at('import'), data),
     moveBooks: (data: BooksRequest & { check: boolean; acceptLoss?: number; timeZone: string; hiddenFrom: string[]; draft?: boolean }) => { const sent = request<BooksDone>('POST', at('books'), data); return data.check ? sent : changed(sent) },
@@ -437,7 +444,8 @@ export const databaseApi = (db: string) => {
     reopenReport: (id: string) => changed(request<object>('POST', at('reports', id, 'done'), { undo: true })),
     /** 同事透過 AI 查不到的。 */
     missing: () => request<Missing[]>('GET', at('missing')),
-    addMissing: (table: string | null, note: string) => changed(request<object>('POST', at('missing'), { table, note })),
+    addMissing: (table: string | null, note: string) => changed(request<{ receipt: string }>('POST', at('missing'), { table, note })),
+    arrivedMissing: (receipts: string[]) => request<Arrived[]>('POST', at('missing', 'arrived'), { receipts }),
     settleMissing: (id: string, undo = false) => changed(request<object>('POST', at('missing', id, 'done'), { undo })),
     sawReports: (ids: string[]) => changed(request<object>('POST', at('reports', 'seen'), { ids })),
     comments: (table: string, row: string) => request<RowComment[]>('GET', at('tables', table, 'rows', row, 'comments')),
@@ -496,6 +504,7 @@ export const databaseApi = (db: string) => {
     removeTeams: (view: string) => request<object>('DELETE', at('views', view, 'teams')),
     updateView: (id: string, patch: { name?: string; config?: ViewConfig; mine?: false }) => request<View>('PATCH', at('views', id), patch),
     saveLayout: (table: string, layout: Arrangement) => request('PUT', at('tables', table, 'layout'), layout),
+    answer: (table: string, code: string) => request<AnswerShown>('POST', at('tables', table, 'answer'), { code }),
     wide: (table: string, q: Condition & { within?: Filter[]; search: string; wide: WideConfig; sheet?: string | null; at?: string; limit: number; offset: number }, signal?: AbortSignal) => request<WidePage>('POST', at('tables', table, 'wide'), { ...q, clock: clock() }, signal),
     changeWide: (table: string, change: { wide: WideConfig; sheet?: string | null; fixed?: { field: string; value: string }[]; edits: WideEdit[] }) => changed(request<WideResult>('POST', at('tables', table, 'wide', 'changes'), { ...change, clock: clock() })),
     chart: (table: string, { match, filters, within }: Condition & { within?: Filter[] }, search: string, by: string, chart: Omit<ChartConfig, 'shape'>, signal?: AbortSignal) =>

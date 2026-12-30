@@ -209,7 +209,8 @@ export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arran
         {phone ? <>
           <button className="tool" data-guide="download" title="下載畫面上看到的內容，可以用 Excel 打開" onClick={onDownload}>⤓ {download}</button>
           {onPrint && <button className="tool" data-guide="print" title="只印內容，不會印出選單與按鈕" onClick={onPrint}>列印</button>}
-          {extra}
+          {/* 按了之後就收起工具，不然工具占滿畫面，看不到剛換好的清單。 */}
+          {extra && <span className="contents" onClick={() => setMore(false)}>{extra}</span>}
         </> : <div className="anchor">
           {/* 裡面有什麼直接寫在按鈕上，不用打開來找。 */}
           <button className="tool" data-use="tools" data-guide={rest.map((r) => r.use).join(' ')} aria-expanded={more} onClick={() => setMore(!more)}>{layout && rest.length > 2 ? `${rest.slice(0, 1).map((r) => r.name).join('、')}、下載…` : rest.map((r) => r.name).join('、')} ▾</button>

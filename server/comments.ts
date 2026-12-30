@@ -6,6 +6,7 @@ import type { Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { fieldKeys } from './history.ts'
 import { read } from './pins.ts'
+import { checkOpen } from './rows.ts'
 import { Secrets } from './secrets.ts'
 import { DAYS, tableOid, type Owner } from './trash.ts'
 
@@ -265,6 +266,7 @@ export class Comments {
     let at: Table | undefined
     for (const t of mine.cat.tables) if (String(await tableOid(mine.db, mine.cat, t)) === was.oid) { at = t; break }
     if (!at) throw gone
+    checkOpen(at)
     const { table } = await this.#row(mine, at.name, was.row)
     const { shown, saved, mentions } = await this.#readers(mine, all, open, owner, table, was.row, to)
     const { rowCount } = await this.#db.query(

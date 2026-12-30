@@ -12,6 +12,7 @@ import { canEditHere, EditHere, EditRows } from './EditRows.tsx'
 import { saveRows, saveSheet } from './files.ts'
 import { useOrigin } from './origin.ts'
 import { isPart } from '../../shared/seen.ts'
+import { holdDrag } from './hold.ts'
 import { track } from './track.ts'
 import { copyToClipboard, Hint, MenuItem, Popover, ViewTools } from './ui.tsx'
 import { Editable } from './Editable.tsx'
@@ -266,7 +267,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   const single = !!measured && dated && by.kind === 'date' && !years && slots.some((s) => s.counts) && slots.every((s) => s.n.every((n) => n <= 1)) && table.can.insert && !filters.length && !query.within?.length
   /** 並排比的時候，每一條改的是自己那個欄位。 */
   const target = (i: number) => (versus ? [measured!, ...others][i]! : measured!)
-  const pull: Pull | undefined = !editing || !measured || measured.readonly || cross ? undefined : {
+  const pull: Pull | undefined = !editing || !measured || measured.readonly || cross || chart.shape === 'pie' ? undefined : {
     can: (slot, i) => (series.length === 1 || versus && !target(i).readonly || series[i]!.key !== undefined) && (slot.n[i] === 1 || single && slot.n[i] === 0 && slot.key !== null),
     end: async (slot, i, value) => {
       const s = series.length > 1 && !versus ? series[i] : undefined, { name, picks } = aim(slot, s), field = target(i)
@@ -323,10 +324,10 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
     </p>
   )
   const versusFigures = () => (
-    <table className="numbers">
+    <table className="numbers" data-many={pair || series.length > 3 ? true : undefined}>
       <thead><tr><th>{by.name}</th>{series.map((s) => <th key={s.name}>{s.name}</th>)}{pair && <><th>比{one}多或少</th><th>佔{one}</th></>}</tr></thead>
-      <tbody>{slots.map((s) => <tr key={s.key}><td>{s.name}{lacking(s) && <span className="hint">{lacking(s)}</span>}</td>{s.values.map((v, i) => <td key={i}>{series[i]!.text!(v)}</td>)}{pair && <><td>{loose(s) ? '－' : pair(s.values[0]!, s.values[1]!).gap}</td><td>{loose(s) ? '－' : pair(s.values[0]!, s.values[1]!).share}</td></>}</tr>)}</tbody>
-      {stackable && <tfoot><tr><th>合計{partly && `（${partlyText}）`}</th>{sums.map((v, i) => <td key={i}>{series[i]!.text!(v)}</td>)}{pair && <><td>{pair(sums[0]!, sums[1]!).gap}</td><td>{pair(sums[0]!, sums[1]!).share}</td></>}</tr></tfoot>}
+      <tbody>{slots.map((s) => <tr key={s.key}><td>{s.name}{lacking(s) && <span className="hint">{lacking(s)}</span>}</td>{s.values.map((v, i) => <td key={i} data-label={series[i]!.name}>{series[i]!.text!(v)}</td>)}{pair && <><td data-label={`比${one}`}>{loose(s) ? '－' : pair(s.values[0]!, s.values[1]!).gap}</td><td data-label={`佔${one}`}>{loose(s) ? '－' : pair(s.values[0]!, s.values[1]!).share}</td></>}</tr>)}</tbody>
+      {stackable && <tfoot><tr><th>合計{partly && `（${partlyText}）`}</th>{sums.map((v, i) => <td key={i} data-label={series[i]!.name}>{series[i]!.text!(v)}</td>)}{pair && <><td data-label={`比${one}`}>{pair(sums[0]!, sums[1]!).gap}</td><td data-label={`佔${one}`}>{pair(sums[0]!, sums[1]!).share}</td></>}</tr></tfoot>}
     </table>
   )
   // 有那幾筆、只是數字還沒填的，圖上是空的；說一聲才不會以為壞了或是零。
@@ -335,18 +336,21 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   // 圖上那一段太窄時，手指點不到，所以按數字也能看是哪些資料。
   const open = (v: number | null, slot: Slot, part?: Series) => (!v || years || props.paper || (part && part.key === undefined) ? text(v) : <button className="plain" onClick={() => pick(slot, part)}>{text(v)}</button>)
   const figures = () => (versus ? versusFigures() :
-    <table className="numbers">
+    <table className="numbers" data-many={series.length > 2 || undefined} data-tight={series.length === 2 || undefined}>
       <thead><tr><th>{by.name}</th>{series.length > 1 && series.map((s) => <th key={s.name}>{s.name}</th>)}<th>{years ? '多或少' : measured ? `${measured.name}${totalLabel(saved.total!.op, 'number')}` : '筆數'}</th></tr></thead>
-      <tbody>{slots.map((s) => <tr key={s.key}><td>{s.name}</td>{series.length > 1 && s.values.map((v, i) => <td key={i}>{open(v, s, series[i]!)}</td>)}<td>{years ? gap(s.values) : notFilled(s) ? '還沒填' : open(s.total, s)}</td></tr>)}</tbody>
+      <tbody>{slots.map((s) => <tr key={s.key}><td>{s.name}</td>{series.length > 1 && s.values.map((v, i) => <td key={i} data-label={series[i]!.name}>{open(v, s, series[i]!)}</td>)}<td data-label={series.length > 1 ? '合計' : undefined}>{years ? gap(s.values) : notFilled(s) ? '還沒填' : open(s.total, s)}</td></tr>)}</tbody>
       {stackable && folded?.same && <tfoot><tr><th>合計（{folded.same.months}）</th><td>{text(folded.same.old)}</td><td>{text(folded.same.now)}</td><td>{gap([folded.same.old, folded.same.now])}</td></tr></tfoot>}
-      {stackable && !years && <tfoot><tr><th>合計</th>{series.length > 1 && series.map((s, i) => <td key={s.name}>{text(add(slots.map((x) => x.values[i]!)))}</td>)}<td>{text(add(slots.map((x) => x.total)))}</td></tr></tfoot>}
+      {stackable && !years && <tfoot><tr><th>合計</th>{series.length > 1 && series.map((s, i) => <td key={s.name} data-label={s.name}>{text(add(slots.map((x) => x.values[i]!)))}</td>)}<td data-label={series.length > 1 ? '合計' : undefined}>{text(add(slots.map((x) => x.total)))}</td></tr></tfoot>}
     </table>
   )
   const editor = editing && picked && <EditRows key={JSON.stringify(picked.picks)} table={table} query={query} {...picked} first={[measured?.name, ...others.map((f) => f.name), by.name, chart.split]} onEdit={onEdit!} onClose={() => setPicked(null)} /> || editing && !props.onSmall && !props.paper && <EditHere text="點圖上的一塊，就在這裡改。" />
   const direct = pull ? slots.flatMap((s) => s.n.flatMap((n, i) => (n ? [pull.can(s, i)] : []))) : []
   /** 一塊是好幾筆加起來的，不能拖；和能拖的混在一張圖上時，說清楚哪種是哪種。 */
   const mixedPull = direct.some((x) => x) && direct.some((x) => !x)
-  const how = editing && <p className="hint edit-how">{pull && slots.some((s) => s.n.some((_, i) => pull.can(s, i))) ? `上下拖${chart.shape === 'line' ? '圓點' : chart.shape === 'bar' ? '（橫條是左右拖）長條' : '長條'}改數字，或點一下直接打。${mixedPull ? '沒有握把的是好幾筆加起來的，點開改。' : ''}` : '點一塊，在旁邊改那幾筆。'}</p>
+  const piece = chart.shape === 'line' ? '圓點' : '長條', across = chart.shape === 'bar'
+  const how = editing && <p className="hint edit-how">{pull && slots.some((s) => s.n.some((_, i) => pull.can(s, i)))
+    ? <><span className="mouse-only">{across ? '左右' : '上下'}拖{piece}改數字，或點一下直接打。</span><span className="finger-only">按住{piece}再{across ? '左右' : '上下'}拖，或點一下直接打。</span>{mixedPull && '沒有握把的是好幾筆加起來的，點開改。'}</>
+    : '點一塊，在旁邊改那幾筆。'}</p>
   if (props.onSmall) {
     return error ? <p className="error" role="alert">{error}</p> : current && (current.total === 0 ? <Hint>沒有符合的資料。</Hint> : (
       <div className="chart">
@@ -363,16 +367,18 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
       </div>
     ))
   }
+  // 手機上工具平常收著，所以和「哪些能改」放在同一行，說明寫的按鈕就在旁邊。
+  const change = canEdit && <button data-set className={editing ? 'primary' : ''} aria-pressed={editing} onClick={() => setEditing(!on)}>{editing ? '改好了' : '改資料'}</button>
   const acts = <>
     {canYears && <label className="toggle" data-set={years || undefined}><input type="checkbox" checked={years} onChange={(e) => set({ years: e.target.checked || undefined })} />和去年同月比</label>}
-    {canEdit && <button data-set className={editing ? 'primary' : ''} aria-pressed={editing} onClick={() => setEditing(!on)}>{editing ? '改好了' : '改資料'}</button>}
+    {!phone && change}
     {cross && chart.split && <button data-set={!!saved.flip && !phone || undefined} onClick={() => set({ flip: !saved.flip || undefined })}>直的橫的對調</button>}
   </>
   return (
     <>
       <div className="chart-page">
         <ViewTools inline={phone || props.paper}>
-        <div className="chart-tools" data-tuning={phone && tuning || undefined} data-folded={!props.paper && !tuning && !(phone && editing) || undefined}>
+        <div className="chart-tools" data-tuning={phone && tuning || undefined} data-folded={!props.paper && !tuning || undefined}>
           <span className="shapes" role="group" aria-label="圖的種類">
             {SHAPES.map(([k, label]) => <button key={k} aria-pressed={chart.shape === k} onClick={() => set({ shape: k, ...(k === 'table' && !split && !versus && { split: crossable[0]?.name }) })}>{label}</button>)}
           </span>
@@ -400,13 +406,13 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
           {!props.paper && acts}
         </div>
         </ViewTools>
-        <Editable table={table} query={query} paper={props.paper} onNewField={props.onNewField} onShare={props.onShare} kind="chart" how="拖長條改" opens={editing ? '點開改' : '按「改資料」就能改'} drag={direct.some((x) => x) ? [measured, ...others] : []}
+        <Editable table={table} query={query} paper={props.paper} onNewField={props.onNewField} onShare={props.onShare} kind="chart" beside={phone && change} how={`拖${piece}改`} opens={editing ? '點開改' : '按「改資料」就能改'} drag={direct.some((x) => x) ? [measured, ...others] : []}
           open={[measured || undefined, ...others, by, split]} sums={measured ? (direct.length && direct.every((x) => x) ? undefined : totalLabel(saved.total!.op, 'number')) : '筆數'} now={{ by: by.name }} />
         {error && <p className="error" role="alert">{error}</p>}
         {current && (current.total === 0 ? <Hint>沒有符合的資料，畫不出圖。</Hint> : (
           <>
             <div className="chart" ref={box}>
-              <h2>{title}{range && <span className="hint">{phone ? range.replace(/[（）]/g, '') : range}</span>}{whenever && !range && <span className="hint">（全部時間）</span>}</h2>
+              <h2>{title}{range && <span className="hint">{phone ? range.replace(/[（）]/g, '') : range}</span>}{whenever && !range && !query.within?.length && <span className="hint">（全部時間）</span>}</h2>
               {about}
               {compared || weighed}
               {legend}
@@ -488,12 +494,16 @@ interface PlotProps {
   side?: boolean
 }
 
+/** 手機上按住會跳出選單，擋住要拖的長條；滑鼠的右鍵照舊。 */
+const noMenu = (e: React.MouseEvent) => { if ((e.nativeEvent as PointerEvent).pointerType !== 'mouse') e.preventDefault() }
+
 /** 拖曳一段到新的數字。at 把指標的位置換成數字，step 是刻度的大小。 */
-function usePull({ slots, pull, stamp, series }: PlotProps, at: (e: PointerEvent) => number, step: number) {
+function usePull({ slots, pull, stamp, series }: PlotProps, at: (e: { clientX: number; clientY: number }) => number, step: number) {
   const [pulled, setPulled] = useState<{ slot: string | null; i: number; value: number } | null>(null)
-  const moved = useRef(false)
+  const moved = useRef(false), ghost = useRef<HTMLDivElement>(null)
+  const [held, setHeld] = useState(false)
   useEffect(() => setPulled(null), [stamp])
-  const which = (e: React.PointerEvent, slot: Slot) => {
+  const which = (e: React.PointerEvent | React.TouchEvent, slot: Slot) => {
     if (!pull) return -1
     const named = (e.target as Element).closest('[data-series]')?.getAttribute('data-series')
     const i = named ? Number(named) : series.length === 1 ? 0 : -1
@@ -516,8 +526,33 @@ function usePull({ slots, pull, stamp, series }: PlotProps, at: (e: PointerEvent
       void pull!.end(slot, i, value).finally(() => setPulled(null))
     })
   }
+  /** 手機上按住再拖，還沒按夠久就移動的是捲動。手指按在長條的哪裡都從原本的數字算起，才不會一按就跳。 */
+  const hold = (e: React.TouchEvent, slot: Slot, box: HTMLElement) => {
+    const i = which(e, slot), unit = step / 10
+    if (i < 0) return
+    const was = slot.values[i] ?? 0, from = at(e.touches[0]!)
+    let value = was
+    holdDrag(e, box, {
+      onStart: () => { setHeld(true); setPulled({ slot: slot.key, i, value }) },
+      onMove: (x, y) => {
+        const by = Math.round((at({ clientX: x, clientY: y }) - from) / unit)
+        value = by ? Number((Math.max(0, Math.round(was / unit + by) * unit)).toFixed(6)) : was
+        if (ghost.current) ghost.current.style.translate = `${Math.min(Math.max(x, 66), innerWidth - 66)}px ${y}px`
+        setPulled({ slot: slot.key, i, value })
+      },
+      onEnd: (done) => {
+        setHeld(false)
+        if (!done || value === was) return setPulled(null)
+        void pull!.end(slot, i, value).finally(() => setPulled(null))
+      },
+    })
+  }
+  /** 手指會蓋住長條，新的數字寫在跟著手指走的卡片上。 */
+  const card = (text: (n: number | null) => string) => held && pulled && (
+    <div className="held card" ref={ghost} aria-hidden><strong>{[slots.find((s) => s.key === pulled.slot)?.name, series.length > 1 && series[pulled.i]!.name].filter(Boolean).join('，')}</strong><span>{(series[pulled.i]!.text ?? text)(pulled.value)}</span></div>
+  )
   const shown = !pulled ? slots : slots.map((s) => (s.key !== pulled.slot ? s : { ...s, values: s.values.with(pulled.i, pulled.value), total: series.length === 1 ? pulled.value : s.total }))
-  return { slots: shown, pulled, start, /** 拖完放開時也會觸發點擊，不要再打開旁邊的清單。 */ dragged: () => { const was = moved.current; moved.current = false; return was } }
+  return { slots: shown, pulled, start, hold, card, /** 拖完放開時也會觸發點擊，不要再打開旁邊的清單。 */ dragged: () => { const was = moved.current; moved.current = false; return was } }
 }
 
 function useWidth() {
@@ -609,7 +644,7 @@ function Bars(props: PlotProps) {
             const { parts, up, down } = stacks[i]!, y = i * row, at = y + (side ? 7 : (row - thick) / 2)
             const last = { up: parts.findLast((p) => p.to > p.from)?.i, down: parts.findLast((p) => p.to < p.from)?.i }
             return (
-              <g key={s.key ?? '\0'} data-pale={s.pale || undefined} {...handle(s, x(up), y + row)} data-can={pull && s.n.some((_, i) => pull.can(s, i)) || undefined} onPointerDown={(e) => pulling.start(e, props.slots[i]!)}>
+              <g key={s.key ?? '\0'} data-pale={s.pale || undefined} {...handle(s, x(up), y + row)} data-can={pull && s.n.some((_, i) => pull.can(s, i)) || undefined} onPointerDown={(e) => pulling.start(e, props.slots[i]!)} onTouchStart={pull && ((e) => pulling.hold(e, props.slots[i]!, ref.current!))} onContextMenu={pull && noMenu}>
                 <rect className="hit" x={0} y={y} width={width} height={row} rx={5} />
                 <text x={names - 10} y={y + row / 2} textAnchor="end" dominantBaseline="central">{cut(s.name, names - 14)}<title>{s.name}</title></text>
                 {parts.map((p) => {
@@ -627,6 +662,7 @@ function Bars(props: PlotProps) {
           <line className="base" x1={x(0)} x2={x(0)} y1={0} y2={slots.length * row} />
         </svg>
       )}
+      {pulling.card(text)}
       {!pull && bubble(width)}
     </div>
   )
@@ -689,7 +725,7 @@ function Upright(props: PlotProps & { line: boolean }) {
               const { parts, up, down } = stacks[n]!
               const last = { up: parts.findLast((p) => p.to > p.from)?.i, down: parts.findLast((p) => p.to < p.from)?.i }
               return (
-                <g key={s.key ?? '\0'} data-pale={s.pale || undefined} {...handle(s, x(n), top)} data-can={pull && s.n.some((_, i) => pull.can(s, i)) || undefined} onPointerDown={(e) => pulling.start(e, props.slots[n]!)}>
+                <g key={s.key ?? '\0'} data-pale={s.pale || undefined} {...handle(s, x(n), top)} data-can={pull && s.n.some((_, i) => pull.can(s, i)) || undefined} onPointerDown={(e) => pulling.start(e, props.slots[n]!)} onTouchStart={pull && ((e) => pulling.hold(e, props.slots[n]!, svg.current!.parentElement!))} onContextMenu={pull && noMenu}>
                   <rect className="hit" x={x(n) - Math.min(band, 140) / 2} y={0} width={Math.min(band, 140)} height={height} rx={5} />
                   {line ? s.values.map((v, i) => v !== null && (band > 14 || s.key === null) && <circle key={i} data-series={i} className="fill ring" {...hueProps(series[i]!, series.length === 1)} cx={x(n)} cy={y(v)} r={pull?.can(s, i) ? 7 : 5} />)
                     : parts.map((p) => {
@@ -709,6 +745,7 @@ function Upright(props: PlotProps & { line: boolean }) {
           </svg>
         )}
       </div>
+      {pulling.card(text)}
       {!pull && bubble(width)}
     </div>
   )

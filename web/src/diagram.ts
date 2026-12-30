@@ -1,13 +1,15 @@
 import { isBorrowed, type DiagramPlaces, type Field, type Table } from '../../shared/types.ts'
 
 // 表格關係圖的排列：被挑的（清單）放左邊，挑別人的放右邊，線上的「一筆客戶，很多筆專案」從左讀到右。
-// 一層接一層很深時往右會太長、字太小，改成由上往下排。
+// 一層接一層很深時往右會太長、字太小，改成由上往下排。沒有連在一起的各自一塊，有關的才會靠近。
 
-export const BOX = { width: 160, head: 44, row: 26, gapX: 150, gapY: 36, pad: 16 }
+export const BOX = { width: 160, head: 44, row: 26, gapX: 170, gapY: 36, pad: 16 }
 /** 由上往下排時的間隔；上下要放得下說明。 */
 const DOWN = { gapX: 70, gapY: 96 }
-/** 線上的說明有兩行。 */
-export const LABEL = { width: 130, height: 42 }
+/** 線上的說明最多兩行，字 14 點。 */
+export const LABEL = { width: 150, height: 42 }
+/** 圖上最小的字是 14 點；縮到這麼小還有 12 點以上，再小就看不清楚。 */
+export const READABLE = 0.9
 /** 一張表最多列出幾欄，免得圖太長；連到別張表的一定會列。 */
 const MAX_FIELDS = 7
 
@@ -17,7 +19,10 @@ export interface Line { from: string; to: string; many: boolean; fields: string[
 export interface Box { table: Table; fields: Field[]; more: number; x: number; y: number; height: number }
 export interface Diagram { boxes: Box[]; edges: Edge[]; lines: Line[]; alone: Table[]; width: number; height: number; /** 由上往下排。 */ down?: boolean; /** 位置是自己排的。 */ own?: boolean }
 
-const EDGE = 110
+/** 連到自己的線與說明，在右邊要多留的位置。 */
+const EDGE = 130
+/** 沒有連在一起的兩塊，中間隔多遠。 */
+const APART = 56
 
 /** 換成他自己排的位置。之後才有的表照自動排的放，壓到別人就往下移。 */
 export function placed(diagram: Diagram, places: DiagramPlaces): Diagram {
@@ -49,10 +54,21 @@ function linesOf(edges: Edge[]): Line[] {
   return lines
 }
 
-/** 線上的兩行字：左右兩邊各有幾筆。 */
-export const labelsOf = (l: Line): [string, string] => (l.from === l.to
-  ? ['同一張表', l.many ? '互相挑好幾筆' : '一筆挑另一筆']
-  : [`${l.many ? '很多筆' : '一筆'}${l.to}`, `很多筆${l.from}`])
+/** 線上的字：左右兩邊各有幾筆。表名太長放不下時不切掉，只寫一對多或多對多，點了再看整句。 */
+export function labelsOf(l: Line): string[] {
+  if (l.from === l.to) return ['同一張表', l.many ? '互相挑好幾筆' : '一筆挑另一筆']
+  const full = [`${l.many ? '很多筆' : '一筆'}${l.to}`, `很多筆${l.from}`]
+  const wide = (text: string) => [...text].reduce((n, c) => n + (c > 'ÿ' ? 14 : 9), 12)
+  return full.every((t) => wide(t) <= LABEL.width) ? full : [l.many ? '多對多' : '一對多']
+}
+
+/** 用一句話說清楚一條線：是一對多還是多對多，誰對誰。 */
+export const sentenceOf = ({ from, to, many }: Line) => (from === to
+  ? `同一張表：一筆「${from}」可以挑${many ? '好幾筆別的' : '另一筆'}「${from}」。`
+  : many ? `多對多：一筆「${from}」可以有很多筆「${to}」，一筆「${to}」也可以有很多筆「${from}」。`
+    : `一對多：一筆「${to}」可以有很多筆「${from}」，每一筆「${from}」只挑一筆「${to}」。`)
+
+export const lineKey = (l: Line) => JSON.stringify([l.from, l.to, l.many])
 
 /** 這張表直接連著的表：to 是它挑的，from 是挑它的。連到自己的不算。 */
 export function neighborsOf(name: string, edges: Edge[]) {
@@ -99,49 +115,71 @@ export function arrange(tables: Table[], /** 哪幾張要列出欄位。 */ open
     if (next.length) column.set(n, Math.min(...next) - 1)
   }
 
-  const columns: string[][] = []
-  for (const n of order) (columns[column.get(n)!] ??= []).push(n)
   const near = new Map(names.map((n) => [n, edges.flatMap((e) => (e.from === n ? [e.to] : e.to === n ? [e.from] : []))]))
-  // 來回幾次，把有關係的排在差不多的高度，線比較不會交叉。
-  for (let i = 0; i < 6; i++) {
-    const at = new Map(columns.flatMap((c) => c.map((n, k) => [n, (k + 0.5) / c.length] as const)))
-    const middle = (n: string) => { const l = near.get(n)!; return l.reduce((s, x) => s + at.get(x)!, 0) / l.length }
-    const c = columns[i % columns.length]
-    c?.sort((a, b) => middle(a) - middle(b))
+  // 連在一起的算一塊，大的先排。
+  const groups: string[][] = [], seen = new Set<string>()
+  for (const n of names) {
+    if (seen.has(n)) continue
+    const group = [n]
+    seen.add(n)
+    for (const m of group) for (const x of near.get(m)!) if (!seen.has(x)) { seen.add(x); group.push(x) }
+    groups.push(group)
   }
+  const blocks = groups.toSorted((a, b) => b.length - a.length).map((group) => {
+    const first = Math.min(...group.map((n) => column.get(n)!)), columns: string[][] = []
+    for (const n of order) if (group.includes(n)) (columns[column.get(n)! - first] ??= []).push(n)
+    const filled = columns.filter(Boolean)
+    // 來回幾次，把有關係的排在差不多的高度，線比較不會交叉。
+    for (let i = 0; i < 6; i++) {
+      const at = new Map(filled.flatMap((c) => c.map((n, k) => [n, (k + 0.5) / c.length] as const)))
+      const middle = (n: string) => { const l = near.get(n)!; return l.reduce((s, x) => s + at.get(x)!, 0) / l.length }
+      filled[i % filled.length]!.sort((a, b) => middle(a) - middle(b))
+    }
+    // 連到自己的線會從右邊繞出去，多留一點位置。
+    return { layers: filled.toReversed(), right: edges.some((e) => e.from === e.to && group.includes(e.from)) ? EDGE : 0 }
+  })
 
   const sized = new Map(joined.map((t) => {
     const { fields, more } = open.has(t.name) ? fieldsOf(t) : { fields: [], more: 0 }
     return [t.name, { table: t, fields, more, height: BOX.head + (fields.length ? (fields.length + (more ? 1 : 0)) * BOX.row + 6 : 0) }]
   }))
-  const layout = (down: boolean, /** 都不列出欄位時多大。 */ closed = false) => {
+  const layout = (down: boolean, /** 一排最寬多少，超過就換下一排。 */ widest: number, /** 都不列出欄位時多大。 */ closed = false) => {
     const tall = (n: string) => (closed ? BOX.head : sized.get(n)!.height)
     const gap = down ? DOWN : BOX
     const heightOf = (c: string[]) => (down ? Math.max(...c.map(tall)) : c.reduce((h, n) => h + tall(n) + gap.gapY, -gap.gapY))
     const widthOf = (c: string[]) => (down ? c.length * (BOX.width + gap.gapX) - gap.gapX : BOX.width)
-    const layers = columns.toReversed()
-    const full = { width: Math.max(0, ...layers.map(widthOf)), height: Math.max(0, ...layers.map(heightOf)) }
-    let [x, y] = [BOX.pad, BOX.pad]
-    const boxes = layers.flatMap((c) => {
-      if (down) x = BOX.pad + (full.width - widthOf(c)) / 2
-      else y = BOX.pad + (full.height - heightOf(c)) / 2
-      const placed = c.map((n): Box => {
-        const box = { ...sized.get(n)!, height: tall(n), x, y }
-        if (down) x += BOX.width + gap.gapX
-        else y += box.height + gap.gapY
-        return box
+    const sum = (list: number[], between: number) => list.reduce((n, x) => n + x + between, -between)
+    let [left, top, bottom, right] = [BOX.pad, BOX.pad, 0, 0]
+    const boxes = blocks.flatMap(({ layers, right: loops }) => {
+      const width = (down ? Math.max(...layers.map(widthOf)) : sum(layers.map(widthOf), gap.gapX)), height = down ? sum(layers.map(heightOf), gap.gapY) : Math.max(...layers.map(heightOf))
+      if (left > BOX.pad && left + width + loops + BOX.pad > widest) [left, top] = [BOX.pad, bottom + APART]
+      let [x, y] = [left, top]
+      const placed = layers.flatMap((c) => {
+        if (down) x = left + (width - widthOf(c)) / 2
+        else y = top + (height - heightOf(c)) / 2
+        const list = c.map((n): Box => {
+          const box = { ...sized.get(n)!, height: tall(n), x, y }
+          if (down) x += BOX.width + gap.gapX
+          else y += box.height + gap.gapY
+          return box
+        })
+        if (down) y += heightOf(c) + gap.gapY
+        else x += BOX.width + gap.gapX
+        return list
       })
-      if (down) y += heightOf(c) + gap.gapY
-      else x += BOX.width + gap.gapX
+      bottom = Math.max(bottom, top + height); right = Math.max(right, left + width + loops); left += width + loops + APART
       return placed
     })
-    // 連到自己的線會從右邊繞出去，多留一點位置。
-    const right = edges.some((e) => e.from === e.to) ? EDGE : 0
-    return { boxes, down, width: Math.max(0, ...boxes.map((b) => b.x + BOX.width)) + right + BOX.pad, height: Math.max(0, ...boxes.map((b) => b.y + b.height)) + BOX.pad }
+    return { boxes, down, width: right + BOX.pad, height: bottom + BOX.pad }
   }
   const fits = (l: { width: number; height: number }) => Math.min(1, room.width / l.width, room.height / l.height)
-  // 列出欄位時不換方向，免得整張圖跳到別的地方。
-  return { ...layout(fits(layout(true, true)) > fits(layout(false, true)) * 1.1), edges, lines: linesOf(edges), alone: tables.filter((t) => !joined.includes(t)) }
+  // 方向和一排放幾塊都照不列出欄位時的大小決定，列出欄位時圖才不會跳到別的地方。
+  const best = (down: boolean) => [1, 1.5, 2, 3, 4].map((n) => room.width * n).map((widest) => ({ down, widest, fit: fits(layout(down, widest, true)) })).reduce((a, b) => (b.fit > a.fit * 1.05 ? b : a))
+  const [across, below] = [best(false), best(true)]
+  // 手機的寬度放不下左右兩張表，改成上下排，一眼就看得到連到誰。
+  const narrow = room.width < 2 * BOX.width + BOX.gapX + 2 * BOX.pad
+  const pick = narrow || below.fit > across.fit * 1.1 ? below : across
+  return { ...layout(pick.down, pick.widest), edges, lines: linesOf(edges), alone: tables.filter((t) => !joined.includes(t)) }
 }
 
 export interface Route { x1: number; y1: number; /** 從哪一側出發：1 是右邊或下面，-1 是左邊或上面。 */ d1: number; x2: number; y2: number; d2: number; path: string; /** 說明放在哪裡（中心點）。 */ x: number; y: number }

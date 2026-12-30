@@ -1,8 +1,9 @@
 import type { CellValue, Field, Total } from '../shared/types.ts'
+import { groupFilter } from './answer.ts'
 import { decimal, matches, placesOf, plainText, sameDate, shift, tokensIn, type Token } from './claims.ts'
 import { find, getRecord, queryInput, queryTable, type Caller, type DataQuery, type Reader } from './data.ts'
 import { explainPgError, UserError } from './errors.ts'
-import { dayOf, numberText, type Source } from './source.ts'
+import { answerCode, dayOf, numberText, type Source } from './source.ts'
 
 // AI 送出回答以前，把草稿和每個數字的依據交回來核對。這裡照依據重新查一次，和草稿寫的比，不看 AI 說它查到什麼。
 // 能保證的是「這個數字等於這個查詢現在的結果」；草稿有沒有真的送來核對、核對後有沒有照著改，這裡管不到。
@@ -69,11 +70,18 @@ async function look(reader: Reader, claim: Claim): Promise<Found> {
     const r = await queryTable(reader, table, { ...q, limit: 0 }) as { total: number; summary: string; quotes?: string[]; totals?: Record<string, CellValue>; link: string; sources: Source[] }
     return { value: f ? r.totals![key]! : r.total, f, count, means: r.quotes?.[0] ?? r.summary.split('。')[0]!, link: r.link, sources: r.sources }
   }
+  /** 問的是其中一組時，連結打開就只有那一組。 */
+  const only = (r: { link: string; sources: Source[] }, key: string) => {
+    const by = known.fields.find((x) => x.name === groupBy.field), more = by && (match !== 'any' || !filters?.length) && groupFilter(by, key, groupBy.every)
+    if (!more) return { link: r.link, sources: r.sources }
+    const link = reader.link(table, undefined, answerCode({ ...q, match: 'all', filters: [...filters ?? [], ...more] }))
+    return { link, sources: r.sources.map((s) => (s.table === table ? { ...s, link } : s)) }
+  }
   for (let offset = 0; ;) {
     const r = await queryTable(reader, table, { ...q, groupBy, limit: 500, offset }) as { groupCount: number; summary: string; groups: { group: CellValue; count: number; totals?: Record<string, CellValue> }[]; nextOffset?: number; link: string; sources: Source[] }
     if (op === 'groups') return { value: r.groupCount, f: null, count: true, means: r.summary.split('。')[0]!, link: r.link, sources: r.sources }
     const g = r.groups.find((x) => String(x.group ?? '') === group)
-    if (g) return { value: f ? g.totals![key]! : g.count, f, count, means: `${r.summary.split('。')[0]}，其中「${group || '空白'}」這一組的${f ? `「${field}」${op}` : '筆數'}`, link: r.link, sources: r.sources }
+    if (g) return { value: f ? g.totals![key]! : g.count, f, count, means: `${r.summary.split('。')[0]}，其中「${group || '空白'}」這一組的${f ? `「${field}」${op}` : '筆數'}`, ...only(r, group ?? '') }
     if (r.nextOffset === undefined) throw new UserError(`分組的結果裡沒有「${group}」這一組。`)
     offset = r.nextOffset
   }

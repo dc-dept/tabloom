@@ -110,6 +110,8 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   const typed = Object.entries(draft).filter(([n, v]) => !numbered(n) && (v ?? '') !== ((row ? row.values[n] : carried[n] ?? preset?.[n]) ?? ''))
   /** 游標在哪一欄；讓同事知道這一筆正在改。 */
   const [focused, setFocused] = useState<string | null>(null)
+  /** 打開說明的那一欄。 */
+  const [noted, setNoted] = useState<string | null>(null)
   const writing = canEdit ? focused ?? typed[0]?.[0] : undefined
   usePlace('panel', row?.id && writing !== undefined ? { row: row.id, field: writing, editing: true } : null)
   /** 存好或說不要了，就不用再留。 */
@@ -252,10 +254,11 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
         {all.map((f, i) => {
           if (hidden(f)) return null
           const id = `record-${i}`
-          const href = linkOf(f, row?.values[f.name])
+          const href = linkOf(f, row?.values[f.name]), part = apart(f, f.name in draft ? draft[f.name] : row?.values[f.name])
           return (
             <div className="record-field" data-field={f.name} data-half={halves.has(f.name) || undefined} key={f.name} onFocus={() => { if (!f.readonly) setFocused(f.name) }} onBlur={() => setFocused(null)}>
               <label htmlFor={pills.has(f.name) ? undefined : id}>{f.name}
+                {f.note && <button type="button" className="why" aria-expanded={noted === f.name} aria-label="說明" title={f.note} onClick={(e) => { e.preventDefault(); setNoted(noted === f.name ? null : f.name) }}>ⓘ</button>}
                 {f.formula?.text ? <span className="hint">照每一筆的內容自動寫好</span> : (f.formula || (isBorrowed(f) && !f.cell)) && <span className="hint">{fieldText(f)}</span>}
                 {isPart(table, f, tables) && <span className="hint partial">只算你看得到的資料</span>}
                 {canEdit && !f.readonly && <OpenLink field={f} value={f.name in draft ? draft[f.name] : row?.values[f.name]} />}
@@ -265,17 +268,18 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
                 {held(f.name) && <span className="hint">改了要等同意</span>}
                 {row?.id && <PeerNote row={row.id} field={f.name} />}
               </label>
+              {f.note && noted === f.name && <p className="hint field-note">{f.note}</p>}
               {f.readonly || !canEdit
                 ? <output id={id}>{row && (f.kind === 'file' ? <Attachments value={row.values[f.name]} tab /> : pictureOf(f, row.values[f.name]) ? <Thumb value={pictureOf(f, row.values[f.name])!} title={`${rowTitle(table, row)}：${f.name}`} /> : href ? <a href={href} target="_blank" rel="noopener noreferrer">{namedLink(f, row.values[f.name])?.name ?? display(f, row)}</a> : f.kind === 'checkbox' ? (row.values[f.name] ? '是' : '否') : display(f, row))}</output>
                 : pills.has(f.name)
                 ? <OptionPills field={f} value={String((f.name in draft ? draft[f.name] : row?.values[f.name]) ?? '')} onNew={makeOption && !f.fixedOptions ? (option) => { setError(''); return makeOption(f, option).catch((e: Error) => { setError(e.message); throw e }) } : undefined} onChange={(v) => setDraft((now) => ({ ...now, [f.name]: v }))} />
-                : <ValueInput self={f.linkTable === table.name ? row?.id ?? undefined : undefined} id={id} field={f} autoFocus={f === first} value={f.name in draft ? draft[f.name]! : row?.values[f.name] ?? null}
+                : <ValueInput self={f.linkTable === table.name ? row?.id ?? undefined : undefined} id={id} field={f} autoFocus={f === first} value={part ? part.url : f.name in draft ? draft[f.name]! : row?.values[f.name] ?? null}
                     label={f.name in labels ? labels[f.name] : row?.labels[f.name]}
                     onChange={(v, label) => {
                       // 新增選項要等伺服器，這段時間填的別格不能被舊的內容蓋掉。
                       // 選過領用之後只改數量，還是領用。
                       const out = isInOut(table, f, tables) && /^\d/.test(String(v ?? '')) && (sided[f.name] ?? (String(row?.values[f.name] ?? '').startsWith('-') ? 'out' : 'in')) === 'out'
-                      setDraft((now) => ({ ...now, [f.name]: out ? `-${v}` : v }))
+                      setDraft((now) => ({ ...now, [f.name]: out ? `-${v}` : part && v ? `${part.name} ${v}` : v }))
                       if (f.linkTable) setLabels((now) => ({ ...now, [f.name]: label ?? null }))
                     }} />}
               {(f.kind === 'text' || f.kind === 'longtext') && PICTURES.test(f.name) && !f.readonly && canEdit && <Peek key={String(f.name in draft ? draft[f.name] : row?.values[f.name])} url={linkOf(f, f.name in draft ? draft[f.name] : row?.values[f.name])} />}
@@ -292,6 +296,14 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
                     <Stock table={table} field={f} tables={tables} id={(n) => (n in draft ? draft[n] : row?.values[n]) ?? null} change={undecided === f || !/\d/.test(now) ? null : Number(now) - (row ? Number(row.values[f.name] ?? 0) : 0)} round={round} />
                   </span>
                 )
+              })()}
+              {canEdit && f.kind === 'number' && !f.readonly && (() => {
+                // 進貨、領用各一欄的：寫在正在填的那一欄下面，都還沒填就只寫在領用下面，不要說兩次。
+                const way = stockOf(table, f, tables)?.way
+                if (!way) return null
+                const at = (name: string) => String(name in draft ? draft[name] ?? '' : row?.values[name] ?? '').trim(), filled = (name: string) => /\d/.test(at(name))
+                const other = table.fields.some((x) => x !== f && x.kind === 'number' && filled(x.name) && stockOf(table, x, tables)?.way)
+                return (filled(f.name) || way < 0 && !other) && <Stock table={table} field={f} tables={tables} id={(n) => (n in draft ? draft[n] : row?.values[n]) ?? null} change={way * (Number(at(f.name) || 0) - (row ? Number(row.values[f.name] ?? 0) : 0)) || null} round={round} />
               })()}
               {f.linkTable && !isBorrowed(f) && row && !(f.name in draft) && row.values[f.name] && tables.some((t) => t.name === f.linkTable && t.primaryKey) && (
                 <span className="jump">打開{linkedOf(f, row).map(([to, name]) => <a key={to} href={linkTo(db, f.linkTable!, to)} {...jump}>「{name}」</a>)}</span>
@@ -322,7 +334,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
         {row?.id && table.primaryKey && <Comments key={`comments ${row.id}`} db={db} table={table} row={row.id} owner={manager === null} />}
         {row?.id && table.primaryKey && <RowHistory table={table} row={row} open={history} onRevert={onRevert} onRecent={onRecent} />}
       </form></At>
-      {!canEdit && (row?.id && table.primaryKey ? !wrong && (
+      {!canEdit && (table.archived ? <footer className="hint">這張表收進封存區了，只能看。</footer> : row?.id && table.primaryKey ? !wrong && (
         <footer className="say-wrong"><span className="hint">你只能看{manager && `，有問題可以找管理者（${manager}）`}。</span>
           <button type="button" onClick={() => setWrong(true)}>這筆有錯</button></footer>
       ) : manager && <footer className="hint">內容要更正時，請找管理者（{manager}）。</footer>)}
@@ -374,6 +386,14 @@ function OptionPills({ field, value, onNew, onChange }: { field: Field; value: s
   )
 }
 
+/** 登記進出之後，那一項還剩多少；不是進出的就是空的。 */
+export async function stockLeft(api: ReturnType<typeof useApi>, table: Table, tables: Table[], row: Row) {
+  const stock = table.fields.flatMap((f) => (f.kind === 'number' && row.values[f.name] ? stockOf(table, f, tables) ?? [] : []))[0], id = stock && row.values[stock.link]
+  if (!stock || !id) return ''
+  const { rows: [item] } = await api.query(stock.table.name, { match: 'all', filters: [{ field: stock.table.primaryKey!, op: 'is', value: String(id) }], sorts: [], search: '', offset: 0, limit: 1 })
+  return item ? `，${rowTitle(stock.table, item)}還剩 ${Number(Number(item.values[stock.left.name] ?? 0).toFixed(6)).toLocaleString()}${stock.unit ? ` ${display(stock.unit, item)}` : ''}` : ''
+}
+
 /** 登記進出時，直接看得到這一項現在剩多少、登記之後會剩多少。 */
 function Stock({ table, field, tables, id, change, round }: { table: Table; field: Field; tables: Table[]; id: (link: string) => CellValue; change: number | null; round: number }) {
   const api = useApi()
@@ -389,7 +409,13 @@ function Stock({ table, field, tables, id, change, round }: { table: Table; fiel
   if (!stock || !item || found?.item !== item) return null
   const now = Number(found.row.values[stock.left.name] ?? 0), unit = stock.unit ? ` ${display(stock.unit, found.row)}` : ''
   const text = (n: number) => `${Number(n.toFixed(6)).toLocaleString()}${unit}`
-  return <span className="hint" role="status">{rowTitle(stock.table, found.row)}現在剩 {text(now)}{change ? `，存好後剩 ${text(now + change)}` : ''}</span>
+  return <span className="stock-now" role="status">{rowTitle(stock.table, found.row)}現在剩 {text(now)}{change ? `，存好後剩 ${text(now + change)}` : ''}</span>
+}
+
+/** 有名稱的連結拆成名稱與網址，兩格各放各的；網址改到一半也算。 */
+const apart = (field: Field, v: CellValue | undefined) => {
+  const m = field.kind === 'text' && typeof v === 'string' ? /^([^\n]{1,60}?)[ \t\u3000]+((?:https?:\/\/|www\.)\S*)$/i.exec(v) : null
+  return m && !/https?:\/\//i.test(m[1]!) ? { name: m[1]!, url: m[2]! } : null
 }
 
 /** 貼上網址後，取一個看得懂的名稱；表格裡就只顯示名稱。 */

@@ -10,7 +10,8 @@ import { sentText } from './Gate.tsx'
 import { NewNamesNote } from './Advice.tsx'
 import { Audience, FIRST, stageBody, type NewStage } from './Audience.tsx'
 import { useAction } from './dialogs.tsx'
-import { display, KIND_LABEL, KINDS, personName, rowTitle } from './format.ts'
+import { KIND_LABEL } from '../../shared/columns.ts'
+import { display, KINDS, personName, rowTitle } from './format.ts'
 import { arrive, recordFor } from './history.ts'
 import { useDoubts } from './Doubts.tsx'
 import { ReadNotes } from './ReadNotes.tsx'
@@ -19,7 +20,7 @@ import { DONE, MEASURED } from './names.ts'
 import { assign, byKind, codeAt, codeFor, isSerialName, numberedOf, used as usedUp } from './serial.ts'
 import { SimilarNote, useSimilar } from './Similar.tsx'
 import { copyToClipboard, Hint } from './ui.tsx'
-import { used } from './usage.ts'
+import { useDoing } from './usage.ts'
 
 /** 複製給管理者的話，不顯示在畫面上。 */
 const ASK_TABLE = '想請你幫忙：請在 tabloom 按「＋ 新增表格」，選「貼上資料」，貼上下面的內容，建立一張新表。'
@@ -64,7 +65,7 @@ export function PasteView({ db, manager, contents, from, example = false, check 
   // 使用者不要的整理。
   const [keep, setKeep] = useState<Guess[]>([])
   const pasted = useMemo(() => readPasted(text, { keep }), [text, keep])
-  useEffect(() => used('open.import'), [])
+  useDoing('import')
   const rows = pasted && 'rows' in pasted ? pasted.rows : null
   const head = pasted && 'rows' in pasted && pasted.headed || headed
 
@@ -625,7 +626,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
           </div>
         )}
         {ready && (
-          <div className="paste-table">
+          <div className="paste-table plans">
             <table>
               <thead><tr><th>會怎麼處理</th>{fields.map((f) => <th key={f.name}>{f.name}</th>)}</tr></thead>
               <tbody>
@@ -676,10 +677,10 @@ function PasteRow({ table, fields, keyed, cells, found, plan, chosen, accepts, o
           const changes = plan.changes.includes(c)
           const wrong = found.bad.includes(c) && !accepts(c)
           // 不寫入的那一筆，畫出來的要是它現在的內容。
-          if (state === 'skip' && found.matches.length === 1) return <td key={f.name} className="kept">{show(f, found.matches[0]!)}</td>
-          if (target && !changes && !wrong) return <td key={f.name} className="kept">{old}</td>
+          if (state === 'skip' && found.matches.length === 1) return <td key={f.name} data-name={f.name} className="kept">{show(f, found.matches[0]!)}</td>
+          if (target && !changes && !wrong) return <td key={f.name} data-name={f.name} className="kept">{old}</td>
           return (
-            <td key={f.name} data-new={(changes && !wrong) || undefined} data-wrong={(wrong && !idle) || undefined}>
+            <td key={f.name} data-name={f.name} data-new={(changes && !wrong) || undefined} data-wrong={(wrong && !idle) || undefined}>
               {target && changes && !wrong && <del>{old || '（空白）'}</del>}
               {state === 'skip' || f.kind === 'longtext' ? <span className="long">{cells[c]}</span> : (
                 <input key={cells[c]} aria-label={`${f.name}：${cells[c] || '空白'}`} defaultValue={cells[c]} size={Math.max(4, Math.min(40, Math.ceil([...cells[c]!].reduce((n, x) => n + (x > '\u2e80' ? 2 : 1.05), 1))))}

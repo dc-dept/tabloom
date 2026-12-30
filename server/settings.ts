@@ -328,6 +328,8 @@ export async function ensureSettings(db: Db) {
     );
     -- 他自己在畫面上按的，不是 AI 替他說的；一樣不記是誰。
     alter table tabloom.missing add column if not exists person boolean not null default false;
+    -- 維護的人看到時確實還沒有。之後找得到了就是補好了；一開始就有的，是他看不到，不能自己收掉。
+    alter table tabloom.missing add column if not exists absent boolean not null default false;
     create unique index if not exists missing_once on tabloom.missing (database_id, coalesce(table_oid, 0), digest);
     -- 看過、確定沒有錯的可疑資料。key 是依內容算出來的代號，看不出內容；內容改了就會重新檢查。
     create table if not exists tabloom.settled (

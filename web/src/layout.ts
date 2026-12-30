@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { createContext, useContext, useEffect, useState } from 'react'
 import type { Arrangement, CellValue, Change, ChartPick, Field, FieldKind, Filter, Row, RowPage, Table, ViewConfig } from '../../shared/types.ts'
 import { useApi, type NewField } from './api.ts'
+import type { Aim } from './history.ts'
 
 /** 改完後可以接著做的事，例如後面的工作也一起延後。 */
 export interface FollowUp { why: string; text: string; update: { id: string; values: Record<string, CellValue>; /** 預期的目前內容；同事改過的就跳過，不蓋掉。 */ expect?: Record<string, CellValue> }[]; done: string }
@@ -53,7 +54,8 @@ export interface LayoutProps {
   tables: Table[]
   /** 有些內容用到他看不到的欄位，已經拿掉。 */
   less?: boolean
-  onVisit: (table: string, view?: string) => void
+  /** aim 是只看其中哪幾筆，例如報告上那個數字算的。 */
+  onVisit: (table: string, view?: string, aim?: Aim) => void
   /** 新增一張圖並放進這個報告；不能調整時是 null。 */
   onNewChart: (() => void) | null
   /** 只列符合條件的清單：存成那張表的檢視，並放進這個報告。 */

@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import type { Database, DatabaseContents, Row, WideConfig } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
+import { answerCode } from '../server/source.ts'
 import { Secrets } from '../server/secrets.ts'
 import { Backup } from '../server/backup.ts'
 import { createPool } from '../server/db.ts'
@@ -236,6 +237,9 @@ async function build() {
     await pool.query(`insert into tabloom.missing (database_id, table_oid, digest, payload) values ($1, to_regclass($2)::oid::bigint, $3, $4)`,
       [db, table && `${SCHEMA}."${table}"`, Buffer.from(note), new Secrets('x'.repeat(32), 'tabloom missing data').encrypt(note, db)])
   }
+  // 看得到全部的人說過、已經補好的；收據落到別人手上也不能用。
+  at.receipt = (await ok('POST', url('missing'), { table: '薪資', note: '密補上' }, cookie.fview)).receipt
+  await add('薪資', { 名稱: '密補上' })
   const [pay, none] = await ok('GET', url('missing'))
   Object.assign(at, { 缺薪資: pay.id, 缺表: none.id })
   // 放很久的草稿，只有負責的人和管理者會被問。
@@ -432,6 +436,12 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/tables/:table/rules': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t], { kind: 'unique', fields: [f] }]])),
   'PUT /api/databases/:db/tables/:table/rules/:rule': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t, at.rule ?? 'x'], { kind: 'unique', fields: [f] }]])),
   'DELETE /api/databases/:db/tables/:table/rules/:rule': () => each(TABLES, (t) => [[[t, at.rule ?? 'x']]]),
+  // 回答會重複他自己寫的條件，所以條件裡不寫要找的那幾個字。
+  'POST /api/databases/:db/tables/:table/answer': () => each(TABLES, (t) => [
+    { totals: [{ field: '金額', op: 'max' as const }] }, { search: 'P' }, { filters: [{ field: '薪等', op: 'contains' as const, value: 'P' }] }, { filters: [{ field: '薪等.職稱', op: 'contains' as const, value: 'P' }] }, { filters: [{ field: '客戶.電話', op: 'notEmpty' as const }] },
+    { filters: [{ field: '備註', op: 'notEmpty' as const }] }, ...['部門', '薪等', '職稱', '客戶', '電話', '名稱'].map((field) => ({ groupBy: { field } })), { totals: [{ field: '薪合計', op: 'max' as const }] },
+    ...['薪資', '訂單', '草案'].flatMap((table) => [true, false].map((has) => ({ related: [{ table, has, filters: [{ field: '名稱', op: 'notEmpty' as const }] }] }))),
+  ].map((q): Attempt => [[t], { code: answerCode(q)! }])),
   'POST /api/databases/:db/tables/:table/query': () => each(TABLES, (t) => [
     [[t], everything], [[t], { ...everything, search: '密' }], [[t], { ...everything, totals: { 金額: 'max', 薪等: 'filled', 電話: 'max', 合計: 'max', 筆數: 'sum' } }],
     ...each(FILTERS, (f) => [[[t], { ...everything, filters: [f] }], [[t], { ...everything, within: [f] }]]),
@@ -548,6 +558,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/reports/:id/done': () => [[[at.report密!]], [[at.report密!], { how: 'kept', reply: 'x' }], [[at.report密!], { undo: true }]],
   'GET /api/databases/:db/missing': () => [[[]]],
   'POST /api/databases/:db/missing': () => [...TABLES, null].map((table): Attempt => [[], { table, note: '少了一筆' }]),
+  'POST /api/databases/:db/missing/arrived': () => [[[], { receipts: [at.receipt!, 'x'] }]],
   'GET /api/databases/:db/drafts': () => [[[]]],
   'POST /api/databases/:db/tables/:table/stage/wait': () => each(TABLES, (t) => [[[t]]]),
   'GET /api/databases/:db/tables/:table/heirs': () => each(TABLES, (t) => [[[t]]]),
@@ -735,7 +746,7 @@ async function guarded(who: string) {
 }
 
 // 釘選、看過的、停在哪個畫面、自己在哪一格與關係圖的位置只改到自己的紀錄，不動資料，只能看的人也可以。
-const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram', 'PUT /api/databases/:db/questions', 'PUT /api/databases/:db/tables/:table/last', 'PUT /api/databases/:db/tables/:table/pin', 'PUT /api/databases/:db/folded', 'PUT /api/databases/:db/watches'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|read|chart|check|match|compare|links|export|ask|fresh|reminders|find|narrow|suspects|recent|news\/seen|notices\/seen|guide|handed|weekly|weekly\/seen|mentions\/seen|watched\/seen|past|across|across\/groups|wide|marks|similar)$/.test(r) && !r.startsWith('PUT'))
+const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/diagram', 'PUT /api/databases/:db/questions', 'PUT /api/databases/:db/tables/:table/last', 'PUT /api/databases/:db/tables/:table/pin', 'PUT /api/databases/:db/folded', 'PUT /api/databases/:db/watches'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|read|chart|check|match|compare|links|export|ask|fresh|reminders|find|narrow|suspects|recent|news\/seen|notices\/seen|guide|handed|weekly|weekly\/seen|mentions\/seen|watched\/seen|past|across|across\/groups|wide|marks|similar|answer|arrived)$/.test(r) && !r.startsWith('PUT'))
 test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內容', async (who) => {
   await build()
   // 說明存在 PostgreSQL 的系統目錄，直接連線的人和表格名稱一樣讀得到，所以只在這裡測從 tabloom 看不看得到。

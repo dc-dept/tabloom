@@ -14,6 +14,8 @@ export function ViewTabs({ tabs, phone, options, onAdd, children }: { tabs: Tab[
   const [at, setAt] = useState<{ left: number; top: number } | null>(null)
   /** 這個寬度下，正在看的要不要移到前面；記住才不會量一次換一次。 */
   const front = useRef('')
+  /** 這個寬度下量過的答案。 */
+  const tried = useRef<{ spot: string; answers: string[] }>({ spot: '', answers: [] })
   const names = JSON.stringify([options.length, tabs.map((t) => [t.name, t.current])])
   useEffect(() => {
     const el = bar.current
@@ -34,14 +36,19 @@ export function ViewTabs({ tabs, phone, options, onAdd, children }: { tabs: Tab[
       const slides = el.scrollWidth > el.clientWidth + 1
       // 只露出一部分的先不顯示字，免得留下半個字；也算還沒看到。
       for (const b of el.children) { const t = b.getBoundingClientRect(); b.toggleAttribute('data-cut', slides && !b.hasAttribute('aria-current') && (t.left < box.left - 1 || t.right > right + 1)) }
-      setHidden(!slides ? '' : [...el.querySelectorAll(':scope > button')].flatMap((b, i) => { const t = b.getBoundingClientRect(); return t.left < box.left - 1 || t.right > right + 1 ? [i] : [] }).join())
+      return (!slides ? '' : [...el.querySelectorAll(':scope > button')].flatMap((b, i) => { const t = b.getBoundingClientRect(); return t.left < box.left - 1 || t.right > right + 1 ? [i] : [] }).join())
     }
     const fit = () => {
       const all = el.parentElement!
       all.removeAttribute('data-full')
-      count()
+      let left = count()
       // 還是放不下就收短名稱，「＋」只留符號；不能蓋到旁邊的搜尋。
-      if (all.scrollWidth > all.clientWidth + 1) { all.setAttribute('data-full', ''); count() }
+      if (all.scrollWidth > all.clientWidth + 1) { all.setAttribute('data-full', ''); left = count() }
+      // 「等幾個」那顆出現後位置變少、收掉後又放得下，會一直來回：同樣的寬度下，看過的答案又出現就停在收得最多的那種。
+      const spot = `${names} ${(el.closest('.table-head') ?? all).clientWidth}`
+      if (tried.current.spot !== spot) tried.current = { spot, answers: [] }
+      const { answers } = tried.current
+      if (!answers.includes(left)) { answers.push(left); setHidden(left) } else if (answers.at(-1) !== left) setHidden(answers.toSorted((a, b) => b.length - a.length)[0]!)
       const seen = [...el.children].filter((b) => !b.hasAttribute('data-cut')).map((b) => b.getBoundingClientRect().right)
       if (el.hasAttribute('data-slides') && seen.length) el.style.maxWidth = `${Math.max(...seen) - el.getBoundingClientRect().left}px`
     }
@@ -60,7 +67,7 @@ export function ViewTabs({ tabs, phone, options, onAdd, children }: { tabs: Tab[
       {tabs.length > 1 && <div className="anchor more-tabs">
         <button data-guide={onAdd ? 'views' : undefined} aria-label={`換個畫面，正在看「${now.name}」`} aria-expanded={listing} onClick={() => setListing(!listing)}>{now.kind && <ViewIcon kind={now.kind} />}<span className="name">{now.name}</span> ▾</button>
         {listing && <Popover className="menu" onClose={() => setListing(false)}>
-          {tabs.map((t) => <button key={t.key} aria-current={t.current ? 'page' : undefined} onClick={() => { setListing(false); t.open() }}>{t.kind && <ViewIcon kind={t.kind} />}<span>{t.name}</span>{t.mine && <span className="hint only-me">只有我</span>}</button>)}
+          {tabs.map((t) => <button key={t.key} aria-current={t.current ? 'page' : undefined} onClick={() => { setListing(false); t.open() }}>{t.kind && <ViewIcon kind={t.kind} />}<span>{t.name}</span>{t.mine && <span className="hint mine-tag">只有我</span>}</button>)}
           {onAdd && <button onClick={() => { setListing(false); onAdd() }}><span className="accent">＋ 圖表、日曆…</span></button>}
           {options.length > 0 && <MenuGroup text={`「${now.name}」`} />}
           {options.map((o) => <MenuItem key={o.text} text={o.text} danger={o.danger} onClick={() => { setListing(false); o.run() }} />)}
@@ -74,7 +81,7 @@ export function ViewTabs({ tabs, phone, options, onAdd, children }: { tabs: Tab[
     <div className="tabs" onPointerDown={(e) => { if (at && !(e.target as Element).closest('.popover, [aria-current]')) setAt(null) }}>
       <div className="views" role="navigation" aria-label="存好的畫面" ref={bar}>
         {tabs.map((t) => <button key={t.key} title={t.title ?? t.name} aria-current={t.current ? 'page' : undefined} aria-haspopup={menu(t) ? 'menu' : undefined} aria-expanded={menu(t) ? !!at : undefined}
-          onClick={(e) => { if (!menu(t)) return t.open(); const box = e.currentTarget.getBoundingClientRect(); setAt(at ? null : { left: box.left, top: box.bottom + 4 }) }}>{t.kind && <ViewIcon kind={t.kind} />}<span className="name">{t.name}</span>{t.mine && <span className="hint only-me" title="只有你看得到">只有我</span>}{menu(t) && <span className="tab-more" aria-hidden>▾</span>}</button>)}
+          onClick={(e) => { if (!menu(t)) return t.open(); const box = e.currentTarget.getBoundingClientRect(); setAt(at ? null : { left: box.left, top: box.bottom + 4 }) }}>{t.kind && <ViewIcon kind={t.kind} />}<span className="name">{t.name}</span>{t.mine && <span className="hint mine-tag" title="只有你看得到">只有我</span>}{menu(t) && <span className="tab-more" aria-hidden>▾</span>}</button>)}
       </div>
       {at && options.length > 0 && <Popover className="menu" style={at} onClose={() => setAt(null)} onPick={() => setAt(null)}>{options.map((o) => <MenuItem key={o.text} text={o.text} danger={o.danger} onClick={o.run} />)}</Popover>}
       {(first || listing) && (

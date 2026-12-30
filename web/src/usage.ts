@@ -1,7 +1,7 @@
-import { useEffect } from 'react'
+import { useEffect, useLayoutEffect } from 'react'
 import { sessionHeader } from './hosted.ts'
 import { touring } from './touring.ts'
-import { CLICKS, type UsageItem } from '../../shared/usage.ts'
+import { CLICKS, DOING, type UsageItem } from '../../shared/usage.ts'
 
 // 記下哪個功能用了幾次、每個畫面停留多久，隔一陣子一起送出；不包含是誰，也不包含資料內容。
 const waiting = new Map<string, UsageItem>()
@@ -11,7 +11,30 @@ function add(event: string, n: number, seconds: number) {
   const now = waiting.get(event) ?? { event, n: 0, seconds: 0 }
   waiting.set(event, { event, n: now.n + n, seconds: now.seconds + seconds })
 }
-export const used = (event: string) => add(event, 1, 0)
+/** 用到某個功能時也說一聲，第一次用的人才看得到相關的導讀。 */
+export const USED = 'tabloom:used'
+export const used = (event: string) => {
+  add(event, 1, 0)
+  if (!touring.now) dispatchEvent(new CustomEvent(USED, { detail: event }))
+}
+
+/** 正在做、打開過的功能。 */
+const open = new Map<string, string>()
+/** 打開一個功能；回傳關掉時要做的。 */
+export function begin(task: string) {
+  if (touring.now) return () => {}
+  used(`open.${task}`)
+  const visit = Math.random().toString(36).slice(2, 14) || '0'
+  open.set(task, visit)
+  return () => { if (open.get(task) === visit) open.delete(task) }
+}
+export const finish = (task: string) => { open.delete(task) }
+/** 請求要帶的內容，讓伺服器分得出是哪一次打開做完的。 */
+export const doingHeader = (): Record<string, string> => (open.size ? { [DOING]: [...open].map(([task, visit]) => `${task}.${visit}`).join(',') } : {})
+/** 開著的時候算在做這件事。 */
+export function useDoing(task: string | undefined, on = true) {
+  useLayoutEffect(() => (task && on ? begin(task) : undefined), [task, on])
+}
 
 let screen = ''
 export const currentScreen = () => screen
@@ -47,6 +70,7 @@ function start() {
     document.removeEventListener('click', click, true)
     document.removeEventListener('visibilitychange', hide)
     waiting.clear()
+    open.clear()
   }
 }
 

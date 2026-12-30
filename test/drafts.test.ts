@@ -174,13 +174,13 @@ test('改回草稿：先說會影響誰，確認後才改；金鑰先停掉，�
   const { token } = await ok('POST', url('keys'), { name: '總機', tables: ['客戶'] })
   const asKey = async () => (await send('GET', '/api/v1/tables', undefined, 'owner', { authorization: `Bearer ${token}` })).text
   const now = await stage('客戶')
-  expect(now).toMatchObject({ draft: null, apps: ['帳號「報表」', '金鑰「總機」'], from: ['訂單'], busy: 0 })
+  expect(now).toMatchObject({ draft: null, apps: { count: 2, names: ['帳號「報表」', '金鑰「總機」'] }, from: ['訂單'], busy: 0 })
   expect((await setStage('客戶', { draft: true })).status).toBe(409)
   await ok('PUT', url('tables', '客戶', 'stage'), { draft: true, agreed: true })
   expect(await reads('客戶')).toEqual([])
   expect(await asKey()).not.toMatch(/客戶/)
   expect((await tables('viewer')).map((t) => [t.name, t.fields.map((f) => f.name).includes('客戶')])).toEqual([['訂單', false]])
-  expect((await stage('客戶')).apps).toEqual(['帳號「報表」', '金鑰「總機」'])
+  expect((await stage('客戶')).apps).toEqual({ count: 2, names: ['帳號「報表」', '金鑰「總機」'] })
   const key = (await ok('GET', url('keys')))[0]
   expect((await send('PUT', url('keys', key.id), { tables: ['客戶'] })).status).toBe(409)
   await ok('PUT', url('tables', '客戶', 'stage'), { draft: false })

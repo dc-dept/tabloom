@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import type { Change, ChangeResult, LinkBack, SplitBack } from '../../shared/types.ts'
+import type { Change, ChangeResult, Filter, LinkBack, SplitBack, Total } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 
 const LIMIT = 100
@@ -44,6 +44,13 @@ export function arrive(db: string, table: string, undo: Change | (() => Promise<
   if (undo && typeof undo !== 'function') recordFor(db, table, undo)
   arrival = { place: JSON.stringify([db, table]), text, undo: typeof undo === 'function' ? undo : undo !== null, added, next }
 }
+/** 從報告的數字打開的清單：要剛好是那幾筆，也看得到同一個合計。 */
+export interface Aim { /** 報告上怎麼寫那個數字。 */ name: string; /** 哪段時間，例如「今年（2026）」。 */ when?: string; within: Filter[]; total?: { field: string; op: Total } }
+let aimed: { place: string; aim: Aim } | null = null
+export const aimAt = (db: string, table: string, view: string | undefined, aim: Aim) => { aimed = { place: JSON.stringify([db, table, view ?? '']), aim } }
+export const aimOf = (db: string, table: string, view: string | undefined) => (aimed?.place === JSON.stringify([db, table, view ?? '']) ? aimed.aim : null)
+export const clearAim = () => { aimed = null }
+
 export const arrivalAt = (db: string, table: string) => (arrival?.place === JSON.stringify([db, table]) ? arrival : null)
 export const clearArrival = (db: string, table: string) => { if (arrivalAt(db, table)) arrival = null }
 
@@ -57,7 +64,7 @@ export function changeText({ update = [], remove = [], restore = [], others, als
   if (others && (restore.length || remove.length)) return restore.length ? `合併的 ${restore.length + 1} 筆分開來` : '再合併一次'
   const fields = [...new Set(update.flatMap((u) => Object.keys(u.values)))]
   const named = fields.slice(0, 3).map((f) => `「${f}」`).join('') + (fields.length > 3 ? `等 ${fields.length} 欄` : '')
-  return [update.length && `${update.length.toLocaleString()} 筆的${named}改回原本的內容`, remove.length && `拿掉新增的 ${remove.length.toLocaleString()} 筆`, restore.length && `救回刪除的 ${(restore.length + also.reduce((n, a) => n + (a.restore?.length ?? 0), 0)).toLocaleString()} 筆`].filter(Boolean).join('，')
+  return [update.length && `${update.length.toLocaleString()} 筆的${named}改回原本的內容`, remove.length && `拿掉新增的 ${(remove.length + also.reduce((n, a) => n + (a.remove?.length ?? 0), 0)).toLocaleString()} 筆`, restore.length && `救回刪除的 ${(restore.length + also.reduce((n, a) => n + (a.restore?.length ?? 0), 0)).toLocaleString()} 筆`].filter(Boolean).join('，')
 }
 
 /** 某張表的修改紀錄。所有會改動資料的操作都經過這裡，才能復原。 */
@@ -68,17 +75,20 @@ export function useHistory(db: string, table: string) {
 
   /** 記下已經完成的修改。 */
   const record = useCallback((undo: Change | null) => { recordFor(db, table, undo); render((n) => n + 1) }, [db, table])
-  const apply = useCallback(async (change: Change) => {
-    const { saving } = stacksOf(db, table), save = api.change(table, change).then((result) => { record(result.undo); return result }).finally(() => { saving.delete(save) })
-    saving.add(save)
-    return save
-  }, [api, db, table, record])
+  /** 正在存的修改，存好並記下來才算完；這時候按復原，要復原的就是它。 */
+  const track = useCallback(<T,>(work: Promise<T>) => {
+    const { saving } = stacksOf(db, table), done = () => { saving.delete(work) }
+    saving.add(work)
+    work.then(done, done)
+    return work
+  }, [db, table])
+  const apply = useCallback((change: Change) => track(api.change(table, change).then((result) => { record(result.undo); return result })), [api, table, record, track])
 
   /** 被規則擋下時，要說清楚是這一步沒有成功。 */
   const step = (from: Step[], to: Step[]) => run(from, to).catch((e: Error) => { e.message = `${from === s.undo ? '沒有復原' : '沒有重做'}：${e.message}`; throw e })
   const run = async (from: Step[], to: Step[]): Promise<Stepped | null> => {
     // 剛改完馬上按復原：等存好才知道最後一步是哪一個，不然會去還原更早的那一步。
-    await Promise.allSettled(s.saving)
+    while (s.saving.size) await Promise.allSettled(s.saving)
     const change = from.pop()
     if (!change) return null
     // 失敗的那一步直接丟掉，例如欄位已經刪除，否則會一直卡在同一步。
@@ -97,8 +107,10 @@ export function useHistory(db: string, table: string) {
     return { ...result, undone: from === s.undo ? changeText(change) : '' }
   }
   return {
-    apply, record,
+    apply, record, track,
     undo: s.undo.length ? () => step(s.undo, s.redo) : null,
+    /** 修改還沒存好就按復原時，等存好再復原它；沒有正在存的就是 null。 */
+    undoLater: () => (s.saving.size ? () => step(s.undo, s.redo) : null),
     /** 下一次復原會動到什麼。 */
     undoes: s.undo.length ? changeText(s.undo.at(-1)!) : '',
     redo: s.redo.length ? () => step(s.redo, s.undo) : null,

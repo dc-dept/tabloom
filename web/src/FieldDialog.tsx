@@ -10,7 +10,8 @@ import { nextColumns, periodOf, placeIn, restOfYear, restText, spreadsOf } from 
 import { kindFromName, OptionsEditor, type Option } from './FieldEditor.tsx'
 import { addAmount, AMOUNT_NAME, amountOf, LEFT_NAME, leftOver, ROOM_NAME, seatsIn } from './amount.ts'
 import { FormulaEditor, guessFormula, usable } from './FormulaEditor.tsx'
-import { KIND_LABEL, KINDS, totalLabel } from './format.ts'
+import { KIND_LABEL } from '../../shared/columns.ts'
+import { KINDS, totalLabel } from './format.ts'
 import { KIND_GIVES } from './gains.ts'
 import { companions, dating, deeperIn, MESSAGE_NAME, owing, textOf, FLOOR, gapOf, happened, rollupName, scoring, usualRollup } from './names.ts'
 import { Affects, TellThem, Told, UsedBy, useImpact } from './Impact.tsx'
@@ -25,6 +26,8 @@ const KIND_GROUPS: [string, FieldKind[]][] = [
 ]
 
 interface Props {
+  /** 起訖寫在同一格的欄位，拆成兩欄。 */
+  split?: { field: string; text: string; run: () => void }
   /** 從這一欄長文字整理出新的欄位。 */
   onMake: ((field: Field) => void) | null
   table: Table
@@ -62,7 +65,7 @@ interface Props {
   onTidied: (field: Field, tidied: { from: string; to: string }[], many: boolean) => void
 }
 
-export function FieldDialog({ onMake, table, tables, seen, field, naming, computing, bringing, connect, tell, remove, onClose, onDone, onRules, onDropped, onMerged, onTidied, onYear, onTold }: Props) {
+export function FieldDialog({ split, onMake, table, tables, seen, field, naming, computing, bringing, connect, tell, remove, onClose, onDone, onRules, onDropped, onMerged, onTidied, onYear, onTold }: Props) {
   const api = useApi(), origin = useOrigin()
   const [name, setName] = useState(field?.name ?? naming ?? '')
   // null 表示還沒選過，依名稱自動判斷。
@@ -173,6 +176,8 @@ export function FieldDialog({ onMake, table, tables, seen, field, naming, comput
   // 改回只挑一個：每一筆都只剩一個時才能改。
   const toOne = field?.kind === 'links' && kind === 'link'
   const connecting = connectable && (kind === 'link' || many)
+  /** 不是人選的，是看名稱猜的那一張。 */
+  const [likely, setLikely] = useState('')
   // 還不知道是哪張表時，先選好內容最吻合的；都不太像，再看名稱。
   useEffect(() => {
     if (!connecting || matches) return
@@ -184,6 +189,7 @@ export function FieldDialog({ onMake, table, tables, seen, field, naming, comput
       const to = found.find(mostlyIn)?.to ?? linkable.find((t) => field.name.includes(t.name) || t.name.includes(field.name))?.name ?? ''
       const both = alike(to)
       setLinkTable((was) => was || to)
+      if (found.length || to) setLikely(to)
       if (both.length) setShown(both)
     }
     api.matches(table.name, field.name).then(pick, () => pick([]))
@@ -198,6 +204,12 @@ export function FieldDialog({ onMake, table, tables, seen, field, naming, comput
     api.previewConnect(table.name, field.name, linkTable, many, abort.signal).then((found) => setMatch({ to: linkTable, many, found }), (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
     return () => abort.abort()
   }, [api, table.name, field?.name, connecting, many, linkTable])
+  // 只是名稱像、內容一筆都對不到，就不要替他決定，不然會把不相干的東西加過去。
+  useEffect(() => {
+    const f = match?.found
+    if (!f || !likely || match.to !== likely || linkTable !== likely || f.empty || f.found || f.ambiguous.rows || !f.missing.rows) return
+    setLikely(''); setLinkTable(''); setShown([])
+  }, [match, likely, linkTable])
   /** 找不到的名稱其實是對方的哪一筆。 */
   const [same, setSame] = useState<Same>({})
   const matched = match?.to === linkTable && match.many === many ? match.found : null
@@ -433,7 +445,7 @@ export function FieldDialog({ onMake, table, tables, seen, field, naming, comput
         {kind === 'formula' && formula && !together && !whole && <FormulaEditor table={table} seen={seen} self={field?.name} value={formula} onChange={setFormula} />}
         {(kind === 'link' || kind === 'links') && !together && asked?.name !== linkTable && (
           <label>從哪張表挑選
-            <select value={linkTable} disabled={!!field && !connecting} onChange={(e) => { setLinkTable(e.target.value); setShown(alike(e.target.value)); setAdding(null); setSame({}); setError('') }}>
+            <select value={linkTable} disabled={!!field && !connecting} onChange={(e) => { setLikely(''); setLinkTable(e.target.value); setShown(alike(e.target.value)); setAdding(null); setSame({}); setError('') }}>
               {!linkTable && <option value="" disabled>{connecting && !matches ? '正在找最像的…' : '請選擇'}</option>}
               {linkable.map((t) => { const m = matches?.find((x) => x.to === t.name); return <option key={t.name} value={t.name}>{t.name}{m && connecting && `（${m.values.toLocaleString()} 個名稱裡有 ${m.found.toLocaleString()} 個在這裡）`}</option> })}
             </select>
@@ -481,6 +493,7 @@ export function FieldDialog({ onMake, table, tables, seen, field, naming, comput
           <div className="notice warn" role="status">
             {preview.total} 筆資料中有 <strong>{preview.failing} 筆無法轉換</strong>，轉換後會變成空白，例如：
             {preview.samples.map((s) => `「${s}」`).join('、')}
+            {kind === 'date' && split?.field === field?.name && <button type="button" className="primary" onClick={split!.run}>{split!.text}</button>}
             <Rewritten preview={preview} />
           </div>
         ) : <div className="notice" role="status">{preview.total ? `${preview.total} 筆資料都可以轉換。` : '這個欄位還沒有資料，可以直接轉換。'}<Rewritten preview={preview} /></div>)}
@@ -513,7 +526,7 @@ type Same = Record<string, { id: string; name: string } | null>
 const FEW = 8
 
 /** 原本打的字對應到哪些，對不到的怎麼辦。 */
-function Matched({ many, to, found: { label, found, missing, ambiguous, canAdd, several, cells, names }, all, same, onSame, onLater, add, onAdd }: {
+function Matched({ many, to, found: { label, codes, found, missing, ambiguous, canAdd, several, cells, names }, all, same, onSame, onLater, add, onAdd }: {
   many: boolean; to: string; found: ConnectPreview; add: boolean; onAdd: (add: boolean) => void
   /** 一開始找不到的，包含已經指出是哪一筆的。 */
   all: ConnectPreview['missing']['samples']; same: Same; onSame: (next: Same) => void
@@ -533,7 +546,7 @@ function Matched({ many, to, found: { label, found, missing, ambiguous, canAdd, 
   return (
     <>
       <div className="notice" role="status">
-        {found + missing.rows + ambiguous.rows === 0 ? '這個欄位還沒有資料，之後直接從那張表挑選。' : `${missing.rows + ambiguous.rows ? `${found.toLocaleString()} ${many ? '處' : '筆'}已經對到${names.length ? `：${names.join('、')}${names.length >= 8 ? "等" : ""}` : ''}` : `${found.toLocaleString()} ${many ? '處' : '筆'}全部對到，沒有遺漏`}（用「${to}」的「${label}」，不看大小寫與前後的空格）。`}
+        {found + missing.rows + ambiguous.rows === 0 ? '這個欄位還沒有資料，之後直接從那張表挑選。' : `${missing.rows + ambiguous.rows ? `${found.toLocaleString()} ${many ? '處' : '筆'}已經對到${names.length ? `：${names.join('、')}${names.length >= 8 ? "等" : ""}` : ''}` : `${found.toLocaleString()} ${many ? '處' : '筆'}全部對到，沒有遺漏`}（用「${to}」的${[label, ...codes].map((n) => `「${n}」`).join('或')}，不看大小寫與前後的空格）。`}
         {cells.length > 0 && <div className="cells-after" aria-hidden>{cells.map((c) => <p key={c}><span>{c}</span>→{(many ? c.split(/\s*[、,，;；\n]\s*/).filter(Boolean) : [c]).map((n) => <span className="linked" key={n}>{all.some((m) => m.value.toLowerCase() === n.toLowerCase() && same[m.value]) ? same[all.find((m) => m.value.toLowerCase() === n.toLowerCase())!.value]!.name : n}{all.some((m) => m.value.toLowerCase() === n.toLowerCase() && !same[m.value]) && '（不在名單，看下面）'}</span>)}</p>)}</div>}
       </div>
       {several > 0 && <Hint className="notice" role="status">有 {several.toLocaleString()} 筆像是一格寫了好幾個。上面選「可能好幾個」，就會分開來對應。</Hint>}

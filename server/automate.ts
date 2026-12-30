@@ -9,7 +9,7 @@ import { nameOf, type Entry, type RowHistory } from './history.ts'
 import { HANDED, type Hooks } from './hooks.ts'
 import { comesLater, limitsOn } from './limits.ts'
 import { read } from './pins.ts'
-import { filterSql, getRows, holdAdd, insertRows, Params } from './rows.ts'
+import { checkOpen, filterSql, getRows, holdAdd, insertRows, Params } from './rows.ts'
 import { explainViolation } from './rules.ts'
 import { assignNumbers } from './serial.ts'
 import { localTime } from './teams.ts'
@@ -59,6 +59,7 @@ export function checkAutomation(cat: Catalog, table: Table, { filters, notify, c
   }
   if (!create) return
   const to = cat.table(create.table)
+  checkOpen(to, true)
   if (!to.can.insert || !to.primaryKey) throw new UserError(`你不能在「${to.name}」新增資料。`, 403)
   if (!create.values.length) throw new UserError(`請選要在「${to.name}」填哪些內容。`)
   if (new Set(create.values.map((v) => v.field)).size !== create.values.length) throw new UserError('同一欄只能填一次。')

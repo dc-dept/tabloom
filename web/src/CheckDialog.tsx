@@ -96,14 +96,14 @@ export function CheckDialog({ table, me, onSign, onClose, onDone }: { table: Tab
   const who = picked ?? now ?? me
   const save = useAction(async () => {
     await api.saveCheck(table.name, { every, who })
-    await onDone(every === NEVER ? `改由${who === me ? '你' : ` ${short(who)} `}負責` : who === me ? `設定好了。${day.format(new Date((check?.at ? Date.parse(check.at) : Date.now()) + every * 86_400_000))}${side}會出現「提醒」，請你再看一次` : `改由 ${short(who)} 負責、${CHECK_EVERY[every]}請他確認一次`)
+    await onDone(every === NEVER ? `改由${who === me ? '你' : ` ${short(who)} `}負責` : who === me ? `設定好了。${day.format(new Date((check?.at ? Date.parse(check.at) : Date.now()) + every * 86_400_000))}${side}會出現「提醒」，請你再看一次` : `改由 ${short(who)} 負責、${CHECK_EVERY[every]}提醒 ${short(who)} 確認內容`)
   }, onClose)
   return (
     <Dialog use="check" title={`「${table.name}」由誰負責`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); save.run() }}>
         <button type="button" className="sign-way" onClick={onSign}>⚑ 先別引用？在表上貼告示</button>
         <Hint>來查的人在表名旁邊看得到要問誰、哪一天確認過。到期時請負責的人看一遍，沒問題就按一下。</Hint>
-        <label>多久確認一次<select value={every} onChange={(e) => setEvery(Number(e.target.value))}>{Object.entries(CHECK_EVERY).map(([days, text]) => <option key={days} value={days}>{text}</option>)}<option value={NEVER}>不用，這張表很少改</option></select></label>
+        <label>{who === me ? '多久提醒我確認一次' : `多久提醒 ${short(who)} 確認一次`}<select value={every} onChange={(e) => setEvery(Number(e.target.value))}>{Object.entries(CHECK_EVERY).map(([days, text]) => <option key={days} value={days}>{text}</option>)}<option value={NEVER}>不用，這張表很少改</option></select></label>
         <label>誰負責<select value={who} onChange={(e) => setWho(e.target.value)}>{[...new Set([me, who, ...people])].map((p) => <option key={p} value={p}>{p === me ? `我（${short(p)}）` : p}</option>)}</select></label>
         {!check?.at && who === me && every !== NEVER && <Hint>按下後，今天就算確認過一次。</Hint>}
         {save.error && <p className="error" role="alert">{save.error}</p>}

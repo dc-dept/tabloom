@@ -1,5 +1,5 @@
 import type pg from 'pg'
-import { BUCKETS, POLICY, POLICY_RANGE, type About, type AboutInput, type Asked, type DbState, type LifeAction, type LifeEvent, type Policy, type Question, type Registry, type RegistryRow, type Risk, type Speed, type SpeedKind } from '../shared/registry.ts'
+import { BUCKETS, FEW, POLICY, POLICY_RANGE, type About, type AboutInput, type Asked, type DbState, type LifeAction, type LifeEvent, type Policy, type Question, type Registry, type RegistryRow, type Risk, type Speed, type SpeedKind } from '../shared/registry.ts'
 import { caredFor, countWeek, readSuccess } from './success.ts'
 import { DRAFT_AGAIN, DRAFT_ASK } from '../shared/types.ts'
 import type { Databases, Facts, Seal } from './databases.ts'
@@ -391,7 +391,7 @@ export class Registrar {
     return {
       databases: rows.map((d): RegistryRow => ({
         id: d.id, name: d.name, where: d.where, region: d.region, dept: d.dept, manager: d.manager, managerActive: d.managerActive, deputy: d.deputyEmail, deputyReady: d.deputyReady, purpose: d.purpose, secrecy: d.secrecy, keep: d.keep, keepUntil: d.keepUntil,
-        state: d.state, stateAt: d.stateAt, next: nextStep(d, policy), question: questionOf(d, policy, now), usedAt: d.usedAt, changedAt: d.changedAt, weekly: d.weekly, members: d.members,
+        state: d.state, stateAt: d.stateAt, next: nextStep(d, policy), question: questionOf(d, policy, now), usedAt: d.usedAt, changedAt: d.changedAt, weekly: d.weekly < FEW ? null : d.weekly, members: d.members,
         size: d.facts?.size ?? null, stored: d.stored, growth: d.facts && d.was !== null ? d.facts.size - d.was : null, tables: d.facts?.tables ?? null, rows: d.facts?.rows ?? null, checkedAt: d.checkedAt, risks: risksOf(d, policy, now),
       })),
       policy, health: { up: r!.hours ? Math.min(1, up / r!.hours) : null, speeds: [...speeds].map(([kind, t]) => speedOf(kind, t)) }, servers: [...servers.values()],

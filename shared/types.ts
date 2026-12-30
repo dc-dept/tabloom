@@ -271,6 +271,8 @@ export interface ViewConfig extends Arrangement {
   sample?: Sample
   /** 這張表已經刪除，7 天內還救得回來。 */
   deleted?: Deleted
+  /** 看不到這張表的程式帳號；只存在設定裡。 */
+  closed?: string[]
 }
 export interface Sample { template: string; group: string; ids: string[]; practice?: Practiced }
 /** 動手練習用的表格是誰的、在練習裡是哪一張、什麼時候開始的；只有本人看得到。 */
@@ -483,6 +485,15 @@ export interface Report {
 }
 /** 透過 AI 查不到的：缺哪一類資料。不帶是誰問的，也不帶時間；table 是 null 表示沒有哪張表合適，只有管理者看得到。 */
 export interface Missing { id: string; table: string | null; note: string; /** 他自己在畫面上寫的，不是 AI 替他說的。 */ person?: boolean }
+/** 我說過少了的，現在找得到了；at 是第幾張收據。 */
+export interface Arrived { at: number; table: string; note: string }
+/** 打開 AI 附的連結時看到的：那個答案怎麼說，以及算進去的是哪幾筆。 */
+export interface AnswerShown {
+  said: string; /** 分組時每一組的結果。 */ groups: string[]; total: number
+  match: 'all' | 'any'; filters: Filter[]; search: string; sorts: Sort[]; group?: string
+  /** 畫面上的篩選做不到的條件，直接指定是哪幾筆。 */ ids?: string[]
+  /** 筆數太多，指定不了，下面是整張表。 */ whole?: true
+}
 export type Settled = 'applied' | 'done' | 'kept'
 /** 留言時要讓誰看到、要不要通知他。fields 是寫的人知道對方看不到、也確認過沒有寫到的欄位。 */
 export interface CommentTo { user: string; mention: boolean; fields: string[] }
@@ -628,7 +639,7 @@ export const seesAll = (table: Table) => !table.limit && !table.partial
 /** 搜尋的文字用空格隔開，每一段都要找到。 */
 export const searchTerms = (search: string) => search.split(/\s+/).filter(Boolean)
 
-/** 刪除的表格：oid 是它的編號，name 是原本的名稱，who 是當時已經在這個資料庫裡的人，of 是它屬於哪一張（明細表）。 */
+/** 刪除的表格：oid 是它的編號，name 是原本的名稱，who 是當時已經在這個資料庫裡的人、群組與程式帳號，of 是它屬於哪一張（明細表）。 */
 export interface Deleted { oid: string; name: string; at: string; by: string; email: string; who: string[]; of?: string }
 /** 自己救得回來的表格；by 是別人刪除的。 */
 export interface GoneTable { id: string; name: string; at: string; by?: string }
@@ -682,6 +693,8 @@ export interface Member {
   userId: string
   email: string
   owner: boolean
+  /** 帳號停用了，不能登入。 */
+  off?: boolean
   connected: boolean
   access: Access | null
   /** 還有沒用過的設定連結，通常是還沒設定密碼。 */
@@ -712,8 +725,8 @@ export interface TableStage {
   people: { user: string; name: string; group: boolean; sees: boolean; will?: 'all' | 'part' | 'none' }[]
   /** 用自己的資料庫帳號的人：資料庫另外開放的，tabloom 擋不住。 */
   outside: string[]
-  /** 給其他程式的帳號與金鑰；草稿時都停用，變成正式時恢復。 */
-  apps: string[]
+  /** 給其他程式的帳號與金鑰有幾個；草稿時都停用，變成正式時恢復。names 只有管理者看得到。 */
+  apps: { count: number; names: string[] }
   /** 和這張表相連、也還是草稿的。 */
   linked: string[]
   /** 改回草稿會停下來的：開放填寫的表單、送到 Teams 或寄出的。 */
@@ -724,7 +737,7 @@ export interface TableStage {
   busy: number
 }
 /** 給其他程式或 AI 助理直接連線的 PostgreSQL 帳號。 */
-export interface AppAccount { id: string; name: string; username: string; access: Access }
+export interface AppAccount { id: string; name: string; username: string; access: Access; /** 還沒開放給它的表：刪除又救回來的，刪除之後才開的帳號先不給看。 */ closed: string[] }
 /** 密碼只在建立或更換時出現一次，tabloom 不保存。 */
 export interface AppConnection { name: string; host: string; port: number; database: string; schema: string; ssl: SslMode; username: string; password: string }
 
@@ -961,6 +974,8 @@ export interface Change {
   insert?: Record<string, CellValue>[]
   /** 最近刪除的資料的編號。 */
   restore?: string[]
+  /** 救回時，當時連著一起刪掉的也跟著救回。 */
+  whole?: boolean
   /** 改回以前的內容時，已經拿掉的選項一起加回來。 */
   revive?: boolean
   /** 合併兩筆時，別張表連過來的資料跟著改；和這張表的修改一起成功或一起不改。 */
@@ -997,6 +1012,9 @@ export interface ChangeResult {
   undo: Change | null
   /** 後來被別人改過，所以沒有套用的筆數。 */
   skipped: number
+  /** 跟著救回的，和救不回來的；沒有 table 的是他看不到的。 */
+  along?: { table: string; label: string | null }[]
+  left?: { table?: string; label?: string | null; why: string }[]
   /** 改了名單上的名稱，用到它的條件也跟著改了。 */
   followed?: boolean
   /** 有幾件送給負責人，同意之後才會改。 */
@@ -1177,6 +1195,10 @@ export const canConnect = (f: Field) => !f.primaryKey && !f.readonly && !f.linkT
 export interface ConnectPreview {
   /** 用對方的哪一欄對應。 */
   label: string
+  /** 名稱對不到時，也拿對方的這幾欄（編號）來對。 */
+  codes: string[]
+  /** 對方還沒有任何內容。 */
+  empty: boolean
   found: number
   /** 對到的名稱，舉幾個。 */
   names: string[]
@@ -1466,7 +1488,9 @@ export type WatchMail = 'no' | 'soon' | 'day'
 export interface Watch { id: string; table: string; row: string | null; label: string | null; mail: WatchMail }
 export interface WatchList { /** 能不能寄信。 */ mail: boolean; watches: Watch[] }
 /** 訂閱的東西從上次看過之後，別人改了什麼；at 是算到什麼時候。 */
-export interface WatchNews { id: string; table: string; row: string | null; label: string | null; at: string; news: WeekTable; /** 這段時間別人貼了告示。 */ sign?: Pick<Sign, 'text' | 'until' | 'by'> }
+export interface WatchNews { id: string; table: string; row: string | null; label: string | null; at: string; news: WeekTable; /** 這段時間別人貼了告示。 */ sign?: Pick<Sign, 'text' | 'until' | 'by'>; /** 這段時間別人怎麼改了欄位。 */ columns?: ColumnNews[] }
+/** was 是原本的名稱；kinds 是換類型之前與之後。by 是改的人，照先後。 */
+export interface ColumnNews { how: 'added' | 'deleted' | 'changed'; name: string; was: string; kinds?: [FieldKind, FieldKind]; by: string[] }
 
 /** 能用來判斷「變成」的欄位：內容存在這張表，由人填的。 */
 export const canTrigger = (f: Field) => !f.readonly && !f.primaryKey && !isBorrowed(f) && !f.via && !f.formula && OPS[f.kind].length > 0 && f.kind !== 'other' && f.kind !== 'masked'
