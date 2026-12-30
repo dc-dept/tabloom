@@ -126,6 +126,7 @@ export function RulesDialog({ table, field, start: resume, onClose, onDone, onSh
         {rule && checked?.result && <Result table={table} rule={rule} check={checked.result} onShow={onShow} />}
         {(error || checked?.error) && <p className="error" role="alert">{error || checked?.error}</p>}
         <div className="actions">
+          {wrong > 0 && <span className="hint why-not">先改好上面列的</span>}
           <button type="button" onClick={onClose}>{table.rules.length && !kind ? '關閉' : '取消'}</button>
           {kind && <button className="primary" disabled={busy || !checked?.result || wrong > 0}>開始擋下</button>}
         </div>
@@ -145,7 +146,6 @@ function Result({ table, rule, check, onShow }: { table: Table; rule: NewRule; c
   return (
     <div className="notice warn" role="status">
       <strong>{[total && (rule.kind === 'unique' ? `有 ${total} 組資料重複` : `有 ${total} 筆和別人的時段重疊`), reversed.total && `有 ${reversed.total} 筆結束早於開始`].filter(Boolean).join('，')}</strong>
-      <p>先改好這些，才能開始擋下。</p>
       <ul className="clashes">
         {groups.map((g, i) => (
           <li key={i}>{rule.kind === 'unique' ? `${rule.fields.map((n) => text(g.rows[0]!, n)).join('、')}：${g.count} 筆`

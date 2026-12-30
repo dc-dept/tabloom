@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import type { DatabaseContents, News, Pin, ShelfItem, Suspect, Week } from '../shared/types.ts'
+import type { DatabaseContents, Members, News, Pin, ShelfItem, Suspect, Week } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/roles.ts'
@@ -245,4 +245,32 @@ test('每週整理：上週每張表新增、修改、刪除了什麼，只列�
   expect((await ask()).tables).toHaveLength(1)
   expect(await ask(editor)).toMatchObject({ seen: false })
   expect(await ask(owner, { clock: { today: '2026-06-22', timeZone: 'Asia/Taipei' }, unseen: true })).toMatchObject({ from: '2026-06-15', seen: false, tables: [{ changed: 1 }] })
+})
+
+test('左側清單：分組大家一樣，釘選與收合只影響自己，看不到的表與組不列出', async () => {
+  const at = `/databases/${db}`, list = (cookie = owner) => call<DatabaseContents>('GET', `${at}/tables`, undefined, cookie)
+  for (const name of ['獎金', '範本-客戶', '範本-訂單']) await call('POST', `${at}/tables`, { name, fields: [{ name: '名稱', kind: 'text' }] })
+  // 從範本建立的自動收在一起；特地拿出來的不再收回去。
+  expect((await list()).groups).toEqual({ '範本-客戶': '範本', '範本-訂單': '範本' })
+  await call('PUT', `${at}/groups`, { tables: ['範本-訂單'], group: null })
+  await call('PUT', `${at}/groups`, { tables: ['獎金'], group: ' 人事 ' }, editor)
+  expect((await list(reader)).groups).toEqual({ '範本-客戶': '範本', 獎金: '人事' })
+  // 只能看的人不能改大家的分組，但可以釘選與收合。
+  expect((await send('PUT', `${at}/groups`, { tables: ['獎金'], group: '別的' }, reader)).status).toBe(403)
+  expect((await send('PUT', `${at}/groups`, { tables: ['獎金'], group: '  ' })).status).toBe(400)
+  expect((await send('PUT', `${at}/groups`, { tables: ['沒有'], group: '別的' })).status).toBe(404)
+  for (const t of ['設備', '獎金', '設備']) await call('PUT', `${at}/tables/${t}/pin`, { on: true }, reader)
+  await call('PUT', `${at}/folded`, { groups: ['人事', '範本', '不存在'] }, reader)
+  expect(await list(reader)).toMatchObject({ pinned: ['設備', '獎金'], folded: ['人事', '範本'] })
+  expect(await list()).toMatchObject({ pinned: [], folded: [] })
+  // 改表名後分組與釘選都還在；「範本-」拿掉就是自己的表了。
+  await tabloom.app.inject({ method: 'PATCH', url: encodeURI(`/api${at}/tables/獎金`), payload: { name: '年終' }, headers: { host: 'localhost:3000', cookie: owner } })
+  await tabloom.app.inject({ method: 'PATCH', url: encodeURI(`/api${at}/tables/範本-客戶`), payload: { name: '客戶' }, headers: { host: 'localhost:3000', cookie: owner } })
+  expect(await list(reader)).toMatchObject({ groups: { 年終: '人事' }, pinned: ['設備', '年終'], folded: ['人事'] })
+  // 整張藏起來後，組名、釘選與收合都看不出來。
+  const { members } = await call<Members>('GET', `${at}/members`)
+  await call('PUT', `${at}/members/${members.find((m) => m.email === 'reader@example.com')!.userId}/limits/年終`, { hidden: true, match: 'all', filters: [] })
+  expect(await list(reader)).toMatchObject({ groups: {}, pinned: ['設備'], folded: [] })
+  await call('PUT', `${at}/tables/設備/pin`, { on: false }, reader)
+  expect((await list(reader)).pinned).toEqual([])
 })

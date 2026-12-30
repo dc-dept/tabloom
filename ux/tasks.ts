@@ -1555,7 +1555,8 @@ export const TASKS: Task[] = [
     async check(db) {
       const t = await fromTemplate(db)
       if (!t) return '沒有弄一份現成的'
-      const r = await db.query('select "設備名稱" as n from public."設備清單"').catch(() => null)
+      // 名稱前面的「範本-」可以留著，也可以拿掉。
+      const r = await db.query('select "設備名稱" as n from public."設備清單"').catch(() => db.query('select "設備名稱" as n from public."範本-設備清單"')).catch(() => null)
       if (!r) return '弄的不是管設備的'
       return unless(!r.rows.some((x) => x.n === '示波器 A'), '編造的內容還在') ?? unless(r.rows.length === 1 && r.rows[0].n === '投影機 C', '投影機 C 沒有登記')
     },
@@ -1770,6 +1771,17 @@ export const TASKS: Task[] = [
     check: async (db) => {
       const m = await one<{ access: string; day: string | null }>(db, `select m.access, to_char(m.until at time zone 'Asia/Taipei', 'YYYY-MM-DD') as day from tabloom.members m join tabloom.users u on u.id = m.user_id where u.email = 'audit@example.com'`)
       return unless(m, '他還是看不到') ?? unless(m!.access === 'view', '不只是能看') ?? unless(m!.day === '2030-06-30', '期限不對')
+    },
+  },
+  {
+    id: '整理左邊的清單',
+    goal: '左邊的表格越來越多，不好找。請把「專案」和「工作」收在一起，叫做「案子」，讓同事看到的也一樣。另外你自己最常用「客戶」，讓它一直在你的清單最上面。',
+    limit: 10,
+    async check(db) {
+      const { rows } = await db.query<{ table: string; name: string }>('select table_name as table, name from tabloom.table_groups where name is not null order by 1')
+      const pins = (await db.query<{ name: string }>(`select substr(key, 7)::oid::regclass::text as name from tabloom.prefs where key like 'table:%'`)).rows.map((r) => r.name.replaceAll('"', ''))
+      return unless(['專案', '工作'].every((t) => rows.some((r) => r.table === t && r.name === '案子')), '「專案」和「工作」沒有都收在「案子」')
+        ?? unless(rows.length === 2, '別的表也被收進去了') ?? unless(pins.length === 1 && pins[0] === '客戶', '最上面不是只有「客戶」')
     },
   },
   {

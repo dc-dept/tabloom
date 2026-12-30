@@ -68,8 +68,8 @@ import { Prefs } from './prefs.ts'
 import { checkColumn, checkRefs, hasRefs, keepColumn, seen, type Wanted } from './seen.ts'
 import { readBrand, saveBrand, saveDisplay } from './brand.ts'
 import { BRAND_NAME, LOGO_LENGTH, LOGO_PATTERN, SIZES, THEMES, type Brand, type Display } from '../shared/theme.ts'
-import { buildTemplate, findSamples, findTemplate } from './templates.ts'
-import { mainTable } from '../shared/templates.ts'
+import { buildTemplate, findSamples, findTemplate, type Built } from './templates.ts'
+import { mainTable, type Template } from '../shared/templates.ts'
 import { Trash, tableOid } from './trash.ts'
 import { Usage } from './usage.ts'
 import { Registrar } from './registry.ts'
@@ -1055,8 +1055,33 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   app.get('/api/databases/:db/tables', async (req): Promise<DatabaseContents> => {
     const { target, cat, access } = await load(req)
-    return { tables: cat.tables, canCreateTables: await canCreate(target, cat, access), last: await prefs.views(target, cat, owner(req)) }
+    const groups = await cat.meta.groups(cat.tables)
+    return { tables: cat.tables, canCreateTables: await canCreate(target, cat, access), last: await prefs.views(target, cat, owner(req)),
+      groups, pinned: await prefs.tables(target, cat, owner(req)), folded: await prefs.folded(owner(req), Object.values(groups)) }
   })
+
+  // ---- 左側的清單：分組大家一樣，釘選與收合只影響自己 ----
+
+  app.put<Params & { Body: { tables: string[]; group: string | null } }>('/api/databases/:db/groups',
+    { schema: { body: object({ tables: { type: 'array', items: name, minItems: 1, maxItems: 500 }, group: { anyOf: [{ type: 'string', maxLength: 60 }, { type: 'null' }] } }, ['tables', 'group']) } },
+    async (req) => {
+      const { cat } = await load(req)
+      const tables = req.body.tables.map((t) => cat.table(t))
+      for (const table of tables) checkArrange(table)
+      await cat.meta.saveGroup([...new Set(tables.map((t) => t.name))], req.body.group === null ? null : viewName(req.body.group))
+      return {}
+    })
+  app.put<{ Params: TableParams; Body: { on: boolean } }>('/api/databases/:db/tables/:table/pin', { schema: { body: object({ on: { type: 'boolean' } }, ['on']) } }, async (req) => {
+    const { target, cat } = await load(req)
+    await prefs.pinTable(await tableOid(target, cat, cat.table(req.params.table)), owner(req), req.body.on)
+    return {}
+  })
+  app.put<Params & { Body: { groups: string[] } }>('/api/databases/:db/folded', { schema: { body: object({ groups: { type: 'array', items: { type: 'string', maxLength: 60 }, maxItems: 200 } }, ['groups']) } }, async (req) => {
+    await load(req)
+    await prefs.fold(owner(req), req.body.groups)
+    return {}
+  })
+
   /** 自己填帳號連線的人，看資料庫給他什麼權限。 */
   const canCreate = async (target: pg.Pool, { schema, meta: { database } }: Catalog, access: Access | null) => {
     if (databases.isFrozen(database)) return false
@@ -1080,15 +1105,33 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
 
   // ---- 範本 ----
 
+  /** 範本裡的留言，以及一件已經離開的同事送出、等著同意的修改。 */
+  const talk = async (req: DbRequest, template: Template, { names, ids }: Built, manager: boolean) => {
+    const { mine, all } = await seats(req)
+    for (const t of template.tables) {
+      const table = mine.cat.table(names.get(t.name)!), id = (row: string) => ids.get(t.name)!.get(row)!
+      for (const c of t.comments ?? []) await comments.add(mine, await all(), seatOf((req.params as DatabaseParams).db), owner(req), table.name, id(c.row), c.text, [])
+      if (!t.gate || !manager) continue
+      const { row, field, to } = t.gate.waiting, [now] = await rows.getRows(mine.db, mine.cat, table, [id(row)])
+      await proposals.add(mine.db, mine.cat, [{ table, action: 'edit', row: id(row), values: { [field]: to }, expect: { [field]: now!.values[field] ?? null } }], { ...owner(req), user: null })
+    }
+  }
+
   app.post<Params & { Body: { template: string; clock: Clock; hiddenFrom?: string[] } }>('/api/databases/:db/templates',
     { schema: { body: object({ template: name, clock, hiddenFrom: list(name) }, ['template', 'clock']) } }, async (req) => {
       checkClock(req.body.clock)
       const template = findTemplate(req.body.template)
-      return create(req, () => {}, async (tx, cat) => {
+      const manager = await databases.isOwner(req.params.db, req.me!.id)
+      let built: Built | undefined
+      const done = await create(req, () => {}, async (tx, cat) => {
         await useTimeZone(tx, req.body.clock.timeZone)
-        const names = await buildTemplate(tx, cat, template, req.body.clock, req.me!.email, history, owner(req), pictures)
-        return { result: { table: names.get(mainTable(template).name)!, tables: [...names.values()] }, name: [...names.values()] }
+        const made = await buildTemplate(tx, cat, template, req.body.clock, req.me!.email, history, owner(req), manager, pictures, files), { names, details } = made
+        built = made
+        return { result: { table: names.get(mainTable(template).name)!, tables: [...names.values()] }, name: [...names.values(), ...details] }
       })
+      // 留言和等同意的修改另外存，要等表格建好；沒有放進去也不影響範本。
+      if (built) await talk(req, template, built, manager).catch((e: unknown) => req.log.error(e, '範本的留言或等同意的修改沒有放進去'))
+      return done
     })
 
   /** 還剩哪些範例；edited 是改過的要留著還是一起刪。 */

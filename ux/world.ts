@@ -124,7 +124,7 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, me: e
     await page.locator(as === 'guest' ? '.empty' : '.home, .grid, .cards, .welcome').first().waitFor()
     if (!home && await page.locator('.home').count()) {
       if (phone) await page.getByRole('button', { name: '所有表格', exact: true }).click()
-      else { await page.locator('.side-tables button').first().click(); await page.locator('.grid').waitFor() }
+      else { await page.locator('.side-tables li button').first().click(); await page.locator('.grid').waitFor() }
     }
     return page
   }

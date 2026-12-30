@@ -100,7 +100,7 @@ export const emailsIn = (text: string) => [...new Set((text.match(/[^\s@<>,;、�
 export const linkOf = (token: string) => `${location.origin}/#invite/${token}`
 
 /** 先填好要邀請誰、只給看哪張表。 */
-export interface InviteStart { emails: string[]; only?: string; /** 先選好可以做什麼。 */ access?: Access }
+export interface InviteStart { emails: string[]; only?: string; /** 先選好可以做什麼。 */ access?: Access; /** 邀請完關掉時，回到原本在做的事。 */ back?: () => void }
 
 export function MembersDialog({ start, database, tables, me, company, onGroups, onHanded, onAccounts, onClose }: { start?: InviteStart; database: Database; tables: Table[]; me: Me; company: boolean; /** 系統管理員管理有哪些群組。 */ onGroups: () => void; /** 已經交給別人管理。 */ onHanded: () => void; /** 改成給程式使用的帳號。 */ onAccounts: () => void; onClose: () => void }) {
   const [data, setData] = useState<Members | null>(null)
@@ -210,8 +210,8 @@ export function MembersDialog({ start, database, tables, me, company, onGroups, 
           {invited?.access && !invited.limits.length && tables.length > 1 && <p>對方看得到全部 {tables.length} 張表格。<button type="button" className="link" onClick={() => setLimiting(invited)}>先藏起某些表格</button></p>}
         </InviteLink>
       )}
-      {links.length > 0 && <InviteLinks links={links} company={company} />}
-      {data?.superuser && <Hint>這個連線用的是資料庫的超級使用者帳號，權限比 tabloom 需要的大得多。建議請資料庫管理者另外準備一個一般帳號，做法在 README。</Hint>}
+      {links.length > 0 && <InviteLinks links={links} company={company} onNext={start?.back && onClose} />}
+      {data?.superuser && <Hint>連線帳號的權限太大，建議換掉。現在用的是超級使用者帳號。請資料庫管理者另外準備一個一般帳號，做法在 README。</Hint>}
       {message && <p key={message} ref={intoView} className="notice" role="status">{message}</p>}
       {left && tables.length > 0 && <Hint className="notice" role="status">已經移除 {left}。他負責的資料還留著，要換人的話：<button className="link" onClick={() => { location.hash = findHref(database.id, left); onClose() }}>看哪些資料寫著他</button></Hint>}
       {!!data?.members.length && <h3>已經在用的人</h3>}
@@ -305,7 +305,7 @@ function seesText({ limits }: Member, tables: Table[]) {
 }
 
 /** 很多位的連結：每個人不同，整份複製到 Excel 或信件合併。 */
-export function InviteLinks({ links, company, text = `已經邀請 ${links.length} 位。` }: { links: { email: string; url: string }[]; company: boolean; text?: string }) {
+export function InviteLinks({ onNext, links, company, text = `已經邀請 ${links.length} 位。` }: { links: { email: string; url: string }[]; company: boolean; text?: string; /** 從「請每個人確認」過來的：傳完連結，回去把確認連結貼到群組。 */ onNext?: () => void }) {
   const [copied, setCopied] = useState(false)
   return (
     <div ref={intoView} className="notice" role="status">
@@ -313,6 +313,9 @@ export function InviteLinks({ links, company, text = `已經邀請 ${links.lengt
       {company ? <span>他們可以直接打開 {hosted ? HOME : location.origin}，用公司帳號登入，不必個別傳連結。</span>
         : <span>還沒寄出：複製下面的連結，一人一個傳給他們。</span>}
       <button type="button" className="primary" onClick={() => { if (copyToClipboard(hosted ? HOME : company ? location.origin : links.map((l) => `${l.email}\t${l.url}`).join('\n'))) setCopied(true) }}>{copied ? '已複製' : company ? '複製網址，貼到群組' : `複製 ${links.length} 個人的登入連結`}</button>
+      {/* 看得到每個人各有一個，才知道不能把同一個貼給大家。 */}
+      {!company && !hosted && <ul className="invite-links">{links.map((l) => <li key={l.email}><span className="ellipsis">{l.email}</span><span className="ellipsis hint">{l.url.replace(/^https?:\/\//, '').replace(/^(.{12}).*(.{6})$/, '$1…$2')}</span></li>)}</ul>}
+      {onNext && <button type="button" onClick={onNext}>下一步：請他們確認資料</button>}
     </div>
   )
 }

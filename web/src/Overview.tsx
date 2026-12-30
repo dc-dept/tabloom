@@ -269,7 +269,7 @@ function LabelDialog({ days, tile, number, usual, onClose, onSave }: { days: Fie
         onClose()
       }}>
         <label>標題<input autoFocus maxLength={60} value={title} placeholder={usual} onChange={(e) => setTitle(e.target.value)} /></label>
-        <p className="hint">只改這一頁上的字。</p>
+        <p className="hint">大家看到的報告也會跟著改。</p>
         {number && <label>單位<input maxLength={20} value={unit} placeholder="例如 元（未稅）" onChange={(e) => setUnit(e.target.value)} /></label>}
         {days.length > 0 && <label>算哪段時間<select value={time} onChange={(e) => setTime(e.target.value)}>
           <option value="">全部時間</option>

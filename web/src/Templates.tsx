@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { mainTable, sampleDay, sampleYearDay, TEMPLATE_GROUPS, TEMPLATES, type Samples, type SampleValue, type Template, type TemplateTable } from '../../shared/templates.ts'
-import type { Change, Member, Table, ViewKind } from '../../shared/types.ts'
-import { clock, useApi } from './api.ts'
+import { bareName, mainTable, SAMPLE_PREFIX, TEMPLATE_GROUPS, TEMPLATES, TRIES, TRY_KINDS, type Samples, type Template, type Pic, type TryAt } from '../../shared/templates.ts'
+import type { Change, Member, Table, View, ViewKind } from '../../shared/types.ts'
+import { useApi } from './api.ts'
 import { Audience } from './Audience.tsx'
 import { useAction } from './dialogs.tsx'
 import { forgetChange, forgetFor, recordFor } from './history.ts'
 import { go } from './place.ts'
+import { Sketch } from './Sketch.tsx'
 import { Dialog, Hint } from './ui.tsx'
 
-const KIND: Record<ViewKind, string> = { grid: '清單', kanban: '看板', calendar: '日曆', timeline: '時間軸', gallery: '圖庫', chart: '圖表', overview: '報告', form: '表單', across: '跨表' }
-/** 每一種畫面一個標籤；會提醒的清單說成提醒，那才是它的用處。 */
-const shows = (t: Template) => [...new Set(t.tables.flatMap((x) => x.views).flatMap((v) => (v.config.remind ? ['提醒'] : v.kind === 'grid' ? [] : [KIND[v.kind]])))]
+const KIND: Record<ViewKind, [Pic, string]> = { grid: ['remind', '清單'], kanban: ['kanban', '看板'], calendar: ['calendar', '日曆'], timeline: ['gantt', '甘特圖'], gallery: ['gallery', '圖庫'], chart: ['bars', '圖表'], overview: ['report', '報告'], form: ['form', '表單'], across: ['across', '跨表'] }
+/** 每一種畫面一張小圖；會提醒的清單說成提醒，那才是它的用處。 */
+const shows = (t: Template) => [...new Map(t.tables.flatMap((x) => x.views).flatMap((v): [string, Pic][] => (v.config.remind ? [['提醒', 'remind']] : v.kind === 'grid' ? [] : [[KIND[v.kind][1], KIND[v.kind][0]]])))]
 
 /** 每個空格分開的字都要找得到。 */
 const matches = (t: Template, text: string) => {
@@ -18,77 +19,86 @@ const matches = (t: Template, text: string) => {
   return text.toLowerCase().split(/\s+/).filter(Boolean).every((w) => all.includes(w))
 }
 
-const short = (v: SampleValue): string => {
-  if (v === null) return ''
-  if (v === 'me') return '你'
-  if (typeof v === 'boolean') return v ? '✓' : ''
-  if (typeof v !== 'object') return typeof v === 'number' ? v.toLocaleString() : v.replaceAll('\n', '、')
-  if ('photo' in v) return ''
-  if ('to' in v) return v.to.join('、')
-  const { today } = clock(), at = 'year' in v ? sampleYearDay(today, v.year) : sampleDay(today, v.day)
-  return `${Number(at.slice(5, 7))}/${Number(at.slice(8))}${'at' in v && v.at ? ` ${v.at}` : ''}`
+const tryMatches = (t: TryAt, text: string) => {
+  const all = [t.what, t.how, t.view ?? '', t.template.name].join(' ').toLowerCase()
+  return text.toLowerCase().split(/\s+/).filter(Boolean).every((w) => all.includes(w))
 }
 
-function Peek({ table }: { table: TemplateTable }) {
-  const fields = table.fields.map((f, i) => ({ ...f, i })).filter((f) => f.kind !== 'longtext' && f.kind !== 'image').slice(0, 5)
-  return (
-    <div className="template-peek">
-      <table>
-        <caption>「{table.name}」裡的範例</caption>
-        <thead><tr>{fields.map((f) => <th key={f.name}>{f.name}</th>)}</tr></thead>
-        <tbody>{table.rows.slice(0, 3).map((r, n) => <tr key={n}>{fields.map((f) => <td key={f.name} className={f.kind === 'number' ? 'num' : undefined}>{short(r[f.i]!)}</td>)}</tr>)}</tbody>
-      </table>
-    </div>
-  )
-}
+/** 從這個範本建立過、範例還在的那張表。 */
+export const madeOf = (tables: Table[], name: string) => tables.find((x) => x.sampled && x.name.startsWith(SAMPLE_PREFIX) && bareName(x.name) === name)
 
-/** 挑一個做好的範本：左邊只列名稱，選了才看內容。 */
-export function TemplatesDialog({ db, manager, tables, onClose, onUse }: {
-  db: string; manager: string | null; tables: Table[]; onClose: () => void; onUse: (template: string, hiddenFrom: string[]) => Promise<void>
+/** 首頁直接看得到的幾種；挑的時候也排在最前面。 */
+const FRONT = ['甘特圖', '看板', '報告', '日曆', '圖庫與圖片', '自動計算']
+const rank = (t: TryAt) => (FRONT.indexOf(t.what) + 1 || FRONT.length + 1)
+const SORTED = TRIES.toSorted((a, b) => rank(a) - rank(b))
+
+type By = '用途' | '功能'
+
+/** 挑一個做好的範本：左邊只列名稱，選了才看內容。想試某一種功能的，改成照功能找。 */
+export function TemplatesDialog({ db, manager, tables, start, onClose, onUse, onOpen }: {
+  db: string; manager: string | null; tables: Table[]; /** 先選好哪一種功能；空的是還沒選，但要照功能找。 */ start?: string; onClose: () => void
+  /** at 是要試的功能在哪張表、哪個畫面，寫的是範本裡的名稱。 */
+  onUse: (template: string, hiddenFrom: string[], at?: { table: string; view?: string }) => Promise<void>
+  onOpen: (table: string, view?: string) => void
 }) {
+  const [by, setBy] = useState<By>(start !== undefined ? '功能' : '用途')
   const [text, setText] = useState('')
-  const [picked, setPicked] = useState<Template | null>(null)
+  const [picked, setPicked] = useState<Template | TryAt | null>(() => TRIES.find((t) => t.what === start) ?? null)
   const [hidden, setHidden] = useState<Member[]>([])
-  const found = useMemo(() => TEMPLATES.filter((t) => matches(t, text)), [text])
+  const found = useMemo((): (Template | TryAt)[] => (by === '用途' ? TEMPLATES.filter((t) => matches(t, text)) : SORTED.filter((t) => tryMatches(t, text))), [by, text])
   // 手機放不下兩欄，選了就只看那一個；畫面夠寬時先打開第一個，不會空著一半。
   const roomy = matchMedia('(min-width: 700px)').matches
   const shown = picked && found.includes(picked) ? picked : roomy || (text && found.length === 1) ? found[0] ?? null : null
-  const { error, busy, run } = useAction(() => onUse(shown!.id, hidden.map((m) => m.userId)), onClose)
-  const again = shown?.tables.some((t) => tables.some((x) => x.name === t.name))
+  const trying = shown && 'what' in shown ? shown : null, template = trying ? trying.template : shown as Template | null
+  const { error, busy, run } = useAction(() => { if (trying) startTry(trying.what); return onUse(template!.id, hidden.map((m) => m.userId), trying ? { table: trying.table.name, view: trying.view } : undefined) }, onClose)
+  const made = template && madeOf(tables, (trying?.table ?? mainTable(template)).name)
+  const open = () => { if (trying) startTry(trying.what); onClose(); onOpen(made!.name, trying?.view && made!.views.find((v) => v.name === trying.view)?.id) }
+  const groups = by === '用途' ? TEMPLATE_GROUPS : TRY_KINDS
+  const swap = (to: By) => { setBy(to); setPicked(null); setText('') }
   return (
-    <Dialog title="你想管理什麼？" use="template" wide onClose={onClose}>
+    <Dialog title={by === '用途' ? '你想管理什麼？' : '你想試哪一種功能？'} use="template" wide onClose={onClose}>
       <div className="templates" data-open={!!shown}>
         <div className="template-list">
-          <input autoFocus={roomy} type="search" aria-label="找範本" placeholder="例如：借東西、客戶、請款" value={text} onChange={(e) => setText(e.target.value)} />
-          {TEMPLATE_GROUPS.map((g) => {
-            const list = found.filter((t) => t.group === g)
-            return list.length > 0 && (
-              <section key={g} aria-label={g}>
-                <h3>{g}</h3>
-                {list.map((t) => <button key={t.id} type="button" aria-pressed={t === shown} onClick={() => setPicked(t)}>{t.name}</button>)}
-              </section>
-            )
-          })}
-          {!found.length && <Hint>沒有這種範本。<button type="button" className="link" onClick={() => setText('')}>看全部範本</button></Hint>}
+          <div className="shapes" role="group" aria-label="怎麼找範本">
+            {(['用途', '功能'] as const).map((b) => <button key={b} type="button" aria-pressed={by === b} onClick={() => swap(b)}>依{b}找</button>)}
+          </div>
+          <input autoFocus={roomy} type="search" aria-label="找範本" placeholder={by === '用途' ? '例如：借東西、客戶、請款' : '例如：甘特圖、提醒、附件'} value={text} onChange={(e) => setText(e.target.value)} />
+          <div className="template-names">
+            {groups.map((g) => {
+              const list = found.filter((t) => ('what' in t ? t.kind : t.group) === g)
+              return list.length > 0 && (
+                <section key={g} aria-label={g}>
+                  <h3>{g}</h3>
+                  {list.map((t) => { const name = 'what' in t ? t.what : t.name; return <button key={name} type="button" aria-pressed={t === shown} onClick={() => setPicked(t)}><Sketch pic={t.pic} />{name}</button> })}
+                </section>
+              )
+            })}
+            {!found.length && <p className="hint">沒有這種{by === '用途' ? '範本' : '功能'}。<button type="button" className="link" onClick={() => setText('')}>看全部</button></p>}
+          </div>
         </div>
-        {shown && (
-          <div className="template-detail" key={shown.id}>
-            {!roomy && <button type="button" className="link" onClick={() => { setPicked(null); setText('') }}>‹ 看其他範本</button>}
-            <h3>{shown.name}</h3>
-            <p>{shown.about}</p>
-            <ul>{shown.gives.map((g) => <li key={g}>{g}</li>)}</ul>
-            <Peek table={mainTable(shown)} />
-            <Hint>會建立 {shown.tables.length} 張表：{shown.tables.map((t) => `「${t.name}」`).join('')}，附上{shows(shown).join('、')}。</Hint>
-            {shown.limits && <p className="notice warn">{shown.limits}</p>}
-            {again && <Hint className="notice">已經有同名的表格，新的會在名稱後面加上數字，原本的不會動到。</Hint>}
-            <Audience db={db} manager={manager} hidden={hidden} onChange={setHidden} />
+        {shown && template && (
+          <div className="template-detail" key={trying?.what ?? template.id}>
+            {!roomy && <button type="button" className="link" onClick={() => { setPicked(null); setText('') }}>‹ 看其他{by === '用途' ? '範本' : '功能'}</button>}
+            <Sketch pic={shown.pic} />
+            <h3>{trying?.what ?? template.name}</h3>
+            {trying ? <p>{trying.how}</p> : (
+              <>
+                <ul>{template.gives.map((g) => <li key={g}>{g}</li>)}</ul>
+                <div className="template-shows" aria-label="附上的畫面">{shows(template).map(([name, pic]) => <span key={name}><Sketch pic={pic} />{name}</span>)}</div>
+              </>
+            )}
+            <p className="template-tables" aria-label={`會建立 ${template.tables.length} 張表`}>{template.tables.map((t) => <span key={t.name}>{SAMPLE_PREFIX}{t.name}</span>)}</p>
+            {!trying && template.limits && <p className="notice warn">{template.limits}</p>}
+            {made ? <p className="hint">已經建立過。<button type="button" className="link" disabled={busy} onClick={run}>再建一組</button></p>
+              : <Audience db={db} manager={manager} hidden={hidden} onChange={setHidden} />}
           </div>
         )}
       </div>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions">
         <button type="button" onClick={onClose}>取消</button>
-        <button className="primary" disabled={busy || !shown} onClick={run}>{busy ? '正在建立…' : '用這個範本'}</button>
+        {made ? <button type="button" className="primary" disabled={busy} onClick={open}>打開來試</button>
+          : <button className="primary" disabled={busy || !shown} onClick={run}>{busy ? '正在建立…' : trying ? '建立範本來試' : '用這個範本'}</button>}
       </div>
     </Dialog>
   )
@@ -97,15 +107,19 @@ export function TemplatesDialog({ db, manager, tables, onClose, onUse }: {
 const count = (s: Samples) => s.tables.reduce((n, t) => n + t.ids.length, 0)
 const listed = (rows: { label: string | null }[]) => rows.slice(0, 3).map((r) => `「${r.label ?? '沒有名稱'}」`).join('') + (rows.length > 3 ? `等 ${rows.length} 筆` : '')
 
-type Done = (text: string, undo: () => Promise<unknown>) => Promise<void>
+type Done = (text: string, undo: () => Promise<unknown>, /** 這張表改成什麼名稱。 */ to?: string) => Promise<void>
+/** 最近試的是哪一種；換畫面時元件會重建，所以放在外面。 */
+let lastTried: string | null = null
+export const startTry = (what: string) => { lastTried = what }
 
 /** 從範本建立的表格上方：說明這些是範例，看完一鍵清掉。 */
-export function SamplesBar({ table, tables, db, version, onChanged, reload, onError, onFound }: {
-  table: Table; tables: Table[]; db: string; /** 內容改變時重新看還剩哪些。 */ version: number; onChanged: Done; reload: () => Promise<unknown>; onError: (e: Error) => void; /** 還有沒有範例；有的時候先不建議別的。 */ onFound: (found: boolean) => void
+export function SamplesBar({ table, tables, db, view, version, onChanged, reload, onError, onFound }: {
+  table: Table; tables: Table[]; db: string; /** 正在看的畫面；沒有就是全部資料。 */ view: View | null; /** 內容改變時重新看還剩哪些。 */ version: number; onChanged: Done; reload: () => Promise<unknown>; onError: (e: Error) => void; /** 還有沒有範例；有的時候先不建議別的。 */ onFound: (found: boolean) => void
 }) {
   const api = useApi()
   const [samples, setSamples] = useState<Samples | null>(null)
   const [open, setOpen] = useState<'clear' | 'drop' | null>(null)
+  const [tried, setTried] = useState<string | null>(lastTried)
   useEffect(() => {
     const abort = new AbortController()
     api.samples(table.name, false, abort.signal).then((s) => { setSamples(s); onFound(!!s) }, (e: Error) => { if (!abort.signal.aborted) onError(e) })
@@ -113,14 +127,25 @@ export function SamplesBar({ table, tables, db, version, onChanged, reload, onEr
   }, [api, table.name, version])
   if (!samples) return null
   const template = TEMPLATES.find((t) => t.id === samples.template)
+  const tries = template?.tables.find((t) => t.name === bareName(table.name))?.tries ?? []
+  const trying = tries.find((t) => t.what === tried && (!t.view || t.view === view?.name)) ?? (view && tries.find((t) => t.view === view.name))
   const others = samples.tables.filter((t) => t.name !== table.name).map((t) => t.name)
   return (
     <>
       <p className="banner samples" role="status">
-        <span><b className="tag">範例</b> 隨便改沒關係。{others.length > 0 && <>另外還有{others.map((n) => <span key={n} className="whole"><button className="link" onClick={() => go(db, n)}>「{n}」</button></span>)}</>}</span>
+        <span><b className="tag">範例</b> 隨便改沒關係。{others.map((n) => <button key={n} className="link whole" onClick={() => go(db, n)}>{n}</button>)}</span>
         <button className="primary" onClick={() => setOpen('clear')}>換成自己的</button>
-        {samples.tables.every((t) => !t.own) && <button className="link" onClick={() => setOpen('drop')}>不需要這{samples.tables.length > 1 ? ` ${samples.tables.length} 張表` : '張表'}</button>}
+        {samples.tables.every((t) => !t.own) && <button className="link" onClick={() => setOpen('drop')}>整組刪除</button>}
       </p>
+      {tries.length > 0 && (
+        <div className="tries screen-only" role="group" aria-label="試試看">
+          {tries.map((t) => {
+            const to = t.view ? table.views.find((v) => v.name === t.view) : undefined
+            return <button key={t.what} aria-pressed={t === trying} onClick={() => { setTried(lastTried = t.what); if (to?.id !== view?.id) go(db, table.name, to?.id) }}><Sketch pic={t.pic} />{t.what}</button>
+          })}
+          {trying && <p role="status">{trying.how}</p>}
+        </div>
+      )}
       {open === 'clear' && <ClearDialog table={table} db={db} start={samples} onClose={() => setOpen(null)} onDone={onChanged} />}
       {open === 'drop' && <DropDialog name={template?.name ?? table.name} samples={samples} onClose={() => setOpen(null)} onDone={async (names) => {
         for (const n of names) forgetFor(db, n)
@@ -137,6 +162,8 @@ function ClearDialog({ table, db, start, onClose, onDone }: { table: Table; db: 
   const [keep, setKeep] = useState(edited.length > 0)
   const [plan, setPlan] = useState<Samples | null>(edited.length ? null : start)
   const [problem, setProblem] = useState('')
+  const prefixed = start.tables.map((t) => t.name).filter((n) => n.startsWith(SAMPLE_PREFIX))
+  const [rename, setRename] = useState(prefixed.length > 0)
   const first = useRef(true)
   useEffect(() => {
     if (first.current && !edited.length) { first.current = false; return }
@@ -163,7 +190,15 @@ function ClearDialog({ table, db, start, onClose, onDone }: { table: Table; db: 
       await back()
       throw e
     }
-    await onDone(`清掉了 ${count(plan!)} 筆範例，欄位和畫面都留著`, back)
+    let to: string | undefined, kept = ''
+    if (rename) for (const from of prefixed) {
+      const name = from.slice(SAMPLE_PREFIX.length)
+      try { await api.renameTable(from, name) } catch (e) { kept ||= `「${from}」沒有改名：${(e as Error).message}`; continue }
+      if (from === table.name) to = name
+      // 復原跟著新的名稱走。
+      for (const u of undo) if (u.table === from) { forgetChange(db, from, u.change); recordFor(db, name, u.change); u.table = name }
+    }
+    await onDone([`清掉了 ${count(plan!)} 筆範例，欄位和畫面都留著`, kept].filter(Boolean).join('。'), back, to)
   }, onClose)
   const busyRows = plan?.tables.flatMap((t) => t.busy) ?? []
   return (
@@ -173,6 +208,7 @@ function ClearDialog({ table, db, start, onClose, onDone }: { table: Table; db: 
       {edited.length > 0 && (
         <label className="toggle"><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />留下我改過的 {edited.length} 筆：{listed(edited)}</label>
       )}
+      {prefixed.length > 0 && <label className="toggle"><input type="checkbox" checked={rename} onChange={(e) => setRename(e.target.checked)} />表格名稱拿掉「{SAMPLE_PREFIX}」，變成{prefixed.map((n) => `「${n.slice(SAMPLE_PREFIX.length)}」`).join('')}</label>}
       {busyRows.length > 0 && <Hint>{listed(busyRows)}正被留下來的資料用到，所以也會留著，之後可以自己刪。</Hint>}
       {(error || problem) && <p className="error" role="alert">{error || problem}</p>}
       <div className="actions">
@@ -203,5 +239,23 @@ function DropDialog({ name, samples, onClose, onDone }: { name: string; samples:
         <button className="danger" disabled={busy} onClick={run}>整組刪除</button>
       </div>
     </Dialog>
+  )
+}
+
+const AWAY = 'tabloom 首頁不放範例'
+
+/** 首頁上的範例：看圖就知道有什麼，點了就能試。不想看的人收起來，只影響自己這台。 */
+export function Tryouts({ onTry }: { onTry: (what: string) => void }) {
+  const [away, setAway] = useState(() => { try { return localStorage.getItem(AWAY) !== null } catch { return false } })
+  const put = (to: boolean) => { setAway(to); try { if (to) localStorage.setItem(AWAY, '1'); else localStorage.removeItem(AWAY) } catch { /* 存不了就只收這一次。 */ } }
+  return (
+    <section aria-label="範例"><h2>範例{away ? <button className="link" onClick={() => put(false)}>打開</button> : <button className="link" onClick={() => put(true)}>收起來</button>}</h2>
+      {!away && (
+        <div className="tryouts">
+          {SORTED.slice(0, FRONT.length).map((t) => <button key={t.what} onClick={() => onTry(t.what)}><Sketch pic={t.pic} />{t.what}</button>)}
+          <button onClick={() => onTry('')}><span className="sketch more" aria-hidden>＋{TRIES.length - FRONT.length}</span>看全部</button>
+        </div>
+      )}
+    </section>
   )
 }
