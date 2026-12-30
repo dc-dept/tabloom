@@ -818,6 +818,7 @@ legend { padding: 0 0 5px; color: var(--muted); }
 .actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .notice { padding: 9px 12px; border-radius: 7px; background: var(--accent-soft); overflow-wrap: anywhere; }
 .notice.warn { background: var(--warn-soft); }
+.read-notes { padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; } .read-notes h3 { margin: 0 0 6px; font-size: 14px; } .read-notes .left-out { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; } .left-out > .hint { flex: 0 0 100%; font-size: 13px; } .left-out > b { padding: 2px 9px; border-radius: 7px; background: var(--quiet); font-weight: 500; font-size: 14px; overflow-wrap: anywhere; }
 .read-notes ul { margin: 4px 0 0; padding-left: 20px; }
 .read-notes li + li { margin-top: 3px; }
 
@@ -1988,7 +1989,8 @@ th:has(+ .add) > .resizer { right: 0; }
 @media (max-width: 760px) { .chart-page .chart ~ .chart-tools { column-gap: 18px; } .chart-page .chart ~ .chart-tools .link { margin: 0; padding-inline: 0; } }
 
 /* 評審第三輪：一條底列、左右對齊、不切字 */
-.dialog-body > form:not(:last-child) > .actions:last-child { position: static; margin: 0; padding: 0; border: 0; }
+/* 一次只有一條固定在下面：表單的按鈕看得到時，視窗自己的「關閉」跟著內容走。 */
+.dialog-body:has(> form > .actions:last-child) > form ~ .actions:last-child { position: static; margin: 0; padding: 0; border: 0; }
 .actions > .why-not { margin-right: auto; }
 .time-lines .time-today, .time-now { background: var(--accent); } .time-now { color: var(--on-accent); }
 .home .find-body > * { margin-inline: 0; max-width: 980px; } .todo > :not(.table-head), .todo .table-head > * { max-width: 980px; }

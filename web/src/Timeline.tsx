@@ -575,7 +575,10 @@ export function Timeline(props: LayoutProps) {
 
   const unset = !!color && used.length > 0 && bars.some((b) => hue(b) === '-1')
 
+  // 剛標出負責人時，接著要填誰；按了就打開還沒填的第一件。
+  const unowned = who && table.can.update && !!onEdit && !props.paper ? bars.filter((b) => !display(who, b.row)) : []
   const setups = <>
+    {unowned.length > 0 && <button data-use="owner" onClick={() => onOpen(unowned[0]!.row)}>{unowned.length} 件還沒填「{who!.name}」</button>}
     {markings.some((m) => m.on || !m.blocked) && !props.paper && <button onClick={() => setMarking(true)}>標出負責人、先後、里程碑</button>}
     {canOrder && <button onClick={() => setOrdering(true)}>一次設好先後</button>}
   </>

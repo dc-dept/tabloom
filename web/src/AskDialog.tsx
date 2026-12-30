@@ -73,7 +73,7 @@ export function AskDialog({ note, table, link, onClose, onChanged, onOpenRow, on
         <>
           <p><strong>{total - waiting.length} 位已經回覆，共 {total} 位。</strong></p>
           <Hint>對方打開 tabloom 時，{side}會出現提醒。平常不太打開的人，把連結貼給他最快。</Hint>
-          <button onClick={() => { if (copyToClipboard(link)) setCopied(true) }}>{copied ? '已複製，貼到群組就可以了' : '複製連結傳給大家'}</button>
+          <button onClick={() => { if (copyToClipboard(link)) setCopied(true) }}>{copied ? '已複製，貼到群組就可以了' : '複製確認連結，貼到群組'}</button>
           {fixes.length > 0 && (
             <section><h3>要你修改的（{fixes.length}）</h3>
               <ul className="ask-list">{fixes.map((f) => (

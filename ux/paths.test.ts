@@ -1369,7 +1369,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.locator('.sidebar').getByText('同仁名冊', { exact: true }))
     await p.click('請每個人確認自己的資料')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-ask.png` })
-    await p.click('開始請大家確認'); await p.click('複製連結傳給大家')
+    await p.click('開始請大家確認'); await p.click('複製確認連結，貼到群組')
     await p.page.getByText('0 位已經回覆，共 3 位').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-ask2.png` })
     p.answer = '3 位'
@@ -1387,7 +1387,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.locator('.sidebar').getByText('同仁名冊', { exact: true }))
     await p.click('請每個人確認自己的資料'); await p.click('開始請大家確認'); await p.click('一次邀請這 3 位，只給看這張表')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-many.png` })
-    await p.click('邀請 3 位'); await p.click('複製 3 個人的連結')
+    await p.click('邀請 3 位'); await p.click('複製 3 個人的登入連結')
     expect((await p.page.evaluate(() => navigator.clipboard.readText())).split('\n')).toHaveLength(3)
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-many2.png` })
   },
