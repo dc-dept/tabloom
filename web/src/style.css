@@ -2204,3 +2204,10 @@ th:has(+ .add) > .resizer { right: 0; }
 @media (min-width: 761px) { body:has(.status > .gains) .toast { bottom: 50px; } }
 /* 右邊開著一筆資料時，訊息留在表格那一邊，不蓋住那一筆下面的按鈕。 */
 @media (min-width: 761px) { body:has(aside.panel) { --aside: min(420px, max(36vw, 340px)); } body:has(aside.panel) .toast { left: calc(50% - var(--aside) / 2); max-width: calc(100% - var(--aside) - 32px); } }
+/* 手機的表格清單整頁一起捲，最下面的帳號不會蓋住「新增表格」；首頁的表格下面也能新增。 */
+@media (max-width: 760px) {
+  .sidebar { overflow: auto; } .side-scroll { flex: 1 0 auto; overflow: visible; }
+  .home .side-menu > .find-button { width: auto; margin-top: 6px; padding-inline: 0; color: var(--accent); background: none; }
+  /* 畫面名稱太長時收短，不疊到「更多」。 */
+  .title > .tabs > .more-tabs, .title > .tabs .views { max-width: 100%; } .title > .tabs .more-tabs > button > .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
