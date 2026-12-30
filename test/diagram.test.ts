@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Field, Table } from '../shared/types.ts'
-import { arrange, BOX, LABEL, labelsOf, neighborsOf, placed, routeAll } from '../web/src/diagram.ts'
+import { arrange, BOX, LABEL, labelsOf, neighborsOf, placed, routeAll, sentenceOf } from '../web/src/diagram.ts'
 
 const field = (name: string, linkTable?: string): Field => ({ name, kind: linkTable ? 'link' : 'text', pgType: 'text', primaryKey: false, readonly: false, required: false, linkTable })
 const table = (name: string, ...links: string[]): Table => ({
@@ -62,4 +62,20 @@ test('一層接一層很深時改成由上往下排，字才不會縮得太小',
   const deep = arrange(names.map((n, i) => table(n, ...names.slice(Math.max(0, i - 1), i))))
   expect([deep.down, arrange([table('客戶'), table('專案', '客戶')]).down]).toEqual([true, false])
   expect(deep.boxes.toSorted((a, b) => a.y - b.y).map((b) => b.table.name)).toEqual(names)
+})
+
+test('表名太長時線上只寫一對多或多對多，整句另外說清楚', () => {
+  const long = { from: '範本-每月預算分配', to: '範本-每月預算', many: false, fields: ['範本-每月預算'] }
+  expect([labelsOf(long), labelsOf({ ...long, many: true })]).toEqual([['一對多'], ['多對多']])
+  expect(sentenceOf(long)).toBe('一對多：一筆「範本-每月預算」可以有很多筆「範本-每月預算分配」，每一筆「範本-每月預算分配」只挑一筆「範本-每月預算」。')
+})
+
+test('沒有連在一起的各自一塊，不會疊到；寬度放不下左右兩張表時改成上下排', () => {
+  const tables = ['甲', '乙', '丙', '丁'].flatMap((n) => [table(n), table(`${n}紀錄`, n)])
+  for (const room of [{ width: 900, height: 480 }, { width: 358, height: 400 }]) {
+    const { boxes, down } = arrange(tables, new Set(['乙紀錄']), room), at = (n: string) => boxes.find((b) => b.table.name === n)!
+    expect(down).toBe(room.width === 358)
+    for (const n of ['甲', '乙', '丙', '丁']) expect(down ? at(n).x === at(`${n}紀錄`).x : at(`${n}紀錄`).x - at(n).x === BOX.width + BOX.gapX).toBe(true)
+    for (const a of boxes) for (const b of boxes) if (a !== b) expect(a.x + BOX.width <= b.x || b.x + BOX.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true)
+  }
 })

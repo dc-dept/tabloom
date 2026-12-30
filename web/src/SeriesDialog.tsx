@@ -5,6 +5,7 @@ import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { gapText } from './next.ts'
 import { after, seriesOf, type Every, type Series } from './series.ts'
+import { usePhone } from './phone.ts'
 import { Dialog, Hint } from './ui.tsx'
 
 const WEEK = '日一二三四五六'
@@ -33,6 +34,8 @@ export function SeriesDialog({ table, onClose, onSave }: { table: Table; onClose
 
 function Plan({ series, onClose, onSave }: { series: Series; onClose: () => void; onSave: (fields: string[], rows: string[][]) => Promise<void> }) {
   const { date, last, each, turns, blank } = series
+  // 每一欄都要看得到：手機和欄位很多時，一次排成一塊，不必往右捲。
+  const stack = usePhone() || turns.length > 4
   const [every, setEvery] = useState(series.every)
   const [times, setTimes] = useState('12')
   // 對調過或另外改人的那幾筆：第幾筆、哪一欄。
@@ -64,18 +67,18 @@ function Plan({ series, onClose, onSave }: { series: Series; onClose: () => void
           })}
         </fieldset>
       ))}
-      <div className="paste-table series">
+      <div className="paste-table series" data-stack={stack || undefined}>
         <table>
           <thead><tr><th>{date.name}</th>{turns.map((t) => <th key={t.field.name}>{t.field.name}</th>)}</tr></thead>
           <tbody>
             {made.map((m, i) => (
               <tr key={i}><td>{show(date, m.day)}（{WEEK[new Date(`${m.day}T00:00:00Z`).getUTCDay()]}）</td>
                 {turns.map((t) => (
-                  <td key={t.field.name} data-new={changed[`${t.field.name}\n${i}`] !== undefined || undefined}>
+                  <td key={t.field.name} data-name={t.field.name} data-new={changed[`${t.field.name}\n${i}`] !== undefined || undefined}>
                     {t.order.length > 1 ? (
                       <span className="turn">
                         <select aria-label={`${show(date, m.day)} 的${t.field.name}`} value={at(t, i)} onChange={(e) => setChanged({ ...changed, [`${t.field.name}\n${i}`]: e.target.value })}>{[...new Set(t.order)].map((v) => <option key={v}>{v}</option>)}</select>
-                        {i + each < made.length && at(t, i) !== at(t, i + each) && <button type="button" className="link" aria-label={`${show(date, m.day)} 和下一次對調`} onClick={() => swap(t, i)}>⇅ 和下一次對調</button>}
+                        {i + each < made.length && at(t, i) !== at(t, i + each) && <button type="button" className="link" aria-label={`${show(date, m.day)} 和下一次對調`} onClick={() => swap(t, i)}>⇅ {stack ? '和下次對調' : '和下一次對調'}</button>}
                       </span>
                     ) : at(t, i)}
                   </td>

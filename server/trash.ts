@@ -1,4 +1,5 @@
 import type pg from 'pg'
+import { groupBy } from '../shared/spread.ts'
 import type { CellValue, DeletedRow, Row, Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
@@ -156,13 +157,13 @@ export class Trash {
     }))
   }
 
-  async #visible(target: Db, cat: Catalog, table: Table, owner: Owner, email: string): Promise<{ payload: Payload; row: DeletedRow }[]> {
+  async #visible(target: Db, cat: Catalog, table: Table, owner: Owner, email: string, /** 只看這幾筆。 */ only: string[] | null = null): Promise<{ payload: Payload; row: DeletedRow }[]> {
     // 有欄位看不到的人不能復原；存下來的名稱是刪除當時的，可能是現在看不到的那一欄。
     if (table.partial) return []
     const { rows } = await this.#db.query<{ id: string; payload: Buffer; deleted_at: string; user_id: string; email: string }>(
       `select t.id::text, t.payload, to_json(t.deleted_at) #>> '{}' as deleted_at, t.user_id::text, u.email from tabloom.trash t join tabloom.users u on u.id = t.user_id
-        where t.database_id = $1 and (t.user_id = $2 or $4) and t.table_oid = $3 and t.expires_at > now() order by t.id desc limit 100`,
-      [owner.database, owner.user, await tableOid(target, cat, table), !!owner.every && !table.limit?.filters.length])
+        where t.database_id = $1 and (t.user_id = $2 or $4) and t.table_oid = $3 and t.expires_at > now() and ($5::bigint[] is null or t.id = any($5)) order by t.id desc limit $6`,
+      [owner.database, owner.user, await tableOid(target, cat, table), !!owner.every && !table.limit?.filters.length, only, only ? null : 100])
     const kept = rows.flatMap((r) => {
       const payload = this.#open(r.payload, { ...owner, user: r.user_id })
       return payload ? [{ payload, row: { id: r.id, label: payload.label, deletedAt: r.deleted_at, ...(r.user_id !== String(owner.user) && { by: r.email }) } }] : []
@@ -176,6 +177,51 @@ export class Trash {
       [kept.map((k) => k.payload.row), maps])
     const visible = new Set(seen.map((x) => Number(x.n) - 1))
     return kept.flatMap((k, i) => (visible.has(i) ? [k] : []))
+  }
+
+  /**
+   * 和這幾筆一起刪掉、現在還沒救回的。保留的內容裡兩邊的連結都還在，才是一起刪的：
+   * 沒有一起刪的，連結當時就變空白了；更早刪的，時間比較前面。
+   */
+  async along(target: Db, cat: Catalog, table: Table, trash: string[], owner: Owner, email: string): Promise<{ found: Along[]; /** 有幾筆在他現在看不到的地方。 */ unseen: number }> {
+    interface Kept { id: string; oid: number; user: string; at: string; payload: Payload }
+    const read = async (where: string, params: unknown[]): Promise<Kept[]> => {
+      const { rows } = await this.#db.query<{ id: string; oid: string; user_id: string; at: string; payload: Buffer }>(
+        `select id::text, table_oid::text as oid, user_id::text, to_json(deleted_at) #>> '{}' as at, payload from tabloom.trash
+          where database_id = $1 and expires_at > now() and ${where} order by id`, [owner.database, ...params])
+      return rows.flatMap((r) => { const payload = this.#open(r.payload, { ...owner, user: r.user_id }); return payload ? [{ id: r.id, oid: Number(r.oid), user: r.user_id, at: r.at, payload }] : [] })
+    }
+    const oids = await tableOids(target, cat, cat.tables), tableAt = new Map([...oids].map(([name, oid]) => [oid, cat.table(name)]))
+    let edge = await read('id = any($2) and table_oid = $3 and (user_id = $4 or $5)', [trash, oids.get(table.name), owner.user, !!owner.every && !table.limit?.filters.length])
+    const seen = new Set(edge.map((k) => k.id)), all: Kept[] = []
+    while (edge.length) {
+      const next: Kept[] = []
+      for (const [oid, group] of groupBy(edge, (k) => k.oid)) {
+        const at = tableAt.get(oid)
+        if (!at?.primaryKey) continue
+        const pk = [...await columnNames(target, cat.ref(at))].find(([, name]) => name === at.primaryKey)![0]
+        const sides = await Promise.all(pairings(cat, at).map(async (s) => ({ mine: s.mine, via: await tableOid(target, cat, s.via), other: oids.get(s.target.name)! })))
+        for (const one of group) {
+          const id = String(valueIn(one.payload, pk)), { links, pairs = [] } = one.payload
+          const paired = sides.filter((s) => pairs.some((p) => p.table === s.via && p.mine === s.mine))
+          const from = [...new Set([...links.map((l) => l.table), ...paired.map((s) => s.other)])]
+          if (!from.length) continue
+          for (const k of await read('user_id = $2 and table_oid = any($3) and deleted_at >= $4::timestamptz and not id = any($5)', [one.user, from, one.at, [...seen]])) {
+            const linked = links.some((l) => l.table === k.oid && String(valueIn(k.payload, l.attnum)) === id)
+              || paired.some((s) => s.other === k.oid && k.payload.pairs?.some((p) => p.table === s.via && p.mine !== s.mine && p.ids.includes(id)))
+            if (linked) { seen.add(k.id); next.push(k) }
+          }
+        }
+      }
+      all.push(...next)
+      edge = next
+    }
+    const found: Along[] = []
+    for (const [oid, group] of groupBy(all, (k) => k.oid)) {
+      const at = tableAt.get(oid)
+      if (at?.primaryKey) for (const { row } of (await this.#visible(target, cat, at, owner, email, group.map((k) => k.id))).toReversed()) found.push({ table: at, trash: row.id, label: row.label })
+    }
+    return { found, unseen: all.length - found.length }
   }
 
   /** 復原資料並回傳主鍵與當時刪除的時間；交易完成後要用 forget 清掉保留的那一份。 */
@@ -290,6 +336,12 @@ export class Trash {
     if (bad) throw new UserError('這筆資料裡有一格當時是文字，現在是圖片，所以不能復原。', 409)
   }
 }
+
+/** 和要救回的那幾筆一起刪掉的。 */
+export interface Along { table: Table; trash: string; label: string | null }
+
+/** 刪除當時這一欄的內容；用欄位編號找，改過名也找得到。 */
+const valueIn = (p: Payload, attnum: number) => JSON.parse(p.row)[p.columns.find((c) => c.attnum === attnum)?.name ?? ''] ?? null
 
 /** 刪除當時的名稱對應到現在的哪一欄。 */
 const nameMaps = (payloads: Pick<Payload, 'columns'>[], current: ReadonlyMap<number, string>) =>

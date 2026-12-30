@@ -963,6 +963,8 @@ export interface Change {
   insert?: Record<string, CellValue>[]
   /** 最近刪除的資料的編號。 */
   restore?: string[]
+  /** 救回時，當時連著一起刪掉的也跟著救回。 */
+  whole?: boolean
   /** 改回以前的內容時，已經拿掉的選項一起加回來。 */
   revive?: boolean
   /** 合併兩筆時，別張表連過來的資料跟著改；和這張表的修改一起成功或一起不改。 */
@@ -999,6 +1001,9 @@ export interface ChangeResult {
   undo: Change | null
   /** 後來被別人改過，所以沒有套用的筆數。 */
   skipped: number
+  /** 跟著救回的，和救不回來的；沒有 table 的是他看不到的。 */
+  along?: { table: string; label: string | null }[]
+  left?: { table?: string; label?: string | null; why: string }[]
   /** 改了名單上的名稱，用到它的條件也跟著改了。 */
   followed?: boolean
   /** 有幾件送給負責人，同意之後才會改。 */
@@ -1472,7 +1477,9 @@ export type WatchMail = 'no' | 'soon' | 'day'
 export interface Watch { id: string; table: string; row: string | null; label: string | null; mail: WatchMail }
 export interface WatchList { /** 能不能寄信。 */ mail: boolean; watches: Watch[] }
 /** 訂閱的東西從上次看過之後，別人改了什麼；at 是算到什麼時候。 */
-export interface WatchNews { id: string; table: string; row: string | null; label: string | null; at: string; news: WeekTable; /** 這段時間別人貼了告示。 */ sign?: Pick<Sign, 'text' | 'until' | 'by'> }
+export interface WatchNews { id: string; table: string; row: string | null; label: string | null; at: string; news: WeekTable; /** 這段時間別人貼了告示。 */ sign?: Pick<Sign, 'text' | 'until' | 'by'>; /** 這段時間別人怎麼改了欄位。 */ columns?: ColumnNews[] }
+/** was 是原本的名稱；kinds 是換類型之前與之後。by 是改的人，照先後。 */
+export interface ColumnNews { how: 'added' | 'deleted' | 'changed'; name: string; was: string; kinds?: [FieldKind, FieldKind]; by: string[] }
 
 /** 能用來判斷「變成」的欄位：內容存在這張表，由人填的。 */
 export const canTrigger = (f: Field) => !f.readonly && !f.primaryKey && !isBorrowed(f) && !f.via && !f.formula && OPS[f.kind].length > 0 && f.kind !== 'other' && f.kind !== 'masked'

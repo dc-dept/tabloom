@@ -50,9 +50,9 @@ export function periodOf(name: string): Period | null {
   return null
 }
 
-export function groupBy<T>(items: T[], keyOf: (item: T) => string) {
-  const groups = new Map<string, T[]>()
-  for (const x of items) groups.set(keyOf(x), [...groups.get(keyOf(x)) ?? [], x])
+export function groupBy<T, K = string>(items: readonly T[], keyOf: (item: T) => K) {
+  const groups = new Map<K, T[]>()
+  for (const x of items) { const key = keyOf(x), same = groups.get(key); if (same) same.push(x); else groups.set(key, [x]) }
   return groups
 }
 

@@ -63,7 +63,7 @@ export function Editable({ kind, drag = [], how = '拖著改', open, opens = '�
       {beside}
       {!can ? <span className="editable-set" data-how="fixed"><b><LockIcon />你只能看</b></span> : <button className="link" aria-expanded={on} title={on ? '收起' : '列出拖著改、點開改和只能看的欄位'} onClick={toggle}>哪些能改{!on && extras.length > 0 && `，還能加 ${extras.length} 欄`} {on ? '▾' : '▸'}</button>}
       {can && on && <>
-        {pulled.length > 0 && <span className="editable-set" data-how="drag"><b><i className="grip-mark" aria-hidden />{how}</b><Names fields={pulled} tip={(f) => `「${f.name}」在圖上拖就能改`} /></span>}
+        {pulled.length > 0 && <span className="editable-set" data-how="drag"><b><i className="grip-mark" aria-hidden />{phone && '按住，再'}{how}</b><Names fields={pulled} tip={(f) => `「${f.name}」在圖上${phone ? '按住再拖' : '拖'}就能改`} /></span>}
         {opened.length > 0 && <span className="editable-set" data-how="open"><b>{opens}</b><Names fields={opened} tip={(f) => `「${f.name}」${opens}`} /></span>}
         {(fixed.length > 0 || sums) && <span className="editable-set" data-how="fixed"><b>只能看</b><Names fields={fixed} tip={whyFixed} locked />
           {sums && <span className="need" data-locked title="自動加總；改底下的資料，數字就跟著變"><span className="kind" aria-hidden><LockIcon /></span>{sums}</span>}</span>}

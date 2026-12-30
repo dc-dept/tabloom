@@ -1,3 +1,4 @@
+import { KIND_LABEL } from '../../shared/columns.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
 import { dateText, groupDigits, numberText } from '../../shared/look.ts'
 import { fileNames } from '../../shared/files.ts'
@@ -7,11 +8,6 @@ import { opNeedsValue, type Condition, formulaText, splitMulti, type CellValue, 
 
 export { noStars, totalLabel }
 
-export const KIND_LABEL: Record<FieldKind, string> = {
-  text: '單行文字', longtext: '多行文字', number: '數字', checkbox: '勾選（是或否）', date: '日期',
-  datetime: '日期時間', select: '單選（從自己列的選項挑一個）', multi: '複選（可以挑好幾個選項）', person: '人員（只能挑有 tabloom 帳號的同事）', image: '圖片（上傳、拍照或貼上）', file: '附件（PDF、Word、規格書等檔案）', link: '從另一張表挑一筆', links: '從另一張表挑好幾筆', other: '其他（唯讀）', masked: '管理者把內容遮住了，只看得到一部分',
-}
-
 const KIND_ICON: Record<FieldKind, string> = {
   text: 'A', longtext: '¶', number: '#', checkbox: '✓', date: '日', datetime: '時', select: '◉', multi: '☰', person: '人', image: '▣', file: '⎘', link: '⇄', links: '⇶', other: '…', masked: '▒',
 }
@@ -20,6 +16,15 @@ const KIND_ICON: Record<FieldKind, string> = {
 export const fieldIcon = (f: Field) => (f.formula ? '＝' : f.lookup ? '↗' : f.rollup ? 'Σ' : KIND_ICON[f.kind])
 export const fieldText = (f: Field) => (f.formula ? `自動計算：${formulaText(f.formula)}`
   : f.lookup ? `從「${f.lookup.link}」帶出來的「${f.lookup.field}」` : f.rollup ? rollupText(f.rollup, f.kind) : KIND_LABEL[f.kind])
+/** 統計欄自己取了名字，看不出只算今年或某一種時，要另外寫出來，不能只放在滑鼠移過去才看得到的說明裡。 */
+export const onlyText = ({ name, rollup }: Pick<Field, 'name' | 'rollup'>) => {
+  const { during, only } = rollup ?? {}
+  const when = during && ![during.value, during.value.replace(/^這(個|一)?/, '本')].some((w) => name.includes(w)) ? during.value : ''
+  const which = !only || name.includes(only.value === 'true' || only.value === 'false' ? only.field : only.value) ? '' : only.value === 'true' ? `「${only.field}」的` : only.value === 'false' ? `沒有「${only.field}」的` : `「${only.value}」的`
+  return when || which ? `只算${when}${which || '的'}` : ''
+}
+/** 欄位名稱；上面那種的後面加上算的是哪些。 */
+export const fullName = (f: Pick<Field, 'name' | 'rollup'>) => { const only = onlyText(f); return only ? `${f.name}（${only}）` : f.name }
 const rollupText = ({ table, total, during, only }: Rollup, kind: FieldKind) => {
   const which = `${during?.value ?? ''}${!only ? '' : only.value === 'true' || only.value === 'false' ? `${only.value === 'true' ? '勾了' : '沒有勾'}「${only.field}」的` : `「${only.field}」是「${only.value}」的`}`
   return total ? `「${table}」裡${which}「${total.field}」的${totalLabel(total.op, kind)}` : `「${table}」裡${which}有幾筆`

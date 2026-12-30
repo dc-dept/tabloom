@@ -77,3 +77,71 @@ test('選了一塊再打字：Ctrl+A、拖曳、按 Shift 都寫在原本那一�
     await expect.poll(now).toEqual(['全選後', '按Shift後', '拖曳後', '壞4', '壞5'])
   } finally { await world.close() }
 })
+
+for (const phone of [false, true]) test(`${phone ? '手機' : '電腦'}：停在別張表時同事加了欄位，從清單點過去就看得到`, { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await world.call('POST', '/tables', { name: '巡檢點', fields: [{ name: '地點', kind: 'text' }] })
+    await world.call('POST', '/tables/巡檢點/rows', { values: { 地點: '一樓' } })
+    const page = await world.open(browser, { phone }); page.setDefaultTimeout(6000)
+    if (phone) await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    await page.locator('.grid tbody td, .card, .cards [data-id]').first().waitFor()
+    await world.call('POST', '/tables/巡檢點/fields', { name: '負責班別', kind: 'text' })
+    if (phone) await page.getByRole('button', { name: /^所有表格/ }).first().click()
+    await page.locator('.sidebar').getByText('巡檢點', { exact: true }).click()
+    if (phone) await page.getByText('一樓').first().click()
+    await page.getByText('負責班別').first().waitFor()
+  } finally { await world.close() }
+})
+
+test('手機：按「改看表格」後工具收起來，看得到好幾列；按選單外面只是關掉選單', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    const page = await world.open(browser, { phone: true }); page.setDefaultTimeout(6000)
+    await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    await page.getByRole('button', { name: '其他工具' }).click()
+    await page.getByRole('button', { name: '改看表格' }).click()
+    await expect.poll(async () => (await page.locator('.grid').boundingBox())?.height ?? 0).toBeGreaterThan(300)
+    await page.getByRole('button', { name: '表格選項' }).click()
+    const add = (await page.getByRole('button', { name: /新增一筆/ }).first().boundingBox())!
+    await page.touchscreen.tap(add.x + add.width / 2, add.y + add.height / 2)
+    await expect.poll(() => page.locator('.popover.menu').count()).toBe(0)
+    await page.waitForTimeout(400)
+    expect(await page.locator('.panel, dialog[open]').count()).toBe(0)
+  } finally { await world.close() }
+})
+
+for (const phone of [false, true]) test(`${phone ? '手機' : '電腦'}：只能看的人也找得到「回看某一天的樣子」`, { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    const page = await world.open(browser, { as: 'view', phone }); page.setDefaultTimeout(6000)
+    if (phone) await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    await page.getByRole('button', { name: '表格選項' }).click()
+    if (process.env['UX_SHOT']) await page.screenshot({ path: `/tmp/shotz/view-${phone}.png` })
+    await page.getByText('回看某一天的樣子').click()
+    await page.locator('dialog[open]').getByText(/那天|某一天/).first().waitFor()
+  } finally { await world.close() }
+})
+
+test('自動新增不會預設加到同一張表；沒做成的原因看得到', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    const page = await world.open(browser); page.setDefaultTimeout(6000)
+    await page.locator('.sidebar').getByText('工作', { exact: true }).click()
+    await page.getByRole('button', { name: '表格選項' }).click(); await page.getByText('自動通知、自動新增').click()
+    const dialog = page.locator('dialog[open]')
+    await dialog.locator('.field-choices').getByText('完成').click()
+    await dialog.getByLabel(/^在另一張表新增一筆/).click()
+    const which = dialog.getByLabel('新增到哪張表？')
+    expect(await which.inputValue()).not.toBe('工作')
+    expect(await which.locator('option').last().textContent()).toBe('工作（就是這張表）')
+    await dialog.getByLabel(/^在另一張表新增一筆/).click()
+    await dialog.getByLabel(/^通知其他系統/).click()
+    await dialog.getByLabel('對方給的網址').fill('http://10.0.0.1/x')
+    await page.setViewportSize({ width: 1200, height: 520 })
+    await dialog.getByRole('button', { name: '開始自動做' }).click()
+    const why = dialog.getByRole('alert')
+    await why.waitFor()
+    await expect.poll(async () => { const b = (await why.boundingBox())!; return b.y > 0 && b.y + b.height < 470 }).toBe(true)
+  } finally { await world.close() }
+})

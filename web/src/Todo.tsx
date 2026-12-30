@@ -230,7 +230,7 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
 
 const WEIGHT: Suspect['kind'][] = ['tug', 'cleared', 'zeros', 'order', 'number', 'date', 'repeat', 'spelling', 'shape', 'missing', 'blank']
 
-const Line = ({ text, action, onClick }: { text: ReactNode; action: string; onClick: () => void }) => <div className="todo-card todo-line"><span>{text}</span><button onClick={onClick}>{action}</button></div>
+const Line = ({ text, action, onClick }: { text: ReactNode; action: string; onClick: () => void }) => <div className="todo-card todo-line" data-open onClick={(e) => { if (!(e.target as Element).closest('a, button')) onClick() }}><span>{text}</span><button onClick={onClick}>{action}</button></div>
 
 function DueCard({ db, reminder, table, view, field, rows, total, onOpen, onApply }: Due & { db: string; onOpen: (r: { table: string; view?: string }) => void; onApply: Apply }) {
   const [doing, setDoing] = useState<Row | null>(null)

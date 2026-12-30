@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import type { Change, ChangeResult, LinkBack, SplitBack } from '../../shared/types.ts'
+import type { Change, ChangeResult, Filter, LinkBack, SplitBack, Total } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 
 const LIMIT = 100
@@ -44,6 +44,13 @@ export function arrive(db: string, table: string, undo: Change | (() => Promise<
   if (undo && typeof undo !== 'function') recordFor(db, table, undo)
   arrival = { place: JSON.stringify([db, table]), text, undo: typeof undo === 'function' ? undo : undo !== null, added, next }
 }
+/** 從報告的數字打開的清單：要剛好是那幾筆，也看得到同一個合計。 */
+export interface Aim { /** 報告上怎麼寫那個數字。 */ name: string; within: Filter[]; total?: { field: string; op: Total } }
+let aimed: { place: string; aim: Aim } | null = null
+export const aimAt = (db: string, table: string, view: string | undefined, aim: Aim) => { aimed = { place: JSON.stringify([db, table, view ?? '']), aim } }
+export const aimOf = (db: string, table: string, view: string | undefined) => (aimed?.place === JSON.stringify([db, table, view ?? '']) ? aimed.aim : null)
+export const clearAim = () => { aimed = null }
+
 export const arrivalAt = (db: string, table: string) => (arrival?.place === JSON.stringify([db, table]) ? arrival : null)
 export const clearArrival = (db: string, table: string) => { if (arrivalAt(db, table)) arrival = null }
 
@@ -57,7 +64,7 @@ export function changeText({ update = [], remove = [], restore = [], others, als
   if (others && (restore.length || remove.length)) return restore.length ? `合併的 ${restore.length + 1} 筆分開來` : '再合併一次'
   const fields = [...new Set(update.flatMap((u) => Object.keys(u.values)))]
   const named = fields.slice(0, 3).map((f) => `「${f}」`).join('') + (fields.length > 3 ? `等 ${fields.length} 欄` : '')
-  return [update.length && `${update.length.toLocaleString()} 筆的${named}改回原本的內容`, remove.length && `拿掉新增的 ${remove.length.toLocaleString()} 筆`, restore.length && `救回刪除的 ${(restore.length + also.reduce((n, a) => n + (a.restore?.length ?? 0), 0)).toLocaleString()} 筆`].filter(Boolean).join('，')
+  return [update.length && `${update.length.toLocaleString()} 筆的${named}改回原本的內容`, remove.length && `拿掉新增的 ${(remove.length + also.reduce((n, a) => n + (a.remove?.length ?? 0), 0)).toLocaleString()} 筆`, restore.length && `救回刪除的 ${(restore.length + also.reduce((n, a) => n + (a.restore?.length ?? 0), 0)).toLocaleString()} 筆`].filter(Boolean).join('，')
 }
 
 /** 某張表的修改紀錄。所有會改動資料的操作都經過這裡，才能復原。 */

@@ -332,7 +332,7 @@ function Picker({ stale = false, id, autoFocus, placeholder, text, picked, searc
           {hint && !search && items.length > 0 && (naming ? <li className="hint">在上面打新的名稱，按 Enter</li> : <li className="note create" onClick={() => { setNaming(true); box.current!.querySelector('input')!.focus() }}>{hint}</li>)}
           {/* 放在最後面：打開選單就按，不會不小心清成空白。 */}
           {clear && !picked && !search && <li onClick={() => pick(null)} className="clear">{clear}</li>}
-          {picked && <li className="finish">{clear && <button type="button" tabIndex={-1} className="link" onClick={() => pick(null)}>{clear}</button>}<button type="button" tabIndex={-1} className="primary" onClick={() => { (document.activeElement as HTMLElement).blur(); onFinish?.(); onDone?.() }}>{onFinish ? '儲存' : '完成'}</button></li>}
+          {picked && <li className="finish">{clear && <button type="button" tabIndex={-1} className="link" onClick={() => pick(null)}>{clear}</button>}<button type="button" tabIndex={-1} className="primary" onClick={() => { (document.activeElement as HTMLElement).blur(); onFinish?.(); onDone?.() }}>{onFinish ? '儲存' : '選好了'}</button></li>}
           {note && !search && <li className="note create" onClick={note.run}>{note.text}</li>}
           {choices && !items.length && empty && !create && <li className="hint">{empty}</li>}
         </ul>

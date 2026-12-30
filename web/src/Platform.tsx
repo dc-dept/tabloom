@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ACTIONS, POLICY_RANGE, SECRECY, SPEED, STATES, URGENT, type Policy, type Registry, type RegistryRow, type Risk, type RiskCode } from '../../shared/registry.ts'
+import { ACTIONS, FEW, POLICY_RANGE, SECRECY, SPEED, STATES, URGENT, type Policy, type Registry, type RegistryRow, type Risk, type RiskCode } from '../../shared/registry.ts'
 import { account } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { HOME } from './hosted.ts'
@@ -160,7 +160,7 @@ function Entry({ d, onUsers }: { d: RegistryRow; onUsers: () => void }) {
         <p className="hint" title={d.where}>{d.dept && `${d.dept}，`}負責人 {d.manager}{d.deputy && `，代理人 ${d.deputy}`}{d.region && `，編號 ${d.region}`}</p>
       </div>
       <dl>
-        <div><dt>最近使用</dt><dd>{d.usedAt ? ago(d.usedAt) : '沒有紀錄'}<small className="hint">{d.members} 個成員，{!d.weekly && d.usedAt && Date.parse(d.usedAt) > Date.now() - 7 * DAY ? '最近是程式在用，沒有人打開' : `7 天內 ${d.weekly} 人用過`}</small></dd></div>
+        <div><dt>最近使用</dt><dd>{d.usedAt ? ago(d.usedAt) : '沒有紀錄'}<small className="hint">{d.members} 個成員{d.members >= FEW && `，7 天內${d.weekly === null ? `不到 ${FEW} ` : ` ${d.weekly} `}人用過`}</small></dd></div>
         <div><dt>大小</dt><dd>{d.size === null ? '還沒檢查到' : sizeText(d.size)}{d.growth !== null && Math.abs(d.growth) >= 1024 * 1024 && <small className="hint">一個月{d.growth > 0 ? '多' : '少'}了 {sizeText(Math.abs(d.growth))}</small>}{d.tables !== null && <small className="hint">{d.tables} 張表</small>}{d.stored > 0 && <small className="hint">另有圖片與附件 {sizeText(d.stored)}</small>}</dd></div>
         <div><dt>機密等級</dt><dd>{d.secrecy ? SECRECY[d.secrecy] : '沒有填'}</dd></div>
         <div><dt>保留</dt><dd>{d.keep === 'forever' ? '長期' : d.keep === 'until' ? `到 ${d.keepUntil}` : d.keep === 'none' ? '沒有規定' : '沒有填'}</dd></div>

@@ -66,10 +66,11 @@ import { LinkedTables } from './ValueInput.tsx'
 import { FeedbackDialog } from './FeedbackDialog.tsx'
 import { InboxDialog } from './InboxDialog.tsx'
 import { UsageDialog } from './UsageDialog.tsx'
-import { used, useUsage } from './usage.ts'
+import { begin, finish, useUsage } from './usage.ts'
 import { Tour } from './Tour.tsx'
 import { chaptersFor, mostLinked, type Place, type Who } from './chapters.ts'
 import type { Chapter } from '../../shared/tour.ts'
+import { Nudge } from './Nudge.tsx'
 import { setWelcomed, Welcome, welcomed } from './Welcome.tsx'
 import { BarIcon, barIconOf, BrandMark, Dialog, MenuGroup, MenuItem, Popover, SideMenu, Hint } from './ui.tsx'
 
@@ -158,7 +159,8 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const [lastFind, setLastFind] = useState('')
   const [findings, setFindings] = useState(0)
   useEffect(() => { setPasting(null); setRelating(false); setAsking(false) }, [place])
-  const startAsk = () => { setListOpen(false); setPasting(null); setRelating(false); setAsking(true); setAskedOnce(true); used('open.ask') }
+  const startAsk = () => { setListOpen(false); setPasting(null); setRelating(false); setAsking(true); setAskedOnce(true); begin('ask') }
+  useEffect(() => { if (!asking) finish('ask') }, [asking])
   const startFind = (text = lastFind) => {
     setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setFindings((n) => n + 1)
     const href = findHref(id!, text)
@@ -216,6 +218,16 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
     }
   }, [id, api])
   const reload = useCallback(async () => { await refetch() }, [refetch])
+  // 停在別張表時，同事可能替這張加了欄位：打開時再讀一次，沒有變就不更新畫面。
+  const opened = useRef(place.table), had = useRef(contents)
+  had.current = contents
+  useEffect(() => {
+    if (opened.current === place.table) return
+    opened.current = place.table
+    const was = had.current
+    if (!place.table || !api || was?.db !== id) return
+    void api.tables().then((now) => { if (had.current === was && JSON.stringify({ db: id, ...now }) !== JSON.stringify(was)) setContents({ db: id!, ...now }) }, () => {})
+  }, [api, id, place.table])
   // 首頁、報告這些沒有打開表格的畫面，也要知道自己還是不是成員。
   useFresh(!overall && ready && !place.table && contents?.db === id ? contents!.tables.slice(0, 1).map((t) => t.name) : [], () => {}, {}, undefined, api)
   // 只看平台總覽時不打開資料庫，不然會算成有人用過。
@@ -524,7 +536,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
             <PasteView db={id!} manager={database!.owner ? null : database!.manager} contents={current} from={pasting.from} example={pasting.example} check={pasting.check} initial={pasting.text} key={`${pasting.example} ${pasting.check}`} onClose={() => setPasting(null)}
               onDone={async (name, created, condition) => { if (created) await reload(); setAsked(condition ? { table: name, condition } : null); if (name === table?.name) setPasting(null); go(id, name) }} reload={reload} />
           )}
-          {current && relating && <Relations start={typeof relating === 'string' ? relating : null} db={id!} tables={current.tables} canCreate={current.canCreateTables} reload={reload} onClose={() => setRelating(false)}
+          {current && relating && <Relations start={typeof relating === 'string' ? relating : null} near={table?.name ?? null} db={id!} tables={current.tables} canCreate={current.canCreateTables} reload={reload} onClose={() => setRelating(false)}
             onOpen={(name) => { setRelating(false); const to = current.tables.find((t) => t.name === name); go(id, name, to && lastView(to)) }} />}
           {current && askedOnce && <Ask onMyAi={() => setModal('myKeys')} key={id} start={question} hidden={!asking} tables={current.tables} onClose={() => setAsking(false)}
             onOpen={(name, row) => { location.hash = new URL(linkTo(id!, name, row)).hash }}
@@ -564,6 +576,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
         {practicing && <PracticePanel practice={practicing} checking={checking} tables={current!.tables} table={seeing ? table.name : undefined} onTable={(name) => go(id, name)} onStarted={practiceStarted} onPick={() => setModal('practice')}
           onCleared={async (now) => { await renewed(now); go(id) }} onHide={() => showPractice(false)} />}
         {modal === 'practice' && practice && <PracticeDialog practice={practice} onStarted={practiceStarted} onContinue={() => { close(); setHelp(false); showPractice(true) }} onClose={close} />}
+        {!!toured && !touring && !help && !practicing && !!current?.tables.length && <Nudge chapters={chaptersFor(guideOn(place.table || place.view ? table?.name : undefined)!).filter((c) => !toured.includes(c.id))} onTour={startTour} />}
         {guided && <Tour key={touring.back + touring.chapter} {...guided} start={touring.chapter} onVisit={tourVisit} onDone={keepTour} onEnd={endTour} />}
         {modal === 'add' && <AddDatabaseDialog onClose={close} onAdded={async (d) => { await reloadDatabases(); go(d.id) }} />}
         {modal === 'sprout' && <SproutDialog onClose={close} />}

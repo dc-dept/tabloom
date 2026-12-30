@@ -236,3 +236,34 @@ test('很久沒人用的表先問負責的人；收進封存區後只能看，�
     await phone.getByText('只能看，不能改').waitFor({ state: 'detached' })
   } finally { await world.close() }
 })
+
+test('使用狀況：做完不比打開多，貼告示、從範本開始與找所有表格都算得到', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    const page = await world.open(browser), dialog = page.locator('dialog')
+    page.setDefaultTimeout(8000)
+    // 同一次打開問三個問題，算做完一次。
+    await page.getByRole('button', { name: '問問看', exact: true }).click()
+    for (const text of ['設備有幾台', '借出中的設備', '設備有哪些']) {
+      const done = page.waitForResponse((r) => r.url().endsWith('/ask'))
+      await page.locator('.ask input').first().fill(text); await page.keyboard.press('Enter'); await done
+    }
+    await page.getByRole('button', { name: '找所有表格' }).first().click()
+    const found = page.waitForResponse((r) => r.url().endsWith('/find'))
+    await page.getByLabel('在所有表格裡找').fill('王'); await found
+    await page.getByRole('button', { name: '＋ 新增表格' }).click(); await page.getByRole('button', { name: '從範本開始' }).click()
+    await dialog.getByRole('button', { name: /專案聯絡人/ }).first().click()
+    await dialog.locator('button.primary').click()
+    await dialog.waitFor({ state: 'detached' })
+    await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    await page.getByText('更多 ⋯').first().click(); await page.getByRole('button', { name: /^在表上貼告示/ }).click()
+    await dialog.getByLabel('要讓大家知道什麼').fill('盤點中'); await dialog.getByRole('button', { name: '貼上告示' }).click()
+    await dialog.waitFor({ state: 'detached' })
+    await page.getByRole('button', { name: /你的帳號與設定/ }).click(); await page.getByRole('button', { name: '使用狀況' }).click()
+    const line = async (name: string) => (await dialog.getByRole('row', { name: new RegExp(`^${name}`) }).first().innerText()).split(/\s+/).slice(-3)
+    await dialog.getByRole('heading', { name: '打開後有沒有做完' }).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-usage.png` })
+    for (const name of ['問問看', '從範本開始', '在表上貼告示']) expect(await line(name), name).toEqual(['1', '1', '0'])
+    expect((await dialog.getByRole('row', { name: /^搜尋/ }).innerText()).split(/\s+/)).toEqual(['搜尋', '1', '0'])
+  } finally { await world.close() }
+})

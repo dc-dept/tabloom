@@ -2510,7 +2510,7 @@ test('使用狀況只統計次數，不記是誰，也只有管理員看得到',
 
   const report = await ok('GET', '/api/usage')
   expect(report.rows.map((r: any) => [r.event, r.who, r.n, r.seconds, r.week])).toEqual([
-    ['click.filter', 'reader', 1, 0, 1], ['done.table', 'new', 1, 0, 1], ['fail.table', 'new', 1, 0, 1], ['screen.grid', 'new', 4, 120, 4],
+    ['click.filter', 'reader', 1, 0, 1], ['done.table', 'new', 1, 0, 1], ['fail.table', 'new', 1, 0, 1], ['open.table', 'new', 2, 0, 2], ['screen.grid', 'new', 4, 120, 4],
   ])
   const { rows: columns } = await pool.query(`select column_name from information_schema.columns where table_schema = 'tabloom' and table_name = 'usage'`)
   expect(columns.map((c) => c.column_name).sort()).toEqual(['day', 'event', 'n', 'seconds', 'who'])

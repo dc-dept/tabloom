@@ -132,8 +132,8 @@ export interface RegistryRow {
   question: Question | null
   usedAt: string | null
   changedAt: string | null
-  /** 最近 7 天有幾個人用過。 */
-  weekly: number
+  /** 最近 7 天有幾個人用過；不到 FEW 位時是 null，不說。 */
+  weekly: number | null
   members: number
   size: number | null
   /** 圖片與附件的大小。 */

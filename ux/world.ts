@@ -124,6 +124,8 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, playg
     // 打不開的照片馬上就失敗，不必等網路。
     await context.route('https://missing.tabloom.example/**', (route) => route.abort())
     if (!first) await context.addInitScript(() => localStorage.setItem('tabloom:welcomed', '1'))
+    // 第一次用到某個功能時的提示，只有要測導讀時才出現，不然會擋住要測的畫面。
+    if (!tour) await context.addInitScript(() => localStorage.setItem('tabloom:nudged', JSON.stringify({ told: ['find', 'edit', 'build', 'links', 'views', 'remind', 'share', 'out', 'admin'] })))
     // 手機上有東西太寬時，整頁會被撐寬、往旁邊偏；自動操作照樣按得到，所以要另外看著。
     if (phone) await context.addInitScript(() => {
       // 只看整頁，不看裡面預覽紙張的那一格。

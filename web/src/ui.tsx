@@ -4,17 +4,27 @@ import { brandName, useLook } from './theme.ts'
 import { Children, isValidElement, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type MouseEvent as Clicked, type ReactNode } from 'react'
 import type { CellValue, Field, ViewKind } from '../../shared/types.ts'
 import { linkOf, namedLink, optionHue, personName } from './format.ts'
-import { used } from './usage.ts'
+import { useDoing } from './usage.ts'
 
 export function Dialog({ title, onClose, wide, use, children }: { title: string; onClose: () => void; wide?: boolean; /** 統計打開後有沒有做完。 */ use?: string; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => { if (use) used(`open.${use}`) }, [])
+  useDoing(use)
   useEffect(() => {
     const box = ref.current!
     if (box.open) return
     box.showModal()
     // 說明後面的「ⓘ」排在前面時，游標仍要停在第一個要填的地方。
     if (document.activeElement?.matches('.why')) [...box.querySelectorAll<HTMLElement>('input, select, textarea, button, a[href]')].find((e) => !e.matches('.why, :disabled') && e.checkVisibility())?.focus()
+  }, [])
+  // 沒有做成的原因可能寫在要捲才看得到的地方：一出現就帶過去，不然看起來像沒有反應。
+  useEffect(() => {
+    const box = ref.current!
+    const watch = new MutationObserver((all) => {
+      const alert = all.flatMap((m) => [...m.addedNodes]).flatMap((n) => (n instanceof Element ? [n, ...n.querySelectorAll('[role=alert]')] : [])).find((e) => e.matches('[role=alert]') && e.isConnected)
+      alert?.scrollIntoView({ block: 'center' })
+    })
+    watch.observe(box, { childList: true, subtree: true })
+    return () => watch.disconnect()
   }, [])
   // 填過東西以後，點到外面不能整個關掉：視窗會跟著內容變高變矮，很容易按空。
   const filled = useRef(false)
@@ -106,6 +116,13 @@ export function copyToClipboard(text: string) {
   return done
 }
 
+/** 這一次按下去只是關掉選單，不算按到底下的東西。 */
+export function skipClick() {
+  const stop = (c: MouseEvent) => { c.stopPropagation(); c.preventDefault() }
+  document.addEventListener('click', stop, { capture: true })
+  document.addEventListener('pointerup', () => setTimeout(() => document.removeEventListener('click', stop, { capture: true }), 60), { once: true })
+}
+
 /** 點擊外部或按 Esc 會關閉的浮動面板。 */
 export function Popover({ onClose, className = '', stay = false, style, onPick, children }: { onClose: () => void; className?: string; style?: CSSProperties; /** 按了裡面任何一項。 */ onPick?: () => void; /** 不蓋住內容的，點旁邊時留著。 */ stay?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -115,10 +132,9 @@ export function Popover({ onClose, className = '', stay = false, style, onPick, 
       if (stay || ref.current?.parentElement?.contains(at)) return
       onClose()
       // 只是想關掉選單時，不要順便打開底下的那一筆。
-      if (!at.closest('.grid tbody, .cards')) return
-      const stop = (c: MouseEvent) => { c.stopPropagation(); c.preventDefault() }
-      document.addEventListener('click', stop, { capture: true })
-      document.addEventListener('pointerup', () => setTimeout(() => document.removeEventListener('click', stop, { capture: true })), { once: true })
+      // 手機的選單後面整片變暗，按哪裡都只是關掉。
+      if (!at.closest('.grid tbody, .cards') && !(innerWidth < 700 && ref.current?.matches('.menu, .layouts'))) return
+      skipClick()
     }
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     document.addEventListener('pointerdown', down)
