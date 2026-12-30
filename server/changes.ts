@@ -91,7 +91,7 @@ async function checkAttached(tx: pg.PoolClient, cat: Catalog, table: Table, ids:
 export const CHANGED = '這幾筆剛被別人改過，還沒有合併。請再看一次要留哪個。'
 
 /** 整批在一個交易裡完成，任何一筆失敗就全部不改。 */
-export async function applyChange(target: pg.Pool, trash: Trash, history: RowHistory, cat: Catalog, table: Table, change: Change, owner: Owner, log: Entry[], /** 提交之前檢查改名會不會動到權限。 */ guard: (tx: pg.PoolClient, table: Table, log: Entry[]) => Promise<void>, /** 一起改到的其他表格。 */ elsewhere: { table: Table; log: Entry[] }[] = [], /** 紀錄上寫是經過誰同意的。 */ via: string | null = null): Promise<ChangeResult> {
+export async function applyChange(target: pg.Pool, trash: Trash, history: RowHistory, cat: Catalog, table: Table, change: Change, owner: Owner, log: Entry[], /** 提交之前檢查改名會不會動到權限。 */ guard: (tx: pg.PoolClient, table: Table, log: Entry[]) => Promise<void>, /** 一起改到的其他表格。 */ elsewhere: { table: Table; log: Entry[] }[] = [], /** 紀錄上寫是經過誰同意的。 */ via: string | null = null, /** 要鎖住、讀過現在的內容才知道怎麼改的，在同一個交易裡補進 change。 */ plan?: (tx: pg.PoolClient) => Promise<void>): Promise<ChangeResult> {
   // 好幾步合在一起的（合併、搬走連結、救回、編號），少做一步就對不起來，所以不能只等其中幾步的同意。
   if (change.others?.length || change.also?.length || change.number?.length || (change.remove?.length && change.update?.length)) cat.held = null
   if (change.restore?.length && table.gate?.holds && (table.gate.add || table.gate.del)) throw new UserError(NEEDS_YES, 409)
@@ -116,6 +116,7 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
   let result: ChangeResult
   try {
     result = await transaction(target, async (tx) => {
+      await plan?.(tx)
       let remove = [...new Set(change.remove)]
       if (remove.length && table.gate?.holds && table.gate.del) {
         if (!cat.held) throw new UserError(NEEDS_YES, 409)
@@ -176,6 +177,13 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
       const back: { table: Table; rows: { id: string; deletedAt: string }[] }[] = []
       for (const a of also) if (a.restore.length) back.push({ table: a.table, rows: await trash.restore(tx, cat, a.table, a.restore, owner) })
       rows.push(...await getRows(tx, cat, table, restored.map((r) => r.id)))
+      let added: string[] = []
+      if (change.insert?.length) {
+        if (holdsAdd(table)) for (const values of change.insert) await holdAdd(tx, cat, table, values)
+        else added = await insertRows(tx, cat, table, change.insert)
+        rows.push(...await getRows(tx, cat, table, added))
+        log.push(...added.map((id) => ({ id, action: 'insert' as const })))
+      }
       await guard(tx, table, log)
       if (!merging) { await carry(); await drop() }
       log.push(...restored.map((r) => ({ ...r, action: 'restore' as const })), ...remove.map((id) => ({ id, action: 'delete' as const, before: gone.get(id), deletedAt })))
@@ -188,7 +196,7 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
       }
       for (const l of await loosen(tx, cat, table, restored.map((r) => r.id), 'restore', returned)) logged.push(...await history.save(tx, cat, l.table, l.log, owner, via))
       logged.push(...await history.save(tx, cat, table, log, owner, via))
-      return { rows, skipped, undo: kept && { update: undo, remove: restored.map((r) => r.id), restore: kept, ...(others.length && { others }), ...(also.length && { also: also.map((a) => ({ table: a.table.name, ...(a.kept.length ? { restore: a.kept } : { remove: back.find((b) => b.table === a.table)?.rows.map((r) => r.id) ?? [] }) })) }), ...(change.same && { same: change.same }) } }
+      return { rows, skipped, undo: kept && { update: undo, remove: [...restored.map((r) => r.id), ...added], restore: kept, ...(others.length && { others }), ...(also.length && { also: also.map((a) => ({ table: a.table.name, ...(a.kept.length ? { restore: a.kept } : { remove: back.find((b) => b.table === a.table)?.rows.map((r) => r.id) ?? [] }) })) }), ...(change.same && { same: change.same }) } }
     })
   } catch (e) {
     if (kept?.length) await trash.forget(kept, owner)

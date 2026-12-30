@@ -72,7 +72,7 @@ test('訂閱的表和那一筆被別人改了，左邊的提醒會說；看過�
     for (const page of [me, her, phone]) page.setDefaultTimeout(8000)
     const shot = async (page: typeof me, name: string) => { if (SHOT) await page.screenshot({ path: `${SHOT}-watch-${name}.png` }) }
 
-    // 可以改的人從「更多」訂閱；只能看的人直接看得到「訂閱」。
+    // 可以改的人從「更多」訂閱；只能看的人直接看得到「改了通知我」。
     await me.locator('.sidebar').getByText('客戶', { exact: true }).click()
     await me.getByRole('button', { name: '表格選項' }).click()
     await shot(me, 'menu')
@@ -83,7 +83,7 @@ test('訂閱的表和那一筆被別人改了，左邊的提醒會說；看過�
 
     await her.locator('.sidebar').getByText('客戶', { exact: true }).click()
     await shot(her, 'viewer')
-    await her.getByRole('button', { name: '訂閱', exact: true }).click()
+    await her.getByRole('button', { name: '改了通知我', exact: true }).click()
     await her.getByRole('button', { name: '別人改了就通知我' }).click()
     await her.getByText('✓ 已訂閱這張表').waitFor()
     await shot(her, 'on')
@@ -92,7 +92,7 @@ test('訂閱的表和那一筆被別人改了，左邊的提醒會說；看過�
     await her.locator('.sidebar').getByText('工作', { exact: true }).click()
     await her.locator('.grid [data-cell="1-0"]').hover()
     await her.locator('tr:has([data-cell="1-0"]) .rownum button').click()
-    await her.getByRole('button', { name: '改了通知我' }).click()
+    await her.getByRole('button', { name: '這筆改了通知我' }).click()
     await her.getByRole('button', { name: '✓ 改了會通知我' }).waitFor()
     await shot(her, 'row')
 
@@ -119,9 +119,9 @@ test('訂閱的表和那一筆被別人改了，左邊的提醒會說；看過�
     await shot(phone, 'phone')
     await phone.getByRole('button', { name: '所有表格', exact: true }).click()
     await phone.locator('.sidebar[data-open="true"]').getByText('客戶', { exact: true }).click()
-    await phone.getByRole('button', { name: '訂閱', exact: true }).waitFor()
+    await phone.getByRole('button', { name: '✓ 已訂閱', exact: true }).waitFor()
     await shot(phone, 'phone-table')
-    await phone.getByRole('button', { name: '訂閱', exact: true }).click()
+    await phone.getByRole('button', { name: '✓ 已訂閱', exact: true }).click()
     await phone.getByText('你還訂閱了').waitFor()
     await shot(phone, 'phone-dialog')
   } finally {

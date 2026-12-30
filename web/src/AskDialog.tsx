@@ -100,10 +100,11 @@ export function AskDialog({ note, table, link, onClose, onChanged, onOpenRow, on
       )}
       <Hint>結束後不會再提醒大家，這次的回覆也會清掉；表格裡的資料都不變。</Hint>
       {stop.error && <p className="error" role="alert">{stop.error}</p>}
+      {/* 還沒讀到有沒有人回覆時不能結束，不然會不問就清掉。 */}
       {ending ? (
         <div className="actions" role="alert"><span>{fixes.length > 0 ? `還有 ${fixes.length} 筆要修改的沒處理。` : waiting.length > 0 ? `還有 ${waiting.length} 位沒回覆。` : ''}結束後回覆就清掉了，不能復原。</span>
           <button type="button" onClick={() => setEnding(false)}>先不要</button><button className="danger" disabled={stop.busy} onClick={stop.run}>結束並清掉回覆</button></div>
-      ) : <div className="actions"><button className="danger-text" disabled={stop.busy} onClick={() => (progress && total > waiting.length ? setEnding(true) : stop.run())}>結束這次確認</button><button className="primary" onClick={onClose}>關閉</button></div>}
+      ) : <div className="actions"><button className="danger-text" disabled={stop.busy || !progress && !error} onClick={() => (!progress || total > waiting.length ? setEnding(true) : stop.run())}>結束這次確認</button><button className="primary" onClick={onClose}>關閉</button></div>}
     </Dialog>
   )
 }

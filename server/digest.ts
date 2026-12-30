@@ -2,6 +2,7 @@ import { withoutRefs } from '../shared/pictures.ts'
 import { BEFORE, clean, datesOf, goalText, isMoneyTile, noStars, spelled, usualTitle } from '../shared/report.ts'
 import { groupDigits, numberText } from '../shared/look.ts'
 import { emptyConfig, periodRange, type Clock, type Field, type Filter, type RowPage, type Table, type Tile, type View } from '../shared/types.ts'
+import { isPart } from '../shared/seen.ts'
 import { signsFor } from '../shared/sign.ts'
 import type { Catalog } from './catalog.ts'
 import type { Db } from './db.ts'
@@ -50,8 +51,11 @@ export async function reportDigest({ db, cat, email }: Target, id: string, optio
   const seen = new Set<string>()
   const signs = tiles.flatMap((tile) => { const t = cat.tables.find((x) => x.name === tile.table); return t ? signsFor(t, cat.tables) : [] })
     .filter((s) => !seen.has(s.table) && seen.add(s.table)).map((s): Line => ({ text: `注意：「${s.table}」${s.sign.text}` }))
+  // 每個人收到的照他自己看得到的算，轉寄出去就看不出來，所以寫在信裡。
+  const narrow = tiles.some((tile) => { const t = cat.tables.find((x) => x.name === tile.table); return t && (t.limit || (tile.total && t.fields.some((f) => f.name === tile.total!.field && isPart(t, f, cat.tables)))) })
+  const partial: Line[] = [...(narrow ? [{ text: '注意：有些數字只算收件的人看得到的資料，不是全部' }] : []), ...(view.less ? [{ text: '注意：有些數字用到收件的人看不到的欄位，沒有列出來' }] : [])]
   return {
-    title: view.name, lines: [...signs, ...(note ? [{ note: note.length > 300 ? `${note.slice(0, 300)}⋯⋯` : note }] : []), ...lines],
+    title: view.name, lines: [...signs, ...partial, ...(note ? [{ note: note.length > 300 ? `${note.slice(0, 300)}⋯⋯` : note }] : []), ...lines],
     link: { text: '打開整份報告', url: `${home}/${encodeURIComponent(table.name)}/${id}` },
   }
 }

@@ -4,6 +4,7 @@ import { account } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { HOME } from './hosted.ts'
 import { OrderRequests } from './Orders.tsx'
+import { Success } from './Success.tsx'
 import { ago, day, howLong, questionText, sizeText } from './life.ts'
 import { copyToClipboard, Dialog, Hint } from './ui.tsx'
 
@@ -17,6 +18,7 @@ const RISKS: Record<RiskCode, { label: (r: Risk, d: RegistryRow) => string; todo
   question: { label: (_, d) => questionText({ name: d.name, question: d.question!, since: d.usedAt ?? d.stateAt }), todo: '由負責人決定；他打開 tabloom 時就會被問。', ask: '請他決定', message: (d) => `${questionText({ name: d.name, question: d.question!, since: d.usedAt ?? d.stateAt })}打開 tabloom，最上面就會問你。` },
   noDeputy: { label: (_, d) => `代理人 ${d.deputy} 已經不能使用`, todo: '負責人請假或離職時，沒有人能接手。', ask: '請他換代理人', message: (d) => `「${d.name}」的代理人已經不能使用，你不在時沒有人能處理。請到資料庫名稱旁「⋯」裡的「關於這個資料庫」換一位。` },
   noAbout: { label: (r) => `還沒有填：${r.text}`, todo: '少了這些，出事或負責人不在時，不知道該怎麼處理。', ask: '請他補填', message: (d, r) => `「${d.name}」還沒有填${r.text}。請到資料庫名稱旁「⋯」裡的「關於這個資料庫」填寫，一分鐘就好。` },
+  drafts: { label: (r) => `${r.n} 張草稿放了三個星期以上，還沒變成正式`, todo: '負責人打開 tabloom 會看到是哪幾張，由他決定變成正式、交給別人或刪除。', ask: '請他決定草稿', message: (d, r) => `「${d.name}」有 ${r.n} 張草稿放了三個星期以上，大家都還看不到。請打開 tabloom，在「要處理的」決定要變成正式、交給別人，還是刪除。` },
   leavers: { label: (r) => `${r.n} 個已經停用的使用者還是成員`, todo: '他們已經登入不了；確認資料有人接手之後，請負責人移除。', ask: '請他移除成員', message: (d, r) => `「${d.name}」還有 ${r.n} 個已經停用的成員。確認他們負責的資料有人接手後，請到「邀請同事、設定權限」移除。` },
   staleKeys: { label: (r) => `${r.n} 把金鑰超過 90 天沒有使用`, todo: '沒在用的金鑰留著，外洩了也不會有人發現。', ask: '請他檢查金鑰', message: (d, r) => `「${d.name}」有 ${r.n} 把金鑰超過 90 天沒有使用。不需要的話，請到「給其他程式或 AI 使用」刪除。` },
   secretOut: { label: (r) => `機密資料開放給 ${r.n} 個程式或金鑰`, todo: '確認每一個都還需要，而且只看得到需要的表格。', ask: '請他確認開放對象', message: (d, r) => `「${d.name}」是機密資料，現在開放給 ${r.n} 個程式或金鑰。請到「給其他程式或 AI 使用」確認每一個都還需要。` },
@@ -75,10 +77,12 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
             <li><b>{data.databases.length}</b>個資料庫<small className="hint">{data.databases.some((d) => d.state !== 'active') ? `${data.databases.filter((d) => d.state !== 'active').length} 個已停用或封存` : '都在使用中'}</small></li>
             <li data-bad={urgent > 0}><b>{urgent}</b>個要先處理<small className="hint">連不上、沒有人負責，或權限太大</small></li>
             <li><b>{sizeText(data.databases.reduce((n, d) => n + (d.size ?? 0), 0))}</b>總共的大小<small className="hint">另外 tabloom 的紀錄、設定、圖片與附件 {sizeText(data.settingsSize)}</small></li>
-            <li><b>{data.people.weekly}</b>人最近 7 天用過<small className="hint">共 {data.people.active} 個帳號，{data.people.admins} 位系統管理員</small></li>
+            <li><b>{data.people.active}</b>個帳號<small className="hint">其中 {data.people.admins} 位是系統管理員</small></li>
             <li data-bad={data.health.up !== null && data.health.up < 0.99}><b>{data.health.up === null ? '—' : percent(data.health.up)}</b>最近 7 天正常執行的時間<small className="hint">{data.health.up === null ? '執行滿兩小時才開始算' : '每分鐘記一次 tabloom 有沒有在執行'}</small></li>
           </ul>
           {problems.length > 0 && <ul className="notice warn">{problems.map((p) => <li key={p.text}><b>{p.text}。</b>{p.todo}</li>)}</ul>}
+
+          <Success data={data.success} />
 
           <section aria-label="每個資料庫">
             <div className="platform-tools">

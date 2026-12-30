@@ -2,8 +2,9 @@ import { Fragment, type ReactNode } from 'react'
 import type { Arrangement, Field, Group, GroupPath, Row, RowPage, Table, Totals } from '../../shared/types.ts'
 import { ENDS, lowOf } from './names.ts'
 import { statusField } from './StatusTabs.tsx'
-import { display, groupText, linkOf, personName, rowTitle, totalLabel, totalText } from './format.ts'
+import { display, groupText, linkOf, namedLink, personName, rowTitle, totalLabel, totalText } from './format.ts'
 import { useWaitingCells, WaitingMark } from './Gate.tsx'
+import { MadeMark } from './Made.tsx'
 import { Cell } from './Grid.tsx'
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { PeerNote } from './Peers.tsx'
@@ -51,8 +52,8 @@ export function Cards({ filtered, table, fields, page, terms, groupBy, due, arra
   const plain = (f: Field) => ['person', 'link', 'links', 'text', 'select', 'multi'].includes(f.kind)
   const listed = (row: Row) => {
     const filled = fields.filter((f) => f !== title && f !== end && f !== when && (f.kind === 'checkbox' ? row.values[f.name] === true : display(f, row) || waiting.has(`${row.id}\n${f.name}`)))
-    // 在手機上多半是要打電話，所以能撥的一定列出來；照片、搜尋找到的和等同意的也是。
-    const own = filled.filter((f) => pictureOf(f, row.values[f.name]) || waiting.has(`${row.id}\n${f.name}`) || linkOf(f, row.values[f.name])?.startsWith('tel:') || f.kind === 'file' || f.kind === 'longtext' && found(display(f, row)))
+    // 在手機上多半是要打電話，所以能撥的一定列出來；文件的連結、照片、搜尋找到的和等同意的也是。
+    const own = filled.filter((f) => pictureOf(f, row.values[f.name]) || waiting.has(`${row.id}\n${f.name}`) || linkOf(f, row.values[f.name])?.startsWith('tel:') || namedLink(f, row.values[f.name]) || f.kind === 'file' || f.kind === 'longtext' && found(display(f, row)))
     return { own, brief: filled.filter((f) => !own.includes(f) && f.kind !== 'longtext').sort((a, b) => Number(found(display(b, row))) - Number(found(display(a, row)))).slice(0, SHOWN) }
   }
   const card = (row: Row, i: number) => {
@@ -71,8 +72,8 @@ export function Cards({ filtered, table, fields, page, terms, groupBy, due, arra
         )}
         <button className="card-title"><span>{name ? <Found text={name} terms={terms} /> : rowTitle(table, row)}{short && <span className="mark-low">低於{low.floor[0]!.name}</span>}<WaitingMark at={waiting.get(row.id ?? '')} />{title && <WaitingMark at={waiting.get(`${row.id}\n${title.name}`)} />}</span></button>
         {when && display(when, row) && <span className="card-when" title={when.name} {...tint(cellPaint(when, row, painted).base)}><Cell field={when} row={row} terms={terms} due={due.has(when.name)} /></span>}
-        {brief.length > 0 && <p className="card-brief">{brief.map((f) => <span key={f.name} title={f.name} {...tint(cellPaint(f, row, { cells: painted.cells }).base)}>{!plain(f) && f.kind !== 'checkbox' && <i>{f.name} </i>}{f.kind === 'checkbox' ? f.name : f.kind === 'person' ? <Found text={personName(f, display(f, row))} terms={terms} /> : <Found text={display(f, row)} terms={terms} />}</span>)}</p>}
-        {end && display(end, row) && <span className="card-end"><Cell field={end} row={row} terms={terms} due={false} mark={cellPaint(end, row, painted).chip} /></span>}
+        {brief.length > 0 && <p className="card-brief">{brief.map((f) => <span key={f.name} title={f.name} {...tint(cellPaint(f, row, { cells: painted.cells }).base)}>{!plain(f) && f.kind !== 'checkbox' && <i>{f.name} </i>}{f.kind === 'checkbox' ? f.name : f.kind === 'person' ? <Found text={personName(f, display(f, row))} terms={terms} /> : <Found text={display(f, row)} terms={terms} />}<MadeMark row={row.id} field={f.name} /></span>)}</p>}
+        {end && display(end, row) && <span className="card-end"><Cell field={end} row={row} terms={terms} due={false} mark={cellPaint(end, row, painted).chip} /><MadeMark row={row.id} field={end.name} /></span>}
         {row.id && <PeerNote row={row.id} />}
         {own.length > 0 && (
           <dl>{own.map((f) => {
@@ -80,9 +81,9 @@ export function Cards({ filtered, table, fields, page, terms, groupBy, due, arra
             return (
               <div className="pair" key={f.name}>
                 <dt>{f.name}</dt>
-                <dd data-kind={f.kind} data-picture={!!pictureOf(f, row.values[f.name]) || undefined} {...tint(cellPaint(f, row, { cells: painted.cells }).base)}>{href && !pictureOf(f, row.values[f.name])
+                <dd data-kind={f.kind} data-picture={!!pictureOf(f, row.values[f.name]) || undefined} {...tint(cellPaint(f, row, { cells: painted.cells }).base)}>{href && !pictureOf(f, row.values[f.name]) && !namedLink(f, row.values[f.name])
                   ? <a href={href} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}><Found text={display(f, row)} terms={terms} /></a>
-                  : <Cell name={rowTitle(table, row)} field={f} row={row} terms={terms} due={due.has(f.name)} mark={cellPaint(f, row, painted).chip} />}<WaitingMark at={waiting.get(`${row.id}\n${f.name}`)} /></dd>
+                  : <Cell name={rowTitle(table, row)} field={f} row={row} terms={terms} due={due.has(f.name)} mark={cellPaint(f, row, painted).chip} />}<WaitingMark at={waiting.get(`${row.id}\n${f.name}`)} /><MadeMark row={row.id} field={f.name} /></dd>
               </div>
             )
           })}</dl>

@@ -29,19 +29,19 @@ export function Archived({ database, onOpen }: { database: Database; onOpen: () 
 }
 
 /** 自己負責的資料庫有事要決定時，一打開就問；一次只問一件。 */
-export function OwnerQuestion({ version, here, onOpen }: { /** 正在看的這一個已經停用，畫面上另外有說明。 */ here?: string; /** 決定過就重新問。 */ version: number; onOpen: (db: string) => void }) {
+export function OwnerQuestion({ version, here, onOpen, onStuck }: { /** 沒有代理人，請系統管理員處理。 */ onStuck: () => void; /** 正在看的這一個已經停用，畫面上另外有說明。 */ here?: string; /** 決定過就重新問。 */ version: number; onOpen: (db: string) => void }) {
   const [asked, setAsked] = useState<Asked[]>([])
   const [hidden, setHidden] = useState(false)
   const load = () => account.questions().then(setAsked, () => {})
   useEffect(() => { void load() }, [version])
-  const [q, ...more] = asked.filter((a) => a.id !== here || a.question === 'take')
+  const [q, ...more] = asked.filter((a) => a.id !== here || a.question === 'take' || a.question === 'stuck')
   const keep = useAction(async () => { await account.keepDatabase(q!.id); await load() }, () => {})
   if (hidden || !q) return null
   return (
     <p className="banner" role="status">
-      <span>{q.question === 'take' ? `「${q.name}」的負責人（${q.manager}）帳號已經停用。你是代理人，可以接手。` : questionText({ ...q, question: q.question })}{more.length > 0 && `還有 ${more.length} 個資料庫也要你決定。`}{keep.error && <span className="error"> {keep.error}</span>}</span>
+      <span>{q.question === 'take' ? `「${q.name}」的負責人（${q.manager}）帳號已經停用。你是代理人，可以接手。` : q.question === 'stuck' ? `「${q.name}」的負責人（${q.manager}）帳號已經停用，沒有人能接手。` : questionText({ ...q, question: q.question })}{more.length > 0 && `還有 ${more.length} 個資料庫也要你決定。`}{keep.error && <span className="error"> {keep.error}</span>}</span>
       {(q.question === 'idle' || q.question === 'expired') && <button disabled={keep.busy} onClick={() => keep.run()}>還要留著</button>}
-      <button className="link" onClick={() => onOpen(q.id)}>{q.question === 'idle' || q.question === 'expired' ? '不用了…' : q.question === 'take' ? '看要怎麼接手' : '打開來看'}</button>
+      <button className="link" onClick={() => (q.question === 'stuck' ? onStuck() : onOpen(q.id))}>{q.question === 'idle' || q.question === 'expired' ? '不用了…' : q.question === 'take' ? '看要怎麼接手' : q.question === 'stuck' ? '看怎麼處理' : '打開來看'}</button>
       <button className="link" onClick={() => setHidden(true)}>之後再說</button>
     </p>
   )

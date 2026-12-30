@@ -1,4 +1,6 @@
+import { partsOf } from '../../shared/seen.ts'
 import { signsFor } from '../../shared/sign.ts'
+import { TellMissing } from './Missing.tsx'
 import { Signs } from './Sign.tsx'
 import { Hint } from './ui.tsx'
 import { useEffect, useState, type FormEvent } from 'react'
@@ -126,7 +128,7 @@ function Result({ answer, cleared, table, tables, onTable, onOther, onCondition,
   }
   // 只看得到部分資料的人，「沒有符合」和合計都只算了看得到的；連結到的表也一樣。
   const seen = table ? [table, ...tables.filter((t) => table.fields.some((f) => f.linkTable === t.name) || filters.some((f) => f.from !== undefined && f.field === t.name))] : tables
-  const limited = seen.some((t) => t.limit) && <Hint className="hint ask-limited">管理者設定你只看得到部分資料，這裡只用你看得到的回答。</Hint>
+  const limited = seen.some((t) => t.limit || (t === table && partsOf(t, tables).length > 0)) && <Hint className="hint ask-limited">管理者設定你只看得到部分資料，這裡只用你看得到的回答。</Hint>
   const second = answer.other && tables.find((t) => t.name === answer.other!.table)
   const other = second && answer.other && (
     <div className="notice ask-other" role="status"><strong>這個問題有兩種讀法，結果不一樣。</strong>下面是其中一種，請看條件對不對。
@@ -172,6 +174,7 @@ function Result({ answer, cleared, table, tables, onTable, onOther, onCondition,
           <h2>沒有{filters.length > 1 ? '完全' : ''}符合的資料</h2>
           {near.length > 0 && <><p>少看一個條件的話：</p>
             {near.map((n) => <button key={n.without} onClick={() => onCondition(filters.toSpliced(n.without, 1))}>不管「{textOf(filters[n.without]!)}」：{n.count.toLocaleString()} 筆</button>)}</>}
+          {table && <TellMissing tables={tables} table={table} text={filters.map(textOf).join('，')} />}
         </div>
       ) : (
         calc ? <details className="ask-from"><summary>看是哪 {(total - (answer.skipped ?? 0)).toLocaleString()} 筆算出來的</summary><p>{more}</p>{list}</details>

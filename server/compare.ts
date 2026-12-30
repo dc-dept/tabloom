@@ -1,10 +1,10 @@
-import { normalizeCell } from '../shared/csv.ts'
+import { KEY_NAME, normalizeCell } from '../shared/csv.ts'
 import { fitness, looksHeaded, matchFields, sameName, similarFinder } from '../shared/match.ts'
 import { isBorrowed, type CellValue, type CompareResult, type CompareRow, type Field, type MatchResult, type Row, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
-import { convert, findNamed, findNewNames, isText, KEY_NAME, sameKey, SIMILAR_LIMIT } from './import.ts'
+import { convert, findNamed, findNewNames, isText, sameKey, SIMILAR_LIMIT } from './import.ts'
 import { getRows, textExpr } from './rows.ts'
 import type pg from 'pg'
 

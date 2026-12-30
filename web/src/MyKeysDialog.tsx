@@ -63,13 +63,14 @@ export function MyKeysDialog({ database, tables, onReview, onChanged, onClose }:
           <fieldset className="rule-kinds">
             <legend>它可以做什麼？</legend>
             <label className="toggle"><input type="checkbox" checked disabled /><span>查資料</span></label>
+            {hosted ? <Hint>它不能修改；發現有錯或查不到時，會先問你，再替你告訴維護的人</Hint> : <>
             <label className="toggle"><input type="checkbox" checked={form.write} disabled={!writable && !form.write} onChange={(e) => setForm({ ...form, write: e.target.checked, confirm: editing?.write ? editing.confirm : true })} />
               <span>新增與修改資料<span className="hint">{writable ? '有紀錄、可以復原' : '你自己只能檢視，所以它也不能修改'}</span></span></label>
             {form.write && <label className="toggle within"><input type="checkbox" checked={!!form.confirm} onChange={(e) => setForm({ ...form, confirm: e.target.checked })} />
               <span>寫入前都先讓我確認<span className="hint">{form.confirm ? '它先列出要改什麼，你同意才會寫入' : `直接寫入；有疑問或一小時超過 ${FREE_ROWS} 筆時才會先問你`}</span></span></label>}
             <label className="toggle"><input type="checkbox" checked={form.create} disabled={!data?.canCreate && !form.create} onChange={(e) => setForm({ ...form, create: e.target.checked })} />
               <span>建立新表<span className="hint">{data && !data.canCreate ? '你自己不能建立新表，所以它也不能' : '新表算是你建立的，同事也看得到'}</span></span></label>
-            <Hint>不管怎麼勾，它都不能刪除資料、更改現有的欄位或調整權限。</Hint>
+            <Hint>不管怎麼勾，它都不能刪除資料、更改現有的欄位或調整權限。</Hint></>}
           </fieldset>
           <TablePicker legend="可以用哪些表格？" tables={tables} picked={form.tables} onChange={(picked) => setForm({ ...form, tables: picked })} hint="之後新增的表格不會自動開放，它自己建立的除外。" />
           {!editing && (
@@ -78,7 +79,7 @@ export function MyKeysDialog({ database, tables, onReview, onChanged, onClose }:
             </label>
           )}
           <div className="actions">{(editing || adding) && <button type="button" onClick={stop}>取消</button>}
-            <button className="primary" disabled={save.busy || !data || !form.name.trim() || (!form.tables.length && !form.create)}>{editing ? '儲存' : save.busy ? '建立中…' : hosted ? '開放給 AI' : '建立金鑰'}</button></div>
+            <button className="primary" disabled={save.busy || !data || !form.name.trim() || (!form.tables.length && (!!hosted || !form.create))}>{editing ? '儲存' : save.busy ? '建立中…' : hosted ? '開放給 AI' : '建立金鑰'}</button></div>
         </form>
       )}
       {!data && !list.error && <p className="hint">讀取中…</p>}
@@ -112,7 +113,7 @@ export function MyKeysDialog({ database, tables, onReview, onChanged, onClose }:
       <ul className="people">
         {data?.keys.map((k) => (
           <li key={k.id}>
-            <span className="what">{k.name}<span className="hint">可以{canText(k)}：{k.tables.length ? k.tables.join('、') : '還沒有表格'}<br />{untilText(k)}　{k.usedAt ? `上次使用 ${when.format(new Date(k.usedAt))}` : '還沒用過'}</span></span>
+            <span className="what">{k.name}<span className="hint">可以{hosted ? '查' : canText(k)}：{k.tables.length ? k.tables.join('、') : '還沒有表格'}<br />{untilText(k)}　{k.usedAt ? `上次使用 ${when.format(new Date(k.usedAt))}` : '還沒用過'}</span></span>
             <button className="link" aria-label={`更改「${k.name}」可以做什麼`} title={k.tables.join('、')} onClick={() => { setShown(null); setMessage(''); setForm({ name: k.name, tables: k.tables, write: k.write, create: k.create, confirm: k.confirm }); setEditing(k) }}>更改</button>
             <RemoveButton label={`更換「${k.name}」的金鑰`} text={hosted ? '延長' : '換新金鑰'} confirm={hosted ? `從今天起再用${lasts(days)}，確定？` : `舊的馬上失效，新的可以用${lasts(days)}，確定？`} action={async () => {
               const { token } = await account.renewMyKey(database.id, k.id, days)

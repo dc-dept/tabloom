@@ -18,6 +18,8 @@ const explain = (e: Edge) => (e.many
 /** 一排最多列幾張，其餘的到圖上看。 */
 const SHOWN = 3
 
+export const hasLinks = (table: string, tables: Table[]) => { const { to, from } = neighborsOf(table, linksOf(tables)); return to.length + from.length > 0 }
+
 /** 表名下面的一行：左邊是這張表挑的，右邊是挑這張表的；按了就過去。箭頭和關係圖上的一樣，指向被挑的。 */
 export function LinkedRow({ db, table, tables, onMap }: { db: string; table: Table; tables: Table[]; onMap: () => void }) {
   const edges = useMemo(() => linksOf(tables), [tables]), { to, from } = neighborsOf(table.name, edges)

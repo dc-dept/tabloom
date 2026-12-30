@@ -180,6 +180,8 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
 const limitText = (l: RowLimit) => [l.filters.length ? '部分資料' : '', columnsText(l.columns)].filter(Boolean).join('，')
 
 export function TablePicker({ legend, tables, picked, onChange, hint, limits, onLimit }: { /** 只開放哪幾筆、哪幾欄。 */ limits?: Record<string, RowLimit>; onLimit?: (table: Table) => void; hint?: string; legend: string; tables: Table[]; picked: string[]; onChange: (picked: string[]) => void }) {
+  // 給其他系統的金鑰讀不到草稿；自己的金鑰和本人看得到的一樣。
+  const closed = (t: Table) => !!onLimit && !!t.draft
   // 連到沒有選的表格時，那個欄位不會出現，要先說。
   const missing = tables.filter((t) => picked.includes(t.name)).flatMap((t) => t.fields.filter((f) => f.linkTable && !f.lookup && !picked.includes(f.linkTable)).map((f) => ({ table: t.name, field: f.name, to: f.linkTable! })))
   const hiddenDetails = [...new Set(tables.filter((t) => picked.includes(t.name)).flatMap((t) => t.fields.flatMap((f) => f.cell?.table ?? [])))].filter((d) => !picked.includes(d))
@@ -189,8 +191,8 @@ export function TablePicker({ legend, tables, picked, onChange, hint, limits, on
       <div className="people">
         {tables.map((t) => (
           <div className="inline" key={t.name}>
-          <label className="toggle"><input type="checkbox" checked={picked.includes(t.name)} onChange={(e) => onChange(e.target.checked ? [...picked, t.name] : picked.filter((n) => n !== t.name))} />
-            <span className="ellipsis">{t.name}</span></label>
+          <label className="toggle"><input type="checkbox" checked={picked.includes(t.name)} disabled={closed(t) && !picked.includes(t.name)} onChange={(e) => onChange(e.target.checked ? [...picked, t.name] : picked.filter((n) => n !== t.name))} />
+            <span className="ellipsis">{t.name}</span>{t.draft && <small className="side-stage">{closed(t) ? '草稿，變成正式才能開放' : '草稿'}</small>}</label>
           {onLimit && picked.includes(t.name) && <button type="button" className="link" aria-label={`「${t.name}」看得到哪些資料`} onClick={() => onLimit(t)}>{limits?.[t.name] && !isOpen(limits[t.name]!) ? `${limitText(limits[t.name]!)}，更改` : '只給看一部分？'}</button>}
           </div>
         ))}

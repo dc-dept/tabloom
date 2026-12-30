@@ -5,6 +5,7 @@ import { openOds } from './ods.ts'
 import { tidy, type Grid, type Note } from './tidy.ts'
 import { openExcelXml, openHtml } from './webpage.ts'
 import { openXls } from './xls.ts'
+import { ORIGIN } from './writeXlsx.ts'
 import { isOldExcel, isZip, openXlsx, type Sheet, type SheetData } from './xlsx.ts'
 
 /** 去掉空白的列與欄，記得原本的位置。 */
@@ -28,8 +29,16 @@ function decode(bytes: Uint8Array<ArrayBuffer>) {
   }
 }
 
+/** 從 tabloom 下載的檔案多了一頁「來源」，改完再匯入時不算一張工作表。 */
+async function withoutOrigin(sheets: Sheet[]) {
+  const at = sheets.findIndex((s) => s.name === ORIGIN.sheet)
+  if (at < 1) return sheets
+  const { rows } = await sheets[at]!.read()
+  return rows[0]?.[0] === ORIGIN.title ? sheets.toSpliced(at, 1) : sheets
+}
+
 export async function openBook(bytes: Uint8Array<ArrayBuffer>, name: string): Promise<Sheet[]> {
-  if (isZip(bytes)) return await openOds(bytes) ?? openXlsx(bytes)
+  if (isZip(bytes)) return withoutOrigin(await openOds(bytes) ?? await openXlsx(bytes))
   if (isOldExcel(bytes)) return openXls(bytes)
   const text = decode(bytes)
   // 有些系統下載的 .xls 其實是網頁，或是 Excel 2003 的 XML。

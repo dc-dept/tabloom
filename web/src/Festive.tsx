@@ -24,9 +24,13 @@ const Gift = ({ color, band }: { color: string; band: string }) => <><path d="M3
 const Bunny = () => <><ellipse cx="9.5" cy="5" rx="1.9" ry="5" fill={CREAM} transform="rotate(-10 9.5 5)" /><ellipse cx="14.5" cy="5" rx="1.9" ry="5" fill={CREAM} transform="rotate(12 14.5 5)" /><ellipse cx="12" cy="18.5" rx="7" ry="5.5" fill={CREAM} /><circle cx="12" cy="12" r="5" fill={CREAM} /><circle cx="10" cy="11.5" r=".8" fill="#4d2a12" /><circle cx="14" cy="11.5" r=".8" fill="#4d2a12" /><path d="M11.2 13.500h1.600l-.8.900z" fill={ROSE} /></>
 const Ghost = () => <><path d="M3.5 22V11a8.5 9 0 0 1 17 0v11l-2.8-2.400L15 22l-3-2.400L9 22l-2.7-2.400z" fill="#f4f1ff" stroke="#b9aede" strokeWidth=".9" /><circle cx="9" cy="11" r="1.3" fill="#43386b" /><circle cx="15" cy="11" r="1.3" fill="#43386b" /><ellipse cx="12" cy="15" rx="1.3" ry="1.7" fill="#43386b" /></>
 const Blossom = () => <>{[0, 72, 144, 216, 288].map((a) => <circle key={a} cx="12" cy="6.5" r="4.6" fill={ROSE} transform={`rotate(${a} 12 12)`} />)}<circle cx="12" cy="12" r="2.6" fill={GOLD} /></>
+const Flake = () => <g stroke={SKY} strokeWidth="1.8" strokeLinecap="round" fill="none">{[0, 60, 120].map((a) => <path key={a} d="M12 1.5v21M8.8 4l3.2 3 3.2-3M8.8 20l3.2-3 3.2 3" transform={`rotate(${a} 12 12)`} />)}</g>
+const Pot = () => <><path d="M1 11.500h3.500M19.5 11.500H23" stroke={BROWN} strokeWidth="2.6" strokeLinecap="round" /><path d="M3 10h18v5c0 4.5-3 7-6 7H9c-3 0-6-2.5-6-7z" fill={BROWN} /><path d="M3 13.500h18" stroke={GOLD} strokeWidth="1.3" /><path d="M2.5 10c1.5-4 5-5.5 9.5-5.500s8 1.5 9.5 5.500z" fill="#a9714a" /><circle cx="12" cy="3.8" r="1.7" fill={BROWN} /></>
+const Sprout = () => <><path d="M12 23c0-5-.3-8 .2-13" fill="none" stroke={DARK} strokeWidth="1.9" strokeLinecap="round" /><path d="M12.2 11C5 12 2 8 1.5 2.5 8 2.5 12 5 12.2 11z" fill={GREEN} /><path d="M12.2 13.500c0-5.5 3.5-8.5 10-8.5 0 6-3.5 9.5-10 8.500z" fill="#6fbf7f" /><path d="M12.2 11C9.5 8 6.5 5.5 4 4.500M12.2 13.500c2-3 4.5-5 7.5-6.5" fill="none" stroke={DARK} strokeWidth=".7" strokeLinecap="round" /></>
+const Butterfly = () => <><path d="M12 12C9 3 1 3 2.5 9c.8 3 5 4 9.5 3zM12 12c3-9 11-9 9.5-3-.8 3-5 4-9.5 3z" fill={GOLD} /><path d="M12 12c-5 0-7.5 3-6 6s5 1 6-6zM12 12c5 0 7.5 3 6 6s-5 1-6-6z" fill={ORANGE} /><path d="M12 8v10M12 8c-.5-2-1.5-3-3-3.500M12 8c.5-2 1.5-3 3-3.5" fill="none" stroke={BROWN} strokeWidth="1.2" strokeLinecap="round" /></>
 
 /** 名稱旁邊的小東西。 */
-const CHARMS: Record<FestivalKind, ReactNode> = { newyear: <Burst />, spring: <Lantern />, lantern: <Bowl />, dragon: <Zongzi />, moon: <Moon />, halloween: <Pumpkin />, christmas: <Tree /> }
+const CHARMS: Record<FestivalKind, ReactNode> = { newyear: <Burst />, spring: <Lantern />, lantern: <Bowl />, dragon: <Zongzi />, moon: <Moon />, halloween: <Pumpkin />, christmas: <Tree />, solstice: <Flake />, budding: <Sprout /> }
 
 /** 首頁的大圖，200 × 104，底邊貼著搜尋。 */
 const ART: Record<FestivalKind, (mark: string) => ReactNode> = {
@@ -62,6 +66,17 @@ const ART: Record<FestivalKind, (mark: string) => ReactNode> = {
   christmas: () => <>
     <g fill={SKY}><circle cx="16" cy="18" r="3" /><circle cx="42" cy="42" r="2.2" /><circle cx="60" cy="10" r="2.5" /><circle cx="146" cy="14" r="2.5" /><circle cx="170" cy="38" r="3" /><circle cx="190" cy="12" r="2.2" /></g>
     <Put x={52} y={0} size={104}><Tree /></Put><Put x={14} y={58} size={46} sway><Gift color={RED} band={GOLD} /></Put><Put x={146} y={66} size={38} sway><Gift color={SKY} band={CREAM} /></Put>
+  </>,
+  solstice: () => <>
+    <Put x={4} y={8} size={34} sway><Flake /></Put><Put x={40} y={42} size={18} sway><Flake /></Put><Put x={162} y={0} size={26} sway><Flake /></Put>
+    <path d="M90 15c-5-5 5-8 0-14M108 15c-5-5 5-8 0-14" fill="none" stroke="var(--muted)" strokeWidth="2.2" strokeLinecap="round" opacity=".55" />
+    <Put x={54} y={14} size={90}><Pot /></Put><Put x={142} y={56} size={54}><Bowl /></Put>
+  </>,
+  budding: () => <>
+    <circle cx="150" cy="104" r="42" fill={GOLD} opacity=".9" clipPath="inset(0 0 42px 0)" />
+    <path d="M150 52v-12M178 60l7-10" stroke={GOLD} strokeWidth="3.5" strokeLinecap="round" />
+    <Put x={52} y={14} size={84} sway><Sprout /></Put><Put x={12} y={58} size={42}><Sprout /></Put><Put x={26} y={8} size={34} sway><Butterfly /></Put>
+    <path d="M2 102c40-7 150-7 196 0" fill="none" stroke={BROWN} strokeWidth="4" strokeLinecap="round" />
   </>,
 }
 

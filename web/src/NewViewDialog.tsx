@@ -15,14 +15,15 @@ import { Dialog, Hint } from './ui.tsx'
 
 const NEW = '\0new'
 
-export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, onCreated, about, measure, cross: crossed }: {
+export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, onCreated, about, measure, cross: crossed, lane: wantedLane }: {
+  /** 看板一打開就依這一欄分排。 */ lane?: string | undefined;
   /** 直接排成對照表：一列一個 by，一欄一個 split。 */ cross?: { split: string };
   /** 放進報告裡的，和那一頁給同樣的人看。 */ into?: 'shared' | 'mine'; /** 放在最前面的說明或選擇。 */ about?: ReactNode; /** 名稱看不出來，但確定要加總的欄位。 */ measure?: string; table: Table; /** 先選好的欄位。 */ by?: string; kind: ViewKind; config: ViewConfig; onClose: () => void; onCreated: (id: string, name: string, mine: boolean) => Promise<void>
 }) {
   const api = useApi()
   const layout = LAYOUTS[kind]!
   const usable = usableFor(layout.kinds, table)
-  const [typed, setName] = useState<string | null>(null)
+  const [typed, setName] = useState<string | null>(wantedLane ? '每個人手上的事' : null)
   // 名稱看得出來的先選好：從哪天開始、到哪天結束、哪一欄是圖片。
   const named = (fields: Field[], words: RegExp) => fields.find((f) => words.test(f.name))
   const dated = usable.find((f) => ['date', 'datetime'].includes(f.kind)), sorted = usable.find((f) => f.kind === 'select' && !(kind === 'kanban' && f.readonly)) ?? usable.find((f) => f.kind === 'select')
@@ -53,7 +54,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
   const end = endPicked ?? (by === NEW ? NEW : endOf(ends)?.name ?? '')
   // 通常想看的是誰的時間撞在一起，有負責人就先依他排。
   const lanes = kind === 'timeline' ? table.fields.filter((f) => ['select', 'person', 'link'].includes(f.kind) && f.name !== table.labelField) : kind === 'kanban' ? laneFields(table, by) : []
-  const [lane, setLane] = useState(kind === 'kanban' ? '' : (lanes.find((f) => f.kind === 'person') ?? named(lanes, WHO))?.name ?? '')
+  const [lane, setLane] = useState(kind === 'kanban' ? wantedLane ?? '' : (lanes.find((f) => f.kind === 'person') ?? named(lanes, WHO))?.name ?? '')
   // 日曆從開始日排，又找得到結束日，就畫成跨好幾天的長條。
   const until = kind === 'calendar' && STARTS.test(by) ? named(usable.filter((f) => f.name !== by), ENDS) : undefined
   const people = table.fields.filter((f) => f.kind === 'select' || f.kind === 'person'), owner = people.find((f) => f.kind === 'person') ?? named(people, WHO) ?? people[0]

@@ -148,7 +148,7 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, playg
     // 畫面自己壞掉時整頁空白，把原因留在測試紀錄裡。
     page.on('pageerror', (e) => console.error(e.stack))
     await page.goto(origin)
-    await page.locator(as === 'guest' && !playground ? '.empty' : '.home, .grid, .cards, .welcome').first().waitFor()
+    await page.locator(as === 'guest' && !playground ? '.empty' : '.home, .grid, .roster, .cards, .welcome').first().waitFor()
     if (!home && await page.locator('.home').count()) {
       if (phone) await page.getByRole('button', { name: '所有表格', exact: true }).click()
       else { await page.locator('.side-tables li button').first().click(); await page.locator('.grid').waitFor() }
