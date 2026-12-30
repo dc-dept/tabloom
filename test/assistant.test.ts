@@ -403,7 +403,7 @@ test('建立新表：本人要能建，連結只能連到選好的表格，新�
   expect(tables.find((t) => t.name === '活動')!.can.alter).toBe(true)
   expect((await mine('maker')).changes.map((c) => [c.action, c.table, c.undoable])).toEqual([['insert', '活動', true], ['create', '活動', false]])
   for (let i = 0; i < 4; i++) expect((await tool(token, 'create_table', { name: `活動${i}`, fields, evenIfSimilar: true })).isError).toBeUndefined()
-  expect((await v1(token, 'POST', '/tables', { name: '太多', fields })).status).toBe(429)
+  expect((await v1(token, 'POST', '/tables', { name: '太多', fields, evenIfSimilar: true })).status).toBe(429)
   // 權限變小後，勾過的也不能用。
   await pool.query(`update tabloom.key_changes set at = now() - interval '2 hours'`)
   await ok('PATCH', at('members', ids.maker!), { access: 'edit' })
