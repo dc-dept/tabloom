@@ -765,7 +765,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   /** 刪除之前看清楚會刪掉哪些表。 */
   app.get<Params>('/api/databases/:db/data', async (req) => {
     await databases.requireOwner(req.params.db, req.me!.id)
-    return { tables: (await databases.tableList(req.params.db, req.me!.id)).map((t) => t.name) }
+    return { tables: await databases.tableNames(req.params.db, req.me!.id) }
   })
   app.delete<Params & { Body: { name: string; tables: string[] } }>('/api/databases/:db/data', { schema: { body: object({ name, tables: { type: 'array', items: { type: 'string' } } }, ['name', 'tables']) } }, async (req) => {
     await databases.requireOwner(req.params.db, req.me!.id)
