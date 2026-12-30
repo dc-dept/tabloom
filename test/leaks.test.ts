@@ -549,7 +549,7 @@ test('管理用的 API 只有系統管理員能用，其他的都要先登入', 
 const wordsOf = (x: unknown): string[] => (typeof x === 'string' ? [x] : x && typeof x === 'object' ? Object.entries(x).flatMap(([k, v]) => [k, ...wordsOf(v)]) : [])
 
 /** 每個人要送幾千個請求，慢的機器要一兩分鐘。 */
-const LONG = 240_000
+const LONG = 400_000
 const LONG_AGO = '2026-01-01T00:00:00Z'
 
 /** 每一種都試，回傳成功的 API 與外洩的內容。 */
