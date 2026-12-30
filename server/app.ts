@@ -1633,7 +1633,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const again = twins ? `其中 ${twins} 筆和表裡原本就有的一樣，可能是重複送出，請告訴本人。` : ''
     if (state === 'waiting') {
       const open = items.filter((i) => i.doubt || odd.has(i)).length
-      const why = open ? `其中 ${open} 筆有疑問${odd.size ? `（${[...new Set(odd.values())].slice(0, 3).join('、')}）` : ''}` : `加上最近一小時的已經超過 ${FREE_ROWS} 筆`
+      const why = open ? `其中 ${open} 筆有疑問${odd.size ? `（${[...new Set(odd.values())].slice(0, 3).join('、')}）` : ''}` : key.confirm ? '本人要求每次寫入前都先確認' : `加上最近一小時的已經超過 ${FREE_ROWS} 筆`
       return { state, message: `還沒有寫入。這次要${what} ${items.length} 筆「${name}」，${why}，要請本人在 tabloom 打開 link 看過並確認。不需要再送一次。${again}${rest}`, link: linkTo(database, name, { ai: id }) }
     }
     try {
@@ -1721,7 +1721,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   // ---- 個人金鑰：本人建立、確認與復原；都要登入，金鑰自己不能用 ----
 
   type KeyRequest = { Params: DatabaseParams & { id: string } }
-  const settings = { name, tables: list(name, 1000), write: { type: 'boolean' }, create: { type: 'boolean' } }
+  const settings = { name, tables: list(name, 1000), write: { type: 'boolean' }, create: { type: 'boolean' }, confirm: { type: 'boolean' } }
   const days = { type: 'integer', enum: KEY_DAYS }
   /** 選的表格要是本人看得到的，要建表也要本人能建。 */
   const chosen = async (req: DbRequest & { body: KeySettings }) => {

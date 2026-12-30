@@ -593,10 +593,11 @@ export interface AppConnection { name: string; host: string; port: number; datab
 export interface AccessKey { id: string; name: string; tables: string[]; usedAt: string | null; /** 只開放一部分的表格。 */ limits: MemberLimit[]; /** 以前選過、後來拿掉的表格原本的限制；再選回來時沿用。 */ past: MemberLimit[] }
 
 /** 個人金鑰：能做的是本人的權限，再減去沒勾選的。who 是誰的，只有管理者看別人的時候才有。 */
-export interface MemberKey { id: string; name: string; tables: string[]; write: boolean; create: boolean; usedAt: string | null; expiresAt: string; who?: string }
-export interface KeySettings { name: string; tables: string[]; write: boolean; create: boolean }
+export interface MemberKey { id: string; name: string; tables: string[]; write: boolean; create: boolean; confirm: boolean; usedAt: string | null; expiresAt: string; who?: string }
+/** confirm 是每次寫入前都先請本人確認；沒有寫就維持原本的，新開的則是不用。 */
+export interface KeySettings { name: string; tables: string[]; write: boolean; create: boolean; confirm?: boolean }
 export const KEY_DAYS = [30, 90, 365]
-/** 一小時內 AI 可以直接寫入幾筆；超過的都要本人在畫面上確認。 */
+/** 本人沒有要求每次確認時，一小時內 AI 可以直接寫入幾筆；超過的都要本人在畫面上確認。 */
 export const FREE_ROWS = 20
 /** AI 用個人金鑰送來的一次修改。table 是 null 時，那張表已經刪除或看不到了。 */
 export interface KeyChange { id: string; key: string; table: string | null; action: 'insert' | 'update' | 'create'; rows: number; state: 'waiting' | 'done' | 'undone' | 'refused'; at: string; undoable: boolean }

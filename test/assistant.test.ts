@@ -135,6 +135,26 @@ test('只勾查詢時不能修改；硬要呼叫也不行，取消勾選馬上�
   expect(await all()).toHaveLength(2)
 })
 
+test('要求每次確認的，一筆也要本人同意才寫入；關掉後才直接寫入，沒有提到時維持原樣', async () => {
+  const token = await newKey('editor', { confirm: true })
+  const add = async (name: string) => (await v1(token, 'POST', '/tables/訂單/rows', { rows: [row({ 品名: name })] })).body
+  const sent = await add('滑鼠')
+  expect([sent.state, sent.message]).toEqual(['waiting', expect.stringContaining('本人要求每次寫入前都先確認')])
+  expect((await v1(token, 'PATCH', '/tables/訂單/rows', { rows: [{ id: first, ...row({ 品名: '大螢幕' }) }] })).body.state).toBe('waiting')
+  expect((await all()).map((r) => r.values.品名)).toEqual(['螢幕'])
+  const { keys: [key], changes } = await mine('editor')
+  expect(key!.confirm).toBe(true)
+  await ok('POST', at('ai-changes', changes.find((c) => c.action === 'insert')!.id, 'accept'), {}, 'editor')
+  expect((await all()).map((r) => r.values.品名).sort()).toEqual(['滑鼠', '螢幕'].sort())
+  const { days: _, ...same } = allowed
+  await ok('PUT', at('my-keys', key!.id), same, 'editor')
+  expect((await add('鍵盤')).state).toBe('waiting')
+  await ok('PUT', at('my-keys', key!.id), { ...same, confirm: false }, 'editor')
+  expect((await add('耳機')).state).toBe('done')
+  // 關掉以前送來的，還是等本人決定。
+  expect((await mine('editor')).changes.filter((c) => c.state === 'waiting')).toHaveLength(2)
+})
+
 test('新增與修改：寫名稱與一般的文字就好，紀錄寫出是透過哪把金鑰，能一次復原', async () => {
   const token = await newKey('editor')
   const added = await tool(token, 'add_rows', { table: '訂單', rows: [row({ 品名: '滑鼠', 數量: '1,200', 交期: '2026-12-31', 時間: '2026-12-28T15:00:00+08:00', 完成: 'true', 狀態: '處理中', 認證: '甲、乙', 客戶: '日日', 協力: '山海、日日' })] })

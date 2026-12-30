@@ -787,7 +787,7 @@ html, body { overscroll-behavior-x: none; }
 .against { display: grid; gap: 2px; min-width: 0; } .against .link { justify-self: start; font-size: 13px; }
 .condition.sort { grid-template-columns: 1fr 1fr auto; min-width: 320px; }
 .field-choices { display: flex; flex-wrap: wrap; gap: 6px; }
-.toggle { display: flex; align-items: center; gap: 8px; }
+.toggle { display: flex; align-items: center; gap: 8px; } .rule-kinds .toggle.within { margin-left: 26px; }
 
 .dialog { width: min(420px, calc(100vw - 32px)); padding: 0; border: 0; border-radius: 16px; background: var(--bg); color: var(--text); box-shadow: 0 18px 60px #0b15164d; }
 .dialog[open] { display: grid; grid-template-columns: minmax(0, 1fr); } .dialog > * { grid-area: 1 / 1; min-width: 0; }
