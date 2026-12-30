@@ -19,7 +19,7 @@ import { DONE, MEASURED } from './names.ts'
 import { assign, byKind, codeAt, codeFor, isSerialName, numberedOf, used as usedUp } from './serial.ts'
 import { SimilarNote, useSimilar } from './Similar.tsx'
 import { copyToClipboard, Hint } from './ui.tsx'
-import { used } from './usage.ts'
+import { useDoing } from './usage.ts'
 
 /** 複製給管理者的話，不顯示在畫面上。 */
 const ASK_TABLE = '想請你幫忙：請在 tabloom 按「＋ 新增表格」，選「貼上資料」，貼上下面的內容，建立一張新表。'
@@ -64,7 +64,7 @@ export function PasteView({ db, manager, contents, from, example = false, check 
   // 使用者不要的整理。
   const [keep, setKeep] = useState<Guess[]>([])
   const pasted = useMemo(() => readPasted(text, { keep }), [text, keep])
-  useEffect(() => used('open.import'), [])
+  useDoing('import')
   const rows = pasted && 'rows' in pasted ? pasted.rows : null
   const head = pasted && 'rows' in pasted && pasted.headed || headed
 

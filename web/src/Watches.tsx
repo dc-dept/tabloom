@@ -94,7 +94,7 @@ export function WatchDialog({ db, table, onClose }: { db: string; table: Table |
   ) : <p>有人改了，會出現在首頁的「提醒」。</p>
   const stop = (w: Watch) => <button className="link" disabled={busy} aria-label={`取消訂閱「${nameOf(w)}」`} onClick={() => run(api.unwatch(w.id))}>取消訂閱</button>
   return (
-    <Dialog title={table ? `訂閱「${table.name}」` : '我的訂閱'} use="watch" onClose={onClose}>
+    <Dialog title={table ? `訂閱「${table.name}」` : '我的訂閱'} use={table ? 'watch' : undefined} onClose={onClose}>
       {!list && !error && <p className="hint">讀取中…</p>}
       {list && <>
         <Hint>別人新增、修改或刪除，就在「提醒」告訴你。一次改很多筆只算一則，自己改的不算，也只會提到你看得到的內容。算出來的、從別張表帶來的欄位，和直接寫進資料庫的修改不會通知。</Hint>

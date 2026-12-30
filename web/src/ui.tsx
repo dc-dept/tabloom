@@ -4,11 +4,11 @@ import { brandName, useLook } from './theme.ts'
 import { Children, isValidElement, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type MouseEvent as Clicked, type ReactNode } from 'react'
 import type { CellValue, Field, ViewKind } from '../../shared/types.ts'
 import { linkOf, namedLink, optionHue, personName } from './format.ts'
-import { used } from './usage.ts'
+import { useDoing } from './usage.ts'
 
 export function Dialog({ title, onClose, wide, use, children }: { title: string; onClose: () => void; wide?: boolean; /** 統計打開後有沒有做完。 */ use?: string; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => { if (use) used(`open.${use}`) }, [])
+  useDoing(use)
   useEffect(() => {
     const box = ref.current!
     if (box.open) return

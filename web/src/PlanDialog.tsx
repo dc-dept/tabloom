@@ -23,7 +23,7 @@ export function PlanDialog({ tables, onClose, onCreated }: { tables: Table[]; on
     await onCreated(made.table, view.id)
   }, onClose)
   return (
-    <Dialog title="在圖上畫計畫" onClose={onClose}>
+    <Dialog use="table" title="在圖上畫計畫" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         <Hint>先給每個月一樣的高度，建好後在圖上把每一根拖到想要的數字。拖好就存進表格，不用另外打一次。</Hint>
         <label>名稱<input autoFocus required value={name} onChange={(e) => setName(e.target.value)} /></label>

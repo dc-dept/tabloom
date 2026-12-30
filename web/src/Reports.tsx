@@ -9,6 +9,7 @@ import { useMissing } from './Missing.tsx'
 import { linkTo } from './place.ts'
 import { textOf } from './RowHistory.tsx'
 import { Hint } from './ui.tsx'
+import { useDoing } from './usage.ts'
 import { ValueInput } from './ValueInput.tsx'
 
 const short = (email: string | null) => email?.split('@')[0] ?? '已經離開的同事'
@@ -133,6 +134,7 @@ export function SayWrong({ table, row, writing, onWriting }: { table: Table; row
   const key = `${table.name}/${row.id}`
   const [{ note, draft }, write] = useState(half.get(key) ?? EMPTY)
   const set = (next: Partial<Half>) => write((now) => { const all = { ...now, ...next }; if (all.note.trim() || Object.keys(all.draft).length) half.set(key, all); else half.delete(key); return all })
+  useDoing('report', writing)
   const close = () => { half.delete(key); write(EMPTY); onWriting(false) }
   const fields = table.fields.filter(canCorrect), picked = fields.filter((f) => f.name in draft)
   const others = table.fields.filter((f) => !canCorrect(f) && !f.primaryKey && f.kind !== 'masked')

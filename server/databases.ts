@@ -907,8 +907,6 @@ export class Databases {
     return (await pool.query<{ name: string; oid: number }>(TABLES, [schema])).rows
   }
 
-  async tableNames(id: string, ownerId: string) { return (await this.tableList(id, ownerId)).map((t) => t.name) }
-
   // ---- 測試區重建示範資料（playground.ts） ----
 
   /** 換下來的舊內容，還沒有重建過時是 null。 */

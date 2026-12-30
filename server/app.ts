@@ -111,7 +111,7 @@ import { Deliveries } from './deliveries.ts'
 import { Watches } from './watches.ts'
 import { Automations, type Actor, type Touched as Changed } from './automate.ts'
 import { Hooks, type Send } from './hooks.ts'
-import { SCREENS, type UsageItem } from '../shared/usage.ts'
+import { DOING, SCREENS, type UsageItem } from '../shared/usage.ts'
 
 const str = { type: 'string', maxLength: 10_000 } as const
 const name = { type: 'string', maxLength: 200 } as const
@@ -401,8 +401,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     if (req.me && db && table && reply.statusCode === 200) idle.finished(db, table, req.me.id, req.method, route)
     if (req.me && db && route.startsWith('/api/databases/:db/') && reply.statusCode === 200) registrar.opened(db, req.me.id, route)
     if (req.me && req.headers['x-time-zone']) {
-      const event = usage.finished(req.me.id, req.method, req.routeOptions.url, req.body, reply.statusCode)
-      if (event && reply.statusCode === 200) sprouts.tried(req.me.id, event)
+      const event = usage.finished(req.me.id, req.method, req.routeOptions.url, req.body, reply.statusCode, req.headers[DOING])
+      if (event && reply.statusCode === 200 && req.method !== 'DELETE') sprouts.tried(req.me.id, event)
     }
   })
 

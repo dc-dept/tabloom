@@ -76,6 +76,12 @@ test('有人用：這週回來的人，用 AI 查也算；剛加入的不算，�
   await pool.query('delete from tabloom.weekly')
   await send('GET', '/api/v1/tables', undefined, '', { authorization: `Bearer ${token}` })
   expect(await week()).toBe(5)
+  // 每個資料庫的人數也一樣：剛好 5 位才說，少一位就不說。
+  const weekly = async (n: number) => {
+    await pool.query(`update tabloom.members set used_on = case when user_id in (select id from tabloom.users where email = any($1)) then current_date end`, [Array.from({ length: n }, (_, i) => `s${i}@example.com`)])
+    return ((await send('GET', '/api/registry', undefined, admin)) as Registry).databases[0]!.weekly
+  }
+  expect([await weekly(0), await weekly(4), await weekly(5)]).toEqual([null, null, 5])
   // 有人離開，已經算過的不會變少；中間沒有人用的那一週也看得到。
   await pool.query(`update tabloom.members set used_on = null where user_id = (select id from tabloom.users where email = 's4@example.com')`)
   await send('GET', at('/tables'), undefined, staff[0])

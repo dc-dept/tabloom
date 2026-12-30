@@ -31,7 +31,7 @@ export function AutomationDialog({ table, tables, owner, onClose, onDone }: Prop
     onClose={() => (list?.length ? setEditing(null) : onClose())}
     onDone={(text, id, sends) => { if (sends) { setEditing(null); setOutside(id); void load().catch(() => {}) } else { onClose(); onDone(text) } }} />
   return (
-    <Dialog title={`「${table.name}」的自動化`} use="automate" onClose={onClose}>
+    <Dialog title={`「${table.name}」的自動化`} onClose={onClose}>
       {!list && !failed && <p className="hint">讀取中…</p>}
       <ul className="automations">
         {list?.map((a) => {

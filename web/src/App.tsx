@@ -65,7 +65,7 @@ import { LinkedTables } from './ValueInput.tsx'
 import { FeedbackDialog } from './FeedbackDialog.tsx'
 import { InboxDialog } from './InboxDialog.tsx'
 import { UsageDialog } from './UsageDialog.tsx'
-import { used, useUsage } from './usage.ts'
+import { begin, finish, useUsage } from './usage.ts'
 import { Tour } from './Tour.tsx'
 import { chaptersFor, mostLinked, type Place, type Who } from './chapters.ts'
 import type { Chapter } from '../../shared/tour.ts'
@@ -155,7 +155,8 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const [lastFind, setLastFind] = useState('')
   const [findings, setFindings] = useState(0)
   useEffect(() => { setPasting(null); setRelating(false); setAsking(false) }, [place])
-  const startAsk = () => { setListOpen(false); setPasting(null); setRelating(false); setAsking(true); setAskedOnce(true); used('open.ask') }
+  const startAsk = () => { setListOpen(false); setPasting(null); setRelating(false); setAsking(true); setAskedOnce(true); begin('ask') }
+  useEffect(() => { if (!asking) finish('ask') }, [asking])
   const startFind = (text = lastFind) => {
     setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setFindings((n) => n + 1)
     const href = findHref(id!, text)
