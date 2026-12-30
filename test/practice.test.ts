@@ -23,7 +23,7 @@ beforeAll(async () => {
   owner = await signUp('owner@example.com', true); mate = await signUp('mate@example.com')
   await pool.query(`drop schema if exists ${SCHEMA} cascade; create schema ${SCHEMA}`)
   db = (await ok<Database>('POST', '/api/databases', { name: '測試', host: hostname, port: Number(port), database: pathname.slice(1), schema: SCHEMA, ssl: 'disable', username, password })).id
-  await ok('POST', url('members'), { email: 'mate@example.com', access: 'create' })
+  await ok('POST', url('members'), { email: 'mate@example.com', access: 'edit' })
 })
 beforeEach(async () => {
   for (const who of [owner, mate]) await ok('DELETE', url('practice'), undefined, who)
