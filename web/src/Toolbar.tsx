@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { canGroup, type Arrangement, type Field, type ViewConfig } from '../../shared/types.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
 import { yearsOf } from '../../shared/spread.ts'
@@ -33,6 +33,7 @@ interface Props {
   onPrint: (() => void) | null
   /** 只能看的人不能設定大家共用的提醒。 */
   onRemind: (() => void) | null
+  /** 只有手機清單才有的：選取、改看表格。 */ extra?: ReactNode
   /** 依條件上色，同樣是大家共用的。 */
   /** 依兩個欄位分組時，改排成一列一個、一欄一個的小表。 */
   onCross: ((by: string, split: string, sum?: string) => void) | null
@@ -49,7 +50,7 @@ interface Props {
   onStep: (step: () => Promise<Stepped | null>) => void
 }
 
-export function Toolbar({ labelField, open, onOpen: setOpen, onAdd, arrangement, onArrange, fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, narrowed, byGroup, onPrint, onRemind, onCross, onMark, marked, reminded, editable }: Props) {
+export function Toolbar({ labelField, open, onOpen: setOpen, onAdd, arrangement, onArrange, fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, narrowed, byGroup, onPrint, onRemind, onCross, onMark, marked, reminded, editable, extra }: Props) {
   const phone = usePhone()
   // 手機畫面小，只留搜尋與篩選，其他的按一下才列出來。
   const [more, setMore] = useState(false)
@@ -197,6 +198,7 @@ export function Toolbar({ labelField, open, onOpen: setOpen, onAdd, arrangement,
         {phone ? <>
           <button className="tool" data-guide="download" title="下載畫面上看到的內容，可以用 Excel 打開" onClick={onDownload}>⤓ {download}</button>
           {onPrint && <button className="tool" data-guide="print" title="只印內容，不會印出選單與按鈕" onClick={onPrint}>列印</button>}
+          {extra}
         </> : <div className="anchor">
           {/* 裡面有什麼直接寫在按鈕上，不用打開來找。 */}
           <button className="tool" data-use="tools" data-guide={rest.map((r) => r.use).join(' ')} aria-expanded={more} onClick={() => setMore(!more)}>{layout && rest.length > 2 ? `${rest.slice(0, 1).map((r) => r.name).join('、')}、下載…` : rest.map((r) => r.name).join('、')} ▾</button>

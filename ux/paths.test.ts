@@ -6823,6 +6823,10 @@ test('印報告前先看到有幾頁，和真正印出來的一樣；可以縮�
     await page.getByLabel('清單各列幾筆').selectOption('10')
     await expect.poll(() => said.innerText()).toMatch(/印成 1 頁（A4），清單各列 10 筆/)
     expect(await real()).toBe(1)
+    // 換了筆數馬上就按，也會等排好才印，不會用上一次的大小。
+    await open.click()
+    await page.getByLabel('清單各列幾筆').selectOption('10')
+    expect(await real()).toBe(1)
     // 手機上整個視窗都在畫面裡，按鈕不用捲就按得到；下次打開記得要印成一頁。
     const phone = await world.open(browser, { phone: true }); phone.setDefaultTimeout(8000)
     await phone.getByText('維修紀錄', { exact: true }).first().click()
@@ -7731,7 +7735,7 @@ test('手機篩日期、一起改日期時畫面都放得下；貼上資料時�
     await phone.getByRole('button', { name: '這個月還沒有的' }).waitFor()
     // 太寬會由 world 記下來，關掉時一起說。
     await phone.waitForTimeout(400)
-    await phone.reload(); await phone.getByRole('button', { name: '選取' }).click(); await phone.getByLabel(/全選/).click()
+    await phone.reload(); await phone.getByRole('button', { name: '其他工具' }).click(); await phone.getByRole('button', { name: '選取' }).click(); await phone.getByLabel(/全選/).click()
     await phone.getByRole('button', { name: '一起修改', exact: true }).click()
     await phone.getByRole('dialog').getByRole('button', { name: /上次點檢/ }).click()
     expect((await phone.getByRole('dialog').locator('.date-input').boundingBox())!.height).toBeLessThan(60)
