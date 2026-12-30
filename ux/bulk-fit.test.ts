@@ -91,7 +91,7 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：照名單換發�
     page.setDefaultTimeout(5000)
     await page.goto(`${world.origin}/#1/${encodeURIComponent('停車證')}`)
     await page.getByLabel('表格選項').click()
-    await page.getByText('拿一份名單來核對', { exact: true }).click()
+    await page.getByText('盤點、點名', { exact: true }).click()
     await page.locator('.paste textarea').fill('證號\t姓名\t車號\t有效期限\nP001\t王小明\tABC-1234\t2027-12-31\nP002\t李小華\tDEF-5678\t2027-12-31\nP003\t陳大文\tGHI-9999\t2027-12-31\nP005\t張志偉\tMNO-7890\t2027-12-31\nP006\t周美玲\tNEW-5555\t2027-12-31')
     await page.getByText('新增或更新資料').click()
     const box = page.getByRole('checkbox', { name: /「狀態」填「使用中」/ })
