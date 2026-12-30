@@ -1313,6 +1313,8 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
     </span>
   )
   // 手機上放在資料後面，才不會一打開先看到好幾排按鈕。
+  /** 輪到我確認內容：約定的時間到了，或停下來很久。 */
+  const toConfirm = keeper && (table.check?.mine ? isStale(table) : !!quiet && !table.check)
   const offers = !quiet && !question && !sampling && !(counts && counts.key === `${queryKey} ${version}`) && (!view || (lasting && view.kind === 'grid')) && !gainsHidden && !(table.check?.mine && isStale(table)) && !quiet && !handed && !fixing && (lasting || (!dirty && !tool)) && total > 0 && gains.length > 0 && (
         <section className="gains" aria-label="這張表還能幫你">
           <strong>{phone ? '還可以' : '這張表還能幫你'}</strong>
@@ -1441,9 +1443,10 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
         {table.ask && keeper && (
           <p className="tip">正在請每個人確認自己的資料。<button className="link" onClick={() => setModal({ type: 'askPeople' })}>看誰回覆了</button></p>
         )}
-        {handed && keeper && !question && <HandedNote from={handed.from} onOpen={() => { setModal({ type: 'guide' }); onSaw() }} onSaw={onSaw} />}
+        {handed && keeper && !question && <HandedNote from={handed.from} onOpen={() => { setModal({ type: 'guide' }); if (!toConfirm) onSaw() }} onSaw={onSaw}
+          onRight={toConfirm ? async () => { await (quiet && !table.check ? api.saveCheck(table.name, { every: quiet.every, who: me }) : api.confirmCheck(table.name)); await reload(); say('謝謝，大家會看到你今天確認過了', false) } : null} />}
         {quiet && !handed && !table.check && keeper && !question && <QuietNote table={table} quiet={quiet} me={me} onDone={async (text) => { await reload(); say(text, false) }} />}
-        {table.check?.mine && isStale(table) && keeper && (
+        {table.check?.mine && isStale(table) && keeper && !handed && (
           <p className="banner" role="status">輪到你確認「{table.name}」了。看過一遍，內容都對就按一下；有錯的直接改。
             <button className="primary" onClick={() => { api.confirmCheck(table.name).then(reload).then(() => say('謝謝，大家會看到你今天確認過了', false), fail) }}>內容都對</button></p>
         )}

@@ -50,6 +50,9 @@ test('負責的人離開：管理者選由誰接，接手的人打開就知道�
         await page.getByText('這張表現在由你負責，原本是 leaver').waitFor()
         await page.locator('.grid td').first().waitFor()
         await shot(page, 'handed')
+        // 該確認內容了，只問一次，不另外再列一件。
+        expect(await page.getByText('輪到你確認').count()).toBe(0)
+        expect(await page.locator('.reminders').getByText('工作').count()).toBe(1)
         await page.getByRole('button', { name: '看懂這張表' }).click()
       } else {
         await page.locator('.sidebar').getByText('工作', { exact: true }).click()
@@ -64,7 +67,13 @@ test('負責的人離開：管理者選由誰接，接手的人打開就知道�
       if (process.env.SHOT) { await page.emulateMedia({ colorScheme: 'dark' }); await shot(page, `guide-dark${phone ? '-phone' : ''}`); await page.emulateMedia({ colorScheme: 'light' }) }
       expect(await guide.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(true)
       await guide.getByRole('button', { name: '關閉', exact: true }).click()
-      if (!phone) await page.getByText('這張表現在由你負責').waitFor({ state: 'detached' })
+      if (!phone) {
+        await page.getByRole('button', { name: '內容都對' }).click()
+        await page.getByText('這張表現在由你負責').waitFor({ state: 'detached' })
+        await page.locator('.checked-on').getByText(/確認過$/).waitFor()
+        expect(await page.getByText('輪到你確認').count()).toBe(0)
+        expect(await page.locator('.reminders').getByText('工作').count()).toBe(0)
+      }
     }
   } finally { await world.close() }
 })

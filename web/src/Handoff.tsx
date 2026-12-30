@@ -39,8 +39,13 @@ export function useHandoff(api: DatabaseApi | null, tables: Table[] | undefined,
   return { handed, leaving, duties, saw, load }
 }
 
-/** 剛接手的表，打開時問一次。 */
-export function HandedNote({ from, onOpen, onSaw }: { from: string | null; onOpen: () => void; onSaw: () => void }) {
+/** 剛接手的表，打開時問一次。內容也該確認時一起做完（onRight），不要接手完又被問一次。 */
+export function HandedNote({ from, onOpen, onSaw, onRight }: { from: string | null; onOpen: () => void; onSaw: () => void; onRight: (() => Promise<void>) | null }) {
+  const right = useAction(async () => { await onRight?.() }, onSaw)
+  if (onRight) return (
+    <p className="banner" role="status">這張表現在由你負責{from && `，原本是 ${shortName(from)}`}。看過一遍，內容都對就按一下；有錯的直接改。
+      <button className="primary" disabled={right.busy} onClick={() => right.run()}>內容都對</button><button className="link" onClick={onOpen}>看懂這張表</button>{right.error && <span className="error" role="alert">{right.error}</span>}</p>
+  )
   return (
     <p className="banner" role="status">這張表現在由你負責{from && `，原本是 ${shortName(from)}`}。
       <button className="primary" onClick={onOpen}>看懂這張表</button><button className="link" onClick={onSaw}>知道了</button></p>

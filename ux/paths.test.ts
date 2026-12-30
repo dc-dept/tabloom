@@ -1476,7 +1476,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     // 傳完連結，接著回到確認畫面，不用自己找。
     await p.click('傳好了，看誰回覆了'); await p.page.getByText('0 位已經回覆').waitFor()
     // 打開連結設好密碼的那位，才需要貼群組的連結；其他人用自己的。
-    expect(await p.page.getByText('（還沒打開他的連結）').count()).toBe(1)
+    expect(await p.page.getByText('（還沒打開他的連結）').count()).toBe(2)
   },
   async 說出不好用的地方(p) {
     await p.click(p.page.getByRole('button', { name: /你的帳號與設定/ })); await p.click('給意見'); await p.type('希望能寄信通知');  await p.click('送出')
