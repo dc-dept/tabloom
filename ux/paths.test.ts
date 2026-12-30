@@ -7771,3 +7771,20 @@ test('行事曆的長條放在自己蓋住的那幾天上也會移；選項清�
     await page.getByText('已把「搬遷」改到 2027/01/13 到 2027/01/15').waitFor()
   } finally { await page.context().close(); await world.close() }
 })
+
+test('手機上畫面的名稱很長時，表名看得完，也不會疊到「更多」', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/tables/客戶/views', { kind: 'grid', name: '剩不到三千元的（撥補參考用）', config: emptyConfig() })
+  const page = await world.open(browser, { phone: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByText('客戶', { exact: true }).first().click()
+    await view(page, '剩不到三千元的（撥補參考用）')
+    const title = page.locator('.table-head .title h1'), tabs = page.locator('.title .more-tabs > button'), more = page.getByLabel('表格選項')
+    await tabs.getByText('剩不到').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-long-view.png` })
+    const [a, b] = [(await tabs.boundingBox())!, (await more.boundingBox())!]
+    expect(a.x + a.width).toBeLessThanOrEqual(b.x)
+    expect(await title.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
+  } finally { await page.context().close(); await world.close() }
+})
