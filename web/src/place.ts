@@ -1,19 +1,74 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { LastViews, Table } from '../../shared/types.ts'
+import type { DatabaseApi } from './api.ts'
+import { LOOK_AGAIN } from './fresh.ts'
+import { HOME } from './hosted.ts'
 
-export interface Place { db: string; table: string; view: string }
+interface Place { db: string; table: string; view: string; /** 打開後直接決定這張草稿要不要變成正式。 */ stage?: string; /** 直接打開的那一筆。 */ row?: string; /** 那一筆的哪一欄，打開後捲過去並標出來。 */ field?: string; /** 正在所有表格裡找的字。 */ find?: string; /** 正在看要處理的。 */ todo?: string; /** AI 的回答查了什麼，打開就是那幾筆。 */ answer?: string; /** 要確認的那一次修改，由 AI 給的連結帶過來。 */ ai?: string }
 
 /** 網址記住目前的資料庫、表格與檢視，重新整理或分享連結時會回到同一處。 */
 function read(): Place {
   try {
-    const [db = '', table = '', view = ''] = location.hash.slice(1).split('/').map(decodeURIComponent)
-    return { db, table, view }
+    const [path = '', query = ''] = location.hash.slice(1).split(/\?(?=row=|find=|todo=|ai=|stage=|answer=)/)
+    const [first = '', field] = query.startsWith('row=') ? query.split('&field=') : [query]
+    const after = (key: string) => (first.startsWith(`${key}=`) ? { [key]: decodeURIComponent(first.slice(key.length + 1)) } : {})
+    const [db = '', table = '', view = ''] = path.split('/').map(decodeURIComponent)
+    return { db, table, view, ...after('row'), ...after('find'), ...after('todo'), ...after('ai'), ...after('stage'), ...after('answer'), ...(field && { field: decodeURIComponent(field) }) }
   } catch {
     return { db: '', table: '', view: '' }
   }
 }
 
 export const go = (...parts: (string | undefined)[]) => {
-  location.hash = parts.filter((p) => p !== undefined && p !== '').map((p) => encodeURIComponent(p!)).join('/')
+  const to = parts.filter((p) => p !== undefined && p !== '').map((p) => encodeURIComponent(p!)).join('/')
+  if (location.hash === `#${to}`) dispatchEvent(new Event(LOOK_AGAIN))
+  else location.hash = to
+}
+
+/** 在所有表格裡找；放在網址裡，看完一筆按「上一頁」就回到結果。 */
+export const findHref = (db: string, text: string) => `#${encodeURIComponent(db)}?find=${encodeURIComponent(text)}`
+
+/** 要處理的；看完一筆按「上一頁」就回到這裡。 */
+export const todoHref = (db: string) => `#${encodeURIComponent(db)}?todo=1`
+
+/** 畫面上的連結，打開那張表。 */
+export const tableHref = (db: string, table: string) => `#${[db, table].map(encodeURIComponent).join('/')}`
+
+/** 打開那張草稿，並直接問要不要變成正式；和寄出去的信裡的連結一樣。 */
+export const stageHref = (db: string, table: string) => `${tableHref(db, table)}?stage=1`
+
+/** 傳給同事的連結，打開就是那一筆；有 field 時直接到那一格。 */
+export const linkTo = (db: string, table: string, row: string, field?: string) =>
+  `${HOME}#${[db, table].map(encodeURIComponent).join('/')}?row=${encodeURIComponent(row)}${field === undefined ? '' : `&field=${encodeURIComponent(field)}`}`
+
+/** 只有代號的短連結，傳到群組裡不會是一長串 %；打開後自己找到那張表。 */
+export const viewLink = (db: string, view: string) => `${HOME}#${encodeURIComponent(db)}//${encodeURIComponent(view)}`
+
+// 以前記在瀏覽器，現在跟著帳號；留在共用電腦上的清掉。
+for (const key of Object.keys(localStorage)) if (/^tabloom:(recent:|view:|first-seen$)/.test(key)) localStorage.removeItem(key)
+
+/** 每張表記住上次看的檢視，從側欄回來時停在同一個地方；換一台電腦也一樣。 */
+export function useLastViews(db: string | undefined, api: Pick<DatabaseApi, 'sawView'> | null, known: Record<string, LastViews> | undefined) {
+  // 這次打開之後看過的，比剛讀到的新。
+  const here = useRef(new Map<string, LastViews>())
+  const of = (table: string): LastViews => {
+    const now = here.current.get(JSON.stringify([db, table])), before = known?.[table]
+    return { at: (now ?? before)?.at ?? '', view: (now ?? before)?.view ?? null, seen: [...new Set([...before?.seen ?? [], ...now?.seen ?? []])] }
+  }
+  return {
+    /** 打開過的表，剛看過的在前面。 */
+    openedTables: (tables: Table[]) => tables.flatMap((table) => { const { at } = of(table.name); return at ? [{ table, at }] : [] }).sort((a, b) => (a.at < b.at ? 1 : -1)).map((t) => t.table),
+    /** 管理者指定先看到的畫面，每個人看過一次以後，就停在自己上次看的地方。 */
+    lastView: (table: Table) => {
+      const { view, seen } = of(table.name), first = table.views.find((v) => v.config.first)?.id
+      return (first && !seen.includes(first) ? first : view) ?? undefined
+    },
+    rememberView: (table: string, view: string | undefined) => {
+      here.current.set(JSON.stringify([db, table]), { at: new Date().toISOString(), view: view ?? null, seen: [...of(table).seen, ...(view ? [view] : [])] })
+      // 沒記到只是下次停在別的畫面，不必打擾。
+      api!.sawView(table, view ?? null).catch(() => {})
+    },
+  }
 }
 
 export function usePlace() {
@@ -25,3 +80,10 @@ export function usePlace() {
   }, [])
   return place
 }
+
+/** 平台總覽不屬於任何一個資料庫。 */
+export const PLATFORM = 'platform'
+const LAST = 'tabloom:database'
+/** 上次用的資料庫；沒有的話每次都會停在名稱排最前面的，還會讓它看起來一直有人用。 */
+export const lastDatabase = () => localStorage.getItem(LAST)
+export const rememberDatabase = (id: string) => localStorage.setItem(LAST, id)

@@ -1,15 +1,18 @@
-# 試用站：一台 VM 上的 Caddy、tabloom 與 PostgreSQL。由 install.sh 複製到 /opt/tabloom。
+# 正式站：一台 VM 上的 Caddy、tabloom 與 PostgreSQL。由 install.sh 複製到 /opt/tabloom。
 name: tabloom
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "5" }
 services:
   caddy:
     image: ${IMAGE}:caddy-2
     restart: unless-stopped
+    logging: *logging
     ports: ["443:443"]
-    networks: [front, back]
+    networks: [front]
     environment:
       DOMAIN: ${DOMAIN}
       TLS: ${TLS}
-      HTTPS_PROXY: ${PROXY}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ./certs:/certs:ro
@@ -19,36 +22,70 @@ services:
   tabloom:
     image: ${IMAGE}:main
     restart: unless-stopped
-    networks: [back]
+    logging: *logging
+    # front 讓它連得到登入服務與外部的 PostgreSQL；能連哪些資料庫由 DATABASE_HOSTS 限制。
+    networks: [front, back]
     security_opt: ["no-new-privileges:true"]
     environment:
-      TRIAL: "true"
       TRUST_PROXY: "true"
       TABLOOM_URL: https://${DOMAIN}
       TABLOOM_SECRET: ${TABLOOM_SECRET}
       ADMIN_EMAIL: ${ADMIN_EMAIL}
-      DATABASE_URL: postgres://tabloom:${DB_PASSWORD}@db:5432/tabloom
+      DATABASE_URL: postgres://tabloom:${SETTINGS_PASSWORD}@db:5432/tabloom
+      DATABASE_HOSTS: ${DATABASE_HOSTS}
+      OIDC_ISSUER: ${OIDC_ISSUER}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET}
+      OIDC_TRUST_EMAIL: ${OIDC_TRUST_EMAIL}
+      OIDC_GROUPS_CLAIM: ${OIDC_GROUPS_CLAIM:-}
+      # 較早安裝的設定檔裡沒有下面幾項。
+      PROVISION_URL: ${PROVISION_URL:-}
+      DATABASE_REQUESTS: ${DATABASE_REQUESTS:-}
+      WEBHOOK_HOSTS: ${WEBHOOK_HOSTS:-}
+      AI_URL: ${AI_URL:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_KEY: ${AI_KEY:-}
+      AI_TIMEOUT: ${AI_TIMEOUT:-}
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      MAIL_USER: ${MAIL_USER:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      # 和 VM 信任一樣的憑證機構，包含另外安裝的公司根憑證。
+      NODE_EXTRA_CA_CERTS: /host-certs/ca-certificates.crt
+      HOST_FILE: /state/host.json
+    volumes:
+      - /etc/ssl/certs:/host-certs:ro
+      # 備份有沒有成功，讓管理員在畫面上看得到。
+      - ./state:/state:ro
     depends_on:
       db: { condition: service_healthy }
   db:
     image: ${IMAGE}:postgres-17
+    # 每位使用者用自己的帳號連線，tabloom 用其中六成（server/databases.ts）。
+    # 預設要改過兩成的資料才整理一次表格。十萬筆的表格一直有人改時，數筆數會先慢幾十倍，所以改過百分之一就整理。
+    command: postgres -c max_connections=200 -c autovacuum_vacuum_scale_factor=0.01
     restart: unless-stopped
+    logging: *logging
     networks: [back]
+    stop_grace_period: 1m
     environment:
-      POSTGRES_USER: tabloom
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      # 只在第一次啟動時使用，見 init-db.sh。
+      POSTGRES_PASSWORD: ${SETTINGS_PASSWORD}
+      SETTINGS_PASSWORD: ${SETTINGS_PASSWORD}
+      DATA_PASSWORD: ${DATA_PASSWORD}
     healthcheck:
       # 指定 127.0.0.1：初始化期間 PostgreSQL 只開本機 socket，還不能算就緒。
-      test: pg_isready -h 127.0.0.1 -U tabloom
+      test: pg_isready -h 127.0.0.1 -U postgres
       interval: 5s
       retries: 20
     volumes:
-      - db:/var/lib/postgresql/data
+      - ./init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro
+      - ./db:/var/lib/postgresql/data
 networks:
   front:
-  # 沒有對外路由：tabloom 與資料庫都不能主動連到公司網路或網際網路。
+  # 沒有對外路由：資料庫不能從外面連入，也不能主動連出。
   back:
     internal: true
 volumes:
   caddy:
-  db:

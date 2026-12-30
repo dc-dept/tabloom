@@ -1,147 +1,612 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { Database, DatabaseContents, Me } from '../../shared/types.ts'
-import { account, ApiContext, databaseApi, SIGNED_OUT } from './api.ts'
-import { AddDatabaseDialog, CredentialsForm, MembersDialog, UsersDialog } from './DatabaseDialogs.tsx'
+import type { MyFeedback } from '../../shared/feedback.ts'
+import { WhoSees } from './WhoSees.tsx'
+import { SidePins } from './Shelf.tsx'
+import { mergeText } from './MergeList.tsx'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { Condition, Database, DatabaseContents, Me, OpenForm, WatchNews } from '../../shared/types.ts'
+import { useFresh } from './fresh.ts'
+import { account, ApiContext, databaseApi, REMOVED, SIGNED_OUT, FOLLOWED } from './api.ts'
+import { useAiChanged, useAiChanges } from './ai.ts'
+import { Ask } from './Ask.tsx'
+import { Boundary } from './Boundary.tsx'
+import { AboutDialog } from './AboutDialog.tsx'
+import { IdleQuestion } from './IdleTables.tsx'
+import { AccessNotice, AccessReviewDialog } from './AccessReview.tsx'
+import { OrgDialog } from './OrgDialog.tsx'
+import { Archived, FrozenNotice, OwnerQuestion } from './LifeNotice.tsx'
+import { OrderDialog, OrderForm, OrdersNotice } from './Orders.tsx'
+import { Platform } from './Platform.tsx'
+import { AddDatabaseDialog, CredentialsForm, leftoverText, MembersDialog, UsersDialog, type InviteStart } from './DatabaseDialogs.tsx'
 import { ConfirmDialog, NameDialog } from './dialogs.tsx'
+import { LEVELS, type Practice } from '../../shared/practice.ts'
+import { PracticeDialog, PracticeEntry, PracticePanel, usePractice } from './Practice.tsx'
+import { Help, onScreen, pointAt, type HelpAction } from './Help.tsx'
+import { BackupDialog } from './BackupDialog.tsx'
+import { HostNotice } from './HostNotice.tsx'
+import { PlaygroundNotice } from './Playground.tsx'
+import { draftsFor } from './drafts.ts'
+import { hosted, reload, takeTicket } from './hosted.ts'
+import { arrive, forgetAll, forgetFor, recordFor } from './history.ts'
+import { BooksDialog } from './BooksDialog.tsx'
 import { ImportDialog } from './ImportDialog.tsx'
-import { go, usePlace } from './place.ts'
+import { PlanDialog } from './PlanDialog.tsx'
+import { NewTableDialog } from './NewTableDialog.tsx'
+import { Todo } from './Todo.tsx'
+import { useWeek } from './Weekly.tsx'
+import { Find } from './Find.tsx'
+import { Home } from './Home.tsx'
+import { BrandDialog, DisplayDialog } from './LooksDialogs.tsx'
+import { show } from './theme.ts'
+import { sentText, WaitingProvider } from './Gate.tsx'
+import { ReportCount } from './Reports.tsx'
+import { FilledForms, GuestForm } from './FormView.tsx'
+import { MyEmail } from './marks.ts'
+import { useCards, usePhone } from './phone.ts'
+import { ArrivedNotice } from './Missing.tsx'
+import { findHref, todoHref, go, lastDatabase, linkTo, PLATFORM, rememberDatabase, tableHref, useLastViews, usePlace, stageHref } from './place.ts'
+import { At, PictureViewer } from './pictures.tsx'
+import { PasteView } from './PasteView.tsx'
+import { Relations } from './Relations.tsx'
+import { HandedDialog, HeirsDialog, useHandoff } from './Handoff.tsx'
+import { useQuiet } from './CheckDialog.tsx'
+import { useStaleDrafts } from './StageDialog.tsx'
+import { useDuties } from './Reminders.tsx'
+import { WatchDialog, WatchedDialog } from './Watches.tsx'
+import { AutomatedNote } from './AutomationDialog.tsx'
+import { AccountsDialog } from './AccountsDialog.tsx'
+import { MyKeysDialog, ReviewDialog } from './MyKeysDialog.tsx'
 import { AcceptInvite, Login } from './SignIn.tsx'
+import { AskMoreDialog, GroupsDialog, RequestPage } from './Sharing.tsx'
+import { GoneDialog } from './GoneDialog.tsx'
+import { SproutDialog } from './Sprout.tsx'
+import { SideTables } from './SideTables.tsx'
+import { bareName, TRIES } from '../../shared/templates.ts'
+import { madeOf, startTry, TemplatesDialog } from './Templates.tsx'
 import { TableView } from './TableView.tsx'
-import { Dialog, Logo, Popover } from './ui.tsx'
+import { LinkedTables } from './ValueInput.tsx'
+import { FeedbackDialog } from './FeedbackDialog.tsx'
+import { InboxDialog } from './InboxDialog.tsx'
+import { UsageDialog } from './UsageDialog.tsx'
+import { begin, finish, useUsage } from './usage.ts'
+import { Tour } from './Tour.tsx'
+import { chaptersFor, mostLinked, type Place, type Who } from './chapters.ts'
+import type { Chapter } from '../../shared/tour.ts'
+import { Nudge } from './Nudge.tsx'
+import { setWelcomed, Welcome, welcomed } from './Welcome.tsx'
+import { BarIcon, barIconOf, BrandMark, Dialog, MenuGroup, MenuItem, Popover, SideMenu, Hint } from './ui.tsx'
+
+// 票只能用一次，所以在畫面開始前就取出並登入。
+const ticket = takeTicket()
+const entering = ticket === null ? null : account.launch(ticket)
+entering?.catch(() => {})
 
 export function App() {
   const place = usePlace()
   // undefined 表示還在確認登入狀態。
-  const [me, setMe] = useState<Me | null | undefined>(undefined)
+  const [me, setUser] = useState<Me | null | undefined>(undefined)
+  const last = useRef<string>(undefined)
+  const setMe = useCallback((user: Me | null) => {
+    if (user && user.id !== last.current) { last.current = user.id; forgetAll(); draftsFor(user.id) }
+    if (user) show({ display: user.display })
+    setUser(user)
+  }, [])
+  const [company, setCompany] = useState(false)
+  const [ordering, setOrdering] = useState(false)
   const [error, setError] = useState('')
+  const [refused, setRefused] = useState('')
 
   useEffect(() => {
-    account.me().then(setMe, (e: Error) => setError(e.message))
+    if (hosted) {
+      setCompany(true)
+      account.me().then((r) => { show({ brand: r.brand }); setOrdering(r.ordering) }, () => {})
+      if (entering) entering.then(setMe, (e: Error) => { setRefused(e.message); setMe(null) })
+      else setMe(null)
+    } else account.me().then((r) => { show({ brand: r.brand }); setCompany(r.companySignIn); setOrdering(r.ordering); setMe(r.me) }, (e: Error) => setError(e.message))
     const signedOut = () => setMe(null)
     addEventListener(SIGNED_OUT, signedOut)
     return () => removeEventListener(SIGNED_OUT, signedOut)
   }, [])
 
-  if (error) return <p className="banner error" role="alert">{error} <button className="link" onClick={() => location.reload()}>重試</button></p>
+  // 登入用的網址只用一次，登入後不留在網址列。
+  const signedIn = (user: Me | null) => { history.replaceState(null, '', `#${place.db === 'invite' ? place.view : ''}`); dispatchEvent(new HashChangeEvent('hashchange')); setMe(user) }
+
+  if (error) return <p className="banner error" role="alert">{error} <button className="link" onClick={reload}>重試</button></p>
   if (place.db === 'invite') {
-    return <AcceptInvite token={place.table} onSignedIn={(user) => { history.replaceState(null, '', '#'); dispatchEvent(new HashChangeEvent('hashchange')); setMe(user) }} />
+    return <AcceptInvite token={place.table} onSignedIn={signedIn} />
   }
   if (me === undefined) return null
-  if (me === null) return <Login onSignedIn={setMe} />
-  return <Workspace key={me.id} me={me} onSignOut={() => setMe(null)} />
+  if (me === null) return <Login company={company} problem={hosted ? refused : place.db === 'sign-in' ? place.table : undefined} onSignedIn={place.db === 'sign-in' ? signedIn : setMe} />
+  return <Workspace key={me.id} me={me} company={company} ordering={ordering} onSignOut={() => setMe(null)} />
 }
 
-type Modal = 'add' | 'members' | 'credentials' | 'rename' | 'remove' | 'users' | 'newTable' | 'import'
+type Modal = 'practice' | 'gone' | 'sprout' | 'heirs' | 'handed' | 'display' | 'brand' | 'about' | 'groups' | 'org' | 'access' | 'askMore' | 'backup' | 'feedback' | 'inbox' | 'usage' | 'add' | 'order' | 'members' | 'credentials' | 'accounts' | 'myKeys' | 'rename' | 'remove' | 'users' | 'newTable' | 'plan' | 'import' | 'books' | 'templates' | 'watches'
 
-function Workspace({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
+function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: boolean; /** 一般人要申請資料庫，不能自己加入。 */ ordering: boolean; onSignOut: () => void }) {
   const place = usePlace()
+  /** 正在看不屬於某張表的畫面。 */
+  const overall = me.admin && place.db === PLATFORM
+  const away = overall || place.find !== undefined || place.todo !== undefined
   const [databases, setDatabases] = useState<Database[] | null>(null)
   const [error, setError] = useState('')
+  const [inviting, setInviting] = useState<InviteStart>()
   const [modal, setModal] = useState<Modal | null>(null)
+  /** 從首頁的範例進來時，先選好哪一種功能。 */
+  const [trying, setTrying] = useState<string>()
   const [menu, setMenu] = useState(false)
   const closeMenu = useCallback(() => setMenu(false), [])
+  // 手機放不下側欄，按了才打開，選好就收起來。
+  const [listOpen, setListOpen] = useState(false)
+  useEffect(() => { setListOpen(false) }, [place])
   const close = () => setModal(null)
+  /** 正在貼上資料；from 是從哪張表打開的。 */
+  const [pasting, setPasting] = useState<{ from: string | null; example?: boolean; text?: string; /** 不是要新增，是要核對誰在名單上。 */ check?: boolean } | null>(null)
+  /** 正在看表格之間的關係。 */
+  /** 關係圖；從某張表打開時是那張表的名稱。 */
+  const [relating, setRelating] = useState<boolean | string>(false)
+  const [asking, setAsking] = useState(false)
+  // 打開過就留著，看完一筆回來時答案還在。
+  /** 匯入到正在看的那張表時，重新打開才看得到完成的訊息。 */
+  const [books, setBooks] = useState<File[]>([])
+  const [imported, setImported] = useState(0)
+  /** 正在看 AI 送來的哪一次修改。 */
+  const [reviewing, setReviewing] = useState<string | null>(null)
+  /** 在「要處理的」裡決定完，要在那一頁說結果。 */
+  const [outcome, setOutcome] = useState<{ text: string } | null>(null)
+  const [askedOnce, setAskedOnce] = useState(false)
+  /** 從「問問看」打開表格時帶著的條件。 */
+  const [asked, setAsked] = useState<{ table: string; condition?: Condition; search?: string; /** 已經開著那張表時，也要重新照這個條件打開。 */ at?: number } | null>(null)
+  /** 帶著哪句話打開「問問看」。 */
+  const [question, setQuestion] = useState<{ text: string; table?: string }>()
+  const [lastFind, setLastFind] = useState('')
+  const [findings, setFindings] = useState(0)
+  useEffect(() => { setPasting(null); setRelating(false); setAsking(false) }, [place])
+  const startAsk = () => { setListOpen(false); setPasting(null); setRelating(false); setAsking(true); setAskedOnce(true); begin('ask') }
+  useEffect(() => { if (!asking) finish('ask') }, [asking])
+  const startFind = (text = lastFind) => {
+    setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setFindings((n) => n + 1)
+    const href = findHref(id!, text)
+    if (location.hash !== href) location.hash = href
+  }
+  const startPaste = (from: string | null, text?: string, check?: boolean) => { setListOpen(false); setRelating(false); setAsking(false); setPasting({ from, text, check }) }
 
   const reloadDatabases = useCallback(() => account.databases().then((d) => { setDatabases(d); setError('') }, (e: Error) => setError(e.message)), [])
-  useEffect(() => { void reloadDatabases() }, [reloadDatabases])
+  useEffect(() => {
+    void reloadDatabases()
+    const removed = () => void reloadDatabases()
+    addEventListener(REMOVED, removed)
+    return () => removeEventListener(REMOVED, removed)
+  }, [reloadDatabases])
+  // 有人申請使用時，管理者回到這個分頁就看得到。
+  useEffect(() => {
+    let last = Date.now()
+    const again = () => { if (document.visibilityState === 'visible' && Date.now() - last > 60_000) { last = Date.now(); void reloadDatabases() } }
+    document.addEventListener('visibilitychange', again)
+    const timer = setInterval(again, 300_000)
+    return () => { document.removeEventListener('visibilitychange', again); clearInterval(timer) }
+  }, [reloadDatabases])
 
-  const database = databases?.find((d) => d.id === place.db) ?? databases?.[0]
+  // 自己提過的意見與回覆；管理員還有幾則沒看。
+  const [voices, setVoices] = useState<{ mine: MyFeedback[]; waiting: number }>()
+  const hear = useCallback(() => void account.feedback().then(setVoices, () => setVoices((now) => now ?? { mine: [], waiting: 0 })), [])
+  useEffect(() => { hear(); const timer = setInterval(() => { if (!document.hidden) hear() }, 300_000); return () => clearInterval(timer) }, [hear])
+  const replies = voices?.mine.filter((f) => f.fresh).length ?? 0
+  // 從群組或別的網站點「給意見」的連結進來。
+  useEffect(() => { if (place.db === 'feedback') { setModal('feedback'); history.replaceState(null, '', '#'); dispatchEvent(new HashChangeEvent('hashchange')) } }, [place.db])
+
+  /** 打開的是自己還不能用的資料庫。 */
+  const stranger = !!databases && /^\d{1,18}$/.test(place.db) && !databases.some((d) => d.id === place.db)
+  const database = databases?.find((d) => d.id === place.db) ?? databases?.find((d) => d.id === lastDatabase()) ?? databases?.find((d) => d.state !== 'archived') ?? databases?.[0]
   const id = database?.id
-  const ready = database?.username != null
+  const archived = database?.state === 'archived'
+  const ready = database?.username != null && !archived
+  // 封存的沒有表格可以選，手機上直接看說明。
+  useEffect(() => { if (archived) setListOpen(false) }, [archived])
+  useEffect(() => { if (id && place.db === id) rememberDatabase(id) }, [id, place.db])
+  /** 停用、恢復之後重新問。 */
+  const [decided, setDecided] = useState(0)
   const api = useMemo(() => (id ? databaseApi(id) : null), [id])
 
   const [contents, setContents] = useState<{ db: string } & DatabaseContents | null>(null)
-  const reload = useCallback(async () => {
+  const refetch = useCallback(async () => {
     if (!id || !api) return
     try {
-      setContents({ db: id, ...(await api.tables()) })
+      const now = await api.tables()
+      setContents({ db: id, ...now })
       setError('')
+      return now
     } catch (e) {
       setError((e as Error).message)
     }
   }, [id, api])
-  useEffect(() => { setError(''); if (ready) void reload() }, [ready, reload])
+  const reload = useCallback(async () => { await refetch() }, [refetch])
+  // 停在別張表時，同事可能替這張加了欄位：打開時再讀一次，沒有變就不更新畫面。
+  const opened = useRef(place.table), had = useRef(contents)
+  had.current = contents
+  useEffect(() => {
+    if (opened.current === place.table) return
+    opened.current = place.table
+    const was = had.current
+    if (!place.table || !api || was?.db !== id) return
+    void api.tables().then((now) => { if (had.current === was && JSON.stringify({ db: id, ...now }) !== JSON.stringify(was)) setContents({ db: id!, ...now }) }, () => {})
+  }, [api, id, place.table])
+  // 首頁、報告這些沒有打開表格的畫面，也要知道自己還是不是成員。
+  useFresh(!overall && ready && !place.table && contents?.db === id ? contents!.tables.slice(0, 1).map((t) => t.name) : [], () => {}, {}, undefined, api)
+  // 只看平台總覽時不打開資料庫，不然會算成有人用過。
+  useEffect(() => { setError(''); if (ready && !overall) void reload() }, [ready, reload, overall, database?.state])
+  useEffect(() => {
+    const again = () => void reload()
+    addEventListener(FOLLOWED, again)
+    return () => removeEventListener(FOLLOWED, again)
+  }, [reload])
+  // 短連結只有檢視的代號，找到是哪張表再打開。
+  useEffect(() => {
+    if (place.table || !place.view || contents?.db !== place.db) return
+    const table = contents.tables.find((t) => t.views.some((v) => v.id === place.view))
+    if (!table) {
+      let left = false
+      const at = JSON.stringify([place.db, place.view])
+      account.openForm(place.db, place.view).then((form) => { if (!left) setGuest({ at, form }) }, (e: Error) => {
+        if (left) return
+        go(place.db)
+        setError(e.message)
+      })
+      return () => { left = true }
+    }
+    history.replaceState(null, '', `#${[place.db, table.name, place.view].map(encodeURIComponent).join('/')}`)
+    dispatchEvent(new HashChangeEvent('hashchange'))
+  }, [place, contents])
+  // 開放給每個人填的表單：不是成員，或自己看不到那張表時，只打開那一份。
+  const [notForm, setNotForm] = useState<{ at: string; why: string } | null>(null)
+  const [guest, setGuest] = useState<{ at: string; form: OpenForm } | null>(null)
+  const here = JSON.stringify([place.db, place.view])
+  const outside = !!place.view && !!databases && !(databases.find((d) => d.id === place.db)?.username != null)
+  // 看得到但不能新增的成員，也照沒受邀的人那樣填。
+  const lent = !outside && !!place.view && contents?.db === place.db && contents.tables.some((t) => !t.can.insert && t.views.some((v) => v.id === place.view && v.config.anyone))
+  useEffect(() => {
+    if (!outside && !lent) return
+    account.openForm(place.db, place.view).then((form) => setGuest({ at: here, form }), (e: Error) => { if (stranger) setNotForm({ at: here, why: e.message }); else setError(e.message) })
+  }, [outside, lent, here])
+  const { waiting, used: aiUsed, advised } = useAiChanges(api)
+  // AI 建了新表時，左邊的清單也要跟著出現。
+  useAiChanged((all) => { if (all.some((c) => c.action === 'create')) void reload() })
 
   // 切換資料庫後，舊的內容還沒換掉之前不顯示。
   const current = contents?.db === id && ready ? contents : null
-  const table = current?.tables.find((t) => t.name === place.table) ?? current?.tables[0]
+  // 表格改名後，之前分享的檢視連結仍然找得到。
+  /** 平常列出來的表；封存的只在封存區，或從連結打開。 */
+  const listed = useMemo(() => (current?.tables ?? []).filter((t) => !t.archived), [current])
+  const table = current?.tables.find((t) => t.name === place.table)
+    ?? current?.tables.find((t) => t.views.some((v) => v.id === place.view)) ?? listed[0] ?? current?.tables[0]
   const view = table?.views.find((v) => v.id === place.view)
+  const { practice, put: putPractice, open: practiceOpen, show: showPractice, checking } = usePractice(current?.canCreateTables ? api : null, reload)
+  /** 正在走導讀：從哪一章開始、主要用哪張表，走完回到哪裡。 */
+  const [touring, setTouring] = useState<{ chapter: Chapter; table: string; back: string } | null>(null)
+  const { lastView, rememberView, openedTables } = useLastViews(id, api, current?.last)
+  // 網址裡有寫表格時才算是看過，剛登入停在第一張表不算。
+  // 提醒從左上角打開；記住它的話，處理完再按表格名稱會看到一張空的表。
+  useEffect(() => { if (id && table && place.table === table.name && !view?.config.remind && !touring) rememberView(table.name, view?.id) }, [id, table?.name, place.table, view?.id])
+  // 從 AI 給的連結來確認時，先收起開著的視窗，寫入後直接看得到結果。
+  useEffect(() => { if (reviewing ?? place.ai) setModal(null) }, [reviewing, place.ai])
+  // 能建立表格的人第一次進來，先看能得到什麼；從連結打開某張表的人直接看那張表。
+  const [skipped, setSkipped] = useState(() => welcomed() || !!place.table)
+  const greeting = !!current?.canCreateTables && (!current.tables.length || !skipped) && !pasting && !asking && !relating && !away
+  useEffect(() => { if (place.table) { setSkipped(true); setWelcomed() } }, [place.table])
+  // 只有一張表時直接看那張表，不用多一層。
+  const homely = listed.length > 1
+  const homing = homely && !place.table && !place.view && !away && !greeting && !pasting && !asking && !relating
+  const startHome = () => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); go(id) }
+  /** 手機下面放最近用的兩張表；位置照原本的順序，才不會每次換地方。 */
+  const near = [...new Set([...openedTables(listed), ...listed])].slice(0, homely ? 2 : 1), nearby = listed.filter((t) => near.includes(t))
+  /** 正在看訂閱的哪一則改了什麼。 */
+  const [watched, setWatched] = useState<WatchNews | null>(null)
+  const quiet = useQuiet(api, current?.tables)
+  const handoff = useHandoff(api, current?.tables, !!database?.owner, { onHeirs: () => { setListOpen(false); setModal('heirs') }, onHanded: () => { setListOpen(false); setModal('handed') }, onTable: (t) => { setListOpen(false); go(id, t) } })
+  const others = useDuties(api, current, waiting, quiet, (c) => { setListOpen(false); setReviewing(c.id) }, (r) => { setListOpen(false); go(id, r.table, r.view) },
+    (t, row) => { setListOpen(false); location.hash = new URL(linkTo(id!, t, row)).hash }, (n) => { setListOpen(false); setWatched(n) })
+  const drafts = useStaleDrafts(api, current?.tables)
+  const asks = useMemo(() => [...handoff.duties, ...drafts.map((d) => ({ key: `draft ${d.table}`, text: `草稿「${d.table}」`, count: 1, title: `放了 ${d.days} 天，要${d.mine ? '給大家用' : '留著'}嗎？`, open: () => { setListOpen(false); location.hash = stageHref(id!, d.table) } }))], [handoff.duties, drafts, id])
+  const duties = useMemo(() => [...asks, ...others], [asks, others])
+  const finding = place.find !== undefined && !!current?.tables.length && !greeting && !pasting && !asking && !relating
+  const keeps = !!current?.tables.some((t) => t.can.update)
+  const busy = keeps || duties.length > 0 // 只能看的人也會有要確認、要知道的事。
+  const doing = place.todo !== undefined && !!current && !greeting && !pasting && !asking && !relating
+  const { week, sawWeek } = useWeek(id && keeps ? api : null, id)
+  const startPlatform = () => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); go(PLATFORM) }
+  const startTodo = () => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); location.hash = todoHref(id!) }
+  useEffect(() => { if (greeting) setListOpen(false) }, [greeting])
+  useUsage(overall ? 'platform' : !current ? null : pasting ? 'paste' : asking ? 'ask' : relating ? 'relations' : finding ? 'find' : doing ? 'todo' : greeting ? 'welcome' : homing ? 'home' : table ? view?.kind ?? 'grid' : null)
   const choose = (m: Modal) => { setMenu(false); setModal(m) }
 
+  const phone = usePhone(), showsCards = useCards()
+  const [help, setHelp] = useState(false)
+  // 說明照著剛才那張表寫；中途打開「要處理的」這類畫面時不能換掉，正要看的下一步才不會消失。
+  const [lastTable, setLastTable] = useState('')
+  if ((place.table || place.view) && table && lastTable !== table.name) setLastTable(table.name)
+  const helped = place.table || place.view ? table : current?.tables.find((t) => t.name === lastTable) ?? table
+  // 手機上說明會蓋住整個畫面，要看指的地方時縮到下面，只留正在看的步驟。
+  const [small, setSmall] = useState(false)
+  const leaveHelp = () => { setListOpen(false); setSmall(true) }
+  const point = (selectors: string[]) => {
+    leaveHelp()
+    setPasting(null)
+    setRelating(false)
+    setAsking(false)
+    // 開始的畫面、首頁、找所有表格、表單、看板多半沒有這些按鈕，回到表格再指；報告、表單自己的按鈕就在眼前，不必離開。
+    if (helped && !onScreen(selectors[0]!) && (greeting || homing || away || view && view.kind !== 'grid')) go(id, helped.name)
+    pointAt(selectors)
+  }
+  const openFromHelp = (action: HelpAction) => {
+    leaveHelp()
+    setRelating(action === 'relations')
+    if (action === 'find') startFind()
+    else if (action === 'todo') startTodo()
+    else if (action === 'platform') startPlatform()
+    else if (action === 'ask') startAsk()
+    else if (action === 'relations') { setPasting(null); setAsking(false) }
+    else if (action === 'paste' || action === 'example') { setAsking(false); setPasting({ from: null, example: action === 'example' }) }
+    else setModal(action)
+  }
+  /** 練習的表格整組換新了：舊的復原紀錄不能再用，正在看的那張也要重新讀。 */
+  const renewed = async (now: Practice) => {
+    for (const t of current?.tables ?? []) if (t.practice) forgetFor(id!, t.name)
+    putPractice(now)
+    setModal(null); setHelp(false); setListOpen(false); setPasting(null); setAsking(false); setRelating(false); setAsked(null)
+    await reload()
+    setImported((n) => n + 1)
+  }
+  const practiceStarted = async (to: string | null, now: Practice) => { showPractice(true); await renewed(now); setSkipped(true); go(id, to ?? undefined) }
+  const openPractice = () => { setListOpen(false); if (practice?.now && !practiceOpen) { setHelp(false); showPractice(true) } else setModal('practice') }
+  /** 指給他看：先回到那張表的「全部資料」，按鈕才在。 */
+  const [toured, setToured] = useState(me.toured)
+  // 從連結來看某一筆、某個畫面的人，先讓他把事情做完；之後回到首頁才帶。
+  const [fetched] = useState(() => !!place.view || place.row !== undefined || place.answer !== undefined || away || !!place.ai)
+  const seeing = !!table && !overall && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing
+  /** 導讀換畫面時不另外留紀錄，按一次「上一頁」就回到原本的地方。 */
+  const jump = (hash: string) => { history.replaceState({ tour: true }, '', hash || '#'); dispatchEvent(new HashChangeEvent('hashchange')) }
+  const guideOn = (name: string | undefined): Who | null => {
+    if (!current?.tables.length || !database) return null
+    const tables = current.tables
+    return { database, table: tables.find((t) => t.name === name) ?? mostLinked([...openedTables(tables), ...tables]), tables, canCreate: current.canCreateTables, admin: me.admin, owner: database.owner, phone, cards: showsCards }
+  }
+  const startTour = (chapter: Chapter) => {
+    const to = guideOn(place.table || place.view ? table?.name : undefined)!.table
+    setHelp(false)
+    setTouring({ chapter, table: to.name, back: location.hash })
+    history.pushState({ tour: true }, '', location.href)
+  }
+  const tourVisit = (to: Place | undefined) => {
+    setListOpen(false); setPasting(null); setAsking(false); setRelating(false)
+    jump(to === 'home' ? `#${id}` : to === 'find' ? findHref(id!, '') : to === 'todo' ? todoHref(id!) : to === 'platform' ? `#${PLATFORM}`
+      : typeof to === 'object' && to.view ? `${tableHref(id!, to.table)}/${encodeURIComponent(to.view)}` : tableHref(id!, typeof to === 'object' ? to.table : touring!.table))
+    // 換了網址會先收起這些，所以晚一點才打開。
+    if (to === 'ask' || to === 'relations' || to === 'list') setTimeout(() => (to === 'ask' ? startAsk() : to === 'list' ? setListOpen(phone) : setRelating(true)), 30)
+  }
+  // 沒記到只是下次再出現一次，不必打擾。
+  const keepTour = (chapter: Chapter | null) => { setToured((now) => [...new Set([...now ?? [], ...chapter ? [chapter] : []])]); account.toured(chapter).catch(() => {}) }
+  const endTour = () => {
+    if (!toured) keepTour(null)
+    setListOpen(false); setPasting(null); setAsking(false); setRelating(false)
+    jump(touring!.back)
+    setTouring(null)
+  }
+  // 中途按了瀏覽器的「上一頁」，導讀就停在那裡，不把人拉回來。
+  useEffect(() => {
+    if (!touring) return
+    const back = () => { if (!history.state?.tour) { if (!toured) keepTour(null); setListOpen(false); setPasting(null); setAsking(false); setRelating(false); setTouring(null) } }
+    addEventListener('popstate', back)
+    return () => removeEventListener('popstate', back)
+  }, [touring])
+  const newcomer = !toured && !touring && !practice?.now && (practice || !current?.canCreateTables) && !modal && !reviewing && !help && !listOpen && !menu && !!current?.tables.length && (homing || seeing && !place.view && !fetched)
+  useEffect(() => { if (newcomer) startTour('look') }, [newcomer])
+  const guided = touring && guideOn(touring.table)
+  const linked = useMemo(() => ({
+    db: id ?? '', tables: current?.tables ?? [],
+    onShow: (name: string, condition: Condition) => { setAsked({ table: name, condition }); go(id!, name) },
+  }), [id, current])
+  // 找東西是最常做的事，在哪個畫面都能直接開始。
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== 'k' || !(e.ctrlKey || e.metaKey) || !current?.tables.length || document.querySelector('dialog[open]')) return
+      e.preventDefault()
+      startFind()
+    }
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  })
+  const practicing = !!practice?.now && practiceOpen && !help && !touring && !overall ? { ...practice, now: practice.now } : null
+  const practiceEntry = practice && <PracticeEntry practice={practice} onOpen={openPractice} />
+  const helpButton = database && ready && <button className="link help-button" data-use="help" aria-expanded={help} onClick={() => { /* 縮在下面時，按了是要看全部，不是關掉。 */ setHelp(!help || phone && small); setSmall(false); setListOpen(false) }}>怎麼用</button>
+
+  const signOut = () => void account.logout().then((next) => next ? location.assign(next) : onSignOut(), (e: Error) => setError(e.message))
+  if (guest?.at === here) return <GuestForm key={here} db={place.db} view={place.view} form={guest.form} email={me.email} onSignOut={signOut} onHome={databases?.length ? () => { setGuest(null); go(databases[0]!.id) } : null} />
+  if (stranger && (!place.view || notForm?.at === here)) return <RequestPage key={place.db} db={place.db} why={place.view ? notForm!.why : ''} email={me.email} onSignOut={signOut} onHome={databases!.length ? () => go(databases![0]!.id) : null} onOpen={() => void reloadDatabases()} />
+  /** 左邊清單最下面；手機的清單平常收著，所以首頁也放一個。 */
+  const adder = (current?.canCreateTables || current?.tables.some((t) => t.can.insert && t.can.update)) && (
+    <SideMenu name={current.canCreateTables ? '＋ 新增表格' : '＋ 加資料'} use="new-table">
+      <MenuItem text="貼上資料" hint={current.canCreateTables ? '從 Excel 或網頁複製過來就好，也能加進現有的表' : '從 Excel 或網頁複製過來，加進現有的表'} onClick={() => startPaste(homing ? null : table?.name ?? null)} />
+      {current.canCreateTables && <>
+        <MenuItem text="匯入 Excel 或 CSV" hint="把整個檔案變成一張表" onClick={() => setModal('import')} />
+        <MenuItem text="從範本開始" hint="看小圖挑，裡面有範例可以試" onClick={() => { setTrying(undefined); setModal('templates') }} />
+        <MenuItem text="從空白開始" hint="自己寫下每一筆要記什麼" onClick={() => setModal('newTable')} />
+      </>}
+    </SideMenu>
+  )
   return (
-    <ApiContext value={api}>
-      <div className="app">
-        <nav className="sidebar" aria-label="資料庫與表格">
-          <div className="brand"><Logo /> tabloom</div>
+    <ApiContext value={api}><MyEmail value={me.email}><LinkedTables value={linked}><WaitingProvider key={id} db={id ?? ''} tables={linked.tables}>
+      <div className="app" data-help={help || !!practicing}>
+        <div className="topbar"><span className="brand"><BrandMark /></span>{databases?.length === 0 && !hosted && <button className="link" onClick={signOut}>登出 {me.email}</button>}{helpButton}</div>
+        <nav className="sidebar" aria-label="資料庫與表格" data-open={listOpen && databases?.length !== 0}>
+          <div className="brand"><BrandMark />{helpButton}{table && <button className="icon" aria-label="關閉清單" onClick={() => setListOpen(false)}>✕</button>}</div>
           {database && (
             <div className="database anchor">
               <select aria-label="資料庫" value={id} onChange={(e) => go(e.target.value)}>
-                {databases!.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                {databases!.map((d) => <option key={d.id} value={d.id}>{d.name}{d.id !== id && { active: '', readonly: '（已停用）', archived: '（已封存）' }[d.state]}{d.asking > 0 && d.id !== id ? `（${d.asking} 人申請使用）` : ''}</option>)}
               </select>
               <button className="icon" aria-label="資料庫選項" aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</button>
               {menu && (
                 <Popover onClose={closeMenu} className="menu">
-                  <button onClick={() => choose('add')}>加入另一個資料庫</button>
-                  {ready && <button onClick={() => choose('credentials')}>更換我的資料庫帳號</button>}
-                  {database.owner && <button onClick={() => choose('members')}>管理成員</button>}
-                  {database.owner && <button onClick={() => choose('rename')}>重新命名</button>}
-                  <button className="danger-text" onClick={() => choose('remove')}>{database.owner ? '移除連線' : '離開這個資料庫'}</button>
+                  {!!current?.tables.length && <MenuItem text="表格之間的關係" hint="一張圖看每張表記了什麼、怎麼連在一起" onClick={() => { closeMenu(); setListOpen(false); setPasting(null); setAsking(false); setRelating(true) }} />}
+                  <MenuItem text="關於這個資料庫" hint={database.owner ? '由誰負責、要保留多久，不再需要時在這裡停用' : '由誰負責、用來做什麼、要保留多久'} onClick={() => choose('about')} />
+                  {ordering && <MenuItem text="申請新的資料庫" hint="給另一個業務或部門用，由系統管理員核准" onClick={() => choose('order')} />}
+                  {(!ordering || me.admin) && <MenuItem text="加入另一個資料庫" hint="連到別的 PostgreSQL，再從左上角切換" onClick={() => choose('add')} />}
+                  {ready && !database.access && <MenuItem text="更換我的資料庫帳號" hint="密碼換了，或要改用別的帳號連線時" onClick={() => choose('credentials')} />}
+                  {ready && <MenuItem text="讓我的 AI 幫忙" hint="讓你的 AI 助理查資料，也可以讓它新增、修改或建表" onClick={() => choose('myKeys')} />}
+                  {database.access === 'view' && database.state === 'active' && <MenuItem text="申請修改權限" hint="你現在只能看；想要能改，請管理者同意" onClick={() => choose('askMore')} />}
+                  {database.owner && <MenuItem text="給其他程式或 AI 使用" hint="大家共用的：公司的 AI 平台、其他系統或報表工具" onClick={() => choose('accounts')} />}
+                  {database.owner && <MenuItem text="重新命名" hint="只改這裡顯示的名稱，同事也會看到" onClick={() => choose('rename')} />}
+                  {!(database.owner && database.given) && <MenuItem danger text={database.owner ? '移除連線' : '離開這個資料庫'} onClick={() => choose('remove')}
+                    hint={database.owner ? '以後不從 tabloom 管理，資料仍留在 PostgreSQL；只是不再需要的話，請先停用' : '之後要由管理者重新邀請才看得到'} />}
                 </Popover>
               )}
             </div>
           )}
-          <ul>
-            {current?.tables.map((t) => (
-              <li key={t.name}>
-                <button className="ellipsis" aria-current={t === table ? 'page' : undefined} onClick={() => go(id, t.name)}>{t.name}</button>
-              </li>
-            ))}
-          </ul>
-          {current?.canCreateTables && <button className="link" onClick={() => setModal('newTable')}>＋ 新增表格</button>}
-          {current?.canCreateTables && <button className="link" onClick={() => setModal('import')}>＋ 從 CSV 建立</button>}
-          <div className="account">
-            <span className="ellipsis hint" title={me.email}>{me.email}</span>
-            {me.admin && <button className="link" onClick={() => setModal('users')}>使用者</button>}
-            <button className="link" onClick={() => account.logout().then(onSignOut, (e: Error) => setError(e.message))}>登出</button>
+          <div className="side-scroll">
+            {homely && <button className="find-button" aria-current={homing ? 'page' : undefined} title="要你做的、常用的表和常問的問題" onClick={startHome}>首頁</button>}
+            {(busy || doing) && <button className="find-button" data-guide="todo" aria-current={doing ? 'page' : undefined} title="通知、到期、漏填和可能打錯的，所有表格一次看完" onClick={startTodo}>要處理的{week !== null && !doing && <span className="week-new" title={week}>上週整理好了</span>}<ReportCount key={id} duties={duties} /></button>}
+            {!!current?.tables.length && <button className="find-button" data-guide="find" aria-current={finding ? 'page' : undefined} title="在你看得到的每一張表裡找（Ctrl+K）" onClick={() => startFind()}>找所有表格</button>}
+            {!!current?.tables.length && <button className="find-button" aria-current={asking ? 'page' : undefined} onClick={startAsk}>問問看</button>}
+            {!!current?.tables.length && <SidePins key={id} db={id!} tables={current.tables} onGo={() => setListOpen(false)} />}
+            {!!current?.tables.length && <h2>表格</h2>}
+            {current && <SideTables key={`tables ${id}`} contents={current} reload={reload} onMoved={(to) => go(id, to, to && place.view)}
+              current={table && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !overall ? table.name : null}
+              onOpen={(t) => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }} />}
+            {adder}
+            {!!current?.gone.length && <button className="find-button side-gone" onClick={() => setModal('gone')}>最近刪除的表格<small>{current.gone.length}</small></button>}
+          </div>
+          <div className="side-foot">
+            {ready && database?.owner && <button className="find-button" onClick={() => { setInviting(undefined); setModal('members') }}>邀請同事、設定權限{database.asking > 0 && <span className="count" title={`${database.asking} 個人申請使用`}>{database.asking}</span>}</button>}
+            <SideMenu name={me.email} label={`你的帳號與設定（${me.email}）`} use="account" face={me.email}>
+              {ready && !!current?.tables.length && <MenuItem text={aiUsed ? '我的 AI 做了什麼' : '讓我的 AI 幫忙'} hint={aiUsed ? undefined : '讓你的 AI 助理查資料、修改或建表'} onClick={() => setModal('myKeys')} />}
+              <MenuItem text="我的小苗" hint="整理資料會得到陽光，可以換造型" onClick={() => setModal('sprout')} />
+              {ready && !!current?.tables.length && <MenuItem text="我的訂閱" hint="哪些表或哪一筆改了要通知你、要不要寄信" onClick={() => setModal('watches')} />}
+              <MenuItem text="顯示方式" hint="深色、字的大小、每一列多高" onClick={() => setModal('display')} />
+              <MenuItem text="給意見" hint={replies ? `有 ${replies} 則新回覆` : '哪裡不好用，截圖告訴我們'} onClick={() => setModal('feedback')} />
+              {me.admin && <>
+                <MenuGroup text="系統管理" />
+                <MenuItem text="平台總覽" hint="每個資料庫由誰負責、有沒有問題" onClick={startPlatform} />
+                <MenuItem text="使用者" onClick={() => setModal('users')} />
+                <MenuItem text="群組" hint="把同部門的人放在一起，一次分享給整組" onClick={() => setModal('groups')} />
+                <MenuItem text="大家的意見" hint={voices?.waiting ? `${voices.waiting} 則還沒回覆` : undefined} onClick={() => setModal('inbox')} />
+                <MenuItem text="部門調整" hint="貼上名單、合併拆分，看誰的權限變了" onClick={() => setModal('org')} />
+                <MenuItem text="使用狀況" onClick={() => setModal('usage')} />
+                <MenuItem text="公司風格" onClick={() => setModal('brand')} />
+              </>}
+              {hosted?.backup && me.owner && <MenuItem text="備份" onClick={() => setModal('backup')} />}
+              {!hosted && <><MenuGroup text="帳號" /><MenuItem text="登出" onClick={signOut} /></>}
+            </SideMenu>
           </div>
         </nav>
         <main>
+          {!overall && database?.playground && <PlaygroundNotice admin={me.admin} onDone={async () => { await reloadDatabases(); go(id); await reload() }} />}
+          {me.admin && <HostNotice />}
+          {ordering && me.admin && !overall && <OrdersNotice onOpen={startPlatform} />}
+          {!overall && modal !== 'about' && <OwnerQuestion here={database?.state === 'active' ? undefined : id} version={decided} onStuck={startPlatform} onOpen={(db) => { go(db); setModal('about') }} />}
+          {!overall && current && <IdleQuestion key={`idle ${id}`} tables={current.tables} reload={reload} onOpen={(name) => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); go(id, name) }} />}
+          {!overall && modal !== 'org' && modal !== 'access' && <AccessNotice version={decided} onReview={(db) => { go(db); setModal('access') }} onOrg={() => setModal('org')} />}
+          {!overall && database?.state === 'readonly' && <FrozenNotice key={decided} database={database} onOpen={() => setModal('about')} />}
+          {!overall && current && id && <ArrivedNotice key={`arrived ${id}`} db={id} user={me.id} onShow={(name, search) => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked({ table: name, search, at: Date.now() }); go(id, name) }} />}
           {error && <p className="banner error" role="alert">{error} <button className="link" onClick={() => void (databases ? reload() : reloadDatabases())}>重試</button></p>}
-          {databases?.length === 0 && (
+          <Boundary at={JSON.stringify([place, !!pasting, relating, asking])}>
+          {overall && !asking && !pasting && !relating && <Platform onClose={() => go(id ?? '')} onUsers={() => setModal('users')} />}
+          {!overall && archived && <Archived database={database!} onOpen={() => setModal('about')} />}
+          {!overall && databases?.length === 0 && (
             <div className="empty">
-              <h1>加入第一個資料庫</h1>
-              <p>準備好 PostgreSQL 的主機、帳號與密碼，就能開始使用。</p>
-              <button className="primary" onClick={() => setModal('add')}>加入資料庫</button>
+              {me.admin ? (
+                <>
+                  <h1>加入第一個資料庫</h1>
+                  <p>準備好 PostgreSQL 的主機、帳號與密碼，就能開始使用。</p>
+                </>
+              ) : (
+                <>
+                  <h1>還沒有人和你分享資料</h1>
+                  <p>請同事邀請你：<b>{me.email}</b>。或打開同事給你的連結申請。</p>
+                  {!ordering && <Hint>有 PostgreSQL 的主機、帳號與密碼時，也可以自己加入。</Hint>}
+                </>
+              )}
+              {!me.admin && <FilledForms email={me.email} />}
+              {(!ordering || me.admin) && <button className={me.admin ? 'primary' : undefined} onClick={() => setModal('add')}>加入資料庫</button>}
+              {ordering && <section className="ordering"><h2>要管理自己部門的資料？申請一個資料庫</h2><OrderForm /></section>}
             </div>
           )}
-          {database && !ready && (
+          {!overall && database && !ready && !archived && (
             <div className="empty narrow">
               <h1>連線到「{database.name}」</h1>
               <CredentialsForm key={id} database={database} onSaved={reloadDatabases} />
             </div>
           )}
-          {table && <TableView key={`${id}/${table.name}/${view?.id ?? ''}`} db={id!} table={table} view={view} tables={current!.tables} reload={reload} />}
-          {current?.tables.length === 0 && (
+          {current && pasting && (
+            <PasteView db={id!} manager={database!.owner ? null : database!.manager} contents={current} from={pasting.from} example={pasting.example} check={pasting.check} initial={pasting.text} key={`${pasting.example} ${pasting.check}`} onClose={() => setPasting(null)}
+              onDone={async (name, created, condition) => { if (created) await reload(); setAsked(condition ? { table: name, condition } : null); if (name === table?.name) setPasting(null); go(id, name) }} reload={reload} />
+          )}
+          {current && relating && <Relations start={typeof relating === 'string' ? relating : null} near={table?.name ?? null} db={id!} tables={current.tables} canCreate={current.canCreateTables} reload={reload} onClose={() => setRelating(false)}
+            onOpen={(name) => { setRelating(false); const to = current.tables.find((t) => t.name === name); go(id, name, to && lastView(to)) }} />}
+          {current && askedOnce && <Ask onMyAi={() => setModal('myKeys')} key={id} start={question} hidden={!asking} tables={current.tables} onClose={() => setAsking(false)}
+            onOpen={(name, row) => { location.hash = new URL(linkTo(id!, name, row)).hash }}
+            onShow={(name, condition) => { setAsked({ table: name, condition }); setAsking(false); go(id, name) }} />}
+          {homing && <Home adder={phone && !listOpen && adder} key={id} onSprout={() => setModal('sprout')} db={id!} tables={listed} archived={current!.tables.filter((t) => t.archived)} opened={openedTables(listed)} viewOf={lastView} duties={duties} week={week} asking={database!.owner ? database!.asking : 0} onPeople={() => { setInviting(undefined); setModal('members') }}
+            replies={replies} onReplies={() => setModal('feedback')} voices={voices?.waiting ?? 0} onVoices={() => setModal('inbox')}
+            onTable={(t) => go(id, t.name, lastView(t))} onTodo={startTodo} onFind={startFind} onAsk={(q) => { setQuestion({ ...q }); startAsk() }} practice={practice && !practicing && (practice.now || practice.done.length < LEVELS.length) ? practiceEntry : undefined}
+            onTry={current!.canCreateTables ? (what) => {
+              // 已經建立過的直接打開，不必再選一次。
+              const t = TRIES.find((x) => x.what === what), made = t && madeOf(current!.tables, t.table.name)
+              if (made) { startTry(what); go(id, made.name, made.views.find((v) => v.name === t.view)?.id) }
+              else { setTrying(what); setModal('templates') }
+            } : undefined} />}
+          {finding && <Find key={`${id} ${findings}`} tables={current.tables} db={id!} start={place.find!} manager={database!.owner ? null : database!.manager} onText={(text) => { setLastFind(text); /* 按了「首頁」要離開時還會閃過一次，不能把網址改回來。 */ if (location.hash.includes('?find=')) history.replaceState(null, '', findHref(id!, text)) }}
+            onShow={(name, search) => { setAsked({ table: name, search }); go(id, name) }} onAsk={(text) => { setQuestion({ text }); startAsk() }} />}
+          {doing && <Todo outcome={outcome} duties={duties} quiet={quiet} waiting={waiting} advised={advised} onReview={(c) => setReviewing(c.id)} key={id} db={id!} owner={database!.owner} tables={listed} onOpen={(r) => go(id, r.table, r.view)} onWeek={sawWeek} />}
+          {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => setModal('import')} onNew={() => setModal('newTable')} onTemplate={() => { setTrying(undefined); setModal('templates') }} onPractice={practice && !practicing ? openPractice : undefined}
+            onSkip={listed.length ? () => go(id, listed[0]!.name) : null} />}
+          <WhoSees db={id!} owner={!!database?.owner} table={table} onInvite={() => { setInviting(undefined); setModal('members') }}>
+          {seeing && <At table={table.name}><TableView onMap={() => setRelating(table.name)} handed={handoff.handed.find((h) => h.table === table.name)} onSaw={() => handoff.saw(table.name)} stale={drafts.find((d) => d.table === table.name)} staging={place.stage !== undefined} quiet={quiet.find((q) => q.table === table.name)} onMyAi={() => setModal('myKeys')} waiting={waiting.filter((c) => c.table === table.name)} onReview={(c) => setReviewing(c.id)} me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}/${place.answer ?? ''}/${asked?.at ?? ''}`} answer={place.answer} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} openField={place.field} tables={current!.tables} reload={reload} onPasteData={(text, check) => startPaste(table.name, text, check)} /></At>}
+          </WhoSees>
+          {!overall && current?.tables.length === 0 && !current.canCreateTables && !pasting && (
             <div className="empty">
-              {current.canCreateTables ? (
-                <>
-                  <h1>建立第一張表格</h1>
-                  <p>每張表格都是 PostgreSQL 裡真正的資料表，其他工具也能直接使用。</p>
-                  <button className="primary" onClick={() => setModal('newTable')}>新增表格</button>
-                  <button className="link" onClick={() => setModal('import')}>或從 CSV 檔案建立</button>
-                </>
-              ) : (
-                <>
-                  <h1>沒有可以顯示的表格</h1>
-                  <p>帳號「{database!.username}」還沒有讀取任何表格的權限，請資料庫的管理者開放。</p>
-                </>
-              )}
+              <h1>沒有可以顯示的表格</h1>
+              <p>{database!.access ? `管理者（${database!.manager}）還沒有開放任何表格給你，請對方設定。` : `帳號「${database!.username}」還沒有讀取任何表格的權限，請資料庫的管理者開放。`}</p>
             </div>
           )}
+          </Boundary>
         </main>
+        {!!databases?.length && <nav className="bottombar" aria-label="主要的地方">
+          {homely && <button aria-current={homing && !listOpen ? 'page' : undefined} onClick={startHome}><BarIcon kind="home" />首頁</button>}
+          {nearby.map((t) => <button key={t.name} aria-current={t === table && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !overall && !listOpen ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }}><BarIcon kind={barIconOf(t.name)} /><span className="ellipsis">{t.name}</span></button>)}
+          <button aria-current={listOpen ? 'page' : undefined} onClick={() => { setListOpen(!listOpen); /* 每次都從最上面開始，說明寫的位置才對得上。 */ requestAnimationFrame(() => document.querySelectorAll('.sidebar, .side-scroll').forEach((e) => e.scrollTo(0, 0))) }}><BarIcon kind="list" />所有表格</button>
+        </nav>}
+        <AutomatedNote key={`a${id}`} db={id ?? ''} />
+        {help && current && <Help database={database!} table={helped} view={table && !homing && !away ? view?.kind : undefined} canCreate={current.canCreateTables} admin={me.admin} small={small} chapters={current.tables.length ? chaptersFor(guideOn(place.table || place.view ? table?.name : undefined)!) : []} toured={toured ?? []} onTour={startTour} practice={practiceEntry} onExpand={() => setSmall(false)} onPoint={point} onOpen={openFromHelp} onFeedback={() => { setHelp(false); setModal('feedback') }} onClose={() => setHelp(false)} />}
+        {practicing && <PracticePanel practice={practicing} checking={checking} tables={current!.tables} table={seeing ? table.name : undefined} onTable={(name) => go(id, name)} onStarted={practiceStarted} onPick={() => setModal('practice')}
+          onCleared={async (now) => { await renewed(now); go(id) }} onHide={() => showPractice(false)} />}
+        {modal === 'practice' && practice && <PracticeDialog practice={practice} onStarted={practiceStarted} onContinue={() => { close(); setHelp(false); showPractice(true) }} onClose={close} />}
+        {!!toured && !touring && !help && !practicing && !!current?.tables.length && <Nudge chapters={chaptersFor(guideOn(place.table || place.view ? table?.name : undefined)!).filter((c) => !toured.includes(c.id))} onTour={startTour} />}
+        {guided && <Tour key={touring.back + touring.chapter} {...guided} start={touring.chapter} onVisit={tourVisit} onDone={keepTour} onEnd={endTour} />}
         {modal === 'add' && <AddDatabaseDialog onClose={close} onAdded={async (d) => { await reloadDatabases(); go(d.id) }} />}
-        {modal === 'users' && <UsersDialog me={me} onClose={close} />}
-        {modal === 'members' && <MembersDialog database={database!} onClose={close} />}
+        {modal === 'sprout' && <SproutDialog onClose={close} />}
+        {modal === 'order' && <OrderDialog onClose={close} />}
+        {modal === 'watches' && <WatchDialog db={id!} table={null} onClose={close} />}
+        {watched && current?.tables.some((t) => t.name === watched.table) && <WatchedDialog db={id!} table={current.tables.find((t) => t.name === watched.table)!} item={watched} onClose={() => setWatched(null)} />}
+        {modal === 'heirs' && <HeirsDialog me={me.email} list={handoff.leaving} onClose={close} onDone={async () => { close(); await Promise.all([handoff.load(), reload()]) }} />}
+        {modal === 'handed' && <HandedDialog db={id!} list={handoff.handed} onClose={close} />}
+        {modal === 'display' && <DisplayDialog onClose={close} />}
+        {modal === 'brand' && <BrandDialog onClose={close} />}
+        {modal === 'about' && <AboutDialog database={database!} onChanged={async () => { await reloadDatabases(); setDecided((n) => n + 1) }} onClose={close} />}
+        {modal === 'feedback' && voices && <FeedbackDialog mine={voices.mine} onSeen={hear} onSent={hear} onClose={close} />}
+        {modal === 'inbox' && <InboxDialog onChanged={hear} onClose={close} />}
+        {modal === 'usage' && <UsageDialog onClose={close} />}
+        {modal === 'backup' && <BackupDialog onClose={close} />}
+        {modal === 'users' && <UsersDialog me={me} company={company} onGroups={() => setModal('groups')} onClose={close} />}
+        {modal === 'groups' && <GroupsDialog company={company} onClose={close} />}
+        {modal === 'org' && <OrgDialog onChanged={() => setDecided((n) => n + 1)} onClose={() => { close(); void reloadDatabases() }} />}
+        {modal === 'access' && <AccessReviewDialog key={id} database={database!} onChanged={() => setDecided((n) => n + 1)} onClose={close} />}
+        {modal === 'askMore' && <AskMoreDialog db={id!} name={database!.name} onClose={close} />}
+        {modal === 'members' && <MembersDialog onHeirs={database!.owner ? () => void handoff.load().then(() => setModal('heirs')) : null} start={inviting} tables={current?.tables ?? []} database={database!} me={me} company={company} onGroups={() => setModal('groups')} onHanded={() => { close(); void reloadDatabases().then(reload) }} onAccounts={() => setModal('accounts')} onReview={() => setModal('access')} onClose={() => { close(); void reloadDatabases(); void handoff.load(); inviting?.back?.() }} />}
+        {modal === 'gone' && <GoneDialog gone={current?.gone ?? []} reload={reload} onClose={close} onBack={(name) => { close(); setListOpen(false); go(id, name) }} />}
+        {modal === 'accounts' && <AccountsDialog onMine={() => setModal('myKeys')} database={database!} tables={current?.tables ?? []} onClose={close} />}
+        {modal === 'myKeys' && <MyKeysDialog database={database!} tables={current?.tables ?? []} onClose={close} onReview={(c) => { close(); setReviewing(c.id) }} onChanged={async () => { await reload(); setImported((n) => n + 1) }} />}
+        {current && (reviewing ?? place.ai) && <ReviewDialog key={reviewing ?? place.ai} id={(reviewing ?? place.ai)!} tables={current.tables}
+          onClose={() => { setReviewing(null); if (place.ai) go(id, place.table) }}
+          onRefused={(done) => { if (doing) setOutcome({ text: done }); else if (table) arrive(id!, table.name, null, done); setImported((n) => n + 1) }}
+          onDone={async (name, undo, done) => { arrive(id!, name, undo, done); await reload(); setImported((n) => n + 1); go(id, name) }} />}
         {modal === 'credentials' && (
           <Dialog title="更換我的資料庫帳號" onClose={close}>
             <CredentialsForm database={database!} onSaved={async () => { close(); await reloadDatabases(); await reload() }} />
@@ -153,15 +618,31 @@ function Workspace({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
         )}
         {modal === 'remove' && (
           <ConfirmDialog title={database!.owner ? `移除「${database!.name}」的連線？` : `離開「${database!.name}」？`} action={database!.owner ? '移除連線' : '離開'} onClose={close}
-            text={database!.owner ? '所有成員都會失去這個連線，保存的檢視與欄位設定也會刪除。PostgreSQL 裡的資料不受影響。' : '你保存的帳號密碼會刪除，之後要由管理者重新加入。'}
-            onConfirm={async () => { await account.removeDatabase(id!); go(''); await reloadDatabases() }} />
+            text={database!.owner ? '所有成員都會失去這個連線，存好的畫面、欄位設定，以及 tabloom 替同事建立的資料庫帳號也會刪除。只是要換人負責的話，請改按「邀請同事、設定權限」，交給另一位同事管理。PostgreSQL 裡的資料不受影響。' : '你保存的帳號密碼會刪除，之後要由管理者重新加入。'}
+            onConfirm={async () => { const left = await account.removeDatabase(id!); go(''); await reloadDatabases(); if (left.length) setError(leftoverText(left)) }} />
         )}
-        {modal === 'import' && <ImportDialog table={null} onClose={close} onDone={async (name) => { await reload(); go(id, name) }} />}
+        {modal === 'books' && <BooksDialog first={books} db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables ?? []} onClose={close} onChanged={async () => { await reload(); setImported(imported + 1) }} onOpen={(name) => { close(); go(id, name) }} />}
+        {modal === 'import' && <ImportDialog onBooks={(files) => { setBooks(files); setModal('books') }} reload={reload} into={null} db={id!} manager={database!.owner ? null : database!.manager} tables={current ? listed : undefined} onClose={close} onDone={async ({ table: name, undo, rows, merge, linked = [], proposed }) => {
+          for (const l of linked) recordFor(id!, l.table, { remove: l.ids })
+          const what = proposed ? sentText(proposed, !!(undo?.update?.length || undo?.remove?.length), current?.tables.find((t) => t.name === name)?.gate) : merge ? mergeText(merge) : `已匯入 ${rows.toLocaleString()} 筆`
+          arrive(id!, name, undo ?? null, [what, ...linked.map((l) => `也在「${l.table}」加了 ${l.ids.length.toLocaleString()} 筆`)].join('，'))
+          await reload(); setImported(imported + 1); go(id, name)
+        }} />}
+        {modal === 'templates' && <TemplatesDialog start={trying} db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables ?? []} onClose={close}
+          onOpen={(name, view) => { setPasting(null); go(id, name, view) }}
+          onUse={async (template, stage, at) => {
+            const made = await api!.useTemplate(template, stage), now = await refetch()
+            setPasting(null)
+            const to = now?.tables.find((t) => t.name === (at ? made.tables.find((n) => bareName(n) === at.table) : made.table))
+            go(id, to?.name ?? made.table, to && (at?.view ? to.views.find((v) => v.name === at.view)?.id : at ? undefined : lastView(to)))
+          }} />}
+        {modal === 'plan' && <PlanDialog tables={current?.tables ?? []} onClose={close} onCreated={async (name, view) => { await reload(); go(id, name, view) }} />}
         {modal === 'newTable' && (
-          <NameDialog title="新增表格" action="新增" onClose={close}
-            onSubmit={async (name) => { const t = await api!.createTable(name); await reload(); go(id, t.name) }} />
+          <NewTableDialog onPlan={() => setModal('plan')} db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables ?? []} onClose={close} onTemplate={() => { setTrying(undefined); setModal('templates') }}
+            onCreate={async (name, fields, stage) => { const t = await api!.createTable(name, fields, stage); await reload(); go(id, t.name) }} />
         )}
       </div>
-    </ApiContext>
+      <PictureViewer />
+    </WaitingProvider></LinkedTables></MyEmail></ApiContext>
   )
 }

@@ -1,10 +1,81 @@
 import { createApp } from './app.ts'
+import type pg from 'pg'
+import type { AiOptions } from './ask.ts'
+import { Backup } from './backup.ts'
 import { createPool } from './db.ts'
+import type { MailOptions } from './deliver.ts'
+import type { OidcOptions } from './oidc.ts'
+import { platformFromEnv } from './platform.ts'
+import { SharedDatabase } from './provision.ts'
 import { setUpTrial } from './trial.ts'
 
-/** 依環境變數啟動 tabloom；伺服器與示範資料共用。 */
-export async function startFromEnv() {
-  const { DATABASE_URL, TABLOOM_SECRET, TABLOOM_URL, DATABASE_HOSTS } = process.env
+function oidcFromEnv(): OidcOptions | null {
+  const { OIDC_ISSUER: issuer, OIDC_CLIENT_ID: clientId, OIDC_CLIENT_SECRET: clientSecret, OIDC_TRUST_EMAIL, OIDC_GROUPS_CLAIM } = process.env
+  if (!issuer && !clientId && !clientSecret) return null
+  if (!issuer || !clientId || !clientSecret) {
+    console.error('要用公司帳號登入，OIDC_ISSUER、OIDC_CLIENT_ID 與 OIDC_CLIENT_SECRET 三項都要設定。')
+    process.exit(1)
+  }
+  return { issuer, clientId, clientSecret, trustEmail: OIDC_TRUST_EMAIL === 'true', ...(OIDC_GROUPS_CLAIM && { groupsClaim: OIDC_GROUPS_CLAIM }) }
+}
+
+function aiFromEnv(): AiOptions | null {
+  const { AI_URL: url, AI_MODEL: model, AI_KEY: key, AI_TIMEOUT: seconds } = process.env
+  if (!url && !model) return null
+  if (!url || !model || !URL.canParse(url)) {
+    console.error('「問問看」要使用 AI 模型時，AI_URL（完整的網址）與 AI_MODEL 都要設定。')
+    process.exit(1)
+  }
+  const timeout = Number(seconds || 20) * 1000
+  if (!(timeout >= 1000 && timeout <= 120_000)) { console.error('AI_TIMEOUT 要寫 1 到 120 秒。'); process.exit(1) }
+  return { url, model, key, timeout }
+}
+
+function mailFromEnv(): MailOptions | null {
+  const { MAIL_HOST: host, MAIL_PORT, MAIL_FROM: from, MAIL_USER: user, MAIL_PASSWORD: password } = process.env
+  if (!host && !from) return null
+  const port = Number(MAIL_PORT || 25)
+  if (!host || !from?.includes('@') || !Number.isInteger(port) || port < 1 || port > 65535) {
+    console.error('要寄 email 時，MAIL_HOST（郵件伺服器）與 MAIL_FROM（寄件人的地址）都要設定，MAIL_PORT 要是數字。')
+    process.exit(1)
+  }
+  return { host, port, from, ...(user && { user, password }) }
+}
+
+/** 資料庫還沒啟動完時等一下；密碼錯誤這種等了也沒用的，由後面的步驟說明。 */
+async function untilReady(pool: pg.Pool, ms: number) {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((done) => setTimeout(done, 1000))) {
+    try { await pool.query('select'); return } catch (e) {
+      if (!['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNRESET', '57P03'].includes((e as { code?: string }).code ?? '')) return
+    }
+  }
+}
+
+/** 平台要讀的 AI 助手設定，原樣給出去；格式由平台決定，所以只確認是 JSON。 */
+export function assistantFromEnv(env: Record<string, string | undefined>): object | null {
+  if (!env.ASSISTANT) return null
+  try {
+    const value: unknown = JSON.parse(env.ASSISTANT)
+    if (value && typeof value === 'object') return value
+  } catch { /* 下面一起說明 */ }
+  throw new Error('ASSISTANT 不是正確的 JSON。')
+}
+
+/**
+ * 這裡是不是測試區。正式區常沿用同一份設定，所以不是開關，而是寫明哪個網址是測試區：
+ * 和 TABLOOM_URL 不一樣，或不是試用站，就當作正式區。
+ */
+export function isPlayground(env: Record<string, string | undefined>, url: string): boolean {
+  if (!env.PLAYGROUND_URL) return false
+  const same = URL.canParse(env.PLAYGROUND_URL) && new URL(env.PLAYGROUND_URL).href === new URL(url).href
+  if (same && env.TRIAL === 'true') return true
+  console.error(`沒有開啟測試區的功能：${same ? '只有 TRIAL=true 的試用站能開。' : 'PLAYGROUND_URL 和 TABLOOM_URL 不一樣，所以把這裡當作正式區。'}`)
+  return false
+}
+
+/** 依環境變數啟動 tabloom；伺服器與示範資料共用。restart 是還原備份後要重新啟動自己。 */
+export async function startFromEnv(restart?: () => void) {
+  const { DATABASE_URL, TABLOOM_SECRET, TABLOOM_URL, DATABASE_HOSTS, DATA_URL } = process.env
   const trial = process.env.TRIAL === 'true'
   if (!DATABASE_URL || !TABLOOM_SECRET) {
     console.error('請設定 DATABASE_URL 與 TABLOOM_SECRET，可以先複製 .env.example 成 .env。')
@@ -12,14 +83,31 @@ export async function startFromEnv() {
   }
   const port = Number(process.env.PORT ?? 3000)
   const url = TABLOOM_URL || `http://localhost:${port}`
+  let platform
+  try { platform = platformFromEnv(process.env); } catch (e) { console.error((e as Error).message); process.exit(1) }
+  // 只有平台連得到 tabloom，畫面的網址也和 tabloom 自己看到的不同，不能用猜的。
+  if (platform && (!TABLOOM_URL || oidcFromEnv())) {
+    console.error('設定 PLATFORM 時一定要有 TABLOOM_URL，而且不能同時使用 OIDC_*。')
+    process.exit(1)
+  }
   const pool = createPool({ connectionString: DATABASE_URL })
+  // 在平台上，資料庫常和 tabloom 一起啟動，第一次還要建立資料；平台等 90 秒。
+  if (platform) await untilReady(pool, 80_000)
+  const data = DATA_URL || DATABASE_URL
   const hosts = DATABASE_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean)
-  const { app, auth } = await createApp({
-    pool, secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true',
+  let provisioner: SharedDatabase | null
+  try { provisioner = process.env.PROVISION_URL ? new SharedDatabase(process.env.PROVISION_URL, process.env.PGPASSWORD) : null } catch (e) {
+    console.error(e instanceof TypeError ? 'PROVISION_URL 不是完整的網址。' : (e as Error).message)
+    process.exit(1)
+  }
+  if (provisioner && hosts?.length && !hosts.includes(provisioner.host)) hosts.push(provisioner.host)
+  const { app, auth, oidc } = await createApp({
+    pool, provisioner, ordering: provisioner !== null || process.env.DATABASE_REQUESTS === 'true', secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: aiFromEnv(), mail: mailFromEnv(), platform, assistant: assistantFromEnv(process.env), backup: process.env.BACKUP === 'true' ? new Backup(DATABASE_URL) : null, restart, hostFile: process.env.HOST_FILE || null, hookHosts: process.env.WEBHOOK_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean) ?? [],
+    playground: isPlayground(process.env, url) ? data : null,
     // 試用站只放示範資料，沒有另外設定時不能連到其他資料庫。
-    databaseHosts: hosts?.length ? hosts : trial ? [new URL(DATABASE_URL).hostname] : null,
+    databaseHosts: hosts?.length ? hosts : trial ? [new URL(data).hostname, ...(provisioner ? [provisioner.host] : [])] : null,
   })
   app.addHook('onClose', () => pool.end())
-  if (trial) await setUpTrial({ app, auth }, pool, url, DATABASE_URL)
-  return { app, auth, pool, port, url }
+  if (trial) await setUpTrial({ app, auth }, pool, url, data)
+  return { app, auth, oidc, platform, pool, port, url }
 }

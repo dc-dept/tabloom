@@ -1,0 +1,336 @@
+#!/bin/bash
+# 管理 VM 上的 tabloom。由 install.sh 安裝到 /usr/local/sbin。
+set -euo pipefail
+
+usage() {
+  cat <<'TEXT'
+用法：sudo tabloom 指令
+
+  status               看網站、備份、憑證與磁碟的狀況
+  backup               馬上備份
+  drill                把最近的備份還原到旁邊，確認真的打得開；每週自動做一次
+  restore 備份檔       回到備份時的內容；現在的內容會先保留
+  update               馬上備份並更新
+  rollback             換回上一個版本，並暫停自動更新；執行 update 就會恢復
+  cert 憑證 [私鑰]     換憑證：PEM 憑證與私鑰，或一個 .pfx 檔
+  restart              改過 /opt/tabloom/.env 之後執行，讓設定生效
+  connection           顯示這台 VM 上資料庫的連線字串，貼到「加入資料庫」
+  move                 把資料搬到其他機器的 PostgreSQL
+TEXT
+}
+fail() { echo "$*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || fail '請用 sudo 執行。'
+dir=/opt/tabloom
+cd "$dir"
+set -a; . ./.env; set +a
+umask 077
+# 不列出每個容器的進度；錯誤仍然會顯示。
+export COMPOSE_PROGRESS=quiet
+backups=$dir/backups
+stamp() { date +%Y%m%d-%H%M%S; }
+running() { docker compose ps -q "$1"; }
+# 在資料庫容器裡用超級使用者執行；只有這台 VM 的 root 做得到。
+in_db() { docker compose exec -T -u postgres db "$@"; }
+sql() { in_db psql -X -q -At -v ON_ERROR_STOP=1 "$@"; }
+set_env() {
+  local new; new=$(mktemp -p "$dir")
+  KEY=$1 VALUE=$2 awk 'index($0, ENVIRON["KEY"] "=") == 1 { print ENVIRON["KEY"] "=\047" ENVIRON["VALUE"] "\047"; next } { print }' .env > "$new"
+  mv "$new" .env
+  export "$1=$2"
+}
+# 把資料庫的備份解開到資料夾 $1，並檢查每個檔案是否完整。
+unpack() {
+  docker run --rm -i --network none -v "$1:/restore" --entrypoint bash "$IMAGE:postgres-17" -euc '
+    tar xzf - -C /restore; chown -R postgres: /restore; chmod 700 /restore
+    gosu postgres pg_verifybackup --quiet /restore; rm /restore/backup_manifest'
+}
+
+# 留給 tabloom 讀，備份失敗、憑證快到期時管理員在畫面上就看得到。
+note() {
+  local last cert=null drill=null broken=false
+  last=$(find "$backups" -name 'tabloom-*.tar' -printf '%Ts\n' 2>/dev/null | sort -n | tail -1) || true
+  [ "$TLS" = internal ] || cert=$(date -d "$(openssl x509 -in certs/cert.pem -noout -enddate | cut -d= -f2)" +%s) || cert=null
+  mkdir -p state; chmod 755 state
+  [ ! -f state/drilled ] || drill=$(stat -c %Y state/drilled)
+  [ ! -f state/drill-failed ] || broken=true
+  echo "{\"failed\":$1,\"last\":${last:-null},\"cert\":$cert,\"drill\":$drill,\"broken\":$broken}" > state/host.new
+  chmod 644 state/host.new; mv state/host.new state/host.json
+}
+
+# 備份的結果照舊，只更新其他的。
+note_again() { note "$(grep -q '"failed":true' state/host.json 2>/dev/null && echo true || echo false)"; }
+
+work=
+undo=
+backing_up=
+drilling=
+finish() {
+  local code=$?
+  trap - EXIT
+  [ -z "$backing_up" ] || note true || true
+  [ -z "$drilling" ] || { docker rm -f tabloom-drill >/dev/null 2>&1; touch state/drill-failed; note_again; } || true
+  [ "$code" = 0 ] || [ -z "$undo" ] || "$undo" || true
+  [ -z "$work" ] || rm -rf "$work"
+  exit "$code"
+}
+trap finish EXIT
+trap 'exit 130' INT TERM
+
+# 備份整個資料庫伺服器的檔案，而不是匯出 SQL：修改紀錄與救回資料要靠 PostgreSQL 內部的表格與欄位編號，匯出再匯入會變。
+backup() {
+  backing_up=yes
+  [ -n "$(running db)" ] || fail '資料庫沒有在執行，無法備份。'
+  mkdir -p "$backups"
+  # 備份、解開檢查與打包時要兩倍多的空間。和資料庫在同一個磁碟，塞滿了大家就不能改資料，所以不夠就不做。
+  local need free
+  need=$(($(du -sm db | cut -f1) * 5 / 2 + 1024)); free=$(df -m --output=avail "$dir" | tail -1)
+  [ "$free" -ge "$need" ] || fail "磁碟剩下 $((free / 1024)) GB，備份需要 $((need / 1024 + 1)) GB，所以沒有備份。請加大磁碟，或刪除 $dir/before-restore-… 與 $backups 裡不需要的檔案。"
+  work=$(mktemp -d -p "$dir" tmp.XXXXXX)
+  in_db pg_basebackup -D - -Ft -X fetch -c fast | gzip > "$work/db.tar.gz"
+  cp .env "$work/env"
+  mkdir "$work/check"
+  unpack "$work/check" < "$work/db.tar.gz"
+  local file; file=tabloom-$(stamp).tar
+  tar cf "$work/$file" -C "$work" env db.tar.gz
+  mv "$work/$file" "$backups/"
+  rm -rf "$work"; work=
+  find "$backups" -name 'tabloom-*.tar' -mtime +30 -delete
+  echo "已備份並檢查：$backups/$file"
+  [ -n "$BACKUP_COPY" ] || { backing_up=; note false; return 0; }
+  [ "$(stat -c %d "$BACKUP_COPY" 2>/dev/null)" != "$(stat -c %d "$dir")" ] && [ -d "$BACKUP_COPY" ] \
+    || fail "「$BACKUP_COPY」沒有掛載其他機器或磁碟，備份只存在這台 VM。"
+  cp "$backups/$file" "$BACKUP_COPY/$file.part"
+  cmp "$backups/$file" "$BACKUP_COPY/$file.part"
+  mv "$BACKUP_COPY/$file.part" "$BACKUP_COPY/$file"
+  find "$BACKUP_COPY" -maxdepth 1 -name 'tabloom-*.tar' -mtime +30 -delete
+  echo "已複製到：$BACKUP_COPY/$file"
+  backing_up=; note false
+}
+
+# 備份檔完整，不代表還原得回來。在旁邊真的啟動一次、把每一張表讀過一遍，才算數；正在用的資料庫不受影響。
+drill() {
+  local file need free
+  file=$(find "$backups" -name 'tabloom-*.tar' 2>/dev/null | sort | tail -1)
+  [ -n "$file" ] || fail '還沒有備份，先執行 sudo tabloom backup。'
+  mkdir -p state; drilling=yes
+  need=$(($(du -sm db | cut -f1) * 3 / 2 + 1024)); free=$(df -m --output=avail "$dir" | tail -1)
+  [ "$free" -ge "$need" ] || fail "磁碟剩下 $((free / 1024)) GB，還原演練需要 $((need / 1024 + 1)) GB，所以沒有做。"
+  work=$(mktemp -d -p "$dir" tmp.XXXXXX)
+  mkdir "$work/db"
+  tar xf "$file" -C "$work" db.tar.gz
+  unpack "$work/db" < "$work/db.tar.gz"
+  rm "$work/db.tar.gz"
+  docker rm -f tabloom-drill >/dev/null 2>&1 || true
+  # 沒有網路，密碼與連線都碰不到外面。
+  docker run --rm --name tabloom-drill --network none -v "$work/db:/var/lib/postgresql/data" --entrypoint bash "$IMAGE:postgres-17" -euc '
+    log=/tmp/drill.log
+    gosu postgres pg_ctl -D /var/lib/postgresql/data -w -t 1800 -l "$log" -o "-c listen_addresses= -c max_connections=200" start >/dev/null || { tail -20 "$log" >&2; exit 1; }
+    gosu postgres pg_dumpall > /dev/null
+    users=$(gosu postgres psql -X -At -d tabloom -c "select count(*) from tabloom.users")
+    [ "$users" -gt 0 ] || { echo "還原後沒有任何使用者。" >&2; exit 1; }
+    gosu postgres pg_ctl -D /var/lib/postgresql/data -w -m fast stop >/dev/null'
+  rm -rf "$work"; work=
+  drilling=; rm -f state/drill-failed; touch state/drilled; note_again
+  echo "還原演練成功：$(basename "$file") 可以還原，每一張表都讀得出來。"
+}
+
+undo_restore() {
+  echo '還原失敗，換回原本的內容。' >&2
+  docker compose stop tabloom db >&2
+  rm -rf db
+  mv "$kept/db" db
+  mv "$kept/env" .env
+  rmdir "$kept"
+  # 還原時已經改掉這個程式裡的設定，重新讀取。
+  set -a; . ./.env; set +a
+  docker compose up -d --wait --wait-timeout 180 >&2
+}
+
+restore() {
+  local file; file=$(readlink -e "${1:-}") || fail '請指定備份檔，例如：sudo tabloom restore /opt/tabloom/backups/tabloom-….tar'
+  work=$(mktemp -d -p "$dir" tmp.XXXXXX)
+  mkdir "$work/db"
+  { tar xf "$file" -C "$work" env db.tar.gz && unpack "$work/db" < "$work/db.tar.gz"; } || fail '這個檔案不完整，或不是 tabloom 的備份。沒有還原，現在的內容不受影響。'
+  echo "備份檔完整。還原後，$(basename "$file") 之後的修改都不會出現在 tabloom，還原期間網站會中斷。"
+  read -rp '確定要還原就輸入 yes：' answer
+  [ "$answer" = yes ] || fail '沒有還原。'
+
+  docker compose stop tabloom db
+  kept=$dir/before-restore-$(stamp)
+  mkdir "$kept"
+  cp .env "$kept/env"
+  mv db "$kept/db"
+  undo=undo_restore
+  mv "$work/db" db
+  # 這三項和資料庫的內容是一組的；網域、登入等其他設定保留現在的。
+  local key value
+  for key in TABLOOM_SECRET SETTINGS_PASSWORD DATA_PASSWORD; do
+    value=$(sed -n "s/^$key='\([0-9a-f]*\)'\$/\1/p" "$work/env")
+    [ -n "$value" ] || fail "備份檔裡沒有 $key。"
+    set_env "$key" "$value"
+  done
+  # 備份當時的登入一律失效，否則之後登出、停用或重設密碼的人，用舊的登入又能進來。
+  docker compose up -d --wait --wait-timeout 180 db
+  sql -d tabloom -c 'delete from tabloom.sessions' >/dev/null
+  docker compose up -d --wait --wait-timeout 180
+  undo=
+  echo '大家要重新登入。備份之後停用的帳號、收回的權限，以及刪除或換掉的金鑰與密碼都會恢復，請再檢查一次。'
+  echo "已還原。還原前的內容保留在 $kept，確認沒問題後可以刪除。"
+}
+
+# 新版本先在旁邊啟動，健康檢查通過才換上；失敗時原本的版本不受影響。
+upgrade() {
+  docker compose pull --quiet
+  local new container state old=
+  new=$(docker image inspect -f '{{.Id}}' "$IMAGE:main")
+  container=$(running tabloom)
+  [ -z "$container" ] || old=$(docker inspect -f '{{.Image}}' "$container")
+  if [ -n "$old" ] && [ "$old" != "$new" ]; then
+    local candidate=tabloom-candidate
+    docker rm -f "$candidate" >/dev/null 2>&1 || true
+    docker compose run -d --no-deps --name "$candidate" tabloom >/dev/null
+    for _ in $(seq 60); do
+      state=$(docker inspect -f '{{.State.Status}} {{.State.Health.Status}}' "$candidate")
+      [ "$state" = 'running starting' ] || break
+      sleep 2
+    done
+    if [ "$state" != 'running healthy' ]; then
+      docker logs --tail 50 "$candidate" >&2
+      docker rm -f "$candidate" >/dev/null
+      # 重新開機或重新啟動時才不會換上壞的版本。
+      docker tag "$old" "$IMAGE:main"
+      fail "新版本無法啟動（$state），繼續使用原本的版本。"
+    fi
+    docker rm -f "$candidate" >/dev/null
+    docker tag "$old" tabloom:previous
+    echo '已更新到新的版本。'
+  fi
+  docker compose up -d --wait --wait-timeout 180
+  # 只清掉 tabloom 自己的舊映像檔。
+  docker image prune -f --filter label=org.opencontainers.image.source=https://github.com/dc-dept/tabloom >/dev/null
+}
+
+rollback() {
+  docker image inspect tabloom:previous >/dev/null 2>&1 || fail '沒有上一個版本。'
+  touch hold
+  docker tag tabloom:previous "$IMAGE:main"
+  docker compose up -d --wait --wait-timeout 180
+  echo '已換回上一個版本，並暫停自動更新。新版本修好後，執行 sudo tabloom update 恢復。'
+}
+
+cert() {
+  local from=${1:-} key=${2:-}
+  [ -f "$from" ] || fail '請指定憑證檔，例如：sudo tabloom cert tabloom.pfx，或 sudo tabloom cert cert.pem key.pem'
+  work=$(mktemp -d -p "$dir" tmp.XXXXXX)
+  if [ -z "$key" ]; then
+    read -rsp '.pfx 的密碼（沒有就直接按 Enter）：' PFX_PASSWORD; echo
+    export PFX_PASSWORD
+    local legacy=()
+    openssl pkcs12 -in "$from" -passin env:PFX_PASSWORD -noout 2>/dev/null || legacy=(-legacy)
+    pfx() { openssl pkcs12 "${legacy[@]}" -in "$from" -passin env:PFX_PASSWORD "$@"; }
+    pfx -nocerts -nodes | openssl pkey -out "$work/key.pem" || fail '讀不到 .pfx，請確認檔案與密碼。'
+    { pfx -clcerts -nokeys; pfx -cacerts -nokeys; } | sed -n '/-BEGIN CERT/,/-END CERT/p' > "$work/cert.pem"
+  else
+    [ -f "$key" ] || fail "找不到私鑰「$key」。"
+    openssl pkey -in "$key" -out "$work/key.pem" || fail '讀不到私鑰。'
+    cp "$from" "$work/cert.pem"
+  fi
+  openssl x509 -in "$work/cert.pem" -noout || fail '讀不到憑證。檔案要是 PEM 格式（以 -----BEGIN CERTIFICATE----- 開頭）。'
+  [ "$(openssl x509 -in "$work/cert.pem" -noout -pubkey)" = "$(openssl pkey -in "$work/key.pem" -pubout)" ] || fail '憑證和私鑰不是同一組，或伺服器的憑證沒有放在檔案的最前面。'
+  openssl x509 -in "$work/cert.pem" -noout -checkend 0 >/dev/null || fail '憑證已經過期。'
+  openssl x509 -in "$work/cert.pem" -noout -checkhost "$DOMAIN" | grep -q 'does match' || fail "這張憑證不是給 $DOMAIN 用的。"
+  openssl verify -untrusted "$work/cert.pem" "$work/cert.pem" >/dev/null 2>&1 \
+    || echo '提醒：這台 VM 還不信任這張憑證的發行機構。如果同事的瀏覽器出現警告，可能是檔案少了中繼憑證。' >&2
+  mv "$work/cert.pem" "$work/key.pem" certs/
+  set_env TLS '/certs/cert.pem /certs/key.pem'
+  docker compose up -d --no-deps --force-recreate --wait caddy
+  note_again
+  echo "已換上新的憑證，有效到 $(date -d "$(openssl x509 -in certs/cert.pem -noout -enddate | cut -d= -f2)" +%F)。"
+}
+
+status() {
+  docker compose ps --format 'table {{.Service}}\t{{.Status}}'
+  echo
+  local container last
+  container=$(running tabloom)
+  [ -z "$container" ] || echo "版本：$(docker inspect -f '{{.Created}}' "$(docker inspect -f '{{.Image}}' "$container")" | xargs -I{} date -d {} '+%F %H:%M') 打包$([ ! -f hold ] || echo '，自動更新暫停中')"
+  last=$(find "$backups" -name 'tabloom-*.tar' -printf '%f\n' 2>/dev/null | sort | tail -1)
+  echo "最近的備份：${last:-沒有}$([ -n "$BACKUP_COPY" ] && echo "，另外複製到 $BACKUP_COPY" || echo '，只存在這台 VM')"
+  echo "最近的還原演練：$([ -f state/drilled ] && date -r state/drilled +%F || echo '還沒做過')$([ ! -f state/drill-failed ] || echo '，最近一次失敗，執行 sudo tabloom drill 看原因')"
+  case $(systemctl is-failed tabloom-nightly.service || true) in
+    failed) echo '上次的自動備份與更新：失敗，執行 journalctl -u tabloom-nightly 看原因' ;;
+    *) echo "下次的自動備份與更新：$(systemctl show tabloom-nightly.timer -p NextElapseUSecRealtime --value)" ;;
+  esac
+  if [ "$TLS" = internal ]; then echo '憑證：暫時自簽'
+  else echo "憑證：有效到 $(date -d "$(openssl x509 -in certs/cert.pem -noout -enddate | cut -d= -f2)" +%F)"; fi
+  echo "磁碟：剩下 $(df -h --output=avail "$dir" | tail -1 | tr -d ' ')"
+}
+
+restart() {
+  docker compose up -d --force-recreate --wait --wait-timeout 180 tabloom
+  docker compose up -d --wait
+  sleep 3
+  docker compose logs --no-log-prefix tabloom
+}
+
+undo_move() {
+  echo '沒有搬移，繼續使用原本的資料庫。' >&2
+  docker compose up -d --wait --wait-timeout 180 >&2
+}
+
+# 把資料庫 data 與 tabloom 建立的帳號搬到另一台 PostgreSQL。tabloom 自己的設定留在這台 VM。
+move() {
+  echo '新的資料庫要是空的，擁有者是 tabloom_admin，而且這個帳號有 CREATEROLE。'
+  read -rp '主機：' PGHOST
+  read -rp '連接埠（通常是 5432）：' PGPORT
+  read -rp '資料庫名稱：' PGDATABASE
+  read -rsp 'tabloom_admin 的密碼：' PGPASSWORD; echo
+  read -rp '加密連線：1) 加密並驗證憑證  2) 加密，不驗證  3) 不加密 [1/2/3]：' answer
+  local ssl
+  case $answer in 1) ssl=verify PGSSLMODE=verify-full ;; 2) ssl=require PGSSLMODE=require ;; 3) ssl=disable PGSSLMODE=disable ;; *) fail '請輸入 1、2 或 3。' ;; esac
+  [[ $PGHOST =~ ^[A-Za-z0-9.-]+$ && $PGPORT =~ ^[0-9]+$ && -n $PGDATABASE ]] || fail '主機、連接埠或資料庫名稱不正確。'
+  export PGHOST PGPORT PGDATABASE PGPASSWORD PGSSLMODE PGUSER=tabloom_admin
+  local roots=(); [ "$ssl" != verify ] || roots=(-e PGSSLROOTCERT=/host-certs/ca-certificates.crt)
+  remote() {
+    docker run --rm -i --network tabloom_front -v /etc/ssl/certs:/host-certs:ro "${roots[@]}" -e PGHOST -e PGPORT -e PGDATABASE -e PGPASSWORD -e PGSSLMODE -e PGUSER \
+      "$IMAGE:postgres-17" psql -X -q -At -v ON_ERROR_STOP=1 "$@"
+  }
+  [ "$(remote -c "select current_setting('server_version_num')::int >= 160000 and rolcreaterole and pg_has_role(datdba, 'usage')
+                          and not exists (select from pg_class where relkind in ('r', 'p', 'v', 'm', 'S', 'f') and relnamespace = 'public'::regnamespace)
+                     from pg_roles, pg_database where rolname = current_user and datname = current_database()")" = t ] \
+    || fail '新的資料庫不符合條件：PostgreSQL 16 以上、是空的、擁有者是 tabloom_admin，而且有 CREATEROLE。'
+
+  backup
+  docker compose stop tabloom
+  undo=undo_move
+  work=$(mktemp -d -p "$dir" tmp.XXXXXX)
+  . "$dir/move.sh"
+  copy_data
+  sql -d tabloom -v host="$PGHOST" -v port="$PGPORT" -v name="$PGDATABASE" -v ssl="$ssl" < "$work/settings.sql"
+  undo=
+  [[ ,$DATABASE_HOSTS, == *,$PGHOST,* ]] || set_env DATABASE_HOSTS "$DATABASE_HOSTS,$PGHOST"
+  docker compose up -d --wait --wait-timeout 180
+  echo '已搬移。'
+  [ "$PGPASSWORD" = "$DATA_PASSWORD" ] || echo '最後一步：用管理者登入 tabloom，在資料庫的選單按「更換我的資料庫帳號」，輸入 tabloom_admin 與新的密碼。完成前打不開資料。'
+}
+
+command=${1:-}
+[ $# = 0 ] || shift
+case $command in
+  backup | drill | restore | update | rollback | cert | restart | move | nightly)
+    exec 9> /run/lock/tabloom.lock
+    flock -n 9 || { echo '另一個 tabloom 指令還在執行，等它完成…'; flock 9; } ;;
+esac
+case $command in
+  update)
+    [ -z "$(running db)" ] || backup
+    rm -f hold
+    upgrade ;;
+  nightly)
+    backup
+    if [ -f hold ]; then echo '自動更新暫停中。'; else upgrade; fi
+    [ -n "$(find state/drilled -mtime -7 2>/dev/null)" ] || drill ;;
+  connection) echo "postgres://tabloom_admin:$DATA_PASSWORD@db:5432/data?sslmode=disable" ;;
+  status | backup | drill | restore | rollback | cert | restart | move) "$command" "$@" ;;
+  *) usage; [ -z "$command" ] || exit 1 ;;
+esac

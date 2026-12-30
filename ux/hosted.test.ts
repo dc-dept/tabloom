@@ -1,0 +1,125 @@
+import { randomUUID } from 'node:crypto'
+import { createServer, request } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import type { Browser } from 'playwright-core'
+import { afterAll, beforeAll, expect, test } from 'vitest'
+import { createApp } from '../server/app.ts'
+import { createPool } from '../server/db.ts'
+import { HOST, launch } from './world.ts'
+
+// 假的應用程式平台：把 tabloom 放在 /apps/tabloom/ 底下，用外面的頁面 /open/tabloom/ 包起來，每次打開給一張新的票。
+const DATABASE = process.env.UX_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_ux'
+const INNER = '/apps/tabloom', OUTER = '/open/tabloom/'
+const tickets = new Map<string, object>()
+let who = 'amy', inner = 0
+const strays: string[] = []
+
+const portal = createServer((req, res) => {
+  const url = req.url!
+  const json = (status: number, body: object) => { res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body)) }
+  if (url === '/sso/protocol/openid-connect/token') return json(200, { access_token: 'service', expires_in: 300 })
+  if (url === '/redeem') {
+    let text = ''
+    req.on('data', (c) => { text += c }).on('end', () => {
+      const { ticket } = JSON.parse(text) as { ticket: string }
+      const person = tickets.get(ticket)
+      tickets.delete(ticket)
+      json(person ? 200 : 410, person ?? {})
+    })
+    return
+  }
+  if (url === OUTER) {
+    const ticket = randomUUID()
+    tickets.set(ticket, { username: who, ad: { email: `${who}@example.com` }, roles: who === 'amy' ? ['owner'] : [] })
+    res.writeHead(200, { 'content-type': 'text/html' }).end(`<title>平台</title><style>body{margin:0}iframe{border:0;width:100vw;height:100vh}</style><iframe></iframe>
+      <script>document.querySelector('iframe').src = '${INNER}/?ticket=${ticket}' + location.hash</script>`)
+    return
+  }
+  if (!url.startsWith(`${INNER}/`)) { if (url !== '/favicon.ico') strays.push(url); return json(404, {}) }
+  req.pipe(request({ host: '127.0.0.1', port: inner, method: req.method, path: url.slice(INNER.length), headers: { ...req.headers, host: `127.0.0.1:${inner}` } }, (answer) => {
+    res.writeHead(answer.statusCode!, answer.headers)
+    answer.pipe(res)
+  }))
+})
+
+let browser: Browser
+let home = ''
+let tabloom: Awaited<ReturnType<typeof createApp>>
+const pool = createPool({ connectionString: DATABASE })
+beforeAll(async () => {
+  await pool.query('drop schema if exists tabloom cascade; drop schema if exists public cascade; create schema public')
+  await pool.query(`create table "設備" (id int generated always as identity primary key, "名稱" text); insert into "設備" ("名稱") values ('投影機'), ('筆電')`)
+  await new Promise<void>((done) => portal.listen(0, '127.0.0.1', done))
+  const { port } = portal.address() as AddressInfo
+  home = `http://${HOST}:${port}${OUTER}`
+  tabloom = await createApp({ pool, secret: 'x'.repeat(32), url: home, platform: {
+    launch: 'ticket', authority: `http://127.0.0.1:${port}/sso`, clientId: 'app', clientSecret: 'secret', redeem: `http://127.0.0.1:${port}/redeem`,
+    userToken: 'x-person', requestId: 'x-trace', errorPrefix: 'apps.tabloom.', errorSource: 'apps',
+  } })
+  // 新手導覽另外測，這裡當作都看過了。
+  await pool.query(`alter table tabloom.users alter column display set default '{"toured":[]}'`)
+  await tabloom.app.listen({ port: 0, host: '127.0.0.1' })
+  inner = (tabloom.app.server.address() as AddressInfo).port
+  browser = await launch()
+}, 60_000)
+afterAll(async () => { await browser?.close(); portal.closeAllConnections(); portal.close(); await tabloom?.app.close(); await pool.end() })
+
+test('放在平台底下：打開就登入，重新整理還在同一張表，瀏覽器裡不留下登入與內容', async () => {
+  const context = await browser.newContext({ locale: 'zh-TW', viewport: { width: 1200, height: 760 } })
+  await context.addInitScript(() => localStorage.setItem('tabloom:welcomed', '1'))
+  const page = await context.newPage()
+  page.on('pageerror', (e) => console.error(e.stack))
+  const app = page.frameLocator('iframe')
+  await page.goto(home)
+  await app.locator('.side-foot').getByText('amy@example.com').waitFor()
+  expect(await app.getByText('登出', { exact: true }).count()).toBe(0)
+  expect(page.frames()[1]!.url()).not.toContain('ticket')
+
+  // 用畫面自己的登入代碼建立資料庫的連線，比較快。
+  const { rows: [amy] } = await pool.query<{ id: string }>('select id::text from tabloom.users')
+  const { token } = await tabloom.auth.startSession(amy!.id)
+  const to = new URL(DATABASE)
+  const made = await tabloom.app.inject({ method: 'POST', url: '/api/databases', headers: { 'x-tabloom-session': token },
+    payload: { name: '公司資料', host: to.hostname, port: Number(to.port || 5432), database: to.pathname.slice(1), schema: 'public', ssl: 'disable', username: to.username, password: to.password } })
+  expect(made.statusCode).toBe(200)
+  const { id } = made.json()
+
+  // 別人傳來的連結，直接到那一張表。
+  await page.goto(`${home}#${id}/${encodeURIComponent('設備')}`)
+  await page.reload()
+  await app.getByRole('grid').getByText('投影機').waitFor()
+  await app.getByText('筆電').dblclick()
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.type('平板')
+  await page.keyboard.press('Enter')
+  await expect.poll(async () => (await pool.query('select from "設備" where "名稱" = \'平板\'')).rowCount).toBe(1)
+
+  // 開放給 AI 時不必複製金鑰。
+  await app.getByRole('button', { name: /你的帳號與設定/ }).click()
+  await app.getByText('讓我的 AI 幫忙').first().click()
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/ai.png` })
+  await app.getByRole('button', { name: '開放給 AI' }).waitFor()
+  // 平台的 AI 只能查詢，不出現不會生效的勾選。
+  await app.getByText('再替你告訴維護的人').waitFor()
+  expect(await app.getByText('新增與修改資料').count()).toBe(0)
+
+  const kept = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie]))
+  expect(kept).not.toMatch(/平板|投影機|session/)
+  expect(strays).toEqual([])
+  await context.close()
+}, 60_000)
+
+test('票已經用過時請他重新打開，不出現密碼欄位', async () => {
+  who = 'ben'
+  const page = await browser.newPage()
+  await page.goto(new URL(`${INNER}/?ticket=used`, home).href)
+  await page.getByText('已經用過或過期').waitFor()
+  expect(await page.locator('input').count()).toBe(0)
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/expired.png` })
+  // 直接打開、沒有票時也一樣。
+  await page.goto(new URL(`${INNER}/`, home).href)
+  await page.getByText('請重新打開 tabloom').waitFor()
+  await page.goto(home)
+  await page.frameLocator('iframe').getByText('ben@example.com').first().waitFor()
+  await page.close()
+}, 60_000)
