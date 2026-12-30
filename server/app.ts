@@ -18,9 +18,10 @@ import { isMemberToken, MemberKeys, preview, repeated, unusedLines, suspicious, 
 import { Auth } from './auth.ts'
 import { followNames, guardNames, isUsed, movedIn, viewsUse } from './follow.ts'
 import * as gone from './gone.ts'
+import * as practice from './practice.ts'
 import { keepDeciding } from './deciding.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
-import { Catalog, type Held } from './catalog.ts'
+import { Catalog, type Held, forMe } from './catalog.ts'
 import { adviceInput, changesInput, getRecord, listTables, openApi, queryInput, queryTable, record, rowsInput, tableInput, type Caller, type ChangesInput, type DataQuery, type TableInput } from './data.ts'
 import { Databases, type Credentials, type Target } from './databases.ts'
 import { begin, restructure, transaction, type Db } from './db.ts'
@@ -72,6 +73,7 @@ import { readBrand, saveBrand, saveDisplay, saveToured } from './brand.ts'
 import { BRAND_NAME, LOGO_LENGTH, LOGO_PATTERN, SIZES, THEMES, type Brand, type Display } from '../shared/theme.ts'
 import { buildTemplate, findSamples, findTemplate, type Built } from './templates.ts'
 import { mainTable, type Template } from '../shared/templates.ts'
+import { LEVELS, PRACTICE_DAYS, SCENES, startAt, type Practice } from '../shared/practice.ts'
 import { Trash, tableOid } from './trash.ts'
 import { Usage } from './usage.ts'
 import { Registrar } from './registry.ts'
@@ -266,7 +268,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const openAs = async (db: string, user: string) => {
     const { pool: target, schema } = await databases.connect(db, user)
     const { rows: [u] } = await pool.query<{ email: string }>('select email from tabloom.users where id = $1', [user])
-    return { db: target, cat: await Catalog.load(target, schema, metaOf(pool, db, user)), email: u!.email }
+    return { db: target, cat: forMe(await Catalog.load(target, schema, metaOf(pool, db, user)), user), email: u!.email }
   }
   const teams = new Teams(pool, secret, url, openAs, sender)
   const deliveries = new Deliveries(pool, url, openAs, sender, channels, history)
@@ -291,8 +293,19 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       }
     } catch (e) { console.error(`刪除的表格沒有清掉：${(e as Error).message}`) }
   }
+  /** 練習的表格放太久就清掉；有自己的表連到它的先留著。 */
+  const purgePractice = async () => {
+    const { rows } = await pool.query<{ db: string }>(`select distinct v.database_id::text as db from tabloom.views v join tabloom.databases d on d.id = v.database_id
+      where v.kind = 'base' and d.state = 'active' and (v.config #>> '{sample,practice,at}')::timestamptz < now() - make_interval(days => $1)`, [PRACTICE_DAYS])
+    for (const { db } of rows) try {
+      const manager = await databases.manager(db)
+      const old = new Set((await Catalog.load(manager.pool, manager.schema, metaOf(pool, db, manager.user))).tables.flatMap((t) => (t.practice && practice.isStale(t.practice) ? [t.practice.user] : [])))
+      for (const user of old) await transaction(pool, (settings) => restructure(manager.pool, async (tx) => practice.clear(tx, () => Catalog.load(tx, manager.schema, metaOf(settings, db, manager.user)), (p) => p.user === user && practice.isStale(p))))
+        .catch((e: Error) => console.error(`練習的表格沒有清掉：${e.message}`))
+    } catch (e) { console.error(`練習的表格沒有清掉：${(e as Error).message}`) }
+  }
   // 期限到了、公司帳號太久沒登入的，一小時整理一次；能不能用不必等整理。
-  const purge = setInterval(() => { void databases.expire().catch(() => {}).then(() => databases.sync({})).catch(() => {}); purgeAll().catch(() => {}); purgeTables().catch(() => {}) }, 3_600_000).unref()
+  const purge = setInterval(() => { void databases.expire().catch(() => {}).then(() => databases.sync({})).catch(() => {}); purgeAll().catch(() => {}); purgeTables().catch(() => {}); purgePractice().catch(() => {}) }, 3_600_000).unref()
   const flush = setInterval(() => { usage.flush().catch(() => {}) }, 60_000).unref()
   const beat = setInterval(() => { registrar.beat().then(() => registrar.flush()).catch(() => {}) }, 60_000).unref()
   const inspect = () => { registrar.check().catch((e: Error) => console.error(`沒有檢查完資料庫的狀況：${e.message}`)) }
@@ -769,7 +782,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const load = async (req: DbRequest) => {
     const { db } = req.params as DatabaseParams
     const { pool: target, schema, access } = await databases.connect(db, req.me!.id)
-    return { target, access, cat: await Catalog.load(target, schema, metaOf(pool, db, req.me!.id)) }
+    return { target, access, cat: forMe(await Catalog.load(target, schema, metaOf(pool, db, req.me!.id)), req.me!.id) }
   }
 
   // 路徑裡有資料庫的，每一個會寫入的都先看內容裡的圖片與檔案；用金鑰的在 personal。
@@ -1160,6 +1173,36 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       if (built) await talk(req, template, built, manager).catch((e: unknown) => req.log.error(e, '範本的留言或等同意的修改沒有放進去'))
       return done
     })
+
+  // ---- 動手練習 ----
+
+  const practiced = async (req: DbRequest): Promise<Practice> => {
+    const { target, cat } = await load(req)
+    return practice.look(pool, target, cat, req.me!.id, await isManager(req),
+      async (table, row, values, expect) => { await proposals.add(target, cat, [{ table, action: 'edit', row, values, expect }], { ...owner(req), user: null }) })
+  }
+  app.get<Params>('/api/databases/:db/practice', practiced)
+  /** 開始一關，或把這一關重來：自己練習的表格整組換新。 */
+  app.post<Params & { Body: { level: number; scene?: string; clock: Clock } }>('/api/databases/:db/practice',
+    { schema: { body: object({ level: { type: 'integer', minimum: 1, maximum: LEVELS.length }, scene: { type: 'string', enum: SCENES.map((s) => s.id) }, clock }, ['level', 'clock']) } }, async (req) => {
+      const { level, scene, clock: now } = req.body
+      checkClock(now)
+      const setup = practice.setupOf(level, scene)
+      const table = await create(req, () => {}, async (tx, cat) => {
+        await useTimeZone(tx, now.timeZone)
+        await practice.clear(tx, () => Catalog.load(tx, cat.schema, cat.meta), (p) => p.user === req.me!.id)
+        const { names, details } = await buildTemplate(tx, await Catalog.load(tx, cat.schema, cat.meta), setup, now, req.me!.email, history, owner(req), false, pictures, files, req.me!.id)
+        return { result: names.get(startAt(level, scene) ?? '') ?? null, name: [...names.values(), ...details] }
+      })
+      await practice.begin(pool, req.me!.id, req.params.db, level, scene, now.today)
+      return { table, practice: await practiced(req) }
+    })
+  /** 練完了：清掉練習的表格，過了哪幾關仍然記得。 */
+  app.delete<Params>('/api/databases/:db/practice', async (req) => {
+    await alter(req, () => {}, (tx, cat) => practice.clear(tx, () => Catalog.load(tx, cat.schema, cat.meta), (p) => p.user === req.me!.id))
+    await practice.stop(pool, req.me!.id)
+    return practiced(req)
+  })
 
   /** 還剩哪些範例；edited 是改過的要留著還是一起刪。 */
   app.get<{ Params: TableParams; Querystring: { edited: 'keep' | 'remove' } }>('/api/databases/:db/tables/:table/samples', { schema: { querystring: object({ edited: { type: 'string', enum: ['keep', 'remove'] } }, ['edited']) } }, async (req) => {
@@ -2114,7 +2157,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const { target, cat } = await load(req)
       const table = cat.table(req.params.table)
       return sendCsv(reply, target, req.body.timeZone, (tx) => rows.exportCsv(tx, cat, table, req.body, viewer(req, req.body.today ? { today: req.body.today, timeZone: req.body.timeZone } : undefined)),
-        (count) => registrar.exported(req.params.db, req.me!.id, table.name, count))
+        async (count) => { await registrar.exported(req.params.db, req.me!.id, table.name, count); if (table.practice) await practice.did(pool, req.me!.id, req.params.db, 8, 'export') })
     })
 
   /** 檢查時真的執行一次再還原，連資料庫的限制條件都會驗到。 */
@@ -2843,5 +2886,5 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       app.get('/', async (_req, reply) => reply.type('text/html; charset=utf-8').header('cache-control', 'no-cache').send(page))
     }
   }
-  return { app, auth, oidc, teams, registrar, deliveries, hooks, purgeTables }
+  return { app, auth, oidc, teams, registrar, deliveries, hooks, purgeTables, purgePractice }
 }

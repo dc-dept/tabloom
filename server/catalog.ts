@@ -391,13 +391,23 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
     const view = { ...rest, ...(owner && { mine: true }), config: seenOnly(table, whole, [...tables.values()]) }
     if (view.kind !== 'base') table.views.push(view as View)
     else {
-      if (whole.sample) table.sampled = true
+      // 練習的表格不必清掉範例，換一關就會整張換新。
+      if (whole.sample?.practice) table.practice = whole.sample.practice
+      else if (whole.sample) table.sampled = true
       table.layout = { widths: view.config.widths, order: view.config.order, totals: view.config.totals }
       // 已經不適用的條件就略過。
       table.marks = (view.config.marks ?? []).filter((m) => markFilters(m).every((c) => { const f = table.fields.find((x) => x.name === c.field); return !!f && OPS[f.kind].includes(c.op) }))
     }
   }
+  // 練習時自己攤開的明細表，也是練習的。
+  for (const { practice, fields } of [...tables.values()]) if (practice) for (const f of fields) { const detail = tables.get(f.cell?.table ?? ''); if (detail) detail.practice ??= { ...practice, part: '明細' } }
   return { tables: [...tables.values()].sort((a, b) => byNumber(a.name, b.name)), aside: only || meta.frozen ? [] : mine }
+}
+
+/** 別人練習用的表格不列出來。內容都是編造的，所以只是免得清單很亂，不是權限；調整結構時仍然看得到全部。 */
+export function forMe(cat: Catalog, user: string) {
+  const others = cat.tables.filter((t) => t.practice && t.practice.user !== user)
+  return others.length ? new Catalog(cat.schema, { tables: cat.tables.filter((t) => !others.includes(t)), aside: cat.aside }, cat.meta) : cat
 }
 
 /** 照分數分出來的等級，和單選一樣用挑的來篩選；選項要改算式才會變。 */

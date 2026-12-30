@@ -267,7 +267,9 @@ export interface ViewConfig extends Arrangement {
   /** 這張表已經刪除，7 天內還救得回來。 */
   deleted?: Deleted
 }
-export interface Sample { template: string; group: string; ids: string[] }
+export interface Sample { template: string; group: string; ids: string[]; practice?: Practiced }
+/** 動手練習用的表格是誰的、在練習裡是哪一張、什麼時候開始的；只有本人看得到。 */
+export interface Practiced { user: string; part: string; at: string }
 
 export type ChartShape = 'bar' | 'column' | 'line' | 'pie' | 'table'
 /** 日期依多長的時間合在一起。 */
@@ -506,6 +508,8 @@ export interface Table {
   gate?: Gate
   /** 從範本建立的，可能還有範例。 */
   sampled?: true
+  /** 自己動手練習用的，換一關就會換新。 */
+  practice?: Practiced
   /** 目前的資料庫角色在這張表能做的事。 */
   can: { insert: boolean; update: boolean; delete: boolean; alter: boolean }
   /** 刪除一筆資料後可以復原。 */

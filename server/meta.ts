@@ -1,5 +1,6 @@
 import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type Deleted, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind } from '../shared/types.ts'
 import { keepUnseenAcross, renameFieldIn, renameTableIn, seenAcross, type AcrossConfig } from '../shared/across.ts'
+import { PRACTICE_GROUP } from '../shared/practice.ts'
 import { mergeRules, renameAnswers, renameRules, withRules } from '../shared/formRules.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
@@ -408,11 +409,11 @@ export class Meta {
   }
 
   /** 左側清單的分組。只給看得到的表，所以整組都看不到的人不會知道有這一組。 */
-  async groups(tables: Pick<Table, 'name'>[]): Promise<Record<string, string>> {
+  async groups(tables: Pick<Table, 'name' | 'practice'>[]): Promise<Record<string, string>> {
     const { rows } = await this.#db.query<{ table: string; name: string | null }>('select table_name as table, name from tabloom.table_groups where database_id = $1', [this.#database])
     const saved = new Map(rows.map((r) => [r.table, r.name]))
-    return Object.fromEntries(tables.flatMap(({ name }) => {
-      const group = saved.has(name) ? saved.get(name) : name.startsWith(SAMPLE_PREFIX) ? SAMPLE_GROUP : null
+    return Object.fromEntries(tables.flatMap(({ name, practice }) => {
+      const group = saved.has(name) ? saved.get(name) : name.startsWith(SAMPLE_PREFIX) ? SAMPLE_GROUP : practice ? PRACTICE_GROUP : null
       return group ? [[name, group]] : []
     }))
   }
