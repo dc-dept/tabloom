@@ -80,7 +80,7 @@ p.error { max-height: 40vh; overflow-y: auto; scroll-margin-bottom: 90px; }
 .weft { stroke: var(--weft); }
 .side-scroll { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; margin: 6px -10px 0; padding: 0 10px 12px; scrollbar-width: thin; }
 .side-scroll > * { flex: none; }
-.sidebar h2 { margin: 0; padding: 16px 10px 4px; font-size: 13px; font-weight: 500; color: var(--muted); }
+.sidebar h2:not(:where(dialog h2)) { margin: 0; padding: 16px 10px 4px; font-size: 13px; font-weight: 500; color: var(--muted); }
 :is(.find-button, .side-tables button, .reminders li > button, .pinned a) { display: flex; align-items: center; gap: 8px; width: 100%; min-height: calc((var(--row) - 5px) * var(--fs)); padding: 3px 10px; border: 0; border-radius: 9px; background: none; color: inherit; text-align: left; text-decoration: none; }
 .side-tables button { display: block; }
 :is(.find-button, .side-tables button, .reminders li > button, .pinned a):hover:not(:disabled) { background: var(--panel); }
@@ -2158,6 +2158,15 @@ th:has(+ .add) > .resizer { right: 0; }
 .popover > label + .tool { align-self: end; }
 /* 裡面有一排可以左右滑的按鈕時，不能把整個畫面撐寬，手機上會整頁往左偏。 */
 .table-head > .toolbar, .toolbar > .popover, .toolbar > .popover > * { min-width: 0; max-width: 100%; }
+
+/* 正在看的畫面標籤：再按一次就能改名、刪除。 */
+.tab-more { margin-left: 4px; font-size: 11px; opacity: .7; }
+.tabs > .popover.menu { position: fixed; right: auto; min-width: 150px; }
+.comments li[data-editing] { opacity: .5; }
+.row-actions { display: inline-flex; flex: none; align-items: center; gap: 10px; }
+.side-gone { color: var(--muted); } .side-gone small { margin-left: 6px; }
+.manage-channel { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; } .manage-channel input { width: 12em; }
+
 /* 一行一行讀的畫面：太寬不好讀，所以放在中間；標題和內容對齊同一條邊。 */
 :is(.find, .todo, .ask) { --page: 1080px; --side: max(var(--edge), calc((100% - var(--page)) / 2)); }
 :is(.find, .todo, .ask) > .table-head, .find > .find-body, .todo-body, .ask-body { padding-inline: var(--side); }

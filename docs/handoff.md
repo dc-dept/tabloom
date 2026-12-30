@@ -23,6 +23,8 @@
 - 公司帳號登入（`server/oidc.ts`，OpenID Connect，用 `openid-client`）：設定 `OIDC_*` 才啟用，說明在 README。已用 Keycloak 26 跑過完整流程；`test/oidc.test.ts` 用最小的登入服務測試偽造與異常的回應；`ux/sign-in.test.ts` 在自動檢查裡用拋棄式的 Keycloak 與假帳號走完整流程。
 - 放在公司的應用程式平台（`server/platform.ts`、`web/src/hosted.ts`，說明在 [platform.md](platform.md)）：設定 `PLATFORM` 才啟用，沒有設定時行為完全不變。畫面的網址因此一律用相對路徑（`api/…`，不是 `/api/…`），給人的連結用 `HOME`；會含有資料內容的瀏覽器儲存一律用 `privateStorage`，不要直接用 `sessionStorage`。`/mcp` 每個參數都要有型別與說明，`test/platform.test.ts` 會檢查。`ux/hosted.test.ts` 用假的平台走一遍。平台的負責人是這次登入的管理員，寫在登入代碼的開頭（`owner.`），不存進 `users.admin`，換人後才收得回來。還沒開放表格給 AI 的人，`list_tables` 回空的清單與開放的方法（`Caller.closed`），不算出錯。自帶的 PostgreSQL 在 `deploy/hosted/`（映像檔 `:hosted-db`），備份與還原由 `server/backup.ts` 呼叫裡面的 `backup.make()`、`backup.restore()`；`node deploy/hosted/test.ts` 用假的平台從頭走到搬移。 映像檔裡拿掉執行時用不到的工具（npm、yarn、gosu），不要在容器裡用它們。
 - 避免重複與撞期（`server/rules.ts`、`RulesDialog.tsx`）：唯一索引與排除限制，開啟前先列出現有的衝突，擋下時說出和哪一筆衝突。
+- 改名與刪除的入口：表格在 `TableDialogs.tsx`，左邊的「⋯」和「更多」共用；畫面在 `ViewTabs.tsx` 的 `options`。刪掉的畫面按「復原」時用原本的編號重新建立（`createView` 的 `was`），才會回到放它的報告裡；報告會送到頻道時只有管理者能放回來。
+- 刪除表格（`server/gone.ts`、`GoneDialog.tsx`）：不是馬上刪，而是換成「已刪除：名稱 編號」，並在 `base` 檢視的 `config.deleted` 記下來；`catalog.ts` 讀結構時當作沒有這張表，所以其他地方不必另外處理。直接用 `tabloom.*` 設定表列出表名的新功能要自己略過它。要連刪除的一起看（重新授權、救回）用 `Catalog.load` 的 `whole`。過 7 天由 `purgeTables` 真的刪除。測試在 `test/gone.test.ts`。
 - 查詢的情境：能不能更動共用的檢視、提醒與排版由 `canArrange` 決定，只能看的人只剩搜尋、篩選等；手機最下面一排有首頁、最近的兩張表與「所有表格」。
 - 用新的檔案更新（`import.ts` 的 `findSame`）：依一個欄位找出同一筆，只改不一樣的格子，空白與格式不符的格子保留原樣，整批可以復原。「同一筆」的定義在 `sameKey`，貼上資料也用同一個。
 - 給其他程式的帳號（`tabloom.accounts`、`roles.ts`、`AccountsDialog.tsx`）：密碼只顯示一次、不保存，可以更換。直接寫入不經過 tabloom，沒有修改紀錄。

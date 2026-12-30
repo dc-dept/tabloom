@@ -13,7 +13,7 @@ const daysOf = (v: View | undefined, date: string) => v?.config.filters.find((f)
 const alike = (a: Filter, b: Filter) => a.field === b.field && a.op === b.op && a.value === b.value && a.than?.field === b.than?.field
 
 /** 提醒就是一個存起來的篩選，另外在側欄顯示有幾筆。 */
-export function ReminderDialog({ table, view, date: wanted, onClose, onCheck, onCreated }: { table: Table; /** 正在看的檢視；是提醒的話就改它。 */ view?: View; /** 先選好的日期。 */ date?: string; onClose: () => void; /** 改成約定多久確認一次整張表。 */ onCheck: (() => void) | null; onCreated: (id: string) => Promise<void> }) {
+export function ReminderDialog({ table, view, date: wanted, onClose, onCheck, onCreated, onStop }: { /** 刪掉這個提醒。 */ onStop: (view: View) => Promise<void>; table: Table; /** 正在看的檢視；是提醒的話就改它。 */ view?: View; /** 先選好的日期。 */ date?: string; onClose: () => void; /** 改成約定多久確認一次整張表。 */ onCheck: (() => void) | null; onCreated: (id: string) => Promise<void> }) {
   const side = useSide()
   const api = useApi()
   const dates = table.fields.filter((f) => f.kind === 'date' || f.kind === 'datetime')
@@ -79,6 +79,8 @@ export function ReminderDialog({ table, view, date: wanted, onClose, onCheck, on
     await onCreated((await api.createView(table.name, 'grid', taken(name) && which ? `${name}（${which}）` : name, config)).id)
   }, onClose)
 
+  const stop = useAction(() => onStop(same!), onClose)
+
   return (
     <Dialog use="remind" title={`提醒「${table.name}」裡要處理的資料`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
@@ -103,8 +105,10 @@ export function ReminderDialog({ table, view, date: wanted, onClose, onCheck, on
         {person && <label className="toggle"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />每個人只看到「{person.name}」是自己的</label>}
         {asked && now?.asked === asked && <Hint role="status">這樣設定，現在有 {now.count.toLocaleString()} 筆要處理{now.count ? '' : now.soon ? `，30 天內有 ${now.soon.toLocaleString()} 筆` : type === 'due' ? '，快到時才會出現' : type === 'low' ? '，不夠時才會出現' : ''}。</Hint>}
         {same && <Hint className="notice" role="status">「{same.name}」已經在提醒這個日期，會直接改它。<button type="button" className="link" onClick={() => setAnother(true)}>另外建立一個</button></Hint>}
+        {stop.error && <p className="error" role="alert">{stop.error}</p>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
+          {same && <button type="button" className="danger-text" disabled={stop.busy} onClick={stop.run}>不要再提醒了</button>}
           <button type="button" onClick={onClose}>取消</button>
           <button className="primary" disabled={busy || !valid}>{same ? '改好了' : '開始提醒'}</button>
         </div>
