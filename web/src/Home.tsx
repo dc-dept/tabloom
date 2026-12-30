@@ -10,20 +10,21 @@ import { SproutCard } from './Sprout.tsx'
 import { Tryouts } from './Templates.tsx'
 import { Today, todayText, useToday } from './Today.tsx'
 import { clock, useApi } from './api.ts'
+import { usePhone } from './phone.ts'
 
 const day = new Intl.DateTimeFormat('zh-TW', { month: 'long', day: 'numeric', weekday: 'long' })
 /** 常用的表列幾張；其他的在左邊的清單。 */
 const TABLES = 6
 
 /** 一打開就看到的：要做的事、常用的表、常問的問題和看過的資料。都是照本人平常用的排，不用設定。 */
-export function Home({ adder, db, tables, opened, viewOf, duties, week, asking, replies, onReplies, voices, onVoices, onTable, onTodo, onPeople, onFind, onAsk, onTry, onSprout, practice }: {
+export function Home({ adder, archived, db, tables, opened, viewOf, duties, week, asking, replies, onReplies, voices, onVoices, onTable, onTodo, onPeople, onFind, onAsk, onTry, onSprout, practice }: {
   /** 動手練習的入口；全部練完或不能建立表格的人沒有。 */ practice?: ReactNode
-  /** 新增表格的選單。 */ adder?: ReactNode; db: string; tables: Table[]; /** 打開過的表，剛看過的在前面。 */ opened: Table[]; /** 這張表上次停在哪個畫面。 */ viewOf: (t: Table) => string | undefined
+  /** 新增表格的選單。 */ adder?: ReactNode; db: string; tables: Table[]; /** 收進封存區的表。 */ archived: Table[]; /** 打開過的表，剛看過的在前面。 */ opened: Table[]; /** 這張表上次停在哪個畫面。 */ viewOf: (t: Table) => string | undefined
   onSprout: () => void; duties: Duty[]; /** 上週的整理，還沒看過才有。 */ week: string | null; /** 有幾個人申請使用；只有管理者看得到。 */ asking: number; onPeople: () => void
   /** 自己提的意見有幾則新回覆。 */ replies: number; onReplies: () => void; /** 還沒回覆的意見有幾則；只有系統管理員看得到。 */ voices: number; onVoices: () => void
   onTable: (t: Table) => void; onTodo: () => void; onFind: (text: string) => void; onAsk: (q: SavedQuestion) => void; /** 不能建立表格的人沒有。 */ onTry?: (what: string) => void
 }) {
-  const [text, setText] = useState('')
+  const [text, setText] = useState(''), phone = usePhone()
   const wrong = toFix(useReports()).length, waiting = useWaiting(), approving = toApprove(waiting.list), back = waiting.list.filter((p) => p.mine && p.state === 'refused' && !waiting.seen.includes(p.id)).length
   // 有人在等的排最前面。
   const waits = approving.length > 0 || asking > 0 || back > 0 || replies > 0 || voices > 0
@@ -70,6 +71,10 @@ export function Home({ adder, db, tables, opened, viewOf, duties, week, asking, 
             return <button key={t.name} onClick={() => onTable(t)}><strong className="ellipsis">{t.name}</strong><span className="hint ellipsis">{view?.name ?? t.note ?? t.fields.filter((f) => f.name !== t.labelField && !f.primaryKey).slice(0, 4).map((f) => f.name).join('、')}</span></button>
           })}</div>
           {adder}
+          {/* 電腦的封存區在左邊的清單裡；手機看不到左邊，沒有這一行會以為表不見了。 */}
+          {phone && archived.length > 0 && <details className="home-shelf"><summary>封存區（{archived.length} 張）</summary>
+            <div className="home-tables">{archived.map((t) => <button key={t.name} onClick={() => onTable(t)}><strong className="ellipsis">{t.name}</strong><span className="hint">只能看，隨時可以拿回來</span></button>)}</div>
+          </details>}
         </section>
         <HomeReaders db={db} />
         <Questions tables={tables} onAsk={onAsk} />

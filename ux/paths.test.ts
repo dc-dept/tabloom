@@ -21,7 +21,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.getByRole('button', { name: '訂閱', exact: true }))
     await p.click('別人改了就通知我')
     const mail = p.page.getByLabel('「客戶」要不要寄信')
-    await mail.selectOption({ label: '也寄信，一小時最多一封' }); p.steps++
+    await mail.selectOption({ label: '提醒之外也寄信，一小時最多一封' }); p.steps++
     await p.page.waitForFunction(() => !document.querySelector<HTMLSelectElement>('dialog .watch select')?.disabled)
   },
   async 登記新買的儀器(p) {
@@ -828,7 +828,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.slide(head('說明').locator('.resizer'), head('說明').locator('.resizer'), 120)
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-layout.png` })
     // 重新整理後還在。
-    await expect.poll(async () => { await p.page.reload(); return (await head('說明').boundingBox())?.width }).toBeGreaterThan(260)
+    await expect.poll(async () => { await p.page.reload(); return (await head('說明').boundingBox())?.width }, { timeout: 5000 }).toBeGreaterThan(260)
   },
   async 一人多專長(p) {
     await p.click('＋ 新增欄位'); await p.type('在意'); await p.choose('類型', '複選（可以挑好幾個選項）')
@@ -974,7 +974,9 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 同事貼上成新表(p) {
     await p.click('＋ 新增表格'); await p.click('貼上資料'); await p.press('Control+v')
-    await p.page.getByText('這個資料庫的同事都看得到新表').waitFor()
+    // 先當草稿；選了正式，才說誰看得到。
+    await p.page.locator('.stage-pick').getByText('正式', { exact: true }).click(); await p.page.getByText('這個資料庫的同事都看得到新表').waitFor()
+    await p.page.locator('.stage-pick').getByText('草稿', { exact: true }).click()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-colleague.png` })
     await p.click(p.page.getByLabel('新表的名稱')); await p.type('社團')
     await p.click('建立並放入 3 筆')
@@ -5712,7 +5714,8 @@ test('鑰匙借用：打字選好按 Tab 不會不見；還沒還的不能再借
     await page.getByText('共 4 筆').waitFor()
     // 還了以後別人借走，再復原就會撞到；要說清楚這一步沒有成功。
     await world.pool.query(`update public."鑰匙借用" set "借出日" = '2026-12-28' where id = 4`)
-    await page.locator('[data-cell="3-3"]').dblclick(); await page.keyboard.type('2026-12-29'); await page.keyboard.press('Enter')
+    // 格子裡可能已經出現「今天歸還」，點旁邊空的地方才不會先填了今天。
+    await page.locator('[data-cell="3-3"]').dblclick({ position: { x: 3, y: 3 } }); await page.keyboard.type('2026-12-29'); await page.keyboard.press('Enter')
     await expect.poll(async () => (await world.pool.query(`select from public."鑰匙借用" where id = 4 and "歸還日" is not null`)).rowCount).toBe(1)
     await world.call('POST', '/tables/鑰匙借用/rows', { values: { 鑰匙: '機房', 借用人: 'z', 借出日: '2026-12-29' } })
     await page.getByRole('button', { name: '↶ 復原' }).click()
@@ -8109,7 +8112,7 @@ test('刪除欄位前先看到誰在用，先通知同事；同事在提醒裡�
     await box.getByRole('button', { name: '先通知他們' }).click()
     await box.getByLabel(/哪一天改/).fill('2027-01-09'); await box.getByLabel(/想說的話/).fill('以後看「規模」'); await shot('tell')
     await box.getByRole('button', { name: /^通知同事/ }).click()
-    await box.getByText(/通知過同事/).waitFor(); await shot('told')
+    await box.getByText(/已通知同事/).waitFor(); await shot('told')
     await box.getByRole('button', { name: '取消' }).click()
     expect((await world.call('GET', '/tables')).tables.find((t: { name: string }) => t.name === '客戶').fields.map((f: { name: string }) => f.name)).toContain('產業')
 

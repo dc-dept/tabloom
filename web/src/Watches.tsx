@@ -8,7 +8,7 @@ import { count, WeekCard } from './Weekly.tsx'
 
 /** 訂閱變了，左側的通知與別處的按鈕要跟著重讀。 */
 export const WATCHED = 'tabloom:watched'
-const MAILS: Record<WatchMail, string> = { no: '只在 tabloom 通知', soon: '也寄信，一小時最多一封', day: '也寄信，每天早上一封' }
+const MAILS: Record<WatchMail, string> = { no: '放在首頁的「提醒」', soon: '提醒之外也寄信，一小時最多一封', day: '提醒之外也寄信，每天早上一封' }
 
 /** 左側與首頁的那一行：同一張表不管改了幾次，都只有一則。 */
 export function watchText({ table, row, label, news, sign }: WatchNews) {

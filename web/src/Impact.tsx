@@ -90,7 +90,7 @@ export function Told({ table, field, impact, onWithdrawn }: { table: string; fie
   const api = useApi(), { plan } = impact
   const { error, busy, run } = useAction(async () => { await api.unplanField(table, field) }, onWithdrawn)
   if (!plan) return null
-  return <p className="notice" role="status"><strong>{new Date(plan.at).toLocaleDateString('zh-TW')} 通知過同事（{aboutText(plan.people)}）：</strong>{planText({ ...plan, table, field, done: false })}。<button type="button" className="link" disabled={busy} onClick={run}>不改了，收回通知</button>{error && <span className="error" role="alert"> {error}</span>}</p>
+  return <p className="notice" role="status"><strong>✓ 已通知同事（{aboutText(plan.people)}，{new Date(plan.at).toLocaleDateString('zh-TW')}）：</strong>{planText({ ...plan, table, field, done: false })}。<button type="button" className="link" disabled={busy} onClick={run}>不改了，收回通知</button>{error && <span className="error" role="alert"> {error}</span>}</p>
 }
 
 /** 編輯欄位時，改名或換類型會影響到誰；沒有就什麼都不顯示。 */

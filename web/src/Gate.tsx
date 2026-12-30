@@ -269,7 +269,8 @@ export function GateDialog({ table, field, onClose, onDone }: { table: Table; /*
     <Dialog use="gate" title={`「${table.name}」的修改要不要先經過同意`} onClose={onClose}>
       <form className="gate-form" onSubmit={(e) => { e.preventDefault(); save.run() }}>
         <Hint>要同意的修改會先送給負責人，表上維持原本的內容，同意後才會換。貼上、匯入、表單、AI 和其他程式都一樣。</Hint>
-        <fieldset className="rule-kinds"><legend>哪些修改要先同意</legend>
+        {/* 還沒讀到原本的設定就先選，讀到時會被蓋掉。 */}
+        <fieldset className="rule-kinds" disabled={!setup}><legend>哪些修改要先同意</legend>
           {setup?.config && <label className="toggle"><input type="radio" name="gate" checked={off} onChange={() => set({ off: true })} />都不用，直接生效</label>}
           <label className="toggle"><input type="radio" name="gate" checked={!off && !some} onChange={() => set({ off: false, fields: 'all' })} />每一欄都要</label>
           <label className="toggle"><input type="radio" name="gate" checked={!off && some} onChange={() => set({ off: false, fields: some ? fields : [] })} />只有這幾欄</label>

@@ -2129,6 +2129,7 @@ th:has(+ .add) > .resizer { right: 0; }
 }
 .time-how { margin: 0; }
 .home-tables { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); } .home h2 { margin-bottom: 10px; }
+.home-shelf { margin-top: 12px; } .home-shelf summary { padding: 10px 0; color: var(--muted); cursor: pointer; }
 .inline.or { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
 .grid td .ellipsis, .grid td > span { text-overflow: ellipsis; }
 @media (max-width: 760px) {

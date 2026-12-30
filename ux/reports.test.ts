@@ -23,6 +23,7 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：同事說這筆�
   }
   try {
     await openRow(seer, 'EQ-101')
+    await shot(seer, '0-打開')
     await seer.getByRole('button', { name: '這筆有錯' }).click()
     await shot(seer, '1-挑欄位')
     await seer.getByRole('group', { name: '哪一欄不對？' }).getByRole('button', { name: '保管人' }).click()
