@@ -72,14 +72,14 @@ export function TellThem({ table, field, impact, action, to, onDone, onBack }: {
   const { error, busy, run } = useAction(async () => { await api.planField(table, field, { action, ...(to && { to }), ...(on && { on }), ...(note.trim() && { note }) }) }, onDone)
   return (
     <form onSubmit={(e) => { e.preventDefault(); e.stopPropagation(); run() }}>
-      <Hint>{`通知會出現在他們左邊的「提醒」。會收到的是最近 30 天打開過這張表的、自己的畫面用到的，以及自己的 AI 讀得到的同事。看不到這一欄的人不會收到。`}</Hint>
+      <Hint>{`通知會出現在他們左邊的「要處理的」。訂閱這張表或最近 30 天打開過的同事會收到。自己的畫面或 AI 用到的也會。看不到這一欄的人不會收到。`}</Hint>
       <label>哪一天改（可以不填）<input type="date" min={clock().today} value={on} onChange={(e) => setOn(e.target.value)} /></label>
       <label>想說的話（可以不填）<textarea rows={2} maxLength={MAX_PLAN_NOTE} value={note} placeholder="例如：以後請看「保管單位」" onChange={(e) => setNote(e.target.value)} /></label>
       <p className="notice" aria-label="他們會看到">{planText({ action, table, field, done: false, ...(to && { to }), ...(on && { on }) })}{note.trim() && `：${note.trim()}`}</p>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions">
         <button type="button" onClick={onBack}>返回</button>
-        <button className="primary" disabled={busy}>通知同事（{aboutText(impact.people)}）</button>
+        <button className="primary" disabled={busy}>通知最近看過的同事（{aboutText(impact.people)}）</button>
       </div>
     </form>
   )
@@ -90,7 +90,7 @@ export function Told({ table, field, impact, onWithdrawn }: { table: string; fie
   const api = useApi(), { plan } = impact
   const { error, busy, run } = useAction(async () => { await api.unplanField(table, field) }, onWithdrawn)
   if (!plan) return null
-  return <p className="notice" role="status"><strong>{new Date(plan.at).toLocaleDateString('zh-TW')} 通知過同事（{aboutText(plan.people)}）：</strong>{planText({ ...plan, table, field, done: false })}。<button type="button" className="link" disabled={busy} onClick={run}>不改了，收回通知</button>{error && <span className="error" role="alert"> {error}</span>}</p>
+  return <p className="notice" role="status"><strong>✓ 已通知同事（{aboutText(plan.people)}，{new Date(plan.at).toLocaleDateString('zh-TW')}）：</strong>{planText({ ...plan, table, field, done: false })}。<button type="button" className="link" disabled={busy} onClick={run}>不改了，收回通知</button>{error && <span className="error" role="alert"> {error}</span>}</p>
 }
 
 /** 編輯欄位時，改名或換類型會影響到誰；沒有就什麼都不顯示。 */

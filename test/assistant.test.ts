@@ -107,7 +107,7 @@ test('停用帳號或重設密碼時，金鑰與等確認的修改一起消失�
 
 test('只勾查詢時不能修改；硬要呼叫也不行，取消勾選馬上生效', async () => {
   const token = await newKey('editor', { write: false })
-  expect((await rpc(token, 'tools/list')).tools.map((t: { name: string }) => t.name)).toEqual(['list_tables', 'query_table', 'get_row', 'list_changes'])
+  expect((await rpc(token, 'tools/list')).tools.map((t: { name: string }) => t.name)).toEqual(['list_tables', 'query_table', 'get_row', 'list_changes', 'check_answer', 'tell_keeper'])
   const add = { rows: [row({ 品名: '滑鼠' })] }
   expect(await tool(token, 'add_rows', { table: '訂單', ...add })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('不能做這件事') }] })
   expect((await v1(token, 'POST', '/tables/訂單/rows', add)).status).toBe(403)
@@ -221,6 +221,24 @@ test('看不到的那幾筆改不到、連不到，說明也不透露', async ()
   expect(taken.status).toBe(409)
   expect(taken.body.error).not.toMatch(/完成|薪/)
   expect(await all()).toHaveLength(2)
+})
+
+test('沒有勾選、本人看不到、根本沒有的表，說的是同一句，並說去哪裡開放', async () => {
+  await ok('PUT', at('members', ids.editor!, 'limits', '客戶'), { match: 'all', filters: [], hidden: true })
+  const token = await newKey('editor', { tables: ['訂單'], create: true })
+  const uses: [string, (table: string) => object][] = [
+    ['query_table', (table) => ({ table })], ['get_row', (table) => ({ table, id: '1' })], ['list_changes', (table) => ({ table, from: DAY })], ['list_doubts', (table) => ({ table })],
+    ['add_rows', (table) => ({ table, rows: [row({ 名稱: 'x' })] })], ['update_rows', (table) => ({ table, rows: [{ id: '1', ...row({ 名稱: 'x' }) }] })],
+    ['suggest_fixes', (table) => ({ table, suggestions: [{ item: 'x', do: 'ask', basis: 'x' }] })], ['tell_keeper', (table) => ({ about: 'missing', table, note: '統一編號' })],
+    ['create_table', (linkTable) => ({ name: '新的', fields: [{ name: '連', kind: 'link', linkTable }] })],
+  ]
+  for (const [name, args] of uses) {
+    // 薪資：本人看得到但沒勾選；客戶：本人看不到；倉庫：沒有這張表。
+    const [closed, unseen, none] = await Promise.all(['薪資', '客戶', '倉庫'].map(async (table) => { const r = await tool(token, name, args(table)); return [!!r.isError, (r.content[0].text as string).replaceAll(table, '某表')] }))
+    expect(closed, name).toEqual([true, expect.stringContaining('沒有開放給這把金鑰。可以查的有：訂單。如果本人在 tabloom 看得到這張表，請他到「讓我的 AI 幫忙」勾選它')])
+    expect(unseen, name).toEqual(closed)
+    expect(none, name).toEqual(closed)
+  }
 })
 
 const many = (n: number, from = 0) => Array.from({ length: n }, (_, i) => row({ 品名: `第 ${from + i} 項` }))
@@ -418,14 +436,14 @@ test('建立新表：本人要能建，連結只能連到選好的表格，新�
   const same = async (name: string) => (await tool(token, 'create_table', { name, fields })).content[0].text
   expect(await same('薪資')).toBe(await same('訂單'))
   const made = await tool(token, 'create_table', { name: '活動', fields })
-  expect(made.structuredContent).toMatchObject({ table: '活動', message: expect.stringContaining('同事也會看到') })
+  expect(made.structuredContent).toMatchObject({ table: '活動', message: expect.stringContaining('先是草稿') })
   // 新表馬上可以用，由本人負責，紀錄也留著。
   expect((await tool(token, 'add_rows', { table: '活動', rows: [row({ 名稱: '尾牙', 等級: '高', 客戶: '山海' })] })).structuredContent.state).toBe('done')
   const tables = (await ok<{ tables: Table[] }>('GET', at('tables'), undefined, 'maker')).tables
   expect(tables.find((t) => t.name === '活動')!.can.alter).toBe(true)
   expect((await mine('maker')).changes.map((c) => [c.action, c.table, c.undoable])).toEqual([['insert', '活動', true], ['create', '活動', false]])
-  for (let i = 0; i < 4; i++) expect((await tool(token, 'create_table', { name: `活動${i}`, fields })).isError).toBeUndefined()
-  expect((await v1(token, 'POST', '/tables', { name: '太多', fields })).status).toBe(429)
+  for (let i = 0; i < 4; i++) expect((await tool(token, 'create_table', { name: `活動${i}`, fields, evenIfSimilar: true })).isError).toBeUndefined()
+  expect((await v1(token, 'POST', '/tables', { name: '太多', fields, evenIfSimilar: true })).status).toBe(429)
   // 權限變小後，勾過的也不能用。
   await pool.query(`update tabloom.key_changes set at = now() - interval '2 hours'`)
   await ok('PATCH', at('members', ids.maker!), { access: 'view' })
@@ -562,7 +580,7 @@ test('AI 看「要處理的」：只能提建議，要有依據；別人看不�
   // 看不到依據的那一筆之後，抄了內容的整個建議都不給；有錯的那一筆看不到時也是。
   await advise({ ...price, see: [{ table: '採購', id: bill }] })
   await ok('PUT', at('members', ids.editor!, 'limits', '採購'), { match: 'all', filters: [{ field: '金額', op: 'is', value: '1' }] })
-  expect((await mineNow()).map((s) => s.field)).toEqual([undefined, '編號'])
+  expect((await mineNow()).map((s) => s.field).toSorted()).toEqual(['編號', undefined])
   await ok('PUT', at('members', ids.editor!, 'limits', '設備'), { match: 'all', filters: [{ field: '編號', op: 'is', value: 'EQ-00029' }] })
   expect(await mineNow()).toEqual([])
   // 只能看的金鑰、公用的金鑰、只能看的人，都不能用。
@@ -650,7 +668,7 @@ test('時間要寫時區；沒有查到時不說沒有改過；公用的金鑰�
   await change('訂單', { update: [{ id: first, values: { 薪等: wang!.id } }] })
   expect(JSON.stringify((await ask({ from: DAY, field: undefined })).body)).not.toMatch(/薪|王小明/)
   const { token: shared } = await ok('POST', at('keys'), { name: '公用', tables: ['訂單'] })
-  expect([(await v1(shared, 'POST', '/tables/訂單/changes', { from: DAY })).status, (await rpc(shared, 'tools/list')).tools.length]).toEqual([403, 3])
+  expect([(await v1(shared, 'POST', '/tables/訂單/changes', { from: DAY })).status, (await rpc(shared, 'tools/list')).tools.length]).toEqual([403, 4])
   expect(await tool(shared, 'list_changes', { table: '訂單', from: DAY })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('只能查現在的內容') }] })
 })
 

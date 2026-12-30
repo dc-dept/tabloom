@@ -86,7 +86,7 @@ export class Playground {
 
   async plan(): Promise<PlaygroundPlan> {
     const d = await this.#found()
-    return { tables: await this.#databases.tableNames(d.id, d.owner), manager: d.manager, before: await this.#databases.before(d.id) !== null }
+    return { tables: (await this.#databases.tableList(d.id, d.owner)).map((t) => t.name), manager: d.manager, before: await this.#databases.before(d.id) !== null }
   }
 
   /** 先在旁邊建好新的，再一次換上；失敗時大家正在用的完全不變。seen 是按的人看到會清掉的表格。 */

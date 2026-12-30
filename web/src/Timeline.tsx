@@ -90,6 +90,8 @@ export function Timeline(props: LayoutProps) {
   useEffect(() => { setTouched('') }, [query.version])
   const dragged = useRef(false)
   const box = useRef<HTMLDivElement>(null), tools = useRef<HTMLDivElement>(null)
+  // 上面的說明很多、畫面又矮時，圖至少留這麼高，放不下就捲動。
+  useLayoutEffect(() => { const el = box.current; if (el) el.style.minHeight = `${Math.min(phone ? 320 : 260, el.scrollHeight + 2)}px` })
   const [room, setRoom] = useState(0)
   useLayoutEffect(() => {
     const see = new ResizeObserver(([e]) => { if (e!.contentRect.width > 0) setRoom(Math.floor(e!.contentRect.width)) })
@@ -631,7 +633,6 @@ export function Timeline(props: LayoutProps) {
         {page && !whole && <p className="notice warn">日期跨得太久，只畫出 {slashed(origin)} 到 {slashed(dayKey(to))}。用篩選縮小範圍，就能看到其他的。</p>}
         {page && !bars.length && <Hint>還沒有資料填了「{by.name}」。{canAdd && !phone && '在下面按住拖出一條，就是第一件事。'}</Hint>}
         {said && <p className="notice warn" role="status">{said}</p>}
-        {phone && table.can.update && !!onEdit && bars.length > 0 && <Hint>{canMove ? '點一下改內容，按住可以拖' : '點一下改內容'}。</Hint>}{phone && table.can.insert && bars.length > 0 && <button className="link" onClick={() => onAdd({})}>＋ 新增一筆</button>}
         {compared && (
           <ul className="time-compared" role="status" aria-label="和原定計畫比">
             <li><i className="time-plan-key" aria-hidden />原定</li>
@@ -639,24 +640,24 @@ export function Timeline(props: LayoutProps) {
           </ul>
         )}
         {clashes.length > 0 && (
-          <div className="notice warn clashes" role="status">
-            <strong>有 {clashes.length} 處時間重疊</strong>
+          <details className="notice warn clashes" role="status" open={innerHeight > 700 && !phone}>
+            <summary><strong>有 {clashes.length} 處時間重疊</strong></summary>
             <ul>{clashes.slice(0, 5).map((c) => (
               <li key={`${c.who} ${c.a.row.id} ${c.b.row.id}`}><button className="link" title="在圖上找到這幾天" onClick={() => showDay(c.start)}>{c.who}：「{rowTitle(table, c.a.row)}」和「{rowTitle(table, c.b.row)}」，{slashed(c.start)}{c.end !== c.start && ` 到 ${slashed(c.end)}`}</button></li>
             ))}</ul>
             {clashes.length > 5 && <span>還有 {clashes.length - 5} 處，圖上用紅色標出來。</span>}
-          </div>
+          </details>
         )}
         {early.length > 0 && (
-          <div className="notice warn clashes" role="status">
-            <strong>有 {early.length} 件在前面做完之前就開始</strong>
+          <details className="notice warn clashes" role="status" open={innerHeight > 700 && !phone}>
+            <summary><strong>有 {early.length} 件在前面做完之前就開始</strong></summary>
             <ul>{early.slice(0, 5).map(({ b, p }) => <li key={`${b.row.id} ${p.row.id}`}><button className="link" title="在圖上找到這幾天" onClick={() => showDay(b.start)}>「{rowTitle(table, b.row)}」{slashed(b.start)} 開始，但「{rowTitle(table, p.row)}」{slashed(p.end)} 才做完</button></li>)}</ul>
             {canMove && !end?.readonly && onEdit && <button onClick={() => whenFresh(early.flatMap(({ b, p }) => [b.row.id!, p.row.id!]), '再按一次', () => {
               const extra = pushed(newDays(early.map(({ p }) => p), 0))
               // 前面的自己也要等別件時，它也可能需要往後。
               void onEdit(table, { update: extraMoves(extra) }, `已把${listed([...extra.values()].map((x) => rowTitle(table, x.bar.row)))}往後排，接在前面做完之後`)
             })}>都往後排，接在前面做完之後</button>}
-          </div>
+          </details>
         )}
         {held && <div className="held card" ref={ghost} aria-hidden><strong>{rowTitle(table, held.row)}</strong><span className="hint">{moving?.start ? `放開就改成 ${newSpan(held, moving.start, moving.end).split(' 到 ').map((d) => dayName(d.replaceAll('/', '-'))).join('到 ')}，${moving.start > 0 ? '延後' : '提前'} ${Math.abs(moving.start)} 天` : '左右拖，就能改日期'}</span></div>}
         {(bars.length > 0 || page && canAdd && !phone) && (
@@ -737,6 +738,7 @@ export function Timeline(props: LayoutProps) {
             </div>
           </div>
         )}
+        {phone && table.can.update && !!onEdit && bars.length > 0 && <Hint>{canMove ? '點一下改內容，按住可以拖' : '點一下改內容'}。</Hint>}{phone && table.can.insert && bars.length > 0 && <button className="link" onClick={() => onAdd({})}>＋ 新增一筆</button>}
         {canMove && !phone && !props.paper && bars.length > 0 && <Hint className="hint time-how">{canMove && !phone && titling ? '點一下打名稱，拖曳改日期。' : (canStretch ? '拖曳改日期，點一下改內容。拉兩端可以改長短。' + (canJoin ? '把右邊的小圓點拖到另一條，就是「那一件要等這件做完」。' : '') : '拖曳就能改日期。')}</Hint>}
         <div className="chart-tools">
           {page && <span className="hint">共 {page.total.toLocaleString()} 筆。</span>}

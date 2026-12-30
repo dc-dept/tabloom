@@ -12,6 +12,7 @@ import { follows } from '../../shared/wide.ts'
 import { Editable } from './Editable.tsx'
 import { Grid, type WideGrid } from './Grid.tsx'
 import { Again, type LayoutProps } from './layout.ts'
+import { useOrigin } from './origin.ts'
 import { usePhone } from './phone.ts'
 import { Roster } from './Roster.tsx'
 import { Dialog, Hint, ViewTools } from './ui.tsx'
@@ -43,7 +44,10 @@ export function axisText(f: Field, { key, label }: ChartKey, every: Every, all: 
 /** 正在看的這一頁，以及現在再讀一次。 */
 export function useWide(table: Table, { config, search, version, within }: LayoutProps['query'], wide: WideConfig, more: { sheet?: string | null; at?: string; offset: number; limit?: number }) {
   const api = useApi(), again = useContext(Again)
-  const [page, setPage] = useState<WidePage | null>(null), [error, setError] = useState('')
+  const shape = JSON.stringify([wide.rows, wide.column, wide.cells, wide.every, wide.blocks, wide.sheet])
+  // 換了排法、新的還沒讀到時，舊的那一頁欄和列都對不上，不能拿來畫。
+  const [held, setHeld] = useState<{ shape: string; page: WidePage } | null>(null), [error, setError] = useState('')
+  const page = held?.shape === shape ? held.page : null, setPage = (p: WidePage) => setHeld({ shape, page: p })
   const { match, filters } = config
   const body = JSON.stringify({ match, filters, within, search, wide, limit: PAGE, ...more })
   const read = useCallback(() => api.wide(table.name, JSON.parse(body)), [api, table.name, body])
@@ -171,15 +175,16 @@ function Sheet(props: SheetProps) {
   }) : ['text', 'number', 'person'].includes(column.kind) || column.kind === 'link' && (page.columns.length >= 200 || !!wide.only) ? () => setAsking('column') : null
   const nextName = isDay(column) && !span && columnKeys.some((k) => k) ? (() => { const key = nextKey(columnKeys.filter((k) => k !== null).at(-1)!, every); return `＋ ${axisText(column, { key, label: null }, every, [...columnKeys, key])}` })() : '＋ 加一欄'
 
+  const origin = useOrigin()
   /** 下載現在排好的樣子，不是一筆一筆。 */
   const download = async () => {
     if (!page) return
-    const lines: WidePage['lines'] = []
+    const lines: WidePage['lines'] = [], { match, filters } = props.query.config, from = await origin(table, { view: { name: props.name }, condition: { match, filters }, search: props.query.search })
     for (let o = 0; o < page.total; o += 500) lines.push(...(await api.wide(table.name, { ...JSON.parse(body), limit: 500, offset: o })).lines)
     const sums = wide.sums ? cells.filter(canSum) : [], name = (c: ChartKey, f: Field) => `${axisText(column, c, every, columnKeys)}${cells.length > 1 ? `・${f.name}` : ''}`
     const head = [...leads.map((f) => f.name), ...page.columns.flatMap((c) => cells.map((f) => name(c, f))), ...sums.map((f) => (sums.length > 1 ? `合計・${f.name}` : '合計'))]
     const kinds = [...leads.map(() => 'text' as const), ...page.columns.flatMap(() => cells.map((f) => (f.kind === 'number' ? 'number' as const : 'text' as const))), ...sums.map(() => 'number' as const)]
-    saveSheet(`${table.name} - ${props.name}`, kinds, [head, ...lines.map((l) => [...l.keys.map((k, i) => axisText(leads[i]!, k, every, [k.key, null])), ...l.cells.flatMap((c) => cells.map((f) => textOf(f, c, copyText))), ...sums.map((f) => l.sums[f.name] ?? '')])])
+    saveSheet(`${table.name} - ${props.name}`, kinds, [head, ...lines.map((l) => [...l.keys.map((k, i) => axisText(leads[i]!, k, every, [k.key, null])), ...l.cells.flatMap((c) => cells.map((f) => textOf(f, c, copyText))), ...sums.map((f) => l.sums[f.name] ?? '')])], from)
   }
 
   const tools = <div className="chart-tools">
@@ -215,7 +220,7 @@ function Sheet(props: SheetProps) {
       {page && page.left > 0 && <Hint className="hint wide-left">還有 {page.left} 欄太多了沒有列出來，請用篩選縮小範圍。</Hint>}
       {asking && page && <KeyDialog field={asking === 'row' ? leads[0]! : column} column={asking === 'column'} onClose={() => setAsking(null)} onDone={(k) => {
         setAsking(null)
-        if (asking === 'row') setNewLines((l) => [...l, [k, ...leads.slice(1).map(() => ({ key: null, label: null }))]])
+        if (asking === 'row') setNewLines((l) => [...l, [isDay(leads[0]!) && k.key ? { ...k, key: periodKey(k.key.slice(0, 10), every) } : k, ...leads.slice(1).map(() => ({ key: null, label: null }))]])
         else setNewColumns((c) => [...c, k])
       }} />}
     </div>
@@ -411,7 +416,7 @@ function Cells({ table, wide, parts, page, columns, columnKeys, every, newLines,
         arrangement={{ widths: grown, totals }} onArrange={(a) => { if (a.widths) onWidths?.({ ...widths, ...Object.fromEntries(Object.entries(a.widths).flatMap(([k, w]) => (grown[k] !== w ? [[sizeOf(byName.get(k)!), w]] : []))) }) }}
         onSave={save} onClear={clear} onPaste={paste} onAddField={() => addColumn?.()} onError={(m) => onTrouble?.(m)} onFixed={(f) => { const text = why(lines[0], f); if (text) onTrouble?.(text) }} onOpen={nothing} onAdd={nothing}
         onToggleGroup={nothing} onMoveField={nothing} onCheck={nothing} onCheckAll={null} onSettle={nothing} onDuplicate={nothing} onContinue={null} onDelete={nothing} onEditField={nothing} onBring={null} onDeleteField={nothing} onGain={nothing}
-        onSort={nothing} onReplace={null} onPart={null} onChangeAll={null} onFilter={nothing} onGroup={nothing} onHide={nothing} onLook={null} onMark={null} onRules={null} onNote={null} onGate={null} onConnect={null} onRelease={null} onSplit={null} onSpread={null} onNextCell={null} onUnspread={null} />
+        onSort={nothing} onReplace={null} onPart={null} onChangeAll={null} onFilter={nothing} onGroup={nothing} onHide={nothing} onLook={null} onMark={null} onRules={null} onNote={null} onGate={null} onConnect={null} onRelease={null} onSplit={null} onSpread={null} onHowMade={null} onMade={null} onNextCell={null} onUnspread={null} />
     </AddOption>
   )
 }

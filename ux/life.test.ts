@@ -131,6 +131,39 @@ test('負責人的帳號停用後，系統管理員能複製訊息給代理人',
   } finally { await world.close() }
 })
 
+test('平台總覽的三張圖：有人管、有人用、問題有解決', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await LIFE.find((t) => t.id === '看整個平台')!.before!(world.call, world.pool)
+    const open = async (phone: boolean) => {
+      const page = await world.open(browser, { phone })
+      page.setDefaultTimeout(5000)
+      await page.goto(`${world.origin}/#platform`); await page.reload()
+      await page.getByRole('heading', { name: '有沒有發揮作用' }).waitFor()
+      return page
+    }
+    // 剛開始什麼都還沒有時，說清楚還沒有，不畫空的圖。
+    await world.pool.query('delete from tabloom.weekly')
+    const empty = await open(false), says = empty.locator('.success')
+    await says.getByText('最近 30 天沒有改好的「這筆有錯」。').waitFor()
+    if (process.env.SHOT) await says.screenshot({ path: `${process.env.SHOT}-success-empty.png` })
+
+    await world.pool.query(`update tabloom.sizes set facts = facts || '{"care": {"all": 12, "sure": 7, "alone": 1}}'`)
+    await world.pool.query(`insert into tabloom.weekly select date_trunc('week', current_date)::date - 7 * i, n from unnest(array[21, 34, 31, 26, 18, 3, 9]) with ordinality x(n, o), lateral (select o::int - 1 as i) y on conflict (week) do update set people = excluded.people`)
+    await world.pool.query(`insert into tabloom.reports (database_id, table_name, row_id, user_id, note, at, done_at, how)
+      select d.id, 'x', '1', d.owner_id, '', now() - a * interval '1 day', now() - b * interval '1 day', case when b is not null then 'done' end from (select * from tabloom.databases order by id limit 1) d, (values (3, 2.8), (4, 3.5), (6, 4), (9, 7), (12, 9.5), (15, 10), (28, 14), (5, null), (2, null)) x(a, b)`)
+    for (const phone of [false, true]) {
+      const page = await open(phone), box = page.locator('.success')
+      if (process.env.SHOT) { await box.screenshot({ path: `${process.env.SHOT}-success-${phone}.png` }); await page.emulateMedia({ colorScheme: 'dark' }); await box.screenshot({ path: `${process.env.SHOT}-success-${phone}-dark.png` }) }
+      const said = (name: string) => page.getByRole('article', { name }).innerText()
+      expect(await said('有人管')).toMatch(/58%[\s\S]*最近確認過\s*21 張[\s\S]*沒有負責人\s*3 張/)
+      expect(await said('有人用')).toMatch(/34\s*人上週回來用[\s\S]*<5/)
+      expect(await said('問題有解決')).toMatch(/2 天內\s*改好一半以上[\s\S]*還有 2 件沒處理，最久的等了 5 天/)
+      expect(await box.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    }
+  } finally { await world.close() }
+})
+
 test('平台總覽在電腦與手機上都不會超出畫面', { timeout: 60_000 }, async () => {
   const world = await newWorld()
   try {
@@ -186,6 +219,14 @@ test('很久沒人用的表先問負責的人；收進封存區後只能看，�
 
     const phone = await world.open(browser, { phone: true })
     phone.setDefaultTimeout(5000)
+    // 手機的首頁看不到左邊的清單，封存的表要在首頁就找得到。
+    await phone.getByRole('button', { name: '首頁' }).last().tap()
+    await phone.locator('.home').getByText('封存區（1 張）').tap()
+    await phone.locator('.home-shelf').getByRole('button', { name: /客戶/ }).tap()
+    await phone.getByText('只能看，不能改').waitFor()
+    await phone.goBack()
+    if (process.env.UX_SHOT) await phone.locator('.home-shelf').screenshot({ path: `${process.env.UX_SHOT}/idle-phone-home.png` })
+    await phone.getByRole('button', { name: '所有表格' }).tap()
     await phone.locator('.sidebar').getByRole('button', { name: '封存區' }).tap()
     if (process.env.UX_SHOT) await phone.screenshot({ path: `${process.env.UX_SHOT}/idle-phone-list.png` })
     await phone.locator('.sidebar').getByText('客戶', { exact: true }).tap()
@@ -193,5 +234,36 @@ test('很久沒人用的表先問負責的人；收進封存區後只能看，�
     if (process.env.UX_SHOT) await phone.screenshot({ path: `${process.env.UX_SHOT}/idle-phone.png` })
     await phone.getByRole('button', { name: '拿回來用' }).tap()
     await phone.getByText('只能看，不能改').waitFor({ state: 'detached' })
+  } finally { await world.close() }
+})
+
+test('使用狀況：做完不比打開多，貼告示、從範本開始與找所有表格都算得到', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    const page = await world.open(browser), dialog = page.locator('dialog')
+    page.setDefaultTimeout(8000)
+    // 同一次打開問三個問題，算做完一次。
+    await page.getByRole('button', { name: '問問看', exact: true }).click()
+    for (const text of ['設備有幾台', '借出中的設備', '設備有哪些']) {
+      const done = page.waitForResponse((r) => r.url().endsWith('/ask'))
+      await page.locator('.ask input').first().fill(text); await page.keyboard.press('Enter'); await done
+    }
+    await page.getByRole('button', { name: '找所有表格' }).first().click()
+    const found = page.waitForResponse((r) => r.url().endsWith('/find'))
+    await page.getByLabel('在所有表格裡找').fill('王'); await found
+    await page.getByRole('button', { name: '＋ 新增表格' }).click(); await page.getByRole('button', { name: '從範本開始' }).click()
+    await dialog.getByRole('button', { name: /專案聯絡人/ }).first().click()
+    await dialog.locator('button.primary').click()
+    await dialog.waitFor({ state: 'detached' })
+    await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    await page.getByText('更多 ⋯').first().click(); await page.getByRole('button', { name: /^在表上貼告示/ }).click()
+    await dialog.getByLabel('要讓大家知道什麼').fill('盤點中'); await dialog.getByRole('button', { name: '貼上告示' }).click()
+    await dialog.waitFor({ state: 'detached' })
+    await page.getByRole('button', { name: /你的帳號與設定/ }).click(); await page.getByRole('button', { name: '使用狀況' }).click()
+    const line = async (name: string) => (await dialog.getByRole('row', { name: new RegExp(`^${name}`) }).first().innerText()).split(/\s+/).slice(-3)
+    await dialog.getByRole('heading', { name: '打開後有沒有做完' }).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-usage.png` })
+    for (const name of ['問問看', '從範本開始', '在表上貼告示']) expect(await line(name), name).toEqual(['1', '1', '0'])
+    expect((await dialog.getByRole('row', { name: /^搜尋/ }).innerText()).split(/\s+/)).toEqual(['搜尋', '1', '0'])
   } finally { await world.close() }
 })

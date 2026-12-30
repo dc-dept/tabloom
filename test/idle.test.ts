@@ -106,8 +106,8 @@ test('先問負責的人，過了期限才收起來；有人在用的、被用�
 
 test('封存以後只能看，說得出怎麼拿回來；拿回來就和原本一樣', async () => {
   expect((await look('舊清單', viewer)).rows).toHaveLength(1)
-  await refused(403, /已經封存.*拿回來/, 'POST', at('/tables/舊清單/rows'), { values: { 名稱: '乙' } })
-  await refused(409, /已經封存/, 'POST', at('/tables/舊清單/fields'), { name: '備註', kind: 'text' })
+  await refused(409, /收進封存區了，只能看。要改請先拿回來/, 'POST', at('/tables/舊清單/rows'), { values: { 名稱: '乙' } })
+  await refused(409, /收進封存區了，只能看。要改請先拿回來/, 'POST', at('/tables/舊清單/fields'), { name: '備註', kind: 'text' })
   await refused(403, /只有建立/, 'PUT', at('/tables/舊清單/idle'), { to: 'restore' }, viewer)
   await refused(403, /只有建立/, 'PUT', at('/tables/舊清單/idle'), { to: 'restore' }, maker)
   // 資料庫裡什麼都沒有變，直接連線的程式照常。

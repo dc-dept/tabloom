@@ -124,18 +124,29 @@ async function search(db: Db, cat: Catalog, table: Table, terms: string[], match
   return { table: table.name, total: rows[0]!.n, rank: rows[0]!.rank, rows: await getRows(db, cat, table, rows.map((r) => r.id)), search: null }
 }
 
+/** 這張表現在有沒有一筆同時有這些字；和畫面上的搜尋一樣，只算看得到的。 */
+export async function holds(db: Db, cat: Catalog, table: Table, typed: string) {
+  const terms = [...new Set(searchTerms(typed.normalize('NFKC').trim()))], params = new Params()
+  const where = terms.map((term) => orAll(searchable(table).map((f) => searchSql(cat, table, f, term, params))))
+  if (!where.length || where.some((w) => w === null)) return false
+  const { rows: [r] } = await db.query<{ has: boolean }>(`select exists (select from ${cat.ref(table)} r where ${where.map((w) => `(${w})`).join(' and ')}) as has`, params.values)
+  return r!.has
+}
+
 const MENTION = 5
 /** 數字越小越像：整格都一樣、名稱以它開頭、名稱裡有、其他文字裡有，最後才是連到它的。 */
 function closeness(cat: Catalog, table: Table, terms: string[], params: Params) {
   const lower = (sql: string) => `lower(${sql})`
   const label = table.labelField === null ? null : cat.field(table, table.labelField)
   const name = label && lower(textExpr(cat, table, label))
-  const whole = params.add([terms.join(' '), ...terms].map((t) => t.toLowerCase()))
   // 內容在別張表的欄位要另外查，整格一樣也只是連過來，不算這一筆本身。
   const own = table.fields.filter((f) => f.kind === 'text' && !f.lookup && f !== label)
   const texts = table.fields.filter((f) => ['text', 'longtext', 'select'].includes(f.kind) && !f.lookup && f !== label)
+  // 只有連結、日期、數字的表格，下面幾種都沒有；沒用到的參數也不能帶著，資料庫會看不懂。
+  if (!name && !texts.length) return String(MENTION)
+  const whole = params.add([terms.join(' '), ...terms].map((t) => t.toLowerCase()))
   const any = params.add(terms.map((t) => likePattern(t.toLowerCase())))
-  return `case ${name ? `when ${name} = any(${whole}) then 0` : ''} ${own.length ? `when ${own.map((f) => `${lower(valueExpr(cat, table, f))} = any(${whole})`).join(' or ')} then 1` : ''}
+  return `case when false then ${MENTION} ${name ? `when ${name} = any(${whole}) then 0` : ''} ${own.length ? `when ${own.map((f) => `${lower(valueExpr(cat, table, f))} = any(${whole})`).join(' or ')} then 1` : ''}
     ${name ? `when ${name} like ${params.add(likePattern(terms[0]!.toLowerCase()).slice(1))} then 2 when ${name} like any(${any}) then 3` : ''} ${texts.length ? `when ${texts.map((f) => `${lower(valueExpr(cat, table, f))} like any(${any})`).join(' or ')} then 4` : ''} else ${MENTION} end`
 }
 

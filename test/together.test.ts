@@ -108,6 +108,90 @@ test('分開從最近刪除救回時，先救哪一邊都接得回來', async ()
   }
 })
 
+const rescue = async (names: string[], who?: Who, table = '設備') => {
+  const kept = await ok<DeletedRow[]>('GET', url('tables', table, 'trash'), undefined, who)
+  return change({ restore: names.map((n) => kept.find((r) => r.label === n)!.id), whole: true }, who, table)
+}
+
+test('從最近刪除救回一筆，當時一起刪的也回來，並說出是哪幾筆；能復原也能重做', async () => {
+  await change({ remove: [相機], also: [{ table: '借用', remove: [甲, 乙] }] })
+  const done = await rescue(['相機'])
+  expect(await all()).toEqual(FULL)
+  expect([done.along, done.left]).toEqual([[{ table: '借用', label: '小安' }, { table: '借用', label: '小博' }], undefined])
+  expect([await trash('設備'), await trash('借用')]).toEqual([[], []])
+  const { undo } = await change({ ...done.undo, revive: true })
+  expect(await all()).toEqual({ 設備: ['投影機'], 借用: ['小晴:投影機'], 歸還: ['完好:'] })
+  await change({ ...undo, revive: true })
+  expect(await all()).toEqual(FULL)
+})
+
+test('只救一起刪的：之前、之後分開刪的，和別筆的，都不動', async () => {
+  await change({ remove: [乙] }, undefined, '借用')
+  await change({ remove: [相機, 投影機], also: [{ table: '借用', remove: [丙] }] })
+  await change({ remove: [甲] }, undefined, '借用')
+  expect((await rescue(['相機'])).along).toBeUndefined()
+  expect((await all()).借用).toEqual([])
+  expect((await rescue(['投影機'])).along).toEqual([{ table: '借用', label: '小晴' }])
+  expect([(await all()).借用, await trash('借用')]).toEqual([['小晴:投影機'], ['小安', '小博']])
+})
+
+test('挑好幾筆的連結、連到自己的，也跟著救回', async () => {
+  const id = await add('活動', { 主題: '成果展', 器材: `${相機}\n${投影機}` })
+  await change({ remove: [相機], also: [{ table: '活動', remove: [id] }] })
+  expect((await rescue(['相機'])).along).toEqual([{ table: '活動', label: '成果展' }])
+  const { rows } = await ok<RowPage>('POST', url('tables', '活動', 'query'), { match: 'all', filters: [], sorts: [], search: '', offset: 0, limit: 10 })
+  expect(rows[0]!.values['器材']).toBe(`${相機}\n${投影機}`)
+  await pool.query(`alter table ${SCHEMA}."設備" add "上層" bigint references ${SCHEMA}."設備" on delete set null`)
+  try {
+    const 鏡頭 = await add('設備', { 名稱: '鏡頭', 上層: 相機 })
+    await change({ remove: [相機, 鏡頭] })
+    expect((await rescue(['相機'])).along).toEqual([{ table: '設備', label: '鏡頭' }])
+    expect((await pool.query(`select "上層"::text as up from ${SCHEMA}."設備" where id = $1`, [鏡頭])).rows).toEqual([{ up: 相機 }])
+  } finally { await pool.query(`alter table ${SCHEMA}."設備" drop "上層"`) }
+})
+
+test('有一筆救不回來時，其他的照樣救回，並說出是哪一筆、為什麼；處理好再救，關聯也接得回來', async () => {
+  await pool.query(`create unique index only_once on ${SCHEMA}."借用" ("借用人")`)
+  try {
+    await change({ remove: [相機], also: [{ table: '借用', remove: [甲, 乙] }] })
+    const again = await add('借用', { 借用人: '小安' })
+    const done = await rescue(['相機'])
+    expect([done.along, done.left]).toEqual([[{ table: '借用', label: '小博' }], [{ table: '借用', label: '小安', why: expect.stringContaining('已經有相同的值') }]])
+    expect([(await all()).借用.toSorted(), await trash('借用')]).toEqual([['小博:相機', '小安:', '小晴:投影機'].toSorted(), ['小安']])
+    await change({ remove: [again] }, undefined, '借用')
+    await change({ restore: [(await ok<DeletedRow[]>('GET', url('tables', '借用', 'trash'))).at(-1)!.id] }, undefined, '借用')
+    expect((await all()).借用).toContain('小安:相機')
+  } finally { await pool.query(`drop index ${SCHEMA}.only_once`) }
+})
+
+test('連著的那張表整張刪掉了，只說有幾筆', async () => {
+  await ok('POST', url('tables'), { name: '保養', fields: [{ name: '項目', kind: 'text' }, { name: '設備', kind: 'link', linkTable: '設備' }] })
+  const id = await add('保養', { 項目: '清潔', 設備: 相機 })
+  await change({ remove: [相機], also: [{ table: '保養', remove: [id] }] })
+  await ok('DELETE', url('tables', '保養'))
+  const done = await rescue(['相機'])
+  expect([done.along, done.left]).toEqual([undefined, [{ why: expect.stringContaining('還有 1 筆') }]])
+  expect((await all()).設備).toEqual(['相機', '投影機'])
+})
+
+test('現在看不到的，不說名稱，也不擋其他的', async () => {
+  await change({ remove: [相機], also: [{ table: '借用', remove: [甲, 乙] }] }, 'mate')
+  await ok('PUT', url('members', person['mate']!, 'limits', '借用'), { match: 'all', filters: [{ field: '借用人', op: 'is', value: '小安' }] })
+  try {
+    const done = await rescue(['相機'], 'mate')
+    expect(done.along).toEqual([{ table: '借用', label: '小安' }])
+    expect(done.left).toEqual([{ why: expect.stringContaining('還有 1 筆') }])
+    expect(JSON.stringify(done)).not.toContain('小博')
+  } finally { await ok('PUT', url('members', person['mate']!, 'limits', '借用'), { match: 'all', filters: [] }) }
+  expect(await trash('借用')).toEqual(['小博'])
+})
+
+test('同事一起刪的，管理者救回時也一起回來', async () => {
+  await change({ remove: [相機], also: [{ table: '借用', remove: [甲] }] }, 'mate')
+  expect((await rescue(['相機'])).along).toEqual([{ table: '借用', label: '小安' }])
+  expect(await all()).toEqual(FULL)
+})
+
 test('挑好幾筆的連結也能一起刪、一起救回', async () => {
   const id = await add('活動', { 主題: '成果展', 器材: `${相機}\n${投影機}` })
   const { undo } = await change({ remove: [相機], also: [{ table: '活動', remove: [id] }] })

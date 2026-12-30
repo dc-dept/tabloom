@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest'
 import { guessKind } from '../shared/csv.ts'
 import { tidy } from '../shared/tidy.ts'
-import { writeXlsx } from '../shared/writeXlsx.ts'
+import { ORIGIN, writeXlsx } from '../shared/writeXlsx.ts'
+import { openBook } from '../shared/book.ts'
 import { openXlsx } from '../shared/xlsx.ts'
 import { line, xlsx, zip } from '../ux/xlsx.ts'
 
@@ -70,4 +71,17 @@ test('寫出的 Excel 檔讀回來一樣：開頭的 0、日期、特殊字元�
   expect(rows[0]).toEqual(['工號', '數量', '到職日', '時間', '完成', '備註'])
   expect(rows[1]).toEqual(['0012', '1200.5', '2026-12-28', '2026-12-28 09:30', 'TRUE', '=1+1 <甲&乙>\n第二行'])
   expect(rows[2]!.slice(0, 5)).toEqual(['', '12345678901234567890', '0999-01-01', '', 'FALSE'])
+})
+
+test('下載的檔案多一頁「來源」；改完再匯入時不算一張工作表，別人自己寫的「來源」還在', async () => {
+  const made = writeXlsx(['名稱'], ['text'], [['甲']], [['負責的人', 'amy@example.com'], ['最新的內容', 'http://localhost:3000/#1/%E8%A8%82%E5%96%AE?a=1&b=2']])
+  const bytes = new Uint8Array(await made.arrayBuffer()), sheets = await openXlsx(bytes)
+  expect(sheets.map((s) => s.name)[1]).toBe('來源')
+  const { rows } = await sheets[1]!.read()
+  expect(rows[0]![0]).toBe(ORIGIN.title)
+  expect(rows).toContainEqual(['負責的人', 'amy@example.com'])
+  expect(rows).toContainEqual(['最新的內容', 'http://localhost:3000/#1/%E8%A8%82%E5%96%AE?a=1&b=2'])
+  expect(await openBook(bytes, 'x.xlsx')).toHaveLength(1)
+  const own = xlsx([{ name: '資料', rows: line('甲') }, { name: '來源', rows: line('廠商') }] as Parameters<typeof xlsx>[0])
+  expect((await openBook(new Uint8Array(own), 'x.xlsx')).map((s) => s.name)).toEqual(['資料', '來源'])
 })

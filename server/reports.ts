@@ -31,6 +31,9 @@ const same = (table: Table, name: string, x: CellValue, y: CellValue) => {
   return a === b || (kind === 'number' && a !== null && b !== null && Number(a) === Number(b)) || (kind === 'checkbox' && !a === !b)
 }
 
+/** 要改哪幾欄、改成什麼，不管先後。 */
+const key = (cells: Cell[]) => JSON.stringify(cells.map(([, name, to]) => [name, to]).toSorted((a, b) => String(a[0]).localeCompare(String(b[0]))))
+
 export class Reports {
   readonly #db: Db
   readonly #secrets: Secrets
@@ -42,7 +45,7 @@ export class Reports {
   /** 不再列出來的，填的內容也不必留著。 */
   async purge() { await this.#db.query(`update tabloom.reports set payload = null where payload is not null and done_at < now() - make_interval(days => $1)`, [DAYS]) }
 
-  async add(target: pg.Pool, cat: Catalog, owner: { database: string; /** null 是已經離開的同事，只有範本用。 */ user: string | null }, name: string, row: string, note: string, changes: Proposal[]) {
+  async add(target: pg.Pool, cat: Catalog, owner: { database: string; /** null 是已經離開的同事，只有範本用。 */ user: string | null }, name: string, row: string, note: string, changes: Proposal[], /** 由他的 AI 替他送的。 */ ai = false): Promise<'sent' | 'again'> {
     const table = cat.table(name)
     if (!note && !changes.length) throw new UserError('請寫下哪裡不對。')
     const [found] = await read(target, cat, [{ table: table.name, row }])
@@ -54,18 +57,27 @@ export class Reports {
       return same(table, field, to, was) ? [] : [[numbers.get(field) ?? null, field, to, was]]
     })
     if (!note && !cells.length) throw new UserError('你填的和現在的內容一樣。請改成對的，或寫下哪裡不對。')
+    // AI 常把同一件再送一次，說法還會不一樣。
+    if (ai && (await this.#open(owner, table.name, row)).some((r) => (cells.length ? key(r.cells) === key(cells) : !r.cells.length && r.note === note))) return 'again'
     const payload = cells.length ? this.#secrets.encrypt(JSON.stringify(cells), owner.database) : null
-    const { rowCount } = await this.#db.query(`insert into tabloom.reports (database_id, table_name, row_id, user_id, note, payload, table_oid)
-      select $1, $2, $3, $4, $5, $6, $7 where (select count(*) from tabloom.reports where database_id = $1 and user_id = $4 and done_at is null) < ${MAX}`,
-    [owner.database, table.name, row, owner.user, note, payload, await tableOid(target, cat, table)])
+    const { rowCount } = await this.#db.query(`insert into tabloom.reports (database_id, table_name, row_id, user_id, note, payload, table_oid, ai)
+      select $1, $2, $3, $4, $5, $6, $7, $8 where (select count(*) from tabloom.reports where database_id = $1 and user_id = $4 and done_at is null) < ${MAX}`,
+    [owner.database, table.name, row, owner.user, note, payload, await tableOid(target, cat, table), ai])
     if (!rowCount) throw new UserError(`你說過的還有 ${MAX} 件沒處理，等維護的人改好再說。`, 409)
+    return 'sent'
+  }
+
+  /** 他對這一筆說過、還沒處理的。 */
+  async #open({ database, user }: { database: string; user: string | null }, table: string, row: string) {
+    const { rows } = await this.#db.query<{ note: string; payload: Buffer | null }>('select note, payload from tabloom.reports where database_id = $1 and user_id = $2 and table_name = $3 and row_id = $4 and done_at is null and gone is null', [database, user, table, row])
+    return rows.map(({ note, payload }) => ({ note, cells: payload ? JSON.parse(this.#secrets.decrypt(payload, database)) as Cell[] : [] }))
   }
 
   /** 維護的人看到還沒處理的；自己說的，兩週內都看得到處理好了沒有。 */
   async list(target: Db, cat: Catalog, owner: Owner): Promise<Report[]> {
     const kept = cat.tables.filter(canKeep).map((t) => t.name)
     const { rows } = await this.#db.query<Saved>(
-      `select r.id::text, r.table_name as table, r.row_id as row, r.note, u.email as by, r.at, r.done_at as done, r.user_id = $2 is true as mine, r.payload, r.gone is not null as gone, r.how, r.reply, r.seen
+      `select r.id::text, r.table_name as table, r.row_id as row, r.note, u.email as by, r.at, r.done_at as done, r.user_id = $2 is true as mine, r.payload, r.gone is not null as gone, r.how, r.reply, r.seen, r.ai
          from tabloom.reports r left join tabloom.users u on u.id = r.user_id
         where r.database_id = $1 and not (r.gone is not null and r.user_id is null) and ((r.done_at is null and r.table_name = any($3)) or (r.user_id = $2 and (r.done_at is null or r.done_at > now() - make_interval(days => $4))))
         order by r.id limit 500`, [owner.database, owner.user, kept, DAYS])

@@ -114,3 +114,36 @@ test('只能看的人：看得到寬表與排班格，但沒有新增，也不�
     expect(await page.locator('.roster-block[draggable=true]').count()).toBe(0)
   } finally { await page.context().close() }
 })
+
+test('換排法：日期搬到左邊就是一天一列，換的途中不會打不開', { timeout: 40_000 }, async () => {
+  const page = await open('每日產量')
+  try {
+    // 新的還沒讀到時畫面也要好好的。
+    await page.route(/\/wide$/, async (route) => { await new Promise((done) => setTimeout(done, 600)); await route.continue() })
+    await page.getByRole('button', { name: '怎麼排' }).click()
+    const setup = page.locator('.wide-setup')
+    await setup.getByLabel('每一列', { exact: true }).locator('select').first().selectOption('月份')
+    await expect.poll(() => setup.getByLabel('多久一列').inputValue()).toBe('day')
+    await page.locator('[data-cell="0-1"]').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-by-day.png` })
+    expect(await page.getByText('這個畫面打不開').count()).toBe(0)
+    expect(await page.locator('.wide-page thead').innerText()).toMatch(/一線[\s\S]*二線/)
+    await setup.getByLabel('橫著排開').selectOption('月份')
+    await expect.poll(() => setup.getByLabel('多久一欄').count()).toBe(1)
+    await page.getByRole('button', { name: /一筆一塊/ }).click()
+    await setup.getByLabel('每一列', { exact: true }).locator('select').first().selectOption('月份')
+    await page.waitForTimeout(1500)
+    expect(await page.getByText('這個畫面打不開').count()).toBe(0)
+  } finally { await page.context().close() }
+})
+
+test('手機上往右看時，最左邊的名稱還在', { timeout: 40_000 }, async () => {
+  const page = await open('每日產量', true)
+  try {
+    const lead = page.locator('.wide-page tbody td.frozen').first()
+    await lead.waitFor()
+    await page.locator('.grid').evaluate((g) => { const box = g.scrollWidth > g.clientWidth ? g : g.parentElement!; box.scrollLeft = 200 })
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-phone-lead.png` })
+    expect((await lead.boundingBox())!.x).toBeGreaterThanOrEqual(0)
+  } finally { await page.context().close() }
+})

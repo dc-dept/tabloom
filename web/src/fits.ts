@@ -1,5 +1,5 @@
-import { canBeAxis, canBeColumn, canBeInCell, isBorrowed, type EditableKind, type Field, type FieldKind, type Filter, type Table, type View, type ViewKind, type WideConfig } from '../../shared/types.ts'
-import { DONE, ENDS, happened, isMoney, isTotal, PICTURES, PLANNED, STARTS, WHO } from './names.ts'
+import { isBorrowed, type EditableKind, type Field, type FieldKind, type Filter, type Table, type View, type ViewKind, canBeAxis, canBeColumn, canBeInCell, type WideConfig } from '../../shared/types.ts'
+import { DONE, ENDS, PICTURES, STARTS, WHO, happened, isMoney, isTotal, PLANNED } from './names.ts'
 
 // 這張表現有的欄位，做得出哪些畫面、還差什麼。只看欄位，不讀資料。
 
@@ -131,7 +131,8 @@ export interface Extra { name: string; kind: EditableKind; options?: string[]; w
 export function extrasOf(kind: ViewKind, { fields, labelField }: Pick<Table, 'fields' | 'labelField'>, now: { by?: string; end?: string; color?: string } = {}): Extra[] {
   const others = fields.filter((f) => f.name !== now.by && f.name !== labelField), dates = others.filter(isDate)
   const list: (Extra | false | undefined)[] = []
-  const someone = others.some((f) => f.kind === 'person' || WHO.test(f.name) || /人$|姓名|同仁|員工/.test(f.name))
+  // 已經照負責人分欄的，不用再建議加負責人。
+  const someone = fields.some((f) => f.kind === 'person' || WHO.test(f.name) || /人$|姓名|同仁|員工/.test(f.name))
   const state = others.find((f) => f.kind === 'select' && /狀態|進度|階段/.test(f.name))
   const who: Extra | false = !someone && { name: '負責人', kind: 'select', why: '看得出是誰的事' }
   const end = !now.end && dates.find((f) => ENDS.test(f.name) && !f.readonly)

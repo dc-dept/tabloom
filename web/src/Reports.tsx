@@ -4,9 +4,13 @@ import { CHANGED, useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { sentText, toApprove, useWaiting } from './Gate.tsx'
 import { forgetChange, recordFor } from './history.ts'
+import { useReady } from './Made.tsx'
+import { useMissing } from './Missing.tsx'
 import { linkTo } from './place.ts'
+import type { Duty } from './Reminders.tsx'
 import { textOf } from './RowHistory.tsx'
 import { Hint } from './ui.tsx'
+import { useDoing } from './usage.ts'
 import { ValueInput } from './ValueInput.tsx'
 
 const short = (email: string | null) => email?.split('@')[0] ?? '已經離開的同事'
@@ -29,9 +33,14 @@ export function useReports(): Report[] {
 export const toFix = (all: Report[], table?: string) => all.filter((r) => r.keep && !r.done && (table === undefined || r.table === table))
 
 /** 左邊「要處理的」旁邊的件數。 */
-export function ReportCount() {
-  const { list, seen } = useWaiting(), wrong = toFix(useReports()).length, asks = toApprove(list).length, back = list.filter((p) => p.mine && p.state === 'refused' && !seen.includes(p.id)).length, n = wrong + asks + back
-  return n ? <span className="count" title={[wrong && `同事說有 ${wrong} 筆要改`, asks && `${asks} 件修改等你同意`, back && `${back} 件被退回`].filter(Boolean).join('，')}>{n}</span> : null
+export function ReportCount({ duties }: { duties: Duty[] }) {
+  const n = useWorkCount(duties)
+  return n ? <span className="count">{n.toLocaleString()}</span> : null
+}
+/** 有幾件要做：左邊、首頁與「要處理的」都用這一個數字。 */
+export function useWorkCount(duties: Duty[]) {
+  const lacking = useMissing().length, filled = useReady().length, { list, seen } = useWaiting(), wrong = toFix(useReports()).length, asks = toApprove(list).length, back = list.filter((p) => p.mine && p.state === 'refused' && !seen.includes(p.id)).length, n = wrong + asks + back + lacking + filled
+  return n + duties.reduce((sum, d) => sum + d.count, 0)
 }
 
 type OnDone = (text: string, undo: (() => Promise<void>) | null) => void
@@ -63,7 +72,7 @@ function Said({ db, table, item: r, named, onOpen, onDone }: { db: string; table
   return (
     <div className="asked">
       <div className="asked-head">
-        <span>{who} 說{gone ? `「${r.table}」已經刪除的一筆有錯` : named ? <>「{r.table}」的<a href={linkTo(db, r.table, r.row)}>「{r.label}」</a>有錯</> : '這一筆有錯'} <span className="hint">{day.format(new Date(r.at))}</span></span>
+        <span>{who}{r.ai && ' 透過 AI '}說{gone ? `「${r.table}」已經刪除的一筆有錯` : named ? <>「{r.table}」的<a href={linkTo(db, r.table, r.row)}>「{r.label}」</a>有錯</> : '這一筆有錯'} <span className="hint">{day.format(new Date(r.at))}</span></span>
         <span className="ask-actions">
           {left.length > 0 && !gone ? <button type="button" className="todo-fix" disabled={act.busy} onClick={() => act.run('applied')}>照這樣改</button>
             : <button type="button" disabled={act.busy} onClick={() => act.run('done')}>處理好了</button>}
@@ -118,19 +127,21 @@ export function RowReports({ db, table, row, onDone }: { db: string; table: Tabl
 
 interface Half { note: string; draft: Record<string, CellValue> }
 const half = new Map<string, Half>()
+/** 寫到一半的，再打開時接著寫。 */
+export const halfWritten = (table: string, row: string) => half.has(`${table}/${row}`)
 const EMPTY: Half = { note: '', draft: {} }
 const blank = (v: CellValue | undefined): CellValue => (v === undefined || v === '' ? null : v)
 
 /** 不能改的人說這筆有錯：挑哪一欄不對，直接填對的；填不了的用文字說。 */
-export function SayWrong({ table, row }: { table: Table; row: Row }) {
+export function SayWrong({ table, row, writing, onWriting }: { table: Table; row: Row; /** 按了最下面的「這筆有錯」。 */ writing: boolean; onWriting: (on: boolean) => void }) {
   const api = useApi()
   const waiting = useReports().filter((r) => r.table === table.name && r.row === row.id && r.mine && !r.done)
   // 寫到一半關掉，再打開這一筆時還在。
   const key = `${table.name}/${row.id}`
-  const [writing, setWriting] = useState(half.has(key))
   const [{ note, draft }, write] = useState(half.get(key) ?? EMPTY)
   const set = (next: Partial<Half>) => write((now) => { const all = { ...now, ...next }; if (all.note.trim() || Object.keys(all.draft).length) half.set(key, all); else half.delete(key); return all })
-  const close = () => { half.delete(key); write(EMPTY); setWriting(false) }
+  useDoing('report', writing)
+  const close = () => { half.delete(key); write(EMPTY); onWriting(false) }
   const fields = table.fields.filter(canCorrect), picked = fields.filter((f) => f.name in draft)
   const others = table.fields.filter((f) => !canCorrect(f) && !f.primaryKey && f.kind !== 'masked')
   const changes = picked.filter((f) => blank(draft[f.name]) !== blank(row.values[f.name])).map((f) => ({ field: f.name, value: blank(draft[f.name]) }))
@@ -144,6 +155,7 @@ export function SayWrong({ table, row }: { table: Table; row: Row }) {
     // 打勾的不對，就是相反。
     set({ draft: { ...draft, [name]: f.kind === 'checkbox' ? now !== true : now } })
   }
+  if (!writing && !waiting.length) return null
   return (
     <div className="row-reports">
       {waiting.map((r) => <p className="sent" key={r.id} role="status"><strong>✓ 已經告訴維護的人</strong>，等他處理：{saidText(table, r)}</p>)}
@@ -156,7 +168,7 @@ export function SayWrong({ table, row }: { table: Table; row: Row }) {
           )}
           {picked.map((f) => {
             const i = fields.indexOf(f)
-            return <div className="wrong-field" key={f.name}><label htmlFor={`wrong-${i}`}>「{f.name}」應該是 <span className="hint">現在是「{textOf(f, row.values[f.name] ?? null, { field: f.name, before: null, after: null, labels: {} })}」</span></label>
+            return <div className="wrong-field" key={f.name} /* 先填著原本的，直接打字就整個換掉。 */ onFocus={(e) => { if (e.target instanceof HTMLInputElement && e.target.type !== 'checkbox') e.target.select() }}><label htmlFor={`wrong-${i}`}>「{f.name}」應該是 <span className="hint">現在是「{textOf(f, row.values[f.name] ?? null, { field: f.name, before: null, after: null, labels: {} })}」</span></label>
               <ValueInput id={`wrong-${i}`} field={f} autoFocus value={draft[f.name]!} onChange={(v) => write((now) => { const all = { ...now, draft: { ...now.draft, [f.name]: v } }; half.set(key, all); return all })} /></div>
           })}
           <label>{picked.length ? '還有要說的嗎？（可以不寫）' : fields.length ? '或用文字說' : '哪裡不對？'}<textarea rows={2} maxLength={1000} value={note} onChange={(e) => set({ note: e.target.value })} placeholder={picked.length ? '例如：上週已經交接' : '例如：這台已經報廢了'} /></label>
@@ -165,7 +177,7 @@ export function SayWrong({ table, row }: { table: Table; row: Row }) {
           {send.error && <p className="error" role="alert">{send.error}</p>}
           <div className="actions" ref={end}><button type="button" onClick={close}>取消</button><button type="button" className="primary" disabled={send.busy || (!note.trim() && !changes.length)} onClick={send.run}>告訴維護的人</button></div>
         </div>
-      ) : <button type="button" onClick={() => setWriting(true)}>這筆有錯</button>}
+      ) : null}
     </div>
   )
 }

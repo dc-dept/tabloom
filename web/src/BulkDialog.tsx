@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import type { CellValue, Field, Row, Table } from '../../shared/types.ts'
 import { adjusted, amountOf, digitsOf, type Adjust } from './adjust.ts'
 import { FieldChoices } from './Filters.tsx'
@@ -58,6 +58,7 @@ export function BulkDialog({ table, fields, rows, first, adding, settling = fals
   const isNew = field !== null && field === fresh
   const nameNew = (name: string) => { const f = freshOf(name), was = lots && field && lots.start === lotStart(field.name, false); setFresh(f); setField(f); setLabel(null); setHow(null); if (lots ? was : LOT_NAME.test(name)) setLots(lotsFor(f, lots)) }
   const taken = isNew && table.fields.some((f) => f.name === field.name.trim())
+  const [typing, setTyping] = useState(false), [going, setGoing] = useState(false)
   const { error, busy, run } = useAction(() => {
     const parts: Part[] = [...others, ...(field ? [{ field, value, label, how, each }] : [])]
     return onSave(parts.map((p) => p.field), rows.flatMap((r) => {
@@ -81,9 +82,12 @@ export function BulkDialog({ table, fields, rows, first, adding, settling = fals
   const named = (r: Row) => rowTitle(table, r) + (code ? `（${display(code, r)}）` : '')
   const [up, down] = field?.kind === 'date' ? ['往後移', '往前移'] : ['調高', '調低']
   const empty = value === null || value === ''
+  // 還沒有選項的欄位是直接打字：打完就能按，按下去先記成選項再一起改。
+  const typedIn = typing && empty && field?.kind === 'select' && !field.options?.length
+  useEffect(() => { if (going && !empty) { setGoing(false); run() } }, [going, empty])
   return (
     <Dialog title={paying ? `登記 ${rows.length} ${unit}繳清了` : start0 ? `替 ${rows.length} ${unit}編號` : `一起修改${first ? '' : '選取的'} ${rows.length} 筆`} onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); run() }}>
+      <form onSubmit={(e) => { e.preventDefault(); if (typedIn) setGoing(true); else run() }} onInput={(e) => { const box = e.target as HTMLInputElement; if (box.id === 'bulk-value') setTyping(!!box.value.trim()) }}>
         <p className="hint">{rows.slice(0, 5).map(named).join('、')}{rows.length > 5 && `，還有 ${rows.length - 5} 筆`}</p>
         {others.length > 0 && <ul className="next-list" aria-label="要改的欄位">{others.map((o, i) => <li key={o.field.name}><span>{said[i]}</span><button type="button" className="link" aria-label={`不改「${o.field.name}」`} onClick={() => { setOthers(others.filter((x) => x !== o)); if (o.field === fresh) setFresh(null) }}>不改了</button></li>)}</ul>}
         {!field ? <FieldChoices text={others.length ? '還要改哪一欄？' : '要改哪一欄？'} fields={left} onPick={pick} onNew={table.can.alter && !fresh ? () => { nameNew('標記'); setValue(null) } : undefined} /> : (
@@ -159,7 +163,7 @@ export function BulkDialog({ table, fields, rows, first, adding, settling = fals
         <div className="actions">
           {field && !isNew && !how && !lots && !paid && !others.length && field.kind !== 'checkbox' && empty && <button type="button" className="danger quiet" disabled={busy} onClick={run}>清空這一欄</button>}
           <button type="button" onClick={onClose}>取消</button>
-          {(field || others.length > 0) && <button className="primary" disabled={busy || taken || (isNew && !field.name.trim()) || (field !== null && (lots || paid ? !each : how ? !changes.length : empty && field.kind !== 'checkbox'))}>改 {paid && !others.length ? paid.size : how && changes.length && !others.length ? changes.length : rows.length} 筆</button>}
+          {(field || others.length > 0) && <button className="primary" disabled={busy || taken || (isNew && !field.name.trim()) || (field !== null && (lots || paid ? !each : how ? !changes.length : empty && !typedIn && field.kind !== 'checkbox'))}>改 {paid && !others.length ? paid.size : how && changes.length && !others.length ? changes.length : rows.length} 筆</button>}
         </div>
       </form>
     </Dialog>

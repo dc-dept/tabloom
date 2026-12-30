@@ -205,6 +205,20 @@ test('改好了，還沒看到的人知道已經改了', async () => {
   expect(await plans('other')).toEqual([])
 })
 
+test('訂閱整張表的人也會收到；只訂閱其中一筆，或看不到這一欄的不會', async () => {
+  await table('價目', [{ name: '售價', kind: 'number' }])
+  const row = await ok('POST', url('tables', '價目', 'rows'), { values: { 名稱: '螺絲' } })
+  const watch = (row: string | null, who: Who) => ok('PUT', url('watches'), { table: '價目', row, timeZone: zone }, who)
+  await watch(String(row.id), 'other')
+  expect((await impact('價目', '售價')).people).toBe(0)
+  await ok('PUT', url('members', user.blind!, 'limits', '價目'), { match: 'all', filters: [], columns: { 售價: 'hide' } })
+  await watch(null, 'blind')
+  await watch(null, 'reader')
+  await ok('POST', url('tables', '價目', 'fields', '售價', 'plan'), { action: 'delete' })
+  expect((await pool.query(`select people::text[] from tabloom.plans where table_name = '價目'`)).rows).toEqual([{ people: [user.reader] }])
+  expect((await plans('reader')).map(planText)).toEqual(['「價目」的「售價」最近要刪除'])
+})
+
 test('沒有別人在用就不必通知', async () => {
   await table('新表', [{ name: '甲', kind: 'text' }])
   const found = await impact('新表', '甲')

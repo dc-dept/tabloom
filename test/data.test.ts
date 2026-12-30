@@ -156,7 +156,7 @@ test('查詢的條件、合計與分頁', async () => {
   expect(await wrong({ field: '狀態', op: 'is', value: '已完成' })).toBe('「狀態」沒有「已完成」這個選項。有的選項：處理中、完成。')
   expect(await wrong({ field: '數量', op: 'gte' })).toBe('「數量」的條件 gte 要有 value。')
   expect(await wrong({ field: '數量', op: 'contains', value: '1' })).toContain('不能用 contains，可以用：is')
-  expect(await wrong({ field: '顏色', op: 'is', value: '1' })).toContain('沒有「顏色」這個欄位。有的欄位：id、品名')
+  expect(await wrong({ field: '顏色', op: 'is', value: '1' })).toContain('沒有「顏色」這個欄位，或沒有開放給你看。有的欄位：id、品名')
   expect(await wrong({ field: '日期', op: 'gte', value: '明天以後' })).toBe('「日期」要和日期比，「明天以後」不是正確的日期，請寫成 YYYY-MM-DD。')
   expect(await wrong({ field: '日期', op: 'lte', value: '2026-11-31' })).toContain('「2026-11-31」不是正確的日期')
   expect(await wrong({ field: '數量', op: 'gt', value: '很多' })).toContain('「很多」不是數字')
@@ -357,7 +357,7 @@ test('OpenAPI 說明不需要金鑰，也不透露有哪些表格', async () => 
   const { status, body } = await call('GET', '/api/v1/openapi.json', undefined, {})
   expect(status).toBe(200)
   expect(body.servers).toEqual([{ url: 'http://localhost:3000/api/v1' }])
-  expect(Object.keys(body.paths)).toEqual(['/tables', '/tables/{table}/query', '/tables/{table}/rows/{id}'])
+  expect(Object.keys(body.paths)).toEqual(['/tables', '/tables/{table}/query', '/tables/{table}/rows/{id}', '/answers/check'])
   expect(JSON.stringify(body)).not.toContain('訂單')
   // 有些平台不接受好幾種 type 與自由取名的參數。
   const { requestBody } = body.paths['/tables/{table}/query'].post
@@ -386,7 +386,7 @@ test.each(['auto', 'legacy'] as const)('AI 助理用 MCP 連線（%s）', async 
   const { client, sent } = await connect(await newKey('訂單', '客戶'), mode)
   expect(sent[0]).toBe(mode === 'auto' ? 'server/discover' : 'initialize')
   expect(sent.includes('initialize')).toBe(mode === 'legacy')
-  expect((await client.listTools()).tools.map((t) => [t.name, t.annotations?.readOnlyHint])).toEqual([['list_tables', true], ['query_table', true], ['get_row', true]])
+  expect((await client.listTools()).tools.map((t) => [t.name, t.annotations?.readOnlyHint])).toEqual([['list_tables', true], ['query_table', true], ['get_row', true], ['check_answer', true]])
 
   const found = await client.callTool({ name: 'query_table', arguments: { table: '訂單', filters: [{ field: '數量', op: 'lt', value: 10 }], fields: ['品名'] } })
   expect(found.structuredContent).toMatchObject({ total: 1, rows: [{ id: '1', values: { 品名: '螢幕' } }] })
@@ -422,4 +422,67 @@ test('MCP 的版本與標頭不對時，照標準回覆', async () => {
   expect((await call('GET', '/mcp', undefined, { authorization })).status).toBe(405)
   expect((await call('POST', '/mcp', [] as object, { authorization })).status).toBe(400)
   expect((await call('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, { authorization, origin: 'https://evil.example' })).status).toBe(403)
+})
+
+test('AI 附的連結打開就是那個答案：同一句話、同樣那幾筆；做不到的篩選直接指定是哪幾筆', async () => {
+  const token = await newKey('訂單', '客戶')
+  await ok('POST', at('tables', '訂單', 'rows'), { values: { 品名: '滑鼠', 數量: '6', 日期: '2026-11-03', 狀態: '完成', 客戶: customers[1] } })
+  const open = async (link: string, table = '訂單', as = cookie) => {
+    const code = /\?answer=([\w-]+)$/.exec(link)?.[1]
+    expect(code, link).toBeTruthy()
+    const { status, body } = await call('POST', at('tables', table, 'answer'), { code }, { cookie: as })
+    if (status !== 200) return { status, body }
+    // 照畫面的做法打開：把條件放進平常的查詢。
+    const page = await ok('POST', at('tables', table, 'query'), { match: body.match, filters: body.filters, sorts: body.sorts, search: body.search, ...(body.ids && { within: [{ field: 'id', op: 'oneOf', value: body.ids.join('、') || '-1' }] }), limit: 50, offset: 0 })
+    return { status, body, rows: page.rows.map((r: { values: Record<string, string> }) => r.values[table === '訂單' ? '品名' : '名稱']) }
+  }
+  const done = { filters: [{ field: '狀態', op: 'is', value: '完成' }] }
+  const sum = await query(token, '訂單', { ...done, totals: [{ field: '數量', op: 'sum' }], limit: 1 })
+  expect(sum.sources[0].link).toBe(sum.link)
+  expect(await open(sum.link)).toMatchObject({ rows: ['螢幕', '滑鼠'], body: { said: sum.quotes[0], total: 2, filters: done.filters } })
+  expect(sum.quotes[0]).toContain('9.84')
+  // 連到的那張表的內容、相差幾天、別張表有沒有。
+  for (const [table, q, names] of [
+    ['訂單', { filters: [{ field: '客戶.電話', op: 'is', value: '02-2' }] }, ['鍵盤', '滑鼠']],
+    ['訂單', { days: [{ name: '過了', from: '日期', to: '2026-12-03' }], filters: [{ field: '過了', op: 'gt', value: '10' }] }, ['滑鼠']],
+    ['客戶', { related: [{ table: '訂單', link: '客戶', has: true, filters: [{ field: '日期', op: 'gte', value: '2026-12-01' }] }] }, ['山海']],
+    ['客戶', { filters: [{ field: '電話', op: 'empty' }], related: [{ table: '訂單', link: '客戶', has: false }] }, []],
+    ['訂單', { match: 'any', filters: [{ field: '品名', op: 'is', value: '螢幕' }, { field: '狀態', op: 'is', value: '處理中' }] }, ['螢幕', '鍵盤']],
+    ['訂單', { search: '滑鼠' }, ['滑鼠']],
+    ['訂單', { sorts: [{ field: '日期' }] }, ['滑鼠', '螢幕', '鍵盤']],
+  ] as const) {
+    const r = await query(token, table, q as object)
+    expect((await open(r.link, table)).rows, JSON.stringify(q)).toEqual(names)
+    if (!('sorts' in q)) expect(r.total).toBe(names.length)
+  }
+  const groups = await query(token, '訂單', { groupBy: { field: '狀態' }, totals: [{ field: '數量', op: 'max' }] })
+  expect((await open(groups.link)).body).toMatchObject({ group: '狀態', groups: expect.arrayContaining([expect.stringMatching(/^是「完成」的有 2 筆，「數量」最大是 6$/)]) })
+  // 核對某一組時，只打開那一組；一個月的也是。
+  const check = (claim: object) => call('POST', '/api/v1/answers/check', { answer: '共 2 筆。', numbers: [{ text: '2', table: '訂單', ...claim }] }, { authorization: `Bearer ${token}` })
+  const one = await check({ op: 'count', groupBy: { field: '狀態' }, group: '完成' })
+  expect((await open(one.body.sources[0].link)).rows).toEqual(['螢幕', '滑鼠'])
+  const month = await check({ op: 'count', groupBy: { field: '日期', every: 'month' }, group: '2026-11-01' })
+  expect((await open(month.body.sources[0].link)).rows).toEqual(['滑鼠'])
+  // 什麼條件都沒有時，就是那張表。
+  expect((await query(token, '訂單')).link).not.toContain('?')
+})
+
+test('打開 AI 附的連結用的是自己的權限：看不到的欄位和沒有這一欄說得一樣，抄壞的也不出錯', async () => {
+  const token = await newKey('訂單', '客戶')
+  const member = await ok('POST', at('members'), { email: 'guest@example.com', access: 'view' })
+  const { members } = await ok('GET', at('members')), user = members.find((m: { email: string }) => m.email === 'guest@example.com').userId
+  try {
+    await ok('PUT', at('members', user, 'limits', '訂單'), { match: 'all', filters: [{ field: '狀態', op: 'is', value: '完成' }], columns: { 數量: 'hide' } })
+    const code = (link: string) => /\?answer=(.*)$/.exec(link)![1]!
+    const open = (c: string) => call('POST', at('tables', '訂單', 'answer'), { code: c }, { cookie: guest })
+    const all = await query(token, '訂單', { filters: [{ field: '狀態', op: 'notEmpty' }] })
+    expect([all.total, (await open(code(all.link))).body.total]).toEqual([2, 1])
+    const hidden = await query(token, '訂單', { filters: [{ field: '數量', op: 'gt', value: '1' }] })
+    const never = code(hidden.link).length ? Buffer.from(Buffer.from(code(hidden.link), 'base64url').toString().replace('數量', '沒有')).toString('base64url') : ''
+    const [a, b, c, d] = [await open(code(hidden.link)), await open(never), await open('壞掉'), await open(code(hidden.link).slice(0, -6))]
+    expect(a.status).toBe(404)
+    for (const x of [b, c, d]) expect([x.status, x.body]).toEqual([a.status, a.body])
+    expect(JSON.stringify(a.body)).not.toMatch(/數量|12345/)
+  } finally { await ok('DELETE', at('members', user)) }
+  expect(member).toBeTruthy()
 })

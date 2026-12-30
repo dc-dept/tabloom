@@ -90,6 +90,8 @@ test('選檔案、貼上、拖進來都能放圖片，點一下放大，復原�
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Control+v')
   await expect.poll(async () => { const [a, b] = await saved(); return a === b }).toBe(true)
+  // 存檔的回應晚一點到：還沒收到就按復原，也要還原剛清掉的，不是更早的那一步。
+  await page.evaluate(() => { const real = window.fetch; window.fetch = async (...a) => { const res = await real(...a); if (String(a[0] instanceof Request ? a[0].url : a[0]).endsWith('/changes')) await new Promise((done) => setTimeout(done, 400)); return res } })
   await page.keyboard.press('Delete')
   await expect.poll(async () => (await saved())[1]).toBeNull()
   await page.keyboard.press('Control+z')

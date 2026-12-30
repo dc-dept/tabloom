@@ -3,6 +3,12 @@ export const HELD = 'TB001'
 export const NEEDS_YES = '這會動到要負責人同意才能改的內容，用這個方法改不了，所以都沒有動。請直接在表格上改，會送給負責人同意；或請負責人來做。'
 
 /** 使用者可以自行修正的錯誤；訊息會直接顯示在畫面上。 */
+/** 收進封存區的表，每一個會寫入的地方都說同一句話。 */
+export const SHELVED = '這張表收進封存區了，只能看。要改請先拿回來。'
+
+/** 說不出名稱的，只說有。 */
+export const UNSEEN_LINK = '還有你看不到的表連到這裡，請找管理者。'
+
 export class UserError extends Error {
   readonly status: number
   constructor(message: string, status = 400) {

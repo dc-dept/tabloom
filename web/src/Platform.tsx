@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
-import { ACTIONS, POLICY_RANGE, SECRECY, SPEED, STATES, URGENT, type Policy, type Registry, type RegistryRow, type Risk, type RiskCode } from '../../shared/registry.ts'
+import { useEffect, useRef, useState } from 'react'
+import { ACTIONS, FEW, POLICY_RANGE, SECRECY, SPEED, STATES, URGENT, type Policy, type Registry, type RegistryRow, type Risk, type RiskCode } from '../../shared/registry.ts'
 import { account } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { HOME } from './hosted.ts'
 import { OrderRequests } from './Orders.tsx'
+import { Success } from './Success.tsx'
 import { ago, day, howLong, questionText, sizeText } from './life.ts'
 import { copyToClipboard, Dialog, Hint } from './ui.tsx'
 
@@ -17,6 +18,7 @@ const RISKS: Record<RiskCode, { label: (r: Risk, d: RegistryRow) => string; todo
   question: { label: (_, d) => questionText({ name: d.name, question: d.question!, since: d.usedAt ?? d.stateAt }), todo: '由負責人決定；他打開 tabloom 時就會被問。', ask: '請他決定', message: (d) => `${questionText({ name: d.name, question: d.question!, since: d.usedAt ?? d.stateAt })}打開 tabloom，最上面就會問你。` },
   noDeputy: { label: (_, d) => `代理人 ${d.deputy} 已經不能使用`, todo: '負責人請假或離職時，沒有人能接手。', ask: '請他換代理人', message: (d) => `「${d.name}」的代理人已經不能使用，你不在時沒有人能處理。請到資料庫名稱旁「⋯」裡的「關於這個資料庫」換一位。` },
   noAbout: { label: (r) => `還沒有填：${r.text}`, todo: '少了這些，出事或負責人不在時，不知道該怎麼處理。', ask: '請他補填', message: (d, r) => `「${d.name}」還沒有填${r.text}。請到資料庫名稱旁「⋯」裡的「關於這個資料庫」填寫，一分鐘就好。` },
+  drafts: { label: (r) => `${r.n} 張草稿放了三個星期以上，還沒變成正式`, todo: '負責人打開 tabloom 會看到是哪幾張，由他決定變成正式、交給別人或刪除。', ask: '請他決定草稿', message: (d, r) => `「${d.name}」有 ${r.n} 張草稿放了三個星期以上，大家都還看不到。請打開 tabloom，在「要處理的」決定要變成正式、交給別人，還是刪除。` },
   leavers: { label: (r) => `${r.n} 個已經停用的使用者還是成員`, todo: '他們已經登入不了；確認資料有人接手之後，請負責人移除。', ask: '請他移除成員', message: (d, r) => `「${d.name}」還有 ${r.n} 個已經停用的成員。確認他們負責的資料有人接手後，請到「邀請同事、設定權限」移除。` },
   staleKeys: { label: (r) => `${r.n} 把金鑰超過 90 天沒有使用`, todo: '沒在用的金鑰留著，外洩了也不會有人發現。', ask: '請他檢查金鑰', message: (d, r) => `「${d.name}」有 ${r.n} 把金鑰超過 90 天沒有使用。不需要的話，請到「給其他程式或 AI 使用」刪除。` },
   secretOut: { label: (r) => `機密資料開放給 ${r.n} 個程式或金鑰`, todo: '確認每一個都還需要，而且只看得到需要的表格。', ask: '請他確認開放對象', message: (d, r) => `「${d.name}」是機密資料，現在開放給 ${r.n} 個程式或金鑰。請到「給其他程式或 AI 使用」確認每一個都還需要。` },
@@ -47,14 +49,17 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
   const [sort, setSort] = useState('')
   const [modal, setModal] = useState<'policy' | 'drill' | null>(null)
   const load = () => account.registry().then((r) => { setData(r); setError('') }, (e: Error) => setError(e.message))
-  useEffect(() => { void load() }, [])
   const check = useAction(async () => { await account.checkRegistry(); await load() }, () => {})
+  useEffect(() => { void load() }, [])
+  const checked = data?.databases.map((d) => d.checkedAt).filter((t) => t !== null).toSorted().at(-1)
+  // 剛剛才改好的事，打開就要看得到，不能還是一小時前的數字。
+  const again = useRef(false)
+  useEffect(() => { if (checked && !again.current) { again.current = true; if (Date.now() - Date.parse(checked) > 60_000) check.run() } }, [checked])
 
   const weight = (d: RegistryRow) => Math.min(...d.risks.map((r) => { const n = URGENT.indexOf(r.code); return n < 0 ? URGENT.length : n }), URGENT.length + 1)
   const shown = data?.databases
     .filter((d) => (!only || (only === 'risk' ? d.risks.length > 0 : d.state === only)) && (!dept || d.dept === dept) && [d.name, d.manager, d.deputy ?? '', d.dept, d.purpose, d.region ?? ''].some((t) => t.toLowerCase().includes(text.trim().toLowerCase())))
     .toSorted((a, b) => (sort === 'size' ? (b.size ?? 0) + b.stored - (a.size ?? 0) - a.stored : sort === 'idle' ? (a.usedAt ?? a.stateAt).localeCompare(b.usedAt ?? b.stateAt) : 0) || weight(a) - weight(b) || b.risks.length - a.risks.length || a.name.localeCompare(b.name, 'zh-TW')) ?? []
-  const checked = data?.databases.map((d) => d.checkedAt).filter((t) => t !== null).toSorted().at(-1)
   const depts = [...new Set(data?.databases.map((d) => d.dept).filter(Boolean))].toSorted((a, b) => a.localeCompare(b, 'zh-TW'))
   const problems = data ? backupProblems(data) : []
   const urgent = data?.databases.filter((d) => d.risks.some((r) => URGENT.includes(r.code))).length ?? 0
@@ -64,9 +69,10 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
       <header>
         <h1>平台總覽</h1>
         <button disabled={check.busy} onClick={() => check.run()}>{check.busy ? '檢查中…' : '重新檢查'}</button>
+        {checked && <span className="hint">{new Date(checked).toLocaleTimeString('zh-TW', { hour: 'numeric', minute: '2-digit' })} 查的</span>}
         <button className="icon" aria-label="關閉" onClick={onClose}>✕</button>
       </header>
-      <Hint>只有系統管理員看得到。這裡看得到由誰負責與用了多少，看不到表格的內容。{checked && `每小時檢查一次，上次是 ${new Date(checked).toLocaleTimeString('zh-TW', { hour: 'numeric', minute: '2-digit' })}。`}</Hint>
+      <Hint>只有系統管理員看得到。這裡看得到由誰負責與用了多少，看不到表格的內容。每小時檢查一次，打開時也會。</Hint>
       {(error || check.error) && <p className="error" role="alert">{error || check.error}</p>}
       <OrderRequests onDone={load} />
       {data && (
@@ -75,10 +81,12 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
             <li><b>{data.databases.length}</b>個資料庫<small className="hint">{data.databases.some((d) => d.state !== 'active') ? `${data.databases.filter((d) => d.state !== 'active').length} 個已停用或封存` : '都在使用中'}</small></li>
             <li data-bad={urgent > 0}><b>{urgent}</b>個要先處理<small className="hint">連不上、沒有人負責，或權限太大</small></li>
             <li><b>{sizeText(data.databases.reduce((n, d) => n + (d.size ?? 0), 0))}</b>總共的大小<small className="hint">另外 tabloom 的紀錄、設定、圖片與附件 {sizeText(data.settingsSize)}</small></li>
-            <li><b>{data.people.weekly}</b>人最近 7 天用過<small className="hint">共 {data.people.active} 個帳號，{data.people.admins} 位系統管理員</small></li>
+            <li><b>{data.people.active}</b>個帳號<small className="hint">其中 {data.people.admins} 位是系統管理員</small></li>
             <li data-bad={data.health.up !== null && data.health.up < 0.99}><b>{data.health.up === null ? '—' : percent(data.health.up)}</b>最近 7 天正常執行的時間<small className="hint">{data.health.up === null ? '執行滿兩小時才開始算' : '每分鐘記一次 tabloom 有沒有在執行'}</small></li>
           </ul>
           {problems.length > 0 && <ul className="notice warn">{problems.map((p) => <li key={p.text}><b>{p.text}。</b>{p.todo}</li>)}</ul>}
+
+          <Success data={data.success} />
 
           <section aria-label="每個資料庫">
             <div className="platform-tools">
@@ -152,7 +160,7 @@ function Entry({ d, onUsers }: { d: RegistryRow; onUsers: () => void }) {
         <p className="hint" title={d.where}>{d.dept && `${d.dept}，`}負責人 {d.manager}{d.deputy && `，代理人 ${d.deputy}`}{d.region && `，編號 ${d.region}`}</p>
       </div>
       <dl>
-        <div><dt>最近使用</dt><dd>{d.usedAt ? ago(d.usedAt) : '沒有紀錄'}<small className="hint">{d.members} 個成員，{!d.weekly && d.usedAt && Date.parse(d.usedAt) > Date.now() - 7 * DAY ? '最近是程式在用，沒有人打開' : `7 天內 ${d.weekly} 人用過`}</small></dd></div>
+        <div><dt>最近使用</dt><dd>{d.usedAt ? ago(d.usedAt) : '沒有紀錄'}<small className="hint">{d.members} 個成員{d.members >= FEW && `，7 天內${d.weekly === null ? `不到 ${FEW} ` : ` ${d.weekly} `}人用過`}</small></dd></div>
         <div><dt>大小</dt><dd>{d.size === null ? '還沒檢查到' : sizeText(d.size)}{d.growth !== null && Math.abs(d.growth) >= 1024 * 1024 && <small className="hint">一個月{d.growth > 0 ? '多' : '少'}了 {sizeText(Math.abs(d.growth))}</small>}{d.tables !== null && <small className="hint">{d.tables} 張表</small>}{d.stored > 0 && <small className="hint">另有圖片與附件 {sizeText(d.stored)}</small>}</dd></div>
         <div><dt>機密等級</dt><dd>{d.secrecy ? SECRECY[d.secrecy] : '沒有填'}</dd></div>
         <div><dt>保留</dt><dd>{d.keep === 'forever' ? '長期' : d.keep === 'until' ? `到 ${d.keepUntil}` : d.keep === 'none' ? '沒有規定' : '沒有填'}</dd></div>

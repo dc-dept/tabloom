@@ -111,8 +111,8 @@ test('同事加了一筆，左邊提醒的筆數也跟著變', { timeout: 30_000
     await send(colleague, 'views', { kind: 'grid', name: '待辦', config: { match: 'all', filters: [{ field: '名稱', op: 'contains', value: '要處理' }], sorts: [], hidden: [], remind: true } })
     await page.bringToFront()
     await page.reload()
-    const badge = page.locator('.reminders .badge')
-    await expect.poll(() => badge.innerText()).toBe('0')
+    const badge = page.locator('[data-guide=todo] .count')
+    await page.locator('[data-guide=todo]').waitFor(); expect(await badge.count()).toBe(0)
     await page.waitForTimeout(800)
     // 用不會觸發「切回視窗就重算」的方式改，才測得到定期看的那一段。
     await send(colleague, 'rows', { values: { 名稱: '要處理的' } })
@@ -153,6 +153,71 @@ test('自己改的不會說有新的內容；同事改的才會', { timeout: 60_
     await send(colleague, 'rows', { values: { 名稱: '同事加的' } })
     await page.evaluate(() => dispatchEvent(new Event('focus')))
     await news.waitFor()
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('正在讀新內容時自己改好了一格：讀到的是改之前的，不會蓋回去', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(8000)
+    const colleague = await page.context().newPage()
+    await colleague.goto(page.url())
+    await page.bringToFront()
+    await page.locator('.sidebar').getByText('工作', { exact: true }).click()
+    await page.locator('.grid [data-cell="0-0"]').waitFor()
+    await page.waitForTimeout(500)
+    const { rows } = await send(colleague, 'query', { match: 'all', filters: [], sorts: [], search: '', limit: 100, offset: 0 })
+    const field = Object.keys(rows[0].values).find((f) => f !== 'id' && typeof rows[0].values[f] === 'string')!
+
+    // 伺服器已經查好同事改完的整張表，但回覆還在路上。
+    await page.evaluate(() => {
+      const w = window as unknown as { release: () => void; caught?: boolean }, real = window.fetch
+      const released = new Promise<void>((done) => { w.release = done })
+      window.fetch = async (...args) => {
+        const mine = !w.caught && String(args[0]).endsWith('/query') && JSON.parse(String(args[1]!.body)).limit >= 50
+        const response = await real(...args)
+        if (mine && !w.caught) { w.caught = true; await released }
+        return response
+      }
+    })
+    await page.locator('.grid [data-cell="0-0"]').click()
+    await send(colleague, 'changes', { update: [{ id: rows[1].id, values: { [field]: '同事改的' } }] })
+    await page.waitForFunction(() => (window as unknown as { caught?: boolean }).caught)
+    await page.keyboard.press('Enter'); await page.keyboard.press('Control+a'); await page.keyboard.insertText('我剛改的')
+    const saved = page.waitForResponse((r) => r.url().endsWith('/changes'))
+    await page.keyboard.press('Enter')
+    await saved
+    await page.waitForTimeout(300)
+    await page.evaluate(() => (window as unknown as { release: () => void }).release())
+    await page.waitForTimeout(500)
+    await page.locator('.grid').getByText('同事改的').waitFor()
+    expect(await page.locator('.grid [data-cell="0-0"]').innerText()).toContain('我剛改的')
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('原本的設定還沒讀到時不能先選，選好的才不會被蓋掉', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(8000)
+    await page.locator('.sidebar').getByText('工作', { exact: true }).click()
+    await page.getByRole('heading', { name: '工作' }).waitFor()
+    await page.evaluate(() => {
+      const real = window.fetch
+      window.fetch = async (...args) => { const response = await real(...args); if (String(args[0]).endsWith('/gate')) await new Promise((done) => setTimeout(done, 1500)); return response }
+    })
+    await page.getByLabel('表格選項').click()
+    await page.getByRole('button', { name: /^修改要先經過同意/ }).click()
+    await page.getByLabel('只有這幾欄').click()
+    await page.waitForTimeout(2000)
+    expect(await page.getByLabel('只有這幾欄').isChecked()).toBe(true)
   } finally {
     await page.context().close()
     await world.close()

@@ -1,4 +1,5 @@
 import type { Browser, Page } from 'playwright-core'
+import { purchasing } from './books.ts'
 import type { newWorld } from './world.ts'
 
 /** 在電腦與手機寬度檢查的畫面。內容刻意放滿：很多個檢視、比較長的金額，因為擠壓只在功能合在一起時才出現。 */
@@ -180,6 +181,17 @@ export async function walk(world: World, browser: Browser, device: boolean | 'wi
   await page.getByRole('button', { name: '更新原有的資料' }).click()
   await page.getByRole('region', { name: '會更新的' }).waitFor()
   await look('匯入比對')
+  await close()
+  // 一次搬好幾份：兩份不一樣還沒選，和選好之後點開一張。
+  if (phone) await page.getByRole('button', { name: '所有表格', exact: true }).click()
+  await page.getByRole('button', { name: '＋ 新增表格' }).last().click()
+  await page.getByText('匯入 Excel 或 CSV', { exact: true }).last().click()
+  await page.locator('dialog input[type=file]').setInputFiles(Object.entries(purchasing()).map(([name, buffer]) => ({ name, mimeType: 'application/octet-stream', buffer })))
+  await page.locator('.book-box').first().waitFor()
+  await look('一次搬好幾份')
+  await page.getByRole('button', { name: '用「廠商通訊錄」' }).click()
+  await page.locator('.book-box', { hasText: '採購明細' }).click()
+  await look('一次搬好幾份，點開一張')
   await close()
   const open = async (name: string) => {
     if (phone && !await page.locator('.sidebar[data-open=true]').count()) await page.getByRole('button', { name: '所有表格', exact: true }).click()

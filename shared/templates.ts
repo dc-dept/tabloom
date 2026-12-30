@@ -26,7 +26,7 @@ export interface TemplateView { kind: ViewKind; name: string; config: Partial<Vi
 export type TryKind = '畫面' | '欄位與計算' | '提醒與把關'
 export const TRY_KINDS: TryKind[] = ['畫面', '欄位與計算', '提醒與把關']
 /** 畫面上用哪一張小圖。 */
-export type Pic = 'gantt' | 'lanes' | 'kanban' | 'calendar' | 'gallery' | 'bars' | 'line' | 'pivot' | 'report' | 'form' | 'across' | 'group' | 'remind' | 'mark' | 'calc' | 'link' | 'wide' | 'clip' | 'stars' | 'approve' | 'bell' | 'chat' | 'block'
+export type Pic = 'gantt' | 'lanes' | 'kanban' | 'calendar' | 'gallery' | 'bars' | 'line' | 'pivot' | 'report' | 'form' | 'across' | 'group' | 'remind' | 'mark' | 'calc' | 'link' | 'wide' | 'clip' | 'doc' | 'stars' | 'approve' | 'bell' | 'chat' | 'block'
 export interface Try { kind: TryKind; pic: Pic; what: string; view?: string; how: string }
 export interface TemplateTable {
   name: string
@@ -95,16 +95,17 @@ const equipment: Template = {
         { name: '財產編號', kind: 'text', note: '貼在設備上的編號，不能重複。' },
         { name: '類別', kind: 'select', options: ['量測儀器', '筆電', '會議設備', '工具'] },
         { name: '放在哪裡', kind: 'text' },
+        { name: '說明書', kind: 'text', note: '文件留在原本的系統，這裡只放連結。先打名稱，空一格，再貼上網址。' },
         { name: '上次校驗', kind: 'date', note: '不用校驗的設備留空白。' },
         { name: '幾個月校驗一次', kind: 'number' },
       ],
       rows: [
-        ['示波器 A', 'EQ-001', '量測儀器', '二樓實驗室', day(-254), 12],
-        ['示波器 B', 'EQ-002', '量測儀器', '二樓實驗室', day(-266), 12],
-        ['數位電表', 'EQ-003', '量測儀器', '二樓實驗室', day(-40), 6],
-        ['展示用筆電', 'EQ-004', '筆電', '一樓櫃台', null, null],
-        ['攜帶投影機', 'EQ-005', '會議設備', '一樓櫃台', null, null],
-        ['電動起子組', 'EQ-006', '工具', '倉庫', null, null],
+        ['示波器 A', 'EQ-001', '量測儀器', '二樓實驗室', '操作說明書 https://example.com/docs/eq-001', day(-254), 12],
+        ['示波器 B', 'EQ-002', '量測儀器', '二樓實驗室', '操作說明書 https://example.com/docs/eq-002', day(-266), 12],
+        ['數位電表', 'EQ-003', '量測儀器', '二樓實驗室', '快速上手 https://example.com/docs/eq-003', day(-40), 6],
+        ['展示用筆電', 'EQ-004', '筆電', '一樓櫃台', '開機與登入步驟 https://example.com/docs/eq-004', null, null],
+        ['攜帶投影機', 'EQ-005', '會議設備', '一樓櫃台', '接線圖 https://example.com/docs/eq-005', null, null],
+        ['電動起子組', 'EQ-006', '工具', '倉庫', null, null, null],
       ],
       rules: [{ kind: 'unique', fields: ['財產編號'] }],
       marks: [{ field: '下次校驗', op: 'past', color: RED, row: false }],
@@ -116,6 +117,7 @@ const equipment: Template = {
       tries: [
         { kind: '提醒與把關', what: '到期提醒', pic: 'remind', view: '快到校驗日', how: '把一台的「上次校驗」改成今天，它就離開清單。' },
         { kind: '提醒與把關', what: '定期確認內容', pic: 'approve', how: '每個月請負責人確認一次。按表名旁邊的「負責」就能改。' },
+        { kind: '欄位與計算', what: '連到別的系統的文件', pic: 'doc', how: '點「說明書」的名稱，就在原本的系統打開。' },
         { kind: '欄位與計算', what: '從這一筆走到那一筆', pic: 'link', how: '打開一台設備，往下看它借出過的每一次。' },
       ],
     },

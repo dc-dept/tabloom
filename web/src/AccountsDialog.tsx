@@ -28,6 +28,8 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
   const [editing, setEditing] = useState<AccessKey | null>(null)
   /** 正在改名稱或權限的帳號。 */
   const [changing, setChanging] = useState<AppAccount | null>(null)
+  /** 要開放給它的表。 */
+  const [opening, setOpening] = useState<string[]>([])
   const [shown, setShown] = useState<Shown | null>(null)
   const [message, setMessage] = useState('')
   const load = useCallback(async () => {
@@ -55,11 +57,11 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
     await load()
   }, () => stopEditing())
   const change = useAction(async () => {
-    const { unshared } = await account.changeAccount(database.id, changing!.id, name, access)
+    const { unshared } = await account.changeAccount(database.id, changing!.id, name, access, opening)
     setMessage(`已更改「${name.trim()}」，密碼不變。${unshared.length ? `你的資料庫帳號不能完整分享${names(unshared)}，請資料庫管理者開放。` : ''}`)
     await load()
   }, () => stopEditing())
-  const stopEditing = () => { if (editing || changing) setName(''); setChanging(null); setAccess('view'); setEditing(null); setPicked([]); setLimits({}); setLimiting(null) }
+  const stopEditing = () => { if (editing || changing) setName(''); setChanging(null); setOpening([]); setAccess('view'); setEditing(null); setPicked([]); setLimits({}); setLimiting(null) }
   const limitable = { limits, onLimit: (table: Table) => setLimiting({ table, limit: limits[table.name] ?? savedLimit(undefined, undefined) }) }
   const error = add.error || save.error || change.error || list.error
 
@@ -103,6 +105,13 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
           <form onSubmit={(e) => { e.preventDefault(); change.run() }}>
             <label>給誰用<input autoFocus required value={name} onChange={(e) => setName(e.target.value)} /></label>
             {accessChoice}
+            {changing.closed.length > 0 && (
+              <fieldset className="audience">
+                <legend>還看不到的表格</legend>
+                <Hint>這幾張刪除之後才開這個帳號，所以救回來時先不給它看。要開放請勾選。</Hint>
+                {changing.closed.map((t) => <label className="toggle" key={t}><input type="checkbox" checked={opening.includes(t)} onChange={(e) => setOpening(e.target.checked ? [...opening, t] : opening.filter((n) => n !== t))} />{t}</label>)}
+              </fieldset>
+            )}
             <div className="actions"><button type="button" onClick={stopEditing}>取消</button><button className="primary" disabled={change.busy || !name.trim()}>儲存</button></div>
           </form>
         ) : !shown && (
@@ -162,7 +171,7 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
         {data?.accounts.map((a) => (
           <li key={a.id}>
             <span className="ellipsis" title={a.username}>{a.name}</span>
-            <button className="link" aria-label={`更改「${a.name}」的名稱或權限`} onClick={() => { stopEditing(); setShown(null); setMessage(''); setName(a.name); setAccess(a.access); setChanging(a) }}>{ACCESS[a.access]}，更改</button>
+            <button className="link" aria-label={`更改「${a.name}」的名稱或權限`} onClick={() => { stopEditing(); setShown(null); setMessage(''); setName(a.name); setAccess(a.access); setChanging(a) }}>{ACCESS[a.access]}{a.closed.length > 0 && `，${a.closed.length} 張表還沒開放`}，更改</button>
             <RemoveButton label={`更換「${a.name}」的密碼`} text="換新密碼" confirm="舊密碼會馬上失效，確定？" action={async () => { const next = await account.resetAccount(database.id, a.id); stopEditing(); setShown(next) }} />
             <RemoveButton label={`刪除「${a.name}」`} text="刪除" confirm="對方會馬上連不進來，確定？" action={async () => {
               await account.removeAccount(database.id, a.id)
@@ -180,6 +189,8 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
 const limitText = (l: RowLimit) => [l.filters.length ? '部分資料' : '', columnsText(l.columns)].filter(Boolean).join('，')
 
 export function TablePicker({ legend, tables, picked, onChange, hint, limits, onLimit }: { /** 只開放哪幾筆、哪幾欄。 */ limits?: Record<string, RowLimit>; onLimit?: (table: Table) => void; hint?: string; legend: string; tables: Table[]; picked: string[]; onChange: (picked: string[]) => void }) {
+  // 給其他系統的金鑰讀不到草稿；自己的金鑰和本人看得到的一樣。
+  const closed = (t: Table) => !!onLimit && !!t.draft
   // 連到沒有選的表格時，那個欄位不會出現，要先說。
   const missing = tables.filter((t) => picked.includes(t.name)).flatMap((t) => t.fields.filter((f) => f.linkTable && !f.lookup && !picked.includes(f.linkTable)).map((f) => ({ table: t.name, field: f.name, to: f.linkTable! })))
   const hiddenDetails = [...new Set(tables.filter((t) => picked.includes(t.name)).flatMap((t) => t.fields.flatMap((f) => f.cell?.table ?? [])))].filter((d) => !picked.includes(d))
@@ -189,8 +200,8 @@ export function TablePicker({ legend, tables, picked, onChange, hint, limits, on
       <div className="people">
         {tables.map((t) => (
           <div className="inline" key={t.name}>
-          <label className="toggle"><input type="checkbox" checked={picked.includes(t.name)} onChange={(e) => onChange(e.target.checked ? [...picked, t.name] : picked.filter((n) => n !== t.name))} />
-            <span className="ellipsis">{t.name}</span></label>
+          <label className="toggle"><input type="checkbox" checked={picked.includes(t.name)} disabled={closed(t) && !picked.includes(t.name)} onChange={(e) => onChange(e.target.checked ? [...picked, t.name] : picked.filter((n) => n !== t.name))} />
+            <span className="ellipsis">{t.name}</span>{t.draft && <small className="side-stage">{closed(t) ? '草稿，變成正式才能開放' : '草稿'}</small>}</label>
           {onLimit && picked.includes(t.name) && <button type="button" className="link" aria-label={`「${t.name}」看得到哪些資料`} onClick={() => onLimit(t)}>{limits?.[t.name] && !isOpen(limits[t.name]!) ? `${limitText(limits[t.name]!)}，更改` : '只給看一部分？'}</button>}
           </div>
         ))}

@@ -172,7 +172,7 @@ export function PictureViewer() {
     <Dialog wide title={title} onClose={() => setShown(null)}>
       <div className="big-picture"><SpotContext value={spot}><Photo key={value} value={value} small={false} now alt={title} /></SpotContext></div>
       <div className="actions">
-        {hash ? <button onClick={() => void download().catch(() => {})}>存到電腦</button> : <a className="link" href={value} target="_blank" rel="noopener noreferrer">在新分頁打開</a>}
+        {hash ? <button onClick={() => void download().catch(() => {})}>{innerWidth < 700 ? '存到手機' : '存到電腦'}</button> : <a className="link" href={value} target="_blank" rel="noopener noreferrer">在新分頁打開</a>}
         <button className="primary" autoFocus onClick={() => setShown(null)}>關閉</button>
       </div>
     </Dialog>
