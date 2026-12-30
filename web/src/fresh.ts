@@ -47,9 +47,11 @@ export function useFresh(tables: string[], onChange: (what: keyof Freshness) => 
   useEffect(() => {
     if (key === '[]') return
     let known: Freshness | null = null, asking = 0, turn = 0, stopped = false, timer = 0, moved = 0
+    // 關掉或換頁時先說離開，接著畫面才變成看不見；那時不能再說一次「我在編輯」，不然同事會一直看到他。
+    let gone = false
     let seen: keyof Freshness | null = null
     // 切到別的視窗去查資料時，正在編輯的那一格還是他的。
-    const away = () => document.hidden && !(at && placeNow()?.editing)
+    const away = () => gone || document.hidden && !(at && placeNow()?.editing)
     const ask = async (): Promise<Freshness & { others?: Other[] }> => (at ? api.together(JSON.parse(key), { tab: TAB, turn: nextTurn(), table: at, ...placeNow() }) : api.fresh(JSON.parse(key)))
     const look = async () => {
       clearTimeout(timer)
@@ -77,6 +79,9 @@ export function useFresh(tables: string[], onChange: (what: keyof Freshness) => 
     const again = () => { if (!away()) void look() }
     const seeing = () => { if (at && away()) leave(); else soon() }
     const leave = () => { clearTimeout(timer); setOthers([]); void api.leave(TAB, nextTurn()).catch(() => {}) }
+    const go = () => { gone = true; leave() }
+    // 按上一頁回來。
+    const back = () => { if (gone) { gone = false; again() } }
     // 移到別格時馬上說，但按著方向鍵一路移動時只說最後停的地方。
     const move = () => { clearTimeout(moved); moved = window.setTimeout(() => { if (!away()) void look() }, 200) }
     catchUp.current = (what) => { if (seen !== 'shape') seen = what; void look() }
@@ -86,7 +91,7 @@ export function useFresh(tables: string[], onChange: (what: keyof Freshness) => 
     document.addEventListener('visibilitychange', seeing)
     wakers.add(soon)
     for (const event of ['focus', LOOK_AGAIN]) addEventListener(event, again)
-    if (at) addEventListener('pagehide', leave)
+    if (at) { addEventListener('pagehide', go); addEventListener('pageshow', back) }
     return () => {
       stopped = true
       clearTimeout(timer)
@@ -96,7 +101,8 @@ export function useFresh(tables: string[], onChange: (what: keyof Freshness) => 
       wakers.delete(soon)
       for (const event of ['focus', LOOK_AGAIN]) removeEventListener(event, again)
       if (!at) return
-      removeEventListener('pagehide', leave)
+      removeEventListener('pagehide', go)
+      removeEventListener('pageshow', back)
       present--
       setOthers([])
       setTimeout(() => { if (!present) leave() })

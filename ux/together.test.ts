@@ -65,6 +65,33 @@ test('看得到同事正在編輯哪一格，存好馬上出現；離開就不�
   }
 })
 
+test('正在編輯時換頁或關掉，說了離開就不再說還在編輯；按上一頁回來會再說', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    const her = await world.open(browser, { as: 'edit' })
+    her.setDefaultTimeout(8000)
+    await her.locator('.sidebar').getByText('工作', { exact: true }).click()
+    await her.locator('.grid [data-cell="1-0"]').hover()
+    await her.locator('tr:has([data-cell="1-0"]) .rownum button').click()
+    const said: { table?: string; editing?: boolean }[] = []
+    her.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/fresh')) said.push(JSON.parse(r.postData()!).here) })
+    await her.locator('.panel').getByLabel('名稱').click()
+    await expect.poll(() => said.at(-1)?.editing).toBe(true)
+    said.length = 0
+    // 換頁時瀏覽器的順序：先 pagehide，再變成看不見。
+    await her.evaluate(() => {
+      dispatchEvent(new PageTransitionEvent('pagehide'))
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await her.waitForTimeout(3000)
+    expect(said.length).toBeGreaterThan(0)
+    expect(said.filter((s) => s.table)).toEqual([])
+    await her.evaluate(() => { delete (document as { hidden?: boolean }).hidden; dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })) })
+    await expect.poll(() => said.at(-1)?.editing).toBe(true)
+  } finally { await world.close() }
+})
+
 test('訂閱的表和那一筆被別人改了，左邊的提醒會說；看過就不再出現', { timeout: 120_000 }, async () => {
   const world = await newWorld()
   try {
