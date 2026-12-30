@@ -3,7 +3,7 @@ import { accentsOf, BRAND_NAME, GROUNDS, LOGO_LENGTH, looksLikeAlarm, SIZES, THE
 import { account } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { brandName, show, useLook } from './theme.ts'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 function Choices<T extends string | number>({ label, value, options, onPick }: { label: string; value: T; options: (readonly [T, string])[]; onPick: (v: T) => void }) {
   return (
@@ -28,7 +28,7 @@ export function DisplayDialog({ onClose }: { onClose: () => void }) {
   const themes = Object.entries(THEMES).filter(([key]) => brand.color || key !== 'teal')
   return (
     <Dialog title="顯示方式" onClose={onClose}>
-      <p className="hint">只影響你自己看到的畫面，換一台電腦或手機登入也一樣。</p>
+      <Hint>只影響你自己看到的畫面，換一台電腦或手機登入也一樣。</Hint>
       <Choices label="亮度" value={display.mode} options={[['auto', '跟著電腦或手機'], ['light', '淺色'], ['dark', '深色']]} onPick={(mode) => pick({ mode })} />
       <Choices label="字的大小" value={display.size} options={SIZES.map((s) => [s, SIZE_NAMES[s]!] as const)} onPick={(size) => pick({ size })} />
       <Choices label="疏密" value={display.density} options={[['compact', '緊湊'], ['normal', '標準'], ['roomy', '寬鬆']]} onPick={(density) => pick({ density })} />
@@ -40,7 +40,7 @@ export function DisplayDialog({ onClose }: { onClose: () => void }) {
           })}
         </div>
       </fieldset>
-      <p className="hint">過期、刪除這些警示的顏色不會變。</p>
+      <Hint>過期、刪除這些警示的顏色不會變。</Hint>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions"><button className="primary" onClick={onClose}>完成</button></div>
     </Dialog>
@@ -101,13 +101,13 @@ export function BrandDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog title="公司風格" onClose={onClose}>
       <form className="stack" onSubmit={(e) => { e.preventDefault(); save.run() }}>
-        <p className="hint">每個人都會看到，登入前的畫面也是，所以請不要放不能公開的內容。</p>
+        <Hint>每個人都會看到，登入前的畫面也是，所以請不要放不能公開的內容。</Hint>
         <label>名稱<input value={draft.name} maxLength={BRAND_NAME} placeholder="tabloom" onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
         <div className="brand-line">
           <label>主色<input value={typed} maxLength={7} placeholder="#0f766e，空白就用原本的" onChange={(e) => setColor(e.target.value)} /></label>
           <input type="color" aria-label="用挑的選主色" value={color} onChange={(e) => setColor(e.target.value)} />
         </div>
-        {wrong && <p className="hint" role="status">色碼是 # 加上六個數字或英文字母，例如 #0f766e。</p>}
+        {wrong && <Hint role="status">色碼是 # 加上六個數字或英文字母，例如 #0f766e。</Hint>}
         <div className="brand-line">
           <label>標誌<input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onChange={(e) => {
             const file = e.target.files?.[0]
@@ -121,8 +121,8 @@ export function BrandDialog({ onClose }: { onClose: () => void }) {
         <div className="brand-samples" role="group" aria-label="看起來會像這樣">
           {(['light', 'dark'] as const).map((mode) => <Sample key={mode} mode={mode} color={color}><b style={{ color: mode === 'light' ? '#1a2425' : '#e4eaea' }}>{draft.logo && <img src={draft.logo} alt="" />}{brandName(draft)}</b></Sample>)}
         </div>
-        {draft.color && light.accent !== draft.color && <p className="hint">這個顏色太淺，白底上的字會看不清楚，所以淺色畫面會用深一點的 {light.accent}。</p>}
-        {draft.color && looksLikeAlarm(draft.color) && <p className="notice warn" role="status">這個紅色和「過期、刪除」的警示很像，大家可能會分不出來。標誌維持紅色、主色選別的，會比較清楚。</p>}
+        {draft.color && light.accent !== draft.color && <Hint>這個顏色太淺，白底上的字會看不清楚，所以淺色畫面會用深一點的 {light.accent}。</Hint>}
+        {draft.color && looksLikeAlarm(draft.color) && <p className="notice warn" role="status">和「過期、刪除」的紅色很像，主色建議選別的。</p>}
         {save.error && <p className="error" role="alert">{save.error}</p>}
         <div className="actions"><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={save.busy || wrong}>儲存</button></div>
       </form>

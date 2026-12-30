@@ -371,6 +371,8 @@ export interface RowQuery {
   /** 收合的組也算一列。 */
   limit: number
   offset: number
+  /** 改讀這一筆所在的那一頁；分組時，或看不到那一筆時不變。 */
+  at?: string
 }
 
 type Selection = Omit<RowQuery, 'limit' | 'offset' | 'totals' | 'folded' | 'toggled'>
@@ -435,7 +437,17 @@ export function selection(cat: Catalog, table: Table, q: Selection, viewer: View
   return { params, from, orderBy, page }
 }
 
-export async function listRows(db: Db, cat: Catalog, table: Table, q: RowQuery, viewer: Viewer): Promise<RowPage> {
+/** 照目前的條件與排序，那一筆在哪一頁。 */
+async function pageOf(db: Db, cat: Catalog, table: Table, q: RowQuery, viewer: Viewer) {
+  if (q.at === undefined || !table.primaryKey || q.group) return q.offset
+  const { params, from, orderBy } = selection(cat, table, q, viewer)
+  const { rows: [found] } = await db.query<{ n: number }>(
+    `select n::int from (select r.${quote(table.primaryKey)}::text as id, row_number() over (${orderBy()}) - 1 as n ${from}) x where id = ${params.add(q.at)}`, params.values)
+  return found ? Math.floor(found.n / q.limit) * q.limit : q.offset
+}
+
+export async function listRows(db: Db, cat: Catalog, table: Table, asked: RowQuery, viewer: Viewer): Promise<RowPage> {
+  const q = { ...asked, offset: await pageOf(db, cat, table, asked, viewer) }
   const { params, from, page } = selection(cat, table, q, viewer)
   // 換過類型的欄位可能留著不適用的合計，略過就好。
   const wanted = Object.entries(q.totals ?? {}).flatMap(([name, total]) => {

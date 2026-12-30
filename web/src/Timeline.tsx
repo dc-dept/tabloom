@@ -7,7 +7,7 @@ import { display, optionHue, rowTitle } from './format.ts'
 import { useApi } from './api.ts'
 import { WaitsDialog } from './WaitsDialog.tsx'
 import { useRows, type FollowUp, type LayoutProps } from './layout.ts'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint, ViewTools } from './ui.tsx'
 import { ENDS, WHO } from './names.ts'
 import { cardColor, usePaint } from './marks.ts'
 import { holdDrag } from './hold.ts'
@@ -129,16 +129,16 @@ export function Timeline(props: LayoutProps) {
   if (whole && today > last && between(last, today) <= 120) to = plusDays(parseDay(today), 14)
   // 橫條右邊還要寫日期和負責人，最後一件也要放得下。
   const label = phone ? 104 : 190, beside = lane ? (phone ? 84 : 0) : phone ? 100 : who ? 190 : 150, space = room - label - 4
-  if (space > beside * 2) { const least = Math.ceil(beside * between(dayKey(from), last) / (space - beside)); if (whole && between(last, dayKey(to)) < least) to = plusDays(parseDay(last), least) }
+  if (space > beside * (phone ? 1.4 : 2)) { const least = Math.ceil(beside * between(dayKey(from), last) / (space - beside)); if (whole && between(last, dayKey(to)) < least) to = plusDays(parseDay(last), least) }
   if (!bars.length) to = plusDays(parseDay(today), 45)
   const origin = dayKey(from), days = between(origin, dayKey(to)) + 1
   // 先試著一次看到全部；擠到看不清楚時，才改成要左右捲的比例。
   const fit = Math.min(34, space / days)
   // 只在剛打開時決定一次：旁邊打開一筆資料時，圖不會自己換比例。
   const opened = useRef<number | null>(null)
-  if (opened.current === null && page && room) opened.current = fit >= (phone ? 3.5 : 9) ? 0 : between(first, last) <= 45 ? 1 : between(first, last) <= 300 ? 2 : 3
+  if (opened.current === null && page && room) opened.current = fit >= (phone ? 1 : 9) ? 0 : between(first, last) <= 45 ? 1 : between(first, last) <= 300 ? 2 : 3
   const zoom = props.paper ? 0 : chosen ?? opened.current ?? 0
-  const width = zoom ? ZOOMS[zoom]![1] : Math.max(2, fit)
+  const width = zoom ? ZOOMS[zoom]![1] : Math.max(phone ? 1.2 : 2, fit)
   const x = (day: string) => between(origin, day) * width
 
   const lanes: Lane[] = []
@@ -183,7 +183,9 @@ export function Timeline(props: LayoutProps) {
     if (!ready || !box.current) return
     // 剛改過或點過某一件，換比例後還要看得到它。
     const target = picked?.start ?? (today >= origin && today <= dayKey(to) ? today : first)
-    box.current.scrollLeft = Math.max(0, x(target) - box.current.clientWidth * 0.3)
+    // 從星期一開始，左邊才不會露出半個日期。
+    const lead = Math.max(0, Math.floor((x(target) - box.current.clientWidth * 0.3) / width))
+    box.current.scrollLeft = Math.max(0, lead - (plusDays(from, lead).getDay() + 6) % 7) * width - 4
   }, [ready, zoom, origin, room > 0])
 
   const clashes = lanes.flatMap((l) => l.clashes.map((c) => ({ ...c, who: l.name })))
@@ -478,7 +480,7 @@ export function Timeline(props: LayoutProps) {
     return <span className="hint" title={done === null ? `底下有 ${list.length} 件` : `底下 ${list.length} 件，做完 ${done} 件`}>{done === null ? list.length : `${done}/${list.length}`}</span>
   }
   /** 加一個這份時程要用的欄位；同名的已經有了就加上數字。 */
-  const make = (name: string, kind: 'links' | 'link' | 'checkbox' | 'date' | 'text' | 'person') => {
+  const make = (name: string, kind: 'links' | 'link' | 'checkbox' | 'date' | 'text' | 'select') => {
     return props.onNewField!({ name: free(name), kind, ...((kind === 'links' || kind === 'link') && { linkTable: table.name }) })
   }
   const addEnd = async (until?: string) => {
@@ -508,11 +510,11 @@ export function Timeline(props: LayoutProps) {
     const tooMany = page && page.total > page.rows.length ? `超過 ${MAX} 筆，先篩選再記` : undefined
     const people = owner
     return [
-      { name: '負責人', what: people ? `用「${people.name}」這一欄，寫在日期旁邊。想看誰的時間撞在一起：圖上方「每一列」選「同一個『${people.name}』的事」。` : '每件事誰做，寫在日期旁邊；也能一個人排一列，看誰的時間撞在一起。', on: !!people, always: !!people, blocked, turn: async () => { await make('負責人', 'person') } },
-      one('wait', wait, ownLinks.filter((f) => f !== part && (f.kind === 'links' || f.name !== '屬於哪個大項')), '要等哪幾件', '先後', '哪件要等哪件做完。前面延後了，後面跟著延。', 'links'),
-      one('mark', mark, table.fields.filter((f) => f.kind === 'checkbox' && /里程碑|重要|關鍵/.test(f.name)), '里程碑', '里程碑', '重要的日子，例如驗收、啟用，圖上畫成 ◆。', 'checkbox'),
-      one('part', lane ? undefined : part, ownLinks.filter((f) => f.kind === 'link' && f !== wait), '屬於哪個大項', '大項小項', `${phone ? '' : '按名稱旁邊的「＋」在那一件底下加小項，或'}點一下橫條${phone ? '，' : ''}選它屬於哪個大項。大項的起訖自動照小項算。${lane ? '勾選後，每一列會改回一件事。' : ''}`, 'link', { lane: undefined }),
-      { name: '和原定計畫比', what: planStart && bars.some((b) => b.was) ? '原定的日期已經記好了。改了日期，就看得出每件晚了或早了幾天。計畫重新談定時，才需要按下面的按鈕。' : '把現在的日期記下來當作原定計畫，之後改了日期，就看得出每件晚了或早了幾天。', on: !!planStart, blocked: oldStart ? undefined : blocked ?? tooMany,
+      { name: '負責人', what: people ? `用「${people.name}」這一欄，寫在日期旁邊。` : '每件事誰做，寫在日期旁邊。', on: !!people, always: !!people, blocked, turn: async () => { const field = await make('負責人', 'select'); if (field && !saved.color) await share({ color: field }) } },
+      one('wait', wait, ownLinks.filter((f) => f !== part && (f.kind === 'links' || f.name !== '屬於哪個大項')), '要等哪幾件', '先後', '前面延後了，後面跟著延。', 'links'),
+      one('mark', mark, table.fields.filter((f) => f.kind === 'checkbox' && /里程碑|重要|關鍵/.test(f.name)), '里程碑', '里程碑', '重要的日子，畫成 ◆。', 'checkbox'),
+      one('part', lane ? undefined : part, ownLinks.filter((f) => f.kind === 'link' && f !== wait), '屬於哪個大項', '大項小項', `${phone ? '點一下橫條，選它屬於哪個大項。' : '按名稱旁邊的「＋」加小項。'}${lane ? '每一列會改回一件事。' : ''}`, 'link', { lane: undefined }),
+      { name: '和原定計畫比', what: planStart && bars.some((b) => b.was) ? '原定的日期已經記好了。' : '記下現在的日期，之後看得出晚了幾天。', on: !!planStart, blocked: oldStart ? undefined : blocked ?? tooMany,
         turn: async (on) => {
           if (!on) return share({ planStart: undefined, planEnd: undefined })
           const from = oldStart?.name ?? await make('原定開始日', 'date'), until = !end ? undefined : oldEnd?.name ?? await make('原定完成日', 'date') ?? undefined
@@ -523,15 +525,16 @@ export function Timeline(props: LayoutProps) {
         ...(planStart && !planStart.readonly && !tooMany && onEdit && table.can.update && { again: { text: '重新記一次，用現在的日期當原定計畫', run: () => remember(planStart.name, planEnd?.name) } }) },
     ]
   })()
-  /** 和原定計畫比，一句話說完。 */
+  /** 和原定計畫比，一排小標籤一眼看完。 */
   const compared = (() => {
     const list = bars.filter((b) => !b.kids.length && !b.wrong), known = list.flatMap((b) => (b.was ? [{ b, days: between(b.was.end, b.end) }] : []))
     if (!planStart || !known.length) return null
     const late = known.filter((k) => k.days > 0).toSorted((a, b) => b.days - a.days), soon = known.filter((k) => k.days < 0), whole = between(span(known.map((k) => k.b.was!)).end, span(list).end)
-    return [
-      late.length ? `${late.length} 件晚了${bars.some((b) => b.kids.length) ? '（大項不另外算）' : ''}，最多的是${listed(late.filter((k) => k.days === late[0]!.days).map((k) => rowTitle(table, k.b.row)))}晚 ${late[0]!.days} 天` : soon.length ? '沒有晚的' : '每件的完成日都一樣', soon.length && `${soon.length} 件提早`,
-      whole ? `全部做完的日子${whole > 0 ? '晚' : '早'} ${Math.abs(whole)} 天（${slashed(span(list).end)}）` : '全部做完的日子不變', list.length > known.length && `${list.length - known.length} 件是後來加的，沒有原定日期`,
-    ].filter(Boolean).join('；')
+    return ([
+      late.length ? [`${late.length} 件晚了`, true] : [soon.length ? '沒有晚的' : '每件的完成日都一樣'], soon.length > 0 && [`${soon.length} 件提早`],
+      late.length > 0 && [`晚最多：${listed(late.filter((k) => k.days === late[0]!.days).map((k) => rowTitle(table, k.b.row)))}${late[0]!.days} 天`],
+      whole ? [`全部做完${whole > 0 ? '晚' : '早'} ${Math.abs(whole)} 天`, whole > 0] : ['全部做完的日子不變'], list.length > known.length && [`${list.length - known.length} 件後來加的`],
+    ] as (false | [text: string, late?: boolean])[]).filter((x) => x !== false)
   })()
 
   const months: { at: number; width: number; text: string }[] = []
@@ -542,7 +545,7 @@ export function Timeline(props: LayoutProps) {
     const room = Math.min(days * width, x(dayKey(new Date(d.getFullYear(), d.getMonth() + 1, 1)))) - at, month = `${d.getMonth() + 1} 月`
     const text = room < 40 ? '' : year === d.getFullYear() ? month : room < 100 ? `${d.getFullYear()}/${d.getMonth() + 1}` : `${d.getFullYear()} 年 ${month}`
     if (text && (room >= 62 || year === d.getFullYear())) year = d.getFullYear()
-    months.push({ at, width: room, text: text.includes('/') && room < 62 ? '' : text })
+    months.push({ at, width: room, text: text.includes('/') && room < 62 ? (width < 2 ? month : '') : text })
   }
   // 放得下就每天一格，擠一點只寫每個星期一，再擠只有月份。
   const daily = width >= 21
@@ -573,7 +576,10 @@ export function Timeline(props: LayoutProps) {
 
   const unset = !!color && used.length > 0 && bars.some((b) => hue(b) === '-1')
 
+  // 剛標出負責人時，接著要填誰；按了就打開還沒填的第一件。
+  const unowned = who && table.can.update && !!onEdit && !props.paper ? bars.filter((b) => !display(who, b.row)) : []
   const setups = <>
+    {unowned.length > 0 && <button data-use="owner" onClick={() => onOpen(unowned[0]!.row)}>{unowned.length} 件還沒填「{who!.name}」</button>}
     {markings.some((m) => m.on || !m.blocked) && !props.paper && <button onClick={() => setMarking(true)}>標出負責人、先後、里程碑</button>}
     {canOrder && <button onClick={() => setOrdering(true)}>一次設好先後</button>}
   </>
@@ -583,6 +589,7 @@ export function Timeline(props: LayoutProps) {
   return (
     <>
       <div className="timeline" ref={tools}>
+        <ViewTools inline={phone || props.paper}>
         <div className="chart-tools">
           <span className="shapes" role="group" aria-label="一次看多久">{ZOOMS.map(([text], i) => <button key={text} aria-pressed={zoom === i} onClick={() => setZoom(i)}>{text}</button>)}</span>
           <label>到哪天結束
@@ -605,16 +612,21 @@ export function Timeline(props: LayoutProps) {
           </label>
           {phone && shift}
         </div>
+        </ViewTools>
         {phone ? legend : <div className="time-actions">{legend}{setups}{shift}</div>}
         {error && <p className="error" role="alert">{error}</p>}
         {page && page.total > page.rows.length && <p className="notice warn">共 {page.total.toLocaleString()} 筆，只畫出開始日最早的 {MAX} 筆。用搜尋或篩選縮小範圍，就能看到其他的。</p>}
         {page && !whole && <p className="notice warn">日期跨得太久，只畫出 {slashed(origin)} 到 {slashed(dayKey(to))}。用篩選縮小範圍，就能看到其他的。</p>}
-        {page && !bars.length && <p className="hint">還沒有資料填了「{by.name}」。{canAdd && !phone && '在下面按住拖出一條，就是第一件事。'}</p>}
+        {page && !bars.length && <Hint>還沒有資料填了「{by.name}」。{canAdd && !phone && '在下面按住拖出一條，就是第一件事。'}</Hint>}
         {said && <p className="notice warn" role="status">{said}</p>}
-        {canMove && !phone && !props.paper && bars.length > 0 && <p className="hint time-how">{canMove && !phone && titling ? '點一下橫條或左邊，就能打上這是什麼事；拖曳橫條改日期。' : (canStretch ? '拖曳橫條改日期，拉兩端改長短；點一下改名稱、負責人與進度。' + (canJoin ? '把右邊的小圓點拖到另一條，就是「那一件要等這件做完」。' : '') : '拖曳就能改日期。')}</p>}
-        {canEnd && bars.length > 0 && <p className="hint time-how">每件事現在只畫一天，因為還沒有結束日。<button className="link" onClick={() => void addEnd()}>{spareEnd ? `用「${spareEnd.name}」當結束日` : '加上結束日'}</button>，{phone ? '點橫條就能填到哪一天' : '就能把橫條拉成好幾天'}。</p>}
-        {phone && table.can.update && !!onEdit && bars.length > 0 && <p className="hint">{canMove ? `${canStretch ? '點橫條改從哪天到哪天' : '點橫條改日期'}，按住可以左右拖` : '點一件就能改日期、負責人與進度'}{wait && !wait.readonly && '，也能選它要等哪幾件做完'}。{table.can.insert && <button className="link" onClick={() => onAdd({})}>＋ 新增一筆</button>}</p>}
-        {compared && <p className="time-compared" role="status"><i className="time-plan-key" aria-hidden />灰線是原定的日期。和原定計畫比：{compared}。</p>}
+        {canEnd && bars.length > 0 && <Hint className="hint time-how">現在只有開始日。<button className="link" onClick={() => void addEnd()}>{spareEnd ? `用「${spareEnd.name}」當結束日` : '加上結束日'}</button></Hint>}
+        {phone && table.can.update && !!onEdit && bars.length > 0 && <Hint>{canMove ? '點一下改內容，按住可以拖' : '點一下改內容'}。</Hint>}{phone && table.can.insert && bars.length > 0 && <button className="link" onClick={() => onAdd({})}>＋ 新增一筆</button>}
+        {compared && (
+          <ul className="time-compared" role="status" aria-label="和原定計畫比">
+            <li><i className="time-plan-key" aria-hidden />原定</li>
+            {compared.map(([text, late]) => <li key={text} data-late={late || undefined}>{text}</li>)}
+          </ul>
+        )}
         {clashes.length > 0 && (
           <div className="notice warn clashes" role="status">
             <strong>有 {clashes.length} 處時間重疊</strong>
@@ -689,7 +701,7 @@ export function Timeline(props: LayoutProps) {
                             onContextMenu={(e) => { if (phone) return e.preventDefault(); if (!canMove || end?.readonly || b.wrong) return; e.preventDefault(); setTouched(b.row.id!); setShifting(true) }}>
                             {wide && !!lane && <span className="ellipsis">{title}</span>}
                           </button>
-                          {!lane && !b.wrong && !shift.start && !shift.end && <span className="time-name">{slashed(b.mark ? b.end : b.start).slice(5)}{b.end !== b.start && !b.mark && ` 到 ${slashed(b.end).slice(5)}${phone || who ? '' : `，${between(b.start, b.end) + 1} 天`}`}{!phone && who && display(who, b.row) && `　${display(who, b.row)}`}{late !== 0 && <b data-late={late > 0}>　{moreLess(late)}</b>}</span>}
+                          {!lane && !b.wrong && !shift.start && !shift.end && <span className="time-name">{slashed(b.mark ? b.end : b.start).slice(5)}{b.end !== b.start && !b.mark && !(phone && who && display(who, b.row)) && ` 到 ${slashed(b.end).slice(5)}${phone || who ? '' : `，${between(b.start, b.end) + 1} 天`}`}{who && display(who, b.row) && `　${display(who, b.row)}`}{late !== 0 && <b data-late={late > 0}>　{moreLess(late)}</b>}</span>}
                           {(shift.start !== 0 || shift.end !== 0) && <span className="time-name time-moving">{slashed(dayKey(plusDays(parseDay(b.start), shift.start))).slice(5)}{(end || shift.end !== shift.start) && ` 到 ${slashed(dayKey(plusDays(parseDay(b.end), shift.end))).slice(5)}`}</span>}
                           {!shift.start && !shift.end && (b.wrong || !wide && lane && (l.bars.length <= NAMED || l.bars.every((o) => o === b || o.level !== b.level || o.start < b.start || x(o.start) - right > 90)))
                             && <span className="time-name" onClick={() => onOpen(b.row)}>{[!wide && lane && title, b.wrong && '⚠ 結束比開始早'].filter(Boolean).join('　')}</span>}
@@ -704,16 +716,17 @@ export function Timeline(props: LayoutProps) {
               ))}
               {canAdd && !phone && !props.paper && (
                 <div className="time-row time-new" style={{ height: BAR + GAP * 2 }}>
-                  <div className="time-label"><span className="hint">＋ 新的事</span></div>
+                  <div className="time-label"><button className="link" onClick={() => onAdd({})}>＋ 新的事</button></div>
                   <div className="time-track" data-draw onPointerDown={(e) => startDraw(e)}>
                     {drawn?.lane === '' && <i className="time-drawn" style={{ left: drawn.from * width, width: (drawn.to - drawn.from + 1) * width - 2 }} />}
-                    {!drawn && <span className="time-invite">按住這裡往右拖，拖出一條就是新增一件事；只有一天的，點一下就好</span>}
+                    {!drawn && <span className="time-invite">往右拖出一條，就是一件新的事</span>}
                   </div>
                 </div>
               )}
             </div>
           </div>
         )}
+        {canMove && !phone && !props.paper && bars.length > 0 && <Hint className="hint time-how">{canMove && !phone && titling ? '點一下打名稱，拖曳改日期。' : (canStretch ? '拖曳改日期，點一下改內容。拉兩端可以改長短。' + (canJoin ? '把右邊的小圓點拖到另一條，就是「那一件要等這件做完」。' : '') : '拖曳就能改日期。')}</Hint>}
         <div className="chart-tools">
           {page && <span className="hint">共 {page.total.toLocaleString()} 筆。</span>}
           {table.can.insert && !(phone && table.can.update && !!onEdit && bars.length > 0) && <button className="link" onClick={() => onAdd({})}>＋ 新增一筆</button>}
@@ -754,7 +767,7 @@ function ShiftMany({ bars, title, onClose, onOne, onSave }: { bars: Bar[]; title
   return (
     <Dialog title="延後或提前幾天" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); setBusy(true); void onSave(list).then((text) => { setBusy(false); setError(text); if (!text) onClose() }) }}>
-        <p className="hint">按一下是一天，中間的字按了可以直接打天數。改好幾件再一起存。<button type="button" className="link" onClick={onOne}>只改一件，後面的一起動</button></p>
+        <Hint>按一下是一天，中間的字按了可以直接打天數。改好幾件再一起存。<button type="button" className="link" onClick={onOne}>只改一件，後面的一起動</button></Hint>
         <ul className="shift-many">{bars.map((b) => {
           const id = b.row.id!, days = moves[id] ?? 0, by = (n: number) => setMoves({ ...moves, [id]: days + n })
           return (
@@ -805,7 +818,7 @@ function ShiftDialog({ first, bars, title, behind, onClose, onShift }: { first: 
         {text && !ok && <p className="error" role="alert">請填 1 到 3650 的整數。</p>}
         <div className="shift-result">
         {hit && <p className="notice warn">{chosen!.kids.length ? `「${title(chosen!)}」這樣改` : '只改這一件的話'}，會和「{title(hit)}」（{spanText(hit)}）時間重疊。{!back && rest.length > 0 && '上面沒有勾的話，它的日期不會動。'}</p>}
-        {!chosen || !ok ? <p className="hint">選好哪一件、填好幾天，這裡會列出改完的日期。</p> : <div>{inside.length > 0 && <p>底下的 {inside.length} 件（{inside.map(title).slice(0, 6).join('、')}{inside.length > 6 && '…'}）一起{back ? '提前' : '延後'} {count} 天。</p>}<strong>改完會是</strong><ul>{shown.slice(0, 6).map((b) => <li key={b.row.id}>{title(b)}：{spanText(b, days)}</li>)}{shown.length > 6 && <li>還有 {shown.length - 6} 件</li>}</ul></div>}
+        {!chosen || !ok ? <Hint>選好哪一件、填好幾天，這裡會列出改完的日期。</Hint> : <div>{inside.length > 0 && <p>底下的 {inside.length} 件（{inside.map(title).slice(0, 6).join('、')}{inside.length > 6 && '…'}）一起{back ? '提前' : '延後'} {count} 天。</p>}<strong>改完會是</strong><ul>{shown.slice(0, 6).map((b) => <li key={b.row.id}>{title(b)}：{spanText(b, days)}</li>)}{shown.length > 6 && <li>還有 {shown.length - 6} 件</li>}</ul></div>}
         </div>
         {error ? <p className="error" role="alert">{error}</p> : saved && <p className="hint" role="status">{saved}</p>}
         <div className="actions"><button type="button" onClick={onClose}>{saved ? '關閉' : '取消'}</button>{ok && chosen && <button type="button" disabled={busy} onClick={() => void save().then((done) => { if (!done) return; setSaved(`已把「${title(chosen)}」${back ? '提前' : '延後'} ${count} 天，再選下一件。`); setId(''); setText(''); setBack(false); setAll(false) })}>改好，再改一件</button>}<button className="primary" disabled={!ok || !chosen || busy}>{ok ? `${total > 1 ? `${total} 件都` : ''}${back ? '提前' : '延後'} ${count} 天` : '儲存'}</button></div>

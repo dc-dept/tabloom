@@ -48,7 +48,7 @@ import { LinkedTables } from './ValueInput.tsx'
 import { FeedbackDialog, UsageDialog } from './UsageDialog.tsx'
 import { used, useUsage } from './usage.ts'
 import { setWelcomed, Welcome, welcomed } from './Welcome.tsx'
-import { BarIcon, BrandMark, Dialog, MenuGroup, MenuItem, Popover, SideMenu } from './ui.tsx'
+import { BarIcon, BrandMark, Dialog, MenuGroup, MenuItem, Popover, SideMenu, Hint } from './ui.tsx'
 
 // 票只能用一次，所以在畫面開始前就取出並登入。
 const ticket = takeTicket()
@@ -386,8 +386,8 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
               ) : (
                 <>
                   <h1>還沒有人和你分享資料</h1>
-                  <p>打開同事給你的連結就能申請；也可以請管理資料的同事按「邀請同事」，輸入你的 email：<b>{me.email}</b>。邀請後重新整理就會看到。</p>
-                  <p className="hint">有 PostgreSQL 的主機、帳號與密碼時，也可以自己加入。</p>
+                  <p>請同事邀請你：<b>{me.email}</b>。或打開同事給你的連結申請。</p>
+                  <Hint>有 PostgreSQL 的主機、帳號與密碼時，也可以自己加入。</Hint>
                 </>
               )}
               {!me.admin && <FilledForms email={me.email} />}
@@ -422,7 +422,7 @@ function Workspace({ me, company, onSignOut }: { me: Me; company: boolean; onSig
           {doing && <Todo waiting={waiting} advised={advised} onReview={(c) => setReviewing(c.id)} key={id} db={id!} owner={database!.owner} tables={current!.tables} onOpen={(r) => go(id, r.table, r.view)} onWeek={sawWeek} />}
           {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => setModal('import')} onNew={() => setModal('newTable')} onTemplate={() => { setTrying(undefined); setModal('templates') }}
             onSkip={current.tables.length ? () => go(id, current.tables[0]!.name) : null} />}
-          {table && !overall && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && <At table={table.name}><TableView onMyAi={() => setModal('myKeys')} waiting={waiting.filter((c) => c.table === table.name)} onReview={(c) => setReviewing(c.id)} me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}`} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} tables={current!.tables} reload={reload} onPasteData={(text, check) => startPaste(table.name, text, check)} /></At>}
+          {table && !overall && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && <At table={table.name}><TableView onMyAi={() => setModal('myKeys')} waiting={waiting.filter((c) => c.table === table.name)} onReview={(c) => setReviewing(c.id)} me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}`} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} openField={place.field} tables={current!.tables} reload={reload} onPasteData={(text, check) => startPaste(table.name, text, check)} /></At>}
           {!overall && current?.tables.length === 0 && !current.canCreateTables && !pasting && (
             <div className="empty">
               <h1>沒有可以顯示的表格</h1>

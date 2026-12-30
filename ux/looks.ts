@@ -105,6 +105,8 @@ export async function walk(world: World, browser: Browser, phone: boolean, each:
   // 一般筆電的高度；太高的對話框在這裡才看得出來。
   if (!phone) await page.setViewportSize({ width: 1366, height: 768 })
   const look = async (name: string) => {
+    // 滑鼠停在剛才按的地方，底下的東西會跟著變色或跳出提示，看起來像是選了兩個。
+    await page.mouse.move(1, 1)
     await page.evaluate(() => document.fonts.ready)
     // 等到連續兩次看起來一樣，例如時間軸捲到今天、選單打開的動畫結束。
     for (let last = '', i = 0; i < 20; i++) {
@@ -137,6 +139,7 @@ export async function walk(world: World, browser: Browser, phone: boolean, each:
     await page.waitForLoadState('networkidle')
     await look(view)
     if (view === '月報') {
+      if (phone) await page.getByRole('button', { name: '其他工具' }).click()
       await page.getByRole('button', { name: '定時送到 Teams 或 email' }).click()
       await page.getByLabel('會送出的內容').waitFor()
       await look('定時送出')

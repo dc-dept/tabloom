@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 export function useAction<A extends unknown[]>(action: (...args: A) => Promise<void>, onDone: () => void) {
   const [error, setError] = useState('')
@@ -26,7 +26,7 @@ export function SaveViewDialog({ shared, onClose, onSubmit }: { shared: boolean;
     <Dialog title="把這個畫面存起來" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         <label>名稱<input autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>
-        <p className="hint">存好後會出現在表格名稱下面，之後點一下就能看到，內容永遠是最新的。{mine ? '只有你看得到。' : '其他成員也看得到。'}</p>
+        <Hint>存好後會出現在表格名稱下面，之後點一下就能看到，內容永遠是最新的。{mine ? '只有你看得到。' : '其他成員也看得到。'}</Hint>
         {shared && <OnlyMe checked={mine} onChange={setMine} />}
         {shared && !mine && <label className="toggle"><input type="checkbox" checked={first} onChange={(e) => setFirst(e.target.checked)} />大家下次打開這張表，先看到這個</label>}
         {error && <p className="error" role="alert">{error}</p>}

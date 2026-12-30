@@ -6,7 +6,7 @@ import { ConditionInputs, FieldChoices, newFilter } from './Filters.tsx'
 import { conditionText } from './format.ts'
 import { marksChip } from './marks.ts'
 import { Swatches } from './LookDialog.tsx'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 const RED = 7
 /** 最常標的是過期的日期，而且要整列才醒目。 */
@@ -37,7 +37,7 @@ export function MarksDialog({ table, field, onClose, onDone }: { table: Table; /
         {!marks.length ? <FieldChoices text="符合條件的會自動標上顏色，內容改了，顏色也跟著變。要看哪個欄位？" fields={fields} onPick={(f) => setMarks([newMark(f)])} /> : (
           <>
             {marks.map((m, i) => (
-              <Fragment key={i}>{i === 1 && <p className="hint">同一筆符合好幾個顏色時，用上面的顏色。</p>}<div className="mark" data-hue={m.color}>
+              <Fragment key={i}>{i === 1 && <Hint>同一筆符合好幾個顏色時，用上面的顏色。</Hint>}<div className="mark" data-hue={m.color}>
                 <div className="condition">
                   <ConditionInputs fields={fields} value={m} onChange={({ field, op, value, than }) => setMarks(marks.with(i, { field, op, ...(value !== undefined && { value }), ...(than !== undefined && { than }), ...(m.and && { and: m.and }), color: m.color, row: m.row }))} />
                   <button type="button" className="icon" aria-label="移除這個顏色" onClick={() => setMarks(marks.toSpliced(i, 1))}>✕</button>

@@ -1,3 +1,4 @@
+import { Hint } from './ui.tsx'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { formulaDepends, formulaFields, formulaKind, formulaOps, formulaText, isBorrowed, isShared, type Band, type Field, type FieldKind, type Formula, type FormulaOp, type FormulaSample, type FormulaStep, type Row, type Running, type Table } from '../../shared/types.ts'
 import { flushSync } from 'react-dom'
@@ -116,7 +117,7 @@ export function FormulaEditor({ table, seen = [], self, value, onChange }: { tab
         <label>照哪一欄的比例<select aria-label="照哪一欄的比例" value={first} onChange={(e) => update({ ...value, first: e.target.value })}>{numbers.filter((f) => !f.formula || !isShared(f.formula)).map((f) => <option key={f.name}>{f.name}</option>)}</select></label>
       </div>
       {result}
-      <p className="hint">加起來會剛好等於總數，四捨五入差的那一點算在最多的那一筆。下個月總數不一樣時，回來改這個數字就好。</p>
+      <Hint>加起來會剛好等於總數，四捨五入差的那一點算在最多的那一筆。下個月總數不一樣時，回來改這個數字就好。</Hint>
     </div>
   )
   if (how === 'grade') return <Grades fields={numbers} value={value} onChange={update}>{chooser}{result}</Grades>
@@ -163,7 +164,7 @@ export function FormulaEditor({ table, seen = [], self, value, onChange }: { tab
       {kinds.some((k, i) => k === 'number' && steps[i]!.field && ['+', '-'].includes(steps[i]!.op)) && (
         <label className="toggle"><input type="checkbox" checked={!!value.needAll} onChange={(e) => update({ ...value, needAll: e.target.checked })} />有一格空白就先不算{value.needAll ? '' : '（現在空白當成 0）'}</label>
       )}
-      <p className="hint">欄位的內容改變時會自動重算。乘除時有空白就不計算。</p>
+      <Hint>欄位的內容改變時會自動重算。乘除時有空白就不計算。</Hint>
     </div>
   )
 }
@@ -198,12 +199,12 @@ function TextEditor({ table, seen, self, value, samples, complete, onChange }: {
       <div className="ideas" role="group" aria-label="放進哪個欄位">{fields.map((f) => <button type="button" key={f.name} onClick={() => put(f.name)}>＋ {f.name}</button>)}</div>
       {numbers.length > 0 && <label>哪幾筆要寫<select aria-label="哪幾筆要寫" value={value.text!.over ?? ''} onChange={(e) => { const { over: _, ...rest } = value.text!; onChange({ ...value, text: { ...rest, ...(e.target.value && { over: e.target.value }) } }) }}><option value="">每一筆都寫</option>{numbers.map((f) => <option key={f.name} value={f.name}>只寫「{f.name}」大於 0 的</option>)}</select></label>}
       {wrong && <p className="error" role="alert">沒有「{wrong}」這個欄位，會照原樣寫出來。請按上面的欄位名稱放進去。</p>}
-      {!complete && <p className="hint">至少要放一個欄位，每一筆才會不一樣。</p>}
+      {!complete && <Hint>至少要放一個欄位，每一筆才會不一樣。</Hint>}
       {typeof samples === 'string' ? <p className="error" role="alert">{samples}</p> : examples.length > 0 && (
         <div className="notice" role="status"><strong>每一筆會寫成</strong>{examples.map((s) => <div key={s.id} className="said">{s.text}</div>)}</div>
       )}
       <label className="toggle"><input type="checkbox" checked={!!value.needAll} onChange={(e) => onChange({ ...value, needAll: e.target.checked })} />用到的欄位有空白的那一筆，先不寫</label>
-      <p className="hint">內容改了，這段文字會自己跟著變。</p>
+      <Hint>內容改了，這段文字會自己跟著變。</Hint>
     </div>
   )
 }
@@ -240,7 +241,7 @@ function Shares({ fields, value, onChange, children }: { fields: Field[]; value:
       <p role="status" className={on.some((p) => Number(p.percent) < 0) || on.every((p) => p.percent) && sum !== 100 ? 'error' : 'hint'}>{on.some((p) => Number(p.percent) < 0) && '負的比重會倒扣分數。'}現在加起來 {sum}%{sum === 100 ? '，剛好' : sum < 100 ? `，還差 ${Math.round((100 - sum) * 1e6) / 1e6}%` : `，多了 ${Math.round((sum - 100) * 1e6) / 1e6}%`}</p>
       {children.slice(1)}
       <label className="toggle"><input type="checkbox" checked={!!value.needAll} onChange={(e) => onChange({ ...value, needAll: e.target.checked })} />有一項還沒填就先不算{value.needAll ? '' : '（現在空白當成 0 分）'}</label>
-      <p className="hint">分數改了，總分會自動重算。</p>
+      <Hint>分數改了，總分會自動重算。</Hint>
     </div>
   )
 }
@@ -265,7 +266,7 @@ function Grades({ fields, value, onChange, children }: { fields: Field[]; value:
       {bands.some((b, i) => i > 0 && b.from && bands[i - 1]!.from && Number(b.from) > Number(bands[i - 1]!.from)) && <p className="error" role="status">下面的比上面的還高，是不是填反了？會先看最高的那一級。</p>}
       {bands.length < 20 && <button type="button" className="link" onClick={() => onChange({ ...value, bands: [...bands, { from: '', label: '' }] })}>＋ 再加一級</button>}
       {children.slice(1)}
-      <p className="hint">數字改了，等級會自動跟著變。還沒有數字的先空著。</p>
+      <Hint>數字改了，等級會自動跟著變。還沒有數字的先空著。</Hint>
     </div>
   )
 }
@@ -288,7 +289,7 @@ function Runs({ table, fields, value, onChange, children }: { table: Table; fiel
       </div>
       <div className="formula-step"><span>一開始就有</span><input aria-label="一開始就有多少" inputMode="decimal" placeholder="沒有就空著" value={run.start ?? ''} onChange={(e) => set({ start: e.target.value.replace(/[,，\s]/g, '') || undefined })} /></div>
       {children.slice(1)}
-      <p className="hint">同一天的照登記的先後。之後補登或改了前面的，後面會跟著重算。</p>
+      <Hint>同一天的照登記的先後。之後補登或改了前面的，後面會跟著重算。</Hint>
     </div>
   )
 }

@@ -16,7 +16,7 @@ import { Comments } from './Comments.tsx'
 import { RowReports, toFix, useReports } from './Reports.tsx'
 import { holdsNew, RowWaiting, useWaitingCells, WaitingMark, whoText } from './Gate.tsx'
 import { RowHistory } from './RowHistory.tsx'
-import { copyToClipboard, OpenLink } from './ui.tsx'
+import { copyToClipboard, OpenLink, Hint } from './ui.tsx'
 import { AddOption, LinkedTables, ValueInput } from './ValueInput.tsx'
 
 interface Props {
@@ -54,6 +54,8 @@ interface Props {
   onRecent?: () => void
   /** 從這一筆新增了別張表的資料，統計的數字要重算。 */
   onRelated?: (text: string) => void
+  /** 從連結打開時要看的那一欄，捲過去並標出來。 */
+  aim?: string
   /** 正在處理誰的回覆；改的時候要看得到他說了什麼。 */
   reply?: string
 }
@@ -63,7 +65,7 @@ const linkedOf = (f: Field, row: Row): [string, string][] =>
   f.kind === 'links' ? splitMulti(row.values[f.name]).map((id, i) => [id, linkedNames(f, row)[i]!]) : [[String(row.values[f.name]), display(f, row)]]
 
 /** 單筆資料的完整內容；修改後按儲存才寫入。 */
-export function RecordPanel({ order, manager, table, row, preset, serial, more, presetLabels, onClose, onSave, onNext, like, onDelete, done, showHistory, link, onRevert, onRecent, onRelated, reply, onAddField }: Props) {
+export function RecordPanel({ order, manager, table, row, preset, serial, more, presetLabels, onClose, onSave, onNext, like, onDelete, done, showHistory, link, onRevert, onRecent, onRelated, reply, onAddField, aim }: Props) {
   const api = useApi()
   const [backlinks, setBacklinks] = useState<Backlink[]>([])
   /** 正在替這一筆新增哪張表的資料。 */
@@ -143,6 +145,14 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   }, [api, table.name, row?.id, version])
 
   const form = useRef<HTMLFormElement>(null)
+  useEffect(() => {
+    const at = aim !== undefined && form.current?.querySelector(`[data-field="${CSS.escape(aim)}"]`)
+    if (!at) return
+    at.scrollIntoView({ block: 'center' })
+    at.setAttribute('data-pointed', '')
+    const timer = setTimeout(() => at.removeAttribute('data-pointed'), 4000)
+    return () => { clearTimeout(timer); at.removeAttribute('data-pointed') }
+  }, [aim])
   /** 連續新增時，第幾筆。 */
   const [round, setRound] = useState(0)
   // 接著填下一筆時從最上面開始，第一欄的名稱才不會被捲掉。
@@ -227,11 +237,11 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
         </p>
       )}
       {kept && typed.length > 0 && (
-        <p className="notice" role="status">這是上次填到一半、還沒儲存的內容。{moved.length > 0 && `這段時間有人改了${moved.map((f) => `「${f.name}」，現在是「${display(f, row!) || '空白'}」`).join('；')}。`}
-          <button className="link" onClick={startOver}>不要了，{row ? '看原本的' : '重新填'}</button></p>
+        <Hint className="notice" role="status">這是上次填到一半、還沒儲存的內容。{moved.length > 0 && `這段時間有人改了${moved.map((f) => `「${f.name}」，現在是「${display(f, row!) || '空白'}」`).join('；')}。`}
+          <button className="link" onClick={startOver}>不要了，{row ? '看原本的' : '重新填'}</button></Hint>
       )}
-      {round > 0 && <p className="notice" role="status">已新增 {round} 筆，接著填下一筆。</p>}
-      {alike && <p className="notice same" role="status">已照剛才那筆填好，還沒存。</p>}
+      {round > 0 && <Hint className="notice" role="status">已新增 {round} 筆，接著填下一筆。</Hint>}
+      {alike && <Hint className="notice same" role="status">已照剛才那筆填好，還沒存。</Hint>}
       {same.length > 0 && !alike && (
         <button className="same" onClick={() => { setAlike(true); setDraft((now) => ({ ...now, ...Object.fromEntries(same.map((f) => [f.name, like![f.name]!])) })) }}>
           照剛才那筆填：{same.map((f) => `${f.name}「${f.kind === 'checkbox' ? '是' : display(f, { ...row!, values: { ...row!.values, ...like } })}」`).join('、')}
@@ -243,7 +253,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
           const id = `record-${i}`
           const href = linkOf(f, row?.values[f.name])
           return (
-            <div className="record-field" data-half={halves.has(f.name) || undefined} key={f.name} onFocus={() => { if (!f.readonly) setFocused(f.name) }} onBlur={() => setFocused(null)}>
+            <div className="record-field" data-field={f.name} data-half={halves.has(f.name) || undefined} key={f.name} onFocus={() => { if (!f.readonly) setFocused(f.name) }} onBlur={() => setFocused(null)}>
               <label htmlFor={pills.has(f.name) ? undefined : id}>{f.name}
                 {f.formula?.text ? <span className="hint">照每一筆的內容自動寫好</span> : (f.formula || (isBorrowed(f) && !f.cell)) && <span className="hint">{fieldText(f)}</span>}
                 {canEdit && !f.readonly && <OpenLink field={f} value={f.name in draft ? draft[f.name] : row?.values[f.name]} />}
@@ -292,7 +302,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
               {tables.some((t) => t.name === b.table && t.can.insert && t.fields.some((f) => f.name === b.field && !f.readonly)) && (
                 <button type="button" className="link" title={`替「${rowTitle(table, row!)}」新增一筆「${b.table}」`} onClick={() => setAdding(b)}>＋ 新增一筆</button>
               )}</h3>
-            {b.total === 0 ? <p className="hint">還沒有資料。</p> : (
+            {b.total === 0 ? <Hint>還沒有資料。</Hint> : (
               <ul className={b.sums ? 'backlinks sums' : 'backlinks'}>
                 {b.rows.map((r) => {
                   const cell = (name: string | undefined) => { const f = tables.find((t) => t.name === b.table)?.fields.find((x) => x.name === name); return f ? display(f, { id: r.id, values: r.values ?? {}, labels: {} }) : '' }
@@ -357,5 +367,5 @@ function Stock({ table, field, tables, id, change, round }: { table: Table; fiel
 function Peek({ url }: { url: string | null }) {
   const [failed, setFailed] = useState(false)
   if (!url || !/^https?:/.test(url)) return <p className="hint">貼上圖片的網址，例如 https://…/a.jpg</p>
-  return failed ? <p className="hint">這個網址打不開圖片，請再看一下。</p> : <img className="peek" src={url} alt="照片" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+  return failed ? <Hint>這個網址打不開圖片，請再看一下。</Hint> : <img className="peek" src={url} alt="照片" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
 }

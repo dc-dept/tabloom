@@ -1,3 +1,4 @@
+import { Hint } from './ui.tsx'
 import { adviceKey, type Advice, type FieldHint, type NewNames } from '../../shared/types.ts'
 
 export const UNIT_WORD: Record<string, string> = { month: '個月', quarter: '季', year: '年', week: '週', weekday: '天', day: '天' }
@@ -49,7 +50,7 @@ export function FillChoice({ table, field, to, kind, hint, onPick }: { table: st
     <>
       <fieldset className="fill-choice">
         <legend>「{field}」要怎麼填？</legend>
-        {hint?.to === to && <p className="hint">{hint.linked ? `「${hint.table}」的「${hint.field}」也是從「${to}」挑選的。` : `「${hint.table}」的「${hint.field}」打過 ${hint.values.toLocaleString()} 個名稱，${hint.found === hint.values ? '都' : `有 ${hint.found.toLocaleString()} 個`}在「${to}」裡。`}</p>}
+        {hint?.to === to && <Hint>{hint.linked ? `「${hint.table}」的「${hint.field}」也是從「${to}」挑選的。` : `「${hint.table}」的「${hint.field}」打過 ${hint.values.toLocaleString()} 個名稱，${hint.found === hint.values ? '都' : `有 ${hint.found.toLocaleString()} 個`}在「${to}」裡。`}</Hint>}
         <label className="toggle"><input type="radio" checked={kind !== 'text'} onChange={() => onPick('link')} /><span>從「{to}」挑選<span className="hint">不會打錯；那邊改了，這裡也會跟著變</span></span></label>
         <label className="toggle"><input type="radio" checked={kind === 'text'} onChange={() => onPick('text')} />自己打字</label>
       </fieldset>

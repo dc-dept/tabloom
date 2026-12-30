@@ -5,7 +5,7 @@ import { useSide } from './phone.ts'
 import { useAction } from './dialogs.tsx'
 import { display, rowTitle } from './format.ts'
 import { textOf } from './RowHistory.tsx'
-import { copyToClipboard, Dialog } from './ui.tsx'
+import { copyToClipboard, Dialog, Hint } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
 const short = (email: string) => email.split('@')[0]!
@@ -29,7 +29,7 @@ export function AskDialog({ note, table, link, onClose, onChanged, onOpenRow, on
   const waiting = progress?.waiting ?? []
   const strangers = waiting.filter((p) => !p.member), blind = waiting.filter((p) => p.member && p.blind)
   const [ending, setEnding] = useState(false)
-  const unseen = blind.length > 0 && <p className="notice warn" role="status">{blind.slice(0, 5).map((p) => p.email).join('、')} {blind.length > 5 && `等 ${blind.length} 位`}看不到這張表，打不開連結。請管理者先在「邀請同事、設定權限」讓他們看得到自己的那一筆。</p>
+  const unseen = blind.length > 0 && <p className="notice warn" role="status">{blind.slice(0, 5).map((p) => p.email).join('、')} {blind.length > 5 && `等 ${blind.length} 位`}看不到這張表。請管理者先讓他們看得到自己的那一筆。</p>
   const start = useAction(async () => { await api.startAsk(table.name, { field, message }); await onChanged() }, () => {})
   const apply = useAction(async (list: AskProgress['fixes']) => { await onApply(list); await load() }, () => {})
   const stop = useAction(async () => { await api.stopAsk(table.name); await onChanged('已經結束，不會再請大家確認') }, onClose)
@@ -39,7 +39,7 @@ export function AskDialog({ note, table, link, onClose, onChanged, onOpenRow, on
       <Dialog use="ask-people" title="請每個人確認自己的資料" onClose={onClose}>
         {fields.length ? (
           <form onSubmit={(e) => { e.preventDefault(); start.run() }}>
-            <p className="hint">每個人打開連結，會先看到自己的那幾筆，按「都對」或說哪裡要改。你不用一個一個問，也看得到誰還沒回覆。</p>
+            <Hint>每個人打開連結，會先看到自己的那幾筆，按「都對」或說哪裡要改。你不用一個一個問，也看得到誰還沒回覆。</Hint>
             <label>用哪個欄位找到本人<select value={field} onChange={(e) => setField(e.target.value)}>{fields.map((f) => <option key={f.name}>{f.name}</option>)}</select></label>
             <label>想對大家說什麼<textarea rows={2} maxLength={500} value={message} onChange={(e) => setMessage(e.target.value)} /></label>
             {progress && (
@@ -72,8 +72,8 @@ export function AskDialog({ note, table, link, onClose, onChanged, onOpenRow, on
       {progress && (
         <>
           <p><strong>{total - waiting.length} 位已經回覆，共 {total} 位。</strong></p>
-          <p className="hint">對方打開 tabloom 時，{side}會出現提醒。平常不太打開的人，把連結貼給他最快。</p>
-          <button onClick={() => { if (copyToClipboard(link)) setCopied(true) }}>{copied ? '已複製，貼到群組就可以了' : '複製連結傳給大家'}</button>
+          <Hint>對方打開 tabloom 時，{side}會出現提醒。平常不太打開的人，把連結貼給他最快。</Hint>
+          <button onClick={() => { if (copyToClipboard(link)) setCopied(true) }}>{copied ? '已複製，貼到群組就可以了' : '複製確認連結，貼到群組'}</button>
           {fixes.length > 0 && (
             <section><h3>要你修改的（{fixes.length}）</h3>
               <ul className="ask-list">{fixes.map((f) => (
@@ -88,14 +88,14 @@ export function AskDialog({ note, table, link, onClose, onChanged, onOpenRow, on
           {waiting.length > 0 && (
             <section><h3>還沒回覆的（{waiting.length}）</h3>
               <p>{waiting.slice(0, 50).map((p) => `${p.label}${p.member || strangers.length === waiting.length ? '' : '（還沒邀請）'}${p.blind ? '（看不到這張表）' : ''}`).join('、')}{waiting.length > 50 && `，還有 ${waiting.length - 50} 位`}</p>
-              {strangers.length > 0 && <p className="hint">{strangers.length === waiting.length ? '他們' : `還沒邀請的 ${strangers.length} 位`}還不能使用這個資料庫，打不開連結。{onInvite ? '' : '請管理者先邀請他們。'}</p>}
+              {strangers.length > 0 && <Hint>{strangers.length === waiting.length ? '他們' : `還沒邀請的 ${strangers.length} 位`}還不能使用這個資料庫，打不開連結。{onInvite ? '' : '請管理者先邀請他們。'}</Hint>}
               {strangers.length > 0 && onInvite && <button onClick={() => onInvite(strangers.map((p) => p.email))}>一次邀請這 {strangers.length} 位，只給看這張表</button>}
               {unseen}</section>
           )}
-          {unknown > 0 && <p className="hint">有 {unknown} 筆沒有填「{table.ask.field}」，不知道要問誰。</p>}
+          {unknown > 0 && <Hint>有 {unknown} 筆沒有填「{table.ask.field}」，不知道要問誰。</Hint>}
         </>
       )}
-      <p className="hint">結束後不會再提醒大家，這次的回覆也會清掉；表格裡的資料都不變。</p>
+      <Hint>結束後不會再提醒大家，這次的回覆也會清掉；表格裡的資料都不變。</Hint>
       {stop.error && <p className="error" role="alert">{stop.error}</p>}
       {ending ? (
         <div className="actions" role="alert"><span>{fixes.length > 0 ? `還有 ${fixes.length} 筆要修改的沒處理。` : waiting.length > 0 ? `還有 ${waiting.length} 位沒回覆。` : ''}結束後回覆就清掉了，不能復原。</span>

@@ -7,7 +7,7 @@ import { useAction } from './dialogs.tsx'
 import { textOf } from './RowHistory.tsx'
 import { CODE_NAME } from '../../shared/csv.ts'
 import { hosted } from './hosted.ts'
-import { Dialog, isComposing } from './ui.tsx'
+import { Dialog, isComposing, Hint } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
 const when = new Intl.DateTimeFormat('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -58,16 +58,16 @@ export function MyKeysDialog({ database, tables, onReview, onChanged, onClose }:
     <Dialog title="讓我的 AI 幫忙" onClose={onClose} wide>
       {!shown && data && (adding || editing || !data.keys.length) && (
         <form onSubmit={(e) => { e.preventDefault(); save.run() }}>
-          <p className="hint">{hosted ? `平台上的 AI 助理替你做事時，可以使用「${database.name}」裡你在這裡勾選的，不用另外複製金鑰。每個人只有一份，在這裡開放就會取代你以前開放的，其他資料庫的也一樣。` : `把金鑰交給你的 AI 助理，它就能用你的身分使用「${database.name}」。`}它看得到、改得到的不會超過你自己。</p>
+          <Hint>{hosted ? `平台上的 AI 助理替你做事時，可以使用「${database.name}」裡你在這裡勾選的，不用另外複製金鑰。每個人只有一份，在這裡開放就會取代你以前開放的，其他資料庫的也一樣。` : `把金鑰交給你的 AI 助理，它就能用你的身分使用「${database.name}」。`}它看得到、改得到的不會超過你自己。</Hint>
           <label>給哪個 AI 用<input autoFocus required maxLength={100} placeholder="例如：我的助理" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
           <fieldset className="rule-kinds">
             <legend>它可以做什麼？</legend>
             <label className="toggle"><input type="checkbox" checked disabled /><span>查資料</span></label>
             <label className="toggle"><input type="checkbox" checked={form.write} disabled={!writable && !form.write} onChange={(e) => setForm({ ...form, write: e.target.checked })} />
-              <span>新增與修改資料<span className="hint">{writable ? `紀錄會寫是你透過它改的，可以復原。一小時合計超過 ${FREE_ROWS} 筆時，會先請你看過，同意了才寫入` : '你自己只能檢視，所以它也不能修改'}</span></span></label>
+              <span>新增與修改資料<span className="hint">{writable ? `有紀錄、可以復原；一小時超過 ${FREE_ROWS} 筆會先問你` : '你自己只能檢視，所以它也不能修改'}</span></span></label>
             <label className="toggle"><input type="checkbox" checked={form.create} disabled={!data?.canCreate && !form.create} onChange={(e) => setForm({ ...form, create: e.target.checked })} />
               <span>建立新表<span className="hint">{data && !data.canCreate ? '你自己不能建立新表，所以它也不能' : '新表算是你建立的，同事也看得到'}</span></span></label>
-            <p className="hint">不管怎麼勾，它都不能刪除資料、更改現有的欄位或調整權限。</p>
+            <Hint>不管怎麼勾，它都不能刪除資料、更改現有的欄位或調整權限。</Hint>
           </fieldset>
           <TablePicker legend="可以用哪些表格？" tables={tables} picked={form.tables} onChange={(picked) => setForm({ ...form, tables: picked })} hint="之後新增的表格不會自動開放，它自己建立的除外。" />
           {!editing && (
@@ -169,7 +169,7 @@ function OtherRow({ table, onPick, onCancel }: { table: Table; onPick: (id: stri
       <input autoFocus type="search" aria-label="搜尋要換成哪一筆" placeholder={`搜尋${[code?.name, label?.name].filter(Boolean).join('或') || '內容'}`} value={search} onChange={(e) => setSearch(e.target.value)} />
       {error && <p className="error" role="alert">{error}</p>}
       {found?.map((r) => <button type="button" key={r.id} className="link" onClick={() => onPick(r.id!)}>{(label && (r.labels[label.name] ?? r.values[label.name])) || `#${r.id}`} {code && <span className="code">{r.values[code.name]}</span>}</button>)}
-      {found && !found.length && <p className="hint">找不到，換個字試試。</p>}
+      {found && !found.length && <Hint>找不到，換個字試試。</Hint>}
       <button type="button" className="link" onClick={onCancel}>不換了</button>
     </div>
   )
@@ -229,9 +229,9 @@ export function ReviewDialog({ id, tables, onDone, onRefused, onClose }: { id: s
   const verb = adding ? '新增' : '修改'
   return (
     <Dialog title={`「${change.key}」想在「${table.name}」${verb} ${rows.length} 筆`} onClose={onClose} wide>
-      <p className="hint">{when.format(new Date(change.at))} 送來的，還沒有寫入。只有勾起來的會{verb}，{adding ? '' : '劃掉的是現在的內容，'}點一下內容就能改。{rows.some((r) => r.source) ? '每一筆都請和下面的原文對一次，AI 用到的數字有標出來。' : asked.length < open.length && '沒有特別標出來的也請看過，它可能抄錯。'}{rows.length > 5 && `往下捲可以看到全部 ${rows.length} 筆。`}</p>
-      {asked.length > 0 && <p className="notice warn">{asked.some((i) => !picked.has(i)) ? <><strong>有 {asked.filter((i) => !picked.has(i)).length} 筆要你決定</strong>，排在最上面，先沒有勾。對的勾起來，內容不對的點一下就能改，{!adding && '認錯了就按「換一筆」，'}不要的就不要勾。</> : '要你決定的都勾起來了。'}</p>}
-      {stale > 0 && <p className="notice">有 {stale} 筆在它送來之後又被改過，會跳過。</p>}
+      <Hint>{when.format(new Date(change.at))} 送來的，還沒有寫入。只有勾起來的會{verb}，{adding ? '' : '劃掉的是現在的內容，'}點一下內容就能改。{rows.some((r) => r.source) ? '每一筆都請和下面的原文對一次，AI 用到的數字有標出來。' : asked.length < open.length && '沒有特別標出來的也請看過，它可能抄錯。'}{rows.length > 5 && `往下捲可以看到全部 ${rows.length} 筆。`}</Hint>
+      {asked.length > 0 && <p className="notice warn">{asked.some((i) => !picked.has(i)) ? <><strong>有 {asked.filter((i) => !picked.has(i)).length} 筆要你決定</strong>。對的勾起來，不對的點一下就能改{!adding && '，認錯了按「換一筆」'}。</> : '要你決定的都勾起來了。'}</p>}
+      {stale > 0 && <Hint className="notice">有 {stale} 筆在它送來之後又被改過，會跳過。</Hint>}
       {!!shown.missed?.length && <div className="notice warn unhandled"><strong>原文裡有 {shown.missed.length} 句沒有對應的修改，</strong>請看 AI 是不是漏了。漏了可以請它補送，或自己在表裡改。
         <ul>{shown.missed.map((m, i) => <li key={i}>{m}</li>)}</ul></div>}
       <div className="ai-rows">

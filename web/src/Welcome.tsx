@@ -1,3 +1,4 @@
+import { Hint } from './ui.tsx'
 /** 手上的清單常見的內容，以及放進來之後能換到什麼。 */
 const GIVES: [string, string][] = [
   ['到期日、歸還日', '按一下就會在快到時提醒，也能排成日曆'],
@@ -26,8 +27,8 @@ export function Welcome({ owner, onPaste, onExample, onTemplate, onImport, onNew
       <p className="hint">{onlyInvited}</p>
       <h2>你的清單裡有這些，就能得到：</h2>
       <dl>{GIVES.map(([have, get]) => <div key={have}><dt>{have}</dt><dd>{get}</dd></div>)}</dl>
-      <p className="hint">也可以<button className="link" onClick={onImport}>匯入 Excel 檔</button>、<button className="link" onClick={onNew}>從空白的表格開始</button>、<button className="link" data-use="welcome-example" onClick={onExample}>先試貼一份範例清單</button>
-        {onSkip && <>，或<button className="link" data-use="welcome-skip" onClick={onSkip}>先看看現有的表格</button></>}。</p>
+      <Hint>也可以<button className="link" onClick={onImport}>匯入 Excel 檔</button>、<button className="link" onClick={onNew}>從空白的表格開始</button>、<button className="link" data-use="welcome-example" onClick={onExample}>先試貼一份範例清單</button>
+        {onSkip && <>，或<button className="link" data-use="welcome-skip" onClick={onSkip}>先看看現有的表格</button></>}。</Hint>
     </section>
   )
 }

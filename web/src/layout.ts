@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { createContext, useContext, useEffect, useState } from 'react'
 import type { Arrangement, CellValue, ChartPick, Field, FieldKind, Filter, Row, RowPage, Table, ViewConfig } from '../../shared/types.ts'
 import { useApi, type NewField } from './api.ts'
@@ -10,6 +11,8 @@ export type Edit = (table: Table, change: { update: FollowUp['update'] } | { ins
 
 /** 表格以外的檢視（看板、日曆…）共用的介面。資料由元件自己用 useRows 讀取。 */
 export interface LayoutProps {
+  /** 報告定時送出的按鈕。 */
+  delivery?: ReactNode
   table: Table
   /** 版面依據的欄位，例如看板的狀態。free 的版面可能沒有。 */
   by: Field

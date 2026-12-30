@@ -1,3 +1,4 @@
+import { Hint, ViewTools } from './ui.tsx'
 import { useEffect, useRef, useState } from 'react'
 import type { CellValue, Field, Row, Sort, Table } from '../../shared/types.ts'
 import { useApi, type DatabaseApi } from './api.ts'
@@ -143,8 +144,6 @@ export function Calendar(props: LayoutProps) {
       {colors.map((f) => <option key={f.name} value={f.name}>依「{f.name}」分顏色</option>)}
     </select>}</>}
     {phone && undated > 0 && <button className="link" onClick={() => box.current!.querySelector('.undated')?.scrollIntoView({ behavior: 'smooth', block: 'end' })}>還有 {undated.toLocaleString()} 筆沒有日期 ↓</button>}
-    {phone ? (drag.onDrag || table.can.insert) && <span className="hint">{[table.can.insert && !by.readonly && '點空白日子新增', drag.onDrag && '點一件事修改、按住可拖'].filter(Boolean).join('，')}</span>
-      : drag.onDrag && <span className="hint mouse-only">拖曳就能改日期</span>}
     {phone && <button className="link" aria-expanded={tuning} onClick={() => setTuning(!tuning)}>{tuning ? '收起設定' : '改顯示方式'}</button>}
   </>
   return (
@@ -153,7 +152,7 @@ export function Calendar(props: LayoutProps) {
         <Turn label="上個月" text="‹ 上個月" aimed={aim === '翻上個月'} dragging onTurn={() => turn(-1)} />
         <Turn label="下個月" text="下個月 ›" aimed={aim === '翻下個月'} dragging onTurn={() => turn(1)} />
       </div>}
-      {missed && <p className="notice missed" role="status">沒有改到日期。請拖到月曆上的某一天，那一格亮起來再放開；也可以點一下，直接改日期。<button className="link" onClick={() => setMissed(false)}>知道了</button></p>}
+      {missed && <Hint className="notice missed" role="status">沒有改到日期。請拖到月曆上的某一天，那一格亮起來再放開；也可以點一下，直接改日期。<button className="link" onClick={() => setMissed(false)}>知道了</button></Hint>}
       {phone && dragged && <div className="held card" ref={ghost} aria-hidden><strong>{rowTitle(table, dragged.row)}</strong><span className="hint">{aim?.startsWith('翻') ? `停著就會翻到${aim.slice(1)}（現在 ${month.getMonth() + 1} 月）` : !aim || aim === dragged.from ? '拖到別天再放開' : `放開就改到 ${heading(aim)}`}</span></div>}
       <div className="month" data-one={count === 1 || undefined}>
         <header>
@@ -162,9 +161,8 @@ export function Calendar(props: LayoutProps) {
           <Turn label="下個月" text="›" aimed={false} dragging={dragged !== null} onTurn={() => turn(1)} />
           <button onClick={() => { opening.current = false; setMonth(plusMonths(new Date(), 0)) }}>今天</button>
           {phone && table.can.insert && !by.readonly && <button onClick={() => props.onAdd({})}>＋ 新增</button>}
-          {!phone && tools}
         </header>
-        {phone && <div className="month-tools">{tools}</div>}
+        {phone ? <div className="month-tools">{tools}</div> : <ViewTools inline={props.paper}><div className="chart-tools">{tools}</div></ViewTools>}
         {color?.options && color.options.length > 0 && color.options.length <= 8 && <div className="legend" aria-label="顏色的意思">{color.options.map((o) => <span key={o}><span className="dot" data-hue={optionHue(color, o)} /> {color.kind === 'person' ? personName(color, o) : o}</span>)}</div>}
         {Array.from({ length: count }, (_, i) => plusMonths(month, i)).map((m, i) => <Month key={`${by.name}/${dayKey(m)}`} {...props} {...drag} aim={aim} landed={landed} end={end} color={color} month={m} alone={count === 1} title={i > 0} opening={opening} onGo={(day) => { opening.current = false; setMonth(plusMonths(parseDay(day), 0)) }} />)}
       </div>
@@ -270,7 +268,7 @@ function Month({ month, end, color, alone, title, opening, onGo, dragged, onDrag
       {title && <h2>{month.getFullYear()} 年 {month.getMonth() + 1} 月</h2>}
       {alone && page?.total === 0 && (!end || earlier?.total === 0) && <Nearest {...props} opening={opening} from={from} to={to} onGo={onGo} />}
       {page && last && page.total > page.rows.length && (
-        <p className="notice warn">這個月有 {page.total.toLocaleString()} 筆，{counts?.of === counting ? <>一次列不完。按每一天的「{phone ? '＋' : '還有幾筆'}」，就會列出那一天的。{end && '跨好幾天的，後面的日子可能沒有畫出來，請用搜尋或篩選縮小範圍。'}</> : <>先列出到 {slashed(rowDay(by, last)!)} 為止的前 {MAX} 筆。</>}</p>
+        <p className="notice warn">這個月有 {page.total.toLocaleString()} 筆，{counts?.of === counting ? <>按每一天的「{phone ? '＋' : '還有幾筆'}」看全部。{end && '跨好幾天的可能沒有畫完，請先篩選。'}</> : <>先列出到 {slashed(rowDay(by, last)!)} 為止的前 {MAX} 筆。</>}</p>
       )}
       <div className="weekdays" aria-hidden>{WEEKDAYS.map((d) => <span key={d}>{d}</span>)}</div>
       <ol className="days" data-dense={[...byDay.values()].some((r) => r.length > 2) || undefined}>
@@ -329,9 +327,9 @@ function Nearest({ table, by, query, opening, from, to, onGo }: LayoutProps & { 
     return day && /^\d{4}-\d\d-\d\d$/.test(day) && <button className="link" onClick={() => onGo(day)}>{text} {slashed(day)}</button>
   }
   return (
-    <p className="notice nearest">
+    <Hint className="notice nearest">
       這個月沒有資料。{link(before.rows[0], '看前一筆')}{link(after.rows[0], '看下一筆')}
-    </p>
+    </Hint>
   )
 }
 
@@ -390,7 +388,7 @@ export function Undated({ dragged, onDrag, onDrop, onHold, onCount, skip = [], .
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(false) }}
       onDrop={(e) => { e.preventDefault(); setOver(false); if (accepts) onDrop(null) }}>
       <h2>還沒有日期 <span className="hint">{left.toLocaleString()}</span></h2>
-      {onDrag && <p className="hint">{onHold ? '按住再拖到' : '拖到'}月曆上的某一天，就會填好「{by.name}」。</p>}
+      {onDrag && <Hint>{onHold ? '按住再拖到' : '拖到'}某一天，就填好「{by.name}」。</Hint>}
       {page.rows.filter((r) => !skip.includes(r.id!)).map((row) => <Entry key={row.id} {...props} row={row} onDrag={onDrag} onHold={onHold} />)}
       {page.total > page.rows.length && <button className="link" onClick={() => setLimit(limit + STEP)}>再顯示 {Math.min(STEP, page.total - page.rows.length)} 筆</button>}
     </section>

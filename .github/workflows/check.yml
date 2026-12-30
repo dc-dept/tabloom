@@ -95,6 +95,14 @@ jobs:
           path: /tmp/looks/changed
           if-no-files-found: ignore
           retention-days: 7
+      # 畫面測試失敗時留下當時的截圖，偶爾才失敗的才查得出原因。測試用的都是編造的資料。
+      - if: failure() && matrix.postgres == 18
+        uses: actions/upload-artifact@v4
+        with:
+          name: failed-screens
+          path: /tmp/tabloom-ux-*.png
+          if-no-files-found: ignore
+          retention-days: 7
       # 用打包好的映像檔實際啟動一次，確認它啟動得了。
       - run: docker build -t tabloom .
       - name: Start the image

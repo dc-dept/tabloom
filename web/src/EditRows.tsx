@@ -4,7 +4,7 @@ import { isBorrowed, type CellValue, type ChartPick, type Field, type Filter, ty
 import { display, rowTitle } from './format.ts'
 import { Cell } from './Grid.tsx'
 import { useRows, type Edit, type LayoutProps } from './layout.ts'
-import { isComposing } from './ui.tsx'
+import { isComposing, Hint } from './ui.tsx'
 import { AddOption, ValueInput } from './ValueInput.tsx'
 
 const STEP = 20
@@ -80,7 +80,7 @@ export function EditRows({ table, query, picks, name, first, onEdit, onClose }: 
     <aside className="pick edit-rows" aria-label={`改「${name}」的資料`}>
       <header><div><h2>{name}</h2>{page && amount && !isBorrowed(amount) && page.total > 1 && <strong>「{amount.name}」合計 {Number(page.totals[amount.name] ?? 0).toLocaleString()}</strong>}</div><button className="link" aria-label="收起，關閉這份清單" onClick={onClose}>收起</button></header>
       {error && <p className="error" role="alert">{error}</p>}
-      <p className="hint">{page ? `「${table.name}」裡的 ${page.total.toLocaleString()} 筆。點一下內容就能改，改完圖會跟著變。` : '讀取中…'}</p>
+      <Hint>{page ? `「${table.name}」裡的 ${page.total.toLocaleString()} 筆。點一下內容就能改，改完圖會跟著變。` : '讀取中…'}</Hint>
       {(all.current > 5 || find) && <input type="search" aria-label="找其中一筆" placeholder="找其中一筆" value={find} onChange={(e) => setFind(e.target.value)} />}
       <ul>{page?.rows.map((row) => (
         <li key={row.id} className="card">

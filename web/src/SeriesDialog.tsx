@@ -5,7 +5,7 @@ import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { gapText } from './next.ts'
 import { after, seriesOf, type Every, type Series } from './series.ts'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 const WEEK = '日一二三四五六'
 const CHOICES: Every[] = [{ n: 1, unit: 'day' }, 'weekday', { n: 7, unit: 'day' }, { n: 14, unit: 'day' }, { n: 1, unit: 'month' }, { n: 3, unit: 'month' }]
@@ -26,7 +26,7 @@ export function SeriesDialog({ table, onClose, onSave }: { table: Table; onClose
     <Dialog title="照順序接著往下排" onClose={onClose}>
       {failed ? <p className="error" role="alert">{failed}</p> : found === undefined ? <p className="hint">讀取中…</p>
         : found ? <Plan series={found} onClose={onClose} onSave={onSave} />
-          : <><p>看不出這張表的順序。要有固定間隔的日期（例如每週一次），而且最近兩輪都照同樣的順序，才能接著排。</p><p className="hint">其他情況可以勾選做過的那幾筆，按「複製成新的」。</p><div className="actions"><button onClick={onClose}>知道了</button></div></>}
+          : <><p>看不出這張表的順序。要有固定間隔的日期（例如每週一次），而且最近兩輪都照同樣的順序，才能接著排。</p><Hint>其他情況可以勾選做過的那幾筆，按「複製成新的」。</Hint><div className="actions"><button onClick={onClose}>知道了</button></div></>}
     </Dialog>
   )
 }
@@ -49,7 +49,7 @@ function Plan({ series, onClose, onSave }: { series: Series; onClose: () => void
   const show = (f: Field, d: string) => dateText(d, f.look?.style === 'weekday' ? {} : f.look)
   return (
     <form onSubmit={(e) => { e.preventDefault(); run() }}>
-      <p className="hint">目前排到 {show(date, last)}（{WEEK[new Date(`${last}T00:00:00Z`).getUTCDay()]}）。原本的不會變。</p>
+      <Hint>目前排到 {show(date, last)}（{WEEK[new Date(`${last}T00:00:00Z`).getUTCDay()]}）。原本的不會變。</Hint>
       <div className="adjust every" role="group" aria-label="怎麼排">
         <select aria-label="多久一次" value={JSON.stringify(every)} onChange={(e) => setEvery(JSON.parse(e.target.value))}>{choices.map((c) => <option key={JSON.stringify(c)} value={JSON.stringify(c)}>{everyText(c)}</option>)}</select>
         <span>再排</span>
@@ -84,7 +84,7 @@ function Plan({ series, onClose, onSave }: { series: Series; onClose: () => void
           </tbody>
         </table>
       </div>
-      {blank.length > 0 && <p className="hint">{blank.map((f) => `「${f.name}」`).join('、')}先留白。</p>}
+      {blank.length > 0 && <Hint>{blank.map((f) => `「${f.name}」`).join('、')}先留白。</Hint>}
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions">
         <button type="button" onClick={onClose}>取消</button>

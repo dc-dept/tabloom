@@ -3,7 +3,7 @@ import { splitMulti, type CellValue, type Field, type LinkCounts, type Row, type
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { display, rowTitle } from './format.ts'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 const blank = (v: CellValue | undefined) => v === null || v === undefined || v === '' || v === false
 type Choice = { text: string; value: CellValue }
@@ -46,7 +46,7 @@ export function MergeDialog({ table, rows, onClose, onSave }: { table: Table; ro
   return (
     <Dialog wide title={`把這 ${rows.length} 筆合併成一筆`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
-        <p className="hint">同一個對象登記了好幾次時用的。{differ.length ? '內容不一樣的先選了後來登記的，不對就按另一個。' : '每一欄都沒有衝突，不用挑。'}</p>
+        <Hint>同一個對象登記了好幾次時用的。{differ.length ? '內容不一樣的先選了後來登記的，不對就按另一個。' : '每一欄都沒有衝突，不用挑。'}</Hint>
         {differ.map(({ field, choices }) => (
           <fieldset className="choices-list" key={field.name}>
             <legend>{field.name}</legend>

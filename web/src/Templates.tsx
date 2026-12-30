@@ -7,7 +7,7 @@ import { useAction } from './dialogs.tsx'
 import { forgetChange, forgetFor, recordFor } from './history.ts'
 import { go } from './place.ts'
 import { Sketch } from './Sketch.tsx'
-import { Dialog } from './ui.tsx'
+import { Dialog, Hint } from './ui.tsx'
 
 const KIND: Record<ViewKind, [Pic, string]> = { grid: ['remind', '清單'], kanban: ['kanban', '看板'], calendar: ['calendar', '日曆'], timeline: ['gantt', '甘特圖'], gallery: ['gallery', '圖庫'], chart: ['bars', '圖表'], overview: ['report', '報告'], form: ['form', '表單'], across: ['across', '跨表'] }
 /** 每一種畫面一張小圖；會提醒的清單說成提醒，那才是它的用處。 */
@@ -133,7 +133,7 @@ export function SamplesBar({ table, tables, db, view, version, onChanged, reload
   return (
     <>
       <p className="banner samples" role="status">
-        <span><b>範例</b>，隨便改。{others.map((n) => <button key={n} className="link whole" onClick={() => go(db, n)}>{n}</button>)}</span>
+        <span><b className="tag">範例</b> 隨便改沒關係。{others.map((n) => <button key={n} className="link whole" onClick={() => go(db, n)}>{n}</button>)}</span>
         <button className="primary" onClick={() => setOpen('clear')}>換成自己的</button>
         {samples.tables.every((t) => !t.own) && <button className="link" onClick={() => setOpen('drop')}>整組刪除</button>}
       </p>
@@ -204,12 +204,12 @@ function ClearDialog({ table, db, start, onClose, onDone }: { table: Table; db: 
   return (
     <Dialog title="清掉範例，換成自己的？" use="samples" onClose={onClose}>
       {plan ? <p>會刪除 {count(plan)} 筆範例：{plan.tables.filter((t) => t.ids.length).map((t) => `「${t.name}」${t.ids.length} 筆`).join('、') || '沒有'}。欄位、看板、日曆和報告都留著，按「復原」就會回來。</p> : <p className="hint">正在看哪些是範例…</p>}
-      {start.tables.some((t) => t.own) && <p className="notice">你自己加的 {start.tables.reduce((n, t) => n + t.own, 0)} 筆不會刪除。</p>}
+      {start.tables.some((t) => t.own) && <Hint className="notice">你自己加的 {start.tables.reduce((n, t) => n + t.own, 0)} 筆不會刪除。</Hint>}
       {edited.length > 0 && (
         <label className="toggle"><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />留下我改過的 {edited.length} 筆：{listed(edited)}</label>
       )}
       {prefixed.length > 0 && <label className="toggle"><input type="checkbox" checked={rename} onChange={(e) => setRename(e.target.checked)} />表格名稱拿掉「{SAMPLE_PREFIX}」，變成{prefixed.map((n) => `「${n.slice(SAMPLE_PREFIX.length)}」`).join('')}</label>}
-      {busyRows.length > 0 && <p className="hint">{listed(busyRows)}正被留下來的資料用到，所以也會留著，之後可以自己刪。</p>}
+      {busyRows.length > 0 && <Hint>{listed(busyRows)}正被留下來的資料用到，所以也會留著，之後可以自己刪。</Hint>}
       {(error || problem) && <p className="error" role="alert">{error || problem}</p>}
       <div className="actions">
         <button autoFocus onClick={onClose}>先不要</button>

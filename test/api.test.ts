@@ -150,6 +150,16 @@ test('網址裡有特別意思的名稱不能用，不然之後打不開', async
   await ok('POST', url('tables', '...', 'query'), all)
 })
 
+test('從連結打開一筆時，讀到它所在的那一頁；照目前的排序與條件算，找不到就照原本的', async () => {
+  await pool.query(`create table ${SCHEMA}.很多筆 (id serial primary key, 名稱 text, 數量 int); insert into ${SCHEMA}.很多筆 (名稱, 數量) select '第' || i, 1000 - i from generate_series(1, 25) i`)
+  const at = async (q: object) => { const p = await query('很多筆', { limit: 10, ...q }); return [p.first, p.rows[0]?.id, p.total] }
+  expect(await at({ at: '15' })).toEqual([10, '11', 25])
+  expect(await at({ at: '15', sorts: [{ field: '數量', desc: false }] })).toEqual([10, '15', 25])
+  expect(await at({ at: '15', filters: [{ field: '數量', op: 'lt', value: '988' }] })).toEqual([0, '13', 13])
+  expect(await at({ at: '15', offset: 20, filters: [{ field: '數量', op: 'gte', value: '900' }], search: '第2' })).toEqual([20, undefined, 7])
+  expect(await at({ at: '沒有這筆', offset: 20 })).toEqual([20, '21', 25])
+})
+
 test('篩選、排序、搜尋與分頁', async () => {
   await table('t', { name: '分數', kind: 'number' }, { name: '級別', kind: 'select', options: ['高', '低'] }, { name: '日', kind: 'date' })
   await add('t', { 名稱: '50%折', 分數: 9, 級別: '低', 日: '2026-01-02' })

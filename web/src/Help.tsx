@@ -1,3 +1,4 @@
+import { Brief, Hint } from './ui.tsx'
 import { useState, type ReactNode } from 'react'
 import { doneText } from './next.ts'
 import { useCards, usePhone } from './phone.ts'
@@ -55,8 +56,8 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
     },
     { title: '看每一類有幾筆', point: guide('group'), steps: [`按「分組」${tucked}，挑一個欄位${choice ? `，例如${choice.name}` : ''}。`, '只想看數字的話，再勾選「只看每組的筆數與合計」。'] },
     shared && { title: '畫成圖給主管看', point: guide('views'), steps: ['按「＋ 圖表、日曆…」，選「圖表」，挑依哪個欄位分類、要算什麼，例如每個月的費用加總。', `按一下圖上的某一塊，${phone ? '圖的下面' : '旁邊'}會列出是哪些資料。`, '要放進簡報的話，按圖下面的「下載圖片」。', '只是自己想看的，建立時勾選「先只給我自己看」。'] },
-    shared && { title: '每個月要交報告', point: [guide('paper'), guide('views')], steps: ['按「＋ 圖表、日曆…」，選「報告」。', '按「＋ 放進數字、圖或清單」，挑要放哪些：費用加總、畫好的圖，或存好的清單。數字可以只算「這個月」，會一起列出上個月的。', '只要設定一次，之後每次打開都是最新的，「這個月」也會自己換到下個月。要交出去時按「列印或存成 PDF」。'] },
-    shared && editable && database.owner && { title: '固定把報告送給同事', also: '寄信 定時 每週', point: [guide('deliver'), guide('views')], steps: [`打開一份報告，按報告${phone ? '最下面' : '上面'}的「定時送到 Teams 或 email」。還沒有報告的話，先照「每個月要交報告」做一份。`, '選每週或每月、哪一天、幾點，再選 Teams 頻道或要寄給誰。下面看得到會送出什麼，只有摘要和連結。', '之後要停，在同一個地方按「修改或停止」。', '「要處理的」裡的每週整理也能這樣送：按「定時送出」。'] },
+    shared && { title: '每個月要交報告', point: [guide('paper'), guide('views')], steps: ['按「＋ 圖表、日曆…」，選「報告」。', `按「＋ ${phone ? '放進圖或清單' : '放進數字、圖或清單'}」，挑要放哪些：費用加總、畫好的圖，或存好的清單。數字可以只算「這個月」，會一起列出上個月的。`, '只要設定一次，之後每次打開都是最新的，「這個月」也會自己換到下個月。要交出去時按「列印或存成 PDF」。'] },
+    shared && editable && database.owner && { title: '固定把報告送給同事', also: '寄信 定時 每週', point: [guide('deliver'), guide('views')], steps: [`打開一份報告，按報告上面的${phone ? '「其他工具」，再按' : ''}「定時送到 Teams 或 email」。還沒有報告的話，先照「每個月要交報告」做一份。`, '選每週或每月、哪一天、幾點，再選 Teams 頻道或要寄給誰。下面看得到會送出什麼，只有摘要和連結。', '之後要停，在同一個地方按「修改或停止」。', '「要處理的」裡的每週整理也能這樣送：按「定時送出」。'] },
     shared && { title: '把好幾張表的內容放在一起看', also: '跨表 合併', point: guide('views'), steps: ['先打開要當主角的那張表：之後一列就是它的一筆。', '按「＋ 圖表、日曆…」，選「跨表畫面」。按「▸」打開連過去的表，勾選要一起看的欄位。', '內容永遠是最新的，不會另外存一份；可以篩選、分組，也能下載 Excel 檔。', table.can.alter ? '找不到要的那張表，是兩張表還沒連起來，照「看表格怎麼連在一起」那一則連。' : '找不到要的那張表，是兩張表還沒連起來，請告訴管理者。'] },
     shared && { title: '看工作排在哪幾天、有沒有撞到', point: guide('views'), steps: ['按「＋ 圖表、日曆…」，選「時間軸（甘特圖）」，挑開始與結束的日期。', '「每一列」選負責人那一欄，同一個人的事就排在一起，時間重疊的會用紅色標出來。', editable && !cards && '拖曳橫條可以改日期，拉兩端可以改長短；點一下改名稱與負責人，在空白處拖出一條就是新增。', table.can.alter && !cards && '按「標出負責人、先後、里程碑」，可以標出哪件要等哪件、把小項收在大項底下，或看比原定計畫晚了幾天。'].filter(Boolean) },
     shared && { title: '在日曆上看哪天有什麼事', point: guide('views'), steps: ['按「＋ 圖表、日曆…」，選「日曆」，挑日期的欄位。有開始和結束的，會畫成跨好幾天的長條。', editable && !cards && '點一件事可以修改，拖到別天就改日期。', table.can.insert && !cards && '滑鼠移到某一天會出現「＋」，按了就新增在那一天。', table.can.insert && cards && '點空白的日子，就新增在那一天。'].filter(Boolean) },
@@ -199,14 +200,14 @@ export function Help({ small, onExpand, onPoint, onOpen, onClose, ...who }: Omit
     <aside className="help" data-small={small} aria-label="怎麼用">
       <header><h2>想做什麼？</h2><button className="link help-more" onClick={onExpand}>看其他說明</button><button className="icon" aria-label="關閉說明" onClick={onClose}>✕</button></header>
       <input type="search" className="help-find" aria-label="找說明" placeholder="找說明，例如：提醒、列印" value={wanted} onChange={(e) => setWanted(e.target.value)} />
-      {!groups.length && <p className="hint">沒有提到「{wanted.trim()}」的說明，{who.table ? '換個說法試試。' : '先打開一張表再找，才會列出那張表能做的事。'}</p>}
-      {groups.map((group, g) => (
+      {!groups.length && <Hint>沒有提到「{wanted.trim()}」的說明，{who.table ? '換個說法試試。' : '先打開一張表再找，才會列出那張表能做的事。'}</Hint>}
+      {groups.map((group) => (
         <section key={group.title}>
           <h3>{group.title}</h3>
-          {group.list.map(({ title, steps, point, open }, i) => (
-            <details key={title} name="guide" open={(best ? title === best : g + i === 0) || undefined}>
+          {group.list.map(({ title, steps, point, open }) => (
+            <details key={title} name="guide" open={title === best || undefined}>
               <summary>{title}</summary>
-              <ol>{steps.map((s, j) => <li key={j}>{s}</li>)}</ol>
+              <ol>{steps.map((s, j) => <li key={j}><Brief>{s}</Brief></li>)}</ol>
               {point && <button onClick={() => onPoint([point].flat())}>在畫面上指給我看</button>}
               {open && <button onClick={() => onOpen(open.action)}>{open.label}</button>}
             </details>

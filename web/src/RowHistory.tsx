@@ -1,3 +1,4 @@
+import { Hint } from './ui.tsx'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { AGREED, splitMulti, type CellValue, type Field, type FieldEdit, type HistoryEntry, type Row, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
@@ -75,7 +76,7 @@ export function RowHistory({ table, row, open, onRevert, onRecent }: {
           </li>)
         })}
       </ol></At>
-      {entries && <p className="hint">只包含最近一年在 tabloom 裡的修改，不含其他程式的修改。</p>}
+      {entries && <Hint>只包含最近一年在 tabloom 裡的修改，不含其他程式的修改。</Hint>}
     </details>
   )
 }
