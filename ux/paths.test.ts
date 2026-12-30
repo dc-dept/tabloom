@@ -190,7 +190,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 挑對的留下來(p) {
     await p.click(p.page.locator('.sidebar').getByText('叫修紀錄', { exact: true }))
-    await p.click('看看會變怎樣')
+    await p.click(p.page.locator('.advice .primary'))
     await p.page.getByText('處內容不一樣，挑一個留下來').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-split.png` })
     await p.click(p.page.getByRole('radio', { name: /^02-2111-9999/ }))
@@ -207,7 +207,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 拆開後反悔(p) {
     await p.click(p.page.locator('.sidebar').getByText('叫修紀錄', { exact: true }))
-    await p.click('看看會變怎樣'); await p.click('就這樣整理')
+    await p.click(p.page.locator('.advice .primary')); await p.click('就這樣整理')
     await p.page.getByText('整理好了，多了「廠商」').waitFor()
     // 先看過新的表，回來還是可以整次復原。
     await p.click(p.page.locator('.sidebar').getByText('廠商', { exact: true })); await p.page.getByRole('columnheader', { name: '叫修日期' }).waitFor({ state: 'detached' })
@@ -254,7 +254,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     // 匯入後直接用他的資料問。
     await p.page.getByText('重複打了 4 次').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-ask.png` })
-    await p.click('看看會變怎樣')
+    await p.click(p.page.locator('.advice .primary'))
     await p.page.getByRole('heading', { name: '「廠商」的內容只記一次' }).waitFor()
     await p.page.getByText('以後：記在「廠商」一次').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-split.png` })
@@ -283,7 +283,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('＋ 新增表格'); await p.click('匯入 Excel 或 CSV'); await p.upload('會議紀錄.csv', TASKS.find((t) => t.id === '誰參加過')!.files!['會議紀錄.csv']!)
     await p.click(p.page.locator('dialog .primary')); await p.click(p.page.locator('dialog .primary'))
     await p.page.getByText('有些一格寫了好幾個').waitFor()
-    await p.click('看看會變怎樣')
+    await p.click(p.page.locator('.advice .primary'))
     expect(await p.page.getByLabel('可能好幾個').isChecked()).toBe(true)
     await p.page.getByText('8 處全部對到，沒有遺漏').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-several.png` })
@@ -326,7 +326,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 廠商改用挑的(p) {
     await p.click(p.page.locator('.sidebar').getByText('請購單', { exact: true }))
-    await p.click('看看會變怎樣')
+    await p.click(p.page.locator('.advice .primary'))
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-vendor.png` })
     await p.click(p.page.locator('dialog .primary'))
     await p.page.getByText('以後這一欄從「廠商名單」挑選').waitFor()
@@ -358,7 +358,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
       await p.click(p.page.locator('dialog .primary')); await p.click(p.page.locator('dialog .primary'))
       await p.page.getByRole('heading', { name: name.replace('.csv', ''), exact: true }).waitFor()
     }
-    await p.click('看看會變怎樣'); await p.click('改成用挑的')
+    await p.click(p.page.locator('.advice .primary')); await p.click('改成用挑的')
     await p.click('在「設備」顯示各有幾筆')
     if (process.env.SHOT) { await p.page.getByText('多了「外借紀錄筆數」').waitFor(); await p.page.screenshot({ path: `${process.env.SHOT}-count.png` }) }
     await p.click('＋ 新增一筆'); await p.type('何雅文')
@@ -586,7 +586,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 每月各一欄(p) {
     await p.click(p.page.locator('.sidebar').getByText('2026 部門費用', { exact: true }))
-    await p.click('看看會變怎樣')
+    await p.click(p.page.locator('.advice .primary'))
     await p.page.getByText('「合計」以後會自己加總').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-spread.png` })
     await p.click('就這樣改')
@@ -1410,6 +1410,8 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     } finally { await other.close() }
     // 傳完連結，接著回到確認畫面，不用自己找。
     await p.click('傳好了，看誰回覆了'); await p.page.getByText('0 位已經回覆').waitFor()
+    // 打開連結設好密碼的那位，才需要貼群組的連結；其他人用自己的。
+    expect(await p.page.getByText('（還沒打開他的連結）').count()).toBe(1)
   },
   async 說出不好用的地方(p) {
     await p.click(p.page.getByRole('button', { name: /你的帳號與設定/ })); await p.click('給意見'); await p.type('希望能寄信通知'); await p.click(p.page.getByLabel(/附上我的 email/)); await p.click('送出')
@@ -1775,7 +1777,7 @@ test('每月一欄的表用新的檔案更新：多出來的月份也存進明�
     page.setDefaultTimeout(8000)
     await pick('2026-10 部門費用.xlsx', [['部門', '1月', '2月', '3月'], ['業務部', 1, 2, 3], ['研發部', 4, 5, 6]])
     await press(/^檢查$/); await press('匯入 2 筆')
-    await press('看看會變怎樣')
+    await page.locator('.advice .primary').click()
     await page.getByRole('button', { name: '就這樣改' }).click()
     await page.getByText('改好了').waitFor()
     const start = await cells()
@@ -4190,7 +4192,7 @@ test('耗材庫存：剩下多少自動算，低於安全存量的會提醒', { 
     await page.locator('.sidebar').getByText('進出紀錄', { exact: true }).click()
     await page.getByText(/「品項」要不要改成用挑的/).waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-stock0.png` })
-    await page.getByRole('button', { name: '看看會變怎樣' }).click()
+    await page.locator('.advice .primary').click()
     await page.locator('dialog .primary').click()
     await page.getByRole('button', { name: '在「耗材」顯示各剩多少' }).click()
     await page.getByRole('link', { name: '打開「耗材」' }).click()
@@ -5638,7 +5640,7 @@ test('改成用挑的時，自己填的同名欄位可以一次換成帶出來�
   try {
     page.setDefaultTimeout(5000)
     await page.locator('.sidebar').getByText('設備', { exact: true }).click()
-    await page.getByRole('button', { name: '看看會變怎樣' }).click()
+    await page.locator('.advice .primary').click()
     await page.getByText('王小明：舊的 → 業務部').waitFor()
     expect(await page.getByLabel(/換成「名冊」的/).isChecked()).toBe(true)
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-twin.png` })

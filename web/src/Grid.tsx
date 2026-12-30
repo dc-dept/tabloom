@@ -777,6 +777,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
             {gains.filter((g) => g.field === f.name && g.action.type !== 'group' && g.action.type !== 'rules').map((g) => <Fragment key={g.text}>{item(g.text, () => onGain(g))}</Fragment>)}
             {onLook && canDress(f) && item(dressLabel(f), onLook)}
             {onMark && f.kind !== 'masked' && item('上色', onMark)}
+            {item('欄寬調成剛好', () => fit(f, fields.indexOf(f)))}
             {item('隱藏這一欄', onHide)}
             {table.can.alter && item(f.lookup ? `改要從「${f.lookup.link}」帶出哪些欄位` : f.formula || f.rollup ? '修改怎麼算、名稱' : '改名稱、類型或選項', onEditField)}
             {onRules && canBeUnique(f) && item('避免重複或撞期', onRules)}

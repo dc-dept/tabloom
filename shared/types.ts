@@ -457,7 +457,7 @@ export interface Decided { done: number; left: { id: string; why: string }[]; fo
 export interface AskProgress {
   /** 有幾位要確認。 */
   total: number
-  waiting: { email: string; /** 名冊上的名字。 */ label: string; member: boolean; /** 是同事，但這張表沒有給他看。 */ blind?: true; left: number }[]
+  waiting: { email: string; /** 名冊上的名字。 */ label: string; member: boolean; /** 是同事，但這張表沒有給他看。 */ blind?: true; /** 邀請了，還沒打開自己的連結。 */ pending?: true; left: number }[]
   /** 本人說哪裡不對，還沒改好的。 */
   fixes: { row: string; label: string; note: string; email: string; /** 他直接填好的新內容。 */ changes: { field: string; before: CellValue; after: CellValue }[] }[]
   /** 不知道是誰的有幾筆。 */

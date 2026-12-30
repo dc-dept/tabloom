@@ -2383,7 +2383,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const blind = async () => (await cat.meta.limits(table.name)).flatMap((l) => (l.limit.hidden ? [l.email.toLowerCase()] : []))
     if (req.query.field !== undefined) return asks.progress(cat, table, { id: null, field: req.query.field }, await cat.meta.people(), await blind())
     if (!table.ask) throw new UserError('這次確認已經結束了。', 404)
-    return asks.progress(cat, table, table.ask, await cat.meta.people(), await blind())
+    return asks.progress(cat, table, table.ask, await cat.meta.people(), await blind(), await cat.meta.pending())
   })
   app.delete<{ Params: TableParams }>('/api/databases/:db/tables/:table/ask', async (req) => { const { asks, table } = await keeperOf(req); await asks.stop(table.name); return {} })
   app.post<{ Params: TableParams; Body: { row: string; ok: boolean; note: string; changes?: Proposal[] } }>('/api/databases/:db/tables/:table/ask/answers',
