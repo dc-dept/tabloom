@@ -316,6 +316,18 @@ export function looksHeaded(rows: string[][], tables: Table[], seen: boolean) {
   })
 }
 
+/** 直接貼在表格裡的，第一列是不是連著複製的標題。under 是從選到的那一格往右的欄位。
+ *  here 是名稱和順序都對，拿掉標題就能貼；look 是名稱不完全一樣，要先給人看怎麼對。 */
+export function titlesIn(rows: string[][], under: (string | undefined)[], table: Table): 'here' | 'look' | null {
+  const names = rows[0]!.map((x) => x.trim()), filled = names.filter(Boolean)
+  if (rows.length < 2 || !filled.length) return null
+  if (names.every((n, i) => !n || n === under[i])) return 'here'
+  const known = filled.filter((n) => table.fields.some((f) => sameName(n, f.name, table) >= 1.5)).length
+  // 內容剛好和某一欄同名的也有，例如類別叫「備註」，所以只對到一個時，其他的也要像欄位名稱。
+  if (known >= 2 ? known * 2 >= filled.length : known === 1 && filled.length === 2 && filled.every((n) => labelLike(n) && FIELD.test(n))) return 'look'
+  return null
+}
+
 /** 有多適合放進這張表，0 到 1。 */
 export const fitness = (map: (string | null)[], known: number, rows: number, table: Table) =>
   0.55 * map.filter(Boolean).length / map.length + 0.35 * known / rows + (table.labelField && map.includes(table.labelField) ? 0.1 : 0)

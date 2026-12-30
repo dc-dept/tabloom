@@ -630,7 +630,8 @@ function Upright(props: PlotProps & { line: boolean }) {
   const [ref, width] = useWidth()
   const svg = useRef<SVGSVGElement>(null)
   const scale = useRef<{ ticks: number[]; max: number; min: number }>({ ticks: [0, 1], max: 0, min: 0 })
-  const height = 300, top = 22, bottom = 30
+  // 很寬的時候也高一點，才不會變成扁扁的一條。
+  const height = Math.round(Math.max(300, Math.min(440, width * 0.24))), top = 22, bottom = 30
   // 改資料時上面多留一點，才拖得比現在高；拖曳中刻度不變。
   const all = props.slots.flatMap((s) => [...(line || side ? s.values : [s.total])].filter((v) => v !== null)), peak = Math.max(0, ...all) * (pull ? 1.35 : 1)
   const rough = Math.max(niceStep((peak - Math.min(0, ...all) || 1) / 4), props.slots.every((s) => s.values.every((v) => v === null || Number.isInteger(v))) ? 1 : 0)
@@ -654,7 +655,7 @@ function Upright(props: PlotProps & { line: boolean }) {
   const band = (inner - left - 8) / slots.length
   const x = (i: number) => left + band * (i + 0.5)
   const y = (v: number) => top + (1 - (v - low) / (high - low)) * (height - top - bottom)
-  const thick = side ? Math.min(20, band * 0.8 / series.length) : Math.min(24, band * 0.7)
+  const thick = side ? Math.min(Math.max(20, band * 0.3 / series.length), 40, band * 0.8 / series.length) : Math.min(Math.max(24, band * 0.3), 56, band * 0.7)
   const shift = (i: number) => (side ? (i - (series.length - 1) / 2) * (thick + 1) : 0)
   const widest = Math.max(...slots.map((s) => widthOf(s.name)))
   // 窄的時候（例如印在紙上）月份只在第一格和一月寫年份，才放得下每個月。

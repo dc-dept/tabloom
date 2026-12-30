@@ -118,6 +118,17 @@ type Pos = { r: number; c: number }
 /** row 記住編輯的是哪一筆：編輯時資料可能重新排列，不能只靠位置。 */
 type Edit = Pos & { row: Row | undefined; value: CellValue; label?: string | null }
 
+/** 把多出來的寬度照欄寬的比例分給各欄；每一欄最多變成兩倍，長的說明和附件可以到三倍，一欄才不會寬到看不出和旁邊是同一列。 */
+export function shareOut(columns: { name: string; width: number; kind: string }[], extra: number) {
+  const more = new Map<string, number>(), most = (c: { kind: string }) => (['longtext', 'image', 'file'].includes(c.kind) ? 2 : 1)
+  for (let left = extra, open = columns; left > 1 && open.length; ) {
+    const all = open.reduce((n, c) => n + c.width * most(c), 0), share = left
+    for (const c of open) { const had = more.get(c.name) ?? 0, add = Math.min(c.width * most(c) - had, share * c.width * most(c) / all); more.set(c.name, had + add); left -= add }
+    open = open.filter((c) => more.get(c.name)! < c.width * most(c) - 1)
+  }
+  return new Map([...more].map(([name, n]) => [name, Math.floor(n)]))
+}
+
 const WIDTH: Partial<Record<Field['kind'], number>> = { text: 200, longtext: 240, checkbox: 96, number: 128, date: 132, datetime: 210, image: 120, file: 220 }
 /** 內容通常只有幾個字的欄位，窄一點才放得下更多欄。 */
 const SHORT = /(姓名|部門|單位|類別|分類|地點|保管人|人|人員|窗口|職稱)$/
@@ -490,7 +501,12 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
   // 「＋ 新增欄位」固定在右邊，會蓋住最後一欄；真的放不下時縮成一個「＋」。
   const slim = room > 0 && loose + 194 > room, addWidth = slim ? 40 : 86, space = room - 108 - addWidth
   const squeeze = room && loose > space && tight <= space ? (loose - space) / (loose - tight) : 0
-  const widthOf = (f: Field) => { const n = naturalOf(f); return resizing || !squeeze ? n : Math.floor(n - (n - tightOf(f)) * squeeze) }
+  // 螢幕寬、欄位少時，把右邊空著的寬度分給各欄；字多的分多一點。自己調過寬度的那一欄不變，拖曳時其他欄也不動。
+  const grown = useRef<Map<string, number>>(new Map())
+  if (!resizing) grown.current = room >= 1000 ? shareOut(fields.filter((f) => !arrangement.widths?.[f.name]).map((f) => ({ name: f.name, width: naturalOf(f), kind: f.kind })), space - loose) : new Map()
+  const widthOf = (f: Field) => { const n = naturalOf(f); return resizing || !squeeze ? n + (resizing?.name === f.name ? 0 : grown.current.get(f.name) ?? 0) : Math.floor(n - (n - tightOf(f)) * squeeze) }
+  // 分完還有剩就給最後的空欄，每一列的線才會到底。
+  const rest = resizing || room < 1000 ? 0 : Math.max(0, room - 108 - addWidth - sum(widthOf))
   const [moving, setMoving] = useState<{ from: number; to: number } | null>(null)
   // 拖曳結束時瀏覽器還會送出一次 click，不能當成要修改欄位。
   const moved = useRef(false)
@@ -710,7 +726,7 @@ export function Grid({ filtered, narrow, brief, gains, onGain, table, fields, pa
         <colgroup>
           <col style={{ width: 108 }} />
           {fields.map((f) => <col key={f.name} style={{ width: widthOf(f) }} />)}
-          <col style={{ width: addWidth }} />
+          <col style={{ width: addWidth + rest }} />
         </colgroup>
         <thead>
           <tr>

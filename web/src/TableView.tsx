@@ -1,7 +1,7 @@
 import { dayKey } from './Calendar.tsx'
 import { limitsOf, LowestDialog, lowestOf } from './LowestDialog.tsx'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { fillIn } from '../../shared/match.ts'
+import { fillIn, titlesIn } from '../../shared/match.ts'
 import { ANNUALS, isComplete, ruleText, adviceKey, MAX_CHANGES, canMatch, periodRange, type Change, type Advice, type Split, type Group, canArrange, canChartTotal, canKeep, emptyConfig, type Arrangement, type CellValue, type Condition, type NewNames, type PasteResult, type NewRule, type Field, type Filter, type GroupPath, type Row, type RowPage, type Rollup, type Table, type View, type ViewConfig, type ViewKind, canSplitBy, isShared, OPS, PERIODS, searchTerms, type SpreadSuggestion, type Totals, type KeyChange, markFilters } from '../../shared/types.ts'
 import { NewAcrossDialog } from './AcrossFields.tsx'
 import { AdviceBar, releasedKeys, wasDeclined, UNIT_WORD } from './Advice.tsx'
@@ -668,10 +668,9 @@ export function TableView({ waiting, onReview, onMyAi, onFind, me, onInvite, can
   }
 
   const paste = (r: number, c: number, all: string[][]) => {
-    // 從 Excel 連標題一起複製的，標題不是一筆資料。欄位順序不一樣的，帶到會照名稱對的畫面。
-    const names = all[0]!.map((x) => x.trim())
-    const titled = all.length > 1 && names.length > 1 && names.every((n) => !n || table.fields.some((f) => f.name === n)) && names.filter(Boolean).length > 1
-    if (titled && names.some((n, i) => n && fields[c + i]?.name !== n) && table.can.insert && table.can.update) return onPasteData(toTsv(all))
+    // 從 Excel 連標題一起複製的，標題不是一筆資料。名稱或順序不一樣的，帶到會照名稱對的畫面。
+    const titled = titlesIn(all, fields.slice(c).map((f) => f.name), table)
+    if (titled === 'look' && table.can.insert && table.can.update) return onPasteData(toTsv(all))
     const cells = titled ? all.slice(1) : all
     // 「王小明：更換燈管（1/5 前）」整行塞進一格沒有用，帶到看得到怎麼分欄的畫面。
     if (table.can.insert && table.can.update && cells.length > 1 && cells.every((x) => x.length === 1) && r >= page!.rows.length && minutesOf(cells.map((x) => x[0]!))) return onPasteData(cells.map((x) => x[0]!).join('\n'))

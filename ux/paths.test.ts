@@ -7858,3 +7858,31 @@ test('留言寫錯了改得掉；不能重複的規則、給程式的帳號改�
     expect((await world.pool.query('select name, access from tabloom.accounts')).rows).toEqual([{ name: '月報程式', access: 'edit' }])
   } finally { await page.context().close(); await world.close() }
 })
+
+test('選一格直接貼上連標題一起複製的：標題不會蓋掉那一筆，名稱不一樣時先給看怎麼對', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    const first = page.locator('.grid [data-cell="0-0"]')
+    const names = async () => (await world.pool.query(`select string_agg("名稱", '、' order by id) as n from public."客戶"`)).rows[0].n
+    const was = await names()
+    const paste = async (text: string) => { await page.evaluate((t) => navigator.clipboard.writeText(t), text); await first.click(); await page.keyboard.press('Control+v') }
+    // 別的系統匯出來的，標題的說法不同。
+    await paste('客戶名稱\t行業\t窗口\n日日選物\t零售\t鄭小姐\n北風物流\t物流\t周小姐')
+    await page.getByRole('heading', { name: '貼上資料' }).waitFor()
+    await page.getByLabel('第一列是欄位名稱').waitFor()
+    expect(await page.getByLabel('第一列是欄位名稱').isChecked()).toBe(true)
+    await page.getByRole('button', { name: '取消', exact: true }).click()
+    expect(await names()).toBe(was)
+    // 只複製一欄，標題和這一欄同名。
+    await paste('名稱\n山海精機一廠')
+    await first.getByText('山海精機一廠').waitFor()
+    expect(await names()).toBe(was.replace('山海精機', '山海精機一廠'))
+    // 沒有標題的照樣直接貼。
+    await paste('東籬\t製造\n西窗\t零售')
+    await first.getByText('東籬').waitFor()
+    expect(await names()).toMatch(/^東籬、西窗、/)
+  } finally { await page.context().close(); await world.close() }
+})

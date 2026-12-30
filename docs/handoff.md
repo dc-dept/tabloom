@@ -23,6 +23,7 @@
 - 公司帳號登入（`server/oidc.ts`，OpenID Connect，用 `openid-client`）：設定 `OIDC_*` 才啟用，說明在 README。已用 Keycloak 26 跑過完整流程；`test/oidc.test.ts` 用最小的登入服務測試偽造與異常的回應；`ux/sign-in.test.ts` 在自動檢查裡用拋棄式的 Keycloak 與假帳號走完整流程。
 - 放在公司的應用程式平台（`server/platform.ts`、`web/src/hosted.ts`，說明在 [platform.md](platform.md)）：設定 `PLATFORM` 才啟用，沒有設定時行為完全不變。畫面的網址因此一律用相對路徑（`api/…`，不是 `/api/…`），給人的連結用 `HOME`；會含有資料內容的瀏覽器儲存一律用 `privateStorage`，不要直接用 `sessionStorage`。`/mcp` 每個參數都要有型別與說明，`test/platform.test.ts` 會檢查。`ux/hosted.test.ts` 用假的平台走一遍。平台的負責人是這次登入的管理員，寫在登入代碼的開頭（`owner.`），不存進 `users.admin`，換人後才收得回來。自帶的 PostgreSQL 在 `deploy/hosted/`（映像檔 `:hosted-db`），備份與還原由 `server/backup.ts` 呼叫裡面的 `backup.make()`、`backup.restore()`；`node deploy/hosted/test.ts` 用假的平台從頭走到搬移。
 - 避免重複與撞期（`server/rules.ts`、`RulesDialog.tsx`）：唯一索引與排除限制，開啟前先列出現有的衝突，擋下時說出和哪一筆衝突。
+- 改名與刪除的入口：表格在 `TableDialogs.tsx`，左邊的「⋯」和「更多」共用；畫面在 `ViewTabs.tsx` 的 `options`。刪掉的畫面按「復原」時用原本的編號重新建立（`createView` 的 `was`），才會回到放它的報告裡；報告會送到頻道時只有管理者能放回來。
 - 查詢的情境：能不能更動共用的檢視、提醒與排版由 `canArrange` 決定，只能看的人只剩搜尋、篩選等；手機最下面一排有首頁、最近的兩張表與「所有表格」。
 - 用新的檔案更新（`import.ts` 的 `findSame`）：依一個欄位找出同一筆，只改不一樣的格子，空白與格式不符的格子保留原樣，整批可以復原。「同一筆」的定義在 `sameKey`，貼上資料也用同一個。
 - 給其他程式的帳號（`tabloom.accounts`、`roles.ts`、`AccountsDialog.tsx`）：密碼只顯示一次、不保存，可以更換。直接寫入不經過 tabloom，沒有修改紀錄。
@@ -60,6 +61,7 @@
 - 時間軸沒有結束日時（`Timeline.tsx` 的 `addEnd`）：按一下就加上「結束日」欄位並選好；從空白拖出好幾天、或直接拉長一天的橫條時，先在卡片上問（`BarCard` 的 `more`），按了才改結構。
 - 新增畫面的選單（`ViewMenu.tsx`、`fits.ts`）：`fitOf` 算出每種畫面用到與還差的欄位，`picksOf` 列出「還沒還的」「該還了」；只看欄位，不讀資料。新增一種檢視時在 `fitOf` 補上它需要什麼。怎樣算還沒做完由 `openOnly` 決定，提醒的視窗也用它：打勾、狀態，或做完那天才填的日期（空白就是還沒）；提醒看的那個日期不能又當成做完的日子。`NewViewDialog` 先選好的日期和選單標的一樣，都來自 `startOf`、`endOf`。
 - 先看到的畫面：檢視設定的 `first`，一張表只有一個。每個人看過一次就記在他的帳號（`place.ts` 的 `useLastViews`），之後停在自己上次看的地方。
+- 寬螢幕：表格把右邊多的寬度分給各欄（`Grid.tsx` 的 `shareOut`，最多兩倍、長的說明三倍；手動調過的不動，拖曳時其他欄不變），圖表、對照表、看板用滿寬度；一行一行讀的畫面（首頁、要處理的、找所有表格、問問看）放中間，寬度是 `style.css` 的 `--page`，首頁在 1500 以上分成左右兩欄。`ux/looks.test.ts` 另外用 2560 寬走一遍，內容偏左就失敗（`lopsided`）。
 - 欄寬（`Grid.tsx` 的 `tightOf`）：只差一點就放得下時才收窄，手動調過的不動；「＋ 新增欄位」固定在右邊，放不下時縮成「＋」，才不會蓋住最後一欄。
 - 算式用到帶出來或統計的欄位（例如數量 × 單價）時沒有資料庫欄位，讀取時由 `valueExpr` 現算（`Field.live`）。`near` 只用到帶出來的，統計可以再加總它；`far` 用到統計的結果，也可以再被統計，繞圈由 `chain.ts` 擋下。`catalog.ts` 依「帶出 → near → 統計 → far」的順序補上，再排回原本的位置。「算出金額」的建議在 `web/src/amount.ts`。
 - 接著編的號碼（`web/src/serial.ts`、`server/serial.ts`）：畫面先猜下一號，每一種（例如部門）開頭都不同時分開編（`groupedOf`，`Change.number` 是一份清單），寫入時由伺服器排隊決定，被用掉就從最後一號接著編。
@@ -233,7 +235,7 @@
 
 ## 進行中
 
-修掃讀試用（遮住說明）卡住的地方，目標是好用 4.5，電腦已到 4.50，手機 4.45（分支 `claude/project-thread-zk6dmy`）。美感的評分和同類產品的宣傳截圖相當（[docs/loop.md](loop.md#好不好看)），完成的標準等使用者決定。
+修掃讀試用（遮住說明）卡住的地方，目標是好用 4.5，電腦已到 4.50，手機 4.33（分支 `claude/project-thread-zk6dmy`）。美感的評分和同類產品的宣傳截圖相當（[docs/loop.md](loop.md#好不好看)），完成的標準等使用者決定。
 
 ## 接下來
 
