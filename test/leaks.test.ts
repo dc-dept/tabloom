@@ -162,7 +162,8 @@ async function build() {
   for (const row of [at.B, at.密C]) await pool.query('insert into tabloom.answers (ask_id, row_id, user_id, ok, note) values ($1, $2, $3, false, $4)', [asked.id, row, ids.fedit, row === at.密C ? '密回覆' : '改一下'])
   await ok('PUT', url('tables', '訂單', 'check'), { every: 90, who: 'owner@example.com' })
   // 看得到全部的人說哪一筆有錯，看不到那一筆的人不該讀到，也不能結案。
-  await ok('POST', url('tables', '訂單', 'reports'), { row: at.密C, note: '密回報' }, cookie.fview)
+  await ok('POST', url('tables', '訂單', 'reports'), { row: at.密C, note: '密回報', changes: [{ field: '備註', value: '密建議' }] }, cookie.fview)
+  await ok('POST', url('tables', '訂單', 'reports'), { row: at.A, note: '密回報', changes: [{ field: '備註', value: '密建議' }] }, cookie.fview)
   at.report密 = (await pool.query('select id::text from tabloom.reports where row_id = $1 order by id desc limit 1', [at.密C])).rows[0].id
 
   // 留言可能抄了別人看不到的欄位；就算提到了他，也不能讓他看到。
@@ -444,14 +445,15 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/files': () => [[[], { data: Buffer.from('密').toString('base64') }]],
   'GET /api/databases/:db/files/:hash': () => [[['a'.repeat(64)]]],
   'POST /api/databases/:db/images/read': () => [[[], { small: false, images: [{ hash: 'a'.repeat(64) }, ...TABLES.map((table) => ({ hash: 'a'.repeat(64), table, row: '1', past: true }))] }]],
-  'POST /api/databases/:db/tables/:table/reports': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t], { row, note: '這筆有錯' }]])),
+  'POST /api/databases/:db/tables/:table/reports': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t], { row, note: '這筆有錯' }], [[t], { row, note: '', changes: [{ field: '薪等', value: 'x' }] }], [[t], { row, note: '', changes: [{ field: '備註', value: 'x' }] }]])),
   'GET /api/databases/:db/tables/:table/rows/:id/comments': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t, row]]])),
   'GET /api/databases/:db/tables/:table/rows/:id/readers': () => each(TABLES, (t) => each(rowsOf(), (row) => [[[t, row]]])),
   'POST /api/databases/:db/tables/:table/rows/:id/comments': () => each(TABLES, (t) => each([at.A!, at.密C!], (row) => [[[t, row], { text: '看一下' }], ...each(people(), (user): Attempt[] => [[[t, row], { text: '看一下', to: [{ user, mention: true, fields: [] }] }]])])),
   'DELETE /api/databases/:db/comments/:id': () => [[[at.comment密!]]],
   'GET /api/databases/:db/mentions': () => [[[]]],
   'POST /api/databases/:db/mentions/seen': () => [[[], { ids: [at.comment密!] }]],
-  'POST /api/databases/:db/reports/:id/done': () => [[[at.report密!]]],
+  'POST /api/databases/:db/reports/:id/done': () => [[[at.report密!]], [[at.report密!], { how: 'kept', reply: 'x' }], [[at.report密!], { undo: true }]],
+  'POST /api/databases/:db/reports/seen': () => [[[], { ids: [at.report密!] }]],
   'PUT /api/databases/:db/tables/:table/ask': () => each(TABLES, (t) => each(['負責人', '名稱', '薪等'], (field) => [[[t], { field, message: 'x' }]])),
   'DELETE /api/databases/:db/tables/:table/ask': () => each(TABLES, (t) => [[[t]]]),
   'PUT /api/databases/:db/views/:id/anyone': () => each([at.view!, at.board!, at.mine!], (v) => [[[v], { anyone: true }]]),
@@ -687,7 +689,7 @@ test('fview：看得到全部，但什麼都不能改', async () => {
   const view = await sweep('fview', null)
   expect.soft(view.found).toEqual([])
   // 誰都能開自己的金鑰，能做的不會超過本人；也能說哪一筆有錯、留言，只留下他寫的話，資料不變。
-  expect.soft(view.allowed.filter((r) => !isRead(r) && !r.endsWith('/my-keys') && !['POST /api/databases/:db/tables/:table/reports', 'POST /api/databases/:db/tables/:table/rows/:id/comments'].includes(r))).toEqual([])
+  expect.soft(view.allowed.filter((r) => !isRead(r) && !r.endsWith('/my-keys') && !['POST /api/databases/:db/tables/:table/reports', 'POST /api/databases/:db/reports/seen', 'POST /api/databases/:db/tables/:table/rows/:id/comments'].includes(r))).toEqual([])
   expect(await guarded('fview')).toEqual(before)
 }, LONG)
 
@@ -697,7 +699,7 @@ test('fedit：看得到全部，能改資料，但不能改結構、權限', asy
   const edit = await sweep('fedit', null)
   expect.soft(edit.found).toEqual([])
   // 能改的只有資料、大家共用的畫面與自動化；自動化用他自己的權限做，通知其他系統（test、retry）只有管理者能設定。
-  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'automations', 'changes', 'check', 'comments', 'done', 'files', 'groups', 'import', 'layout', 'look', 'marks', 'my-keys', 'paste', 'reports', 'rows', 'settle', 'token', 'views', ':id'].toSorted())
+  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'automations', 'changes', 'check', 'comments', 'done', 'files', 'groups', 'import', 'layout', 'look', 'marks', 'my-keys', 'paste', 'reports', 'rows', 'seen', 'settle', 'token', 'views', ':id'].toSorted())
   expect(await guarded('fedit')).toMatchObject({ policies, acl, columns, rules, members, limits, fields })
 }, LONG)
 

@@ -54,7 +54,7 @@ import * as schemaOps from './schema.ts'
 import { MAX_BACK, previewSplit, seenBack, splitTable, suggestSplits, undoSplit } from './split.ts'
 import { addCell, previewSpread, proposeSpread, spreadTable, suggestSpread, unspread } from './spread.ts'
 import { ensureSettings } from './settings.ts'
-import { AGREED, canGate, type Automated, type Decided, type GateConfig, type GateMember, type GateSetup, type Row, adviceKey, markFilters, seesAll, type DiagramPlaces, type LinkBack, type Pin, type SplitBack } from '../shared/types.ts'
+import { AGREED, canGate, type Settled, type Automated, type Decided, type GateConfig, type GateMember, type GateSetup, type Row, adviceKey, markFilters, seesAll, type DiagramPlaces, type LinkBack, type Pin, type SplitBack } from '../shared/types.ts'
 import { Pins, read as readPins } from './pins.ts'
 import { Files } from './files.ts'
 import { Pictures } from './pictures.ts'
@@ -252,7 +252,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const suspects = new Suspects(pool, secret, history)
   const pins = new Pins(pool)
   const pictures = new Pictures(pool), files = new Files(pool)
-  const reports = new Reports(pool)
+  const reports = new Reports(pool, secret)
   const comments = new Comments(pool, secret)
   const requests = new Requests(pool)
   const groups = new Groups(pool)
@@ -275,7 +275,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }, (db) => fresh.touch(db), async (target, cat, held, by) => { const ids: string[] = []; await tryHeld(by.database, held); await proposals.add(target, cat, held, by, ids); return ids })
   const memberKeys = new MemberKeys(pool, secret)
   const advice = new AdviceBook(pool, secret)
-  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await trash.purge(); await history.purge(); await comments.purge(); await usage.purge(); await registrar.purge(); await proposals.purge(); await automations.purge() }
+  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await trash.purge(); await history.purge(); await comments.purge(); await usage.purge(); await registrar.purge(); await proposals.purge(); await automations.purge(); await reports.purge() }
   await purgeAll()
   // 期限到了、公司帳號太久沒登入的，一小時整理一次；能不能用不必等整理。
   const purge = setInterval(() => { void databases.expire().catch(() => {}).then(() => databases.sync({})).catch(() => {}); purgeAll().catch(() => {}) }, 3_600_000).unref()
@@ -1117,6 +1117,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     for (const t of template.tables) {
       const table = mine.cat.table(names.get(t.name)!), id = (row: string) => ids.get(t.name)!.get(row)!
       for (const c of t.comments ?? []) await comments.add(mine, await all(), seatOf((req.params as DatabaseParams).db), owner(req), table.name, id(c.row), c.text, [])
+      if (t.wrong) await reports.add(mine.db, mine.cat, { ...owner(req), user: null }, table.name, id(t.wrong.row), t.wrong.note, [{ field: t.wrong.field, value: t.wrong.to }])
       if (!t.gate || !manager) continue
       const { row, field, to } = t.gate.waiting, [now] = await rows.getRows(mine.db, mine.cat, table, [id(row)])
       await proposals.add(mine.db, mine.cat, [{ table, action: 'edit', row: id(row), values: { [field]: to }, expect: { [field]: now!.values[field] ?? null } }], { ...owner(req), user: null })
@@ -1135,7 +1136,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
         built = made
         return { result: { table: names.get(mainTable(template).name)!, tables: [...names.values()] }, name: [...names.values(), ...details] }
       })
-      // 留言和等同意的修改另外存，要等表格建好；沒有放進去也不影響範本。
+      // 留言、同事說的錯和等同意的修改另外存，要等表格建好；沒有放進去也不影響範本。
       if (built) await talk(req, template, built, manager).catch((e: unknown) => req.log.error(e, '範本的留言或等同意的修改沒有放進去'))
       return done
     })
@@ -2396,6 +2397,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     return found
   }
   const answered = { row: { type: 'string', minLength: 1, maxLength: 1000 } }
+  const proposed = { type: 'array', maxItems: 50, items: object({ field: name, value: { type: ['string', 'boolean', 'null'], maxLength: 20_000 } }, ['field', 'value']) }
   app.get<{ Params: DatabaseParams }>('/api/databases/:db/asks', async (req) => {
     const { target, cat } = await load(req)
     return new Asks(pool, req.params.db, target).mine(cat, req.me!.email)
@@ -2412,7 +2414,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   })
   app.delete<{ Params: TableParams }>('/api/databases/:db/tables/:table/ask', async (req) => { const { asks, table } = await keeperOf(req); await asks.stop(table.name); return {} })
   app.post<{ Params: TableParams; Body: { row: string; ok: boolean; note: string; changes?: Proposal[] } }>('/api/databases/:db/tables/:table/ask/answers',
-    { schema: { body: object({ ...answered, ok: { type: 'boolean' }, note: { type: 'string', maxLength: 1000 }, changes: { type: 'array', maxItems: 50, items: object({ field: name, value: { type: ['string', 'boolean', 'null'], maxLength: 2000 } }, ['field', 'value']) } }, ['row', 'ok', 'note']) } },
+    { schema: { body: object({ ...answered, ok: { type: 'boolean' }, note: { type: 'string', maxLength: 1000 }, changes: proposed }, ['row', 'ok', 'note']) } },
     async (req) => {
       const { cat, asks, table } = await asksFor(req)
       const { row, ok, note, changes = [] } = req.body
@@ -2537,10 +2539,18 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   }
 
   app.get<{ Params: DatabaseParams }>('/api/databases/:db/reports', async (req) => { const { target, cat } = await load(req); return reports.list(target, cat, owner(req)) })
-  app.post<{ Params: TableParams; Body: { row: string; note: string } }>('/api/databases/:db/tables/:table/reports',
-    { schema: { body: object({ ...answered, note: { type: 'string', maxLength: 1000 } }, ['row', 'note']) } },
-    async (req) => { const { target, cat } = await load(req); await reports.add(target, cat, owner(req), req.params.table, req.body.row, req.body.note.trim()); return {} })
-  app.post<{ Params: DatabaseParams & { id: string } }>('/api/databases/:db/reports/:id/done', async (req) => { const { cat } = await load(req); await reports.settle(cat, owner(req), req.params.id); return {} })
+  app.post<{ Params: TableParams; Body: { row: string; note: string; changes?: Proposal[] } }>('/api/databases/:db/tables/:table/reports',
+    { schema: { body: object({ ...answered, note: { type: 'string', maxLength: 1000 }, changes: proposed }, ['row', 'note']) } },
+    async (req) => { const { target, cat } = await load(req); await reports.add(target, cat, owner(req), req.params.table, req.body.row, req.body.note.trim(), req.body.changes ?? []); return {} })
+  /** undo 是復原照他寫的改的那一步，這一件也跟著回到還沒處理。 */
+  app.post<{ Params: DatabaseParams & { id: string }; Body?: { how?: Settled; reply?: string; undo?: boolean } }>('/api/databases/:db/reports/:id/done',
+    { schema: { body: { anyOf: [{ type: 'null' }, object({ how: { type: 'string', enum: ['applied', 'done', 'kept'] }, reply: { type: 'string', maxLength: 1000 }, undo: { type: 'boolean' } })] } } }, async (req) => {
+      const { cat } = await load(req), { how = 'done', reply = '', undo } = req.body ?? {}
+      if (undo) await reports.reopen(cat, owner(req), req.params.id)
+      else await reports.settle(cat, owner(req), req.params.id, how, reply.trim())
+      return {}
+    })
+  app.post<{ Params: DatabaseParams; Body: { ids: string[] } }>('/api/databases/:db/reports/seen', { schema: { body: object({ ids: list(id) }, ['ids']) } }, async (req) => { await load(req); await reports.saw(owner(req), req.body.ids); return {} })
 
   // ---- 在一筆資料上留言、提到同事 ----
 
