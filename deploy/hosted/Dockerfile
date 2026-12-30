@@ -4,6 +4,8 @@ LABEL org.opencontainers.image.source=https://github.com/dc-dept/tabloom
 COPY --chmod=755 start.sh /usr/local/bin/tabloom-start
 COPY --chmod=755 backup.sh /usr/local/bin/tabloom-backup
 COPY --chmod=755 init.sh /docker-entrypoint-initdb.d/
+# 只有用 root 啟動才需要；拿掉就少一批要跟著修的漏洞。
+RUN rm -f /usr/local/bin/gosu
 USER 999:999
 ENTRYPOINT ["tabloom-start"]
 CMD []

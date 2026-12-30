@@ -50,6 +50,16 @@ async function untilReady(pool: pg.Pool, ms: number) {
   }
 }
 
+/** 平台要讀的 AI 助手設定，原樣給出去；格式由平台決定，所以只確認是 JSON。 */
+export function assistantFromEnv(env: Record<string, string | undefined>): object | null {
+  if (!env.ASSISTANT) return null
+  try {
+    const value: unknown = JSON.parse(env.ASSISTANT)
+    if (value && typeof value === 'object') return value
+  } catch { /* 下面一起說明 */ }
+  throw new Error('ASSISTANT 不是正確的 JSON。')
+}
+
 /** 依環境變數啟動 tabloom；伺服器與示範資料共用。restart 是還原備份後要重新啟動自己。 */
 export async function startFromEnv(restart?: () => void) {
   const { DATABASE_URL, TABLOOM_SECRET, TABLOOM_URL, DATABASE_HOSTS, DATA_URL } = process.env
@@ -73,7 +83,7 @@ export async function startFromEnv(restart?: () => void) {
   const data = DATA_URL || DATABASE_URL
   const hosts = DATABASE_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean)
   const { app, auth, oidc } = await createApp({
-    pool, secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: aiFromEnv(), mail: mailFromEnv(), platform, backup: process.env.BACKUP === 'true' ? new Backup(DATABASE_URL) : null, restart, hostFile: process.env.HOST_FILE || null, hookHosts: process.env.WEBHOOK_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean) ?? [],
+    pool, secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: aiFromEnv(), mail: mailFromEnv(), platform, assistant: assistantFromEnv(process.env), backup: process.env.BACKUP === 'true' ? new Backup(DATABASE_URL) : null, restart, hostFile: process.env.HOST_FILE || null, hookHosts: process.env.WEBHOOK_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean) ?? [],
     // 試用站只放示範資料，沒有另外設定時不能連到其他資料庫。
     databaseHosts: hosts?.length ? hosts : trial ? [new URL(data).hostname] : null,
   })
