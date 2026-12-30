@@ -136,7 +136,7 @@ export function Timeline(props: LayoutProps) {
   const fit = Math.min(34, space / days)
   // 只在剛打開時決定一次：旁邊打開一筆資料時，圖不會自己換比例。
   const opened = useRef<number | null>(null)
-  if (opened.current === null && page && room) opened.current = fit >= (phone ? 3.5 : 9) ? 0 : between(first, last) <= 45 ? 1 : between(first, last) <= 300 ? 2 : 3
+  if (opened.current === null && page && room) opened.current = fit >= (phone ? 1 : 9) ? 0 : between(first, last) <= 45 ? 1 : between(first, last) <= 300 ? 2 : 3
   const zoom = props.paper ? 0 : chosen ?? opened.current ?? 0
   const width = zoom ? ZOOMS[zoom]![1] : Math.max(2, fit)
   const x = (day: string) => between(origin, day) * width
@@ -183,7 +183,9 @@ export function Timeline(props: LayoutProps) {
     if (!ready || !box.current) return
     // 剛改過或點過某一件，換比例後還要看得到它。
     const target = picked?.start ?? (today >= origin && today <= dayKey(to) ? today : first)
-    box.current.scrollLeft = Math.max(0, x(target) - box.current.clientWidth * 0.3)
+    // 從星期一開始，左邊才不會露出半個日期。
+    const lead = Math.max(0, Math.floor((x(target) - box.current.clientWidth * 0.3) / width))
+    box.current.scrollLeft = Math.max(0, lead - (plusDays(from, lead).getDay() + 6) % 7) * width
   }, [ready, zoom, origin, room > 0])
 
   const clashes = lanes.flatMap((l) => l.clashes.map((c) => ({ ...c, who: l.name })))

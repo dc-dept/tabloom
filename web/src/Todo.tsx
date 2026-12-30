@@ -156,7 +156,7 @@ export function Todo({ db, owner, tables, waiting, advised, onReview, onOpen, on
         {failed.length > 0 && <p className="notice warn" role="status">「{failed.join('」「')}」這次沒有看完，等一下再打開這一頁試試。</p>}
         {ready && !work && !doubts && (
           <div className="todo-none"><h2>✓ {failed.length ? '看過的表格沒有要處理的' : '今天沒有要處理的了'}</h2>
-            <Hint>目前都沒問題。{!tables.some((t) => t.views.some((v) => v.config.remind)) && '想在快到期時看到提醒：打開那張表，按「提醒」。'}</Hint></div>
+            <Hint>{tables.some((t) => t.views.some((v) => v.config.remind)) ? '目前都沒問題。' : '想在快到期時看到提醒：打開那張表，按「提醒」。'}</Hint></div>
         )}
         <ApproveList db={db} tables={tables} />
         <SentList db={db} tables={tables} />

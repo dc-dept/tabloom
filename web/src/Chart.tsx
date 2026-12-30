@@ -234,7 +234,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
   const left = versus && current && data!.even[0]?.total ? current.total - data!.even[0].total : 0
   const gap = ([a, b]: (number | null)[]) => (a == null || b == null ? '－' : `${b > a ? '+' : ''}${text(Number((b - a).toFixed(6)))}`)
   const cross = chart.shape === 'table'
-  const title = `${dated ? EVERY.find(([k]) => k === every)![1] : `每個「${by.name}」`}${measured ? `的${[measured, ...others].map((f) => `「${f.name}」`).join('和')}${totalLabel(saved.total!.op, 'number')}` : '有幾筆'}${chart.split ? `，${cross ? `${saved.flip ? '直' : '橫'}的是每個` : '依'}「${chart.split}」${cross ? '' : '分段'}` : years ? '，和去年同月比' : ''}`
+  const title = `${dated ? EVERY.find(([k]) => k === every)![1] : `每個「${by.name}」`}${cross && chart.split ? `、每個「${chart.split}」` : ''}${measured ? `的${[measured, ...others].map((f) => `「${f.name}」`).join('和')}${totalLabel(saved.total!.op, 'number')}` : '有幾筆'}${chart.split ? (cross ? '' : `，依「${chart.split}」分段`) : years ? '，和去年同月比' : ''}`
   const folded = years && current ? foldYears(plain.slots, by) : null
   /** 和去年比時只畫兩年，其他年份有幾筆要說一聲。 */
   const elsewhere = folded ? plain.slots.filter((s) => s.key !== null && !folded.series.some((y) => s.key!.startsWith(y.key!))) : []
@@ -377,7 +377,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
             {SHAPES.map(([k, label]) => <button key={k} aria-pressed={chart.shape === k} onClick={() => set({ shape: k, ...(k === 'table' && !split && !versus && { split: crossable[0]?.name }) })}>{label}</button>)}
           </span>
           {phone && <button aria-expanded={tuning} aria-label={tuning ? '收起設定' : '調整這張圖'} onClick={() => setTuning(!tuning)}>{tuning ? '收起' : '調整'}</button>}
-          <label>算什麼
+          <label className="plain-label">算什麼
             <MeasureSelect table={table} value={saved.total} onChange={(total) => set({ total, also: total && saved.also?.filter((n) => n !== total.field) })} />
           </label>
           {measured && chart.shape !== 'pie' && [...others, undefined].slice(0, 3).map((now, i) => {
@@ -387,7 +387,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
               <option value="">{i ? '不加' : '不比'}</option>{rest.map((f) => <option key={f.name}>{f.name}</option>)}
             </select></label>
           })}
-          {dated && <label>多久一格<select value={every} onChange={(e) => set({ every: e.target.value as Every })}>{EVERY.map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select></label>}
+          {dated && <label className="plain-label">多久一格<select value={every} onChange={(e) => set({ every: e.target.value as Every })}>{EVERY.map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select></label>}
           {chart.shape !== 'pie' && !versus && (stackable || cross) && (
             <label>{cross ? '橫的放' : '分開看'}
               <select value={split?.name ?? ''} onChange={(e) => set({ split: e.target.value || undefined })}>
@@ -418,7 +418,7 @@ export function Chart(props: LayoutProps & { /** 報告正在改資料。 */ edi
             {current.groups > current.keys.length && <p className="notice warn">共有 {current.groups.toLocaleString()} 組，只畫出{dated ? '最近的' : '前面'} {current.keys.length} 組。用篩選縮小範圍，或換一個欄位分類。</p>}
             <div className="chart-tools">
               {elsewhere.length > 0 && <span className="hint">{[...new Set(elsewhere.map((s) => s.key!.slice(0, 4)))].join('、')} 年的 {elsewhere.reduce((n, s) => n + s.counts, 0).toLocaleString()} 筆沒有畫在這裡，取消「和去年同月比」就看得到。</span>}
-              <span className="hint">共 {current.total.toLocaleString()} 筆，按{cross ? '數字' : '圖'}看是哪些</span>
+              <span className="hint chart-count">共 {current.total.toLocaleString()} 筆，按{cross ? '數字' : '圖'}看是哪些</span>
               <button className="link" title="存成 Excel 檔，數字可以直接再計算" onClick={download}>下載這些數字</button>
               {cross ? <CopyTable box={box} /> : <><button className="link" aria-expanded={numbers} onClick={() => setNumbers(!numbers)}>{numbers ? '收起數字' : '列出數字'}</button>
               <button className="link" onClick={() => { void savePicture(box.current!, `${title}${range}`, `${table.name} - ${title}`) }}>下載圖片</button></>}
@@ -669,7 +669,7 @@ function Upright(props: PlotProps & { line: boolean }) {
   const top1 = slots.reduce((a, b) => ((b.total ?? 0) > (a.total ?? 0) ? b : a), slots[0]!)
   const roomy = (all: string[]) => !line && !side && band > Math.max(...all.map(widthOf)) * 0.92 + 3
   const full = roomy(slots.map((s) => text(s.total))), capped = full || roomy(slots.map((s) => tick(s.total ?? 0)))
-  const cap = (s: Slot) => (full || !capped ? text(s.total) : tick(s.total ?? 0))
+  const cap = (s: Slot) => (full ? text(s.total) : tick(s.total ?? 0))
   return (
     <div ref={ref}>
       <div style={{ overflowX: inner > width ? 'auto' : undefined }}>

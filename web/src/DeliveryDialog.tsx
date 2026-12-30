@@ -95,8 +95,8 @@ export function DeliveryDialog({ what, name, tiles = [], onClose, onDone }: { wh
           </div>
         )}
         {(failed || save.error || stop.error) && <p className="error" role="alert">{failed || save.error || stop.error}</p>}
-        {info && nowhere && <Hint>{adding ? '頻道接好以後，才能按下面的按鈕。' : '還沒選要送到哪裡。'}</Hint>}
         <div className="actions">
+          {info && nowhere && <span className="hint why-not">{adding ? '先接好頻道' : '先選送到哪裡'}</span>}
           {last && <button type="button" className="danger-text" disabled={stop.busy} onClick={stop.run}>不要再送了</button>}
           <button type="button" onClick={onClose}>取消</button>
           <button className="primary" disabled={save.busy || !info || nowhere}>{save.busy ? '正在確認送得到…' : `${planText(plan)}自動送`}</button>

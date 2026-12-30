@@ -131,11 +131,13 @@ export function Across({ table, tables, query, name, onConfig, dirty }: LayoutPr
     </div>
   )
   const unsorted = usable.filter((s) => !config.sorts.some((x) => x.field === s.column.id))
+  const [opened, setOpened] = useState(false)
   const picked = menu && shown.find((s) => s.column.id === menu.id)
 
   return (
     <div className="across">
-      <div className="toolbar">
+      <div className="toolbar" data-more={opened || undefined}>
+        {cards && <button className="tool more-tools" aria-expanded={opened} onClick={() => setOpened(!opened)}>{opened ? '收起工具' : '其他工具'}</button>}
         <button className="tool" data-guide="across-fields" onClick={() => setAsking({ type: 'fields' })}>挑欄位</button>
         {tab('filter', '篩選', config.filters.length, <Filters text="只看符合條件的。依哪一欄？" fields={usable.map((s) => s.named)} value={{ match: config.match, filters: swap(config.filters, named) }} onChange={({ match, filters }) => set({ match, filters: swap(filters, idOf) })} />)}
         {tab('sort', '排序', config.sorts.length, <>

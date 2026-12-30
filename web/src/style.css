@@ -417,7 +417,7 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .peek { display: block; max-width: 160px; max-height: 120px; margin-top: 6px; border: 1px solid var(--line); border-radius: 8px; }
 .faces { display: flex; flex-wrap: wrap; gap: 8px 16px; } .faces legend { margin-bottom: 6px; }
 .gallery > p { display: flex; gap: 18px; margin-top: 14px; }
-.gallery li, .gallery .card { height: 100%; }
+.gallery li, .gallery ul { align-items: start; } .inline.or { order: -1; }
 .gallery .card { align-content: start; gap: 5px; cursor: pointer; overflow: hidden; }
 :is(.gallery, .kanban) .detail { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; } :is(.gallery, .kanban) .detail .hint { flex: none; } .kanban .detail > .ellipsis { min-width: 0; }
 .photo { display: grid; place-items: center; margin: -10px -12px 6px; aspect-ratio: 4 / 3; overflow: hidden; background: var(--panel); border-bottom: 1px solid var(--line); }
@@ -1976,7 +1976,7 @@ th:has(+ .add) > .resizer { right: 0; }
 .grid td .ellipsis, .grid td > span { text-overflow: ellipsis; }
 @media (max-width: 760px) {
   .kanban li:has(.move-to), .kanban li:has(.move-to):hover { background: none; }
- .undated { border-left: 0; padding: 14px var(--edge); } .across > .toolbar > .search { flex: 1 1 100%; max-width: none; order: -1; }
+ .undated { border-left: 0; padding: 14px var(--edge); } 
   .home-tables button { min-height: 52px; }
 }
 .dialog-body > .actions:last-child::before, .dialog-body > form > .actions:last-child::before { display: none; }
@@ -1986,3 +1986,34 @@ th:has(+ .add) > .resizer { right: 0; }
 /* 圖的動作放在標題右邊，和標題同一行 */
 @media (min-width: 761px) { .chart-do { position: relative; z-index: 1; display: flex; justify-content: flex-end; gap: 8px; margin-bottom: -48px; } .chart-do label { display: flex; align-items: center; gap: 6px; margin-right: 6px; font-size: 14px; color: var(--muted); } .chart-do ~ .chart > h2 { min-height: 36px; padding-right: 300px; } }
 @media (max-width: 760px) { .chart-page .chart ~ .chart-tools { column-gap: 18px; } .chart-page .chart ~ .chart-tools .link { margin: 0; padding-inline: 0; } }
+
+/* 評審第三輪：一條底列、左右對齊、不切字 */
+.dialog-body > form:not(:last-child) > .actions:last-child { position: static; margin: 0; padding: 0; border: 0; }
+.actions > .why-not { margin-right: auto; }
+.time-lines .time-today, .time-now { background: var(--accent); } .time-now { color: var(--on-accent); }
+.home .find-body > * { margin-inline: 0; max-width: 980px; } .todo > :not(.table-head), .todo .table-head > * { max-width: 980px; }
+.home .find-body h2 { margin-bottom: 12px; }
+.move-to { border-top-style: solid; }
+.gallery ul { align-items: start; } .inline.or { order: -1; } .gallery-top > button { color: var(--text); font-size: 14px; }
+.cross-box .cross tr > :last-child { min-width: 52px; }
+.find .table-head { padding-bottom: 6px; }
+.chart-tools .chart-count { margin-right: 6px; }
+.month > header h2 { white-space: nowrap; }
+@media (min-width: 761px) {
+  .undated { width: 224px; padding-right: var(--edge); }
+  .chart-page .chart-tools { gap: 6px; } .view-tools select { max-width: 190px; } .view-tools .plain-label { font-size: 0; }  .view-tools .plain-label > select { font-size: 14px; }
+  .table-head > .pills { margin-left: 0; }
+  .overview .chart-tools > [data-guide=paper] { margin-left: auto; }
+  .across > .toolbar > .search { order: -1; margin: 0 auto 0 0; }
+  .title .popover.menu .menu-group { margin-top: 4px; border-top: 0; padding-top: 9px; }
+  .title .popover.menu .menu-group:not(:first-child)::before { content: none; }
+}
+@media (max-width: 760px) {
+  .across > .toolbar { gap: 6px; } .across > .toolbar > .search { flex: 1 1 0; min-width: 0; max-width: none; order: -2; margin: 0; } .across > .toolbar > .anchor:has([data-use=filter]) { order: -1; }
+  .across > .toolbar:not([data-more]) > :not(.search, .more-tools, .popover, .anchor:nth-of-type(1)) { display: none; } .across > .toolbar > .more-tools { order: 0; } .across > .toolbar > .anchor:nth-of-type(1) > .tool { order: -1; }
+  .month > :is(header, .month-tools, .legend) { padding-inline: calc(var(--edge) - 8px); } .month > header { gap: 6px; } .month > header h2 { min-width: 0; font-size: 16px; }
+  .chart-tools .chart-count { flex: 0 0 100%; margin: 0; }
+  .cross thead th { max-width: 4.6em; white-space: normal; vertical-align: bottom; line-height: 1.35; }
+  .new-field .inline { flex-wrap: nowrap; } .new-field .inline .field-name { flex: 1 1 0; min-width: 0; } .new-field .inline select { order: 0; flex: 0 0 112px; }
+  .file-pick { min-height: 180px; border: 1.5px dashed var(--line); background: var(--panel); padding: 16px; } .file-button { background: var(--bg); }
+}

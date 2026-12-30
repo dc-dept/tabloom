@@ -43,7 +43,7 @@ export function Gallery(props: Omit<LayoutProps, 'by'> & { by?: LayoutProps['by'
           return (
             <li key={row.id}>
               <button className="card" {...tint(cardColor(paintRow(row)))} onClick={() => onOpen(row)}>
-                {by && <At table={table.name} row={row.id}><Picture key={String(row.values[by.name])} value={by.kind === 'image' ? String(row.values[by.name] ?? '') : linkOf(by, row.values[by.name]) ?? ''} title={title} now={!!paper} /></At>}
+                {by && !!row.values[by.name] && <At table={table.name} row={row.id}><Picture key={String(row.values[by.name])} value={by.kind === 'image' ? String(row.values[by.name] ?? '') : linkOf(by, row.values[by.name]) ?? ''} title={title} now={!!paper} /></At>}
                 <strong>{title}</strong>
                 {shown.map((f) => (
                   <span key={f.name} className="detail"><span className="hint">{f.name}</span> {f.kind === 'checkbox' ? '是' : <Cell field={f} row={row} terms={[]} due={false} />}</span>
