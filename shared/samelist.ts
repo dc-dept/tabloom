@@ -28,7 +28,7 @@ export function sameCell(a: string, b: string, near = 1e-9) {
 
 /** 只有名稱與內容的清單，當成一張表來對應欄位。 */
 export function asTable(name: string, { header, rows }: List): Table {
-  const kinds = guessKinds(header, rows)
+  const kinds = guessKinds(header, rows.slice(0, 300))
   const fields = header.map((h, i): Field => ({ name: h, kind: kinds[i]!, pgType: 'text', primaryKey: false, required: false, readonly: false }) as Field)
   return { name, fields, labelField: fields.find((f) => f.kind === 'text')?.name ?? null } as unknown as Table
 }

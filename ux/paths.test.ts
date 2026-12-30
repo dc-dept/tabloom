@@ -61,6 +61,18 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('匯入 4 筆')
     await p.page.getByRole('heading', { name: '借用紀錄' }).waitFor()
   },
+  async '一次搬好幾份 Excel'(p) {
+    await p.click('＋ 新增表格'); await p.click('匯入 Excel 或 CSV')
+    await p.uploadAll(TASKS.find((t) => t.id === '一次搬好幾份 Excel')!.files!)
+    await p.page.getByLabel('採購明細到料號彙總：加總').waitFor()
+    await p.click('用「廠商通訊錄」')
+    if (process.env.UX_SHOT) await p.page.screenshot({ path: process.env.UX_SHOT })
+    await p.click('搬 3 張表、2 個畫面')
+    await p.click('打開「採購明細」')
+    await p.page.getByRole('heading', { name: '採購明細' }).waitFor()
+    // 離開之後，再打開匯入還能整批改回；這裡只看得到，不按。
+    await p.page.getByText('料號彙總').first().waitFor()
+  },
   async '匯入雜亂的 Excel'(p) {
     await p.click('＋ 新增表格'); await p.click('匯入 Excel 或 CSV')
     await p.upload('零用金.xlsx', TASKS.find((t) => t.id === '匯入雜亂的 Excel')!.files!['零用金.xlsx']!)

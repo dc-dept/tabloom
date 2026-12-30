@@ -2263,3 +2263,28 @@ input[type=search]:placeholder-shown::-webkit-search-cancel-button { display: no
 .grid:has(th.add button) tfoot .add { box-shadow: none !important; }
 @media (max-width: 760px) { .overview { padding-top: 4px; } }
 @media (min-width: 1900px) { .overview:not([data-printing]) .tile-list td[data-kind=longtext] * { white-space: normal; overflow: visible; text-overflow: clip; } }
+
+/* ---- 一次搬好幾份 Excel ---- */
+@media (min-width: 761px) { .dialog:has(.books) { width: min(1120px, calc(100vw - 32px)); } }
+.books-files { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.books-files .chip { display: inline-flex; align-items: center; gap: 2px; padding: 3px 10px; border-radius: 99px; background: var(--quiet); font-size: 13px; overflow-wrap: anywhere; } .books-files .chip .icon { padding: 0 4px; font-size: 12px; }
+.books .add-file { position: relative; display: inline-flex; padding: 3px 10px; border-radius: 99px; color: var(--accent); font-size: 14px; cursor: pointer; } .add-file input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; } .add-file:focus-within { outline: 2px solid var(--accent); }
+.books-map { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 16px; }
+@media (min-width: 761px) { .books-map[data-open] { grid-template-columns: minmax(0, 1fr) 300px; } }
+.book-flow { display: grid; gap: 12px; min-width: 0; }
+.book-canvas { overflow: auto; max-height: 56dvh; padding: 2px; }
+.book-canvas svg { position: absolute; inset: 0; } #book-tip path { fill: var(--muted); }
+.book-line { fill: none; stroke: var(--muted); stroke-width: 1.5; opacity: .6; } .book-line[data-twin] { stroke: var(--weft); stroke-dasharray: 5 4; } .book-line[data-on] { stroke: var(--accent); stroke-width: 2.5; opacity: 1; }
+.book-word { position: absolute; max-width: 108px; padding: 0 6px; border-radius: 99px; background: var(--bg); color: var(--muted); font-size: 12px; line-height: 18px; text-align: center; transform: translate(-50%, -50%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; } .book-word[data-twin] { color: var(--weft); }
+.book-box { display: grid; align-content: center; justify-items: start; gap: 1px; padding: 6px 12px; border: 1.5px solid var(--accent); background: var(--accent-soft); text-align: left; line-height: 1.3; }
+.book-box > * { max-width: 100%; } .book-box small { color: var(--muted); font-size: 11px; } .book-box span { color: var(--accent); font-size: 12px; font-weight: 600; }
+.book-box[data-tone=computed] { border-style: dashed; background: var(--bg); } .book-box[data-tone=off] { border: 1.5px dashed var(--line); background: var(--bg); color: var(--muted); } .book-box[data-tone=off] span { color: var(--muted); }
+.book-box:is([data-tone=ask], [data-tone=missing]) { border-color: var(--weft); background: var(--warn-soft); } .book-box:is([data-tone=ask], [data-tone=missing]) span { color: var(--text); } .book-box[data-tone=missing] { border-style: dashed; }
+.book-box:hover:not(:disabled) { background: var(--quieter); } .book-box[aria-pressed=true] { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
+.book-alone { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; } .book-alone > .hint { flex-basis: 100%; }
+.book-detail { display: grid; gap: 8px; min-width: 0; padding: 12px; border-radius: 10px; background: var(--panel); font-size: 14px; overflow-wrap: anywhere; } .book-detail h3 { color: var(--text); font-size: 15px; }
+.book-columns { width: 100%; border-collapse: collapse; } .book-columns :is(th, td) { padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line); font-weight: 400; text-align: left; vertical-align: top; } .book-columns th { min-width: 4.5em; font-weight: 600; } .book-columns [data-off] td { color: var(--muted); }
+.books fieldset.notice { min-width: 0; margin: 0; border: 0; } .books fieldset.notice legend { float: left; width: 100%; margin-bottom: 6px; padding: 0; color: var(--text); font-weight: 650; } .books fieldset.notice legend + * { clear: both; } .books fieldset.notice .segments { margin-top: 8px; } .books fieldset.notice .segments button:not([aria-pressed=true]) { background: var(--bg); }
+.moved-tables { display: grid; gap: 6px; } .moved-tables button { display: grid; width: 100%; padding: 8px 12px; text-align: left; } .moved-tables small { color: var(--muted); white-space: normal; }
+.last-books { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; color: var(--muted); font-size: 14px; }
+@media (max-width: 760px) { .book-canvas { max-height: none; } .book-box { padding-inline: 9px; } .books .segments button { white-space: normal; text-align: left; } }

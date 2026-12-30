@@ -325,8 +325,10 @@ export function trace(givens: Given[]): Lineage {
   // 沒有公式、但內容是從別張複製過來的。
   const paired = new Set([...twins.flatMap((t) => [`${t.a}>${t.b}`, `${t.b}>${t.a}`]), ...stacks.flatMap((s) => s.nodes.flatMap((x) => s.nodes.map((y) => `${x}>${y}`)))])
   const sources = nodes.filter((n) => n.role === 'source' && n.rows.length > 1)
+  /** 公式已經查到一模一樣的另一份。 */
+  const covered = (n: Node, to: Node) => n.lookups.some((l) => !l.same && (l.to === to.id || twins.some((t) => t.exact && [t.a, t.b].includes(l.to) && [t.a, t.b].includes(to.id))))
   for (const n of sources) for (const to of sources) {
-    if (n === to || paired.has(`${n.id}>${to.id}`) || n.lookups.some((l) => !l.same && l.to === to.id)) continue
+    if (n === to || paired.has(`${n.id}>${to.id}`) || covered(n, to)) continue
     const at = new Map(to.header.map((h, i) => [fold(h), i]))
     for (const [key, h] of n.header.entries()) {
       const by = at.get(fold(h))
@@ -512,6 +514,13 @@ function formulaOf(ast: Ast, column: number, n: Node, own: (a: Ast) => number | 
       if (!fields.length || fields.some(Number.isNaN) || fields.includes(column)) return null
       return { first: fields[0]!, steps: fields.slice(1).map((at) => ({ op: a.t === 'call' && a.fn === 'SUM' ? '+' : '*', at })) }
     }
+    const gap = call(a, 'DATEDIF')
+    if (gap) {
+      const [x, y, u] = gap, from = x && own(core(x)), to = y && own(core(y)), unit = u?.t === 'text' ? { Y: 'year' as const, M: 'month' as const, D: null }[u.v.toUpperCase()] : undefined
+      if (from === null || from === undefined || kinds[from] !== 'date' || unit === undefined || !y) return null
+      const more = unit ? { unit } : {}
+      return today(core(y)) ? { first: from, steps: [{ op: 'to', untilToday: '', ...more }] } : to !== null && to !== undefined && kinds[to] === 'date' ? { first: from, steps: [{ op: 'to', at: to, ...more }] } : null
+    }
     if (a.t !== 'op' || !['+', '-', '*', '/'].includes(a.op)) return null
     const [left, right] = [core(a.a), core(a.b)]
     if (a.op === '-' && today(left)) { const f = own(right); return f !== null && kinds[f] === 'date' ? { first: f, steps: [{ op: 'to', untilToday: '' }] } : null }
@@ -537,17 +546,32 @@ function formulaOf(ast: Ast, column: number, n: Node, own: (a: Ast) => number | 
   if (!found || !found.steps.length || found.steps.length > 40) return null
   const daily = found.steps.some((s) => s.untilToday !== undefined)
   const formula: Formula = { first: n.header[found.first]!, steps: found.steps.map(({ at, ...s }) => ({ ...s, ...(at !== undefined && { field: n.header[at]! }) })) }
-  for (const needAll of [false, true]) if (daily ? checkDaily(n, column, found.first) : checkRows(n, column, found, needAll)) return { column, formula: needAll ? { ...formula, needAll } : formula, daily }
+  for (const needAll of [false, true]) if (daily ? checkDaily(n, column, found.first, found.steps[0]!.unit) : checkRows(n, column, found, needAll)) return { column, formula: needAll ? { ...formula, needAll } : formula, daily }
   return null
 }
 const dayOf = (v: string) => { const d = normalizeCell(v, 'date'); return d && /^\d{4}-\d\d-\d\d/.test(d) ? Date.parse(`${d.slice(0, 10)}T00:00Z`) / 86_400_000 : null }
-/** 「到今天幾天」：檔案存下來的那一天，每一筆算出來要是同一天。 */
-function checkDaily(n: Node, column: number, first: number) {
-  const days = n.rows.flatMap((r) => { const d = dayOf(r[first]!), v = number(r[column]!); return d === null || v === null ? [] : [d + v] })
-  return days.length > 0 && new Set(days).size === 1
+/** 過了幾個月或幾年的那一天。 */
+const later = (day: number, n: number, unit: 'month' | 'year') => { const d = new Date(day * 86_400_000); return Date.UTC(d.getUTCFullYear() + (unit === 'year' ? n : 0), d.getUTCMonth() + (unit === 'month' ? n : 0), d.getUTCDate()) / 86_400_000 }
+/** 從 a 到 b 滿幾個月或幾年。 */
+function whole(a: number, b: number, unit: 'month' | 'year') {
+  const [x, y] = [new Date(a * 86_400_000), new Date(b * 86_400_000)]
+  const months = (y.getUTCFullYear() - x.getUTCFullYear()) * 12 + y.getUTCMonth() - x.getUTCMonth() - (y.getUTCDate() < x.getUTCDate() ? 1 : 0)
+  return unit === 'month' ? months : Math.floor(months / 12)
+}
+/** 「到今天幾天、滿幾年」：檔案存下來的那一天，每一筆都要說得通。 */
+function checkDaily(n: Node, column: number, first: number, unit?: 'month' | 'year') {
+  let from = -Infinity, to = Infinity, any = false
+  for (const r of n.rows) {
+    const d = dayOf(r[first]!), v = number(r[column]!)
+    if (d === null || v === null) continue
+    any = true
+    from = Math.max(from, unit ? later(d, v, unit) : d + v)
+    to = Math.min(to, unit ? later(d, v + 1, unit) - 1 : d + v)
+  }
+  return any && from <= to
 }
 /** 和伺服器的 formulaSql 用同樣的規則：加減時空白當成 0，乘除時空白就沒有結果。 */
-function checkRows(n: Node, column: number, { first, steps }: { first: number; steps: { op: FormulaOp; at?: number; number?: string }[] }, needAll: boolean) {
+function checkRows(n: Node, column: number, { first, steps }: { first: number; steps: { op: FormulaOp; at?: number; number?: string; unit?: 'month' | 'year' }[] }, needAll: boolean) {
   const used = [first, ...steps.flatMap((s) => s.at ?? [])], dated = n.columns[first]!.kind === 'date'
   const read = (r: string[], i: number) => (n.columns[i]!.kind === 'date' ? dayOf(r[i]!) : number(r[i]!))
   let checked = 0
@@ -555,9 +579,9 @@ function checkRows(n: Node, column: number, { first, steps }: { first: number; s
     const values = used.map((i) => read(r, i))
     if (r.some((v, i) => used.includes(i) && v.trim() && read(r, i) === null && !blank(v))) return false
     let v = read(r, first)
-    for (const { op, at, number: fixed } of steps) {
+    for (const { op, at, number: fixed, unit } of steps) {
       const x = at === undefined ? Number(fixed) : read(r, at)
-      if (op === 'to') v = v === null || x === null ? null : x - v
+      if (op === 'to') v = v === null || x === null ? null : unit ? whole(v, x, unit) : x - v
       else if (op === '+' || op === '-') v = dated && v === null ? null : (v ?? 0) + (op === '+' ? 1 : -1) * (x ?? 0)
       else v = v === null || x === null || op === '/' && !x ? null : op === '*' ? v * x : v / x
     }
@@ -595,6 +619,12 @@ function likeness(nodes: Node[], edges: Map<string, { from: number }>, givens: G
     const names = new Set(b.header.map(fold))
     if (a.header.filter((h) => names.has(fold(h))).length < 2) continue
     const compared = compareLists(a, b), matched = compared.map.filter((m) => m !== null).length
+    // 小的那一份每一欄、每一筆都在大的裡面，例如為了查名稱另外放的一張。大的那份是用公式查過來的，或還有很多別的內容時，是兩種東西。
+    const [small, large] = a.header.length <= b.header.length && a.rows.length <= b.rows.length ? [a, b] : [b, a]
+    if (compared.key !== null && matched === small.header.length && matched >= large.header.length * 0.4 && !edges.has(`${small.id}>${large.id}`) && !edges.has(`${large.id}>${small.id}`) && small.rows.length > 1 && small.rows.length <= large.rows.length && compared.both.length === small.rows.length && compared.both.every((x) => !x.differs.length)) {
+      twins.push({ a: a.id, b: b.id, compared, exact: true, keep: large.header.length > small.header.length || large.rows.length > small.rows.length ? large.id : used(a) >= used(b) ? a.id : b.id })
+      continue
+    }
     if (matched <= Math.max(a.header.length, b.header.length) * 0.6 || compared.key === null && (matched < a.header.length || matched < b.header.length)) continue
     if (compared.both.length < Math.max(2, Math.min(a.rows.length, b.rows.length) * 0.5) || compared.agree < 0.6) continue
     const exact = compared.both.every((x) => !x.differs.length)

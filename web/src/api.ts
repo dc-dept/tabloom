@@ -2,6 +2,7 @@ import type { AcrossConfig, AcrossGroups, AcrossPage } from '../../shared/across
 import { createContext, useContext } from 'react'
 import type { Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion } from '../../shared/types.ts'
 
+import type { BooksDone, BooksRequest } from '../../shared/moving.ts'
 import type { Brand, Display } from '../../shared/theme.ts'
 import type { About, AboutInput, Asked, DbState, Policy, Registry } from '../../shared/registry.ts'
 import type { Samples } from '../../shared/templates.ts'
@@ -300,6 +301,8 @@ export const databaseApi = (db: string) => {
       request<Blob>('POST', at('tables', table, 'export'), { match, filters, sorts, group, subgroup, search, fields, ...clock() }),
     importRows: (table: string, data: ImportData) => changed(request<ImportResult>('POST', at('tables', table, 'import'), data)),
     importTable: (data: ImportData & { name: string; kinds: EditableKind[]; hiddenFrom: string[] }) => request<ImportResult>('POST', at('import'), data),
+    moveBooks: (data: BooksRequest & { check: boolean; acceptLoss?: number; timeZone: string; hiddenFrom: string[] }) => { const sent = request<BooksDone>('POST', at('books'), data); return data.check ? sent : changed(sent) },
+    undoBooks: (tables: BooksDone['tables']) => changed(request<object>('POST', at('books', 'undo'), { tables })),
     backlinks: (table: string, id: string) => request<Backlink[]>('GET', at('tables', table, 'rows', id, 'backlinks')),
     past: (table: string, q: PastQuery) => request<PastTable>('POST', at('tables', table, 'past'), q),
     recentEdits: (table: string) => request<TableHistory>('GET', at('tables', table, 'history')),

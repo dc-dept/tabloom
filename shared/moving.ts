@@ -3,6 +3,7 @@ import { fieldNames, kindsForNew, labelFieldOf } from './csv.ts'
 import type { FormulaUse, Lineage, LookupUse, Node, StatOp, StatUse, Twin } from './lineage.ts'
 import { fold, isKey } from './samelist.ts'
 import { findSpread, periodOf, yearIn } from './spread.ts'
+import { tableTitle } from './tidy.ts'
 import { canGroup, canSingleOut, emptyConfig, formulaFields, formulaKind, type EditableKind, type Field, type FieldKind, type Formula, type Rollup, type ViewConfig, type ViewKind } from './types.ts'
 
 /** 使用者改過的決定；沒寫的照建議。 */
@@ -28,6 +29,8 @@ export interface BooksRequest {
   computed: ({ table: string; name: string } & ({ lookup: { link: string; field: string } } | { formula: Formula } | { rollup: Rollup }))[]
   views: { table: string; kind: ViewKind; name: string; config: ViewConfig }[]
 }
+/** 搬好之後的結果；檢查時也是這個樣子。 */
+export interface BooksDone { table: string; tables: { name: string; rows: number }[]; rows: number; /** 格式不符、會變成空白的格數。 */ blanked: number; samples: { table: string; row: number; field: string; value: string }[] }
 export interface PlannedLink { key: string; /** 哪一欄變成用挑的。 */ field: string; to: string; toId: number; columns: string[]; missing: string[]; state: 'on' | 'add' | 'off'; same: boolean; /** 和來源不同、所以照原本的留著的欄位。 */ differs: { name: string; count: number }[]; /** 做不到的原因。 */ why?: string }
 export interface PlannedTable {
   id: number
@@ -64,10 +67,16 @@ const fit = (name: string, most = 63) => { let s = name.trim(); while (new TextE
 const free = (name: string, taken: Set<string>) => { let n = fit(name); for (let i = 2; taken.has(n); i++) n = `${fit(name, 58)} ${i}`; taken.add(n); return n }
 const field = (name: string, kind: FieldKind): Field => ({ name, kind, pgType: '', primaryKey: false, readonly: false, required: false })
 
+/** 好幾萬筆要看一下才知道每一欄是什麼；改一個決定時，沒有變的不必重看。 */
+const kindsOf = new WeakMap<Lineage, Map<string, EditableKind[]>>()
+const remembered = <T>(all: Map<string, T>, key: string, make: () => T) => { if (!all.has(key)) all.set(key, make()); return all.get(key)! }
+
 interface Making {
   id: number; nodes: Node[]; name: string; file: string
   header: string[]; rows: string[][]; kinds: EditableKind[]
   by?: string
+  /** 別張有寫、這裡原本沒有的。 */
+  added: string[][]
   /** 這幾欄不照原本的內容存。 */
   gone: Set<string>
   /** 別張表靠這一欄找到它，要照原樣留著。 */
@@ -114,9 +123,9 @@ export function planMoving(lineage: Lineage, choices: Choices, { files, existing
       header = [...header, ...names]
       for (const i of mine ? t.compared.onlyB : t.compared.onlyA) rows.push(header.map((h, c) => o.rows[i]![o.header.findIndex((x) => (c < width ? back.get(x) === h : x === extra[c - width]))] ?? ''))
     }
-    const base = choices.names[n.id] ?? (many ? stackName(group, stack!.by) : n.title)
+    const base = choices.names[n.id] ?? (many ? stackName(group, stack!.by, files) : n.title)
     const m: Making = { id: n.id, nodes: group, name: free(base || n.title, taken), file: [...new Set(group.map((x) => files[x.given]!))].join('、').slice(0, 200), header, rows, kinds: [], ...(many && { by: stack!.by }),
-      gone: new Set(), pinned: new Set(), links: [], made: [], formulas: [], rollups: [], frozen: [] }
+      added: [], gone: new Set(), pinned: new Set(), links: [], made: [], formulas: [], rollups: [], frozen: [] }
     making.push(m)
     for (const x of group) home.set(x.id, m)
   }
@@ -164,12 +173,13 @@ export function planMoving(lineage: Lineage, choices: Choices, { files, existing
     const state = why ? 'off' : choices.link[c.id] ?? (same || missing.length ? 'off' : 'on')
     m.links.push({ key: c.id, field: key, to: to.name, toId: to.id, columns: c.columns.map((x) => x.name), missing, state: state === 'on' && missing.length ? 'off' : state, same, differs: c.differs, ...(why && { why }) })
     if (state === 'off' || state === 'on' && missing.length) { if (!same) for (const x of c.columns) m.frozen.push({ name: x.name, why: why ?? (missing.length ? `有 ${missing.length} 個「${key}」在「${to.name}」找不到` : '你選了不要連') }); continue }
-    if (state === 'add') for (const v of missing) to.rows.push(to.header.map((h) => (h === by ? v : '')))
+    if (state === 'add') for (const v of missing) { const row = to.header.map((h) => (h === by ? v : '')); to.rows.push(row); to.added.push(row) }
     m.gone.add(key)
     for (const x of c.columns) m.gone.add(x.name)
     m.made.push({ name: key, key, to, by, more: c.columns })
   }
-  for (const m of making) m.kinds = kindsForNew(m.header, m.rows).map((k, i) => (m.header[i] === m.by && k === 'text' ? 'select' : k))
+  const known = kindsOf.get(lineage) ?? kindsOf.set(lineage, new Map()).get(lineage)!
+  for (const m of making) m.kinds = remembered(known, JSON.stringify([m.nodes.map((n) => n.id), [...copyOf].flatMap(([id, c]) => (c.of === m.id ? [id] : [])), m.header, m.added.length]), () => kindsForNew(m.header, m.rows)).map((k, i) => (m.header[i] === m.by && k === 'text' ? 'select' : k))
   const kindOf = (m: Making, name: string): FieldKind => {
     const f = m.formulas.find((x) => x.name === name)
     if (f) return formulaKind(m.header.filter((h) => h !== name).map((h) => field(h, kindOf(m, h))), f.formula) ?? 'other'
@@ -223,6 +233,8 @@ export function planMoving(lineage: Lineage, choices: Choices, { files, existing
   for (const m of making) for (const l of m.made) {
     const real = l.to.header.filter((h) => !l.to.gone.has(h)), label = labelFieldOf(real.map((h) => ({ name: h, kind: kindOf(l.to, h) })))
     if (label === l.by || label === null) continue
+    // 補進去的還沒有名稱，先用編號，挑的時候才認得出來。
+    for (const r of l.to.added) r[l.to.header.indexOf(label)] ||= r[l.to.header.indexOf(l.by)]!
     const shown = l.more.find((x) => x.field === label)
     l.name = shown?.name ?? free(l.to.name, new Set([...m.header, ...m.made.filter((x) => x !== l).map((x) => x.name)]))
     l.more = [...l.more.filter((x) => x !== shown), { name: l.key, field: l.by }]
@@ -276,7 +288,10 @@ export function planMoving(lineage: Lineage, choices: Choices, { files, existing
 }
 
 /** 「1月、2月、3月」接起來叫檔名；「業務部名冊、行政部名冊」叫相同的那一段。 */
-function stackName(group: Node[], by: string) {
+function stackName(group: Node[], by: string, files: string[]) {
+  // 同一個檔案裡的 1月、2月、3月，檔名才說得出是什麼。
+  const from = new Set(group.map((n) => files[n.given]!))
+  if (from.size === 1 && group.every((n) => periodOf(n.title))) return tableTitle([...from][0]!.replace(/\.[^.]+$/, ''))
   const titles = group.map((n) => n.title), first = titles[0]!
   if (new Set(titles).size === 1) return first
   let tail = first, head = first

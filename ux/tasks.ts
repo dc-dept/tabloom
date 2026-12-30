@@ -4,6 +4,7 @@ import { PRODUCT_FIELDS, PRODUCT_ROWS, PRODUCTS } from './products.ts'
 import type { AcrossConfig } from '../shared/across.ts'
 import { questionsNow } from '../shared/formRules.ts'
 import type { Field, FormConfig, ViewConfig } from '../shared/types.ts'
+import { purchasing } from './books.ts'
 import { DATA } from './messy/data.ts'
 import { lay, MESS } from './messy/sheet.ts'
 import { toXlsx } from './messy/write.ts'
@@ -227,6 +228,20 @@ export const TASKS: Task[] = [
       const types = await columnTypes(db, t)
       return unless(rows.length === 4, '應該剛好有四筆') ?? unless(['設備', '借用人', '借出日期', '押金'].every((n) => n in rows[0]!.row), '欄位名稱不正確')
         ?? unless(types.includes('date') && types.includes('numeric'), '日期或押金的類型不正確')
+    },
+  },
+  {
+    id: '一次搬好幾份 Excel',
+    goal: '你的桌面上有採購用的三個 Excel 檔：零件主檔、採購紀錄、廠商通訊錄，彼此用公式連在一起。把三個檔案一次放進這個工具，之後不必再開 Excel：採購紀錄裡的單價要跟著零件主檔變，也要看得到每個料號一共買了多少。廠商的電話以「廠商通訊錄」為準。',
+    files: purchasing(),
+    limit: 8,
+    async check(db) {
+      const [orders, parts, vendors] = [await tableWith(db, ['PO-0001', 'PO-0024']), await tableWith(db, ['P-001', '墊片']), await tableWith(db, ['大同五金', '03-3222-0999', '宏大物流'])]
+      if (!orders || !parts || !vendors) return '有表格沒有搬進來，或廠商的電話不是通訊錄上的'
+      const linked = await one(db, `select 1 from information_schema.table_constraints where constraint_type = 'FOREIGN KEY' and table_schema = 'public' and table_name = $1`, [orders])
+      const price = await one(db, `select 1 from tabloom.fields where table_name = $1 and field_name = '單價' and kind = 'lookup'`, [orders])
+      const view = await one(db, `select 1 from tabloom.views where table_name = $1 and kind <> 'base' and (config->>'group' = '料號' or config->>'by' = '料號')`, [orders])
+      return unless(linked && price, '單價不會跟著零件主檔變') ?? unless(view, '看不到每個料號一共買了多少')
     },
   },
   {

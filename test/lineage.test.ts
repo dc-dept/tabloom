@@ -114,3 +114,17 @@ test('比對兩份清單：欄位順序不同也認得，1,200 和 1200 一樣',
 test('沒有公式的檔案與壞掉的連結都打得開', async () => {
   expect((await readLinks(bytes(book({ sheets: [{ name: 'a', rows: [['x']] }] })))!)).toMatchObject({ sheets: [{ cells: [], tables: [], pivots: [] }], books: [] })
 })
+
+test('為了查名稱另外放的一張，當成和完整的那一份一樣；年資照到今天滿幾年算', async () => {
+  const f = (f: string, v: number | string | null): Cell => ({ f, v })
+  const people: Cell[][] = [['工號', '姓名', '部門', '到職日', '年資'], ['E1', '甲', '業務', '2020-03-01', f('DATEDIF(D2,TODAY(),"Y")', 6)], ['E2', '乙', '行政', '2015-12-31', f('DATEDIF(D3,TODAY(),"Y")', 10)], ['E3', '丙', '業務', '2019-05-05', f('DATEDIF(D4,TODAY(),"Y")', 7)]]
+  const l = await traced({ '名冊.xlsx': book({ sheets: [{ name: '名冊', rows: people }] }), '出差.xlsx': book({ sheets: [
+    { name: '出差', rows: [['單號', '工號', '姓名'], ...['E1', 'E3', 'E1', 'E2'].map((e, i): Cell[] => [`T${i}`, e, f(`VLOOKUP(B${i + 2},員工!A:B,2,0)`, { E1: '甲', E2: '乙', E3: '丙' }[e]!)])] },
+    { name: '員工', hidden: true, rows: [['工號', '姓名'], ['E1', '甲'], ['E2', '乙'], ['E3', '丙']] }] }) })
+  expect(l.twins).toMatchObject([{ a: 0, b: 2, exact: true, keep: 0 }])
+  expect(named(l).edges).toEqual(['員工 → 出差：lookup'])
+  expect(l.nodes[0]!.formulas).toMatchObject([{ daily: true, formula: { first: '到職日', steps: [{ op: 'to', unit: 'year' }] } }])
+  // 有一筆說不通，就不當成照公式算的。
+  people[2]![4] = f('DATEDIF(D3,TODAY(),"Y")', 3)
+  expect((await traced({ '名冊.xlsx': book({ sheets: [{ name: '名冊', rows: people }] }) })).nodes[0]!).toMatchObject({ formulas: [], stuck: [4] })
+})

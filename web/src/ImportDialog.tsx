@@ -14,22 +14,27 @@ import { NewNamesNote } from './Advice.tsx'
 import { Audience } from './Audience.tsx'
 import { useAction } from './dialogs.tsx'
 import { KIND_LABEL, KINDS } from './format.ts'
+import { LastBooks } from './LastBooks.tsx'
 import { MergeList } from './MergeList.tsx'
 import { useDoubts } from './Doubts.tsx'
 import { ReadNotes } from './ReadNotes.tsx'
-import { Dialog, FilePick, Tallies } from './ui.tsx'
+import { Dialog, FilePick, Hint, Tallies } from './ui.tsx'
 
 /** 一般的檔案 10 MB 就有好幾萬筆；有圖片的 Excel 檔大得多。 */
 const MAX_MB = 10, MAX_PICTURES_MB = 100
-const MAX_ROWS = 50_000
+export const MAX_ROWS = 50_000
+export const SHEET_TYPES = '.xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt,text/csv'
 
-interface Source { name: string; /** 完整的檔名。 */ file: string; sheets: Sheet[] }
+interface Source { name: string; /** 完整的檔名。 */ file: string; sheets: Sheet[]; from: File }
 
-async function openFile(file: File): Promise<Source> {
+export function checkSize(file: File) {
   const most = /\.xls[xm]$/i.test(file.name) ? MAX_PICTURES_MB : MAX_MB
-  if (file.size > most * 1024 * 1024) throw new Error(`檔案超過 ${most} MB，請分成幾個檔案匯入。`)
+  if (file.size > most * 1024 * 1024) throw new Error(`「${file.name}」超過 ${most} MB，請分成幾個檔案匯入。`)
+}
+async function openFile(file: File): Promise<Source> {
+  checkSize(file)
   const name = file.name.replace(/\.[^.]+$/, '')
-  return { name, file: file.name, sheets: await openBook(new Uint8Array(await file.arrayBuffer()), name) }
+  return { name, file: file.name, from: file, sheets: await openBook(new Uint8Array(await file.arrayBuffer()), name) }
 }
 
 /** 整理成一份清單，連同畫面上要說明的事。 */
@@ -51,7 +56,7 @@ const SKIP = '', NONE: string[][] = []
 /** 先給看幾筆。 */
 const FIRST_ROWS = 4
 
-export function ImportDialog({ into, db, manager, tables = [], reload, onClose, onDone }: { /** 加了欄位以後，後面的畫面也要更新。 */ reload: () => Promise<void>; into: Table | null; db: string; manager: string | null; tables?: Table[]; onClose: () => void; onDone: (result: ImportResult) => Promise<void> }) {
+export function ImportDialog({ onBooks, into, db, manager, tables = [], reload, onClose, onDone }: { /** 加了欄位以後，後面的畫面也要更新。 */ reload: () => Promise<void>; /** 一次搬好幾份；加到既有的表格時沒有。 */ onBooks?: (files: File[]) => void; into: Table | null; db: string; manager: string | null; tables?: Table[]; onClose: () => void; onDone: (result: ImportResult) => Promise<void> }) {
   const api = useApi()
   const [table, setTable] = useState(into)
   const [source, setSource] = useState<Source | null>(null)
@@ -193,11 +198,13 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
   return (
     <Dialog use="import" title={table ? `匯入檔案到「${table.name}」` : '匯入 Excel 或 CSV'} onClose={onClose} wide>
       <form onSubmit={(e) => { e.preventDefault(); if (checked) commit.run(); else if (file) check.run(match) }}>
-        {!file ? (
+        {!file ? <>
           <label>{open.busy ? '讀取中…' : 'Excel 或 CSV 檔，10 MB 以內（有圖片 100 MB）'}
-            <FilePick accept=".xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt,text/csv" autoFocus disabled={open.busy} onPick={(picked) => open.run(picked)} />
+            <FilePick accept={SHEET_TYPES} autoFocus disabled={open.busy} onPick={(picked) => open.run(picked)} onMany={onBooks} />
+            {onBooks && <Hint>可以一次選好幾個，會看公式找出它們的關聯。</Hint>}
           </label>
-        ) : (
+          {onBooks && <LastBooks db={db} tables={tables} onDone={reload} />}
+        </> : (
           <>
             {source!.sheets.length > 1 && (
               <label>這個檔案有 {source!.sheets.length} 張工作表，選擇要匯入的一張
@@ -206,6 +213,7 @@ export function ImportDialog({ into, db, manager, tables = [], reload, onClose, 
                 </select>
               </label>
             )}
+            {onBooks && source!.sheets.length > 1 && <div className="inline"><button type="button" disabled={busy} onClick={() => onBooks([source!.from])}>{source!.sheets.length} 張一起搬，先看關聯</button></div>}
             {!table && <label>表格名稱<input value={name} required onChange={(e) => { setName(e.target.value); setChecked(null) }} /></label>}
             {twin && (
               <div className="notice warn" role="status">

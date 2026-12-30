@@ -132,3 +132,29 @@ test('每月一欄的改成一格一筆，合計跟著改成自動加總；部�
   await ok('POST', url('books', 'undo'), { tables: body.tables })
   expect(await tables()).toEqual([])
 })
+
+test('每月一張的接成一張；查不到的補進名冊；彙總只看那一個月，少算的說得出算到第幾筆', async () => {
+  const people = [['E1', '甲'], ['E2', '乙']], month = (m: number): Cell[][] => [['單號', '工號', '姓名', '金額'], ...[1, 2, 3, 4].map((i): Cell[] => { const e = m === 2 && i === 4 ? 'E9' : `E${1 + i % 2}`; return [`${m}-${i}`, e, { f: `IFERROR(VLOOKUP(B${i + 1},員工!A:B,2,0),"")`, v: people.find((p) => p[0] === e)?.[1] ?? '' }, m * 100 + i] })]
+  const files = { '出差費.xlsx': book({ sheets: [{ name: '1月', rows: month(1) }, { name: '2月', rows: month(2) }, { name: '員工', rows: [['工號', '姓名'], ...people] },
+    { name: '一月每人', rows: [['工號', '金額'], ['E1', { f: "SUMIF('1月'!B$2:B$4,A2,'1月'!D$2:D$4)", v: 102 }], ['E2', { f: "SUMIF('1月'!B$2:B$4,A3,'1月'!D$2:D$4)", v: 204 }]] }] }) }
+  const before = await plan(files), trips = before.tables.find((t) => t.name === '出差費')!
+  expect(trips).toMatchObject({ nodes: [0, 1], rows: 8, by: '月份', links: [{ missing: ['E9'], state: 'off' }], frozen: [{ name: '姓名', why: '有 1 個「工號」在「員工」找不到' }] })
+  expect(before.views).toMatchObject([{ name: '一月每人', wrong: [{ row: 'E1', said: '102' }], short: 3 }])
+  const p = await plan(files, { link: { [trips.links[0]!.key]: 'add' } }), { body } = await move(p)
+  expect(body.error).toBeUndefined()
+  // 補進去的還沒有名稱，先用編號認得出來。
+  expect((await query('員工')).rows.map((r) => [r.values.工號, r.values.姓名])).toEqual([['E1', '甲'], ['E2', '乙'], ['E9', 'E9']])
+  const view = (await tables()).find((t) => t.name === '出差費')!.views.find((v) => v.name === '一月每人')!.config
+  const { groups } = await query('出差費', { filters: view.filters, group: view.group, folded: true, totals: view.totals })
+  expect(groups.map((g) => [g.path[0], Number(g.totals.金額)])).toEqual([['E1', 206], ['E2', 204]])
+})
+
+test('不能建立新表的同事不能搬；別人的表格也不能用整批改回刪掉', async () => {
+  const invited = await ok<{ token: string }>('POST', url('members'), { email: 'editor@example.com', access: 'edit' })
+  const editor = `tabloom_session=${(await auth.acceptInvite(invited.token, 'correct horse battery')).token}`
+  const p = await plan(purchasing(), keepB)
+  expect((await send('POST', url('books'), { ...p.request, check: false, timeZone: 'Asia/Taipei' }, editor)).status).toBe(403)
+  const { body } = await move(p)
+  expect((await send('POST', url('books', 'undo'), { tables: body.tables }, editor)).status).toBe(403)
+  expect(await tables()).toHaveLength(3)
+})

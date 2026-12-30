@@ -1,8 +1,8 @@
 import type pg from 'pg'
-import type { BooksRequest } from '../shared/moving.ts'
+import type { BooksDone, BooksRequest } from '../shared/moving.ts'
 import { isNothing } from '../shared/values.ts'
 import { fold } from '../shared/samelist.ts'
-import { emptyConfig, formulaFields, OPS, type ImportResult, type Table } from '../shared/types.ts'
+import { emptyConfig, formulaFields, OPS, type Table } from '../shared/types.ts'
 import { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -14,11 +14,6 @@ import { proposeSpread, spreadTable } from './spread.ts'
 import { withYear } from '../shared/spread.ts'
 import { tableOid, type Owner } from './trash.ts'
 
-export interface BooksResult extends Omit<ImportResult, 'samples'> {
-  tables: { name: string; rows: number }[]
-  samples: { table: string; row: number; field: string; value: string }[]
-}
-
 /** 檔案寫 60%，存成 0.6；畫面照檔案的樣子顯示成 60%。 */
 export async function keepPercent(cat: Catalog, table: Table, fields: string[], rows: string[][]) {
   for (const [i, name] of fields.entries()) {
@@ -28,12 +23,12 @@ export async function keepPercent(cat: Catalog, table: Table, fields: string[], 
 }
 
 /** 把一整批表格建好：先放資料，再連起來，最後是算出來的欄位與畫面。details 是另外存每一格的表。 */
-export async function buildBooks(tx: pg.PoolClient, cat: Catalog, spec: BooksRequest, history: RowHistory, owner: Owner): Promise<{ result: BooksResult; details: string[] }> {
+export async function buildBooks(tx: pg.PoolClient, cat: Catalog, spec: BooksRequest, history: RowHistory, owner: Owner): Promise<{ result: BooksDone; details: string[] }> {
   const load = () => Catalog.load(tx, cat.schema, cat.meta)
   if (!spec.tables.length) throw new UserError('請至少選一張要搬的表。')
   const made = new Map<string, { name: string; ids: string[]; of: BooksRequest['tables'][number] }>()
   const at = (name: string) => { const t = made.get(name); if (!t) throw new UserError(`這一批裡沒有「${name}」。`); return t }
-  const result: BooksResult = { table: '', tables: [], rows: 0, blanked: 0, samples: [] }
+  const result: BooksDone = { table: '', tables: [], rows: 0, blanked: 0, samples: [] }
   for (const of of spec.tables) {
     if (made.has(of.name)) throw new UserError(`有兩張表都叫「${of.name}」，請換一個名稱。`)
     const ids: string[] = [], one = await importTable(tx, await load(), { name: of.name, fields: of.fields, kinds: of.kinds, rows: of.rows }, load, ids)

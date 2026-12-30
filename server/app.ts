@@ -33,8 +33,8 @@ import { listChanges } from './changed.ts'
 import { RowHistory, type Entry, lastWeek, weekRange } from './history.ts'
 import { hostBackup, hostProblems } from './host.ts'
 import { compareRows, matchTables, type CompareRequest } from './compare.ts'
-import { buildBooks, keepPercent, undoBooks, type BooksResult } from './books.ts'
-import type { BooksRequest } from '../shared/moving.ts'
+import { buildBooks, keepPercent, undoBooks } from './books.ts'
+import type { BooksDone, BooksRequest } from '../shared/moving.ts'
 import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
 import { assignNumbers } from './serial.ts'
 import { Fresh } from './fresh.ts'
@@ -2075,12 +2075,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   /** 檢查時真的執行一次再還原，連資料庫的限制條件都會驗到。 */
   class DryRun extends Error {}
   type ImportBody = { check: boolean; acceptLoss?: number; timeZone: string }
-  const dryRun = async <R extends ImportResult | BooksResult = ImportResult>(req: { body: ImportBody }, run: (done: (r: R) => R) => Promise<R>): Promise<R> => {
+  const dryRun = async <R extends ImportResult | BooksDone = ImportResult>(req: { body: ImportBody }, run: (done: (r: R) => R) => Promise<R>): Promise<R> => {
     let result: R | undefined
     try {
       return await run((r) => {
         result = r
-        if (req.body.check || r.moved) throw new DryRun()
+        if (req.body.check || 'moved' in r && r.moved) throw new DryRun()
         if (r.blanked > (req.body.acceptLoss ?? 0)) throw new UserError(`有 ${r.blanked} 格的內容不符合欄位類型，請重新檢查。`, 409)
         return r
       })
@@ -2139,7 +2139,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     { bodyLimit, schema: { body: object({ ...booksSpec, check: { type: 'boolean' }, acceptLoss: { type: 'integer', minimum: 0 }, timeZone: name, hiddenFrom: list(name) }, ['tables', 'links', 'computed', 'views', 'check', 'timeZone']) } },
     (req) => {
       for (const c of req.body.computed) if ('formula' in c) zoned(c.formula)
-      return dryRun<BooksResult>(req, (done) => create(req, () => {}, async (tx, cat) => {
+      return dryRun<BooksDone>(req, (done) => create(req, () => {}, async (tx, cat) => {
         await useTimeZone(tx, req.body.timeZone)
         const { result, details } = await buildBooks(tx, cat, req.body, history, owner(req))
         return { result: done(result), name: [...result.tables.map((t) => t.name), ...details] }
