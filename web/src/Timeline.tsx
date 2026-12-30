@@ -128,7 +128,7 @@ export function Timeline(props: LayoutProps) {
   if (whole && today < first && between(today, first) <= 120) from = plusDays(parseDay(today), -7)
   if (whole && today > last && between(last, today) <= 120) to = plusDays(parseDay(today), 14)
   // 橫條右邊還要寫日期和負責人，最後一件也要放得下。
-  const label = phone ? 104 : 190, beside = lane ? (phone ? 84 : 0) : phone ? 100 : who ? 190 : 150, space = room - label - 4
+  const label = phone ? 104 : 190, beside = lane ? (phone ? 84 : 0) : phone ? (who ? 140 : 100) : who ? 190 : 150, space = room - label - 4
   if (space > beside * (phone ? 1.4 : 2)) { const least = Math.ceil(beside * between(dayKey(from), last) / (space - beside)); if (whole && between(last, dayKey(to)) < least) to = plusDays(parseDay(last), least) }
   if (!bars.length) to = plusDays(parseDay(today), 45)
   const origin = dayKey(from), days = between(origin, dayKey(to)) + 1
@@ -348,6 +348,8 @@ export function Timeline(props: LayoutProps) {
   /** 沒有名稱欄的表：卡片上先給一格打名稱，存的時候才真的加上這一欄。 */
   const titling: Field | null = !table.labelField && !!props.onNewField && !!onEdit && !props.paper ? { ...by, name: free('名稱'), kind: 'text', required: false, readonly: false, primaryKey: false } : null
   const quick = [titling ?? table.fields.find((f) => f.name === table.labelField), owner, state, by, end, mark, part, wait].filter((f, i, all): f is Field => !!f && !f.readonly && !f.primaryKey && all.indexOf(f) === i)
+  /** 這一件還沒打名稱，而且可以在小卡片上補。 */
+  const naming = table.fields.find((f) => f.name === table.labelField), nameless = (row: Row) => !!titling || !props.paper && !!onEdit && table.can.update && naming?.kind === 'text' && !naming.readonly && !row.values[naming.name]
   const quickFor = (row: Row | null) => (row && known.get(row.id!)?.kids.length ? quick.filter((f) => f !== by && f !== end && f !== mark) : quick)
   const canAdd = table.can.insert && !!onEdit && !by.readonly
   const showCard = (row: Row, at: { x: number; y: number }) => { if (!table.can.update || !onEdit || !quick.length) return onOpen(row); setCard({ row, preset: Object.fromEntries(quickFor(row).map((f) => [f.name, row.values[f.name] ?? null])), labels: row.labels, at }) }
@@ -674,7 +676,7 @@ export function Timeline(props: LayoutProps) {
                   <div className="time-label" title={l.name} style={l.depth ? { paddingLeft: 10 + Math.min(l.depth, 4) * 18 } : undefined}>
                     {l.row ? <>
                       {l.bars[0]!.kids.length > 0 && !props.paper && <button className="time-fold" aria-expanded={!folded.includes(l.key)} aria-label={`${folded.includes(l.key) ? '展開' : '收起'}「${l.name}」`} onClick={() => setFolded((f) => (f.includes(l.key) ? f.filter((k) => k !== l.key) : [...f, l.key]))}>{folded.includes(l.key) ? '▸' : '▾'}</button>}
-                      <button data-whole={l.bars[0]!.kids.length > 0 || undefined} data-unnamed={!!titling || undefined} aria-label={titling ? '打上名稱' : undefined} onClick={(e) => (phone || titling ? showCard(l.row!, { x: e.clientX, y: e.clientY }) : onOpen(l.row!))}>{titling ? '＋ 打上名稱' : l.name}</button>
+                      <button data-whole={l.bars[0]!.kids.length > 0 || undefined} data-unnamed={nameless(l.row) || undefined} aria-label={nameless(l.row) ? '打上名稱' : undefined} onClick={(e) => (phone || nameless(l.row!) ? showCard(l.row!, { x: e.clientX, y: e.clientY }) : onOpen(l.row!))}>{nameless(l.row) ? '＋ 打上名稱' : l.name}</button>
                       {l.bars[0]!.kids.length > 0 && counted(l.bars[0]!)}
                       {part && canAdd && !phone && !props.paper && !part.readonly && !l.bars[0]!.mark && (l.depth === 0 || l.bars[0]!.kids.length > 0) && <button className="time-under" aria-label={`在「${l.name}」底下加一件`} title={`在「${l.name}」底下加一件`} onClick={(e) => addUnder(l.bars[0]!, { x: e.clientX, y: e.clientY })}>＋</button>}
                     </> : <><span className="ellipsis">{l.name}</span><span className="hint">{l.bars.length}</span></>}
@@ -701,7 +703,7 @@ export function Timeline(props: LayoutProps) {
                             onContextMenu={(e) => { if (phone) return e.preventDefault(); if (!canMove || end?.readonly || b.wrong) return; e.preventDefault(); setTouched(b.row.id!); setShifting(true) }}>
                             {wide && !!lane && <span className="ellipsis">{title}</span>}
                           </button>
-                          {!lane && !b.wrong && !shift.start && !shift.end && <span className="time-name">{slashed(b.mark ? b.end : b.start).slice(5)}{b.end !== b.start && !b.mark && !(phone && who && display(who, b.row)) && ` 到 ${slashed(b.end).slice(5)}${phone || who ? '' : `，${between(b.start, b.end) + 1} 天`}`}{who && display(who, b.row) && `　${display(who, b.row)}`}{late !== 0 && <b data-late={late > 0}>　{moreLess(late)}</b>}</span>}
+                          {!lane && !b.wrong && !shift.start && !shift.end && <span className="time-name">{slashed(b.mark ? b.end : b.start).slice(5)}{b.end !== b.start && !b.mark && `${phone && who ? '~' : ' 到 '}${slashed(b.end).slice(5)}${phone || who ? '' : `，${between(b.start, b.end) + 1} 天`}`}{who && display(who, b.row) && `　${display(who, b.row)}`}{late !== 0 && <b data-late={late > 0}>　{moreLess(late)}</b>}</span>}
                           {(shift.start !== 0 || shift.end !== 0) && <span className="time-name time-moving">{slashed(dayKey(plusDays(parseDay(b.start), shift.start))).slice(5)}{(end || shift.end !== shift.start) && ` 到 ${slashed(dayKey(plusDays(parseDay(b.end), shift.end))).slice(5)}`}</span>}
                           {!shift.start && !shift.end && (b.wrong || !wide && lane && (l.bars.length <= NAMED || l.bars.every((o) => o === b || o.level !== b.level || o.start < b.start || x(o.start) - right > 90)))
                             && <span className="time-name" onClick={() => onOpen(b.row)}>{[!wide && lane && title, b.wrong && '⚠ 結束比開始早'].filter(Boolean).join('　')}</span>}

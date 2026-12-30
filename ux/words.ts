@@ -30,7 +30,7 @@ export const skim = (page: Page) => page.evaluate(() => {
   if (!document.querySelector('#skim')) {
     const css = document.createElement('style')
     css.id = 'skim'
-    css.textContent = '[data-skim] { color: transparent !important; text-decoration: line-through .55em #b9c2c1; } [data-skim] :is(button, a) { display: inline-block; text-decoration: none; }'
+    css.textContent = '[data-skim] { color: transparent !important; text-decoration: line-through .55em #b9c2c1; } [data-skim] :is(button, a) { display: inline-block; text-decoration: none; color: var(--accent) !important; } [data-skim] button.primary { color: var(--on-accent, #fff) !important; }'
     document.head.append(css)
   }
   for (const e of document.querySelectorAll('.hint, .tip, .notice, .banner, .help li, .empty p, .advice p, .toast')) {

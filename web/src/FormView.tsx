@@ -145,7 +145,7 @@ export function FormView<T>({ table, view, guest, kept, onSubmit, onWithdraw }: 
             const id = `question-${i}`
             const problem = checking ? problemOf(f, must, values[f.name]) : null
             return (
-              <div className="record-field" key={f.name} data-wrong={problem !== null}>
+              <div className="record-field" key={f.name} data-question={f.name} data-wrong={problem !== null}>
                 <label htmlFor={id}>{f.name}{must && <span className="required">必填</span>}</label>
                 <ValueInput id={id} field={f} value={values[f.name] ?? null} label={labels[f.name]}
                   onChange={(v, label) => {
@@ -168,7 +168,7 @@ export function FormView<T>({ table, view, guest, kept, onSubmit, onWithdraw }: 
 
 /** 建立或修改表單：名稱、說明，以及要問哪些問題。 */
 export function FormDialog({ table, view, owner, onClose, onSaved }: {
-  table: Table; view?: View; /** 管理這個資料庫的人。 */ owner?: boolean; onClose: () => void; onSaved: (id: string) => Promise<void>
+  table: Table; view?: View; /** 管理這個資料庫的人。 */ owner?: boolean; onClose: () => void; /** asked 是這次新加的題目。 */ onSaved: (id: string, asked: string[]) => Promise<void>
 }) {
   const api = useApi()
   const fields = answerable(table)
@@ -186,7 +186,7 @@ export function FormDialog({ table, view, owner, onClose, onSaved }: {
     const asked = known(form.fields), kept = fields.filter(asks).map((f) => f.name)
     const config = { ...(view?.config ?? emptyConfig()), form: { ...withRules(form, renameRules(form, (f) => (kept.includes(f) ? f : null))), intro: form.intro.trim(), fields: asked, required: known(form.required).filter((f) => asked.includes(f)) } }
     const saved = view ? (await api.updateView(view.id, { name, config })) : await api.createView(table.name, 'form', name, config)
-    await onSaved(saved.id)
+    await onSaved(saved.id, view ? asked.filter((f) => !view.config.form?.fields.includes(f)) : [])
   }, onClose)
   const toggle = (key: 'fields' | 'required', field: string, on: boolean) => {
     // 改成一直都必填，或一直都不必填，原本依答案決定的就不用了。

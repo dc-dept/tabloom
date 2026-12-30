@@ -956,7 +956,7 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 .card-when { grid-area: 1 / 2; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; } .card-end { grid-area: 2 / 2; justify-self: end; max-width: 9em; overflow: hidden; color: var(--muted); font-size: 14px; }
 .card-brief { grid-area: 2 / 1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; } .card-brief > span + span::before { content: '・'; } .card-brief i { font-style: normal; }
 :is(.card-when, .card-brief > span)[data-mark] { padding: 0 6px; border-radius: 5px; background: var(--tint); color: var(--text); }
-.cards .card[data-mark] { margin: 0 calc(-1 * var(--edge)); padding-inline: var(--edge); border-left: 0; }
+.cards .card[data-mark] { width: calc(100% + 2 * var(--edge)); max-width: none; margin: 0 calc(-1 * var(--edge)); padding-inline: var(--edge); border-left: 0; } .cards .card[data-mark] > :is(.card-when, .card-brief)[data-mark] { padding: 0; background: none; }
 .card-title { width: 100%; padding: 0; border: 0; background: none; text-align: left; font-weight: 600; font-size: 16px; overflow-wrap: anywhere; }
 /* 看得出點下去還有完整的內容。 */
 .card-title { display: flex; justify-content: space-between; gap: 8px; }
@@ -2064,6 +2064,7 @@ th:has(+ .add) > .resizer { right: 0; }
   .across .cards li[data-again] { border-top: 0; margin-top: -10px; } .across .cards li:has(+ [data-again]) { border-bottom: 0; }
   .calendar { padding-inline: var(--edge); } .calendar .month { padding-inline: 0; } .calendar .month > :is(header, .month-tools, .legend) { padding-inline: 0; }
   .toolbar:not([data-more]) > [data-keep] { display: none; }
+  .toolbar:has(> [data-keep]) > .search { flex-basis: 100%; }
   .pills { mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); padding-right: 30px; }
   .timeline > .link, .timeline .time-main > .link { align-self: flex-start; justify-self: start; }
 }
@@ -2075,3 +2076,5 @@ th:has(+ .add) > .resizer { right: 0; }
 /* 和原定計畫比：一排小標籤，晚了的用提醒的底色。 */
 .time-compared { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
 .time-compared li { padding: 3px 10px; border-radius: 8px; background: var(--quiet); } .time-compared li:first-child { padding-left: 0; background: none; color: var(--muted); } .time-compared li[data-late] { background: var(--warn-soft); }
+/* 視窗較窄、表名又長時，把位置讓給畫面的標籤，不要疊到搜尋。 */
+@media (min-width: 761px) and (max-width: 1280px) { .table-head > .tabs { flex-basis: 330px; } .toolbar > .search { flex-basis: 142px; } }

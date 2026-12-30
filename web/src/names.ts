@@ -38,6 +38,8 @@ export function yearsOf(fields: Field[]): { name: string; formula: Formula } | u
 /** 新欄位的名稱在問下一次是哪天、滿幾年，或到今天幾天。 */
 export const dating = (name: string, fields: Field[]): Formula | undefined =>
   (/下次|下一次|下回|到期/.test(name) ? nextOf(fields)?.formula : undefined) ?? (/年資|年齡|幾歲|幾年/.test(name) ? yearsOf(fields)?.formula : undefined) ?? (SO_FAR.test(name) ? ageOf(fields) : undefined)
+/** 已經處理過的寫法：舊的到期日不必再標成紅字。 */
+export const SETTLED = /^(已?完成|已?結案|已?結束|已處理|已歸還|已關閉|已續約|已展延|已更新|已換發|不續約?|已?停用|已?取消|已?作廢|已?報廢)$/
 /** 狀態裡代表「不用再管」的那一種。 */
 export const DONE = /^(已?完成|已?結案|已?結束|已處理|已歸還|已修好|已付款|已關閉)$/
 export { isMoney }
