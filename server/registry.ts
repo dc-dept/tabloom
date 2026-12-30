@@ -1,5 +1,6 @@
 import type pg from 'pg'
 import { BUCKETS, POLICY, POLICY_RANGE, type About, type AboutInput, type Asked, type DbState, type LifeAction, type LifeEvent, type Policy, type Question, type Registry, type RegistryRow, type Risk, type Speed, type SpeedKind } from '../shared/registry.ts'
+import { caredFor, countWeek, readSuccess } from './success.ts'
 import type { Databases, Facts, Seal } from './databases.ts'
 import { transaction, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -146,6 +147,7 @@ export class Registrar {
       await this.#db.query('update tabloom.databases set used_at = now(), changed_at = case when $2 then now() else changed_at end where id = $1', [db, changed])
       if (users.size) await this.#db.query('update tabloom.members set used_on = current_date where database_id = $1 and user_id = any($2) and used_on is distinct from current_date', [db, [...users]])
     }
+    if (used.some(([, u]) => u.users.size)) await countWeek(this.#db)
   }
 
   /** 每分鐘一次：數得到幾分鐘，就是執行了多久。 */
@@ -162,6 +164,7 @@ export class Registrar {
     await this.#db.query(`delete from tabloom.health where hour < now() - interval '90 days'`)
     await this.#db.query(`delete from tabloom.sizes where day < current_date - 400`)
     await this.#db.query(`delete from tabloom.exports where at < now() - interval '1 year'`)
+    await this.#db.query('delete from tabloom.weekly where week < current_date - 400')
   }
 
   /** 每小時看一次每個資料庫連不連得上、多大、有沒有人不經過 tabloom 寫入。同時只跑一次。 */
@@ -182,6 +185,8 @@ export class Registrar {
       await this.#db.query('update tabloom.databases set down_at = coalesce(down_at, now()), down_why = $2 where id = $1', [id, e instanceof UserError ? e.message : '讀不到資料庫的狀況。'])
       return
     }
+    // 這個算不出來，不影響其他的檢查，也不算連不上。
+    try { facts.care = await caredFor(this.#db, id, await this.#databases.tableList(id, await this.#databases.owner(id))) } catch (e) { console.error(`沒有算出有沒有人管：${(e as Error).message}`) }
     // 檢查的同時剛好有人在用，要先記下來，才不會當成別的程式寫的。
     await this.flush()
     // 這段時間沒有人從 tabloom 打開過（停用後則是誰都不能改），修改筆數卻變多，就是別的程式寫的。變少是資料庫重新啟動後重新數，不算。
@@ -359,9 +364,9 @@ export class Registrar {
     const { rows } = await this.#db.query<Row>(`${SELECT} order by d.name, d.id`)
     const { rows: health } = await this.#db.query<Tally & { kind: string; hour: string; full: boolean }>(
       `select kind, n, failed, buckets, ${iso('hour')} as hour, hour > (select min(hour) from tabloom.health where kind = 'up') and hour < date_trunc('hour', now()) as full from tabloom.health where hour > now() - interval '7 days'`)
-    const { rows: [r] } = await this.#db.query<{ size: number; active: number; weekly: number; admins: number; drill: string | null; hours: number }>(
+    const { rows: [r] } = await this.#db.query<{ size: number; active: number; admins: number; drill: string | null; hours: number }>(
       `select (select coalesce(sum(pg_total_relation_size(c.oid)), 0)::float8 from pg_class c where c.relnamespace = 'tabloom'::regnamespace and c.relkind = 'r') as size,
-              (select count(*)::int from tabloom.users where active) as active, (select count(distinct user_id)::int from tabloom.members where used_on > current_date - 7) as weekly,
+              (select count(*)::int from tabloom.users where active) as active,
               (select count(*)::int from tabloom.users where active and admin) as admins, (select ${iso('max(at)')} from tabloom.events where action = 'drill') as drill,
               (select case when min(hour) is null then 0 else greatest(0, extract(epoch from date_trunc('hour', now()) - greatest(min(hour) + interval '1 hour', date_trunc('hour', now() - interval '7 days') + interval '1 hour')) / 3600)::int end from tabloom.health where kind = 'up') as hours`)
     const speeds = new Map<SpeedKind, Tally>()
@@ -381,7 +386,7 @@ export class Registrar {
         size: d.facts?.size ?? null, stored: d.stored, growth: d.facts && d.was !== null ? d.facts.size - d.was : null, tables: d.facts?.tables ?? null, rows: d.facts?.rows ?? null, checkedAt: d.checkedAt, risks: risksOf(d, policy, now),
       })),
       policy, health: { up: r!.hours ? Math.min(1, up / r!.hours) : null, speeds: [...speeds].map(([kind, t]) => speedOf(kind, t)) }, servers: [...servers.values()],
-      settingsSize: r!.size, people: { active: r!.active, weekly: r!.weekly, admins: r!.admins },
+      settingsSize: r!.size, people: { active: r!.active, admins: r!.admins }, success: await readSuccess(this.#db),
       backup: { ...host, drill: [host.drill, r!.drill].filter((x) => x !== null).toSorted((a, b) => Date.parse(a) - Date.parse(b)).at(-1) ?? null }, events: await this.#events(null),
     }
   }

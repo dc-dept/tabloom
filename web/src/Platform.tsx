@@ -3,6 +3,7 @@ import { ACTIONS, POLICY_RANGE, SECRECY, SPEED, STATES, URGENT, type Policy, typ
 import { account } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { HOME } from './hosted.ts'
+import { Success } from './Success.tsx'
 import { ago, day, howLong, questionText, sizeText } from './life.ts'
 import { copyToClipboard, Dialog, Hint } from './ui.tsx'
 
@@ -71,10 +72,12 @@ export function Platform({ onClose, onUsers }: { onClose: () => void; onUsers: (
             <li><b>{data.databases.length}</b>個資料庫<small className="hint">{data.databases.some((d) => d.state !== 'active') ? `${data.databases.filter((d) => d.state !== 'active').length} 個已停用或封存` : '都在使用中'}</small></li>
             <li data-bad={urgent > 0}><b>{urgent}</b>個要先處理<small className="hint">連不上、沒有人負責，或權限太大</small></li>
             <li><b>{sizeText(data.databases.reduce((n, d) => n + (d.size ?? 0), 0))}</b>總共的大小<small className="hint">另外 tabloom 的紀錄、設定、圖片與附件 {sizeText(data.settingsSize)}</small></li>
-            <li><b>{data.people.weekly}</b>人最近 7 天用過<small className="hint">共 {data.people.active} 個帳號，{data.people.admins} 位系統管理員</small></li>
+            <li><b>{data.people.active}</b>個帳號<small className="hint">其中 {data.people.admins} 位是系統管理員</small></li>
             <li data-bad={data.health.up !== null && data.health.up < 0.99}><b>{data.health.up === null ? '—' : percent(data.health.up)}</b>最近 7 天正常執行的時間<small className="hint">{data.health.up === null ? '執行滿兩小時才開始算' : '每分鐘記一次 tabloom 有沒有在執行'}</small></li>
           </ul>
           {problems.length > 0 && <ul className="notice warn">{problems.map((p) => <li key={p.text}><b>{p.text}。</b>{p.todo}</li>)}</ul>}
+
+          <Success data={data.success} />
 
           <section aria-label="每個資料庫">
             <div className="platform-tools">

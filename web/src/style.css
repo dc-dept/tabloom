@@ -2273,3 +2273,20 @@ input[type=search]:placeholder-shown::-webkit-search-cancel-button { display: no
 .grid:has(th.add button) tfoot .add { box-shadow: none !important; }
 @media (max-width: 760px) { .overview { padding-top: 4px; } }
 @media (min-width: 1900px) { .overview:not([data-printing]) .tile-list td[data-kind=longtext] * { white-space: normal; overflow: visible; text-overflow: clip; } }
+/* 平台總覽的三張圖：有人管、有人用、問題有解決。 */
+.success { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 10px; }
+.success article { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; }
+.success p > b { margin-right: 5px; font-size: 22px; font-variant-numeric: tabular-nums; }
+.success-share { display: flex; gap: 2px; height: 16px; }
+.success-share i { min-width: 4px; } .success-share i:first-child { border-radius: 4px 0 0 4px; } .success-share i:last-child { border-radius: 0 4px 4px 0; } .success-share i:only-child { border-radius: 4px; }
+.success [data-part=sure] { background: var(--accent); } .success [data-part=owned] { background: color-mix(in srgb, var(--accent) 42%, var(--bg)); } .success [data-part=alone] { background: color-mix(in srgb, var(--muted) 45%, var(--bg)); }
+.success-key { display: grid; gap: 4px; }
+.success-key li { display: flex; align-items: center; gap: 8px; } .success-key i { width: 10px; height: 10px; border-radius: 3px; } .success-key b, .success-took b { margin-left: auto; font-weight: 400; font-variant-numeric: tabular-nums; }
+.success-weeks { display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.success-weeks li { flex: 1; max-width: 48px; display: grid; grid-template-rows: auto 74px auto; justify-items: center; align-items: end; font-size: 12px; font-variant-numeric: tabular-nums; }
+.success-weeks i { width: 100%; max-width: 24px; border-radius: 4px 4px 0 0; background: var(--accent); }
+.success-weeks [data-now] i { background: color-mix(in srgb, var(--accent) 42%, var(--bg)); } .success-weeks i[data-few] { border-radius: 0; background: var(--muted); }
+.success-weeks small { width: 100%; padding-top: 3px; border-top: 1px solid var(--line); color: var(--muted); text-align: center; white-space: nowrap; }
+.success-took { display: grid; gap: 6px; }
+.success-took li { display: grid; grid-template-columns: 66px minmax(0, 1fr) 52px; align-items: center; gap: 8px; } .success-took i { height: 12px; border-radius: 0 4px 4px 0; background: var(--accent); } .success-took b { text-align: right; }
+@media print { .success i { print-color-adjust: exact; } }

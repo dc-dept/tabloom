@@ -12,7 +12,7 @@ import { changeAccess, changePassword, createReader, createRole, dropRole, grant
 import { attempt, forget, putAway, reviveKey, reviveMember, shapes, UNKNOWN } from './past.ts'
 import { WAITING } from './requests.ts'
 import { Secrets } from './secrets.ts'
-import type { DbState } from '../shared/registry.ts'
+import type { Cared, DbState } from '../shared/registry.ts'
 
 export interface Target { host: string; port: number; database: string; schema: string; ssl: SslMode }
 export interface Credentials { username: string; password: string }
@@ -25,6 +25,8 @@ export interface Facts {
   superuser: boolean
   /** 現在的交易編號與有哪些表。封存時記下來，刪除前才看得出之後有沒有人寫入、換過表。 */
   seal: Seal
+  /** 有沒有人管，由 registry.ts 算好再放進來；只有張數，沒有名稱。 */
+  care?: Cared
 }
 export interface Seal { xid: string; tables: number[] }
 const FACTS = `
@@ -776,9 +778,9 @@ export class Databases {
   }
 
   /** 刪除時會一起刪掉哪些表。 */
-  async tableNames(id: string, ownerId: string) {
+  async tableList(id: string, ownerId: string) {
     const { pool, schema } = await this.#admin(id, ownerId)
-    return (await pool.query<{ name: string }>(TABLES, [schema])).rows.map((r) => r.name)
+    return (await pool.query<{ name: string; oid: number }>(TABLES, [schema])).rows
   }
 
   /** 有沒有用別的名稱或別的主機名稱加入同一份資料。連不上的那一個無法確認，名稱相同就當作是。 */

@@ -136,6 +136,22 @@ export type SpeedKind = keyof typeof SPEED
 /** 毫秒；最後一格是更久的。 */
 export const BUCKETS = [100, 300, 1000, 3000, 10_000]
 
+/** 人數不到這麼多就不說，免得猜得出是誰。 */
+export const FEW = 5
+/** 改好的往回看幾天。 */
+export const FIX_DAYS = 30
+/** 幾張表、其中幾張最近確認過、幾張沒有負責人；範例與約定不用確認的不算。 */
+export interface Cared { all: number; sure: number; alone: number }
+/** 系統有沒有發揮作用：有人管、有人用、問題有解決。只有整體的數量。 */
+export interface Success {
+  /** 還沒檢查過時是 null。 */
+  care: Cared | null
+  /** 每週（從星期一開始）回來用的人數，最後一個是還沒過完的這週；null 是人太少，不說。 */
+  weeks: { week: string; people: number | null }[]
+  /** took 是改好的件數，分成一天內、三天內、七天內、更久；half 是一半的件在幾天內改好；waiting 是還沒處理的，oldest 是最久的等了幾天。 */
+  fixes: { took: number[]; half: number | null; waiting: number; oldest: number | null }
+}
+
 export interface Registry {
   databases: RegistryRow[]
   policy: Policy
@@ -145,7 +161,8 @@ export interface Registry {
   servers: { host: string; used: number; max: number; version: number }[]
   /** tabloom 自己的設定、修改紀錄與刪除的資料。 */
   settingsSize: number
-  people: { active: number; weekly: number; admins: number }
+  people: { active: number; admins: number }
+  success: Success
   backup: { /** 由誰備份：這台 VM、從畫面下載，或資料庫服務。 */ by: 'host' | 'screen' | 'service'; last: string | null; failed: boolean; drill: string | null }
   events: LifeEvent[]
 }
