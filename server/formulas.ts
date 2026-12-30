@@ -107,4 +107,6 @@ export async function saveFormula(tx: pg.PoolClient, cat: Catalog, table: Table,
 export function checkUnused(table: Table, field: string) {
   const used = table.fields.filter((f) => f.formula && formulaFields(f.formula).includes(field)).map((f) => `「${f.name}」`)
   if (used.length) throw new UserError(`${used.join('、')}用「${field}」來計算。請先改掉算式，或刪除那個欄位。`, 409)
+  const made = table.fields.filter((f) => f.ai?.from === field).map((f) => `「${f.name}」`)
+  if (made.length) throw new UserError(`${made.join('、')}是 AI 看「${field}」產生的。請先在那幾欄的選單選「AI 怎麼產生的」，按「不再由 AI 更新」。`, 409)
 }

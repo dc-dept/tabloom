@@ -47,6 +47,9 @@ import { Platform, type PlatformOptions } from './platform.ts'
 import type { Backup } from './backup.ts'
 import { mcp, NO_HISTORY, NOT_ALLOWED, type RpcBody } from './mcp.ts'
 import * as rows from './rows.ts'
+import { MADE_VIA, MAX_MADE, MAX_MADE_OPTIONS, type FillResult, type MadeField, type MadeMarks, type ProjectionTry } from '../shared/project.ts'
+import { Projections, sourceOf, tryOut } from './projections.ts'
+import type { Projector } from './projector.ts'
 import { exportAcross, groupAcross, listAcross, type AcrossQuery } from './across.ts'
 import { MAX_COLUMNS, MAX_STEPS, seenAcross } from '../shared/across.ts'
 import { checkRule, createRule, dropRule, explainViolation } from './rules.ts'
@@ -54,7 +57,7 @@ import * as schemaOps from './schema.ts'
 import { MAX_BACK, previewSplit, seenBack, splitTable, suggestSplits, undoSplit } from './split.ts'
 import { addCell, previewSpread, proposeSpread, spreadTable, suggestSpread, unspread } from './spread.ts'
 import { ensureSettings } from './settings.ts'
-import { AGREED, canGate, type Automated, type Decided, type GateConfig, type GateMember, type GateSetup, type Row, adviceKey, markFilters, seesAll, type DiagramPlaces, type LinkBack, type Pin, type SplitBack } from '../shared/types.ts'
+import { AGREED, canGate, type Automated, type ChangeResult, type Decided, type GateConfig, type GateMember, type GateSetup, type Row, adviceKey, markFilters, seesAll, type DiagramPlaces, type LinkBack, type Pin, type SplitBack } from '../shared/types.ts'
 import { Pins, read as readPins } from './pins.ts'
 import { Files } from './files.ts'
 import { Pictures } from './pictures.ts'
@@ -163,7 +166,7 @@ interface RowParams extends TableParams { id: string }
 /** 每把金鑰每分鐘最多查詢幾次。 */
 const KEY_LIMIT = 300
 /** 做完以後，有人看得到的表格、欄位或資料列可能不一樣的 API。 */
-const SIGHT = /\/(members|credentials|owner|groups|requests)\b|\/(tables|fields|formulas|lookups|rollups|connect|disconnect|reconnect|split|undo|spread|unspread|cells|import)$|\/(tables\/:table|fields\/:field)$|^\/api\/databases\/:db$/
+const SIGHT = /\/(members|credentials|owner|groups|requests)\b|\/(tables|fields|formulas|lookups|rollups|connect|disconnect|reconnect|split|undo|spread|unspread|cells|import|projections)$|\/projections\/:id$|\/(tables\/:table|fields\/:field)$|^\/api\/databases\/:db$/
 /** 違反規則的錯誤，可以再查出是哪一條、和哪一筆衝突。 */
 const CONFLICTS = ['23505', '23P01', '22000']
 /** 下載時對方多久沒有繼續收就中斷。 */
@@ -219,6 +222,8 @@ export interface AppOptions {
   restart?: () => void
   /** 用一句話問資料時負責解讀的模型；null 表示用內建的規則。 */
   ai?: AiOptions | null
+  /** 看文字內容產生欄位的模型；資料會送給它。null 表示不開放。和 ai 是分開的兩件事。 */
+  projector?: Projector | null
   /** VM 留下備份紀錄的檔案（deploy/tabloom）；null 表示不是裝在 VM。 */
   hostFile?: string | null
   /** 自動化可以通知的內部主機（WEBHOOK_HOSTS）。 */
@@ -231,7 +236,7 @@ export interface AppOptions {
   logger?: boolean
 }
 
-export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, assistant = null, backup = null, restart, ai = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) {
+export async function createApp({ pool, secret, url, databaseHosts = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, assistant = null, backup = null, restart, ai = null, projector = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) {
   if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
   const oidc = oidcOptions && new Oidc(oidcOptions, secret, url)
   let restarting = false
@@ -250,6 +255,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
   const fresh = new Fresh()
   const presence = new Presence()
   const suspects = new Suspects(pool, secret, history)
+  const projections = new Projections(pool, secret)
   const pins = new Pins(pool)
   const pictures = new Pictures(pool), files = new Files(pool)
   const reports = new Reports(pool)
@@ -1063,7 +1069,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     const { target, cat, access } = await load(req)
     const groups = await cat.meta.groups(cat.tables)
     return { tables: cat.tables, canCreateTables: await canCreate(target, cat, access), last: await prefs.views(target, cat, owner(req)),
-      groups, pinned: await prefs.tables(target, cat, owner(req)), folded: await prefs.folded(owner(req), Object.values(groups)) }
+      groups, pinned: await prefs.tables(target, cat, owner(req)), folded: await prefs.folded(owner(req), Object.values(groups)), projector: projector?.label ?? null }
   })
 
   // ---- 左側的清單：分組大家一樣，釘選與收合只影響自己 ----
@@ -1208,6 +1214,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const plain = CONVERTIBLE.includes(was.kind) && !was.readonly && !was.cell && !was.formula && !isBorrowed(was)
       const check = plain && kind === 'image' && was.kind !== 'image' ? await checkColumn(reader, at, was) : null
       const keep = plain && kind !== undefined && kind !== 'image' && was.kind === 'image' ? await keepColumn(reader, at, was) : null
+      const made = was.ai && await projections.find(mine, at, was.ai.id)
       const done = await alter(req, (mine) => { own(req, mine) }, async (tx, cat) => {
         const table = cat.table(req.params.table)
         if (check) { await tx.query(`lock table ${cat.ref(table)} in access exclusive mode`); await check(tx, cat) }
@@ -1216,6 +1223,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
         return { name: await schemaOps.changeField(tx, cat, table, cat.field(table, req.params.field), req.body) }
       })
       await keep?.()
+      const renamed = new Map((req.body.options ?? []).flatMap((o) => (o.was !== undefined && o.was !== o.name.trim() ? [[o.was, o.name.trim()] as const] : [])))
+      if (made && renamed.size) await projections.renamed(made, was.name, renamed)
       return done
     })
 
@@ -1256,6 +1265,75 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
         return {}
       })
     })
+
+  // ---- AI 看一欄文字，產生幾欄不同面向的內容 ----
+
+  const instruction = { type: 'string', minLength: 1, maxLength: 2000, pattern: '\\S' }
+  const madeFields = { ...list(object({ name, options: list({ type: 'string', maxLength: 60 }, MAX_MADE_OPTIONS) }, ['name', 'options']), MAX_MADE), minItems: 1 }
+  type MadeRequest = { Params: TableParams & { id: string } }
+  const madeParams = object({ db: id, table: name, id }, ['db', 'table', 'id'])
+  /** 資料會送給 AI，所以只有負責這張表的人能用，而且只送他自己看得到的。 */
+  const asking = async (req: DbRequest) => {
+    if (!projector) throw new UserError('這裡還沒有設定可以看資料內容的 AI，請管理者先決定要用哪一個。', 409)
+    const { target, cat } = await load(req), table = own(req, cat)
+    if (!table.can.update) throw new UserError(`你現在不能修改「${table.name}」的資料。`, 403)
+    return { ai: projector, target, cat, table }
+  }
+
+  app.post<{ Params: TableParams; Body: { field: string; instruction: string; fields?: MadeField[] } }>('/api/databases/:db/tables/:table/projections/preview',
+    { schema: { body: object({ field: name, instruction, fields: madeFields }, ['field', 'instruction']) } }, async (req): Promise<ProjectionTry> => {
+      const { ai, target, cat, table } = await asking(req)
+      return tryOut(ai, target, cat, table, req.body)
+    })
+
+  app.post<{ Params: TableParams; Body: { field: string; instruction: string; fields: MadeField[] } }>('/api/databases/:db/tables/:table/projections',
+    { schema: { body: object({ field: name, instruction, fields: madeFields }, ['field', 'instruction', 'fields']) } }, async (req) => {
+      await asking(req)
+      return alter(req, (mine) => { sourceOf(mine, own(req, mine), req.body.field) }, (tx, cat) => projections.create(tx, cat, cat.table(req.params.table), req.body))
+    })
+
+  app.put<MadeRequest & { Body: { instruction: string } }>('/api/databases/:db/tables/:table/projections/:id', { schema: { params: madeParams, body: object({ instruction }, ['instruction']) } },
+    async (req) => {
+      const { cat, table } = await asking(req)
+      await projections.find(cat, table, req.params.id)
+      await projections.instruct(cat, req.params.id, req.body.instruction)
+      return {}
+    })
+
+  // 一次填一批，畫面接著要下一批，所以隨時可以停，也不必有人在背景看著。
+  app.post<MadeRequest & { Body: { after: string | null } }>('/api/databases/:db/tables/:table/projections/:id/fill',
+    { schema: { params: madeParams, body: object({ after: { type: ['string', 'null'], maxLength: 200 } }, ['after']) } }, async (req): Promise<FillResult & ChangeResult> => {
+      const { ai, target, cat, table } = await asking(req), p = await projections.find(cat, table, req.params.id)
+      const { items, next } = await projections.prepare(ai, target, cat, table, p, req.body.after)
+      if (!items.length) return { rows: [], undo: null, skipped: 0, filled: 0, unknown: 0, next }
+      let back = async () => {}
+      try {
+        const { back: _, ...done } = await writeLogged(req, async (tx, now, at, log) => {
+          // 問 AI 的這段時間裡，指示或欄位可能已經被改掉。
+          const latest = await projections.find(now, at, p.id)
+          if (JSON.stringify(latest) !== JSON.stringify(p)) throw new UserError('AI 的指示或欄位剛被改過，請再按一次。', 409)
+          const written = await projections.write(tx, now, at, p, items, log)
+          back = written.back
+          return written
+        }, MADE_VIA)
+        return { ...done, skipped: items.length - done.filled, next }
+      } catch (e) {
+        await back()
+        throw e
+      }
+    })
+
+  app.delete<MadeRequest & { Querystring: { fields?: string } }>('/api/databases/:db/tables/:table/projections/:id', { schema: { params: madeParams, querystring: object({ fields: { type: 'string', enum: ['remove'] } }) } },
+    (req) => alter(req, (mine) => { if (!own(req, mine).fields.some((f) => f.ai?.id === req.params.id)) throw new UserError('這幾欄已經不是由 AI 產生的了，請重新整理。', 404) }, async (tx, cat) => {
+      await projections.remove(tx, cat, cat.table(req.params.table), req.params.id, req.query.fields === 'remove')
+      return {}
+    }))
+
+  // 只是讀取；編號可能很多，所以放在內容裡。
+  app.post<{ Params: TableParams; Body: { ids: string[] } }>('/api/databases/:db/tables/:table/projections/marks', { schema: { body: object({ ids: list(name, 1000) }, ['ids']) } }, async (req): Promise<MadeMarks> => {
+    const { target, cat } = await load(req), table = cat.table(req.params.table)
+    return projections.marks(target, cat, table, req.body.ids, table.can.alter && table.can.update)
+  })
 
   // ---- 把文字欄位連到已經有的表 ----
 
@@ -1915,7 +1993,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
     }
   }
   app.post<{ Params: TableParams; Body: Change }>('/api/databases/:db/tables/:table/changes',
-    { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES), revive: { type: 'boolean' }, same: name, number: list(numbering, 200),
+    { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES), revive: { type: 'boolean' }, back: { type: 'boolean' }, same: name, number: list(numbering, 200),
       others: list(object({ table: name, update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES) }, ['table', 'update']), 200) }) } },
     async (req) => {
       const { target, cat, access } = await load(req)
@@ -1925,6 +2003,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, trust
       const log: Entry[] = [], others: Touched = []
       cat.held = []
       const done = await applyChange(target, trash, history, cat, table, req.body, req.body.restore?.length ? await rescuer(req) : owner(req), log, async (tx, at, entries) => { await guard(req, tx, cat, at, entries); await tryHeld((req.params as DatabaseParams).db, cat.held) }, others)
+      if (req.body.back && table.fields.some((f) => f.ai)) await projections.back(cat, table, done.rows)
       return { ...done, ...await followAll(req, cat, [{ table, log, same: req.body.same }, ...others]), ...await automate(req, cat, changed([{ table, log }, ...others])), ...await propose(req, target, cat) }
     })
 

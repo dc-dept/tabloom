@@ -1,4 +1,5 @@
 import { CODE_NAME } from '../shared/csv.ts'
+import { canProject } from '../shared/project.ts'
 import { bandNames, canGate, canLookUp, canSingleOut, formulaKind, markFilters, OPS, rollupOps, ruleFields, type CellValue, type Field, type FieldKind, type Formula, type MaskedField, type Numbering, type Awaiting, type Rule, type Table, type View } from '../shared/types.ts'
 import { canMask } from '../shared/mask.ts'
 import { quote, type Db } from './db.ts'
@@ -201,7 +202,11 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
     rules: (await db.query<RuleRow>(RULES, [schema])).rows,
   }))
   // 看不到的欄位只用來判斷這張表是不是完整的，之後的每一步都當作沒有這一欄。設定要藏起來的，就算有人在別處開放了也不顯示。
-  const covered = (c: ColumnRow) => !c.readable || (c.field_name !== null && !c.pk && Object.hasOwn(limits.get(c.table_name)?.columns ?? {}, c.field_name))
+  const shut = (c: ColumnRow) => !c.readable || (c.field_name !== null && !c.pk && Object.hasOwn(limits.get(c.table_name)?.columns ?? {}, c.field_name))
+  // AI 從看不到的原文產生的欄位也一樣，就算資料庫的權限被人在別處改過。
+  const made = await meta.projections()
+  const blind = new Map(made.filter((p) => columns.some((c) => c.table_name === p.table && c.field_name === p.field && shut(c))).map((p) => [p, new Set(p.outputs.map((o) => o.name))]))
+  const covered = (c: ColumnRow) => shut(c) || [...blind].some(([p, names]) => p.table === c.table_name && names.has(c.field_name ?? ''))
   const all = columns.filter((c) => !covered(c)), kept = columns.filter(covered)
   const paired = new Set(pairings.map((p) => p.via))
   // 個人金鑰只選了寬表時，明細表只留寬表用到的欄位，而且只能查；和公用金鑰的 shareCells 相同。
@@ -259,6 +264,10 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
     }
     if (kind === 'link') field.linkTable = c.link_table!
     table.fields.push(field)
+  }
+  for (const p of made) {
+    const fields = tables.get(p.table)?.fields ?? []
+    if (fields.some((f) => f.name === p.field && canProject(f))) for (const f of fields) if ((f.kind === 'select' || f.kind === 'text') && p.outputs.some((o) => o.name === f.name)) f.ai = { id: p.id, from: p.field }
   }
   for (const table of tables.values()) table.labelField = labelFieldOf(table.fields)
   for (const name of new Set(kept.map((c) => c.table_name))) {

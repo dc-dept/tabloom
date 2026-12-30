@@ -6,6 +6,7 @@ import type { Managed } from './limits.ts'
 import { readGates, renameGated } from './gates.ts'
 import { outdate } from './past.ts'
 import type { MaskReader } from './masks.ts'
+import type { Projection } from '../shared/project.ts'
 
 /** 從範本建立的表都這樣開頭，沒有另外分組時自動收在一起。 */
 const SAMPLE_PREFIX = '範本-', SAMPLE_GROUP = '範本'
@@ -220,6 +221,22 @@ export class Meta {
     return tables
   }
 
+  /** 哪些欄位是 AI 看哪一欄產生的。 */
+  async projections() {
+    const { rows } = await this.#db.query<Projection>(
+      'select id::text, table_name as table, field_name as field, instruction, outputs from tabloom.projections where database_id = $1 order by id', [this.#database])
+    return rows
+  }
+
+  async #renameProjected(table: string, from: string, to: string | null) {
+    for (const p of (await this.projections()).filter((p) => p.table === table)) {
+      const outputs = p.outputs.flatMap((o) => (o.name !== from ? [o] : to === null ? [] : [{ ...o, name: to }]))
+      const field = p.field !== from ? p.field : to
+      if (field === null || !outputs.length) await this.#db.query('delete from tabloom.projections where id = $1', [p.id])
+      else await this.#db.query('update tabloom.projections set field_name = $2, outputs = $3 where id = $1', [p.id, field, JSON.stringify(outputs)])
+    }
+  }
+
   /** 有沒有給其他程式、可以直接寫進資料庫的帳號。 */
   async hasWriters() {
     return !!(await this.#db.query(`select from tabloom.accounts where database_id = $1 and access = 'edit' limit 1`, [this.#database])).rowCount
@@ -312,7 +329,10 @@ export class Meta {
     return new Map((await this.limitsOf(this.#key === null ? this.#user : KEY + this.#key)).map((l) => [l.name, l]))
   }
 
-  async saveLimit(table: string, user: string, { columns, ...rest }: RowLimit) {
+  async saveLimit(table: string, user: string, { columns: chosen, ...rest }: RowLimit) {
+    // 看不到原文的人，也看不到 AI 從原文產生的欄位。寫進設定，之後不再由 AI 更新時才不會又看得到。
+    const made = chosen && Object.keys(chosen).length ? (await this.projections()).filter((p) => p.table === table && Object.hasOwn(chosen, p.field)).flatMap((p) => p.outputs) : []
+    const columns = made.length ? { ...chosen, ...Object.fromEntries(made.map((o) => [o.name, 'hide' as const])) } : chosen
     const limit: RowLimit = { ...rest, ...(!rest.hidden && columns && Object.keys(columns).length && { columns }) }
     const kept = limit.hidden || limit.filters.length || limit.columns
     const at = sharedIn(user)
@@ -423,7 +443,7 @@ export class Meta {
   }
 
   async forgetTable(table: string) {
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'table_groups']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'table_groups', 'projections']) {
       await this.#db.query(`delete from tabloom.${t} where database_id = $1 and table_name = $2`, [this.#database, table])
     }
     for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = limits - $2 where database_id = $1 and limits ? $2`, [this.#database, table])
@@ -434,7 +454,7 @@ export class Meta {
 
   async renameTable(from: string, to: string) {
     await this.forgetTable(to)
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'table_groups']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'table_groups', 'projections']) {
       await this.#db.query(`update tabloom.${t} set table_name = $3 where database_id = $1 and table_name = $2`, [this.#database, from, to])
     }
     for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = (limits - $2) || jsonb_build_object($3::text, limits -> $2) where database_id = $1 and limits ? $2`, [this.#database, from, to])
@@ -446,6 +466,7 @@ export class Meta {
   /** 欄位改名（to 有值）或刪除（to 為 null）後，同步更新檢視裡的引用。 */
   async rewriteViews(table: string, from: string, to: string | null) {
     await renameGated(this.#db, this.#database, table, from, to)
+    await this.#renameProjected(table, from, to)
     await this.#db.query(to === null ? 'delete from tabloom.asks where database_id = $1 and table_name = $2 and field_name = $3 and $4::text is null'
       : 'update tabloom.asks set field_name = $4 where database_id = $1 and table_name = $2 and field_name = $3', [this.#database, table, from, to])
     const swap = <T extends { field: string; than?: { field: string } }>(items: T[]) =>

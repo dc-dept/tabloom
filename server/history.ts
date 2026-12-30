@@ -167,6 +167,7 @@ export class RowHistory {
     // 匯入時新增的編號記在一起，要另外改；新增的資料由 #starts 分辨，不必逐次檢查。
     const [taken, since] = [[...moved.values(), ...back.map((k) => k.id)], back.map((k) => k.deletedAt).sort()[0]]
     if (taken.length) await this.#renumber(this.#db, owner.database, oid, taken, moved, moved.size ? undefined : since)
+    await this.#fresh(this.#db, owner.database, table.name, kept.filter((k) => k.action === 'insert').map((k) => k.id))
     const timed = (action: Entry['action']) => kept.filter((k) => k.action === action).map((k) => ({ id: k.id, at: k.deletedAt ?? null }))
     await followRows(this.#db, owner.database, oid, { taken: timed('insert').map((k) => k.id), moved, gone: timed('delete'), back: timed('restore') })
     const { rows } = await this.#db.query<{ id: string }>(
@@ -187,6 +188,11 @@ export class RowHistory {
       `update tabloom.history h set table_oid = -h.table_oid from unnest($3::text[], $4::timestamptz[]) as x(id, since)
         where h.database_id = $1 and h.table_oid = $2 and h.row_id = x.id and h.action <> 'delete' and (x.since is null or h.at > x.since)`,
       [database, oid, ids, ids.map((_, i) => since[i] ?? null)])
+  }
+
+  /** 編號以前給別筆用過時，AI 替那一筆填了什麼和現在這一筆無關。 */
+  async #fresh(db: Db, database: string, table: string, ids: string[]) {
+    if (ids.length) await db.query('delete from tabloom.projected d using tabloom.projections p where p.id = d.projection_id and p.database_id = $1 and p.table_name = $2 and d.row_id = any($3)', [database, table, ids])
   }
 
   /** 以前的匯入新增過這幾個編號的，不再算是現在這一筆；moved 是改過編號的，舊的換成新的。 */
@@ -222,6 +228,7 @@ export class RowHistory {
     await this.#release(db, owner.database, oid, added)
     if (added.length) await this.#renumber(db, owner.database, oid, added)
     await followRows(db, owner.database, oid, { taken: added })
+    await this.#fresh(db, owner.database, table.name, added)
     const payload = this.#secrets.encrypt(JSON.stringify({ file, added: pack(added), edits: pack(edits) }), owner.database)
     const { rows } = await db.query<{ id: string }>(
       `insert into tabloom.history (database_id, user_id, table_oid, row_id, action, payload) values ($1, $2, $3, $4, $5, $6) returning id::text`,

@@ -55,6 +55,8 @@ export interface Field {
   temporary?: true
   /** 管理的人選的顯示方式；資料本身不變。 */
   look?: Look
+  /** 內容由 AI 看 from 那一欄產生（project.ts）；人還是可以改。 */
+  ai?: { id: string; from: string }
 }
 
 export type DayPoint = { field: string } | { at: string }
@@ -522,7 +524,7 @@ export const seesAll = (table: Table) => !table.limit && !table.partial
 export const searchTerms = (search: string) => search.split(/\s+/).filter(Boolean)
 
 export interface DatabaseContents { tables: Table[]; canCreateTables: boolean; /** 本人在每張表上次停在哪裡。 */ last: Record<string, LastViews>
-  /** 左側清單的分組：表格名稱對應到組名，大家一樣。 */ groups: Record<string, string>; /** 本人釘選在最上面的表格。 */ pinned: string[]; /** 本人收起來的分組。 */ folded: string[] }
+  /** 左側清單的分組：表格名稱對應到組名，大家一樣。 */ groups: Record<string, string>; /** 本人釘選在最上面的表格。 */ pinned: string[]; /** 本人收起來的分組。 */ folded: string[]; /** 能產生欄位的 AI 叫什麼；沒有設定時是 null。 */ projector: string | null }
 /** 上次停在哪個畫面（null 是全部資料），以及看過哪些。 */
 export interface LastViews { view: string | null; seen: string[]; /** 上次打開的時間。 */ at: string }
 /** 常問的問題，和它問的是哪張表。 */
@@ -825,6 +827,8 @@ export interface Change {
   others?: { table: string; update: NonNullable<Change['update']> }[]
   /** 這一欄填的是接著編的號碼；有人先用掉時，從最後一號接著編。 */
   number?: Numbering[]
+  /** 按「復原」或「重做」來的；AI 填的那幾格跟著回到之前的狀態。 */
+  back?: boolean
   /** 這一欄只是換了寫法，或把選項併在一起，不是內容變了；用到原本寫法的條件跟著改。 */
   same?: string
 }

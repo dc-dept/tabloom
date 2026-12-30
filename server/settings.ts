@@ -599,6 +599,25 @@ export async function ensureSettings(db: Db) {
       name text,
       primary key (database_id, table_name)
     );
+    -- AI 看一欄文字、照 instruction 產生的幾欄。outputs 是 [{key, name}]，key 不會變。
+    create table if not exists tabloom.projections (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null,
+      field_name text not null,
+      instruction text not null,
+      outputs jsonb not null
+    );
+    create index if not exists projections_table on tabloom.projections (database_id, table_name);
+    -- 每一筆是看著哪一份原文、填了什麼；只存加了密鑰的雜湊值。現在的內容對不上，就是有人改過。before 是上一次的狀態，復原時用。
+    create table if not exists tabloom.projected (
+      projection_id bigint not null references tabloom.projections on delete cascade,
+      row_id text not null,
+      source text,
+      cells jsonb not null,
+      before jsonb,
+      primary key (projection_id, row_id)
+    );
     delete from tabloom.sessions where expires_at < now();
     delete from tabloom.invites where expires_at < now();
   `)

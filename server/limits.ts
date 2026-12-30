@@ -47,11 +47,18 @@ export async function previewLimit(db: Db, cat: Catalog, table: Table, limit: Ro
   return { total: Number(r!.total), visible: Number(r!.visible) }
 }
 
+/** 看不到或遮住原文時，AI 從它產生的欄位一起藏；和 Meta.saveLimit 存的一樣。 */
+const closeMade = (table: Table, limit: RowLimit): RowLimit => {
+  const made = table.fields.filter((f) => f.ai && Object.hasOwn(limit.columns ?? {}, f.ai.from))
+  return made.length ? { ...limit, columns: { ...limit.columns, ...Object.fromEntries(made.map((f) => [f.name, 'hide' as const])) } } : limit
+}
+
 /**
  * 換上新的設定；沒有條件就是每一筆都看得到，hidden 是整張表都看不到，columns 是看不到或遮住的欄位。
  * 要在交易裡執行，而且設定要先存好：配對與明細會看存好的內容。
  */
-export async function applyLimit(tx: pg.PoolClient, cat: Catalog, table: Table, limit: RowLimit, member: Managed) {
+export async function applyLimit(tx: pg.PoolClient, cat: Catalog, table: Table, chosen: RowLimit, member: Managed) {
+  const limit = closeMade(table, chosen)
   const ref = cat.ref(table)
   const role = quote(member.username)
   const policy = quote(PREFIX + member.username)

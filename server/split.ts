@@ -108,6 +108,7 @@ async function checkMovable(tx: Db, cat: Catalog, table: Table, by: Field, link:
   for (const f of moving) {
     checkUnused(table, f.name)
     checkNoCells(cat, table, f)
+    if (f.ai) throw new UserError(`「${f.name}」是 AI 看「${f.ai.from}」產生的，搬走以後就不會再更新。請先在它的選單選「AI 怎麼產生的」，按「不再由 AI 更新」。`, 409)
     const shown = [...lookupsOf(cat, table, f).map((l) => l.table.name), ...rollupsOf(cat, table, f).map((r) => r.table)]
     if (shown.length) throw new UserError(`「${shown[0]}」正在顯示或統計這張表的「${f.name}」，請先移除那個欄位。`, 409)
   }
