@@ -59,6 +59,8 @@ test('後來手動改過的、查不到的，一筆一筆說出來，不當成�
   const l = await traced({ 'a.xlsx': book({ sheets: [{ name: '零件', rows: parts }, { name: '領料', rows: [['單號', '料號', '品名'],
     ['1號', 'A', { f: 'INDEX(零件!B:B,MATCH(B2,零件!A:A,0))', v: '甲' }], ['2號', 'B', { f: 'INDEX(零件!B:B,MATCH(B3,零件!A:A,0))', v: '乙（舊）' }], ['3號', 'Z', { f: 'INDEX(零件!B:B,MATCH(B4,零件!A:A,0))', v: '#N/A' }]] }] }) })
   expect(named(l).at('領料').lookups).toMatchObject([{ missing: ['Z'], columns: [{ wrong: [1] }] }])
+  // 欄位再像，用公式查來的就不是同一份。
+  expect(l.twins).toEqual([])
 })
 
 test('彙總的公式少算了後面幾筆時，看得出數字不一樣', async () => {

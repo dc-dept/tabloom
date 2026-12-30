@@ -2288,3 +2288,4 @@ input[type=search]:placeholder-shown::-webkit-search-cancel-button { display: no
 .moved-tables { display: grid; gap: 6px; } .moved-tables button { display: grid; width: 100%; padding: 8px 12px; text-align: left; } .moved-tables small { color: var(--muted); white-space: normal; }
 .last-books { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; color: var(--muted); font-size: 14px; }
 @media (max-width: 760px) { .book-canvas { max-height: none; } .book-box { padding-inline: 9px; } .books .segments button { white-space: normal; text-align: left; } }
+.which-one .paste-table { max-width: 100%; margin: 0; } @media (max-width: 760px) { .which-one .paste-table { font-size: 13px; } .which-one .paste-table :is(th, td) { padding: 5px 8px; } }

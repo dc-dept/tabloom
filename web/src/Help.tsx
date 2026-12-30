@@ -4,7 +4,7 @@ import { doneText } from './next.ts'
 import { useCards, usePhone } from './phone.ts'
 import { canArrange, canGate, type Database, type Table, type ViewKind } from '../../shared/types.ts'
 
-export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTable' | 'templates' | 'members' | 'accounts' | 'display' | 'myKeys' | 'users' | 'groups' | 'relations' | 'about' | 'platform'
+export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTable' | 'import' | 'templates' | 'members' | 'accounts' | 'display' | 'myKeys' | 'users' | 'groups' | 'relations' | 'about' | 'platform'
 
 interface Guide {
   title: string
@@ -130,6 +130,10 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
     canCreate && {
       title: '從頭建立一張表', open: { action: 'newTable', label: '新增表格' },
       steps: [`${side}「＋ 新增表格」，選「從空白開始」，寫下每一筆要記錄哪些內容，例如品名、借用人、借出日期。`, '已經有 Excel 檔的話，改選「匯入 Excel 或 CSV」比較快。'],
+    },
+    canCreate && {
+      title: '好幾份 Excel 一起搬', also: '公式 VLOOKUP SUMIF 彙總 關聯 一批 整批', open: { action: 'import', label: '選檔案' },
+      steps: ['把有關係的檔案一次全選，一個檔案裡有好幾張工作表也可以。', '看圖：實線框是自己打的來源，會搬進來；虛線框是公式算出來的，會改成畫面。點一張看它會怎麼搬。', '兩份名單不一樣時，選以哪一份為準，再按「搬」。', '搬錯了按「整批改回」；關掉之後，再打開「匯入 Excel 或 CSV」也找得到。'],
     },
     !!table?.can.alter && {
       title: '多記一項內容', point: guide('add-field'),

@@ -328,7 +328,7 @@ export function trace(givens: Given[]): Lineage {
   /** 公式已經查到一模一樣的另一份。 */
   const covered = (n: Node, to: Node) => n.lookups.some((l) => !l.same && (l.to === to.id || twins.some((t) => t.exact && [t.a, t.b].includes(l.to) && [t.a, t.b].includes(to.id))))
   for (const n of sources) for (const to of sources) {
-    if (n === to || paired.has(`${n.id}>${to.id}`) || covered(n, to)) continue
+    if (n === to || paired.has(`${n.id}>${to.id}`) || covered(n, to) || to.lookups.some((l) => !l.same && l.to === n.id)) continue
     const at = new Map(to.header.map((h, i) => [fold(h), i]))
     for (const [key, h] of n.header.entries()) {
       const by = at.get(fold(h))
@@ -615,13 +615,14 @@ function likeness(nodes: Node[], edges: Map<string, { from: number }>, givens: G
   }
   const used = (n: Node) => [...edges.values()].filter((e) => e.from === n.id).length
   for (const [i, a] of lists.entries()) for (const b of lists.slice(i + 1)) {
-    if (together.has(a) && together.has(b)) continue
+    // 一張用公式查另一張的，是兩種東西，例如領料單和零件清單。
+    if (together.has(a) && together.has(b) || edges.has(`${a.id}>${b.id}`) || edges.has(`${b.id}>${a.id}`)) continue
     const names = new Set(b.header.map(fold))
     if (a.header.filter((h) => names.has(fold(h))).length < 2) continue
     const compared = compareLists(a, b), matched = compared.map.filter((m) => m !== null).length
-    // 小的那一份每一欄、每一筆都在大的裡面，例如為了查名稱另外放的一張。大的那份是用公式查過來的，或還有很多別的內容時，是兩種東西。
+    // 小的那一份每一欄、每一筆都在大的裡面，例如為了查名稱另外放的一張。大的還有很多別的內容時，是兩種東西。
     const [small, large] = a.header.length <= b.header.length && a.rows.length <= b.rows.length ? [a, b] : [b, a]
-    if (compared.key !== null && matched === small.header.length && matched >= large.header.length * 0.4 && !edges.has(`${small.id}>${large.id}`) && !edges.has(`${large.id}>${small.id}`) && small.rows.length > 1 && small.rows.length <= large.rows.length && compared.both.length === small.rows.length && compared.both.every((x) => !x.differs.length)) {
+    if (compared.key !== null && matched === small.header.length && matched >= large.header.length * 0.4 && small.rows.length > 1 && small.rows.length <= large.rows.length && compared.both.length === small.rows.length && compared.both.every((x) => !x.differs.length)) {
       twins.push({ a: a.id, b: b.id, compared, exact: true, keep: large.header.length > small.header.length || large.rows.length > small.rows.length ? large.id : used(a) >= used(b) ? a.id : b.id })
       continue
     }

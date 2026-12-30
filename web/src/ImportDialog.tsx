@@ -18,7 +18,7 @@ import { LastBooks } from './LastBooks.tsx'
 import { MergeList } from './MergeList.tsx'
 import { useDoubts } from './Doubts.tsx'
 import { ReadNotes } from './ReadNotes.tsx'
-import { Dialog, FilePick, Hint, Tallies } from './ui.tsx'
+import { Dialog, FilePick, Tallies } from './ui.tsx'
 
 /** 一般的檔案 10 MB 就有好幾萬筆；有圖片的 Excel 檔大得多。 */
 const MAX_MB = 10, MAX_PICTURES_MB = 100
@@ -199,9 +199,8 @@ export function ImportDialog({ onBooks, into, db, manager, tables = [], reload, 
     <Dialog use="import" title={table ? `匯入檔案到「${table.name}」` : '匯入 Excel 或 CSV'} onClose={onClose} wide>
       <form onSubmit={(e) => { e.preventDefault(); if (checked) commit.run(); else if (file) check.run(match) }}>
         {!file ? <>
-          <label>{open.busy ? '讀取中…' : 'Excel 或 CSV 檔，10 MB 以內（有圖片 100 MB）'}
+          <label>{open.busy ? '讀取中…' : `Excel 或 CSV 檔${onBooks ? '，可以一次選好幾個' : ''}，10 MB 以內（有圖片 100 MB）`}
             <FilePick accept={SHEET_TYPES} autoFocus disabled={open.busy} onPick={(picked) => open.run(picked)} onMany={onBooks} />
-            {onBooks && <Hint>可以一次選好幾個，會看公式找出它們的關聯。</Hint>}
           </label>
           {onBooks && <LastBooks db={db} tables={tables} onDone={reload} />}
         </> : (
