@@ -8,7 +8,8 @@ import { holdDrag } from './hold.ts'
 import { useRows, type LayoutProps } from './layout.ts'
 import { cardColor, tint, usePaint } from './marks.ts'
 import { usePhone } from './phone.ts'
-import { Chip } from './ui.tsx'
+import { Editable } from './Editable.tsx'
+import { Chip, LockIcon } from './ui.tsx'
 import { AddOption } from './ValueInput.tsx'
 
 const STEP = 50
@@ -61,6 +62,7 @@ export function Kanban(props: LayoutProps) {
   })
   return (
     <div className="board">
+      <Editable {...props} kind="kanban" how="拖卡片改" opens="點卡片改" drag={[by]} open={[table.fields.find((f) => f.name === table.labelField), ...props.fields]} now={{ by: by.name }} />
       {phone && by.options!.length > 2 && <nav className="columns" aria-label="跳到哪一欄">{[...by.options!, null].map((o) => (o !== null || counts[''] ? (
         <button key={o ?? ''} aria-current={(here ?? `:${by.options![0]}`) === `:${o ?? ''}`} onClick={() => { const box = board.current!, to = box.querySelector<HTMLElement>(`[data-column="${CSS.escape(`:${o ?? ''}`)}"]`); if (to) box.scrollTo({ left: to.offsetLeft - box.offsetLeft - 10, top: 0, behavior: 'smooth' }) }}>{o ?? '未分類'} <span className="hint">{counts[o ?? '']?.toLocaleString()}</span></button>
       ) : null))}</nav>}
@@ -106,7 +108,7 @@ function Column({ table, by, fields, query, onOpen, onAdd, option, dragging, onD
             <button className="card" {...tint(cardColor(paintRow(row)))} onClick={() => onOpen(row)}>
               <strong>{rowTitle(table, row)}</strong>
               {fields.filter((f) => f.name !== table.labelField && f.kind !== 'checkbox' && (display(f, row) || f === missing(row))).slice(0, 4).map((f) => (
-                <span key={f.name} className="detail"><span className="hint">{f.name}</span> {display(f, row) ? <Cell field={f} row={row} terms={[]} due={false} /> : <span className="hint">還沒填</span>}</span>
+                <span key={f.name} className="detail"><span className="hint">{f.name}{f.readonly && <LockIcon />}</span> {display(f, row) ? <Cell field={f} row={row} terms={[]} due={false} /> : <span className="hint">還沒填</span>}</span>
               ))}
             </button>
             {onMove && <select className="move-to" aria-label={`把「${rowTitle(table, row)}」移到`} value="" onChange={(e) => { void onMove(row, e.target.value.slice(1) || null) }}>

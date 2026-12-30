@@ -228,6 +228,9 @@ const VIEW_ICONS: Record<ViewKind, string> = {
 export const ViewIcon = ({ kind }: { kind: ViewKind }) =>
   <svg className="view-icon" data-kind={kind} width="14" height="14" viewBox="0 0 16 16" aria-hidden><path d={VIEW_ICONS[kind]} /></svg>
 
+/** 只能看、不能直接改的。 */
+export const LockIcon = () => <svg className="lock-icon screen-only" width="12" height="12" viewBox="0 0 16 16" aria-hidden><path d="M3.5 7.5h9V14h-9zM5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5" /></svg>
+
 /** 做完的訊息：第一句是結果，粗體，掃一眼就知道；後面的補充淡一點。引號裡的標點不算。 */
 export function Said({ text }: { text: string }) {
   const head = /^(?:「[^」]*」|[^，；。「])+/.exec(text)?.[0] ?? text
