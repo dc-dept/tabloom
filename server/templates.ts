@@ -1,17 +1,22 @@
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import type pg from 'pg'
-import { canKeep, emptyConfig, type CellValue, type Clock, type Tile, type ViewConfig } from '../shared/types.ts'
-import { sampleDay, sampleYearDay, TEMPLATES, type Samples, type SampleValue, type Template } from '../shared/templates.ts'
+import { renameTableIn } from '../shared/across.ts'
+import { fileRef } from '../shared/files.ts'
+import { canKeep, emptyConfig, type CellValue, type Clock, type Formula, type GateConfig, type Tile, type ViewConfig } from '../shared/types.ts'
+import { SAMPLE_PREFIX, sampleDay, sampleYearDay, TEMPLATES, type Samples, type SampleValue, type Template } from '../shared/templates.ts'
+import { checkAutomation } from './automate.ts'
 import { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
+import type { Files } from './files.ts'
 import { saveFormula } from './formulas.ts'
 import type { RowHistory } from './history.ts'
 import type { Pictures } from './pictures.ts'
-import { getRows, insertRows } from './rows.ts'
+import { getRows, insertRows, updateRow } from './rows.ts'
 import { createRule } from './rules.ts'
 import { addField, createTable, saveNotes, saveRollup, setLookups } from './schema.ts'
+import { spreadTable } from './spread.ts'
 import { tableOid, type Owner } from './trash.ts'
 
 export function findTemplate(id: string): Template {
@@ -28,12 +33,15 @@ function freeName(name: string, taken: Set<string>) {
   return free
 }
 
-/** 建立範本的每一張表，回傳名稱對應；全部在同一個交易裡。 */
-export async function buildTemplate(tx: pg.PoolClient, cat: Catalog, template: Template, { today, timeZone }: Clock, email: string, history: RowHistory, owner: Owner, pictures: Pictures): Promise<Map<string, string>> {
+/** 建好之後的名稱；details 是逐月填寫的表另外存每一格的表，ids 是每張表的第一欄對應到編號。 */
+export interface Built { names: Map<string, string>; details: string[]; ids: Map<string, Map<string, string>> }
+
+/** 建立範本的每一張表；全部在同一個交易裡。manager 是建立的人能不能管理這個資料庫，不能的就不設要他同意的修改。 */
+export async function buildTemplate(tx: pg.PoolClient, cat: Catalog, template: Template, { today, timeZone }: Clock, email: string, history: RowHistory, owner: Owner, manager: boolean, pictures: Pictures, files: Files): Promise<Built> {
   const load = () => Catalog.load(tx, cat.schema, cat.meta)
   const { rows: used } = await tx.query<{ name: string }>('select relname as name from pg_class where relnamespace = $1::regnamespace', [quote(cat.schema)])
   const taken = new Set(used.map((r) => r.name))
-  const names = new Map(template.tables.map((t) => [t.name, freeName(t.name, taken)]))
+  const names = new Map(template.tables.map((t) => [t.name, freeName(SAMPLE_PREFIX + t.name, taken)]))
   const at = (name: string) => names.get(name)!
   const group = randomUUID()
   /** 每張表的第一欄對應到編號，讓後面的表連過來。 */
@@ -44,15 +52,22 @@ export async function buildTemplate(tx: pg.PoolClient, cat: Catalog, template: T
     const data = await readFile(new URL(`./samples/${v.photo}.webp`, import.meta.url), 'base64')
     photos.set(v.photo, await pictures.save(cat.meta.database, owner.user, data, undefined))
   }
+  const attached = new Map<string, string>()
+  for (const v of template.tables.flatMap((t) => t.rows.flat())) {
+    if (v === null || typeof v !== 'object' || !('file' in v) || attached.has(v.file)) continue
+    attached.set(v.file, await files.save(cat.meta.database, owner.user, await readFile(new URL(`./samples/${v.file}`, import.meta.url), 'base64')))
+  }
   const cell = (from: string | undefined, v: SampleValue): CellValue => {
     if (v === 'me') return email
     if (v === null || typeof v !== 'object') return v
     if ('to' in v) return v.to.map((name) => ids.get(from!)!.get(name)!).join('\n')
     if ('photo' in v) return photos.get(v.photo)!
-    if ('year' in v) return sampleYearDay(today, v.year)
+    if ('file' in v) return fileRef({ hash: attached.get(v.file)!, name: v.name })
+    if ('year' in v) return sampleYearDay(today, v.year, v.ago)
     return sampleDay(today, v.day) + (v.at ? ` ${v.at}` : '')
   }
 
+  const details: string[] = []
   for (const t of template.tables) {
     const name = await createTable(tx, cat, at(t.name), false)
     for (const { from, note: _, look, ...field } of t.fields) {
@@ -61,16 +76,24 @@ export async function buildTemplate(tx: pg.PoolClient, cat: Catalog, template: T
       if (look) await cat.meta.saveLook(name, field.name, look)
     }
     const now = await load(), table = now.table(name)
-    const added = await insertRows(tx, now, table, t.rows.map((r) => Object.fromEntries(t.fields.map((f, i) => [f.name, cell(f.from, r[i]!)]))))
+    const added = await insertRows(tx, now, table, t.rows.map((r) => Object.fromEntries(t.fields.flatMap((f, i) => (f.from === t.name ? [] : [[f.name, cell(f.from, r[i]!)]])))))
     ids.set(t.name, new Map(t.rows.map((r, i) => [String(r[0]), added[i]!])))
+    // 連到自己這張表的，要等每一筆都有編號。
+    const own = t.fields.flatMap((f, i) => (f.from === t.name ? [{ name: f.name, i }] : []))
+    if (own.length) for (const [n, r] of t.rows.entries()) await updateRow(tx, now, table, added[n]!, Object.fromEntries(own.map(({ name: field, i }) => [field, cell(t.name, r[i]!)])))
     await history.saveImport(tx, now, table, { file: `範本：${template.name}`, added, edits: [] }, owner, cat.meta.db)
     await cat.meta.saveSample(name, { template: template.id, group, ids: added })
+    if (t.months) {
+      const columns = t.fields.flatMap(({ name: field }) => { const [, month] = /^(\d{1,2})月$/.exec(field) ?? []; return month ? [{ field, at: `${today.slice(0, 4)}-${month.padStart(2, '0')}-01`, measure: '' }] : [] })
+      details.push(await spreadTable(tx, now, table, { columns, dated: true, by: '月份', values: [{ measure: '', value: t.months.value }] }, freeName(SAMPLE_PREFIX + t.months.name, taken)))
+    }
   }
+  const zoned = (f: Formula): Formula => ({ ...f, steps: f.steps.map((s) => (s.untilToday === undefined ? s : { ...s, untilToday: timeZone })), ...(f.text && { text: { ...f.text, timeZone } }) })
 
   for (const c of template.computed) {
     const now = await load(), table = now.table(at(c.table))
     if ('lookup' in c) { await setLookups(now, table, now.field(table, c.link), c.lookup); continue }
-    if ('formula' in c) await saveFormula(tx, now, table, null, c.name, c.formula)
+    if ('formula' in c) await saveFormula(tx, now, table, null, c.name, zoned(c.formula))
     else await saveRollup(tx, now, table, null, c.name, { ...c.rollup, table: at(c.rollup.table), ...(c.rollup.during && { during: { ...c.rollup.during, timeZone } }) })
     if (c.look) await cat.meta.saveLook(table.name, c.name, c.look)
   }
@@ -83,17 +106,28 @@ export async function buildTemplate(tx: pg.PoolClient, cat: Catalog, template: T
       const table = all.table(at(t.name))
       for (const v of t.views) {
         if ((v.kind === 'overview') !== last) continue
-        const config: ViewConfig = { ...emptyConfig(), ...v.config, ...(v.config.tiles && { tiles: v.config.tiles.map(tile) }) }
+        const config: ViewConfig = { ...emptyConfig(), ...v.config, ...(v.config.tiles && { tiles: v.config.tiles.map(tile) }),
+          ...(v.config.across && { across: template.tables.reduce((a, x) => renameTableIn(a, x.name, at(x.name))!, v.config.across) }) }
         views.set(`${t.name}/${v.name}`, (await cat.meta.createView(table.name, v.kind, v.name, config)).id)
       }
       if (last) continue
       for (const rule of t.rules ?? []) await createRule(tx, all, table, rule)
       if (t.marks) await cat.meta.saveMarks(table, t.marks, all.tables)
       if (t.totals || t.order) await cat.meta.saveLayout(table.name, { ...(t.totals && { totals: t.totals }), ...(t.order && { order: t.order }) })
+      if (t.check) await cat.meta.saveCheck(table.name, t.check, owner.user)
+      if (t.gate && manager) {
+        const gate: GateConfig = { fields: t.gate.fields, add: false, del: false, only: null, people: [] }
+        await cat.meta.db.query('insert into tabloom.gates values ($1, $2, $3)', [cat.meta.database, table.name, gate])
+      }
+      for (const { name, config } of t.automations ?? []) {
+        const rule = { ...config, ...(config.create && { create: { ...config.create, table: at(config.create.table) } }), zone: timeZone, seenBy: [] }
+        checkAutomation(all, table, rule)
+        await cat.meta.db.query('insert into tabloom.automations (database_id, table_name, name, config, user_id) values ($1, $2, $3, $4, $5)', [cat.meta.database, table.name, name, rule, owner.user])
+      }
       await saveNotes(tx, all, table, { table: t.note, fields: Object.fromEntries(t.fields.flatMap((f) => (f.note ? [[f.name, f.note]] : []))) })
     }
   }
-  return names
+  return { names, details, ids }
 }
 
 /**
@@ -121,7 +155,8 @@ export async function findSamples(settings: Db, target: Db, cat: Catalog, name: 
   const links: { from: string; to: string }[] = []
   for (const { table, rows } of found) {
     for (const { table: source, field } of cat.incomingLinks(table.name)) {
-      if (!source.primaryKey || field.lookup) continue
+      // 照寬表填的每一格就是這一筆的內容，跟著刪除。
+      if (!source.primaryKey || field.lookup || cat.cellsIn(source.name).some((c) => c.table === table && c.cell.link === field.name)) continue
       const { rows: pairs } = await target.query<{ from: string; to: string }>(field.via
         ? `select ${quote(field.via.from)}::text as "from", ${quote(field.via.to)}::text as "to" from ${cat.ref(field.via.table)} where ${quote(field.via.to)}::text = any($1)`
         : `select ${quote(source.primaryKey)}::text as "from", ${quote(field.name)}::text as "to" from ${cat.ref(source)} where ${quote(field.name)}::text = any($1)`, [rows.map((r) => r.id)])

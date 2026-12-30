@@ -1334,7 +1334,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('沒有清單？挑一個範本')
     await p.click('設備借用與校驗'); await shot('template')
     await p.click('用這個範本')
-    await p.page.getByText('隨便改沒關係').waitFor(); await shot('samples')
+    await p.page.getByRole('heading', { name: '範本-設備借用' }).waitFor(); await p.page.getByRole('group', { name: '試試看' }).waitFor(); await shot('samples')
     await p.click('換成自己的'); await p.click('清掉範例')
     await p.page.getByText(/清掉了 \d+ 筆範例/).waitFor()
     await p.click(p.page.locator('.sidebar').getByText('設備清單', { exact: true }))
@@ -3861,7 +3861,7 @@ test('甘特圖：里程碑、大項底下分小項、和原定計畫比；拖�
     const from = await mid(bar('準備')), day = (await bar('準備').boundingBox())!.width / 8
     await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move(from.x + day, from.y); await page.mouse.move(from.x + day * 2 + 2, from.y); await page.mouse.up()
     await expect.poll(rows).toEqual({ 準備: ' ', 找廠商: '12-23 12-26', 簽約: '12-27 12-30', 搬家具: '12-29 01-02', 驗收: '01-06 01-06' })
-    await page.getByText(/2 件晚了（大項不另外算），最多的是「找廠商、簽約」晚 2 天；全部做完的日子不變/).waitFor()
+    await expect.poll(() => page.getByRole('status', { name: '和原定計畫比' }).innerText()).toMatch(/2 件晚了[^]*晚最多：「找廠商、簽約」2 天[^]*全部做完的日子不變/)
     await shot('late')
     // 打天數時，寫清楚底下哪幾件會一起動。
     await page.getByRole('button', { name: '挑幾件延後或提前' }).click()
@@ -3875,7 +3875,7 @@ test('甘特圖：里程碑、大項底下分小項、和原定計畫比；拖�
     const card = page.getByRole('form', { name: '新增一件事' })
     await card.getByLabel('項目').fill('通知住戶'); await card.getByRole('button', { name: '新增' }).click()
     await page.locator('.time-row[aria-label="準備"]').getByText('1/3').waitFor()
-    await page.getByText(/1 件是後來加的/).waitFor()
+    await page.getByText(/1 件後來加的/).waitFor()
     await page.getByRole('button', { name: '收起「準備」' }).click()
     await expect.poll(() => bar('簽約').count()).toBe(0)
     await shot('folded')
@@ -7627,6 +7627,52 @@ test('請大家確認：看不到這張表的同事先說出來；結束前先�
     expect((await world.pool.query('select from tabloom.asks')).rowCount).toBe(1)
     await page.getByRole('button', { name: '結束並清掉回覆' }).click()
     await expect.poll(async () => (await world.pool.query('select from tabloom.asks')).rowCount).toBe(0)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('新增畫面的選單標出用到與還差的欄位；「還沒還的」「該還了」一按就備好條件，已歸還的不算', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)
+  await world.call('POST', '/tables', { name: '工具外借', fields: [{ name: '借用人', kind: 'text' }, { name: '借出日', kind: 'date' }, { name: '預計歸還', kind: 'date' }, { name: '歸還日', kind: 'date' }] })
+  for (const [借用人, 預計歸還, 歸還日] of [['阿明', day(1)], ['小華', day(-2)], ['大文', day(60)], ['雅婷', day(-9), day(-9)]]) await world.call('POST', '/tables/工具外借/rows', { values: { 借用人, 借出日: day(-20), 預計歸還, ...(歸還日 && { 歸還日 }) } })
+  const page = await world.open(browser)
+  const menu = page.locator('.layouts'), item = (name: string) => menu.getByRole('button', { name: new RegExp(`^${name}`) })
+  const open = async () => { await page.locator('.sidebar').getByText('工具外借', { exact: true }).click(); await page.locator('[data-guide=views]').click() }
+  const shot = async (n: string) => { if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-fits-${n}.png` }) }
+  try {
+    page.setDefaultTimeout(5000)
+    await open()
+    await shot('menu')
+    expect(await item('時間軸').locator('.need').allTextContents()).toEqual(['日借出日', '日預計歸還'])
+    expect(await item('看板').locator('.need[data-missing]').count()).toBe(1)
+    // 存起來的篩選：名稱與條件都備好了。
+    await item('還沒還的').click()
+    expect(await page.getByLabel('名稱').inputValue()).toBe('還沒還的')
+    await page.getByRole('button', { name: '儲存' }).click()
+    await page.getByText('共 3 筆').waitFor()
+    // 提醒：已經歸還的不算。
+    await open()
+    await item('該還了').click()
+    await page.getByText('填了「歸還日」的不用提醒').waitFor()
+    await page.getByText('現在有 2 筆要處理').waitFor()
+    await shot('remind')
+    await page.getByRole('button', { name: '開始提醒' }).click()
+    await page.getByRole('region', { name: '提醒' }).getByText('該還了').waitFor()
+    // 已經有的，按了就打開，不會再做一個。
+    await open()
+    await item('還沒還的').getByText('已經有「還沒還的」').waitFor()
+    await shot('again')
+    await item('還沒還的').click()
+    await page.getByText('共 3 筆').waitFor()
+    expect(await page.locator('dialog').count()).toBe(0)
+    // 還差的欄位，建立時一起加上。
+    await open()
+    await item('看板').click()
+    await page.getByRole('button', { name: '建立看板' }).click()
+    await page.getByText('待處理').first().waitFor()
   } finally {
     await page.context().close()
     await world.close()

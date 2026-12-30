@@ -1557,7 +1557,8 @@ export const TASKS: Task[] = [
     async check(db) {
       const t = await fromTemplate(db)
       if (!t) return '沒有弄一份現成的'
-      const r = await db.query('select "設備名稱" as n from public."設備清單"').catch(() => null)
+      // 名稱前面的「範本-」可以留著，也可以拿掉。
+      const r = await db.query('select "設備名稱" as n from public."設備清單"').catch(() => db.query('select "設備名稱" as n from public."範本-設備清單"')).catch(() => null)
       if (!r) return '弄的不是管設備的'
       return unless(!r.rows.some((x) => x.n === '示波器 A'), '編造的內容還在') ?? unless(r.rows.length === 1 && r.rows[0].n === '投影機 C', '投影機 C 沒有登記')
     },

@@ -534,15 +534,16 @@ export function Timeline(props: LayoutProps) {
         ...(planStart && !planStart.readonly && !tooMany && onEdit && table.can.update && { again: { text: '重新記一次，用現在的日期當原定計畫', run: () => remember(planStart.name, planEnd?.name) } }) },
     ]
   })()
-  /** 和原定計畫比，一句話說完。 */
+  /** 和原定計畫比，一排小標籤一眼看完。 */
   const compared = (() => {
     const list = bars.filter((b) => !b.kids.length && !b.wrong), known = list.flatMap((b) => (b.was ? [{ b, days: between(b.was.end, b.end) }] : []))
     if (!planStart || !known.length) return null
     const late = known.filter((k) => k.days > 0).toSorted((a, b) => b.days - a.days), soon = known.filter((k) => k.days < 0), whole = between(span(known.map((k) => k.b.was!)).end, span(list).end)
-    return [
-      late.length ? `${late.length} 件晚了${bars.some((b) => b.kids.length) ? '（大項不另外算）' : ''}，最多的是${listed(late.filter((k) => k.days === late[0]!.days).map((k) => rowTitle(table, k.b.row)))}晚 ${late[0]!.days} 天` : soon.length ? '沒有晚的' : '每件的完成日都一樣', soon.length && `${soon.length} 件提早`,
-      whole ? `全部做完的日子${whole > 0 ? '晚' : '早'} ${Math.abs(whole)} 天（${slashed(span(list).end)}）` : '全部做完的日子不變', list.length > known.length && `${list.length - known.length} 件是後來加的，沒有原定日期`,
-    ].filter(Boolean).join('；')
+    return ([
+      late.length ? [`${late.length} 件晚了`, true] : [soon.length ? '沒有晚的' : '每件的完成日都一樣'], soon.length > 0 && [`${soon.length} 件提早`],
+      late.length > 0 && [`晚最多：${listed(late.filter((k) => k.days === late[0]!.days).map((k) => rowTitle(table, k.b.row)))}${late[0]!.days} 天`],
+      whole ? [`全部做完${whole > 0 ? '晚' : '早'} ${Math.abs(whole)} 天`, whole > 0] : ['全部做完的日子不變'], list.length > known.length && [`${list.length - known.length} 件後來加的`],
+    ] as (false | [text: string, late?: boolean])[]).filter((x) => x !== false)
   })()
 
   const months: { at: number; width: number; text: string }[] = []
@@ -629,7 +630,12 @@ export function Timeline(props: LayoutProps) {
         {said && <p className="notice warn" role="status">{said}</p>}
         {canEnd && bars.length > 0 && <Hint className="hint time-how">現在只有開始日。<button className="link" onClick={() => void addEnd()}>{spareEnd ? `用「${spareEnd.name}」當結束日` : '加上結束日'}</button></Hint>}
         {phone && table.can.update && !!onEdit && bars.length > 0 && <Hint>{canMove ? '點一下改內容，按住可以拖' : '點一下改內容'}。</Hint>}{phone && table.can.insert && bars.length > 0 && <button className="link" onClick={() => onAdd({})}>＋ 新增一筆</button>}
-        {compared && <p className="time-compared" role="status"><i className="time-plan-key" aria-hidden />灰線是原定的日期。和原定計畫比：{compared}。</p>}
+        {compared && (
+          <ul className="time-compared" role="status" aria-label="和原定計畫比">
+            <li><i className="time-plan-key" aria-hidden />原定</li>
+            {compared.map(([text, late]) => <li key={text} data-late={late || undefined}>{text}</li>)}
+          </ul>
+        )}
         {clashes.length > 0 && (
           <div className="notice warn clashes" role="status">
             <strong>有 {clashes.length} 處時間重疊</strong>

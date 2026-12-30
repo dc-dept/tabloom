@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
-import { mainTable, sampleDay, sampleYearDay, TEMPLATES, type Samples } from '../shared/templates.ts'
-import { formulaKind, OPS, type Change, type ChangeResult, type ChartData, type Database, type DatabaseContents, type Reminder, type Row, type RowPage, type Table } from '../shared/types.ts'
+import { bareName, mainTable, SAMPLE_PREFIX, sampleDay, sampleYearDay, TEMPLATES, TRIES, type Samples } from '../shared/templates.ts'
+import { formulaKind, OPS, type Awaiting, type Change, type ChangeResult, type ChartData, type Database, type DatabaseContents, type Reminder, type Row, type RowPage, type Table } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/roles.ts'
@@ -71,10 +71,11 @@ function checkViews(all: Table[], table: Table) {
 
 test.each(TEMPLATES.map((t) => [t.name, t] as const))('%s：表格、範例、畫面都建得起來，而且打開就有東西看', async (_, template) => {
   const made = await use(template.id)
-  expect(made.tables).toEqual(template.tables.map((t) => t.name))
-  expect(made.table).toBe(mainTable(template).name)
+  expect(made.tables).toEqual(template.tables.map((t) => SAMPLE_PREFIX + t.name))
+  expect(made.table).toBe(SAMPLE_PREFIX + mainTable(template).name)
   const all = await tables()
-  for (const spec of template.tables) {
+  for (const raw of template.tables) {
+    const spec = { ...raw, name: SAMPLE_PREFIX + raw.name }
     const table = all.find((t) => t.name === spec.name)!
     expect(table.views.map((v) => v.name).toSorted()).toEqual(spec.views.map((v) => v.name).toSorted())
     expect(table.rules).toHaveLength(spec.rules?.length ?? 0)
@@ -83,17 +84,19 @@ test.each(TEMPLATES.map((t) => [t.name, t] as const))('%s：表格、範例、�
     // 別人連過來時看到的名稱就是第一欄。
     expect(table.labelField).toBe(spec.fields[0]!.name)
     checkViews(all, table)
+    for (const t of raw.tries ?? []) if (t.view) expect(table.views.some((v) => v.name === t.view), `${t.what}：${t.view}`).toBe(true)
     const page = await query(spec.name)
     expect(page.total).toBe(spec.rows.length)
     for (const f of [...spec.order ?? [], ...Object.keys(spec.totals ?? {})]) expect(table.fields.map((x) => x.name)).toContain(f)
     // 算出來的欄位至少有一筆算得出來。
-    for (const c of template.computed) if (c.table === spec.name) for (const name of 'lookup' in c ? c.lookup : [c.name]) expect(page.rows.some((r) => r.values[name] !== null), `${spec.name} 的「${name}」`).toBe(true)
+    for (const c of template.computed) if (c.table === raw.name) for (const name of 'lookup' in c ? c.lookup : [c.name]) expect(page.rows.some((r) => r.values[name] !== null), `${spec.name} 的「${name}」`).toBe(true)
     for (const f of table.fields) if (f.formula) expect(formulaKind(table.fields, f.formula)).toBe(f.kind)
     for (const v of table.views) {
       // 用畫面存檔時的檢查再走一次，格式不對的就存不回去。
       await ok('PATCH', url('views', v.id), { config: v.config })
       if (v.kind === 'grid') expect((await query(spec.name, { filters: v.config.filters, match: v.config.match, sorts: v.config.sorts })).total, `${spec.name} 的「${v.name}」是空的`).toBeGreaterThan(0)
-      const { shape: _, whole: __, also: ___, ...how } = v.config.chart ?? { shape: '' }
+      if (v.kind === 'across') expect((await ok<{ total: number }>('POST', url('tables', spec.name, 'across'), { across: v.config.across, search: '', limit: 100, offset: 0, clock })).total, v.name).toBeGreaterThan(1)
+      const { shape: _, whole: __, also: ___, years: ____, ...how } = v.config.chart ?? { shape: '' }
       if (v.kind === 'chart') expect((await ok<ChartData>('POST', url('tables', spec.name, 'chart'), { match: 'all', filters: [], search: '', by: v.config.by, chart: how, clock })).keys.length, v.name).toBeGreaterThan(1)
     }
   }
@@ -125,57 +128,57 @@ test('任何一天建立都不會撞到規則，範例的日期都是平日', as
 test('已經有同名的表格時另外取名，連結、統計與報告都用新的那一組', async () => {
   await use('equipment')
   const again = await use('equipment')
-  expect(again.tables).toEqual(['設備清單 2', '設備借用 2'])
-  const all = await tables(), table = all.find((t) => t.name === '設備借用 2')!
-  expect(table.fields.find((f) => f.name === '設備')!.linkTable).toBe('設備清單 2')
-  expect(all.find((t) => t.name === '設備清單 2')!.fields.find((f) => f.name === '借過幾次')!.rollup!.table).toBe('設備借用 2')
+  expect(again.tables).toEqual(['範本-設備清單 2', '範本-設備借用 2'])
+  const all = await tables(), table = all.find((t) => t.name === '範本-設備借用 2')!
+  expect(table.fields.find((f) => f.name === '設備')!.linkTable).toBe('範本-設備清單 2')
+  expect(all.find((t) => t.name === '範本-設備清單 2')!.fields.find((f) => f.name === '借過幾次')!.rollup!.table).toBe('範本-設備借用 2')
   checkViews(all, table)
-  expect(new Set(table.views.find((v) => v.kind === 'overview')!.config.tiles!.map((t) => t.table))).toEqual(new Set(['設備借用 2', '設備清單 2']))
+  expect(new Set(table.views.find((v) => v.kind === 'overview')!.config.tiles!.map((t) => t.table))).toEqual(new Set(['範本-設備借用 2', '範本-設備清單 2']))
   // 兩組的範例分開算。
-  expect((await samples('設備借用 2'))!.tables.map((t) => t.name)).toEqual(['設備借用 2', '設備清單 2'])
+  expect((await samples('範本-設備借用 2'))!.tables.map((t) => t.name)).toEqual(['範本-設備借用 2', '範本-設備清單 2'])
 })
 
 test('清掉範例之後欄位與畫面都還在，也能整批復原', async () => {
   await use('crm')
-  const before = await Promise.all(['客戶清單', '商機', '拜訪紀錄'].map((t) => query(t)))
-  const undo = await clear((await samples('商機'))!)
-  for (const t of ['客戶清單', '商機', '拜訪紀錄']) expect((await query(t)).total).toBe(0)
-  expect((await tables()).find((t) => t.name === '商機')!.views).toHaveLength(4)
-  expect(await samples('商機')).toBeNull()
+  const before = await Promise.all(['範本-客戶清單', '範本-商機', '範本-拜訪紀錄'].map((t) => query(t)))
+  const undo = await clear((await samples('範本-商機'))!)
+  for (const t of ['範本-客戶清單', '範本-商機', '範本-拜訪紀錄']) expect((await query(t)).total).toBe(0)
+  expect((await tables()).find((t) => t.name === '範本-商機')!.views).toHaveLength(4)
+  expect(await samples('範本-商機')).toBeNull()
   for (const [t, u] of undo) await change(t, u)
   const plain = (p: RowPage) => p.rows.map((r) => r.values)
-  expect((await Promise.all(['客戶清單', '商機', '拜訪紀錄'].map((t) => query(t)))).map(plain)).toEqual(before.map(plain))
+  expect((await Promise.all(['範本-客戶清單', '範本-商機', '範本-拜訪紀錄'].map((t) => query(t)))).map(plain)).toEqual(before.map(plain))
   // 復原之後又可以再清一次。
-  expect((await samples('商機'))!.tables.flatMap((t) => t.ids)).toHaveLength(14)
+  expect((await samples('範本-商機'))!.tables.flatMap((t) => t.ids)).toHaveLength(14)
 })
 
 test('自己填的不會被清掉，用到的範例也留著；改過的先問', async () => {
   await use('equipment')
   const find = async (table: string, field: string, value: string): Promise<Row> => (await query(table, { filters: [{ field, op: 'is', value }] })).rows[0]!
-  const meter = await find('設備清單', '設備名稱', '數位電表'), laptop = await find('設備清單', '設備名稱', '展示用筆電')
-  await ok('POST', url('tables', '設備借用', 'rows'), { values: { 借用人: '我自己', 設備: meter.id!, 借出日: '2027-03-17' } })
+  const meter = await find('範本-設備清單', '設備名稱', '數位電表'), laptop = await find('範本-設備清單', '設備名稱', '展示用筆電')
+  await ok('POST', url('tables', '範本-設備借用', 'rows'), { values: { 借用人: '我自己', 設備: meter.id!, 借出日: '2027-03-17' } })
   // 把一筆範例改成真的：它用到的筆電也要留著。
-  const loan = await find('設備借用', '借用人', '李小華')
-  await change('設備借用', { update: [{ id: loan.id!, values: { 借用人: '真的同事' } }] })
+  const loan = await find('範本-設備借用', '借用人', '李小華')
+  await change('範本-設備借用', { update: [{ id: loan.id!, values: { 借用人: '真的同事' } }] })
 
-  const keep = (await samples('設備借用'))!
+  const keep = (await samples('範本-設備借用'))!
   const [loans, list] = keep.tables
-  expect(loans).toMatchObject({ name: '設備借用', own: 1, edited: [{ id: loan.id, label: '真的同事' }], busy: [] })
+  expect(loans).toMatchObject({ name: '範本-設備借用', own: 1, edited: [{ id: loan.id, label: '真的同事' }], busy: [] })
   expect(loans!.ids).toHaveLength(5)
   expect(new Set(list!.busy.map((b) => b.label))).toEqual(new Set(['數位電表', '展示用筆電']))
-  const all = (await samples('設備借用', false))!
+  const all = (await samples('範本-設備借用', false))!
   expect(all.tables[0]!.ids).toContain(loan.id)
   expect(all.tables[1]!.busy.map((b) => b.id)).toEqual([meter.id])
   expect(all.tables[1]!.ids).toContain(laptop.id)
 
   await clear(keep)
-  expect((await query('設備借用')).rows.map((r) => [r.values.借用人, r.labels.設備]).toSorted()).toEqual([['我自己', '數位電表'], ['真的同事', '展示用筆電']])
+  expect((await query('範本-設備借用')).rows.map((r) => [r.values.借用人, r.labels.設備]).toSorted()).toEqual([['我自己', '數位電表'], ['真的同事', '展示用筆電']])
 })
 
 test('改名之後仍然找得到同一組的範例', async () => {
   await use('budget')
-  await ok('PATCH', url('tables', '支出紀錄'), { name: '花費' })
-  expect((await samples('花費'))!.tables.map((t) => t.name)).toEqual(['花費', '預算項目'])
+  await ok('PATCH', url('tables', '範本-支出紀錄'), { name: '花費' })
+  expect((await samples('花費'))!.tables.map((t) => t.name)).toEqual(['範本-每月預算', '花費', '範本-預算項目'])
 })
 
 test('只能看或只能改的人不能用範本；可以建立新表的人能用，也能調整建好的每一張', async () => {
@@ -184,10 +187,10 @@ test('只能看或只能改的人不能用範本；可以建立新表的人能�
   for (const access of ['view', 'edit'] as const) expect((await send('POST', url('templates'), { template: 'rooms', clock }, people[access])).status).toBe(403)
   await use('projects', {}, people.create)
   expect((await tables(people.create)).every((t) => t.can.alter)).toBe(true)
-  const { rows } = await query('專案工作', { filters: [{ field: '負責人', op: 'is', value: 'create@example.com' }] })
+  const { rows } = await query('範本-專案工作', { filters: [{ field: '負責人', op: 'is', value: 'create@example.com' }] })
   expect(rows.length).toBeGreaterThan(0)
   // 只能看的人看得到內容，但沒有清掉範例的按鈕。
-  expect((await ok('GET', url('tables', '專案工作', 'samples') + '?edited=keep', undefined, people.view)).samples).toBeNull()
+  expect((await ok('GET', url('tables', '範本-專案工作', 'samples') + '?edited=keep', undefined, people.view)).samples).toBeNull()
   // 建立時就選好不給誰看，每一張都看不到。
   const { members } = await ok<{ members: { userId: string; email: string }[] }>('GET', url('members'))
   const hidden = await use('budget', { hiddenFrom: [members.find((m) => m.email === 'view@example.com')!.userId] })
@@ -204,7 +207,7 @@ test('規格表範本的照片存成圖檔，讀得回來；清掉範例後可�
   const made = await use('specs')
   const t = (await tables()).find((x) => x.name === made.table)!
   expect(t.views.find((v) => v.config.first)?.kind).toBe('gallery')
-  const { rows } = await pool.query(`select "照片" as p from ${SCHEMA}."車款規格" union all select "照片" from ${SCHEMA}."車色與照片"`)
+  const { rows } = await pool.query(`select "照片" as p from ${SCHEMA}."範本-車款規格" union all select "照片" from ${SCHEMA}."範本-車色與照片"`)
   expect(rows).toHaveLength(12)
   for (const { p } of rows) {
     const hash = /^tabloom:image\/([0-9a-f]{64})$/.exec(p)?.[1]
@@ -213,5 +216,71 @@ test('規格表範本的照片存成圖檔，讀得回來；清掉範例後可�
   }
   const undo = await clear((await samples(made.table))!)
   for (const [name, c] of undo) await change(name, c)
-  expect((await pool.query(`select 1 from ${SCHEMA}."車款規格" where "照片" is not null`)).rowCount).toBe(4)
+  expect((await pool.query(`select 1 from ${SCHEMA}."範本-車款規格" where "照片" is not null`)).rowCount).toBe(4)
+})
+
+test('每一種畫面都有得試，功能不重複，也不會有送到外面的', () => {
+  const kinds = new Set(TRIES.flatMap((t) => t.table.views.filter((v) => v.name === t.view).map((v) => v.kind)))
+  for (const kind of ['kanban', 'calendar', 'timeline', 'gallery', 'chart', 'overview', 'form', 'across']) expect(kinds).toContain(kind)
+  expect(new Set(TRIES.map((t) => t.what)).size).toBe(TRIES.length)
+  for (const t of TEMPLATES) for (const a of t.tables.flatMap((x) => x.automations ?? [])) expect(a.config).not.toHaveProperty('send')
+  expect([bareName('範本-設備借用 2'), bareName('設備借用')]).toEqual(['設備借用', '設備借用'])
+})
+
+test('專案範本的甘特圖有先後、里程碑與大項，工作卡住了就通知負責人，也有一則留言', async () => {
+  const made = await use('projects')
+  const t = (await tables()).find((x) => x.name === made.table)!
+  const chart = t.views.find((v) => v.config.first)!
+  expect(chart).toMatchObject({ kind: 'timeline', config: { timeline: { wait: '要等哪幾件', part: '屬於哪個大項', mark: '里程碑' } } })
+  expect(t.fields.find((f) => f.name === '要等哪幾件')!.linkTable).toBe(t.name)
+  const { rows } = await query(t.name), named = (n: string) => rows.find((r) => r.values.工作內容 === n)!
+  expect(named('套用到每一頁').labels.要等哪幾件?.split('\n').toSorted()).toEqual(['拍產品照片', '畫新版首頁'])
+  expect(named('上線前測試').labels.屬於哪個大項).toBe('製作與上線')
+  expect((await ok<{ text: string }[]>('GET', url('tables', t.name, 'rows', named('拍產品照片').id!, 'comments'))).map((c) => c.text)).toEqual([expect.stringMatching(/^範例留言/)])
+  expect((await samples(t.name))!.tables.flatMap((x) => x.edited)).toEqual([])
+  const done = await change(t.name, { update: [{ id: named('選攤位').id!, values: { 狀態: '卡住了' } }] })
+  expect(done.automated).toMatchObject([{ name: '工作卡住了就通知負責人', self: true }])
+})
+
+test('檢驗退回時，異常紀錄自動多一筆', async () => {
+  await use('production')
+  const { rows: [row] } = await query('範本-檢驗紀錄', { filters: [{ field: '判定', op: 'is', value: '合格' }] })
+  await change('範本-檢驗紀錄', { update: [{ id: row!.id!, values: { 判定: '退回' } }] })
+  expect((await query('範本-異常紀錄')).total).toBe(4)
+})
+
+test('預算範本：有一件修改等同意，同意後才生效；每月預算照寬表填，清掉範例也能復原', async () => {
+  await use('budget')
+  const { list } = await ok<{ list: Awaiting[] }>('GET', url('proposals'))
+  expect(list).toMatchObject([{ table: '範本-預算項目', label: '參展', by: null, approve: true, edits: [{ field: '年度預算', before: '400000', after: 450000 }] }])
+  const budget = async () => (await query('範本-預算項目', { filters: [{ field: '預算名稱', op: 'is', value: '參展' }] })).rows[0]!.values.年度預算
+  expect(Number(await budget())).toBe(400000)
+  expect(await ok('POST', url('proposals', 'decide'), { items: list.map(({ id, version }) => ({ id, version })), ok: true })).toMatchObject({ done: 1, left: [] })
+  expect(Number(await budget())).toBe(450000)
+
+  const cells = async () => (await query('範本-每月預算的每一格')).total
+  expect(await cells()).toBe(36)
+  expect(Number((await query('範本-每月預算')).rows[0]!.values['12月'])).toBe(5000)
+  const found = (await samples('範本-每月預算', false))!
+  expect(found.tables.map((t) => t.name)).not.toContain('範本-每月預算的每一格')
+  const undo = await clear(found)
+  expect([await cells(), (await query('範本-每月預算')).total]).toEqual([0, 0])
+  for (const [name, c] of undo) await change(name, c)
+  expect(await cells()).toBe(36)
+  for (const t of (await samples('範本-每月預算'))!.tables) await ok('DELETE', url('tables', t.name))
+  expect(await tables()).toHaveLength(0)
+})
+
+test('清掉範例後把名稱的「範本-」拿掉，畫面、報告和自動化都還接得上', async () => {
+  for (const id of ['projects', 'production']) {
+    const made = await use(id)
+    await clear((await samples(made.table))!)
+    for (const n of made.tables) await ok('PATCH', url('tables', n), { name: n.slice(SAMPLE_PREFIX.length) })
+  }
+  const all = await tables()
+  // via 是存配對的表，看不到，名稱不用跟著改。
+  for (const t of all) expect(JSON.stringify([t.fields.map(({ via: _, ...f }) => f), t.views]), t.name).not.toContain(SAMPLE_PREFIX)
+  for (const t of all) checkViews(all, t)
+  const { automations } = await ok<{ automations: { config: { create: { table: string } } }[] }>('GET', url('tables', '檢驗紀錄', 'automations'))
+  expect(automations[0]!.config.create.table).toBe('異常紀錄')
 })
