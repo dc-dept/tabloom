@@ -1034,16 +1034,16 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   const alter = async <T>(req: DbRequest & { body?: unknown }, check: (mine: Catalog) => void, run: (tx: pg.PoolClient, cat: Catalog) => Promise<T>) => {
     const { db } = req.params as DatabaseParams
     const manager = await databases.asManager(db, req.me!.id)
-    const watching = await watches.reshaping({ database: db, user: req.me!.id })
+    const looked = async () => { const { cat } = await load(req); check(cat); return cat }
+    const mine = manager && await looked()
+    const watching = await watches.reshaping({ database: db, user: req.me!.id }, async () => mine || looked(), (req.params as Partial<TableParams>).table)
     /** 調整好了，記下欄位怎麼變了，訂閱的人才收得到。 */
     const told = async <R>(tx: pg.PoolClient, cat: Catalog, run: () => Promise<R>) => {
       const save = await watching?.(tx, cat), result = await run()
       await save?.(cat.meta.db, await Catalog.load(tx, cat.schema, cat.meta))
       return result
     }
-    if (!manager) return change(req, (tx, cat) => { check(cat); return told(tx, cat, () => keeping(tx, cat, () => run(tx, cat))) })
-    const mine = (await load(req)).cat
-    check(mine)
+    if (!manager || !mine) return change(req, (tx, cat) => { check(cat); return told(tx, cat, () => keeping(tx, cat, () => run(tx, cat))) })
     let all: Catalog | undefined
     try {
       return await transaction(pool, (settings) => restructure(manager.pool, async (tx) => {
