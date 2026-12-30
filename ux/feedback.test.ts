@@ -9,7 +9,7 @@ afterAll(async () => { await browser?.close(); await world?.close() }, 60_000)
 test('從連結打開、放截圖、圈出問題、塗掉資料；管理員貼上回覆，提的人看得到', { timeout: 60_000 }, async () => {
   const amy = await world.open(browser, { as: 'view' }); amy.setDefaultTimeout(6000)
   const picture = await amy.screenshot()
-  await amy.goto(`${world.origin}/#feedback`); await amy.reload()
+  await amy.goto('about:blank'); await amy.goto(`${world.origin}/#feedback`)
   await amy.getByRole('textbox', { name: /哪裡不好用/ }).fill('標題看不到後面')
   await amy.getByLabel('截圖', { exact: true }).setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: picture })
   const shot = amy.locator('.shot'); await shot.locator('img').waitFor(); await shot.scrollIntoViewIfNeeded()
