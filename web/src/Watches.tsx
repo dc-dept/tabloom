@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { Pin, Table, Watch, WatchList, WatchMail, WatchNews } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { linkTo, tableHref } from './place.ts'
+import { dayText } from './Sign.tsx'
 import { Dialog, Hint } from './ui.tsx'
 import { count, WeekCard } from './Weekly.tsx'
 
@@ -10,7 +11,8 @@ export const WATCHED = 'tabloom:watched'
 const MAILS: Record<WatchMail, string> = { no: '只在 tabloom 通知', soon: '也寄信，一小時最多一封', day: '也寄信，每天早上一封' }
 
 /** 左側與首頁的那一行：同一張表不管改了幾次，都只有一則。 */
-export function watchText({ table, row, label, news }: WatchNews) {
+export function watchText({ table, row, label, news, sign }: WatchNews) {
+  if (sign) return { text: `「${table}」貼了告示：${sign.text}`, title: `${sign.by ? `${sign.by.split('@')[0]} 貼的` : '貼了告示'}${count(news) ? `；另外${count(news)}` : ''}` }
   const who = news.people.map((p) => p.split('@')[0]), title = who.length ? `${who.slice(0, 3).join('、')}${who.length > 3 ? ` 等 ${who.length} 人` : ''}改了「${table}」` : undefined
   const text = row === null ? `「${table}」${news.tooMany ? '改了很多' : count(news)}`
     : news.removed ? `你在「${table}」訂閱的一筆刪除了`
@@ -21,10 +23,11 @@ export function watchText({ table, row, label, news }: WatchNews) {
 
 /** 按了通知之後，看改了什麼。 */
 export function WatchedDialog({ db, table, item, onClose }: { db: string; table: Table; item: WatchNews; onClose: () => void }) {
-  const { row, news } = item, gone = row !== null && news.removed > 0
+  const { row, news, sign } = item, changed = news.tooMany || news.added || news.changed || news.removed, gone = row !== null && news.removed > 0
   return (
-    <Dialog title={row === null ? `「${table.name}」改了什麼` : gone ? '訂閱的一筆刪除了' : `「${item.label ?? table.name}」改了什麼`} onClose={onClose}>
-      {gone ? <p>你在「{table.name}」訂閱的一筆已經刪除。救回來之後會繼續通知你。</p>
+    <Dialog title={row === null ? changed ? `「${table.name}」改了什麼` : `「${table.name}」貼了告示` : gone ? '訂閱的一筆刪除了' : `「${item.label ?? table.name}」改了什麼`} onClose={onClose}>
+      {sign && <p className="table-sign"><strong>{sign.text}</strong><small>{dayText(sign.until)}之後自動拿掉</small></p>}
+      {!changed && sign ? null : gone ? <p>你在「{table.name}」訂閱的一筆已經刪除。救回來之後會繼續通知你。</p>
         : row !== null && news.added ? <p>刪除的這一筆已經救回來了，之後會繼續通知你。</p>
         // 按了裡面的連結就到那一筆，視窗不要擋著。
         : <div onClick={(e) => { if ((e.target as Element).closest('a')) onClose() }}><WeekCard db={db} table={table} week={news} /></div>}

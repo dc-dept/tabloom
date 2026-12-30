@@ -84,7 +84,7 @@ export async function startFromEnv(restart?: () => void) {
   const port = Number(process.env.PORT ?? 3000)
   const url = TABLOOM_URL || `http://localhost:${port}`
   let platform
-  try { platform = platformFromEnv(process.env) } catch (e) { console.error((e as Error).message); process.exit(1) }
+  try { platform = platformFromEnv(process.env); } catch (e) { console.error((e as Error).message); process.exit(1) }
   // 只有平台連得到 tabloom，畫面的網址也和 tabloom 自己看到的不同，不能用猜的。
   if (platform && (!TABLOOM_URL || oidcFromEnv())) {
     console.error('設定 PLATFORM 時一定要有 TABLOOM_URL，而且不能同時使用 OIDC_*。')

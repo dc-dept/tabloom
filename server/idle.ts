@@ -130,7 +130,7 @@ export class Idle {
     }
     const { rows } = await this.#db.query<TableUse>(`${USES} where t.database_id = $1`, [id]), uses = new Map(rows.map((r) => [r.name, r]))
     const at = (t: string | null) => (t === null ? 0 : Date.parse(t))
-    const tables = cat.tables.filter((t) => uses.has(t.name))
+    const tables = cat.tables.filter((t) => uses.has(t.name) && !t.practice)
     const last = lastUses(tables.filter((t) => !t.archived), new Map(tables.map((t) => { const u = uses.get(t.name)!; return [t.name, Math.max(at(u.usedAt), at(u.keptAt))] })))
     const running = await this.#running(id, tables.map((t) => t.name))
     const details = new Set(tables.flatMap(detailsOf)), kept = await this.#kept(id), asked: Asked[] = []
@@ -141,7 +141,8 @@ export class Idle {
       if (details.has(table.name)) continue
       const quiet = now - (table.archived ? policy.archived : policy.table) * DAY
       const old = Math.max(since, at(u.archivedAt)) <= quiet
-      if (u.keep || !old || (table.archived && kept)) {
+      // 草稿放太久另外提醒，不在這裡再問一次。
+      if (u.keep || table.draft || !old || (table.archived && kept)) {
         if (u.askedAt) await this.#db.query('update tabloom.table_use set asked_at = null, due_at = null where database_id = $1 and table_name = $2', [id, table.name])
         continue
       }

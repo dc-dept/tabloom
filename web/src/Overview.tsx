@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { emptyConfig, periodRange, PERIODS, type Arrangement, type Field, type Filter, type RowPage, type Table, type Goal, type Tile, type View, type ViewConfig } from '../../shared/types.ts'
 import { noStars } from './format.ts'
 import { numberText } from '../../shared/look.ts'
@@ -9,8 +9,10 @@ import { canEditHere, EditCell, EditRows } from './EditRows.tsx'
 import { Cell } from './Grid.tsx'
 import { cellPaint, tint, usePaint } from './marks.ts'
 import { useRows, type Edit, type LayoutProps } from './layout.ts'
+import { isPart, partsOf } from '../../shared/seen.ts'
 import { dayKey, parseDay } from './Calendar.tsx'
 import { usePhone } from './phone.ts'
+import { LinkedTables } from './ValueInput.tsx'
 import { usePrinting } from './printing.ts'
 import { ReportPrint, type PaperChoice } from './ReportPrint.tsx'
 import { Dialog, LockIcon, MenuItem, Popover, Hint } from './ui.tsx'
@@ -60,7 +62,7 @@ export const withChart = (tiles: Tile[], chart: Tile) => { const i = tiles.findI
 const same = (t: Tile) => JSON.stringify([t.table, t.view, t.total, t.list, t.during])
 
 /** 把數字、圖和清單放在同一頁；可以放別張表的。 */
-export function Overview({ delivery, name, table, tables, query, onConfig, onVisit, onNewChart, onNewList, onEdit, onNewPlan }: LayoutProps) {
+export function Overview({ delivery, name, table, tables, query, onConfig, onVisit, onNewChart, onNewList, onEdit, onNewPlan, less }: LayoutProps) {
   const saved = query.config.tiles ?? []
   // 看不到的表格、已經刪掉的檢視就略過，但保留設定。
   const tiles = saved.flatMap((tile, i) => {
@@ -180,6 +182,7 @@ export function Overview({ delivery, name, table, tables, query, onConfig, onVis
       {editing && <p className="notice screen-only editing" role="status"><strong>正在改資料。</strong>點格子就能改；點數字或圖，會列出那幾筆。</p>}
       {span && <Hint className="hint screen-only">現在只看 {span.text}（依「{cutBy.join('、')}」），印出來也是。同事看到的不變，<button className="link" onClick={() => setWhen('')}>回到原本的設定</button></Hint>}
       {editable && (noting || query.config.note) ? <Note autoFocus={noting} value={query.config.note ?? ''} onSave={(note) => onConfig({ note: note || undefined })} /> : query.config.note && <p className="report-note">{query.config.note}</p>}
+      {less && <Hint>有些數字用到你看不到的欄位，沒有列出來。</Hint>}
       {!tiles.length && <Hint>這一頁還是空的。{editable && `按「${phone ? '放進圖或清單' : '放進數字、圖或清單'}」，挑選要放在一起看的內容。`}</Hint>}
       {numbers.length > 0 && <div className="tiles-numbers">{numbers.map(block)}</div>}
       {blocks.length > 0 && <div className="tiles">{blocks.map(block)}</div>}
@@ -327,6 +330,7 @@ function ListTile({ version, onEdit, during, span, day, title, table, view, pick
   const shown = page && !picked ? fields.filter((f) => f.name === table.labelField || page.rows.some((r) => ![null, undefined, ''].includes(r.values[f.name] as null))) : fields
   useEffect(() => { if (page || error) seen(shown.map((f) => f.name)) })
   const open = () => onVisit(table.name, view?.id)
+  const { tables } = useContext(LinkedTables), partly = partsOf(table, tables).filter((f) => shown.includes(f))
   const loading = !page || !fresh || page.rows.length < Math.min(page.total, most)
   return (
     <div data-loading={loading && !error || undefined}>
@@ -342,6 +346,7 @@ function ListTile({ version, onEdit, during, span, day, title, table, view, pick
           })}</tbody>
         </table>
       )}
+      {page && (table.limit ? <Kept text="只列你看得到的，不是全部。" /> : partly.length > 0 && <Kept text={`${partly.map((f) => `「${f.name}」`).join('、')}只算你看得到的資料。`} />)}
       {own && !span && <Kept text={`只列${own.text}。`} />}
       {span && !day && <Kept text="這張表沒有日期，所以仍然是全部。" />}
       {page && page.total > most && <Hint>{newest ? `依「${newest.name}」只列出最近的 ${limit} 筆` : `只列出前 ${limit} 筆`}{limit === ON_SCREEN ? page.total <= ON_PAPER ? '，印出來會全列' : `，印出來時會列 ${ON_PAPER} 筆` : ''}。</Hint>}
@@ -359,7 +364,7 @@ function ownTime(table: Table, during: Tile['during']) {
 const yearBack = (d: string) => `${Number(d.slice(0, 4)) - 1}${d.slice(4)}`
 type Amount = string | number | null
 function NumberTile({ version, onRows, span, usualDay, tile, table, view, total, during, whole, onVisit }: { version: number; /** 改資料時，按下去列出底下的那幾筆。 */ onRows?: (config: ViewConfig, within: Filter[], title: string) => void; span: Span | null; usualDay?: Field; tile: Tile; /** 旁邊有只算一段時間的，這個要寫明是全部。 */ whole?: boolean; table: Table; view?: View; total?: Tile['total']; during?: Tile['during']; onVisit: LayoutProps['onVisit'] }) {
-  const field = total && table.fields.find((f) => f.name === total.field)
+  const field = total && table.fields.find((f) => f.name === total.field), { tables } = useContext(LinkedTables)
   const config = { ...(view ? clean(view.config, table) : emptyConfig()), sorts: [] }
   const totals = total && field ? { [total.field]: total.op } : undefined
   const own = during && table.fields.find((f) => f.name === during.field)
@@ -381,6 +386,7 @@ function NumberTile({ version, onRows, span, usualDay, tile, table, view, total,
     <button onClick={() => (onRows ? onRows(config, within, `${period ? `${period} ` : ''}${tile.title ?? usualTitle(table, view, field && total)}`) : onVisit(table.name, view?.id))} title={onRows ? '列出這幾筆來改' : '打開看是哪些資料'}>
       <span className="hint">{tile.title ? `${tile.title}${day ? /（.*）$/.exec(period)?.[0] ?? (span ? `（${period}）` : '') : ''}` : <>{day ? `${period}　` : (whole || span) && '全部　'}{!view && field ? <><span className="tile-of">{table.name}的</span>{usualTitle(table, view, field && total).slice(table.name.length + 1)}</> : usualTitle(table, view, field && total)}</>}</span>
       <strong data-warn={!!view?.config.remind && !!page?.total || undefined}>{error ? '讀不到' : !page ? '…' : field && amount(page) === null ? <b className="no-value">還沒有資料</b> : fitted(written(amount(page)))}{page && !error && (tile.unit || !field) && <small> {tile.unit ?? '筆'}</small>}</strong>
+      {page && !error && (table.limit ? <span className="hint partial">只算你看得到的{field ? ` ${page.total.toLocaleString()} 筆` : ''}</span> : field && isPart(table, field, tables) && <span className="hint partial">只算你看得到的資料</span>)}
       {onRows && <span className="tile-lists-it">列出這幾筆來改 ›</span>}
       {tile.goal && fair && page && <GoalLine goal={tile.goal} now={Number(amount(page) ?? 0)} money={isMoneyTile(tile, field)} text={(v) => `${written(v)}${tile.unit ? ` ${tile.unit}` : field ? '' : ' 筆'}`} />}
       {before && day && <Before {...{ table, config, totals, day, version }} range={before} before={before.text} now={page && amount(page)} amount={amount} text={written} />}

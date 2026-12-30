@@ -1,5 +1,5 @@
-import { isBorrowed, type EditableKind, type Field, type FieldKind, type Filter, type Table, type View, type ViewKind } from '../../shared/types.ts'
-import { DONE, ENDS, PICTURES, STARTS, WHO } from './names.ts'
+import { isBorrowed, type EditableKind, type Field, type FieldKind, type Filter, type Table, type View, type ViewKind, canBeAxis, canBeColumn, canBeInCell, type WideConfig } from '../../shared/types.ts'
+import { DONE, ENDS, PICTURES, STARTS, WHO, happened, isMoney, isTotal, PLANNED } from './names.ts'
 
 // 這張表現有的欄位，做得出哪些畫面、還差什麼。只看欄位，不讀資料。
 
@@ -38,9 +38,43 @@ export function fitOf(kind: ViewKind, kinds: FieldKind[], table: Table, tables: 
     const links = table.fields.filter((f) => (f.kind === 'link' || f.kind === 'links') && tables.some((t) => t.name === f.linkTable))
     return links.length || tables.some((t) => t.fields.some((f) => (f.kind === 'link' || f.kind === 'links') && f.linkTable === table.name)) ? fit(links.slice(0, 2)) : fit([], { name: '連到另一張表', kind: 'link' })
   }
+  if (kind === 'wide') {
+    const wide = guessWide(table), find = (n: string) => table.fields.find((f) => f.name === n)
+    return wide ? fit([...wide.rows, wide.column, wide.cells[0]!].map(find)) : fit([], { name: '日期', kind: 'date' }, { name: '數量', kind: 'number' })
+  }
   if (kind === 'chart') return fit(usable.filter((f) => !f.primaryKey && f.name !== table.labelField && f.kind !== 'text').slice(0, 2))
   return fit([])
 }
+
+/** 加起來沒有意思的數字。 */
+const APART = /單價|率|分數|評分|溫度|平均|％|%/
+export const canSum = (f: Field) => f.kind === 'number' && !APART.test(f.name)
+const SHIFT = /班別|班次|時段|值日|輪值/
+/** 誰來做、誰借走，放在排班格的格子裡。 */
+export const SOMEONE = /值班|人$|人員|姓名|同事|師傅|負責|承辦/
+export const PLACE = /會議室|場地|設備|車|機台|儀器|教室|房/
+
+/** 先猜一種排法：有班別或場地又有人的排成排班格，其他的把數字橫著排開。排不出來是 null。 */
+export function guessWide(table: Pick<Table, 'fields' | 'labelField' | 'primaryKey'>): WideConfig | null {
+  if (!table.primaryKey) return null
+  const own = table.fields.filter((f) => !f.primaryKey && !isBorrowed(f) && !f.cell), axes = own.filter(canBeAxis)
+  const dates = own.filter((f) => isDate(f) && !f.readonly && canBeColumn(f)), day = happened(dates) ?? startOf(dates)
+  const lanes = axes.filter((f) => ['select', 'link', 'person', 'text'].includes(f.kind)), lane = lanes.find((f) => SHIFT.test(f.name)) ?? lanes.find((f) => PLACE.test(f.name) && f.kind !== 'text')
+  const someone = own.find((f) => f !== lane && canBeInCell(f) && (f.kind === 'person' || SOMEONE.test(f.name) && ['text', 'select', 'link'].includes(f.kind)))
+  if (day && lane && someone) return { rows: [lane.name], column: day.name, cells: [someone.name], every: 'day', span: 'week', blocks: true }
+  const numbers = own.filter((f) => f.kind === 'number' && !f.readonly), plan = numbers.find((f) => PLANNED.test(f.name))
+  const main = plan && numbers.find((f) => f !== plan && isMoney(f)) ? [plan, numbers.find((f) => f !== plan && isMoney(f))!] : [numbers.find(isTotal) ?? numbers.find(isMoney) ?? numbers[0]].flatMap((f) => f ?? [])
+  const dated = day && day.kind === 'date' ? day : undefined
+  // 沒有數字的（規格比較），最後一欄多半就是內容。
+  const cells = main.length ? main : own.filter((f) => f !== dated && !f.readonly && canBeInCell(f) && ['select', 'date', 'checkbox', 'text', 'longtext'].includes(f.kind) && !/備註|說明/.test(f.name)).slice(-1)
+  const free = lanes.filter((f) => !cells.includes(f)), short = free.filter((f) => f.kind === 'select' && f.options!.length <= 12)
+  // 有日期就把時間橫著排；沒有的話，選項少的橫著排，名單長的直著排。
+  const column = dated ?? (short.length === free.length ? short[1] : short[0]) ?? free[1], row = (dated ? free.toSorted((a, b) => rankAxis(a, table) - rankAxis(b, table)) : free).find((f) => f !== column)
+  if (!column || !row || !cells.length) return null
+  return { rows: [row.name], column: column.name, cells: cells.map((f) => f.name), ...(isDate(column) && { every: 'month' as const }), ...(cells.some(canSum) && { sums: true }) }
+}
+/** 名單與選項最適合當列；每筆都不同的名稱排最後。 */
+const rankAxis = (f: Field, table: Pick<Table, 'labelField'>) => (f.name === table.labelField ? 9 : 0) + (f.kind === 'link' ? 0 : f.kind === 'person' ? 1 : f.kind === 'text' ? 2 : 3) + (/狀態|進度|階段/.test(f.name) ? 4 : 0)
 
 /** 事先就知道的日子，不是做完那天才填的。 */
 const AHEAD = /預計|預定|應|截止|到期|期限|下次|計[畫劃]/

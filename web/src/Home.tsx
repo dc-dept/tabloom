@@ -16,7 +16,8 @@ const day = new Intl.DateTimeFormat('zh-TW', { month: 'long', day: 'numeric', we
 const TABLES = 6
 
 /** 一打開就看到的：要做的事、常用的表、常問的問題和看過的資料。都是照本人平常用的排，不用設定。 */
-export function Home({ adder, db, tables, opened, viewOf, duties, week, asking, replies, onReplies, voices, onVoices, onTable, onTodo, onPeople, onFind, onAsk, onTry, onSprout }: {
+export function Home({ adder, db, tables, opened, viewOf, duties, week, asking, replies, onReplies, voices, onVoices, onTable, onTodo, onPeople, onFind, onAsk, onTry, onSprout, practice }: {
+  /** 動手練習的入口；全部練完或不能建立表格的人沒有。 */ practice?: ReactNode
   /** 新增表格的選單。 */ adder?: ReactNode; db: string; tables: Table[]; /** 打開過的表，剛看過的在前面。 */ opened: Table[]; /** 這張表上次停在哪個畫面。 */ viewOf: (t: Table) => string | undefined
   onSprout: () => void; duties: Duty[]; /** 上週的整理，還沒看過才有。 */ week: string | null; /** 有幾個人申請使用；只有管理者看得到。 */ asking: number; onPeople: () => void
   /** 自己提的意見有幾則新回覆。 */ replies: number; onReplies: () => void; /** 還沒回覆的意見有幾則；只有系統管理員看得到。 */ voices: number; onVoices: () => void
@@ -73,6 +74,7 @@ export function Home({ adder, db, tables, opened, viewOf, duties, week, asking, 
         <HomeReaders db={db} />
         <Questions tables={tables} onAsk={onAsk} />
         <Shelf db={db} tables={tables} />
+        {practice}
         {onTry && <Tryouts onTry={onTry} />}
       </div>
     </section>

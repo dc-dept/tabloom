@@ -26,12 +26,12 @@ export function lastDue({ every, day, hour }: Pick<DeliveryPlan, 'every' | 'day'
 export class Deliveries {
   readonly #db: Db
   readonly #url: string
-  readonly #open: (database: string, user: string) => Promise<Target>
+  readonly #open: (database: string, user: string, /** 送到頻道的，還是草稿的表不能放進去。 */ shared: boolean) => Promise<Target>
   readonly #sender: Sender
   readonly #channels: Channels
   readonly #history: RowHistory
 
-  constructor(db: Db, url: string, open: (database: string, user: string) => Promise<Target>, sender: Sender, channels: Channels, history: RowHistory) {
+  constructor(db: Db, url: string, open: (database: string, user: string, shared: boolean) => Promise<Target>, sender: Sender, channels: Channels, history: RowHistory) {
     this.#db = db
     this.#url = url.replace(/\/+$/, '')
     this.#open = open
@@ -59,7 +59,7 @@ export class Deliveries {
   }
 
   async #message(database: string, user: string, view: string | null, plan: Pick<DeliveryPlan, 'span' | 'detail'>, clock: Clock, shared: boolean): Promise<Message | null> {
-    const target = await this.#open(database, user)
+    const target = await this.#open(database, user, shared)
     const options = { clock, span: plan.span ?? undefined, detail: plan.detail, shared, home: `${this.#url}/#${database}` }
     return view === null ? weekDigest(target, this.#history, this.#db, { database, user }, options) : reportDigest(target, view, options)
   }

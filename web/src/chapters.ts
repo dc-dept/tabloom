@@ -133,6 +133,7 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
       kind('gallery', '圖庫', '圖庫：看照片找東西', '一筆一張卡片，適合設備、產品和樣品。'),
       kind('chart', '圖表', '圖表：看多少和變化', '長條、折線、圓餅或對照表。按一下圖上的某一塊，就列出是哪些資料。'),
       kind('overview', '報告', '報告：數字、圖和清單放一頁', '設定一次，之後打開都是最新的。可以印成 PDF，也能定時送到 Teams 或 email。'),
+      kind('wide', '寬表', '寬表：像 Excel 那樣填', '月份或日期橫著排，直接在格子裡打字；也能排成一塊一塊的排班格，拖一下就換班。'),
       kind('across', '跨表畫面', '跨表畫面：好幾張表合著看', '沿著關聯挑欄位，好幾層也可以，不會另外存一份。'),
       kind('form', '表單', '表單：請同事自己填', '挑好要問哪些問題，把連結傳出去。也能依前面的答案決定要不要問。'),
     ]
@@ -194,7 +195,7 @@ const ROW = ['.cards .card || .grid tbody button[aria-label^="打開「"] || .gr
 /** 手機上已經有別的畫面時，要先打開清單才按得到「＋」。 */
 const ADD_VIEW = ['[data-guide=views]', '?.popover.menu button::＋ 圖表']
 const INVITE = ['.side-foot button::邀請同事'], DATABASE = ['[aria-label=資料庫選項]'], ACCOUNT = ['.side-menu[data-use=account] > button']
-const SHOWN: Partial<Record<ViewKind, string[]>> = { kanban: ['.kanban'], calendar: ['.calendar'], timeline: ['.timeline'], gallery: ['.gallery'], chart: ['.chart-page', '.chart'], overview: ['.overview'], across: ['.across'], form: ['.form-page'] }
+const SHOWN: Partial<Record<ViewKind, string[]>> = { wide: ['.wide-page'], kanban: ['.kanban'], calendar: ['.calendar'], timeline: ['.timeline'], gallery: ['.gallery'], chart: ['.chart-page', '.chart'], overview: ['.overview'], across: ['.across'], form: ['.form-page'] }
 /** 欄位名稱上的選單。 */
 const head = (f: Field | undefined) => `th[data-field=${JSON.stringify(f?.name ?? '')}] > button[aria-haspopup=menu]`
 /** 手機上直接是按鈕，電腦上收在同一顆裡。 */

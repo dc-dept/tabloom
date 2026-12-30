@@ -156,7 +156,7 @@ test('查詢的條件、合計與分頁', async () => {
   expect(await wrong({ field: '狀態', op: 'is', value: '已完成' })).toBe('「狀態」沒有「已完成」這個選項。有的選項：處理中、完成。')
   expect(await wrong({ field: '數量', op: 'gte' })).toBe('「數量」的條件 gte 要有 value。')
   expect(await wrong({ field: '數量', op: 'contains', value: '1' })).toContain('不能用 contains，可以用：is')
-  expect(await wrong({ field: '顏色', op: 'is', value: '1' })).toContain('沒有「顏色」這個欄位。有的欄位：id、品名')
+  expect(await wrong({ field: '顏色', op: 'is', value: '1' })).toContain('沒有「顏色」這個欄位，或沒有開放給你看。有的欄位：id、品名')
   expect(await wrong({ field: '日期', op: 'gte', value: '明天以後' })).toBe('「日期」要和日期比，「明天以後」不是正確的日期，請寫成 YYYY-MM-DD。')
   expect(await wrong({ field: '日期', op: 'lte', value: '2026-11-31' })).toContain('「2026-11-31」不是正確的日期')
   expect(await wrong({ field: '數量', op: 'gt', value: '很多' })).toContain('「很多」不是數字')
@@ -357,7 +357,7 @@ test('OpenAPI 說明不需要金鑰，也不透露有哪些表格', async () => 
   const { status, body } = await call('GET', '/api/v1/openapi.json', undefined, {})
   expect(status).toBe(200)
   expect(body.servers).toEqual([{ url: 'http://localhost:3000/api/v1' }])
-  expect(Object.keys(body.paths)).toEqual(['/tables', '/tables/{table}/query', '/tables/{table}/rows/{id}'])
+  expect(Object.keys(body.paths)).toEqual(['/tables', '/tables/{table}/query', '/tables/{table}/rows/{id}', '/answers/check'])
   expect(JSON.stringify(body)).not.toContain('訂單')
   // 有些平台不接受好幾種 type 與自由取名的參數。
   const { requestBody } = body.paths['/tables/{table}/query'].post
@@ -386,7 +386,7 @@ test.each(['auto', 'legacy'] as const)('AI 助理用 MCP 連線（%s）', async 
   const { client, sent } = await connect(await newKey('訂單', '客戶'), mode)
   expect(sent[0]).toBe(mode === 'auto' ? 'server/discover' : 'initialize')
   expect(sent.includes('initialize')).toBe(mode === 'legacy')
-  expect((await client.listTools()).tools.map((t) => [t.name, t.annotations?.readOnlyHint])).toEqual([['list_tables', true], ['query_table', true], ['get_row', true]])
+  expect((await client.listTools()).tools.map((t) => [t.name, t.annotations?.readOnlyHint])).toEqual([['list_tables', true], ['query_table', true], ['get_row', true], ['check_answer', true]])
 
   const found = await client.callTool({ name: 'query_table', arguments: { table: '訂單', filters: [{ field: '數量', op: 'lt', value: 10 }], fields: ['品名'] } })
   expect(found.structuredContent).toMatchObject({ total: 1, rows: [{ id: '1', values: { 品名: '螢幕' } }] })

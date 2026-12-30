@@ -60,7 +60,7 @@ export interface Order extends OrderInput { id: string; at: string; email: strin
 export interface Orders { auto: boolean; orders: Order[] }
 
 /** 一打開就問負責人的事。 */
-export interface Asked { id: string; name: string; /** take 是負責人的帳號停用了，問代理人要不要接手。 */ question: Question | 'take'; /** 從什麼時候開始沒有人用。 */ since: string; manager: string }
+export interface Asked { id: string; name: string; /** take 是負責人的帳號停用了，問代理人要不要接手；stuck 是沒有代理人，請系統管理員處理。 */ question: Question | 'take' | 'stuck'; /** 從什麼時候開始沒有人用。 */ since: string; manager: string }
 
 /** 每位成員都看得到的部分，加上負責人才有的。 */
 export interface About extends AboutInput {
@@ -102,7 +102,7 @@ export interface About extends AboutInput {
   }
 }
 
-export type RiskCode = 'down' | 'ownerGone' | 'noDeputy' | 'noAbout' | 'question' | 'superuser' | 'leavers' | 'staleKeys' | 'secretOut' | 'outside' | 'exports' | 'connections'
+export type RiskCode = 'down' | 'ownerGone' | 'noDeputy' | 'noAbout' | 'question' | 'superuser' | 'leavers' | 'staleKeys' | 'secretOut' | 'outside' | 'exports' | 'connections' | 'drafts'
 /** n 是幾個；at 是從什麼時候；text 是補充。 */
 export interface Risk { code: RiskCode; n?: number; at?: string; text?: string }
 /** 會用不了或沒有人能處理的，排在前面。 */
@@ -153,6 +153,22 @@ export type SpeedKind = keyof typeof SPEED
 /** 毫秒；最後一格是更久的。 */
 export const BUCKETS = [100, 300, 1000, 3000, 10_000]
 
+/** 人數不到這麼多就不說，免得猜得出是誰。 */
+export const FEW = 5
+/** 改好的往回看幾天。 */
+export const FIX_DAYS = 30
+/** 幾張表、其中幾張最近確認過、幾張沒有負責人；範例與約定不用確認的不算。 */
+export interface Cared { all: number; sure: number; alone: number }
+/** 系統有沒有發揮作用：有人管、有人用、問題有解決。只有整體的數量。 */
+export interface Success {
+  /** 還沒檢查過時是 null。 */
+  care: Cared | null
+  /** 每週（從星期一開始）回來用的人數，最後一個是還沒過完的這週；null 是人太少，不說。 */
+  weeks: { week: string; people: number | null }[]
+  /** took 是改好的件數，分成一天內、三天內、七天內、更久；half 是一半的件在幾天內改好；waiting 是還沒處理的，oldest 是最久的等了幾天。 */
+  fixes: { took: number[]; half: number | null; waiting: number; oldest: number | null }
+}
+
 export interface Registry {
   databases: RegistryRow[]
   policy: Policy
@@ -162,7 +178,8 @@ export interface Registry {
   servers: { host: string; used: number; max: number; version: number }[]
   /** tabloom 自己的設定、修改紀錄與刪除的資料。 */
   settingsSize: number
-  people: { active: number; weekly: number; admins: number }
+  people: { active: number; admins: number }
+  success: Success
   backup: { /** 由誰備份：這台 VM、從畫面下載，或資料庫服務。 */ by: 'host' | 'screen' | 'service'; last: string | null; failed: boolean; drill: string | null }
   events: LifeEvent[]
 }

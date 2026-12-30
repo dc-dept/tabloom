@@ -111,7 +111,8 @@ test.each(TEMPLATES.map((t) => [t.name, t] as const))('%s：表格、範例、�
 
 test('範本不會有真的聯絡方式或網址', () => {
   const text = JSON.stringify(TEMPLATES)
-  for (const [at] of text.matchAll(/[\w.]+@[\w.]+|https?:\/\/[\w.]+/g)) expect(at).toMatch(/\.example$/)
+  // example.com 是保留給示範用的，點了會看到說明頁，不會是打不開。
+  for (const [at] of text.matchAll(/[\w.]+@[\w.]+|https?:\/\/[\w.]+/g)) expect(at).toMatch(/\.example$|^https:\/\/example\.com$/)
 })
 
 test('任何一天建立都不會撞到規則，範例的日期都是平日', async () => {

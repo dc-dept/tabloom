@@ -114,7 +114,7 @@ test('已經有看板、日曆、報告這些畫面時，直接打開來看', { 
     await page.locator('.help-button:visible').click()
     await page.getByText('分章節看每個功能').click()
     await page.getByRole('button', { name: /^6\. 換個樣子看/ }).click()
-    expect((await walk(page, `views-${phone ? 'phone' : 'desk'}`, true))[CHAPTERS.views]).toHaveLength(10)
+    expect((await walk(page, `views-${phone ? 'phone' : 'desk'}`, true))[CHAPTERS.views]).toHaveLength(11)
     await page.locator('.home').waitFor()
   }
 })

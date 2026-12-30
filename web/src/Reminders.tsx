@@ -104,7 +104,7 @@ export function useDuties(api: DatabaseApi | null, contents: DatabaseContents | 
   }, {}, undefined, api)
   useEffect(() => () => clearTimeout(counting.current), [])
 
-  const toCheck = tables.filter((t) => t.check?.mine && canKeep(t) && isStale(t))
+  const toCheck = tables.filter((t) => !t.draft && t.check?.mine && canKeep(t) && isStale(t))
   // 三種通知分開存，可以一起當作看過；編號前面加上「plan 」「watch 」，才不會混在一起。
   const watchKey = (n: WatchNews) => `watch ${n.id}`
   const saw = (keys: string[]) => {

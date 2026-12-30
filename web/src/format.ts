@@ -111,10 +111,15 @@ export const fromLocalInput = (s: string) => {
   return s && !Number.isNaN(d.getTime()) ? d.toISOString() : ''
 }
 
+/** 「操作說明書 https://…」：網址前面寫的是名稱，畫面上只顯示名稱，網址不佔位子。存的還是一般文字，匯出和串接都看得懂。 */
+export function namedLink(field: Field, v: CellValue | undefined): { name: string; url: string } | null {
+  const m = field.kind === 'text' && typeof v === 'string' ? /^([^\n]{1,60}?)[ \t\u3000]+(https?:\/\/\S+)$/i.exec(v.trim()) : null
+  return m && !/https?:\/\//i.test(m[1]!) ? { name: m[1]!, url: m[2]! } : null
+}
 /** 整格是網址、Email 或電話時，回傳可以打開的連結。 */
 export function linkOf(field: Field, v: CellValue | undefined): string | null {
   if (field.kind !== 'text' && field.kind !== 'longtext' || typeof v !== 'string') return null
-  const t = v.trim()
+  const t = namedLink(field, v)?.url ?? v.trim()
   if (/^(https?:\/\/|www\.)[^\s]+$/i.test(t)) return /^www\./i.test(t) ? `https://${t}` : t
   // 編號也常是一串數字，欄位名稱說是電話才算。
   if (/電話|手機|行動/.test(field.name) && /^\+?[\d\s()-]{7,}$/.test(t)) return `tel:${t.replace(/[^\d+]/g, '')}`

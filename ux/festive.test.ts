@@ -6,7 +6,7 @@ let browser: Browser, world: Awaited<ReturnType<typeof newWorld>>
 beforeAll(async () => { browser = await launch(); world = await newWorld() }, 60_000)
 afterAll(async () => { await browser?.close(); await world?.close() }, 60_000)
 
-const DAYS: [string, string | null][] = [['2026-12-25', 'christmas'], ['2026-12-31', 'newyear'], ['2027-02-06', 'spring'], ['2027-02-20', 'lantern'], ['2027-03-10', null], ['2027-06-09', 'dragon'], ['2027-09-15', 'moon'], ['2027-10-31', 'halloween']]
+const DAYS: [string, string | null][] = [['2026-12-22', 'solstice'], ['2028-02-04', 'budding'], ['2026-12-25', 'christmas'], ['2026-12-31', 'newyear'], ['2027-02-06', 'spring'], ['2027-02-20', 'lantern'], ['2027-03-10', null], ['2027-06-09', 'dragon'], ['2027-09-15', 'moon'], ['2027-10-31', 'halloween']]
 
 test.each([['電腦', false], ['手機', true]] as const)('%s：首頁跟著日子換上節慶的圖，平常沒有，也不蓋到別的東西', { timeout: 90_000 }, async (device, phone) => {
   const page = await world.open(browser, { phone, home: true })

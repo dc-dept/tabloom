@@ -89,7 +89,7 @@ export function useHistory(db: string, table: string) {
       await api.reconnect(table, change.link)
       return { rows: [], undo: null, skipped: 0, undone: changeText(change) }
     }
-    const result = await api.change(table, { ...change, revive: true })
+    const result = await api.change(table, { ...change, revive: true, back: true })
     push(to, result.undo)
     render((n) => n + 1)
     return { ...result, undone: from === s.undo ? changeText(change) : '' }

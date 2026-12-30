@@ -10,7 +10,7 @@ const day = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium' })
 /** 同一年的不寫年，標題那一排才放得下。 */
 const when = (at: string) => { const d = new Date(at); return d.getFullYear() === new Date().getFullYear() ? `${d.getMonth() + 1}月${d.getDate()}日` : day.format(d) }
 /** 昨天半夜改的是「昨天」，不是「今天」。 */
-const since = (at: string) => { const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000); return days <= 0 ? '今天' : days === 1 ? '昨天' : days < 60 ? `${days} 天前` : ago(at) }
+export const since = (at: string) => { const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000); return days <= 0 ? '今天' : days === 1 ? '昨天' : days < 60 ? `${days} 天前` : ago(at) }
 const short = (email: string) => email.split('@')[0]!
 
 /** 上次確認到現在有沒有超過約定的時間；還沒確認過也算。 */
@@ -58,13 +58,13 @@ export function CheckedOn({ table, version, onEdit }: { table: Table; version: n
   const stale = isStale(table)
   const text = (
     <>
-      <span>{care.mine ? '你' : `${short(care.who)} `}負責</span>
+      {care.left === 'nobody' ? <span>負責人的帳號停用了</span> : <span>{care.left && '先由'}{care.mine ? '你' : `${short(care.who)} `}負責</span>}
       {care.at && <span>{since(care.at)}{care.outside && '在這裡'}更新</span>}
       {check && check.every !== NEVER && (!check.by ? stale && <span>還沒確認過內容</span>
         : stale ? <span>上次確認是 {when(check.at!)}，可能不是最新的</span> : <span>✓ {when(check.at!)}{check.by === care.who ? '' : ` ${short(check.by)}`} 確認過</span>)}
     </>
   )
-  const more = [`由 ${care.who} 負責`, care.at && `最後一次修改：${day.format(new Date(care.at))}`, care.outside && '其他程式直接寫入的不算在內', check && check.every !== NEVER && `${CHECK_EVERY[check.every]}確認一次`].filter(Boolean).join('\n')
+  const more = [care.left === 'keeper' ? `原本負責的人離開了，先由 ${care.who} 負責` : `由 ${care.who} 負責`, care.at && `最後一次修改：${day.format(new Date(care.at))}`, care.outside && '其他程式直接寫入的不算在內', check && check.every !== NEVER && `${CHECK_EVERY[check.every]}確認一次`].filter(Boolean).join('\n')
   return onEdit
     ? <button type="button" className="checked-on" data-stale={stale} title={`${more}\n按一下可以換人負責、改多久確認一次`} onClick={onEdit}>{text}</button>
     : <span className="checked-on" data-stale={stale} title={more}>{text}</span>

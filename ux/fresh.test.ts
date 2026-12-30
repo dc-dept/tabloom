@@ -158,3 +158,46 @@ test('自己改的不會說有新的內容；同事改的才會', { timeout: 60_
     await world.close()
   }
 })
+
+test('正在讀新內容時自己改好了一格：讀到的是改之前的，不會蓋回去', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(8000)
+    const colleague = await page.context().newPage()
+    await colleague.goto(page.url())
+    await page.bringToFront()
+    await page.locator('.sidebar').getByText('工作', { exact: true }).click()
+    await page.locator('.grid [data-cell="0-0"]').waitFor()
+    await page.waitForTimeout(500)
+    const { rows } = await send(colleague, 'query', { match: 'all', filters: [], sorts: [], search: '', limit: 100, offset: 0 })
+    const field = Object.keys(rows[0].values).find((f) => f !== 'id' && typeof rows[0].values[f] === 'string')!
+
+    // 伺服器已經查好同事改完的整張表，但回覆還在路上。
+    await page.evaluate(() => {
+      const w = window as unknown as { release: () => void; caught?: boolean }, real = window.fetch
+      const released = new Promise<void>((done) => { w.release = done })
+      window.fetch = async (...args) => {
+        const mine = !w.caught && String(args[0]).endsWith('/query') && JSON.parse(String(args[1]!.body)).limit >= 50
+        const response = await real(...args)
+        if (mine && !w.caught) { w.caught = true; await released }
+        return response
+      }
+    })
+    await page.locator('.grid [data-cell="0-0"]').click()
+    await send(colleague, 'changes', { update: [{ id: rows[1].id, values: { [field]: '同事改的' } }] })
+    await page.waitForFunction(() => (window as unknown as { caught?: boolean }).caught)
+    await page.keyboard.press('Enter'); await page.keyboard.press('Control+a'); await page.keyboard.insertText('我剛改的')
+    const saved = page.waitForResponse((r) => r.url().endsWith('/changes'))
+    await page.keyboard.press('Enter')
+    await saved
+    await page.waitForTimeout(300)
+    await page.evaluate(() => (window as unknown as { release: () => void }).release())
+    await page.waitForTimeout(500)
+    await page.locator('.grid').getByText('同事改的').waitFor()
+    expect(await page.locator('.grid [data-cell="0-0"]').innerText()).toContain('我剛改的')
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})

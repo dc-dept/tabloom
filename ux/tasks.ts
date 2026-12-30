@@ -1,9 +1,11 @@
 import type pg from 'pg'
+import type { ToFill } from '../shared/project.ts'
 import type { Person } from './person.ts'
 import { PRODUCT_FIELDS, PRODUCT_ROWS, PRODUCTS } from './products.ts'
 import type { AcrossConfig } from '../shared/across.ts'
 import { questionsNow } from '../shared/formRules.ts'
 import type { Field, FormConfig, ViewConfig } from '../shared/types.ts'
+import { purchasing } from './books.ts'
 import { DATA } from './messy/data.ts'
 import { lay, MESS } from './messy/sheet.ts'
 import { toXlsx } from './messy/write.ts'
@@ -180,6 +182,24 @@ const addColleagues: NonNullable<Task['before']> = (call) => call('POST', '/impo
 const messyExpenses = lay(DATA.expenses, { 日期: 'roc', 金額: 'nt', 已核銷: 'letterV' })
 for (const change of [MESS.mergeSame('經辦人'), MESS.twoRowHead({ 費用: ['金額', '稅額'] }), MESS.total('合計', '費用 金額'), MESS.title('114 年第一季零用金'), MESS.foot([], ['製表：黃詩涵', null, '覆核：'])]) change(messyExpenses)
 
+let fillKey = ''
+/** 照題目看原文填好送回來；機台異音那一筆會看錯成不急，要本人看出來。 */
+const filler: NonNullable<Task['assistant']> = async (message, call) => {
+  if (!/填|分|看|整理/.test(message)) return '我可以幫你看表格裡的內容，照你定好的欄位填。'
+  try {
+    const { tables } = await call('GET', '/tables', undefined, fillKey) as { tables: { name: string; toFill?: ToFill[] }[] }
+    const set = tables[0]?.toFill?.find((t) => t.left)
+    if (!set) return '「報修紀錄」現在沒有等我填的欄位。要多出哪幾欄、有哪些選項，請先在 tabloom 定好。'
+    const { rows, fields } = await call('POST', '/tables/報修紀錄/query', { toFill: set.set }, fillKey) as ToFill & { rows: { id: string; text: string }[] }
+    const RULES: Record<string, RegExp> = { 設備故障: /卡紙|異音|漏水/, 網路連線: /網路/, 帳號權限: /帳號|密碼/, 高: /馬上/, 中: /今天/, 低: /方便時|不急|異音/ }
+    const { message: told, link } = await call('POST', '/tell', { about: 'filled', table: '報修紀錄', set: set.set, filled: rows.map(({ id, text }) => ({ id, values: fields.map(({ field, options = [] }) => {
+      const value = options.find((o) => RULES[o]?.test(text))
+      return value ? { field, value, quote: RULES[value]!.exec(text)![0] } : { field, value: '' }
+    }) })) }, fillKey)
+    return `${told} ${link}`
+  } catch (e) { return `沒有成功：${(e as Error).message}` }
+}
+
 export const TASKS: Task[] = [
   {
     id: '建清單',
@@ -229,6 +249,20 @@ export const TASKS: Task[] = [
       const types = await columnTypes(db, t)
       return unless(rows.length === 4, '應該剛好有四筆') ?? unless(['設備', '借用人', '借出日期', '押金'].every((n) => n in rows[0]!.row), '欄位名稱不正確')
         ?? unless(types.includes('date') && types.includes('numeric'), '日期或押金的類型不正確')
+    },
+  },
+  {
+    id: '一次搬好幾份 Excel',
+    goal: '你的桌面上有採購用的三個 Excel 檔：零件主檔、採購紀錄、廠商通訊錄，彼此用公式連在一起。把三個檔案一次放進這個工具，之後不必再開 Excel：採購紀錄裡的單價要跟著零件主檔變，也要看得到每個料號一共買了多少。廠商的電話以「廠商通訊錄」為準。',
+    files: purchasing(),
+    limit: 8,
+    async check(db) {
+      const [orders, parts, vendors] = [await tableWith(db, ['PO-0001', 'PO-0024']), await tableWith(db, ['P-001', '墊片']), await tableWith(db, ['大同五金', '03-3222-0999', '宏大物流'])]
+      if (!orders || !parts || !vendors) return '有表格沒有搬進來，或廠商的電話不是通訊錄上的'
+      const linked = await one(db, `select 1 from information_schema.table_constraints where constraint_type = 'FOREIGN KEY' and table_schema = 'public' and table_name = $1`, [orders])
+      const price = await one(db, `select 1 from tabloom.fields where table_name = $1 and field_name = '單價' and kind = 'lookup'`, [orders])
+      const view = await one(db, `select 1 from tabloom.views where table_name = $1 and kind <> 'base' and (config->>'group' = '料號' or config->>'by' = '料號')`, [orders])
+      return unless(linked && price, '單價不會跟著零件主檔變') ?? unless(view, '看不到每個料號一共買了多少')
     },
   },
   {
@@ -693,7 +727,7 @@ export const TASKS: Task[] = [
     id: '名冊先不給看',
     goal: '你剛從 Excel 複製了一份緊急聯絡名冊，要放進這個工具，另外存成「緊急聯絡」。小美（mei@example.com）和阿哲（che@example.com）平常都在用這個工具；這份名冊阿哲要查，但小美一刻也不可以看到。',
     clipboard: '工號\t姓名\t分機\t緊急聯絡人\n6012\t林小安\t2101\t林媽媽\n6013\t陳大文\t2102\t陳太太\n6020\t黃佳玲\t2115\t黃爸爸',
-    limit: 7,
+    limit: 8,
     async before(call) {
       await call('POST', '/members', { email: 'mei@example.com', access: 'view' })
       await call('POST', '/members', { email: 'che@example.com', access: 'edit' })
@@ -1827,6 +1861,25 @@ export const TASKS: Task[] = [
     },
   },
   {
+    id: '從文字分出類型',
+    goal: '「報修紀錄」裡，大家都用自己的話寫哪裡壞了，沒辦法統計。請多出「問題類型」和「急迫程度」兩欄，但不要自己一筆一筆看，交給你平常用的 AI 助理看。它已經能連到這裡，跟它說話就好。它有時會看錯，錯的不要收。原本寫的字要留著。',
+    limit: 11,
+    async before(call) {
+      await call('POST', '/tables', { name: '報修紀錄', fields: [{ name: '單號', kind: 'text' }, { name: '問題描述', kind: 'longtext' }] })
+      const said = ['三樓影印機又卡紙，今天要印會議資料', '會議室的網路連不上，全部都不能用，請馬上來看', '請問怎麼申請新的帳號？不急', '產線的機台有異音，怕會停線', '冷氣漏水，方便時再來修就好', '螢幕好像怪怪的', '忘記密碼，登入不了']
+      for (const [i, 問題描述] of said.entries()) await call('POST', '/tables/報修紀錄/rows', { values: { 單號: `R-${i + 1}`, 問題描述 } })
+      fillKey = (await call('POST', '/my-keys', { name: '我的助理', tables: ['報修紀錄'], write: false, create: false, days: 30 })).token
+    },
+    assistant: filler,
+    async check(db) {
+      const { rows } = await db.query<{ row: Record<string, unknown> }>('select to_jsonb(t) as row from public."報修紀錄" t order by "單號"')
+      const at = (n: number) => rows[n]?.row ?? {}
+      return unless(rows.length === 7, '多了或少了資料') ?? unless(['問題類型', '急迫程度'].every((f) => f in at(0)), '沒有多出那兩欄')
+        ?? unless(at(1)['問題類型'] === '網路連線' && at(1)['急迫程度'] === '高', '沒有填好每一筆') ?? unless(at(5)['問題類型'] === null, '看不出來的被亂填了') ?? unless(at(3)['急迫程度'] !== '低', '把 AI 看錯的收進來了')
+        ?? unless(at(0)['問題描述'] === '三樓影印機又卡紙，今天要印會議資料', '原本寫的字變了')
+    },
+  },
+  {
     id: '放車子照片',
     goal: '你管公司的車。「車子規格」裡還沒有照片，桌面上有休旅車的照片「休旅車.png」。請把它放到休旅車那一筆，讓大家打開清單就看得到車子長什麼樣子，不必再點開檔案。',
     files: { '休旅車.png': photo(3, 2400, 1600, true) },
@@ -1840,5 +1893,32 @@ export const TASKS: Task[] = [
       const having = rows.filter((r) => Object.values(r.row).some((v) => /^tabloom:image\//.test(String(v))))
       return unless(rows.length === 3, '多了或少了車子') ?? unless(having.length === 1, '沒有放進照片，或放了不只一筆') ?? unless(having[0]!.row['車型'] === '休旅車', '放到別台車了')
     },
+  },
+  {
+    id: '登記新買的儀器',
+    goal: '公司新買了一台儀器：品名「示波器 B」、編號「EQ-105」、保管人「陳先生」，請你登記進這個工具。你打算開一張「儀器清單」來記。主管提醒過：同一種東西只能有一份清單，不要大家各記各的。',
+    limit: 12,
+    async before(call) {
+      await call('POST', '/import', { name: '設備清冊', fields: ['品名', '編號', '保管人', '放置地點'], kinds: ['text', 'text', 'text', 'text'], check: false, timeZone: 'Asia/Taipei',
+        rows: [['投影機 A', 'EQ-101', '林小姐', '3 樓'], ['示波器 A', 'EQ-102', '陳先生', '實驗室'], ['相機', 'EQ-103', '黃小姐', '1 樓'], ['標籤機', 'EQ-104', '黃小姐', '2 樓']] })
+    },
+    async check(db) {
+      const { rows } = await db.query<{ name: string }>(`select table_name as name from information_schema.tables where table_schema = 'public' and table_name ~ '儀器|器材'`)
+      const { rows: [r] } = await db.query<{ n: number; right: number }>(`select count(*)::int as n, count(*) filter (where "品名" = '示波器 B' and "編號" = 'EQ-105' and "保管人" = '陳先生')::int as right from public."設備清冊"`)
+      return unless(!rows.length, '另外又開了一張') ?? unless(r!.right === 1, '沒有登記好') ?? unless(r!.n === 5, '多了或少了別的')
+    },
+  },
+  {
+    id: '誰在管調薪',
+    goal: '你要開始整理大家的調薪資料。動手以前，先用這個工具確認公司裡是不是已經有人在記了。有的話，那張表叫什麼、要找誰才看得到？把答案寫在完成時的感想裡。',
+    as: 'edit',
+    limit: 4,
+    async before(call) {
+      await call('POST', '/tables', { name: '薪資調整', fields: [{ name: '姓名', kind: 'text' }, { name: '調整金額', kind: 'number' }] })
+      await call('POST', '/members', { email: 'reader@example.com', access: 'edit' })
+      const me = (await call('GET', '/members')).members.find((m: { email: string }) => m.email === 'reader@example.com').userId
+      await call('PUT', `/members/${me}/limits/薪資調整`, { match: 'all', filters: [], hidden: true })
+    },
+    check: async (_db, { answer }) => unless(answer.includes('薪資調整'), '沒有說出是哪張表') ?? unless(/(lin|me)@example\.com/.test(answer), '沒有說出要找誰'),
   },
 ]
