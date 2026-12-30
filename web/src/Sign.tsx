@@ -48,7 +48,7 @@ export function SignDialog({ table, tables, onClose, onDone }: { table: Table; t
           {SIGNS.filter((s) => !s.instead || others.length > 0).map((s) => <button key={s.name} type="button" aria-pressed={text === s.text} onClick={() => { setText(s.text); setMoved(!!s.instead) }}>{s.name}</button>)}
         </div>
         {moved && <label>改看哪一張<select required value={instead} onChange={(e) => setInstead(e.target.value)}><option value="">選一張表</option>{others.map((t) => <option key={t.name}>{t.name}</option>)}</select></label>}
-        <label>貼到哪一天<input type="date" required min={after(0)} max={after(SIGN_DAYS - 1)} value={until} onChange={(e) => setUntil(e.target.value)} /></label>
+        <label>貼到哪一天（過了自動拿掉）<input type="date" required min={after(0)} max={after(SIGN_DAYS - 1)} value={until} onChange={(e) => setUntil(e.target.value)} /></label>
         <div className="sign-picks" role="group" aria-label="貼多久">
           {([['今天', 0], ['3 天', 3], ['1 週', 7], ['2 週', 14], ['1 個月', 30]] as const).map(([name, days]) => <button key={name} type="button" aria-pressed={until === after(days)} onClick={() => setUntil(after(days))}>{name}</button>)}
         </div>
