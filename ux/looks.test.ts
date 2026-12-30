@@ -21,7 +21,7 @@ beforeAll(async () => {
 }, 60_000)
 afterAll(async () => { await browser?.close(); await world?.close() }, 60_000)
 
-test.each([['電腦', false], ['手機', true]] as const)('%s：功能放在一起時，沒有東西被切掉、超出方塊或印出選單', { timeout: 90_000 }, async (device, phone) => {
+test.each([['電腦', false], ['寬螢幕', 'wide'], ['手機', true]] as const)('%s：功能放在一起時，沒有東西被切掉、超出方塊或印出選單', { timeout: 90_000 }, async (device, phone) => {
   const wrong: Record<string, string[]> = {}
   await walk(world, browser, phone, async (name, found, page) => {
     const screen = `${device} ${name}`, fresh = found.filter((f) => !KNOWN[screen]?.includes(f))

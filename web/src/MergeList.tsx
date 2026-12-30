@@ -37,6 +37,8 @@ export function MergeList({ table, match, merge, cell, skip, onSkip }: { table: 
   const rank = (c: (typeof changes)[number]) => (apart.has(c.at) ? 2 : off.has(c) ? 1 : 0)
   const listed = changes.filter((c) => (only === null || c.fields.includes(only)) && has(c.at, rowTitle(table, c.row), ...c.fields.map((f) => display(field(f), c.row))))
     .toSorted((a, b) => rank(b) - rank(a))
+  // 只改到一兩個短的欄位時，每一筆的同一欄對齊，一眼就看得出哪一筆不對勁。
+  const lined = (touched.length <= 2 && (!match || match === table.labelField) && touched.every((t) => !['longtext', 'image', 'file', 'multi'].includes(field(t.field).kind))) || undefined
   const added = fresh.filter((at) => has(at))
   const toggle = (at: number) => onSkip(skip.includes(at) ? skip.filter((x) => x !== at) : [...skip, at])
   const pick = (at: number, name: string) => <input type="checkbox" aria-label={`放進「${name}」`} checked={!skip.includes(at)} onChange={() => toggle(at)} />
@@ -52,16 +54,16 @@ export function MergeList({ table, match, merge, cell, skip, onSkip }: { table: 
         <div className="inline"><button type="button" onClick={() => onSkip(doubts.every((d) => !skip.includes(d.at)) ? [...skip, ...doubts.map((d) => d.at)] : skip.filter((at) => !apart.has(at)))}>{doubts.every((d) => !skip.includes(d.at)) ? '這幾筆都先不更新' : '都是同一筆，全部更新'}</button></div></div>}
       {off.size > 0 && <p className="notice warn" role="status"><strong>有 {off.size.toLocaleString()} 筆和原本差很多</strong>，可能是檔案打錯。</p>}
       {changes.length > 0 && <section aria-label="會更新的">
-        <h3>會更新的 {merge.updated.toLocaleString()} 筆 <small>不要改的不勾</small></h3>
-        {touched.length > 1 && <p className="merge-fields"><span>只看改到：</span>
+        <h3>會更新的 {merge.updated.toLocaleString()} 筆 <small>取消勾選就不更新</small></h3>
+        {touched.length > 1 && changes.length > 5 && <p className="merge-fields"><span>只看改到：</span>
           {touched.map((t) => <button type="button" key={t.field} aria-pressed={only === t.field} onClick={() => setOnly(only === t.field ? null : t.field)}>{t.field} {t.count.toLocaleString()}</button>)}
         </p>}
-        <ul>{shown(listed).map((c) => {
+        <ul data-lined={lined}>{shown(listed).map((c) => {
           const { at, row, fields } = c
           const name = rowTitle(table, row)
-          return <li key={at} data-off={skip.includes(at)}><label>{pick(at, name)}<span><strong>{name}</strong>{match && match !== table.labelField && <span className="edit key">{cell(at, match)}</span>}{fields.map((f) => {
+          return <li key={at} data-off={skip.includes(at)} data-far={off.has(c) || undefined}><label>{pick(at, name)}<span><strong>{name}</strong>{match && match !== table.labelField && <span className="edit key">{cell(at, match)}</span>}{fields.map((f) => {
             const old = display(field(f), row)
-            return <span key={f} className="edit">{f} {pictureOf(field(f), row.values[f]) ? <del><Thumb value={pictureOf(field(f), row.values[f])!} title={f} /></del> : old ? <del>{old}</del> : <small>原本空白</small>} → <b data-odd={strange(c, f)}><TextOrPicture text={read(at, f)} title={f} /></b>{strange(c, f) && <span className="odd"> 差很多</span>}</span>
+            return <span key={f} className="edit" style={lined ? { gridColumn: 2 + touched.findIndex((t) => t.field === f) } : undefined}>{f} {pictureOf(field(f), row.values[f]) ? <del><Thumb value={pictureOf(field(f), row.values[f])!} title={f} /></del> : old ? <del>{old}</del> : <small>原本空白</small>} → <b data-odd={strange(c, f)}><TextOrPicture text={read(at, f)} title={f} /></b>{strange(c, f) && <span className="odd"> 差很多</span>}</span>
           })}</span></label></li>
         })}</ul>
         {rest(listed.length)}

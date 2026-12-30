@@ -84,6 +84,7 @@ export function useRows(table: Table, { config, search, version }: LayoutQuery, 
   const api = useApi()
   const [page, setPage] = useState<RowPage | null>(null)
   const [error, setError] = useState('')
+  const [got, setGot] = useState('')
   const again = useContext(Again)
   const { match, filters, sorts } = config
   const key = JSON.stringify({ match, filters, sorts, search, within, picks, totals, limit, offset: 0 })
@@ -91,11 +92,11 @@ export function useRows(table: Table, { config, search, version }: LayoutQuery, 
     if (!within) return setPage(null)
     const abort = new AbortController()
     api.query(table.name, JSON.parse(key), abort.signal).then(
-      (p) => { setPage(p); setError('') },
+      (p) => { setPage(p); setGot(key); setError('') },
       (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
     return () => abort.abort()
   }, [api, table, key, version, again])
   /** 現在就再讀一次，存之前確認同事有沒有剛改過。 */
   const read = () => api.query(table.name, JSON.parse(key))
-  return { page, setPage, error, read }
+  return { page, setPage, error, read, /** 手上的資料就是現在要的那一份，不是換條件之前的。 */ fresh: got === key }
 }

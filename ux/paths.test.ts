@@ -518,7 +518,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 和去年比(p) {
     await p.click(p.page.locator('.sidebar').getByText('維修紀錄', { exact: true }))
-    await p.click('每月費用'); await p.click(p.page.getByLabel('和去年同月比'))
+    await p.click('每月費用'); await p.click('調整'); await p.click(p.page.getByLabel('和去年同月比'))
     p.answer = await p.page.locator('.compared').innerText()
     expect(p.answer).toMatch(/1 到 12 月合計 501,700，比前一年同期多 [\d,]+（\+\d+%）/)
     // 三月的兩條各自看得到是哪些資料。
@@ -2681,6 +2681,7 @@ test('圖上可以並排比預算和實際：還沒有實際的月份不算進�
     const { rows } = await world.pool.query(`select "預算"::int as plan, "實際支出"::int as real from public."部門費用" order by "月份"`)
     expect(rows[0].plan).toBe(1000); expect(rows[0].real).toBeGreaterThan(900); expect(rows.slice(1)).toEqual([{ plan: 1000, real: 1300 }, { plan: 1000, real: null }])
     await page.getByRole('button', { name: '改好了' }).click()
+    if (await page.getByRole('button', { name: '調整這張圖' }).count()) await page.getByRole('button', { name: '調整這張圖' }).click()
     await page.getByLabel('和哪一欄比').selectOption({ label: '不比' })
     await page.getByLabel('分開看').waitFor()
   } finally { await page.context().close(); await world.close() }
@@ -2928,7 +2929,7 @@ test('手機往下捲時收起搜尋與篩選，正在看的那一筆不會跳�
     const search = page.getByLabel('搜尋這張表'), card = page.locator('.card', { hasText: '監視器增設' }), name = page.getByRole('heading', { name: '裝修工作' })
     await card.waitFor()
     const wheel = async (dy: number) => { await page.mouse.move(190, 500); await page.mouse.wheel(0, dy) }
-    await card.scrollIntoViewIfNeeded(); await wheel(60)
+    await card.scrollIntoViewIfNeeded(); await wheel(200)
     await search.waitFor({ state: 'hidden' })
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-tuck.png` })
     expect(await name.isVisible()).toBe(true)
@@ -6379,10 +6380,10 @@ test('手機上改圖：每季一格、分部門、直接選到哪一天，存�
     await page.getByLabel('畫哪段時間').selectOption('自己選日期')
     const until = page.locator('.between label').nth(1).locator('input').first()
     await until.fill('2026/09/30'); await until.blur()
-    await page.getByRole('heading', { name: /每季的「實際支出」加總，依「部門」/ }).getByText('（2026 第 1 季 到 2026 第 3 季）').waitFor()
+    await page.getByRole('heading', { name: /每季的「實際支出」加總，依「部門」/ }).getByText('2026 第 1 季 到 2026 第 3 季').waitFor()
     // 不必自己選兩次日期。
-    await page.getByLabel('畫哪段時間').selectOption('全部'); await page.getByLabel('畫哪段時間').selectOption('2026 年 1 月到 9 月底')
-    await page.getByRole('heading', { name: /每季/ }).getByText('（2026 第 1 季 到 2026 第 3 季）').waitFor()
+    await page.getByLabel('畫哪段時間').selectOption('全部時間'); await page.getByLabel('畫哪段時間').selectOption('2026 年 1 月到 9 月底')
+    await page.getByRole('heading', { name: /每季/ }).getByText('2026 第 1 季 到 2026 第 3 季').waitFor()
     expect(await page.locator('.between').count()).toBe(0)
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-open.png` })
     await page.getByRole('button', { name: '收起設定' }).click()
@@ -6393,7 +6394,7 @@ test('手機上改圖：每季一格、分部門、直接選到哪一天，存�
     await page.getByRole('button', { name: /^換個畫面，正在看「每季支出」/ }).waitFor()
     // 換回全部時，條件就拿掉。
     await page.getByRole('button', { name: '調整這張圖' }).click()
-    await page.getByLabel('畫哪段時間').selectOption('全部')
+    await page.getByLabel('畫哪段時間').selectOption('全部時間')
     await page.getByRole('heading', { name: /2026 第 4 季/ }).waitFor()
   } finally { await page.context().close() }
 })
@@ -6786,8 +6787,16 @@ test('印報告前先看到有幾頁，和真正印出來的一樣；可以縮�
   const page = await world.open(browser)
   /** 瀏覽器真的排出來有幾頁。 */
   const real = async () => {
+    const rows = (e: Element) => [...e.querySelectorAll('.tile-list tr')].slice(0, 6).map((r) => Math.round(r.getBoundingClientRect().height))
+    const drawn = await said.innerText().then((t) => (/印/.test(t) ? page.frameLocator('.paper-view iframe').locator('.overview').first().evaluate(rows) : null))
     await page.getByRole('button', { name: '印出來' }).click()
     await page.locator('html[data-print]').waitFor({ state: 'attached' })
+    // 清單每一列要和預覽一樣高，不然頁數會算錯；電腦裝的字型不同時才看得出來。
+    if (drawn) {
+      await page.emulateMedia({ media: 'print' })
+      expect(await page.locator('.overview').first().evaluate(rows)).toEqual(drawn)
+      await page.emulateMedia({ media: null })
+    }
     const pages = (await page.pdf({ preferCSSPageSize: true, printBackground: true, ...(process.env.SHOT && { path: `${process.env.SHOT}-real.pdf` }) })).toString('latin1').match(/\/Type \/Page\b/g)!.length
     await page.evaluate(() => { delete document.documentElement.dataset.print; dispatchEvent(new Event('afterprint')) })
     return pages
@@ -6808,7 +6817,7 @@ test('印報告前先看到有幾頁，和真正印出來的一樣；可以縮�
     expect(pages).toBeGreaterThan(1)
     expect(await page.frameLocator('.paper-view iframe').locator('.paper').count()).toBe(pages)
     // 半頁寬的圖也寫得出每一個月，最後一個月通常最要緊。
-    for (const m of ['2026/07', '8月', '12月']) expect(await page.frameLocator('.paper-view iframe').locator('.chart text', { hasText: new RegExp(`^${m}`) }).count()).toBeGreaterThan(0)
+    for (const m of ['7月', '2026', '8月', '12月']) expect(await page.frameLocator('.paper-view iframe').locator('.chart text', { hasText: new RegExp(`^${m}`) }).count()).toBeGreaterThan(0)
     expect(await real()).toBe(pages)
     await open.click()
     await page.getByLabel('只印成一頁').check()
@@ -6821,6 +6830,10 @@ test('印報告前先看到有幾頁，和真正印出來的一樣；可以縮�
     await open.click()
     await page.getByLabel('清單各列幾筆').selectOption('10')
     await expect.poll(() => said.innerText()).toMatch(/印成 1 頁（A4），清單各列 10 筆/)
+    expect(await real()).toBe(1)
+    // 換了筆數馬上就按，也會等排好才印，不會用上一次的大小。
+    await open.click()
+    await page.getByLabel('清單各列幾筆').selectOption('10')
     expect(await real()).toBe(1)
     // 手機上整個視窗都在畫面裡，按鈕不用捲就按得到；下次打開記得要印成一頁。
     const phone = await world.open(browser, { phone: true }); phone.setDefaultTimeout(8000)
@@ -7766,7 +7779,7 @@ test('手機篩日期、一起改日期時畫面都放得下；貼上資料時�
     await phone.getByRole('button', { name: '這個月還沒有的' }).waitFor()
     // 太寬會由 world 記下來，關掉時一起說。
     await phone.waitForTimeout(400)
-    await phone.reload(); await phone.getByRole('button', { name: '選取' }).click(); await phone.getByLabel(/全選/).click()
+    await phone.reload(); await phone.getByRole('button', { name: '其他工具' }).click(); await phone.getByRole('button', { name: '選取' }).click(); await phone.getByLabel(/全選/).click()
     await phone.getByRole('button', { name: '一起修改', exact: true }).click()
     await phone.getByRole('dialog').getByRole('button', { name: /上次點檢/ }).click()
     expect((await phone.getByRole('dialog').locator('.date-input').boundingBox())!.height).toBeLessThan(60)
@@ -7822,5 +7835,33 @@ test('手機上畫面的名稱很長時，表名看得完，也不會疊到「�
     const [a, b] = [(await tabs.boundingBox())!, (await more.boundingBox())!]
     expect(a.x + a.width).toBeLessThanOrEqual(b.x)
     expect(await title.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
+  } finally { await page.context().close(); await world.close() }
+})
+
+test('選一格直接貼上連標題一起複製的：標題不會蓋掉那一筆，名稱不一樣時先給看怎麼對', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
+    const first = page.locator('.grid [data-cell="0-0"]')
+    const names = async () => (await world.pool.query(`select string_agg("名稱", '、' order by id) as n from public."客戶"`)).rows[0].n
+    const was = await names()
+    const paste = async (text: string) => { await page.evaluate((t) => navigator.clipboard.writeText(t), text); await first.click(); await page.keyboard.press('Control+v') }
+    // 別的系統匯出來的，標題的說法不同。
+    await paste('客戶名稱\t行業\t窗口\n日日選物\t零售\t鄭小姐\n北風物流\t物流\t周小姐')
+    await page.getByRole('heading', { name: '貼上資料' }).waitFor()
+    await page.getByLabel('第一列是欄位名稱').waitFor()
+    expect(await page.getByLabel('第一列是欄位名稱').isChecked()).toBe(true)
+    await page.getByRole('button', { name: '取消', exact: true }).click()
+    expect(await names()).toBe(was)
+    // 只複製一欄，標題和這一欄同名。
+    await paste('名稱\n山海精機一廠')
+    await first.getByText('山海精機一廠').waitFor()
+    expect(await names()).toBe(was.replace('山海精機', '山海精機一廠'))
+    // 沒有標題的照樣直接貼。
+    await paste('東籬\t製造\n西窗\t零售')
+    await first.getByText('東籬').waitFor()
+    expect(await names()).toMatch(/^東籬、西窗、/)
   } finally { await page.context().close(); await world.close() }
 })

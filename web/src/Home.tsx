@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import type { SavedQuestion, Table } from '../../shared/types.ts'
 import { toApprove, useWaiting } from './Gate.tsx'
 import { toFix, useReports } from './Reports.tsx'
@@ -14,8 +14,8 @@ const day = new Intl.DateTimeFormat('zh-TW', { month: 'long', day: 'numeric', we
 const TABLES = 6
 
 /** 一打開就看到的：要做的事、常用的表、常問的問題和看過的資料。都是照本人平常用的排，不用設定。 */
-export function Home({ db, tables, opened, viewOf, duties, week, asking, onTable, onTodo, onPeople, onFind, onAsk, onTry }: {
-  db: string; tables: Table[]; /** 打開過的表，剛看過的在前面。 */ opened: Table[]; /** 這張表上次停在哪個畫面。 */ viewOf: (t: Table) => string | undefined
+export function Home({ adder, db, tables, opened, viewOf, duties, week, asking, onTable, onTodo, onPeople, onFind, onAsk, onTry }: {
+  /** 新增表格的選單。 */ adder?: ReactNode; db: string; tables: Table[]; /** 打開過的表，剛看過的在前面。 */ opened: Table[]; /** 這張表上次停在哪個畫面。 */ viewOf: (t: Table) => string | undefined
   duties: Duty[]; /** 上週的整理，還沒看過才有。 */ week: string | null; /** 有幾個人申請使用；只有管理者看得到。 */ asking: number; onPeople: () => void
   onTable: (t: Table) => void; onTodo: () => void; onFind: (text: string) => void; onAsk: (q: SavedQuestion) => void; /** 不能建立表格的人沒有。 */ onTry?: (what: string) => void
 }) {
@@ -62,6 +62,7 @@ export function Home({ db, tables, opened, viewOf, duties, week, asking, onTable
             const view = t.views.find((v) => v.id === viewOf(t))
             return <button key={t.name} onClick={() => onTable(t)}><strong className="ellipsis">{t.name}</strong><span className="hint ellipsis">{view?.name ?? t.note ?? t.fields.filter((f) => f.name !== t.labelField && !f.primaryKey).slice(0, 4).map((f) => f.name).join('、')}</span></button>
           })}</div>
+          {adder}
         </section>
         <HomeReaders db={db} />
         <Questions tables={tables} onAsk={onAsk} />

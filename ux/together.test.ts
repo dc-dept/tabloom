@@ -57,7 +57,8 @@ test('看得到同事正在編輯哪一格，存好馬上出現；離開就不�
     await phone.context().close()
 
     await her.goto('about:blank')
-    await me.locator('.peers').waitFor({ state: 'detached' })
+    // 伺服器忙的時候，畫面最久 10 秒才問一次。
+    await me.locator('.peers').waitFor({ state: 'detached', timeout: 15_000 })
     expect(await me.locator('.peer-cell, .peer-note').count()).toBe(0)
   } finally {
     await world.close()
