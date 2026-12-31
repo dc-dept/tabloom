@@ -42,6 +42,7 @@ test('只在按了才重建的測試區：說明寫著可能會重設，按之�
   try {
     const guest = await world.open(browser, { as: 'guest', home: true })
     await guest.getByText('測試中，資料可能會重設').waitFor()
+    expect(await guest.getByLabel('資料庫', { exact: true }).locator('option').allTextContents()).toEqual(['示範資料庫（示範，可重設）'])
     await guest.evaluate(async () => {
       const read = async (path: string) => (await fetch(`/api${path}`)).json()
       const [d] = await read('/databases')

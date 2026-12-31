@@ -442,7 +442,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
           {database && (
             <div className="database anchor">
               <select aria-label="資料庫" value={id} onChange={(e) => go(e.target.value)}>
-                {databases!.map((d) => <option key={d.id} value={d.id}>{d.name}{d.id !== id && { active: '', readonly: '（已停用）', archived: '（已封存）' }[d.state]}{d.asking > 0 && d.id !== id ? `（${d.asking} 人申請使用）` : ''}</option>)}
+                {databases!.map((d) => <option key={d.id} value={d.id}>{d.name}{d.playground && '（示範，可重設）'}{d.id !== id && { active: '', readonly: '（已停用）', archived: '（已封存）' }[d.state]}{d.asking > 0 && d.id !== id ? `（${d.asking} 人申請使用）` : ''}</option>)}
               </select>
               <button className="icon" aria-label="資料庫選項" aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</button>
               {menu && (

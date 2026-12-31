@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest'
 import { createApp } from '../server/app.ts'
 import { isPlayground } from '../server/config.ts'
 import { createPool } from '../server/db.ts'
+import { SharedDatabase } from '../server/provision.ts'
 import { dropRole } from '../server/roles.ts'
 import { setUpTrial } from '../server/trial.ts'
 
@@ -176,4 +177,28 @@ test('關掉每天重建時，時間到了也不動，管理員仍然可以自�
     expect((await send('boss', 'POST', '/playground/reset', { tables: DEMO }, manual)).status).toBe(200)
     expect((await pool.query(`select from public."客戶" where "名稱" = '亂玩的'`)).rowCount).toBe(0)
   } finally { vi.useRealTimers(); await manual.app.close() }
+})
+
+test('同一個站另外開的資料庫不是示範：有自己的一區，重建示範時完全不動', async () => {
+  const provisioner = new SharedDatabase(DATA)
+  const made = await createApp({ pool, secret: 'x'.repeat(32), url: URL_, playground: DATA, playgroundDaily: false, ordering: true, provisioner })
+  const call = async (method: 'GET' | 'POST', path: string, body?: object) => {
+    const r = await send('boss', method, path, body, made)
+    expect([r.status, r.body.error]).toEqual([200, undefined])
+    return r.body
+  }
+  try {
+    await call('POST', '/orders', { dept: '總務部', name: '正式資料', purpose: '放真的資料', secrecy: 'internal' })
+    await call('POST', `/orders/${(await call('GET', '/orders')).orders[0].id}/approve`, {})
+    const formal = (await call('GET', '/databases')).find((d: { name: string }) => d.name.includes('正式資料'))
+    expect(formal).not.toHaveProperty('playground')
+    await call('POST', `/databases/${formal.id}/tables`, { name: '設備' })
+    await call('POST', `/databases/${formal.id}/tables/設備/rows`, { values: { 名稱: '投影機' } })
+    await call('POST', '/playground/reset', { tables: DEMO })
+    expect((await call('POST', `/databases/${formal.id}/tables/設備/query`, { match: 'all', filters: [], sorts: [], search: '', offset: 0, limit: 10 })).rows).toMatchObject([{ values: { 名稱: '投影機' } }])
+    expect((await call('GET', `/databases/${formal.id}/tables`)).tables.map((t: { name: string }) => t.name)).toEqual(['設備'])
+  } finally {
+    await made.app.close()
+    for (const { name } of (await pool.query(`select rolname as name from pg_roles where rolname ~ '^ws_'`)).rows) await pool.query(`grant "${name}" to current_user; drop owned by "${name}" cascade; drop role "${name}"`)
+  }
 })
