@@ -10,8 +10,8 @@ import { nextColumns, periodOf, placeIn, restOfYear, restText, spreadsOf } from 
 import { kindFromName, OptionsEditor, type Option } from './FieldEditor.tsx'
 import { addAmount, AMOUNT_NAME, amountOf, LEFT_NAME, leftOver, ROOM_NAME, seatsIn } from '../row/amount.ts'
 import { FormulaEditor, guessFormula, usable } from './FormulaEditor.tsx'
-import { KIND_LABEL } from '../../../shared/table/columns.ts'
-import { KINDS, totalLabel } from '../ui/format.ts'
+import { EDITABLE, KINDS } from '../../../shared/table/kinds.ts'
+import { totalLabel } from '../ui/format.ts'
 import { KIND_GIVES } from '../view/gains.ts'
 import { companions, dating, deeperIn, MESSAGE_NAME, owing, textOf, FLOOR, gapOf, happened, rollupName, scoring, usualRollup } from '../ui/names.ts'
 import { Affects, TellThem, Told, UsedBy, useImpact } from './Impact.tsx'
@@ -176,7 +176,7 @@ export function FieldDialog({ split, onMake, table, tables, seen, field, naming,
   // 從另一張表挑的，隨時可以改回自己打字。
   const fromList = toMany || (field?.kind === 'links' && !field.readonly && !field.lookup)
   const canConvert = !field || fromList || (!field.primaryKey && !field.readonly && !field.fixedOptions && CONVERTIBLE.includes(field.kind))
-  const kinds = !field ? KINDS : fromList ? KINDS.filter((k) => k === 'text' || k === 'link' || k === 'links') : canConvert ? KINDS.filter((k) => CONVERTIBLE.includes(k) || ((k === 'link' || k === 'links') && connectable && linkable.length > 0)) : [field.kind]
+  const kinds = !field ? EDITABLE : fromList ? EDITABLE.filter((k) => k === 'text' || k === 'link' || k === 'links') : canConvert ? EDITABLE.filter((k) => CONVERTIBLE.includes(k) || ((k === 'link' || k === 'links') && connectable && linkable.length > 0)) : [field.kind]
   const converting = field !== null && kind !== 'formula' && kind !== 'rollup' && kind !== field.kind
   const many = kind === 'links'
   // 改回只挑一個：每一筆都只剩一個時才能改。
@@ -406,7 +406,7 @@ export function FieldDialog({ split, onMake, table, tables, seen, field, naming,
         {!guided && !together && !field?.cell && <label>類型
           <select value={kind === 'rollup' ? `rollup:${sources.findIndex((i) => i.table === rollup!.table && i.link === rollup!.link)}` : kind === 'lookup' ? `lookup:${source!.link.name}` : kind === 'formula' && formula?.text ? 'text of' : kind} disabled={!canConvert} onChange={(e) => chooseKind(e.target.value)}>
             {!field?.rollup && KIND_GROUPS.map(([label, list]) => [label, kinds.filter((k) => list.includes(k))] as const).filter(([, list]) => list.length).map(([label, list]) => (
-              <optgroup key={label} label={label}>{list.map((k) => <option key={k} value={k} disabled={(k === 'link' || k === 'links') && !linkable.length}>{KIND_LABEL[k]}</option>)}</optgroup>
+              <optgroup key={label} label={label}>{list.map((k) => <option key={k} value={k} disabled={(k === 'link' || k === 'links') && !linkable.length}>{KINDS[k].label}</option>)}</optgroup>
             ))}
             {(!field || field.rollup) && sources.map((from, i) => <option key={i} value={`rollup:${i}`}>{seats && kind === 'rollup' && from.table === rollup!.table && from.link === rollup!.link ? `還剩幾個（${seats.name}減掉「${from.table}」已經有幾筆）` : <>統計「{from.table}」（{sources.some((x) => x !== from && x.table === from.table) ? `用「${from.link}」，` : ''}有幾筆、合計多少、最晚哪一天）</>}</option>)}
             {links.map(({ link, fields }) => <option key={link.name} value={`lookup:${link.name}`}>帶出「{link.name}」的內容（{fields.slice(0, 3).map((f) => f.name).join('、')}{fields.length > 3 ? '…' : ''}）</option>)}

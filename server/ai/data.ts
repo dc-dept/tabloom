@@ -1,3 +1,4 @@
+import { KINDS } from '../../shared/table/kinds.ts'
 import { FILL_ROWS, type Filled, type ToFill } from '../../shared/table/project.ts'
 import { canChart, canLookUp, formulaText, isBorrowed, markFilters, OPS, opNeedsValue, splitMulti, totalsFor, type CellValue, type DayPoint, type Every, type Field, type FieldKind, type Filter, type FilterOp, type Row, type Sort, type Table, type Total } from '../../shared/types.ts'
 import { piecesOf, spelled } from '../../shared/row/sets.ts'
@@ -491,11 +492,11 @@ export const changesInput = (max: number) => ({ type: 'object', additionalProper
   offset: { type: 'integer', minimum: 0, description: '從第幾筆開始，用來看下一頁；看下一頁時 to 要寫上一次回傳的 to' },
 } })
 
-const KINDS = { text: '文字', longtext: '長文字', number: '數字', checkbox: '勾選', date: '日期', datetime: '日期和時間', select: '單選', multi: '複選', image: '圖片（填圖片的網址）', file: '附件（顯示檔名；只能在畫面上放，不能用寫的）', link: '連到另一張表的一筆', links: '連到另一張表的好幾筆' }
+const kinds = Object.entries(KINDS).flatMap(([k, { ai }]) => (ai ? [[k, ai] as const] : []))
 export const tableInput = { type: 'object', additionalProperties: false, required: ['name', 'fields'], properties: {
   name: { type: 'string', minLength: 1, maxLength: 200, description: '新表的名稱' },
   fields: { type: 'array', minItems: 1, maxItems: 50, description: '有哪些欄位，最多 50 個', items: { type: 'object', additionalProperties: false, required: ['name', 'kind'], properties: {
-    name: { type: 'string', minLength: 1, maxLength: 200, description: '欄位名稱' }, kind: { type: 'string', enum: Object.keys(KINDS), description: Object.entries(KINDS).map(([k, v]) => `${k}：${v}`).join('；') },
+    name: { type: 'string', minLength: 1, maxLength: 200, description: '欄位名稱' }, kind: { type: 'string', enum: kinds.map(([k]) => k), description: kinds.map(([k, v]) => `${k}：${v}`).join('；') },
     options: { type: 'array', maxItems: 100, items: { type: 'string', maxLength: 200 }, description: '單選與複選的選項' },
     linkTable: { type: 'string', maxLength: 200, description: 'link 與 links 要連到哪一張表' },
   } } },

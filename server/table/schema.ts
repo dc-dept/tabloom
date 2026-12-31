@@ -1,3 +1,4 @@
+import { KINDS, type StoredKind } from '../../shared/table/kinds.ts'
 import pg from 'pg'
 import { splitMulti, canLookUp, canSingleOut, CONVERTIBLE, isBorrowed, rollupOps, ROLLUP_PERIODS, ruleFields, ruleText, type ConvertPreview, type CellValue, type EditableKind, type Field, type FieldKind, type Lookup, type Rollup, type Table } from '../../shared/types.ts'
 import type { Catalog } from './catalog.ts'
@@ -10,11 +11,6 @@ import { sameContent } from './follow.ts'
 import { checkUnlimited, limitPairing, limitsOn, renameLimitValues } from '../access/limits.ts'
 import { sharePairing } from '../access/roles.ts'
 import { columnNames } from '../row/trash.ts'
-
-export const PG_TYPE: Record<Exclude<EditableKind, 'link' | 'links'>, string> = {
-  text: 'text', longtext: 'text', select: 'text', multi: 'text[]', person: 'text', image: 'text', file: 'text',
-  number: 'numeric', checkbox: 'boolean', date: 'date', datetime: 'timestamptz',
-}
 
 const MAX_OPTIONS = 200
 
@@ -348,7 +344,7 @@ export async function addField(db: Db, cat: Catalog, table: Table, spec: NewFiel
       references ${cat.ref(target)} (${quote(target.primaryKey)}) on delete set null`)
     await db.query(`create index on ${cat.ref(table)} (${quote(name)})`)
   } else {
-    await db.query(`alter table ${cat.ref(table)} add column ${quote(name)} ${PG_TYPE[spec.kind]}`)
+    await db.query(`alter table ${cat.ref(table)} add column ${quote(name)} ${KINDS[spec.kind].pg}`)
   }
   await cat.meta.saveField(table.name, name, spec.kind, checkOptions(spec.options ?? []))
   return name
@@ -412,7 +408,7 @@ const asText = (field: Field) => (field.kind === 'multi' ? `nullif(array_to_stri
 export async function previewConversion(db: Db, cat: Catalog, table: Table, field: Field, to: EditableKind): Promise<ConvertPreview> {
   if (field.via && !field.lookup && to === 'link') return severalLinked(db, cat, table, field)
   checkConversion(table, field, to)
-  const { written: _, original: __, ...preview } = await readTexts(db, cat.ref(table), asText(field), to, PG_TYPE[to as Exclude<EditableKind, 'link' | 'links'>], field.name)
+  const { written: _, original: __, ...preview } = await readTexts(db, cat.ref(table), asText(field), to, KINDS[to as StoredKind].pg, field.name)
   return preview
 }
 
@@ -478,7 +474,7 @@ export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table,
     // 先鎖表再預檢，確保檢查過的資料就是要轉換的資料。
     await db.query(`lock table ${ref} in access exclusive mode`)
     const text = asText(field)
-    const { failing, written, original } = await readTexts(db, ref, text, to, PG_TYPE[to], field.name)
+    const { failing, written, original } = await readTexts(db, ref, text, to, KINDS[to].pg, field.name)
     if (!change.keepOriginal && failing > (change.acceptLoss ?? 0)) {
       throw new UserError(`有 ${failing} 筆資料無法轉換，轉換後會變成空白。請確認後再試一次。`, 409)
     }
@@ -487,13 +483,13 @@ export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table,
       await db.query(`alter table ${ref} alter column ${quote(kept)} type text using case when ${inJson(original)} ? ${text} then ${text} end`)
     }
     // 圖片和文字的型別一樣，但不是圖片的內容要換成空白。
-    if (to === 'image' || PG_TYPE[to] !== PG_TYPE[field.kind as typeof to] || field.pgType !== PG_TYPE[to]) {
+    if (to === 'image' || KINDS[to].pg !== KINDS[field.kind as typeof to].pg || field.pgType !== KINDS[to].pg) {
       await db.query(`alter table ${ref} alter column ${col} drop default`)
       // 單選的一個選項就是一個；其他文字依頓號、逗號等拆開。
-      const value = to !== 'multi' ? `case when ${text} = '' then null when ${inJson(written)} ? ${text} then (${inJson(written)} ->> ${text})::${PG_TYPE[to]} when ${inJson(original)} ? ${text} then null else ${text}::${PG_TYPE[to]} end`
+      const value = to !== 'multi' ? `case when ${text} = '' then null when ${inJson(written)} ? ${text} then (${inJson(written)} ->> ${text})::${KINDS[to].pg} when ${inJson(original)} ? ${text} then null else ${text}::${KINDS[to].pg} end`
         : field.kind === 'select' ? `case when ${col} <> '' then array[${col}] end`
         : `nullif(array_remove(regexp_split_to_array(btrim(${text}), '\\s*[、,，;；\\n]\\s*'), ''), '{}')`
-      await db.query(`alter table ${ref} alter column ${col} type ${PG_TYPE[to]} using ${value}`)
+      await db.query(`alter table ${ref} alter column ${col} type ${KINDS[to].pg} using ${value}`)
     }
   }
 

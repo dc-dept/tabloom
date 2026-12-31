@@ -1,7 +1,7 @@
 import { useId } from 'react'
 import { MARKS, ORIGINAL, partsFor, type Arranged, type Choice, type MarkKey, type NewPart, type PartKind, type Together } from '../../../shared/import/pieces.ts'
 import { MAX_PARTS } from '../../../shared/types.ts'
-import { KIND_LABEL } from '../../../shared/table/columns.ts'
+import { KINDS as KIND } from '../../../shared/table/kinds.ts'
 
 const KINDS: PartKind[] = ['text', 'number', 'select', 'date', 'checkbox']
 /** 對照用的，看得出規則就好。 */
@@ -67,7 +67,7 @@ export function SplitCells({ title, rows, about, together: t, choice, left, arra
             <li key={n}>
               <span className="split-sample" title={p.sample}>{p.sample || '（空白）'}</span>
               <label>欄位名稱<input aria-label={`「${p.sample}」的欄位名稱`} value={p.name} maxLength={60} placeholder="這是什麼" onChange={(e) => part(n, { name: e.target.value })} /></label>
-              <label>類型<select aria-label={`「${p.sample}」的類型`} value={p.kind} onChange={(e) => part(n, { kind: e.target.value as PartKind })}>{KINDS.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}</select></label>
+              <label>類型<select aria-label={`「${p.sample}」的類型`} value={p.kind} onChange={(e) => part(n, { kind: e.target.value as PartKind })}>{KINDS.map((k) => <option key={k} value={k}>{KIND[k].label}</option>)}</select></label>
               {p.kind === 'number' && <label>單位<input aria-label={`「${p.sample}」的單位`} value={p.unit} maxLength={20} placeholder="可以不填" onChange={(e) => part(n, { unit: e.target.value })} /></label>}
             </li>
           ))}

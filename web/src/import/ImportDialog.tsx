@@ -14,8 +14,7 @@ import { columnOf, useSamples } from '../table/samples.ts'
 import { NewNamesNote } from '../care/Advice.tsx'
 import { Audience, FIRST, stageBody, type NewStage } from '../access/Audience.tsx'
 import { useAction } from '../ui/dialogs.tsx'
-import { KIND_LABEL } from '../../../shared/table/columns.ts'
-import { KINDS } from '../ui/format.ts'
+import { EDITABLE, KINDS } from '../../../shared/table/kinds.ts'
 import { LastBooks } from './LastBooks.tsx'
 import { Differences, Names, type Use } from './Differences.tsx'
 import { MergeList } from './MergeList.tsx'
@@ -339,7 +338,7 @@ export function ImportDialog({ start, near = null, canCreate = true, onBooks, in
                           <option value={SKIP}>不匯入</option>
                           {table
                             ? writable.map((f) => <option key={f.name}>{f.name}</option>)
-                            : KINDS.filter((k) => k !== 'link' && k !== 'links').map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+                            : EDITABLE.filter((k) => k !== 'link' && k !== 'links').map((k) => <option key={k} value={k}>{KINDS[k].label}</option>)}
                         </select>
                       </td>
                     </tr>
