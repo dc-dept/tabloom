@@ -90,6 +90,8 @@ test('日曆、圖表與報告開著時，也會跟著更新', { timeout: 60_000
       await view(page, `試 ${kind}`)
       await page.waitForTimeout(1500)
       expect(id).toBeTruthy()
+      // 新的一筆還沒有日期，平常收著；先打開清單才看得到名稱。
+      if (kind === 'calendar') await page.locator('.undated-open').click()
       await send(colleague, 'rows', { values: { 名稱: `新工作 ${i + 1}` } })
       await page.evaluate(() => dispatchEvent(new Event('focus')))
       if (process.env.SHOT) { await page.waitForTimeout(1500); await page.screenshot({ path: `${process.env.SHOT}-${kind}.png` }) }

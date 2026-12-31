@@ -82,6 +82,17 @@ export function ViewTools({ inline, children }: { inline?: boolean; children: Re
   return slot ? createPortal(children, slot) : <>{children}</>
 }
 
+/** 很少改的設定收成一顆按鈕，上面寫出現在的樣子，不用打開就知道。 */
+export function LayoutSet({ now, children }: { now: string[]; children: ReactNode }) {
+  const [open, setOpen] = useState(false), text = now.join('・')
+  return (
+    <div className="anchor layout-set">
+      <button type="button" className="tool" aria-expanded={open} title={`設定：${text}`} onClick={() => setOpen(!open)}><span>設定</span><span className="ellipsis hint">{text}</span></button>
+      {open && <Popover onClose={() => setOpen(false)} className="set-box"><div onClick={(e) => { if ((e.target as Element).closest('button')) setOpen(false) }}>{children}</div></Popover>}
+    </div>
+  )
+}
+
 /** 幾個數字一眼看完：更新 3、新增 1。零的不列。 */
 export function Tallies({ list }: { list: [count: number, label: string, tone?: 'main' | 'bad'][] }) {
   return <ul className="tallies">{list.filter(([n]) => n > 0).map(([n, label, tone]) => <li key={label} data-tone={tone}><b>{n.toLocaleString()}</b> {label}</li>)}</ul>

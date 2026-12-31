@@ -2,7 +2,7 @@ import type { Browser, Locator } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { emptyConfig } from '../shared/types.ts'
 import { fingerDrag } from './person.ts'
-import { launch, newWorld, view } from './world.ts'
+import { launch, newWorld, view, settings } from './world.ts'
 
 // 圖上哪些能改、哪些只能看，以及建議加上的欄位。
 let browser: Browser
@@ -37,10 +37,10 @@ test('甘特圖標出拖著改、點開改與只能看的欄位；建議的欄�
     const more = marks.getByRole('group', { name: '建議加上' })
     expect(await more.locator('.need').count()).toBe(3)
     await more.getByRole('button', { name: /^加上結束日/ }).click()
-    await expect.poll(() => page.getByLabel('到哪天結束').inputValue()).toBe('結束日')
-    await more.getByRole('button', { name: /^加上狀態/ }).click()
+    await settings(page); await expect.poll(() => page.getByLabel('到哪天結束').inputValue()).toBe('結束日')
+    await page.keyboard.press('Escape'); await more.getByRole('button', { name: /^加上狀態/ }).click(); await settings(page)
     await expect.poll(() => page.locator('label', { hasText: /^顏色/ }).locator('select').inputValue()).toBe('狀態')
-    await more.getByRole('button', { name: /^加上負責人/ }).click()
+    await page.keyboard.press('Escape'); await more.getByRole('button', { name: /^加上負責人/ }).click()
     await more.waitFor({ state: 'detached' })
     await expect.poll(async () => (await set('drag')).length).toBe(2)
     expect((await set('open')).join()).toMatch(/負責人/)
@@ -107,6 +107,8 @@ test('手機上按「哪些能改」才列出來', { timeout: 60_000 }, async ()
     await page.locator('.time-bar').first().waitFor()
     await shot(page, 'phone')
     const marks = page.getByRole('group', { name: '哪些能改' })
+    expect(await marks.isVisible()).toBe(false)
+    await page.getByRole('button', { name: '其他工具' }).click()
     expect(await marks.locator('.need').count()).toBe(0)
     await marks.getByRole('button', { name: '哪些能改' }).click()
     await marks.locator('[data-how=drag] .need').first().waitFor()

@@ -2985,6 +2985,25 @@ form > .actions.stay { flex-wrap: wrap; }
 .cell-panel-parts input:not([type=checkbox]) { height: 46px; font-size: 18px; } .cell-panel-parts [data-off] input { border-color: var(--c); background: light-dark(hsl(var(--h) 85% 96%), hsl(var(--h) 38% 20%)); } .cell-panel-parts small { color: var(--text); font-weight: 600; }
 .cell-panel-parts input[type=checkbox] { width: 28px; height: 28px; } .cell-panel-do { display: flex; align-items: center; gap: 10px; } .cell-panel-do button:not(.link) { flex: 1; min-height: 46px; }
 .table-head > .tabs .others { display: none; } /* 自己一排時旁邊還有「＋ 圖表、日曆…」，字調大會放不下。 */
+/* 時間軸與日曆：上面只有一排工具，很少改的收在「設定」。 */
+.layout-set > .tool { display: inline-flex; align-items: center; gap: 8px; max-width: 330px; } .layout-set .hint { margin: 0; font-size: 13px; }
+.set-box > div { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; } .set-box label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); } .set-box select { width: auto; min-width: 0; max-width: 220px; } .overview .set-box { min-width: 260px; }
+.time-actions button { padding: 4px 0; background: none; color: var(--muted); font-size: 13px; } .time-actions button:hover { background: none; color: var(--text); text-decoration: underline; }
+@media (min-width: 761px) { .month > .editable { margin-block: 0; } .editable .legend { margin-right: auto; font-size: 13px; } }
+.undated > .entry { padding: 5px 0; border: 0; background: none; text-align: left; } .undated > .entry:hover { background: none; text-decoration: underline; } .undated > .entry[draggable=true] { cursor: grab; } .undated > .entry strong { display: block; font-weight: 400; } .undated { gap: 2px; }
+.undated-open { padding: 4px 0; border: 0; background: none; color: var(--muted); font-size: 13px; } .undated-open:hover { background: none; color: var(--text); text-decoration: underline; } .undated-open[data-over] { outline: 2px solid var(--accent); outline-offset: 4px; color: var(--text); }
+.time-actions { gap: 8px 18px; } .month > header .legend, .set-box .legend { font-size: 13px; }
+/* 跨日的長條：每一件上下有細邊、開頭有深色的頭，同樣顏色的才分得出是兩件；接續的那幾週名稱淡一點。 */
+.span { --edge-c: color-mix(in srgb, var(--c, var(--accent)) 50%, var(--bg)); box-shadow: inset 0 1px var(--edge-c), inset 0 -1px var(--edge-c); } .span[data-first] { box-shadow: inset 4px 0 var(--c, var(--accent)), inset 0 1px var(--edge-c), inset 0 -1px var(--edge-c); padding-left: 11px; } .span[data-last] { border-right: 1px solid var(--edge-c); }
+@media (max-width: 760px) { .calendar .editable { margin-block: 0; gap: 4px 14px; } .calendar .editable select { width: auto; } .span[data-first] { padding-left: 7px; box-shadow: inset 3px 0 var(--c, var(--accent)), inset 0 1px var(--edge-c), inset 0 -1px var(--edge-c); } }
+.toolbar .layout-set { position: relative; display: flex; } .layout-set > .tool, .layout-set > .tool:hover, .layout-set > .tool[aria-expanded=true] { background: none; color: var(--muted); padding-inline: 8px; } .layout-set > .tool:hover > span:first-child { text-decoration: underline; }
+.toolbar .popover.set-box, .set-box { position: absolute; top: 100%; left: 0; z-index: 27; width: 300px; max-height: none; padding: 14px 16px; box-shadow: var(--shadow); } .set-box > div { display: grid; width: 100%; grid-template-columns: 1fr; gap: 10px; } .set-box > div > select { width: 100%; max-width: none; } .set-box label { justify-content: space-between; } .set-box > div > button { justify-self: start; }
+.chart-tools > .month-nav { display: flex; align-items: center; gap: 6px; } .month-nav h2 { margin: 0; min-width: 112px; font-size: 17px; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; } .month-nav button { min-height: 36px; padding: 4px 12px; border: 0; background: var(--quiet); } .month-nav button:hover, .month-nav button[data-over=true] { background: var(--quieter); }
+/* 日曆疊在一起的長條之間留寬一點，才看得出是兩件事。 */
+@media (min-width: 761px) { .days .span, .days .span-gap { height: 23px; margin-bottom: 1px; } .days .span ~ .span, .days .span-gap ~ .span, .days .span ~ .span-gap, .days .span-gap ~ .span-gap { margin-top: 2px; } }
+/* 手機的時間軸：很少用的收進「其他工具」，和看板一樣。 */
+.in-more:empty { display: none; } @media (max-width: 760px) { .app:has(.toolbar[data-more=false]) .in-more { display: none; } span.in-more { display: contents; } .app:has(.toolbar[data-more=false]) span.in-more { display: none; } }
+.month-left { margin: 0; }
 .paste-file { display: grid; gap: 8px; } .paste-file .file-pick { min-height: 0; } .paste-file .hint { white-space: normal; } .paste[data-over] .file-pick { border-color: var(--accent); background: var(--accent-soft); }
 .merge-list li > p { margin: 0; padding: 8px 14px; } .paste-scroll h3 + p { margin: 4px 0 0; }
 .shift-too { padding: 5px 10px; border-radius: 8px; background: var(--accent-soft); text-align: left; white-space: normal; }
