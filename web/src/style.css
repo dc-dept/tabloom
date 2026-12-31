@@ -145,7 +145,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
   .toolbar > .search { flex: 0 1 180px; order: 2; margin: 0; }
   .toolbar > .primary { order: 3; } .toolbar > .steps { display: contents; } .steps > .tool { order: 4; }
   .table-head:has(> .tabs)::after { content: ''; flex: 0 0 100%; order: 6; height: 12px; }
-  .title:has(~ .tabs) > .care-line { order: 6; flex: 0 1 auto; margin-right: 12px; } .table-head > .linked-row { order: 6; flex: 1 1 14em; min-width: 0; padding: 0; } .title:has(~ .tabs) > .care-line, .table-head:has(> .tabs) > .linked-row { margin-top: 9px; } .table-head:has(.care-line)::after { height: 10px !important; }
+  .table-head:has(> .tabs) > .care-line { order: 6; flex: 0 1 auto; } .table-head > .linked-row { order: 6; flex: 0 1 auto; margin-right: 16px; min-width: 0; padding: 0; } .table-head:has(> .tabs) > :is(.care-line, .linked-row) { margin-top: 9px; } .table-head:has(.care-line)::after { height: 10px !important; }
   .table-head > .pills { position: relative; left: -12px; flex: 1 1 300px; order: 7; } .steps > .tool:not(:hover) { background: none; }
   .toolbar .layout-by { order: 7; margin-right: auto; }
   .toolbar > .anchor > .tool, .steps > .anchor, .toolbar > .tool:not(.primary) { order: 8; }

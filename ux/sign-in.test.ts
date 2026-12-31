@@ -112,6 +112,9 @@ test.skipIf(!KEYCLOAK)('查同事：沒給權限時說得出來；給了 view-us
     const robot = await keycloak<{ id: string }>('GET', `/${REALM}/clients/${client.id}/service-account-user`)
     const role = await keycloak<object>('GET', `/${REALM}/clients/${manage.id}/roles/view-users`)
     await keycloak('POST', `/${REALM}/users/${robot.id}/role-mappings/clients/${manage.id}`, [role])
+    // 26.8.2 起，票要帶著這個範圍才進得了管理用的 API；更早的版本沒有這個範圍，也不用設。
+    const scope = (await keycloak<{ id: string; name: string }[]>('GET', `/${REALM}/client-scopes`)).find((s) => s.name === 'kc-admin-api')
+    if (scope) await keycloak('PUT', `/${REALM}/clients/${client.id}/default-client-scopes/${scope.id}`)
     // 舊的票還不知道多了權限；重新拿一張。
     await expect.poll(book, { timeout: 90_000, interval: 3000 }).toBe('on')
     for (const q of ['陳怡君', '怡君', 'yj.ch']) expect((await find(q)).people.map((p) => [p.email, p.name]), q).toEqual([['yj.chen@example.com', '陳怡君']])

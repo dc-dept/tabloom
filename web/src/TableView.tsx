@@ -1470,11 +1470,12 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
               </Popover>
             )}
           </div>
-          {!phone && careLine}
           <Peers />
         </div>
         {phone && !choosing && (pickable || careAt === 'row') && <div className="pick-line">{careAt === 'row' && careLine}{pickable && <button className="link" onClick={() => setPicking(true)}>選取</button>}</div>}
         {!isForm && !layout?.page && !(phone && (editable || own)) && <LinkedRow db={db} table={table} tables={tables} onMap={onMap} />}
+        {/* 比較晚才讀到，所以放在後面，要按的表名才不會移動。 */}
+        {!phone && careLine}
         {!tucked && switcher}
         {isForm ? own && (
           <div className="toolbar">

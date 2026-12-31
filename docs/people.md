@@ -18,6 +18,7 @@
 
 1. 打開 tabloom 用的 client，開啟「Client authentication」與「Service accounts roles」。
 2. 在同一個 client 的「Service accounts roles」分頁，指派 `realm-management` 的 `view-users`。只需要這一個，不要給 `manage-users`。
+3. Keycloak 26.8.2 以上還要在「Client scopes」分頁加上 `kc-admin-api`（選 Default），沒有加會一直顯示還沒給權限。更早的版本沒有這一項，不用設。
 
 不想讓登入用的 client 有這個權限時，另外建一個只用來查詢的 client，再填它的帳密。
 

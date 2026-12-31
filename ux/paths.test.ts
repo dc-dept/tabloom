@@ -2607,6 +2607,9 @@ test('表名下面看得到關聯，按了就過去；刪除時可以挑連著�
     await total('專案')
     const row = page.getByRole('navigation', { name: '和這張表有關聯的表格' })
     expect((await row.innerText()).replace(/\s+/g, ' ')).toBe('關聯 客戶 有很多 專案 有很多 工作 看關係圖')
+    // 誰負責、哪天更新比較晚才讀到，排在關聯後面；不然正要按的時候表名會移開，按到別的地方。
+    await page.locator('.care-line button, .care-line [role=button]').first().waitFor()
+    expect(await page.evaluate(() => { const x = (q: string) => Math.round(document.querySelector(q)!.getBoundingClientRect().left); return [x('.linked-row') === x('.table-head h1'), x('.care-line') > x('.linked-row')] })).toEqual([true, true])
     await row.getByRole('link', { name: '客戶' }).click(); await page.getByRole('heading', { name: '客戶', exact: true }).waitFor()
     await page.getByLabel('打開「山海精機」').click(); await page.getByRole('button', { name: /^刪除這筆/ }).click()
     const dialog = page.locator('dialog', { hasText: '刪除「山海精機」？' })
