@@ -2797,3 +2797,21 @@ form > .actions.stay { flex-wrap: wrap; }
 /* 固定的那一欄貼齊外框，不會從左緣漏出捲過去的字。 */
 @media screen { .roster tr > :first-child { left: calc(-1 * var(--edge)); } .roster thead th { top: -4px; } }
 .roster-fill .choices { width: max-content; max-width: 190px; }
+
+/* 動手練習：旁邊那一串標出正要按的那一樣。手機上只占三行，上面的表格才看得到；重來和清掉收進「換一關」。 */
+.practice-way li[data-now] > :is(kbd, .act, .at-cell) { outline: 2px solid var(--weft); outline-offset: 1px; }
+@media (max-width: 760px) {
+  .practice { max-height: 40vh; padding: 6px 16px 8px; }
+  .practice-dots { margin-bottom: 8px; }
+  .practice .practice-way { flex-wrap: nowrap; justify-self: stretch; margin: 0 -16px; padding: 3px 16px; overflow-x: auto; scrollbar-width: none; } .practice-way li { flex: none; }
+  .practice-foot:not([data-won]) { display: none; }
+  body:has(.practice) :is(.gains, .status .gains) { display: none; }
+}
+.practice-cue { position: fixed; inset: auto; margin: 0; padding: 4px 12px; border: 2px solid var(--weft); border-radius: 8px; background: var(--warn-soft); color: var(--text); font-size: 15px; font-weight: 600; pointer-events: none; }
+@media (max-width: 760px) {
+  /* 工具打開時表格不能被壓到看不見：留住高度，整頁往下捲。表名放在最上面那一列，要一起算進來才不會被切掉。 */
+  .app:has(> .practice):has(.toolbar:is([data-more=true], :has(.popover))) {
+    > main { margin-top: -50px; padding-top: 50px; overflow-y: auto; } > main > * { flex-shrink: 0; } > main > .content:has(> .grid) { flex: 1 0 230px; height: 230px; }
+    > .topbar { z-index: 2; pointer-events: none; } > .topbar > * { pointer-events: auto; }
+  }
+}
