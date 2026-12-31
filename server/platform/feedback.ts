@@ -87,6 +87,18 @@ export class FeedbackBox {
       if (picture) await tx.query('insert into tabloom.feedback_shots (feedback_id, n, data) select id, $2, $3 from tabloom.feedback where id = any($1::bigint[])', [ids, AFTER, picture])
     })
   }
+  /**
+   * 這幾則做好了，要給誰獎勵、算哪一件。不留名的不知道是誰，所以沒有。
+   * 一個人同一件提好幾次只算一件。代號用他最早的那一則，不用待辦的：待辦會合併也會拆開，換了代號就會給兩次。
+   */
+  async earned(ids: string[]): Promise<{ user: string; item: string }[]> {
+    return (await this.#db.query<{ user: string; item: string }>(
+      `select f.user_id::text as user, 'feedback:' || min(s.id) as item
+         from tabloom.feedback f join tabloom.feedback s on s.user_id = f.user_id and (s.id = f.id or s.todo_id = f.todo_id)
+        where f.id = any($1::bigint[]) and f.state = 'done'
+        group by f.user_id, coalesce(f.todo_id, -f.id)
+       having not exists (select from tabloom.sunshine_ledger l where l.user_id = f.user_id and l.kind = 'idea' and l.what = any(array_agg('feedback:' || s.id)))`, [ids])).rows
+  }
   async sort(ids: string[], kind: FeedbackKind | null) { await this.#db.query('update tabloom.feedback set kind = $2 where id = any($1::bigint[])', [ids, kind]) }
   /** 提的人自己說解決了沒；還沒的回到「還沒回覆」，管理員才會再看一次。 */
   async settle(id: string, user: string, solved: boolean, more: string) {
