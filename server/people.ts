@@ -1,5 +1,5 @@
 import type pg from 'pg'
-import { isEmail, matchPeople, mergePeople, type DirectoryState, type Match, type PeopleFound, type Person } from '../shared/people.ts'
+import { isEmail, longEnough, matchPeople, mergePeople, type DirectoryState, type Match, type PeopleFound, type Person } from '../shared/people.ts'
 import type { Directory } from './directory.ts'
 import { UserError } from './errors.ts'
 
@@ -23,7 +23,6 @@ const LIMITS = [{ span: MINUTE, most: 500, again: '一分鐘後' }, { span: HOUR
 const MET = [{ span: HOUR, most: 300 }, { span: DAY, most: 1000 }]
 /** 貼上的字太短（例如一個字或幾個數字）時不猜是誰，否則隨便貼一串就能抄走名單。 */
 const GUESS = 3
-const longEnough = (typed: string) => { const word = typed.normalize('NFKC').replace(/\s/g, ''); return /\p{Script=Han}/u.test(word) ? word.length >= 2 : /[a-z]/i.test(word) && word.length >= 3 }
 /** 用過 tabloom 的人加上名冊；停用的不列。 */
 const KNOWN = `(select coalesce(p.email, u.email) as email, p.name, p.account, p.department as dept from tabloom.people p full join tabloom.users u on u.email = p.email where u.active is distinct from false)`
 const like = (word: string) => `%${word.replace(/[\\%_]/g, '\\$&')}%`
@@ -67,7 +66,7 @@ export class People {
   }
 
   async #near(typed: string): Promise<Match> {
-    const [known, company] = await Promise.all([this.#known(typed), this.#directory?.search(typed, LOOK) ?? []])
+    const [known, company] = await Promise.all([this.#known(typed), this.#directory?.search(typed) ?? []])
     // 在 tabloom 停用的人，公司目錄還有也不列。
     const { rows: off } = company.length ? await this.#db.query<{ email: string }>('select email from tabloom.users where not active and email = any($1)', [company.map((p) => p.email)]) : { rows: [] }
     return matchPeople(mergePeople(known, company.filter((p) => !off.some((o) => o.email === p.email))), typed)
@@ -95,7 +94,7 @@ export class People {
           const { rows } = await this.#db.query<Person>(`select * from ${KNOWN} k where email = $1`, [email])
           const company = rows[0]?.name ? [] : await this.#directory?.byEmail(email) ?? []
           found[i] = { exact: mergePeople(rows, company.length && await this.#stopped(email) ? [] : company), near: [] }
-        } else { const { exact, near } = await this.#near(q); found[i] = { exact: exact.slice(0, SHOWN), near: longEnough(q) ? this.#ration(me, near.slice(0, GUESS)) : [] } }
+        } else { const { exact, near } = await this.#near(q); found[i] = { exact: exact.slice(0, SHOWN), near: longEnough(q) && /\p{L}/u.test(q) ? this.#ration(me, near.slice(0, GUESS)) : [] } }
       }
     }))
     return { found, directory: this.directory }

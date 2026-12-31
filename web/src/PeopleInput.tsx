@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { half } from '../../shared/emails.ts'
-import { isEmail, matchPeople, readPeople, type DirectoryState, type Match, type PeopleFound, type Person, type Piece } from '../../shared/people.ts'
+import { isEmail, longEnough, matchPeople, readPeople, type DirectoryState, type Match, type PeopleFound, type Person, type Piece } from '../../shared/people.ts'
 import { account } from './api.ts'
 import { useBelow } from './below.ts'
 import { isComposing } from './ui.tsx'
@@ -210,7 +210,7 @@ export function PeopleInput({ label, value, onChange, from, single = false, auto
               </li>
             ))}
             {trouble ? <li className="hint">{trouble}</li>
-              : !people.length ? <li className="hint">{!fresh ? '找一下…' : from ? '沒有符合的同事' : isEmail(half(typed)) ? '按 Enter 加入這個 email' : '沒有符合的人。可以打完整的 email'}</li>
+              : !people.length ? <li className="hint">{!fresh ? '找一下…' : from ? '沒有符合的同事' : isEmail(half(typed)) ? '按 Enter 加入這個 email' : found?.directory === 'on' && !longEnough(typed) ? '再多打幾個字，會一起找全公司的人' : '沒有符合的人。可以打完整的 email'}</li>
                 : found!.more && <li className="hint">還有更多，多打幾個字</li>}
             {!from && found?.directory === 'down' && <li className="hint">現在連不上公司目錄，只找得到用過 tabloom 的人</li>}
           </ul>
