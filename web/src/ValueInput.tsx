@@ -8,6 +8,7 @@ import { recordFor } from './history.ts'
 import { MoreOf, NewLinked } from './NewLinked.tsx'
 import { FilesInput } from './attachments.tsx'
 import { PictureInput } from './pictures.tsx'
+import { returning } from './focus.ts'
 import { usePhone } from './phone.ts'
 import { isComposing } from './ui.tsx'
 
@@ -338,10 +339,11 @@ function Picker({ stale = false, id, autoFocus, placeholder, text, picked, searc
       <input id={id} role="combobox" aria-expanded={open} autoFocus={autoFocus} placeholder={open && naming ? '新的名稱' : open && text ? text : placeholder} value={open || left ? search : text} aria-invalid={left || tried || undefined}
         // 瀏覽器自己的泡泡會蓋住清單，改寫在清單最上面。
         onInvalid={(e) => { e.preventDefault(); setTried(true); e.currentTarget.focus(); e.currentTarget.scrollIntoView({ block: 'center' }) }}
-        onFocus={() => { setLeft(false); setOpen(true) }} onClick={() => setOpen(true)}
+        onFocus={() => { setLeft(false); if (!returning()) setOpen(true) }} onClick={() => setOpen(true)}
         onChange={(e) => { setOpen(true); setActive(-1); setWaiting(false); onSearch(e.target.value) }}
         onKeyDown={(e) => {
-          if (isComposing(e) || !open) return
+          if (isComposing(e)) return
+          if (!open) { if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true) } return }
           if (e.key === 'ArrowDown') { e.preventDefault(); setActive(Math.min(at + 1, items.length - 1 + (create ? 1 : 0))) }
           if (e.key === 'ArrowUp') { e.preventDefault(); setActive(Math.max(at - 1, 0)) }
           if (e.key === 'Enter' && (items[at] || create || (stale && search.trim()))) { e.preventDefault(); e.stopPropagation(); if (stale && search.trim()) setWaiting(true); else take() }

@@ -7,10 +7,14 @@ let keyed = false
 /** 最近一次是按鍵盤，不是用滑鼠或手指。 */
 export const byKey = () => keyed
 
+let back = false
+/** 這次是把焦點放回去，不是人自己過來的；選單不必再打開一次。 */
+export const returning = () => back
+
 const usable = (e: HTMLElement) => e.isConnected && !e.matches(':disabled') && e.checkVisibility({ visibilityProperty: true })
 const stops = (box: ParentNode) => [...box.querySelectorAll<HTMLElement>(CAN)].filter((e) => e.tabIndex >= 0 && usable(e))
 const free = () => !document.activeElement || document.activeElement === document.body
-const take = (e: HTMLElement | null | undefined) => { e?.focus({ preventScroll: !!e.matches('.grid, .content') }); return !!e }
+const take = (e: HTMLElement | null | undefined) => { back = true; e?.focus({ preventScroll: !!e.matches('.grid, .content') }); back = false; return !!e }
 
 /** 停在這一頁的內容上；不是按鈕的地方平常不能停，臨時讓它可以。 */
 function toContent() {
@@ -30,7 +34,7 @@ export function enter(box: HTMLElement | null, first: string) {
   if (!keyed || !box || box.contains(document.activeElement)) return
   const at = [...box.querySelectorAll<HTMLElement>(first)].find(usable)
   if (!at) box.tabIndex = -1
-  take(at ?? box)
+  ;(at ?? box).focus()
 }
 
 export function keepFocus() {
@@ -39,8 +43,15 @@ export function keepFocus() {
   /** 現在停的地方，和它當時附近有哪些可以停。 */
   let last: { el: HTMLElement; over: HTMLElement | null; page: Element | null; near: HTMLElement[]; index: number } | null = null
 
-  addEventListener('keydown', (e) => { if (!['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) { keyed = true; arriving = false } }, true)
-  addEventListener('pointerdown', () => { keyed = false; arriving = false }, true)
+  /** 用手指點的時候，打字是螢幕上的鍵盤；按了移動用的鍵，才是接了真的鍵盤。 */
+  let touch = false
+  addEventListener('keydown', (e) => {
+    if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return
+    arriving = false
+    if (/^(Tab|Arrow.*|F\d+|ContextMenu|Escape)$/.test(e.key)) touch = false
+    if (!touch) keyed = true
+  }, true)
+  addEventListener('pointerdown', (e) => { touch = e.pointerType === 'touch'; keyed = false; arriving = false }, true)
   addEventListener('focusin', (e) => {
     const el = e.target as HTMLElement, over = el.closest<HTMLElement>(OVER), near = stops(over ?? document.querySelector('main') ?? document)
     // 直接放在 main 底下的那一塊不見了，就是換了一頁。
@@ -56,9 +67,9 @@ export function keepFocus() {
     const modal = [...document.querySelectorAll<HTMLElement>('dialog[open]')].at(-1)
     // 還在同一個視窗或選單裡，只是按過的那一顆換掉了。
     if (over?.isConnected && usable(over)) { const now = stops(over); return now[Math.min(Math.max(index, 0), now.length - 1)] ?? null }
-    const back = trail.findLast((e) => usable(e) && (!modal || modal.contains(e)))
-    if (modal) return back ?? stops(modal)[0] ?? null
-    if (over) return back ?? null
+    const been = trail.findLast((e) => usable(e) && (!modal || modal.contains(e)))
+    if (modal) return been ?? stops(modal)[0] ?? null
+    if (over) return been ?? null
     if (!page?.isConnected) return null
     return near.slice(index).find(usable) ?? near.slice(0, Math.max(index, 0)).findLast(usable) ?? null
   }

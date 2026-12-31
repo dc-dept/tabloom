@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Chapter } from '../../shared/tour.ts'
 import { chaptersFor, type Place, type Step, type Who } from './chapters.ts'
 import { touring } from './touring.ts'
@@ -25,14 +25,24 @@ function boxOf(e: HTMLElement): Box {
 }
 
 const GAP = 14, EDGE = 12
-/** 說明放在圈起來的旁邊，不能蓋住它；四邊都放不下才貼在畫面邊上，離它遠的那一頭。 */
-function beside(b: Box, width: number, height: number): CSSProperties {
+/** 說明固定放在角落、從右下角量，連續按「下一步」時按鈕不會跑；會蓋住圈起來的才換一個角落。四個角落都不行，才放在它旁邊。 */
+function placeFor(b: Box, width: number, height: number, last: string): { corner: string; right: number; bottom: number } {
+  const far = { right: innerWidth - width - EDGE, bottom: innerHeight - height - EDGE }
+  const corners: Record<string, { right: number; bottom: number }> = { 右下: { right: EDGE, bottom: EDGE }, 左下: { right: far.right, bottom: EDGE }, 右上: { right: EDGE, bottom: far.bottom }, 左上: far }
+  for (const corner of [last, ...Object.keys(corners)]) {
+    const at = corners[corner]
+    if (!at) continue
+    const right = innerWidth - at.right, bottom = innerHeight - at.bottom
+    if (right - width >= b.right + GAP || right <= b.left - GAP || bottom - height >= b.bottom + GAP || bottom <= b.top - GAP) return { corner, ...at }
+  }
   const x = Math.min(Math.max(b.left, EDGE), innerWidth - width - EDGE), y = Math.min(Math.max(b.top, EDGE), innerHeight - height - EDGE)
-  if (b.bottom + GAP + height + EDGE <= innerHeight) return { left: x, top: b.bottom + GAP }
-  if (b.right + GAP + width + EDGE <= innerWidth) return { left: b.right + GAP, top: y }
-  if (b.top - GAP - height >= EDGE) return { left: x, top: b.top - GAP - height }
-  if (b.left - GAP - width >= EDGE) return { left: b.left - GAP - width, top: y }
-  return { left: innerWidth - width - EDGE, top: b.top > innerHeight - b.bottom ? EDGE : innerHeight - height - EDGE }
+  const at = (left: number, top: number) => ({ corner: '', right: innerWidth - left - width, bottom: innerHeight - top - height })
+  if (b.bottom + GAP + height + EDGE <= innerHeight) return at(x, b.bottom + GAP)
+  if (b.right + GAP + width + EDGE <= innerWidth) return at(b.right + GAP, y)
+  if (b.top - GAP - height >= EDGE) return at(x, b.top - GAP - height)
+  if (b.left - GAP - width >= EDGE) return at(b.left - GAP - width, y)
+  // 哪裡都放不下，就貼在畫面邊上，離它遠的那一頭。
+  return { corner: '', right: EDGE, bottom: b.top > innerHeight - b.bottom ? far.bottom : EDGE }
 }
 
 const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
@@ -137,7 +147,7 @@ function TourCard({ step, busy, n, of, name, no, next: following, onGo, onNext, 
   step: Step; /** 正在打開下一步的畫面。 */ busy: boolean; n: number; of: number; name: string; no: number; /** 下一章的名稱。 */ next: string | undefined
   onGo: (n: number) => void; onNext: () => void; onDone: () => void; onEnd: () => void
 }) {
-  const dialog = useRef<HTMLDialogElement>(null), card = useRef<HTMLDivElement>(null), ring = useRef<HTMLDivElement>(null), next = useRef<HTMLButtonElement>(null)
+  const dialog = useRef<HTMLDialogElement>(null), card = useRef<HTMLDivElement>(null), ring = useRef<HTMLDivElement>(null), next = useRef<HTMLButtonElement>(null), corner = useRef('')
   const last = n === of - 1
   useEffect(() => {
     // 底下的選單按到外面、按 Esc 就會關，所以這裡的動作不讓它們知道。
@@ -172,18 +182,34 @@ function TourCard({ step, busy, n, of, name, no, next: following, onGo, onNext, 
       // 要指的東西不見了，說明仍留在畫面中間。
       const at = b ?? { left: innerWidth / 2, right: innerWidth / 2, top: innerHeight / 2, bottom: innerHeight / 2 }
       const px = (o: object) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, `${v}px`]))
-      Object.assign(card.current!.style, px(beside(at, w, h)))
+      const { corner: to, ...spot } = placeFor(at, w, h, corner.current)
+      corner.current = to
+      Object.assign(card.current!.style, px(spot))
       const out = b ? 4 : 0, left = Math.max(at.left - out, 2), top = Math.max(at.top - out, 2)
       Object.assign(ring.current!.style, px({ left, top, width: Math.min(at.right + out, innerWidth - 2) - left, height: Math.min(at.bottom + out, innerHeight - 2) - top }))
     }
     follow()
     return () => cancelAnimationFrame(frame)
   }, [step, busy])
+  const press = useRef<(e: KeyboardEvent) => void>(() => {})
+  press.current = (e) => {
+    if ((e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.isComposing) return
+    // 正在打字或在表格裡移動的，方向鍵是它們的。
+    if ((e.target as Element).closest?.('input, textarea, select, [contenteditable=true], .grid')) return
+    e.preventDefault(); e.stopPropagation()
+    if (!busy) if (e.key === 'ArrowRight') { if (!last) onGo(n + 1) } else if (n > 0) onGo(n - 1)
+  }
+  // 按到說明外面，焦點就不在這裡了，左右鍵還是要能用。
+  useEffect(() => {
+    const hear = (e: KeyboardEvent) => press.current(e)
+    addEventListener('keydown', hear, true)
+    return () => removeEventListener('keydown', hear, true)
+  }, [])
   // 走完一章就停，要不要看下一章由人自己決定。
   const forward = () => { if (!busy) (last ? onDone : () => onGo(n + 1))() }
   return (
     <dialog ref={dialog} className="tour" aria-label="系統導讀" aria-busy={busy} onCancel={(e) => { e.preventDefault(); onEnd() }}
-      onKeyDown={(e) => { e.nativeEvent.stopPropagation(); if (busy) return; if (e.key === 'ArrowRight' && !last) onGo(n + 1); else if (e.key === 'ArrowLeft' && n > 0) onGo(n - 1) }}>
+      onKeyDown={(e) => e.nativeEvent.stopPropagation()}>
       {/* 看到圈起來的會想按，按了就往下一步。 */}
       <div ref={ring} className="tour-ring" onClick={forward} />
       <div ref={card} className="tour-card">
@@ -192,13 +218,14 @@ function TourCard({ step, busy, n, of, name, no, next: following, onGo, onNext, 
           <h2>{step.title}</h2>
           <p>{step.text}</p>
         </div>
+        {last && following ? <button className="link tour-more" disabled={busy} onClick={onNext}>接著看「{following}」</button> : n === 0 && no === 1 && <p className="hint">跳過也沒關係，按「怎麼用」就能再看。</p>}
         <div className="tour-foot">
           <span className="hint">{n + 1} / {of}</span>
           {!last && <button className="link" onClick={onEnd}>跳過</button>}
           {n > 0 && <button disabled={busy} onClick={() => onGo(n - 1)}>上一步</button>}
           <button ref={next} className="primary" onClick={forward}>{last ? '走完了' : '下一步'}</button>
         </div>
-        {last && following ? <button className="link tour-more" disabled={busy} onClick={onNext}>接著看「{following}」</button> : n === 0 && no === 1 && <p className="hint">跳過也沒關係，按「怎麼用」就能再看。</p>}
+        {of > 1 && <p className="hint tour-keys">也可以按鍵盤的 <kbd>←</kbd> <kbd>→</kbd></p>}
       </div>
     </dialog>
   )

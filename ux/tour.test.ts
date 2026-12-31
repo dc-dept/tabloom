@@ -1,3 +1,4 @@
+import { appendFileSync } from 'node:fs'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'vitest'
 import type { Browser, Page } from 'playwright-core'
 import { CHAPTERS } from '../shared/tour.ts'
@@ -17,7 +18,7 @@ const NAMES = Object.values(CHAPTERS)
 const PEEK = 80
 /** 從現在這一步一路走到最後一章，記下每一章的每一步；圈起來的要在畫面裡，說明不能蓋住它。 */
 async function walk(page: Page, name: string, only = false) {
-  const tour = page.getByRole('dialog', { name: '系統導讀' }), seen: Record<string, string[]> = {}, wrong: string[] = []
+  const tour = page.getByRole('dialog', { name: '系統導讀' }), seen: Record<string, string[]> = {}, wrong: string[] = [], spots: string[] = []
   page.on('console', (m) => { if (m.text().startsWith('TOUR SKIP')) wrong.push(m.text()) })
   for (let i = 1; ; i++) {
     await page.locator('.tour[aria-busy=false]').waitFor()
@@ -27,6 +28,7 @@ async function walk(page: Page, name: string, only = false) {
     ;(seen[chapter] ??= []).push(title)
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-${String(i).padStart(2, '0')}.png` })
     const [ring, card, size] = [(await page.locator('.tour-ring').boundingBox())!, (await page.locator('.tour-card').boundingBox())!, page.viewportSize()!]
+    spots.push(`${Math.round(card.x + card.width)},${Math.round(card.y + card.height)}`)
     if (ring.width <= 20 || ring.height <= 20) wrong.push(`「${title}」沒有圈到東西`)
     if (card.x < 0 || card.y < 0 || card.x + card.width > size.width || card.y + card.height > size.height) wrong.push(`「${title}」的說明超出畫面`)
     const apart = card.x >= ring.x + ring.width || ring.x >= card.x + card.width || card.y >= ring.y + ring.height || ring.y >= card.y + card.height
@@ -42,6 +44,10 @@ async function walk(page: Page, name: string, only = false) {
   // 人的注意力有限：第一章最多 6 步，其他最多 7 步，每步只說一句話。
   for (const [chapter, steps] of Object.entries(seen)) if (steps.length > (chapter === CHAPTERS.look ? 6 : 7)) wrong.push(`「${chapter}」有 ${steps.length} 步，太長了`)
   expect(wrong).toEqual([])
+  if (process.env.TOUR_SPOTS) appendFileSync(process.env.TOUR_SPOTS, `${name} ${spots.join(' ')}\n`)
+  // 電腦上「下一步」平常不動，連續按不用追；會蓋住圈起來的才換地方。
+  const moved = spots.filter((s, i) => i > 0 && s !== spots[i - 1]).length
+  if (page.viewportSize()!.width > 860) expect(moved, `「下一步」換了 ${moved} 次位置：${spots.join(' ')}`).toBeLessThanOrEqual(name === 'first' ? 0 : Math.ceil(spots.length / 4))
   // 走完什麼都不留。
   expect(await page.locator('dialog[open], .popover, .panel, .selected-rows').count()).toBe(0)
   return seen
@@ -70,6 +76,12 @@ test('第一次進來自動帶第一章，走完回到首頁、不再出現；�
   await page.getByRole('button', { name: /^1\. 認識畫面/ }).click()
   // 鍵盤也能前後走；Esc 就離開，回到原本的地方。
   await page.getByText('1 / 6').waitFor()
+  await page.keyboard.press('ArrowRight'); await page.getByText('2 / 6').waitFor()
+  await page.keyboard.press('ArrowLeft'); await page.getByText('1 / 6').waitFor()
+  // 按到說明的空白處，焦點不在按鈕上，左右鍵還是有用。
+  await page.locator('.tour-keys').getByText('也可以按鍵盤的').waitFor()
+  await page.locator('.tour-card h2').click()
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur())
   await page.keyboard.press('ArrowRight'); await page.getByText('2 / 6').waitFor()
   await page.keyboard.press('ArrowLeft'); await page.getByText('1 / 6').waitFor()
   await page.keyboard.press('Escape')

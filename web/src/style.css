@@ -2396,8 +2396,9 @@ input[type=search]:placeholder-shown::-webkit-search-cancel-button { display: no
 /* 導讀打開的視窗靠左邊，說明才放得下，不必蓋住它。 */
 body:has(.tour) .dialog { margin: 24px auto auto 24px; max-width: calc(100vw - 404px); max-height: calc(100dvh - 48px); animation: none; } body:has(.tour) .dialog::backdrop { background: none; }
 @media (max-width: 860px) { body:has(.tour) .dialog { inset: 0 0 auto; margin: 8px auto; max-width: calc(100vw - 16px); max-height: calc(100dvh - 250px); } }
-@media (prefers-reduced-motion: no-preference) { .tour-ring, .tour-card { transition: left .18s, top .18s, width .18s, height .18s; } }
+@media (prefers-reduced-motion: no-preference) { .tour-ring, .tour-card { transition: left .18s, top .18s, right .18s, bottom .18s, width .18s, height .18s; } }
 .tour-more { justify-self: end; }
+.tour-keys { justify-self: end; } @media (hover: none), (max-width: 860px) { .tour-keys { display: none; } }
 .nudge { position: fixed; z-index: 26; display: flex; align-items: center; gap: 4px; max-width: 260px; padding: 6px 4px 6px 14px; border: 2px solid var(--weft); border-radius: 10px; background: var(--bg); box-shadow: var(--shadow); font-size: 14px; } .nudge .link { text-align: left; }
 @media print { .tour, .nudge { display: none; } }
 
