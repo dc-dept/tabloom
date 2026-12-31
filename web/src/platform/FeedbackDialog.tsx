@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { contextOf, MAX_MORE, MAX_SCREENS, MAX_WRITTEN, STATES, writtenOf, type FeedbackState, type MyFeedback, type Said, type Voices, type Wish } from '../../../shared/platform/feedback.ts'
+import { contextOf, MAX_MORE, MAX_SCREENS, MAX_WRITTEN, STATES, wishOf, writtenOf, type FeedbackState, type MyFeedback, type Said, type Voices, type Wish } from '../../../shared/platform/feedback.ts'
 import { account } from '../api.ts'
 import { useAction } from '../ui/dialogs.tsx'
 import { imageIn } from '../row/pictures.tsx'
-import { addPictures, back, bake, blank, change, circled, drop, go, reset, shoot, turnTo, useCollected, type Item } from './collect.ts'
+import { addPictures, back, bake, blank, change, circled, drop, go, reset, shoot, turnTo, useCollected, wishFor, type Item } from './collect.ts'
 import { ScreenMarks, SentShots } from './Shots.tsx'
 import { Dialog, Hint } from '../ui/ui.tsx'
 
@@ -14,12 +14,12 @@ export const dayOf = (at: string) => new Date(at).toLocaleDateString('zh-TW', { 
  *  平台上有專門收需求的服務（pool）時，先放到那裡當草稿，本人打開看過、送出才算數。 */
 export function FeedbackDialog({ mine, pool, version, site, onSeen, onSent, onClose }: Omit<Voices, 'waiting'> & { onSeen: () => void; onSent: () => void; onClose: () => void }) {
   // 有新的回覆時先看回覆。
-  const [reading, setReading] = useState(() => mine.some((f) => f.fresh))
+  const [tab, setTab] = useState<'screen' | 'wish' | 'mine'>(() => (mine.some((f) => f.fresh) ? 'mine' : 'screen')), reading = tab === 'mine'
   // 剛打開時還沒看過的，看的時候要一直標著。
   const [fresh] = useState(() => new Set(mine.filter((f) => f.fresh).map((f) => f.id)))
-  const { items, at, busy: shooting, problem } = useCollected(), item = items[at]
+  const { items, at, busy: shooting, problem, wish: { goal, today } } = useCollected(), item = items[at]
   const [named, setNamed] = useState(true)
-  const [sent, setSent] = useState<(Said & { count: number }) | null>(null)
+  const [sent, setSent] = useState<(Said & { count: number; wish?: boolean }) | null>(null)
   const [placed, setPlaced] = useState(true), [leaving, setLeaving] = useState(false)
   // 手機上不自動跳出鍵盤，先看得到圖。
   useEffect(() => { back(); if (!items.length) void shoot() }, [])
@@ -38,20 +38,30 @@ export function FeedbackDialog({ mine, pool, version, site, onSeen, onSent, onCl
     setSent({ ...said, count })
     onSent()
   }, () => {})
+  // 許願的是還沒有的東西，沒有畫面可以圈，所以不附圖。
+  const wish = useAction(async () => {
+    const screen = item?.screen ?? 'grid'
+    const said = await account.sendFeedback({ text: wishOf(goal, today), screen, named, shots: [], ...(placed && { steps: item?.steps ?? [] }), pool: pool !== null && named, wish: true })
+    wishFor({ goal: '', today: '' })
+    setSent({ ...said, count: 1, wish: true })
+    onSent()
+  }, () => {})
   const send = () => {
     const empty = items.findIndex(blank)
     if (empty >= 0) return turnTo(empty, `${items.length > 1 ? `畫面 ${empty + 1} ` : ''}還沒寫哪裡有問題。圈起來寫一句就好。`)
     run()
   }
-  const close = () => { reset(); onClose() }
-  const ask = () => (items.some((i) => !blank(i)) ? setLeaving(true) : close())
+  const unsaid = items.some((i) => !blank(i))
+  // 許完願時，畫面那邊還有沒送的就回去接著寫。
+  const close = () => { if (sent?.wish && unsaid) { setSent(null); setTab('screen'); return } reset(); onClose() }
+  const ask = () => (unsaid || goal.trim() || today.trim() ? setLeaving(true) : close())
   const writing = useRef<HTMLTextAreaElement>(null)
-  useEffect(() => { if (!reading && !matchMedia('(max-width: 760px)').matches) writing.current?.focus() }, [item?.key, reading])
+  useEffect(() => { if (!reading && !matchMedia('(max-width: 760px)').matches) writing.current?.focus() }, [item?.key, tab])
   useEffect(() => { if (reading && fresh.size) account.sawReplies().then(onSeen, () => {}) }, [reading])
   if (sent?.pool) {
     return (
       <Dialog own title="還差一步" onClose={close}>
-        <p>你的意見已經放到「{pool}」，還沒有送出。{sent.pool.link ? '打開看過，在那裡按送出才算數。' : `請從平台打開「${pool}」，看過再送出。`}</p>
+        <p>你的{sent.wish ? '願望' : '意見'}已經放到「{pool}」，還沒有送出。{sent.pool.link ? '打開看過，在那裡按送出才算數。' : `請從平台打開「${pool}」，看過再送出。`}</p>
         <Hint>放太久沒有送出，會自動消失。</Hint>
         <div className="actions"><button type="button" onClick={close}>關閉</button>{sent.pool.link && <button type="button" className="primary" autoFocus onClick={() => { window.open(sent.pool!.link!, '_blank', 'noopener'); close() }}>打開看過再送出</button>}</div>
       </Dialog>
@@ -66,14 +76,20 @@ export function FeedbackDialog({ mine, pool, version, site, onSeen, onSent, onCl
       </Dialog>
     )
   }
+  const asks = <>
+    <label className="toggle"><input type="checkbox" checked={named} onChange={(e) => setNamed(e.target.checked)} />附上我的 email，讓我看得到回覆</label>
+    {!named && <Hint>不會記下是誰寫的，所以也沒辦法回覆你。</Hint>}
+    <label className="toggle"><input type="checkbox" checked={placed} onChange={(e) => setPlaced(e.target.checked)} />附上我剛才在做什麼</label>
+    {placed && item && <p className="hint feedback-context">{contextOf(item.screen, item.steps, version, site)}</p>}
+  </>
+  const leave = <div className="actions" role="alert"><span>還沒送出，關掉就不見了。</span><button type="button" onClick={() => setLeaving(false)}>繼續寫</button><button type="button" onClick={close}>不要了</button></div>
   return (
     <Dialog own wide title="給意見" onClose={ask}>
-      {(mine.length > 0 || pool) && (
-        <div className="segments">
-          <button type="button" aria-pressed={!reading} onClick={() => setReading(false)}>寫新的</button>
-          <button type="button" aria-pressed={reading} onClick={() => setReading(true)}>我提過的{mine.length > 0 && `（${mine.length}）`}</button>
-        </div>
-      )}
+      <div className="segments">
+        <button type="button" aria-pressed={tab === 'screen'} onClick={() => setTab('screen')}>畫面有問題</button>
+        <button type="button" aria-pressed={tab === 'wish'} onClick={() => setTab('wish')}>許願新功能</button>
+        {(mine.length > 0 || pool) && <button type="button" aria-pressed={reading} onClick={() => setTab('mine')}>我提過的{mine.length > 0 && `（${mine.length}）`}</button>}
+      </div>
       {reading ? <>
         {pool && <Wishes pool={pool} />}
         <ul className="feedback-list">{mine.map((f) => (
@@ -85,7 +101,19 @@ export function FeedbackDialog({ mine, pool, version, site, onSeen, onSent, onCl
             {f.state === 'done' && <Settle said={f} onDone={onSent} />}
           </li>
         ))}</ul>
-      </> : (
+      </> : tab === 'wish' ? (
+        <form className="feedback-form" onSubmit={(e) => { e.preventDefault(); wish.run() }}>
+          <label>想完成什麼事？
+            <textarea ref={writing} rows={3} maxLength={800} value={goal} placeholder="例如：每個月自動把到期的設備寄給負責的人" onChange={(e) => wishFor({ goal: e.target.value })} /></label>
+          <label>現在怎麼做？（可以不寫）
+            <textarea rows={2} maxLength={600} value={today} placeholder="例如：每個月用 Excel 篩一次，再一個一個寄信" onChange={(e) => wishFor({ today: e.target.value })} /></label>
+          {asks}
+          {pool && <Hint>{named ? `會先放到「${pool}」，你打開看過、按送出才算數。` : `這一則會交給 tabloom 的管理員，不會放到「${pool}」。`}</Hint>}
+          {wish.error && <p className="error" role="alert">{wish.error}</p>}
+          {leaving ? leave : <div className="actions"><button type="button" onClick={ask}>取消</button>
+            <button className="primary" disabled={wish.busy || !goal.trim()}>{wish.busy ? '送出中…' : pool && named ? '下一步' : '送出願望'}</button></div>}
+        </form>
+      ) : (
         <form className="feedback-form" onSubmit={(e) => { e.preventDefault(); send() }}
           onPaste={(e) => { const image = imageIn(e.clipboardData); if (image && !e.clipboardData.getData('text/plain')) { e.preventDefault(); void addPictures([image]) } }}>
           {items.length > 1 && <div className="feedback-screens">
@@ -95,13 +123,10 @@ export function FeedbackDialog({ mine, pool, version, site, onSeen, onSent, onCl
           {item ? <ScreenMarks key={item.key} item={item} waiting={shooting && at === items.length - 1} /> : <p className="hint" role="status">沒有要送的畫面。</p>}
           {item && <label>哪裡不好用，或希望變成怎樣？
             <textarea ref={writing} rows={3} maxLength={MAX_WRITTEN - circled(item).reduce((n, m) => n + m.note.length + 32, 0)} value={item.text} placeholder="例如：我想把到期的設備印成一張清單，現在要一筆一筆抄" onChange={(e) => change(item.key, { text: e.target.value })} /></label>}
-          <label className="toggle"><input type="checkbox" checked={named} onChange={(e) => setNamed(e.target.checked)} />附上我的 email，讓我看得到回覆</label>
-          {!named && <Hint>不會記下是誰寫的，所以也沒辦法回覆你。</Hint>}
-          <label className="toggle"><input type="checkbox" checked={placed} onChange={(e) => setPlaced(e.target.checked)} />附上我剛才在做什麼</label>
-          {placed && item && <p className="hint feedback-context">{contextOf(item.screen, item.steps, version, site)}</p>}
+          {asks}
           {pool && item && <Hint>{poolable(item) ? `會先放到「${pool}」，你打開看過、按送出才算數。` : `這一則會交給 tabloom 的管理員，不會放到「${pool}」。`}</Hint>}
           {(problem || error) && <p className="error" role="alert">{problem || error}</p>}
-          {leaving ? <div className="actions" role="alert"><span>還沒送出，關掉就不見了。</span><button type="button" onClick={() => setLeaving(false)}>繼續寫</button><button type="button" onClick={close}>不要了</button></div>
+          {leaving ? leave
             : <div className="actions">{items.length < MAX_SCREENS && <button type="button" className="link more-screens" disabled={busy || shooting} onClick={() => { go(); onClose() }}>去別頁再加一個畫面</button>}<button type="button" onClick={ask}>取消</button>
               <button className="primary" disabled={busy || shooting || !items.some((i) => !blank(i))}>{busy ? '送出中…' : items.length > 1 ? `送出 ${items.length} 個畫面` : item && poolable(item) ? '下一步' : '送出'}</button></div>}
         </form>

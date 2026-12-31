@@ -51,6 +51,14 @@ for (const phone of [false, true]) {
     const newest = async () => (await world.pool.query<{ id: string; text: string; shots: number }>('select f.id::text, f.text, (select count(*)::int from tabloom.feedback_shots s where s.feedback_id = f.id) as shots from tabloom.feedback f order by f.id desc limit 2')).rows
     const start = async () => { await page.evaluate(() => { location.hash = '#feedback' }); await page.locator('.shot img').waitFor() }
     await start(); await look('1-截好')
+    // 許願的是還沒有的東西：不附圖，寫的也不會因為換到另一頁就不見。
+    await page.getByRole('button', { name: '許願新功能' }).click()
+    await page.getByLabel('想完成什麼事？').fill('自動寄清單')
+    await page.getByRole('button', { name: '畫面有問題' }).click(); await page.getByRole('button', { name: '許願新功能' }).click()
+    await page.getByLabel(/現在怎麼做/).fill('用 Excel 篩'); await look('0-許願')
+    await page.getByRole('button', { name: '送出願望' }).click(); await page.getByText('收到了，謝謝').waitFor()
+    expect((await newest())[0]).toMatchObject({ shots: 0, text: expect.stringMatching(/^許願新功能：自動寄清單\n現在怎麼做：用 Excel 篩\n\n（/) })
+    await page.getByRole('button', { name: '關閉', exact: true }).click(); await start()
     const shot = page.locator('.shot'); await shot.scrollIntoViewIfNeeded()
     const box = (await shot.boundingBox())!
     await page.mouse.move(box.x + box.width * .3, box.y + box.height * .05); await page.mouse.down()

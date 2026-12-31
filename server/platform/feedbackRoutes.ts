@@ -14,7 +14,7 @@ export const feedbackRoutes = ({ app, version, siteName, wishes, feedback, admin
   const SHOTS_LIMIT = MAX_SHOTS * 3 * 1024 * 1024
   // steps 是剛才用過的功能；畫面上先給他看過，沒有附上時就不送。
   app.post('/api/feedback',
-    { bodyLimit: SHOTS_LIMIT, schema: { body: object({ text: said, screen: { type: 'string', enum: Object.keys(SCREENS) }, named: { type: 'boolean' }, shots, steps: list({ type: 'string', enum: [...REPORTABLE] }, MAX_TRAIL), pool: { type: 'boolean' } }, ['text', 'screen', 'named']) } },
+    { bodyLimit: SHOTS_LIMIT, schema: { body: object({ text: said, screen: { type: 'string', enum: Object.keys(SCREENS) }, named: { type: 'boolean' }, shots, steps: list({ type: 'string', enum: [...REPORTABLE] }, MAX_TRAIL), pool: { type: 'boolean' }, wish: { type: 'boolean' } }, ['text', 'screen', 'named']) } },
     async (req): Promise<Said> => {
       const { screen, named, steps, pool: there, shots = [] } = req.body, me = req.me!.id
       if (!req.body.text.trim()) throw new UserError('請先寫下你的意見。')
@@ -26,7 +26,7 @@ export const feedbackRoutes = ({ app, version, siteName, wishes, feedback, admin
         feedback.count(`user/${me}`)
         try { return { pool: { link: await wishes.draft(me, text) } } } catch (e) { console.error(`意見沒有放進收需求的服務，改由 tabloom 收：${explain(e)}`) }
       }
-      await feedback.add(toPool ? null : `user/${me}`, { text, screen, user: named ? me : null, shots })
+      await feedback.add(toPool ? null : `user/${me}`, { text, screen, user: named ? me : null, shots, kind: req.body.wish ? 'wish' : null })
       return toPool ? { missed: true } : {}
     })
   app.get('/api/feedback', async (req) => ({ mine: await feedback.mine(req.me!.id), waiting: req.me!.admin ? await feedback.waiting() : 0, pool: wishes?.name ?? null, version: versionLabel(version), site: siteName }))

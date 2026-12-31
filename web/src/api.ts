@@ -161,7 +161,7 @@ export const account = {
 
   usage: () => request('GET /usage'),
   host: () => request('GET /host'),
-  sendFeedback: (said: { text: string; screen: string; named: boolean; shots: string[]; steps?: string[]; pool: boolean }) => request('POST /feedback', {}, said),
+  sendFeedback: (said: { text: string; screen: string; named: boolean; shots: string[]; steps?: string[]; pool: boolean; wish?: boolean }) => request('POST /feedback', {}, said),
   wishes: () => request('GET /feedback/pool'),
   /** 自己提過的意見；waiting 是還沒看的有幾則，管理員才有。 */
   feedback: () => request('GET /feedback'),

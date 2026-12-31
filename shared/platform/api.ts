@@ -7,7 +7,7 @@ import type { HostProblems, Me } from '../types.ts'
 
 export interface PlatformApi {
   'GET /version': {}
-  'POST /feedback': { sends: { text: string; screen: string; named: boolean; shots?: string[]; steps?: string[]; pool?: boolean }; gives: Said }
+  'POST /feedback': { sends: { text: string; screen: string; named: boolean; shots?: string[]; steps?: string[]; pool?: boolean; /** 許願還沒有的功能。 */ wish?: boolean }; gives: Said }
   'GET /feedback': { gives: Voices }
   'GET /feedback/pool': { gives: { items: Wish[]; link: string | null } }
   'POST /feedback/seen': {}

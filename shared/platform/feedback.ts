@@ -5,9 +5,9 @@ export type FeedbackState = 'new' | 'planned' | 'done' | 'declined'
 /** 提的人看到的說法。 */
 export const STATES: Record<FeedbackState, string> = { new: '收到了', planned: '會改', done: '改好了', declined: '這次不改' }
 export type Verdict = Exclude<FeedbackState, 'new'>
-/** 管理員分的類：要改做法的，和把現有的磨順的。 */
-export type FeedbackKind = 'change' | 'polish'
-export const KINDS: Record<FeedbackKind, string> = { change: '需求變更', polish: '細節打磨' }
+/** 還沒有的新功能（提的人自己選「許願」）、要改做法的，和把現有的磨順的；後兩種由管理員分。 */
+export type FeedbackKind = 'wish' | 'change' | 'polish'
+export const KINDS: Record<FeedbackKind, string> = { wish: '新功能', change: '需求變更', polish: '細節打磨' }
 
 export const MAX_SHOTS = 3
 export const MAX_FEEDBACK = 2000
@@ -34,6 +34,9 @@ export const MAX_MARKS = ROUND.length
 /** 一個畫面寫成一段文字：圈了哪裡、每一處寫了什麼，再接上他寫的。圖上的編號和這裡一樣。 */
 export const writtenOf = (marks: { part: string | null; note: string }[], text: string) =>
   [marks.map((m, i) => `${ROUND[i]} ${[m.part, m.note.trim()].filter(Boolean).join('：') || '圈起來的地方'}`).join('\n'), text.trim()].filter(Boolean).join('\n\n')
+
+/** 許願寫成一段文字：先寫想完成的事，再寫現在怎麼做，才判斷得出要不要做、怎麼做。 */
+export const wishOf = (goal: string, now: string) => `許願新功能：${goal.trim()}${now.trim() && `\n現在怎麼做：${now.trim()}`}`
 
 /** 送出之後：pool 是放進收需求的服務了，link 是打開那一份的網址；missed 是那邊沒有收到，改由 tabloom 收。 */
 export interface Said { pool?: { link: string | null }; missed?: true }

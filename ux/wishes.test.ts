@@ -59,6 +59,8 @@ for (const [size, viewport] of [['電腦', { width: 1200, height: 760 }], ['手�
     expect(line).toMatch(/tabloom \d{4}-\d\d-\d\d/)
     await dialog.getByText('會先放到「點子箱」').waitFor()
     await shot('1-寫')
+    await dialog.getByRole('button', { name: '許願新功能' }).click(); await dialog.getByText('會先放到「點子箱」').waitFor()
+    await dialog.getByRole('button', { name: '畫面有問題' }).click()
     // 不附 email 就不會放過去。
     await dialog.getByLabel(/附上我的 email/).uncheck()
     await dialog.getByText('不會放到「點子箱」').waitFor()

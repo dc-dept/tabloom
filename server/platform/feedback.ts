@@ -14,7 +14,7 @@ const hash = (token: string) => createHash('sha256').update(token).digest()
 
 export interface NewFeedback {
   text: string; screen: string | null; /** 沒有附上 email 時是 null。 */ user: string | null
-  shots: string[]; key?: { id: string; name: string }; /** 從哪個系統送來；沒寫時是金鑰的名稱。 */ source?: string; reporter?: string | null
+  shots: string[]; key?: { id: string; name: string }; /** 從哪個系統送來；沒寫時是金鑰的名稱。 */ source?: string; reporter?: string | null; /** 許願的送來時就分好類。 */ kind?: FeedbackKind | null
 }
 
 /** 大家的意見。誰都能送；只有管理員讀得到全部，提的人只看得到自己的與回覆。 */
@@ -33,8 +33,8 @@ export class FeedbackBox {
     if (who !== null) this.count(who, f.key ? PER_KEY : PER_PERSON)
     return transaction(this.#db, async (tx) => {
       const { rows: [r] } = await tx.query<{ id: string }>(
-        'insert into tabloom.feedback (text, screen, user_id, key_id, source, reporter) values ($1, $2, $3, $4, $5, $6) returning id::text',
-        [text, f.screen, f.user, f.key?.id ?? null, f.source ?? f.key?.name ?? null, f.reporter?.trim() || null])
+        'insert into tabloom.feedback (text, screen, user_id, key_id, source, reporter, kind) values ($1, $2, $3, $4, $5, $6, $7) returning id::text',
+        [text, f.screen, f.user, f.key?.id ?? null, f.source ?? f.key?.name ?? null, f.reporter?.trim() || null, f.kind ?? null])
       if (shots.length) await tx.query('insert into tabloom.feedback_shots (feedback_id, n, data) select $1, n - 1, data from unnest($2::bytea[]) with ordinality s (data, n)', [r!.id, shots])
       return r!.id
     })

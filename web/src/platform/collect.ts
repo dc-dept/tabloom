@@ -11,14 +11,14 @@ interface Picture { url: string; data: Blob }
 export interface Item { key: number; open: Picture | null; covered: Picture | null; cover: boolean; parts: Part[]; marks: Mark[]; text: string; screen: string; steps: string[] }
 
 /** 還沒送出的，換頁也留著；只在這一頁的記憶體裡，重新整理就沒有了。going 是正在逛別頁、等著再截。 */
-interface State { items: Item[]; at: number; going: boolean; busy: boolean; problem: string }
-const NONE: State = { items: [], at: 0, going: false, busy: false, problem: '' }
+interface State { items: Item[]; /** 正在寫的願望：想完成的事、現在怎麼做。 */ wish: { goal: string; today: string }; at: number; going: boolean; busy: boolean; problem: string }
+const NONE: State = { items: [], wish: { goal: '', today: '' }, at: 0, going: false, busy: false, problem: '' }
 let state = NONE, made = 0
 const listeners = new Set<() => void>()
 const set = (next: Partial<State>) => { state = { ...state, ...next }; listeners.forEach((f) => f()) }
 export const useCollected = () => useSyncExternalStore((f) => { listeners.add(f); return () => { listeners.delete(f) } }, () => state)
 /** 換新版重新整理前要先問，不然會不見。 */
-export const uncollected = () => state.items.some((i) => i.text.trim() || i.marks.length > 0) || state.going
+export const uncollected = () => state.items.some((i) => i.text.trim() || i.marks.length > 0) || !!state.wish.goal.trim() || state.going
 
 const keep = (data: Blob): Picture => ({ data, url: URL.createObjectURL(data) })
 const free = (i: Item) => { for (const p of [i.open, i.covered]) if (p) URL.revokeObjectURL(p.url) }
@@ -62,6 +62,7 @@ export async function addPictures(files: Blob[]) {
   if (!state.items.length) add({})
 }
 export const change = (key: number, by: Partial<Item>) => set({ problem: '', items: state.items.map((i) => (i.key === key ? { ...i, ...by } : i)) })
+export const wishFor = (by: Partial<State['wish']>) => set({ wish: { ...state.wish, ...by } })
 export const turnTo = (at: number, problem = '') => set({ at, problem })
 export const go = () => set({ going: true, problem: '' })
 export const back = () => set({ going: false, problem: '' })

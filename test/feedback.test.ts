@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import { AFTER, answersIn, briefOf, contextOf, writtenOf, type Feedback, type Inbox, type MyFeedback } from '../shared/platform/feedback.ts'
+import { AFTER, answersIn, briefOf, contextOf, wishOf, writtenOf, type Feedback, type Inbox, type MyFeedback } from '../shared/platform/feedback.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 
@@ -135,4 +135,15 @@ test('分成兩類；改好時附上改好的畫面，提的人說還沒解決�
   expect((await mine(amy)).find((f) => f.id === id)).toMatchObject({ after: false, solved: null })
   expect((await settle(amy, true)).status).toBe(200)
   expect((await mine(amy)).find((f) => f.id === id)).toMatchObject({ state: 'done', solved: true })
+})
+
+test('許願新功能：不用截圖，送來就是新功能；管理員可以改分類', async () => {
+  expect(wishOf(' 自動寄清單 ', '')).toBe('許願新功能：自動寄清單')
+  const text = wishOf('自動寄清單', '用 Excel 篩')
+  await say(amy, text, { wish: true })
+  const f = await find(text)
+  expect(f).toMatchObject({ text: '許願新功能：自動寄清單\n現在怎麼做：用 Excel 篩', kind: 'wish', shots: 0 })
+  expect(briefOf([f])).toContain('，新功能）')
+  await ok('POST', '/api/feedback/sort', admin, { ids: [f.id], kind: 'change' })
+  expect((await find(text)).kind).toBe('change')
 })
