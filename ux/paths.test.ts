@@ -2470,7 +2470,8 @@ test('關係圖可以拖曳、縮放，自己排的位置換一台電腦也在',
   }
   const percent = async () => parseInt(await page.locator('.diagram-tools [aria-live]').innerText()) / 100
   const box = (name: string) => page.locator('.table-box').filter({ has: page.getByRole('button', { name, exact: true }) })
-  const at = (name: string) => box(name).evaluate((e: HTMLElement) => [e.offsetLeft, e.offsetTop])
+  // 縮得很小時方塊會往外長大，所以從中心點算回左上角。
+  const at = (name: string) => box(name).evaluate((e: HTMLElement) => [e.offsetLeft + e.offsetWidth / 2 - 80, e.offsetTop + e.offsetHeight / 2 - 22])
   const drag = async (name: string, dx: number, dy: number) => {
     const b = (await box(name).boundingBox())!
     await page.mouse.move(b.x + 60, b.y + 15); await page.mouse.down(); await page.mouse.move(b.x + 60 + dx / 2, b.y + 15 + dy / 2); await page.mouse.move(b.x + 60 + dx, b.y + 15 + dy); await page.mouse.up()
@@ -2481,6 +2482,7 @@ test('關係圖可以拖曳、縮放，自己排的位置換一台電腦也在',
     await drag('客戶', 60, 120)
     const now = await at('客戶')
     expect(Math.abs(now[0]! - was[0]! - 60) <= 10 && Math.abs(now[1]! - was[1]! - 120) <= 10).toBe(true)
+    await page.getByText('位置已經存好').waitFor()
     // 其他的不動，放開也不會打開那張表。
     expect((await at('專案')).every((n, i) => Math.abs(n - other[i]!) <= 5)).toBe(true)
     expect(await page.getByRole('heading', { name: '表格之間的關係' }).count()).toBe(1)
@@ -2523,7 +2525,7 @@ test('關係圖可以拖曳、縮放，自己排的位置換一台電腦也在',
   }
 })
 
-test('表很多時，關係圖一打開字就看得清楚，從正在看的表開始；按一條線，下面用一句話說誰對誰', { timeout: 60_000 }, async () => {
+test('表很多時，關係圖一打開字就看得清楚，電腦上看得到全部；按一條線，下面用一句話說誰對誰', { timeout: 60_000 }, async () => {
   const world = await newWorld()
   const pairs = [['範本-客戶清單', '範本-拜訪紀錄'], ['範本-客戶清單', '範本-商機'], ['範本-專案清單', '範本-專案工作'], ['範本-車款規格', '範本-車色與選配'], ['範本-設備清單', '範本-設備借用'], ['範本-每月預算', '範本-每月預算分配'], ['範本-會議室', '範本-會議室借用'], ['範本-預算項目', '範本-支出紀錄'], ['範本-庫存品項', '範本-進出紀錄']]
   for (const name of new Set(pairs.flat())) await world.pool.query(`create table public."${name}" (id bigint generated always as identity primary key, 名稱 text)`)
@@ -2539,7 +2541,7 @@ test('表很多時，關係圖一打開字就看得清楚，從正在看的表�
       const inView = (name: string) => box(name).evaluate((e) => { const [b, v] = [e.getBoundingClientRect(), e.closest('.diagram')!.getBoundingClientRect()]; return b.left >= v.left && b.right <= v.right && b.top >= v.top && b.bottom <= v.bottom })
       /** 圖上最小的字實際有多大，以及有沒有字被切掉。 */
       const words = () => page.locator('.diagram-canvas').evaluate((c) => {
-        const scale = c.getBoundingClientRect().width / (c as HTMLElement).offsetWidth, all = [...c.querySelectorAll<HTMLElement>('.edge-label > span, .table-box > button > span')]
+        const scale = c.getBoundingClientRect().width / (c as HTMLElement).offsetWidth, all = [...c.querySelectorAll<HTMLElement>('.edge-label > span, .table-box > button > span')].filter((e) => e.offsetWidth)
         return { smallest: Math.min(...all.map((e) => parseFloat(getComputedStyle(e).fontSize) * scale)), cut: all.filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1 || e.textContent!.includes('…')).map((e) => e.textContent) }
       })
       await (phone ? page.locator('.tables, .sidebar').first() : page.locator('.sidebar')).getByText('範本-會議室借用', { exact: true }).click()
@@ -2553,10 +2555,15 @@ test('表很多時，關係圖一打開字就看得清楚，從正在看的表�
       expect(await inView('範本-會議室借用')).toBe(true)
       await shot('open')
 
-      // 其他的拖著看；手機用手指滑，是瀏覽器自己的捲動。
-      const at = () => page.locator('.diagram').evaluate((e) => [e.scrollLeft, e.scrollTop])
-      expect(await page.locator('.diagram').evaluate((e) => e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight)).toBe(true)
+      // 電腦一打開就看得到全部；手機從正在看的表開始，用手指滑，是瀏覽器自己的捲動。
+      const at = () => page.locator('.diagram').evaluate((e) => [e.scrollLeft, e.scrollTop]), overflows = () => page.locator('.diagram').evaluate((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1)
+      expect(await overflows()).toBe(phone)
       if (!phone) {
+        // 每張表靠近線的那一邊寫著幾筆，看得出誰對誰。
+        const near = async (name: string) => (await box(name).boundingBox())!.x
+        expect(await page.getByRole('button', { name: /^範本-會議室借用和範本-會議室：/ }).innerText()).toBe(await near('範本-會議室') < await near('範本-會議室借用') ? '一筆對很多筆' : '很多筆對一筆')
+        // 放大後拖著看其他的。
+        while (!await overflows()) await page.getByRole('button', { name: '放大' }).click()
         const was = await at(), v = (await page.locator('.diagram').boundingBox())!
         const [x, y] = [v.x + 6, v.y + v.height / 2], by = was[1]! > 60 ? 60 : -60
         await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y + by / 2); await page.mouse.move(x, y + by); await page.mouse.up()
@@ -2578,6 +2585,9 @@ test('表很多時，關係圖一打開字就看得清楚，從正在看的表�
       await page.getByRole('button', { name: '看全部' }).click()
       expect(await told.innerText()).toBe('')
       await page.getByRole('button', { name: '全部看到' }).click()
+      await expect.poll(overflows).toBe(false)
+      const far = await words()
+      expect(far.smallest).toBeGreaterThanOrEqual(11.8); expect(far.cut).toEqual([])
       await shot('all')
       const on = await page.locator('.edge-hit').first().evaluate((e) => { const p = e as unknown as SVGPathElement, a = p.getPointAtLength(p.getTotalLength() * 0.12), r = p.ownerSVGElement!.getBoundingClientRect(), k = r.width / p.ownerSVGElement!.clientWidth; return [r.left + a.x * k, r.top + a.y * k] })
       await page.mouse.click(on[0]!, on[1]!)

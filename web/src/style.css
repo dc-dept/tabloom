@@ -2703,7 +2703,7 @@ button.need[data-missing] { min-height: 0; padding: 2px 8px 2px 3px; font-weight
 .wide-page .grid th .passed { right: auto; left: calc(100% + 4px); }
 @media (max-width: 760px) { .side-foot { position: sticky; bottom: -10px; z-index: 2; margin-bottom: -10px; padding-bottom: 10px; background: var(--bg); } }
 @media (max-width: 760px) { .tries { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .tries > button { flex: none; } .tries > p { display: none; } .timeline { gap: 8px; padding-top: 8px; } }
-@media (max-width: 760px) { .timeline > .time-compared { order: 1; } }
+@media (max-width: 760px) { .timeline > :is(.time-compared, .time-notes) { order: 1; } }
 form > .actions.stay { flex-wrap: wrap; }
 .todo-line[data-open] { cursor: pointer; } .todo-line[data-open]:hover { border-color: var(--accent); }
 .todo-news { list-style: none; display: grid; gap: 6px; } .todo-news .notice-tools { display: flex; gap: 14px; } .todo-card h4 > .link { padding: 0; font: inherit; }
@@ -2797,3 +2797,19 @@ form > .actions.stay { flex-wrap: wrap; }
 /* 固定的那一欄貼齊外框，不會從左緣漏出捲過去的字。 */
 @media screen { .roster tr > :first-child { left: calc(-1 * var(--edge)); } .roster thead th { top: -4px; } }
 .roster-fill .choices { width: max-content; max-width: 190px; }
+
+/* 時間軸上方要留意的收成一行，按了才整排展開；圖至少看得到幾列，放不下時整頁往下捲。 */
+.time-notes { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; } .time-notes > .time-compared { display: contents; }
+.time-notes > .time-compared > li, .time-notes > details:not([open]) { padding: 3px 10px; border-radius: 8px; font-size: 13px; line-height: 1.5; } .time-notes > .time-compared > li:first-child { padding-left: 0; }
+.time-notes > details { margin: 0; } .time-notes > details[open] { flex: 1 0 100%; }
+@media screen and (min-width: 761px) { .timeline > .time-box { min-height: min(230px, 40vh); } .editable > .time-actions { flex: 1 1 auto; } }
+/* 回看某一天：金額與日期不斷成兩行，字多的欄位寬一點，放不下時往右捲。 */
+.past-scroll table { width: max-content; min-width: 100%; } .past-scroll td:is([data-kind=number], [data-kind=date], [data-kind=datetime]) { white-space: nowrap; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) { .past-scroll :is(th, td) { max-width: 200px; } }
+
+/* 關係圖：縮小時字跟著放大（--ink），再小就收起線上的字；放不下的字點了才出現，不互相壓住。 */
+@media (min-width: 761px) { .diagram { max-height: 62vh; } }
+.table-box { grid-template-columns: minmax(0, 1fr) auto; } .table-box > button:first-child, .edge-label { font-size: var(--ink, 14px); }
+.edge-label > span { white-space: nowrap; } .edge-label[data-crowded]:not([data-on=true]), [data-far] > .edge-label { display: none; }
+[data-far] > .table-box > .icon { display: none; } [data-far] > .table-box > button:first-child { grid-column: 1 / -1; padding: 0 4px; line-height: 1.1; text-align: center; }
+.table-box > button > span { white-space: normal; text-wrap: balance; }

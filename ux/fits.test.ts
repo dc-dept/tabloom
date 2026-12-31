@@ -30,6 +30,51 @@ test('筆電與手機上，甘特圖不會被上面的說明擠到看不見', { 
   } finally { await world.close() }
 })
 
+test('電腦上打開甘特圖第一眼就看得到長條：有時間重疊、先後衝突時也一樣', { timeout: 90_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await world.call('POST', '/templates', { template: 'projects', clock: { today: '2026-12-28', timeZone: 'Asia/Taipei' } })
+    // 前一件拉長到後一件開始之後，就有一件先後衝突。
+    const { rowCount } = await world.pool.query(`update public."範本-專案工作" set 截止日 = '2027-01-20' where 工作內容 = '套用到每一頁'`)
+    expect(rowCount).toBe(1)
+    const page = await world.open(browser, { home: true }); page.setDefaultTimeout(8000)
+    /** 不捲動，真的看得到幾條。 */
+    const seen = () => page.locator('.time-bar button').evaluateAll((all) => all.filter((e) => { const b = e.getBoundingClientRect(), top = document.elementFromPoint(b.left + Math.min(5, b.width / 2), b.top + b.height / 2); return !!top && e.parentElement!.contains(top) }).length)
+    for (const [width, height] of [[1366, 650], [1200, 760]] as const) for (const lane of [false, true]) {
+      await page.setViewportSize({ width, height }); await page.goto(world.origin); await page.reload()
+      await page.locator('.sidebar').getByText('範本-專案工作', { exact: true }).click()
+      if (lane) await page.getByLabel('每一列').selectOption({ label: '同一個「負責人」的事' })
+      await page.getByText(/^有 \d+ 件在前面做完之前就開始$/).waitFor()
+      await expect.poll(seen, { message: `${width}×${height}${lane ? '，每一列一個負責人' : ''}` }).toBeGreaterThanOrEqual(3)
+    }
+    // 要留意的按了才列出來，還是找得到。
+    await page.getByText(/^有 \d+ 處時間重疊$/).click()
+    await page.locator('.clashes li').first().waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gantt.png`, scale: 'css' })
+  } finally { await world.close() }
+})
+
+test('手機回看某一天的整張表：金額與日期不斷成兩行，一個畫面看得到好幾筆', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await world.call('POST', '/tables', { name: '採購案', fields: [{ name: '名稱', kind: 'text' }, { name: '廠商', kind: 'text' }, { name: '狀態', kind: 'select', options: ['進行中', '規劃中'] }, { name: '預算', kind: 'number' }, { name: '截止日', kind: 'date' }, { name: '說明', kind: 'longtext' }] })
+    await world.call('PUT', '/tables/採購案/fields/預算/look', { prefix: 'NT$' }); await world.call('PUT', '/tables/採購案/fields/截止日/look', { style: 'roc' })
+    for (const n of [1, 2, 3, 4]) await world.call('POST', '/tables/採購案/rows', { values: { 名稱: `第 ${n} 期看板`, 廠商: '山海精機', 狀態: '進行中', 預算: 480000, 截止日: '2027-03-31', 說明: '先完成首頁和清單，其他的等廠商報價後再決定要不要一起做' } })
+    await world.pool.query(`update tabloom.history set at = at - interval '7 days'`)
+    const page = await world.open(browser, { phone: true, home: true }); page.setDefaultTimeout(8000)
+    await page.getByRole('button', { name: '所有表格', exact: true }).click()
+    await page.locator('.sidebar').getByText('採購案', { exact: true }).click()
+    await page.getByRole('button', { name: '表格選項' }).click(); await page.getByText('回看某一天的樣子').click()
+    await page.getByRole('button', { name: /^那天的整張表/ }).click()
+    const cells = page.locator('.past-scroll tbody td:is([data-kind=number], [data-kind=date])')
+    await cells.first().waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-past.png`, scale: 'css' })
+    expect(await cells.evaluateAll((all) => all.map((e) => { const r = document.createRange(); r.selectNodeContents(e); return new Set([...r.getClientRects()].map((b) => Math.round(b.top))).size }))).toEqual(Array(8).fill(1))
+    const rows = await page.locator('.past-scroll tbody tr').evaluateAll((all) => all.map((e) => e.getBoundingClientRect().height))
+    expect(Math.max(...rows)).toBeLessThan(110)
+  } finally { await world.close() }
+})
+
 for (const phone of [false, true]) test(`${phone ? '手機' : '電腦'}：匯入新版的檔案時，「會變成兩份」與「更新原有的資料」馬上看得到`, { timeout: 60_000 }, async () => {
   const world = await newWorld()
   try {

@@ -1,6 +1,6 @@
 # 交接
 
-最後更新：2026-12-30。每次合併都要更新這一頁。
+最後更新：2026-12-31。每次合併都要更新這一頁。
 
 ## 已完成
 
@@ -121,7 +121,7 @@
 - 訊息旁邊接著可以做的事（`TableView.tsx` 的 `Next`）：連結或按一下就完成的動作，例如改成用挑的之後在對方那張表加上統計（`countIn`）。
 - 當場新增（`ValueInput.tsx` 的 `LinkedTables`）：等這次打的字找完才出現，免得重複加；只看得到對方部分資料的人不能用。對方還有必填的欄位時打開 `NewLinked.tsx`，它放在格子或表單裡面，所以按鍵、點擊與失去焦點都要擋住不往外傳。存之前再查一次有沒有同名的。
 - 相關的資料（`RecordPanel.tsx`）：替這一筆新增別張表的資料時，在同一個位置打開另一個 `RecordPanel`，連結先填好；記在那張表的復原紀錄（`recordFor`）。有還沒存的修改時，連結開在新的分頁。
-- 關係圖（`Relations.tsx`、拖曳與縮放在 `RelationDiagram.tsx`、排列在 `diagram.ts`，自己排的位置用表格的編號記在 `tabloom.prefs`，從資料庫名稱旁的「⋯」打開）：只用已經讀到的結構，看不到的表格與連結不會出現。連在一起的表各自排成一塊；一打開的大小不會小於 `READABLE`（字至少 12 點），放不下就從正在看的表開始，只有按「全部看到」才會縮得更小。改圖上的字級時要一起改 `READABLE` 和 `LABEL`。建議來自 `suggestSplits`，每張表只看前一萬筆。
+- 關係圖（`Relations.tsx`、拖曳與縮放在 `RelationDiagram.tsx`、排列在 `diagram.ts`，自己排的位置用表格的編號記在 `tabloom.prefs`，從資料庫名稱旁的「⋯」打開）：只用已經讀到的結構，看不到的表格與連結不會出現。連在一起的表各自排成一塊；電腦上一打開就看得到全部：放不下時先改用排得比較緊的 `TIGHT`，縮小時字用 `inkOf(scale)` 放大補回來；縮到線上的字放不下（`far`）就只寫表名，線上的字等放大或按那條線才看。手機一打開的大小不會小於 `READABLE`，按「全部看到」才縮得更小。改圖上的字級時要一起改 `READABLE` 和 `LABEL`。建議來自 `suggestSplits`，每張表只看前一萬筆。
   - 被挑的表放左邊（或上面），箭頭一律指向被挑的，表名下面那一行（`LinkedRow`）也一樣。很深時改成由上往下排（`arrange` 的 `room`），列出欄位時不換方向。同兩張表用好幾欄連只畫一條線（`Line`），下面的清單仍逐欄列出。
 - 刪除連著的資料：`TableView.tsx` 的 `askRemove` 先問 `/attached/read`（`rows.ts` 的 `attachedTo`），有連著的才打開 `RemoveDialog.tsx`。一起刪走 `Change.also`，和原本那一筆在同一個交易；`applyChange` 會確認勾的那幾筆現在還連著，改連到別筆的就整批不刪。先保留被連的那一筆、再刪連過來的（`trash.remove` 的 `between`），分開救回時先救哪一邊都接得回來。兩張表都要能復原（`restorable`）才讓人一起刪，所以有看不到的資料連著時不能用。刪除要先經過同意的表不能一起刪。測試在 `test/together.test.ts`。 從「最近刪除的資料」救回時帶 `Change.whole`，伺服器用 `trash.along` 找出當時一起刪的（保留的內容裡兩邊的連結都還在，不必另外記），逐張表用 savepoint 救回，救不回來的放在 `ChangeResult.left`，不擋其他的。
 - 剛按下儲存就換到別張表：`api.ts` 的 `saving` 記著還沒存完的修改，新打開的表格等它們存完再查一次，筆數才不會少算。
@@ -249,7 +249,7 @@
 - 印出畫面（`printing.ts`）：先換成紙的寬度、等圖片與清單讀完再列印。報告先開 `ReportPrint.tsx`：把畫面複製到一個框裡，套上列印用的樣式，自己算從哪裡換頁；印成一頁時用 `zoom`，瀏覽器印的每一列會高一點，所以留 6% 的空間。`layouts.ts` 有寫 `paper` 的檢視才有列印按鈕。
 - 在圖與報告上改資料：各畫面用 `layout.ts` 的 `onEdit`（一次改好幾筆、一次復原）。報告與圖表要先按「改資料」才能改；一塊對到一筆時直接改，好幾筆加總的由 `EditRows.tsx` 列出來改。`PlanDialog.tsx` 從空白的圖建立計畫表。
 - 甘特圖的先後、大項、里程碑、原定日期都是這張表自己的欄位（`TimelineConfig` 的 `wait`、`part`、`mark`、`planStart`、`planEnd`），由 `PlanMarks.tsx` 打開時才加上。大項的起訖照小項算，不寫回資料庫；延後時由 `pushed()` 推算後面要跟著動哪些。`WaitsDialog.tsx` 一次設好每件要等誰，會繞回自己的先擋下來。
-- 時間軸（`Timeline.tsx`）與圖庫（`Gallery.tsx`）：和看板、日曆一樣登記在 `layouts.ts`。拖曳的共用程式在 `track.ts`，手機上按住再拖的在 `hold.ts`（自動測試與盲測用 `ux/person.ts` 的 `fingerDrag` 模擬手指）。甘特圖改日期前先用 `outdated()` 重讀一次，會牽動的有變就不存、說明是誰改了哪一件；新增改日期的方式時也要經過它。手機往下捲時由 `tuck.ts` 收起搜尋與篩選。圖表並排比時，`Slot.even` 標出整格都來自填齊的資料，只有這種格子能拿來比。日曆與時間軸改日期後，由 `Calendar.tsx` 的 `alsoBusy()` 查同一個人那幾天的其他事。報告「整份改看別段時間」只存在自己的畫面，不寫進設定；圖表用 `within` 收這個條件，才不受「符合任一項」影響。手機上報告的清單靠 `td` 的 `data-label` 排成一筆一段，改資料的面板固定在畫面下半。圖庫的圖片由瀏覽器直接向網址讀取，伺服器不經手。
+- 時間軸（`Timeline.tsx`）與圖庫（`Gallery.tsx`）：和看板、日曆一樣登記在 `layouts.ts`。拖曳的共用程式在 `track.ts`，手機上按住再拖的在 `hold.ts`（自動測試與盲測用 `ux/person.ts` 的 `fingerDrag` 模擬手指）。電腦上圖例和「一次設好先後」等按鈕同一排（`Editable` 的 `beside`），原定比較與要留意的收在 `.time-notes` 一排，按了才列出來，長條才不會被擠到畫面外（`ux/fits.test.ts` 量第一眼看得到幾條）。甘特圖改日期前先用 `outdated()` 重讀一次，會牽動的有變就不存、說明是誰改了哪一件；新增改日期的方式時也要經過它。手機往下捲時由 `tuck.ts` 收起搜尋與篩選。圖表並排比時，`Slot.even` 標出整格都來自填齊的資料，只有這種格子能拿來比。日曆與時間軸改日期後，由 `Calendar.tsx` 的 `alsoBusy()` 查同一個人那幾天的其他事。報告「整份改看別段時間」只存在自己的畫面，不寫進設定；圖表用 `within` 收這個條件，才不受「符合任一項」影響。手機上報告的清單靠 `td` 的 `data-label` 排成一筆一段，改資料的面板固定在畫面下半。圖庫的圖片由瀏覽器直接向網址讀取，伺服器不經手。
 - 顏色（`COLORS`、`style.css` 的 `[data-hue]`）：八種顏色的順序檢查過色盲看不看得出來，不要換順序。使用者自己選過的標籤畫成實心（`data-strong`），沒選過的是淡色。
 - 每個人的顯示方式與公司風格（`shared/theme.ts`、`web/src/theme.ts`、`LooksDialogs.tsx`、`server/brand.ts`）：前者存在 `tabloom.users.display`，不分資料庫；後者只有一列（`tabloom.brand`），登入前就看得到，實際的名稱與標誌只在畫面上設定，不進 repo。主色由 `accentsOf` 調到淺色與深色底上都有 4.5 倍對比；過期、刪除的顏色固定，不跟著主色。`style.css` 的字級照常寫 px，建置時由 `vite.config.ts` 乘上 `--fs`；列高與留白用 `--row`、`--pad`。改版面後用 `LOOKS_DISPLAY` 跑 `ux/looks.test.ts`，看特大與緊湊時有沒有擠壞。
 - 節慶佈置（`shared/festive.ts`、`web/src/Festive.tsx`）：只看使用者那裡的日期，不必有人去開關（使用者要的就是不用每年提醒）。農曆節日是照曆書寫下來的，到 2060 年；不要改用 `Intl` 的農曆，它把 2027、2030 年的春節都算錯一天。加一個節日：在 `festivalsOf` 寫日期與祝福，在 `ART`、`CHARMS` 各畫一張，`ux/festive.test.ts` 的 `DAYS` 加一天。清明不放；二十四節氣只放冬至與立春（使用者決定），立春遇到春節或元宵就讓開，冬至那天蓋過聖誕節；圖裡可以用紅色，按鈕與文字不行。個人的開關是 `Display.festive`。
