@@ -97,7 +97,7 @@ export function SideTables({ contents, current, together, onOpen, onMap, onToget
     return (
       <li key={t.name} className="side-table" data-run={run} data-near={near.includes(t.name) && t.name !== current || undefined} data-open={open || undefined} onMouseEnter={() => setPointed(t.name)} onMouseLeave={() => setPointed(null)} onFocus={() => setPointed(t.name)} onBlur={() => setPointed(null)} style={open ? placed(menu) : undefined} draggable={all.length > 0 && canArrange(t)}
         onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.name); setDragged(t.name) }} onDragEnd={() => { setDragged(null); setOver(null) }}>
-        <button className="ellipsis" title={linked.length ? `${t.name}（和${linked.map((n) => `「${n}」`).join('、')}連在一起）` : t.name} onContextMenu={(e) => { e.preventDefault(); setMenu({ table: t, ...beside(e, roomOf(t, linked.length)) }) }} aria-current={t.name === current ? 'page' : undefined} onClick={() => onOpen(t)}>{pinned.includes(t.name) && <PinIcon />}{t.draft ? <span>{t.name}</span> : t.name}{t.draft && <small className="side-stage">草稿</small>}</button>
+        <button className="ellipsis" data-side={t.name} title={linked.length ? `${t.name}（和${linked.map((n) => `「${n}」`).join('、')}連在一起）` : t.name} onContextMenu={(e) => { e.preventDefault(); setMenu({ table: t, ...beside(e, roomOf(t, linked.length)) }) }} aria-current={t.name === current ? 'page' : undefined} onClick={() => onOpen(t)}>{pinned.includes(t.name) && <PinIcon />}{t.draft ? <span>{t.name}</span> : t.name}{t.draft && <small className="side-stage">草稿</small>}</button>
         <button className="side-more" aria-label={`「${t.name}」的選項`} aria-expanded={open} onClick={(e) => setMenu(open ? null : { table: t, ...beside(e, roomOf(t, linked.length)) })}>⋯</button>
         {open && tableMenu(t)}
       </li>
@@ -159,7 +159,7 @@ export function SideTables({ contents, current, together, onOpen, onMap, onToget
         <section className="side-group" aria-label="封存區">
           <div className="side-group-head"><button className="side-fold" aria-expanded={shelf} title="很久沒有人用的表。只能看，隨時可以拿回來" onClick={() => setShelf(!shelf)}><i aria-hidden /><span className="ellipsis">封存區</span>{!shelf && <small>{archived.length}</small>}</button></div>
           <ul className="side-tables">{(shelf ? archived : archived.filter((t) => t.name === current)).map((t) => (
-            <li key={t.name} className="side-table"><button className="ellipsis" title={t.name} aria-current={t.name === current ? 'page' : undefined} onClick={() => onOpen(t)}>{t.name}</button></li>
+            <li key={t.name} className="side-table"><button className="ellipsis" data-side={t.name} title={t.name} aria-current={t.name === current ? 'page' : undefined} onClick={() => onOpen(t)}>{t.name}</button></li>
           ))}</ul>
         </section>
       )}

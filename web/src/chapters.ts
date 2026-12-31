@@ -12,6 +12,7 @@ export interface Step {
   go?: Place
   /** 到了以後依序按哪些。只打開來看，不能放會存檔、送出或下載的按鈕。「?」開頭的沒有就略過。 */
   open?: string[]
+  /** 換他自己找：標題是遇到的情況，按到 `at` 任何一個都算對。 */ quiz?: true
 }
 export interface Who { database: Database; table: Table; tables: Table[]; canCreate: boolean; admin: boolean; owner: boolean; phone: boolean; /** 手機上一筆一張卡片。 */ cards: boolean }
 
@@ -36,7 +37,7 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
       { at: phone ? ['.cards .card'] : ['.grid tbody tr:has([aria-label^="打開「"])', '.grid tbody tr'], title: phone ? '一張卡片就是一筆' : '一列就是一筆', text: !phone && table.can.update ? '滑鼠移過去按「打開」，看完整的內容。' : '點一下就看完整的內容。' },
       table.can.update && (phone
         ? { open: ROW, at: ['.panel .record-field', '.panel'], title: '改一格', text: table.gate?.holds ? '改好按「儲存」，負責人同意後才會生效。' : '打開以後直接改，再按「儲存」。' }
-        : { at: ['.grid tbody td:not(.rownum):not(:has(input[type=checkbox]))'], title: '改一格', text: table.gate?.holds ? '點格子直接打字，負責人同意後才會生效。' : '點格子直接打字，按 Enter 就存好。' }),
+        : { at: ['.grid tbody td:not(.rownum):not(:has(input[type=checkbox]))'], title: '點格子，直接改', text: table.gate?.holds ? '負責人同意後才會生效。' : '打完按 Enter 就存好。' }),
       (table.can.update || table.can.insert) && { at: ['[data-guide=undo]'], title: '改錯了，按「復原」', text: '一步一步退回去，不用怕改壞。' },
       { at: ['.help-button'], title: '忘了就按「怎麼用」', text: '隨時可以停，下次從停的地方接著看。' },
     ]
@@ -47,7 +48,7 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
     !EXPERT && { go: 'ask', at: ['.ask-examples', '.ask form'], title: '用一句話問', text: '像問同事一樣打字，也能問總共多少。' },
     { open: ['[data-guide=filter]'], at: POPOVER, title: '只留要看的', text: '挑一個條件，常看的可以存成畫面。' },
     table.fields.some((f) => canGroup(f.kind)) && { open: ['[data-guide=group]'], at: POPOVER, title: '相同的排在一起', text: '分組還能加總，旁邊就是排序和隱藏欄位。' },
-    { open: ROW, at: ['.panel-tools', '.panel'], title: '常看的先釘選', text: `按「☆ 釘選」，這一筆就留在${phone ? '「所有表格」裡' : '左邊'}。` },
+    { open: ROW, at: ['.panel-tools button::釘選', '.panel-tools', '.panel'], title: '常看的先釘選', text: `按「☆ 釘選」，這一筆就留在${phone ? '「所有表格」裡' : '左邊'}。` },
   ],
 
   edit: ({ table, tables, cards }) => {
@@ -173,8 +174,35 @@ export const head = (f: Field | undefined) => `th[data-field=${JSON.stringify(f?
 /** 手機上直接是按鈕，電腦上收在同一顆裡。 */
 const tool = (use: string, phone: boolean, text: string) => ({ open: phone ? [`.toolbar [data-guide=${use}]`] : ['[data-use=tools]', `${ITEM}${text}`] })
 
+/** 手機上打開清單的按鈕。 */
+export const LIST = '.bottombar button:last-child'
+/** 從左邊的哪裡進去；要按兩下的依序寫。 */
+const DOORS: Record<Extract<Place, string>, string[]> = {
+  home: ['.sidebar .find-button::首頁'], find: ['.sidebar [data-guide=find]'], ask: ['.sidebar .find-button::問問看'], todo: ['.sidebar [data-guide=todo]'],
+  relations: [...DATABASE, `${ITEM}表格之間的關係`], platform: [...ACCOUNT, `${ITEM}平台總覽`], list: [],
+}
+const MAP = '.side-head button::看關係圖'
+export const doorsOf = (go: Place | undefined, table: string): string[] => (typeof go === 'string' ? (go === 'relations' && document.querySelector('.side-head button') ? [MAP] : DOORS[go]) : [`.side-table > button[data-side=${JSON.stringify(go?.table ?? table)}]`])
+
+/** 每章最後換他自己找一次：說一個會遇到的情況，不說按鈕的名字。自己按過才記得在哪裡；按了只告訴他對不對，不會真的打開。 */
+const QUIZ: Record<Chapter, (who: Who) => Omit<Step, 'text' | 'quiz'> | false> = {
+  look: ({ table }) => (table.can.update || table.can.insert ? { at: ['[data-guide=undo]'], title: '剛剛改錯一格，想退回去' } : { at: ['.help-button'], title: '忘記怎麼做了' }),
+  find: () => ({ go: 'list', at: ['.sidebar [data-guide=find]'], title: '要找一個人，不知道在哪張表' }),
+  edit: ({ table }) => table.can.insert && table.can.update && { go: 'list', at: ['.side-menu[data-use=new-table] > button'], title: '手上有一份 Excel 清單要放進來' },
+  build: ({ table, phone }) => table.can.alter && !phone && { at: ['[data-guide=add-field]'], title: '每一筆還想多記一個電話' },
+  links: () => ({ go: 'list', at: [MAP, ...DATABASE], title: '想看所有的表怎麼連在一起' }),
+  views: (who) => canArrange(who.table) && { at: ['[data-guide=views]::＋ || [data-guide=views]'], title: '想把這張表變成看板' },
+  remind: ({ tables }) => tables.some((t) => t.can.update) && { go: 'list', at: ['.sidebar [data-guide=todo]'], title: '今天有哪些事要處理' },
+  share: ({ owner }) => owner && { go: 'list', at: INVITE, title: '想讓同事也看得到' },
+  out: () => ({ go: 'list', at: ACCOUNT, title: '想讓自己的 AI 來查資料' }),
+  admin: () => ({ go: 'list', at: ACCOUNT, title: '想看整個平台有沒有問題' }),
+}
+
 /** 這個人走得到的章節；一步都沒有的不列。 */
-export const chaptersFor = (who: Who) => (Object.keys(CHAPTERS) as Chapter[]).map((id) => ({ id, name: CHAPTERS[id], steps: chapters[id](who).filter((s) => !!s) })).filter((c) => c.steps.length > 0)
+export const chaptersFor = (who: Who) => (Object.keys(CHAPTERS) as Chapter[]).map((id) => {
+  const steps = chapters[id](who).filter((s) => !!s), quiz = steps.length > 0 && QUIZ[id](who)
+  return { id, name: CHAPTERS[id], steps: quiz ? [...steps, { text: '', ...quiz, quiz: true as const }] : steps }
+}).filter((c) => c.steps.length > 0)
 
 /** 第一次用到這些時，提示有哪一章可以看。每個人一看就懂的（新增、搜尋、復原）不提示。 */
 export const HINTS: Record<string, Chapter> = {

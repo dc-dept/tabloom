@@ -158,7 +158,11 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, playg
     await page.locator(as === 'guest' && !playground ? '.empty' : '.home, .grid, .roster, .cards, .welcome').first().waitFor()
     if (!home && await page.locator('.home').count()) {
       if (phone) await page.getByRole('button', { name: '所有表格', exact: true }).click()
-      else { await page.locator('.side-tables li button').first().click(); await page.locator('.grid').waitFor() }
+      else {
+        await page.locator('.side-tables li button').first().click()
+        // 等不到時寫出當時停在哪裡，才查得到原因。
+        await page.locator('.grid').waitFor().catch(async (e) => { throw new Error(`按了第一張表，卻沒有打開：${decodeURI(page.url())}\n${(await page.locator('body').innerText()).slice(0, 800)}`, { cause: e }) })
+      }
     }
     return page
   }

@@ -1,6 +1,6 @@
 import type { Chapter } from '../../shared/tour.ts'
 import type { ViewKind } from '../../shared/types.ts'
-import { ACCOUNT, ADD_VIEW, chaptersFor, DATABASE, DIALOG, head, INVITE, ITEM, MENU, POPOVER, ROW, viewOf, type Step, type Who } from './chapters.ts'
+import { ACCOUNT, ADD_VIEW, chaptersFor, DATABASE, DIALOG, doorsOf, head, INVITE, ITEM, MENU, POPOVER, ROW, viewOf, type Step, type Who } from './chapters.ts'
 import { doneText } from './next.ts'
 
 const NEW = '.side-menu[data-use=new-table] > button'
@@ -103,10 +103,6 @@ const SHOWS: Record<string, string | ((who: Who) => Step | false)> = {
   同事忘記密碼: () => account('使用者', '輸入他的 email，產生連結', '把連結傳給他，重新設定密碼。'),
 }
 
-/** 還沒到那個畫面時，先圈出從哪裡過去。 */
-const WAY: Partial<Record<string, string[]>> = {
-  find: ['[data-guide=find]'], ask: ['.sidebar .find-button::問問看'], todo: ['[data-guide=todo]'], relations: [...DATABASE, `${ITEM}表格之間的關係`], platform: [...ACCOUNT, `${ITEM}平台總覽`],
-}
 /** 要按哪些，一個一個圈出來。標題留空的，畫面上寫什麼就說按什麼。 */
 const clicks = (go: Step['go'], open: string[]): Step[] => open.flatMap((one, i) => (one.startsWith('?') ? [] : [{
   ...(go && { go }), open: open.slice(0, i), at: one === ROW[0] ? ['.cards .card || .grid tbody tr:has([aria-label^="打開「"]) || .grid tbody tr'] : [one],
@@ -120,6 +116,7 @@ export function showFor(title: string, who: Who): { steps: Step[]; /** 和哪一
   const chapter = typeof show === 'string' ? chaptersFor(who).find((c) => c.steps.some((s) => s.title === show)) : undefined
   const last = typeof show === 'string' ? chapter?.steps.find((s) => s.title === show) : show(who)
   if (!last) return null
-  const way = typeof last.go === 'string' ? WAY[last.go] : undefined
-  return { steps: [...(way ? clicks('list', way) : []), ...clicks(last.go, last.open ?? []), last], ...(chapter && { chapter: chapter.id }) }
+  // 還沒到那個畫面時，先圈出從左邊哪裡過去。
+  const way = typeof last.go === 'string' ? doorsOf(last.go, '') : []
+  return { steps: [...clicks('list', way), ...clicks(last.go, last.open ?? []), last], ...(chapter && { chapter: chapter.id }) }
 }
