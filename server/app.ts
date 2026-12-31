@@ -15,6 +15,7 @@ import type { MyAi, Here, PastQuery, PastTable, Access, AddedNames, Advice, AppA
 import { connectField, disconnectField, previewConnect, suggestConnect, MAX_LINKS_BACK, MAX_LINKS_IN_ROW, hintFor, namesIn, reconnectField } from './connect.ts'
 import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
+import { VOICE_BYTES, voiceReader, type VoiceOptions } from './voice.ts'
 import { AdviceBook, readAdvice, todoList, type AdviceInput } from './advice.ts'
 import { addMatch, checkGrant, findKeys, grantOf, isProgramToken, MAX_ROWS, ProblemsError, Programs, putRows, readBatch, ruleOf, type Sent, type UsedProgram } from './programs.ts'
 import { isMemberToken, MemberKeys, preview, repeated, unusedLines, suspicious, readItems, tableNames, writeItems, type Item, type RowInput, type UsedKey } from './assistant.ts'
@@ -70,6 +71,7 @@ import { Playground } from './playground.ts'
 import { mcp, NO_HISTORY, NOBODY, NOT_ALLOWED, READ_ONLY, type RpcBody } from './mcp.ts'
 import * as rows from './rows.ts'
 import { planWide, readWide, type WideAsk, type WideNote, type WideQuery } from './wide.ts'
+import { SPOKEN_VIA } from '../shared/say.ts'
 import { MADE_VIA, MAX_MADE, MAX_MADE_OPTIONS, REVIEW_ROWS, type MadeReady, type MadeAnswers, type MadeField, type MadeMarks } from '../shared/project.ts'
 import { Projections, sourceOf } from './projections.ts'
 import { exportAcross, groupAcross, listAcross, type AcrossQuery } from './across.ts'
@@ -108,9 +110,10 @@ import { checkColumn, checkRefs, hasRefs, keepColumn, seen, type Wanted } from '
 import { CHAPTERS, type Chapter, type TourAt } from '../shared/tour.ts'
 import { readBrand, saveBrand, saveDisplay, saveToured } from './brand.ts'
 import { BRAND_NAME, LOGO_LENGTH, LOGO_PATTERN, SIZES, THEMES, type Brand, type Display } from '../shared/theme.ts'
+import { familyList, familyRows } from './family.ts'
 import { buildTemplate, findSamples, findTemplate, type Built } from './templates.ts'
 import { mainTable, type Template } from '../shared/templates.ts'
-import { LEVELS, PRACTICE_DAYS, SCENES, startAt, type Practice } from '../shared/practice.ts'
+import { LEVELS, PRACTICE_DAYS, startAt, type Practice } from '../shared/practice.ts'
 import { Trash, tableOid } from './trash.ts'
 import { FeedbackBox } from './feedback.ts'
 import { Usage } from './usage.ts'
@@ -278,6 +281,8 @@ export interface AppOptions {
   playgroundDaily?: boolean
   /** 用一句話問資料時負責解讀的模型；null 表示用內建的規則。 */
   ai?: AiOptions | null
+  /** 語音轉文字的服務；沒有設定就不出現語音按鈕。 */
+  voice?: VoiceOptions | null
   /** VM 留下備份紀錄的檔案（deploy/tabloom）；null 表示不是裝在 VM。 */
   hostFile?: string | null
   /** 自動化可以通知的內部主機（WEBHOOK_HOSTS）。 */
@@ -290,7 +295,7 @@ export interface AppOptions {
   logger?: boolean
 }
 
-export async function createApp({ pool, secret, url, databaseHosts = null, ordering = false, provisioner = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, directory: directoryOptions = null, wishes: wishesOptions = null, assistant = null, backup = null, restart, playground: playgroundUrl = null, playgroundDaily = true, ai = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) {
+export async function createApp({ pool, secret, url, databaseHosts = null, ordering = false, provisioner = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, directory: directoryOptions = null, wishes: wishesOptions = null, assistant = null, backup = null, restart, playground: playgroundUrl = null, playgroundDaily = true, ai = null, voice = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) {
   if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
   const oidc = oidcOptions && new Oidc(oidcOptions, secret, url)
   let restarting = false
@@ -506,7 +511,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   }
   const adminOnly = async (req: FastifyRequest) => { if (!req.me!.admin) throw new UserError('只有管理員可以執行這個動作。', 403) }
 
-  app.get('/api/me', { config: open }, async (req) => ({ me: req.me, companySignIn: oidc !== null || platform !== null, ordering, brand: await readBrand(pool) }))
+  app.get('/api/me', { config: open }, async (req) => ({ me: req.me, companySignIn: oidc !== null || platform !== null, ordering, voice: voice !== null, brand: await readBrand(pool) }))
 
   app.put<{ Body: Display }>('/api/me/display', { schema: { body: object({ mode: { type: 'string', enum: ['auto', 'light', 'dark'] }, size: { type: 'integer', enum: SIZES }, density: { type: 'string', enum: ['compact', 'normal', 'roomy'] }, theme: { enum: [null, ...Object.keys(THEMES)] }, festive: { type: 'boolean' } }, ['mode', 'size', 'density', 'theme']) } },
     async (req) => { await saveDisplay(pool, req.me!.id, req.body); return {} })
@@ -1604,20 +1609,31 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   }
   app.get<Params>('/api/databases/:db/practice', practiced)
   /** 開始一關，或把這一關重來：自己練習的表格整組換新。 */
-  app.post<Params & { Body: { level: number; scene?: string; clock: Clock } }>('/api/databases/:db/practice',
-    { schema: { body: object({ level: { type: 'integer', minimum: 1, maximum: LEVELS.length }, scene: { type: 'string', enum: SCENES.map((s) => s.id) }, clock }, ['level', 'clock']) } }, async (req) => {
-      const { level, scene, clock: now } = req.body
+  app.post<Params & { Body: { level: number; clock: Clock } }>('/api/databases/:db/practice',
+    { schema: { body: object({ level: { type: 'integer', minimum: 1, maximum: LEVELS.length }, clock }, ['level', 'clock']) } }, async (req) => {
+      const { level, clock: now } = req.body
       checkClock(now)
-      const setup = practice.setupOf(level, scene)
+      const setup = practice.setupOf(level), manager = await isManager(req)
       const table = await create(req, () => {}, async (tx, cat) => {
         await useTimeZone(tx, now.timeZone)
         await practice.clear(tx, () => Catalog.load(tx, cat.schema, cat.meta), (p) => p.user === req.me!.id)
         const { names, details } = await buildTemplate(tx, await Catalog.load(tx, cat.schema, cat.meta), setup, now, req.me!.email, history, owner(req), false, pictures, files, req.me!.id)
-        return { result: names.get(startAt(level, scene) ?? '') ?? null, name: [...names.values(), ...details] }
+        // 這幾欄別人改要先問過；只有管理者設得了。
+        const { gate } = practice, held = names.get(gate.table)
+        if (level === gate.level && held && manager) {
+          await cat.meta.db.query('insert into tabloom.gates values ($1, $2, $3)', [req.params.db, held, { fields: gate.fields, add: false, del: false, only: null, people: [] } satisfies GateConfig])
+          await syncGates(tx, cat.meta.db, req.params.db, cat.schema)
+        }
+        return { result: names.get(startAt(level) ?? '') ?? null, name: [...names.values(), ...details] }
       })
-      await practice.begin(pool, req.me!.id, req.params.db, level, scene, now.today)
+      await practice.begin(pool, req.me!.id, req.params.db, level, now.today)
       return { table, practice: await practiced(req) }
     })
+  /** 要復原卻已經沒有紀錄了：退回上一步再做一次。 */
+  app.put<Params>('/api/databases/:db/practice', async (req) => {
+    await write(req, (tx, cat) => practice.redo(pool, tx, cat, req.me!.id))
+    return practiced(req)
+  })
   /** 練完了：清掉練習的表格，過了哪幾關仍然記得。 */
   app.delete<Params>('/api/databases/:db/practice', async (req) => {
     await alter(req, () => {}, (tx, cat) => practice.clear(tx, () => Catalog.load(tx, cat.schema, cat.meta), (p) => p.user === req.me!.id))
@@ -2851,7 +2867,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     }
   }
   app.post<{ Params: TableParams; Body: Change }>('/api/databases/:db/tables/:table/changes',
-    { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES), whole: { type: 'boolean' }, revive: { type: 'boolean' }, back: { type: 'boolean' }, same: name, number: list(numbering, 200),
+    { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES), whole: { type: 'boolean' }, revive: { type: 'boolean' }, back: { type: 'boolean' }, spoken: { type: 'boolean' }, same: name, number: list(numbering, 200),
       others: list(object({ table: name, update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES) }, ['table', 'update']), 200),
       also: list(object({ table: name, remove: ids, restore: list(id, MAX_CHANGES) }, ['table']), 200) }) } },
     async (req) => {
@@ -2862,7 +2878,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
       const log: Entry[] = [], others: Touched = []
       cat.held = []
       const whole = req.body.whole && req.body.restore?.length && !req.body.also?.length ? await trash.along(target, cat, table, req.body.restore, await rescuer(req), req.me!.email) : null
-      const done = await applyChange(target, trash, history, cat, table, { ...req.body, along: whole?.found }, req.body.restore?.length || req.body.also?.some((a) => a.restore?.length) ? await rescuer(req) : owner(req), log, async (tx, at, entries) => { await guard(req, tx, cat, at, entries); await tryHeld((req.params as DatabaseParams).db, cat.held) }, others)
+      const done = await applyChange(target, trash, history, cat, table, { ...req.body, along: whole?.found }, req.body.restore?.length || req.body.also?.some((a) => a.restore?.length) ? await rescuer(req) : owner(req), log, async (tx, at, entries) => { await guard(req, tx, cat, at, entries); await tryHeld((req.params as DatabaseParams).db, cat.held) }, others, req.body.spoken ? SPOKEN_VIA : null)
       if (req.body.back && table.fields.some((f) => f.ai)) await projections.back(cat, table, done.rows)
       if (whole?.unseen) (done.left ??= []).push({ why: `還有 ${whole.unseen} 筆在你現在看不到的表格，或那張表已經刪除。` })
       return { ...done, ...await followAll(req, cat, [{ table, log, same: req.body.same }, ...others]), ...await automate(req, cat, changed([{ table, log }, ...others])), ...await propose(req, target, cat) }
@@ -3053,7 +3069,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
       const { target, cat } = await load(req)
       const table = cat.table(req.params.table)
       return sendCsv(reply, target, req.body.timeZone, (tx) => rows.exportCsv(tx, cat, table, req.body, viewer(req, req.body.today ? { today: req.body.today, timeZone: req.body.timeZone } : undefined)),
-        async (count) => { await registrar.exported(req.params.db, req.me!.id, table.name, count); if (table.practice) await practice.did(pool, req.me!.id, req.params.db, 8, 'export') })
+        (count) => registrar.exported(req.params.db, req.me!.id, table.name, count))
     })
 
   /** 檢查時真的執行一次再還原，連資料庫的限制條件都會驗到。 */
@@ -3196,6 +3212,19 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     return rows.backlinks(target, cat, cat.table(req.params.table), req.params.id)
   })
 
+  // ---- 互相關聯的表當成一組來改 ----
+
+  app.get<{ Params: TableParams; Querystring: { search?: string; limit?: number } }>('/api/databases/:db/tables/:table/family',
+    { schema: { querystring: object({ search: str, limit: { type: 'integer', minimum: 1, maximum: 200 } }) } }, async (req) => {
+      const { target, cat } = await load(req)
+      return familyList(target, cat, cat.table(req.params.table), req.query.search ?? '', req.query.limit ?? 50)
+    })
+  app.get<{ Params: RowParams }>('/api/databases/:db/tables/:table/rows/:id/family', async (req) => {
+    const { target, cat } = await load(req), result = await familyRows(target, cat, cat.table(req.params.table), req.params.id, viewer(req))
+    for (const p of result.parts) if (p.rows.length) idle.opened(req.params.db, p.table, req.me!.id)
+    return result
+  })
+
   app.get<{ Params: TableParams; Querystring: { search?: string } }>('/api/databases/:db/tables/:table/choices',
     { schema: { querystring: object({ search: str }) } },
     async (req) => {
@@ -3229,6 +3258,16 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
       const answer = await ask(target, cat, req.body, viewer(req, req.body.clock), ai)
       if (answer.table !== null) idle.opened(req.params.db, answer.table, req.me!.id)
       return answer
+    })
+
+  // 說的話轉成文字；要改什麼由畫面照字面判斷，再用本人的權限存。
+  const listen = voice && voiceReader(voice)
+  app.post<Params & { Body: { data: string; hint?: string } }>('/api/databases/:db/voice',
+    { bodyLimit: Math.ceil(VOICE_BYTES * 4 / 3) + 4096, schema: { body: object({ data: { type: 'string' }, hint: { type: 'string', maxLength: 500 } }, ['data']) } },
+    async (req) => {
+      if (!listen) throw new UserError('這裡沒有設定語音辨識，請用打字的。', 404)
+      await load(req)
+      return { text: await listen(req.me!.id, req.body.data, req.body.hint ?? '') }
     })
 
   // 常問的問題，只有本人看得到。

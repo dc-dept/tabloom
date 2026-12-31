@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Hint } from './ui.tsx'
+import { floorOf } from './phone.ts'
 
 export interface Point { x: number; y: number }
 /** 圖上的一條先後：from 做完，to 才開始。points 是折線的每個轉角。 */
@@ -39,7 +40,7 @@ export function LineCard({ lines, bars, at, locked, onPick, onPoint, onSave, onR
   useLayoutEffect(() => {
     const { width, height } = box.current!.getBoundingClientRect()
     // 手機上小卡片幾乎和畫面一樣寬，放到另外半邊，才看得到選的是哪一條。
-    if (innerWidth < 700) return setPlace({ left: (innerWidth - width) / 2, top: at.y > innerHeight / 2 ? 8 : innerHeight - height - 76 })
+    if (innerWidth < 700) return setPlace({ left: (innerWidth - width) / 2, top: at.y > innerHeight / 2 ? 8 : Math.min(innerHeight - height - 76, floorOf() - height - 12) })
     setPlace({ left: Math.max(8, Math.min(at.x + 12, innerWidth - width - 12)), top: Math.max(8, at.y + 20 + height > innerHeight ? at.y - height - 20 : at.y + 20) })
   }, [at, one?.key, error])
   // 選到就能直接按 Delete、Esc 或 Tab。

@@ -120,7 +120,7 @@ test('第一次進來自動帶著走，停下來回到首頁、不再出現；�
 })
 
 test('看過幾次寫在章節旁邊，對應的練習都過了才寫會做了', { timeout: 60_000 }, async () => {
-  await world.pool.query(`update tabloom.users set display = display || '{"toured":["look","find","edit"],"tour":{"times":{"look":1,"find":3}},"practice":{"done":[3]}}'`)
+  await world.pool.query(`update tabloom.users set display = display || '{"toured":["look","find","edit"],"tour":{"times":{"look":1,"find":3}},"lessons":{"done":[3]}}'`)
   const page = await world.open(browser, { home: true })
   page.setDefaultTimeout(5000)
   await page.locator('.help-button:visible').click()

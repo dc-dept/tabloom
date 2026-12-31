@@ -1,3 +1,4 @@
+import { setVoice } from './listen.ts'
 import type { Voices } from '../../shared/feedback.ts'
 import { WhoSees } from './WhoSees.tsx'
 import { SidePins } from './Shelf.tsx'
@@ -32,6 +33,8 @@ import { BooksDialog } from './BooksDialog.tsx'
 import { ImportDialog } from './ImportDialog.tsx'
 import { PlanDialog } from './PlanDialog.tsx'
 import { NewTableDialog } from './NewTableDialog.tsx'
+import { topsOf } from '../../shared/family.ts'
+import { Together } from './Together.tsx'
 import { Todo } from './Todo.tsx'
 import { useWeek } from './Weekly.tsx'
 import { Find } from './Find.tsx'
@@ -44,7 +47,7 @@ import { FilledForms, GuestForm } from './FormView.tsx'
 import { MyEmail } from './marks.ts'
 import { useCards, usePhone } from './phone.ts'
 import { ArrivedNotice } from './Missing.tsx'
-import { findHref, todoHref, go, lastDatabase, linkTo, PLATFORM, rememberDatabase, tableHref, useLastViews, usePlace, stageHref } from './place.ts'
+import { findHref, todoHref, go, lastDatabase, linkTo, PLATFORM, rememberDatabase, tableHref, useLastViews, usePlace, stageHref, togetherHref } from './place.ts'
 import { At, PictureViewer } from './pictures.tsx'
 import { PasteView } from './PasteView.tsx'
 import { linksOf } from './diagram.ts'
@@ -106,10 +109,10 @@ export function App() {
   useEffect(() => {
     if (hosted) {
       setCompany(true)
-      account.me().then((r) => { show({ brand: r.brand }); setOrdering(r.ordering); if (!entering && stillSignedIn) setMe(r.me) }, (e: Error) => { if (!entering && stillSignedIn) setError(e.message) })
+      account.me().then((r) => { show({ brand: r.brand }); setOrdering(r.ordering); setVoice(r.voice); if (!entering && stillSignedIn) setMe(r.me) }, (e: Error) => { if (!entering && stillSignedIn) setError(e.message) })
       if (entering) entering.then(setMe, (e: Error) => { setRefused(e.message); setMe(null) })
       else if (!stillSignedIn) setMe(null)
-    } else account.me().then((r) => { show({ brand: r.brand }); setCompany(r.companySignIn); setOrdering(r.ordering); setMe(r.me) }, (e: Error) => setError(e.message))
+    } else account.me().then((r) => { show({ brand: r.brand }); setCompany(r.companySignIn); setOrdering(r.ordering); setVoice(r.voice); setMe(r.me) }, (e: Error) => setError(e.message))
     const signedOut = () => setMe(null)
     addEventListener(SIGNED_OUT, signedOut)
     return () => removeEventListener(SIGNED_OUT, signedOut)
@@ -134,7 +137,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const place = usePlace()
   /** 正在看不屬於某張表的畫面。 */
   const overall = me.admin && place.db === PLATFORM
-  const away = overall || place.find !== undefined || place.todo !== undefined
+  const away = overall || place.find !== undefined || place.todo !== undefined || place.together !== undefined
   const [databases, setDatabases] = useState<Database[] | null>(null)
   const [error, setError] = useState('')
   const [inviting, setInviting] = useState<InviteStart>()
@@ -344,13 +347,14 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const keeps = !!current?.tables.some((t) => t.can.update)
   const busy = keeps || duties.length > 0 // 只能看的人也會有要確認、要知道的事。
   const doing = place.todo !== undefined && !!current && !greeting && !pasting && !asking && !relating
+  const together = place.together !== undefined && !greeting && !pasting && !asking && !relating ? listed.find((t) => t.name === place.together) : undefined
   const { week, sawWeek } = useWeek(id && keeps ? api : null, id)
   /** 打開整個資料庫的關係圖；給表名時先亮出和它有關的。 */
   const startMap = (from: string | true) => { setListOpen(false); setPasting(null); setAsking(false); setRelating(from) }
   const startPlatform = () => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); go(PLATFORM) }
   const startTodo = () => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); location.hash = todoHref(id!) }
   useEffect(() => { if (greeting) setListOpen(false) }, [greeting])
-  useUsage(overall ? 'platform' : !current ? null : pasting ? 'paste' : asking ? 'ask' : relating ? 'relations' : finding ? 'find' : doing ? 'todo' : greeting ? 'welcome' : homing ? 'home' : table ? view?.kind ?? 'grid' : null)
+  useUsage(overall ? 'platform' : !current ? null : pasting ? 'paste' : asking ? 'ask' : relating ? 'relations' : finding ? 'find' : doing ? 'todo' : together ? 'together' : greeting ? 'welcome' : homing ? 'home' : table ? view?.kind ?? 'grid' : null)
   const choose = (m: Modal) => { setMenu(false); setModal(m) }
 
   const phone = usePhone(), showsCards = useCards()
@@ -398,7 +402,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const tourAt = useRef<TourAt | null>(null)
   // 從連結來看某一筆、某個畫面的人，先讓他把事情做完；之後回到首頁才帶。
   const [fetched] = useState(() => !!place.view || place.row !== undefined || place.answer !== undefined || away || !!place.ai)
-  const seeing = !!table && !overall && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing
+  const seeing = !!table && !overall && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && place.together === undefined
   /** 導讀換畫面時不另外留紀錄，按一次「上一頁」就回到原本的地方。 */
   const jump = (hash: string) => { history.replaceState({ tour: true }, '', hash || '#'); dispatchEvent(new HashChangeEvent('hashchange')) }
   const guideOn = (name: string | undefined): Who | null => {
@@ -522,8 +526,8 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
             {!EXPERT && !!current?.tables.length && <button className="find-button" aria-current={asking ? 'page' : undefined} onClick={startAsk}>問問看</button>}
             {!!current?.tables.length && <SidePins key={id} db={id!} tables={current.tables} onGo={() => setListOpen(false)} />}
             {!!current?.tables.length && <div className="side-head"><h2>表格</h2>{linksOf(current.tables).length > 0 && <button className="link" title="一張圖看哪些表連在一起；清單上用線括起來的也是" aria-current={relating ? 'page' : undefined} onClick={() => startMap(true)}>看關係圖</button>}</div>}
-            {current && <SideTables key={`tables ${id}`} contents={current} reload={reload} onMap={startMap} onMoved={(to) => go(id, to, to && place.view)}
-              current={table && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !overall ? table.name : null}
+            {current && <SideTables key={`tables ${id}`} contents={current} reload={reload} onMap={startMap} together={together?.name ?? null} onTogether={(name) => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); location.hash = togetherHref(id!, name) }} onMoved={(to) => go(id, to, to && place.view)}
+              current={table && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !together && !overall ? table.name : null}
               onOpen={(t) => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }} />}
             {adder}
             {!!current?.gone.length && <button className="find-button side-gone" onClick={() => setModal('gone')}>最近刪除的表格<small>{current.gone.length}</small></button>}
@@ -610,6 +614,8 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
             } : undefined} />}
           {finding && <Find key={`${id} ${findings}`} tables={current.tables} db={id!} start={place.find!} manager={database!.owner ? null : database!.manager} onText={(text) => { setLastFind(text); /* 按了「首頁」要離開時還會閃過一次，不能把網址改回來。 */ if (location.hash.includes('?find=')) history.replaceState(null, '', findHref(id!, text)) }}
             onShow={(name, search) => { setAsked({ table: name, search }); go(id, name) }} onMap={() => startMap(true)} onAsk={EXPERT ? null : (text) => { setQuestion({ text }); startAsk() }} />}
+          {together && <Together key={`${id} ${together.name}`} db={id!} tables={listed} tops={topsOf(listed, together.name)} top={together} chosen={place.row} manager={database!.owner ? null : database!.manager} />}
+          {place.together !== undefined && current && !together && !greeting && !pasting && !asking && !relating && <p className="error" role="alert">這張表已經改名、刪除，或是你沒有權限看。</p>}
           {doing && <Todo outcome={outcome} duties={duties} quiet={stopped} waiting={waiting} advised={advised} onReview={(c) => setReviewing(c.id)} key={id} db={id!} owner={database!.owner} tables={listed} onOpen={(r) => go(id, r.table, r.view)} onWeek={sawWeek} />}
           {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => { setPicked(null); setModal('import') }} onNew={() => setModal('newTable')} onTemplate={() => { setTrying(undefined); setModal('templates') }} onPractice={practice && !practicing ? openPractice : undefined}
             onSkip={listed.length ? () => go(id, listed[0]!.name) : null} />}
@@ -626,12 +632,12 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
         </main>
         {(!!databases?.length || (me.admin && databases)) && <nav className="bottombar" aria-label="主要的地方">
           {homely && <button aria-current={homing && !listOpen ? 'page' : undefined} onClick={startHome}><BarIcon kind="home" />首頁</button>}
-          {nearby.map((t) => <button key={t.name} aria-current={t === table && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !overall && !listOpen ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }}><BarIcon kind={barIconOf(t.name)} /><span className="ellipsis">{t.name}</span></button>)}
+          {nearby.map((t) => <button key={t.name} aria-current={t === table && !together && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !overall && !listOpen ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }}><BarIcon kind={barIconOf(t.name)} /><span className="ellipsis">{t.name}</span></button>)}
           <button aria-current={listOpen ? 'page' : undefined} onClick={() => { setListOpen(!listOpen); /* 每次都從最上面開始，說明寫的位置才對得上。 */ requestAnimationFrame(() => document.querySelectorAll('.sidebar, .side-scroll').forEach((e) => e.scrollTo(0, 0))) }}><BarIcon kind="list" />{databases?.length ? '所有表格' : '選單'}</button>
         </nav>}
         <AutomatedNote key={`a${id}`} db={id ?? ''} />
         {help && current && <Help database={database!} table={helped} view={table && !homing && !away ? view?.kind : undefined} canCreate={current.canCreateTables} admin={me.admin} small={small} chapters={current.tables.length ? chaptersFor(guideOn(place.table || place.view ? table?.name : undefined)!) : []} toured={toured ?? []} tour={tour} practised={practice?.done} onPractice={openPractice} showing={showing} onTour={startTour} practice={practiceEntry} onExpand={() => setSmall(false)} onPoint={point} onOpen={openFromHelp} onFeedback={() => { setHelp(false); setModal('feedback') }} onClose={() => setHelp(false)} />}
-        {practicing && <PracticePanel practice={practicing} checking={checking} tables={current!.tables} table={seeing ? table.name : undefined} onTable={(name) => go(id, name)} onStarted={practiceStarted} onPick={() => setModal('practice')}
+        {practicing && <PracticePanel db={id!} onRedone={putPractice} practice={practicing} checking={checking} tables={current!.tables} table={seeing ? table.name : undefined} onTable={(name) => go(id, name)} onStarted={practiceStarted} onPick={() => setModal('practice')}
           onCleared={async (now) => { await renewed(now); go(id) }} onHide={() => showPractice(false)} />}
         {modal === 'practice' && practice && <PracticeDialog practice={practice} onStarted={practiceStarted} onContinue={() => { close(); setHelp(false); showPractice(true) }} onCleared={async (now) => { close(); await renewed(now); go(id) }} onClose={close} />}
         {!!toured && !touring && !help && !practicing && !!current?.tables.length && <Nudge chapters={chaptersFor(guideOn(place.table || place.view ? table?.name : undefined)!).filter((c) => !toured.includes(c.id))} onTour={startTour} />}

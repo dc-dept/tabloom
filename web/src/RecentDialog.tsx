@@ -1,4 +1,5 @@
 import { MADE_VIA } from '../../shared/project.ts'
+import { SPOKEN_VIA } from '../../shared/say.ts'
 import { useEffect, useState, type ReactNode } from 'react'
 import { MAX_CHANGES } from '../../shared/types.ts'
 import type { Change, Table, TableAdd, TableEdit, TableImport, ImportReverted } from '../../shared/types.ts'
@@ -111,7 +112,7 @@ export function RecentDialog({ db, table, onMyAi, onClose, onRevert, onRevertImp
       {edits && edits.length + added.length + imports.length > 0 && (
         <>
           <Hint>最新的在最上面。{all.length > 0 && `勾起來就能一次改回原本的內容${removable.length ? '，新增的會刪掉' : ''}。`}刪掉的在「最近刪除的資料」。</Hint>
-          {[...edits, ...added].some((e) => e.via && e.via !== AUTOMATIC && e.via !== MADE_VIA && !isAgreed(e.via)) && <Hint>AI 一次改了好幾張表時，到<button type="button" className="link" onClick={onMyAi}>我的 AI 做了什麼</button>一起復原。</Hint>}
+          {[...edits, ...added].some((e) => e.via && e.via !== AUTOMATIC && e.via !== MADE_VIA && e.via !== SPOKEN_VIA && !isAgreed(e.via)) && <Hint>AI 一次改了好幾張表時，到<button type="button" className="link" onClick={onMyAi}>我的 AI 做了什麼</button>一起復原。</Hint>}
           <div className="recent-tools">
             {people.length > 1 && <select aria-label="誰改的" value={who} onChange={(e) => setWho(e.target.value)}><option value="">所有人改的</option>{people.map((p) => <option key={p}>{p}</option>)}</select>}
             {fields.length > 1 && <select aria-label="改了哪一欄" value={field} onChange={(e) => setField(e.target.value)}><option value="">每一欄</option>{fields.map((f) => <option key={f}>{f}</option>)}</select>}

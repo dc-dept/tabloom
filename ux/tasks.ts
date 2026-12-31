@@ -1917,4 +1917,14 @@ export const TASKS: Task[] = [
     },
     check: async (_db, { answer }) => unless(answer.includes('薪資調整'), '沒有說出是哪張表') ?? unless(/(lin|me)@example\.com/.test(answer), '沒有說出要找誰'),
   },
+  {
+    id: '公司搬家與升職',
+    goal: '「山海精機」搬家了，新地址是「虛構市新路 9 號」；他們的王小明也升成「業務協理」。另外，上次「寄樣品」那件事你已經聯絡過了。把這三件事記進去。',
+    limit: 12,
+    before: async (call) => { await call('POST', '/templates', { template: 'cards', clock: { today: '2026-12-28', timeZone: 'Asia/Taipei' } }) },
+    check: async (db) => {
+      const r = await one<{ a: string; j: string; d: boolean }>(db, `select (select "地址" from public."範本-往來公司" where "公司名稱" = '山海精機') as a, (select "職稱" from public."範本-名片" where "姓名" = '王小明') as j, (select "已經聯絡" from public."範本-往來紀錄" where "聊了什麼" = '寄樣品') as d`)
+      return unless(r?.a === '虛構市新路 9 號', '地址沒有改') ?? unless(r?.j === '業務協理', '職稱沒有改') ?? unless(r?.d, '還沒勾已經聯絡')
+    },
+  },
 ]

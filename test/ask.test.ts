@@ -485,3 +485,31 @@ test('生日不管哪一年；要還的只看應該還的那天；費用表的�
   expect(names(await ask('這個月生日的人有誰', { clock: { today: '2026-12-29', timeZone: 'Asia/Taipei' } }, smart))).toEqual([[], ['乙', '甲']])
   for (const name of ['借出紀錄', '花費', '器材', '同仁']) await call(rules, 'DELETE' as 'POST', `/databases/${db}/tables/${name}`)
 })
+
+test('說的話交給設定的語音模型；沒有設定、看不到這個資料庫或不是聲音時不送', async () => {
+  let got: { url?: string; key?: string; body: string } = { body: '' }, answer: [number, object] = [200, { text: ' 系統驗證延後三天。 ' }]
+  const service = createServer((req, res) => {
+    const parts: Buffer[] = []
+    req.on('data', (c: Buffer) => parts.push(c))
+    req.on('end', () => { got = { url: req.url, key: req.headers.authorization, body: Buffer.concat(parts).toString('latin1') }; res.writeHead(answer[0], { 'content-type': 'application/json' }).end(JSON.stringify(answer[1])) })
+  })
+  await new Promise<void>((done) => service.listen(0, '127.0.0.1', done))
+  const heard = await start({ voice: { url: `http://127.0.0.1:${(service.address() as AddressInfo).port}/v1/`, model: 'zh-tw', key: 'voice-key' } })
+  try {
+    const wav = Buffer.concat([Buffer.from('RIFF0000WAVEfmt '), Buffer.alloc(400)]).toString('base64')
+    const say = (data: string, app = heard, cookie = owner, status = 200) => call(app, 'POST', `/databases/${db}/voice`, { data, hint: '會提到：系統驗證。' }, cookie, status)
+    expect((await call(heard, 'GET', '/me')).voice).toBe(true)
+    expect((await call(rules, 'GET', '/me')).voice).toBe(false)
+    expect(await say(wav)).toEqual({ text: '系統驗證延後三天。' })
+    expect(got).toMatchObject({ url: '/v1/audio/transcriptions', key: 'Bearer voice-key' })
+    expect(Buffer.from(got.body, 'latin1').toString()).toMatch(/name="model"\s+zh-tw[\s\S]*name="prompt"\s+會提到：系統驗證。/)
+    got = { body: '' }
+    await say(wav, rules, owner, 404)
+    await say(Buffer.from('<html>').toString('base64'), heard, owner, 400)
+    await say(wav, heard, '', 401)
+    expect(got.body).toBe('')
+    // 連不上時說得出可以改用打字，也不把服務說的話帶出來。
+    answer = [500, { error: { message: '系統驗證' } }]
+    expect(JSON.stringify(await say(wav, heard, owner, 503))).not.toContain('系統驗證')
+  } finally { await heard.app.close(); service.close() }
+})

@@ -196,7 +196,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .ai-rows .why td { padding-top: 0; font-size: 13px; }
 .ai-rows .why span { display: block; }
 .ai-rows .why :is(.quote, .code) { display: inline; }
-.together { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
+.together { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
 .recent .imported { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: start; gap: 8px 12px; }
 .recent .imported > div:first-child { flex: 1 1 240px; min-width: 0; }
 .recent .imported > .notice { flex: 1 0 100%; margin: 0; }
@@ -792,10 +792,10 @@ html, body { overscroll-behavior-x: none; }
 [data-hue] { --solid: light-dark(color-mix(in srgb, var(--c) 86%, black), color-mix(in srgb, var(--c) 72%, black)); }
 .chip[data-hue=none] { background: var(--panel); color: var(--muted); }
 /* 表格與清單裡的選項：小圓點加文字，不用一塊一塊的底色；依條件上色的才整塊塗滿。 */
-:is(.grid, .cards, .panel, .find, .tile-list, .today-part, .card) .chip:not([data-marked]) { padding: 0; border-radius: 0; background: none; color: inherit; font-weight: inherit; }
-:is(.grid, .cards, .panel, .find, .tile-list, .today-part, .card) .chip:not([data-marked])::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--c, var(--muted)); vertical-align: 1px; }
-:is(.grid, .cards, .panel, .find, .tile-list, .today-part, .card) .chip[data-initial]:not([data-marked])::before { content: attr(data-initial); display: inline-grid; place-items: center; width: 24px; height: 24px; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 600; vertical-align: middle; }
-:is(.grid, .cards, .panel, .find, .tile-list, .card) .linked { padding: 0; background: none; }
+:is(.grid, .cards, .panel, .family, .find, .tile-list, .today-part, .card) .chip:not([data-marked]) { padding: 0; border-radius: 0; background: none; color: inherit; font-weight: inherit; }
+:is(.grid, .cards, .panel, .family, .find, .tile-list, .today-part, .card) .chip:not([data-marked])::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--c, var(--muted)); vertical-align: 1px; }
+:is(.grid, .cards, .panel, .family, .find, .tile-list, .today-part, .card) .chip[data-initial]:not([data-marked])::before { content: attr(data-initial); display: inline-grid; place-items: center; width: 24px; height: 24px; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 600; vertical-align: middle; }
+:is(.grid, .cards, .panel, .family, .find, .tile-list, .card) .linked { padding: 0; background: none; }
 .chips:has(.linked) { gap: 10px; } .chips:has(.chip) { gap: 12px; }
 
 .status { display: flex; justify-content: space-between; align-items: center; min-height: 40px; padding: 4px var(--edge); font-size: 14px; border-top: 1px solid var(--line); color: var(--muted); }
@@ -2254,6 +2254,35 @@ th:has(+ .add) > .resizer { right: 0; }
 .side-list ul { margin: 0; padding: 0; list-style: none; }
 .side-top { padding-bottom: 6px !important; margin-bottom: 4px !important; border-bottom: 1px solid var(--line); }
 .pin-mark { width: 13px; height: 13px; margin-right: 6px; vertical-align: -1px; fill: var(--accent); stroke: var(--accent); stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; }
+/* 互相關聯的表一起改（Together.tsx）：左邊挑一筆，右邊是連到它的每張表。 */
+.family { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; height: 100%; }
+.family-list { flex: none; width: 264px; padding: 22px 0; border-right: 1px solid var(--line); overflow: auto; }
+.family-list > :not(ul) { width: auto; margin: 0 20px 12px; } .family-list > :is(input, select) { width: calc(100% - 40px); }
+.family-list li button { position: relative; display: block; width: 100%; height: auto; padding: 9px 20px; border: 0; border-radius: 0; background: none; color: inherit; text-align: left; overflow-wrap: anywhere; }
+.family-list li button:hover { background: var(--panel); } .family-list li button[aria-current] { font-weight: 650; }
+.family-list li button[aria-current]::before { content: ''; position: absolute; inset: 8px auto 8px 0; width: 3px; background: var(--weft); }
+.family-list small { display: flex; flex-wrap: wrap; gap: 0 12px; color: var(--muted); font-size: 13px; font-weight: 400; } .family-list small span { white-space: nowrap; }
+.family-page { flex: 1; min-width: 0; padding: 22px var(--edge) calc(28px + var(--corner, 0px)); overflow: auto; }
+.family-title { display: flex; align-items: baseline; gap: 16px; } .family-title h1 { flex: 1; min-width: 0; overflow-wrap: anywhere; } .family-title button { flex: none; white-space: nowrap; }
+.family-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px 24px; margin: 16px 0 0; }
+.family :is(dt, th) { color: var(--muted); font-size: 13px; font-weight: 400; white-space: nowrap; } .family dd { margin: 0; min-width: 0; }
+.family section { margin-top: 30px; } .family section > header { display: flex; align-items: baseline; gap: 10px; } .family section > header a { margin-left: auto; font-size: 13px; }
+.family-scroll { overflow-x: auto; } .family table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.family th { padding: 8px 12px 8px 7px; border-bottom: 1.5px solid var(--text); text-align: left; } .family td { min-width: 96px; max-width: 280px; padding: 6px 6px 6px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.family :is(td, th):first-child { position: sticky; left: 0; z-index: 1; background: var(--bg); } .family td:first-child { font-weight: 650; } .family .num { text-align: right; } .family td:has(.edit-open) { overflow: visible; }
+.family .edit-cell { border-color: transparent; overflow-wrap: normal; } .family :is(.edit-cell:hover, .edit-cell:focus-visible) { border: 1px solid var(--accent); }
+.family-facts .edit-cell, .family-facts .edit-fixed { margin-left: -7px; } .family td .edit-cell { white-space: nowrap; }
+.family-title h1 :is(.edit-cell, .edit-fixed) { margin-left: -7px; padding-block: 0; font: inherit; white-space: normal; } .family .check { margin-inline: 0; }
+.family-page > .anchor { display: inline-block; margin-bottom: 12px; }
+.family-go { align-self: flex-start; margin: 2px 24px 10px; padding: 7px 14px; border-radius: 9px; background: var(--quiet); color: var(--accent); text-decoration: none; } @media (max-width: 760px) { .family-go { margin-inline: 16px; } }
+.family-more { display: inline-block; margin-top: 28px; font-size: 13px; }
+.family-drop { position: absolute; z-index: 20; width: 300px; max-height: 60vh; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); box-shadow: var(--shadow); } .family-drop .family-list { width: 100%; border: 0; padding-block: 14px; }
+.family[data-small] .family-list { width: 100%; border: 0; } .family[data-small] li button { padding-block: 13px; border-bottom: 1px solid var(--line); } .family[data-small] section { margin-top: 12px; }
+.family-tabs { display: flex; gap: 20px; margin: 8px 0 14px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.family-tabs button { flex: none; min-height: 44px; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; white-space: nowrap; } .family-tabs [aria-selected=true] { font-weight: 650; box-shadow: inset 0 -3px var(--weft); }
+.family-card { margin: 0 0 10px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 5px; } .family-card > div { display: grid; grid-template-columns: 6em minmax(0, 1fr); align-items: baseline; gap: 8px; min-height: 34px; }
+.family-card dt { overflow: hidden; text-overflow: ellipsis; } .family-card [data-label] dd { font-weight: 650; }
+
 .side-table, .side-group-head { position: relative; display: flex; align-items: center; }
 .sidebar .side-table > button:first-child { flex: 1; min-width: 0; padding-right: 32px; }
 .sidebar .side-list .side-more { position: absolute; right: 2px; top: 50%; translate: 0 -50%; display: block; width: 28px; min-height: 0; height: 26px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); font-weight: 400; text-align: center; opacity: 0; }
@@ -2266,6 +2295,7 @@ th:has(+ .add) > .resizer { right: 0; }
 .side-table[data-run=last]::before { bottom: 50%; border-bottom: 1.5px solid color-mix(in srgb, var(--muted) 55%, var(--bg)); border-bottom-left-radius: 5px; }
 .side-group .side-table[data-run]::before { left: 12px; }
 .side-table[data-near] { background: color-mix(in srgb, var(--quiet) 62%, var(--bg)); }
+.sidebar .side-together button { color: var(--accent); white-space: nowrap; } .sidebar .side-group .side-together button { padding-left: 22px; }
 .side-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; } .side-head h2 { flex: none; } .side-head > .link[aria-current] { color: inherit; font-weight: 600; text-decoration: none; cursor: default; } .side-head > .link { flex: 0 1 auto; min-width: 0; min-height: 0; overflow: hidden; padding: 0 10px 0 0; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .side-group { margin-top: 6px; border-radius: 8px; }
 .sidebar .side-fold { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 5px 32px 5px 10px; border: 0; border-radius: 8px; background: none; color: var(--muted); font-size: 13px; text-align: left; }
@@ -2699,6 +2729,7 @@ button.need[data-missing] { min-height: 0; padding: 2px 8px 2px 3px; font-weight
 .practice-do button, .practice-won button { border-color: var(--accent); background: none; color: var(--accent); white-space: normal; text-align: left; }
 .practice-won { display: grid; gap: 10px; justify-items: start; margin-top: 14px; padding: 14px; border-radius: 10px; background: var(--accent-soft); }
 .app:has(> .practice) .content:has(~ .panel, > .panel) .pick { display: none; }
+.practice-short { margin: 0; font-size: 14px; color: var(--danger); }
 .practice-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 14px; margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 14px; }
 .practice-entry { display: grid; width: 100%; margin-top: 10px; padding: 9px 14px; text-align: left; } .practice-entry small { color: var(--muted); font-size: 13px; }
 
@@ -2707,8 +2738,8 @@ button.need[data-missing] { min-height: 0; padding: 2px 8px 2px 3px; font-weight
 .practice-stage button[aria-current] { border-color: var(--accent); }
 .practice-stage button > b { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--quieter); font-size: 13px; } .practice-stage button[data-done=true] > b { background: var(--accent-soft); color: var(--accent); }
 .practice-stage .practice-pic { grid-column: 1 / -1; justify-self: center; max-width: 100px; }
-.practice-scenes { display: grid; gap: 10px; } .practice-scenes button { display: grid; gap: 4px; padding: 14px; border-radius: 12px; background: var(--panel); white-space: normal; text-align: left; }
-.practice-scenes i { margin-left: 8px; color: var(--accent); font-size: 13px; font-style: normal; font-weight: 400; } .practice-scenes span { color: var(--muted); }
+.practice-redo { display: none; } @media (max-width: 760px) { .practice > header > .practice-redo { display: revert; } .practice-foot[data-won] > button:first-child { display: none; } }
+.practice-as { display: inline-block; margin-right: 8px; padding: 1px 10px; border-radius: 999px; background: var(--weft); color: light-dark(#ffffff, #14191a); font-size: 13px; font-style: normal; }
 @media (min-width: 761px) {
   body:has(.practice) .dialog { right: calc(300px * var(--fs)); max-width: calc(100vw - 300px * var(--fs) - 32px); }
   body:has(.practice) .dialog::backdrop { right: calc(300px * var(--fs)); left: 0; width: auto; }
@@ -2716,7 +2747,7 @@ button.need[data-missing] { min-height: 0; padding: 2px 8px 2px 3px; font-weight
 @media (max-width: 760px) {
   .practice { position: relative; max-height: 36vh; padding: 6px 16px 10px; border: 0; border-top: 2px solid var(--accent); }
   /* 手機的地方小，做到第幾步和「換一關」放同一行。 */
-  .practice > :is(h2, .practice-story), .practice > header > p { display: none; } .practice > header { justify-content: flex-end; } .practice-dots { width: fit-content; max-width: calc(100% - 120px); margin: -30px 0 12px; } .practice-dots button { width: 24px; height: 24px; }
+  .practice > :is(h2, .practice-story), .practice > header > p { display: none; } .practice > header { justify-content: flex-end; } .practice-dots { width: fit-content; max-width: calc(100% - 170px); margin: -30px 0 12px; } .practice-dots button { width: 24px; height: 24px; }
   .practice-step { gap: 8px; padding: 0; background: none; } .practice-step h3 { font-size: 16px; }
   .practice .practice-way { display: flex; flex-wrap: wrap; gap: 6px 18px; } .practice-way li + li::before { left: -14px; top: 15px; width: 10px; height: 0; border: 0; border-top: 2px solid var(--muted); }
   .practice-foot { margin-top: 10px; padding-top: 6px; }
@@ -2891,7 +2922,7 @@ form > .actions.stay { flex-wrap: wrap; }
 @media (max-width: 760px) { .formula-step > select:first-child:nth-last-child(n+3) { flex: 1 0 100%; } }
 .cards .card:not(:has(> .card-end)) > .card-brief { grid-column: 1 / -1; }
 
-/* 動手練習：旁邊那一串標出正要按的那一樣。手機上只占三行，上面的表格才看得到；重來和清掉收進「換一關」。 */
+/* 動手練習：旁邊那一串標出正要按的那一樣。手機上只占三行，上面的表格才看得到；「重來」在最上面一行，清掉收進「換一關」。 */
 .practice-way li[data-now] > :is(kbd, .act, .at-cell) { outline: 2px solid var(--weft); outline-offset: 1px; }
 @media (max-width: 760px) {
   .practice { max-height: 40vh; padding: 6px 16px 8px; }
@@ -2974,3 +3005,26 @@ form > .actions.stay { flex-wrap: wrap; }
 .feedback-answer > * { min-width: 0; } .feedback-answer textarea { width: 100%; } .feedback-answer .actions { flex-wrap: wrap; }
 .see-ways .link { flex-basis: 100%; }
 .sidebar .side-list .popover.menu { max-height: calc(100dvh - var(--top) - var(--bar, 0px) - 8px); overflow-y: auto; }
+
+/* 用說的改：一排就好，不蓋住圖；正在聽的時候一定看得出來。 */
+.say { margin: 0 0 8px; }
+.say-row { display: flex; align-items: center; gap: 8px; }
+.say-row form { display: flex; flex: 1; gap: 8px; min-width: 0; }
+.say-row input { flex: 1; min-width: 0; }
+.say-hold { display: inline-flex; align-items: center; gap: 8px; min-width: 168px; justify-content: center; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.say-hold > i { width: 9px; height: 9px; border-radius: 50%; border: 2px solid currentColor; }
+.say[data-on] .say-hold { background: light-dark(#c22f2f, #d5494a); border-color: transparent; color: #fff; }
+.say[data-on] .say-hold > i { background: #fff; animation: say-on 1s ease-in-out infinite alternate; }
+@keyframes say-on { to { transform: scale(1.6); } }
+.say-heard { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 24px; margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+.say-heard[data-empty] { min-height: 0; margin: 0; }
+.say-heard strong { color: var(--text); font-weight: 600; }
+.time-bar[data-fresh] { z-index: 3; outline: 2px solid var(--accent); outline-offset: 1px; animation: say-fresh 1.1s ease-out 3; }
+@keyframes say-fresh { from { box-shadow: 0 0 0 10px color-mix(in srgb, var(--accent) 45%, transparent); } to { box-shadow: 0 0 0 0 transparent; } }
+.time-was { font-weight: 400; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .say[data-on] .say-hold > i, .time-bar[data-fresh] { animation: none; } }
+@media (max-width: 699px) { .say-row { flex-wrap: wrap; } .say-hold { flex: 1; min-height: 48px; } .say-row form { order: 3; flex-basis: 100%; } }
+main > .say { margin: 8px var(--edge); }
+.form-page > .say { width: min(560px, 100%); margin: 0 auto 12px; position: sticky; top: -24px; z-index: 2; background: var(--panel); padding: 8px 0; }
+.say-open { justify-self: start; align-self: flex-start; }
+.panel > .say, .panel > .say-open { margin: 12px 24px 0; } .panel > .say .say-row { flex-wrap: wrap; } .panel > .say form { padding: 0; order: 3; flex-basis: 100%; } .panel > .say .say-hold { flex: 1; }

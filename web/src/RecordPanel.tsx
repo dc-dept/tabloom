@@ -1,3 +1,6 @@
+import { SayBar } from './Say.tsx'
+import { canSayField, fillExample, sayFields, storedOf } from './sayFields.ts'
+import { canListen } from './listen.ts'
 import { enter } from './focus.ts'
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { usePhone } from './phone.ts'
@@ -10,7 +13,9 @@ import { between, dayKey, parseDay, plusDays } from './Calendar.tsx'
 import { ENDS, isInOut, PICTURES, RETURN, STARTS, stockOf } from './names.ts'
 import { Attachments } from './attachments.tsx'
 import { At, pictureOf, Thumb } from './pictures.tsx'
-import { linkTo } from './place.ts'
+import { linkTo, togetherHref } from './place.ts'
+import { familyOf } from '../../shared/family.ts'
+import { bareName } from '../../shared/templates.ts'
 import { PeerNote } from './Peers.tsx'
 import { usePlace } from './together.ts'
 import { PinButton } from './Shelf.tsx'
@@ -97,6 +102,9 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   const [copied, setCopied] = useState(false)
   const [history, setHistory] = useState(showHistory)
   const canEdit = row ? table.can.update : table.can.insert
+  // 用說的填新的一筆：只填進格子，仍然要自己按儲存。
+  const [saying, setSaying] = useState(false), before = useRef<Record<string, CellValue>[]>([])
+  const sayable = canListen() && !row && canEdit && table.fields.some(canSayField)
   const marks = useWaitingCells(table), held = (name: string) => canEdit && !!table.gate?.holds && (row ? table.gate.fields.includes(name) : false)
   /** 這樣存會不會送去等同意。 */
   const asks = row ? Object.keys(draft).some((n) => held(n) && (draft[n] ?? '') !== (row.values[n] ?? '')) : holdsNew(table)
@@ -212,16 +220,23 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
       setLabels(presetLabels ?? {})
       setSided({})
       setBusy(false)
-      setRound(round + 1)
+      before.current = []; setRound(round + 1)
     }, (e: Error) => { setError(e.message); setBusy(false) })
   }
 
   // 還沒儲存時另外開一頁，免得填到一半的內容不見。
   const jump = dirty ? { target: '_blank', rel: 'noopener noreferrer' } : {}
 
+  /** 連到這一筆的都放在同一頁改。 */
+  const family = tables.some((t) => t.name === table.name) ? familyOf(tables, table.name) : []
   const related = backlinks.filter((b) => b.total > 0).length
-  /** 帶到留言。相關資料還在讀的時候內容會往下推，所以多對準幾次。 */
-  const toTalk = () => { for (let i = 0; i < 6; i++) setTimeout(() => form.current?.querySelector('.comments')?.scrollIntoView({ block: 'start' }), i * 120) }
+  /** 帶到留言。相關資料還在讀的時候內容會往下推，所以五秒內一直對準；一開始操作就放手。 */
+  const toTalk = () => {
+    const stop = new AbortController(), go = () => form.current?.querySelector('.comments')?.scrollIntoView({ block: 'start' })
+    for (const e of ['pointerdown', 'wheel', 'touchstart', 'keydown', 'focusin', 'input']) addEventListener(e, () => stop.abort(), { capture: true, signal: stop.signal })
+    go()
+    for (let i = 1; i <= 40; i++) setTimeout(() => { if (i === 40) stop.abort(); else if (!stop.signal.aborted) go() }, i * 120)
+  }
   const scrollTo = (i: number) => document.getElementById(`related-${i}`)?.scrollIntoView({ behavior: 'smooth' })
 
   const source = adding && tables.find((t) => t.name === adding.table)
@@ -257,6 +272,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
       {row?.id && <RowWaiting db={db} table={table} row={row} onDone={(text) => onRelated?.(text)} />}
       {row?.id && table.primaryKey && <RowReports key={`said ${row.id}`} db={db} table={table} row={row.id} onDone={(text) => onRelated?.(text)} />}
       {reply !== undefined && <p className="notice" role="note">{reply}</p>}
+      {row?.id && family.length > 0 && related > 0 && <a className="button family-go" href={togetherHref(db, table.name, row.id)} {...jump}>和{family.slice(0, 2).map((p) => `「${bareName(p.table.name)}」`).join('')}{family.length > 2 && `等 ${family.length} 張表`}一起改</a>}
       {row?.id && table.primaryKey && (
         <p className="panel-tools">
           {OPS[table.fields.find((f) => f.name === table.primaryKey)!.kind].includes('is') && (
@@ -276,6 +292,10 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
           <button className="link" onClick={startOver}>不要了，{row ? '看原本的' : '重新填'}</button></Hint>
       )}
       {round > 0 && <Hint className="notice" role="status">已新增 {round} 筆，接著填下一筆。</Hint>}
+      {sayable && (saying ? <SayBar form on={{ today: clock().today, items: [], fields: sayFields(table.fields) }} example={fillExample(table.fields)}
+        onChange={async ([c]) => { before.current.push(draft); const v = storedOf(table.fields, c!.values); setDraft((d) => ({ ...d, ...v })); return '' }}
+        onUndo={before.current.length ? () => setDraft(before.current.pop()!) : null} onClose={() => setSaying(false)} />
+        : <button type="button" className="say-open" data-use="say" onClick={() => setSaying(true)}>用說的填</button>)}
       <At table={table.name} row={row?.id}><form id="record" key={round} ref={form} onSubmit={(e) => { e.preventDefault(); save() }}>
         {all.map((f, i) => {
           if (hidden(f)) return null

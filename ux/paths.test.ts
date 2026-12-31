@@ -28,6 +28,12 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('去用「設備清冊」'); await p.click('＋ 新增一筆')
     await p.type('示波器 B'); await p.press('Tab'); await p.type('EQ-105'); await p.press('Tab'); await p.type('陳先生'); await p.press('Enter')
   },
+  async 公司搬家與升職(p) {
+    await p.click(p.page.getByRole('region', { name: '範本' }).getByRole('button', { name: '一起改這 3 張表' })); await p.click(p.page.getByRole('button', { name: /^山海精機/ }))
+    const fix = async (cell: string, text: string) => { await p.click(cell); await p.fill(p.page.locator('.edit-open input'), text); await p.press('Enter'); await p.page.locator('.toast', { hasText: text }).waitFor() }
+    await fix('改「山海精機」的「地址」', '虛構市新路 9 號'); await fix('改「王小明」的「職稱」', '業務協理')
+    await p.click('改「寄樣品」的「已經聯絡」'); await p.page.locator('.toast', { hasText: '已經聯絡' }).waitFor()
+  },
   async 誰在管調薪(p) {
     await p.click('找所有表格'); await p.fill('在所有表格裡找', '調薪')
     await p.page.getByText('已經有「薪資調整」').waitFor()
@@ -2394,7 +2400,15 @@ test('名稱只是像的，依內容對得上多少先選好；「先不要」�
   try {
     await page.locator('.sidebar').getByText('請購單', { exact: true }).click()
     await page.getByText('「承辦廠商」要不要改成用挑的？').waitFor()
+    // 表格清單剛好在按之前重新讀取：那時查的建議晚一點才回來，也不能又問一次。
+    const old = await world.call('GET', '/tables/請購單/advice')
+    let asked!: () => void, back!: () => void
+    const before = new Promise<void>((done) => { asked = done }), after = new Promise<void>((done) => { back = done })
+    await page.route(/\/advice$/, async (route) => { asked(); await new Promise((done) => setTimeout(done, 1200)); await route.fulfill({ json: old }); back() })
+    await world.call('POST', '/tables/請購單/fields', { name: '用途', kind: 'text' })
+    await before
     await page.getByRole('button', { name: '先不要' }).click()
+    await after; await page.waitForTimeout(300); await page.unroute(/\/advice$/)
     await expect.poll(() => page.getByText('要不要改成用挑的？').count()).toBe(0)
     await page.getByRole('columnheader', { name: '承辦廠商' }).getByRole('button', { name: '承辦廠商' }).click()
     await page.getByText('改成從另一張表挑選').click()
@@ -7781,6 +7795,8 @@ test('有人在等的事首頁看得到；手機上同意申請、送出修改�
   try {
     await world.call('PUT', '/tables/客戶/gate', { fields: ['聯絡人'], add: false, del: false, only: null, people: [] })
     const member = await world.open(browser, { as: 'edit', phone: true }); member.setDefaultTimeout(6000)
+    // 相關資料慢一點才讀到，會把下面的往下推；留言還是要在畫面裡。
+    await member.route('**/backlinks', async (r) => { await new Promise((ok) => setTimeout(ok, 1000)); await r.continue() })
     // 按鈕全部要在畫面裡。
     const inside = async (p: Page, where: string) => {
       const cut = await p.locator(`${where} button:visible`).evaluateAll((all) => all.filter((b) => { const r = b.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth }).map((b) => b.textContent))
@@ -7791,6 +7807,7 @@ test('有人在等的事首頁看得到；手機上同意申請、送出修改�
     const panel = member.getByRole('complementary', { name: '單筆資料' })
     await panel.getByRole('button', { name: '留言', exact: true }).click()
     const talk = member.getByRole('region', { name: '留言' }), box = talk.getByLabel('寫留言')
+    await panel.locator('.family-go').waitFor()
     await expect.poll(async () => (await box.boundingBox())!.y + 60 < (await panel.locator('footer').boundingBox())!.y, { timeout: 5000 }).toBe(true)
     await box.fill('請 @me 看一下')
     await talk.getByText('me 會收到提醒。').waitFor()

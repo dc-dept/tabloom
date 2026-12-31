@@ -33,15 +33,16 @@ export function directoryFromEnv(env: Record<string, string | undefined>, oidc: 
   return options
 }
 
-function aiFromEnv(): AiOptions | null {
-  const { AI_URL: url, AI_MODEL: model, AI_KEY: key, AI_TIMEOUT: seconds } = process.env
+/** 「問問看」（AI_*）與語音輸入（VOICE_*）各接各的模型，設定的寫法一樣。 */
+function modelFromEnv(prefix: 'AI' | 'VOICE', what: string): AiOptions | null {
+  const [url, model, key, seconds] = ['URL', 'MODEL', 'KEY', 'TIMEOUT'].map((n) => process.env[`${prefix}_${n}`])
   if (!url && !model) return null
   if (!url || !model || !URL.canParse(url)) {
-    console.error('「問問看」要使用 AI 模型時，AI_URL（完整的網址）與 AI_MODEL 都要設定。')
+    console.error(`${what}時，${prefix}_URL（完整的網址）與 ${prefix}_MODEL 都要設定。`)
     process.exit(1)
   }
   const timeout = Number(seconds || 20) * 1000
-  if (!(timeout >= 1000 && timeout <= 120_000)) { console.error('AI_TIMEOUT 要寫 1 到 120 秒。'); process.exit(1) }
+  if (!(timeout >= 1000 && timeout <= 120_000)) { console.error(`${prefix}_TIMEOUT 要寫 1 到 120 秒。`); process.exit(1) }
   return { url, model, key, timeout }
 }
 
@@ -125,7 +126,7 @@ export async function startFromEnv(restart?: () => void) {
   }
   if (provisioner && hosts?.length && !hosts.includes(provisioner.host)) hosts.push(provisioner.host)
   const { app, auth, oidc } = await createApp({
-    pool, provisioner, ordering: provisioner !== null || process.env.DATABASE_REQUESTS === 'true', secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: aiFromEnv(), mail: mailFromEnv(), platform, directory, wishes, assistant: assistantFromEnv(process.env), backup: process.env.BACKUP === 'true' ? new Backup(DATABASE_URL) : null, restart, hostFile: process.env.HOST_FILE || null, hookHosts: process.env.WEBHOOK_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean) ?? [],
+    pool, provisioner, ordering: provisioner !== null || process.env.DATABASE_REQUESTS === 'true', secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: modelFromEnv('AI', '「問問看」要使用 AI 模型'), voice: modelFromEnv('VOICE', '要用說的改資料'), mail: mailFromEnv(), platform, directory, wishes, assistant: assistantFromEnv(process.env), backup: process.env.BACKUP === 'true' ? new Backup(DATABASE_URL) : null, restart, hostFile: process.env.HOST_FILE || null, hookHosts: process.env.WEBHOOK_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean) ?? [],
     playground: isPlayground(process.env, url) ? data : null, playgroundDaily: process.env.PLAYGROUND_DAILY !== 'false',
     // 試用站只放示範資料，沒有另外設定時不能連到其他資料庫。
     databaseHosts: hosts?.length ? hosts : trial ? [new URL(data).hostname, ...(provisioner ? [provisioner.host] : [])] : null,
