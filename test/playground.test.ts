@@ -56,7 +56,9 @@ test('只有寫明是這個網址，而且是試用站時才算測試區；抄�
   expect(isPlayground({ TRIAL: 'true' }, at)).toBe(false)
   expect(isPlayground({ PLAYGROUND_URL: at }, at)).toBe(false)
   for (const url of ['https://www.example.com/tabloom/', 'https://try.example.com/', 'http://try.example.com/tabloom/']) expect(isPlayground({ TRIAL: 'true', PLAYGROUND_URL: at }, url)).toBe(false)
-  for (const wrong of ['true', '1', '*']) expect(isPlayground({ TRIAL: 'true', PLAYGROUND_URL: wrong }, at)).toBe(false)
+  expect(isPlayground({ TRIAL: 'true', PLAYGROUND_URL: '/tabloom/' }, at)).toBe(true)
+  expect(isPlayground({ TRIAL: 'true', PLAYGROUND_URL: '/' }, 'https://try.example.com/')).toBe(false)
+  for (const wrong of ['true', '1', '*', '/', '/tabloom', '/other/', '//www.example.com/tabloom/', '/\\www.example.com/tabloom/']) expect(isPlayground({ TRIAL: 'true', PLAYGROUND_URL: wrong }, at)).toBe(false)
 })
 
 test('正式區連 API 都沒有，也不會自動加入', async () => {

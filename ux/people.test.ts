@@ -391,6 +391,51 @@ test.each(BOTH)('%s：打姓名的一部分就跳出來選；貼一串名單變�
   } finally { await world.close() }
 })
 
+test.each(BOTH)('%s：貼上部門代號，分享時打代號選整組；人很多時先提醒', { timeout: 60_000 }, async (name, phone) => {
+  const world = await newWorld(), { pool } = world
+  try {
+    await pool.query(`insert into tabloom.groups (name) values ('業務一部')`)
+    const page = await world.open(browser, { phone }), dialog = page.locator('dialog[open]').last()
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: /你的帳號與設定/ }).click()
+    await page.getByText('群組', { exact: true }).click()
+    await dialog.getByText('從 Excel 一次貼上代號與名稱').click()
+    await dialog.getByLabel(/^複製代號和名稱/).fill('代號\t名稱\nA3100\t業務一部\nA3110\t業務一部北區\nA0000\t全公司')
+    await dialog.getByText('新建立 2 組，1 組補上代號。').waitFor()
+    await shot(page, `${name}-codes-paste`)
+    await dialog.getByRole('button', { name: '存起來' }).click()
+    await dialog.getByText('存好 3 個代號，分享時打代號就找得到整組。').waitFor()
+    await shot(page, `${name}-codes`)
+    await pool.query(`insert into tabloom.users (email, password_hash) select 'm' || i || '@example.com', 'x' from generate_series(1, 120) i`)
+    await pool.query(`insert into tabloom.group_members (group_id, user_id) select g.id, u.id from tabloom.groups g, tabloom.users u where u.email ~ '^m\\d' and (g.code = 'A0000' or (g.code = 'A3100' and u.email in ('m1@example.com', 'm2@example.com')))`)
+    await pool.query(`insert into tabloom.people (email, name, account) values ('m1@example.com', '林小雨', 'a31.lin'), ('m2@example.com', '陳怡君', null), ('dm.wang@example.com', '王大明', null)`)
+    await page.reload()
+    const invite = page.getByRole('button', { name: '邀請同事、設定權限' }), tablesButton = page.getByRole('button', { name: '所有表格', exact: true })
+    await invite.or(tablesButton).first().waitFor()
+    if (!await invite.isVisible()) await tablesButton.click()
+    await invite.click()
+    const box = dialog.getByLabel('分享給誰'), tags = dialog.locator('.person-tag'), options = dialog.getByRole('listbox').getByRole('option')
+    await box.pressSequentially('a31')
+    await options.filter({ hasText: '林小雨' }).waitFor()
+    expect((await options.allInnerTexts()).map((t) => t.replace(/\s+/g, ' '))).toEqual([expect.stringContaining('業務一部 A3100'), expect.stringContaining('業務一部北區 A3110'), expect.stringContaining('林小雨')])
+    await shot(page, `${name}-code-find`)
+    await box.press('Enter')
+    await tags.getByText('A3100・2 人').waitFor()
+    await dialog.getByText('林小雨、陳怡君').waitFor()
+    // 混著貼：代號是整組，名字是一位。
+    await paste(box, 'A0000、王大明')
+    await dialog.getByText('「全公司」有 120 人，全部都會看得到。').waitFor()
+    await dialog.getByRole('button', { name: '確定分享給最多 123 人' }).waitFor()
+    await shot(page, `${name}-code-many`)
+    await dialog.getByRole('button', { name: '拿掉 全公司' }).click()
+    await dialog.getByRole('button', { name: '分享給 1 組和 1 位' }).click()
+    await dialog.getByText('「業務一部」的 2 個人登入後就會看到').waitFor()
+    await shot(page, `${name}-code-done`)
+    expect((await pool.query('select g.code from tabloom.shares s join tabloom.groups g on g.id = s.group_id')).rows).toEqual([{ code: 'A3100' }])
+    expect((await pool.query(`select from tabloom.members m join tabloom.users u on u.id = m.user_id where u.email = 'dm.wang@example.com'`)).rowCount).toBe(1)
+  } finally { await world.close() }
+})
+
 test.each(BOTH)('%s：系統管理員貼名冊，之後就能用姓名找', { timeout: 60_000 }, async (name, phone) => {
   const world = await newWorld()
   try {

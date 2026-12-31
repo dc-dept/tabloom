@@ -874,6 +874,10 @@ textarea.people-entry { flex: 0 1 auto; width: auto; min-width: 90px; max-width:
 .person-tag > button.ellipsis:hover { background: none; text-decoration: underline; text-underline-offset: 3px; }
 .person-tag :is(small, b) { margin-left: 6px; font-size: 13px; } .person-tag small { color: var(--muted); } .person-tag b { font-weight: 600; }
 .person-tag > .icon { padding: 2px 8px; font-size: 12px; }
+.person-tag[data-group] { border-color: transparent; background: var(--accent-soft); }
+.people-found li.hint[role=presentation] { padding-block: 6px 2px; font-size: 13px; cursor: default; }
+.team-note small { display: block; margin-top: 2px; }
+.people.groups .code { margin-right: 8px; font-weight: 600; color: var(--muted); } input.code-in { flex: 0 1 130px; width: 130px; min-width: 0; }
 .person-tag[data-state=pick] { border-color: transparent; background: var(--warn-soft); }
 .person-tag[data-state=lost] { border: 1px dashed var(--danger); } .person-tag[data-state=lost] b { color: var(--danger); } .person-tag[data-state=wait] b { color: var(--muted); font-weight: 400; }
 .people-found { border-radius: 10px; margin-top: 4px; } .people-found li:not(.hint) { display: grid; grid-template-columns: minmax(6em, auto) minmax(0, 1fr) auto; align-items: baseline; gap: 12px; }
@@ -1178,7 +1182,7 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 .paste .table-head { padding-bottom: 12px; }
 .paste-body { flex: 1; display: grid; grid-template-columns: minmax(210px, 26%) minmax(0, 1fr); min-height: 0; border-top: 1px solid var(--line); }
 .paste-source { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 14px 16px; border-right: 1px solid var(--line); background: var(--panel); }
-.paste-source > label:first-child { font-weight: 600; }
+.paste-source > label[for] { font-weight: 600; }
 .paste-source textarea { flex: 1; min-height: 140px; resize: none; }
 .paste-result { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: auto; }
 .paste-scroll { flex: 1 0 auto; display: grid; align-content: start; gap: 12px; min-width: 0; padding: 12px var(--edge) 18px; }
@@ -1411,6 +1415,7 @@ details[open] > summary::before { transform: translateY(-1px) rotate(45deg); }
 .feedback-head { display: flex; align-items: center; gap: 10px; min-width: 0; } .feedback-head .hint { overflow-wrap: anywhere; } .feedback-new { color: var(--accent); font-weight: 600; }
 .feedback-state { flex: none; padding: 1px 9px; border-radius: 99px; background: var(--quiet); font-size: 13px; } .feedback-state:is([data-state=planned], [data-state=done]) { background: var(--accent-soft); color: var(--accent); }
 .feedback-answer { display: grid; gap: 10px; padding: 14px; border-radius: 12px; background: var(--panel); } .feedback-answer button { background: var(--bg); border-color: var(--line); }
+.feedback-context { margin: -4px 0 0 26px; overflow-wrap: anywhere; } .feedback-pool { padding: 12px 14px; border-radius: 12px; background: var(--panel); }
 .feedback-more { flex-wrap: wrap; } .feedback-link { display: flex !important; gap: 8px; }
 .shots { display: grid; gap: 10px; } .shots figure { display: grid; justify-items: start; gap: 2px; margin: 0; } .shots figcaption { display: flex; gap: 16px; }
 .shot-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
@@ -2949,6 +2954,8 @@ form > .actions.stay { flex-wrap: wrap; }
 .cell-panel-parts input:not([type=checkbox]) { height: 46px; font-size: 18px; } .cell-panel-parts [data-off] input { border-color: var(--c); background: light-dark(hsl(var(--h) 85% 96%), hsl(var(--h) 38% 20%)); } .cell-panel-parts small { color: var(--text); font-weight: 600; }
 .cell-panel-parts input[type=checkbox] { width: 28px; height: 28px; } .cell-panel-do { display: flex; align-items: center; gap: 10px; } .cell-panel-do button:not(.link) { flex: 1; min-height: 46px; }
 .table-head > .tabs .others { display: none; } /* 自己一排時旁邊還有「＋ 圖表、日曆…」，字調大會放不下。 */
+.paste-file { display: grid; gap: 8px; } .paste-file .file-pick { min-height: 0; } .paste-file .hint { white-space: normal; } .paste[data-over] .file-pick { border-color: var(--accent); background: var(--accent-soft); }
+.merge-list li > p { margin: 0; padding: 8px 14px; } .paste-scroll h3 + p { margin: 4px 0 0; }
 .shift-too { padding: 5px 10px; border-radius: 8px; background: var(--accent-soft); text-align: left; white-space: normal; }
 @media (max-width: 699px) { .field-list li { flex-wrap: wrap; } .field-list li > span { flex: 1 0 100%; font-weight: 600; } }
 .feedback-answer > * { min-width: 0; } .feedback-answer textarea { width: 100%; } .feedback-answer .actions { flex-wrap: wrap; }

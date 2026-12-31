@@ -19,7 +19,9 @@ import { canTally, useTally } from './Tally.tsx'
 import { DONE, MEASURED } from './names.ts'
 import { assign, byKind, codeAt, codeFor, isSerialName, numberedOf, used as usedUp } from './serial.ts'
 import { SimilarNote, useSimilar } from './Similar.tsx'
-import { copyToClipboard, Hint } from './ui.tsx'
+import { copyToClipboard, FilePick, Hint } from './ui.tsx'
+import { asPasted, SHEET_TYPES } from './ImportDialog.tsx'
+import { Differences, Names, Unlike } from './Differences.tsx'
 import { useDoing } from './usage.ts'
 
 /** 複製給管理者的話，不顯示在畫面上。 */
@@ -48,8 +50,8 @@ const EXAMPLE = `設備\t類別\t存放地點\t保管人\t下次保養日
 標籤機\t文具\t2 樓櫃子\t吳先生\t${soon(120)}`
 
 /** 貼上任何內容：建議放進哪張表、比對已有的資料，確認後才寫入。 */
-export function PasteView({ db, manager, contents, from, example = false, check = false, initial = '', onClose, onDone, reload }: {
-  db: string; /** 自己就是管理者時是 null。 */ manager: string | null; contents: DatabaseContents; from: string | null; example?: boolean; /** 從「拿一份名單來核對」進來。 */ check?: boolean; /** 在表格上直接按 Ctrl+V 帶過來的內容。 */ initial?: string; onClose: () => void
+export function PasteView({ db, manager, contents, from, example = false, check = false, here = false, initial = '', onFiles, onClose, onDone, reload }: {
+  db: string; /** 自己就是管理者時是 null。 */ manager: string | null; contents: DatabaseContents; from: string | null; example?: boolean; /** 一開始就選「只核對」。 */ check?: boolean; /** 從這張表的選單進來，就和這張表比。 */ here?: boolean; /** 在表格上直接按 Ctrl+V 帶過來的內容。 */ initial?: string; /** 選了整個檔案，改走匯入。 */ onFiles: (files: File[]) => void; onClose: () => void
   onDone: (table: string, created: boolean, /** 打開後只列出這些。 */ condition?: Condition) => Promise<void>; reload: () => Promise<void>
 }) {
   const api = useApi()
@@ -88,7 +90,7 @@ export function PasteView({ db, manager, contents, from, example = false, check 
         const tables = found.tables.toSorted((a, b) => score(b) - score(a))
         const best = tables.find((t) => t.score >= GOOD_FIT && writable(contents.tables.find((x) => x.name === t.table)!))
         setData({ head: found.headed ? rows[0]! : null, rows: found.headed ? rows.slice(1) : rows, tables })
-        setTarget(trying ? null : check ? from : best?.table ?? null)
+        setTarget(trying ? null : here ? from : best?.table ?? null)
       }, (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
     }, 200)
     return () => { clearTimeout(timer); abort.abort() }
@@ -99,27 +101,48 @@ export function PasteView({ db, manager, contents, from, example = false, check 
   useEffect(() => { if (source.current && text.includes('\n')) requestAnimationFrame(() => source.current?.scrollTo({ left: 0, top: 0 })) }, [data])
 
   const table = contents.tables.find((t) => t.name === target)
+  const takesFiles = here ? contents.tables.some((t) => t.name === from && writable(t)) : contents.canCreateTables || contents.tables.some(writable)
+  const [over, setOver] = useState(false)
+  const [name, setName] = useState('')
+  /** 乾淨的小檔案和貼上的一樣，直接在這裡比；其他的要先選工作表、看怎麼整理，走匯入。 */
+  const pick = async (files: File[]) => {
+    const mine = here && files.length === 1 && contents.tables.find((t) => t.name === from)
+    const read = mine ? await asPasted(files[0]!, mine, MAX_ROWS) : null
+    if (read === null) return onFiles(files)
+    setName(files[0]!.name); setText(read); setHeaded(undefined); setKeep([])
+  }
+  const take = (list: FileList) => {
+    const files = [...list].filter((f) => SHEET_TYPES.split(',').some((t) => f.name.toLowerCase().endsWith(t)))
+    if (files.length) void pick(files)
+    else setError('這裡只收 Excel 或 CSV 檔。')
+  }
+  const files = (e: { types: readonly string[] }) => takesFiles && e.types.includes('Files')
   const about = { notes: pasted && 'rows' in pasted && pasted.notes || [], keep, onKeep: setKeep }
   return (
-    <section className="paste" aria-label="貼上資料">
+    <section className="paste" aria-label="貼上資料" data-over={over || undefined}
+      onDragOver={(e) => { if (files(e.dataTransfer)) { e.preventDefault(); setOver(true) } }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false) }}
+      onDrop={(e) => { if (files(e.dataTransfer)) { e.preventDefault(); setOver(false); take(e.dataTransfer.files) } }}
+      // 從 Excel 複製的格子有時也附一張圖，有文字就當成貼上內容。
+      onPaste={(e) => { if (files(e.clipboardData) && !e.clipboardData.types.includes('text/plain')) { e.preventDefault(); take(e.clipboardData.files) } }}>
       <header className="table-head">
-        <h1>{check ? `拿名單來核對「${from}」` : '貼上資料'}</h1>
-        <Hint>{check ? '貼上編號或名字，一行一個。會先列出誰在名單上、誰不在，按下標記之前都不會改。' : '按下寫入之前，表格裡的資料都不會改。'}</Hint>
+        <h1>{here ? `匯入、核對「${from}」` : '貼上資料'}</h1>
+        <Hint>{here ? '先看差在哪裡，再決定只核對還是更新。' : '按下寫入之前，表格裡的資料都不會改。'}</Hint>
       </header>
       <div className="paste-body">
         <div className="paste-source">
-          <label htmlFor="pasted">你貼的內容</label>
+          {takesFiles && !text && <div className="paste-file"><strong>有 Excel 或 CSV 檔</strong><FilePick accept={SHEET_TYPES} onPick={(f) => void pick([f])} onMany={contents.canCreateTables && !here ? onFiles : undefined} /></div>}
+          <label htmlFor="pasted">{takesFiles && !text ? '或貼上內容' : name ? `「${name}」的內容` : '你貼的內容'}</label>
           <textarea id="pasted" autoFocus spellCheck={false} wrap={text.includes('\t') ? 'off' : 'soft'} value={text} ref={source}
-            placeholder="從 Excel、網頁或其他地方複製，再貼到這裡" onChange={(e) => { setText(e.target.value); setHeaded(undefined); setKeep([]) }} />
+            placeholder="從 Excel、網頁或其他地方複製，再貼到這裡" onChange={(e) => { setText(e.target.value); if (!e.target.value) setName(''); setHeaded(undefined); setKeep([]) }} />
           {data && rows && !(pasted && 'headed' in pasted) && rows.length > 1 && (
             <label className="toggle"><input type="checkbox" checked={data.head !== null} onChange={(e) => setHeaded(e.target.checked)} />第一列是欄位名稱</label>
           )}
         </div>
         {data && data.rows.length > 0 ? (
           <div className="paste-result">
-            {check ? null : trying ? <p className="paste-example notice">這是編出來的範例，可以放心試。按「建立」就會多一張表；試完按表格名稱旁的「⋯」，選「刪除表格」。</p>
+            {here ? null : trying ? <p className="paste-example notice">這是編出來的範例，可以放心試。按「建立」就會多一張表；試完按表格名稱旁的「⋯」，選「刪除表格」。</p>
               : <Destination data={data} contents={contents} target={target} onPick={setTarget} />}
-            {table ? <Compare check={check} key={`${table.name} ${text} ${keep} ${data.head !== null}`} db={db} table={table} data={data} about={about} onClose={onClose} onDone={onDone} reload={reload} />
+            {table ? <Compare check={check} here={here} key={`${table.name} ${text} ${keep} ${data.head !== null}`} db={db} table={table} data={data} about={about} onClose={onClose} onDone={onDone} reload={reload} />
               : contents.canCreateTables ? <Create onUse={trying ? undefined : setTarget} tables={contents.tables} key={`${text} ${keep} ${data.head !== null}`} db={db} manager={manager} stage={stage} onStage={setStage} initial={trying ? freeName('範例：設備清單', contents) : pasted && 'rows' in pasted && pasted.title ? freeName(pasted.title, contents) : ''} data={data} about={about} onClose={onClose} onDone={(name, count) => { arrive(db, name, null, `已建立「${name}」，放入 ${count.toLocaleString()} 筆${stage.draft ? '，先是草稿，只有你看得到' : stage.hidden.length ? `，${stage.hidden.length > 3 ? `${stage.hidden.length} 位同事` : stage.hidden.map((m) => m.email).join('、')} 看不到` : ''}`); return onDone(name, true) }} />
                 : (
                   <>
@@ -141,7 +164,7 @@ export function PasteView({ db, manager, contents, from, example = false, check 
                 : pasted && 'text' in pasted ? (
                   <div className="notice warn" role="status"><strong>分不出每一格是什麼。</strong>請一行一筆，每一格用逗號或空格隔開。</div>
                 ) : data ? <Hint>只有欄位名稱，沒有資料。</Hint>
-                  : <Hint>{text.trim() ? '讀取中…' : check ? '貼上後，這裡會列出誰在名單上、誰不在。' : '貼上後，這裡會列出適合放進哪張表，以及哪些是新的、哪些已經有了。'}</Hint>}
+                  : <Hint>{text.trim() ? '讀取中…' : here ? `${takesFiles ? '貼上或選檔案' : '貼上名單'}後，這裡會列出哪些一樣、哪些不同。` : '貼上或選檔案後，這裡會列出適合放進哪張表，以及哪些是新的、哪些已經有了。'}</Hint>}
               {!text && contents.canCreateTables && <p>手邊沒有清單？<button className="link" onClick={() => setText(EXAMPLE)}>用範例試一次</button></p>}
             </div>
             <Foot onClose={onClose} />
@@ -159,8 +182,8 @@ function freeName(name: string, { tables }: DatabaseContents) {
   return free
 }
 
-function Foot({ message, onClose, children }: { message?: React.ReactNode; onClose: () => void; children?: React.ReactNode }) {
-  return <footer className="paste-foot"><span className="hint">{message}</span><button type="button" onClick={onClose}>取消</button>{children}</footer>
+function Foot({ message, close = '取消', onClose, children }: { message?: React.ReactNode; close?: string; onClose: () => void; children?: React.ReactNode }) {
+  return <footer className="paste-foot"><span className="hint">{message}</span><button type="button" onClick={onClose}>{close}</button>{children}</footer>
 }
 
 function Destination({ data, contents, target, onPick }: { data: Data; contents: DatabaseContents; target: string | null; onPick: (table: string | null) => void }) {
@@ -251,8 +274,8 @@ function Create({ onUse, tables, db, manager, stage, onStage, initial, data, abo
   )
 }
 
-function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
-  check: boolean; about: About; db: string; table: Table; data: Data; onClose: () => void; onDone: (table: string, created: boolean, /** 打開後只列出這些。 */ condition?: Condition) => Promise<void>; reload: () => Promise<void>
+function Compare({ check, here, db, table, data, about, onClose, onDone, reload }: {
+  check: boolean; here: boolean; about: About; db: string; table: Table; data: Data; onClose: () => void; onDone: (table: string, created: boolean, /** 打開後只列出這些。 */ condition?: Condition) => Promise<void>; reload: () => Promise<void>
 }) {
   const api = useApi()
   const [map, setMap] = useState(() => data.tables.find((t) => t.table === table.name)!.map)
@@ -363,8 +386,9 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   const tallies = ready?.key.length === 1 && canTally(table, ready.key[0]!) && ready.rows.some((r) => r.exact && r.matches.length)
   const matched = ready ? ready.rows.filter((r) => r.exact && r.matches.length).length : 0
   // 還有別的內容（新的座位、數到幾個）就是要更新，不只是點名。
-  const bare = tallies && fields.length === 1 && !map.some((m, i) => m === null && cells.some((r) => r[i])) && matched * 2 >= picked.length && picked.length >= 3
-  const whole = !!ready?.key.length && (bare || (check && tallies) || cells.length >= 5 && (removable || state || tallies))
+  const bare = tallies && fields.length === 1 && !map.some((m, i) => m === null && cells.some((r) => r[i])) && (here ? matched > 0 : matched * 2 >= picked.length && picked.length >= 3)
+  const whole = !!ready?.key.length && (bare || (here && tallies) || cells.length >= 5 && (removable || state || tallies))
+  const [noting, setNoting] = useState(check)
   const [mode, setMode] = useState<'tally' | 'write' | null>(check ? 'tally' : null)
   useEffect(() => {
     if (!(whole || changing) || current) return
@@ -492,17 +516,29 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
   const visible = plans.flatMap((p, i) => (moving && p.state === 'same' ? [] : [i]))
   const shown = visible.filter((i, n) => all || n < SHOWN || plans[i]!.state === 'ask')
 
-  const tallying = tallies && !big && (mode ?? (bare ? 'tally' : 'write')) === 'tally'
-  // 「核對」只記有沒有，記不了數量；貼的是數量時不讓人選錯。
-  const modes = tallies && !big && whole && (check || !counting) && (
-    <section className="destination uses">
-      <h2>這份名單要怎麼用？</h2>
-      <div className="destinations">
-        <button aria-pressed={tallying} onClick={() => setMode('tally')}><strong>核對：記下誰在名單上、誰不在</strong><span className="hint">盤點、點名、收回條時用，不會多出新的一筆</span></button>
-        <button aria-pressed={!tallying} onClick={() => setMode('write')}><strong>新增或更新資料</strong><span className="hint">名單上有、表裡沒有的會新增</span></button>
-      </div>
-    </section>
+  const locked = !writable(table)
+  const tallying = tallies && !big && (locked || (mode ?? (bare ? 'tally' : 'write')) === 'tally')
+  // 「核對」只記有沒有，記不了數量；貼的是數量時，不從這張表的選單進來就不問。
+  const modes = tallies && !big && whole && (here || !counting) && (
+    <Differences same={count('same')} changed={count('update')} listOnly={count('add')} tableOnly={current && current.filter((r) => !listed.has(r.id)).length} ask={count('ask')}
+      use={tallying ? 'look' : 'write'} onUse={(use) => setMode(use === 'look' ? 'tally' : 'write')} locked={locked} note="不改內容；可以記下誰在名單上、誰不在" />
   )
+  const unlike = plans.flatMap((p, i) => (p.state === 'update' ? [{ row: p.target!, changes: p.changes.map((c) => ({ field: fields[c]!, now: picked[i]![c]! })) }] : []))
+  // 名單上有別的內容時，多半只想看差在哪裡；要不要記下誰在、誰不在，另外按才寫。
+  if (tallying && current && !bare && !noting) {
+    const absent = current.filter((r) => !listed.has(r.id)), strange = plans.flatMap((p, i) => (p.state === 'add' || p.state === 'ask' ? [picked[i]![fields.findIndex((f) => f.name === ready.key[0])]!] : []))
+    return (
+      <>
+        <div className="paste-scroll">
+          {modes}
+          <Unlike table={table} list={unlike} />
+          <Names title="只在名單上的" names={strange} total={strange.length} />
+          <Names title="只在表格裡的" names={absent.map((r) => rowTitle(table, r))} total={absent.length} />
+        </div>
+        <Foot onClose={onClose} close="核對完了，關閉" message="沒有改到任何內容。"><button onClick={() => setNoting(true)}>記下誰在名單上、誰不在…</button></Foot>
+      </>
+    )
+  }
   if (tallying) return current
     ? <Tallying modes={modes} db={db} table={table} rows={current} found={ready} texts={picked.map((r) => r[fields.findIndex((f) => f.name === ready.key[0])]!)} keyName={ready.key[0]!} onClose={onClose} onDone={(condition) => onDone(table.name, false, condition)} reload={reload} />
     : <><div className="paste-scroll">{modes}<p className="hint">比對中…</p></div><Foot onClose={onClose} /></>
@@ -511,8 +547,8 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
     <>
       <div className="paste-scroll">
         {modes}
-        {check && ready && !tallies && <p className="notice warn" role="status"><strong>這份名單和「{table.name}」一筆都對不上。</strong>請看看是不是貼錯了，或按「調整」換一欄來對。</p>}
-        {check && big && <p className="notice warn" role="status">這張表超過 {MOST.toLocaleString()} 筆，沒辦法核對誰不在名單上。</p>}
+        {here && ready && !tallies && (check || fields.length === 1) && <p className="notice warn" role="status"><strong>這份名單和「{table.name}」一筆都對不上。</strong>請看看是不是貼錯了，或按「調整」換一欄來對。</p>}
+        {here && big && <p className="notice warn" role="status">這張表超過 {MOST.toLocaleString()} 筆，沒辦法核對誰不在名單上。</p>}
         <details className="paste-map" open={!fields.length || undefined}>
           <summary><span>{fields.length} 欄已對好</span> <span className="link">調整</span></summary>
           <div className="pairs">
@@ -642,12 +678,12 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
         {shown.length < visible.length && <button className="link" onClick={() => setAll(true)}>再顯示其他 {(visible.length - shown.length).toLocaleString()} 筆</button>}
         {!ready && !failed && fields.length > 0 && <p className="hint">比對中…</p>}
       </div>
-      <Foot onClose={onClose} message={!ready ? '' : check && !tallies ? '' : addable.length ? <><strong>{addable.map((i) => `「${titleOf(i)}」`).join('、')}在這張表還沒有地方放。</strong>{asking > 0 && <> 還有 {asking.toLocaleString()} 筆要你決定。</>}</> : asking ? `還有 ${asking.toLocaleString()} 筆要你決定。` : going === 'look' && go ? <strong>欄位加好了，內容還沒寫入。看過上面這幾項，再按「{go}」。</strong> : go ? '空白的格子不會蓋掉原本的內容。寫入後可以整批復原。' : ''}>
+      <Foot onClose={onClose} message={!ready ? '' : here && locked ? '' : addable.length ? <><strong>{addable.map((i) => `「${titleOf(i)}」`).join('、')}在這張表還沒有地方放。</strong>{asking > 0 && <> 還有 {asking.toLocaleString()} 筆要你決定。</>}</> : asking ? `還有 ${asking.toLocaleString()} 筆要你決定。` : going === 'look' && go ? <strong>欄位加好了，內容還沒寫入。看過上面這幾項，再按「{go}」。</strong> : go ? '空白的格子不會蓋掉原本的內容。寫入後可以整批復原。' : ''}>
         {/* 沒看到上面的說明就按下去，這一欄會整個漏掉，所以在按鈕旁邊讓人選。 */}
         {addable.length > 0 && <button className="primary" disabled={adding.busy || busy} onClick={adding.run}>新增{addable.map((i) => `「${titleOf(i)}」`).join('、')}欄位{calm ? '並寫入' : '，再看一次'}</button>}
         {/* 按鈕不能按的原因在上面好幾屏外，直接帶過去。 */}
-        {ready && asking > 0 && !addable.length && <button className="primary" onClick={() => document.querySelector('.paste-scroll .asking')?.scrollIntoView({ block: 'center', behavior: 'smooth' })}>看要決定的 {asking.toLocaleString()} 筆</button>}
-        {ready && !(asking > 0 && !addable.length) && !(addable.length && !count('update') && odd.length === count('add')) && <button className={addable.length || (check && count('add') > 0) ? undefined : 'primary'} disabled={busy || adding.busy || asking > 0 || !go} onClick={run}>{busy ? '寫入中…' : go && addable.length ? `不要${addable.map((i) => `「${titleOf(i)}」`).join('、')}，${go}` : go || (asking ? '寫入' : '沒有要寫入的內容')}</button>}
+        {ready && !locked && asking > 0 && !addable.length && <button className="primary" onClick={() => document.querySelector('.paste-scroll .asking')?.scrollIntoView({ block: 'center', behavior: 'smooth' })}>看要決定的 {asking.toLocaleString()} 筆</button>}
+        {ready && !locked && !(asking > 0 && !addable.length) && !(addable.length && !count('update') && odd.length === count('add')) && <button className={addable.length || (check && count('add') > 0) ? undefined : 'primary'} disabled={busy || adding.busy || asking > 0 || !go} onClick={run}>{busy ? '寫入中…' : go && addable.length ? `不要${addable.map((i) => `「${titleOf(i)}」`).join('、')}，${go}` : go || (asking ? '寫入' : '沒有要寫入的內容')}</button>}
       </Foot>
     </>
   )
@@ -655,7 +691,7 @@ function Compare({ check, db, table, data, about, onClose, onDone, reload }: {
 
 function Tallying({ modes, onClose, ...tally }: Parameters<typeof useTally>[0] & { modes: React.ReactNode; onClose: () => void }) {
   const { body, message, button } = useTally(tally)
-  return <><div className="paste-scroll">{modes}{body}</div><Foot onClose={onClose} message={message}>{button}</Foot></>
+  return <><div className="paste-scroll">{modes}{body}</div><Foot close="不用記，關閉" onClose={onClose} message={message}>{button}</Foot></>
 }
 
 function PasteRow({ table, fields, keyed, cells, found, plan, chosen, accepts, onChoose, onCell }: {

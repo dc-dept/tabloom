@@ -13,6 +13,9 @@ export const PEOPLE = `
     listed boolean not null default false,
     at timestamptz not null default now()
   );
+  -- 群組在公司裡的代號，由系統管理員貼上；不分大小寫，一個代號一組。
+  alter table tabloom.groups add column if not exists code text;
+  create unique index if not exists groups_code_key on tabloom.groups (lower(code));
 `
 
 const SHOWN = 8, LOOK = 60
