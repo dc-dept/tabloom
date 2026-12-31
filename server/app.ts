@@ -44,6 +44,8 @@ import { RowHistory, type Entry, lastWeek, weekRange } from './history.ts'
 import { hostBackup, hostProblems } from './host.ts'
 import { compareRows, matchTables, type CompareRequest } from './compare.ts'
 import { buildBooks, keepPercent, undoBooks } from './books.ts'
+import { leaveSign, readGivens, relocate } from './relocate.ts'
+import { type RelocateDone, type RelocateRequest } from '../shared/relocate.ts'
 import type { BooksDone, BooksRequest } from '../shared/moving.ts'
 import { convert, importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
 import { assignNumbers } from './serial.ts'
@@ -2829,6 +2831,49 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
         await undoBooks(tx, cat, cat.meta.db, req.body.tables, (by) => manager || by === req.me!.id)
         return {}
       })
+    })
+
+  // ---- 把表搬到另一個資料庫，例如填在示範的搬到正式 ----
+
+  /** 網址裡的是要搬去的那一個，所以在那裡能不能建立、由誰負責，都和自己建立表格一樣。 */
+  app.post<Params & { Body: RelocateRequest }>('/api/databases/:db/moves',
+    { bodyLimit: 5 * 1024 * 1024, schema: { body: object({
+      from: name, tables: { ...list(object({ name, only: { ...list(name, MAX_CHANGES), minItems: 1 }, fresh: { type: 'boolean', enum: [true] } }, ['name']), 60), minItems: 1 },
+      samples: { type: 'boolean' }, sign: { type: 'string', minLength: 1, maxLength: SIGN_LENGTH }, timeZone: name, check: { type: 'boolean' }, seal: name,
+    }, ['from', 'tables', 'timeZone', 'check']) } },
+    async (req): Promise<RelocateDone> => {
+      const { from, check, seal, sign, timeZone } = req.body, to = req.params.db, me = req.me!
+      checkZone(timeZone)
+      if (from === to) throw new UserError('請選另一個資料庫。')
+      if ((await databases.connect(to, me.id)).frozen) throw new UserError(FROZEN, 409)
+      const source = await load({ params: { db: from }, me }), manager = await databases.manager(from)
+      const { rows: [boss] } = await pool.query<{ email: string }>('select email from tabloom.users where id = $1', [manager.user])
+      const all = await Catalog.load(manager.pool, manager.schema, metaOf(pool, from, manager.user))
+      const givens = await readGivens(source.target, source.cat, all, boss!.email, req.body, async (tx, table, ids) => history.edited(from, await tableOid(tx, source.cat, table), ids))
+      const there = await load(req), narrowed = await narrowedIn(there.target, there.cat)
+      let sees!: Catalog, done: RelocateDone | undefined
+      // 建好的新表先是草稿，看過再給大家用。
+      const ask = { params: req.params, me, body: { ...req.body, draft: true } }
+      try {
+        await create(ask, (mine) => { sees = mine }, async (tx, cat) => {
+          const { result, made } = await relocate(tx, cat, sees, givens, req.body, { cat: source.cat, database: from, narrowed }, history, owner(req))
+          done = result
+          if (check) throw new DryRun()
+          if (seal !== undefined && seal !== result.seal) throw new UserError('核對之後，內容又有人改了，所以還沒有搬。請再核對一次。', 409)
+          return { result, name: made }
+        })
+      } catch (e) {
+        if (!(e instanceof DryRun)) throw e
+        return { ...done!, tables: done!.tables.map(({ batch: _, ...t }) => t) }
+      }
+      // 已經搬好了，後面這些沒做成也不算失敗。
+      const after = async () => {
+        for (const g of givens) await registrar.exported(from, me.id, g.table.name, g.rows.length)
+        if (sign?.trim()) done!.signed = await leaveSign(source.target, source.cat, req.body.tables.filter((t) => !t.only).map((t) => t.name), sign.trim(), timeZone)
+        for (const t of done!.signed) fresh.signed(from, t)
+      }
+      await after().catch((e: unknown) => req.log.error(e, '搬好了，但原本的表沒有貼上告示'))
+      return done!
     })
 
   app.get<{ Params: RowParams }>('/api/databases/:db/tables/:table/rows/:id/history', async (req) => {
