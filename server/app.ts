@@ -55,7 +55,7 @@ import { unseenTables } from './similar.ts'
 import { applyLimit, keepColumns, previewLimit, touchesUnseen, type Managed } from './limits.ts'
 import { readMasks } from './masks.ts'
 import { GROUP, keepUnseen, keepUnseenLayout, Meta, seenName, seenOnly } from './meta.ts'
-import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type OidcOptions } from './oidc.ts'
+import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type Identity, type OidcOptions } from './oidc.ts'
 import { Platform, type PlatformOptions } from './platform.ts'
 import type { Backup } from './backup.ts'
 import { Playground } from './playground.ts'
@@ -86,7 +86,10 @@ import { Reports } from './reports.ts'
 import { Orders } from './orders.ts'
 import type { Provisioner } from './provision.ts'
 import { Requests } from './requests.ts'
+import { Directory, type DirectoryOptions } from './directory.ts'
 import { Groups } from './groups.ts'
+import { People } from './people.ts'
+import type { Person } from '../shared/people.ts'
 import { Org } from './org.ts'
 import { Reviews } from './review.ts'
 import { checkAsked, Proposals, rehearse, type Asked } from './proposals.ts'
@@ -250,6 +253,8 @@ export interface AppOptions {
   oidc?: OidcOptions | null
   /** 放在公司的應用程式平台裡執行；null 表示自己有網址。 */
   platform?: PlatformOptions | null
+  /** 從公司的登入服務查同事；null 表示只找用過 tabloom 的人與名冊。 */
+  directory?: DirectoryOptions | null
   /** 平台的 AI 助手要讀的設定，放在 /assistant.json，不用登入。 */
   assistant?: object | null
   /** 能從畫面備份與還原的資料庫；null 表示備份由別的方法負責。 */
@@ -272,7 +277,7 @@ export interface AppOptions {
   logger?: boolean
 }
 
-export async function createApp({ pool, secret, url, databaseHosts = null, ordering = false, provisioner = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, assistant = null, backup = null, restart, playground: playgroundUrl = null, ai = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) {
+export async function createApp({ pool, secret, url, databaseHosts = null, ordering = false, provisioner = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, directory: directoryOptions = null, assistant = null, backup = null, restart, playground: playgroundUrl = null, ai = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) {
   if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
   const oidc = oidcOptions && new Oidc(oidcOptions, secret, url)
   let restarting = false
@@ -303,6 +308,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   const requests = new Requests(pool)
   const orders = new Orders(pool)
   const groups = new Groups(pool)
+  const staff = new People(pool, directoryOptions && new Directory(directoryOptions))
   const proposals = new Proposals(pool, secret)
   const prefs = new Prefs(pool)
   const usage = new Usage(pool)
@@ -465,6 +471,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   })
   if (platform) app.setNotFoundHandler((req, reply) => fail(req, reply, 404, '找不到這個網址，請確認路徑。'))
 
+  /** 登入時帶來的姓名、帳號與部門記下來，大家才能用名字找到他。記不下來也照樣登入。 */
+  const remember = async (token: string, { name, account, dept }: Identity) => {
+    const me = name || account || dept ? await auth.user(token) : null
+    if (me) await staff.remember([{ email: me.email, name: name ?? null, account: account ?? null, dept: dept ?? null }]).catch((e: Error) => console.error(`記不下姓名：${e.message}`))
+  }
+
   // ---- 登入與帳號 ----
 
   const open = { public: true }
@@ -539,6 +551,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
         // 瀏覽器不接受超過 4 KB 的 cookie；太大時只記住是公司帳號。被拒絕登入的人也要能換帳號。
         setCookie(reply, idToken.length < 3500 ? idToken : 'large', 86_400, COMPANY_COOKIE, LOGOUT)
         const session = await auth.loginWith(identity)
+        await remember(session.token, identity)
         setCookie(reply, session.token, session.maxAge)
         return reply.redirect(home(to))
       } catch (e) {
@@ -554,6 +567,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
       try {
         const { identity, owner, byName } = await platform.redeem(req.body.ticket)
         const { token } = await auth.loginWith(identity, { owner, sameEmail: byName })
+        await remember(token, identity)
         return { me: await auth.user(token), token }
       } catch (e) {
         if (!(e instanceof SignInError)) throw e
@@ -587,6 +601,18 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   app.post<{ Body: { token: string; password: string } }>('/api/invite/accept',
     { config: open, schema: { body: object({ token: name, password: secretText }, ['token', 'password']) } },
     async (req, reply) => ({ me: await signIn(reply, await auth.acceptInvite(req.body.token, req.body.password)) }))
+
+  // ---- 找同事 ----
+
+  // 打的字放在內容裡，不會留在網址與伺服器紀錄。
+  app.post<{ Body: { q: string } }>('/api/people/search', { schema: { body: object({ q: name }, ['q']) } }, async (req) => { await staff.allow(req.me!); return staff.search(req.body.q) })
+  app.post<{ Body: { items: string[] } }>('/api/people/find', { schema: { body: object({ items: list(name, 300) }, ['items']) } }, async (req) => { await staff.allow(req.me!, 1 + Math.floor(req.body.items.length / 10)); return staff.find(req.body.items) })
+  app.post<{ Body: { emails: string[] } }>('/api/people/names', { schema: { body: object({ emails: list(name, 2000) }, ['emails']) } }, async (req) => staff.names(req.me!, req.body.emails))
+  app.get('/api/people/book', { preHandler: adminOnly }, async () => staff.book())
+  const maybe = { type: ['string', 'null'], maxLength: 200 }
+  app.post<{ Body: { people: Person[] } }>('/api/people/book', { bodyLimit: 8 * 1024 * 1024, preHandler: adminOnly, schema: { body: object({ people: list(object({ email: name, name: maybe, account: maybe, dept: maybe }, ['email', 'name', 'account', 'dept']), 20000) }, ['people']) } },
+    async (req) => { await staff.fill(req.body.people); return {} })
+  app.delete('/api/people/book', { preHandler: adminOnly }, async () => { await staff.clear(); return {} })
 
   app.get('/api/users', { preHandler: adminOnly }, async () =>
     (await pool.query<User>('select id::text, email, admin, active from tabloom.users order by email')).rows)
@@ -635,6 +661,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
         }
       }
       await groups.add(req.params.id, users)
+      void staff.met(req.body.emails)
       await databases.sync({})
       return { links, failed }
     })
@@ -890,7 +917,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
       // 先確認是管理者，才查詢或建立對方的帳號。
       await databases.requireOwner(req.params.db, req.me!.id)
       const { token, ...member } = await auth.colleague(req.body.email, req.me!.admin)
-      return { token, ...await databases.share(req.params.db, req.me!.id, member, req.body.access ?? null, req.body) }
+      const shared = await databases.share(req.params.db, req.me!.id, member, req.body.access ?? null, req.body)
+      void staff.met([req.body.email])
+      return { token, ...shared }
     })
 
   app.patch<{ Params: DatabaseParams & { user: string }; Body: Omit<Terms, 'hidden'> }>('/api/databases/:db/members/:user',

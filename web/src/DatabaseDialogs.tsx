@@ -1,4 +1,6 @@
-import { fixedText, readEmails, typedSoFar, wrongText } from '../../shared/emails.ts'
+import { wrongText } from '../../shared/emails.ts'
+import { readBook } from '../../shared/people.ts'
+import { emailsOf, PeopleInput, picksOf, unsettled, useNames, type Pick } from './PeopleInput.tsx'
 import { HOME, hosted } from './hosted.ts'
 import { useCallback, useEffect, useState } from 'react'
 import { ownsTable, type Access, type Database, type Me, type Member, type Members, type Table, type SslMode, type User } from '../../shared/types.ts'
@@ -10,7 +12,7 @@ import { useAction } from './dialogs.tsx'
 import { conditionText } from './format.ts'
 import { findHref } from './place.ts'
 import { asMember, endOf, GroupRow, Requests, ShareGroup, TablePicker, untilText, UntilPicker } from './Sharing.tsx'
-import { copyToClipboard, Dialog, isComposing, Hint } from './ui.tsx'
+import { copyToClipboard, Dialog, Hint } from './ui.tsx'
 
 /** 剛出現的訊息要在看得到的地方。 */
 const intoView = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' })
@@ -103,9 +105,6 @@ const ACCESS: Record<Access, string> = { view: '可以看', edit: '可以改' }
 export const names = (list: string[]) => `「${list.join('」、「')}」`
 export const leftoverText = (roles: string[]) => `資料庫帳號${names(roles)}刪不掉，請資料庫管理者刪除。同事已經無法從 tabloom 使用，但直接連線的程式在刪除前仍然連得進來。`
 
-/** 從貼上的內容找出 email，可以是一欄 Excel、逗號隔開，或「姓名 <email>」。 */
-export const emailsIn = (text: string) => readEmails(text).emails
-
 /** to 是設好密碼後要直接打開的地方，例如「1/同仁名冊」，每一段都先編碼過。 */
 export const linkOf = (token: string, to?: string) => `${location.origin}/#invite/${token}${to ? `/${encodeURIComponent(to)}` : ''}`
 
@@ -114,8 +113,8 @@ export interface InviteStart { emails: string[]; only?: string; /** 先選好可
 
 export function MembersDialog({ onHeirs, start, database, tables, me, company, onGroups, onHanded, onAccounts, onReview, onClose }: { /** 決定離開的人負責的表由誰接。 */ onHeirs: (() => void) | null; start?: InviteStart; database: Database; tables: Table[]; me: Me; company: boolean; /** 系統管理員管理有哪些群組。 */ onGroups: () => void; /** 已經交給別人管理。 */ onHanded: () => void; /** 改成給程式使用的帳號。 */ onAccounts: () => void; /** 檢查權限與看變動紀錄。 */ onReview: () => void; onClose: () => void }) {
   const [data, setData] = useState<Members | null>(null)
-  const [typed, setTyped] = useState(start?.emails.join('\n') ?? '')
-  const { emails, wrong, fixed } = readEmails(typed), noted = typedSoFar(typed)
+  const [picks, setPicks] = useState<Pick[]>(() => picksOf(start?.emails ?? []))
+  const emails = emailsOf(picks), wrong = unsettled(picks).map((p) => p.text), looking = picks.some((p) => p.state === 'wait')
   const hideable = (t: Table) => ownsTable(t)
   const [hidden, setHidden] = useState<string[]>(() => (start?.only ? tables.filter((t) => t.name !== start.only && hideable(t)).map((t) => t.name) : []))
   const [done, setDone] = useState(0)
@@ -142,7 +141,7 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
   const showLink = (to: string, token: string) => { setLinks([]); setLink({ email: to, url: linkOf(token) }) }
   const unshared = (tables: string[]) => (tables.length ? `你的資料庫帳號不能完整分享${names(tables)}，請資料庫管理者開放。` : '')
   const add = useAction(async () => {
-    if (!emails.length) throw new Error(wrong.length ? `${wrongText(wrong)}不是正確的 email，請改好再邀請。` : '請輸入正確的 email。')
+    if (!emails.length) throw new Error(wrong.length ? `${wrongText(wrong)}還不知道是誰，請按一下名字改好。` : '請先選要邀請誰。')
     setDone(0); setLink(null); setLinks([]); setMessage('')
     const made: { email: string; url: string }[] = [], ready: string[] = [], failed: string[] = [], notShared = new Set<string>(), before: string[] = []
     for (const email of emails) {
@@ -168,10 +167,10 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
     else setLinks(made)
     setMessage([ready.length > 0 && `${ready.length > 3 ? `${ready.length} 位` : ready.join('、')} ${hosted ? `從平台打開 tabloom（${HOME}）` : '登入'}後就會看到「${database.name}」${own ? '，並輸入自己的資料庫帳號' : ''}。`, before.length > 0 && `${before.length > 3 ? `${before.length} 位` : before.join('、')} 以前加入過，沿用當時看得到的範圍；這段時間新增或改過的表格先藏起來，請在下面的清單確認。`, unshared([...notShared])].filter(Boolean).join(''))
     // 沒有送出的留在格子裡，改好就能再按一次；看得到什麼、用到哪一天也照剛才選的。
-    setTyped([...wrong, ...failed.map((f) => f.split('：')[0])].join('\n'))
+    setPicks((now) => now.filter((p) => p.state !== 'ok' || failed.some((f) => f.split('：')[0] === p.person!.email)))
     if (!wrong.length && !failed.length) { setOwnAccount(false); setDay('') }
     await load()
-    if (wrong.length || failed.length) throw new Error([wrong.length > 0 && `${wrongText(wrong)}寫錯了，沒有邀請。改好再按一次。`, failed.length > 0 && `有 ${failed.length} 位沒有邀請成功。${failed.slice(0, 5).join('；')}`].filter(Boolean).join(''))
+    if (wrong.length || failed.length) throw new Error([wrong.length > 0 && `${wrongText(wrong)}還不知道是誰，沒有邀請。改好再按一次。`, failed.length > 0 && `有 ${failed.length} 位沒有邀請成功。${failed.slice(0, 5).join('；')}`].filter(Boolean).join(''))
   }, () => {})
   /** 都邀請好了才收起表單；還有寫錯的要留著改。 */
   const finished = !!link && !add.error
@@ -194,11 +193,7 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
       {data?.canCreateAccounts && <Requests database={database.id} tables={tables} onDone={told} />}
       {data?.canCreateAccounts && <div className="way" role="group" aria-label="分享給誰"><button type="button" aria-pressed={!whole} onClick={() => setWhole(false)}>一位或幾位同事</button><button type="button" aria-pressed={whole} onClick={() => setWhole(true)}>整個部門或群組</button></div>}
       {whole ? <ShareGroup database={database.id} tables={tables} shared={data!.groups} admin={me.admin} admins={data!.admins} onManage={onGroups} onDone={told} /> : finished ? null : <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
-        <label>同事的 email（可以一次貼上很多個）
-          <textarea autoFocus required inputMode="email" rows={Math.min(6, Math.max(1, typed.split('\n').length))} value={typed} onChange={(e) => setTyped(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !isComposing(e)) { e.preventDefault(); e.currentTarget.form!.requestSubmit() } }} /></label>
-        {noted.length > 0 && !add.busy && !add.error && <p className="notice warn" role="status">{wrongText(noted)}寫錯了，不會邀請。</p>}
-        {fixed.length > 0 && <p className="hint" role="status">{fixedText(fixed)}</p>}
+        <PeopleInput label="分享給誰" autoFocus required value={picks} onChange={setPicks} />
         {data && !data.canCreateAccounts
           ? <Hint>你的資料庫帳號不能替同事建立帳號，所以對方要輸入自己的 PostgreSQL 帳號。資料庫管理者開放 CREATEROLE 後，就能直接選擇權限。</Hint>
           : (
@@ -219,7 +214,7 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
             </>
           )}
         {(add.error || list.error) && <p className="error" role="alert">{add.error || list.error}</p>}
-        <div className="actions"><button className="primary" disabled={add.busy || !data}>{add.busy ? (emails.length > 1 ? `邀請中 ${done}／${emails.length}` : '邀請中…') : emails.length > 1 ? `邀請 ${emails.length} 位` : '邀請'}</button></div>
+        <div className="actions"><button className="primary" disabled={add.busy || looking || !data}>{add.busy ? (emails.length > 1 ? `邀請中 ${done}／${emails.length}` : '邀請中…') : emails.length > 1 ? `邀請 ${emails.length} 位` : '邀請'}</button></div>
       </form>}
       {link && (
         <InviteLink key={link.url} {...link} company={company}>
@@ -298,7 +293,8 @@ function MemberUntil({ member: m, onSet }: { member: Member; onSet: (until: stri
 
 function HandOverDatabase({ start, database, members, canStay, onClose, onDone }: { /** 已經選好的人。 */ start: string | undefined; database: Database; members: Member[]; /** 能替自己建立一個「可以改」的帳號。 */ canStay: boolean; onClose: () => void; onDone: () => void }) {
   const others = members.filter((m) => !m.owner && !m.off), ready = others.filter((m) => !m.pending)
-  const [to, setTo] = useState((others.some((m) => m.userId === start) ? start : undefined) ?? (ready.length === 1 ? ready[0]!.userId : ''))
+  const [picks, setPicks] = useState<Pick[]>(() => picksOf([others.find((m) => m.userId === start)?.email ?? (ready.length === 1 ? ready[0]!.email : '')].filter(Boolean)))
+  const people = useNames(ready.map((m) => m.email)), to = others.find((m) => m.email === emailsOf(picks)[0])?.userId ?? ''
   const [done, setDone] = useState<{ kept: boolean; leftover: string[] } | null>(null)
   const { error, busy, run } = useAction(async () => setDone(await account.handOver(database.id, to)), () => {})
   const who = others.find((m) => m.userId === to)?.email
@@ -314,7 +310,7 @@ function HandOverDatabase({ start, database, members, canStay, onClose, onDone }
   return (
     <Dialog title={`把「${database.name}」交給別人管理`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
-        <label>交給誰<select value={to} required onChange={(e) => setTo(e.target.value)}><option value="">選一位…</option>{ready.map((m) => <option key={m.userId} value={m.userId}>{m.email}</option>)}</select></label>
+        <PeopleInput single required label="交給誰" from={people} value={picks} onChange={setPicks} />
         {!others.length && <p className="notice" role="status">現在沒有能接手的同事，請先邀請一位。</p>}
         {ready.length < others.length && <Hint>還沒開啟邀請連結的同事不能接手，請他先登入一次。</Hint>}
         <ul className="handing">
@@ -411,10 +407,37 @@ export function RemoveButton({ label, text, confirm, action }: { label: string; 
   )
 }
 
+const DIRECTORY = { on: '公司目錄已經接上，全公司都找得到。', off: '還沒接公司目錄，只找得到用過 tabloom 的人和這份名冊。', denied: '公司目錄還沒給查詢的權限，請登入系統的管理員開放。', down: '現在連不上公司目錄。' }
+
+/** 還沒接上公司目錄時，貼一份名冊，大家分享時就能用姓名找到還沒登入過的人。 */
+function PeopleBook() {
+  const [book, setBook] = useState<Awaited<ReturnType<typeof account.peopleBook>> | null>(null)
+  const [text, setText] = useState(''), [said, setSaid] = useState('')
+  const { people, skipped } = readBook(text)
+  const load = () => account.peopleBook().then(setBook)
+  const fill = useAction(async () => {
+    for (let i = 0; i < people.length; i += 5000) await account.fillBook(people.slice(i, i + 5000))
+    setSaid(`記下 ${people.length} 位，分享時打姓名就找得到。`); setText(''); await load()
+  }, () => {})
+  return (
+    <details className="people-book" onToggle={(e) => { if (e.currentTarget.open && !book) void load().catch(() => {}) }}>
+      <summary>讓大家用姓名找得到同事</summary>
+      {book && <Hint>{DIRECTORY[book.directory]}現在知道 {book.named} 位的姓名{book.listed > 0 && `，其中 ${book.listed} 位來自名冊`}。放進名冊不會有帳號，也看不到任何資料。</Hint>}
+      <form onSubmit={(e) => { e.preventDefault(); fill.run() }}>
+        <label>從 Excel 複製名冊，貼在這裡<textarea rows={4} value={text} placeholder={'姓名\t帳號\temail\t部門\n林小雨\train.lin\train.lin@example.com\t業務部'} onChange={(e) => { setText(e.target.value); setSaid('') }} /></label>
+        {text.trim() && <p>{people.length ? `讀到 ${people.length} 位，例如${people.slice(0, 3).map((p) => p.name ?? p.email).join('、')}。` : '還沒讀到 email。'}{skipped > 0 && `有 ${skipped} 列沒有 email，會略過。`}</p>}
+        {said && <p className="notice" role="status">{said}</p>}
+        {fill.error && <p className="error" role="alert">{fill.error}</p>}
+        <div className="actions">{!!book?.listed && <RemoveButton label="清掉名冊" text="清掉名冊" confirm="確定清掉" action={async () => { await account.clearBook(); setSaid('名冊清掉了。'); await load() }} />}<button disabled={!people.length || fill.busy}>{fill.busy ? '存檔中…' : people.length ? `記下這 ${people.length} 位` : '記下'}</button></div>
+      </form>
+    </details>
+  )
+}
+
 export function UsersDialog({ me, company, onGroups, onClose }: { me: Me; company: boolean; onGroups: () => void; onClose: () => void }) {
   const side = useSide()
   const [users, setUsers] = useState<User[]>([])
-  const [email, setEmail] = useState('')
+  const [picks, setPicks] = useState<Pick[]>([])
   const [admin, setAdmin] = useState(false)
   const [link, setLink] = useState<{ email: string; url: string } | null>(null)
   const [known, setKnown] = useState(false)
@@ -422,10 +445,12 @@ export function UsersDialog({ me, company, onGroups, onClose }: { me: Me; compan
   const load = useCallback(() => account.users().then(setUsers), [])
   const list = useAction(load, () => {})
   const invite = useAction(async () => {
+    const [email] = emailsOf(picks)
+    if (!email) throw new Error('請先選是哪一位，或打完整的 email。')
     const { token, existing } = await account.invite(email, admin)
     setKnown(existing)
     setLink({ email, url: `${location.origin}/#invite/${token}` })
-    setEmail('')
+    setPicks([])
     setAdmin(false)
   }, () => {})
   useEffect(() => { list.run() }, [load])
@@ -446,15 +471,14 @@ export function UsersDialog({ me, company, onGroups, onClose }: { me: Me; compan
       </ul>
       {said && <p key={said} ref={intoView} className="notice" role="status"><strong>{said}</strong></p>}
       <form onSubmit={(e) => { e.preventDefault(); invite.run() }}>
-        <label>{hosted ? '先加入使用者，例如要當系統管理員的人' : '邀請使用者，或替既有使用者重設密碼'}<span className="inline">
-          <input type="email" required placeholder="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-          <button className="primary" disabled={invite.busy}>{hosted ? '加入' : '產生連結'}</button>
-        </span></label>
+        <PeopleInput single required label={hosted ? '先加入使用者，例如要當系統管理員的人' : '邀請使用者，或替既有使用者重設密碼'} value={picks} onChange={setPicks} />
         <label className="toggle"><input type="checkbox" checked={admin} onChange={(e) => setAdmin(e.target.checked)} />新帳號設為系統管理員</label>
+        <div className="actions"><button className="primary" disabled={invite.busy || picks.some((p) => p.state === 'wait')}>{hosted ? '加入' : '產生連結'}</button></div>
         {(invite.error || list.error) && <p className="error" role="alert">{invite.error || list.error}</p>}
       </form>
       {link && <p className={known ? 'notice' : 'notice warn'} role="status">{known ? `「${link.email}」已經有帳號，這個連結是用來重設密碼的。` : `「${link.email}」還沒有帳號，這個連結會建立新帳號。如果是要重設密碼，請先看 email 有沒有打錯。`}</p>}
       {link && <InviteLink key={link.url} {...link} company={company} />}
+      <PeopleBook />
       <div className="actions"><button onClick={onClose}>關閉</button></div>
     </Dialog>
   )

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import { fixedText, readEmails, typedSoFar, wrongText } from '../../shared/emails.ts'
+import { wrongText } from '../../shared/emails.ts'
 import type { AccessRequest, GroupShare, Member, MyRequest, PeopleGroup, PeopleGroups, Table } from '../../shared/types.ts'
 import type { Ended, Whom } from '../../shared/org.ts'
 import { account } from './api.ts'
 import { InviteLinks, leftoverText, linkOf, names, RemoveButton } from './DatabaseDialogs.tsx'
 import { useAction } from './dialogs.tsx'
+import { emailsOf, PeopleInput, unsettled, type Pick } from './PeopleInput.tsx'
 import { hosted } from './hosted.ts'
 import { BrandMark, Dialog, Hint, isComposing } from './ui.tsx'
 
@@ -362,21 +363,21 @@ function GroupPeople({ group: { id, name, used, databases, claim, leftover }, co
   const fixed = claim !== null
   const [told, setTold] = useState('')
   const [people, setPeople] = useState<{ id: string; email: string }[] | null>(null)
-  const [typed, setTyped] = useState('')
+  const [picks, setPicks] = useState<Pick[]>([])
   const [links, setLinks] = useState<{ email: string; url: string }[]>([])
   const load = useCallback(() => account.groupPeople(id).then(setPeople), [id])
   const list = useAction(load, () => {})
   useEffect(() => { list.run() }, [load])
-  const { emails, wrong, fixed: widened } = readEmails(typed), noted = typedSoFar(typed)
+  const emails = emailsOf(picks), wrong = unsettled(picks).map((p) => p.text)
   const add = useAction(async () => {
-    if (!emails.length) throw new Error(wrong.length ? `${wrongText(wrong)}不是正確的 email，請改好再加入。` : '請輸入正確的 email。')
+    if (!emails.length) throw new Error(wrong.length ? `${wrongText(wrong)}還不知道是誰，請按一下名字改好。` : '請先選要加入誰。')
     const r = await account.addToGroup(id, emails)
     setLinks(r.links.map((l) => ({ email: l.email, url: linkOf(l.token) })))
-    setTyped([...wrong, ...r.failed.map((f) => f.split('：')[0])].join('\n'))
+    setPicks((now) => now.filter((p) => p.state !== 'ok' || r.failed.some((f) => f.split('：')[0] === p.person!.email)))
     const added = emails.length - r.failed.length
     setTold(added ? `「${name}」加入了 ${added} 位。` : '')
     await load(); await onChanged()
-    if (wrong.length || r.failed.length) throw new Error([wrong.length > 0 && `${wrongText(wrong)}寫錯了，沒有加入。改好再按一次。`, r.failed.length > 0 && `有 ${r.failed.length} 位沒有加入。${r.failed.slice(0, 5).join('；')}`].filter(Boolean).join(''))
+    if (wrong.length || r.failed.length) throw new Error([wrong.length > 0 && `${wrongText(wrong)}還不知道是誰，沒有加入。改好再按一次。`, r.failed.length > 0 && `有 ${r.failed.length} 位沒有加入。${r.failed.slice(0, 5).join('；')}`].filter(Boolean).join(''))
   }, () => {})
   return (
     <div className="group-people">
@@ -385,11 +386,9 @@ function GroupPeople({ group: { id, name, used, databases, claim, leftover }, co
         {people && !people.length && <li className="hint">還沒有人。{fixed && '符合的同事登入後就會出現。'}</li>}</ul>
       {!fixed && !leftover && (
         <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
-          <label>加入同事的 email（可以一次貼上很多個）<textarea autoFocus rows={Math.min(6, Math.max(2, typed.split('\n').length))} value={typed} onChange={(e) => setTyped(e.target.value)} /></label>
-          {noted.length > 0 && !add.busy && !add.error && <p className="notice warn" role="status">{wrongText(noted)}寫錯了，不會加入。</p>}
-        {widened.length > 0 && <p className="hint" role="status">{fixedText(widened)}</p>}
+          <PeopleInput label="要加入誰" autoFocus value={picks} onChange={setPicks} />
           {used > 0 && <Hint>加入後，就看得到分享給這個群組的 {used} 個資料庫。</Hint>}
-          <div className="actions"><button disabled={add.busy || !typed.trim()}>{add.busy ? '加入中…' : emails.length > 1 ? `加入 ${emails.length} 位` : '加入'}</button></div>
+          <div className="actions"><button disabled={add.busy || !picks.length || picks.some((p) => p.state === 'wait')}>{add.busy ? '加入中…' : emails.length > 1 ? `加入 ${emails.length} 位` : '加入'}</button></div>
         </form>
       )}
       {told && !links.length && <p className="notice" role="status">{told}</p>}

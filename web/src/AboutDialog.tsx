@@ -5,6 +5,7 @@ import type { Database } from '../../shared/types.ts'
 import { account } from './api.ts'
 import { leftoverText } from './DatabaseDialogs.tsx'
 import { useAction } from './dialogs.tsx'
+import { PeopleInput, useNames, usePicks } from './PeopleInput.tsx'
 import { ago, day, howLong, sizeText } from './life.ts'
 import { Dialog, Hint } from './ui.tsx'
 
@@ -114,18 +115,16 @@ function Question({ about, onDone }: { about: About; onDone: (message: string) =
 function InfoForm({ about, onDone }: { about: About; onDone: (message: string) => Promise<void> }) {
   const [d, setD] = useState<AboutInput>({ dept: about.dept, purpose: about.purpose, secrecy: about.secrecy, keep: about.keep, keepUntil: about.keepUntil, deputy: about.deputy })
   const same = d.dept === about.dept && d.purpose === about.purpose && d.secrecy === about.secrecy && d.keep === about.keep && d.keepUntil === about.keepUntil && d.deputy === about.deputy
+  const others = about.owner!.people, people = useNames(others.map((p) => p.email)), gone = !!about.deputy && !others.some((p) => p.id === about.deputy)
+  // 已經不能使用的人先照舊，選了別人才換掉。
+  const [deputy, setDeputy] = usePicks(others.flatMap((p) => (p.id === d.deputy ? p.email : [])), ([email]) => setD((now) => ({ ...now, deputy: others.find((p) => p.email === email)?.id ?? null })))
   const { error, busy, run } = useAction(async () => { await account.saveAbout(about.id, { ...d, keepUntil: d.keep === 'until' ? d.keepUntil : null }); await onDone('已儲存。') }, () => {})
   return (
     <form className="about-form" onSubmit={(e) => { e.preventDefault(); run() }}>
       <label>部門<input value={d.dept} maxLength={60} placeholder="例如：總務部" onChange={(e) => setD({ ...d, dept: e.target.value })} /></label>
       <label>用途<input value={d.purpose} maxLength={500} placeholder="例如：記錄每台設備借給誰、什麼時候要還" onChange={(e) => setD({ ...d, purpose: e.target.value })} /></label>
       <div className="pair">
-        <label>代理人
-          <select value={d.deputy ?? ''} onChange={(e) => setD({ ...d, deputy: e.target.value || null })}>
-            <option value="">還沒有指定</option>
-            {about.deputy && !about.owner!.people.some((p) => p.id === about.deputy) && <option value={about.deputy}>{about.deputyEmail}（已經不能使用，請換人）</option>}
-            {about.owner!.people.map((p) => <option key={p.id} value={p.id}>{p.email}</option>)}
-          </select></label>
+        <PeopleInput single label="代理人" placeholder="還沒有指定" from={people} value={deputy} onChange={setDeputy} hint={gone ? `${about.deputyEmail}已經不能使用，請換人。` : ''} />
         <label>機密等級
           <select value={d.secrecy ?? ''} onChange={(e) => setD({ ...d, secrecy: (e.target.value || null) as Secrecy | null })}>
             <option value="">還沒有選</option>

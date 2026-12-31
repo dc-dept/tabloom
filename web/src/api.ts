@@ -1,3 +1,4 @@
+import type { DirectoryState, Match, PeopleFound, Person } from '../../shared/people.ts'
 import type { Chapter } from '../../shared/tour.ts'
 import type { Verdict, Inbox, MyFeedback } from '../../shared/feedback.ts'
 import type { Sprout, Worn } from '../../shared/sprout.ts'
@@ -141,6 +142,13 @@ export const account = {
   inviteEmail: (token: string) => request<{ email: string }>('POST', '/invite/check', { token }).then((r) => r.email),
   acceptInvite: (token: string, password: string) =>
     request<{ me: Me | null }>('POST', '/invite/accept', { token, password }).then((r) => r.me),
+
+  searchPeople: (q: string) => request<PeopleFound>('POST', '/people/search', { q: q.slice(0, 200) }),
+  findPeople: (items: string[]) => request<{ found: Match[]; directory: DirectoryState }>('POST', '/people/find', { items }),
+  namesOf: (emails: string[]) => request<Person[]>('POST', '/people/names', { emails }),
+  peopleBook: () => request<{ listed: number; named: number; directory: DirectoryState }>('GET', '/people/book'),
+  fillBook: (people: Person[]) => request('POST', '/people/book', { people }),
+  clearBook: () => request('DELETE', '/people/book'),
 
   users: () => request<User[]>('GET', '/users'),
   invite: (email: string, admin: boolean) => request<{ token: string; existing: boolean }>('POST', '/users/invite', { email, admin }),

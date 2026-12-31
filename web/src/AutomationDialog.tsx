@@ -4,6 +4,7 @@ import { AUTOMATED, clock, useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { A_KEY, Filters } from './Filters.tsx'
 import { conditionText } from './format.ts'
+import { PeopleInput, useNames, usePicks } from './PeopleInput.tsx'
 import { linkTo } from './place.ts'
 import { copyToClipboard, Dialog, Hint } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
@@ -96,6 +97,8 @@ function Edit({ table, tables, owner, people, was, title, onClose, onDone }: Omi
   const [condition, setCondition] = useState<Condition>(was?.config ?? { match: 'all', filters: [] })
   const [notify, setNotify] = useState(was?.config?.notify)
   const [create, setCreate] = useState(was?.config?.create)
+  const known = useNames(people)
+  const [always, setAlways] = usePicks(notify?.people ?? [], (list) => setNotify((n) => n && { ...n, people: list }))
   const [send, setSend] = useState(was?.config?.send)
   const [url, setUrl] = useState('')
   const [named, setNamed] = useState(was?.name)
@@ -138,11 +141,7 @@ function Edit({ table, tables, owner, people, was, title, onClose, onDone }: Omi
             <span>通知同事<span className="hint">在他的 tabloom 左上角出現，按了就打開那一筆</span></span></label>
           {notify && <div className="automate-part">
             {persons.map((f) => <label className="toggle" key={f.name}><input type="checkbox" checked={notify.fields.includes(f.name)} onChange={(e) => setNotify({ ...notify, fields: toggleIn(notify.fields, f.name, e.target.checked) })} />那一筆「{f.name}」填的人</label>)}
-            {notify.people.map((p) => <label className="toggle" key={p}><input type="checkbox" checked onChange={() => setNotify({ ...notify, people: toggleIn(notify.people, p, false) })} />{p}</label>)}
-            <select aria-label="固定通知誰" value="" onChange={(e) => setNotify({ ...notify, people: [...notify.people, e.target.value] })}>
-              <option value="" disabled>{persons.length || notify.people.length ? '＋ 每次也通知…' : '每次都通知誰？'}</option>
-              {people.filter((p) => !notify.people.includes(p)).map((p) => <option key={p}>{p}</option>)}
-            </select>
+            <PeopleInput label={persons.length ? '每次也通知' : '每次都通知誰？'} from={known} value={always} onChange={setAlways} />
             <Hint>看不到那一筆的人不會收到。自己改的不會通知自己。</Hint>
           </div>}
           <label className="toggle"><input type="checkbox" checked={!!create} disabled={!targets.length} onChange={(e) => {
