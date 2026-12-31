@@ -6,7 +6,8 @@ import { CELLS_PREFIX, ROWS_PREFIX as PREFIX, type Catalog } from '../table/cata
 import { quote, type Db } from '../db.ts'
 import { isPgError, UserError } from '../errors.ts'
 import { followFilters, GROUP, KEY } from '../table/meta.ts'
-import { filterSql, Params } from '../row/rows.ts'
+import { filterSql } from '../row/rows.ts'
+import { Params } from '../row/params.ts'
 
 // 每位同事看得到哪些資料，由 PostgreSQL 的資料列權限（RLS）執行，連直接連線也繞不過。
 // 每張表一條「其他人照常使用」，再替受限制的角色各加一條只會縮小範圍的規則。

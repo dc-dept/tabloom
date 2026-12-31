@@ -1,8 +1,8 @@
-import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/access/roles.ts'
+import { serverCode } from './serverCode.ts'
 import type { Database, DatabaseContents } from '../shared/types.ts'
 
 // 收進封存區的表只能看：每一個會寫入的地方都擋下來，說同一句話；查詢與拿回來照常。
@@ -52,7 +52,7 @@ const OPEN = ['DELETE ', 'PUT /idle', 'PUT /pin', 'PUT /last', 'POST /views', 'P
 
 test('每一個會寫入這張表的 API 都擋下來，誰來都一樣', async () => {
   const id = await add({ 名稱: '螺絲', 數量: '1' })
-  const code = readFileSync(new URL('../server/app.ts', import.meta.url), 'utf8')
+  const code = serverCode()
   const routes = [...code.matchAll(/\bapp\.(post|put|patch|delete)\b(?:(?!\bapp\.)[\s\S])*?\(\s*'\/api\/databases\/:db\/tables\/:table((?:\/[^']*)?)'/g)].map((m) => ({ method: m[1]!.toUpperCase() as Method, path: m[2]! }))
   expect(routes.length).toBeGreaterThan(60)
   for (const o of OPEN) expect(routes.map((r) => `${r.method} ${r.path}`)).toContain(o)
