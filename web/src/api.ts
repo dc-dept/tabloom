@@ -246,8 +246,11 @@ export const account = {
     request<AccessEvent[]>('GET', `${id ? path('databases', id, 'access-events') : '/org/events'}?${new URLSearchParams({ ...(person && { person }), ...(before && { before }) })}`),
 
   groups: () => request<PeopleGroups>('GET', '/groups'),
-  addGroup: (name: string, claim?: string) => request<{ id: string }>('POST', '/groups', { name, ...(claim && { claim }) }),
-  renameGroup: (id: string, name: string) => request('PATCH', path('groups', id), { name }),
+  addGroup: (name: string, claim?: string, code?: string) => request<{ id: string }>('POST', '/groups', { name, ...(claim && { claim }), ...(code && { code }) }),
+  /** 貼上「代號、名稱」。 */
+  fillGroups: (rows: { code: string; name: string }[]) => request('POST', '/groups/codes', { rows }),
+  peekGroup: (id: string) => request<string[]>('GET', path('groups', id, 'peek')),
+  renameGroup: (id: string, name: string, code: string) => request('PATCH', path('groups', id), { name, code }),
   removeGroup: (id: string) => request<{ leftover: string[] }>('DELETE', path('groups', id)).then((r) => r.leftover),
   groupPeople: (id: string) => request<{ id: string; email: string }[]>('GET', path('groups', id, 'people')),
   addToGroup: (id: string, emails: string[]) => request<{ links: { email: string; token: string }[]; failed: string[] }>('POST', path('groups', id, 'people'), { emails }),

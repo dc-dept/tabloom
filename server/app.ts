@@ -96,7 +96,7 @@ import { Orders } from './orders.ts'
 import type { Provisioner } from './provision.ts'
 import { Requests } from './requests.ts'
 import { Directory, type DirectoryOptions } from './directory.ts'
-import { Groups } from './groups.ts'
+import { Groups, PEEK } from './groups.ts'
 import { People } from './people.ts'
 import type { Person } from '../shared/people.ts'
 import { Org } from './org.ts'
@@ -659,11 +659,16 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   type GroupRequest = { Params: { id: string } }
   const groupParams = object({ id }, ['id'])
   // 分享時要選，所以登入的人都看得到有哪些群組；裡面有誰只給系統管理員，或已經分享給它的管理者。
+  const groupCode = { type: 'string', maxLength: 40 }
   app.get('/api/groups', async (req) => groups.list(req.me!.admin))
-  app.post<{ Body: { name: string; claim?: string } }>('/api/groups', { preHandler: adminOnly, schema: { body: object({ name, claim: { type: 'string', minLength: 1, maxLength: 200 } }, ['name']) } },
-    async (req) => groups.create(req.body.name, req.body.claim ?? null))
-  app.patch<GroupRequest & { Body: { name: string } }>('/api/groups/:id', { preHandler: adminOnly, schema: { params: groupParams, body: object({ name }, ['name']) } },
-    async (req) => { await groups.rename(req.params.id, req.body.name); return {} })
+  app.post<{ Body: { name: string; claim?: string; code?: string } }>('/api/groups', { preHandler: adminOnly, schema: { body: object({ name, claim: { type: 'string', minLength: 1, maxLength: 200 }, code: groupCode }, ['name']) } },
+    async (req) => groups.create(req.body.name, req.body.claim ?? null, req.body.code))
+  app.post<{ Body: { rows: { code: string; name: string }[] } }>('/api/groups/codes', { preHandler: adminOnly, schema: { body: object({ rows: { ...list(object({ code: groupCode, name }, ['code', 'name']), 2000), minItems: 1 } }, ['rows']) } },
+    async (req) => { await groups.fill(req.body.rows); return {} })
+  app.patch<GroupRequest & { Body: { name: string; code?: string } }>('/api/groups/:id', { preHandler: adminOnly, schema: { params: groupParams, body: object({ name, code: groupCode }, ['name']) } },
+    async (req) => { await groups.rename(req.params.id, req.body.name, req.body.code); return {} })
+  // 能分享的人先看一下這一組有誰；只給幾位，照看到的位數計次。
+  app.get<GroupRequest>('/api/groups/:id/peek', { schema: { params: groupParams } }, async (req) => { await staff.allow(req.me!, PEEK); return groups.peek(req.params.id) })
   app.delete<GroupRequest>('/api/groups/:id', { preHandler: adminOnly, schema: { params: groupParams } },
     async (req) => { const leftover = await databases.endGroup(req.params.id); await groups.remove(req.params.id); return { leftover } })
   app.get<GroupRequest>('/api/groups/:id/people', { preHandler: adminOnly, schema: { params: groupParams } }, async (req) => groups.people(req.params.id))
