@@ -4,7 +4,7 @@ import { within } from '../site.ts'
 import { CALLBACK, explain, FLOW_SECONDS, SignInError } from './oidc.ts'
 import { CHAPTERS } from '../../shared/learn/tour.ts'
 import { readBrand, saveBrand, saveDisplay, saveToured } from './brand.ts'
-import { BRAND_NAME, LOGO_LENGTH, LOGO_PATTERN, SIZES, THEMES } from '../../shared/account/theme.ts'
+import { BRAND_NAME, LOGO_LENGTH, LOGO_PATTERN, SIDE, SIZES, THEMES } from '../../shared/account/theme.ts'
 import { object, name, secretText } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
@@ -28,7 +28,7 @@ export const signInRoutes = ({
 
   app.get('/api/me', { config: open }, async (req) => ({ me: req.me, companySignIn: oidc !== null || platform !== null, ordering, voice: voice !== null, brand: await readBrand(pool) }))
 
-  app.put('/api/me/display', { schema: { body: object({ mode: { type: 'string', enum: ['auto', 'light', 'dark'] }, size: { type: 'integer', enum: SIZES }, density: { type: 'string', enum: ['compact', 'normal', 'roomy'] }, theme: { enum: [null, ...Object.keys(THEMES)] }, festive: { type: 'boolean' } }, ['mode', 'size', 'density', 'theme']) } },
+  app.put('/api/me/display', { schema: { body: object({ mode: { type: 'string', enum: ['auto', 'light', 'dark'] }, size: { type: 'integer', enum: SIZES }, density: { type: 'string', enum: ['compact', 'normal', 'roomy'] }, theme: { enum: [null, ...Object.keys(THEMES)] }, festive: { type: 'boolean' }, side: { type: 'integer', minimum: SIDE.min, maximum: SIDE.max }, sideShut: { type: 'boolean' } }, ['mode', 'size', 'density', 'theme']) } },
     async (req) => { await saveDisplay(pool, req.me!.id, req.body); return {} })
   app.put('/api/me/toured', { schema: { body: object({ chapter: { anyOf: [{ type: 'string', enum: Object.keys(CHAPTERS) }, { type: 'null' }] },
     at: { anyOf: [object({ chapter: { type: 'string', enum: Object.keys(CHAPTERS) }, n: { type: 'integer', minimum: 0, maximum: 50 } }, ['chapter', 'n']), { type: 'null' }] } }, ['chapter']) } },

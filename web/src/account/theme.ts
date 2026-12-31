@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { accentsOf, NO_BRAND, PLAIN, SIZES, THEMES, type Brand, type Display } from '../../../shared/account/theme.ts'
+import { accentsOf, NO_BRAND, PLAIN, SIDE, SIZES, THEMES, type Brand, type Display } from '../../../shared/account/theme.ts'
 
 /** 沒有設定公司名稱時用的。 */
 const NAME = 'tabloom'
@@ -15,6 +15,8 @@ function paint() {
   if (display.mode === 'auto') delete root.dataset.mode
   else root.dataset.mode = display.mode
   root.dataset.density = display.density
+  root.style.setProperty('--side', `${display.side ?? SIDE.usual}px`)
+  root.toggleAttribute('data-side-shut', !!display.sideShut)
   // 很寬的螢幕離眼睛比較遠，同樣的大小看起來小，所以放大一點。
   root.style.setProperty('--fs', String((SIZES.find((s) => s === display.size) ?? 100) / 100 * (far.matches ? 1.15 : 1)))
   const color = (display.theme !== null && THEMES[display.theme]?.color) || brand.color
