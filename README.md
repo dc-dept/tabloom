@@ -162,6 +162,8 @@ curl https://tabloom.example.com/api/v1/tables -H "Authorization: Bearer $KEY"
 
 欄位名稱看不出意思時，在 tabloom 寫上說明，AI 就不會猜錯。
 
+要寫程式長期從 tabloom 讀資料時，先看[和其他系統的介面約定](docs/contract.md)：保證哪些格式、怎麼升版、兩邊怎麼測。
+
 ## 從其他系統送意見進來
 
 系統管理員在「大家的意見」的「從外面送進來」建立金鑰。這把金鑰只能送意見，以及查自己送的那幾則，看不到任何資料，每小時最多 60 則。`shots` 是截圖的 base64，最多 3 張，每張 2 MB；`from` 是提的人。`shots` 與 `from` 都可以不寫。
