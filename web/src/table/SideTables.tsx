@@ -5,7 +5,7 @@ import { useApi } from '../api.ts'
 import { linksOf, neighborsOf, togetherOf } from './diagram.ts'
 import { NameDialog } from '../ui/dialogs.tsx'
 import { DeleteTableDialog, RenameTableDialog } from './TableDialogs.tsx'
-import { MenuGroup, MenuItem, Popover } from '../ui/ui.tsx'
+import { BarIcon, barIconOf, MenuGroup, MenuItem, Popover } from '../ui/ui.tsx'
 
 /** 打開選單的是哪張表或哪一組，以及放在哪裡。 */
 type Menu = { left: number; top: number } & ({ table: Table } | { group: string })
@@ -97,7 +97,7 @@ export function SideTables({ contents, current, together, onOpen, onMap, onToget
     return (
       <li key={t.name} className="side-table" data-run={run} data-near={near.includes(t.name) && t.name !== current || undefined} data-open={open || undefined} onMouseEnter={() => setPointed(t.name)} onMouseLeave={() => setPointed(null)} onFocus={() => setPointed(t.name)} onBlur={() => setPointed(null)} style={open ? placed(menu) : undefined} draggable={all.length > 0 && canArrange(t)}
         onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.name); setDragged(t.name) }} onDragEnd={() => { setDragged(null); setOver(null) }}>
-        <button className="ellipsis" data-side={t.name} title={linked.length ? `${t.name}（和${linked.map((n) => `「${n}」`).join('、')}連在一起）` : t.name} onContextMenu={(e) => { e.preventDefault(); setMenu({ table: t, ...beside(e, roomOf(t, linked.length)) }) }} aria-current={t.name === current ? 'page' : undefined} onClick={() => onOpen(t)}>{pinned.includes(t.name) && <PinIcon />}{t.draft ? <span>{t.name}</span> : t.name}{t.draft && <small className="side-stage">草稿</small>}</button>
+        <button className="ellipsis" data-side={t.name} title={linked.length ? `${t.name}（和${linked.map((n) => `「${n}」`).join('、')}連在一起）` : t.name} onContextMenu={(e) => { e.preventDefault(); setMenu({ table: t, ...beside(e, roomOf(t, linked.length)) }) }} aria-current={t.name === current ? 'page' : undefined} onClick={() => onOpen(t)}><BarIcon kind={barIconOf(t.name)} /><span className="ellipsis">{t.name}</span>{pinned.includes(t.name) && <PinIcon />}{t.draft && <small className="side-stage">草稿</small>}</button>
         <button className="side-more" aria-label={`「${t.name}」的選項`} aria-expanded={open} onClick={(e) => setMenu(open ? null : { table: t, ...beside(e, roomOf(t, linked.length)) })}>⋯</button>
         {open && tableMenu(t)}
       </li>
