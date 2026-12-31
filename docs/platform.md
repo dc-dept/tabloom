@@ -53,7 +53,6 @@ tabloom 只提供工具，回答是平台的 AI 寫的。工具保證回傳的�
 ```sh
 WISHES={"name":"點子箱","url":"WISHES_URL","proofHeader":"X-User-Proof","draft":"put_draft","list":"my_ideas"}
 WISHES_URL=https://portal.example.com/ai/tools/123   # 平台轉接那個服務的 MCP 網址
-TABLOOM_VERSION=2027.1                               # 選填，附在意見後面
 ```
 
 `PLATFORM` 要同時寫 `proof`。`proofHeader` 是使用者證明放在哪個標頭，`draft`、`list` 是那個服務的工具名稱。

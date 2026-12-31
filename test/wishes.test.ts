@@ -5,6 +5,7 @@ import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { platformFromEnv } from '../server/platform.ts'
 import { wishesFromEnv } from '../server/wishes.ts'
+import { versionLabel } from '../shared/version.ts'
 
 // 假的平台，加上一個假的收需求的服務；名稱都是編的，真的由 PLATFORM 與 WISHES 設定。
 const pool = createPool({ connectionString: process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test' })
@@ -43,7 +44,7 @@ beforeAll(async () => {
     SSO: `${base}/sso`, ID: 'app', KEY: 'secret', REDEEM: `${base}/redeem`, IDEAS: `${base}/ideas`,
   }
   await pool.query('drop schema if exists tabloom cascade')
-  tabloom = await createApp({ pool, secret: 'x'.repeat(32), url: HOME, platform: platformFromEnv(env), wishes: wishesFromEnv(env), version: '2027.1' })
+  tabloom = await createApp({ pool, secret: 'x'.repeat(32), url: HOME, platform: platformFromEnv(env), wishes: wishesFromEnv(env) })
 })
 beforeEach(async () => { calls = []; answer = good; status = 200; stream = false; proof = 'proof-amy'; await pool.query('delete from tabloom.feedback') })
 afterAll(async () => { await tabloom.app.close(); await pool.end(); portal.close() })
@@ -53,10 +54,14 @@ const launch = async (who = 'amy') => ({ 'x-tabloom-session': (await send('POST'
 const say = (me: Record<string, string>, more: object = {}) => send('POST', '/api/feedback', { text: '標題太長', screen: 'grid', named: true, pool: true, ...more }, me)
 const kept = async () => (await pool.query<{ text: string; user_id: string | null }>('select text, user_id from tabloom.feedback')).rows
 
+// 有打包過才有版本。
+const version = async () => { const { version: v } = (await send('GET', '/api/version')).json(); return versionLabel(v) }
+
 test('用本人的身分放成草稿，附上畫面與步驟；tabloom 不另存一份', async () => {
+  const built = await version()
   const res = await say(await launch(), { steps: ['screen.calendar', 'open.import'] })
   expect([res.statusCode, res.json()]).toEqual([200, { pool: { link: 'https://portal.example.com/open/ideas/?d=1' } }])
-  expect(calls).toEqual([{ headers: expect.objectContaining({ 'x-proof': 'proof-amy' }), name: 'put_draft', args: { text: '標題太長\n\n（在「表格」，剛才用過：日曆、放進清單（貼上、匯入），tabloom 2027.1）' } }])
+  expect(calls).toEqual([{ headers: expect.objectContaining({ 'x-proof': 'proof-amy' }), name: 'put_draft', args: { text: `標題太長\n\n（在「表格」，剛才用過：日曆、放進清單（貼上、匯入）${built ? `，tabloom ${built}` : ''}）` } }])
   expect(await kept()).toEqual([])
 })
 
@@ -91,7 +96,7 @@ test('沒有拿到使用者證明就不呼叫，也不能用別人的或上一�
 
 test('看得到自己的進度；不是同一個平台的網址不給', async () => {
   const me = await launch()
-  expect((await send('GET', '/api/feedback', undefined, me)).json()).toMatchObject({ pool: '點子箱', version: '2027.1' })
+  expect((await send('GET', '/api/feedback', undefined, me)).json()).toMatchObject({ pool: '點子箱' })
   const seen = await send('GET', '/api/feedback/pool', undefined, me)
   expect(seen.json()).toEqual({ link: null, items: [{ title: '標題太長', on: '2026-12-30', progress: '排進開發', waiting: false }, { title: '看不懂', on: '2026-12-29', progress: '等你回覆', waiting: true }] })
   expect((await send('GET', '/api/feedback/pool')).statusCode).toBe(401)

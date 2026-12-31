@@ -17,6 +17,8 @@ const portal = createServer(async (req, res) => {
   if (req.url === '/redeem') return json({ username: 'amy', ad: { email: 'amy@example.com' }, roles: ['owner'], proof: 'p' })
   if (req.url === '/sso/protocol/openid-connect/token') return json({ access_token: 's', expires_in: 300 })
   if (req.url?.startsWith('/ideas/')) return void res.writeHead(200, { 'content-type': 'text/html' }).end('<h1>draft</h1>')
+  // 瀏覽器會自己要 favicon。
+  if (req.url !== '/mcp') return void res.writeHead(404).end()
   const { params } = JSON.parse(text)
   if (params.name === 'put') got.push(params.arguments.text)
   json({ jsonrpc: '2.0', id: 1, result: { structuredContent: params.name === 'put' ? { kept: true, open_url: `${home}ideas/?d=1` } : { wishes: [{ title: '月曆看不到長標題', submitted_on: '2026-12-30', progress: '排進開發', waiting_for_you: false }], mine_url: `${home}ideas/mine` } } })
@@ -28,7 +30,7 @@ beforeAll(async () => {
   await new Promise<void>((done) => portal.listen(0, '127.0.0.1', done))
   const { port } = portal.address() as AddressInfo, base = `http://127.0.0.1:${port}`
   home = `http://${HOST}:${port}/`
-  tabloom = await createApp({ pool, secret: 'x'.repeat(32), url: home, version: '2027.1',
+  tabloom = await createApp({ pool, secret: 'x'.repeat(32), url: home,
     platform: { launch: 'ticket', authority: `${base}/sso`, clientId: 'a', clientSecret: 'b', redeem: `${base}/redeem`, userToken: 'x-person', requestId: 'x-trace', errorPrefix: 'apps.', errorSource: 'apps', proof: 'proof' },
     wishes: { name: '點子箱', url: `${base}/mcp`, proofHeader: 'x-proof', draft: 'put', list: 'mine' } })
   await pool.query(`alter table tabloom.users alter column display set default '{"toured":[]}'`)
@@ -50,7 +52,7 @@ for (const [size, viewport] of [['電腦', { width: 1200, height: 760 }], ['手�
     // 打開就能直接打字。
     await page.keyboard.type('標題太長看不到後面')
     const line = (await dialog.locator('.feedback-context').textContent())!
-    expect(line).toContain('tabloom 2027.1')
+    expect(line).toMatch(/tabloom \d{4}-\d\d-\d\d/)
     await dialog.getByText('會先放到「點子箱」').waitFor()
     await shot('1-寫')
     // 不附 email 就不會放過去。

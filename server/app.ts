@@ -1,4 +1,4 @@
-import { versionIn } from '../shared/version.ts'
+import { versionIn, versionLabel } from '../shared/version.ts'
 import { existsSync, readFileSync } from 'node:fs'
 import { Readable } from 'node:stream'
 import { join } from 'node:path'
@@ -255,8 +255,6 @@ export interface AppOptions {
   platform?: PlatformOptions | null
   /** 平台上專門收需求的服務，意見改放到那裡；null 表示 tabloom 自己收。 */
   wishes?: WishesOptions | null
-  /** 部署時寫的版本，附在意見後面。 */
-  version?: string | null
   /** 平台的 AI 助手要讀的設定，放在 /assistant.json，不用登入。 */
   assistant?: object | null
   /** 能從畫面備份與還原的資料庫；null 表示備份由別的方法負責。 */
@@ -279,7 +277,7 @@ export interface AppOptions {
   logger?: boolean
 }
 
-export async function createApp({ pool, secret, url, databaseHosts = null, ordering = false, provisioner = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, wishes: wishesOptions = null, version = null, assistant = null, backup = null, restart, playground: playgroundUrl = null, ai = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) {
+export async function createApp({ pool, secret, url, databaseHosts = null, ordering = false, provisioner = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, wishes: wishesOptions = null, assistant = null, backup = null, restart, playground: playgroundUrl = null, ai = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) {
   if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
   const oidc = oidcOptions && new Oidc(oidcOptions, secret, url)
   let restarting = false
@@ -690,6 +688,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   })
   app.get<Params & EventsQuery>('/api/databases/:db/access-events', { schema: eventsQuery }, async (req) => { await databases.requireOwner(req.params.db, req.me!.id); return org.events(req.params.db, req.query) })
 
+  const dist = fileURLToPath(new URL('../web/dist', import.meta.url))
+  const version = existsSync(join(dist, 'index.html')) ? versionIn(readFileSync(join(dist, 'index.html'), 'utf8')) : null
+
   // ---- 使用狀況與意見 ----
 
   const count = (maximum: number) => ({ type: 'integer', minimum: 0, maximum })
@@ -708,7 +709,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     async (req): Promise<Said> => {
       const { screen, named, steps, pool: there, shots = [] } = req.body, me = req.me!.id
       if (!req.body.text.trim()) throw new UserError('請先寫下你的意見。')
-      const text = steps ? `${req.body.text.trim()}\n\n${contextOf(screen, steps, version)}` : req.body.text
+      const text = steps ? `${req.body.text.trim()}\n\n${contextOf(screen, steps, versionLabel(version))}` : req.body.text
       if (text.length > MAX_FEEDBACK) throw new UserError('寫太長了，請縮短一點。')
       // 那個服務會記下是誰，所以不留名的、有截圖的一律留在 tabloom。
       const toPool = wishes !== null && there === true && named && !shots.length
@@ -719,7 +720,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
       await feedback.add(toPool ? null : `user/${me}`, { text, screen, user: named ? me : null, shots })
       return toPool ? { missed: true } : {}
     })
-  app.get('/api/feedback', async (req) => ({ mine: await feedback.mine(req.me!.id), waiting: req.me!.admin ? await feedback.waiting() : 0, pool: wishes?.name ?? null, version }))
+  app.get('/api/feedback', async (req) => ({ mine: await feedback.mine(req.me!.id), waiting: req.me!.admin ? await feedback.waiting() : 0, pool: wishes?.name ?? null, version: versionLabel(version) }))
   app.get('/api/feedback/pool', async (req) => {
     if (!wishes) throw new UserError('這裡沒有接收需求的服務。', 404)
     try { return await wishes.mine(req.me!.id) } catch (e) {
@@ -3691,11 +3692,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     return {}
   })
 
-  const dist = fileURLToPath(new URL('../web/dist', import.meta.url))
   // assets 裡的檔名會跟著內容變，可以一直留著；網頁本身每次都要問，更新後才拿得到新的。
   const setHeaders = (reply: FastifyReply, path: string) => { if (path.startsWith(join(dist, 'assets'))) void reply.header('cache-control', 'public, max-age=31536000, immutable') }
   // 開著的畫面每分鐘問一次；只有畫面真的不一樣時，才請人更新（web/src/version.ts）。
-  const version = existsSync(join(dist, 'index.html')) ? versionIn(readFileSync(join(dist, 'index.html'), 'utf8')) : null
   app.get('/api/version', { config: open }, async (_req, reply) => { void reply.header('cache-control', 'no-store'); return { version } })
   if (existsSync(dist)) {
     await app.register(fastifyStatic, { root: dist, setHeaders, ...(platform && { index: false }) })

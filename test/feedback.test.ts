@@ -32,8 +32,8 @@ test('提的人看得到自己的意見、回覆與截圖，看不到別人的',
   await say(ben, '不留名', { named: false, shots: [PNG] })
   expect((await send('POST', '/api/feedback', amy, { text: ' ', screen: 'grid', named: true })).status).toBe(400)
   expect((await inbox()).items.map((f) => [f.text, f.email, f.shots, f.state])).toEqual([['不留名', null, 1, 'new'], ['看不清楚欄位', 'amy@example.com', 2, 'new']])
-  expect(await ok('GET', '/api/feedback', admin)).toEqual({ mine: [], waiting: 2, pool: null, version: null })
-  expect(await ok('GET', '/api/feedback', ben)).toEqual({ mine: [], waiting: 0, pool: null, version: null })
+  expect(await ok('GET', '/api/feedback', admin)).toEqual({ mine: [], waiting: 2, pool: null, version: expect.toBeOneOf([null, expect.any(String)]) })
+  expect(await ok('GET', '/api/feedback', ben)).toEqual({ mine: [], waiting: 0, pool: null, version: expect.toBeOneOf([null, expect.any(String)]) })
 
   const { id } = await find('看不清楚欄位'), secret = await find('不留名')
   expect((await ok('GET', `/api/feedback/${id}/shots/1`, amy)).data).toBe(PNG)
