@@ -523,6 +523,11 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'PUT /api/databases/:db/folded': () => [[[], { groups: ['分組甲', '分組乙'] }]],
   'PUT /api/databases/:db/tables/:table/last': () => each(TABLES, (t) => [[[t], { view: at.mine }], [[t], { view: null }]]),
   'POST /api/databases/:db/tables/:table/suspects': () => each(TABLES, (t) => [[[t]]]),
+  'GET /api/databases/:db/missions': () => [[[]]],
+  'POST /api/databases/:db/tables/:table/mission': () => each(TABLES, (t) => [[[t]]]),
+  'DELETE /api/databases/:db/missions/:id': () => [[['1']]],
+  'PUT /api/databases/:db/missions/:id/unknown': () => [[['1'], { key: 'a'.repeat(43), on: true }]],
+  'POST /api/databases/:db/missions/:id/seen': () => [[['1']]],
   'GET /api/databases/:db/suggestions': () => [[[]]],
   'POST /api/databases/:db/tables/:table/settle': () => each(TABLES, (t) => [[[t], { keys: ['a'.repeat(43)] }]]),
   'GET /api/databases/:db/news': () => [[[]]],
@@ -770,7 +775,7 @@ async function guarded(who: string) {
 }
 
 // 釘選、看過的、停在哪個畫面、自己在哪一格與關係圖的位置只改到自己的紀錄，不動資料，只能看的人也可以。
-const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/questions', 'PUT /api/databases/:db/tables/:table/last', 'PUT /api/databases/:db/tables/:table/pin', 'PUT /api/databases/:db/folded', 'PUT /api/databases/:db/watches'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|read|chart|check|match|compare|links|export|ask|fresh|reminders|find|narrow|suspects|recent|news\/seen|notices\/seen|guide|handed|weekly|weekly\/seen|mentions\/seen|watched\/seen|past|across|across\/groups|wide|marks|similar|answer|arrived)$/.test(r) && !r.startsWith('PUT'))
+const isRead = (r: string) => r.startsWith('GET') || ['PUT /api/databases/:db/pins', 'PUT /api/databases/:db/questions', 'PUT /api/databases/:db/tables/:table/last', 'PUT /api/databases/:db/tables/:table/pin', 'PUT /api/databases/:db/folded', 'PUT /api/databases/:db/watches'].includes(r) || (r.startsWith('POST') && r !== 'POST /api/databases/:db/tables/:table/check' && /\/(preview|query|read|chart|check|match|compare|links|export|ask|fresh|reminders|find|narrow|suspects|recent|news\/seen|missions\/:id\/seen|notices\/seen|guide|handed|weekly|weekly\/seen|mentions\/seen|watched\/seen|past|across|across\/groups|wide|marks|similar|answer|arrived)$/.test(r) && !r.startsWith('PUT'))
 test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內容', async (who) => {
   await build()
   // 說明存在 PostgreSQL 的系統目錄，直接連線的人和表格名稱一樣讀得到，所以只在這裡測從 tabloom 看不看得到。

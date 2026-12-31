@@ -6,6 +6,7 @@ import { toFix, useReports, useWorkCount } from './care/Reports.tsx'
 import { useReady } from './table/Made.tsx'
 import { useMissing } from './care/Missing.tsx'
 import { DUTIES, type Duty } from './notify/Reminders.tsx'
+import { HomeMission } from './care/Mission.tsx'
 import { HomeReaders } from './care/Readers.tsx'
 import { Shelf } from './row/Shelf.tsx'
 import { SproutCard } from './learn/Sprout.tsx'
@@ -79,6 +80,7 @@ export function Home({ until, adder, archived, db, tables, opened, viewOf, dutie
             {lists.length > 0 && <p className="home-lists">{lists.map((d) => <button key={d.key} title={d.title} onClick={d.open}>{d.text} <b>{d.count.toLocaleString()}</b></button>)}</p>}
           </section>
         )}
+        <HomeMission db={db} onTodo={onTodo} />
         <section aria-label={opened.length ? '常用的表' : '表格'}><h2>{opened.length ? '常用的表' : '表格'}</h2>
           <div className="home-tables">{shown.map((t) => {
             const view = t.views.find((v) => v.id === viewOf(t))

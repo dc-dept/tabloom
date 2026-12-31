@@ -342,6 +342,19 @@ export async function ensureSettings(db: Db) {
       at timestamptz not null default now(),
       primary key (database_id, table_oid, key)
     );
+    -- 團隊任務：一起處理一張表可能有錯的。只記哪一筆、哪一欄與內容的代號；不記內容，也不記是誰處理的。
+    create table if not exists tabloom.missions (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_oid bigint not null,
+      user_id bigint references tabloom.users on delete set null,
+      at timestamptz not null default now(),
+      items jsonb not null,
+      total int not null default 0,
+      unknown text[] not null default '{}',
+      done_at timestamptz
+    );
+    create unique index if not exists missions_one on tabloom.missions (database_id) where done_at is null;
     -- 個人金鑰的 AI 對可疑的資料提出的建議，只給本人看，按了才會改。key 和 settled 的相同，內容改過就對不上，不會再出現。
     create table if not exists tabloom.advice (
       id bigint generated always as identity,

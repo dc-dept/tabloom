@@ -12,7 +12,7 @@ import { object, list, name, clock, checkClock, answered, proposed, id } from '.
 import type { Context } from '../editing.ts'
 
 export const careRoutes = ({
-  pool, app, databases, metaOf, idle, fresh, prefs, suspects, advice, history, handoff, reports, sprouts, load, owner, own, checkable,
+  pool, app, databases, metaOf, idle, fresh, prefs, suspects, missions, advice, history, handoff, reports, sprouts, load, owner, own, checkable,
 }: Context) => {
   /** 還要用、一直留著、收進封存區或拿回來：能調整這張表的人都可以決定。 */
   app.put('/api/databases/:db/tables/:table/idle', { schema: { body: object({ to: { type: 'string', enum: ['use', 'keep', 'free', 'archive', 'restore'] } }, ['to']) } }, async (req) => {
@@ -64,6 +64,14 @@ export const careRoutes = ({
       await suspects.settle(target, cat, table, owner(req), req.body.keys, !!req.body.undo)
       return {}
     })
+
+  /** 團隊任務：全組做到哪裡，不說誰做了幾項。 */
+  app.get('/api/databases/:db/missions', async (req) => { const { target, cat } = await load(req); return missions.list(target, cat, owner(req), cat.meta) })
+  app.post('/api/databases/:db/tables/:table/mission', async (req) => { const { target, cat } = await load(req); await missions.start(target, cat, owner(req), req.params.table, cat.meta); return {} })
+  app.delete('/api/databases/:db/missions/:id', async (req) => { const { target, cat } = await load(req); await missions.end(target, cat, owner(req), cat.meta, req.params.id); return {} })
+  app.put('/api/databases/:db/missions/:id/unknown', { schema: { body: object({ key: { type: 'string', pattern: '^[\\w-]{43}$' }, on: { type: 'boolean' } }, ['key', 'on']) } },
+    async (req) => { const { target, cat } = await load(req); await missions.unknown(target, cat, owner(req), cat.meta, req.params.id, req.body.key, req.body.on); return {} })
+  app.post('/api/databases/:db/missions/:id/seen', async (req) => { await load(req); await prefs.foldMission(owner(req), req.params.id); return {} })
 
   /** 我的 AI 對可能有錯的資料提的建議，只有自己看得到。 */
   app.get('/api/databases/:db/suggestions', async (req): Promise<Record<string, Suggestion[]>> => {

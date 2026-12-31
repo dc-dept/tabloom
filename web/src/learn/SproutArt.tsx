@@ -49,6 +49,11 @@ const WEARS: Record<string, { behind?: ReactNode; front: ReactNode }> = {
     behind: <><path d="M106 220Q66 268 74 306Q150 324 226 306Q234 268 194 220Z" fill={url('cape')} /><path d="M74 306Q150 324 226 306" fill="none" stroke={url('gold')} strokeWidth="6" strokeLinecap="round" /><Star x={92} y={276} size={0.7} /><Star x={211} y={280} size={0.8} /><Star x={86} y={294} size={0.4} /><Star x={202} y={260} size={0.4} /></>,
     front: <><path d="M106 224Q150 250 194 224" fill="none" stroke={url('gold')} strokeWidth="6" strokeLinecap="round" /><path d="M150 230l11 13-11 16-11-16Z" fill="#ff7fb8" stroke={GOLD} strokeWidth="3" strokeLinejoin="round" /></>,
   },
+  // 一人一片布，用同一條線縫起來。
+  'wear-team': {
+    behind: <path d="M106 220Q48 262 40 304Q150 326 260 304Q252 262 194 220Z" fill="#f3c66b" stroke="#e8782a" strokeWidth="5" strokeLinejoin="round" />,
+    front: <><path d="M106 222L74 258Q89 280 104 270L124 230Z" fill="#e8782a" /><path d="M124 230L104 270Q119 289 135 276L141 234Z" fill="#fff1da" /><path d="M141 234L135 276Q150 292 165 276L159 234Z" fill="#1c5546" /><path d="M159 234L165 276Q180 289 196 270L176 230Z" fill="#f3c66b" /><path d="M176 230L196 270Q211 280 226 258L194 222Z" fill="#e8782a" /><path d="M124 230L104 270M141 234L135 276M159 234L165 276M176 230L196 270" stroke="#58a890" strokeWidth="3" strokeDasharray="5 5" strokeLinecap="round" /><path d="M74 258Q89 280 104 270Q119 289 135 276Q150 292 165 276Q180 289 196 270Q211 280 226 258" fill="none" stroke="#1c5546" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" /><path d="M106 223Q150 247 194 223" fill="none" stroke="#1c5546" strokeWidth="7" strokeLinecap="round" /><circle cx="150" cy="240" r="12" fill="#e8782a" stroke="#fff1da" strokeWidth="2" /><path d="M141 237q9-7 18 1M141 244q9-7 18 1" fill="none" stroke="#fff1da" strokeWidth="2.4" strokeLinecap="round" /></>,
+  },
 }
 /** 背後的，肩膀在 (150, 236)。 */
 const BACKS: Record<string, ReactNode> = {

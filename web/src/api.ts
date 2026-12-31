@@ -529,6 +529,12 @@ export const databaseApi = (db: string) => {
     /** 我的 AI 對可疑的資料提的建議，每張表一組。 */
     suggestions: () => request('GET /databases/:db/suggestions', { db }),
     settle: (table: string, keys: string[], undo = false) => request('POST /databases/:db/tables/:table/settle', { db, table }, { keys, undo }),
+    /** 全組一起處理的那一件；沒有就是空的。 */
+    missions: () => request('GET /databases/:db/missions', { db }),
+    startMission: (table: string) => changed(request('POST /databases/:db/tables/:table/mission', { db, table })),
+    endMission: (id: string) => changed(request('DELETE /databases/:db/missions/:id', { db, id })),
+    markUnknown: (id: string, key: string, on: boolean) => changed(request('PUT /databases/:db/missions/:id/unknown', { db, id }, { key, on })),
+    foldMission: (id: string) => changed(request('POST /databases/:db/missions/:id/seen', { db, id })),
     /** 一整個星期的變化；ago 是再往前幾週，unseen 是只有還沒看過才整理。 */
     week: (ago = 0, unseen = false) => request('POST /databases/:db/weekly', { db }, { clock: clock(), ago, ...(unseen && { unseen }) }),
     sawWeek: () => request('POST /databases/:db/weekly/seen', { db }, clock()),

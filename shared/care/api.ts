@@ -1,4 +1,5 @@
 import type { Guide, Handed, Leaving } from './handoff.ts'
+import type { Mission } from './missions.ts'
 import type { ReadersPage } from './readers.ts'
 import type { Advice, Care, Clock, IdleAction, News, Proposal, Quiet, Report, Settled, Suggestion, Suspect, TableCheck, Week } from '../types.ts'
 
@@ -11,6 +12,11 @@ export interface CareApi {
   'GET /databases/:db/readers': { gives: ReadersPage }
   'POST /databases/:db/tables/:table/suspects': { gives: Suspect[] }
   'POST /databases/:db/tables/:table/settle': { sends: { keys: string[]; undo?: boolean } }
+  'GET /databases/:db/missions': { gives: Mission[] }
+  'POST /databases/:db/tables/:table/mission': {}
+  'DELETE /databases/:db/missions/:id': {}
+  'PUT /databases/:db/missions/:id/unknown': { sends: { key: string; on: boolean } }
+  'POST /databases/:db/missions/:id/seen': {}
   'GET /databases/:db/suggestions': { gives: Record<string, Suggestion[]> }
   'GET /databases/:db/news': { gives: News }
   'POST /databases/:db/news/seen': { sends: { at: string } }

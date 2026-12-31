@@ -5,7 +5,7 @@ import { SproutArt } from './SproutArt.tsx'
 import { Dialog, Hint } from '../ui/ui.tsx'
 
 /** 換了造型或收起來時，首頁上的也跟著變。 */
-const CHANGED = 'tabloom:sprout'
+export const SPROUT = 'tabloom:sprout'
 
 /** 首頁右上角的絨絨獸，按了打開。沒讀到或收起來時不佔位置。 */
 export function SproutCard({ onOpen }: { onOpen: () => void }) {
@@ -14,8 +14,8 @@ export function SproutCard({ onOpen }: { onOpen: () => void }) {
     let live = true
     account.sprout().then((s) => { if (live) setSprout(s) }, () => {})
     const again = (e: Event) => setSprout((e as CustomEvent<Sprout>).detail)
-    addEventListener(CHANGED, again)
-    return () => { live = false; removeEventListener(CHANGED, again) }
+    addEventListener(SPROUT, again)
+    return () => { live = false; removeEventListener(SPROUT, again) }
   }, [])
   if (!sprout || sprout.off) return null
   const { left, today, total, worn, thanked } = sprout
@@ -84,7 +84,7 @@ export function SproutDialog({ onClose }: { onClose: () => void }) {
   useEffect(() => { account.sprout().then(setSprout, (e: Error) => setError(e.message)) }, [])
   const act = (run: Promise<Sprout>) => {
     setBusy(true); setError('')
-    run.then((s) => { setSprout(s); setTrying(null); dispatchEvent(new CustomEvent(CHANGED, { detail: s })) }, (e: Error) => setError(e.message)).finally(() => setBusy(false))
+    run.then((s) => { setSprout(s); setTrying(null); dispatchEvent(new CustomEvent(SPROUT, { detail: s })) }, (e: Error) => setError(e.message)).finally(() => setBusy(false))
   }
   if (!sprout || sprout.off) {
     return (
