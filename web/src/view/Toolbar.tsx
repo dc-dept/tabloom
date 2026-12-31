@@ -60,10 +60,10 @@ export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arran
   // 手機畫面小，只留搜尋與篩選，其他的按一下才列出來。
   const [more, setMore] = useState(false)
   const close = () => { setOpen(null); if (phone) setMore(false) }
-  // 按了資料就把工具收起來，不占掉半個畫面。等那一下做完才收，不會按到別的地方。
+  // 按了資料就把工具收起來，不占掉半個畫面。等那一下做完才收，不會按到別的地方；「哪些能改」也是工具，按了要留著。
   useEffect(() => {
     if (!phone || !more) return
-    const away = (e: MouseEvent) => { if ((e.target as Element).closest('.content, .cards, .bottombar')) setTimeout(() => setMore(false)) }
+    const away = (e: MouseEvent) => { const at = e.target as Element; if (at.closest('.content, .cards, .bottombar') && !at.closest('.editable, .lane-tool')) setTimeout(() => setMore(false)) }
     document.addEventListener('click', away)
     return () => document.removeEventListener('click', away)
   }, [phone, more])

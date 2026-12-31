@@ -112,7 +112,9 @@ test('手機上按「哪些能改」才列出來', { timeout: 60_000 }, async ()
     await page.getByRole('button', { name: '其他工具' }).click()
     expect(await marks.locator('.need').count()).toBe(0)
     await marks.getByRole('button', { name: '哪些能改' }).click()
-    await marks.locator('[data-how=drag] .need').first().waitFor()
+    // 按了要一直看得到，不能閃一下就跟著工具收起來。
+    await page.waitForTimeout(400)
+    expect(await marks.locator('[data-how=drag] .need').first().isVisible()).toBe(true)
     await shot(page, 'phone-open')
   } finally { await page.context().close(); await world.close() }
 })
