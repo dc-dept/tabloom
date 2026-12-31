@@ -60,10 +60,10 @@ export class FeedbackBox {
     return (await this.#db.query<{ n: number }>(`select count(*)::int as n from tabloom.feedback where state = 'new'`)).rows[0]!.n
   }
 
-  async inbox(): Promise<Inbox> {
+  async inbox(): Promise<Pick<Inbox, 'items' | 'keys'>> {
     // 還沒處理完的排前面，才不會被做好的擠掉。
     const { rows: items } = await this.#db.query<Feedback>(
-      `select f.id::text, f.text, f.at, f.state, f.reply, f.replied_at as "repliedAt", f.screen, u.email, f.source, f.reporter, f.kind, ${SHOTS}
+      `select f.id::text, f.text, f.at, f.state, f.reply, f.replied_at as "repliedAt", f.screen, u.email, f.source, f.reporter, f.kind, f.todo_id::text as todo, ${SHOTS}
          from tabloom.feedback f left join tabloom.users u on u.id = f.user_id order by f.state in ('done', 'declined'), f.id desc limit 500`)
     const { rows: keys } = await this.#db.query<FeedbackKey>('select id::text, name, used_at as "usedAt" from tabloom.feedback_keys order by id')
     return { items, keys }
@@ -78,6 +78,11 @@ export class FeedbackBox {
       await tx.query(
         `update tabloom.feedback set state = $2, reply = $3, replied_at = now(), seen_at = null, solved = null, done_at = case when $2 = 'planned' then null else now() end, fixed_in = case when $2 = 'done' then $4 end where id = any($1::bigint[])`,
         [ids, state, reply.trim() || null, version])
+      // 整張待辦都得到同一個答案時，待辦也跟著變；他說解決了的不必再回。
+      await tx.query(
+        `update tabloom.feedback_todos t set state = $2, reply = $3, decided_at = now(), fixed_in = case when $2 = 'done' then $4 end
+          where t.id in (select todo_id from tabloom.feedback where id = any($1::bigint[])) and not exists (select from tabloom.feedback f where f.todo_id = t.id and f.state <> $2 and f.solved is not true)`,
+        [ids, state, reply.trim(), version])
       await tx.query('delete from tabloom.feedback_shots where feedback_id = any($1::bigint[]) and n = $2', [ids, AFTER])
       if (picture) await tx.query('insert into tabloom.feedback_shots (feedback_id, n, data) select id, $2, $3 from tabloom.feedback where id = any($1::bigint[])', [ids, AFTER, picture])
     })

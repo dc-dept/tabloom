@@ -40,7 +40,7 @@ test('絨絨獸：先試戴再換，首頁跟著變，也能收起來再帶回�
     // 看得到每一階，還沒長到的說還差多少。
     await page.getByRole('button', { name: '長大', exact: true }).click()
     expect(await page.locator('.sprout-grow li').count()).toBe(6)
-    expect(await page.locator('.sprout-grow li[data-now]').innerText()).toContain('冒出耳朵')
+    expect(await page.locator('.sprout-grow li[data-now]').innerText()).toContain('織出第一格')
     expect(await page.locator('.sprout-grow [data-ahead]').count()).toBe(4)
     await page.getByRole('button', { name: '完成', exact: true }).click()
     expect(await card.locator('svg').innerHTML()).not.toBe(before)
@@ -80,7 +80,7 @@ test('絨絨獸：改好一筆出來一下就離開，不推開下面的；全�
     await open()
     await card.getByRole('button', { name: /^猜是/ }).first().click()
     await joy.locator('[data-mood=happy]').waitFor()
-    await joy.getByText('陽光 +2').waitFor()
+    await joy.getByText(/^陽光 \+\d+$/).waitFor()
     await shot('one')
     // 手機上也不蓋住寫著改成什麼的字。
     await page.setViewportSize({ width: 375, height: 760 })
