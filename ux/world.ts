@@ -171,6 +171,12 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, playg
   } }
 }
 
+/** 電腦上時間軸與日曆很少改的收在「設定」，先打開才選得到。 */
+export async function settings(page: Page) {
+  const b = page.getByRole('button', { name: /^設定/ })
+  if (await b.getAttribute('aria-expanded') !== 'true') await b.click()
+}
+
 /** 換到存好的畫面；手機上要先打開選單才看得到有哪些。 */
 export async function view(page: Page, name: string) {
   const pick = page.getByRole('button', { name: /^換個畫面/ })

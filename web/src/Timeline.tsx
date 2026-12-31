@@ -9,7 +9,7 @@ import { useApi } from './api.ts'
 import { WaitsDialog } from './WaitsDialog.tsx'
 import { awayFrom, LineCard, linesAt, pathOf, type Point, type WaitLine } from './WaitLines.tsx'
 import { useRows, type FollowUp, type LayoutProps } from './layout.ts'
-import { Dialog, Hint, ViewTools } from './ui.tsx'
+import { Dialog, Hint, LayoutSet, ViewTools } from './ui.tsx'
 import { ENDS, WHO } from './names.ts'
 import { cardColor, usePaint } from './marks.ts'
 import { holdDrag } from './hold.ts'
@@ -678,8 +678,10 @@ export function Timeline(props: LayoutProps) {
 
   // 剛標出負責人時，接著要填誰；按了就打開還沒填的第一件。
   const unowned = who && table.can.update && !!onEdit && !props.paper ? bars.filter((b) => !display(who, b.row)) : []
-  const setups = <>
+  const fill = <>
     {unowned.length > 0 && <button data-use="owner" onClick={() => onOpen(unowned[0]!.row)}>{unowned.length} 件還沒填「{who!.name}」</button>}
+  </>
+  const marks = <>
     {markings.some((m) => m.on || !m.blocked) && !props.paper && <button onClick={() => setMarking(true)}>標出負責人、先後、里程碑</button>}
     {canOrder && <button onClick={() => setOrdering(true)}>一次設好先後</button>}
   </>
@@ -692,6 +694,10 @@ export function Timeline(props: LayoutProps) {
         <ViewTools inline={phone || props.paper}>
         <div className="chart-tools">
           <span className="shapes" role="group" aria-label="一次看多久">{ZOOMS.map(([text], i) => <button key={text} aria-pressed={zoom === i} onClick={() => setZoom(i)}>{text}</button>)}</span>
+          {!phone && <LayoutSet now={[`${by.name}${end ? `到${end.name}` : ''}`, ...(lane ? [`依「${lane.name}」排`] : []), ...(color ? [`顏色看「${color.name}」`] : [])]}>
+          <label>從哪天開始
+            <select value={by.name} onChange={(e) => onConfig({ by: e.target.value })}>{table.fields.filter(isDay).map((f) => <option key={f.name}>{f.name}</option>)}</select>
+          </label>
           <label>到哪天結束
             <select value={end?.name ?? ''} onChange={(e) => (e.target.value === '＋' ? void addEnd() : set({ end: e.target.value || undefined }))}>
               <option value="">沒有，只標一天</option>
@@ -711,11 +717,13 @@ export function Timeline(props: LayoutProps) {
               {table.fields.filter((f) => f.kind === 'select').map((f) => <option key={f.name} value={f.name}>依「{f.name}」</option>)}
             </select>
           </label>
+          {!props.paper && marks}
+          </LayoutSet>}
           {phone && shift}
         </div>
         </ViewTools>
         <Editable {...props} kind="timeline" how="拖橫條改" opens="點橫條改" drag={canMove ? [by, end] : []} open={[...(quick.filter((f) => f !== titling && f !== owning)), by, end, who, lane, color, ...table.fields.filter((f) => f.readonly && props.fields.includes(f))]} now={{ by: by.name, end: end?.name, color: color?.name }}
-          beside={phone ? undefined : <div className="time-actions">{legend}{setups}{shift}</div>}
+          beside={phone ? undefined : <div className="time-actions">{legend}{fill}{shift}</div>}
           onExtra={(x) => (x.slot === 'end' ? canEnd ? () => addEnd() : undefined : undefined)} />
         {(phone || props.paper) && legend}
         {error && <p className="error" role="alert">{error}</p>}
@@ -867,7 +875,7 @@ export function Timeline(props: LayoutProps) {
         <div className="chart-tools">
           {page && <span className="hint">共 {page.total.toLocaleString()} 筆。</span>}
           {table.can.insert && !(phone && table.can.update && !!onEdit && bars.length > 0) && <button className="link" onClick={() => onAdd({})}>＋ 新增一筆</button>}
-          {phone && setups}
+          {phone && <>{fill}{marks}</>}
         </div>
       </div>
       {shifting && phone && !alone && <ShiftMany bars={bars.filter((b) => !b.wrong && !b.kids.length)} title={(b) => rowTitle(table, b.row)} onClose={() => setShifting(false)} onOne={() => setAlone(true)}

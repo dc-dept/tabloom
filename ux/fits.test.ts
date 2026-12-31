@@ -1,6 +1,6 @@
 import type { Browser } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import { launch, newWorld } from './world.ts'
+import { launch, newWorld, settings } from './world.ts'
 
 /** 上面的說明很多、畫面又矮時，圖還是看得到。 */
 let browser: Browser
@@ -14,7 +14,11 @@ test('筆電與手機上，甘特圖不會被上面的說明擠到看不見', { 
     const page = await world.open(browser, { home: true }); page.setDefaultTimeout(8000)
     await page.setViewportSize({ width: 1366, height: 650 })
     await page.locator('.sidebar').getByText('範本-專案工作', { exact: true }).click()
-    await page.getByLabel('每一列').selectOption({ label: '同一個「負責人」的事' })
+    // 圖上面的工具只有一排，現在的設定寫在按鈕上。
+    const tops = await page.locator('.toolbar .shapes, .layout-set > .tool, .toolbar > .anchor > .tool').evaluateAll((all) => all.filter((e) => e.checkVisibility()).map((e) => { const r = e.getBoundingClientRect(); return Math.round((r.top + r.bottom) / 2) }))
+    expect(tops.length).toBeGreaterThan(3); expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(6)
+    expect(await page.getByRole('button', { name: /^設定/ }).innerText()).toMatch(/開始日到截止日.*狀態/)
+    await settings(page); await page.getByLabel('每一列').selectOption({ label: '同一個「負責人」的事' })
     const box = page.locator('.time-box')
     await expect.poll(async () => (await box.boundingBox())!.height).toBeGreaterThan(200)
     await page.locator('.timeline').evaluate((e) => { e.scrollTop = e.scrollHeight })
@@ -43,7 +47,7 @@ test('電腦上打開甘特圖第一眼就看得到長條：有時間重疊、�
     for (const [width, height] of [[1366, 650], [1200, 760]] as const) for (const lane of [false, true]) {
       await page.setViewportSize({ width, height }); await page.goto(world.origin); await page.reload()
       await page.locator('.sidebar').getByText('範本-專案工作', { exact: true }).click()
-      if (lane) await page.getByLabel('每一列').selectOption({ label: '同一個「負責人」的事' })
+      if (lane) { await settings(page); await page.getByLabel('每一列').selectOption({ label: '同一個「負責人」的事' }); await settings(page); await page.keyboard.press('Escape') }
       await page.getByText(/^有 \d+ 件在前面做完之前就開始$/).waitFor()
       await expect.poll(seen, { message: `${width}×${height}${lane ? '，每一列一個負責人' : ''}` }).toBeGreaterThanOrEqual(3)
     }

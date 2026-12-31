@@ -2948,3 +2948,9 @@ form > .actions.stay { flex-wrap: wrap; }
 .cell-panel-parts input:not([type=checkbox]) { height: 46px; font-size: 18px; } .cell-panel-parts [data-off] input { border-color: var(--c); background: light-dark(hsl(var(--h) 85% 96%), hsl(var(--h) 38% 20%)); } .cell-panel-parts small { color: var(--text); font-weight: 600; }
 .cell-panel-parts input[type=checkbox] { width: 28px; height: 28px; } .cell-panel-do { display: flex; align-items: center; gap: 10px; } .cell-panel-do button:not(.link) { flex: 1; min-height: 46px; }
 .table-head > .tabs .others { display: none; } /* 自己一排時旁邊還有「＋ 圖表、日曆…」，字調大會放不下。 */
+/* 時間軸與日曆：上面只有一排工具，很少改的收在「設定」。 */
+.layout-set > .tool { display: inline-flex; align-items: center; gap: 8px; max-width: 330px; } .layout-set .hint { margin: 0; font-size: 13px; }
+.set-box > div { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; } .set-box label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); } .set-box select { width: auto; min-width: 0; max-width: 220px; } .overview .set-box { min-width: 260px; }
+.time-actions button { padding: 4px 0; background: none; color: var(--muted); font-size: 13px; } .time-actions button:hover { background: none; color: var(--text); text-decoration: underline; }
+@media (min-width: 761px) { .month > header > .editable { flex: 1; justify-content: flex-end; } .month > header .legend { margin-right: 0; font-size: 13px; } .calendar .month > header > .editable { margin-block: 0; } }
+.undated > .entry { padding: 5px 0; border: 0; background: none; text-align: left; } .undated > .entry:hover { background: none; text-decoration: underline; } .undated > .entry[draggable=true] { cursor: grab; } .undated > .entry strong { display: block; font-weight: 400; } .undated { gap: 2px; }

@@ -1,7 +1,7 @@
 import type { Browser, Page } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { fingerDrag } from './person.ts'
-import { launch, newWorld } from './world.ts'
+import { launch, newWorld, settings } from './world.ts'
 
 let browser: Browser
 beforeAll(async () => { browser = await launch() })
@@ -152,6 +152,7 @@ test('電腦：拖線的兩端就能改接，拉到畫面外會跟著捲；沒�
     const far = (await label('選攤位').boundingBox())!
     await page.mouse.move(start.x, far.y + far.height / 2, { steps: 3 }); await page.mouse.up()
     await expect.poll(() => pairs(w)).toContain('整理舊網站內容→選攤位')
+    await page.locator('.toast').getByText(/「選攤位」要等「整理舊網站內容」做完/).waitFor()
     await page.locator('.toast').getByRole('button', { name: '復原' }).click(); await expect.poll(() => pairs(w)).toEqual(before)
     // 放在沒有事情的地方
     await pick(page, '訂貨架', '搬貨與盤點')
@@ -190,7 +191,8 @@ test('依負責人排成一列、線很短時也點得到；只能看的人點�
   try {
     const page = await w.open(browser, { home: true }); await openPlan(page)
     const before = await pairs(w)
-    await page.getByLabel('每一列').selectOption({ label: '同一個「負責人」的事' })
+    await settings(page); await page.getByLabel('每一列').selectOption({ label: '同一個「負責人」的事' }); await page.keyboard.press('Escape')
+    await page.getByLabel('每一列').waitFor({ state: 'detached' })
     for (const pair of before) { const [a, b] = pair.split('→') as [string, string]; await pick(page, a, b); await page.keyboard.press('Escape') }
     await shot(page, 'lanes')
     const guest = await w.open(browser, { home: true, as: 'view' }); await openPlan(guest)

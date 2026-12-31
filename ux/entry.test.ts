@@ -1,7 +1,7 @@
 import type { Browser } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { typeText } from './person.ts'
-import { launch, newWorld } from './world.ts'
+import { launch, newWorld, settings } from './world.ts'
 
 /** 照畫面做，存進去的要是對的。 */
 let browser: Browser
@@ -318,7 +318,7 @@ test('篩選開著也看得到整個選單；時間軸從「到哪天結束」�
     const { id } = await world.call('POST', '/tables/部門工作/views', { kind: 'timeline', name: '時程', config: { match: 'all', filters: [], sorts: [], hidden: [], by: '開始日' } })
     await page.reload(); await page.locator('.sidebar').getByText('部門工作').click(); void id
     await page.locator('.views').getByText('時程').click()
-    await page.getByLabel('到哪天結束').selectOption({ label: '＋ 加上「結束日」，畫成好幾天' })
+    await settings(page); await page.getByLabel('到哪天結束').selectOption({ label: '＋ 加上「結束日」，畫成好幾天' })
     await expect.poll(() => page.getByLabel('到哪天結束').inputValue()).toBe('結束日')
     const bar = page.locator('.time-bar').first(), box = (await bar.boundingBox())!
     // 一天的橫條很窄，按在右緣裡面一點點也算拉長，不是搬走。
