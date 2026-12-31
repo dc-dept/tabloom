@@ -18,6 +18,7 @@
 - 這個 repo 是公開的：程式碼、commit、PR、文件都不能出現公司名稱、內部系統、email、帳號或密碼。
 - 試用環境準備從使用者電腦的 WSL 搬到內網的 Kubernetes（[deploy/chart](deploy/chart/README.md)），部署到公司的叢集之前先問使用者；正式站準備裝在內網的一台 VM（[docs/deploy.md](docs/deploy.md)）。
 - 參考其他專案時，只能讀 Baserow（MIT，不含 `premium/`、`enterprise/`）與 Grist（Apache 2.0）的原始碼。Teable、Mathesar、NocoDB、undb 只看文件和實際操作，不讀原始碼。
+- 每次修改合併前，對照 [docs/principles.md](docs/principles.md) 的七條開發原則。
 - 做畫面前先看 [docs/design.md](docs/design.md)。
 - 會改變方向的事先問使用者，清單在 [docs/loop.md](docs/loop.md#什麼時候停)。
 
