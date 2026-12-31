@@ -46,6 +46,8 @@ interface Props {
   onClose: () => void
   /** 能改欄位的人，看著一筆就能多記一項。 */
   onAddField?: () => void
+  /** 自動計算的寫法按了就能改。 */
+  onEditField?: (field: Field) => void
   onSave: (values: Record<string, CellValue>, /** 存好後會告訴誰。 */ told?: string) => Promise<unknown>
   /** 照清單的順序看下一筆；已經是最後一筆就沒有。 */
   onNext?: () => Promise<unknown>
@@ -72,7 +74,7 @@ const linkedOf = (f: Field, row: Row): [string, string][] =>
   f.kind === 'links' ? splitMulti(row.values[f.name]).map((id, i) => [id, linkedNames(f, row)[i]!]) : [[String(row.values[f.name]), display(f, row)]]
 
 /** 單筆資料的完整內容；修改後按儲存才寫入。 */
-export function RecordPanel({ order, manager, table, row, preset, serial, more, presetLabels, onClose, onSave, onNext, like, onDelete, done, showHistory, link, onRevert, onRecent, onRelated, reply, onAddField, aim }: Props) {
+export function RecordPanel({ order, manager, table, row, preset, serial, more, presetLabels, onClose, onSave, onNext, like, onDelete, done, showHistory, link, onRevert, onRecent, onRelated, reply, onAddField, onEditField, aim }: Props) {
   const api = useApi()
   const [backlinks, setBacklinks] = useState<Backlink[]>([])
   /** 正在說這一筆哪裡不對。 */
@@ -214,6 +216,8 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   /** 連到這一筆的都放在同一頁改。 */
   const family = tables.some((t) => t.name === table.name) ? familyOf(tables, table.name) : []
   const related = backlinks.filter((b) => b.total > 0).length
+  /** 帶到留言。相關資料還在讀的時候內容會往下推，所以多對準幾次。 */
+  const toTalk = () => { for (let i = 0; i < 6; i++) setTimeout(() => form.current?.querySelector('.comments')?.scrollIntoView({ block: 'start' }), i * 120) }
   const scrollTo = (i: number) => document.getElementById(`related-${i}`)?.scrollIntoView({ behavior: 'smooth' })
 
   const source = adding && tables.find((t) => t.name === adding.table)
@@ -257,7 +261,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
           )}
           <PinButton table={table.name} row={row.id} />
           <WatchButton key={`watch ${row.id}`} table={table.name} row={row.id} />
-          <button className="link" onClick={() => form.current?.querySelector('.comments')?.scrollIntoView({ block: 'start', behavior: 'smooth' })}>留言</button>
+          <button className="link" onClick={toTalk}>留言</button>
           <button className="link" onClick={() => setHistory(true)}>{table.can.update ? '誰改過、改回' : '誰改過'}</button>
           {related > 3 // 連到它的表很多時只留一個入口，免得把這一筆的內容擠到下面。
             ? <button className="link" onClick={() => scrollTo(backlinks.findIndex((b) => b.total > 0))}>↓ 相關的紀錄（{backlinks.reduce((n, b) => n + b.total, 0).toLocaleString()}）</button>
@@ -278,7 +282,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
             <div className="record-field" data-field={f.name} data-half={halves.has(f.name) || undefined} key={f.name} onFocus={() => { if (!f.readonly) setFocused(f.name) }} onBlur={() => setFocused(null)}>
               <label htmlFor={pills.has(f.name) ? undefined : id}>{f.name}
                 {f.note && <button type="button" className="why" aria-expanded={noted === f.name} aria-label="說明" title={f.note} onClick={(e) => { e.preventDefault(); setNoted(noted === f.name ? null : f.name) }}>ⓘ</button>}
-                {f.formula?.text ? <span className="hint">照每一筆的內容自動寫好</span> : (f.formula || (isBorrowed(f) && !f.cell)) && <span className="hint">{fieldText(f)}</span>}
+                {f.formula?.text ? <span className="hint">照每一筆的內容自動寫好</span> : (f.formula || (isBorrowed(f) && !f.cell)) && (f.formula && onEditField ? <button type="button" className="link how" disabled={dirty} title={dirty ? '先儲存這一筆，再改算法' : '改算法'} onClick={(e) => { e.preventDefault(); onEditField(f) }}>{fieldText(f)}</button> : <span className="hint">{fieldText(f)}</span>)}
                 {isPart(table, f, tables) && <span className="hint partial">只算你看得到的資料</span>}
                 {canEdit && !f.readonly && <OpenLink field={f} value={f.name in draft ? draft[f.name] : row?.values[f.name]} />}
                 {f.required && <span className="required">必填</span>}

@@ -40,7 +40,8 @@ export function InboxDialog({ onChanged, onClose }: { onChanged: () => void; onC
         <li key={f.id}>
           <label className="toggle"><input type="checkbox" checked={picked.includes(f.id)} aria-label={`選這一則：${f.text.slice(0, 30)}`} onChange={(e) => setPicked(e.target.checked ? [...picked, f.id] : picked.filter((x) => x !== f.id))} />
             <small className="hint">#{f.id}・{dayOf(f.at)}・{placeOf(f)}・{f.email ?? f.reporter ?? '沒有留名'}</small></label>
-          <p>{f.text}</p>
+          {/* 點內容也算選，不必瞄準小方塊。 */}
+          <p onClick={() => setPicked(picked.includes(f.id) ? picked.filter((x) => x !== f.id) : [...picked, f.id])}>{f.text}</p>
           <SentShots id={f.id} count={f.shots} />
           {f.reply && <blockquote>{f.reply}</blockquote>}
         </li>

@@ -12,6 +12,8 @@ export interface PeopleFound { people: Person[]; more: boolean; directory: Direc
 const EMAIL = /^[!-?A-~]+@(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)+[a-z\d-]{2,}$/i
 const HAN = /^\p{Script=Han}+$/u
 export const isEmail = (text: string) => EMAIL.test(text)
+/** 夠長才問公司目錄：中文兩個字，或英文、數字三個。太短會對到一大堆人，登入服務還可能把他們都匯入。 */
+export const longEnough = (typed: string) => (typed.match(/\p{Script=Han}/gu)?.length ?? 0) >= 2 || (typed.match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= 3
 
 /** 名單裡的一位。沒有 email 時，text 是他寫的姓名或帳號。 */
 export interface Piece {

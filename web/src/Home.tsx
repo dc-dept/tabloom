@@ -27,7 +27,7 @@ export function Home({ until, adder, archived, db, tables, opened, viewOf, dutie
   /** 新增表格的選單。 */ adder?: ReactNode; db: string; tables: Table[]; /** 收進封存區的表。 */ archived: Table[]; /** 打開過的表，剛看過的在前面。 */ opened: Table[]; /** 這張表上次停在哪個畫面。 */ viewOf: (t: Table) => string | undefined
   onSprout: () => void; duties: Duty[]; /** 上週的整理，還沒看過才有。 */ week: string | null; /** 有幾個人申請使用；只有管理者看得到。 */ asking: number; onPeople: () => void
   /** 自己提的意見有幾則新回覆。 */ replies: number; onReplies: () => void; /** 還沒回覆的意見有幾則；只有系統管理員看得到。 */ voices: number; onVoices: () => void
-  onTable: (t: Table) => void; onTodo: () => void; onFind: (text: string) => void; onAsk: (q: SavedQuestion) => void; /** 不能建立表格的人沒有。 */ onTry?: (what: string) => void
+  onTable: (t: Table) => void; onTodo: () => void; onFind: (text: string) => void; /** 問題交給平台的助手時是 null。 */ onAsk: ((q: SavedQuestion) => void) | null; /** 不能建立表格的人沒有。 */ onTry?: (what: string) => void
 }) {
   const [text, setText] = useState(''), phone = usePhone()
   useEffect(() => { dispatchEvent(new Event(DUTIES)) }, [])
@@ -91,7 +91,7 @@ export function Home({ until, adder, archived, db, tables, opened, viewOf, dutie
           </details>}
         </section>
         <HomeReaders db={db} />
-        <Questions tables={tables} onAsk={onAsk} />
+        {onAsk && <Questions tables={tables} onAsk={onAsk} />}
         <Shelf db={db} tables={tables} />
         {practice}
         {onTry && <Tryouts onTry={onTry} />}

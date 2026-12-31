@@ -43,7 +43,7 @@ export function bondsOf(edges: Edge[]): Bond[] {
 export const isSelf = (b: Bond) => b.kids[0]?.name === b.one
 
 /** 靠哪些欄連起來：「專案的「客戶」欄」。欄名一樣的表寫在一起。 */
-export const columnsOf = (b: Bond) => { const all = b.kids.flatMap((k) => k.fields), names = [...new Set(all.map((c) => c.field))]; return names.map((f) => `${[...new Set(all.filter((c) => c.field === f).map((c) => c.table))].join('、')}的「${f}」欄`).join('，') }
+export const columnsOf = (b: Bond) => { const all = b.kids.flatMap((k) => k.fields), names = [...new Set(all.map((c) => c.field))]; return names.map((f) => `${[...new Set(all.filter((c) => c.field === f).map((c) => c.table))].join('、')}的「${f}」欄`) }
 
 /** 一行說完一種關係。 */
 export const say = (b: Bond) => { const kids = isSelf(b) ? '同一張表的其他筆' : b.kids.map((k) => k.name).join('、'); return b.both ? `${b.one}和${kids}${MUTUAL}` : `${b.one}${HAS}${kids}` }
@@ -84,7 +84,7 @@ export function sortOut(names: string[], edges: Edge[]) {
   return { used: pick(linked.filter((g) => !sample(g))), samples: pick(linked.filter(sample)), alone: pick(groups.filter((g) => !linked.includes(g))) }
 }
 
-export const GRID = { box: 48, row: 64, channel: 100, /** 「兩邊都有很多」字比較長。 */ longer: 132, least: 108, wide: 320, pad: 14, indent: 28, band: 26 }
+export const GRID = { box: 52, row: 68, channel: 100, /** 「兩邊都有很多」字比較長。 */ longer: 132, least: 108, wide: 320, pad: 14, indent: 28, band: 26 }
 
 export interface Spot { name: string; x: number; y: number; width: number; /** 寫在表名下面：連到自己的是哪一欄，或畫不出線的上一層。 */ note?: string }
 export interface Wire { one: string; both: boolean; kid: string; path: string; /** 箭頭指向「很多」的那一邊；兩邊都有很多時兩頭都有。 */ tips: string[] }
@@ -208,13 +208,13 @@ export function mapOf(names: string[], all: Bond[], room: number): RelationMap {
   let bottom = high
   // 太多層、左右放不下的，改成往下一層一層縮排。
   for (const block of blocks.filter((b) => b.columns > most)) bottom = outline(map, block, pad, bottom + pad, Math.min(room - 2 * pad, 360)) + pad + 10
-  for (const s of map.spots) { const own = selfOf(s.name); if (own.length) s.note = [s.note, own.join('、')].filter(Boolean).join('，') }
+  for (const s of map.spots) { const own = selfOf(s.name); if (own.length) s.note = [s.note, `自己裡面：${own.join('、')}`].filter(Boolean).join('；') }
   map.width = Math.max(0, ...map.frames.map((f) => f.x + f.width))
   map.height = Math.max(0, ...map.frames.map((f) => f.y + f.height))
   return map
 }
 
-const alsoTo = (names: string[]) => `也連到${[...new Set(names)].join('、')}`
+const alsoTo = (names: string[]) => `連到${[...new Set(names)].join('、')}`
 
 type Drawn = Block & { bonds: Bond[] }
 
@@ -224,7 +224,7 @@ function draw(map: RelationMap, { names, behind, column, row, parent, bonds, col
   // 直線都走兩欄中間；同一段高度有好幾條時各走一道。
   const tracks: { from: number; to: number; track: number }[][] = Array.from({ length: columns + 1 }, () => [])
   const take = (c: number, a: number, b: number) => {
-    const [from, to] = [Math.min(a, b) - 3, Math.max(a, b) + 3], list = tracks[c]!
+    const [from, to] = [Math.min(a, b) - 12, Math.max(a, b) + 12], list = tracks[c]!
     let track = 0
     while (list.some((t) => t.track === track && t.from < to && from < t.to)) track++
     list.push({ from, to, track })
@@ -242,7 +242,7 @@ function draw(map: RelationMap, { names, behind, column, row, parent, bonds, col
   const plans = bonds.toSorted((a, b) => row.get(a.one)! - row.get(b.one)! || Number(b.both) - Number(a.both)).map((bond) => {
     // 同一張表兩種關係都有時，「兩邊都有很多」往上走就從上面出來，往下走就從下面，兩種線不交叉。
     const c = column.get(bond.one)!, other = bonds.find((b) => b !== bond && b.one === bond.one), both = bond.both ? bond : other?.both ? other : undefined
-    const up = !!both && both.kids.every((k) => row.get(k.name)! < row.get(bond.one)!), start = yOf(bond.one) + box / 2 + (other && bond.both ? (up ? -8 : 10) : 0), below = !!other && bond.both !== up
+    const up = !!both && both.kids.every((k) => row.get(k.name)! < row.get(bond.one)!), start = yOf(bond.one) + box / 2 + (other && bond.both ? (up ? -8 : 14) : 0), below = !!other && bond.both !== up
     const kids = bond.kids.filter(({ name }) => !behind.get(name)?.includes(bond.one)).map(({ name }) => {
       const end = door(name, bond), next = column.get(name) === c + 1
       if (next) return { name, end, next, lane: end }

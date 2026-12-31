@@ -3,6 +3,7 @@ import { SIGN_DAYS, SIGN_LENGTH, SIGNS, type Sign } from '../../shared/sign.ts'
 import type { Table } from '../../shared/types.ts'
 import { clock, useApi } from './api.ts'
 import { dayKey } from './Calendar.tsx'
+import { EXPERT } from './hosted.ts'
 import { useAction } from './dialogs.tsx'
 import { Dialog, Hint } from './ui.tsx'
 
@@ -42,7 +43,7 @@ export function SignDialog({ table, tables, onClose, onDone }: { table: Table; t
   return (
     <Dialog use="sign" title={`在「${table.name}」貼告示`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); save.run() }}>
-        <Hint>貼在表格最上面，看得到這張表的人都會看到。用到這張表的報告、問問看，以及用金鑰查資料的 AI 與其他系統也會一起收到。</Hint>
+        <Hint>貼在表格最上面，看得到這張表的人都會看到。用到這張表的報告{!EXPERT && '、問問看'}，以及用金鑰查資料的 AI 與其他系統也會一起收到。</Hint>
         <label>要讓大家知道什麼<input autoFocus={!sign} required maxLength={SIGN_LENGTH} value={text} placeholder="例如：盤點中，數量先別引用" onChange={(e) => setText(e.target.value)} /></label>
         <div className="sign-picks" role="group" aria-label="常用的說法">
           {SIGNS.filter((s) => !s.instead || others.length > 0).map((s) => <button key={s.name} type="button" aria-pressed={text === s.text} onClick={() => { setText(s.text); setMoved(!!s.instead) }}>{s.name}</button>)}

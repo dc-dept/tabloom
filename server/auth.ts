@@ -107,7 +107,7 @@ export class Auth {
     if (!user.active) throw new SignInError('inactive')
     if (sameEmail && rawEmail?.trim().toLowerCase() !== user.email) {
       // 分不出是換了 email，還是帳號給了別人，所以先擋下；AI 那邊看不到 email，也要一起停。
-      await this.#db.query('with s as (delete from tabloom.sessions where user_id = $1), p as (update tabloom.programs set paused_at = now() where user_id = $1 and paused_at is null) update tabloom.member_keys set expires_at = now() where user_id = $1 and expires_at > now()', [user.id])
+      await this.#db.query(`with s as (delete from tabloom.sessions where user_id = $1), p as (update tabloom.programs set paused_at = now() where user_id = $1 and paused_at is null), ai as (update tabloom.users set display = display || '{"ai":"off"}' where id = $1) update tabloom.member_keys set expires_at = now() where user_id = $1 and expires_at > now()`, [user.id])
       throw new SignInError('changed')
     }
     // 沒有帶來任何部門時也要記下來，調走的人才會離開原本的群組。
@@ -122,11 +122,11 @@ export class Auth {
   }
 
   async user(token: string): Promise<Me | null> {
-    const { rows } = await this.#db.query<Me & { display: { toured?: Me['toured']; tour?: Me['tour']; practice?: unknown } }>(
+    const { rows } = await this.#db.query<Me & { display: { toured?: Me['toured']; tour?: Me['tour']; practice?: unknown; ai?: unknown } }>(
       `select u.id::text, u.email, u.admin, u.display from tabloom.sessions s join tabloom.users u on u.id = s.user_id
         where s.token_hash = $1 and s.expires_at > now() and u.active`, [hashToken(token)])
     if (!rows[0]) return null
-    const { toured, tour, practice: _, ...display } = rows[0].display
+    const { toured, tour, practice: _, ai: __, ...display } = rows[0].display
     const me = { ...rows[0], display: { ...PLAIN, ...display }, ...(toured && { toured }), ...(tour && { tour }) }
     return token.startsWith(OWNER) ? { ...me, admin: true, owner: true } : me
   }

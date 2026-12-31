@@ -1,9 +1,12 @@
-import type { DirectoryState, Person } from '../shared/people.ts'
+import { longEnough, type DirectoryState, type Person } from '../shared/people.ts'
 
-/** 從公司的登入服務（Keycloak）查同事。只查，不改；帳號要有 realm-management 的 view-users。說明見 docs/people.md。 */
+/**
+ * 從公司的登入服務（Keycloak）查同事；帳號要有 realm-management 的 view-users。說明見 docs/people.md。
+ * Keycloak 接 AD 並開著 Import Users 時，查到的人會被它寫進自己的資料庫，所以一次只要幾位，不列出全部、不查太短的字、不在背景查。
+ */
 export interface DirectoryOptions { /** 例如 https://sso.example.com/realms/example。 */ issuer: string; clientId: string; clientSecret: string }
 
-const KEEP = 60_000, WAIT = 4000, REST = 30_000
+const MOST = 20, KEEP = 60_000, WAIT = 4000, REST = 30_000
 const text = (v: unknown) => { const one = Array.isArray(v) ? v[0] : v; return typeof one === 'string' && one.trim() ? one.trim().slice(0, 200) : null }
 const HAN = /\p{Script=Han}/u
 
@@ -53,14 +56,17 @@ export class Directory {
     return this.#token.value
   }
 
-  async #ask(params: Record<string, string>): Promise<Person[]> {
-    const query = new URLSearchParams({ ...params, enabled: 'true', briefRepresentation: 'false' })
-    const get = async () => fetch(`${this.#users}?${query}`, { headers: { authorization: `Bearer ${await this.#bearer()}` }, redirect: 'error', signal: AbortSignal.timeout(WAIT) })
+  async #get(path: string): Promise<unknown> {
+    const get = async () => fetch(`${this.#users}${path}`, { headers: { authorization: `Bearer ${await this.#bearer()}` }, redirect: 'error', signal: AbortSignal.timeout(WAIT) })
     let res = await get()
     if (res.status === 401) { this.#token = null; res = await get() }
     if (res.status === 401 || res.status === 403) { this.#token = null; throw new Denied(`沒有查詢同事的權限（${res.status}）`) }
     if (!res.ok) throw new Error(`查不到同事（${res.status}）`)
-    const list = await res.json() as unknown
+    return res.json()
+  }
+
+  async #ask(params: { search: string } | { email: string; exact: 'true' }): Promise<Person[]> {
+    const list = await this.#get(`?${new URLSearchParams({ ...params, max: String('email' in params ? 2 : MOST), enabled: 'true', briefRepresentation: 'false' })}`)
     return Array.isArray(list) ? list.flatMap((u) => personOf(u as Record<string, unknown>) ?? []) : []
   }
 
@@ -85,13 +91,14 @@ export class Directory {
     }
   }
 
-  search(typed: string, max: number) {
-    return this.#safe(`s${max} ${typed.toLowerCase()}`, async () => (await Promise.all(phrasesOf(typed).map((search) => this.#ask({ search, max: String(max) })))).flat())
+  async search(typed: string) {
+    if (!longEnough(typed)) return []
+    return this.#safe(`s ${typed.toLowerCase()}`, async () => (await Promise.all(phrasesOf(typed).map((search) => this.#ask({ search })))).flat())
   }
 
-  byEmail(email: string) { return this.#safe(`e ${email}`, async () => (await this.#ask({ email, exact: 'true', max: '2' })).filter((p) => p.email === email)) }
+  byEmail(email: string) { return this.#safe(`e ${email}`, async () => (await this.#ask({ email, exact: 'true' })).filter((p) => p.email === email)) }
 
-  /** 管理員看的狀態：真的問一次。 */
-  async check(): Promise<DirectoryState> { this.#rest = 0; await this.#safe(`check ${Date.now()}`, () => this.#ask({ max: '1' })); return this.state }
+  /** 管理員看的狀態：真的問一次。只問人數，不列出人；問人數不會讓 Keycloak 去 AD 找人。 */
+  async check(): Promise<DirectoryState> { this.#rest = 0; await this.#safe(`check ${Date.now()}`, async () => { await this.#get('/count'); return [] }); return this.state }
 }
 class Denied extends Error {}
