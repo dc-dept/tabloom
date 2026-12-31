@@ -82,6 +82,14 @@ for (const phone of [false, true]) test(`${phone ? '手機' : '電腦'}：範本
       await fingerDrag(page, [a.x + a.width / 2, a.y + a.height / 2], [a.x + 30, b.y + b.height / 2])
       await expect.poll(() => pairs(w)).toContain('選攤位→搬貨與盤點')
       await undo()
+      // 線貼著另一件很窄的橫條經過：點在線上是線，點在橫條上是那一件。
+      const by = line(page, '訂貨架', '搬貨與盤點'), beside = page.locator('.time-row', { has: page.locator('.time-label').getByText('選攤位', { exact: true }) })
+      await by.evaluate((g) => g.scrollIntoView({ block: 'center' })); await page.waitForTimeout(200)
+      const row = (await beside.boundingBox())!, bar = (await beside.locator('.time-bar').boundingBox())!
+      const x = await by.evaluate((g) => { const p = g.querySelector('path')!; return p.getPointAtLength(p.getTotalLength() * 0.4).matrixTransform(p.getScreenCTM()!).x })
+      await page.touchscreen.tap(x, row.y + 4); await page.getByRole('form', { name: '「搬貨與盤點」要等「訂貨架」' }).waitFor()
+      await page.keyboard.press('Escape'); await card(page).waitFor({ state: 'detached' })
+      await page.touchscreen.tap(bar.x + bar.width / 2, bar.y + bar.height / 2); await page.getByRole('form', { name: '改「選攤位」' }).getByRole('button', { name: '關閉' }).click()
     }
     // 改接後面那一頭：兩筆一起改，一次復原；同時等好幾件的，其他的留著。
     await pick(page, '拍產品照片', '套用到每一頁', phone)

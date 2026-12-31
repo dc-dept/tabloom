@@ -13,12 +13,16 @@ const REACH = { mouse: 6, touch: 10 }
 /** 離這一點夠近的線，最近的在前面。用算的而不是看點到哪個元素，疊在一起或被文字蓋住的才找得到。 */
 export function linesAt<T extends Pick<WaitLine, 'points'>>(lines: T[], at: Point, touch = false): T[] {
   const reach = touch ? REACH.touch : REACH.mouse
-  const away = (l: T) => Math.min(...l.points.slice(1).map((b, i) => {
+  return lines.map((l) => ({ l, d: awayFrom(l, at) })).filter((x) => x.d <= reach).toSorted((a, b) => a.d - b.d).map((x) => x.l)
+}
+
+/** 這一點離線多遠。 */
+export function awayFrom(l: Pick<WaitLine, 'points'>, at: Point) {
+  return Math.min(...l.points.slice(1).map((b, i) => {
     const a = l.points[i]!, [dx, dy] = [b.x - a.x, b.y - a.y], size = dx * dx + dy * dy
     const t = size ? Math.max(0, Math.min(1, ((at.x - a.x) * dx + (at.y - a.y) * dy) / size)) : 0
     return Math.hypot(at.x - a.x - t * dx, at.y - a.y - t * dy)
   }))
-  return lines.map((l) => ({ l, d: away(l) })).filter((x) => x.d <= reach).toSorted((a, b) => a.d - b.d).map((x) => x.l)
 }
 
 /** 點一條線：改接到別件、前後對調，或刪掉。好幾條疊在一起時先挑一條。 */

@@ -7,7 +7,7 @@ import { alsoBusy, between, dayKey, dayName, onDay, parseDay, plusDays, rowDay, 
 import { display, optionHue, rowTitle } from './format.ts'
 import { useApi } from './api.ts'
 import { WaitsDialog } from './WaitsDialog.tsx'
-import { LineCard, linesAt, pathOf, type Point, type WaitLine } from './WaitLines.tsx'
+import { awayFrom, LineCard, linesAt, pathOf, type Point, type WaitLine } from './WaitLines.tsx'
 import { useRows, type FollowUp, type LayoutProps } from './layout.ts'
 import { Dialog, Hint, ViewTools } from './ui.tsx'
 import { ENDS, WHO } from './names.ts'
@@ -645,11 +645,11 @@ export function Timeline(props: LayoutProps) {
     // 手機瀏覽器會把點在旁邊的算成點到最近的按鈕，所以看手指真正的位置。
     const on = touch ? document.elementFromPoint(at.x, at.y) : target
     if (!lines.length || props.paper || !on || on.closest('.time-bar > button, .time-grip, .time-end, .time-label, .time-head')) return []
-    // 手機上橫條可能只有幾個像素寬，按在旁邊一點的是要點橫條。
+    const area = grid.current!.getBoundingClientRect(), here = { x: at.x - area.left, y: at.y - area.top }, found = linesAt(lines, here, touch)
+    // 手機上橫條可能只有幾個像素寬，按在旁邊一點的是要點橫條；別件的線剛好從旁邊經過時，看哪個比較近。
     const thin = touch && on.closest('.time-row')?.querySelectorAll('[data-bar]')
-    if (thin && thin.length === 1) { const r = thin[0]!.getBoundingClientRect(); if (r.width < 24 && at.x > r.left - 10 && at.x < r.right + 6) return [] }
-    const area = grid.current!.getBoundingClientRect()
-    return linesAt(lines, { x: at.x - area.left, y: at.y - area.top }, touch)
+    if (thin && thin.length === 1) { const r = thin[0]!.getBoundingClientRect(); if (r.width < 24 && at.x > r.left - 10 && at.x < r.right + 6) { const id = thin[0]!.getAttribute('data-bar'), off = Math.max(r.left - at.x, at.x - r.right); return found.filter((l) => l.from !== id && l.to !== id && awayFrom(l, here) < off) } }
+    return found
   }
   const openLine = (l: WaitLine, el: Element) => { const r = el.getBoundingClientRect(), view = box.current!.getBoundingClientRect(); setLine({ keys: [l.key], keyed: true, at: { x: Math.min(Math.max(r.right, view.left + label), view.right), y: Math.min(r.bottom, view.bottom) } }) }
   /** 用鍵盤走到畫面外的線時，捲過去。 */
