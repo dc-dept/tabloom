@@ -853,8 +853,8 @@ test('fview：看得到全部，但什麼都不能改', async () => {
   const view = await sweep('fview', /密草|草案|草欄/)
   expect.soft(view.found).toEqual([])
   // 誰都能開自己的金鑰，能做的不會超過本人；也能說哪一筆有錯、留言，只留下他寫的話，資料不變。
-  // 結束自己的練習只動自己的進度。
-  expect.soft(view.allowed.filter((r) => !isRead(r) && !/\/(my-keys|programs)$/.test(r) && !['DELETE /api/databases/:db/practice', 'POST /api/databases/:db/tables/:table/reports', 'POST /api/databases/:db/reports/seen', 'POST /api/databases/:db/missing', 'POST /api/databases/:db/tables/:table/rows/:id/comments'].includes(r))).toEqual([])
+  // 結束或退回自己的練習，只動自己的進度和自己練習的表。
+  expect.soft(view.allowed.filter((r) => !isRead(r) && !/\/(my-keys|programs)$/.test(r) && !['DELETE /api/databases/:db/practice', 'PUT /api/databases/:db/practice', 'POST /api/databases/:db/tables/:table/reports', 'POST /api/databases/:db/reports/seen', 'POST /api/databases/:db/missing', 'POST /api/databases/:db/tables/:table/rows/:id/comments'].includes(r))).toEqual([])
   expect(await guarded('fview')).toEqual(before)
 }, LONG)
 
