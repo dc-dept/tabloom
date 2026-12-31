@@ -2394,7 +2394,15 @@ test('名稱只是像的，依內容對得上多少先選好；「先不要」�
   try {
     await page.locator('.sidebar').getByText('請購單', { exact: true }).click()
     await page.getByText('「承辦廠商」要不要改成用挑的？').waitFor()
+    // 表格清單剛好在按之前重新讀取：那時查的建議晚一點才回來，也不能又問一次。
+    const old = await world.call('GET', '/tables/請購單/advice')
+    let asked!: () => void, back!: () => void
+    const before = new Promise<void>((done) => { asked = done }), after = new Promise<void>((done) => { back = done })
+    await page.route(/\/advice$/, async (route) => { asked(); await new Promise((done) => setTimeout(done, 1200)); await route.fulfill({ json: old }); back() })
+    await world.call('POST', '/tables/請購單/fields', { name: '用途', kind: 'text' })
+    await before
     await page.getByRole('button', { name: '先不要' }).click()
+    await after; await page.waitForTimeout(300); await page.unroute(/\/advice$/)
     await expect.poll(() => page.getByText('要不要改成用挑的？').count()).toBe(0)
     await page.getByRole('columnheader', { name: '承辦廠商' }).getByRole('button', { name: '承辦廠商' }).click()
     await page.getByText('改成從另一張表挑選').click()

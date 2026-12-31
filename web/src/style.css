@@ -2684,6 +2684,7 @@ button.need[data-missing] { min-height: 0; padding: 2px 8px 2px 3px; font-weight
 .practice-do button, .practice-won button { border-color: var(--accent); background: none; color: var(--accent); white-space: normal; text-align: left; }
 .practice-won { display: grid; gap: 10px; justify-items: start; margin-top: 14px; padding: 14px; border-radius: 10px; background: var(--accent-soft); }
 .app:has(> .practice) .content:has(~ .panel, > .panel) .pick { display: none; }
+.practice-short { margin: 0; font-size: 14px; color: var(--danger); }
 .practice-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 14px; margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 14px; }
 .practice-entry { display: grid; width: 100%; margin-top: 10px; padding: 9px 14px; text-align: left; } .practice-entry small { color: var(--muted); font-size: 13px; }
 
@@ -2692,8 +2693,8 @@ button.need[data-missing] { min-height: 0; padding: 2px 8px 2px 3px; font-weight
 .practice-stage button[aria-current] { border-color: var(--accent); }
 .practice-stage button > b { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--quieter); font-size: 13px; } .practice-stage button[data-done=true] > b { background: var(--accent-soft); color: var(--accent); }
 .practice-stage .practice-pic { grid-column: 1 / -1; justify-self: center; max-width: 100px; }
-.practice-scenes { display: grid; gap: 10px; } .practice-scenes button { display: grid; gap: 4px; padding: 14px; border-radius: 12px; background: var(--panel); white-space: normal; text-align: left; }
-.practice-scenes i { margin-left: 8px; color: var(--accent); font-size: 13px; font-style: normal; font-weight: 400; } .practice-scenes span { color: var(--muted); }
+.practice-redo { display: none; } @media (max-width: 760px) { .practice > header > .practice-redo { display: revert; } .practice-foot[data-won] > button:first-child { display: none; } }
+.practice-as { display: inline-block; margin-right: 8px; padding: 1px 10px; border-radius: 999px; background: var(--weft); color: light-dark(#ffffff, #14191a); font-size: 13px; font-style: normal; }
 @media (min-width: 761px) {
   body:has(.practice) .dialog { right: calc(300px * var(--fs)); max-width: calc(100vw - 300px * var(--fs) - 32px); }
   body:has(.practice) .dialog::backdrop { right: calc(300px * var(--fs)); left: 0; width: auto; }
@@ -2701,7 +2702,7 @@ button.need[data-missing] { min-height: 0; padding: 2px 8px 2px 3px; font-weight
 @media (max-width: 760px) {
   .practice { position: relative; max-height: 36vh; padding: 6px 16px 10px; border: 0; border-top: 2px solid var(--accent); }
   /* 手機的地方小，做到第幾步和「換一關」放同一行。 */
-  .practice > :is(h2, .practice-story), .practice > header > p { display: none; } .practice > header { justify-content: flex-end; } .practice-dots { width: fit-content; max-width: calc(100% - 120px); margin: -30px 0 12px; } .practice-dots button { width: 24px; height: 24px; }
+  .practice > :is(h2, .practice-story), .practice > header > p { display: none; } .practice > header { justify-content: flex-end; } .practice-dots { width: fit-content; max-width: calc(100% - 170px); margin: -30px 0 12px; } .practice-dots button { width: 24px; height: 24px; }
   .practice-step { gap: 8px; padding: 0; background: none; } .practice-step h3 { font-size: 16px; }
   .practice .practice-way { display: flex; flex-wrap: wrap; gap: 6px 18px; } .practice-way li + li::before { left: -14px; top: 15px; width: 10px; height: 0; border: 0; border-top: 2px solid var(--muted); }
   .practice-foot { margin-top: 10px; padding-top: 6px; }
@@ -2876,7 +2877,7 @@ form > .actions.stay { flex-wrap: wrap; }
 @media (max-width: 760px) { .formula-step > select:first-child:nth-last-child(n+3) { flex: 1 0 100%; } }
 .cards .card:not(:has(> .card-end)) > .card-brief { grid-column: 1 / -1; }
 
-/* 動手練習：旁邊那一串標出正要按的那一樣。手機上只占三行，上面的表格才看得到；重來和清掉收進「換一關」。 */
+/* 動手練習：旁邊那一串標出正要按的那一樣。手機上只占三行，上面的表格才看得到；「重來」在最上面一行，清掉收進「換一關」。 */
 .practice-way li[data-now] > :is(kbd, .act, .at-cell) { outline: 2px solid var(--weft); outline-offset: 1px; }
 @media (max-width: 760px) {
   .practice { max-height: 40vh; padding: 6px 16px 8px; }

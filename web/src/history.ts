@@ -35,6 +35,9 @@ export function forgetChange(db: string, table: string, undo: Change) {
 /** 結構大改之後，之前的修改接不回來，照著復原反而會寫錯。 */
 export const forgetFor = (db: string, table: string) => { stacks.delete(JSON.stringify([db, table])) }
 
+/** 這張表現在有沒有可以復原的；正在存的也算。 */
+export const canUndo = (db: string, table: string) => { const s = stacks.get(JSON.stringify([db, table])); return !!s && (s.undo.length > 0 || s.saving.size > 0) }
+
 /** 換人登入時，前一個人的修改不能留給下一個人復原。 */
 export const forgetAll = () => { stacks.clear(); arrival = null }
 

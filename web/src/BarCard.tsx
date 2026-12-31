@@ -3,6 +3,7 @@ import { enter } from './focus.ts'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CellValue, Field, Row, Table } from '../../shared/types.ts'
 import { rowTitle } from './format.ts'
+import { floorOf } from './phone.ts'
 import { ValueInput } from './ValueInput.tsx'
 import { between, dayKey, dayName, onDay, parseDay, plusDays, rowDay } from './Calendar.tsx'
 
@@ -18,13 +19,13 @@ export function BarCard({ table, fields, by, end, row, preset, labels, at, part,
   const box = useRef<HTMLFormElement>(null), [place, setPlace] = useState({ left: at.x, top: at.y })
   useLayoutEffect(() => {
     const { width, height } = box.current!.getBoundingClientRect()
-    setPlace({ left: Math.max(8, Math.min(at.x + 10, innerWidth - width - 12)), top: Math.max(8, at.y + 24 + height > innerHeight ? Math.min(at.y - height - 24, innerHeight - height - 12) : at.y + 24) })
+    setPlace({ left: Math.max(8, Math.min(at.x + 10, innerWidth - width - 12)), top: Math.max(8, at.y + 24 + height > floorOf() ? Math.min(at.y - height - 24, floorOf() - height - 12) : at.y + 24) })
   }, [at])
   // 說出哪裡不對、多一欄時卡片會變高，往上移才按得到「儲存」。
   useEffect(() => {
     const see = new ResizeObserver(() => {
       const { height } = box.current!.getBoundingClientRect()
-      setPlace((p) => (p.top + height <= innerHeight - 12 ? p : { ...p, top: Math.max(8, innerHeight - height - 12) }))
+      setPlace((p) => (p.top + height <= floorOf() - 12 ? p : { ...p, top: Math.max(8, floorOf() - height - 12) }))
     })
     see.observe(box.current!)
     return () => see.disconnect()
