@@ -80,6 +80,39 @@ test('貼上：Excel 裡寫在一格的拆成每一段；分不清楚的不放�
   } finally { await page.context().close() }
 })
 
+test('正在重讀時改了一格：晚到的舊內容不能蓋掉剛寫好的', { timeout: 40_000 }, async () => {
+  const page = await open('功耗測試')
+  try {
+    await page.waitForLoadState('networkidle')
+    // 同事改了別格，回到這個分頁時會重讀；那一次的回應先扣著，等自己改完才放。
+    await page.evaluate(() => {
+      const ask = window.fetch, w = window as typeof window & { late?: () => void; arrived?: boolean }
+      window.fetch = async (...of) => {
+        const answer = await ask(...of)
+        if (!w.late && /\/wide$/.test(String(of[0]))) { await new Promise<void>((go) => { w.late = go }); setTimeout(() => { w.arrived = true }, 200) }
+        return answer
+      }
+    })
+    await world.pool.query(`update 功耗測試 set 典型 = 46.3 where 項目 = '待機功耗' and 電壓 = '3.0 V'`)
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await page.waitForFunction(() => 'late' in window)
+    const was = (await power('睡眠功耗'))[0]!.split(':')[1]!.split(',')
+    await cell(page, '0-1').click(); await paste(page, '1/2/3')
+    await expect.poll(() => cell(page, '0-2').textContent()).toContain('2.0')
+    await page.locator('.toast, [role=status]').filter({ hasText: '已貼上 3 格' }).first().waitFor()
+    await page.waitForTimeout(300)
+    await page.evaluate(() => (window as typeof window & { late: () => void }).late())
+    await page.waitForFunction(() => 'arrived' in window)
+    expect(await cell(page, '0-1').textContent()).toContain('1.0')
+    // 馬上改回原本的，也要真的寫進去。
+    await cell(page, '0-1').click(); await paste(page, was.join('\t'))
+    await expect.poll(async () => (await power('睡眠功耗'))[0]).toBe(`3.0 V:${was.join(',')}`)
+  } finally {
+    await world.pool.query(`update 功耗測試 set 典型 = 46.2 where 項目 = '待機功耗' and 電壓 = '3.0 V'`)
+    await page.context().close()
+  }
+})
+
 test('人、日期、勾選寫在一起：過期的變色，沒填的寫出說法；看不到就不出現', { timeout: 40_000 }, async () => {
   const page = await open('專案進度')
   try {

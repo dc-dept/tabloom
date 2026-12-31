@@ -51,13 +51,16 @@ export function useWide(table: Table, { config, search, version, within }: Layou
   const shape = JSON.stringify([wide.rows, wide.column, wide.cells, wide.every, wide.blocks, wide.sheet])
   // 換了排法、新的還沒讀到時，舊的那一頁欄和列都對不上，不能拿來畫。
   const [held, setHeld] = useState<{ shape: string; page: WidePage } | null>(null), [error, setError] = useState('')
-  const page = held?.shape === shape ? held.page : null, setPage = (p: WidePage) => setHeld({ shape, page: p })
+  const page = held?.shape === shape ? held.page : null
+  // 先問的可能後到：比畫面上的還早問的就不要了，不然剛寫好的會變回舊的。
+  const asked = useRef(0), shown = useRef(0), turns = useRef(new WeakMap<WidePage, number>())
+  const setPage = (p: WidePage) => { const turn = turns.current.get(p) ?? 0; if (turn >= shown.current) { shown.current = turn; setHeld({ shape, page: p }) } }
   const { match, filters } = config
   const body = JSON.stringify({ match, filters, within, search, wide, limit: PAGE, ...more })
-  const read = useCallback(() => api.wide(table.name, JSON.parse(body)), [api, table.name, body])
+  const read = useCallback(async (signal?: AbortSignal) => { const turn = ++asked.current, p = await api.wide(table.name, JSON.parse(body), signal); turns.current.set(p, turn); return p }, [api, table.name, body])
   useEffect(() => {
     const abort = new AbortController()
-    api.wide(table.name, JSON.parse(body), abort.signal).then((p) => { setPage(p); setError('') }, (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
+    read(abort.signal).then((p) => { setPage(p); setError('') }, (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
     return () => abort.abort()
   }, [api, table, body, version, again])
   return { page, setPage, error, read, body }
