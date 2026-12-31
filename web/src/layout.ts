@@ -87,6 +87,8 @@ export interface Layout {
   drafts?: boolean
   /** 依據的欄位在畫面裡自己選，上面不必再放一個。 */
   own?: boolean
+  /** 電腦上選好以後，依據的欄位收進畫面自己的「設定」。 */
+  tucks?: boolean
   /** by 可以用的欄位類型，最適合的排在前面，以及怎麼向使用者說明。 */
   kinds: FieldKind[]
   by: string

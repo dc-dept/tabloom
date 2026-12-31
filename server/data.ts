@@ -542,7 +542,7 @@ const WAITS = '本人要求每次確認、一小時內累計太多筆、有寫 d
 export interface Tool { name: string; title: string; description: string; inputSchema: object; accepts?: object; needs?: 'write' | 'create' | 'history' | 'tell'; run: (c: Caller, args: never) => Promise<object> }
 export const TOOLS: Tool[] = [
   { name: 'list_tables', title: '有哪些表格與欄位', description: '列出可以查的表格、每個欄位的意思、類型與選項；sets 是平常寫在同一格的幾欄，rules 是這張表的標準，例如什麼叫「超過規格」。不知道有哪些資料、該用哪張表或欄位叫什麼時使用，查詢與修改前先看一次；不會改資料。沒有參數。' + PARTLY,
-    inputSchema: { type: 'object', additionalProperties: false }, run: async (c) => (c.closed ? { tables: [], message: c.closed } : c.list ? c.list() : c.read((r) => listTables(r))) },
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false }, /* 有些平台會替沒有參數的工具補一個占位的；不影響結果，不必因此拒絕。 */ accepts: { type: 'object' }, run: async (c) => (c.closed ? { tables: [], message: c.closed } : c.list ? c.list() : c.read((r) => listTables(r))) },
   { name: 'query_table', title: '查詢表格', description: '依條件、文字找出一張表裡的資料，也可以排序、加總，用 groupBy 算每一組各多少，用 days 算相差幾天，用 related 找從來沒有的（例如從沒維修過的設備）。回傳的 summary 說明查的是什麼、共幾筆、這次列出幾筆，回答前先確認它和問題相同。',
     inputSchema: withTable(input), accepts: withTable(accepts),
     run: (c, { table, ...q }: DataQuery & { table: string }) => c.read((r) => queryTable(r, table, q)) },

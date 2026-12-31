@@ -43,6 +43,11 @@ function headerText(raw: string | string[] | undefined) {
   return encoded === undefined ? raw : Buffer.from(encoded, 'base64').toString()
 }
 
+/** 平台補上的占位參數：不認得、也沒有內容。有內容的照樣拒絕，不然少看一個條件會答錯。 */
+const BLANK = new Set(['""', '"{}"', '"[]"', 'null', '{}', '[]'])
+const withoutBlanks = (args: unknown, { properties = {} }: { properties?: object }) => (typeof args !== 'object' || args === null || Array.isArray(args) ? args
+  : Object.fromEntries(Object.entries(args).filter(([key, value]) => key in properties || !BLANK.has(JSON.stringify(value)))))
+
 export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, caller: Caller, check: Check, explain: (e: unknown) => UserError | null, /** 平台要求的錯誤欄位。 */ failure?: (status: number, message: string, code?: string) => object): Promise<Reply> {
   const { id, method, params = {} } = body && typeof body === 'object' && !Array.isArray(body) ? body : {} as RpcBody
   const fail = (status: number, code: number, message: string, data?: object, said?: string): Reply =>
@@ -82,14 +87,14 @@ export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, caller: C
     case 'tools/call': {
       const tool = TOOLS.find((t) => t.name === params.name)
       if (!tool) return fail(modern ? 400 : 200, -32602, `Unknown tool: ${String(params.name)}`, undefined, '沒有這個功能，請改用清單上的工具。')
-      const args = params.arguments ?? {}
       // 寫錯時說明原因，AI 會自己改正再試一次。
       const refuse = (message: string, status = 400) => {
         const detail = failure?.(status, message)
         return done({ content: [{ type: 'text', text: detail ? JSON.stringify(detail) : message }], ...(detail && { structuredContent: detail }), isError: true })
       }
       if (tool.needs && !caller.can[tool.needs]) return refuse(tool.needs === 'history' ? NO_HISTORY : tool.needs === 'tell' ? NOBODY : caller.readOnly ? READ_ONLY : NOT_ALLOWED, 403)
-      const accepts = tool.accepts ?? tool.inputSchema, wrong = check(caller.spans ? spanning(tool, accepts) : accepts, args)
+      const accepts = tool.accepts ?? tool.inputSchema, schema = caller.spans ? spanning(tool, accepts) : accepts
+      const args = withoutBlanks(params.arguments ?? {}, schema), wrong = check(schema, args)
       if (wrong) return refuse(`參數不正確：${wrong}`)
       try {
         const { database, ...rest } = args as { database?: string }, spans = caller.at && tool.name !== 'list_tables'
