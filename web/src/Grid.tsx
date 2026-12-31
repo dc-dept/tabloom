@@ -297,7 +297,12 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
   }, [])
 
   // 編輯中的那一筆若已不在畫面上（換頁、篩選），結束編輯。
-  useEffect(() => { setEdit(null); setSel(null) }, [table.name, offset])
+  // 畫好的當下就做：晚一點才做的話，會把剛停進來時選到的那一格清掉，第一次按方向鍵就沒有往下走。
+  useLayoutEffect(() => {
+    setEdit(null)
+    if (byKey() && last.r >= 0 && document.activeElement === grid.current) select({ r: 0, c: 0 })
+    else setSel(null)
+  }, [table.name, offset])
   // 剛新增的欄位可能在畫面外，捲過去才看得出已經加好了。
   const known = useRef({ table: table.name, names: fields.map((f) => f.name).filter((n) => !added?.includes(n)) })
   const firstOfYear = useRef('')

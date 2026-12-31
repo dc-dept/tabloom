@@ -199,3 +199,20 @@ test('和 Excel 一樣的快速鍵：打完按方向鍵就存、F2 在字裡面�
     if (process.env.SHOT) await page.locator('.help').screenshot({ path: `${process.env.SHOT}/help-keys.png` })
   } finally { await world.close() }
 })
+
+test('電腦忙的時候，用鍵盤打開表格也一定先選好第一格，第一次按方向鍵就往下走', { timeout: 90_000 }, async () => {
+  const world = await newWorld()
+  try {
+    const page = await world.open(browser, { home: true })
+    page.setDefaultTimeout(15_000)
+    await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: 12 })
+    await page.keyboard.press('Tab')
+    for (let i = 0; i < 12; i++) {
+      const name = ['專案', '客戶', '工作'][i % 3]!
+      await page.locator('.side-list button', { hasText: name }).first().focus(); await page.keyboard.press('Enter')
+      await page.locator('h1').getByText(name, { exact: true }).waitFor()
+      await page.locator('.grid:focus').waitFor(); await page.waitForTimeout(300)
+      expect(await cell(page), `第 ${i + 1} 次打開`).toBe('0-0')
+    }
+  } finally { await world.close() }
+})
