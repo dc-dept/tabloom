@@ -2579,7 +2579,7 @@ test('關係圖一眼看得懂：對齊、線不碰到表和字；滑到一張�
       // 點一張表：下面用同一種說法寫它怎麼連，也能打開；那張表還看得到。
       await box('設備清單').click()
       const about = page.getByRole('region', { name: '「設備清單」怎麼連' })
-      expect((await about.getByRole('listitem').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '))).toEqual(['設備清單 有很多 保養紀錄、設備借用 「設備清單」欄', '設備清單 互有很多 會議室借用 「會用到的設備」欄'])
+      expect((await about.getByRole('listitem').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '))).toEqual(['設備清單 有很多 保養紀錄、設備借用 保養紀錄、設備借用的「設備清單」欄', '設備清單 兩邊都有很多 會議室借用 會議室借用的「會用到的設備」欄'])
       expect(await box('設備清單').evaluate((e) => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + 20, r.top + 20)) })).toBe(true)
       expect(await about.getByRole('button', { name: '打開「設備清單」' }).evaluate((e) => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + 20, r.top + 10)) })).toBe(true)
       await shot('picked')

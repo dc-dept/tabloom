@@ -3,7 +3,7 @@ import type { SplitSuggestion, Table } from '../../shared/types.ts'
 import { HowMany } from './Advice.tsx'
 import { useApi } from './api.ts'
 import { tableHref } from './place.ts'
-import { bondsOf, HAS, isSelf, linksOf, MUTUAL, neighborsOf, say, sortOut, togetherOf, type Bond } from './diagram.ts'
+import { bondsOf, columnsOf, HAS, isSelf, linksOf, MUTUAL, neighborsOf, say, sortOut, togetherOf, type Bond } from './diagram.ts'
 import { Diagram } from './RelationDiagram.tsx'
 import { useAction } from './dialogs.tsx'
 import { forgetFor } from './history.ts'
@@ -55,14 +55,14 @@ export function Together({ db, tables, onMap }: { db: string; tables: Table[]; o
   )
 }
 
-/** 寫成字的關係，一張「一」的表一行；和圖上是同一份。 */
-function Bonds({ bonds }: { bonds: Bond[] }) {
+/** 寫成字的關係，和圖上是同一份。圖已經說清楚的不再重複，只在點了一張表時寫出來；整份留給讀螢幕的軟體（unseen）。 */
+function Bonds({ bonds, unseen }: { bonds: Bond[]; unseen?: boolean }) {
   return (
-    <ul className="bonds">
+    <ul className={unseen ? 'unseen' : 'bonds'} aria-label="怎麼連">
       {bonds.map((b) => (
         <li key={`${b.one}\n${b.both}\n${isSelf(b)}`}>
           <strong>{b.one}</strong> <span className="hint">{b.both ? MUTUAL : HAS}</span> <span>{isSelf(b) ? '同一張表的其他筆' : b.kids.map((k) => k.name).join('、')}</span>{' '}
-          <span className="hint">{[...new Set(b.kids.flatMap((k) => k.fields))].map((f) => `「${f}」`).join('')}欄</span>
+          <span className="hint">{columnsOf(b)}</span>
         </li>
       ))}
     </ul>
@@ -80,7 +80,7 @@ export function Relations({ db, tables, start, near, canCreate, reload, onOpen, 
   /** 沒有連結的表不在圖上，不能亮。 */
   const picked = wanted && (used.includes(wanted) || samples.includes(wanted)) ? wanted : null
   /** 和圖上一樣，一群一群寫。 */
-  const written = useMemo(() => { const order = togetherOf(used, linksOf(tables)).flat(); return bonds.filter((b) => used.includes(b.one)).toSorted((a, b) => order.indexOf(a.one) - order.indexOf(b.one)) }, [used, bonds, tables])
+  const written = useMemo(() => { const order = togetherOf([...used, ...samples], linksOf(tables)).flat(); return bonds.filter((b) => order.includes(b.one)).toSorted((a, b) => order.indexOf(a.one) - order.indexOf(b.one)) }, [used, samples, bonds, tables])
   const [connecting, setConnecting] = useState(false)
   const [splitting, setSplitting] = useState<SplitSuggestion | null>(null)
   const [done, setDone] = useState('')
@@ -136,7 +136,7 @@ export function Relations({ db, tables, start, near, canCreate, reload, onOpen, 
           <ul className="alone">{alone.map((n) => <li key={n}><button onClick={() => onOpen(n)}>{n}</button></li>)}</ul>
         </section>
       )}
-      {used.length > 0 && !picked && <section><h2>寫成字</h2><Bonds bonds={written} /></section>}
+      {!picked && <Bonds bonds={written} unseen />}
       {picked && (
         <section className="picked" aria-label={`「${picked}」怎麼連`}>
           <header><h2>「{picked}」怎麼連</h2><button onClick={() => onOpen(picked)}>打開「{picked}」</button><button className="link" onClick={() => setPicked(null)}>看全部</button></header>

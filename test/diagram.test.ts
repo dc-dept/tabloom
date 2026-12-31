@@ -1,13 +1,13 @@
 import { expect, test } from 'vitest'
 import type { Field, Table } from '../shared/types.ts'
-import { bondsOf, GRID, linksOf, mapOf, neighborsOf, say, sortOut, togetherOf, type Edge, type RelationMap } from '../web/src/diagram.ts'
+import { bondsOf, columnsOf, GRID, linksOf, mapOf, neighborsOf, say, sortOut, togetherOf, type Edge, type RelationMap } from '../web/src/diagram.ts'
 
 const field = (name: string, linkTable?: string): Field => ({ name, kind: linkTable ? 'link' : 'text', pgType: 'text', primaryKey: false, readonly: false, required: false, linkTable })
 const table = (name: string, ...links: string[]): Table => ({
   name, primaryKey: 'id', labelField: '名稱', fields: [field('名稱'), ...links.map((l, i) => field(`${l}${i}`, l))], views: [], rules: [], layout: {}, marks: [],
   can: { insert: true, update: true, delete: true, alter: true }, restorable: true,
 })
-/** 「客戶 專案」是一筆客戶有很多筆專案；最後加 * 的是互有很多。 */
+/** 「客戶 專案」是一筆客戶有很多筆專案；最後加 * 的是兩邊都有很多。 */
 const edgesOf = (text: string): Edge[] => text.split('、').map((l) => { const [to, from] = l.replace('*', '').split(' '); return { from: from!, to: to!, field: to!, many: l.endsWith('*') } })
 const draw = (edges: Edge[], room = 1500) => mapOf([...new Set(edges.flatMap((e) => [e.to, e.from]))], bondsOf(edges), room)
 const BEIDOU = '客戶 商機、商機 客戶需求、客戶需求 設計規格、設計規格 工作單、設計規格 變更單、設計規格 測試紀錄、客戶需求 對外說法、客戶 客戶改需求'
@@ -34,6 +34,7 @@ function check(map: RelationMap) {
     for (const o of map.spots) if (o !== s) expect(hits([o.x, o.y, o.x + o.width, o.y + GRID.box], s.x, s.y, s.width, GRID.box), `「${s.name}」和「${o.name}」疊在一起`).toBe(false)
     expect(map.frames.filter((f) => s.x >= f.x && s.y >= f.y && s.x + s.width <= f.x + f.width && s.y + GRID.box <= f.y + f.height).map((f) => f.names.includes(s.name)), s.name).toEqual([true])
   }
+  for (const { p } of parts) expect(map.frames.some((f) => p[0] >= f.x && p[2] <= f.x + f.width && p[1] >= f.y - 1 && p[3] <= f.y + f.height), '線跑到框外面').toBe(true)
   for (const w of map.words) {
     const [x, y, wide] = [w.x, w.y + (w.below ? 2 : -17), w.text.length * 13]
     for (const { p } of parts) expect(hits(p, x, y, wide, 11), `線壓到「${w.one}${w.text}」`).toBe(false)
@@ -89,15 +90,24 @@ test('手機放不下左右兩張表，改成往下一層一層縮排；有兩�
   const map = draw(edgesOf('客戶 訂單、訂單 訂單明細、產品 訂單明細、訂單 訂單'), 343), at = (n: string) => map.spots.find((s) => s.name === n)!
   check(map)
   expect([at('訂單').x - at('客戶').x, at('訂單明細').x - at('訂單').x]).toEqual([GRID.indent, GRID.indent])
-  expect([at('訂單明細').note, at('訂單').note, at('產品').note]).toEqual(['也連到產品', '也連到自己', undefined])
+  expect([at('訂單明細').note, at('訂單').note, at('產品').note]).toEqual(['也連到產品', '訂單', undefined])
 })
 
 test('一種關係只整理一次、只有一種說法；兩張表之間用好幾欄連只算一次', () => {
   const edges = linksOf([table('人員', '人員'), table('專案', '人員', '人員'), table('工作', '專案')])
   expect(bondsOf(edges).map(say)).toEqual(['人員有很多同一張表的其他筆', '人員有很多專案', '專案有很多工作'])
-  expect(bondsOf(edges)[1]!.kids).toEqual([{ name: '專案', fields: ['人員0', '人員1'] }])
-  expect(bondsOf(edgesOf('設備 借用*、借用 設備*、會議室 借用')).map(say)).toEqual(['設備和借用互有很多', '會議室有很多借用'])
+  expect(bondsOf(edges)[1]!.kids).toEqual([{ name: '專案', fields: [{ table: '專案', field: '人員0' }, { table: '專案', field: '人員1' }] }])
+  expect(columnsOf(bondsOf(edges)[1]!)).toBe('專案的「人員0」欄，專案的「人員1」欄')
+  expect(bondsOf(edgesOf('設備 借用*、借用 設備*、會議室 借用')).map(say)).toEqual(['設備和借用兩邊都有很多', '會議室有很多借用'])
   expect([neighborsOf('專案', edges), neighborsOf('人員', edges)]).toEqual([{ to: ['人員'], from: ['工作'] }, { to: [], from: ['專案'] }])
+})
+
+test('兩張表各有一欄挑對方，就是兩邊都有很多；繞一圈連回來的寫在表名下面，不拉線', () => {
+  const pair = edgesOf('專案 工作、專案 會議、工作 會議、會議 工作')
+  expect(bondsOf(pair).map(say)).toEqual(['專案有很多工作、會議', '工作和會議兩邊都有很多'])
+  check(draw(pair))
+  const ring = draw(edgesOf('甲 乙、乙 丙、丙 甲'))
+  expect([ring.wires.length, ring.spots.find((s) => s.name === '甲')!.note]).toEqual([2, '也連到丙'])
 })
 
 test('範本另外放；和正在用的表連在一起的就算正在用的，沒有連的再另外列', () => {

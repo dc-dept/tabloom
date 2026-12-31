@@ -12,29 +12,38 @@ export function linksOf(tables: Table[]): Edge[] {
     ? [{ from: t.name, to: f.linkTable, field: f.name, many: f.kind === 'links' }] : [])))
 }
 
-/** 一種關係：一筆 one 有很多筆 kids。both 是兩邊互有很多。整個畫面的關聯都從這一份寫出來。 */
-export interface Bond { one: string; both: boolean; kids: { name: string; fields: string[] }[] }
+/** 一種關係：一筆 one 有很多筆 kids。both 是兩邊都有很多。整個畫面的關聯都從這一份寫出來。 */
+export interface Bond { one: string; both: boolean; kids: { name: string; fields: Column[] }[] }
+/** 靠哪張表的哪一欄連起來。 */
+export interface Column { table: string; field: string }
 
-export const HAS = '有很多', MUTUAL = '互有很多'
+export const HAS = '有很多', MUTUAL = '兩邊都有很多'
 
 /** 所有關係只整理一次：圖、清單、表名下面那一行與左側清單都用它。連到自己的，kids 就是它自己。 */
 export function bondsOf(edges: Edge[]): Bond[] {
-  const bonds: Bond[] = []
+  const bonds: Bond[] = [], drawn = edges.filter((e) => e.from !== e.to), links = (n: string) => drawn.filter((e) => e.to === n).length
+  /** 兩張表各有一欄挑對方，兩邊的一筆就都有很多筆對方的。 */
+  const mutual = (e: Edge) => e.many || (e.from !== e.to && drawn.some((x) => !x.many && x.from === e.to && x.to === e.from))
   for (const e of edges) {
-    // 兩張表互相都能挑好幾筆的，只算一種。
-    const back = e.many && bonds.find((b) => b.both && b.one === e.from && b.kids.some((k) => k.name === e.to))
+    const both = mutual(e)
+    // 兩邊都有很多的只算一種，比較多表連到的那張放前面。
+    const back = both && (bonds.some((b) => b.both && b.one === e.from && b.kids.some((k) => k.name === e.to)) || (links(e.from) > links(e.to) && drawn.some((x) => mutual(x) && x.from === e.to && x.to === e.from)))
     const [one, kid] = back ? [e.from, e.to] : [e.to, e.from]
-    let bond = bonds.find((b) => b.one === one && b.both === e.many && isSelf(b) === (one === kid))
-    if (!bond) bonds.push(bond = { one, both: e.many, kids: [] })
+    let bond = bonds.find((b) => b.one === one && b.both === both && isSelf(b) === (one === kid))
+    if (!bond) bonds.push(bond = { one, both, kids: [] })
+    const column = { table: e.from, field: e.field }
     const same = bond.kids.find((k) => k.name === kid)
-    if (same) same.fields.push(e.field)
-    else bond.kids.push({ name: kid, fields: [e.field] })
+    if (same) same.fields.push(column)
+    else bond.kids.push({ name: kid, fields: [column] })
   }
   return bonds
 }
 
 /** 同一張表的一筆連到另一筆。 */
 export const isSelf = (b: Bond) => b.kids[0]?.name === b.one
+
+/** 靠哪些欄連起來：「專案的「客戶」欄」。欄名一樣的表寫在一起。 */
+export const columnsOf = (b: Bond) => { const all = b.kids.flatMap((k) => k.fields), names = [...new Set(all.map((c) => c.field))]; return names.map((f) => `${[...new Set(all.filter((c) => c.field === f).map((c) => c.table))].join('、')}的「${f}」欄`).join('，') }
 
 /** 一行說完一種關係。 */
 export const say = (b: Bond) => { const kids = isSelf(b) ? '同一張表的其他筆' : b.kids.map((k) => k.name).join('、'); return b.both ? `${b.one}和${kids}${MUTUAL}` : `${b.one}${HAS}${kids}` }
@@ -75,17 +84,17 @@ export function sortOut(names: string[], edges: Edge[]) {
   return { used: pick(linked.filter((g) => !sample(g))), samples: pick(linked.filter(sample)), alone: pick(groups.filter((g) => !linked.includes(g))) }
 }
 
-export const GRID = { box: 44, row: 60, channel: 100, narrow: 208, wide: 320, pad: 14, indent: 28, band: 26 }
+export const GRID = { box: 48, row: 64, channel: 100, /** 「兩邊都有很多」字比較長。 */ longer: 132, least: 108, wide: 320, pad: 14, indent: 28, band: 26 }
 
-export interface Spot { name: string; x: number; y: number; width: number; /** 畫不出線的關係，寫在表名下面。 */ note?: string }
-export interface Wire { one: string; both: boolean; kid: string; path: string; /** 箭頭指向「很多」的那一邊；互有很多時兩邊都有。 */ tips: string[] }
+export interface Spot { name: string; x: number; y: number; width: number; /** 寫在表名下面：連到自己的是哪一欄，或畫不出線的上一層。 */ note?: string }
+export interface Wire { one: string; both: boolean; kid: string; path: string; /** 箭頭指向「很多」的那一邊；兩邊都有很多時兩頭都有。 */ tips: string[] }
 export interface Word { one: string; both: boolean; text: string; x: number; y: number; /** 上面已經有一行字，寫在線的下面。 */ below?: boolean }
 export interface Frame { names: string[]; x: number; y: number; width: number; height: number }
 export interface RelationMap { spots: Spot[]; wires: Wire[]; words: Word[]; frames: Frame[]; width: number; height: number }
 
 const tip = (x: number, y: number, way: 1 | -1) => `M${x} ${y}l${-8 * way} -4v8z`
 
-interface Block { names: string[]; column: Map<string, number>; row: Map<string, number>; parent: Map<string, Bond>; roots: string[]; columns: number; rows: number }
+interface Block { names: string[]; /** 繞回前面的，拉線會看不懂，改寫在表名下面。 */ behind: Map<string, string[]>; column: Map<string, number>; row: Map<string, number>; parent: Map<string, Bond>; roots: string[]; columns: number; rows: number }
 
 /** 一群連在一起的表各在第幾欄、第幾排。 */
 function blockOf(names: string[], bonds: Bond[]): Block {
@@ -120,19 +129,22 @@ function blockOf(names: string[], bonds: Bond[]): Block {
       if (Math.max(...moved.values()) <= Math.max(...column.values())) { least.set(n, to); column = moved; break }
     }
   }
+  const behind = new Map<string, string[]>()
+  for (const b of bonds) for (const k of b.kids) if (column.get(k.name)! <= column.get(b.one)!) behind.set(k.name, [...behind.get(k.name) ?? [], b.one])
   const parent = new Map<string, Bond>()
   for (const n of names) for (const b of bonds.filter((x) => x.one === n)) for (const k of b.kids) if (!parent.has(k.name) && column.get(k.name) === column.get(n)! + 1 && forward.some(([a, x]) => a === n && x === k.name)) parent.set(k.name, b)
   const inner = (n: string) => bonds.filter((b) => b.one === n).flatMap((b) => b.kids.map((k) => k.name).filter((k) => parent.get(k) === b))
   const depth = (n: string): number => 1 + Math.max(0, ...inner(n).map(depth))
   const twice = (n: string) => bonds.filter((b) => b.kids.some((k) => k.name === n)).length > 1
+  const mutual = (n: string) => Number(!!parent.get(n)?.both)
   const shared = (n: string): number => Number(twice(n) || kidsOf(n).some(twice) || inner(n).some(shared))
 
   const row = new Map<string, number>(), free: number[] = []
   const place = (n: string, least: number): number => {
     const c = column.get(n)!
     let r = Math.max(least, free[c] ?? 0), last = r - 1
-    // 還有別人連過來的放最下面，線才不會交叉；接下去最多層的放最上面，主線是直的。
-    for (const [i, k] of inner(n).sort((a, b) => shared(a) - shared(b) || depth(b) - depth(a)).entries()) {
+    // 兩邊都有很多的、還有別人連過來的放最下面，線才不會交叉；接下去最多層的放最上面，主線是直的。
+    for (const [i, k] of inner(n).sort((a, b) => mutual(a) - mutual(b) || shared(a) - shared(b) || depth(b) - depth(a)).entries()) {
       last = place(k, last + 1)
       if (!i) r = last
     }
@@ -149,7 +161,7 @@ function blockOf(names: string[], bonds: Bond[]): Block {
   }
   const first = Math.min(...column.values())
   for (const n of names) column.set(n, column.get(n)! - first)
-  return { names, column, row, parent, roots, columns: Math.max(...column.values()) + 1, rows: Math.max(...row.values()) + 1 }
+  return { names, behind, column, row, parent, roots, columns: Math.max(...column.values()) + 1, rows: Math.max(...row.values()) + 1 }
 }
 
 /** 連在一起的算一群，大的在前，其他照原本的順序。 */
@@ -166,10 +178,11 @@ function groupsOf(names: string[], bonds: Bond[]) {
 
 /** names 是要畫的表，room 是圖有多寬。字的大小不變，放不下就往下排，不必縮放。 */
 export function mapOf(names: string[], all: Bond[], room: number): RelationMap {
-  const bonds = all.filter((b) => !isSelf(b)), selves = new Set(all.filter(isSelf).map((b) => b.one))
-  const { box, row: tall, channel, pad } = GRID
+  const bonds = all.filter((b) => !isSelf(b)), selfOf = (n: string) => all.filter((b) => isSelf(b) && b.one === n).flatMap((b) => b.kids[0]!.fields.map((c) => c.field))
+  const { box, row: tall, pad } = GRID, channel = bonds.some((b) => b.both && names.includes(b.one)) ? GRID.longer : GRID.channel
   const blocks = groupsOf(names, bonds).map((g) => { const own = bonds.filter((b) => g.includes(b.one)); return { bonds: own, ...blockOf(g, own) } })
-  const most = Math.max(1, Math.floor((room - 2 * pad + channel) / GRID.narrow)), fits = blocks.filter((b) => b.columns <= most)
+  // 手機一律往下排，同一頁不要有兩種畫法。
+  const most = room < 600 ? 1 : Math.max(1, Math.floor((room - 2 * pad + channel) / (channel + GRID.least))), fits = blocks.filter((b) => b.columns <= most)
   /** 一排一排放，同一排的上緣對齊；後面放得下的先補進來，右邊才不會空著。 */
   const shelve = (total: number) => {
     const waiting = [...fits], set: { block: (typeof fits)[number]; c: number; r: number }[] = []
@@ -191,20 +204,22 @@ export function mapOf(names: string[], all: Bond[], room: number): RelationMap {
   const pitch = Math.min(GRID.wide, Math.floor((room - 2 * pad + channel) / total)), width = pitch - channel
   const map: RelationMap = { spots: [], wires: [], words: [], frames: [], width: 0, height: 0 }
 
-  for (const { block, c, r } of set) draw(map, block, pad + c * pitch, pad + r, pitch, width)
+  for (const { block, c, r } of set) draw(map, block, pad + c * pitch, pad + r, pitch, width, channel)
   let bottom = high
   // 太多層、左右放不下的，改成往下一層一層縮排。
   for (const block of blocks.filter((b) => b.columns > most)) bottom = outline(map, block, pad, bottom + pad, Math.min(room - 2 * pad, 360)) + pad + 10
-  for (const s of map.spots) if (selves.has(s.name)) s.note = [s.note, '也連到自己'].filter(Boolean).join('，')
+  for (const s of map.spots) { const own = selfOf(s.name); if (own.length) s.note = [s.note, own.join('、')].filter(Boolean).join('，') }
   map.width = Math.max(0, ...map.frames.map((f) => f.x + f.width))
   map.height = Math.max(0, ...map.frames.map((f) => f.y + f.height))
   return map
 }
 
+const alsoTo = (names: string[]) => `也連到${[...new Set(names)].join('、')}`
+
 type Drawn = Block & { bonds: Bond[] }
 
-function draw(map: RelationMap, { names, column, row, parent, bonds, columns, rows }: Drawn, left: number, top: number, pitch: number, width: number) {
-  const { box, row: tall, channel, pad } = GRID
+function draw(map: RelationMap, { names, behind, column, row, parent, bonds, columns, rows }: Drawn, left: number, top: number, pitch: number, width: number, channel: number) {
+  const { box, row: tall, pad } = GRID
   const xOf = (n: string) => left + column.get(n)! * pitch, yOf = (n: string) => top + row.get(n)! * tall
   // 直線都走兩欄中間；同一段高度有好幾條時各走一道。
   const tracks: { from: number; to: number; track: number }[][] = Array.from({ length: columns + 1 }, () => [])
@@ -224,11 +239,11 @@ function draw(map: RelationMap, { names, column, row, parent, bonds, columns, ro
     return yOf(kid) + box / 2 + (above ? -1 : 1) * Math.min(18, n * 10)
   }
   const lanes = new Map<string, number>()
-  const plans = bonds.toSorted((a, b) => row.get(a.one)! - row.get(b.one)! || Number(a.both) - Number(b.both)).map((bond) => {
-    // 同一張表兩種關係都有時，「互有很多」往上走就從上面出來，往下走就從下面，兩種線不交叉。
+  const plans = bonds.toSorted((a, b) => row.get(a.one)! - row.get(b.one)! || Number(b.both) - Number(a.both)).map((bond) => {
+    // 同一張表兩種關係都有時，「兩邊都有很多」往上走就從上面出來，往下走就從下面，兩種線不交叉。
     const c = column.get(bond.one)!, other = bonds.find((b) => b !== bond && b.one === bond.one), both = bond.both ? bond : other?.both ? other : undefined
     const up = !!both && both.kids.every((k) => row.get(k.name)! < row.get(bond.one)!), start = yOf(bond.one) + box / 2 + (other && bond.both ? (up ? -8 : 10) : 0), below = !!other && bond.both !== up
-    const kids = bond.kids.map(({ name }) => {
+    const kids = bond.kids.filter(({ name }) => !behind.get(name)?.includes(bond.one)).map(({ name }) => {
       const end = door(name, bond), next = column.get(name) === c + 1
       if (next) return { name, end, next, lane: end }
       const n = lanes.get(`${row.get(name)}`) ?? 0
@@ -239,8 +254,9 @@ function draw(map: RelationMap, { names, column, row, parent, bonds, columns, ro
     return { bond, c, start, other, below, kids, track: take(c + 1, Math.min(...ys), Math.max(...ys)) }
   })
   const far = plans.map((p) => p.kids.map((k) => (k.next ? 0 : take(column.get(k.name)!, k.lane, k.end))))
-  const xs = (c: number, track: number) => { const n = Math.max(...tracks[c]!.map((t) => t.track), 0) + 1; return left + c * pitch - channel + 64 + track * Math.min(8, 24 / n) }
+  const xs = (c: number, track: number) => { const n = Math.max(...tracks[c]!.map((t) => t.track), 0) + 1; return left + c * pitch - channel + (channel - 36) + track * Math.min(8, 24 / n) }
   for (const [i, { bond, c, start, other, below, kids, track }] of plans.entries()) {
+    if (!kids.length) continue
     const x = left + c * pitch + width, turn = xs(c + 1, track)
     map.words.push({ one: bond.one, both: bond.both, text: bond.both ? MUTUAL : HAS, x: x + (bond.both && !other ? 11 : 6), y: start, below })
     for (const [j, k] of kids.entries()) {
@@ -248,7 +264,7 @@ function draw(map: RelationMap, { names, column, row, parent, bonds, columns, ro
       map.wires.push({ one: bond.one, both: bond.both, kid: k.name, path, tips: [tip(xOf(k.name), k.end, 1), ...(bond.both ? [tip(x, start, -1)] : [])] })
     }
   }
-  for (const n of names) map.spots.push({ name: n, x: xOf(n), y: yOf(n), width })
+  for (const n of names) map.spots.push({ name: n, x: xOf(n), y: yOf(n), width, ...(behind.has(n) ? { note: alsoTo(behind.get(n)!) } : {}) })
   map.frames.push({ names, x: left - pad, y: top - pad, width: columns * pitch - channel + 2 * pad, height: rows * tall - (tall - box) + 2 * pad })
 }
 
@@ -259,7 +275,7 @@ function outline(map: RelationMap, { names, parent, bonds, roots }: Drawn, left:
   const visit = (n: string, level: number) => {
     const x = left + level * indent, own = y
     const also = bonds.filter((b) => b !== parent.get(n) && b.kids.some((k) => k.name === n)).map((b) => b.one)
-    map.spots.push({ name: n, x, y, width: width - level * indent, ...(also.length ? { note: `也連到${also.join('、')}` } : {}) })
+    map.spots.push({ name: n, x, y, width: width - level * indent, ...(also.length ? { note: alsoTo(also) } : {}) })
     y += box
     for (const b of bonds.filter((x) => x.one === n)) {
       const kids = b.kids.filter((k) => parent.get(k.name) === b)
