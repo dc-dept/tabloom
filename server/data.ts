@@ -538,7 +538,7 @@ export const tellInput = (lenient = false) => ({ type: 'object', additionalPrope
   } } },
 } })
 
-const WAITS = '本人要求每次確認、一小時內累計太多筆、有寫 doubt 或內容看起來不對時，會先請本人在 tabloom 確認：state 是 waiting 表示還沒寫入，請把 link 給他。'
+const WAITS = '每次都先請本人在 tabloom 確認才寫入：state 是 waiting 表示還沒寫入，請把 link 給他。'
 export interface Tool { name: string; title: string; description: string; inputSchema: object; accepts?: object; needs?: 'write' | 'create' | 'history' | 'tell'; run: (c: Caller, args: never) => Promise<object> }
 export const TOOLS: Tool[] = [
   { name: 'list_tables', title: '有哪些表格與欄位', description: '列出可以查的表格、每個欄位的意思、類型與選項；sets 是平常寫在同一格的幾欄，rules 是這張表的標準，例如什麼叫「超過規格」。不知道有哪些資料、該用哪張表或欄位叫什麼時使用，查詢與修改前先看一次；不會改資料。沒有參數。' + PARTLY,

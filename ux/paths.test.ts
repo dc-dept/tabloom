@@ -1547,7 +1547,7 @@ let browser: Browser
 beforeAll(async () => { browser = await launch() }, 60_000)
 afterAll(() => browser?.close())
 
-test('AI 改資料時，開著的表自己更新並能復原；等確認的在表格上方與「要處理的」都看得到', { timeout: 40_000 }, async () => {
+test('AI 改資料一筆也先等確認；等確認的在表格上方與「要處理的」都看得到', { timeout: 40_000 }, async () => {
   const world = await newWorld()
   const { token } = await world.call('POST', '/my-keys', { name: '我的助理', tables: ['客戶', '專案'], write: true, create: true, days: 30 })
   const page = await world.open(browser)
@@ -1556,13 +1556,15 @@ test('AI 改資料時，開著的表自己更新並能復原；等確認的在�
     page.setDefaultTimeout(12_000)
     await page.locator('.sidebar').getByText('客戶', { exact: true }).click()
     await page.getByText('共 4 筆').waitFor()
+    // 只有兩筆也先等本人看過，還沒有寫進去。
     await add(2, '新的')
-    await page.getByText('「我的助理」剛新增了 2 筆').waitFor()
-    await page.getByText('共 6 筆').waitFor()
-    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-ai-live.png` })
-    await page.locator('.toast').getByRole('button', { name: '復原' }).click()
-    await page.getByText('已復原「我的助理」剛才的新增').waitFor()
+    await page.locator('.tip').getByText('等你確認：「我的助理」想在「客戶」新增 2 筆').waitFor()
     await page.getByText('共 4 筆').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-ai-live.png` })
+    await page.locator('.tip').getByRole('button', { name: '看過再決定' }).click()
+    await page.getByRole('button', { name: '新增這 2 筆' }).click()
+    await page.getByText('已寫入 2 筆').waitFor()
+    await page.getByText('共 6 筆').waitFor()
     await add(21, '很多')
     await page.locator('.tip').getByText('等你確認：「我的助理」想在「客戶」新增 21 筆').waitFor()
     await page.getByRole('button', { name: '要處理的' }).click()
@@ -1571,11 +1573,11 @@ test('AI 改資料時，開著的表自己更新並能復原；等確認的在�
     await page.locator('.todo-line').getByRole('button', { name: '看過再決定' }).click()
     await page.getByRole('button', { name: '新增這 21 筆' }).click()
     await page.getByText('已寫入 21 筆').waitFor()
-    await page.getByText('共 25 筆').waitFor()
+    await page.getByText('共 27 筆').waitFor()
     // 「最近改了什麼」把同一次新增的放在一起，點名稱就打開那一筆。
     await page.getByRole('button', { name: '表格選項' }).click()
     await page.getByText('最近改了什麼', { exact: true }).click()
-    const added = page.locator('.recent li').filter({ hasText: '新增了 21 筆' })
+    const added = page.locator('.recent li').filter({ hasText: '新增了 23 筆' })
     await added.getByText('透過「我的助理」').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-ai-recent.png` })
     await added.getByRole('button', { name: '列出全部' }).click()

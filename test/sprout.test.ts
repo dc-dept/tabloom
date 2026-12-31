@@ -96,6 +96,8 @@ test('程式一直送、同時送很多個、用 AI 的金鑰改，都不會變�
   wait()
   const res = await raw('POST', '/api/v1/tables/設備/rows', '', { rows: [{ values: [{ field: '品名', value: 'AI 加的' }] }] }, { authorization: `Bearer ${key.token}`, 'x-time-zone': 'Asia/Taipei' })
   expect(res.statusCode, res.body).toBe(200)
+  const { waiting: [change] } = await ok('GET', `/api/databases/${db}/ai-changes`, amy)
+  await ok('POST', `/api/databases/${db}/ai-changes/${change.id}/accept`, amy, {})
   const { total } = await ok('POST', at('/query'), amy, { match: 'all', filters: [], sorts: [], search: 'AI 加的', limit: 10, offset: 0 })
   expect(total).toBe(1)
   // 只多了「第一次搜尋」，沒有算成整理資料。

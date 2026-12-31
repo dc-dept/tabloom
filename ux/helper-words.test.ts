@@ -17,9 +17,14 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：AI 建的新表�
     const [db] = await (await fetch('/api/databases')).json()
     const post = async (path: string, body: object) => (await fetch(`/api/databases/${db.id}/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json()
     await post(`tables/${encodeURIComponent('設備清單')}/changes`, { update: [{ id: row, values: { 地點: '三樓' } }] })
-    return (await post('my-keys', { name: '小幫手', tables: ['設備清單'], write: true, create: false, confirm: false, days: 30 })).token as string
+    return (await post('my-keys', { name: '小幫手', tables: ['設備清單'], write: true, create: false, days: 30 })).token as string
   }, byHand)
   await world.call('PATCH', '/tables/設備清單/rows', { rows: [{ id: byAi, values: [{ field: '地點', value: '二樓' }] }] }, token)
+  await mate.evaluate(async () => {
+    const [db] = await (await fetch('/api/databases')).json(), at = `/api/databases/${db.id}/ai-changes`
+    const { waiting: [change] } = await (await fetch(at)).json()
+    await fetch(`${at}/${change.id}/accept`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+  })
 
   const page = await world.open(browser, { phone })
   page.setDefaultTimeout(5000)
