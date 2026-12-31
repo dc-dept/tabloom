@@ -549,7 +549,7 @@ export const CHECK_EVERY: Record<number, string> = { 7: '每週', 30: '每個月
 /** 很少改的表，不用請人確認；存成一百年。 */
 export const NEVER = 36_500
 /** 表名旁邊的一句：誰負責、最後一次修改的時間（看不到全部的人沒有）；outside 是還有其他程式直接寫入，那些不算在內。 */
-export interface Care { who: string; mine: boolean; at: string | null; outside: boolean; /** 原本負責的人離開了，先由管理者顧著；nobody 是連管理者的帳號都停用了。 */ left?: 'keeper' | 'nobody' }
+export interface Care { /** 是哪支程式建的、誰開的金鑰。 */ made?: { program: string; by: string }; who: string; mine: boolean; at: string | null; outside: boolean; /** 原本負責的人離開了，先由管理者顧著；nobody 是連管理者的帳號都停用了。 */ left?: 'keeper' | 'nobody' }
 /** 以前常常在改、現在停下來的表格：幾天沒有人改了，之後適合多久確認一次。 */
 export interface Quiet { table: string; days: number; every: number }
 /** 放了一陣子、還沒變成正式的草稿。mine 是由我負責；again 是問過又沒有動，也讓管理者決定。who 是負責的人。 */
