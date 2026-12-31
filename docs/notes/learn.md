@@ -9,6 +9,9 @@
   - 得到陽光：只算畫面上的操作（`history.ts` 的 `saved`，有 `via` 的不算），同一筆、同一位同事一天一次，每種一天有上限，由一句 SQL 一起判斷；太快或間隔都一樣的由 `byHand` 略過。新增方法時，要以「別人用到了」或「不同的一天」為準，不要數次數。照人的節奏慢慢送、當天又不超過上限的程式分不出來，最多只等於一個認真用的人。
   - 有來的日子（`VISIT`）從 `sunshine` 的 `care`、`look` 現算，不另外記；累計就好，不顯示連續幾天。
   - 分享（`share`）看權限紀錄裡是誰直接加他進來的，他打開表格才算，每位同事一輩子一次。不要改成照人數或權限大小給，免得有人為了獎勵把資料開給不該看的人。那一天不再算 `used`。
+  - 帳目（`tabloom.sunshine_ledger`）：花掉的、同事送的謝謝，以及只算一次、`sunshine` 沒有日期的收入。長大看累計（`total`），收到的謝謝只加餘額，也不能再送出去，所以互相送沒有好處。收支（`months`）從現在的餘額往回推，更早沒有日期的都算在以前。可以謝的人由 `#friends` 決定，只看得到部分資料的人只列負責人。
+  - 提的意見做好了，呼叫 `sprouts.wished(誰, 哪一件)`，重複呼叫不會多給。
+  - 團隊任務完成了，呼叫 `sprouts.teamed(一起完成的人, 哪一個任務)`：只讓 `feats.teams` 加一，不給陽光。代號不要和意見的重複。
   - 只給本人看，不做排名，也不放進管理員的畫面。「上次來之後有同事看過」只說級距，也不寫帶來幾點，因為一位 3 點，寫出點數就等於說出人數。`tabloom.sunshine` 不寫是哪一筆，收起來的人不記錄。
 - 做完一件事時牠會出來（`Joy.tsx` 的 `useSprout` 與 `Joy`，用在 `Todo.tsx` 與 `Practice.tsx`）：收起來的人自動不出現；不佔位置、不擋按鈕，幾秒就離開；填表的畫面不放。「這是對的」也會出來，不只獎勵有改的。陽光只寫伺服器真的記到的，接著改得太快時只有笑、沒有數字。
 - 測試區（`server/learn/playground.ts`、`Playground.tsx`，說明在 README）：`PLAYGROUND_URL` 和 `TABLOOM_URL` 一模一樣、而且 `TRIAL=true` 才啟用（`config.ts` 的 `isPlayground`；也可以只寫路徑，給不准寫自己網址的平台用），不要改成看 `TRIAL` 就開：已經有人在用的試用站也是 `TRIAL`。`PLAYGROUND_DAILY=false` 時不每天重建，只有管理員按了才重建。`PLAYGROUND_RENEW` 是由部署設定重建一次（`renew`）：看 `tabloom.events` 裡最近一次加入或重建的時間，所以重新啟動不會重做，全新的站也不會動。登入的人在讀取資料庫清單時自動加入（`join`）。重建時先在 `tabloom_next_…` 這個 schema 用一般的 API 建好，再由 `databases.ts` 的 `swapNext` 一次換上；原本的表格搬到 `tabloom_before_…`，變成負責人的另一個資料庫，只留一份。設定資料庫裡有 `database_id` 的表預設都清掉，新增的表如果要留著或跟著表格走，加進 `KEPT` 或 `CARRIED`。什麼時候重建過記在 `tabloom.events`（`play`、`reset`）。

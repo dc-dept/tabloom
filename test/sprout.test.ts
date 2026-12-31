@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest'
 import type { DatabaseContents } from '../shared/types.ts'
-import { GAINS, has, isGlory, QUESTS, SETS, SKINS, STAGES, stageOf, TRIED, VISIT, visited, worth, type Sprout } from '../shared/learn/sprout.ts'
+import { GAINS, has, IDEA, isGlory, QUESTS, SETS, SKINS, STAGES, stageOf, TRIED, VISIT, visited, worth, type Sprout } from '../shared/learn/sprout.ts'
 import { TASKS } from '../shared/platform/usage.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
@@ -41,7 +41,7 @@ beforeAll(async () => {
   amy = await signUp((await ok('POST', `/api/databases/${db}/members`, owner, { email: 'amy@example.com', access: 'edit' })).token)
   ben = await signUp((await ok('POST', `/api/databases/${db}/members`, owner, { email: 'ben@example.com', access: 'view' })).token)
 })
-beforeEach(async () => { for (const who of [owner, amy, ben]) await sprout(who); await pool.query('delete from tabloom.sunshine; delete from tabloom.sprouts'); vi.setSystemTime(Date.now() + 86_400_000) })
+beforeEach(async () => { for (const who of [owner, amy, ben]) await sprout(who); await pool.query('delete from tabloom.sunshine; delete from tabloom.sunshine_ledger; delete from tabloom.sprouts'); vi.setSystemTime(Date.now() + 86_400_000) })
 afterAll(async () => {
   const { rows } = await pool.query<{ username: string }>('select username from tabloom.members where access is not null')
   await tabloom.app.close()
@@ -57,7 +57,7 @@ test('每個造型都有圖，任務都有獎品，功能的代號都認得', ()
   for (const set of Object.keys(SETS)) {
     const all = SKINS.filter((k) => k.set === set), prize = SKINS.filter((k) => k.prize === set)
     expect([all.length, prize.length]).toEqual([12, 1])
-    const feats = { tours: 0, tries: 0, weeks: 0, days: 0, best: 0, helps: 0, shares: 0 }, owned = all.map((k) => k.id)
+    const feats = { tours: 0, tries: 0, weeks: 0, days: 0, best: 0, helps: 0, shares: 0, ideas: 0, teams: 0 }, owned = all.map((k) => k.id)
     expect([has({ owned, feats }, prize[0]!), has({ owned: owned.slice(1), feats }, prize[0]!)]).toEqual([true, false])
   }
   expect(TRIED.filter((t) => !(t in TASKS) && !['confirm', 'search'].includes(t))).toEqual([])
@@ -189,6 +189,56 @@ test('換造型：陽光不夠、已經有、任務才有的都不能換；同�
   // 任務完成就能戴。
   await pool.query(`insert into tabloom.sunshine select id, '2020-02-01', 'used', 5, '{}' from tabloom.users where email = 'amy@example.com'`)
   expect((await wear({ hat: 'hat-crown' })).json().worn).toEqual({ hat: 'hat-crown' })
+})
+
+test('謝謝同事：同一位一個月一次，收到的能花不能再送，也不算長大', async () => {
+  const id = async (who: string) => (await ok('GET', '/api/me', who)).me.id as string
+  const [me, him, boss] = [await id(amy), await id(ben), await id(owner)]
+  const thank = (who: string, to: string) => raw('POST', '/api/sprout/thanks', who, { to, why: 'found' })
+  expect((await thank(amy, him)).json().error).toContain('不夠')
+  await give('amy@example.com', 20)
+  const both = await Promise.all([thank(amy, him), thank(amy, him)])
+  expect(both.map((r) => r.statusCode).sort()).toEqual([200, 409])
+  expect((await thank(amy, me)).statusCode).toBe(404)
+  expect(await sprout(amy)).toMatchObject({ total: 20, left: 15 })
+  expect(await sprout(ben)).toMatchObject({ total: 0, left: 5, thanked: 1 })
+  // 收到的不能再送出去。
+  expect((await thank(ben, boss)).statusCode).toBe(400)
+  const page = await ok('GET', '/api/sprout/thanks', ben)
+  expect(page.got).toMatchObject([{ by: 'amy@example.com', why: 'found' }])
+  expect((await ok('GET', '/api/sprout/thanks', amy))).toMatchObject({ times: 4, got: [] })
+  // 收起來的人照樣收得到，送的人看不出來。
+  await ok('PUT', '/api/sprout/off', owner, { off: true })
+  expect((await thank(amy, boss)).statusCode).toBe(200)
+  await ok('PUT', '/api/sprout/off', owner, { off: false })
+  expect((await sprout(owner)).left).toBe(5)
+})
+
+test('收支：每個月的收入、支出與剩下對得起來，沒有日期的算在更早以前', async () => {
+  await give('amy@example.com', 50)
+  await add(amy, '計算機'); await ok('PUT', '/api/me/toured', amy, { chapter: 'look' })
+  await ok('POST', '/api/sprout/skins', amy, { skin: 'hat-straw' })
+  await pool.query(`insert into tabloom.sunshine select id, current_date - 400, 'used', 12, '{}' from tabloom.users where email = 'amy@example.com'`)
+  const months = await ok('GET', '/api/sprout/months', amy), now = months.at(-1), { left } = await sprout(amy)
+  expect(months).toHaveLength(6)
+  expect(now).toMatchObject({ gains: { care: GAINS.care.each, first: VISIT.first, tour: GAINS.tour.each }, spent: { skin: 30, thanks: 0 }, end: left })
+  expect(months.at(-2).end).toBe(left - GAINS.care.each - VISIT.first - GAINS.tour.each + 30)
+})
+
+test('提的意見做好了：同一件只給一次，得到限定造型', async () => {
+  const { id } = (await ok('GET', '/api/me', ben)).me
+  await tabloom.sprouts.wished([id, id], 'idea:1'); await tabloom.sprouts.wished([id], 'idea:1')
+  const now = await sprout(ben)
+  expect(now).toMatchObject({ total: IDEA, left: IDEA, feats: { ideas: 1 } })
+  expect(has(now, SKINS.find((k) => k.id === 'hat-idea')!)).toBe(true)
+  await tabloom.sprouts.wished([id], 'idea:2')
+  expect((await ok('GET', '/api/sprout/months', ben)).at(-1).gains.idea).toBe(IDEA * 2)
+})
+
+test('團隊任務完成了：每一位記一次，不給陽光', async () => {
+  const { id } = (await ok('GET', '/api/me', ben)).me
+  await tabloom.sprouts.teamed([id, id], 'team:1'); await tabloom.sprouts.teamed([id], 'team:1')
+  expect(await sprout(ben)).toMatchObject({ total: 0, left: 0, feats: { teams: 1 } })
 })
 
 test('走完一章導覽算一次，重看不會變多，跳過不算', async () => {

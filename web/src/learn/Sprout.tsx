@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { GAINS, has, isGlory, isNew, isOut, QUESTS, SETS, SKINS, SLOTS, STAGES, stageOf, VISIT, type SetId, type Skin, type Slot, type Sprout } from '../../../shared/learn/sprout.ts'
+import { GAINS, has, IDEA, isGlory, isNew, INCOME, isOut, QUESTS, REASONS, SETS, SKINS, SLOTS, SPENDING, STAGES, stageOf, THANKS, VISIT, type Month, type Reason, type SetId, type Skin, type Slot, type Sprout, type ThanksPage } from '../../../shared/learn/sprout.ts'
 import { account } from '../api.ts'
 import { SproutArt } from './SproutArt.tsx'
 import { Dialog, Hint } from '../ui/ui.tsx'
@@ -18,17 +18,60 @@ export function SproutCard({ onOpen }: { onOpen: () => void }) {
     return () => { live = false; removeEventListener(CHANGED, again) }
   }, [])
   if (!sprout || sprout.off) return null
-  const { left, today, total, worn } = sprout
+  const { left, today, total, worn, thanked } = sprout
   return (
-    <button className="sprout-card" title="你的絨絨獸：看任務、換造型" aria-label={`我的絨絨獸，陽光 ${left} 點${today ? `，今天多了 ${today} 點` : ''}`} onClick={onOpen}>
-      <SproutArt worn={worn} stage={stageOf(total)} />
+    <button className="sprout-card" title="你的絨絨獸：看任務、換造型" aria-label={`我的絨絨獸，陽光 ${left} 點${today ? `，今天多了 ${today} 點` : ''}${thanked ? '，有同事謝謝你' : ''}`} onClick={onOpen}>
+      <SproutArt worn={worn} stage={stageOf(total)} mood={thanked ? 'happy' : 'calm'} />
       <span>陽光 {left.toLocaleString()}{today > 0 && <b> +{today}</b>}</span>
     </button>
   )
 }
 
 const today = () => new Intl.DateTimeFormat('en-CA').format(new Date())
-const PAGES = { skins: '造型', book: '圖鑑', grow: '長大', quests: '任務', gains: '得到陽光' }
+const PAGES = { skins: '造型', book: '圖鑑', grow: '長大', quests: '任務', thanks: '謝謝', gains: '陽光' }
+
+/** 謝謝同事：挑一位、挑原因；下面是收到的。 */
+function Thanks({ busy, onThank }: { busy: boolean; onThank: (to: string, why: Reason) => void }) {
+  const [page, setPage] = useState<ThanksPage | null>(null)
+  const [to, setTo] = useState('')
+  const [why, setWhy] = useState<Reason>('found')
+  const [error, setError] = useState('')
+  useEffect(() => { account.sproutThanks().then(setPage, (e: Error) => setError(e.message)) }, [])
+  if (!page) return error ? <p className="error" role="alert">{error}</p> : null
+  const { people, times, got } = page
+  return (
+    <div className="sprout-thanks">
+      {!people.length ? <Hint>還沒有一起用資料庫的同事。</Hint> : !times ? <Hint>這個月的 {THANKS.month} 次都送出去了，下個月再謝。</Hint> : <form onSubmit={(e) => { e.preventDefault(); onThank(to, why) }}>
+        <label>謝謝誰<select value={to} required onChange={(e) => setTo(e.target.value)}><option value="">選一位同事</option>{people.map((p) => <option key={p.id} value={p.id} disabled={p.once}>{p.email}{p.once ? '（這個月謝過了）' : ''}</option>)}</select></label>
+        <div className="segments" role="group" aria-label="為了什麼">{(Object.keys(REASONS) as Reason[]).map((r) => <button key={r} type="button" aria-pressed={r === why} onClick={() => setWhy(r)}>{REASONS[r]}</button>)}</div>
+        <div className="actions"><Hint>這個月還能謝 {times} 次。只有他看得到是你送的；收到的可以換造型，不能再送出去。</Hint><button className="primary" disabled={busy || !to}>送 {THANKS.each} 點陽光</button></div>
+      </form>}
+      <h3>收到的謝謝</h3>
+      {got.length ? <ul>{got.map((g, i) => <li key={i}><b>{g.by ?? '已經離開的同事'}</b><span>{REASONS[g.why]}</span><span className="hint">{g.day.slice(5).replace('-', '/')}</span></li>)}</ul> : <p className="hint">還沒有。</p>}
+    </div>
+  )
+}
+
+/** 收支：這個月與上個月並排，加上六個月的收入。 */
+function Months() {
+  const [months, setMonths] = useState<Month[] | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => { account.sproutMonths().then(setMonths, (e: Error) => setError(e.message)) }, [])
+  if (!months) return error ? <p className="error" role="alert">{error}</p> : null
+  const now = months.at(-1)!, last = months.at(-2)!, name = (m: Month) => `${Number(m.month.slice(5))} 月`
+  const sum = (x: object) => Object.values(x).reduce((a: number, b: number) => a + b, 0), most = Math.max(1, ...months.map((m) => sum(m.gains)))
+  const rows = <K extends string>(names: Record<K, string>, of: (m: Month) => Partial<Record<K, number>>, sign: string) => (Object.keys(names) as K[]).filter((k) => of(now)[k] || of(last)[k])
+    .map((k) => <tr key={k}><th scope="row">{names[k]}</th>{[now, last].map((m) => <td key={m.month}>{of(m)[k] ? sign : ''}{(of(m)[k] ?? 0).toLocaleString()}</td>)}</tr>)
+  return (
+    <div className="sprout-months">
+      <h3>{name(now)}得到 {sum(now.gains).toLocaleString()} 點</h3>
+      <ol aria-label="每個月得到的陽光">{months.map((m) => <li key={m.month}><span>{sum(m.gains).toLocaleString()}</span><i style={{ height: `${(sum(m.gains) / most) * 72}px` }} data-now={m === now || undefined} /><span className="hint">{name(m)}</span></li>)}</ol>
+      <table><thead><tr><th scope="col">收支</th><th scope="col">{name(now)}</th><th scope="col">{name(last)}</th></tr></thead>
+        <tbody>{rows(INCOME, (m) => m.gains, '+')}{rows(SPENDING, (m) => m.spent, '−')}</tbody>
+        <tfoot><tr><th scope="row">剩下</th>{[now, last].map((m) => <td key={m.month}>{m.end.toLocaleString()}</td>)}</tr></tfoot></table>
+    </div>
+  )
+}
 
 export function SproutDialog({ onClose }: { onClose: () => void }) {
   const [sprout, setSprout] = useState<Sprout | null>(null)
@@ -51,7 +94,7 @@ export function SproutDialog({ onClose }: { onClose: () => void }) {
       </Dialog>
     )
   }
-  const { total, left, today: gained, visits, seen, worn, feats } = sprout, day = today()
+  const { total, left, today: gained, visits, seen, thanked, worn, feats } = sprout, day = today()
   /** 這一輪來了幾天；剛滿的那天還看得到全滿。 */
   const came = visits && gained >= VISIT.first + VISIT.more && visits % VISIT.days === 0 ? VISIT.days : visits % VISIT.days
   const stage = stageOf(total), now = STAGES[stage]!, next = STAGES[stage + 1]
@@ -81,6 +124,7 @@ export function SproutDialog({ onClose }: { onClose: () => void }) {
             <p className="hint">{now.name}，再 {(next.from - total).toLocaleString()} 點就{next.name}</p>
           </> : <p className="hint">{now.name}，已經長到最大了</p>}
           {!trying && <p className="sprout-days hint"><i aria-hidden>{Array.from({ length: VISIT.days }, (_, i) => <span key={i} data-on={i < came || undefined} />)}</i>{came === VISIT.days ? `滿 ${VISIT.days} 天，多了 ${VISIT.more} 點` : `再來 ${VISIT.days - came} 天多 ${VISIT.more} 點`}</p>}
+          {!trying && thanked > 0 && <button className="link" onClick={() => setPage('thanks')}>有同事謝謝你</button>}
           {!trying && seen !== null && <p>上次來之後，有{seen ? ` ${seen} 位以上的` : ''}同事看了你整理的資料</p>}
           {trying && (
             <div className="sprout-buy" role="status">
@@ -110,8 +154,11 @@ export function SproutDialog({ onClose }: { onClose: () => void }) {
             const at = Math.min(feats[q.of], q.goal), gift = SKINS.find((k) => k.quest === q.id)!
             return <li key={q.id} data-done={at >= q.goal || undefined}><SproutArt worn={{ [gift.slot]: gift.id }} stage={2} /><div><b>{q.name}</b><span>{q.text}</span><progress max={q.goal} value={at} aria-label={`「${q.name}」的進度`} /><span className="hint">{at >= q.goal ? `完成了，得到「${gift.name}」` : `${at} / ${q.goal}，完成得到「${gift.name}」`}</span></div></li>
           })}</ul>}
+          {page === 'thanks' && <Thanks key={left} busy={busy} onThank={(to, why) => act(account.thank(to, why))} />}
           {page === 'gains' && <>
-            <ul className="sprout-gains"><li><b>+{VISIT.first}</b><div>當天做的第一件事<span className="hint">改一筆、查一張表都算；每來滿 {VISIT.days} 天再多 {VISIT.more} 點，不必連續</span></div></li>{Object.values(GAINS).map((g) => <li key={g.text}><b>+{g.each}</b><div>{g.text}<span className="hint">{g.how}</span></div></li>)}</ul>
+            <Months key={left} />
+            <h3>怎麼得到</h3>
+            <ul className="sprout-gains"><li><b>+{VISIT.first}</b><div>當天做的第一件事<span className="hint">改一筆、查一張表都算；每來滿 {VISIT.days} 天再多 {VISIT.more} 點，不必連續</span></div></li><li><b>+{IDEA}</b><div>你提的意見做好了<span className="hint">每一件算一次</span></div></li>{Object.values(GAINS).map((g) => <li key={g.text}><b>+{g.each}</b><div>{g.text}<span className="hint">{g.how}</span></div></li>)}</ul>
             <Hint>用程式或 AI 送出的不算。每一種一天都有上限，一直重複按不會比較多。照固定間隔送出、快得不像人在操作的，也不算。</Hint>
           </>}
         </div>
