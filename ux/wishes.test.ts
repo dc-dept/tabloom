@@ -49,8 +49,12 @@ for (const [size, viewport] of [['電腦', { width: 1200, height: 760 }], ['手�
     await page.goto(`http://${HOST}:${(tabloom.app.server.address() as AddressInfo).port}/?ticket=t#feedback`)
     const dialog = page.locator('dialog[open]')
     await dialog.getByRole('textbox', { name: /哪裡不好用/ }).waitFor()
-    // 打開就能直接打字。
-    await page.keyboard.type('標題太長看不到後面')
+    // 打開就能直接打字，不必等圖截好。
+    if (size === '電腦') await page.keyboard.type('標題太長看不到後面')
+    // 畫面可能有資料，只留在 tabloom；不附圖的才放過去。
+    await dialog.getByText('不會放到「點子箱」').waitFor()
+    await dialog.getByRole('button', { name: '不附這張圖' }).click()
+    if (size === '手機') await dialog.getByRole('textbox', { name: /哪裡不好用/ }).fill('標題太長看不到後面')
     const line = (await dialog.locator('.feedback-context').textContent())!
     expect(line).toMatch(/tabloom \d{4}-\d\d-\d\d/)
     await dialog.getByText('會先放到「點子箱」').waitFor()

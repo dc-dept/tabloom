@@ -662,7 +662,7 @@ const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
   'PUT /api/registry/policy': ['admin', { idle: 180, readonly: 30, archived: 90, table: 180, notice: 30, drill: 180 }],
   'GET /api/sprout': ['me'], 'POST /api/sprout/skins': ['me', { skin: 'x' }], 'PUT /api/sprout/worn': ['me', {}], 'PUT /api/sprout/off': ['me', { off: true }],
   'POST /api/usage': ['me', { items: [] }], 'GET /api/usage': ['admin'], 'GET /api/host': ['admin'], 'POST /api/feedback': ['me', { text: 'x', screen: 'x', named: false }], 'GET /api/feedback': ['me'], 'GET /api/feedback/pool': ['me'], 'POST /api/feedback/seen': ['me'], 'GET /api/feedback/:id/shots/:n': ['me'],
-  'GET /api/feedback/inbox': ['admin'], 'POST /api/feedback/answer': ['admin', { ids: ['1'], state: 'done', reply: '' }], 'POST /api/feedback/keys': ['admin', { name: 'x' }], 'DELETE /api/feedback/keys/:id': ['admin'],
+  'GET /api/feedback/inbox': ['admin'], 'POST /api/feedback/answer': ['admin', { ids: ['1'], state: 'done', reply: '' }], 'POST /api/feedback/sort': ['admin', { ids: ['1'], kind: 'polish' }], 'POST /api/feedback/:id/solved': ['me', { solved: true, more: '' }], 'POST /api/feedback/keys': ['admin', { name: 'x' }], 'DELETE /api/feedback/keys/:id': ['admin'],
   'POST /api/v1/feedback': ['key', { text: 'x' }], 'GET /api/v1/feedback/:id': ['key'],
   'GET /api/orders/mine': ['me'], 'POST /api/orders': ['me', { dept: 'x', name: 'x', purpose: 'x', secrecy: null }], 'DELETE /api/orders/:id': ['me'],
   // 找同事：系統管理員，或管理某個資料庫的人（這裡試的人都沒有管理）；names 只答和自己同一個資料庫的，在 people.test.ts。

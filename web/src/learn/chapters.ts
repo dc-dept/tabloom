@@ -145,7 +145,7 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
     { go: 'list', open: [...ACCOUNT, `${ITEM}我的 AI`], at: DIALOG, title: '讓我的 AI 幫忙', text: SAME_ACCESS ? '它看得到的和你一樣，只能查；不要用時在這裡關掉。' : '選它能查、能改哪些表格，不會超過你自己的權限。' },
     owner && { go: 'list', open: [...DATABASE, `${ITEM}給其他程式或 AI 使用`], at: DIALOG, title: '給公司的系統或報表工具', text: '建立一把金鑰，隨時可以更換或刪除。' },
     { go: 'list', open: [...ACCOUNT, `${ITEM}顯示方式`], at: DIALOG, title: '字太小、畫面太亮', text: '只改你自己看到的畫面。' },
-    { go: 'list', open: [...ACCOUNT, `${ITEM}給意見`], at: DIALOG, title: '哪裡不好用，告訴我們', text: '寫一句話就好，也能附截圖。' },
+    { go: 'list', open: [...ACCOUNT, `${ITEM}給意見`], at: DIALOG, title: '哪裡不好用，告訴我們', text: '剛才的畫面已經截好，圈起來寫一句就好。' },
     canCreate && { go: 'home', at: ['.home .practice-entry'], title: '想自己試，就動手練習', text: '用假資料一關一關做，做對了自動打勾。' },
   ],
 

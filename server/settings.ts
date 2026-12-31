@@ -684,6 +684,8 @@ export async function ensureSettings(db: Db) {
       add column if not exists state text not null default 'new' check (state in ('new', 'planned', 'done', 'declined')),
       add column if not exists reply text, add column if not exists replied_at timestamptz, add column if not exists seen_at timestamptz,
       add column if not exists key_id bigint references tabloom.feedback_keys on delete set null, add column if not exists source text, add column if not exists reporter text;
+    -- kind 是管理員分的類；fixed_in 是哪一版改好的；solved 是提的人說解決了沒。
+    alter table tabloom.feedback add column if not exists kind text check (kind in ('change', 'polish')), add column if not exists fixed_in text, add column if not exists solved boolean;
     create table if not exists tabloom.feedback_shots (
       feedback_id bigint not null references tabloom.feedback on delete cascade,
       n smallint not null,

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import { answersIn, briefOf, type Feedback, type Inbox, type MyFeedback } from '../shared/platform/feedback.ts'
+import { AFTER, answersIn, briefOf, contextOf, plainError, writtenOf, type Feedback, type Inbox, type MyFeedback } from '../shared/platform/feedback.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 
@@ -32,8 +32,8 @@ test('提的人看得到自己的意見、回覆與截圖，看不到別人的',
   await say(ben, '不留名', { named: false, shots: [PNG] })
   expect((await send('POST', '/api/feedback', amy, { text: ' ', screen: 'grid', named: true })).status).toBe(400)
   expect((await inbox()).items.map((f) => [f.text, f.email, f.shots, f.state])).toEqual([['不留名', null, 1, 'new'], ['看不清楚欄位', 'amy@example.com', 2, 'new']])
-  expect(await ok('GET', '/api/feedback', admin)).toEqual({ mine: [], waiting: 2, pool: null, version: expect.toBeOneOf([null, expect.any(String)]) })
-  expect(await ok('GET', '/api/feedback', ben)).toEqual({ mine: [], waiting: 0, pool: null, version: expect.toBeOneOf([null, expect.any(String)]) })
+  expect(await ok('GET', '/api/feedback', admin)).toEqual({ mine: [], waiting: 2, pool: null, version: expect.toBeOneOf([null, expect.any(String)]), site: null })
+  expect(await ok('GET', '/api/feedback', ben)).toEqual({ mine: [], waiting: 0, pool: null, version: expect.toBeOneOf([null, expect.any(String)]), site: null })
 
   const { id } = await find('看不清楚欄位'), secret = await find('不留名')
   expect((await ok('GET', `/api/feedback/${id}/shots/1`, amy)).data).toBe(PNG)
@@ -102,10 +102,38 @@ test('處理完 30 天後刪掉截圖，文字與回覆留著；以前處理好�
 })
 
 test('整理給開發的文字不帶是誰提的；開發寫回來的讀得懂', () => {
-  const f: Feedback = { id: '12', text: '請問 amy@example.com 的資料怎麼印', at: '2026-12-30T01:00:00.000Z', shots: 2, state: 'new', reply: null, repliedAt: null, screen: 'grid', email: 'ben@example.com', source: null, reporter: null }
-  const text = briefOf([f, { ...f, id: '13', source: '客服網站', reporter: '小林', screen: null }])
-  expect(text).toContain('#12（2026-12-30，在「表格」，有 2 張截圖沒有附上）\n請問 （email） 的資料怎麼印')
+  const f: Feedback = { id: '12', text: '請問 amy@example.com 的資料怎麼印', at: '2026-12-30T01:00:00.000Z', shots: 2, state: 'new', reply: null, repliedAt: null, screen: 'grid', email: 'ben@example.com', source: null, reporter: null, kind: 'polish', after: false, fixedIn: null, solved: false }
+  const text = briefOf([f, { ...f, id: '13', source: '客服網站', reporter: '小林', screen: null, kind: null, solved: null }])
+  expect(text).toContain('#12（2026-12-30，在「表格」，細節打磨，改過一次但他說還沒解決，有 2 張截圖沒有附上）\n請問 （email） 的資料怎麼印')
   expect(text).not.toMatch(/@|小林|客服網站/)
   expect(answersIn('好的，判斷如下：\n#12 會改：下個月加上\n- **#13 這次不改**: 會多一個步驟\n#14 考慮：再說\n12 會改：沒有井號')).toEqual([
     { id: '12', state: 'planned', reply: '下個月加上' }, { id: '13', state: 'declined', reply: '會多一個步驟' }])
+})
+
+test('附上布在哪裡、版本、裝置、角色與剛跳出的說明；說明裡的名稱和數字不留', () => {
+  const error = plainError('「客戶名單」的「電話」不能是 0912-345-678，請改 abc@x.com（代碼 23505）')
+  expect(error).toBe('「…」的「…」不能是 …，請改 …')
+  expect(contextOf('grid', [], '2026-12-31', { site: '測試區', device: '手機 390×844 Safari 淺色', role: '負責人', error })).toBe(`（在「表格」，測試區的 tabloom 2026-12-31，手機 390×844 Safari 淺色，負責人，剛才跳出：${error}）`)
+  expect(writtenOf([{ part: '「分組」按鈕', note: '找不到這個' }, { part: null, note: '' }], ' 想放大 ')).toBe('① 「分組」按鈕：找不到這個\n② 圈起來的地方\n\n想放大')
+})
+
+test('分成兩類；改好時附上改好的畫面，提的人說還沒解決就回到還沒回覆', async () => {
+  await say(amy, '按鈕太小', { shots: [PNG] })
+  const { id } = await find('按鈕太小'), settle = (who: string, solved: boolean, more = '') => send('POST', `/api/feedback/${id}/solved`, who, { solved, more })
+  expect((await send('POST', '/api/feedback/sort', amy, { ids: [id], kind: 'polish' })).status).toBe(403)
+  await ok('POST', '/api/feedback/sort', admin, { ids: [id], kind: 'polish' })
+  expect((await find('按鈕太小')).kind).toBe('polish')
+  expect((await settle(amy, true)).status).toBe(409)
+  await ok('POST', '/api/feedback/answer', admin, { ids: [id], state: 'done', reply: '放大了', after: PNG })
+  expect((await mine(amy)).find((f) => f.id === id)).toMatchObject({ shots: 1, after: true, solved: null })
+  expect((await ok('GET', `/api/feedback/${id}/shots/${AFTER}`, amy)).data).toBe(PNG)
+  expect((await send('GET', `/api/feedback/${id}/shots/${AFTER}`, ben)).status).toBe(404)
+  // 別人不能替他說。
+  expect((await settle(ben, true)).status).toBe(409)
+  expect((await settle(amy, false, '手機上還是小')).status).toBe(200)
+  expect(await find('按鈕太小\n\n（還沒解決：手機上還是小）')).toMatchObject({ state: 'new', solved: false, kind: 'polish' })
+  await ok('POST', '/api/feedback/answer', admin, { ids: [id], state: 'done', reply: '' })
+  expect((await mine(amy)).find((f) => f.id === id)).toMatchObject({ after: false, solved: null })
+  expect((await settle(amy, true)).status).toBe(200)
+  expect((await mine(amy)).find((f) => f.id === id)).toMatchObject({ state: 'done', solved: true })
 })

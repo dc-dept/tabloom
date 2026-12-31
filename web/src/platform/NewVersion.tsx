@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { versionIn } from '../../../shared/platform/version.ts'
 import { saving } from '../api.ts'
+import { uncollected } from './collect.ts'
 import { unsentComments } from '../notify/Comments.tsx'
 import { hosted, reload, reloadHere } from './hosted.ts'
 import { stillWaiting } from '../row/unsaved.ts'
@@ -12,7 +13,7 @@ addEventListener('input', (e) => { const el = e.target; if (el instanceof HTMLTe
 /** 單筆資料填到一半的，重新整理後還在（drafts.ts），不必擋。 */
 function unfinished() {
   for (const el of typed) if (!el.isConnected || !el.value.trim()) typed.delete(el)
-  return unsentComments() > 0 || [...typed].some((el) => !el.closest('.record-field')?.hasAttribute('data-field') && !el.readOnly)
+  return unsentComments() > 0 || uncollected() || [...typed].some((el) => !el.closest('.record-field')?.hasAttribute('data-field') && !el.readOnly)
 }
 
 /** 新的一版已經拿得到了嗎。還在重新啟動時就重新整理，會看到錯誤頁。 */

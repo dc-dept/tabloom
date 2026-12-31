@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react'
-import { answersIn, briefOf, MAX_REPLY, placeOf, STATES, type Verdict, type Feedback, type FeedbackState, type Inbox } from '../../../shared/platform/feedback.ts'
+import { useEffect, useRef, useState } from 'react'
+import { answersIn, briefOf, KINDS, MAX_REPLY, placeOf, STATES, type Verdict, type Feedback, type FeedbackKind, type FeedbackState, type Inbox } from '../../../shared/platform/feedback.ts'
 import { Token } from '../ai/AccountsDialog.tsx'
 import { account } from '../api.ts'
 import { useAction } from '../ui/dialogs.tsx'
 import { dayOf, StateMark } from './FeedbackDialog.tsx'
 import { HOME, hosted } from './hosted.ts'
 import { SentShots } from './Shots.tsx'
+import { ACCEPT, base64, preparePicture } from '../row/pictures.tsx'
 import { copyToClipboard, Dialog, Hint } from '../ui/ui.tsx'
 
 const TABS: Record<FeedbackState, string> = { new: '還沒回覆', planned: '會改', done: '改好了', declined: '不改' }
@@ -21,8 +22,11 @@ export function InboxDialog({ onChanged, onClose }: { onChanged: () => void; onC
   const [failed, setFailed] = useState(''), [done, setDone] = useState('')
   const load = () => account.inbox().then(setInbox, (e: Error) => setFailed(e.message))
   useEffect(() => { void load() }, [])
-  const finish = async (count: number) => { setPicked([]); setReply(''); setPage('list'); setDone(`已回覆 ${count} 則。`); await load(); onChanged() }
-  const { error, busy, run } = useAction(async (state: Verdict) => { await account.answerFeedback(picked, state, reply); await finish(picked.length) }, () => {})
+  const finish = async (count: number) => { setPicked([]); setReply(''); setAfter(null); setPage('list'); setDone(`已回覆 ${count} 則。`); await load(); onChanged() }
+  const { error, busy, run } = useAction(async (state: Verdict) => { await account.answerFeedback(picked, state, reply, state === 'done' && after ? await base64(after) : undefined); await finish(picked.length) }, () => {})
+  const [after, setAfter] = useState<Blob | null>(null), file = useRef<HTMLInputElement>(null)
+  const sort = useAction(async (kind: FeedbackKind | null) => { await account.sortFeedback(picked, kind); await load() }, () => {})
+  const attach = useAction(async (picture: File) => setAfter((await preparePicture(picture)).data), () => {})
   const items = inbox?.items ?? [], shown = items.filter((f) => f.state === tab), chosen = shown.filter((f) => picked.includes(f.id))
   const back = () => { setPage('list'); void load() }
 
@@ -39,19 +43,24 @@ export function InboxDialog({ onChanged, onClose }: { onChanged: () => void; onC
       <ul className="feedback-list">{shown.map((f) => (
         <li key={f.id}>
           <label className="toggle"><input type="checkbox" checked={picked.includes(f.id)} aria-label={`選這一則：${f.text.slice(0, 30)}`} onChange={(e) => setPicked(e.target.checked ? [...picked, f.id] : picked.filter((x) => x !== f.id))} />
-            <small className="hint">#{f.id}・{dayOf(f.at)}・{placeOf(f)}・{f.email ?? f.reporter ?? '沒有留名'}</small></label>
+            <small className="hint">#{f.id}・{dayOf(f.at)}・{placeOf(f)}・{f.email ?? f.reporter ?? '沒有留名'}</small>{f.kind && <span className="feedback-state">{KINDS[f.kind]}</span>}{f.solved !== null && <span className="feedback-state" data-state={f.solved ? 'done' : undefined}>{f.solved ? '他說解決了' : '他說還沒解決'}</span>}</label>
           {/* 點內容也算選，不必瞄準小方塊。 */}
           <p onClick={() => setPicked(picked.includes(f.id) ? picked.filter((x) => x !== f.id) : [...picked, f.id])}>{f.text}</p>
-          <SentShots id={f.id} count={f.shots} />
+          <SentShots id={f.id} count={f.shots} after={f.after} />
           {f.reply && <blockquote>{f.reply}</blockquote>}
         </li>
       ))}</ul>
       {chosen.length > 0 && (
         <div className="feedback-answer">
+          <div className="feedback-kind"><span>這是</span><div className="segments">{(Object.keys(KINDS) as FeedbackKind[]).map((k) => { const on = chosen.every((f) => f.kind === k)
+            return <button type="button" key={k} aria-pressed={on} disabled={sort.busy} onClick={() => sort.run(on ? null : k)}>{KINDS[k]}</button> })}</div></div>
           <label>回覆這 {chosen.length} 則
             <textarea rows={2} maxLength={MAX_REPLY} value={reply} placeholder="例如：下個月會加上；或說明為什麼這次不改" onChange={(e) => setReply(e.target.value)} /></label>
           {chosen.some((f) => !f.email) && <Hint>沒有留 email 的人，不會在 tabloom 看到回覆。</Hint>}
-          {error && <p className="error" role="alert">{error}</p>}
+          <div className="picture-tools"><button type="button" disabled={attach.busy} onClick={() => file.current!.click()}>{after ? '換一張改好的畫面' : '附上改好的畫面'}</button>
+            {after ? <span className="hint">按「{STATES.done}」時會一起給他看。<button type="button" className="link" onClick={() => setAfter(null)}>不附</button></span> : <span className="hint">改好了才需要，他能前後對照。</span>}
+            <input ref={file} className="picture-file" type="file" tabIndex={-1} accept={ACCEPT} aria-label="改好的畫面" onChange={(e) => { const f = e.target.files?.[0]; if (f) attach.run(f); e.target.value = '' }} /></div>
+          {(error || sort.error || attach.error) && <p className="error" role="alert">{error || sort.error || attach.error}</p>}
           <div className="actions">{ANSWERS.filter((s) => s !== tab || reply.trim()).map((s) => <button type="button" key={s} disabled={busy || (s === 'declined' && !reply.trim())} title={s === 'declined' && !reply.trim() ? '先寫下為什麼不改' : undefined} onClick={() => run(s)}>回覆「{STATES[s]}」</button>)}</div>
         </div>
       )}

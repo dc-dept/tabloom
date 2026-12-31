@@ -1,7 +1,7 @@
 import type { DirectoryState, Match, PeopleFound, Person } from '../../shared/account/people.ts'
 import type { RelocateDone, RelocateRequest } from '../../shared/table/relocate.ts'
 import type { Chapter, TourAt } from '../../shared/learn/tour.ts'
-import type { Verdict, Inbox, Said, Voices, Wish } from '../../shared/platform/feedback.ts'
+import type { Around, FeedbackKind, Verdict, Inbox, Said, Voices, Wish } from '../../shared/platform/feedback.ts'
 import type { Sprout, Worn } from '../../shared/learn/sprout.ts'
 import type { MadeAnswers, MadeField, MadeMarks, MadeReady } from '../../shared/table/project.ts'
 import type { ReadersPage } from '../../shared/care/readers.ts'
@@ -19,7 +19,7 @@ import type { About, AboutInput, Asked, DbState, MyOrder, OrderInput, Orders, Po
 import type { Practice } from '../../shared/learn/practice.ts'
 import type { Again, Samples } from '../../shared/learn/templates.ts'
 import { sessionHeader, startSession } from './platform/hosted.ts'
-import { doingHeader } from './platform/usage.ts'
+import { doingHeader, noteError } from './platform/usage.ts'
 import { Unreachable } from './row/unsaved.ts'
 import { isOld } from './platform/version.ts'
 import type { SignInput } from '../../shared/row/sign.ts'
@@ -88,6 +88,7 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   signal?.throwIfAborted()
   // 開著舊的一頁，送出新版看不懂的內容；原本的說明是給寫程式的人看的。
   if ((res.status === 400 && /^請求格式不正確/.test(data?.error ?? '') || res.status === 404 && /^(Not Found|找不到這個網址)/.test(data?.error ?? '')) && await isOld()) throw new Error('tabloom 剛換了新版，這一頁還是舊的，所以沒有做成。請按「更新」或重新整理，再試一次。')
+  if (!res.ok && data?.error && res.status !== 401) noteError(data.error, res.status >= 500 ? data.code : '', res.status >= 500 ? data.requestId : '')
   // 前面的代理伺服器回的錯誤沒有說明，代表 tabloom 沒有收到。
   if (!res.ok || data === undefined) throw data?.error ? new Error(data.error + (res.status >= 500 && data.requestId ? `（代碼 ${data.code}，編號 ${data.requestId}）` : '')) : new Unreachable()
   act(method, path)
@@ -161,14 +162,16 @@ export const account = {
 
   usage: () => request<UsageReport>('GET', '/usage'),
   host: () => request<HostProblems>('GET', '/host'),
-  sendFeedback: (said: { text: string; screen: string; named: boolean; shots: string[]; steps?: string[]; pool: boolean }) => request<Said>('POST', '/feedback', said),
+  sendFeedback: (said: { text: string; screen: string; named: boolean; shots: string[]; steps?: string[]; around?: Omit<Around, 'site'>; pool: boolean }) => request<Said>('POST', '/feedback', said),
   wishes: () => request<{ items: Wish[]; link: string | null }>('GET', '/feedback/pool'),
   /** 自己提過的意見；waiting 是還沒看的有幾則，管理員才有。 */
   feedback: () => request<Voices>('GET', '/feedback'),
   sawReplies: () => request('POST', '/feedback/seen', {}),
   feedbackShot: (id: string, n: number) => request<{ data: string }>('GET', path('feedback', id, 'shots', String(n))).then((r) => r.data),
   inbox: () => request<Inbox>('GET', '/feedback/inbox'),
-  answerFeedback: (ids: string[], state: Verdict, reply: string) => request('POST', '/feedback/answer', { ids, state, reply }),
+  answerFeedback: (ids: string[], state: Verdict, reply: string, after?: string) => request('POST', '/feedback/answer', { ids, state, reply, after }),
+  sortFeedback: (ids: string[], kind: FeedbackKind | null) => request('POST', '/feedback/sort', { ids, kind: kind ?? '' }),
+  settleFeedback: (id: string, solved: boolean, more: string) => request('POST', path('feedback', id, 'solved'), { solved, more }),
   addFeedbackKey: (name: string) => request<{ token: string }>('POST', '/feedback/keys', { name }).then((r) => r.token),
   dropFeedbackKey: (id: string) => request('DELETE', path('feedback', 'keys', id)),
 

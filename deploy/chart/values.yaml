@@ -27,6 +27,8 @@ ingress:
     # 匯入 CSV 的上限是 40 MB，ingress-nginx 預設只接受 1 MB
     nginx.ingress.kubernetes.io/proxy-body-size: 40m
 
+# 布在哪裡，例如「測試區」；同事給意見時會附上，才知道是哪一個站
+siteName: ""
 # 試用站：自動加入示範資料，並且只能連到放示範資料的那一台
 trial: true
 # 測試區：登入的人自動加入示範資料，每天清晨 4 點後整份重建。只有 trial 開著時有作用

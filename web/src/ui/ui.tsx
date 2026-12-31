@@ -6,7 +6,10 @@ import type { CellValue, Field, ViewKind } from '../../../shared/types.ts'
 import { linkOf, namedLink, optionHue, personName } from './format.ts'
 import { useDoing } from '../platform/usage.ts'
 
-export function Dialog({ title, onClose, wide, use, children }: { title: string; onClose: () => void; wide?: boolean; /** 統計打開後有沒有做完。 */ use?: string; children: ReactNode }) {
+/** 視窗打開時，外面的東西都按不到；要一直按得到的放進視窗裡。 */
+export const overDialogs: { bar: (() => ReactNode) | null } = { bar: null }
+
+export function Dialog({ title, onClose, wide, own, use, children }: { title: string; onClose: () => void; wide?: boolean; /** 給意見自己的視窗：截畫面時不算在裡面。 */ own?: boolean; /** 統計打開後有沒有做完。 */ use?: string; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
   useDoing(use)
   useEffect(() => {
@@ -30,7 +33,7 @@ export function Dialog({ title, onClose, wide, use, children }: { title: string;
   const filled = useRef(false), typed = useRef(false)
   const [nudge, setNudge] = useState(false), [asked, setAsked] = useState(false)
   return (
-    <dialog ref={ref} className={`dialog ${wide ? 'wide' : ''} ${nudge ? 'nudge' : ''}`} onInput={(e) => { filled.current = true; if ((e.target as Element).matches('textarea, input:not([type=checkbox], [type=radio], [type=search], [type=file])')) typed.current = true; setAsked(false) }} onAnimationEnd={() => setNudge(false)} onCancel={(e) => {
+    <dialog ref={ref} data-feedback={own ? '' : undefined} className={`dialog ${wide ? 'wide' : ''} ${nudge ? 'nudge' : ''}`} onInput={(e) => { filled.current = true; if ((e.target as Element).matches('textarea, input:not([type=checkbox], [type=radio], [type=search], [type=file])')) typed.current = true; setAsked(false) }} onAnimationEnd={() => setNudge(false)} onCancel={(e) => {
       // 檔案選擇器取消時也會冒泡同名的事件，不能因此關掉對話框。
       if (e.target !== ref.current) return
       e.preventDefault()
@@ -45,6 +48,7 @@ export function Dialog({ title, onClose, wide, use, children }: { title: string;
       </div>
       {/* 排在最後面，打開時游標才會先停在要填的地方。 */}
       <button type="button" className="icon dialog-x" aria-label="關掉這個視窗" onClick={onClose}>✕</button>
+      {!own && overDialogs.bar && <overDialogs.bar />}
     </dialog>
   )
 }

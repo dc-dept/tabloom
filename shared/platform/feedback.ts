@@ -5,31 +5,50 @@ export type FeedbackState = 'new' | 'planned' | 'done' | 'declined'
 /** 提的人看到的說法。 */
 export const STATES: Record<FeedbackState, string> = { new: '收到了', planned: '會改', done: '改好了', declined: '這次不改' }
 export type Verdict = Exclude<FeedbackState, 'new'>
+/** 管理員分的類：要改做法的，和把現有的磨順的。 */
+export type FeedbackKind = 'change' | 'polish'
+export const KINDS: Record<FeedbackKind, string> = { change: '需求變更', polish: '細節打磨' }
 
 export const MAX_SHOTS = 3
 export const MAX_FEEDBACK = 2000
 export const MAX_REPLY = 1000
 /** 附上最近用過的幾個功能；自己寫的要留位置給它。 */
 export const MAX_TRAIL = 4
-export const MAX_WRITTEN = MAX_FEEDBACK - 200
+export const MAX_WRITTEN = MAX_FEEDBACK - 500
+/** 逛幾頁一起送時，最多幾個畫面；每個畫面是一則。 */
+export const MAX_SCREENS = 6
+/** 改好以後的畫面，和提的人附的放在一起，用這個編號。 */
+export const AFTER = 9
+/** 還沒解決時補一句，最多幾個字。 */
+export const MAX_MORE = 300
 
 const stepName = (event: string) => { const [kind, key = ''] = event.split('.'); return (kind === 'screen' ? SCREENS : kind === 'open' ? TASKS : CLICKS)[key] }
+/** 當時的情況。site 是布在哪裡（部署時取的名字），error 是剛跳出過的說明，已經拿掉名稱與數字。 */
+export interface Around { site?: string | null; device?: string; role?: string; error?: string }
 /** 附在意見後面的一句，讓看的人知道卡在哪裡；只有畫面與功能的名稱，不含表格名稱與內容。送出前的畫面顯示的也是這一句。 */
-export function contextOf(screen: string, steps: string[], version: string | null) {
+export function contextOf(screen: string, steps: string[], version: string | null, { site, device, role, error }: Around = {}) {
   const names = steps.map(stepName).filter(Boolean)
-  return `（在「${SCREENS[screen] ?? screen}」${names.length ? `，剛才用過：${names.join('、')}` : ''}${version ? `，tabloom ${version.slice(0, 40)}` : ''}）`
+  return `（在「${SCREENS[screen] ?? screen}」${names.length ? `，剛才用過：${names.join('、')}` : ''}${site || version ? `，${[site, version && `tabloom ${version.slice(0, 40)}`].filter(Boolean).join('的 ')}` : ''}${[device, role].filter(Boolean).map((s) => `，${s}`).join('')}${error ? `，剛才跳出：${error}` : ''}）`
 }
+/** 說明裡的名稱、數字與英文可能是資料，只留下句子。代碼與編號不是資料，查得到伺服器的紀錄。 */
+export const plainError = (text: string) => text.replace(/「[^」]*」?/g, '「…」').replace(/（代碼 .*$/s, '').replace(/[A-Za-z0-9][\w@.:/%+-]*/g, '…').replace(/\s+/g, ' ').trim().slice(0, 100)
+
+const ROUND = '①②③④⑤⑥⑦⑧⑨⑩'
+export const MAX_MARKS = ROUND.length
+/** 一個畫面寫成一段文字：圈了哪裡、每一處寫了什麼，再接上他寫的。圖上的編號和這裡一樣。 */
+export const writtenOf = (marks: { part: string | null; note: string }[], text: string) =>
+  [marks.map((m, i) => `${ROUND[i]} ${[m.part, m.note.trim()].filter(Boolean).join('：') || '圈起來的地方'}`).join('\n'), text.trim()].filter(Boolean).join('\n\n')
 
 /** 送出之後：pool 是放進收需求的服務了，link 是打開那一份的網址；missed 是那邊沒有收到，改由 tabloom 收。 */
 export interface Said { pool?: { link: string | null }; missed?: true }
 /** 在收需求的服務裡，自己送出過的一件。waiting 是在等他回覆。 */
 export interface Wish { title: string; on: string; progress: string; waiting: boolean }
-export interface Voices { mine: MyFeedback[]; waiting: number; /** 收需求的服務叫什麼；沒有接是 null。 */ pool: string | null; version: string | null }
+export interface Voices { mine: MyFeedback[]; waiting: number; /** 收需求的服務叫什麼；沒有接是 null。 */ pool: string | null; version: string | null; /** 布在哪裡；部署時沒有取名字是 null。 */ site: string | null }
 
 /** 自己提過的。fresh 是有還沒看過的回覆。 */
-export interface MyFeedback { id: string; text: string; at: string; shots: number; state: FeedbackState; reply: string | null; repliedAt: string | null; fresh: boolean }
+export interface MyFeedback { id: string; text: string; at: string; shots: number; state: FeedbackState; reply: string | null; repliedAt: string | null; fresh: boolean; /** 附了改好以後的畫面。 */ after: boolean; /** 在哪一版改好的。 */ fixedIn: string | null; /** 提的人說解決了沒；還沒說是 null。 */ solved: boolean | null }
 /** source 是送進來的系統，reporter 是那個系統說的提的人；在 tabloom 裡寫的兩個都沒有。 */
-export interface Feedback extends Omit<MyFeedback, 'fresh'> { screen: string | null; email: string | null; source: string | null; reporter: string | null }
+export interface Feedback extends Omit<MyFeedback, 'fresh'> { screen: string | null; email: string | null; source: string | null; reporter: string | null; kind: FeedbackKind | null }
 /** 只能送意見進來的金鑰，給其他系統用。 */
 export interface FeedbackKey { id: string; name: string; usedAt: string | null }
 export interface Inbox { items: Feedback[]; keys: FeedbackKey[] }
@@ -40,7 +59,7 @@ export const placeOf = (f: Pick<Feedback, 'screen' | 'source'>) => (f.source !==
 /** 交給開發的文字：不附截圖，也不寫是誰提的；內文裡的 email 先拿掉，其他的由管理員自己看過。 */
 export const briefOf = (items: Feedback[]) => [
   `tabloom 使用者提的 ${items.length} 則意見。請依 docs/feedback.md 判斷每一則該不該做，再照裡面的格式寫回覆。`,
-  ...items.map((f) => `#${f.id}（${f.at.slice(0, 10)}，${f.source === null ? placeOf(f) : '從其他系統送來'}${f.shots ? `，有 ${f.shots} 張截圖沒有附上` : ''}）\n${f.text.replace(EMAIL, '（email）')}`),
+  ...items.map((f) => `#${f.id}（${f.at.slice(0, 10)}，${f.source === null ? placeOf(f) : '從其他系統送來'}${f.kind ? `，${KINDS[f.kind]}` : ''}${f.solved === false ? '，改過一次但他說還沒解決' : ''}${f.shots ? `，有 ${f.shots} 張截圖沒有附上` : ''}）\n${f.text.replace(EMAIL, '（email）')}`),
 ].join('\n\n')
 
 export interface ParsedAnswer { id: string; state: Verdict; reply: string }

@@ -101,6 +101,8 @@ export interface AppOptions {
   platform?: PlatformOptions | null
   /** 平台上專門收需求的服務，意見改放到那裡；null 表示 tabloom 自己收。 */
   wishes?: WishesOptions | null
+  /** 布在哪裡，例如「測試區」；附在意見後面。 */
+  siteName?: string | null
   /** 從公司的登入服務查同事；null 表示只找用過 tabloom 的人與名冊。 */
   directory?: DirectoryOptions | null
   /** 平台的 AI 助手要讀的設定，放在 /assistant.json，不用登入。 */
@@ -129,7 +131,7 @@ export interface AppOptions {
   logger?: boolean
 }
 
-export const createBase = async ({ pool, secret, url, databaseHosts = null, ordering = false, provisioner = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, directory: directoryOptions = null, wishes: wishesOptions = null, assistant = null, backup = null, restart, playground: playgroundUrl = null, playgroundDaily = true, ai = null, voice = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) => {
+export const createBase = async ({ pool, secret, url, databaseHosts = null, ordering = false, provisioner = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, directory: directoryOptions = null, wishes: wishesOptions = null, siteName = null, assistant = null, backup = null, restart, playground: playgroundUrl = null, playgroundDaily = true, ai = null, voice = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) => {
   if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
   const oidc = oidcOptions && new Oidc(oidcOptions, secret, url)
   await ensureSettings(pool)
@@ -282,7 +284,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
   return {
     platform, auth, memberKeys, registrar, databases, idle, programs, metaOf, CONFLICTS, explainError, history, trash, fresh, tryHeld, projections, prefs,
     suspects, advice, missing, reports, app, open, pool, url, COOKIE, secure, oidc, sprouts, adminOnly, sessionToken, readCookie, site, remember, ordering,
-    voice, wishes, assistant, backup, restart, staff, handoff, groups, org, reviews, usage, hostFile, version, feedback, playground, playgroundDaily,
+    voice, wishes, siteName, assistant, backup, restart, staff, handoff, groups, org, reviews, usage, hostFile, version, feedback, playground, playgroundDaily,
     provisioner, orders, requests, automations, hooks, plans, comments, proposals, pictures, files, presence, watches, openAs, ai, deliveries, teams, pins,
     publicHost, dist, purgeTables, purgePractice, remindStale, logger,
   }
