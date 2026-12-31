@@ -18,6 +18,7 @@ const PATHS: Record<string, (p: Person) => Promise<string>> = {
   async 說我還要用(p) {
     await p.click('我還要用')
     await p.fill('你還要用嗎', '每個月報告要查'); await p.page.locator('dialog').getByRole('button', { name: '我還要用' }).click()
+    await p.page.getByText('由他決定要不要恢復').waitFor()
     await p.page.getByText('封存之前也一定會先看到').waitFor()
     return '被停用了，由負責人決定'
   },

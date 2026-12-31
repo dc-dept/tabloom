@@ -38,7 +38,7 @@ const TEXT_OPS: Record<FilterOp, string> = {
   contains: '包含', notContains: '不包含', is: '是', isNot: '不是', oneOf: '是其中一個（用、隔開）',
   gt: '大於', gte: '大於或等於', lt: '小於', lte: '小於或等於',
   isTrue: '已勾選', isFalse: '未勾選', empty: '是空白', notEmpty: '不是空白',
-  during: '在這段時間裡', notDuring: '不在這段時間裡（還沒填的也算）', within: '幾天內到期（含已過期）', past: '已經過了（今天以前）', isMe: '是我自己',
+  during: '在這段時間裡', notDuring: '不在這段時間裡，或沒填', within: '幾天內到期（含已過期）', past: '已經過了（今天以前）', isMe: '是我自己',
 }
 const DATE_OPS: Partial<Record<FilterOp, string>> = { gt: '晚於', gte: '從這天起', lt: '早於', lte: '到這天為止' }
 

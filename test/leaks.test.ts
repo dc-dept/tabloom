@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
-import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
+import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import type { Database, DatabaseContents, Row, WideConfig } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { answerCode } from '../server/source.ts'
@@ -8,11 +8,6 @@ import { Secrets } from '../server/secrets.ts'
 import { Backup } from '../server/backup.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/roles.ts'
-
-/** 時間的小數每次不同，可能剛好含有要找的數字，例如 15:21:51.777745。 */
-const steady = (text: string) => text.replace(/(\d\d[T ]\d\d:\d\d:\d\d)\.\d+/g, '$1')
-// 一項沒過時也要還原假的時鐘，不然下一項會跟著壞掉。
-afterEach(() => { vi.restoreAllMocks() })
 
 // 用每一種成員的身分，把每一個 API 都試一遍，再直接連資料庫試一遍。
 // 不該看到的內容一律含有「密」，不該看到的表格與欄位名稱一律含有「薪」，所以回應裡出現任何一個就是外洩。
@@ -710,8 +705,8 @@ async function sweep(who: string, secret: RegExp | null, only = (_route: string)
       let i = 0
       const path = pattern.replace(':db', db).replace(/:\w+/g, () => encodeURIComponent(params[i++]!)) + query
       const { status, text: raw } = await send(method, path, body, cookie[who])
-      // 亂數產生的編號、帳號也每次不同，例如 tabloom_ledit_31d88885。
-      const text = steady(route.endsWith('/similar') && status === 200 ? unsaid(raw, wordsOf(body)) : raw).replace(/\b[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|(?<=\btabloom_\w+_)[0-9a-f]{8}\b/g, '')
+      // 時間的小數與亂數產生的編號、帳號每次不同，可能剛好含有要找的數字，例如 15:21:51.777745、tabloom_ledit_31d88885。
+      const text = (route.endsWith('/similar') && status === 200 ? unsaid(raw, wordsOf(body)) : raw).replace(/(\d\d[T ]\d\d:\d\d:\d\d)\.\d+/g, '$1').replace(/\b[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|(?<=\btabloom_\w+_)[0-9a-f]{8}\b/g, '')
       const what = `${who} ${method} ${decodeURIComponent(path).replace(`/api/databases/${db}`, '')} ${JSON.stringify(body) ?? ''}`
       if (status === 200) allowed.push(route)
       if (status >= 500) found.add(`${what} → ${status} ${text}`)
@@ -1074,7 +1069,7 @@ test('金鑰只讀得到選好的表格，也不能拿來做別的事', async ()
   const ask = async (method: Method, path: string, payload?: object) => {
     asked++
     const res = await app.inject({ method, url: encodeURI(path), payload, headers: { host: 'localhost:3000', authorization: `Bearer ${at.token}` } })
-    return { status: res.statusCode, text: steady(res.body) }
+    return { status: res.statusCode, text: res.body }
   }
   const tool = (name: string, args: object) => ask('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
   const { tables } = JSON.parse((await ask('GET', '/api/v1/tables')).text) as { tables: { name: string; fields: { name: string }[] }[] }
@@ -1146,6 +1141,8 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
   // 開了能改的金鑰之後，本人才變成只能看，也要擋得住。
   await pool.query('update tabloom.member_keys set can_write = true')
   const secret = /密|薪|9876|7777|8888/
+  // 更新時間寫到百萬分之一秒，剛好出現 9876 不是外洩。
+  const CLOCK = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+/g
   const found: string[] = []
   const worked = new Set<string>()
   // 每次都當作過了好幾個小時，次數與筆數的上限才不會擋住要試的。
@@ -1153,7 +1150,7 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
     await pool.query(`update tabloom.key_changes set at = at - interval '2 hours'`)
     const res = await app.inject({ method, url: encodeURI(path), payload, headers: { host: 'localhost:3000', authorization: `Bearer ${token}` } })
     if (res.statusCode === 200 && !res.body.includes('"isError":true')) worked.add(what)
-    const rest = said.toSorted((a, b) => b.length - a.length).reduce((t, w) => t.replaceAll(w, ''), steady(res.body))
+    const rest = said.toSorted((a, b) => b.length - a.length).reduce((t, w) => t.replaceAll(w, ''), res.body.replace(CLOCK, ''))
     if (res.statusCode >= 500 || res.statusCode === 429 || secret.test(rest) || rest.includes('伺服器發生錯誤')) found.push(`${what} ${path} ${JSON.stringify(payload)} → ${res.statusCode} ${rest.slice(0, 300)}`)
   }
   const now = Date.now
