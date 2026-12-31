@@ -187,7 +187,7 @@ jobs:
           retention-days: 7
       # 放在公司的應用程式平台、自帶 PostgreSQL 的那一種：登入、分享、重新啟動、備份、還原，再搬到別的 PostgreSQL。
       - run: |
-          docker build -t tabloom .
+          docker build --build-arg COMMIT="$GITHUB_SHA" -t tabloom .
           docker build -t tabloom-db deploy/hosted
           OUTSIDE_IMAGE=postgres:18 node deploy/hosted/test.ts tabloom tabloom-db
       - if: github.event_name == 'push'

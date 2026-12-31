@@ -277,6 +277,7 @@
 - 連線池（`server/db.ts` 的 `prepare`）：資料庫前面可能有 PgBouncer，每個交易會換一條連線。不能依賴留在連線上的東西（`set`、`with hold` 的 cursor、暫存表格、`pg_advisory_lock`），只用交易內的；真的需要時用 `isPooled` 分開處理。要自己開交易時用 `begin`，才會有時限。
 - 資料庫多久整理一次（`deploy/compose.yaml` 的 `autovacuum_vacuum_scale_factor`）：改過的資料還沒整理時，`count(*)` 要讀整張表，十萬筆從 9 ms 變成幾十到幾百 ms。100 人同時使用時，用預設值平均 94% 的操作在 1 秒內，改成 0.01 後是 99%。
 - 調整結構一律用 `db.ts` 的 `restructure`：等不到表格兩秒就放棄，否則後面的人會全部一起等。下載的內容由資料庫先存好就提交，網路慢的人不會擋住別人；對方停住 60 秒就中斷。
+- 有新版時請人更新（`shared/version.ts`、`web/src/version.ts`、`NewVersion.tsx`）：打包時把畫面的雜湊值、時間與 commit 寫進 `index.html`，開著的畫面每分鐘與切回來時問 `/api/version`，連續兩次不一樣才出現提示，不自動重新整理；只改了伺服器時不提示。按更新前先等修改存完，還在畫面上、沒有存的字（`unfinished`）先提醒；`.record-field[data-field]` 的有草稿，不擋。放在平台裡只重新整理裡面那一塊，登入代碼與草稿經過 `history.state` 帶過去，打開後馬上清掉（`hosted.ts` 的 `reloadHere`）。伺服器看不懂舊頁面送來的內容時，`api.ts` 改說要更新。整個程式是一個檔案，舊頁面不會再載入別的程式檔；以後拆成好幾個檔案時，要處理舊檔案已經不在的情況。測試在 `ux/new-version.test.ts` 與 `ux/hosted.test.ts`。
 - 更新或重新啟動 tabloom 時不會有人看到錯誤：Caddy 連不上時最多等 30 秒再送出，tabloom 收到停止的通知後先做完手上的要求。
 - 資料庫可能在另一台機器，每問一次都要等網路來回，所以不要在迴圈裡逐筆查詢或寫入；很多筆用 `rows.ts` 的 `getRows`、`writeRows` 與 `insertRows`。
 - 連線可能忽然沒有回應又不通知（網路或主機斷線）。`db.ts` 讓每一句最多等 35 秒，放棄後丟掉那條連線；停住的交易由資料庫在兩分鐘後自己還原。

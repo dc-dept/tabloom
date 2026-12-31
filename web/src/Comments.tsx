@@ -11,6 +11,7 @@ export const shortName = (email: string | null) => email?.split('@')[0] ?? '已�
 const list = (names: string[]) => names.map((n) => `「${n}」`).join('、')
 /** 寫到一半就關掉的，再打開還在。 */
 const unsent = new Map<string, string>()
+export const unsentComments = () => unsent.size
 
 /** 留言裡怎麼稱呼一位同事；有人同名時寫完整的 email。 */
 const callName = (email: string, all: Commenter[]) => (all.some((p) => p.email !== email && shortName(p.email) === shortName(email)) ? email : shortName(email))

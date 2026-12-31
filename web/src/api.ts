@@ -19,6 +19,7 @@ import type { Samples } from '../../shared/templates.ts'
 import { sessionHeader, startSession } from './hosted.ts'
 import { doingHeader } from './usage.ts'
 import { Unreachable } from './unsaved.ts'
+import { isOld } from './version.ts'
 import type { SignInput } from '../../shared/sign.ts'
 import type { UsageReport } from '../../shared/usage.ts'
 
@@ -83,6 +84,8 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   if (res.status === 404 && /^\/databases\/\d+\/(fresh|tables)(\?|$)/.test(path)) dispatchEvent(new Event(REMOVED))
   // 讀到一半被取消或斷線時沒有內容，不能當成成功，不然畫面會拿空的結果去畫。
   signal?.throwIfAborted()
+  // 開著舊的一頁，送出新版看不懂的內容；原本的說明是給寫程式的人看的。
+  if ((res.status === 400 && /^請求格式不正確/.test(data?.error ?? '') || res.status === 404 && /^(Not Found|找不到這個網址)/.test(data?.error ?? '')) && await isOld()) throw new Error('tabloom 剛換了新版，這一頁還是舊的，所以沒有做成。請按「更新」或重新整理，再試一次。')
   // 前面的代理伺服器回的錯誤沒有說明，代表 tabloom 沒有收到。
   if (!res.ok || data === undefined) throw data?.error ? new Error(data.error + (res.status >= 500 && data.requestId ? `（代碼 ${data.code}，編號 ${data.requestId}）` : '')) : new Unreachable()
   act(method, path)
