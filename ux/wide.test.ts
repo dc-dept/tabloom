@@ -147,3 +147,24 @@ test('手機上往右看時，最左邊的名稱還在', { timeout: 40_000 }, as
     expect((await lead.boundingBox())!.x).toBeGreaterThanOrEqual(0)
   } finally { await page.context().close() }
 })
+
+test('改成一格存一筆：剛勾完就按，也會存，而且不漏掉剛勾的那一欄', async () => {
+  await world.call('POST', '/tables', { name: '場地費', fields: [{ name: '項目', kind: 'text' }, ...['1月', '2月', '3月'].map((name) => ({ name, kind: 'number' }))] })
+  await world.call('POST', '/tables/場地費/rows', { values: { 項目: '租金', '1月': 10, '2月': 20, '3月': 30 } })
+  const page = await world.open(browser, { home: true })
+  page.setDefaultTimeout(6000)
+  // 認欄位和預覽都慢半秒，手比畫面快。
+  await page.route(/\/spread\/(suggest|preview)$/, async (route) => { await new Promise((r) => setTimeout(r, 500)); await route.continue() })
+  await page.locator('.sidebar').getByText('場地費', { exact: true }).click()
+  await page.locator('.grid thead [data-field="1月"] button').first().click()
+  await page.getByText('和別的欄位一起，改成一格存一筆').click()
+  const box = page.locator('dialog[open]')
+  await box.getByLabel('2月', { exact: true }).check()
+  await box.getByText('另外自動存成').waitFor()
+  await box.getByLabel('3月', { exact: true }).check()
+  await box.locator('.primary').click()
+  await box.waitFor({ state: 'detached' })
+  const { rows } = await world.pool.query<{ d: Record<string, unknown> }>('select to_jsonb(d) as d from 場地費明細 d')
+  expect(rows.map((r) => Object.values(r.d).map(Number).find((n) => n >= 10)).toSorted()).toEqual([10, 20, 30])
+  await page.context().close()
+})
