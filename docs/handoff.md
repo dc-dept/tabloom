@@ -323,7 +323,7 @@
   - 怎樣算有人用：網址有 `:table` 的請求都算，除非列在 `idle.ts` 的 `QUIET`（畫面自己會問的要加進去）；網址沒有寫是哪張表的新功能，要自己呼叫 `idle.opened`；金鑰查的由 `Catalog.used` 記下。直接寫進資料庫的看 PostgreSQL 數的修改筆數。連過去、統計、攤開來填的，由 `lastUses` 從用到它的那張表算過去。
   - 看不出有沒有人用的只問、不自動封存（`unsure`）：別的帳號讀得到而且最近有人讀過、定時送出的報告、自動化、開放填寫的表單、提醒。已知的限制：別的程式用和 tabloom 同一個帳號或超級使用者只讀不寫時，看不出來。
 - 還原演練（`deploy/tabloom` 的 `drill`）：每週把最近的備份還原到沒有網路的 PostgreSQL，讀過每一張表，結果寫在 `state/host.json`。`deploy/test.sh` 會實際跑一次。
-- 大家的意見（`shared/feedback.ts`、`server/feedback.ts`，畫面是 `FeedbackDialog.tsx`、`InboxDialog.tsx`、`Shots.tsx`，流程與判斷準則在 [feedback.md](feedback.md)）：沒有附上 email 的不記是誰，次數限制只在記憶體裡數。圈的與塗的在瀏覽器裡畫進圖才送出，伺服器拿不到塗掉的內容；截圖只有系統管理員與本人看得到，處理完 30 天後刪除。`/api/v1/feedback` 認自己的金鑰（`tabloom_in_`，只能送意見與查自己送的回覆），放在平台時改認平台給的身分，不必先開放表格給 AI。整理給開發的文字不附截圖與提的人，內文由管理員看過才複製；要自動送到公司外面以前，先問使用者。
+- 大家的意見（`shared/feedback.ts`、`server/feedback.ts`，畫面是 `FeedbackDialog.tsx`、`InboxDialog.tsx`、`Shots.tsx`，流程與判斷準則在 [feedback.md](feedback.md)）：沒有附上 email 的不記是誰，次數限制只在記憶體裡數。圈的與塗的在瀏覽器裡畫進圖才送出，伺服器拿不到塗掉的內容；截圖只有系統管理員與本人看得到，處理完 30 天後刪除。`/api/v1/feedback` 認自己的金鑰（`tabloom_in_`，只能送意見與查自己送的回覆），放在平台時改認平台給的身分，不必先開放表格給 AI。整理給開發的文字不附截圖與提的人，內文由管理員看過才複製；要自動送到公司外面以前，先問使用者。 給意見時附上的那一句由 `contextOf` 組成，只有畫面與功能的名稱；畫面和伺服器用同一個，送出的就是他看到的。設定 `WISHES` 時（`server/wishes.ts`，說明在 [platform.md](platform.md#把意見放到專門收需求的服務)），留名而且沒有截圖的改放到平台上收需求的服務當草稿，tabloom 不存；失敗時改存在 tabloom。目前只用假的服務測過（`test/wishes.test.ts`、`ux/wishes.test.ts`），還沒接過真的。
 
 ## 進行中
 

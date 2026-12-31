@@ -4788,6 +4788,31 @@ test('接著編號：漏掉的一次補上，新增時先填好下一號，再�
   }
 })
 
+test('號碼晚一點才填進來，人已經停在那一格：接著打的會換掉它，不會接在後面', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const task = TASKS.find((t) => t.id === '登記新買的儀器')!
+  await task.before!(world.call, world.pool, world.colleague)
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    let release = () => {}
+    const later = new Promise<void>((done) => { release = done })
+    await page.route((url) => url.pathname.endsWith('/query'), async (route) => { if (route.request().postData()?.includes('notEmpty')) await later; await route.continue() })
+    await page.locator('.sidebar').getByText('設備清冊', { exact: true }).click()
+    await page.getByRole('button', { name: '新增一筆' }).first().click()
+    const code = page.locator('.panel').getByLabel('編號')
+    await code.focus()
+    expect(await code.inputValue()).toBe('')
+    release()
+    await expect.poll(() => code.inputValue()).toBe('EQ-105')
+    await page.keyboard.type('EQ-200')
+    expect(await code.inputValue()).toBe('EQ-200')
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
 test('斷線時改的內容會留著，連上後自動存；別人剛改過同一格時先問', { timeout: 40_000 }, async () => {
   const world = await newWorld()
   await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '價目', fields: ['品名', '單價'], kinds: ['text', 'number'], rows: [['A 款', '100'], ['B 款', '200'], ['C 款', '300']] })

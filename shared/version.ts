@@ -10,3 +10,5 @@ export function readVersion(text: string | null | undefined): Version | null {
 }
 /** 從 index.html 的內容找出版本。 */
 export const versionIn = (html: string) => readVersion(new RegExp(`<meta name="${VERSION_META}" content="([^"]*)"`).exec(html)?.[1])
+/** 附在意見後面，例如「2026-12-31 4f944c2」。 */
+export const versionLabel = (v: Version | null) => (v ? `${v.at.slice(0, 10)} ${v.commit}`.trim() : null)

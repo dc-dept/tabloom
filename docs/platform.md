@@ -23,6 +23,7 @@ PLATFORM={"launch":"ticket","userToken":"x-user","requestId":"x-request-id","err
 | `requestId` | 平台給每個請求的編號放在哪個標頭，錯誤時原樣帶回 |
 | `errorPrefix`、`errorSource` | 錯誤代碼的開頭，以及 `source` 的內容 |
 | `authority`、`clientId`、`clientSecret`、`redeem` | **環境變數的名稱**，不是內容：登入服務的網址、tabloom 在那裡的帳密、換票的網址 |
+| `proof` | 選填，換到的身分裡，使用者證明放在哪個欄位；要接[收需求的服務](#把意見放到專門收需求的服務)時才需要 |
 | `groups` | 選填，部門放在換到的身分的哪裡，例如 `ad.department`；可以是一段文字或一份清單。沒有寫就不讀，由系統管理員在「群組」加人或在「部門調整」貼上名單 |
 | `expert` | 選填，平台上回答問題的 AI 助手的名稱。寫了以後只留一個問的地方：畫面不放「問問看」與「常問的問題」，「怎麼用」改成教人按右下角的圓鈕問它。存過的常問問題還在，拿掉這一項就會回來 |
 | `sameAccess` | 選填，`true` 時平台的 AI 看得到的和本人一樣，不必再勾選表格（見下面「AI 看得到什麼」）。沒有寫時，本人要先在「讓我的 AI 幫忙」選好 |
@@ -71,6 +72,33 @@ tabloom 只提供工具，回答是平台的 AI 寫的。工具保證回傳的�
 有的話，加上「只有指定的助手才照本人的權限」的檢查再放真實資料；只能限制綁定的話，先確認別的助手真的綁不到。本人在「讓我的 AI 幫忙」看得到 AI 最近查過哪些表，但只能事後發現。
 
 沒有設定 `sameAccess` 時，還沒在「讓我的 AI 幫忙」開放表格的人，AI 問有哪些表格時會得到空的清單與開放的方法，不算出錯；直接查詢或修改仍然會被拒絕。
+
+## 把意見放到專門收需求的服務
+
+平台上已經有收需求的服務時，「給意見」可以直接放到那裡，由它合併相同的、分派與回報進度，tabloom 不另做一套。沒有設定 `WISHES` 時，意見照原本的方式由 tabloom 收。
+
+```sh
+WISHES={"name":"點子箱","url":"WISHES_URL","proofHeader":"X-User-Proof","draft":"put_draft","list":"my_ideas"}
+WISHES_URL=https://portal.example.com/ai/tools/123   # 平台轉接那個服務的 MCP 網址
+```
+
+`PLATFORM` 要同時寫 `proof`。`proofHeader` 是使用者證明放在哪個標頭，`draft`、`list` 是那個服務的工具名稱。
+
+那個服務要做到：
+
+| 工具 | 收什麼 | 回什麼（`structuredContent`，或第一段文字裡的 JSON） |
+| --- | --- | --- |
+| 放草稿（`draft`） | `text`，最多 2000 字 | `kept: true`；`open_url` 是打開那一份的網址，選填 |
+| 查進度（`list`） | 不用參數 | `wishes[]`，每筆有 `title`、`submitted_on`、`progress`、`waiting_for_you`；`mine_url` 選填 |
+
+- 一律用本人的身分，只放草稿；本人在那邊看過、按送出才算數。
+- 送出前看得到完整內容。自動附上的只有畫面、最近用過的功能與版本，不含表格名稱與內容，也可以不附。
+- 不留名的、有截圖的都留在 tabloom，不會放過去。
+- 那邊收不到時改由 tabloom 收，並告訴他。
+- 使用者證明只留在記憶體，最多 24 小時；tabloom 重新啟動後，要從平台重新打開才放得過去。
+- 網址不是同一個平台的，不會給使用者。
+
+接好後要在平台的測試區實際送一次：從 tabloom 給意見、打開草稿、送出，再回「我提過的」看進度。不能只看工具叫得通。
 
 ## 自帶 PostgreSQL
 
