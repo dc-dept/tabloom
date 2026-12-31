@@ -58,6 +58,7 @@ import { Proposals, rehearse } from './access/proposals.ts'
 import { Prefs } from './account/prefs.ts'
 import { PRACTICE_DAYS } from '../shared/learn/practice.ts'
 import { Trash } from './row/trash.ts'
+import { Sorting } from './platform/sorting.ts'
 import { FeedbackBox } from './platform/feedback.ts'
 import { Usage } from './platform/usage.ts'
 import { Sprouts } from './learn/sprout.ts'
@@ -168,6 +169,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
   const prefs = new Prefs(pool)
   const usage = new Usage(pool)
   const feedback = new FeedbackBox(pool)
+  const sorting = new Sorting(pool, platform !== null)
   const registrar = new Registrar(pool, databases)
   const handoff = new Handoff(pool, prefs)
   const sender = new Sender(post, mail)
@@ -285,7 +287,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
   return {
     platform, auth, memberKeys, registrar, databases, idle, programs, metaOf, CONFLICTS, explainError, history, trash, fresh, tryHeld, projections, prefs,
     suspects, advice, missing, reports, app: app as unknown as Server, /** 給外部程式用的 API，不在 shared/api.ts。 */ outside: app, open, pool, url, COOKIE, secure, oidc, sprouts, adminOnly, sessionToken, readCookie, site, remember, ordering,
-    voice, wishes, siteName, assistant, backup, restart, staff, handoff, groups, org, reviews, usage, hostFile, version, feedback, playground, playgroundDaily,
+    voice, wishes, siteName, assistant, backup, restart, staff, handoff, groups, org, reviews, usage, hostFile, version, feedback, sorting, playground, playgroundDaily,
     provisioner, orders, requests, automations, hooks, plans, comments, proposals, pictures, files, presence, watches, openAs, ai, deliveries, teams, pins,
     publicHost, dist, purgeTables, purgePractice, remindStale, logger,
   }

@@ -42,23 +42,40 @@ export const wishOf = (goal: string, now: string) => `許願新功能：${goal.t
 export interface Said { pool?: { link: string | null }; missed?: true }
 /** 在收需求的服務裡，自己送出過的一件。waiting 是在等他回覆。 */
 export interface Wish { title: string; on: string; progress: string; waiting: boolean }
-export interface Voices { mine: MyFeedback[]; waiting: number; /** 收需求的服務叫什麼；沒有接是 null。 */ pool: string | null; version: string | null; /** 布在哪裡；部署時沒有取名字是 null。 */ site: string | null }
+export interface Voices { mine: MyFeedback[]; waiting: number; /** 收需求的服務叫什麼；沒有接是 null。 */ pool: string | null; version: string | null; /** 布在哪裡；部署時沒有取名字是 null。 */ site: string | null; /** 只有管理員有：幾張待辦等他決定、是不是該整理了。 */ todos?: number; due?: true }
 
 /** 自己提過的。fresh 是有還沒看過的回覆。 */
 export interface MyFeedback { id: string; text: string; at: string; shots: number; state: FeedbackState; reply: string | null; repliedAt: string | null; fresh: boolean; /** 附了改好以後的畫面。 */ after: boolean; /** 在哪一版改好的。 */ fixedIn: string | null; /** 提的人說解決了沒；還沒說是 null。 */ solved: boolean | null }
 /** source 是送進來的系統，reporter 是那個系統說的提的人；在 tabloom 裡寫的兩個都沒有。 */
-export interface Feedback extends Omit<MyFeedback, 'fresh'> { screen: string | null; email: string | null; source: string | null; reporter: string | null; kind: FeedbackKind | null }
+export interface Feedback extends Omit<MyFeedback, 'fresh'> { /** 放在哪一張待辦。 */ todo: string | null; screen: string | null; email: string | null; source: string | null; reporter: string | null; kind: FeedbackKind | null }
 /** 只能送意見進來的金鑰，給其他系統用。 */
 export interface FeedbackKey { id: string; name: string; usedAt: string | null }
-export interface Inbox { items: Feedback[]; keys: FeedbackKey[] }
+export interface Inbox { items: Feedback[]; keys: FeedbackKey[]; todos: FeedbackTodo[]; /** 誰的 AI 在整理；沒有打開是 null。 */ sorter: Sorter | null }
+
+/** 同一件事的意見合成的一張待辦，由管理員的 AI 整理，管理員決定做不做。state 是決定的結果，底下又有新的意見時仍留著。標題之後可能給同事看，不寫人名與資料內容。 */
+export interface FeedbackTodo { id: string; title: string; kind: FeedbackKind; why: string; /** 擬好的回覆；決定之後是真的送出的那一句。 */ reply: string; advice: 'do' | 'skip'; state: FeedbackState; fixedIn: string | null }
+export interface Sorter { who: string; mine: boolean; sortedAt: string | null; unsorted: number; /** 滿一週，又有還沒整理的。 */ due: boolean }
+/** 幾天整理一次；AI 一次讀幾則。 */
+export const SORT_DAYS = 7, FEEDBACK_BATCH = 100
+export const MAX_TODO = 40
+/** 要對自己的 AI 說的話。 */
+export const SORT_NOW = '請用 tabloom 的 sort_feedback 整理大家的意見，做完告訴我有幾張待辦等我決定。'
+export const SORT_WEEKLY = `每週一早上 9 點做一次：${SORT_NOW}`
+/** 這張待辦要回覆哪幾則：還沒回覆的；都回覆過時，除了他說解決了的都算。 */
+export const askedIn = (items: Feedback[], todo: string) => {
+  const all = items.filter((f) => f.todo === todo), fresh = all.filter((f) => f.state === 'new')
+  return fresh.length ? fresh : all.filter((f) => f.solved !== true)
+}
 
 const EMAIL = /[\w.+-]+@[\w-]+(\.[\w-]+)+/g
+export const withoutEmail = (text: string) => text.replace(EMAIL, '（email）')
 export const placeOf = (f: Pick<Feedback, 'screen' | 'source'>) => (f.source !== null ? `從「${f.source}」送來` : `在「${SCREENS[f.screen ?? ''] ?? f.screen}」`)
 
+const titled = (todos: FeedbackTodo[], f: Feedback) => { const t = todos.find((x) => x.id === f.todo); return t ? `，待辦「${withoutEmail(t.title)}」` : '' }
 /** 交給開發的文字：不附截圖，也不寫是誰提的；內文裡的 email 先拿掉，其他的由管理員自己看過。 */
-export const briefOf = (items: Feedback[]) => [
+export const briefOf = (items: Feedback[], todos: FeedbackTodo[] = []) => [
   `tabloom 使用者提的 ${items.length} 則意見。請依 docs/feedback.md 判斷每一則該不該做，再照裡面的格式寫回覆。`,
-  ...items.map((f) => `#${f.id}（${f.at.slice(0, 10)}，${f.source === null ? placeOf(f) : '從其他系統送來'}${f.kind ? `，${KINDS[f.kind]}` : ''}${f.solved === false ? '，改過一次但他說還沒解決' : ''}${f.shots ? `，有 ${f.shots} 張截圖沒有附上` : ''}）\n${f.text.replace(EMAIL, '（email）')}`),
+  ...items.map((f) => `#${f.id}（${f.at.slice(0, 10)}，${f.source === null ? placeOf(f) : '從其他系統送來'}${f.kind ? `，${KINDS[f.kind]}` : ''}${f.solved === false ? '，改過一次但他說還沒解決' : ''}${f.shots ? `，有 ${f.shots} 張截圖沒有附上` : ''}${titled(todos, f)}）\n${withoutEmail(f.text)}`),
 ].join('\n\n')
 
 export interface ParsedAnswer { id: string; state: Verdict; reply: string }
