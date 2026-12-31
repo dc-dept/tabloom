@@ -1121,7 +1121,13 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
     })().catch(fail).finally(async () => {
       await reload()
       if (saved.length) say(`已經加上「${saved[0]}」到「${saved.at(-1)}」，直接填就好`, async () => { for (const n of saved) await api.deleteField(table.name, n) },
-        old.length ? { text: `先藏起 ${year} 年以前的月份`, run: async () => { change({ ...config, hidden: [...new Set([...config.hidden, ...old])] }); setNotice({ text: '先藏起來了，離開這張表就會恢復。想一直藏著，就存成一個畫面', undo: false, next: { text: '存起來', run: async () => setModal({ type: 'newView' }) } }) } } : undefined)
+        old.length ? { text: `先藏起 ${year} 年以前的月份`, run: async () => {
+          // 只在畫面上藏的話，離開就會恢復，以為沒有做；直接存成一個畫面。
+          const name = `${year} 年`, taken = new Set(table.views.map((v) => v.name))
+          if (view || taken.has(name)) return setModal({ type: 'newView', name: taken.has(name) ? undefined : name, config: { ...config, hidden: [...new Set([...config.hidden, ...old])] } })
+          const v = await api.createView(table.name, 'grid', name, { ...config, ...arrangement, remind: undefined, first: undefined, hidden: [...new Set([...config.hidden, ...old])] }, false)
+          arrive(db, table.name, null, `已存成「${name}」這個畫面。以前的月份都還在「全部資料」`); await reload(); go(db, table.name, v.id)
+        } } : undefined)
     })
   }
   const settled = useMemo(() => settledBy(table.fields), [table])
@@ -1790,7 +1796,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
             // 用存好的那一份，算出來的欄位才是新的。
             setFar(modal.rows.map((r) => fresh.get(r.id!) ?? r))
           } else {
-            setChecked(new Set())
+            setChecked(new Set()); setPicking(false)
             // 改掉的內容就是剛才搜尋的，留著會變成一張空表；搜尋別欄的就留著，才看得到改好的樣子。
             const words = searchTerms(search).map((w) => w.toLowerCase())
             if (modal.rows.some((r) => changed.some((f) => { const was = display(f, r).toLowerCase(); return words.some((w) => was.includes(w)) }))) setSearch('')
@@ -1806,7 +1812,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
           refresh()
         }} /></AddOption>}
       {printing && <PrintSheet {...printing} table={table} fields={fields} arrangement={arrangement} notices={[...signs.map((s) => `${s.table === table.name ? '' : `「${s.table}」：`}${s.sign.text}`), ...(table.limit ? ['只印出印的人看得到的部分，不是全部'] : []), ...(partly.length ? [`${partly.map((f) => `「${f.name}」`).join('、')}只算印的人看得到的資料`] : [])]} onDone={() => setPrinting(null)} />}
-      {modal?.type === 'cross' && <CrossDialog title={`${table.name}：${modal.title}`} by={table.fields.find((f) => f.name === modal.by)!} sub={table.fields.find((f) => f.name === modal.sub)!} unit={unitOf(table)} groups={modal.groups} onClose={() => setModal(null)} />}
+      {modal?.type === 'cross' && <CrossDialog title={`${table.name}：${modal.title}`} by={table.fields.find((f) => f.name === modal.by)!} sub={table.fields.find((f) => f.name === modal.sub)!} unit={unitOf(table)} groups={modal.groups} onClose={() => setModal(null)} onSave={shared ? () => setModal({ type: 'layout', kind: 'chart', by: modal.by, cross: { split: modal.sub }, own: true }) : undefined} />}
       {modal?.type === 'print' && <PrintDialog name={table.labelField && !sorts.some((s) => s.field === table.labelField) ? table.labelField : null} order={sorts.map((s) => `「${s.field}」${sortLabel(table.fields.find((f) => f.name === s.field)!.kind, s.desc)}`).join('，再依')} fields={fields} items={items} total={total} folded={!!group && !!config.folded} people={unitOf(table) === '人'} by={group ?? ''} onClose={() => setModal(null)} onPrint={printAll} />}
       {modal?.type === 'part' && <PartDialog table={table} field={modal.field} onClose={() => setModal(null)} onSave={async (rows, parts) => {
         const from = modal.field.name, added = parts.filter((p) => p.name !== from)
