@@ -276,6 +276,8 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
 
   // 一次只問一件值得整理的事；改過結構之後再看還有沒有。
   const [advice, setAdvice] = useState<Advice[]>([])
+  /** 剛按「先不要」的；按之前就送出的查詢晚一點才回來時，不能又問一次。 */
+  const refused = useRef(new Set<string>()), refusal = (a: Advice) => JSON.stringify([table.name, ...adviceKey(a)])
   useEffect(() => {
     if (!table.can.alter || !table.primaryKey || view) return
     let current = true
@@ -287,7 +289,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
   const details = tables.filter((t) => table.fields.some((f) => f.cell?.table === t.name))
   /** 這張表存的是哪張表攤開的欄位。 */
   const source = tables.find((t) => t.fields.some((f) => f.cell?.table === table.name))
-  const question = advice.find((a) => !wasDeclined(db, table.name, a))
+  const question = advice.find((a) => !refused.current.has(refusal(a)) && !wasDeclined(db, table.name, a))
 
   const config = draft ? clean(draft, table) : saved
   const dirty = draft !== null && !same(config, saved)
@@ -1548,7 +1550,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
             <button className="link" onClick={() => dropDraft(unfinished.db, unfinished.table, unfinished.row)}>不要了</button></p>
         )}
         {question && !sampling && !gainsHidden && !view && !fixing && !dirty && !tool && (
-          <AdviceBar advice={question} seats={'connect' in question ? seatsOf(tables.find((t) => t.name === question.connect.to)) : undefined} sums={moneyIn(table)?.name} onDecline={() => { setAdvice(advice.map((a) => (a === question ? { ...a, declined: true } : a))); api.decline(table.name, [adviceKey(question)]).catch(fail) }}
+          <AdviceBar advice={question} seats={'connect' in question ? seatsOf(tables.find((t) => t.name === question.connect.to)) : undefined} sums={moneyIn(table)?.name} onDecline={() => { refused.current.add(refusal(question)); setAdvice(advice.map((a) => (a === question ? { ...a, declined: true } : a))); api.decline(table.name, [adviceKey(question)]).catch(fail) }}
             onLook={() => setModal('connect' in question ? { type: 'field', field: table.fields.find((f) => f.name === question.connect.field)!, connect: question.connect } : 'spread' in question ? { type: 'spread', start: question.spread } : { type: 'split', start: question.split })} />
         )}
         {routine && !config.filters.length && !search.trim() && !tool && !checked.size && (
