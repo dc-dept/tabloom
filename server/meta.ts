@@ -1,4 +1,4 @@
-import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type Deleted, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind, NEVER, type ColumnLimit, type WideConfig } from '../shared/types.ts'
+import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type Deleted, type FieldSet, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind, NEVER, type ColumnLimit, type WideConfig } from '../shared/types.ts'
 import { keepUnseenAcross, renameFieldIn, renameTableIn, seenAcross, type AcrossConfig } from '../shared/across.ts'
 import { PRACTICE_GROUP } from '../shared/practice.ts'
 import { mergeRules, renameAnswers, renameRules, withRules } from '../shared/formRules.ts'
@@ -80,7 +80,7 @@ const tileFields = (tables: Seen, t: Tile, keep: 'seen' | 'unseen') => {
 export function seenOnly(table: Shown, config: ViewConfig, tables: Seen): ViewConfig {
   const unseen = unseenIn(table), absent = absentIn(table), blind = blindTo(table, tables)
   const seen = (name: string) => !unseen(name), shown = (name: string) => !absent(name)
-  const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, timeline, tiles, anyone, across, wide, search, ...rest } = config
+  const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, sets, timeline, tiles, anyone, across, wide, search, ...rest } = config
   const [outer, inner] = [group, subgroup].filter((name) => name !== undefined && seen(name))
   return {
     ...withFilters(rest, rest.filters.filter((f) => !blind(f))),
@@ -90,6 +90,7 @@ export function seenOnly(table: Shown, config: ViewConfig, tables: Seen): ViewCo
     ...(by !== undefined && seen(by) && { by }), ...(outer !== undefined && { group: outer }), ...(inner !== undefined && { subgroup: inner }),
     ...(order && { order: order.filter(shown) }), ...(widths && { widths: pickKeys(widths, shown) }), ...(totals && { totals: pickKeys(totals, seen) }),
     ...(looks && { looks: pickKeys(looks, seen) }), ...(marks && { marks: marks.filter((m) => !blindMark(table, tables)(m)) }),
+    ...(sets && { sets: sets.flatMap((s) => { const parts = s.parts.filter((p) => seen(p.field)); return parts.length ? [{ ...s, parts }] : [] }) }),
     ...(form && { form: { ...withRules(form, renameRules(form, (name) => (seen(name) ? name : null))), fields: form.fields.filter(seen), required: form.required.filter(seen) } }),
     ...(anyone && { anyone: anyone.filter((a) => !blind({ field: a.name, ...(a.options && { value: '' }) })) }),
     ...(chart && { chart: { ...chart, total: chart.total && seen(chart.total.field) ? chart.total : undefined, split: chart.split !== undefined && seen(chart.split) ? chart.split : undefined, ...(chart.also && { also: chart.also.filter(seen) }) } }),
@@ -624,6 +625,8 @@ export class Meta {
       looks: keys(c.looks),
       // 少了一個條件會標到不該標的，整個顏色拿掉。
       marks: c.marks && swap(c.marks).flatMap((m) => { const and = m.and && swap(m.and); return and?.length === m.and?.length ? [and ? { ...m, and } : m] : [] }),
+      // 只剩一欄就不必寫在一起了。
+      sets: c.sets?.map((s) => ({ ...s, parts: s.parts.flatMap((p) => names([p.field]).map((field) => ({ ...p, field }))) })).filter((s) => s.parts.length > 1),
       timeline: c.timeline && Object.fromEntries(Object.entries(c.timeline).flatMap(([k, f]) => (f !== from ? [[k, f]] : to === null ? [] : [[k, to]]))),
       chart: c.chart && {
         ...c.chart, also: c.chart.also && names(c.chart.also), split: c.chart.split === from ? to ?? undefined : c.chart.split,
@@ -808,6 +811,13 @@ export class Meta {
   /** 看不到的欄位的條件照舊，因為設定的人不知道它們存在。 */
   async saveMarks(table: Pick<Table, 'name' | 'fields'>, marks: Mark[], tables: Seen) {
     await this.#saveBase(table.name, { marks: [...marks, ...((await this.#base(table.name))?.marks ?? []).filter(blindMark(table, tables))] })
+  }
+
+  /** 看不到的那幾段接在原本的後面，不然別人的格子會少一段。 */
+  async saveSets(table: Pick<Table, 'name' | 'fields'>, sets: FieldSet[]) {
+    const unseen = unseenIn(table), rest = ((await this.#base(table.name))?.sets ?? []).map((s) => ({ ...s, parts: s.parts.filter((p) => unseen(p.field)) }))
+    const next = sets.map((s) => ({ ...s, parts: [...s.parts, ...rest.find((r) => r.id === s.id)?.parts ?? []] }))
+    await this.#saveBase(table.name, { sets: [...next, ...rest.filter((r) => r.parts.length > 1 && !sets.some((s) => s.id === r.id))].filter((s) => s.parts.length > 1) })
   }
 
   async #base(table: string) {

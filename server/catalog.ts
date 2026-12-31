@@ -234,7 +234,7 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   for (const c of rows) {
     let table = tables.get(c.table_name)
     if (!table) {
-      table = { name: c.table_name, primaryKey: primaryKeys.get(c.table_name) ?? null, labelField: null, fields: [], views: [], rules: [], layout: {}, marks: [], ...(c.table_note && { note: c.table_note }), can: {
+      table = { name: c.table_name, primaryKey: primaryKeys.get(c.table_name) ?? null, labelField: null, fields: [], views: [], rules: [], layout: {}, marks: [], sets: [], ...(c.table_note && { note: c.table_note }), can: {
         insert: c.can_insert, update: c.can_update, delete: c.can_delete, alter: c.can_alter || managed.get(c.table_name) === c.table_oid,
       }, restorable: c.restorable }
       // 沒有主鍵就無法指定是哪一筆，所以不能修改。
@@ -412,6 +412,7 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
       if (whole.sample?.practice) table.practice = whole.sample.practice
       else if (whole.sample) table.sampled = true
       table.layout = { widths: view.config.widths, order: view.config.order, totals: view.config.totals }
+      table.sets = view.config.sets ?? []
       // 已經不適用的條件就略過。
       table.marks = (view.config.marks ?? []).filter((m) => markFilters(m).every((c) => { const f = table.fields.find((x) => x.name === c.field); return !!f && OPS[f.kind].includes(c.op) }))
     }

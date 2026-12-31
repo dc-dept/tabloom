@@ -1589,7 +1589,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
                 await saveTiles((now) => ({ tiles: [...now.tiles ?? [], { table: into, view: list.id, list: true }] }))
                 say('放進來了，也存在表格名稱下面，之後點得到', false)
               }}
-              widths={arrangement.widths} onWidths={(w) => arrange({ widths: w })} onTrouble={setError} onWriting={(done) => { void history.track(done); queue.last = queue.last.then(() => done) }}
+              widths={arrangement.widths} onWidths={(w) => arrange({ widths: w })} onTrouble={setError} onReload={reload} onWriting={(done) => { void history.track(done); queue.last = queue.last.then(() => done) }}
               onWritten={(undo, text) => { history.record(undo); if (text) say(text, !!undo); else setError(''); if (undo?.remove?.length || undo?.restore?.length) refresh() }}
               onShift={(update, done, also) => history.apply({ update }).then(({ skipped }) => { say(done + leftOut(skipped)); if (also && !skipped) setNotice({ text: done, undo: true, also }); refresh() }, fail)} />
             </Again>
@@ -1963,7 +1963,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
       {modal?.type === 'layout' && modal.kind === 'across' && <NewAcrossDialog table={table} tables={tables} onClose={() => setModal(null)} onCreated={async (id, name, mine) => {
         arrive(db, table.name, null, `「${name}」已經存好，${mine ? '只有你看得到' : '大家都看得到'}`); await reload(); go(db, table.name, id)
       }} />}
-      {modal?.type === 'layout' && modal.kind === 'wide' && <NewWideDialog table={table} onClose={() => setModal(null)} onCreated={async (id, name, mine) => {
+      {modal?.type === 'layout' && modal.kind === 'wide' && <NewWideDialog table={table} onReload={reload} onClose={() => setModal(null)} onCreated={async (id, name, mine) => {
         arrive(db, table.name, null, `「${name}」已經存好，${mine ? '只有你看得到' : '大家都看得到'}`); await reload(); go(db, table.name, id)
       }} />}
       {modal?.type === 'layout' && modal.kind !== 'across' && modal.kind !== 'wide' && (

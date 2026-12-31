@@ -1,5 +1,5 @@
 import type pg from 'pg'
-import { canBeAxis, canBeColumn, canBeInCell, type CellValue, type Change, type ChartKey, type ChartPick, type Condition, type Every, type Field, type Filter, isBorrowed, type Table, type WideCell, type WideConfig, type WideEdit, type WidePage } from '../shared/types.ts'
+import { canBeAxis, canBeColumn, canBeInCell, type CellValue, type Change, type ChartKey, type ChartPick, type Condition, type Every, type Field, type Filter, isBorrowed, markFilters, type Table, type WideCell, type WideConfig, type WideEdit, type WidePage } from '../shared/types.ts'
 import { everyKey, follows, windowOf } from '../shared/wide.ts'
 import { unescapeFormula } from '../shared/csv.ts'
 import type { Catalog } from './catalog.ts'
@@ -134,7 +134,7 @@ export async function readWide(db: Db, cat: Catalog, table: Table, q: Asked, vie
         select ${key} as k, ${col} as c, ${pk} as id${value} ${from} and ${key} = any(${params.add([...at.keys()])}::text[])) x group by grouping sets ((k, c), (k))`,
       values: params.values, rowMode: 'array',
     })
-    const all = new Map((await getRows(db, cat, part(cat, table, [...cells, column]), got.flatMap((r) => (r.at(-1) ? [] : r[3])))).map((r) => [r.id, r]))
+    const all = new Map((await getRows(db, cat, part(cat, table, [...cells, column, ...marked(table, cells)]), got.flatMap((r) => (r.at(-1) ? [] : r[3])))).map((r) => [r.id, r]))
     for (const [line, c, count, ids, ...sums] of got) {
       const i = place.get(c)
       if (sums.pop()) out[at.get(line)!]!.sums = named(sums)
@@ -157,6 +157,9 @@ export async function readWide(db: Db, cat: Catalog, table: Table, q: Asked, vie
 const textOf = (cat: Catalog, table: Table, f: Field) => `(${groupKey(cat, table, f)})::numeric`
 /** 只讀需要的幾欄。遮住的欄位不能放進格子，不必讀。 */
 const part = (cat: Catalog, table: Table, fields: Field[]): Table => ({ ...table, masked: undefined, fields: [...new Set([cat.field(table, table.primaryKey!), ...fields])] })
+
+/** 上色的條件看的那幾欄；格子裡沒有放，也要讀才知道要不要變色。 */
+const marked = (table: Table, cells: Field[]) => { const names = new Set(table.marks.filter((m) => m.row || cells.some((f) => f.name === m.field)).flatMap(markFilters).flatMap((c) => [c.field, ...c.than ? [c.than.field] : []])); return table.fields.filter((f) => names.has(f.name)) }
 
 const filled = (v: CellValue | undefined) => v !== null && v !== undefined && v !== '' && v !== false
 

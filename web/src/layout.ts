@@ -37,6 +37,8 @@ export interface LayoutProps {
   onWritten?: (undo: Change | null, text: string | null) => void
   /** 正在寫入：復原要等它寫完，才知道要還原哪一個。 */
   onWriting?: (done: Promise<void>) => void
+  /** 表格自己的設定改了（例如哪幾欄寫在同一格），再讀一次。 */
+  onReload?: () => Promise<void>
   /** 沒有存成，或沒有全部放進去。 */
   onTrouble?: (text: string) => void
   /** 欄寬，調整後直接存起來。 */

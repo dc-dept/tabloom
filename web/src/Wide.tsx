@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { isBorrowed, type CellValue, type Change, type ChartKey, type ChartPick, type Every, type Field, type Row, type RowPage, type Table, type WideCell, type WideConfig, type WideEdit, type WidePage } from '../../shared/types.ts'
-import { nextKey, periodKey, wideFields, whyNoAdd } from '../../shared/wide.ts'
+import { pieceField, setTitle, sharedUnit, spelled, splitSet, unitText } from '../../shared/sets.ts'
+import { nextKey, periodKey, unitsOf, wideFields, whyNoAdd, type Unit } from '../../shared/wide.ts'
 import { useApi } from './api.ts'
 import { between, dayKey, dayName, parseDay, plusDays, slashed } from './Calendar.tsx'
 import { everyText } from './Chart.tsx'
@@ -17,6 +18,9 @@ import { usePhone } from './phone.ts'
 import { Roster } from './Roster.tsx'
 import { Dialog, Hint, ViewTools } from './ui.tsx'
 import { AddOption, ValueInput } from './ValueInput.tsx'
+import { CellPanel } from './CellPanel.tsx'
+import { tint, usePaint } from './marks.ts'
+import { markText } from './MarksDialog.tsx'
 import { WideArrange, WideTable } from './WideSetup.tsx'
 
 // 寬表：把一張長表橫著排開，直接在格子裡改。改的仍然是長表的一筆一筆，所以同一張表可以有好幾種排法。
@@ -71,17 +75,20 @@ const cellAt = (page: WidePage, keys: Keys, column: string | null): WideCell | n
 const spotOf = (p: Pick<Put, 'keys' | 'column' | 'field'>) => JSON.stringify([p.keys, p.column, p.field])
 
 export function Wide(props: LayoutProps) {
-  const { table, query } = props, wide = query.config.wide, parts = wideFields(table, wide)
+  const { table, query } = props, wide = query.config.wide, found = wideFields(table, wide)
+  const units = useMemo(() => (wide && found ? unitsOf(table, wide, found.cells) : []), [table, wide])
+  // 寫在同一格的排在一起。
+  const parts = found && { ...found, cells: units.flatMap((u) => u.pieces.map((p) => p.of)) }
   if (!wide || !parts) {
-    return <div className="empty"><h2>這個寬表原本使用的欄位{table.partial ? '沒有開放給你' : '已經不能用了'}</h2><p>請重新選要怎麼排。</p><WideArrange table={table} value={wide} onChange={(next) => props.onConfig({ wide: next })} /></div>
+    return <div className="empty"><h2>這個寬表原本使用的欄位{table.partial ? '沒有開放給你' : '已經不能用了'}</h2><p>請重新選要怎麼排。</p><WideArrange table={table} value={wide} onReload={props.onReload} onChange={(next) => props.onConfig({ wide: next })} /></div>
   }
-  return <Sheet key={joinKeys([table.name, props.name])} {...props} wide={wide} parts={parts} />
+  return <Sheet key={joinKeys([table.name, props.name])} {...props} wide={wide} parts={parts} units={units} />
 }
 
 /** 上次看到哪一段時間、哪一頁；換到別的畫面再回來不必重翻。 */
 const left = new Map<string, { at?: string; sheet?: string | null }>()
 
-export interface SheetProps extends LayoutProps { wide: WideConfig; parts: NonNullable<ReturnType<typeof wideFields>> }
+export interface SheetProps extends LayoutProps { wide: WideConfig; parts: NonNullable<ReturnType<typeof wideFields>>; /** 格子裡由左到右有哪幾格。 */ units: Unit[] }
 
 function Sheet(props: SheetProps) {
   const { table, query, wide, parts, onWriting, onWritten, onTrouble, onOpen, onAdd } = props, { rows: leads, column, cells } = parts
@@ -188,7 +195,7 @@ function Sheet(props: SheetProps) {
   }
 
   const tools = <div className="chart-tools">
-    <WideArrange table={table} value={wide} onChange={(next) => props.onConfig({ wide: next })} />
+    <WideArrange table={table} value={wide} onReload={props.onReload} onChange={(next) => props.onConfig({ wide: next })} />
     {page && page.lines.length > 0 && !phone && <button onClick={() => { void download().catch((e: Error) => onTrouble?.(e.message)) }}>下載這張寬表</button>}
   </div>
   const turn = (n: number) => { const from = periodKey(at, span!); setAt(n > 0 ? nextKey(from, span!) : periodKey(dayKey(plusDays(parseDay(from), -1)), span!)) }
@@ -204,11 +211,17 @@ function Sheet(props: SheetProps) {
         : <div className="segments" role="group" aria-label={`看哪一個${sheetField!.name}`}>{page.sheets.map((s) => <button key={String(s.key)} aria-pressed={s.key === onSheet} onClick={() => setSheet(s.key)}>{nameSheet(s)}</button>)}</div>)}
     </div>
   )
+  /** 這張寬表上看得到的顏色。 */
+  const keys = table.marks.filter((m) => m.row || cells.some((f) => f.name === m.field))
   const inner = { ...props, page: page!, columns: all, columnKeys, newLines, setNewLines, overlay, put, blank, openMany, openOne, presetOf, addColumn, nextName, every, askRow: () => setAsking('row'), span: !!span }
   return (
     <div className="wide-page" data-blocks={wide.blocks || undefined}>
       {!props.paper && (phone ? <div className="wide-tools">{tools}</div> : <ViewTools>{tools}</ViewTools>)}
       {bar}
+      {(props.units.some((u) => u.set) || keys.length > 0 && !wide.blocks) && <p className="wide-key">
+        {props.units.filter((u) => u.set).map((u) => { const unit = sharedUnit(u.pieces); return <span key={u.key}>{u.set!.name.trim() || '每格'}：<b>{spelled(u.pieces)}</b>{unit && `（${unit}）`}</span> })}
+        {!wide.blocks && keys.map((m, i) => <span key={i} className="bit" title={markText(m, table.fields)} {...tint(m.color)}>{m.says ?? markText(m, table.fields)}</span>)}
+      </p>}
       {error && <p className="error" role="alert">{error}</p>}
       {wide.blocks && page && <Editable {...props} kind="wide" how="拖到別格改" opens="點一塊改" drag={[...leads.filter((f) => !follows(leads, f)), column]} open={cells} now={{}} />}
       {page && <div className="wide-body">
@@ -255,13 +268,15 @@ function KeyDialog({ field, column, onClose, onDone }: { field: Field; column: b
   )
 }
 
-type Col = { field: Field } & ({ type: 'lead'; at: number } | { type: 'cell'; column: ChartKey; of: Field; index: number } | { type: 'sum'; of: Field })
+type Col = { field: Field } & ({ type: 'lead'; at: number } | { type: 'cell'; column: ChartKey; of: Field; index: number; unit: Unit; /** 是那一格的第幾段。 */ at: number } | { type: 'sum'; of: Field })
 type Line = Row & { keys: ChartKey[]; line: WidePage['lines'][number] | null }
 
 /** 像 Excel 一樣直接打字、整塊貼上的格子。 */
-function Cells({ table, wide, parts, page, columns, columnKeys, every, newLines, setNewLines, overlay, put, blank, openMany, openOne, presetOf, addColumn, nextName, onAdd, onTrouble, widths, onWidths, offset, query, span }: Inner & { offset: number }) {
+function Cells({ table, wide, parts, units, page, columns, columnKeys, every, newLines, setNewLines, overlay, put, blank, openMany, openOne, presetOf, addColumn, nextName, onAdd, onTrouble, widths, onWidths, offset, query, span }: Inner & { offset: number }) {
   const { rows: leads, column, cells } = parts, phone = usePhone(), addOption = useContext(AddOption)
   const sums = wide.sums ? cells.filter(canSum) : []
+  /** 手機上正在填的那一格。 */
+  const [panel, setPanel] = useState<{ line: string; name: string } | null>(null)
   const cols = useMemo((): Col[] => {
     const used = new Set<string>()
     // 不同的欄可能剛好同名（兩個人都叫小明），格子用名稱認，所以加上看不見的字分開。
@@ -269,10 +284,10 @@ function Cells({ table, wide, parts, page, columns, columnKeys, every, newLines,
     const plain = (f: Field, name: string): Field => ({ ...f, name: own(name), required: false, note: undefined, lookup: undefined, formula: undefined, rollup: undefined, cell: undefined })
     return [
       ...leads.map((f, at): Col => ({ type: 'lead', at, field: plain(f, f.name) })),
-      ...columns.flatMap((c) => cells.map((of): Col => ({ type: 'cell', column: c, of, index: page.columns.findIndex((x) => x.key === c.key), field: plain(of, `${axisText(column, c, every, columnKeys)}${cells.length > 1 ? `・${of.name}` : ''}`) }))),
+      ...columns.flatMap((c) => { const index = page.columns.findIndex((x) => x.key === c.key); return units.flatMap((unit) => unit.pieces.map(({ of }, at): Col => ({ type: 'cell', column: c, of, unit, at, index, field: pieceField(plain(of, `${axisText(column, c, every, columnKeys)}${cells.length > 1 ? `・${of.name}` : ''}`), sharedUnit(unit.pieces)) }))) }),
       ...sums.map((of): Col => ({ type: 'sum', of, field: { ...plain(of, sums.length > 1 ? `合計・${of.name}` : '合計'), readonly: true } })),
     ]
-  }, [table, wide, page.columns, columns, every])
+  }, [table, wide, units, page.columns, columns, every])
   const byName = new Map(cols.map((c) => [c.field.name, c])), fields = cols.map((c) => c.field)
   const lines = useMemo((): Line[] => {
     const known = new Set(page.lines.map((l) => joinKeys(l.keys.map((k) => k.key))))
@@ -290,6 +305,43 @@ function Cells({ table, wide, parts, page, columns, columnKeys, every, newLines,
       return { id: null, key: joinKeys(plain), values, labels, keys, line }
     })
   }, [page, newLines, overlay, cols])
+  // 條件看的是長表的那一筆；同一筆只算一次。
+  const paintRow = usePaint(table)
+  const inks = useMemo(() => new WeakMap<Row, ReturnType<WideGrid['paint']>>(), [lines, paintRow])
+  const inkOf = (row: Row) => {
+    const had = inks.get(row)
+    if (had) return had
+    const line = row as Line, ink: ReturnType<WideGrid['paint']> = { cells: {} }, seen = new Map<string | null, ReturnType<typeof paintRow>>()
+    if (table.marks.length) for (const c of cols) {
+      if (c.type !== 'cell') continue
+      const cell = line.line?.cells[c.index], one = cell?.count === 1 ? cell.rows[0]! : null
+      if (!one) continue
+      let painted = seen.get(c.column.key)
+      if (!painted) {
+        // 剛改、還沒存好的也算，顏色才會馬上跟著變。
+        const now = cols.filter((x) => x.type === 'cell' && x.index === c.index) as (Col & { type: 'cell' })[]
+        seen.set(c.column.key, painted = paintRow({ ...one, values: { ...one.values, ...Object.fromEntries(now.map((x) => [x.of.name, line.values[x.field.name] ?? null])) }, labels: { ...one.labels, ...Object.fromEntries(now.flatMap((x) => { const l = line.labels[x.field.name]; return l === undefined ? [] : [[x.of.name, l]] })) } }))
+      }
+      const { [c.of.name]: color } = painted.cells, says = painted.says?.[c.of.name]
+      if (color !== undefined) ink.cells[c.field.name] = color
+      if (says) (ink.says ??= {})[c.field.name] = says
+      if (painted.row !== undefined) (ink.wash ??= {})[c.field.name] = painted.row
+    }
+    inks.set(row, ink)
+    return ink
+  }
+  const mates = (c: Col & { type: 'cell' }) => cols.filter((x): x is Col & { type: 'cell' } => x.type === 'cell' && x.column.key === c.column.key && x.unit === c.unit)
+  const joinedAt = (field: Field) => { const c = byName.get(field.name); return c?.type === 'cell' && c.unit.pieces.length > 1 ? c : null }
+  const isBlank = (v: CellValue | undefined) => v === null || v === undefined || v === ''
+  /** 寫在同一格的那幾段，裡面的每一段照內容放得下就好。 */
+  const pieceWidth = (c: Col & { type: 'cell' }): number => {
+    const said = lines.slice(0, 200).map((l) => { const cell = l.line?.cells[c.index]; const ink = inkOf(l), text = cell && cell.count > 1 ? textOf(c.of, cell) : display(c.field, l); return wideOf(text || ink.says?.[c.field.name] || '—') + (ink.cells[c.field.name] === undefined ? 0 : 0.8) })
+    const piece = c.unit.pieces[c.at]!, last = c.at === c.unit.pieces.length - 1, around = wideOf((piece.before ?? '') + (piece.after ?? '') + (last ? unitText(sharedUnit(c.unit.pieces)) : ''))
+    const chip = c.of.kind === 'select' ? 18 : c.of.kind === 'person' ? 34 : 0, least = c.of.kind === 'checkbox' ? 34 : c.of.kind === 'number' ? 40 : 64
+    // 欄名比內容長時，由最後一段補足。
+    const title = last ? wideOf(axisText(column, c.column, every, columnKeys)) * 15 + 30 - mates(c).slice(0, -1).reduce((n, x) => n + pieceWidth(x), 0) : 0
+    return Math.round(Math.min(280, Math.max(least, title, Math.max(0, ...said) * 15 + around * 9 + chip + (c.at === 0 || last ? 16 : 8))))
+  }
   const synthetic = useMemo((): Table => ({
     ...table, fields: cols.filter((c) => c.type === 'lead').map((c) => c.field), labelField: leads[0]!.name, marks: [], gate: undefined, masked: undefined, primaryKey: null,
     can: { ...table.can, alter: false, delete: false, insert: !blank, update: table.can.update || table.can.insert },
@@ -301,7 +353,7 @@ function Cells({ table, wide, parts, page, columns, columnKeys, every, newLines,
     const total = sums.includes(c.of) ? say(page.lines.reduce((n, l) => n + Number(sumOf(l) ?? 0), 0).toFixed(c.of.look?.decimals ?? 0)) : 0
     return Math.min(240, Math.max(92, total, ...shown))
   }
-  const natural = useMemo(() => Object.fromEntries(cols.map((c) => [c.field.name, c.type === 'lead' ? phone ? leads.length > 1 ? 100 : 112 : Math.min(220, Math.max(100, ...lines.slice(0, 100).map((l) => wideOf(leadText(c.at, l)) * 15 + 34))) : c.field.kind === 'number' ? numberWidth(c) : c.field.kind === 'checkbox' ? 72 : c.field.kind === 'date' ? 118 : 132])), [cols, page])
+  const natural = useMemo(() => Object.fromEntries(cols.map((c) => [c.field.name, c.type === 'lead' ? phone ? leads.length > 1 ? 100 : 112 : Math.min(220, Math.max(100, ...lines.slice(0, 100).map((l) => wideOf(leadText(c.at, l)) * 15 + 34))) : c.type === 'cell' && c.unit.pieces.length > 1 ? pieceWidth(c) : c.field.kind === 'number' ? numberWidth(c) : c.field.kind === 'checkbox' ? 72 : c.field.kind === 'date' ? 118 : 132])), [cols, page])
   // 欄寬記在原本的欄位上：調一欄，放同一種內容的每一欄都一樣寬。
   const sizeOf = (c: Col) => (c.type === 'lead' ? leads[c.at]! : c.of).name
   const grown = { ...natural, ...Object.fromEntries(cols.flatMap((c) => (widths?.[sizeOf(c)] ? [[c.field.name, widths[sizeOf(c)]!]] : []))) }
@@ -352,15 +404,23 @@ function Cells({ table, wide, parts, page, columns, columnKeys, every, newLines,
   const paste = (r: number, c: number, table_: string[][]) => {
     let grid = table_.filter((l, i) => i < table_.length - 1 || l.some((t) => t !== ''))
     const same = (a: string, b: string) => tidy(a) === tidy(b)
-    /** 貼上的第幾欄放到哪一欄。 */
-    let to: (Col | undefined)[] = grid[0]?.map((_, i) => cols[c + i]) ?? []
+    /** 從游標開始往右，一格一格算；寫在同一格的算一格。 */
+    const whole: Col[][] = []
+    for (const x of cols.slice(c)) { const last = whole.at(-1)?.[0]; if (x.type === 'cell' && last?.type === 'cell' && last.unit === x.unit && last.column.key === x.column.key) whole.at(-1)!.push(x); else whole.push([x]) }
+    if (whole[0]?.[0]?.type === 'cell') whole[0] = mates(whole[0][0])
+    const today = here(), pick = (to: Col[] | undefined) => (to?.[0]?.type === 'cell' && to.length > 1 ? to[0].unit.pieces : null)
+    const tried = grid.flatMap((texts) => texts.flatMap((t, i) => { const pieces = pick(whole[i]); return pieces && t.trim() ? [splitSet(pieces, t, today) !== null] : [] }))
+    /** 複製來的一格就有好幾段，例如 Excel 裡寫成「3.6 / 4.2」；不然就是一段一欄。 */
+    const joined = tried.filter(Boolean).length * 2 > tried.length
+    /** 貼上的第幾欄放到哪幾欄。 */
+    let to: (Col[] | undefined)[] = grid[0]?.map((_, i) => (joined ? whole[i] : cols[c + i] && [cols[c + i]!])) ?? []
     const added: ChartKey[][] = [], lost: string[] = [], puts: Put[] = []
     let line = (i: number, _: string[]): Line | undefined => lines[r + i]
     if (cols[c]?.type === 'lead') {
       // 連標題一起複製的，照名稱找欄位，順序不同也放得對。
-      const heads = grid[0]!.map((t) => cols.find((x) => x.type !== 'sum' && same(x.field.name, t)))
-      if (heads.some((h) => h?.type === 'cell')) { lost.push(...grid[0]!.filter((t, i) => t.trim() && !heads[i]).map((t) => `「${t}」這一欄`)); to = heads; grid = grid.slice(1) }
-      const at = to.flatMap((x, i) => (x?.type === 'lead' ? [{ i, lead: x.at }] : []))
+      const heads = grid[0]!.map((t) => { const x = cols.find((x) => x.type !== 'sum' && same(x.field.name, t)) ?? cols.find((x) => x.type === 'cell' && x.unit.pieces.length > 1 && (same(headOf(x), t) || same(`${axisText(column, x.column, every, columnKeys)}・${setTitle(x.unit.set!, x.unit.pieces)}`, t))); return x && (x.type === 'cell' && !same(x.field.name, t) ? mates(x) : [x]) })
+      if (heads.some((h) => h?.[0]!.type === 'cell')) { lost.push(...grid[0]!.filter((t, i) => t.trim() && !heads[i]).map((t) => `「${t}」這一欄`)); to = heads; grid = grid.slice(1) }
+      const at = to.flatMap((x, i) => (x?.[0]!.type === 'lead' ? [{ i, lead: x[0]!.at }] : []))
       line = (_, texts) => {
         const name = at.map((a) => texts[a.i] ?? '')
         const found = lines.find((l) => at.every((a, n) => same(leadText(a.lead, l), name[n]!)))
@@ -375,26 +435,56 @@ function Cells({ table, wide, parts, page, columns, columnKeys, every, newLines,
       }
     }
     let kept = 0, beyond = 0
+    const unread: string[] = []
     grid.forEach((texts, i) => {
       const row = line(i, texts)
       if (!row) { if (cols[c]?.type !== 'lead') beyond++; return }
       texts.forEach((text, n) => {
-        const col = to[n]
-        if (col?.type !== 'cell') return
-        const cell = row.line?.cells[col.index] ?? null
-        if (cell && cell.count > 1 || col.of.readonly || (cell?.count ? !table.can.update : !!blank)) { if (text.trim()) kept++; return }
-        if (!cell?.count && !text.trim()) return
-        if (cell?.count === 1 && copyText(col.of, cell.rows[0]!) === text) return
-        puts.push({ keys: row.keys.map((k) => k.key), column: col.column.key, field: col.of.name, text, page })
+        const spot = to[n] ?? [], pieces = pick(spot), split = pieces && splitSet(pieces, text, today)
+        // 分不出來的整格不放，不猜。
+        if (pieces && !split) { unread.push(`${row.keys.map((_, i) => leadText(i, row)).join('・')}・${headOf(spot[0]!)}`); return }
+        spot.forEach((col, i) => {
+          if (col.type !== 'cell') return
+          const cell = row.line?.cells[col.index] ?? null, now = split ? split[i] ?? '' : text
+          if (cell && cell.count > 1 || col.of.readonly || (cell?.count ? !table.can.update : !!blank)) { if (now.trim()) kept++; return }
+          if (!cell?.count && !now.trim()) return
+          if (cell?.count === 1 && copyText(col.of, cell.rows[0]!) === now) return
+          puts.push({ keys: row.keys.map((k) => k.key), column: col.column.key, field: col.of.name, text: now, page })
+        })
       })
     })
     if (added.length) setNewLines((l) => [...l, ...added])
-    const rest = [lost.length && `找不到${lost.slice(0, 3).join('、')}${lost.length > 3 ? `等 ${lost.length} 項` : ''}，沒有放進來`, kept && `${kept} 格不能直接改，留著原本的內容`, beyond && `最下面多出 ${beyond} 列，沒有放進來`].filter(Boolean).join('；')
+    const spelledAs = to.map(pick).find(Boolean)
+    const rest = [unread.length && `${unread.slice(0, 3).join('、')}${unread.length > 3 ? `等 ${unread.length} 格` : ''}分不出哪一段是哪一欄，沒有放進來${spelledAs ? `；要寫成「${spelled(spelledAs)}」` : ''}`, lost.length && `找不到${lost.slice(0, 3).join('、')}${lost.length > 3 ? `等 ${lost.length} 項` : ''}，沒有放進來`, kept && `${kept} 格不能直接改，留著原本的內容`, beyond && `最下面多出 ${beyond} 列，沒有放進來`].filter(Boolean).join('；')
     if (puts.length) void put(puts, (n) => `已貼上 ${n} 格${rest ? `。${rest}` : ''}`)
     else if (rest) onTrouble?.(rest)
   }
+  /** 欄名：只有一種內容時就是月份或名稱本身。 */
+  const headOf = (c: Col) => (c.type === 'cell' && c.unit.pieces.length > 1 ? axisText(column, c.column, every, columnKeys) : c.field.name)
+  const spotsOf = !panel ? [] : lines.flatMap((line) => cols.filter((c): c is Col & { type: 'cell' } => c.type === 'cell' && c.at === 0 && c.unit.pieces.length > 1).map((c) => ({ line, c })))
+  const canFill = ({ line, c }: (typeof spotsOf)[number]) => !((line.line?.cells[c.index]?.count ?? 0) > 1) && mates(c).some((x) => why(line, x.field) === null)
+  const filling = panel && spotsOf.find((s) => s.line.key === panel.line && s.c.field.name === panel.name)
   const across: WideGrid = {
-    lead: leads.length, tap: phone, tuned: (field) => !!widths?.[sizeOf(byName.get(field.name)!)], add: addColumn && nextName,
+    head: (field) => { const c = joinedAt(field); return c && headOf(c) },
+    part: (field) => { const c = joinedAt(field); if (!c) return null; const next = ((c.unit.pieces[c.at]!.after ?? '') + (c.unit.pieces[c.at + 1]?.before ?? '')).trim(); return { index: c.at, count: c.unit.pieces.length, next: next.length === 1 && !/[\d.,%+-]/.test(next) ? next : '' } },
+    paint: inkOf,
+    around: (row, field) => {
+      const c = joinedAt(field), line = row as Line, says = c && inkOf(row).says
+      if (!c || !((line.line?.cells[c.index]?.count ?? 0) > 1 || mates(c).some((x) => !isBlank(row.values[x.field.name]) || says?.[x.field.name]))) return null
+      const p = c.unit.pieces[c.at]!, last = c.at === c.unit.pieces.length - 1, unit = sharedUnit(c.unit.pieces)
+      return { before: c.at ? p.before ?? '' : (p.before ?? '').trimStart(), after: (p.after ?? '') + (last && unit && ((line.line?.cells[c.index]?.count ?? 0) > 1 || !isBlank(row.values[field.name])) ? unitText(unit) : '') }
+    },
+    sheet: (row, field) => {
+      const c = phone && row ? joinedAt(field) : null, first = c && mates(c)[0]!
+      if (!first || !canFill({ line: row as Line, c: first })) return false
+      setPanel({ line: (row as Line).key!, name: first.field.name })
+      return true
+    },
+    joined: (text, from, to) => {
+      const c = cols[from] && joinedAt(cols[from].field)
+      return c && splitSet(c.unit.pieces, text, here()) ? new Set(cols.slice(from, to + 1).flatMap((x) => (x.type === 'cell' ? [`${x.column.key} ${x.unit.key}`] : []))).size : null
+    },
+    lead: leads.length, tap: phone, tuned: (field) => { const c = joinedAt(field); return !!widths?.[sizeOf(byName.get(field.name)!)] || !!c && c.at < c.unit.pieces.length - 1 && (c.at > 0 || field.kind !== 'number') }, add: addColumn && nextName,
     fixed: (row, field) => why(row, field) !== null,
     onFixed: (row, field) => { const text = why(row, field); if (text) onTrouble?.(text); else if (row) open(row, field) },
     crowd: (row, field) => {
@@ -404,7 +494,7 @@ function Cells({ table, wide, parts, page, columns, columnKeys, every, newLines,
       return at?.cell && at.cell.count > 1 ? { text: textOf(at.c.of, at.cell), count: at.cell.count } : null
     },
     open,
-    above: (field) => { const c = byName.get(field.name)!; return cells.length < 2 || c.type === 'lead' ? null : c.type === 'sum' ? sums.length > 1 ? { text: '合計', own: c.of.name, first: c.of === sums[0] } : null : { text: axisText(column, c.column, every, columnKeys), own: c.of.name, first: c.of === cells[0] } },
+    above: (field) => { const c = byName.get(field.name)!; return units.length < 2 && c.type === 'cell' || cells.length < 2 || c.type === 'lead' ? null : c.type === 'sum' ? sums.length > 1 ? { text: '合計', own: c.of.name, first: c.of === sums[0] } : null : { text: axisText(column, c.column, every, columnKeys), own: c.unit.set ? setTitle(c.unit.set, c.unit.pieces) : c.of.name, first: c.of === cells[0] } },
   }
   const totals = Object.fromEntries(cols.flatMap((c) => (c.type === 'lead' || !sums.includes(c.of) ? [] : [[c.field.name, 'sum' as const]])))
   const rowPage: RowPage = { rows: lines, total: lines.length, items: lines.length, first: offset, groups: [], totals: Object.fromEntries(cols.flatMap((c) => (c.type === 'lead' ? [] : [[c.field.name, c.type === 'sum' ? page.all[c.of.name] ?? null : page.sums[c.index]?.[c.of.name] ?? null]]))) }
@@ -417,6 +507,14 @@ function Cells({ table, wide, parts, page, columns, columnKeys, every, newLines,
         onSave={save} onClear={clear} onPaste={paste} onAddField={() => addColumn?.()} onError={(m) => onTrouble?.(m)} onFixed={(f) => { const text = why(lines[0], f); if (text) onTrouble?.(text) }} onOpen={nothing} onAdd={nothing}
         onToggleGroup={nothing} onMoveField={nothing} onCheck={nothing} onCheckAll={null} onSettle={nothing} onDuplicate={nothing} onContinue={null} onDelete={nothing} onEditField={nothing} onBring={null} onDeleteField={nothing} onGain={nothing}
         onSort={nothing} onReplace={null} onPart={null} onChangeAll={null} onFilter={nothing} onGroup={nothing} onHide={nothing} onLook={null} onMark={null} onRules={null} onNote={null} onGate={null} onConnect={null} onRelease={null} onSplit={null} onSpread={null} onHowMade={null} onMade={null} onNextCell={null} onUnspread={null} />
+      {filling && (() => {
+        const { line, c } = filling, at = spotsOf.indexOf(filling), next = spotsOf.slice(at + 1).find(canFill)
+        return <CellPanel key={`${line.key} ${c.field.name}`} table={table} title={`${line.keys.map((_, i) => leadText(i, line)).join('・')}・${headOf(c)}`} was={line.line?.cells[c.index]?.rows[0] ?? null}
+          pieces={mates(c).map((x) => ({ of: x.of, value: line.values[x.field.name] ?? null, label: line.labels[x.field.name] ?? null, why: why(line, x.field) }))}
+          onSave={(all) => put(all.map(({ of, value, label }) => ({ keys: line.keys.map((k) => k.key), column: c.column.key, field: of.name, value: value === '' ? null : value, label, page })))}
+          onOpen={line.line?.cells[c.index]?.rows[0]?.id ? () => { setPanel(null); open(line, c.field) } : undefined}
+          onNext={next && (() => setPanel({ line: next.line.key!, name: next.c.field.name }))} onClose={() => setPanel(null)} />
+      })()}
     </AddOption>
   )
 }

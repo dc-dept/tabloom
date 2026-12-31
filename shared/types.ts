@@ -88,7 +88,18 @@ export interface Mark extends Filter {
   color: number
   /** 整列上色；否則只有這一格。 */
   row: boolean
+  /** 這個顏色怎麼稱呼，例如「超過規格」；內容空白時也寫在格子裡，例如「還沒指定」。 */
+  says?: string
 }
+/** 這個顏色的說法最多幾個字；要放得進格子裡。 */
+export const MAX_SAYS = 12
+
+/** 寫在同一格的幾個欄位，例如「最小 / 典型 / 最大」；每一欄仍然分開存。一欄最多在一組裡。 */
+export interface FieldSet { id: string; name: string; /** 照寫出來的順序。 */ parts: SetPart[] }
+/** before、after 是前後的字，例如「 / 」或「（±」與「）」。 */
+export interface SetPart { field: string; before?: string; after?: string }
+/** 一格最多幾段；再多就看不出哪個是哪個。 */
+export const MAX_PARTS = 5
 
 /** key 用來找出修改紀錄：原本就有的是那一欄改存之前的編號，後來加的是建立的時間。 */
 export interface Cell { table: string; link: string; by: string; at: string; value: string; key: number }
@@ -269,6 +280,8 @@ export interface ViewConfig extends Arrangement {
   /** 只存在「全部資料」：各欄位的顯示方式與上色的條件，每個檢視都相同。 */
   looks?: Record<string, Look>
   marks?: Mark[]
+  /** 只存在「全部資料」：哪幾欄可以寫在同一格。 */
+  sets?: FieldSet[]
   /** 只存在「全部資料」：從範本建立時放進來的範例是哪幾筆；group 相同的是同一次建立的。 */
   sample?: Sample
   /** 這張表已經刪除，7 天內還救得回來。 */
@@ -288,6 +301,8 @@ export interface WideConfig {
   column: string
   /** 格子裡放什麼；兩種以上時，每一欄再並排分開，例如預計與實際。 */
   cells: string[]
+  /** 其中哪幾組寫在同一格，是表格上 sets 的 id；cells 仍然列出每一欄。 */
+  sets?: string[]
   /** 日期多長的時間算一格。 */
   every?: Every
   /** 只列已經有資料的，不把名單與選項裡其他的也列出來。 */
@@ -600,6 +615,8 @@ export interface Table {
   layout: Arrangement
   /** 依序比對，先符合的先上色。 */
   marks: Mark[]
+  /** 哪幾欄可以寫在同一格。 */
+  sets: FieldSet[]
   /** 約定多久確認一次內容；at 是上次確認的時間，mine 表示由目前這個人負責。 */
   check?: TableCheck & { at: string | null; by: string | null; mine: boolean }
   /** 貼在整張表上、會到期的告示。 */
@@ -1312,9 +1329,13 @@ export const OPS: Record<FieldKind, FilterOp[]> = {
   masked: [],
 }
 
-/** 可以拿來和這個條件比的其他欄位：同樣是數字或同樣是日期。 */
+/** 內容是不是一樣，照文字比；選項和文字也可以互相比。人只和人比。 */
+const WORDS: FieldKind[] = ['text', 'select']
+export const comparesText = (kind: FieldKind) => WORDS.includes(kind) || kind === 'person'
+/** 可以拿來和這個條件比的其他欄位：同樣是數字、同樣是日期，或看文字是不是一樣。 */
 export const comparable = <T extends Pick<Field, 'name' | 'kind'>>(fields: T[], { field, op }: Filter): T[] => {
   const kind = fields.find((f) => f.name === field)?.kind
+  if (kind && comparesText(kind)) return op === 'is' || op === 'isNot' ? fields.filter((f) => f.name !== field && (kind === 'person' ? f.kind === kind : WORDS.includes(f.kind))) : []
   return ['is', 'isNot', 'gt', 'gte', 'lt', 'lte'].includes(op) && ['number', 'date', 'datetime'].includes(kind!) ? fields.filter((f) => f.kind === kind && f.name !== field) : []
 }
 /** 一個顏色的全部條件，都符合才上色。 */

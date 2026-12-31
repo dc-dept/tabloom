@@ -131,6 +131,19 @@ test('維護的人貼的告示，用金鑰查的 AI 與系統也收得到；沒�
   expect(JSON.stringify(body)).not.toMatch(/薪資|owner@/)
 })
 
+test('寫在同一格的欄位與標準跟著表格一起說明；用到沒有開放的欄位時不說', async () => {
+  await ok('PUT', at('tables', '訂單', 'sets'), { sets: [{ id: 'a', name: '出貨', parts: [{ field: '品名' }, { field: '數量', before: ' × ' }] }, { id: 'b', name: '', parts: [{ field: '日期' }, { field: '客戶', before: '（', after: '）' }] }] })
+  await ok('PUT', at('tables', '訂單', 'marks'), { marks: [{ field: '數量', op: 'gt', value: '100', color: 7, row: false, says: '超過上限' }, { field: '客戶', op: 'empty', color: 1, row: false, says: '還沒指定' }] })
+  const token = await newKey('訂單'), { body: { tables: [table] } } = await v1(token, 'GET', '/tables')
+  expect(table.sets).toEqual([{ name: '出貨', fields: ['品名', '數量'], written: '品名 × 數量' }])
+  expect(table.rules).toEqual([{ says: '超過上限', field: '數量', when: '數量大於「100」' }])
+  expect((await query(token, '訂單')).rows[0].values).toHaveProperty('數量')
+  await ok('PUT', at('tables', '訂單', 'sets'), { sets: [] })
+  await ok('PUT', at('tables', '訂單', 'marks'), { marks: [] })
+  const after = (await v1(token, 'GET', '/tables')).body.tables[0]
+  expect([after.sets, after.rules]).toEqual([undefined, undefined])
+})
+
 test('查詢的條件、合計與分頁', async () => {
   const token = await newKey('訂單', '客戶')
   const all = await query(token, '訂單')

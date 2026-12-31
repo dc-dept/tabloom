@@ -221,6 +221,40 @@ test('欄位改名跟著改；當成欄的欄位刪掉後請人重新選', async
   expect(await now()).toBeUndefined()
 })
 
+test('寫在同一格的欄位：改名、刪欄位跟著改；看不到的那一段他不知道，存回去也不會少；標準跟著一起讀', async () => {
+  const table = async (who?: string) => (await ok<DatabaseContents>('GET', url('tables'), undefined, who)).tables.find((t) => t.name === T)!
+  const set = { id: 's1', name: '費用', parts: [{ field: '預算' }, { field: '實際', before: ' / ' }, { field: '備註', before: '（', after: '）' }] }
+  await ok('PUT', url('tables', T, 'sets'), { sets: [set] })
+  await ok('PUT', url('tables', T, 'marks'), { marks: [{ field: '實際', op: 'gt', than: { field: '預算' }, color: 7, row: false, says: '超支' }, { field: '備註', op: 'isNot', than: { field: '類別' }, color: 1, row: false }] })
+  expect((await table()).sets).toEqual([set])
+  expect((await table()).marks[0]!.says).toBe('超支')
+  // 格子裡只放備註，要比的「類別」也一起讀，才知道要不要變色。
+  expect((await read({ ...byMonth, cells: ['備註'], sets: ['s1'] })).lines[2]!.cells[2]!.rows[0]!.values).toMatchObject({ 備註: '專案延後', 類別: '差旅' })
+  // 選項和文字比是不是一樣，和畫面上算的相同。
+  const other = (op: string) => ok<RowPage>('POST', url('tables', T, 'query'), { match: 'all', filters: [{ field: '備註', op, than: { field: '類別' } }], sorts: [], search: '', limit: 100, offset: 0 })
+  expect([(await other('isNot')).total, (await other('is')).total]).toEqual([4, 0])
+
+  for (const [parts, why] of [[['預算'], '至少要有兩欄'], [['預算', '預算'], '一欄只能在一組裡'], [['預算', 'id'], '不能和別的欄位寫在同一格']] as const) {
+    const { status, body } = await send('PUT', url('tables', T, 'sets'), { sets: [{ id: 'x', name: '', parts: parts.map((field) => ({ field })) }] })
+    expect([status, body.error]).toEqual([400, expect.stringContaining(why)])
+  }
+  await ok('PUT', url('members', mateId, 'limits', T), { match: 'all', filters: [], columns: { 實際: 'hide' } })
+  const his = await table(mate)
+  expect(his.sets).toEqual([{ ...set, parts: [set.parts[0], set.parts[2]] }])
+  // 比的那一欄他看不到，那個顏色也不出現。
+  expect(his.marks.map((m) => m.field)).toEqual(['備註'])
+  expect((await send('PUT', url('tables', T, 'sets'), { sets: [set] }, mate)).status).toBe(404)
+  await ok('PUT', url('tables', T, 'sets'), { sets: [{ ...set, name: '每月費用', parts: [set.parts[2], set.parts[0]] }] }, mate)
+  expect((await table()).sets).toEqual([{ ...set, name: '每月費用', parts: [set.parts[2], set.parts[0], set.parts[1]] }])
+
+  await ok('PATCH', url('tables', T, 'fields', '預算'), { name: '預計' })
+  expect((await table()).sets[0]!.parts.map((p) => p.field)).toEqual(['備註', '預計', '實際'])
+  await ok('DELETE', url('tables', T, 'fields', '備註'))
+  expect((await table()).sets[0]!.parts.map((p) => p.field)).toEqual(['預計', '實際'])
+  await ok('DELETE', url('tables', T, 'fields', '實際'))
+  expect((await table()).sets).toEqual([])
+})
+
 test('修改要先經過同意時，填的格子都送出去等，資料不變', async () => {
   await ok('PUT', url('tables', T, 'gate'), { fields: ['預算'], add: true, del: true, only: null, people: [] })
   const p = await read(byMonth, {}, mate)

@@ -1,5 +1,6 @@
 import { FILL_ROWS, type Filled, type ToFill } from '../shared/project.ts'
-import { canChart, canLookUp, formulaText, isBorrowed, OPS, opNeedsValue, splitMulti, totalsFor, type CellValue, type DayPoint, type Every, type Field, type FieldKind, type Filter, type FilterOp, type Row, type Sort, type Table, type Total } from '../shared/types.ts'
+import { canChart, canLookUp, formulaText, isBorrowed, markFilters, OPS, opNeedsValue, splitMulti, totalsFor, type CellValue, type DayPoint, type Every, type Field, type FieldKind, type Filter, type FilterOp, type Row, type Sort, type Table, type Total } from '../shared/types.ts'
+import { piecesOf, spelled } from '../shared/sets.ts'
 import { signsFor } from '../shared/sign.ts'
 import type { AdviceInput } from './advice.ts'
 import type { RowInput } from './assistant.ts'
@@ -95,6 +96,17 @@ const noticesOf = (cat: Catalog, ...tables: Table[]): Notices => {
   return all.size ? { notices: [...all].map(([table, s]) => ({ table, text: s.text, until: s.until, ...(s.instead && cat.tables.some((t) => t.name === s.instead) && { useInstead: s.instead }) })) } : {}
 }
 
+/** 哪幾欄是一組、平常怎麼寫在一起；值仍然一欄一欄給。 */
+function setsOf(t: Table) {
+  const sets = t.sets.flatMap((s) => { const pieces = piecesOf(t, s); return pieces.length > 1 ? [{ ...(s.name.trim() && { name: s.name.trim() }), fields: pieces.map((p) => p.field), written: spelled(pieces) }] : [] })
+  return sets.length ? { sets } : {}
+}
+/** 上色的條件就是這張表的標準，例如「超過規格」是最大大於規格上限。 */
+function rulesOf(t: Table) {
+  const rules = t.marks.map((m) => ({ ...(m.says && { says: m.says }), field: m.field, when: conditionText(t, { match: 'all', filters: markFilters(m) }) }))
+  return rules.length ? { rules } : {}
+}
+
 export async function listTables({ cat, link, write, toFill }: Reader) {
   const kinds = new Set<FieldKind>()
   // 封存的不列出來，但知道名稱的仍然查得到。
@@ -114,6 +126,7 @@ export async function listTables({ cat, link, write, toFill }: Reader) {
         ...(write && (f.readonly ? { readOnly: true } : f.required && { required: true })),
       }
     }).concat((t.masked ?? []).map((m) => ({ name: m.name, type: 'masked', ...describe([m.note, '內容已經遮住一部分，只能照樣顯示，不能拿來查詢、排序或統計']) }))),
+    ...setsOf(t), ...rulesOf(t),
   }))
   for (const t of tables) { const list = await toFill?.(cat.table(t.name)); if (list?.length) t.toFill = list }
   return { tables, filterOps: Object.fromEntries([...kinds].map((k) => [k, opsFor(k)])) }
@@ -312,10 +325,10 @@ async function unmatched({ db, cat }: Reader, table: Table, filters: Filter[]) {
   return said
 }
 
-const SAID: Record<string, string> = { contains: '含有', notContains: '不含', is: '是', isNot: '不是', oneOf: '是其中之一：', gt: '大於', gte: '大於或等於', lt: '小於', lte: '小於或等於', isTrue: '有勾選', isFalse: '沒有勾選', empty: '是空白', notEmpty: '不是空白' }
+const SAID: Record<string, string> = { contains: '含有', notContains: '不含', is: '是', isNot: '不是', oneOf: '是其中之一：', gt: '大於', gte: '大於或等於', lt: '小於', lte: '小於或等於', isTrue: '有勾選', isFalse: '沒有勾選', empty: '是空白', notEmpty: '不是空白', isMe: '是看的人自己', past: '已經過了', during: '是', notDuring: '不是', within: '在幾天內到期或已經過了：' }
 const DATED: Record<string, string> = { gt: '晚於', gte: '從這天起：', lt: '早於', lte: '到這天為止：' }
 const conditionText = (table: Table, { match, filters }: { match: 'all' | 'any'; filters: Filter[] }) =>
-  filters.map(({ field: name, op, value }) => `${name}${(field(table, name).kind.startsWith('date') && DATED[op]) || SAID[op]}${value === undefined ? '' : `「${value}」`}`).join(match === 'any' ? '，或' : '，而且')
+  filters.map(({ field: name, op, value, than }) => `${name}${(field(table, name).kind.startsWith('date') && DATED[op]) || SAID[op]}${than ? `「${than.field}」這一欄` : value === undefined ? '' : `「${value}」`}`).join(match === 'any' ? '，或' : '，而且')
 const pointText = (p: DayPoint) => ('field' in p ? `「${p.field}」` : ` ${p.at} `)
 /**
  * 用一句話說出查的是什麼、共幾筆、這次給了幾筆，放在結果的最前面。
@@ -510,7 +523,7 @@ export const tellInput = (lenient = false) => ({ type: 'object', additionalPrope
 const WAITS = '本人要求每次確認、一小時內累計太多筆、有寫 doubt 或內容看起來不對時，會先請本人在 tabloom 確認：state 是 waiting 表示還沒寫入，請把 link 給他。'
 export interface Tool { name: string; title: string; description: string; inputSchema: object; accepts?: object; needs?: 'write' | 'create' | 'history' | 'tell'; run: (c: Caller, args: never) => Promise<object> }
 export const TOOLS: Tool[] = [
-  { name: 'list_tables', title: '有哪些表格與欄位', description: '列出可以查的表格、每個欄位的意思、類型與選項。不知道有哪些資料、該用哪張表或欄位叫什麼時使用，查詢與修改前先看一次；不會改資料。沒有參數。' + PARTLY,
+  { name: 'list_tables', title: '有哪些表格與欄位', description: '列出可以查的表格、每個欄位的意思、類型與選項；sets 是平常寫在同一格的幾欄，rules 是這張表的標準，例如什麼叫「超過規格」。不知道有哪些資料、該用哪張表或欄位叫什麼時使用，查詢與修改前先看一次；不會改資料。沒有參數。' + PARTLY,
     inputSchema: { type: 'object', additionalProperties: false }, run: async (c) => (c.closed ? { tables: [], message: c.closed } : c.read((r) => listTables(r))) },
   { name: 'query_table', title: '查詢表格', description: '依條件、文字找出一張表裡的資料，也可以排序、加總，用 groupBy 算每一組各多少，用 days 算相差幾天，用 related 找從來沒有的（例如從沒維修過的設備）。回傳的 summary 說明查的是什麼、共幾筆、這次列出幾筆，回答前先確認它和問題相同。',
     inputSchema: withTable(input), accepts: withTable(accepts),

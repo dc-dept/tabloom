@@ -7,7 +7,7 @@ import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { MAX_FILE } from '../shared/files.ts'
 import { MAX_PICTURE, MAX_READ } from '../shared/pictures.ts'
-import { type Attached, CONVERTIBLE, isBorrowed, type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS, type IdleAction, ownsTable } from '../shared/types.ts'
+import { type Attached, CONVERTIBLE, isBorrowed, type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, type FieldSet, isComplete, MAX_CHANGES, MAX_PARTS, MAX_SAYS, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS, type IdleAction, ownsTable } from '../shared/types.ts'
 import { similarTables } from '../shared/similar.ts'
 import type { AccessTodo, RegroupInput, ReviewAnswer, RosterInput } from '../shared/org.ts'
 import type { Here, PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, Suggestion, Suspect, Week, DeliveryPlan, CommentTo, SavedQuestion, AutomationConfig, WatchMail, TableStage } from '../shared/types.ts'
@@ -76,6 +76,7 @@ import { Handoff } from './handoff.ts'
 import { answerOf, BROKEN_ANSWER } from './answer.ts'
 import { readAnswer } from './source.ts'
 import { checkAnswer, checkInput, type CheckRequest } from './check.ts'
+import { canBeInSet } from '../shared/sets.ts'
 import { NEVER, AGREED, canCorrect, canGate, type Settled, type Automated, type Decided, type GateConfig, type GateMember, type GateSetup, type Row, adviceKey, markFilters, seesAll, type DiagramPlaces, type LinkBack, type Pin, type SplitBack, type ChangeResult } from '../shared/types.ts'
 import { Pins, read as readPins } from './pins.ts'
 import { Files } from './files.ts'
@@ -166,7 +167,7 @@ const across = object({
   rows: path, match, filters, sorts, group: name, totals: { type: 'object', maxProperties: MAX_COLUMNS, propertyNames: name, additionalProperties: rollupOp },
   columns: list(object({ id: { type: 'string', minLength: 1, maxLength: 40 }, path, field: name, op: { type: 'string', enum: ['count', ...rollupOp.enum] }, only: object({ match, filters }, ['match', 'filters']), title: name }, ['id', 'path']), MAX_COLUMNS),
 }, ['rows', 'columns', 'match', 'filters', 'sorts'])
-const wide = object({ rows: { ...list(name, 5), minItems: 1 }, column: name, cells: { ...list(name, 6), minItems: 0 }, every, only: { type: 'boolean' }, sheet: name, sums: { type: 'boolean' }, blocks: { type: 'boolean' }, span: { type: 'string', enum: ['week', 'month', 'year'] } }, ['rows', 'column', 'cells'])
+const wide = object({ rows: { ...list(name, 5), minItems: 1 }, column: name, cells: { ...list(name, 6), minItems: 0 }, sets: list(name, 6), every, only: { type: 'boolean' }, sheet: name, sums: { type: 'boolean' }, blocks: { type: 'boolean' }, span: { type: 'string', enum: ['week', 'month', 'year'] } }, ['rows', 'column', 'cells'])
 const viewConfig = object({ search: { type: 'string', maxLength: 200 }, across, wide, match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, first: { type: 'boolean' }, ...arrangement, form: formConfig, anyone: list({ type: 'object' }, 2000), timeline: object({ end: name, lane: name, color: name, wait: name, part: name, mark: name, planStart: name, planEnd: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, also: list(name, 3), whole: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
 const clock = object({ today: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, timeZone: name }, ['today', 'timeZone'])
@@ -3092,7 +3093,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     })
 
   app.put<{ Params: TableParams; Body: { marks: Mark[] } }>('/api/databases/:db/tables/:table/marks',
-    { schema: { body: object({ marks: list(object({ field: name, op: name, value: str, than, and: list(object({ field: name, op: name, value: str, than }, ['field', 'op']), 5), color, row: { type: 'boolean' } }, ['field', 'op', 'color', 'row']), 50) }, ['marks']) } },
+    { schema: { body: object({ marks: list(object({ field: name, op: name, value: str, than, and: list(object({ field: name, op: name, value: str, than }, ['field', 'op']), 5), color, row: { type: 'boolean' }, says: { type: 'string', maxLength: MAX_SAYS } }, ['field', 'op', 'color', 'row']), 50) }, ['marks']) } },
     async (req) => {
       const { cat } = await load(req)
       const table = cat.table(req.params.table)
@@ -3104,6 +3105,28 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
         if (!isComplete(m)) throw new UserError(`請填好「${f.name}」的條件。`)
       }
       await cat.meta.saveMarks(table, req.body.marks, cat.tables)
+      return {}
+    })
+
+  const around = { type: 'string', maxLength: 10 }
+  app.put<{ Params: TableParams; Body: { sets: FieldSet[] } }>('/api/databases/:db/tables/:table/sets',
+    { schema: { body: object({ sets: list(object({ id: { type: 'string', pattern: '^[a-z0-9]{1,20}$' }, name: { type: 'string', maxLength: 40 }, parts: list(object({ field: name, before: around, after: around }, ['field']), MAX_PARTS) }, ['id', 'name', 'parts']), 20) }, ['sets']) } },
+    async (req) => {
+      const { cat } = await load(req)
+      const table = cat.table(req.params.table), { sets } = req.body, used = new Set<string>()
+      checkArrange(table)
+      if (new Set(sets.map((s) => s.id)).size !== sets.length) throw new UserError('有兩組的編號一樣，請重新整理後再試。')
+      for (const s of sets) {
+        // 有些欄位他看不到，原本就只剩一欄的照舊。
+        if (!s.parts.length || s.parts.length < 2 && !table.sets.some((x) => x.id === s.id && x.parts.length === 1)) throw new UserError('寫在同一格至少要有兩欄。')
+        for (const { field } of s.parts) {
+          const f = cat.field(table, field)
+          if (!canBeInSet(f)) throw new UserError(`「${f.name}」不能和別的欄位寫在同一格。`)
+          if (used.has(f.name)) throw new UserError(`「${f.name}」已經和別的欄位寫在同一格了，一欄只能在一組裡。`)
+          used.add(f.name)
+        }
+      }
+      await cat.meta.saveSets(table, sets)
       return {}
     })
 
