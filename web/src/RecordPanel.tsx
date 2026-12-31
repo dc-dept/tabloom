@@ -2,7 +2,7 @@ import { SayBar } from './Say.tsx'
 import { canSayField, fillExample, sayFields, storedOf } from './sayFields.ts'
 import { canListen } from './listen.ts'
 import { enter } from './focus.ts'
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { usePhone } from './phone.ts'
 import { isBorrowed, splitMulti, OPS, type Backlink, type CellValue, type Field, type Row, type Table } from '../../shared/types.ts'
 import { clock, useApi } from './api.ts'
@@ -107,12 +107,20 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   /** 這樣存會不會送去等同意。 */
   const asks = row ? Object.keys(draft).some((n) => held(n) && (draft[n] ?? '') !== (row.values[n] ?? '')) : holdsNew(table)
   // 編到幾號更新了，還沒動過的號碼就跟著換。
-  const code = serial?.at(draft), shown = useRef(code)
+  const code = serial?.at(draft), shown = useRef(code), filled = useRef<string | undefined>(undefined)
   useEffect(() => {
     const was = shown.current
     shown.current = code
+    filled.current = code
     if (serial && !row) setDraft((now) => ((now[serial.field] ?? undefined) === was ? { ...now, [serial.field]: code ?? null } : now))
   }, [serial?.field, code])
+  // 人已經停在這一格，號碼才填進來：整個選起來，接著打的才會換掉它，不會接在後面。
+  useLayoutEffect(() => {
+    const el = document.activeElement
+    if (!serial || row || !filled.current || draft[serial.field] !== filled.current) return
+    filled.current = undefined
+    if (el instanceof HTMLInputElement && el.value === code && form.current?.querySelector(`[data-field="${CSS.escape(serial.field)}"]`)?.contains(el)) el.select()
+  }, [draft])
   const numbered = (name: string) => !!serial && !row && name === serial.field && (draft[name] ?? undefined) === code
   const dirty = Object.keys(draft).some((n) => !numbered(n))
   /** 連續新增時自動帶過來的日期，不算是填到一半。 */
