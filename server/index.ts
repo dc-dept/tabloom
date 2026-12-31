@@ -1,13 +1,16 @@
-import { startFromEnv } from './config.ts'
+import { renewFromEnv, startFromEnv } from './config.ts'
 import { CALLBACK, explain } from './account/oidc.ts'
 import { siteOf, within } from './site.ts'
 
-const { app, auth, oidc, platform, port, url } = await startFromEnv(() => {
+const { app, auth, oidc, platform, playground, port, url } = await startFromEnv(() => {
   // 換成全新的程式，容器不會停。
   void app.close().then(() => process.execve!(process.execPath, [process.execPath, ...process.execArgv, ...process.argv.slice(1)]))
 })
 await app.listen({ port, host: process.env.HOST ?? '127.0.0.1' })
 console.log(`tabloom 已啟動：${url}`)
+
+const renew = playground && renewFromEnv(process.env)
+if (renew) void playground.renew(renew)
 
 // 先試一次，設定有錯時不必等到有人登入才發現。連不上仍然可以用密碼登入。
 oidc?.connect().then(

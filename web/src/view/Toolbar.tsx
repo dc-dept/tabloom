@@ -90,6 +90,9 @@ export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arran
     ...(onPrint ? [{ use: 'print', name: '列印', text: '列印', hint: '只印內容，不會印出選單與按鈕', run: onPrint }] : []),
   ]
 
+  /** 選單裡有什麼直接寫在按鈕上，只寫真的有的。 */
+  const first = rest.find((r) => r.use === 'mark' || r.use === 'remind')
+  const inside = reminded && !!onRemind ? '有提醒、下載…' : first ? `${first.name}、下載…` : onPrint ? '下載、列印' : '下載…'
   /** 現在設了什麼；動手練習用來認出做到哪裡。 */
   const chosen: Partial<Record<Tool, string>> = { filter: filters.map((f) => `${f.field}：${f.value ?? ''}`).join('、'), group: config.group ?? '' }
   const button = (key: Tool, text: string, n: number) => (
@@ -225,7 +228,7 @@ export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arran
           {extra && <span className="contents" onClick={() => setMore(false)}>{extra}</span>}
         </> : <div className="anchor">
           {/* 裡面有什麼直接寫在按鈕上，不用打開來找。 */}
-          <button className="tool" data-use="tools" data-guide={rest.map((r) => r.use).join(' ')} aria-expanded={more} onClick={() => setMore(!more)}>{reminded ? '有提醒、下載…' : '上色、下載…'} ▾</button>
+          <button className="tool" data-use="tools" data-guide={rest.map((r) => r.use).join(' ')} aria-expanded={more} onClick={() => setMore(!more)}>{inside} ▾</button>
           {more && <Popover className="menu" onClose={() => setMore(false)}>{rest.map((r) => <MenuItem key={r.use} use={r.use} text={r.text} hint={r.hint} onClick={() => { setMore(false); r.run() }} />)}</Popover>}
         </div>}
       </div>

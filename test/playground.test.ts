@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest'
 import { createApp } from '../server/app.ts'
-import { isPlayground } from '../server/config.ts'
+import { isPlayground, renewFromEnv } from '../server/config.ts'
 import { createPool } from '../server/db.ts'
 import { SharedDatabase } from '../server/database/provision.ts'
 import { STORY } from '../server/learn/demoStory.ts'
@@ -189,6 +189,30 @@ test('關掉每天重建時，時間到了也不動，管理員仍然可以自�
     expect((await send('boss', 'POST', '/playground/reset', { tables: DEMO }, manual)).status).toBe(200)
     expect((await pool.query(`select from public."客戶" where "客戶" = '亂玩的'`)).rowCount).toBe(0)
   } finally { vi.useRealTimers(); await manual.app.close() }
+})
+
+test('部署設定可以換上新的示範資料：只做一次，之後重新啟動與全新的站都不動', async () => {
+  const id = await demo(), minute = 60_000
+  const mess = () => pool.query(`insert into public."客戶" ("客戶") values ('亂玩的')`)
+  const messy = async () => (await pool.query(`select from public."客戶" where "客戶" = '亂玩的'`)).rowCount
+  await mess()
+  // 示範資料是在那個時間之後才放的，或時間還沒到。
+  expect(await tabloom.playground!.renew(new Date(Date.now() - 60 * minute))).toBe(false)
+  expect(await tabloom.playground!.renew(new Date(Date.now() + 60 * minute))).toBe(false)
+  expect(await messy()).toBe(1)
+  await pool.query(`update tabloom.events set at = now() - interval '1 day' where database_id = $1`, [id])
+  const before = new Date(Date.now() - minute)
+  expect(await tabloom.playground!.renew(before)).toBe(true)
+  expect(await messy()).toBe(0)
+  expect((await lists('boss')).some((d) => d.name.includes('重建前'))).toBe(true)
+  await mess()
+  expect(await tabloom.playground!.renew(before)).toBe(false)
+  expect(await messy()).toBe(1)
+}, 60_000)
+
+test('換示範資料的時間要寫清楚，寫錯就不動', () => {
+  expect(renewFromEnv({ PLAYGROUND_RENEW: '2026-12-31T20:00:00+08:00' })?.toISOString()).toBe('2026-12-31T12:00:00.000Z')
+  for (const PLAYGROUND_RENEW of ['', 'true', '2026-12-31', '2026-12-31T20:00:00', '2026-13-31T20:00:00Z']) expect(renewFromEnv({ PLAYGROUND_RENEW })).toBe(null)
 })
 
 test('同一個站另外開的資料庫不是示範：有自己的一區，重建示範時完全不動', async () => {
