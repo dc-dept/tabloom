@@ -111,6 +111,37 @@ test('放在平台底下：打開就登入，重新整理還在同一張表，�
   await context.close()
 }, 60_000)
 
+test('有新版時按更新：不跳出外框、不必重新登入，填到一半的還在', async () => {
+  const { rows: [amy] } = await pool.query<{ id: string }>("select id::text from tabloom.users where email = 'amy@example.com'")
+  const { rows: [db] } = await pool.query<{ id: string }>('select id::text from tabloom.databases')
+  expect(amy && db).toBeTruthy()
+  const context = await browser.newContext({ locale: 'zh-TW', viewport: { width: 1200, height: 760 } })
+  await context.addInitScript(() => localStorage.setItem('tabloom:welcomed', '1'))
+  const page = await context.newPage(), app = page.frameLocator('iframe')
+  page.setDefaultTimeout(8000)
+  await page.goto(`${home}#${db!.id}/${encodeURIComponent('設備')}`)
+  await app.getByRole('grid').getByText('投影機').click()
+  await page.keyboard.press('Space')
+  await app.locator('.panel').getByLabel('名稱').fill('更新前打的')
+  await page.route('**/api/version', (route) => route.fulfill({ json: { version: { id: 'abcdef012345', at: '2027-01-05T01:30:00.000Z', commit: '' } } }))
+  await page.frames()[1]!.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await app.getByText('網站有新版').waitFor({ timeout: 20_000 })
+  await page.unroute('**/api/version')
+  const born = () => Promise.all([page.evaluate(() => performance.timeOrigin), page.frames()[1]!.evaluate(() => performance.timeOrigin)]).catch(() => null)
+  const [outer, frame] = (await born())!, issued = tickets.size
+  await app.locator('.new-version').getByRole('button', { name: '更新' }).click()
+  await expect.poll(async () => (await born())?.[1] ?? frame).not.toBe(frame)
+  await app.locator('.side-foot').getByText('amy@example.com').waitFor()
+  await app.getByRole('button', { name: '繼續填' }).click()
+  await expect.poll(() => app.locator('.panel').getByLabel('名稱').inputValue()).toBe('更新前打的')
+  expect((await born())![0]).toBe(outer)
+  expect(tickets.size).toBe(issued)
+  // 帶過去的登入馬上清掉，哪裡都不留。
+  const left = () => JSON.stringify([history.state, { ...localStorage }, { ...sessionStorage }, document.cookie, location.href])
+  expect(await page.frames()[1]!.evaluate(left)).not.toMatch(/carried|session|更新前打的/)
+  await context.close()
+}, 60_000)
+
 test('票已經用過時請他重新打開，不出現密碼欄位', async () => {
   who = 'ben'
   const page = await browser.newPage()

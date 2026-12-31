@@ -251,6 +251,8 @@ async function build() {
   for (const who of [...Object.keys(LIMITED), ...Object.keys(COVERED)]) await ok('PUT', url('members', at[`share ${who}`] ?? ids[who]!, 'limits', '薪刪掉'), { hidden: true, match: 'all', filters: [] })
   at.gone = (await ok('DELETE', url('tables', '薪刪掉'))).id
   at.base = (await pool.query(`select id::text from tabloom.views where database_id = $1 and table_name = '訂單' and kind = 'base'`, [db])).rows[0].id
+  await ok('POST', url('tables', '薪資', 'rules'), { kind: 'unique', fields: ['名稱'] })
+  at.program = (await ok('POST', url('programs'), { name: '密程式', tables: [{ table: '薪資', match: ['名稱'], fields: ['金額'] }], create: true, remove: true, days: 30 })).id
   at.myKey = (await ok('GET', url('my-keys'), undefined, cookie.fedit)).keys[0].id
   const proposed = await app.inject({ method: 'POST', url: encodeURI('/api/v1/tables/薪資/rows'), headers: { host: 'localhost:3000', authorization: `Bearer ${mine}` }, payload: { rows: Array.from({ length: 21 }, () => ({ values: [{ field: '名稱', value: '密新' }] })) } })
   expect(proposed.json().state).toBe('waiting')
@@ -369,6 +371,16 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/keys/:id/token': () => [[[at.key!], {}]],
   'DELETE /api/databases/:db/keys/:id': () => [[[at.key!]]],
   // 個人金鑰的內容在下面另外試；這裡確認選不到看不到的表格，也碰不到別人的。
+  'GET /api/databases/:db/programs': () => [[[]]],
+  'GET /api/databases/:db/programs/news': () => [[[]]],
+  'POST /api/databases/:db/programs': () => each(TABLES, (t) => [{ match: [], fields: [] }, { match: ['名稱'], fields: ['名稱', '金額'] }].map((g): Attempt => [[], { name: 'x', tables: [{ table: t, ...g }], create: true, remove: true, days: 30 }])),
+  'PUT /api/databases/:db/programs/:id': () => [[[at.program!], { name: 'x', tables: [{ table: '薪資', match: ['名稱'], fields: ['金額'] }], create: true, remove: true }]],
+  'POST /api/databases/:db/programs/:id/token': () => [[[at.program!], { days: 30 }]],
+  'POST /api/databases/:db/programs/:id/resume': () => [[[at.program!], { days: 30 }]],
+  'POST /api/databases/:db/programs/:id/pause': () => [[[at.program!]]],
+  'POST /api/databases/:db/programs/:id/take': () => [[[at.program!]]],
+  'DELETE /api/databases/:db/programs/:id': () => [[[at.program!]]],
+  'POST /api/databases/:db/tables/:table/apart': () => each(TABLES, (t): Attempt[] => [[[t]]]),
   'GET /api/databases/:db/my-keys': () => [[[]]],
   'POST /api/databases/:db/my-keys': () => each(TABLES, (t) => [false, true].map((on): Attempt => [[], { name: 'x', tables: [t], write: on, create: on, days: 30 }])),
   'PUT /api/databases/:db/my-keys/:id': () => [[[at.myKey!], { name: 'x', tables: ['薪資'], write: true, create: false }], [[at.myKey!], { name: 'x', tables: ['訂單'], write: true, create: false }]],
@@ -622,6 +634,7 @@ const claimsOn = (table: string, field: string, ids: string[]) => {
 
 /** 和資料庫無關的 API：誰能用。admin 是只有系統管理員，me 是登入的人，open 是還沒登入也能用，key 是只認金鑰，登入了也不能用（內容見 data.test.ts）。 */
 const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
+  'GET /api/version': ['open'],
   'GET /api/me': ['open'], 'PUT /api/me/display': ['me', { mode: 'dark', size: 100, density: 'normal', theme: null }], 'PUT /api/me/toured': ['me', { chapter: null }], 'GET /api/me/ai': ['me'], 'PUT /api/me/ai': ['me', { on: false }], 'PUT /api/brand': ['admin', { name: '', color: null, logo: null }], 'POST /api/login': ['open'], 'GET /api/auth/oidc/login': ['open'],
   'GET /api/playground': ['admin'], 'POST /api/playground/reset': ['admin', { tables: [] }],
   'GET /api/backup': ['admin'], 'PUT /api/backup': ['admin'],
@@ -638,6 +651,7 @@ const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
   'POST /api/v1/tables/:table/changes': ['key', { from: '2026-01-01T00:00:00Z' }],
   'GET /api/v1/doubts': ['key'], 'POST /api/v1/tables/:table/suggestions': ['key', { suggestions: [{ item: 'x', do: 'ask', basis: 'x' }] }],
   'POST /api/v1/answers/check': ['key', { answer: 'x' }], 'POST /api/v1/tell': ['key', { about: 'missing', note: 'x' }],
+  'PUT /api/v1/tables/:table/rows': ['key', { rows: [{ x: 1 }] }], 'DELETE /api/v1/tables/:table/rows': ['key', { keys: ['x'] }], 'PUT /api/v1/tables/:table/stage': ['key', { draft: false }],
   'POST /mcp': ['key', { jsonrpc: '2.0', id: 1, method: 'tools/list' }],
   'GET /api/registry': ['admin'], 'POST /api/registry/check': ['admin'], 'POST /api/registry/drill': ['admin', { note: 'x' }], 'GET /api/questions': ['me'],
   'PUT /api/registry/policy': ['admin', { idle: 180, readonly: 30, archived: 90, table: 180, notice: 30, drill: 180 }],
@@ -835,7 +849,7 @@ test('fview：看得到全部，但什麼都不能改', async () => {
   expect.soft(view.found).toEqual([])
   // 誰都能開自己的金鑰，能做的不會超過本人；也能說哪一筆有錯、留言，只留下他寫的話，資料不變。
   // 結束自己的練習只動自己的進度。
-  expect.soft(view.allowed.filter((r) => !isRead(r) && !r.endsWith('/my-keys') && !['DELETE /api/databases/:db/practice', 'POST /api/databases/:db/tables/:table/reports', 'POST /api/databases/:db/reports/seen', 'POST /api/databases/:db/missing', 'POST /api/databases/:db/tables/:table/rows/:id/comments'].includes(r))).toEqual([])
+  expect.soft(view.allowed.filter((r) => !isRead(r) && !/\/(my-keys|programs)$/.test(r) && !['DELETE /api/databases/:db/practice', 'POST /api/databases/:db/tables/:table/reports', 'POST /api/databases/:db/reports/seen', 'POST /api/databases/:db/missing', 'POST /api/databases/:db/tables/:table/rows/:id/comments'].includes(r))).toEqual([])
   expect(await guarded('fview')).toEqual(before)
 }, LONG)
 
@@ -845,7 +859,7 @@ test('fedit：看得到全部，能改資料、建立新表，但不能改別人
   const edit = await sweep('fedit', /密草|草案|草欄/)
   expect.soft(edit.found).toEqual([])
   // 能改的只有資料、大家共用的畫面與自動化，以及建立新表（tables、templates）；自動化用他自己的權限做，通知其他系統（test、retry）只有管理者能設定。
-  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'automations', 'books', 'changes', 'check', 'comments', 'done', 'files', 'groups', 'import', 'layout', 'look', 'marks', 'missing', 'my-keys', 'paste', 'practice', 'reports', 'rows', 'seen', 'settle', 'sign', 'tables', 'templates', 'token', 'views', ':id'].toSorted())
+  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'automations', 'books', 'changes', 'check', 'comments', 'done', 'files', 'groups', 'import', 'layout', 'look', 'marks', 'missing', 'my-keys', 'paste', 'practice', 'programs', 'reports', 'rows', 'seen', 'settle', 'sign', 'tables', 'templates', 'token', 'views', ':id'].toSorted())
   expect(await guarded('fedit')).toMatchObject({ policies, acl, columns, rules, members, limits, fields })
 }, LONG)
 

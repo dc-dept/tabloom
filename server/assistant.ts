@@ -344,7 +344,7 @@ export function unusedLines(letter: string, sources: string[]): string[] {
 }
 const GREETING = /^(您好|你好|各位|大家好|哈囉|嗨|hi|hello|dear|謝謝|感謝|多謝|麻煩|敬上|順頌|祝|以上|此致|best|regards|thanks)/i
 
-async function whatFits(db: Db, cat: Catalog, f: Field, text: string) {
+export async function whatFits(db: Db, cat: Catalog, f: Field, text: string) {
   if (f.kind === 'select' || f.kind === 'multi') return `可以填：${f.options!.join('、')}${f.kind === 'multi' ? '；好幾項用頓號隔開' : ''}。`
   if (f.kind === 'number') return '請填數字。'
   if (f.kind === 'date') return '請寫成 YYYY-MM-DD。'

@@ -431,7 +431,7 @@ export function forMe(cat: Catalog, user: string) {
 const graded = (formula: Formula) => ({ options: bandNames(formula), fixedOptions: true })
 
 /** 收下來、還沒寫入的修改。same 是改回現在內容的欄位：之前送出的不必再等。 */
-export interface Held { table: Table; action: Awaiting['action']; row?: string; values: Record<string, CellValue>; expect: Record<string, CellValue>; same?: string[]; number?: Numbering }
+export interface Held { table: Table; action: Awaiting['action']; row?: string; values: Record<string, CellValue>; expect: Record<string, CellValue>; same?: string[]; number?: Numbering; /** 程式新增的：用這幾欄認出是不是同一筆。 */ key?: string[] }
 
 export class Catalog {
   readonly schema: string

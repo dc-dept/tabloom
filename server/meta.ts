@@ -6,6 +6,7 @@ import type { Sign, SignInput } from '../shared/sign.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
 import { readGates, renameGated } from './gates.ts'
+import { followPrograms } from './programs.ts'
 import { outdate } from './past.ts'
 import { USES, type TableUse } from './idle.ts'
 import type { MaskReader } from './masks.ts'
@@ -577,7 +578,7 @@ export class Meta {
   }
 
   async forgetTable(table: string) {
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'plans', 'table_groups', 'signs', 'table_use', 'drafts', 'projections']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'plans', 'table_groups', 'signs', 'table_use', 'drafts', 'projections', 'program_tables', 'made_tables']) {
       await this.#db.query(`delete from tabloom.${t} where database_id = $1 and table_name = $2`, [this.#database, table])
     }
     for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = limits - $2 where database_id = $1 and limits ? $2`, [this.#database, table])
@@ -589,11 +590,13 @@ export class Meta {
 
   async renameTable(from: string, to: string) {
     await this.forgetTable(to)
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'plans', 'table_groups', 'signs', 'table_use', 'drafts', 'projections']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'plans', 'table_groups', 'signs', 'table_use', 'drafts', 'projections', 'program_tables', 'made_tables']) {
       await this.#db.query(`update tabloom.${t} set table_name = $3 where database_id = $1 and table_name = $2`, [this.#database, from, to])
     }
     for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = (limits - $2) || jsonb_build_object($3::text, limits -> $2) where database_id = $1 and limits ? $2`, [this.#database, from, to])
     await this.#db.query('update tabloom.signs set instead = $3 where database_id = $1 and instead = $2', [this.#database, from, to])
+    // 程式還會用原本的名稱來寫。
+    await this.#db.query('update tabloom.program_tables set was = array_append(array_remove(array_remove(was, $2), $3), $2) where database_id = $1 and table_name = $3', [this.#database, from, to])
     await this.#eachTile((t) => (t.table === from ? { ...t, table: to } : t))
     await this.#eachAutomation((_, c) => (c.create?.table === from ? { ...c, create: { ...c.create, table: to } } : c))
     await this.#eachAcross((c) => renameTableIn(c, from, to))
@@ -604,6 +607,7 @@ export class Meta {
     await renameGated(this.#db, this.#database, table, from, to)
     await followPlans(this.#db, this.#database, table, from, to)
     await this.#renameProjected(table, from, to)
+    await followPrograms(this.#db, this.#database, table, from, to)
     await this.#db.query(to === null ? 'delete from tabloom.asks where database_id = $1 and table_name = $2 and field_name = $3 and $4::text is null'
       : 'update tabloom.asks set field_name = $4 where database_id = $1 and table_name = $2 and field_name = $3', [this.#database, table, from, to])
     const swap = <T extends { field: string; than?: { field: string } }>(items: T[]) =>
