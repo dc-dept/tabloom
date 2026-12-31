@@ -448,7 +448,9 @@ function Cells({ table, wide, parts, units, page, columns, columnKeys, every, ne
           const cell = row.line?.cells[col.index] ?? null, now = split ? split[i] ?? '' : text
           if (cell && cell.count > 1 || col.of.readonly || (cell?.count ? !table.can.update : !!blank)) { if (now.trim()) kept++; return }
           if (!cell?.count && !now.trim()) return
-          if (cell?.count === 1 && copyText(col.of, cell.rows[0]!) === now) return
+          // 剛改過、還沒讀回新內容的格子，畫面上的才是現在的，不能拿舊的來比。
+          const pending = overlay.has(spotOf({ keys: row.keys.map((k) => k.key), column: col.column.key, field: col.of.name }))
+          if (!pending && cell?.count === 1 && copyText(col.of, cell.rows[0]!) === now) return
           puts.push({ keys: row.keys.map((k) => k.key), column: col.column.key, field: col.of.name, text: now, page })
         })
       })

@@ -76,7 +76,7 @@ test('貼上：Excel 裡寫在一格的拆成每一段；分不清楚的不放�
     await page.getByText('待機功耗・3.3 V分不出哪一段是哪一欄').waitFor()
     // 本來就一段一欄的，照原本的貼法。
     await cell(page, '0-1').click(); await paste(page, '3.1\t3.4\t3.9')
-    await expect.poll(async () => (await power('睡眠功耗'))[0]).toBe('3.0 V:3.1,3.4,3.9')
+    await expect.poll(async () => (await power('睡眠功耗'))[0], { timeout: 5000 }).toBe('3.0 V:3.1,3.4,3.9')
   } finally { await page.context().close() }
 })
 
