@@ -38,6 +38,12 @@ export const skim = (page: Page) => page.evaluate(() => {
       [data-skim] :is(button:not(.primary, .danger), a) { color: var(--accent) !important; }`
     document.head.append(css)
   }
+  // 懶得讀的人只掃標題和按鈕：表單、選單旁邊超過 14 個字的句子也跳過；標題、錯誤、使用者的資料照樣看得到。
+  for (const e of document.querySelectorAll('p, small, span, label, legend, div')) {
+    if (e.hasAttribute('data-skim') || e.closest('[role=alert], [role=status], .error, .grid, .cards, .calendar, .find-row, .todo-card, .time-box, .record, h1, h2, h3, a, button:not(:has(small)), [data-skim]')) continue
+    const own = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim()
+    if (own.length > 14 && /[，。；？]/.test(own)) e.setAttribute('data-skim', '')
+  }
   // 剛做完跳出來的訊息，粗體的第一句會看一眼，後面的才跳過。
   for (const e of document.querySelectorAll('.hint, .tip, .notice, .banner, .help li, .empty p, .advice p, .toast .rest')) {
     if (e.closest('[role=alert], .error, .grid td, .calendar') || e.hasAttribute('data-skim')) continue

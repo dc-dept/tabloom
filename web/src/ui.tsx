@@ -27,18 +27,20 @@ export function Dialog({ title, onClose, wide, use, children }: { title: string;
     return () => watch.disconnect()
   }, [])
   // 填過東西以後，點到外面不能整個關掉：視窗會跟著內容變高變矮，很容易按空。
-  const filled = useRef(false)
-  const [nudge, setNudge] = useState(false)
+  const filled = useRef(false), typed = useRef(false)
+  const [nudge, setNudge] = useState(false), [asked, setAsked] = useState(false)
   return (
-    <dialog ref={ref} className={`dialog ${wide ? 'wide' : ''} ${nudge ? 'nudge' : ''}`} onInput={() => { filled.current = true }} onAnimationEnd={() => setNudge(false)} onCancel={(e) => {
+    <dialog ref={ref} className={`dialog ${wide ? 'wide' : ''} ${nudge ? 'nudge' : ''}`} onInput={(e) => { filled.current = true; if ((e.target as Element).matches('textarea, input:not([type=checkbox], [type=radio], [type=search], [type=file])')) typed.current = true; setAsked(false) }} onAnimationEnd={() => setNudge(false)} onCancel={(e) => {
       // 檔案選擇器取消時也會冒泡同名的事件，不能因此關掉對話框。
       if (e.target !== ref.current) return
       e.preventDefault()
-      onClose()
+      // 想收起下拉選單時常會多按一次 Esc，填好的就全沒了：打過字時先問一次；只是勾選的不問。
+      if (typed.current && !asked) { setNudge(true); setAsked(true) } else onClose()
     }}
       onPointerDown={(e) => { if (e.target === ref.current) { if (filled.current) setNudge(true); else onClose() } }}>
       <div className="dialog-body">
         <h2>{title}</h2>
+        {asked && <p className="notice warn" role="status">填的還沒有存。再按一次 Esc 就關掉。</p>}
         {children}
       </div>
       {/* 排在最後面，打開時游標才會先停在要填的地方。 */}

@@ -328,3 +328,63 @@ test('篩選開著也看得到整個選單；時間軸從「到哪天結束」�
     expect((await first()).a).toBe('2026-12-29')
   } finally { await world.close() }
 })
+
+test('手機：長清單的建議在最後、最後一張表看得完、找不到時字不重疊；改開始日可以一起移完成日；按錯 Esc 不會整個關掉', { timeout: 90_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await world.call('POST', '/tables', { name: '裝修工程', fields: [{ name: '項目', kind: 'text' }, { name: '類別', kind: 'text' }, { name: '開始日', kind: 'date' }, { name: '完成日', kind: 'date' }] })
+    for (let i = 0; i < 12; i++) await world.call('POST', '/tables/裝修工程/rows', { values: { 項目: `工項 ${i}`, 類別: i % 2 ? '水電' : '木作', 開始日: '2027-01-11', 完成日: '2027-01-13' } })
+    const page = await world.open(browser, { home: true, phone: true }); page.setDefaultTimeout(8000)
+    await page.getByRole('button', { name: '所有表格', exact: true }).click()
+    const add = page.locator('.sidebar').getByRole('button', { name: '＋ 新增表格' }), foot = page.locator('.side-foot')
+    await add.scrollIntoViewIfNeeded()
+    expect((await add.boundingBox())!.y + (await add.boundingBox())!.height).toBeLessThanOrEqual((await foot.boundingBox())!.y + 1)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-side.png` })
+    await page.locator('.sidebar').getByText('裝修工程').click()
+    // 建議在清單最後，不插在資料中間。
+    await page.locator('.card').first().waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gains.png` })
+    await page.locator('.cards .gains').scrollIntoViewIfNeeded()
+    expect((await page.locator('.cards .gains').boundingBox())!.y).toBeGreaterThan((await page.locator('.card').last().boundingBox())!.y)
+    await page.locator('.card').first().click()
+    await page.locator('.record-field[data-field="開始日"] input').first().fill('2027/1/13'); await page.keyboard.press('Tab')
+    await page.getByRole('button', { name: '「完成日」也延後 2 天，到 2027/01/15' }).click()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-shift.png` })
+    await page.getByRole('button', { name: '儲存' }).click()
+    await expect.poll(async () => (await world.pool.query(`select "完成日"::text as d from public."裝修工程" where "項目" = '工項 0'`)).rows[0].d).toBe('2027-01-15')
+    await page.getByLabel('搜尋這張表').fill('沒有這種')
+    await page.getByText('沒有找到「沒有這種」').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-none.png` })
+    expect(await page.locator('.cards').getByRole('button', { name: '＋ 新增欄位' }).count()).toBe(0)
+    const wide = await world.open(browser, { home: true }); wide.setDefaultTimeout(8000)
+    await wide.locator('.sidebar').getByRole('button', { name: '＋ 新增表格' }).click(); await wide.getByText('從空白開始').click()
+    await wide.locator('dialog input').first().fill('打了很多字'); await wide.keyboard.press('Escape')
+    await wide.getByText('再按一次 Esc 就關掉').waitFor(); expect(await wide.locator('dialog input').first().inputValue()).toBe('打了很多字')
+    await wide.keyboard.press('Escape'); await wide.locator('dialog').waitFor({ state: 'detached' })
+  } finally { await world.close() }
+})
+
+test('手機改一筆：開始改了以後，下面的內容不往上跳；剛邀請的同事，人員欄位馬上挑得到', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await world.call('POST', '/tables', { name: '值日表', fields: [{ name: '名稱', kind: 'text' }, { name: '說明', kind: 'longtext' }, { name: '地點', kind: 'text' }, { name: '負責人', kind: 'person' }] })
+    await world.call('POST', '/tables/值日表/rows', { values: { 名稱: '茶水間' } })
+    const phone = await world.open(browser, { home: true, phone: true }); phone.setDefaultTimeout(8000)
+    await phone.goto(`${phone.url().split('#')[0]}`); await phone.getByRole('button', { name: '所有表格', exact: true }).click(); await phone.locator('.sidebar').getByText('值日表').click()
+    await phone.locator('.card').first().click()
+    const last = phone.locator('.record-field[data-field="負責人"] input').first(), below = phone.getByText('誰改過這筆資料、改回原本的內容')
+    await below.scrollIntoViewIfNeeded(); await below.evaluate((e) => { let p = e.parentElement; while (p) { p.scrollTop = p.scrollHeight; p = p.parentElement } })
+    const before = (await last.boundingBox())!.y
+    await phone.locator('.record-field[data-field="地點"] input').first().evaluate((e: HTMLInputElement) => { e.focus({ preventScroll: true }); document.execCommand('insertText', false, '三樓') })
+    await phone.getByRole('button', { name: '儲存' }).waitFor(); await phone.waitForTimeout(200)
+    expect(Math.abs((await last.boundingBox())!.y - before)).toBeLessThan(2)
+
+    const page = await world.open(browser, { home: true }); page.setDefaultTimeout(8000)
+    await page.locator('.sidebar').getByText('值日表').click(); await page.getByRole('grid').waitFor()
+    await page.getByRole('button', { name: /邀請同事、設定權限/ }).click()
+    await world.call('POST', '/members', { email: 'new.mate@example.com', access: 'edit' })
+    await page.keyboard.press('Escape'); await page.locator('dialog').waitFor({ state: 'detached' })
+    await page.locator('td[data-kind=person]').first().dblclick()
+    await page.locator('.choices').getByText('new.mate@example.com').waitFor()
+  } finally { await world.close() }
+})

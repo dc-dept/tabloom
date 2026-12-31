@@ -37,5 +37,6 @@ export async function untilSaved<T>(save: () => Promise<T>, landed?: () => Promi
   }
 }
 
+export const stillWaiting = () => waiting > 0
 /** 現在是不是有修改在等連線恢復。 */
 export const useUnsaved = () => useSyncExternalStore((f) => { listeners.add(f); return () => listeners.delete(f) }, () => waiting > 0)

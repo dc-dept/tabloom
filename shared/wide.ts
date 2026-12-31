@@ -1,4 +1,5 @@
-import { canBeAxis, canBeColumn, canBeInCell, type Every, type Field, type Table, type WideConfig } from './types.ts'
+import { piecesOf, type Piece } from './sets.ts'
+import { canBeAxis, canBeColumn, canBeInCell, type Every, type Field, type FieldSet, type Table, type WideConfig } from './types.ts'
 
 // 寬表：一張長表，自己選誰當列、誰當欄、格子放什麼。存的仍然是一筆一筆，所以同一張長表可以排成好幾種。
 // 和 spread.ts 相反：那邊是把本來就橫著排的欄位改存成一筆一筆。
@@ -10,6 +11,21 @@ export function wideFields(table: Pick<Table, 'fields'>, wide: WideConfig | unde
   const cells = (wide?.cells ?? []).flatMap((n) => { const f = find(n); return f && canBeInCell(f) ? [f] : [] })
   if (!rows.length || !column || !cells.length || !rows.every((f) => f && canBeAxis(f)) || !canBeColumn(column)) return null
   return { rows: rows as Field[], column, cells }
+}
+
+/** 格子裡的一格：一欄自己一格，或一組寫在同一格。 */
+export interface Unit { key: string; set?: FieldSet; pieces: Piece[] }
+/** 格子裡由左到右有哪幾格；寫在同一格的照那一組的順序，放在其中第一欄的位置。 */
+export function unitsOf(table: Pick<Table, 'fields' | 'sets'>, wide: WideConfig, cells: Field[]): Unit[] {
+  const names = cells.map((f) => f.name), units: Unit[] = [], done = new Set<string>()
+  const joined = wide.blocks ? [] : (wide.sets ?? []).flatMap((id) => { const set = table.sets.find((s) => s.id === id), pieces = set ? piecesOf(table, set, names) : []; return pieces.length > 1 ? [{ key: `set ${id}`, set, pieces }] : [] })
+  for (const of of cells) {
+    if (done.has(of.name)) continue
+    const unit = joined.find((u) => u.pieces.some((p) => p.field === of.name)) ?? { key: of.name, pieces: [{ field: of.name, of }] }
+    units.push(unit)
+    unit.pieces.forEach((p) => done.add(p.field))
+  }
+  return units
 }
 
 /** 從前面的連結欄位帶出來的，跟著那一欄走，不必自己填。 */

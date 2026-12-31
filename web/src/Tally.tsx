@@ -168,7 +168,7 @@ export function useTally({ db, table, rows, found, texts, keyName, onDone, reloa
       {over > 0 && <p className="notice warn" role="status">「{into}」已經有 {over.toLocaleString()} 筆填過，會換成這次的結果。{table.can.alter && '想留著上次的，請在「寫在」選「新增一欄」。'}</p>}
       {unknown.length > 0 && (
         <div className="notice warn" role="status">
-          <span>名單上有 <strong>{unknown.length.toLocaleString()} 個不在這張表</strong>：{unknown.slice(0, 30).join('、')}{unknown.length > 30 && ' 等'}。只提醒，不會新增。</span>{' '}
+          <span>名單上有 <strong>{unknown.length.toLocaleString()} 個不在這張表：{unknown.slice(0, 30).join('、')}{unknown.length > 30 && ' 等'}</strong>。只提醒，不會新增。</span>{' '}
           <button className="link" onClick={() => { if (copyToClipboard(unknown.join('\n'))) setCopied(true) }}>{copied ? '已複製' : '複製這幾個'}</button>
         </div>
       )}

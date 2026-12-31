@@ -11,6 +11,7 @@ export const shortName = (email: string | null) => email?.split('@')[0] ?? '已�
 const list = (names: string[]) => names.map((n) => `「${n}」`).join('、')
 /** 寫到一半就關掉的，再打開還在。 */
 const unsent = new Map<string, string>()
+export const unsentComments = () => unsent.size
 
 /** 留言裡怎麼稱呼一位同事；有人同名時寫完整的 email。 */
 const callName = (email: string, all: Commenter[]) => (all.some((p) => p.email !== email && shortName(p.email) === shortName(email)) ? email : shortName(email))
@@ -156,7 +157,7 @@ export function Comments({ db, table, row, owner }: { db: string; table: Table; 
           ))}
         </ul>
       )}
-      {told && <p className="hint" role="status">{told}</p>}
+      {told && <p className="told" role="status">{told}</p>}
       {!table.archived && <textarea ref={box} rows={2} maxLength={2000} aria-label={editing ? '修改留言' : '寫留言'} placeholder="寫下留言，輸入 @ 可以提到同事" value={text} onFocus={ask}
         onChange={(e) => { write(e.target.value); watch(e.target) }}
         onKeyDown={(e) => {

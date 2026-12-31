@@ -2,7 +2,7 @@ import pg from 'pg'
 import { CODE_NAME, csvLine } from '../shared/csv.ts'
 import { FILE_REF, FILES_VALUE } from '../shared/files.ts'
 import { PICTURE_VALUE } from '../shared/pictures.ts'
-import { comparable, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, annualMonth, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Attached, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Formula, type Filter, type Group, type GroupPath, type Numbering, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals, type LinkCounts } from '../shared/types.ts'
+import { comparable, comparesText, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, annualMonth, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Attached, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Formula, type Filter, type Group, type GroupPath, type Numbering, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals, type LinkCounts } from '../shared/types.ts'
 import { groupBy } from '../shared/spread.ts'
 import { formulaSql } from './formulaSql.ts'
 import type { Catalog } from './catalog.ts'
@@ -212,13 +212,13 @@ export function filterSql(cat: Catalog, table: Table, filter: Filter, params: Pa
   if (filter.than !== undefined) {
     const other = cat.field(table, filter.than.field)
     if (!comparable(table.fields, filter).includes(other)) throw new UserError(`「${f.name}」不能和「${other.name}」比。`)
-    return thanSql(filter.op, valueExpr(cat, table, f, row), valueExpr(cat, table, other, row))
+    return thanSql(filter.op, valueExpr(cat, table, f, row), valueExpr(cat, table, other, row), comparesText(f.kind))
   }
   return compareSql(f, valueExpr(cat, table, f, row), filter, params, viewer, (test) => textMatches(cat, table, f, row, test))
 }
 
 /** 和另一個欄位比；兩邊的類型先由 comparable 檢查過。 */
-export const thanSql = (op: Filter['op'], col: string, other: string) => `${col} ${{ is: '=', isNot: 'is distinct from', gt: '>', gte: '>=', lt: '<', lte: '<=' }[op as 'is']} ${other}`
+export const thanSql = (op: Filter['op'], col: string, other: string, /** 選項可能是資料庫自己的類型，和文字比之前先轉。 */ words = false) => words ? `(${col})::text ${op === 'is' ? '=' : 'is distinct from'} (${other})::text` : `${col} ${{ is: '=', isNot: 'is distinct from', gt: '>', gte: '>=', lt: '<', lte: '<=' }[op as 'is']} ${other}`
 
 /** col 是這個欄位在 SQL 裡的內容，matches 是用顯示出來的文字比對。 */
 export function compareSql(f: Pick<Field, 'kind'>, col: string, filter: Filter, params: Params, viewer: Viewer, matches: (test: (sql: string) => string) => string): string | null {

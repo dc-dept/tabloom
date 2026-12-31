@@ -65,7 +65,8 @@ test('沒有語音服務時打一句話就改：同音字、跟著往後排的�
     await expect.poll(() => days('拍產品照片')).toBe('2026-12-30~2027-01-08')
     expect(await days('套用到每一頁')).toBe('2027-01-09~2027-01-20')
     await say('復原'); await expect.poll(() => days('拍產品照片')).toBe('2026-12-23~2027-01-08')
-    await say('復原'); await expect.poll(() => rowsOf(w)).toEqual(before)
+    await say('復原'); await expect.poll(() => rowsOf(w)).toEqual(before); await page.waitForLoadState('networkidle')
+    await page.waitForTimeout(500)
 
     await say('套用到每一頁狀態改成卡住了')
     await expect.poll(async () => (await rowsOf(w))['套用到每一頁']!['狀態']).toBe('卡住了')
@@ -130,6 +131,8 @@ test('表格、開著的那一筆、表單也能用說的：紀錄寫明是用�
     await expect.poll(() => page.evaluate(() => document.getAnimations().filter((a) => (a.effect as KeyframeEffect).target?.closest('tr[data-id]')).length)).toBe(1)
     expect(await status()).toBe('卡住了')
     await speak('復原'); await expect.poll(status).toBe(was)
+    // 等畫面也換回來，再說下一句。
+    await page.locator('.grid tr', { hasText: '套用到每一頁' }).first().getByText(was!, { exact: true }).waitFor()
     // 打字的不標；用說的才標。
     const typed = page.getByLabel('打一句話改', { exact: true })
     await typed.fill('套用到每一頁狀態改成完成'); await page.keyboard.press('Enter'); await expect.poll(status).toBe('完成')

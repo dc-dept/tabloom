@@ -92,7 +92,7 @@ export const CheckAgainst = createContext<((text: string) => void) | null>(null)
 const OWN = 'own'
 
 /** 一個條件：哪個欄位、怎麼比、比什麼。 */
-export function ConditionInputs({ fields, value: f, who, onDone, onChange: setFilter }: { fields: Field[]; value: Filter; who?: string; /** 勾好選項、按了「完成」以後。 */ onDone?: () => void; onChange: (value: Filter) => void }) {
+export function ConditionInputs({ fields, value: f, who, only, onDone, onChange: setFilter }: { fields: Field[]; value: Filter; who?: string; /** 只看這一欄，不換成別的。 */ only?: boolean; /** 勾好選項、按了「完成」以後。 */ onDone?: () => void; onChange: (value: Filter) => void }) {
   const byName = (name: string) => fields.find((x) => x.name === name)!
   const field = byName(f.field)
   // 每個人看得到哪些資料的條件只能比固定的內容。
@@ -103,9 +103,9 @@ export function ConditionInputs({ fields, value: f, who, onDone, onChange: setFi
   const check = useContext(CheckAgainst), many = f.op === 'oneOf' && !who && !tick ? (f.value ?? '').split('、').filter((v) => v.trim()) : []
   return (
     <>
-      <select aria-label="欄位" title={f.field} value={f.field} onChange={(e) => setFilter(newFilter(byName(e.target.value)))}>
+      {!only && <select aria-label="欄位" title={f.field} value={f.field} onChange={(e) => setFilter(newFilter(byName(e.target.value)))}>
         {fields.map((x) => <option key={x.name}>{x.name}</option>)}
-      </select>
+      </select>}
       <select aria-label="條件" data-alone={!opNeedsValue(f.op) || undefined} data-long={opLabel(tick ? 'is' : f.op, field.kind).length > 6 || undefined} value={tick ? 'is' : f.op} onChange={(e) => setFilter(changeOp(f, e.target.value as FilterOp))}>
         {[...OPS[field.kind], ...(OPS[field.kind].includes(f.op) ? [] : [f.op])].filter((op) => (op !== 'oneOf' || !tick) && (!who || !['within', 'past', 'during', 'notDuring', ...(nobody(who) ? ['isMe'] : [])].includes(op))).map((op) => <option key={op} value={op}>{who && op === 'isMe' ? '是這位同事' : opLabel(op, field.kind)}</option>)}
       </select>

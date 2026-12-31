@@ -1,6 +1,7 @@
-import { useCallback, useState, type CSSProperties, type DragEvent, type MouseEvent } from 'react'
+import { useCallback, useMemo, useState, type CSSProperties, type DragEvent, type MouseEvent } from 'react'
 import { canArrange, type DatabaseContents, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
+import { linksOf, neighborsOf, togetherOf } from './diagram.ts'
 import { NameDialog } from './dialogs.tsx'
 import { DeleteTableDialog, RenameTableDialog } from './TableDialogs.tsx'
 import { MenuGroup, MenuItem, Popover } from './ui.tsx'
@@ -11,21 +12,32 @@ type Menu = { left: number; top: number } & ({ table: Table } | { group: string 
 const beside = (e: MouseEvent, room: number) => {
   const box = e.currentTarget.getBoundingClientRect()
   // 選單最高是畫面的六成。下面放不下時往上移，並開在旁邊，才不會蓋住按鈕而關不掉。
-  const top = Math.max(8, Math.min(box.bottom, innerHeight - Math.min(room, innerHeight * 0.6 + 8)))
+  // 手機最下面那一排會蓋住選單，只能用到它的上緣。
+  const bottom = document.querySelector('.bottombar')?.getBoundingClientRect().top || innerHeight
+  const top = Math.max(8, Math.min(box.bottom, bottom - Math.min(room, innerHeight * 0.6 + 8)))
   return { left: top < box.bottom && box.right + 300 < innerWidth ? box.right + 4 : box.left, top }
 }
 
+/** 選單上最多列幾張連在一起的，其餘的到關係圖看。 */
+const LINKED = 4
 /** 選單大約多高，下面放不下就往上移。 */
-const roomOf = (t: Table) => 50 + (canArrange(t) ? 250 : 0) + (t.can.alter ? 100 : 0)
+const roomOf = (t: Table, linked: number) => 50 + (linked ? 80 + Math.min(linked, LINKED) * 37 : 0) + (canArrange(t) ? 250 : 0) + (t.can.alter ? 100 : 0)
 const placed = ({ left, top }: Menu) => ({ '--left': `${left}px`, '--top': `${top}px` }) as CSSProperties
 
 const PinIcon = () => <svg className="pin-mark" viewBox="0 0 16 16" aria-label="已釘選" role="img"><path d="M5.5 2h5l-.7 4.2L12 8.5v1H4v-1l2.2-2.3zM8 9.5V14" /></svg>
 
 /** 左側的表格：自己釘選的在最上面，再來是沒有分組的，最後是可以收起來的各組。 */
-export function SideTables({ contents, current, onOpen, onMoved, reload }: { /** 正在看的那張改了名，或刪掉了。 */ onMoved: (to?: string) => void; contents: DatabaseContents; /** 正在看的那張表。 */ current: string | null; onOpen: (table: Table) => void; reload: () => Promise<void> }) {
+export function SideTables({ contents, current, onOpen, onMap, onMoved, reload }: { /** 打開關係圖，先亮出這張表。 */ onMap: (table: string) => void; /** 正在看的那張改了名，或刪掉了。 */ onMoved: (to?: string) => void; contents: DatabaseContents; /** 正在看的那張表。 */ current: string | null; onOpen: (table: Table) => void; reload: () => Promise<void> }) {
   const api = useApi()
   const { groups, pinned } = contents, tables = contents.tables.filter((t) => !t.archived), archived = contents.tables.filter((t) => t.archived)
   const [shelf, setShelf] = useState(false)
+  const edges = useMemo(() => linksOf(contents.tables), [contents])
+  const partners = useMemo(() => new Map([...new Set(edges.flatMap((e) => [e.from, e.to]))].map((name) => { const { to, from } = neighborsOf(name, edges); return [name, [...new Set([...to, ...from])]] })), [edges])
+  const orders = useMemo(() => new Map<string, string[][]>(), [edges])
+  const linkedTo = (name: string) => partners.get(name) ?? []
+  /** 滑過或用鍵盤移到的那張；沒有時看正在看的那張。 */
+  const [pointed, setPointed] = useState<string | null>(null)
+  const at = pointed ?? current, near = at === null ? [] : linkedTo(at)
   const [folded, setFolded] = useState(contents.folded)
   const [menu, setMenu] = useState<Menu | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
@@ -57,23 +69,36 @@ export function SideTables({ contents, current, onOpen, onMoved, reload }: { /**
     onDrop: (e: DragEvent) => { if (dragged === null) return; e.preventDefault(); if ((groups[dragged] ?? null) !== group) move([dragged], group); setDragged(null); setOver(null) },
   })
 
-  const row = (t: Table) => {
+  /** 連在一起的排在一起，左邊用一條線括起來。 */
+  const rows = (list: Table[]) => {
+    const names = list.map((t) => t.name), key = JSON.stringify(names)
+    // 滑過每一列都會重畫，表很多時不必每次重排。
+    if (!orders.has(key)) orders.set(key, togetherOf(names, edges))
+    return orders.get(key)!.flatMap((group) => group.map((name, i) => row(list.find((t) => t.name === name)!, group.length < 2 ? undefined : i === 0 ? 'first' : i === group.length - 1 ? 'last' : 'mid')))
+  }
+  const row = (t: Table, run?: 'first' | 'mid' | 'last') => {
+    const linked = linkedTo(t.name)
     const open = menu !== null && 'table' in menu && menu.table.name === t.name
     return (
-      <li key={t.name} className="side-table" data-open={open || undefined} style={open ? placed(menu) : undefined} draggable={all.length > 0 && canArrange(t)}
+      <li key={t.name} className="side-table" data-run={run} data-near={near.includes(t.name) && t.name !== current || undefined} data-open={open || undefined} onMouseEnter={() => setPointed(t.name)} onMouseLeave={() => setPointed(null)} onFocus={() => setPointed(t.name)} onBlur={() => setPointed(null)} style={open ? placed(menu) : undefined} draggable={all.length > 0 && canArrange(t)}
         onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.name); setDragged(t.name) }} onDragEnd={() => { setDragged(null); setOver(null) }}>
-        <button className="ellipsis" title={t.name} onContextMenu={(e) => { e.preventDefault(); setMenu({ table: t, ...beside(e, roomOf(t)) }) }} aria-current={t.name === current ? 'page' : undefined} onClick={() => onOpen(t)}>{pinned.includes(t.name) && <PinIcon />}{t.draft ? <span>{t.name}</span> : t.name}{t.draft && <small className="side-stage">草稿</small>}</button>
-        <button className="side-more" aria-label={`「${t.name}」的選項`} aria-expanded={open} onClick={(e) => setMenu(open ? null : { table: t, ...beside(e, roomOf(t)) })}>⋯</button>
+        <button className="ellipsis" title={linked.length ? `${t.name}（和${linked.map((n) => `「${n}」`).join('、')}連在一起）` : t.name} onContextMenu={(e) => { e.preventDefault(); setMenu({ table: t, ...beside(e, roomOf(t, linked.length)) }) }} aria-current={t.name === current ? 'page' : undefined} onClick={() => onOpen(t)}>{pinned.includes(t.name) && <PinIcon />}{t.draft ? <span>{t.name}</span> : t.name}{t.draft && <small className="side-stage">草稿</small>}</button>
+        <button className="side-more" aria-label={`「${t.name}」的選項`} aria-expanded={open} onClick={(e) => setMenu(open ? null : { table: t, ...beside(e, roomOf(t, linked.length)) })}>⋯</button>
         {open && tableMenu(t)}
       </li>
     )
   }
   const tableMenu = (t: Table) => {
-    const on = pinned.includes(t.name), group = groups[t.name]
+    const on = pinned.includes(t.name), group = groups[t.name], linked = linkedTo(t.name)
     return (
       <Popover className="menu" onClose={closeMenu}>
         {t.can.alter && <MenuItem text="改名" onClick={() => { closeMenu(); setChanging({ table: t }) }} />}
         <MenuItem text={on ? '取消釘選' : '釘選到最上面'} hint={on ? undefined : '只有你的畫面會變'} onClick={() => act(api.pinTable(t.name, !on))} />
+        {linked.length > 0 && <>
+          <MenuGroup text="連在一起的表" />
+          {linked.slice(0, LINKED).map((n) => <MenuItem key={n} text={n} onClick={() => { closeMenu(); onOpen(contents.tables.find((x) => x.name === n)!) }} />)}
+          <MenuItem text="看關係圖" hint={linked.length > LINKED ? `還有 ${linked.length - LINKED} 張` : undefined} onClick={() => { closeMenu(); onMap(t.name) }} />
+        </>}
         {canArrange(t) && <>
           <MenuGroup text="分組（大家都看得到）" />
           {all.map((g) => <button key={g} aria-pressed={g === group} onClick={() => (g === group ? closeMenu() : move([t.name], g))}><span>{g === group ? '✓ ' : ''}{g}</span></button>)}
@@ -92,8 +117,8 @@ export function SideTables({ contents, current, onOpen, onMoved, reload }: { /**
 
   return (
     <div className="side-list">
-      {top.length > 0 && <ul className="side-tables side-top" aria-label="你釘選的表格">{top.map(row)}</ul>}
-      {(loose.length > 0 || dragged !== null && !!groups[dragged]) && <ul className="side-tables" aria-label="表格" {...drop(null)}>{loose.map(row)}{!loose.length && <li className="side-out hint">移出分組</li>}</ul>}
+      {top.length > 0 && <ul className="side-tables side-top" aria-label="你釘選的表格">{top.map((t) => row(t))}</ul>}
+      {(loose.length > 0 || dragged !== null && !!groups[dragged]) && <ul className="side-tables" aria-label="表格" {...drop(null)}>{rows(loose)}{!loose.length && <li className="side-out hint">移出分組</li>}</ul>}
       {all.map((group) => {
         const own = inside(group), shown = own.filter((t) => !pinned.includes(t.name)), closed = folded.includes(group)
         // 每一張都釘在上面了，就不留空的一組。
@@ -110,7 +135,7 @@ export function SideTables({ contents, current, onOpen, onMoved, reload }: { /**
               </Popover>}
             </div>
             {/* 正在看的那張收起來時也留著，才知道自己在哪裡。 */}
-            <ul className="side-tables">{(closed ? shown.filter((t) => t.name === current) : shown).map(row)}</ul>
+            <ul className="side-tables">{rows(closed ? shown.filter((t) => t.name === current) : shown)}</ul>
           </section>
         )
       })}

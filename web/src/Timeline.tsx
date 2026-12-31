@@ -19,6 +19,7 @@ import { saidText, sayFields, storedOf } from './sayFields.ts'
 import type { SayChange } from '../../shared/say.ts'
 import { canListen } from './listen.ts'
 import { track } from './track.ts'
+import { byKey } from './focus.ts'
 
 /** 伺服器一次最多給的筆數。 */
 const MAX = 500
@@ -709,10 +710,15 @@ export function Timeline(props: LayoutProps) {
     if (end.x < el.scrollLeft + label + 20 || end.x > el.scrollLeft + el.clientWidth - 20) el.scrollLeft = end.x - label - el.clientWidth * 0.3
     if (end.y < el.scrollTop + 70 || end.y > el.scrollTop + el.clientHeight - 20) el.scrollTop = end.y - el.clientHeight / 2
   }
+  const staying = useRef(false)
   const closeLine = () => {
-    const keyed = line?.keyed
+    // 用滑鼠或手指點開、按 Esc 關掉的也停回線上，不然焦點會回到上面的按鈕，畫面跟著跳走。
+    const back = line?.keyed || (line && byKey()), key = line?.keys[0]
+    // 卡片還在的時候就先停回去；等它不見了，焦點會被放到別的地方，畫面就跳走了。只是回到原處，不用再捲過去。
+    const home = () => { const all = [...grid.current?.querySelectorAll<SVGElement>('.time-waits [data-line]') ?? []]; staying.current = true; (all.find((g) => g.dataset.line === key) ?? all.find((g) => g.tabIndex === 0))?.focus({ preventScroll: true }); staying.current = false }
+    if (back) home()
     setLine(null); setAimed(null)
-    if (keyed) setTimeout(() => (grid.current?.querySelector<SVGElement>('.time-waits [tabindex="0"]'))?.focus())
+    if (back) setTimeout(home)
   }
   const both = (l: WaitLine) => ({ from: known.get(l.from)!, to: known.get(l.to)! })
   /** 用 Tab 走到線只停一次，再用方向鍵換一條。 */
@@ -882,7 +888,7 @@ export function Timeline(props: LayoutProps) {
                 {lines.map((l, i) => (
                   <g key={l.key} data-line={l.key} data-near={aimed === l.key || undefined} {...(!props.paper && {
                     role: 'button', tabIndex: l === resting ? 0 : -1, 'aria-label': `「${l.names[1]}」要等「${l.names[0]}」${l.bad ? '，但還沒做完就開始' : ''}`,
-                    onFocus: () => { setStop(l.key); setAimed(l.key); reveal(l) }, onBlur: () => setAimed(null),
+                    onFocus: () => { setStop(l.key); setAimed(l.key); if (!staying.current) reveal(l) }, onBlur: () => setAimed(null),
                     onKeyDown: (e: React.KeyboardEvent<SVGGElement>) => {
                       const step = ({ ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 } as Record<string, number>)[e.key]
                       if (step) { e.preventDefault(); grid.current!.querySelectorAll<SVGElement>('.time-waits [data-line]')[(i + step + lines.length) % lines.length]!.focus() }

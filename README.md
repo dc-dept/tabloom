@@ -79,6 +79,7 @@ OIDC_CLIENT_SECRET=…
 - 只相信登入服務標示為已驗證的 email，否則別人可以填入你的 email 來取得你的帳號。帳號從 AD 或 LDAP 同步時常常沒有標示，畫面會說「沒有可以確認的 email」：請在 Keycloak 的 LDAP 設定開啟 Trust Email，或者在確定使用者**不能自己修改 email** 時設定 `OIDC_TRUST_EMAIL=true`。
 - 之後認的是登入服務給的固定識別碼，所以 email 重新發給別人時，新的人不會接手舊帳號。確定是同一個人而要重新連結時，在設定資料庫執行 `update tabloom.users set oidc_issuer = null, oidc_subject = null where email = '…'`。
 - 要把資料一次分享給整個部門，按左下角自己的 email →「群組」。登入服務會提供部門時，設定 `OIDC_GROUPS_CLAIM` 為那個欄位的名稱（例如 `groups`；Keycloak 要在 client 加上 Group Membership 的 mapper），群組就能跟著公司帳號，換部門的人下次登入就跟著換，超過 14 天沒登入的人不再算在裡面。沒有的話，由系統管理員在同一個地方加人，或用「部門調整」貼上整份名單。登入服務一下子少給或多給很多人的部門時，tabloom 會先照舊，等系統管理員確認。
+- 分享時要用姓名找全公司的同事，請 Keycloak 的管理員給查詢的權限並設定 `DIRECTORY=keycloak`，說明見 [docs/people.md](docs/people.md)。
 - 公司帳號每天要重新登入一次，所以在公司停用的人最多一天後就不能再使用。要立刻停用，請在「使用者」按停用。
 - 在 tabloom 按登出，也會登出 Keycloak，下次可以換另一個帳號。Keycloak 的 Valid post logout redirect URIs 留空或填 `+` 就可以；填了別的網址，登出時會出現「Invalid redirect uri」。
 - 原本的密碼登入仍然保留。第一位管理員先用設定連結設好密碼，登入服務故障時才進得去。
@@ -219,7 +220,7 @@ curl https://tabloom.example.com/api/v1/feedback/12 -H "Authorization: Bearer $K
 讓很多人隨意試用時，在試用站（`TRIAL=true`）加上 `PLAYGROUND_URL`，內容和 `TABLOOM_URL` 一模一樣：
 
 - 每個人登入就自動加入共用的示範資料，可以改，也能建立新表。畫面上方寫明這裡是測試區。
-- 每天清晨 4 點後整份重建，時區照 `TZ`，沒有設定時是台北。最近半小時有人在改就等他停下來；當時沒有開機，開機後補做。管理員也可以按「現在重建」。
+- 每天清晨 4 點後整份重建，時區照 `TZ`，沒有設定時是台北。最近半小時有人在改就等他停下來；當時沒有開機，開機後補做。管理員也可以按「現在重建」。不要每天重建時加上 `PLAYGROUND_DAILY=false`，就只在管理員按的時候重建。
 - **示範資料庫裡的全部表格都會清掉**，包括同事自己建立的，以及修改紀錄、留言、自動化、金鑰與每個人的限制。帳號、群組、成員與他們的權限不變；另外加入的資料庫不受影響。
 - 重建前的表格與畫面留在「示範資料庫（重建前）」，只有負責人看得到，只留最近一次。
 - 第一次開啟時不會馬上重建，從下一個清晨開始。已經有人在用的試用站，開啟前先請大家把要留的內容拿走。
