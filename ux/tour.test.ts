@@ -230,7 +230,8 @@ test('放在公司的平台裡：說明讓開右下角的浮動按鈕，還是�
   const page = await world.open(browser, { home: true, tour: true })
   const on = (count: string) => page.locator('.tour[aria-busy=false]').getByText(count).waitFor()
   page.setDefaultTimeout(15_000)
-  await page.locator('.tour').waitFor()
+  // 示範從哪裡進去的時候，按「下一步」只是跳過示範，所以等第一步停下來。
+  await on('1 / 7')
   await page.addStyleTag({ content: ':root { --corner: 140px }' })
   await page.keyboard.press('ArrowRight'); await on('2 / 7'); await page.keyboard.press('ArrowLeft'); await on('1 / 7'); await page.waitForTimeout(300)
   await page.evaluate(() => {
