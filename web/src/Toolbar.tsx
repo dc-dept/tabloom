@@ -128,7 +128,7 @@ export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arran
     <div className="toolbar" data-more={phone ? more : undefined}>
       {onAdd && <button className="tool primary" data-guide="add" onClick={onAdd}>＋ 新增一筆</button>}
       {/* 圖庫的照片放哪一欄很少改，手機上收在其他工具裡。 */}
-      {layout && !layout.own && !(phone && config.by && !more) && (
+      {layout && !layout.own && !(phone && config.by && !more) && !(!phone && layout.tucks && config.by) && (
         <select className="layout-by" aria-label={layout.by} title={layout.by} value={config.by ?? ''} onChange={(e) => set({ by: e.target.value || undefined })}>
           {(!config.by || layout.free !== undefined) && <option value="">{layout.free ?? layout.by}</option>}
           {fields.filter((f) => layout.kinds.includes(f.kind)).map((f) => <option key={f.name} value={f.name}>{layout.cards ? '照片：' : '依'}「{f.name}」</option>)}

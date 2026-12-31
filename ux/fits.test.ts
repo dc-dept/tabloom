@@ -1,6 +1,6 @@
 import type { Browser } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import { launch, newWorld } from './world.ts'
+import { launch, newWorld, settings } from './world.ts'
 
 /** 上面的說明很多、畫面又矮時，圖還是看得到。 */
 let browser: Browser
@@ -14,7 +14,11 @@ test('筆電與手機上，甘特圖不會被上面的說明擠到看不見', { 
     const page = await world.open(browser, { home: true }); page.setDefaultTimeout(8000)
     await page.setViewportSize({ width: 1366, height: 650 })
     await page.locator('.sidebar').getByText('範本-專案工作', { exact: true }).click()
-    await page.getByLabel('每一列').selectOption({ label: '同一個「負責人」的事' })
+    // 圖上面的工具只有一排，現在的設定寫在按鈕上。
+    const tops = await page.locator('.toolbar .shapes, .layout-set > .tool, .toolbar > .anchor > .tool').evaluateAll((all) => all.filter((e) => e.checkVisibility()).map((e) => { const r = e.getBoundingClientRect(); return Math.round((r.top + r.bottom) / 2) }))
+    expect(tops.length).toBeGreaterThan(3); expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(6)
+    expect(await page.getByRole('button', { name: /^設定/ }).innerText()).toMatch(/開始日到截止日.*狀態/)
+    await settings(page); await page.getByLabel('每一列').selectOption({ label: '同一個「負責人」的事' })
     const box = page.locator('.time-box')
     await expect.poll(async () => (await box.boundingBox())!.height).toBeGreaterThan(200)
     await page.locator('.timeline').evaluate((e) => { e.scrollTop = e.scrollHeight })
@@ -43,7 +47,7 @@ test('電腦上打開甘特圖第一眼就看得到長條：有時間重疊、�
     for (const [width, height] of [[1366, 650], [1200, 760]] as const) for (const lane of [false, true]) {
       await page.setViewportSize({ width, height }); await page.goto(world.origin); await page.reload()
       await page.locator('.sidebar').getByText('範本-專案工作', { exact: true }).click()
-      if (lane) await page.getByLabel('每一列').selectOption({ label: '同一個「負責人」的事' })
+      if (lane) { await settings(page); await page.getByLabel('每一列').selectOption({ label: '同一個「負責人」的事' }); await settings(page); await page.keyboard.press('Escape') }
       await page.getByText(/^有 \d+ 件在前面做完之前就開始$/).waitFor()
       await expect.poll(seen, { message: `${width}×${height}${lane ? '，每一列一個負責人' : ''}` }).toBeGreaterThanOrEqual(3)
     }
@@ -96,5 +100,25 @@ for (const phone of [false, true]) test(`${phone ? '手機' : '電腦'}：匯入
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-import-${phone}.png`, scale: 'css' })
     await update.click()
     await expect.poll(async () => (await world.pool.query('select count(*)::int n from "設備清單"').catch(() => world.pool.query('select count(*)::int n from demo."設備清單"'))).rows[0].n).toBe(4)
+  } finally { await world.close() }
+})
+
+test('日曆上跨週的事每一週都在同一行，接續的寫著 ↳', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '檔期', fields: ['活動', '開始', '結束'], kinds: ['text', 'date', 'date'], rows: [['甲', '2027-03-01', '2027-03-09'], ['乙', '2027-03-03', '2027-03-24'], ['丙', '2027-03-15', '2027-03-16']] })
+    await world.call('POST', '/tables/檔期/views', { kind: 'calendar', name: '月曆', config: { match: 'all', filters: [], sorts: [], hidden: [], by: '開始', timeline: { end: '結束' } } })
+    const page = await world.open(browser, { home: true }); page.setDefaultTimeout(8000)
+    await page.locator('.sidebar').getByText('檔期', { exact: true }).click(); await page.locator('.views').getByText('月曆').click()
+    // 這個月沒有事，會自己翻到有事的那個月。
+    await page.locator('.span[title^="乙"]').first().waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-weeks.png` })
+    const at = (day: string) => page.locator(`[data-day="${day}"] .span[title^="乙"]`).evaluate((e) => Math.round(e.getBoundingClientRect().top - e.closest('li')!.getBoundingClientRect().top))
+    const tops = [await at('2027-03-03'), await at('2027-03-08'), await at('2027-03-15'), await at('2027-03-22')]
+    expect(new Set(tops).size).toBe(1)
+    expect(await page.locator('[data-day="2027-03-14"] .span[title^="乙"]').innerText()).toBe('↳ 乙')
+    // 空出來的那一行，新的事會補上。
+    const other = await page.locator('[data-day="2027-03-15"] .span[title^="丙"]').evaluate((e) => Math.round(e.getBoundingClientRect().top - e.closest('li')!.getBoundingClientRect().top))
+    expect(other).toBeLessThan(tops[0]!)
   } finally { await world.close() }
 })
