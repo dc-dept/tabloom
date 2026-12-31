@@ -3,6 +3,7 @@ import { canBeUnique, isBorrowed, KEY_DAYS, KEY_SOON, ownsTable, type Database, 
 import { Token } from './AccountsDialog.tsx'
 import { account, CHANGED, useApi, type DatabaseApi } from './api.ts'
 import { RemoveButton } from './DatabaseDialogs.tsx'
+import { HOME } from './hosted.ts'
 import { useAction } from './dialogs.tsx'
 import type { Duty } from './Reminders.tsx'
 import { tableHref } from './place.ts'
@@ -179,12 +180,12 @@ function sample(p: ProgramSettings, token: string, tables: Table[]) {
   const fields = table && [...to.match, ...to.fields.filter((f) => !to.match.includes(f))].slice(0, 5).flatMap((n) => table.fields.find((f) => f.name === n) ?? [])
   const name = to?.table ?? '測試結果'
   return [
-    `# 「${p.name}」寫入 tabloom 用的`, 'import requests', '', `URL = "${location.origin}/api/v1/tables"`, `HEAD = {"Authorization": "Bearer ${token}"}`, '',
+    `# 「${p.name}」寫入 tabloom 用的`, 'import requests', '', `URL = "${HOME}api/v1/tables"`, `HEAD = {"Authorization": "Bearer ${token}"}`, '',
     ...(!fields && p.create ? ['# 建表；已經建好就直接用，每次執行都可以留著這一段', 'r = requests.post(URL, headers=HEAD, json={', `    "name": "${name}", "key": ["結果編號"], "description": "這張表放什麼",`, '    "fields": [{"name": "結果編號", "kind": "text"}, {"name": "實測值", "kind": "number"}],', '})', 'print(r.json())', ''] : []),
     ...(fields || p.create ? ['# 寫入：有就更新，沒有就新增；一次最多 200 筆', `r = requests.put(f"{URL}/${name}/rows", headers=HEAD, json={"rows": [`, `    {${fields ? fields.map((f) => `${JSON.stringify(f.name)}: ${example(f)}`).join(', ') : '"結果編號": "A-001", "實測值": 95.2'}},`, ']})', 'print(r.json())  # 寫錯時會列出哪一筆、哪一欄']
       : ['# 查詢', `r = requests.post(f"{URL}/${p.tables[0]?.table}/query", headers=HEAD, json={"limit": 100})`, 'print(r.json())']),
     ...(!fields && p.create ? ['', '# 試好了，變成正式，同事就看得到', `# requests.put(f"{URL}/${name}/stage", headers=HEAD, json={"draft": False})`] : []),
     ...(fields && p.create ? ['', '# 也能建新表：', '# requests.post(URL, headers=HEAD, json={"name": "測試結果", "key": ["結果編號"],', '#     "fields": [{"name": "結果編號", "kind": "text"}, {"name": "實測值", "kind": "number"}]})'] : []),
-    '', `# 其他寫法：${location.origin}/api/v1/openapi.json?can=program`,
+    '', `# 其他寫法：${HOME}api/v1/openapi.json?can=program`,
   ].join('\n')
 }
