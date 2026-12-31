@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import { columnTitle, keepUnseenAcross, seenAcross, startsWith, type AcrossColumn, type AcrossConfig, type AcrossGroups, type AcrossPage, type Step } from '../shared/across.ts'
+import { columnTitle, keepUnseenAcross, seenAcross, startsWith, type AcrossColumn, type AcrossConfig, type AcrossGroups, type AcrossPage, type Step } from '../shared/view/across.ts'
 import type { Database, DatabaseContents, View } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { dropRole } from '../server/roles.ts'
+import { dropRole } from '../server/access/roles.ts'
 
 // 跨表畫面：客戶 → 專案 → 訂單 → 明細 → 料號 → 韌體 → 測試，七層串成一條。
 // 標準答案由這裡把每張表讀出來、一筆一筆走過去算，不用同一套 SQL；隨機組出幾百種畫面逐一核對。

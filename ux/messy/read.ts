@@ -1,8 +1,8 @@
 // 照畫面的做法讀一份檔案，不做任何調整。
-import { firstSheet, openBook, otherSheets } from '../../shared/book.ts'
-import { fieldNames, guessKinds, normalizeCell } from '../../shared/csv.ts'
-import { looksHeaded, readPasted } from '../../shared/match.ts'
-import { explainColumn, tidy, tidyValues, type Note, type TidyOptions } from '../../shared/tidy.ts'
+import { firstSheet, openBook, otherSheets } from '../../shared/import/book.ts'
+import { fieldNames, guessKinds, normalizeCell } from '../../shared/import/csv.ts'
+import { looksHeaded, readPasted } from '../../shared/import/match.ts'
+import { explainColumn, tidy, tidyValues, type Note, type TidyOptions } from '../../shared/import/tidy.ts'
 import type { Input, Got } from './score.ts'
 
 /** PostgreSQL 收不收這個值；不收的，檢查時會列出來，匯入後是空白。 */

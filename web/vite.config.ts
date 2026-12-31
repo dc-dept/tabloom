@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
-import { VERSION_META, writeVersion } from '../shared/version.ts'
+import { VERSION_META, writeVersion } from '../shared/platform/version.ts'
 
 /** 樣式表照樣寫 px，字的大小由這裡乘上每個人選的倍數（--fs），新加的樣式不必記得。 */
 const scaleFonts: Plugin = {

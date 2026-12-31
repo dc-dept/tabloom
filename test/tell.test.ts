@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
-import type { ReadersPage } from '../shared/readers.ts'
+import type { ReadersPage } from '../shared/care/readers.ts'
 import type { Database, Missing, Report, Row } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'

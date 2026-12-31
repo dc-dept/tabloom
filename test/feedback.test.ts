@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import { answersIn, briefOf, type Feedback, type Inbox, type MyFeedback } from '../shared/feedback.ts'
+import { answersIn, briefOf, type Feedback, type Inbox, type MyFeedback } from '../shared/platform/feedback.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 

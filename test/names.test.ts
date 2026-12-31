@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Field } from '../shared/types.ts'
-import { routineOf, usualDue } from '../web/src/names.ts'
+import { routineOf, usualDue } from '../web/src/ui/names.ts'
 
 test('提醒預設挑還沒到的日期，不挑購入、到職這類過去的', () => {
   const pick = (...names: string[]) => usualDue(names.map((name) => ({ name, kind: 'date' }) as Field))?.name

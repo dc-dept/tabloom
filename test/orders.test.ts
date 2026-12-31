@@ -1,11 +1,11 @@
 import pg from 'pg'
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import type { MyOrder, Orders } from '../shared/registry.ts'
+import type { MyOrder, Orders } from '../shared/database/registry.ts'
 import type { Database } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { UserError } from '../server/errors.ts'
-import { SharedDatabase, type Made, type Provisioner } from '../server/provision.ts'
+import { SharedDatabase, type Made, type Provisioner } from '../server/database/provision.ts'
 
 // 一般人申請 → 系統管理員核准 → 在共用的 database 開一個 schema 交給申請的人。開的帳號不是超級使用者，和正式站一樣。
 

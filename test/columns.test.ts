@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import type { AccessKey, DatabaseContents, Member, Row, RowPage, Table } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { dropRole } from '../server/roles.ts'
+import { dropRole } from '../server/access/roles.ts'
 import { timeless } from './timeless.ts'
 
 // 每位同事、每把共用金鑰看得到哪幾欄。看不到與遮住的原文，從任何地方都不能拿到，直接連資料庫也不行。
@@ -369,6 +369,8 @@ test('自己的 AI 金鑰和本人一樣，看不到也改不到', async () => {
   }
   const saved = await ai('PATCH', '/tables/員工/rows', { rows: [{ id: at.A, values: cells({ 部門: '研發' }) }] })
   expect([saved.statusCode, /王小明|0912345678|7777/.test(timeless(saved.body))], saved.body).toEqual([200, false])
+  const { waiting } = await ok('GET', url('ai-changes'), undefined, 'cedit')
+  await ok('POST', url('ai-changes', waiting[0].id, 'accept'), {}, 'cedit')
   for (const path of [url('my-keys'), url('ai-changes'), url('news'), url('tables', '員工', 'history')]) expect(timeless((await send('GET', path, undefined, 'cedit')).text), path).not.toMatch(/王小明|0912345678|7777|手機|薪資/)
   // 主管看得到的紀錄是完整的。
   expect((await query('員工', {}, 'cowner')).rows.find((r) => r.id === at.A)!.values).toMatchObject({ 名稱: '王小明', 手機: '0912345678', 薪資: '7777', 部門: '研發' })

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import type { Browser, Page } from 'playwright-core'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'vitest'
-import { fileRef } from '../shared/files.ts'
+import { fileRef } from '../shared/row/files.ts'
 import { problems } from './looks.ts'
 import { launch, newWorld } from './world.ts'
 

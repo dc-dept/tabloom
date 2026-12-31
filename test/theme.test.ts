@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
-import { accentsOf, contrast, GROUNDS, looksLikeAlarm, READABLE, THEMES } from '../shared/theme.ts'
+import { accentsOf, contrast, GROUNDS, looksLikeAlarm, READABLE, THEMES } from '../shared/account/theme.ts'
 
 test('不管挑哪個主色，字在每一種底色上都看得清楚', () => {
   const odd = ['#000000', '#ffffff', '#ffff00', '#00ff00', '#ff0000', '#0000ff', '#808080', '#fffffe', '#ffcc00']

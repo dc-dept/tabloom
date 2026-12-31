@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
-import type { Filled, MadeAnswers, MadeMarks, ToFill } from '../shared/project.ts'
+import type { Filled, MadeAnswers, MadeMarks, ToFill } from '../shared/table/project.ts'
 import type { Change, ChangeResult, DatabaseContents, HistoryEntry, Member, Row, RowPage, Table } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { dropRole } from '../server/roles.ts'
+import { dropRole } from '../server/access/roles.ts'
 
 // 從一欄文字整理出來的欄位：題目定在 tabloom，AI 用個人金鑰拿待填的、送回來，維護的人確認才寫入。
 // 原文不動、人改過的不蓋、看不出來就空白、看不到原文的人也看不到它們。AI 用固定規則假裝。

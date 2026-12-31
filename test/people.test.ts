@@ -1,13 +1,13 @@
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest'
-import { longEnough, matchPeople, mergePeople, readBook, readPeople, type Match, type PeopleFound, type Person } from '../shared/people.ts'
-import { wrongText } from '../shared/emails.ts'
+import { longEnough, matchPeople, mergePeople, readBook, readPeople, type Match, type PeopleFound, type Person } from '../shared/account/people.ts'
+import { wrongText } from '../shared/account/emails.ts'
 import { createApp } from '../server/app.ts'
 import { directoryFromEnv } from '../server/config.ts'
 import { createPool } from '../server/db.ts'
-import { Directory, personOf, phrasesOf } from '../server/directory.ts'
-import { nameIn } from '../server/oidc.ts'
+import { Directory, personOf, phrasesOf } from '../server/account/directory.ts'
+import { nameIn } from '../server/account/oidc.ts'
 
 // 找同事：看懂貼上的名單、比對名字、公司目錄。人名與 email 都是編造的。
 

@@ -2,7 +2,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
-import { hostProblems, judge } from '../server/host.ts'
+import { hostProblems, judge } from '../server/platform/host.ts'
 
 const now = Date.parse('2026-12-29T00:00:00Z') / 1000, DAY = 86_400
 const fine = { failed: false, last: now - DAY / 2, cert: now + 90 * DAY }

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { festivalAfter, festivalOn, festivalsOf, LAST } from '../shared/festive.ts'
+import { festivalAfter, festivalOn, festivalsOf, LAST } from '../shared/learn/festive.ts'
 
 const DAY = 86_400_000
 const text = (t: number) => new Date(t).toISOString().slice(0, 10)

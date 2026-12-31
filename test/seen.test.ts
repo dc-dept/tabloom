@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { partsOf } from '../shared/seen.ts'
+import { partsOf } from '../shared/access/seen.ts'
 import type { Field, Table } from '../shared/types.ts'
 
 const field = (name: string, more: object = {}) => ({ name, kind: 'number', readonly: false, ...more }) as unknown as Field

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { csvLine, fieldNames, guessKind, normalizeCell, parseCsv } from '../shared/csv.ts'
+import { csvLine, fieldNames, guessKind, normalizeCell, parseCsv } from '../shared/import/csv.ts'
 
 test('解析引號、換行、BOM 與不同的分隔符號', () => {
   expect(parseCsv('\uFEFFa,b\r\n"x, ""y""","第一行\n第二行"\r\n\r\n3,')).toEqual([['a', 'b'], ['x, "y"', '第一行\n第二行'], ['3', '']])

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { findSpread, nextPeriod, periodOf, withYear, yearIn } from '../shared/spread.ts'
+import { findSpread, nextPeriod, periodOf, withYear, yearIn } from '../shared/table/spread.ts'
 import type { Field, FieldKind } from '../shared/types.ts'
 
 const field = (name: string, kind: FieldKind = 'number') => ({ name, kind, pgType: 'text', primaryKey: false, readonly: false, required: false }) as Field

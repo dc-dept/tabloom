@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { decimal, hanNumber, matches, placesOf, plainText, sameDate, tokensIn } from '../server/claims.ts'
+import { decimal, hanNumber, matches, placesOf, plainText, sameDate, tokensIn } from '../server/ai/claims.ts'
 
 const seen = (text: string) => tokensIn(plainText(text)).map((t) => t.text)
 const one = (text: string) => tokensIn(plainText(text))[0]!

@@ -833,7 +833,7 @@ html, body { overscroll-behavior-x: none; }
 .against { display: grid; gap: 2px; min-width: 0; } .against .link { justify-self: start; font-size: 13px; }
 .condition.sort { grid-template-columns: 1fr 1fr auto; min-width: 320px; }
 .field-choices { display: flex; flex-wrap: wrap; gap: 6px; }
-.toggle { display: flex; align-items: center; gap: 8px; } .rule-kinds .toggle.within { margin-left: 26px; }
+.toggle { display: flex; align-items: center; gap: 8px; }
 
 .dialog { width: var(--w-box); padding: 0; border: 0; border-radius: 16px; background: var(--bg); color: var(--text); box-shadow: 0 18px 60px #0b15164d; }
 .dialog[open] { display: grid; grid-template-columns: minmax(0, 1fr); } .dialog > * { grid-area: 1 / 1; min-width: 0; }
@@ -2251,6 +2251,9 @@ th:has(+ .add) > .resizer { right: 0; }
   .timeline > .link, .timeline .time-main > .link { align-self: flex-start; justify-self: start; }
 }
 .gallery .no-photo { font-size: 13px; }
+/* 同一排一樣高，欄位名稱對齊；沒有照片的留一塊同樣高的淡色位置。 */
+.gallery .detail { display: grid; grid-template-columns: 4.2em minmax(0, 1fr); align-items: baseline; font-size: 14px; } .gallery .detail > .hint:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media screen and (min-width: 761px) { .gallery ul { align-items: stretch; } .gallery li { display: grid; } .gallery .photo[data-vacant] { color: var(--muted); font-size: 13px; } }
 /* 左側的表格：釘選、分組與每一張的選項 */
 .side-list { display: flex; flex-direction: column; gap: 2px; }
 .side-list ul { margin: 0; padding: 0; list-style: none; }
@@ -2469,17 +2472,32 @@ input[type=search]:placeholder-shown::-webkit-search-cancel-button { display: no
 .tour { position: fixed; inset: 0; width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; overflow: hidden; border: 0; background: none; color: var(--text); }
 .tour::backdrop { background: none; }
 .tour-ring { position: absolute; border-radius: 10px; outline: 3px solid var(--weft); box-shadow: 0 0 0 200vmax #0b15168c; cursor: pointer; }
-.tour-card { position: absolute; display: grid; gap: 12px; width: min(340px, calc(100vw - 24px)); padding: 18px 20px 16px; border-radius: 12px; background: var(--bg); box-shadow: var(--shadow); }
-.tour-card h2 { margin-bottom: 4px; } .tour-card p { margin: 0; } .tour-card .tour-chapter { margin-bottom: 6px; }
-.tour-foot { display: flex; align-items: center; gap: 8px; } .tour-foot > .hint { margin-right: auto; font-variant-numeric: tabular-nums; }
+.tour-card { position: absolute; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; width: min(var(--tour-card), calc(100vw - 24px)); padding: 18px 20px 16px; border-radius: 12px; background: var(--bg); box-shadow: var(--shadow); }
+.tour-card h2 { margin-bottom: 4px; } .tour-card p { margin: 0; } .tour-card .tour-chapter { display: flex; justify-content: space-between; margin-bottom: -6px; } .tour-count { font-variant-numeric: tabular-nums; }
+.tour-foot { display: flex; align-items: center; gap: 8px; margin-top: 2px; } .tour-foot > span { flex: 1; } .tour-foot button { white-space: nowrap; }
+/* 左右鍵寫在按鈕上，不必另外讀一句說明；沒有鍵盤的不寫。 */
+.tour-foot kbd { margin-right: 6px; padding: 0 5px; border: 1px solid currentColor; border-radius: 4px; font: inherit; font-size: 12px; line-height: 16px; opacity: .75; } .tour-foot .primary kbd { margin: 0 0 0 6px; }
+@media (hover: none), (max-width: 860px) { .tour-foot kbd { display: none; } }
+/* 從哪裡進去：和左邊標著的那一項同一個顏色，兩邊對得起來。 */
+.tour-you { color: var(--weft); font-weight: 600; }
+.tour-path { display: flex; flex-wrap: wrap; gap: 4px 0; margin: 0; padding: 0; list-style: none; font-size: 14px; } .tour-path li { overflow: hidden; max-width: 14em; text-overflow: ellipsis; white-space: nowrap; } .tour-path li + li::before { content: '›'; margin: 0 7px; color: var(--muted); } .tour-path li:nth-child(2) { font-weight: 600; } .tour-path li:first-child { color: var(--muted); }
+.tour-from { position: absolute; border-radius: 8px; outline: 2px solid var(--weft); background: color-mix(in srgb, var(--weft) 26%, transparent); pointer-events: none; }
+.tour-ring[data-asking], .tour-from[data-asking] { visibility: hidden; } .tour:has(.tour-ring[data-asking]) { cursor: pointer; }
+/* 示範按下去：圈住、寫「從這裡進」、壓一下，才換畫面。 */
+.tour-ring > b { position: absolute; top: 50%; left: calc(100% + 12px); padding: 4px 12px; border-radius: 8px; background: var(--weft); color: #fff; font-size: 14px; white-space: nowrap; translate: 0 -50%; pointer-events: none; }
+.tour-ring[data-above] > b { top: auto; right: 0; bottom: calc(100% + 12px); left: auto; translate: none; }
+@media (prefers-reduced-motion: no-preference) { .tour-ring[data-pressing] { animation: tour-press .32s ease-in-out .3s; } .tour-ring[data-pressing='1'] { animation-name: tour-press-again; } }
+@keyframes tour-press { 50% { scale: .93; background: color-mix(in srgb, var(--weft) 40%, transparent); } }
+@keyframes tour-press-again { 50% { scale: .93; background: color-mix(in srgb, var(--weft) 40%, transparent); } }
+:root { --tour-card: 420px; } @media (max-width: 1000px) { :root { --tour-card: 340px; } }
 /* 導讀打開的視窗靠左邊，說明才放得下，不必蓋住它。 */
-body:has(.tour) .dialog { margin: 24px auto auto 24px; max-width: calc(100vw - 404px); max-height: calc(100dvh - 48px); animation: none; } body:has(.tour) .dialog::backdrop { background: none; }
+body:has(.tour) .dialog { margin: 24px auto auto 24px; max-width: calc(100vw - var(--tour-card) - 64px); max-height: calc(100dvh - 48px); animation: none; } body:has(.tour) .dialog::backdrop { background: none; }
+/* 放得下時再往右一點，左邊標著的那一項才不會被蓋住。 */
+@media (min-width: 1300px) { body:has(.tour) .dialog { margin-left: 240px; max-width: calc(100vw - var(--tour-card) - 280px); } }
 @media (max-width: 860px) { body:has(.tour) .dialog { inset: 0 0 auto; margin: 8px auto; max-width: calc(100vw - 16px); max-height: calc(100dvh - 250px); } }
 @media (prefers-reduced-motion: no-preference) { .tour-ring, .tour-card { transition: left .18s, top .18s, right .18s, bottom .18s, width .18s, height .18s; } }
-.tour-stop { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 24px; }
 /* 每章一段，看得出走到哪裡、還有多少。 */
-.tour-bar { display: flex; gap: 4px; margin-bottom: 12px; } .tour-bar i { flex: 1; height: 3px; background: linear-gradient(var(--muted), var(--muted)) no-repeat 0 / calc(var(--part) * 100%) 100% var(--line); }
-.tour-keys { margin-left: auto; } @media (hover: none), (max-width: 860px) { .tour-keys { display: none; } }
+.tour-bar { display: flex; gap: 4px; } .tour-bar i { flex: 1; height: 3px; background: linear-gradient(var(--muted), var(--muted)) no-repeat 0 / calc(var(--part) * 100%) 100% var(--line); }
 .nudge { position: fixed; z-index: 26; display: flex; align-items: center; gap: 4px; max-width: 260px; padding: 6px 4px 6px 14px; border: 2px solid var(--weft); border-radius: 10px; background: var(--bg); box-shadow: var(--shadow); font-size: 14px; } .nudge .link { text-align: left; }
 @media print { .tour, .nudge { display: none; } }
 

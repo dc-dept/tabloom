@@ -1,12 +1,12 @@
-import type { Chapter, TourProgress } from './tour.ts'
+import type { Chapter, TourProgress } from './learn/tour.ts'
 // 前後端共用的型別與欄位規則。
-import type { DbState } from './registry.ts'
+import type { DbState } from './database/registry.ts'
 
-import type { AcrossConfig } from './across.ts'
+import type { AcrossConfig } from './view/across.ts'
 
-import type { Sign } from './sign.ts'
+import type { Sign } from './row/sign.ts'
 
-import type { Display } from './theme.ts'
+import type { Display } from './account/theme.ts'
 
 export type FieldKind =
   | 'text' | 'longtext' | 'number' | 'checkbox' | 'date' | 'datetime' | 'select' | 'multi' | 'person' | 'link'
@@ -766,11 +766,10 @@ export interface AppConnection { name: string; host: string; port: number; datab
 export interface AccessKey { id: string; name: string; tables: string[]; usedAt: string | null; /** 只開放一部分的表格。 */ limits: MemberLimit[]; /** 以前選過、後來拿掉的表格原本的限制；再選回來時沿用。 */ past: MemberLimit[] }
 
 /** 個人金鑰：能做的是本人的權限，再減去沒勾選的。who 是誰的，只有管理者看別人的時候才有。 */
-export interface MemberKey { id: string; name: string; tables: string[]; write: boolean; create: boolean; confirm: boolean; usedAt: string | null; expiresAt: string; who?: string }
-/** confirm 是每次寫入前都先請本人確認；沒有寫就維持原本的，新開的則是不用。 */
+export interface MemberKey { id: string; name: string; tables: string[]; write: boolean; create: boolean; usedAt: string | null; expiresAt: string; who?: string }
 /** 平台的 AI 和我看到的一樣時的設定：before 是以前選過範圍、還沒改成一樣的，chosen 是那時選的（到期或刪除的是 null）。recent 是 AI 最近查過的表。 */
 export interface MyAi { state: 'same' | 'off' | 'before'; chosen: { database: string; tables: string[] } | null; recent: { database: string; table: string; at: string }[] }
-export interface KeySettings { name: string; tables: string[]; write: boolean; create: boolean; confirm?: boolean }
+export interface KeySettings { name: string; tables: string[]; write: boolean; create: boolean }
 export const KEY_DAYS = [30, 90, 365]
 /** 程式用的金鑰剩這麼多天時提醒。 */
 export const KEY_SOON = 14
@@ -784,8 +783,6 @@ export interface Program extends ProgramSettings { id: string; usedAt: string | 
 /** 程式建的表：誰、用哪一把、什麼時候建的。like 是很像的另一張。 */
 export interface MadeTable { table: string; program: string; by: string; at: string; keeper: string; mine: boolean; draft: boolean; noNote: boolean; like?: string }
 export interface ProgramNews { due: { id: string; name: string; why: 'soon' | 'expired' | 'paused' | 'gone'; expiresAt: string }[]; tables: MadeTable[] }
-/** 本人沒有要求每次確認時，一小時內 AI 可以直接寫入幾筆；超過的都要本人在畫面上確認。 */
-export const FREE_ROWS = 20
 /** AI 用個人金鑰送來的一次修改。table 是 null 時，那張表已經刪除或看不到了。 */
 export interface KeyChange { id: string; key: string; table: string | null; action: 'insert' | 'update' | 'create'; rows: number; state: 'waiting' | 'done' | 'undone' | 'refused'; at: string; undoable: boolean }
 /** 畫面定時來問的。active 是有沒有還能用的金鑰，沒有就不必一直問；fresh 是上次問過之後，AI 直接改好的。 */

@@ -1,9 +1,9 @@
 import { expect, test } from 'vitest'
-import { guessKind } from '../shared/csv.ts'
-import { tidy } from '../shared/tidy.ts'
-import { ORIGIN, writeXlsx } from '../shared/writeXlsx.ts'
-import { openBook } from '../shared/book.ts'
-import { openXlsx } from '../shared/xlsx.ts'
+import { guessKind } from '../shared/import/csv.ts'
+import { tidy } from '../shared/import/tidy.ts'
+import { ORIGIN, writeXlsx } from '../shared/import/writeXlsx.ts'
+import { openBook } from '../shared/import/book.ts'
+import { openXlsx } from '../shared/import/xlsx.ts'
 import { line, xlsx, zip } from '../ux/xlsx.ts'
 
 const open = (file: Buffer) => openXlsx(new Uint8Array(file))

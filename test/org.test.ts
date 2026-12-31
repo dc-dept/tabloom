@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest'
-import { eventText, readRoster, reasonText, type AccessEvent, type AccessTodo, type OrgNews, type RegroupInput, type RegroupPreview, type RegroupStart, type Review, type RosterPreview, type RosterRow, type Whom } from '../shared/org.ts'
-import type { Duties } from '../shared/handoff.ts'
+import { eventText, readRoster, reasonText, type AccessEvent, type AccessTodo, type OrgNews, type RegroupInput, type RegroupPreview, type RegroupStart, type Review, type RosterPreview, type RosterRow, type Whom } from '../shared/account/org.ts'
+import type { Duties } from '../shared/care/handoff.ts'
 import type { Database, DatabaseContents, Members } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import type { Sender } from '../server/deliver.ts'
-import { Reviews } from '../server/review.ts'
-import { dropRole } from '../server/roles.ts'
+import type { Sender } from '../server/notify/deliver.ts'
+import { Reviews } from '../server/access/review.ts'
+import { dropRole } from '../server/access/roles.ts'
 
 // 組織異動：調部門、離職、登入系統給錯名單、貼上名單、部門改名合併拆分，以及每次變動的紀錄。人與部門都是編造的。
 

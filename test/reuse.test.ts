@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
 import type { DeletedRow, HistoryEntry, Row, TableHistory } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { dropRole } from '../server/roles.ts'
+import { dropRole } from '../server/access/roles.ts'
 
 // 編號由人填的表，同一個編號可能先後給兩筆資料用。以前那一筆的紀錄不能算在現在這一筆上。
 

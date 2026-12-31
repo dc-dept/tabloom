@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import { readAnswer } from '../server/source.ts'
+import { readAnswer } from '../server/ai/source.ts'
 import { judge, openBank, QUESTIONS } from '../ux/answers/bank.ts'
 
 // AI 的回答對得回來源：核對工具擋得住什麼、每個結果附的來源對不對。會清空測試資料庫，說明見 api.test.ts。

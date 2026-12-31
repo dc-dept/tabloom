@@ -4,9 +4,9 @@ import type { Browser, BrowserContext, Page } from 'playwright-core'
 import { chromium, devices } from 'playwright-core'
 import { createApp, type AppOptions } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { addDemo } from '../server/demo.ts'
+import { addDemo } from '../server/learn/demo.ts'
 import { fillProjects } from './projects.ts'
-import { dropRole } from '../server/roles.ts'
+import { dropRole } from '../server/access/roles.ts'
 
 // 每次都會清空這個資料庫，不要指向有資料的資料庫。
 const URL_ = process.env.UX_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_ux'
@@ -158,7 +158,11 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, playg
     await page.locator(as === 'guest' && !playground ? '.empty' : '.home, .grid, .roster, .cards, .welcome').first().waitFor()
     if (!home && await page.locator('.home').count()) {
       if (phone) await page.getByRole('button', { name: '所有表格', exact: true }).click()
-      else { await page.locator('.side-tables li button').first().click(); await page.locator('.grid').waitFor() }
+      else {
+        await page.locator('.side-tables li button').first().click()
+        // 等不到時寫出當時停在哪裡，才查得到原因。
+        await page.locator('.grid').waitFor().catch(async (e) => { throw new Error(`按了第一張表，卻沒有打開：${decodeURI(page.url())}\n${(await page.locator('body').innerText()).slice(0, 800)}`, { cause: e }) })
+      }
     }
     return page
   }

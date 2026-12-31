@@ -1,12 +1,12 @@
 import pg from 'pg'
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import type { About, Registry } from '../shared/registry.ts'
+import type { About, Registry } from '../shared/database/registry.ts'
 import type { Database, DatabaseContents, View } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { questionOf, speedOf } from '../server/registry.ts'
-import { dropRole } from '../server/roles.ts'
-import { POLICY } from '../shared/registry.ts'
+import { questionOf, speedOf } from '../server/database/registry.ts'
+import { dropRole } from '../server/access/roles.ts'
+import { POLICY } from '../shared/database/registry.ts'
 
 // 使用中 → 停用 → 封存 → 刪除，以及只有系統管理員看得到的平台總覽。內容一律含有「密」，總覽裡不能出現。
 

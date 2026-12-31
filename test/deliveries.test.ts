@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { lastDue } from '../server/deliveries.ts'
+import { lastDue } from '../server/notify/deliveries.ts'
 import type { Database, DeliveryInfo } from '../shared/types.ts'
 import { fakeMail } from '../ux/smtp.ts'
 

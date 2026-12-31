@@ -1,6 +1,6 @@
 // 為某位使用者加入一個有示範資料的資料庫。
 import { startFromEnv } from './config.ts'
-import { addDemo } from './demo.ts'
+import { addDemo } from './learn/demo.ts'
 
 const { app, auth, pool, url } = await startFromEnv()
 const email = process.argv[2]

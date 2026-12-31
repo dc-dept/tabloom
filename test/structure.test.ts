@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { createPool, transaction, type Db } from '../server/db.ts'
-import { unlessChanged } from '../server/structure.ts'
-import { byNumber, Catalog } from '../server/catalog.ts'
-import { Meta } from '../server/meta.ts'
+import { unlessChanged } from '../server/table/structure.ts'
+import { byNumber, Catalog } from '../server/table/catalog.ts'
+import { Meta } from '../server/table/meta.ts'
 
 const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'
 const pool = createPool({ connectionString: TEST_URL })

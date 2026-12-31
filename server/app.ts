@@ -1,4 +1,4 @@
-import { versionIn, versionLabel } from '../shared/version.ts'
+import { versionIn, versionLabel } from '../shared/platform/version.ts'
 import { existsSync, readFileSync } from 'node:fs'
 import { Readable } from 'node:stream'
 import { join } from 'node:path'
@@ -6,129 +6,129 @@ import { fileURLToPath } from 'node:url'
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
-import { MAX_FILE } from '../shared/files.ts'
-import { MAX_PICTURE, MAX_READ } from '../shared/pictures.ts'
-import { type Attached, CONVERTIBLE, isBorrowed, type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, type FieldSet, isComplete, MAX_CHANGES, MAX_PARTS, MAX_SAYS, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS, type IdleAction, ownsTable } from '../shared/types.ts'
-import { similarTables } from '../shared/similar.ts'
-import type { AccessTodo, RegroupInput, ReviewAnswer, RosterInput } from '../shared/org.ts'
+import { MAX_FILE } from '../shared/row/files.ts'
+import { MAX_PICTURE, MAX_READ } from '../shared/row/pictures.ts'
+import { type Attached, CONVERTIBLE, isBorrowed, type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, type FieldSet, isComplete, MAX_CHANGES, MAX_PARTS, MAX_SAYS, OPS, PERIODS, ruleFields, KEY_DAYS, type IdleAction, ownsTable } from '../shared/types.ts'
+import { similarTables } from '../shared/table/similar.ts'
+import type { AccessTodo, RegroupInput, ReviewAnswer, RosterInput } from '../shared/account/org.ts'
 import type { MyAi, Here, PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, ProgramNews, ProgramSettings, Suggestion, Suspect, Week, DeliveryPlan, CommentTo, SavedQuestion, AutomationConfig, WatchMail, TableStage } from '../shared/types.ts'
-import { connectField, disconnectField, previewConnect, suggestConnect, MAX_LINKS_BACK, MAX_LINKS_IN_ROW, hintFor, namesIn, reconnectField } from './connect.ts'
-import { Asks } from './asks.ts'
-import { ask, type AiOptions, type AskRequest } from './ask.ts'
-import { VOICE_BYTES, voiceReader, type VoiceOptions } from './voice.ts'
-import { AdviceBook, readAdvice, todoList, type AdviceInput } from './advice.ts'
-import { addMatch, checkGrant, findKeys, grantOf, isProgramToken, MAX_ROWS, ProblemsError, Programs, putRows, readBatch, ruleOf, type Sent, type UsedProgram } from './programs.ts'
-import { isMemberToken, MemberKeys, preview, repeated, unusedLines, suspicious, readItems, tableNames, writeItems, type Item, type RowInput, type UsedKey } from './assistant.ts'
-import { Auth } from './auth.ts'
-import { Idle } from './idle.ts'
-import { followNames, guardNames, isUsed, movedIn, viewsUse } from './follow.ts'
-import * as gone from './gone.ts'
-import { Plans } from './plans.ts'
-import { findUses, impactOf, peopleFor, readersOf } from './impact.ts'
-import { about, MAX_PLAN_NOTE, type Impact, type NewPlan } from '../shared/impact.ts'
-import { PLAIN } from '../shared/theme.ts'
-import { aiState, everywhere, markBefore, saveAi, startAi } from './aiAccess.ts'
-import * as practice from './practice.ts'
-import { keepDeciding } from './deciding.ts'
-import { applyChange, paste, type PasteRequest } from './changes.ts'
-import { Catalog, type Held, forMe } from './catalog.ts'
-import { SIGN_DAYS, SIGN_LENGTH, type SignInput } from '../shared/sign.ts'
-import { isDate, adviceInput, changesInput, find, getRecord, listTables, openApi, programApi, queryInput, queryTable, record, programTable, rowsInput, tellInput, type Caller, type ChangesInput, type DataQuery, type TableInput, type TellInput } from './data.ts'
-import { Databases, type Credentials, type Target } from './databases.ts'
+import { connectField, disconnectField, previewConnect, suggestConnect, MAX_LINKS_BACK, MAX_LINKS_IN_ROW, hintFor, namesIn, reconnectField } from './table/connect.ts'
+import { Asks } from './notify/asks.ts'
+import { ask, type AiOptions, type AskRequest } from './ask/ask.ts'
+import { VOICE_BYTES, voiceReader, type VoiceOptions } from './ask/voice.ts'
+import { AdviceBook, readAdvice, todoList, type AdviceInput } from './ai/advice.ts'
+import { addMatch, checkGrant, findKeys, grantOf, isProgramToken, MAX_ROWS, ProblemsError, Programs, putRows, readBatch, ruleOf, type Sent, type UsedProgram } from './ai/programs.ts'
+import { isMemberToken, MemberKeys, preview, repeated, unusedLines, suspicious, readItems, tableNames, writeItems, type Item, type RowInput, type UsedKey } from './ai/assistant.ts'
+import { Auth } from './account/auth.ts'
+import { Idle } from './care/idle.ts'
+import { followNames, guardNames, isUsed, movedIn, viewsUse } from './table/follow.ts'
+import * as gone from './table/gone.ts'
+import { Plans } from './table/plans.ts'
+import { findUses, impactOf, peopleFor, readersOf } from './table/impact.ts'
+import { about, MAX_PLAN_NOTE, type Impact, type NewPlan } from '../shared/table/impact.ts'
+import { PLAIN } from '../shared/account/theme.ts'
+import { aiState, everywhere, markBefore, saveAi, startAi } from './ai/aiAccess.ts'
+import * as practice from './learn/practice.ts'
+import { keepDeciding } from './access/deciding.ts'
+import { applyChange, paste, type PasteRequest } from './row/changes.ts'
+import { Catalog, type Held, forMe } from './table/catalog.ts'
+import { SIGN_DAYS, SIGN_LENGTH, type SignInput } from '../shared/row/sign.ts'
+import { isDate, adviceInput, changesInput, find, getRecord, listTables, openApi, programApi, queryInput, queryTable, programTable, rowsInput, tellInput, type Caller, type ChangesInput, type DataQuery, type TableInput, type TellInput } from './ai/data.ts'
+import { Databases, type Credentials, type Target } from './database/databases.ts'
 import { begin, restructure, transaction, type Db } from './db.ts'
-import { trace, withDoing } from './trail.ts'
-import { findEverywhere, narrow } from './find.ts'
+import { trace, withDoing } from './access/trail.ts'
+import { findEverywhere, narrow } from './row/find.ts'
 import { explainConnectError, explainPgError, isPgError, UNSEEN_LINK, UserError } from './errors.ts'
-import { renameRules, withRules } from '../shared/formRules.ts'
-import { agree, askedIn, checkAnswers, checkOptions, onlyAgreed, hideReason, NO_FORM, openForm, openQuestions, SendLimit, sheetOf } from './forms.ts'
-import { previewFormula, saveFormula } from './formulas.ts'
-import { Suspects } from './suspects.ts'
-import { tableAt } from './asof.ts'
-import { listChanges } from './changed.ts'
-import { RowHistory, type Entry, lastWeek, weekRange } from './history.ts'
-import { hostBackup, hostProblems } from './host.ts'
-import { compareRows, matchTables, type CompareRequest } from './compare.ts'
-import { buildBooks, keepPercent, undoBooks } from './books.ts'
-import { leaveSign, readGivens, relocate } from './relocate.ts'
-import { type RelocateDone, type RelocateRequest } from '../shared/relocate.ts'
-import type { BooksDone, BooksRequest } from '../shared/moving.ts'
-import { convert, importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
-import { assignNumbers } from './serial.ts'
-import { Fresh } from './fresh.ts'
-import { Presence } from './presence.ts'
-import { mergeChange, type MergeRequest } from './merge.ts'
-import { checkStage, linkedDrafts, outsiders, remindDrafts, settle, staleDrafts, waitDraft } from './drafts.ts'
-import { unseenTables } from './similar.ts'
-import { applyLimit, keepColumns, previewLimit, touchesUnseen, type Managed } from './limits.ts'
-import { readMasks } from './masks.ts'
-import { GROUP, keepUnseen, keepUnseenLayout, Meta, seenName, seenOnly } from './meta.ts'
+import { renameRules, withRules } from '../shared/view/formRules.ts'
+import { agree, askedIn, checkAnswers, checkOptions, onlyAgreed, hideReason, NO_FORM, openForm, openQuestions, SendLimit, sheetOf } from './view/forms.ts'
+import { previewFormula, saveFormula } from './table/formulas.ts'
+import { Suspects } from './care/suspects.ts'
+import { tableAt } from './row/asof.ts'
+import { listChanges } from './ai/changed.ts'
+import { RowHistory, type Entry, lastWeek, weekRange } from './row/history.ts'
+import { hostBackup, hostProblems } from './platform/host.ts'
+import { compareRows, matchTables, type CompareRequest } from './row/compare.ts'
+import { buildBooks, keepPercent, undoBooks } from './import/books.ts'
+import { leaveSign, readGivens, relocate } from './table/relocate.ts'
+import { type RelocateDone, type RelocateRequest } from '../shared/table/relocate.ts'
+import type { BooksDone, BooksRequest } from '../shared/import/moving.ts'
+import { convert, importRows, importTable, type ImportRequest, type NewTableImport } from './import/import.ts'
+import { assignNumbers } from './table/serial.ts'
+import { Fresh } from './notify/fresh.ts'
+import { Presence } from './account/presence.ts'
+import { mergeChange, type MergeRequest } from './row/merge.ts'
+import { checkStage, linkedDrafts, outsiders, remindDrafts, settle, staleDrafts, waitDraft } from './access/drafts.ts'
+import { unseenTables } from './table/similar.ts'
+import { applyLimit, keepColumns, previewLimit, touchesUnseen, type Managed } from './access/limits.ts'
+import { readMasks } from './access/masks.ts'
+import { GROUP, keepUnseen, keepUnseenLayout, Meta, seenName, seenOnly } from './table/meta.ts'
 import { siteOf, within } from './site.ts'
-import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type Identity, type OidcOptions } from './oidc.ts'
-import { Platform, type PlatformOptions } from './platform.ts'
-import { Wishes, type WishesOptions } from './wishes.ts'
-import type { Backup } from './backup.ts'
-import { Playground } from './playground.ts'
-import { mcp, NO_HISTORY, NOBODY, NOT_ALLOWED, READ_ONLY, type RpcBody } from './mcp.ts'
-import * as rows from './rows.ts'
-import { planWide, readWide, type WideAsk, type WideNote, type WideQuery } from './wide.ts'
-import { SPOKEN_VIA } from '../shared/say.ts'
-import { MADE_VIA, MAX_MADE, MAX_MADE_OPTIONS, REVIEW_ROWS, type MadeReady, type MadeAnswers, type MadeField, type MadeMarks } from '../shared/project.ts'
-import { Projections, sourceOf } from './projections.ts'
-import { exportAcross, groupAcross, listAcross, type AcrossQuery } from './across.ts'
-import { MAX_COLUMNS, MAX_STEPS, seenAcross } from '../shared/across.ts'
-import { checkRule, createRule, dropRule, explainViolation } from './rules.ts'
-import * as schemaOps from './schema.ts'
-import { MAX_BACK, previewSplit, seenBack, splitTable, suggestSplits, undoSplit } from './split.ts'
-import { addCell, previewSpread, proposeSpread, spreadTable, suggestSpread, unspread } from './spread.ts'
+import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type Identity, type OidcOptions } from './account/oidc.ts'
+import { Platform, type PlatformOptions } from './platform/platform.ts'
+import { Wishes, type WishesOptions } from './platform/wishes.ts'
+import type { Backup } from './platform/backup.ts'
+import { Playground } from './learn/playground.ts'
+import { mcp, NO_HISTORY, NOBODY, NOT_ALLOWED, READ_ONLY, type RpcBody } from './ai/mcp.ts'
+import * as rows from './row/rows.ts'
+import { planWide, readWide, type WideAsk, type WideNote, type WideQuery } from './view/wide.ts'
+import { SPOKEN_VIA } from '../shared/ask/say.ts'
+import { MADE_VIA, MAX_MADE, MAX_MADE_OPTIONS, REVIEW_ROWS, type MadeReady, type MadeAnswers, type MadeField, type MadeMarks } from '../shared/table/project.ts'
+import { Projections, sourceOf } from './table/projections.ts'
+import { exportAcross, groupAcross, listAcross, type AcrossQuery } from './view/across.ts'
+import { MAX_COLUMNS, MAX_STEPS, seenAcross } from '../shared/view/across.ts'
+import { checkRule, createRule, dropRule, explainViolation } from './table/rules.ts'
+import * as schemaOps from './table/schema.ts'
+import { MAX_BACK, previewSplit, seenBack, splitTable, suggestSplits, undoSplit } from './table/split.ts'
+import { addCell, previewSpread, proposeSpread, spreadTable, suggestSpread, unspread } from './table/spread.ts'
 import { ensureSettings } from './settings.ts'
-import { careOf, keepers, quietOf } from './care.ts'
-import { Handoff } from './handoff.ts'
-import { answerOf, BROKEN_ANSWER } from './answer.ts'
-import { readAnswer } from './source.ts'
-import { checkAnswer, checkInput, type CheckRequest } from './check.ts'
-import { canBeInSet } from '../shared/sets.ts'
+import { careOf, keepers, quietOf } from './care/care.ts'
+import { Handoff } from './care/handoff.ts'
+import { answerOf, BROKEN_ANSWER } from './ask/answer.ts'
+import { readAnswer } from './ai/source.ts'
+import { checkAnswer, checkInput, type CheckRequest } from './ai/check.ts'
+import { canBeInSet } from '../shared/row/sets.ts'
 import { NEVER, AGREED, canCorrect, canGate, type Settled, type Automated, type Decided, type GateConfig, type GateMember, type GateSetup, type Row, adviceKey, markFilters, seesAll, type LinkBack, type Pin, type SplitBack, type ChangeResult } from '../shared/types.ts'
-import { Pins, read as readPins } from './pins.ts'
-import { Files } from './files.ts'
-import { Pictures } from './pictures.ts'
-import { Comments, narrowedIn } from './comments.ts'
-import { MISSING_LENGTH, MissingData } from './missing.ts'
-import { Reports } from './reports.ts'
-import { Orders } from './orders.ts'
-import type { Provisioner } from './provision.ts'
-import { Requests } from './requests.ts'
-import { Directory, type DirectoryOptions } from './directory.ts'
-import { Groups, PEEK } from './groups.ts'
-import { People } from './people.ts'
-import type { Person } from '../shared/people.ts'
-import { Org } from './org.ts'
-import { Reviews } from './review.ts'
-import { checkAsked, Proposals, rehearse, type Asked } from './proposals.ts'
-import { actFor, readGates, syncGates, TEAM } from './gates.ts'
-import { Prefs } from './prefs.ts'
-import { checkColumn, checkRefs, hasRefs, keepColumn, seen, type Wanted } from './seen.ts'
-import { CHAPTERS, type Chapter, type TourAt } from '../shared/tour.ts'
-import { readBrand, saveBrand, saveDisplay, saveToured } from './brand.ts'
-import { BRAND_NAME, LOGO_LENGTH, LOGO_PATTERN, SIZES, THEMES, type Brand, type Display } from '../shared/theme.ts'
-import { familyList, familyRows } from './family.ts'
-import { buildTemplate, findSamples, findTemplate, type Built } from './templates.ts'
-import { bareName, mainTable, TEMPLATES, type Again, type Template } from '../shared/templates.ts'
-import { LEVELS, PRACTICE_DAYS, startAt, type Practice } from '../shared/practice.ts'
-import { Trash, tableOid } from './trash.ts'
-import { FeedbackBox } from './feedback.ts'
-import { Usage } from './usage.ts'
-import { contextOf, MAX_FEEDBACK, MAX_REPLY, MAX_SHOTS, MAX_TRAIL, type Said, type Verdict } from '../shared/feedback.ts'
-import { Sprouts } from './sprout.ts'
-import { SLOTS, type Worn } from '../shared/sprout.ts'
-import { Registrar } from './registry.ts'
-import { POLICY, SECRECY, type AboutInput, type DbState, type OrderInput, type Policy } from '../shared/registry.ts'
-import { Teams } from './teams.ts'
-import { Channels, Sender, type MailOptions, type Post } from './deliver.ts'
-import { Deliveries } from './deliveries.ts'
-import { Watches } from './watches.ts'
-import { Automations, type Actor, type Touched as Changed } from './automate.ts'
-import { Hooks, type Send } from './hooks.ts'
-import { DOING, REPORTABLE, SCREENS, type UsageItem } from '../shared/usage.ts'
+import { Pins, read as readPins } from './row/pins.ts'
+import { Files } from './row/files.ts'
+import { Pictures } from './row/pictures.ts'
+import { Comments, narrowedIn } from './notify/comments.ts'
+import { MISSING_LENGTH, MissingData } from './ai/missing.ts'
+import { Reports } from './care/reports.ts'
+import { Orders } from './database/orders.ts'
+import type { Provisioner } from './database/provision.ts'
+import { Requests } from './database/requests.ts'
+import { Directory, type DirectoryOptions } from './account/directory.ts'
+import { Groups, PEEK } from './account/groups.ts'
+import { People } from './account/people.ts'
+import type { Person } from '../shared/account/people.ts'
+import { Org } from './account/org.ts'
+import { Reviews } from './access/review.ts'
+import { checkAsked, Proposals, rehearse, type Asked } from './access/proposals.ts'
+import { actFor, readGates, syncGates, TEAM } from './access/gates.ts'
+import { Prefs } from './account/prefs.ts'
+import { checkColumn, checkRefs, hasRefs, keepColumn, seen, type Wanted } from './access/seen.ts'
+import { CHAPTERS, type Chapter, type TourAt } from '../shared/learn/tour.ts'
+import { readBrand, saveBrand, saveDisplay, saveToured } from './account/brand.ts'
+import { BRAND_NAME, LOGO_LENGTH, LOGO_PATTERN, SIZES, THEMES, type Brand, type Display } from '../shared/account/theme.ts'
+import { familyList, familyRows } from './view/family.ts'
+import { buildTemplate, findSamples, findTemplate, type Built } from './learn/templates.ts'
+import { bareName, mainTable, TEMPLATES, type Again, type Template } from '../shared/learn/templates.ts'
+import { LEVELS, PRACTICE_DAYS, startAt, type Practice } from '../shared/learn/practice.ts'
+import { Trash, tableOid } from './row/trash.ts'
+import { FeedbackBox } from './platform/feedback.ts'
+import { Usage } from './platform/usage.ts'
+import { contextOf, MAX_FEEDBACK, MAX_REPLY, MAX_SHOTS, MAX_TRAIL, type Said, type Verdict } from '../shared/platform/feedback.ts'
+import { Sprouts } from './learn/sprout.ts'
+import { SLOTS, type Worn } from '../shared/learn/sprout.ts'
+import { Registrar } from './database/registry.ts'
+import { POLICY, SECRECY, type AboutInput, type DbState, type OrderInput, type Policy } from '../shared/database/registry.ts'
+import { Teams } from './notify/teams.ts'
+import { Channels, Sender, type MailOptions, type Post } from './notify/deliver.ts'
+import { Deliveries } from './notify/deliveries.ts'
+import { Watches } from './notify/watches.ts'
+import { Automations, type Actor, type Touched as Changed } from './notify/automate.ts'
+import { Hooks, type Send } from './notify/hooks.ts'
+import { DOING, REPORTABLE, SCREENS, type UsageItem } from '../shared/platform/usage.ts'
 
 const str = { type: 'string', maxLength: 10_000 } as const
 const name = { type: 'string', maxLength: 200 } as const
@@ -2242,7 +2242,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   }
   /** 和本人一樣：每一次都用本人在那個資料庫的帳號重新讀，不另外記下範圍。封存與還沒設定帳號的，本人也打不開。 */
   const asPerson = async (me: Me) => everywhere((await databases.list(me.id)).filter((d) => d.state !== 'archived' && d.username !== null),
-    (database) => personal({ id: `person/${me.id}`, name: '平台的 AI', database, me: { id: me.id, email: me.email, admin: false, display: PLAIN }, tables: null, write: false, create: false, confirm: true }, true),
+    (database) => personal({ id: `person/${me.id}`, name: '平台的 AI', database, me: { id: me.id, email: me.email, admin: false, display: PLAIN }, tables: null, write: false, create: false }, true),
     (database) => registrar.opened(database, me.id, '/api/v1'))
   /** 平台不帶使用者來看有哪些功能；真的要用時才說明為什麼不能用。 */
   const stranger = (reason: UserError): Caller => {
@@ -2498,51 +2498,31 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     const { database, me } = key
     const { pool: target, schema } = await databases.connect(database, me.id)
     const meta = metaOf(pool, database, me.id)
-    const { cat, table, oid, items, twins, odd } = await transaction(target, async (tx) => {
+    const { oid, items, twins, odd } = await transaction(target, async (tx) => {
       await tx.query('set transaction read only')
       const cat = await Catalog.load(tx, schema, meta, key.tables)
       const table = cat.table(name)
       rows.checkOpen(table)
       const items = await readItems(tx, cat, table, action, input)
-      return { cat, table, oid: String(await tableOid(tx, cat, table.name)), items, twins: (await repeated(tx, cat, table, items)).size, odd: await suspicious(tx, cat, table, items) }
+      return { oid: String(await tableOid(tx, cat, table.name)), items, twins: (await repeated(tx, cat, table, items)).size, odd: await suspicious(tx, cat, table, items) }
     })
-    const link = rowLink(database)
     if (!items.length) return { state: 'done', message: '內容已經是這樣，沒有要改的。', rows: [] }
     const sources = input.flatMap((i) => i.source ?? [])
     const missed = original ? unusedLines(original, [...(await memberKeys.around({ database, user: me.id }, { id: key.id })).sources, ...sources]) : []
     const rest = missed.length ? `原文裡這幾句還沒有對應到任何一筆：${missed.slice(0, 20).map((m) => `「${m}」`).join('、')}。漏掉的請補送，本來就不用改或沒辦法改的，請告訴本人。` : ''
-    const { id, state } = await memberKeys.reserve(key, oid, action, items, odd.size > 0 || items.some((i) => i.doubt), { letter: original, sources })
-    const what = action === 'insert' ? '新增' : '修改'
+    const id = await memberKeys.reserve(key, oid, action, items, { letter: original, sources })
     // 先前送的已經寫入時，讓 AI 知道這次是重複的。
     const again = twins ? `其中 ${twins} 筆和表裡原本就有的一樣，可能是重複送出，請告訴本人。` : ''
-    if (state === 'waiting') {
-      const open = items.filter((i) => i.doubt || odd.has(i)).length
-      const why = open ? `其中 ${open} 筆有疑問${odd.size ? `（${[...new Set(odd.values())].slice(0, 3).join('、')}）` : ''}` : key.confirm ? '本人要求每次寫入前都先確認' : `加上最近一小時的已經超過 ${FREE_ROWS} 筆`
-      return { state, message: `還沒有寫入。這次要${what} ${items.length} 筆「${name}」，${why}，要請本人在 tabloom 打開 link 看過並確認。不需要再送一次。${again}${rest}`, link: linkTo(database, name, { ai: id }) }
-    }
-    try {
-      const { rows, skipped, proposed } = await perform(database, me, id, name, items, key.name, sources)
-      const fields = table.fields.filter((f) => items.some((i) => f.name in i.values) || f.name === table.labelField)
-      return { state, message: `${rows.length || !proposed ? `已經${what} ${rows.length} 筆。` : ''}${proposed ? `有 ${proposed} 筆要負責人同意才會生效，已經替本人送出，現在表格裡還是原本的內容，不需要再送一次。` : ''}${skipped ? `另外 ${skipped} 筆剛好被別人改過，所以沒有動。` : ''}${again}本人可以在 tabloom 復原。${rest}`, link: link(name), rows: rows.map((r) => record(table, fields, r, link)) }
-    } catch (e) {
-      await memberKeys.forget(id)
-      throw await plain(e, target, cat, table, key, input)
-    }
+    const open = items.filter((i) => i.doubt || odd.has(i)).length
+    const why = open ? `，其中 ${open} 筆有疑問${odd.size ? `（${[...new Set(odd.values())].slice(0, 3).join('、')}）` : ''}` : ''
+    return { state: 'waiting', message: `還沒有寫入。這次要${action === 'insert' ? '新增' : '修改'} ${items.length} 筆「${name}」${why}，要請本人在 tabloom 打開 link 看過並確認。不需要再送一次。${again}${rest}`, link: linkTo(database, name, { ai: id }) }
   }
 
-  /** 寫入時用本人看得到的全部結構，所以說明裡可能有金鑰沒選的表格，要換掉。 */
-  const plain = async (e: unknown, target: pg.Pool, cat: Catalog, table: Table, { database, me }: UsedKey, body: unknown) => {
-    const known = isPgError(e) && CONFLICTS.includes(e.code) ? await explainViolation(target, cat, table, e, 'UTC').catch(() => null) ?? explainError(e) : explainError(e)
-    if (!known) return e
-    const all = (await load({ params: { db: database }, me })).cat
-    return mentionsUnseen(known.message, cat, all, { params: { table: table.name }, me, body }) ? new UserError('和這把金鑰沒有開放的內容有關，所以不能這樣改。請本人在 tabloom 修改。', 409) : known
-  }
-
-  /** 寫入一次 AI 送來的內容，並留下怎麼復原。 */
-  const perform = async (db: string, me: Me, id: string, table: string, items: Item[], via: string, sources?: string[], agreed = false) => {
+  /** 本人同意後，寫入一次 AI 送來的內容，並留下怎麼復原。 */
+  const perform = async (db: string, me: Me, id: string, table: string, items: Item[], via: string, sources?: string[]) => {
     const done = await writeLogged({ params: { db, table }, me }, (tx, cat, t, log) => { cat.held = []; return writeItems(tx, cat, t, items, log) }, via)
     // 已經寫入了，只差不能一次復原，所以不當作失敗。
-    await memberKeys.saveUndo(id, { database: db, user: me.id }, done.undo, sources, agreed ? done.rows.length : null).catch((e: unknown) => console.error(e))
+    await memberKeys.saveUndo(id, { database: db, user: me.id }, done.undo, sources, done.rows.length).catch((e: unknown) => console.error(e))
     return done
   }
 
@@ -2655,7 +2635,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   /** 平台的 AI 只能查詢，所以不存它用不到的勾選。 */
   const asked = <T extends KeySettings>(body: T): T => (platform ? { ...body, write: false, create: false } : body)
   type KeyRequest = { Params: DatabaseParams & { id: string } }
-  const settings = { name, tables: list(name, 1000), write: { type: 'boolean' }, create: { type: 'boolean' }, confirm: { type: 'boolean' } }
+  const settings = { name, tables: list(name, 1000), write: { type: 'boolean' }, create: { type: 'boolean' } }
   const days = { type: 'integer', enum: KEY_DAYS }
   /** 選的表格要是本人看得到的，要建表也要本人能建。 */
   const chosen = async (req: DbRequest, body: KeySettings) => {
@@ -2792,7 +2772,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     let rest: string | null = null
     try {
       if (left.length) rest = await memberKeys.leave(owner(req), change.id, left, payload)
-      const { rows, skipped, undo, followed, proposed, automated } = await perform(req.params.db, req.me!, change.id, table.name, items, change.key, payload.sources, true)
+      const { rows, skipped, undo, followed, proposed, automated } = await perform(req.params.db, req.me!, change.id, table.name, items, change.key, payload.sources)
       return { done: rows.length, skipped, undo, ...(followed && { followed }), ...(proposed && { proposed }), ...(automated && { automated }) }
     } catch (e) {
       if (rest) await memberKeys.forget(rest)
@@ -4112,7 +4092,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
 
   // assets 裡的檔名會跟著內容變，可以一直留著；網頁本身每次都要問，更新後才拿得到新的。
   const setHeaders = (reply: FastifyReply, path: string) => { if (path.startsWith(join(dist, 'assets'))) void reply.header('cache-control', 'public, max-age=31536000, immutable') }
-  // 開著的畫面每分鐘問一次；只有畫面真的不一樣時，才請人更新（web/src/version.ts）。
+  // 開著的畫面每分鐘問一次；只有畫面真的不一樣時，才請人更新（web/src/platform/version.ts）。
   app.get('/api/version', { config: open }, async (_req, reply) => { void reply.header('cache-control', 'no-store'); return { version } })
   if (existsSync(dist)) {
     await app.register(fastifyStatic, { root: dist, setHeaders, ...(platform && { index: false }) })

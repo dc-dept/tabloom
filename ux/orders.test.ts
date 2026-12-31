@@ -1,6 +1,6 @@
 import type { Browser } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import { SharedDatabase } from '../server/provision.ts'
+import { SharedDatabase } from '../server/database/provision.ts'
 import { Person } from './person.ts'
 import { launch, newWorld } from './world.ts'
 

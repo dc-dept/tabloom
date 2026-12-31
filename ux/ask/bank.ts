@@ -1,6 +1,6 @@
 // 「問問看」的題庫：編造的四張表，以及用 SQL 寫下的標準答案。
 import { readFileSync, readdirSync } from 'node:fs'
-import type { AiOptions } from '../../server/ask.ts'
+import type { AiOptions } from '../../server/ask/ask.ts'
 import { createApp } from '../../server/app.ts'
 import { createPool } from '../../server/db.ts'
 import type { Answer, CellValue, Field } from '../../shared/types.ts'

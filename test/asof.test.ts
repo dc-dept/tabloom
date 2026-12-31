@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
 import type { DeletedRow, HistoryEntry, PastQuery, PastTable, Row, TableHistory } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { dropRole } from '../server/roles.ts'
+import { dropRole } from '../server/access/roles.ts'
 
 // 回看整張表某一天的樣子：從現在的內容往回走，走不回去的要說出來。
 

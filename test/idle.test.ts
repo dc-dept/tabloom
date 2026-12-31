@@ -3,8 +3,8 @@ import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import type { Database, DatabaseContents, Table } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { lastUses } from '../server/idle.ts'
-import { dropRole } from '../server/roles.ts'
+import { lastUses } from '../server/care/idle.ts'
+import { dropRole } from '../server/access/roles.ts'
 import { fakeMail } from '../ux/smtp.ts'
 
 // 沒有人用的表：先問負責的人，過了期限收進封存區，隨時拿得回來；看不出有沒有人用的不自動封存。
