@@ -2875,3 +2875,7 @@ form > .actions.stay { flex-wrap: wrap; }
 .time-was { font-weight: 400; color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { .say[data-on] .say-hold > i, .time-bar[data-fresh] { animation: none; } }
 @media (max-width: 699px) { .say-row { flex-wrap: wrap; } .say-hold { flex: 1; min-height: 48px; } .say-row form { order: 3; flex-basis: 100%; } }
+main > .say { margin: 8px var(--edge); }
+.form-page > .say { width: min(560px, 100%); margin: 0 auto 12px; position: sticky; top: -24px; z-index: 2; background: var(--panel); padding: 8px 0; }
+.say-open { justify-self: start; align-self: flex-start; }
+.panel > .say, .panel > .say-open { margin: 12px 24px 0; } .panel > .say .say-row { flex-wrap: wrap; } .panel > .say form { padding: 0; order: 3; flex-basis: 100%; } .panel > .say .say-hold { flex: 1; }

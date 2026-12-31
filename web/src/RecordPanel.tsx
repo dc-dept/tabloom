@@ -1,3 +1,6 @@
+import { SayBar } from './Say.tsx'
+import { canSayField, fillExample, sayFields, storedOf } from './sayFields.ts'
+import { canListen } from './listen.ts'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { usePhone } from './phone.ts'
 import { isBorrowed, splitMulti, OPS, type Backlink, type CellValue, type Field, type Row, type Table } from '../../shared/types.ts'
@@ -93,6 +96,9 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   const [copied, setCopied] = useState(false)
   const [history, setHistory] = useState(showHistory)
   const canEdit = row ? table.can.update : table.can.insert
+  // 用說的填新的一筆：只填進格子，仍然要自己按儲存。
+  const [saying, setSaying] = useState(false), before = useRef<Record<string, CellValue>[]>([])
+  const sayable = canListen() && !row && canEdit && table.fields.some(canSayField)
   const marks = useWaitingCells(table), held = (name: string) => canEdit && !!table.gate?.holds && (row ? table.gate.fields.includes(name) : false)
   /** 這樣存會不會送去等同意。 */
   const asks = row ? Object.keys(draft).some((n) => held(n) && (draft[n] ?? '') !== (row.values[n] ?? '')) : holdsNew(table)
@@ -197,7 +203,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
       setLabels(presetLabels ?? {})
       setSided({})
       setBusy(false)
-      setRound(round + 1)
+      before.current = []; setRound(round + 1)
     }, (e: Error) => { setError(e.message); setBusy(false) })
   }
 
@@ -250,6 +256,10 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
           <button className="link" onClick={startOver}>不要了，{row ? '看原本的' : '重新填'}</button></Hint>
       )}
       {round > 0 && <Hint className="notice" role="status">已新增 {round} 筆，接著填下一筆。</Hint>}
+      {sayable && (saying ? <SayBar form on={{ today: clock().today, items: [], fields: sayFields(table.fields) }} example={fillExample(table.fields)}
+        onChange={async ([c]) => { before.current.push(draft); const v = storedOf(table.fields, c!.values); setDraft((d) => ({ ...d, ...v })); return '' }}
+        onUndo={before.current.length ? () => setDraft(before.current.pop()!) : null} onClose={() => setSaying(false)} />
+        : <button type="button" className="say-open" data-use="say" onClick={() => setSaying(true)}>用說的填</button>)}
       <At table={table.name} row={row?.id}><form id="record" key={round} ref={form} onSubmit={(e) => { e.preventDefault(); save() }}>
         {all.map((f, i) => {
           if (hidden(f)) return null

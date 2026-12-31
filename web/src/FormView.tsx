@@ -1,3 +1,7 @@
+import { SayBar } from './Say.tsx'
+import { canSayField, fillExample, sayFields, storedOf } from './sayFields.ts'
+import { canListen } from './listen.ts'
+import { dayKey } from './Calendar.tsx'
 import { hosted, privateStorage } from './hosted.ts'
 import { useEffect, useRef, useState } from 'react'
 import { questionsNow, renameRules, withRules } from '../../shared/formRules.ts'
@@ -122,7 +126,9 @@ export function FormView<T>({ table, view, keeper, guest, kept, onSubmit, onWith
       kept?.save({})
     })
   }
-  const again = () => { setValues({}); setLabels({}); setError(''); setSent(null) }
+  const [saying, setSaying] = useState(false), before = useRef<Record<string, CellValue>[]>([])
+  const canSay = canListen() && questions.some(canSayField)
+  const again = () => { before.current = []; setValues({}); setLabels({}); setError(''); setSent(null) }
   const filled = questions.flatMap((f) => { const text = display(f, { id: null, values, labels: Object.fromEntries(Object.entries(labels).map(([n, l]) => [n, l ?? ''])) }) || (f.kind === 'checkbox' ? (values[f.name] ? '是' : '否') : ''); return text ? [{ name: f.name, text: f.kind === 'checkbox' ? (values[f.name] ? '是' : '否') : text }] : [] })
 
   if (!table.can.insert && !guest) return <div className="empty"><h2>你還不能填寫這份表單</h2><p>你可以看「{table.name}」，但沒有新增資料的權限，請資料庫的管理者開放。</p></div>
@@ -141,11 +147,15 @@ export function FormView<T>({ table, view, keeper, guest, kept, onSubmit, onWith
           </div>
         </section>
       ) : (
+        <>{saying && canSay && <SayBar form on={{ today: dayKey(new Date()), items: [], fields: sayFields(questions) }} example={fillExample(questions)}
+          onChange={async ([c]) => { before.current.push(values); setValues((all) => ({ ...all, ...storedOf(questions, c!.values) })); return '' }}
+          onUndo={before.current.length ? () => setValues(before.current.pop()!) : null} onClose={() => setSaying(false)} />}
         <form className="form-sheet" ref={form} noValidate onSubmit={(e) => { e.preventDefault(); submit() }}
           // 在格子裡按 Enter 不送出，避免填到一半就送走。
           onKeyDown={(e) => { if (e.key === 'Enter' && e.target instanceof HTMLInputElement) e.preventDefault() }}>
           <h2>{view.name}</h2>
           {intro && <p className="form-intro">{intro}</p>}
+          {canSay && !saying && <button type="button" className="say-open" data-use="say" onClick={() => setSaying(true)}>用說的填</button>}
           {shown.map(({ field: f, must }, i) => {
             const id = `question-${i}`
             const problem = checking ? problemOf(f, must, values[f.name]) : null
@@ -165,7 +175,7 @@ export function FormView<T>({ table, view, keeper, guest, kept, onSubmit, onWith
           {!all.length && <Hint>{keeper ? '這份表單還沒有問題，請按上方的「修改表單」選擇要問什麼。' : '這份表單還沒有問題，請等管理者選好。'}</Hint>}
           {error && <p className="error" role="alert">{error.startsWith('沒有送出') ? error : `沒有送出：${error}`}</p>}
           {questions.length > 0 && <div className="form-actions"><button className="primary" disabled={busy}>送出</button></div>}
-        </form>
+        </form></>
       )}
     </div>
   )

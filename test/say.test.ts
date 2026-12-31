@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { hints, understand, type SayContext } from '../shared/say.ts'
+import { fillIn, hints, understand, type SayContext } from '../shared/say.ts'
 
 // 2026-12-31 是星期四。內容都是編造的。
 const on: SayContext = {
@@ -89,4 +89,21 @@ test('復原，以及另一種意思', () => {
 test('給模型的提示有這張圖的名稱，而且不會太長', () => {
   expect(hints(on)).toMatch(/需求訪談、畫面設計/)
   expect(hints({ items: Array.from({ length: 400 }, (_, i) => ({ id: String(i), name: `工作項目 ${i}` })) }).length).toBeLessThan(220)
+})
+
+test('填表單：一題一題說，沒停頓也分得開；聽不懂就都不填', () => {
+  const fields = [
+    { name: '部門', kind: 'select' as const, options: ['業務部', '生產部', '人事部'] }, { name: '數量', kind: 'number' as const }, { name: '原因', kind: 'text' as const },
+    { name: '需要日期', kind: 'date' as const }, { name: '急件', kind: 'checkbox' as const },
+  ]
+  const fill = (text: string) => { const r = fillIn(text, fields, '2026-12-31'); return r.kind === 'change' ? r.changes[0]!.values : r.kind === 'none' ? r.why : r.kind }
+  expect(fill('部門業務部，數量填三，原因是筆電壞了，開不了機')).toEqual({ 部門: '業務部', 數量: '3', 原因: '筆電壞了，開不了機' })
+  expect(fill('部門業務部數量三十原因筆電壞了')).toEqual({ 部門: '業務部', 數量: '30', 原因: '筆電壞了' })
+  expect(fill('部門是生產布，需要日期下週五。急件是')).toEqual({ 部門: '生產部', 需要日期: '2027-01-08', 急件: true })
+  expect(fill('人事部，數量十二')).toEqual({ 部門: '人事部', 數量: '12' })
+  expect(fill('原因是數量不夠')).toEqual({ 原因: '數量不夠' })
+  expect(fill('部門業務部，今天天氣很好')).toBe('聽不懂「今天天氣很好」是哪一題，所以都沒有填。')
+  expect(fillIn('工作內容寫新聞稿，數量 三', [{ name: '工作內容', kind: 'text' }, { name: '數量（台）', kind: 'number' }], '2026-12-31')).toMatchObject({ changes: [{ values: { 工作內容: '新聞稿', '數量（台）': '3' } }] })
+  expect(fill('部門行銷部')).toMatch(/行銷部/)
+  expect(fill('復原')).toBe('undo')
 })

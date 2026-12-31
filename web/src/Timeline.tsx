@@ -4,7 +4,7 @@ import { Editable } from './Editable.tsx'
 import { BarCard } from './BarCard.tsx'
 import { PlanMarks, type Marking } from './PlanMarks.tsx'
 import { alsoBusy, between, dayKey, dayName, onDay, parseDay, plusDays, rowDay, slashed, sortedBy, Undated } from './Calendar.tsx'
-import { display, optionHue, personName, rowTitle } from './format.ts'
+import { display, optionHue, rowTitle } from './format.ts'
 import { useApi } from './api.ts'
 import { WaitsDialog } from './WaitsDialog.tsx'
 import { awayFrom, LineCard, linesAt, pathOf, type Point, type WaitLine } from './WaitLines.tsx'
@@ -15,6 +15,7 @@ import { cardColor, usePaint } from './marks.ts'
 import { holdDrag } from './hold.ts'
 import { usePhone } from './phone.ts'
 import { SayBar } from './Say.tsx'
+import { saidText, sayFields, storedOf } from './sayFields.ts'
 import type { SayChange } from '../../shared/say.ts'
 import { canListen } from './listen.ts'
 import { track } from './track.ts'
@@ -544,11 +545,8 @@ export function Timeline(props: LayoutProps) {
   }
 
   // ---- 用說的改 ----
-  const sayFields = table.fields.filter((f) => !f.readonly && !f.primaryKey && !f.lookup && f !== by && f !== end && (['text', 'number', 'date', 'checkbox', 'select', 'person'].includes(f.kind)) && f.name !== table.labelField)
   const sayable = (b: Bar) => !b.wrong && !!rowTitle(table, b.row)
-  /** 畫面上看得到的名字；存的時候換回 email。 */
-  const people = (f: Field) => (f.options ?? []).map((o) => ({ value: o, name: f.kind === 'person' ? personName(f, o) : o }))
-  const applySaid = async (list: SayChange[]): Promise<string> => {
+  const applySaid = async (list: SayChange[], spoken: boolean): Promise<string> => {
     const text = await outdated(list.map((c) => c.id), '再說一次')
     if (text) return text
     const days = (b: Bar, at: { start: string; end: string }) => { const gap = between(b.start, at.start); return gap === between(b.end, at.end) ? gap : null }
@@ -568,14 +566,11 @@ export function Timeline(props: LayoutProps) {
     const asValues = (b: Bar, at: { start: string; end: string }): Record<string, CellValue> => ({ ...(at.start !== b.start && { [by.name]: onDay(by, at.start, b.row.values[by.name]) }), ...(end && at.end !== b.end && { [end.name]: onDay(end, at.end, b.row.values[end.name]) }) })
     const now = (b: Bar) => Object.fromEntries([by, end].flatMap((f) => (f ? [[f.name, b.row.values[f.name] ?? null]] : [])))
     const values = new Map([...to].map(([id, at]) => [id, asValues(known.get(id)!, at)]))
-    for (const c of list) for (const [name, value] of Object.entries(c.values ?? {})) {
-      const f = table.fields.find((x) => x.name === name)!
-      values.set(c.id, { ...values.get(c.id), [name]: f.kind === 'person' ? people(f).find((p) => p.name === value)?.value ?? null : value })
-    }
+    for (const c of list) if (c.values) values.set(c.id, { ...values.get(c.id), ...storedOf(table.fields, c.values) })
     const update = [...values].filter(([, v]) => Object.keys(v).length).map(([id, v]) => ({ id, values: v, expect: Object.fromEntries(Object.keys(v).map((n) => [n, known.get(id)!.row.values[n] ?? null])) }))
     if (!update.length) return '本來就是這樣，沒有改。'
     const short = (at: { start: string; end: string }) => (at.start === at.end ? dayName(at.end) : `${dayName(at.start)}到 ${dayName(at.end)}`)
-    const done = list.map((c) => { const b = known.get(c.id)!; return `「${rowTitle(table, b.row)}」${[c.start && c.end && `從 ${short(b)}改成 ${short({ start: c.start, end: c.end })}`, ...Object.entries(c.values ?? {}).map(([n, v]) => `${n}改成「${v === null ? '空白' : v === true ? '是' : v === false ? '否' : v}」`)].filter(Boolean).join('，')}` }).join('；')
+    const done = list.map((c) => { const b = known.get(c.id)!; return `「${rowTitle(table, b.row)}」${[c.start && c.end && `從 ${short(b)}改成 ${short({ start: c.start, end: c.end })}`, ...Object.entries(c.values ?? {}).map(([n, v]) => `${n}改成「${saidText(v)}」`)].filter(Boolean).join('，')}` }).join('；')
     // 另一種意思：從剛改好的樣子換過去，跟著動的也一起換。
     const only = list.length === 1 ? list[0]! : null, other = only?.other
     const swap = other && (() => {
@@ -585,7 +580,7 @@ export function Timeline(props: LayoutProps) {
         return names.length ? [{ id, values: Object.fromEntries(names.map((n) => [n, will[n]!])), expect: Object.fromEntries(names.map((n) => [n, was[n]!])) }] : []
       }) }
     })()
-    const saved = await onEdit!(table, { update }, `${done}${alsoSaid(extra)}`, swap ?? offWeekend(extra))
+    const saved = await onEdit!(table, { update, spoken }, `${done}${alsoSaid(extra)}`, swap ?? offWeekend(extra))
     if (!saved) return '沒有存成，請看畫面上的說明。'
     setFresh(new Map([...to].map(([id]) => [id, spanText(known.get(id)!).replace(/\d{4}\//g, '')]).concat(list.filter((c) => !c.start).map((c) => [c.id, ''])) as [string, string][]))
     setTouched(list.length === 1 ? list[0]!.id : '')
@@ -777,7 +772,7 @@ export function Timeline(props: LayoutProps) {
         {saying && canSay && <SayBar example={`${rowTitle(table, (picked && sayable(picked) ? picked : bars.find((b) => sayable(b) && !b.kids.length) ?? bars[0]!).row)}延後三天`} onChange={applySaid} onUndo={props.onUndo ? () => { setFresh(null); props.onUndo!() } : null} onClose={() => setSaying(false)}
           on={{ today, dates: true, focus: picked?.row.id ?? undefined,
             items: bars.filter(sayable).map((b) => ({ id: b.row.id!, name: rowTitle(table, b.row), start: b.start, end: b.end, tags: [owner && display(owner, b.row), ...uppers(b).map((u) => rowTitle(table, u.row))].filter((t): t is string => !!t) })),
-            fields: sayFields.map((f) => ({ name: f.name, kind: f.kind === 'person' ? 'select' as const : f.kind as 'text', ...(f.options && { options: people(f).map((p) => p.name) }) })) }} />}
+            fields: sayFields(table.fields.filter((f) => f !== by && f !== end && f.name !== table.labelField)) }} />}
         {said && <p className="notice warn" role="status">{said}</p>}
         {/* 要留意的收成一行，按了才列出來，圖一打開就看得到。 */}
         {(compared || clashes.length > 0 || early.length > 0) && <div className="time-notes">

@@ -15,6 +15,8 @@ export interface SayContext {
   focus?: string
   /** 這種畫面有沒有開始與結束；沒有時「延後三天」這類的話不能用。 */
   dates?: boolean
+  /** 這裡只看得到一部分的資料，找不到時要說可能在別頁。 */
+  partial?: boolean
   /** 問過是哪一筆之後的回答：聽到的字 → 選的那一筆。 */
   picks?: Record<string, string>
 }
@@ -32,6 +34,8 @@ export type Said =
   | { kind: 'which'; word: string; ids: string[] }
   | { kind: 'none'; why: string }
 
+/** 修改紀錄上寫的；金鑰的名稱前後不會有空白，所以不會混在一起。 */
+export const SPOKEN_VIA = ' 用說的改'
 /** 一句話最長幾秒。 */
 export const VOICE_SECONDS = 30
 const DAY = 86_400_000
@@ -264,7 +268,7 @@ export function understand(text: string, on: SayContext): Said {
         if (picked !== undefined) return [picked]
         const bare = trim(s.replace(/(?:那|這)(?:個|件|邊|一個)|的?部分/g, '')) || s
         const hit = findItems(bare, items) ?? findTagged(bare, items)
-        if (!hit) return none(`找不到「${s}」。`)
+        if (!hit) return none(`找不到「${s}」。${on.partial ? '這裡只列出一部分，先搜尋再說。' : ''}`)
         // 名稱旁邊還有聽不懂的字，不能當作聽準了。
         const sure = hit.whole || leftover(bare, items.find((i) => i.id === hit.ids[0])!)
         return hit.ids.length === 1 && sure ? hit.ids : { kind: 'which', word: s, ids: hit.ids.slice(0, 6) }
@@ -390,6 +394,54 @@ function valueOf(raw: string, field: SayField | undefined, fields: SayField[], t
     return value === null ? `「${name}」要是數字，聽到的是「${raw}」。` : { name, value }
   }
   return { name, value: raw }
+}
+
+/**
+ * 填表單：「部門業務部，數量填三，原因是筆電壞了」。一段一段看，開頭是哪一題就填哪一題；
+ * 沒說是哪一題的，接在前一題的文字後面，或剛好是某一題的選項。
+ */
+export function fillIn(text: string, fields: SayField[], today: string): Said {
+  const none = (why: string): Said => ({ kind: 'none', why })
+  const said = text.normalize('NFKC').replaceAll(',', '，').trim()
+  if (UNDO.test(trim(mend(said)))) return { kind: 'undo' }
+  const parts = said.split(/[，。；;\n]+/).map((s) => s.trim()).filter(Boolean)
+  if (!parts.length) return none('沒有聽到內容。')
+  const values: Record<string, string | boolean | null> = {}, byLength = fields.toSorted((a, b) => b.name.length - a.name.length)
+  /** 這一段是不是從某一題的名稱開始；同音也算。 */
+  const start = (s: string) => {
+    const chars = [...s.replace(/^[嗯啊呃那\s]+/, '')], heard = chars.flatMap((c, i) => (/\s/.test(c) ? [] : [{ i, s: spoken(c, true)[0]! }]))
+    // 題目寫成「數量（台）」時，只說「數量」也算。
+    for (const f of byLength) for (const name of [f.name, f.name.normalize('NFKC').replace(/\(.*?\)/g, '')]) {
+      const n = spoken(name.normalize('NFKC').replace(/[\s()、,，/?:]/g, ''), true)
+      if (n.length && n.every((c, k) => heard[k]?.s === c)) return { f, rest: chars.slice(heard[n.length - 1]!.i + 1).join('') }
+    }
+    return undefined
+  }
+  let last: SayField | null = null
+  while (parts.length) {
+    const part = parts.shift()!, hit = start(part)
+    if (!hit) {
+      if (last?.kind === 'text') { values[last.name] = `${String(values[last.name])}，${part}`; continue }
+      const guess = valueOf(trim(part), undefined, fields, today)
+      if (typeof guess === 'string') return none(`聽不懂「${part}」是哪一題，所以都沒有填。`)
+      values[guess.name] = guess.value; last = null
+      continue
+    }
+    const raw = hit.rest.replace(/^\s*(?:要填|填上|填|寫上|寫|選|是|為|改成|改為|:|：)?\s*/, '') || hit.rest
+    const readOf = (s: string) => valueOf(hit.f.kind === 'date' ? mend(s) : s, hit.f, fields, today)
+    let read = readOf(raw)
+    // 說得快、沒有停頓：「部門業務部數量三」，前半段剛好是這一題的內容才切開；文字題不切。
+    if (typeof read === 'string' && hit.f.kind !== 'text') {
+      const chars = [...raw]
+      for (let k = 1; k < chars.length; k++) {
+        const more = chars.slice(k).join(''), cut = start(more) && readOf(trim(chars.slice(0, k).join('')))
+        if (cut && typeof cut !== 'string') { read = cut; parts.unshift(more); break }
+      }
+    }
+    if (typeof read === 'string') return none(read)
+    values[read.name] = read.value; last = hit.f
+  }
+  return { kind: 'change', changes: [{ id: '', values }], unused: [] }
 }
 
 /** 給辨識模型的提示：這個畫面上有的名稱，專有名詞才聽得準。模型只看得了一小段，所以重要的放前面。 */

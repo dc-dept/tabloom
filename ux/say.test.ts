@@ -105,3 +105,61 @@ test('用說的：按住才聽、放開就關掉麥克風，聽成什麼看得�
     expect(next.got[0]).toContain('RIFF'); expect(next.got[0]).toContain('拍產品照片')
   } finally { await w.close(); service.close() }
 })
+
+test('表格、開著的那一筆、表單也能用說的：紀錄寫明是用說的，表單只填進格子', { timeout: 120_000 }, async () => {
+  const next = { text: '', got: [] as string[] }, service = await fakeService(next), w = await newWorld({ voice: service.voice })
+  try {
+    await w.call('POST', '/templates', { template: 'projects', clock: { today: '2026-12-28', timeZone: 'Asia/Taipei' } })
+    const bare = { match: 'all', filters: [], sorts: [], hidden: [] }
+    await w.call('POST', `/tables/${TABLE}/views`, { name: '清單', kind: 'grid', config: bare })
+    await w.call('POST', `/tables/${TABLE}/views`, { name: '交辦', kind: 'form', config: { ...bare, form: { intro: '', fields: ['工作內容', '狀態', '截止日'], required: ['工作內容'] } } })
+    const page = await w.open(browser, { home: true })
+    await fakeMic(page); await page.reload(); await openPlan(page)
+    const speak = async (text: string) => {
+      next.text = text
+      await page.locator('.say-hold').hover(); await page.mouse.down(); await page.getByText('正在聽，放開就').waitFor(); await page.waitForTimeout(400); await page.mouse.up()
+    }
+    const status = async () => (await rowsOf(w))['套用到每一頁']!['狀態']
+    await page.locator('.tabs').getByText('清單', { exact: true }).click(); await page.locator('.grid').waitFor()
+    const was = await status()
+    await page.getByRole('button', { name: '用說的改' }).click()
+    await shot(page, 'grid')
+    await speak('套用到每一頁狀態改成卡住了')
+    await page.locator('.toast').getByText('「套用到每一頁」狀態').waitFor()
+    await shot(page, 'grid-changed')
+    await expect.poll(() => page.evaluate(() => document.getAnimations().filter((a) => (a.effect as KeyframeEffect).target?.closest('tr[data-id]')).length)).toBe(1)
+    expect(await status()).toBe('卡住了')
+    await speak('復原'); await expect.poll(status).toBe(was)
+    // 打字的不標；用說的才標。
+    const typed = page.getByLabel('打一句話改', { exact: true })
+    await typed.fill('套用到每一頁狀態改成完成'); await page.keyboard.press('Enter'); await expect.poll(status).toBe('完成')
+    const line = page.locator('.grid tr', { hasText: '套用到每一頁' }).first()
+    await line.hover(); await line.getByRole('button', { name: '打開「套用到每一頁」' }).click()
+    await speak('狀態改成卡住了'); await expect.poll(status).toBe('卡住了')
+    await page.getByRole('button', { name: '誰改過、改回' }).click()
+    await page.getByText('用說的改', { exact: false }).last().waitFor()
+    await shot(page, 'history')
+    const { rows } = await w.pool.query<{ via: string | null }>(`select via from tabloom.history where action = 'update' order by id desc limit 4`)
+    expect(rows.map((r) => r.via)).toEqual([' 用說的改', null, null, ' 用說的改'])
+    await page.keyboard.press('Escape');
+
+    await page.locator('.tabs').getByText('交辦', { exact: true }).click()
+    await page.getByRole('button', { name: '用說的填' }).click()
+    const before = Object.keys(await rowsOf(w)).length
+    await speak('工作內容寫新聞稿，狀態卡住了，截止日下週五')
+    await expect.poll(() => page.locator('[data-question=工作內容] :is(input, textarea)').first().inputValue()).toBe('新聞稿')
+    await shot(page, 'form')
+    expect(Object.keys(await rowsOf(w))).toHaveLength(before)
+    await page.getByRole('button', { name: '送出' }).click(); await page.getByText('已送出').first().waitFor()
+    expect((await rowsOf(w))['新聞稿']!['狀態']).toBe('卡住了')
+
+    await page.locator('.tabs').getByText('清單', { exact: true }).click()
+    await page.getByRole('button', { name: '新增一筆' }).click()
+    const panel = page.getByLabel('單筆資料', { exact: true })
+    await panel.getByRole('button', { name: '用說的填' }).click()
+    await speak('工作內容訂便當，狀態進行中')
+    await expect.poll(() => panel.locator('[data-field=工作內容] :is(input, textarea)').first().inputValue()).toBe('訂便當')
+    await shot(page, 'new')
+    await speak('復原'); await expect.poll(() => panel.locator('[data-field=工作內容] :is(input, textarea)').first().inputValue()).toBe('')
+  } finally { await w.close(); service.close() }
+})

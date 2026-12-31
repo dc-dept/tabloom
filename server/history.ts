@@ -1,3 +1,4 @@
+import { SPOKEN_VIA } from '../shared/say.ts'
 import type pg from 'pg'
 import { periodRange, seesAll, splitMulti, type CellValue, type Clock, type FieldEdit, type FieldKind, type HistoryEntry, type News, type Row, type Table, type TableAdd, type TableEdit, type TableImport, type WeekTable } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
@@ -199,7 +200,7 @@ export class RowHistory {
        select $1, $2, $3, $7, * from unnest($4::text[], $5::text[], $6::bytea[]) returning id::text`,
       [owner.database, owner.user, oid, kept.map((k) => k.id), kept.map((k) => k.action), kept.map((k) => k.payload), via])
     const changed = kept.filter((k) => k.action === 'insert' || k.action === 'update' || k.action === 'delete')
-    if (via === null && changed.length) this.#saved?.(owner, `${owner.database}:${oid}:${changed.length === 1 ? changed[0]!.id : WHOLE}`)
+    if ((via === null || via === SPOKEN_VIA) && changed.length) this.#saved?.(owner, `${owner.database}:${oid}:${changed.length === 1 ? changed[0]!.id : WHOLE}`)
     return rows.map((r) => r.id)
   }
 

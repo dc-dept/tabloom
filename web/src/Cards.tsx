@@ -66,7 +66,7 @@ export function Cards({ filtered, table, fields, page, terms, groupBy, due, arra
     const short = low && Number(row.values[low.level[0]!.name] ?? 0) < Number(row.values[low.floor[0]!.name] ?? 0)
     const name = title ? display(title, row) : ''
     return (
-      <li key={row.key ?? row.id ?? i} className="card" {...tint(painted.row ?? (title && painted.cells[title.name]))} onClick={() => onOpen(row)}>
+      <li key={row.key ?? row.id ?? i} className="card" data-id={row.id ?? undefined} {...tint(painted.row ?? (title && painted.cells[title.name]))} onClick={() => onOpen(row)}>
         {onCheck && row.id && (
           <label className="card-check" onClick={(e) => e.stopPropagation()}>
             <input type="checkbox" aria-label={`選取「${name || rowTitle(table, row)}」`} checked={checked.has(row.id)}

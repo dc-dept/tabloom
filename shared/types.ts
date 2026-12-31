@@ -988,6 +988,8 @@ export interface Change {
   number?: Numbering[]
   /** 按「復原」或「重做」來的；AI 填的那幾格跟著回到之前的狀態。 */
   back?: boolean
+  /** 用說的改的，記在修改紀錄上。 */
+  spoken?: boolean
   /** 這一欄只是換了寫法，或把選項併在一起，不是內容變了；用到原本寫法的條件跟著改。 */
   same?: string
 }
