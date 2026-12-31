@@ -184,7 +184,7 @@ test('登入服務要用 https；沒有設定時不提供公司帳號登入', as
   const options = { pool, secret: 'x'.repeat(32), url: `http://${host}` }
   await expect(createApp({ ...options, oidc: { issuer: 'http://sso.example.com', clientId: 'a', clientSecret: 'b' } })).rejects.toThrow('https')
   const plain = await createApp(options)
-  expect((await plain.app.inject({ url: '/api/me', headers: { host } })).json()).toEqual({ me: null, companySignIn: false, ordering: false, brand: { name: '', color: null, logo: null } })
+  expect((await plain.app.inject({ url: '/api/me', headers: { host } })).json()).toEqual({ me: null, companySignIn: false, ordering: false, voice: false, brand: { name: '', color: null, logo: null } })
   expect((await plain.app.inject({ url: '/api/auth/oidc/login', headers: { host } })).statusCode).toBe(404)
   await plain.app.close()
 })

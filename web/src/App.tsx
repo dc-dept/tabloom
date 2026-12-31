@@ -1,3 +1,4 @@
+import { setVoice } from './listen.ts'
 import type { Voices } from '../../shared/feedback.ts'
 import { WhoSees } from './WhoSees.tsx'
 import { SidePins } from './Shelf.tsx'
@@ -106,10 +107,10 @@ export function App() {
   useEffect(() => {
     if (hosted) {
       setCompany(true)
-      account.me().then((r) => { show({ brand: r.brand }); setOrdering(r.ordering); if (!entering && stillSignedIn) setMe(r.me) }, (e: Error) => { if (!entering && stillSignedIn) setError(e.message) })
+      account.me().then((r) => { show({ brand: r.brand }); setOrdering(r.ordering); setVoice(r.voice); if (!entering && stillSignedIn) setMe(r.me) }, (e: Error) => { if (!entering && stillSignedIn) setError(e.message) })
       if (entering) entering.then(setMe, (e: Error) => { setRefused(e.message); setMe(null) })
       else if (!stillSignedIn) setMe(null)
-    } else account.me().then((r) => { show({ brand: r.brand }); setCompany(r.companySignIn); setOrdering(r.ordering); setMe(r.me) }, (e: Error) => setError(e.message))
+    } else account.me().then((r) => { show({ brand: r.brand }); setCompany(r.companySignIn); setOrdering(r.ordering); setVoice(r.voice); setMe(r.me) }, (e: Error) => setError(e.message))
     const signedOut = () => setMe(null)
     addEventListener(SIGNED_OUT, signedOut)
     return () => removeEventListener(SIGNED_OUT, signedOut)

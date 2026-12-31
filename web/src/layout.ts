@@ -8,7 +8,7 @@ import type { Aim } from './history.ts'
 export interface FollowUp { why: string; text: string; update: { id: string; values: Record<string, CellValue>; /** 預期的目前內容；同事改過的就跳過，不蓋掉。 */ expect?: Record<string, CellValue> }[]; done: string }
 
 /** 在圖或報告上改一張表的資料，會記進復原紀錄；沒有存成時回傳 false。 */
-export type Edit = (table: Table, change: { update: FollowUp['update'] } | { insert: Record<string, CellValue> }, done: string, /** 改完可以接著按的。 */ also?: FollowUp) => Promise<boolean>
+export type Edit = (table: Table, change: { update: FollowUp['update']; spoken?: boolean } | { insert: Record<string, CellValue> }, done: string, /** 改完可以接著按的。 */ also?: FollowUp) => Promise<boolean>
 
 /** 表格以外的檢視（看板、日曆…）共用的介面。資料由元件自己用 useRows 讀取。 */
 export interface LayoutProps {
@@ -25,6 +25,8 @@ export interface LayoutProps {
   onAdd: (values: Record<string, CellValue>) => void
   /** 修改一筆，會記進復原紀錄。done 是完成後的提示。 */
   onChange: (row: Row, values: Record<string, CellValue>, done: string, next?: FollowUp) => Promise<void>
+  /** 復原上一步；沒有可以復原的就是 null。 */
+  onUndo?: (() => void) | null
   /** 報告裡可以有別張表的資料，所以要說是哪一張。 */
   onEdit?: Edit
   /** 調整後直接存起來，大家都看到；正在試別的調整時和 onConfig 一樣只影響自己。 */

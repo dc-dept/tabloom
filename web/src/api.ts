@@ -123,7 +123,7 @@ export interface NewDatabase extends NewConnection { name: string }
 
 /** 帳號與資料庫連線。 */
 export const account = {
-  me: () => request<{ me: Me | null; companySignIn: boolean; /** 資料庫要申請，不能自己加入。 */ ordering: boolean; brand: Brand }>('GET', '/me'),
+  me: () => request<{ me: Me | null; companySignIn: boolean; /** 資料庫要申請，不能自己加入。 */ ordering: boolean; /** 有語音辨識可以用。 */ voice: boolean; brand: Brand }>('GET', '/me'),
   saveDisplay: (display: Display) => request('PUT', '/me/display', display),
   /** 看完或跳過新手導覽，以後不再自動出現。 */
   toured: (chapter: Chapter | null, at: TourAt | null) => request('PUT', '/me/toured', { chapter, at }),
@@ -439,6 +439,7 @@ export const databaseApi = (db: string) => {
     exportAcross: (table: string, across: AcrossConfig, search: string) => request<Blob>('POST', at('tables', table, 'across', 'export'), { across, search, clock: clock() }),
     narrow: (table: string, query: Pick<Query, 'match' | 'filters' | 'search'>, signal?: AbortSignal) => request<Narrowing[]>('POST', at('tables', table, 'narrow'), { ...query, clock: clock() }, signal),
     ask: (question: string, table?: string, plan?: AskPlan, limit?: number) => request<Answer>('POST', at('ask'), { question, table, plan, limit, clock: clock() }),
+    hear: (data: string, hint: string) => request<{ text: string }>('POST', at('voice'), { data, hint }),
     readers: () => request<ReadersPage>('GET', at('readers')),
     questions: () => request<SavedQuestion[]>('GET', at('questions')),
     keepQuestion: (q: SavedQuestion, on: boolean) => request<object>('PUT', at('questions'), { ...q, on }),

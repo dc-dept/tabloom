@@ -2960,3 +2960,26 @@ form > .actions.stay { flex-wrap: wrap; }
 .feedback-answer > * { min-width: 0; } .feedback-answer textarea { width: 100%; } .feedback-answer .actions { flex-wrap: wrap; }
 .see-ways .link { flex-basis: 100%; }
 .sidebar .side-list .popover.menu { max-height: calc(100dvh - var(--top) - var(--bar, 0px) - 8px); overflow-y: auto; }
+
+/* 用說的改：一排就好，不蓋住圖；正在聽的時候一定看得出來。 */
+.say { margin: 0 0 8px; }
+.say-row { display: flex; align-items: center; gap: 8px; }
+.say-row form { display: flex; flex: 1; gap: 8px; min-width: 0; }
+.say-row input { flex: 1; min-width: 0; }
+.say-hold { display: inline-flex; align-items: center; gap: 8px; min-width: 168px; justify-content: center; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.say-hold > i { width: 9px; height: 9px; border-radius: 50%; border: 2px solid currentColor; }
+.say[data-on] .say-hold { background: light-dark(#c22f2f, #d5494a); border-color: transparent; color: #fff; }
+.say[data-on] .say-hold > i { background: #fff; animation: say-on 1s ease-in-out infinite alternate; }
+@keyframes say-on { to { transform: scale(1.6); } }
+.say-heard { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 24px; margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+.say-heard[data-empty] { min-height: 0; margin: 0; }
+.say-heard strong { color: var(--text); font-weight: 600; }
+.time-bar[data-fresh] { z-index: 3; outline: 2px solid var(--accent); outline-offset: 1px; animation: say-fresh 1.1s ease-out 3; }
+@keyframes say-fresh { from { box-shadow: 0 0 0 10px color-mix(in srgb, var(--accent) 45%, transparent); } to { box-shadow: 0 0 0 0 transparent; } }
+.time-was { font-weight: 400; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .say[data-on] .say-hold > i, .time-bar[data-fresh] { animation: none; } }
+@media (max-width: 699px) { .say-row { flex-wrap: wrap; } .say-hold { flex: 1; min-height: 48px; } .say-row form { order: 3; flex-basis: 100%; } }
+main > .say { margin: 8px var(--edge); }
+.form-page > .say { width: min(560px, 100%); margin: 0 auto 12px; position: sticky; top: -24px; z-index: 2; background: var(--panel); padding: 8px 0; }
+.say-open { justify-self: start; align-self: flex-start; }
+.panel > .say, .panel > .say-open { margin: 12px 24px 0; } .panel > .say .say-row { flex-wrap: wrap; } .panel > .say form { padding: 0; order: 3; flex-basis: 100%; } .panel > .say .say-hold { flex: 1; }
