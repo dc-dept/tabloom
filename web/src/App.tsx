@@ -541,7 +541,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
             {ready && database?.owner && <button className="find-button" onClick={() => { setInviting(undefined); setModal('members') }}><BarIcon kind="invite" />邀請同事、設定權限{database.asking > 0 && <span className="count" title={`${database.asking} 個人申請使用`}>{database.asking}</span>}</button>}
             <SideMenu name={me.email} label={`你的帳號與設定（${me.email}）`} use="account" face={me.email}>
               {ready && !!current?.tables.length && <MenuItem text={aiUsed && !SAME_ACCESS ? '我的 AI 做了什麼' : '讓我的 AI 幫忙'} hint={SAME_ACCESS ? AI_SAME : aiUsed ? undefined : '讓你的 AI 助理查資料、修改或建表'} onClick={() => setModal('myKeys')} />}
-              <MenuItem text="我的小苗" hint="整理資料會得到陽光，可以換造型" onClick={() => setModal('sprout')} />
+              <MenuItem text="我的絨絨獸" hint="整理資料會得到陽光，可以換造型" onClick={() => setModal('sprout')} />
               {ready && !!current?.tables.length && <MenuItem text="我的訂閱" hint="哪些表或哪一筆改了要通知你、要不要寄信" onClick={() => setModal('watches')} />}
               <MenuItem text="顯示方式" hint="深色、字的大小、每一列多高" onClick={() => setModal('display')} />
               <MenuItem text="給意見" hint={replies ? `有 ${replies} 則新回覆` : '哪裡不好用，或想要新功能'} onClick={() => setModal('feedback')} />

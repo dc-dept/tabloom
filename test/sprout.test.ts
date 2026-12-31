@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest'
 import type { DatabaseContents } from '../shared/types.ts'
-import { GAINS, QUESTS, SKINS, STAGES, stageOf, TRIED, type Sprout } from '../shared/learn/sprout.ts'
+import { GAINS, has, isGlory, QUESTS, SETS, SKINS, STAGES, stageOf, TRIED, type Sprout } from '../shared/learn/sprout.ts'
 import { TASKS } from '../shared/platform/usage.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/access/roles.ts'
 import { byHand } from '../server/learn/sprout.ts'
-import { DRAWN } from '../web/src/learn/SproutArt.tsx'
+import { BODIES, DRAWN } from '../web/src/learn/SproutArt.tsx'
 
 const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'
 const pool = createPool({ connectionString: TEST_URL })
@@ -14,7 +14,7 @@ const SCHEMA = 'tabloom_test'
 let tabloom: Awaited<ReturnType<typeof createApp>>
 let owner: string, amy: string, ben: string, db: string
 
-type Method = 'GET' | 'POST' | 'PUT' | 'DELETE'
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 const raw = (method: Method, url: string, cookie: string, payload?: object, headers: object = { 'x-time-zone': 'Asia/Taipei' }) =>
   tabloom.app.inject({ method, url: encodeURI(url), payload, headers: { host: 'localhost:3000', cookie, ...headers } })
 const ok = async (...args: Parameters<typeof raw>) => { const res = await raw(...args); expect(res.statusCode, res.body).toBe(200); return res.json() }
@@ -51,9 +51,16 @@ afterAll(async () => {
 
 test('每個造型都有圖，任務都有獎品，功能的代號都認得', () => {
   expect(DRAWN.toSorted()).toEqual(SKINS.map((k) => k.id).toSorted())
-  expect(SKINS.every((k) => k.id.startsWith(`${k.slot}-`) && (k.quest ? k.price === 0 : k.price > 0))).toBe(true)
+  expect(SKINS.every((k) => k.id.startsWith(`${k.slot}-`) && (isGlory(k) ? k.price === 0 : k.price > 0))).toBe(true)
   for (const q of QUESTS) expect(SKINS.filter((k) => k.quest === q.id)).toHaveLength(1)
+  for (const set of Object.keys(SETS)) {
+    const all = SKINS.filter((k) => k.set === set), prize = SKINS.filter((k) => k.prize === set)
+    expect([all.length, prize.length]).toEqual([12, 1])
+    const feats = { tours: 0, tries: 0, weeks: 0, days: 0, best: 0, helps: 0, shares: 0 }, owned = all.map((k) => k.id)
+    expect([has({ owned, feats }, prize[0]!), has({ owned: owned.slice(1), feats }, prize[0]!)]).toEqual([true, false])
+  }
   expect(TRIED.filter((t) => !(t in TASKS) && !['confirm', 'search'].includes(t))).toEqual([])
+  expect(BODIES).toHaveLength(STAGES.length)
   expect([0, 39, 40, 5000].map(stageOf)).toEqual([0, 0, 1, STAGES.length - 1])
 })
 
@@ -114,6 +121,22 @@ test('有人看：每位同事一天算一次，自己看自己的不算', async
   expect(await sprout(amy)).toMatchObject({ total: start + GAINS.look.each + GAINS.used.each, feats: { best: 1 } })
 })
 
+test('分享：加進來的同事真的打開才算，每位只算一次；隔天再開、開更大的權限都不會變多', async () => {
+  expect((await sprout(owner)).feats.shares).toBe(0)
+  await open(owner)
+  expect((await sprout(owner)).feats.shares).toBe(0)
+  await open(ben)
+  expect((await sprout(owner)).feats.shares).toBe(1)
+  await ok('PATCH', `/api/databases/${db}/members/${(await ok('GET', '/api/me', ben)).me.id}`, owner, { access: 'edit' })
+  vi.setSystemTime(Date.now() + 86_400_000)
+  await open(ben)
+  expect((await sprout(owner)).feats.shares).toBe(1)
+  expect((await sprout(ben)).feats.shares).toBe(0)
+  await open(amy)
+  expect(await sprout(owner)).toMatchObject({ feats: { shares: 2 } })
+  await ok('PATCH', `/api/databases/${db}/members/${(await ok('GET', '/api/me', ben)).me.id}`, owner, { access: 'view' })
+})
+
 test('說出有錯的，維護的人處理好才算；自己處理自己的不算', async () => {
   const id = await add(owner, '白板')
   const say = async (who: string) => { await ok('POST', at('/reports'), who, { row: id, note: '名稱不對' }); return (await ok('GET', `/api/databases/${db}/reports`, owner)).find((r: { done: string | null }) => !r.done).id }
@@ -137,10 +160,14 @@ test('換造型：陽光不夠、已經有、任務才有的都不能換；同�
   expect((await buy(now.owned[0]!)).statusCode).toBe(409)
   expect((await buy('hat-crown')).statusCode).toBe(400)
   expect((await buy('沒有的')).statusCode).toBe(404)
+  // 還沒推出的不能先換。
+  expect((await buy('scene-sakura')).json().error).toBe('「櫻花樹下」還沒推出。')
   const wear = (worn: object) => raw('PUT', '/api/sprout/worn', amy, worn)
   expect((await wear({ hat: 'hat-crown' })).statusCode).toBe(400)
   expect((await wear({ face: now.owned[0]! })).statusCode).toBe(400)
   expect((await wear({})).json().worn).toEqual({})
+  expect((await buy('back-galaxy')).statusCode).toBe(400)
+  expect((await wear({ back: 'back-galaxy' })).statusCode).toBe(400)
   // 任務完成就能戴。
   await pool.query(`insert into tabloom.sunshine select id, '2020-02-01', 'used', 5, '{}' from tabloom.users where email = 'amy@example.com'`)
   expect((await wear({ hat: 'hat-crown' })).json().worn).toEqual({ hat: 'hat-crown' })
