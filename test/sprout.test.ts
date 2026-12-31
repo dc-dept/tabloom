@@ -57,7 +57,7 @@ test('每個造型都有圖，任務都有獎品，功能的代號都認得', ()
   for (const set of Object.keys(SETS)) {
     const all = SKINS.filter((k) => k.set === set), prize = SKINS.filter((k) => k.prize === set)
     expect([all.length, prize.length]).toEqual([12, 1])
-    const feats = { tours: 0, tries: 0, weeks: 0, days: 0, best: 0, helps: 0, shares: 0, ideas: 0 }, owned = all.map((k) => k.id)
+    const feats = { tours: 0, tries: 0, weeks: 0, days: 0, best: 0, helps: 0, shares: 0, ideas: 0, teams: 0 }, owned = all.map((k) => k.id)
     expect([has({ owned, feats }, prize[0]!), has({ owned: owned.slice(1), feats }, prize[0]!)]).toEqual([true, false])
   }
   expect(TRIED.filter((t) => !(t in TASKS) && !['confirm', 'search'].includes(t))).toEqual([])
@@ -233,6 +233,12 @@ test('提的意見做好了：同一件只給一次，得到限定造型', async
   expect(has(now, SKINS.find((k) => k.id === 'hat-idea')!)).toBe(true)
   await tabloom.sprouts.wished([id], 'idea:2')
   expect((await ok('GET', '/api/sprout/months', ben)).at(-1).gains.idea).toBe(IDEA * 2)
+})
+
+test('團隊任務完成了：每一位記一次，不給陽光', async () => {
+  const { id } = (await ok('GET', '/api/me', ben)).me
+  await tabloom.sprouts.teamed([id, id], 'team:1'); await tabloom.sprouts.teamed([id], 'team:1')
+  expect(await sprout(ben)).toMatchObject({ total: 0, left: 0, feats: { teams: 1 } })
 })
 
 test('走完一章導覽算一次，重看不會變多，跳過不算', async () => {

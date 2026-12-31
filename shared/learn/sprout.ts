@@ -42,7 +42,7 @@ export const STAGES = [
 export const stageOf = (total: number) => STAGES.findLastIndex((s) => total >= s.from)
 
 /** 從紀錄算出來的，只會增加。 */
-export interface Feats { tours: number; tries: number; weeks: number; days: number; best: number; helps: number; /** 幾位自己加進來的同事真的打開過表格。 */ shares: number; /** 提的意見做好了幾件。 */ ideas: number }
+export interface Feats { tours: number; tries: number; weeks: number; days: number; best: number; helps: number; /** 幾位自己加進來的同事真的打開過表格。 */ shares: number; /** 提的意見做好了幾件。 */ ideas: number; /** 和同事一起完成幾個團隊任務。 */ teams: number }
 export const QUESTS = [
   { id: 'guide', name: '認路', text: '走完 5 章導覽', of: 'tours', goal: 5 },
   { id: 'explore', name: '探險家', text: '用過 8 種不同的功能', of: 'tries', goal: 8 },

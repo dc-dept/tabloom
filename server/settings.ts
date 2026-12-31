@@ -754,7 +754,7 @@ export async function ensureSettings(db: Db) {
       what text
     );
     create index if not exists sunshine_ledger_user on tabloom.sunshine_ledger (user_id, day);
-    create unique index if not exists sunshine_ledger_idea on tabloom.sunshine_ledger (user_id, what) where kind = 'idea';
+    create unique index if not exists sunshine_ledger_once on tabloom.sunshine_ledger (user_id, what) where kind in ('idea', 'team');
     -- 每個人自己訂閱的表或某一筆（row_id 是 null 就是整張表）。只存訂了什麼，改了什麼用本人的權限從 history 現讀，見 watches.ts。
     -- seen_at、mailed_at 之後的才算新的；sent_at 是上次寄信的時間；gone 和 comments 一樣，是那一筆刪除的時間。
     create table if not exists tabloom.watches (

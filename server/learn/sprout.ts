@@ -85,7 +85,11 @@ export class Sprouts {
 
   /** 他們提的做好了：每人得到陽光與限定造型。item 是哪一件，同一件同一人只給一次，重複呼叫沒關係；絨絨獸收起來的人也先記著。 */
   async wished(users: string[], item: string) {
-    for (const user of new Set(users)) await this.#db.query(`insert into tabloom.sunshine_ledger (user_id, day, kind, n, what) values ($1, $2, 'idea', $3, $4) on conflict (user_id, what) where kind = 'idea' do nothing`, [user, this.#day(user), IDEA, item])
+    for (const user of new Set(users)) await this.#db.query(`insert into tabloom.sunshine_ledger (user_id, day, kind, n, what) values ($1, $2, 'idea', $3, $4) on conflict (user_id, what) where kind in ('idea', 'team') do nothing`, [user, this.#day(user), IDEA, item])
+  }
+  /** 團隊任務完成了：一起完成的每一位都記一次，造型看完成幾個（feats.teams），不給陽光，也不記誰做了幾筆。同一個任務不會重複記。 */
+  async teamed(users: string[], mission: string) {
+    for (const user of new Set(users)) await this.#db.query(`insert into tabloom.sunshine_ledger (user_id, day, kind, n, what) values ($1, $2, 'team', 0, $3) on conflict (user_id, what) where kind in ('idea', 'team') do nothing`, [user, this.#day(user), mission])
   }
 
   toured(user: string, chapter: string) { this.#later(() => this.#add(user, 'tour', chapter, ONCE)) }
@@ -128,17 +132,18 @@ export class Sprouts {
          from tabloom.sunshine where user_id = $1 group by kind`, [user, today, full])
     const { rows: [saved] } = await db.query<{ off: boolean; owned: string[]; spent: number; worn: Worn }>('select off, owned, spent, worn from tabloom.sprouts where user_id = $1', [user])
     // 有來的日子；上次來那天到現在，一天最多幾位看過。
-    const { rows: [came] } = await db.query<{ days: number; now: boolean; seen: number | null; got: number; ideas: number; thanked: number }>(
+    const { rows: [came] } = await db.query<{ days: number; now: boolean; seen: number | null; got: number; ideas: number; teams: number; thanked: number }>(
       `with days as (select distinct day from tabloom.sunshine where user_id = $1 and kind in ('care', 'look') and day <> '${ONCE}')
        select count(*)::int as days, coalesce(bool_or(day = $2), false) as now,
          (select max(n)::int from tabloom.sunshine where user_id = $1 and kind = 'used' and day >= (select max(day) from days where day < $2)) as seen,
          (select coalesce(sum(n), 0)::int from tabloom.sunshine_ledger where user_id = $1 and kind = 'thanked') as got,
          (select count(*)::int from tabloom.sunshine_ledger where user_id = $1 and kind = 'idea') as ideas,
+         (select count(*)::int from tabloom.sunshine_ledger where user_id = $1 and kind = 'team') as teams,
          (select count(*)::int from tabloom.sunshine_ledger where user_id = $1 and kind = 'thanked' and day >= coalesce((select max(day) from days where day < $2), '2000-01-01')) as thanked from days`, [user, today])
-    const { days: visits, now, seen, got, ideas, thanked } = came!
+    const { days: visits, now, seen, got, ideas, teams, thanked } = came!
     const of = (kind: Gain) => rows.find((r) => r.kind === kind)
     const gained = rows.reduce((all, r) => all + worth(r.kind, r.today), 0) + (now ? visited(visits) - visited(visits - 1) : 0)
-    const feats: Feats = { tours: of('tour')?.n ?? 0, tries: of('try')?.n ?? 0, weeks: of('care')?.weeks ?? 0, days: of('care')?.days ?? 0, best: of('used')?.best ?? 0, helps: of('help')?.n ?? 0, shares: of('share')?.n ?? 0, ideas }
+    const feats: Feats = { tours: of('tour')?.n ?? 0, tries: of('try')?.n ?? 0, weeks: of('care')?.weeks ?? 0, days: of('care')?.days ?? 0, best: of('used')?.best ?? 0, helps: of('help')?.n ?? 0, shares: of('share')?.n ?? 0, ideas, teams }
     const total = rows.reduce((all, r) => all + (r.kind === 'used' ? (r.n - r.over) * GAINS.used.each + r.over : r.n * GAINS[r.kind].each), 0) + visited(visits) + ideas * IDEA
     return { off: saved?.off ?? false, total, left: total + got - (saved?.spent ?? 0), today: gained, visits, thanked, seen: seen === null ? null : STEPS.findLast((k) => k <= seen) ?? 0, owned: saved?.owned ?? [], worn: saved?.worn ?? {}, feats }
   }
