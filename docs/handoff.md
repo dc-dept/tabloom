@@ -283,6 +283,7 @@
 - 畫面出錯由 `web/src/Boundary.tsx` 接住，左邊的選單要留著；新增整頁的畫面時放在 `App.tsx` 的 `<Boundary>` 裡。
 - 同事改的內容由 `server/fresh.ts` 與 `web/src/fresh.ts` 帶出來：正在看的表每 1.5 秒問一次記號有沒有變（左邊的提醒 10 秒，報告 5 秒；伺服器回得慢或 5 分鐘沒操作就放慢），伺服器每 3 秒最多查一次資料庫，大家共用。正在操作時不移動位置，只換內容並請他自己按更新。新增會改資料的 API 時，網址不是 `rows`、`changes`、`paste`、`import` 結尾的，要在 `app.ts` 的 `onSend` 加上，否則最多晚十幾秒才看得到。
 - 同事正在哪一格（`server/presence.ts`、`web/src/together.ts`、`Peers.tsx`）：和上面同一個請求（`POST /fresh`），順便說自己在哪、問別人在哪，所以不需要長連線，前面有哪一種代理伺服器都能用。只留在伺服器的記憶體裡，25 秒沒消息就當作離開；要同時跑好幾份伺服器時得換地方存。只說給看得到那一格的人：欄位看讀的人的結構（`fresh.ts` 的 `sights`，留 60 秒），資料列用他自己的帳號問資料庫，否則只說他也在看這張表。新增會改變誰看得到什麼的 API 時，網址要符合 `app.ts` 的 `SIGHT`，否則最多晚 60 秒才算數。只能看的人不說自己在哪一格。同一格一起打字不做。100 人、10 萬筆時 95% 的操作在 0.14 秒內（`load/run.ts`）。
+- 放在子路徑（`server/site.ts`）：給別人的網址、轉址與 cookie 的路徑一律用 `siteOf`、`within` 產生，畫面用 `HOME`，不要自己拼 `location.origin` 或 `new URL('/…', url)`。路由本身不含路徑，由前面的反向代理拿掉。chart 用 `path` 與 `ingress.enabled`。
 - 試用站放在 Kubernetes（`deploy/chart/`，說明在 [README](../deploy/chart/README.md)）：Helm chart，在本機的 k3s 測過安裝、公司帳號登入的轉址、測試區重建、更新與壞版本；還沒部署到公司的叢集，等使用者提供公司的範本，部署前先問。公司的值只放內部 repo。`server/config.ts` 新增必要的環境變數時，chart 也要加；選用的由 `extraEnv` 帶入。`deploy/init-db.sh` 在 chart 裡有一份一樣的，要一起改，自動檢查會比對。
 - 每次備份後 `deploy/tabloom` 把結果寫到 VM 的 `state/host.json`，`server/host.ts` 讀它與磁碟剩多少，有問題時管理員在畫面上看到提醒（`HostNotice.tsx`）。空間不夠時不備份，免得塞滿資料庫的磁碟。
 - 還原（`deploy/tabloom` 的 `restore`）會清空 `tabloom.sessions`，備份當時的登入不能再用；別的還原方式也要這樣做。
