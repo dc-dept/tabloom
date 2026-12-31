@@ -1145,12 +1145,20 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
   const CLOCK = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+/g
   const found: string[] = []
   const worked = new Set<string>()
-  // 每次都當作過了好幾個小時，次數與筆數的上限才不會擋住要試的。
+  // 每次都當作過了好幾個小時，上一次等確認的也拿掉，次數與件數的上限才不會擋住要試的。
   const ask = async (what: string, method: Method, path: string, payload: object | undefined, said: string[]) => {
-    await pool.query(`update tabloom.key_changes set at = at - interval '2 hours'`)
+    await pool.query(`with gone as (delete from tabloom.key_changes where state = 'waiting') update tabloom.key_changes set at = at - interval '2 hours' where state <> 'waiting'`)
     const res = await app.inject({ method, url: encodeURI(path), payload, headers: { host: 'localhost:3000', authorization: `Bearer ${token}` } })
     if (res.statusCode === 200 && !res.body.includes('"isError":true')) worked.add(what)
     const rest = said.toSorted((a, b) => b.length - a.length).reduce((t, w) => t.replaceAll(w, ''), res.body.replace(CLOCK, ''))
+    // 送得出去的，本人同意後也只會改到他自己改得到的，說明也不透露。
+    const { rows: [waits] } = await pool.query(`select id::text from tabloom.key_changes where state = 'waiting'`)
+    if (waits) {
+      const done = await send('POST', url('ai-changes', waits.id, 'accept'), {}, cookie[who])
+      // 「密客」「密P5」是他自己剛寫的，復原時會還給他；「密外送」是他觸發的自動化，在畫面上自己改也會說。
+      const left = [...said, '密客', '密P5', '密外送'].toSorted((a, b) => b.length - a.length).reduce((t, w) => t.replaceAll(w, ''), done.text.replace(CLOCK, ''))
+      if (done.status >= 500 || secret.test(left)) found.push(`${what} 同意 ${JSON.stringify(payload)} → ${done.status} ${left.slice(0, 300)}`)
+    }
     if (res.statusCode >= 500 || res.statusCode === 429 || secret.test(rest) || rest.includes('伺服器發生錯誤')) found.push(`${what} ${path} ${JSON.stringify(payload)} → ${res.statusCode} ${rest.slice(0, 300)}`)
   }
   const now = Date.now

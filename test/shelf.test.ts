@@ -106,7 +106,7 @@ test('等著同意的修改與 AI 送來的修改，封存之後都不寫入；�
   await ok('POST', at('tables', T, 'changes'), { update: [{ id, values: { 數量: '9' } }] }, 'editor')
   await ok('POST', at('tables', T, 'changes'), { remove: [id] }, 'editor')
   await ok('POST', at('tables', T, 'rows'), { values: { 名稱: '待加' } }, 'editor')
-  const { token } = await ok('POST', at('my-keys'), { name: '助理', tables: [T], write: true, create: false, days: 90, confirm: true }), key = { authorization: `Bearer ${token}` }, api = `/api/v1/tables/${encodeURIComponent(T)}/rows`
+  const { token } = await ok('POST', at('my-keys'), { name: '助理', tables: [T], write: true, create: false, days: 90 }), key = { authorization: `Bearer ${token}` }, api = `/api/v1/tables/${encodeURIComponent(T)}/rows`
   await ok('POST', api, { rows: [{ values: [{ field: '名稱', value: 'AI 加的' }] }] }, '', key)
   const { waiting: [change] } = await ok('GET', at('ai-changes'))
   const { list: asked } = await ok<{ list: { id: string; version: string }[] }>('GET', at('proposals'))

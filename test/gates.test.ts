@@ -276,7 +276,9 @@ test('看不到全部的人不能同意', async () => {
 test('個人金鑰送來的一樣要同意', async () => {
   const { token } = await ok('amy', 'POST', url('my-keys'), { name: '我的 AI', tables: [T], write: true, create: false, days: 30 })
   const res = await send('', 'PATCH', `/api/v1/tables/${encodeURIComponent(T)}/rows`, { rows: [{ id: first, values: [{ field: '版本', value: 'ai' }, { field: '備註', value: 'AI 改的' }] }] }, { authorization: `Bearer ${token}` })
-  expect(res.body.message).toContain('負責人同意')
+  expect(res.body.state).toBe('waiting')
+  const { waiting: [mine] } = await ok('amy', 'GET', url('ai-changes'))
+  await ok('amy', 'POST', url('ai-changes', mine.id, 'accept'), {})
   expect((await now())[0]).toMatchObject({ 版本: 'b1', 備註: 'AI 改的' })
   expect(await waiting('boss')).toMatchObject([{ by: 'gate_amy@example.com', edits: [{ field: '版本', after: 'ai' }] }])
 })
