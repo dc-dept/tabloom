@@ -1,0 +1,39 @@
+import type { AccessEvent, AccessTodo, Review, ReviewAnswer, Whom } from '../account/org.ts'
+import type { Access, AccessRequest, Awaiting, CellValue, Decided, GateConfig, GateSetup, Members, MyRequest, RowLimit, Shared, StaleDraft, TableStage } from '../types.ts'
+
+export type Terms = { access: Access; hidden?: string[]; until?: string | null }
+
+export interface AccessApi {
+  'GET /databases/:db/tables/:table/gate': { gives: GateSetup }
+  'PUT /databases/:db/tables/:table/gate': { sends: GateConfig }
+  'GET /databases/:db/proposals': { gives: { list: Awaiting[]; more: boolean } }
+  'DELETE /databases/:db/proposals/:id': {}
+  'POST /databases/:db/proposals/decide': { sends: { items: { id: string; version: string; seen?: Record<string, CellValue> }[]; ok: boolean; reason?: string }; gives: Decided }
+  'GET /databases/:db/members': { gives: Members }
+  'POST /databases/:db/members': { sends: { email: string } & Partial<Terms>; gives: Shared }
+  'PATCH /databases/:db/members/:user': { sends: Omit<Terms, 'hidden'>; gives: Shared }
+  'DELETE /databases/:db/members/:user': { gives: { leftover: string[] } }
+  'POST /databases/:db/members/:user/follow': { gives: { leftover: string[] } }
+  'POST /databases/:db/groups': { sends: { group: string; access: 'view' | 'edit'; hidden?: string[] }; gives: Omit<Shared, 'token'> }
+  'PATCH /databases/:db/groups/:id': { sends: { access: 'view' | 'edit' }; gives: { unshared: string[] } }
+  'DELETE /databases/:db/groups/:id': { gives: { leftover: string[] } }
+  'GET /databases/:db/requests/mine': { gives: MyRequest }
+  'POST /databases/:db/requests': { sends: { access: 'view' | 'edit'; note: string } }
+  'DELETE /databases/:db/requests/mine': {}
+  'GET /databases/:db/requests': { gives: AccessRequest[] }
+  'POST /databases/:db/requests/:id/approve': { sends: { access: 'view' | 'edit'; hidden?: string[]; open?: string[]; until?: string | null }; gives: Shared }
+  'POST /databases/:db/requests/:id/refuse': { sends: { reply: string } }
+  'PUT /databases/:db/owner': { sends: { user: string }; gives: { kept: boolean; leftover: string[] } }
+  'POST /databases/:db/owner/take': { gives: { leftover: string[] } }
+  'POST /databases/:db/members/:user/limits/:table/preview': { sends: RowLimit; gives: { total: number; visible: number } }
+  'PUT /databases/:db/members/:user/limits/:table': { sends: RowLimit }
+  'GET /access/whom': { gives: Whom }
+  'GET /access/todo': { gives: AccessTodo }
+  'GET /databases/:db/review': { gives: Review }
+  'POST /databases/:db/review': { sends: ReviewAnswer; gives: { leftover: string[] } }
+  'GET /databases/:db/access-events': { asks: { person?: string; before?: string }; gives: AccessEvent[] }
+  'GET /databases/:db/tables/:table/stage': { gives: TableStage }
+  'PUT /databases/:db/tables/:table/stage': { sends: { draft: boolean; guests?: string[]; /** 一起變成正式的。 */ also?: string[]; /** 看過會影響誰，仍然要改回草稿。 */ agreed?: boolean } }
+  'GET /databases/:db/drafts': { gives: StaleDraft[] }
+  'POST /databases/:db/tables/:table/stage/wait': {}
+}

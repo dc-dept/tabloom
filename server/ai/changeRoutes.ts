@@ -1,5 +1,5 @@
 // AI 要改的內容：先列出來，本人確認之後才寫入。
-import type { CellValue, Me, AiNews } from '../../shared/types.ts'
+import type { Me, AiNews } from '../../shared/types.ts'
 import { preview, unusedLines, tableNames, writeItems, type Item } from './assistant.ts'
 import { applyChange } from '../row/changes.ts'
 import { isPgError, UserError } from '../errors.ts'
@@ -7,7 +7,7 @@ import type { Entry } from '../row/history.ts'
 import * as rows from '../row/rows.ts'
 import { explainViolation } from '../table/rules.ts'
 import { checkRefs } from '../access/seen.ts'
-import { type Params, object, type KeyRequest, accountParams, list, values, name } from '../formats.ts'
+import { object, accountParams, list, values, name } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
 export const changeRoutes = ({ pool, memberKeys, app, databases, CONFLICTS, history, trash, writeLogged, load, owner, checkRemoval, guard, follow }: Context) => {
@@ -26,7 +26,7 @@ export const changeRoutes = ({ pool, memberKeys, app, databases, CONFLICTS, hist
     if (change.table === null) throw new UserError('這張表已經刪除，或你看不到它了。', 404)
     return { target, cat, access, change, table: cat.table(change.table), payload }
   }
-  app.get<Params & { Querystring: { after?: string } }>('/api/databases/:db/ai-changes', { schema: { querystring: object({ after: { type: 'string', pattern: '^\\d{1,18}$' } }) } }, async (req): Promise<AiNews> => {
+  app.get('/api/databases/:db/ai-changes', { schema: { querystring: object({ after: { type: 'string', pattern: '^\\d{1,18}$' } }) } }, async (req): Promise<AiNews> => {
     await databases.connect(req.params.db, req.me!.id)
     const { active, waiting, latest, advised } = await memberKeys.pulse(owner(req))
     const after = BigInt(req.query.after ?? latest)
@@ -36,7 +36,7 @@ export const changeRoutes = ({ pool, memberKeys, app, databases, CONFLICTS, hist
     const all = (await memberKeys.changes(owner(req), await tableNames(target, cat))).map(({ payload: _, ...c }) => c).filter((c) => c.table)
     return { active, latest, advised, waiting: all.filter((c) => c.state === 'waiting'), fresh: all.filter((c) => c.state === 'done' && !c.confirmed && BigInt(c.id) > after && BigInt(c.id) <= BigInt(latest)) }
   })
-  app.get<KeyRequest>('/api/databases/:db/ai-changes/:id', accountParams, async (req) => {
+  app.get('/api/databases/:db/ai-changes/:id', accountParams, async (req) => {
     const { target, cat, change, table, payload } = await proposal(req)
     if (change.state !== 'waiting' || !payload || !('items' in payload)) throw new UserError('這次的修改已經處理過了。', 409)
     const shown = await preview(target, cat, table, payload.items, change)
@@ -45,7 +45,7 @@ export const changeRoutes = ({ pool, memberKeys, app, databases, CONFLICTS, hist
     return { ...shown, missed: unusedLines(payload.letter, sources) }
   })
   // 都用送來時的順序：skip 是本人還沒同意的，留著下次決定；edit 是他當場改的內容。
-  app.post<KeyRequest & { Body: { skip?: number[]; edit?: { row: number; values: Record<string, CellValue> }[] } | null }>('/api/databases/:db/ai-changes/:id/accept', { schema: { ...accountParams.schema, body: { ...object({ skip: list({ type: 'integer', minimum: 0 }, 1000), edit: list(object({ row: { type: 'integer', minimum: 0 }, values }, ['row', 'values']), 1000) }), type: ['object', 'null'] } } }, async (req) => {
+  app.post('/api/databases/:db/ai-changes/:id/accept', { schema: { ...accountParams.schema, body: { ...object({ skip: list({ type: 'integer', minimum: 0 }, 1000), edit: list(object({ row: { type: 'integer', minimum: 0 }, values }, ['row', 'values']), 1000) }), type: ['object', 'null'] } } }, async (req) => {
     const { cat, target, change, table, payload } = await proposal(req)
     rows.checkOpen(table)
     if (!payload || !('items' in payload)) throw new UserError('這次的修改已經處理過了。', 409)
@@ -67,7 +67,7 @@ export const changeRoutes = ({ pool, memberKeys, app, databases, CONFLICTS, hist
     }
   })
   /** AI 認錯筆時，本人換成對的那一筆；要改的內容不變，改之前的內容換成那一筆現在的。 */
-  app.post<KeyRequest & { Body: { row: number; to: string } }>('/api/databases/:db/ai-changes/:id/retarget', { schema: { ...accountParams.schema, body: object({ row: { type: 'integer', minimum: 0 }, to: name }, ['row', 'to']) } }, async (req) => {
+  app.post('/api/databases/:db/ai-changes/:id/retarget', { schema: { ...accountParams.schema, body: object({ row: { type: 'integer', minimum: 0 }, to: name }, ['row', 'to']) } }, async (req) => {
     const { cat, target, change, table, payload } = await proposal(req)
     rows.checkOpen(table)
     const { row, to } = req.body, items = payload && 'items' in payload ? payload.items : [], item = items[row]
@@ -79,12 +79,12 @@ export const changeRoutes = ({ pool, memberKeys, app, databases, CONFLICTS, hist
     await memberKeys.revise(owner(req), change.id, items.with(row, { ...rest, id: to, expect: Object.fromEntries(Object.keys(item.values).map((n) => [n, now.values[n] ?? null])) }), payload!)
     return {}
   })
-  app.post<KeyRequest>('/api/databases/:db/ai-changes/:id/refuse', accountParams, async (req) => {
+  app.post('/api/databases/:db/ai-changes/:id/refuse', accountParams, async (req) => {
     await load(req)
     await memberKeys.move(owner(req), req.params.id, 'waiting', 'refused')
     return {}
   })
-  app.post<KeyRequest>('/api/databases/:db/ai-changes/:id/undo', accountParams, async (req) => {
+  app.post('/api/databases/:db/ai-changes/:id/undo', accountParams, async (req) => {
     const { target, cat, access, change, table, payload } = await proposal(req)
     rows.checkOpen(table)
     if (!payload || !('undo' in payload)) throw new UserError('這次的修改不能一次復原。', 409)

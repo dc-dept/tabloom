@@ -1,3 +1,4 @@
+import type { Server } from './formats.ts'
 // 啟動時建立的東西：每個功能的物件、定時的工作與 Fastify。
 import { versionIn } from '../shared/platform/version.ts'
 import { existsSync, readFileSync } from 'node:fs'
@@ -281,7 +282,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
 
   return {
     platform, auth, memberKeys, registrar, databases, idle, programs, metaOf, CONFLICTS, explainError, history, trash, fresh, tryHeld, projections, prefs,
-    suspects, advice, missing, reports, app, open, pool, url, COOKIE, secure, oidc, sprouts, adminOnly, sessionToken, readCookie, site, remember, ordering,
+    suspects, advice, missing, reports, app: app as unknown as Server, /** 給外部程式用的 API，不在 shared/api.ts。 */ outside: app, open, pool, url, COOKIE, secure, oidc, sprouts, adminOnly, sessionToken, readCookie, site, remember, ordering,
     voice, wishes, assistant, backup, restart, staff, handoff, groups, org, reviews, usage, hostFile, version, feedback, playground, playgroundDaily,
     provisioner, orders, requests, automations, hooks, plans, comments, proposals, pictures, files, presence, watches, openAs, ai, deliveries, teams, pins,
     publicHost, dist, purgeTables, purgePractice, remindStale, logger,

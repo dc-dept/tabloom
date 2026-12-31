@@ -1,3 +1,5 @@
+import type { Wanted } from '../../shared/row/api.ts'
+export type { Wanted }
 import { isBorrowed, type CellValue, type Field, type Row, type Table } from '../../shared/types.ts'
 import { filesOf } from '../../shared/row/files.ts'
 import { refHash } from '../../shared/row/pictures.ts'
@@ -6,9 +8,6 @@ import { quote, type Db } from '../db.ts'
 import { isPgError, UserError } from '../errors.ts'
 import type { RowHistory } from '../row/history.ts'
 import { getRows, valueExpr } from '../row/rows.ts'
-
-/** 要打開的圖片或檔案，和畫面上是在哪一筆看到的；沒有說在哪一筆也可以，只是要找比較久。 */
-export interface Wanted { hash: string; table?: string; row?: string; /** 從修改紀錄打開的舊內容。 */ past?: boolean; /** 在哪一件等同意的修改裡看到的（proposals.ts 的 showing）。 */ asked?: string }
 
 const hashesIn = (v: CellValue | undefined) => { const one = refHash(v); return one ? [one] : filesOf(v).map((f) => f.hash) }
 

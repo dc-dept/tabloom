@@ -1,16 +1,15 @@
 // 開放給每個人填的表單。
-import type { CellValue } from '../../shared/types.ts'
 import { Catalog } from '../table/catalog.ts'
 import { transaction } from '../db.ts'
 import { UserError } from '../errors.ts'
 import { agree, checkAnswers, checkOptions, onlyAgreed, hideReason, NO_FORM, openForm, openQuestions, SendLimit, sheetOf } from './forms.ts'
 import * as rows from '../row/rows.ts'
-import { type ViewParams, viewParams, object, name, values, type DatabaseParams } from '../formats.ts'
+import { viewParams, object, name, values, type DatabaseParams } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
 export const formRoutes = ({ pool, app, databases, metaOf, idle, tryHeld, history, fresh, registrar, load, viewMeta, propose, owner, automate }: Context) => {
   /** 沒受邀的人也能填，所以只有管理者能開放。 */
-  app.put<{ Params: ViewParams; Body: { anyone: boolean } }>('/api/databases/:db/views/:id/anyone',
+  app.put('/api/databases/:db/views/:id/anyone',
     { schema: { params: viewParams, body: object({ anyone: { type: 'boolean' } }, ['anyone']) } }, async (req) => {
       await databases.requireOwner(req.params.db, req.me!.id)
       const { target } = await load(req)
@@ -44,12 +43,12 @@ export const formRoutes = ({ pool, app, databases, metaOf, idle, tryHeld, histor
   const sendLimit = new SendLimit()
   /** 連結少貼或多貼了幾個字，也說打不開，不說格式不對。 */
   const anyLink = object({ db: name, id: name }, ['db', 'id'])
-  app.get<{ Params: ViewParams }>('/api/databases/:db/forms/:id', { schema: { params: anyLink } }, async (req) => {
+  app.get('/api/databases/:db/forms/:id', { schema: { params: anyLink } }, async (req) => {
     const { view, asked, table } = await guestForm(req.params)
     idle.opened(req.params.db, table.name, req.me!.id)
     return sheetOf(view.name, view.config, asked)
   })
-  app.post<{ Params: ViewParams; Body: { values: Record<string, CellValue> } }>('/api/databases/:db/forms/:id',
+  app.post('/api/databases/:db/forms/:id',
     { bodyLimit: 200 * 1024, schema: { params: anyLink, body: object({ values }, ['values']) } }, async (req) => {
       const { view, manager, cat, table, asked } = await guestForm(req.params)
       const answers = checkAnswers(asked, view.config, req.body.values)

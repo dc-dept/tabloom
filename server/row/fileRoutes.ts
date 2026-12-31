@@ -8,7 +8,7 @@ import type { Db } from '../db.ts'
 import { UserError } from '../errors.ts'
 import * as rows from './rows.ts'
 import { seen, type Wanted } from '../access/seen.ts'
-import { type Params, object, type DbRequest, type DatabaseParams, list, name, str, id, type TableParams, ids } from '../formats.ts'
+import { object, type DbRequest, type DatabaseParams, list, name, str, id, ids } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
 export const fileRoutes = ({ app, pictures, proposals, history, files, load, canCreate, owner, STALLED }: Context) => {
@@ -17,7 +17,7 @@ export const fileRoutes = ({ app, pictures, proposals, history, files, load, can
     const { target, cat, access } = await load(req)
     if (!cat.tables.some((t) => t.can.insert || t.can.update || t.can.alter) && !await canCreate(target, cat, access)) throw new UserError(`你只能看，不能上傳${what}。`, 403)
   }
-  app.post<Params & { Body: { data: string; thumb?: string } }>('/api/databases/:db/images',
+  app.post('/api/databases/:db/images',
     { bodyLimit: 4 * 1024 * 1024, schema: { body: object({ data: { type: 'string', maxLength: 4 * 1024 * 1024 }, thumb: { type: 'string', maxLength: 400 * 1024 } }, ['data']) } },
     async (req) => {
       await canUpload(req, '圖片')
@@ -32,7 +32,7 @@ export const fileRoutes = ({ app, pictures, proposals, history, files, load, can
     return new Set([...asked, ...await seen(target, cat, history, (req.params as DatabaseParams).db, wanted.filter((w) => !asked.has(w.hash)))])
   }
   /** 一頁有很多張小圖，所以一次問好幾張；用 POST，瀏覽器不會存下來，權限收回後就打不開。 */
-  app.post<Params & { Body: { small: boolean; images: Wanted[] } }>('/api/databases/:db/images/read',
+  app.post('/api/databases/:db/images/read',
     { schema: { body: object({ small: { type: 'boolean' }, images: list(object({ hash, table: name, row: str, past: { type: 'boolean' }, asked: id }, ['hash']), MAX_READ) }, ['small', 'images']) } },
     async (req) => {
       const { target, cat } = await load(req), { small, images } = req.body
@@ -43,14 +43,14 @@ export const fileRoutes = ({ app, pictures, proposals, history, files, load, can
     })
 
   const LONGEST = Math.ceil(MAX_FILE / 3) * 4
-  app.post<Params & { Body: { data: string } }>('/api/databases/:db/files',
+  app.post('/api/databases/:db/files',
     { bodyLimit: LONGEST + 1024, schema: { body: object({ data: { type: 'string', maxLength: LONGEST } }, ['data']) } },
     async (req) => {
       await canUpload(req, '檔案')
       return { hash: await files.save(req.params.db, req.me!.id, req.body.data) }
     })
 
-  app.get<{ Params: DatabaseParams & { hash: string }; Querystring: { table?: string; row?: string; past?: string; asked?: string } }>('/api/databases/:db/files/:hash',
+  app.get('/api/databases/:db/files/:hash',
     { schema: { params: object({ db: id, hash }, ['db', 'hash']), querystring: object({ table: name, row: str, past: { type: 'string', enum: ['1'] }, asked: id }) } },
     async (req, reply) => {
       const { target, cat } = await load(req), { db, hash } = req.params, { past, ...at } = req.query
@@ -69,7 +69,7 @@ export const fileRoutes = ({ app, pictures, proposals, history, files, load, can
     })
 
   /** 刪除之前先看有哪些資料連著，才決定要不要一起刪。 */
-  app.post<{ Params: TableParams; Body: { ids: string[] } }>('/api/databases/:db/tables/:table/attached/read', { schema: { body: object({ ids }, ['ids']) } }, async (req): Promise<Attached[]> => {
+  app.post('/api/databases/:db/tables/:table/attached/read', { schema: { body: object({ ids }, ['ids']) } }, async (req): Promise<Attached[]> => {
     const { target, cat } = await load(req)
     return rows.attachedTo(target, cat, cat.table(req.params.table), req.body.ids, MAX_CHANGES)
   })

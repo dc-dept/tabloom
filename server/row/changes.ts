@@ -1,3 +1,5 @@
+import type { PasteRequest } from '../../shared/row/api.ts'
+export type { PasteRequest }
 import type pg from 'pg'
 import { unescapeFormula } from '../../shared/import/csv.ts'
 import { groupBy } from '../../shared/table/spread.ts'
@@ -241,17 +243,6 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
   for (const a of also) if (a.restore.length) await trash.forget(a.restore, owner)
   if (came.length) await trash.forget(came.map((a) => a.trash), owner)
   return result
-}
-
-export interface PasteRequest {
-  fields: string[]
-  /** 要覆蓋的資料；rows 比較多時，多出來的新增在後面。 */
-  ids: string[]
-  rows: string[][]
-  /** 比對過才貼上時，每一筆當時的內容。有給的話，空白的格子不會清掉原本的內容，後來被別人改過的也會跳過。 */
-  expect?: Record<string, CellValue>[]
-  /** 連結的欄位裡對方還沒有的名稱，一起加進去。 */
-  addNames?: boolean
 }
 
 /** 貼上試算表的內容。不符合欄位類型的格子保留原樣，並回報給使用者。 */

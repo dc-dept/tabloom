@@ -1,27 +1,27 @@
 // 欄位、公式、帶出與統計。
-import { CONVERTIBLE, isBorrowed, type EditableKind, type Formula, type Me, type Rollup, type Table } from '../../shared/types.ts'
+import { CONVERTIBLE, isBorrowed, type Me, type Table } from '../../shared/types.ts'
 import { findUses, impactOf, peopleFor, readersOf } from './impact.ts'
-import { about, MAX_PLAN_NOTE, type Impact, type NewPlan } from '../../shared/table/impact.ts'
+import { about, MAX_PLAN_NOTE, type Impact } from '../../shared/table/impact.ts'
 import { Catalog } from './catalog.ts'
 import { UserError } from '../errors.ts'
 import { previewFormula, saveFormula } from './formulas.ts'
 import * as schemaOps from './schema.ts'
 import { checkColumn, keepColumn } from '../access/seen.ts'
-import { type TableParams, newField, formula, zoned, object, name, type FieldParams, kind, list, rollup } from '../formats.ts'
+import { newField, formula, zoned, object, name, type FieldParams, kind, list, rollup } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
 export const fieldRoutes = ({ pool, app, history, projections, databases, metaOf, plans, alter, own, load, useTimeZone, mentionsUnseen, UNSEEN }: Context) => {
-  app.post<{ Params: TableParams; Body: schemaOps.NewField }>('/api/databases/:db/tables/:table/fields',
+  app.post('/api/databases/:db/tables/:table/fields',
     { schema: { body: newField } },
     (req) => alter(req, (mine) => { own(req, mine); if (req.body.linkTable !== undefined) mine.table(req.body.linkTable) }, async (tx, cat) => ({ name: await schemaOps.addField(tx, cat, cat.table(req.params.table), req.body) })))
-  app.post<{ Params: TableParams; Body: Formula }>('/api/databases/:db/tables/:table/formulas/preview', { schema: { body: formula } }, async (req) => {
+  app.post('/api/databases/:db/tables/:table/formulas/preview', { schema: { body: formula } }, async (req) => {
     zoned(req.body)
     const { target, cat } = await load(req)
     return previewFormula(target, cat, cat.table(req.params.table), req.body)
   })
 
   // was 是要修改的欄位；沒有就新增。
-  app.put<{ Params: TableParams; Body: { name: string; was?: string; formula: Formula } }>('/api/databases/:db/tables/:table/formulas',
+  app.put('/api/databases/:db/tables/:table/formulas',
     { schema: { body: object({ name, was: name, formula }, ['name', 'formula']) } },
     (req) => alter(req, (mine) => { const table = own(req, mine); if (req.body.was !== undefined) mine.field(table, req.body.was) }, async (tx, cat) => {
       const table = cat.table(req.params.table)
@@ -30,7 +30,7 @@ export const fieldRoutes = ({ pool, app, history, projections, databases, metaOf
       return { name: await saveFormula(tx, cat, table, was === undefined ? null : cat.field(table, was), req.body.name, req.body.formula) }
     }))
 
-  app.get<{ Params: FieldParams; Querystring: { to: EditableKind } }>('/api/databases/:db/tables/:table/fields/:field/conversion',
+  app.get('/api/databases/:db/tables/:table/fields/:field/conversion',
     { schema: { querystring: object({ to: kind }, ['to']) } },
     async (req) => {
       const { target, cat } = await load(req)
@@ -38,7 +38,7 @@ export const fieldRoutes = ({ pool, app, history, projections, databases, metaOf
       return schemaOps.previewConversion(target, cat, table, cat.field(table, req.params.field), req.query.to)
     })
 
-  app.patch<{ Params: FieldParams; Body: schemaOps.FieldChange & { timeZone?: string } }>('/api/databases/:db/tables/:table/fields/:field',
+  app.patch('/api/databases/:db/tables/:table/fields/:field',
     { schema: { body: object({ name, kind, options: list(object({ name, was: name }, ['name']), 200), acceptLoss: { type: 'integer', minimum: 0 }, keepOriginal: { type: 'boolean' }, timeZone: name }) } },
     async (req) => {
       const { target, cat: mine } = await load(req), at = own(req, mine), was = mine.field(at, req.params.field), { kind } = req.body
@@ -61,7 +61,7 @@ export const fieldRoutes = ({ pool, app, history, projections, databases, metaOf
       return done
     })
 
-  app.put<{ Params: FieldParams; Body: { fields: string[] } }>('/api/databases/:db/tables/:table/fields/:field/lookups', { schema: { body: object({ fields: list(name, 50) }, ['fields']) } },
+  app.put('/api/databases/:db/tables/:table/fields/:field/lookups', { schema: { body: object({ fields: list(name, 50) }, ['fields']) } },
     (req) => alter(req, (mine) => {
       const { linkTable } = mine.field(own(req, mine), req.params.field)
       for (const f of req.body.fields) mine.field(mine.table(linkTable ?? ''), f)
@@ -70,7 +70,7 @@ export const fieldRoutes = ({ pool, app, history, projections, databases, metaOf
       await schemaOps.setLookups(cat, table, cat.field(table, req.params.field), req.body.fields)
       return {}
     }))
-  app.put<{ Params: TableParams; Body: { name: string; was?: string; rollup: Rollup } }>('/api/databases/:db/tables/:table/rollups',
+  app.put('/api/databases/:db/tables/:table/rollups',
     { schema: { body: object({ name, was: name, rollup }, ['name', 'rollup']) } },
     (req) => alter(req, (mine) => {
       const { table: from, link, total, during, only } = req.body.rollup
@@ -98,14 +98,14 @@ export const fieldRoutes = ({ pool, app, history, projections, databases, metaOf
   const hiddenUse = (mine: Catalog, cat: Catalog, table: Table, field: Table['fields'][number]) =>
     [...schemaOps.lookupsOf(cat, table, field).map((l) => l.table.name), ...schemaOps.rollupsOf(cat, table, field).map((r) => r.table)].some((name) => !mine.tables.some((t) => t.name === name))
 
-  app.get<{ Params: FieldParams }>('/api/databases/:db/tables/:table/fields/:field/impact', async (req): Promise<Impact> => {
+  app.get('/api/databases/:db/tables/:table/fields/:field/impact', async (req): Promise<Impact> => {
     const { db, table, field } = req.params, { found, owner, managerId, people } = await usedBy(req)
     const readers = readersOf(await databases.keys(db, managerId), (await databases.accounts(db, managerId)).accounts, table, field)
     // 開了哪些金鑰與帳號，只有管理者看得到。
     const plan = await plans.of(db, table, field)
     return owner ? impactOf(found, readers, people, plan) : impactOf({ ...found, unseen: { ...found.unseen, other: found.unseen.other + readers.length } }, [], people, plan)
   })
-  app.post<{ Params: FieldParams; Body: NewPlan }>('/api/databases/:db/tables/:table/fields/:field/plan',
+  app.post('/api/databases/:db/tables/:table/fields/:field/plan',
     { schema: { body: object({ action: { type: 'string', enum: ['delete', 'rename', 'kind'] }, to: name, on: { type: 'string', format: 'date' }, note: { type: 'string', maxLength: MAX_PLAN_NOTE } }, ['action']) } }, async (req) => {
       const { db, table, field } = req.params, { people: { people } } = await usedBy(req)
       if (req.body.action === 'rename' && !req.body.to?.trim()) throw new UserError('請先填新的名稱。')
@@ -114,13 +114,13 @@ export const fieldRoutes = ({ pool, app, history, projections, databases, metaOf
       return { people: about(people.length) }
     })
   /** 不改了：還沒看到的就不會再看到。 */
-  app.delete<{ Params: FieldParams }>('/api/databases/:db/tables/:table/fields/:field/plan', async (req) => {
+  app.delete('/api/databases/:db/tables/:table/fields/:field/plan', async (req) => {
     own(req, (await load(req)).cat)
     await plans.withdraw(req.params.db, req.params.table, req.params.field)
     return {}
   })
 
-  app.delete<{ Params: FieldParams }>('/api/databases/:db/tables/:table/fields/:field',
+  app.delete('/api/databases/:db/tables/:table/fields/:field',
     async (req) => {
       let mine: Catalog | undefined
       return alter(req, (c) => { mine = c; own(req, c) }, async (tx, cat) => {

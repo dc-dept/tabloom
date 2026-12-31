@@ -1,0 +1,46 @@
+import type { AccessKey, AiNews, AppAccount, AppConnection, Arrived, CellValue, Change, KeyChange, KeyPreview, KeySettings, MadeTable, MemberKey, Missing, MyAi, Program, ProgramNews, ProgramSettings, RowLimit } from '../types.ts'
+
+export type KeyBody = { name?: string; tables: string[]; limits?: Record<string, RowLimit> }
+
+export interface AiApi {
+  'GET /databases/:db/accounts': { gives: { accounts: AppAccount[]; canCreateAccounts: boolean } }
+  'POST /databases/:db/accounts': { sends: { name: string; access: AppAccount['access'] }; gives: { connection: AppConnection; unshared: string[] } }
+  'POST /databases/:db/accounts/:id/password': { gives: AppConnection }
+  'PATCH /databases/:db/accounts/:id': { sends: { name: string; access: AppAccount['access']; /** 原本不給它看，現在開放的表。 */ open?: string[] }; gives: { unshared: string[] } }
+  'DELETE /databases/:db/accounts/:id': {}
+  'GET /databases/:db/keys': { gives: AccessKey[] }
+  'POST /databases/:db/keys': { sends: KeyBody & { name: string }; gives: { token: string } }
+  'POST /databases/:db/keys/preview/:table': { sends: RowLimit; gives: { total: number; visible: number } }
+  'PUT /databases/:db/keys/:id': { sends: KeyBody }
+  'POST /databases/:db/keys/:id/token': { gives: { token: string } }
+  'DELETE /databases/:db/keys/:id': { gives: { leftover: string[] } }
+  'GET /databases/:db/ai-changes': { asks: { after?: string }; gives: AiNews }
+  'GET /databases/:db/ai-changes/:id': { gives: KeyPreview }
+  'POST /databases/:db/ai-changes/:id/accept': { sends: { skip?: number[]; edit?: { row: number; values: Record<string, CellValue> }[] } | null; gives: { done: number; skipped: number; undo: Change } }
+  'POST /databases/:db/ai-changes/:id/retarget': { sends: { row: number; to: string } }
+  'POST /databases/:db/ai-changes/:id/refuse': {}
+  'POST /databases/:db/ai-changes/:id/undo': { gives: { skipped: number } }
+  'GET /me/ai': { gives: MyAi }
+  'PUT /me/ai': { sends: { on: boolean } }
+  'GET /databases/:db/my-keys': { gives: { keys: MemberKey[]; changes: KeyChange[]; canCreate: boolean } }
+  'POST /databases/:db/my-keys': { sends: KeySettings & { days: number }; /** 放在平台時用平台的身分，沒有金鑰。 */ gives: { token?: string } }
+  'PUT /databases/:db/my-keys/:id': { sends: KeySettings }
+  'POST /databases/:db/my-keys/:id/token': { sends: { days: number }; gives: { token: string } }
+  'DELETE /databases/:db/my-keys/:id': {}
+  'GET /databases/:db/member-keys': { gives: MemberKey[] }
+  'DELETE /databases/:db/member-keys/:id': {}
+  'GET /databases/:db/missing': { gives: Missing[] }
+  'POST /databases/:db/missing': { sends: { table: string | null; note: string }; gives: { receipt: string } }
+  'POST /databases/:db/missing/arrived': { sends: { receipts: string[] }; gives: Arrived[] }
+  'POST /databases/:db/missing/:id/done': { sends: { undo?: boolean } }
+  'GET /databases/:db/programs': { gives: { programs: Program[]; others: Program[]; made: MadeTable[]; canCreate: boolean } }
+  'GET /databases/:db/programs/news': { gives: ProgramNews }
+  'POST /databases/:db/programs': { sends: ProgramSettings & { days: number }; gives: { token: string } }
+  'PUT /databases/:db/programs/:id': { sends: ProgramSettings }
+  'POST /databases/:db/programs/:id/token': { sends: { days: number }; gives: { token: string } }
+  'POST /databases/:db/programs/:id/resume': { sends: { days?: number } }
+  'POST /databases/:db/programs/:id/pause': {}
+  'DELETE /databases/:db/programs/:id': {}
+  'POST /databases/:db/programs/:id/take': {}
+  'POST /databases/:db/tables/:table/apart': {}
+}

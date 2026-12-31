@@ -1,5 +1,5 @@
 // 存好的畫面、排版、每一欄的樣子與圖表。
-import { comparable, type FieldSet, isComplete, MAX_PARTS, MAX_SAYS, OPS, type Arrangement, type Clock, type Look, type Mark, type ViewConfig, type ViewKind, markFilters } from '../../shared/types.ts'
+import { comparable, isComplete, MAX_PARTS, MAX_SAYS, OPS, type ViewConfig, markFilters } from '../../shared/types.ts'
 import { UserError } from '../errors.ts'
 import { renameRules, withRules } from '../../shared/view/formRules.ts'
 import { agree, openQuestions } from './forms.ts'
@@ -7,18 +7,18 @@ import { keepUnseen, keepUnseenLayout, seenName, seenOnly } from '../table/meta.
 import * as rows from '../row/rows.ts'
 import { seenAcross } from '../../shared/view/across.ts'
 import { canBeInSet } from '../../shared/row/sets.ts'
-import { type TableParams, object, match, filters, str, name, chartParts, clock, viewConfig, arrangement, type FieldParams, look, list, than, color, type ViewParams, viewParams } from '../formats.ts'
+import { object, match, filters, str, name, chartParts, clock, viewConfig, arrangement, look, list, than, color, viewParams } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
 export const viewRoutes = ({ app, databases, deliveries, teams, load, viewer, checkArrange, viewName, viewMeta }: Context) => {
-  app.post<{ Params: TableParams; Body: rows.ChartQuery & { clock?: Clock } }>('/api/databases/:db/tables/:table/chart',
+  app.post('/api/databases/:db/tables/:table/chart',
     { schema: { body: object({ match, filters, within: filters, search: str, by: name, chart: object(chartParts), clock }, ['match', 'filters', 'search', 'by', 'chart']) } },
     async (req) => {
       const { target, cat } = await load(req)
       return rows.chart(target, cat, cat.table(req.params.table), req.body, viewer(req, req.body.clock))
     })
 
-  app.post<{ Params: TableParams; Body: { kind?: ViewKind; name: string; config: ViewConfig; mine?: boolean; was?: string } }>('/api/databases/:db/tables/:table/views',
+  app.post('/api/databases/:db/tables/:table/views',
     { schema: { body: object({ kind: { type: 'string', enum: ['grid', 'kanban', 'calendar', 'timeline', 'gallery', 'chart', 'overview', 'form', 'across', 'wide'] }, name, config: viewConfig, mine: { type: 'boolean' }, was: { type: 'string', pattern: '^\\d{1,18}$' } }, ['name', 'config']) } },
     async (req) => {
       const { cat } = await load(req)
@@ -34,7 +34,7 @@ export const viewRoutes = ({ app, databases, deliveries, teams, load, viewer, ch
       return { ...view, config: seenOnly(table, view.config, cat.tables) }
     })
 
-  app.put<{ Params: TableParams; Body: Arrangement }>('/api/databases/:db/tables/:table/layout', { schema: { body: object(arrangement) } },
+  app.put('/api/databases/:db/tables/:table/layout', { schema: { body: object(arrangement) } },
     async (req) => {
       const { cat } = await load(req)
       const table = cat.table(req.params.table)
@@ -43,7 +43,7 @@ export const viewRoutes = ({ app, databases, deliveries, teams, load, viewer, ch
       return {}
     })
 
-  app.put<{ Params: FieldParams; Body: Look }>('/api/databases/:db/tables/:table/fields/:field/look', { schema: { body: look } },
+  app.put('/api/databases/:db/tables/:table/fields/:field/look', { schema: { body: look } },
     async (req) => {
       const { cat } = await load(req)
       const table = cat.table(req.params.table)
@@ -52,7 +52,7 @@ export const viewRoutes = ({ app, databases, deliveries, teams, load, viewer, ch
       return {}
     })
 
-  app.put<{ Params: TableParams; Body: { marks: Mark[] } }>('/api/databases/:db/tables/:table/marks',
+  app.put('/api/databases/:db/tables/:table/marks',
     { schema: { body: object({ marks: list(object({ field: name, op: name, value: str, than, and: list(object({ field: name, op: name, value: str, than }, ['field', 'op']), 5), color, row: { type: 'boolean' }, says: { type: 'string', maxLength: MAX_SAYS } }, ['field', 'op', 'color', 'row']), 50) }, ['marks']) } },
     async (req) => {
       const { cat } = await load(req)
@@ -69,7 +69,7 @@ export const viewRoutes = ({ app, databases, deliveries, teams, load, viewer, ch
     })
 
   const around = { type: 'string', maxLength: 10 }
-  app.put<{ Params: TableParams; Body: { sets: FieldSet[] } }>('/api/databases/:db/tables/:table/sets',
+  app.put('/api/databases/:db/tables/:table/sets',
     { schema: { body: object({ sets: list(object({ id: { type: 'string', pattern: '^[a-z0-9]{1,20}$' }, name: { type: 'string', maxLength: 40 }, parts: list(object({ field: name, before: around, after: around }, ['field']), MAX_PARTS) }, ['id', 'name', 'parts']), 20) }, ['sets']) } },
     async (req) => {
       const { cat } = await load(req)
@@ -90,7 +90,7 @@ export const viewRoutes = ({ app, databases, deliveries, teams, load, viewer, ch
       return {}
     })
 
-  app.patch<{ Params: ViewParams; Body: { name?: string; config?: ViewConfig; mine?: false } }>('/api/databases/:db/views/:id',
+  app.patch('/api/databases/:db/views/:id',
     { schema: { params: viewParams, body: object({ name, config: viewConfig, mine: { type: 'boolean', const: false } }) } },
     async (req) => {
       const { meta, cat, table, saved, mine, called, known } = await viewMeta(req)
@@ -113,10 +113,11 @@ export const viewRoutes = ({ app, databases, deliveries, teams, load, viewer, ch
         view.config.anyone = [...view.config.anyone.filter((a) => asked.some((f) => f.name === a.name) && !added.some((f) => f.name === a.name)), ...agree(added, leaks)]
         await meta.setAnyone(req.params.id, view.config.anyone, true)
       }
-      return view && { ...view, ...(mine && req.body.mine !== false && { mine }), name: seenName(cat, table, { ...view, mine }), config: seenOnly(table, view.config, cat.tables) }
+      if (!view) throw new UserError('這個畫面已經被刪除。', 404)
+      return { ...view, ...(mine && req.body.mine !== false && { mine }), name: seenName(cat, table, { ...view, mine }), config: seenOnly(table, view.config, cat.tables) }
     })
 
-  app.delete<{ Params: ViewParams }>('/api/databases/:db/views/:id', { schema: { params: viewParams } }, async (req) => {
+  app.delete('/api/databases/:db/views/:id', { schema: { params: viewParams } }, async (req) => {
     await (await viewMeta(req)).meta.deleteView(req.params.id)
     return {}
   })

@@ -81,7 +81,7 @@ async function tileLines(db: Db, cat: Catalog, table: Table, view: View | undefi
     if (!by || !config.chart) return []
     const { total, every } = config.chart, dated = by.kind === 'date' || by.kind === 'datetime', of = total && table.fields.find((f) => f.name === total.field)
     // 橫軸是日期的看變化，所以照樣算全部，列最近幾格。
-    const data = await chart(db, cat, table, { match: config.match, filters, within: dated ? [] : within, sorts: [], search: '', by: by.name, chart: { ...(total && { total }), ...(every && { every }) } }, viewer)
+    const data = await chart(db, cat, table, { match: config.match, filters, within: dated ? [] : within, search: '', by: by.name, chart: { ...(total && { total }), ...(every && { every }) } }, viewer)
     const slots = data.cells.map((c) => ({ ...data.keys[c.key]!, size: total ? c.value === null ? null : Number(c.value) : c.count })).filter((s) => s.size !== null)
     const shown = dated ? slots.filter((s) => s.key !== null && s.key <= today).slice(-TOP) : slots.sort((a, b) => b.size! - a.size!).slice(0, TOP)
     const name = (key: string | null, label: string | null) => (key === null ? '沒有填' : by.kind === 'checkbox' ? (key === 'true' ? '有勾選' : '沒有勾選') : by.kind === 'person' ? key.split('@')[0]! : !dated ? label ?? key

@@ -1,12 +1,12 @@
 // 從範本建立、重新做一次，以及清掉範例。
-import { ownsTable, type Clock } from '../../shared/types.ts'
+import { ownsTable } from '../../shared/types.ts'
 import * as gone from '../table/gone.ts'
 import { Catalog } from '../table/catalog.ts'
 import { UserError } from '../errors.ts'
 import * as rows from '../row/rows.ts'
 import { buildTemplate, findSamples, findTemplate, type Built } from './templates.ts'
-import { bareName, mainTable, TEMPLATES, type Again, type Template } from '../../shared/learn/templates.ts'
-import { type DbRequest, type DatabaseParams, type Params, object, name, clock, checkClock, list, type TableParams } from '../formats.ts'
+import { bareName, mainTable, TEMPLATES, type Template } from '../../shared/learn/templates.ts'
+import { type DbRequest, type DatabaseParams, object, name, clock, checkClock, list } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
 export const templateRoutes = ({
@@ -29,7 +29,7 @@ export const templateRoutes = ({
    * 回到範本原樣：原本那幾張先收起來（7 天內救得回來），再照範本重新建立一份，全部在同一個交易裡。
    * changed 是按的人看到的「自己加的」和「改過的」一共幾筆；不一樣就是剛剛有人在用，要再看一次。
    */
-  app.post<Params & { Body: { table: string; changed: number; clock: Clock; draft?: boolean } }>('/api/databases/:db/again',
+  app.post('/api/databases/:db/again',
     { schema: { body: object({ table: name, changed: { type: 'integer', minimum: 0 }, clock }, ['table', 'changed', 'clock']) } }, async (req) => {
       const { table: from, changed, clock: now } = req.body
       checkClock(now)
@@ -51,7 +51,7 @@ export const templateRoutes = ({
       return done
     })
   /** 按錯了：新的那一份收起來，原本的換回來。 */
-  app.post<Params & { Body: Again }>('/api/databases/:db/again/undo',
+  app.post('/api/databases/:db/again/undo',
     { schema: { body: object({ made: list(name), gone: list(name) }, ['made', 'gone']) } }, async (req) => {
       const manager = await isManager(req), who = await databases.present(req.params.db), { target, cat: seen } = await load(req)
       // 新的那一份沒有人動過就直接丟掉，反覆練習才不會在「最近刪除的表格」堆一長串。
@@ -67,7 +67,7 @@ export const templateRoutes = ({
       })
     })
 
-  app.post<Params & { Body: { template: string; clock: Clock; hiddenFrom?: string[]; draft?: boolean } }>('/api/databases/:db/templates',
+  app.post('/api/databases/:db/templates',
     { schema: { body: object({ template: name, clock, hiddenFrom: list(name), draft: { type: 'boolean' } }, ['template', 'clock']) } }, async (req) => {
       checkClock(req.body.clock)
       const template = findTemplate(req.body.template)
@@ -85,7 +85,7 @@ export const templateRoutes = ({
     })
 
   /** 還剩哪些範例；edited 是改過的要留著還是一起刪。 */
-  app.get<{ Params: TableParams; Querystring: { edited: 'keep' | 'remove' } }>('/api/databases/:db/tables/:table/samples', { schema: { querystring: object({ edited: { type: 'string', enum: ['keep', 'remove'] } }, ['edited']) } }, async (req) => {
+  app.get('/api/databases/:db/tables/:table/samples', { schema: { querystring: object({ edited: { type: 'string', enum: ['keep', 'remove'] } }, ['edited']) } }, async (req) => {
     const { target, cat } = await load(req)
     return { samples: await findSamples(pool, target, cat, req.params.table, req.query.edited === 'keep', req.me!.id) }
   })

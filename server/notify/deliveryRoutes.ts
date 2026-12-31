@@ -1,7 +1,6 @@
 // 定時送到 Teams 的頻道與 email。
-import type { DeliveryPlan } from '../../shared/types.ts'
 import { UserError } from '../errors.ts'
-import { type DbRequest, type ViewParams, viewParams, object, name, type DatabaseParams, list, type Params } from '../formats.ts'
+import { type DbRequest, viewParams, object, name, type DatabaseParams, list } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
 export const deliveryRoutes = ({ databases, app, teams, deliveries, viewMeta, knownZone, load, viewName }: Context) => {
@@ -12,12 +11,12 @@ export const deliveryRoutes = ({ databases, app, teams, deliveries, viewMeta, kn
     await viewMeta(req)
     return { db, id }
   }
-  app.get<{ Params: ViewParams }>('/api/databases/:db/views/:id/teams', { schema: { params: viewParams } }, async (req) => {
+  app.get('/api/databases/:db/views/:id/teams', { schema: { params: viewParams } }, async (req) => {
     const { db, id } = await teamsView(req)
     const timeZone = String(req.headers['x-time-zone'] ?? 'UTC')
     return { notice: await teams.read(id), preview: await teams.preview(db, req.me!.id, id, knownZone(timeZone)) }
   })
-  app.put<{ Params: ViewParams; Body: { url?: string; hour: number; timeZone: string } }>('/api/databases/:db/views/:id/teams',
+  app.put('/api/databases/:db/views/:id/teams',
     { schema: { params: viewParams, body: object({ url: { type: 'string', minLength: 1, maxLength: 4000 }, hour: { type: 'integer', minimum: 0, maximum: 23 }, timeZone: name }, ['hour', 'timeZone']) } },
     async (req) => {
       const { db, id } = await teamsView(req)
@@ -25,7 +24,7 @@ export const deliveryRoutes = ({ databases, app, teams, deliveries, viewMeta, kn
       await teams.save(db, req.me!.id, id, given, hour, knownZone(timeZone))
       return {}
     })
-  app.delete<{ Params: ViewParams }>('/api/databases/:db/views/:id/teams', { schema: { params: viewParams } }, async (req) => { await teams.remove((await teamsView(req)).id); return {} })
+  app.delete('/api/databases/:db/views/:id/teams', { schema: { params: viewParams } }, async (req) => { await teams.remove((await teamsView(req)).id); return {} })
 
   /** 每週或每月自動送出；what 是報告的編號，或 weekly（每週整理）。 */
   type DeliveryParams = DatabaseParams & { what: string }
@@ -43,28 +42,28 @@ export const deliveryRoutes = ({ databases, app, teams, deliveries, viewMeta, kn
     if (!cat.tables.some((t) => t.views.some((v) => v.id === what && v.kind === 'overview'))) throw new UserError('這份報告已經被刪除。', 404)
     return { db, view: what }
   }
-  app.get<{ Params: DeliveryParams }>('/api/databases/:db/deliveries/:what', { schema: { params: deliveryParams } }, async (req) => { const { db, view } = await deliveryOf(req); return deliveries.read(db, view) })
-  app.post<{ Params: DeliveryParams; Body: Pick<DeliveryPlan, 'span' | 'detail' | 'channel'> & { timeZone: string } }>('/api/databases/:db/deliveries/:what/preview',
+  app.get('/api/databases/:db/deliveries/:what', { schema: { params: deliveryParams } }, async (req) => { const { db, view } = await deliveryOf(req); return deliveries.read(db, view) })
+  app.post('/api/databases/:db/deliveries/:what/preview',
     { schema: { params: deliveryParams, body: object(planFields, ['span', 'detail', 'channel', 'timeZone']) } }, async (req) => {
       const { db, view } = await deliveryOf(req)
       return { preview: await deliveries.preview(db, req.me!.id, view, req.body, knownZone(req.body.timeZone)) }
     })
-  app.put<{ Params: DeliveryParams; Body: DeliveryPlan & { timeZone: string } }>('/api/databases/:db/deliveries/:what', { schema: { params: deliveryParams, body: planBody } }, async (req) => {
+  app.put('/api/databases/:db/deliveries/:what', { schema: { params: deliveryParams, body: planBody } }, async (req) => {
     const { db, view } = await deliveryOf(req)
     await deliveries.save(db, req.me!.id, view, req.body, knownZone(req.body.timeZone))
     return {}
   })
-  app.delete<{ Params: DeliveryParams }>('/api/databases/:db/deliveries/:what', { schema: { params: deliveryParams } }, async (req) => { const { db, view } = await deliveryOf(req); await deliveries.remove(db, view); return {} })
-  app.post<Params & { Body: { name: string; url: string } }>('/api/databases/:db/channels', { schema: { body: object({ name, url: { type: 'string', minLength: 1, maxLength: 4000 } }, ['name', 'url']) } }, async (req) => {
+  app.delete('/api/databases/:db/deliveries/:what', { schema: { params: deliveryParams } }, async (req) => { const { db, view } = await deliveryOf(req); await deliveries.remove(db, view); return {} })
+  app.post('/api/databases/:db/channels', { schema: { body: object({ name, url: { type: 'string', minLength: 1, maxLength: 4000 } }, ['name', 'url']) } }, async (req) => {
     await databases.requireOwner(req.params.db, req.me!.id)
     return deliveries.addChannel(req.params.db, viewName(req.body.name), req.body.url)
   })
-  app.patch<{ Params: DatabaseParams & { id: string }; Body: { name: string } }>('/api/databases/:db/channels/:id', { schema: { params: viewParams, body: object({ name }, ['name']) } }, async (req) => {
+  app.patch('/api/databases/:db/channels/:id', { schema: { params: viewParams, body: object({ name }, ['name']) } }, async (req) => {
     await databases.requireOwner(req.params.db, req.me!.id)
     await deliveries.renameChannel(req.params.db, req.params.id, viewName(req.body.name))
     return {}
   })
-  app.delete<{ Params: DatabaseParams & { id: string } }>('/api/databases/:db/channels/:id', { schema: { params: viewParams } }, async (req) => {
+  app.delete('/api/databases/:db/channels/:id', { schema: { params: viewParams } }, async (req) => {
     await databases.requireOwner(req.params.db, req.me!.id)
     await deliveries.removeChannel(req.params.db, req.params.id)
     return {}

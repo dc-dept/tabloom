@@ -1,3 +1,5 @@
+import type { AcrossQuery } from '../../shared/view/api.ts'
+export type { AcrossQuery }
 import type pg from 'pg'
 import { anchorOf, canGroupBy, columnField, columnSource, columnTitle, MAX_COLUMNS, MAX_STEPS, samePath, seenAcross, statOps, walk, type AcrossColumn, type AcrossConfig, type AcrossGroups, type AcrossPage, type AcrossRow, type Step } from '../../shared/view/across.ts'
 import { comparable, comparesText, isBorrowed, OPS, searchTerms, type Field, type Filter, type Table } from '../../shared/types.ts'
@@ -5,16 +7,6 @@ import type { Catalog } from '../table/catalog.ts'
 import { quote, type Db } from '../db.ts'
 import { UserError } from '../errors.ts'
 import { compareSql, direction, filterSql, groupKey, isCsvText, Params, searchSql, sortExpr, streamCsv, textExpr, textMatches, thanSql, valueExpr, type Viewer } from '../row/rows.ts'
-
-// 跨表畫面的查詢。每張表都用讀的人自己的權限讀，所以中間哪一筆看不到，後面接的也就接不上。
-// 合計一律先找出「不同的是哪幾筆」再算：一張訂單有三筆明細時，訂單的運費只算一次。
-
-export interface AcrossQuery {
-  across: AcrossConfig
-  search: string
-  /** 只看某一組；值是 null 表示空白的那一組。 */
-  inside?: { key: string | null }
-}
 
 /** 一張接進來的表。 */
 interface Node { alias: string; table: Table; path: Step[]; join: string }
