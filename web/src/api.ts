@@ -1,3 +1,4 @@
+import type { RelocateDone, RelocateRequest } from '../../shared/relocate.ts'
 import type { Chapter } from '../../shared/tour.ts'
 import type { Verdict, Inbox, MyFeedback } from '../../shared/feedback.ts'
 import type { Sprout, Worn } from '../../shared/sprout.ts'
@@ -398,6 +399,8 @@ export const databaseApi = (db: string) => {
     importRows: (table: string, data: ImportData) => changed(request<ImportResult>('POST', at('tables', table, 'import'), data)),
     importTable: (data: ImportData & { name: string; kinds: EditableKind[]; hiddenFrom?: string[]; draft?: boolean }) => request<ImportResult>('POST', at('import'), data),
     moveBooks: (data: BooksRequest & { check: boolean; acceptLoss?: number; timeZone: string; hiddenFrom: string[]; draft?: boolean }) => { const sent = request<BooksDone>('POST', at('books'), data); return data.check ? sent : changed(sent) },
+    /** db 是要搬去的那一個。 */
+    relocate: (data: RelocateRequest) => { const sent = request<RelocateDone>('POST', at('moves'), data); return data.check ? sent : changed(sent) },
     undoBooks: (tables: BooksDone['tables']) => changed(request<object>('POST', at('books', 'undo'), { tables })),
     backlinks: (table: string, id: string) => request<Backlink[]>('GET', at('tables', table, 'rows', id, 'backlinks')),
     past: (table: string, q: PastQuery) => request<PastTable>('POST', at('tables', table, 'past'), q),

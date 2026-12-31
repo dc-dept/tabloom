@@ -2766,3 +2766,10 @@ form > .actions.stay { flex-wrap: wrap; }
 .stock-now { font-size: 13px; font-weight: 600; color: var(--accent); } .rescued ul { margin: 4px 0 0; padding-left: 20px; }
 @media (max-width: 760px) { .wide-page .grid th .passed { display: none; } }
 .side-until { margin: 0; padding: 0 12px 6px; } .home-until { margin: 0 0 10px; }
+
+/* 搬到另一個資料庫：一張表一列，用線分開。 */
+.relocate, .relocate-tables { display: grid; gap: 12px; } .relocate-tables { gap: 8px; margin: 0; padding: 0; border: 0; } .relocate-tables legend { padding: 0 0 8px; }
+.relocate-tables .toggle { flex-wrap: wrap; } .relocate-tables small { color: var(--muted); }
+.relocate-list { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.relocate-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.relocate-list small { grid-column: 1; color: var(--muted); } .relocate-list span { color: var(--muted); font-size: 13px; } .relocate-list .link { justify-self: end; font-size: 13px; }
