@@ -1,3 +1,4 @@
+import { KINDS } from '../../shared/table/kinds.ts'
 import type pg from 'pg'
 import { canSpread, findSpread, periodOf, UNIT_NAME, withYear, yearIn, type SpreadColumn, type SpreadGroup } from '../../shared/table/spread.ts'
 import { formulaFields, ruleFields, ruleText, type Field, type Spread, type SpreadPreview, type SpreadSuggestion, type Table } from '../../shared/types.ts'
@@ -8,7 +9,7 @@ import { saveFormula } from './formulas.ts'
 import { limitDetails } from '../access/limits.ts'
 import { shareCells } from '../access/roles.ts'
 import { valueExpr } from '../row/rows.ts'
-import { checkFree, checkName, createTable, lookupsOf, PG_TYPE, rollupsOf } from './schema.ts'
+import { checkFree, checkName, createTable, lookupsOf, rollupsOf } from './schema.ts'
 import { checkOpenTo, sameAccess } from './split.ts'
 import { columnNames } from '../row/trash.ts'
 
@@ -116,7 +117,7 @@ async function resolve(db: Db, cat: Catalog, table: Table, spread: Spread): Prom
     const other = used.find((c) => c.f.kind !== f.kind)
     if (other) throw new UserError(`「${f.name}」和「${other.field}」的類型不同，不能放在一起。`)
     const types = new Set(used.map((c) => c.f.pgType))
-    return { value: checkName(value, '欄位'), kind: f.kind, columns: mine, pgType: types.size === 1 ? f.pgType : PG_TYPE[f.kind as 'text'],
+    return { value: checkName(value, '欄位'), kind: f.kind, columns: mine, pgType: types.size === 1 ? f.pgType : KINDS[f.kind as 'text'].pg,
       options: f.kind === 'select' ? [...new Set(used.flatMap((c) => c.f.options ?? []))] : [] }
   })
   if (columns.some((c) => !spread.values.some((v) => v.measure === c.measure))) throw new UserError('有些欄位沒有寫是什麼內容，請重新選擇。')

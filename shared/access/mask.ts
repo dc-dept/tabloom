@@ -1,11 +1,11 @@
-import type { FieldKind } from '../types.ts'
+import { kindCan, type FieldKind } from '../table/kinds.ts'
 
 // 遮罩只留下夠認出是不是同一個的部分，猜不回原本的內容。前後端共用，設定時看到的樣子就是對方會看到的。
 
 /** 遮住全部，連有幾個字都看不出來。 */
 export const COVERED = '•••'
 /** 可以遮罩的類型；其他的只能選看得到或看不到。 */
-export const canMask = (kind: FieldKind) => ['text', 'longtext', 'number', 'date', 'datetime', 'select', 'multi', 'person'].includes(kind)
+export const canMask = (kind: FieldKind) => kindCan(kind, 'mask')
 
 export function maskText(kind: FieldKind, value: string): string {
   // 數字、日期與選項只要露出一點就猜得到，長文字不知道哪裡有不能看的，所以整個遮住。

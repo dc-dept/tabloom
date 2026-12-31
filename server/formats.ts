@@ -1,4 +1,5 @@
 // 要求的格式與網址裡的參數；好幾個功能都用到的放在這裡，只有一個功能用的放在它自己的檔案。
+import { EDITABLE } from '../shared/table/kinds.ts'
 import { COLORS, MAX_CHANGES, PERIODS, KEY_DAYS, type Clock, type Formula, type Me, type Table } from '../shared/types.ts'
 import { UserError } from './errors.ts'
 import type { Entry } from './row/history.ts'
@@ -15,7 +16,7 @@ export const list = (items: unknown, maxItems = 100) => ({ type: 'array', items,
 /** 一列一列的文字，來自貼上或匯入的內容。 */
 export const cells = (max: number) => list({ type: 'array', maxItems: 200, items: { type: 'string' } }, max)
 
-export const kind = { type: 'string', enum: ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'person', 'image', 'file', 'link', 'links'] }
+export const kind = { type: 'string', enum: EDITABLE }
 /** 每個人看得到哪些資料的條件，要能寫成資料庫的規則，所以只比固定的內容。 */
 export const fixedFilters = list(object({ field: name, op: name, value: str }, ['field', 'op']))
 export const than = object({ field: name }, ['field'])
