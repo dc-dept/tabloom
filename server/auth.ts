@@ -106,7 +106,7 @@ export class Auth {
     if (!user.active) throw new SignInError('inactive')
     if (sameEmail && rawEmail?.trim().toLowerCase() !== user.email) {
       // 分不出是換了 email，還是帳號給了別人，所以先擋下；AI 那邊看不到 email，也要一起停。
-      await this.#db.query('with s as (delete from tabloom.sessions where user_id = $1) update tabloom.member_keys set expires_at = now() where user_id = $1 and expires_at > now()', [user.id])
+      await this.#db.query('with s as (delete from tabloom.sessions where user_id = $1), p as (update tabloom.programs set paused_at = now() where user_id = $1 and paused_at is null) update tabloom.member_keys set expires_at = now() where user_id = $1 and expires_at > now()', [user.id])
       throw new SignInError('changed')
     }
     // 沒有帶來任何部門時也要記下來，調走的人才會離開原本的群組。
@@ -224,7 +224,9 @@ export class Auth {
 
   /** 重設密碼或停用時，之前的登入與個人金鑰全部失效；別人可能趁登入時開了金鑰。 */
   async #lockOut(users: string[], db: Db = this.#db) {
-    await db.query(`with sessions as (delete from tabloom.sessions where user_id = any($1)), keys as (delete from tabloom.member_keys where user_id = any($1)), advice as (delete from tabloom.advice where user_id = any($1))
+    await db.query(`with sessions as (delete from tabloom.sessions where user_id = any($1)), keys as (delete from tabloom.member_keys where user_id = any($1)),
+      -- 程式用的先停下來，不刪：本人回來可以恢復，不回來由管理者接手，程式不用改。
+      programs as (update tabloom.programs set paused_at = now() where user_id = any($1) and paused_at is null), advice as (delete from tabloom.advice where user_id = any($1))
       delete from tabloom.key_changes where user_id = any($1) and state = 'waiting'`, [users])
   }
 

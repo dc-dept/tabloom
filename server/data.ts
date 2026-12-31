@@ -3,6 +3,7 @@ import { canChart, canLookUp, formulaText, isBorrowed, OPS, opNeedsValue, splitM
 import { signsFor } from '../shared/sign.ts'
 import type { AdviceInput } from './advice.ts'
 import type { RowInput } from './assistant.ts'
+import type { Sent } from './programs.ts'
 import type { Catalog } from './catalog.ts'
 import { checkAnswer, checkInput, type CheckRequest } from './check.ts'
 import { quote, type Db } from './db.ts'
@@ -30,7 +31,7 @@ export interface Reader {
   care: (table: Table) => Promise<{ who: string | null; at: string | null; outside: boolean }>
 }
 
-export interface TableInput { name: string; fields: { name: string; kind: string; options?: string[]; linkTable?: string }[]; evenIfSimilar?: boolean }
+export interface TableInput { name: string; fields: { name: string; kind: string; options?: string[]; linkTable?: string }[]; evenIfSimilar?: boolean; /** 程式用的金鑰才有：認出同一筆的欄位，與這張表的說明。 */ key?: string[]; description?: string }
 /** 用某一把金鑰能做的事。沒有勾選的，呼叫了會被拒絕。 */
 export interface Caller {
   can: { write: boolean; create: boolean; /** 查以前改過什麼。 */ history: boolean; /** 替本人把問題告訴維護的人；共用的金鑰不是某個人，所以不能。 */ tell: boolean }
@@ -40,6 +41,13 @@ export interface Caller {
   readOnly?: true
   /** 平台知道是誰，但他還沒開放任何表格給 AI；內容是怎麼開放。 */
   closed?: string
+  /** 程式用的金鑰。 */
+  program?: true
+  /** 表改名之後，用原本的名稱也找得到。 */
+  names?: (table: string) => string
+  put?: (table: string, rows: Record<string, Sent>[]) => Promise<object>
+  drop?: (table: string, keys: (string | number | Record<string, Sent>)[]) => Promise<object>
+  publish?: (table: string) => Promise<object>
   read: <T>(run: (reader: Reader) => T | Promise<T>) => Promise<T>
   save: (table: string, action: 'insert' | 'update', rows: RowInput[], original?: string) => Promise<object>
   create: (input: TableInput) => Promise<object>
@@ -475,6 +483,11 @@ export const tableInput = { type: 'object', additionalProperties: false, require
   } } },
   evenIfSimilar: { type: 'boolean', description: '已經有類似的表，而且對方看過後仍然要另外建時才寫 true' },
 } }
+/** 程式建表時多寫的。 */
+export const programTable = { ...tableInput, properties: { ...tableInput.properties,
+  key: { type: 'array', minItems: 1, maxItems: 5, items: { type: 'string', maxLength: 200 }, description: '用哪幾欄認出同一筆，例如 ["結果編號"]。這幾欄合起來不會重複' },
+  description: { type: 'string', maxLength: 1000, description: '這張表放什麼，給同事看的說明' },
+  evenIfSimilar: { type: 'boolean', description: '已經有很像的表，仍然要另外建時才寫 true' } } }
 const inTable = (schema: ReturnType<typeof rowsInput>) => ({ ...schema, properties: { table, ...schema.properties }, required: ['table', 'rows'] })
 
 export const adviceInput = (lenient = false) => ({ type: 'object', additionalProperties: false, required: ['suggestions'], properties: {
@@ -580,4 +593,28 @@ export function openApi(url: string, can: Caller['can'] = { write: false, create
       '/answers/check': { post: { ...about(check), requestBody: { required: true, content: json(checkInput()) }, responses: responses({ ok: { type: 'boolean', description: 'false 時不要送出' }, message: { type: 'string' }, problems: { type: 'array', items: { type: 'object' } }, checked: { type: 'array', items: { type: 'object' } }, notChecked: { type: 'array', items: { type: 'object' } }, mustSay: { type: 'array', items: { type: 'string' } }, cite: { type: 'string' }, sources, notCovered: { type: 'string' } }) } },
     },
   }
+}
+
+/** 程式用的金鑰能做的事；查詢的寫法和其他金鑰相同。 */
+export function programApi(url: string) {
+  const all = openApi(url, { write: false, create: false, history: true, tell: false })
+  const json = (schema: object) => ({ 'application/json': { schema } })
+  const at = [{ name: 'table', in: 'path', required: true, schema: table }]
+  const problems = { type: 'array', description: '哪一筆、哪一欄要改，一次全部列出來；這一批都沒有寫入', items: { type: 'object', properties: { row: { type: 'integer', nullable: true, description: '第幾筆，從 1 開始' }, field: { type: 'string', nullable: true }, message: { type: 'string' } } } }
+  const responses = (properties: object) => ({ 200: { description: '做好了', content: json({ type: 'object', properties: { ...properties, message: { type: 'string' } } }) },
+    default: { description: '沒有成功，error 說明原因', content: json({ type: 'object', properties: { error: { type: 'string' }, problems } }) } })
+  const count = (description: string) => ({ type: 'integer', description }), waiting = count('要負責人同意才會生效的有幾筆')
+  const link = { type: 'string', description: '在 tabloom 打開' }
+  const row = { type: 'object', description: '欄位名稱對到內容。沒有寫的欄位維持原樣，空字串是清空', additionalProperties: { description: '文字、數字、true 或 false；複選寫成陣列' } }
+  const paths = all.paths as Record<string, object>
+  delete paths['/answers/check']
+  paths['/tables'] = { ...paths['/tables'], post: { operationId: 'create_table', summary: '建表', description: '建一張新表，先是草稿。已經建好就直接回傳，所以程式每次執行都可以先呼叫。', requestBody: { required: true, content: json(programTable) }, responses: responses({ table: { type: 'string' }, created: { type: 'boolean', description: 'false 是本來就有' }, draft: { type: 'boolean' }, link }) } }
+  paths['/tables/{table}/rows'] = {
+    put: { operationId: 'put_rows', summary: '寫入：有就更新，沒有就新增', description: '照認出同一筆的欄位找，所以重送也不會變兩筆。有一格不對就整批不寫入。', parameters: at, requestBody: { required: true, content: json({ type: 'object', required: ['rows'], properties: { rows: { type: 'array', minItems: 1, maxItems: 200, items: row } } }) },
+      responses: responses({ added: count('新增幾筆'), updated: count('更新幾筆'), same: count('本來就一樣的幾筆'), waiting }) },
+    delete: { operationId: 'delete_rows', summary: '刪除', description: '刪掉的 7 天內可以在 tabloom 救回。開金鑰時勾選了才能用。', parameters: at, requestBody: { required: true, content: json({ type: 'object', required: ['keys'], properties: { keys: { type: 'array', minItems: 1, maxItems: 200, description: '認出同一筆的內容；靠好幾欄一起認的寫成物件', items: {} } } }) },
+      responses: responses({ deleted: count('刪了幾筆'), notFound: { type: 'array', description: '表裡沒有的', items: {} }, waiting }) },
+  }
+  paths['/tables/{table}/stage'] = { put: { operationId: 'publish_table', summary: '把自己建的表變成正式', description: '只能用在這把金鑰建的表，之後同事就看得到。', parameters: at, requestBody: { required: true, content: json({ type: 'object', required: ['draft'], properties: { draft: { type: 'boolean', enum: [false] } } }) }, responses: responses({ table: { type: 'string' }, draft: { type: 'boolean' }, link }) } }
+  return { ...all, info: { ...all.info, description: '讓程式把資料寫進 tabloom。先用 PUT /tables/{table}/rows 寫入；欄位改名後照原本的名稱仍然可以寫。' } }
 }

@@ -826,6 +826,45 @@ export async function ensureSettings(db: Db) {
     create table if not exists tabloom.claim_ok (claim text not null, change text not null check (change in ('lose', 'gain')), until timestamptz not null, primary key (claim, change));
     -- 個別開的權限：kept_at 是最近一次有人確認，asked_at 有值的在等負責人確認，過了期限就停（databases.ts 的 GRACE）。
     alter table tabloom.members add column if not exists kept_at timestamptz not null default now(), add column if not exists asked_at timestamptz, add column if not exists asked_why text, add column if not exists asked_mail timestamptz;
+    -- 程式用的金鑰（programs.ts）：RD 自己開，用本人當下的權限，再減去沒有勾選的表格與欄位。本人停用或離開之後留著、停下來，管理者可以接手。
+    create table if not exists tabloom.programs (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      user_id bigint not null references tabloom.users on delete cascade,
+      name text not null,
+      token_hash bytea not null unique,
+      can_create boolean not null default false,
+      can_delete boolean not null default false,
+      created_at timestamptz not null default now(),
+      expires_at timestamptz not null,
+      used_at timestamptz,
+      paused_at timestamptz
+    );
+    create index if not exists programs_database on tabloom.programs (database_id, user_id);
+    -- match 是用哪幾欄認出同一筆；fields 是「程式寫的名稱」對到「現在的名稱」，欄位改名之後程式不用改；was 是這張表以前的名稱。
+    create table if not exists tabloom.program_tables (
+      program_id bigint not null references tabloom.programs on delete cascade,
+      database_id bigint not null,
+      table_name text not null,
+      match text[] not null default '{}',
+      fields jsonb not null default '{}',
+      was text[] not null default '{}',
+      primary key (program_id, table_name)
+    );
+    create index if not exists program_tables_name on tabloom.program_tables (database_id, table_name);
+    -- 程式建的表是誰、用哪一把金鑰、什麼時候建的；金鑰刪掉之後仍然留著。table_name 是空的時候還在建。
+    create table if not exists tabloom.made_tables (
+      id bigint generated always as identity primary key,
+      database_id bigint not null references tabloom.databases on delete cascade,
+      table_name text not null default '',
+      user_id bigint not null references tabloom.users on delete cascade,
+      program_id bigint references tabloom.programs on delete set null,
+      program text not null,
+      at timestamptz not null default now(),
+      -- 看過了，和很像的那張不是同一件事。
+      apart_at timestamptz
+    );
+    create index if not exists made_tables_name on tabloom.made_tables (database_id, table_name);
     -- 部門調整後給了新的群組，或留給調整前的人：請負責人看過，不會自己停。
     alter table tabloom.shares add column if not exists asked_at timestamptz, add column if not exists asked_mail timestamptz;
   `)
