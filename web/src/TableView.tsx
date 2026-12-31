@@ -161,7 +161,7 @@ function SavedMark() {
   return <span className="saved-mark" role="status">{at ? '✓ 已存好' : ''}</span>
 }
 
-export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet, waiting, onReview, onMyAi, onFind, me, onInvite, canCreate, start, answer, db, manager, elsewhere, table, view, openId, openField, tables, reload, onPasteData }: { /** 可以把表搬過去的其他資料庫。 */ elsewhere: Database[]; /** 打開關係圖，先亮出這張表。 */ onMap: () => void; /** 放了一陣子的草稿，要我決定。 */ stale?: StaleDraft; /** 從提醒或信裡的連結進來，直接問要不要變成正式。 */ staging?: boolean; /** 剛交到我手上。 */ handed?: Handed; onSaw: () => void; /** 停下來沒人改，要問負責的我。 */ quiet?: Quiet; /** AI 想在這張表做、等我確認的。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; onMyAi: () => void; /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** AI 的回答附的連結：打開就是算進去的那幾筆。 */ answer?: string; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 要看那一筆的哪一欄。 */ openField?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string, check?: boolean) => void }) {
+export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet, waiting, onReview, onMyAi, onFind, me, onInvite, canCreate, start, answer, db, manager, elsewhere, table, view, openId, openField, tables, reload, onPasteData }: { /** 可以把表搬過去的其他資料庫。 */ elsewhere: Database[]; /** 打開關係圖，先亮出這張表。 */ onMap: () => void; /** 放了一陣子的草稿，要我決定。 */ stale?: StaleDraft; /** 從提醒或信裡的連結進來，直接問要不要變成正式。 */ staging?: boolean; /** 剛交到我手上。 */ handed?: Handed; onSaw: () => void; /** 停下來沒人改，要問負責的我。 */ quiet?: Quiet; /** AI 想在這張表做、等我確認的。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; onMyAi: () => void; /** 只有管理者能邀請。 */ onInvite: ((start?: InviteStart) => void) | null; /** 自己的 email。 */ me: string; canCreate: boolean; /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */ start?: { condition?: Condition; search?: string }; /** AI 的回答附的連結：打開就是算進去的那幾筆。 */ answer?: string; /** 改到所有表格裡找；只有一張表時是 null。 */ onFind: ((text: string) => void) | null; db: string; /** 從連結打開的那一筆。 */ openId?: string; /** 要看那一筆的哪一欄。 */ openField?: string; /** 自己就是管理者時是 null。 */ manager: string | null; table: Table; view?: View; tables: Table[]; reload: () => Promise<void>; onPasteData: (text?: string, how?: 'here' | 'check') => void }) {
   const api = useApi(), origin = useOrigin()
   const phone = usePhone(), side = useSide()
   const head = useRef<HTMLElement>(null)
@@ -1433,7 +1433,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
       )
   return (
     <HandTo value={table.can.update && table.primaryKey && !only ? (field, name, since) => setModal({ type: 'hand', field: table.fields.find((f) => f.name === field)!, name, since }) : null}>
-    <CheckAgainst value={checkable ? (text) => onPasteData(text, true) : null}>
+    <CheckAgainst value={checkable ? (text) => onPasteData(text, 'check') : null}>
     <LinkedTables value={linked}>
     <MadeCellsOf table={table} marks={made}>
       <header className="table-head" ref={head} data-short data-choosing={choosing || undefined}>
@@ -1449,8 +1449,8 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
               <Popover onClose={closeMenu} className="menu">
                 <MenuGroup text="加資料" />
                 {table.can.alter && <MenuItem text="新增欄位" hint="每一筆多記一項內容，也可以自動計算" onClick={() => { setMenu(false); setModal({ type: 'field', field: null }) }} />}
-                {table.can.insert && <MenuItem text="匯入 Excel 或 CSV" hint="加進整個檔案，或用新版的檔案更新" onClick={() => { setMenu(false); setModal({ type: 'import' }) }} />}
-                {table.can.insert && table.can.update && <MenuItem text="貼上資料" hint="先看哪些是新的、哪些會修改，再寫入" onClick={() => { setMenu(false); onPasteData() }} />}
+                {table.can.insert && !table.can.update && <MenuItem text="匯入 Excel 或 CSV" hint="加進整個檔案，或用新版的檔案更新" onClick={() => { setMenu(false); setModal({ type: 'import' }) }} />}
+                {(table.can.insert && table.can.update || !isForm && checkable) && <MenuItem text="匯入、核對名單" hint="貼上或選 Excel 檔，先看差異；盤點、點名也在這裡" onClick={() => { setMenu(false); onPasteData(undefined, 'here') }} />}
                 {table.can.insert && (series || (/值日|值班|輪|班表|排班/.test(table.name) && table.fields.some((f) => f.kind === 'date' && !f.readonly))) && <MenuItem text="照順序接著往下排" hint="值日、輪班、固定的工作：照原本的間隔和輪流的順序，再排幾次" onClick={() => { setMenu(false); setModal({ type: 'series' }) }} />}
                 <MenuGroup text="救回、紀錄與通知" />
                 {table.can.delete && table.restorable && <MenuItem text="最近刪除的資料" hint={manager === null ? '你和同事刪除的資料，7 天內都能救回來' : '你刪除的資料，7 天內都能救回來'} onClick={() => { setMenu(false); setModal({ type: 'trash' }) }} />}
@@ -1475,8 +1475,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
                 {table.can.alter && <MenuItem text="寫說明" hint="每一欄是什麼意思，讓同事與 AI 助理看得懂" onClick={() => { setMenu(false); setModal({ type: 'notes' }) }} />}
                 {table.can.alter && <MenuItem text="重新命名表格" onClick={() => { setMenu(false); setModal({ type: 'renameTable' }) }} />}
                 {phone && (editable || own) && hasLinks(table.name, tables) && <MenuItem text="看關係圖" hint="這張表連到哪些表、哪些表連到這裡" onClick={() => { setMenu(false); onMap() }} />}
-                <MenuGroup text="核對與修改" />
-                {!isForm && checkable && <MenuItem text="盤點、點名" hint="拿一份名單來核對，標出誰在名單上、誰不在" onClick={() => { setMenu(false); onPasteData(undefined, true) }} />}
+                {replaceable && <MenuGroup text="修改" />}
                 {replaceable && <MenuItem text="尋找與取代" hint="例如把離職同事換成接手的人" onClick={() => { setMenu(false); setModal({ type: 'replace' }) }} />}
                 <MenuGroup text="這個畫面" />
                 {phone && shared && hasLinks(table.name, tables) && <MenuItem text="和其他表合起來看" hint="把連在一起的好幾張表合成一個畫面" onClick={() => { setMenu(false); setModal({ type: 'layout', kind: 'across' }) }} />}
@@ -1689,7 +1688,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
             {PERIODS.includes(search.trim()) && table.fields.filter((f) => OPS[f.kind].includes('during')).map((f) => (
               <button key={f.name} onClick={() => { setSearch(''); change({ ...config, filters: [...config.filters, { field: f.name, op: 'during', value: search.trim() }] }) }}>只看「{f.name}」是{search.trim()}的</button>
             ))}
-            {checkable && search.trim().split(/[\s,，、;；]+/).length > 2 && <button className="primary" onClick={() => { setSearch(''); onPasteData(search.trim().split(/[\s,，、;；]+/).join('\n'), true) }}>核對這 {search.trim().split(/[\s,，、;；]+/).length} 個，看誰在、誰不在</button>}
+            {checkable && search.trim().split(/[\s,，、;；]+/).length > 2 && <button className="primary" onClick={() => { setSearch(''); onPasteData(search.trim().split(/[\s,，、;；]+/).join('\n'), 'check') }}>核對這 {search.trim().split(/[\s,，、;；]+/).length} 個，看誰在、誰不在</button>}
             {search.trim() && onFind && <button onClick={() => onFind(search.trim())}>到所有表格找「{search.trim()}」，寫法很像的也會列出來</button>}
             {search && <button onClick={() => { setSearch(''); setOffset(0) }}>清除搜尋</button>}
             {config.filters.length > 0 && <button onClick={() => { change({ ...config, filters: [] }); setTool(null) }}>不篩選，看全部</button>}

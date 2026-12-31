@@ -1,10 +1,14 @@
 import { useEffect, useLayoutEffect } from 'react'
 import { sessionHeader } from './hosted.ts'
 import { touring } from './touring.ts'
+import { MAX_TRAIL } from '../../shared/feedback.ts'
 import { CLICKS, DOING, type UsageItem } from '../../shared/usage.ts'
 
 // 記下哪個功能用了幾次、每個畫面停留多久，隔一陣子一起送出；不包含是誰，也不包含資料內容。
 const waiting = new Map<string, UsageItem>()
+/** 最近用過的，新的在後面；給意見時附上，才知道卡在哪裡。 */
+let steps: string[] = []
+export const recentSteps = (now: string) => steps.filter((s) => s !== `screen.${now}`).slice(-MAX_TRAIL)
 function add(event: string, n: number, seconds: number) {
   // 導讀自動打開的不算有人用。
   if (touring.now) return
@@ -15,7 +19,9 @@ function add(event: string, n: number, seconds: number) {
 export const USED = 'tabloom:used'
 export const used = (event: string) => {
   add(event, 1, 0)
-  if (!touring.now) dispatchEvent(new CustomEvent(USED, { detail: event }))
+  if (touring.now) return
+  steps = [...steps.filter((s) => s !== event), event].slice(-MAX_TRAIL - 1)
+  dispatchEvent(new CustomEvent(USED, { detail: event }))
 }
 
 /** 正在做、打開過的功能。 */

@@ -24,8 +24,8 @@ export class FeedbackBox {
   #sent = new Map<string, { hour: number; n: number }>()
   constructor(db: Pool) { this.#db = db }
 
-  /** who 是送的人或系統，只用來限制次數。 */
-  async add(who: string, f: NewFeedback): Promise<string> {
+  /** who 是送的人或系統，只用來限制次數；已經數過的是 null。 */
+  async add(who: string | null, f: NewFeedback): Promise<string> {
     const text = f.text.trim()
     if (!text) throw new UserError('請先寫下你的意見。')
     if (f.shots.length > MAX_SHOTS) throw new UserError(`截圖最多 ${MAX_SHOTS} 張。`)
@@ -35,7 +35,7 @@ export class FeedbackBox {
       if (!pictureType(data)) throw new UserError('這不是看得懂的圖片，請用 JPG、PNG、GIF 或 WebP。')
       return data
     })
-    this.#count(who, f.key ? PER_KEY : PER_PERSON)
+    if (who !== null) this.count(who, f.key ? PER_KEY : PER_PERSON)
     return transaction(this.#db, async (tx) => {
       const { rows: [r] } = await tx.query<{ id: string }>(
         'insert into tabloom.feedback (text, screen, user_id, key_id, source, reporter) values ($1, $2, $3, $4, $5, $6) returning id::text',
@@ -45,7 +45,7 @@ export class FeedbackBox {
     })
   }
 
-  #count(who: string, most: number) {
+  count(who: string, most = PER_PERSON) {
     const hour = Math.floor(Date.now() / 3_600_000), now = this.#sent.get(who), n = now?.hour === hour ? now.n : 0
     if (n >= most) throw new UserError(`一小時最多送 ${most} 則，請稍後再送。`, 429)
     this.#sent.set(who, { hour, n: n + 1 })

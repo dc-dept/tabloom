@@ -7,6 +7,7 @@ import type { MailOptions } from './deliver.ts'
 import type { OidcOptions } from './oidc.ts'
 import { Directory, type DirectoryOptions } from './directory.ts'
 import { platformFromEnv, type PlatformOptions } from './platform.ts'
+import { wishesFromEnv } from './wishes.ts'
 import { SharedDatabase } from './provision.ts'
 import { setUpTrial } from './trial.ts'
 
@@ -74,13 +75,16 @@ export function assistantFromEnv(env: Record<string, string | undefined>): objec
   throw new Error('ASSISTANT 不是正確的 JSON。')
 }
 
+const PATH = /^\/[^/\\]/
 /**
  * 這裡是不是測試區。正式區常沿用同一份設定，所以不是開關，而是寫明哪個網址是測試區：
  * 和 TABLOOM_URL 不一樣，或不是試用站，就當作正式區。
+ * 有些平台不准在設定裡寫自己的網址，所以也可以只寫路徑（/apps/tabloom/）；只寫 / 不算，不然哪個網址都一樣。
  */
 export function isPlayground(env: Record<string, string | undefined>, url: string): boolean {
   if (!env.PLAYGROUND_URL) return false
-  const same = URL.canParse(env.PLAYGROUND_URL) && new URL(env.PLAYGROUND_URL).href === new URL(url).href
+  const at = PATH.test(env.PLAYGROUND_URL) ? url : undefined
+  const same = URL.canParse(env.PLAYGROUND_URL, at) && new URL(env.PLAYGROUND_URL, at).href === new URL(url).href
   if (same && env.TRIAL === 'true') return true
   console.error(`沒有開啟測試區的功能：${same ? '只有 TRIAL=true 的試用站能開。' : 'PLAYGROUND_URL 和 TABLOOM_URL 不一樣，所以把這裡當作正式區。'}`)
   return false
@@ -96,11 +100,15 @@ export async function startFromEnv(restart?: () => void) {
   }
   const port = Number(process.env.PORT ?? 3000)
   const url = TABLOOM_URL || `http://localhost:${port}`
-  let platform
-  try { platform = platformFromEnv(process.env); } catch (e) { console.error((e as Error).message); process.exit(1) }
+  let platform, wishes
+  try { platform = platformFromEnv(process.env); wishes = wishesFromEnv(process.env) } catch (e) { console.error((e as Error).message); process.exit(1) }
   // 只有平台連得到 tabloom，畫面的網址也和 tabloom 自己看到的不同，不能用猜的。
   if (platform && (!TABLOOM_URL || oidcFromEnv())) {
     console.error('設定 PLATFORM 時一定要有 TABLOOM_URL，而且不能同時使用 OIDC_*。')
+    process.exit(1)
+  }
+  if (wishes && !platform?.proof) {
+    console.error('設定 WISHES 時一定要有 PLATFORM，而且 PLATFORM 要寫「proof」。')
     process.exit(1)
   }
   let directory
@@ -117,7 +125,7 @@ export async function startFromEnv(restart?: () => void) {
   }
   if (provisioner && hosts?.length && !hosts.includes(provisioner.host)) hosts.push(provisioner.host)
   const { app, auth, oidc } = await createApp({
-    pool, provisioner, ordering: provisioner !== null || process.env.DATABASE_REQUESTS === 'true', secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: aiFromEnv(), mail: mailFromEnv(), platform, directory, assistant: assistantFromEnv(process.env), backup: process.env.BACKUP === 'true' ? new Backup(DATABASE_URL) : null, restart, hostFile: process.env.HOST_FILE || null, hookHosts: process.env.WEBHOOK_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean) ?? [],
+    pool, provisioner, ordering: provisioner !== null || process.env.DATABASE_REQUESTS === 'true', secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: aiFromEnv(), mail: mailFromEnv(), platform, directory, wishes, assistant: assistantFromEnv(process.env), backup: process.env.BACKUP === 'true' ? new Backup(DATABASE_URL) : null, restart, hostFile: process.env.HOST_FILE || null, hookHosts: process.env.WEBHOOK_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean) ?? [],
     playground: isPlayground(process.env, url) ? data : null, playgroundDaily: process.env.PLAYGROUND_DAILY !== 'false',
     // 試用站只放示範資料，沒有另外設定時不能連到其他資料庫。
     databaseHosts: hosts?.length ? hosts : trial ? [new URL(data).hostname, ...(provisioner ? [provisioner.host] : [])] : null,

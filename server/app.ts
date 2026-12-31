@@ -1,4 +1,4 @@
-import { versionIn } from '../shared/version.ts'
+import { versionIn, versionLabel } from '../shared/version.ts'
 import { existsSync, readFileSync } from 'node:fs'
 import { Readable } from 'node:stream'
 import { join } from 'node:path'
@@ -64,6 +64,7 @@ import { GROUP, keepUnseen, keepUnseenLayout, Meta, seenName, seenOnly } from '.
 import { siteOf, within } from './site.ts'
 import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type Identity, type OidcOptions } from './oidc.ts'
 import { Platform, type PlatformOptions } from './platform.ts'
+import { Wishes, type WishesOptions } from './wishes.ts'
 import type { Backup } from './backup.ts'
 import { Playground } from './playground.ts'
 import { mcp, NO_HISTORY, NOBODY, NOT_ALLOWED, READ_ONLY, type RpcBody } from './mcp.ts'
@@ -95,7 +96,7 @@ import { Orders } from './orders.ts'
 import type { Provisioner } from './provision.ts'
 import { Requests } from './requests.ts'
 import { Directory, type DirectoryOptions } from './directory.ts'
-import { Groups } from './groups.ts'
+import { Groups, PEEK } from './groups.ts'
 import { People } from './people.ts'
 import type { Person } from '../shared/people.ts'
 import { Org } from './org.ts'
@@ -113,7 +114,7 @@ import { LEVELS, PRACTICE_DAYS, SCENES, startAt, type Practice } from '../shared
 import { Trash, tableOid } from './trash.ts'
 import { FeedbackBox } from './feedback.ts'
 import { Usage } from './usage.ts'
-import { MAX_FEEDBACK, MAX_REPLY, MAX_SHOTS, type Verdict } from '../shared/feedback.ts'
+import { contextOf, MAX_FEEDBACK, MAX_REPLY, MAX_SHOTS, MAX_TRAIL, type Said, type Verdict } from '../shared/feedback.ts'
 import { Sprouts } from './sprout.ts'
 import { SLOTS, type Worn } from '../shared/sprout.ts'
 import { Registrar } from './registry.ts'
@@ -124,7 +125,7 @@ import { Deliveries } from './deliveries.ts'
 import { Watches } from './watches.ts'
 import { Automations, type Actor, type Touched as Changed } from './automate.ts'
 import { Hooks, type Send } from './hooks.ts'
-import { DOING, SCREENS, type UsageItem } from '../shared/usage.ts'
+import { DOING, REPORTABLE, SCREENS, type UsageItem } from '../shared/usage.ts'
 
 const str = { type: 'string', maxLength: 10_000 } as const
 const name = { type: 'string', maxLength: 200 } as const
@@ -261,6 +262,8 @@ export interface AppOptions {
   oidc?: OidcOptions | null
   /** 放在公司的應用程式平台裡執行；null 表示自己有網址。 */
   platform?: PlatformOptions | null
+  /** 平台上專門收需求的服務，意見改放到那裡；null 表示 tabloom 自己收。 */
+  wishes?: WishesOptions | null
   /** 從公司的登入服務查同事；null 表示只找用過 tabloom 的人與名冊。 */
   directory?: DirectoryOptions | null
   /** 平台的 AI 助手要讀的設定，放在 /assistant.json，不用登入。 */
@@ -287,13 +290,14 @@ export interface AppOptions {
   logger?: boolean
 }
 
-export async function createApp({ pool, secret, url, databaseHosts = null, ordering = false, provisioner = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, directory: directoryOptions = null, assistant = null, backup = null, restart, playground: playgroundUrl = null, playgroundDaily = true, ai = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) {
+export async function createApp({ pool, secret, url, databaseHosts = null, ordering = false, provisioner = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, directory: directoryOptions = null, wishes: wishesOptions = null, assistant = null, backup = null, restart, playground: playgroundUrl = null, playgroundDaily = true, ai = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) {
   if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
   const oidc = oidcOptions && new Oidc(oidcOptions, secret, url)
   let restarting = false
   await ensureSettings(pool)
   trace(pool, transaction)
   const platform = platformOptions && new Platform(platformOptions)
+  const wishes = platform && wishesOptions && new Wishes(wishesOptions, platform, url)
   const auth = new Auth(pool, oidc !== null || platform !== null, !platform)
   const databases = new Databases(pool, secret, databaseHosts)
   /** 每一次讀結構都從這裡開始，遮住的欄位才補得上內容。 */
@@ -580,10 +584,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     app.get('/health', async (_req, reply) => (restarting ? reply.code(503).send({ ok: false }) : { ok: true }))
     app.post<{ Body: { ticket: string } }>('/api/auth/launch', { config: open, schema: { body: object({ ticket: { type: 'string', minLength: 1, maxLength: 10_000 } }, ['ticket']) } }, async (req) => {
       try {
-        const { identity, owner, byName } = await platform.redeem(req.body.ticket)
+        const { identity, owner, byName, proof } = await platform.redeem(req.body.ticket)
         const { token } = await auth.loginWith(identity, { owner, sameEmail: byName })
         await remember(token, identity)
-        return { me: await auth.user(token), token }
+        const me = await auth.user(token)
+        if (me) wishes?.remember(me.id, proof)
+        return { me, token }
       } catch (e) {
         if (!(e instanceof SignInError)) throw e
         if (e.cause) console.error(`從平台登入失敗：${explain(e.cause)}`)
@@ -653,11 +659,16 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   type GroupRequest = { Params: { id: string } }
   const groupParams = object({ id }, ['id'])
   // 分享時要選，所以登入的人都看得到有哪些群組；裡面有誰只給系統管理員，或已經分享給它的管理者。
+  const groupCode = { type: 'string', maxLength: 40 }
   app.get('/api/groups', async (req) => groups.list(req.me!.admin))
-  app.post<{ Body: { name: string; claim?: string } }>('/api/groups', { preHandler: adminOnly, schema: { body: object({ name, claim: { type: 'string', minLength: 1, maxLength: 200 } }, ['name']) } },
-    async (req) => groups.create(req.body.name, req.body.claim ?? null))
-  app.patch<GroupRequest & { Body: { name: string } }>('/api/groups/:id', { preHandler: adminOnly, schema: { params: groupParams, body: object({ name }, ['name']) } },
-    async (req) => { await groups.rename(req.params.id, req.body.name); return {} })
+  app.post<{ Body: { name: string; claim?: string; code?: string } }>('/api/groups', { preHandler: adminOnly, schema: { body: object({ name, claim: { type: 'string', minLength: 1, maxLength: 200 }, code: groupCode }, ['name']) } },
+    async (req) => groups.create(req.body.name, req.body.claim ?? null, req.body.code))
+  app.post<{ Body: { rows: { code: string; name: string }[] } }>('/api/groups/codes', { preHandler: adminOnly, schema: { body: object({ rows: { ...list(object({ code: groupCode, name }, ['code', 'name']), 2000), minItems: 1 } }, ['rows']) } },
+    async (req) => { await groups.fill(req.body.rows); return {} })
+  app.patch<GroupRequest & { Body: { name: string; code?: string } }>('/api/groups/:id', { preHandler: adminOnly, schema: { params: groupParams, body: object({ name, code: groupCode }, ['name']) } },
+    async (req) => { await groups.rename(req.params.id, req.body.name, req.body.code); return {} })
+  // 能分享的人先看一下這一組有誰；只給幾位，照看到的位數計次。
+  app.get<GroupRequest>('/api/groups/:id/peek', { schema: { params: groupParams } }, async (req) => { await staff.allow(req.me!, PEEK); return groups.peek(req.params.id) })
   app.delete<GroupRequest>('/api/groups/:id', { preHandler: adminOnly, schema: { params: groupParams } },
     async (req) => { const leftover = await databases.endGroup(req.params.id); await groups.remove(req.params.id); return { leftover } })
   app.get<GroupRequest>('/api/groups/:id/people', { preHandler: adminOnly, schema: { params: groupParams } }, async (req) => groups.people(req.params.id))
@@ -721,6 +732,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   })
   app.get<Params & EventsQuery>('/api/databases/:db/access-events', { schema: eventsQuery }, async (req) => { await databases.requireOwner(req.params.db, req.me!.id); return org.events(req.params.db, req.query) })
 
+  const dist = fileURLToPath(new URL('../web/dist', import.meta.url))
+  const version = existsSync(join(dist, 'index.html')) ? versionIn(readFileSync(join(dist, 'index.html'), 'utf8')) : null
+
   // ---- 使用狀況與意見 ----
 
   const count = (maximum: number) => ({ type: 'integer', minimum: 0, maximum })
@@ -733,10 +747,31 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
 
   const said = { type: 'string', maxLength: MAX_FEEDBACK } as const, shots = list({ type: 'string', maxLength: Math.ceil(MAX_PICTURE / 3) * 4 }, MAX_SHOTS)
   const SHOTS_LIMIT = MAX_SHOTS * 3 * 1024 * 1024
-  app.post<{ Body: { text: string; screen: string; named: boolean; shots?: string[] } }>('/api/feedback',
-    { bodyLimit: SHOTS_LIMIT, schema: { body: object({ text: said, screen: { type: 'string', enum: Object.keys(SCREENS) }, named: { type: 'boolean' }, shots }, ['text', 'screen', 'named']) } },
-    async (req) => { await feedback.add(`user/${req.me!.id}`, { text: req.body.text, screen: req.body.screen, user: req.body.named ? req.me!.id : null, shots: req.body.shots ?? [] }); return {} })
-  app.get('/api/feedback', async (req) => ({ mine: await feedback.mine(req.me!.id), waiting: req.me!.admin ? await feedback.waiting() : 0 }))
+  // steps 是剛才用過的功能；畫面上先給他看過，沒有附上時就不送。
+  app.post<{ Body: { text: string; screen: string; named: boolean; shots?: string[]; steps?: string[]; pool?: boolean } }>('/api/feedback',
+    { bodyLimit: SHOTS_LIMIT, schema: { body: object({ text: said, screen: { type: 'string', enum: Object.keys(SCREENS) }, named: { type: 'boolean' }, shots, steps: list({ type: 'string', enum: [...REPORTABLE] }, MAX_TRAIL), pool: { type: 'boolean' } }, ['text', 'screen', 'named']) } },
+    async (req): Promise<Said> => {
+      const { screen, named, steps, pool: there, shots = [] } = req.body, me = req.me!.id
+      if (!req.body.text.trim()) throw new UserError('請先寫下你的意見。')
+      const text = steps ? `${req.body.text.trim()}\n\n${contextOf(screen, steps, versionLabel(version))}` : req.body.text
+      if (text.length > MAX_FEEDBACK) throw new UserError('寫太長了，請縮短一點。')
+      // 那個服務會記下是誰，所以不留名的、有截圖的一律留在 tabloom。
+      const toPool = wishes !== null && there === true && named && !shots.length
+      if (toPool) {
+        feedback.count(`user/${me}`)
+        try { return { pool: { link: await wishes.draft(me, text) } } } catch (e) { console.error(`意見沒有放進收需求的服務，改由 tabloom 收：${explain(e)}`) }
+      }
+      await feedback.add(toPool ? null : `user/${me}`, { text, screen, user: named ? me : null, shots })
+      return toPool ? { missed: true } : {}
+    })
+  app.get('/api/feedback', async (req) => ({ mine: await feedback.mine(req.me!.id), waiting: req.me!.admin ? await feedback.waiting() : 0, pool: wishes?.name ?? null, version: versionLabel(version) }))
+  app.get('/api/feedback/pool', async (req) => {
+    if (!wishes) throw new UserError('這裡沒有接收需求的服務。', 404)
+    try { return await wishes.mine(req.me!.id) } catch (e) {
+      console.error(`查不到收需求的服務的進度：${explain(e)}`)
+      throw new UserError(e instanceof SignInError && e.problem === 'expired' ? `要看「${wishes.name}」的進度，請從平台重新打開 tabloom。` : `現在查不到「${wishes.name}」的進度，請稍後再試。`, 503)
+    }
+  })
   app.post('/api/feedback/seen', async (req) => { await feedback.seen(req.me!.id); return {} })
   app.get<{ Params: { id: string; n: string } }>('/api/feedback/:id/shots/:n', { schema: { params: object({ id, n: { type: 'string', pattern: '^[0-9]$' } }, ['id', 'n']) } },
     async (req) => ({ data: await feedback.shot(req.params.id, Number(req.params.n), req.me!) }))
@@ -3994,11 +4029,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     return {}
   })
 
-  const dist = fileURLToPath(new URL('../web/dist', import.meta.url))
   // assets 裡的檔名會跟著內容變，可以一直留著；網頁本身每次都要問，更新後才拿得到新的。
   const setHeaders = (reply: FastifyReply, path: string) => { if (path.startsWith(join(dist, 'assets'))) void reply.header('cache-control', 'public, max-age=31536000, immutable') }
   // 開著的畫面每分鐘問一次；只有畫面真的不一樣時，才請人更新（web/src/version.ts）。
-  const version = existsSync(join(dist, 'index.html')) ? versionIn(readFileSync(join(dist, 'index.html'), 'utf8')) : null
   app.get('/api/version', { config: open }, async (_req, reply) => { void reply.header('cache-control', 'no-store'); return { version } })
   if (existsSync(dist)) {
     await app.register(fastifyStatic, { root: dist, setHeaders, ...(platform && { index: false }) })

@@ -113,7 +113,7 @@ function RosterPaste({ onDone }: { onDone: () => void }) {
       {!p && <form onSubmit={(e) => { e.preventDefault(); look.run() }}>
         <label>從 Excel 或人事系統複製整份名單，貼在這裡
           <textarea autoFocus rows={8} value={text} placeholder={'email\t部門\t狀態\nada@example.com\t業務部\t在職\nbo@example.com\t採購部\t離職'} onChange={(e) => setText(e.target.value)} /></label>
-        <Hint>要有 email 和部門兩欄。先看會變成怎樣，確認後才會更新；名單沒提到的群組不會動。</Hint>
+        <Hint>要有 email 和部門兩欄，部門寫名稱或代號都行。先看會變成怎樣，確認後才會更新；名單沒提到的群組不會動。</Hint>
         {text.trim() && <p>{roster.rows.length ? `讀到 ${roster.rows.length} 人、${teams.length} 個部門${teams.length ? `：${teams.slice(0, 6).join('、')}${teams.length > 6 ? '…' : ''}` : '，請確認第一列有「部門」這個標題'}。` : '還沒讀到 email。'}</p>}
         {roster.skipped.length > 0 && <details className="notice warn"><summary>有 {roster.skipped.length} 行沒有 email，會略過</summary><ul>{roster.skipped.slice(0, 50).map((l, i) => <li key={i}>{l}</li>)}</ul></details>}
         <p><button className="primary" disabled={!roster.rows.length || look.busy}>{look.busy ? '整理中…' : '看會變成怎樣'}</button></p>

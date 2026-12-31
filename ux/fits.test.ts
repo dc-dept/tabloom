@@ -75,7 +75,7 @@ test('手機回看某一天的整張表：金額與日期不斷成兩行，一�
   } finally { await world.close() }
 })
 
-for (const phone of [false, true]) test(`${phone ? '手機' : '電腦'}：匯入新版的檔案時，「會變成兩份」與「更新原有的資料」馬上看得到`, { timeout: 60_000 }, async () => {
+for (const phone of [false, true]) test(`${phone ? '手機' : '電腦'}：匯入新版的檔案時，差在哪裡與「更新表格」馬上看得到`, { timeout: 60_000 }, async () => {
   const world = await newWorld()
   try {
     await world.call('POST', '/tables', { name: '設備清單', fields: ['編號', '名稱', '類別', '保管人', '放在哪裡'].map((name) => ({ name, kind: 'text' })) })
@@ -84,18 +84,17 @@ for (const phone of [false, true]) test(`${phone ? '手機' : '電腦'}：匯入
     if (phone) await page.getByRole('button', { name: '所有表格', exact: true }).click()
     await page.locator('.sidebar').getByText('設備清單').click()
     await page.getByText('更多 ⋯').first().click()
-    await page.getByText('匯入 Excel 或 CSV').click()
-    await page.locator('dialog input[type=file]').setInputFiles({ name: '設備清單 新版.csv', mimeType: 'text/csv', buffer: Buffer.from('編號,名稱,類別,保管人,放在哪裡\nE-001,投影機,會議,林,3F\nE-002,示波器,量測,王,3F\nE-003,筆電,電腦,林,2F\nE-030,麥克風,會議,王,1F\n') })
+    await page.getByText('匯入、核對名單').click()
+    await page.locator('.paste input[type=file]').setInputFiles({ name: '設備清單 新版.csv', mimeType: 'text/csv', buffer: Buffer.from('設備清單 十二月版,,,,\n編號,名稱,類別,保管人,放在哪裡\nE-001,投影機,會議,林,3F\nE-002,示波器,量測,王,3F\nE-003,筆電,電腦,林,2F\nE-030,麥克風,會議,王,1F\n') })
     await page.getByRole('button', { name: '檢查', exact: true }).click()
-    const update = page.getByRole('button', { name: '更新原有的資料' })
+    const update = page.getByRole('button', { name: /^更新表格/ })
     await update.waitFor()
     // 真的看得到：那一點上面沒有蓋著別的東西。
     const shown = (text: string) => page.getByText(text).evaluate((e) => { const b = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(b.x + 20, b.y + 8)) })
-    await expect.poll(() => shown('檔案裡有 3 筆的「編號」已經在表格裡')).toBe(true)
-    expect(await shown('更新原有的資料')).toBe(true)
+    await expect.poll(() => shown('內容不同')).toBe(true)
+    expect(await shown('更新表格')).toBe(true)
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-import-${phone}.png`, scale: 'css' })
     await update.click()
-    await page.getByRole('button', { name: /^更新表格/ }).click()
     await expect.poll(async () => (await world.pool.query('select count(*)::int n from "設備清單"').catch(() => world.pool.query('select count(*)::int n from demo."設備清單"'))).rows[0].n).toBe(4)
   } finally { await world.close() }
 })
