@@ -264,6 +264,51 @@ export function ImportDialog({ start, near = null, canCreate = true, onBooks, in
   const duplicate = table && targets.some((t, i) => t !== SKIP && targets.indexOf(t) !== i)
   const nothing = targets.every((t) => t === SKIP)
 
+  // 還沒比對時在上面，先對好欄位；比對之後重點是哪裡不一樣，收到最下面。
+  const setup = file && (
+    <details className="setup" open={!checked?.merge}>
+      <summary hidden={!checked?.merge}>檔案的哪一欄放到哪裡</summary>
+    <label>哪一列是欄位名稱
+      <select value={file.head ?? ''} disabled={busy} onChange={(e) => reread(sheet!.data, { ...options, head: e.target.value === '' ? null : Number(e.target.value) })}>
+        {sheet!.data.rows.map((r, i) => (i < 10 || i === file.head) && (
+          <option key={i} value={i}>{withoutRefs(r.filter(Boolean).join('、')).slice(0, 60)}</option>
+        ))}
+        <option value="">沒有欄位名稱，第一列就是資料</option>
+      </select>
+    </label>
+    {splits.list.map((t, n) => (
+      <SplitCells key={`${file.part}/${t.columns.join()}`} title={raw!.header} rows={raw!.rows} about={titles(sheet!.data, raw!.head)} together={t} choice={splits.choices[n]!} left={laid!.left[n]!} arranged={laid!} disabled={busy}
+        onChange={(to, choice) => split({ list: splits.list.with(n, to), choices: splits.choices.with(n, choice) })} />
+    ))}
+    <Preview header={file.header} rows={file.rows} />
+    <ReadNotes notes={[...otherSheets(source!.sheets, sheet!.index), ...file.notes, ...dated?.notes ?? [], ...file.header.flatMap((h, i) => (targets[i] === SKIP || targets[i] === undefined ? [] : explainColumn(h, file.rows.map((r) => r[i]!), table ? writable.find((f) => f.name === targets[i])?.kind as EditableKind : targets[i] as EditableKind, !!table)))]}
+      keep={options.keep} disabled={busy} onKeep={(keep) => reread(sheet!.data, { ...options, keep })} />
+    {!table && <fieldset className="plain" disabled={busy || !!checked}>{doubts.note}</fieldset>}
+    <div className="mapping">
+      <table>
+        <thead><tr><th>檔案裡的欄位</th><th>內容</th><th>{table ? '匯入到' : '類型'}</th></tr></thead>
+        <tbody>
+          {file.header.map((h, i) => (
+            <tr key={i}>
+              <td>{h}</td>
+              <td className="hint">{withoutRefs(file.rows.slice(0, 20).map((r) => r[i]!).filter(Boolean).slice(0, 2).join('、'))}</td>
+              <td>
+                <select aria-label={`「${h}」${table ? '匯入到' : '的類型'}`} value={targets[i]}
+                  onChange={(e) => { setMoved(true); setTargets(targets.with(i, e.target.value)); setChecked(null); setMatch(''); setChanged([]) }}>
+                  <option value={SKIP}>不匯入</option>
+                  {table
+                    ? writable.map((f) => <option key={f.name}>{f.name}</option>)
+                    : EDITABLE.filter((k) => k !== 'link' && k !== 'links').map((k) => <option key={k} value={k}>{KINDS[k].label}</option>)}
+                </select>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+    </details>
+  )
+
   return (
     <Dialog use="import" title={table ? `匯入檔案到「${table.name}」` : '匯入 Excel 或 CSV'} onClose={onClose} wide>
       <form ref={form} onSubmit={(e) => { e.preventDefault(); if (looking) onClose(); else if (checked) commit.run(); else if (file) check.run(match, addNames, true) }}>
@@ -305,48 +350,7 @@ export function ImportDialog({ start, near = null, canCreate = true, onBooks, in
                 </select>
               </label>
             )}
-            {/* 開始比對之後，重點是哪裡不一樣；欄位怎麼對應先收起來。 */}
-            <details className="setup" open={!checked?.merge}>
-              <summary hidden={!checked?.merge}>檔案的哪一欄放到哪裡</summary>
-            <label>哪一列是欄位名稱
-              <select value={file.head ?? ''} disabled={busy} onChange={(e) => reread(sheet!.data, { ...options, head: e.target.value === '' ? null : Number(e.target.value) })}>
-                {sheet!.data.rows.map((r, i) => (i < 10 || i === file.head) && (
-                  <option key={i} value={i}>{withoutRefs(r.filter(Boolean).join('、')).slice(0, 60)}</option>
-                ))}
-                <option value="">沒有欄位名稱，第一列就是資料</option>
-              </select>
-            </label>
-            {splits.list.map((t, n) => (
-              <SplitCells key={`${file.part}/${t.columns.join()}`} title={raw!.header} rows={raw!.rows} about={titles(sheet!.data, raw!.head)} together={t} choice={splits.choices[n]!} left={laid!.left[n]!} arranged={laid!} disabled={busy}
-                onChange={(to, choice) => split({ list: splits.list.with(n, to), choices: splits.choices.with(n, choice) })} />
-            ))}
-            <Preview header={file.header} rows={file.rows} />
-            <ReadNotes notes={[...otherSheets(source!.sheets, sheet!.index), ...file.notes, ...dated?.notes ?? [], ...file.header.flatMap((h, i) => (targets[i] === SKIP || targets[i] === undefined ? [] : explainColumn(h, file.rows.map((r) => r[i]!), table ? writable.find((f) => f.name === targets[i])?.kind as EditableKind : targets[i] as EditableKind, !!table)))]}
-              keep={options.keep} disabled={busy} onKeep={(keep) => reread(sheet!.data, { ...options, keep })} />
-            {!table && <fieldset className="plain" disabled={busy || !!checked}>{doubts.note}</fieldset>}
-            <div className="mapping">
-              <table>
-                <thead><tr><th>檔案裡的欄位</th><th>內容</th><th>{table ? '匯入到' : '類型'}</th></tr></thead>
-                <tbody>
-                  {file.header.map((h, i) => (
-                    <tr key={i}>
-                      <td>{h}</td>
-                      <td className="hint">{withoutRefs(file.rows.slice(0, 20).map((r) => r[i]!).filter(Boolean).slice(0, 2).join('、'))}</td>
-                      <td>
-                        <select aria-label={`「${h}」${table ? '匯入到' : '的類型'}`} value={targets[i]}
-                          onChange={(e) => { setMoved(true); setTargets(targets.with(i, e.target.value)); setChecked(null); setMatch(''); setChanged([]) }}>
-                          <option value={SKIP}>不匯入</option>
-                          {table
-                            ? writable.map((f) => <option key={f.name}>{f.name}</option>)
-                            : EDITABLE.filter((k) => k !== 'link' && k !== 'links').map((k) => <option key={k} value={k}>{KINDS[k].label}</option>)}
-                        </select>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            </details>
+            {!checked?.merge && setup}
             {!table && !twin && canCreate && <Audience db={db} manager={manager} stage={stage} onChange={setStage} />}
             {sheet!.data.uncalculated > 0 && (
               <div className="notice warn" role="status">
@@ -384,15 +388,7 @@ export function ImportDialog({ start, near = null, canCreate = true, onBooks, in
             {checked?.merge && (
               <div className="outcome" role="status" data-first>
                 <Differences same={checked.merge.same} changed={checked.merge.updated} listOnly={checked.merge.added} tableOnly={checked.merge.untouched} use={use} onUse={setUse} note="看完就好，什麼都不會改" />
-                {looking ? <Names title="只在表格裡的" names={checked.merge.untouchedNames} total={checked.merge.untouched} /> : <details>
-                  <summary>哪些不會動</summary>
-                  <ul>
-                    {checked.merge.untouched > 0 && <li>不在檔案裡的 {checked.merge.untouched.toLocaleString()} 筆：{checked.merge.untouchedNames.join('、')}{checked.merge.untouched > checked.merge.untouchedNames.length && '…'}</li>}
-                    {checked.merge.repeated && <li>檔案裡有 {checked.merge.repeated.toLocaleString()} 筆和前面的整筆都一樣，只算一次。</li>}
-                    <li>檔案裡空白的格子，會保留表格原本的內容。</li>
-                    {checked.merge.kept > 0 && <li>有 {checked.merge.kept.toLocaleString()} 格不符合欄位類型，也會保留原本的內容。</li>}
-                  </ul>
-                </details>}
+                {looking && <Names title="只在表格裡的" names={checked.merge.untouchedNames} total={checked.merge.untouched} />}
               </div>
             )}
             {checked?.merge && table && (
@@ -406,6 +402,18 @@ export function ImportDialog({ start, near = null, canCreate = true, onBooks, in
                 <ul>{checked.samples.map((s, i) => <li key={i}>第 {s.row} 筆的「{s.field}」：{s.value}</li>)}</ul>
               </div>
             ) : !checked.merge && !checked.existing && <div className="notice" role="status" data-first>✓ 檢查完成，{checked.rows.toLocaleString()} 筆都可以匯入。按下面的「匯入 {checked.rows.toLocaleString()} 筆」才會真的放進去。</div>)}
+            {checked?.merge && !looking && (
+              <details>
+                <summary>哪些不會動</summary>
+                <ul>
+                  {checked.merge.untouched > 0 && <li>不在檔案裡的 {checked.merge.untouched.toLocaleString()} 筆：{checked.merge.untouchedNames.join('、')}{checked.merge.untouched > checked.merge.untouchedNames.length && '…'}</li>}
+                  {checked.merge.repeated && <li>檔案裡有 {checked.merge.repeated.toLocaleString()} 筆和前面的整筆都一樣，只算一次。</li>}
+                  <li>檔案裡空白的格子，會保留表格原本的內容。</li>
+                  {checked.merge.kept > 0 && <li>有 {checked.merge.kept.toLocaleString()} 格不符合欄位類型，也會保留原本的內容。</li>}
+                </ul>
+              </details>
+            )}
+            {checked?.merge && setup}
           </>
         )}
         {file && unready && <p className="hint" role="status">{unready}</p>}

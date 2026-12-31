@@ -23,7 +23,7 @@ import { refHash } from '../../../shared/row/pictures.ts'
 import { Attachments, uploadFiles } from '../row/attachments.tsx'
 import { At, dragsFile, isUpload, pictureOf, Thumb, uploadPicture } from '../row/pictures.tsx'
 import { track } from '../ui/track.ts'
-import { Chip, copyToClipboard, Found, isComposing, MenuGroup, MenuItem, NamedLink, OpenLink, Hint, skipClick } from '../ui/ui.tsx'
+import { Chip, copyToClipboard, Found, isComposing, MenuItem, MenuPart, NamedLink, OpenLink, Hint, skipClick } from '../ui/ui.tsx'
 import { linkTo } from '../ui/place.ts'
 import { byKey, enter } from '../ui/focus.ts'
 import { useSweep } from '../ui/sweep.ts'
@@ -958,12 +958,13 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
         return (
           <RowMenu x={headMenu.x} y={headMenu.y} onClose={closeMenu}>
             {f.note && <p className="hint note">{f.note}</p>}
-            <MenuGroup text="找資料" />
+            <MenuPart text="找資料">
             {f.kind === 'masked' ? <Hint className="hint note">管理者把內容遮住了，所以不能用來排序、篩選或修改。</Hint> : <>{[false, true].map((desc) => <Fragment key={String(desc)}>{item(`${sortLabel(f.kind, desc)}排序`, () => onSort(f, desc))}</Fragment>)}
             {item('篩選這一欄', onFilter)}</>}
             {canGroup(f.kind) && item('依這一欄分組', onGroup)}
             {gains.filter((g) => g.field === f.name && g.action.type !== 'group' && g.action.type !== 'rules').map((g) => <Fragment key={g.text}>{item(g.text, () => onGain(g))}</Fragment>)}
-            <MenuGroup text="改內容" />
+            </MenuPart>
+            <MenuPart text="改內容">
             {onNextCell && f.cell && (() => { const next = nextColumns(table, f.cell.table).find((n) => n.value === f.cell!.value); return item(next ? `加上「${next.name}」` : '再加一欄', () => onNextCell(f, next)) })()}
             {onNextCell && f.cell && (() => {
               const next = nextColumns(table, f.cell.table).find((n) => n.value === f.cell!.value), rest = next ? restOfYear(table, next) : []
@@ -974,13 +975,15 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
             {onPart && canPart(f) && item('拆成好幾欄', onPart)}
             {onMade && !f.ai && canProject(f) && (f.kind === 'longtext' || f.name !== table.labelField) && item('把內容整理成欄位', onMade)}
             {onBring && f.kind === 'link' && !f.lookup && item(`帶出「${f.name}」的其他內容`, onBring)}
-            <MenuGroup text="怎麼顯示" />
+            </MenuPart>
+            <MenuPart text="怎麼顯示">
             {onLook && canDress(f) && item(dressLabel(f), onLook)}
             {onMark && f.kind !== 'masked' && item('上色', onMark)}
             {item('欄寬調成剛好', () => { fit(f, fields.indexOf(f)); show(f) })}
             {item('隱藏這一欄（只是畫面不列出）', onHide)}
             {whoSees && closable(table).some((x) => x.name === f.name) && item('不給某些人看這一欄', (f) => whoSees(f.name))}
-            <MenuGroup text="這一欄的設定" />
+            </MenuPart>
+            <MenuPart text="這一欄的設定">
             {table.can.alter && item(f.lookup ? `改要從「${f.lookup.link}」帶出哪些欄位` : f.formula || f.rollup ? '修改怎麼算、名稱' : '改名稱、類型或選項', onEditField)}
             {onHowMade && f.ai && item('這幾欄怎麼填', onHowMade)}
             {onRules && canBeUnique(f) && item('避免重複或撞期', onRules)}
@@ -992,6 +995,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
             {onSpread && canSpread(f) && f.kind === 'number' && item('和別的欄位一起，改成一格存一筆', onSpread)}
             {onSplit && canSplitBy(f) && item('同樣的內容只記一次（另開一張表）', onSplit)}
             {table.can.alter && !f.lookup && !f.primaryKey && (!f.readonly || !!f.formula || !!f.rollup) && <>{onTellField && item('通知同事這一欄要拿掉', onTellField, '先說一聲，還不會刪')}{item('刪除這一欄', onDeleteField, '先看誰在用')}</>}
+            </MenuPart>
           </RowMenu>
         )
       })(headMenu)}
