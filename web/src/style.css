@@ -98,7 +98,7 @@ p.error { max-height: 40vh; overflow-y: auto; scroll-margin-bottom: 90px; }
 :is(.find-button, .side-tables button, .reminders li > button, .pinned a):hover:not(:disabled) { background: var(--panel); }
 :is(.find-button, .side-tables button, .reminders li > button)[aria-current], .side-menu > [aria-expanded=true] { background: var(--quiet) !important; font-weight: 650; }
 .sidebar .find-button > .count, .badge { flex: none; min-width: 0; margin-left: auto; padding: 0; background: none; color: var(--muted); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.sidebar .find-button > .count, .badge[data-any=true] { color: var(--danger); }
+.badge[data-any=true] { color: var(--danger); }
 .reminders li > button { justify-content: space-between; }
 .side-menu[data-use=new-table] > button { color: var(--muted); }
 .side-menu .popover.menu { position: fixed; z-index: 40; width: var(--w-menu); }
@@ -1571,7 +1571,6 @@ details[open] > summary::before { transform: translateY(-1px) rotate(45deg); }
 .weekly-go { display: flex; gap: 6px; }
 .weekly-new { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 6px 0 0; font-size: 14px; }
 .weekly-new a { color: var(--accent); }
-.find-button .week-new { margin: 0 -6px 0 auto; padding: 1px 5px; border-radius: 9px; background: var(--accent-soft); color: var(--accent); font-size: 12px; line-height: 1.5; white-space: nowrap; }
 .todo-none { padding: 26px 0 10px; }
 .todo-none h2 { font-size: 20px; }
 .todo-done { display: flex; align-items: center; gap: 12px; margin: 0 18px 12px; padding: 8px 14px; border-radius: 8px; background: var(--text); color: var(--bg); }
@@ -1744,7 +1743,7 @@ h4 + .asked { margin-top: 8px; }
 .filled ul { margin: 0; padding: 0; list-style: none; } .filled h2 { font-size: 15px; } .filled a { display: inline-block; padding: 6px 0; }
 .form-sheet .my-row { margin-bottom: 14px; }
 /* 位子不夠兩個都放；同事說要改的比較急，上週的整理打開就看得到。 */
-.find-button:has(.count) .week-new { display: none; }
+
 
 /* 同事在哪裡：表格名稱旁邊的圓圈，以及格子的外框。 */
 .peers { display: inline-flex; align-items: center; flex: none; margin-left: 8px; }
@@ -3263,10 +3262,10 @@ button.soft:hover:not(:disabled) { border-color: var(--accent); background: var(
   [data-side-shut] .sidebar > .brand { padding-left: 0; justify-content: center; }
   [data-side-shut] .sidebar > .brand > :not(.side-toggle) { display: none; }
   [data-side-shut] .sidebar > .brand > .side-toggle { margin-inline: 0; }
-  [data-side-shut] :is(.sidebar > .database, .side-scroll > :not(.find-button), .side-gone, .sidebar .week-new) { display: none; }
+  [data-side-shut] :is(.sidebar > .database, .side-scroll > :not(.find-button), .side-gone) { display: none; }
   [data-side-shut] .sidebar .find-button { justify-content: center; gap: 0; padding-inline: 0; font-size: 0; }
   [data-side-shut] .sidebar .find-button > .ellipsis { display: none; }
-  [data-side-shut] .sidebar .find-button > .count { position: absolute; left: 22px; top: 1px; min-width: 15px; padding: 0 3px; border-radius: 8px; background: var(--danger); color: var(--bg); font-size: 10px; line-height: 15px; text-align: center; }
+  [data-side-shut] .sidebar .find-button > .count { position: absolute; left: 22px; top: 1px; min-width: 15px; padding: 0 3px; border-radius: 8px; font-size: 10px; line-height: 15px; }
 }
 @media print { .side-grip { display: none; } }
 
@@ -3279,3 +3278,13 @@ button.soft:hover:not(:disabled) { border-color: var(--accent); background: var(
 .tile-list th { font-size: 13px; border-bottom-color: var(--text); } .tile-list td { border-bottom-color: color-mix(in srgb, var(--line) 75%, var(--bg)); } .tile-list tbody td:not(:first-child) { color: var(--body); }
 /* 圖自己的設定放不下一排時，每張表都有的工具整組換到下一排，不讓最後一個單獨掉下去。 */
 @media (min-width: 761px) { [data-tight] .toolbar:has(.chart-tools > label ~ label, .chart-tools > select ~ select)::after { content: ''; order: 7; flex: 0 0 100%; } }
+
+/* ── 提醒的記號：只有兩種 ── */
+/* 等你處理的：實心、有數字，做完才不見。不用紅色，紅色只給過期與刪除。 */
+.sidebar .find-button > .count, .menu .count, .bottombar .count { flex: none; display: inline-block; min-width: 20px; margin-left: auto; padding: 0 6px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; }
+.menu .count { margin-left: 8px; }
+/* 有新的可以看：一個小點，看過就不見。同一列有數字時只留數字。 */
+.news-dot { flex: none; position: relative; display: inline-block; width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: color-mix(in srgb, var(--accent) 55%, var(--bg)); }
+.sidebar .find-button > .news-dot { margin-right: 6px; } .menu .news-dot { margin-left: 8px; vertical-align: 2px; } .find-button:has(> .count) > .news-dot { display: none; }
+.bottombar .count { position: absolute; top: 7px; left: calc(50% + 5px); min-width: 18px; padding: 0 5px; line-height: 18px; font-size: 11px; }
+@media (min-width: 761px) { [data-side-shut] .sidebar .find-button > .count { min-width: 16px; padding: 0 4px; border-radius: 8px; font-size: 10px; line-height: 16px; } [data-side-shut] .sidebar .find-button > .news-dot { position: absolute; left: 28px; top: 4px; margin: 0; } }

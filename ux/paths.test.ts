@@ -5553,7 +5553,7 @@ test('每週第一次打開就先整理好上週的變化；被清掉的看得�
     await world.call('POST', '/tables/料號/rows', { values: { 編號: 'P-0201', 窗口: '王小明', 單價: '1500', 版本: 'v1' } })
     await world.pool.query(`update tabloom.history set at = at - interval '7 days'`)
     await page.reload()
-    await page.getByText('上週整理好了').waitFor()
+    await page.locator('.sidebar').getByLabel('上週整理好了').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-weekly-side.png` })
     await page.getByRole('button', { name: /要處理的/ }).click()
     const week = page.getByRole('region', { name: '每週整理' })
