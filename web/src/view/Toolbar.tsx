@@ -7,7 +7,7 @@ import { sortLabel } from '../ui/format.ts'
 import type { History, Stepped } from '../row/history.ts'
 import type { Layout } from './layout.ts'
 import { usePhone } from '../ui/phone.ts'
-import { MenuItem, Popover, Hint } from '../ui/ui.tsx'
+import { BarIcon, MenuItem, Popover, Hint } from '../ui/ui.tsx'
 import { Eye } from '../account/SeenAs.tsx'
 import { useWhoSees } from '../access/WhoSees.tsx'
 
@@ -83,8 +83,9 @@ export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arran
   const marking = layout?.summary ? null : onMark
   const download = byGroup ? '下載每組的數字' : narrowed === null ? '下載 Excel 檔' : `下載這 ${narrowed.toLocaleString()} 筆`
   const rest = [
+    ...(!phone && !layout?.summary && !layout?.cards && !hidden.length ? [{ use: 'hide', name: '隱藏欄位', text: '隱藏欄位', hint: '只是這個畫面不列出來', run: () => setOpen('hide') }] : []),
     ...(marking && !marked ? [{ use: 'mark', name: '上色', text: '上色', hint: '例如過期的標成紅色', run: marking }] : []),
-    ...(onRemind && !reminded ? [{ use: 'remind', name: '提醒', text: '提醒', hint: '快到期、漏填的，打開就看到有幾筆', run: onRemind }] : []),
+    ...(onRemind ? [{ use: 'remind', name: '提醒', text: reminded ? '修改提醒' : '提醒', hint: reminded ? '這張表已經設定提醒' : '快到期、漏填的，打開就看到有幾筆', run: onRemind }] : []),
     { use: 'download', name: '下載', text: download, hint: '下載畫面上看到的內容，可以用 Excel 打開', run: onDownload },
     ...(onPrint ? [{ use: 'print', name: '列印', text: '列印', hint: '只印內容，不會印出選單與按鈕', run: onPrint }] : []),
   ]
@@ -93,7 +94,7 @@ export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arran
   const chosen: Partial<Record<Tool, string>> = { filter: filters.map((f) => `${f.field}：${f.value ?? ''}`).join('、'), group: config.group ?? '' }
   const button = (key: Tool, text: string, n: number) => (
     <button className="tool" data-guide={key} data-chosen={chosen[key] || undefined} data-active={n > 0} aria-expanded={open === key} onClick={() => { setOpen(open === key ? null : key); if (phone && key === 'filter') setMore(false) }}>
-      {text}{n > 0 && <span className="count">{n}</span>}
+      <BarIcon kind={key} />{text}{n > 0 && <span className="count">{n}</span>}
     </button>
   )
 
@@ -209,10 +210,10 @@ export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arran
           )}
         </div>
       )}
-      {!layout?.cards && hide}
+      {!layout?.cards && (phone || hidden.length > 0 || open === 'hide') && hide}
       {/* 用到了才留在外面，看得出正在生效；沒用到的收在後面那一顆。 */}
       {marking && (phone || marked) && <div className="anchor"><button className="tool" data-guide="mark" data-active={marked} title="例如過期的標成紅色" onClick={() => { setMore(false); marking() }}>上色</button></div>}
-      {onRemind && (phone || reminded) && <div className="anchor"><button className="tool" data-guide="remind" data-active={reminded} onClick={() => { setMore(false); onRemind() }}>提醒</button></div>}
+      {onRemind && phone && <div className="anchor"><button className="tool" data-guide="remind" data-active={reminded} onClick={() => { setMore(false); onRemind() }}>提醒</button></div>}
       {say && <button className="tool" data-use="say" aria-pressed={say.on} onClick={() => { setMore(false); say.set(!say.on) }}>用說的改</button>}
       <div className="steps">
         {editable && <><button className="tool" data-guide="undo" disabled={!history.undo} title={history.undoes ? `${history.undoes}（Ctrl+Z）` : 'Ctrl+Z'} onClick={() => onStep(history.undo!)}>↶ 復原</button>
@@ -224,7 +225,7 @@ export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arran
           {extra && <span className="contents" onClick={() => setMore(false)}>{extra}</span>}
         </> : <div className="anchor">
           {/* 裡面有什麼直接寫在按鈕上，不用打開來找。 */}
-          <button className="tool" data-use="tools" data-guide={rest.map((r) => r.use).join(' ')} aria-expanded={more} onClick={() => setMore(!more)}>{layout && rest.length > 2 ? `${rest.slice(0, 1).map((r) => r.name).join('、')}、下載…` : rest.map((r) => r.name).join('、')} ▾</button>
+          <button className="tool" data-use="tools" data-guide={rest.map((r) => r.use).join(' ')} aria-expanded={more} onClick={() => setMore(!more)}>{reminded ? '有提醒、下載…' : '上色、下載…'} ▾</button>
           {more && <Popover className="menu" onClose={() => setMore(false)}>{rest.map((r) => <MenuItem key={r.use} use={r.use} text={r.text} hint={r.hint} onClick={() => { setMore(false); r.run() }} />)}</Popover>}
         </div>}
       </div>

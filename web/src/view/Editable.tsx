@@ -1,11 +1,12 @@
-import { useState, type ReactNode } from 'react'
+import { useLayoutEffect, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import type { Field, ViewKind } from '../../../shared/types.ts'
 import { extrasOf, type Extra } from './fits.ts'
 import { fieldIcon, whyFixed } from '../ui/format.ts'
 import { closeGains, gainsClosed } from './gains.ts'
 import type { LayoutProps } from './layout.ts'
 import { usePhone } from '../ui/phone.ts'
-import { LockIcon } from '../ui/ui.tsx'
+import { LockIcon, Popover } from '../ui/ui.tsx'
 
 /** 平常收著，資料先看得到；展開過的人，之後每張圖都展開。 */
 const OPENED = 'tabloom:editable-open'
@@ -36,6 +37,9 @@ export function Editable({ kind, drag = [], how = '拖著改', open, opens = '�
   /** 手機上放不下，展開只算這一次。 */
   const [on, setOn] = useState(() => { try { return !phone && localStorage.getItem(OPENED) !== null } catch { return false } })
   const [busy, setBusy] = useState(false)
+  // 電腦上放在最下面那一排，按了往上展開，圖的上方只留工具。沒有那一排的畫面（例如整頁的圖）留在原地。
+  const [slot, setSlot] = useState<Element | null>(null)
+  useLayoutEffect(() => { const at = phone ? null : document.querySelector('.status > .about'); setSlot(at); if (at) setOn(false) }, [phone])
   if (props.paper) return null
   const can = table.can.update && !!table.primaryKey
   const only = (list: (Field | undefined)[]) => [...new Set(list.flatMap((f) => (f && !f.primaryKey ? [f] : [])))]
@@ -43,7 +47,7 @@ export function Editable({ kind, drag = [], how = '拖著改', open, opens = '�
   const opened = all.filter((f) => can && !f.readonly && !pulled.includes(f)), fixed = all.filter((f) => !can || f.readonly)
   const toggle = () => {
     setOn(!on)
-    if (phone) return
+    if (phone || slot) return
     try { if (on) localStorage.removeItem(OPENED); else localStorage.setItem(OPENED, '1') } catch { /* 存不了就只收這一次。 */ }
   }
   // 表裡已經有的誰都能選；要加新欄位的，能改欄位的人才看得到。
@@ -58,10 +62,10 @@ export function Editable({ kind, drag = [], how = '拖著改', open, opens = '�
       await props.onShare?.(x.slot === 'by' ? { by: name } : x.slot ? { timeline: { ...query.config.timeline, [x.slot]: name } } : {}, x.field ? undefined : `已加上「${name}」，點開一筆就能填`)
     } finally { setBusy(false) }
   }
-  return (
-    <div className="editable screen-only" role="group" aria-label="哪些能改">
-      {beside}
-      {!can ? <span className="editable-set" data-how="fixed"><b><LockIcon />你只能看</b></span> : <button className="link" aria-expanded={on} title={on ? '收起' : '列出拖著改、點開改和只能看的欄位'} onClick={toggle}>哪些能改{!on && extras.length > 0 && `，還能加 ${extras.length} 欄`} {on ? '▾' : '▸'}</button>}
+  const button = <>
+      {!can ? <span className="editable-set" data-how="fixed"><b><LockIcon />你只能看</b></span> : <button className="link" aria-expanded={on} title={on ? '收起' : '列出拖著改、點開改和只能看的欄位'} onClick={toggle}>哪些能改{!on && extras.length > 0 && `，還能加 ${extras.length} 欄`} {on || slot ? '▾' : '▸'}</button>}
+  </>
+  const sets = <>
       {can && on && <>
         {pulled.length > 0 && <span className="editable-set" data-how="drag"><b><i className="grip-mark" aria-hidden />{phone && '按住，再'}{how}</b><Names fields={pulled} tip={(f) => `「${f.name}」在圖上${phone ? '按住再拖' : '拖'}就能改`} /></span>}
         {opened.length > 0 && <span className="editable-set" data-how="open"><b>{opens}</b><Names fields={opened} tip={(f) => `「${f.name}」${opens}`} /></span>}
@@ -76,6 +80,10 @@ export function Editable({ kind, drag = [], how = '拖著改', open, opens = '�
           <button className="icon" aria-label="不再顯示這些建議" title="不再顯示這些建議" onClick={() => { closeGains(key); setAway(true) }}>✕</button>
         </span>
       )}
-    </div>
-  )
+  </>
+  if (slot) return <>
+    {beside && <div className="editable screen-only">{beside}</div>}
+    {createPortal(<div className="editable anchor screen-only" role="group" aria-label="哪些能改">{button}{on && <Popover className="up can-edit" onClose={toggle}>{sets}</Popover>}</div>, slot)}
+  </>
+  return <div className="editable screen-only" role="group" aria-label="哪些能改">{beside}{button}{sets}</div>
 }

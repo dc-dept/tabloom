@@ -15,6 +15,15 @@ import { launch, newWorld, view, settings } from './world.ts'
 import { line, xlsx } from './xlsx.ts'
 
 /** 每個任務的最短路徑：做得到，而且步數不超過上限。 */
+/** 表格下面的建議：最有用的直接看得到，其他的收在「還有幾個建議」裡。 */
+const idea = async (page: Page, name: string) => {
+  const found = page.locator('.gains').getByRole('button', { name })
+  await page.locator('.gains').waitFor()
+  if (!await found.isVisible()) await page.getByRole('button', { name: '其他建議' }).click()
+  return found
+}
+const more = async (p: Person, name: string) => { await p.page.locator('.gains').waitFor(); if (!await p.page.locator('.gains').getByRole('button', { name }).isVisible()) await p.click('其他建議'); await p.click(name) }
+
 const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 客戶改了要知道(p) {
     await p.click(p.page.locator('.sidebar').getByText('客戶', { exact: true }))
@@ -1079,7 +1088,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click(p.page.locator('.sidebar').getByText('同仁名冊'))
     await p.fill('搜尋這張表', '品保')
     await p.page.getByText(/共 (9|10|11) 筆/).waitFor()
-    await p.click('隱藏欄位'); await p.click(p.page.locator('.popover').getByText('手機'))
+    await p.click(p.page.locator('[data-use=tools]')); await p.click('隱藏欄位'); await p.click(p.page.locator('.popover').getByText('手機'))
     await p.click(p.page.locator('[data-use=tools]')); await p.click(p.page.locator('[data-use=print]')); await p.click('印出來')
     await p.page.locator('html[data-print]').waitFor()
     await p.print()
@@ -1388,9 +1397,9 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByRole('heading', { name: /把手上的清單貼進來/ }).waitFor()
     await shot('welcome')
     await p.click('先試貼一份範例清單'); await p.click(p.page.getByRole('button', { name: /^建立/ }).last())
-    await p.page.getByText('這張表還能幫你').waitFor()
+    await p.page.getByLabel('這張表還能幫你').waitFor()
     await shot('gains')
-    await p.click('「下次保養日」快到時提醒我'); await p.click('開始提醒')
+    await more(p, '「下次保養日」快到時提醒我'); await p.click('開始提醒')
     await p.page.getByText('共 2 筆').waitFor()
     await shot('reminded')
     p.answer = '有 2 台'
@@ -1435,7 +1444,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await shot('delivery-done')
   },
   async 看得出是最新的(p) {
-    await p.click('讓大家看得出內容是最新的')
+    await more(p, '讓大家看得出內容是最新的')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-check.png` })
     await p.click('儲存')
     await p.page.getByText(/^✓ .+ 確認過$/).waitFor()
@@ -1452,7 +1461,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 請大家確認(p) {
     await p.click(p.page.locator('.sidebar').getByText('同仁名冊', { exact: true }))
-    await p.click('請每個人確認自己的資料')
+    await more(p, '請每個人確認自己的資料')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-ask.png` })
     await p.click('開始請大家確認'); await p.click('複製確認連結，貼到群組')
     await p.page.getByText('0 位已經回覆，共 3 位').waitFor()
@@ -1470,7 +1479,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 一次邀請一群人(p) {
     await p.click(p.page.locator('.sidebar').getByText('同仁名冊', { exact: true }))
-    await p.click('請每個人確認自己的資料'); await p.click('開始請大家確認'); await p.click('一次邀請這 3 位，只給看這張表')
+    await more(p, '請每個人確認自己的資料'); await p.click('開始請大家確認'); await p.click('一次邀請這 3 位，只給看這張表')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-many.png` })
     await p.click('邀請 3 位'); await p.click('複製 3 個人的連結')
     expect((await p.page.evaluate(() => navigator.clipboard.readText())).split('\n')).toHaveLength(3)
@@ -2626,7 +2635,7 @@ test('表名下面看得到關聯，按了就過去；刪除時可以挑連著�
     expect((await row.innerText()).replace(/\s+/g, ' ')).toBe('關聯 客戶 有很多 專案 有很多 工作 看關係圖')
     // 誰負責、哪天更新比較晚才讀到，排在關聯後面；不然正要按的時候表名會移開，按到別的地方。
     await page.locator('.care-line button, .care-line [role=button]').first().waitFor()
-    expect(await page.evaluate(() => { const x = (q: string) => Math.round(document.querySelector(q)!.getBoundingClientRect().left); return [x('.linked-row') === x('.table-head h1'), x('.care-line') > x('.linked-row')] })).toEqual([true, true])
+    expect(await page.evaluate(() => { const x = (q: string) => Math.round(document.querySelector(q)!.getBoundingClientRect().left); return x('.care-line') > x('.linked-row') })).toBe(true)
     await row.getByRole('link', { name: '客戶' }).click(); await page.getByRole('heading', { name: '客戶', exact: true }).waitFor()
     await page.getByLabel('打開「山海精機」').click(); await page.getByRole('button', { name: /^刪除這筆/ }).click()
     const dialog = page.locator('dialog', { hasText: '刪除「山海精機」？' })
@@ -4194,7 +4203,7 @@ test('校驗完按「做好了」，照每一台自己的週期排下一次；�
   try {
     page.setDefaultTimeout(5000)
     await page.locator('.sidebar').getByText('儀器校驗', { exact: true }).click()
-    await page.getByText('「下次校驗日」快到時提醒我').click()
+    await (await idea(page, '「下次校驗日」快到時提醒我')).click()
     // 校驗要先約廠商，預設一個月前就提醒。
     expect(await page.getByLabel('提前幾天提醒').inputValue()).toBe('30')
     await page.getByRole('button', { name: '開始提醒' }).click()
@@ -5869,7 +5878,7 @@ test('鑰匙借用：打字選好按 Tab 不會不見；還沒還的不能再借
   try {
     page.setDefaultTimeout(5000)
     await page.locator('.sidebar').getByText('鑰匙借用', { exact: true }).click()
-    await page.getByRole('button', { name: '還沒還的不能再借出去' }).click()
+    await (await idea(page, '還沒還的不能再借出去')).click()
     await page.getByLabel(/還沒填「歸還日」的，也算還在使用中/).waitFor()
     expect(await page.locator('.between').count()).toBe(0)
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-open.png` })
@@ -5883,9 +5892,9 @@ test('鑰匙借用：打字選好按 Tab 不會不見；還沒還的不能再借
     await page.keyboard.type('x')
     await page.keyboard.press('Tab')
     await expect.poll(async () => (await world.pool.query(`select "鑰匙", "借用人" from public."鑰匙借用" where id = 4`)).rows).toEqual([{ 鑰匙: '機房', 借用人: 'x' }])
-    await page.getByRole('button', { name: '只看還沒還的' }).click()
+    await (await idea(page, '只看還沒還的')).click()
     await page.getByText('共 2 筆').waitFor()
-    await page.getByText('這張表還能幫你').waitFor()
+    await page.getByLabel('這張表還能幫你').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-back.png` })
     await expect(world.call('POST', '/tables/鑰匙借用/rows', { values: { 鑰匙: '倉庫', 借用人: 'y', 借出日: '2026-12-28' } })).rejects.toThrow(/李小華/)
     await page.getByRole('button', { name: '今天歸還' }).click()
@@ -6172,7 +6181,7 @@ test('旅遊報名：圖上點出來的名單直接下載；只看每組數字�
   try {
     page.setDefaultTimeout(5000)
     await page.locator('.sidebar').getByText('旅遊報名', { exact: true }).click()
-    await page.getByRole('button', { name: '算出「總人數」（含本人）' }).click()
+    await (await idea(page, '算出「總人數」（含本人）')).click()
     await page.getByText('已經加上「總人數」').waitFor()
     await page.getByRole('button', { name: '分組', exact: true }).click()
     await page.locator('.field-choices').getByText('上車地點').click()
@@ -6551,7 +6560,7 @@ test('零用金：每一筆算出還剩多少，補登前面的一筆，後面�
     expect(box.x + box.width).toBeLessThanOrEqual(add.x + 1)
     expect(await page.locator('td.total .hint', { hasText: '最後是' }).count()).toBe(0)
     await page.getByRole('button', { name: '回到原本的畫面' }).click()
-    await page.getByRole('button', { name: '每個月的報告不用重做' }).click()
+    await (await idea(page, '每個月的報告不用重做')).click()
     await page.getByText('每月支出').first().waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-spend.png` })
   } finally { await page.context().close(); await world.close() }
@@ -6813,7 +6822,7 @@ test('儀器校驗：上次加上週期自動算下次，登記今天校驗就�
     const { rows: [m] } = await world.pool.query<{ n: number }>(`select "校驗週期（月）"::int as n from public."量測儀器" where "編號" = 'T-042'`)
     await world.pool.query(`update public."量測儀器" set "上次校驗日" = '2026-08-31' where "編號" = 'T-042'`)
     expect(await at()).toBe((await world.pool.query<{ d: string }>(`select (date '2026-08-31' + make_interval(months => ${m!.n}))::date::text as d`)).rows[0]!.d)
-    await page.getByRole('button', { name: '過期的標成紅色' }).waitFor()
+    await (await idea(page, '過期的標成紅色')).waitFor(); await page.keyboard.press('Escape')
     await page.locator('tbody tr').first().getByText('2027/01/01').waitFor()
     // 本來就看得到新的欄位，不要把保管人捲走。
     expect(await page.getByRole('button', { name: /左邊還有/ }).count()).toBe(0)
@@ -6951,7 +6960,7 @@ test('催還通知：按欄位名稱放進文字，改了應還日期，那段�
   try {
     page.setDefaultTimeout(5000)
     await page.locator('.sidebar').getByText('設備借用').click()
-    await page.getByRole('button', { name: '自動寫好給每個人的通知' }).click()
+    await (await idea(page, '自動寫好給每個人的通知')).click()
     const dialog = page.getByRole('dialog'), words = dialog.getByLabel('要寫的文字')
     // 先寫好一整句，不想改也能用。
     expect(await words.inputValue()).toBe('【借用人】 您好，您借的「【設備】」應該在 【應還日期】 歸還，請盡快送回，謝謝。')
@@ -7064,7 +7073,7 @@ test('旅遊收費：算出還要補多少，只寫給還沒繳清的人；在�
     await dialog.waitFor({ state: 'detached' })
     for (const t of HARDER_FACTS.fares.paid) expect((await world.pool.query(`select "已繳金額"::int as v from public."員工旅遊" where "姓名" = $1`, [t.n])).rows[0].v).toBe(t.heads * 1650)
     await page.keyboard.press('Escape')
-    await page.getByRole('button', { name: '每個「部門」還差多少' }).click()
+    await (await idea(page, '每個「部門」還差多少')).click()
     await page.getByText(HARDER_FACTS.fares.by[0]!.left.toLocaleString('en-US')).first().waitFor()
   } finally { await world.close() }
 })

@@ -248,7 +248,8 @@ export function BrandMark() {
   return <>{brand.logo ? <img src={brand.logo} alt="" /> : <Logo />}<span className="ellipsis">{brandName(brand)}</span><Charm /></>
 }
 
-const BAR = { home: 'M3 11l9-8 9 8M5.5 9.5V20h5v-6h3v6h5V9.5', table: 'M4 5h16v14H4zM4 10h16M10 10v9', list: 'M4 6h16M4 12h16M4 18h16',
+const BAR = { filter: 'M4 7h16M7 12h10M10 17h4', sort: 'M8 5v14M4.5 15.5L8 19l3.5-3.5M16 19V5M12.5 8.5L16 5l3.5 3.5', group: 'M4 6h16M8 11h12M4 16h16M8 21h12', hide: 'M4 5h16v14H4zM10 5v14M15 5v14',
+  home: 'M3 11l9-8 9 8M5.5 9.5V20h5v-6h3v6h5V9.5', table: 'M4 5h16v14H4zM4 10h16M10 10v9', list: 'M4 6h16M4 12h16M4 18h16',
   people: 'M12 11.5a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4.5 20.5c0-4 3.2-6 7.5-6s7.5 2 7.5 6', tasks: 'M4 6.5l1.5 1.5L8.5 5M4 16.5l1.5 1.5L8.5 15M12 7h8M12 17h8', money: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9.5 8.5h5M9.5 12.5h5', things: 'M4 8l8-4.5L20 8v8.5L12 21l-8-4.5zM4 8l8 4.5L20 8M12 12.5V21' }
 /** 照表格的名稱挑圖示，下面那一排才分得出是哪一張；看不出來的就用表格。 */
 export const barIconOf = (name: string): keyof typeof BAR => (/訂單|採購|帳|費用|付款|收款|發票|預算|合約/.test(name) ? 'money' : /專案|工作|任務|待辦|計畫|行程/.test(name) ? 'tasks' : /客戶|人員|員工|會員|聯絡|廠商|名冊|同事|供應商/.test(name) ? 'people' : /產品|商品|設備|庫存|物品|零件|材料|資產|備品/.test(name) ? 'things' : 'table')
