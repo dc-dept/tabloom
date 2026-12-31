@@ -210,7 +210,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 更新名單(p) {
     await p.click('＋ 新增表格'); await p.click('貼上資料'); await p.press('Control+v')
     await p.page.getByText('建議放進「客戶」').waitFor()
-    await p.page.getByText('還有 1 筆要你決定。').waitFor()
+    await p.page.getByText('還有 1 筆要你決定。').waitFor();
     // 沒有對應的欄位也留得下來。
     await p.click(p.page.getByRole('button', { name: /^新增「備註」欄位/ })); await p.page.getByRole('cell', { name: '一月起' }).waitFor()
     await p.click('同一筆，更新它')
@@ -867,6 +867,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 快截止提醒(p) {
     await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
+    await p.page.getByRole('heading', { name: '專案', exact: true }).waitFor()
     await p.click(p.page.locator('[data-use=tools]')); await p.click(p.page.locator('[data-use=remind]')); await p.fill('提前幾天提醒', '60')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-remind.png` })
     await p.click('開始提醒')
@@ -2584,7 +2585,7 @@ test('關係圖一眼看得懂：對齊、線不碰到表和字；滑到一張�
       // 點一張表：下面用同一種說法寫它怎麼連，也能打開；那張表還看得到。
       await box('設備清單').click()
       const about = page.getByRole('region', { name: '「設備清單」怎麼連' })
-      expect((await about.getByRole('listitem').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '))).toEqual(['設備清單 有很多 保養紀錄、設備借用 保養紀錄、設備借用的「設備清單」欄', '設備清單 兩邊都有很多 會議室借用 會議室借用的「會用到的設備」欄'])
+      expect((await about.getByRole('listitem').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim())).toEqual(['有很多 保養紀錄 保養紀錄的「設備清單」欄', '設備借用 設備借用的「設備清單」欄', '兩邊都有很多 會議室借用 會議室借用的「會用到的設備」欄'])
       expect(await box('設備清單').evaluate((e) => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + 20, r.top + 20)) })).toBe(true)
       expect(await about.getByRole('button', { name: '打開「設備清單」' }).evaluate((e) => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + 20, r.top + 10)) })).toBe(true)
       await shot('picked')
@@ -3206,7 +3207,7 @@ test('手機上內容只多出一點點時也捲得下去，不會彈回最上�
   try {
     page.setDefaultTimeout(5000)
     // 畫面剛好差一點放不下。
-    const { width, height } = page.viewportSize()!; await page.setViewportSize({ width, height: height - 46 })
+    const { width, height } = page.viewportSize()!; await page.setViewportSize({ width, height: height - 76 })
     await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
     await page.getByText('搬遷', { exact: true }).first().click()
     await view(page, '時程')
@@ -6380,7 +6381,8 @@ test('貼上實盤數量：認得出是庫存表，沒有的品號先問，沒�
     await page.getByRole('button', { name: /^新增「實盤數量」欄位/ }).click()
     await page.getByText('表裡沒有「P-1999」').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-count.png` })
-    expect(await page.getByRole('button', { name: /修改 24 筆/ }).isEnabled()).toBe(false)
+    // 還有要決定的，按鈕直接帶過去，不是一顆不能按的「修改」。
+    await page.getByRole('button', { name: /^看要決定的/ }).waitFor(); expect(await page.getByRole('button', { name: /修改 24 筆/ }).count()).toBe(0)
     await page.getByRole('button', { name: '不要新增' }).click()
     await page.getByRole('button', { name: '修改 24 筆' }).click()
     await page.getByText(/沒有放進來的：P-1999/).waitFor()

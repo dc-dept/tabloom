@@ -167,7 +167,7 @@ test('直接在格子裡改狀態，上面每一種有幾筆跟著變；手機�
     await phone.getByRole('button', { name: '新增', exact: true }).click()
     const toast = (await phone.locator('.toast').boundingBox())!, tools = (await phone.locator('.toolbar').boundingBox())!
     if (process.env.SHOT) await phone.screenshot({ path: `${process.env.SHOT}-toast.png` })
-    expect(toast.y + toast.height).toBeLessThanOrEqual(tools.y + 1)
+    expect(toast.y).toBeGreaterThanOrEqual(tools.y + tools.height)
   } finally { await world.close() }
 })
 
@@ -387,5 +387,67 @@ test('手機改一筆：開始改了以後，下面的內容不往上跳；剛�
     await page.keyboard.press('Escape'); await page.locator('dialog').waitFor({ state: 'detached' })
     await page.locator('td[data-kind=person]').first().dblclick()
     await page.locator('.choices').getByText('new.mate@example.com').waitFor()
+  } finally { await world.close() }
+})
+
+test('手機：搜尋框貼一串編號能直接拿去核對；整張表也能只給一位同事看其中幾筆；一選單就看得到這張表找誰', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await world.call('POST', '/tables', { name: '設備清單', fields: [{ name: '編號', kind: 'text' }, { name: '部門', kind: 'text' }] })
+    for (const [i, 部門] of ['業務部', '製造部', '業務部'].entries()) await world.call('POST', '/tables/設備清單/rows', { values: { 編號: `E-0${i + 1}`, 部門 } })
+    await world.call('POST', '/members', { email: 'reader@example.com', access: 'view' })
+    const open = async (email?: string) => {
+      const p = await world.open(browser, { home: true, phone: true, ...(email && { email }) }); p.setDefaultTimeout(8000)
+      await p.getByRole('button', { name: '所有表格', exact: true }).click(); await p.locator('.sidebar').getByText('設備清單').click(); await p.locator('.card').first().waitFor()
+      return p
+    }
+    const phone = await open(), pic = async (n: string) => { if (process.env.SHOT) await phone.screenshot({ path: `${process.env.SHOT}-${n}.png` }) }
+    const search = phone.getByRole('button', { name: '搜尋', exact: true })
+    if (await search.count()) await search.first().click()
+    await phone.getByRole('searchbox').first().fill('E-01 E-03 E-09')
+    await phone.getByRole('button', { name: /核對這 3 個/ }).click()
+    await phone.getByText("標記 3 筆").waitFor()
+    await phone.reload(); await phone.locator('.card').first().waitFor()
+    await pic('表'); await phone.getByRole('button', { name: '表格選項' }).click(); await pic('更多')
+    await phone.getByRole('button', { name: /誰看得到/ }).first().click()
+    const whole = phone.locator('dialog').getByRole('button', { name: '整張表' }); if (await whole.count()) await whole.click()
+    await phone.getByRole('button', { name: /reader@example.com 只看其中幾筆/ }).waitFor(); await pic('整張表')
+    await phone.getByRole('button', { name: /reader@example.com 只看其中幾筆/ }).click()
+    await phone.waitForTimeout(500); await pic('幾筆'); await phone.locator('dialog').getByRole('button', { name: '部門' }).first().click()
+    await phone.waitForTimeout(400); await pic('部門')
+    await phone.locator('dialog input:not([type=checkbox])').last().fill('業務部'); await phone.getByText(/看得到 2 筆/).waitFor()
+    await phone.getByRole('button', { name: '儲存' }).click(); await phone.getByText('只看其中幾筆（更改）').waitFor()
+  } finally { await world.close() }
+})
+
+test('連結上的表看不到了：說清楚並回到首頁，不默默打開別張表', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    const page = await world.open(browser, { home: true }); page.setDefaultTimeout(8000)
+    const base = await page.evaluate(() => location.hash.split('/')[0]!.replace('#', '') || '1')
+    await page.evaluate((to) => { location.hash = to }, `${base}/${encodeURIComponent('薪資表')}`)
+    await page.getByText('找不到「薪資表」').waitFor(); await page.locator('.home').first().waitFor()
+    expect(await page.evaluate(() => decodeURIComponent(location.hash))).not.toContain('薪資表')
+  } finally { await world.close() }
+})
+
+test('手機：從一筆資料就能改算法；改選項的名字會先說資料一起改，也找得到顏色；更多裡有合起來看', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await world.call('POST', '/tables', { name: '採購單', fields: [{ name: '品名', kind: 'text' }, { name: '數量', kind: 'number' }, { name: '單價', kind: 'number' }, { name: '狀態', kind: 'select', options: ['已完成', '報廢'] }] })
+    await world.call('PUT', '/tables/採購單/formulas', { name: '小計', formula: { first: '數量', steps: [{ op: '*', field: '單價' }] } })
+    await world.call('POST', '/tables/採購單/rows', { values: { 品名: '碳粉', 數量: 2, 單價: 100, 狀態: '報廢' } })
+    const phone = await world.open(browser, { home: true, phone: true }); phone.setDefaultTimeout(8000)
+    const pic = async (n: string) => { if (process.env.SHOT) await phone.screenshot({ path: `${process.env.SHOT}-${n}.png` }) }
+    await phone.getByRole('button', { name: '所有表格', exact: true }).click(); await phone.locator('.sidebar').getByText('採購單').click()
+    await phone.locator('.card').first().click()
+    await pic('一筆')
+    await phone.getByRole('button', { name: /自動計算：/ }).click(); await phone.locator('dialog').getByText('編輯欄位').waitFor(); await pic('算法')
+    await phone.keyboard.press('Escape'); await phone.locator('dialog').waitFor({ state: 'detached' })
+    const panel = phone.locator('.panel'); if (await panel.count()) await phone.keyboard.press('Escape')
+    await phone.getByRole('button', { name: '表格選項' }).click(); await phone.getByText('修改或刪除欄位').click()
+    await phone.getByRole('button', { name: '修改「狀態」' }).click()
+    await phone.getByLabel('選項 2', { exact: true }).fill('淘汰'); await phone.getByText('已經填「報廢」的，會一起改成「淘汰」').waitFor(); await pic('選項')
+    await phone.getByLabel('選項 2', { exact: true }).fill('報廢'); await phone.getByRole('button', { name: '改選項的顏色…' }).click(); await phone.getByText('「狀態」標籤的顏色').waitFor()
   } finally { await world.close() }
 })

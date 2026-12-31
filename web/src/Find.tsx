@@ -16,7 +16,7 @@ import { Chip, Found, Hint } from './ui.tsx'
 /** 一個搜尋框找遍看得到的每一張表。不必先知道資料放在哪裡。 */
 export function Find({ db, tables, start, manager, onText, onShow, onMap, onAsk }: {
   db: string; tables: Table[]; /** 打開關係圖。 */ onMap: () => void; start: string; /** 自己就是管理者時是 null。 */ manager: string | null
-  onText: (text: string) => void; onShow: (table: string, search: string) => void; onAsk: (question: string) => void
+  onText: (text: string) => void; onShow: (table: string, search: string) => void; /** 問題交給平台的助手時是 null。 */ onAsk: ((question: string) => void) | null
 }) {
   const api = useApi()
   const [text, setText] = useState(start)
@@ -72,7 +72,7 @@ export function Find({ db, tables, start, manager, onText, onShow, onMap, onAsk 
 
 function Results({ db, tables, manager, text, near, stale, result, locked, onShow, onAsk, onNear, onOnly, onChanged }: {
   db: string; tables: Table[]; manager: string | null; text: string; near: boolean; /** 剛改過，還在重新找；這時接著換會漏掉幾張表。 */ stale: boolean; result: FindResult; /** 上面已經列出沒有開放給他的表。 */ locked: boolean
-  onShow: (table: string, search: string) => void; onAsk: (question: string) => void; onNear: () => void; onOnly: (text: string) => void
+  onShow: (table: string, search: string) => void; onAsk: ((question: string) => void) | null; onNear: () => void; onOnly: (text: string) => void
   onChanged: (text: string, undo: (() => Promise<void>) | null) => void
 }) {
   const { how, named, fewer, maybe, unfinished } = result
@@ -94,7 +94,7 @@ function Results({ db, tables, manager, text, near, stale, result, locked, onSho
   const [handing, setHanding] = useState(false)
   const total = main.reduce((n, t) => n + t.total, 0)
   const late = unfinished.length > 0 && <p className="notice warn" role="status">「{unfinished.join('」「')}」的資料很多，這次沒有找完。可以直接打開那張表再搜尋。</p>
-  const ask = <button onClick={() => onAsk(text)}>用一句話問「{text}」</button>
+  const ask = onAsk && <button onClick={() => onAsk(text)}>用一句話問「{text}」</button>
   return (
     <>
       {late}

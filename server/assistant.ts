@@ -2,6 +2,7 @@ import { PLAIN } from '../shared/theme.ts'
 import type pg from 'pg'
 import { createHash, randomBytes } from 'node:crypto'
 import { FREE_ROWS, isBorrowed, KEY_DAYS, type CellValue, type Change, type Field, type FieldEdit, type KeyChange, type KeyPreview, type KeySettings, type Me, type MemberKey, type Row, type Table } from '../shared/types.ts'
+import { saveAi } from './aiAccess.ts'
 import type { Catalog } from './catalog.ts'
 import { updateRows } from './changes.ts'
 import { quote, transaction, type Db } from './db.ts'
@@ -26,7 +27,7 @@ const MAX_WAITING = 20
 const WAITING_DAYS = 7
 const UNDO_DAYS = 30
 
-export interface UsedKey { id: string; name: string; database: string; me: Me; tables: ReadonlySet<string>; write: boolean; create: boolean; confirm: boolean }
+export interface UsedKey { id: string; name: string; database: string; me: Me; /** null 是本人看得到的全部。 */ tables: ReadonlySet<string> | null; write: boolean; create: boolean; confirm: boolean }
 
 /** 一筆新增或修改；id 只有修改時才有，expect 是送出當時的內容，doubt 是 AI 說哪裡不確定，source 是它抄下的原文。 */
 export interface Item { id?: string; doubt?: string; source?: string; values: Record<string, CellValue>; expect?: Record<string, CellValue> }
@@ -68,6 +69,7 @@ export class MemberKeys {
     const token = newToken()
     await this.#db.query(`insert into tabloom.member_keys (database_id, user_id, name, token_hash, tables, can_write, can_create, expires_at, confirm_writes)
       values ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(days => $8), $9)`, [database, user, name.trim(), hash(token), oids, write, create, days, confirm])
+    await saveAi(this.#db, user, 'before')
     return { token }
   }
 
