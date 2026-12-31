@@ -1,5 +1,5 @@
 // 大家的意見：同事在 tabloom 裡寫，或由其他系統送進來；管理員決定改不改，並回覆提的人。前後端共用。
-import { SCREENS } from './usage.ts'
+import { CLICKS, SCREENS, TASKS } from './usage.ts'
 
 export type FeedbackState = 'new' | 'planned' | 'done' | 'declined'
 /** 提的人看到的說法。 */
@@ -9,6 +9,22 @@ export type Verdict = Exclude<FeedbackState, 'new'>
 export const MAX_SHOTS = 3
 export const MAX_FEEDBACK = 2000
 export const MAX_REPLY = 1000
+/** 附上最近用過的幾個功能；自己寫的要留位置給它。 */
+export const MAX_TRAIL = 4
+export const MAX_WRITTEN = MAX_FEEDBACK - 200
+
+const stepName = (event: string) => { const [kind, key = ''] = event.split('.'); return (kind === 'screen' ? SCREENS : kind === 'open' ? TASKS : CLICKS)[key] }
+/** 附在意見後面的一句，讓看的人知道卡在哪裡；只有畫面與功能的名稱，不含表格名稱與內容。送出前的畫面顯示的也是這一句。 */
+export function contextOf(screen: string, steps: string[], version: string | null) {
+  const names = steps.map(stepName).filter(Boolean)
+  return `（在「${SCREENS[screen] ?? screen}」${names.length ? `，剛才用過：${names.join('、')}` : ''}${version ? `，tabloom ${version.slice(0, 40)}` : ''}）`
+}
+
+/** 送出之後：pool 是放進收需求的服務了，link 是打開那一份的網址；missed 是那邊沒有收到，改由 tabloom 收。 */
+export interface Said { pool?: { link: string | null }; missed?: true }
+/** 在收需求的服務裡，自己送出過的一件。waiting 是在等他回覆。 */
+export interface Wish { title: string; on: string; progress: string; waiting: boolean }
+export interface Voices { mine: MyFeedback[]; waiting: number; /** 收需求的服務叫什麼；沒有接是 null。 */ pool: string | null; version: string | null }
 
 /** 自己提過的。fresh 是有還沒看過的回覆。 */
 export interface MyFeedback { id: string; text: string; at: string; shots: number; state: FeedbackState; reply: string | null; repliedAt: string | null; fresh: boolean }

@@ -1384,6 +1384,7 @@ details[open] > summary::before { transform: translateY(-1px) rotate(45deg); }
 .feedback-head { display: flex; align-items: center; gap: 10px; min-width: 0; } .feedback-head .hint { overflow-wrap: anywhere; } .feedback-new { color: var(--accent); font-weight: 600; }
 .feedback-state { flex: none; padding: 1px 9px; border-radius: 99px; background: var(--quiet); font-size: 13px; } .feedback-state:is([data-state=planned], [data-state=done]) { background: var(--accent-soft); color: var(--accent); }
 .feedback-answer { display: grid; gap: 10px; padding: 14px; border-radius: 12px; background: var(--panel); } .feedback-answer button { background: var(--bg); border-color: var(--line); }
+.feedback-context { margin: -4px 0 0 26px; overflow-wrap: anywhere; } .feedback-pool { padding: 12px 14px; border-radius: 12px; background: var(--panel); }
 .feedback-more { flex-wrap: wrap; } .feedback-link { display: flex !important; gap: 8px; }
 .shots { display: grid; gap: 10px; } .shots figure { display: grid; justify-items: start; gap: 2px; margin: 0; } .shots figcaption { display: flex; gap: 16px; }
 .shot-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }

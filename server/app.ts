@@ -57,6 +57,7 @@ import { readMasks } from './masks.ts'
 import { GROUP, keepUnseen, keepUnseenLayout, Meta, seenName, seenOnly } from './meta.ts'
 import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type OidcOptions } from './oidc.ts'
 import { Platform, type PlatformOptions } from './platform.ts'
+import { Wishes, type WishesOptions } from './wishes.ts'
 import type { Backup } from './backup.ts'
 import { Playground } from './playground.ts'
 import { mcp, NO_HISTORY, NOBODY, NOT_ALLOWED, READ_ONLY, type RpcBody } from './mcp.ts'
@@ -102,7 +103,7 @@ import { LEVELS, PRACTICE_DAYS, SCENES, startAt, type Practice } from '../shared
 import { Trash, tableOid } from './trash.ts'
 import { FeedbackBox } from './feedback.ts'
 import { Usage } from './usage.ts'
-import { MAX_FEEDBACK, MAX_REPLY, MAX_SHOTS, type Verdict } from '../shared/feedback.ts'
+import { contextOf, MAX_FEEDBACK, MAX_REPLY, MAX_SHOTS, MAX_TRAIL, type Said, type Verdict } from '../shared/feedback.ts'
 import { Sprouts } from './sprout.ts'
 import { SLOTS, type Worn } from '../shared/sprout.ts'
 import { Registrar } from './registry.ts'
@@ -113,7 +114,7 @@ import { Deliveries } from './deliveries.ts'
 import { Watches } from './watches.ts'
 import { Automations, type Actor, type Touched as Changed } from './automate.ts'
 import { Hooks, type Send } from './hooks.ts'
-import { DOING, SCREENS, type UsageItem } from '../shared/usage.ts'
+import { DOING, REPORTABLE, SCREENS, type UsageItem } from '../shared/usage.ts'
 
 const str = { type: 'string', maxLength: 10_000 } as const
 const name = { type: 'string', maxLength: 200 } as const
@@ -250,6 +251,10 @@ export interface AppOptions {
   oidc?: OidcOptions | null
   /** 放在公司的應用程式平台裡執行；null 表示自己有網址。 */
   platform?: PlatformOptions | null
+  /** 平台上專門收需求的服務，意見改放到那裡；null 表示 tabloom 自己收。 */
+  wishes?: WishesOptions | null
+  /** 部署時寫的版本，附在意見後面。 */
+  version?: string | null
   /** 平台的 AI 助手要讀的設定，放在 /assistant.json，不用登入。 */
   assistant?: object | null
   /** 能從畫面備份與還原的資料庫；null 表示備份由別的方法負責。 */
@@ -272,13 +277,14 @@ export interface AppOptions {
   logger?: boolean
 }
 
-export async function createApp({ pool, secret, url, databaseHosts = null, ordering = false, provisioner = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, assistant = null, backup = null, restart, playground: playgroundUrl = null, ai = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) {
+export async function createApp({ pool, secret, url, databaseHosts = null, ordering = false, provisioner = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, wishes: wishesOptions = null, version = null, assistant = null, backup = null, restart, playground: playgroundUrl = null, ai = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) {
   if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
   const oidc = oidcOptions && new Oidc(oidcOptions, secret, url)
   let restarting = false
   await ensureSettings(pool)
   trace(pool, transaction)
   const platform = platformOptions && new Platform(platformOptions)
+  const wishes = platform && wishesOptions && new Wishes(wishesOptions, platform, url)
   const auth = new Auth(pool, oidc !== null || platform !== null, !platform)
   const databases = new Databases(pool, secret, databaseHosts)
   /** 每一次讀結構都從這裡開始，遮住的欄位才補得上內容。 */
@@ -552,9 +558,11 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     app.get('/health', async (_req, reply) => (restarting ? reply.code(503).send({ ok: false }) : { ok: true }))
     app.post<{ Body: { ticket: string } }>('/api/auth/launch', { config: open, schema: { body: object({ ticket: { type: 'string', minLength: 1, maxLength: 10_000 } }, ['ticket']) } }, async (req) => {
       try {
-        const { identity, owner, byName } = await platform.redeem(req.body.ticket)
+        const { identity, owner, byName, proof } = await platform.redeem(req.body.ticket)
         const { token } = await auth.loginWith(identity, { owner, sameEmail: byName })
-        return { me: await auth.user(token), token }
+        const me = await auth.user(token)
+        if (me) wishes?.remember(me.id, proof)
+        return { me, token }
       } catch (e) {
         if (!(e instanceof SignInError)) throw e
         if (e.cause) console.error(`從平台登入失敗：${explain(e.cause)}`)
@@ -691,10 +699,31 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
 
   const said = { type: 'string', maxLength: MAX_FEEDBACK } as const, shots = list({ type: 'string', maxLength: Math.ceil(MAX_PICTURE / 3) * 4 }, MAX_SHOTS)
   const SHOTS_LIMIT = MAX_SHOTS * 3 * 1024 * 1024
-  app.post<{ Body: { text: string; screen: string; named: boolean; shots?: string[] } }>('/api/feedback',
-    { bodyLimit: SHOTS_LIMIT, schema: { body: object({ text: said, screen: { type: 'string', enum: Object.keys(SCREENS) }, named: { type: 'boolean' }, shots }, ['text', 'screen', 'named']) } },
-    async (req) => { await feedback.add(`user/${req.me!.id}`, { text: req.body.text, screen: req.body.screen, user: req.body.named ? req.me!.id : null, shots: req.body.shots ?? [] }); return {} })
-  app.get('/api/feedback', async (req) => ({ mine: await feedback.mine(req.me!.id), waiting: req.me!.admin ? await feedback.waiting() : 0 }))
+  // steps 是剛才用過的功能；畫面上先給他看過，沒有附上時就不送。
+  app.post<{ Body: { text: string; screen: string; named: boolean; shots?: string[]; steps?: string[]; pool?: boolean } }>('/api/feedback',
+    { bodyLimit: SHOTS_LIMIT, schema: { body: object({ text: said, screen: { type: 'string', enum: Object.keys(SCREENS) }, named: { type: 'boolean' }, shots, steps: list({ type: 'string', enum: [...REPORTABLE] }, MAX_TRAIL), pool: { type: 'boolean' } }, ['text', 'screen', 'named']) } },
+    async (req): Promise<Said> => {
+      const { screen, named, steps, pool: there, shots = [] } = req.body, me = req.me!.id
+      if (!req.body.text.trim()) throw new UserError('請先寫下你的意見。')
+      const text = steps ? `${req.body.text.trim()}\n\n${contextOf(screen, steps, version)}` : req.body.text
+      if (text.length > MAX_FEEDBACK) throw new UserError('寫太長了，請縮短一點。')
+      // 那個服務會記下是誰，所以不留名的、有截圖的一律留在 tabloom。
+      const toPool = wishes !== null && there === true && named && !shots.length
+      if (toPool) {
+        feedback.count(`user/${me}`)
+        try { return { pool: { link: await wishes.draft(me, text) } } } catch (e) { console.error(`意見沒有放進收需求的服務，改由 tabloom 收：${explain(e)}`) }
+      }
+      await feedback.add(toPool ? null : `user/${me}`, { text, screen, user: named ? me : null, shots })
+      return toPool ? { missed: true } : {}
+    })
+  app.get('/api/feedback', async (req) => ({ mine: await feedback.mine(req.me!.id), waiting: req.me!.admin ? await feedback.waiting() : 0, pool: wishes?.name ?? null, version }))
+  app.get('/api/feedback/pool', async (req) => {
+    if (!wishes) throw new UserError('這裡沒有接收需求的服務。', 404)
+    try { return await wishes.mine(req.me!.id) } catch (e) {
+      console.error(`查不到收需求的服務的進度：${explain(e)}`)
+      throw new UserError(e instanceof SignInError && e.problem === 'expired' ? `要看「${wishes.name}」的進度，請從平台重新打開 tabloom。` : `現在查不到「${wishes.name}」的進度，請稍後再試。`, 503)
+    }
+  })
   app.post('/api/feedback/seen', async (req) => { await feedback.seen(req.me!.id); return {} })
   app.get<{ Params: { id: string; n: string } }>('/api/feedback/:id/shots/:n', { schema: { params: object({ id, n: { type: 'string', pattern: '^[0-9]$' } }, ['id', 'n']) } },
     async (req) => ({ data: await feedback.shot(req.params.id, Number(req.params.n), req.me!) }))

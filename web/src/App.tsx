@@ -1,4 +1,4 @@
-import type { MyFeedback } from '../../shared/feedback.ts'
+import type { Voices } from '../../shared/feedback.ts'
 import { WhoSees } from './WhoSees.tsx'
 import { SidePins } from './Shelf.tsx'
 import { mergeText } from './MergeList.tsx'
@@ -195,8 +195,8 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   }, [reloadDatabases])
 
   // 自己提過的意見與回覆；管理員還有幾則沒看。
-  const [voices, setVoices] = useState<{ mine: MyFeedback[]; waiting: number }>()
-  const hear = useCallback(() => void account.feedback().then(setVoices, () => setVoices((now) => now ?? { mine: [], waiting: 0 })), [])
+  const [voices, setVoices] = useState<Voices>()
+  const hear = useCallback(() => void account.feedback().then(setVoices, () => setVoices((now) => now ?? { mine: [], waiting: 0, pool: null, version: null })), [])
   useEffect(() => { hear(); const timer = setInterval(() => { if (!document.hidden) hear() }, 300_000); return () => clearInterval(timer) }, [hear])
   const replies = voices?.mine.filter((f) => f.fresh).length ?? 0
   // 從群組或別的網站點「給意見」的連結進來。
@@ -608,7 +608,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
         {modal === 'display' && <DisplayDialog onClose={close} />}
         {modal === 'brand' && <BrandDialog onClose={close} />}
         {modal === 'about' && <AboutDialog database={database!} onChanged={async () => { await reloadDatabases(); setDecided((n) => n + 1) }} onClose={close} />}
-        {modal === 'feedback' && voices && <FeedbackDialog mine={voices.mine} onSeen={hear} onSent={hear} onClose={close} />}
+        {modal === 'feedback' && voices && <FeedbackDialog {...voices} onSeen={hear} onSent={hear} onClose={close} />}
         {modal === 'inbox' && <InboxDialog onChanged={hear} onClose={close} />}
         {modal === 'usage' && <UsageDialog onClose={close} />}
         {modal === 'backup' && <BackupDialog onClose={close} />}

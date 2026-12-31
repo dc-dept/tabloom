@@ -1,5 +1,5 @@
 import type { Chapter } from '../../shared/tour.ts'
-import type { Verdict, Inbox, MyFeedback } from '../../shared/feedback.ts'
+import type { Verdict, Inbox, Said, Voices, Wish } from '../../shared/feedback.ts'
 import type { Sprout, Worn } from '../../shared/sprout.ts'
 import type { MadeAnswers, MadeField, MadeMarks, MadeReady } from '../../shared/project.ts'
 import type { ReadersPage } from '../../shared/readers.ts'
@@ -149,9 +149,10 @@ export const account = {
 
   usage: () => request<UsageReport>('GET', '/usage'),
   host: () => request<HostProblems>('GET', '/host'),
-  sendFeedback: (text: string, screen: string, named: boolean, shots: string[]) => request('POST', '/feedback', { text, screen, named, shots }),
+  sendFeedback: (said: { text: string; screen: string; named: boolean; shots: string[]; steps?: string[]; pool: boolean }) => request<Said>('POST', '/feedback', said),
+  wishes: () => request<{ items: Wish[]; link: string | null }>('GET', '/feedback/pool'),
   /** 自己提過的意見；waiting 是還沒看的有幾則，管理員才有。 */
-  feedback: () => request<{ mine: MyFeedback[]; waiting: number }>('GET', '/feedback'),
+  feedback: () => request<Voices>('GET', '/feedback'),
   sawReplies: () => request('POST', '/feedback/seen', {}),
   feedbackShot: (id: string, n: number) => request<{ data: string }>('GET', path('feedback', id, 'shots', String(n))).then((r) => r.data),
   inbox: () => request<Inbox>('GET', '/feedback/inbox'),
