@@ -177,7 +177,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   }, [])
   const [askedOnce, setAskedOnce] = useState(false)
   /** 從「問問看」打開表格時帶著的條件。 */
-  const [asked, setAsked] = useState<{ table: string; condition?: Condition; search?: string; /** 已經開著那張表時，也要重新照這個條件打開。 */ at?: number } | null>(null)
+  const [asked, setAsked] = useState<{ table: string; condition?: Condition; search?: string; /** 剛核對完名單，先列出的那幾筆；復原以後就不必再篩選。 */ checked?: boolean; /** 已經開著那張表時，也要重新照這個條件打開。 */ at?: number } | null>(null)
   /** 帶著哪句話打開「問問看」。 */
   const [question, setQuestion] = useState<{ text: string; table?: string }>()
   const [lastFind, setLastFind] = useState('')
@@ -600,7 +600,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
           )}
           {current && pasting && (
             <PasteView db={id!} manager={database!.owner ? null : database!.manager} contents={current} from={pasting.from} example={pasting.example} check={pasting.check} here={pasting.here} initial={pasting.text} onFiles={(files) => { if (files.length > 1 && current.canCreateTables) { setBooks(files); setModal('books') } else { setPicked({ file: files[0]!, from: pasting.from, here: pasting.here }); setModal('import') } }} key={`${pasting.example} ${pasting.check} ${pasting.here}`} onClose={() => setPasting(null)}
-              onDone={async (name, created, condition) => { if (created) await reload(); setAsked(condition ? { table: name, condition } : null); if (name === table?.name) setPasting(null); go(id, name) }} reload={reload} />
+              onDone={async (name, created, condition) => { if (created) await reload(); setAsked(condition ? { table: name, condition, checked: true } : null); if (name === table?.name) setPasting(null); go(id, name) }} reload={reload} />
           )}
           {current && relating && <Relations start={typeof relating === 'string' ? relating : null} near={table?.name ?? null} db={id!} tables={current.tables} canCreate={current.canCreateTables} reload={reload} onClose={() => setRelating(false)}
             onOpen={(name) => { setRelating(false); const to = current.tables.find((t) => t.name === name); go(id, name, to && lastView(to)) }} />}

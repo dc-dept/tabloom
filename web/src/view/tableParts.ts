@@ -51,7 +51,7 @@ export interface TableViewProps {
   me: string
   canCreate: boolean
   /** 一打開就套用的條件與搜尋，只影響自己的畫面。 */
-  start?: { condition?: Condition; search?: string }
+  start?: { condition?: Condition; search?: string; checked?: boolean }
   /** AI 的回答附的連結：打開就是算進去的那幾筆。 */
   answer?: string
   /** 改到所有表格裡找；只有一張表時是 null。 */
