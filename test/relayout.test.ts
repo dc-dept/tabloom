@@ -240,10 +240,14 @@ test('寫在同一格的欄位：改名、刪欄位跟著改；看不到的那�
   }
   await ok('PUT', url('members', mateId, 'limits', T), { match: 'all', filters: [], columns: { 實際: 'hide' } })
   const his = await table(mate)
-  expect(his.sets).toEqual([{ ...set, parts: [set.parts[0], set.parts[2]] }])
+  // 名稱可能說出藏起來的是什麼，所以也不給。
+  expect(his.sets).toEqual([{ ...set, name: '', parts: [set.parts[0], set.parts[2]] }])
   // 比的那一欄他看不到，那個顏色也不出現。
   expect(his.marks.map((m) => m.field)).toEqual(['備註'])
   expect((await send('PUT', url('tables', T, 'sets'), { sets: [set] }, mate)).status).toBe(404)
+  await ok('PUT', url('tables', T, 'sets'), { sets: his.sets }, mate)
+  await ok('PUT', url('tables', T, 'sets'), { sets: [] }, mate)
+  expect((await table()).sets).toEqual([{ ...set, parts: [set.parts[0], set.parts[2], set.parts[1]] }])
   await ok('PUT', url('tables', T, 'sets'), { sets: [{ ...set, name: '每月費用', parts: [set.parts[2], set.parts[0]] }] }, mate)
   expect((await table()).sets).toEqual([{ ...set, name: '每月費用', parts: [set.parts[2], set.parts[0], set.parts[1]] }])
 

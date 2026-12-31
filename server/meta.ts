@@ -90,7 +90,7 @@ export function seenOnly(table: Shown, config: ViewConfig, tables: Seen): ViewCo
     ...(by !== undefined && seen(by) && { by }), ...(outer !== undefined && { group: outer }), ...(inner !== undefined && { subgroup: inner }),
     ...(order && { order: order.filter(shown) }), ...(widths && { widths: pickKeys(widths, shown) }), ...(totals && { totals: pickKeys(totals, seen) }),
     ...(looks && { looks: pickKeys(looks, seen) }), ...(marks && { marks: marks.filter((m) => !blindMark(table, tables)(m)) }),
-    ...(sets && { sets: sets.flatMap((s) => { const parts = s.parts.filter((p) => seen(p.field)); return parts.length ? [{ ...s, parts }] : [] }) }),
+    ...(sets && { sets: sets.flatMap((s) => { const parts = s.parts.filter((p) => seen(p.field)); return parts.length ? [{ ...s, parts, ...(parts.length < s.parts.length && { name: '' }) }] : [] }) }),
     ...(form && { form: { ...withRules(form, renameRules(form, (name) => (seen(name) ? name : null))), fields: form.fields.filter(seen), required: form.required.filter(seen) } }),
     ...(anyone && { anyone: anyone.filter((a) => !blind({ field: a.name, ...(a.options && { value: '' }) })) }),
     ...(chart && { chart: { ...chart, total: chart.total && seen(chart.total.field) ? chart.total : undefined, split: chart.split !== undefined && seen(chart.split) ? chart.split : undefined, ...(chart.also && { also: chart.also.filter(seen) }) } }),
@@ -813,11 +813,13 @@ export class Meta {
     await this.#saveBase(table.name, { marks: [...marks, ...((await this.#base(table.name))?.marks ?? []).filter(blindMark(table, tables))] })
   }
 
-  /** 看不到的那幾段接在原本的後面，不然別人的格子會少一段。 */
+  /** 看不到的那幾段接在原本的後面，不然別人的格子會少一段。有看不到的那幾組，沒送來也留著：他不知道自己拿掉了什麼。 */
   async saveSets(table: Pick<Table, 'name' | 'fields'>, sets: FieldSet[]) {
-    const unseen = unseenIn(table), rest = ((await this.#base(table.name))?.sets ?? []).map((s) => ({ ...s, parts: s.parts.filter((p) => unseen(p.field)) }))
-    const next = sets.map((s) => ({ ...s, parts: [...s.parts, ...rest.find((r) => r.id === s.id)?.parts ?? []] }))
-    await this.#saveBase(table.name, { sets: [...next, ...rest.filter((r) => r.parts.length > 1 && !sets.some((s) => s.id === r.id))].filter((s) => s.parts.length > 1) })
+    const unseen = unseenIn(table), partly = ((await this.#base(table.name))?.sets ?? []).filter((s) => s.parts.some((p) => unseen(p.field)))
+    const next = sets.map((s) => { const had = partly.find((r) => r.id === s.id); return had ? { ...s, name: s.name || had.name, parts: [...s.parts, ...had.parts.filter((p) => unseen(p.field))] } : s })
+    // 一欄只能在一組裡，他剛放進別組的就從原本那組拿掉。
+    const used = new Set(next.flatMap((s) => s.parts.map((p) => p.field))), rest = partly.filter((r) => !sets.some((s) => s.id === r.id)).map((r) => ({ ...r, parts: r.parts.filter((p) => !used.has(p.field)) }))
+    await this.#saveBase(table.name, { sets: [...next, ...rest].filter((s) => s.parts.length > 1) })
   }
 
   async #base(table: string) {
