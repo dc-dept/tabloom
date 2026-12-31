@@ -1141,6 +1141,8 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
   // 開了能改的金鑰之後，本人才變成只能看，也要擋得住。
   await pool.query('update tabloom.member_keys set can_write = true')
   const secret = /密|薪|9876|7777|8888/
+  // 更新時間寫到百萬分之一秒，剛好出現 9876 不是外洩。
+  const CLOCK = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+/g
   const found: string[] = []
   const worked = new Set<string>()
   // 每次都當作過了好幾個小時，次數與筆數的上限才不會擋住要試的。
@@ -1148,7 +1150,7 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
     await pool.query(`update tabloom.key_changes set at = at - interval '2 hours'`)
     const res = await app.inject({ method, url: encodeURI(path), payload, headers: { host: 'localhost:3000', authorization: `Bearer ${token}` } })
     if (res.statusCode === 200 && !res.body.includes('"isError":true')) worked.add(what)
-    const rest = said.toSorted((a, b) => b.length - a.length).reduce((t, w) => t.replaceAll(w, ''), res.body)
+    const rest = said.toSorted((a, b) => b.length - a.length).reduce((t, w) => t.replaceAll(w, ''), res.body.replace(CLOCK, ''))
     if (res.statusCode >= 500 || res.statusCode === 429 || secret.test(rest) || rest.includes('伺服器發生錯誤')) found.push(`${what} ${path} ${JSON.stringify(payload)} → ${res.statusCode} ${rest.slice(0, 300)}`)
   }
   const now = Date.now
