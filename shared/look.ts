@@ -32,7 +32,7 @@ export function matches(f: Field, row: Row, { op, value: fixed = '', than }: Fil
     case 'past': return v !== null && (f.kind === 'date' ? String(v) < today : new Date(String(v)).getTime() < startOf(today))
   }
   // 還沒填完的條件不算。
-  if (value === '') return false
+  if (value === '' && than === undefined) return false
   switch (op) {
     case 'within': {
       if (v === null || !/^\d{1,4}$/.test(value)) return false
@@ -66,13 +66,15 @@ export function matches(f: Field, row: Row, { op, value: fixed = '', than }: Fil
   }
 }
 
+/** says 是那一格的顏色怎麼稱呼。 */
+export interface Painted { row?: number; cells: Record<string, number>; says?: Record<string, string> }
 /** 這一筆要上的顏色：整列一種，加上個別的格子。排在前面的條件優先。 */
-export function paint(fields: Field[], marks: Mark[], row: Row, eyes: Eyes): { row?: number; cells: Record<string, number> } {
-  const result: { row?: number; cells: Record<string, number> } = { cells: {} }
+export function paint(fields: Field[], marks: Mark[], row: Row, eyes: Eyes): Painted {
+  const result: Painted = { cells: {} }
   for (const m of marks) {
     if (!markFilters(m).every((c) => { const f = fields.find((x) => x.name === c.field); return !!f && matches(f, row, c, eyes) })) continue
     if (m.row) result.row ??= m.color
-    else result.cells[m.field] ??= m.color
+    else if (result.cells[m.field] === undefined) { result.cells[m.field] = m.color; if (m.says) (result.says ??= {})[m.field] = m.says }
   }
   return result
 }

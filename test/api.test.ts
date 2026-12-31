@@ -3190,6 +3190,10 @@ test.skipIf(!existsSync(dist))('程式檔可以一直留著，網頁每次都要
   expect(await read(`/assets/${js}`)).toBe('public, max-age=31536000, immutable')
   expect(await read('/')).toContain('max-age=0')
   expect(await read('/assets/none.js') ?? '').not.toContain('immutable')
+  // 還沒登入也問得到是哪一版，和網頁上寫的一樣。
+  const { version } = (await app.inject({ url: '/api/version', headers: { host: 'localhost' } })).json()
+  expect(version).toMatchObject({ id: expect.stringMatching(/^[0-9a-f]{12}$/), at: expect.stringMatching(/^20\d\d-/) })
+  expect((await app.inject({ url: '/', headers: { host: 'localhost' } })).body).toContain(`content="${version.id} ${version.at}`)
 })
 
 test('更新前看過的內容被別人改了，就先不寫入；整筆都一樣的重複只算一次', async () => {

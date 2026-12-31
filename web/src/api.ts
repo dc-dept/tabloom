@@ -11,7 +11,7 @@ import { createContext, useContext } from 'react'
 import type { Impact, NewPlan, PlanNotice } from '../../shared/impact.ts'
 import type { Duties, Guide, Handed, Leaving } from '../../shared/handoff.ts'
 import type { Unseen } from '../../shared/similar.ts'
-import type { Unsent, AnswerShown, Arrived, Attached, Settled, IdleAction, Missing, Care, Quiet, WideConfig, WideEdit, WidePage, WideResult, Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, TableStage, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion, PlaygroundPlan, WatchList, WatchMail, WatchNews, StaleDraft } from '../../shared/types.ts'
+import type { Unsent, AnswerShown, Arrived, Attached, Settled, IdleAction, Missing, Care, Quiet, WideConfig, WideEdit, WidePage, WideResult, Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, MadeTable, Program, ProgramNews, ProgramSettings, Look, FieldSet, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, TableStage, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion, PlaygroundPlan, WatchList, WatchMail, WatchNews, StaleDraft } from '../../shared/types.ts'
 
 import type { BooksDone, BooksRequest } from '../../shared/moving.ts'
 import type { Brand, Display } from '../../shared/theme.ts'
@@ -21,6 +21,7 @@ import type { Samples } from '../../shared/templates.ts'
 import { sessionHeader, startSession } from './hosted.ts'
 import { doingHeader } from './usage.ts'
 import { Unreachable } from './unsaved.ts'
+import { isOld } from './version.ts'
 import type { SignInput } from '../../shared/sign.ts'
 import type { UsageReport } from '../../shared/usage.ts'
 
@@ -85,6 +86,8 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   if (res.status === 404 && /^\/databases\/\d+\/(fresh|tables)(\?|$)/.test(path)) dispatchEvent(new Event(REMOVED))
   // 讀到一半被取消或斷線時沒有內容，不能當成成功，不然畫面會拿空的結果去畫。
   signal?.throwIfAborted()
+  // 開著舊的一頁，送出新版看不懂的內容；原本的說明是給寫程式的人看的。
+  if ((res.status === 400 && /^請求格式不正確/.test(data?.error ?? '') || res.status === 404 && /^(Not Found|找不到這個網址)/.test(data?.error ?? '')) && await isOld()) throw new Error('tabloom 剛換了新版，這一頁還是舊的，所以沒有做成。請按「更新」或重新整理，再試一次。')
   // 前面的代理伺服器回的錯誤沒有說明，代表 tabloom 沒有收到。
   if (!res.ok || data === undefined) throw data?.error ? new Error(data.error + (res.status >= 500 && data.requestId ? `（代碼 ${data.code}，編號 ${data.requestId}）` : '')) : new Unreachable()
   act(method, path)
@@ -269,6 +272,14 @@ export const account = {
   renewMyKey: (id: string, key: string, days: number) => request<{ token: string }>('POST', path('databases', id, 'my-keys', key, 'token'), { days }),
   removeMyKey: (id: string, key: string) => changed(request('DELETE', path('databases', id, 'my-keys', key))),
   undoAiChange: (id: string, change: string) => changed(request<{ skipped: number }>('POST', path('databases', id, 'ai-changes', change, 'undo'))),
+  programs: (id: string) => request<{ programs: Program[]; others: Program[]; made: MadeTable[]; canCreate: boolean }>('GET', path('databases', id, 'programs')),
+  addProgram: (id: string, to: ProgramSettings, days: number) => changed(request<{ token: string }>('POST', path('databases', id, 'programs'), { ...to, days })),
+  changeProgram: (id: string, key: string, { name, tables, create, remove }: ProgramSettings) => changed(request('PUT', path('databases', id, 'programs', key), { name, tables, create, remove })),
+  renewProgram: (id: string, key: string, days: number) => changed(request<{ token: string }>('POST', path('databases', id, 'programs', key, 'token'), { days })),
+  resumeProgram: (id: string, key: string, days: number) => changed(request('POST', path('databases', id, 'programs', key, 'resume'), { days })),
+  pauseProgram: (id: string, key: string) => changed(request('POST', path('databases', id, 'programs', key, 'pause'))),
+  takeProgram: (id: string, key: string) => changed(request('POST', path('databases', id, 'programs', key, 'take'))),
+  removeProgram: (id: string, key: string) => changed(request('DELETE', path('databases', id, 'programs', key))),
   memberKeys: (id: string) => request<MemberKey[]>('GET', path('databases', id, 'member-keys')),
   removeMemberKey: (id: string, key: string) => request('DELETE', path('databases', id, 'member-keys', key)),
   removeMember: (id: string, user: string) =>
@@ -435,6 +446,8 @@ export const databaseApi = (db: string) => {
     saveCheck: (table: string, check: TableCheck) => request<object>('PUT', at('tables', table, 'check'), check),
     confirmCheck: (table: string) => request<object>('POST', at('tables', table, 'check')),
     care: (table: string) => request<Care>('GET', at('tables', table, 'care')),
+    programNews: () => request<ProgramNews>('GET', at('programs', 'news')),
+    apart: (table: string) => changed(request('POST', at('tables', table, 'apart'))),
     quiet: () => request<Quiet[]>('GET', at('quiet')),
     guide: (table: string) => request<Guide>('POST', at('tables', table, 'guide'), clock()),
     handed: () => request<Handed[]>('GET', at('handed')),
@@ -523,6 +536,7 @@ export const databaseApi = (db: string) => {
       request<ChartData>('POST', at('tables', table, 'chart'), { match, filters, within, search, by, chart, clock: clock() }, signal),
     saveLook: (table: string, field: string, look: Look) => request('PUT', at('tables', table, 'fields', field, 'look'), look),
     saveMarks: (table: string, marks: Mark[]) => request('PUT', at('tables', table, 'marks'), { marks }),
+    saveSets: (table: string, sets: FieldSet[]) => request('PUT', at('tables', table, 'sets'), { sets }),
     deleteView: (id: string) => request('DELETE', at('views', id)),
   }
 }

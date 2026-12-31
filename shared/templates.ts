@@ -1,4 +1,4 @@
-import type { AutomationConfig, EditableKind, Formula, Look, Mark, NewRule, Rollup, Total, ViewConfig, ViewKind } from './types.ts'
+import type { AutomationConfig, EditableKind, FieldSet, Formula, Look, Mark, NewRule, Rollup, Total, ViewConfig, ViewKind } from './types.ts'
 
 /**
  * 範本：一按就建好表格、欄位、範例資料與各種畫面。
@@ -36,6 +36,8 @@ export interface TemplateTable {
   rows: SampleValue[][]
   rules?: NewRule[]
   marks?: Mark[]
+  /** 寬表裡可以寫在同一格的欄位。 */
+  sets?: FieldSet[]
   totals?: Record<string, Total>
   /** 算出來的欄位要插在中間時才寫。 */
   order?: string[]

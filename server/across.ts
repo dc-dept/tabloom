@@ -1,6 +1,6 @@
 import type pg from 'pg'
 import { anchorOf, canGroupBy, columnField, columnSource, columnTitle, MAX_COLUMNS, MAX_STEPS, samePath, seenAcross, statOps, walk, type AcrossColumn, type AcrossConfig, type AcrossGroups, type AcrossPage, type AcrossRow, type Step } from '../shared/across.ts'
-import { comparable, isBorrowed, OPS, searchTerms, type Field, type Filter, type Table } from '../shared/types.ts'
+import { comparable, comparesText, isBorrowed, OPS, searchTerms, type Field, type Filter, type Table } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -134,7 +134,7 @@ class Plan {
     const col = this.value(f.field)
     if (f.than) {
       if (!comparable(fields, f).some((x) => x.name === f.than!.field)) throw new UserError('這兩個欄位不能互相比。')
-      return thanSql(f.op, col, this.value(f.than.field))
+      return thanSql(f.op, col, this.value(f.than.field), comparesText(fields.find((x) => x.name === f.field)!.kind))
     }
     return compareSql(field, col, f, this.params, this.viewer, (test) => ('op' in s ? test(`(${col})::text`) : textMatches(this.cat, s.table, s.field, s.node.alias, test)))
   }

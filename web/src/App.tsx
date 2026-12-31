@@ -25,7 +25,7 @@ import { BackupDialog } from './BackupDialog.tsx'
 import { HostNotice } from './HostNotice.tsx'
 import { PlaygroundNotice } from './Playground.tsx'
 import { draftsFor } from './drafts.ts'
-import { hosted, reload, takeTicket } from './hosted.ts'
+import { hosted, reload, stillSignedIn, takeTicket } from './hosted.ts'
 import { arrive, forgetAll, forgetFor, recordFor } from './history.ts'
 import { BooksDialog } from './BooksDialog.tsx'
 import { ImportDialog } from './ImportDialog.tsx'
@@ -56,6 +56,7 @@ import { useDuties } from './Reminders.tsx'
 import { WatchDialog, WatchedDialog } from './Watches.tsx'
 import { AutomatedNote, AutomationDialog } from './AutomationDialog.tsx'
 import { AccountsDialog } from './AccountsDialog.tsx'
+import { ProgramsDialog, useProgramDuties } from './ProgramsDialog.tsx'
 import { MyKeysDialog, ReviewDialog } from './MyKeysDialog.tsx'
 import { AcceptInvite, Login } from './SignIn.tsx'
 import { AskMoreDialog, EndedNotice, NothingYet, untilText, GroupsDialog, RequestPage } from './Sharing.tsx'
@@ -75,6 +76,8 @@ import { Tour, type Solo } from './Tour.tsx'
 import { showFor } from './shows.ts'
 import { chaptersFor, mostLinked, type Place, type Who } from './chapters.ts'
 import { PRACTISED, type Chapter, type TourAt, type TourProgress } from '../../shared/tour.ts'
+import { NewVersion } from './NewVersion.tsx'
+import { versionText } from './version.ts'
 import { Nudge } from './Nudge.tsx'
 import { setWelcomed, Welcome, welcomed } from './Welcome.tsx'
 import { BarIcon, barIconOf, BrandMark, Dialog, MenuGroup, MenuItem, Popover, SideMenu } from './ui.tsx'
@@ -102,9 +105,9 @@ export function App() {
   useEffect(() => {
     if (hosted) {
       setCompany(true)
-      account.me().then((r) => { show({ brand: r.brand }); setOrdering(r.ordering) }, () => {})
+      account.me().then((r) => { show({ brand: r.brand }); setOrdering(r.ordering); if (!entering && stillSignedIn) setMe(r.me) }, (e: Error) => { if (!entering && stillSignedIn) setError(e.message) })
       if (entering) entering.then(setMe, (e: Error) => { setRefused(e.message); setMe(null) })
-      else setMe(null)
+      else if (!stillSignedIn) setMe(null)
     } else account.me().then((r) => { show({ brand: r.brand }); setCompany(r.companySignIn); setOrdering(r.ordering); setMe(r.me) }, (e: Error) => setError(e.message))
     const signedOut = () => setMe(null)
     addEventListener(SIGNED_OUT, signedOut)
@@ -123,7 +126,7 @@ export function App() {
   return <Workspace key={me.id} me={me} company={company} ordering={ordering} onSignOut={() => setMe(null)} />
 }
 
-type Modal = 'practice' | 'gone' | 'sprout' | 'heirs' | 'handed' | 'display' | 'brand' | 'about' | 'groups' | 'org' | 'access' | 'askMore' | 'backup' | 'feedback' | 'inbox' | 'usage' | 'add' | 'order' | 'members' | 'credentials' | 'accounts' | 'myKeys' | 'rename' | 'remove' | 'users' | 'newTable' | 'plan' | 'import' | 'books' | 'templates' | 'watches'
+type Modal = 'practice' | 'gone' | 'sprout' | 'heirs' | 'handed' | 'display' | 'brand' | 'about' | 'groups' | 'org' | 'access' | 'askMore' | 'backup' | 'feedback' | 'inbox' | 'usage' | 'add' | 'order' | 'members' | 'credentials' | 'accounts' | 'myKeys' | 'programs' | 'rename' | 'remove' | 'users' | 'newTable' | 'plan' | 'import' | 'books' | 'templates' | 'watches'
 
 function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: boolean; /** 一般人要申請資料庫，不能自己加入。 */ ordering: boolean; onSignOut: () => void }) {
   const place = usePlace()
@@ -319,12 +322,13 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const stopped = quiet.filter((q) => !handoff.handed.some((h) => h.table === q.table))
   const others = useDuties(api, current, waiting, stopped, handoff.handed, (c) => { setListOpen(false); setReviewing(c.id) }, (r) => { setListOpen(false); go(id, r.table, r.view) },
     (t, row) => { setListOpen(false); location.hash = new URL(linkTo(id!, t, row)).hash }, (n) => { setListOpen(false); setWatched(n) })
+  const programs = useProgramDuties(api, () => { setListOpen(false); setModal('programs') })
   const drafts = useStaleDrafts(api, current?.tables)
   // 沒送到其他系統的，不說的話管理者不會知道。
   const unsent = useShared(database?.owner ? api : null, 'unsent', (a) => a.unsent())
   const [resending, setResending] = useState<Unsent | null>(null)
   const asks = useMemo(() => [...unsent.map((u) => ({ key: `unsent ${u.id}`, text: `「${u.name}」有 ${u.count.toLocaleString()} 筆沒有送到其他系統`, count: 1, ...(u.error && { title: u.error }), open: () => { setListOpen(false); setResending(u) } })), ...handoff.duties, ...drafts.map((d) => ({ key: `draft ${d.table}`, text: `草稿「${d.table}」`, count: 1, title: `放了 ${d.days} 天，要${d.mine ? '給大家用' : '留著'}嗎？`, open: () => { setListOpen(false); location.hash = stageHref(id!, d.table) } }))], [unsent, handoff.duties, drafts, id])
-  const duties = useMemo(() => [...asks, ...others], [asks, others])
+  const duties = useMemo(() => [...asks, ...programs, ...others], [asks, programs, others])
   const finding = place.find !== undefined && !!current?.tables.length && !greeting && !pasting && !asking && !relating
   const keeps = !!current?.tables.some((t) => t.can.update)
   const busy = keeps || duties.length > 0 // 只能看的人也會有要確認、要知道的事。
@@ -472,6 +476,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
     <ApiContext value={api}><MyEmail value={me.email}><LinkedTables value={linked}><WaitingProvider key={id} db={id ?? ''} tables={linked.tables}>
       <div className="app" data-help={help || !!practicing}>
         <div className="topbar"><span className="brand"><BrandMark /></span>{databases?.length === 0 && !hosted && <button className="link" onClick={signOut}>登出 {me.email}</button>}{helpButton}</div>
+        {phone && <NewVersion />}
         <nav className="sidebar" aria-label="資料庫與表格" data-open={listOpen && databases?.length !== 0}>
           <div className="brand"><BrandMark />{helpButton}{table && <button className="icon" aria-label="關閉清單" onClick={() => setListOpen(false)}>✕</button>}</div>
           {database && (
@@ -488,6 +493,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
                   {(!ordering || me.admin) && <MenuItem text="加入另一個資料庫" hint="連到別的 PostgreSQL，再從左上角切換" onClick={() => choose('add')} />}
                   {ready && !database.access && <MenuItem text="更換我的資料庫帳號" hint="密碼換了，或要改用別的帳號連線時" onClick={() => choose('credentials')} />}
                   {ready && <MenuItem text="讓我的 AI 幫忙" hint="讓你的 AI 助理查資料，也可以讓它新增、修改或建表" onClick={() => choose('myKeys')} />}
+                  {ready && !hosted && database.access !== 'view' && <MenuItem text="讓程式寫入" hint="你寫的程式自己建表、把資料寫進來" onClick={() => choose('programs')} />}
                   {database.access === 'view' && database.state === 'active' && <MenuItem text="申請修改權限" hint="你現在只能看；想要能改，請管理者同意" onClick={() => choose('askMore')} />}
                   {database.owner && <MenuItem text="給其他程式或 AI 使用" hint="大家共用的：公司的 AI 平台、其他系統或報表工具" onClick={() => choose('accounts')} />}
                   {database.owner && <MenuItem text="重新命名" hint="只改這裡顯示的名稱，同事也會看到" onClick={() => choose('rename')} />}
@@ -512,6 +518,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
             {!!current?.gone.length && <button className="find-button side-gone" onClick={() => setModal('gone')}>最近刪除的表格<small>{current.gone.length}</small></button>}
           </div>
           <div className="side-foot">
+            {!phone && <NewVersion />}
             {ready && database?.owner && <button className="find-button" onClick={() => { setInviting(undefined); setModal('members') }}>邀請同事、設定權限{database.asking > 0 && <span className="count" title={`${database.asking} 個人申請使用`}>{database.asking}</span>}</button>}
             <SideMenu name={me.email} label={`你的帳號與設定（${me.email}）`} use="account" face={me.email}>
               {ready && !!current?.tables.length && <MenuItem text={aiUsed ? '我的 AI 做了什麼' : '讓我的 AI 幫忙'} hint={aiUsed ? undefined : '讓你的 AI 助理查資料、修改或建表'} onClick={() => setModal('myKeys')} />}
@@ -531,6 +538,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
               </>}
               {hosted?.backup && me.owner && <MenuItem text="備份" onClick={() => setModal('backup')} />}
               {!hosted && <><MenuGroup text="帳號" /><MenuItem text="登出" onClick={signOut} /></>}
+              {versionText() && <p className="hint menu-version">版本 {versionText()}</p>}
             </SideMenu>
           </div>
         </nav>
@@ -637,7 +645,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
         {modal === 'org' && <OrgDialog onChanged={() => setDecided((n) => n + 1)} onClose={() => { close(); void reloadDatabases() }} />}
         {modal === 'access' && <AccessReviewDialog key={id} database={database!} onChanged={() => setDecided((n) => n + 1)} onClose={close} />}
         {modal === 'askMore' && <AskMoreDialog db={id!} name={database!.name} onOpen={() => { close(); void reloadDatabases(); void reload() }} onClose={close} />}
-        {modal === 'members' && <MembersDialog onHeirs={database!.owner ? () => void handoff.load().then(() => setModal('heirs')) : null} start={inviting} tables={current?.tables ?? []} database={database!} me={me} company={company} onGroups={() => setModal('groups')} onHanded={() => { close(); void reloadDatabases().then(reload) }} onAccounts={() => setModal('accounts')} onReview={() => setModal('access')} onClose={() => { close(); void reloadDatabases(); void handoff.load(); inviting?.back?.() }} />}
+        {modal === 'members' && <MembersDialog onHeirs={database!.owner ? () => void handoff.load().then(() => setModal('heirs')) : null} start={inviting} tables={current?.tables ?? []} database={database!} me={me} company={company} onGroups={() => setModal('groups')} onHanded={() => { close(); void reloadDatabases().then(reload) }} onAccounts={() => setModal('accounts')} onReview={() => setModal('access')} onClose={() => { close(); /* 剛邀請的同事，人員欄位馬上就挑得到。 */ void reloadDatabases().then(reload); void handoff.load(); inviting?.back?.() }} />}
         {dropped && api && (
           <p className="toast" role="status">{dropped.error ?? `已刪除「${dropped.name}」`}{!dropped.error && <button className="link" onClick={() => {
             const last = current?.gone.filter((g) => g.name === dropped.name).sort((a, b) => b.at.localeCompare(a.at))[0]
@@ -646,6 +654,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
         )}
         {modal === 'gone' && <GoneDialog gone={current?.gone ?? []} reload={reload} onClose={close} onBack={(name) => { close(); setListOpen(false); go(id, name) }} />}
         {modal === 'accounts' && <AccountsDialog onMine={() => setModal('myKeys')} database={database!} tables={current?.tables ?? []} onClose={close} />}
+        {modal === 'programs' && <ProgramsDialog database={database!} tables={current?.tables ?? []} onClose={close} onChanged={reload} />}
         {modal === 'myKeys' && <MyKeysDialog database={database!} tables={current?.tables ?? []} onClose={close} onReview={(c) => { close(); setReviewing(c.id) }} onChanged={async () => { await reload(); setImported((n) => n + 1) }} />}
         {current && (reviewing ?? place.ai) && <ReviewDialog key={reviewing ?? place.ai} id={(reviewing ?? place.ai)!} tables={current.tables}
           onClose={() => { setReviewing(null); if (place.ai) go(id, place.table) }}

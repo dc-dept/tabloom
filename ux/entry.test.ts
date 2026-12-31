@@ -363,3 +363,28 @@ test('手機：長清單的建議在最後、最後一張表看得完、找不�
     await wide.keyboard.press('Escape'); await wide.locator('dialog').waitFor({ state: 'detached' })
   } finally { await world.close() }
 })
+
+test('手機改一筆：開始改了以後，下面的內容不往上跳；剛邀請的同事，人員欄位馬上挑得到', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await world.call('POST', '/tables', { name: '值日表', fields: [{ name: '名稱', kind: 'text' }, { name: '說明', kind: 'longtext' }, { name: '地點', kind: 'text' }, { name: '負責人', kind: 'person' }] })
+    await world.call('POST', '/tables/值日表/rows', { values: { 名稱: '茶水間' } })
+    const phone = await world.open(browser, { home: true, phone: true }); phone.setDefaultTimeout(8000)
+    await phone.goto(`${phone.url().split('#')[0]}`); await phone.getByRole('button', { name: '所有表格', exact: true }).click(); await phone.locator('.sidebar').getByText('值日表').click()
+    await phone.locator('.card').first().click()
+    const last = phone.locator('.record-field[data-field="負責人"] input').first(), below = phone.getByText('誰改過這筆資料、改回原本的內容')
+    await below.scrollIntoViewIfNeeded(); await below.evaluate((e) => { let p = e.parentElement; while (p) { p.scrollTop = p.scrollHeight; p = p.parentElement } })
+    const before = (await last.boundingBox())!.y
+    await phone.locator('.record-field[data-field="地點"] input').first().evaluate((e: HTMLInputElement) => { e.focus({ preventScroll: true }); document.execCommand('insertText', false, '三樓') })
+    await phone.getByRole('button', { name: '儲存' }).waitFor(); await phone.waitForTimeout(200)
+    expect(Math.abs((await last.boundingBox())!.y - before)).toBeLessThan(2)
+
+    const page = await world.open(browser, { home: true }); page.setDefaultTimeout(8000)
+    await page.locator('.sidebar').getByText('值日表').click(); await page.getByRole('grid').waitFor()
+    await page.getByRole('button', { name: /邀請同事、設定權限/ }).click()
+    await world.call('POST', '/members', { email: 'new.mate@example.com', access: 'edit' })
+    await page.keyboard.press('Escape'); await page.locator('dialog').waitFor({ state: 'detached' })
+    await page.locator('td[data-kind=person]').first().dblclick()
+    await page.locator('.choices').getByText('new.mate@example.com').waitFor()
+  } finally { await world.close() }
+})

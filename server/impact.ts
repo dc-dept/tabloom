@@ -26,7 +26,7 @@ export function howUsed(kind: ViewKind | 'base', c: ViewConfig, name: string): H
   if (Object.entries(timeline ?? {}).some(([key, f]) => f === name && !['lane', 'color'].includes(key))) how.add('date')
   if (timeline?.lane === name || timeline?.color === name) how.add('group')
   if (c.wide && [...c.wide.rows, c.wide.column, c.wide.sheet].includes(name)) how.add('group')
-  if (c.wide?.cells.includes(name)) how.add('column')
+  if (c.wide?.cells.includes(name) || c.sets?.some((s) => s.parts.some((p) => p.field === name))) how.add('column')
   if (c.totals && name in c.totals) how.add('total')
   if (c.marks?.some((m) => markFilters(m).some((f) => uses(f, name)))) how.add('color')
   return [...how]

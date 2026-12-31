@@ -527,7 +527,7 @@ export const TASKS: Task[] = [
   },
   {
     id: '指定負責人',
-    goal: '每個「專案」都要有一位同事負責，而且要用挑選的，直接從這個工具裡已經有的同事帳號挑，不要自己打名字。設定好之後，「會員系統更新」由你自己負責（你的帳號是 me@example.com）。',
+    goal: '每個「專案」都要有一位同事負責，而且要用挑選的，直接從這個工具裡已經有的同事帳號挑，不要自己打名字。設定好之後，「會員系統更新」由你自己負責。',
     limit: 9,
     async check(db) {
       const field = await one<{ field_name: string }>(db, `select field_name from tabloom.fields where table_name = '專案' and kind = 'person'`)

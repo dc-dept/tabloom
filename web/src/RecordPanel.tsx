@@ -326,7 +326,8 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
             </div>
           )
         })}
-        {onAddField && !dirty && <button type="button" className="link add-field" title="例如放照片、附檔案、多記一個日期" onClick={onAddField}>＋ 新增欄位</button>}
+        {/* 改了以後先不能按，但位置留著：少掉一行會讓正在挑的名單往上跳，按到別人。 */}
+        {onAddField && <button type="button" className="link add-field" disabled={dirty} data-kept={dirty || undefined} title="例如放照片、附檔案、多記一個日期" onClick={onAddField}>＋ 新增欄位</button>}
         {backlinks.map((b, i) => (
           <div className="record-field" id={`related-${i}`} key={`${b.table}/${b.field}`}>
             <h3>{b.table === table.name ? `「${b.field}」選了它的` : `相關的「${b.table}」`}{b.table !== table.name && backlinks.some((x) => x !== b && x.table === b.table) && `，依「${b.field}」`}（{b.total}）

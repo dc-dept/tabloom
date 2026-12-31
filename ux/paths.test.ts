@@ -4943,7 +4943,7 @@ test('手機卡片勾選好幾筆，一次改兩欄，再看還有哪些沒做',
     await page.locator('.card').first().waitFor()
     expect(await page.getByText('要不要只記一次').count()).toBe(0)
     await page.getByPlaceholder(/搜尋/).first().fill('3F')
-    await page.getByRole('button', { name: '選取', exact: true }).click(); await page.getByLabel('全選這 9 筆，一起修改').check()
+    await page.getByRole('button', { name: '選取', exact: true }).click(); await page.getByLabel('全選這 9 筆，一起改或刪').check()
     const wide = () => page.evaluate(() => document.documentElement.scrollWidth)
     await page.getByText('已選取 9 筆').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-picked.png` })

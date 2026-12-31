@@ -55,7 +55,7 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
     return !(table.can.insert || table.can.update) ? [] : [
       table.can.insert && { open: ['[data-guide=add]'], at: ['.panel'], title: '新增一筆', text: '填到一半關掉，回來還能接著填。' },
       table.can.insert && table.can.update && { go: 'list', open: ['.side-menu[data-use=new-table] > button', `${ITEM}貼上資料`], at: ['.paste'], title: '整份貼上', text: '從 Excel 複製過來，先看哪些是新的、哪些要改，再寫入。' },
-      table.can.delete && table.can.update && { open: cards ? ['.pick-line button::選取', '.card input[type=checkbox]'] : ['.grid tbody input[type=checkbox]'], at: ['.selected-rows'], title: '勾幾筆，一起改', text: '也能一起刪除，或把重複的合併成一筆。' },
+      table.can.delete && table.can.update && { open: cards ? ['.pick-line button::選取', '.card input[type=checkbox]'] : ['.grid tbody input[type=checkbox]'], at: ['.selected-rows'], title: '勾幾筆，一起改', text: cards ? '很多筆時，長按一筆再往下滑，一路勾過去。' : '很多筆時，按住最左邊往下拖，一路勾過去。' },
       table.can.update && { open: [MENU, `${ITEM}拿一份名單`], at: ['.paste'], title: '盤點、點名', text: '貼上一份名單，一次標好誰在、誰不在。' },
       !!duty && { go: { table: duty.name }, open: [MENU, `${ITEM}照順序接著往下排`], at: DIALOG, title: '值日、輪班接著排', text: '照原本的順序，一次排好後面幾次。' },
       { open: [...ROW, '.panel-tools button::誰改過'], at: ['.panel .history', '.panel [data-history]', '.panel'], title: '這一筆誰改過', text: '每次修改都有紀錄，按一下就改回。' },

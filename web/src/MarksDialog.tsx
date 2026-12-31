@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from 'react'
-import { isComplete, markFilters, OPS, type Field, type Filter, type Mark, type Table } from '../../shared/types.ts'
+import { isComplete, markFilters, MAX_SAYS, OPS, type Field, type Filter, type Mark, type Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { ConditionInputs, FieldChoices, newFilter } from './Filters.tsx'
@@ -39,7 +39,7 @@ export function MarksDialog({ table, field, onClose, onDone }: { table: Table; /
             {marks.map((m, i) => (
               <Fragment key={i}>{i === 1 && <Hint>同一筆符合好幾個顏色時，用上面的顏色。</Hint>}<div className="mark" data-hue={m.color}>
                 <div className="condition">
-                  <ConditionInputs fields={fields} value={m} onChange={({ field, op, value, than }) => setMarks(marks.with(i, { field, op, ...(value !== undefined && { value }), ...(than !== undefined && { than }), ...(m.and && { and: m.and }), color: m.color, row: m.row }))} />
+                  <ConditionInputs fields={fields} value={m} onChange={({ field, op, value, than }) => setMarks(marks.with(i, { field, op, ...(value !== undefined && { value }), ...(than !== undefined && { than }), ...(m.and && { and: m.and }), ...(m.says && { says: m.says }), color: m.color, row: m.row }))} />
                   <button type="button" className="icon" aria-label="移除這個顏色" onClick={() => setMarks(marks.toSpliced(i, 1))}>✕</button>
                 </div>
                 {m.and?.map((c, n) => (
@@ -55,6 +55,7 @@ export function MarksDialog({ table, field, onClose, onDone }: { table: Table; /
                     <option value="false">{marksChip(fields.find((f) => f.name === m.field)!) ? `只標「${m.field}」的標籤` : `只標「${m.field}」這一格`}</option>
                     <option value="true">標一整列</option>
                   </select>
+                  <input className="mark-says" aria-label="這個顏色怎麼稱呼" placeholder="說法，例如：超過規格" maxLength={MAX_SAYS} value={m.says ?? ''} onChange={(e) => set(i, { says: e.target.value || undefined })} />
                   <Matching table={table} mark={m} above={marks.slice(0, i).filter((x) => x.row === m.row && (m.row || x.field === m.field))} />
                 </div>
               </div></Fragment>
@@ -101,7 +102,7 @@ export function MarksLegend({ table, onPick }: { table: Table; onPick: (mark: Ma
   return (
     <div className="legend marks-legend" aria-label="顏色的意思">
       {table.marks.map((m, i) => (
-        <button key={i} title="只看這些資料" onClick={() => onPick(m)}><span className="dot" data-hue={m.color} />{markText(m, table.fields)}</button>
+        <button key={i} title={m.says ? `${markText(m, table.fields)}。按一下只看這些資料` : '只看這些資料'} onClick={() => onPick(m)}><span className="dot" data-hue={m.color} />{m.says ?? markText(m, table.fields)}</button>
       ))}
     </div>
   )
