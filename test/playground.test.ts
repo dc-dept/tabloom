@@ -183,9 +183,9 @@ test('關掉每天重建時，時間到了也不動，管理員仍然可以自�
     await vi.advanceTimersByTimeAsync(3 * 60_000)
     expect(tick).not.toHaveBeenCalled()
     expect((await send('boss', 'GET', '/databases', undefined, manual)).body.find((d: { playground?: string }) => d.playground)).toMatchObject({ playground: 'manual' })
-    await pool.query(`insert into public."客戶" ("名稱") values ('亂玩的')`)
+    await pool.query(`insert into public."客戶" ("客戶") values ('亂玩的')`)
     expect((await send('boss', 'POST', '/playground/reset', { tables: DEMO }, manual)).status).toBe(200)
-    expect((await pool.query(`select from public."客戶" where "名稱" = '亂玩的'`)).rowCount).toBe(0)
+    expect((await pool.query(`select from public."客戶" where "客戶" = '亂玩的'`)).rowCount).toBe(0)
   } finally { vi.useRealTimers(); await manual.app.close() }
 })
 

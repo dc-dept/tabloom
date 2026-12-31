@@ -15,7 +15,12 @@ export const PEOPLE = `
   );
 `
 
-const SHOWN = 8, LOOK = 60, PER_MINUTE = 150
+const SHOWN = 8, LOOK = 60
+/** 一個人一分鐘、一小時最多查幾次。貼名單時一個名字算一次，一分鐘要放得下一整份名單。 */
+const LIMITS = [{ span: 60_000, most: 500, again: '一分鐘' }, { span: 3_600_000, most: 1500, again: '一小時' }]
+/** 貼上的字太短（例如一個字或幾個數字）時不猜是誰，否則隨便貼一串就能抄走名單。 */
+const GUESS = 3
+const longEnough = (typed: string) => { const word = typed.normalize('NFKC').replace(/\s/g, ''); return /\p{Script=Han}/u.test(word) ? word.length >= 2 : /[a-z]/i.test(word) && word.length >= 3 }
 /** 用過 tabloom 的人加上名冊；停用的不列。 */
 const KNOWN = `(select coalesce(p.email, u.email) as email, p.name, p.account, p.department as dept from tabloom.people p full join tabloom.users u on u.email = p.email where u.active is distinct from false)`
 const like = (word: string) => `%${word.replace(/[\\%_]/g, '\\$&')}%`
@@ -31,10 +36,10 @@ export class People {
     if (!me.admin && !(await this.#db.query('select from tabloom.databases where owner_id = $1 limit 1', [me.id])).rowCount) throw new UserError('管理資料庫的人才能找同事。', 403)
     const now = Date.now()
     for (const [k, a] of this.#asked) if (a.until < now) this.#asked.delete(k)
-    const a = this.#asked.get(me.id) ?? { count: 0, until: now + 60_000 }
-    a.count += cost
-    this.#asked.set(me.id, a)
-    if (a.count > PER_MINUTE) throw new UserError('查得太快了，請一分鐘後再試。', 429)
+    const windows = LIMITS.map((l) => ({ ...l, key: `${me.id} ${l.span}`, a: this.#asked.get(`${me.id} ${l.span}`) ?? { count: 0, until: now + l.span } }))
+    const full = windows.findLast(({ a, most }) => a.count + cost > most)
+    if (full) throw new UserError(`查得太快了，請${full.again}後再試。`, 429)
+    for (const { key, a } of windows) { a.count += cost; this.#asked.set(key, a) }
   }
 
   async #known(typed: string): Promise<Person[]> {
@@ -51,6 +56,8 @@ export class People {
     const { rows: off } = company.length ? await this.#db.query<{ email: string }>('select email from tabloom.users where not active and email = any($1)', [company.map((p) => p.email)]) : { rows: [] }
     return matchPeople(mergePeople(known, company.filter((p) => !off.some((o) => o.email === p.email))), typed)
   }
+
+  async #stopped(email: string) { return !!(await this.#db.query('select from tabloom.users where not active and email = $1', [email])).rowCount }
 
   get directory(): DirectoryState { return this.#directory?.state ?? 'off' }
 
@@ -69,8 +76,9 @@ export class People {
         const q = items[i]!, email = q.trim().toLowerCase()
         if (isEmail(email)) {
           const { rows } = await this.#db.query<Person>(`select * from ${KNOWN} k where email = $1`, [email])
-          found[i] = { exact: mergePeople(rows, rows[0]?.name ? [] : await this.#directory?.byEmail(email) ?? []), near: [] }
-        } else { const { exact, near } = await this.#near(q); found[i] = { exact: exact.slice(0, SHOWN), near: near.slice(0, SHOWN) } }
+          const company = rows[0]?.name ? [] : await this.#directory?.byEmail(email) ?? []
+          found[i] = { exact: mergePeople(rows, company.length && await this.#stopped(email) ? [] : company), near: [] }
+        } else { const { exact, near } = await this.#near(q); found[i] = { exact: exact.slice(0, SHOWN), near: longEnough(q) ? near.slice(0, GUESS) : [] } }
       }
     }))
     return { found, directory: this.directory }

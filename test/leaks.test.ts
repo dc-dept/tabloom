@@ -357,6 +357,8 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/review': () => each(people(), (p) => [[[], { keep: [p], remove: [p], follow: [p], keepTeams: ['1'], stopTeams: ['1'] }]]),
   'POST /api/databases/:db/requests/:id/approve': () => [[[at.request!], { access: 'edit' }]],
   'POST /api/databases/:db/requests/:id/refuse': () => [[[at.request!], { reply: 'x' }]],
+  // 搬進來：不能替別人的資料庫建立表格。從這裡搬出去會不會多給，在 relocate.test.ts。
+  'POST /api/databases/:db/moves': () => [true, false].map((check): Attempt => [[], { from: '1', tables: [{ name: 'x' }], timeZone: 'Asia/Taipei', check }]),
   'GET /api/databases/:db/accounts': () => [[[]]],
   'POST /api/databases/:db/accounts': () => [[[], { name: 'x', access: 'edit' }]],
   'POST /api/databases/:db/accounts/:id/password': () => [[['1']]],
@@ -644,6 +646,9 @@ const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
   'GET /api/feedback/inbox': ['admin'], 'POST /api/feedback/answer': ['admin', { ids: ['1'], state: 'done', reply: '' }], 'POST /api/feedback/keys': ['admin', { name: 'x' }], 'DELETE /api/feedback/keys/:id': ['admin'],
   'POST /api/v1/feedback': ['key', { text: 'x' }], 'GET /api/v1/feedback/:id': ['key'],
   'GET /api/orders/mine': ['me'], 'POST /api/orders': ['me', { dept: 'x', name: 'x', purpose: 'x', secrecy: null }], 'DELETE /api/orders/:id': ['me'],
+  // 找同事：系統管理員，或管理某個資料庫的人（這裡試的人都沒有管理）；names 只答和自己同一個資料庫的，在 people.test.ts。
+  'POST /api/people/search': ['admin', { q: 'x' }], 'POST /api/people/find': ['admin', { items: ['x'] }], 'POST /api/people/names': ['me', { emails: ['stranger@example.com'] }],
+  'GET /api/people/book': ['admin'], 'POST /api/people/book': ['admin', { people: [] }], 'DELETE /api/people/book': ['admin'],
   'GET /api/orders': ['admin'], 'POST /api/orders/:id/approve': ['admin', {}], 'POST /api/orders/:id/refuse': ['admin', { reply: '' }],
 }
 test('管理用的 API 只有系統管理員能用，其他的都要先登入', async () => {

@@ -136,7 +136,10 @@ test('只有能邀請別人的才能找；知道 email 的名字只給同一個�
   await pool.query(`insert into tabloom.members (database_id, user_id, username) select $1, id, 'u' from tabloom.users where email = 'used@example.com'`, [d.id])
   expect((await call<Person[]>(alone, 'names', { emails: ['used@example.com'] }, member)).body.map((x) => x.name)).toEqual(['用過的'])
   let status = 200
-  for (let i = 0; i < 160 && status === 200; i++) status = (await call(alone, 'search', { q: 'x' }, member)).status
+  // 只貼幾個字或數字，猜不出是誰；貼名單照貼的個數算，不能一次換到整份名單。
+  expect((await call<{ found: Match[] }>(alone, 'find', { items: ['e', '君', '1', '12'] }, member)).body.found.flatMap((m) => m.near)).toEqual([])
+  for (const n of [1, 2]) expect((await call(alone, 'find', { items: Array.from({ length: 230 }, (_, i) => `沒有${n}${i}`) }, member)).status).toBe(200)
+  for (let i = 0; i < 60 && status === 200; i++) status = (await call(alone, 'search', { q: 'x' }, member)).status
   expect(status).toBe(429)
   await pool.query('delete from tabloom.databases')
 })
@@ -147,7 +150,7 @@ test('接上公司目錄：沒用過的人也找得到，停用的不列；沒�
   expect(body.people.map((x) => x.email).toSorted()).toEqual(['ic@example.com', 'yijun@example.com', 'yj.chen@example.com'])
   expect(asked.toSorted()).toEqual(['*陳* *怡君*', '*陳怡君*'])
   expect((await call<PeopleFound>(joined, 'search', { q: 'gone' })).body.people).toEqual([])
-  expect((await call<{ found: Match[] }>(joined, 'find', { items: ['yj.chen@example.com'] })).body.found[0]!.exact).toEqual([p('陳怡君', 'yj.chen@example.com', '採購部', 'yj.chen')])
+  expect((await call<{ found: Match[] }>(joined, 'find', { items: ['yj.chen@example.com', 'gone@example.com'] })).body.found.map((m) => m.exact)).toEqual([[p('陳怡君', 'yj.chen@example.com', '採購部', 'yj.chen')], []])
   mode = 'denied'
   expect((await call<{ directory: string }>(joined, 'book', undefined, admin, 'GET')).body.directory).toBe('denied')
   expect((await call<PeopleFound>(joined, 'search', { q: '小雨' })).body).toMatchObject({ people: [{ email: 'rain@example.com' }], directory: 'denied' })
