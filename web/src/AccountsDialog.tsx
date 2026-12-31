@@ -1,4 +1,4 @@
-import { hosted } from './hosted.ts'
+import { HOME, hosted } from './hosted.ts'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ownsTable, type AccessKey, type AppAccount, type AppConnection, type Database, type MemberKey, type RowLimit, type Table } from '../../shared/types.ts'
 import { account } from './api.ts'
@@ -231,7 +231,7 @@ function Copyable({ label, text, children }: { label: string; text: string; chil
 }
 
 function Key({ name, token }: { name: string; token: string }) {
-  const text = [`這是「${name}」查詢 tabloom 資料用的金鑰，只能查，不能修改。支援 MCP 的 AI 助理用 MCP 網址，其他的匯入 API 說明。請不要公開金鑰。`, `MCP 網址：${location.origin}/mcp`, `API 說明（OpenAPI）：${location.origin}/api/v1/openapi.json`, `金鑰：${token}`, `標頭：Authorization: Bearer ${token}`].join('\n')
+  const text = [`這是「${name}」查詢 tabloom 資料用的金鑰，只能查，不能修改。支援 MCP 的 AI 助理用 MCP 網址，其他的匯入 API 說明。請不要公開金鑰。`, `MCP 網址：${HOME}mcp`, `API 說明（OpenAPI）：${HOME}api/v1/openapi.json`, `金鑰：${token}`, `標頭：Authorization: Bearer ${token}`].join('\n')
   return <Token name={name} text={text}>請現在複製，交給管理那個 AI 助理或系統的人。AI 助理用 MCP 網址；不支援 MCP 的，匯入 API 說明。</Token>
 }
 
