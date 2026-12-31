@@ -20,6 +20,10 @@ export interface PlatformOptions {
   groups?: string
   /** 換到的身分裡，使用者證明放在哪個欄位；替本人呼叫平台上其他服務時要帶。沒有設定就不讀。 */
   proof?: string
+  /** 平台上回答問題的 AI 助手叫什麼名字；設定以後，畫面不再放「問問看」，改請人去問它。 */
+  expert?: string
+  /** 平台的 AI 看得到的和本人一樣，不必再勾選表格；沒有設定時，本人要先選好開放哪些。 */
+  sameAccess?: boolean
   /** 平台的 AI 替某個人呼叫時，他的票放在哪個標頭。 */
   userToken: string
   /** 平台給每個請求的編號放在哪個標頭。 */
@@ -53,7 +57,9 @@ export function platformFromEnv(env: Env): PlatformOptions | null {
   for (const key of ['authority', 'redeem'] as const) if (!URL.canParse(options[key])) throw new Error(`PLATFORM 的「${key}」要是完整的網址。`)
   if (given.groups !== undefined && (typeof given.groups !== 'string' || !/^[\w-]+(\.[\w-]+)*$/.test(given.groups))) throw new Error('PLATFORM 的「groups」要是欄位的名稱，例如 ad.department。')
   if (given.proof !== undefined && (typeof given.proof !== 'string' || !/^\w+$/.test(given.proof))) throw new Error('PLATFORM 的「proof」要是欄位的名稱。')
-  return { ...options, ...(given.proof !== undefined && { proof: given.proof as string }), ...(given.groups !== undefined && { groups: given.groups as string }), authority: options.authority.replace(/\/+$/, ''), userToken: options.userToken.toLowerCase(), requestId: options.requestId.toLowerCase(),
+  if (given.expert !== undefined && (typeof given.expert !== 'string' || !given.expert.trim())) throw new Error('PLATFORM 的「expert」要是助手的名稱；不要用時把這一項拿掉。')
+  if (given.sameAccess !== undefined && typeof given.sameAccess !== 'boolean') throw new Error('PLATFORM 的「sameAccess」只能是 true 或 false。')
+  return { ...options, ...(given.proof !== undefined && { proof: given.proof as string }), ...(given.sameAccess === true && { sameAccess: true }), ...(given.expert !== undefined && { expert: (given.expert as string).trim() }), ...(given.groups !== undefined && { groups: given.groups as string }), authority: options.authority.replace(/\/+$/, ''), userToken: options.userToken.toLowerCase(), requestId: options.requestId.toLowerCase(),
     // 寫了卻沒有內容時不啟動，免得以為有檢查。
     ...(given.issuer !== undefined && { issuer: variable('issuer') }) }
 }
@@ -78,6 +84,8 @@ export class Platform {
   fields: string[] = []
   get groupsClaim() { return this.#options.groups ?? null }
   get launch() { return this.#options.launch }
+  get expert() { return this.#options.expert ?? null }
+  get sameAccess() { return this.#options.sameAccess === true }
   get userTokenHeader() { return this.#options.userToken }
 
   /** 平台統計與轉告錯誤時要看的欄位。編號要原樣帶回去。 */
@@ -144,14 +152,14 @@ export class Platform {
     if (holder === null || (holder && holder.account !== account)) throw new SignInError('failed', new Error('平台給的帳號和票對不上'))
     // 不用 UPN：它長得像 email，卻可能和別人的 email 相同。
     const email = ['email', 'mail'].map((k) => person[k]).find((v): v is string => typeof v === 'string' && v.includes('@')) ?? null
-    return { identity: { issuer: this.#options.authority, subject: holder?.id ?? account, email, account, name: ['displayName', 'display_name', 'name', 'cn'].map((k) => textIn(person[k])).find(Boolean) ?? null, dept: textIn(person.department), ...(this.#options.groups !== undefined && { groups: groupsIn(this.#options.groups.split('.').reduce<unknown>((v, k) => record(v)[k], body)) }) }, owner: Array.isArray(body.roles) && body.roles.includes('owner'), byName: !holder?.id, proof: this.#options.proof && typeof body[this.#options.proof] === 'string' ? body[this.#options.proof] as string : null }
+    return { identity: { issuer: this.#options.authority, subject: holder?.id ?? account, email, account, name: ['displayName', 'display_name', 'name', 'cn'].map((k) => textIn(person[k])).find(Boolean) ?? null, dept: textIn(person.department), ...(this.#options.groups !== undefined && { groups: groupsIn(this.#options.groups.split('.').reduce<unknown>((v, k) => record(v)[k], body)) }) }, owner: Array.isArray(body.roles) && body.roles.includes('owner'), byName: !holder?.id || accountOf(holder.id) === account, proof: this.#options.proof && typeof body[this.#options.proof] === 'string' ? body[this.#options.proof] as string : null }
   }
 
   /** 平台的 AI 正在替誰做事；沒有帶票、票失效或不是真人時是 null。每次都問，所以在公司登出後馬上失效。 */
-  async person(headers: IncomingHttpHeaders): Promise<Pick<Identity, 'issuer' | 'subject'> | null> {
+  async person(headers: IncomingHttpHeaders): Promise<(Pick<Identity, 'issuer' | 'subject'> & { /** 只有帳號，之後可能重新發給別人。 */ byName: boolean }) | null> {
     const token = headerOf(headers, this.#options.userToken)
     if (!token) return null
     const holder = await this.#holder(token).catch(() => { throw new UserError('現在連不上平台的登入服務，請稍後再試。', 503) })
-    return holder && { issuer: this.#options.authority, subject: holder.id ?? holder.account }
+    return holder && { issuer: this.#options.authority, subject: holder.id ?? holder.account, byName: !holder.id || accountOf(holder.id) === holder.account }
   }
 }

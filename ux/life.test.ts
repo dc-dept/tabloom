@@ -10,7 +10,7 @@ afterAll(() => browser.close())
 
 const PATHS: Record<string, (p: Person) => Promise<string>> = {
   async 不再用的資料庫(p) {
-    await p.click(p.page.getByLabel('資料庫選項')); await p.click('關於這個資料庫'); await p.click('停用…')
+    await p.click(p.page.getByLabel('資料庫選項')); await p.click('關於、停用這個資料庫'); await p.click('停用…')
     await p.fill('原因', '搬到新的專案系統'); await p.click(p.page.locator('dialog').getByRole('button', { name: '停用', exact: true }))
     await p.page.getByText('現在大家只能看').waitFor()
     return '30 天以後，資料還在'

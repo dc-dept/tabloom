@@ -68,7 +68,7 @@ export function TellMissing({ tables, table, text }: { tables: Table[]; table?: 
   const send = useAction(async () => { const at = table?.name ?? to; const { receipt } = await api.addMissing(at || null, note.trim()); keep(receipt); setTold(at ? `維護「${at}」的人` : '管理者') }, () => {})
   if (table ? canKeep(table) : !others.length) return null
   if (told) return <p className="tell-missing" role="status">✓ 已經告訴{told}，補好了會通知你</p>
-  if (!open) return <button type="button" className="tell-missing" onClick={() => { setNote(text.slice(0, 100)); setOpen(true) }}>告訴維護的人少了這筆</button>
+  if (!open) return <button type="button" className="tell-missing" onClick={() => { setNote(text.slice(0, 100)); setOpen(true) }}>找不到要的？告訴負責的人</button>
   return (
     <form className="tell-missing" onSubmit={(e) => { e.preventDefault(); send.run() }}>
       <label>少了什麼<input autoFocus required maxLength={100} value={note} onChange={(e) => setNote(e.target.value)} /></label>

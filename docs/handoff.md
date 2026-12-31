@@ -9,6 +9,7 @@
 - 畫面設計原則在 [design.md](design.md)：做新畫面前先看。`style.css` 還沒有全面照著改，等排隊的 PR 合併後分批換；首頁、表格、看板與手機已有樣稿。公司帳號登入頁的 Keycloak 主題在 `deploy/keycloak`，由 Keycloak 的管理員套用，還沒有裝到任何地方。
 - 畫面的樣子（使用者從三個方向選了「白紙」，2026-12-30）：顏色、邊距與圓角都用 `style.css` 最上面的變數，不要寫死；一頁只有一個實心的主要按鈕，次要的是灰底，工具是只有字。左側欄由 `App.tsx` 的 `.side-*` 組成，新增表格的四種方式收在 `SideMenu`，其他放在左下角的帳號選單。首頁是 `Home.tsx` 加 `Today.tsx`；狀態的快速切換是 `StatusTabs.tsx`；存好的畫面由 `ViewTabs.tsx` 排成一行，手機上收成表名旁邊的一顆按鈕。視窗一律用 `Dialog`，手機上會鋪滿畫面，標題固定在上面、按鈕固定在下面。
 - 只用鍵盤（`web/src/focus.ts`）：視窗、選單、右邊的面板關掉，或按過的按鈕不見、暫時不能按時，焦點由 `keepFocus` 統一放回去，新的視窗與選單不必自己處理。新的浮動面板若不是 `Dialog`、`Popover`，把 class 加進 `OVER`，打開時呼叫 `enter`（只有用鍵盤打開才停進去），並讓 Esc 關得掉。換一張表時 `landOn` 讓焦點停在內容上。滑鼠打開的不搶焦點。`ux/keyboard.test.ts` 整段不碰滑鼠；只加畫面時也想一下「不用滑鼠走不走得完」。 手機螢幕上的鍵盤不算用鍵盤。自動打開清單的輸入格，焦點被放回來時不要再打開，用 `returning()` 分辨。 表格的按鍵在 `Grid.tsx` 的 `onGridKey` 與格子的 `onKeyDown`：直接打字的（`typed`）按方向鍵是存好再移，F2、Enter 或滑鼠點進去的是在字裡面移；清單、好幾行的文字與中文組字時不搶。Ctrl+Enter 用 `fill` 走貼上的路，復原一次就回來。增減按鍵時，`Help.tsx` 的 `KEYS` 一起改。
+- 手機的訊息（`style.css` 的 `.toast`）放在最下面那一列的上方，看板、日曆與時間軸才放在表名下面；表名超過四個字時，「正式」和「你負責」讓到下一行（`TableView.tsx` 的 `long`）。試用的合格標準依裝置分開，手機常做的事列在 `ux/often.ts`，見[驗收清單](acceptance.md#整體的及格線)。
 - 說明文字（`ui.tsx`）：一律用 `Hint`，平常只看得到第一句，其餘按「ⓘ」才出現；表格上方的訊息包進 `Notices`，一次一則；數量用 `Tallies`。`test/words.test.ts` 擋下超過 36 字的第一句，`ux/looks.test.ts` 擋下說明超過 45 字的畫面。畫面自己的設定用 `ViewTools` 放進工具列同一行，不要另外開一排。
 - 我的小苗（`shared/sprout.ts`、`server/sprout.ts`、`Sprout.tsx`、`SproutArt.tsx`）：整理資料、資料有人看、走完導覽都得到陽光，可以換造型。規則、價格與任務都在 `shared/sprout.ts`，加造型時在 `SproutArt.tsx` 畫好同一個代號，`test/sprout.test.ts` 會檢查每個都有圖。防止用程式刷：只算畫面上的操作（`history.ts` 的 `saved`，有 `via` 的不算），同一筆、同一位同事一天一次，每種一天有上限，由一句 SQL 一起判斷；太快或間隔都一樣的由 `byHand` 略過。所以新增得到陽光的方法時，要以「別人用到了」或「不同的一天」為準，不要數次數。照人的節奏慢慢送、當天又不超過上限的程式分不出來，最多只等於一個認真用的人。只給本人看，不做排名，也不要放進管理員的畫面；`tabloom.sunshine` 不寫是哪一筆，收起來的人不記錄。
 - 庫存的剩餘量（`names.ts` 的 `stockOf`）：分兩種寫法。一欄有正有負的，登記時要選進貨或領用；進貨、領用各一欄再相減的，照填就好，剩多少看相減的那一欄。
@@ -219,6 +220,8 @@
 - 資料對不對（`ux/trust.test.ts`）：在畫面上清掉、貼上、往下填、刪除再復原，兩個人同時改，以及表格、圖表、報告、統計、問問看的合計，都直接查資料庫核對。會動到存檔、復原或計算的修改先看這裡。
 
 - 問問看（`server/ask.ts`、`Ask.tsx`）：問題轉成一份查詢（`AskPlan`：條件、排序取前幾筆、計算、分組、兩邊比較），由 `askRun.ts` 用提問的人自己的權限執行，所以答案不會是編的，也看不到權限以外的內容。轉換的方法有兩種，結果的形狀相同：內建的規則（`askRules.ts` 看表格、`askWords.ts` 放一般的說法），以及設定 `AI_*` 時的模型（`askModel`，只送名稱、不送資料，回覆要經過 `checkModel`）。沒有用到的內容一定要放進 `unsure`；只有說明前因後果的句子能放進 `aside`，畫面會寫「沒有拿來查」。新增規則時不能悄悄略過。表格沒有記錄的事，寧可說看不懂。
+- **AI 看得到的和本人一樣**（使用者決定，2026-12-31：權限只設定一個地方，AI 不另外勾選；程式與外部系統的金鑰仍要指定範圍）：平台設定 `PLATFORM` 的 `sameAccess` 才打開，預設關。`server/aiAccess.ts` 的 `everywhere` 先找出是哪個資料庫，再用 `personal`（`tables` 是 null）照本人的帳號讀；`aiState` 記在 `users.display.ai`（`same`、`off`，沒有寫而且以前開放過的算 `before`，照舊）。畫面是 `MyAiDialog.tsx`，測試在 `test/sameAccess.test.ts`。還沒解決的是分不出票是哪個 AI 帶來的，見 [platform.md](platform.md)。
+- 問問看只留給沒有平台助手的地方，不再增加新的問法。平台上設定 `PLATFORM` 的 `expert` 之後，畫面用 `hosted.ts` 的 `EXPERT` 收起所有問問看的入口（左邊、首頁的常問、找所有表格、導覽、說明）；新的入口也要看它。API 還在，只是畫面不放。預設不設定，要等平台助手的試問通過才打開。
 - 問問看一次問兩個數字（`AskCalc.also`）或相減（`minus`）時，只算兩個都有填的，沒算進來的筆數放在 `skipped`，畫面會寫出來；規則由 `askRules.ts` 的 `readPair` 先換成只問一個數字再讀。
 - 問問看的條件說的是連過來的資料時（這一季沒下單、買過這個沒買過那個、已下單的量和庫存比），由 `askRules.ts` 的 `readLinked` 讀；合計比大小放在 `AskFilter.sum`／`than`，相減與倍數放在 `AskCalc.against`。答案換單位（`AskCalc.unit`）由 `readUnit` 讀，可換的單位在 `askWords.ts` 的 `UNITS`。
 - 問問看比對內容時（`askRules.ts` 的 `mayBeInside`、`mayContain`）先看有沒有那幾個字，再整理大小寫與標點來比；連結欄位先依連到哪一筆分組（`rows.ts` 的 `countedText`）。十萬筆的表約 0.2–0.45 秒，新加的比對也要先篩過。
