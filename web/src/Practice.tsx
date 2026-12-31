@@ -28,7 +28,8 @@ export function usePractice(api: DatabaseApi | null, reload: () => Promise<void>
     let live = true, timer = 0, turn = 0
     // 看不到進度不影響平常使用，下次再問。
     const look = () => { const mine = turn; return api.practice().then((p) => {
-      if (!live) return
+      // 後來又做了別的，就等那一次的結果；晚到的舊答案會把打好的勾蓋掉。
+      if (!live || mine !== turn) return
       const was = last.current
       put(p)
       if (was?.now && JSON.stringify([was.now.steps, was.now.tables]) !== JSON.stringify([p.now?.steps, p.now?.tables])) void reload().then(() => dispatchEvent(new Event(CHANGED)))

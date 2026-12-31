@@ -605,8 +605,9 @@ export function Timeline(props: LayoutProps) {
         <div className="chart-tools">
           <span className="shapes" role="group" aria-label="一次看多久">{ZOOMS.map(([text], i) => <button key={text} aria-pressed={zoom === i} onClick={() => setZoom(i)}>{text}</button>)}</span>
           <label>到哪天結束
-            <select value={end?.name ?? ''} onChange={(e) => set({ end: e.target.value || undefined })}>
+            <select value={end?.name ?? ''} onChange={(e) => (e.target.value === '＋' ? void addEnd() : set({ end: e.target.value || undefined }))}>
               <option value="">沒有，只標一天</option>
+              {canEnd && !spareEnd && <option value="＋">＋ 加上「結束日」，畫成好幾天</option>}
               {table.fields.filter((f) => isDay(f) && f !== by).map((f) => <option key={f.name}>{f.name}</option>)}
             </select>
           </label>

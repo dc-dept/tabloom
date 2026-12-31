@@ -289,3 +289,42 @@ test('手機：日期加幾個月先猜好，剛加的欄位卡片上看得到�
     await page.getByRole('button', { name: '其他工具' }).waitFor()
   } finally { await world.close() }
 })
+
+test('篩選開著也看得到整個選單；時間軸從「到哪天結束」就能加結束日，拉右邊會變長；一次改很多筆後離開選取', { timeout: 90_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await world.call('POST', '/tables', { name: '部門工作', fields: [{ name: '名稱', kind: 'text' }, { name: '分類', kind: 'text' }, { name: '開始日', kind: 'date' }] })
+    for (const [i, 名稱] of ['設備盤點', '交月報', '繳停車費'].entries()) await world.call('POST', '/tables/部門工作/rows', { values: { 名稱, 分類: '行政', 開始日: `2026-12-${29 + i}` } })
+    const phone = await world.open(browser, { home: true, phone: true }); phone.setDefaultTimeout(8000)
+    await phone.getByRole('button', { name: '所有表格', exact: true }).click(); await phone.locator('.sidebar').getByText('部門工作').click()
+    await phone.getByRole('button', { name: '選取' }).click(); await phone.getByText(/全選這 3 筆/).click()
+    await phone.getByRole('button', { name: /一起修改/ }).last().click()
+    const dialog = phone.locator('dialog')
+    if (process.env.SHOT) await phone.screenshot({ path: `${process.env.SHOT}-bulk.png` })
+    await dialog.getByRole('button', { name: '分類' }).click()
+    await dialog.locator('input:not([type=checkbox])').last().fill('總務'); await dialog.getByRole('button', { name: /3 筆/ }).last().click()
+    await phone.getByText(/已改好 3 筆/).waitFor()
+    if (process.env.SHOT) await phone.screenshot({ path: `${process.env.SHOT}-bulk2.png` })
+    await phone.getByRole('button', { name: '選取' }).waitFor()
+    const page = await world.open(browser, { home: true }); page.setDefaultTimeout(8000)
+    await page.locator('.sidebar').getByText('部門工作').click()
+    await page.getByRole('button', { name: '篩選' }).click(); await page.locator('.toolbar .popover').getByRole('button', { name: '分類' }).click()
+    await page.locator('.toolbar .steps').getByRole('button', { name: /下載/ }).click()
+    const menu = page.locator('.toolbar .popover.menu'); await menu.waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-menu.png`, scale: 'css' })
+    // 第一項要真的按得到。
+    expect(await menu.evaluate((e) => { const r = e.querySelector('button')!.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) })).toBe(true)
+    await page.keyboard.press('Escape')
+    const { id } = await world.call('POST', '/tables/部門工作/views', { kind: 'timeline', name: '時程', config: { match: 'all', filters: [], sorts: [], hidden: [], by: '開始日' } })
+    await page.reload(); await page.locator('.sidebar').getByText('部門工作').click(); void id
+    await page.locator('.views').getByText('時程').click()
+    await page.getByLabel('到哪天結束').selectOption({ label: '＋ 加上「結束日」，畫成好幾天' })
+    await expect.poll(() => page.getByLabel('到哪天結束').inputValue()).toBe('結束日')
+    const bar = page.locator('.time-bar').first(), box = (await bar.boundingBox())!
+    // 一天的橫條很窄，按在右緣裡面一點點也算拉長，不是搬走。
+    await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2); await page.mouse.down(); await page.mouse.move(box.x + box.width + 60, box.y + box.height / 2, { steps: 8 }); await page.mouse.up()
+    const first = async () => (await world.pool.query(`select "開始日"::text as a, "結束日"::text as b from public."部門工作" where "名稱" = '設備盤點'`)).rows[0]
+    await expect.poll(async () => (await first()).b).not.toBeNull()
+    expect((await first()).a).toBe('2026-12-29')
+  } finally { await world.close() }
+})

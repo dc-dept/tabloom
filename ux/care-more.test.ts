@@ -58,7 +58,7 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：只看得到一�
     await seer.getByLabel('少了什麼').fill('S-3 的出貨單')
     await shot(seer, '4-告訴')
     await seer.getByRole('button', { name: '告訴維護的人', exact: true }).click()
-    await seer.getByText('已經告訴維護「出貨」的人（沒有寫出你的名字）').waitFor()
+    await seer.getByText('已經告訴維護「出貨」的人，補好了會通知你').waitFor()
     await shot(seer, '5-說好了')
     await page.reload()
     if (phone && !await page.locator('.sidebar').isVisible()) await page.getByRole('button', { name: '所有表格', exact: true }).click()
