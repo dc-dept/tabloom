@@ -2586,7 +2586,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     if (isProgramToken(/^Bearer +(\S+)$/i.exec(req.headers.authorization ?? '')?.[1] ?? '')) throw new UserError('這把金鑰給程式用，不能給 AI 助理。請在 tabloom 的「讓我的 AI 幫忙」另外開一把。', 403)
     const { status, body } = await mcp(req.body, req.headers, platform ? await caller(req, reply).catch((e: unknown) => { if (e instanceof UserError) return stranger(e); throw e }) : await caller(req, reply), (schema, input) => {
       const validate = req.compileValidationSchema(schema)
-      return validate(input) ? null : (validate.errors ?? []).map((e) => `${e.instancePath || '內容'} ${e.message}`).join('；')
+      return validate(input) ? null : (validate.errors ?? []).map((e) => (e.keyword === 'additionalProperties' ? `${e.instancePath || '內容'} 不能寫「${String(e.params.additionalProperty).slice(0, 100)}」，請拿掉再試一次` : `${e.instancePath || '內容'} ${e.message}`)).join('；')
     }, (e) => explainError(e) ?? (console.error(e), null),
     platform ? (status, message, code) => platform.failure(req.headers, status, message, code) : undefined)
     return reply.code(status).send(body)
