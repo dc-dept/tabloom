@@ -75,13 +75,16 @@ export function assistantFromEnv(env: Record<string, string | undefined>): objec
   throw new Error('ASSISTANT 不是正確的 JSON。')
 }
 
+const PATH = /^\/[^/\\]/
 /**
  * 這裡是不是測試區。正式區常沿用同一份設定，所以不是開關，而是寫明哪個網址是測試區：
  * 和 TABLOOM_URL 不一樣，或不是試用站，就當作正式區。
+ * 有些平台不准在設定裡寫自己的網址，所以也可以只寫路徑（/apps/tabloom/）；只寫 / 不算，不然哪個網址都一樣。
  */
 export function isPlayground(env: Record<string, string | undefined>, url: string): boolean {
   if (!env.PLAYGROUND_URL) return false
-  const same = URL.canParse(env.PLAYGROUND_URL) && new URL(env.PLAYGROUND_URL).href === new URL(url).href
+  const at = PATH.test(env.PLAYGROUND_URL) ? url : undefined
+  const same = URL.canParse(env.PLAYGROUND_URL, at) && new URL(env.PLAYGROUND_URL, at).href === new URL(url).href
   if (same && env.TRIAL === 'true') return true
   console.error(`沒有開啟測試區的功能：${same ? '只有 TRIAL=true 的試用站能開。' : 'PLAYGROUND_URL 和 TABLOOM_URL 不一樣，所以把這裡當作正式區。'}`)
   return false
