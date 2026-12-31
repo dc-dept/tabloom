@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
-import { CLICKS, DOING, SCREENS, TASKS } from '../shared/usage.ts'
-import { Usage } from '../server/usage.ts'
+import { CLICKS, DOING, SCREENS, TASKS } from '../shared/platform/usage.ts'
+import { Usage } from '../server/platform/usage.ts'
 
 const DB = '/api/databases/:db', TABLE = `${DB}/tables/:table`
 /** 每一項功能怎樣算做完。加了新的功能就要在這裡寫，不然「做完」會一直是 0。 */
@@ -43,7 +43,7 @@ test('這些請求真的存在', () => {
 
 test('畫面上會統計打開的，都列在清單裡', () => {
   const dir = new URL('../web/src/', import.meta.url), found = new Set<string>()
-  for (const file of readdirSync(dir).filter((f) => /\.tsx?$/.test(f))) {
+  for (const file of readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f))) {
     const text = readFileSync(new URL(file, dir), 'utf8')
     for (const [tag] of text.matchAll(/<Dialog\b[^\n]*/g)) for (const [, plain, picked] of tag.matchAll(/ use=(?:"([\w-]+)"|\{[^}]*?'([\w-]+)'[^}]*\})/g)) found.add((plain ?? picked)!)
     for (const [, name] of text.matchAll(/\b(?:begin|useDoing)\('([\w-]+)'/g)) found.add(name!)

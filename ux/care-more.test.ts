@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import type { Browser, Page } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import { openXlsx } from '../shared/xlsx.ts'
+import { openXlsx } from '../shared/import/xlsx.ts'
 import { launch, newWorld } from './world.ts'
 
 let browser: Browser

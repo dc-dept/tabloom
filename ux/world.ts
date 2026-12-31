@@ -4,9 +4,9 @@ import type { Browser, BrowserContext, Page } from 'playwright-core'
 import { chromium, devices } from 'playwright-core'
 import { createApp, type AppOptions } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { addDemo } from '../server/demo.ts'
+import { addDemo } from '../server/learn/demo.ts'
 import { fillProjects } from './projects.ts'
-import { dropRole } from '../server/roles.ts'
+import { dropRole } from '../server/access/roles.ts'
 
 // 每次都會清空這個資料庫，不要指向有資料的資料庫。
 const URL_ = process.env.UX_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_ux'

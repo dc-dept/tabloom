@@ -1,9 +1,9 @@
 import { expect, test } from 'vitest'
-import { parseShape, shapeOf } from '../shared/excelFormula.ts'
-import { readBooks } from '../shared/givens.ts'
-import { trace } from '../shared/lineage.ts'
-import { compareLists } from '../shared/samelist.ts'
-import { readLinks } from '../shared/xlsxLinks.ts'
+import { parseShape, shapeOf } from '../shared/import/excelFormula.ts'
+import { readBooks } from '../shared/import/givens.ts'
+import { trace } from '../shared/import/lineage.ts'
+import { compareLists } from '../shared/import/samelist.ts'
+import { readLinks } from '../shared/import/xlsxLinks.ts'
 import { book, purchasing, type Cell } from '../ux/books.ts'
 
 const bytes = (b: Buffer) => new Uint8Array(b) as Uint8Array<ArrayBuffer>

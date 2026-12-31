@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import { rhythmOf, type Duties, type Guide, type Handed, type Leaving } from '../shared/handoff.ts'
+import { rhythmOf, type Duties, type Guide, type Handed, type Leaving } from '../shared/care/handoff.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import type { Message } from '../server/deliver.ts'
-import { Handoff } from '../server/handoff.ts'
-import { Prefs } from '../server/prefs.ts'
+import type { Message } from '../server/notify/deliver.ts'
+import { Handoff } from '../server/care/handoff.ts'
+import { Prefs } from '../server/account/prefs.ts'
 
 const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'
 const pool = createPool({ connectionString: TEST_URL })

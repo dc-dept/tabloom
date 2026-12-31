@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { GRADE_POLICY, gradeFields, isCard, isNationalId, type Level } from '../shared/grade.ts'
+import { GRADE_POLICY, gradeFields, isCard, isNationalId, type Level } from '../shared/database/grade.ts'
 import type { FieldKind } from '../shared/types.ts'
 
 /** 欄位名稱後面：* 是敏感，! 是機密，? 是請負責人看一下；其他是一般。冒號後面是類型，沒寫就是單行文字。 */

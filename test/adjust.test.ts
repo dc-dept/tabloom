@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { adjusted, amountOf, digitsOf } from '../web/src/adjust.ts'
+import { adjusted, amountOf, digitsOf } from '../web/src/row/adjust.ts'
 
 const percent = (value: string | null, amount: string, down = false, digits = 0) => adjusted(value, { by: 'percent', amount, down, digits })
 const move = (value: string, by: 'day' | 'week' | 'month' | 'year', amount: string, down = false) => adjusted(value, { by, amount, down })

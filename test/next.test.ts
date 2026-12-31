@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Field, Row, Table } from '../shared/types.ts'
-import { fromOriginal, gapOf, gapText, nextDate, plusGap, readGap, repeating } from '../web/src/next.ts'
+import { fromOriginal, gapOf, gapText, nextDate, plusGap, readGap, repeating } from '../web/src/row/next.ts'
 
 const field = (name: string, kind: Field['kind'] = 'date') => ({ name, kind, readonly: false }) as Field
 const row = (values: Row['values']) => ({ id: '1', values, labels: {} }) as unknown as Row

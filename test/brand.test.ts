@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { PLAIN } from '../shared/theme.ts'
+import { PLAIN } from '../shared/account/theme.ts'
 
 const pool = createPool({ connectionString: process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test' })
 let tabloom: Awaited<ReturnType<typeof createApp>>

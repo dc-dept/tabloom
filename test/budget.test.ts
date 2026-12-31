@@ -1,7 +1,7 @@
 import net from 'node:net'
 import { afterAll, expect, test } from 'vitest'
 import { Budget } from '../server/budget.ts'
-import { shareOf } from '../server/databases.ts'
+import { shareOf } from '../server/database/databases.ts'
 import { createPool, transaction } from '../server/db.ts'
 import { explainConnectError } from '../server/errors.ts'
 

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { arrange, findTogether, groupsOf, namesIn, readPieces, whyNot, type Choice, type Piece } from '../shared/pieces.ts'
+import { arrange, findTogether, groupsOf, namesIn, readPieces, whyNot, type Choice, type Piece } from '../shared/import/pieces.ts'
 
 const slash = (...kinds: Piece[]): Piece[] => kinds.map((k, i) => (i ? { ...k, before: ' / ' } : k))
 const n: Piece = { kind: 'number' }, t: Piece = { kind: 'text' }, d: Piece = { kind: 'date' }

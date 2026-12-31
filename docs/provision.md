@@ -46,4 +46,4 @@
 
 ## 換成別的做法
 
-由誰開、開在哪裡，都在 `server/provision.ts` 的 `Provisioner`：`create` 開好一區，回傳連線與帳號；`discard` 收回空的一區。改由別的服務的 API 來開時，另外寫一個就好，申請與核准都不用改。
+由誰開、開在哪裡，都在 `server/database/provision.ts` 的 `Provisioner`：`create` 開好一區，回傳連線與帳號；`discard` 收回空的一區。改由別的服務的 API 來開時，另外寫一個就好，申請與核准都不用改。

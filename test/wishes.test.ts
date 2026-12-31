@@ -3,9 +3,9 @@ import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { platformFromEnv } from '../server/platform.ts'
-import { wishesFromEnv } from '../server/wishes.ts'
-import { versionLabel } from '../shared/version.ts'
+import { platformFromEnv } from '../server/platform/platform.ts'
+import { wishesFromEnv } from '../server/platform/wishes.ts'
+import { versionLabel } from '../shared/platform/version.ts'
 
 // 假的平台，加上一個假的收需求的服務；名稱都是編的，真的由 PLATFORM 與 WISHES 設定。
 const pool = createPool({ connectionString: process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test' })

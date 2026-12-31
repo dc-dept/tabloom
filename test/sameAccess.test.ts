@@ -3,8 +3,8 @@ import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { platformFromEnv, type PlatformOptions } from '../server/platform.ts'
-import { dropRole } from '../server/roles.ts'
+import { platformFromEnv, type PlatformOptions } from '../server/platform/platform.ts'
+import { dropRole } from '../server/access/roles.ts'
 
 // 平台的 AI 看得到的和本人一樣：每一種限制都要和本人打開時相同，收回時馬上跟著變。
 // 不該看到的內容與名稱一律含有「密」，出現任何一個就是外洩。

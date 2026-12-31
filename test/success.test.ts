@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import type { Registry } from '../shared/registry.ts'
+import type { Registry } from '../shared/database/registry.ts'
 import { NEVER, type Database } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { dropRole } from '../server/roles.ts'
+import { dropRole } from '../server/access/roles.ts'
 
 // 平台總覽的三個指標：有人管、有人用、問題有解決。只有整體的數量，看不出是誰、是哪張表。
 

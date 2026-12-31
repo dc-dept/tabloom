@@ -1,6 +1,6 @@
 // 「AI 的回答對不對得回來源」的固定考題：編造的門市設備資料，以及用 SQL 寫下的標準答案。
 // 刻意放了容易答錯的：超過一頁的筆數、空白不算的平均、備註裡寫錯的總數、盤點中、過期沒確認、草稿、只看得到一部分。
-import { decimal, matches, plainText, tokensIn } from '../../server/claims.ts'
+import { decimal, matches, plainText, tokensIn } from '../../server/ai/claims.ts'
 import { createApp } from '../../server/app.ts'
 import { createPool } from '../../server/db.ts'
 

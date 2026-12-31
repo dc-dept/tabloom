@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { dropRole } from '../server/roles.ts'
+import { dropRole } from '../server/access/roles.ts'
 import type { AccessKey, Database, DatabaseContents } from '../shared/types.ts'
 
 // 刪除表格後 7 天內救得回來。測試會清空這個資料庫裡的 tabloom 與 tabloom_test schema。

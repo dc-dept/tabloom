@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
-import { minutesOf } from '../shared/minutes.ts'
-import { readText } from '../shared/plain.ts'
+import { minutesOf } from '../shared/import/minutes.ts'
+import { readText } from '../shared/import/plain.ts'
 
 test('會議紀錄一行一件事，分成負責人、事項、期限', () => {
   expect(minutesOf(['12 月例會', '時間：12/28 10:00', '1. 王小明：更換三樓燈管（1/5 前）', '2. 李小華、陳小美：頂樓防水報價（1/7（四）前）', '3. 張大同：1/9 前完成確認場地', '4. 林小安：訪客證重做，1 月 12 日前', '5. 王小明：整理倉庫'])!.rows)

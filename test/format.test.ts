@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
-import { labelFieldOf } from '../shared/csv.ts'
-import { copyText, daysLeft, daysText, display, linkOf, namedLink } from '../web/src/format.ts'
+import { labelFieldOf } from '../shared/import/csv.ts'
+import { copyText, daysLeft, daysText, display, linkOf, namedLink } from '../web/src/ui/format.ts'
 import type { Field } from '../shared/types.ts'
 
 const field = (kind: 'date' | 'datetime'): Field => ({ name: '到期', kind, pgType: '', primaryKey: false, readonly: false, required: false })

@@ -1,12 +1,12 @@
-import type { Chapter, TourProgress } from './tour.ts'
+import type { Chapter, TourProgress } from './learn/tour.ts'
 // 前後端共用的型別與欄位規則。
-import type { DbState } from './registry.ts'
+import type { DbState } from './database/registry.ts'
 
-import type { AcrossConfig } from './across.ts'
+import type { AcrossConfig } from './view/across.ts'
 
-import type { Sign } from './sign.ts'
+import type { Sign } from './row/sign.ts'
 
-import type { Display } from './theme.ts'
+import type { Display } from './account/theme.ts'
 
 export type FieldKind =
   | 'text' | 'longtext' | 'number' | 'checkbox' | 'date' | 'datetime' | 'select' | 'multi' | 'person' | 'link'

@@ -1,6 +1,6 @@
 import type { Browser } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import { STORY } from '../server/demoStory.ts'
+import { STORY } from '../server/learn/demoStory.ts'
 import { launch, newWorld } from './world.ts'
 
 let browser: Browser

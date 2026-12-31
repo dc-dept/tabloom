@@ -1,4 +1,4 @@
-import type { Call } from '../server/demo.ts'
+import type { Call } from '../server/learn/demo.ts'
 
 /** 操作測試用的客戶、專案、工作三張表。和試用站的示範資料分開，換故事時測試不用跟著改。 */
 export async function fillProjects(call: Call, id: string) {

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { matchGroups, planCodes, readCodes } from '../shared/groups.ts'
+import { matchGroups, planCodes, readCodes } from '../shared/account/groups.ts'
 import type { PeopleGroups, PeopleGroup } from '../shared/types.ts'
 
 test('貼上的代號與名稱：有沒有標題、哪一欄在前、怎麼分隔都看得懂；看不懂的列說出來', () => {

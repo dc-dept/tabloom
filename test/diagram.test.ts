@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Field, Table } from '../shared/types.ts'
-import { bondsOf, columnsOf, GRID, linksOf, mapOf, neighborsOf, say, sortOut, togetherOf, type Edge, type RelationMap } from '../web/src/diagram.ts'
+import { bondsOf, columnsOf, GRID, linksOf, mapOf, neighborsOf, say, sortOut, togetherOf, type Edge, type RelationMap } from '../web/src/table/diagram.ts'
 
 const field = (name: string, linkTable?: string): Field => ({ name, kind: linkTable ? 'link' : 'text', pgType: 'text', primaryKey: false, readonly: false, required: false, linkTable })
 const table = (name: string, ...links: string[]): Table => ({

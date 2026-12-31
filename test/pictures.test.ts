@@ -2,8 +2,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { dropRole } from '../server/roles.ts'
-import { isPictureValue, MAX_PICTURE, pictureType, sha256 } from '../shared/pictures.ts'
+import { dropRole } from '../server/access/roles.ts'
+import { isPictureValue, MAX_PICTURE, pictureType, sha256 } from '../shared/row/pictures.ts'
 
 const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'
 const pool = createPool({ connectionString: TEST_URL })

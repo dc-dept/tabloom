@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest'
-import { openBook } from '../shared/book.ts'
-import { guessKinds } from '../shared/csv.ts'
-import { refHash } from '../shared/pictures.ts'
-import { tidy } from '../shared/tidy.ts'
+import { openBook } from '../shared/import/book.ts'
+import { guessKinds } from '../shared/import/csv.ts'
+import { refHash } from '../shared/row/pictures.ts'
+import { tidy } from '../shared/import/tidy.ts'
 import { line, xlsx, zip, type Picture, type TestSheet } from '../ux/xlsx.ts'
 
 const image = (n: number) => Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from([n])])

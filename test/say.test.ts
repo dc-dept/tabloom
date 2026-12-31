@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { fillIn, hints, understand, type SayContext } from '../shared/say.ts'
+import { fillIn, hints, understand, type SayContext } from '../shared/ask/say.ts'
 
 // 2026-12-31 是星期四。內容都是編造的。
 const on: SayContext = {

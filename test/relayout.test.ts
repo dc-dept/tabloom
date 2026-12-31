@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
 import type { ChangeResult, Database, DatabaseContents, Row, RowPage, WideConfig, WideEdit, WidePage, WideResult } from '../shared/types.ts'
-import { everyKey, nextKey, periodKey } from '../shared/wide.ts'
+import { everyKey, nextKey, periodKey } from '../shared/view/wide.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { dropRole } from '../server/roles.ts'
+import { dropRole } from '../server/access/roles.ts'
 
 // 寬表畫面：從一張長表排成不同的寬表，直接在格子裡改，存回去仍是一筆一筆。
 const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'

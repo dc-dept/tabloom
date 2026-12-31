@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
-import { openBook, toGrid } from '../shared/book.ts'
-import { explainColumn, tidy, tidyValues } from '../shared/tidy.ts'
+import { openBook, toGrid } from '../shared/import/book.ts'
+import { explainColumn, tidy, tidyValues } from '../shared/import/tidy.ts'
 import { cases } from '../ux/messy/cases.ts'
 import { read } from '../ux/messy/read.ts'
 import { input, score } from '../ux/messy/score.ts'

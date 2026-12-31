@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import type { Database, DatabaseContents, OpenForm, View } from '../shared/types.ts'
-import { inOrder, questionsNow } from '../shared/formRules.ts'
+import { inOrder, questionsNow } from '../shared/view/formRules.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { dropRole } from '../server/roles.ts'
+import { dropRole } from '../server/access/roles.ts'
 
 // 開放給每個人填的表單：沒受邀的人只能送出，看不到、也猜不出表格裡的內容。
 // 不該看到的內容與名稱一律含有「密」。

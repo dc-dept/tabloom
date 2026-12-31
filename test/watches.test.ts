@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { dropRole } from '../server/roles.ts'
+import { dropRole } from '../server/access/roles.ts'
 import type { Change, Database, WatchList, WatchNews } from '../shared/types.ts'
 import { fakeMail } from '../ux/smtp.ts'
 

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { dropRole } from '../server/roles.ts'
+import { dropRole } from '../server/access/roles.ts'
 import type { Database, DatabaseContents } from '../shared/types.ts'
 
 // 收進封存區的表只能看：每一個會寫入的地方都擋下來，說同一句話；查詢與拿回來照常。

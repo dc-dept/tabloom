@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { dropRole } from '../server/roles.ts'
-import { familyOf, topsOf } from '../shared/family.ts'
+import { dropRole } from '../server/access/roles.ts'
+import { familyOf, topsOf } from '../shared/view/family.ts'
 import type { Database, DatabaseContents, FamilyList, FamilyRows, Field, Table } from '../shared/types.ts'
 
 const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'

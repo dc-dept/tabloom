@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
-import { matches, paint } from '../shared/look.ts'
-import { joinSet, piecesOf, spelled, splitSet } from '../shared/sets.ts'
+import { matches, paint } from '../shared/row/look.ts'
+import { joinSet, piecesOf, spelled, splitSet } from '../shared/row/sets.ts'
 import { comparable, type Field, type FieldKind, type FieldSet, type Row } from '../shared/types.ts'
 
 const field = (name: string, kind: FieldKind, more: Partial<Field> = {}): Field => ({ name, kind, pgType: 'text', primaryKey: false, readonly: false, required: false, ...more })

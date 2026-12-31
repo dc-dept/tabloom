@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import { planText, resetBy, type Impact, type PlanNotice } from '../shared/impact.ts'
+import { planText, resetBy, type Impact, type PlanNotice } from '../shared/table/impact.ts'
 import type { DatabaseContents, View } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { dropRole } from '../server/roles.ts'
+import { dropRole } from '../server/access/roles.ts'
 
 // 改或刪欄位之前，先看會影響誰，也可以先通知他們。
 
