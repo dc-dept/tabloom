@@ -504,7 +504,7 @@ tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1;
 .clashes { display: grid; gap: 3px; } .clashes ul { margin: 0; padding: 0; list-style: none; } .clashes .link { text-align: left; white-space: normal; }
 .time-name { z-index: 2; text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg), 0 0 3px var(--bg); position: absolute; top: 0; left: calc(100% + 6px); line-height: 26px; font-size: 13px; white-space: nowrap; }
 .time-moving { z-index: 4; text-shadow: none; padding: 0 8px; border-radius: 6px; background: var(--text); color: var(--bg); }
-.time-grip { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; } .time-grip[data-side=start] { left: -4px; } .time-grip[data-side=end] { right: -4px; } /* 只有一兩天的橫條很窄，拉的地方移到外面，中間才按得到。 */ .time-grip[data-side=end][data-thin] { right: -7px; width: 7px; }
+.time-grip { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; } .time-grip[data-side=start] { left: -4px; } .time-grip[data-side=end] { right: -4px; } /* 只有一兩天的橫條很窄，拉的地方移到外面，中間才按得到。 */ .time-grip[data-side=end][data-thin] { right: -8px; width: 14px; }
 .time-bar:hover .time-grip[data-side=end] { border-right: 3px solid var(--c, var(--accent)); border-radius: 0 6px 6px 0; }
 .content:has(> .timeline) { min-height: 0; }
 .time-track[data-draw] { cursor: crosshair; } .time-drawn { position: absolute; top: 6px; height: 26px; border: 2px dashed var(--accent); border-radius: 6px; background: var(--accent-soft); pointer-events: none; }
@@ -2842,8 +2842,12 @@ form > .actions.stay { flex-wrap: wrap; }
 .practice-cue { position: fixed; inset: auto; margin: 0; padding: 4px 12px; border: 2px solid var(--weft); border-radius: 8px; background: var(--warn-soft); color: var(--text); font-size: 15px; font-weight: 600; pointer-events: none; }
 @media (max-width: 760px) {
   /* 工具打開時表格不能被壓到看不見：留住高度，整頁往下捲。表名放在最上面那一列，要一起算進來才不會被切掉。 */
-  .app:has(> .practice):has(.toolbar:is([data-more=true], :has(.popover))) {
+  .app:has(> .practice):has(.toolbar[data-more=true], .toolbar .popover) {
     > main { margin-top: -50px; padding-top: 50px; overflow-y: auto; } > main > * { flex-shrink: 0; } > main > .content:has(> .grid) { flex: 1 0 230px; height: 230px; }
     > .topbar { z-index: 2; pointer-events: none; } > .topbar > * { pointer-events: auto; }
   }
 }
+/* 篩選還開著時，「上色、下載、列印」的選單要蓋在它上面。 */
+.toolbar .popover.menu { z-index: 28; }
+/* 手機的訊息和按鈕排成一行，只蓋住表名那一列。 */
+@media (max-width: 760px) { .toast[data-tap]:not(:has(> .link ~ .link)) { flex-wrap: nowrap; padding-right: 14px; font-size: 13.5px; line-height: 1.4; } .toast[data-tap] > .link { flex: none; } .toast[data-tap]:not(:has(> .link ~ .link)) > .link { max-width: 45%; white-space: normal; text-align: left; line-height: 1.3; } }
