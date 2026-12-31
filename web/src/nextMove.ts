@@ -60,6 +60,7 @@ function settled(e: HTMLElement, move: Move, next: Move | undefined) {
   const control = controlOf(e)
   if (!control || control.type === 'file') return false
   if (control instanceof HTMLInputElement && ['checkbox', 'radio'].includes(control.type)) return control.checked
+  if ('press' in move && move.clear) return !control.value
   // 自己寫的，有寫就好。
   if ('act' in move) return !!control.value.trim()
   if ('press' in move && move.change) { if (!before.has(control)) before.set(control, control.value); return control.value !== before.get(control) }

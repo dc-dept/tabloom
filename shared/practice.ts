@@ -11,7 +11,7 @@ export const PRACTICE_PREFIX = '練習-', PRACTICE_GROUP = '練習'
 export const PRACTICE_DAYS = 30
 
 /** 畫面上要按的一樣東西，旁邊畫成按鈕的樣子，畫面上也圈出來；at 是只看字找不到時的位置。 */
-export interface Press { press: string; at?: string; /** at 找到好幾個時，寫著這幾個字的那一個。 */ has?: string; /** 還沒按過的時候，先按它再做後面的。 */ first?: true; /** 後面那一項填在這裡，畫在同一行。 */ fill?: true; /** 看得到這個就是已經做過了，不再圈。 */ until?: string; /** 改成別的就好，不管改成什麼。 */ change?: true; /** 存好的畫面，寫著這幾個字的那一個。 */ tab?: true }
+export interface Press { press: string; at?: string; /** at 找到好幾個時，寫著這幾個字的那一個。 */ has?: string; /** 還沒按過的時候，先按它再做後面的。 */ first?: true; /** 後面那一項填在這裡，畫在同一行。 */ fill?: true; /** 看得到這個就是已經做過了，不再圈。 */ until?: string; /** 改成別的就好，不管改成什麼。 */ change?: true; /** 存好的畫面，寫著這幾個字的那一個。 */ tab?: true; /** 把這一格清空。 */ clear?: true }
 /** 某一格：這一列的第一欄寫 row，在 field 那一欄。 */
 export interface Cell { cell: string; field: string; /** 好幾列都是 cell 時，還寫著這個的那一列。 */ has?: string }
 /** 自己打的字、選的項目，或拖曳。 */
@@ -79,7 +79,7 @@ export const LEVELS: PracticeLevel[] = [
   ] },
   { no: 3, name: '找資料', steps: [
     { id: 'search', at: '活動待辦', goal: '林小華還沒完成的，都勾「要追」', way: [{ press: '搜尋', at: '.search', first: true, fill: true }, act('林小華'), ...['寄邀請信', '佈置場地', '寫活動紀錄'].map((t) => cell(t, '要追'))] },
-    { id: 'filter', at: '活動待辦', goal: '只看 7 天內到期、還沒完成的', way: [press('篩選', '[data-guide~=filter]'), ...when(1, '到期日', '幾天內到期'), { press: '＋ 再加一個條件', until: `.field-choices, ${nth(2)}` }, ...when(2, '狀態', '不是'), act('完成', '.choices li', '完成'), press('把這個畫面存起來'), ...fill('名稱', '快到期')] },
+    { id: 'filter', at: '活動待辦', goal: '只看 7 天內到期、還沒完成的', way: [{ press: '清空搜尋', at: '.search', first: true, clear: true }, press('篩選', '[data-guide~=filter]'), ...when(1, '到期日', '幾天內到期'), { press: '＋ 再加一個條件', until: `.field-choices, ${nth(2)}` }, ...when(2, '狀態', '不是'), act('完成', '.choices li', '完成'), press('把這個畫面存起來'), ...fill('名稱', '快到期')] },
     { id: 'soon', at: '活動待辦', goal: '這幾筆都勾「這週做」', way: ['設計海報', '寄邀請信', '訂便當', '印議程', '借投影機'].map((t) => cell(t, '這週做')) },
     { id: 'sort', at: '活動待辦', goal: '最晚到期的，備註寫「可以延後」', way: [{ press: '全部資料', first: true, tab: true }, { ...press('排序', '[data-guide~=sort]'), first: true, until: '[data-guide~=sort] [data-active=true], [data-guide~=sort][data-active=true], .condition.sort' }, pick('到期日', '.condition.sort'), { press: '方向', at: 'select[aria-label=方向]', fill: true }, act('從晚到早'), cell('寫活動紀錄', '備註'), act('可以延後')] },
   ] },
