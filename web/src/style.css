@@ -1127,7 +1127,7 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 .help section { margin-top: 14px; }
 .help h3 { padding-bottom: 4px; }
 .help details { border-top: 1px solid var(--line); }
-.help .guide { position: relative; } .help .guide > .link { position: absolute; top: 1px; right: 0; padding: 8px 0 8px 8px; background: var(--panel); } .help .guide > :not(:only-child) > summary { padding-right: 56px; }
+.help .guide { display: block; position: relative; } .help .guide > .link { position: absolute; top: 1px; right: 0; padding: 8px 0 8px 8px; background: var(--panel); } .help .guide > :not(:only-child) > summary { padding-right: 56px; }
 .help details[open] { justify-items: start; gap: 8px; padding-bottom: 14px; }
 .help summary { padding: 8px 0; color: inherit; } .help details[open] > summary { font-weight: 600; }
 .help ol { display: grid; gap: 6px; margin: 0; padding-left: 20px; }
