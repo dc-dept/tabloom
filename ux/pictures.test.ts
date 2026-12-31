@@ -236,7 +236,7 @@ test('從 Excel 匯入車子規格表，照片跟著進來；同一份再匯入�
   await page.getByRole('button', { name: '放進「車子規格」' }).click()
   await page.getByRole('button', { name: '檢查', exact: true }).click()
   await page.getByRole('button', { name: '更新原有的資料' }).click()
-  await page.locator('.tallies').getByText('1 新增').waitFor()
+  await page.locator('.tallies').getByText('1 只在名單上').waitFor()
   await shot(page, 'merge')
   await page.getByRole('button', { name: '更新表格' }).click()
   await expect.poll(async () => (await saved()).length).toBe(5)
