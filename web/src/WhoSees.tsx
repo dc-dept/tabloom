@@ -24,13 +24,15 @@ export function WhoSees({ db, owner, table, onInvite, children }: { db: string; 
   )
 }
 
+/** 不是某一欄，是整張表。 */
+const WHOLE = ' whole'
 const SAYS = { show: '看得到', mask: '遮一部分', hide: '看不到' } as const
 type As = keyof typeof SAYS
 
 function WhoSeesDialog({ db, table, start, onInvite, onClose }: { db: string; table: Table; start: string | undefined; onInvite: () => void; onClose: () => void }) {
   const fields = closable(table)
   const [name, setName] = useState(fields.some((f) => f.name === start) ? start! : '')
-  const field = fields.find((f) => f.name === name)
+  const field = fields.find((f) => f.name === name), whole = name === WHOLE
   const [members, setMembers] = useState<Member[] | null>(null)
   const [rows, setRows] = useState<Row[]>([])
   const [error, setError] = useState('')
@@ -44,16 +46,17 @@ function WhoSeesDialog({ db, table, start, onInvite, onClose }: { db: string; ta
   }, [db, table.name])
 
   const limitOf = (m: Member) => savedLimit(table, m.limits.find((l) => l.table === table.name))
-  const was = (m: Member): As => limitOf(m).columns?.[name] ?? 'show'
+  const was = (m: Member): As => (whole ? limitOf(m).hidden ? 'hide' : 'show' : limitOf(m).columns?.[name] ?? 'show')
   const now = (m: Member) => picked[m.userId] ?? was(m)
   /** 整張表都看不到、用自己的帳號，或正好用這一欄決定看得到哪幾筆的，不能在這裡改。 */
-  const fixed = (m: Member) => (!m.access ? '用自己的資料庫帳號，由資料庫管理者決定' : limitOf(m).hidden ? '整張表都看不到' : limitOf(m).filters.some((f) => f.field === name) ? '用這一欄決定看得到哪幾筆，所以要看得到' : null)
+  const fixed = (m: Member) => (!m.access ? '用自己的資料庫帳號，由資料庫管理者決定' : whole ? '' : limitOf(m).hidden ? '整張表都看不到' : limitOf(m).filters.some((f) => f.field === name) ? '用這一欄決定看得到哪幾筆，所以要看得到' : null)
   const free = members?.filter((m) => !fixed(m)) ?? [], changed = free.filter((m) => now(m) !== was(m))
   const pick = (list: Member[], as: As) => { setSaved(false); setPicked((p) => ({ ...p, ...Object.fromEntries(list.map((m) => [m.userId, as])) })); setLast(list[0]?.userId ?? null) }
   const save = useAction(async () => {
     // 一位一位存；中間有人沒存成，重新讀過就知道剩下誰。
     try {
-      for (const m of changed) {
+      if (whole) for (const m of changed) await account.setLimit(db, m.userId, table.name, { match: 'all', filters: [], ...(now(m) === 'hide' && { hidden: true }) })
+      else for (const m of changed) {
         const { columns = {}, ...rest } = limitOf(m), { [name]: _, ...others } = columns, as = now(m)
         const next: Record<string, ColumnLimit> = as === 'show' ? others : { ...others, [name]: as }
         await account.setLimit(db, m.userId, table.name, { ...rest, ...(Object.keys(next).length && { columns: next }) })
@@ -68,9 +71,9 @@ function WhoSeesDialog({ db, table, start, onInvite, onClose }: { db: string; ta
   const follows = fields.filter((f) => f.formula && formulaDepends(table.fields, f.formula).has(name)).map((f) => `「${f.name}」`)
   const shut = free.filter((m) => now(m) === 'hide')
   return (
-    <Dialog wide title={field ? `誰看得到「${name}」` : '哪一欄不給某些人看？'} onClose={onClose}>
-      {!field ? (
-        <div className="field-choices">{fields.map((f) => <button type="button" key={f.name} onClick={() => setName(f.name)}><Eye as="show" /> {f.name}</button>)}</div>
+    <Dialog wide title={whole ? `誰看得到「${table.name}」` : field ? `誰看得到「${name}」` : `「${table.name}」有什麼不給某些人看？`} onClose={onClose}>
+      {!field && !whole ? (
+        <div className="field-choices"><button type="button" onClick={() => setName(WHOLE)}><Eye as="show" /> <strong>整張表</strong></button>{fields.map((f) => <button type="button" key={f.name} onClick={() => setName(f.name)}><Eye as="show" /> {f.name}</button>)}</div>
       ) : error ? <p className="error" role="alert">{error}</p> : !members ? <p className="hint">正在讀取誰看得到…</p> : !members.length ? (
         <>
           <p>還沒有別人看得到，現在只有你自己。</p>
@@ -83,7 +86,7 @@ function WhoSeesDialog({ db, table, start, onInvite, onClose }: { db: string; ta
               <li key={m.userId}>
                 <span className="ellipsis" title={m.email}>{m.email}</span>
                 {fixed(m) ? <span className="hint">{fixed(m)}</span> : (
-                  <span className="see-ways" role="group" aria-label={`${m.email} 看不看得到「${name}」`}>
+                  <span className="see-ways" role="group" aria-label={`${m.email} 看不看得到「${whole ? table.name : name}」`}>
                     {ways.map((w) => <button type="button" key={w} data-as={w} aria-pressed={now(m) === w} onClick={() => pick([m], w)}><Eye as={w} />{SAYS[w]}</button>)}
                   </span>
                 )}
@@ -91,7 +94,8 @@ function WhoSeesDialog({ db, table, start, onInvite, onClose }: { db: string; ta
             ))}
           </ul>
           {free.length > 2 && <button type="button" className="link" onClick={() => pick(free, shut.length === free.length ? 'show' : 'hide')}>{shut.length === free.length ? '全部都給看' : '全部都不給看'}</button>}
-          {seen && <SeenAs table={table} rows={rows} who={seen.email} columns={{ ...limitOf(seen).columns, ...(now(seen) === 'show' ? {} : { [name]: now(seen) as ColumnLimit }) , ...(now(seen) !== 'show' && Object.fromEntries(fields.filter((f) => follows.includes(`「${f.name}」`)).map((f) => [f.name, 'hide' as const]))) }} />}
+          {whole && shut.length > 0 && <Hint>他們的清單裡不會有這張表；要建類似的表時，只會知道有這張、該找誰。</Hint>}
+          {seen && !whole && <SeenAs table={table} rows={rows} who={seen.email} columns={{ ...limitOf(seen).columns, ...(now(seen) === 'show' ? {} : { [name]: now(seen) as ColumnLimit }) , ...(now(seen) !== 'show' && Object.fromEntries(fields.filter((f) => follows.includes(`「${f.name}」`)).map((f) => [f.name, 'hide' as const]))) }} />}
           {follows.length > 0 && shut.length > 0 && <Hint>{follows.join('')}是用它算出來的，也會一起看不到。</Hint>}
           {save.error && <p className="error" role="alert">{save.error}</p>}
           <div className="actions">

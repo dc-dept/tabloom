@@ -19,7 +19,7 @@ export function AskDialog({ note, table, link, onClose, onChanged, onOpenRow, on
   const [message, setMessage] = useState('請看一下你的資料還對不對，有錯請告訴我。')
   const [progress, setProgress] = useState<AskProgress | null>(null)
   const [error, setError] = useState('')
-  const [copied, setCopied] = useState(false)
+  const [copied, setCopied] = useState<'link' | 'nudge' | null>(null)
   const load = () => api.askProgress(table.name).then(setProgress, (e: Error) => setError(e.message))
   useEffect(() => {
     setProgress(null)
@@ -28,6 +28,9 @@ export function AskDialog({ note, table, link, onClose, onChanged, onOpenRow, on
   }, [api, table.name, table.ask?.id, field])
   const waiting = progress?.waiting ?? []
   const strangers = waiting.filter((p) => !p.member), blind = waiting.filter((p) => p.member && p.blind)
+  /** 打得開連結的才催得到。 */
+  const reachable = waiting.filter((p) => p.member && !p.blind && !p.pending)
+  const nudge = [`還沒確認「${table.name}」資料的同事，請花一分鐘看一下對不對：`, ...reachable.map((p) => `・${short(p.email)}，還有 ${p.left} 筆`), link].join('\n')
   const fresh = waiting.length > 0 && waiting.every((p) => p.pending)
   const [ending, setEnding] = useState(false)
   const unseen = blind.length > 0 && <p className="notice warn" role="status">{blind.slice(0, 5).map((p) => p.email).join('、')} {blind.length > 5 && `等 ${blind.length} 位`}看不到這張表。請管理者先讓他們看得到自己的那一筆。</p>
@@ -46,7 +49,7 @@ export function AskDialog({ note, table, link, onClose, onChanged, onOpenRow, on
             {progress && (
               <div className="teams-preview">
                 <strong>{progress.total === 0 ? `「${field}」都還沒填，不知道要請誰。` : `會請 ${progress.total} 位確認${progress.unknown ? `，有 ${progress.unknown} 筆沒有填是誰` : ''}。`}</strong>
-                {strangers.length > 0 && <p>{strangers.length === progress.total ? '他們' : `其中 ${strangers.slice(0, 5).map((p) => p.label).join('、')}${strangers.length > 5 ? `等 ${strangers.length} 位` : ''}`}都還不能使用這個資料庫，打不開連結。{onInvite ? '按下開始後，可以一次邀請他們。' : '請管理者先邀請他們。'}</p>}
+                {strangers.length > 0 && <p>{strangers.length === progress.total ? '他們' : `其中 ${strangers.slice(0, 5).map((p) => short(p.email)).join('、')}${strangers.length > 5 ? `等 ${strangers.length} 位` : ''}`}都還不能使用這個資料庫，打不開連結。{onInvite ? '按下開始後，可以一次邀請他們。' : '請管理者先邀請他們。'}</p>}
               </div>
             )}
             {unseen}
@@ -76,26 +79,31 @@ export function AskDialog({ note, table, link, onClose, onChanged, onOpenRow, on
           <Hint>對方打開 tabloom 時，{side}會出現提醒。平常不太打開的人，把連結貼給他最快。</Hint>
           {/* 剛邀請的人用自己的連結就能確認，先說清楚，才不會分不出要傳哪一個。 */}
           {fresh && <p>他們打開你傳的個人連結就能確認。下面這個給已經登入過的人用。</p>}
-          <button onClick={() => { if (copyToClipboard(link)) setCopied(true) }}>{copied ? '已複製，貼到群組就可以了' : '複製確認連結，貼到群組'}</button>
+          <button onClick={() => { if (copyToClipboard(link)) setCopied('link') }}>{copied === 'link' ? '已複製，貼到群組就可以了' : '複製確認連結，貼到群組'}</button>
           {fixes.length > 0 && (
             <section><h3>要你修改的（{fixes.length}）</h3>
               <ul className="ask-list">{fixes.map((f) => (
-                <li key={f.row}><span><strong>{f.label}</strong>：{f.changes.map((c) => { const field = table.fields.find((x) => x.name === c.field)!; return <span key={c.field} className="fix">{c.field} <del>{textOf(field, c.before, { ...c, labels: {} })}</del> → {textOf(field, c.after, { ...c, labels: {} })}</span> })}{f.note}</span>
+                <li key={f.row}><span><strong>{f.label}</strong>{f.email && <span className="hint" title={f.email}>　{short(f.email)} 說的</span>}<br />{f.changes.map((c) => { const field = table.fields.find((x) => x.name === c.field)!; return <span key={c.field} className="fix">{c.field} <del>{textOf(field, c.before, { ...c, labels: {} })}</del> → {textOf(field, c.after, { ...c, labels: {} })}</span> })}{f.note}</span>
                   <span className="ask-actions">{f.changes.length > 0 && <button className="link" disabled={apply.busy} onClick={() => apply.run([f])}>照他說的改</button>}
                     <button className="link" onClick={() => onOpenRow(f.row, `${f.label}：${[...f.changes.map((c) => `${c.field}改成 ${textOf(table.fields.find((x) => x.name === c.field)!, c.after, { ...c, labels: {} })}`), f.note].filter(Boolean).join('；')}`)}>打開來改</button>
                     <button className="link" onClick={() => { api.settleAsk(table.name, f.row).then(load, (e: Error) => setError(e.message)) }}>改好了</button></span></li>
               ))}</ul>
-              {filled.length > 1 && <button disabled={apply.busy} onClick={() => apply.run(filled)}>這 {filled.length} 位都照他們說的改</button>}
+              {filled.length > 1 && <button disabled={apply.busy} onClick={() => apply.run(filled)}>這 {filled.length} 筆都照他們說的改</button>}
               {apply.error && <p className="error" role="alert">{apply.error}</p>}</section>
           )}
           {waiting.length > 0 && (
-            <section><h3>還沒回覆的（{waiting.length}）</h3>
-              <p>{waiting.slice(0, 50).map((p) => `${p.label}${p.member || strangers.length === waiting.length ? '' : '（還沒邀請）'}${p.pending ? '（還沒打開他的連結）' : ''}${p.blind ? '（看不到這張表）' : ''}`).join('、')}{waiting.length > 50 && `，還有 ${waiting.length - 50} 位`}</p>
+            <section><h3>還沒回覆的（{waiting.length} 位）</h3>
+              <ul className="ask-list" aria-label="還沒回覆的人">{waiting.slice(0, 50).map((p) => (
+                <li key={p.email}><span><strong title={p.email}>{short(p.email)}</strong>{p.member || strangers.length === waiting.length ? '' : '（還沒邀請）'}{p.pending && '（還沒打開他的連結）'}{p.blind && '（看不到這張表）'}<br />
+                  <span className="hint">{p.rows.join('、')}{p.left > p.rows.length && '…'}</span></span><span className="ask-left">還有 {p.left} 筆</span></li>
+              ))}</ul>
+              {waiting.length > 50 && <p className="hint">還有 {waiting.length - 50} 位</p>}
+              {reachable.length > 0 && <button onClick={() => { if (copyToClipboard(nudge)) setCopied('nudge') }}>{copied === 'nudge' ? '已複製，貼到群組就可以了' : '複製提醒的話，寫好還有誰、剩幾筆'}</button>}
               {strangers.length > 0 && <Hint>{strangers.length === waiting.length ? '他們' : `還沒邀請的 ${strangers.length} 位`}還不能使用這個資料庫，打不開連結。{onInvite ? '' : '請管理者先邀請他們。'}</Hint>}
               {strangers.length > 0 && onInvite && <button onClick={() => onInvite(strangers.map((p) => p.email))}>一次邀請這 {strangers.length} 位，只給看這張表</button>}
               {unseen}</section>
           )}
-          {unknown > 0 && <Hint>有 {unknown} 筆沒有填「{table.ask.field}」，不知道要問誰。</Hint>}
+          {unknown > 0 && <section><h3>沒有人可以問的（{unknown} 筆）</h3><p>「{table.ask.field}」是空白的，填好後就會請那個人確認。</p></section>}
         </>
       )}
       <Hint>結束後不會再提醒大家，這次的回覆也會清掉；表格裡的資料都不變。</Hint>

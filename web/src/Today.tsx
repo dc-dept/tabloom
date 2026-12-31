@@ -104,7 +104,7 @@ export function Today({ db, items }: { db: string; items: Item[] }) {
               const who = i.table.fields.find((f) => f.kind === 'person' && i.row.values[f.name]) ?? i.table.fields.find((f) => f.kind === 'link' && display(f, i.row))
               return (
                 <li key={i.key}>
-                  <a href={linkTo(db, i.table.name, i.row.id!)}><strong>{rowTitle(i.table, i.row)}</strong><span className="hint">{i.table.name}{who && `　${who.kind === 'person' ? personName(who, display(who, i.row)) : display(who, i.row)}`}</span></a>
+                  <a href={linkTo(db, i.table.name, i.row.id!)}><strong>{rowTitle(i.table, i.row)}</strong><span className="hint">{i.table.name}{who && `　${who.kind === 'person' ? personName(who, display(who, i.row)) : display(who, i.row)}`}{`　${i.field.name}`}</span></a>
                   <span className="when" data-late={i.days < 0 || undefined} title={`${i.field.name} ${display(i.field, i.row)}`}>{left(i.days)}</span>
                   {act(i)}
                 </li>

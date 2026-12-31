@@ -12,10 +12,10 @@ const when = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeStyle: 
 
 const personName = (email: string) => email.split('@')[0]!
 
-interface Props { table: Table; tables: Table[]; /** 只有管理者能通知其他系統。 */ owner: boolean; onClose: () => void; onDone: (text: string) => void }
+interface Props { table: Table; tables: Table[]; /** 只有管理者能通知其他系統。 */ owner: boolean; onClose: () => void; onDone: (text: string) => void; /** 一打開就看哪一個送出的紀錄。 */ show?: string }
 
 /** 某一筆變成什麼樣子時，自動做什麼。 */
-export function AutomationDialog({ table, tables, owner, onClose, onDone }: Props) {
+export function AutomationDialog({ table, tables, owner, onClose, onDone, show }: Props) {
   const api = useApi()
   const [list, setList] = useState<Automation[] | null>(null)
   const [people, setPeople] = useState<string[]>([])
@@ -25,7 +25,7 @@ export function AutomationDialog({ table, tables, owner, onClose, onDone }: Prop
   useEffect(() => { load().then((l) => { if (!l.length) setEditing('new') }, (e: Error) => setFailed(e.message)) }, [api, table])
   const { error, busy, run } = useAction(async (action: () => Promise<unknown>) => { await action(); await load() }, () => {})
   const [removing, setRemoving] = useState<string | null>(null)
-  const [outside, setOutside] = useState<string | null>(null)
+  const [outside, setOutside] = useState<string | null>(show ?? null)
 
   if (editing) return <Edit table={table} tables={tables} owner={owner} people={people} was={editing === 'new' ? null : editing} title={editing === 'new' ? '新增自動化' : '修改自動化'}
     onClose={() => (list?.length ? setEditing(null) : onClose())}
@@ -43,7 +43,8 @@ export function AutomationDialog({ table, tables, owner, onClose, onDone }: Prop
                 <p>{a.config ? `變成${conditionText(a.config, table.fields)}時，${doingText(a.config)}` : '內容和你看不到的表格有關。'}</p>
                 {a.error && <p className="error">{a.active ? '上次沒有做成：' : '已經停下來：'}{a.error}</p>}
                 {!!a.unsent && <p className="error">有 {a.unsent} 筆沒有通知到其他系統{owner ? '' : '，請管理者處理'}。</p>}
-                <Hint>{a.last ? `上次在 ${when.format(new Date(a.last.at))}，${[a.last.told && `通知 ${a.last.told} 人`, a.last.made && `新增 ${a.last.made} 筆`, a.last.sent && !a.unsent && `送出 ${a.last.sent} 筆`].filter(Boolean).join('、') || (a.config ? '沒有要做的' : '做過一次')}${a.last.note ? `。${a.last.note}` : ''}` : '還沒有遇到符合的'}{a.by && `　用 ${personName(a.by)} 的權限做`}</Hint>
+                {a.trying && <p className={a.trying.error ? 'error' : 'hint'}>有 {a.trying.count} 筆還沒送到其他系統，{a.active && !a.error ? a.trying.error ? '會再試' : '正在送' : '重新啟用後才會送'}。{a.trying.error}</p>}
+                <Hint>{a.last ? `上次在 ${when.format(new Date(a.last.at))}，${[a.last.told && `通知 ${a.last.told} 人`, a.last.made && `新增 ${a.last.made} 筆`, a.last.sent && !a.unsent && !a.trying && `送出 ${a.last.sent} 筆`].filter(Boolean).join('、') || (a.unsent || a.trying ? '有符合的' : a.config ? '沒有要做的' : '做過一次')}${a.last.note ? `。${a.last.note}` : ''}` : '還沒有遇到符合的'}{a.by && `　用 ${personName(a.by)} 的權限做`}</Hint>
               </div>
               <div className="automation-tools">
                 <label className="toggle"><input type="checkbox" checked={a.active} disabled={busy || (!a.active && (locked || !!a.error))} onChange={(e) => { const on = e.target.checked; run(() => api.turnAutomation(a.id, on)) }} />啟用</label>
@@ -223,7 +224,7 @@ function Preview({ config, check: { now, sample } }: { config: AutomationConfig;
   )
 }
 
-const STATES = { waiting: '會再試', sent: '已送到', failed: '沒送到' }
+const STATES = { waiting: '還沒送到，會再試', sent: '已送到', failed: '沒送到', dropped: '沒送到，不再送' }
 /** 送給其他系統的紀錄，以及讓對方確認是 tabloom 送的密鑰。 */
 function Outside({ id, name, table, fields, onChanged }: { id: string; name: string; table: Table; fields: string[]; onChanged: () => void }) {
   const api = useApi()
@@ -249,6 +250,7 @@ function Outside({ id, name, table, fields, onChanged }: { id: string; name: str
       {act.error ? <p className="error" role="alert">{act.error}</p> : said && <p className="notice" role="status">{said}</p>}
       {hook.sends.length === 0 ? <Hint>還沒有送過。</Hint> : <ul className="sends">{hook.sends.map((s) => <li key={s.id}><span className="ellipsis">{s.label ?? `第 ${s.row} 筆`}</span><span data-state={s.state}>{STATES[s.state]}</span><span className="hint">{when.format(new Date(s.at))}{s.error && `　${s.error}`}</span></li>)}</ul>}
       {lost > 0 && <button type="button" disabled={act.busy} onClick={() => act.run(() => api.retryHook(id), '正在重送，等一下再打開看結果')}>重送沒送到的</button>}
+      {lost > 0 && <button type="button" className="link" disabled={act.busy} onClick={() => act.run(() => api.dropHook(id), '好，不再提醒這幾筆')}>不用再送</button>}
     </div>
   )
 }

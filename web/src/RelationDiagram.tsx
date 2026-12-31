@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import type { DiagramPlaces } from '../../shared/types.ts'
 import { useApi } from './api.ts'
-import { BOX, LABEL, labelsOf, lineKey, neighborsOf, placed, READABLE, routeAll, type Box, type Diagram as Arranged, type Edge, type Line } from './diagram.ts'
+import { BOX, inkOf, LABEL, LEAST, lineKey, neighborsOf, placed, READABLE, routeAll, WORDS, wordsOf, type Box, type Diagram as Arranged, type Edge, type Line } from './diagram.ts'
 import { fieldIcon } from './format.ts'
+import { usePhone } from './phone.ts'
 
 export const keyOf = (e: Edge) => JSON.stringify([e.from, e.field])
 /** 滑過的表格或線。 */
@@ -22,7 +23,7 @@ export function Diagram({ diagram, near: center, focus, picked, line, open, onFo
   // null 表示還在讀，讀到了才畫，免得位置跳一下。
   const [places, setPlaces] = useState<DiagramPlaces | null>(null)
   const [before, setBefore] = useState<DiagramPlaces | null>(null)
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState(false), [kept, setKept] = useState(false), phone = usePhone()
   useEffect(() => {
     let current = true
     api.places().then((p) => { if (current) setPlaces(p) }, () => { if (current) setPlaces({}) })
@@ -30,7 +31,6 @@ export function Diagram({ diagram, near: center, focus, picked, line, open, onFo
   }, [api])
   const shown = useMemo(() => placed(diagram, places ?? {}), [diagram, places])
   const { boxes, edges, lines, width, height } = shown
-  const routes = useMemo(() => routeAll(shown), [shown])
   const own = !!places && diagram.boxes.some((b) => places[b.table.name])
 
   // 連按方向鍵時，停下來才存；離開這一頁前也要存好。
@@ -40,10 +40,10 @@ export function Diagram({ diagram, near: center, focus, picked, line, open, onFo
     if (!p) return
     clearTimeout(p.timer)
     pending.current = null
-    api.place(p.next).then(() => setFailed(false), () => setFailed(true))
+    api.place(p.next).then(() => { setFailed(false); setKept(true) }, () => setFailed(true))
   }
   const save = (next: DiagramPlaces) => {
-    setPlaces(next)
+    setPlaces(next); setKept(false)
     if (pending.current) clearTimeout(pending.current.timer)
     pending.current = { next, timer: setTimeout(flush, 300) }
   }
@@ -56,6 +56,9 @@ export function Diagram({ diagram, near: center, focus, picked, line, open, onFo
 
   const view = useRef<HTMLDivElement>(null)
   const [scale, setScale] = useState(1)
+  // 縮得很小時只看有哪些表、怎麼連：線上的字收起來，方塊往空的地方長大，表名才放得下看得清楚的字。
+  const far = scale < WORDS, grow = useMemo(() => (!far ? { x: 0, y: 0 } : shown.own ? { x: 8, y: 8 } : shown.down ? { x: 9, y: 12 } : { x: 34, y: 12 }), [far, shown])
+  const routes = useMemo(() => routeAll(shown, grow), [shown, grow])
   // 縮放後，原本在 at 的內容要留在同一個地方。
   const keep = useRef<{ x: number; y: number; left: number; top: number } | null>(null)
   const zoom = (to: number, at?: { x: number; y: number }) => {
@@ -72,7 +75,9 @@ export function Diagram({ diagram, near: center, focus, picked, line, open, onFo
   }, [scale])
   /** 看得到全部時，搬動了也維持看得到全部，直到自己縮放；按過「全部看到」才會縮到字看不清楚。 */
   const fitted = useRef<false | 'open' | 'all'>(false)
-  const whole = () => { const v = view.current!; return Math.max(SMALLEST, Math.min(1, v.clientWidth / width, v.clientHeight / height)) }
+  const whole = () => { const v = view.current!, most = parseFloat(getComputedStyle(v).maxHeight) || v.clientHeight; return Math.max(SMALLEST, Math.min(1, v.clientWidth / width, (most - 2) / height)) }
+  /** 一打開最小縮到多小：電腦看得到全部，表名仍然看得清楚；手機要點得到。 */
+  const least = phone ? READABLE : LEAST
   const fit = () => { fitted.current = 'all'; setScale(whole()) }
   // 觸控板兩指縮放和 Ctrl 加滾輪；要擋掉瀏覽器自己的縮放，所以不能用 onWheel。
   const wheel = useRef<(e: WheelEvent) => void>(undefined)
@@ -94,14 +99,14 @@ export function Diagram({ diagram, near: center, focus, picked, line, open, onFo
   useLayoutEffect(() => {
     if (!ready) return
     const to = whole(), v = view.current!
-    if (to >= READABLE) { fitted.current = 'open'; setScale(to); return }
+    if (to >= least) { fitted.current = 'open'; setScale(to); return }
     const links = (b: Box) => lines.filter((l) => l.from === b.table.name || l.to === b.table.name).length
     const b = boxes.find((x) => x.table.name === center) ?? boxes.reduce((a, x) => (links(x) > links(a) ? x : a))
     keep.current = { x: v.clientWidth / 2, y: v.clientHeight / 2, left: b.x + BOX.width / 2, top: b.y + b.height / 2 }
     setScale(READABLE)
   }, [ready])
   const [dropped, setDropped] = useState(0)
-  useEffect(() => { if (fitted.current && !drag.current) setScale(fitted.current === 'all' ? whole() : Math.max(READABLE, whole())) }, [width, height, dropped])
+  useEffect(() => { if (fitted.current && !drag.current) setScale(fitted.current === 'all' ? whole() : Math.max(least, whole())) }, [width, height, dropped])
   /** 剛拖完放開時，瀏覽器還會送出一次點擊。 */
   const justDragged = useRef(false)
   const start = (e: PointerEvent, name: string | null) => {
@@ -152,6 +157,7 @@ export function Diagram({ diagram, near: center, focus, picked, line, open, onFo
         <button aria-label="放大" title="放大" disabled={scale >= LARGEST} onClick={() => zoom(scale * 1.25)}>＋</button>
         <button onClick={fit}>全部看到</button>
         {own && <button className="link" onClick={() => { setBefore(places); save({}) }}>排回原本的樣子</button>}
+        {kept && !failed && !before && <span className="hint" role="status">位置已經存好</span>}
         {before && <span role="status">已排回原本的樣子　<button className="link" onClick={() => { save(before); setBefore(null) }}>復原</button></span>}
         {failed && <span className="error" role="alert">連不上伺服器，剛才排的位置還沒存好。<button className="link" onClick={() => save(places)}>再存一次</button></span>}
         <span className="hint" id="diagram-how">按一張表，只看和它有關的；按一條線，下面說明誰對誰。按住表名可以移動，位置會記住。</span>
@@ -159,23 +165,23 @@ export function Diagram({ diagram, near: center, focus, picked, line, open, onFo
       <div className="diagram" ref={view} onPointerDown={(e) => start(e, null)} onPointerMove={move} onPointerUp={stop} onPointerCancel={stop}
         onClick={(e) => { if (!justDragged.current && !(e.target as Element).closest('.table-box, .edge-label, .edge-hit')) onPick(null) }}>
         <div style={{ width: width * scale, height: height * scale }}>
-          <div className="diagram-canvas" style={{ width, height, transform: `scale(${scale})` }}>
+          <div className="diagram-canvas" data-far={far || undefined} style={{ width, height, transform: `scale(${scale})`, '--ink': `${inkOf(scale)}px` } as React.CSSProperties}>
             <svg width={width} height={height} aria-hidden>
               <defs>{['off', 'on'].map((k) => <marker key={k} id={`arrow-${k}`} data-on={k === 'on'} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 L8 4 L0 8 Z" /></marker>)}</defs>
               {lines.map((l, i) => <path key={i} className="edge" data-on={isOn(l)} data-dim={isDim(l)} d={routes[i]!.path} markerEnd={`url(#arrow-${isOn(l) ? 'on' : 'off'})`} />)}
               {lines.map((l, i) => <path key={i} className="edge-hit" d={routes[i]!.path} onClick={() => { if (!justDragged.current) onLine(l) }} />)}
             </svg>
             {lines.map((l, i) => (
-              <button key={i} className="edge-label" aria-pressed={line === lineKey(l)} aria-label={`${l.from}和${l.to}：${labelsOf(l).join('，')}`} onClick={() => { if (!justDragged.current) onLine(l) }} data-on={isOn(l)} data-dim={isDim(l)} title={l.fields.map((f) => `「${l.from}」的「${f}」`).join('、')} style={{ left: routes[i]!.x, top: routes[i]!.y, maxWidth: LABEL.width }}>
-                {labelsOf(l).map((t) => <span key={t}>{t}</span>)}
+              <button key={i} className="edge-label" aria-pressed={line === lineKey(l)} aria-label={`${l.from}和${l.to}：${wordsOf(l).join('，')}`} data-crowded={routes[i]!.crowded || undefined} onClick={() => { if (!justDragged.current) onLine(l) }} data-on={isOn(l)} data-dim={isDim(l)} title={l.fields.map((f) => `「${l.from}」的「${f}」`).join('、')} style={{ left: routes[i]!.x, top: routes[i]!.y, maxWidth: LABEL.width }}>
+                {routes[i]!.words.map((t, n) => <span key={n}>{t}</span>)}
               </button>
             ))}
             {boxes.map((b) => {
               const { name, labelField } = b.table, wide = open.has(name)
               return (
-                <div key={name} className="table-box" style={{ left: b.x, top: b.y, width: BOX.width, height: b.height }} data-on={focus?.table === name || picked === name} data-dim={!!near && !near.has(name)} data-open={wide}
+                <div key={name} className="table-box" style={{ left: b.x - grow.x, top: b.y - grow.y, width: BOX.width + 2 * grow.x, height: b.height + 2 * grow.y }} data-on={focus?.table === name || picked === name} data-dim={!!near && !near.has(name)} data-open={wide}
                   onPointerDown={(e) => start(e, name)} onMouseEnter={() => onFocus({ table: name })} onMouseLeave={() => onFocus(null)} onFocus={() => onFocus({ table: name })} onBlur={() => onFocus(null)}>
-                  <button title={name} aria-describedby="diagram-how" aria-pressed={picked === name} style={{ height: BOX.head }} onClick={() => { if (!justDragged.current) onPick(picked === name ? null : name) }} onKeyDown={(e) => nudge(e, name)}><span>{name}</span></button>
+                  <button title={name} aria-describedby="diagram-how" aria-pressed={picked === name} style={{ height: BOX.head + 2 * grow.y }} onClick={() => { if (!justDragged.current) onPick(picked === name ? null : name) }} onKeyDown={(e) => nudge(e, name)}><span>{name}</span></button>
                   <button className="icon" aria-label={`${wide ? '收起' : '看'}「${name}」的欄位`} title={wide ? '收起欄位' : '看欄位'} aria-expanded={wide} style={{ height: BOX.head }} onClick={() => { if (!justDragged.current) onToggle(name) }}>{wide ? '▴' : '▾'}</button>
                   {wide && <ul>
                     {b.fields.map((f) => <li key={f.name} style={{ height: BOX.row }} data-link={!!f.linkTable} data-name={f.name === labelField}><span className="kind" data-kind={f.kind} aria-hidden>{fieldIcon(f)}</span><span className="ellipsis" title={f.name}>{f.name}</span></li>)}

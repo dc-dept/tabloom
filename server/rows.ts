@@ -339,11 +339,13 @@ function selectList(cat: Catalog, table: Table) {
     }),
     ...links.map((f) => (f.via ? linkNames(cat, table, f, 'r', `E'\\n'`) : textExpr(cat, table, f))),
   ]
+  // 對方那張表只看得到一部分時，連到看不到的那一筆會沒有名稱；直接說看不到，不要只寫編號。
+  const dim = links.map((f) => !f.via && !!cat.tables.find((t) => t.name === f.linkTable)?.limit)
   const toRow = (cells: any[]): Row => {
     const values: Row['values'] = Object.create(null)
     const labels: Row['labels'] = Object.create(null)
     table.fields.forEach((f, i) => { values[f.name] = cells[i + 1] })
-    links.forEach((f, i) => { labels[f.name] = cells[1 + table.fields.length + i] })
+    links.forEach((f, i) => { labels[f.name] = cells[1 + table.fields.length + i] ?? (dim[i] && values[f.name] != null ? '你看不到的一筆' : null) })
     return { id: cells[0], values, labels }
   }
   return { sql: columns.join(', '), toRow }
@@ -1067,14 +1069,20 @@ export async function insertRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
 }
 
 /** 連結欄位的候選資料。 */
+/** 登記時常打編號而不是名稱，所以對方的編號也拿來對。 */
+const CODE = /(編號|代號|代碼|序號|單號|工號|料號|卡號|型號|財編|員編|統編)$/
+export const codesOf = (target: Table) => target.fields.filter((f) => f.kind === 'text' && f.name !== target.labelField && !isBorrowed(f) && !f.formula && !f.primaryKey && CODE.test(f.name)).map((f) => f.name)
+
+/** 打名稱或編號都找得到；因為編號找到的，code 是那個編號。 */
 export async function linkChoices(db: Db, cat: Catalog, table: Table, search: string) {
   const pk = writable(table)
-  const label = labelOf(table, 'l')
-  const { rows } = await db.query<{ id: string; label: string | null }>(
-    `select l.${quote(pk)}::text as id, ${label} as label from ${cat.ref(table)} l
-      where $1 = '' or ${label} ilike $2 order by lower(btrim(${label})) = lower($1) desc nulls last, ${label} nulls last, l.${quote(pk)} limit 50`,
+  const label = labelOf(table, 'l'), codes = search.trim() ? codesOf(table).map((c) => `l.${quote(c)}::text`) : []
+  const code = codes.length ? `case ${codes.map((c) => `when ${c} ilike $2 then ${c}`).join(' ')} end` : 'null'
+  const { rows } = await db.query<{ id: string; label: string | null; code: string | null }>(
+    `select l.${quote(pk)}::text as id, ${label} as label, ${code} as code from ${cat.ref(table)} l
+      where $1 = '' or ${label} ilike $2${codes.map((c) => ` or ${c} ilike $2`).join('')} order by lower(btrim(${label})) = lower($1) desc nulls last, ${codes.length ? `lower(btrim(${code})) = lower($1) desc nulls last,` : ''} ${label} nulls last, l.${quote(pk)} limit 50`,
     [search.trim(), likePattern(search.trim())])
-  return rows
+  return rows.map(({ code, ...r }) => (code ? { ...r, code } : r))
 }
 
 /** 有幾筆連到這幾筆；同一筆用兩個欄位連過來，或同時連到其中兩筆，都只算一次。 */

@@ -180,7 +180,10 @@ test('關掉每天重建時，時間到了也不動，管理員仍然可以自�
 })
 
 test('同一個站另外開的資料庫不是示範：有自己的一區，重建示範時完全不動', async () => {
-  const provisioner = new SharedDatabase(DATA)
+  // 測試的 PostgreSQL 不一定開了加密連線。
+  const local = new URL(DATA)
+  local.searchParams.set('sslmode', 'disable')
+  const provisioner = new SharedDatabase(local.href)
   const made = await createApp({ pool, secret: 'x'.repeat(32), url: URL_, playground: DATA, playgroundDaily: false, ordering: true, provisioner })
   const call = async (method: 'GET' | 'POST', path: string, body?: object) => {
     const r = await send('boss', method, path, body, made)
