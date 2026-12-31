@@ -220,6 +220,8 @@
 - 資料對不對（`ux/trust.test.ts`）：在畫面上清掉、貼上、往下填、刪除再復原，兩個人同時改，以及表格、圖表、報告、統計、問問看的合計，都直接查資料庫核對。會動到存檔、復原或計算的修改先看這裡。
 
 - 問問看（`server/ask.ts`、`Ask.tsx`）：問題轉成一份查詢（`AskPlan`：條件、排序取前幾筆、計算、分組、兩邊比較），由 `askRun.ts` 用提問的人自己的權限執行，所以答案不會是編的，也看不到權限以外的內容。轉換的方法有兩種，結果的形狀相同：內建的規則（`askRules.ts` 看表格、`askWords.ts` 放一般的說法），以及設定 `AI_*` 時的模型（`askModel`，只送名稱、不送資料，回覆要經過 `checkModel`）。沒有用到的內容一定要放進 `unsure`；只有說明前因後果的句子能放進 `aside`，畫面會寫「沒有拿來查」。新增規則時不能悄悄略過。表格沒有記錄的事，寧可說看不懂。
+- **AI 看得到的和本人一樣**（使用者決定，2026-12-31：權限只設定一個地方，AI 不另外勾選；程式與外部系統的金鑰仍要指定範圍）：平台設定 `PLATFORM` 的 `sameAccess` 才打開，預設關。`server/aiAccess.ts` 的 `everywhere` 先找出是哪個資料庫，再用 `personal`（`tables` 是 null）照本人的帳號讀；`aiState` 記在 `users.display.ai`（`same`、`off`，沒有寫而且以前開放過的算 `before`，照舊）。畫面是 `MyAiDialog.tsx`，測試在 `test/sameAccess.test.ts`。還沒解決的是分不出票是哪個 AI 帶來的，見 [platform.md](platform.md)。
+- 問問看只留給沒有平台助手的地方，不再增加新的問法。平台上設定 `PLATFORM` 的 `expert` 之後，畫面用 `hosted.ts` 的 `EXPERT` 收起所有問問看的入口（左邊、首頁的常問、找所有表格、導覽、說明）；新的入口也要看它。API 還在，只是畫面不放。預設不設定，要等平台助手的試問通過才打開。
 - 問問看一次問兩個數字（`AskCalc.also`）或相減（`minus`）時，只算兩個都有填的，沒算進來的筆數放在 `skipped`，畫面會寫出來；規則由 `askRules.ts` 的 `readPair` 先換成只問一個數字再讀。
 - 問問看的條件說的是連過來的資料時（這一季沒下單、買過這個沒買過那個、已下單的量和庫存比），由 `askRules.ts` 的 `readLinked` 讀；合計比大小放在 `AskFilter.sum`／`than`，相減與倍數放在 `AskCalc.against`。答案換單位（`AskCalc.unit`）由 `readUnit` 讀，可換的單位在 `askWords.ts` 的 `UNITS`。
 - 問問看比對內容時（`askRules.ts` 的 `mayBeInside`、`mayContain`）先看有沒有那幾個字，再整理大小寫與標點來比；連結欄位先依連到哪一筆分組（`rows.ts` 的 `countedText`）。十萬筆的表約 0.2–0.45 秒，新加的比對也要先篩過。
