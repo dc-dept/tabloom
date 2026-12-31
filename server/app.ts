@@ -76,7 +76,7 @@ import { Handoff } from './handoff.ts'
 import { answerOf, BROKEN_ANSWER } from './answer.ts'
 import { readAnswer } from './source.ts'
 import { checkAnswer, checkInput, type CheckRequest } from './check.ts'
-import { NEVER, AGREED, canCorrect, canGate, type Settled, type Automated, type Decided, type GateConfig, type GateMember, type GateSetup, type Row, adviceKey, markFilters, seesAll, type DiagramPlaces, type LinkBack, type Pin, type SplitBack, type ChangeResult } from '../shared/types.ts'
+import { NEVER, AGREED, canCorrect, canGate, type Settled, type Automated, type Decided, type GateConfig, type GateMember, type GateSetup, type Row, adviceKey, markFilters, seesAll, type LinkBack, type Pin, type SplitBack, type ChangeResult } from '../shared/types.ts'
 import { Pins, read as readPins } from './pins.ts'
 import { Files } from './files.ts'
 import { Pictures } from './pictures.ts'
@@ -1874,17 +1874,6 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   app.get<Params & { Querystring: { field: string } }>('/api/databases/:db/hint', { schema: { querystring: object({ field: name }, ['field']) } }, async (req) => {
     const { target, cat } = await load(req)
     return { hint: await hintFor(target, cat, req.query.field) }
-  })
-
-  const place = { type: 'array', items: { type: 'integer', minimum: 0, maximum: 20_000 }, minItems: 2, maxItems: 2 }
-  app.get<Params>('/api/databases/:db/diagram', async (req) => {
-    const { target, cat } = await load(req)
-    return prefs.places(target, cat, owner(req))
-  })
-  app.put<Params & { Body: DiagramPlaces }>('/api/databases/:db/diagram', { schema: { body: { type: 'object', maxProperties: 1000, propertyNames: name, additionalProperties: place } } }, async (req) => {
-    const { target, cat } = await load(req)
-    await prefs.place(target, cat, owner(req), req.body)
-    return {}
   })
 
   // 畫面開著時會一直問，所以盡量不碰資料庫；但每次都確認他還是成員。

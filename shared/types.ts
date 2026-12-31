@@ -1277,9 +1277,6 @@ export const mostlyIn = ({ found, values }: { found: number; values: number }) =
 /** 別張表同樣名稱的欄位是怎麼填的，用來判斷新的欄位該不該從 to 挑選；linked 表示那一欄就是從 to 挑的。 */
 export interface FieldHint extends NameMatch { table: string; field: string; linked: boolean }
 
-/** 關係圖上自己移過的表格：左上角在哪裡。 */
-export type DiagramPlaces = Record<string, [x: number, y: number]>
-
 /** 每個人自己按了「先不要」的建議；內容不同就算另一件。 */
 export const adviceKey = (a: Advice): string[] => ('connect' in a ? ['connect', a.connect.field, a.connect.to] : 'spread' in a ? ['spread', a.spread.unit, a.spread.columns[0]!.field] : ['split', a.split.by])
 

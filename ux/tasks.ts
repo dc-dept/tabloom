@@ -1409,18 +1409,14 @@ export const TASKS: Task[] = [
   },
   {
     id: '說明表格的關係',
-    goal: '新同事明天報到，你要用一張圖向他說明這裡的表格怎麼互相有關係。工具裡有這樣的圖。請把圖上的「客戶」放到所有表格的最左邊，而且整張圖要一眼看得完、不用捲。明天打開時，要還是你排好的樣子。',
+    goal: '新同事明天報到，你要向他說明這裡的表格怎麼互相有關係。工具裡有一張這樣的圖。請找到它，看「設備」直接連到哪幾張表，全部寫在 done 後面。不要改任何資料。',
     limit: 6,
     before: async (call) => {
       for (const [name, ...links] of [['門市', '客戶'], ['設備', '門市'], ['合約', '客戶', '門市'], ['維修單', '設備', '合約'], ['派工', '維修單', '設備'], ['零件', '設備'], ['領料', '零件', '派工'], ['發票', '合約', '客戶'], ['收款', '發票']]) {
         await call('POST', '/tables', { name, fields: [{ name: '名稱', kind: 'text' }, { name: '日期', kind: 'date' }, { name: '備註', kind: 'text' }, ...links.map((linkTable) => ({ name: linkTable, kind: 'link', linkTable }))] })
       }
     },
-    async check(db) {
-      const r = await one<{ x: string; others: string }>(db, `select (p.value->('public."客戶"'::regclass::oid::text)->>0)::int as x, (select min((v.value->>0)::int) from jsonb_each(p.value) v where v.key <> 'public."客戶"'::regclass::oid::text) as others from tabloom.prefs p where p.key = 'diagram'`)
-      if (!r || r.x === null) return '客戶沒有移過，或位置沒有記住'
-      return unless(Number(r.x) < Number(r.others), '客戶不在最左邊')
-    },
+    check: async (_db, { answer }) => unless(['門市', '合約', '維修單', '派工', '零件'].every((n) => answer.includes(n) === (n !== '合約')), '設備連到門市、維修單、派工和零件'),
   },
   {
     id: '這個月的報價',

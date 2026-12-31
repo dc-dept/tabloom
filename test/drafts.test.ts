@@ -83,7 +83,7 @@ test('草稿只有負責人與建立的人看得到，資料庫裡別的帳號�
   for (const as of ['viewer', 'ann', 'bob']) {
     expect(await names(as)).toEqual(['客戶'])
     expect((await send('POST', url('tables', '報價', 'query'), everything, as)).status).toBe(404)
-    for (const [method, path, body] of [['POST', url('find'), { text: '密報價' }], ['GET', url('tables', '客戶', 'rows', client, 'backlinks'), undefined], ['GET', url('diagram'), undefined]] as const) {
+    for (const [method, path, body] of [['POST', url('find'), { text: '密報價' }], ['GET', url('tables', '客戶', 'rows', client, 'backlinks'), undefined]] as const) {
       expect((await send(method, path, body, as)).text).not.toMatch(/報價/)
     }
   }
