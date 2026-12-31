@@ -2251,6 +2251,9 @@ th:has(+ .add) > .resizer { right: 0; }
   .timeline > .link, .timeline .time-main > .link { align-self: flex-start; justify-self: start; }
 }
 .gallery .no-photo { font-size: 13px; }
+/* 同一排一樣高，欄位名稱對齊；沒有照片的留一塊同樣高的淡色位置。 */
+.gallery .detail { display: grid; grid-template-columns: 4.2em minmax(0, 1fr); align-items: baseline; font-size: 14px; } .gallery .detail > .hint:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media screen and (min-width: 761px) { .gallery ul { align-items: stretch; } .gallery li { display: grid; } .gallery .photo[data-vacant] { color: var(--muted); font-size: 13px; } }
 /* 左側的表格：釘選、分組與每一張的選項 */
 .side-list { display: flex; flex-direction: column; gap: 2px; }
 .side-list ul { margin: 0; padding: 0; list-style: none; }
