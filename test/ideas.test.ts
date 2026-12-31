@@ -69,3 +69,17 @@ test('做出來才感謝：同一件提兩次算一件，不同意公開、不�
   await pool.query(`update tabloom.feedback set done_at = done_at - interval '100 days'`)
   expect(await ideas()).toMatchObject({ quarter: [], ever: [{ name: 'amy', count: 1 }] })
 })
+
+test('做出來時每人得到一次陽光：不公開的也有，不留名的沒有；說還沒解決、合併或拆開待辦後再改好，都不會多給', async () => {
+  const dan = await signUp('dan@example.com'), eve = await signUp('eve@example.com')
+  const got = async (email: string) => (await pool.query<{ n: number }>(`select l.n from tabloom.sunshine_ledger l join tabloom.users u on u.id = l.user_id where u.email = $1 and l.kind = 'idea'`, [email])).rows.map((r) => r.n)
+  const a = await say(dan, '獎勵一'), b = await say(dan, '獎勵二'), quiet = await say(eve, '獎勵三', { open: false }), anon = await say(eve, '獎勵四', { named: false })
+  await answer([a], 'planned'); expect(await got('dan@example.com')).toEqual([])
+  await answer([a], 'done'); expect(await got('dan@example.com')).toEqual([30])
+  // 還沒解決，後來和另一則併成同一件，再改好一次。
+  await ok('POST', `/${a}/solved`, dan, { solved: false, more: '' })
+  await answer([a, b, quiet, anon], 'done', '同一件'); expect(await got('dan@example.com')).toEqual([30]); expect(await got('eve@example.com')).toEqual([30])
+  // 拆開後，原來那一則不再給。
+  await ok('POST', '/apart', admin, { ids: [a] }); await answer([a], 'done'); expect(await got('dan@example.com')).toEqual([30])
+  await answer([await say(dan, '獎勵五')], 'done'); expect(await got('dan@example.com')).toEqual([30, 30])
+})

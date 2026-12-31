@@ -9,7 +9,7 @@ import { REPORTABLE, SCREENS } from '../../shared/platform/usage.ts'
 import { list, object, id, name } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
-export const feedbackRoutes = ({ app, version, siteName, wishes, feedback, sorting, ideas, adminOnly, platform, auth }: Context) => {
+export const feedbackRoutes = ({ app, version, siteName, wishes, feedback, sorting, ideas, sprouts, adminOnly, platform, auth }: Context) => {
   const said = { type: 'string', maxLength: MAX_FEEDBACK } as const, shot = { type: 'string', maxLength: Math.ceil(MAX_PICTURE / 3) * 4 } as const, shots = list(shot, MAX_SHOTS)
   const SHOTS_LIMIT = MAX_SHOTS * 3 * 1024 * 1024
   // steps 是剛才用過的功能；畫面上先給他看過，沒有附上時就不送。
@@ -52,7 +52,14 @@ export const feedbackRoutes = ({ app, version, siteName, wishes, feedback, sorti
     async (req) => { await sorting.rename(req.params.id, req.body.title); return {} })
   app.post('/api/feedback/apart', { preHandler: adminOnly, schema: { body: object({ ids: list(id, 500) }, ['ids']) } }, async (req) => { await sorting.apart(req.body.ids); return {} })
   app.post('/api/feedback/answer', { preHandler: adminOnly, bodyLimit: SHOTS_LIMIT, schema: { body: object({ ids: list(id, 500), state: { type: 'string', enum: ['planned', 'done', 'declined'] }, reply: { type: 'string', maxLength: MAX_REPLY }, after: shot, title: { type: 'string', maxLength: MAX_TODO } }, ['ids', 'state', 'reply']) } },
-    async (req) => { if (req.body.title) await ideas.title(req.body.ids, req.body.title); await feedback.answer(req.body.ids, req.body.state, req.body.reply, { version: versionLabel(version), after: req.body.after }); return {} })
+    async (req) => {
+      const { ids, state, reply, after, title } = req.body
+      if (title) await ideas.title(ids, title)
+      await feedback.answer(ids, state, reply, { version: versionLabel(version), after })
+      // 回覆已經存好，獎勵沒給成也不能讓管理員以為沒回覆。
+      if (state === 'done') try { for (const { user, item } of await feedback.earned(ids)) await sprouts.wished([user], item) } catch (e) { console.error(`意見做好了，獎勵沒有給成：${explain(e)}`) }
+      return {}
+    })
   app.post('/api/feedback/sort', { preHandler: adminOnly, schema: { body: object({ ids: list(id, 500), kind: { type: 'string', enum: [...Object.keys(KINDS), ''] } }, ['ids', 'kind']) } },
     async (req) => { await feedback.sort(req.body.ids, req.body.kind || null); return {} })
   app.get('/api/feedback/ideas', async (req) => ideas.all(req.me!.id))
