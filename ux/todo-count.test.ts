@@ -110,7 +110,7 @@ test('只能看的人：「要處理的」不說看過 0 張表，訂閱的視�
     const page = await world.open(browser, { as: 'view' })
     page.setDefaultTimeout(8000)
     await page.getByRole('button', { name: '表格選項' }).click()
-    await page.locator('.menu').getByText('訂閱這張表').click()
+    await page.locator('.menu').getByText('別人改了通知我').click()
     await page.getByRole('dialog').getByRole('button', { name: '別人改了就通知我' }).click()
     await page.getByRole('dialog').getByText(/「要處理的」/).first().waitFor()
     expect(await page.getByRole('dialog').getByText('「提醒」').count()).toBe(0)

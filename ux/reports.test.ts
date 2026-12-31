@@ -34,7 +34,7 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：同事說這筆�
     await seer.getByLabel(/還有要說的嗎/).fill('上週已經交接')
     await shot(seer, '2-填好')
     await seer.getByRole('button', { name: '告訴維護的人' }).click()
-    await seer.getByText('已經告訴維護的人，等他處理：保管人改成「林美華」；上週已經交接').waitFor()
+    await seer.getByText(/已經告訴維護的人（.+@.+），等他處理：保管人改成「林美華」；上週已經交接/).waitFor()
     await shot(seer, '3-送出')
     expect(await now()).toEqual(['王小明 5 樓', '李小華 6 樓'])
 

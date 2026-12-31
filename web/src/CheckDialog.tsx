@@ -4,7 +4,7 @@ import { CHANGED, useApi, type DatabaseApi } from './api.ts'
 import { ago } from './life.ts'
 import { useSide } from './phone.ts'
 import { useAction } from './dialogs.tsx'
-import { Dialog, Hint } from './ui.tsx'
+import { Dialog, Hint, Popover } from './ui.tsx'
 
 const day = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium' })
 /** 同一年的不寫年，標題那一排才放得下。 */
@@ -53,7 +53,7 @@ function useCare(table: Table, version: number) {
 
 /** 表名旁邊的一句：誰負責、多久前更新、哪一天確認過。來查的人看了就知道能不能信、要問誰；維護的人按了可以改。 */
 export function CheckedOn({ table, version, onEdit }: { table: Table; version: number; onEdit: (() => void) | null }) {
-  const care = useCare(table, version), { check } = table
+  const care = useCare(table, version), { check } = table, [asking, setAsking] = useState(false)
   if (!care) return null
   const stale = isStale(table)
   const text = (
@@ -67,7 +67,9 @@ export function CheckedOn({ table, version, onEdit }: { table: Table; version: n
   const more = [care.left === 'keeper' ? `原本負責的人離開了，先由 ${care.who} 負責` : `由 ${care.who} 負責`, care.at && `最後一次修改：${day.format(new Date(care.at))}`, care.made && `由 ${short(care.made.by)} 的程式「${care.made.program}」建立`, care.outside && '其他程式直接寫入的不算在內', check && check.every !== NEVER && `${CHECK_EVERY[check.every]}確認一次`].filter(Boolean).join('\n')
   return onEdit
     ? <button type="button" className="checked-on" data-stale={stale} title={`${more}\n按一下可以換人負責、改多久確認一次`} onClick={onEdit}>{text}</button>
-    : <span className="checked-on" data-stale={stale} title={more}>{text}</span>
+    // 來查的人按了，就看得到要找誰、怎麼聯絡。
+    : <span className="anchor"><button type="button" className="checked-on" data-stale={stale} aria-expanded={asking} title={more} onClick={() => setAsking(!asking)}>{text}</button>
+      {asking && <Popover className="menu" onClose={() => setAsking(false)}><p className="note"><strong>有問題找誰</strong><br />{care.left === 'nobody' ? '負責人的帳號停用了，請問資料庫的管理者' : <a href={`mailto:${care.who}`}>{care.who}</a>}</p></Popover>}</span>
 }
 
 /** 以前常常在改、現在停下來的表格，問負責的人一次；兩個按鈕都會記住，不會一直問。 */

@@ -210,7 +210,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 更新名單(p) {
     await p.click('＋ 新增表格'); await p.click('貼上資料'); await p.press('Control+v')
     await p.page.getByText('建議放進「客戶」').waitFor()
-    await p.page.getByText('還有 1 筆要你決定。').waitFor()
+    await p.page.getByText('還有 1 筆要你決定。').waitFor();
     // 沒有對應的欄位也留得下來。
     await p.click(p.page.getByRole('button', { name: /^新增「備註」欄位/ })); await p.page.getByRole('cell', { name: '一月起' }).waitFor()
     await p.click('同一筆，更新它')
@@ -867,6 +867,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 快截止提醒(p) {
     await p.click(p.page.locator('.sidebar').getByText('專案', { exact: true }))
+    await p.page.getByRole('heading', { name: '專案', exact: true }).waitFor()
     await p.click(p.page.locator('[data-use=tools]')); await p.click(p.page.locator('[data-use=remind]')); await p.fill('提前幾天提醒', '60')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-remind.png` })
     await p.click('開始提醒')
@@ -6380,7 +6381,8 @@ test('貼上實盤數量：認得出是庫存表，沒有的品號先問，沒�
     await page.getByRole('button', { name: /^新增「實盤數量」欄位/ }).click()
     await page.getByText('表裡沒有「P-1999」').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-count.png` })
-    expect(await page.getByRole('button', { name: /修改 24 筆/ }).isEnabled()).toBe(false)
+    // 還有要決定的，按鈕直接帶過去，不是一顆不能按的「修改」。
+    await page.getByRole('button', { name: /^看要決定的/ }).waitFor(); expect(await page.getByRole('button', { name: /修改 24 筆/ }).count()).toBe(0)
     await page.getByRole('button', { name: '不要新增' }).click()
     await page.getByRole('button', { name: '修改 24 筆' }).click()
     await page.getByText(/沒有放進來的：P-1999/).waitFor()

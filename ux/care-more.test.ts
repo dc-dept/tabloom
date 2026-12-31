@@ -54,7 +54,7 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：只看得到一�
     await seer.locator('.search input, input[type=search]').first().fill('S-3')
     await seer.getByText('在你看得到的部分，沒有找到「S-3」').waitFor()
     await shot(seer, '3-沒找到')
-    await seer.getByRole('button', { name: '告訴維護的人少了這筆' }).click()
+    await seer.getByRole('button', { name: '找不到要的？告訴負責的人' }).click()
     await seer.getByLabel('少了什麼').fill('S-3 的出貨單')
     await shot(seer, '4-告訴')
     await seer.getByRole('button', { name: '告訴維護的人', exact: true }).click()
