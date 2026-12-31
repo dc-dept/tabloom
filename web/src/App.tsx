@@ -3,9 +3,9 @@ import { WhoSees } from './WhoSees.tsx'
 import { SidePins } from './Shelf.tsx'
 import { mergeText } from './MergeList.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Condition, Database, DatabaseContents, Me, OpenForm, WatchNews } from '../../shared/types.ts'
+import type { Unsent, Condition, Database, DatabaseContents, Me, OpenForm, WatchNews } from '../../shared/types.ts'
 import { useFresh } from './fresh.ts'
-import { account, ApiContext, databaseApi, REMOVED, SIGNED_OUT, FOLLOWED } from './api.ts'
+import { account, ApiContext, CHANGED, databaseApi, REMOVED, SIGNED_OUT, FOLLOWED } from './api.ts'
 import { useAiChanged, useAiChanges } from './ai.ts'
 import { Ask } from './Ask.tsx'
 import { Boundary } from './Boundary.tsx'
@@ -49,10 +49,11 @@ import { PasteView } from './PasteView.tsx'
 import { Relations } from './Relations.tsx'
 import { HandedDialog, HeirsDialog, useHandoff } from './Handoff.tsx'
 import { useQuiet } from './CheckDialog.tsx'
+import { useShared } from './shared.ts'
 import { useStaleDrafts } from './StageDialog.tsx'
 import { useDuties } from './Reminders.tsx'
 import { WatchDialog, WatchedDialog } from './Watches.tsx'
-import { AutomatedNote } from './AutomationDialog.tsx'
+import { AutomatedNote, AutomationDialog } from './AutomationDialog.tsx'
 import { AccountsDialog } from './AccountsDialog.tsx'
 import { MyKeysDialog, ReviewDialog } from './MyKeysDialog.tsx'
 import { AcceptInvite, Login } from './SignIn.tsx'
@@ -317,7 +318,10 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const others = useDuties(api, current, waiting, stopped, handoff.handed, (c) => { setListOpen(false); setReviewing(c.id) }, (r) => { setListOpen(false); go(id, r.table, r.view) },
     (t, row) => { setListOpen(false); location.hash = new URL(linkTo(id!, t, row)).hash }, (n) => { setListOpen(false); setWatched(n) })
   const drafts = useStaleDrafts(api, current?.tables)
-  const asks = useMemo(() => [...handoff.duties, ...drafts.map((d) => ({ key: `draft ${d.table}`, text: `草稿「${d.table}」`, count: 1, title: `放了 ${d.days} 天，要${d.mine ? '給大家用' : '留著'}嗎？`, open: () => { setListOpen(false); location.hash = stageHref(id!, d.table) } }))], [handoff.duties, drafts, id])
+  // 沒送到其他系統的，不說的話管理者不會知道。
+  const unsent = useShared(database?.owner ? api : null, 'unsent', (a) => a.unsent())
+  const [resending, setResending] = useState<Unsent | null>(null)
+  const asks = useMemo(() => [...unsent.map((u) => ({ key: `unsent ${u.id}`, text: `「${u.name}」有 ${u.count.toLocaleString()} 筆沒有送到其他系統`, count: 1, ...(u.error && { title: u.error }), open: () => { setListOpen(false); setResending(u) } })), ...handoff.duties, ...drafts.map((d) => ({ key: `draft ${d.table}`, text: `草稿「${d.table}」`, count: 1, title: `放了 ${d.days} 天，要${d.mine ? '給大家用' : '留著'}嗎？`, open: () => { setListOpen(false); location.hash = stageHref(id!, d.table) } }))], [unsent, handoff.duties, drafts, id])
   const duties = useMemo(() => [...asks, ...others], [asks, others])
   const finding = place.find !== undefined && !!current?.tables.length && !greeting && !pasting && !asking && !relating
   const keeps = !!current?.tables.some((t) => t.can.update)
@@ -599,6 +603,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
         {modal === 'watches' && <WatchDialog db={id!} table={null} onClose={close} />}
         {watched && current?.tables.some((t) => t.name === watched.table) && <WatchedDialog db={id!} table={current.tables.find((t) => t.name === watched.table)!} item={watched} onClose={() => setWatched(null)} />}
         {modal === 'heirs' && <HeirsDialog me={me.email} list={handoff.leaving} onClose={close} onDone={async () => { close(); await Promise.all([handoff.load(), reload()]) }} />}
+        {resending && current?.tables.some((t) => t.name === resending.table) && <AutomationDialog table={current.tables.find((t) => t.name === resending.table)!} tables={current.tables} owner show={resending.id} onDone={() => {}} onClose={() => { setResending(null); dispatchEvent(new Event(CHANGED)) }} />}
         {modal === 'handed' && <HandedDialog db={id!} list={handoff.handed} onClose={close} />}
         {modal === 'display' && <DisplayDialog onClose={close} />}
         {modal === 'brand' && <BrandDialog onClose={close} />}

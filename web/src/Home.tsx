@@ -3,7 +3,9 @@ import type { SavedQuestion, Table } from '../../shared/types.ts'
 import { FestiveDate } from './Festive.tsx'
 import { toApprove, useWaiting } from './Gate.tsx'
 import { toFix, useReports, useWorkCount } from './Reports.tsx'
-import type { Duty } from './Reminders.tsx'
+import { useReady } from './Made.tsx'
+import { useMissing } from './Missing.tsx'
+import { DUTIES, type Duty } from './Reminders.tsx'
 import { HomeReaders } from './Readers.tsx'
 import { Shelf } from './Shelf.tsx'
 import { SproutCard } from './Sprout.tsx'
@@ -27,15 +29,17 @@ export function Home({ until, adder, archived, db, tables, opened, viewOf, dutie
   onTable: (t: Table) => void; onTodo: () => void; onFind: (text: string) => void; onAsk: (q: SavedQuestion) => void; /** 不能建立表格的人沒有。 */ onTry?: (what: string) => void
 }) {
   const [text, setText] = useState(''), phone = usePhone()
+  useEffect(() => { dispatchEvent(new Event(DUTIES)) }, [])
+  const lacking = useMissing().length, filled = useReady().length
   const wrong = toFix(useReports()).length, waiting = useWaiting(), approving = toApprove(waiting.list), back = waiting.list.filter((p) => p.mine && p.state === 'refused' && !waiting.seen.includes(p.id)).length
   // 有人在等的排最前面。
-  const waits = approving.length > 0 || asking > 0 || back > 0 || replies > 0 || voices > 0
+  const waits = approving.length > 0 || asking > 0 || back > 0 || replies > 0 || voices > 0 || lacking > 0 || filled > 0
   const today = useToday(tables, duties), items = today.items ?? []
   // 有日期的已經一件一件列出來，這裡只留沒有日期的；全部的在最後，按了就到那張表。
   const todos = duties.filter((d) => d.count > 0 && !(d.view && today.shown.has(d.view))), todo = todos.slice(0, FIRST), total = useWorkCount(duties)
   const lists = duties.filter((d) => d.count > 0 && d.view && today.shown.has(d.view))
   const shown = [...opened, ...tables.filter((t) => !opened.includes(t))].slice(0, opened.length ? TABLES : TABLES * 2)
-  const others = approving.length + asking + back + replies + voices + todos.length + (wrong ? 1 : 0), dates = todayText(items)
+  const others = approving.length + asking + back + replies + voices + todos.length + (wrong ? 1 : 0) + lacking + filled, dates = todayText(items)
   const headline = dates.length ? dates : others ? [`有 ${Math.max(total, others).toLocaleString()} 件事等你`] : [duties.length ? '今天沒有到期的事' : '要從哪一張表開始？']
   return (
     <section className="find home" aria-label="首頁">
@@ -50,7 +54,7 @@ export function Home({ until, adder, archived, db, tables, opened, viewOf, dutie
             {text.trim() && <button className="primary">找</button>}
           </form>
         </header>
-        {(items.length > 0 || todo.length > 0 || lists.length > 0 || wrong > 0 || week || waits) && (
+        {(total > 0 || items.length > 0 || todo.length > 0 || lists.length > 0 || wrong > 0 || week || waits) && (
           <section aria-label="要你做的">
             {(todo.length > 0 || wrong > 0 || week || waits) && (
               <ul className="shelf home-duties">
@@ -61,11 +65,13 @@ export function Home({ until, adder, archived, db, tables, opened, viewOf, dutie
                 {voices > 0 && <li><button onClick={onVoices}><strong>有 {voices.toLocaleString()} 則意見還沒回覆</strong><span className="hint">決定改不改，並告訴提的人</span></button></li>}
                 {todo.map((d) => <li key={d.key}><button onClick={d.open}><strong>{d.text}</strong>{d.title && <span className="hint">{d.title}</span>}</button></li>)}
                 {wrong > 0 && <li><button onClick={onTodo}><strong>同事說有資料要改</strong><span className="hint">有 {wrong} 筆</span></button></li>}
+                {lacking > 0 && <li><button onClick={onTodo}><strong>同事找不到 {lacking.toLocaleString()} 筆資料</strong><span className="hint">看要不要補上</span></button></li>}
+                {filled > 0 && <li><button onClick={onTodo}><strong>AI 填好了，等你確認</strong><span className="hint">有 {filled.toLocaleString()} 張表</span></button></li>}
                 {week && <li><button onClick={onTodo}><strong>上週整理好了</strong><span className="hint">{week}</span></button></li>}
               </ul>
             )}
             <Today db={db} items={items} />
-            {todos.length > todo.length && <p className="home-lists"><button className="home-all" onClick={onTodo}>看全部要處理的 <b>{total.toLocaleString()}</b></button></p>}
+            {total > 0 && <p className="home-lists"><button className="home-all" onClick={onTodo}>看全部要處理的 <b>{total.toLocaleString()}</b></button></p>}
             {lists.length > 0 && <p className="home-lists">{lists.map((d) => <button key={d.key} title={d.title} onClick={d.open}>{d.text} <b>{d.count.toLocaleString()}</b></button>)}</p>}
           </section>
         )}

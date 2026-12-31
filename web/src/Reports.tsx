@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { canCorrect, type CellValue, type Report, type Row, type Table } from '../../shared/types.ts'
-import { CHANGED, useApi } from './api.ts'
+import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { sentText, toApprove, useWaiting } from './Gate.tsx'
 import { forgetChange, recordFor } from './history.ts'
 import { useReady } from './Made.tsx'
 import { useMissing } from './Missing.tsx'
+import { useShared } from './shared.ts'
 import { linkTo } from './place.ts'
 import type { Duty } from './Reminders.tsx'
 import { textOf } from './RowHistory.tsx'
@@ -17,18 +18,7 @@ const short = (email: string | null) => email?.split('@')[0] ?? '已經離開的
 const day = new Intl.DateTimeFormat('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
 /** 大家說哪裡有錯：維護的人看到要處理的，說的人看到處理好了沒有。 */
-export function useReports(): Report[] {
-  const api = useApi()
-  const [all, setAll] = useState<Report[]>([])
-  useEffect(() => {
-    let live = true
-    const load = () => { api.reports().then((r) => { if (live) setAll(r) }, () => {}) }
-    load()
-    addEventListener(CHANGED, load)
-    return () => { live = false; removeEventListener(CHANGED, load) }
-  }, [api])
-  return all
-}
+export const useReports = () => useShared(useApi(), 'reports', (api) => api.reports())
 
 export const toFix = (all: Report[], table?: string) => all.filter((r) => r.keep && !r.done && (table === undefined || r.table === table))
 
