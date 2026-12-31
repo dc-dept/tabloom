@@ -41,7 +41,9 @@ test('表名旁邊寫著誰負責、多久前更新；停下來的表問一次�
     const reader = await world.open(browser, { as: 'view' })
     await reader.locator('.sidebar').getByText('工作', { exact: true }).click()
     await reader.locator('.checked-on').getByText('me 負責').waitFor()
-    expect(await reader.locator('button.checked-on').count()).toBe(0)
+    // 不能改的人按了，看得到要找誰，不是改負責人的視窗。
+    await reader.locator('.checked-on').click(); await reader.getByText('有問題找誰').waitFor(); expect(await reader.locator('dialog').count()).toBe(0)
+    await reader.keyboard.press('Escape')
     const r = shot('reader')
     if (r) await reader.screenshot(r)
   } finally { await world.close() }

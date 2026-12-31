@@ -1,5 +1,5 @@
 import type { IncomingHttpHeaders } from 'node:http'
-import { guideFor, TOOLS, toolsFor, type Caller } from './data.ts'
+import { guideFor, spanning, TOOLS, toolsFor, type Caller } from './data.ts'
 import type { UserError } from './errors.ts'
 
 // MCP（Model Context Protocol）：AI 助理連接工具的標準。每個請求各自獨立，不保留工作階段。
@@ -78,7 +78,7 @@ export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, caller: C
       if (!modern) break
       return done({ supportedVersions: [...MODERN, ...LEGACY], capabilities, instructions: guideFor(caller.can) }, cachedFor(caller))
     case 'tools/list':
-      return done({ tools: toolsFor(caller.can).map(({ run: _, accepts: __, needs, ...t }) => ({ ...t, annotations: { readOnlyHint: !needs || needs === 'history', ...(needs && needs !== 'history' && { destructiveHint: t.name === 'update_rows' }), openWorldHint: false } })) }, cachedFor(caller))
+      return done({ tools: toolsFor(caller.can).map(({ run: _, accepts: __, needs, ...t }) => ({ ...t, ...(caller.spans && { inputSchema: spanning(t, t.inputSchema) }), annotations: { readOnlyHint: !needs || needs === 'history', ...(needs && needs !== 'history' && { destructiveHint: t.name === 'update_rows' }), openWorldHint: false } })) }, cachedFor(caller))
     case 'tools/call': {
       const tool = TOOLS.find((t) => t.name === params.name)
       if (!tool) return fail(modern ? 400 : 200, -32602, `Unknown tool: ${String(params.name)}`, undefined, '沒有這個功能，請改用清單上的工具。')
@@ -89,10 +89,11 @@ export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, caller: C
         return done({ content: [{ type: 'text', text: detail ? JSON.stringify(detail) : message }], ...(detail && { structuredContent: detail }), isError: true })
       }
       if (tool.needs && !caller.can[tool.needs]) return refuse(tool.needs === 'history' ? NO_HISTORY : tool.needs === 'tell' ? NOBODY : caller.readOnly ? READ_ONLY : NOT_ALLOWED, 403)
-      const wrong = check(tool.accepts ?? tool.inputSchema, args)
+      const accepts = tool.accepts ?? tool.inputSchema, wrong = check(caller.spans ? spanning(tool, accepts) : accepts, args)
       if (wrong) return refuse(`參數不正確：${wrong}`)
       try {
-        const result = await tool.run(caller, args as never)
+        const { database, ...rest } = args as { database?: string }, spans = caller.at && tool.name !== 'list_tables'
+        const result = await tool.run(spans ? await caller.at!(rest, database) : caller, (spans ? rest : args) as never)
         return done({ content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result })
       } catch (e) {
         const known = explain(e)

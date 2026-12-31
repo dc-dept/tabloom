@@ -1,7 +1,7 @@
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest'
-import { matchPeople, mergePeople, readBook, readPeople, type Match, type PeopleFound, type Person } from '../shared/people.ts'
+import { longEnough, matchPeople, mergePeople, readBook, readPeople, type Match, type PeopleFound, type Person } from '../shared/people.ts'
 import { wrongText } from '../shared/emails.ts'
 import { createApp } from '../server/app.ts'
 import { directoryFromEnv } from '../server/config.ts'
@@ -85,7 +85,10 @@ const keycloak = createServer(async (req, res) => {
   const url = new URL(req.url!, 'http://x')
   if (url.pathname.endsWith('/token')) return json({ access_token: 't', expires_in: 60 })
   if (mode !== 'ok') return json({}, mode === 'denied' ? 403 : 500)
-  const search = url.searchParams.get('search'), email = url.searchParams.get('email')
+  if (url.pathname.endsWith('/users/count')) { asked.push('人數'); return json(COMPANY.length) }
+  const search = url.searchParams.get('search'), email = url.searchParams.get('email'), max = Number(url.searchParams.get('max'))
+  // 沒有條件、沒有上限或一頁一頁列，都會讓 Keycloak 從 AD 匯入一大堆人。
+  if (!(search ?? email) || !max || max > 20 || url.searchParams.has('first')) asked.push('列出全部')
   asked.push(search ?? email ?? '')
   json(COMPANY.filter((u) => (email ? u.email === email : (search ?? '').split(' ').every((w) => [u.username, u.email, u.firstName, u.lastName].some((t) => t.includes(w.replaceAll('*', '')))))))
 })
@@ -161,6 +164,7 @@ test('接上公司目錄：沒用過的人也找得到，停用的不列；沒�
   expect(asked.toSorted()).toEqual(['*陳* *怡君*', '*陳怡君*'])
   expect((await call<PeopleFound>(joined, 'search', { q: 'gone' })).body.people).toEqual([])
   expect((await call<{ found: Match[] }>(joined, 'find', { items: ['yj.chen@example.com', 'gone@example.com'] })).body.found.map((m) => m.exact)).toEqual([[p('陳怡君', 'yj.chen@example.com', '採購部', 'yj.chen')], []])
+  expect(asked).not.toContain('列出全部')
   mode = 'denied'
   expect((await call<{ directory: string }>(joined, 'book', undefined, admin, 'GET')).body.directory).toBe('denied')
   expect((await call<PeopleFound>(joined, 'search', { q: '小雨' })).body).toMatchObject({ people: [{ email: 'rain@example.com' }], directory: 'denied' })
@@ -168,6 +172,13 @@ test('接上公司目錄：沒用過的人也找得到，停用的不列；沒�
   expect((await call<{ directory: string }>(joined, 'book', undefined, admin, 'GET')).body.directory).toBe('down')
   mode = 'ok'
   expect((await call<{ directory: string }>(joined, 'book', undefined, admin, 'GET')).body.directory).toBe('on')
+  // 看狀態只問人數；太短的字不問；從頭到尾沒有列出全部。
+  expect(asked.at(-1)).toBe('人數')
+  asked = []
+  for (const q of ['陳', 'ic', '陳 a', '***', '。。。']) await call(joined, 'search', { q })
+  await call(joined, 'find', { items: ['陳', 'x'] })
+  expect(asked).toEqual([])
+  expect(['怡君', 'amy', 'a b c', '陳', 'ic'].map(longEnough)).toEqual([true, true, true, false, false])
   expect(() => new Directory({ issuer: 'https://login.example.com/x', clientId: '', clientSecret: '' })).toThrow('Keycloak')
 })
 

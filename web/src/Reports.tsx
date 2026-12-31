@@ -62,7 +62,7 @@ function Said({ db, table, item: r, named, onOpen, onDone }: { db: string; table
   return (
     <div className="asked">
       <div className="asked-head">
-        <span>{who}{r.ai && ' 透過 AI '}說{gone ? `「${r.table}」已經刪除的一筆有錯` : named ? <>「{r.table}」的<a href={linkTo(db, r.table, r.row)}>「{r.label}」</a>有錯</> : '這一筆有錯'} <span className="hint">{day.format(new Date(r.at))}</span></span>
+        <span>{who}{r.ai ? ' 透過 AI ' : /[!-~]$/.test(who) && ' '}說{gone ? `「${r.table}」已經刪除的一筆有錯` : named ? <>「{r.table}」的<a href={linkTo(db, r.table, r.row)}>「{r.label}」</a>有錯</> : '這一筆有錯'} <span className="hint">{day.format(new Date(r.at))}</span></span>
         <span className="ask-actions">
           {left.length > 0 && !gone ? <button type="button" className="todo-fix" disabled={act.busy} onClick={() => act.run('applied')}>照這樣改</button>
             : <button type="button" disabled={act.busy} onClick={() => act.run('done')}>處理好了</button>}
@@ -130,6 +130,8 @@ export function SayWrong({ table, row, writing, onWriting }: { table: Table; row
   const key = `${table.name}/${row.id}`
   const [{ note, draft }, write] = useState(half.get(key) ?? EMPTY)
   const set = (next: Partial<Half>) => write((now) => { const all = { ...now, ...next }; if (all.note.trim() || Object.keys(all.draft).length) half.set(key, all); else half.delete(key); return all })
+  const [keeper, setKeeper] = useState('')
+  useEffect(() => { if (writing || waiting.length) api.care(table.name).then((c) => setKeeper(c?.left === 'nobody' ? '' : c?.who ?? ''), () => {}) }, [api, table.name, writing, waiting.length > 0])
   useDoing('report', writing)
   const close = () => { half.delete(key); write(EMPTY); onWriting(false) }
   const fields = table.fields.filter(canCorrect), picked = fields.filter((f) => f.name in draft)
@@ -148,7 +150,7 @@ export function SayWrong({ table, row, writing, onWriting }: { table: Table; row
   if (!writing && !waiting.length) return null
   return (
     <div className="row-reports">
-      {waiting.map((r) => <p className="sent" key={r.id} role="status"><strong>✓ 已經告訴維護的人</strong>，等他處理：{saidText(table, r)}</p>)}
+      {waiting.map((r) => <p className="sent" key={r.id} role="status"><strong>✓ 已經告訴維護的人{keeper && `（${keeper}）`}</strong>，等他處理：{saidText(table, r)}</p>)}
       {writing ? (
         // 外面是整筆資料的表單，在這裡按 Enter 不能送出那一個。
         <div className="report-form" onKeyDown={(e) => { if (e.key === 'Enter' && e.target instanceof HTMLInputElement) e.preventDefault() }}>

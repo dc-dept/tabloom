@@ -11,7 +11,7 @@ import { MAX_PICTURE, MAX_READ } from '../shared/pictures.ts'
 import { type Attached, CONVERTIBLE, isBorrowed, type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, type FieldSet, isComplete, MAX_CHANGES, MAX_PARTS, MAX_SAYS, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS, type IdleAction, ownsTable } from '../shared/types.ts'
 import { similarTables } from '../shared/similar.ts'
 import type { AccessTodo, RegroupInput, ReviewAnswer, RosterInput } from '../shared/org.ts'
-import type { Here, PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, ProgramNews, ProgramSettings, Suggestion, Suspect, Week, DeliveryPlan, CommentTo, SavedQuestion, AutomationConfig, WatchMail, TableStage } from '../shared/types.ts'
+import type { MyAi, Here, PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, ProgramNews, ProgramSettings, Suggestion, Suspect, Week, DeliveryPlan, CommentTo, SavedQuestion, AutomationConfig, WatchMail, TableStage } from '../shared/types.ts'
 import { connectField, disconnectField, previewConnect, suggestConnect, MAX_LINKS_BACK, MAX_LINKS_IN_ROW, hintFor, namesIn, reconnectField } from './connect.ts'
 import { Asks } from './asks.ts'
 import { ask, type AiOptions, type AskRequest } from './ask.ts'
@@ -25,6 +25,8 @@ import * as gone from './gone.ts'
 import { Plans } from './plans.ts'
 import { findUses, impactOf, peopleFor, readersOf } from './impact.ts'
 import { about, MAX_PLAN_NOTE, type Impact, type NewPlan } from '../shared/impact.ts'
+import { PLAIN } from '../shared/theme.ts'
+import { aiState, everywhere, markBefore, saveAi, startAi } from './aiAccess.ts'
 import * as practice from './practice.ts'
 import { keepDeciding } from './deciding.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
@@ -349,6 +351,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     return { pool: target, cat: await Catalog.load(target, schema, metaOf(pool, db, user)), owner: await databases.isOwner(db, user) }
   }, (db) => fresh.touch(db), async (target, cat, held, by) => { const ids: string[] = []; await tryHeld(by.database, held); await proposals.add(target, cat, held, by, ids); return ids })
   const memberKeys = new MemberKeys(pool, secret)
+  // 設定改變或還原備份之後重新啟動時，也不會把以前開放過範圍的人當成沒選過。
+  if (platform) await markBefore(pool)
   const programs = new Programs(pool)
   const advice = new AdviceBook(pool, secret)
   const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await projections.purge(); await trash.purge(); await history.purge(); await comments.purge(); await watches.purge(); await usage.purge(); await feedback.purge(); await registrar.purge(); await proposals.purge(); await automations.purge(); await sprouts.purge(); await plans.purge(); await reports.purge(); await missing.purge(); await org.purge() }
@@ -2125,24 +2129,44 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   }
   /**
    * 平台確認過是誰，就不用金鑰；但平台上別的應用程式也可能拿著他的票來問，
-   * 所以只能用本人在「讓我的 AI 幫忙」最後一次勾選的表格與動作；沒有勾選過或已經到期，就什麼都不能做。
+   * 所以預設只能用本人在「讓我的 AI 幫忙」最後一次勾選的表格；沒有勾選過或已經到期，就什麼都不能做。
+   * 設定 sameAccess 時和本人看到的一樣，本人可以整個關掉；以前勾選過的，在他自己改之前照舊。
    */
   const fromPlatform = async (req: FastifyRequest, reply: FastifyReply) => {
     const who = await platform!.person(req.headers)
     if (!who) throw new UserError('認不出你是誰，請重新登入平台。', 401)
     const me = await auth.known(who)
     if (!me) throw new UserError(`你還沒有用過 tabloom，或帳號已經停用。請先從平台打開一次：${home}`, 403)
+    const now = await aiState(pool, me.id)
+    if (now === 'off') throw new UserError(`平台的 AI 現在是關著的。要用的話，請打開 tabloom，在「讓我的 AI 幫忙」打開：${home}`, 403)
+    if (platform!.sameAccess && now === 'same') {
+      // 只有帳號、沒有編號時，帳號重新發給別人就會變成那個人的 AI 看得到前一位的全部，所以不開放。
+      if (who.byName) throw new UserError('登入服務沒有說清楚是哪一個人，只給了可能重複使用的帳號，所以不能照本人的權限查。請告訴系統管理員。', 403)
+      countCalls(`person/${me.id}`, reply)
+      await startAi(pool, me.id)
+      return asPerson(me)
+    }
     const key = await memberKeys.useOf(me.id)
+    if (!key && platform!.sameAccess) throw new UserError(`你以前開放給 AI 的已經刪除或到期。要讓它和你看到的一樣，請打開 tabloom，在「讓我的 AI 幫忙」打開：${home}`, 403)
     if (!key) throw new UserError(`請先打開 tabloom，在「讓我的 AI 幫忙」選擇 AI 可以用哪些表格：${home}`, 403)
     countCalls(`me/${key.id}`, reply)
     registrar.opened(key.database, me.id, '/api/v1')
-    return personal(key, true)
+    const mine = personal(key, true)
+    // 工具可以寫是哪一個資料庫；寫了別的要說查不到，不能拿這一個的回答。
+    return { ...mine, ...(platform!.sameAccess && { spans: true as const, at: async (_input: unknown, database?: string) => {
+      if (database !== undefined && database !== key.database && !(await databases.list(me.id)).some((d) => d.id === key.database && d.name === database)) throw new UserError(`你以前只開放了一個資料庫的幾張表給 AI，沒有「${database}」。要和你看到的一樣，請到 tabloom 的「讓我的 AI 幫忙」改。`, 404)
+      return mine
+    } }) }
   }
+  /** 和本人一樣：每一次都用本人在那個資料庫的帳號重新讀，不另外記下範圍。封存與還沒設定帳號的，本人也打不開。 */
+  const asPerson = async (me: Me) => everywhere((await databases.list(me.id)).filter((d) => d.state !== 'archived' && d.username !== null),
+    (database) => personal({ id: `person/${me.id}`, name: '平台的 AI', database, me: { id: me.id, email: me.email, admin: false, display: PLAIN }, tables: null, write: false, create: false, confirm: true }, true),
+    (database) => registrar.opened(database, me.id, '/api/v1'))
   /** 平台不帶使用者來看有哪些功能；真的要用時才說明為什麼不能用。 */
   const stranger = (reason: UserError): Caller => {
     const no = async (): Promise<never> => { throw reason }
     // 知道是誰、只是還沒開放，不算出錯：問有哪些表格時告訴他怎麼開放。
-    return { can: { write: false, create: false, history: true, tell: true }, readOnly: true, personal: false, ...(reason.status === 403 && { closed: `現在沒有可以查的表格。${reason.message}` }), read: no, save: no, create: no, doubts: no, advise: no, changes: no, tell: no }
+    return { can: { write: false, create: false, history: true, tell: true }, readOnly: true, personal: false, ...(platform?.sameAccess && { spans: true as const }), ...(reason.status === 403 && { closed: `現在沒有可以查的表格。${reason.message}` }), read: no, save: no, create: no, doubts: no, advise: no, changes: no, tell: no }
   }
   /** AI 與其他系統查過的表，也算有人用。 */
   const counted = (cat: Catalog, db: string, user: string | null) => { cat.used = (table) => idle.opened(db, table, user); return cat }
@@ -2293,7 +2317,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
       const { pool: target, schema } = await databases.connect(database, me.id)
       return transaction(target, async (tx) => {
         await tx.query('set transaction read only')
-        const cat = counted(await Catalog.load(tx, schema, meta, key.tables), database, me.id)
+        const cat = counted(forMe(await Catalog.load(tx, schema, meta, key.tables), me.id), database, me.id)
+        cat.asPerson = !key.tables
         return run({ db: tx, cat, link: rowLink(database), write: key.write, toFill: async (t) => (makes(t) ? projections.tasks(tx, cat, t) : []), nextToFill: (t, set, limit) => projections.next(tx, cat, makes(t) ? t : { ...t, fields: [] }, set, limit), used: (tables) => prefs.asked(tx, cat, { database, user: me.id }, tables).catch((e: unknown) => console.error(e)), care: (t) => careOf(pool, tx, cat, t, { database, user: me.id }) })
       })
     }
@@ -2345,7 +2370,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     const { pool: target, schema } = await databases.connect(database, me.id)
     return transaction(target, async (tx) => {
       await tx.query('set transaction read only')
-      const cat = await Catalog.load(tx, schema, metaOf(pool, database, me.id), tables), table = find(cat, name)
+      const cat = forMe(await Catalog.load(tx, schema, metaOf(pool, database, me.id), tables), me.id)
+      cat.asPerson = !tables
+      const table = find(cat, name)
       rows.checkOpen(table)
       if (!makes(table)) throw new UserError(`本人不負責「${name}」，所以不能替它填。`, 403)
       const { received, skipped, left } = await projections.receive(tx, cat, table, set, filled)
@@ -2358,7 +2385,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     if (input.about === 'filled') return receiveFor(key, input)
     const { database, me, tables } = key, { about, table: name, id, changes = [], note = '' } = input
     const { pool: target, schema } = await databases.connect(database, me.id)
-    const cat = await Catalog.load(target, schema, metaOf(pool, database, me.id), tables)
+    const cat = forMe(await Catalog.load(target, schema, metaOf(pool, database, me.id), tables), me.id)
+    cat.asPerson = !tables
     const table = name === undefined ? null : find(cat, name), by = { database, user: me.id }
     if (about === 'missing') {
       if (id !== undefined || changes.length) throw new UserError('缺資料時只寫 table 與 note，不要寫 id 與 changes。')
@@ -2465,9 +2493,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     }
   }
 
+  /** 本人看得到好幾個資料庫時，先找出這次說的是哪一個。 */
+  const callerAt = async (req: FastifyRequest, reply: FastifyReply, input: unknown = req.params) => {
+    const c = await caller(req, reply), { database } = req.query as { database?: unknown }
+    return c.at ? c.at(input, typeof database === 'string' ? database : undefined) : c
+  }
   app.get<{ Querystring: { can?: string } }>('/api/v1/openapi.json', { config: open, schema: { querystring: object({ can: { type: 'string', pattern: '^(program|(write|create|history)(,(write|create|history)){0,2})$' } }) } },
-    async (req) => { const can = req.query.can?.split(',') ?? []; if (can.includes('program')) return programApi(url); const person = !!platform || can.includes('history'); return openApi(url, { write: !platform && can.includes('write'), create: !platform && can.includes('create'), history: person, tell: person }, platform?.userTokenHeader) })
-  app.get('/api/v1/tables', { config: open }, async (req, reply) => (await caller(req, reply)).read((r) => listTables(r)))
+    async (req) => { const can = req.query.can?.split(',') ?? []; if (can.includes('program')) return programApi(url); const person = !!platform || can.includes('history'); return openApi(url, { write: !platform && can.includes('write'), create: !platform && can.includes('create'), history: person, tell: person }, platform?.userTokenHeader, platform?.sameAccess) })
+  app.get('/api/v1/tables', { config: open }, async (req, reply) => { const c = await caller(req, reply); return c.list ? c.list() : c.read((r) => listTables(r)) })
   /** 程式用的金鑰才有的。 */
   const program = async (req: FastifyRequest, reply: FastifyReply) => {
     const c = await caller(req, reply)
@@ -2488,25 +2521,25 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     return c.create(req.body)
   })
   app.post<{ Params: { table: string }; Body: DataQuery }>('/api/v1/tables/:table/query', { config: open, schema: { body: queryInput(500, true) } },
-    async (req, reply) => { const c = await caller(req, reply), table = c.names?.(req.params.table) ?? req.params.table; return c.read((r) => queryTable(r, table, req.body)) })
+    async (req, reply) => { const c = await callerAt(req, reply), table = c.names?.(req.params.table) ?? req.params.table; return c.read((r) => queryTable(r, table, req.body)) })
   app.post<{ Params: { table: string }; Body: ChangesInput }>('/api/v1/tables/:table/changes', { config: open, schema: { body: changesInput(500) } },
-    async (req, reply) => (await caller(req, reply)).changes(req.params.table, req.body))
+    async (req, reply) => (await callerAt(req, reply)).changes(req.params.table, req.body))
   type RowsRequest = { Params: { table: string }; Body: { rows: RowInput[]; original?: string } }
   app.post<RowsRequest>('/api/v1/tables/:table/rows', { config: open, schema: { body: rowsInput('insert', true) } },
-    async (req, reply) => (await caller(req, reply)).save(req.params.table, 'insert', req.body.rows, req.body.original))
+    async (req, reply) => (await callerAt(req, reply)).save(req.params.table, 'insert', req.body.rows, req.body.original))
   app.patch<RowsRequest>('/api/v1/tables/:table/rows', { config: open, schema: { body: rowsInput('update', true) } },
-    async (req, reply) => (await caller(req, reply)).save(req.params.table, 'update', req.body.rows, req.body.original))
+    async (req, reply) => (await callerAt(req, reply)).save(req.params.table, 'update', req.body.rows, req.body.original))
   app.get<{ Params: { table: string; id: string } }>('/api/v1/tables/:table/rows/:id', { config: open },
-    async (req, reply) => { const c = await caller(req, reply), table = c.names?.(req.params.table) ?? req.params.table; return c.read((r) => getRecord(r, table, req.params.id)) })
+    async (req, reply) => { const c = await callerAt(req, reply), table = c.names?.(req.params.table) ?? req.params.table; return c.read((r) => getRecord(r, table, req.params.id)) })
 
   app.post<{ Body: CheckRequest }>('/api/v1/answers/check', { config: open, schema: { body: checkInput(true) } },
-    async (req, reply) => checkAnswer(await caller(req, reply), req.body))
+    async (req, reply) => checkAnswer(await callerAt(req, reply, req.body), req.body))
   app.post<{ Body: TellInput }>('/api/v1/tell', { config: open, schema: { body: tellInput(true) } },
-    async (req, reply) => (await caller(req, reply)).tell(req.body))
+    async (req, reply) => (await callerAt(req, reply, req.body)).tell(req.body))
   app.get<{ Querystring: { table?: string } }>('/api/v1/doubts', { config: open, schema: { querystring: object({ table: { type: 'string', maxLength: 200 } }) } },
-    async (req, reply) => (await caller(req, reply)).doubts(req.query.table))
+    async (req, reply) => (await callerAt(req, reply, req.query)).doubts(req.query.table))
   app.post<{ Params: { table: string }; Body: { suggestions: AdviceInput[] } }>('/api/v1/tables/:table/suggestions', { config: open, schema: { body: adviceInput(true) } },
-    async (req, reply) => (await caller(req, reply)).advise(req.params.table, req.body.suggestions))
+    async (req, reply) => (await callerAt(req, reply)).advise(req.params.table, req.body.suggestions))
 
   app.post<{ Body: RpcBody }>('/mcp', async (req, reply) => {
     // AI 助理要先讓本人確認；程式用的不必確認，所以不能拿來給 AI。
@@ -2522,6 +2555,20 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   app.route({ method: ['GET', 'DELETE'], url: '/mcp', handler: async (req, reply) => fail(req, reply.header('allow', 'POST'), 405, '這個網址給 AI 助理用 MCP 連線，請用 POST。') })
 
   // ---- 個人金鑰：本人建立、確認與復原；都要登入，金鑰自己不能用 ----
+
+  /** AI 和本人看到的一樣時，只有要不要用，沒有範圍可以選。 */
+  const byChoice = () => { if (platform?.sameAccess) throw new UserError('AI 看得到的和你一樣，不用再選表格。', 409) }
+  const togetherOnly = () => { if (!platform?.sameAccess) throw new UserError('這裡沒有這項設定。', 404) }
+  app.get('/api/me/ai', async (req): Promise<MyAi> => {
+    togetherOnly()
+    const { id } = req.me!, state = await aiState(pool, id), key = state === 'before' ? await memberKeys.useOf(id) : null
+    const asked = await prefs.lately(id), names = new Map<string, ReadonlyMap<string, string>>(), called = new Map((await databases.list(id)).map((d) => [d.id, d.name]))
+    // 現在看不到的表格不列出名稱。
+    for (const db of new Set([...asked.map((a) => a.database), ...(key ? [key.database] : [])])) if (called.has(db)) await load({ params: { db }, me: req.me }).then(async ({ target, cat }) => { names.set(db, await tableNames(target, cat)) }).catch((e: unknown) => { if (!(e instanceof UserError)) console.error(e) })
+    return { state, chosen: key ? { database: called.get(key.database) ?? '', tables: [...key.tables!].flatMap((o) => names.get(key.database)?.get(o) ?? []) } : null,
+      recent: asked.flatMap(({ database, oid, at }) => { const table = names.get(database)?.get(oid); return table === undefined ? [] : [{ database: called.get(database)!, table, at }] }) }
+  })
+  app.put<{ Body: { on: boolean } }>('/api/me/ai', { schema: { body: object({ on: { type: 'boolean' } }, ['on']) } }, async (req) => { togetherOnly(); await saveAi(pool, req.me!.id, req.body.on ? 'same' : 'off'); return {} })
 
   /** 平台的 AI 只能查詢，所以不存它用不到的勾選。 */
   const asked = <T extends KeySettings>(body: T): T => (platform ? { ...body, write: false, create: false } : body)
@@ -2544,15 +2591,16 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   })
   app.post<Params & { Body: KeySettings & { days: number } }>('/api/databases/:db/my-keys', { schema: { body: object({ ...settings, days }, ['name', 'tables', 'write', 'create', 'days']) } },
     async (req) => {
+      byChoice()
       const oids = await chosen(req, asked(req.body))
       if (!platform) return memberKeys.add(owner(req), req.body, oids, req.body.days)
       await memberKeys.replace(owner(req), asked(req.body), oids, req.body.days)
       return {}
     })
   app.put<KeyRequest & { Body: KeySettings }>('/api/databases/:db/my-keys/:id', { schema: { ...accountParams.schema, body: object(settings, ['name', 'tables', 'write', 'create']) } },
-    async (req) => { await memberKeys.change(owner(req), req.params.id, asked(req.body), await chosen(req, asked(req.body))); return {} })
+    async (req) => { byChoice(); await memberKeys.change(owner(req), req.params.id, asked(req.body), await chosen(req, asked(req.body))); return {} })
   app.post<KeyRequest & { Body: { days: number } }>('/api/databases/:db/my-keys/:id/token', { schema: { ...accountParams.schema, body: object({ days }, ['days']) } },
-    async (req) => { await load(req); return memberKeys.renew(owner(req), req.params.id, req.body.days) })
+    async (req) => { byChoice(); await load(req); return memberKeys.renew(owner(req), req.params.id, req.body.days) })
   app.delete<KeyRequest>('/api/databases/:db/my-keys/:id', accountParams,
     async (req) => { await load(req); await memberKeys.remove(req.params.db, req.me!.id, req.params.id); return {} })
 
@@ -3967,7 +4015,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     await app.register(fastifyStatic, { root: dist, setHeaders, ...(platform && { index: false }) })
     if (platform) {
       // 畫面要知道票放在哪個參數，以及給同事的網址；它自己的網址是平台內部用的。
-      const about = JSON.stringify({ launch: platform.launch, home, backup: backup !== null }).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
+      const about = JSON.stringify({ launch: platform.launch, home, backup: backup !== null, ...(platform.expert && { expert: platform.expert }), ...(platform.sameAccess && { sameAccess: true }) }).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
       const page = readFileSync(join(dist, 'index.html'), 'utf8').replace('</head>', `  <meta name="tabloom-platform" content="${about}" />\n  </head>`)
       app.get('/', async (_req, reply) => reply.type('text/html; charset=utf-8').header('cache-control', 'no-cache').send(page))
     }
