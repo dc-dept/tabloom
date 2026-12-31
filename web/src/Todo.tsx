@@ -60,7 +60,10 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
   /** 條件要找的內容已經不在了的提醒，永遠是 0 筆。 */
   const [lost, setLost] = useState<{ table: string; view: string; name: string; gone: Gone[] }[]>([])
 
+  /** 第幾次讀；表格剛改過時會連讀好幾次，條件還是舊的那次晚回來，不能蓋掉新的。 */
+  const turn = useRef(0)
   const readDues = useCallback(async () => {
+    const mine = ++turn.current
     const list = await api.reminders()
     const all = await Promise.all(list.filter((r) => r.count > 0).map(async (reminder): Promise<Due[]> => {
       const table = tables.find((t) => t.name === reminder.table), view = table?.views.find((v) => v.id === reminder.view)
@@ -71,12 +74,13 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
       const days = field && page.rows[0] ? daysLeft(field, page.rows[0].values[field.name]) : null
       return page.total ? [{ reminder, table, view, field, rows: page.rows, total: page.total, soonest: days ?? 999 }] : []
     }))
+    if (mine !== turn.current) return
     setDues(all.flat().sort((a, b) => a.soonest - b.soonest))
     const none = await Promise.all(list.filter((r) => r.count === 0).map(async (r) => {
       const table = tables.find((t) => t.name === r.table), view = table?.views.find((v) => v.id === r.view)
       return { table: r.table, view: r.view, name: r.name, gone: table && view ? await findGone(api, tables, table, view.config.filters).catch(() => []) : [] }
     }))
-    setLost(none.filter((n) => n.gone.length))
+    if (mine === turn.current) setLost(none.filter((n) => n.gone.length))
   }, [api, tables])
 
   useEffect(() => {
