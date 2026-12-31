@@ -202,5 +202,5 @@ export async function createApp(options: AppOptions) {
       app.get('/', async (_req, reply) => reply.type('text/html; charset=utf-8').header('cache-control', 'no-cache').send(page))
     }
   }
-  return { app, auth, playground, oidc, teams, registrar, idle, deliveries, watches, hooks, purgeTables, purgePractice, remindStale, tidyGone: () => databases.tidyGone() }
+  return { app, auth, playground, oidc, teams, registrar, idle, deliveries, watches, hooks, sprouts, purgeTables, purgePractice, remindStale, tidyGone: () => databases.tidyGone() }
 }

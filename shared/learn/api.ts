@@ -1,5 +1,5 @@
 import type { Practice } from './practice.ts'
-import type { Sprout, Worn } from './sprout.ts'
+import type { Month, Reason, Sprout, ThanksPage, Worn } from './sprout.ts'
 import type { Again, Samples } from './templates.ts'
 import type { Clock, PlaygroundPlan } from '../types.ts'
 
@@ -15,6 +15,9 @@ export interface LearnApi {
   'GET /sprout': { gives: Sprout }
   'POST /sprout/skins': { sends: { skin: string }; gives: Sprout }
   'PUT /sprout/worn': { sends: Worn; gives: Sprout }
+  'GET /sprout/thanks': { gives: ThanksPage }
+  'POST /sprout/thanks': { sends: { to: string; why: Reason }; gives: Sprout }
+  /** 最近六個月，舊的在前面。 */ 'GET /sprout/months': { gives: Month[] }
   'PUT /sprout/off': { sends: { off: boolean }; gives: Sprout }
   'POST /databases/:db/again': { sends: { table: string; changed: number; clock: Clock; draft?: boolean }; gives: Again & { table: string } }
   'POST /databases/:db/again/undo': { sends: Again }

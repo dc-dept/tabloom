@@ -742,6 +742,19 @@ export async function ensureSettings(db: Db) {
       keys text[] not null,
       primary key (user_id, day, kind)
     );
+    -- 陽光的帳目：花掉的（負的）、同事送的謝謝，以及只算一次、sunshine 沒有日期的收入。餘額仍以 sprouts.spent 與 sunshine 為準，這裡用來看哪一天因為什麼。
+    create table if not exists tabloom.sunshine_ledger (
+      id bigint generated always as identity primary key,
+      user_id bigint not null references tabloom.users on delete cascade,
+      day date not null,
+      kind text not null,
+      n int not null,
+      -- 謝謝誰、誰謝的；what 是造型的代號或原因的代號。
+      other_id bigint references tabloom.users on delete set null,
+      what text
+    );
+    create index if not exists sunshine_ledger_user on tabloom.sunshine_ledger (user_id, day);
+    create unique index if not exists sunshine_ledger_once on tabloom.sunshine_ledger (user_id, what) where kind in ('idea', 'team');
     -- 每個人自己訂閱的表或某一筆（row_id 是 null 就是整張表）。只存訂了什麼，改了什麼用本人的權限從 history 現讀，見 watches.ts。
     -- seen_at、mailed_at 之後的才算新的；sent_at 是上次寄信的時間；gone 和 comments 一樣，是那一筆刪除的時間。
     create table if not exists tabloom.watches (
