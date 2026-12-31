@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import type { Browser, Page } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { emptyConfig, type WideConfig } from '../shared/types.ts'
@@ -106,7 +106,30 @@ test('手機：點一格，在下面一次填好每一段，再到下一格', { 
     await panel.getByRole('heading', { name: '待機功耗・3.6 V' }).waitFor()
     await panel.getByText('完成').click()
     await panel.waitFor({ state: 'detached' })
+    // 設定的框在手機上也放得下。
+    await page.getByText('怎麼排').click()
+    await page.getByText('調整').click()
+    await page.locator('dialog').getByText('先看一眼').waitFor()
+    expect(await page.locator('dialog .set-parts').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await shot(page, '手機設定')
     await expect.poll(async () => (await power('待機功耗'))[1]).toBe('3.3 V:43.5,48,62')
+  } finally { await page.context().close() }
+})
+
+test('下載時一段一欄，才能繼續算；印出來和畫面一樣寫在同一格', { timeout: 40_000 }, async () => {
+  const page = await open('功耗測試')
+  try {
+    const [file] = await Promise.all([page.waitForEvent('download'), page.getByText('下載這張寬表').click()])
+    const text = readFileSync(await file.path(), 'latin1')
+    expect(file.suggestedFilename()).toContain('功耗測試 - 寬表')
+    expect(text.length).toBeGreaterThan(1000)
+    await page.getByText('提醒、下載').click()
+    await page.getByText('列印', { exact: true }).click()
+    if (await page.getByText('印出來').count()) await page.getByText('印出來').click()
+    await page.locator('html[data-print]').waitFor({ state: 'attached' })
+    const paper = page.locator('.wide-still td[data-joined]').first()
+    expect((await paper.textContent())!.replaceAll(/\s+/g, ' ')).toBe('3.1 / 3.4 / 3.9 mW')
+    await page.emulateMedia({ media: 'print' }); await shot(page, '印出來')
   } finally { await page.context().close() }
 })
 
