@@ -1417,7 +1417,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
 
   type StageRequest = { Params: TableParams; Body: { draft: boolean; guests?: string[]; /** 一起變成正式的。 */ also?: string[]; /** 看過會影響誰，仍然要改回草稿。 */ agreed?: boolean } }
   /** 改回草稿會影響到的事。owner 是管理資料庫的人，只有他知道每個人看得到什麼。 */
-  const stageOf = async (db: string, target: Db, cat: Catalog, name: string, me: string): Promise<TableStage> => {
+  const stageOf = async (db: string, target: Db, cat: Catalog, name: string, me: string, /** 要給他看的那個人自己的。 */ mine: Catalog): Promise<TableStage> => {
     const table = checkStage(cat, name), owner = await databases.owner(db), whole = me === owner
     const draft = (await cat.meta.drafts()).find((d) => d.name === name), saved = await cat.meta.savedLimits(name), roles = await cat.meta.roles()
     const { rows: people } = await pool.query<{ user: string; email: string; username: string | null; share: string | null; own: boolean }>(
@@ -1429,7 +1429,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
       return { user, name: title, group, sees: draft ? draft.open.includes(user) && later !== 'none' : later !== 'none', ...(whole && { will: later }) }
     }
     const groups = roles.filter((r) => r.user.startsWith(GROUP)), apps = await databases.appsOf(target, cat, name)
-    const views = (await cat.meta.views(name)).filter((v) => v.kind !== 'base').map((v) => ({ ...v, name: seenName(cat.tables, table, v) }))
+    const views = (await cat.meta.views(name)).filter((v) => v.kind !== 'base').map((v) => ({ ...v, name: seenName(mine, mine.table(name), v) }))
     const { rows: [n] } = await pool.query<{ n: number }>(`select count(distinct user_id)::int as n from tabloom.history where database_id = $1 and table_oid = $2 and user_id <> $3 and at > now() - interval '30 days'`, [db, await tableOid(target, cat, table), me])
     return {
       draft: draft ? { by: draft.by, at: draft.at, guests: draft.guests } : null, owner: (await pool.query<{ email: string }>('select email from tabloom.users where id = $1', [owner])).rows[0]!.email,
@@ -1445,7 +1445,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     own(req, cat)
     const manager = await databases.asManager(db, req.me!.id)
     const all = manager && await Catalog.load(manager.pool, manager.schema, metaOf(pool, db, manager.user))
-    const stage = await stageOf(db, manager?.pool ?? target, all ?? cat, table, req.me!.id), sees = new Set(cat.tables.map((t) => t.name))
+    const stage = await stageOf(db, manager?.pool ?? target, all ?? cat, table, req.me!.id, cat), sees = new Set(cat.tables.map((t) => t.name))
     const mine = (names: string[]) => names.filter((n) => sees.has(n))
     return { cat, stage: { ...stage, linked: mine(stage.linked).filter((n) => cat.table(n).can.alter), from: mine(stage.from) } }
   }
@@ -3479,7 +3479,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     const table = cat.tables.find((t) => t.name === view?.table_name)
     if (!table) throw new UserError('這個畫面已經被刪除。', 404)
     if (!view!.mine) checkArrange(table)
-    return { meta: cat.meta, cat, table, saved: view!.config, mine: view!.mine, called: view!.name, /** 他看到的名稱。 */ known: seenName(cat.tables, table, view!) }
+    return { meta: cat.meta, cat, table, saved: view!.config, mine: view!.mine, called: view!.name, /** 他看到的名稱。 */ known: seenName(cat, table, view!) }
   }
 
   type ViewParams = DatabaseParams & { id: string }
@@ -3507,7 +3507,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
         view.config.anyone = [...view.config.anyone.filter((a) => asked.some((f) => f.name === a.name) && !added.some((f) => f.name === a.name)), ...agree(added, leaks)]
         await meta.setAnyone(req.params.id, view.config.anyone, true)
       }
-      return view && { ...view, ...(mine && req.body.mine !== false && { mine }), name: seenName(cat.tables, table, { ...view, mine }), config: seenOnly(table, view.config, cat.tables) }
+      return view && { ...view, ...(mine && req.body.mine !== false && { mine }), name: seenName(cat, table, { ...view, mine }), config: seenOnly(table, view.config, cat.tables) }
     })
 
   app.delete<{ Params: ViewParams }>('/api/databases/:db/views/:id', { schema: { params: viewParams } }, async (req) => {
