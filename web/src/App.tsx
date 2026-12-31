@@ -85,7 +85,7 @@ import { NewVersion } from './platform/NewVersion.tsx'
 import { versionText } from './platform/version.ts'
 import { Nudge } from './learn/Nudge.tsx'
 import { setWelcomed, Welcome, welcomed } from './learn/Welcome.tsx'
-import { BarIcon, barIconOf, BrandMark, Dialog, MenuGroup, MenuItem, Popover, SideMenu } from './ui/ui.tsx'
+import { NewsDot, Waiting, BarIcon, barIconOf, BrandMark, Dialog, MenuGroup, MenuItem, Popover, SideMenu } from './ui/ui.tsx'
 import { SideGrip, SideToggle } from './ui/SideGrip.tsx'
 
 // 票只能用一次，所以在畫面開始前就取出並登入。
@@ -524,7 +524,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
           {ending && <p className="hint side-until">{ending}</p>}
           <div className="side-scroll">
             {homely && <button className="find-button" aria-current={homing ? 'page' : undefined} title="要你做的、常用的表和常問的問題" onClick={startHome}><BarIcon kind="home" />首頁</button>}
-            {(busy || doing) && <button className="find-button" data-guide="todo" aria-current={doing ? 'page' : undefined} title="通知、到期、漏填和可能打錯的，所有表格一次看完" onClick={startTodo}><BarIcon kind="todo" />要處理的{week !== null && !doing && <span className="week-new" title={week}>上週整理好了</span>}<ReportCount key={id} duties={duties} /></button>}
+            {(busy || doing) && <button className="find-button" data-guide="todo" aria-current={doing ? 'page' : undefined} title="通知、到期、漏填和可能打錯的，所有表格一次看完" onClick={startTodo}><BarIcon kind="todo" />要處理的{week !== null && !doing && <NewsDot says="上週整理好了" />}<ReportCount key={id} duties={duties} /></button>}
             {!!current?.tables.length && <button className="find-button" data-guide="find" aria-current={finding ? 'page' : undefined} title="在你看得到的每一張表裡找（Ctrl+K）" onClick={() => startFind()}><BarIcon kind="find" />找所有表格</button>}
             {!EXPERT && !!current?.tables.length && <button className="find-button" aria-current={asking ? 'page' : undefined} onClick={startAsk}><BarIcon kind="ask" />問問看</button>}
             {!!current?.tables.length && <SidePins key={id} db={id!} tables={current.tables} onGo={() => setListOpen(false)} />}
@@ -538,19 +538,19 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
           <SideGrip />
           <div className="side-foot">
             {!phone && <NewVersion />}
-            {ready && database?.owner && <button className="find-button" onClick={() => { setInviting(undefined); setModal('members') }}><BarIcon kind="invite" />邀請同事、設定權限{database.asking > 0 && <span className="count" title={`${database.asking} 個人申請使用`}>{database.asking}</span>}</button>}
-            <SideMenu name={me.email} label={`你的帳號與設定（${me.email}）`} use="account" face={me.email}>
+            {ready && database?.owner && <button className="find-button" onClick={() => { setInviting(undefined); setModal('members') }}><BarIcon kind="invite" />邀請同事、設定權限<Waiting n={database.asking} says="個人申請使用" /></button>}
+            <SideMenu name={me.email} label={`你的帳號與設定（${me.email}）${replies > 0 ? '，你的意見有新回覆' : voices?.waiting ? `，${voices.waiting} 則意見還沒回覆` : ''}`} use="account" face={me.email} mark={replies > 0 ? <NewsDot says="你的意見有新回覆" /> : me.admin && <Waiting n={voices?.waiting ?? 0} says="則意見還沒回覆" />}>
               {ready && !!current?.tables.length && <MenuItem text={aiUsed && !SAME_ACCESS ? '我的 AI 做了什麼' : '讓我的 AI 幫忙'} hint={SAME_ACCESS ? AI_SAME : aiUsed ? undefined : '讓你的 AI 助理查資料、修改或建表'} onClick={() => setModal('myKeys')} />}
               <MenuItem text="我的絨絨獸" hint="整理資料會得到陽光，可以換造型" onClick={() => setModal('sprout')} />
               {ready && !!current?.tables.length && <MenuItem text="我的訂閱" hint="哪些表或哪一筆改了要通知你、要不要寄信" onClick={() => setModal('watches')} />}
               <MenuItem text="顯示方式" hint="深色、字的大小、每一列多高" onClick={() => setModal('display')} />
-              <MenuItem text="給意見" hint={replies ? `有 ${replies} 則新回覆` : '哪裡不好用，或想要新功能'} onClick={() => setModal('feedback')} />
+              <MenuItem text="給意見" hint={replies ? `有 ${replies} 則新回覆` : '哪裡不好用，或想要新功能'} mark={replies > 0 && <NewsDot says="有新回覆" />} onClick={() => setModal('feedback')} />
               {me.admin && <>
                 <MenuGroup text="系統管理" />
                 <MenuItem text="平台總覽" hint="每個資料庫由誰負責、有沒有問題" onClick={startPlatform} />
                 <MenuItem text="使用者" onClick={() => setModal('users')} />
                 <MenuItem text="群組" hint="把同部門的人放在一起，一次分享給整組" onClick={() => setModal('groups')} />
-                <MenuItem text="大家的意見" hint={voices?.waiting ? `${voices.waiting} 則還沒回覆` : undefined} onClick={() => setModal('inbox')} />
+                <MenuItem text="大家的意見" hint={voices?.waiting ? `${voices.waiting} 則還沒回覆` : undefined} mark={<Waiting n={voices?.waiting ?? 0} says="則還沒回覆" />} onClick={() => setModal('inbox')} />
                 <MenuItem text="部門調整" hint="貼上名單、合併拆分，看誰的權限變了" onClick={() => setModal('org')} />
                 <MenuItem text="使用狀況" onClick={() => setModal('usage')} />
                 <MenuItem text="公司風格" onClick={() => setModal('brand')} />
@@ -635,7 +635,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
           </Boundary>
         </main>
         {(!!databases?.length || (me.admin && databases)) && <nav className="bottombar" aria-label="主要的地方">
-          {homely && <button aria-current={homing && !listOpen ? 'page' : undefined} onClick={startHome}><BarIcon kind="home" />首頁</button>}
+          {homely && <button aria-current={homing && !listOpen ? 'page' : undefined} onClick={startHome}><BarIcon kind="home" />首頁{!homing && !listOpen && <ReportCount duties={duties} />}</button>}
           {nearby.map((t) => <button key={t.name} aria-current={t === table && !together && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !overall && !listOpen ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }}><BarIcon kind={barIconOf(t.name)} /><span className="ellipsis">{t.name}</span></button>)}
           <button aria-current={listOpen ? 'page' : undefined} onClick={() => { setListOpen(!listOpen); /* 每次都從最上面開始，說明寫的位置才對得上。 */ requestAnimationFrame(() => document.querySelectorAll('.sidebar, .side-scroll').forEach((e) => e.scrollTo(0, 0))) }}><BarIcon kind="list" />{databases?.length ? '所有表格' : '選單'}</button>
         </nav>}

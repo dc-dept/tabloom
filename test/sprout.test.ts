@@ -1,12 +1,13 @@
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest'
 import type { DatabaseContents } from '../shared/types.ts'
-import { GAINS, has, isGlory, QUESTS, SETS, SKINS, STAGES, stageOf, TRIED, type Sprout } from '../shared/learn/sprout.ts'
+import { GAINS, has, isGlory, QUESTS, SETS, SKINS, STAGES, stageOf, TRIED, VISIT, visited, worth, type Sprout } from '../shared/learn/sprout.ts'
 import { TASKS } from '../shared/platform/usage.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/access/roles.ts'
 import { byHand } from '../server/learn/sprout.ts'
-import { BODIES, DRAWN } from '../web/src/learn/SproutArt.tsx'
+import { BODIES } from '../web/src/learn/beast.ts'
+import { DRAWN } from '../web/src/learn/SproutArt.tsx'
 
 const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'
 const pool = createPool({ connectionString: TEST_URL })
@@ -26,7 +27,7 @@ const wait = (ms = 3000 + (n++ % 5) * 1700) => vi.setSystemTime(Date.now() + ms)
 const add = async (who: string, name: string) => { wait(); return (await ok('POST', at('/rows'), who, { values: { 品名: name } })).id as string }
 const edit = (who: string, id: string, name: string) => ok('POST', at('/changes'), who, { update: [{ id, values: { 品名: name } }] })
 const open = (who: string) => { wait(); return ok('PUT', at('/last'), who, { view: null }) }
-const give = (email: string, n: number) => pool.query(`insert into tabloom.sunshine select id, '2020-01-01', 'care', $2, '{}' from tabloom.users where email = $1`, [email, n / GAINS.care.each])
+const give = (email: string, n: number) => pool.query(`insert into tabloom.sunshine select id, '2020-01-01', 'tour', $2, '{}' from tabloom.users where email = $1`, [email, n / GAINS.tour.each])
 
 beforeAll(async () => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-30T02:00:00Z') })
@@ -60,7 +61,7 @@ test('每個造型都有圖，任務都有獎品，功能的代號都認得', ()
     expect([has({ owned, feats }, prize[0]!), has({ owned: owned.slice(1), feats }, prize[0]!)]).toEqual([true, false])
   }
   expect(TRIED.filter((t) => !(t in TASKS) && !['confirm', 'search'].includes(t))).toEqual([])
-  expect(BODIES).toHaveLength(STAGES.length)
+  expect(BODIES).toBe(STAGES.length)
   expect([0, 39, 40, 5000].map(stageOf)).toEqual([0, 0, 1, STAGES.length - 1])
 })
 
@@ -77,25 +78,25 @@ test('整理資料：同一筆一天算一次，有上限；隔天再算', async
   const id = await add(amy, '相機')
   wait(); await edit(amy, id, '相機 A')
   wait(); await edit(amy, id, '相機 B')
-  expect((await sprout(amy)).today).toBe(2)
+  expect((await sprout(amy)).today).toBe(VISIT.first + 2)
   // 存一樣的內容不算修改。
   const { id: other } = await ok('POST', at('/rows'), owner, { values: { 品名: '鏡頭' } })
   wait(); await edit(amy, other, '鏡頭')
-  expect((await sprout(amy)).today).toBe(2)
+  expect((await sprout(amy)).today).toBe(VISIT.first + 2)
   for (let i = 0; i < GAINS.care.most + 5; i++) await add(amy, `第 ${i} 台`)
-  expect((await sprout(amy)).today).toBe(GAINS.care.each * GAINS.care.most)
+  expect((await sprout(amy)).today).toBe(VISIT.first + GAINS.care.each * GAINS.care.most)
   vi.setSystemTime(Date.now() + 86_400_000)
   await edit(amy, id, '相機 C')
-  expect(await sprout(amy)).toMatchObject({ today: 2, total: 22, left: 22, feats: { days: 2 } })
+  expect(await sprout(amy)).toMatchObject({ today: VISIT.first + 2, total: 42, left: 42, visits: 2, feats: { days: 2 } })
 })
 
 test('程式一直送、同時送很多個、用 AI 的金鑰改，都不會變多', async () => {
   for (let i = 0; i < 20; i++) { vi.setSystemTime(Date.now() + 100); await ok('POST', at('/rows'), amy, { values: { 品名: `快 ${i}` } }) }
-  expect((await sprout(amy)).today).toBe(2)
+  expect((await sprout(amy)).today).toBe(VISIT.first + 2)
   // 照固定間隔送：前幾次看不出來，之後就不算了。
   vi.setSystemTime(Date.now() + 100_000)
   for (let i = 0; i < 20; i++) { vi.setSystemTime(Date.now() + 60_000); await ok('POST', at('/rows'), amy, { values: { 品名: `慢 ${i}` } }) }
-  expect((await sprout(amy)).today).toBeLessThan(GAINS.care.each * GAINS.care.most)
+  expect((await sprout(amy)).today).toBeLessThan(VISIT.first + GAINS.care.each * GAINS.care.most)
 
   vi.setSystemTime(Date.now() + 86_400_000)
   const key = await ok('POST', `/api/databases/${db}/my-keys`, amy, { name: '助理', tables: ['設備'], write: true, create: false, days: 30 })
@@ -117,8 +118,24 @@ test('有人看：每位同事一天算一次，自己看自己的不算', async
   await open(amy)
   expect((await sprout(amy)).total).toBe(start + GAINS.look.each)
   await open(ben); await open(ben)
-  expect(await sprout(ben)).toMatchObject({ total: GAINS.look.each, feats: { best: 0 } })
+  expect(await sprout(ben)).toMatchObject({ total: VISIT.first + GAINS.look.each, seen: null, feats: { best: 0 } })
   expect(await sprout(amy)).toMatchObject({ total: start + GAINS.look.each + GAINS.used.each, feats: { best: 1 } })
+})
+
+test('有來的日子：一天的第一件事與每滿 5 天，不必連續；有人看不算他有來', async () => {
+  expect([0, 1, 4, 5, 9, 10].map(visited)).toEqual([0, 10, 40, 70, 110, 140])
+  expect([1, 10, 11, 30].map((k) => worth('used', k))).toEqual([3, 30, 31, 50])
+  const day = (d: string, kind: string, n: number) => pool.query(`insert into tabloom.sunshine select id, $1, $2, $3, '{}' from tabloom.users where email = 'amy@example.com'`, [d, kind, n])
+  for (const d of ['2026-01-05', '2026-01-06', '2026-01-20', '2026-02-03']) await day(d, 'look', 1)
+  await day('2026-02-04', 'used', 12)
+  expect(await sprout(amy)).toMatchObject({ visits: 4, total: 4 + visited(4) + 32, today: 0, seen: 10 })
+  await open(amy)
+  expect(await sprout(amy)).toMatchObject({ visits: 5, today: GAINS.look.each + VISIT.first + VISIT.more, seen: 10 })
+  // 人少的時候不說幾位，沒有人看就不提。
+  await pool.query(`update tabloom.sunshine set n = 3 where kind = 'used'`)
+  expect((await sprout(amy)).seen).toBe(0)
+  await pool.query(`delete from tabloom.sunshine where kind = 'used'`)
+  expect((await sprout(amy)).seen).toBe(null)
 })
 
 test('分享：加進來的同事真的打開才算，每位只算一次；隔天再開、開更大的權限都不會變多', async () => {
@@ -126,7 +143,8 @@ test('分享：加進來的同事真的打開才算，每位只算一次；隔�
   await open(owner)
   expect((await sprout(owner)).feats.shares).toBe(0)
   await open(ben)
-  expect((await sprout(owner)).feats.shares).toBe(1)
+  // 開始用的那天只算分享，不再算有人看。
+  expect(await sprout(owner)).toMatchObject({ feats: { shares: 1, best: 0 } })
   await ok('PATCH', `/api/databases/${db}/members/${(await ok('GET', '/api/me', ben)).me.id}`, owner, { access: 'edit' })
   vi.setSystemTime(Date.now() + 86_400_000)
   await open(ben)
@@ -185,7 +203,7 @@ test('收起來之後不記錄，再打開時原本的還在', async () => {
   expect(await sprout(amy)).toMatchObject({ off: true, total: 40 })
   await ok('PUT', '/api/sprout/off', amy, { off: false })
   await add(amy, '插座')
-  expect((await sprout(amy)).total).toBe(42)
+  expect((await sprout(amy)).total).toBe(40 + VISIT.first + GAINS.care.each)
 })
 
 test('看得到表格的內容裡不會多出東西，紀錄裡也看不出是哪一筆', async () => {
