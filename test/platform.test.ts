@@ -172,6 +172,12 @@ test('平台的 AI 只能用本人勾選過的表格與動作', async () => {
   expect(seen.isError).toBeUndefined()
   expect(seen.structuredContent.tables.map((t: { name: string }) => t.name)).toEqual(['open'])
   expect((await ask('amy', 'query_table', { table: 'open' })).structuredContent.rows[0].link).toMatch(HOME)
+  // 平台會替工具補占位的參數；沒有內容的不理會，有內容的要說是哪一個，不能當成沒看到。
+  const filler = { extra_unreliable_p1: '{}' }
+  expect((await ask('amy', 'list_tables', filler)).structuredContent.tables.map((t: { name: string }) => t.name)).toEqual(['open'])
+  expect((await ask('amy', 'list_tables', { question: '有哪些表格' })).isError).toBeUndefined()
+  expect((await ask('amy', 'query_table', { table: 'open', ...filler })).structuredContent.rows).toHaveLength(1)
+  expect((await ask('amy', 'query_table', { table: 'open', onlyMine: true })).structuredContent.userMessage).toContain('不能寫「onlyMine」')
   expect((await ask('amy', 'query_table', { table: 'closed' })).isError).toBe(true)
   expect((await ask('amy', 'add_rows', { table: 'open', rows: [{ values: { id: 2, name: '不行' } }] })).structuredContent.code).toBe('apps.tabloom.NOT_ALLOWED')
   // 同樣的規則也用在 HTTP。
