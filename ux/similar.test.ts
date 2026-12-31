@@ -136,6 +136,7 @@ test('範本：每一張表都看，建立過一次之後還是會提醒；看�
 test('設定完全不給看時，先說清楚對方建類似的表會知道有這張', { timeout: 60_000 }, async () => {
   const page = await world.open(browser); page.setDefaultTimeout(8000)
   await page.getByRole('button', { name: /邀請同事、設定權限/ }).click()
+  await page.getByRole('button', { name: /^已經在用的人/ }).click()
   await page.getByRole('button', { name: /看得到|限制|哪些資料/ }).first().click()
   await page.getByLabel('哪一張表').selectOption('薪資調整')
   await page.getByLabel('完全不給看這張表').check()

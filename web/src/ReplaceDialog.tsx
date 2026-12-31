@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { emptyConfig, type CellValue, type ChartKey, type Field, type Row, type Table } from '../../shared/types.ts'
+import { CODE_NAME } from '../../shared/csv.ts'
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
 import { groupText } from './format.ts'
@@ -16,7 +17,7 @@ const MANY = 10
 export function ReplaceDialog({ table, field: first, dropped, onClose, onSave }: { table: Table; /** 沒有指定時自己選。 */ field?: Field; /** 剛從選項裡拿掉、但還有資料在用的內容。 */ dropped?: string[]; onClose: () => void; onSave: (field: Field, rows: Row[], value: CellValue, text: string, /** 順便拿掉的選項。 */ unused: string[]) => Promise<void> }) {
   const api = useApi()
   const fields = table.fields.filter(canReplace)
-  const [name, setName] = useState((first ?? fields.find((f) => WHO.test(f.name)) ?? fields.find((f) => f.name !== table.labelField) ?? fields[0]!).name)
+  const [name, setName] = useState((first ?? fields.find((f) => WHO.test(f.name)) ?? fields.find((f) => f.kind === 'select') ?? fields.find((f) => f.name !== table.labelField && !CODE_NAME.test(f.name) && !/編號|代號|工號/.test(f.name)) ?? fields.find((f) => f.name !== table.labelField) ?? fields[0]!).name)
   // 拿掉選項後表格會重新讀取，要用最新的那一份。
   const field = fields.find((f) => f.name === name) ?? fields[0]!
   const [found, setFound] = useState<{ keys: (ChartKey & { count: number })[]; more: boolean } | null>(null)

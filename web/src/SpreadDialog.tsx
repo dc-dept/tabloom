@@ -22,11 +22,13 @@ export function SpreadDialog({ table, start, field, onClose, onDone }: {
   const [found, setFound] = useState<SpreadSuggestion | null>(start ?? null)
   const [failed, setFailed] = useState('')
   const picked = JSON.stringify(names)
+  /** found 是照哪幾欄認的；剛多勾一欄時還是上一次的，不能拿來存。 */
+  const [foundFor, setFoundFor] = useState(start && picked)
   useEffect(() => {
-    if (start && picked === JSON.stringify(start.columns.map((c) => c.field))) { setFound(start); setFailed(''); return }
+    if (start && picked === JSON.stringify(start.columns.map((c) => c.field))) { setFound(start); setFoundFor(picked); setFailed(''); return }
     if (names.length < 2) { setFound(null); setFailed(''); return }
     let current = true
-    api.suggestSpread(table.name, names).then((s) => { if (current) { setFound(s); setFailed('') } }, (e: Error) => { if (current) { setFound(null); setFailed(e.message) } })
+    api.suggestSpread(table.name, names).then((s) => { if (current) { setFound(s); setFoundFor(picked); setFailed('') } }, (e: Error) => { if (current) { setFound(null); setFailed(e.message) } })
     return () => { current = false }
   }, [api, table.name, picked, start])
 
@@ -53,10 +55,18 @@ export function SpreadDialog({ table, start, field, onClose, onDone }: {
     api.previewSpread(table.name, JSON.parse(key), abort.signal).then((preview) => setResult({ key, preview }), (e: Error) => { if (!abort.signal.aborted) setResult({ key, error: e.message }) })
     return () => abort.abort()
   }, [api, table.name, key])
-  const ready = result?.key === key ? result?.preview : undefined
+  const ready = result?.key === key && foundFor === picked ? result?.preview : undefined
   const shown = spread ? ready ?? result?.preview : undefined
 
   const { error, busy, run } = useAction(async () => { await onDone((await api.spread(table.name, { ...spread!, name })).name) }, onClose)
+
+  // 勾完馬上按，預覽還沒算好：記得他按過，算好就接著做，不用再按一次。又改了什麼就不算。
+  const [wanted, setWanted] = useState(false), wrong = !!failed || (result?.key === key && !!result?.error)
+  useEffect(() => {
+    if (!wanted || (!ready && !wrong)) return
+    setWanted(false)
+    if (ready) run()
+  })
 
   const first = table.fields.find((f) => f.name === names[0])
   const choices = table.fields.filter((f) => canSpread(f) && (!first || f.kind === first.kind || names.includes(f.name) || periodOf(f.name)))
@@ -72,7 +82,7 @@ export function SpreadDialog({ table, start, field, onClose, onDone }: {
 
   return (
     <Dialog wide title={start ? `讓「${some(start.columns.map((c) => c.field))}」也能篩選、合計、畫圖` : '把好幾欄改成一格存一筆'} onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); if (ready) run() }}>
+      <form onChange={() => setWanted(false)} onSubmit={(e) => { e.preventDefault(); if (ready) run(); else setWanted(true) }}>
         <p><strong>填的方式完全不變：</strong>「{table.name}」還是這幾欄，大家照舊填。</p>
         {!start && pick}
         {spread && shown && <SpreadPicture table={table} spread={spread} unit={found!.unit} name={name} preview={shown} />}
@@ -102,7 +112,7 @@ export function SpreadDialog({ table, start, field, onClose, onDone }: {
         {(error || failed || (result?.key === key && result?.error)) && <p className="error" role="alert">{error || failed || result?.error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
-          <button className="primary" disabled={busy || !ready || !name.trim()}>就這樣改</button>
+          <button className="primary" disabled={busy || wanted || wrong || !shown || names.length < 2 || !name.trim()}>就這樣改</button>
         </div>
       </form>
     </Dialog>

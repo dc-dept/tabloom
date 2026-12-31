@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { familyOf } from '../../shared/family.ts'
+import { bareName } from '../../shared/templates.ts'
 import { type CellValue, type Change, type FamilyList, type FamilyRows, type Field, type Row, type Table } from '../../shared/types.ts'
 import { PROPOSED, useApi, type ProposedDetail } from './api.ts'
 import { EditCell } from './EditRows.tsx'
@@ -141,17 +142,17 @@ export function Together({ db, tables, tops, top, chosen, manager }: { db: strin
           </table></div>
         ))}
         {part.total > part.rows.length && <Hint>只列最近的 {part.rows.length} 筆，其他的請打開整張表。</Hint>}
-        {table.can.insert ? <button className="link" onClick={() => setAdding(table)}>＋ 新增{table.name}</button> : !part.total && <Hint>還沒有資料。</Hint>}
+        {table.can.insert ? <button className="link" onClick={() => setAdding(table)}>＋ 新增{bareName(table.name)}</button> : !part.total && <Hint>還沒有資料。</Hint>}
       </section>
     )
   }
 
   const picker = (
     <nav className="family-list" aria-label={`挑一筆${top.name}`}>
-      {tops.length > 1 ? <select aria-label="從哪張表開始" value={top.name} onChange={(e) => { setSearch(''); location.hash = togetherHref(db, e.target.value) }}>{tops.map((t) => <option key={t.name}>{t.name}</option>)}</select> : <h2>{top.name}</h2>}
-      <input type="search" aria-label="找" placeholder={`找${[top, ...parts.map((p) => p.table)].slice(0, 2).map((t) => t.name).join('或')}`} value={search} onChange={(e) => setSearch(e.target.value)} />
+      {tops.length > 1 ? <select aria-label="從哪張表開始" value={top.name} onChange={(e) => { setSearch(''); location.hash = togetherHref(db, e.target.value) }}>{tops.map((t) => <option key={t.name} value={t.name}>依{bareName(t.name)}看</option>)}</select> : <h2>{top.name}</h2>}
+      <input type="search" aria-label="找" placeholder={`找${[top, ...parts.map((p) => p.table)].slice(0, 2).map((t) => bareName(t.name)).join('或')}`} value={search} onChange={(e) => setSearch(e.target.value)} />
       <ul>{list?.rows.map((r) => (
-        <li key={r.id}><button aria-current={r.id === id ? 'true' : undefined} onClick={() => go(r.id)}>{r.label || `#${r.id}`}<small>{parts.slice(0, 2).map((p, i) => <span key={p.table.name}>{p.table.name} {r.counts[i]!.toLocaleString()}</span>)}</small></button></li>
+        <li key={r.id}><button aria-current={r.id === id ? 'true' : undefined} onClick={() => go(r.id)}>{r.label || `#${r.id}`}<small>{parts.slice(0, 2).map((p, i) => <span key={p.table.name}>{bareName(p.table.name)} {r.counts[i]!.toLocaleString()}</span>)}</small></button></li>
       ))}</ul>
       {list && !list.rows.length && <Hint>{search ? `沒有找到「${search}」。` : '還沒有資料。'}</Hint>}
       {list && list.total > list.rows.length && <Hint>還有 {(list.total - list.rows.length).toLocaleString()} 筆，打幾個字找。</Hint>}

@@ -2759,7 +2759,7 @@ test('請每個人確認自己的資料：只看得到自己的，能回報哪�
   expect(await ok('GET', `${at}?field=email`)).toMatchObject({ total: 2, unknown: 1 })
   await ok('PUT', at, { field: 'email', message: '請看一下' })
   expect(await ok('GET', at)).toEqual({ total: 2, unknown: 1, fixes: [],
-    waiting: [{ email: 'asked@example.com', label: '小安', member: true, left: 1 }, { email: 'not-asked@example.com', label: '小安的代理人', member: false, left: 1 }] })
+    waiting: [{ email: 'asked@example.com', rows: ['小安'], member: true, left: 1 }, { email: 'not-asked@example.com', rows: ['小安的代理人'], member: false, left: 1 }] })
   expect((await send('GET', at, undefined, an)).status).toBe(403)
 
   const [{ table: name, rows }] = await mine() as any
@@ -3085,17 +3085,6 @@ test('名稱只是像的，依內容對得上多少來選；「先不要」與�
 
   await ok('POST', url('tables', '請購單', 'fields', '窗口', 'connect'), { to: '廠商名單', acceptLoss: 9 })
   expect(await hint('窗口')).toMatchObject({ to: '廠商名單', linked: true, table: '請購單' })
-
-  await ok('PUT', url('diagram'), { 請購單: [40, 80], 廠商名單: [300, 0] })
-  await ok('PATCH', url('tables', '請購單'), { name: '採購單' })
-  expect(await ok('GET', url('diagram'))).toEqual({ 採購單: [40, 80], 廠商名單: [300, 0] })
-  expect((await send('PUT', url('diagram'), { 採購單: [-1, 0] })).status).toBe(400)
-  // 別人的不受影響。
-  const zoe = await signUp('zoe@example.com')
-  await ok('POST', url('members'), { email: 'zoe@example.com', access: 'edit' })
-  expect((await send('GET', url('diagram'), undefined, zoe)).body).toEqual({})
-  const id = (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === 'zoe@example.com').userId
-  await ok('DELETE', url('members', id))
 })
 
 test('雜亂的檔案：畫面判斷的類型與內容，PostgreSQL 都收得下', async () => {
@@ -3201,6 +3190,10 @@ test.skipIf(!existsSync(dist))('程式檔可以一直留著，網頁每次都要
   expect(await read(`/assets/${js}`)).toBe('public, max-age=31536000, immutable')
   expect(await read('/')).toContain('max-age=0')
   expect(await read('/assets/none.js') ?? '').not.toContain('immutable')
+  // 還沒登入也問得到是哪一版，和網頁上寫的一樣。
+  const { version } = (await app.inject({ url: '/api/version', headers: { host: 'localhost' } })).json()
+  expect(version).toMatchObject({ id: expect.stringMatching(/^[0-9a-f]{12}$/), at: expect.stringMatching(/^20\d\d-/) })
+  expect((await app.inject({ url: '/', headers: { host: 'localhost' } })).body).toContain(`content="${version.id} ${version.at}`)
 })
 
 test('更新前看過的內容被別人改了，就先不寫入；整筆都一樣的重複只算一次', async () => {

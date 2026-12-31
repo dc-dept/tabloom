@@ -83,7 +83,7 @@ test('草稿只有負責人與建立的人看得到，資料庫裡別的帳號�
   for (const as of ['viewer', 'ann', 'bob']) {
     expect(await names(as)).toEqual(['客戶'])
     expect((await send('POST', url('tables', '報價', 'query'), everything, as)).status).toBe(404)
-    for (const [method, path, body] of [['POST', url('find'), { text: '密報價' }], ['GET', url('tables', '客戶', 'rows', client, 'backlinks'), undefined], ['GET', url('diagram'), undefined]] as const) {
+    for (const [method, path, body] of [['POST', url('find'), { text: '密報價' }], ['GET', url('tables', '客戶', 'rows', client, 'backlinks'), undefined]] as const) {
       expect((await send(method, path, body, as)).text).not.toMatch(/報價/)
     }
   }
@@ -212,6 +212,26 @@ test('開放給大家填的表單，改回草稿就先不能填；草稿不能�
   expect((await send('GET', url('forms', id), undefined, 'bob')).status).toBe(409)
   await ok('PUT', url('tables', '客戶', 'stage'), { draft: false })
   await ok('GET', url('forms', id), undefined, 'bob')
+})
+
+test('大家的畫面，名稱照每個人看得到的表格說；刪除後也一樣', async () => {
+  await make('月結'); await make('訂單', {}, 'maker')
+  const plain = { match: 'all', filters: [], sorts: [], hidden: [] }, both = { ...plain, tiles: [{ table: '月結' }, { table: '訂單' }] }
+  const view = await ok('POST', url('tables', '訂單', 'views'), { kind: 'overview', name: '月結總覽', config: both })
+  await ok('POST', url('tables', '訂單', 'views'), { kind: 'overview', name: '每天看的', config: both })
+  await pool.query(`insert into tabloom.deliveries (view_id, database_id, every, day, hour, detail, people, zone, sent_on) values ($1, $2, 'week', 1, 9, false, '{}', 'UTC', '2099-01-01')`, [view.id, db])
+  // 整張表看不到，和看不到其中一欄一樣；其他的表都看得到全部。
+  for (const user of [ids.maker!, share]) await ok('PUT', url('members', user, 'limits', '月結'), { match: 'all', filters: [], hidden: true })
+  const called = async (as: string) => (await tables(as)).find((t) => t.name === '訂單')!.views.map((v) => v.name)
+  const check = async () => {
+    for (const as of ['maker', 'ann']) expect(await called(as), as).toEqual(['報告', '每天看的'])
+    expect(await called('owner')).toEqual(['月結總覽', '每天看的'])
+    expect([(await stage('訂單', 'maker')).stops, (await stage('訂單')).stops]).toEqual([['定時送出的「報告」'], ['定時送出的「月結總覽」']])
+  }
+  await check()
+  expect(await called('viewer')).toEqual(['月結總覽', '每天看的'])
+  await ok('DELETE', url('tables', '月結'))
+  await check()
 })
 
 test('群組裡的人離開後，那個群組的帳號不再讀得到他的草稿', async () => {

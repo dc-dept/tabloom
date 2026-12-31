@@ -4,8 +4,8 @@ import { REACH, readRoster, type OrgNews, type RegroupInput, type RegroupPreview
 import type { PeopleGroups } from '../../shared/types.ts'
 import { AccessLog } from './AccessReview.tsx'
 import { account } from './api.ts'
-import { emailsIn } from './DatabaseDialogs.tsx'
 import { useAction } from './dialogs.tsx'
+import { emailsOf, PeopleInput, useNames, type Pick } from './PeopleInput.tsx'
 import { untilText } from './Sharing.tsx'
 import { Dialog, Hint } from './ui.tsx'
 
@@ -124,6 +124,8 @@ function RosterPaste({ onDone }: { onDone: () => void }) {
         {create.length > 0 && <p>會建立：{create.map((c) => <label key={c} className="toggle"><input type="checkbox" checked disabled={look.busy} onChange={() => toggle(c, false)} />「{c}」</label>)}</p>}
         <Shifts shifts={p.shifts} />
         {p.groups.length > 0 && <section><h3>群組的成員</h3><ul>{p.groups.map((g) => <li key={g.name}>「{g.name}」{[g.join.length && `加入 ${g.join.length} 人`, g.leave.length && `離開 ${g.leave.length} 人`].filter(Boolean).join('，')}<People list={[...g.join.map((e) => `${e}（加入）`), ...g.leave.map((e) => `${e}（離開）`)]} text="看是誰" /></li>)}</ul></section>}
+        {p.stay.length > 0 && <section className="notice warn"><h3>還留在原本的部門</h3><ul>{p.stay.slice(0, 20).map((s) => <li key={s.email}><b>{s.email}</b> 仍然在{s.groups.map((g) => `「${g}」`).join('')}，那邊的權限也還在</li>)}</ul>
+          {p.stay.length > 20 && <p>還有 {p.stay.length - 20} 人也是。</p>}<p>名單沒提到的部門不會動。要讓他們離開，請把那個部門的人一起貼上，或到「群組」移除。</p></section>}
         {p.stop.length > 0 && <section><h3>名單寫著離職，會停用帳號</h3><p className="org-people">{p.stop.join('、')}</p><DutiesList duties={p.duties} /></section>}
         {p.spared.length > 0 && <p className="hint">系統管理員不會因為名單停用：{p.spared.join('、')}。</p>}
         <People list={p.missing} text={`${p.missing.length} 人不在名單上，帳號先不動`} />
@@ -148,7 +150,7 @@ function Regroup({ onDone }: { onDone: () => void }) {
   const [place, setPlace] = useState<Record<string, number>>({})
   const [shares, setShares] = useState<Record<string, { to: number[]; keep: boolean }>>({})
   const [plan, setPlan] = useState<{ input: RegroupInput; result: RegroupPreview } | null>(null)
-  const [typed, setTyped] = useState(''), [target, setTarget] = useState(1)
+  const [picks, setPicks] = useState<Pick[]>([]), [target, setTarget] = useState(1)
   const [done, setDone] = useState('')
   const load = useAction(async () => setGroups(await account.groups()), () => {})
   useEffect(() => { load.run() }, [])
@@ -174,7 +176,7 @@ function Regroup({ onDone }: { onDone: () => void }) {
   const error = load.error || begin.error || look.error || apply.error
   const label = (i: number) => (to[i]!.name.trim() ? `「${to[i]!.name.trim()}」` : `第 ${i + 1} 個新部門`)
   const setShare = (id: string, next: Partial<{ to: number[]; keep: boolean }>) => setShares({ ...shares, [id]: { ...shares[id]!, ...next } })
-  const move = emailsIn(typed), found = people.filter((p) => move.includes(p.email))
+  const known = useNames(people.map((p) => p.email)), move = emailsOf(picks), found = people.filter((p) => move.includes(p.email))
   return (
     <div className="org-regroup">
       {done && <p className="notice" role="status">{done}</p>}
@@ -196,8 +198,8 @@ function Regroup({ onDone }: { onDone: () => void }) {
           <p><button type="button" className="link" onClick={() => { setTo([...to, { name: '', claim: '' }]); setShares(Object.fromEntries(Object.entries(shares).map(([id, s]) => [id, s.to.length === to.length ? { ...s, to: [...s.to, to.length] } : s]))) }}>再多一個部門</button></p>
           <h3>每個人到哪裡</h3>
           <ul className="people">{people.map((p) => <li key={p.id}><span className="ellipsis">{p.email}</span><select aria-label={`${p.email} 到哪個部門`} value={place[p.id] ?? 0} onChange={(e) => setPlace({ ...place, [p.id]: Number(e.target.value) })}>{to.map((_, i) => <option key={i} value={i}>{label(i)}</option>)}<option value={-1}>都不去</option></select></li>)}</ul>
-          {people.length > 8 && <details><summary>一次貼上很多人</summary><label>要到<select value={target} onChange={(e) => setTarget(Number(e.target.value))}>{to.map((_, i) => <option key={i} value={i}>{label(i)}</option>)}</select></label><label>他們的 email<textarea rows={3} value={typed} onChange={(e) => setTyped(e.target.value)} /></label>
-            <button type="button" disabled={!found.length} onClick={() => { setPlace({ ...place, ...Object.fromEntries(found.map((p) => [p.id, target])) }); setTyped('') }}>移動這 {found.length} 人</button></details>}
+          {people.length > 8 && <details><summary>一次貼上很多人</summary><label>要到<select value={target} onChange={(e) => setTarget(Number(e.target.value))}>{to.map((_, i) => <option key={i} value={i}>{label(i)}</option>)}</select></label><PeopleInput label="哪些人" from={known} value={picks} onChange={setPicks} />
+            <button type="button" disabled={!found.length} onClick={() => { setPlace({ ...place, ...Object.fromEntries(found.map((p) => [p.id, target])) }); setPicks([]) }}>移動這 {found.length} 人</button></details>}
         </>}
         {start.shares.length > 0 && <>
           <h3>原本分享的資料給誰</h3>

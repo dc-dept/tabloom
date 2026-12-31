@@ -187,7 +187,7 @@ export async function walk(world: World, browser: Browser, device: boolean | 'wi
   await page.getByRole('button', { name: '＋ 新增表格' }).last().click()
   await page.getByText('匯入 Excel 或 CSV', { exact: true }).last().click()
   await page.locator('dialog input[type=file]').setInputFiles(Object.entries(purchasing()).map(([name, buffer]) => ({ name, mimeType: 'application/octet-stream', buffer })))
-  await page.locator('.book-box').first().waitFor()
+  await page.getByText('以哪一份為準？').first().waitFor()
   await look('一次搬好幾份')
   await page.getByRole('button', { name: '用「廠商通訊錄」' }).click()
   await page.locator('.book-box', { hasText: '採購明細' }).click()

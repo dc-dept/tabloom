@@ -1,11 +1,13 @@
-import type { Chapter } from '../../shared/tour.ts'
-import { Brief, Hint } from './ui.tsx'
-import { useState, type ReactNode } from 'react'
+import { hosted } from './hosted.ts'
+import { PRACTISED, type Chapter, type TourProgress } from '../../shared/tour.ts'
+import { Brief, Hint, isComposing } from './ui.tsx'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { enter } from './focus.ts'
 import { doneText } from './next.ts'
 import { useCards, usePhone } from './phone.ts'
 import { canArrange, canGate, canKeep, type Database, type Table, type ViewKind } from '../../shared/types.ts'
 
-export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTable' | 'import' | 'templates' | 'members' | 'accounts' | 'display' | 'myKeys' | 'users' | 'groups' | 'relations' | 'about' | 'platform' | 'org' | 'access'
+export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTable' | 'import' | 'templates' | 'members' | 'accounts' | 'display' | 'myKeys' | 'programs' | 'users' | 'groups' | 'relations' | 'about' | 'platform' | 'org' | 'access'
 
 interface Guide {
   title: string
@@ -17,6 +19,23 @@ interface Guide {
   /** 直接打開那個功能。 */
   open?: { action: HelpAction; label: string }
 }
+
+/** 大多和 Excel 一樣。改了 Grid.tsx 的按鍵，這裡也要改。 */
+const KEYS: [string[], string][] = [
+  [['← ↑ ↓ →'], '直接打字後按，存好並移到那一格'],
+  [['F2'], '改原本的內容，方向鍵在字裡面移'],
+  [['Tab', 'Enter'], '往右填、往下填；Enter 會回到開始的那一欄'],
+  [['Alt+↓'], '打開選項的清單'],
+  [['空白鍵'], '打開整筆資料；勾選的格子是打勾'],
+  [['Shift+空白鍵'], '勾選這一列；先按 Shift+↓ 選好幾列，就一起勾'],
+  [['Ctrl+;'], '在日期的格子填今天'],
+  [['Ctrl+D'], '選好幾格，用最上面那一列往下填滿'],
+  [['Ctrl+Enter'], '選好幾格再打字，全部填一樣的'],
+  [['Home', 'End'], '到最左、最右；加 Ctrl 到最上面、最下面'],
+  [['PageUp', 'PageDown'], '一次翻一個畫面'],
+  [['Ctrl+Z', 'Ctrl+Y'], '復原、重做'],
+  [['Ctrl+H'], '尋找與取代'],
+]
 
 const guide = (at: string) => `[data-guide~=${at}]`
 
@@ -86,7 +105,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
   // 平常不用，只是收到連結要填、要確認的人，打開說明先看到這兩則。
   const asked: (Guide | false)[] = database.owner ? [] : [
     { title: '收到連結，請我填資料', steps: ['打開連結就是表單，填好按「送出」。', editable ? '填錯了，馬上按「填錯了，收回重填」。離開以後才發現，就到那張表，按上面的「全部資料」，找到那一筆直接改。' : '送出後自己改不了，填錯了請告訴給你連結的人。日期寫上年份，送出前再看一次。'] },
-    { title: '收到連結，請我確認自己的資料', steps: ['打開連結，會列出你的那幾筆；沒有自動跳出來的話，按上面的「看我的資料」。', '都沒錯就按「都對」；有錯就按「有要改的」，寫下正確的內容再送出，維護的人確認後才會改進表裡。', `連結找不到了：首頁的「要你做的」和${list}的「提醒」，也會寫著請確認你的資料。`] },
+    { title: '收到連結，請我確認自己的資料', steps: ['打開連結，會列出你的那幾筆；沒有自動跳出來的話，按上面的「看我的資料」。', '都沒錯就按「都對」；有錯就按「有要改的」，寫下正確的內容再送出，維護的人確認後才會改進表裡。', `連結找不到了：首頁的「要你做的」和${list}的「要處理的」，也會寫著請確認你的資料。`] },
   ]
   const edit: (Guide | false)[] = !table || !editable ? [] : [
     { title: '看今天要處理什麼', also: '過期 到期 待辦', open: { action: 'todo', label: '打開「要處理的」' }, steps: [`${side}「要處理的」，所有表格漏填、同事回報、等同意的都在同一頁。`, '寫著「有同事找不到」或「有同事用 AI 查不到」的，是大家在找、但表裡沒有的資料，不會寫是誰問的。補好或不用補，都按「不用再列」。', '同事說哪一筆有錯、也填了對的內容時，按「照這樣改」就改好；不用改的按「不改」，寫下原因，他會看到。', '快到期、過期的，要先照「快到期時提醒我」設定過才會列出來。', '有和其他筆不一樣、可能打錯的，會列在下面並說明原因。直接在那裡改，或按「這是對的」，以後就不再提。', '最下面是上次來之後別人改了什麼。'] },
@@ -98,7 +117,8 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
       title: '新增或修改一筆', point: table.can.insert ? guide('add') : '.grid, .cards',
       steps: cards ? [table.can.update && '點一下那張卡片，改好後按「儲存」。', table.can.insert && '要多一筆，按右下角的「＋」。'].filter(Boolean) : [table.can.update && `點一下格子直接打字，按 Enter 就存好了，不必另外存檔。${held ? '寫著「等同意」的還沒有生效。' : ''}`, table.can.insert && '要多一筆，按上面的「＋ 新增一筆」，或在最下面空白的那一列打字。'].filter(Boolean),
     },
-    table.can.update && table.can.delete && { title: '一次改好幾筆', steps: [cards ? '先用搜尋或篩選找出來，按清單上面的「選取」，再勾選，或按「全選這幾筆」。' : '在最左邊勾選要改的那幾筆，可以先用搜尋或篩選找出來。', '按下面的「一起修改」，挑一個欄位，填上新的內容。數字可以一起調高幾成，日期可以一起往後移。'] },
+    !phone && !cards && { title: '用鍵盤填得更快', also: 'Excel 快速鍵 熱鍵 方向鍵 Ctrl', steps: KEYS.map(([keys, what]) => <>{keys.map((k) => <kbd key={k}>{k}</kbd>)} {what}</>) },
+    table.can.update && table.can.delete && { title: '一次改好幾筆', also: '勾選 全選 框選 多選', steps: [cards ? '先用搜尋或篩選找出來，長按一筆再往下滑，一路勾過去。也可以按「選取」，一筆一筆勾。' : '先用搜尋或篩選找出來，再按住最左邊往下拖，一路勾過去。也可以點第一筆，按著 Shift 點最後一筆。', '大部分都要改的話，先全選，再取消不要的幾筆。', '按下面的「一起修改」，挑一個欄位，填上新的內容。數字可以一起調高幾成，日期可以一起往後移。'] },
     {
       title: '改錯了、刪錯了', point: guide('undo'),
       steps: [`按「復原」${phone ? tucked : '，或按 Ctrl+Z'}，可以一步一步退回。`,
@@ -109,12 +129,12 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
     shared && table.can.insert && { title: '請同事自己填', also: '問卷 登記', point: [guide('share-form'), guide('views')], steps: ['按「＋ 圖表、日曆…」，選「表單」，挑好要問哪些問題。有些題目只有部分的人要填，按那一題的「依答案決定」。', `按「請同事填寫」，把連結傳給同事。${database.owner ? '在同一個地方選誰可以填：只有受邀的同事（也看得到、改得到整張表），或有帳號的人登入就能填（看不到別人填的）。' : '對方要先受邀，而且可以新增資料。'}`] },
     shared && !!table?.primaryKey && { title: '請每個人確認自己的資料', point: '[aria-label=表格選項]', steps: [`表格裡要有「人員」欄位，或名稱是 email 的欄位，才知道每一筆是誰的。${table.can.alter ? '' : '沒有的話，請管理者新增。'}還沒受邀的人打不開，要先邀請。`, '按右上角的「更多 ⋯」，選「請每個人確認自己的資料」，再把連結貼到群組。', '每個人打開連結，按「看我的資料」就看到自己那幾筆，按「都對」或寫下哪裡要改。', '在同一個地方看得到誰還沒回覆、哪些要改。都處理好再按「結束這次確認」，這次的回覆會清掉。'] },
     !!table && canKeep(table) && { title: '看有多少人在用我的資料', point: '[aria-label=表格選項]', steps: ['按右上角的「更多 ⋯」，選「大家在用你的資料」，每張表最近大概有多少人看都在這裡。', '只有大概的人數和部門，不會列出是誰。看的人不多時不寫人數。'] },
-    editable && canKeep(table) && { title: '接手別人的表', point: '[aria-label=表格選項]', steps: ['按右上角的「更多 ⋯」，選「看懂這張表」：誰在用、多久更新一次、固定要做的事、還沒處理的，都在同一頁。', `負責的人離開後，管理者會在${list}的「提醒」看到哪些表要換人；建議的是最近最常改的人，按下才會換。`] },
-    shared && { title: '讓大家知道內容是最新的', point: '[aria-label=表格選項]', steps: ['按右上角的「更多 ⋯」，選「負責人與定期確認」，挑選由誰負責、多久一次；很少改的表選「不用」。', `到期時${list}的「提醒」會請他再看一遍，沒問題就按「內容都對」。`, '表格名稱旁邊寫著誰負責、多久前更新、哪一天確認過。', '以前常常更新、突然停下來的表，會問負責的人一次；按「很少改，不用再問」就不會再問。'] },
+    editable && canKeep(table) && { title: '接手別人的表', point: '[aria-label=表格選項]', steps: ['按右上角的「更多 ⋯」，選「看懂這張表」：誰在用、多久更新一次、固定要做的事、還沒處理的，都在同一頁。', `負責的人離開後，管理者會在${list}的「要處理的」看到哪些表要換人；建議的是最近最常改的人，按下才會換。`] },
+    shared && { title: '讓大家知道內容是最新的', point: '[aria-label=表格選項]', steps: ['按右上角的「更多 ⋯」，選「負責人與定期確認」，挑選由誰負責、多久一次；很少改的表選「不用」。', `到期時${list}的「要處理的」會請他再看一遍，沒問題就按「內容都對」。`, '表格名稱旁邊寫著誰負責、多久前更新、哪一天確認過。', '以前常常更新、突然停下來的表，會問負責的人一次；按「很少改，不用再問」就不會再問。'] },
     shared && { title: '告訴大家這張表先別用', also: '告示 盤點 整理中 定案 公告', point: '[aria-label=表格選項]', steps: ['按右上角的「更多 ⋯」，選「在表上貼告示」。', '挑一種說法或自己寫，選貼到哪一天。過了那天會自動拿掉。', '打開這張表、用它做的報告，或用「問問看」查到它的人都看得到；用金鑰查資料的 AI 也會收到。'] },
-    !!table && !!doneText(table) && { title: '做完一次，排下一次', steps: [row, `按下面的「${doneText(table)}」，選隔多久，日期就會往後排。排錯了可以復原。`, `好幾筆一起排：先照「快到期時提醒我」設定好，再到${list}的「提醒」打開它，勾選後按「…排下一次」。`] },
-    shared && !!table?.primaryKey && { title: '狀態改了，自動通知或接著下一步', point: '[aria-label=表格選項]', steps: ['按右上角的「更多 ⋯」，選「自動通知、自動新增」。', `選什麼情況${state ? `，例如「${state.name}」是「${state.options!.at(-1)}」` : ''}。`, `勾選要通知誰，或要在哪張表新增一筆，每一欄填什麼會先幫你猜好。${database.owner ? '也可以通知其他系統。' : ''}`, `被通知的人在${list}的「提醒」看得到，按了就打開那一筆。`, '要改、暫停或刪除，從同一個地方打開。'] },
-    !!table?.primaryKey && { title: '別人改了資料就通知我', also: '訂閱 變更 寄信', ...((shared || editable) && { point: '[aria-label=表格選項]' }), steps: [`打開那張表，按${shared || editable ? '右上角的「更多 ⋯」，選「訂閱這張表」' : '上面的「改了通知我」'}，再按「別人改了就通知我」。`, '只關心某一筆時，打開那一筆，按上面的「這筆改了通知我」。', `有人改了，${list}的「提醒」和首頁會寫著改了幾筆、哪些欄位改了，按了就看到改了什麼。自己改的不算。`, `要改成也寄信，或不想再收到：${below}你的 email，再按「我的訂閱」。`] },
+    !!table && !!doneText(table) && { title: '做完一次，排下一次', steps: [row, `按下面的「${doneText(table)}」，選隔多久，日期就會往後排。排錯了可以復原。`, `好幾筆一起排：先照「快到期時提醒我」設定好，再到${list}的「要處理的」打開它，勾選後按「…排下一次」。`] },
+    shared && !!table?.primaryKey && { title: '狀態改了，自動通知或接著下一步', point: '[aria-label=表格選項]', steps: ['按右上角的「更多 ⋯」，選「自動通知、自動新增」。', `選什麼情況${state ? `，例如「${state.name}」是「${state.options!.at(-1)}」` : ''}。`, `勾選要通知誰，或要在哪張表新增一筆，每一欄填什麼會先幫你猜好。${database.owner ? '也可以通知其他系統。' : ''}`, `被通知的人在${list}的「要處理的」看得到，按了就打開那一筆。`, '要改、暫停或刪除，從同一個地方打開。'] },
+    !!table?.primaryKey && { title: '別人改了資料就通知我', also: '訂閱 變更 寄信', ...((shared || editable) && { point: '[aria-label=表格選項]' }), steps: [`打開那張表，按${shared || editable ? '右上角的「更多 ⋯」，選「訂閱這張表」' : '上面的「改了通知我」'}，再按「別人改了就通知我」。`, '只關心某一筆時，打開那一筆，按上面的「這筆改了通知我」。', `有人改了，${list}的「要處理的」和首頁會寫著改了幾筆、哪些欄位改了，按了就看到改了什麼。自己改的不算。`, `要改成也寄信，或不想再收到：${below}你的 email，再按「我的訂閱」。`] },
     shared && { title: '快到期時提醒我', point: guide('remind'), steps: [`按「提醒」${boxed}，挑選日期欄位和幾天前要提醒。`, `之後打開 tabloom，${list}和首頁就會寫著有幾筆快到期。`, database.owner && '不想每天打開：在那個提醒的畫面按「自動送到 Teams」，工作天就會自動送到你選的頻道。'].filter(Boolean) },
   ]
   const manage: (Guide | false)[] = [
@@ -153,22 +173,26 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
     },
     !!table?.can.alter && {
       title: '改或刪欄位前，先看會影響誰', also: '刪除欄位 通知 誰在用',
-      steps: [`${cards ? '先按「改看表格」，再' : ''}按欄位的名稱，選「刪除這一欄」。還不會刪，會先列出哪些畫面、報告和其他系統在用。`, '按「先通知他們」，寫哪一天改、以後看哪裡。用到的同事會在「提醒」看到。', '時間到了再回來刪。不改了，同一個地方可以收回通知。'],
+      steps: [`${cards ? '先按「改看表格」，再' : ''}按欄位的名稱，選「刪除這一欄」。還不會刪，會先列出哪些畫面、報告和其他系統在用。`, '按「先通知他們」，寫哪一天改、以後看哪裡。用到的同事會在「要處理的」看到。', '時間到了再回來刪。不改了，同一個地方可以收回通知。'],
     },
     !!table?.can.alter && table.can.update && !!table.primaryKey && { title: '把自由填寫的內容整理成欄位', also: 'AI 類型 標籤 統計', point: '[aria-label=表格選項]', steps: ['按右上角的「更多 ⋯」，選「把內容整理成欄位」，寫下要多出哪幾欄、各有哪些選項。', '按「複製給 AI 的話」，貼給你平常用的 AI。它看完會把結果送回來。', '回到這張表按「看結果」，對的填上，不對的不要勾。寫著「AI」的是它填的，你改過的它不會再動。'] },
     !!table?.can.alter && database.owner && !!table.primaryKey && {
       title: '重要的內容要先問過才能改', point: '[aria-label=表格選項]',
       steps: ['按右上角的「更多 ⋯」，選「修改要先經過同意」，挑哪幾欄、誰可以同意。', `同事改了會先送出，表上維持原本的內容。${side}「要處理的」，按「同意」才會換，或寫下原因退回。`],
     },
+    !!table && !!table.primaryKey && {
+      title: '填錯資料庫時，搬到對的那一個', also: '示範 正式 搬家 移到', point: '[aria-label=表格選項]',
+      steps: ['按右上角的「更多 ⋯」，選「搬到另一個資料庫」。只有一個資料庫時不會出現。', '選要搬去哪裡，按「先核對」。會先列出搬幾筆、哪些那邊已經有；連著的表會一起帶。', '按「開始搬」。原本那份留著，那邊已經有的內容不會被蓋掉。不對時按「全部退回」。', '只有幾筆填錯時，先勾那幾筆，再按下面的「搬到另一個資料庫」。'],
+    },
     !!table && {
       title: '看表格怎麼連在一起', open: { action: 'relations', label: '打開關係圖' },
-      steps: [`${phone ? '按下面的「所有表格」，再按' : '按左上角'}資料庫名稱旁的「⋯」，選「表格之間的關係」，看整張圖。點一張表，只亮出和它有關的。`,
+      steps: [`${phone ? '按下面的「所有表格」，清單上' : '左側清單上'}有線括起來的，就是連在一起的表。按「表格」旁邊的「看關係圖」，看整張圖。點一張表，只亮出和它有關的。`,
         table.can.alter && '按「＋ 連起兩張表」會多一欄可以挑的，之後不必重打。已經打好字的欄位，改用那一欄選單的「改成從另一張表挑選」，內容才會留著。',
         canCreate && table.can.alter && '同樣的內容一直重複時，按右上角的「更多 ⋯」，選「拆成另一張表」，以後只要改一次。'].filter(Boolean),
     },
     database.owner && {
       title: '讓同事一起用', open: { action: 'members', label: '邀請同事' },
-      steps: [<>{below}「邀請同事、設定權限」，輸入同事的 email，選對方可以做什麼：<ul>
+      steps: [<>{below}「邀請同事、設定權限」，打同事的姓名選出來（或貼一串名單），選對方可以做什麼：<ul>
         <li><b>可以看</b>：只查資料。大部分的人選這個就夠。</li>
         <li><b>可以改</b>：一起新增、修改和刪除資料，也能放進自己的清單，並管理自己建立的表。</li>
       </ul></>, '按「複製」把產生的連結傳給對方，tabloom 不會自己寄信。連結 3 天內有效，只能用一次。', '之後隨時能換權限，也能藏起某些表，或只給用到某一天。'],
@@ -185,11 +209,16 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
       title: '檢查誰還能用這些資料', also: '權限 調部門 離職 紀錄', open: { action: 'access', label: '打開權限檢查' },
       steps: ['有人調部門後，你另外開給他的權限會請你確認，14 天內沒有確認就先停用。', '選「留著」或「不再給」，按下面的確認。很久沒用的也會列在這裡。', '按「變動紀錄」，看得到每次權限是誰改的、什麼時候、為什麼。'],
     },
+    editable && !hosted && {
+      title: '讓我寫的程式把資料寫進來', also: 'API 金鑰 自動 上傳 RD Python 建表', open: { action: 'programs', label: '打開「讓程式寫入」' },
+      steps: ['替這支程式開一把金鑰，選它能寫哪些表、哪幾欄，複製下面的 Python 就能執行。', '程式也能自己建表。先是草稿，試好了再由程式變成正式，不必等人。',
+        '同一筆重送只會更新，不會變兩筆。寫錯時整批不寫入，會列出哪一筆、哪一欄。', '欄位改名後程式不用改。金鑰快到期、停用了，會出現在「要處理的」。'],
+    },
     {
       title: editable ? '讓我的 AI 助理查資料、幫忙改' : '讓我的 AI 助理查資料', open: { action: 'myKeys', label: '打開「讓我的 AI 幫忙」' },
       steps: [`勾選它可以${editable ? '做什麼、可以' : ''}用哪些表格，建立金鑰，再貼到 AI 助理的設定。它看得到${editable ? '、改得到' : ''}的不會超過你自己。`,
         '發現有錯，或查不到要的資料時，請它「告訴維護的人」。它不會直接改，維護的人看過才會改。',
-        editable && `一次改很多筆時，${list}的「提醒」會請你先看過，勾起來的才會寫入。每一筆會附上依據的原文，內容不對可以當場改。`,
+        editable && `一次改很多筆時，${list}的「要處理的」會請你先看過，勾起來的才會寫入。每一筆會附上依據的原文，內容不對可以當場改。`,
         editable && '請它「查一下要處理的」，它會到其他表格與備註找依據，建議寫在「要處理的」每一項下面，由你決定。',
         editable && `整批都不算時：它改過以後，你的 email 選單裡的「讓我的 AI 幫忙」會變成「我的 AI 做了什麼」，在那裡一起復原。`].filter(Boolean),
     },
@@ -214,27 +243,41 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
 }
 
 /** 放在畫面旁邊，才能一邊看說明一邊做。 */
-export function Help({ small, chapters, toured, onTour, practice, onExpand, onPoint, onOpen, onFeedback, onClose, ...who }: Omit<Parameters<typeof guides>[0], 'cards' | 'phone'> & {
+export function Help({ small, chapters, toured, tour, practised, onPractice, showing, onTour, practice, onExpand, onPoint, onOpen, onFeedback, onClose, ...who }: Omit<Parameters<typeof guides>[0], 'cards' | 'phone'> & {
   /** 手機上縮在畫面下面，只留正在看的步驟。 */
-  small: boolean; /** 導讀的章節；還沒有表格時沒有。 */ chapters: { id: Chapter; name: string; steps: unknown[] }[]; /** 走完的。 */ toured: Chapter[]; onTour: (chapter: Chapter) => void; /** 動手練習的入口。 */ practice?: ReactNode; onExpand: () => void
+  small: boolean; /** 導讀的章節；還沒有表格時沒有。 */ chapters: { id: Chapter; name: string; steps: unknown[] }[]; /** 走完的。 */ toured: Chapter[]; /** 每章看過幾次、上次停在哪裡。 */ tour: TourProgress; /** 動手練習過了哪幾關；不能練習的人沒有。 */ practised?: number[]; onPractice: () => void; /** 帶著看一件事；這個人現在看不到的沒有。 */ showing: (title: string) => (() => void) | undefined; onTour: (chapter: Chapter, n?: number) => void; /** 動手練習的入口。 */ practice?: ReactNode; onExpand: () => void
   onPoint: (selectors: string[]) => void; onOpen: (action: HelpAction) => void; onFeedback: () => void; onClose: () => void
 }) {
-  const cards = useCards(), phone = usePhone()
+  const cards = useCards(), phone = usePhone(), box = useRef<HTMLElement>(null)
+  useEffect(() => { enter(box.current, '.help-find') }, [])
   const [wanted, setWanted] = useState('')
   const words = wanted.toLowerCase().split(/\s+/).filter(Boolean)
   const has = (g: Guide) => { const text = [g.title, g.also ?? '', ...g.steps.filter((s) => typeof s === 'string')].join(' ').toLowerCase(); return words.every((w) => text.includes(w)) }
   const done = chapters.filter((c) => toured.includes(c.id)).length, upcoming = chapters.find((c) => !toured.includes(c.id)) ?? chapters[0]
+  const stopped = tour.at && chapters.find((c) => c.id === tour.at!.chapter), from = stopped ? Math.min(tour.at!.n, stopped.steps.length - 1) : 0
+  /** 看過不等於會做：對應的練習都過了才算會做。 */
+  const levels = (c: Chapter) => (practised ? PRACTISED[c] : undefined), able = (c: Chapter) => !!levels(c)?.every((no) => practised!.includes(no))
   const groups = guides({ ...who, cards, phone }).map((g) => ({ ...g, list: g.list.filter(has) })).filter((g) => g.list.length)
   // 找的字就在標題上時，先打開那一則。
   const best = words.length ? groups.flatMap((g) => g.list).find((g) => words.every((w) => `${g.title} ${g.also ?? ''}`.toLowerCase().includes(w)))?.title : undefined
   return (
-    <aside className="help" data-small={small} aria-label="怎麼用">
+    <aside className="help" ref={box} data-small={small} aria-label="怎麼用" onKeyDown={(e) => { if (e.key === 'Escape' && !isComposing(e)) onClose() }}>
       <header><h2>想做什麼？</h2><button className="link help-more" onClick={onExpand}>看其他說明</button><button className="icon" aria-label="關閉說明" onClick={onClose}>✕</button></header>
-      {!!upcoming && <button className="help-tour" data-use="tour" onClick={() => onTour(upcoming.id)}>{!done ? '帶我認識畫面' : done < chapters.length ? `接著看：${upcoming.name}` : '再帶我認識一次畫面'}<small>一步一步圈給你看，不會改到資料</small></button>}
+      {stopped ? <button className="help-tour" data-use="tour" onClick={() => onTour(stopped.id, from)}>接著看：{stopped.name}<small>從第 {from + 1} 步開始，不會改到資料</small></button>
+        : !!upcoming && <button className="help-tour" data-use="tour" onClick={() => onTour(upcoming.id)}>{!done ? '帶我認識畫面' : done < chapters.length ? `接著看：${upcoming.name}` : '從頭再帶我走一遍'}<small>一步一步圈給你看，不會改到資料</small></button>}
       {chapters.length > 1 && (
         <details className="help-chapters">
           <summary>分章節看每個功能（看完 {done} / {chapters.length}）</summary>
-          <ol>{chapters.map((c, i) => <li key={c.id}><button data-use="tour" onClick={() => onTour(c.id)}><span>{i + 1}. {c.name}</span><small className="hint">{toured.includes(c.id) ? '✓ 看完了' : `${c.steps.length} 步`}</small></button></li>)}</ol>
+          <ol>{chapters.map((c, i) => {
+            const times = tour.times[c.id] ?? (toured.includes(c.id) ? 1 : 0)
+            return (
+              <li key={c.id}>
+                <button data-use="tour" onClick={() => onTour(c.id)}><span>{i + 1}. {c.name}</span><small className="hint">{times ? `看過 ${times} 次` : `${c.steps.length} 步`}</small></button>
+                {able(c.id) ? <small className="able" title="對應的練習都過了">✓ 會做了</small> : !!times && !!levels(c.id) && <button className="link" onClick={onPractice}>練習看看</button>}
+              </li>
+            )
+          })}</ol>
+          <Hint>次數只有你自己看得到。</Hint>
         </details>
       )}
       <button className="link help-say" onClick={onFeedback}>哪裡不好用？給意見</button>
@@ -244,14 +287,18 @@ export function Help({ small, chapters, toured, onTour, practice, onExpand, onPo
       {groups.map((group) => (
         <section key={group.title}>
           <h3>{group.title}</h3>
-          {group.list.map(({ title, steps, point, open }) => (
-            <details key={title} name="guide" open={title === best || undefined}>
+          {group.list.map(({ title, steps, point, open }) => {
+            const show = showing(title)
+            return <div key={title} className="guide">
+            <details name="guide" open={title === best || undefined}>
               <summary>{title}</summary>
               <ol>{steps.map((s, j) => <li key={j}><Brief>{s}</Brief></li>)}</ol>
               {point && <button onClick={() => onPoint([point].flat())}>在畫面上指給我看</button>}
               {open && <button onClick={() => onOpen(open.action)}>{open.label}</button>}
             </details>
-          ))}
+            {show && <button className="link" data-use="show" aria-label={`帶我看「${title}」`} onClick={show}>帶我看</button>}
+            </div>
+          })}
         </section>
       ))}
     </aside>

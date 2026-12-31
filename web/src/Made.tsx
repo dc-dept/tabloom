@@ -1,23 +1,13 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
-import { canProject, MAX_MADE, MAX_MADE_OPTIONS, type MadeAnswers, type MadeCell, type MadeField, type MadeMarks, type MadeReady, type ProjectionState } from '../../shared/project.ts'
+import { canProject, MAX_MADE, MAX_MADE_OPTIONS, type MadeAnswers, type MadeCell, type MadeField, type MadeMarks, type ProjectionState } from '../../shared/project.ts'
 import type { ChangeResult, Row, Table } from '../../shared/types.ts'
-import { account, CHANGED, useApi } from './api.ts'
+import { account, useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
+import { useShared } from './shared.ts'
 import { Dialog, Hint } from './ui.tsx'
 
 /** AI 送回來、等我確認的，跨每一張我負責的表。 */
-export function useReady(): MadeReady[] {
-  const api = useApi()
-  const [all, setAll] = useState<MadeReady[]>([])
-  useEffect(() => {
-    let live = true
-    const load = () => { api.madeReady().then((r) => { if (live) setAll(r) }, () => {}) }
-    load()
-    addEventListener(CHANGED, load); addEventListener('focus', load)
-    return () => { live = false; removeEventListener(CHANGED, load); removeEventListener('focus', load) }
-  }, [api])
-  return all
-}
+export const useReady = () => useShared(useApi(), 'ready', (api) => api.madeReady())
 
 /** 填好以後說的一句話。 */
 export const acceptedText = ({ rows, skipped, unknown }: ChangeResult & { unknown: number }) => (rows.length || skipped

@@ -59,12 +59,12 @@ export function CheckedOn({ table, version, onEdit }: { table: Table; version: n
   const text = (
     <>
       {care.left === 'nobody' ? <span>負責人的帳號停用了</span> : <span>{care.left && '先由'}{care.mine ? '你' : `${short(care.who)} `}負責</span>}
-      {care.at && <span>{since(care.at)}{care.outside && '在這裡'}更新</span>}
+      {care.at && <span className={Date.now() - Date.parse(care.at) < 30 * 86_400_000 ? 'since' : undefined}>{since(care.at)}{care.outside && '在這裡'}更新</span>}
       {check && check.every !== NEVER && (!check.by ? stale && <span>還沒確認過內容</span>
         : stale ? <span>上次確認是 {when(check.at!)}，可能不是最新的</span> : <span>✓ {when(check.at!)}{check.by === care.who ? '' : ` ${short(check.by)}`} 確認過</span>)}
     </>
   )
-  const more = [care.left === 'keeper' ? `原本負責的人離開了，先由 ${care.who} 負責` : `由 ${care.who} 負責`, care.at && `最後一次修改：${day.format(new Date(care.at))}`, care.outside && '其他程式直接寫入的不算在內', check && check.every !== NEVER && `${CHECK_EVERY[check.every]}確認一次`].filter(Boolean).join('\n')
+  const more = [care.left === 'keeper' ? `原本負責的人離開了，先由 ${care.who} 負責` : `由 ${care.who} 負責`, care.at && `最後一次修改：${day.format(new Date(care.at))}`, care.made && `由 ${short(care.made.by)} 的程式「${care.made.program}」建立`, care.outside && '其他程式直接寫入的不算在內', check && check.every !== NEVER && `${CHECK_EVERY[check.every]}確認一次`].filter(Boolean).join('\n')
   return onEdit
     ? <button type="button" className="checked-on" data-stale={stale} title={`${more}\n按一下可以換人負責、改多久確認一次`} onClick={onEdit}>{text}</button>
     : <span className="checked-on" data-stale={stale} title={more}>{text}</span>
@@ -85,7 +85,7 @@ export function QuietNote({ table, quiet, me, onDone }: { table: Table; quiet: Q
 }
 
 /** 由誰負責、多久確認一次。 */
-export function CheckDialog({ table, me, onSign, onClose, onDone }: { table: Table; me: string; /** 想說「先別用」的人會先按這裡。 */ onSign: () => void; onClose: () => void; onDone: (text: string) => Promise<void> }) {
+export function CheckDialog({ table, me, onRecent, onSign, onClose, onDone }: { table: Table; me: string; /** 看到「今天更新」就按進來的人，要看的是改了什麼。 */ onRecent?: (() => void) | undefined; /** 想說「先別用」的人會先按這裡。 */ onSign: () => void; onClose: () => void; onDone: (text: string) => Promise<void> }) {
   const api = useApi()
   const { check } = table, side = useSide()
   const [every, setEvery] = useState(check?.every ?? 90)
@@ -102,6 +102,7 @@ export function CheckDialog({ table, me, onSign, onClose, onDone }: { table: Tab
     <Dialog use="check" title={`「${table.name}」由誰負責`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); save.run() }}>
         <button type="button" className="sign-way" onClick={onSign}>⚑ 先別引用？在表上貼告示</button>
+        {onRecent && <button type="button" className="sign-way" onClick={onRecent}>↺ 看最近改了什麼</button>}
         <Hint>來查的人在表名旁邊看得到要問誰、哪一天確認過。到期時請負責的人看一遍，沒問題就按一下。</Hint>
         <label>{who === me ? '多久提醒我確認一次' : `多久提醒 ${short(who)} 確認一次`}<select value={every} onChange={(e) => setEvery(Number(e.target.value))}>{Object.entries(CHECK_EVERY).map(([days, text]) => <option key={days} value={days}>{text}</option>)}<option value={NEVER}>不用，這張表很少改</option></select></label>
         <label>誰負責<select value={who} onChange={(e) => setWho(e.target.value)}>{[...new Set([me, who, ...people])].map((p) => <option key={p} value={p}>{p === me ? `我（${short(p)}）` : p}</option>)}</select></label>

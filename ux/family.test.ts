@@ -15,7 +15,7 @@ async function start(as?: 'view', phone = false, size?: { width: number; height:
   const page = await world.open(browser, { as, phone })
   page.setDefaultTimeout(6000)
   if (size) await page.setViewportSize(size)
-  await page.evaluate(() => { location.hash = `${location.hash.slice(1).split(/[/?]/)[0]}?together=${encodeURIComponent('範本-往來公司')}` })
+  await page.getByRole('button', { name: '一起改這 3 張表' }).click()
   return { page, one: async (sql: string) => (await world.pool.query(sql)).rows, stop: async () => { await page.context().close(); await world.close() } }
 }
 
@@ -28,6 +28,7 @@ test('一家公司的地址、名片的職稱、一筆紀錄在同一頁改完�
     const talks = page.getByRole('region', { name: '範本-往來紀錄' }), cards = page.getByRole('region', { name: '範本-名片' })
     await talks.getByText('寄樣品').waitFor()
     expect([await cards.locator('tbody tr').count(), await talks.locator('tbody tr').count()]).toEqual([2, 1])
+    expect(await page.getByRole('button', { name: '一起改這 3 張表' }).getAttribute('aria-current')).toBe('page')
     await shot(page, '一起改-電腦')
 
     const change = async (cell: string, value: string) => { await page.getByRole('button', { name: cell, exact: true }).click(); await page.locator('.edit-open input').fill(value); await page.keyboard.press('Enter'); await page.locator('.toast', { hasText: value }).waitFor() }
@@ -35,7 +36,7 @@ test('一家公司的地址、名片的職稱、一筆紀錄在同一頁改完�
     await change('改「王小明」的「職稱」', '業務協理')
     await talks.getByRole('button', { name: '改「寄樣品」的「已經聯絡」' }).click()
     await expect.poll(() => one('select "已經聯絡" as v from public."範本-往來紀錄" where "聊了什麼" = \'寄樣品\'')).toEqual([{ v: true }])
-    await talks.getByRole('button', { name: '＋ 新增範本-往來紀錄' }).click()
+    await talks.getByRole('button', { name: '＋ 新增往來紀錄' }).click()
     const panel = page.getByLabel('單筆資料')
     await panel.getByLabel('聊了什麼').fill('升職了，寄賀卡')
     await panel.getByLabel('對象').click()
@@ -81,6 +82,19 @@ test('手機：先挑公司，三張表各一個分頁，也改得了', { timeou
     await page.keyboard.press('Enter')
     await expect.poll(() => one('select "職稱" as a from public."範本-名片" where "姓名" = \'王小明\'')).toEqual([{ a: '協理' }])
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  } finally { await stop() }
+})
+
+test('從打開的一筆也進得去，就是那一筆', { timeout: 60_000 }, async () => {
+  const { page, stop } = await start(undefined, true)
+  try {
+    await page.getByRole('button', { name: '所有表格' }).click()
+    await page.locator('.sidebar').getByRole('button', { name: '範本-往來公司', exact: true }).click()
+    await page.getByText('日日選物').first().click()
+    await shot(page, '一起改-入口')
+    await page.getByRole('link', { name: '和「名片」「往來紀錄」一起改' }).click()
+    await page.getByRole('tab', { name: /名片/ }).click()
+    await page.getByText('陳大文').waitFor()
   } finally { await stop() }
 })
 

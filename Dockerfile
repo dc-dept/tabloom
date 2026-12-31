@@ -3,7 +3,9 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
-RUN npm run build && npm prune --omit=dev
+# 畫面上看得到是哪一版（docs/handoff.md 的「版本與更新」）。
+ARG COMMIT
+RUN COMMIT=$COMMIT npm run build && npm prune --omit=dev
 
 FROM node:22-trixie-slim
 LABEL org.opencontainers.image.source=https://github.com/dc-dept/tabloom

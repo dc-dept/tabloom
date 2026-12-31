@@ -24,11 +24,18 @@ const TOOK = 'took'
 const EDITORS = `select h.user_id, count(*)::int as n from tabloom.history h where h.database_id = $1 and h.table_oid = $2 and h.action <> 'link' and h.at > now() - interval '180 days' group by h.user_id`
 
 /** 這些人停用之後，哪些資料庫由誰接、有幾張表要換人。一個一個停用和照名單一次停用，說的是同一件事。 */
-export async function dutiesOf(db: Db, users: string[]): Promise<Duties> {
+export async function dutiesOf(db: Db, users: string[], viewer: string): Promise<Duties> {
   const { rows: databases } = await db.query<Duties['databases'][number]>(
     `select d.name, (select u.email from tabloom.users u join tabloom.members m on m.user_id = u.id and m.database_id = d.id where u.id = d.deputy_id and u.active and u.id <> all($1)) as deputy from tabloom.databases d where d.owner_id = any($1) order by d.name`, [users])
-  const { rows: [t] } = await db.query<{ n: number }>(`select count(*)::int as n from (${ASSIGNED}) a join tabloom.databases d on d.id = a.database_id where a.user_id = any($1) and d.owner_id <> a.user_id`, [users])
-  return { databases, tables: t!.n }
+  // 系統管理員不一定看得到每一張表：看不到的、別人的草稿、用自己帳號連線而不確定的，只說有幾張。
+  const { rows: list } = await db.query<Duties['list'][number]>(
+    `select x.name as database, coalesce(array_agg(x.table_name order by x.table_name) filter (where x.seen), '{}') as tables, (count(*) filter (where not x.seen))::int as more from (
+       select d.id, d.name, a.table_name, d.owner_id = $2 or exists (select from tabloom.members m left join tabloom.shares s on s.id = m.share_id where m.database_id = d.id and m.user_id = $2 and coalesce(s.access, m.access) is not null
+                and coalesce(s.limits -> a.table_name ->> 'hidden', '') <> 'true')
+              and not exists (select from tabloom.limits l where l.database_id = d.id and l.user_id = $2 and l.table_name = a.table_name and l.config ->> 'hidden' = 'true')
+              and not exists (select from tabloom.drafts f where f.database_id = d.id and f.table_name = a.table_name) as seen
+         from (${ASSIGNED}) a join tabloom.databases d on d.id = a.database_id where a.user_id = any($1) and d.owner_id <> a.user_id) x group by x.id, x.name order by x.name`, [users, viewer])
+  return { databases, tables: list.reduce((n, d) => n + d.tables.length + d.more, 0), list }
 }
 
 export class Handoff {
@@ -169,8 +176,8 @@ export class Handoff {
     return changed
   }
 
-  /** 停用一個人之前，先讓系統管理員知道他負責什麼；不說表格的名稱。 */
-  duties(user: string) { return dutiesOf(this.#db, [user]) }
+  /** 停用一個人之前，先讓系統管理員知道他負責什麼；只說他自己看得到的表格名稱。 */
+  duties(user: string, viewer: string) { return dutiesOf(this.#db, [user], viewer) }
 
   /**
    * 每小時一次：有人離開、還沒換人負責的，寄信給能決定的人，同一件只寄一次。
@@ -195,7 +202,7 @@ export class Handoff {
       } else if (d.tables.length) {
         await this.#once(d.database, d.owner, 'left:tables', d.tables, send, (link) => ({
           title: `「${d.name}」有 ${d.tables.length} 張表要換人負責`, lines: d.tables.slice(0, 20).map((text) => ({ text, note: '原本負責的人離開了' })),
-          more: '打開 tabloom，在「提醒」裡選由誰接手。換人之前，先由你負責。', link: { text: '打開 tabloom', url: link },
+          more: '打開 tabloom，在「要處理的」裡選由誰接手。換人之前，先由你負責。', link: { text: '打開 tabloom', url: link },
         }))
       }
     }

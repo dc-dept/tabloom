@@ -1,7 +1,7 @@
 import { createServer, type IncomingHttpHeaders } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
-import type { Automated, Automation, AutomationCheck, HookInfo, Notice, Row } from '../shared/types.ts'
+import type { Automated, Automation, AutomationCheck, HookInfo, Unsent, Notice, Row } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { checkUrl, isPublic, sign } from '../server/hooks.ts'
@@ -389,6 +389,10 @@ test('通知其他系統：簽章、內容、失敗後重送，只有管理者�
   await add({ 名稱: '乙', 狀態: '完成' })
   await hooks.settled()
   expect((await rules())[0]!.unsent).toBe(1)
+  // 不會再試的，主動告訴管理者；別人處理不了，不必知道。
+  const lost = (who: Who = 'boss') => ok<Unsent[]>('GET', url('unsent'), undefined, who)
+  expect(await lost()).toEqual([{ id, name: '通知', table: '案子', count: 1, error: '對方沒有接受（400）。' }])
+  expect(await lost('keeper')).toEqual([])
   answer = 200
   await ok('POST', url('automations', id, 'retry'))
   await hooks.settled()
@@ -400,6 +404,9 @@ test('通知其他系統：簽章、內容、失敗後重送，只有管理者�
   await hooks.settled()
   const waiting = () => ok<{ hook: HookInfo }>('GET', url('automations', id, 'hook')).then((r) => r.hook.sends[0])
   expect(await waiting()).toMatchObject({ label: '丙', state: 'waiting', tries: 1, error: '對方沒有接受（503）。' })
+  // 還在試的時候照實說，不算送出，也還不用管理者處理。
+  expect((await rules())[0]).toMatchObject({ unsent: null, trying: { count: 1, error: '對方沒有接受（503）。' } })
+  expect(await lost()).toEqual([])
   answer = 200
   const before = got.length
   await hooks.tick()
@@ -409,6 +416,21 @@ test('通知其他系統：簽章、內容、失敗後重送，只有管理者�
   await hooks.tick()
   await hooks.settled()
   expect(await waiting()).toMatchObject({ state: 'sent', tries: 2 })
+  expect((await rules())[0]!.trying).toBeNull()
+  // 說不用再送的就不再提醒，也不會跟著重送；紀錄還在。
+  answer = 400
+  await add({ 名稱: '丁', 狀態: '完成' })
+  await hooks.settled()
+  expect(await lost()).toHaveLength(1)
+  await no(403, '', 'POST', url('automations', id, 'drop'), undefined, 'keeper')
+  await ok('POST', url('automations', id, 'drop'))
+  expect([await lost(), (await rules())[0]!.unsent]).toEqual([[], null])
+  answer = 200
+  const sentSoFar = got.length
+  await ok('POST', url('automations', id, 'retry'))
+  await hooks.settled()
+  expect(got).toHaveLength(sentSoFar)
+  expect((await ok<{ hook: HookInfo }>('GET', url('automations', id, 'hook'))).hook.sends.find((s) => s.label === '丁')).toMatchObject({ state: 'dropped' })
 
   // 沒有給網址就沿用；測試分得出來；不跟著轉址，也不說對方回了什麼。
   await ok('PUT', url('automations', id), { name: '通知', config: { ...done, send: { fields: ['名稱'] } } })

@@ -30,8 +30,19 @@ export const skim = (page: Page) => page.evaluate(() => {
   if (!document.querySelector('#skim')) {
     const css = document.createElement('style')
     css.id = 'skim'
-    css.textContent = '[data-skim] { color: transparent !important; text-decoration: line-through .55em #b9c2c1; } /* 刪除線會畫到裡面的按鈕上，所以有按鈕的那一段改用底色畫；只變透明會像一塊空白，實際上那裡有一句話。 */ [data-skim]:has(button, a) { text-decoration: none; background: linear-gradient(#b9c2c1, #b9c2c1) 0 .55em / 78% .55em no-repeat; } [data-skim] :is(button, a) { display: inline-block; text-decoration: none; color: var(--accent) !important; } [data-skim] :is(button.primary, button.danger) { color: var(--on-accent, #fff) !important; } [data-skim] :is(strong, input, select) { color: var(--text) !important; }'
+    css.textContent = `/* 說明只看得出「這裡有一句話」；粗體、按鈕、輸入格照樣看得到。用模糊而不用刪除線，線會畫到粗體上。 */
+      [data-skim] { color: transparent !important; text-decoration: line-through .55em #b9c2c1; }
+      [data-skim]:has(button, a, strong, input, select) { text-decoration: none; text-shadow: 0 0 7px #5c6b69; }
+      [data-skim] :is(button, a, strong, input, select) { text-shadow: none; }
+      [data-skim] :is(strong, input, select) { color: var(--text) !important; }
+      [data-skim] :is(button:not(.primary, .danger), a) { color: var(--accent) !important; }`
     document.head.append(css)
+  }
+  // 懶得讀的人只掃標題和按鈕：表單、選單旁邊超過 14 個字的句子也跳過；標題、錯誤、使用者的資料照樣看得到。
+  for (const e of document.querySelectorAll('p, small, span, label, legend, div')) {
+    if (e.hasAttribute('data-skim') || e.closest('[role=alert], [role=status], .error, .grid, .cards, .calendar, .find-row, .todo-card, .time-box, .record, h1, h2, h3, a, button:not(:has(small)), [data-skim]')) continue
+    const own = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim()
+    if (own.length > 14 && /[，。；？]/.test(own)) e.setAttribute('data-skim', '')
   }
   // 剛做完跳出來的訊息，粗體的第一句會看一眼，後面的才跳過。
   for (const e of document.querySelectorAll('.hint, .tip, .notice, .banner, .help li, .empty p, .advice p, .toast .rest')) {

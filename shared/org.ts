@@ -1,3 +1,4 @@
+import { half } from './emails.ts'
 import type { Duties } from './handoff.ts'
 import type { Access } from './types.ts'
 
@@ -21,6 +22,7 @@ export interface RosterPreview extends Preview {
   /** 名單上有、這裡沒有的部門。 */ unknown: { name: string; size: number }[]
   /** 跟著公司帳號的，名單改不了。 */ company: string[]
   /** 名單沒有提到的群組，這次不動。 */ untouched: string[]
+  /** 這次加入別的部門，卻還留在名單沒提到的部門的人。 */ stay: { email: string; groups: string[] }[]
   /** 第一次出現的人。 */ added: string[]
   /** 名單上寫著離職，要停用的人。 */ stop: string[]
   /** 要停用的人負責什麼。 */ duties: Duties
@@ -36,7 +38,7 @@ const GONE = /離職|停用|退休|解聘|inactive|disabled|terminated|resigned|
 
 /** 從人事系統、Excel 或信件貼過來的名單。一個人有好幾列時合在一起；一格可以寫好幾個部門。 */
 export function readRoster(text: string): Roster {
-  const lines = text.split(/\r?\n/).filter((l) => l.trim())
+  const lines = half(text).split(/\r?\n/).filter((l) => l.trim())
   const cut = lines.some((l) => l.includes('\t')) ? '\t' : ','
   const table = lines.map((l) => l.split(cut).map((c) => c.trim().replace(/^"(.*)"$/, '$1').trim()))
   const head = table[0] && !table[0].some((c) => EMAIL.test(c)) ? table[0] : null
@@ -91,8 +93,10 @@ export interface Review { people: ReviewPerson[]; teams: ReviewTeam[] }
 export interface ReviewAnswer { keep: string[]; remove: string[]; follow: string[]; keepTeams: string[]; stopTeams: string[] }
 /** 期限到了、現在打不開的資料庫；at 是停止的時間。 */
 export interface Ended { id: string; name: string; at: string; /** 要找誰。 */ manager: string }
+/** 單獨給的「可以改」期限到了，現在只剩下部門給的「可以看」。 */
+export type Less = Ended
 /** 沒有資料可以看的人，為什麼、可以找誰。 */
-export interface Whom { ended: Ended[]; admins: string[] }
+export interface Whom { ended: Ended[]; less: Less[]; admins: string[] }
 export interface AccessTodo { /** 自己管理的資料庫有幾項要確認。 */ reviews: { id: string; name: string; count: number; until: string | null }[]; /** 系統管理員要看的。 */ held: number; renamed: number }
 /** 這麼多天沒有打開過，就請負責人看看。 */
 export const IDLE_DAYS = 90

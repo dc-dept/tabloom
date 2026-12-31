@@ -4,8 +4,8 @@ import { canChartTotal, canGroup, periodRange, type Field, type FieldKind, type 
 
 /** 拿掉已不存在的欄位，例如在 tabloom 之外被刪除的。 */
 /** 存起來再讀出來，內容的順序可能不同；照固定的順序排好才比得出有沒有改過。 */
-const tidyWide = ({ rows, column, cells, every, only, sheet, sums, blocks, span }: WideConfig): WideConfig =>
-  ({ rows, column, cells, ...(every && { every }), ...(only && { only }), ...(sheet && { sheet }), ...(sums && { sums }), ...(blocks && { blocks }), ...(span && { span }) })
+const tidyWide = ({ rows, column, cells, sets, every, only, sheet, sums, blocks, span }: WideConfig): WideConfig =>
+  ({ rows, column, cells, ...(sets?.length && { sets }), ...(every && { every }), ...(only && { only }), ...(sheet && { sheet }), ...(sums && { sums }), ...(blocks && { blocks }), ...(span && { span }) })
 
 export function clean(config: ViewConfig, table: Table): ViewConfig {
   const known = (name: string) => table.fields.some((f) => f.name === name)

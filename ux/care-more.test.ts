@@ -58,7 +58,7 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：只看得到一�
     await seer.getByLabel('少了什麼').fill('S-3 的出貨單')
     await shot(seer, '4-告訴')
     await seer.getByRole('button', { name: '告訴維護的人', exact: true }).click()
-    await seer.getByText('已經告訴維護「出貨」的人（沒有寫出你的名字）').waitFor()
+    await seer.getByText('已經告訴維護「出貨」的人，補好了會通知你').waitFor()
     await shot(seer, '5-說好了')
     await page.reload()
     if (phone && !await page.locator('.sidebar').isVisible()) await page.getByRole('button', { name: '所有表格', exact: true }).click()
@@ -122,4 +122,47 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：放了一週的�
     await page.getByRole('button', { name: '這張表現在是正式' }).waitFor()
     expect(await dialog.count()).toBe(0)
   } finally { await page.context().close(); await world.close() }
+})
+
+test.each([['電腦', false], ['手機', true]] as const)('%s：改提醒前看得到改的是哪一個、誰不會被提醒；送到頻道的是全部的筆數；存好限制會說已存好', { timeout: 120_000 }, async (device, phone) => {
+  const world = await newWorld()
+  const shot = async (p: Page, n: string) => { if (process.env.SHOT) await p.screenshot({ path: `${process.env.SHOT}-${device}-${n}.png` }) }
+  await world.call('POST', '/tables', { name: '合約', fields: [{ name: '名稱', kind: 'text' }, { name: '到期日', kind: 'date' }, { name: '負責人', kind: 'person' }] })
+  const me = (await world.call('GET', '/tables')).tables.find((t: { name: string }) => t.name === '合約').fields.find((f: { name: string }) => f.name === '負責人').options[0]
+  for (const [名稱, 負責人] of [['電梯', me], ['冷氣', null], ['消防', null]]) await world.call('POST', '/tables/合約/rows', { values: { 名稱, 負責人, 到期日: '2026-12-20' } })
+  await world.call('POST', '/tables/合約/views', { name: '快到期', kind: 'grid', config: { match: 'all', filters: [{ field: '到期日', op: 'within', value: '7' }], sorts: [], hidden: [], remind: true } })
+  const page = await world.open(browser, { phone }), dialog = page.locator('dialog[open]')
+  page.setDefaultTimeout(6000); await world.open(browser, { as: 'view' })
+  try {
+    await go(page, phone, '合約')
+    await (phone ? page.getByRole('button', { name: '其他工具' }) : page.locator('[data-use=tools]')).click()
+    await page.getByRole('button', { name: /提醒/ }).first().click()
+    const top = dialog.getByText('正在改「快到期」，大家共用的')
+    await top.waitFor()
+    expect((await top.boundingBox())!.y).toBeLessThan((await dialog.getByText('要提醒什麼？').boundingBox())!.y)
+    await dialog.getByLabel(/^每個人只看到/).check()
+    await dialog.getByText('有 2 筆沒填「負責人」，不會提醒任何人。').waitFor()
+    await dialog.getByText('報告和定時寄出的件數，也會變成每個人只算自己的。').waitFor()
+    await shot(page, '1-提醒')
+    await dialog.locator('button.primary').click()
+    await dialog.waitFor({ state: 'detached' })
+
+    await page.reload()
+    if (phone && !await page.locator('.sidebar').isVisible()) await page.getByRole('button', { name: '所有表格', exact: true }).click()
+    await page.locator('[data-guide=todo]').click(); await page.locator('.todo-card h4').getByRole('button').first().click()
+    await page.getByText('自動送到 Teams').click()
+    await dialog.getByText('頻道是大家一起看的，所以是全部的筆數。').waitFor()
+    await shot(page, '2-頻道')
+    await dialog.getByRole('button', { name: '取消' }).click()
+
+    if (phone && !await page.locator('.sidebar').isVisible()) await page.getByRole('button', { name: '所有表格', exact: true }).click()
+    await page.getByText('邀請同事、設定權限').click()
+    await page.getByRole('button', { name: /^已經在用的人/ }).click()
+    await page.getByLabel(/^reader.* 看得到哪些資料$/).click()
+    await dialog.getByLabel('哪一張表').selectOption('合約')
+    await dialog.getByLabel('完全不給看這張表').check()
+    await dialog.getByRole('button', { name: '儲存', exact: true }).click()
+    await page.getByText(/已存好 reader.* 看「合約」的範圍。他看不到這張表。/).waitFor()
+    await shot(page, '3-限制')
+  } finally { await world.close() }
 })

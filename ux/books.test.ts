@@ -25,6 +25,7 @@ test('少一個檔案時說得出是哪一個，加進來就連得起來；搬�
   await page.getByText('還少一個檔案：零件主檔.xlsx。').waitFor()
   await shot(page, 'missing')
   await page.locator('.add-file input').setInputFiles(given({ '零件主檔.xlsx': parts! }))
+  await page.getByText(/^看全部怎麼搬/).click()
   await page.getByLabel('零件到採購明細：查品名、單價').waitFor()
   expect(await page.getByText('還少一個檔案').count()).toBe(0)
   // 還沒選以哪一份為準，不能搬。

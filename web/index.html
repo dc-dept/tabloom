@@ -6,6 +6,17 @@
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg fill='none' stroke='%230f766e' stroke-width='4'%3E%3Cpath d='M7 2v8m0 8v4M17 2v4m0 8v8'/%3E%3Cpath stroke='%23d97706' d='M2 7h2m6 0h12M2 17h12m6 0h2'/%3E%3C/g%3E%3C/svg%3E" />
     <title>tabloom</title>
+    <script>
+      // 剛好在換版本的那幾秒打開時，網頁是一版、程式檔是另一版，會載入不到而整頁空白；等一下再重新整理就好。
+      addEventListener('error', function (e) {
+        if (!e.target || !/^(SCRIPT|LINK)$/.test(e.target.tagName)) return
+        var tries = (history.state && history.state.tries) || 0
+        document.addEventListener('DOMContentLoaded', function () {
+          document.getElementById('root').textContent = tries < 10 ? '正在換成新版，請稍等幾秒。' : '載入不了，請稍後重新整理，或通知管理 tabloom 的人。'
+        })
+        if (tries < 10) setTimeout(function () { history.replaceState(Object.assign({}, history.state, { tries: tries + 1 }), ''); location.reload() }, 2000)
+      }, true)
+    </script>
   </head>
   <body>
     <div id="root"></div>

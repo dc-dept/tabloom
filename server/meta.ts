@@ -1,4 +1,4 @@
-import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type Deleted, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind, NEVER, type ColumnLimit, type WideConfig } from '../shared/types.ts'
+import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type Deleted, type FieldSet, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind, NEVER, type ColumnLimit, type WideConfig } from '../shared/types.ts'
 import { keepUnseenAcross, renameFieldIn, renameTableIn, seenAcross, type AcrossConfig } from '../shared/across.ts'
 import { PRACTICE_GROUP } from '../shared/practice.ts'
 import { mergeRules, renameAnswers, renameRules, withRules } from '../shared/formRules.ts'
@@ -6,6 +6,7 @@ import type { Sign, SignInput } from '../shared/sign.ts'
 import type { Db } from './db.ts'
 import type { Managed } from './limits.ts'
 import { readGates, renameGated } from './gates.ts'
+import { followPrograms } from './programs.ts'
 import { outdate } from './past.ts'
 import { USES, type TableUse } from './idle.ts'
 import type { MaskReader } from './masks.ts'
@@ -80,14 +81,17 @@ const tileFields = (tables: Seen, t: Tile, keep: 'seen' | 'unseen') => {
 export function seenOnly(table: Shown, config: ViewConfig, tables: Seen): ViewConfig {
   const unseen = unseenIn(table), absent = absentIn(table), blind = blindTo(table, tables)
   const seen = (name: string) => !unseen(name), shown = (name: string) => !absent(name)
-  const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, timeline, tiles, anyone, across, wide, ...rest } = config
+  const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, sets, timeline, tiles, anyone, across, wide, search, ...rest } = config
   const [outer, inner] = [group, subgroup].filter((name) => name !== undefined && seen(name))
   return {
     ...withFilters(rest, rest.filters.filter((f) => !blind(f))),
+    // 搜尋的字可能就是他看不到的內容。
+    ...(search && table.fields.every((f) => seen(f.name)) && !(table as { partial?: true }).partial && { search }),
     sorts: rest.sorts.filter((s) => seen(s.field)), hidden: rest.hidden.filter(shown),
     ...(by !== undefined && seen(by) && { by }), ...(outer !== undefined && { group: outer }), ...(inner !== undefined && { subgroup: inner }),
     ...(order && { order: order.filter(shown) }), ...(widths && { widths: pickKeys(widths, shown) }), ...(totals && { totals: pickKeys(totals, seen) }),
     ...(looks && { looks: pickKeys(looks, seen) }), ...(marks && { marks: marks.filter((m) => !blindMark(table, tables)(m)) }),
+    ...(sets && { sets: sets.flatMap((s) => { const parts = s.parts.filter((p) => seen(p.field)); return parts.length ? [{ ...s, parts, ...(parts.length < s.parts.length && { name: '' }) }] : [] }) }),
     ...(form && { form: { ...withRules(form, renameRules(form, (name) => (seen(name) ? name : null))), fields: form.fields.filter(seen), required: form.required.filter(seen) } }),
     ...(anyone && { anyone: anyone.filter((a) => !blind({ field: a.name, ...(a.options && { value: '' }) })) }),
     ...(chart && { chart: { ...chart, total: chart.total && seen(chart.total.field) ? chart.total : undefined, split: chart.split !== undefined && seen(chart.split) ? chart.split : undefined, ...(chart.also && { also: chart.also.filter(seen) }) } }),
@@ -107,6 +111,18 @@ export function lessThan(table: Table, config: ViewConfig, tables: readonly Tabl
   const unseen = unseenIn(table)
   return !!table.partial && [config.chart?.total?.field, ...(config.chart?.also ?? [])].some(unseen)
     || (config.tiles ?? []).some((t) => { const of = tables.find((x) => x.name === t.table); return !!of?.partial && !seesTile([of])(t) })
+}
+
+const PLAIN: Record<string, string> = { grid: '清單', form: '表單', kanban: '看板', calendar: '日曆', timeline: '時間軸', gallery: '圖庫', chart: '圖表', wide: '寬表', overview: '報告' }
+const words = (x: unknown): string[] => (typeof x === 'string' ? [x] : x && typeof x === 'object' ? Object.entries(x).flatMap(([k, v]) => [k, ...words(v)]) : [])
+
+/** 畫面的名稱可能就寫著他看不到的欄位或表格，例如「各部門薪資」；這時只說是哪一種畫面。自己取的名稱照舊。tables 與 limited 都要用看的那個人的。 */
+export function seenName({ tables, limited }: { tables: readonly Table[]; /** 有沒有他看不到的。 */ limited: boolean }, table: Table, view: { name: string; kind: string; config: ViewConfig; owner?: string | null; mine?: boolean }, seen = seenOnly(table, view.config, [...tables])) {
+  if (view.owner || view.mine || !limited) return view.name
+  const left = new Set(words(seen))
+  // 刪除的表格換過名稱，要用原本的名稱來比。
+  const gone = words(view.config).filter((w) => !left.has(w)).map((w) => /^已刪除：(.+) \d+$/.exec(w)?.[1] ?? w)
+  return gone.some((w) => w.length > 1 && view.name.includes(w)) ? PLAIN[view.kind] ?? '畫面' : view.name
 }
 
 /** 看不到的那幾格留在原本的位置；清單裡看不到的欄位也留著。 */
@@ -565,7 +581,7 @@ export class Meta {
   }
 
   async forgetTable(table: string) {
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'plans', 'table_groups', 'signs', 'table_use', 'drafts', 'projections']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'plans', 'table_groups', 'signs', 'table_use', 'drafts', 'projections', 'program_tables', 'made_tables']) {
       await this.#db.query(`delete from tabloom.${t} where database_id = $1 and table_name = $2`, [this.#database, table])
     }
     for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = limits - $2 where database_id = $1 and limits ? $2`, [this.#database, table])
@@ -577,11 +593,13 @@ export class Meta {
 
   async renameTable(from: string, to: string) {
     await this.forgetTable(to)
-    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'plans', 'table_groups', 'signs', 'table_use', 'drafts', 'projections']) {
+    for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'plans', 'table_groups', 'signs', 'table_use', 'drafts', 'projections', 'program_tables', 'made_tables']) {
       await this.#db.query(`update tabloom.${t} set table_name = $3 where database_id = $1 and table_name = $2`, [this.#database, from, to])
     }
     for (const t of ['keys', 'shares']) await this.#db.query(`update tabloom.${t} set limits = (limits - $2) || jsonb_build_object($3::text, limits -> $2) where database_id = $1 and limits ? $2`, [this.#database, from, to])
     await this.#db.query('update tabloom.signs set instead = $3 where database_id = $1 and instead = $2', [this.#database, from, to])
+    // 程式還會用原本的名稱來寫。
+    await this.#db.query('update tabloom.program_tables set was = array_append(array_remove(array_remove(was, $2), $3), $2) where database_id = $1 and table_name = $3', [this.#database, from, to])
     await this.#eachTile((t) => (t.table === from ? { ...t, table: to } : t))
     await this.#eachAutomation((_, c) => (c.create?.table === from ? { ...c, create: { ...c.create, table: to } } : c))
     await this.#eachAcross((c) => renameTableIn(c, from, to))
@@ -592,6 +610,7 @@ export class Meta {
     await renameGated(this.#db, this.#database, table, from, to)
     await followPlans(this.#db, this.#database, table, from, to)
     await this.#renameProjected(table, from, to)
+    await followPrograms(this.#db, this.#database, table, from, to)
     await this.#db.query(to === null ? 'delete from tabloom.asks where database_id = $1 and table_name = $2 and field_name = $3 and $4::text is null'
       : 'update tabloom.asks set field_name = $4 where database_id = $1 and table_name = $2 and field_name = $3', [this.#database, table, from, to])
     const swap = <T extends { field: string; than?: { field: string } }>(items: T[]) =>
@@ -612,6 +631,8 @@ export class Meta {
       looks: keys(c.looks),
       // 少了一個條件會標到不該標的，整個顏色拿掉。
       marks: c.marks && swap(c.marks).flatMap((m) => { const and = m.and && swap(m.and); return and?.length === m.and?.length ? [and ? { ...m, and } : m] : [] }),
+      // 只剩一欄就不必寫在一起了。
+      sets: c.sets?.map((s) => ({ ...s, parts: s.parts.flatMap((p) => names([p.field]).map((field) => ({ ...p, field }))) })).filter((s) => s.parts.length > 1),
       timeline: c.timeline && Object.fromEntries(Object.entries(c.timeline).flatMap(([k, f]) => (f !== from ? [[k, f]] : to === null ? [] : [[k, to]]))),
       chart: c.chart && {
         ...c.chart, also: c.chart.also && names(c.chart.also), split: c.chart.split === from ? to ?? undefined : c.chart.split,
@@ -798,6 +819,15 @@ export class Meta {
     await this.#saveBase(table.name, { marks: [...marks, ...((await this.#base(table.name))?.marks ?? []).filter(blindMark(table, tables))] })
   }
 
+  /** 看不到的那幾段接在原本的後面，不然別人的格子會少一段。有看不到的那幾組，沒送來也留著：他不知道自己拿掉了什麼。 */
+  async saveSets(table: Pick<Table, 'name' | 'fields'>, sets: FieldSet[]) {
+    const unseen = unseenIn(table), partly = ((await this.#base(table.name))?.sets ?? []).filter((s) => s.parts.some((p) => unseen(p.field)))
+    const next = sets.map((s) => { const had = partly.find((r) => r.id === s.id); return had ? { ...s, name: s.name || had.name, parts: [...s.parts, ...had.parts.filter((p) => unseen(p.field))] } : s })
+    // 一欄只能在一組裡，他剛放進別組的就從原本那組拿掉。
+    const used = new Set(next.flatMap((s) => s.parts.map((p) => p.field))), rest = partly.filter((r) => !sets.some((s) => s.id === r.id)).map((r) => ({ ...r, parts: r.parts.filter((p) => !used.has(p.field)) }))
+    await this.#saveBase(table.name, { sets: [...next, ...rest].filter((s) => s.parts.length > 1) })
+  }
+
   async #base(table: string) {
     return (await this.views(table)).find((v) => v.kind === 'base')?.config
   }
@@ -860,8 +890,8 @@ export class Meta {
 
   /** 每張表自己的設定（base）也存在一起，但不是檢視，不能當成檢視修改或刪除。 */
   async view(id: string) {
-    const { rows } = await this.#db.query<{ table_name: string; name: string; config: ViewConfig; mine: boolean }>(
-      'select table_name, name, config, owner is not null as mine from tabloom.views where id = $1 and database_id = $2 and kind <> \'base\' and (owner is null or owner = $3)', [id, this.#database, this.#user])
+    const { rows } = await this.#db.query<{ table_name: string; kind: ViewKind; name: string; config: ViewConfig; mine: boolean }>(
+      'select table_name, kind, name, config, owner is not null as mine from tabloom.views where id = $1 and database_id = $2 and kind <> \'base\' and (owner is null or owner = $3)', [id, this.#database, this.#user])
     return rows[0]
   }
 
