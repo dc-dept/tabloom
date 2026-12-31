@@ -9,16 +9,21 @@ import type { Db } from './db.ts'
 export type AiState = 'same' | 'off' | 'before'
 
 export async function aiState(db: Db, user: string): Promise<AiState> {
-  // 沒有金鑰、但 AI 查過的，是以前開放過又刪掉的人，不當成沒選過。
   const { rows: [r] } = await db.query<{ said: AiState | null; before: boolean }>(
     `select display ->> 'ai' as said, exists (select from tabloom.member_keys where user_id = u.id) or exists (select from tabloom.prefs where user_id = u.id and starts_with(key, 'asked:')) as before
        from tabloom.users u where id = $1`, [user])
   return r?.said ?? (r?.before ? 'before' : 'same')
 }
 
-/** null 是當作沒有決定過。 */
-export const saveAi = (db: Db, user: string, to: 'same' | 'off' | null) =>
-  db.query(`update tabloom.users set display = (display - 'ai') || jsonb_strip_nulls(jsonb_build_object('ai', $2::text)) where id = $1`, [user, to])
+export const saveAi = (db: Db, user: string, to: AiState) =>
+  db.query(`update tabloom.users set display = display || jsonb_build_object('ai', $2::text) where id = $1`, [user, to])
+
+/**
+ * 開放過範圍的人都記成 before，之後金鑰不管怎麼不見（本人刪除、離開資料庫、停用帳號），都不會當成沒選過。
+ * 現在開放時就記；這裡補上以前開的，以及刪掉了但 AI 查過的。
+ */
+export const markBefore = (db: Db) => db.query(`update tabloom.users u set display = display || '{"ai":"before"}' where not display ? 'ai'
+  and (exists (select from tabloom.member_keys where user_id = u.id) or exists (select from tabloom.prefs where user_id = u.id and starts_with(key, 'asked:')))`)
 
 /** 第一次用到時記下來，之後才不會和以前開放過的人分不清楚。同時按了關閉的，以關閉為準。 */
 export const startAi = (db: Db, user: string) => db.query(`update tabloom.users set display = display || '{"ai":"same"}' where id = $1 and not display ? 'ai'`, [user])

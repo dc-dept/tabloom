@@ -2,6 +2,7 @@ import { PLAIN } from '../shared/theme.ts'
 import type pg from 'pg'
 import { createHash, randomBytes } from 'node:crypto'
 import { FREE_ROWS, isBorrowed, KEY_DAYS, type CellValue, type Change, type Field, type FieldEdit, type KeyChange, type KeyPreview, type KeySettings, type Me, type MemberKey, type Row, type Table } from '../shared/types.ts'
+import { saveAi } from './aiAccess.ts'
 import type { Catalog } from './catalog.ts'
 import { updateRows } from './changes.ts'
 import { quote, transaction, type Db } from './db.ts'
@@ -68,6 +69,7 @@ export class MemberKeys {
     const token = newToken()
     await this.#db.query(`insert into tabloom.member_keys (database_id, user_id, name, token_hash, tables, can_write, can_create, expires_at, confirm_writes)
       values ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(days => $8), $9)`, [database, user, name.trim(), hash(token), oids, write, create, days, confirm])
+    await saveAi(this.#db, user, 'before')
     return { token }
   }
 

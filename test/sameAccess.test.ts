@@ -128,7 +128,7 @@ test('一個開關整個關掉；關掉之後以前選過的也不能用', async
   await key('full', ['客戶'])
   await as('full', 'PUT', '/api/me/ai', { on: false })
   const off = await ai('full')
-  expect([off.tables, off.message]).toEqual([[], expect.stringContaining('已經關掉')])
+  expect([off.tables, off.message]).toEqual([[], expect.stringContaining('關著')])
   expect((await ai('full', 'query_table', { table: '客戶' })).bad).toBe(true)
   expect((await as('full', 'GET', '/api/me/ai')).state).toBe('off')
   // 改顯示方式不會又打開，畫面拿到的設定裡也沒有它。
@@ -158,6 +158,77 @@ test('以前選過、到期或刪掉的，在本人改之前照舊，不會自�
   // 沒選過的人查過之後，不會被當成以前選過。
   await rows('part', { table: '客戶' })
   expect(await seen('part')).toContain('訂單')
+})
+
+test('只勾過、AI 還沒查過的，不管金鑰怎麼不見，都不會變成看得到全部', async () => {
+  const { sameAccess: _, ...before } = options
+  /** 還沒打開這個設定的時候；帳號會重建，所以每次重新連線。 */
+  const earlier = async <T>(run: (app: typeof tabloom.app) => Promise<T>) => {
+    const old = await createApp({ pool, secret: 'x'.repeat(32), url: HOME, platform: before })
+    try { return await run(old.app) } finally { await old.app.close() }
+  }
+  const pick = () => earlier(async (app) => {
+    await pool.query(`update tabloom.users set display = '{}' where id = $1`, [ids.full])
+    const res = await app.inject({ method: 'POST', url: `/api/databases/${one}/my-keys`, payload: { name: 'x', tables: ['客戶'], write: false, create: false, days: 30 }, headers: { ...FROM, 'x-tabloom-session': session.full! } })
+    expect(res.statusCode).toBe(200)
+  })
+  const back = () => as('owner', 'POST', `/api/databases/${one}/members`, { email: 'full@example.com', access: 'edit' })
+  await pick()
+  const { id } = (await as('full', 'GET', `/api/databases/${one}/my-keys`)).keys[0]
+  await as('full', 'DELETE', `/api/databases/${one}/my-keys/${id}`)
+  expect(await seen('full')).toEqual([])
+  await pick()
+  await as('owner', 'DELETE', `/api/databases/${one}/members/${ids.full}`); await back()
+  expect(await seen('full')).toEqual([])
+  await pick()
+  await pool.query('update tabloom.users set admin = true where id = $1', [ids.owner])
+  for (const active of [false, true]) await as('owner', 'PATCH', `/api/users/${ids.full}`, { active })
+  session.full = (await tabloom.auth.startSession(ids.full!)).token
+  expect(await seen('full')).toEqual([])
+  // 更新之前就開的金鑰沒有記號，啟動時補上。
+  await pool.query(`update tabloom.users set display = '{}'`)
+  await key('full', ['客戶'])
+  await (await createApp({ pool, secret: 'x'.repeat(32), url: HOME, platform: options })).app.close()
+  await pool.query('delete from tabloom.member_keys')
+  expect(await seen('full')).toEqual([])
+  // 關掉的人，設定改回要勾選時也還是關著；自己再勾一次才打開。
+  await key('full', ['客戶'])
+  await as('full', 'PUT', '/api/me/ai', { on: false })
+  const list = () => earlier(async (app) => (await app.inject({ url: '/api/v1/tables', headers: { ...FROM, 'x-person': 'full' } })).statusCode)
+  expect(await list()).toBe(403)
+  await pick()
+  expect(await list()).toBe(200)
+})
+
+test('以前選過的人寫別的資料庫時說查不到，不拿原來那一個的回答', async () => {
+  await key('owner', ['客戶'])
+  expect(await rows('owner', { table: '客戶', database: '業務' })).toEqual(['甲'])
+  expect((await ai('owner', 'query_table', { table: '客戶', database: '總務' })).userMessage).toContain('沒有「總務」')
+  const http = async (database: string) => (await tabloom.app.inject({ url: encodeURI(`/api/v1/tables/客戶/rows/1?database=${database}`), headers: { ...FROM, 'x-person': 'owner' } })).statusCode
+  expect([await http('業務'), await http('總務')]).toEqual([200, 404])
+})
+
+test('別人的練習表：每一個工具都當作沒有', async () => {
+  await as('full', 'POST', `/api/databases/${one}/practice`, { level: 2, clock: { today: '2026-12-31', timeZone: 'Asia/Taipei' } })
+  expect((await seen('full')).join()).toContain('練習')
+  for (const args of [{ about: 'wrong', table: '沒有這張', id: '1', note: 'x' }, { about: 'missing', table: '練習-場地', note: '電話' }, { about: 'filled', table: '沒有這張', set: 'x', filled: [{ id: '1', values: [{ field: 'x', value: 'x' }] }] }]) {
+    const said = await ai('part', 'tell_keeper', args)
+    expect(said.bad).toBe(true)
+    expect(said.userMessage.replace(args.table, '')).not.toContain('練習')
+  }
+  await as('full', 'DELETE', `/api/databases/${one}/practice`)
+})
+
+test('不能確定是同一個人而擋下登入時，AI 也一起關掉', async () => {
+  expect(await seen('full')).toContain('客戶')
+  await expect(tabloom.auth.loginWith({ issuer: options.authority, subject: 'id-full', email: 'other@example.com' }, { sameEmail: true })).rejects.toThrow()
+  expect(await seen('full')).toEqual([])
+  session.full = (await tabloom.auth.startSession(ids.full!)).token
+  // 編號就是帳號時，和沒有編號一樣。
+  await pool.query(`update tabloom.users set oidc_subject = 'plain', display = '{}' where id = $1`, [ids.full])
+  people.set('plain', { active: true, preferred_username: 'Plain', sub: 'plain' })
+  expect(await seen('plain')).toEqual([])
+  await pool.query(`update tabloom.users set oidc_subject = 'id-full' where id = $1`, [ids.full])
 })
 
 test('AI 最近查過的表，之後看不到的不列出名稱', async () => {

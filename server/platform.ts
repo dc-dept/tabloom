@@ -146,7 +146,7 @@ export class Platform {
     if (holder === null || (holder && holder.account !== account)) throw new SignInError('failed', new Error('平台給的帳號和票對不上'))
     // 不用 UPN：它長得像 email，卻可能和別人的 email 相同。
     const email = ['email', 'mail'].map((k) => person[k]).find((v): v is string => typeof v === 'string' && v.includes('@')) ?? null
-    return { identity: { issuer: this.#options.authority, subject: holder?.id ?? account, email, ...(this.#options.groups !== undefined && { groups: groupsIn(this.#options.groups.split('.').reduce<unknown>((v, k) => record(v)[k], body)) }) }, owner: Array.isArray(body.roles) && body.roles.includes('owner'), byName: !holder?.id }
+    return { identity: { issuer: this.#options.authority, subject: holder?.id ?? account, email, ...(this.#options.groups !== undefined && { groups: groupsIn(this.#options.groups.split('.').reduce<unknown>((v, k) => record(v)[k], body)) }) }, owner: Array.isArray(body.roles) && body.roles.includes('owner'), byName: !holder?.id || accountOf(holder.id) === account }
   }
 
   /** 平台的 AI 正在替誰做事；沒有帶票、票失效或不是真人時是 null。每次都問，所以在公司登出後馬上失效。 */
@@ -154,6 +154,6 @@ export class Platform {
     const token = headerOf(headers, this.#options.userToken)
     if (!token) return null
     const holder = await this.#holder(token).catch(() => { throw new UserError('現在連不上平台的登入服務，請稍後再試。', 503) })
-    return holder && { issuer: this.#options.authority, subject: holder.id ?? holder.account, byName: !holder.id }
+    return holder && { issuer: this.#options.authority, subject: holder.id ?? holder.account, byName: !holder.id || accountOf(holder.id) === holder.account }
   }
 }

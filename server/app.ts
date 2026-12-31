@@ -24,7 +24,7 @@ import { Plans } from './plans.ts'
 import { findUses, impactOf, peopleFor, readersOf } from './impact.ts'
 import { about, MAX_PLAN_NOTE, type Impact, type NewPlan } from '../shared/impact.ts'
 import { PLAIN } from '../shared/theme.ts'
-import { aiState, everywhere, saveAi, startAi } from './aiAccess.ts'
+import { aiState, everywhere, markBefore, saveAi, startAi } from './aiAccess.ts'
 import * as practice from './practice.ts'
 import { keepDeciding } from './deciding.ts'
 import { applyChange, paste, type PasteRequest } from './changes.ts'
@@ -338,6 +338,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     return { pool: target, cat: await Catalog.load(target, schema, metaOf(pool, db, user)), owner: await databases.isOwner(db, user) }
   }, (db) => fresh.touch(db), async (target, cat, held, by) => { const ids: string[] = []; await tryHeld(by.database, held); await proposals.add(target, cat, held, by, ids); return ids })
   const memberKeys = new MemberKeys(pool, secret)
+  // 設定改變或還原備份之後重新啟動時，也不會把以前開放過範圍的人當成沒選過。
+  if (platform) await markBefore(pool)
   const advice = new AdviceBook(pool, secret)
   const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await projections.purge(); await trash.purge(); await history.purge(); await comments.purge(); await watches.purge(); await usage.purge(); await feedback.purge(); await registrar.purge(); await proposals.purge(); await automations.purge(); await sprouts.purge(); await plans.purge(); await reports.purge(); await missing.purge(); await org.purge() }
   await purgeAll()
@@ -2094,23 +2096,26 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     if (!who) throw new UserError('認不出你是誰，請重新登入平台。', 401)
     const me = await auth.known(who)
     if (!me) throw new UserError(`你還沒有用過 tabloom，或帳號已經停用。請先從平台打開一次：${home}`, 403)
-    if (platform!.sameAccess) {
-      const now = await aiState(pool, me.id)
-      if (now === 'off') throw new UserError(`你已經關掉平台的 AI。要用的話，請打開 tabloom，在「讓我的 AI 幫忙」打開：${home}`, 403)
-      if (now === 'same') {
-        // 只有帳號、沒有編號時，帳號重新發給別人就會變成那個人的 AI 看得到前一位的全部，所以不開放。
-        if (who.byName) throw new UserError('登入服務沒有說清楚是哪一個人，只給了可能重複使用的帳號，所以不能照本人的權限查。請告訴系統管理員。', 403)
-        countCalls(`person/${me.id}`, reply)
-        await startAi(pool, me.id)
-        return asPerson(me)
-      }
+    const now = await aiState(pool, me.id)
+    if (now === 'off') throw new UserError(`平台的 AI 現在是關著的。要用的話，請打開 tabloom，在「讓我的 AI 幫忙」打開：${home}`, 403)
+    if (platform!.sameAccess && now === 'same') {
+      // 只有帳號、沒有編號時，帳號重新發給別人就會變成那個人的 AI 看得到前一位的全部，所以不開放。
+      if (who.byName) throw new UserError('登入服務沒有說清楚是哪一個人，只給了可能重複使用的帳號，所以不能照本人的權限查。請告訴系統管理員。', 403)
+      countCalls(`person/${me.id}`, reply)
+      await startAi(pool, me.id)
+      return asPerson(me)
     }
     const key = await memberKeys.useOf(me.id)
     if (!key && platform!.sameAccess) throw new UserError(`你以前開放給 AI 的已經刪除或到期。要讓它和你看到的一樣，請打開 tabloom，在「讓我的 AI 幫忙」打開：${home}`, 403)
     if (!key) throw new UserError(`請先打開 tabloom，在「讓我的 AI 幫忙」選擇 AI 可以用哪些表格：${home}`, 403)
     countCalls(`me/${key.id}`, reply)
     registrar.opened(key.database, me.id, '/api/v1')
-    return personal(key, true)
+    const mine = personal(key, true)
+    // 工具可以寫是哪一個資料庫；寫了別的要說查不到，不能拿這一個的回答。
+    return { ...mine, ...(platform!.sameAccess && { spans: true as const, at: async (_input: unknown, database?: string) => {
+      if (database !== undefined && database !== key.database && !(await databases.list(me.id)).some((d) => d.id === key.database && d.name === database)) throw new UserError(`你以前只開放了一個資料庫的幾張表給 AI，沒有「${database}」。要和你看到的一樣，請到 tabloom 的「讓我的 AI 幫忙」改。`, 404)
+      return mine
+    } }) }
   }
   /** 和本人一樣：每一次都用本人在那個資料庫的帳號重新讀，不另外記下範圍。封存與還沒設定帳號的，本人也打不開。 */
   const asPerson = async (me: Me) => everywhere((await databases.list(me.id)).filter((d) => d.state !== 'archived' && d.username !== null),
@@ -2158,7 +2163,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
       const { pool: target, schema } = await databases.connect(database, me.id)
       return transaction(target, async (tx) => {
         await tx.query('set transaction read only')
-        const all = await Catalog.load(tx, schema, meta, key.tables), cat = counted(key.tables ? all : forMe(all, me.id), database, me.id)
+        const cat = counted(forMe(await Catalog.load(tx, schema, meta, key.tables), me.id), database, me.id)
         cat.asPerson = !key.tables
         return run({ db: tx, cat, link: rowLink(database), write: key.write, toFill: async (t) => (makes(t) ? projections.tasks(tx, cat, t) : []), nextToFill: (t, set, limit) => projections.next(tx, cat, makes(t) ? t : { ...t, fields: [] }, set, limit), used: (tables) => prefs.asked(tx, cat, { database, user: me.id }, tables).catch((e: unknown) => console.error(e)), care: (t) => careOf(pool, tx, cat, t, { database, user: me.id }) })
       })
@@ -2211,7 +2216,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     const { pool: target, schema } = await databases.connect(database, me.id)
     return transaction(target, async (tx) => {
       await tx.query('set transaction read only')
-      const cat = await Catalog.load(tx, schema, metaOf(pool, database, me.id), tables)
+      const cat = forMe(await Catalog.load(tx, schema, metaOf(pool, database, me.id), tables), me.id)
       cat.asPerson = !tables
       const table = find(cat, name)
       rows.checkOpen(table)
@@ -2226,7 +2231,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     if (input.about === 'filled') return receiveFor(key, input)
     const { database, me, tables } = key, { about, table: name, id, changes = [], note = '' } = input
     const { pool: target, schema } = await databases.connect(database, me.id)
-    const cat = await Catalog.load(target, schema, metaOf(pool, database, me.id), tables)
+    const cat = forMe(await Catalog.load(target, schema, metaOf(pool, database, me.id), tables), me.id)
     cat.asPerson = !tables
     const table = name === undefined ? null : find(cat, name), by = { database, user: me.id }
     if (about === 'missing') {

@@ -107,7 +107,7 @@ export class Auth {
     if (!user.active) throw new SignInError('inactive')
     if (sameEmail && rawEmail?.trim().toLowerCase() !== user.email) {
       // 分不出是換了 email，還是帳號給了別人，所以先擋下；AI 那邊看不到 email，也要一起停。
-      await this.#db.query('with s as (delete from tabloom.sessions where user_id = $1) update tabloom.member_keys set expires_at = now() where user_id = $1 and expires_at > now()', [user.id])
+      await this.#db.query(`with s as (delete from tabloom.sessions where user_id = $1), ai as (update tabloom.users set display = display || '{"ai":"off"}' where id = $1) update tabloom.member_keys set expires_at = now() where user_id = $1 and expires_at > now()`, [user.id])
       throw new SignInError('changed')
     }
     // 沒有帶來任何部門時也要記下來，調走的人才會離開原本的群組。
