@@ -1,3 +1,4 @@
+import { enter } from './focus.ts'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { usePhone } from './phone.ts'
 import { isBorrowed, splitMulti, OPS, type Backlink, type CellValue, type Field, type Row, type Table } from '../../shared/types.ts'
@@ -127,6 +128,9 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   /** 上次填到一半之後，別人又改過的欄位。 */
   const moved = kept && row ? table.fields.filter((f) => f.name in kept.values && f.name in kept.was && (kept.was[f.name] ?? null) !== (row.values[f.name] ?? null)) : []
   const startOver = () => { dropDraft(db, table.name, row?.id ?? null); setKept(undefined); setDraft(fresh()); setLabels(presetLabels ?? {}); setSided({}) }
+  const panel = useRef<HTMLElement>(null)
+  // 用鍵盤打開的，直接停在第一個能改的地方；按 Esc 關掉就回到原本那一格。
+  useEffect(() => { enter(panel.current, 'form :is(input:not([type=checkbox], [role=combobox]), textarea)') }, [])
   // 新增時游標先停在第一格；手機不要，免得鍵盤一開就蓋住畫面。
   const phone = usePhone()
   const first = row || phone ? undefined : (order ?? table.fields).find((f) => !f.readonly && f.name !== serial?.field)
@@ -233,7 +237,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
     return <button type="button" className="link shift-too" onClick={() => setDraft((d) => ({ ...d, [to.name]: next }))}>「{to.name}」也{n > 0 ? '延後' : '提前'} {Math.abs(n)} 天，到 {next.replaceAll('-', '/')}</button>
   }
   return (
-    <AddOption value={makeOption}><aside className="panel" aria-label="單筆資料" onKeyDown={(e) => { if (e.key === 'Escape' && !typed.length) onClose() }}>
+    <AddOption value={makeOption}><aside className="panel" ref={panel} aria-label="單筆資料" onKeyDown={(e) => { if (e.key === 'Escape' && !typed.length) onClose() }}>
       <header>
         <h2 className="ellipsis">{row ? rowTitle(table, row) : `新增到「${table.name}」`}</h2>
         <button className="icon" onClick={onClose} aria-label="關閉">✕</button>

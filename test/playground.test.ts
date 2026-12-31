@@ -2,6 +2,8 @@ import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest'
 import { createApp } from '../server/app.ts'
 import { isPlayground } from '../server/config.ts'
 import { createPool } from '../server/db.ts'
+import { SharedDatabase } from '../server/provision.ts'
+import { STORY } from '../server/demoStory.ts'
 import { dropRole } from '../server/roles.ts'
 import { setUpTrial } from '../server/trial.ts'
 
@@ -12,8 +14,8 @@ type Made = Awaited<ReturnType<typeof createApp>>
 let tabloom: Made
 const tokens: Record<string, string> = {}
 
-const start = async (playground: string | null) => {
-  const made = await createApp({ pool, secret: 'x'.repeat(32), url: URL_, playground })
+const start = async (playground: string | null, playgroundDaily?: boolean) => {
+  const made = await createApp({ pool, secret: 'x'.repeat(32), url: URL_, playground, playgroundDaily })
   await setUpTrial(made, pool, URL_, DATA)
   return made
 }
@@ -27,13 +29,13 @@ const enter = async (who: string, admin = false) => {
   tokens[who] = /tabloom_session=([^;]+)/.exec(String(res.headers['set-cookie']))![1]!
   return res.json().me.id as string
 }
-const lists = async (who: string) => (await ok(who, 'GET', '/databases')) as { id: string; name: string; playground?: true; access: string | null }[]
+const lists = async (who: string) => (await ok(who, 'GET', '/databases')) as { id: string; name: string; playground?: 'daily' | 'manual'; access: string | null }[]
 const demo = async () => (await lists('boss')).find((d) => d.playground)!.id
 const names = async (who: string) => (await ok(who, 'GET', `/databases/${await demo()}/tables`)).tables.map((t: { name: string }) => t.name).sort()
 const reset = async () => ok('boss', 'POST', '/playground/reset', { tables: (await ok('boss', 'GET', '/playground')).tables })
 // 帳號是整台 PostgreSQL 共用的，可能有其他測試留下的，所以只比這次多出來的。
 const roles = async (like: string) => (await pool.query<{ name: string }>('select rolname as name from pg_roles where rolname like $1', [like])).rows.map((r) => r.name)
-const DEMO = ['客戶', '專案', '工作'].sort()
+const DEMO = STORY.map((t) => t.name).sort()
 
 const clean = async () => {
   if ((await pool.query(`select to_regclass('tabloom.members') is not null as yes`)).rows[0].yes) {
@@ -70,9 +72,18 @@ test('正式區連 API 都沒有，也不會自動加入', async () => {
 test('登入就看得到、改得了示範資料；同時打開只加入一次，被移除的不會自己回來', async () => {
   const id = await enter('amy'), had = await roles('tabloom_amy_%')
   const [a] = await Promise.all([lists('amy'), lists('amy'), lists('amy')])
-  expect(a).toMatchObject([{ name: '示範資料庫', playground: true, access: 'edit' }])
+  expect(a).toMatchObject([{ name: '示範資料庫', playground: 'daily', access: 'edit' }])
+  // 每一筆都記成編造的，搬到正式時才分得出來；但不是範本，不請人清掉範例。
+  const marks = (await pool.query(`select table_name as t, jsonb_array_length(config #> '{sample,ids}') as n from tabloom.views where database_id = $1 and config ? 'sample'`, [a![0]!.id])).rows
+  expect(new Map(marks.map((m) => [m.t, m.n]))).toEqual(new Map(STORY.map((t) => [t.name, t.rows.length])))
+  expect((await ok('amy', 'GET', `/databases/${a![0]!.id}/tables`)).tables.filter((t: { sampled?: true }) => t.sampled)).toEqual([])
+  // 業務第一件事是找自己的客戶：客戶從商機帶過來，也要搜尋得到。
+  const dolphin = { match: 'all', filters: [], sorts: [], search: '海豚', limit: 50, offset: 0 }
+  const needs = (await ok('amy', 'POST', `/databases/${a![0]!.id}/tables/客戶需求/query`, dolphin)).rows as { values: Record<string, string> }[]
+  expect(needs.map((r) => r.values['客戶'])).toEqual(Array(4).fill('海豚雲端'))
+  expect(needs.filter((r) => r.values['回覆狀態'] === '可以回覆')).toHaveLength(3)
   expect((await roles('tabloom_amy_%')).filter((r) => !had.includes(r))).toHaveLength(1)
-  await ok('amy', 'POST', `/databases/${a![0]!.id}/tables/客戶/rows`, { values: { 名稱: '我加的' } })
+  await ok('amy', 'POST', `/databases/${a![0]!.id}/tables/客戶/rows`, { values: { 客戶: '我加的' } })
   await ok('boss', 'DELETE', `/databases/${a![0]!.id}/members/${id}`)
   expect(await lists('amy')).toEqual([])
 })
@@ -85,23 +96,26 @@ test('重建：全部換回示範資料，帳號、群組與權限不變，原�
   await ok('boss', 'POST', `${at}/groups`, { group: team, access: 'view' })
   await ok('amy', 'POST', `${at}/tables`, { name: '亂玩的' })
   const { rows: [first] } = await pool.query('select id::text from public."客戶" order by id limit 1')
-  await ok('amy', 'POST', `${at}/tables/客戶/changes`, { update: [{ id: first.id, values: { 名稱: '改壞了' } }] })
+  await ok('amy', 'POST', `${at}/tables/客戶/changes`, { update: [{ id: first.id, values: { 客戶: '改壞了' } }] })
   const had = await roles('tabloom_key_%')
   await ok('boss', 'POST', `${at}/keys`, { name: '測試', tables: ['客戶'] })
   expect((await roles('tabloom_key_%')).length).toBe(had.length + 1)
-  await ok('boss', 'PUT', `${at}/members/${amy}/limits/專案`, { match: 'all', filters: [], hidden: true })
-  expect(await names('amy')).not.toContain('專案')
+  await ok('boss', 'PUT', `${at}/members/${amy}/limits/商機`, { match: 'all', filters: [], hidden: true })
+  expect(await names('amy')).not.toContain('商機')
 
   expect((await send('amy', 'GET', '/playground')).status).toBe(403)
   expect((await send('amy', 'POST', '/playground/reset', { tables: [] })).status).toBe(403)
   expect((await send('boss', 'POST', '/playground/reset', { tables: DEMO })).body.error).toContain('和你剛才看到的不一樣')
   expect(await names('boss')).toContain('亂玩的')
 
+  // 按之前看得到還有誰改過；自己不算。
+  expect((await ok('boss', 'GET', '/playground')).others).toEqual(['amy@example.com'])
   await reset()
   expect(await demo()).toBe(db)
+  expect((await ok('boss', 'GET', '/playground')).others).toEqual([])
   expect(await names('amy')).toEqual(DEMO)
-  expect((await pool.query('select "名稱" from public."客戶" order by id')).rows.map((r) => r['名稱'])).toEqual(['山海精機', '日日選物', '安和診所', '青田學苑'])
-  await ok('amy', 'POST', `${at}/tables/專案/rows`, { values: { 名稱: '重建後加的', 狀態: '進行中' } })
+  expect((await pool.query('select "客戶" from public."客戶" order by id')).rows.map((r) => r['客戶'])).toEqual(['海豚雲端', '山貓伺服器', '白鷺儲存', '赤松電信', '銀杏醫療'])
+  await ok('amy', 'POST', `${at}/tables/商機/rows`, { values: { 商機: '重建後加的', 階段: '驗證中' } })
   // 剛才先自己加入的人，照個別的權限；群組的分享也還在。
   expect(await names('cat')).toEqual(DEMO)
   const { rows: people } = await pool.query('select user_id::text as id from tabloom.members where database_id = $1', [db])
@@ -115,9 +129,9 @@ test('重建：全部換回示範資料，帳號、群組與權限不變，原�
   expect((await lists('amy')).map((d) => d.id)).toEqual([db])
   const old = (await ok('boss', 'GET', `/databases/${before.id}/tables`)).tables
   expect(old.map((t: { name: string }) => t.name).sort()).toEqual([...DEMO, '亂玩的'].sort())
-  expect(old.find((t: { name: string }) => t.name === '專案').views.map((v: { name: string }) => v.name)).toContain('進行中，依截止日')
+  expect(old.find((t: { name: string }) => t.name === '設計規格').views.map((v: { name: string }) => v.name)).toContain('還沒達標的')
   const { rows: [kept] } = await pool.query('select schema_name as schema from tabloom.databases where id = $1', [before.id])
-  expect((await pool.query(`select from "${kept.schema}"."客戶" where "名稱" = '改壞了'`)).rowCount).toBe(1)
+  expect((await pool.query(`select from "${kept.schema}"."客戶" where "客戶" = '改壞了'`)).rowCount).toBe(1)
   const { rows: [role] } = await pool.query('select username from tabloom.members where database_id = $1 and user_id = $2', [db, amy])
   expect((await pool.query(`select has_schema_privilege($1, $2, 'usage') as can`, [role.username, kept.schema])).rows[0].can).toBe(false)
 
@@ -125,7 +139,7 @@ test('重建：全部換回示範資料，帳號、群組與權限不變，原�
   await reset()
   expect((await lists('boss')).map((d) => d.name).sort()).toEqual(['示範資料庫', '示範資料庫（重建前）'].sort())
   expect((await pool.query(`select from pg_namespace where nspname ~ '^tabloom_(next|before)_'`)).rowCount).toBe(1)
-})
+}, 60_000)
 
 test('換上去時有人占著表格：說明原因，現在的內容完全不變', async () => {
   const c = await pool.connect()
@@ -137,7 +151,7 @@ test('換上去時有人占著表格：說明原因，現在的內容完全不�
   expect((await lists('boss')).length).toBe(1)
   expect((await pool.query(`select from pg_namespace where nspname ~ '^tabloom_(next|before)_'`)).rowCount).toBe(0)
   await reset()
-})
+}, 60_000)
 
 test('每天清晨重建一次；剛開啟的先不動，有人在改就等', async () => {
   const { playground } = tabloom, id = await demo()
@@ -149,14 +163,55 @@ test('每天清晨重建一次；剛開啟的先不動，有人在改就等', as
   await last('2027-01-10T03:00:00Z')
   // 台北的半夜還算前一天；清晨四點以後才做。
   expect(await at('2027-01-10T19:30:00Z')).toBe(false)
-  await ok('boss', 'POST', `/databases/${id}/tables/客戶/rows`, { values: { 名稱: '還在玩' } })
+  await ok('boss', 'POST', `/databases/${id}/tables/客戶/rows`, { values: { 客戶: '還在玩' } })
   await quiet('2027-01-10T19:50:00Z')
   expect(await at('2027-01-10T20:05:00Z')).toBe(false)
   expect(await at('2027-01-10T20:30:00Z')).toBe(true)
-  expect((await pool.query(`select from public."客戶" where "名稱" = '還在玩'`)).rowCount).toBe(0)
+  expect((await pool.query(`select from public."客戶" where "客戶" = '還在玩'`)).rowCount).toBe(0)
   await last('2027-01-10T20:30:00Z')
   await quiet('2026-12-01T00:00:00Z')
   expect(await at('2027-01-11T10:00:00Z')).toBe(false)
   // 停用了很久再開啟，也先讓大家看到說明。
   expect(await at('2027-02-20T21:00:00Z')).toBe(false)
+}, 60_000)
+
+test('關掉每天重建時，時間到了也不動，管理員仍然可以自己按', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const manual = await start(DATA, false)
+  try {
+    const tick = vi.spyOn(manual.playground!, 'tick')
+    await vi.advanceTimersByTimeAsync(3 * 60_000)
+    expect(tick).not.toHaveBeenCalled()
+    expect((await send('boss', 'GET', '/databases', undefined, manual)).body.find((d: { playground?: string }) => d.playground)).toMatchObject({ playground: 'manual' })
+    await pool.query(`insert into public."客戶" ("名稱") values ('亂玩的')`)
+    expect((await send('boss', 'POST', '/playground/reset', { tables: DEMO }, manual)).status).toBe(200)
+    expect((await pool.query(`select from public."客戶" where "名稱" = '亂玩的'`)).rowCount).toBe(0)
+  } finally { vi.useRealTimers(); await manual.app.close() }
+})
+
+test('同一個站另外開的資料庫不是示範：有自己的一區，重建示範時完全不動', async () => {
+  // 測試的 PostgreSQL 不一定開了加密連線。
+  const local = new URL(DATA)
+  local.searchParams.set('sslmode', 'disable')
+  const provisioner = new SharedDatabase(local.href)
+  const made = await createApp({ pool, secret: 'x'.repeat(32), url: URL_, playground: DATA, playgroundDaily: false, ordering: true, provisioner })
+  const call = async (method: 'GET' | 'POST', path: string, body?: object) => {
+    const r = await send('boss', method, path, body, made)
+    expect([r.status, r.body.error]).toEqual([200, undefined])
+    return r.body
+  }
+  try {
+    await call('POST', '/orders', { dept: '總務部', name: '正式資料', purpose: '放真的資料', secrecy: 'internal' })
+    await call('POST', `/orders/${(await call('GET', '/orders')).orders[0].id}/approve`, {})
+    const formal = (await call('GET', '/databases')).find((d: { name: string }) => d.name.includes('正式資料'))
+    expect(formal).not.toHaveProperty('playground')
+    await call('POST', `/databases/${formal.id}/tables`, { name: '設備' })
+    await call('POST', `/databases/${formal.id}/tables/設備/rows`, { values: { 名稱: '投影機' } })
+    await call('POST', '/playground/reset', { tables: DEMO })
+    expect((await call('POST', `/databases/${formal.id}/tables/設備/query`, { match: 'all', filters: [], sorts: [], search: '', offset: 0, limit: 10 })).rows).toMatchObject([{ values: { 名稱: '投影機' } }])
+    expect((await call('GET', `/databases/${formal.id}/tables`)).tables.map((t: { name: string }) => t.name)).toEqual(['設備'])
+  } finally {
+    await made.app.close()
+    for (const { name } of (await pool.query(`select rolname as name from pg_roles where rolname ~ '^ws_'`)).rows) await pool.query(`grant "${name}" to current_user; drop owned by "${name}" cascade; drop role "${name}"`)
+  }
 })

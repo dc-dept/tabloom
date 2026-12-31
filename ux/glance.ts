@@ -73,6 +73,8 @@ export const glance = (page: Page): Promise<Glance> => page.evaluate((LIMITS) =>
     for (let d = 0; d <= long; d += 3) {
       const q = p.getPointAtLength(d), x = q.x * m.a + q.y * m.c + m.e, y = q.x * m.b + q.y * m.d + m.f
       if (x < 0 || y < 0 || x > wide || y > high) continue
+      // 捲到手機下面那排按鈕後面的，往下捲就看得到，不算切斷。
+      if (document.elementFromPoint(x, y)?.closest('.bottombar')) continue
       all++
       const t = texts.find((t) => x > t.left + 1 && x < t.right - 1 && y > t.top + 2 && y < t.bottom - 2)
       const on = document.elementsFromPoint(x, y), at = on.findIndex((e) => e === p || e.contains(p) || (e as Element).closest('svg') === p.ownerSVGElement)

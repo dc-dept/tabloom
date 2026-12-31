@@ -1,6 +1,6 @@
 import { labelFieldOf } from '../shared/csv.ts'
 import { canProject } from '../shared/project.ts'
-import { bandNames, canGate, canLookUp, canSingleOut, formulaKind, markFilters, OPS, rollupOps, ruleFields, type CellValue, type Field, type FieldKind, type Formula, type MaskedField, type Numbering, type Awaiting, type Deleted, type Rule, type Table, type View } from '../shared/types.ts'
+import { bandNames, canGate, canLookUp, canSingleOut, DEMO, formulaKind, markFilters, OPS, rollupOps, ruleFields, type CellValue, type Field, type FieldKind, type Formula, type MaskedField, type Numbering, type Awaiting, type Deleted, type Rule, type Table, type View } from '../shared/types.ts'
 import { canMask } from '../shared/mask.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -181,7 +181,7 @@ export function byNumber(a: string, b: string): number {
 
 /** 刪除、還沒過 7 天的表格；table 是現在的名稱。 */
 export interface Aside extends Deleted { table: string }
-interface Loaded { tables: Table[]; aside: Aside[] }
+interface Loaded { tables: Table[]; aside: Aside[]; limited: boolean }
 
 async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<string> | null, whole: boolean): Promise<Loaded> {
   const saved = await meta.fields()
@@ -400,17 +400,18 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   for (const { name, by, at, of } of drafts.all) { const table = tables.get(name); if (table) table.draft = { by, at, ...(of && { of }) } }
   // 有沒有藏起來的欄位、叫什麼名稱，都不告訴他。
   for (const [name, { match, filters }] of limits) { const table = tables.get(name); if (table && filters.length) table.limit = { match, filters } }
+  const limited = [...tables.values()].some((t) => t.partial) || [...limits.values()].some((l) => l.hidden)
   for (const { table_name, config: whole, owner, ...rest } of views) {
     const table = tables.get(table_name)
     // 別人只給自己看的，不列出來。
     if (!table || (owner && !meta.isMe(owner))) continue
     const config = seenOnly(table, whole, [...tables.values()])
-    const view = { ...rest, ...(rest.kind !== 'base' && { name: seenName([...tables.values()], table, { ...rest, owner, config: whole }, config) }), ...(owner && { mine: true }), config, ...(lessThan(table, whole, [...tables.values()]) && { less: true as const }) }
+    const view = { ...rest, ...(rest.kind !== 'base' && { name: seenName({ tables: [...tables.values()], limited }, table, { ...rest, owner, config: whole }, config) }), ...(owner && { mine: true }), config, ...(lessThan(table, whole, [...tables.values()]) && { less: true as const }) }
     if (view.kind !== 'base') table.views.push(view as View)
     else {
       // 練習的表格不必清掉範例，換一關就會整張換新。
       if (whole.sample?.practice) table.practice = whole.sample.practice
-      else if (whole.sample) table.sampled = true
+      else if (whole.sample && whole.sample.template !== DEMO) table.sampled = true
       table.layout = { widths: view.config.widths, order: view.config.order, totals: view.config.totals }
       // 已經不適用的條件就略過。
       table.marks = (view.config.marks ?? []).filter((m) => markFilters(m).every((c) => { const f = table.fields.find((x) => x.name === c.field); return !!f && OPS[f.kind].includes(c.op) }))
@@ -418,13 +419,13 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   }
   // 練習時自己攤開的明細表，也是練習的。
   for (const { practice, fields } of [...tables.values()]) if (practice) for (const f of fields) { const detail = tables.get(f.cell?.table ?? ''); if (detail) detail.practice ??= { ...practice, part: '明細' } }
-  return { tables: [...tables.values()].sort((a, b) => byNumber(a.name, b.name)), aside: only || meta.frozen ? [] : mine }
+  return { tables: [...tables.values()].sort((a, b) => byNumber(a.name, b.name)), aside: only || meta.frozen ? [] : mine, limited }
 }
 
 /** 別人練習用的表格不列出來。內容都是編造的，所以只是免得清單很亂，不是權限；調整結構時仍然看得到全部。 */
 export function forMe(cat: Catalog, user: string) {
   const others = cat.tables.filter((t) => t.practice && t.practice.user !== user)
-  return others.length ? new Catalog(cat.schema, { tables: cat.tables.filter((t) => !others.includes(t)), aside: cat.aside }, cat.meta, cat.chosen) : cat
+  return others.length ? new Catalog(cat.schema, { tables: cat.tables.filter((t) => !others.includes(t)), aside: cat.aside, limited: cat.limited }, cat.meta, cat.chosen) : cat
 }
 
 /** 照分數分出來的等級，和單選一樣用挑的來篩選；選項要改算式才會變。 */
@@ -441,13 +442,16 @@ export class Catalog {
   held: Held[] | null = null
   /** 他能救回的、刪除的表格，包括跟著一起刪除的明細表。 */
   readonly aside: Aside[]
+  /** 有沒有他看不到的表格或欄位；只給伺服器判斷用，不能告訴他。 */
+  readonly limited: boolean
   /** 是不是個人金鑰，只看得到本人勾選的那幾張表。 */
   readonly chosen: boolean
   /** 用名稱查一張表時，記下它有人用。 */
   used: (table: string) => void = () => {}
-  constructor(schema: string, { tables, aside }: Loaded, meta: Meta, chosen = false) {
+  constructor(schema: string, { tables, aside, limited }: Loaded, meta: Meta, chosen = false) {
     this.chosen = chosen
     this.aside = aside
+    this.limited = limited
     this.schema = schema
     this.tables = tables
     this.meta = meta

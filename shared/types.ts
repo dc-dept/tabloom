@@ -1,4 +1,4 @@
-import type { Chapter } from './tour.ts'
+import type { Chapter, TourProgress } from './tour.ts'
 // 前後端共用的型別與欄位規則。
 import type { DbState } from './registry.ts'
 
@@ -276,6 +276,8 @@ export interface ViewConfig extends Arrangement {
   /** 看不到這張表的程式帳號；只存在設定裡。 */
   closed?: string[]
 }
+/** 示範資料整份都是編造的，不是要換成自己資料的範本，畫面不請人清掉範例。 */
+export const DEMO = 'demo'
 export interface Sample { template: string; group: string; ids: string[]; practice?: Practiced }
 /** 動手練習用的表格是誰的、在練習裡是哪一張、什麼時候開始的；只有本人看得到。 */
 export interface Practiced { user: string; part: string; at: string }
@@ -655,8 +657,8 @@ export interface SavedQuestion { table: string; text: string }
 
 export type SslMode = 'verify' | 'require' | 'disable'
 
-export interface Me { id: string; email: string; admin: boolean; display: Display; /** 走完的導讀章節；沒有的話就是還沒看過也沒跳過。 */ toured?: Chapter[]; /** 這個應用程式在平台上的負責人。 */ owner?: true }
-export interface User extends Omit<Me, 'owner' | 'display' | 'toured'> { active: boolean }
+export interface Me { id: string; email: string; admin: boolean; display: Display; /** 走完的導讀章節；沒有的話就是還沒看過也沒跳過。 */ toured?: Chapter[]; /** 導讀每章看過幾次、停在哪裡。 */ tour?: TourProgress; /** 這個應用程式在平台上的負責人。 */ owner?: true }
+export interface User extends Omit<Me, 'owner' | 'display' | 'toured' | 'tour'> { active: boolean }
 
 export interface Database {
   id: string
@@ -678,14 +680,14 @@ export interface Database {
   asking: number
   /** 停用之後只能看，封存之後打不開。 */
   state: DbState
-  /** 測試區大家共用的示範資料，每天重建。 */
-  playground?: true
+  /** 測試區大家共用的示範資料：每天重建，或管理員按了才重建。 */
+  playground?: 'daily' | 'manual'
   /** 由系統管理員配發的，連線的密碼只有 tabloom 知道。 */
   given: boolean
 }
 
 /** 按下重建之前要看清楚的。 */
-export interface PlaygroundPlan { /** 會清掉的表格。 */ tables: string[]; /** 重建前的內容留給誰看。 */ manager: string; /** 已經有上一次留下的。 */ before: boolean }
+export interface PlaygroundPlan { /** 會清掉的表格。 */ tables: string[]; /** 除了自己，還有誰在這裡改過資料，最近的在前。 */ others: string[]; /** 重建前的內容留給誰看。 */ manager: string; /** 已經有上一次留下的。 */ before: boolean }
 
 /** tabloom 替成員建立帳號時給的權限；null 表示成員使用自己的 PostgreSQL 帳號。 */
 /** edit 的人也能建立新表，並管理自己建立的。 */
@@ -1276,9 +1278,6 @@ export interface NameMatch { to: string; values: number; found: number }
 export const mostlyIn = ({ found, values }: { found: number; values: number }) => found >= 2 && found * 10 >= values * 6
 /** 別張表同樣名稱的欄位是怎麼填的，用來判斷新的欄位該不該從 to 挑選；linked 表示那一欄就是從 to 挑的。 */
 export interface FieldHint extends NameMatch { table: string; field: string; linked: boolean }
-
-/** 關係圖上自己移過的表格：左上角在哪裡。 */
-export type DiagramPlaces = Record<string, [x: number, y: number]>
 
 /** 每個人自己按了「先不要」的建議；內容不同就算另一件。 */
 export const adviceKey = (a: Advice): string[] => ('connect' in a ? ['connect', a.connect.field, a.connect.to] : 'spread' in a ? ['spread', a.spread.unit, a.spread.columns[0]!.field] : ['split', a.split.by])

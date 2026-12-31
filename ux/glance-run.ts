@@ -36,10 +36,7 @@ try {
   const world = await newWorld()
   try {
     await linked(world.call)
-    for (const [device, phone] of [['電腦', false], ['手機', true]] as const) for (const own of [false, true]) {
-      // 自己拖過位置之後，常常差一點點沒對齊。
-      if (own) await world.call('PUT', '/diagram', { 設備借用: [10, 30], 設備清單: [260, 10], '範例-專案清單': [0, 90], '範例-專案工作': [260, 90], '範例-釋出紀錄': [10, 210], '範例-料號清單': [260, 210], 客戶: [510, 180], 專案: [250, 340], 工作: [20, 410], 往來公司: [510, 370], 名片: [260, 520], 往來紀錄: [10, 560] })
-      else await world.call('PUT', '/diagram', {})
+    for (const [device, phone] of [['電腦', false], ['手機', true]] as const) {
       const page = await world.open(browser, { phone }); page.setDefaultTimeout(8000)
       if (!phone) await page.setViewportSize({ width: 1600, height: 900 })
       if (phone) {
@@ -50,7 +47,7 @@ try {
       } else { await page.locator('.sidebar').getByText('專案', { exact: true }).click(); await page.getByRole('button', { name: '看關係圖' }).first().click() }
       if (await page.getByRole('button', { name: '看全部', exact: true }).count()) await page.getByRole('button', { name: '看全部', exact: true }).click()
       await page.locator('.table-box').first().waitFor(); await page.waitForTimeout(500)
-      const name = `${device} 關係圖${own ? '（自己拖過）' : ''}`
+      const name = `${device} 關係圖`
       found[name] = await glance(page)
       await page.screenshot({ path: `${dir}/${name}.png` })
     }

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import { fixedText, readEmails, typedSoFar, wrongText } from '../../shared/emails.ts'
+import { wrongText } from '../../shared/emails.ts'
 import type { AccessRequest, GroupShare, Member, MyRequest, PeopleGroup, PeopleGroups, Table } from '../../shared/types.ts'
 import type { Ended, Whom } from '../../shared/org.ts'
 import { account } from './api.ts'
 import { InviteLinks, leftoverText, linkOf, names, RemoveButton } from './DatabaseDialogs.tsx'
 import { useAction } from './dialogs.tsx'
+import { emailsOf, PeopleInput, unsettled, type Pick } from './PeopleInput.tsx'
 import { hosted } from './hosted.ts'
 import { BrandMark, Dialog, Hint, isComposing } from './ui.tsx'
 
@@ -19,32 +20,62 @@ export const endOf = (day: string) => new Date(`${day}T23:59:59`).toISOString()
 export const untilText = (until: string) => new Date(until).toLocaleDateString('zh-TW')
 
 /** 先選好看得到哪些表格；不是自己的帳號建立的表格沒辦法藏。 */
-export function TablePicker({ tables, hidden, open, onChange }: { tables: Table[]; hidden: string[]; open?: boolean; onChange: (hidden: string[]) => void }) {
-  const hideable = (t: Table) => t.can.alter
+const countText = (tables: Table[], hidden: string[]) => (hidden.length ? `${tables.length - hidden.length} 張，共 ${tables.length} 張` : `全部 ${tables.length} 張`)
+
+export function TablePicker({ tables, hidden, onChange }: { tables: Table[]; hidden: string[]; onChange: (hidden: string[]) => void }) {
   if (tables.length < 2) return null
   return (
-    <details className="which" open={open || undefined}>
-      <summary>看得到哪些表格：{hidden.length ? `${tables.length - hidden.length} 張，共 ${tables.length} 張` : `全部 ${tables.length} 張`}（更改）</summary>
+    <details className="which">
+      <summary>看得到哪些表格：{countText(tables, hidden)}（更改）</summary>
+      <TableChoices tables={tables} hidden={hidden} onChange={onChange} />
+    </details>
+  )
+}
+
+function TableChoices({ tables, hidden, onChange }: { tables: Table[]; hidden: string[]; onChange: (hidden: string[]) => void }) {
+  const hideable = (t: Table) => t.can.alter
+  return (
+    <>
       {tables.length > 2 && <p><button type="button" className="link" onClick={() => onChange(hidden.length ? [] : tables.filter(hideable).map((t) => t.name))}>{hidden.length ? '全部都勾' : '全部不勾，只勾要給的'}</button></p>}
       <div className="choices-list">{tables.map((t) => (
         <label key={t.name} className="toggle"><input type="checkbox" checked={!hidden.includes(t.name)} disabled={!hideable(t)} onChange={(e) => onChange(e.target.checked ? hidden.filter((n) => n !== t.name) : [...hidden, t.name])} />{t.name}{t.draft && <small className="side-stage">草稿，變成正式才看得到</small>}</label>
       ))}</div>
-    </details>
+    </>
   )
 }
 
 /** day 是空的表示一直可以用。 */
 export function UntilPicker({ day, onChange }: { day: string; onChange: (day: string) => void }) {
-  const after = (days: number) => dayOf(new Date(Date.now() + days * 86_400_000))
   return (
     <details className="which">
       <summary>可以用到什麼時候：{day ? `${untilText(endOf(day))}為止` : '一直可以'}（更改）</summary>
+      <UntilChoices day={day} onChange={onChange} />
+    </details>
+  )
+}
+
+function UntilChoices({ day, onChange }: { day: string; onChange: (day: string) => void }) {
+  const after = (days: number) => dayOf(new Date(Date.now() + days * 86_400_000))
+  return (
+    <>
       <div className="inline">
         <input type="date" aria-label="可以用到哪一天" min={dayOf(new Date())} value={day} onChange={(e) => onChange(e.target.value)} />
         <button type="button" onClick={() => onChange(after(14))}>兩週</button><button type="button" onClick={() => onChange(after(30))}>30 天</button>
         {day && <button type="button" className="link" onClick={() => onChange('')}>不設期限</button>}
       </div>
       <Hint>適合外部稽核、短期支援的人；過了那一天就打不開，不必記得回來移除。</Hint>
+    </>
+  )
+}
+
+/** 邀請時的設定併成一行：看得到哪些表一定寫出來，要改才打開。 */
+export function InviteScope({ tables, hidden, onHidden, day, onDay, own, onOwn, open }: { tables: Table[]; hidden: string[]; onHidden: (hidden: string[]) => void; day: string; onDay: (day: string) => void; /** 用對方自己的資料庫帳號，看得到什麼不由這裡決定。 */ own: boolean; onOwn: (own: boolean) => void; open?: boolean }) {
+  return (
+    <details className="which scope" open={open || undefined}>
+      <summary><span>{own ? '看得到什麼由對方的帳號決定' : `看得到${hidden.length ? ' ' : ''}${countText(tables, hidden)}表`}，{day ? `用到 ${untilText(endOf(day))}` : '一直可以用'}</span><b>更改</b></summary>
+      {!own && tables.length > 1 && <section><h4>看得到哪些表格</h4><TableChoices tables={tables} hidden={hidden} onChange={onHidden} /></section>}
+      <section><h4>可以用到什麼時候</h4><UntilChoices day={day} onChange={onDay} /></section>
+      <section><h4>用哪個帳號連線</h4><label className="toggle"><input type="checkbox" checked={own} onChange={(e) => onOwn(e.target.checked)} />對方已經有自己的 PostgreSQL 帳號，要用那個帳號連線</label></section>
     </details>
   )
 }
@@ -61,7 +92,7 @@ export function ShareGroup({ database, tables, shared, admin, admins, onManage, 
   const share = useAction(async () => {
     const { unshared, restored } = await account.shareGroup(database, id, access, hidden)
     setId(''); setHidden([])
-    await onDone(`「${group!.name}」的 ${group!.size} 個人登入後就會看到。${restored?.length ? '以前分享過，沿用當時藏起來的內容，請在下面的清單確認。' : ''}${unshared.length ? `你的資料庫帳號不能完整分享${names(unshared)}，請資料庫管理者開放。` : ''}`)
+    await onDone(`「${group!.name}」的 ${group!.size} 個人登入後就會看到。${restored?.length ? '以前分享過，沿用當時藏起來的內容，請在下面確認。' : ''}${unshared.length ? `你的資料庫帳號不能完整分享${names(unshared)}，請資料庫管理者開放。` : ''}`)
   }, () => {})
   const manage = admin ? <button type="button" className="link" onClick={onManage}>管理群組</button> : null
   // 群組是大家共用的，只有系統管理員能改；說清楚找誰，才不會一直找按鈕。
@@ -70,7 +101,7 @@ export function ShareGroup({ database, tables, shared, admin, admins, onManage, 
   if (!groups) return list.error ? <p className="error" role="alert">{list.error}</p> : <p className="hint">正在讀取群組…</p>
   if (!free.length) return (
     <div className="notice">
-      <Hint className="">{groups.length ? '每個群組都已經分享了，在下面的名單改權限。' : admin ? '還沒有群組。先建立一個，例如「業務部」，之後每個資料庫都能用。' : '還沒有群組。請系統管理員建立，或先用 email 邀請。'} {manage}</Hint>
+      <Hint className="">{groups.length ? '每個群組都已經分享了，在「已經在用的人」改權限。' : admin ? '還沒有群組。先建立一個，例如「業務部」，之後每個資料庫都能用。' : '還沒有群組。請系統管理員建立，或先用 email 邀請。'} {manage}</Hint>
       {askAdmin}
     </div>
   )
@@ -362,21 +393,21 @@ function GroupPeople({ group: { id, name, used, databases, claim, leftover }, co
   const fixed = claim !== null
   const [told, setTold] = useState('')
   const [people, setPeople] = useState<{ id: string; email: string }[] | null>(null)
-  const [typed, setTyped] = useState('')
+  const [picks, setPicks] = useState<Pick[]>([])
   const [links, setLinks] = useState<{ email: string; url: string }[]>([])
   const load = useCallback(() => account.groupPeople(id).then(setPeople), [id])
   const list = useAction(load, () => {})
   useEffect(() => { list.run() }, [load])
-  const { emails, wrong, fixed: widened } = readEmails(typed), noted = typedSoFar(typed)
+  const emails = emailsOf(picks), wrong = unsettled(picks).map((p) => p.text)
   const add = useAction(async () => {
-    if (!emails.length) throw new Error(wrong.length ? `${wrongText(wrong)}不是正確的 email，請改好再加入。` : '請輸入正確的 email。')
+    if (!emails.length) throw new Error(wrong.length ? `${wrongText(wrong)}還不知道是誰，請按一下名字改好。` : '請先選要加入誰。')
     const r = await account.addToGroup(id, emails)
     setLinks(r.links.map((l) => ({ email: l.email, url: linkOf(l.token) })))
-    setTyped([...wrong, ...r.failed.map((f) => f.split('：')[0])].join('\n'))
+    setPicks((now) => now.filter((p) => p.state !== 'ok' || r.failed.some((f) => f.split('：')[0] === p.person!.email)))
     const added = emails.length - r.failed.length
     setTold(added ? `「${name}」加入了 ${added} 位。` : '')
     await load(); await onChanged()
-    if (wrong.length || r.failed.length) throw new Error([wrong.length > 0 && `${wrongText(wrong)}寫錯了，沒有加入。改好再按一次。`, r.failed.length > 0 && `有 ${r.failed.length} 位沒有加入。${r.failed.slice(0, 5).join('；')}`].filter(Boolean).join(''))
+    if (wrong.length || r.failed.length) throw new Error([wrong.length > 0 && `${wrongText(wrong)}還不知道是誰，沒有加入。改好再按一次。`, r.failed.length > 0 && `有 ${r.failed.length} 位沒有加入。${r.failed.slice(0, 5).join('；')}`].filter(Boolean).join(''))
   }, () => {})
   return (
     <div className="group-people">
@@ -385,11 +416,9 @@ function GroupPeople({ group: { id, name, used, databases, claim, leftover }, co
         {people && !people.length && <li className="hint">還沒有人。{fixed && '符合的同事登入後就會出現。'}</li>}</ul>
       {!fixed && !leftover && (
         <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
-          <label>加入同事的 email（可以一次貼上很多個）<textarea autoFocus rows={Math.min(6, Math.max(2, typed.split('\n').length))} value={typed} onChange={(e) => setTyped(e.target.value)} /></label>
-          {noted.length > 0 && !add.busy && !add.error && <p className="notice warn" role="status">{wrongText(noted)}寫錯了，不會加入。</p>}
-        {widened.length > 0 && <p className="hint" role="status">{fixedText(widened)}</p>}
+          <PeopleInput label="要加入誰" autoFocus value={picks} onChange={setPicks} />
           {used > 0 && <Hint>加入後，就看得到分享給這個群組的 {used} 個資料庫。</Hint>}
-          <div className="actions"><button disabled={add.busy || !typed.trim()}>{add.busy ? '加入中…' : emails.length > 1 ? `加入 ${emails.length} 位` : '加入'}</button></div>
+          <div className="actions"><button disabled={add.busy || picks.some((p) => p.state === 'wait')}>{add.busy ? '加入中…' : emails.length > 1 ? `加入 ${emails.length} 位` : '加入'}</button></div>
         </form>
       )}
       {told && !links.length && <p className="notice" role="status">{told}</p>}

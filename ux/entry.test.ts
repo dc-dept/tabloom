@@ -329,7 +329,7 @@ test('篩選開著也看得到整個選單；時間軸從「到哪天結束」�
   } finally { await world.close() }
 })
 
-test('手機：長清單的建議不用捲就看得到、最後一張表看得完、找不到時字不重疊；改開始日可以一起移完成日；按錯 Esc 不會整個關掉', { timeout: 90_000 }, async () => {
+test('手機：長清單的建議在最後、最後一張表看得完、找不到時字不重疊；改開始日可以一起移完成日；按錯 Esc 不會整個關掉', { timeout: 90_000 }, async () => {
   const world = await newWorld()
   try {
     await world.call('POST', '/tables', { name: '裝修工程', fields: [{ name: '項目', kind: 'text' }, { name: '類別', kind: 'text' }, { name: '開始日', kind: 'date' }, { name: '完成日', kind: 'date' }] })
@@ -341,9 +341,11 @@ test('手機：長清單的建議不用捲就看得到、最後一張表看得�
     expect((await add.boundingBox())!.y + (await add.boundingBox())!.height).toBeLessThanOrEqual((await foot.boundingBox())!.y + 1)
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-side.png` })
     await page.locator('.sidebar').getByText('裝修工程').click()
-    await page.locator('.card-tip').waitFor()
+    // 建議在清單最後，不插在資料中間。
+    await page.locator('.card').first().waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gains.png` })
-    expect((await page.locator('.card-tip').boundingBox())!.y).toBeLessThan(500)
+    await page.locator('.cards .gains').scrollIntoViewIfNeeded()
+    expect((await page.locator('.cards .gains').boundingBox())!.y).toBeGreaterThan((await page.locator('.card').last().boundingBox())!.y)
     await page.locator('.card').first().click()
     await page.locator('.record-field[data-field="開始日"] input').first().fill('2027/1/13'); await page.keyboard.press('Tab')
     await page.getByRole('button', { name: '「完成日」也延後 2 天，到 2027/01/15' }).click()

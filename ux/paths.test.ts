@@ -385,11 +385,9 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 說明表格的關係(p) {
     await p.click(p.page.getByRole('button', { name: '資料庫選項' })); await p.click(p.page.getByRole('button', { name: /^表格之間的關係/ }))
-    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-many-tables.png` })
-    const from = (await p.page.locator('.table-box').filter({ has: p.page.getByRole('button', { name: '客戶', exact: true }) }).boundingBox())!, view = (await p.page.locator('.diagram').boundingBox())!
-    await p.page.mouse.move(from.x + 20, from.y + 5); await p.page.mouse.down(); await p.page.mouse.move(view.x + 90, view.y + 100); await p.page.mouse.move(view.x - 60, view.y + 100); await p.page.mouse.up()
-    if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-left.png` })
-    await p.page.waitForTimeout(600)
+    await p.click(p.page.locator('[data-table="設備"]'))
+    await p.page.getByRole('heading', { name: '「設備」怎麼連' }).waitFor()
+    p.answer = (await p.page.locator('.picked .bonds').innerText()).replace(/\s+/g, ' ')
   },
   async 這個月的報價(p) {
     // 從左邊匯入也會問要不要放進欄位相同的表。
@@ -472,8 +470,8 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 看懂怎麼連(p) {
     await p.click(p.page.getByRole('button', { name: '資料庫選項' })); await p.click(p.page.getByRole('button', { name: /^表格之間的關係/ }))
-    await p.page.getByText('每一筆「工作」挑一筆「專案」').waitFor()
-    await p.page.getByText('一筆「客戶」可以有好幾筆「專案」').waitFor()
+    await p.page.getByRole('listitem').filter({ hasText: /^專案\s*有很多\s*工作/ }).waitFor()
+    await p.page.getByRole('listitem').filter({ hasText: /^客戶\s*有很多\s*專案/ }).waitFor()
     p.answer = '工作連到專案；一個客戶可以有好幾個專案'
   },
   async 該放哪裡(p) {
@@ -951,22 +949,24 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 一起維護(p) {
     await p.click('邀請同事、設定權限')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-invite.png` })
-    // 要用到資料庫帳號的選項收在進階設定裡，選單只有兩個等級。
+    // 要用到資料庫帳號的選項收在「更改」裡，選單只有兩個等級。
     expect(await p.page.getByLabel(/^對方可以做什麼/).locator('option').count()).toBe(2)
     await p.type('che@example.com')
     await p.choose('對方可以做什麼', 'edit')
     await p.click('邀請')
     await p.click('複製連結')
     // 收起來的選項仍然能用。
-    await p.page.getByRole('button', { name: '再邀請別人' }).click(); await p.page.getByLabel('同事的 email').fill('own@example.com')
-    await p.page.getByText('進階設定').click()
+    await p.page.getByRole('button', { name: '再邀請別人' }).click(); await p.page.getByLabel('分享給誰').fill('own@example.com')
+    await p.page.locator('.scope > summary').click()
     await p.page.getByLabel(/^對方已經有自己的/).check()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-own.png` })
     await p.page.getByRole('button', { name: '邀請', exact: true }).click()
+    await p.page.getByRole('button', { name: /^已經在用的人/ }).click()
     await p.page.getByText('尚未輸入帳號').waitFor()
   },
   async 讓他自己建(p) {
     await p.click('邀請同事、設定權限')
+    await p.click(p.page.getByRole('button', { name: /^已經在用的人/ }))
     await p.choose(p.page.getByLabel('che@example.com 的權限'), 'edit')
     await p.page.getByText('已把 che@example.com 改成「可以改」').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-create.png` })
@@ -984,6 +984,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 只看業務部(p) {
     await p.click('邀請同事、設定權限')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-members.png` })
+    await p.click(p.page.getByRole('button', { name: /^已經在用的人/ }))
     await p.click(p.page.getByLabel('mei@example.com 看得到哪些資料'))
     await p.choose('哪一張表', '通訊錄')
     await p.click(p.page.locator('dialog .field-choices').getByText('部門'))
@@ -1000,6 +1001,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 藏起薪資(p) {
     await p.click('邀請同事、設定權限')
+    await p.click(p.page.getByRole('button', { name: /^已經在用的人/ }))
     await p.click(p.page.getByLabel('mei@example.com 看得到哪些資料'))
     await p.choose('哪一張表', '薪資')
     await p.click('完全不給看這張表')
@@ -1009,6 +1011,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 薪水不給看手機遮一半(p) {
     await p.click('邀請同事、設定權限')
+    await p.click(p.page.getByRole('button', { name: /^已經在用的人/ }))
     await p.click(p.page.getByLabel('mei@example.com 看得到哪些資料'))
     await p.choose('哪一張表', '名冊')
     await p.choose('「手機」看不看得到', 'mask')
@@ -2460,138 +2463,134 @@ test('從另一張表挑的欄位可以改回自己打字，內容與帶出來�
   }
 })
 
-test('關係圖可以拖曳、縮放，自己排的位置換一台電腦也在', { timeout: 40_000 }, async () => {
+test('不打開表格，清單上就看得出哪些表連在一起；旁邊能直接打開關係圖，看不到的表不會出現', { timeout: 60_000 }, async () => {
   const world = await newWorld()
-  let page = await world.open(browser, {})
-  const open = async () => {
-    page.setDefaultTimeout(5000)
-    await page.getByRole('button', { name: '資料庫選項' }).click(); await page.getByRole('button', { name: /^表格之間的關係/ }).click()
-    await page.locator('.table-box').first().waitFor()
-  }
-  const percent = async () => parseInt(await page.locator('.diagram-tools [aria-live]').innerText()) / 100
-  const box = (name: string) => page.locator('.table-box').filter({ has: page.getByRole('button', { name, exact: true }) })
-  // 縮得很小時方塊會往外長大，所以從中心點算回左上角。
-  const at = (name: string) => box(name).evaluate((e: HTMLElement) => [e.offsetLeft + e.offsetWidth / 2 - 80, e.offsetTop + e.offsetHeight / 2 - 22])
-  const drag = async (name: string, dx: number, dy: number) => {
-    const b = (await box(name).boundingBox())!
-    await page.mouse.move(b.x + 60, b.y + 15); await page.mouse.down(); await page.mouse.move(b.x + 60 + dx / 2, b.y + 15 + dy / 2); await page.mouse.move(b.x + 60 + dx, b.y + 15 + dy); await page.mouse.up()
-  }
-  try {
-    await open()
-    const [was, other] = [await at('客戶'), await at('專案')]
-    await drag('客戶', 60, 120)
-    const now = await at('客戶')
-    expect(Math.abs(now[0]! - was[0]! - 60) <= 10 && Math.abs(now[1]! - was[1]! - 120) <= 10).toBe(true)
-    await page.getByText('位置已經存好').waitFor()
-    // 其他的不動，放開也不會打開那張表。
-    expect((await at('專案')).every((n, i) => Math.abs(n - other[i]!) <= 5)).toBe(true)
-    expect(await page.getByRole('heading', { name: '表格之間的關係' }).count()).toBe(1)
-    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-drag.png` })
-
-    // 縮小後拖同樣的距離，在圖上要走比較遠。
-    await page.getByRole('button', { name: '縮小' }).click(); await page.getByRole('button', { name: '縮小' }).click()
-    const small = await percent()
-    expect(small).toBeLessThan(0.8)
-    await drag('專案', 0, 80)
-    expect(Math.abs((await at('專案'))[1]! - other[1]! - 80 / small) <= 12).toBe(true)
-    await page.getByRole('button', { name: '客戶', exact: true }).last().focus(); await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown')
-    const last = [now[0]!, now[1]! + 40]
-    expect(await at('客戶')).toEqual(last)
-    await page.locator('.diagram').hover(); await page.keyboard.down('Control'); await page.mouse.wheel(0, 40); await page.keyboard.up('Control')
-    await expect.poll(percent).toBeLessThan(small)
-    await page.getByRole('button', { name: '全部看到' }).click()
-    expect(await page.locator('.diagram').evaluate((e) => e.scrollWidth <= e.clientWidth + 1 && e.scrollHeight <= e.clientHeight + 1)).toBe(true)
-    await page.waitForTimeout(500)
-
-    await page.context().close()
-    page = await world.open(browser, {})
-    await open()
-    expect(await at('客戶')).toEqual(last)
-    await page.getByRole('button', { name: '排回原本的樣子' }).click()
-    expect(await at('客戶')).toEqual(was)
-    await page.getByRole('button', { name: '復原', exact: true }).click()
-    expect(await at('客戶')).toEqual(last)
-    // 點一張表，只亮出和它有關的；再打開它。
-    await page.locator('.table-box').getByRole('button', { name: '客戶', exact: true }).click()
-    expect([await box('工作').getAttribute('data-dim'), await box('專案').getAttribute('data-dim')]).toEqual(['true', 'false'])
-    expect(await page.locator('.edge-label').first().innerText()).toMatch(/一筆.+\n很多筆.+/)
-    expect(await page.locator('.table-box li').count()).toBe(0)
-    await page.getByRole('button', { name: '看「客戶」的欄位' }).click(); await box('客戶').getByText('聯絡人').waitFor()
-    await page.getByRole('button', { name: '打開「客戶」' }).click()
-    await page.getByRole('heading', { name: '客戶' }).waitFor()
-  } finally {
-    await page.context().close()
-    await world.close()
-  }
-})
-
-test('表很多時，關係圖一打開字就看得清楚，電腦上看得到全部；按一條線，下面用一句話說誰對誰', { timeout: 60_000 }, async () => {
-  const world = await newWorld()
-  const pairs = [['範本-客戶清單', '範本-拜訪紀錄'], ['範本-客戶清單', '範本-商機'], ['範本-專案清單', '範本-專案工作'], ['範本-車款規格', '範本-車色與選配'], ['範本-設備清單', '範本-設備借用'], ['範本-每月預算', '範本-每月預算分配'], ['範本-會議室', '範本-會議室借用'], ['範本-預算項目', '範本-支出紀錄'], ['範本-庫存品項', '範本-進出紀錄']]
-  for (const name of new Set(pairs.flat())) await world.pool.query(`create table public."${name}" (id bigint generated always as identity primary key, 名稱 text)`)
-  for (const [to, from] of pairs) await world.pool.query(`alter table public."${from}" add column "${to}" bigint references public."${to}"(id)`)
-  await world.call('POST', '/tables/範本-會議室借用/fields', { name: '會用到的設備', kind: 'links', linkTable: '範本-設備清單' })
+  const pairs = [['設備清單', '設備借用'], ['會議室', '會議室借用'], ['部門', '員工名單'], ['設備清單', '保養紀錄'], ['薪資等級', '員工名單']]
+  for (const name of new Set([...pairs.flat(), '公告', '停車證', '值班表'])) await world.pool.query(`create table public."${name}" (id bigint generated always as identity primary key, 名稱 text)`)
+  for (const [to, from] of pairs) await world.pool.query(`alter table public."${from}" add column "${to === '薪資等級' ? '級別' : to}" bigint references public."${to}"(id)`)
   try {
     for (const phone of [false, true]) {
       const page = await world.open(browser, { phone })
       page.setDefaultTimeout(5000)
-      const box = (name: string) => page.locator('.table-box').filter({ has: page.getByRole('button', { name, exact: true }) })
-      const shot = async (name: string) => { if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-map-${name}-${phone ? 'phone' : 'wide'}.png` }) }
-      /** 名稱和它有沒有整張都在圖的範圍裡。 */
-      const inView = (name: string) => box(name).evaluate((e) => { const [b, v] = [e.getBoundingClientRect(), e.closest('.diagram')!.getBoundingClientRect()]; return b.left >= v.left && b.right <= v.right && b.top >= v.top && b.bottom <= v.bottom })
-      /** 圖上最小的字實際有多大，以及有沒有字被切掉。 */
-      const words = () => page.locator('.diagram-canvas').evaluate((c) => {
-        const scale = c.getBoundingClientRect().width / (c as HTMLElement).offsetWidth, all = [...c.querySelectorAll<HTMLElement>('.edge-label > span, .table-box > button > span')].filter((e) => e.offsetWidth)
-        return { smallest: Math.min(...all.map((e) => parseFloat(getComputedStyle(e).fontSize) * scale)), cut: all.filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1 || e.textContent!.includes('…')).map((e) => e.textContent) }
-      })
-      await (phone ? page.locator('.tables, .sidebar').first() : page.locator('.sidebar')).getByText('範本-會議室借用', { exact: true }).click()
-      await page.getByRole('heading', { name: '範本-會議室借用', exact: true }).waitFor()
-      if (phone) { await page.getByRole('button', { name: '表格選項' }).click(); await page.getByText('看關係圖', { exact: true }).click() }
-      else await page.getByRole('button', { name: '看關係圖' }).click()
-      await box('範本-會議室借用').waitFor()
-      const { smallest, cut } = await words()
-      expect(smallest).toBeGreaterThanOrEqual(12)
-      expect(cut).toEqual([])
-      expect(await inView('範本-會議室借用')).toBe(true)
-      await shot('open')
-
-      // 電腦一打開就看得到全部；手機從正在看的表開始，用手指滑，是瀏覽器自己的捲動。
-      const at = () => page.locator('.diagram').evaluate((e) => [e.scrollLeft, e.scrollTop]), overflows = () => page.locator('.diagram').evaluate((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1)
-      expect(await overflows()).toBe(phone)
+      const shot = async (name: string) => { if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-list-${name}-${phone ? 'phone' : 'wide'}.png` }) }
+      const row = (name: string) => page.locator('.side-table').filter({ has: page.getByRole('button', { name, exact: true }) })
+      const near = () => page.locator('.side-table[data-near] > button:first-child').allInnerTexts()
+      await row('設備清單').waitFor()
+      // 相連的排在一起，用一條線括起來；沒有連的沒有線。
+      const all = await page.locator('.side-table').evaluateAll((l) => l.map((e) => [e.querySelector('button')!.innerText, (e as HTMLElement).dataset.run ?? '']))
+      const from = all.findIndex(([n]) => n === '設備清單')
+      expect(all.slice(from, from + 3).map(([, run]) => run)).toEqual(['first', 'mid', 'last'])
+      expect(all.slice(from, from + 3).map(([n]) => n).toSorted()).toEqual(['保養紀錄', '設備借用', '設備清單'].toSorted())
+      expect(all.find(([n]) => n === '公告')).toEqual(['公告', ''])
+      expect(await page.locator('.side-head').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true)
       if (!phone) {
-        // 每張表靠近線的那一邊寫著幾筆，看得出誰對誰。
-        const near = async (name: string) => (await box(name).boundingBox())!.x
-        expect(await page.getByRole('button', { name: /^範本-會議室借用和範本-會議室：/ }).innerText()).toBe(await near('範本-會議室') < await near('範本-會議室借用') ? '一筆對很多筆' : '很多筆對一筆')
-        // 放大後拖著看其他的。
-        while (!await overflows()) await page.getByRole('button', { name: '放大' }).click()
-        const was = await at(), v = (await page.locator('.diagram').boundingBox())!
-        const [x, y] = [v.x + 6, v.y + v.height / 2], by = was[1]! > 60 ? 60 : -60
-        await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y + by / 2); await page.mouse.move(x, y + by); await page.mouse.up()
-        expect(await at()).not.toEqual(was)
-      }
+        await row('設備清單').hover()
+        expect((await near()).toSorted()).toEqual(['保養紀錄', '設備借用'].toSorted())
+        await shot('hover')
+      } else { await row('設備清單').scrollIntoViewIfNeeded(); await shot('open') }
+      // 「⋯」裡列出連在一起的，按了就過去；手機沒有「滑過」，也看得到。
+      await page.getByRole('button', { name: '「設備借用」的選項' }).click()
+      // 選單最下面一項不會被手機的下面那一排蓋住。
+      expect(await page.locator('.side-list .menu').evaluate((e) => { const m = e.getBoundingClientRect(), bar = document.querySelector('.bottombar')?.getBoundingClientRect().top || innerHeight; return m.bottom <= bar })).toBe(true)
+      await shot('menu')
+      await page.locator('.side-list .menu').getByText('設備清單', { exact: true }).click()
+      await page.getByRole('heading', { name: '設備清單', exact: true }).waitFor()
+      if (phone) await page.getByRole('button', { name: '所有表格', exact: true }).click()
+      await page.locator('.side-head').getByRole('button', { name: '看關係圖' }).click()
+      await page.getByRole('heading', { name: '表格之間的關係' }).waitFor(); await page.locator('.table-box').first().waitFor()
+      if (phone) await page.getByRole('button', { name: '所有表格', exact: true }).click()
+      await page.getByRole('button', { name: '找所有表格' }).click()
+      const together = page.getByRole('region', { name: '連在一起的表格' })
+      await together.waitFor()
+      expect(await together.getByRole('listitem').filter({ hasText: '設備清單' }).getByRole('link').count()).toBe(3)
+      expect(await together.getByText('公告').count()).toBe(0)
+      await shot('find')
+      await page.context().close()
+    }
+    // 沒有開放給他的表，不會因為有人連到它就露出名稱。
+    const mate = await world.open(browser, { as: 'view' })
+    const { members } = await world.call('GET', '/members') as { members: { userId: string; email: string }[] }
+    await world.call('PUT', `/members/${members.find((m) => m.email.startsWith('reader'))!.userId}/limits/薪資等級`, { match: 'all', filters: [], hidden: true })
+    await mate.reload()
+    const list = mate.locator('.side-table').filter({ has: mate.getByRole('button', { name: '員工名單', exact: true }) })
+    await list.waitFor()
+    await list.hover(); await mate.getByRole('button', { name: '「員工名單」的選項' }).click()
+    await mate.locator('.side-list .menu').getByText('部門', { exact: true }).waitFor()
+    expect(await mate.content()).not.toContain('薪資等級')
+    await mate.keyboard.press('Escape')
+    await mate.getByRole('button', { name: '找所有表格' }).click()
+    await mate.getByRole('region', { name: '連在一起的表格' }).getByRole('link', { name: '員工名單' }).waitFor()
+    expect(await mate.content()).not.toContain('薪資等級')
+    await mate.context().close()
+  } finally {
+    await world.close()
+  }
+})
 
-      const told = page.locator('.told')
-      const line = (from: string, to: string) => page.getByRole('button', { name: new RegExp(`^${from}和${to}：`) })
-      await line('範本-會議室借用', '範本-會議室').click()
-      await told.getByText('一對多：一筆「範本-會議室」可以有很多筆「範本-會議室借用」，每一筆「範本-會議室借用」只挑一筆「範本-會議室」。').waitFor()
-      // 那句話就在畫面裡，手機下面的選單也沒有蓋住。
-      const covered = () => told.locator('p').evaluate((e) => { const r = e.getBoundingClientRect(); return [r.top + 4, r.bottom - 4].every((y) => e.contains(document.elementFromPoint(r.left + r.width / 2, y))) })
-      await expect.poll(covered).toBe(true)
-      await shot('line')
-      await line('範本-會議室借用', '範本-設備清單').click()
-      await told.getByText('多對多：一筆「範本-會議室借用」可以有很多筆「範本-設備清單」').waitFor()
-      expect(await told.innerText()).toContain('（範本-會議室借用的「會用到的設備」）')
-      // 直接按在線上也可以。
-      await page.getByRole('button', { name: '看全部' }).click()
-      expect(await told.innerText()).toBe('')
-      await page.getByRole('button', { name: '全部看到' }).click()
-      await expect.poll(overflows).toBe(false)
-      const far = await words()
-      expect(far.smallest).toBeGreaterThanOrEqual(11.8); expect(far.cut).toEqual([])
-      await shot('all')
-      const on = await page.locator('.edge-hit').first().evaluate((e) => { const p = e as unknown as SVGPathElement, a = p.getPointAtLength(p.getTotalLength() * 0.12), r = p.ownerSVGElement!.getBoundingClientRect(), k = r.width / p.ownerSVGElement!.clientWidth; return [r.left + a.x * k, r.top + a.y * k] })
-      await page.mouse.click(on[0]!, on[1]!)
-      await expect.poll(() => told.innerText()).toMatch(/^(一對多|多對多|同一張表)：/)
+/** 眼睛會覺得亂的地方，直接在畫面上量：字太小或被切掉、表疊在一起、線穿過表、線壓到字、左邊沒對齊。 */
+const untidy = (page: Page) => page.locator('.relations').evaluate((root) => {
+  const bad: string[] = []
+  const hit = (a: DOMRect, b: DOMRect, by = 1) => a.left < b.right - by && a.right > b.left + by && a.top < b.bottom - by && a.bottom > b.top + by
+  for (const d of root.querySelectorAll<HTMLElement>('.diagram')) {
+    const boxes = [...d.querySelectorAll<HTMLElement>('.table-box')], words = [...d.querySelectorAll('.wire-word')], frame = d.getBoundingClientRect()
+    if (d.scrollWidth > d.clientWidth + 1) bad.push('左右放不下')
+    for (const b of boxes) {
+      const r = b.getBoundingClientRect(), name = b.querySelector('span')!
+      if (parseFloat(getComputedStyle(name).fontSize) < 14) bad.push(`字太小 ${b.title}`)
+      if (name.scrollHeight > name.clientHeight + 6 || name.scrollWidth > name.clientWidth + 1) bad.push(`名稱被切掉 ${b.title}`)
+      if (r.left < frame.left - 1 || r.right > frame.right + 1) bad.push(`超出去 ${b.title}`)
+      for (const o of boxes) if (o !== b && hit(r, o.getBoundingClientRect())) bad.push(`疊在一起 ${b.title} ${o.title}`)
+      for (const w of words) if (hit(r, w.getBoundingClientRect())) bad.push(`字壓到表 ${b.title}`)
+    }
+    for (const p of d.querySelectorAll<SVGPathElement>('.wire > path:not(.tip)')) {
+      const at = p.ownerSVGElement!.getBoundingClientRect(), length = p.getTotalLength()
+      for (let i = 2; i < length - 2; i += 2) {
+        const { x, y } = p.getPointAtLength(i), dot = new DOMRect(at.left + x - .5, at.top + y - .5, 1, 1)
+        for (const e of [...boxes, ...words]) { const r = e.getBoundingClientRect(), trim = e instanceof SVGElement ? 3 : 1; if (hit(dot, new DOMRect(r.left, r.top + trim, r.width, r.height - 2 * trim), 0)) { bad.push(`線碰到 ${e.textContent}`); i = length } }
+      }
+    }
+  }
+  return [...new Set(bad)]
+})
+
+test('關係圖一眼看得懂：對齊、線不碰到表和字；滑到一張只亮它的線，範本和沒連的另外放', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  const pairs = [['客戶', '商機'], ['商機', '報價單'], ['客戶', '訂單'], ['訂單', '訂單明細'], ['產品', '訂單明細'], ['訂單', '出貨單'], ['產品', '庫存'], ['倉庫', '庫存'], ['往來公司', '名片'], ['名片', '往來紀錄'], ['設備清單', '設備借用'], ['設備清單', '保養紀錄'], ['會議室', '會議室借用'], ['範本-車款規格', '範本-車色與選配']]
+  for (const name of new Set([...pairs.flat(), '公告', '範本-停車證'])) await world.pool.query(`create table if not exists public."${name}" (id bigint generated always as identity primary key, 名稱 text)`)
+  for (const [to, from] of pairs) await world.pool.query(`alter table public."${from}" add column "${to}" bigint references public."${to}"(id)`)
+  await world.call('POST', '/tables/會議室借用/fields', { name: '會用到的設備', kind: 'links', linkTable: '設備清單' })
+  try {
+    let first: unknown
+    for (const phone of [false, true, false]) {
+      const page = await world.open(browser, { phone })
+      page.setDefaultTimeout(5000)
+      const box = (name: string) => page.locator(`[data-table="${name}"]`), shot = async (name: string) => { if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-map-${name}-${phone ? 'phone' : 'wide'}.png` }) }
+      await page.locator('.side-head').getByRole('button', { name: '看關係圖' }).click()
+      await box('客戶').waitFor()
+      await shot('open')
+      expect(await untidy(page)).toEqual([])
+      expect(await page.getByRole('group', { name: '範本怎麼連' }).locator('.table-box').allInnerTexts()).toEqual(['範本-車款規格', '範本-車色與選配'])
+      expect(await page.locator('.alone button').allInnerTexts()).toEqual(['公告', '範本-停車證'])
+      if (!phone) {
+        // 重新打開，每張表都在同一個地方。
+        const places = await page.locator('.table-box').evaluateAll((l) => l.map((e) => [(e as HTMLElement).title, (e as HTMLElement).offsetLeft, (e as HTMLElement).offsetTop]))
+        first ??= places
+        expect(places).toEqual(first)
+        await box('訂單').hover()
+        const lit = await page.locator('.wire[data-tone=on]').evaluateAll((l) => l.map((e) => `${(e as SVGElement).dataset.from} ${(e as SVGElement).dataset.to}`))
+        expect(lit.toSorted()).toEqual(['客戶 訂單', '訂單 訂單明細', '訂單 出貨單'].toSorted())
+        await page.mouse.move(2, 2); await page.locator('.wire[data-tone]').first().waitFor({ state: 'detached' })
+      }
+      // 點一張表：下面用同一種說法寫它怎麼連，也能打開；那張表還看得到。
+      await box('設備清單').click()
+      const about = page.getByRole('region', { name: '「設備清單」怎麼連' })
+      expect((await about.getByRole('listitem').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '))).toEqual(['設備清單 有很多 保養紀錄、設備借用 保養紀錄、設備借用的「設備清單」欄', '設備清單 兩邊都有很多 會議室借用 會議室借用的「會用到的設備」欄'])
+      expect(await box('設備清單').evaluate((e) => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + 20, r.top + 20)) })).toBe(true)
+      expect(await about.getByRole('button', { name: '打開「設備清單」' }).evaluate((e) => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + 20, r.top + 10)) })).toBe(true)
+      await shot('picked')
+      await about.getByRole('button', { name: '看全部' }).click(); await about.waitFor({ state: 'detached' })
+      await box('設備清單').click(); await about.getByRole('button', { name: '打開「設備清單」' }).click()
+      await page.getByRole('heading', { name: '設備清單', exact: true }).waitFor()
       await page.context().close()
     }
   } finally {
@@ -2607,7 +2606,7 @@ test('表名下面看得到關聯，按了就過去；刪除時可以挑連著�
   try {
     await total('專案')
     const row = page.getByRole('navigation', { name: '和這張表有關聯的表格' })
-    expect((await row.innerText()).replace(/\s+/g, ' ')).toBe('關聯 客戶 ← 專案 ← 工作 看關係圖')
+    expect((await row.innerText()).replace(/\s+/g, ' ')).toBe('關聯 客戶 有很多 專案 有很多 工作 看關係圖')
     await row.getByRole('link', { name: '客戶' }).click(); await page.getByRole('heading', { name: '客戶', exact: true }).waitFor()
     await page.getByLabel('打開「山海精機」').click(); await page.getByRole('button', { name: /^刪除這筆/ }).click()
     const dialog = page.locator('dialog', { hasText: '刪除「山海精機」？' })
@@ -4623,6 +4622,7 @@ test('手機上新增表格、邀請同事與畫面標籤都放得下；電腦�
     expect((await page.getByLabel('欄位 1', { exact: true }).boundingBox())!.width).toBeGreaterThan(180)
     await page.getByRole('button', { name: '取消' }).click()
     await page.locator('.sidebar').getByText('邀請同事、設定權限').click()
+    await page.getByRole('button', { name: /^已經在用的人/ }).click()
     const remove = page.getByRole('button', { name: /^移除 someone/ })
     await remove.scrollIntoViewIfNeeded()
     await shot('m-invite')
@@ -8061,12 +8061,12 @@ test('手機上畫面的名稱很長時，表名看得完，也不會疊到「�
     page.setDefaultTimeout(5000)
     await page.getByText('客戶', { exact: true }).first().click()
     await view(page, '剩不到三千元的（撥補參考用）')
-    const title = page.locator('.table-head .title h1'), tabs = page.locator('.table-head > .tabs .more-tabs > button'), more = page.getByLabel('表格選項')
+    const title = page.locator('.table-head .title h1'), tabs = page.locator('.table-head .tabs .more-tabs > button'), more = page.getByLabel('表格選項')
     await tabs.getByText('剩不到').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-long-view.png` })
     const [a, b] = [(await tabs.boundingBox())!, (await more.boundingBox())!]
-    // 畫面的名稱自己一行，不和表名搶位置。
-    expect(a.y).toBeGreaterThanOrEqual(b.y + b.height)
+    // 和表名同一排，放不下時縮短的是畫面的名稱。
+    expect(a.x + a.width).toBeLessThanOrEqual(b.x + 1)
     expect(await title.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
   } finally { await page.context().close(); await world.close() }
 })

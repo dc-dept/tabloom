@@ -1,5 +1,5 @@
 import { READER_DAYS, tell, type ReadersPage } from '../shared/readers.ts'
-import type { DiagramPlaces, LastViews, Pin, SavedQuestion, Table } from '../shared/types.ts'
+import type { LastViews, Pin, SavedQuestion, Table } from '../shared/types.ts'
 import { canKeep } from '../shared/types.ts'
 import type { Catalog } from './catalog.ts'
 import type { Db } from './db.ts'
@@ -16,7 +16,7 @@ const MAX_QUESTIONS = 20
 const MAX_TABLES = 20
 // 後面接表格編號的，搬移資料庫時由 deploy/move.sh 換成新的編號；新增一種時那裡也要加。
 const DECLINED = 'declined:', RECENT = 'recent:', VIEW = 'view:', ASKED = 'asked:', QUESTION = 'question:', TABLE = 'table:'
-const DIAGRAM = 'diagram', WEEKLY = 'weekly', FOLDED = 'folded'
+const WEEKLY = 'weekly', FOLDED = 'folded'
 
 /** 每個人自己的習慣，換一台電腦也一樣。只存表格與資料的編號、欄位名稱，以及他自己存的問題，不存資料的內容。 */
 export class Prefs {
@@ -132,19 +132,6 @@ export class Prefs {
     const { rows: [some] } = await this.#db.query<{ teams: boolean }>('select exists (select from tabloom.groups) as teams')
     const tables = mine.map((t) => tell(t.name, rows.filter((r) => r.table === t.name)))
     return { tables: tables.sort((a, b) => (b.people ?? 0) - (a.people ?? 0)), teams: some!.teams }
-  }
-
-  /** 關係圖上，他自己移過的表格放在哪裡；看不到的表格不列出。 */
-  async places(target: Db, cat: Catalog, owner: Owner): Promise<DiagramPlaces> {
-    const { rows: [saved] } = await this.#db.query<{ value: DiagramPlaces }>('select value from tabloom.prefs where database_id = $1 and user_id = $2 and key = $3', [owner.database, owner.user, DIAGRAM])
-    if (!saved) return {}
-    const oids = await this.#oids(target, cat)
-    return Object.fromEntries(cat.tables.flatMap((t) => { const at = saved.value[oids.get(t.name)!]; return at ? [[t.name, at]] : [] }))
-  }
-
-  async place(target: Db, cat: Catalog, owner: Owner, places: DiagramPlaces) {
-    const oids = await this.#oids(target, cat)
-    await this.#save(owner, DIAGRAM, Object.fromEntries(Object.entries(places).map(([name, at]) => [oids.get(cat.table(name).name)!, at])))
   }
 
   /** 每週整理看到哪一週，記那一週的星期一。 */

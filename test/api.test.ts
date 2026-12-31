@@ -3085,17 +3085,6 @@ test('名稱只是像的，依內容對得上多少來選；「先不要」與�
 
   await ok('POST', url('tables', '請購單', 'fields', '窗口', 'connect'), { to: '廠商名單', acceptLoss: 9 })
   expect(await hint('窗口')).toMatchObject({ to: '廠商名單', linked: true, table: '請購單' })
-
-  await ok('PUT', url('diagram'), { 請購單: [40, 80], 廠商名單: [300, 0] })
-  await ok('PATCH', url('tables', '請購單'), { name: '採購單' })
-  expect(await ok('GET', url('diagram'))).toEqual({ 採購單: [40, 80], 廠商名單: [300, 0] })
-  expect((await send('PUT', url('diagram'), { 採購單: [-1, 0] })).status).toBe(400)
-  // 別人的不受影響。
-  const zoe = await signUp('zoe@example.com')
-  await ok('POST', url('members'), { email: 'zoe@example.com', access: 'edit' })
-  expect((await send('GET', url('diagram'), undefined, zoe)).body).toEqual({})
-  const id = (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === 'zoe@example.com').userId
-  await ok('DELETE', url('members', id))
 })
 
 test('雜亂的檔案：畫面判斷的類型與內容，PostgreSQL 都收得下', async () => {

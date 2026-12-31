@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { firstSheet, openBook, otherSheets } from '../../shared/book.ts'
 import { fieldNames, kindsForNew } from '../../shared/csv.ts'
 import { fillIn, matchFields } from '../../shared/match.ts'
+import { arrange, findTogether, ORIGINAL, whyNot, type Choice, type Together } from '../../shared/pieces.ts'
 import { explainColumn, tableTitle, tidy, tidyValues, UNNAMED, type TidyOptions } from '../../shared/tidy.ts'
 import { canMatch, type EditableKind, type ImportResult, type Table, type TableMatch } from '../../shared/types.ts'
 import type { Sheet, SheetData } from '../../shared/xlsx.ts'
@@ -19,6 +20,7 @@ import { LastBooks } from './LastBooks.tsx'
 import { MergeList } from './MergeList.tsx'
 import { useDoubts } from './Doubts.tsx'
 import { ReadNotes } from './ReadNotes.tsx'
+import { SplitCells } from './SplitCells.tsx'
 import { SimilarNote, useSimilar } from './Similar.tsx'
 import { Dialog, FilePick, Tallies } from './ui.tsx'
 
@@ -52,6 +54,18 @@ function readSheet(data: SheetData, options: TidyOptions, file: string) {
   return { ...found, parts: found.parts.map(withoutRefs), rows, notes: [...pictures, ...found.notes, ...notes] }
 }
 
+type Read = ReturnType<typeof readSheet>
+/** 表格上面的標題，常常寫著一格裡的每個值是什麼。 */
+const titles = (data: SheetData, head: number | null) => (head ? data.rows.slice(0, head).flat().filter(Boolean) : [])
+/** 一格寫了好幾個值的欄位，以及要不要分開。 */
+interface Splits { list: Together[]; choices: Choice[] }
+const splitsIn = (read: Read, about: string[], to: Table | null): Splits => {
+  // 要放進去的表格已經有同名的欄位，就照原樣放。
+  const list = findTogether(read.header, read.rows, about).filter((t) => !to || !t.columns.some((i) => to.fields.some((f) => f.name === read.header[i]!.trim())))
+  return { list, choices: list.map((t) => ({ way: t.unsure ? null : 'split', alone: true })) }
+}
+const arranged = (read: Read, { list, choices }: Splits, about: string[]) => arrange(read.header, read.rows, list, choices, { about })
+
 const SKIP = '', NONE: string[][] = []
 
 /** into 是 null 時建立新表格，否則加到既有的表格。tables 用來發現其實已經有同名的表格。 */
@@ -65,7 +79,12 @@ export function ImportDialog({ onBooks, into, db, manager, tables = [], reload, 
   const [sheet, setSheet] = useState<{ index: number; data: SheetData } | null>(null)
   // 使用者改過的判斷：哪一列是欄位名稱、哪些整理不要做。
   const [options, setOptions] = useState<TidyOptions>({})
-  const file = useMemo(() => sheet && readSheet(sheet.data, options, source?.name ?? ''), [sheet, options, source])
+  const raw = useMemo(() => sheet && readSheet(sheet.data, options, source?.name ?? ''), [sheet, options, source])
+  const [splits, setSplits] = useState<Splits>({ list: [], choices: [] })
+  const about = (read: Read, data: SheetData) => [source?.name ?? '', ...titles(data, read.head)].filter(Boolean)
+  const laid = useMemo(() => raw && arranged(raw, splits, about(raw, sheet!.data)), [raw, splits])
+  const file = useMemo(() => raw && laid && { ...raw, header: laid.header, rows: laid.rows }, [raw, laid])
+  const unready = laid && (whyNot(laid, splits.list, splits.choices) ?? (laid.rows.length > MAX_ROWS ? `分開後有 ${laid.rows.length.toLocaleString()} 筆，一次最多 ${MAX_ROWS.toLocaleString()} 筆。` : laid.header.length > 200 ? '分開後超過 200 個欄位。' : null))
   const [name, setName] = useState('')
   const [stage, setStage] = useState<NewStage>(FIRST)
   // 每一欄的去處：新表格是欄位類型，既有表格是欄位名稱；空字串表示不匯入。
@@ -88,8 +107,9 @@ export function ImportDialog({ onBooks, into, db, manager, tables = [], reload, 
     setFound(undefined)
     if (table || !file || file.header.length < 2 || !file.rows.length || !tables.length) return
     const abort = new AbortController(), rows = file.rows.slice(0, 200)
-    api.match([file.header, ...rows], true, abort.signal).then((m) => setFound({ rows: rows.length, matches: m.tables }), () => {}) // 只是提醒，查不到也不影響匯入。
-    return () => abort.abort()
+    // 欄位名稱還在打字時不必每個字都查。
+    const wait = setTimeout(() => api.match([file.header, ...rows], true, abort.signal).then((m) => setFound({ rows: rows.length, matches: m.tables }), () => {}), splits.list.length ? 400 : 0) // 只是提醒，查不到也不影響匯入。
+    return () => { clearTimeout(wait); abort.abort() }
   }, [api, file, table])
   const alike = useSimilar({ name, fields: file?.header ?? [], ...found }, tables, !table && !twin && !!file)
 
@@ -104,11 +124,23 @@ export function ImportDialog({ onBooks, into, db, manager, tables = [], reload, 
   }, [samples])
   const reread = (data: SheetData, next: TidyOptions, to = table) => {
     setMoved(false)
-    const { header, rows } = readSheet(data, next, source?.name ?? '')
+    const read = readSheet(data, next, source?.name ?? ''), found = splitsIn(read, titles(data, read.head), to), { header, rows, kinds } = arranged(read, found, about(read, data))
     setOptions(next)
+    setSplits(found)
     setChecked(null)
     setMatch('')
-    setTargets(to ? placed(header, rows, to) : kindsForNew(header, rows))
+    setTargets(aimed(header, rows, kinds, to))
+  }
+  const aimed = (header: string[], rows: string[][], kinds: (string | undefined)[], to: Table | null) =>
+    (to ? placed(header, rows, to) : kindsForNew(header, rows).map((k, i) => kinds[i] ?? k))
+  /** 改了要怎麼分開：自己選過的去處，欄位還在就照舊。 */
+  const split = (next: Splits) => {
+    const now = arranged(raw!, next, about(raw!, sheet!.data)), fresh = aimed(now.header, now.rows, now.kinds, table)
+    const kept = moved ? now.header.map((h, i) => { const was = laid!.header.indexOf(h); return was >= 0 && laid!.kinds[was] === now.kinds[i] ? targets[was]! : fresh[i]! }) : fresh
+    setSplits(next)
+    setTargets(kept)
+    setChecked(null)
+    setMatch('')
   }
   const show = ({ name: fileName, sheets }: Source, index: number, data: SheetData) => {
     if (data.rows.length < 2) throw new Error(`「${sheets[index]!.name}」裡沒有資料。`)
@@ -153,9 +185,10 @@ export function ImportDialog({ onBooks, into, db, manager, tables = [], reload, 
     const rows = base.map((r) => kept.map((i) => placedCell(r[i]!, i, to)))
     const from = source!.sheets.length > 1 ? `${source!.file}（${source!.sheets[sheet!.index]!.name}）` : source!.file
     const shared = { file: from.slice(-200), check, acceptLoss: checked?.blanked ?? 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }
+    const named = fieldNames(kept.map((i) => file!.header[i]!)), units = kept.flatMap((i, n) => (targets[i] === 'number' && laid!.units[i] ? [[named[n]!, laid!.units[i]!] as const] : []))
     return table
       ? api.importRows(table.name, { fields: kept.map((i) => targets[i]!), rows, ...(by && { match: by }), addNames: names, ...(!check && skip.length && { skip }), ...(!check && checked?.merge?.seen && { seen: checked.merge.seen }), ...shared })
-      : api.importTable({ name, fields: fieldNames(kept.map((i) => file!.header[i]!)), kinds: kept.map((i) => targets[i] as EditableKind), rows, ...stageBody(stage), ...shared })
+      : api.importTable({ name, fields: named, kinds: kept.map((i) => targets[i] as EditableKind), rows, ...(units.length && { units: Object.fromEntries(units) }), ...stageBody(stage), ...shared })
   }
   /** 看過之後又被別人改過的是哪幾列。 */
   const [changed, setChanged] = useState<number[]>([])
@@ -172,7 +205,7 @@ export function ImportDialog({ onBooks, into, db, manager, tables = [], reload, 
   // 檔案裡有內容、表格裡卻沒有地方放的欄位；自動算的欄位本來就不必放。
   const left = table && file ? file.header.flatMap((h, i) => {
     const count = targets[i] === SKIP ? file.rows.filter((r) => r[i]).length : 0
-    return count && !table.fields.some((f) => f.readonly && f.name === h.trim()) ? [{ i, name: h.trim() || `第 ${i + 1} 欄`, count }] : []
+    return count && !(laid!.kinds[i] === 'text' && h.startsWith(ORIGINAL)) && !table.fields.some((f) => f.readonly && f.name === h.trim()) ? [{ i, name: h.trim() || `第 ${i + 1} 欄`, count }] : []
   }) : []
   /** 檔案裡有、但內容對這個人遮住的欄位。 */
   const covered = table && file ? table.fields.filter((f) => f.kind === 'masked' && file.header.some((h, i) => h.trim() === f.name && file.rows.some((r) => r[i]))) : []
@@ -237,6 +270,10 @@ export function ImportDialog({ onBooks, into, db, manager, tables = [], reload, 
                 <option value="">沒有欄位名稱，第一列就是資料</option>
               </select>
             </label>
+            {splits.list.map((t, n) => (
+              <SplitCells key={`${file.part}/${t.columns.join()}`} title={raw!.header} rows={raw!.rows} about={titles(sheet!.data, raw!.head)} together={t} choice={splits.choices[n]!} left={laid!.left[n]!} arranged={laid!} disabled={busy}
+                onChange={(to, choice) => split({ list: splits.list.with(n, to), choices: splits.choices.with(n, choice) })} />
+            ))}
             <Preview header={file.header} rows={file.rows} />
             <ReadNotes notes={[...otherSheets(source!.sheets, sheet!.index), ...file.notes, ...dated?.notes ?? [], ...file.header.flatMap((h, i) => (targets[i] === SKIP || targets[i] === undefined ? [] : explainColumn(h, file.rows.map((r) => r[i]!), table ? writable.find((f) => f.name === targets[i])?.kind as EditableKind : targets[i] as EditableKind, !!table)))]}
               keep={options.keep} disabled={busy} onKeep={(keep) => reread(sheet!.data, { ...options, keep })} />
@@ -325,11 +362,12 @@ export function ImportDialog({ onBooks, into, db, manager, tables = [], reload, 
             ) : !checked.merge && !checked.existing && <div className="notice" role="status" data-first>✓ 檢查完成，{checked.rows.toLocaleString()} 筆都可以匯入。按下面的「匯入 {checked.rows.toLocaleString()} 筆」才會真的放進去。</div>)}
           </>
         )}
+        {file && unready && <p className="hint" role="status">{unready}</p>}
         {error && <p key={error} className="error" role="alert" ref={(e) => { e?.scrollIntoView({ block: 'end' }) }}>{error}</p>}
         <div className="actions stay">
           <button type="button" onClick={onClose}>取消</button>
           {!file ? null
-            : !checked ? <button className="primary" disabled={busy || nothing || !!duplicate || !!twin}>{check.busy ? working || '檢查中…' : '檢查'}</button>
+            : !checked ? <button className="primary" disabled={busy || nothing || !!duplicate || !!twin || !!unready}>{check.busy ? working || '檢查中…' : '檢查'}</button>
               : <button className={checked.blanked ? 'danger' : checked.existing ? '' : 'primary'} disabled={busy || (checked.merge && checked.merge.updated + checked.merge.added <= skip.length)}>
                 {commit.busy ? working || '匯入中…' : checked.merge ? (skip.length ? `更新表格，跳過 ${skip.length.toLocaleString()} 筆` : '更新表格') : `${checked.existing ? '仍然全部新增，' : '匯入 '}${checked.rows.toLocaleString()} 筆${checked.blanked ? `，清空 ${checked.blanked.toLocaleString()} 格` : ''}`}
               </button>}

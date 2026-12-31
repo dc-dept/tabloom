@@ -114,11 +114,13 @@ export function lessThan(table: Table, config: ViewConfig, tables: readonly Tabl
 const PLAIN: Record<string, string> = { grid: '清單', form: '表單', kanban: '看板', calendar: '日曆', timeline: '時間軸', gallery: '圖庫', chart: '圖表', wide: '寬表', overview: '報告' }
 const words = (x: unknown): string[] => (typeof x === 'string' ? [x] : x && typeof x === 'object' ? Object.entries(x).flatMap(([k, v]) => [k, ...words(v)]) : [])
 
-/** 畫面的名稱可能就寫著他看不到的欄位，例如「各部門薪資」；這時只說是哪一種畫面。自己取的名稱照舊。 */
-export function seenName(tables: readonly Table[], table: Table, view: { name: string; kind: string; config: ViewConfig; owner?: string | null; mine?: boolean }, seen = seenOnly(table, view.config, [...tables])) {
-  if (view.owner || view.mine || !tables.some((t) => t.partial)) return view.name
+/** 畫面的名稱可能就寫著他看不到的欄位或表格，例如「各部門薪資」；這時只說是哪一種畫面。自己取的名稱照舊。tables 與 limited 都要用看的那個人的。 */
+export function seenName({ tables, limited }: { tables: readonly Table[]; /** 有沒有他看不到的。 */ limited: boolean }, table: Table, view: { name: string; kind: string; config: ViewConfig; owner?: string | null; mine?: boolean }, seen = seenOnly(table, view.config, [...tables])) {
+  if (view.owner || view.mine || !limited) return view.name
   const left = new Set(words(seen))
-  return words(view.config).some((w) => w.length > 1 && !left.has(w) && view.name.includes(w)) ? PLAIN[view.kind] ?? '畫面' : view.name
+  // 刪除的表格換過名稱，要用原本的名稱來比。
+  const gone = words(view.config).filter((w) => !left.has(w)).map((w) => /^已刪除：(.+) \d+$/.exec(w)?.[1] ?? w)
+  return gone.some((w) => w.length > 1 && view.name.includes(w)) ? PLAIN[view.kind] ?? '畫面' : view.name
 }
 
 /** 看不到的那幾格留在原本的位置；清單裡看不到的欄位也留著。 */

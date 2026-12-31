@@ -24,6 +24,7 @@ import { At, dragsFile, isUpload, pictureOf, Thumb, uploadPicture } from './pict
 import { track } from './track.ts'
 import { Chip, copyToClipboard, Found, isComposing, MenuGroup, MenuItem, NamedLink, OpenLink, Hint, skipClick } from './ui.tsx'
 import { linkTo } from './place.ts'
+import { byKey, enter } from './focus.ts'
 import { PeerCell } from './Peers.tsx'
 import { usePlace } from './together.ts'
 import { LinkedTables, ValueInput } from './ValueInput.tsx'
@@ -151,6 +152,7 @@ interface Props {
 
 type Pos = { r: number; c: number }
 /** row 記住編輯的是哪一筆：編輯時資料可能重新排列，不能只靠位置。 */
+const ARROWS: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }
 type Edit = Pos & { row: Row | undefined; value: CellValue; label?: string | null }
 
 /** 最左邊勾選與編號那一欄的寬度；和 style.css 的 .grid scroll-padding 一樣。 */
@@ -224,6 +226,8 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
 
   // 重新排列後，游標跟著原本那一筆走；那一筆不在畫面上了就放開，免得接著打字改到別筆。
   const seen = useRef({ rows, sel, pos, from })
+  /** 放開之前停在哪裡；接著按方向鍵就從這裡繼續，不然鍵盤會沒有反應。 */
+  const left = useRef<Pos | null>(null)
   useLayoutEffect(() => {
     const was = seen.current
     seen.current = { rows, sel, pos, from }
@@ -239,6 +243,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
     const [r, far] = [find(was.pos.r), find(was.from.r)]
     if (r === was.pos.r && far === was.from.r) return
     const next = r < 0 ? null : { r, c: was.pos.c }
+    if (!next) left.current = was.pos
     setHeld(null)
     setSel(next)
     setAnchor(next && far - r === was.from.r - was.pos.r ? { r: far, c: was.from.c } : next)
@@ -249,6 +254,8 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
     if (pos && (document.activeElement === document.body || grid.current?.contains(document.activeElement))) grid.current?.querySelector(`[data-cell="${pos.r}-${pos.c}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [pos?.r, pos?.c])
   const [room, setRoom] = useState(0)
+  /** 現在實際有多寬；右邊打開說明時會比 room 小。 */
+  const [now, setNow] = useState(0)
   // 右邊打開一筆時表格會變窄，正在看的那一欄不能被擠到畫面外。
   const looking = useRef(pos)
   looking.current = pos
@@ -258,6 +265,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
     let width = el.clientWidth
     let screen = 0
     const see = () => {
+      setNow(el.clientWidth)
       // 只有視窗變大變小才重新分配；右邊打開一筆時，欄寬不要跟著跳。
       if (window.innerWidth !== screen) { screen = window.innerWidth; setRoom(el.clientWidth) } else setRoom((r) => Math.max(r, el.clientWidth))
     }
@@ -374,6 +382,8 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
 
   const openAt = (row: Row, field: Field) => (across ? across.open(row, field) : onOpen(row))
   const startEdit = (at: Pos, replace = false) => {
+    typed.current = replace
+    filling.current = false
     const row = rows[at.r], field = fields[at.c]!
     // 不能改的格子，就打開整筆看完整內容。
     if (across?.fixed(row, field)) return across.onFixed(row, field)
@@ -395,14 +405,28 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
     else if (picked.length && columns.length) onFixed(columns.find((f) => f.kind === 'masked') ?? columns[0]!)
   }
 
+  /** 直接打字開始的，方向鍵是存好再移過去；用 F2、Enter 或滑鼠點進去改的，方向鍵是在字裡面移。和 Excel 一樣。 */
+  const typed = useRef(false)
+  /** 按了 Ctrl+Enter：選到的每一格都填一樣的。 */
+  const filling = useRef(false)
+  const fill = (at: NonNullable<typeof range>, value: string) => {
+    const bottom = Math.min(at.r2, rows.length - 1)
+    if (canEdit && bottom >= at.r1) onPaste(at.r1, at.c1, Array.from({ length: bottom - at.r1 + 1 }, () => Array.from({ length: at.c2 - at.c1 + 1 }, () => value)))
+  }
   /** 打字挑選時按 Tab：選好以後往哪邊移。 */
   const tabbing = useRef(0)
   const finish = (commit: boolean, dr = 0, dc = 0, picked?: Edit) => {
     const e = picked ?? edit
     if (!e) return
-    if (commit) save(e, e.row, e.value, e.label)
+    const many = filling.current && commit && e.row && range && (range.r1 !== range.r2 || range.c1 !== range.c2) ? range : null
+    filling.current = false
+    if (many) {
+      const f = fields[e.c]!
+      fill(many, copyText(f, { ...e.row!, values: { ...e.row!.values, [f.name]: e.value === '' ? null : e.value }, labels: { ...e.row!.labels, [f.name]: e.label ?? null } }))
+    } else if (commit) save(e, e.row, e.value, e.label)
     setEdit(null)
     tabbing.current = 0
+    if (many) { finishing.current = true; grid.current?.focus({ preventScroll: true }); finishing.current = false; return }
     if (dc) tabFrom.current ??= e.c
     const c = dr && tabFrom.current !== null ? tabFrom.current : e.c + dc
     if (!dc) tabFrom.current = null
@@ -415,6 +439,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
   }
 
   const onGridKey = (e: React.KeyboardEvent) => {
+    if (!edit && !pos && e.target === grid.current && last.r >= 0 && e.key.startsWith('Arrow')) { e.preventDefault(); return select(clamp(left.current ?? { r: 0, c: 0 })) }
     if (edit || !pos || !active || e.target !== grid.current) return
     const move = (dr: number, dc: number) => {
       e.preventDefault()
@@ -425,9 +450,24 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
     const field = fields[active.c]!
     // 和 Excel 一樣，按著 Ctrl 直接到最邊緣；最下面那一列空白的不算。
     const far = e.ctrlKey || e.metaKey, at = e.shiftKey ? pos : active
+    // 填今天。中文輸入法開著時 key 不一定是「;」，所以看按的是哪一顆。
+    if (far && !e.altKey && e.code === 'Semicolon') {
+      e.preventDefault()
+      const { today } = clock(), one = range!.r1 === range!.r2 && range!.c1 === range!.c2
+      if (field.kind !== 'date' && field.kind !== 'datetime') return onError(`「${field.name}」不是日期，Ctrl+; 只能在日期的格子填今天。`)
+      if (field.readonly) return onFixed(field)
+      if (!(rows[active.r] ? canEdit : canAppend)) return
+      return one ? save(active, rows[active.r], today) : fill(range!, today)
+    }
+    // 一次翻一個畫面，留一列接得上剛才看到哪裡。
+    const screen = () => Math.max(1, Math.floor(grid.current!.clientHeight / (grid.current!.querySelector<HTMLElement>('tbody tr[data-id]')?.offsetHeight || 34)) - 2)
     switch (e.key) {
+      case 'Home': return move(far ? -at.r : 0, -at.c)
+      case 'End': return move(far ? Math.max(0, rows.length - 1 - at.r) : 0, last.c - at.c)
+      case 'PageUp': return move(-Math.min(at.r, screen()), 0)
+      case 'PageDown': return move(Math.max(0, Math.min(rows.length - 1 - at.r, screen())), 0)
       case 'ArrowUp': return move(far ? -at.r : -1, 0)
-      case 'ArrowDown': return move(far ? Math.max(0, rows.length - 1 - at.r) : 1, 0)
+      case 'ArrowDown': if (e.altKey && PICKED.includes(field.kind)) { e.preventDefault(); return startEdit(active) } return move(far ? Math.max(0, rows.length - 1 - at.r) : 1, 0)
       case 'ArrowLeft': return move(0, far ? -at.c : -1)
       case 'ArrowRight': return move(0, far ? last.c - at.c : 1)
       // 往下填滿：選取範圍的第一列，填到下面每一列。
@@ -537,7 +577,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
     bare.current = new Set(table.fields.filter((f) => ['text', 'longtext'].includes(f.kind) && rows.every((r) => !r.values[f.name])).map((f) => f.name))
   }
   const [resizing, setResizing] = useState<{ name: string; width: number } | null>(null)
-  const naturalOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? (settled?.owe === f ? 170 : f.formula?.text ? Math.max(220, Math.min(560, (longest.current.of.get(f.name) ?? 0) * (longest.current.of.get(f.name)! > 24 ? 7 : 15) + 90)) : f.kind === 'text' && (CODE_NAME.test(f.name) || SHORT.test(f.name)) ? 130 : bare.current.has(f.name) ? Math.max(120, wide(f.name) * 15 + 72) : f.kind === 'select' ? tagWidth(f) : f.kind === 'number' ? Math.max(112, Math.min(150, wide(f.name) * 15 + 72)) : WIDTH[f.kind] ?? 168) + (due.has(f.name) ? 76 : 0) + (f.look?.style === 'weekday' ? 28 : 0))
+  const naturalOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? (settled?.owe === f ? 170 : f.formula?.text ? Math.max(220, Math.min(560, (longest.current.of.get(f.name) ?? 0) * (longest.current.of.get(f.name)! > 24 ? 7 : 15) + 90)) : f.kind === 'text' && (CODE_NAME.test(f.name) || SHORT.test(f.name)) ? Math.max(130, Math.min(240, (longest.current.of.get(f.name) ?? 0) * 15 + 34)) : bare.current.has(f.name) ? Math.max(120, wide(f.name) * 15 + 72) : f.kind === 'select' ? tagWidth(f) : f.kind === 'number' ? Math.max(112, Math.min(150, wide(f.name) * 15 + 72)) : WIDTH[f.kind] ?? 168) + (due.has(f.name) ? 76 : 0) + (f.look?.style === 'weekday' ? 28 : 0))
   // 只差一點就放得下時，把多留的空白收起來，最右邊的金額不用捲動就看得到。內容不會因此被截掉。
   const longest = useRef<{ key: string; of: Map<string, number> }>({ key: '', of: new Map() })
   const key = JSON.stringify([table.name, offset, fields.map((f) => f.name), rows.length > 0, fields.some((f) => rows[0]?.values[f.name] === undefined)])
@@ -563,7 +603,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
   const phone = usePhone()
   const widthOf = (f: Field) => { const n = naturalOf(f); if (phone && !across && f === fields[frozenTo] && resizing?.name !== f.name) return Math.min(n, PINNED); return resizing || !squeeze ? n + (resizing?.name === f.name ? 0 : grown.current.get(f.name) ?? 0) : Math.floor(n - (n - tightOf(f)) * squeeze) }
   // 分完還有剩就給最後的空欄，每一列的線才會到底。
-  const rest = resizing || room < 1000 ? 0 : Math.max(0, room - gutter - addWidth - sum(widthOf))
+  const rest = resizing || room < 1000 ? 0 : Math.max(0, Math.min(room, now) - gutter - addWidth - sum(widthOf))
   const [moving, setMoving] = useState<{ from: number; to: number } | null>(null)
   // 拖曳結束時瀏覽器還會送出一次 click，不能當成要修改欄位。
   const moved = useRef(false)
@@ -730,16 +770,24 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
             {peer}
             {editing ? (
               <div className="editor"
-                onKeyDownCapture={(e) => { tabbing.current = e.key === 'Tab' && !isComposing(e) ? (e.shiftKey ? -1 : 1) : 0; if (tabbing.current) e.preventDefault() }}
+                onPointerDown={() => { typed.current = false }}
+                onKeyDownCapture={(e) => { if (e.key === 'Enter' && !isComposing(e)) filling.current = e.ctrlKey || e.metaKey; tabbing.current = e.key === 'Tab' && !isComposing(e) ? (e.shiftKey ? -1 : 1) : 0; if (tabbing.current) e.preventDefault() }}
                 onBlur={(e) => {
                   // 打開選檔案的視窗時，焦點還在這裡，不能收起來。
                   if (isUpload(f.kind) && e.currentTarget.contains(document.activeElement)) return
                   if (!finishing.current && !e.currentTarget.contains(e.relatedTarget)) { save(edit, edit.row, edit.value, edit.label); setEdit(null) } }}
                 onKeyDown={(e) => {
                   if (isComposing(e)) return
-                  if (e.key === 'Escape') { e.preventDefault(); finish(f.kind === 'multi' || f.kind === 'links') }
+                  const way = typed.current && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !e.defaultPrevented && ARROWS[e.key]
+                  // 清單裡的上下是在挑；打了好幾行的，上下是換行看。
+                  if (way && e.target instanceof HTMLElement && e.target.matches('input:not([role=combobox]), textarea') && !(e.target as HTMLInputElement).value.includes('\n')) {
+                    e.preventDefault(); tabFrom.current = null
+                    finish(true, edit.r + way[0] < 0 ? 0 : way[0], way[1]); tabFrom.current = null
+                  } else if (e.key === 'F2') { e.preventDefault(); typed.current = !typed.current }
+                  else if (e.key.toLowerCase() === 's' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); finish(true) }
+                  else if (e.key === 'Escape') { e.preventDefault(); finish(f.kind === 'multi' || f.kind === 'links') }
                   else if (e.key === 'Tab') { e.preventDefault(); finish(true, 0, e.shiftKey ? -1 : 1) }
-                  else if (e.key === 'Enter' && !(f.kind === 'longtext' && e.shiftKey) && !(isUpload(f.kind) && e.target instanceof HTMLButtonElement)) { e.preventDefault(); finish(true, 1) }
+                  else if (e.key === 'Enter' && !(f.kind === 'longtext' && e.shiftKey) && !(isUpload(f.kind) && e.target instanceof HTMLButtonElement)) { e.preventDefault(); finish(true, e.ctrlKey || e.metaKey ? 0 : e.shiftKey ? -1 : 1) }
                 }}>
                 <At row={row?.id}><ValueInput field={f} value={edit.value} label={edit.label} autoFocus onLate={onError}
                   onChange={(value, label) => {
@@ -782,6 +830,15 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
 
   return (
     <div className={`grid ${canEdit ? '' : 'lookup'}`} ref={grid} tabIndex={0} role="grid" aria-label={table.name} aria-rowcount={rows.length}
+      onContextMenu={(e) => {
+        // 鍵盤上的選單鍵（或 Shift+F10）：在選到的那一格旁邊打開，和在上面按右鍵一樣。
+        const row = active && rows[active.r]
+        if (e.target !== grid.current || !byKey() || edit || !row) return
+        e.preventDefault()
+        if (across) return across.open(row, fields[active.c]!)
+        const at = grid.current!.querySelector(`[data-cell="${active.r}-${active.c}"]`)?.getBoundingClientRect()
+        if (row.id && at) setMenu({ x: at.left + 12, y: at.bottom, row })
+      }}
       style={{ '--first': `${phone && !across ? widthOf(fields[frozenTo] ?? fields[0]!) : upTo(lastPin + 1)}px` } as React.CSSProperties} onKeyDown={onGridKey}
       onFocus={(e) => { if (e.target === grid.current && !sel && last.r >= 0) select({ r: 0, c: 0 }) }}>
       <table>
@@ -901,6 +958,8 @@ export function RowMenu({ x, y, onClose, children }: { x: number; y: number; onC
     const { width, height } = box.current!.getBoundingClientRect()
     setAt({ left: Math.min(x, innerWidth - width - 8), top: Math.max(8, Math.min(y, innerHeight - height - 8)) })
   }, [x, y])
+  // 選單畫在整張表格的後面，用鍵盤打開的要直接停進去，不然要按 Tab 走過每一列。
+  useEffect(() => { enter(box.current, 'button') }, [])
   useEffect(() => {
     const down = (e: PointerEvent) => {
       if (box.current?.contains(e.target as Node)) return

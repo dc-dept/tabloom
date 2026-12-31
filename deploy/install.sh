@@ -35,6 +35,8 @@ OIDC_CLIENT_ID=''
 OIDC_CLIENT_SECRET=''
 OIDC_TRUST_EMAIL=''
 OIDC_GROUPS_CLAIM=''
+# 用姓名找全公司的同事時填 keycloak，說明見 docs/people.md
+DIRECTORY=''
 # 寄報告給同事用的郵件伺服器，說明見 README；留空時不能寄 email
 MAIL_HOST=''
 MAIL_PORT='25'

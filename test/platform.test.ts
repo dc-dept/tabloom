@@ -3,8 +3,10 @@ import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
+import { STORY } from '../server/demoStory.ts'
 import { platformFromEnv, type PlatformOptions } from '../server/platform.ts'
 import { assistantFromEnv } from '../server/config.ts'
+import { setUpTrial } from '../server/trial.ts'
 import { PLAIN } from '../shared/theme.ts'
 
 // 用最小的平台代替真的平台；這裡的名稱都是編的，真的名稱由 PLATFORM 設定。
@@ -314,3 +316,33 @@ test('平台有給部門時才讀；有沒有設定，都看得到給了哪些�
   } finally { await other.app.close() }
   expect(() => platformFromEnv({ PLATFORM: JSON.stringify({ launch: 'ticket', authority: 'A', clientId: 'A', clientSecret: 'A', redeem: 'A', userToken: 'X', requestId: 'X', errorPrefix: 'a', errorSource: 'a', groups: 'ad department' }), A: 'https://sso.example.com' })).toThrow('groups')
 })
+
+test('試用站：負責人第一次從平台打開就有示範資料；移除連線、清空資料庫，再打開就換成新的', async () => {
+  await pool.query('delete from tabloom.databases; update tabloom.users set admin = false; drop schema if exists public cascade; create schema public')
+  const other = await createApp({ pool, secret: 'x'.repeat(32), url: HOME, platform: options, playground: null })
+  const call = (method: 'GET' | 'POST' | 'DELETE', url: string, payload?: object, headers = {}) => other.app.inject({ method, url: encodeURI(url), ...(payload && { payload }), headers: { ...FROM, origin: 'https://portal.example.com', ...headers } })
+  const open = async (person: object) => { tickets.set('d', person); return as(await call('POST', '/api/auth/launch', { ticket: 'd' })) }
+  const list = async (who: object) => (await call('GET', '/api/databases', undefined, who)).json() as { id: string; name: string }[]
+  const names = async (who: object, id: string) => (await call('GET', `/api/databases/${id}/tables`, undefined, who)).json().tables.map((t: { name: string }) => t.name).sort()
+  const story = STORY.map((t) => t.name).sort()
+  try {
+    await setUpTrial(other, pool, HOME, TEST_URL)
+    // 一般同事先打開，不會替他建立。
+    expect(await list(await open({ username: 'kim', ad: { email: 'kim@example.com' }, roles: [] }))).toEqual([])
+    const nina = { username: 'nina', ad: { mail: 'nina@example.com' }, roles: ['owner'] }, who = await open(nina), [first, ...more] = await list(who)
+    expect(more).toEqual([])
+    expect(await names(who, first!.id)).toEqual(story)
+    // 只移除連線，表格還在，再打開不會多放。
+    await call('POST', `/api/databases/${first!.id}/tables`, { name: '舊的' }, who)
+    await call('DELETE', `/api/databases/${first!.id}`, undefined, who)
+    const kept = (await list(await open(nina)))[0]!
+    expect(await names(who, kept.id)).toEqual([...story, '舊的'].sort())
+    await call('DELETE', `/api/databases/${kept.id}`, undefined, who)
+    await pool.query('drop schema public cascade; create schema public')
+    const again = (await list(await open(nina)))[0]!
+    expect(await names(who, again.id)).toEqual(story)
+  } finally {
+    await other.app.close()
+    await pool.query('drop schema if exists public cascade; create schema public')
+  }
+}, 60_000)
