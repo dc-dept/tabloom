@@ -86,6 +86,11 @@ test('鍵盤也打得開右鍵選單與單筆資料，改完、刪掉後接著�
       await page.keyboard.press('Escape')
       await expect.poll(() => at(page), { message: key }).toBe('表格')
     }
+    // 欄名的選單也打得開，排序完還停在表格上。
+    await page.keyboard.press('Alt+ArrowUp')
+    await expect.poll(() => page.evaluate(() => !!document.activeElement!.closest('.popover'))).toBe(true)
+    await page.keyboard.press('Escape')
+    await expect.poll(() => at(page)).toBe('表格')
     await page.keyboard.press('ContextMenu')
     await page.locator('.popover button', { hasText: '刪除這筆' }).focus(); await page.keyboard.press('Enter')
     const sure = page.locator('dialog[open] .danger')

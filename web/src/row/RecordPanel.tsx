@@ -54,6 +54,8 @@ interface Props {
   onSave: (values: Record<string, CellValue>, /** 存好後會告訴誰。 */ told?: string) => Promise<unknown>
   /** 照清單的順序看下一筆；已經是最後一筆就沒有。 */
   onNext?: () => Promise<unknown>
+  /** 後面還有幾筆，一筆一筆點檢時知道快做完了沒。 */
+  behind?: string
   /** 剛才在另一筆改了什麼，這一筆多半也要改成一樣。 */
   like?: Record<string, CellValue>
   onDelete: () => void
@@ -77,7 +79,7 @@ const linkedOf = (f: Field, row: Row): [string, string][] =>
   f.kind === 'links' ? splitMulti(row.values[f.name]).map((id, i) => [id, linkedNames(f, row)[i]!]) : [[String(row.values[f.name]), display(f, row)]]
 
 /** 單筆資料的完整內容；修改後按儲存才寫入。 */
-export function RecordPanel({ order, manager, table, row, preset, serial, more, presetLabels, onClose, onSave, onNext, like, onDelete, done, showHistory, link, onRevert, onRecent, onRelated, reply, onAddField, onEditField, aim }: Props) {
+export function RecordPanel({ order, manager, table, row, preset, serial, more, presetLabels, onClose, onSave, onNext, behind, like, onDelete, done, showHistory, link, onRevert, onRecent, onRelated, reply, onAddField, onEditField, aim }: Props) {
   const api = useApi()
   const [backlinks, setBacklinks] = useState<Backlink[]>([])
   /** 正在說這一筆哪裡不對。 */
@@ -267,6 +269,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
     <AddOption value={makeOption}><aside className="panel" ref={panel} aria-label="單筆資料" onKeyDown={(e) => { if (e.key === 'Escape' && !typed.length) onClose() }}>
       <header>
         <h2 className="ellipsis">{row ? rowTitle(table, row) : `新增到「${table.name}」`}</h2>
+        {behind && <span className="hint left">{behind}</span>}
         <button className="icon" onClick={onClose} aria-label="關閉">✕</button>
       </header>
       {row?.id && <RowWaiting db={db} table={table} row={row} onDone={(text) => onRelated?.(text)} />}

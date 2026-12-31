@@ -933,6 +933,7 @@ legend { padding: 0 0 5px; color: var(--muted); }
 
 .panel { display: flex; flex-direction: column; width: min(420px, max(36vw, 340px), 100vw); border-left: 1px solid var(--line); background: var(--bg); }
 .panel header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 22px 16px 6px 24px; }
+.panel header .left { flex: none; margin-left: auto; line-height: 32px; white-space: nowrap; }
 .panel h2 { margin: 0; font-size: 22px; line-height: 1.35; overflow-wrap: anywhere; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .panel form { flex: 1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; gap: 18px 14px; padding: 16px 24px 28px; overflow: auto; }
 .panel form > :not([data-half]) { grid-column: 1 / -1; } .panel form :is(input, select, textarea) { scroll-margin: 32px 0 20px; }

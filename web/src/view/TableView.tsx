@@ -80,7 +80,7 @@ export function TableView(props: TableViewProps) {
   const [menu, setMenu] = useState(false)
   /** 表單改過幾次；改完重新開始填。 */
   const [formed, setFormed] = useState(0)
-  const [panel, setPanel] = useState<{ row: Row | null; preset?: Record<string, CellValue>; labels?: Record<string, string | null>; showHistory?: boolean; /** 正在處理的那則回覆。 */ settle?: string; /** 打開時清單上的順序；改完重新排序或不符合篩選了，還是照這個順序看下一筆。 */ walk?: string[] } | null>(null)
+  const [panel, setPanel] = useState<{ row: Row | null; preset?: Record<string, CellValue>; labels?: Record<string, string | null>; showHistory?: boolean; /** 正在處理的那則回覆。 */ settle?: string; /** 打開時清單上的順序；改完重新排序或不符合篩選了，還是照這個順序看下一筆。 */ walk?: string[]; /** 清單分好幾頁，walk 只有這一頁。 */ paged?: boolean } | null>(null)
   /** 看著一筆時按「＋ 新增欄位」，加好以後回到那一筆，直接填。 */
   const reopen = useRef<Row | null>(null)
   const [notice, setNotice] = useState<{ text: string; undo: boolean | (() => Promise<unknown>); /** 接著可以去的地方。 */ next?: Next; other?: Extract<Next, { run: unknown }>; /** 剛新增的欄位能換到什麼。 */ gain?: Gain; /** 能打開紀錄，逐筆核對或改回其中幾筆。 */ review?: boolean; /** 剛復原，可以再改回去。 */ redo?: boolean; /** 可以接著一起改的。 */ also?: FollowUp } | null>(() => arrivalAt(db, table.name, view?.id))
@@ -121,7 +121,7 @@ export function TableView(props: TableViewProps) {
       setError('那一筆已經不在了，或是你沒有權限看，填到一半的內容用不上了。')
     }, (e: Error) => setError(e.message))
   }, [api, db, table.name, resuming])
-  const openRow = (row: Row, showHistory?: boolean) => setPanel({ row, showHistory, walk: page?.rows.flatMap((r) => r.id ?? []) })
+  const openRow = (row: Row, showHistory?: boolean) => setPanel({ row, showHistory, walk: page?.rows.flatMap((r) => r.id ?? []), paged: !!page && page.rows.length < page.total })
   const [version, setVersion] = useState(0)
   const [fresh, setFresh] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)

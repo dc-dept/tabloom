@@ -5042,12 +5042,15 @@ test('手機一支一支點檢：和剛才那筆一樣，按一下就填好，�
     await panel.getByRole('button', { name: '今天' }).click()
     await panel.getByRole('button', { name: '存好，看下一筆' }).click()
     await expect.poll(() => title.innerText()).toBe('3F-02')
+    const left = async () => Number(/還有 (\d+) 筆/.exec(await panel.locator('header').innerText())?.[1]), before = await left()
     // 剛才只改了日期，就只帶日期。
     await panel.getByRole('button', { name: '↻ 照剛才那筆填：上次點檢「2026/12/28」' }).click()
     expect(await panel.getByLabel('上次點檢').inputValue()).toBe('2026/12/28')
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-walk.png` })
     await panel.getByRole('button', { name: '存好，看下一筆' }).click()
     await expect.poll(() => title.innerText()).toBe('3F-03')
+    // 看得到還剩幾筆，做一筆少一筆。
+    expect(await left()).toBe(before - 1)
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-same.png` })
     // 沒有要改的，直接跳過。
     await panel.getByRole('button', { name: '下一筆', exact: true }).click()

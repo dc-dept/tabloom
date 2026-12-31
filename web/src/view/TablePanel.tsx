@@ -20,11 +20,11 @@ export function TablePanel({ parts }: { parts: TableParts }) {
   const like = recent.length ? recent.reduceRight((best, v) => (times(v) > times(best) ? v : best)) : null
   const following = panel?.row && panel.settle === undefined ? panel.walk?.[panel.walk.indexOf(panel.row.id!) + 1] : undefined
   const openNext = async () => {
-    const { walk } = panel!
+    const { walk, paged } = panel!
     // 剛被別人刪掉的就跳過。
     for (const id of walk!.slice(walk!.indexOf(following!))) {
       const { rows: [row] } = await api.query(table.name, { match: 'all', filters: [{ field: table.primaryKey!, op: 'is', value: id }], sorts: [], search: '', offset: 0, limit: 1 })
-      if (row) return setPanel({ row, walk })
+      if (row) return setPanel({ row, walk, paged })
     }
     throw new Error('後面的資料剛被刪除，這是最後一筆了。')
   }
@@ -42,7 +42,7 @@ export function TablePanel({ parts }: { parts: TableParts }) {
     <>
       {panel && (
         <AddOption value={table.can.alter ? addOption : null}>
-        <RecordPanel aim={panel.row && panel.row.id === openId ? openField : undefined} onAddField={table.can.alter && panel.row ? () => { reopen.current = panel.row; setPanel(null); setModal({ type: 'field', field: null }) } : undefined} onEditField={table.can.alter && panel.row ? (field) => { reopen.current = panel.row; setPanel(null); setModal({ type: 'field', field }) } : undefined} order={ordered} key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} more serial={!panel.row && serial ? { field: serial.field, at: (values) => { const code = codeFor(serial, values); return code && codeAt(code) } } : undefined} presetLabels={panel.labels} showHistory={panel.showHistory} done={panel.row?.id && next ? { text: next, run: () => setModal({ type: 'next', rows: [panel.row!] }) } : null} reply={panel.settle} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onNext={following ? openNext : undefined} like={like ? JSON.parse(like) : undefined} onDelete={() => askRemove([panel.row!])}
+        <RecordPanel aim={panel.row && panel.row.id === openId ? openField : undefined} onAddField={table.can.alter && panel.row ? () => { reopen.current = panel.row; setPanel(null); setModal({ type: 'field', field: null }) } : undefined} onEditField={table.can.alter && panel.row ? (field) => { reopen.current = panel.row; setPanel(null); setModal({ type: 'field', field }) } : undefined} order={ordered} key={panel.row ? `${panel.row.id} ${panel.showHistory}` : `new ${JSON.stringify(panel.preset)}`} manager={manager} table={table} row={panel.row} preset={panel.preset} more serial={!panel.row && serial ? { field: serial.field, at: (values) => { const code = codeFor(serial, values); return code && codeAt(code) } } : undefined} presetLabels={panel.labels} showHistory={panel.showHistory} done={panel.row?.id && next ? { text: next, run: () => setModal({ type: 'next', rows: [panel.row!] }) } : null} reply={panel.settle} link={(row) => linkTo(db, table.name, row.id!)} onClose={closePanel} onNext={following ? openNext : undefined} behind={following ? `${panel.paged ? '這一頁' : ''}還有 ${(panel.walk!.length - 1 - panel.walk!.indexOf(panel.row!.id!)).toLocaleString()} 筆` : undefined} like={like ? JSON.parse(like) : undefined} onDelete={() => askRemove([panel.row!])}
           onRecent={() => setModal({ type: 'recent' })} onRelated={(text) => {
             say(text, false); refresh()
             // 統計的欄位也跟著變，不必重新打開。
