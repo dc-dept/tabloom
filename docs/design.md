@@ -70,7 +70,7 @@
 - 按鈕寫按了會發生的事：「新增一筆」，不是「確定」。整個流程用同一個詞：按「封存」，訊息就說「已封存」。
 - 標題說結果：「過期 1 件，之後 1 件」，不是「歡迎回來」。
 - 不用驚嘆號、表情符號、破折號，不用「輕鬆」「強大」「一站式」。
-- 說明的長度照 [handoff.md](handoff.md) 的限制（`test/words.test.ts`、`ux/looks.test.ts`）。
+- 說明的長度照 [notes/ui.md](notes/ui.md) 的限制（`test/words.test.ts`、`ux/looks.test.ts`）。
 
 ## 送出前看一遍
 
