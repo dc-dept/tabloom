@@ -239,6 +239,12 @@ export class Org {
       now.gone ||= r.gone
       given.set(email, now)
     }
+    // 部門那一欄寫代號也可以，當成那個群組的名稱。
+    const { rows: codes } = await tx.query<{ code: string; name: string }>('select lower(code) as code, name from tabloom.groups where code is not null')
+    if (codes.length) {
+      const taken = new Set((await tx.query<{ name: string }>('select name from tabloom.groups')).rows.map((g) => g.name)), byCode = new Map(codes.map((c) => [c.code, c.name]))
+      for (const g of given.values()) g.groups = new Set([...g.groups].map((n) => (taken.has(n) ? n : byCode.get(n.normalize('NFKC').toLowerCase()) ?? n)))
+    }
     // 空的名單不是「大家都離開了」。
     if (![...given.values()].some((g) => g.groups.size || g.gone)) throw new UserError('這份名單沒有任何部門，所以沒有動到任何人。請確認貼上的內容有 email 與部門兩欄。')
     const before = await reach(tx)

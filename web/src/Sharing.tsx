@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { wrongText } from '../../shared/emails.ts'
+import { MANY, matchGroups, planCodes, readCodes } from '../../shared/groups.ts'
 import type { AccessRequest, GroupShare, Member, MyRequest, PeopleGroup, PeopleGroups, Table } from '../../shared/types.ts'
 import type { Ended, Whom } from '../../shared/org.ts'
 import { account } from './api.ts'
@@ -110,7 +111,7 @@ export function ShareGroup({ database, tables, shared, admin, admins, onManage, 
       <label>哪一個群組
         <select autoFocus required value={id} onChange={(e) => setId(e.target.value)}>
           <option value="">請選擇</option>
-          {free.map((g) => <option key={g.id} value={g.id}>{g.name}（{g.size} 人{g.claim !== null ? '，跟著公司帳號' : ''}）</option>)}
+          {free.map((g) => <option key={g.id} value={g.id}>{g.code && `${g.code} `}{g.name}（{g.size} 人{g.claim !== null ? '，跟著公司帳號' : ''}）</option>)}
         </select>
         <span className="hint">加入的人自動看得到，離開就看不到。{group?.claim != null ? '成員跟著公司帳號。' : admin ? '成員由系統管理員維護。' : ''} {manage}</span>
         {askAdmin}
@@ -127,6 +128,16 @@ export function ShareGroup({ database, tables, shared, admin, admins, onManage, 
       <div className="actions"><button className="primary" disabled={share.busy || !id}>{share.busy ? '分享中…' : '分享給整個群組'}</button></div>
     </form>
   )
+}
+
+/** 選了整組以後：有誰，人很多時先提醒。 */
+export function TeamNote({ group: { id, name, size }, shared }: { group: PeopleGroup; /** 這個資料庫已經分享給這一組。 */ shared: boolean }) {
+  const [people, setPeople] = useState<string[] | null>(null)
+  useEffect(() => { let here = true; account.peekGroup(id).then((p) => { if (here) setPeople(p) }, () => {}); return () => { here = false } }, [id])
+  if (shared) return <p className="notice">「{name}」已經分享過了。要改權限，請按上面的「已經在用的人」。</p>
+  const some = people && people.length > 0 && `${people.join('、')}${size > people.length ? ` 等 ${size} 人` : ''}`
+  if (size >= MANY) return <p className="notice warn"><b>「{name}」有 {size} 人，全部都會看得到。</b>要的是其中一個部門，就改選小一點的組。</p>
+  return <p className="notice team-note"><b>「{name}」有誰</b>　{size ? some || `${size} 人` : '還沒有人，加進來的人會自動看得到。'}{size > 0 && <small className="hint">有人加入或離開這一組，看不看得到會自己跟著變。</small>}</p>
 }
 
 /** 分享給哪個群組；點開看有誰。 */
@@ -323,7 +334,7 @@ export function AskMoreDialog({ db, name, onOpen, onClose }: { db: string; name:
 /** 系統管理員維護有哪些群組、各有誰。 */
 export function GroupsDialog({ company, onClose }: { company: boolean; onClose: () => void }) {
   const [data, setData] = useState<PeopleGroups | null>(null)
-  const [name, setName] = useState('')
+  const [name, setName] = useState(''), [code, setCode] = useState(''), [seek, setSeek] = useState('')
   const [claim, setClaim] = useState('')
   const [open, setOpen] = useState('')
   const [renaming, setRenaming] = useState('')
@@ -332,22 +343,25 @@ export function GroupsDialog({ company, onClose }: { company: boolean; onClose: 
   const list = useAction(load, () => {})
   useEffect(() => { list.run() }, [load])
   const create = useAction(async () => {
-    const { id } = await account.addGroup(name || claim, claim || undefined)
-    setName(''); setClaim(''); setOpen(id); setMessage('')
+    const { id } = await account.addGroup(name || claim, claim || undefined, code.trim())
+    setName(''); setCode(''); setSeek(''); setClaim(''); setOpen(id); setMessage('')
     await load()
   }, () => {})
+  const shown = data && (seek.trim() ? (({ exact, near }) => [...exact, ...near])(matchGroups(data.groups, seek)) : data.groups)
   const free = data?.company.filter((c) => !data.groups.some((g) => g.claim === c.value)) ?? []
   return (
     <Dialog wide title="群組" onClose={onClose}>
       <Hint>把同一個部門或專案的人放在一起，每個資料庫的管理者就能一次分享給整個群組。這裡加人或移除人，他們看得到的資料會馬上跟著變。</Hint>
       {message && <p className="notice" role="status">{message}</p>}
       {data && !data.groups.length && <p className="hint">還沒有群組，在下面建立第一個。</p>}
+      {data && data.groups.length > 8 && <input type="search" aria-label="找群組" placeholder="找代號或名稱" value={seek} onChange={(e) => setSeek(e.target.value)} />}
+      {shown && !shown.length && seek.trim() && <p className="hint">沒有符合「{seek.trim()}」的群組。</p>}
       <ul className="people groups">
-        {data?.groups.map((g) => (
+        {shown?.map((g) => (
           <li key={g.id}>
-            {renaming === g.id ? <RenameGroup group={g} onDone={async (to) => { setRenaming(''); if (to) { setMessage(`「${g.name}」改名為「${to}」了，成員和分享都沒有變。`); await load() } }} /> : <>
-              <span className="ellipsis" title={g.claim ?? g.name}>{g.name}{g.claim !== null && <small className="hint">跟著公司帳號的「{g.claim}」</small>}{g.leftover && <small className="hint">部門調整前就在用的人，不會再加人</small>}</span>
-              <button type="button" className="link" aria-label={`把「${g.name}」改名`} onClick={() => setRenaming(g.id)}>改名</button>
+            {renaming === g.id ? <RenameGroup group={g} onDone={async (to) => { setRenaming(''); if (to) { setMessage(to === g.name ? `「${to}」的代號改好了。` : `「${g.name}」改名為「${to}」了，成員和分享都沒有變。`); await load() } }} /> : <>
+              <span className="ellipsis" title={g.claim ?? g.name}>{g.code && <b className="code">{g.code}</b>}{g.name}{g.claim !== null && <small className="hint">跟著公司帳號的「{g.claim}」</small>}{g.leftover && <small className="hint">部門調整前就在用的人，不會再加人</small>}</span>
+              <button type="button" className="link" aria-label={`把「${g.name}」改名或改代號`} onClick={() => setRenaming(g.id)}>改名</button>
               <RemoveButton label={`刪除「${g.name}」`} text="刪除" confirm={g.used ? `${g.used} 個資料庫會停止分享，確定刪除` : '確定刪除'} action={async () => { const left = await account.removeGroup(g.id); setMessage(`刪除「${g.name}」了，裡面的人的帳號都還在。${left.length ? leftoverText(left) : ''}`); await load() }} />
             </>}
             <button type="button" className="sees" aria-expanded={open === g.id} aria-label={`「${g.name}」有誰`} onClick={() => setOpen(open === g.id ? '' : g.id)}>{g.size} 人，{g.used ? `分享了 ${g.used} 個資料庫` : '還沒分享資料'}（{open === g.id ? '收起' : g.claim === null ? '加人、移除' : '看有誰'}）</button>
@@ -363,26 +377,54 @@ export function GroupsDialog({ company, onClose }: { company: boolean; onClose: 
           </select>
           {claim && <span className="hint">換部門的人下次登入就會跟著換；還沒登入過的人，第一次登入時加入。</span>}
         </label>}
-        <label>新群組的名稱<span className="inline"><input required={!claim} maxLength={100} placeholder={claim || '例如：業務部'} value={name} onChange={(e) => setName(e.target.value)} /><button className="primary" disabled={create.busy}>建立</button></span></label>
+        <label>新群組的名稱與代號<span className="inline"><input required={!claim} maxLength={100} placeholder={claim || '例如：業務部'} value={name} onChange={(e) => setName(e.target.value)} /><input className="code-in" maxLength={40} aria-label="代號，選填" placeholder="代號，選填" value={code} onChange={(e) => setCode(e.target.value)} /><button className="primary" disabled={create.busy}>建立</button></span></label>
         {(create.error || list.error) && <p className="error" role="alert">{create.error || list.error}</p>}
       </form>
+      {data && <CodePaste groups={data.groups} onDone={async (text) => { setMessage(text); setSeek(''); await load() }} />}
       <div className="actions"><button onClick={onClose}>關閉</button></div>
     </Dialog>
   )
 }
 
-function RenameGroup({ group: g, onDone }: { group: PeopleGroup; /** 沒有改時是空的。 */ onDone: (name: string) => Promise<void> }) {
-  const [name, setName] = useState(g.name)
+/** 從 Excel 貼上「代號、名稱」：先看會怎麼變，再存。 */
+function CodePaste({ groups, onDone }: { groups: PeopleGroup[]; onDone: (message: string) => Promise<void> }) {
+  const [text, setText] = useState('')
+  const { rows, skipped } = readCodes(text), plan = planCodes(groups, rows), changes = plan.fresh.length + plan.renamed.length + plan.coded.length
   const save = useAction(async () => {
-    const to = name.trim()
-    if (to !== g.name) await account.renameGroup(g.id, to)
-    await onDone(to === g.name ? '' : to)
+    await account.fillGroups(rows)
+    setText('')
+    await onDone(`存好 ${rows.length} 個代號，分享時打代號就找得到整組。`)
+  }, () => {})
+  return (
+    <details className="people-book">
+      <summary>從 Excel 一次貼上代號與名稱</summary>
+      <form onSubmit={(e) => { e.preventDefault(); save.run() }}>
+        <label>複製代號和名稱兩欄，貼在這裡<textarea rows={4} value={text} placeholder={'代號\t名稱\nA3100\t業務一部\nA3200\t業務二部'} onChange={(e) => setText(e.target.value)} /></label>
+        {rows.length > 0 && <p role="status">{[plan.fresh.length > 0 && `新建立 ${plan.fresh.length} 組`, plan.coded.length > 0 && `${plan.coded.length} 組補上代號`, plan.renamed.length > 0 && `${plan.renamed.length} 組改名`, plan.same > 0 && `${plan.same} 組沒有變`].filter(Boolean).join('，')}。</p>}
+        {plan.renamed.length > 0 && <ul>{plan.renamed.slice(0, 8).map((r) => <li key={r.code}>{r.code}：「{r.from}」改名為「{r.name}」</li>)}{plan.renamed.length > 8 && <li>還有 {plan.renamed.length - 8} 組</li>}</ul>}
+        {skipped.length > 0 && <details className="notice warn"><summary>有 {skipped.length} 行看不出代號和名稱，會略過</summary><ul>{skipped.slice(0, 20).map((l, i) => <li key={i}>{l}</li>)}</ul></details>}
+        {text.trim() && !rows.length && !skipped.length && <p className="hint">還沒讀到代號。</p>}
+        <Hint>名單沒提到的群組不會動。每一組有誰，在「部門調整」貼上 email 和代號就會一次加好。</Hint>
+        {save.error && <p className="error" role="alert">{save.error}</p>}
+        <div className="actions"><button disabled={!changes || save.busy}>{save.busy ? '儲存中…' : '存起來'}</button></div>
+      </form>
+    </details>
+  )
+}
+
+function RenameGroup({ group: g, onDone }: { group: PeopleGroup; /** 沒有改時是空的。 */ onDone: (name: string) => Promise<void> }) {
+  const [name, setName] = useState(g.name), [code, setCode] = useState(g.code ?? '')
+  const save = useAction(async () => {
+    const to = name.trim(), same = to === g.name && code.trim() === (g.code ?? '')
+    if (!same) await account.renameGroup(g.id, to, code.trim())
+    await onDone(same ? '' : to)
   }, () => {})
   return (
     <form className="group-rename" onSubmit={(e) => { e.preventDefault(); save.run() }}>
       {/* 按 Esc 只取消改名，不關掉整個視窗。 */}
       <input autoFocus required maxLength={100} aria-label={`「${g.name}」的新名稱`} value={name} onFocus={(e) => e.target.select()} onChange={(e) => setName(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Escape' && !isComposing(e)) { e.preventDefault(); void onDone('') } }} />
+      <input className="code-in" maxLength={40} aria-label={`「${g.name}」的代號`} placeholder="代號，選填" value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape' && !isComposing(e)) { e.preventDefault(); void onDone('') } }} />
       <button disabled={save.busy || !name.trim()}>儲存</button><button type="button" className="link" onClick={() => void onDone('')}>取消</button>
       {save.error && <p className="error" role="alert">{save.error}</p>}
     </form>

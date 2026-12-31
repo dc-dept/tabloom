@@ -643,6 +643,7 @@ const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
   'GET /health': ['open'], 'GET /assistant.json': ['open'], 'POST /api/auth/launch': ['open'], 'POST /api/invite/check': ['open'], 'POST /api/invite/accept': ['open'],
   'GET /api/users': ['admin'], 'POST /api/users/invite': ['admin', { email: 'owner@example.com', admin: true }], 'GET /api/users/:id/duties': ['admin'], 'PATCH /api/users/:id': ['admin', { active: false, admin: true }],
   'GET /api/groups': ['me'], 'POST /api/groups': ['admin', { name: 'x' }], 'PATCH /api/groups/:id': ['admin', { name: 'x' }], 'DELETE /api/groups/:id': ['admin'],
+  'POST /api/groups/codes': ['admin', { rows: [{ code: 'X1', name: 'x' }] }], 'GET /api/groups/:id/peek': ['admin'],
   'GET /api/groups/:id/people': ['admin'], 'POST /api/groups/:id/people': ['admin', { emails: ['stranger@example.com'] }], 'DELETE /api/groups/:id/people/:user': ['admin'],
   'GET /api/org': ['admin'], 'POST /api/org/accept': ['admin', { claim: 'x', change: 'gain' }], 'POST /api/org/follow': ['admin', { group: '1', claim: 'x' }], 'GET /api/org/events': ['admin'],
   'POST /api/org/roster/preview': ['admin', { rows: [{ email: 'stranger@example.com', groups: ['x'], gone: false }], create: ['x'] }], 'POST /api/org/roster': ['admin', { rows: [{ email: 'stranger@example.com', groups: ['x'], gone: false }], create: ['x'], seen: 'x', sure: true }],

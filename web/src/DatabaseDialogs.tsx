@@ -1,9 +1,10 @@
 import { wrongText } from '../../shared/emails.ts'
+import { MANY } from '../../shared/groups.ts'
 import { readBook } from '../../shared/people.ts'
-import { emailsOf, PeopleInput, picksOf, unsettled, useNames, type Pick } from './PeopleInput.tsx'
+import { emailsOf, groupsOf, PeopleInput, picksOf, unsettled, useNames, type Pick } from './PeopleInput.tsx'
 import { HOME, hosted } from './hosted.ts'
 import { useCallback, useEffect, useState } from 'react'
-import { ownsTable, type Access, type Database, type Me, type Member, type Members, type Table, type SslMode, type User } from '../../shared/types.ts'
+import { ownsTable, type Access, type Database, type Me, type Member, type Members, type PeopleGroup, type Table, type SslMode, type User } from '../../shared/types.ts'
 import { account, useApi, type NewConnection, type NewDatabase } from './api.ts'
 import { Deactivate } from './Handoff.tsx'
 import { useSide } from './phone.ts'
@@ -11,7 +12,7 @@ import { columnsText, LimitDialog } from './LimitDialog.tsx'
 import { useAction } from './dialogs.tsx'
 import { conditionText } from './format.ts'
 import { findHref } from './place.ts'
-import { asMember, endOf, GroupRow, Requests, ShareGroup, InviteScope, untilText } from './Sharing.tsx'
+import { asMember, endOf, GroupRow, Requests, ShareGroup, InviteScope, TeamNote, untilText } from './Sharing.tsx'
 import { copyToClipboard, Dialog, Hint } from './ui.tsx'
 
 /** 剛出現的訊息要在看得到的地方。 */
@@ -117,6 +118,7 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
   const emails = emailsOf(picks), wrong = unsettled(picks).map((p) => p.text), looking = picks.some((p) => p.state === 'wait')
   const hideable = (t: Table) => ownsTable(t)
   const [hidden, setHidden] = useState<string[]>(() => (start?.only ? tables.filter((t) => t.name !== start.only && hideable(t)).map((t) => t.name) : []))
+  const [groups, setGroups] = useState<PeopleGroup[]>([]), teams = groupsOf(picks), heads = teams.reduce((n, g) => n + g.size, 0)
   const [done, setDone] = useState(0)
   const [links, setLinks] = useState<{ email: string; url: string }[]>([])
   const [access, setAccess] = useState<Access>(start?.access ?? 'view')
@@ -143,9 +145,23 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
   const showLink = (to: string, token: string) => { setLinks([]); setLink({ email: to, url: linkOf(token) }) }
   const unshared = (tables: string[]) => (tables.length ? `你的資料庫帳號不能完整分享${names(tables)}，請資料庫管理者開放。` : '')
   const add = useAction(async () => {
-    if (!emails.length) throw new Error(wrong.length ? `${wrongText(wrong)}還不知道是誰，請按一下名字改好。` : '請先選要邀請誰。')
+    if (!emails.length && !teams.length) throw new Error(wrong.length ? `${wrongText(wrong)}還不知道是誰，請按一下名字改好。` : '請先選要邀請誰。')
+    if (own && teams.length) throw new Error('整組的人不能用各自的資料庫帳號。請改選「可以看」或「可以改」，或先拿掉整組。')
     setDone(0); setLink(null); setLinks([]); setMessage('')
     const made: { email: string; url: string }[] = [], ready: string[] = [], failed: string[] = [], notShared = new Set<string>(), before: string[] = []
+    const whole: string[] = []
+    for (const g of teams) {
+      try {
+        const r = await account.shareGroup(database.id, g.id, access, hidden)
+        r.unshared.forEach((t) => notShared.add(t))
+        if (r.restored?.length) before.push(`「${g.name}」`)
+        whole.push(`「${g.name}」的 ${g.size} 個人`)
+      } catch (e) {
+        if (teams.length + emails.length === 1 && !wrong.length) throw e
+        failed.push(`「${g.name}」：${(e as Error).message}`)
+      }
+      setDone((n) => n + 1)
+    }
     for (const email of emails) {
       try {
         const r = await account.addMember(database.id, email, own ? null : access, hidden, day ? endOf(day) : undefined)
@@ -160,22 +176,22 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
         if (r.token) made.push({ email, url: linkOf(r.token, start?.only && [database.id, start.only].map(encodeURIComponent).join('/')) })
         else ready.push(email)
       } catch (e) {
-        if (emails.length === 1 && !wrong.length) throw e
+        if (teams.length + emails.length === 1 && !wrong.length) throw e
         failed.push(`${email}：${(e as Error).message}`)
       }
       setDone((n) => n + 1)
     }
     if (made.length === 1) setLink(made[0]!)
     else setLinks(made)
-    setMessage([ready.length > 0 && `${ready.length > 3 ? `${ready.length} 位` : ready.join('、')} ${hosted ? `從平台打開 tabloom（${HOME}）` : '登入'}後就會看到「${database.name}」${own ? '，並輸入自己的資料庫帳號' : ''}。`, before.length > 0 && `${before.length > 3 ? `${before.length} 位` : before.join('、')} 以前加入過，沿用當時看得到的範圍；這段時間新增或改過的表格先藏起來，請在「已經在用的人」確認。`, unshared([...notShared])].filter(Boolean).join(''))
+    setMessage([whole.length > 0 && `${whole.join('、')}登入後就會看到「${database.name}」。`, ready.length > 0 && `${ready.length > 3 ? `${ready.length} 位` : ready.join('、')} ${hosted ? `從平台打開 tabloom（${HOME}）` : '登入'}後就會看到「${database.name}」${own ? '，並輸入自己的資料庫帳號' : ''}。`, before.length > 0 && `${before.length > 3 ? `${before.length} 個` : before.join('、')} 以前加入過，沿用當時看得到的範圍；這段時間新增或改過的表格先藏起來，請在「已經在用的人」確認。`, unshared([...notShared])].filter(Boolean).join(''))
     // 沒有送出的留在格子裡，改好就能再按一次；看得到什麼、用到哪一天也照剛才選的。
-    setPicks((now) => now.filter((p) => p.state !== 'ok' || failed.some((f) => f.split('：')[0] === p.person!.email)))
+    setPicks((now) => now.filter((p) => p.state !== 'ok' || failed.some((f) => f.split('：')[0] === (p.group ? `「${p.group.name}」` : p.person!.email))))
     if (!wrong.length && !failed.length) { setOwnAccount(false); setDay('') }
     await load()
-    if (wrong.length || failed.length) throw new Error([wrong.length > 0 && `${wrongText(wrong)}還不知道是誰，沒有邀請。改好再按一次。`, failed.length > 0 && `有 ${failed.length} 位沒有邀請成功。${failed.slice(0, 5).join('；')}`].filter(Boolean).join(''))
+    if (wrong.length || failed.length) throw new Error([wrong.length > 0 && `${wrongText(wrong)}還不知道是誰，沒有邀請。改好再按一次。`, failed.length > 0 && `有 ${failed.length} 個沒有邀請成功。${failed.slice(0, 5).join('；')}`].filter(Boolean).join(''))
   }, () => {})
   /** 都邀請好了才收起表單；還有寫錯的要留著改。 */
-  const finished = !!link && !add.error
+  const finished = !!link && !add.error && !teams.length
   const change = async (m: Member, to: Access) => {
     try {
       const r = await account.setAccess(database.id, m.userId, to)
@@ -186,6 +202,8 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
     await load()
   }
   useEffect(() => { list.run() }, [load])
+  // 讀不到群組時，照樣可以邀請一位一位的人。
+  useEffect(() => { if (data?.canCreateAccounts) account.groups().then((r) => setGroups(r.groups.filter((g) => !g.leftover)), () => {}) }, [data?.canCreateAccounts])
 
   const told = async (text: string) => { setMessage(text); await load() }
   if (limiting) return <LimitDialog database={database.id} member={limiting} tables={tables} onDone={(text) => told(text)} onClose={() => setLimiting(null)} />
@@ -199,7 +217,9 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
         <button type="button" aria-pressed={part === 'now'} onClick={() => setPart('now')}>已經在用的人{data && ` ${data.members.length + data.groups.length}`}</button>
       </div>
       {part === 'whole' ? <ShareGroup database={database.id} tables={tables} shared={data!.groups} admin={me.admin} admins={data!.admins} onManage={onGroups} onDone={async (text) => { await told(text); setPart('now') }} /> : part === 'now' || finished ? null : <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
-        <PeopleInput label="分享給誰" autoFocus required value={picks} onChange={setPicks} />
+        <PeopleInput label="分享給誰" autoFocus required groups={groups} value={picks} onChange={setPicks} />
+        {teams.map((g) => <TeamNote key={g.id} group={g} shared={!!data?.groups.some((s) => s.name === g.name)} />)}
+        {teams.length > 0 && day && <Hint>期限只算一位一位邀請的人，整組沒有期限。</Hint>}
         {data && !data.canCreateAccounts
           ? <Hint>你的資料庫帳號不能替同事建立帳號，所以對方要輸入自己的 PostgreSQL 帳號。資料庫管理者開放 CREATEROLE 後，就能直接選擇權限。</Hint>
           : (
@@ -215,7 +235,7 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
             </>
           )}
         {(add.error || list.error) && <p className="error" role="alert">{add.error || list.error}</p>}
-        <div className="actions"><button className="primary" disabled={add.busy || looking || !data}>{add.busy ? (emails.length > 1 ? `邀請中 ${done}／${emails.length}` : '邀請中…') : emails.length > 1 ? `邀請 ${emails.length} 位` : '邀請'}</button></div>
+        <div className="actions"><button className="primary" disabled={add.busy || looking || !data}>{add.busy ? (emails.length + teams.length > 1 ? `邀請中 ${done}／${emails.length + teams.length}` : '邀請中…') : heads >= MANY ? `確定分享給${teams.length > 1 ? '最多' : ''} ${heads + emails.length} 人` : teams.length ? `分享給 ${teams.length} 組${emails.length ? `和 ${emails.length} 位` : ''}` : emails.length > 1 ? `邀請 ${emails.length} 位` : '邀請'}</button></div>
       </form>}
       {link && part !== 'whole' && (
         <InviteLink key={link.url} {...link} company={company}>
