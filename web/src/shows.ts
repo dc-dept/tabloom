@@ -95,7 +95,7 @@ const SHOWS: Record<string, string | ((who: Who) => Step | false)> = {
   '讓我的 AI 助理查資料': '讓我的 AI 幫忙',
   '讓公用的系統或 AI 讀資料': '給公司的系統或報表工具',
   '這張表很少用、不再用了': () => ({ open: [MENU], at: [`${ITEM}收進封存區`], title: '按「收進封存區」', text: '之後只能看，隨時可以拿回來。' }),
-  整個資料庫都不再需要了: () => ({ go: 'list', open: [...DATABASE, `${ITEM}關於這個資料庫`], at: ['dialog.dialog[open] button::停用'], title: '從這裡停用', text: '大家還看得到，也隨時可以恢復。' }),
+  整個資料庫都不再需要了: () => ({ go: 'list', open: [...DATABASE, `${ITEM}關於、停用這個資料庫`], at: ['dialog.dialog[open] button::停用'], title: '從這裡停用', text: '大家還看得到，也隨時可以恢復。' }),
   '看每個資料庫誰負責、有沒有問題': '平台總覽',
   '群組改名、加人或刪除': () => account('群組', '按人數，就能加人或移除', '看得到的資料馬上跟著變。'),
   '部門調整、合併或拆分': '部門合併或拆分',

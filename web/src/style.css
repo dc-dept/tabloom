@@ -1267,13 +1267,12 @@ label.notice { display: flex; align-items: center; gap: 8px; }
 .diagram [data-tone=off] { opacity: .3; }
 .table-box { position: absolute; display: grid; white-space: normal; align-content: center; min-height: 0; padding: 0 12px; overflow: hidden; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); color: inherit; font-size: 15px; line-height: 1.25; text-align: left; scroll-margin: 60px 0 240px; }
 .table-box > span { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; font-weight: 600; -webkit-box-orient: vertical; -webkit-line-clamp: 2; text-wrap: balance; } .table-box:has(> small) > span { -webkit-line-clamp: 1; }
-.table-box > small { display: -webkit-box; overflow: hidden; color: var(--muted); font-size: 12px; line-height: 1.15; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.table-box > small { display: -webkit-box; overflow: hidden; color: var(--muted); font-size: 12px; line-height: 1.15; -webkit-box-orient: vertical; -webkit-line-clamp: 2; text-wrap: balance; }
 .table-box:is(:hover, [aria-pressed=true]) { border-color: var(--accent); } .table-box[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--accent); }
 /* 只給讀螢幕的軟體。 */
 .unseen { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
-/* 名稱、有很多、名稱各自對齊；寬的畫面排成好幾欄，右邊不會空著。 */
-.bonds { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 560px), 1fr)); gap: 0 32px; } .bonds li { display: grid; grid-template-columns: 8.5em 6.5em minmax(0, 1fr) auto; align-items: baseline; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; } .bonds .hint:last-child { max-width: 22em; font-size: 13px; text-align: right; }
-@media (max-width: 760px) { .bonds li { grid-template-columns: 6em 6em minmax(0, 1fr); } .bonds .hint:last-child { grid-column: 3; max-width: none; text-align: left; } }
+/* 怎麼連、名稱、哪一欄各自對齊。 */
+.bonds { max-width: 720px; } .bonds li { display: grid; grid-template-columns: 6.5em minmax(0, 1fr) minmax(0, 1.4fr); align-items: baseline; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; } .bonds .hint:last-child { font-size: 13px; } .bonds .hint > span { display: block; text-wrap: balance; } @media (max-width: 760px) { .bonds li { grid-template-columns: 6.2em 4.6em minmax(0, 1fr); gap: 10px; } }
 .relations .picked { position: sticky; bottom: -28px; z-index: 2; margin: 0 calc(-1 * var(--edge)); padding: 12px var(--edge) 28px; border-top: 1px solid var(--line); background: var(--bg); } .relations .picked > header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 4px; } .relations .picked h2 { margin: 0; } .relations .picked > .bonds { max-height: 32vh; overflow: auto; }
 .alone { display: flex; flex-wrap: wrap; gap: 8px; }
 .linked-row { display: flex; align-items: baseline; gap: 8px; padding: 8px 0 6px; overflow-x: auto; font-size: 13px; white-space: nowrap; scrollbar-width: none; }
@@ -1478,7 +1477,7 @@ details[open] > summary::before { transform: translateY(-1px) rotate(45deg); }
 .narrow .picked { display: inline-flex; border-radius: 8px; background: var(--accent-soft); }
 .narrow .picked button { border-color: transparent; background: none; color: var(--accent); } .narrow .picked button + button { padding-left: 4px; } .narrow button.picked { border-color: transparent; color: var(--accent); }
 @media (max-width: 760px) { .narrow p:has(b) { flex-wrap: nowrap; overflow-x: auto; } .narrow button { flex: none; } }
-.find-long { max-width: 42em; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.find-long { max-width: 42em; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; text-wrap: balance; }
 .notice .find-tables { margin: 8px 0 0; }
 .unplaced { margin-left: 4px; padding: 1px 6px; border: 1px dashed var(--muted); border-radius: 4px; color: var(--muted); }
 
@@ -2079,7 +2078,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offs
   .content { order: 1; } .status:has(.selected-rows) { order: 2; } .status:not(:has(.selected-rows)) { min-height: 34px; padding: 0 var(--edge); border: 0; } .status:not(:has(.selected-rows)) > :first-child { margin-right: auto; }
 }
 @media (max-width: 699px) {
-  .table-head .popover.menu { inset: auto 0 0; max-height: 78dvh; padding-bottom: 14px; border: 0; border-radius: 16px 16px 0 0; }
+  .table-head .popover.menu { inset: auto 0 0; max-height: 84dvh; padding-bottom: 14px; border: 0; border-radius: 16px 16px 0 0; }
 }
 
 .numbers button.plain { padding: 0; border: 0; background: none; color: inherit; font: inherit; } .numbers button.plain:hover { background: none; text-decoration: underline; }
@@ -2538,7 +2537,7 @@ button.need[data-missing] { min-height: 0; padding: 2px 8px 2px 3px; font-weight
 /* 手機的選單：不列說明、排成兩欄，不必一直往下捲。 */
 @media (max-width: 699px) {
   .table-head .title .popover.menu { grid-template-columns: 1fr 1fr; } .table-head .title .popover.menu .menu-group { grid-column: 1 / -1; }
-  .table-head .title .popover.menu .hint { display: none; } .table-head .title .popover.menu button { min-height: 44px; padding-block: 6px; align-content: center; }
+  .table-head .title .popover.menu .hint { display: none; } .table-head .title .popover.menu button { min-height: 40px; padding-block: 4px; align-content: center; }
   .popover.menu.at-pointer { inset: auto 0 0 !important; width: auto; max-height: 78dvh; overflow-y: auto; padding-bottom: 14px; border-radius: 16px 16px 0 0; box-shadow: 0 0 0 100vmax #0b151680; }
 }
 .field-list { display: grid; margin: 0; padding: 0; list-style: none; } .field-list li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); } .field-list span { flex: 1; min-width: 0; }
@@ -2820,12 +2819,12 @@ form > .actions.stay { flex-wrap: wrap; }
 
 /* 剛加到另一張表的那一筆，就在這裡補它的其他內容。 */
 .more-of { max-width: none; margin-top: 8px; padding: 10px 12px; border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0; background: var(--quiet); } .more-of > p { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 0 0 8px; } .more-of .ok { color: var(--accent); font-weight: 600; } .more-of .record-field { margin: 0; } .more-of .record-field + .record-field { margin-top: 10px; }
-/* 手機的提示放在最上面、表名那一行的位置，幾秒就收起來；清單、工具和下面那排按鈕都不會被蓋住。 */
+/* 手機的提示放在最下面那一列的上方：蓋到的是清單，往上捲就看得到；表名、搜尋和工具都不會被蓋住。 */
 @media (max-width: 699px) {
-  body:not(:has(aside.panel, .edit-rows, .tile-picker)) .toast { inset: 3px 6px auto !important; min-height: 46px; padding-block: 4px; align-content: center; }
-  body:has(.kanban, .calendar, .timeline):not(:has(aside.panel, .edit-rows, .tile-picker)) .toast { top: 56px !important; } /* 換畫面在名稱旁邊，不能蓋住。 */
+  body:not(:has(aside.panel, .edit-rows, .tile-picker)) .toast { inset: auto 8px calc(var(--bar) + 8px) !important; min-height: 46px; padding-block: 4px; align-content: center; }
+  body:has(.status .selected-rows):not(:has(aside.panel, .edit-rows, .tile-picker)) .toast { bottom: calc(var(--bar) + 100px) !important; }
+  body:has(.kanban, .calendar, .timeline):not(:has(aside.panel, .edit-rows, .tile-picker)) .toast { inset: 56px 6px auto !important; } /* 換畫面在名稱旁邊，不能蓋住。 */
   body:not(:has(aside.panel, .edit-rows, .tile-picker)) .toast > .icon { top: 3px; }
-  body:not(:has(aside.panel, .edit-rows, .tile-picker)) main:has(> .toast) .cards { padding-bottom: 0; }
 }
 @media (max-width: 760px) {
   /* 說明打開時只剩半個畫面，留給資料；負責人和換畫面擠在同一行。 */
@@ -2950,3 +2949,8 @@ form > .actions.stay { flex-wrap: wrap; }
 .cell-panel-parts input:not([type=checkbox]) { height: 46px; font-size: 18px; } .cell-panel-parts [data-off] input { border-color: var(--c); background: light-dark(hsl(var(--h) 85% 96%), hsl(var(--h) 38% 20%)); } .cell-panel-parts small { color: var(--text); font-weight: 600; }
 .cell-panel-parts input[type=checkbox] { width: 28px; height: 28px; } .cell-panel-do { display: flex; align-items: center; gap: 10px; } .cell-panel-do button:not(.link) { flex: 1; min-height: 46px; }
 .table-head > .tabs .others { display: none; } /* 自己一排時旁邊還有「＋ 圖表、日曆…」，字調大會放不下。 */
+.shift-too { padding: 5px 10px; border-radius: 8px; background: var(--accent-soft); text-align: left; white-space: normal; }
+@media (max-width: 699px) { .field-list li { flex-wrap: wrap; } .field-list li > span { flex: 1 0 100%; font-weight: 600; } }
+.feedback-answer > * { min-width: 0; } .feedback-answer textarea { width: 100%; } .feedback-answer .actions { flex-wrap: wrap; }
+.see-ways .link { flex-basis: 100%; }
+.sidebar .side-list .popover.menu { max-height: calc(100dvh - var(--top) - var(--bar, 0px) - 8px); overflow-y: auto; }
