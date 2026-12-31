@@ -52,9 +52,8 @@ export function MergeList({ looking = false, table, match, merge, cell, skip, on
       {changes.length + fresh.length > 10 && <input type="search" aria-label="在不一樣的裡面找" placeholder={`在這 ${(changes.length + fresh.length).toLocaleString()} 筆裡找${match ? `，例如${match}` : ''}`} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault() }} />}
       {!looking && doubts.length > 0 && <div className="notice warn" role="status"><strong>有 {doubts.length.toLocaleString()} 筆的「{match}」一樣，內容卻不像同一筆</strong>，先不更新。確定是同一筆的，把勾打上。
         <div className="inline"><button type="button" onClick={() => onSkip(doubts.every((d) => !skip.includes(d.at)) ? [...skip, ...doubts.map((d) => d.at)] : skip.filter((at) => !apart.has(at)))}>{doubts.every((d) => !skip.includes(d.at)) ? '這幾筆都先不更新' : '都是同一筆，全部更新'}</button></div></div>}
-      {off.size > 0 && <p className="notice warn" role="status"><strong>有 {off.size.toLocaleString()} 筆和原本差很多</strong>，可能是檔案打錯。</p>}
       {changes.length > 0 && <section aria-label={looking ? '內容不同的' : '會更新的'}>
-        <h3>{looking ? '內容不同的' : '會更新的'} {merge.updated.toLocaleString()} 筆 <small>{looking ? '前面是表格裡的，後面是檔案裡的' : '取消勾選就不更新'}</small></h3>
+        <h3>{looking ? '內容不同的' : '會更新的'} {merge.updated.toLocaleString()} 筆 <small>{looking ? '前面是表格裡的，後面是檔案裡的' : '取消勾選就不更新'}</small>{off.size > 0 && <span className="far" role="status">有 {off.size.toLocaleString()} 筆差很多，可能打錯</span>}</h3>
         {touched.length > 1 && changes.length > 5 && <p className="merge-fields"><span>只看改到：</span>
           {touched.map((t) => <button type="button" key={t.field} aria-pressed={only === t.field} onClick={() => setOnly(only === t.field ? null : t.field)}>{t.field} {t.count.toLocaleString()}</button>)}
         </p>}

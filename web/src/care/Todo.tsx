@@ -17,6 +17,7 @@ import { ReportLines, toFix, useReports, useWorkCount } from './Reports.tsx'
 import { acceptedText, ReviewDialog, useReady } from '../table/Made.tsx'
 import { MissingLines, useMissing } from './Missing.tsx'
 import { copyToClipboard, Hint } from '../ui/ui.tsx'
+import { pictureOf } from '../row/pictures.tsx'
 import { textOf, viaText } from '../row/RowHistory.tsx'
 import { Weekly } from './Weekly.tsx'
 import { Joy, useSprout } from '../learn/Joy.tsx'
@@ -341,9 +342,9 @@ function Title({ db, table, row, field }: { db: string; table: Table; row: Row; 
 const shown = (f: Field, v: string) => (f.kind === 'number' ? num(v) : f.kind === 'date' ? v.replaceAll('-', '/') : v)
 const text = (f: Field, r: Row) => namedLink(f, r.values[f.name])?.name ?? (f.kind === 'person' && r.values[f.name] ? personName(f, display(f, r)) : f.kind === 'number' && !f.look && r.values[f.name] != null ? num(String(r.values[f.name])) : display(f, r))
 
-/** 認得出是哪一筆的其他內容。 */
+/** 認得出是哪一筆的其他內容；圖片與檔案只剩網址或檔名，幫不上忙，不列。 */
 function Context({ table, row, not = [] }: { table: Table; row: Row; not?: (string | undefined)[] }) {
-  const list = table.fields.filter((f) => f.name !== table.labelField && !not.includes(f.name) && !(f.primaryKey && f.readonly) && !['checkbox', 'longtext'].includes(f.kind) && text(f, row)).slice(0, 4)
+  const list = table.fields.filter((f) => f.name !== table.labelField && !not.includes(f.name) && !(f.primaryKey && f.readonly) && !['checkbox', 'longtext', 'image', 'file'].includes(f.kind) && !pictureOf(f, row.values[f.name]) && text(f, row)).slice(0, 4)
   // 為什麼和別人不一樣，常常就寫在備註裡。
   const notes = table.fields.filter((f) => /備註|附註|說明|註記/.test(f.name) && !not.includes(f.name) && !list.includes(f) && text(f, row))
   return <p className="todo-context">{[...list, ...notes].map((f) => <span key={f.name}><span className="hint">{f.name}</span> {text(f, row)}</span>)}</p>

@@ -192,6 +192,9 @@ export function FilePick({ accept, disabled, autoFocus, name, onPick, onMany }: 
 /** 選單裡的分組，底下一項都沒有時不顯示。 */
 export const MenuGroup = ({ text }: { text: string }) => <p className="menu-group" role="presentation">{text}</p>
 
+/** 選單裡的一組：項目多時一組不會被拆到兩欄，掃過小標題就找得到。一項都沒有時不顯示。 */
+export const MenuPart = ({ text, children }: { text: string; children: ReactNode }) => <div className="menu-part" role="group" aria-label={text}><MenuGroup text={text} />{children}</div>
+
 /** 選單裡的一項：名稱說不清楚的，下面用一行說明會發生什麼事。 */
 /** 等這個人處理的有幾件。做完才會不見；不急的用 NewsDot，不寫數字。 */
 export const Waiting = ({ n, says }: { n: number; /** 是什麼事，停一下與報讀時用，例如「個人申請使用」。 */ says: string }) => (n > 0 ? <span className="count" role="img" aria-label={`${n.toLocaleString()} ${says}`} title={`${n.toLocaleString()} ${says}`}>{n.toLocaleString()}</span> : null)
