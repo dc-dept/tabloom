@@ -216,8 +216,13 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   /** 連到這一筆的都放在同一頁改。 */
   const family = tables.some((t) => t.name === table.name) ? familyOf(tables, table.name) : []
   const related = backlinks.filter((b) => b.total > 0).length
-  /** 帶到留言。相關資料還在讀的時候內容會往下推，所以多對準幾次。 */
-  const toTalk = () => { for (let i = 0; i < 6; i++) setTimeout(() => form.current?.querySelector('.comments')?.scrollIntoView({ block: 'start' }), i * 120) }
+  /** 帶到留言。相關資料還在讀的時候內容會往下推，所以五秒內一直對準；一開始操作就放手。 */
+  const toTalk = () => {
+    const stop = new AbortController(), go = () => form.current?.querySelector('.comments')?.scrollIntoView({ block: 'start' })
+    for (const e of ['pointerdown', 'wheel', 'touchstart', 'keydown', 'focusin', 'input']) addEventListener(e, () => stop.abort(), { capture: true, signal: stop.signal })
+    go()
+    for (let i = 1; i <= 40; i++) setTimeout(() => { if (i === 40) stop.abort(); else if (!stop.signal.aborted) go() }, i * 120)
+  }
   const scrollTo = (i: number) => document.getElementById(`related-${i}`)?.scrollIntoView({ behavior: 'smooth' })
 
   const source = adding && tables.find((t) => t.name === adding.table)

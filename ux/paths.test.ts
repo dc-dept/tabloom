@@ -7764,6 +7764,8 @@ test('有人在等的事首頁看得到；手機上同意申請、送出修改�
   try {
     await world.call('PUT', '/tables/客戶/gate', { fields: ['聯絡人'], add: false, del: false, only: null, people: [] })
     const member = await world.open(browser, { as: 'edit', phone: true }); member.setDefaultTimeout(6000)
+    // 相關資料慢一點才讀到，會把下面的往下推；留言還是要在畫面裡。
+    await member.route('**/backlinks', async (r) => { await new Promise((ok) => setTimeout(ok, 1000)); await r.continue() })
     // 按鈕全部要在畫面裡。
     const inside = async (p: Page, where: string) => {
       const cut = await p.locator(`${where} button:visible`).evaluateAll((all) => all.filter((b) => { const r = b.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth }).map((b) => b.textContent))
@@ -7774,6 +7776,7 @@ test('有人在等的事首頁看得到；手機上同意申請、送出修改�
     const panel = member.getByRole('complementary', { name: '單筆資料' })
     await panel.getByRole('button', { name: '留言', exact: true }).click()
     const talk = member.getByRole('region', { name: '留言' }), box = talk.getByLabel('寫留言')
+    await panel.locator('.family-go').waitFor()
     await expect.poll(async () => (await box.boundingBox())!.y + 60 < (await panel.locator('footer').boundingBox())!.y, { timeout: 5000 }).toBe(true)
     await box.fill('請 @me 看一下')
     await talk.getByText('me 會收到提醒。').waitFor()
