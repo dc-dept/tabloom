@@ -2524,7 +2524,6 @@ body:has(.tour) .dialog { margin: 24px auto auto 24px; max-width: calc(100vw - v
   .sprout-wag { transform-box: fill-box; transform-origin: 0 100%; } .sprout-card:hover .sprout-wag, .sprout-now .sprout-wag { animation: sprout-wave 1.4s ease-in-out infinite; }
   .sprout-art[data-mood=happy] .sprout-top { animation: sprout-hop .45s ease-out; } .sprout-art[data-mood=cheer] .sprout-top { animation: sprout-hop .45s ease-out 3; }
   @keyframes sprout-hop { 40% { transform: translateY(-12px) scale(.98, 1.03); } 85% { transform: scale(1.03, .96); } }
-  .sprout-wave { transform-box: fill-box; transform-origin: 0 100%; } .sprout-card:hover .sprout-wave, .sprout-now .sprout-wave { animation: sprout-wave 1.75s ease-in-out infinite; }
   @keyframes sprout-blink { 0%, 95%, 100% { transform: scaleY(1); } 97.5% { transform: scaleY(.1); } }
   @keyframes sprout-wave { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(8deg); } }
   @keyframes sprout-sway { 0%, 100% { transform: rotate(-1deg); } 50% { transform: rotate(1deg); } }
@@ -2533,6 +2532,7 @@ body:has(.tour) .dialog { margin: 24px auto auto 24px; max-width: calc(100vw - v
 .sprout-now { display: grid; gap: 8px; } .sprout-sun { display: flex; align-items: baseline; gap: 10px; font-size: 18px; } .sprout-sun span { font-size: 14px; color: var(--accent); }
 .sprout progress { width: 100%; height: 8px; appearance: none; border: 0; border-radius: 4px; background: var(--quiet); overflow: hidden; accent-color: var(--accent); }
 .sprout progress::-webkit-progress-bar { background: var(--quiet); } .sprout progress::-webkit-progress-value { background: var(--accent); border-radius: 4px; } .sprout progress::-moz-progress-bar { background: var(--accent); }
+.sprout-days { display: flex; align-items: center; gap: 10px; } .sprout-days i { display: flex; gap: 5px; } .sprout-days span { width: 9px; height: 9px; border-radius: 50%; background: var(--line); } .sprout-days [data-on] { background: var(--accent); }
 .sprout-buy { display: grid; gap: 4px; justify-items: start; } .sprout-buy .primary { width: 100%; white-space: normal; }
 .sprout-more { display: grid; gap: 14px; align-content: start; min-height: 460px; }
 .sprout-slots { display: flex; flex-wrap: wrap; gap: 4px 18px; } .sprout-slots button { color: var(--muted); } .sprout-slots button[aria-pressed=true] { color: var(--accent); font-weight: 600; box-shadow: 0 2px 0 var(--accent); }

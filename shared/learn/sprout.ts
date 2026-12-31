@@ -2,9 +2,9 @@
 // 每一種陽光都有一天的上限，而且同一筆資料、同一位同事一天只算一次，所以用程式重複送也不會比平常認真用的人多。
 
 export type Gain = 'care' | 'used' | 'look' | 'help' | 'try' | 'tour' | 'share'
-/** each 是一次幾點，most 是一天最多算幾次；試新功能是每一種只算一次。 */
-export const GAINS: Record<Gain, { text: string; how: string; each: number; most: number }> = {
-  used: { text: '你整理的資料有人看', how: '每天每位同事算一次', each: 3, most: 10 },
+/** each 是一次幾點，most 是一天最多算幾次；試新功能是每一種只算一次。有 full 的，超過那麼多次以後每次只有 1 點。 */
+export const GAINS: Record<Gain, { text: string; how: string; each: number; most: number; full?: number }> = {
+  used: { text: '你整理的資料有人看', how: '每天每位同事算一次，第 11 位起每位 1 點', each: 3, most: 30, full: 10 },
   care: { text: '整理資料', how: '新增、修改，同一筆一天算一次', each: 2, most: 10 },
   share: { text: '你加進來的同事開始用了', how: '他打開表格才算，每位同事只算一次', each: 5, most: 20 },
   help: { text: '說出哪一筆有錯，也處理好了', how: '由維護的人確認才算', each: 5, most: 4 },
@@ -12,12 +12,17 @@ export const GAINS: Record<Gain, { text: string; how: string; each: number; most
   tour: { text: '走完一章導覽', how: '每一章算一次', each: 5, most: 20 },
   try: { text: '第一次用一種功能', how: '每一種算一次', each: 5, most: 20 },
 }
+/** 一天做了 n 次得到幾點。 */
+export const worth = (kind: Gain, n: number) => { const { each, full = n } = GAINS[kind]; return Math.min(n, full) * each + Math.max(n - full, 0) }
+/** 有來的日子：整理或查過資料就算，當天第一件事 first 點；每滿 days 天再多 more 點。累計就好，不必連續。 */
+export const VISIT = { first: 10, days: 5, more: 20 }
+export const visited = (days: number) => days * VISIT.first + Math.floor(days / VISIT.days) * VISIT.more
 /** 第一次用會得到陽光的功能，代號和 usage.ts 的 TASKS 相同。 */
 export const TRIED = ['import', 'table', 'field', 'view', 'remind', 'rule', 'automate', 'check', 'confirm', 'gate', 'ask-people', 'answer', 'report', 'comment', 'ask', 'search', 'teams', 'delivery']
 
 /** 總共得到多少陽光就長到哪裡；換造型不會變小。 */
 export const STAGES = [
-  { name: '小毛球', from: 0 }, { name: '冒出耳朵', from: 40 }, { name: '站起來', from: 150 }, { name: '長出大尾巴', from: 400 }, { name: '開出小花', from: 900 }, { name: '展開星空尾巴', from: 2000 },
+  { name: '小毛線球', from: 0 }, { name: '織出第一格', from: 40 }, { name: '站起來', from: 150 }, { name: '抱得住尾巴', from: 400 }, { name: '自己織尾巴', from: 900 }, { name: '織成一道拱門', from: 2000 },
 ] as const
 export const stageOf = (total: number) => STAGES.findLastIndex((s) => total >= s.from)
 
@@ -97,6 +102,8 @@ export interface Sprout {
   /** 收起來了：不顯示，也不再記錄。 */
   off: boolean
   total: number; left: number; today: number
+  /** 有來過幾天。 */ visits: number
+  /** 上次來那天到現在，一天最多有幾位同事看過他整理的資料：null 是沒有，0 是有但人少不說幾位，其他是「幾位以上」。 */ seen: number | null
   owned: string[]; worn: Worn; feats: Feats
 }
 export const reached = (feats: Feats, quest: QuestId) => { const q = QUESTS.find((x) => x.id === quest)!; return feats[q.of] >= q.goal }
