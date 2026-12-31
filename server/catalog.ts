@@ -443,6 +443,8 @@ export class Catalog {
   readonly aside: Aside[]
   /** 是不是個人金鑰，只看得到本人勾選的那幾張表。 */
   readonly chosen: boolean
+  /** 平台的 AI 照本人的權限查，沒有另外勾選。 */
+  asPerson = false
   /** 用名稱查一張表時，記下它有人用。 */
   used: (table: string) => void = () => {}
   constructor(schema: string, { tables, aside }: Loaded, meta: Meta, chosen = false) {
@@ -463,12 +465,13 @@ export class Catalog {
 
   table(name: string): Table {
     const table = this.tables.find((t) => t.name === name)
-    if (!table) throw new UserError(this.chosen ? this.unopened(name) : `找不到表格「${name}」，它可能已被改名或刪除。`, 404)
+    if (!table) throw new UserError(this.chosen || this.asPerson ? this.unopened(name) : `找不到表格「${name}」，它可能已被改名或刪除。`, 404)
     return table
   }
 
   /** 金鑰找不到表時說的話。沒有這張表、本人看不到、只是還沒勾選，都要是同一句，才不會讓人知道有哪些表。 */
   unopened(name: string) {
+    if (this.asPerson) return `沒有「${name}」這張表，或你看不到它。這個資料庫可以查的有：${this.tables.map((t) => t.name).join('、') || '沒有'}。`
     return `沒有「${name}」這張表，或沒有開放給這把金鑰。可以查的有：${this.tables.map((t) => t.name).join('、') || '沒有'}。${this.chosen ? '如果本人在 tabloom 看得到這張表，請他到「讓我的 AI 幫忙」勾選它，再試一次。' : ''}`
   }
 

@@ -41,6 +41,10 @@ export interface Caller {
   readOnly?: true
   /** 平台知道是誰，但他還沒開放任何表格給 AI；內容是怎麼開放。 */
   closed?: string
+  /** 本人看得到好幾個資料庫：先用 at 找出是哪一個，工具可以多寫 database；list 是全部的表格。 */
+  spans?: true
+  at?: (input: unknown, database?: string) => Promise<Caller>
+  list?: () => Promise<object>
   read: <T>(run: (reader: Reader) => T | Promise<T>) => Promise<T>
   save: (table: string, action: 'insert' | 'update', rows: RowInput[], original?: string) => Promise<object>
   create: (input: TableInput) => Promise<object>
@@ -512,7 +516,7 @@ const WAITS = '本人要求每次確認、一小時內累計太多筆、有寫 d
 export interface Tool { name: string; title: string; description: string; inputSchema: object; accepts?: object; needs?: 'write' | 'create' | 'history' | 'tell'; run: (c: Caller, args: never) => Promise<object> }
 export const TOOLS: Tool[] = [
   { name: 'list_tables', title: '有哪些表格與欄位', description: '列出可以查的表格、每個欄位的意思、類型與選項。不知道有哪些資料、該用哪張表或欄位叫什麼時使用，查詢與修改前先看一次；不會改資料。沒有參數。' + PARTLY,
-    inputSchema: { type: 'object', additionalProperties: false }, run: async (c) => (c.closed ? { tables: [], message: c.closed } : c.read((r) => listTables(r))) },
+    inputSchema: { type: 'object', additionalProperties: false }, run: async (c) => (c.closed ? { tables: [], message: c.closed } : c.list ? c.list() : c.read((r) => listTables(r))) },
   { name: 'query_table', title: '查詢表格', description: '依條件、文字找出一張表裡的資料，也可以排序、加總，用 groupBy 算每一組各多少，用 days 算相差幾天，用 related 找從來沒有的（例如從沒維修過的設備）。回傳的 summary 說明查的是什麼、共幾筆、這次列出幾筆，回答前先確認它和問題相同。',
     inputSchema: withTable(input), accepts: withTable(accepts),
     run: (c, { table, ...q }: DataQuery & { table: string }) => c.read((r) => queryTable(r, table, q)) },
@@ -539,13 +543,17 @@ export const TOOLS: Tool[] = [
   { name: 'tell_keeper', title: '告訴維護的人', needs: 'tell', description: '替對話的人告訴維護的人：某一筆寫錯了（about 是 wrong，可以附上應該改成什麼），或沒有他要的那類資料（about 是 missing）；也用來送回替他填好的欄位（about 是 filled，等他確認才寫入）。先把要送的內容說給他聽，他同意才送。這裡不會改資料，維護的人看過才會改。wrong 會寫明是他說的，處理好他在 tabloom 看得到結果；missing 不會寫是誰問的。查詢的條件或名稱寫錯而查不到時，先換個方式查，不要用這個。',
     inputSchema: tellInput(), accepts: tellInput(true), run: (c, a: TellInput) => c.tell(a) },
 ]
+const DATABASE = { type: 'string', maxLength: 200, description: 'list_tables 的 tables 有寫 database 時，照那張表的寫；沒有就不要寫' }
+/** 本人看得到好幾個資料庫時，用得到表格的工具都能多寫是哪一個。 */
+export const spanning = (t: Pick<Tool, 'name'>, schema: object) => (t.name === 'list_tables' ? schema : { ...schema, properties: { database: DATABASE, ...(schema as { properties?: object }).properties } })
 export const toolsFor = (can: Caller['can']) => TOOLS.filter((t) => !t.needs || can[t.needs])
 
 /** can 是要不要包含新增、修改與建表；沒有勾選的金鑰呼叫了也會被拒絕。 */
-export function openApi(url: string, can: Caller['can'] = { write: false, create: false, history: false, tell: false }, /** 平台會在這個標頭放使用者的票，不用金鑰。 */ header?: string) {
+export function openApi(url: string, can: Caller['can'] = { write: false, create: false, history: false, tell: false }, /** 平台會在這個標頭放使用者的票，不用金鑰。 */ header?: string, /** 可以多寫是哪一個資料庫。 */ spans = false) {
+  const about = (t: Tool) => ({ operationId: t.name, summary: t.title, description: t.description })
+  const which = spans ? [{ name: 'database', in: 'query', required: false, schema: DATABASE, description: DATABASE.description }] : []
   const [tables, query, row, changes, add, change, create, doubts, advise, check, tell] = TOOLS as [Tool, Tool, Tool, Tool, Tool, Tool, Tool, Tool, Tool, Tool, Tool]
   const at = (name: string, schema: object) => ({ name, in: 'path', required: true, schema })
-  const about = (t: Tool) => ({ operationId: t.name, summary: t.title, description: t.description })
   const json = (schema: object) => ({ 'application/json': { schema } })
   const responses = (properties: object) => ({
     200: { description: '查到的內容', content: json({ type: 'object', properties }) },
@@ -566,19 +574,19 @@ export function openApi(url: string, can: Caller['can'] = { write: false, create
     paths: {
       '/tables': { get: { ...about(tables), responses: responses({ tables: { type: 'array', items: { type: 'object' } }, filterOps: { type: 'object' } }) },
         ...(can.create && { post: { ...about(create), requestBody: { required: true, content: json(tableInput) }, responses: responses({ table: { type: 'string' }, link: { type: 'string' }, message: { type: 'string' }, similar: { type: 'array', description: '已經有的類似的表；有列出時還沒有建立', items: { type: 'object' } } }) } }) },
-      '/tables/{table}/query': { post: { ...about(query), parameters: [at('table', table)], requestBody: { required: true, content: json(queryInput(500)) },
+      '/tables/{table}/query': { post: { ...about(query), parameters: [...which, at('table', table)], requestBody: { required: true, content: json(queryInput(500)) },
         responses: responses({ summary: { type: 'string', description: '查的是什麼、共幾筆、這次列出幾筆' }, notices, table: { type: 'string' }, link: { type: 'string' }, total: { type: 'integer', description: '符合條件的總筆數' }, hint: { type: 'string', description: '哪個條件的名稱對不到' }, nothing, sources, totals: { type: 'object' }, quotes: { type: 'array', items: { type: 'string' }, description: '可以直接引用的句子' }, nextOffset: { type: 'integer' }, groupCount: { type: 'integer' }, groups: { type: 'array', items: { type: 'object' } }, rows: { type: 'array', items: { type: 'object', properties: rowProperties } } }) } },
-      ...(can.history && { '/tables/{table}/changes': { post: { ...about(changes), parameters: [at('table', table)], requestBody: { required: true, content: json(changesInput(500)) },
+      ...(can.history && { '/tables/{table}/changes': { post: { ...about(changes), parameters: [...which, at('table', table)], requestBody: { required: true, content: json(changesInput(500)) },
         responses: responses({ summary: { type: 'string' }, notCovered: { type: 'string', description: '哪些修改沒有紀錄或沒有列出' }, table: { type: 'string' }, link: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, total: { type: 'integer' }, nextOffset: { type: 'integer' }, rows: { type: 'array', items: { type: 'object' } }, removed: { type: 'array', items: { type: 'object' } } }) } } }),
       ...(can.write && { '/tables/{table}/rows': {
-        post: { ...about(add), parameters: [at('table', table)], requestBody: { required: true, content: json(rowsInput('insert')) }, responses: responses(saved) },
-        patch: { ...about(change), parameters: [at('table', table)], requestBody: { required: true, content: json(rowsInput('update')) }, responses: responses(saved) },
+        post: { ...about(add), parameters: [...which, at('table', table)], requestBody: { required: true, content: json(rowsInput('insert')) }, responses: responses(saved) },
+        patch: { ...about(change), parameters: [...which, at('table', table)], requestBody: { required: true, content: json(rowsInput('update')) }, responses: responses(saved) },
       },
       '/doubts': { get: { ...about(doubts), parameters: [{ name: 'table', in: 'query', required: false, schema: table }], responses: responses({ summary: { type: 'string' }, items: { type: 'array', items: { type: 'object' } } }) } },
-      '/tables/{table}/suggestions': { post: { ...about(advise), parameters: [at('table', table)], requestBody: { required: true, content: json(adviceInput()) }, responses: responses({ message: { type: 'string' }, link: { type: 'string', description: '給本人打開' } }) } } }),
-      '/tables/{table}/rows/{id}': { get: { ...about(row), parameters: [at('table', table), at('id', id)], responses: responses({ ...rowProperties, sources }) } },
-      ...(can.tell && { '/tell': { post: { ...about(tell), requestBody: { required: true, content: json(tellInput()) }, responses: responses({ message: { type: 'string' }, link: { type: 'string', description: '有錯的那一筆' } }) } } }),
-      '/answers/check': { post: { ...about(check), requestBody: { required: true, content: json(checkInput()) }, responses: responses({ ok: { type: 'boolean', description: 'false 時不要送出' }, message: { type: 'string' }, problems: { type: 'array', items: { type: 'object' } }, checked: { type: 'array', items: { type: 'object' } }, notChecked: { type: 'array', items: { type: 'object' } }, mustSay: { type: 'array', items: { type: 'string' } }, cite: { type: 'string' }, sources, notCovered: { type: 'string' } }) } },
+      '/tables/{table}/suggestions': { post: { ...about(advise), parameters: [...which, at('table', table)], requestBody: { required: true, content: json(adviceInput()) }, responses: responses({ message: { type: 'string' }, link: { type: 'string', description: '給本人打開' } }) } } }),
+      '/tables/{table}/rows/{id}': { get: { ...about(row), parameters: [...which, at('table', table), at('id', id)], responses: responses({ ...rowProperties, sources }) } },
+      ...(can.tell && { '/tell': { post: { ...about(tell), ...(spans && { parameters: which }), requestBody: { required: true, content: json(tellInput()) }, responses: responses({ message: { type: 'string' }, link: { type: 'string', description: '有錯的那一筆' } }) } } }),
+      '/answers/check': { post: { ...about(check), ...(spans && { parameters: which }), requestBody: { required: true, content: json(checkInput()) }, responses: responses({ ok: { type: 'boolean', description: 'false 時不要送出' }, message: { type: 'string' }, problems: { type: 'array', items: { type: 'object' } }, checked: { type: 'array', items: { type: 'object' } }, notChecked: { type: 'array', items: { type: 'object' } }, mustSay: { type: 'array', items: { type: 'string' } }, cite: { type: 'string' }, sources, notCovered: { type: 'string' } }) } },
     },
   }
 }

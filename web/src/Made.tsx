@@ -1,3 +1,4 @@
+import { SAME_ACCESS } from './hosted.ts'
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { canProject, MAX_MADE, MAX_MADE_OPTIONS, type MadeAnswers, type MadeCell, type MadeField, type MadeMarks, type ProjectionState } from '../../shared/project.ts'
 import type { ChangeResult, Row, Table } from '../../shared/types.ts'
@@ -122,7 +123,7 @@ export const leftText = (p: ProjectionState) =>
   [p.stale && `「${p.from}」改過，有 ${p.stale.toLocaleString()} 筆要重填`, p.waiting && `${p.fields.map((f) => `「${f}」`).join('')}有 ${p.waiting.toLocaleString()} 筆待填`].filter(Boolean).join('；')
 
 /** 我的 AI 看不看得到這張表；沒有開放就貼給它，它也填不了。 */
-export const aiSees = async (db: string, table: string) => (await account.myKeys(db)).keys.some((k) => k.tables.includes(table) && Date.parse(k.expiresAt) > Date.now())
+export const aiSees = async (db: string, table: string) => SAME_ACCESS ? account.myAi().then(({ state, chosen }) => state === 'same' || !!chosen?.tables.includes(table)) : (await account.myKeys(db)).keys.some((k) => k.tables.includes(table) && Date.parse(k.expiresAt) > Date.now())
 
 /** AI 送回來的，和原文放在一起看；勾選的才寫進表格。 */
 export function ReviewDialog({ table, id, onClose, onAccepted }: { table: Table; id: string; onClose: () => void; onAccepted: (result: ChangeResult & { unknown: number }, more: boolean) => Promise<void> }) {

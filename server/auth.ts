@@ -122,11 +122,11 @@ export class Auth {
   }
 
   async user(token: string): Promise<Me | null> {
-    const { rows } = await this.#db.query<Me & { display: { toured?: Me['toured']; practice?: unknown } }>(
+    const { rows } = await this.#db.query<Me & { display: { toured?: Me['toured']; practice?: unknown; ai?: unknown } }>(
       `select u.id::text, u.email, u.admin, u.display from tabloom.sessions s join tabloom.users u on u.id = s.user_id
         where s.token_hash = $1 and s.expires_at > now() and u.active`, [hashToken(token)])
     if (!rows[0]) return null
-    const { toured, practice: _, ...display } = rows[0].display
+    const { toured, practice: _, ai: __, ...display } = rows[0].display
     const me = { ...rows[0], display: { ...PLAIN, ...display }, ...(toured && { toured }) }
     return token.startsWith(OWNER) ? { ...me, admin: true, owner: true } : me
   }

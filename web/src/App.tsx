@@ -25,7 +25,8 @@ import { BackupDialog } from './BackupDialog.tsx'
 import { HostNotice } from './HostNotice.tsx'
 import { PlaygroundNotice } from './Playground.tsx'
 import { draftsFor } from './drafts.ts'
-import { EXPERT, hosted, reload, takeTicket } from './hosted.ts'
+import { MyAiDialog } from './MyAiDialog.tsx'
+import { EXPERT, SAME_ACCESS, hosted, reload, takeTicket } from './hosted.ts'
 import { arrive, forgetAll, forgetFor, recordFor } from './history.ts'
 import { BooksDialog } from './BooksDialog.tsx'
 import { ImportDialog } from './ImportDialog.tsx'
@@ -121,6 +122,7 @@ export function App() {
   return <Workspace key={me.id} me={me} company={company} ordering={ordering} onSignOut={() => setMe(null)} />
 }
 
+const AI_SAME = '它看得到的和你一樣，只能查；不要用時在這裡關掉'
 type Modal = 'practice' | 'gone' | 'sprout' | 'heirs' | 'handed' | 'display' | 'brand' | 'about' | 'groups' | 'org' | 'access' | 'askMore' | 'backup' | 'feedback' | 'inbox' | 'usage' | 'add' | 'order' | 'members' | 'credentials' | 'accounts' | 'myKeys' | 'rename' | 'remove' | 'users' | 'newTable' | 'plan' | 'import' | 'books' | 'templates' | 'watches'
 
 function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: boolean; /** 一般人要申請資料庫，不能自己加入。 */ ordering: boolean; onSignOut: () => void }) {
@@ -467,7 +469,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
                   {ordering && <MenuItem text="申請新的資料庫" hint="給另一個業務或部門用，由系統管理員核准" onClick={() => choose('order')} />}
                   {(!ordering || me.admin) && <MenuItem text="加入另一個資料庫" hint="連到別的 PostgreSQL，再從左上角切換" onClick={() => choose('add')} />}
                   {ready && !database.access && <MenuItem text="更換我的資料庫帳號" hint="密碼換了，或要改用別的帳號連線時" onClick={() => choose('credentials')} />}
-                  {ready && <MenuItem text="讓我的 AI 幫忙" hint="讓你的 AI 助理查資料，也可以讓它新增、修改或建表" onClick={() => choose('myKeys')} />}
+                  {ready && <MenuItem text="讓我的 AI 幫忙" hint={SAME_ACCESS ? AI_SAME : '讓你的 AI 助理查資料，也可以讓它新增、修改或建表'} onClick={() => choose('myKeys')} />}
                   {database.access === 'view' && database.state === 'active' && <MenuItem text="申請修改權限" hint="你現在只能看；想要能改，請管理者同意" onClick={() => choose('askMore')} />}
                   {database.owner && <MenuItem text="給其他程式或 AI 使用" hint="大家共用的：公司的 AI 平台、其他系統或報表工具" onClick={() => choose('accounts')} />}
                   {database.owner && <MenuItem text="重新命名" hint="只改這裡顯示的名稱，同事也會看到" onClick={() => choose('rename')} />}
@@ -494,7 +496,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
           <div className="side-foot">
             {ready && database?.owner && <button className="find-button" onClick={() => { setInviting(undefined); setModal('members') }}>邀請同事、設定權限{database.asking > 0 && <span className="count" title={`${database.asking} 個人申請使用`}>{database.asking}</span>}</button>}
             <SideMenu name={me.email} label={`你的帳號與設定（${me.email}）`} use="account" face={me.email}>
-              {ready && !!current?.tables.length && <MenuItem text={aiUsed ? '我的 AI 做了什麼' : '讓我的 AI 幫忙'} hint={aiUsed ? undefined : '讓你的 AI 助理查資料、修改或建表'} onClick={() => setModal('myKeys')} />}
+              {ready && !!current?.tables.length && <MenuItem text={aiUsed && !SAME_ACCESS ? '我的 AI 做了什麼' : '讓我的 AI 幫忙'} hint={SAME_ACCESS ? AI_SAME : aiUsed ? undefined : '讓你的 AI 助理查資料、修改或建表'} onClick={() => setModal('myKeys')} />}
               <MenuItem text="我的小苗" hint="整理資料會得到陽光，可以換造型" onClick={() => setModal('sprout')} />
               {ready && !!current?.tables.length && <MenuItem text="我的訂閱" hint="哪些表或哪一筆改了要通知你、要不要寄信" onClick={() => setModal('watches')} />}
               <MenuItem text="顯示方式" hint="深色、字的大小、每一列多高" onClick={() => setModal('display')} />
@@ -626,7 +628,8 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
         )}
         {modal === 'gone' && <GoneDialog gone={current?.gone ?? []} reload={reload} onClose={close} onBack={(name) => { close(); setListOpen(false); go(id, name) }} />}
         {modal === 'accounts' && <AccountsDialog onMine={() => setModal('myKeys')} database={database!} tables={current?.tables ?? []} onClose={close} />}
-        {modal === 'myKeys' && <MyKeysDialog database={database!} tables={current?.tables ?? []} onClose={close} onReview={(c) => { close(); setReviewing(c.id) }} onChanged={async () => { await reload(); setImported((n) => n + 1) }} />}
+        {modal === 'myKeys' && SAME_ACCESS && <MyAiDialog onClose={close} />}
+        {modal === 'myKeys' && !SAME_ACCESS && <MyKeysDialog database={database!} tables={current?.tables ?? []} onClose={close} onReview={(c) => { close(); setReviewing(c.id) }} onChanged={async () => { await reload(); setImported((n) => n + 1) }} />}
         {current && (reviewing ?? place.ai) && <ReviewDialog key={reviewing ?? place.ai} id={(reviewing ?? place.ai)!} tables={current.tables}
           onClose={() => { setReviewing(null); if (place.ai) go(id, place.table) }}
           onRefused={(done) => { if (doing) setOutcome({ text: done }); else if (table) arrive(id!, table.name, null, done); setImported((n) => n + 1) }}

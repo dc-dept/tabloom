@@ -1,7 +1,7 @@
 import { CHAPTERS, type Chapter } from '../../shared/tour.ts'
 import { canProject } from '../../shared/project.ts'
 import { canArrange, canGate, canGroup, canKeep, type Database, type Field, type Table, type ViewKind } from '../../shared/types.ts'
-import { EXPERT, hosted } from './hosted.ts'
+import { EXPERT, SAME_ACCESS, hosted } from './hosted.ts'
 import { closable } from './LimitDialog.tsx'
 
 /** 這一步要先到哪裡。沒有寫就是導讀用的那張表。 */
@@ -145,7 +145,7 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
 
   out: ({ owner, phone, canCreate }) => [
     { ...(phone ? {} : { open: ['[data-use=tools]'] }), at: ['.toolbar [data-guide=download]', '.popover.menu [data-use=download]'], title: '下載成 Excel 檔', text: '下載的就是畫面上看到的，旁邊也能列印。' },
-    { go: 'list', open: [...ACCOUNT, `${ITEM}我的 AI`], at: DIALOG, title: '讓我的 AI 幫忙', text: '選它能查、能改哪些表格，不會超過你自己的權限。' },
+    { go: 'list', open: [...ACCOUNT, `${ITEM}我的 AI`], at: DIALOG, title: '讓我的 AI 幫忙', text: SAME_ACCESS ? '它看得到的和你一樣，只能查；不要用時在這裡關掉。' : '選它能查、能改哪些表格，不會超過你自己的權限。' },
     owner && { go: 'list', open: [...DATABASE, `${ITEM}給其他程式或 AI 使用`], at: DIALOG, title: '給公司的系統或報表工具', text: '建立一把金鑰，隨時可以更換或刪除。' },
     { go: 'list', open: [...ACCOUNT, `${ITEM}顯示方式`], at: DIALOG, title: '字太小、畫面太亮', text: '只改你自己看到的畫面。' },
     { go: 'list', open: [...ACCOUNT, `${ITEM}給意見`], at: DIALOG, title: '哪裡不好用，告訴我們', text: '寫一句話就好，也能附截圖。' },

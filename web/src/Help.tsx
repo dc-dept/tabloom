@@ -1,5 +1,5 @@
 import type { Chapter } from '../../shared/tour.ts'
-import { EXPERT } from './hosted.ts'
+import { EXPERT, SAME_ACCESS } from './hosted.ts'
 import { Brief, Hint } from './ui.tsx'
 import { useState, type ReactNode } from 'react'
 import { doneText } from './next.ts'
@@ -50,7 +50,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
       title: '找一筆資料', also: '分機 電話 查詢 搜尋', point: '.search',
       steps: ['在「搜尋這張表」打幾個字，不必打完整。', '找到太多時，用空格隔開幾個詞，例如「採購 陳」；超過 20 筆時，上面還會列出可以按的條件。', cards ? '點一下那張卡片，看完整的內容。' : editable ? '按那一列最左邊的「打開」，看完整的內容。' : '點一下那一列，看完整的內容。'],
     },
-    EXPERT ? { title: '用一句話問', also: 'AI 助手 專家', open: { action: 'myKeys', label: '選哪些表給它查' }, steps: [`第一次先選它可以查哪些表格。沒有選的表，它會說查不到。`, `按畫面右下角的圓鈕，問「${EXPERT}」，例如「${examples[0]}」。`, '它看不到你的畫面，說出是哪張表會更準。', '回答裡的連結，按了就打開那幾筆，要改就在表格上改；它自己不會改資料。'] }
+    EXPERT ? { title: '用一句話問', also: 'AI 助手 專家', open: { action: 'myKeys', label: SAME_ACCESS ? '看它查過哪些表，或關掉' : '選哪些表給它查' }, steps: [SAME_ACCESS ? '它看得到的和你一樣，不用另外設定。' : '第一次先選它可以查哪些表格。沒有選的表，它會說查不到。', `按畫面右下角的圓鈕，問「${EXPERT}」，例如「${examples[0]}」。`, '它看不到你的畫面，說出是哪張表會更準。', '回答裡的連結，按了就打開那幾筆，要改就在表格上改；它自己不會改資料。'] }
       : { title: '用一句話問', also: '常問 首頁', open: { action: 'ask', label: '打開「問問看」' }, steps: [`${side}「問問看」，像問同事一樣打出需求，例如「${examples[0]}」。`, '上面會列出它用了哪些條件，不對的按一下就拿掉；沒有用到的內容也會說出來。', `也可以問數字，說出是哪張表就更準${examples[1] ? `，例如「${examples[1]}」` : ''}。`, '常常要問的，按答案上面的「☆ 常問這題，存起來」，就會放在首頁，下次按一下就用最新的資料再答一次。'] },
     table.can.alter && { title: '同一件事大家的說法不一樣', also: '也叫 別名 同義', point: '[aria-label=表格選項]', steps: ['按右上角的「更多 ⋯」，選「寫說明」。', '在那一欄的格子寫下「也叫：」，例如「已下單也叫：成交、接單」。', `之後問「${EXPERT ?? '問問看'}」時，用哪一種說法都聽得懂。`] },
     {
@@ -187,7 +187,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
       title: '檢查誰還能用這些資料', also: '權限 調部門 離職 紀錄', open: { action: 'access', label: '打開權限檢查' },
       steps: ['有人調部門後，你另外開給他的權限會請你確認，14 天內沒有確認就先停用。', '選「留著」或「不再給」，按下面的確認。很久沒用的也會列在這裡。', '按「變動紀錄」，看得到每次權限是誰改的、什麼時候、為什麼。'],
     },
-    {
+    !SAME_ACCESS && {
       title: editable ? '讓我的 AI 助理查資料、幫忙改' : '讓我的 AI 助理查資料', open: { action: 'myKeys', label: '打開「讓我的 AI 幫忙」' },
       steps: [`勾選它可以${editable ? '做什麼、可以' : ''}用哪些表格，建立金鑰，再貼到 AI 助理的設定。它看得到${editable ? '、改得到' : ''}的不會超過你自己。`,
         '發現有錯，或查不到要的資料時，請它「告訴維護的人」。它不會直接改，維護的人看過才會改。',

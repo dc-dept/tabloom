@@ -26,7 +26,7 @@ const MAX_WAITING = 20
 const WAITING_DAYS = 7
 const UNDO_DAYS = 30
 
-export interface UsedKey { id: string; name: string; database: string; me: Me; tables: ReadonlySet<string>; write: boolean; create: boolean; confirm: boolean }
+export interface UsedKey { id: string; name: string; database: string; me: Me; /** null 是本人看得到的全部。 */ tables: ReadonlySet<string> | null; write: boolean; create: boolean; confirm: boolean }
 
 /** 一筆新增或修改；id 只有修改時才有，expect 是送出當時的內容，doubt 是 AI 說哪裡不確定，source 是它抄下的原文。 */
 export interface Item { id?: string; doubt?: string; source?: string; values: Record<string, CellValue>; expect?: Record<string, CellValue> }
