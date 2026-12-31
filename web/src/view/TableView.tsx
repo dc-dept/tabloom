@@ -1416,7 +1416,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
   // 先留好位置，讀到時旁邊的按鈕才不會跳走。
   const careLine = !isForm && <div className="care-line"><CheckedOn table={table} version={version} onEdit={keeper ? () => setModal({ type: 'check' }) : null} /></div>
   /** 電腦上資料上方最多兩排：誰負責、連到哪些表放到最下面，要看時才找得到，平常不和資料搶。 */
-  const low = !phone && !isForm && !layout?.page
+  const low = !phone && !isForm
   const switcher = (
     <ViewTabs phone={phone} tight={table.name.length > 3} options={view && own ? [
       { text: '改名', run: () => setModal({ type: 'renameView' }) },
@@ -1813,6 +1813,8 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
       </div>
       {/* 選了幾筆時，最下面那一列留給那幾筆的動作，建議另外放一列。 */}
       {checked.size > 0 && !(phone && cards) && offers}
+      {/* 報告與跨表沒有下面那一排的工具，只放由誰負責。 */}
+      {low && layout?.page && <footer className="status"><div className="about">{careLine}</div></footer>}
       {!isForm && !layout?.page && <footer className="status">
         {checked.size > 0 ? (
           <span className="selected-rows" role="status"><span className="picked-count">已選取 {checked.size.toLocaleString()} 筆{pickedSum && <small>「{pickedSum.name}」合計 <strong>{pickedSum.text}</strong></small>}{pickedNote && <small>{pickedNote}</small>}</span>

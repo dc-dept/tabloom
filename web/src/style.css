@@ -3269,3 +3269,13 @@ button.soft:hover:not(:disabled) { border-color: var(--accent); background: var(
   [data-side-shut] .sidebar .find-button > .count { position: absolute; left: 22px; top: 1px; min-width: 15px; padding: 0 3px; border-radius: 8px; background: var(--danger); color: var(--bg); font-size: 10px; line-height: 15px; text-align: center; }
 }
 @media print { .side-grip { display: none; } }
+
+/* ── 新設計，第四批：圖表、報告、表單 ── */
+/* 這一頁自己的設定留灰底；印出來、定時送出每份報告都有，只留字。 */
+.overview > .chart-tools > [data-guide~=paper]:not(.tool), .overview > .chart-tools button:is([data-guide~=deliver], label ~ button, label ~ * > button) { background: none; color: var(--muted); } .overview > .chart-tools button:is([data-guide~=paper], [data-guide~=deliver]):hover { color: var(--text); }
+/* 報告是一張紙：每一塊用線分開，不再盒子裝盒子。 */
+.tile, .tile-number > button { border-radius: var(--r); } .tile h2 .link { font-size: 15px; }
+.tile-number strong { font-weight: 600; }
+.tile-list th { font-size: 13px; border-bottom-color: var(--text); } .tile-list td { border-bottom-color: color-mix(in srgb, var(--line) 75%, var(--bg)); } .tile-list tbody td:not(:first-child) { color: var(--body); }
+/* 圖自己的設定放不下一排時，每張表都有的工具整組換到下一排，不讓最後一個單獨掉下去。 */
+@media (min-width: 761px) { [data-tight] .toolbar:has(.chart-tools > label ~ label, .chart-tools > select ~ select)::after { content: ''; order: 7; flex: 0 0 100%; } }
