@@ -24,6 +24,7 @@ import { At, dragsFile, isUpload, pictureOf, Thumb, uploadPicture } from './pict
 import { track } from './track.ts'
 import { Chip, copyToClipboard, Found, isComposing, MenuGroup, MenuItem, NamedLink, OpenLink, Hint, skipClick } from './ui.tsx'
 import { linkTo } from './place.ts'
+import { byKey, enter } from './focus.ts'
 import { PeerCell } from './Peers.tsx'
 import { usePlace } from './together.ts'
 import { LinkedTables, ValueInput } from './ValueInput.tsx'
@@ -224,6 +225,8 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
 
   // 重新排列後，游標跟著原本那一筆走；那一筆不在畫面上了就放開，免得接著打字改到別筆。
   const seen = useRef({ rows, sel, pos, from })
+  /** 放開之前停在哪裡；接著按方向鍵就從這裡繼續，不然鍵盤會沒有反應。 */
+  const left = useRef<Pos | null>(null)
   useLayoutEffect(() => {
     const was = seen.current
     seen.current = { rows, sel, pos, from }
@@ -239,6 +242,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
     const [r, far] = [find(was.pos.r), find(was.from.r)]
     if (r === was.pos.r && far === was.from.r) return
     const next = r < 0 ? null : { r, c: was.pos.c }
+    if (!next) left.current = was.pos
     setHeld(null)
     setSel(next)
     setAnchor(next && far - r === was.from.r - was.pos.r ? { r: far, c: was.from.c } : next)
@@ -415,6 +419,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
   }
 
   const onGridKey = (e: React.KeyboardEvent) => {
+    if (!edit && !pos && e.target === grid.current && last.r >= 0 && e.key.startsWith('Arrow')) { e.preventDefault(); return select(clamp(left.current ?? { r: 0, c: 0 })) }
     if (edit || !pos || !active || e.target !== grid.current) return
     const move = (dr: number, dc: number) => {
       e.preventDefault()
@@ -782,6 +787,15 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
 
   return (
     <div className={`grid ${canEdit ? '' : 'lookup'}`} ref={grid} tabIndex={0} role="grid" aria-label={table.name} aria-rowcount={rows.length}
+      onContextMenu={(e) => {
+        // 鍵盤上的選單鍵（或 Shift+F10）：在選到的那一格旁邊打開，和在上面按右鍵一樣。
+        const row = active && rows[active.r]
+        if (e.target !== grid.current || !byKey() || edit || !row) return
+        e.preventDefault()
+        if (across) return across.open(row, fields[active.c]!)
+        const at = grid.current!.querySelector(`[data-cell="${active.r}-${active.c}"]`)?.getBoundingClientRect()
+        if (row.id && at) setMenu({ x: at.left + 12, y: at.bottom, row })
+      }}
       style={{ '--first': `${phone && !across ? widthOf(fields[frozenTo] ?? fields[0]!) : upTo(lastPin + 1)}px` } as React.CSSProperties} onKeyDown={onGridKey}
       onFocus={(e) => { if (e.target === grid.current && !sel && last.r >= 0) select({ r: 0, c: 0 }) }}>
       <table>
@@ -901,6 +915,8 @@ export function RowMenu({ x, y, onClose, children }: { x: number; y: number; onC
     const { width, height } = box.current!.getBoundingClientRect()
     setAt({ left: Math.min(x, innerWidth - width - 8), top: Math.max(8, Math.min(y, innerHeight - height - 8)) })
   }, [x, y])
+  // 選單畫在整張表格的後面，用鍵盤打開的要直接停進去，不然要按 Tab 走過每一列。
+  useEffect(() => { enter(box.current, 'button') }, [])
   useEffect(() => {
     const down = (e: PointerEvent) => {
       if (box.current?.contains(e.target as Node)) return

@@ -105,6 +105,7 @@ import { ReadersDialog } from './Readers.tsx'
 import { WatchDialog, WatchTable } from './Watches.tsx'
 import { copyToClipboard, Dialog, MenuGroup, MenuItem, Popover, Notices, Said } from './ui.tsx'
 import { AddOption, LinkedTables } from './ValueInput.tsx'
+import { landOn } from './focus.ts'
 
 import { CODE_NAME } from '../../shared/csv.ts'
 
@@ -952,6 +953,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
   const groupBy = [group, subgroup].flatMap((name) => table.fields.find((f) => f.name === name) ?? [])
   const due = new Set(config.filters.filter((f) => f.op === 'within').map((f) => f.field))
 
+  useEffect(landOn, [table.name])
   // 沒有點在格子裡就貼上整份清單：帶到比對的畫面，不會默默沒反應。
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {

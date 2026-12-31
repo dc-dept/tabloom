@@ -1,6 +1,7 @@
 import type { Chapter } from '../../shared/tour.ts'
-import { Brief, Hint } from './ui.tsx'
-import { useState, type ReactNode } from 'react'
+import { Brief, Hint, isComposing } from './ui.tsx'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { enter } from './focus.ts'
 import { doneText } from './next.ts'
 import { useCards, usePhone } from './phone.ts'
 import { canArrange, canGate, canKeep, type Database, type Table, type ViewKind } from '../../shared/types.ts'
@@ -219,7 +220,8 @@ export function Help({ small, chapters, toured, onTour, practice, onExpand, onPo
   small: boolean; /** 導讀的章節；還沒有表格時沒有。 */ chapters: { id: Chapter; name: string; steps: unknown[] }[]; /** 走完的。 */ toured: Chapter[]; onTour: (chapter: Chapter) => void; /** 動手練習的入口。 */ practice?: ReactNode; onExpand: () => void
   onPoint: (selectors: string[]) => void; onOpen: (action: HelpAction) => void; onFeedback: () => void; onClose: () => void
 }) {
-  const cards = useCards(), phone = usePhone()
+  const cards = useCards(), phone = usePhone(), box = useRef<HTMLElement>(null)
+  useEffect(() => { enter(box.current, '.help-find') }, [])
   const [wanted, setWanted] = useState('')
   const words = wanted.toLowerCase().split(/\s+/).filter(Boolean)
   const has = (g: Guide) => { const text = [g.title, g.also ?? '', ...g.steps.filter((s) => typeof s === 'string')].join(' ').toLowerCase(); return words.every((w) => text.includes(w)) }
@@ -228,7 +230,7 @@ export function Help({ small, chapters, toured, onTour, practice, onExpand, onPo
   // 找的字就在標題上時，先打開那一則。
   const best = words.length ? groups.flatMap((g) => g.list).find((g) => words.every((w) => `${g.title} ${g.also ?? ''}`.toLowerCase().includes(w)))?.title : undefined
   return (
-    <aside className="help" data-small={small} aria-label="怎麼用">
+    <aside className="help" ref={box} data-small={small} aria-label="怎麼用" onKeyDown={(e) => { if (e.key === 'Escape' && !isComposing(e)) onClose() }}>
       <header><h2>想做什麼？</h2><button className="link help-more" onClick={onExpand}>看其他說明</button><button className="icon" aria-label="關閉說明" onClick={onClose}>✕</button></header>
       {!!upcoming && <button className="help-tour" data-use="tour" onClick={() => onTour(upcoming.id)}>{!done ? '帶我認識畫面' : done < chapters.length ? `接著看：${upcoming.name}` : '再帶我認識一次畫面'}<small>一步一步圈給你看，不會改到資料</small></button>}
       {chapters.length > 1 && (

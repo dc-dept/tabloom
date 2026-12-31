@@ -1,5 +1,6 @@
 import { isUpload } from './pictures.tsx'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { enter } from './focus.ts'
 import { isBorrowed, type CellValue, type ChartPick, type Field, type Filter, type Row, type Table } from '../../shared/types.ts'
 import { display, rowTitle } from './format.ts'
 import { Cell } from './Grid.tsx'
@@ -64,7 +65,8 @@ export function EditCell({ table, field, row, mark, open, onEdit }: { table: Tab
 
 /** 圖上一塊底下的每一筆，直接在旁邊改；圖留在原地跟著更新。first 是最可能要改的欄位。 */
 export function EditRows({ table, query, picks, name, first, onEdit, onAdd, onClose }: { table: Table; query: LayoutProps['query']; picks?: ChartPick[]; name: string; first: (string | undefined)[]; onEdit: Edit; /** 在這一塊再加一筆。 */ onAdd?: () => void; onClose: () => void }) {
-  const [limit, setLimit] = useState(STEP)
+  const [limit, setLimit] = useState(STEP), box = useRef<HTMLElement>(null)
+  useEffect(() => { enter(box.current, 'button') }, [name])
   const [find, setFind] = useState('')
   const amount = table.fields.find((f) => f.name === first[0] && f.kind === 'number')
   /** 改的時候這裡看不到圖上的數字，所以把合計寫在上面。 */
@@ -77,7 +79,7 @@ export function EditRows({ table, query, picks, name, first, onEdit, onAdd, onCl
   const fields = [...wanted, ...table.fields.filter((f) => !wanted.includes(f) && !f.primaryKey && !f.readonly && f.name !== table.labelField && f.kind !== 'longtext' && !isUpload(f.kind))].slice(0, 5)
   const label = table.fields.find((f) => f.name === table.labelField && !f.primaryKey)
   return (
-    <aside className="pick edit-rows" aria-label={`改「${name}」的資料`}>
+    <aside className="pick edit-rows" ref={box} aria-label={`改「${name}」的資料`} onKeyDown={(e) => { if (e.key === 'Escape' && !isComposing(e)) onClose() }}>
       <header><div><h2>{name}</h2>{page && amount && !isBorrowed(amount) && page.total > 1 && <strong>「{amount.name}」合計 {Number(page.totals[amount.name] ?? 0).toLocaleString()}</strong>}</div><button className="link" aria-label="收起，關閉這份清單" onClick={onClose}>收起</button></header>
       {error && <p className="error" role="alert">{error}</p>}
       <Hint>{page ? `「${table.name}」裡的 ${page.total.toLocaleString()} 筆。點一下內容就能改，改完${onAdd ? '格子' : '圖'}會跟著變。` : '讀取中…'}</Hint>
