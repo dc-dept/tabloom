@@ -31,6 +31,8 @@ import { BooksDialog } from './BooksDialog.tsx'
 import { ImportDialog } from './ImportDialog.tsx'
 import { PlanDialog } from './PlanDialog.tsx'
 import { NewTableDialog } from './NewTableDialog.tsx'
+import { topsOf } from '../../shared/family.ts'
+import { Together } from './Together.tsx'
 import { Todo } from './Todo.tsx'
 import { useWeek } from './Weekly.tsx'
 import { Find } from './Find.tsx'
@@ -125,7 +127,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const place = usePlace()
   /** 正在看不屬於某張表的畫面。 */
   const overall = me.admin && place.db === PLATFORM
-  const away = overall || place.find !== undefined || place.todo !== undefined
+  const away = overall || place.find !== undefined || place.todo !== undefined || place.together !== undefined
   const [databases, setDatabases] = useState<Database[] | null>(null)
   const [error, setError] = useState('')
   const [inviting, setInviting] = useState<InviteStart>()
@@ -312,11 +314,12 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const keeps = !!current?.tables.some((t) => t.can.update)
   const busy = keeps || duties.length > 0 // 只能看的人也會有要確認、要知道的事。
   const doing = place.todo !== undefined && !!current && !greeting && !pasting && !asking && !relating
+  const together = place.together !== undefined && !greeting && !pasting && !asking && !relating ? listed.find((t) => t.name === place.together) : undefined
   const { week, sawWeek } = useWeek(id && keeps ? api : null, id)
   const startPlatform = () => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); go(PLATFORM) }
   const startTodo = () => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); location.hash = todoHref(id!) }
   useEffect(() => { if (greeting) setListOpen(false) }, [greeting])
-  useUsage(overall ? 'platform' : !current ? null : pasting ? 'paste' : asking ? 'ask' : relating ? 'relations' : finding ? 'find' : doing ? 'todo' : greeting ? 'welcome' : homing ? 'home' : table ? view?.kind ?? 'grid' : null)
+  useUsage(overall ? 'platform' : !current ? null : pasting ? 'paste' : asking ? 'ask' : relating ? 'relations' : finding ? 'find' : doing ? 'todo' : together ? 'together' : greeting ? 'welcome' : homing ? 'home' : table ? view?.kind ?? 'grid' : null)
   const choose = (m: Modal) => { setMenu(false); setModal(m) }
 
   const phone = usePhone(), showsCards = useCards()
@@ -362,7 +365,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const [toured, setToured] = useState(me.toured)
   // 從連結來看某一筆、某個畫面的人，先讓他把事情做完；之後回到首頁才帶。
   const [fetched] = useState(() => !!place.view || place.row !== undefined || place.answer !== undefined || away || !!place.ai)
-  const seeing = !!table && !overall && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing
+  const seeing = !!table && !overall && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && place.together === undefined
   /** 導讀換畫面時不另外留紀錄，按一次「上一頁」就回到原本的地方。 */
   const jump = (hash: string) => { history.replaceState({ tour: true }, '', hash || '#'); dispatchEvent(new HashChangeEvent('hashchange')) }
   const guideOn = (name: string | undefined): Who | null => {
@@ -471,7 +474,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
             {!!current?.tables.length && <SidePins key={id} db={id!} tables={current.tables} onGo={() => setListOpen(false)} />}
             {!!current?.tables.length && <h2>表格</h2>}
             {current && <SideTables key={`tables ${id}`} contents={current} reload={reload} onMoved={(to) => go(id, to, to && place.view)}
-              current={table && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !overall ? table.name : null}
+              current={table && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !together && !overall ? table.name : null}
               onOpen={(t) => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }} />}
             {adder}
             {!!current?.gone.length && <button className="find-button side-gone" onClick={() => setModal('gone')}>最近刪除的表格<small>{current.gone.length}</small></button>}
@@ -556,6 +559,8 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
             } : undefined} />}
           {finding && <Find key={`${id} ${findings}`} tables={current.tables} db={id!} start={place.find!} manager={database!.owner ? null : database!.manager} onText={(text) => { setLastFind(text); /* 按了「首頁」要離開時還會閃過一次，不能把網址改回來。 */ if (location.hash.includes('?find=')) history.replaceState(null, '', findHref(id!, text)) }}
             onShow={(name, search) => { setAsked({ table: name, search }); go(id, name) }} onAsk={(text) => { setQuestion({ text }); startAsk() }} />}
+          {together && <Together key={`${id} ${together.name}`} db={id!} tables={listed} tops={topsOf(listed, together.name)} top={together} chosen={place.row} manager={database!.owner ? null : database!.manager} />}
+          {place.together !== undefined && current && !together && !greeting && !pasting && !asking && !relating && <p className="error" role="alert">這張表已經改名、刪除，或是你沒有權限看。</p>}
           {doing && <Todo outcome={outcome} duties={duties} quiet={quiet} waiting={waiting} advised={advised} onReview={(c) => setReviewing(c.id)} key={id} db={id!} owner={database!.owner} tables={listed} onOpen={(r) => go(id, r.table, r.view)} onWeek={sawWeek} />}
           {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => setModal('import')} onNew={() => setModal('newTable')} onTemplate={() => { setTrying(undefined); setModal('templates') }} onPractice={practice && !practicing ? openPractice : undefined}
             onSkip={listed.length ? () => go(id, listed[0]!.name) : null} />}
@@ -572,7 +577,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
         </main>
         {!!databases?.length && <nav className="bottombar" aria-label="主要的地方">
           {homely && <button aria-current={homing && !listOpen ? 'page' : undefined} onClick={startHome}><BarIcon kind="home" />首頁</button>}
-          {nearby.map((t) => <button key={t.name} aria-current={t === table && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !overall && !listOpen ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }}><BarIcon kind={barIconOf(t.name)} /><span className="ellipsis">{t.name}</span></button>)}
+          {nearby.map((t) => <button key={t.name} aria-current={t === table && !together && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !overall && !listOpen ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }}><BarIcon kind={barIconOf(t.name)} /><span className="ellipsis">{t.name}</span></button>)}
           <button aria-current={listOpen ? 'page' : undefined} onClick={() => { setListOpen(!listOpen); /* 每次都從最上面開始，說明寫的位置才對得上。 */ requestAnimationFrame(() => document.querySelectorAll('.sidebar, .side-scroll').forEach((e) => e.scrollTo(0, 0))) }}><BarIcon kind="list" />所有表格</button>
         </nav>}
         <AutomatedNote key={`a${id}`} db={id ?? ''} />

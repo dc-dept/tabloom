@@ -960,6 +960,10 @@ export interface Narrowing {
 /** 這一筆有加總對方的欄位時，sums 是加總的欄位與日期，每一筆的 values 就是那兩格，看得出合計怎麼來的。 */
 export interface Backlink { table: string; field: string; total: number; sums?: { amount: string; day?: string }; /** 用這幾欄的內容認出是哪一筆。 */ about?: string[]; rows: { id: string; label: string | null; values?: Record<string, CellValue> }[] }
 
+/** 整組一起改時左邊的清單；counts 和 familyOf 的順序一樣。 */
+export interface FamilyList { total: number; rows: { id: string; label: string | null; counts: number[] }[] }
+export interface FamilyRows { row: Row; parts: { table: string; total: number; rows: Row[] }[] }
+
 /** 好幾筆各有幾筆連過來，和每張表一共幾筆（不重複算）。 */
 export interface LinkCounts { each: number[]; tables: { table: string; total: number }[] }
 
