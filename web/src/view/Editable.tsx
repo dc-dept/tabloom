@@ -21,9 +21,9 @@ const Names = ({ fields, tip, locked }: { fields: Field[]; tip: (f: Field) => st
 </>
 
 /** 圖的上方：哪些欄位拖著就能改、哪些要點開、哪些只能看，以及這種畫面還少了哪個常用的欄位。 */
-export function Editable({ kind, drag = [], how = '拖著改', open, opens = '點開改', sums, now, onExtra, beside, ...props }: Pick<LayoutProps, 'table' | 'query' | 'paper' | 'onNewField' | 'onShare'> & {
+export function Editable({ kind, drag = [], how = '拖著改', first = '按住，再', open, opens = '點開改', sums, now, onExtra, beside, ...props }: Pick<LayoutProps, 'table' | 'query' | 'paper' | 'onNewField' | 'onShare'> & {
   kind: ViewKind
-  /** 在圖上拖就能改的。 */ drag?: (Field | undefined)[]; how?: string
+  /** 在圖上拖就能改的。 */ drag?: (Field | undefined)[]; how?: string; /** 手機上拖之前要先做什麼。 */ first?: string
   /** 點開才改的。 */ open: (Field | undefined)[]; opens?: string
   /** 排在同一行前面的工具，手機上少佔一行。 */ beside?: ReactNode
   /** 圖自己加出來的數字叫什麼。 */ sums?: string
@@ -67,7 +67,7 @@ export function Editable({ kind, drag = [], how = '拖著改', open, opens = '�
   </>
   const sets = <>
       {can && on && <>
-        {pulled.length > 0 && <span className="editable-set" data-how="drag"><b><i className="grip-mark" aria-hidden />{phone && '按住，再'}{how}</b><Names fields={pulled} tip={(f) => `「${f.name}」在圖上${phone ? '按住再拖' : '拖'}就能改`} /></span>}
+        {pulled.length > 0 && <span className="editable-set" data-how="drag"><b><i className="grip-mark" aria-hidden />{phone && first}{how}</b><Names fields={pulled} tip={(f) => `「${f.name}」${phone ? first : ''}${how}`} /></span>}
         {opened.length > 0 && <span className="editable-set" data-how="open"><b>{opens}</b><Names fields={opened} tip={(f) => `「${f.name}」${opens}`} /></span>}
         {(fixed.length > 0 || sums) && <span className="editable-set" data-how="fixed"><b>只能看</b><Names fields={fixed} tip={whyFixed} locked />
           {sums && <span className="need" data-locked title="自動加總；改底下的資料，數字就跟著變"><span className="kind" aria-hidden><LockIcon /></span>{sums}</span>}</span>}

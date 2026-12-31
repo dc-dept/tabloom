@@ -14,8 +14,10 @@ interface Held {
   onEnd: (at: { x: number; y: number } | null) => void
 }
 
-/** 手機上按住再拖。還沒按夠久就移動，仍然是一般的捲動；拖到 box 的邊緣會自動往那邊捲。 */
-export function holdDrag(e: React.TouchEvent, box: HTMLElement, { onStart, onMove, onEnd }: Held) {
+/** 手機上拖東西，拖到 box 的邊緣會自動往那邊捲。
+ *  hold：按住再拖，還沒按夠久就移動仍然是捲動。
+ *  across、now：已經點選過的，不必按住；across 只有左右移動才算拖，上下仍然是捲動。這兩種要配 CSS 的 touch-action，瀏覽器才不會先捲走。 */
+export function holdDrag(e: React.TouchEvent, box: HTMLElement, { onStart, onMove, onEnd }: Held, how: 'hold' | 'across' | 'now' = 'hold') {
   if (e.touches.length > 1) return
   const target = e.target as HTMLElement, stop = new AbortController(), { signal } = stop
   let { clientX: x, clientY: y } = e.touches[0]!, on = false, frame = 0, since = 0
@@ -34,11 +36,18 @@ export function holdDrag(e: React.TouchEvent, box: HTMLElement, { onStart, onMov
     if (since && performance.now() - since > DWELL) { box.scrollBy(dx * 3, dy * 5); onMove(x, y) }
     frame = requestAnimationFrame(scroll)
   }
-  const timer = setTimeout(() => { on = true; navigator.vibrate?.(12); onStart(); /* 等跟著手指的卡片畫出來。 */ frame = requestAnimationFrame(() => { onMove(x, y); scroll() }) }, HOLD)
+  const begin = () => { on = true; navigator.vibrate?.(12); onStart(); /* 等跟著手指的卡片畫出來。 */ frame = requestAnimationFrame(() => { onMove(x, y); scroll() }) }
+  const timer = how === 'hold' ? setTimeout(begin, HOLD) : 0
   // 瀏覽器只有在 passive 是 false 時，才能擋下捲動。
   target.addEventListener('touchmove', (m) => {
     ({ clientX: x, clientY: y } = m.touches[0]!)
-    if (!on) { if (Math.hypot(x - fromX, y - fromY) > 8) finish(null); return }
+    if (!on) {
+      const dx = Math.abs(x - fromX), dy = Math.abs(y - fromY)
+      if (how === 'hold') { if (Math.hypot(dx, dy) > 8) finish(null); return }
+      if (how === 'across' && dy > 8 && dy > dx) return finish(null)
+      if (dx < 4) return
+      begin()
+    }
     m.preventDefault()
     onMove(x, y)
   }, { signal, passive: false })

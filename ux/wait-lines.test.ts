@@ -96,7 +96,7 @@ for (const phone of [false, true]) test(`${phone ? '手機' : '電腦'}：範本
       // 關掉以後還停在原本看的地方，不會跳回最上面。
       await page.waitForTimeout(200); expect(Math.abs((await beside.boundingBox())!.y - row.y)).toBeLessThan(150)
       const bar = (await beside.locator('.time-bar').boundingBox())!
-      await page.touchscreen.tap(bar.x + bar.width / 2, bar.y + bar.height / 2); await page.getByRole('form', { name: '改「選攤位」' }).getByRole('button', { name: '關閉' }).click()
+      await page.touchscreen.tap(bar.x + bar.width / 2, bar.y + bar.height / 2); await page.getByRole('button', { name: '改內容', exact: true }).tap(); await page.getByRole('form', { name: '改「選攤位」' }).getByRole('button', { name: '關閉' }).click()
     }
     // 改接後面那一頭：兩筆一起改，一次復原；同時等好幾件的，其他的留著。
     await pick(page, '拍產品照片', '套用到每一頁', phone)
