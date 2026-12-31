@@ -74,6 +74,11 @@ p.error { max-height: 40vh; overflow-y: auto; scroll-margin-bottom: 90px; }
 .anchor { position: relative; }
 
 .app { display: grid; grid-template-columns: calc(214px * var(--fs)) minmax(0, 1fr); height: 100dvh; }
+/* 有新版：左下角一行，手機在標題下面一行；不蓋住任何東西。 */
+.new-version { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 8px; margin: 0; padding: 2px 10px 6px; font-weight: 600; }
+@media (max-width: 760px) { .new-version { padding: 0 var(--edge); border-top: 1px solid var(--line); } .new-version > .link { min-height: 44px; } }
+.new-version > .link { flex: none; font-weight: 600; }
+.menu-version { margin: 0; padding: 6px 10px 4px; border-top: 1px solid var(--line); font-size: 12px; }
 /* 左邊：同一種項目，只有正在看的有底色。中間自己捲，下面的帳號一直在。 */
 .sidebar { display: flex; flex-direction: column; min-height: 0; padding: 18px 10px 10px; border-right: 1px solid var(--line); }
 .topbar, .sidebar .brand .icon { display: none; }
