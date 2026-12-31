@@ -87,6 +87,29 @@ export function neighborsOf(name: string, edges: Edge[]) {
   return { to: [...new Set(others.filter((e) => e.from === name).map((e) => e.to))], from: [...new Set(others.filter((e) => e.to === name).map((e) => e.from))] }
 }
 
+/** 清單上連在一起的排在一起：每一塊從被挑的開始，接著是挑它的。沒有連的自己一塊，先後照原本的。 */
+export function togetherOf(names: string[], edges: Edge[]): string[][] {
+  const inside = edges.filter((e) => e.from !== e.to && names.includes(e.from) && names.includes(e.to)), seen = new Set<string>()
+  const groupOf = (name: string) => {
+    const group = [name]
+    for (const n of group) for (const e of inside) for (const [a, b] of [[e.from, e.to], [e.to, e.from]]) if (a === n && !group.includes(b!)) group.push(b!)
+    return group
+  }
+  return names.flatMap((name) => {
+    if (seen.has(name)) return []
+    const all = groupOf(name), group: string[] = []
+    const visit = (n: string) => {
+      if (seen.has(n)) return
+      seen.add(n); group.push(n)
+      const { to, from } = neighborsOf(n, inside)
+      for (const x of names) if (from.includes(x)) visit(x)
+      for (const x of names) if (to.includes(x)) visit(x)
+    }
+    visit(names.find((n) => all.includes(n) && !neighborsOf(n, inside).to.length) ?? name)
+    return [group]
+  })
+}
+
 /** 帶出來與統計的內容不存在這張表，所以不列。 */
 export function fieldsOf(table: Table) {
   const own = table.fields.filter((f) => !(f.primaryKey && f.readonly) && !isBorrowed(f))

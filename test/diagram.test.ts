@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Field, Table } from '../shared/types.ts'
-import { arrange, BOX, inkOf, LABEL, labelsOf, neighborsOf, placed, routeAll, sentenceOf, WORDS } from '../web/src/diagram.ts'
+import { arrange, BOX, inkOf, LABEL, labelsOf, neighborsOf, placed, routeAll, sentenceOf, WORDS, togetherOf } from '../web/src/diagram.ts'
 
 const field = (name: string, linkTable?: string): Field => ({ name, kind: linkTable ? 'link' : 'text', pgType: 'text', primaryKey: false, readonly: false, required: false, linkTable })
 const table = (name: string, ...links: string[]): Table => ({
@@ -93,4 +93,11 @@ test('表很多時排緊一點，電腦上一眼看得到全部，字也看得�
   const shown = routeAll(mine).filter((r) => !r.crowded)
   expect(shown.length).toBeLessThan(8)
   for (const [i, a] of shown.entries()) for (const b of shown.slice(i + 1)) expect(Math.abs(a.x - b.x) >= 112 || Math.abs(a.y - b.y) >= 24).toBe(true)
+})
+
+test('清單上連在一起的排在一起，從被挑的開始；沒有連的留在原本的先後', () => {
+  const { edges } = arrange([table('工作', '專案'), table('公告'), table('客戶'), table('專案', '客戶', '專案'), table('甲', '乙'), table('乙', '甲')])
+  expect(togetherOf(['工作', '公告', '客戶', '專案', '甲', '乙'], edges)).toEqual([['客戶', '專案', '工作'], ['公告'], ['甲', '乙']])
+  // 中間那張不在這一組時，兩邊就不算連在一起。
+  expect(togetherOf(['工作', '客戶'], edges)).toEqual([['工作'], ['客戶']])
 })

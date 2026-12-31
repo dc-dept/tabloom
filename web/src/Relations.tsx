@@ -3,7 +3,7 @@ import type { SplitSuggestion, Table } from '../../shared/types.ts'
 import { HowMany } from './Advice.tsx'
 import { useApi } from './api.ts'
 import { tableHref } from './place.ts'
-import { arrange, lineKey, linksOf, neighborsOf, sentenceOf, type Edge } from './diagram.ts'
+import { arrange, lineKey, linksOf, neighborsOf, sentenceOf, togetherOf, type Edge } from './diagram.ts'
 import { Diagram, keyOf, type Focus } from './RelationDiagram.tsx'
 import { useAction } from './dialogs.tsx'
 import { forgetFor } from './history.ts'
@@ -38,6 +38,22 @@ export function LinkedRow({ db, table, tables, onMap }: { db: string; table: Tab
       {from.length > 0 && <><span className="points" aria-label="被挑選">←</span>{side(from, false)}</>}
       <button className="link" onClick={onMap}>看關係圖</button>
     </nav>
+  )
+}
+
+/** 不必打開表格，就列出哪些表連在一起；一行一塊，太多的到圖上看。 */
+export function Together({ db, tables, onMap }: { db: string; tables: Table[]; onMap: () => void }) {
+  const groups = useMemo(() => { const own = tables.filter((t) => !t.archived); return togetherOf(own.map((t) => t.name), linksOf(own)).filter((g) => g.length > 1) }, [tables])
+  if (!groups.length) return null
+  const [most, longest] = [6, 6]
+  return (
+    <section className="find-table linked-groups" aria-label="連在一起的表格">
+      <h2>連在一起的表格 <button className="link" onClick={onMap}>看關係圖</button></h2>
+      <ul>
+        {groups.slice(0, most).map((g) => <li key={g[0]}>{g.slice(0, longest).map((n) => <a key={n} href={tableHref(db, n)}>{n}</a>)}{g.length > longest && <span className="hint">還有 {g.length - longest} 張</span>}</li>)}
+      </ul>
+      {groups.length > most && <button className="link" onClick={onMap}>還有 {groups.length - most} 組，到關係圖看</button>}
+    </section>
   )
 }
 

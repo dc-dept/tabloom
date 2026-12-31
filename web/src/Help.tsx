@@ -162,7 +162,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
     },
     !!table && {
       title: '看表格怎麼連在一起', open: { action: 'relations', label: '打開關係圖' },
-      steps: [`${phone ? '按下面的「所有表格」，再按' : '按左上角'}資料庫名稱旁的「⋯」，選「表格之間的關係」，看整張圖。點一張表，只亮出和它有關的。`,
+      steps: [`${phone ? '按下面的「所有表格」，清單上' : '左側清單上'}有線括起來的，就是連在一起的表。按「表格」旁邊的「看關係圖」，看整張圖。點一張表，只亮出和它有關的。`,
         table.can.alter && '按「＋ 連起兩張表」會多一欄可以挑的，之後不必重打。已經打好字的欄位，改用那一欄選單的「改成從另一張表挑選」，內容才會留著。',
         canCreate && table.can.alter && '同樣的內容一直重複時，按右上角的「更多 ⋯」，選「拆成另一張表」，以後只要改一次。'].filter(Boolean),
     },

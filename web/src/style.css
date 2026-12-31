@@ -1437,6 +1437,7 @@ details[open] > summary::before { transform: translateY(-1px) rotate(45deg); }
 .find-row dd { margin: 0; overflow-wrap: anywhere; }
 .find-row dd a + a::before { content: '、'; }
 .find-table > .link { margin-top: 6px; }
+.linked-groups h2 .link { margin-left: 10px; font-size: 13px; font-weight: 400; } .linked-groups li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 8px 14px; border-bottom: 1px solid var(--line); } .linked-groups li:last-child { border-bottom: 0; } .linked-groups li a { padding: 4px 0; color: var(--accent); text-decoration: none; } .linked-groups li a:hover { text-decoration: underline; }
 .find-others h2 { font-size: 14px; }
 .find-others button, .find-tables button, .find-none button { margin: 0 6px 6px 0; }
 .find-more { color: var(--muted); }
@@ -2220,6 +2221,14 @@ th:has(+ .add) > .resizer { right: 0; }
 .sidebar .side-list .side-more { position: absolute; right: 2px; top: 50%; translate: 0 -50%; display: block; width: 28px; min-height: 0; height: 26px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); font-weight: 400; text-align: center; opacity: 0; }
 .side-list :is(.side-table, .side-group-head):is(:hover, :focus-within, [data-open]) > .side-more { opacity: 1; }
 .sidebar .side-list .side-more:is(:hover, [aria-expanded=true]) { background: var(--line); color: var(--text); }
+/* 連在一起的表用一條線括起來；和滑到或正在看的那張相連的，加淡淡的底色。 */
+.side-table { border-radius: 9px; }
+.side-table[data-run]::before { content: ''; position: absolute; left: 2px; top: 0; bottom: 0; width: 5px; border-left: 1.5px solid color-mix(in srgb, var(--muted) 55%, var(--bg)); pointer-events: none; }
+.side-table[data-run=first]::before { top: 50%; border-top: 1.5px solid color-mix(in srgb, var(--muted) 55%, var(--bg)); border-top-left-radius: 5px; }
+.side-table[data-run=last]::before { bottom: 50%; border-bottom: 1.5px solid color-mix(in srgb, var(--muted) 55%, var(--bg)); border-bottom-left-radius: 5px; }
+.side-group .side-table[data-run]::before { left: 12px; }
+.side-table[data-near] { background: color-mix(in srgb, var(--quiet) 62%, var(--bg)); }
+.side-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; } .side-head h2 { flex: none; } .side-head > .link { flex: 0 1 auto; min-width: 0; min-height: 0; overflow: hidden; padding: 0 10px 0 0; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .side-group { margin-top: 6px; border-radius: 8px; }
 .sidebar .side-fold { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 5px 32px 5px 10px; border: 0; border-radius: 8px; background: none; color: var(--muted); font-size: 13px; text-align: left; }
 .sidebar .side-fold:hover { color: var(--text); }
@@ -2232,7 +2241,7 @@ th:has(+ .add) > .resizer { right: 0; }
 @media (hover: none), (max-width: 760px) {
   .sidebar .side-list .side-more { opacity: 1; width: 44px; height: 44px; }
   .sidebar .side-table > button:first-child, .sidebar .side-fold { padding-right: 48px; }
-  .sidebar .side-fold { min-height: 44px; }
+  .sidebar .side-fold { min-height: 44px; } .side-head > .link { min-height: 44px; }
 }
 
 /* 要處理的：內容與說明點了就到那一格，看起來還是原本的樣子。 */
