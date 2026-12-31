@@ -26,6 +26,8 @@ export function Gallery(props: Omit<LayoutProps, 'by'> & { by?: LayoutProps['by'
   const only = bare && !!none && lacking > 0
   const { page, error } = useRows(table, query, only ? none : [], paper ? 500 : limit)
   const paintRow = usePaint(table)
+  // 有些有照片、有些沒有時，沒有的也留同樣高的位置，每一排才會齊。全都沒有就不留，免得整頁空格。
+  const mixed = !!by && !phone && !paper && !!page?.rows.some((r) => r.values[by.name]) && page.rows.some((r) => !r.values[by.name])
   const details = fields.filter((f) => f.name !== table.labelField && !f.primaryKey)
   return (
     <div className="gallery">
@@ -46,8 +48,9 @@ export function Gallery(props: Omit<LayoutProps, 'by'> & { by?: LayoutProps['by'
             <li key={row.id}>
               <button className="card" {...tint(cardColor(paintRow(row)))} onClick={() => onOpen(row)}>
                 {by && !!row.values[by.name] && <At table={table.name} row={row.id}><Picture key={String(row.values[by.name])} value={by.kind === 'image' ? String(row.values[by.name] ?? '') : linkOf(by, row.values[by.name]) ?? ''} title={title} now={!!paper} /></At>}
+                {mixed && !row.values[by.name] && <span className="photo" data-vacant>還沒有照片</span>}
                 <strong>{title}</strong>
-                {by && !row.values[by.name] && <span className="hint no-photo">還沒有照片</span>}
+                {by && !mixed && !row.values[by.name] && <span className="hint no-photo">還沒有照片</span>}
                 {shown.map((f) => (
                   <span key={f.name} className="detail"><span className="hint">{f.name}{f.readonly && <LockIcon />}</span> {f.kind === 'checkbox' ? '是' : <Cell field={f} row={row} terms={[]} due={false} />}</span>
                 ))}

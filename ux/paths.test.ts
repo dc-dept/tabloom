@@ -3385,6 +3385,17 @@ test('手機建圖庫：先挑好卡片上放什麼、只放可借的，沒有�
     expect(await card('白板').innerText()).toContain('還沒有照片')
     await card('麥克風').scrollIntoViewIfNeeded()
     await expect.poll(() => card('麥克風').innerText()).toContain('圖片打不開')
+    // 電腦上，沒有照片的留同樣高的位置，同一排的卡片與名稱才會對齊。
+    const small = page.viewportSize()!
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.locator('.gallery .photo[data-vacant]').first().waitFor()
+    const uneven = await page.locator('.gallery li').evaluateAll((all) => {
+      const at = all.map((li) => ({ top: Math.round(li.getBoundingClientRect().top), tall: li.querySelector('.card')!.getBoundingClientRect().height, name: li.querySelector('strong')!.getBoundingClientRect().top }))
+      return at.filter((a) => at.some((b) => b.top === a.top && (Math.abs(a.tall - b.tall) > 1 || Math.abs(a.name - b.name) > 1))).length
+    })
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gallery-wide.png` })
+    expect(uneven).toBe(0)
+    await page.setViewportSize(small)
     // 補照片的人一按就只看缺的；貼上網址就看到照片，新增的先填好「可借」。
     await page.getByText('2 筆還沒有照片').waitFor()
     await page.getByRole('button', { name: '只看這些' }).click()
