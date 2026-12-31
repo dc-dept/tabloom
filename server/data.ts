@@ -8,6 +8,7 @@ import { checkAnswer, checkInput, type CheckRequest } from './check.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { MISSING_LENGTH } from './missing.ts'
+import { within } from './site.ts'
 import { answerCode, nothing, sourceOf, tablesBehind, totalText, type Source } from './source.ts'
 import { canSpread, filterSql, getRow, groupTotals, linksTo, listRows, similarValues, type Params } from './rows.ts'
 
@@ -559,7 +560,7 @@ export function openApi(url: string, can: Caller['can'] = { write: false, create
     // 不少平台還看不懂 3.1。
     openapi: '3.0.3',
     info: { title: 'tabloom', version: '1', description: guideFor(can) },
-    servers: [{ url: header ? '/api/v1' : new URL('/api/v1', url).href }],
+    servers: [{ url: header ? '/api/v1' : within(url, '/api/v1').href }],
     security: [{ key: [] }],
     components: { securitySchemes: { key: header ? { type: 'apiKey', in: 'header', name: header, description: '平台放的使用者的票' } : { type: 'http', scheme: 'bearer', description: '在 tabloom 建立的金鑰' } } },
     paths: {
