@@ -38,7 +38,7 @@ async function copyTemplate() {
 /** 送到 Teams 的訊息；測試時不會真的送出。 */
 export const sent: string[] = []
 
-export async function newWorld({ port = 0, oidc, demo = true, big = false, playground = false, me: email = 'me@example.com', ordering, provisioner, sendHook, directory }: { /** 管理者的帳號。 */ me?: string; port?: number; demo?: boolean; /** 測試區：大家共用、每天重建的示範資料；manual 只在管理員按了才重建。 */ playground?: boolean | 'manual'; /** 從資料很多的範本複製一份。 */ big?: boolean } & Pick<AppOptions, 'oidc' | 'ordering' | 'provisioner' | 'sendHook' | 'directory'> = {}) {
+export async function newWorld({ port = 0, oidc, demo = true, big = false, playground = false, me: email = 'me@example.com', ordering, provisioner, sendHook, directory, voice }: { /** 語音辨識的服務。 */ voice?: AppOptions['voice']; /** 管理者的帳號。 */ me?: string; port?: number; demo?: boolean; /** 測試區：大家共用、每天重建的示範資料；manual 只在管理員按了才重建。 */ playground?: boolean | 'manual'; /** 從資料很多的範本複製一份。 */ big?: boolean } & Pick<AppOptions, 'oidc' | 'ordering' | 'provisioner' | 'sendHook' | 'directory'> = {}) {
   if (big) await copyTemplate()
   const pool = createPool({ connectionString: URL_ })
   // 上一個測試關掉畫面時，伺服器可能還在查最後一次；等它的連線都結束再清空，不然兩邊會互相卡住。
@@ -56,7 +56,7 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, playg
   if (!big) for (const { name } of (await pool.query<{ name: string }>(`select nspname as name from pg_namespace where nspname ~ '^tabloom_(next|before)_'`)).rows) await pool.query(`drop schema "${name}" cascade`)
   const url = `http://${HOST}:${port || 3000}`
   const mail = await fakeMail()
-  const tabloom = await createApp({ playground: playground ? URL_ : null, playgroundDaily: playground !== 'manual', mail: mail.options, pool, secret: 'x'.repeat(32), url, oidc, ordering, provisioner, sendHook, directory, post: async (_, body) => { sent.push(body); return { status: 202 } } })
+  const tabloom = await createApp({ playground: playground ? URL_ : null, playgroundDaily: playground !== 'manual', mail: mail.options, pool, secret: 'x'.repeat(32), url, oidc, ordering, provisioner, sendHook, directory, voice, post: async (_, body) => { sent.push(body); return { status: 202 } } })
   const { app, auth } = tabloom
   // 每個人都當作看過新手導覽，才不會擋住要測的畫面；要測導覽的用 open 的 tour。
   await pool.query(`alter table tabloom.users alter column display set default '{"toured":[]}'; update tabloom.users set display = display || '{"toured":[]}'`)

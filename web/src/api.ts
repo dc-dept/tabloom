@@ -11,7 +11,7 @@ import { createContext, useContext } from 'react'
 import type { Impact, NewPlan, PlanNotice } from '../../shared/impact.ts'
 import type { Duties, Guide, Handed, Leaving } from '../../shared/handoff.ts'
 import type { Unseen } from '../../shared/similar.ts'
-import type { Unsent, AnswerShown, Arrived, Attached, Settled, IdleAction, Missing, Care, Quiet, WideConfig, WideEdit, WidePage, WideResult, Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, MadeTable, MyAi, Program, ProgramNews, ProgramSettings, Look, FieldSet, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, TableStage, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion, PlaygroundPlan, WatchList, WatchMail, WatchNews, StaleDraft } from '../../shared/types.ts'
+import type { Unsent, AnswerShown, Arrived, Attached, Settled, IdleAction, Missing, Care, Quiet, WideConfig, WideEdit, WidePage, WideResult, Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, FamilyList, FamilyRows, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, MadeTable, MyAi, Program, ProgramNews, ProgramSettings, Look, FieldSet, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, TableStage, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion, PlaygroundPlan, WatchList, WatchMail, WatchNews, StaleDraft } from '../../shared/types.ts'
 
 import type { BooksDone, BooksRequest } from '../../shared/moving.ts'
 import type { Brand, Display } from '../../shared/theme.ts'
@@ -123,7 +123,7 @@ export interface NewDatabase extends NewConnection { name: string }
 
 /** 帳號與資料庫連線。 */
 export const account = {
-  me: () => request<{ me: Me | null; companySignIn: boolean; /** 資料庫要申請，不能自己加入。 */ ordering: boolean; brand: Brand }>('GET', '/me'),
+  me: () => request<{ me: Me | null; companySignIn: boolean; /** 資料庫要申請，不能自己加入。 */ ordering: boolean; /** 有語音辨識可以用。 */ voice: boolean; brand: Brand }>('GET', '/me'),
   saveDisplay: (display: Display) => request('PUT', '/me/display', display),
   /** 看完或跳過新手導覽，以後不再自動出現。 */
   toured: (chapter: Chapter | null, at: TourAt | null) => request('PUT', '/me/toured', { chapter, at }),
@@ -318,7 +318,8 @@ export const databaseApi = (db: string) => {
     waitDraft: (table: string) => changed(request<object>('POST', at('tables', table, 'stage', 'wait'))),
     useTemplate: (template: string, stage: { draft?: boolean; hiddenFrom: string[] }) => changed(request<{ table: string; tables: string[] }>('POST', at('templates'), { template, clock: clock(), ...stage })),
     practice: () => request<Practice>('GET', at('practice')),
-    startPractice: (level: number, scene?: string) => request<{ table: string | null; practice: Practice }>('POST', at('practice'), { level, scene, clock: clock() }),
+    startPractice: (level: number) => request<{ table: string | null; practice: Practice }>('POST', at('practice'), { level, clock: clock() }),
+    redoPractice: () => changed(request<Practice>('PUT', at('practice'))),
     endPractice: () => request<Practice>('DELETE', at('practice')),
     /** 還剩哪些範例；keep 是改過的也留著。 */
     samples: (table: string, keep: boolean, signal?: AbortSignal) => request<{ samples: Samples | null }>('GET', `${at('tables', table, 'samples')}?edited=${keep ? 'keep' : 'remove'}`, undefined, signal).then((r) => r.samples),
@@ -427,6 +428,8 @@ export const databaseApi = (db: string) => {
     /** db 是要搬去的那一個。 */
     relocate: (data: RelocateRequest) => { const sent = request<RelocateDone>('POST', at('moves'), data); return data.check ? sent : changed(sent) },
     undoBooks: (tables: BooksDone['tables']) => changed(request<object>('POST', at('books', 'undo'), { tables })),
+    familyList: (table: string, search: string, signal?: AbortSignal) => request<FamilyList>('GET', `${at('tables', table, 'family')}?search=${encodeURIComponent(search)}`, undefined, signal),
+    familyRows: (table: string, id: string, signal?: AbortSignal) => request<FamilyRows>('GET', at('tables', table, 'rows', id, 'family'), undefined, signal),
     backlinks: (table: string, id: string) => request<Backlink[]>('GET', at('tables', table, 'rows', id, 'backlinks')),
     past: (table: string, q: PastQuery) => request<PastTable>('POST', at('tables', table, 'past'), q),
     recentEdits: (table: string) => request<TableHistory>('GET', at('tables', table, 'history')),
@@ -438,6 +441,7 @@ export const databaseApi = (db: string) => {
     exportAcross: (table: string, across: AcrossConfig, search: string) => request<Blob>('POST', at('tables', table, 'across', 'export'), { across, search, clock: clock() }),
     narrow: (table: string, query: Pick<Query, 'match' | 'filters' | 'search'>, signal?: AbortSignal) => request<Narrowing[]>('POST', at('tables', table, 'narrow'), { ...query, clock: clock() }, signal),
     ask: (question: string, table?: string, plan?: AskPlan, limit?: number) => request<Answer>('POST', at('ask'), { question, table, plan, limit, clock: clock() }),
+    hear: (data: string, hint: string) => request<{ text: string }>('POST', at('voice'), { data, hint }),
     readers: () => request<ReadersPage>('GET', at('readers')),
     questions: () => request<SavedQuestion[]>('GET', at('questions')),
     keepQuestion: (q: SavedQuestion, on: boolean) => request<object>('PUT', at('questions'), { ...q, on }),

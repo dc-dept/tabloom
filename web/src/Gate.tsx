@@ -1,3 +1,4 @@
+import { PRACTICE_PREFIX } from '../../shared/practice.ts'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { canGate, type Awaiting, type CellValue, type Gate, type GateConfig, type GateSetup, type Row, type Table } from '../../shared/types.ts'
 import { CHANGED, useApi } from './api.ts'
@@ -139,20 +140,21 @@ const Refuse = ({ who, busy, onSend, onClose }: { who: string; busy: boolean; on
 function ToApprove({ db, table, item, why, named = true, picked, onPick, onDone }: { db: string; table: Table; item: Awaiting; /** 剛才一起同意時沒有成功的原因。 */ why?: string; /** 已經打開那一筆時不必再說是哪一筆。 */ named?: boolean; picked?: boolean; onPick?: (on: boolean) => void; onDone?: (text: string) => void }) {
   const [refusing, setRefusing] = useState(false)
   const { run } = useDecide()
-  const act = useAction(async (ok: boolean, reason?: string) => { await run([item], ok, reason); onDone?.(ok ? '已同意，表上改好了' : `已退回給 ${short(item.by)}`) }, () => {})
+  const sender = !item.by && item.table.startsWith(PRACTICE_PREFIX) ? '練習的同事' : short(item.by)
+  const act = useAction(async (ok: boolean, reason?: string) => { await run([item], ok, reason); onDone?.(ok ? '已同意，表上改好了' : `已退回給 ${sender}`) }, () => {})
   const title = item.label ?? (item.gone ? '已經刪除的一筆' : '')
   return (
     <div className="asked">
       <div className="asked-head">
-        {onPick && <input type="checkbox" aria-label={`選取${short(item.by)}要${what(item)}的「${title}」`} checked={!!picked} onChange={(e) => onPick(e.target.checked)} />}
-        <span>{short(item.by)} 想{what(item)}{named && title && (item.row && !item.gone ? <a href={linkTo(db, item.table, item.row)}>「{title}」</a> : `「${title}」`)}{!named && item.action === 'del' && '這一筆'} <span className="hint">{day.format(new Date(item.at))}</span></span>
+        {onPick && <input type="checkbox" aria-label={`選取${sender}要${what(item)}的「${title}」`} checked={!!picked} onChange={(e) => onPick(e.target.checked)} />}
+        <span>{sender} 想{what(item)}{named && title && (item.row && !item.gone ? <a href={linkTo(db, item.table, item.row)}>「{title}」</a> : `「${title}」`)}{!named && item.action === 'del' && '這一筆'} <span className="hint">{day.format(new Date(item.at))}</span></span>
         <span className="ask-actions"><button type="button" className="primary" disabled={act.busy || !!item.gone} onClick={() => act.run(true)}>{isStale(item) && !item.gone ? '還是要改' : '同意'}</button>
           <button type="button" disabled={act.busy} aria-expanded={refusing} onClick={() => setRefusing(!refusing)}>退回</button></span>
       </div>
       <Edits table={table} item={item} />
       {item.gone && <p className="todo-why">這一筆已經被刪除，只能退回。</p>}
       {(act.error || why) && <p className="error" role="alert">{act.error || why}</p>}
-      {refusing && <Refuse who={short(item.by)} busy={act.busy} onSend={(reason) => act.run(false, reason)} onClose={() => setRefusing(false)} />}
+      {refusing && <Refuse who={sender} busy={act.busy} onSend={(reason) => act.run(false, reason)} onClose={() => setRefusing(false)} />}
     </div>
   )
 }
@@ -192,7 +194,7 @@ export function ApproveList({ db, tables }: { db: string; tables: Table[] }) {
     setSaid(`${ok ? '已同意' : '已退回'} ${done.toLocaleString()} 件${done < chosen.length ? `，有 ${chosen.length - done} 件沒有成功，原因寫在下面` : ''}`)
   }, () => {})
   if (!all.length && !said) return null
-  const shown = open ? all : all.slice(0, FEW), people = [...new Set(chosen.map((p) => short(p.by)))]
+  const shown = open ? all : all.filter((p, i) => i < FEW || p.table.startsWith(PRACTICE_PREFIX)), people = [...new Set(chosen.map((p) => short(p.by)))]
   return (
     <section aria-label="等你同意的"><h2>等你同意的{all.length > 0 && <span className="hint"> {all.length.toLocaleString()} 件。同意之前，表上都還是原本的內容。</span>}{!all.length && <span className="hint"> 都處理完了</span>}</h2>
       {easy.length > 1 && (
@@ -205,7 +207,7 @@ export function ApproveList({ db, tables }: { db: string; tables: Table[] }) {
       {refusing && chosen.length > 0 && <Refuse who={people.length > 2 ? `${people.length} 位同事` : people.join('和')} busy={act.busy} onSend={(reason) => act.run(false, reason)} onClose={() => setRefusing(false)} />}
       {act.error && <p className="error" role="alert">{act.error}</p>}
       {tables.map((t) => { const here = shown.filter((p) => p.table === t.name); return here.length > 0 && (
-        <div key={t.name} className="todo-card"><h4>{t.name}</h4>
+        <div key={t.name} className="todo-card" data-practice={t.practice?.part}><h4>{t.name}</h4>
           {here.map((p) => <ToApprove key={p.id} db={db} table={t} item={p} why={left.find((l) => l.id === p.id)?.why} onDone={(text) => setSaid(text)}
             {...(easy.length > 1 && !isStale(p) && { picked: picked.has(p.id), onPick: (on: boolean) => { const next = new Set(picked); if (on) next.add(p.id); else next.delete(p.id); setPicked(next) } })} />)}</div>
       ) })}

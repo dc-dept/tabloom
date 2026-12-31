@@ -406,8 +406,8 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'PUT /api/databases/:db/members/:user/limits/:table': () => each(people(), (p) => each(TABLES, (t) => [[[p, t], limitBody]])),
   'GET /api/databases/:db/tables': () => [[[]]],
   'POST /api/databases/:db/tables': () => [[[], { name: '新的' }], [[], { name: '新的2', fields: [{ name: 'x', kind: 'link', linkTable: '薪資' }] }], [[], { name: '新的3', hiddenFrom: people() }], [[], { name: '新的4', fields: [{ name: 'x', kind: 'links', linkTable: '客戶' }] }]],
-  'GET /api/databases/:db/practice': () => [[[]]], 'DELETE /api/databases/:db/practice': () => [[[]]],
-  'POST /api/databases/:db/practice': () => [[[], { level: 7, clock: { today: '2026-12-29', timeZone: 'UTC' } }], [[], { level: 9, scene: 'budget', clock: { today: '2026-12-29', timeZone: 'UTC' } }]],
+  'GET /api/databases/:db/practice': () => [[[]]], 'DELETE /api/databases/:db/practice': () => [[[]]], 'PUT /api/databases/:db/practice': () => [[[]]],
+  'POST /api/databases/:db/practice': () => [[[], { level: 7, clock: { today: '2026-12-29', timeZone: 'UTC' } }], [[], { level: 9, clock: { today: '2026-12-29', timeZone: 'UTC' } }]],
   'POST /api/databases/:db/templates': () => [[[], { template: 'equipment', clock: { today: '2026-12-29', timeZone: 'UTC' } }], [[], { template: 'equipment', clock: { today: '2026-12-29', timeZone: 'UTC' }, hiddenFrom: people() }], [[], { template: '薪資', clock: { today: '2026-12-29', timeZone: 'UTC' } }]],
   'GET /api/databases/:db/tables/:table/samples': () => each(TABLES, (t) => each(['keep', 'remove'], (e) => [[[t, `?edited=${e}`]]])),
   'PATCH /api/databases/:db/tables/:table': () => each(TABLES, (t) => (t === '活動' ? [] : [[[t], { name: '改名' }]])),
@@ -502,7 +502,10 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/tables/:table/links': () => each(TABLES, (t) => [[[t], { ids: rowsOf().slice(0, 21) }]]),
   'POST /api/databases/:db/tables/:table/attached/read': () => each(TABLES, (t) => [[[t], { ids: rowsOf() }]]),
   'GET /api/databases/:db/tables/:table/rows/:id/backlinks': () => each(TABLES, (t) => each(rowsOf(), (id) => [[[t, id]]])),
+  'GET /api/databases/:db/tables/:table/rows/:id/family': () => each(TABLES, (t) => each(rowsOf(), (id) => [[[t, id]]])),
+  'GET /api/databases/:db/tables/:table/family': () => each(TABLES, (t) => [[[t]], [[t, `?search=${encodeURIComponent('密')}`]]]),
   'GET /api/databases/:db/tables/:table/choices': () => each(TABLES, (t) => [[[t]], [[t, `?search=${encodeURIComponent('密')}`]]]),
+  'POST /api/databases/:db/voice': () => [[[], { data: '', hint: '密客' }]],
   'POST /api/databases/:db/ask': () => [...each(['密客的訂單', '薪資是密P5的', '研發的訂單', '金額 9000 以上的訂單', '密備註', '尾牙'], (question): Attempt[] => [[[], { question, clock }]]), ...each(TABLES, (t): Attempt[] => [[[], { question: '密', table: t }], ...each(FILTERS, (f): Attempt[] => [[[], { question: 'x', table: t, plan: { ...plan, match: 'any', filters: [f] } }]]), ...each(PLANS, (p): Attempt[] => [[[], { question: 'x', table: t, plan: { ...plan, ...p } }]])])],
   'POST /api/databases/:db/find': () => ['密', '密客', '薪資', 'P5', '7777', '密P5 尾牙', '9876', '密刪', '迷客', '蜜背著', '密備駐', '甲 薪等', '活動 密'].flatMap((text): Attempt[] => [[[], { text }], [[], { text, near: true }]]),
   'GET /api/databases/:db/pins': () => [[[]]],
@@ -859,8 +862,8 @@ test('fview：看得到全部，但什麼都不能改', async () => {
   const view = await sweep('fview', /密草|草案|草欄/)
   expect.soft(view.found).toEqual([])
   // 誰都能開自己的金鑰，能做的不會超過本人；也能說哪一筆有錯、留言，只留下他寫的話，資料不變。
-  // 結束自己的練習只動自己的進度。
-  expect.soft(view.allowed.filter((r) => !isRead(r) && !/\/(my-keys|programs)$/.test(r) && !['DELETE /api/databases/:db/practice', 'POST /api/databases/:db/tables/:table/reports', 'POST /api/databases/:db/reports/seen', 'POST /api/databases/:db/missing', 'POST /api/databases/:db/tables/:table/rows/:id/comments'].includes(r))).toEqual([])
+  // 結束或退回自己的練習，只動自己的進度和自己練習的表。
+  expect.soft(view.allowed.filter((r) => !isRead(r) && !/\/(my-keys|programs)$/.test(r) && !['DELETE /api/databases/:db/practice', 'PUT /api/databases/:db/practice', 'POST /api/databases/:db/tables/:table/reports', 'POST /api/databases/:db/reports/seen', 'POST /api/databases/:db/missing', 'POST /api/databases/:db/tables/:table/rows/:id/comments'].includes(r))).toEqual([])
   expect(await guarded('fview')).toEqual(before)
 }, LONG)
 

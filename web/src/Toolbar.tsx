@@ -38,6 +38,7 @@ interface Props {
   /** 只能看的人不能設定大家共用的提醒。 */
   onRemind: (() => void) | null
   /** 只有手機清單才有的：選取、改看表格。 */ extra?: ReactNode
+  /** 用說的改。 */ say?: { on: boolean; set: (on: boolean) => void } | null
   /** 依條件上色，同樣是大家共用的。 */
   /** 依兩個欄位分組時，改排成一列一個、一欄一個的小表。 */
   onCross: ((by: string, split: string, sum?: string) => void) | null
@@ -54,7 +55,7 @@ interface Props {
   onStep: (step: () => Promise<Stepped | null>) => void
 }
 
-export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arrangement, onArrange, fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, narrowed, byGroup, onPrint, onRemind, onCross, onMark, marked, reminded, editable, extra }: Props) {
+export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arrangement, onArrange, fields, config, search, layout, onConfig, onSearch, history, onStep, onDownload, narrowed, byGroup, onPrint, onRemind, onCross, onMark, marked, reminded, editable, extra, say }: Props) {
   const phone = usePhone(), whoSees = useWhoSees()
   // 手機畫面小，只留搜尋與篩選，其他的按一下才列出來。
   const [more, setMore] = useState(false)
@@ -88,8 +89,10 @@ export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arran
     ...(onPrint ? [{ use: 'print', name: '列印', text: '列印', hint: '只印內容，不會印出選單與按鈕', run: onPrint }] : []),
   ]
 
+  /** 現在設了什麼；動手練習用來認出做到哪裡。 */
+  const chosen: Partial<Record<Tool, string>> = { filter: filters.map((f) => `${f.field}：${f.value ?? ''}`).join('、'), group: config.group ?? '' }
   const button = (key: Tool, text: string, n: number) => (
-    <button className="tool" data-guide={key} data-active={n > 0} aria-expanded={open === key} onClick={() => { setOpen(open === key ? null : key); if (phone && key === 'filter') setMore(false) }}>
+    <button className="tool" data-guide={key} data-chosen={chosen[key] || undefined} data-active={n > 0} aria-expanded={open === key} onClick={() => { setOpen(open === key ? null : key); if (phone && key === 'filter') setMore(false) }}>
       {text}{n > 0 && <span className="count">{n}</span>}
     </button>
   )
@@ -210,6 +213,7 @@ export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arran
       {/* 用到了才留在外面，看得出正在生效；沒用到的收在後面那一顆。 */}
       {marking && (phone || marked) && <div className="anchor"><button className="tool" data-guide="mark" data-active={marked} title="例如過期的標成紅色" onClick={() => { setMore(false); marking() }}>上色</button></div>}
       {onRemind && (phone || reminded) && <div className="anchor"><button className="tool" data-guide="remind" data-active={reminded} onClick={() => { setMore(false); onRemind() }}>提醒</button></div>}
+      {say && <button className="tool" data-use="say" aria-pressed={say.on} onClick={() => { setMore(false); say.set(!say.on) }}>用說的改</button>}
       <div className="steps">
         {editable && <><button className="tool" data-guide="undo" disabled={!history.undo} title={history.undoes ? `${history.undoes}（Ctrl+Z）` : 'Ctrl+Z'} onClick={() => onStep(history.undo!)}>↶ 復原</button>
         {(phone || history.redo) && <button className="tool" disabled={!history.redo} title="重做（Ctrl+Shift+Z）" aria-label="重做" onClick={() => onStep(history.redo!)}>↷</button>}</>}

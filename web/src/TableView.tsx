@@ -1,3 +1,7 @@
+import { SayBar } from './Say.tsx'
+import { flash, saidText, sayFields, storedOf } from './sayFields.ts'
+import { canListen } from './listen.ts'
+import type { SayChange } from '../../shared/say.ts'
 import { dayKey } from './Calendar.tsx'
 import { limitsOf, LowestDialog, lowestOf } from './LowestDialog.tsx'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
@@ -276,6 +280,8 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
 
   // 一次只問一件值得整理的事；改過結構之後再看還有沒有。
   const [advice, setAdvice] = useState<Advice[]>([])
+  /** 剛按「先不要」的；按之前就送出的查詢晚一點才回來時，不能又問一次。 */
+  const refused = useRef(new Set<string>()), refusal = (a: Advice) => JSON.stringify([table.name, ...adviceKey(a)])
   useEffect(() => {
     if (!table.can.alter || !table.primaryKey || view) return
     let current = true
@@ -287,7 +293,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
   const details = tables.filter((t) => table.fields.some((f) => f.cell?.table === t.name))
   /** 這張表存的是哪張表攤開的欄位。 */
   const source = tables.find((t) => t.fields.some((f) => f.cell?.table === table.name))
-  const question = advice.find((a) => !wasDeclined(db, table.name, a))
+  const question = advice.find((a) => !refused.current.has(refusal(a)) && !wasDeclined(db, table.name, a))
 
   const config = draft ? clean(draft, table) : saved
   const dirty = draft !== null && !same(config, saved)
@@ -604,6 +610,27 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
         if (!queue.waiting) refresh()
       }
     })
+  }
+
+  // ---- 用說的改：這一頁列出來的都能說，開著的那一筆就是「這一筆」 ----
+  const [saying, setSaying] = useState(false)
+  const canSay = canListen() && !layout && !isForm && table.can.update && !!table.primaryKey && !!page && page.rows.some((r) => r.id)
+  const applySaid = async (list: SayChange[], spoken: boolean): Promise<string> => {
+    const shown = [...page?.rows ?? [], ...(panel?.row ? [panel.row] : [])], rowOf = (id: string) => shown.find((r) => r.id === id)!
+    const update = list.flatMap((c) => {
+      const row = rowOf(c.id), values = Object.fromEntries(Object.entries(storedOf(table.fields, c.values)).filter(([n, v]) => String(row.values[n] ?? '') !== String(v ?? '')))
+      return Object.keys(values).length ? [{ id: c.id, values, expect: Object.fromEntries(Object.keys(values).map((n) => [n, row.values[n] ?? null])) }] : []
+    })
+    if (!update.length) return '本來就是這樣，沒有改。'
+    const done = list.map((c) => { const row = rowOf(c.id); return `「${rowTitle(table, row)}」${Object.entries(c.values ?? {}).map(([n, v]) => { const was = display(table.fields.find((f) => f.name === n)!, row); return `${n}${was ? `從「${was}」` : ''}改成「${saidText(v)}」` }).join('，')}` }).join('；')
+    try {
+      const { skipped, rows } = await history.apply({ update, spoken })
+      if (skipped === update.length) { overtaken(); return '還沒改，剛被同事改過。' }
+      setPanel((p) => { const row = p?.row && rows.find((r) => r.id === p.row!.id); return row ? { ...p, row } : p })
+      settle(rows, [...new Set(update.flatMap((u) => Object.keys(u.values)))])
+      say(done + leftOut(skipped)); flash(update)
+      return ''
+    } catch (e) { return `沒有儲存：${(e as Error).message}` }
   }
 
   /** 貼上、清除與復原後和打字一樣，留在原位只換內容；多了、少了或換了分組時才重新排列。names 是改了哪些欄位。 */
@@ -1503,7 +1530,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
             <button className="tool" onClick={() => setModal({ type: 'editForm' })}>修改表單</button>
             <button className="tool" data-guide="share-form" onClick={() => setModal({ type: 'shareForm' })}>請同事填寫</button>
           </div>
-        ) : layout?.page ? null : <Toolbar labelField={table.labelField ?? ''} open={tool} onOpen={setTool} adder={beside && add(true)} extra={phone && cards && !layout && <><button className="tool" onClick={() => showCards(false)}>改看表格</button>{table.can.alter && <button className="tool" onClick={() => setModal({ type: 'field', field: null })}>＋ 新增欄位</button>}{table.can.insert && table.can.update && <button className="tool" onClick={() => onPasteData()}>貼上資料</button>}{table.primaryKey && <button className="tool" onClick={() => setModal({ type: 'recent' })}>最近改了什麼</button>}</>} arrangement={arrangement} onArrange={arrange} onAdd={!layout?.summary && !cards && table.can.insert ? () => setPanel({ row: null }) : null} fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={() => { taken.current = true; exportCsv() }} byGroup={!layout && !!folded && groupBy.length > 0} narrowed={narrowed && page ? total : null} onPrint={layout ? (layout.paper ? printLayout : null) : () => setModal({ type: 'print' })} onCross={shared && !layout ? (by, split, sum) => { setTool(null); setModal({ type: 'layout', kind: 'chart', by, cross: { split, ...(sum && { sum }) }, own: true }) } : null} onMark={shared ? () => setModal({ type: 'marks' }) : null} onRemind={shared ? () => setModal({ type: 'remind' }) : null} marked={table.marks.length > 0} reminded={table.views.some((v) => v.config.remind)} editable={editable} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />}
+        ) : layout?.page ? null : <Toolbar labelField={table.labelField ?? ''} open={tool} onOpen={setTool} adder={beside && add(true)} say={canSay ? { on: saying, set: setSaying } : null} extra={phone && cards && !layout && <><button className="tool" onClick={() => showCards(false)}>改看表格</button>{table.can.alter && <button className="tool" onClick={() => setModal({ type: 'field', field: null })}>＋ 新增欄位</button>}{table.can.insert && table.can.update && <button className="tool" onClick={() => onPasteData()}>貼上資料</button>}{table.primaryKey && <button className="tool" onClick={() => setModal({ type: 'recent' })}>最近改了什麼</button>}</>} arrangement={arrangement} onArrange={arrange} onAdd={!layout?.summary && !cards && table.can.insert ? () => setPanel({ row: null }) : null} fields={table.fields} config={config} search={search} history={history} onStep={step} onDownload={() => { taken.current = true; exportCsv() }} byGroup={!layout && !!folded && groupBy.length > 0} narrowed={narrowed && page ? total : null} onPrint={layout ? (layout.paper ? printLayout : null) : () => setModal({ type: 'print' })} onCross={shared && !layout ? (by, split, sum) => { setTool(null); setModal({ type: 'layout', kind: 'chart', by, cross: { split, ...(sum && { sum }) }, own: true }) } : null} onMark={shared ? () => setModal({ type: 'marks' }) : null} onRemind={shared ? () => setModal({ type: 'remind' }) : null} marked={table.marks.length > 0} reminded={table.views.some((v) => v.config.remind)} editable={editable} layout={layout} onConfig={change} onSearch={(s) => { setSearch(s); setOffset(0) }} />}
       {beside ? <div className="pill-row" data-total={page ? `共 ${total.toLocaleString()} 筆` : ''}><StatusTabs key={status!.name} table={table} field={status!} config={config} search={search} version={version} onPick={(filters) => { setPill(JSON.stringify([db, table.name, view?.id, filters])); change({ ...config, filters }) }} /></div> : status && <StatusTabs key={status.name} table={table} field={status} config={config} search={search} version={version} onPick={(filters) => { setPill(JSON.stringify([db, table.name, view?.id, filters])); change({ ...config, filters }) }} />}
       {!isForm && !layout?.summary && !layout?.page && <MarksLegend table={table} onPick={(m) => { change({ ...config, match: 'all', filters: markFilters(m) }) }} />}
       {keepBar}
@@ -1547,7 +1574,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
             <button className="link" onClick={() => dropDraft(unfinished.db, unfinished.table, unfinished.row)}>不要了</button></p>
         )}
         {question && !sampling && !gainsHidden && !view && !fixing && !dirty && !tool && (
-          <AdviceBar advice={question} seats={'connect' in question ? seatsOf(tables.find((t) => t.name === question.connect.to)) : undefined} sums={moneyIn(table)?.name} onDecline={() => { setAdvice(advice.map((a) => (a === question ? { ...a, declined: true } : a))); api.decline(table.name, [adviceKey(question)]).catch(fail) }}
+          <AdviceBar advice={question} seats={'connect' in question ? seatsOf(tables.find((t) => t.name === question.connect.to)) : undefined} sums={moneyIn(table)?.name} onDecline={() => { refused.current.add(refusal(question)); setAdvice(advice.map((a) => (a === question ? { ...a, declined: true } : a))); api.decline(table.name, [adviceKey(question)]).catch(fail) }}
             onLook={() => setModal('connect' in question ? { type: 'field', field: table.fields.find((f) => f.name === question.connect.field)!, connect: question.connect } : 'spread' in question ? { type: 'spread', start: question.spread } : { type: 'split', start: question.split })} />
         )}
         {routine && !config.filters.length && !search.trim() && !tool && !checked.size && (
@@ -1616,6 +1643,12 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
       {!layout && !isForm && !fixing && !tool && !byPill && page && <NarrowBar onEdit={() => setTool('filter')} table={table} config={config} search={search} total={total} named={!!view && !dirty} idle={!gains.length || gainsHidden || !!view} version={version}
         onChange={(filters) => change({ ...config, match: 'all', filters })} />}
       {!layout && !isForm && page && search.trim() && <FarMatch page={page} terms={searchTerms(search)} />}
+      {saying && canSay && (() => {
+        const named = page!.rows.filter((r) => r.id && rowTitle(table, r)), at = panel?.row?.id ? panel.row : null, all = at && !named.some((r) => r.id === at.id) ? [...named, at] : named, fields = sayFields(table.fields), one = fields.find((f) => f.options?.length) ?? fields[0]
+        return <SayBar on={{ today: clock().today, items: all.map((r) => ({ id: r.id!, name: rowTitle(table, r) })), fields, partial: total > page!.rows.length, ...(at?.id && { focus: at.id }) }}
+          example={`${all[0] ? rowTitle(table, at ?? all[0]) : ''}${one ? `${one.name}改成${one.options?.at(-1) ?? (one.kind === 'number' ? '十二' : one.kind === 'date' ? '下週五' : one.kind === 'checkbox' ? '是' : '…')}` : ''}`}
+          onChange={applySaid} onUndo={undo ? () => step(undo) : null} onClose={() => setSaying(false)} />
+      })()}
       <div className="content" data-paper={paper ? layout?.paper : undefined} data-printing={paper || undefined}>
         {paper && <><style>{`@page { size: A4 ${layout!.paper}; margin: 12mm; }`}</style><div className="report-head"><h1>{table.name}：{view!.name}</h1><p>{[new Date().toLocaleDateString('zh-TW'), narrowed].filter(Boolean).join('　')}</p></div></>}
         {layout && (layout.free !== undefined || by && layout.kinds.includes(by.kind) ? (
@@ -1624,7 +1657,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
             <layout.component less={view?.less} onConfig={(patch) => (layout.page && !layout.drafts ? editPage(patch) : change({ ...config, ...patch }))} paper={paper} table={table} tables={tables} name={view!.name} dirty={dirty} onVisit={(name, v, aim) => { if (aim) aimAt(db, name, v, aim); go(db, name, v) }}
               onShare={(patch, said) => { if (!view || !own || dirty) return change({ ...config, ...patch }); return api.updateView(view.id, { config: { ...saved, ...arrangement, ...patch } }).then(reload).then(() => say(`${said ? `${said}，` : ''}已存到「${view.name}」${view.mine ? '' : '，大家看到的都是這樣'}`, false), fail) }}
               onNewField={table.can.alter ? async (field) => { try { const { name } = await api.addField(table.name, field); await reload(); return name } catch (e) { fail(e as Error); return null } } : null}
-              delivery={sending} onNewPlan={shared && canCreate ? () => setModal({ type: 'plan', into: true }) : null} onEdit={edit} onNewChart={shared ? () => setModal({ type: 'layout', kind: 'chart', into: true }) : null} by={by!} fields={fields.filter((f) => f !== by)} query={{ config, search, version, within }}
+              delivery={sending} onNewPlan={shared && canCreate ? () => setModal({ type: 'plan', into: true }) : null} onEdit={edit} onUndo={undo ? () => step(undo) : null} onNewChart={shared ? () => setModal({ type: 'layout', kind: 'chart', into: true }) : null} by={by!} fields={fields.filter((f) => f !== by)} query={{ config, search, version, within }}
               onOpen={(row) => { /* 手機上，上一件的提示會蓋住這一筆的按鈕。 */ if (phone) setNotice(null); setPanel({ row }) }} onAdd={(preset) => { if (phone) setNotice(null); setPanel({ row: null, preset: { ...chosenNow, ...preset } }) }}
               onChange={(row, values, done, next) => history.apply({ update: [{ id: row.id!, values, expect: Object.fromEntries(Object.keys(values).map((n) => [n, row.values[n] ?? null])) }] }).then(({ skipped }) => { if (skipped) return overtaken(rowTitle(table, row)); say(done); if (next) setNotice({ text: `${done}。${next.why}`, undo: true, also: next }); refresh() }, fail)}
               onNewList={async (into, name, filter) => {

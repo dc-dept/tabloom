@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs'
 import type { Page } from 'playwright-core'
-import { fingerDrag } from './person.ts'
 
 /** 圈的是什麼。寫在紀錄和錯誤訊息裡，看得出走到哪裡。 */
 const ringed = (p: Page) => p.evaluate(() => {
@@ -76,24 +75,19 @@ async function typeIn(p: Page, at: Ring, text: string) {
 }
 
 /** 圈到這裡時，人要拿檔案、拖曳或自己判斷的。 */
+const later = (day: string) => async (p: Page, at: Ring) => { await tap(p, at); if (at.tag === 'INPUT') await p.locator('[data-next]').fill(day) }
 export const HAND: Record<string, Hand> = {
-  '2/fill': { 送出: async (p, at) => {
-    const work = p.locator('.form-sheet').getByLabel(/^工作/)
-    if (!await work.inputValue()) await work.fill('買膠帶')
-    else await p.locator('.form-sheet').getByLabel(/^負責人/).fill('王小明')
-    await p.locator('.form-sheet').getByRole('button', { name: '送出' }).tap(); void at
-  } },
-  '2/photo': {
-    下載練習照片: async (p, at) => { const file = p.waitForEvent('download'); await tap(p, at); sheet = await (await file).path() },
-    拍照: async (p) => { const pick = p.waitForEvent('filechooser'); await p.getByText('拍照或選圖片').tap(); await (await pick).setFiles({ name: '練習照片.webp', mimeType: 'image/webp', buffer: readFileSync(sheet) }) },
-  },
-  '6/bar': { path: async (p) => { const b = (await p.locator('[data-next]').boundingBox())!, y = b.y + b.height / 2, x = b.x + b.width - 6; await fingerDrag(p, [x, y], [x + b.width, y]) } },
-  '6/gantt': { '': async (p, at) => { if (at.tag !== 'INPUT') return tap(p, at); await tap(p, at); await p.locator('[data-next]').fill('2027/01/20') } },
-  'project/plan': { 開始: async (p, at) => { if (at.tag !== 'INPUT') return tap(p, at); await tap(p, at); await p.locator('[data-next]').fill('2027/01/10') } },
-  '7/lend': { 設備: async (p, at) => { await tap(p, at); await p.locator('[data-next]').fill('投影機'); await p.locator('.choices').getByText('投影機').first().tap() } },
   '1/import': {
     下載練習檔: async (p, at) => { const file = p.waitForEvent('download'); await tap(p, at); sheet = await (await file).path() },
-    選擇檔案: async (p, at) => { const pick = p.waitForEvent('filechooser'); await tap(p, at); await (await pick).setFiles({ name: '練習-活動待辦.xlsx', mimeType: 'application/octet-stream', buffer: readFileSync(sheet) }) },
+    選擇檔案: async (p, at) => { const pick = p.waitForEvent('filechooser'); await tap(p, at); await (await pick).setFiles({ name: '練習-測試紀錄.xlsx', mimeType: 'application/octet-stream', buffer: readFileSync(sheet) }) },
   },
+  '10/move': {
+    '↓': async (p, at) => { const file = p.waitForEvent('download'); await tap(p, at); const got = await file; olds.push({ name: got.suggestedFilename(), mimeType: 'application/octet-stream', buffer: readFileSync(await got.path()) }) },
+    選擇檔案: async (p, at) => { const pick = p.waitForEvent('filechooser'); await tap(p, at); await (await pick).setFiles(olds.splice(0)) },
+  },
+  '6/gantt': { 預計完成日: later('2027/01/06') },
+  '6/order': { 開始日: later('2027/01/07') },
+  '9/plan': { '2026/12/30': (p, at) => typeIn(p, at, '2027/1/6'), '2026/12/31': (p, at) => typeIn(p, at, '2027/1/7'), '2027/01/05': (p, at) => typeIn(p, at, '2027/1/12') },
 }
 let sheet = ''
+const olds: { name: string; mimeType: string; buffer: Buffer }[] = []
