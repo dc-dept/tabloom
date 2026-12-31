@@ -6,7 +6,7 @@
 
 使用者看得到的功能見[功能清單](roadmap.md)，這裡只寫接手時需要知道的做法。
 
-- 畫面設計原則在 [design.md](design.md)：做新畫面前先看。分四批換，第一批（底子與表格頁）已換好，樣式在 `style.css` 最後一段。`text-wrap: balance` 會蓋掉 `white-space: nowrap`，一律寫 `text-wrap-style`。電腦上 `Editable.tsx` 的「哪些能改」會搬到 `TableView.tsx` 最下面那一排的 `.about`。公司帳號登入頁的 Keycloak 主題在 `deploy/keycloak`，由 Keycloak 的管理員套用，還沒有裝到任何地方。
+- 畫面設計原則在 [design.md](design.md)：做新畫面前先看。分四批換，前兩批（底子、表格頁、看板與寬表）已換好，樣式在 `style.css` 最後一段。`text-wrap: balance` 會蓋掉 `white-space: nowrap`，一律寫 `text-wrap-style`。電腦上 `Editable.tsx` 的「哪些能改」會搬到 `TableView.tsx` 最下面那一排的 `.about`。公司帳號登入頁的 Keycloak 主題在 `deploy/keycloak`，由 Keycloak 的管理員套用，還沒有裝到任何地方。
 - 畫面的樣子（使用者從三個方向選了「白紙」，2026-12-30）：顏色、邊距與圓角都用 `style.css` 最上面的變數，不要寫死；一頁只有一個實心的主要按鈕，次要的是灰底，工具是只有字。左側欄由 `App.tsx` 的 `.side-*` 組成，新增表格的四種方式收在 `SideMenu`，其他放在左下角的帳號選單。首頁是 `Home.tsx` 加 `Today.tsx`；狀態的快速切換是 `StatusTabs.tsx`；存好的畫面由 `ViewTabs.tsx` 排成一行，手機上收成表名旁邊的一顆按鈕。視窗一律用 `Dialog`，手機上會鋪滿畫面，標題固定在上面、按鈕固定在下面。
 - 框的寬度：選單、視窗、放表格的視窗與右側說明只用 `style.css` 最上面的 `--w-menu`、`--w-box`、`--w-wide`、`--w-side`，不要另外訂；`ux/boxes.test.ts` 會打開常用的框，短句折成兩行就不通過。導覽提示框另外算。看了不累的規則與依據在 [design.md](design.md#看了不累)。
 - 只用鍵盤（`web/src/ui/focus.ts`）：視窗、選單、右邊的面板關掉，或按過的按鈕不見、暫時不能按時，焦點由 `keepFocus` 統一放回去，新的視窗與選單不必自己處理。新的浮動面板若不是 `Dialog`、`Popover`，把 class 加進 `OVER`，打開時呼叫 `enter`（只有用鍵盤打開才停進去），並讓 Esc 關得掉。換一張表時 `landOn` 讓焦點停在內容上。滑鼠打開的不搶焦點。`ux/keyboard.test.ts` 整段不碰滑鼠；只加畫面時也想一下「不用滑鼠走不走得完」。 手機螢幕上的鍵盤不算用鍵盤。自動打開清單的輸入格，焦點被放回來時不要再打開，用 `returning()` 分辨。 表格的按鍵在 `Grid.tsx` 的 `onGridKey` 與格子的 `onKeyDown`：直接打字的（`typed`）按方向鍵是存好再移，F2、Enter 或滑鼠點進去的是在字裡面移；清單、好幾行的文字與中文組字時不搶。Ctrl+Enter 用 `fill` 走貼上的路，復原一次就回來。增減按鍵時，`Help.tsx` 的 `KEYS` 一起改。
@@ -334,7 +334,7 @@
   - 怎樣算有人用：網址有 `:table` 的請求都算，除非列在 `idle.ts` 的 `QUIET`（畫面自己會問的要加進去）；網址沒有寫是哪張表的新功能，要自己呼叫 `idle.opened`；金鑰查的由 `Catalog.used` 記下。直接寫進資料庫的看 PostgreSQL 數的修改筆數。連過去、統計、攤開來填的，由 `lastUses` 從用到它的那張表算過去。
   - 看不出有沒有人用的只問、不自動封存（`unsure`）：別的帳號讀得到而且最近有人讀過、定時送出的報告、自動化、開放填寫的表單、提醒。已知的限制：別的程式用和 tabloom 同一個帳號或超級使用者只讀不寫時，看不出來。
 - 還原演練（`deploy/tabloom` 的 `drill`）：每週把最近的備份還原到沒有網路的 PostgreSQL，讀過每一張表，結果寫在 `state/host.json`。`deploy/test.sh` 會實際跑一次。
-- 大家的意見（`shared/platform/feedback.ts`、`server/platform/feedback.ts`，畫面是 `FeedbackDialog.tsx`、`InboxDialog.tsx`、`Shots.tsx`，流程與判斷準則在 [feedback.md](feedback.md)）：沒有附上 email 的不記是誰，次數限制只在記憶體裡數。圈的與塗的在瀏覽器裡畫進圖才送出，伺服器拿不到塗掉的內容；截圖只有系統管理員與本人看得到，處理完 30 天後刪除。`/api/v1/feedback` 認自己的金鑰（`tabloom_in_`，只能送意見與查自己送的回覆），放在平台時改認平台給的身分，不必先開放表格給 AI。整理給開發的文字不附截圖與提的人，內文由管理員看過才複製；要自動送到公司外面以前，先問使用者。 給意見時附上的那一句由 `contextOf` 組成，只有畫面與功能的名稱；畫面和伺服器用同一個，送出的就是他看到的。設定 `WISHES` 時（`server/platform/wishes.ts`，說明在 [platform.md](platform.md#把意見放到專門收需求的服務)），留名而且沒有截圖的改放到平台上收需求的服務當草稿，tabloom 不存；失敗時改存在 tabloom。目前只用假的服務測過（`test/wishes.test.ts`、`ux/wishes.test.ts`），還沒接過真的。
+- 大家的意見（`shared/platform/feedback.ts`、`server/platform/feedback.ts`，畫面是 `FeedbackDialog.tsx`、`InboxDialog.tsx`、`Shots.tsx`，流程與判斷準則在 [feedback.md](feedback.md)）：沒有附上 email 的不記是誰，次數限制只在記憶體裡數。圈的與塗的在瀏覽器裡畫進圖才送出，伺服器拿不到塗掉的內容；截圖只有系統管理員與本人看得到，處理完 30 天後刪除。`/api/v1/feedback` 認自己的金鑰（`tabloom_in_`，只能送意見與查自己送的回覆），放在平台時改認平台給的身分，不必先開放表格給 AI。整理給開發的文字不附截圖與提的人，內文由管理員看過才複製；要自動送到公司外面以前，先問使用者。 給意見時附上的那一句由 `contextOf` 組成，只有畫面與功能的名稱；畫面和伺服器用同一個，送出的就是他看到的。設定 `WISHES` 時（`server/platform/wishes.ts`，說明在 [platform.md](platform.md#把意見放到專門收需求的服務)），留名而且沒有截圖的改放到平台上收需求的服務當草稿，tabloom 不存；失敗時改存在 tabloom。截畫面不用瀏覽器的分享視窗（`capture.ts`）：把畫面抄一份畫成圖，介面的字在程式檔裡找得到的才留著，找不到的、有數字的都蓋住；新加的地方要露出名稱時改 `SHAPE`，一定是內容的改 `CONTENT`，不該入鏡的加 `data-feedback`。還沒送出的畫面在 `collect.ts`，只在記憶體裡。布在哪裡由 `SITE_NAME` 決定，每個站部署時要各自填。改好的畫面存成第 9 張（`AFTER`）。目前只用假的服務測過（`test/wishes.test.ts`、`ux/wishes.test.ts`），還沒接過真的。
 
 ## 進行中
 
@@ -350,7 +350,7 @@
 - 驗收的 G06、K03 已修：「大家確認得怎麼樣了」列出人名與各剩幾筆，可以複製提醒的話，沒有人可以問的另外列（`AskDialog.tsx`）；剛交給自己、又該確認內容的表只列一件，接手時按「內容都對」一起確認（`App.tsx` 的 `stopped`、`Reminders.tsx` 的 `toCheck`、`Handoff.tsx` 的 `HandedNote`）。
 - 重驗的 G09 與提醒數字已修：沒送到其他系統時照實寫「還沒送到，會再試」，不再試時由 `GET /unsent` 告訴管理者（只有管理者），首頁和「要處理的」都列，可以重送或說不用再送（內容刪掉，紀錄留著）。首頁、左邊、「要處理的」共用同一份清單（`web/src/ui/shared.ts` 的 `useShared`），新的提醒也用它；打開首頁或「要處理的」時發出 `DUTIES`，左邊一起重算。
 
-- 整個網站換新設計，還有三批：看板與寬表的工具列；首頁與左側欄（可以拖寬、收起）；圖表、報告與表單。四批都進 `main` 後再完整驗收一次。
+- 整個網站換新設計，還有兩批：首頁與左側欄（可以拖寬、收起）；圖表、報告與表單。四批都進 `main` 後再完整驗收一次。
 - 和其他系統的介面約定在 [contract.md](contract.md)（使用者決定，2026-12-31：放在 GitHub 管，是兩邊唯一的依據）。改 `/api/v1` 的回應、連結格式或遮罩時要一起改這一頁。契約測試（`contract/v1/` 與 `test/contract.test.ts`）等 #252 合併後再做；專用的 view 還沒做。
 - 一格多值（寬表的一格寫好幾欄，各自存、各自變色）第一批已開 PR，由驗收排批次。第二批還沒做：上面放兩層分類、圖表直接選一組；匯入時建議分開存在 #271，等這一批進 `main` 後接上 `sets`。
 

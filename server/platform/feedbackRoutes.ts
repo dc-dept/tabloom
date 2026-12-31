@@ -4,21 +4,21 @@ import type { FastifyReply, FastifyRequest } from 'fastify'
 import { MAX_PICTURE } from '../../shared/row/pictures.ts'
 import { UserError } from '../errors.ts'
 import { explain, SignInError } from '../account/oidc.ts'
-import { contextOf, MAX_FEEDBACK, MAX_REPLY, MAX_SHOTS, MAX_TRAIL, type Said } from '../../shared/platform/feedback.ts'
+import { contextOf, KINDS, MAX_FEEDBACK, MAX_MORE, MAX_REPLY, MAX_SHOTS, MAX_TRAIL, type Said } from '../../shared/platform/feedback.ts'
 import { REPORTABLE, SCREENS } from '../../shared/platform/usage.ts'
 import { list, object, id, name } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
-export const feedbackRoutes = ({ app, version, wishes, feedback, adminOnly, platform, auth }: Context) => {
-  const said = { type: 'string', maxLength: MAX_FEEDBACK } as const, shots = list({ type: 'string', maxLength: Math.ceil(MAX_PICTURE / 3) * 4 }, MAX_SHOTS)
+export const feedbackRoutes = ({ app, version, siteName, wishes, feedback, adminOnly, platform, auth }: Context) => {
+  const said = { type: 'string', maxLength: MAX_FEEDBACK } as const, shot = { type: 'string', maxLength: Math.ceil(MAX_PICTURE / 3) * 4 } as const, shots = list(shot, MAX_SHOTS)
   const SHOTS_LIMIT = MAX_SHOTS * 3 * 1024 * 1024
   // steps 是剛才用過的功能；畫面上先給他看過，沒有附上時就不送。
   app.post('/api/feedback',
-    { bodyLimit: SHOTS_LIMIT, schema: { body: object({ text: said, screen: { type: 'string', enum: Object.keys(SCREENS) }, named: { type: 'boolean' }, shots, steps: list({ type: 'string', enum: [...REPORTABLE] }, MAX_TRAIL), pool: { type: 'boolean' } }, ['text', 'screen', 'named']) } },
+    { bodyLimit: SHOTS_LIMIT, schema: { body: object({ text: said, screen: { type: 'string', enum: Object.keys(SCREENS) }, named: { type: 'boolean' }, shots, steps: list({ type: 'string', enum: [...REPORTABLE] }, MAX_TRAIL), pool: { type: 'boolean' }, wish: { type: 'boolean' } }, ['text', 'screen', 'named']) } },
     async (req): Promise<Said> => {
       const { screen, named, steps, pool: there, shots = [] } = req.body, me = req.me!.id
       if (!req.body.text.trim()) throw new UserError('請先寫下你的意見。')
-      const text = steps ? `${req.body.text.trim()}\n\n${contextOf(screen, steps, versionLabel(version))}` : req.body.text
+      const text = steps ? `${req.body.text.trim()}\n\n${contextOf(screen, steps, versionLabel(version), siteName)}` : req.body.text
       if (text.length > MAX_FEEDBACK) throw new UserError('寫太長了，請縮短一點。')
       // 那個服務會記下是誰，所以不留名的、有截圖的一律留在 tabloom。
       const toPool = wishes !== null && there === true && named && !shots.length
@@ -26,10 +26,10 @@ export const feedbackRoutes = ({ app, version, wishes, feedback, adminOnly, plat
         feedback.count(`user/${me}`)
         try { return { pool: { link: await wishes.draft(me, text) } } } catch (e) { console.error(`意見沒有放進收需求的服務，改由 tabloom 收：${explain(e)}`) }
       }
-      await feedback.add(toPool ? null : `user/${me}`, { text, screen, user: named ? me : null, shots })
+      await feedback.add(toPool ? null : `user/${me}`, { text, screen, user: named ? me : null, shots, kind: req.body.wish ? 'wish' : null })
       return toPool ? { missed: true } : {}
     })
-  app.get('/api/feedback', async (req) => ({ mine: await feedback.mine(req.me!.id), waiting: req.me!.admin ? await feedback.waiting() : 0, pool: wishes?.name ?? null, version: versionLabel(version) }))
+  app.get('/api/feedback', async (req) => ({ mine: await feedback.mine(req.me!.id), waiting: req.me!.admin ? await feedback.waiting() : 0, pool: wishes?.name ?? null, version: versionLabel(version), site: siteName }))
   app.get('/api/feedback/pool', async (req) => {
     if (!wishes) throw new UserError('這裡沒有接收需求的服務。', 404)
     try { return await wishes.mine(req.me!.id) } catch (e) {
@@ -42,8 +42,12 @@ export const feedbackRoutes = ({ app, version, wishes, feedback, adminOnly, plat
     async (req) => ({ data: await feedback.shot(req.params.id, Number(req.params.n), req.me!) }))
 
   app.get('/api/feedback/inbox', { preHandler: adminOnly }, async () => feedback.inbox())
-  app.post('/api/feedback/answer', { preHandler: adminOnly, schema: { body: object({ ids: list(id, 500), state: { type: 'string', enum: ['planned', 'done', 'declined'] }, reply: { type: 'string', maxLength: MAX_REPLY } }, ['ids', 'state', 'reply']) } },
-    async (req) => { await feedback.answer(req.body.ids, req.body.state, req.body.reply); return {} })
+  app.post('/api/feedback/answer', { preHandler: adminOnly, bodyLimit: SHOTS_LIMIT, schema: { body: object({ ids: list(id, 500), state: { type: 'string', enum: ['planned', 'done', 'declined'] }, reply: { type: 'string', maxLength: MAX_REPLY }, after: shot }, ['ids', 'state', 'reply']) } },
+    async (req) => { await feedback.answer(req.body.ids, req.body.state, req.body.reply, { version: versionLabel(version), after: req.body.after }); return {} })
+  app.post('/api/feedback/sort', { preHandler: adminOnly, schema: { body: object({ ids: list(id, 500), kind: { type: 'string', enum: [...Object.keys(KINDS), ''] } }, ['ids', 'kind']) } },
+    async (req) => { await feedback.sort(req.body.ids, req.body.kind || null); return {} })
+  app.post('/api/feedback/:id/solved', { schema: { params: object({ id }, ['id']), body: object({ solved: { type: 'boolean' }, more: { type: 'string', maxLength: MAX_MORE } }, ['solved', 'more']) } },
+    async (req) => { await feedback.settle(req.params.id, req.me!.id, req.body.solved, req.body.more); return {} })
   app.post('/api/feedback/keys', { preHandler: adminOnly, schema: { body: object({ name }, ['name']) } }, async (req) => ({ token: await feedback.addKey(req.body.name) }))
   app.delete('/api/feedback/keys/:id', { preHandler: adminOnly, schema: { params: object({ id }, ['id']) } }, async (req) => { await feedback.dropKey(req.params.id); return {} })
 

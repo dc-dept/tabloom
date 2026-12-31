@@ -1424,6 +1424,14 @@ details[open] > summary::before { transform: translateY(-1px) rotate(45deg); }
 .shot-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .shot { position: relative; display: block; width: fit-content; border: 1px solid var(--line); cursor: crosshair; touch-action: none; user-select: none; } .shot img { display: block; max-width: 100%; max-height: 46dvh; }
 .shot i { position: absolute; border: 2px solid #e5342a; pointer-events: none; } .shot i[data-hide] { z-index: 1; border: 0; background: #111; }
+.shot i b { position: absolute; left: -11px; top: -11px; width: 22px; border-radius: 50%; background: #e5342a; color: #fff; font: 600 13px/22px sans-serif; text-align: center; }
+.shot-wait { display: grid; place-items: center; height: min(46dvh, 300px); margin: 0; border: 1px solid var(--line); }
+.shot-notes { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; counter-reset: note; } .shot-notes li { display: flex; align-items: end; gap: 6px; counter-increment: note; }
+.shot-notes label { flex: 1; min-width: 0; } .shot-notes label > span::before { content: counter(note) ". "; color: #e5342a; font-weight: 700; } .shot-notes input { width: 100%; }
+.feedback-screens { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; } .feedback-form .more-screens { margin-right: auto; } .feedback-kind { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.feedback-settle { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; } .feedback-settle label { flex: 1; min-width: 180px; }
+.collect { position: fixed; z-index: 60; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px 12px; width: max-content; max-width: calc(100vw - 24px); padding: 10px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); box-shadow: 0 6px 24px rgb(0 0 0 / .22); }
+.sent-shots figure { margin: 0; } .sent-shots figcaption { color: var(--muted); font-size: 13px; }
 .sent-shots { display: flex; flex-wrap: wrap; gap: 8px; } .sent-shots button { max-width: 100%; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); overflow: hidden; } .sent-shots button:disabled { padding: 20px; }
 .sent-shots img { display: block; max-width: 100%; max-height: 96px; } .sent-shots [data-big] img { max-height: none; }
 :root[data-shooting] .dialog { opacity: 0; } :root[data-shooting] .dialog::backdrop { background: none; }
@@ -3144,3 +3152,24 @@ button, th { overflow-wrap: break-word; } .menu button, .help summary { word-bre
   .actions > .why-not { flex: 0 0 100%; } .menu button { padding-inline: 8px; letter-spacing: -.02em; }
   .month > header { flex-wrap: wrap !important; height: auto !important; } .month > header h2 { min-width: max-content !important; } .month > header button { white-space: nowrap; } .day > span { padding-inline: 2px; }
 }
+
+/* ── 新設計，第二批：看板與寬表 ── */
+/* 欄用一條自己顏色的線開頭，卡片直接放在紙上，不再盒子裝盒子。 */
+.kanban { gap: 20px; }
+.kanban section { padding: 0; border-radius: 0; background: none; border-top: var(--thread) solid var(--c, var(--line)); }
+.kanban h2 { min-height: 38px; font-size: 15px; font-weight: 600; } .kanban h2 > .hint:last-child { font-weight: 400; }
+.kanban h2 .chip { padding: 0; background: none; color: var(--text); font-size: 15px; }
+.kanban .card { gap: 4px; padding: 12px 14px 13px; border-radius: var(--r); } .kanban .card:hover { border-color: var(--muted); background: var(--bg); }
+.kanban .card > strong { margin-bottom: 3px; font-size: 15.5px; }
+/* 卡片上的字和表格一樣大，才不用湊近看；欄名同寬，內容才對得齊。 */
+:is(.kanban, .gallery) .card .detail { font-size: 14px; }
+.kanban .detail > .hint:first-child { width: 3.6em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kanban section > .link { color: var(--muted); }
+.gallery .card { border-radius: var(--r); } .gallery .card:hover:not(:disabled) { border-color: var(--muted); background: var(--bg); }
+@media (max-width: 760px) {
+  .kanban section { border-top: 0; } .kanban section > .link { border-radius: var(--r); text-decoration: none; }
+  .columns button { padding-inline: 9px; border-radius: 0; } .columns button[aria-current=true] { background: none; color: var(--text); box-shadow: inset 0 calc(-1 * var(--thread)) var(--weft); }
+}
+/* 寬表是拿來看和帶走的，主要按鈕是下載；怎麼排設定好就很少再動。 */
+.view-tools > .chart-tools > button.primary { order: 7; }
+@media (min-width: 761px) { .view-tools > .chart-tools > button.primary ~ .anchor > .tool { background: none; color: var(--muted); } .view-tools > .chart-tools > button.primary ~ .anchor > .tool:hover { color: var(--text); } }

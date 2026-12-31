@@ -45,6 +45,7 @@ services:
       PROVISION_URL: ${PROVISION_URL:-}
       DATABASE_REQUESTS: ${DATABASE_REQUESTS:-}
       WEBHOOK_HOSTS: ${WEBHOOK_HOSTS:-}
+      SITE_NAME: ${SITE_NAME:-}
       AI_URL: ${AI_URL:-}
       AI_MODEL: ${AI_MODEL:-}
       AI_KEY: ${AI_KEY:-}

@@ -73,6 +73,7 @@ import { madeOf, startTry, TemplatesDialog } from './learn/Templates.tsx'
 import { TableView } from './view/TableView.tsx'
 import { LinkedTables } from './row/ValueInput.tsx'
 import { FeedbackDialog } from './platform/FeedbackDialog.tsx'
+import { CollectBar } from './platform/CollectBar.tsx'
 import { InboxDialog } from './platform/InboxDialog.tsx'
 import { UsageDialog } from './platform/UsageDialog.tsx'
 import { begin, finish, useUsage } from './platform/usage.ts'
@@ -208,7 +209,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
 
   // 自己提過的意見與回覆；管理員還有幾則沒看。
   const [voices, setVoices] = useState<Voices>()
-  const hear = useCallback(() => void account.feedback().then(setVoices, () => setVoices((now) => now ?? { mine: [], waiting: 0, pool: null, version: null })), [])
+  const hear = useCallback(() => void account.feedback().then(setVoices, () => setVoices((now) => now ?? { mine: [], waiting: 0, pool: null, version: null, site: null })), [])
   useEffect(() => { hear(); const timer = setInterval(() => { if (!document.hidden) hear() }, 300_000); return () => clearInterval(timer) }, [hear])
   const replies = voices?.mine.filter((f) => f.fresh).length ?? 0
   // 從群組或別的網站點「給意見」的連結進來。
@@ -541,7 +542,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
               <MenuItem text="我的小苗" hint="整理資料會得到陽光，可以換造型" onClick={() => setModal('sprout')} />
               {ready && !!current?.tables.length && <MenuItem text="我的訂閱" hint="哪些表或哪一筆改了要通知你、要不要寄信" onClick={() => setModal('watches')} />}
               <MenuItem text="顯示方式" hint="深色、字的大小、每一列多高" onClick={() => setModal('display')} />
-              <MenuItem text="給意見" hint={replies ? `有 ${replies} 則新回覆` : '哪裡不好用，截圖告訴我們'} onClick={() => setModal('feedback')} />
+              <MenuItem text="給意見" hint={replies ? `有 ${replies} 則新回覆` : '哪裡不好用，或想要新功能'} onClick={() => setModal('feedback')} />
               {me.admin && <>
                 <MenuGroup text="系統管理" />
                 <MenuItem text="平台總覽" hint="每個資料庫由誰負責、有沒有問題" onClick={startPlatform} />
@@ -655,6 +656,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
         {modal === 'brand' && <BrandDialog onClose={close} />}
         {modal === 'about' && <AboutDialog database={database!} onChanged={async () => { await reloadDatabases(); setDecided((n) => n + 1) }} onClose={close} />}
         {modal === 'feedback' && voices && <FeedbackDialog {...voices} onSeen={hear} onSent={hear} onClose={close} />}
+        {modal !== 'feedback' && <CollectBar onReview={() => setModal('feedback')} />}
         {modal === 'inbox' && <InboxDialog onChanged={hear} onClose={close} />}
         {modal === 'usage' && <UsageDialog onClose={close} />}
         {modal === 'backup' && <BackupDialog onClose={close} />}
