@@ -551,7 +551,7 @@ export const CHECK_EVERY: Record<number, string> = { 7: '每週', 30: '每個月
 /** 很少改的表，不用請人確認；存成一百年。 */
 export const NEVER = 36_500
 /** 表名旁邊的一句：誰負責、最後一次修改的時間（看不到全部的人沒有）；outside 是還有其他程式直接寫入，那些不算在內。 */
-export interface Care { who: string; mine: boolean; at: string | null; outside: boolean; /** 原本負責的人離開了，先由管理者顧著；nobody 是連管理者的帳號都停用了。 */ left?: 'keeper' | 'nobody' }
+export interface Care { /** 是哪支程式建的、誰開的金鑰。 */ made?: { program: string; by: string }; who: string; mine: boolean; at: string | null; outside: boolean; /** 原本負責的人離開了，先由管理者顧著；nobody 是連管理者的帳號都停用了。 */ left?: 'keeper' | 'nobody' }
 /** 以前常常在改、現在停下來的表格：幾天沒有人改了，之後適合多久確認一次。 */
 export interface Quiet { table: string; days: number; every: number }
 /** 放了一陣子、還沒變成正式的草稿。mine 是由我負責；again 是問過又沒有動，也讓管理者決定。who 是負責的人。 */
@@ -751,6 +751,18 @@ export interface MemberKey { id: string; name: string; tables: string[]; write: 
 /** confirm 是每次寫入前都先請本人確認；沒有寫就維持原本的，新開的則是不用。 */
 export interface KeySettings { name: string; tables: string[]; write: boolean; create: boolean; confirm?: boolean }
 export const KEY_DAYS = [30, 90, 365]
+/** 程式用的金鑰剩這麼多天時提醒。 */
+export const KEY_SOON = 14
+/** 一把程式用的金鑰最多留幾張它建的表。 */
+export const PROGRAM_TABLES = 30
+/** 程式能寫的一張表：靠 match 認出同一筆，能寫的只有 fields；兩個都空的只能查。 */
+export interface ProgramTable { table: string; match: string[]; fields: string[] }
+export interface ProgramSettings { name: string; tables: ProgramTable[]; /** 可以建表、把自己建的變成正式。 */ create: boolean; /** 可以刪除資料。 */ remove: boolean }
+/** stopped 是現在為什麼不能用；gone 是開的人離開了。who 只有管理者看別人的時候才有。 */
+export interface Program extends ProgramSettings { id: string; usedAt: string | null; expiresAt: string; stopped: 'gone' | 'paused' | 'expired' | null; who?: string }
+/** 程式建的表：誰、用哪一把、什麼時候建的。like 是很像的另一張。 */
+export interface MadeTable { table: string; program: string; by: string; at: string; keeper: string; mine: boolean; draft: boolean; noNote: boolean; like?: string }
+export interface ProgramNews { due: { id: string; name: string; why: 'soon' | 'expired' | 'paused' | 'gone'; expiresAt: string }[]; tables: MadeTable[] }
 /** 本人沒有要求每次確認時，一小時內 AI 可以直接寫入幾筆；超過的都要本人在畫面上確認。 */
 export const FREE_ROWS = 20
 /** AI 用個人金鑰送來的一次修改。table 是 null 時，那張表已經刪除或看不到了。 */

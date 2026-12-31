@@ -64,7 +64,7 @@ export function CheckedOn({ table, version, onEdit }: { table: Table; version: n
         : stale ? <span>上次確認是 {when(check.at!)}，可能不是最新的</span> : <span>✓ {when(check.at!)}{check.by === care.who ? '' : ` ${short(check.by)}`} 確認過</span>)}
     </>
   )
-  const more = [care.left === 'keeper' ? `原本負責的人離開了，先由 ${care.who} 負責` : `由 ${care.who} 負責`, care.at && `最後一次修改：${day.format(new Date(care.at))}`, care.outside && '其他程式直接寫入的不算在內', check && check.every !== NEVER && `${CHECK_EVERY[check.every]}確認一次`].filter(Boolean).join('\n')
+  const more = [care.left === 'keeper' ? `原本負責的人離開了，先由 ${care.who} 負責` : `由 ${care.who} 負責`, care.at && `最後一次修改：${day.format(new Date(care.at))}`, care.made && `由 ${short(care.made.by)} 的程式「${care.made.program}」建立`, care.outside && '其他程式直接寫入的不算在內', check && check.every !== NEVER && `${CHECK_EVERY[check.every]}確認一次`].filter(Boolean).join('\n')
   return onEdit
     ? <button type="button" className="checked-on" data-stale={stale} title={`${more}\n按一下可以換人負責、改多久確認一次`} onClick={onEdit}>{text}</button>
     : <span className="checked-on" data-stale={stale} title={more}>{text}</span>

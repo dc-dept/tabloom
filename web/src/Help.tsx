@@ -1,3 +1,4 @@
+import { hosted } from './hosted.ts'
 import type { Chapter } from '../../shared/tour.ts'
 import { Brief, Hint } from './ui.tsx'
 import { useState, type ReactNode } from 'react'
@@ -5,7 +6,7 @@ import { doneText } from './next.ts'
 import { useCards, usePhone } from './phone.ts'
 import { canArrange, canGate, canKeep, type Database, type Table, type ViewKind } from '../../shared/types.ts'
 
-export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTable' | 'import' | 'templates' | 'members' | 'accounts' | 'display' | 'myKeys' | 'users' | 'groups' | 'relations' | 'about' | 'platform' | 'org' | 'access'
+export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTable' | 'import' | 'templates' | 'members' | 'accounts' | 'display' | 'myKeys' | 'programs' | 'users' | 'groups' | 'relations' | 'about' | 'platform' | 'org' | 'access'
 
 interface Guide {
   title: string
@@ -184,6 +185,11 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
     database.owner && {
       title: '檢查誰還能用這些資料', also: '權限 調部門 離職 紀錄', open: { action: 'access', label: '打開權限檢查' },
       steps: ['有人調部門後，你另外開給他的權限會請你確認，14 天內沒有確認就先停用。', '選「留著」或「不再給」，按下面的確認。很久沒用的也會列在這裡。', '按「變動紀錄」，看得到每次權限是誰改的、什麼時候、為什麼。'],
+    },
+    editable && !hosted && {
+      title: '讓我寫的程式把資料寫進來', also: 'API 金鑰 自動 上傳 RD Python 建表', open: { action: 'programs', label: '打開「讓程式寫入」' },
+      steps: ['替這支程式開一把金鑰，選它能寫哪些表、哪幾欄，複製下面的 Python 就能執行。', '程式也能自己建表。先是草稿，試好了再由程式變成正式，不必等人。',
+        '同一筆重送只會更新，不會變兩筆。寫錯時整批不寫入，會列出哪一筆、哪一欄。', '欄位改名後程式不用改。金鑰快到期、停用了，會出現在「要處理的」。'],
     },
     {
       title: editable ? '讓我的 AI 助理查資料、幫忙改' : '讓我的 AI 助理查資料', open: { action: 'myKeys', label: '打開「讓我的 AI 幫忙」' },

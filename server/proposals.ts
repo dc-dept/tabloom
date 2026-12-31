@@ -60,10 +60,14 @@ export class Proposals {
         const names = await fieldKeys(target, cat, table), numbers = new Map([...names].map(([num, name]) => [name, num]))
         const items = held.filter((h) => h.table === table), rows = items.flatMap((h) => h.row ?? [])
         const { rows: old } = await tx.query<Saved>(`${SELECT} where p.database_id = $1 and p.table_name = $2 and p.user_id = $3 and p.state = 'waiting' and p.row_id = any($4)`, [database, table.name, user, rows])
+        const adds = items.some((h) => h.key) ? (await tx.query<Saved>(`${SELECT} where p.database_id = $1 and p.table_name = $2 and p.user_id = $3 and p.state = 'waiting' and p.action = 'add'`, [database, table.name, user])).rows
+          .map((o) => ({ ...o, values: Object.fromEntries(this.#open(o.payload, database).cells.map(([num, name, to]) => [(num !== null && names.get(num)) || name, to])) })) : []
         for (const h of items) {
-          const was = old.find((o) => o.row === h.row && o.action === h.action)
+          // 程式重送同一筆新增時，換掉還在等的那一件。
+          const again = h.key && adds.find((o) => h.key!.every((k) => String(o.values[k] ?? '').trim().toLowerCase() === String(h.values[k] ?? '').trim().toLowerCase()))
+          const was = again || old.find((o) => o.row === h.row && o.action === h.action)
           if (h.action === 'del' && was) { count++; continue }
-          const waiting = was && this.#open(was.payload, database)
+          const waiting = was && !again ? this.#open(was.payload, database) : undefined
           const kept = waiting ? waiting.cells.map(([num, name, ...rest]): Payload['cells'][number] => [num, (num !== null && names.get(num)) || name, ...rest]).filter(([, name]) => !(name in h.values) && !h.same?.includes(name)) : []
           const cells = [...kept, ...Object.entries(h.values).map(([name, v]): Payload['cells'][number] => [numbers.get(name) ?? null, name, v, h.expect[name] ?? null])]
           if (h.action === 'edit' && !cells.length) {

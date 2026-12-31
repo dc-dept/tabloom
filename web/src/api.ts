@@ -9,7 +9,7 @@ import { createContext, useContext } from 'react'
 import type { Impact, NewPlan, PlanNotice } from '../../shared/impact.ts'
 import type { Duties, Guide, Handed, Leaving } from '../../shared/handoff.ts'
 import type { Unseen } from '../../shared/similar.ts'
-import type { Unsent, AnswerShown, Arrived, Attached, Settled, IdleAction, Missing, Care, Quiet, WideConfig, WideEdit, WidePage, WideResult, Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, TableStage, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion, PlaygroundPlan, WatchList, WatchMail, WatchNews, StaleDraft } from '../../shared/types.ts'
+import type { Unsent, AnswerShown, Arrived, Attached, Settled, IdleAction, Missing, Care, Quiet, WideConfig, WideEdit, WidePage, WideResult, Automated, Automation, AutomationCheck, AutomationConfig, HookInfo, Notice, Channel, DeliveryInfo, DeliveryPlan, Awaiting, Decided, GateConfig, GateSetup, AccessRequest, MyRequest, PeopleGroups, OpenForm, SplitBack, Access, AccessKey, Advice, AiNews, Answer, AskPlan, AppAccount, AppConnection, Arrangement, AskedOf, AskProgress, Backlink, CellValue, Change, ChangeResult, ChartConfig, ChartData, ChartPick, Clock, Freshness, CompareResult, Condition, ConnectPreview, ConvertPreview, Database, DatabaseContents, DeletedRow, EditableKind, Filter, FindResult, Formula, FormulaSample, GroupPath, HistoryEntry, TableHistory, ImportReverted, ImportResult, KeyChange, KeyPreview, KeySettings, MadeTable, Program, ProgramNews, ProgramSettings, Look, Mark, MatchResult, Me, MemberKey, Members, Narrowing, NewRule, News, PasteResult, Reminder, Rollup, Proposal, Pin, ShelfItem, Row, RowLimit, RowPage, RuleCheck, SameAs, Shared, Split, SplitPreview, Spread, SpreadPreview, SpreadSuggestion, SplitSuggestion, SslMode, Suspect, TableCheck, TeamsNotice, TeamsPreview, User, View, ViewConfig, ViewKind, LinkCounts, HostProblems, Suggestion, Week, DiagramPlaces, FieldHint, LinkBack, NameMatch, Numbering, PastQuery, PastTable, Report, Table, TableStage, Here, Other, Commenter, CommentTo, Mention, RowComment, SavedQuestion, PlaygroundPlan, WatchList, WatchMail, WatchNews, StaleDraft } from '../../shared/types.ts'
 
 import type { BooksDone, BooksRequest } from '../../shared/moving.ts'
 import type { Brand, Display } from '../../shared/theme.ts'
@@ -263,6 +263,14 @@ export const account = {
   renewMyKey: (id: string, key: string, days: number) => request<{ token: string }>('POST', path('databases', id, 'my-keys', key, 'token'), { days }),
   removeMyKey: (id: string, key: string) => changed(request('DELETE', path('databases', id, 'my-keys', key))),
   undoAiChange: (id: string, change: string) => changed(request<{ skipped: number }>('POST', path('databases', id, 'ai-changes', change, 'undo'))),
+  programs: (id: string) => request<{ programs: Program[]; others: Program[]; made: MadeTable[]; canCreate: boolean }>('GET', path('databases', id, 'programs')),
+  addProgram: (id: string, to: ProgramSettings, days: number) => changed(request<{ token: string }>('POST', path('databases', id, 'programs'), { ...to, days })),
+  changeProgram: (id: string, key: string, { name, tables, create, remove }: ProgramSettings) => changed(request('PUT', path('databases', id, 'programs', key), { name, tables, create, remove })),
+  renewProgram: (id: string, key: string, days: number) => changed(request<{ token: string }>('POST', path('databases', id, 'programs', key, 'token'), { days })),
+  resumeProgram: (id: string, key: string, days: number) => changed(request('POST', path('databases', id, 'programs', key, 'resume'), { days })),
+  pauseProgram: (id: string, key: string) => changed(request('POST', path('databases', id, 'programs', key, 'pause'))),
+  takeProgram: (id: string, key: string) => changed(request('POST', path('databases', id, 'programs', key, 'take'))),
+  removeProgram: (id: string, key: string) => changed(request('DELETE', path('databases', id, 'programs', key))),
   memberKeys: (id: string) => request<MemberKey[]>('GET', path('databases', id, 'member-keys')),
   removeMemberKey: (id: string, key: string) => request('DELETE', path('databases', id, 'member-keys', key)),
   removeMember: (id: string, user: string) =>
@@ -429,6 +437,8 @@ export const databaseApi = (db: string) => {
     saveCheck: (table: string, check: TableCheck) => request<object>('PUT', at('tables', table, 'check'), check),
     confirmCheck: (table: string) => request<object>('POST', at('tables', table, 'check')),
     care: (table: string) => request<Care>('GET', at('tables', table, 'care')),
+    programNews: () => request<ProgramNews>('GET', at('programs', 'news')),
+    apart: (table: string) => changed(request('POST', at('tables', table, 'apart'))),
     quiet: () => request<Quiet[]>('GET', at('quiet')),
     guide: (table: string) => request<Guide>('POST', at('tables', table, 'guide'), clock()),
     handed: () => request<Handed[]>('GET', at('handed')),

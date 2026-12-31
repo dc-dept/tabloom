@@ -127,7 +127,7 @@ const inOrder = (options: string[]) => (options.every((o) => /^[A-Z]級?$/.test(
 
 export const isText = (f: Field) => ['text', 'longtext', 'select', 'person'].includes(f.kind)
 /** 把檔案裡的文字轉成欄位的型別。 */
-const cast = (f: Field, sql: string) => (f.kind === 'multi' ? `string_to_array(${sql}, E'\\n')` : `${sql}::${f.pgType}`)
+export const cast = (f: Field, sql: string) => (f.kind === 'multi' ? `string_to_array(${sql}, E'\\n')` : `${sql}::${f.pgType}`)
 /** 只差大小寫或前後空白，算是同一筆。 */
 export const sameKey = (f: Field, column: string, cell: string) =>
   (isText(f) ? `lower(btrim(${column}::text)) = lower(btrim(${cell}))` : `${column} = ${cast(f, cell)}`)
