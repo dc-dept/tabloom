@@ -101,6 +101,12 @@ export class Prefs {
       on conflict (database_id, user_id, key) do update set at = now() where p.at < now() - interval '1 hour'`, [owner.database, owner.user, rows.map((r) => ASKED + r.oid)])
   }
 
+  /** 他的 AI 最近查過哪些表，新的在前面；at 最多差一小時。 */
+  async lately(user: string): Promise<{ database: string; oid: string; at: string }[]> {
+    const { rows } = await this.#db.query<{ database: string; oid: string; at: string }>(`select database_id::text as database, substr(key, ${ASKED.length + 1}) as oid, to_json(at) #>> '{}' as at from tabloom.prefs where user_id = $1 and starts_with(key, $2) order by at desc limit 10`, [user, ASKED])
+    return rows
+  }
+
   /** 每張表上次停在哪個畫面。 */
   async views(target: Db, cat: Catalog, owner: Owner): Promise<Record<string, LastViews>> {
     const { rows } = await this.#db.query<{ key: string; value: Omit<LastViews, 'at'>; at: string }>(`select key, value, to_char(at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as at from tabloom.prefs where database_id = $1 and user_id = $2 and starts_with(key, $3)`, [owner.database, owner.user, VIEW])

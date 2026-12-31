@@ -55,19 +55,23 @@ export function Together({ db, tables, onMap }: { db: string; tables: Table[]; o
   )
 }
 
-/** 寫成字的關係，和圖上是同一份。圖已經說清楚的不再重複，只在點了一張表時寫出來；整份留給讀螢幕的軟體（unseen）。 */
-function Bonds({ bonds, unseen }: { bonds: Bond[]; unseen?: boolean }) {
+/** 點了一張表時，從它來看怎麼連：它有很多誰、它只有一個誰；靠哪一欄連起來的寫在旁邊。 */
+function Around({ bonds, me }: { bonds: Bond[]; me: string }) {
+  const rows = bonds.flatMap((b) => {
+    if (isSelf(b)) return b.one === me ? [{ how: '自己裡面', name: b.both ? '好幾筆' : '另一筆', bond: b }] : []
+    if (b.one === me) return b.kids.map((k) => ({ how: b.both ? MUTUAL : HAS, name: k.name, bond: { ...b, kids: [k] } }))
+    return b.kids.filter((k) => k.name === me).map((k) => ({ how: b.both ? MUTUAL : '只有一個', name: b.one, bond: { ...b, kids: [k] } }))
+  })
+  // 同一種說法的排在一起，只寫一次。
   return (
-    <ul className={unseen ? 'unseen' : 'bonds'} aria-label="怎麼連">
-      {bonds.map((b) => (
-        <li key={`${b.one}\n${b.both}\n${isSelf(b)}`}>
-          <strong>{b.one}</strong> <span className="hint">{b.both ? MUTUAL : HAS}</span> <span>{isSelf(b) ? '同一張表的其他筆' : b.kids.map((k) => k.name).join('、')}</span>{' '}
-          <span className="hint">{columnsOf(b)}</span>
-        </li>
+    <ul className="bonds">
+      {rows.toSorted((a, b) => ORDER.indexOf(a.how) - ORDER.indexOf(b.how)).map((r, i, all) => (
+        <li key={`${r.how}\n${r.name}`}><span className="hint">{all[i - 1]?.how === r.how ? '' : r.how}</span> <strong>{r.name}</strong> <span className="hint">{columnsOf(r.bond).map((c) => <span key={c}>{c}</span>)}</span></li>
       ))}
     </ul>
   )
 }
+const ORDER = ['只有一個', HAS, MUTUAL, '自己裡面']
 
 /** 一張圖看每張表怎麼連在一起，也在這裡連起兩張表或拆開重複的內容。 */
 export function Relations({ db, tables, start, near, canCreate, reload, onOpen, onClose }: {
@@ -136,11 +140,12 @@ export function Relations({ db, tables, start, near, canCreate, reload, onOpen, 
           <ul className="alone">{alone.map((n) => <li key={n}><button onClick={() => onOpen(n)}>{n}</button></li>)}</ul>
         </section>
       )}
-      {!picked && <Bonds bonds={written} unseen />}
+      {/* 圖已經說清楚的不再寫一次，這份只給讀螢幕的軟體。 */}
+      {!picked && <ul className="unseen" aria-label="怎麼連">{written.map((b) => <li key={`${b.one}\n${b.both}\n${isSelf(b)}`}>{say(b)}（{columnsOf(b).join('，')}）</li>)}</ul>}
       {picked && (
         <section className="picked" aria-label={`「${picked}」怎麼連`}>
           <header><h2>「{picked}」怎麼連</h2><button onClick={() => onOpen(picked)}>打開「{picked}」</button><button className="link" onClick={() => setPicked(null)}>看全部</button></header>
-          <Bonds bonds={bonds.flatMap((b) => (b.one === picked ? [b] : b.kids.some((k) => k.name === picked) ? [{ ...b, kids: b.kids.filter((k) => k.name === picked) }] : []))} />
+          <Around bonds={bonds} me={picked} />
         </section>
       )}
       {connecting && <ConnectDialog tables={tables} onClose={() => setConnecting(false)} onDone={async (text) => { await reload(); setDone(text) }} />}

@@ -3,7 +3,7 @@ import { canMask } from '../../shared/mask.ts'
 import { formulaDepends, type ColumnLimit, type Member, type Row, type Table } from '../../shared/types.ts'
 import { account, databaseApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
-import { closable, savedLimit } from './LimitDialog.tsx'
+import { closable, LimitDialog, savedLimit } from './LimitDialog.tsx'
 import { Eye, SeenAs } from './SeenAs.tsx'
 import { asMember } from './Sharing.tsx'
 import { Dialog, Hint } from './ui.tsx'
@@ -39,6 +39,8 @@ function WhoSeesDialog({ db, table, start, onInvite, onClose }: { db: string; ta
   const [picked, setPicked] = useState<Record<string, As>>({})
   const [last, setLast] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
+  /** 只給某一位看其中幾筆。 */
+  const [some, setSome] = useState<Member | null>(null)
   const load = () => account.members(db).then((m) => setMembers([...m.groups.map(asMember), ...m.members.filter((x) => !x.owner)]), (e: Error) => setError(e.message))
   useEffect(() => {
     void load()
@@ -70,6 +72,7 @@ function WhoSeesDialog({ db, table, start, onInvite, onClose }: { db: string; ta
   const seen = free.find((m) => m.userId === last) ?? free.find((m) => now(m) !== 'show') ?? free[0]
   const follows = fields.filter((f) => f.formula && formulaDepends(table.fields, f.formula).has(name)).map((f) => `「${f.name}」`)
   const shut = free.filter((m) => now(m) === 'hide')
+  if (some) return <LimitDialog only database={db} member={{ ...some, limits: some.limits.filter((l) => l.table === table.name) }} tables={[table]} onDone={async () => { await load(); setSaved(true) }} onClose={() => setSome(null)} />
   return (
     <Dialog wide title={whole ? `誰看得到「${table.name}」` : field ? `誰看得到「${name}」` : `「${table.name}」有什麼不給某些人看？`} onClose={onClose}>
       {!field && !whole ? (
@@ -88,6 +91,7 @@ function WhoSeesDialog({ db, table, start, onInvite, onClose }: { db: string; ta
                 {fixed(m) ? <span className="hint">{fixed(m)}</span> : (
                   <span className="see-ways" role="group" aria-label={`${m.email} 看不看得到「${whole ? table.name : name}」`}>
                     {ways.map((w) => <button type="button" key={w} data-as={w} aria-pressed={now(m) === w} onClick={() => pick([m], w)}><Eye as={w} />{SAYS[w]}</button>)}
+                    {whole && now(m) === 'show' && <button type="button" className="link" aria-label={`${m.email} 只看其中幾筆`} onClick={() => setSome(m)}>{limitOf(m).filters.length ? '只看其中幾筆（更改）' : '只看其中幾筆…'}</button>}
                   </span>
                 )}
               </li>
