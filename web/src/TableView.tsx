@@ -1688,7 +1688,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
             {PERIODS.includes(search.trim()) && table.fields.filter((f) => OPS[f.kind].includes('during')).map((f) => (
               <button key={f.name} onClick={() => { setSearch(''); change({ ...config, filters: [...config.filters, { field: f.name, op: 'during', value: search.trim() }] }) }}>只看「{f.name}」是{search.trim()}的</button>
             ))}
-            {checkable && search.trim().split(/[\s,，、;；]+/).length > 2 && <button className="primary" onClick={() => { setSearch(''); onPasteData(search.trim().split(/[\s,，、;；]+/).join('\n'), true) }}>核對這 {search.trim().split(/[\s,，、;；]+/).length} 個，看誰在、誰不在</button>}
+            {checkable && search.trim().split(/[\s,，、;；]+/).length > 2 && <button className="primary" onClick={() => { setSearch(''); onPasteData(search.trim().split(/[\s,，、;；]+/).join('\n'), 'check') }}>核對這 {search.trim().split(/[\s,，、;；]+/).length} 個，看誰在、誰不在</button>}
             {search.trim() && onFind && <button onClick={() => onFind(search.trim())}>到所有表格找「{search.trim()}」，寫法很像的也會列出來</button>}
             {search && <button onClick={() => { setSearch(''); setOffset(0) }}>清除搜尋</button>}
             {config.filters.length > 0 && <button onClick={() => { change({ ...config, filters: [] }); setTool(null) }}>不篩選，看全部</button>}
