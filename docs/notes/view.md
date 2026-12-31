@@ -1,0 +1,49 @@
+# 各種畫面
+
+改這個功能前先看。寫的是從程式看不出來的事：為什麼這樣做、哪裡容易弄錯。
+
+- 看板分成幾排（`LaneBoard.tsx`）：`Board` 依設定決定畫原本的 `Kanban` 或分排的 `Lanes`，設定存在檢視的 `timeline.lane`，和時間軸的「每一列」同一個，所以改名、刪欄位與看不到的欄位都已經處理好。分排時整個看板讀一次、在瀏覽器裡分格；每一排的名單另外不套篩選讀一次，沒有事的人才拖得進去。
+- 一次填好幾筆的畫面要塞得進手機：正在勾選時 `TableView.tsx` 的 `choosing` 讓 `.table-head[data-choosing]` 後面的告示、範例與建議先不顯示，新增加在表格上方的東西也要列進 `style.css` 那一條；`SeriesDialog.tsx` 與 `PasteView.tsx` 的預覽在手機上一筆排成一塊，欄名來自格子的 `data-name`，不靠表頭。`ux/bulk-fit.test.ts` 量清單的高度與每一欄是不是真的在畫面裡。
+- 甘特圖上打名稱：沒有名稱欄的表，`Timeline.tsx` 的 `titling` 在小卡片上先給一格，存的時候才加上「名稱」欄。
+- 表單（`FormView.tsx`）給成員填；管理者可以開放給每個登入的人（檢視設定的 `anyone`，`server/view/forms.ts`）。沒受邀的人只拿得到名稱、說明與問題（`OpenForm`），由管理者的連線代為新增，紀錄上寫填的人；`anyone` 存的是管理者同意過的題目、類型與選項，後來由別人加的要再同意才給出去。連結、人員，以及有不能重複、外鍵這類規定的欄位（算出來的欄位要連它依據的一起看）會交出或猜得出內容，所以不能問；使用者自己在資料庫寫的觸發程序看不出來，擋不了。改這裡時先看 `test/forms.test.ts`。開放給沒有帳號的人之前，先問使用者。
+- 會變化的表單（`shared/view/formRules.ts`，設定畫面是 `FormRules.tsx`）：表單設定的 `when` 是符合時才問，`must` 是符合時才必填，畫面與伺服器都用 `questionsNow` 判斷，要接簽核這類新的填寫入口時也用它。伺服器由 `forms.ts` 的 `checkAnswers` 檢查並回傳真正要存的內容：藏起來的題目送了也不存；成員從表單送出時帶著 `form`，走同一個檢查。被藏起來的當作沒有答案，接在它後面的也藏起來；決定別題的一定排在前面；資料庫規定要填的一直都問。條件也會寫出欄位與選項的名稱，所以給沒受邀的人以前由 `rulesFor` 只留下同意過的，給看不到那一欄的同事以前由 `seenOnly` 拿掉。欄位與選項改名、刪除、拆表時跟著換（`renameRules`、`renameAnswers`）。
+- 排版（欄寬、順序、合計）調整後直接存；「全部資料」的排版存在 `tabloom.views` 的 `base`。
+- 查詢的情境：能不能更動共用的檢視、提醒與排版由 `canArrange` 決定，只能看的人只剩搜尋、篩選等；手機最下面一排有首頁、最近的兩張表與「所有表格」。
+- 核對名單和匯入比對是同一個入口（`TableView.tsx` 的「匯入、核對名單」，`PasteView` 的 `here`）：讀得乾淨、一千筆以內的檔案由 `asPasted` 當成貼上的內容，直接在同一頁比；有好幾張工作表、圖片、要整理或拆開的走 `ImportDialog`（`into` 加 `start`）。兩邊看差異都用 `Differences.tsx`，說法一樣；「只核對」不寫入。只能新增、不能修改的人仍是原本的匯入。
+- 下載的 Excel 有第二頁「來源」（`web/src/view/origin.ts`、`writeXlsx` 的 `source`）：`files.ts` 的函式都要給 `origin`，新增下載的入口時才不會漏掉。`openBook` 認得這一頁，改完再匯入時不算；很大的檔案存成 CSV，沒有這一頁。
+- 提示列上的按鈕晚一點才按，那時欄位可能剛加好；要用 `gainNow.current`，不要用當下的 `gain`，否則新欄位會被當成不存在。
+- 表格裡改完不馬上重排：打字、貼上、清除、往下填與復原都留在原位只換內容（`TableView.tsx` 的 `settle`、`recount`），多了、少了或換了分組才重新讀取；`Grid.tsx` 選到的格子跟著那一筆的代號走，那一筆不在畫面上了就放開。
+- 時間軸沒有結束日時（`Timeline.tsx` 的 `addEnd`）：按一下就加上「結束日」欄位並選好；從空白拖出好幾天、或直接拉長一天的橫條時，先在卡片上問（`BarCard` 的 `more`），按了才改結構。
+- 圖上哪些能改（`Editable.tsx`）：每種畫面自己傳進 `drag`（拖著改）與 `open`（點開改），不能改的自動歸到「只能看」；新增一種畫面或拖曳方式時要一起更新。手機上的說明自動寫成「按住，再拖…」，所以能拖的都要接 `hold.ts`；圖表由 `Chart.tsx` 的 `usePull` 處理滑鼠（`start`）與手指（`hold`）。建議的欄位由 `fits.ts` 的 `extrasOf` 只看欄位名稱決定，上方的一排與 `NewViewDialog` 共用；`slot` 是加好後記在畫面的哪個設定。不能改欄位的人只看得到「用現有的」。
+- 新增畫面的選單（`ViewMenu.tsx`、`fits.ts`）：`fitOf` 算出每種畫面用到與還差的欄位，`picksOf` 列出「還沒還的」「該還了」；只看欄位，不讀資料。新增一種檢視時在 `fitOf` 補上它需要什麼。怎樣算還沒做完由 `openOnly` 決定，提醒的視窗也用它：打勾、狀態，或做完那天才填的日期（空白就是還沒）；提醒看的那個日期不能又當成做完的日子。`NewViewDialog` 先選好的日期和選單標的一樣，都來自 `startOf`、`endOf`。
+- 先看到的畫面：檢視設定的 `first`，一張表只有一個。每個人看過一次就記在他的帳號（`place.ts` 的 `useLastViews`），之後停在自己上次看的地方。
+- 寬螢幕：表格把右邊多的寬度分給各欄（`Grid.tsx` 的 `shareOut`，最多兩倍、長的說明三倍；手動調過的不動，拖曳時其他欄不變），圖表、對照表、看板用滿寬度；一行一行讀的畫面（首頁、要處理的、找所有表格、問問看）放中間，寬度是 `style.css` 的 `--page`，首頁在 1500 以上分成左右兩欄。`ux/looks.test.ts` 另外用 2560 寬走一遍，內容偏左就失敗（`lopsided`）。
+- 表格最左邊那一欄（`Grid.tsx` 的 `LEAD`，和 `style.css` 的 `scroll-padding` 要一樣）：平常是編號，滑過或選到那一列才換成「打開」；編號疊在按鈕上，所以要 `pointer-events: none`。
+- 「這張表還能幫你」（`TableView.tsx` 的 `offers`）：電腦放在最下面那一列的右邊，手機放在卡片後面，都不擠開資料。黑色訊息因此往上移，右邊開著一筆資料時留在表格那一邊，才不會蓋住按鈕。
+- 圖表的設定收在「調整」（`Chart.tsx` 的 `data-folded`），改過、不是預設的留在外面（`data-set`）。手機的看板一次只看一欄，上面那排標出現在是哪一欄。
+- 欄寬（`Grid.tsx` 的 `tightOf`）：只差一點就放得下時才收窄，手動調過的不動；「＋ 新增欄位」固定在右邊，放不下時縮成「＋」，才不會蓋住最後一欄。
+- 工具列（`Toolbar.tsx`）：電腦上沒在用的隱藏欄位、上色、提醒、下載、列印收進一顆按鈕，按鈕上寫裡面真的有的；正在用的隱藏欄位與上色、復原留在外面。教學用 `[data-guide~=…]` 找按鈕。選單分組用 `MenuGroup`，選檔案用 `FilePick`（`ui.tsx`）。
+- 手機上名稱夠短的表格，標題放進最上面那一排（`TableView.tsx` 的 `nameWidth`、`data-short`）；名稱長的仍然自己一排。完成訊息的位置跟著避開分頁。
+- 跨表畫面（檢視的 kind 是 `across`，設定在 `config.across`；`shared/view/across.ts`、`server/view/across.ts`，畫面是 `Across.tsx`、`AcrossFields.tsx`）：只存怎麼走、挑哪幾欄，內容每次用讀的人自己的連線現讀，所以中間哪一筆看不到，後面就接不上。一列只沿著一條路展開，其他會變成好幾筆的只能統計。合計與統計一律先 `distinct` 出是哪幾筆再算，不要改成直接在接好的列上加總，否則同一筆會重複算。讀檢視時 `seenAcross` 拿掉這個人看不到的部分，存的時候 `keepUnseenAcross` 把他看不到的放回去；伺服器遇到走不通的設定一律回同一句話，不說是哪一欄。條件、排序與分組的 `field` 是欄位的代號，不是名稱。`test/across.test.ts` 用隨機的設定和逐筆走過的答案比對。每張表十萬筆時，走到第七層並加總約 1 秒。
+- 寬表與排班格（檢視的 kind 是 `wide`，設定在 `config.wide`；`shared/view/wide.ts`、`server/view/wide.ts`、`Wide.tsx`、`Roster.tsx`、`WideSetup.tsx`）：和照寬表填寫不同，資料庫的結構完全不變，只是把長表排成另一個樣子，所以一張表可以有好幾種。打字的樣子把排出來的內容當成一張假的表交給 `Grid`，選取、貼上、往下填都共用。寫回去只走 `changeWide`：有一筆就改、沒有就新增、清空後只剩分類的欄位就刪掉；同一格有好幾筆的一律不動，點開來分別改；送出時帶著當時看到的內容，被別人改過的留著。排班格是同一份設定加上 `blocks`，拖曳是改那一筆自己的欄位（有結束日的整段一起移），走一般的修改與復原。連續打字的寫入排隊送出（`TableView.tsx` 的 `queue`），復原要等它寫完。`tidyWide`（`shared/view/report.ts`）固定設定的順序，新增設定時也要加在那裡，否則會被拿掉。測試在 `test/relayout.test.ts` 與 `ux/wide.test.ts`。
+- 一格多值（`shared/row/sets.ts`、`shared/import/pieces.ts`、`SetDialog.tsx`、`CellPanel.tsx`）：哪幾欄是一組存在「全部資料」的 `config.sets`（和 `looks`、`marks` 同一處，`PUT /tables/:table/sets`），寬表的 `wide.sets` 只記用哪幾組，`wide.cells` 仍然列出每一欄，所以拿掉一組就回到並排。值永遠一欄一欄存。`Grid` 裡每一段仍是自己的一格（`WideGrid.part`），只是中間不畫線、欄名合併，所以選取、Tab、貼上、復原都沿用原本的；手機改用 `CellPanel` 一次填。`unitsOf` 決定格子裡有哪幾格；`piecesOf` 只給看得到的那幾段，連前後的字一起拿掉。讀表格時由 `seenOnly` 拿掉、存的時候由 `saveSets` 放回看不到的那幾段；有一段看不到時名稱也不給，他拿掉那一組也只影響自己的寬表。拆字只有 `readPieces` 一份，貼上與匯入共用，剛好一種拆法才算。標準就是上色（`Mark`），多了 `says`；文字、選項可以和另一欄比是不是一樣（`comparable`），畫面的 `matches` 與伺服器的 `thanSql` 要一起改。`readWide` 會多讀條件用到的欄位。測試在 `test/sets.test.ts`、`test/pieces.test.ts`、`test/relayout.test.ts` 與 `ux/sets.test.ts`。
+- 訊息旁邊接著可以做的事（`TableView.tsx` 的 `Next`）：連結或按一下就完成的動作，例如改成用挑的之後在對方那張表加上統計（`countIn`）。
+- 互相關聯的表一起改（`shared/view/family.ts`、`server/view/family.ts`、`web/src/view/Together.tsx`，網址是 `?together=表名&row=編號`）：挑最上面那張表的一筆，連到它的每張表都在同一頁，隔好幾層的也列。`familyOf` 決定有哪些表，畫面和伺服器共用，每張表只算一次。內容用讀的人自己的連線查，中間哪一筆看不到，它下面的就不列也不算。改一格用 `EditCell` 馬上存；復原照這一頁改的順序，跨表也可以，同時記進各張表的復原。版面看內容區多寬，不看螢幕。入口是左側清單括號下面的「一起改這 N 張表」與每張表的「⋯」：張數用 `familyOf` 算（攤開填的明細不算），從哪張表開始用 `topsOf`；同一組分散在好幾個分組時只放一次。打開一筆時（`RecordPanel.tsx`）也有同樣的入口：手機的試用者會先點表格，沒看到清單下面那一列。
+- 手機（`Cards.tsx`、`phone.ts`）：畫面窄時一筆一張卡片，點開用 `RecordPanel` 修改；「改看表格」記在那支手機上。`Grid.tsx` 新增的功能，要想一下卡片需不需要。往右捲時留在左邊的由 `Grid.tsx` 的 `pinned` 決定：一般表格是看得出是哪一筆的那一欄（最寬 160），寬表是放得下的前幾欄；編號和「打開」讓出位置。右邊還有欄時的淡影是 `more.ts` 的 `useMoreRight`，新的橫向捲動畫面也用它。測試在 `ux/swipe.test.ts`。
+- 列印（`PrintSheet.tsx`）：先問要不要分開、換頁、簽名，再另外畫一張只有表格的紙，列印時用 `@media print` 藏起其他部分，最多 2,000 筆。
+- 固定的欄位（`Grid.tsx` 的 `frozenTo`）：第二欄是代表名稱時，連同第一欄一起留住。
+- 欄位名稱的選單（`Grid.tsx` 的 `headMenu`）：排序、篩選、分組、隱藏、改類型、防重複都從這裡走得到。篩選等設定展開在工具列下面（`Popover` 的 `stay`），不蓋住資料。
+- 還能幫你（`gains.ts` 的 `gainsOf`）：依欄位列出還沒用過的好處，顯示在表格上方、欄位的選單，以及剛新增欄位時的訊息；`KIND_GIVES` 是新增欄位時的說明。新增檢視或功能時在這裡加一項。關掉後記在那個瀏覽器。
+- 和別筆一樣（`TableView.tsx` 的 `warnTwin`）：只看名稱像代號的欄位（`CODE_NAME`），而且改之前完全沒有重複才說，不擋下存檔。要擋下用唯一規則。
+- 表與欄位的說明：表名是 `TableView.tsx` 的 `TableName`，寫過說明才變成按鈕；打開一筆在 `RecordPanel.tsx` 的欄位名稱旁。手機沒有滑鼠，說明不能只放在 `title`。能寫的只有管理者與負責人。
+- 填過的表單（`FormView.tsx` 的 `FilledForms`）：只在瀏覽器記名稱與連結，依 email 分開，不記填了什麼。
+- 圖表（`Chart.tsx`，伺服器是 `rows.ts` 的 `chart()`）：自己畫 SVG，沒有圖表套件。伺服器只回傳每一格的筆數與數字；點圖上的一塊時用 `picks` 查那些資料，條件由伺服器組成，所以時區與空白都和畫圖時一致。日期的每一格用使用者的時區切。並排比（`also`）在瀏覽器分開問每個數字再併起來；預設另外問一次「都有填的」來比，`whole` 才全部算。`NewViewDialog.tsx` 直接用 `Chart` 的 `onSmall` 畫預覽。
+- 報告（`Overview.tsx`，種類是 `overview`）：內容存在檢視設定的 `tiles`，每一塊只記表格、檢視的編號與要算什麼，打開時才讀資料，所以每個人看到的都受自己的權限限制。存檔時由 `server/table/meta.ts` 的 `keepUnseen` 留住這個人看不到的那幾塊。表格或欄位改名、刪除時由 `meta.ts` 的 `#eachTile` 一起改。列印要等每一塊都讀完（`data-printing`、`data-print`）。
+- 報告的每一格（`Tile`）可以有自己的 `during`；整份換時間時以整份的為準。`numbers` 決定圖旁邊要不要列數字。數字卡看一個月或一季時，有去年的資料就自動多比一行。
+- 時間範圍（條件 `during`，`shared/types.ts` 的 `PERIODS` 與 `periodRange`）：「這個月」「上個星期」這類條件，今天是哪一天由瀏覽器告訴伺服器。報告的數字用 `during` 只算一段時間，再用前一段的日期查一次來比較。問問看內建的規則還沒用到它。
+- 印出畫面（`printing.ts`）：先換成紙的寬度、等圖片與清單讀完再列印。報告先開 `ReportPrint.tsx`：把畫面複製到一個框裡，套上列印用的樣式，自己算從哪裡換頁；印成一頁時用 `zoom`，瀏覽器印的每一列會高一點，所以留 6% 的空間。`layouts.ts` 有寫 `paper` 的檢視才有列印按鈕。
+- 在圖與報告上改資料：各畫面用 `layout.ts` 的 `onEdit`（一次改好幾筆、一次復原）。報告與圖表要先按「改資料」才能改；一塊對到一筆時直接改，好幾筆加總的由 `EditRows.tsx` 列出來改。`PlanDialog.tsx` 從空白的圖建立計畫表。
+- 甘特圖的先後、大項、里程碑、原定日期都是這張表自己的欄位（`TimelineConfig` 的 `wait`、`part`、`mark`、`planStart`、`planEnd`），由 `PlanMarks.tsx` 打開時才加上。大項的起訖照小項算，不寫回資料庫；延後時由 `pushed()` 推算後面要跟著動哪些。`WaitsDialog.tsx` 一次設好每件要等誰，會繞回自己的先擋下來。
+- 甘特圖先後的線（`WaitLines.tsx`，測試在 `ux/wait-lines.test.ts`）：點沒點到線是用座標算的（`linesAt`），不看點到哪個元素，疊在一起、很短、被名稱蓋住的才點得到；橫條與把手優先。手機瀏覽器會把 `click` 的位置挪到最近的按鈕，所以用按下去的位置。畫線、改接、對調、刪掉都經過 `saveLine`：先用 `outdated()` 重讀，被篩選掉的前置工作要留著，一次復原。拉線一律用 `pullLine`，到邊緣會自己捲，放在那一列就算。鍵盤用 Tab 走到線只停一次，再用方向鍵換。
+- 時間軸（`Timeline.tsx`）與圖庫（`Gallery.tsx`）：和看板、日曆一樣登記在 `layouts.ts`。拖曳的共用程式在 `track.ts`，手機上按住再拖的在 `hold.ts`（自動測試與盲測用 `ux/person.ts` 的 `fingerDrag` 模擬手指）。圖例和「挑幾件延後或提前」同一排，放在圖下面（`Editable` 的 `beside`），原定比較與要留意的收在 `.time-notes` 一排，按了才列出來，長條才不會被擠到畫面外（`ux/fits.test.ts` 量第一眼看得到幾條）。甘特圖改日期前先用 `outdated()` 重讀一次，會牽動的有變就不存、說明是誰改了哪一件；新增改日期的方式時也要經過它。手機往下捲時由 `tuck.ts` 收起搜尋與篩選。圖表並排比時，`Slot.even` 標出整格都來自填齊的資料，只有這種格子能拿來比。日曆與時間軸改日期後，由 `Calendar.tsx` 的 `alsoBusy()` 查同一個人那幾天的其他事。報告「整份改看別段時間」只存在自己的畫面，不寫進設定；圖表用 `within` 收這個條件，才不受「符合任一項」影響。手機上報告的清單靠 `td` 的 `data-label` 排成一筆一段，改資料的面板固定在畫面下半。圖庫的圖片由瀏覽器直接向網址讀取，伺服器不經手。 圖庫同一頁有些有照片、有些沒有時，沒有的留同樣高的位置（`mixed`、`data-vacant`），每一排才會齊；全都沒有就不留。
+- 顯示方式與依條件上色（`shared/row/look.ts`、`LookDialog.tsx`、`MarksDialog.tsx`）：存在「全部資料」那一列設定（`base`）的 `looks` 與 `marks`，每個檢視都相同；一個顏色可以有好幾個條件（`and`，用 `markFilters` 一起取出來），少了任何一個就整個拿掉，不然會標到不該標的；欄位改名、刪除、選項改名時在 `meta.ts` 一起改。上色在瀏覽器裡判斷（`matches`），結果要和伺服器的 `filterSql` 一樣，`test/look.test.ts` 會逐一比對，新增條件時兩邊都要加。

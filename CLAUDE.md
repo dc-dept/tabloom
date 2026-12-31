@@ -22,7 +22,9 @@
 - 做畫面前先看 [docs/design.md](docs/design.md)。
 - 會改變方向的事先問使用者，清單在 [docs/loop.md](docs/loop.md#什麼時候停)。
 
-每次合併都要更新 `docs/handoff.md` 與 [docs/roadmap.md](docs/roadmap.md) 的狀態，做到一半的也要常常推送，因為工作可能隨時換人接手。
+每次合併都要更新 `docs/handoff.md` 的進度；做到一半的也要常常推送，因為工作可能隨時換人接手。使用者看得到的功能有變，才改 [docs/roadmap.md](docs/roadmap.md)。
+
+接手的人需要知道、但從程式看不出來的事，寫在 `docs/notes/<功能>.md`（[資料夾對照](#程式放在哪裡)），不寫進 `docs/handoff.md`。改哪個功能，就先看那一頁。試用與評分的成績寫在 `docs/scores.md`。
 
 ## 程式放在哪裡
 

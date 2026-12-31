@@ -2528,8 +2528,15 @@ body:has(.tour) .dialog { margin: 24px auto auto 24px; max-width: calc(100vw - v
 .sprout-card { position: absolute; top: -28px; right: 0; display: grid; justify-items: center; gap: 4px; width: 100px; padding: 0; background: none; font-size: 13px; color: var(--muted); }
 .sprout-card:hover:not(:disabled) { background: none; color: var(--text); } .sprout-card .sprout-art { width: 80px; } .sprout-card b { color: var(--accent); }
 @media (prefers-reduced-motion: no-preference) {
-  .sprout-top { transform-origin: 100px 130px; } .sprout-card:hover .sprout-top, .sprout-now .sprout-top { animation: sprout-sway 3.5s ease-in-out infinite; }
-  @keyframes sprout-sway { 0%, 100% { transform: rotate(-2deg); } 50% { transform: rotate(2deg); } }
+  .sprout-top { transform-origin: 100px 178px; } .sprout-card:hover .sprout-top, .sprout-now .sprout-top { animation: sprout-sway 3.5s ease-in-out infinite; }
+  .sprout-eyes { transform-box: fill-box; transform-origin: center; } .sprout-card:hover .sprout-eyes, .sprout-now .sprout-eyes { animation: sprout-blink 4.2s linear infinite; }
+  .sprout-wag { transform-box: fill-box; transform-origin: 0 100%; } .sprout-card:hover .sprout-wag, .sprout-now .sprout-wag { animation: sprout-wave 1.4s ease-in-out infinite; }
+  .sprout-art[data-mood=happy] .sprout-top { animation: sprout-hop .45s ease-out; } .sprout-art[data-mood=cheer] .sprout-top { animation: sprout-hop .45s ease-out 3; }
+  @keyframes sprout-hop { 40% { transform: translateY(-12px) scale(.98, 1.03); } 85% { transform: scale(1.03, .96); } }
+  .sprout-wave { transform-box: fill-box; transform-origin: 0 100%; } .sprout-card:hover .sprout-wave, .sprout-now .sprout-wave { animation: sprout-wave 1.75s ease-in-out infinite; }
+  @keyframes sprout-blink { 0%, 95%, 100% { transform: scaleY(1); } 97.5% { transform: scaleY(.1); } }
+  @keyframes sprout-wave { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(8deg); } }
+  @keyframes sprout-sway { 0%, 100% { transform: rotate(-1deg); } 50% { transform: rotate(1deg); } }
 }
 .sprout { display: grid; grid-template-columns: 220px 1fr; gap: 28px; align-items: start; }
 .sprout-now { display: grid; gap: 8px; } .sprout-sun { display: flex; align-items: baseline; gap: 10px; font-size: 18px; } .sprout-sun span { font-size: 14px; color: var(--accent); }
@@ -2540,7 +2547,13 @@ body:has(.tour) .dialog { margin: 24px auto auto 24px; max-width: calc(100vw - v
 .sprout-slots { display: flex; flex-wrap: wrap; gap: 4px 18px; } .sprout-slots button { color: var(--muted); } .sprout-slots button[aria-pressed=true] { color: var(--accent); font-weight: 600; box-shadow: 0 2px 0 var(--accent); }
 .sprout-skins { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }
 .sprout-skins button { display: grid; justify-items: center; gap: 1px; width: 100%; padding: 8px 6px; border: 2px solid transparent; background: var(--panel); } .sprout-skins button[aria-pressed=true] { border-color: var(--accent); }
-.sprout-skins .sprout-art { width: 74px; margin-bottom: 4px; } .sprout-skins b { font-weight: 600; font-size: 14px; } .sprout-skins button:not([data-mine]) .sprout-art { opacity: .72; }
+.sprout-skins .sprout-art { width: 74px; margin-bottom: 4px; } .sprout-skins b { font-weight: 600; font-size: 14px; } .sprout-skins button:disabled .sprout-art { opacity: .5; }
+.sprout-book { display: grid; gap: 8px; } .sprout-book + .sprout-book { margin-top: 16px; } .sprout-book h3 { display: flex; align-items: baseline; gap: 10px; margin: 0; font-size: 18px; }
+.sprout-skins button:disabled:has([data-ahead]) { opacity: 1; color: var(--muted); } .sprout-skins button:disabled:has([data-ahead]) .sprout-art { opacity: 1; }
+.sprout-skins em { margin-left: 6px; font-style: normal; font-weight: 600; color: var(--accent); } .sprout-skins [data-glory] .sprout-art { box-shadow: 0 0 0 2px #e9a93a; }
+.sprout-grow { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px 12px; } .sprout-grow li { display: grid; justify-items: center; gap: 1px; text-align: center; } .sprout-grow .sprout-art { margin-bottom: 6px; } .sprout-grow li[data-now] .sprout-art { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* 還沒長到的只看得到影子。 */
+.sprout-art[data-ahead] .sprout-top { filter: brightness(0); opacity: .16; }
 .sprout-quests, .sprout-gains { display: grid; gap: 12px; } .sprout-quests li, .sprout-gains li { display: grid; grid-template-columns: 58px 1fr; gap: 14px; align-items: center; } .sprout-gains li { grid-template-columns: 40px 1fr; }
 .sprout-quests div, .sprout-gains div { display: grid; gap: 3px; } .sprout-quests li:not([data-done]) .sprout-art { opacity: .6; } .sprout-gains b { font-size: 18px; color: var(--accent); }
 .sprout-foot > .hint { margin-right: auto; }
@@ -3265,3 +3278,13 @@ button.soft:hover:not(:disabled) { border-color: var(--accent); background: var(
   [data-side-shut] .sidebar .find-button > .count { position: absolute; left: 22px; top: 1px; min-width: 15px; padding: 0 3px; border-radius: 8px; background: var(--danger); color: var(--bg); font-size: 10px; line-height: 15px; text-align: center; }
 }
 @media print { .side-grip { display: none; } }
+
+/* ── 新設計，第四批：圖表、報告、表單 ── */
+/* 這一頁自己的設定留灰底；印出來、定時送出每份報告都有，只留字。 */
+.overview > .chart-tools > [data-guide~=paper]:not(.tool), .overview > .chart-tools button:is([data-guide~=deliver], label ~ button, label ~ * > button) { background: none; color: var(--muted); } .overview > .chart-tools button:is([data-guide~=paper], [data-guide~=deliver]):hover { color: var(--text); }
+/* 報告是一張紙：每一塊用線分開，不再盒子裝盒子。 */
+.tile, .tile-number > button { border-radius: var(--r); } .tile h2 .link { font-size: 15px; }
+.tile-number strong { font-weight: 600; }
+.tile-list th { font-size: 13px; border-bottom-color: var(--text); } .tile-list td { border-bottom-color: color-mix(in srgb, var(--line) 75%, var(--bg)); } .tile-list tbody td:not(:first-child) { color: var(--body); }
+/* 圖自己的設定放不下一排時，每張表都有的工具整組換到下一排，不讓最後一個單獨掉下去。 */
+@media (min-width: 761px) { [data-tight] .toolbar:has(.chart-tools > label ~ label, .chart-tools > select ~ select)::after { content: ''; order: 7; flex: 0 0 100%; } }
