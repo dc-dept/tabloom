@@ -140,6 +140,9 @@ export class Prefs {
     return { tables: tables.sort((a, b) => (b.people ?? 0) - (a.people ?? 0)), teams: some!.teams }
   }
 
+  /** 團隊任務收起來了，或看過完成了。 */
+  async foldMission(owner: Owner, id: string) { if (/^\d{1,18}$/.test(id)) await this.#save(owner, `mission:${id}`, true) }
+
   /** 每週整理看到哪一週，記那一週的星期一。 */
   async sawWeek(owner: Owner, monday?: string): Promise<string | null> {
     if (monday) { await this.#save(owner, WEEKLY, monday); return monday }

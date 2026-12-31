@@ -25,6 +25,7 @@ import { restructure, transaction, type Db } from './db.ts'
 import { trace } from './access/trail.ts'
 import { explainConnectError, explainPgError, UserError } from './errors.ts'
 import { Suspects } from './care/suspects.ts'
+import { Missions } from './care/missions.ts'
 import { RowHistory } from './row/history.ts'
 import { Fresh } from './notify/fresh.ts'
 import { Presence } from './account/presence.ts'
@@ -155,6 +156,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
   const fresh = new Fresh()
   const presence = new Presence()
   const suspects = new Suspects(pool, secret, history)
+  const missions = new Missions(pool, secret, suspects, sprouts)
   const projections = new Projections(pool, secret)
   const pins = new Pins(pool)
   const plans = new Plans(pool)
@@ -204,7 +206,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
   if (platform) await markBefore(pool)
   const programs = new Programs(pool)
   const advice = new AdviceBook(pool, secret)
-  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await projections.purge(); await trash.purge(); await history.purge(); await comments.purge(); await watches.purge(); await usage.purge(); await feedback.purge(); await registrar.purge(); await proposals.purge(); await automations.purge(); await sprouts.purge(); await plans.purge(); await reports.purge(); await missing.purge(); await org.purge() }
+  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await projections.purge(); await trash.purge(); await history.purge(); await comments.purge(); await watches.purge(); await usage.purge(); await feedback.purge(); await registrar.purge(); await proposals.purge(); await automations.purge(); await sprouts.purge(); await plans.purge(); await reports.purge(); await missing.purge(); await missions.purge(); await org.purge() }
   await purgeAll()
   /** 刪除超過 7 天的表格這時才真的刪除；連不上、還有別的程式用到的，下次再試。 */
   const purgeTables = async () => {
@@ -288,7 +290,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
 
   return {
     platform, auth, memberKeys, registrar, databases, idle, programs, metaOf, CONFLICTS, explainError, history, trash, fresh, tryHeld, projections, prefs,
-    suspects, advice, missing, reports, app: app as unknown as Server, /** 給外部程式用的 API，不在 shared/api.ts。 */ outside: app, open, pool, url, COOKIE, secure, oidc, sprouts, adminOnly, sessionToken, readCookie, site, remember, ordering,
+    suspects, missions, advice, missing, reports, app: app as unknown as Server, /** 給外部程式用的 API，不在 shared/api.ts。 */ outside: app, open, pool, url, COOKIE, secure, oidc, sprouts, adminOnly, sessionToken, readCookie, site, remember, ordering,
     voice, wishes, siteName, assistant, backup, restart, staff, handoff, groups, org, reviews, usage, hostFile, version, feedback, sorting, ideas, playground, playgroundDaily,
     provisioner, orders, requests, automations, hooks, plans, comments, proposals, pictures, files, presence, watches, openAs, ai, deliveries, teams, pins,
     publicHost, dist, purgeTables, purgePractice, remindStale, logger,

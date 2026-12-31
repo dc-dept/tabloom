@@ -1,5 +1,6 @@
 import type { Browser } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
+import type { Suspect } from '../shared/types.ts'
 import { createPool } from '../server/db.ts'
 import { launch, newWorld } from './world.ts'
 import { doubtful } from './doubts.ts'
@@ -108,5 +109,60 @@ test('絨絨獸：改好一筆出來一下就離開，不推開下面的；全�
     for (let left = await all.count(); left > 0; left--) { await all.first().click(); await expect.poll(() => all.count()).toBe(left - 1) }
     await page.locator('.todo-none [data-mood=cheer]').waitFor()
     await shot('all')
+  } finally { await world.close() }
+})
+
+test('團隊任務：請同事一起補，首頁看得到全組的進度，補完每個人都拿到造型', { timeout: 90_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await doubtful(world.call)
+    const mate = await world.colleague('lin@example.com')
+    const page = await world.open(browser)
+    page.setDefaultTimeout(8000)
+    const shot = async (name: string) => { if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-team-${name}.png` }) }
+    const go = (name: RegExp | string) => page.locator('.sidebar').getByRole('button', { name }).click()
+    await go(/^要處理的/)
+    await page.getByRole('button', { name: '請同事一起補' }).click()
+    await page.getByText(/能修改這張表的 \d+ 位/).waitFor()
+    await shot('start')
+    await page.getByRole('button', { name: '開始', exact: true }).click()
+    const here = page.locator('.mission-here')
+    await here.waitFor()
+    const left = async () => Number(/剩 (\d+) 項/.exec(await here.innerText())![1]), all = await left()
+    // 查不到的不必猜；維護的人仍然看得到，也不說是誰標的。
+    await page.locator('.todo-card[data-kind=blank]').getByRole('button', { name: '查不到' }).first().click()
+    await page.getByText('標了「查不到」，也算處理好').waitFor()
+    await expect.poll(left).toBe(all - 1)
+    await shot('todo')
+    await go('首頁')
+    const row = page.locator('.mission')
+    await row.getByText(`還剩 ${all - 1} 項，補完全組都拿到「團隊披風」`).waitFor()
+    await shot('home')
+    await row.getByRole('button', { name: /^一起把/ }).click()
+    const dialog = page.locator('dialog[open]')
+    await dialog.getByText(`處理好 1 / ${all} 項`).waitFor()
+    await shot('dialog')
+    await page.setViewportSize({ width: 375, height: 760 })
+    expect(await dialog.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0)
+    await shot('phone')
+    await page.keyboard.press('Escape')
+    await shot('home-phone')
+    await page.setViewportSize({ width: 1200, height: 760 })
+    // 到了「要處理的」，直接停在這張表。
+    await row.getByRole('button', { name: '幫忙補一筆' }).click()
+    await page.locator('.todo-card[data-kind]').first().waitFor()
+    await expect.poll(() => page.locator('.todo-table[data-table=資產]').evaluate((e) => { const { top } = e.getBoundingClientRect(); return top >= -1 && top < innerHeight - 100 })).toBe(true)
+    // 剩下的由同事處理完。
+    const suspects: Suspect[] = await mate('POST', '/tables/資產/suspects')
+    await mate('POST', '/tables/資產/settle', { keys: suspects.flatMap((s) => s.items.map((i) => i.key)) })
+    await go('首頁')
+    await row.getByText('「資產」一起補完了').waitFor()
+    await row.getByRole('button', { name: '看看' }).click()
+    await dialog.getByText('大家都拿到「團隊披風」').waitFor()
+    await shot('won')
+    const before = await page.locator('.sprout-card svg').innerHTML()
+    await dialog.getByRole('button', { name: '戴上' }).click()
+    await row.waitFor({ state: 'detached' })
+    expect(await page.locator('.sprout-card svg').innerHTML()).not.toBe(before)
   } finally { await world.close() }
 })

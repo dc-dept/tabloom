@@ -30,6 +30,8 @@ delete from tabloom.settled s where $here and not exists (select from was w join
 update tabloom.settled s set table_oid = (select n.oid from was w join now n using (name) where w.oid = s.table_oid) where $here;
 delete from tabloom.advice a where $here and not exists (select from was w join now n using (name) where w.oid = a.table_oid);
 update tabloom.advice a set table_oid = (select n.oid from was w join now n using (name) where w.oid = a.table_oid) where $here;
+delete from tabloom.missions m where $here and not exists (select from was w join now n using (name) where w.oid = m.table_oid and w.kept);
+update tabloom.missions m set table_oid = (select n.oid from was w join now n using (name) where w.oid = m.table_oid) where $here;
 delete from tabloom.missing m where $here and table_oid is not null and not exists (select from was w join now n using (name) where w.oid = m.table_oid);
 -- 新的編號可能正好是另一張表原本的編號，所以先換成負的。
 update tabloom.missing m set table_oid = (select -n.oid from was w join now n using (name) where w.oid = m.table_oid) where $here and table_oid is not null;
