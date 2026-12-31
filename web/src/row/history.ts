@@ -73,7 +73,7 @@ export interface Stepped extends ChangeResult { undone: string; /** 整張表換
 export function changeText({ update = [], remove = [], restore = [], others, also = [], split, link, again }: Step): string {
   if (again) return `「${again.to.table}」回到範本原樣之前的內容`
   if (link) return `「${link.was}」再從「${link.to}」挑選，每一筆都接回原本挑的`
-  if (split) return `變回一張表，拿掉左邊的「${split.created}」表格，原本不一樣的內容也都放回來`
+  if (split) return `變回一張表，拿掉「${split.created}」這張表，原本不一樣的內容也都放回來`
   if (others && (restore.length || remove.length)) return restore.length ? `合併的 ${restore.length + 1} 筆分開來` : '再合併一次'
   const fields = [...new Set(update.flatMap((u) => Object.keys(u.values)))]
   const named = fields.slice(0, 3).map((f) => `「${f}」`).join('') + (fields.length > 3 ? `等 ${fields.length} 欄` : '')

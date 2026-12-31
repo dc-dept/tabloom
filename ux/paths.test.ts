@@ -3310,6 +3310,22 @@ test('手機甘特圖：依負責人分列時每一件都有名字；改開始�
   } finally { await page.close() }
 })
 
+test('過期的標成紅色時，做完的先幫他排除，不想要可以拿掉', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('專案', { exact: true }).click()
+    await (await idea(page, '過期的標成紅色')).click()
+    const also = page.locator('dialog[open] .also')
+    expect(await also.getByLabel('欄位').inputValue()).toBe('狀態')
+    expect(await also.getByLabel('條件', { exact: true }).inputValue()).toBe('isNot')
+    expect(await also.locator('select, input').evaluateAll((all) => all.map((e) => (e as HTMLInputElement).value))).toContain('已完成')
+    await page.getByRole('button', { name: '移除這個條件' }).click()
+    await also.waitFor({ state: 'detached' })
+  } finally { await page.context().close(); await world.close() }
+})
+
 test('手機上色：好幾個條件都符合才上色，接著先備好快到期的，改了資料顏色就跟著變', { timeout: 40_000 }, async () => {
   const world = await newWorld()
   await EDITING.find((t) => t.id === '手機上色：過期沒處理的標紅')!.before!(world.call, world.pool)
@@ -4567,6 +4583,36 @@ test('一次調整一批：兩百多筆的單價一起漲、期限一起往後',
     expect((await one('墊片-1002')).p).toBe('55')
     await page.keyboard.press('Control+z')
     await expect.poll(async () => (await one('螺絲-1001')).p).toBe('18')
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('大項和小項一起複製：新的小項掛在新的大項底下，原本的不變，復原就全部拿掉', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/tables', { name: '搬家', fields: [{ name: '事項', kind: 'text' }, { name: '開始日', kind: 'date' }, { name: '原定完成日', kind: 'date' }] })
+  await world.call('POST', '/tables/搬家/fields', { name: '大項', kind: 'link', linkTable: '搬家' })
+  await world.call('POST', '/tables/搬家/fields', { name: '要等', kind: 'links', linkTable: '搬家' })
+  const { rows } = await world.pool.query(`insert into public."搬家" ("事項", "開始日", "原定完成日") values ('打包', '2026-03-02', '2026-03-05'), ('整件搬家', null, null), ('搬運', '2026-03-06', '2026-03-07') returning id`)
+  const [pack, all, move] = rows.map((r) => String(r.id))
+  await world.call('POST', '/tables/搬家/changes', { update: [{ id: pack, values: { 大項: all } }, { id: move, values: { 大項: all, 要等: pack } }] })
+  const page = await world.open(browser)
+  const read = async () => (await world.pool.query(`select t.id, t."事項", t."大項", t."原定完成日"::text as due from public."搬家" t order by t.id`)).rows
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('搬家', { exact: true }).click()
+    await page.getByLabel('全選').check()
+    await page.getByRole('button', { name: '複製成新的' }).click()
+    await page.getByRole('button', { name: '新增 3 筆' }).click()
+    await page.getByText('已新增 3 筆，原本的沒有變').waitFor()
+    const [a, b, c, a2, b2, c2] = await read()
+    expect([a['大項'], b['大項'], c['大項']]).toEqual([b.id, null, b.id])
+    expect([a2['事項'], b2['事項'], c2['事項']]).toEqual(['打包', '整件搬家', '搬運'])
+    expect([a2['大項'], b2['大項'], c2['大項']]).toEqual([b2.id, null, b2.id])
+    expect(a2.due).toBe('2027-03-05')
+    await page.getByRole('button', { name: '復原', exact: true }).first().click()
+    await expect.poll(async () => (await read()).length).toBe(3)
   } finally {
     await page.context().close()
     await world.close()

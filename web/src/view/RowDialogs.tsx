@@ -8,7 +8,7 @@ import { SeriesDialog } from '../row/SeriesDialog.tsx'
 import { FillDialog } from '../row/FillDialog.tsx'
 import { type TableParts, leftOut, PAGE } from './tableParts.ts'
 import { BulkDialog } from '../row/BulkDialog.tsx'
-import { searchTerms } from '../../../shared/types.ts'
+import { type Row, searchTerms, splitMulti } from '../../../shared/types.ts'
 import { PrintSheet, unitOf, PrintDialog, type PrintChoice } from './PrintSheet.tsx'
 import { CrossDialog } from '../row/CrossDialog.tsx'
 import { PartDialog } from '../table/PartDialog.tsx'
@@ -51,10 +51,12 @@ export function RowDialogs({ parts }: { parts: TableParts }) {
       setError((e as Error).message)
     }
   }
-  /** 一次新增好幾筆：可以復原，也可以只看新增的。 */
-  const addMany = async (names: string[], rows: string[][]) => {
+  /** 一次新增好幾筆：可以復原，也可以只看新增的。copied 是照哪幾筆複製的，每一筆對一筆。 */
+  const addMany = async (names: string[], rows: string[][], copied: Row[] = [], linked: string[] = []) => {
     const { undo, rejected, samples } = await api.paste(table.name, names, [], rows)
     history.record(undo)
+    const made = undo?.remove ?? []
+    if (copied.length && made.length === copied.length) await rejoin(linked, copied, made)
     setChecked(new Set())
     setFresh(undo?.remove?.[0] ?? null)
     // 沒有排序時新的在最後面，帶過去看。
@@ -69,6 +71,20 @@ export function RowDialogs({ parts }: { parts: TableParts }) {
     } } : undefined })
     if (rejected) setError(`有 ${rejected} 格沒有帶過去，先留白，例如${samples.map((x) => `「${x.field}」的「${x.value}」`).join('、')}。`)
     refresh()
+  }
+
+  /** 小項和大項、先後的兩件一起複製時，新的連到新的，不是都掛在原本那一件下面。 */
+  const rejoin = async (names: string[], copied: Row[], made: string[]) => {
+    const next = new Map(copied.map((r, i) => [r.id!, made[i]!]))
+    const own = table.fields.filter((f) => names.includes(f.name) && f.linkTable === table.name && (f.kind === 'link' || f.kind === 'links'))
+    const update = copied.flatMap((r, i) => {
+      const values = Object.fromEntries(own.flatMap((f) => {
+        const was = splitMulti(r.values[f.name] == null ? null : String(r.values[f.name]))
+        return was.some((id) => next.has(id)) ? [[f.name, was.map((id) => next.get(id) ?? id).join('\n')]] : []
+      }))
+      return Object.keys(values).length ? [{ id: made[i]!, values }] : []
+    })
+    if (update.length) await api.change(table.name, { update })
   }
 
   return (

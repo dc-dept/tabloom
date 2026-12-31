@@ -4,20 +4,26 @@ import { useApi } from '../api.ts'
 import { useAction } from '../ui/dialogs.tsx'
 import { ConditionInputs, FieldChoices, newFilter } from './Filters.tsx'
 import { conditionText } from '../ui/format.ts'
+import { DONE } from '../ui/names.ts'
 import { marksChip } from './marks.ts'
 import { Swatches } from './LookDialog.tsx'
 import { Dialog, Hint } from '../ui/ui.tsx'
 
 const RED = 7
 /** 最常標的是過期的日期，而且要整列才醒目。 */
-const newMark = (f: Field): Mark => ({ ...(OPS[f.kind].includes('past') ? { field: f.name, op: 'past' } : newFilter(f)), color: RED, row: OPS[f.kind].includes('past') })
+const newMark = (f: Field, fields: Field[]): Mark => {
+  if (!OPS[f.kind].includes('past')) return { ...newFilter(f), color: RED, row: false }
+  // 做完的不算過期：看得出哪個選項是做完的，就先幫他加上。
+  const state = fields.find((x) => x.kind === 'select' && x.options?.some((o) => DONE.test(o))), done = state?.options!.find((o) => DONE.test(o))
+  return { field: f.name, op: 'past', ...(done && { and: [{ field: state!.name, op: 'isNot', value: done }] }), color: RED, row: true }
+}
 const ready = (m: Mark) => markFilters(m).every(isComplete)
 export const markText = (m: Mark, fields: Field[]) => conditionText({ match: 'all', filters: markFilters(m) }, fields)
 
 /** 過期的標好了，接著要標的多半是快到期的。 */
 const another = (marks: Mark[], fields: Field[]): Mark => {
   const last = marks.at(-1)!, f = fields.find((x) => x.name === last.field)!
-  return last.op === 'past' ? { field: last.field, op: 'within', value: '30', ...(last.and && { and: last.and }), color: 1, row: last.row } : { ...newMark(f), color: (last.color + 2) % 8 }
+  return last.op === 'past' ? { field: last.field, op: 'within', value: '30', ...(last.and && { and: last.and }), color: 1, row: last.row } : { ...newMark(f, fields), color: (last.color + 2) % 8 }
 }
 
 /** 第二個條件多半是狀態：過期了，而且還沒處理。 */
@@ -27,14 +33,14 @@ const nextField = (fields: Field[], m: Mark) => { const left = fields.filter((f)
 export function MarksDialog({ table, field, onClose, onDone }: { table: Table; /** 從欄位名稱的選單打開時，直接加一條。 */ field?: Field; onClose: () => void; onDone: (count: number) => Promise<void> }) {
   const api = useApi()
   const fields = table.fields.filter((f) => !(f.primaryKey && f.readonly) && f.kind !== 'masked')
-  const [marks, setMarks] = useState<Mark[]>(() => (field && !table.marks.some((m) => m.field === field.name) ? [...table.marks, newMark(field)] : table.marks))
+  const [marks, setMarks] = useState<Mark[]>(() => (field && !table.marks.some((m) => m.field === field.name) ? [...table.marks, newMark(field, fields)] : table.marks))
   const { error, busy, run } = useAction(async () => { await api.saveMarks(table.name, marks); await onDone(marks.length) }, onClose)
   const set = (i: number, patch: Partial<Mark>) => setMarks(marks.with(i, { ...marks[i]!, ...patch }))
 
   return (
     <Dialog wide title="上色" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
-        {!marks.length ? <FieldChoices text="符合條件的會自動標上顏色，內容改了，顏色也跟著變。要看哪個欄位？" fields={fields} onPick={(f) => setMarks([newMark(f)])} /> : (
+        {!marks.length ? <FieldChoices text="符合條件的會自動標上顏色，內容改了，顏色也跟著變。要看哪個欄位？" fields={fields} onPick={(f) => setMarks([newMark(f, fields)])} /> : (
           <>
             {marks.map((m, i) => (
               <Fragment key={i}>{i === 1 && <Hint>同一筆符合好幾個顏色時，用上面的顏色。</Hint>}<div className="mark" data-hue={m.color}>
