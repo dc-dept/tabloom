@@ -8,6 +8,7 @@ const TABLE = '/api/databases/:db/tables/:table'
 const DONE: Record<string, string | ((body: any, doing: Map<string, string>) => string | null)> = {
   'POST /api/databases/:db/tables': 'table',
   'POST /api/databases/:db/templates': 'template',
+  'POST /api/databases/:db/again': 'again',
   'POST /api/databases/:db/import': (b) => (b.check ? null : 'import'),
   'POST /api/databases/:db/books': (b) => (b.check ? null : 'books'),
   'POST /api/databases/:db/moves': (b) => (b.check ? null : 'relocate'),

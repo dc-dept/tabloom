@@ -7,7 +7,7 @@ const DB = '/api/databases/:db', TABLE = `${DB}/tables/:table`
 /** 每一項功能怎樣算做完。加了新的功能就要在這裡寫，不然「做完」會一直是 0。 */
 const DOES: Record<string, [string, object?][]> = {
   import: [[`POST ${DB}/import`], [`POST ${TABLE}/import`], [`POST ${TABLE}/paste`, { expect: [] }]],
-  books: [[`POST ${DB}/books`]], table: [[`POST ${DB}/tables`]], template: [[`POST ${DB}/templates`]], samples: [[`POST ${TABLE}/changes`, { remove: ['1'] }]],
+  books: [[`POST ${DB}/books`]], table: [[`POST ${DB}/tables`]], template: [[`POST ${DB}/templates`]], again: [[`POST ${DB}/again`]], samples: [[`POST ${TABLE}/changes`, { remove: ['1'] }]],
   relocate: [[`POST ${DB}/moves`]],
   field: [[`POST ${TABLE}/fields`], [`POST ${TABLE}/cells`], [`PUT ${TABLE}/formulas`], [`PUT ${TABLE}/rollups`], [`PUT ${TABLE}/fields/:field/lookups`]],
   view: [[`POST ${TABLE}/views`, { kind: 'kanban' }]], remind: [[`POST ${TABLE}/views`, { config: { remind: {} } }], [`PATCH ${DB}/views/:id`]],
