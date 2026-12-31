@@ -31,6 +31,11 @@ test('小苗：先試戴再換，首頁跟著變，也能收起來再養回來',
     await page.getByText(/還差 \d+ 點/).waitFor()
     await page.getByRole('button', { name: /皇冠/ }).click()
     await page.getByText('要完成任務「大家都在用」').waitFor()
+    // 看得到每一階，還沒長到的說還差多少。
+    await page.getByRole('button', { name: '長大', exact: true }).click()
+    expect(await page.locator('.sprout-grow li').count()).toBe(6)
+    expect(await page.locator('.sprout-grow li[data-now]').innerText()).toContain('長出葉子')
+    expect(await page.locator('.sprout-grow [data-ahead]').count()).toBe(4)
     await page.getByRole('button', { name: '完成', exact: true }).click()
     expect(await card.locator('svg').innerHTML()).not.toBe(before)
     await card.click()

@@ -6,7 +6,7 @@ import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/access/roles.ts'
 import { byHand } from '../server/learn/sprout.ts'
-import { DRAWN } from '../web/src/learn/SproutArt.tsx'
+import { BODIES, DRAWN } from '../web/src/learn/SproutArt.tsx'
 
 const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'
 const pool = createPool({ connectionString: TEST_URL })
@@ -54,6 +54,7 @@ test('每個造型都有圖，任務都有獎品，功能的代號都認得', ()
   expect(SKINS.every((k) => k.id.startsWith(`${k.slot}-`) && (k.quest ? k.price === 0 : k.price > 0))).toBe(true)
   for (const q of QUESTS) expect(SKINS.filter((k) => k.quest === q.id)).toHaveLength(1)
   expect(TRIED.filter((t) => !(t in TASKS) && !['confirm', 'search'].includes(t))).toEqual([])
+  expect(BODIES).toHaveLength(STAGES.length)
   expect([0, 39, 40, 5000].map(stageOf)).toEqual([0, 0, 1, STAGES.length - 1])
 })
 

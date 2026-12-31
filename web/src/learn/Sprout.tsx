@@ -27,7 +27,7 @@ export function SproutCard({ onOpen }: { onOpen: () => void }) {
   )
 }
 
-const PAGES = { skins: '造型', quests: '任務', gains: '怎麼得到陽光' }
+const PAGES = { skins: '造型', grow: '長大', quests: '任務', gains: '怎麼得到陽光' }
 
 export function SproutDialog({ onClose }: { onClose: () => void }) {
   const [sprout, setSprout] = useState<Sprout | null>(null)
@@ -90,6 +90,9 @@ export function SproutDialog({ onClose }: { onClose: () => void }) {
               return <li key={k.id}><button aria-pressed={on || trying?.id === k.id} data-mine={mine || undefined} disabled={busy} onClick={() => pick(k)}><SproutArt worn={{ [slot]: k.id }} stage={1} /><b>{k.name}</b><span className="hint">{says}</span></button></li>
             })}</ul>
           </>}
+          {page === 'grow' && <ol className="sprout-grow">{STAGES.map((g, i) => (
+            <li key={g.name} data-now={i === stage || undefined}><SproutArt worn={i > stage ? {} : worn} stage={i} ahead={i > stage} /><b>{g.name}</b><span className="hint">{i === stage ? '現在' : i < stage ? '長過了' : `還差 ${(g.from - total).toLocaleString()} 點`}</span></li>
+          ))}</ol>}
           {page === 'quests' && <ul className="sprout-quests">{QUESTS.map((q) => {
             const at = Math.min(feats[q.of], q.goal), gift = SKINS.find((k) => k.quest === q.id)!
             return <li key={q.id} data-done={at >= q.goal || undefined}><SproutArt worn={{ [gift.slot]: gift.id }} stage={1} /><div><b>{q.name}</b><span>{q.text}</span><progress max={q.goal} value={at} aria-label={`「${q.name}」的進度`} /><span className="hint">{at >= q.goal ? `完成了，得到「${gift.name}」` : `${at} / ${q.goal}，完成得到「${gift.name}」`}</span></div></li>

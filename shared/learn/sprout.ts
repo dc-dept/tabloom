@@ -16,7 +16,7 @@ export const TRIED = ['import', 'table', 'field', 'view', 'remind', 'rule', 'aut
 
 /** 總共得到多少陽光就長到哪裡；換造型不會變小。 */
 export const STAGES = [
-  { name: '剛發芽', from: 0 }, { name: '長出葉子', from: 40 }, { name: '長高了', from: 150 }, { name: '有花苞', from: 400 }, { name: '開花', from: 900 }, { name: '開滿花', from: 2000 },
+  { name: '剛發芽', from: 0 }, { name: '長出葉子', from: 40 }, { name: '長高了', from: 150 }, { name: '有花苞', from: 400 }, { name: '開花', from: 900 }, { name: '結滿棉花', from: 2000 },
 ] as const
 export const stageOf = (total: number) => STAGES.findLastIndex((s) => total >= s.from)
 
