@@ -1,0 +1,75 @@
+{{- if .Values.autoUpdate.enabled }}
+{{- $name := printf "%s-update" .Release.Name }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels: {{- include "tabloom.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  labels: {{- include "tabloom.labels" . | nindent 4 }}
+rules:
+  - { apiGroups: [""], resources: [pods], verbs: [get, list] }
+  - { apiGroups: [apps], resources: [deployments], resourceNames: [{{ .Release.Name }}], verbs: [get, patch] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  labels: {{- include "tabloom.labels" . | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }} }
+subjects:
+  - { kind: ServiceAccount, name: {{ $name }} }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels: {{- include "tabloom.labels" . | nindent 4 }}
+data:
+  update.mjs: |- {{- .Files.Get "files/update.mjs" | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}
+  labels: {{- include "tabloom.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.autoUpdate.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 240
+      template:
+        metadata:
+          labels: {{- include "tabloom.labels" . | nindent 12 }}
+            app.kubernetes.io/component: update
+        spec:
+          serviceAccountName: {{ $name }}
+          restartPolicy: Never
+          {{- include "tabloom.pullSecrets" . | nindent 10 }}
+          securityContext: {{- include "tabloom.podSecurity" . | nindent 12 }}
+            runAsUser: 1000
+          containers:
+            - name: update
+              image: {{ include "tabloom.image" . }}
+              imagePullPolicy: Always
+              command: [node, /update/update.mjs]
+              securityContext: {{- include "tabloom.containerSecurity" . | nindent 16 }}
+              env:
+                - { name: DEPLOYMENT, value: {{ .Release.Name }} }
+                - { name: NODE_EXTRA_CA_CERTS, value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt }
+                - name: POD
+                  valueFrom: { fieldRef: { fieldPath: metadata.name } }
+              resources: {{- toYaml .Values.resources.autoUpdate | nindent 16 }}
+              volumeMounts:
+                - { name: script, mountPath: /update }
+          volumes:
+            - { name: script, configMap: { name: {{ $name }} } }
+{{- end }}
