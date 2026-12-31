@@ -1,5 +1,6 @@
 import type { Browser } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
+import { STORY } from '../server/demoStory.ts'
 import { launch, newWorld } from './world.ts'
 
 let browser: Browser
@@ -24,7 +25,7 @@ test('測試區：第一次登入就看得到示範資料與說明；管理員�
       const page = await world.open(browser, { phone, home: true })
       await page.getByRole('button', { name: '現在重建' }).click()
       const dialog = page.getByRole('dialog')
-      await dialog.getByText(phone ? '會清掉 3 張表' : '會清掉 4 張表').waitFor()
+      await dialog.getByText(`會清掉 ${STORY.length + (phone ? 0 : 1)} 張表`).waitFor()
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/reset-${phone ? 'phone' : 'desktop'}.png` })
       await dialog.getByRole('button', { name: '清掉並重建' }).click()
       await dialog.waitFor({ state: 'detached' })

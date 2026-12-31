@@ -98,7 +98,7 @@ export class Playground {
       await this.#inLine(async () => {
         const next = await this.#databases.prepareNext(d.id)
         try {
-          await actAs(this.#tabloom, this.#url, next.owner, (call) => fillDemo(call, next.id))
+          await actAs(this.#tabloom, this.#url, next.owner, (call) => fillDemo(call, next.id, this.#db))
           await this.#databases.swapNext(d.id, next.id, seen, (tx, tables) => this.#registrar.log(d, 'reset', who, `清掉 ${tables} 張表`, tx))
         } catch (e) {
           await this.#databases.dropNext(next.id).catch(() => {})

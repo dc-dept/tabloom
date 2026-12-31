@@ -5,6 +5,7 @@ import { chromium, devices } from 'playwright-core'
 import { createApp, type AppOptions } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { addDemo } from '../server/demo.ts'
+import { fillProjects } from './projects.ts'
 import { dropRole } from '../server/roles.ts'
 
 // 每次都會清空這個資料庫，不要指向有資料的資料庫。
@@ -63,7 +64,7 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, playg
   const { rows: [me] } = await pool.query<{ id: string }>('select id::text from tabloom.users')
   const { token } = await auth.startSession(me!.id)
   if (big) await pool.query('update tabloom.databases set database = current_database()')
-  else if (demo) await addDemo(tabloom, url, URL_, me!.id)
+  else if (demo) await addDemo(tabloom, pool, url, URL_, me!.id, playground ? undefined : fillProjects)
   else {
     const to = new URL(URL_)
     const res = await app.inject({ method: 'POST', url: '/api/databases', headers: { host: `${HOST}:3000`, cookie: `tabloom_session=${token}` },

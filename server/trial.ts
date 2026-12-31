@@ -11,7 +11,7 @@ export async function setUpTrial(tabloom: Pick<Awaited<ReturnType<typeof createA
       const { rows: [admin] } = await pool.query<{ id: string }>(
         `select id::text from tabloom.users
           where (admin or id = $1) and active and not exists (select from tabloom.databases) order by tabloom.users.id limit 1`, [owner])
-      if (admin) await addDemo(tabloom, url, connectionString, admin.id)
+      if (admin) await addDemo(tabloom, pool, url, connectionString, admin.id)
     } catch (e) {
       // 沒有示範資料仍然可以登入，不要因此擋住使用者。
       console.error('無法建立示範資料：', e)

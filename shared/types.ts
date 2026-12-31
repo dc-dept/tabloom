@@ -276,6 +276,8 @@ export interface ViewConfig extends Arrangement {
   /** 看不到這張表的程式帳號；只存在設定裡。 */
   closed?: string[]
 }
+/** 示範資料整份都是編造的，不是要換成自己資料的範本，畫面不請人清掉範例。 */
+export const DEMO = 'demo'
 export interface Sample { template: string; group: string; ids: string[]; practice?: Practiced }
 /** 動手練習用的表格是誰的、在練習裡是哪一張、什麼時候開始的；只有本人看得到。 */
 export interface Practiced { user: string; part: string; at: string }

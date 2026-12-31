@@ -9,6 +9,6 @@ if (!user) {
   console.error('用法：npm run seed -- <已經建立帳號的 email>')
   process.exit(1)
 }
-const created = await addDemo({ app, auth }, url, process.env.DEMO_DATABASE_URL ?? process.env.DATABASE_URL!, user.id)
+const created = await addDemo({ app, auth }, pool, url, process.env.DEMO_DATABASE_URL ?? process.env.DATABASE_URL!, user.id)
 console.log(created ? '已建立示範資料。' : '資料庫裡已經有表格，只加入連線，不加入示範資料。')
 await app.close()

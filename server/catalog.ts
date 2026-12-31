@@ -1,6 +1,6 @@
 import { labelFieldOf } from '../shared/csv.ts'
 import { canProject } from '../shared/project.ts'
-import { bandNames, canGate, canLookUp, canSingleOut, formulaKind, markFilters, OPS, rollupOps, ruleFields, type CellValue, type Field, type FieldKind, type Formula, type MaskedField, type Numbering, type Awaiting, type Deleted, type Rule, type Table, type View } from '../shared/types.ts'
+import { bandNames, canGate, canLookUp, canSingleOut, DEMO, formulaKind, markFilters, OPS, rollupOps, ruleFields, type CellValue, type Field, type FieldKind, type Formula, type MaskedField, type Numbering, type Awaiting, type Deleted, type Rule, type Table, type View } from '../shared/types.ts'
 import { canMask } from '../shared/mask.ts'
 import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
@@ -410,7 +410,7 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
     else {
       // 練習的表格不必清掉範例，換一關就會整張換新。
       if (whole.sample?.practice) table.practice = whole.sample.practice
-      else if (whole.sample) table.sampled = true
+      else if (whole.sample && whole.sample.template !== DEMO) table.sampled = true
       table.layout = { widths: view.config.widths, order: view.config.order, totals: view.config.totals }
       // 已經不適用的條件就略過。
       table.marks = (view.config.marks ?? []).filter((m) => markFilters(m).every((c) => { const f = table.fields.find((x) => x.name === c.field); return !!f && OPS[f.kind].includes(c.op) }))
