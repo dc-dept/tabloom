@@ -690,7 +690,7 @@ export function Timeline(props: LayoutProps) {
   const legend = used.length > 0 && <div className="legend" aria-label="顏色的意思">{used.map((o) => <span key={o}><span className="dot" data-hue={optionHue(color!, o)} /> {o}</span>)}{unset && <span><span className="dot" data-hue="-1" /> 沒填「{color!.name}」</span>}</div>
 
   const editable = <Editable {...props} kind="timeline" how="拖橫條改" opens="點橫條改" drag={canMove ? [by, end] : []} open={[...(quick.filter((f) => f !== titling && f !== owning)), by, end, who, lane, color, ...table.fields.filter((f) => f.readonly && props.fields.includes(f))]} now={{ by: by.name, end: end?.name, color: color?.name }}
-          beside={phone ? legend || undefined : <div className="time-actions">{legend}{fill}{shift}</div>}
+          beside={phone ? undefined : <div className="time-actions">{legend}{fill}{shift}</div>}
           onExtra={(x) => (x.slot === 'end' ? canEnd ? () => addEnd() : undefined : undefined)} />
   return (
     <>
@@ -723,7 +723,7 @@ export function Timeline(props: LayoutProps) {
           </label>
           {!props.paper && marks}
           </LayoutSet>}
-          {phone ? shift : !props.paper && <UndatedButton count={undated} open={listing} onToggle={setListing} dragged={null} onDrop={() => {}} />}
+          {phone ? <>{shift}{!props.paper && <span className="in-more">{marks}</span>}</> : !props.paper && <UndatedButton count={undated} open={listing} onToggle={setListing} dragged={null} onDrop={() => {}} />}
         </div>
         </ViewTools>
         {props.paper && legend}
@@ -871,13 +871,13 @@ export function Timeline(props: LayoutProps) {
             </div>
           </div>
         )}
-        {!props.paper && editable}
+        {!props.paper && (phone ? <>{legend}<div className="in-more">{editable}</div></> : editable)}
         {phone && table.can.update && !!onEdit && bars.length > 0 && <Hint>{canMove ? '點一下改內容，按住可以拖' : '點一下改內容'}{canLine && lines.length > 0 && '，點線改先後'}。</Hint>}{phone && table.can.insert && bars.length > 0 && <button className="link" onClick={() => onAdd({})}>＋ 新增一筆</button>}
         {canMove && !phone && !props.paper && bars.length > 0 && <Hint className="hint time-how">{canMove && !phone && titling ? '點一下打名稱，拖曳改日期。' : (canStretch ? '拖曳改日期，點一下改內容。拉兩端可以改長短。' + (canJoin ? '把右邊的小圓點拖到另一條，就是「那一件要等這件做完」。點一條線可以改接或刪掉。' : '') : '拖曳就能改日期。')}</Hint>}
         <div className="chart-tools">
           {page && <span className="hint">共 {page.total.toLocaleString()} 筆。</span>}
           {table.can.insert && !(phone && table.can.update && !!onEdit && bars.length > 0) && <button className="link" onClick={() => onAdd({})}>＋ 新增一筆</button>}
-          {phone && <>{fill}{marks}</>}
+          {phone && fill}
         </div>
       </div>
       {shifting && phone && !alone && <ShiftMany bars={bars.filter((b) => !b.wrong && !b.kids.length)} title={(b) => rowTitle(table, b.row)} onClose={() => setShifting(false)} onOne={() => setAlone(true)}

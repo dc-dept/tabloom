@@ -150,12 +150,10 @@ export function Calendar(props: LayoutProps) {
   const tools = !phone ? <LayoutSet now={[`${by.name}${end ? `到${end.name}` : ''}`, ...(count > 1 ? [`一次 ${count} 個月`] : []), ...(color ? [`顏色看「${color.name}」`] : [])]}>
     <select aria-label="依哪個日期欄位排列" value={by.name} onChange={(e) => onConfig({ by: e.target.value })}>{table.fields.filter((f) => f.kind === 'date' || f.kind === 'datetime').map((f) => <option key={f.name} value={f.name}>依「{f.name}」</option>)}</select>
     {choices}
-  </LayoutSet> : <>
-    {tuning && choices}
-    {undated > 0 && <button className="link" onClick={() => box.current!.querySelector('.undated')?.scrollIntoView({ behavior: 'smooth', block: 'end' })}>還有 {undated.toLocaleString()} 筆沒有日期 ↓</button>}
-    <button className="link" aria-expanded={tuning} onClick={() => setTuning(!tuning)}>{tuning ? '收起設定' : '改顯示方式'}</button>
-  </>
-  const editable = <Editable {...props} beside={props.paper ? undefined : phone ? tools : legend} kind="calendar" how="拖到別天改" opens="點一件改" drag={[by, end]} open={[table.fields.find((f) => f.name === table.labelField), ...props.fields]} now={{ by: by.name, end: end?.name, color: color?.name }} />
+  </LayoutSet> : undated > 0 && <button className="link" onClick={() => box.current!.querySelector('.undated')?.scrollIntoView({ behavior: 'smooth', block: 'end' })}>還有 {undated.toLocaleString()} 筆沒有日期 ↓</button>
+  // 手機上先看到月曆，改顯示方式放在月曆下面。
+  const tune = phone && <><button className="link" aria-expanded={tuning} onClick={() => setTuning(!tuning)}>{tuning ? '收起設定' : '改顯示方式'}</button>{tuning && choices}</>
+  const editable = <Editable {...props} beside={props.paper ? undefined : phone ? tune : legend} kind="calendar" how="拖到別天改" opens="點一件改" drag={[by, end]} open={[table.fields.find((f) => f.name === table.labelField), ...props.fields]} now={{ by: by.name, end: end?.name, color: color?.name }} />
   const nav = <header className="month-nav">
     <Turn label="上個月" text="‹" aimed={false} dragging={dragged !== null} onTurn={() => turn(-1)} />
     <h2 aria-live="polite">{month.getFullYear()} 年 {month.getMonth() + 1} 月</h2>
@@ -173,11 +171,11 @@ export function Calendar(props: LayoutProps) {
       {phone && dragged && <div className="held card" ref={ghost} aria-hidden><strong>{rowTitle(table, dragged.row)}</strong><span className="hint">{aim?.startsWith('翻') ? `停著就會翻到${aim.slice(1)}（現在 ${month.getMonth() + 1} 月）` : !aim || aim === dragged.from ? '拖到別天再放開' : `放開就改到 ${heading(aim)}`}</span></div>}
       <div className="month" data-one={count === 1 || undefined}>
         {(phone || props.paper) && nav}
-        {phone && editable}
+        {phone && !props.paper && tools && <p className="month-left">{tools}</p>}
         {!phone && !props.paper && <ViewTools><div className="chart-tools">{nav}{tools}<UndatedButton count={undated} open={listing} onToggle={setListing} {...drag} /></div></ViewTools>}
         {props.paper && legend}
         {Array.from({ length: count }, (_, i) => plusMonths(month, i)).map((m, i) => <Month key={`${by.name}/${dayKey(m)}`} {...props} {...drag} aim={aim} landed={landed} end={end} color={color} month={m} alone={count === 1} title={i > 0} opening={opening} onGo={(day) => { opening.current = false; setMonth(plusMonths(parseDay(day), 0)) }} />)}
-        {!phone && !props.paper && editable}
+        {!props.paper && editable}
       </div>
       <Undated {...props} {...drag} shut={!phone && !listing} onCount={setUndated} />
     </div>
@@ -252,7 +250,7 @@ function Month({ month, end, color, alone, title, opening, onGo, dragged, onDrag
   }, [page])
   const byDay = new Map<string | null, Row[]>()
   // 跨日的每一週各排一次，同一條在每一天都在同一行。
-  const bars = weeksOf(weeks)
+  const bars = weeksOf(weeks), most = fits
   const first = dayKey(start)
   // 好幾個月排在一起時，只畫這個月的那幾天。
   const edge = alone ? [0, weeks * 7 - 1] as const : [month.getDay(), month.getDay() + new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate() - 1] as const
@@ -262,14 +260,19 @@ function Month({ month, end, color, alone, title, opening, onGo, dragged, onDrag
     const last = until && day && until > day ? until : day
     if (!day || !last || !end) { byDay.set(day, [...byDay.get(day) ?? [], row]); continue }
     const [a, b] = [Math.max(edge[0], between(first, day)), Math.min(edge[1], between(first, last))]
+    // 跨週的放在和上一週同一行，眼睛才接得起來；放不下、會被收進「還有幾筆」時才換行。
+    let held = -1
     for (let w = Math.floor(a / 7); w <= Math.floor(b / 7); w++) {
       const [left, right] = [Math.max(a, w * 7), Math.min(b, w * 7 + 6)], levels = bars[w]!
-      const free = levels.findIndex((l) => l.every((x) => x.right < left || x.left > right))
+      const clear = (l: Span[] | undefined) => !l || l.every((x) => x.right < left || x.left > right)
+      const free = held >= 0 && held < most && clear(levels[held]) ? held : levels.findIndex(clear)
       const bar = { row, left, right, start: day, last }
-      if (free < 0) levels.push([bar]); else levels[free]!.push(bar)
+      held = free < 0 ? levels.length : free
+      while (levels.length <= held) levels.push([])
+      levels[held]!.push(bar)
     }
   }
-  const today = dayKey(new Date()), most = fits
+  const today = dayKey(new Date())
   const canAdd = table.can.insert && !by.readonly
   // 有結束日的先填同一天，只有一天的事就不必再填。
   const add = (day: string) => onAdd({ [by.name]: onDay(by, day), ...(end && end.kind === 'date' && !end.readonly && { [end.name]: day }) })
@@ -379,7 +382,7 @@ function Span({ table, by, fields, color, bar, day, at, onOpen, onDrag, onHold }
       tabIndex={at === bar.left ? 0 : -1} aria-label={at === bar.left ? `${title}，${span}` : undefined} aria-hidden={at !== bar.left || undefined} title={[title, span, ...more.map((f) => `${f.name}：${display(f, row)}`)].join('\n')}
       onClick={() => onOpen(row)} onTouchStart={onHold ? (e) => onHold(e, { row, from: day }) : undefined} onContextMenu={onHold ? (e) => e.preventDefault() : undefined} onDragEnd={() => onDrag?.(null)}
       onDragStart={(e) => { e.dataTransfer.setData('text/plain', title); e.dataTransfer.effectAllowed = 'move'; onDrag!({ row, from: day }) }}>
-      {at === bar.left && <span className="ellipsis" style={{ width: `${(bar.right - bar.left + 1) * 100}%` }}>{more[0] && !(more[0] === color && narrow(`${title}・${display(more[0], row)}`)) && start === day ? `${title}・${display(more[0], row)}` : title}</span>}
+      {at === bar.left && <span className="ellipsis" style={{ width: `${(bar.right - bar.left + 1) * 100}%` }}>{more[0] && !(more[0] === color && narrow(`${title}・${display(more[0], row)}`)) && start === day ? `${title}・${display(more[0], row)}` : start < day ? `↳ ${title}` : title}</span>}
     </button>
   )
 }

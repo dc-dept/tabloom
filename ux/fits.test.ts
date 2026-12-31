@@ -103,3 +103,23 @@ for (const phone of [false, true]) test(`${phone ? '手機' : '電腦'}：匯入
     await expect.poll(async () => (await world.pool.query('select count(*)::int n from "設備清單"').catch(() => world.pool.query('select count(*)::int n from demo."設備清單"'))).rows[0].n).toBe(4)
   } finally { await world.close() }
 })
+
+test('日曆上跨週的事每一週都在同一行，接續的寫著 ↳', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '檔期', fields: ['活動', '開始', '結束'], kinds: ['text', 'date', 'date'], rows: [['甲', '2027-03-01', '2027-03-09'], ['乙', '2027-03-03', '2027-03-24'], ['丙', '2027-03-15', '2027-03-16']] })
+    await world.call('POST', '/tables/檔期/views', { kind: 'calendar', name: '月曆', config: { match: 'all', filters: [], sorts: [], hidden: [], by: '開始', timeline: { end: '結束' } } })
+    const page = await world.open(browser, { home: true }); page.setDefaultTimeout(8000)
+    await page.locator('.sidebar').getByText('檔期', { exact: true }).click(); await page.locator('.views').getByText('月曆').click()
+    // 這個月沒有事，會自己翻到有事的那個月。
+    await page.locator('.span[title^="乙"]').first().waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-weeks.png` })
+    const at = (day: string) => page.locator(`[data-day="${day}"] .span[title^="乙"]`).evaluate((e) => Math.round(e.getBoundingClientRect().top - e.closest('li')!.getBoundingClientRect().top))
+    const tops = [await at('2027-03-03'), await at('2027-03-08'), await at('2027-03-15'), await at('2027-03-22')]
+    expect(new Set(tops).size).toBe(1)
+    expect(await page.locator('[data-day="2027-03-14"] .span[title^="乙"]').innerText()).toBe('↳ 乙')
+    // 空出來的那一行，新的事會補上。
+    const other = await page.locator('[data-day="2027-03-15"] .span[title^="丙"]').evaluate((e) => Math.round(e.getBoundingClientRect().top - e.closest('li')!.getBoundingClientRect().top))
+    expect(other).toBeLessThan(tops[0]!)
+  } finally { await world.close() }
+})
