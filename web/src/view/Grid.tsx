@@ -508,7 +508,8 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
       case 'End': return move(far ? Math.max(0, rows.length - 1 - at.r) : 0, last.c - at.c)
       case 'PageUp': return move(-Math.min(at.r, screen()), 0)
       case 'PageDown': return move(Math.max(0, Math.min(rows.length - 1 - at.r, screen())), 0)
-      case 'ArrowUp': return move(far ? -at.r : -1, 0)
+      // Alt+↑ 打開這一欄的選單，不用滑鼠也能排序、改名。
+      case 'ArrowUp': if (e.altKey && !across) { e.preventDefault(); return grid.current!.querySelectorAll<HTMLElement>('thead th[data-field] > button[aria-haspopup]')[active.c]?.click() } return move(far ? -at.r : -1, 0)
       case 'ArrowDown': if (e.altKey && PICKED.includes(field.kind)) { e.preventDefault(); return startEdit(active) } return move(far ? Math.max(0, rows.length - 1 - at.r) : 1, 0)
       case 'ArrowLeft': return move(0, far ? -at.c : -1)
       case 'ArrowRight': return move(0, far ? last.c - at.c : 1)

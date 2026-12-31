@@ -109,7 +109,7 @@ export interface CoreParts extends TableViewProps {
   /** 表單改過幾次；改完重新開始填。 */
   formed: number
   setFormed: Put<CoreParts['formed']>
-  panel: { row: Row | null; preset?: Record<string, CellValue>; labels?: Record<string, string | null>; showHistory?: boolean; settle?: string; walk?: string[] } | null
+  panel: { row: Row | null; preset?: Record<string, CellValue>; labels?: Record<string, string | null>; showHistory?: boolean; settle?: string; walk?: string[]; paged?: boolean } | null
   setPanel: Put<CoreParts['panel']>
   /** 看著一筆時按「＋ 新增欄位」，加好以後回到那一筆，直接填。 */
   reopen: RefObject<Row | null>
