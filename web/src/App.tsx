@@ -505,7 +505,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
           {ordering && me.admin && !overall && <OrdersNotice onOpen={startPlatform} />}
           {!overall && modal !== 'about' && <OwnerQuestion here={database?.state === 'active' ? undefined : id} version={decided} onStuck={startPlatform} onOpen={(db) => { go(db); setModal('about') }} />}
           {!overall && current && <IdleQuestion key={`idle ${id}`} tables={current.tables} reload={reload} onOpen={(name) => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); go(id, name) }} />}
-          {!overall && !!databases?.length && <EndedNotice key={databases.length} onAsk={go} />}
+          {!overall && !!databases?.length && <EndedNotice key={databases.map((d) => `${d.id} ${d.access}`).join()} onAsk={go} onMore={(db) => { go(db); setModal('askMore') }} />}
           {!overall && modal !== 'org' && modal !== 'access' && <AccessNotice version={decided} onReview={(db) => { go(db); setModal('access') }} onOrg={() => setModal('org')} />}
           {!overall && database?.state === 'readonly' && <FrozenNotice key={decided} database={database} onOpen={() => setModal('about')} />}
           {!overall && current && id && <ArrivedNotice key={`arrived ${id}`} db={id} user={me.id} onShow={(name, search) => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked({ table: name, search, at: Date.now() }); go(id, name) }} />}

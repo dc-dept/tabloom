@@ -605,7 +605,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
       return {}
     })
 
-  app.get<{ Params: { id: string } }>('/api/users/:id/duties', { preHandler: adminOnly, schema: { params: object({ id }, ['id']) } }, async (req) => handoff.duties(req.params.id))
+  app.get<{ Params: { id: string } }>('/api/users/:id/duties', { preHandler: adminOnly, schema: { params: object({ id }, ['id']) } }, async (req) => handoff.duties(req.params.id, req.me!.id))
 
   // ---- 群組 ----
 

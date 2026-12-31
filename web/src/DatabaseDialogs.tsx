@@ -1,4 +1,4 @@
-import { readEmails, typedSoFar, wrongText } from '../../shared/emails.ts'
+import { fixedText, readEmails, typedSoFar, wrongText } from '../../shared/emails.ts'
 import { HOME, hosted } from './hosted.ts'
 import { useCallback, useEffect, useState } from 'react'
 import { ownsTable, type Access, type Database, type Me, type Member, type Members, type Table, type SslMode, type User } from '../../shared/types.ts'
@@ -115,7 +115,7 @@ export interface InviteStart { emails: string[]; only?: string; /** 先選好可
 export function MembersDialog({ onHeirs, start, database, tables, me, company, onGroups, onHanded, onAccounts, onReview, onClose }: { /** 決定離開的人負責的表由誰接。 */ onHeirs: (() => void) | null; start?: InviteStart; database: Database; tables: Table[]; me: Me; company: boolean; /** 系統管理員管理有哪些群組。 */ onGroups: () => void; /** 已經交給別人管理。 */ onHanded: () => void; /** 改成給程式使用的帳號。 */ onAccounts: () => void; /** 檢查權限與看變動紀錄。 */ onReview: () => void; onClose: () => void }) {
   const [data, setData] = useState<Members | null>(null)
   const [typed, setTyped] = useState(start?.emails.join('\n') ?? '')
-  const { emails, wrong } = readEmails(typed), noted = typedSoFar(typed)
+  const { emails, wrong, fixed } = readEmails(typed), noted = typedSoFar(typed)
   const hideable = (t: Table) => ownsTable(t)
   const [hidden, setHidden] = useState<string[]>(() => (start?.only ? tables.filter((t) => t.name !== start.only && hideable(t)).map((t) => t.name) : []))
   const [done, setDone] = useState(0)
@@ -198,6 +198,7 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
           <textarea autoFocus required inputMode="email" rows={Math.min(6, Math.max(1, typed.split('\n').length))} value={typed} onChange={(e) => setTyped(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !isComposing(e)) { e.preventDefault(); e.currentTarget.form!.requestSubmit() } }} /></label>
         {noted.length > 0 && !add.busy && !add.error && <p className="notice warn" role="status">{wrongText(noted)}寫錯了，不會邀請。</p>}
+        {fixed.length > 0 && <p className="hint" role="status">{fixedText(fixed)}</p>}
         {data && !data.canCreateAccounts
           ? <Hint>你的資料庫帳號不能替同事建立帳號，所以對方要輸入自己的 PostgreSQL 帳號。資料庫管理者開放 CREATEROLE 後，就能直接選擇權限。</Hint>
           : (
