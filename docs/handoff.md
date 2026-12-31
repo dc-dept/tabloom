@@ -6,7 +6,7 @@
 
 使用者看得到的功能見[功能清單](roadmap.md)，這裡只寫接手時需要知道的做法。
 
-- 畫面設計原則在 [design.md](design.md)：做新畫面前先看。`style.css` 還沒有全面照著改，等排隊的 PR 合併後分批換；首頁、表格、看板與手機已有樣稿。公司帳號登入頁的 Keycloak 主題在 `deploy/keycloak`，由 Keycloak 的管理員套用，還沒有裝到任何地方。
+- 畫面設計原則在 [design.md](design.md)：做新畫面前先看。分四批換，第一批（底子與表格頁）已換好，樣式在 `style.css` 最後一段。`text-wrap: balance` 會蓋掉 `white-space: nowrap`，一律寫 `text-wrap-style`。電腦上 `Editable.tsx` 的「哪些能改」會搬到 `TableView.tsx` 最下面那一排的 `.about`。公司帳號登入頁的 Keycloak 主題在 `deploy/keycloak`，由 Keycloak 的管理員套用，還沒有裝到任何地方。
 - 畫面的樣子（使用者從三個方向選了「白紙」，2026-12-30）：顏色、邊距與圓角都用 `style.css` 最上面的變數，不要寫死；一頁只有一個實心的主要按鈕，次要的是灰底，工具是只有字。左側欄由 `App.tsx` 的 `.side-*` 組成，新增表格的四種方式收在 `SideMenu`，其他放在左下角的帳號選單。首頁是 `Home.tsx` 加 `Today.tsx`；狀態的快速切換是 `StatusTabs.tsx`；存好的畫面由 `ViewTabs.tsx` 排成一行，手機上收成表名旁邊的一顆按鈕。視窗一律用 `Dialog`，手機上會鋪滿畫面，標題固定在上面、按鈕固定在下面。
 - 框的寬度：選單、視窗、放表格的視窗與右側說明只用 `style.css` 最上面的 `--w-menu`、`--w-box`、`--w-wide`、`--w-side`，不要另外訂；`ux/boxes.test.ts` 會打開常用的框，短句折成兩行就不通過。導覽提示框另外算。看了不累的規則與依據在 [design.md](design.md#看了不累)。
 - 只用鍵盤（`web/src/ui/focus.ts`）：視窗、選單、右邊的面板關掉，或按過的按鈕不見、暫時不能按時，焦點由 `keepFocus` 統一放回去，新的視窗與選單不必自己處理。新的浮動面板若不是 `Dialog`、`Popover`，把 class 加進 `OVER`，打開時呼叫 `enter`（只有用鍵盤打開才停進去），並讓 Esc 關得掉。換一張表時 `landOn` 讓焦點停在內容上。滑鼠打開的不搶焦點。`ux/keyboard.test.ts` 整段不碰滑鼠；只加畫面時也想一下「不用滑鼠走不走得完」。 手機螢幕上的鍵盤不算用鍵盤。自動打開清單的輸入格，焦點被放回來時不要再打開，用 `returning()` 分辨。 表格的按鍵在 `Grid.tsx` 的 `onGridKey` 與格子的 `onKeyDown`：直接打字的（`typed`）按方向鍵是存好再移，F2、Enter 或滑鼠點進去的是在字裡面移；清單、好幾行的文字與中文組字時不搶。Ctrl+Enter 用 `fill` 走貼上的路，復原一次就回來。增減按鍵時，`Help.tsx` 的 `KEYS` 一起改。
@@ -115,7 +115,7 @@
 - 接著編的號碼（`web/src/row/serial.ts`、`server/table/serial.ts`）：畫面先猜下一號，每一種（例如部門）開頭都不同時分開編（`groupedOf`，`Change.number` 是一份清單），寫入時由伺服器排隊決定，被用掉就從最後一號接著編。
 - 帶出連結對象的內容（`lookup`）：只存在設定資料庫，查詢時由 `rows.ts` 的 `valueExpr` 現查對方，所以看不看得到由對方表格的權限決定。寫 SQL 時不要直接用 `r.欄位`，要用 `valueExpr`。同名的檢查在 `checkFree`，因為 PostgreSQL 不知道有這個欄位。
 - 統計連過來的資料（`rollup`，`schema.ts` 的 `saveRollup`）：也只存在設定資料庫，用 `valueExpr` 現查，只算得到讀的人看得到的資料。內容在別張表的欄位（帶出、統計）用 `isBorrowed` 辨認，兩種可以互相疊用：`valueExpr` 一層一層往下組子查詢（別名 `k`、`m` 輪流用），`server/table/chain.ts` 的 `checkNoLoop` 擋下繞圈與超過 8 層；別張表還在用的帶出、統計欄位不能刪（`checkNotShown`）。看不到中間那一層的人，上面的欄位整個不出現。
-- 工具列（`Toolbar.tsx`）：電腦上沒在用的上色、提醒、下載、列印收進一顆按鈕，名稱直接寫在按鈕上；正在用的上色與提醒、復原留在外面。教學用 `[data-guide~=…]` 找按鈕。選單分組用 `MenuGroup`，選檔案用 `FilePick`（`ui.tsx`）。
+- 工具列（`Toolbar.tsx`）：電腦上沒在用的隱藏欄位、上色、提醒、下載、列印收進一顆按鈕，按鈕上寫裡面真的有的；正在用的隱藏欄位與上色、復原留在外面。教學用 `[data-guide~=…]` 找按鈕。選單分組用 `MenuGroup`，選檔案用 `FilePick`（`ui.tsx`）。
 - 表格有沒有改過（`fresh.ts`）：會帶出哪些表是記起來的，改了結構要用 `touch(db, true)` 一起丟掉，剛建立的表也要馬上讀到；不然十秒後才讀到，會把自己做的說成「有新的內容」。
 - 手機上名稱夠短的表格，標題放進最上面那一排（`TableView.tsx` 的 `nameWidth`、`data-short`）；名稱長的仍然自己一排。完成訊息的位置跟著避開分頁。
 - 新的樣式名稱先搜尋 `style.css` 有沒有人用，撞名不會讓測試失敗。
@@ -350,6 +350,7 @@
 - 驗收的 G06、K03 已修：「大家確認得怎麼樣了」列出人名與各剩幾筆，可以複製提醒的話，沒有人可以問的另外列（`AskDialog.tsx`）；剛交給自己、又該確認內容的表只列一件，接手時按「內容都對」一起確認（`App.tsx` 的 `stopped`、`Reminders.tsx` 的 `toCheck`、`Handoff.tsx` 的 `HandedNote`）。
 - 重驗的 G09 與提醒數字已修：沒送到其他系統時照實寫「還沒送到，會再試」，不再試時由 `GET /unsent` 告訴管理者（只有管理者），首頁和「要處理的」都列，可以重送或說不用再送（內容刪掉，紀錄留著）。首頁、左邊、「要處理的」共用同一份清單（`web/src/ui/shared.ts` 的 `useShared`），新的提醒也用它；打開首頁或「要處理的」時發出 `DUTIES`，左邊一起重算。
 
+- 整個網站換新設計，還有三批：看板與寬表的工具列；首頁與左側欄（可以拖寬、收起）；圖表、報告與表單。四批都進 `main` 後再完整驗收一次。
 - 和其他系統的介面約定在 [contract.md](contract.md)（使用者決定，2026-12-31：放在 GitHub 管，是兩邊唯一的依據）。改 `/api/v1` 的回應、連結格式或遮罩時要一起改這一頁。契約測試（`contract/v1/` 與 `test/contract.test.ts`）等 #252 合併後再做；專用的 view 還沒做。
 - 一格多值（寬表的一格寫好幾欄，各自存、各自變色）第一批已開 PR，由驗收排批次。第二批還沒做：上面放兩層分類、圖表直接選一組；匯入時建議分開存在 #271，等這一批進 `main` 後接上 `sets`。
 

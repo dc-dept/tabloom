@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Field, Filter, Group, Table, ViewConfig } from '../../../shared/types.ts'
 import { SAVED, useApi } from '../api.ts'
+import { optionHue } from '../ui/format.ts'
 
 /** 一排放得下、也一眼看得完的種類數。 */
 const MOST = 8
@@ -37,7 +38,7 @@ export function StatusTabs({ table, field, config, search, version, onPick }: { 
   return (
     <div className="pills" ref={row} role="group" aria-label={`依「${field.name}」只看一種`}>
       <button aria-pressed={now === null} onClick={() => onPick(others)}>全部 <b>{all.toLocaleString()}</b></button>
-      {field.options!.filter((o) => count(o) || o === now).map((o) => <button key={o} aria-pressed={o === now} onClick={() => onPick(o === now ? others : [...others, { field: field.name, op: 'is', value: o }])}>{o} <b>{count(o).toLocaleString()}</b></button>)}
+      {field.options!.filter((o) => count(o) || o === now).map((o) => <button key={o} data-hue={optionHue(field, o)} aria-pressed={o === now} onClick={() => onPick(o === now ? others : [...others, { field: field.name, op: 'is', value: o }])}>{o} <b>{count(o).toLocaleString()}</b></button>)}
     </div>
   )
 }

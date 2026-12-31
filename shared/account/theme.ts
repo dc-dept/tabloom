@@ -25,12 +25,12 @@ export const LOGO_PATTERN = '^data:image/(png|jpeg|webp|svg\\+xml);base64,[A-Za-
 
 /** 沒有紅色：紅色是過期與刪除，不拿來當一般的按鈕。 */
 export const THEMES: Record<string, { name: string; color: string }> = {
-  teal: { name: '青綠', color: '#0f766e' }, blue: { name: '藍', color: '#1d5fbf' }, violet: { name: '紫', color: '#6b46c1' },
+  teal: { name: '墨綠', color: '#1c5546' }, blue: { name: '藍', color: '#1d5fbf' }, violet: { name: '紫', color: '#6b46c1' },
   green: { name: '綠', color: '#2a6f2f' }, plum: { name: '梅紫', color: '#9b2f7f' }, slate: { name: '灰藍', color: '#48607a' },
 }
 
 /** 畫面底色，和 style.css 的 --bg、--panel 一樣；主題色要在這些上面都看得清楚。 */
-export const GROUNDS = { light: ['#ffffff', '#f5f7f7'], dark: ['#14191a', '#1b2223'] } as const
+export const GROUNDS = { light: ['#ffffff', '#f3f5f3'], dark: ['#15191a', '#1c2121'] } as const
 /** 一般大小的字在底色上要有的對比（WCAG AA）。 */
 export const READABLE = 4.5
 

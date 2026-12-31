@@ -195,7 +195,7 @@ for (const phone of [false, true]) test(`${phone ? '手機' : '電腦'}：打完
     await page.locator('.panel').waitFor({ state: 'detached' })
     await add('乙', 'e-04')
     await expect.poll(saved, { timeout: 5000 }).toEqual(['數位電表', '烤箱'])
-    if (await page.locator('.panel').isVisible()) await page.getByRole('button', { name: /關閉$/ }).first().click()
+    await page.locator('.panel').waitFor({ state: 'detached' })
     await add('丙', 'E-0')
     const box = page.locator('.record-field[data-field="設備"] input[role=combobox]')
     expect(await box.evaluate((e: HTMLInputElement) => [document.activeElement === e, e.value, e.validationMessage])).toEqual([true, 'E-0', '「E-0」還沒挑好：請從清單點一個，或把字刪掉'])

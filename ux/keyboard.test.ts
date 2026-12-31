@@ -37,7 +37,7 @@ test('用鍵盤打開一張表就停在表格上；視窗與選單按 Esc 關掉
     await page.keyboard.press('ArrowRight')
     expect(await cell(page)).toBe('1-1')
     // 選單裡停過別的項目，關掉後回到打開它的那一顆。
-    for (const name of ['篩選', '排序', '隱藏欄位', '表格選項', '資料庫選項']) {
+    for (const name of ['篩選', '排序', '分組', '表格選項', '資料庫選項']) {
       await push(page, name); await page.locator('.popover').waitFor()
       await page.keyboard.press('Tab'); await page.keyboard.press('Escape')
       await expect.poll(() => at(page), { message: name }).toBe(name)
