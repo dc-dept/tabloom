@@ -72,7 +72,7 @@ const SKIP = '', NONE: string[][] = []
 /** 先給看幾筆。 */
 const FIRST_ROWS = 4
 
-export function ImportDialog({ onBooks, into, db, manager, tables = [], reload, onClose, onDone }: { /** 加了欄位以後，後面的畫面也要更新。 */ reload: () => Promise<void>; /** 一次搬好幾份；加到既有的表格時沒有。 */ onBooks?: (files: File[]) => void; into: Table | null; db: string; manager: string | null; tables?: Table[]; onClose: () => void; onDone: (result: ImportResult) => Promise<void> }) {
+export function ImportDialog({ start, near = null, canCreate = true, onBooks, into, db, manager, tables = [], reload, onClose, onDone }: { /** 已經選好的檔案，例如從「貼上資料」拖進來的。 */ start?: File; /** 剛才在看的表：欄位大多一樣就直接放進去。 */ near?: Table | null; /** 不能建新表時，要選放進哪張。 */ canCreate?: boolean; /** 加了欄位以後，後面的畫面也要更新。 */ reload: () => Promise<void>; /** 一次搬好幾份；加到既有的表格時沒有。 */ onBooks?: (files: File[]) => void; into: Table | null; db: string; manager: string | null; tables?: Table[]; onClose: () => void; onDone: (result: ImportResult) => Promise<void> }) {
   const api = useApi()
   const [table, setTable] = useState(into)
   const [source, setSource] = useState<Source | null>(null)
@@ -100,6 +100,7 @@ export function ImportDialog({ onBooks, into, db, manager, tables = [], reload, 
 
   const writableIn = (t: Table | null) => t?.fields.filter((f) => !f.readonly) ?? []
   const writable = writableIn(table)
+  const canPut = (t: Table) => t.can.insert && t.can.update, homes = into ? [] : tables.filter(canPut)
   const twin = table ? undefined : tables.find((t) => t.name === name.trim() && t.can.insert)
   // 每月一份的檔案名稱會變，欄位也可能改了名稱或順序，所以內容、欄位與名稱都看。
   const [found, setFound] = useState<{ rows: number; matches: TableMatch[] }>()
@@ -150,7 +151,12 @@ export function ImportDialog({ onBooks, into, db, manager, tables = [], reload, 
     setSheet({ index, data })
     // 工作表用預設的名稱時，檔名比較能說明內容。
     setName(sheets.length > 1 && !/^(sheet|工作表)\s*\d*$/i.test(sheets[index]!.name) ? sheets[index]!.name : tableTitle(fileName))
-    reread(data, {})
+    // 只改名或多一欄的每月清單也算；對得上的不到一半就先當成新表。
+    const read = near && canPut(near) ? readSheet(data, {}, fileName) : null
+    const fit = read && placed(read.header, read.rows, near!).filter((t) => t !== SKIP).length
+    const to = table ?? (read && fit! * 2 > read.header.length ? near : null)
+    setTable(to)
+    reread(data, {}, to)
   }
   const open = useAction(async (picked: File) => {
     const opened = await openFile(picked)
@@ -158,6 +164,7 @@ export function ImportDialog({ onBooks, into, db, manager, tables = [], reload, 
     show(opened, index, data)
     setSource(opened)
   }, () => {})
+  useEffect(() => { if (start) open.run(start) }, [])
   const turn = useAction(async (index: number) => show(source!, index, await source!.sheets[index]!.read()), () => {})
 
   // 只在建立新表時問；放進既有的表會逐筆比對。
@@ -244,14 +251,22 @@ export function ImportDialog({ onBooks, into, db, manager, tables = [], reload, 
               </label>
             )}
             {onBooks && source!.sheets.length > 1 && <div className="inline"><button type="button" disabled={busy} onClick={() => onBooks([source!.from])}>{source!.sheets.length} 張一起搬，先看關聯</button></div>}
-            {!table && <label>表格名稱<input value={name} required onChange={(e) => { setName(e.target.value); setChecked(null) }} /></label>}
-            {twin && (
+            {!into && (table || !canCreate) && (
+              <label>放進哪張表
+                <select value={table?.name ?? ''} disabled={busy} onChange={(e) => { const to = tables.find((t) => t.name === e.target.value) ?? null; setTable(to); reread(sheet!.data, options, to) }}>
+                  <option value="" disabled={!canCreate}>{canCreate ? '建立一張新表' : '請選一張表'}</option>
+                  {homes.map((t) => <option key={t.name}>{t.name}</option>)}
+                </select>
+              </label>
+            )}
+            {!table && canCreate && <label>表格名稱<input value={name} required onChange={(e) => { setName(e.target.value); setChecked(null) }} /></label>}
+            {twin && canCreate && (
               <div className="notice warn" role="status">
                 <strong>已經有「{twin.name}」這張表格。</strong>要放進去嗎？不要的話，請換一個名稱。
                 <div className="inline"><button type="button" className="primary" onClick={() => { setTable(twin); reread(sheet!.data, options, twin) }}>放進「{twin.name}」</button></div>
               </div>
             )}
-            {!table && !twin && <SimilarNote db={db} alike={alike} rows={found?.rows} onLeave={onClose} onUse={(to) => { setTable(to); reread(sheet!.data, options, to) }} />}
+            {!table && !twin && canCreate && <SimilarNote db={db} alike={alike} rows={found?.rows} onLeave={onClose} onUse={(to) => { setTable(to); reread(sheet!.data, options, to) }} />}
             {file.parts.length > 1 && (
               <label>這張工作表有 {file.parts.length} 份表格，選擇要匯入的一份
                 <select value={file.part} disabled={busy} onChange={(e) => reread(sheet!.data, { part: Number(e.target.value) })}>
@@ -301,7 +316,7 @@ export function ImportDialog({ onBooks, into, db, manager, tables = [], reload, 
               </table>
             </div>
             </details>
-            {!table && !twin && <Audience db={db} manager={manager} stage={stage} onChange={setStage} />}
+            {!table && !twin && canCreate && <Audience db={db} manager={manager} stage={stage} onChange={setStage} />}
             {sheet!.data.uncalculated > 0 && (
               <div className="notice warn" role="status">
                 <strong>有 {sheet!.data.uncalculated.toLocaleString()} 格公式沒有存下結果</strong>，會是空白。用 Excel 打開並儲存一次就好。
@@ -367,7 +382,7 @@ export function ImportDialog({ onBooks, into, db, manager, tables = [], reload, 
         <div className="actions stay">
           <button type="button" onClick={onClose}>取消</button>
           {!file ? null
-            : !checked ? <button className="primary" disabled={busy || nothing || !!duplicate || !!twin || !!unready}>{check.busy ? working || '檢查中…' : '檢查'}</button>
+            : !checked ? <button className="primary" disabled={busy || nothing || !!duplicate || !!twin || !table && !canCreate || !!unready}>{check.busy ? working || '檢查中…' : '檢查'}</button>
               : <button className={checked.blanked ? 'danger' : checked.existing ? '' : 'primary'} disabled={busy || (checked.merge && checked.merge.updated + checked.merge.added <= skip.length)}>
                 {commit.busy ? working || '匯入中…' : checked.merge ? (skip.length ? `更新表格，跳過 ${skip.length.toLocaleString()} 筆` : '更新表格') : `${checked.existing ? '仍然全部新增，' : '匯入 '}${checked.rows.toLocaleString()} 筆${checked.blanked ? `，清空 ${checked.blanked.toLocaleString()} 格` : ''}`}
               </button>}

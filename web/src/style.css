@@ -1176,7 +1176,7 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 .paste .table-head { padding-bottom: 12px; }
 .paste-body { flex: 1; display: grid; grid-template-columns: minmax(210px, 26%) minmax(0, 1fr); min-height: 0; border-top: 1px solid var(--line); }
 .paste-source { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 14px 16px; border-right: 1px solid var(--line); background: var(--panel); }
-.paste-source > label:first-child { font-weight: 600; }
+.paste-source > label[for] { font-weight: 600; }
 .paste-source textarea { flex: 1; min-height: 140px; resize: none; }
 .paste-result { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: auto; }
 .paste-scroll { flex: 1 0 auto; display: grid; align-content: start; gap: 12px; min-width: 0; padding: 12px var(--edge) 18px; }
@@ -2948,3 +2948,4 @@ form > .actions.stay { flex-wrap: wrap; }
 .cell-panel-parts input:not([type=checkbox]) { height: 46px; font-size: 18px; } .cell-panel-parts [data-off] input { border-color: var(--c); background: light-dark(hsl(var(--h) 85% 96%), hsl(var(--h) 38% 20%)); } .cell-panel-parts small { color: var(--text); font-weight: 600; }
 .cell-panel-parts input[type=checkbox] { width: 28px; height: 28px; } .cell-panel-do { display: flex; align-items: center; gap: 10px; } .cell-panel-do button:not(.link) { flex: 1; min-height: 46px; }
 .table-head > .tabs .others { display: none; } /* 自己一排時旁邊還有「＋ 圖表、日曆…」，字調大會放不下。 */
+.paste-file { display: grid; gap: 8px; } .paste-file .file-pick { min-height: 0; } .paste-file .hint { white-space: normal; } .paste[data-over] .file-pick { border-color: var(--accent); background: var(--accent-soft); }

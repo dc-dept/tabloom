@@ -140,7 +140,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
   const manage: (Guide | false)[] = [
     (canCreate || (editable && table.can.insert && table.can.update)) && {
       title: '把手上的清單放進來', open: canCreate ? { action: 'example', label: '用範例試一次' } : { action: 'paste', label: '打開「貼上資料」' },
-      steps: ['在 Excel 或網頁選取整份清單，連同第一列的欄位名稱一起複製。', `${side}「${canCreate ? '＋ 新增表格' : '＋ 加資料'}」，選「貼上資料」貼上。`,
+      steps: [`${side}「${canCreate ? '＋ 新增表格' : '＋ 加資料'}」，選「貼上資料」。`, '貼上或選檔案都可以：從 Excel、網頁複製整份清單貼上，或把 Excel、CSV 檔拖進去。',
         `tabloom 會建議放進哪張表，並標出哪些是新的、哪些會修改。${canCreate ? '沒有合適的表就建立新表。' : ''}按下寫入之前都不會改到資料。`,
         canCreate && '新表先當「草稿」，只有你看得到；內容對了再變成「正式」給大家用。'].filter(Boolean),
     },

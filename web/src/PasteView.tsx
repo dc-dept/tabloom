@@ -19,7 +19,8 @@ import { canTally, useTally } from './Tally.tsx'
 import { DONE, MEASURED } from './names.ts'
 import { assign, byKind, codeAt, codeFor, isSerialName, numberedOf, used as usedUp } from './serial.ts'
 import { SimilarNote, useSimilar } from './Similar.tsx'
-import { copyToClipboard, Hint } from './ui.tsx'
+import { copyToClipboard, FilePick, Hint } from './ui.tsx'
+import { SHEET_TYPES } from './ImportDialog.tsx'
 import { useDoing } from './usage.ts'
 
 /** 複製給管理者的話，不顯示在畫面上。 */
@@ -48,8 +49,8 @@ const EXAMPLE = `設備\t類別\t存放地點\t保管人\t下次保養日
 標籤機\t文具\t2 樓櫃子\t吳先生\t${soon(120)}`
 
 /** 貼上任何內容：建議放進哪張表、比對已有的資料，確認後才寫入。 */
-export function PasteView({ db, manager, contents, from, example = false, check = false, initial = '', onClose, onDone, reload }: {
-  db: string; /** 自己就是管理者時是 null。 */ manager: string | null; contents: DatabaseContents; from: string | null; example?: boolean; /** 從「拿一份名單來核對」進來。 */ check?: boolean; /** 在表格上直接按 Ctrl+V 帶過來的內容。 */ initial?: string; onClose: () => void
+export function PasteView({ db, manager, contents, from, example = false, check = false, initial = '', onFiles, onClose, onDone, reload }: {
+  db: string; /** 自己就是管理者時是 null。 */ manager: string | null; contents: DatabaseContents; from: string | null; example?: boolean; /** 從「拿一份名單來核對」進來。 */ check?: boolean; /** 在表格上直接按 Ctrl+V 帶過來的內容。 */ initial?: string; /** 選了整個檔案，改走匯入。 */ onFiles: (files: File[]) => void; onClose: () => void
   onDone: (table: string, created: boolean, /** 打開後只列出這些。 */ condition?: Condition) => Promise<void>; reload: () => Promise<void>
 }) {
   const api = useApi()
@@ -99,16 +100,30 @@ export function PasteView({ db, manager, contents, from, example = false, check 
   useEffect(() => { if (source.current && text.includes('\n')) requestAnimationFrame(() => source.current?.scrollTo({ left: 0, top: 0 })) }, [data])
 
   const table = contents.tables.find((t) => t.name === target)
+  // 核對名單只收貼上的編號。
+  const takesFiles = !check && (contents.canCreateTables || contents.tables.some(writable))
+  const [over, setOver] = useState(false)
+  const take = (list: FileList) => {
+    const files = [...list].filter((f) => SHEET_TYPES.split(',').some((t) => f.name.toLowerCase().endsWith(t)))
+    if (files.length) onFiles(files)
+    else setError('這裡只收 Excel 或 CSV 檔。')
+  }
+  const files = (e: { types: readonly string[] }) => takesFiles && e.types.includes('Files')
   const about = { notes: pasted && 'rows' in pasted && pasted.notes || [], keep, onKeep: setKeep }
   return (
-    <section className="paste" aria-label="貼上資料">
+    <section className="paste" aria-label="貼上資料" data-over={over || undefined}
+      onDragOver={(e) => { if (files(e.dataTransfer)) { e.preventDefault(); setOver(true) } }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false) }}
+      onDrop={(e) => { if (files(e.dataTransfer)) { e.preventDefault(); setOver(false); take(e.dataTransfer.files) } }}
+      // 從 Excel 複製的格子有時也附一張圖，有文字就當成貼上內容。
+      onPaste={(e) => { if (files(e.clipboardData) && !e.clipboardData.types.includes('text/plain')) { e.preventDefault(); take(e.clipboardData.files) } }}>
       <header className="table-head">
         <h1>{check ? `拿名單來核對「${from}」` : '貼上資料'}</h1>
         <Hint>{check ? '貼上編號或名字，一行一個。會先列出誰在名單上、誰不在，按下標記之前都不會改。' : '按下寫入之前，表格裡的資料都不會改。'}</Hint>
       </header>
       <div className="paste-body">
         <div className="paste-source">
-          <label htmlFor="pasted">你貼的內容</label>
+          {takesFiles && !text && <div className="paste-file"><strong>有 Excel 或 CSV 檔</strong><FilePick accept={SHEET_TYPES} onPick={(f) => onFiles([f])} onMany={contents.canCreateTables ? onFiles : undefined} /></div>}
+          <label htmlFor="pasted">{takesFiles && !text ? '或貼上內容' : '你貼的內容'}</label>
           <textarea id="pasted" autoFocus spellCheck={false} wrap={text.includes('\t') ? 'off' : 'soft'} value={text} ref={source}
             placeholder="從 Excel、網頁或其他地方複製，再貼到這裡" onChange={(e) => { setText(e.target.value); setHeaded(undefined); setKeep([]) }} />
           {data && rows && !(pasted && 'headed' in pasted) && rows.length > 1 && (
@@ -141,7 +156,7 @@ export function PasteView({ db, manager, contents, from, example = false, check 
                 : pasted && 'text' in pasted ? (
                   <div className="notice warn" role="status"><strong>分不出每一格是什麼。</strong>請一行一筆，每一格用逗號或空格隔開。</div>
                 ) : data ? <Hint>只有欄位名稱，沒有資料。</Hint>
-                  : <Hint>{text.trim() ? '讀取中…' : check ? '貼上後，這裡會列出誰在名單上、誰不在。' : '貼上後，這裡會列出適合放進哪張表，以及哪些是新的、哪些已經有了。'}</Hint>}
+                  : <Hint>{text.trim() ? '讀取中…' : check ? '貼上後，這裡會列出誰在名單上、誰不在。' : '貼上或選檔案後，這裡會列出適合放進哪張表，以及哪些是新的、哪些已經有了。'}</Hint>}
               {!text && contents.canCreateTables && <p>手邊沒有清單？<button className="link" onClick={() => setText(EXAMPLE)}>用範例試一次</button></p>}
             </div>
             <Foot onClose={onClose} />
