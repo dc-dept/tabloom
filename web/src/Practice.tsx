@@ -6,6 +6,7 @@ import type { Table } from '../../shared/types.ts'
 import { ACTED, CHANGED, clock, useApi, type DatabaseApi } from './api.ts'
 import { saveFile, saveSheet } from './files.ts'
 import { useNextMove } from './nextMove.ts'
+import { usePhone } from './phone.ts'
 import { LevelPic } from './PracticePics.tsx'
 import { Dialog, Hint } from './ui.tsx'
 
@@ -51,7 +52,7 @@ export const PracticeEntry = ({ practice, onOpen }: { practice: Practice; onOpen
 )
 
 /** 挑一關。由淺入深排好，但想從哪一關開始都可以。 */
-export function PracticeDialog({ practice, onStarted, onContinue, onClose }: { practice: Practice; onStarted: (table: string | null, now: Practice) => void; onContinue: () => void; onClose: () => void }) {
+export function PracticeDialog({ practice, onStarted, onContinue, onCleared, onClose }: { practice: Practice; onCleared: (now: Practice) => void; onStarted: (table: string | null, now: Practice) => void; onContinue: () => void; onClose: () => void }) {
   const api = useApi()
   const [picking, setPicking] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const { now, done, scenes } = practice, next = LEVELS.find((l) => !done.includes(l.no))?.no ?? LAST
@@ -82,7 +83,7 @@ export function PracticeDialog({ practice, onStarted, onContinue, onClose }: { p
           </section>
         ))}
         {error && <p className="error" role="alert">{error}</p>}
-        {now ? <div className="actions"><button className="primary" disabled={busy} onClick={onContinue}>接著練{levelName(now)}</button></div>
+        {now ? <div className="actions"><button disabled={busy} title="過了哪幾關仍然記得" onClick={() => { setBusy(true); setError(''); api.endPractice().then(onCleared, (e: Error) => { setError(e.message); setBusy(false) }) }}>清掉練習的表</button><button className="primary" disabled={busy} onClick={onContinue}>接著練{levelName(now)}</button></div>
           : <div className="actions"><button className="primary" disabled={busy} onClick={() => start(next)}>{done.length ? `開始第 ${next} 關` : '從第 1 關開始'}</button></div>}
       </>}
     </Dialog>
@@ -92,8 +93,8 @@ export function PracticeDialog({ practice, onStarted, onContinue, onClose }: { p
 /** 要做的事畫成一串：按鈕畫成按鈕的樣子，自己打的字加底色，一眼就看得完。 */
 const Way = ({ way }: { way: Move[] }) => (
   <ol className="practice-way">{way.flatMap((m, i) => {
-    const before = way[i - 1], joined = 'press' in m && m.fill ? way[i + 1] : undefined
-    return before && 'press' in before && before.fill ? [] : [<li key={i}><One move={m} />{joined && <One move={joined} />}</li>]
+    const before = way[i - 1], typed = (move: Move | undefined) => !!move && ('cell' in move || ('press' in move && !!move.fill)), joined = typed(m) && way[i + 1] && 'act' in way[i + 1]! ? way[i + 1] : undefined
+    return typed(before) && 'act' in m ? [] : [<li key={i} data-at={i} data-with={joined && i + 1}><One move={m} />{joined && <One move={joined} />}</li>]
   })}</ol>
 )
 const One = ({ move: m }: { move: Move }) => ('press' in m ? <kbd>{m.press}</kbd> : 'cell' in m ? <span className="at-cell"><b>{m.cell}</b><i>{m.field}</i></span> : <span className="act">{m.act}</span>)
@@ -104,7 +105,7 @@ export function PracticePanel({ practice, checking, tables, table, onTable, onSt
   onTable: (name: string) => void; onStarted: (table: string | null, now: Practice) => void
   onPick: () => void; onCleared: (now: Practice) => void; onHide: () => void
 }) {
-  const api = useApi(), { now, owner } = practice, { level, scene } = now, last = level === LAST
+  const api = useApi(), usesPhone = usePhone(), { now, owner } = practice, { level, scene } = now, last = level === LAST
   const steps = stepsOf(level, scene, owner), reached = new Set(now.steps), current = steps.find((s) => !reached.has(s.id))
   const [picked, setPicked] = useState<string | null>(null), [hinted, setHinted] = useState<string[]>([]), [given, setGiven] = useState<string[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState('')
   // 做到新的一步，就接著看下一步。
@@ -120,8 +121,9 @@ export function PracticePanel({ practice, checking, tables, table, onTable, onSt
   }
   const placeOf = (s: PracticeStep) => (s.at ? now.tables[s.at] : undefined)
   const place = shown && placeOf(shown), away = !!place && place !== table, wanting = !!shown?.give && !given.includes(shown.give), blank = last && !!shown && !hinted.includes(shown.id)
+  const way = shown ? (usesPhone && shown.phone) || shown.way : []
   // 綜合挑戰要自己想，問了才指。
-  useNextMove(shown && !checking && !reached.has(shown.id) && !away && !wanting && !blank ? shown.way : null)
+  useNextMove(shown && !checking && !reached.has(shown.id) && !away && !wanting && !blank ? way : null)
   const other = SCENES.filter((s) => s.id !== scene), fresh = other.find((s) => !practice.scenes.includes(s.id)) ?? other[0]!
   return (
     <aside className="help practice" aria-label="動手練習">
@@ -138,7 +140,7 @@ export function PracticePanel({ practice, checking, tables, table, onTable, onSt
             {shown.give && <button data-next={wanting || undefined} onClick={() => give(shown.give!)}>{shown.give === 'sheet' ? '↓ 下載練習檔' : '↓ 下載練習照片'}</button>}
             {away && <button data-next={!wanting || undefined} onClick={() => onTable(place)}>打開「{place}」</button>}
           </p>}
-          {blank ? <button className="link" onClick={() => setHinted([...hinted, shown.id])}>想不起來？</button> : <Way way={shown.way} />}
+          {blank ? <button className="link" onClick={() => setHinted([...hinted, shown.id])}>想不起來？</button> : <Way way={way} />}
         </section>
       )}
       {!current && (
@@ -149,7 +151,7 @@ export function PracticePanel({ practice, checking, tables, table, onTable, onSt
         </div>
       )}
       {error && <p className="error" role="alert">{error}</p>}
-      <p className="practice-foot"><button className="link" disabled={busy} onClick={() => start(level, scene)}>這一關重來</button><button className="link" disabled={busy} title="過了哪幾關仍然記得" onClick={() => run(api.endPractice(), onCleared)}>{tables.some((t) => t.practice) ? '練完了，清掉練習的表' : '不練了'}</button></p>
+      <p className="practice-foot" data-won={!current || undefined}><button className="link" disabled={busy} onClick={() => start(level, scene)}>這一關重來</button><button className="link" disabled={busy} title="過了哪幾關仍然記得" onClick={() => run(api.endPractice(), onCleared)}>{tables.some((t) => t.practice) ? '練完了，清掉練習的表' : '不練了'}</button></p>
     </aside>
   )
 }

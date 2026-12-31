@@ -99,14 +99,19 @@ export function HandDraft({ table, days, me, onClose, onDone }: { table: string;
     : <Dialog title="這些表由誰負責" onClose={onClose}>{error ? <p className="error" role="alert">{error}</p> : <p className="hint">正在讀取可以交給誰…</p>}</Dialog>
 }
 
+const MOST_NAMES = 10
 /** 停用之後，他負責的由誰接。 */
-export function DutiesList({ duties: { databases, tables } }: { duties: Duties }) {
+export function DutiesList({ duties: { databases, tables, list } }: { duties: Duties }) {
   const stuck = databases.filter((d) => !d.deputy)
   return (
     <ul>
       {stuck.length > 0 && <li>「{stuck.map((d) => d.name).join('」「')}」停用後沒有人能管理。先換人管理，或指定代理人。</li>}
       {databases.map((d) => d.deputy && <li key={d.name}>「{d.name}」會請代理人 {shortName(d.deputy)} 接手。</li>)}
-      {tables > 0 && <li><strong>負責的 {tables} 張表先由管理者接手</strong>，再到「要處理的」選由誰負責。</li>}
+      {tables > 0 && <li><strong>他負責的 {tables} 張表，先由管理者接手：</strong>
+        <ul className="duty-tables">{list.map((d) => <li key={d.database}>「{d.database}」的 {d.tables.slice(0, MOST_NAMES).join('、')}
+          {d.tables.length > MOST_NAMES && <details><summary>還有 {d.tables.length - MOST_NAMES} 張</summary>{d.tables.slice(MOST_NAMES).join('、')}</details>}
+          {d.more > 0 && `${d.tables.length ? '，另外 ' : ''}${d.more} 張你看不到的表`}</li>)}</ul></li>}
+      {tables > 0 && <li>停用後到「要處理的」，選由誰負責。</li>}
     </ul>
   )
 }

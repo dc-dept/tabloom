@@ -35,12 +35,14 @@ interface Props {
   total: number
   onOpen: (row: Row) => void
   onAddField: () => void
+  /** 剛加的，以及正在依它篩選或排序的欄位，優先列出來。 */
+  wanted: ReadonlySet<string>
   /** 列在資料後面的建議，不佔掉一打開就看得到的位置。 */
   foot?: ReactNode
 }
 
 /** 手機上的表格：一筆一張卡片，不必左右捲動就看得到每一項內容。 */
-export function Cards({ filtered, table, fields, page, terms, groupBy, due, arrangement, sortedByGroup, checked, onCheck, onCheckAll, total, onToggleGroup, onOpen, onAddField, foot }: Props) {
+export function Cards({ filtered, table, fields, page, terms, groupBy, due, arrangement, sortedByGroup, checked, onCheck, onCheckAll, total, onToggleGroup, onOpen, onAddField, wanted, foot }: Props) {
   const paintRow = usePaint(table), waiting = useWaitingCells(table)
   const low = table.fields.some((f) => f.rollup) ? lowOf(table.fields) : null
   const title = fields.find((f) => f.name === table.labelField) ?? fields[0]
@@ -50,11 +52,12 @@ export function Cards({ filtered, table, fields, page, terms, groupBy, due, arra
   const status = statusField(table) ?? fields.find((f) => f.kind === 'select'), end = status && fields.includes(status) && status !== title ? status : undefined
   const dates = fields.filter((f) => (f.kind === 'date' || f.kind === 'datetime') && f !== title), when = dates.find((f) => due.has(f.name)) ?? dates.find((f) => ENDS.test(f.name)) ?? dates[0]
   const plain = (f: Field) => ['person', 'link', 'links', 'text', 'select', 'multi'].includes(f.kind)
+  const ahead = (f: Field, row: Row) => Number(found(display(f, row))) * 2 + Number(wanted.has(f.name))
   const listed = (row: Row) => {
     const filled = fields.filter((f) => f !== title && f !== end && f !== when && (f.kind === 'checkbox' ? row.values[f.name] === true : display(f, row) || waiting.has(`${row.id}\n${f.name}`)))
     // 在手機上多半是要打電話，所以能撥的一定列出來；文件的連結、照片、搜尋找到的和等同意的也是。
     const own = filled.filter((f) => pictureOf(f, row.values[f.name]) || waiting.has(`${row.id}\n${f.name}`) || linkOf(f, row.values[f.name])?.startsWith('tel:') || namedLink(f, row.values[f.name]) || f.kind === 'file' || f.kind === 'longtext' && found(display(f, row)))
-    return { own, brief: filled.filter((f) => !own.includes(f) && f.kind !== 'longtext').sort((a, b) => Number(found(display(b, row))) - Number(found(display(a, row)))).slice(0, SHOWN) }
+    return { own, brief: filled.filter((f) => !own.includes(f) && f.kind !== 'longtext').sort((a, b) => ahead(b, row) - ahead(a, row)).slice(0, SHOWN) }
   }
   const card = (row: Row, i: number) => {
     const painted = paintRow(row)
@@ -71,8 +74,8 @@ export function Cards({ filtered, table, fields, page, terms, groupBy, due, arra
           </label>
         )}
         <button className="card-title"><span>{name ? <Found text={name} terms={terms} /> : rowTitle(table, row)}{short && <span className="mark-low">低於{low.floor[0]!.name}</span>}<WaitingMark at={waiting.get(row.id ?? '')} />{title && <WaitingMark at={waiting.get(`${row.id}\n${title.name}`)} />}</span></button>
-        {when && display(when, row) && <span className="card-when" title={when.name} {...tint(cellPaint(when, row, painted).base)}><Cell field={when} row={row} terms={terms} due={due.has(when.name)} /></span>}
-        {brief.length > 0 && <p className="card-brief">{brief.map((f) => <span key={f.name} title={f.name} {...tint(cellPaint(f, row, { cells: painted.cells }).base)}>{!plain(f) && f.kind !== 'checkbox' && <i>{fullName(f)} </i>}{f.kind === 'checkbox' ? `✓ ${f.name.replace(/^是否(?=.)/, '')}` : f.kind === 'person' ? <Found text={personName(f, display(f, row))} terms={terms} /> : <Found text={display(f, row)} terms={terms} />}<MadeMark row={row.id} field={f.name} /></span>)}</p>}
+        {when && display(when, row) && <span className="card-when" title={when.name} {...tint(cellPaint(when, row, painted).base)}>{dates.length > 1 && <i>{fullName(when)}</i>}<Cell field={when} row={row} terms={terms} due={due.has(when.name)} /></span>}
+        {brief.length > 0 && <p className="card-brief">{brief.map((f) => <span key={f.name} title={f.name} data-whole={!plain(f) || undefined} {...tint(cellPaint(f, row, { cells: painted.cells }).base)}>{!plain(f) && f.kind !== 'checkbox' && <i>{fullName(f)} </i>}{f.kind === 'checkbox' ? `✓ ${f.name.replace(/^是否(?=.)/, '')}` : f.kind === 'person' ? <Found text={personName(f, display(f, row))} terms={terms} /> : <Found text={display(f, row)} terms={terms} />}<MadeMark row={row.id} field={f.name} /></span>)}</p>}
         {end && display(end, row) && <span className="card-end"><Cell field={end} row={row} terms={terms} due={false} mark={cellPaint(end, row, painted).chip} /><MadeMark row={row.id} field={end.name} /></span>}
         {row.id && <PeerNote row={row.id} />}
         {own.length > 0 && (

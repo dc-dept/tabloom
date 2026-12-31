@@ -1,0 +1,71 @@
+# 公司的值（網址、映像檔庫等）寫在內部的私有 repo，不要改這個檔案。
+
+# 必填：使用者看到的網域
+host: ""
+# 必填：第一位管理員的 email
+adminEmail: ""
+
+# 映像檔位址，例如 Harbor 的 proxy cache：harbor.example.com/ghcr/dc-dept/tabloom
+image:
+  repository: ghcr.io/dc-dept/tabloom
+  tag: main
+# 映像檔庫需要登入時，填 docker-registry 類型的 Secret 名稱
+imagePullSecrets: []
+
+# 事先建立的 Secret，內容見 README
+secretName: tabloom
+
+ingress:
+  className: ""
+  # 憑證的 Secret；由平台統一處理憑證時留空
+  tlsSecret: ""
+  annotations:
+    # 匯入 CSV 的上限是 40 MB，ingress-nginx 預設只接受 1 MB
+    nginx.ingress.kubernetes.io/proxy-body-size: 40m
+
+# 試用站：自動加入示範資料，並且只能連到放示範資料的那一台
+trial: true
+# 測試區：登入的人自動加入示範資料，每天清晨 4 點後整份重建。只有 trial 開著時有作用
+playground: true
+# trial 關閉時必填：可以連線的資料庫主機，逗號分隔，例如 .db.example.com
+databaseHosts: ""
+
+# 公司帳號登入（OpenID Connect，例如 Keycloak）。issuer 有填才啟用，密鑰是 Secret 的 OIDC_CLIENT_SECRET
+oidc:
+  issuer: ""
+  clientId: tabloom
+  # 使用者不能自己改 email 時才設成 true
+  trustEmail: false
+  groupsClaim: ""
+
+# 內部網站用公司自己的憑證機構時，填放根憑證（PEM）的 ConfigMap
+ca:
+  configMap: ""
+  key: ca.crt
+
+# 其他環境變數（MAIL_*、AI_*、TZ 等），寫法和 Pod 的 env 相同，可以用 valueFrom 讀 Secret
+extraEnv: []
+
+# 放在同一個 namespace 的 PostgreSQL。改用 DBaaS 時設成 false，並在 Secret 放 DATABASE_URL 與 DATA_URL
+postgres:
+  enabled: true
+  # 留空時使用 <image.repository>:postgres-17
+  image: ""
+  storage: 10Gi
+  storageClassName: ""
+
+# 定時檢查 image.tag 有沒有新版本
+autoUpdate:
+  enabled: true
+  schedule: "*/5 * * * *"
+
+resources:
+  tabloom:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: "1", memory: 512Mi }
+  postgres:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: "1", memory: 1Gi }
+  autoUpdate:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { cpu: 200m, memory: 128Mi }

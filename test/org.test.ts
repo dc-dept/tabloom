@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest'
-import { eventText, readRoster, reasonText, type AccessEvent, type AccessTodo, type OrgNews, type RegroupInput, type RegroupPreview, type RegroupStart, type Review, type RosterPreview, type RosterRow } from '../shared/org.ts'
+import { eventText, readRoster, reasonText, type AccessEvent, type AccessTodo, type OrgNews, type RegroupInput, type RegroupPreview, type RegroupStart, type Review, type RosterPreview, type RosterRow, type Whom } from '../shared/org.ts'
+import type { Duties } from '../shared/handoff.ts'
 import type { Database, DatabaseContents, Members } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
@@ -102,6 +103,44 @@ test('調部門：舊部門的馬上收回、新部門的自動有；個別開�
   expect(await seen(amy)).toBeNull()
   expect((await members()).members.map((m) => m.email)).toEqual(['owner@example.com', 'ben@example.com'])
   expect((await said(url('access-events')))[0]).toBe('amy@example.com 不能再用「業務資料」，原本可以改｜期限到了，沒有人確認')
+  const whom = () => ok<Whom>('GET', '/api/access/whom', undefined, amy), about = [{ id: db, name: '業務資料', manager: 'owner@example.com', at: expect.any(String) }]
+  expect(await whom()).toMatchObject({ ended: about, less: [] })
+  // 新部門可以看：不是不能用，是只剩下看。
+  const share = await shareTo(buying, 'view')
+  expect(await whom()).toMatchObject({ ended: [], less: about })
+  // 部門的也停了，還是說得出原本是期限到了；管理者自己移除的就不說。
+  await ok('DELETE', url('groups', share))
+  expect(await whom()).toMatchObject({ ended: about, less: [] })
+  await ok('POST', url('members'), { email: 'amy@example.com', access: 'edit' })
+  expect(await whom()).toMatchObject({ ended: [], less: [] })
+  await ok('DELETE', url('members', ids.amy!))
+  expect(await whom()).toMatchObject({ ended: [], less: [] })
+})
+
+test('停用前說出負責哪幾張表：系統管理員看不到的只說有幾張', async () => {
+  await ok('POST', url('members'), { email: 'amy@example.com', access: 'edit' })
+  for (const name of ['商機', '設備借用']) await ok('POST', url('tables'), { name, fields: [{ name: '名稱', kind: 'text' }] }, amy)
+  await pool.query(`delete from tabloom.drafts`)
+  const duties = async (who = owner) => (await ok<Duties>('GET', `/api/users/${ids.amy}/duties`, undefined, who))
+  expect(await duties()).toMatchObject({ tables: 2, list: [{ database: '業務資料', tables: ['商機', '設備借用'], more: 0 }] })
+  // 另一位系統管理員：不是成員時不知道表名，成員也只知道看得到的。
+  await pool.query(`update tabloom.users set admin = true where email = 'ben@example.com'`)
+  try {
+    expect(await duties(ben)).toMatchObject({ tables: 2, list: [{ database: '業務資料', tables: [], more: 2 }] })
+    await ok('POST', url('members'), { email: 'ben@example.com', access: 'view', hidden: ['商機'] })
+    expect(await duties(ben)).toMatchObject({ list: [{ tables: ['設備借用'], more: 1 }] })
+    await pool.query(`insert into tabloom.drafts (database_id, table_name) values ($1, '設備借用')`, [db])
+    expect(await duties(ben)).toMatchObject({ list: [{ tables: [], more: 2 }] })
+  } finally { await pool.query(`update tabloom.users set admin = false where email = 'ben@example.com'`) }
+})
+
+test('只貼換部門的那一個人：說出他還留在舊部門；整份都貼時就真的離開', async () => {
+  await group('業務部', 'amy', 'ben'); await group('採購部')
+  const look = (...rows: RosterRow[]) => ok<RosterPreview>('POST', '/api/org/roster/preview', { rows, create: [] })
+  expect((await look(row('amy', '採購部'))).stay).toEqual([{ email: 'amy@example.com', groups: ['業務部'] }])
+  const full = await look(row('amy', '採購部'), row('ben', '業務部'))
+  expect(full.stay).toEqual([])
+  expect(full.groups).toMatchObject([{ name: '採購部', join: ['amy@example.com'] }, { name: '業務部', leave: ['amy@example.com'] }])
 })
 
 test('負責人一次確認：留著、移除、改成跟著群組；確認過就不再問', async () => {

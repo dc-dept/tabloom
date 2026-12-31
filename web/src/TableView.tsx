@@ -163,7 +163,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
   const api = useApi(), origin = useOrigin()
   const phone = usePhone(), side = useSide()
   const head = useRef<HTMLElement>(null)
-  const cards = useCards()
+  const cards = useCards(), [added, setAdded] = useState<string[]>([])
   const saved = clean(view?.config ?? emptyConfig(), table)
   // 尚未儲存的篩選與排序只影響自己的畫面；按「更新」才會套用給所有人。
   const [aim] = useState(() => aimOf(db, table.name, view?.id))
@@ -1243,6 +1243,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
     const was = before.current
     if (!was || table.fields.length <= was.length) return
     before.current = null
+    setAdded(table.fields.flatMap((f) => (was.includes(f.name) ? [] : [f.name])))
     const next = gainsOf({ ...table, fields: table.fields.filter((f) => !was.includes(f.name)) }, false).find((g) => g.field)
     const beside = table.fields.find((f) => f.cell && !was.includes(f.name))
     const byItself = table.fields.find((f) => !was.includes(f.name) && (f.lookup || f.rollup || f.formula))
@@ -1600,7 +1601,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
                 groupBy={groupBy} onToggleGroup={toggleGroup} due={due}
                 checked={checked} onCheckAll={!group && total > page.rows.length && total <= MAX_CHANGES ? () => { chooseAll().catch(fail) } : null} total={total}
                 onCheck={(picking || checked.size > 0) && table.primaryKey && (table.can.update || table.can.delete) ? (ids) => { setFar(known()); setChecked(ids) } : null}
-                onOpen={(row) => { /* 上一筆的提示會蓋住這一筆下面的按鈕。 */ if (phone) setNotice(null); openRow(row) }} onAddField={() => setModal({ type: 'field', field: null })} />
+                onOpen={(row) => { /* 上一筆的提示會蓋住這一筆下面的按鈕。 */ if (phone) setNotice(null); openRow(row) }} onAddField={() => setModal({ type: 'field', field: null })} wanted={new Set([...added, ...config.filters.map((f) => f.field), ...sorts.map((s) => s.field)])} />
             ) : <Grid filtered={config.filters.length > 0 || !!search.trim()} narrow={panel !== null} brief={!!folded && groupBy.length > 0} table={table} fields={folded && groupBy.length ? byTotal(fields, totals, page.groups.some((g) => g.open)) : fields} page={page} terms={searchTerms(search)} offset={offset}
               groupBy={groupBy} onToggleGroup={toggleGroup}
               due={due}

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { canGroup, type Arrangement, type Field, type ViewConfig } from '../../shared/types.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
 import { yearsOf } from '../../shared/spread.ts'
@@ -58,7 +58,14 @@ export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arran
   const phone = usePhone(), whoSees = useWhoSees()
   // 手機畫面小，只留搜尋與篩選，其他的按一下才列出來。
   const [more, setMore] = useState(false)
-  const close = () => setOpen(null)
+  const close = () => { setOpen(null); if (phone) setMore(false) }
+  // 按了資料就把工具收起來，不占掉半個畫面。等那一下做完才收，不會按到別的地方。
+  useEffect(() => {
+    if (!phone || !more) return
+    const away = (e: MouseEvent) => { if ((e.target as Element).closest('.content, .cards, .bottombar')) setTimeout(() => setMore(false)) }
+    document.addEventListener('click', away)
+    return () => document.removeEventListener('click', away)
+  }, [phone, more])
   // 自動編號對新手沒有意義，不列在選單裡；已經用到的除外。
   const listed = fields.filter((f) => !(f.primaryKey && f.readonly) || config.filters.some((x) => x.field === f.name) || config.sorts.some((x) => x.field === f.name))
   // 遮住的欄位只能看，不能用來找或排。
@@ -139,7 +146,7 @@ export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arran
         )}
       </div>
       {layout?.cards && hide}
-      {phone && <button className="tool" aria-expanded={more} onClick={() => { if (!more) close(); setMore(!more) }}>{more ? '收起工具' : '其他工具'}</button>}
+      {phone && <button className="tool" aria-expanded={more} onClick={() => { if (!more) setOpen(null); setMore(!more) }}>{more ? '收起工具' : '其他工具'}</button>}
       {!layout?.summary && <div className="anchor">
         {button('sort', '排序', sorts.length)}
         {open === 'sort' && (

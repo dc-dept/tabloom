@@ -124,6 +124,8 @@ function RosterPaste({ onDone }: { onDone: () => void }) {
         {create.length > 0 && <p>會建立：{create.map((c) => <label key={c} className="toggle"><input type="checkbox" checked disabled={look.busy} onChange={() => toggle(c, false)} />「{c}」</label>)}</p>}
         <Shifts shifts={p.shifts} />
         {p.groups.length > 0 && <section><h3>群組的成員</h3><ul>{p.groups.map((g) => <li key={g.name}>「{g.name}」{[g.join.length && `加入 ${g.join.length} 人`, g.leave.length && `離開 ${g.leave.length} 人`].filter(Boolean).join('，')}<People list={[...g.join.map((e) => `${e}（加入）`), ...g.leave.map((e) => `${e}（離開）`)]} text="看是誰" /></li>)}</ul></section>}
+        {p.stay.length > 0 && <section className="notice warn"><h3>還留在原本的部門</h3><ul>{p.stay.slice(0, 20).map((s) => <li key={s.email}><b>{s.email}</b> 仍然在{s.groups.map((g) => `「${g}」`).join('')}，那邊的權限也還在</li>)}</ul>
+          {p.stay.length > 20 && <p>還有 {p.stay.length - 20} 人也是。</p>}<p>名單沒提到的部門不會動。要讓他們離開，請把那個部門的人一起貼上，或到「群組」移除。</p></section>}
         {p.stop.length > 0 && <section><h3>名單寫著離職，會停用帳號</h3><p className="org-people">{p.stop.join('、')}</p><DutiesList duties={p.duties} /></section>}
         {p.spared.length > 0 && <p className="hint">系統管理員不會因為名單停用：{p.spared.join('、')}。</p>}
         <People list={p.missing} text={`${p.missing.length} 人不在名單上，帳號先不動`} />

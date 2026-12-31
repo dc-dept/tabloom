@@ -2508,7 +2508,7 @@ button.need[data-missing] { min-height: 0; padding: 2px 8px 2px 3px; font-weight
 /* 由誰接手。 */
 .heirs { display: grid; } .heirs li { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.1fr); align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); } .heirs li > span:first-child { display: grid; min-width: 0; overflow-wrap: anywhere; }
 /* 停用一個人之前，先看他負責什麼。 */
-.people li:has(> .leaver) { flex-wrap: wrap; } .leaver { flex: 1 0 100%; display: grid; gap: 6px; }
+.people li:has(> .leaver) { flex-wrap: wrap; } .leaver { flex: 1 0 100%; display: grid; gap: 6px; } .leaver ul { display: grid; gap: 4px; margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
 /* 平台總覽的三張圖：有人管、有人用、問題有解決。 */
 .success { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 10px; }
 .success article { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; }
@@ -2824,3 +2824,25 @@ form > .actions.stay { flex-wrap: wrap; }
 .edge-label > span { white-space: nowrap; } .edge-label[data-crowded]:not([data-on=true]), [data-far] > .edge-label { display: none; }
 [data-far] > .table-box > .icon { display: none; } [data-far] > .table-box > button:first-child { grid-column: 1 / -1; padding: 0 4px; line-height: 1.1; text-align: center; }
 .table-box > button > span { white-space: normal; text-wrap: balance; }
+/* 手機卡片：不只一個日期時，右上角的寫出是哪一個；數字和日期不拆成兩行。 */
+.card-when > i { margin-right: 6px; color: var(--muted); font-size: 12px; font-style: normal; } .card-brief > [data-whole] { white-space: nowrap; }
+@media (max-width: 760px) { .formula-step > select:first-child:nth-last-child(n+3) { flex: 1 0 100%; } }
+.cards .card:not(:has(> .card-end)) > .card-brief { grid-column: 1 / -1; }
+
+/* 動手練習：旁邊那一串標出正要按的那一樣。手機上只占三行，上面的表格才看得到；重來和清掉收進「換一關」。 */
+.practice-way li[data-now] > :is(kbd, .act, .at-cell) { outline: 2px solid var(--weft); outline-offset: 1px; }
+@media (max-width: 760px) {
+  .practice { max-height: 40vh; padding: 6px 16px 8px; }
+  .practice-dots { margin-bottom: 8px; }
+  .practice .practice-way { flex-wrap: nowrap; justify-self: stretch; margin: 0 -16px; padding: 3px 16px; overflow-x: auto; scrollbar-width: none; } .practice-way li { flex: none; }
+  .practice-foot:not([data-won]) { display: none; }
+  body:has(.practice) :is(.gains, .status .gains) { display: none; }
+}
+.practice-cue { position: fixed; inset: auto; margin: 0; padding: 4px 12px; border: 2px solid var(--weft); border-radius: 8px; background: var(--warn-soft); color: var(--text); font-size: 15px; font-weight: 600; pointer-events: none; }
+@media (max-width: 760px) {
+  /* 工具打開時表格不能被壓到看不見：留住高度，整頁往下捲。表名放在最上面那一列，要一起算進來才不會被切掉。 */
+  .app:has(> .practice):has(.toolbar:is([data-more=true], :has(.popover))) {
+    > main { margin-top: -50px; padding-top: 50px; overflow-y: auto; } > main > * { flex-shrink: 0; } > main > .content:has(> .grid) { flex: 1 0 230px; height: 230px; }
+    > .topbar { z-index: 2; pointer-events: none; } > .topbar > * { pointer-events: auto; }
+  }
+}

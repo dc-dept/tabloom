@@ -1,0 +1,4 @@
+apiVersion: v2
+name: tabloom
+description: 在 Kubernetes 上執行 tabloom
+version: 0.1.0
