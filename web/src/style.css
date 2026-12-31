@@ -2560,10 +2560,15 @@ body:has(.tour) .dialog { margin: 24px auto auto 24px; max-width: calc(100vw - v
 .sprout-thanks li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 8px 0; border-top: 1px solid var(--line); } .sprout-thanks li b { font-weight: 600; overflow-wrap: anywhere; } .sprout-thanks li .hint { grid-area: 1 / 2; }
 .sprout-months ol { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin: 0; padding: 0; list-style: none; align-items: end; } .sprout-months li { display: grid; justify-items: center; gap: 4px; font-size: 13px; } .sprout-months i { width: 100%; min-height: 2px; background: var(--line); } .sprout-months i[data-now] { background: var(--accent); }
 .sprout-months table { width: 100%; border-collapse: collapse; } .sprout-months :is(th, td) { padding: 6px 0; border-bottom: 1px solid var(--line); font-weight: 400; text-align: right; font-variant-numeric: tabular-nums; } .sprout-months th:first-child { text-align: left; } .sprout-months tfoot :is(th, td) { font-weight: 600; border: 0; }
+.sprout[data-page=room] { grid-template-columns: minmax(0, 1fr); } .sprout[data-page=room] .sprout-now { display: none; }
+.room { display: grid; gap: 12px; } .room-view { overflow-x: auto; } .room-view > svg { display: block; width: auto; max-width: 100%; max-height: min(320px, 42dvh); margin: 0 auto; border-radius: 10px; }
+.room-view g[role=button] { cursor: grab; touch-action: none; outline: 0; } .room-view g[role=button]:active { cursor: grabbing; } .room-view g[role=button]:focus-visible > rect { stroke: var(--accent); stroke-width: 3; stroke-dasharray: 6 5; } .room-view [data-ghost] { opacity: .6; pointer-events: none; }
+.room-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; min-height: 36px; } .room-bigger { margin-left: auto; }
 .sprout-foot > .hint { margin-right: auto; }
 @media (max-width: 760px) {
   .sprout { grid-template-columns: 1fr; gap: 18px; } .sprout-now { grid-template-columns: 120px 1fr; column-gap: 16px; align-items: center; } .sprout-now .sprout-art { grid-row: span 3; } .sprout-buy, .sprout-now .error { grid-column: 1 / -1; }
-  .sprout-card { min-height: 44px; } .sprout-slots button { min-height: 40px; }
+  .sprout-card { min-height: 44px; } .sprout-slots button, .room-bar button { min-height: 44px; }
+  .room-view > svg { max-width: none; height: 270px; max-height: none; }
 }
 
 /* 團隊任務：全組的進度。 */

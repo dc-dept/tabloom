@@ -1,6 +1,8 @@
 // 每個人自己的一隻絨絨獸（程式裡一直叫 sprout）：整理資料、資料有人用、試新功能都會得到陽光，陽光可以換造型。
 // 每一種陽光都有一天的上限，而且同一筆資料、同一位同事一天只算一次，所以用程式重複送也不會比平常認真用的人多。
 
+import type { Spots } from './room.ts'
+
 export type Gain = 'care' | 'used' | 'look' | 'help' | 'try' | 'tour' | 'share'
 /** each 是一次幾點，most 是一天最多算幾次；試新功能是每一種只算一次。有 full 的，超過那麼多次以後每次只有 1 點。 */
 export const GAINS: Record<Gain, { text: string; how: string; each: number; most: number; full?: number }> = {
@@ -30,7 +32,7 @@ export interface ThanksPage {
 }
 /** 收支：一個月因為什麼得到、花到哪裡、月底剩多少。 */
 export const INCOME = { used: '同事看你整理的資料', care: '整理資料', first: '當天的第一件事', week: `每滿 ${VISIT.days} 天`, look: '打開表格查資料', share: '同事開始用', help: '說出哪筆有錯', tour: '走完導覽', try: '第一次用新功能', idea: '你提的做好了', thanked: '同事送的謝謝' }
-export const SPENDING = { skin: '換造型', thanks: '謝謝同事' }
+export const SPENDING = { skin: '換造型', room: '小房間', thanks: '謝謝同事' }
 export interface Month { /** 2026-12 */ month: string; gains: Partial<Record<keyof typeof INCOME, number>>; spent: Partial<Record<keyof typeof SPENDING, number>>; end: number }
 /** 第一次用會得到陽光的功能，代號和 usage.ts 的 TASKS 相同。 */
 export const TRIED = ['import', 'table', 'field', 'view', 'remind', 'rule', 'automate', 'check', 'confirm', 'gate', 'ask-people', 'answer', 'report', 'comment', 'ask', 'search', 'teams', 'delivery']
@@ -123,6 +125,7 @@ export interface Sprout {
   /** 上次來那天到現在，收到幾次謝謝。 */ thanked: number
   /** 上次來那天到現在，一天最多有幾位同事看過他整理的資料：null 是沒有，0 是有但人少不說幾位，其他是「幾位以上」。 */ seen: number | null
   owned: string[]; worn: Worn; feats: Feats
+  /** 小房間裡擺了什麼。 */ room: Spots
 }
 export const reached = (feats: Feats, quest: QuestId) => { const q = QUESTS.find((x) => x.id === quest)!; return feats[q.of] >= q.goal }
 /** 可以戴的：換過的，或任務完成了，或集滿那一套。 */

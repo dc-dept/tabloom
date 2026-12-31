@@ -746,6 +746,8 @@ export async function ensureSettings(db: Db) {
       spent int not null default 0,
       worn jsonb not null default '{}'
     );
+    -- 小房間裡每一件擺在哪裡：代號對到 [x, y]。
+    alter table tabloom.sprouts add column if not exists room jsonb not null default '{}';
     -- 哪一天因為什麼得到幾次陽光，只給本人看。keys 是打散過的代號，同一筆才不會重複算，隔兩天就清掉。
     create table if not exists tabloom.sunshine (
       user_id bigint not null references tabloom.users on delete cascade,

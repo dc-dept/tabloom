@@ -3,6 +3,7 @@ import type { Person } from '../../shared/account/people.ts'
 import type { RelocateRequest } from '../../shared/table/relocate.ts'
 import type { Chapter, TourAt } from '../../shared/learn/tour.ts'
 import type { FeedbackKind, Verdict } from '../../shared/platform/feedback.ts'
+import type { Spots } from '../../shared/learn/room.ts'
 import type { Reason, Worn } from '../../shared/learn/sprout.ts'
 import type { MadeField } from '../../shared/table/project.ts'
 import type { RegroupInput, ReviewAnswer, RosterInput } from '../../shared/account/org.ts'
@@ -187,6 +188,8 @@ export const account = {
   sproutThanks: () => request('GET /sprout/thanks'),
   thank: (to: string, why: Reason) => request('POST /sprout/thanks', {}, { to, why }),
   sproutMonths: () => request('GET /sprout/months'),
+  buyFurniture: (item: string) => request('POST /sprout/furniture', {}, { item }),
+  placeRoom: (room: Spots) => request('PUT /sprout/room', {}, room),
   hideSprout: (off: boolean) => request('PUT /sprout/off', {}, { off }),
 
   registry: () => request('GET /registry'),

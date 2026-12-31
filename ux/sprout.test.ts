@@ -1,6 +1,7 @@
 import type { Browser } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import type { Suspect } from '../shared/types.ts'
+import { FURNITURE, type Spots } from '../shared/learn/room.ts'
 import { createPool } from '../server/db.ts'
 import { launch, newWorld } from './world.ts'
 import { doubtful } from './doubts.ts'
@@ -61,6 +62,43 @@ test('絨絨獸：先試戴再換，首頁跟著變，也能收起來再帶回�
     await page.getByRole('button', { name: '再帶回來' }).click()
     await page.getByRole('button', { name: '完成', exact: true }).click()
     await card.waitFor()
+  } finally { await pool.end(); await world.close() }
+})
+
+test('小房間：拖著擺、用方向鍵移、收起來再拿出來，重新打開還在', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  const pool = createPool({ connectionString: process.env.UX_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_ux' })
+  try {
+    const page = await world.open(browser)
+    page.setDefaultTimeout(5000)
+    const all = FURNITURE.map((f) => f.id), shot = async (name: string) => { if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-room-${name}.png` }) }
+    await pool.query(`insert into tabloom.sunshine select id, '2026-01-01', 'care', 400, '{}' from tabloom.users`)
+    const owns = (owned: string[], room: object) => pool.query('insert into tabloom.sprouts (user_id, owned, room) select id, $1, $2 from tabloom.users on conflict (user_id) do update set owned = excluded.owned, room = excluded.room', [owned, room])
+    await owns(['room-plant', 'room-window'], { 'room-plant': [262, 212] })
+    const open = async () => { await page.reload(); await page.locator('.sidebar').getByRole('button', { name: '首頁' }).click(); await page.locator('.sprout-card').click(); await page.getByRole('button', { name: '房間', exact: true }).click() }
+    await open()
+    const saved = async () => (await pool.query<{ room: Spots }>(`select room from tabloom.sprouts where 'room-plant' = any(owned) limit 1`)).rows[0]!.room
+    const plant = page.getByRole('button', { name: '盆栽，用方向鍵移動' }), at = (await plant.boundingBox())!
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2); await page.mouse.down(); await page.mouse.move(at.x - 60, at.y + 90, { steps: 4 }); await page.mouse.up()
+    await expect.poll(async () => (await saved())['room-plant']![0]).toBeLessThan(230)
+    const x = (await saved())['room-plant']![0]
+    await plant.focus(); await page.keyboard.press('ArrowRight')
+    await expect.poll(async () => (await saved())['room-plant']![0]).toBe(x + 12)
+    await page.getByRole('button', { name: '把「盆栽」收起來' }).click()
+    await plant.waitFor({ state: 'detached' })
+    await page.getByRole('button', { name: /窗戶 ?收著/ }).click()
+    await page.getByRole('button', { name: '窗戶，用方向鍵移動' }).waitFor()
+    await shot('small')
+    await page.getByRole('button', { name: /房間換大一點/ }).click()
+    await page.getByRole('button', { name: '用 500 點把房間換大' }).waitFor()
+    await owns([...all, 'room-size-1', 'room-size-2', 'room-size-3'], Object.fromEntries(FURNITURE.map((f) => [f.id, f.at])))
+    await open()
+    await page.getByRole('button', { name: '織布機，用方向鍵移動' }).waitFor()
+    await shot('big')
+    await page.setViewportSize({ width: 375, height: 760 })
+    await shot('phone')
+    // 整頁不能跟著橫向捲，只有房間裡可以。
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
   } finally { await pool.end(); await world.close() }
 })
 
