@@ -244,6 +244,8 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
     if (pos && (document.activeElement === document.body || grid.current?.contains(document.activeElement))) grid.current?.querySelector(`[data-cell="${pos.r}-${pos.c}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [pos?.r, pos?.c])
   const [room, setRoom] = useState(0)
+  /** 現在實際有多寬；右邊打開說明時會比 room 小。 */
+  const [now, setNow] = useState(0)
   // 右邊打開一筆時表格會變窄，正在看的那一欄不能被擠到畫面外。
   const looking = useRef(pos)
   looking.current = pos
@@ -253,6 +255,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
     let width = el.clientWidth
     let screen = 0
     const see = () => {
+      setNow(el.clientWidth)
       // 只有視窗變大變小才重新分配；右邊打開一筆時，欄寬不要跟著跳。
       if (window.innerWidth !== screen) { screen = window.innerWidth; setRoom(el.clientWidth) } else setRoom((r) => Math.max(r, el.clientWidth))
     }
@@ -530,7 +533,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
     bare.current = new Set(table.fields.filter((f) => ['text', 'longtext'].includes(f.kind) && rows.every((r) => !r.values[f.name])).map((f) => f.name))
   }
   const [resizing, setResizing] = useState<{ name: string; width: number } | null>(null)
-  const naturalOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? (settled?.owe === f ? 170 : f.formula?.text ? Math.max(220, Math.min(560, (longest.current.of.get(f.name) ?? 0) * (longest.current.of.get(f.name)! > 24 ? 7 : 15) + 90)) : f.kind === 'text' && (CODE_NAME.test(f.name) || SHORT.test(f.name)) ? 130 : bare.current.has(f.name) ? Math.max(120, wide(f.name) * 15 + 72) : f.kind === 'select' ? tagWidth(f) : f.kind === 'number' ? Math.max(112, Math.min(150, wide(f.name) * 15 + 72)) : WIDTH[f.kind] ?? 168) + (due.has(f.name) ? 76 : 0) + (f.look?.style === 'weekday' ? 28 : 0))
+  const naturalOf = (f: Field) => (resizing?.name === f.name ? resizing.width : arrangement.widths?.[f.name] ?? (settled?.owe === f ? 170 : f.formula?.text ? Math.max(220, Math.min(560, (longest.current.of.get(f.name) ?? 0) * (longest.current.of.get(f.name)! > 24 ? 7 : 15) + 90)) : f.kind === 'text' && (CODE_NAME.test(f.name) || SHORT.test(f.name)) ? Math.max(130, Math.min(240, (longest.current.of.get(f.name) ?? 0) * 15 + 34)) : bare.current.has(f.name) ? Math.max(120, wide(f.name) * 15 + 72) : f.kind === 'select' ? tagWidth(f) : f.kind === 'number' ? Math.max(112, Math.min(150, wide(f.name) * 15 + 72)) : WIDTH[f.kind] ?? 168) + (due.has(f.name) ? 76 : 0) + (f.look?.style === 'weekday' ? 28 : 0))
   // 只差一點就放得下時，把多留的空白收起來，最右邊的金額不用捲動就看得到。內容不會因此被截掉。
   const longest = useRef<{ key: string; of: Map<string, number> }>({ key: '', of: new Map() })
   const key = JSON.stringify([table.name, offset, fields.map((f) => f.name), rows.length > 0, fields.some((f) => rows[0]?.values[f.name] === undefined)])
@@ -553,7 +556,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
   if (!resizing) grown.current = room >= 1000 ? shareOut(fields.filter((f) => (across ? !across.tuned(f) : !arrangement.widths?.[f.name])).map((f) => ({ name: f.name, width: naturalOf(f), kind: f.kind })), space - loose) : new Map()
   const widthOf = (f: Field) => { const n = naturalOf(f); return resizing || !squeeze ? n + (resizing?.name === f.name ? 0 : grown.current.get(f.name) ?? 0) : Math.floor(n - (n - tightOf(f)) * squeeze) }
   // 分完還有剩就給最後的空欄，每一列的線才會到底。
-  const rest = resizing || room < 1000 ? 0 : Math.max(0, room - gutter - addWidth - sum(widthOf))
+  const rest = resizing || room < 1000 ? 0 : Math.max(0, Math.min(room, now) - gutter - addWidth - sum(widthOf))
   const [moving, setMoving] = useState<{ from: number; to: number } | null>(null)
   // 拖曳結束時瀏覽器還會送出一次 click，不能當成要修改欄位。
   const moved = useRef(false)

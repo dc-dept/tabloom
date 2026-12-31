@@ -2766,3 +2766,9 @@ form > .actions.stay { flex-wrap: wrap; }
 .stock-now { font-size: 13px; font-weight: 600; color: var(--accent); } .rescued ul { margin: 4px 0 0; padding-left: 20px; }
 @media (max-width: 760px) { .wide-page .grid th .passed { display: none; } }
 .side-until { margin: 0; padding: 0 12px 6px; } .home-until { margin: 0 0 10px; }
+/* 放在公司的平台裡：右下角有平台自己的浮動按鈕，節日還會加裝飾。最下面留空，才能把內容捲到按鈕上面。 */
+[data-hosted] { --corner: 140px; }
+[data-hosted] :is(.help, .panel form, .find-body, .overview, .cards, .board) { padding-bottom: var(--corner); scroll-padding-bottom: var(--corner); }
+[data-hosted] .grid > table { margin-bottom: var(--corner); }
+/* 單筆資料的「儲存」在最右下角，會整顆被蓋住，所以往上抬。手機的在按鈕下面，蓋不到。 */
+@media (min-width: 761px) { [data-hosted] .panel form { padding-bottom: 28px; } [data-hosted] .panel > footer, [data-hosted] .panel form ~ footer { padding-bottom: calc(var(--corner) - 36px); } }
