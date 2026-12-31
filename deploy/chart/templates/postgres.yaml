@@ -1,0 +1,98 @@
+{{- if .Values.postgres.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-db
+  labels: {{- include "tabloom.labels" . | nindent 4 }}
+data:
+  init-db.sh: |- {{- .Files.Get "files/init-db.sh" | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-db
+  labels: {{- include "tabloom.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "tabloom.labels" . | nindent 4 }}
+    app.kubernetes.io/component: db
+  ports:
+    - { name: postgres, port: 5432 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}-db
+  labels: {{- include "tabloom.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ .Release.Name }}-db
+  selector:
+    matchLabels: {{- include "tabloom.labels" . | nindent 6 }}
+      app.kubernetes.io/component: db
+  template:
+    metadata:
+      labels: {{- include "tabloom.labels" . | nindent 8 }}
+        app.kubernetes.io/component: db
+    spec:
+      automountServiceAccountToken: false
+      {{- include "tabloom.pullSecrets" . | nindent 6 }}
+      securityContext: {{- include "tabloom.podSecurity" . | nindent 8 }}
+        # 官方映像檔裡 postgres 的 uid
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+      containers:
+        - name: postgres
+          image: {{ .Values.postgres.image | default (printf "%s:postgres-17" .Values.image.repository) }}
+          securityContext: {{- include "tabloom.containerSecurity" . | nindent 12 }}
+          # 和 deploy/compose.yaml 相同，原因寫在那裡。
+          args: [postgres, -c, max_connections=200, -c, autovacuum_vacuum_scale_factor=0.01]
+          ports:
+            - { name: postgres, containerPort: 5432 }
+          env:
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+            # 只在第一次啟動時使用，見 init-db.sh。
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ .Values.secretName }}, key: SETTINGS_PASSWORD } }
+            - name: SETTINGS_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ .Values.secretName }}, key: SETTINGS_PASSWORD } }
+            - name: DATA_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ .Values.secretName }}, key: DATA_PASSWORD } }
+          readinessProbe:
+            exec: { command: [pg_isready, -h, 127.0.0.1, -U, postgres] }
+            periodSeconds: 5
+          resources: {{- toYaml .Values.resources.postgres | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+            - { name: init, mountPath: /docker-entrypoint-initdb.d }
+            - { name: tmp, mountPath: /tmp }
+            - { name: tmp, mountPath: /var/run/postgresql }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+        - { name: init, configMap: { name: {{ .Release.Name }}-db } }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.postgres.storageClassName }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: { requests: { storage: {{ .Values.postgres.storage }} } }
+---
+# 只有 tabloom 可以連到資料庫；資料庫不能主動連出。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-db
+  labels: {{- include "tabloom.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "tabloom.labels" . | nindent 6 }}
+      app.kubernetes.io/component: db
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- include "tabloom.labels" . | nindent 14 }}
+              app.kubernetes.io/component: web
+      ports: [{ port: postgres }]
+{{- end }}
