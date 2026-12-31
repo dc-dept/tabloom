@@ -19,10 +19,13 @@ import { MissingLines, useMissing } from './Missing.tsx'
 import { copyToClipboard, Hint } from '../ui/ui.tsx'
 import { textOf, viaText } from '../row/RowHistory.tsx'
 import { Weekly } from './Weekly.tsx'
+import { Joy, useSprout } from '../learn/Joy.tsx'
 import { ValueInput } from '../row/ValueInput.tsx'
 
 /** 每一項先列這麼多筆，其他的按一下才展開。 */
 const FEW = 5
+/** 絨絨獸出來多久就離開，不擋著看下一筆。 */
+const STAY = 2600
 const AT_ONCE = 3
 const short = (email: string) => email.split('@')[0]
 const day = new Intl.DateTimeFormat('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -54,6 +57,10 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
   const [asking, setAsking] = useState<ReadonlySet<string>>(() => { try { return new Set(JSON.parse(localStorage.getItem(askKey) ?? '[]') as string[]) } catch { return new Set() } })
   const askFirst = (keys: string[], on: boolean) => { const next = new Set(asking); for (const key of keys) if (on) next.add(key); else next.delete(key); setAsking(next); localStorage.setItem(askKey, JSON.stringify([...next])) }
   const [last, setLast] = useState<{ text: string; undo: (() => Promise<void>) | null } | null>(null)
+  const { sprout, gained, read: readSprout } = useSprout()
+  /** 剛處理好、絨絨獸正站在旁邊的那一項。 */
+  const [joy, setJoy] = useState<string | null>(null)
+  useEffect(() => { if (!joy) return; const timer = setTimeout(() => setJoy(null), STAY); return () => clearTimeout(timer) }, [joy])
   const outcomeAt = useRef(outcome)
   useEffect(() => { if (outcome && outcome !== outcomeAt.current) setLast({ text: outcome.text, undo: null }) }, [outcome])
   const [error, setError] = useState('')
@@ -120,6 +127,7 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
 
   const settled = (items: SuspectItem[], text: string, undo: () => Promise<void>) => {
     const back = async () => { try { await undo(); setDone((d) => { const next = new Map(d); for (const i of items) next.delete(i.key); return next }) } catch (e) { setError((e as Error).message) } }
+    setJoy(items[0]!.key); void readSprout()
     setDone((d) => new Map([...d, ...items.map((i) => [i.key, { text: items.length > 1 && i.fix && !text.startsWith('這是對的') ? fixed(i) : text, undo: back }] as const)]))
   }
   const change = async (table: Table, c: Change, text: string, items: SuspectItem[] = []) => {
@@ -169,7 +177,8 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
         {error && <p className="error" role="alert">{error}</p>}
         {failed.length > 0 && <p className="notice warn" role="status">「{failed.join('」「')}」這次沒有看完，等一下再打開這一頁試試。</p>}
         {ready && !work && !doubts && (
-          <div className="todo-none"><h2>✓ {failed.length ? '看過的表格沒有要處理的' : '今天沒有要處理的了'}</h2>
+          <div className="todo-none">{sprout && done.size > 0 && !joy && <Joy sprout={sprout} mood="cheer" />}<h2>✓ {failed.length ? '看過的表格沒有要處理的' : '今天沒有要處理的了'}</h2>
+            {sprout && done.size > 0 && gained.all > 0 && <p className="joy-sun">陽光 +{gained.all}</p>}
             <Hint>{tables.some((t) => t.views.some((v) => v.config.remind)) ? '目前都沒問題。' : '想在快到期時看到提醒：打開那張表，按「提醒」。'}</Hint></div>
         )}
         <ApproveList db={db} tables={tables} />
@@ -212,7 +221,7 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
               const table = tables.find((t) => t.name === name)!
               return (
                 <div key={name} className="todo-table"><h3>{name}</h3>
-                  {suspects.toSorted((a, b) => WEIGHT.indexOf(a.kind) - WEIGHT.indexOf(b.kind)).map((s) => <Card key={`${s.kind} ${s.field} ${s.other}`} db={db} table={table} tables={tables} suspect={s} done={done} tips={tips} asking={asking} onAsk={(key, on) => { setCopied(false); askFirst([key], on) }} onChange={(c, text, items) => change(table, c, text, items)} onRight={(items) => right(table, items)} />)}</div>
+                  {suspects.toSorted((a, b) => WEIGHT.indexOf(a.kind) - WEIGHT.indexOf(b.kind)).map((s) => <Card key={`${s.kind} ${s.field} ${s.other}`} db={db} table={table} tables={tables} suspect={s} done={done} joy={(key) => sprout && key === joy && <span className="todo-joy">{gained.now > 0 && <span className="joy-sun">陽光 +{gained.now}</span>}<Joy sprout={sprout} mood={ready && !work && !doubts ? 'cheer' : 'happy'} /></span>} tips={tips} asking={asking} onAsk={(key, on) => { setCopied(false); askFirst([key], on) }} onChange={(c, text, items) => change(table, c, text, items)} onRight={(items) => right(table, items)} />)}</div>
               )
             })}
           </section>
@@ -255,8 +264,8 @@ function DueCard({ db, reminder, table, view, field, rows, total, onOpen, onAppl
   )
 }
 
-function Card({ db, tables, table, suspect, done, tips, asking, onAsk, onChange, onRight }: {
-  db: string; tables: Table[]; table: Table; suspect: Suspect; done: Done; tips: Tips; asking: ReadonlySet<string>; onAsk: (key: string, on: boolean) => void; onChange: (c: Change, text: string, items: SuspectItem[]) => Promise<void>; onRight: (items: SuspectItem[]) => Promise<void>
+function Card({ db, tables, table, suspect, done, joy, tips, asking, onAsk, onChange, onRight }: {
+  db: string; tables: Table[]; table: Table; suspect: Suspect; done: Done; /** 剛處理好的那一項旁邊放什麼。 */ joy: (key: string) => ReactNode; tips: Tips; asking: ReadonlySet<string>; onAsk: (key: string, on: boolean) => void; onChange: (c: Change, text: string, items: SuspectItem[]) => Promise<void>; onRight: (items: SuspectItem[]) => Promise<void>
 }) {
   const [all, setAll] = useState(false)
   const { kind, items } = suspect, left = items.filter((i) => !done.has(i.key))
@@ -279,7 +288,7 @@ function Card({ db, tables, table, suspect, done, tips, asking, onAsk, onChange,
     <div className="todo-card" data-kind={kind}>
       <h4>{title} <span className="hint">{why}</span></h4>
       {sure.length > 1 && <p className="todo-all"><button onClick={() => void onChange(updates(sure), `已照建議改好 ${rows.toLocaleString()} 筆的「${field.name}」`, sure).catch(() => {})}>下面 {sure.length} 項都{kind === 'cleared' ? '改回原本的' : '照建議改'}（{rows.toLocaleString()} 筆）</button></p>}
-      <ul>{items.slice(0, all ? undefined : FEW).map((item) => done.has(item.key) ? <DoneItem key={item.key} name={kind === 'spelling' ? `「${item.from}」` : titleOf(table, item.rows[0]!)} {...done.get(item.key)!} /> : (
+      <ul>{items.slice(0, all ? undefined : FEW).map((item) => done.has(item.key) ? <DoneItem key={item.key} name={kind === 'spelling' ? `「${item.from}」` : titleOf(table, item.rows[0]!)} {...done.get(item.key)!} joy={joy(item.key)} /> : (
         <Item key={item.key} {...{ db, tables, table, field, other, kind, item }} now={now(item)} why={whyOf(suspect, field, item)} tip={tips.get(item.key)} onTake={(t) => take(item, t)} asked={asking.has(item.key)} onAsk={(on) => onAsk(item.key, on)}
           onFix={() => onChange(updates([item]), fixed(item), [item])}
           onSave={(f, row, value) => onChange({ update: [{ id: row.id!, values: { [f.name]: value }, expect: { [f.name]: row.values[f.name] ?? null } }] }, `「${f.name}」${f.kind === 'link' || f.via ? '已改好' : `已改成「${textOf(f, value, { field: f.name, before: null, after: null, labels: {} })}」`}`, [item])}
@@ -322,7 +331,7 @@ function Tip({ db, table, tip, from, busy, onTake, onRight }: { db: string; tabl
 }
 
 const fixed = (i: SuspectItem) => i.fix!.label ? `已改回「${i.fix!.label}」` : `${i.ids.length > 1 ? `${i.ids.length.toLocaleString()} 筆` : ''}已改成「${/^-?\d+$/.test(i.fix!.value) && !i.fix!.sure ? num(i.fix!.value) : i.fix!.value}」`
-const DoneItem = ({ name, text, undo }: { name: string; text: string; undo: () => Promise<void> }) => <li className="todo-over"><span>✓ {name}　{text}</span><button className="link" onClick={() => void undo()}>復原</button></li>
+const DoneItem = ({ name, text, undo, joy }: { name: string; text: string; undo: () => Promise<void>; joy: ReactNode }) => <li className="todo-over"><span>✓ {name}　{text}</span>{joy}<button className="link" onClick={() => void undo()}>復原</button></li>
 
 function Title({ db, table, row, field }: { db: string; table: Table; row: Row; /** 要看的那一欄。 */ field?: string }) {
   return <a href={linkTo(db, table.name, row.id!, field)} title="打開這一筆">{titleOf(table, row)}</a>

@@ -2,6 +2,7 @@ import type { Browser } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { createPool } from '../server/db.ts'
 import { launch, newWorld } from './world.ts'
+import { doubtful } from './doubts.ts'
 
 let browser: Browser
 beforeAll(async () => { browser = await launch() }, 60_000)
@@ -51,4 +52,52 @@ test('絨絨獸：先試戴再換，首頁跟著變，也能收起來再帶回�
     await page.getByRole('button', { name: '完成', exact: true }).click()
     await card.waitFor()
   } finally { await pool.end(); await world.close() }
+})
+
+test('絨絨獸：改好一筆出來一下就離開，不推開下面的；全部處理完會慶祝；收起來就不出現', { timeout: 90_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await doubtful(world.call)
+    const page = await world.open(browser)
+    page.setDefaultTimeout(8000)
+    const shot = async (name: string) => { if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-joy-${name}.png` }) }
+    const open = async () => { await page.locator('.sidebar').getByRole('button', { name: /^要處理的/ }).click(); await page.locator('.todo-card[data-kind]').first().waitFor() }
+    const card = page.locator('.todo-card[data-kind=number]'), joy = page.locator('.todo-joy')
+    // 收起來的人，畫面和原本一樣。
+    const hide = (off: boolean) => page.evaluate((o) => fetch('api/sprout/off', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ off: o }) }).then((r) => { if (!r.ok) throw new Error(String(r.status)) }), off)
+    await hide(true)
+    await open()
+    await card.getByRole('button', { name: /^猜是/ }).first().click()
+    await card.getByRole('button', { name: '復原' }).waitFor()
+    await page.waitForTimeout(300)
+    expect(await joy.count()).toBe(0)
+    await card.getByRole('button', { name: '復原' }).click()
+    await card.getByRole('button', { name: '復原' }).waitFor({ state: 'detached' })
+    await hide(false)
+    // 太快接著改的不算陽光（server/learn/sprout.ts 的 QUICK）。
+    await page.waitForTimeout(1600)
+    await page.reload()
+    await open()
+    await card.getByRole('button', { name: /^猜是/ }).first().click()
+    await joy.locator('[data-mood=happy]').waitFor()
+    await joy.getByText(/^陽光 \+\d+$/).waitFor()
+    await shot('one')
+    // 手機上也不蓋住寫著改成什麼的字。
+    await page.setViewportSize({ width: 375, height: 760 })
+    const [says, there] = [await card.locator('.todo-over > span').first().evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().right }), (await joy.boundingBox())!]
+    expect(says).toBeLessThanOrEqual(there.x)
+    await shot('phone')
+    await page.setViewportSize({ width: 1200, height: 760 })
+    // 站在旁邊時不擋「復原」，走了之後下面的位置不變。
+    const undo = (await card.getByRole('button', { name: '復原' }).boundingBox())!, stands = (await joy.boundingBox())!
+    expect(stands.x + stands.width).toBeLessThanOrEqual(undo.x)
+    const next = card.locator('li').nth(1), at = (await next.boundingBox())!.y
+    await joy.waitFor({ state: 'detached' })
+    expect((await next.boundingBox())!.y).toBe(at)
+    // 剩下的都說是對的，也算處理好。
+    const all = page.locator('.todo-card[data-kind]').getByRole('button', { name: /^(這是對的|沒有重複，都是對的|本來就是兩種)$/ })
+    for (let left = await all.count(); left > 0; left--) { await all.first().click(); await expect.poll(() => all.count()).toBe(left - 1) }
+    await page.locator('.todo-none [data-mood=cheer]').waitFor()
+    await shot('all')
+  } finally { await world.close() }
 })
