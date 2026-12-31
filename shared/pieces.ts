@@ -1,6 +1,5 @@
 // 一格寫了好幾個值：「93/95」「3.0/3.3/3.6 V」「92（通過）」「王小明/12/24」「✓ 已寄」。
 // readPieces 照一組欄位的寫法拆開一格，匯入與貼上共用；其他的是匯入時找出這種欄位，並排成各自的欄位。
-import { normalizeCell } from './csv.ts'
 import type { FieldKind } from './types.ts'
 import { isNothing, readDate, readMark, readNumber } from './values.ts'
 import { addYears, DATED, isPast, yearIn } from './years.ts'
@@ -299,7 +298,7 @@ export function findTogether(header: string[], rows: string[][], about: string[]
 }
 
 /** 使用者對一份建議的決定。 */
-export interface Choice { way: 'split' | 'date' | 'keep'; /** 只寫了第一段的也放進去，其他留空白。 */ alone: boolean; /** 記住這幾欄是一組。 */ together: boolean }
+export interface Choice { /** 要先問的，還沒選時是 null。 */ way: 'split' | 'date' | 'keep' | null; /** 只寫了第一段的也放進去，其他留空白。 */ alone: boolean }
 export const ORIGINAL = '原本內容'
 
 /** 只寫了「通過」：第一段認得，後面沒寫。 */
@@ -307,6 +306,10 @@ const lone = (v: string, parts: NewPart[]) => parts[0]!.kind === 'select' && (ST
 
 export interface Arranged {
   header: string[]; rows: string[][]
+  /** 每一欄是從檔案的第幾欄來的；「原本內容」是 -1。 */
+  from: number[]
+  /** 數字欄位的單位。 */
+  units: (string | undefined)[]
   /** 選好的類型；沒有拆的欄位是 undefined。 */
   kinds: (PartKind | undefined)[]
   /** 每一份建議的結果，照順序：拆不開而留空白的、只寫了第一段的。 */
@@ -328,21 +331,21 @@ export function arrange(header: string[], rows: string[][], list: Together[], ch
     return none
   }
   const spread = active.find((x) => x.t.columns.length > 1), single = new Map(active.filter((x) => x !== spread).map((x) => [x.t.columns[0]!, x]))
-  const names: string[] = [], kinds: (PartKind | undefined)[] = [], build: ((r: string[], at: number) => string[])[] = [], originals: { name: string; of: (r: string[], at: number) => string }[] = []
-  const add = (n: string, k: PartKind | undefined) => { names.push(n); kinds.push(k) }
+  const names: string[] = [], kinds: (PartKind | undefined)[] = [], units: (string | undefined)[] = [], from: number[] = [], build: ((r: string[], at: number) => string[])[] = [], originals: { name: string; of: (r: string[], at: number) => string }[] = []
+  const add = (n: string, k: PartKind | undefined, unit = '', at = -1) => { from.push(at); names.push(n); kinds.push(k); units.push(k === 'number' && unit.trim() || undefined) }
   header.forEach((h, i) => {
     if (spread?.t.columns.includes(i)) {
       if (i !== spread.t.columns[0]) return
-      add(spread.t.top.trim(), undefined)
+      add(spread.t.top.trim(), undefined, '', i)
       build.push((_, at) => [header[at]!])
-      spread.t.parts.forEach((p) => add(p.name.trim(), p.kind))
+      spread.t.parts.forEach((p) => add(p.name.trim(), p.kind, p.unit, i))
       build.push((r, at) => cut(spread.n, r[at] ?? ''))
       originals.push({ name: ORIGINAL, of: (r, at) => r[at] ?? '' })
       return
     }
     const one = single.get(i)
-    if (!one) { const day = list.some((t, n) => choices[n]!.way === 'date' && t.columns.includes(i)); add(h, day ? 'date' : undefined); build.push((r) => [r[i] ?? '']); return }
-    one.t.parts.forEach((p) => add(p.name.trim(), p.kind))
+    if (!one) { const day = list.some((t, n) => choices[n]!.way === 'date' && t.columns.includes(i)); add(h, day ? 'date' : undefined, '', i); build.push((r) => [r[i] ?? '']); return }
+    one.t.parts.forEach((p) => add(p.name.trim(), p.kind, p.unit, i))
     build.push((r) => cut(one.n, r[i] ?? ''))
     originals.push({ name: `${ORIGINAL}（${h}）`, of: (r) => r[i] ?? '' })
   })
@@ -361,20 +364,15 @@ export function arrange(header: string[], rows: string[][], list: Together[], ch
     const cells = out.map((r) => r[c]!), dated = addYears(cells, { today, year, others: [], past: isPast(names[c]!) })
     if (dated) dated.cells.forEach((v, r) => { out[r]![c] = v })
   })
-  return { header: names, rows: out, kinds, left }
+  return { header: names, rows: out, kinds, units, from, left }
 }
 
 /** 為什麼還不能匯入；可以就是 null。 */
 export function whyNot(arranged: Arranged, list: Together[], choices: Choice[]): string | null {
   const active = list.filter((_, n) => choices[n]!.way === 'split')
-  if (active.some((t) => t.parts.some((p) => !p.name.trim()) || t.columns.length > 1 && !t.top.trim())) return '拆開的每一欄都要取名字。'
+  if (choices.some((c) => !c.way)) return '先選一種，才能匯入。'
+  if (active.some((t) => t.parts.some((p) => !p.name.trim()) || t.columns.length > 1 && !t.top.trim())) return '每一欄都取好名字，才能匯入。'
   const twice = arranged.header.find((h, i) => h && active.some((t) => t.parts.some((p) => p.name.trim() === h) || t.top.trim() === h) && arranged.header.indexOf(h) !== i)
     ?? active.flatMap((t) => [...t.parts.map((p) => p.name.trim()), ...(t.columns.length > 1 ? [t.top.trim()] : [])]).find((n) => arranged.header.filter((h) => h === n).length > 1)
   return twice ? `有兩欄都叫「${twice}」，請改一個。` : null
-}
-
-/** 一組寫回同一格的樣子，用第一格當例子。 */
-export function writeTogether(parts: readonly NewPart[], values: (string | null)[]) {
-  const units = new Set(parts.map((p) => p.unit)), shared = units.size === 1 ? parts[0]!.unit : ''
-  return parts.map((p, i) => `${p.before ?? ''}${(p.kind === 'number' ? normalizeCell(values[i] ?? '', 'number') : values[i]) || '—'}${!shared && p.unit ? ` ${p.unit}` : ''}${p.after ?? ''}`).join(parts[0]!.kind === 'checkbox' ? ' ' : '') + (shared && ` ${shared}`)
 }

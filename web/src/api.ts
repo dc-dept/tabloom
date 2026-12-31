@@ -398,7 +398,7 @@ export const databaseApi = (db: string) => {
     exportCsv: (table: string, { match, filters, sorts, group, subgroup }: ViewConfig, search: string, fields: string[], within?: Filter[]) =>
       request<Blob>('POST', at('tables', table, 'export'), { within, match, filters, sorts, group, subgroup, search, fields, ...clock() }),
     importRows: (table: string, data: ImportData) => changed(request<ImportResult>('POST', at('tables', table, 'import'), data)),
-    importTable: (data: ImportData & { name: string; kinds: EditableKind[]; hiddenFrom?: string[]; draft?: boolean }) => request<ImportResult>('POST', at('import'), data),
+    importTable: (data: ImportData & { name: string; kinds: EditableKind[]; units?: Record<string, string>; hiddenFrom?: string[]; draft?: boolean }) => request<ImportResult>('POST', at('import'), data),
     moveBooks: (data: BooksRequest & { check: boolean; acceptLoss?: number; timeZone: string; hiddenFrom: string[]; draft?: boolean }) => { const sent = request<BooksDone>('POST', at('books'), data); return data.check ? sent : changed(sent) },
     undoBooks: (tables: BooksDone['tables']) => changed(request<object>('POST', at('books', 'undo'), { tables })),
     backlinks: (table: string, id: string) => request<Backlink[]>('GET', at('tables', table, 'rows', id, 'backlinks')),

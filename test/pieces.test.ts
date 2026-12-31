@@ -49,7 +49,7 @@ test('欄名裡寫的每一段', () => {
 })
 
 const one = (name: string, cells: string[]) => findTogether(['名稱', name], cells.map((c, i) => [`第${i}`, c]))
-const yes: Choice = { way: 'split', alone: true, together: true }
+const yes: Choice = { way: 'split', alone: true }
 
 test('找出一格寫了好幾個值的欄位', () => {
   const said = (name: string, cells: string[]) => one(name, cells).map((x) => [x.mark, x.unsure, ...x.parts.map((p) => `${p.name}:${p.kind}`)])
@@ -89,7 +89,7 @@ test('寬表攤成一筆一筆，每個值各自一欄，原本寫的留著', ()
   expect(got.left[0]).toMatchObject({ odd: ['N/A'], count: 10 })
   // 沒有標題可以猜時，要自己取名字。
   const bare = findTogether(WIDE.header, WIDE.rows)
-  expect(whyNot(arrange(WIDE.header, WIDE.rows, bare, [yes]), bare, [yes])).toBe('拆開的每一欄都要取名字。')
+  expect(whyNot(arrange(WIDE.header, WIDE.rows, bare, [yes]), bare, [yes])).toBe('每一欄都取好名字，才能匯入。')
   // 照原樣就完全不動。
   expect(arrange(WIDE.header, WIDE.rows, list, [{ ...yes, way: 'keep' }])).toMatchObject({ header: WIDE.header, rows: WIDE.rows })
 })

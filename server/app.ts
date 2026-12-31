@@ -2795,13 +2795,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
       }, () => [{ table: req.params.table, ids: added }, ...linked.map((l) => ({ table: l.table, ids: l.ids }))]))
     })
 
-  app.post<Params & { Body: NewTableImport & ImportBody }>('/api/databases/:db/import',
-    { bodyLimit, schema: { body: object({ ...importBody, name, kinds: list(kind, 200), hiddenFrom: list(name), draft: { type: 'boolean' } }, ['name', 'kinds', 'fields', 'rows', 'check', 'timeZone']) } },
+  app.post<Params & { Body: NewTableImport & ImportBody & { /** 數字欄位的單位，寫在數字後面。 */ units?: Record<string, string> } }>('/api/databases/:db/import',
+    { bodyLimit, schema: { body: object({ ...importBody, name, kinds: list(kind, 200), hiddenFrom: list(name), draft: { type: 'boolean' }, units: { type: 'object', additionalProperties: { type: 'string', maxLength: 20 }, maxProperties: 200 } }, ['name', 'kinds', 'fields', 'rows', 'check', 'timeZone']) } },
     (req) => dryRun(req, (done) => create(req, () => {}, async (tx, cat) => {
       await useTimeZone(tx, req.body.timeZone)
       const added: string[] = []
       const result = done(await importTable(tx, cat, req.body, () => Catalog.load(tx, cat.schema, cat.meta), added))
       const table = (await Catalog.load(tx, cat.schema, cat.meta)).table(result.table)
+      for (const f of table.fields) if (f.kind === 'number' && req.body.units?.[f.name]) await cat.meta.saveLook(table.name, f.name, { unit: req.body.units[f.name]! })
       await keepPercent(cat, table, req.body.fields, req.body.rows)
       await history.saveImport(tx, cat, table, { file: req.body.file ?? '', added, edits: [] }, owner(req), cat.meta.db)
       return { result, name: result.table }

@@ -2850,3 +2850,10 @@ form > .actions.stay { flex-wrap: wrap; }
 .toolbar .popover.menu { z-index: 28; }
 /* 手機的訊息和按鈕排成一行，只蓋住表名那一列。 */
 @media (max-width: 760px) { .toast[data-tap]:not(:has(> .link ~ .link)) { flex-wrap: nowrap; padding-right: 14px; font-size: 13.5px; line-height: 1.4; } .toast[data-tap] > .link { flex: none; } .toast[data-tap]:not(:has(> .link ~ .link)) > .link { max-width: 45%; white-space: normal; text-align: left; line-height: 1.3; } }
+.split-cells { display: grid; justify-items: stretch; gap: 10px; min-width: 0; margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 10px; } .split-cells legend { float: left; width: 100%; padding: 0; color: var(--text); font-weight: 650; } .split-cells p { margin: 0; }
+.dialog .split-cells .toggle { align-items: baseline; color: var(--text); } .split-cells .toggle input { flex: none; width: auto; } .split-cells .toggle .hint { margin-left: 8px; }
+.split-setup { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.split-parts { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; } .split-parts li { display: grid; grid-template-columns: minmax(48px, .8fr) 1.6fr 1fr 1fr; gap: 8px; align-items: end; } .split-parts label { min-width: 0; } .split-parts :is(input, select) { width: 100%; min-width: 0; }
+.split-sample { align-self: end; padding: 7px 0; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.split-look { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } .split-look figure { min-width: 0; margin: 0; } .split-look figcaption { margin-bottom: 4px; color: var(--muted); font-size: 13px; } .split-look .paste-table { font-size: 13px; } .split-look .paste-table :is(th, td) { padding: 5px 9px; }
+@media (max-width: 760px) { .split-look { grid-template-columns: minmax(0, 1fr); } .split-parts li { grid-template-columns: 1fr 1fr; padding-bottom: 8px; border-bottom: 1px solid var(--line); } .split-parts li:last-child { padding: 0; border: 0; } .split-sample { grid-column: 1 / -1; padding: 0; } .split-parts label:first-of-type:nth-last-of-type(3) { grid-column: 1 / -1; } }
