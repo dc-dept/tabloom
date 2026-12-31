@@ -72,7 +72,7 @@ test('鍵盤也打得開右鍵選單與單筆資料，改完、刪掉後接著�
     await page.keyboard.press('Control+a'); await typeText(page, '日日選物店'); await page.keyboard.press('Enter')
     await page.locator('.panel').waitFor({ state: 'detached' })
     await expect.poll(() => at(page)).toBe('表格')
-    await expect.poll(() => page.locator('[data-cell="1-0"]').innerText()).toContain('日日選物店')
+    await expect.poll(() => page.locator('[data-cell="1-0"]').innerText(), { timeout: 5000 }).toContain('日日選物店')
     // 用滑鼠打開的，不搶走焦點。
     await page.locator('[data-cell="2-0"]').click(); await page.getByLabel('打開「安和診所」').click(); await page.locator('.panel').waitFor()
     expect(await page.evaluate(() => !!document.activeElement!.closest('.panel form'))).toBe(false)
