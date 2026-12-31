@@ -1,10 +1,11 @@
+import type { SavedKind } from '../../shared/table/kinds.ts'
 import { labelFieldOf } from '../../shared/import/csv.ts'
 import { canProject } from '../../shared/table/project.ts'
 import { bandNames, canGate, canLookUp, canSingleOut, DEMO, formulaKind, markFilters, OPS, rollupOps, ruleFields, type CellValue, type Field, type FieldKind, type Formula, type MaskedField, type Numbering, type Awaiting, type Deleted, type Rule, type Table, type View } from '../../shared/types.ts'
 import { canMask } from '../../shared/access/mask.ts'
 import { quote, type Db } from '../db.ts'
 import { UserError } from '../errors.ts'
-import { lessThan, seenName, seenOnly, type Meta, type SavedKind } from './meta.ts'
+import { lessThan, seenName, seenOnly, type Meta } from './meta.ts'
 import { unlessChanged } from './structure.ts'
 
 // PostgreSQL 的系統目錄是表格結構的唯一來源；它表達不了的設定由 Meta 補上。

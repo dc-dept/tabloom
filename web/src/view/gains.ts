@@ -1,4 +1,4 @@
-import { ANNUALS, canArrange, canKeep, canBeAsked, canBeUnique, canGroup, isBorrowed, type Field, type FieldKind, type Filter, type Formula, type NewRule, type Rollup, type Table, type ViewKind } from '../../../shared/types.ts'
+import { ANNUALS, canArrange, canKeep, canBeAsked, canBeUnique, canGroup, isBorrowed, type Field, type EditableKind, type Filter, type Formula, type NewRule, type Rollup, type Table, type ViewKind } from '../../../shared/types.ts'
 import { CODE_NAME } from '../../../shared/import/csv.ts'
 import { amountOf, leftOver, ROOM_NAME, seatsIn, type Amount } from '../row/amount.ts'
 import { LOT_NAME } from '../row/lots.ts'
@@ -20,7 +20,7 @@ export interface Gain {
 }
 
 /** 填了這種內容能換到什麼，選欄位類型時顯示。 */
-export const KIND_GIVES: Partial<Record<FieldKind | 'formula' | 'lookup' | 'rollup', string>> = {
+export const KIND_GIVES: Record<EditableKind, string> = {
   text: '打幾個字就能找到這一筆。',
   longtext: '說明寫在這裡，搜尋時也找得到。',
   number: '自動加總與平均，也能拿來計算其他欄位。',

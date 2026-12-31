@@ -1,21 +1,17 @@
-import { KIND_LABEL } from '../../../shared/table/columns.ts'
+import { KINDS } from '../../../shared/table/kinds.ts'
 import { CODE_NAME } from '../../../shared/import/csv.ts'
 import { dateText, groupDigits, numberText } from '../../../shared/row/look.ts'
 import { fileNames } from '../../../shared/row/files.ts'
 import { withoutRefs } from '../../../shared/row/pictures.ts'
 import { noStars, totalLabel } from '../../../shared/view/report.ts'
-import { opNeedsValue, type Condition, formulaText, splitMulti, type CellValue, type EditableKind, type Field, type FieldKind, type Filter, type FilterOp, type Rollup, type Row, type Table, type Total } from '../../../shared/types.ts'
+import { opNeedsValue, type Condition, formulaText, splitMulti, type CellValue, type Field, type FieldKind, type Filter, type FilterOp, type Rollup, type Row, type Table, type Total } from '../../../shared/types.ts'
 
 export { noStars, totalLabel }
 
-const KIND_ICON: Record<FieldKind, string> = {
-  text: 'A', longtext: '¶', number: '#', checkbox: '✓', date: '日', datetime: '時', select: '◉', multi: '☰', person: '人', image: '▣', file: '⎘', link: '⇄', links: '⇶', other: '…', masked: '▒',
-}
-
 /** 不是自己填的欄位，用不同的符號與說明。 */
-export const fieldIcon = (f: Field) => (f.formula ? '＝' : f.lookup ? '↗' : f.rollup ? 'Σ' : KIND_ICON[f.kind])
+export const fieldIcon = (f: Field) => (f.formula ? '＝' : f.lookup ? '↗' : f.rollup ? 'Σ' : KINDS[f.kind].icon)
 export const fieldText = (f: Field) => (f.formula ? `自動計算：${formulaText(f.formula)}`
-  : f.lookup ? `從「${f.lookup.link}」帶出來的「${f.lookup.field}」` : f.rollup ? rollupText(f.rollup, f.kind) : KIND_LABEL[f.kind])
+  : f.lookup ? `從「${f.lookup.link}」帶出來的「${f.lookup.field}」` : f.rollup ? rollupText(f.rollup, f.kind) : KINDS[f.kind].label)
 /** 統計欄自己取了名字，看不出只算今年或某一種時，要另外寫出來，不能只放在滑鼠移過去才看得到的說明裡。 */
 export const onlyText = ({ name, rollup }: Pick<Field, 'name' | 'rollup'>) => {
   const { during, only } = rollup ?? {}
@@ -29,8 +25,6 @@ const rollupText = ({ table, total, during, only }: Rollup, kind: FieldKind) => 
   const which = `${during?.value ?? ''}${!only ? '' : only.value === 'true' || only.value === 'false' ? `${only.value === 'true' ? '勾了' : '沒有勾'}「${only.field}」的` : `「${only.field}」是「${only.value}」的`}`
   return total ? `「${table}」裡${which}「${total.field}」的${totalLabel(total.op, kind)}` : `「${table}」裡${which}有幾筆`
 }
-
-export const KINDS: EditableKind[] = ['text', 'longtext', 'number', 'select', 'multi', 'person', 'checkbox', 'date', 'datetime', 'image', 'file', 'link', 'links']
 
 export const sortLabel = (kind: FieldKind, desc: boolean) => (kind === 'date' || kind === 'datetime' ? desc ? '從晚到早' : '從早到晚' : desc ? '由大到小' : '由小到大')
 
