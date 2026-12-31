@@ -1,10 +1,12 @@
 import { useCallback, useState } from 'react'
+import type { Again } from '../../shared/templates.ts'
 import type { Change, ChangeResult, Filter, LinkBack, SplitBack, Total } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 
 const LIMIT = 100
-/** split 是把拆開的表格整次改回去，link 是改回自己打字的欄位接回原本挑的（was 是當時一起改掉的名稱）；這兩種不能重做。 */
-export type Step = Change & { split?: SplitBack; link?: LinkBack }
+/** split 是把拆開的表格整次改回去，link 是改回自己打字的欄位接回原本挑的（was 是當時一起改掉的名稱）；again 是回到範本原樣以後換回原本的；這三種不能重做。 */
+export type Step = Change & { split?: SplitBack; link?: LinkBack; again?: Back }
+interface Back extends Again { /** 原本在看哪一張、哪個畫面。 */ to: { table: string; view?: string }; /** 原本那幾張的修改紀錄，換回來以後還能接著復原。 */ kept: [string, Stacks][] }
 interface Stacks { undo: Step[]; redo: Step[]; /** 還在存的修改。 */ saving: Set<Promise<unknown>> }
 // 放在元件之外，切換檢視或表格再回來仍然可以復原。
 const stacks = new Map<string, Stacks>()
@@ -15,7 +17,7 @@ const stacksOf = (db: string, table: string) => {
   return stacks.get(key)!
 }
 function push(to: Step[], undo: Step | null) {
-  if (undo && (undo.split || undo.link || undo.update?.length || undo.remove?.length || undo.restore?.length)) to.push(undo)
+  if (undo && (undo.again || undo.split || undo.link || undo.update?.length || undo.remove?.length || undo.restore?.length)) to.push(undo)
   if (to.length > LIMIT) to.shift()
 }
 
@@ -38,14 +40,21 @@ export const forgetFor = (db: string, table: string) => { stacks.delete(JSON.str
 /** 這張表現在有沒有可以復原的；正在存的也算。 */
 export const canUndo = (db: string, table: string) => { const s = stacks.get(JSON.stringify([db, table])); return !!s && (s.undo.length > 0 || s.saving.size > 0) }
 
+/** 回到範本原樣：同名的表格換成新的，之前的修改接不上，先收著。 */
+export function recordAgain(db: string, now: Again & { table: string }, to: Back['to'], olds: string[]) {
+  const kept = [...new Set([...olds, ...now.made])].flatMap((t): [string, Stacks][] => { const key = JSON.stringify([db, t]), s = stacks.get(key); stacks.delete(key); return s ? [[key, s]] : [] })
+  // 看著哪一張都能復原。
+  for (const t of now.made) recordFor(db, t, { again: { made: now.made, gone: now.gone, to, kept } })
+}
+
 /** 換人登入時，前一個人的修改不能留給下一個人復原。 */
 export const forgetAll = () => { stacks.clear(); arrival = null }
 
 /** 在別的畫面改完後要顯示的訊息，打開那張表格時才出現。 */
-let arrival: { place: string; text: string; undo: boolean | (() => Promise<unknown>); /** 順便新增的欄位，打開時捲過去。 */ added?: string[]; /** 複製起來傳給同事的連結。 */ next?: { text: string; copy: string } } | null = null
-export function arrive(db: string, table: string, undo: Change | (() => Promise<unknown>) | null, text: string, added?: string[], next?: { text: string; copy: string }) {
-  if (undo && typeof undo !== 'function') recordFor(db, table, undo)
-  arrival = { place: JSON.stringify([db, table]), text, undo: typeof undo === 'function' ? undo : undo !== null, added, next }
+let arrival: { place: string; /** 只在打開這個畫面時才出現；中途先換到整張表的不算。 */ view?: string; text: string; undo: boolean | (() => Promise<unknown>); /** 順便新增的欄位，打開時捲過去。 */ added?: string[]; /** 複製起來傳給同事的連結。 */ next?: { text: string; copy: string } } | null = null
+export function arrive(db: string, table: string, undo: Change | (() => Promise<unknown>) | null | /** 已經記下來了。 */ true, text: string, added?: string[], next?: { text: string; copy: string }, view?: string) {
+  if (undo && undo !== true && typeof undo !== 'function') recordFor(db, table, undo)
+  arrival = { place: JSON.stringify([db, table]), text, undo: typeof undo === 'function' ? undo : undo !== null, added, next, view }
 }
 /** 從報告的數字打開的清單：要剛好是那幾筆，也看得到同一個合計。 */
 export interface Aim { /** 報告上怎麼寫那個數字。 */ name: string; /** 哪段時間，例如「今年（2026）」。 */ when?: string; within: Filter[]; total?: { field: string; op: Total } }
@@ -54,14 +63,15 @@ export const aimAt = (db: string, table: string, view: string | undefined, aim: 
 export const aimOf = (db: string, table: string, view: string | undefined) => (aimed?.place === JSON.stringify([db, table, view ?? '']) ? aimed.aim : null)
 export const clearAim = () => { aimed = null }
 
-export const arrivalAt = (db: string, table: string) => (arrival?.place === JSON.stringify([db, table]) ? arrival : null)
-export const clearArrival = (db: string, table: string) => { if (arrivalAt(db, table)) arrival = null }
+export const arrivalAt = (db: string, table: string, view?: string) => (arrival?.place === JSON.stringify([db, table]) && (arrival.view === undefined || arrival.view === view) ? arrival : null)
+export const clearArrival = (db: string, table: string, view?: string) => { if (arrivalAt(db, table, view)) arrival = null }
 
 /** undone 是這次復原了什麼；重做時是空的。 */
-export interface Stepped extends ChangeResult { undone: string }
+export interface Stepped extends ChangeResult { undone: string; /** 整張表換過了，要重新打開這裡。 */ to?: Back['to'] }
 
 /** 按下去會動到什麼；看得出是哪一步，才敢按。 */
-export function changeText({ update = [], remove = [], restore = [], others, also = [], split, link }: Step): string {
+export function changeText({ update = [], remove = [], restore = [], others, also = [], split, link, again }: Step): string {
+  if (again) return `「${again.to.table}」回到範本原樣之前的內容`
   if (link) return `「${link.was}」再從「${link.to}」挑選，每一筆都接回原本挑的`
   if (split) return `變回一張表，拿掉左邊的「${split.created}」表格，原本不一樣的內容也都放回來`
   if (others && (restore.length || remove.length)) return restore.length ? `合併的 ${restore.length + 1} 筆分開來` : '再合併一次'
@@ -96,6 +106,13 @@ export function useHistory(db: string, table: string) {
     if (!change) return null
     // 失敗的那一步直接丟掉，例如欄位已經刪除，否則會一直卡在同一步。
     render((n) => n + 1)
+    if (change.again) {
+      const { made, gone, kept, to: back } = change.again
+      await api.undoAgain({ made, gone })
+      for (const t of made) forgetFor(db, t)
+      for (const [key, s] of kept) stacks.set(key, s)
+      return { rows: [], undo: null, skipped: 0, undone: changeText(change), to: back }
+    }
     if (change.split) {
       await api.undoSplit(table, change.split)
       return { rows: [], undo: null, skipped: 0, undone: changeText(change) }

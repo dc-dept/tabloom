@@ -43,7 +43,7 @@ import { Grid } from './Grid.tsx'
 import { acceptedText, aiSees, askText, HowMadeDialog, leftOf, leftText, MadeCellsOf, MakeFieldsDialog, ReviewDialog, useMade } from './Made.tsx'
 import { canProject } from '../../shared/project.ts'
 import { AutomationDialog } from './AutomationDialog.tsx'
-import { aimAt, aimOf, arrivalAt, arrive, clearAim, clearArrival, forgetFor, recordFor, useHistory, type Stepped } from './history.ts'
+import { aimAt, aimOf, arrivalAt, arrive, clearAim, clearArrival, forgetFor, recordAgain, recordFor, useHistory, type Stepped } from './history.ts'
 import { ImportDialog } from './ImportDialog.tsx'
 import { LookDialog } from './LookDialog.tsx'
 import { paidOff, settledBy, byTotal, DONE, isInOut, totalIn, moneyIn, rollupName, routineOf, usualRollup, isMoney } from './names.ts'
@@ -199,8 +199,8 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
   const like = recent.length ? recent.reduceRight((best, v) => (times(v) > times(best) ? v : best)) : null
   /** 看著一筆時按「＋ 新增欄位」，加好以後回到那一筆，直接填。 */
   const reopen = useRef<Row | null>(null)
-  const [notice, setNotice] = useState<{ text: string; undo: boolean | (() => Promise<unknown>); /** 接著可以去的地方。 */ next?: Next; other?: Extract<Next, { run: unknown }>; /** 剛新增的欄位能換到什麼。 */ gain?: Gain; /** 能打開紀錄，逐筆核對或改回其中幾筆。 */ review?: boolean; /** 剛復原，可以再改回去。 */ redo?: boolean; /** 可以接著一起改的。 */ also?: FollowUp } | null>(() => arrivalAt(db, table.name))
-  const [arrived] = useState(() => arrivalAt(db, table.name)?.added)
+  const [notice, setNotice] = useState<{ text: string; undo: boolean | (() => Promise<unknown>); /** 接著可以去的地方。 */ next?: Next; other?: Extract<Next, { run: unknown }>; /** 剛新增的欄位能換到什麼。 */ gain?: Gain; /** 能打開紀錄，逐筆核對或改回其中幾筆。 */ review?: boolean; /** 剛復原，可以再改回去。 */ redo?: boolean; /** 可以接著一起改的。 */ also?: FollowUp } | null>(() => arrivalAt(db, table.name, view?.id))
+  const [arrived] = useState(() => arrivalAt(db, table.name, view?.id)?.added)
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
   const [far, setFar] = useState<Row[]>([])
   /** 在格子上選到的好幾列，可以改成勾選。 */
@@ -436,7 +436,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
     }), () => {})
   }
 
-  useEffect(() => clearArrival(db, table.name), [db, table.name])
+  useEffect(() => clearArrival(db, table.name, view?.id), [db, table.name])
   /** 下載過了；之後才加的欄位，那份檔案裡沒有。 */
   const taken = useRef(false)
   /** 上次用什麼條件讀的；連續打字搜尋時才要等一下，其他的馬上讀。 */
@@ -899,9 +899,19 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
     api.insert(table.name, copy).then((created) => { if (created.id) history.record({ remove: [created.id] }); say(`已再製「${rowTitle(table, row)}」，放在最後面${blank.size ? `；${[...blank].map((n) => `「${n}」`).join('、')}不能重複，先留白` : ''}`); refresh() }, fail)
   }
 
+  /** 整組表格換過了：重新讀，打開同一張、同名的畫面。 */
+  const reopenAt = async (to: { table: string; view?: string }, text: string, undo: true | null) => {
+    // 原本的畫面不在了，讀完會先換到整張表；訊息留給要打開的那個畫面。
+    arrive(db, to.table, undo, text, undefined, undefined, to.view)
+    await reload()
+    go(db, to.table, to.view)
+    if (to.table === table.name && to.view === view?.id) { say(text, !!undo); refresh() }
+  }
+
   const step = (run: () => Promise<Stepped | null>) => {
     // 等前面的修改都存好，才知道要還原哪一個。
-    queue.last = queue.last.then(run).then((result) => {
+    queue.last = queue.last.then(run).then(async (result) => {
+      if (result?.to) return reopenAt(result.to, `已復原：${result.undone}`, null)
       setNotice(result?.undone && !result.skipped ? { text: `已復原：${result.undone}`, undo: false, redo: true } : null)
       setError(result?.skipped ? `有 ${result.skipped} 筆後來又被改過，保留現在的內容。` : '')
       // 打開著的那一筆也要換成復原後的內容。
@@ -1618,7 +1628,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
             {!manager && shared && <button className="link" onClick={() => setModal({ type: 'teams' })}>{typeof view.teams === 'number' ? '修改或停止' : '自動送到 Teams'}</button>}</p>
         )}
       </Notices>
-      {table.sampled && table.can.delete && <SamplesBar table={table} tables={tables} db={db} view={view ?? null} version={version} onChanged={async (text, undo, to) => { if (to) { arrive(db, to, async () => { await undo(); await reload(); go(db, to, view?.id) }, text); await reload(); return go(db, to, view?.id) } await reload(); refresh(); say(text, async () => { await undo(); refresh() }, { text: '貼上我的清單', run: async () => onPasteData() }) }} reload={reload} onError={fail} onFound={setSampling} />}
+      {table.sampled && table.can.delete && <SamplesBar table={table} tables={tables} db={db} view={view ?? null} version={version} onChanged={async (text, undo, to) => { if (to) { arrive(db, to, async () => { await undo(); await reload(); go(db, to, view?.id) }, text); await reload(); return go(db, to, view?.id) } await reload(); refresh(); say(text, async () => { await undo(); refresh() }, { text: '貼上我的清單', run: async () => onPasteData() }) }} onAgain={async (to, olds, now) => { recordAgain(db, now, { table: table.name, view: view?.id }, olds); await reopenAt(to, '已經回到範本原樣', true) }} reload={reload} onError={fail} onFound={setSampling} />}
       {counts && counts.key === `${queryKey} ${version}` && !question && !layout && !isForm && (() => {
         const field = table.fields.find((f) => f.name === counts.field), month = counts.month, total = month && table.fields.find((f) => f.name === month.total)
         if (!field || (month && !total)) return null

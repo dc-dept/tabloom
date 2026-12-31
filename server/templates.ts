@@ -137,7 +137,7 @@ export async function buildTemplate(tx: pg.PoolClient, cat: Catalog, template: T
  * 和這張表同一次建立的範例還剩哪些、哪些可以刪掉。自己填的資料用到的範例留著，刪了那一格會變空白。
  * keepEdited 是改過的範例也留著，連同它用到的。
  */
-export async function findSamples(settings: Db, target: Db, cat: Catalog, name: string, keepEdited: boolean): Promise<Samples | null> {
+export async function findSamples(settings: Db, target: Db, cat: Catalog, name: string, keepEdited: boolean, user: string): Promise<Samples | null> {
   const saved = await cat.meta.samples(), mine = saved.get(cat.table(name).name)
   if (!mine || mine.practice) return null
   const tables = cat.tables.filter((t) => saved.get(t.name)?.group === mine.group && t.primaryKey)
@@ -150,7 +150,7 @@ export async function findSamples(settings: Db, target: Db, cat: Catalog, name: 
       `select distinct row_id as row from tabloom.history where database_id = $1 and table_oid = $2 and action = 'update' and row_id = any($3)`,
       [cat.meta.database, await tableOid(target, cat, table), rows.map((r) => r.id)])
     const changed = new Set(edits.map((e) => e.row))
-    return { table, rows, own: count!.n - rows.length, edited: rows.filter((r) => changed.has(r.id!)) }
+    return { table, oid: await tableOid(target, cat, table), rows, own: count!.n - rows.length, edited: rows.filter((r) => changed.has(r.id!)) }
   }))
   if (!found.some((f) => f.rows.length)) return null
 
@@ -185,7 +185,10 @@ export async function findSamples(settings: Db, target: Db, cat: Catalog, name: 
     ordered.push(...next)
     rest = rest.filter((f) => !next.includes(f))
   }
-  return { template: mine.template, tables: ordered.map((f) => ({
+  const { rows: others } = await settings.query<{ email: string }>(
+    `select u.email from tabloom.history h join tabloom.users u on u.id = h.user_id
+      where h.database_id = $1 and h.table_oid = any($2) and h.user_id <> $3 and u.active group by u.id, u.email order by max(h.at) desc`, [cat.meta.database, found.map((f) => f.oid), user])
+  return { template: mine.template, others: others.map((o) => o.email), tables: ordered.map((f) => ({
     name: f.table.name, own: f.own, edited: named(f.table, f.edited),
     busy: named(f.table, f.rows.filter((r) => busy.has(key(f.table.name, r.id!)))),
     ids: f.rows.map((r) => r.id!).filter((id) => !kept.has(key(f.table.name, id))),

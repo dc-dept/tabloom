@@ -1154,4 +1154,6 @@ export interface SampleTable {
   own: number
 }
 /** 照可以刪除的順序：連到別人的在前面。 */
-export interface Samples { template: string; tables: SampleTable[] }
+export interface Samples { template: string; tables: SampleTable[]; /** 還有誰改過這幾張表，最近的在前面；不包括自己。 */ others: string[] }
+/** 回到範本原樣之後：made 是新的，gone 是原本那幾張的編號，按復原時換回來。 */
+export interface Again { made: string[]; gone: string[] }

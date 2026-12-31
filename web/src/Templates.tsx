@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { bareName, mainTable, SAMPLE_PREFIX, TEMPLATE_GROUPS, TEMPLATES, TRIES, TRY_KINDS, type Samples, type Template, type Pic, type TryAt } from '../../shared/templates.ts'
+import { bareName, mainTable, SAMPLE_PREFIX, TEMPLATE_GROUPS, TEMPLATES, TRIES, TRY_KINDS, type Again, type Samples, type Template, type Pic, type TryAt } from '../../shared/templates.ts'
 import type { Change, Table, View, ViewKind } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { Audience, FIRST, stageBody, type NewStage } from './Audience.tsx'
@@ -117,12 +117,12 @@ let lastTried: string | null = null
 export const startTry = (what: string) => { lastTried = what }
 
 /** 從範本建立的表格上方：說明這些是範例，看完一鍵清掉。 */
-export function SamplesBar({ table, tables, db, view, version, onChanged, reload, onError, onFound }: {
-  table: Table; tables: Table[]; db: string; /** 正在看的畫面；沒有就是全部資料。 */ view: View | null; /** 內容改變時重新看還剩哪些。 */ version: number; onChanged: Done; reload: () => Promise<unknown>; onError: (e: Error) => void; /** 還有沒有範例；有的時候先不建議別的。 */ onFound: (found: boolean) => void
+export function SamplesBar({ table, tables, db, view, version, onChanged, onAgain, reload, onError, onFound }: {
+  table: Table; tables: Table[]; db: string; /** 正在看的畫面；沒有就是全部資料。 */ view: View | null; /** 內容改變時重新看還剩哪些。 */ version: number; onChanged: Done; /** 整組換成新的了，to 是換過之後同一張、同名的畫面。 */ onAgain: (to: { table: string; view?: string }, olds: string[], now: Again & { table: string }) => Promise<void>; reload: () => Promise<unknown>; onError: (e: Error) => void; /** 還有沒有範例；有的時候先不建議別的。 */ onFound: (found: boolean) => void
 }) {
   const api = useApi()
   const [samples, setSamples] = useState<Samples | null>(null)
-  const [open, setOpen] = useState<'clear' | 'drop' | null>(null)
+  const [open, setOpen] = useState<'clear' | 'again' | 'drop' | null>(null)
   const [tried, setTried] = useState<string | null>(lastTried)
   useEffect(() => {
     const abort = new AbortController()
@@ -139,6 +139,7 @@ export function SamplesBar({ table, tables, db, view, version, onChanged, reload
       <p className="banner samples" role="status">
         <span><b className="tag">範例</b> 隨便改沒關係。{others.map((n) => <button key={n} className="link whole" onClick={() => go(db, n)}>{n}</button>)}</span>
         <button className="primary" onClick={() => setOpen('clear')}>換成自己的</button>
+        {template && <button className="link" onClick={() => setOpen('again')}>回到範本原樣</button>}
         {samples.tables.every((t) => !t.own) && <button className="link" onClick={() => setOpen('drop')}>整組刪除</button>}
       </p>
       {tries.length > 0 && (
@@ -151,6 +152,7 @@ export function SamplesBar({ table, tables, db, view, version, onChanged, reload
         </div>
       )}
       {open === 'clear' && <ClearDialog table={table} db={db} start={samples} onClose={() => setOpen(null)} onDone={onChanged} />}
+      {open === 'again' && <AgainDialog table={table} view={view} samples={samples} onClose={() => setOpen(null)} onDone={onAgain} />}
       {open === 'drop' && <DropDialog name={template?.name ?? table.name} samples={samples} onClose={() => setOpen(null)} onDone={async (names) => {
         for (const n of names) forgetFor(db, n)
         go(db, tables.find((t) => !names.includes(t.name))?.name)
@@ -218,6 +220,34 @@ function ClearDialog({ table, db, start, onClose, onDone }: { table: Table; db: 
       <div className="actions">
         <button autoFocus onClick={onClose}>先不要</button>
         <button className="primary" disabled={busy || !plan || !count(plan)} onClick={run}>清掉範例</button>
+      </div>
+    </Dialog>
+  )
+}
+
+/** 自己加了這麼多筆，看起來就不是在練習了，要多勾一下才能清掉。 */
+const REAL = 10
+/** 玩過之後整組換回剛建立的樣子，可以從頭再練一次。 */
+function AgainDialog({ table, view, samples, onClose, onDone }: { table: Table; view: View | null; samples: Samples; onClose: () => void; onDone: (to: { table: string; view?: string }, olds: string[], now: Again & { table: string }) => Promise<void> }) {
+  const api = useApi()
+  const names = samples.tables.map((t) => t.name), edited = samples.tables.flatMap((t) => t.edited), own = samples.tables.reduce((n, t) => n + t.own, 0)
+  const [sure, setSure] = useState(own < REAL)
+  const { error, busy, run } = useAction(async () => {
+    const now = await api.again(table.name, own + edited.length), { tables } = await api.tables()
+    await onDone({ table: now.table, view: view ? tables.find((t) => t.name === now.table)?.views.find((v) => v.name === view.name)?.id : undefined }, names, now)
+  }, onClose)
+  const lost = [own && `自己加的 ${own} 筆`, edited.length && `改過的 ${edited.length} 筆（${listed(edited)}）`].filter(Boolean)
+  return (
+    <Dialog title="回到範本原樣？" use="again" onClose={onClose}>
+      <p>{names.map((n) => `「${n}」`).join('')}的內容、欄位、關聯和畫面，都變回剛建立時的樣子，日期照今天重算。</p>
+      {lost.length > 0 && <p className="notice warn">不會留下{lost.join('、')}。</p>}
+      {samples.others.length > 0 && <p className="notice warn">{samples.others.slice(0, 3).map((e) => e.split('@')[0]).join('、')}{samples.others.length > 3 && `等 ${samples.others.length} 人`}也改過這裡，先跟他們說一聲。</p>}
+      {own >= REAL && <label className="toggle"><input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} />這 {own} 筆不是真的要用的資料，可以清掉</label>}
+      <Hint>按錯了可以馬上按「復原」；7 天內也能從「最近刪除的表格」救回來。</Hint>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="actions">
+        <button autoFocus onClick={onClose}>先不要</button>
+        <button className="primary" disabled={busy || !sure} onClick={run}>{busy ? '正在換…' : '回到範本原樣'}</button>
       </div>
     </Dialog>
   )

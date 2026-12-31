@@ -404,6 +404,8 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases/:db/practice': () => [[[]]], 'DELETE /api/databases/:db/practice': () => [[[]]], 'PUT /api/databases/:db/practice': () => [[[]]],
   'POST /api/databases/:db/practice': () => [[[], { level: 7, clock: { today: '2026-12-29', timeZone: 'UTC' } }], [[], { level: 9, clock: { today: '2026-12-29', timeZone: 'UTC' } }]],
   'POST /api/databases/:db/templates': () => [[[], { template: 'equipment', clock: { today: '2026-12-29', timeZone: 'UTC' } }], [[], { template: 'equipment', clock: { today: '2026-12-29', timeZone: 'UTC' }, hiddenFrom: people() }], [[], { template: '薪資', clock: { today: '2026-12-29', timeZone: 'UTC' } }]],
+  'POST /api/databases/:db/again': () => each(TABLES, (t) => [[[], { table: t, changed: 0, clock: { today: '2026-12-29', timeZone: 'UTC' } }]]),
+  'POST /api/databases/:db/again/undo': () => each(TABLES, (t) => (t === '活動' ? [] : [[[], { made: [t], gone: [] }], [[], { made: [], gone: ['1'] }]])),
   'GET /api/databases/:db/tables/:table/samples': () => each(TABLES, (t) => each(['keep', 'remove'], (e) => [[[t, `?edited=${e}`]]])),
   'PATCH /api/databases/:db/tables/:table': () => each(TABLES, (t) => (t === '活動' ? [] : [[[t], { name: '改名' }]])),
   'PUT /api/databases/:db/tables/:table/notes': () => each(TABLES, (t) => [[[t], { table: '偷改說明' }], ...each(FIELDS, (f): Attempt[] => [[[t], { fields: { [f]: '偷改說明' } }]])]),
