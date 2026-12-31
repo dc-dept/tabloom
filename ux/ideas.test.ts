@@ -14,7 +14,7 @@ for (const phone of [false, true]) {
     const look = (p: typeof amy, name: string) => process.env.SHOT && p.screenshot({ path: `${process.env.SHOT}/${size}-${name}.png` })
     const opened = async (p: typeof amy, tab: string | RegExp) => { await p.reload(); await p.evaluate(() => { location.hash = '#feedback' }); await p.getByRole('button', { name: tab }).click() }
     const reply = async (tab: RegExp, state: string) => {
-      await me.reload(); await me.getByRole('button', { name: /你的帳號與設定/ }).click(); await me.getByText('大家的意見', { exact: true }).click()
+      await me.reload(); await me.getByRole('button', { name: /你的帳號與設定/ }).click(); await me.locator('.menu button', { hasText: '大家的意見' }).click()
       await me.getByRole('button', { name: tab }).click(); await me.getByLabel(new RegExp(`選這一則：許願新功能：${what}`)).check()
       const title = me.getByLabel(/給大家看的標題/); if (state === '會改') { await title.fill(what); await look(me, '1-寫標題') } else expect(await title.count()).toBe(0)
       await me.getByRole('button', { name: `回覆「${state}」` }).click(); await me.getByText('已回覆 1 則').waitFor()
