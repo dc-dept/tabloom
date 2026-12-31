@@ -217,3 +217,30 @@ test('重設密碼或離職時先停下來，不會不見；本人恢復或管�
     expect((await put()).status).toBe(200)
   } finally { await ok('PATCH', `/api/users/${ids.maker}`, { active: true }); who.maker = `tabloom_session=${(await auth.login('maker@example.com', 'correct horse battery', '127.0.0.1')).token}` }
 })
+
+test('看不到的那一筆撞到時，只說撞到了；離開又加回來的，要本人恢復才繼續', async () => {
+  await ok('POST', url('tables'), { name: '訂單', fields: [{ name: '單號', kind: 'text' }, { name: '部門', kind: 'select', options: ['業務', '研發'] }, { name: '內容', kind: 'text' }] })
+  await ok('POST', url('tables', '訂單', 'rules'), { kind: 'unique', fields: ['單號'] })
+  await ok('POST', url('tables', '訂單', 'rows'), { values: { 單號: 'S1', 部門: '研發', 內容: '密件' } })
+  await ok('PUT', url('members', ids.maker!, 'limits', '訂單'), { match: 'all', filters: [{ field: '部門', op: 'is', value: '業務' }] })
+  const { token, id } = await open({ tables: [{ table: '訂單', match: ['單號'], fields: ['部門', '內容'] }], create: false })
+  const hit = await send('PUT', v1('訂單', 'rows'), { rows: [{ 單號: 'S1', 部門: '業務', 內容: '蓋掉' }] }, token)
+  expect([hit.status, /密件|研發/.test(hit.text)]).toEqual([409, false])
+  expect((await read('訂單')).map((r: any) => r.內容)).toEqual(['密件'])
+  await ok('DELETE', url('members', ids.maker!))
+  expect((await send('GET', v1(), undefined, token)).status).toBe(401)
+  await ok('POST', url('members'), { email: 'maker@example.com', access: 'edit' })
+  expect((await send('GET', v1(), undefined, token)).body.error).toContain('停用')
+  await ok('POST', url('programs', id, 'resume'), {}, 'maker')
+  expect((await ok('GET', v1(), undefined, token)).tables).toHaveLength(1)
+})
+
+test('新增要先經過同意的表：先等同意，重送不會越積越多', async () => {
+  await ok('POST', url('tables'), { name: '規格', fields: [{ name: '代號', kind: 'text' }, { name: '值', kind: 'number' }] })
+  await ok('POST', url('tables', '規格', 'rules'), { kind: 'unique', fields: ['代號'] })
+  await ok('PUT', url('tables', '規格', 'gate'), { fields: [], add: true, del: false, only: null, people: [ids.owner] })
+  const { token } = await open({ tables: [{ table: '規格', match: ['代號'], fields: ['值'] }], create: false })
+  for (const 值 of [1, 2, 2]) expect(await ok('PUT', v1('規格', 'rows'), { rows: [{ 代號: 'Z1', 值 }] }, token)).toMatchObject({ added: 0, updated: 0, waiting: 1 })
+  expect((await pool.query(`select count(*)::int as n from tabloom.proposals where state = 'waiting'`)).rows).toEqual([{ n: 1 }])
+  expect(await read('規格')).toEqual([])
+})

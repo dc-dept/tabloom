@@ -59,7 +59,7 @@ export function CheckedOn({ table, version, onEdit }: { table: Table; version: n
   const text = (
     <>
       {care.left === 'nobody' ? <span>負責人的帳號停用了</span> : <span>{care.left && '先由'}{care.mine ? '你' : `${short(care.who)} `}負責</span>}
-      {care.at && <span>{since(care.at)}{care.outside && '在這裡'}更新</span>}
+      {care.at && <span className={Date.now() - Date.parse(care.at) < 30 * 86_400_000 ? 'since' : undefined}>{since(care.at)}{care.outside && '在這裡'}更新</span>}
       {check && check.every !== NEVER && (!check.by ? stale && <span>還沒確認過內容</span>
         : stale ? <span>上次確認是 {when(check.at!)}，可能不是最新的</span> : <span>✓ {when(check.at!)}{check.by === care.who ? '' : ` ${short(check.by)}`} 確認過</span>)}
     </>

@@ -61,4 +61,4 @@ export interface Handed { table: string; from: string | null }
 /** 負責的人離開或很久沒進來的表。to 是建議接手的人：最近最常改的，沒有的話是管理者。 */
 export interface Leaving { table: string; who: string; /** null 是已經離開；數字是幾天沒進來。 */ days: number | null; to: string; people: { email: string; n: number }[] }
 /** 停用一個人之前，先看他負責什麼。 */
-export interface Duties { databases: { name: string; /** 能接手的代理人。 */ deputy: string | null }[]; tables: number }
+export interface Duties { databases: { name: string; /** 能接手的代理人。 */ deputy: string | null }[]; tables: number; /** more 是問的人看不到名稱的。 */ list: { database: string; tables: string[]; more: number }[] }

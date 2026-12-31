@@ -5,7 +5,7 @@ import { groupText } from './format.ts'
 import { copyToClipboard, Dialog, Hint } from './ui.tsx'
 
 /** 每一組各有幾個，例如每桌幾份素食：一組一列，沒有的寫 0，直接給餐廳。 */
-export function CrossDialog({ title, by, sub, unit, groups, onClose }: { title: string; by: Field; sub: Field; unit: string; groups: Group[]; onClose: () => void }) {
+export function CrossDialog({ title, by, sub, unit, groups, onClose, onSave }: { title: string; by: Field; sub: Field; unit: string; groups: Group[]; /** 存成一張圖，下次打開就看得到。 */ onSave?: (() => void) | undefined; onClose: () => void }) {
   const [copied, setCopied] = useState(false), [printing, setPrinting] = useState(false)
   const text = (f: Field, g: Group) => groupText(f, g.path.at(-1)!, g.label)
   const tops = groups.filter((g) => g.path.length === 1), inner = groups.filter((g) => g.path.length === 2)
@@ -29,6 +29,7 @@ export function CrossDialog({ title, by, sub, unit, groups, onClose }: { title: 
       <div className="actions">
         <button type="button" onClick={() => { if (copyToClipboard(lines.map((l) => l.join('\t')).join('\n'))) setCopied(true) }}>{copied ? '已複製' : '複製'}</button>
         <button type="button" onClick={() => { flushSync(() => setPrinting(true)); addEventListener('afterprint', () => setPrinting(false), { once: true }); print() }}>列印這張小表</button>
+        {onSave && <button type="button" onClick={onSave}>存成畫面，下次直接看</button>}
         <button type="button" className="primary" onClick={onClose}>關閉</button>
       </div>
       {printing && createPortal(<div className="print-sheet"><style>{'@page { size: A4 portrait; margin: 12mm; }'}</style><h1>{title}</h1>{sheet}</div>, document.body)}

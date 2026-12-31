@@ -40,10 +40,12 @@ export function ViewTabs({ tabs, phone, options, onAdd, children }: { tabs: Tab[
     }
     const fit = () => {
       const all = el.parentElement!
-      all.removeAttribute('data-full')
+      all.removeAttribute('data-full'); all.removeAttribute('data-tiny')
       let left = count()
       // 還是放不下就收短名稱，「＋」只留符號；不能蓋到旁邊的搜尋。
       if (all.scrollWidth > all.clientWidth + 1) { all.setAttribute('data-full', ''); left = count() }
+      // 字調成特大時還是擠，收起來的那些只寫有幾個。
+      if (all.scrollWidth > all.clientWidth + 1) { all.setAttribute('data-tiny', ''); left = count() }
       // 「等幾個」那顆出現後位置變少、收掉後又放得下，會一直來回：同樣的寬度下，看過的答案又出現就停在收得最多的那種。
       const spot = `${names} ${(el.closest('.table-head') ?? all).clientWidth}`
       if (tried.current.spot !== spot) tried.current = { spot, answers: [] }
@@ -86,7 +88,7 @@ export function ViewTabs({ tabs, phone, options, onAdd, children }: { tabs: Tab[
       {at && options.length > 0 && <Popover className="menu" style={at} onClose={() => setAt(null)} onPick={() => setAt(null)}>{options.map((o) => <MenuItem key={o.text} text={o.text} danger={o.danger} onClick={o.run} />)}</Popover>}
       {(first || listing) && (
         <div className="anchor more-tabs">
-          <button aria-expanded={listing} onClick={() => setListing(!listing)}>{first ? <><span className="name">{first.name}</span>{unseen.length > 1 ? `等 ${unseen.length} 個 ▾` : ' ▾'}</> : '全部 ▾'}</button>
+          <button aria-expanded={listing} onClick={() => setListing(!listing)}>{first ? <><span className="name">{first.name}</span>{unseen.length > 1 ? <><span className="etc">等</span> {unseen.length} 個 ▾</> : ' ▾'}</> : '全部 ▾'}</button>
           {listing && <Popover className="menu" onClose={() => setListing(false)}>{tabs.map((t) => <MenuItem key={t.key} text={t.name} hint={t.current ? '正在看' : undefined} onClick={() => { setListing(false); t.open() }} />)}</Popover>}
         </div>
       )}

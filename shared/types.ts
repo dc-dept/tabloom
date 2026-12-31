@@ -237,6 +237,8 @@ export interface Arrangement {
 }
 
 export interface ViewConfig extends Arrangement {
+  /** 存的時候正在搜尋的字；打開時放回搜尋框。 */
+  search?: string
   match: 'all' | 'any'
   filters: Filter[]
   sorts: Sort[]
@@ -531,7 +533,7 @@ export interface Decided { done: number; left: { id: string; why: string }[]; fo
 export interface AskProgress {
   /** 有幾位要確認。 */
   total: number
-  waiting: { email: string; /** 名冊上的名字。 */ label: string; member: boolean; /** 是同事，但這張表沒有給他看。 */ blind?: true; /** 邀請了，還沒打開自己的連結。 */ pending?: true; left: number }[]
+  waiting: { email: string; /** 還沒確認的是哪幾筆，最多三筆。 */ rows: string[]; member: boolean; /** 是同事，但這張表沒有給他看。 */ blind?: true; /** 邀請了，還沒打開自己的連結。 */ pending?: true; left: number }[]
   /** 本人說哪裡不對，還沒改好的。 */
   fixes: { row: string; label: string; note: string; email: string; /** 他直接填好的新內容。 */ changes: { field: string; before: CellValue; after: CellValue }[] }[]
   /** 不知道是誰的有幾筆。 */
@@ -1484,8 +1486,12 @@ export interface Automation {
   error: string | null
   /** 要通知其他系統的，有幾筆沒送到。 */
   unsent?: number
+  /** 還沒送到、之後會再試的；error 是上次沒送到的原因，還沒試過的是 null。 */
+  trying?: { count: number; error: string | null } | null
 }
-export interface HookSend { id: string; row: string; /** 看得到時才有名稱。 */ label?: string; state: 'waiting' | 'sent' | 'failed'; tries: number; at: string; error: string | null }
+export interface HookSend { id: string; row: string; /** 看得到時才有名稱。 */ label?: string; /** dropped 是沒送到，管理者說不用再送。 */ state: 'waiting' | 'sent' | 'failed' | 'dropped'; tries: number; at: string; error: string | null }
+/** 一個自動化有幾筆沒送到其他系統，也不會再自動試；error 是最近一次的原因。 */
+export interface Unsent { id: string; name: string; table: string; count: number; error: string | null }
 /** host 是網址的主機；secret 是對方用來驗證簽章的密鑰。 */
 export interface HookInfo { host: string; secret: string; sends: HookSend[] }
 /** 儲存前先看會怎樣。now 是現在就符合的筆數；sample 是拿其中一筆當例子，會新增什麼。 */

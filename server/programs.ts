@@ -156,6 +156,8 @@ export class Programs {
          from tabloom.programs p join tabloom.users u on u.id = p.user_id where p.token_hash = $1`, [hash(token)])
     if (!p) return null
     // 拿得出金鑰的人才看得到原因，所以可以說清楚。
+    // 之後又加回來的，要本人按恢復才繼續，不會自己又能寫。
+    if (!p.here) await this.#db.query('update tabloom.programs set paused_at = now() where id = $1 and paused_at is null', [p.id])
     if (!p.here) throw new UserError('開這把金鑰的人已經離開，所以先停下來。請管理資料庫的人在「讓程式寫入」接手，程式不用改。', 401)
     if (p.paused) throw new UserError('這把金鑰已經停用。請開金鑰的人在 tabloom 的「讓程式寫入」恢復，程式不用改。', 401)
     if (p.expired) throw new UserError('這把金鑰已經到期。請開金鑰的人在 tabloom 的「讓程式寫入」延長，程式不用改。', 401)

@@ -372,3 +372,25 @@ test('名稱分得出是誰的；走不通的設定會整理掉', async () => {
   // 一列還是一筆明細時，韌體有好幾筆，放不下。
   expect(seenAcross(tables, '明細', config({ columns: [...columns, { id: 'e', path: [to('料號'), back('韌體', '料號')], field: '名稱' }] })).columns).toHaveLength(4)
 })
+
+test('畫面的名稱不寫出他看不到的欄位；連到看不到的那一筆，直接說看不到', async () => {
+  const chart = await ok<View>('POST', url('tables', '專案', 'views'), { kind: 'chart', name: '各等級預算', config: { match: 'all', filters: [], sorts: [], hidden: [], by: '客戶', chart: { shape: 'bar', total: { op: 'sum', field: '預算' } } } })
+  const plain = await ok<View>('POST', url('tables', '專案', 'views'), { kind: 'grid', name: '看客戶', config: { match: 'all', filters: [], sorts: [{ field: '客戶', desc: false }], hidden: [] } })
+  const names = async (as: string) => { const t = (await ok<DatabaseContents>('GET', url('tables'), undefined, who[as])).tables.find((x) => x.name === '專案')!; return [chart, plain].map(({ id }) => t.views.find((v) => v.id === id)!.name) }
+  expect(await names('owner')).toEqual(['各等級預算', '看客戶'])
+  expect(await names('less')).toEqual(['圖表', '看客戶'])
+  // 他改了設定，原本的名稱還在。
+  await ok('PATCH', url('views', plain.id), { config: { match: 'all', filters: [], sorts: [], hidden: [] } }, who.less)
+  expect(await names('owner')).toEqual(['各等級預算', '看客戶'])
+  // 看到的是中性名稱的人，連名稱一起存回來也不算改名；回給他的也不是原名。
+  const back = await ok<View>('PATCH', url('views', chart.id), { name: '圖表' }, who.less)
+  expect(back.name).toBe('圖表')
+  expect(await names('owner')).toEqual(['各等級預算', '看客戶'])
+  for (const { id } of [chart, plain]) await ok('DELETE', url('views', id))
+
+  const rows = async (as: string) => (await ok<{ rows: { id: string; values: Record<string, Cell>; labels: Record<string, string | null> }[] }>('POST', url('tables', '訂單', 'query'), { match: 'all', filters: [], sorts: [], search: '', offset: 0, limit: 500 }, who[as])).rows
+  const secret = new Set([...world.專案!].filter(([, r]) => r.等級 !== '一般').map(([id]) => id)), mine = await rows('part')
+  expect(mine.some((r) => secret.has(String(r.values.專案)))).toBe(true)
+  for (const r of mine) if (r.values.專案 != null) expect(r.labels.專案 === '你看不到的一筆').toBe(secret.has(String(r.values.專案)))
+  expect((await rows('owner')).some((r) => r.labels.專案 === '你看不到的一筆')).toBe(false)
+})
