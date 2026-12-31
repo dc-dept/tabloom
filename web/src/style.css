@@ -1429,6 +1429,15 @@ details[open] > summary::before { transform: translateY(-1px) rotate(45deg); }
 .shot-notes { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; counter-reset: note; } .shot-notes li { display: flex; align-items: end; gap: 6px; counter-increment: note; }
 .shot-notes label { flex: 1; min-width: 0; } .shot-notes label > span::before { content: counter(note) ". "; color: #e5342a; font-weight: 700; } .shot-notes input { width: 100%; }
 .feedback-screens { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; } .feedback-form .more-screens { margin-right: auto; } .feedback-kind { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+/* 意見整理成的待辦：左邊順序，右邊做或不做。 */
+.fb-cards { margin: 0; padding: 0; list-style: none; }
+.fb-cards > li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 8px 12px; padding: 16px 0; border-bottom: 1px solid var(--line); }
+.fb-n { font-size: 18px; font-weight: 600; color: var(--muted); } .fb-what { display: grid; justify-items: start; gap: 4px; }
+.fb-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; } .fb-title strong { font-size: 18px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.fb-do { display: flex; gap: 8px; align-self: center; } .fb-reply, .fb-from { grid-column: 2 / -1; display: grid; gap: 8px; min-width: 0; } .fb-reply textarea { width: 100%; } .fb-from > .link { justify-self: start; } .fb-from .feedback-head { justify-content: space-between; }
+.fb-sort { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 12px 0; } .fb-sort .hint { margin-left: 8px; } .fb-sort[data-due] { padding: 12px; border-radius: 5px; background: var(--warn-soft); }
+.fb-picks { display: flex; flex-wrap: wrap; gap: 8px; } .fb-picks .hint { margin-left: 8px; } .fb-picks button { white-space: normal; text-align: left; }
+@media (max-width: 760px) { .fb-cards > li { grid-template-columns: 24px minmax(0, 1fr); } .fb-do { grid-column: 2; } .fb-do button { min-width: 88px; min-height: 44px; } }
 .feedback-settle { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; } .feedback-settle label { flex: 1; min-width: 180px; }
 .collect { position: fixed; z-index: 60; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px 12px; width: max-content; max-width: calc(100vw - 24px); padding: 10px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); box-shadow: 0 6px 24px rgb(0 0 0 / .22); }
 .sent-shots figure { margin: 0; } .sent-shots figcaption { color: var(--muted); font-size: 13px; }

@@ -286,3 +286,18 @@ test('每個用得到表格的工具都能寫是哪一個資料庫', async () =>
   const { paths } = (await tabloom.app.inject({ url: '/api/v1/openapi.json', headers: FROM })).json()
   expect(JSON.stringify(paths['/tables/{table}/query'])).toContain('"name":"database"')
 })
+
+test('打開 AI 整理意見後，平台看得到這個工具，只有打開的那一位用得了', async () => {
+  const tools = async () => (await tabloom.app.inject({ method: 'POST', url: '/mcp', headers: FROM, payload: { jsonrpc: '2.0', id: 1, method: 'tools/list' } })).json().result.tools as { name: string; inputSchema: { properties: object } }[]
+  const listed = async () => (await tools()).find((t) => t.name === 'sort_feedback')
+  expect(await listed()).toBeUndefined()
+  await pool.query(`insert into tabloom.feedback_sorter (user_id, until) values ($1, now() + interval '1 day')`, [ids.owner])
+  try {
+    expect(Object.keys((await listed())!.inputSchema.properties)).toEqual(['todos'])
+    // owner 看得到兩個資料庫，也不必說是哪一個；沒有資料庫的管理員一樣能整理。
+    expect(await ai('owner', 'sort_feedback')).toMatchObject({ bad: false, waiting: [] })
+    expect((await ai('full', 'sort_feedback')).bad).toBe(true)
+    await pool.query('update tabloom.feedback_sorter set user_id = $1', [ids.none])
+    expect([(await ai('none', 'sort_feedback')).bad, (await ai('owner', 'sort_feedback')).bad]).toEqual([false, true])
+  } finally { await pool.query('delete from tabloom.feedback_sorter') }
+})

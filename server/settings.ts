@@ -687,6 +687,30 @@ export async function ensureSettings(db: Db) {
       add column if not exists key_id bigint references tabloom.feedback_keys on delete set null, add column if not exists source text, add column if not exists reporter text;
     -- kind 是哪一類，許願的由提的人選，其他的管理員分；fixed_in 是哪一版改好的；solved 是提的人說解決了沒。
     alter table tabloom.feedback add column if not exists kind text check (kind in ('wish', 'change', 'polish')), add column if not exists fixed_in text, add column if not exists solved boolean;
+    -- 同一件事的意見合成的待辦，由管理員的 AI 整理；state 是管理員的決定，place 是建議的順序。
+    create table if not exists tabloom.feedback_todos (
+      id bigint generated always as identity primary key,
+      title text not null,
+      kind text not null check (kind in ('wish', 'change', 'polish')),
+      why text not null,
+      reply text not null,
+      advice text not null default 'do' check (advice in ('do', 'skip')),
+      place int not null,
+      state text not null default 'new' check (state in ('new', 'planned', 'done', 'declined')),
+      fixed_in text,
+      made_at timestamptz not null default now(),
+      decided_at timestamptz
+    );
+    -- apart_from 是管理員說過不是同一件事的待辦。
+    alter table tabloom.feedback add column if not exists todo_id bigint references tabloom.feedback_todos on delete set null, add column if not exists apart_from bigint[] not null default '{}';
+    create index if not exists feedback_todo on tabloom.feedback (todo_id);
+    -- 誰的 AI 可以整理意見，只有一位；user_id 是 null 表示關著。
+    create table if not exists tabloom.feedback_sorter (
+      one boolean primary key default true check (one),
+      user_id bigint references tabloom.users on delete set null,
+      until timestamptz not null,
+      sorted_at timestamptz
+    );
     create table if not exists tabloom.feedback_shots (
       feedback_id bigint not null references tabloom.feedback on delete cascade,
       n smallint not null,
