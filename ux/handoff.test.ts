@@ -74,6 +74,17 @@ test('負責的人離開：管理者選由誰接，接手的人打開就知道�
       expect(await guide.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(true)
       await guide.getByRole('button', { name: '關閉', exact: true }).click()
       if (!phone) {
+        // 確認後畫面先問一次「還有哪些沒看過」，才記下看過了；先問的那次晚一點才回來，也不能讓它又出現。
+        await page.evaluate(() => {
+          const ask = window.fetch, rest = (n: number) => new Promise((go) => setTimeout(go, n))
+          window.fetch = async (...of) => {
+            const url = String(of[0]), saw = /\/tables\/[^/]+\/handed$/.test(url)
+            if (saw) await rest(500)
+            const answer = await ask(...of)
+            if (!saw && /\/handed$/.test(url)) await rest(1000)
+            return answer
+          }
+        })
         await page.getByRole('button', { name: '內容都對' }).click()
         await page.getByText('這張表現在由你負責').waitFor({ state: 'detached' })
         await page.locator('.checked-on').getByText(/確認過$/).waitFor()
@@ -81,6 +92,8 @@ test('負責的人離開：管理者選由誰接，接手的人打開就知道�
         await page.locator('[data-guide=todo]').first().click()
         await page.getByRole('heading', { name: '要處理的' }).waitFor()
         await page.locator('.todo-line', { hasText: '「工作」' }).waitFor({ state: 'detached' })
+        await page.waitForTimeout(1500)
+        expect(await page.locator('.todo-line', { hasText: '「工作」' }).count()).toBe(0)
       }
     }
   } finally { await world.close() }
