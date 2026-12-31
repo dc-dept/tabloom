@@ -54,7 +54,7 @@ import { seriesOf } from './series.ts'
 import { SeriesDialog } from './SeriesDialog.tsx'
 import { doneText, renews, repeating } from './next.ts'
 import { backFrom, detour, type Draft, draftsNow, dropDraft, resume, resumed, useDrafts, useResuming } from './drafts.ts'
-import { untilSaved, useUnsaved } from './unsaved.ts'
+import { Unreachable, untilSaved, useUnsaved } from './unsaved.ts'
 import { assign, byKind, codeAt, codeFor, isSerialName, numberedOf, numberingOf, used as usedUp, type Numbered } from './serial.ts'
 import { NewViewDialog } from './NewViewDialog.tsx'
 import { addAmount, seatsIn } from './amount.ts'
@@ -437,6 +437,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
   useEffect(() => {
     if (layout || isForm) return
     const abort = new AbortController()
+    let retry = 0
     const timer = setTimeout(() => {
       const at = seeking.current, { turn } = queue
       api.query(table.name, { ...JSON.parse(queryKey), limit: PAGE, ...(at !== undefined && { at }) }, abort.signal).then(
@@ -460,10 +461,16 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
             setNews(true)
           }
         },
-        (e: Error) => { if (!abort.signal.aborted) { loadFailed.current = true; setError(e.message) } })
+        (e: Error) => {
+          if (abort.signal.aborted) return
+          loadFailed.current = true
+          setError(e.message)
+          // 換版本重新啟動時只有幾秒連不上，好了就自己讀，不必請人按。
+          if (e instanceof Unreachable) retry = window.setTimeout(refresh, 3000)
+        })
     }, read.current === queryKey ? 0 : 200)
     read.current = queryKey
-    return () => { clearTimeout(timer); abort.abort() }
+    return () => { clearTimeout(timer); clearTimeout(retry); abort.abort() }
     // table 物件在每次重新載入結構後都會更新，藉此重新取得資料。
   }, [api, table, layout, isForm, queryKey, version])
 

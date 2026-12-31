@@ -1,3 +1,4 @@
+import { versionIn } from '../shared/version.ts'
 import { existsSync, readFileSync } from 'node:fs'
 import { Readable } from 'node:stream'
 import { join } from 'node:path'
@@ -3693,6 +3694,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   const dist = fileURLToPath(new URL('../web/dist', import.meta.url))
   // assets 裡的檔名會跟著內容變，可以一直留著；網頁本身每次都要問，更新後才拿得到新的。
   const setHeaders = (reply: FastifyReply, path: string) => { if (path.startsWith(join(dist, 'assets'))) void reply.header('cache-control', 'public, max-age=31536000, immutable') }
+  // 開著的畫面每分鐘問一次；只有畫面真的不一樣時，才請人更新（web/src/version.ts）。
+  const version = existsSync(join(dist, 'index.html')) ? versionIn(readFileSync(join(dist, 'index.html'), 'utf8')) : null
+  app.get('/api/version', { config: open }, async (_req, reply) => { void reply.header('cache-control', 'no-store'); return { version } })
   if (existsSync(dist)) {
     await app.register(fastifyStatic, { root: dist, setHeaders, ...(platform && { index: false }) })
     if (platform) {

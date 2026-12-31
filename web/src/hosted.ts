@@ -14,8 +14,27 @@ let session: string | null = null
 export const sessionHeader = (): Record<string, string> => (session ? { 'x-tabloom-session': session } : {})
 export const startSession = (token: string) => { session = token }
 
+// 自己按「更新」時，登入與草稿跟著這一頁的 history.state 過去：別的應用程式讀不到，打開後馬上清掉。
+const kept = new Map<string, string>()
+interface Carried { session: string; kept: [string, string][] }
+if (hosted) {
+  const { carried, ...rest } = (history.state ?? {}) as { carried?: Carried }
+  if (carried) {
+    session = carried.session
+    for (const [k, v] of carried.kept) kept.set(k, v)
+    history.replaceState(Object.keys(rest).length ? rest : null, '')
+  }
+}
+/** 重新整理之前就登入了，不需要新的票。 */
+export const stillSignedIn = session !== null
+/** 只重新整理平台裡面的這一塊，不跳出外框，也不用重新登入。 */
+export function reloadHere() {
+  const carried: Carried | undefined = session === null ? undefined : { session, kept: [...kept] }
+  history.replaceState({ ...(history.state as object | null), carried }, '')
+  location.reload()
+}
+
 function inMemory(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> {
-  const kept = new Map<string, string>()
   return { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => { kept.set(k, v) }, removeItem: (k) => { kept.delete(k) } }
 }
 /** 存放資料內容的地方，例如還沒送出的草稿。 */

@@ -25,7 +25,7 @@ import { BackupDialog } from './BackupDialog.tsx'
 import { HostNotice } from './HostNotice.tsx'
 import { PlaygroundNotice } from './Playground.tsx'
 import { draftsFor } from './drafts.ts'
-import { hosted, reload, takeTicket } from './hosted.ts'
+import { hosted, reload, stillSignedIn, takeTicket } from './hosted.ts'
 import { arrive, forgetAll, forgetFor, recordFor } from './history.ts'
 import { BooksDialog } from './BooksDialog.tsx'
 import { ImportDialog } from './ImportDialog.tsx'
@@ -73,6 +73,8 @@ import { begin, finish, useUsage } from './usage.ts'
 import { Tour } from './Tour.tsx'
 import { chaptersFor, mostLinked, type Place, type Who } from './chapters.ts'
 import type { Chapter } from '../../shared/tour.ts'
+import { NewVersion } from './NewVersion.tsx'
+import { versionText } from './version.ts'
 import { Nudge } from './Nudge.tsx'
 import { setWelcomed, Welcome, welcomed } from './Welcome.tsx'
 import { BarIcon, barIconOf, BrandMark, Dialog, MenuGroup, MenuItem, Popover, SideMenu } from './ui.tsx'
@@ -100,9 +102,9 @@ export function App() {
   useEffect(() => {
     if (hosted) {
       setCompany(true)
-      account.me().then((r) => { show({ brand: r.brand }); setOrdering(r.ordering) }, () => {})
+      account.me().then((r) => { show({ brand: r.brand }); setOrdering(r.ordering); if (!entering && stillSignedIn) setMe(r.me) }, (e: Error) => { if (!entering && stillSignedIn) setError(e.message) })
       if (entering) entering.then(setMe, (e: Error) => { setRefused(e.message); setMe(null) })
-      else setMe(null)
+      else if (!stillSignedIn) setMe(null)
     } else account.me().then((r) => { show({ brand: r.brand }); setCompany(r.companySignIn); setOrdering(r.ordering); setMe(r.me) }, (e: Error) => setError(e.message))
     const signedOut = () => setMe(null)
     addEventListener(SIGNED_OUT, signedOut)
@@ -452,6 +454,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
     <ApiContext value={api}><MyEmail value={me.email}><LinkedTables value={linked}><WaitingProvider key={id} db={id ?? ''} tables={linked.tables}>
       <div className="app" data-help={help || !!practicing}>
         <div className="topbar"><span className="brand"><BrandMark /></span>{databases?.length === 0 && !hosted && <button className="link" onClick={signOut}>登出 {me.email}</button>}{helpButton}</div>
+        {phone && <NewVersion />}
         <nav className="sidebar" aria-label="資料庫與表格" data-open={listOpen && databases?.length !== 0}>
           <div className="brand"><BrandMark />{helpButton}{table && <button className="icon" aria-label="關閉清單" onClick={() => setListOpen(false)}>✕</button>}</div>
           {database && (
@@ -492,6 +495,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
             {!!current?.gone.length && <button className="find-button side-gone" onClick={() => setModal('gone')}>最近刪除的表格<small>{current.gone.length}</small></button>}
           </div>
           <div className="side-foot">
+            {!phone && <NewVersion />}
             {ready && database?.owner && <button className="find-button" onClick={() => { setInviting(undefined); setModal('members') }}>邀請同事、設定權限{database.asking > 0 && <span className="count" title={`${database.asking} 個人申請使用`}>{database.asking}</span>}</button>}
             <SideMenu name={me.email} label={`你的帳號與設定（${me.email}）`} use="account" face={me.email}>
               {ready && !!current?.tables.length && <MenuItem text={aiUsed ? '我的 AI 做了什麼' : '讓我的 AI 幫忙'} hint={aiUsed ? undefined : '讓你的 AI 助理查資料、修改或建表'} onClick={() => setModal('myKeys')} />}
@@ -511,6 +515,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
               </>}
               {hosted?.backup && me.owner && <MenuItem text="備份" onClick={() => setModal('backup')} />}
               {!hosted && <><MenuGroup text="帳號" /><MenuItem text="登出" onClick={signOut} /></>}
+              {versionText() && <p className="hint menu-version">版本 {versionText()}</p>}
             </SideMenu>
           </div>
         </nav>
