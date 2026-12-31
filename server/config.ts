@@ -5,7 +5,8 @@ import { Backup } from './backup.ts'
 import { createPool } from './db.ts'
 import type { MailOptions } from './deliver.ts'
 import type { OidcOptions } from './oidc.ts'
-import { platformFromEnv } from './platform.ts'
+import { Directory, type DirectoryOptions } from './directory.ts'
+import { platformFromEnv, type PlatformOptions } from './platform.ts'
 import { wishesFromEnv } from './wishes.ts'
 import { SharedDatabase } from './provision.ts'
 import { setUpTrial } from './trial.ts'
@@ -18,6 +19,18 @@ function oidcFromEnv(): OidcOptions | null {
     process.exit(1)
   }
   return { issuer, clientId, clientSecret, trustEmail: OIDC_TRUST_EMAIL === 'true', ...(OIDC_GROUPS_CLAIM && { groupsClaim: OIDC_GROUPS_CLAIM }) }
+}
+
+/** 找同事時要不要問公司的登入服務；預設用登入那一組帳密，也可以另外給一組只能查詢的。 */
+export function directoryFromEnv(env: Record<string, string | undefined>, oidc: OidcOptions | null, platform: PlatformOptions | null): DirectoryOptions | null {
+  if (!env.DIRECTORY) return null
+  if (env.DIRECTORY !== 'keycloak') throw new Error('DIRECTORY 目前只支援 keycloak。')
+  const issuer = oidc?.issuer ?? platform?.authority, { DIRECTORY_CLIENT_ID: id, DIRECTORY_CLIENT_SECRET: secret } = env
+  if (!issuer) throw new Error('設定 DIRECTORY 時要用公司帳號登入（OIDC_* 或 PLATFORM）。')
+  if (!id !== !secret) throw new Error('DIRECTORY_CLIENT_ID 與 DIRECTORY_CLIENT_SECRET 要一起設定。')
+  const options = { issuer, clientId: id || (oidc ?? platform)!.clientId, clientSecret: secret || (oidc ?? platform)!.clientSecret }
+  void new Directory(options)
+  return options
 }
 
 function aiFromEnv(): AiOptions | null {
@@ -95,6 +108,8 @@ export async function startFromEnv(restart?: () => void) {
     console.error('設定 WISHES 時一定要有 PLATFORM，而且 PLATFORM 要寫「proof」。')
     process.exit(1)
   }
+  let directory
+  try { directory = directoryFromEnv(process.env, oidcFromEnv(), platform) } catch (e) { console.error((e as Error).message); process.exit(1) }
   const pool = createPool({ connectionString: DATABASE_URL })
   // 在平台上，資料庫常和 tabloom 一起啟動，第一次還要建立資料；平台等 90 秒。
   if (platform) await untilReady(pool, 80_000)
@@ -107,8 +122,8 @@ export async function startFromEnv(restart?: () => void) {
   }
   if (provisioner && hosts?.length && !hosts.includes(provisioner.host)) hosts.push(provisioner.host)
   const { app, auth, oidc } = await createApp({
-    pool, provisioner, ordering: provisioner !== null || process.env.DATABASE_REQUESTS === 'true', secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: aiFromEnv(), mail: mailFromEnv(), platform, wishes, assistant: assistantFromEnv(process.env), backup: process.env.BACKUP === 'true' ? new Backup(DATABASE_URL) : null, restart, hostFile: process.env.HOST_FILE || null, hookHosts: process.env.WEBHOOK_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean) ?? [],
-    playground: isPlayground(process.env, url) ? data : null,
+    pool, provisioner, ordering: provisioner !== null || process.env.DATABASE_REQUESTS === 'true', secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: aiFromEnv(), mail: mailFromEnv(), platform, directory, wishes, assistant: assistantFromEnv(process.env), backup: process.env.BACKUP === 'true' ? new Backup(DATABASE_URL) : null, restart, hostFile: process.env.HOST_FILE || null, hookHosts: process.env.WEBHOOK_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean) ?? [],
+    playground: isPlayground(process.env, url) ? data : null, playgroundDaily: process.env.PLAYGROUND_DAILY !== 'false',
     // 試用站只放示範資料，沒有另外設定時不能連到其他資料庫。
     databaseHosts: hosts?.length ? hosts : trial ? [new URL(data).hostname, ...(provisioner ? [provisioner.host] : [])] : null,
   })

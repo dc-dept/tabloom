@@ -1,8 +1,14 @@
+import { randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
+import type pg from 'pg'
+import { DEMO, emptyConfig, type Row, type View } from '../shared/types.ts'
 import type { Auth } from './auth.ts'
+import { STORY, STORY_VIEWS } from './demoStory.ts'
+import { Meta } from './meta.ts'
+import { localTime } from './teams.ts'
 
 export interface App { app: Pick<FastifyInstance, 'inject'>; auth: Auth }
-type Call = <T>(method: 'GET' | 'POST', path: string, payload?: object) => Promise<T>
+export type Call = <T>(method: 'GET' | 'POST' | 'PUT', path: string, payload?: object) => Promise<T>
 
 /** 用某位使用者的身分呼叫 API，做完就登出。 */
 export async function actAs<T>({ app, auth }: App, url: string, userId: string, run: (call: Call) => Promise<T>): Promise<T> {
@@ -19,10 +25,10 @@ export async function actAs<T>({ app, auth }: App, url: string, userId: string, 
 }
 
 /**
- * 為某位使用者加入示範資料庫：客戶、專案、工作三張互相連結的表。
+ * 為某位使用者加入示範資料庫：客戶的要求、規格、工作單、測試到對外說法，互相連起來（demoStory.ts）。
  * 資料庫裡已經有表格時只加入連線，並回傳 false。
  */
-export function addDemo(tabloom: App, url: string, connectionString: string, userId: string): Promise<boolean> {
+export function addDemo(tabloom: App, settings: pg.Pool, url: string, connectionString: string, userId: string, fill: (call: Call, id: string, settings: pg.Pool) => Promise<void> = fillDemo): Promise<boolean> {
   return actAs(tabloom, url, userId, async (call) => {
     const target = new URL(connectionString)
     const { id } = await call<{ id: string }>('POST', '/databases', {
@@ -31,69 +37,38 @@ export function addDemo(tabloom: App, url: string, connectionString: string, use
     })
     const { tables } = await call<{ tables: object[] }>('GET', `/databases/${id}/tables`)
     if (tables.length) return false
-    await fillDemo(call, id)
+    await fill(call, id, settings)
     return true
   })
 }
 
-/** 在空的資料庫建立示範的表格與資料。 */
-export async function fillDemo(call: Call, id: string) {
-  const db = `/databases/${id}`
-  const table = async (name: string, fields: object[]) => {
-    await call('POST', `${db}/tables`, { name })
-    for (const f of fields) await call('POST', `${db}/tables/${encodeURIComponent(name)}/fields`, f)
+/** 在空的資料庫建立示範的表格、關聯、資料與現成畫面。today 是故事的第 0 天。 */
+export async function fillDemo(call: Call, id: string, settings: pg.Pool, today = localTime(new Date(), process.env.TZ || 'Asia/Taipei').today) {
+  const db = `/databases/${id}`, at = (table: string) => `${db}/tables/${encodeURIComponent(table)}`
+  const text = (v: (typeof STORY)[number]['rows'][number][number]) =>
+    v === null ? '' : typeof v === 'object' ? new Date(Date.parse(today) + v.day * 86_400_000).toISOString().slice(0, 10) : String(v)
+  for (const t of STORY) {
+    await call('POST', `${db}/tables`, { name: t.name, fields: t.fields })
+    await call('POST', `${at(t.name)}/import`, { fields: t.fields.map((f) => f.name), rows: t.rows.map((r) => r.map(text)), check: false, timeZone: 'Asia/Taipei', file: '示範資料' })
+    await call('PUT', `${at(t.name)}/notes`, { table: t.note, ...(t.notes && { fields: t.notes }) })
   }
-  const insert = async (name: string, values: object) =>
-    (await call<{ id: string }>('POST', `${db}/tables/${encodeURIComponent(name)}/rows`, { values })).id
-
-  await table('客戶', [
-    { name: '產業', kind: 'select', options: ['製造', '零售', '醫療', '教育'] },
-    { name: '聯絡人', kind: 'text' },
-    { name: '合作中', kind: 'checkbox' },
-  ])
-  await table('專案', [
-    { name: '客戶', kind: 'link', linkTable: '客戶' },
-    { name: '狀態', kind: 'select', options: ['規劃中', '進行中', '已完成', '暫停'] },
-    { name: '預算', kind: 'number' },
-    { name: '截止日', kind: 'date' },
-    { name: '說明', kind: 'longtext' },
-  ])
-  await table('工作', [
-    { name: '專案', kind: 'link', linkTable: '專案' },
-    { name: '完成', kind: 'checkbox' },
-    { name: '工時', kind: 'number' },
-    { name: '提醒時間', kind: 'datetime' },
-  ])
-
-  const customers = [
-    ['山海精機', '製造', '示範聯絡人 A', true], ['日日選物', '零售', '示範聯絡人 B', true],
-    ['安和診所', '醫療', '示範聯絡人 C', false], ['青田學苑', '教育', '示範聯絡人 D', true],
-  ] as const
-  const customerIds: string[] = []
-  for (const [名稱, 產業, 聯絡人, 合作中] of customers) customerIds.push(await insert('客戶', { 名稱, 產業, 聯絡人, 合作中 }))
-
-  const projects = [
-    ['產線看板', 0, '進行中', 480000, '2027-03-31', '把每條產線的即時產量放到同一個畫面。'],
-    ['會員系統更新', 1, '規劃中', 320000, '2027-05-15', ''],
-    ['預約流程改善', 2, '暫停', 150000, '2027-02-28', '等待院方確認掛號規則。'],
-    ['線上課程平台', 3, '進行中', 650000, '2027-06-30', ''],
-    ['設備保養紀錄', 0, '已完成', 210000, '2026-11-20', '已交付，進入保固期。'],
-    ['門市庫存盤點', 1, '進行中', 180000, '2027-01-31', ''],
-  ] as const
-  const projectIds: string[] = []
-  for (const [名稱, c, 狀態, 預算, 截止日, 說明] of projects) {
-    projectIds.push(await insert('專案', { 名稱, 客戶: customerIds[c]!, 狀態, 預算, 截止日, 說明 }))
+  for (const t of STORY) {
+    for (const [name, rollup] of Object.entries(t.rollups ?? {})) await call('PUT', `${at(t.name)}/rollups`, { name, rollup })
+    for (const [field, fields] of Object.entries(t.lookups ?? {})) await call('PUT', `${at(t.name)}/fields/${encodeURIComponent(field)}/lookups`, { fields })
+    for (const [field, colors] of Object.entries(t.colors ?? {})) await call('PUT', `${at(t.name)}/fields/${encodeURIComponent(field)}/look`, { colors })
+    if (t.order) await call('PUT', `${at(t.name)}/layout`, { order: t.order })
   }
-
-  const tasks = [
-    ['訪談產線主管', 0, true, 6], ['設計看板版面', 0, false, 16], ['串接機台資料', 0, false, 40],
-    ['整理會員欄位', 1, false, 8], ['確認掛號規則', 2, false, 4], ['錄製示範課程', 3, true, 12],
-    ['設定付款流程', 3, false, 20], ['撰寫保養手冊', 4, true, 10], ['盤點條碼格式', 5, false, 5],
-  ] as const
-  for (const [名稱, p, 完成, 工時] of tasks) await insert('工作', { 名稱, 專案: projectIds[p]!, 完成, 工時 })
-
-  await call('POST', `${db}/tables/${encodeURIComponent('專案')}/views`, {
-    name: '進行中，依截止日',
-    config: { match: 'all', filters: [{ field: '狀態', op: 'is', value: '進行中' }], sorts: [{ field: '截止日', desc: false }], hidden: ['說明'] },
-  })
+  // 記下哪幾筆是編造的，之後才分得出哪些是自己填的。
+  const meta = new Meta(settings, id, ''), group = randomUUID()
+  for (const t of STORY) {
+    const { rows } = await call<{ rows: Row[] }>('POST', `${at(t.name)}/query`, { match: 'all', filters: [], sorts: [], search: '', limit: 500, offset: 0 })
+    await meta.saveSample(t.name, { template: DEMO, group, ids: rows.map((r) => r.id!) })
+  }
+  const views = new Map<string, string>()
+  for (const { table, kind, name, config } of STORY_VIEWS) {
+    const tiles = config.tiles?.map((x) => ({ ...x, ...(x.view && { view: views.get(`${x.table}/${x.view}`)! }) }))
+    // 檢視不會跟著表格的欄位順序，要自己帶，重要的欄位才在前面。
+    const order = STORY.find((t) => t.name === table)!.order
+    views.set(`${table}/${name}`, (await call<View>('POST', `${at(table)}/views`, { kind, name, config: { ...emptyConfig(), ...(order && { order }), ...config, ...(tiles && { tiles }) } })).id)
+  }
 }

@@ -1,3 +1,4 @@
+import { PeopleInput, useNames, usePicks } from './PeopleInput.tsx'
 import { useEffect, useState } from 'react'
 import type { Channel, DeliveryInfo, DeliveryPlan, TeamsPreview, Tile } from '../../shared/types.ts'
 import { useApi } from './api.ts'
@@ -40,6 +41,8 @@ export function DeliveryDialog({ what, name, tiles = [], onClose, onDone }: { wh
       if (i.saved) { const { at: _, sent: __, error: ___, ...saved } = i.saved; setPlan(saved) }
     }, (e: Error) => setFailed(e.message))
   }, [api, what])
+  const known = useNames(info?.people.map((p) => p.email) ?? [])
+  const [mails, setMails] = usePicks(info?.people.flatMap((p) => (plan.people.includes(p.id) ? p.email : [])) ?? [], (list) => set({ people: info!.people.flatMap((p) => (list.includes(p.email) ? p.id : [])) }))
   const { span, detail, channel } = plan
   useEffect(() => {
     if (!info) return
@@ -81,11 +84,10 @@ export function DeliveryDialog({ what, name, tiles = [], onClose, onDone }: { wh
         {channel !== null && <Hint>頻道裡的每個人都看得到，沒有 tabloom 帳號的人也一樣。內容用你的權限產生。
           {' '}<ManageChannel key={channel} channel={info!.channels.find((c) => c.id === channel) ?? { id: channel, name: '' }} onRenamed={(name) => setInfo({ ...info!, channels: info!.channels.map((c) => (c.id === channel ? { ...c, name } : c)) })} onGone={() => { setInfo({ ...info!, channels: info!.channels.filter((c) => c.id !== channel) }); set({ channel: null }) }} /></Hint>}
         {info?.mail ? (
-          <fieldset className="delivery-people">
-            <legend>寄 email 給</legend>
-            <div>{info.people.map((p) => <label key={p.id} className="toggle"><input type="checkbox" checked={plan.people.includes(p.id)} onChange={(e) => set({ people: e.target.checked ? [...plan.people, p.id] : plan.people.filter((x) => x !== p.id) })} />{p.email}</label>)}</div>
+          <div className="delivery-people">
+            <PeopleInput label="寄 email 給" from={known} value={mails} onChange={setMails} />
             <Hint>各自只收到看得到的資料。{weekly && '只列出能修改資料的人。'}</Hint>
-          </fieldset>
+          </div>
         ) : info && <Hint>想用 email 寄給同事，要先請架設 tabloom 的人設定郵件伺服器。</Hint>}
         <label className="toggle"><input type="checkbox" checked={detail} onChange={(e) => set({ detail: e.target.checked })} />也列出是哪幾筆的名稱（每項最多 5 筆）</label>
         {preview !== undefined && (

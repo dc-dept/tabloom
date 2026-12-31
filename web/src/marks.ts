@@ -1,12 +1,10 @@
 import { createContext, useContext, useMemo } from 'react'
-import { paint } from '../../shared/look.ts'
+import { paint, type Painted } from '../../shared/look.ts'
 import type { Field, Row, Table } from '../../shared/types.ts'
 import { clock } from './api.ts'
 
 /** 目前登入的人，「是我自己」的條件會用到。 */
 export const MyEmail = createContext('')
-
-type Painted = ReturnType<typeof paint>
 
 /** 算出每一筆要上的顏色。 */
 export function usePaint(table: Table) {

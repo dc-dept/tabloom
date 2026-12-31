@@ -1,8 +1,10 @@
 import { FILL_ROWS, type Filled, type ToFill } from '../shared/project.ts'
-import { canChart, canLookUp, formulaText, isBorrowed, OPS, opNeedsValue, splitMulti, totalsFor, type CellValue, type DayPoint, type Every, type Field, type FieldKind, type Filter, type FilterOp, type Row, type Sort, type Table, type Total } from '../shared/types.ts'
+import { canChart, canLookUp, formulaText, isBorrowed, markFilters, OPS, opNeedsValue, splitMulti, totalsFor, type CellValue, type DayPoint, type Every, type Field, type FieldKind, type Filter, type FilterOp, type Row, type Sort, type Table, type Total } from '../shared/types.ts'
+import { piecesOf, spelled } from '../shared/sets.ts'
 import { signsFor } from '../shared/sign.ts'
 import type { AdviceInput } from './advice.ts'
 import type { RowInput } from './assistant.ts'
+import type { Sent } from './programs.ts'
 import type { Catalog } from './catalog.ts'
 import { checkAnswer, checkInput, type CheckRequest } from './check.ts'
 import { quote, type Db } from './db.ts'
@@ -31,7 +33,7 @@ export interface Reader {
   care: (table: Table) => Promise<{ who: string | null; at: string | null; outside: boolean }>
 }
 
-export interface TableInput { name: string; fields: { name: string; kind: string; options?: string[]; linkTable?: string }[]; evenIfSimilar?: boolean }
+export interface TableInput { name: string; fields: { name: string; kind: string; options?: string[]; linkTable?: string }[]; evenIfSimilar?: boolean; /** 程式用的金鑰才有：認出同一筆的欄位，與這張表的說明。 */ key?: string[]; description?: string }
 /** 用某一把金鑰能做的事。沒有勾選的，呼叫了會被拒絕。 */
 export interface Caller {
   can: { write: boolean; create: boolean; /** 查以前改過什麼。 */ history: boolean; /** 替本人把問題告訴維護的人；共用的金鑰不是某個人，所以不能。 */ tell: boolean }
@@ -41,6 +43,13 @@ export interface Caller {
   readOnly?: true
   /** 平台知道是誰，但他還沒開放任何表格給 AI；內容是怎麼開放。 */
   closed?: string
+  /** 程式用的金鑰。 */
+  program?: true
+  /** 表改名之後，用原本的名稱也找得到。 */
+  names?: (table: string) => string
+  put?: (table: string, rows: Record<string, Sent>[]) => Promise<object>
+  drop?: (table: string, keys: (string | number | Record<string, Sent>)[]) => Promise<object>
+  publish?: (table: string) => Promise<object>
   read: <T>(run: (reader: Reader) => T | Promise<T>) => Promise<T>
   save: (table: string, action: 'insert' | 'update', rows: RowInput[], original?: string) => Promise<object>
   create: (input: TableInput) => Promise<object>
@@ -96,6 +105,17 @@ const noticesOf = (cat: Catalog, ...tables: Table[]): Notices => {
   return all.size ? { notices: [...all].map(([table, s]) => ({ table, text: s.text, until: s.until, ...(s.instead && cat.tables.some((t) => t.name === s.instead) && { useInstead: s.instead }) })) } : {}
 }
 
+/** 哪幾欄是一組、平常怎麼寫在一起；值仍然一欄一欄給。 */
+function setsOf(t: Table) {
+  const sets = t.sets.flatMap((s) => { const pieces = piecesOf(t, s); return pieces.length > 1 ? [{ ...(s.name.trim() && { name: s.name.trim() }), fields: pieces.map((p) => p.field), written: spelled(pieces) }] : [] })
+  return sets.length ? { sets } : {}
+}
+/** 上色的條件就是這張表的標準，例如「超過規格」是最大大於規格上限。 */
+function rulesOf(t: Table) {
+  const rules = t.marks.map((m) => ({ ...(m.says && { says: m.says }), field: m.field, when: conditionText(t, { match: 'all', filters: markFilters(m) }) }))
+  return rules.length ? { rules } : {}
+}
+
 export async function listTables({ cat, link, write, toFill }: Reader) {
   const kinds = new Set<FieldKind>()
   // 封存的不列出來，但知道名稱的仍然查得到。
@@ -115,6 +135,7 @@ export async function listTables({ cat, link, write, toFill }: Reader) {
         ...(write && (f.readonly ? { readOnly: true } : f.required && { required: true })),
       }
     }).concat((t.masked ?? []).map((m) => ({ name: m.name, type: 'masked', ...describe([m.note, '內容已經遮住一部分，只能照樣顯示，不能拿來查詢、排序或統計']) }))),
+    ...setsOf(t), ...rulesOf(t),
   }))
   for (const t of tables) { const list = await toFill?.(cat.table(t.name)); if (list?.length) t.toFill = list }
   return { tables, filterOps: Object.fromEntries([...kinds].map((k) => [k, opsFor(k)])) }
@@ -313,10 +334,10 @@ async function unmatched({ db, cat }: Reader, table: Table, filters: Filter[]) {
   return said
 }
 
-const SAID: Record<string, string> = { contains: '含有', notContains: '不含', is: '是', isNot: '不是', oneOf: '是其中之一：', gt: '大於', gte: '大於或等於', lt: '小於', lte: '小於或等於', isTrue: '有勾選', isFalse: '沒有勾選', empty: '是空白', notEmpty: '不是空白' }
+const SAID: Record<string, string> = { contains: '含有', notContains: '不含', is: '是', isNot: '不是', oneOf: '是其中之一：', gt: '大於', gte: '大於或等於', lt: '小於', lte: '小於或等於', isTrue: '有勾選', isFalse: '沒有勾選', empty: '是空白', notEmpty: '不是空白', isMe: '是看的人自己', past: '已經過了', during: '是', notDuring: '不是', within: '在幾天內到期或已經過了：' }
 const DATED: Record<string, string> = { gt: '晚於', gte: '從這天起：', lt: '早於', lte: '到這天為止：' }
 const conditionText = (table: Table, { match, filters }: { match: 'all' | 'any'; filters: Filter[] }) =>
-  filters.map(({ field: name, op, value }) => `${name}${(field(table, name).kind.startsWith('date') && DATED[op]) || SAID[op]}${value === undefined ? '' : `「${value}」`}`).join(match === 'any' ? '，或' : '，而且')
+  filters.map(({ field: name, op, value, than }) => `${name}${(field(table, name).kind.startsWith('date') && DATED[op]) || SAID[op]}${than ? `「${than.field}」這一欄` : value === undefined ? '' : `「${value}」`}`).join(match === 'any' ? '，或' : '，而且')
 const pointText = (p: DayPoint) => ('field' in p ? `「${p.field}」` : ` ${p.at} `)
 /**
  * 用一句話說出查的是什麼、共幾筆、這次給了幾筆，放在結果的最前面。
@@ -476,6 +497,11 @@ export const tableInput = { type: 'object', additionalProperties: false, require
   } } },
   evenIfSimilar: { type: 'boolean', description: '已經有類似的表，而且對方看過後仍然要另外建時才寫 true' },
 } }
+/** 程式建表時多寫的。 */
+export const programTable = { ...tableInput, properties: { ...tableInput.properties,
+  key: { type: 'array', minItems: 1, maxItems: 5, items: { type: 'string', maxLength: 200 }, description: '用哪幾欄認出同一筆，例如 ["結果編號"]。這幾欄合起來不會重複' },
+  description: { type: 'string', maxLength: 1000, description: '這張表放什麼，給同事看的說明' },
+  evenIfSimilar: { type: 'boolean', description: '已經有很像的表，仍然要另外建時才寫 true' } } }
 const inTable = (schema: ReturnType<typeof rowsInput>) => ({ ...schema, properties: { table, ...schema.properties }, required: ['table', 'rows'] })
 
 export const adviceInput = (lenient = false) => ({ type: 'object', additionalProperties: false, required: ['suggestions'], properties: {
@@ -511,7 +537,7 @@ export const tellInput = (lenient = false) => ({ type: 'object', additionalPrope
 const WAITS = '本人要求每次確認、一小時內累計太多筆、有寫 doubt 或內容看起來不對時，會先請本人在 tabloom 確認：state 是 waiting 表示還沒寫入，請把 link 給他。'
 export interface Tool { name: string; title: string; description: string; inputSchema: object; accepts?: object; needs?: 'write' | 'create' | 'history' | 'tell'; run: (c: Caller, args: never) => Promise<object> }
 export const TOOLS: Tool[] = [
-  { name: 'list_tables', title: '有哪些表格與欄位', description: '列出可以查的表格、每個欄位的意思、類型與選項。不知道有哪些資料、該用哪張表或欄位叫什麼時使用，查詢與修改前先看一次；不會改資料。沒有參數。' + PARTLY,
+  { name: 'list_tables', title: '有哪些表格與欄位', description: '列出可以查的表格、每個欄位的意思、類型與選項；sets 是平常寫在同一格的幾欄，rules 是這張表的標準，例如什麼叫「超過規格」。不知道有哪些資料、該用哪張表或欄位叫什麼時使用，查詢與修改前先看一次；不會改資料。沒有參數。' + PARTLY,
     inputSchema: { type: 'object', additionalProperties: false }, run: async (c) => (c.closed ? { tables: [], message: c.closed } : c.read((r) => listTables(r))) },
   { name: 'query_table', title: '查詢表格', description: '依條件、文字找出一張表裡的資料，也可以排序、加總，用 groupBy 算每一組各多少，用 days 算相差幾天，用 related 找從來沒有的（例如從沒維修過的設備）。回傳的 summary 說明查的是什麼、共幾筆、這次列出幾筆，回答前先確認它和問題相同。',
     inputSchema: withTable(input), accepts: withTable(accepts),
@@ -581,4 +607,28 @@ export function openApi(url: string, can: Caller['can'] = { write: false, create
       '/answers/check': { post: { ...about(check), requestBody: { required: true, content: json(checkInput()) }, responses: responses({ ok: { type: 'boolean', description: 'false 時不要送出' }, message: { type: 'string' }, problems: { type: 'array', items: { type: 'object' } }, checked: { type: 'array', items: { type: 'object' } }, notChecked: { type: 'array', items: { type: 'object' } }, mustSay: { type: 'array', items: { type: 'string' } }, cite: { type: 'string' }, sources, notCovered: { type: 'string' } }) } },
     },
   }
+}
+
+/** 程式用的金鑰能做的事；查詢的寫法和其他金鑰相同。 */
+export function programApi(url: string) {
+  const all = openApi(url, { write: false, create: false, history: true, tell: false })
+  const json = (schema: object) => ({ 'application/json': { schema } })
+  const at = [{ name: 'table', in: 'path', required: true, schema: table }]
+  const problems = { type: 'array', description: '哪一筆、哪一欄要改，一次全部列出來；這一批都沒有寫入', items: { type: 'object', properties: { row: { type: 'integer', nullable: true, description: '第幾筆，從 1 開始' }, field: { type: 'string', nullable: true }, message: { type: 'string' } } } }
+  const responses = (properties: object) => ({ 200: { description: '做好了', content: json({ type: 'object', properties: { ...properties, message: { type: 'string' } } }) },
+    default: { description: '沒有成功，error 說明原因', content: json({ type: 'object', properties: { error: { type: 'string' }, problems } }) } })
+  const count = (description: string) => ({ type: 'integer', description }), waiting = count('要負責人同意才會生效的有幾筆')
+  const link = { type: 'string', description: '在 tabloom 打開' }
+  const row = { type: 'object', description: '欄位名稱對到內容。沒有寫的欄位維持原樣，空字串是清空', additionalProperties: { description: '文字、數字、true 或 false；複選寫成陣列' } }
+  const paths = all.paths as Record<string, object>
+  delete paths['/answers/check']
+  paths['/tables'] = { ...paths['/tables'], post: { operationId: 'create_table', summary: '建表', description: '建一張新表，先是草稿。已經建好就直接回傳，所以程式每次執行都可以先呼叫。', requestBody: { required: true, content: json(programTable) }, responses: responses({ table: { type: 'string' }, created: { type: 'boolean', description: 'false 是本來就有' }, draft: { type: 'boolean' }, link }) } }
+  paths['/tables/{table}/rows'] = {
+    put: { operationId: 'put_rows', summary: '寫入：有就更新，沒有就新增', description: '照認出同一筆的欄位找，所以重送也不會變兩筆。有一格不對就整批不寫入。', parameters: at, requestBody: { required: true, content: json({ type: 'object', required: ['rows'], properties: { rows: { type: 'array', minItems: 1, maxItems: 200, items: row } } }) },
+      responses: responses({ added: count('新增幾筆'), updated: count('更新幾筆'), same: count('本來就一樣的幾筆'), waiting }) },
+    delete: { operationId: 'delete_rows', summary: '刪除', description: '刪掉的 7 天內可以在 tabloom 救回。開金鑰時勾選了才能用。', parameters: at, requestBody: { required: true, content: json({ type: 'object', required: ['keys'], properties: { keys: { type: 'array', minItems: 1, maxItems: 200, description: '認出同一筆的內容；靠好幾欄一起認的寫成物件', items: {} } } }) },
+      responses: responses({ deleted: count('刪了幾筆'), notFound: { type: 'array', description: '表裡沒有的', items: {} }, waiting }) },
+  }
+  paths['/tables/{table}/stage'] = { put: { operationId: 'publish_table', summary: '把自己建的表變成正式', description: '只能用在這把金鑰建的表，之後同事就看得到。', parameters: at, requestBody: { required: true, content: json({ type: 'object', required: ['draft'], properties: { draft: { type: 'boolean', enum: [false] } } }) }, responses: responses({ table: { type: 'string' }, draft: { type: 'boolean' }, link }) } }
+  return { ...all, info: { ...all.info, description: '讓程式把資料寫進 tabloom。先用 PUT /tables/{table}/rows 寫入；欄位改名後照原本的名稱仍然可以寫。' } }
 }

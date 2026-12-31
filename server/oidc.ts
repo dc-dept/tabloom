@@ -14,7 +14,15 @@ export interface OidcOptions {
 }
 
 /** 登入服務確認過的身分；email 是 null 表示沒有提供，或不能相信。 */
-export interface Identity { issuer: string; subject: string; email: string | null; /** 所屬的部門或群組；沒有設定要讀時是 undefined。 */ groups?: string[] }
+export interface Identity { issuer: string; subject: string; email: string | null; /** 所屬的部門或群組；沒有設定要讀時是 undefined。 */ groups?: string[]; /** 姓名、帳號與部門，用來找人；有給才有。 */ name?: string | null; account?: string | null; dept?: string | null }
+
+export const textIn = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim().slice(0, 200) : null)
+
+/** 登入服務給的姓名；中文的姓在前面。 */
+export function nameIn(claims: Record<string, unknown>): string | null {
+  const first = textIn(claims.given_name), last = textIn(claims.family_name)
+  return first && last && /\p{Script=Han}/u.test(first + last) ? last + first : textIn(claims.name)
+}
 
 /** 有的服務給一段文字，有的給一份清單；其他寫法一律當成沒有。 */
 export const groupsIn = (value: unknown) =>
@@ -114,7 +122,7 @@ export class Oidc {
       this.fields = [...new Set([...Object.keys(claims), ...Object.keys(more)])].sort()
       const { email, email_verified: verified } = claims.email === undefined ? more : claims
       const usable = typeof email === 'string' && (verified === true || this.#options.trustEmail)
-      return { identity: { issuer: claims.iss, subject: claims.sub, email: usable ? email as string : null, ...(groupsClaim !== undefined && { groups: groupsIn(claims[groupsClaim] ?? more[groupsClaim]) }) }, to: flow.to, idToken: tokens.id_token! }
+      return { identity: { issuer: claims.iss, subject: claims.sub, email: usable ? email as string : null, ...(groupsClaim !== undefined && { groups: groupsIn(claims[groupsClaim] ?? more[groupsClaim]) }), name: nameIn({ ...more, ...claims }), account: textIn(claims.preferred_username ?? more.preferred_username)?.toLowerCase() ?? null }, to: flow.to, idToken: tokens.id_token! }
     } catch (e) {
       throw new SignInError(e instanceof client.AuthorizationResponseError && e.error === 'access_denied' ? 'cancelled' : 'failed', e)
     }

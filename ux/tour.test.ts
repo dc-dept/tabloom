@@ -1,3 +1,4 @@
+import { appendFileSync } from 'node:fs'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'vitest'
 import type { Browser, Page } from 'playwright-core'
 import { CHAPTERS } from '../shared/tour.ts'
@@ -17,7 +18,7 @@ const NAMES = Object.values(CHAPTERS)
 const PEEK = 80
 /** 從現在這一步一路走到最後一章，記下每一章的每一步；圈起來的要在畫面裡，說明不能蓋住它。 */
 async function walk(page: Page, name: string, only = false) {
-  const tour = page.getByRole('dialog', { name: '系統導讀' }), seen: Record<string, string[]> = {}, wrong: string[] = []
+  const tour = page.getByRole('dialog', { name: '系統導讀' }), seen: Record<string, string[]> = {}, wrong: string[] = [], spots: string[] = []
   page.on('console', (m) => { if (m.text().startsWith('TOUR SKIP')) wrong.push(m.text()) })
   for (let i = 1; ; i++) {
     await page.locator('.tour[aria-busy=false]').waitFor()
@@ -27,21 +28,27 @@ async function walk(page: Page, name: string, only = false) {
     ;(seen[chapter] ??= []).push(title)
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-${String(i).padStart(2, '0')}.png` })
     const [ring, card, size] = [(await page.locator('.tour-ring').boundingBox())!, (await page.locator('.tour-card').boundingBox())!, page.viewportSize()!]
+    spots.push(`${Math.round(card.x + card.width)},${Math.round(card.y + card.height)}`)
     if (ring.width <= 20 || ring.height <= 20) wrong.push(`「${title}」沒有圈到東西`)
     if (card.x < 0 || card.y < 0 || card.x + card.width > size.width || card.y + card.height > size.height) wrong.push(`「${title}」的說明超出畫面`)
     const apart = card.x >= ring.x + ring.width || ring.x >= card.x + card.width || card.y >= ring.y + ring.height || ring.y >= card.y + card.height
     if (!apart && Math.max(card.y - ring.y, ring.y + ring.height - card.y - card.height) < PEEK) wrong.push(`「${title}」的說明蓋住圈起來的地方`)
     const said = await tour.locator('[aria-live] > p').last().innerText()
     if (said.length > 32 || said.slice(0, -1).includes('。')) wrong.push(`「${title}」說得太長：${said}`)
-    const done = tour.getByRole('button', { name: '走完了' }), more = tour.getByRole('button', { name: /^接著看/ })
-    if (await done.count() && (only || !await more.count())) { await done.click(); await tour.waitFor({ state: 'detached' }); break }
+    const done = tour.getByRole('button', { name: '走完了' }), ended = await done.count() || only && await tour.getByRole('button', { name: '下一章' }).count()
+    // 走完一章會直接接下一章，只看一章的人按「今天先練到這裡」。
+    if (ended) { await (await done.count() ? done : tour.getByRole('button', { name: '今天先練到這裡' })).click(); await tour.waitFor({ state: 'detached' }); break }
     const before = await tour.getByRole('heading').innerText()
-    await tour.getByRole('button', { name: /^(下一步|接著看.*)$/ }).click()
+    await tour.getByRole('button', { name: /^下一(步|章)$/ }).click()
     await expect.poll(async () => await page.locator('.tour[aria-busy=false]').count() ? tour.getByRole('heading').innerText() : before, { timeout: 20_000, message: `「${title}」之後沒有下一步` }).not.toBe(before)
   }
   // 人的注意力有限：第一章最多 6 步，其他最多 7 步，每步只說一句話。
   for (const [chapter, steps] of Object.entries(seen)) if (steps.length > (chapter === CHAPTERS.look ? 6 : 7)) wrong.push(`「${chapter}」有 ${steps.length} 步，太長了`)
   expect(wrong).toEqual([])
+  if (process.env.TOUR_SPOTS) appendFileSync(process.env.TOUR_SPOTS, `${name} ${spots.join(' ')}\n`)
+  // 電腦上「下一步」平常不動，連續按不用追；會蓋住圈起來的才換地方。
+  const moved = spots.filter((s, i) => i > 0 && s !== spots[i - 1]).length
+  if (page.viewportSize()!.width > 860) expect(moved, `「下一步」換了 ${moved} 次位置：${spots.join(' ')}`).toBeLessThanOrEqual(name === 'first' ? 0 : Math.ceil(spots.length / 4))
   // 走完什麼都不留。
   expect(await page.locator('dialog[open], .popover, .panel, .selected-rows').count()).toBe(0)
   return seen
@@ -54,7 +61,7 @@ const everything = async () => {
   return Object.fromEntries(await Promise.all(rows.map(async ({ t }) => [t, (await world.pool.query(`select coalesce(json_agg(x order by x::text), '[]')::text as all from ${t} x`)).rows[0].all.replace(/"(used_at|changed_at|used_on)":("[^"]*"|null)/g, '')])))
 }
 
-test('第一次進來自動帶第一章，走完回到首頁、不再出現；從「怎麼用」接著看或挑一章', { timeout: 90_000 }, async () => {
+test('第一次進來自動帶著走，停下來回到首頁、不再出現；從「怎麼用」接著看或挑一章', { timeout: 90_000 }, async () => {
   const page = await world.open(browser, { home: true, tour: true })
   page.setDefaultTimeout(5000)
   expect(await walk(page, 'first', true)).toEqual({ 認識畫面: ['所有的表格都在這裡', '找資料', '一列就是一筆', '改一格', '改錯了，按「復原」', '忘了就按「怎麼用」'] })
@@ -63,17 +70,53 @@ test('第一次進來自動帶第一章，走完回到首頁、不再出現；�
   await page.reload(); await page.locator('.home').waitFor(); await page.waitForTimeout(600)
   expect(await page.locator('.tour').count()).toBe(0)
   await page.locator('.help-button:visible').click()
-  await page.getByRole('button', { name: /^接著看：找資料/ }).waitFor()
+  await page.getByRole('button', { name: /^接著看：找資料.*從第 1 步開始/ }).waitFor()
   await page.getByText(`分章節看每個功能（看完 1 / ${NAMES.length}）`).click()
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/help.png` })
   expect(await page.locator('.help-chapters li').allInnerTexts()).toHaveLength(NAMES.length)
-  await page.getByRole('button', { name: /^1\. 認識畫面/ }).click()
+  await page.getByRole('button', { name: /^1\. 認識畫面.*看過 1 次/ }).click()
   // 鍵盤也能前後走；Esc 就離開，回到原本的地方。
   await page.getByText('1 / 6').waitFor()
   await page.keyboard.press('ArrowRight'); await page.getByText('2 / 6').waitFor()
   await page.keyboard.press('ArrowLeft'); await page.getByText('1 / 6').waitFor()
+  // 按到說明的空白處，焦點不在按鈕上，左右鍵還是有用。
+  await page.locator('.tour-keys').getByText('也可以按鍵盤的').waitFor()
+  await page.locator('.tour-card h2').click()
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur())
+  await page.keyboard.press('ArrowRight'); await page.getByText('2 / 6').waitFor()
+  await page.keyboard.press('ArrowLeft'); await page.getByText('1 / 6').waitFor()
+  // 右鍵一路按，走完一章就接下一章；左鍵也能退回上一章，不會多算一次。
+  for (const n of [2, 3, 4, 5, 6]) { await page.keyboard.press('ArrowRight'); await page.locator('.tour[aria-busy=false]').getByText(`${n} / 6`).waitFor() }
+  const chapter = (name: string) => page.locator('.tour[aria-busy=false] .tour-chapter').getByText(name).waitFor()
+  await page.keyboard.press('ArrowRight'); await chapter('找資料')
+  await page.keyboard.press('ArrowLeft'); await chapter('認識畫面')
+  await page.keyboard.press('ArrowRight'); await chapter('找資料')
+  await page.keyboard.press('ArrowRight'); await page.locator('.tour[aria-busy=false]').getByText('2 / 5').waitFor()
+  await page.locator('.tour').getByRole('button', { name: '今天先練到這裡' }).click()
+  await page.locator('.home').waitFor()
+  // 重新打開也記得停在哪裡、每章看過幾次。
+  await page.reload(); await page.locator('.home').waitFor()
+  await page.locator('.help-button:visible').click()
+  await page.getByText('分章節看每個功能').click()
+  await page.getByRole('button', { name: /^1\. 認識畫面.*看過 2 次/ }).waitFor()
+  await page.getByRole('button', { name: /^2\. 找資料.*5 步/ }).waitFor()
+  await page.getByRole('button', { name: /^接著看：找資料.*從第 2 步開始/ }).click()
+  await page.locator('.tour[aria-busy=false]').getByText('2 / 5').waitFor()
   await page.keyboard.press('Escape')
   await page.locator('.home').waitFor()
+})
+
+test('看過幾次寫在章節旁邊，對應的練習都過了才寫會做了', { timeout: 60_000 }, async () => {
+  await world.pool.query(`update tabloom.users set display = display || '{"toured":["look","find","edit"],"tour":{"times":{"look":1,"find":3}},"practice":{"done":[3]}}'`)
+  const page = await world.open(browser, { home: true })
+  page.setDefaultTimeout(5000)
+  await page.locator('.help-button:visible').click()
+  await page.getByText('分章節看每個功能').click()
+  const rows = page.locator('.help-chapters li')
+  await expect.poll(async () => (await rows.allInnerTexts()).slice(0, 4).map((t) => t.replace(/\s+/g, ' '))).toEqual(['1. 認識畫面 看過 1 次', '2. 找資料 看過 3 次 ✓ 會做了', '3. 填資料、改資料 看過 1 次 練習看看', expect.stringMatching(/^4\. 建立表格與欄位 \d 步$/)])
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/times.png` })
+  await rows.nth(2).getByRole('button', { name: '練習看看' }).click()
+  await page.getByRole('dialog').getByText('填一張表').waitFor()
 })
 
 for (const phone of [false, true]) test(`${phone ? '手機' : '電腦'}上每一章都走完：真的打開每個功能，資料都沒有變`, { timeout: 420_000 }, async () => {
@@ -123,11 +166,10 @@ test('已經有看板、日曆、報告這些畫面時，直接打開來看', { 
   }
 })
 
-test('跳過也算看過；從連結打開某一筆的人先不打擾，回到首頁才帶，中途按上一頁就停', { timeout: 60_000 }, async () => {
+test('馬上停也算看過；從連結打開某一筆的人先不打擾，回到首頁才帶，中途按上一頁就停', { timeout: 60_000 }, async () => {
   const page = await world.open(browser, { home: true, tour: true })
   page.setDefaultTimeout(5000)
-  await page.locator('.tour').getByText('跳過也沒關係').waitFor()
-  await page.locator('.tour').getByRole('button', { name: '跳過' }).click()
+  await page.locator('.tour').getByRole('button', { name: '今天先練到這裡' }).click()
   await page.locator('.home').waitFor()
   await expect.poll(() => toured('me@example.com')).toEqual([])
   await world.pool.query(`update tabloom.users set display = '{}'`)
@@ -145,7 +187,7 @@ test('跳過也算看過；從連結打開某一筆的人先不打擾，回到�
 for (const phone of [false, true]) test(`${phone ? '手機' : '電腦'}上第一次用到某個功能才提示那一章：一天一次，看過的不提`, { timeout: 60_000 }, async () => {
   const page = await world.open(browser, { home: true, tour: true, phone })
   page.setDefaultTimeout(5000)
-  await page.locator('.tour').getByRole('button', { name: '跳過' }).click()
+  await page.locator('.tour').getByRole('button', { name: '今天先練到這裡' }).click()
   await page.locator('.home').waitFor()
   expect(await page.locator('.nudge').count()).toBe(0)
   await page.goto(`${world.origin}/#1/${encodeURIComponent('專案')}`)
@@ -169,4 +211,24 @@ for (const phone of [false, true]) test(`${phone ? '手機' : '電腦'}上第一
   await page.evaluate(() => dispatchEvent(new CustomEvent('tabloom:used', { detail: 'open.remind' })))
   await page.waitForTimeout(900)
   expect(await page.locator('.nudge').count()).toBe(0)
+})
+
+test('放在公司的平台裡：說明讓開右下角的浮動按鈕，還是不蓋住圈起來的', { timeout: 180_000 }, async () => {
+  const page = await world.open(browser, { home: true, tour: true })
+  page.setDefaultTimeout(15_000)
+  await page.locator('.tour').waitFor()
+  await page.addStyleTag({ content: ':root { --corner: 140px }' })
+  await page.keyboard.press('ArrowRight'); await page.getByText('2 / 6').waitFor(); await page.keyboard.press('ArrowLeft'); await page.getByText('1 / 6').waitFor(); await page.waitForTimeout(300)
+  await page.evaluate(() => {
+    const w = window as unknown as { low: string[] }
+    w.low = []
+    setInterval(() => {
+      const next = document.querySelector('.tour[aria-busy=false] .tour-foot .primary')?.getBoundingClientRect(), title = document.querySelector('.tour h2')?.textContent
+      if (next && next.right > innerWidth - 140 && next.bottom > innerHeight - 140) w.low.push(title!)
+    }, 250)
+  })
+  await walk(page, 'hosted')
+  // 剛換地方時還在移動的不算，同一步看到兩次才算。
+  const low = await page.evaluate(() => (window as unknown as { low: string[] }).low)
+  expect(low.filter((t, i) => low[i - 1] === t)).toEqual([])
 })

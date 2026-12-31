@@ -1,3 +1,4 @@
+import { enter } from './focus.ts'
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { canChartTotal, canGroup, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type ChartShape, type Condition, type Every, type Field, type Filter, halvesOf, periodRange, type RollupOp, type Table, type Row } from '../../shared/types.ts'
 import { CODE_NAME } from '../../shared/csv.ts'
@@ -897,10 +898,12 @@ function Picked({ table, by, fields, query, name, picks, onOpen, onClose }: Layo
     } catch (e) { setSaved((e as Error).message) }
   }
   const paintRow = usePaint(table), box = useRef<HTMLElement>(null)
+  // 名單排在整張圖的後面，用鍵盤打開的直接停進去。
+  useEffect(() => { enter(box.current, 'button') }, [name])
   // 手機上清單排在圖的下面，不捲過去會以為沒有反應。
   useEffect(() => { if (matchMedia('(max-width: 699px)').matches) box.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }, [name, !!page])
   return (
-    <aside ref={box} className="pick" aria-label={`「${name}」的資料`}>
+    <aside ref={box} className="pick" aria-label={`「${name}」的資料`} onKeyDown={(e) => { if (e.key === 'Escape') onClose() }}>
       <header><h2>{name}</h2><button className="icon" aria-label="關閉" onClick={onClose}>✕</button></header>
       {error && <p className="error" role="alert">{error}</p>}
       <p className="hint">{page ? `${page.total.toLocaleString()} 筆，點一下看完整內容` : '讀取中…'}</p>
