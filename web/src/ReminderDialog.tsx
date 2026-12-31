@@ -68,6 +68,15 @@ export function ReminderDialog({ split, table, view, date: wanted, onClose, onCh
     }, 200)
     return () => { clearTimeout(timer); abort.abort() }
   }, [api, table.name, asked])
+  // 只提醒負責的人時，沒填負責人的就沒有人會看到。
+  const [left, setLeft] = useState(0)
+  const nobody = asked && person && mine ? JSON.stringify([...config.filters.filter((f) => f.op !== 'isMe'), { field: person.name, op: 'empty' }]) : ''
+  useEffect(() => {
+    if (!nobody || config.match === 'any') return setLeft(0)
+    const abort = new AbortController()
+    const timer = setTimeout(() => { api.query(table.name, { match: 'all', filters: JSON.parse(nobody), sorts: [], search: '', offset: 0, limit: 1 }, abort.signal).then((p) => setLeft(p.total), () => {}) }, 200)
+    return () => { clearTimeout(timer); abort.abort() }
+  }, [api, table.name, nobody, config.match])
   const { error, busy, run } = useAction(async () => {
     if (same) {
       await api.updateView(same.id, { config: { ...same.config, filters: config.filters } })
@@ -85,6 +94,7 @@ export function ReminderDialog({ split, table, view, date: wanted, onClose, onCh
     <Dialog use="remind" title={`提醒「${table.name}」裡要處理的資料`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); run() }}>
         <Hint>設定好後，每次打開 tabloom，{side}都會顯示有幾筆。其他成員也看得到。</Hint>
+        {same && <p className="notice" role="status"><strong>正在改「{same.name}」{same.mine ? '' : '，大家共用的'}</strong> <button type="button" className="link" onClick={() => setAnother(true)}>另外建立一個</button></p>}
         <fieldset className="choices-list">
           <legend>要提醒什麼？</legend>
           <label className="toggle"><input type="radio" name="type" checked={type === 'due'} disabled={!dates.length} onChange={() => setType('due')} />
@@ -104,8 +114,8 @@ export function ReminderDialog({ split, table, view, date: wanted, onClose, onCh
         : <label>哪個欄位沒填<select value={missing} onChange={(e) => setMissing(e.target.value)}>{fillable.map((f) => <option key={f.name}>{f.name}</option>)}</select></label>}
         {open && <label className="toggle"><input type="checkbox" checked={skipDone} onChange={(e) => setSkipDone(e.target.checked)} />{open.text}</label>}
         {person && <label className="toggle"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />每個人只看到「{person.name}」是自己的</label>}
+        {person && mine && (left > 0 || !!same && !same.mine) && <p className="notice warn" role="status">{left > 0 && <strong>有 {left.toLocaleString()} 筆沒填「{person.name}」，不會提醒任何人。</strong>}{same && !same.mine && '報告和定時寄出的件數，也會變成每個人只算自己的。'}</p>}
         {asked && now?.asked === asked && <Hint role="status">這樣設定，現在有 {now.count.toLocaleString()} 筆要處理{now.count ? '' : now.soon ? `，30 天內有 ${now.soon.toLocaleString()} 筆` : type === 'due' ? '，快到時才會出現' : type === 'low' ? '，不夠時才會出現' : ''}。</Hint>}
-        {same && <Hint className="notice" role="status">「{same.name}」已經在提醒這個日期，會直接改它。<button type="button" className="link" onClick={() => setAnother(true)}>另外建立一個</button></Hint>}
         {stop.error && <p className="error" role="alert">{stop.error}</p>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">

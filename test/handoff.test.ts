@@ -77,7 +77,7 @@ test('由誰負責換成別人時，那個人會知道，看過就不再提', as
 })
 
 test('負責的人停用後先由管理者顧著，不自動換人；只有管理者看得到，由他決定', async () => {
-  expect(await hit<Duties>(owner, 'GET', `/api/users/${ids.maker}/duties`)).toEqual({ databases: [], tables: 2 })
+  expect(await hit<Duties>(owner, 'GET', `/api/users/${ids.maker}/duties`)).toEqual({ databases: [], tables: 2, list: [{ database: '測試', tables: ['盤點', '進貨'], more: 0 }] })
   await hit(maker, 'GET', `/api/users/${ids.maker}/duties`, undefined, 403)
   expect(await leaving()).toEqual([])
   await active('maker', false)
@@ -156,6 +156,6 @@ test('寄信提醒：同一件只寄一次，處理好又發生才再寄；沒�
   await active('helper', false)
   expect(await look()).toEqual([['owner@example.com', '「測試」要有人接手']])
   expect(await hit(owner, 'GET', '/api/questions')).toMatchObject([{ question: 'stuck', manager: 'helper@example.com' }])
-  expect(await hit<Duties>(owner, 'GET', `/api/users/${ids.helper}/duties`)).toEqual({ databases: [{ name: '測試', deputy: null }], tables: 0 })
+  expect(await hit<Duties>(owner, 'GET', `/api/users/${ids.helper}/duties`)).toEqual({ databases: [{ name: '測試', deputy: null }], tables: 0, list: [] })
   expect(await call(owner, 'GET', '/tables/進貨/care')).toMatchObject({ left: 'nobody' })
 })

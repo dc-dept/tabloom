@@ -3,7 +3,6 @@ import { canKeep, type AskedOf, type Attached, type CellValue, type Change, type
 import { num, reason, whyOf } from '../../shared/suspects.ts'
 import { waitingText } from './ai.ts'
 import { CHANGED, useApi } from './api.ts'
-import { isStale } from './CheckDialog.tsx'
 import { ConfirmDialog } from './dialogs.tsx'
 import { RemoveDialog } from './RemoveDialog.tsx'
 import { namedLink, daysLeft, daysText, display, personName, rowTitle } from './format.ts'
@@ -13,7 +12,7 @@ import { ApproveList, SentList, sentText, toApprove, useWaiting } from './Gate.t
 import { doneText } from './next.ts'
 import { NextDialog } from './NextDialog.tsx'
 import { linkTo } from './place.ts'
-import { useFewer, type Duty } from './Reminders.tsx'
+import { DUTIES, useFewer, type Duty } from './Reminders.tsx'
 import { ReportLines, toFix, useReports, useWorkCount } from './Reports.tsx'
 import { acceptedText, ReviewDialog, useReady } from './Made.tsx'
 import { MissingLines, useMissing } from './Missing.tsx'
@@ -38,6 +37,7 @@ type Apply = (table: Table, change: Change, text: string) => Promise<void>
 /** 維護的人每天看一次的地方：要做的事與可能有錯的資料，跨所有能修改的表格，處理完就沒有了。 */
 export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advised, onReview, onOpen, onWeek }: { /** 剛才在視窗裡決定的結果。 */ outcome: { text: string } | null; /** 左邊數到的每一件。 */ duties: Duty[]; /** 停下來沒人改的。 */ quiet: Quiet[]; /** 看過每週整理了。 */ onWeek: () => void; db: string; /** 自己是這個資料庫的管理者。 */ owner: boolean; tables: Table[]; /** 變了就表示 AI 又提了建議。 */ advised: string | null; /** AI 送來、等我確認的修改。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; onOpen: (r: { table: string; view?: string }) => void }) {
   const api = useApi()
+  useEffect(() => { dispatchEvent(new Event(DUTIES)) }, [])
   const mine = useMemo(() => tables.filter((t) => t.can.update && t.primaryKey), [tables])
   const [dues, setDues] = useState<Due[] | null>(null)
   const [asked, setAsked] = useState<AskedOf[]>([])
@@ -60,7 +60,10 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
   /** 條件要找的內容已經不在了的提醒，永遠是 0 筆。 */
   const [lost, setLost] = useState<{ table: string; view: string; name: string; gone: Gone[] }[]>([])
 
+  /** 第幾次讀；表格剛改過時會連讀好幾次，條件還是舊的那次晚回來，不能蓋掉新的。 */
+  const turn = useRef(0)
   const readDues = useCallback(async () => {
+    const mine = ++turn.current
     const list = await api.reminders()
     const all = await Promise.all(list.filter((r) => r.count > 0).map(async (reminder): Promise<Due[]> => {
       const table = tables.find((t) => t.name === reminder.table), view = table?.views.find((v) => v.id === reminder.view)
@@ -71,12 +74,13 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
       const days = field && page.rows[0] ? daysLeft(field, page.rows[0].values[field.name]) : null
       return page.total ? [{ reminder, table, view, field, rows: page.rows, total: page.total, soonest: days ?? 999 }] : []
     }))
+    if (mine !== turn.current) return
     setDues(all.flat().sort((a, b) => a.soonest - b.soonest))
     const none = await Promise.all(list.filter((r) => r.count === 0).map(async (r) => {
       const table = tables.find((t) => t.name === r.table), view = table?.views.find((v) => v.id === r.view)
       return { table: r.table, view: r.view, name: r.name, gone: table && view ? await findGone(api, tables, table, view.config.filters).catch(() => []) : [] }
     }))
-    setLost(none.filter((n) => n.gone.length))
+    if (mine === turn.current) setLost(none.filter((n) => n.gone.length))
   }, [api, tables])
 
   useEffect(() => {
@@ -138,7 +142,7 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
     } catch (e) { setError((e as Error).message) }
   }
 
-  const toCheck = mine.filter((t) => t.check?.mine && canKeep(t) && isStale(t))
+  const toCheck = mine.filter((t) => duties.some((d) => d.key === `check ${t.name}`))
   const order = new Map(tables.map((t, i) => [t.name, i]))
   const listed = found.toSorted((a, b) => order.get(a.table)! - order.get(b.table)!)
   const open = listed.flatMap(({ table, suspects }) => suspects.flatMap((suspect) => suspect.items.filter((i) => !done.has(i.key)).map((item) => ({ table: tables.find((t) => t.name === table)!, suspect, item }))))
@@ -159,7 +163,7 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
       <header className="table-head">
         <h1>要處理的</h1>
         <p role="status" className="hint">{!ready ? `正在看過每一張表…（${looked} / ${mine.length}）`
-          : `看過 ${mine.length} 張表${work + doubts ? `：${[count && `${count.toLocaleString()} 件要做`, doubts && `${doubts.toLocaleString()} 項可能有錯`].filter(Boolean).join('、')}` : ''}`}{done.size > 0 && `，這次處理了 ${done.size.toLocaleString()} 項`}</p>
+          : `${mine.length ? `看過 ${mine.length} 張表${work + doubts ? '：' : ''}` : ''}${work + doubts ? `${[count && `${count.toLocaleString()} 件要做`, doubts && `${doubts.toLocaleString()} 項可能有錯`].filter(Boolean).join('、')}` : ''}`}{done.size > 0 && `，這次處理了 ${done.size.toLocaleString()} 項`}</p>
       </header>
       <div className="todo-body">
         {error && <p className="error" role="alert">{error}</p>}

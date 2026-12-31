@@ -37,7 +37,7 @@ async function copyTemplate() {
 /** 送到 Teams 的訊息；測試時不會真的送出。 */
 export const sent: string[] = []
 
-export async function newWorld({ port = 0, oidc, demo = true, big = false, playground = false, me: email = 'me@example.com', ordering, provisioner }: { /** 管理者的帳號。 */ me?: string; port?: number; demo?: boolean; /** 測試區：大家共用、每天重建的示範資料。 */ playground?: boolean; /** 從資料很多的範本複製一份。 */ big?: boolean } & Pick<AppOptions, 'oidc' | 'ordering' | 'provisioner'> = {}) {
+export async function newWorld({ port = 0, oidc, demo = true, big = false, playground = false, me: email = 'me@example.com', ordering, provisioner, sendHook }: { /** 管理者的帳號。 */ me?: string; port?: number; demo?: boolean; /** 測試區：大家共用、每天重建的示範資料。 */ playground?: boolean; /** 從資料很多的範本複製一份。 */ big?: boolean } & Pick<AppOptions, 'oidc' | 'ordering' | 'provisioner' | 'sendHook'> = {}) {
   if (big) await copyTemplate()
   const pool = createPool({ connectionString: URL_ })
   // 上一個測試關掉畫面時，伺服器可能還在查最後一次；等它的連線都結束再清空，不然兩邊會互相卡住。
@@ -55,7 +55,7 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, playg
   if (!big) for (const { name } of (await pool.query<{ name: string }>(`select nspname as name from pg_namespace where nspname ~ '^tabloom_(next|before)_'`)).rows) await pool.query(`drop schema "${name}" cascade`)
   const url = `http://${HOST}:${port || 3000}`
   const mail = await fakeMail()
-  const tabloom = await createApp({ playground: playground ? URL_ : null, mail: mail.options, pool, secret: 'x'.repeat(32), url, oidc, ordering, provisioner, post: async (_, body) => { sent.push(body); return { status: 202 } } })
+  const tabloom = await createApp({ playground: playground ? URL_ : null, mail: mail.options, pool, secret: 'x'.repeat(32), url, oidc, ordering, provisioner, sendHook, post: async (_, body) => { sent.push(body); return { status: 202 } } })
   const { app, auth } = tabloom
   // 每個人都當作看過新手導覽，才不會擋住要測的畫面；要測導覽的用 open 的 tour。
   await pool.query(`alter table tabloom.users alter column display set default '{"toured":[]}'; update tabloom.users set display = display || '{"toured":[]}'`)
@@ -161,7 +161,8 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, playg
     }
     return page
   }
-  return { pool, origin, url: URL_, call, colleague, addMember, open, close: async () => {
+  const { hooks } = tabloom
+  return { hooks, pool, origin, url: URL_, call, colleague, addMember, open, close: async () => {
     // 瀏覽器先連好、還沒用到的連線會讓伺服器等上 30 到 60 秒才關得掉。
     for (const c of contexts) await c.close().catch(() => {})
     await dropMembers(); await app.close(); await pool.end(); await mail.close()
@@ -172,7 +173,11 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, playg
 /** 換到存好的畫面；手機上要先打開選單才看得到有哪些。 */
 export async function view(page: Page, name: string) {
   const pick = page.getByRole('button', { name: /^換個畫面/ })
-  if (page.viewportSize()!.width <= 760) await pick.click()
+  if (page.viewportSize()!.width <= 760) {
+    // 往下捲時這一排會收起來，捲回最上面就看得到。
+    if (await page.locator('main[data-tuck]').count()) await page.evaluate(() => { for (const e of document.querySelectorAll('main *')) if (e.scrollTop) e.scrollTop = 0 })
+    await pick.click()
+  }
   const tab = page.locator('.tabs').getByText(name, { exact: true }).first(), more = page.locator('.views ~ .more-tabs > button')
   await tab.waitFor({ state: 'attached' })
   // 電腦上放不下的收在「等幾個」裡。

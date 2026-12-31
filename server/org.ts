@@ -263,6 +263,9 @@ export class Org {
       for (const p of leave) movedOut.add(p.id)
       if (join.length || leave.length) groups.push({ name: g.name, join, leave: leave.map((p) => p.email), size: people.filter((p) => p.active).length })
     }
+    const joined = groups.flatMap((g) => g.join).filter((e, i, all) => all.indexOf(e) === i).toSorted()
+    const { rows: stay } = await tx.query<RosterPreview['stay'][number]>(`select u.email, array_agg(g.name order by g.name) as groups from tabloom.group_members m join tabloom.users u on u.id = m.user_id join tabloom.groups g on g.id = m.group_id
+      where u.email = any($1) and g.id = any($2::bigint[]) group by u.email order by u.email`, [joined, mine.filter((g) => !named.includes(g.name)).map((g) => g.id)])
     await this.#auth.stop(tx, stop.map((u) => u.id))
     await flagMoved(tx, [...movedOut].filter((id) => !stop.some((u) => u.id === id)))
     await unflag(tx)
@@ -281,7 +284,7 @@ export class Org {
     const known = new Set(all.filter((g) => !g.leftover).map((g) => g.name))
     return {
       seen: seenOf([...given].map(([e, g]) => [e, [...g.groups].toSorted(), g.gone]), groups, stop.map((u) => u.email), shifts, alarms), shifts, alarms, groups, added, missing, stopped,
-      stop: stop.map((u) => u.email).toSorted(), duties: await dutiesOf(tx, stop.map((u) => u.id)), spared: spared.map((u) => u.email).toSorted(),
+      stop: stop.map((u) => u.email).toSorted(), duties: await dutiesOf(tx, stop.map((u) => u.id), me), stay, spared: spared.map((u) => u.email).toSorted(),
       unknown: named.filter((n) => !known.has(n)).toSorted().map((name) => ({ name, size: count(name) })),
       company: all.filter((g) => g.claim !== null && named.includes(g.name)).map((g) => g.name),
       untouched: mine.filter((g) => !named.includes(g.name)).map((g) => g.name),

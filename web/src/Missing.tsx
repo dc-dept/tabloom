@@ -1,22 +1,12 @@
 import { useEffect, useState } from 'react'
 import { canKeep, type Arrived, type Missing, type Table } from '../../shared/types.ts'
-import { CHANGED, useApi } from './api.ts'
+import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
+import { useShared } from './shared.ts'
 import { tableHref } from './place.ts'
 
 /** 同事查不到、說少了的；不知道是誰說的。 */
-export function useMissing(): Missing[] {
-  const api = useApi()
-  const [all, setAll] = useState<Missing[]>([])
-  useEffect(() => {
-    let live = true
-    const load = () => { api.missing().then((r) => { if (live) setAll(r) }, () => {}) }
-    load()
-    addEventListener(CHANGED, load)
-    return () => { live = false; removeEventListener(CHANGED, load) }
-  }, [api])
-  return all
-}
+export const useMissing = () => useShared(useApi(), 'missing', (api) => api.missing())
 
 type OnDone = (text: string, undo: () => Promise<void>) => void
 
@@ -77,7 +67,7 @@ export function TellMissing({ tables, table, text }: { tables: Table[]; table?: 
   const [told, setTold] = useState<string | null>(null)
   const send = useAction(async () => { const at = table?.name ?? to; const { receipt } = await api.addMissing(at || null, note.trim()); keep(receipt); setTold(at ? `維護「${at}」的人` : '管理者') }, () => {})
   if (table ? canKeep(table) : !others.length) return null
-  if (told) return <p className="tell-missing" role="status">✓ 已經告訴{told}（沒有寫出你的名字）</p>
+  if (told) return <p className="tell-missing" role="status">✓ 已經告訴{told}，補好了會通知你</p>
   if (!open) return <button type="button" className="tell-missing" onClick={() => { setNote(text.slice(0, 100)); setOpen(true) }}>告訴維護的人少了這筆</button>
   return (
     <form className="tell-missing" onSubmit={(e) => { e.preventDefault(); send.run() }}>

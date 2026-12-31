@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { CODE_NAME } from '../../shared/csv.ts'
 import { canChartTotal, canGroup, emptyConfig, type ChartConfig, type Field, type Filter, type Table, type ViewConfig, type ViewKind, isBorrowed } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { OnlyMe, useAction } from './dialogs.tsx'
@@ -34,7 +35,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
   const amounts = table.fields.filter((f) => canChartTotal(f) && isMoney(f) && !/單價/.test(f.name)), plan = amounts.find((f) => PLANNED.test(f.name)), actual = amounts.find((f) => !PLANNED.test(f.name))
   /** 沒有指定要畫什麼、又有日期時，先選好預算和實際的比較。 */
   const pair = kind === 'chart' && !wanted && measure === undefined && !config.group && dated && plan && actual
-  const guess = kind === 'chart' ? usable.find((f) => f.name === config.group) ?? (sum && dated) ?? sorts[0] ?? dated ?? usable.find((f) => f.name !== table.labelField) ?? usable[0] : kind === 'timeline' ? startOf(usable) : kind === 'calendar' ? named(usable, STARTS) ?? usable[0] : kind === 'gallery' ? named(usable, PICTURES) : kind === 'kanban' ? usable.find((f) => f.name === config.group) ?? named(usable, /狀態|進度|階段/) ?? usable[0] : usable[0]
+  const guess = kind === 'chart' ? usable.find((f) => f.name === config.group) ?? (sum && dated) ?? sorts[0] ?? dated ?? usable.find((f) => f.kind === 'link') ?? usable.find((f) => f.name !== table.labelField && !CODE_NAME.test(f.name)) ?? usable[0] : kind === 'timeline' ? startOf(usable) : kind === 'calendar' ? named(usable, STARTS) ?? usable[0] : kind === 'gallery' ? named(usable, PICTURES) : kind === 'kanban' ? usable.find((f) => f.name === config.group) ?? named(usable, /狀態|進度|階段/) ?? usable[0] : usable[0]
   const [by, setBy] = useState(wanted ?? guess?.name ?? (layout.free !== undefined ? '' : table.can.alter && layout.starter ? NEW : ''))
   // 好幾欄都能放照片時，先選放得最多的，不然建好整頁都沒有照片。
   const pictures = kind === 'gallery' && !wanted ? usable.filter((f) => f.kind === 'image' || PICTURES.test(f.name)) : [], several = pictures.length > 1 ? pictures.map((f) => f.name).join('\n') : ''

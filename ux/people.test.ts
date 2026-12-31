@@ -271,3 +271,72 @@ test.each(BOTH)('%s：已停用的人不能選來接手管理', { timeout: 60_00
     await shot(page, `${name}-heirs`)
   } finally { await world.close() }
 })
+
+test.each(BOTH)('%s：停用前列出他負責哪幾張表', { timeout: 60_000 }, async (name, phone) => {
+  const world = await newWorld()
+  try {
+    const ed = await world.colleague('ed@example.com')
+    for (const t of ['商機', '設備借用', '值班表']) await ed('POST', '/tables', { name: t, fields: [{ name: '名稱', kind: 'text' }] })
+    await world.pool.query('delete from tabloom.drafts')
+    const page = await world.open(browser, { phone }), dialog = page.locator('dialog[open]').last()
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: /你的帳號與設定/ }).click()
+    await page.getByText('使用者', { exact: true }).click()
+    await dialog.getByRole('button', { name: '停用 ed@example.com', exact: true }).click()
+    const box = page.getByRole('group', { name: '停用 ed@example.com 之前' })
+    await box.getByText('他負責的 3 張表，先由管理者接手').waitFor()
+    for (const t of ['商機', '設備借用', '值班表']) expect(await box.innerText()).toContain(t)
+    await shot(page, `${name}-duties`)
+    expect(await visible(page, '停用 ed@example.com 之前')).toBe(true)
+  } finally { await world.close() }
+})
+
+test.each(BOTH)('%s：換部門後單獨給的權限停掉：部門看得到就說變成只能看，都看不到就說期限到了', { timeout: 90_000 }, async (name, phone) => {
+  const world = await newWorld(), { pool, call } = world
+  try {
+    const page = await world.open(browser, { as: 'edit', email: 'pat@example.com', phone, today: true, home: true })
+    page.setDefaultTimeout(5000)
+    const { rows: [g] } = await pool.query<{ id: string }>(`with g as (insert into tabloom.groups (name) values ('採購部') returning id), m as (insert into tabloom.group_members select g.id, u.id from g, tabloom.users u where u.email = 'pat@example.com') select id::text from g`)
+    await call('POST', '/groups', { group: g!.id, access: 'view', hidden: [] })
+    await pool.query(`update tabloom.members set asked_at = now() - interval '15 days', asked_why = 'moved' where user_id = (select id from tabloom.users where email = 'pat@example.com')`)
+    await page.reload()
+    await page.getByText(/現在只能看。單獨給你的「可以改」在 .* 到期了，管理者是 me@example.com/).waitFor()
+    await shot(page, `${name}-less`)
+    await page.getByRole('button', { name: '申請可以改' }).click()
+    await page.getByRole('heading', { name: /申請修改/ }).waitFor()
+    await page.keyboard.press('Escape')
+    // 部門後來也不給了。
+    const { rows: [s] } = await pool.query<{ id: string }>('select id::text from tabloom.shares')
+    await call('DELETE', `/groups/${s!.id}`)
+    await page.goto(`${world.origin}/#`); await page.reload()
+    await page.getByText('可以用的期限到了').waitFor()
+    await shot(page, `${name}-moved-ended`)
+    await page.getByRole('button', { name: '申請繼續用' }).click()
+    await page.getByRole('button', { name: '送出申請' }).waitFor()
+  } finally { await world.close() }
+})
+
+test.each(BOTH)('%s：全形字的 email 換成半形並說出來；只貼換部門的人時寫出他還留在舊部門', { timeout: 60_000 }, async (name, phone) => {
+  const world = await newWorld(), { pool } = world
+  try {
+    await pool.query(`insert into tabloom.users (email, password_hash, active) values ('pat@example.com', 'x', true)`)
+    await pool.query(`with g as (insert into tabloom.groups (name) values ('業務部'), ('採購部') returning id, name) insert into tabloom.group_members select g.id, u.id from g, tabloom.users u where g.name = '業務部' and u.email = 'pat@example.com'`)
+    const page = await world.open(browser, { phone }), dialog = page.locator('dialog[open]').last()
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: '邀請同事、設定權限' }).click()
+    await dialog.getByLabel(/同事的 email/).fill('ａ4@example.com\nb@example.com')
+    await dialog.getByText('全形字已經換成半形：「a4@example.com」').waitFor()
+    await shot(page, `${name}-half`)
+    await dialog.getByRole('button', { name: '邀請 2 位' }).click()
+    await dialog.getByText('已經邀請 2 位').waitFor()
+    expect((await pool.query(`select email from tabloom.users where email like 'a%'`)).rows).toEqual([{ email: 'a4@example.com' }])
+    await page.reload()
+    if (phone && !await page.getByRole('button', { name: /你的帳號與設定/ }).isVisible()) await page.getByRole('button', { name: '所有表格', exact: true }).click()
+    await page.getByRole('button', { name: /你的帳號與設定/ }).click()
+    await page.getByText('部門調整', { exact: true }).click()
+    await dialog.getByLabel(/貼在這裡/).fill('email\t部門\npat@example.com\t採購部')
+    await dialog.getByRole('button', { name: '看會變成怎樣' }).click()
+    await dialog.getByText('pat@example.com 仍然在「業務部」，那邊的權限也還在').waitFor()
+    await shot(page, `${name}-stay`)
+  } finally { await world.close() }
+})
