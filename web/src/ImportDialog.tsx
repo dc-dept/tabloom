@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { firstSheet, openBook, otherSheets } from '../../shared/book.ts'
 import { fieldNames, kindsForNew, toTsv } from '../../shared/csv.ts'
 import { fillIn, matchFields } from '../../shared/match.ts'
-import { arrange, findTogether, ORIGINAL, whyNot, type Choice, type Together } from '../../shared/pieces.ts'
+import { arrange, findTogether, groupsOf, ORIGINAL, whyNot, type Choice, type Together } from '../../shared/pieces.ts'
 import { explainColumn, tableTitle, tidy, tidyValues, UNNAMED, type TidyOptions } from '../../shared/tidy.ts'
-import { canMatch, type EditableKind, type ImportResult, type Table, type TableMatch } from '../../shared/types.ts'
+import { canArrange, canMatch, emptyConfig, type EditableKind, type ImportResult, type Table, type TableMatch } from '../../shared/types.ts'
 import type { Sheet, SheetData } from '../../shared/xlsx.ts'
 import { refHash, withoutRefs } from '../../shared/pictures.ts'
 import { offer, readyPictures, sendPictures, TextOrPicture, withdraw } from './pictures.tsx'
@@ -86,7 +86,7 @@ const SKIP = '', NONE: string[][] = []
 /** 先給看幾筆。 */
 const FIRST_ROWS = 4
 
-export function ImportDialog({ start, near = null, canCreate = true, onBooks, into, db, manager, tables = [], reload, onClose, onDone }: { /** 已經選好的檔案，例如從「貼上資料」拖進來的。 */ start?: File; /** 剛才在看的表：欄位大多一樣就直接放進去。 */ near?: Table | null; /** 不能建新表時，要選放進哪張。 */ canCreate?: boolean; /** 加了欄位以後，後面的畫面也要更新。 */ reload: () => Promise<void>; /** 一次搬好幾份；加到既有的表格時沒有。 */ onBooks?: (files: File[]) => void; into: Table | null; db: string; manager: string | null; tables?: Table[]; onClose: () => void; onDone: (result: ImportResult) => Promise<void> }) {
+export function ImportDialog({ start, near = null, canCreate = true, onBooks, into, db, manager, tables = [], reload, onClose, onDone }: { /** 已經選好的檔案，例如從「貼上資料」拖進來的。 */ start?: File; /** 剛才在看的表：欄位大多一樣就直接放進去。 */ near?: Table | null; /** 不能建新表時，要選放進哪張。 */ canCreate?: boolean; /** 加了欄位以後，後面的畫面也要更新。 */ reload: () => Promise<void>; /** 一次搬好幾份；加到既有的表格時沒有。 */ onBooks?: (files: File[]) => void; into: Table | null; db: string; manager: string | null; tables?: Table[]; onClose: () => void; onDone: (result: ImportResult, /** 順便畫好、可以先打開的畫面。 */ view?: string) => Promise<void> }) {
   const api = useApi()
   const [table, setTable] = useState(into)
   const [source, setSource] = useState<Source | null>(null)
@@ -220,9 +220,21 @@ export function ImportDialog({ start, near = null, canCreate = true, onBooks, in
     // 已經在這張表的選單裡說要和它比，就直接比，不用再問要不要更新。
     if (!by && first && start && into && next.existing?.field) { setMatch(next.existing.field); next = await send(true, next.existing.field, names) }
     setChecked(next); setSkip(next.merge?.doubts?.map((d) => d.at) ?? []) }, () => {})
+  /** 記住哪幾欄原本寫在同一格；攤平的寬表再照原來的樣子畫一張，回傳它的編號。 */
+  const remember = async (made: string) => {
+    if (!splits.list.length || table && !canArrange(table)) return undefined
+    const kept = targets.flatMap((t, i) => (t === SKIP ? [] : [i])), named = fieldNames(kept.map((i) => file!.header[i]!)), stamp = Date.now().toString(36)
+    const fields = kept.flatMap((i, n) => { const old = table?.fields.find((f) => f.name === targets[i]); return [{ from: file!.header[i]!.trim(), name: old?.name ?? named[n]!, kind: old?.kind ?? targets[i] as EditableKind }] })
+    const taken = new Set(table?.sets.flatMap((s) => s.parts.map((p) => p.field)))
+    const { sets, wide } = groupsOf(splits.list, splits.choices, (name) => fields.find((f) => f.from === name && !taken.has(f.name)), (n) => `s${stamp}${n}`)
+    if (!sets.length) return undefined
+    await api.saveSets(made, [...table?.sets ?? [], ...sets])
+    const spread = new Set(splits.list.flatMap((t, n) => (splits.choices[n]!.way === 'split' ? t.columns : []))), config = table ? null : wide(raw!.header.filter((_, i) => !spread.has(i)))
+    return config ? (await api.createView(made, 'wide', '寬表', { ...emptyConfig(), wide: config })).id : undefined
+  }
   const commit = useAction(async () => {
     const done = await send(false)
-    if (!done.moved) { await onDone(done); return onClose() }
+    if (!done.moved) { await onDone(done, await remember(done.table).catch(() => undefined)); return onClose() } // 記不起來時資料已經放好了，之後仍然能在寬表自己選。
     // 還沒有寫入：重新比對，讓他看過最新的內容再決定；剛才不要的還是不要。
     const next = await send(true)
     setChecked(next)

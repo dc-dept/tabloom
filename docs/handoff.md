@@ -39,6 +39,7 @@
 - 刪除表格（`server/gone.ts`、`GoneDialog.tsx`）：不是馬上刪，而是換成「已刪除：名稱 編號」，並在 `base` 檢視的 `config.deleted` 記下來；`catalog.ts` 讀結構時當作沒有這張表，所以其他地方不必另外處理。直接用 `tabloom.*` 設定表列出表名的新功能要自己略過它。要連刪除的一起看（重新授權、救回）用 `Catalog.load` 的 `whole`。過 7 天由 `purgeTables` 真的刪除。誰本來就在記在 `deleted.who`（`databases.present`）；之後才來的同事、群組與程式帳號，權限由 `#closed`、`#syncGone` 維持成看不到，救回來由管理者開放：同事在權限設定，程式帳號記在 `base` 的 `config.closed`，從「讓其他程式或 AI 使用」開放。會新增資料庫帳號的新功能都要用 `#closed`。說明裡提到刪除的表時，只有管理者與刪除的人看得到名稱（`UNSEEN_LINK`）。測試在 `test/gone.test.ts`。
 - 查詢的情境：能不能更動共用的檢視、提醒與排版由 `canArrange` 決定，只能看的人只剩搜尋、篩選等；手機最下面一排有首頁、最近的兩張表與「所有表格」。
 - 「貼上資料」也收檔案（`PasteView.tsx` 的 `onFiles`）：一份交給 `ImportDialog`（`start`），好幾份交給 `BooksDialog`，不另外讀檔。檔案的欄位有一半以上對得上打開時那張表（`near`），就先選那張表。
+- 匯入時分開的那幾欄由 `groupsOf`（`shared/pieces.ts`）記成一組，存進表格的 `sets`；攤平的寬表另外畫一張「寬表」並先打開。資料先寫入才記，記不起來也不影響匯入。
 - 核對名單和匯入比對是同一個入口（`TableView.tsx` 的「匯入、核對名單」，`PasteView` 的 `here`）：讀得乾淨、一千筆以內的檔案由 `asPasted` 當成貼上的內容，直接在同一頁比；有好幾張工作表、圖片、要整理或拆開的走 `ImportDialog`（`into` 加 `start`）。兩邊看差異都用 `Differences.tsx`，說法一樣；「只核對」不寫入。只能新增、不能修改的人仍是原本的匯入。
 - 用新的檔案更新（`import.ts` 的 `findSame`）：依一個欄位找出同一筆，只改不一樣的格子，空白與格式不符的格子保留原樣，整批可以復原。「同一筆」的定義在 `sameKey`，貼上資料也用同一個。
 - 給其他程式的帳號（`tabloom.accounts`、`roles.ts`、`AccountsDialog.tsx`）：密碼只顯示一次、不保存，可以更換。直接寫入不經過 tabloom，沒有修改紀錄。

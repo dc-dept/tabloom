@@ -33,7 +33,11 @@ test('寬表的每一格有兩個數字：攤成一筆一筆，單位寫在後�
     expect(rows).toHaveLength(12)
     expect(rows[1]).toEqual({ c: '256GB', w: 176, r: 188, o: '176/188' })
     expect(rows[11]).toEqual({ c: '512GB', w: null, r: null, o: 'N/A' })
-    await page.getByText('188 MB/s').first().waitFor()
+    // 匯入完先看到的，和原本的 Excel 一樣：左邊是溫度、上面是容量，一格兩個數字。
+    await page.getByText('/ 188 MB/s').or(page.getByText('188 MB/s')).first().waitFor()
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/wide-after.png` })
+    await page.locator('.wide-page').waitFor()
+    for (const name of ['128GB', '256GB', '512GB', '-10', '85']) await page.locator('.wide-page').getByText(name).first().waitFor()
   } finally { await page.context().close() }
 })
 
