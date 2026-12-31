@@ -8,6 +8,7 @@ import { canUndo } from '../row/history.ts'
 import { useNextMove } from './nextMove.ts'
 import { usePhone } from '../ui/phone.ts'
 import { LevelPic } from './PracticePics.tsx'
+import { Joy, useSprout } from './Joy.tsx'
 import { Dialog, Hint } from '../ui/ui.tsx'
 
 const HIDDEN = 'tabloom:practice-hidden'
@@ -96,7 +97,7 @@ export function PracticePanel({ db, onRedone, practice, checking, tables, table,
   onTable: (name: string) => void; onStarted: (table: string | null, now: Practice) => void
   onPick: () => void; onCleared: (now: Practice) => void; onHide: () => void
 }) {
-  const api = useApi(), usesPhone = usePhone(), { now, owner } = practice, { level } = now, last = level === LAST, alone = level >= CHALLENGE
+  const api = useApi(), usesPhone = usePhone(), { now, owner } = practice, { level } = now, last = level === LAST, alone = level >= CHALLENGE, { sprout } = useSprout()
   const steps = stepsOf(level, owner), reached = new Set(now.steps), current = steps.find((s) => !reached.has(s.id))
   const [picked, setPicked] = useState<string | null>(null), [hinted, setHinted] = useState<string[]>([]), [given, setGiven] = useState<string[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState('')
   // 做到新的一步，就接著看下一步。
@@ -146,7 +147,7 @@ export function PracticePanel({ db, onRedone, practice, checking, tables, table,
       )}
       {!current && (
         <div className="practice-won" role="status">
-          <LevelPic no={level} />
+          {sprout ? <Joy key={level} sprout={sprout} mood="cheer" /> : <LevelPic no={level} />}
           <strong>{practice.done.length === LAST ? '十關都走完了！' : `第 ${level} 關過了！`}</strong>
           {last && <p>真的搬完，對過沒有漏，再從草稿變成正式，同事才看得到。</p>}
           {!last && <button disabled={busy} onClick={() => start(level + 1)}>下一關：{LEVELS[level]!.name}</button>}

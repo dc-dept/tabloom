@@ -2,13 +2,13 @@
 
 改這個功能前先看。寫的是從程式看不出來的事：為什麼這樣做、哪裡容易弄錯。
 
-- 畫面設計原則在 [design.md](../design.md)：做新畫面前先看。整個網站已換好（2026-12-31），樣式在 `style.css` 最後幾段。`text-wrap: balance` 會蓋掉 `white-space: nowrap`，一律寫 `text-wrap-style`。電腦上 `Editable.tsx` 的「哪些能改」會搬到 `TableView.tsx` 最下面那一排的 `.about`；報告與跨表的最下面只有「誰負責」。左側欄的寬窄在 `ui/SideGrip.tsx`，跟著帳號存在 `users.display` 的 `side` 與 `sideShut`；右邊剩多少由它量，太窄時在最外層標 `data-tight`，工具就拿掉圖示。還沒在 Windows 的微軟正黑體上看過。公司帳號登入頁的 Keycloak 主題在 `deploy/keycloak`，由 Keycloak 的管理員套用，還沒有裝到任何地方。
+- 畫面設計原則在 [design.md](../design.md)：做新畫面前先看。整個網站已換好（2026-12-31），樣式在 `style.css` 最後幾段。`text-wrap: balance` 會蓋掉 `white-space: nowrap`，一律寫 `text-wrap-style`。電腦上 `Editable.tsx` 的「哪些能改」會搬到 `TableFoot.tsx` 最下面那一排的 `.about`；報告與跨表的最下面只有「誰負責」。左側欄的寬窄在 `ui/SideGrip.tsx`，跟著帳號存在 `users.display` 的 `side` 與 `sideShut`；右邊剩多少由它量，太窄時在最外層標 `data-tight`，工具就拿掉圖示。還沒在 Windows 的微軟正黑體上看過。公司帳號登入頁的 Keycloak 主題在 `deploy/keycloak`，由 Keycloak 的管理員套用，還沒有裝到任何地方。
 - 首頁最上面只放要做的事：過期的件數是紅字，節慶的圖在最下面（`FestiveArt`），角色是右上角一個小圖。三個人看模糊的截圖時，第一眼都先看到煙火和角色，才這樣改；不要再把圖放回上面。
 - 提醒的記號只用 `ui.tsx` 的兩個零件：等這個人處理的用 `Waiting`（實心、有數字，做完才不見），有新的可以看但不急的用 `NewsDot`（淡色小點，看過就不見）。規則在 [design.md](../design.md#提醒的記號)。選單裡有記號時，`SideMenu` 的 `mark` 也要放一個，才找得到。
 - 畫面的樣子（使用者從三個方向選了「白紙」，2026-12-30）：顏色、邊距與圓角都用 `style.css` 最上面的變數，不要寫死；一頁只有一個實心的主要按鈕，次要的是灰底，工具是只有字。左側欄由 `App.tsx` 的 `.side-*` 組成，新增表格的四種方式收在 `SideMenu`，其他放在左下角的帳號選單。首頁是 `Home.tsx` 加 `Today.tsx`；狀態的快速切換是 `StatusTabs.tsx`；存好的畫面由 `ViewTabs.tsx` 排成一行，手機上收成表名旁邊的一顆按鈕。視窗一律用 `Dialog`，手機上會鋪滿畫面，標題固定在上面、按鈕固定在下面。
 - 框的寬度：選單、視窗、放表格的視窗與右側說明只用 `style.css` 最上面的 `--w-menu`、`--w-box`、`--w-wide`、`--w-side`，不要另外訂；`ux/boxes.test.ts` 會打開常用的框，短句折成兩行就不通過。導覽提示框另外算。看了不累的規則與依據在 [design.md](../design.md#看了不累)。
 - 只用鍵盤（`web/src/ui/focus.ts`）：視窗、選單、右邊的面板關掉，或按過的按鈕不見、暫時不能按時，焦點由 `keepFocus` 統一放回去，新的視窗與選單不必自己處理。新的浮動面板若不是 `Dialog`、`Popover`，把 class 加進 `OVER`，打開時呼叫 `enter`（只有用鍵盤打開才停進去），並讓 Esc 關得掉。換一張表時 `landOn` 讓焦點停在內容上。滑鼠打開的不搶焦點。`ux/keyboard.test.ts` 整段不碰滑鼠；只加畫面時也想一下「不用滑鼠走不走得完」。 手機螢幕上的鍵盤不算用鍵盤。自動打開清單的輸入格，焦點被放回來時不要再打開，用 `returning()` 分辨。 表格的按鍵在 `Grid.tsx` 的 `onGridKey` 與格子的 `onKeyDown`：直接打字的（`typed`）按方向鍵是存好再移，F2、Enter 或滑鼠點進去的是在字裡面移；清單、好幾行的文字與中文組字時不搶。Ctrl+Enter 用 `fill` 走貼上的路，復原一次就回來。增減按鍵時，`Help.tsx` 的 `KEYS` 一起改。
-- 手機的訊息（`style.css` 的 `.toast`）放在最下面那一列的上方，看板、日曆與時間軸才放在表名下面；表名超過四個字時，「正式」和「你負責」讓到下一行（`TableView.tsx` 的 `long`）。試用的合格標準依裝置分開，手機常做的事列在 `ux/often.ts`，見[驗收清單](../acceptance.md#整體的及格線)。
+- 手機的訊息（`style.css` 的 `.toast`）放在最下面那一列的上方，看板、日曆與時間軸才放在表名下面；表名超過四個字時，「正式」和「你負責」讓到下一行（`tablePlaces.tsx` 的 `long`）。試用的合格標準依裝置分開，手機常做的事列在 `ux/often.ts`，見[驗收清單](../acceptance.md#整體的及格線)。
 - 說明文字（`ui.tsx`）：一律用 `Hint`，平常只看得到第一句，其餘按「ⓘ」才出現；表格上方的訊息包進 `Notices`，一次一則；數量用 `Tallies`。`test/words.test.ts` 擋下超過 36 字的第一句，`ux/looks.test.ts` 擋下說明超過 45 字的畫面。畫面自己的設定用 `ViewTools` 放進工具列同一行，不要另外開一排。
 - 有名稱的連結（`format.ts` 的 `namedLink`）：單行文字寫「名稱 https://…」就只顯示名稱。存的是一般文字，不是新的欄位類型，所以匯出、串接和 AI 讀到的都是完整的一段；檔案與權限留在原本的系統，tabloom 不會去讀那個網址。
 - 寬螢幕的字（`theme.ts`）：視窗 2200 以上時全部放大 1.15 倍。

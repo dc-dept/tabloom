@@ -1585,6 +1585,11 @@ details[open] > summary::before { transform: translateY(-1px) rotate(45deg); }
 .todo-done { display: flex; align-items: center; gap: 12px; margin: 0 18px 12px; padding: 8px 14px; border-radius: 8px; background: var(--text); color: var(--bg); }
 .todo-over { color: var(--muted); }
 .todo-card li.todo-over { min-height: 66px; box-sizing: border-box; }
+/* 做完一件事時出來的絨絨獸：不佔位置、不擋按鈕，來去時下面的都不會動。 */
+.joy { flex: none; display: block; width: 128px; } .joy-sun { font-size: 13px; color: var(--accent); white-space: nowrap; }
+.todo-over:has(.todo-joy) { position: relative; } .todo-joy { position: absolute; inset: 0 46px 0 auto; display: flex; align-items: center; gap: 8px; pointer-events: none; } .todo-joy .joy { width: 56px; }
+.todo-over:has(.todo-joy) > span:first-child { box-sizing: border-box; max-width: calc(100% - 46px); padding-right: 66px; } @media (max-width: 760px) { .todo-joy .joy-sun { display: none; } }
+.todo-none > .joy { width: 112px; margin-bottom: 12px; }
 .todo-ask pre { flex-basis: 100%; max-height: 220px; overflow: auto; margin: 0; white-space: pre-wrap; font: inherit; font-size: 14px; }
 .todo-why { color: var(--danger); font-size: 14px; }
 .todo-asked { padding: 0 8px; border-radius: 6px; background: var(--accent-soft); font-size: 13px; }
@@ -1620,7 +1625,7 @@ details[open] > summary::before { transform: translateY(-1px) rotate(45deg); }
 /* 釘選的與最近看過的。 */
 .home .find-body { gap: 26px; padding: 40px var(--edge); } .home .find-body > * { width: 100%; }
 .home h1 { font-size: 30px; } .home h1 span { white-space: nowrap; }
-.home form { display: flex; gap: 8px; margin-top: 18px; }
+.home form:not(dialog *) { display: flex; gap: 8px; margin-top: 18px; }
 /* 過節時的祝福、首頁最下面的圖，和名稱旁邊的小東西。只動幾下就停。最上面只放要做的事，圖不和它搶。 */
 .home-play { display: flex; align-items: end; gap: 16px; margin: 0; } .home-play > .festive { flex: none; width: 150px; padding: 0; border: 0; background: none; } .home-play > .festive:hover { background: none; }
 .festive svg { display: block; width: 100%; overflow: visible; } .wish { padding-bottom: 6px; color: var(--accent); font-weight: 600; }
@@ -1640,7 +1645,7 @@ button.soft { min-width: 88px; min-height: 40px; background: var(--accent-soft);
 .home-lists { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; } .home-lists b { margin-left: 4px; font-weight: 600; color: var(--muted); }
 /* 搜尋一律是灰底、前面有放大鏡，和要填的格子分得開。 */
 input[type=search] { padding-left: 38px; border-color: transparent; background: var(--quiet) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' fill='none' stroke='%236f7f7d' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='8' cy='8' r='5.2'/%3E%3Cpath d='M12 12l4 4'/%3E%3C/svg%3E") no-repeat 12px center; }
-.home form input { min-height: 46px; font-size: 16px; }
+.home form:not(dialog *) input { min-height: 46px; font-size: 16px; }
 .shelf.home-duties li { padding: 0; }
 .shelf li > button:not(.link) { flex: 1; min-width: 0; display: flex; gap: 4px 12px; align-items: baseline; padding: 10px 0; border: 0; background: none; text-align: left; white-space: normal; } .shelf li > button:not(.link):hover { background: none; } .shelf li > button:not(.link):hover strong { text-decoration: underline; }
 .home-tables { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }

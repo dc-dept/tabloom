@@ -57,6 +57,11 @@ export function Kanban(props: LayoutProps & { beside?: ReactNode }) {
   const columnAt = (x: number, y: number) => {
     // 手指不容易放準，落在兩欄之間或某一欄的下方時，算最近的那一欄；拖到看板外面放開就不移動。
     const box = board.current!.getBoundingClientRect()
+    // 上面那一排欄名也接得住，拖過去就看得到要放到哪一欄。
+    for (const tab of board.current!.parentElement!.querySelectorAll<HTMLElement>('.columns [data-tab]')) {
+      const r = tab.getBoundingClientRect()
+      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return tab.dataset.tab!.slice(1) || null
+    }
     if (y < box.top || y > box.bottom) return undefined
     const away = (el: HTMLElement) => { const r = el.getBoundingClientRect(); return Math.max(r.left - x, x - r.right, 0) }
     const at = [...board.current!.querySelectorAll<HTMLElement>('[data-column]')].toSorted((a, b) => away(a) - away(b))[0]
@@ -75,7 +80,7 @@ export function Kanban(props: LayoutProps & { beside?: ReactNode }) {
     <div className="board">
       <Editable {...props} kind="kanban" how="拖卡片改" opens="點卡片改" drag={[by]} open={[table.fields.find((f) => f.name === table.labelField), ...props.fields]} now={{ by: by.name }} />
       {phone && by.options!.length > 2 && <nav className="columns" aria-label="跳到哪一欄">{[...by.options!, null].map((o) => (o !== null || counts[''] ? (
-        <button key={o ?? ''} aria-current={(here ?? `:${by.options![0]}`) === `:${o ?? ''}`} onClick={() => { const box = board.current!, to = box.querySelector<HTMLElement>(`[data-column="${CSS.escape(`:${o ?? ''}`)}"]`); if (to) box.scrollTo({ left: to.offsetLeft - box.offsetLeft - 10, top: 0, behavior: 'smooth' }) }}>{o ?? '未分類'} <span className="hint">{counts[o ?? '']?.toLocaleString()}</span></button>
+        <button key={o ?? ''} data-tab={`:${o ?? ''}`} aria-current={(here ?? `:${by.options![0]}`) === `:${o ?? ''}`} onClick={() => { const box = board.current!, to = box.querySelector<HTMLElement>(`[data-column="${CSS.escape(`:${o ?? ''}`)}"]`); if (to) box.scrollTo({ left: to.offsetLeft - box.offsetLeft - 10, top: 0, behavior: 'smooth' }) }}>{o ?? '未分類'} <span className="hint">{counts[o ?? '']?.toLocaleString()}</span></button>
       ) : null))}</nav>}
     <div className="kanban" ref={board} onScroll={lookAt} data-holding={phone && dragged ? '' : undefined}>
       {phone && dragged && <div className="held card" ref={ghost} aria-hidden><strong>{rowTitle(table, dragged.row)}</strong><span className="hint">{above === undefined || above === dragged.from ? '拖到別欄再放開' : `放開就移到「${above ?? '未分類'}」`}</span></div>}

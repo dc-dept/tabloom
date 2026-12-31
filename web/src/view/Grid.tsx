@@ -257,6 +257,8 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
   usePlace('grid', canEdit && mine?.row?.id && fields[mine.c] ? { row: mine.row.id, field: fields[mine.c]!.name, editing: !!edit } : null)
   // 用 Tab 一路往右填，按 Enter 就回到開始的那一欄，接著填下一筆。
   const tabFrom = useRef<number | null>(null)
+  /** 正按在最右邊的空白上。 */
+  const clicked = useRef(false)
 
   // 重新排列後，游標跟著原本那一筆走；那一筆不在畫面上了就放開，免得接著打字改到別筆。
   const seen = useRef({ rows, sel, pos, from })
@@ -893,7 +895,9 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
         if (row.id && at) setMenu({ x: at.left + 12, y: at.bottom, row })
       }}
       style={{ '--first': `${phone && !across ? widthOf(fields[frozenTo] ?? fields[0]!) : upTo(lastPin + 1)}px` } as React.CSSProperties} onKeyDown={onGridKey}
-      onFocus={(e) => { if (e.target === grid.current && !sel && last.r >= 0) select({ r: 0, c: 0 }) }}>
+      // 點到右邊的空白不選任何一格，不然接著打字會蓋掉第一筆的名稱；用鍵盤走進來的才先停在第一格。
+      onPointerDown={(e) => { if ((e.target as Element).matches('td.add')) { clicked.current = true; setSel(null); setAnchor(null) } }} onPointerUp={() => { clicked.current = false }}
+      onFocus={(e) => { if (e.target === grid.current && !sel && last.r >= 0 && !clicked.current) select({ r: 0, c: 0 }) }}>
       <table>
         <colgroup>
           <col style={{ width: gutter }} />

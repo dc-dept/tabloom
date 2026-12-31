@@ -38,7 +38,7 @@ test.each(ALL)('動手練習「$name」：照畫面上圈的做，每一步都�
       else await follow(page, s.way, async () => await ticks.count() > i)
       await ticks.nth(i).waitFor({ state: 'attached' })
     }
-    await page.locator('.practice-won').waitFor()
+    await page.locator('.practice-won [data-mood=cheer]').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-practice-${level}.png` })
     expect(await page.locator('[data-next]').count()).toBe(0)
     await onceEach(world)

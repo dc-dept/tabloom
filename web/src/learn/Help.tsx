@@ -181,7 +181,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
       title: '重要的內容要先問過才能改', point: '[aria-label=表格選項]',
       steps: ['按右上角的「更多 ⋯」，選「修改要先經過同意」，挑哪幾欄、誰可以同意。', `同事改了會先送出，表上維持原本的內容。${side}「要處理的」，按「同意」才會換，或寫下原因退回。`],
     },
-    !!table && !!table.primaryKey && {
+    (canCreate || editable) && !!table && !!table.primaryKey && {
       title: '填錯資料庫時，搬到對的那一個', also: '示範 正式 搬家 移到', point: '[aria-label=表格選項]',
       steps: ['按右上角的「更多 ⋯」，選「搬到另一個資料庫」。只有一個資料庫時不會出現。', '選要搬去哪裡，按「先核對」。會先列出搬幾筆、哪些那邊已經有；連著的表會一起帶。', '按「開始搬」。原本那份留著，那邊已經有的內容不會被蓋掉。不對時按「全部退回」。', '只有幾筆填錯時，先勾那幾筆，再按下面的「搬到另一個資料庫」。'],
     },

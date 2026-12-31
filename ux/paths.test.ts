@@ -3586,6 +3586,10 @@ test('手機看板欄位多時，上面列出每一欄有幾件，點了就跳�
     await page.getByText('已儲存「會議室隔音」：「預計日期」改成 2027/01/08').waitFor()
     await page.locator('[data-column=":待驗收"] li', { hasText: '門禁更換' }).locator('select.move-to').selectOption({ label: '完成' })
     await columns.getByRole('button', { name: '待驗收 1' }).waitFor(); await columns.getByRole('button', { name: '完成 2' }).waitFor()
+    // 把卡片拖到上面那一排欄名上放開，也會移過去。
+    const card = (await page.locator('[data-column=":待驗收"] li strong').first().boundingBox())!, tab = (await columns.getByRole('button', { name: '完成 2' }).boundingBox())!
+    await fingerDrag(page, [card.x + 20, card.y + 8], [tab.x + tab.width / 2, tab.y + tab.height / 2])
+    await columns.getByRole('button', { name: '完成 3' }).waitFor()
   } finally { await page.context().close(); await world.close() }
 })
 
@@ -4643,6 +4647,25 @@ test('依某個日期設的提醒，處理完往後排的就是那個日期', { 
     await page.getByRole('button', { name: '1 年' }).click()
     await page.getByRole('button', { name: '改好日期' }).click()
     await expect.poll(async () => (await world.pool.query(`select "保固到期日"::text a, "下次校驗日"::text b from public."設備" where "名稱" = '投影機'`)).rows[0]).toEqual({ a: '2028-01-05', b: '2027-06-01' })
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
+test('從首頁排下一次，視窗和在表格裡打開的一樣，不受首頁的排版影響', { timeout: 40_000 }, async () => {
+  const world = await newWorld()
+  const zone = { check: false, timeZone: 'Asia/Taipei' }
+  await world.call('POST', '/import', { ...zone, name: '設備', fields: ['名稱', '上次校驗日', '下次校驗日'], kinds: ['text', 'date', 'date'], rows: [['投影機', '2025-12-28', '2026-12-28']] })
+  await world.call('POST', '/tables/設備/views', { kind: 'grid', name: '快校驗的', config: { match: 'all', remind: true, filters: [{ field: '下次校驗日', op: 'within', value: '30' }], sorts: [], hidden: [] } })
+  const page = await world.open(browser, { home: true })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.today-part').getByRole('button', { name: '排下一次' }).click()
+    const dialog = page.locator('dialog[open]'), size = async (name: string) => (await dialog.getByRole('button', { name, exact: true }).boundingBox())!
+    expect((await size('1 年')).height).toBeLessThan(60)
+    expect((await size('半年')).y).toBe((await size('1 年')).y)
+    await dialog.getByText('2027/12/28').waitFor()
   } finally {
     await page.context().close()
     await world.close()
