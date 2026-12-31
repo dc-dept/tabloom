@@ -90,14 +90,14 @@ test('手機放不下左右兩張表，改成往下一層一層縮排；有兩�
   const map = draw(edgesOf('客戶 訂單、訂單 訂單明細、產品 訂單明細、訂單 訂單'), 343), at = (n: string) => map.spots.find((s) => s.name === n)!
   check(map)
   expect([at('訂單').x - at('客戶').x, at('訂單明細').x - at('訂單').x]).toEqual([GRID.indent, GRID.indent])
-  expect([at('訂單明細').note, at('訂單').note, at('產品').note]).toEqual(['也連到產品', '訂單', undefined])
+  expect([at('訂單明細').note, at('訂單').note, at('產品').note]).toEqual(['連到產品', '自己裡面：訂單', undefined])
 })
 
 test('一種關係只整理一次、只有一種說法；兩張表之間用好幾欄連只算一次', () => {
   const edges = linksOf([table('人員', '人員'), table('專案', '人員', '人員'), table('工作', '專案')])
   expect(bondsOf(edges).map(say)).toEqual(['人員有很多同一張表的其他筆', '人員有很多專案', '專案有很多工作'])
   expect(bondsOf(edges)[1]!.kids).toEqual([{ name: '專案', fields: [{ table: '專案', field: '人員0' }, { table: '專案', field: '人員1' }] }])
-  expect(columnsOf(bondsOf(edges)[1]!)).toBe('專案的「人員0」欄，專案的「人員1」欄')
+  expect(columnsOf(bondsOf(edges)[1]!)).toEqual(['專案的「人員0」欄', '專案的「人員1」欄'])
   expect(bondsOf(edgesOf('設備 借用*、借用 設備*、會議室 借用')).map(say)).toEqual(['設備和借用兩邊都有很多', '會議室有很多借用'])
   expect([neighborsOf('專案', edges), neighborsOf('人員', edges)]).toEqual([{ to: ['人員'], from: ['工作'] }, { to: [], from: ['專案'] }])
 })
@@ -107,7 +107,7 @@ test('兩張表各有一欄挑對方，就是兩邊都有很多；繞一圈連�
   expect(bondsOf(pair).map(say)).toEqual(['專案有很多工作、會議', '工作和會議兩邊都有很多'])
   check(draw(pair))
   const ring = draw(edgesOf('甲 乙、乙 丙、丙 甲'))
-  expect([ring.wires.length, ring.spots.find((s) => s.name === '甲')!.note]).toEqual([2, '也連到丙'])
+  expect([ring.wires.length, ring.spots.find((s) => s.name === '甲')!.note]).toEqual([2, '連到丙'])
 })
 
 test('範本另外放；和正在用的表連在一起的就算正在用的，沒有連的再另外列', () => {
