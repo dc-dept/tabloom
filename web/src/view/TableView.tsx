@@ -470,6 +470,8 @@ export function TableView(props: TableViewProps) {
       setError(result?.skipped ? `有 ${result.skipped} 筆後來又被改過，保留現在的內容。` : '')
       // 打開著的那一筆也要換成復原後的內容。
       setPanel((p) => { const row = p?.row && result?.rows.find((r) => r.id === p.row!.id); return row ? { ...p, row } : p })
+      // 盤點、點名標好後先列出沒到的；復原了那些都不成立，留著篩選會像資料不見。
+      if (result?.undone && start?.checked && JSON.stringify(draft?.filters) === JSON.stringify(start.condition?.filters)) setDraft(null)
       const back = result?.undo
       if (!back?.update || back.remove?.length || back.restore?.length || back.others || result!.skipped) refresh()
       else settle(result!.rows, [...new Set(back.update.flatMap((u) => Object.keys(u.values)))])

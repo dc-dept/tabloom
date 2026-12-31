@@ -5225,6 +5225,12 @@ test('年底盤點：貼上掃到的編號，沒掃到的也一次標好，可�
     expect(await page.getByText('FA-1001', { exact: true }).count()).toBe(0)
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-tallied.png` })
     expect([await count('已盤到'), await count('未盤到')]).toEqual([59, 5])
+    // 復原以後沒有「未盤到」的了，篩選也拿掉，不會像資料不見。
+    await page.getByRole('button', { name: '復原' }).first().click()
+    await page.getByText('FA-1001', { exact: true }).first().waitFor()
+    expect(await count('未盤到')).toBe(0)
+    await page.keyboard.press('Control+y')
+    await expect.poll(async () => [await count('已盤到'), await count('未盤到')]).toEqual([59, 5])
     // 再盤一次：寫在同一欄，先說會換掉上次的結果。
     await page.getByRole('button', { name: '＋ 新增表格' }).click(); await page.getByRole('button', { name: '貼上資料' }).first().click()
     await page.locator('#pasted').fill('FA-1007\nFA-1020\nFA-1021')
