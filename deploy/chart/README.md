@@ -38,6 +38,12 @@ chart 只讀取名稱為 `tabloom`（可用 `secretName` 修改）的 Secret，�
 
 登入服務（例如 Keycloak）的 client 要允許 `https://<網域>/api/auth/oidc/callback`，其他設定見 [README](../../README.md)。測試區和正式站各用一個 client。
 
+## 放在子路徑或不用 Ingress
+
+和其他服務共用網域時設定 `path`，例如 `/tabloom/`，`TABLOOM_URL`、`PLAYGROUND_URL` 與 Ingress 都會用它。轉給 Service 之前要先拿掉這一段，做法依 ingress 種類不同，用 `ingress.annotations` 設定（例如 Traefik 的 StripPrefix）。共用網域要注意的事見 [README](../../README.md)。登入服務的 callback 是 `https://<網域>/tabloom/api/auth/oidc/callback`。
+
+叢集用其他方式處理入口（例如 Istio 的 VirtualService）時，設 `ingress.enabled: false`，自己把流量轉到名稱是 `<release 名稱>` 的 Service，連接埠 80。
+
 ## 運作方式
 
 - 自動更新：CronJob 每 5 分鐘以同一個標籤啟動一個 Pod，把它拉到的映像檔版本寫進 Deployment。只需要讀取 Pod 與修改這個 Deployment 的權限。平台已有 Argo CD Image Updater 時，可以設 `autoUpdate.enabled: false` 改用它。

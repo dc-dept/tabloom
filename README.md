@@ -86,6 +86,7 @@ OIDC_CLIENT_SECRET=…
 給其他人使用前：
 
 - 用反向代理提供 https，保留原本的 `Host` 標頭，並設定 `TABLOOM_URL=https://…`。
+- 要和其他服務共用網域時，可以放在子路徑：`TABLOOM_URL=https://apps.example.com/tabloom/`。反向代理要拿掉 `/tabloom` 再轉給 tabloom，並把沒有結尾斜線的 `/tabloom` 轉到 `/tabloom/`；登入服務的回呼網址也要含路徑。同一個網域的服務由瀏覽器當成同一個網站：cookie 只送給這個路徑，但別的服務的網頁仍然可以用登入的人的身分呼叫 tabloom。所以只和信任的服務放在一起，有真實資料時用自己的網域。
 - 設定 `DATABASE_HOSTS`，否則使用者可以讓伺服器連線到內部網路的任何主機。
 - 自動化要通知內部的系統時，用 `WEBHOOK_HOSTS` 列出主機，見[通知其他系統](#通知其他系統webhook)；留空時只能通知公開的 https 網址。
 - 公司自己的憑證機構（資料庫或登入服務）用 `NODE_EXTRA_CA_CERTS` 指定，要在啟動前的環境變數設定，寫在 `.env` 裡無效。不必關閉憑證驗證。
