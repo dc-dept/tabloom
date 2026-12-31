@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { WEEKS, type Duties, type Guide, type Handed, type Leaving, type Rhythm } from '../../../shared/care/handoff.ts'
 import { CHECK_EVERY, NEVER, type Care, type Table } from '../../../shared/types.ts'
 import { READER_DAYS } from '../../../shared/care/readers.ts'
@@ -19,11 +19,17 @@ import { Dialog, Hint } from '../ui/ui.tsx'
 export function useHandoff(api: DatabaseApi | null, tables: Table[] | undefined, owner: boolean, { onHeirs, onHanded, onTable }: { onHeirs: () => void; onHanded: () => void; onTable: (table: string) => void }) {
   const [handed, setHanded] = useState<Handed[]>([])
   const [leaving, setLeaving] = useState<Leaving[]>([])
+  /** 說了看過、伺服器還沒記下的；這時讀到的是舊的，不能又放回來。 */
+  const seen = useRef(new Set<string>()), turn = useRef(0)
   const load = useCallback(async () => {
     if (!api) return
-    await Promise.all([api.handed().then(setHanded, () => {}), owner && api.leaving().then(setLeaving, () => {})])
+    const now = ++turn.current, skip = new Set(seen.current)
+    await Promise.all([api.handed().then((list) => { if (now === turn.current) setHanded(list.filter((h) => !skip.has(h.table))) }, () => {}), owner && api.leaving().then(setLeaving, () => {})])
   }, [api, owner])
-  useEffect(() => { setHanded([]); setLeaving([]) }, [api])
+  useEffect(() => { seen.current.clear(); setHanded([]); setLeaving([]) }, [api])
+  // 送到時可能已經換到另一個資料庫。
+  const latest = useRef(load)
+  useEffect(() => { latest.current = load })
   useEffect(() => {
     if (!tables?.length) return
     const again = () => void load()
@@ -31,7 +37,11 @@ export function useHandoff(api: DatabaseApi | null, tables: Table[] | undefined,
     addEventListener('focus', again)
     return () => removeEventListener('focus', again)
   }, [load, tables])
-  const saw = (table: string) => { setHanded((now) => now.filter((h) => h.table !== table)); void api?.sawHanded(table).catch(() => {}) }
+  const saw = (table: string) => {
+    turn.current++; seen.current.add(table)
+    setHanded((now) => now.filter((h) => h.table !== table))
+    void api?.sawHanded(table).catch(() => {}).then(() => { seen.current.delete(table); return latest.current() })
+  }
   const duties = useMemo((): Duty[] => [
     ...(leaving.length ? [{ key: 'leaving', text: leaving.length > 1 ? `有 ${leaving.length} 張表要決定由誰負責` : `「${leaving[0]!.table}」由誰負責？`, count: leaving.length, title: leaving.some((l) => l.days === null) ? '原本負責的人離開了' : '負責的人很久沒進來了', open: onHeirs }] : []),
     ...(handed.length > 1 ? [{ key: 'handed', text: `有 ${handed.length} 張表交給你負責`, count: handed.length, open: onHanded }] : handed.map((h) => ({ key: 'handed', text: `「${h.table}」交給你負責`, count: 1, ...(h.from && { title: `原本是 ${shortName(h.from)}` }), open: () => onTable(h.table) }))),
