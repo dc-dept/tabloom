@@ -1,4 +1,4 @@
-// 沒看過程式的人另外出的三批題目，第一次作答的成績寫在 docs/loop.md。答錯了不要照著那一題改，再請人出新的。
+// 沒看過程式的人另外出的三批題目，第一次作答的成績寫在 docs/scores.md。答錯了不要照著那一題改，再請人出新的。
 import type { Case } from './cases.ts'
 
 export const OTHERS: Case[] = [

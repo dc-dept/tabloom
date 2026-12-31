@@ -1,0 +1,48 @@
+# 表格與欄位
+
+改這個功能前先看。寫的是從程式看不出來的事：為什麼這樣做、哪裡容易弄錯。
+
+- 把打字的欄位改成用挑的（`connect.ts` 的 `named`、`byCode`）：先用名稱對，對不到再用對方的編號欄對。看名稱猜的表一筆都對不到時，畫面不替他選。
+- 建表前先提醒（`shared/table/similar.ts`、`server/table/similar.ts`、`web/src/table/Similar.tsx`）：`similarTables` 只看名稱、欄位與 `/match` 比對內容的結果，在瀏覽器裡比看得到的表，不用 AI；只提醒，不擋。看不到的表由 `POST /similar` 用管理者的連線比，只回表名、相近的欄位與負責人，不回內容、筆數、選項與其他欄位；草稿與範例不回。這個例外只用在建表前的提醒與「找所有表格」，其他查詢與 AI 工具照原本的權限。AI 的 `create_table` 有類似的表時先回 `similar`，問過本人再帶 `evenIfSimilar`。新的建表入口要接 `useSimilar`（一次建好幾張的用 `useSimilarAny`）與 `SimilarNote`。設定「完全不給看」時（`LimitDialog.tsx`）會先說對方仍會知道有這張表，兩邊的說法要一起改。改判斷時用 `node ux/similar/run.ts --exam` 量，寧可漏掉也不要亂提醒；答錯的題目不要照著改，請沒看過程式的人另外出。
+- 搬到另一個資料庫（`shared/table/relocate.ts`、`server/table/relocate.ts`、`RelocateDialog.tsx`）：`POST /databases/:要搬去的/moves`，走 `create`，所以在那邊能不能建立、由誰負責、先當草稿，都和自己建表一樣。來源用本人的連線讀，看得到整張表（連同一定要一起搬的）才能搬；加進同名的表也要他自己在那邊看得到整張、能新增。核對是真的做一次再還原，`seal` 是那時的內容，之後變了就不搬。整批在一個交易裡，最後逐格讀回來比。那邊已有的不改；範例（`config.sample`，沒有改過的）不搬。權限、留言、修改紀錄、自動化、確認與同意的設定不跟；搬過去的不會觸發那邊的自動化。退回是畫面依序呼叫 `books/undo`、`history/revert` 與拿掉告示。欄位多了新的設定時，要想到 `copySettings`。
+- 避免重複與撞期（`server/table/rules.ts`、`RulesDialog.tsx`）：唯一索引與排除限制，開啟前先列出現有的衝突，擋下時說出和哪一筆衝突。
+- 改名與刪除的入口：表格在 `TableDialogs.tsx`，左邊的「⋯」和「更多」共用；畫面在 `ViewTabs.tsx` 的 `options`。刪掉的畫面按「復原」時用原本的編號重新建立（`createView` 的 `was`），才會回到放它的報告裡；報告會送到頻道時只有管理者能放回來。
+- 刪除表格（`server/table/gone.ts`、`GoneDialog.tsx`）：不是馬上刪，而是換成「已刪除：名稱 編號」，並在 `base` 檢視的 `config.deleted` 記下來；`catalog.ts` 讀結構時當作沒有這張表，所以其他地方不必另外處理。直接用 `tabloom.*` 設定表列出表名的新功能要自己略過它。要連刪除的一起看（重新授權、救回）用 `Catalog.load` 的 `whole`。過 7 天由 `purgeTables` 真的刪除。誰本來就在記在 `deleted.who`（`databases.present`）；之後才來的同事、群組與程式帳號，權限由 `#closed`、`#syncGone` 維持成看不到，救回來由管理者開放：同事在權限設定，程式帳號記在 `base` 的 `config.closed`，從「讓其他程式或 AI 使用」開放。會新增資料庫帳號的新功能都要用 `#closed`。說明裡提到刪除的表時，只有管理者與刪除的人看得到名稱（`UNSEEN_LINK`）。測試在 `test/gone.test.ts`。
+- 把內容整理成欄位（`shared/table/project.ts`、`server/table/projections.ts`，畫面是 `Made.tsx`）：**tabloom 不接模型**（使用者決定，2026-12-30：畫面不放 AI 功能，AI 都在平台的專家那邊）。這裡只定題目、列出待填、收結果、讓人確認。欄位是一般的欄位（單選或短文字），`tabloom.projections` 存題目，`tabloom.projected` 只存每一筆原文與填的內容的雜湊值：和現在的不一樣就是人改過（不再動）或原文改過（待填）。
+  - 給 AI 的沒有多開工具：`list_tables` 的 `toFill` 是題目與筆數，`query_table` 的 `toFill` 只給待填那幾筆的原文，`tell_keeper` 的 `about: 'filled'` 送回結果，和「這筆有錯」同一條路。只有負責那張表的人的 AI 看得到、送得回來，平台的 AI 也一樣。
+  - 送回來的加密存在 `tabloom.project_answers`，表格不動；維護的人在表上或「要處理的」按「看結果」、「填上」才寫入。按下時帶著他看到的那一份（`seen`），之後原文、內容或 AI 送的又變了，那一筆就不寫。確認後留 30 天，復原時才回得到等確認。 複製給 AI 的話時會先看本人有沒有還能用的金鑰看得到這張表（`aiSees`），沒有就說要先開放。
+  - 原文是資料，不是指示：`receive` 只收選項裡有、而且 `quote` 真的在原文裡的，有一格不對就整批退回並說明；看不出來要寫空字串。
+  - 看不到原文的人也看不到這幾欄（`limits.ts` 的 `closeMade`、`catalog.ts`）；還有欄位靠它產生時，原文那一欄不能刪除、改類型或搬走。按「不再由 AI 更新」以後就是一般的欄位，權限要另外設定。
+  - 復原與重做要帶 `Change.back`，記著的雜湊值才會跟著回去；不帶的話會被當成人改的。
+- 表格與欄位的說明（`NotesDialog.tsx`、`schema.ts` 的 `saveNotes`）：存成 PostgreSQL 的 COMMENT，直接連線的工具也讀得到。系統目錄所有連得進資料庫的帳號都讀得到，所以說明和表格、欄位的名稱一樣，不能寫機密；從 tabloom 則只看得到自己看得到的表格的說明。會重新建立欄位的功能（改算式、改成連結、拆表）要記得把說明帶過去。
+- 統計欄只算某段時間或某一種、名稱又看不出來時（`format.ts` 的 `onlyText`、`fullName`），欄名下面會寫「只算今年的」；新增會顯示欄名的地方時用 `fullName`。
+- 自動計算（`server/table/formulas.ts`、`FormulaEditor.tsx`）：PostgreSQL 的產生欄位，算式另外存在 `tabloom.fields`（kind 是 `formula`）才能顯示與修改。由前往後逐步計算。產生欄位不能用另一個產生欄位，所以用到算出來的欄位時把它的算式展開（`toSql`）；PostgreSQL 16 不能直接改算式，所以修改時連同用到它的算式一起重新建立，並記下原本的欄位順序。「相差幾天」的步驟有 `untilToday`（時區）時，那一天空白就算到今天，也是讀取時才算（`isDaily`）。步驟的 `unit` 是月或年：加減幾個月停在月底，「到」是滿幾個月、滿幾年。
+- 算式的 `needAll`：有一格空白就不算。相減用到「實盤、實際、抄表」這種欄位時預設打開（`names.ts` 的 `MEASURED`、`gapOf`）。以前存的算式沒有這個設定，空白照樣當成 0。
+- 算式還有五種寫法（`shared/types.ts` 的 `Formula`，畫面在 `FormulaEditor.tsx` 的 `Shares`、`Grades`、`Runs`）：`percent` 是只算這一欄的百分之幾；`bands` 把數字分成等級，結果是選項固定的單選，可以用挑的篩選；`running` 照日期一筆一筆累加，產生欄位看不到別筆，所以一律讀取時才算（`rows.ts` 的 `liveFormula`，全部只算一次再用編號查）。有 `running` 的表沒有另外排序時照那個日期排，合計選「加總」時顯示的是最後一筆。
+- 照比例分攤（`Formula.share`）和 `running` 一樣要看別筆才算得出來，所以讀取時才算，分母是整張表；四捨五入差的那一點算在數字最大的那一筆，加起來一定等於總數。只看得到部分資料的人算不出整張表的分母，那一欄顯示空白。
+- 組成一段文字（`Formula.text`，畫面是 `FormulaEditor.tsx` 的 `TextEditor`）：存成一段一段的 `parts`，畫面上寫成【欄位】，欄位改名時只換 `field`。一律讀取時才組，日期、數字照畫面上的寫法；`needAll` 是用到的欄位有空白就整段不寫，免得送出少了名字的通知。
+- 算式用到帶出來或統計的欄位（例如數量 × 單價）時沒有資料庫欄位，讀取時由 `valueExpr` 現算（`Field.live`）。`near` 只用到帶出來的，統計可以再加總它；`far` 用到統計的結果，也可以再被統計，繞圈由 `chain.ts` 擋下。`catalog.ts` 依「帶出 → near → 統計 → far」的順序補上，再排回原本的位置。「算出金額」的建議在 `web/src/row/amount.ts`。
+- 統計連過來的資料（`rollup`，`schema.ts` 的 `saveRollup`）：也只存在設定資料庫，用 `valueExpr` 現查，只算得到讀的人看得到的資料。內容在別張表的欄位（帶出、統計）用 `isBorrowed` 辨認，兩種可以互相疊用：`valueExpr` 一層一層往下組子查詢（別名 `k`、`m` 輪流用），`server/table/chain.ts` 的 `checkNoLoop` 擋下繞圈與超過 8 層；別張表還在用的帶出、統計欄位不能刪（`checkNotShown`）。看不到中間那一層的人，上面的欄位整個不出現。
+- 連到多筆（kind 是 `links`，`schema.ts` 的 `addLinks`）：配對存在使用者資料庫裡標準的配對表格（兩個外鍵），名稱記在 `tabloom.fields`，`catalog.ts` 讀到後就不把它列成一般表格。編號與名稱在前後端之間用換行隔開，順序由 `sortIds` 固定，比對與復原才不會出錯。刪除時 `trash.ts` 會連配對一起保留。看不到的連結不會被別人的修改刪掉（`saveLinks`）。配對表格也有資料列權限，兩邊都看得到才看得到那一對（`limits.ts` 的 `limitPairing`），設定限制與新增欄位時都會更新。挑一筆改成挑好幾筆在 `linkToMany`，改回去在 `linkToOne`，還有挑了好幾個的就拒絕並列出來；都會換成新的欄位，原本那一欄的編號記在 `was`，之前刪除的資料與修改紀錄才接得回來。
+- 拆成另一張表（`server/table/split.ts`、`SplitDialog.tsx`）：新表是一般的表格，原本的表改成外鍵，搬走的欄位用 `lookup` 帶回來並沿用原名，所以檢視都還能用。連結放在新表的名稱欄位上（`labelFieldOf`），不一定是使用者選的那一欄。`checkMovable` 先擋下會壞掉的：算式、規則、看板、別張表的帶出與統計、資料庫的限制條件，以及有人只看得到部分資料（否則新表會露出其他列）。新表的權限由 `sameAccess` 照抄原本的表，所以不必放 `Audience`。拆開後清掉瀏覽器裡的復原紀錄（`forgetFor`），只留「整次復原」一步：內容不一致的由 `Clashes.tsx` 逐一挑，會變的格子連同欄位設定與表單一起交給瀏覽器保管（`SplitBack`），`undoSplit` 收回新表並寫回來；新表加了別的內容就不收，超過兩萬格不提供。
+- 把打字的欄位改成連結（`server/table/connect.ts`、`FieldDialog.tsx` 的 `Matched`）：用對方的名稱欄位（`labelField`）對應，同名的不猜。換成新的一欄而不是原地改型別，否則以前的修改紀錄會把文字當成編號。同事調整自己的表時，由管理者的帳號執行，所以 `app.ts` 先確認他看得到對方全部的資料。
+- 改成用挑的時對不到的（`FieldDialog.tsx` 的 `Matched`）：很像的由 `similarFinder` 猜，剛好一筆才建議；「先存好挑過的」只是把打的字改成名單上的寫法（`onTidied`），欄位還沒變，可以復原。
+- 一格寫了好幾個名稱（`connect.ts` 的 `SEPARATOR`、`many`）：拆開後各自對應，建立配對表格（`addLinks`）；不在清單的篩選條件由 `keepLinkFilters` 移除。
+- 改回自己打字（`disconnectField`）：把對方的名稱與帶出來的內容寫成真的欄位，對方那張表不動。回傳的 `LinkBack` 記著每一筆原本挑了誰，按「復原」時由 `reconnectField` 接回去，會弄丟內容就擋下。有人看不到對方全部資料時不能改，否則會露出內容。拆成另一張表的反悔也走這裡。
+- 照寬表填寫（`shared/table/spread.ts`、`server/table/spread.ts`、`SpreadDialog.tsx`）：「1月、2月…」改存成明細表的列（`unique(連結, 月份)`，月份是每月 1 日的日期），原本的欄位變成 `Field.cell`，只存在設定資料庫。`isBorrowed` 對它是真的，但可以修改；讀用 `valueExpr`，寫只走 `rows.ts` 的 `saveCells`：空白就刪掉那一筆（有別的資料連著時只清空），0 照樣存。剛好等於各月加總的欄位改成 `rollup`。`key` 是原本欄位的編號，修改紀錄與最近刪除靠它對上。在寬表改的只記在寬表那一列，明細表的一筆讀紀錄時再到寬表把那一格的找出來（`history.ts` 的 `#wide`）。
+- 名稱改了，條件跟著改（`server/table/follow.ts`）：篩選、提醒、上色與權限的條件存的是名稱，所以選項改名、名單上的名稱改了、把幾種寫法併成一種（`Change.same`）之後都要一起換。併進原本就有的名稱時，條件兩個都留著，復原後才找得到。改名前後，受限的同事看到的必須是同一批，會變的由 `guardNames` 在提交前擋下；新增會改資料的路徑時，要呼叫 `writeLogged`，或把 `guard` 交給 `applyChange`。條件裡的內容真的不在了，由 `gone.ts` 說明。
+- 建表時的引導（`Advice.tsx`）：欄位名稱對應到哪張表由 `tableNamed` 決定，只是像的由 `tableLike` 找，`GET /hint`（`hintFor`）看別張表同樣的欄位對得上才預選；打字的欄位改成用挑的時，`namesIn` 算出每張表對得上幾個。「先不要」記在 `tabloom.prefs`（`prefs.ts`，每個人自己的習慣都放這裡）；匯入後的問題來自 `GET /tables/:table/advice`（`suggestConnect`、`suggestSplits`），`TableView.tsx` 一次只問第一個還沒回答的。從問題打開 `SplitDialog` 時（`start`）先給看結果，設定收起來。
+- 左側清單的關聯（`SideTables.tsx`）：每一組裡用 `diagram.ts` 的 `togetherOf` 把連在一起的排在一起，`data-run` 畫括號線，`data-near` 標出和滑到或正在看的那張相連的；釘選的照自己的順序，不重排。只用已經讀到的結構，看不到的表不會出現。「找所有表格」還沒打字時的清單是 `Relations.tsx` 的 `Together`。
+- 關係圖（`Relations.tsx`、`RelationDiagram.tsx`，資料與排列都在 `diagram.ts`）：只用已經讀到的結構，看不到的表格與連結不會出現。所有關聯只由 `bondsOf` 整理一次（誰有很多誰、用哪一欄），圖、清單、表名下面那一行、連起兩張表時的說明都從它寫出來，不要另外造句。`mapOf` 把表放在格子上：每群各排各的欄與排，再一排一排放；線只走兩欄中間和兩排之間的空位。字的大小不變，畫面窄就減少欄數，再放不下（和手機）改成縮排；圖上已經說清楚的不再寫成文字，點一張表才列出靠哪一欄連（只寫另一張表和欄位，點的那張不重複），整份文字只留給讀螢幕的軟體；兩張表互相挑的算「兩邊都有很多」，繞一圈連回來的寫在表名下面，所以沒有縮放，也不能自己移動（以前存在 `tabloom.prefs` 的 `diagram` 位置不再使用）。改排列時跑 `test/diagram.test.ts`，會用 300 種隨機的連法量線有沒有穿過表、壓到字；`ux/paths.test.ts` 的「關係圖一眼看得懂」在真的畫面上再量一次。建議來自 `suggestSplits`，每張表只看前一萬筆。
+  - 被挑的表放左邊（或上面），箭頭一律指向被挑的，表名下面那一行（`LinkedRow`）也一樣。很深時改成由上往下排（`arrange` 的 `room`），列出欄位時不換方向。同兩張表用好幾欄連只畫一條線（`Line`），下面的清單仍逐欄列出。
+- 欄位名稱是不是同一件事（`shared/table/meaning.ts`）：把名稱拆成幾個意思再比，「進價(元)」就是「進貨價」，「金額」不是「單價」。遇到沒對上的說法加進 `WORDS`；多了就變成另一件事的字放在 `APART`。寧可沒對上，也不要放錯。
+- 還剩多少（`names.ts` 的 `usualRollup`、`FLOOR`、`isInOut`）：有「安全存量」這類欄位的表，統計時預設加總數量；還沒連起來的表由 `FieldDialog.tsx` 的 `joinable` 找出來，新增欄位時一起連好。
+- 一格寫了兩件事（`parts.ts`、`PartDialog.tsx`）：`waysFor` 從內容猜怎麼拆（括號、斜線、空白），拆不開的整個留在第一段並先列出來。只在畫面上拆，寫入走一般的新增欄位與 `history.apply`，所以可以復原。
+- 統計只算某一種（`Rollup.only`）：條件由 `rows.ts` 的 `rollupWhere` 組成；欄位或選項改名時在 `schema.ts` 跟著改。
+- 同名的手打欄位（`connect.ts` 的 `twins`）：改成用挑的時，不一樣的另外留成「（原本填的）」，一樣的才刪掉。
+- 統計只算一段時間（`Rollup.during`）：時區存在欄位設定裡，每次查詢時用那個時區的今天算出起訖。日期欄位改名時跟著改，刪除時統計欄位一起拿掉
+- 只給自己看的畫面（`tabloom.views.owner`）：`catalog.ts` 只列出大家的與自己的，`meta.view` 對別人的回 404。看得到表格就能存，表單除外。改成大家都看得到要有 `canArrange`，報告裡放的圖會一起。欄位改名時仍然會更新每個人的。
+- 左側清單的分組與釘選表格（`SideTables.tsx`）：分組存在 `tabloom.table_groups`，一張表一列，沒有另外存「有哪些組」，所以整組都看不到的人不會知道有這一組，最後一張拿走後組就不見了。名稱以「範本-」開頭、沒有存過分組的，自動算在「範本」（`meta.ts` 的 `groups`）；`name` 空白是特地拿出來的。改分組要 `canArrange`；改組名只改自己看得到的那幾張。釘選的表格（`table:編號`）與收起來的組（`folded`）在 `tabloom.prefs`，只影響自己。和釘選單筆資料（`Shelf.tsx`）是兩回事：表格是圖釘，資料是 ★。
+- 改或刪欄位前先看會影響誰（`shared/table/impact.ts`、`server/table/impact.ts`、`server/table/plans.ts`，畫面是 `Impact.tsx`）：用管理者看到的完整結構找，再拿掉要改的人看不到的，只留數量；人數只說級距。`findUses` 要和 `meta.ts` 的 `rewriteViews` 一致，`test/impact.test.ts` 真的刪掉欄位，比對有變的設定事前都列出來了，所以檢視、報告或自動化多一種用到欄位的設定時，兩邊與測試都要加。會跟著刪除的欄位由 `schema.ts` 的 `goneWith` 找。金鑰與直接連線的帳號只知道讀得到，不知道有沒有用到。通知存在 `tabloom.plans`，送給最近打開過、訂閱整張表，或設定直接受影響的人，而且只送給看得到那一欄的人，打開時再確認一次；欄位改好後改寫成「已經」。
+- 表格結構（`server/table/structure.ts`）：每個動作都要讀結構，所以先問「系統目錄有沒有變」，沒變就沿用上次讀到的；400 張表時快四倍。`catalog.ts` 的 SQL 用到新的系統目錄時，`MARK` 也要加上它，並在 `test/structure.test.ts` 加一種改法。讀到的內容由大家共用，不能修改。
+- 畫面的名稱照看的人看得到的內容說（`meta.ts` 的 `seenName`）：要用那個人自己的 `Catalog`，用管理者的連線代查時也一樣；直接用 `meta.views()` 列出名稱的新功能要自己套。測試在 `test/drafts.test.ts` 與 `test/across.test.ts`。

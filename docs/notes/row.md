@@ -1,0 +1,46 @@
+# 一筆一筆的資料
+
+改這個功能前先看。寫的是從程式看不出來的事：為什麼這樣做、哪裡容易弄錯。
+
+- 庫存的剩餘量（`names.ts` 的 `stockOf`）：分兩種寫法。一欄有正有負的，登記時要選進貨或領用；進貨、領用各一欄再相減的，照填就好，剩多少看相減的那一欄。
+- 圖片（`shared/row/pictures.ts`、`server/row/pictures.ts`、`web/src/row/pictures.tsx`）：格子裡只存代號 `tabloom:image/<SHA-256>` 或網址（原圖加小圖一起算），PostgreSQL 裡是一般的 `text`；圖檔放在設定資料庫的 `tabloom.images`，不在使用者的資料庫裡加東西。代號不是鑰匙：每次打開都由 `server/access/seen.ts` 用讀取者自己的連線確認，他現在看得到的某一格（或修改紀錄）真的放著它才給，看不到和不存在的回答一樣。寫進來的代號也要是他現在看得到的、自己上傳過的（`tabloom.uploads`），或那一筆以前放過的，不然記得代號的人自己寫進一格就又打得開（`checkRefs`，在 `app.ts` 的 preHandler 與 `personal`；文字欄換成圖片時整欄再查一次（`checkColumn`），因為文字可能是伺服器接出來的；紀錄（`held`）與最近刪除（`refs`）記著當時是不是圖片或附件欄位，不是的就打不開、放不回來；新的寫入方式若不走 `/api/databases/:db/…`，要自己呼叫）。畫圖或列附件的新畫面，用 `<At table row>` 包起來說明在哪一筆，畫舊內容時加 `past`，不然換掉的打不開。瀏覽器只在這一頁記著小圖一分鐘。復原、回看與複製都不用另外處理。讀圖一律用 `Photo` 或 `Thumb`（平台上登入靠標頭，`<img src>` 帶不過去）。顯示一格的新畫面，記得代號要畫成圖，寫成文字時用 `withoutRefs`。
+- 附件（`shared/row/files.ts`、`server/row/files.ts`、`web/src/row/attachments.tsx`）：做法和圖片一樣，一行一個 `tabloom:file/<SHA-256>/<檔名>`，檔案放在 `tabloom.files`。檔案可能是網頁或帶著程式，所以一律用不明格式、只能存檔的方式送出，不要改成在瀏覽器裡直接打開。搜尋、篩選與下載用的是 `textExpr` 取出的檔名。
+- 修改紀錄（`server/row/history.ts`）：每筆資料一年內的修改，加密保存，用讀取者的權限過濾。編號可能先後給兩筆資料用：新增、改編號、復原時，以前那一筆的紀錄移到負的 `table_oid`，讀取時再用 `#starts` 只取現在這一筆開始之後的；新增讀取紀錄的地方也要這樣做。測試在 `test/reuse.test.ts`。
+- 回看某一天的樣子（`server/row/asof.ts`、`PastDialog.tsx`、`history.ts` 的 `since`）：從現在的內容往回走每一步（`rewind`），只讀取。為此，刪除時把整筆內容存進修改紀錄（`Entry.before`）；連到它的欄位跟著變空白或接回來時記成 `link`，不算有人改過，其他讀取紀錄的地方都不列；匯入的編號後來給別筆用時移到 `past`。每一步存的「改完的內容」和下一步的「原本的內容」接不起來，就是中間有沒記到的修改，那一格標成不確定（`unsure`）。看得到整張表的管理者才讀得到以前用過同一個編號的另一筆（負的 `table_oid`）與別人刪除的內容；只看得到一部分的人只算現在看得到的，也不告訴他少了什麼。新增會改資料的路徑時一樣要經過 `history.save`，否則回看會不對；`test/asof.test.ts` 拿每個時間點和當時真正的內容比對。直接寫進資料庫的修改要用觸發程序才補得齊，會在使用者的資料庫裡加東西，還沒有做，要先問使用者。
+- 貼在表上的告示（`shared/row/sign.ts`、`web/src/row/Sign.tsx`，存在 `tabloom.signs`，一張表一則）：說的是內容能不能用，所以不收進 `Notices`，印出來也在；過了 `ends` 就不再讀出來。`signsFor` 列出這張表自己的，以及帶出、統計過來的那些表的，新增會列出數字的地方（畫面、報告、送出去的摘要、金鑰的查詢）都要用它。請大家改看的那張表（`instead`）看不到時不說出名稱。貼了以後由 `fresh.signed` 讓開著的畫面馬上重新讀。給金鑰的是 `notices`，放在 `summary` 後面，不含貼的人的 email。 訂閱整張表的人也收得到（`watches.ts` 的 `signed`，用 `signs.table_oid` 對），只改日期不算新貼的；這一欄加上以前貼的不通知。
+- 分組可以分兩層、收合、只看數字（`rows.ts` 的 `listGroups`）：分頁時展開的組占它的筆數，收合的組占一列（`items`）。「只看數字」存在檢視裡，個別展開或收合只影響自己的畫面。
+- 單筆資料的面板（`RecordPanel.tsx`）：中途才出現的提示放在下面的按鈕旁邊，不能插在欄位上面，否則手機上會按到別格；選項的「＋ 別的…」在原地打字。
+- 整欄空著的單選用 `FillDialog.tsx` 一組一組填，其他的仍然用 `BulkDialog.tsx`。
+- 照順序編號（`lots.ts`、`BulkDialog.tsx`）：桌次、組別、梯次這種「每幾筆一號」是填進去的內容，不是算式，所以有人取消要再編一次；可以先把同部門的排在一起。編完接著看每組各幾份的小表是 `CrossDialog.tsx`。
+- 登記繳清（`names.ts` 的 `owing`、`settledBy`）：算出「還要補多少」的算式最後一步減掉的那一欄就是已繳，按一下把差的補進去。存之前一定重讀那一筆（`TableView.tsx` 的 `payOff`、`changeChosen`）：畫面上的「還差多少」存好以前是舊的，照著加會多記一次錢；和按下時看到的不一樣就不記，請他再確認。`Formula.text` 的 `over` 是那一欄大於 0 才寫，繳清的人不會有催繳。
+- 不管哪一年的月份（`types.ts` 的 `ANNUALS`、`annualMonth`）：是 `during` 的另一種值，例如「這個月（每年）」，找壽星和週年用。同一欄排序時改成照幾月幾號排（`rows.ts` 的 `sorted`）。
+- 還剩幾個名額（`amount.ts` 的 `seatsIn`、`ROOM_NAME`、`isRoom`）：是「名額」減掉統計的筆數，兩欄一起加。欄位名稱在問「還剩」時才這樣建議，也可以改成只數有幾筆。
+- 接著編的號碼（`web/src/row/serial.ts`、`server/table/serial.ts`）：畫面先猜下一號，每一種（例如部門）開頭都不同時分開編（`groupedOf`，`Change.number` 是一份清單），寫入時由伺服器排隊決定，被用掉就從最後一號接著編。
+- 帶出連結對象的內容（`lookup`）：只存在設定資料庫，查詢時由 `rows.ts` 的 `valueExpr` 現查對方，所以看不看得到由對方表格的權限決定。寫 SQL 時不要直接用 `r.欄位`，要用 `valueExpr`。同名的檢查在 `checkFree`，因為 PostgreSQL 不知道有這個欄位。
+- 當場新增（`ValueInput.tsx` 的 `LinkedTables`）：等這次打的字找完才出現，免得重複加；只看得到對方部分資料的人不能用。對方還有必填的欄位時打開 `NewLinked.tsx`，它放在格子或表單裡面，所以按鍵、點擊與失去焦點都要擋住不往外傳。存之前再查一次有沒有同名的。
+- 相關的資料（`RecordPanel.tsx`）：替這一筆新增別張表的資料時，在同一個位置打開另一個 `RecordPanel`，連結先填好；記在那張表的復原紀錄（`recordFor`）。有還沒存的修改時，連結開在新的分頁。
+- 刪除連著的資料：`TableView.tsx` 的 `askRemove` 先問 `/attached/read`（`rows.ts` 的 `attachedTo`），有連著的才打開 `RemoveDialog.tsx`。一起刪走 `Change.also`，和原本那一筆在同一個交易；`applyChange` 會確認勾的那幾筆現在還連著，改連到別筆的就整批不刪。先保留被連的那一筆、再刪連過來的（`trash.remove` 的 `between`），分開救回時先救哪一邊都接得回來。兩張表都要能復原（`restorable`）才讓人一起刪，所以有看不到的資料連著時不能用。刪除要先經過同意的表不能一起刪。測試在 `test/together.test.ts`。 從「最近刪除的資料」救回時帶 `Change.whole`，伺服器用 `trash.along` 找出當時一起刪的（保留的內容裡兩邊的連結都還在，不必另外記），逐張表用 savepoint 救回，救不回來的放在 `ChangeResult.left`，不擋其他的。
+- 剛按下儲存就換到別張表：`api.ts` 的 `saving` 記著還沒存完的修改，新打開的表格等它們存完再查一次，筆數才不會少算。
+- 連結欄位也能用「是」「不是」篩選，比對的是對方的名稱。
+- 尋找與取代（`ReplaceDialog.tsx`）：用圖表的 API 列出一欄有哪些內容，寫入走 `history.apply` 並帶 `expect`，所以能復原、不會蓋掉別人剛改的。
+- 最近改了什麼（`RecentDialog.tsx`、`history.ts` 的 `recent`）：最近 300 次修改與新增（`added`，一分鐘內接著新增的在畫面上放在一起），和單筆的紀錄共用 `#read` 過濾權限；之後又改過的（`latest` 是 false）不能勾。
+- 只寫「3/5」的日期（`shared/row/years.ts`）：整份放在一起看，星期幾對得上的、標題寫的、離今天最近的依序決定，補了哪一年一定要說。匯入、貼上、直接貼在表格上、文字改成日期都用它；生日不補。
+- 對到的那一筆像不像同一筆（`shared/row/identity.ts`）：`unlike` 看同名的人電話與 Email 是不是都不同、同編號的名稱是不是連一個字都不同；像別人的先問，匯入時預設不更新（`merge.doubts`）。店家搬家或換窗口時電話和地址會一起換，所以只有看起來是人的才這樣判斷。`addZeros` 依表裡編號的長度補回 Excel 去掉的 0。編號或 Email 對不到、表裡卻有同名的，`findNamed` 也會提醒。
+- 沒寫年份的日期（`shared/row/years.ts`）：購入、借出這種已經發生的（`isPast`），不會補成以後。
+- 日期時間（`ValueInput.tsx` 的 `parseDateTime`）：直接打字，一律 24 小時制，也看得懂「12/1 下午3點」。
+- 做完排下一次（`next.ts`、`NextDialog.tsx`）：只看欄位名稱與內容，沒有另外的設定。`repeating` 找出下次、上次與週期的欄位；`gapOf` 先讀週期，再看上次與下次差多久；到期日這類續約的從原本的日期接下去。寫入走 `history.apply`。
+- 和同一筆的另一欄比（`Filter.than`）：`comparable` 決定能比哪些欄位，伺服器（`filterSql`）與畫面（`look.ts` 的 `matches`）結果要一樣，`test/look.test.ts` 會核對。欄位改名、刪除時由 `meta.ts` 的 `uses` 一起處理。每個人看得到哪些資料的條件不能這樣比。「問問看」的 `than` 多一個 `link`，只用來查詢。
+- 一次改一批（`BulkDialog.tsx`、`adjust.ts`）：都改成一樣，或照各自原本的數字、日期加減；用整數計算，四捨五入和 Excel 相同。勾選在 `TableView.tsx` 的 `far` 記著別頁的資料，換搜尋或篩選就清掉。改掉的正是臨時篩選的內容時，條件換成「剛改的這幾筆」（主鍵的 `oneOf`，只有主鍵可以這樣用），勾選也留著，才不會剩一張空表；存好的畫面不動。加減和改成一樣可以一起做，也能順手新增一欄做記號。
+- 稱呼一筆資料（`format.ts` 的 `rowTitle`、`titleField`）：只有備註是文字的表（值班表）改用挑的那一欄加日期。
+- 接著編號（`web/src/row/serial.ts`）：從最近 200 筆看出規律，看不出來就不猜；只看得到部分資料的人不提供。存之前再查一次編到幾號
+- 填到一半的內容（`web/src/row/drafts.ts`）：放在這個分頁的 sessionStorage，換人登入就清掉。`RecordPanel` 每次修改都存一份，`TableView` 上方提醒還有哪一筆沒儲存
+- 斷線與同時修改（`web/src/row/unsaved.ts`、`TableView.tsx` 的 `enqueue`）：只有 `Unreachable` 會自動重送；新增重送前先看是不是已經存到了。每次修改都帶 `expect`，不符就問
+- 合併成一筆（`server/row/merge.ts`、`MergeDialog.tsx`）：`Change.others` 是別張表跟著改的部分，和刪除、修改在同一個交易裡。又刪又改時先刪再改，留下的那一筆才能接手不能重複的內容；復原的順序相反。
+- 複製成新的（`CopyDialog.tsx`）：把今年的幾筆當底做成明年的，走貼上的 API，所以是新增、可以復原；上一輪的結果（狀態、完成日期）預設不帶過去。
+- 復原（`history.ts` 的 `changeText`）：按之前滑過去看得到會退掉哪一步，按完說出退了什麼，也能反悔。每張表各自一份，退不到別張表的修改。
+- 找所有表格（`server/row/find.ts`、`Find.tsx`，Ctrl+K）：每張表各查一次，用的是讀的人自己的帳號與他看得到的結構，所以筆數與建議不會透露看不到的資料。找不到時依序放寬：讀音一樣或只差符號（`sounds.ts` 的同音表）、差一個字、少看一個詞。放寬的結果一定要說明，不能看起來像真的找到。回應裡不要重複使用者打的字，少看的詞用第幾個表示，權限測試才分得出是不是外洩。
+- 縮小範圍（`find.ts` 的 `narrow`、`NarrowBar.tsx`）：先抽 5,000 筆挑出最能分開資料的三個欄位，再對全部資料算一次筆數，所以按下去的筆數一定相同。
+- 釘選與最近看過（`Shelf.tsx`、`server/row/pins.ts`）：釘選存在 `tabloom.pins`，只存是哪一筆，內容每次用本人的權限現讀；最近看過的（最多 12 筆）和每張表停在哪個畫面記在 `tabloom.prefs`，跟著帳號，換一台電腦也在，瀏覽器裡不留。搬移資料庫時 `deploy/move.sh` 會換編號；`prefs` 的代號後面接表格編號時，那裡也要加。
+- 從報告的數字打開清單（`history.ts` 的 `Aim`）：`onVisit` 的第三個參數帶著那段時間與合計，`TableView` 一打開就加上同樣的條件，並多顯示那個合計；報告裡只算一段時間的圖按標題打開也一樣；合計只在自己畫面上，不會存進大家的排版。原本是「符合任何一項」的檢視改放在 `only`，下載也帶著 `within`。測試是 `ux/figures.test.ts`。
+- 列出資料（`rows.ts` 的 `page`）先在裡層排序、切出一頁，外層才組出每一欄；每筆要另外查的內容不要放進裡層。整組共用的名稱用 `groupOrder`，每一組只查一次。
+- 第二批修正已進 `main`（#252，併入 #254、#255、#257、#258、#259 的內容）。連到另一筆的格子打編號也找得到，沒挑好時不讓他送出（`ValueInput.tsx` 的 `Picker`、`rows.ts` 的 `codesOf`）；存成檢視時一起記住搜尋的字，看不到全部欄位的人拿不到（`meta.ts` 的 `seenOnly`）；「更多」裡的「誰看得到」可以整張表不給某個人看（`WhoSees.tsx`）；首頁最多列三張可以直接填的表單。畫面的名稱會寫出看不到的欄位時，`meta.ts` 的 `seenName` 換成「圖表」這類中性名稱；新增會把檢視名稱給別人看的地方都要經過它。手機的提示固定在最上面、表名那一行。
