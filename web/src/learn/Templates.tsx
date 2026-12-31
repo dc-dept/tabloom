@@ -136,21 +136,21 @@ export function SamplesBar({ table, tables, db, view, version, onChanged, onAgai
   const others = samples.tables.filter((t) => t.name !== table.name).map((t) => t.name)
   return (
     <>
-      <p className="banner samples" role="status">
-        <span><b className="tag">範例</b> 隨便改沒關係。{others.map((n) => <button key={n} className="link whole" onClick={() => go(db, n)}>{n}</button>)}</span>
-        <button className="primary" onClick={() => setOpen('clear')}>換成自己的</button>
-        {template && <button className="link" onClick={() => setOpen('again')}>回到範本原樣</button>}
-        {samples.tables.every((t) => !t.own) && <button className="link" onClick={() => setOpen('drop')}>整組刪除</button>}
-      </p>
-      {tries.length > 0 && (
-        <div className="tries screen-only" role="group" aria-label="試試看">
-          {tries.map((t) => {
-            const to = t.view ? table.views.find((v) => v.name === t.view) : undefined
-            return <button key={t.what} aria-pressed={t === trying} onClick={() => { setTried(lastTried = t.what); if (to?.id !== view?.id) go(db, table.name, to?.id) }}><Sketch pic={t.pic} />{t.what}</button>
-          })}
-          {trying && <p role="status">{trying.how}</p>}
-        </div>
-      )}
+      <div className="banner samples">
+        <span role="status"><b className="tag">範例</b> 隨便改沒關係。{others.map((n) => <button key={n} className="link whole" onClick={() => go(db, n)}>{n}</button>)}</span>
+        {tries.length > 0 && (
+          <div className="tries screen-only" role="group" aria-label="試試看">
+            {tries.map((t) => {
+              const to = t.view ? table.views.find((v) => v.name === t.view) : undefined
+              return <button key={t.what} title={t.how} aria-pressed={t === trying} onClick={() => { setTried(lastTried = t.what); if (to?.id !== view?.id) go(db, table.name, to?.id) }}>{t.what}</button>
+            })}
+          </div>
+        )}
+        <span className="samples-do"><button className="link" onClick={() => setOpen('clear')}>換成自己的</button>
+          {template && <button className="link" onClick={() => setOpen('again')}>回到範本原樣</button>}
+          {samples.tables.every((t) => !t.own) && <button className="link" onClick={() => setOpen('drop')}>整組刪除</button>}</span>
+        {trying && <p className="tries-how" role="status">{trying.how}</p>}
+      </div>
       {open === 'clear' && <ClearDialog table={table} db={db} start={samples} onClose={() => setOpen(null)} onDone={onChanged} />}
       {open === 'again' && <AgainDialog table={table} view={view} samples={samples} onClose={() => setOpen(null)} onDone={onAgain} />}
       {open === 'drop' && <DropDialog name={template?.name ?? table.name} samples={samples} onClose={() => setOpen(null)} onDone={async (names) => {

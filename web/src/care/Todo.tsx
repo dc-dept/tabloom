@@ -174,7 +174,6 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
         )}
         <ApproveList db={db} tables={tables} />
         <SentList db={db} tables={tables} />
-        <Weekly db={db} owner={owner} tables={mine} onSeen={onWeek} />
         {work > approving + duties.filter((d) => d.seen).length && (
           <section aria-label="要做的事"><h2>要做的事</h2>
             {/* 有人在等的先，再來是到期的，最後是不急的。 */}
@@ -217,6 +216,8 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
             })}
           </section>
         )}
+        {/* 只是看看的放在要做的後面；都讀完才出現，免得正要按時往下移。 */}
+        {ready && <Weekly db={db} owner={owner} tables={mine} onSeen={onWeek} />}
         {news && edits > 0 && (
           <NewsList db={db} news={news} tables={tables} rows={edits} onSeen={() => { api.sawNews(news.at).then(() => setNews({ ...news, tables: [] }), (e: Error) => setError(e.message)) }} />
         )}

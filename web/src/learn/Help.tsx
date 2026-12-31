@@ -265,7 +265,7 @@ export function Help({ small, chapters, toured, tour, practised, onPractice, sho
     <aside className="help" ref={box} data-small={small} aria-label="怎麼用" onKeyDown={(e) => { if (e.key === 'Escape' && !isComposing(e)) onClose() }}>
       <header><h2>想做什麼？</h2><button className="link help-more" onClick={onExpand}>看其他說明</button><button className="icon" aria-label="關閉說明" onClick={onClose}>✕</button></header>
       {stopped ? <button className="help-tour" data-use="tour" onClick={() => onTour(stopped.id, from)}>接著看：{stopped.name}<small>從第 {from + 1} 步開始，不會改到資料</small></button>
-        : !!upcoming && <button className="help-tour" data-use="tour" onClick={() => onTour(upcoming.id)}>{!done ? '帶我認識畫面' : done < chapters.length ? `接著看：${upcoming.name}` : '從頭再帶我走一遍'}<small>一步一步圈給你看，不會改到資料</small></button>}
+        : !!upcoming && <button className="help-tour" data-use="tour" onClick={() => onTour(upcoming.id)}>{!done ? '帶我認識畫面' : done < chapters.length ? `接著看：${upcoming.name}` : '從頭再帶我走一遍'}<small>不會改到資料</small></button>}
       {chapters.length > 1 && (
         <details className="help-chapters">
           <summary>分章節看每個功能（看完 {done} / {chapters.length}）</summary>

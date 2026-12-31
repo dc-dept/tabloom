@@ -1621,17 +1621,14 @@ details[open] > summary::before { transform: translateY(-1px) rotate(45deg); }
 .home .find-body { gap: 26px; padding: 40px var(--edge); } .home .find-body > * { width: 100%; }
 .home h1 { font-size: 30px; } .home h1 span { white-space: nowrap; }
 .home form { display: flex; gap: 8px; margin-top: 18px; }
-/* 過節時日期旁邊的祝福、右邊的圖（底邊貼著搜尋），和名稱旁邊的小東西。只動幾下就停。 */
-.home header:has(> .festive) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 20px; } .home header:has(> .festive) > form { grid-column: 1 / -1; margin-top: 0; }
-.home header > .festive { grid-area: 1 / 2 / span 2; align-self: end; width: 200px; padding: 0; border: 0; border-radius: 12px 12px 0 0; background: none; } .home header > .festive:hover { background: none; }
-.home header:has(> .festive) > .hint { align-self: end; } .home header:has(> .festive) > h1 { padding-bottom: 18px; }
-.festive svg { display: block; width: 100%; overflow: visible; } .wish { margin-left: 12px; color: var(--accent); font-weight: 600; }
+/* 過節時的祝福、首頁最下面的圖，和名稱旁邊的小東西。只動幾下就停。最上面只放要做的事，圖不和它搶。 */
+.home-play { display: flex; align-items: end; gap: 16px; margin: 0; } .home-play > .festive { flex: none; width: 150px; padding: 0; border: 0; background: none; } .home-play > .festive:hover { background: none; }
+.festive svg { display: block; width: 100%; overflow: visible; } .wish { padding-bottom: 6px; color: var(--accent); font-weight: 600; }
 .charm { flex: none; overflow: visible; } .sidebar .charm { width: 17px; margin-left: -5px; } .sidebar .charm[data-named=true] { display: none; }
 .festive .sway { transform-box: fill-box; transform-origin: 50% 0; animation: sway 1.6s ease-in-out 2; } .festive .confetti rect { opacity: 0; animation: confetti .9s ease-out; }
 @keyframes sway { 25% { transform: rotate(5deg); } 75% { transform: rotate(-5deg); } }
 @keyframes confetti { 0% { opacity: 1; } 60% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--dx), var(--dy)) rotate(200deg); } }
 @media (prefers-reduced-motion: reduce) { .festive .sway, .festive .confetti rect { animation: none; } }
-@media (max-width: 760px) { .home header:has(> .festive) { column-gap: 8px; } .home header > .festive { width: 104px; } .wish { display: block; margin-left: 0; } }
 .home .find-body h2 { margin: 0 0 4px; font-size: 16px; } .home .find-body section > section + section { margin-top: 24px; }
 .home h2[data-late], .when[data-late] { color: var(--danger); }
 .today-part ul { margin: 0; padding: 0; list-style: none; }
@@ -1945,9 +1942,6 @@ a.card-title { color: inherit; text-decoration: none; }
 .template-detail > ul li::before { content: '✓'; margin-right: 8px; color: var(--accent); }
 @media (min-width: 700px) { .templates { grid-template-columns: 410px minmax(0, 1fr); min-height: 470px; } .template-list { padding-right: 16px; border-right: 1px solid var(--line); } }
 @media (max-width: 699px) { .templates[data-open=true] .template-list { display: none; } }
-.banner.samples { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
-.banner.samples > span { flex: 1 1 320px; }
-.banner.samples .whole { white-space: nowrap; margin-left: 10px; }
 .sketch { display: block; width: 100%; aspect-ratio: 120 / 72; box-sizing: border-box; padding: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
 .sketch .soft { fill: var(--accent-soft); }
 .sketch .main { fill: var(--accent); }
@@ -1963,11 +1957,6 @@ a.card-title { color: inherit; text-decoration: none; }
 .sketch .paper-line { stroke: var(--bg); }
 .sketch .sign { fill: var(--bg); font-size: 11px; font-weight: 700; text-anchor: middle; }
 .sketch.more { display: grid; place-items: center; color: var(--muted); font-size: 18px; }
-.tries { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px var(--edge); font-size: 13px; }
-.tries > button { display: inline-flex; align-items: center; gap: 8px; padding: 3px 10px 3px 4px; }
-.tries > button[aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); }
-.tries .sketch { width: 40px; padding: 1px; border-radius: 4px; }
-.tries > p { flex: 1 1 240px; margin: 0 0 0 6px; font-size: 14px; }
 .tryouts { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
 .tryouts > button { display: grid; gap: 6px; align-content: start; padding: 8px; border: 0; border-radius: 12px; background: var(--panel); text-align: left; }
 .tryouts > button:hover { background: var(--quieter); }
@@ -2520,12 +2509,11 @@ body:has(.tour) .dialog { margin: 24px auto auto 24px; max-width: calc(100vw - v
 .nudge { position: fixed; z-index: 26; display: flex; align-items: center; gap: 4px; max-width: 260px; padding: 6px 4px 6px 14px; border: 2px solid var(--weft); border-radius: 10px; background: var(--bg); box-shadow: var(--shadow); font-size: 14px; } .nudge .link { text-align: left; }
 @media print { .tour, .nudge { display: none; } }
 
-/* 每個人的小苗：首頁右上角與它的視窗。 */
+/* 每個人的角色：首頁右上角一個小圖，與它的視窗。 */
+.sprout-card { position: absolute; top: -14px; right: 0; display: flex; align-items: center; gap: 7px; padding: 0; background: none; font-size: 13px; color: var(--muted); }
 .sprout-art { display: block; width: 100%; height: auto; border-radius: 16%; }
 .home header { position: relative; }
-.home header:has(.sprout-card) :is(h1, .hint) { padding-right: 112px; }
-.sprout-card { position: absolute; top: -28px; right: 0; display: grid; justify-items: center; gap: 4px; width: 100px; padding: 0; background: none; font-size: 13px; color: var(--muted); }
-.sprout-card:hover:not(:disabled) { background: none; color: var(--text); } .sprout-card .sprout-art { width: 80px; } .sprout-card b { color: var(--accent); }
+.sprout-card:hover:not(:disabled) { background: none; color: var(--text); } .sprout-card .sprout-art { width: 32px; border-radius: 50%; } .sprout-card b { font-weight: 600; }
 @media (prefers-reduced-motion: no-preference) {
   .sprout-top { transform-origin: 100px 178px; } .sprout-card:hover .sprout-top, .sprout-now .sprout-top { animation: sprout-sway 3.5s ease-in-out infinite; }
   .sprout-eyes { transform-box: fill-box; transform-origin: center; } .sprout-card:hover .sprout-eyes, .sprout-now .sprout-eyes { animation: sprout-blink 4.2s linear infinite; }
@@ -2558,11 +2546,8 @@ body:has(.tour) .dialog { margin: 24px auto auto 24px; max-width: calc(100vw - v
 .sprout-foot > .hint { margin-right: auto; }
 @media (max-width: 760px) {
   .sprout { grid-template-columns: 1fr; gap: 18px; } .sprout-now { grid-template-columns: 120px 1fr; column-gap: 16px; align-items: center; } .sprout-now .sprout-art { grid-row: span 3; } .sprout-buy, .sprout-now .error { grid-column: 1 / -1; }
-  .home header:has(.sprout-card) :is(h1, .hint) { padding-right: 86px; } .sprout-card { top: -8px; gap: 1px; width: 78px; font-size: 12px; } .sprout-card .sprout-art { width: 52px; } .sprout-slots button { min-height: 40px; }
+  .sprout-card { min-height: 44px; } .sprout-slots button { min-height: 40px; }
 }
-/* 節慶的圖和小苗並排，不疊在一起。 */
-.home header:has(> .festive):has(> .sprout-card) :is(h1, .hint) { padding-right: 0; } .home header:has(> .sprout-card) > .festive { margin-right: 116px; }
-@media (max-width: 760px) { .home header:has(> .sprout-card) > .festive { grid-area: 1 / 2; width: 76px; margin-right: 84px; } .home header:has(> .festive):has(> .sprout-card) > h1 { grid-column: 1 / -1; padding-right: 80px; } }
 
 /* 大家在用你的資料。 */
 .shelf.readers a { justify-content: space-between; } .shelf.readers a strong { flex: 0 1 auto; min-width: 0; } .shelf.readers a .hint { flex: 0 1 auto; text-align: right; } .shelf.readers b { font-weight: 600; color: var(--text); }
@@ -2702,7 +2687,8 @@ button.need[data-missing] { min-height: 0; padding: 2px 8px 2px 3px; font-weight
 .roster-block[data-rest] { opacity: .7; border-left-style: dotted; font-weight: 400; } .roster-block[data-held] { opacity: .4; } .roster-block[data-twice] { box-shadow: inset 0 0 0 1px var(--weft); }
 .roster-add { width: 100%; min-height: 20px; line-height: 1; padding: 0; border: 1px dashed transparent; border-radius: 6px; background: none; color: var(--muted); opacity: 0; }
 .roster td:is(:hover, :focus-within) .roster-add { opacity: 1; } .roster-add:hover { border-color: var(--accent); color: var(--accent); }
-.roster td[data-empty] .roster-add { height: 52px; opacity: 1; border-color: color-mix(in srgb, var(--weft) 65%, var(--line)); background: color-mix(in srgb, var(--warn-soft) 45%, transparent); font-size: 17px; }
+/* 空的那一格整塊都按得到；滑過去才出現「＋」，整片都是空的時才不會滿滿的記號。今天那一欄一直看得到，才知道可以按。 */
+.roster td[data-empty] .roster-add { height: 52px; font-size: 17px; } .roster td[data-empty][data-today] .roster-add { opacity: 1; }
 .roster-fill { position: relative; } .roster-fill input { width: 100%; } .roster-names { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; } .roster-names button { padding: 2px 8px; min-height: 28px; font-size: 13px; }
 .roster .link { font-size: 13px; }
 @media (max-width: 760px) {
@@ -2828,7 +2814,6 @@ button.need[data-missing] { min-height: 0; padding: 2px 8px 2px 3px; font-weight
 @media (max-width: 760px) {
   .table-head[data-short] > .care-line { order: 4; } .table-head[data-short]:not(:has(> .pill-row, > .pills)) > .care-line { order: 8; } .table-head[data-short] > .pills { flex-basis: 60%; } .kept { min-height: 1.6em; margin: 4px 0 0; color: var(--accent); } .table-head[data-short]:has(> .tabs) > .care-line { order: 3 !important; flex: 1 1 8em; } .table-head[data-short]:has(> .tabs) > :is(.pills, .pill-row) { order: 4; flex: 0 0 100%; } .status:not(:has(> :not(.saved-mark))) { min-height: 0 !important; } .status:not(:has(> :not(.saved-mark))) > .saved-mark { position: absolute; right: var(--edge); }
   .board > .editable:has(> .lane-tool) { padding-top: 6px; } .editable > .lane-tool { margin: 0; padding: 0; }
-  .home header:has(> .sprout-card) > .festive { align-self: start; } .home header:has(> .sprout-card) > .festive svg { max-height: 46px; }
 }
 .sign-way { justify-self: start; background: var(--warn-soft); }
 .people li > .leaver { grid-column: 1 / -1; } .leave-ways { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); align-items: start; } .leave-ways > button, .dialog .people li .leave-ways > .link { display: grid; gap: 1px; min-height: 44px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); text-align: left; text-decoration: none; font-weight: 600; } .leave-ways small { color: var(--muted); font-weight: 400; } .leave-ways > :is(.leaver, .error) { grid-column: 1 / -1; margin: 0; }
@@ -2836,7 +2821,7 @@ button.need[data-missing] { min-height: 0; padding: 2px 8px 2px 3px; font-weight
 .wide-page .grid th .passed { right: auto; left: calc(100% + 4px); }
 /* 手機上邀請和帳號固定在底下，表格自己捲，不會蓋住最後一張。 */
 @media (max-width: 760px) { .sidebar { overflow: hidden; } .side-scroll { flex: 1 1 0; min-height: 0; overflow: auto; } }
-@media (max-width: 760px) { .tries { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .tries > button { flex: none; } .tries > p { display: none; } .timeline { gap: 8px; padding-top: 8px; } }
+@media (max-width: 760px) { .timeline { gap: 8px; padding-top: 8px; } }
 @media (max-width: 760px) { .timeline > :is(.time-compared, .time-notes) { order: 1; } }
 form > .actions.stay { flex-wrap: wrap; }
 .todo-line[data-open] { cursor: pointer; } .todo-line[data-open]:hover { border-color: var(--accent); }
@@ -3224,11 +3209,11 @@ button.soft:hover:not(:disabled) { border-color: var(--accent); background: var(
 .home-tables button > svg { grid-row: span 2; align-self: center; width: 22px; height: 22px; color: var(--muted); }
 .tryouts > button { padding: 0; border-radius: 0; background: none; } .tryouts > button:hover { background: none; }
 .tryouts .sketch { border: 1px solid var(--line); border-radius: var(--r); } .tryouts > button:hover .sketch { border-color: var(--text); }
-/* 有節慶圖的日子照圖旁邊排；平常找東西放在標題右邊，再右邊留給小苗。 */
+/* 找東西放在標題右邊。過期的件數用紅色，第一眼先看到它。 */
+.home h1 [data-late] { color: var(--danger); } .home h1 b { font-weight: inherit; }
 @media (min-width: 1200px) {
-  .home .find-body > header:not(:has(> .festive)) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 380px); align-items: end; column-gap: 40px; }
-  .home .find-body > header:not(:has(> .festive)) > .hint { grid-column: 1 / -1; } .home .find-body > header:not(:has(> .festive)) form { margin: 0; }
-  .home .find-body > header:has(> .sprout-card):not(:has(> .festive)) { padding-right: 120px; } .home .find-body > header:has(> .sprout-card):not(:has(> .festive)) > :is(h1, .hint) { padding-right: 0; }
+  .home .find-body > header { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 380px); align-items: end; column-gap: 40px; }
+  .home .find-body > header > .hint { grid-column: 1 / -1; } .home .find-body > header form { margin: 0; }
 }
 @media (min-width: 900px) {
   .home .find-body { gap: 34px; }
@@ -3297,3 +3282,27 @@ button.soft:hover:not(:disabled) { border-color: var(--accent); background: var(
 .sidebar .find-button > .news-dot { margin-right: 6px; } .menu .news-dot { margin-left: 8px; vertical-align: 2px; } .find-button:has(> .count) > .news-dot { display: none; }
 .bottombar .count { position: absolute; top: 7px; left: calc(50% + 5px); min-width: 18px; padding: 0 5px; line-height: 18px; font-size: 11px; }
 @media (min-width: 761px) { [data-side-shut] .sidebar .find-button > .count { min-width: 16px; padding: 0 4px; border-radius: 8px; font-size: 10px; line-height: 16px; } [data-side-shut] .sidebar .find-button > .news-dot { position: absolute; left: 28px; top: 4px; margin: 0; } }
+
+/* ── 五項視覺檢查後的調整 ── */
+/* 核對與匯入：先看到差幾筆，再選要做什麼。一樣的只留字，兩個選擇只用框，底色留給要決定的。 */
+.uses .tallies { gap: 4px 26px; align-items: baseline; } .uses .tallies li { padding: 0; border-radius: 0; background: none; } .uses .tallies b { margin-right: 5px; font-size: 24px; font-weight: 600; color: var(--text); }
+.uses .tallies li:not([data-tone]) { color: var(--muted); } .uses .tallies li:not([data-tone]) b { font-size: 14px; color: inherit; } .uses .tallies li[data-tone=bad] b { color: var(--danger); }
+.uses .destinations button { border: 1px solid var(--line); background: var(--bg); } .uses .destinations button[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.notice.sides { border: 1px solid var(--line); background: var(--bg); }
+
+/* 範本的表：說明、可以試的和整組的動作放在同一排，資料才不會被擠到下半部。 */
+.banner.samples { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; padding-block: 6px; font-size: 13px; } .banner.samples > span { flex: none; } .banner.samples .whole { margin-left: 8px; white-space: nowrap; }
+.tries { flex: 1 1 0; display: flex; gap: 2px; min-width: 200px; overflow-x: auto; scrollbar-width: none; } .tries > button { flex: none; padding: 3px 9px; border: 0; background: none; font-size: 13px; }
+.tries > button:hover { background: color-mix(in srgb, var(--text) 7%, transparent); } .tries > button[aria-pressed=true] { background: var(--bg); font-weight: 600; } .samples-do { display: flex; gap: 14px; margin-left: auto; } .tries-how { flex: 0 0 100%; margin: 0; color: var(--body); }
+@media (min-width: 761px) { .banner.samples:has(> .tries) .whole { display: none; } }
+@media (max-width: 760px) { .banner.samples > span:first-child { flex: 1 1 100%; overflow-x: auto; white-space: nowrap; scrollbar-width: none; } .tries { flex: 1 1 100%; } .tries > button { min-height: 40px; } .tries-how { display: none; } .samples-do { margin: 0; } .samples-do > .link { min-height: 40px; } }
+/* 甘特圖名稱後面的「1/2」不折行；最下面一排放不下時縮短關聯，筆數與「看關係圖」一直看得到。 */
+.time-label .hint { flex: none; white-space: nowrap; }
+.status > span:first-child:not(.selected-rows) { flex: none; white-space: nowrap; }
+.status > .about .linked-row { flex: 0 1 auto; overflow: hidden; } .status > .about .linked-row > :is(a, strong) { flex: 0 1 auto; min-width: 2.5em; overflow: hidden; text-overflow: ellipsis; } .status > .about > .care-line { flex: none; }
+/* 看過的那幾筆和找到的一樣，字和框線之間留空。 */
+.find-table > ul > li:has(> a) { padding-inline: 14px; }
+/* 沒有狀態可以選的表，工具也固定在右邊；加了篩選才不會從左邊跳到右邊。 */
+@media (min-width: 761px) { .table-head:has(> .tabs):not(:has(> .pills, > .pill-row)) > .toolbar:not(:has(.layout-by, .view-tools > *))::before { content: ''; flex: 1 1 auto; order: 7; } }
+/* 資料庫的選單：畫面夠高就全部看得到，最下面一項不會只露一半。 */
+.sidebar > .database .popover.menu { max-height: calc(100dvh - 116px); }

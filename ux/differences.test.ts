@@ -23,7 +23,7 @@ const open = async (phone = false) => {
 const file = (page: Page, lines: string[]) => page.locator('.paste input[type=file]').setInputFiles({ name: '零件 新版.csv', mimeType: 'text/csv', buffer: Buffer.from(lines.join('\n')) })
 const stored = async () => (await world.pool.query('select * from 零件 order by id')).rows
 const tallies = (page: Page) => page.getByRole('region', { name: '和表格差在哪裡' }).locator('.tallies li').allInnerTexts()
-const FOUR = ['3 內容一樣', '1 內容不同', '1 只在名單上', '2 只在表格裡']
+const FOUR = ['1 內容不同', '1 只在名單上', '2 只在表格裡', '3 內容一樣']
 const shot = (page: Page, name: string) => (process.env.SHOTS ? page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }) : null)
 
 test('乾淨的檔案直接在同一頁比：只核對不會改到內容，更新才寫入', { timeout: 60_000 }, async () => {

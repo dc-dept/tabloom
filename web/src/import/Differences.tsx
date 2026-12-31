@@ -15,11 +15,11 @@ export function Differences({ same, changed, listOnly, tableOnly, ask = 0, use, 
 }) {
   return (
     <section className="destination uses" aria-label="和表格差在哪裡" data-first={data || undefined}>
-      <Tallies list={[[same, '內容一樣'], [changed, '內容不同', 'main'], [listOnly, '只在名單上', 'main'], [tableOnly ?? 0, '只在表格裡'], [ask, '要你決定', 'bad']]} />
+      <Tallies list={[[ask, '要你決定', 'bad'], [changed, '內容不同', 'main'], [listOnly, '只在名單上', 'main'], [tableOnly ?? 0, '只在表格裡', 'main'], [same, '內容一樣']]} />
       <h2>接下來要做什麼？</h2>
       <div className="destinations">
         <button type="button" aria-pressed={use === 'look'} onClick={() => onUse('look')}><strong>只核對</strong><span className="hint">{note}</span></button>
-        <button type="button" aria-pressed={use === 'write'} disabled={locked} onClick={() => onUse('write')}><strong>更新進表格</strong><span className="hint">{locked ? '你不能新增或修改這張表' : '按下最後的按鈕才寫入，可以整批復原'}</span></button>
+        <button type="button" aria-pressed={use === 'write'} disabled={locked} onClick={() => onUse('write')}><strong>更新進表格</strong><span className="hint">{locked ? '你不能新增或修改這張表' : '按最後的按鈕才寫入'}</span></button>
       </div>
     </section>
   )

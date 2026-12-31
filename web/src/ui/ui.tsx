@@ -206,7 +206,7 @@ export function SideMenu({ name, label, use, face, mark, children }: { name: str
   const [at, setAt] = useState<CSSProperties | null>(null)
   const open = (e: Clicked<HTMLButtonElement>) => {
     const r = e.currentTarget.getBoundingClientRect(), below = innerHeight - r.bottom
-    setAt(at ? null : below > 340 ? { left: r.left, top: r.bottom + 4 } : { left: r.left, top: 'auto', bottom: innerHeight - r.top + 4, maxHeight: r.top - 12 })
+    setAt(at ? null : below > 340 ? { left: r.left, top: r.bottom + 4, maxHeight: below - 12 } : { left: r.left, top: 'auto', bottom: innerHeight - r.top + 4, maxHeight: r.top - 12 })
   }
   return (
     <div className="side-menu" data-use={use}>
