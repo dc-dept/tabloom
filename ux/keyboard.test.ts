@@ -216,3 +216,25 @@ test('電腦忙的時候，用鍵盤打開表格也一定先選好第一格，�
     }
   } finally { await world.close() }
 })
+
+test('用滑鼠點到最右邊的空白，接著打字不會改到別的格子', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  try {
+    const page = await world.open(browser, { home: true })
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByRole('button', { name: '專案', exact: true }).click()
+    const body = page.locator('.grid tbody'), blank = body.locator('tr').nth(2).locator('td.add'), before = await body.innerText()
+    // 還沒選過任何一格，和選過別的格子以後，都一樣。
+    for (const first of [undefined, '1-0']) {
+      if (first) await body.locator(`[data-cell="${first}"]`).click()
+      await blank.click()
+      await page.keyboard.press('7'); await page.keyboard.press('Enter'); await page.keyboard.press('Delete')
+      await page.waitForTimeout(300)
+      expect(await body.locator('td.selected').count()).toBe(0)
+      expect(await body.innerText()).toBe(before)
+    }
+    // 按方向鍵就接得回來。
+    await page.keyboard.press('ArrowDown')
+    expect(await cell(page)).toBeTruthy()
+  } finally { await world.close() }
+})
