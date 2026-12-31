@@ -75,7 +75,7 @@ test('符合任何一項的檢視，加上時間以後打開的還是同樣那�
     await page.locator('.tile-number > button').click()
     await page.getByRole('status').filter({ hasText: '就是這 2 筆' }).getByText('120').waitFor()
     const get = page.getByRole('button', { name: /下載這 2 筆/ })
-    if (!await get.isVisible()) await page.getByRole('button', { name: /列印 ▾/ }).click()
+    if (!await get.isVisible()) await page.locator('[data-use=tools]').click()
     const [sent] = await Promise.all([page.waitForRequest((r) => r.url().endsWith('/export')), get.click()])
     expect(sent.postDataJSON().within).toEqual([{ field: '日期', op: 'during', value: '今年' }])
     await page.getByRole('button', { name: '看全部資料' }).click()

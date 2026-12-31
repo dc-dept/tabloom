@@ -108,10 +108,10 @@ export function BrandDialog({ onClose }: { onClose: () => void }) {
         <Hint>每個人都會看到，登入前的畫面也是，所以請不要放不能公開的內容。</Hint>
         <label>名稱<input value={draft.name} maxLength={BRAND_NAME} placeholder="tabloom" onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
         <div className="brand-line">
-          <label>主色<input value={typed} maxLength={7} placeholder="#0f766e，空白就用原本的" onChange={(e) => setColor(e.target.value)} /></label>
+          <label>主色<input value={typed} maxLength={7} placeholder="#1c5546，空白就用原本的" onChange={(e) => setColor(e.target.value)} /></label>
           <input type="color" aria-label="用挑的選主色" value={color} onChange={(e) => setColor(e.target.value)} />
         </div>
-        {wrong && <Hint role="status">色碼是 # 加上六個數字或英文字母，例如 #0f766e。</Hint>}
+        {wrong && <Hint role="status">色碼是 # 加上六個數字或英文字母，例如 #1c5546。</Hint>}
         <div className="brand-line">
           <label>標誌<input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onChange={(e) => {
             const file = e.target.files?.[0]

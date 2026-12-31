@@ -22,7 +22,7 @@
 - 「這張表還能幫你」（`TableView.tsx` 的 `offers`）：電腦放在最下面那一列的右邊，手機放在卡片後面，都不擠開資料。黑色訊息因此往上移，右邊開著一筆資料時留在表格那一邊，才不會蓋住按鈕。
 - 圖表的設定收在「調整」（`Chart.tsx` 的 `data-folded`），改過、不是預設的留在外面（`data-set`）。手機的看板一次只看一欄，上面那排標出現在是哪一欄。
 - 欄寬（`Grid.tsx` 的 `tightOf`）：只差一點就放得下時才收窄，手動調過的不動；「＋ 新增欄位」固定在右邊，放不下時縮成「＋」，才不會蓋住最後一欄。
-- 工具列（`Toolbar.tsx`）：電腦上沒在用的上色、提醒、下載、列印收進一顆按鈕，名稱直接寫在按鈕上；正在用的上色與提醒、復原留在外面。教學用 `[data-guide~=…]` 找按鈕。選單分組用 `MenuGroup`，選檔案用 `FilePick`（`ui.tsx`）。
+- 工具列（`Toolbar.tsx`）：電腦上沒在用的隱藏欄位、上色、提醒、下載、列印收進一顆按鈕，按鈕上寫裡面真的有的；正在用的隱藏欄位與上色、復原留在外面。教學用 `[data-guide~=…]` 找按鈕。選單分組用 `MenuGroup`，選檔案用 `FilePick`（`ui.tsx`）。
 - 手機上名稱夠短的表格，標題放進最上面那一排（`TableView.tsx` 的 `nameWidth`、`data-short`）；名稱長的仍然自己一排。完成訊息的位置跟著避開分頁。
 - 跨表畫面（檢視的 kind 是 `across`，設定在 `config.across`；`shared/view/across.ts`、`server/view/across.ts`，畫面是 `Across.tsx`、`AcrossFields.tsx`）：只存怎麼走、挑哪幾欄，內容每次用讀的人自己的連線現讀，所以中間哪一筆看不到，後面就接不上。一列只沿著一條路展開，其他會變成好幾筆的只能統計。合計與統計一律先 `distinct` 出是哪幾筆再算，不要改成直接在接好的列上加總，否則同一筆會重複算。讀檢視時 `seenAcross` 拿掉這個人看不到的部分，存的時候 `keepUnseenAcross` 把他看不到的放回去；伺服器遇到走不通的設定一律回同一句話，不說是哪一欄。條件、排序與分組的 `field` 是欄位的代號，不是名稱。`test/across.test.ts` 用隨機的設定和逐筆走過的答案比對。每張表十萬筆時，走到第七層並加總約 1 秒。
 - 寬表與排班格（檢視的 kind 是 `wide`，設定在 `config.wide`；`shared/view/wide.ts`、`server/view/wide.ts`、`Wide.tsx`、`Roster.tsx`、`WideSetup.tsx`）：和照寬表填寫不同，資料庫的結構完全不變，只是把長表排成另一個樣子，所以一張表可以有好幾種。打字的樣子把排出來的內容當成一張假的表交給 `Grid`，選取、貼上、往下填都共用。寫回去只走 `changeWide`：有一筆就改、沒有就新增、清空後只剩分類的欄位就刪掉；同一格有好幾筆的一律不動，點開來分別改；送出時帶著當時看到的內容，被別人改過的留著。排班格是同一份設定加上 `blocks`，拖曳是改那一筆自己的欄位（有結束日的整段一起移），走一般的修改與復原。連續打字的寫入排隊送出（`TableView.tsx` 的 `queue`），復原要等它寫完。`tidyWide`（`shared/view/report.ts`）固定設定的順序，新增設定時也要加在那裡，否則會被拿掉。測試在 `test/relayout.test.ts` 與 `ux/wide.test.ts`。

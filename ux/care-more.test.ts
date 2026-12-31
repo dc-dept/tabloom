@@ -136,7 +136,7 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：改提醒前看�
   try {
     await go(page, phone, '合約')
     await (phone ? page.getByRole('button', { name: '其他工具' }) : page.locator('[data-use=tools]')).click()
-    await page.getByRole('button', { name: /提醒/ }).first().click()
+    await page.getByRole('button', { name: /^(修改)?提醒/ }).first().click()
     const top = dialog.getByText('正在改「快到期」，大家共用的')
     await top.waitFor()
     expect((await top.boundingBox())!.y).toBeLessThan((await dialog.getByText('要提醒什麼？').boundingBox())!.y)

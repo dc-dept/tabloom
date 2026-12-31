@@ -162,7 +162,7 @@
 - 試用站搬到公司的 Kubernetes：設定檔已經準備好並在本機測過（[說明](../deploy/chart/README.md)），可以放在網域的子路徑，也可以不用 Ingress；等公司的範本、網域與登入設定。
 - 預設公開、欄位分級與黑白名單：已經定案（[做法與順序](permissions.md)），欄位等級的自動建議做好了，還沒接到畫面。
 
-- 整個網站換成同一套設計（[設計原則](design.md)）：先換主要畫面，再換視窗與報告。公司帳號的登入頁已有主題檔（[deploy/keycloak](../deploy/keycloak/README.md)），由 Keycloak 的管理員套用。
+- 整個網站換成同一套設計（[設計原則](design.md)）：表格頁已換好，接著是看板與寬表的工具列、首頁與左側欄、圖表與報告和表單。公司帳號的登入頁已有主題檔（[deploy/keycloak](../deploy/keycloak/README.md)），由 Keycloak 的管理員套用。
 
 其他沒有排定的項目，從「已知的小問題」或新的情境挑。
 
