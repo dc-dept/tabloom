@@ -2680,6 +2680,7 @@ button.need[data-missing] { min-height: 0; padding: 2px 8px 2px 3px; font-weight
 .practice-do button, .practice-won button { border-color: var(--accent); background: none; color: var(--accent); white-space: normal; text-align: left; }
 .practice-won { display: grid; gap: 10px; justify-items: start; margin-top: 14px; padding: 14px; border-radius: 10px; background: var(--accent-soft); }
 .app:has(> .practice) .content:has(~ .panel, > .panel) .pick { display: none; }
+.practice-short { margin: 0; font-size: 14px; color: var(--danger); }
 .practice-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 14px; margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 14px; }
 .practice-entry { display: grid; width: 100%; margin-top: 10px; padding: 9px 14px; text-align: left; } .practice-entry small { color: var(--muted); font-size: 13px; }
 

@@ -95,12 +95,6 @@ export const WALK: Record<string, (p: Page, h: Person) => Promise<unknown>> = {
     await say(p, '匯入 20 筆')
   },
   '1/add': async (p) => { await p.locator('[data-guide~=add]').first().click(); await typeText(p, 'SP-032 第 3 次'); await p.keyboard.press('Enter'); await p.waitForTimeout(400); await type(p, 'SP-032 第 3 次', '實測值', '84.6') },
-  '2/fill': async (p) => {
-    const sheet = p.locator('.form-sheet')
-    await sheet.getByLabel(/^測試必填|^測試$/).first().fill('SP-041 第 4 次'); await sheet.getByLabel(/^結果/).click(); await p.locator('.choices').getByText('未達標', { exact: true }).click(); await say(p, '送出')
-    await sheet.getByLabel(/^原因/).fill('背景整理太久'); await say(p, '送出')
-    await p.getByRole('heading', { name: '已送出' }).waitFor()
-  },
   '6/gantt': async (p) => { await draw(p, '時間軸'); await say(p, '建立時間軸'); await drag(p, '過熱降速', '.time-grip[data-side=end]', 60) },
   '6/order': async (p) => { await drag(p, '連續寫入測試', null, 90) },
   '9/ask': async (p) => { await p.locator('[data-guide~=add]').first().click(); await typeText(p, '過熱不降速'); await p.keyboard.press('Enter'); await p.waitForTimeout(400); await type(p, '過熱不降速', '改成什麼', '50°C') },

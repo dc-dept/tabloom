@@ -120,6 +120,8 @@ export function PracticePanel({ db, onRedone, practice, checking, tables, table,
   }
   const placeOf = (s: PracticeStep) => (s.at ? now.tables[s.at] : undefined)
   const place = shown && placeOf(shown), away = !!place && place !== table, wanting = shown?.give ? files.findIndex((f) => !given.includes(f.name)) : -1, blank = alone && !!shown && !hinted.includes(shown.id)
+  // 存了卻少選一項時，說出少了什麼，不然只看到圈又回到「篩選」。
+  const near = shown?.keep && !reached.has(shown.id) ? tables.find((t) => t.name === place)?.views.filter((v) => v.kind === 'grid').map((v) => Object.entries(shown.keep!).filter(([f, want]) => !v.config.filters.some((x) => x.field === f && x.value === want))).filter((left) => left.length < Object.keys(shown.keep!).length)[0] : undefined
   const way = shown ? (usesPhone && shown.phone) || shown.way : []
   // 綜合挑戰要自己想，問了才指。
   const ringed = useNextMove(away ? OPEN : shown && !checking && !reached.has(shown.id) && !away && wanting < 0 && !blank ? way : null)
@@ -138,6 +140,7 @@ export function PracticePanel({ db, onRedone, practice, checking, tables, table,
             {shown.give && files.map((f, i) => <button key={f.name} data-next={wanting === i || undefined} onClick={() => give(i)}>{given.includes(f.name) ? '✓' : '↓'} {files.length > 1 ? f.name : '下載練習檔'}</button>)}
             {away && <button data-next={(wanting < 0 && !ringed) || undefined} onClick={() => onTable(place)}>打開「{place}」</button>}
           </p>}
+          {!!near?.length && <p className="practice-short" role="status">存好的畫面還少：{near.map(([f, want]) => `${f}是「${want}」`).join('、')}</p>}
           {blank ? <button className="link" onClick={() => setHinted([...hinted, shown.id])}>想不起來？</button> : <Way way={way} />}
         </section>
       )}

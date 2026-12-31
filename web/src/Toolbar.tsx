@@ -88,8 +88,10 @@ export function Toolbar({ adder, labelField, open, onOpen: setOpen, onAdd, arran
     ...(onPrint ? [{ use: 'print', name: '列印', text: '列印', hint: '只印內容，不會印出選單與按鈕', run: onPrint }] : []),
   ]
 
+  /** 現在設了什麼；動手練習用來認出做到哪裡。 */
+  const chosen: Partial<Record<Tool, string>> = { filter: filters.map((f) => `${f.field}：${f.value ?? ''}`).join('、'), group: config.group ?? '' }
   const button = (key: Tool, text: string, n: number) => (
-    <button className="tool" data-guide={key} data-active={n > 0} aria-expanded={open === key} onClick={() => { setOpen(open === key ? null : key); if (phone && key === 'filter') setMore(false) }}>
+    <button className="tool" data-guide={key} data-chosen={chosen[key] || undefined} data-active={n > 0} aria-expanded={open === key} onClick={() => { setOpen(open === key ? null : key); if (phone && key === 'filter') setMore(false) }}>
       {text}{n > 0 && <span className="count">{n}</span>}
     </button>
   )

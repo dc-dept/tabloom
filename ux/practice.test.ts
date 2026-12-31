@@ -84,3 +84,38 @@ test.each([false, true])('第一關改錯以後離開再回來：退回上一步
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-practice-back${phone ? '-phone' : ''}.png` })
   } finally { await world.close() }
 })
+
+test.each([false, true])('第八關：少選一項會說出來；「退回」只圈練習的那一件，不圈別張表的（手機：%s）', { timeout: 120_000 }, async (phone) => {
+  const world = await newWorld({ demo: false })
+  try {
+    // 別張表先有一件等同意的，排在練習的前面。
+    await world.call('POST', '/import', { name: '別人的預算', fields: ['項目', '金額'], kinds: ['text', 'number'], rows: [['參展', '400000']], file: '預算.xlsx', check: false, timeZone: 'Asia/Taipei' })
+    await world.call('PUT', '/tables/別人的預算/gate', { fields: ['金額'], add: false, del: false, only: null, people: [] })
+    const mate = await world.colleague('mate@example.com'), ask = { match: 'all', filters: [], sorts: [], search: '', limit: 10, offset: 0 }
+    const { rows: [row] } = await mate('POST', '/tables/別人的預算/query', ask) as { rows: { id: string }[] }
+    await mate('POST', '/tables/別人的預算/changes', { update: [{ id: row!.id, values: { 金額: 450000 } }] })
+    const waiting = async () => (await world.pool.query<{ table_name: string }>("select table_name from tabloom.proposals where state = 'waiting'")).rows.map((r) => r.table_name)
+    expect(await waiting()).toEqual(['別人的預算'])
+
+    await world.call('POST', '/practice', { level: 8, clock: { today: '2026-12-28', timeZone: 'Asia/Taipei' } })
+    const page = await world.open(browser, { home: true, phone }), steps = stepsOf(8, true), ticks = page.locator('.practice-dots [data-done=true]')
+    page.setDefaultTimeout(8000)
+    await page.locator('.practice').waitFor()
+    const open = page.locator('.practice-do').getByRole('button', { name: /^打開/ })
+    if (!phone) { await open.click(); await open.waitFor({ state: 'detached' }) }
+    for (const [i, s] of steps.entries()) {
+      if (s.id === 'reply') {
+        // 只篩了客戶就存起來。
+        const config = { filters: [{ field: '客戶', op: 'is', value: '海豚雲端' }], sorts: [], hidden: [], match: 'all' }
+        await world.call('POST', '/tables/練習-對外說法/views', { kind: 'grid', name: '先存了', config })
+        await page.reload()
+        await expect.poll(() => page.locator('.practice-short').innerText()).toBe('存好的畫面還少：狀態是「可以對外」')
+      }
+      if (phone) await tapRings(page, `8/${s.id}`, i)
+      else await follow(page, s.way, async () => await ticks.count() > i)
+      await ticks.nth(i).waitFor({ state: 'attached' })
+    }
+    await page.locator('.practice-won').waitFor()
+    expect(await waiting()).toEqual(['別人的預算'])
+  } finally { await world.close() }
+})

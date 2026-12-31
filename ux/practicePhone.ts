@@ -85,12 +85,6 @@ export const HAND: Record<string, Hand> = {
     '↓': async (p, at) => { const file = p.waitForEvent('download'); await tap(p, at); const got = await file; olds.push({ name: got.suggestedFilename(), mimeType: 'application/octet-stream', buffer: readFileSync(await got.path()) }) },
     選擇檔案: async (p, at) => { const pick = p.waitForEvent('filechooser'); await tap(p, at); await (await pick).setFiles(olds.splice(0)) },
   },
-  '2/fill': { 送出: async (p) => {
-    const form = p.locator('.form-sheet'), name = form.getByLabel(/^測試/).first()
-    if (!await name.inputValue()) { await name.fill('SP-041 第 4 次'); await form.getByLabel(/^結果/).tap(); await p.locator('.choices').getByText('未達標', { exact: true }).tap() }
-    else await form.getByLabel(/^原因/).fill('背景整理太久')
-    await form.getByRole('button', { name: '送出' }).tap()
-  } },
   '6/gantt': { 預計完成日: later('2027/01/06') },
   '6/order': { 開始日: later('2027/01/07') },
   '9/plan': { '2026/12/30': (p, at) => typeIn(p, at, '2027/1/6'), '2026/12/31': (p, at) => typeIn(p, at, '2027/1/7'), '2027/01/05': (p, at) => typeIn(p, at, '2027/1/12') },

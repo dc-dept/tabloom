@@ -194,7 +194,7 @@ export function ApproveList({ db, tables }: { db: string; tables: Table[] }) {
     setSaid(`${ok ? '已同意' : '已退回'} ${done.toLocaleString()} 件${done < chosen.length ? `，有 ${chosen.length - done} 件沒有成功，原因寫在下面` : ''}`)
   }, () => {})
   if (!all.length && !said) return null
-  const shown = open ? all : all.slice(0, FEW), people = [...new Set(chosen.map((p) => short(p.by)))]
+  const shown = open ? all : all.filter((p, i) => i < FEW || p.table.startsWith(PRACTICE_PREFIX)), people = [...new Set(chosen.map((p) => short(p.by)))]
   return (
     <section aria-label="等你同意的"><h2>等你同意的{all.length > 0 && <span className="hint"> {all.length.toLocaleString()} 件。同意之前，表上都還是原本的內容。</span>}{!all.length && <span className="hint"> 都處理完了</span>}</h2>
       {easy.length > 1 && (
@@ -207,7 +207,7 @@ export function ApproveList({ db, tables }: { db: string; tables: Table[] }) {
       {refusing && chosen.length > 0 && <Refuse who={people.length > 2 ? `${people.length} 位同事` : people.join('和')} busy={act.busy} onSend={(reason) => act.run(false, reason)} onClose={() => setRefusing(false)} />}
       {act.error && <p className="error" role="alert">{act.error}</p>}
       {tables.map((t) => { const here = shown.filter((p) => p.table === t.name); return here.length > 0 && (
-        <div key={t.name} className="todo-card"><h4>{t.name}</h4>
+        <div key={t.name} className="todo-card" data-practice={t.practice?.part}><h4>{t.name}</h4>
           {here.map((p) => <ToApprove key={p.id} db={db} table={t} item={p} why={left.find((l) => l.id === p.id)?.why} onDone={(text) => setSaid(text)}
             {...(easy.length > 1 && !isStale(p) && { picked: picked.has(p.id), onPick: (on: boolean) => { const next = new Set(picked); if (on) next.add(p.id); else next.delete(p.id); setPicked(next) } })} />)}</div>
       ) })}

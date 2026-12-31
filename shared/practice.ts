@@ -12,7 +12,7 @@ export const PRACTICE_PREFIX = '練習-', PRACTICE_GROUP = '練習'
 export const PRACTICE_DAYS = 30
 
 /** 畫面上要按的一樣東西，旁邊畫成按鈕的樣子，畫面上也圈出來；at 是只看字找不到時的位置。 */
-export interface Press { press: string; /** 只找這一個，找不到就不圈。 */ only?: true; at?: string; /** at 找到好幾個時，寫著這幾個字的那一個。 */ has?: string; /** 還沒按過的時候，先按它再做後面的。 */ first?: true; /** 後面那一項填在這裡，畫在同一行。 */ fill?: true; /** 看得到這個就是已經做過了，不再圈。 */ until?: string; /** 改成別的就好，不管改成什麼。 */ change?: true; /** 存好的畫面，寫著這幾個字的那一個。 */ tab?: true; /** 把這一格清空。 */ clear?: true }
+export interface Press { press: string; /** 找不到時，也可能是這幾個字。 */ or?: string; /** 只找這一個，找不到就不圈。 */ only?: true; at?: string; /** at 找到好幾個時，寫著這幾個字的那一個。 */ has?: string; /** 還沒按過的時候，先按它再做後面的。 */ first?: true; /** 後面那一項填在這裡，畫在同一行。 */ fill?: true; /** 看得到這個就是已經做過了，不再圈。 */ until?: string; /** 改成別的就好，不管改成什麼。 */ change?: true; /** 存好的畫面，寫著這幾個字的那一個。 */ tab?: true; /** 把這一格清空。 */ clear?: true }
 /** 某一格：這一列的第一欄寫 row，在 field 那一欄。 */
 export interface Cell { cell: string; field: string; /** 沒說改成什麼，和原來不一樣就算改好。 */ change?: true; /** 好幾列都是 cell 時，還寫著這個的那一列。 */ has?: string }
 /** 自己打的字、選的項目，或拖曳。 */
@@ -29,6 +29,8 @@ export interface PracticeStep {
   way: Move[]
   /** 手機上的做法不一樣時。 */
   phone?: Move[]
+  /** 存好的畫面要剛好篩成這樣；少了哪一項就說出來。 */
+  keep?: Record<string, string>
   /** 做這一步要用的檔案。 */
   give?: true
   /** 這一步演誰；換人時才寫。 */
@@ -50,6 +52,12 @@ const ADD_FIELD = press('＋ 新增欄位', '[data-guide~=add-field]'), DRAW = p
 const layout = (name: string): Press => ({ ...press(name, '.layouts button'), has: name })
 /** 選欄位；until 出現就是選好了。 */
 const pick = (field: string, until?: string): Act => ({ ...act(field, '.field-choices button', field), ...(until && { until }) })
+/** 按「篩選」；都篩好了就不再圈，改圈後面的「存起來」。 */
+const filterBy = (keep: Record<string, string>): Press => ({ ...press('篩選'), at: '[data-guide~=filter]', until: `[data-guide~=filter]${Object.entries(keep).map(([f, v]) => `[data-chosen*="${f}：${v}"]`).join('')}` })
+/** 存成新的畫面；已經存過、只是少了一項的，更新它就好。 */
+const KEEP: Press = { press: '把這個畫面存起來', or: '更新「' }
+/** 表單上的一題。 */
+const ask = (name: string) => `.form-sheet [data-question="${name}"]`
 /** 篩選的第幾個條件。 */
 const nth = (n: number) => `:nth-child(${n} of .condition)`, when = (n: number, field: string, op: string): Move[] => [pick(field, nth(n)), { press: '條件', at: `${nth(n)} select[aria-label=條件]`, fill: true }, act(op)]
 
@@ -58,7 +66,11 @@ const renamed = (from: string, to: string): Move[] => [{ press: from, at: `dialo
 /** 甘特圖上的那一條。 */
 const bar = (name: string) => `.time-bar:has(button[aria-label^="${name}"])`
 /** 寬表的一格：第幾列、第幾格。 */
-const wide = (name: string, at: string, value: string): Move[] => [{ press: name, at: `.wide-page [data-cell="${at}"]`, fill: true }, act(value)]
+const wide = (name: string, at: string, value: string): Move[] => [{ press: name, at: `.wide-page [data-cell="${at}"]`, fill: true, first: true }, act(value)]
+
+/** 退回練習的那一件；同一頁也有別張表等同意的，不能圈到那裡去。 */
+const MINE_ONLY = '.todo-card[data-practice="對外說法"]'
+const REFUSE: Move[] = [{ press: '退回', at: `${MINE_ONLY} .ask-actions button:last-child`, until: `${MINE_ONLY} .report-form` }, { press: '為什麼退回', at: `${MINE_ONLY} .report-form label`, fill: true }, act('最差只有 91.8'), press('退回給', `${MINE_ONLY} .report-form .primary`)]
 
 export const STAGES = [{ name: '入門：把一張表顧好', from: 1 }, { name: '進階：連起來，換個樣子看', from: 4 }, { name: '高手：自動把關，交給大家', from: 7 }, { name: '綜合挑戰：自己想怎麼做', from: 9 }] as const
 /** 從這一關開始要自己想，問了才指。 */
@@ -76,11 +88,11 @@ export const LEVELS: PracticeLevel[] = [
     { id: 'choice', at: '測試紀錄', goal: '「結果」改成用選的', way: [head('結果'), press('改名稱、類型或選項'), ...fill('類型', '單選')] },
     { id: 'merge', at: '測試紀錄', after: 'choice', goal: '七種寫法，只留「達標」和「未達標」', way: [head('結果'), press('改名稱、類型或選項'), ...['OK', '過了', 'pass'].flatMap((o) => renamed(o, '達標')), ...['NG', '沒過'].flatMap((o) => renamed(o, '未達標'))] },
     { id: 'form', at: '測試紀錄', after: 'merge', goal: '做表單，未達標一定要寫原因', way: [DRAW, layout('表單'), { press: '依答案決定', at: '[aria-label="「原因」依答案決定"]', until: '.form-rule' }, ...fill('一定要填嗎', '看「結果」的答案'), press('未達標', '.form-rule .ideas button', '未達標')] },
-    { id: 'fill', at: '測試紀錄', after: 'form', goal: '填一筆未達標，故意不寫原因', way: [{ press: '表單', tab: true, until: '.form-sheet' }, press('送出'), act('被提醒'), act('補上再送')] },
+    { id: 'fill', at: '測試紀錄', after: 'form', goal: '填一筆未達標，故意不寫原因', way: [{ press: '表單', tab: true, until: '.form-sheet' }, { press: '測試', at: `${ask('測試')} > label`, fill: true }, act('SP-041 第 4 次'), { press: '結果', at: `${ask('結果')} > label`, until: '.form-sheet .choices' }, act('未達標', '.form-sheet .choices li', '未達標'), { ...press('送出', '.form-actions .primary'), until: `${ask('原因')}[data-wrong=true]` }, { press: '原因', at: `${ask('原因')} > label`, fill: true }, act('背景整理太久'), press('送出', '.form-actions .primary')] },
   ] },
   { no: 3, name: '找資料', story: '主管問：哪些還沒達標，卡在誰？', steps: [
-    { id: 'filter', at: '規格', goal: '只看未達標的，存成「開會用」', way: [press('篩選', '[data-guide~=filter]'), ...when(1, '結果', '是'), act('未達標', '.choices li', '未達標'), press('把這個畫面存起來'), ...fill('名稱', '開會用')] },
-    { id: 'group', at: '規格', after: 'filter', goal: '「開會用」照負責人分開', way: [{ press: '開會用', first: true, tab: true }, press('分組', '[data-guide~=group]'), pick('負責人'), press('更新「開會用」')] },
+    { id: 'filter', at: '規格', goal: '只看未達標的，存成「開會用」', keep: { 結果: '未達標' }, way: [filterBy({ 結果: '未達標' }), ...when(1, '結果', '是'), act('未達標', '.choices li', '未達標'), KEEP, ...fill('名稱', '開會用')] },
+    { id: 'group', at: '規格', after: 'filter', goal: '「開會用」照負責人分開', way: [{ press: '開會用', first: true, tab: true }, { ...press('分組', '[data-guide~=group]'), until: '[data-guide~=group][data-chosen="負責人"]' }, pick('負責人'), press('更新「開會用」')] },
     { id: 'who', at: '規格', goal: '吳思齊卡最多，他的兩條都勾「優先」', way: ['SP-032', 'SP-041'].map((s) => cell(s, '優先')) },
   ] },
   { no: 4, name: '兩張表相連', story: '客戶這條需求，現在做到哪裡？', steps: [
@@ -109,13 +121,13 @@ export const LEVELS: PracticeLevel[] = [
   { no: 8, name: '和同事一起用', story: '哪個數字可以給業務看？', steps: [
     { id: 'spare', as: 'PM', at: '對外說法', goal: '最差 91.8，留 0.8 的餘裕', way: [cell('過熱不降速', '餘裕'), act('0.8')] },
     { id: 'say', as: 'PM', at: '對外說法', after: 'spare', goal: '寫下業務能說的話，改成「可以對外」', way: [cell('過熱不降速', '對外說法'), act('45°C 維持 91% 以上'), cell('過熱不降速', '狀態'), act('可以對外')] },
-    { id: 'reply', as: '業務', at: '對外說法', after: 'say', goal: '找出海豚雲端今天能回的，存起來', way: [press('篩選', '[data-guide~=filter]'), ...when(1, '客戶', '是'), act('海豚雲端', '.choices li', '海豚雲端'), { press: '＋ 再加一個條件', first: true, until: `.field-choices, ${nth(2)}` }, ...when(2, '狀態', '是'), act('可以對外', '.choices li', '可以對外'), press('把這個畫面存起來'), ...fill('名稱', '可以回客戶的')] },
-    { id: 'refuse', as: 'PM', owner: true, after: 'say', goal: '有人想寫成 93%，退回去', way: [press('要處理的', '[data-guide~=todo]'), { press: '退回', until: '.report-form' }, ...fill('為什麼退回', '最差只有 91.8'), press('退回給')], phone: [press('所有表格', '.bottombar button:last-child'), press('要處理的', '[data-guide~=todo]'), { press: '退回', until: '.report-form' }, ...fill('為什麼退回', '最差只有 91.8'), press('退回給')] },
+    { id: 'reply', as: '業務', at: '對外說法', after: 'say', goal: '找出海豚雲端今天能回的，存起來', keep: { 客戶: '海豚雲端', 狀態: '可以對外' }, way: [filterBy({ 客戶: '海豚雲端', 狀態: '可以對外' }), ...when(1, '客戶', '是'), act('海豚雲端', '.choices li', '海豚雲端'), { press: '＋ 再加一個條件', first: true, until: `.field-choices, ${nth(2)}, [data-guide~=filter][data-chosen*="狀態："]` }, ...when(2, '狀態', '是'), act('可以對外', '.choices li', '可以對外'), KEEP, ...fill('名稱', '可以回客戶的')] },
+    { id: 'refuse', as: 'PM', owner: true, after: 'say', goal: '有人想寫成 93%，退回去', way: [press('要處理的', '[data-guide~=todo]'), ...REFUSE], phone: [press('所有表格', '.bottombar button:last-child'), press('要處理的', '[data-guide~=todo]'), ...REFUSE] },
   ] },
   { no: 9, name: '客戶改口了', story: '客戶改口：45°C 改成 50°C。怎麼回？', steps: [
     { id: 'ask', as: '業務', at: '客戶改需求', goal: '登記：過熱不降速，改成 50°C', way: [ADD, act('過熱不降速'), act('Enter'), cell('過熱不降速', '改成什麼'), act('50°C')], phone: [ADD, ...fill('改了什麼', '過熱不降速'), ...fill('改成什麼', '50°C')] },
-    { id: 'mark', as: 'PM', at: '規格', goal: '這條需求的四條規格，都要重新確認', way: ['SP-031', 'SP-032', 'SP-033', 'SP-034'].map((s) => cell(s, '要重新確認')) },
-    { id: 'plan', as: 'PM', at: '工作單', goal: '韌體延後一週，測試排在它後面', way: [{ ...cell('過熱降速', '預計完成日'), change: true }, act('往後一週'), { ...cell('連續寫入測試', '開始日'), change: true }, act('過熱降速完成之後'), { ...cell('連續寫入測試', '預計完成日'), change: true }, act('也往後一週')] },
+    { id: 'mark', as: 'PM', at: '規格', goal: 'CR-012 的四條規格，都勾「要重新確認」', way: ['SP-031', 'SP-032', 'SP-033', 'SP-034'].map((s) => cell(s, '要重新確認')) },
+    { id: 'plan', as: 'PM', at: '工作單', goal: '「過熱降速」延後一週，「連續寫入測試」排在它後面', way: [{ ...cell('過熱降速', '預計完成日'), change: true }, act('往後一週'), { ...cell('連續寫入測試', '開始日'), change: true }, act('過熱降速完成之後'), { ...cell('連續寫入測試', '預計完成日'), change: true }, act('也往後一週')] },
     { id: 'answer', as: 'PM', at: '對外說法', goal: '更新說法：45°C 照舊，50°C 還在驗證', way: [cell('過熱不降速', '對外說法'), act('45°C 維持 91% 以上，50°C 還在驗證')] },
   ] },
   { no: 10, name: '把舊資料搬進來', story: '以前記在四份 Excel 裡，怎麼搬才不會漏？', steps: [

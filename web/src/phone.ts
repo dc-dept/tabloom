@@ -13,6 +13,9 @@ const subscribe = (listener: () => void) => {
 /** 是不是手機大小的畫面，和 style.css 的寬度一致。 */
 export const usePhone = () => useSyncExternalStore(subscribe, () => narrow.matches)
 
+/** 浮在畫面上的小卡片最低能放到哪裡；手機上動手練習在最下面，不能蓋住。 */
+export const floorOf = () => (narrow.matches && document.querySelector('.practice')?.getBoundingClientRect().top) || innerHeight
+
 /** 提醒、表格清單在哪裡：手機上平常收著，沒有「左邊」。 */
 export const useSide = () => (usePhone() ? '「所有表格」裡' : '左邊')
 

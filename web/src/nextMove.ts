@@ -37,8 +37,9 @@ function find(move: Move, root: ParentNode): HTMLElement | undefined {
   // 已經在看了，或只有這一個畫面，就不用再換。
   if (move.tab && root === document && tab) return plain(tab.querySelector('.name')?.textContent).includes(want) ? undefined : tab
   if (move.tab) return all(root, '.views > button, .more-tabs .popover button, .popover button').find((e) => plain(e.textContent).includes(want))
-  const within = all(root, 'button, label, summary, a').filter((e) => e !== tab)
-  return within.find((e) => plain(e.textContent) === want) ?? within.find((e) => plain(e.textContent).startsWith(want))
+  // 左邊的表格清單裡可能剛好有同名的表，要按那裡的都寫了位置。
+  const within = all(root, 'button, label, summary, a').filter((e) => e !== tab && !(root === document && e.closest('.sidebar, .bottombar')))
+  return within.find((e) => plain(e.textContent) === want) ?? within.find((e) => plain(e.textContent).startsWith(want)) ?? (move.or ? within.find((e) => plain(e.textContent).startsWith(plain(move.or))) : undefined)
 }
 
 /** 名稱旁邊真正要填的那一格。 */
@@ -49,6 +50,9 @@ const before = new WeakMap<HTMLElement, string>()
 /** 表格的格子會重畫，用第幾列、哪一欄記。 */
 const cells = new Map<string, string>()
 let doing = ''
+/** 上一次按的是不是圈起來的；每個視窗打開時記一次。 */
+let followed = false
+const opened = new WeakMap<Element, boolean>()
 
 /** 這一樣已經選好、填好或打勾了，就換下一樣。next 是接著要打的字。 */
 function settled(e: HTMLElement, move: Move, next: Move | undefined) {
@@ -75,7 +79,7 @@ function settled(e: HTMLElement, move: Move, next: Move | undefined) {
 
 /** 現在該按畫面上的哪裡，和它是第幾樣：先看打開的選單，再看視窗、旁邊的內容，最後才是整個畫面。 */
 export interface Next { e: HTMLElement; i?: number }
-export function nextMove(way: Move[], /** 填好的格子；捲到旁邊、看不到時才記得。 */ filled = new Set<number>(), still = false): Next | undefined {
+export function nextMove(way: Move[], /** 填好的格子；捲到旁邊、看不到時才記得。 */ filled = new Set<number>(), still = false, /** 視窗是照著圈的打開的。 */ led = true): Next | undefined {
   const open = (root: ParentNode) => way.flatMap((move, i) => { const e = find(move, root); if (e && 'cell' in move && settled(e, move, way[i + 1])) filled.add(i); return e && !settled(e, move, way[i + 1]) ? [{ first: i > 0 || ('press' in move && !!move.first), e, i }] : [] })
   const save = (root: ParentNode) => { const e = all(root, '.primary:not(:disabled)')[0]; return e && { e } }
   const dialog = [...document.querySelectorAll<HTMLElement>('dialog[open]')].at(-1)
@@ -92,7 +96,8 @@ export function nextMove(way: Move[], /** 填好的格子；捲到旁邊、看�
     const back = layer.matches('.more-tabs *') && all(layer, 'button:not([aria-current])').find((e) => plain(e.textContent) === plain(on))
     if (back) return { e: back }
   }
-  if (dialog) return open(dialog)[0] ?? save(dialog)
+  // 和這一步無關、自己打開的視窗，不替他按裡面的按鈕。
+  if (dialog) return open(dialog)[0] ?? (led || way.some((m) => find(m, dialog)) ? save(dialog) : undefined)
   for (const panel of all(document, '.panel, .bar-card')) {
     const [first] = open(panel)
     if (first) return first
@@ -126,6 +131,8 @@ export function useNextMove(way: Move[] | null) {
   const key = JSON.stringify(way)
   useEffect(() => {
     let marked: HTMLElement | undefined, touched = 0
+    const click = (e: Event) => { followed = !!marked?.contains(e.target as Node) }
+    const isLed = () => { const d = [...document.querySelectorAll('dialog[open]')].at(-1); if (!d) return true; if (!opened.has(d)) opened.set(d, followed); return opened.get(d)! }
     // 檢查做對了沒時會先不圈，回來還是同一步。
     if (way && doing !== key) { doing = key; cells.clear() }
     const filled = new Set<number>()
@@ -180,7 +187,7 @@ export function useNextMove(way: Move[] | null) {
     const look = () => {
       // 正在格子裡打字，打完再看。
       if (marked?.matches('.grid td') && marked.contains(document.activeElement)) return
-      const found = document.hidden || !way ? undefined : nextMove(way, filled, Date.now() - touched < 4000)
+      const found = document.hidden || !way ? undefined : nextMove(way, filled, Date.now() - touched < 4000, isLed())
       // 可以複選的清單勾好了還開著，會蓋住下一樣；先按「選好了」。
       const finish = found && !found.e.closest('.choices') && all(document, '.choices.multi .finish .primary')[0]
       const next: Next | undefined = finish ? { e: finish } : found, e = next?.e
@@ -195,8 +202,8 @@ export function useNextMove(way: Move[] | null) {
     const moved = () => { touched = Date.now() }
     look()
     const timer = setInterval(look, 300)
-    addEventListener('wheel', moved, { passive: true }); addEventListener('touchmove', moved, { passive: true })
-    return () => { clearInterval(timer); mark(undefined); cue.remove(); removeEventListener('wheel', moved); removeEventListener('touchmove', moved) }
+    addEventListener('click', click, true); addEventListener('wheel', moved, { passive: true }); addEventListener('touchmove', moved, { passive: true })
+    return () => { clearInterval(timer); mark(undefined); cue.remove(); removeEventListener('click', click, true); removeEventListener('wheel', moved); removeEventListener('touchmove', moved) }
   // way 每次都是新的陣列，內容一樣就不重來。
   }, [key])
   return on
