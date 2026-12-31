@@ -1375,6 +1375,8 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
   const beside = phone && cards && !layout && !!status && !table.limit && !checked.size && !picking && (!narrowed || byPill)
   /** 手機上正在勾選：告示、範例和建議先收起來，畫面留給清單。不選了就回來。 */
   const choosing = phone && cards && !layout && !isForm && (picking || checked.size > 0)
+  /** 手機上名稱短的表，負責人放在名稱旁邊；名稱長的留給名稱，負責人往下放一排。 */
+  const brief = table.name.length <= 6
   /** 換頁。手機放在最後一張卡片後面，看完才會用到；放在上面會把「新增一筆」擠出畫面。 */
   const turn = (to: number) => { setOffset(to); document.querySelectorAll('.content, .cards').forEach((e) => { e.scrollTop = 0 }) }
   const pager = items > PAGE && (
@@ -1403,7 +1405,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
         <div className="title">
           <TableName key={table.name} table={table} onEdit={table.can.alter ? () => setModal({ type: 'notes' }) : null} />
           <StateTag table={table} crowded={tabs.length > 1} onOpen={() => { setMenu(false); setModal({ type: 'stage' }) }} />
-          {phone && careLine}
+          {phone && brief && careLine}
           <div className="anchor">
             {(editable || own || table.primaryKey) && <button className="icon" aria-label="表格選項" aria-expanded={menu} onClick={() => setMenu(!menu)}>更多 ⋯</button>}
             {!phone && !(editable || own) && table.primaryKey && <WatchTable table={table.name} onOpen={() => setModal({ type: 'watch' })} />}
@@ -1455,7 +1457,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
           {!phone && careLine}
           <Peers />
         </div>
-        {phone && (pickable && cards && !layout ? <div className="care-line"><button className="link" onClick={() => setPicking(!picking)}>{picking ? '不選了' : '選取'}</button></div> : null)}
+        {phone && !choosing && (pickable || !brief) && <div className="pick-line">{!brief && careLine}{pickable && <button className="link" onClick={() => setPicking(true)}>選取</button>}</div>}
         {!isForm && !layout?.page && !(phone && (editable || own)) && <LinkedRow db={db} table={table} tables={tables} onMap={onMap} />}
         {switcher}
         {isForm ? own && (
@@ -1739,7 +1741,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
         {news && !panel && !modal && !adding && <button className="link news" onClick={() => { setNews(false); void reload(); refresh() }}>有新的內容，按這裡更新</button>}
         {/* 手機上勾了以後，下面留給那幾筆的動作。 */}
         {!beside && !(phone && checked.size > 0) && add(false)}
-        {pickable && !(phone && cards && !layout) && <button className="link" onClick={() => setPicking(!picking)}>{picking ? '不選了' : '選取'}</button>}
+        {pickable && (!phone || choosing) && <button className="link" onClick={() => setPicking(!picking)}>{picking ? '不選了' : '選取'}</button>}
         {!layout && phone && !cards && <button className="link" onClick={() => showCards(true)}>改看卡片</button>}
         {!(phone && cards) && pager}
       </footer>}

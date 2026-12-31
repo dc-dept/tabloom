@@ -100,8 +100,8 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async '一次搬好幾份 Excel'(p) {
     await p.click('＋ 新增表格'); await p.click('匯入 Excel 或 CSV')
     await p.uploadAll(TASKS.find((t) => t.id === '一次搬好幾份 Excel')!.files!)
-    await p.page.getByLabel('採購明細到料號彙總：加總').waitFor()
     await p.click('用「廠商通訊錄」')
+    await p.page.getByLabel('採購明細到料號彙總：加總').waitFor()
     if (process.env.UX_SHOT) await p.page.screenshot({ path: process.env.UX_SHOT })
     await p.click('搬 3 張表、2 個畫面')
     await p.click('打開「採購明細」')
