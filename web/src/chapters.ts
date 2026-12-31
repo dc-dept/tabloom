@@ -42,7 +42,7 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
         ? { open: ROW, at: ['.panel .record-field', '.panel'], title: '改一格', text: table.gate?.holds ? '改好按「儲存」，負責人同意後才會生效。' : '打開以後直接改，再按「儲存」。' }
         : { at: ['.grid tbody td:not(.rownum):not(:has(input[type=checkbox]))'], title: '改一格', text: table.gate?.holds ? '點格子直接打字，負責人同意後才會生效。' : '點格子直接打字，按 Enter 就存好。' }),
       (table.can.update || table.can.insert) && { at: ['[data-guide=undo]'], title: '改錯了，按「復原」', text: '一步一步退回去，不用怕改壞。' },
-      { at: ['.help-button'], title: '忘了就按「怎麼用」', text: '想學什麼再挑那一章，每章幾步就看完。' },
+      { at: ['.help-button'], title: '忘了就按「怎麼用」', text: '隨時可以停，下次從停的地方接著看。' },
     ]
   },
 

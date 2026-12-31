@@ -1,4 +1,4 @@
-import type { Chapter } from '../../shared/tour.ts'
+import { PRACTISED, type Chapter, type TourProgress } from '../../shared/tour.ts'
 import { Brief, Hint, isComposing } from './ui.tsx'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { enter } from './focus.ts'
@@ -215,9 +215,9 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
 }
 
 /** 放在畫面旁邊，才能一邊看說明一邊做。 */
-export function Help({ small, chapters, toured, onTour, practice, onExpand, onPoint, onOpen, onFeedback, onClose, ...who }: Omit<Parameters<typeof guides>[0], 'cards' | 'phone'> & {
+export function Help({ small, chapters, toured, tour, practised, onPractice, onTour, practice, onExpand, onPoint, onOpen, onFeedback, onClose, ...who }: Omit<Parameters<typeof guides>[0], 'cards' | 'phone'> & {
   /** 手機上縮在畫面下面，只留正在看的步驟。 */
-  small: boolean; /** 導讀的章節；還沒有表格時沒有。 */ chapters: { id: Chapter; name: string; steps: unknown[] }[]; /** 走完的。 */ toured: Chapter[]; onTour: (chapter: Chapter) => void; /** 動手練習的入口。 */ practice?: ReactNode; onExpand: () => void
+  small: boolean; /** 導讀的章節；還沒有表格時沒有。 */ chapters: { id: Chapter; name: string; steps: unknown[] }[]; /** 走完的。 */ toured: Chapter[]; /** 每章看過幾次、上次停在哪裡。 */ tour: TourProgress; /** 動手練習過了哪幾關；不能練習的人沒有。 */ practised?: number[]; onPractice: () => void; onTour: (chapter: Chapter, n?: number) => void; /** 動手練習的入口。 */ practice?: ReactNode; onExpand: () => void
   onPoint: (selectors: string[]) => void; onOpen: (action: HelpAction) => void; onFeedback: () => void; onClose: () => void
 }) {
   const cards = useCards(), phone = usePhone(), box = useRef<HTMLElement>(null)
@@ -226,17 +226,30 @@ export function Help({ small, chapters, toured, onTour, practice, onExpand, onPo
   const words = wanted.toLowerCase().split(/\s+/).filter(Boolean)
   const has = (g: Guide) => { const text = [g.title, g.also ?? '', ...g.steps.filter((s) => typeof s === 'string')].join(' ').toLowerCase(); return words.every((w) => text.includes(w)) }
   const done = chapters.filter((c) => toured.includes(c.id)).length, upcoming = chapters.find((c) => !toured.includes(c.id)) ?? chapters[0]
+  const stopped = tour.at && chapters.find((c) => c.id === tour.at!.chapter), from = stopped ? Math.min(tour.at!.n, stopped.steps.length - 1) : 0
+  /** 看過不等於會做：對應的練習都過了才算會做。 */
+  const levels = (c: Chapter) => (practised ? PRACTISED[c] : undefined), able = (c: Chapter) => !!levels(c)?.every((no) => practised!.includes(no))
   const groups = guides({ ...who, cards, phone }).map((g) => ({ ...g, list: g.list.filter(has) })).filter((g) => g.list.length)
   // 找的字就在標題上時，先打開那一則。
   const best = words.length ? groups.flatMap((g) => g.list).find((g) => words.every((w) => `${g.title} ${g.also ?? ''}`.toLowerCase().includes(w)))?.title : undefined
   return (
     <aside className="help" ref={box} data-small={small} aria-label="怎麼用" onKeyDown={(e) => { if (e.key === 'Escape' && !isComposing(e)) onClose() }}>
       <header><h2>想做什麼？</h2><button className="link help-more" onClick={onExpand}>看其他說明</button><button className="icon" aria-label="關閉說明" onClick={onClose}>✕</button></header>
-      {!!upcoming && <button className="help-tour" data-use="tour" onClick={() => onTour(upcoming.id)}>{!done ? '帶我認識畫面' : done < chapters.length ? `接著看：${upcoming.name}` : '再帶我認識一次畫面'}<small>一步一步圈給你看，不會改到資料</small></button>}
+      {stopped ? <button className="help-tour" data-use="tour" onClick={() => onTour(stopped.id, from)}>接著看：{stopped.name}<small>從第 {from + 1} 步開始，不會改到資料</small></button>
+        : !!upcoming && <button className="help-tour" data-use="tour" onClick={() => onTour(upcoming.id)}>{!done ? '帶我認識畫面' : done < chapters.length ? `接著看：${upcoming.name}` : '從頭再帶我走一遍'}<small>一步一步圈給你看，不會改到資料</small></button>}
       {chapters.length > 1 && (
         <details className="help-chapters">
           <summary>分章節看每個功能（看完 {done} / {chapters.length}）</summary>
-          <ol>{chapters.map((c, i) => <li key={c.id}><button data-use="tour" onClick={() => onTour(c.id)}><span>{i + 1}. {c.name}</span><small className="hint">{toured.includes(c.id) ? '✓ 看完了' : `${c.steps.length} 步`}</small></button></li>)}</ol>
+          <ol>{chapters.map((c, i) => {
+            const times = tour.times[c.id] ?? (toured.includes(c.id) ? 1 : 0)
+            return (
+              <li key={c.id}>
+                <button data-use="tour" onClick={() => onTour(c.id)}><span>{i + 1}. {c.name}</span><small className="hint">{times ? `看過 ${times} 次` : `${c.steps.length} 步`}</small></button>
+                {able(c.id) ? <small className="able" title="對應的練習都過了">✓ 會做了</small> : !!times && !!levels(c.id) && <button className="link" onClick={onPractice}>練習看看</button>}
+              </li>
+            )
+          })}</ol>
+          <Hint>次數只有你自己看得到。</Hint>
         </details>
       )}
       <button className="link help-say" onClick={onFeedback}>哪裡不好用？給意見</button>

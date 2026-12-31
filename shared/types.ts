@@ -1,4 +1,4 @@
-import type { Chapter } from './tour.ts'
+import type { Chapter, TourProgress } from './tour.ts'
 // 前後端共用的型別與欄位規則。
 import type { DbState } from './registry.ts'
 
@@ -655,8 +655,8 @@ export interface SavedQuestion { table: string; text: string }
 
 export type SslMode = 'verify' | 'require' | 'disable'
 
-export interface Me { id: string; email: string; admin: boolean; display: Display; /** 走完的導讀章節；沒有的話就是還沒看過也沒跳過。 */ toured?: Chapter[]; /** 這個應用程式在平台上的負責人。 */ owner?: true }
-export interface User extends Omit<Me, 'owner' | 'display' | 'toured'> { active: boolean }
+export interface Me { id: string; email: string; admin: boolean; display: Display; /** 走完的導讀章節；沒有的話就是還沒看過也沒跳過。 */ toured?: Chapter[]; /** 導讀每章看過幾次、停在哪裡。 */ tour?: TourProgress; /** 這個應用程式在平台上的負責人。 */ owner?: true }
+export interface User extends Omit<Me, 'owner' | 'display' | 'toured' | 'tour'> { active: boolean }
 
 export interface Database {
   id: string

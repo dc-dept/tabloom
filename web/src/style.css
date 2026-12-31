@@ -1104,6 +1104,8 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 .help ol ul { display: grid; gap: 4px; margin-top: 4px; padding-left: 16px; list-style: disc; }
 .help details button { margin-top: 10px; border-color: var(--accent); color: var(--accent); }
 .help .help-chapters { border: 0; } .help .help-chapters[open] { justify-items: stretch; } .help .help-chapters ol { gap: 0; padding: 0; list-style: none; }
+.help .help-chapters li { display: grid; grid-template-columns: 1fr 60px; align-items: center; } .help .help-chapters li > :last-child:not([data-use]) { padding: 0; font-size: 13px; text-align: right; } .help .help-chapters li > [data-use] { padding-left: 0; } .help .help-chapters li > .link { justify-content: flex-end; color: var(--accent); }
+.help .help-chapters .able { color: var(--accent); }
 .help .help-chapters button { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; margin: 0; border-color: transparent; background: none; color: inherit; text-align: left; } .help .help-chapters button:hover { background: var(--line); }
 .help-button { margin-left: auto; font-size: 14px; font-weight: 400; letter-spacing: 0; }
 [data-pointed] { outline: 3px solid var(--weft) !important; outline-offset: 2px; animation: pointed .5s ease-in-out 4 alternate; }
@@ -2397,8 +2399,10 @@ input[type=search]:placeholder-shown::-webkit-search-cancel-button { display: no
 body:has(.tour) .dialog { margin: 24px auto auto 24px; max-width: calc(100vw - 404px); max-height: calc(100dvh - 48px); animation: none; } body:has(.tour) .dialog::backdrop { background: none; }
 @media (max-width: 860px) { body:has(.tour) .dialog { inset: 0 0 auto; margin: 8px auto; max-width: calc(100vw - 16px); max-height: calc(100dvh - 250px); } }
 @media (prefers-reduced-motion: no-preference) { .tour-ring, .tour-card { transition: left .18s, top .18s, right .18s, bottom .18s, width .18s, height .18s; } }
-.tour-more { justify-self: end; }
-.tour-keys { justify-self: end; } @media (hover: none), (max-width: 860px) { .tour-keys { display: none; } }
+.tour-stop { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 24px; }
+/* 每章一段，看得出走到哪裡、還有多少。 */
+.tour-bar { display: flex; gap: 4px; margin-bottom: 12px; } .tour-bar i { flex: 1; height: 3px; background: linear-gradient(var(--muted), var(--muted)) no-repeat 0 / calc(var(--part) * 100%) 100% var(--line); }
+.tour-keys { margin-left: auto; } @media (hover: none), (max-width: 860px) { .tour-keys { display: none; } }
 .nudge { position: fixed; z-index: 26; display: flex; align-items: center; gap: 4px; max-width: 260px; padding: 6px 4px 6px 14px; border: 2px solid var(--weft); border-radius: 10px; background: var(--bg); box-shadow: var(--shadow); font-size: 14px; } .nudge .link { text-align: left; }
 @media print { .tour, .nudge { display: none; } }
 

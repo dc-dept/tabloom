@@ -1,4 +1,4 @@
-import type { Chapter } from '../../shared/tour.ts'
+import type { Chapter, TourAt } from '../../shared/tour.ts'
 import type { Verdict, Inbox, MyFeedback } from '../../shared/feedback.ts'
 import type { Sprout, Worn } from '../../shared/sprout.ts'
 import type { MadeAnswers, MadeField, MadeMarks, MadeReady } from '../../shared/project.ts'
@@ -121,7 +121,7 @@ export const account = {
   me: () => request<{ me: Me | null; companySignIn: boolean; /** 資料庫要申請，不能自己加入。 */ ordering: boolean; brand: Brand }>('GET', '/me'),
   saveDisplay: (display: Display) => request('PUT', '/me/display', display),
   /** 看完或跳過新手導覽，以後不再自動出現。 */
-  toured: (chapter: Chapter | null) => request('PUT', '/me/toured', { chapter }),
+  toured: (chapter: Chapter | null, at: TourAt | null) => request('PUT', '/me/toured', { chapter, at }),
   saveBrand: (brand: Brand) => request('PUT', '/brand', brand),
   login: (email: string, password: string) => request<{ me: Me | null }>('POST', '/login', { email, password }).then((r) => r.me),
   /** 測試區重建示範資料之前，會清掉什麼。 */

@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { Chapter } from '../../shared/tour.ts'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import type { Chapter, TourAt } from '../../shared/tour.ts'
 import { chaptersFor, type Place, type Step, type Who } from './chapters.ts'
 import { touring } from './touring.ts'
 
@@ -101,10 +101,13 @@ async function arrive(step: Step, onVisit: (to: Place | undefined) => void, left
 }
 
 /** 一步一步圈出畫面上的東西。開著時底下按不到，才不會走到一半換了畫面。 */
-export function Tour({ start, onVisit, onDone, onEnd, ...who }: Who & { start: Chapter; onVisit: (to: Place | undefined) => void; /** 走完一章。 */ onDone: (chapter: Chapter) => void; onEnd: () => void }) {
+export function Tour({ start, from, onVisit, onAt, onDone, onEnd, ...who }: Who & {
+  start: Chapter; /** 從第幾步開始，上次停在中間時用。 */ from: number; onVisit: (to: Place | undefined) => void
+  /** 走到哪裡，停下來時記住。 */ onAt: (at: TourAt) => void; /** 走完一章，以及接下來從哪裡看；沒有下一章時是 null。 */ onDone: (chapter: Chapter, next: TourAt | null) => void; onEnd: () => void
+}) {
   // 走到一半有新的內容讀進來，步驟也不能換。
   const [chapters, setChapters] = useState(() => chaptersFor(who))
-  const [at, setAt] = useState({ chapter: Math.max(0, chapters.findIndex((c) => c.id === start)), n: 0, back: false })
+  const [at, setAt] = useState({ chapter: Math.max(0, chapters.findIndex((c) => c.id === start)), n: from, back: false })
   /** 已經準備好、正在說的那一步。 */
   const [shown, setShown] = useState<{ step: Step; chapter: number; n: number } | null>(null)
   const visit = useRef(onVisit)
@@ -123,7 +126,11 @@ export function Tour({ start, onVisit, onDone, onEnd, ...who }: Who & { start: C
       const there = opened.current === key && !!find(step) || await arrive(step, (to) => visit.current(to), () => gone)
       if (gone) return
       opened.current = there ? key : 'none'
-      if (there) return setShown({ step, chapter: at.chapter, n: Math.min(at.n, chapter.steps.length - 1) })
+      if (there) {
+        const n = Math.min(at.n, chapter.steps.length - 1)
+        onAt({ chapter: chapter.id, n })
+        return setShown({ step, chapter: at.chapter, n })
+      }
       // 這張表沒有的就不說，接著看下一步。測試會看有沒有跳過不該跳過的。
       console.debug(`TOUR SKIP ${step.title}`)
       setChapters((all) => all.map((c) => (c === chapter ? { ...c, steps: c.steps.filter((s) => s !== step) } : c)))
@@ -137,15 +144,27 @@ export function Tour({ start, onVisit, onDone, onEnd, ...who }: Who & { start: C
   }, [])
   const go = (chapter: number, n: number) => setAt({ chapter, n, back: chapter === at.chapter && n < at.n })
   const now = shown && chapters[shown.chapter]!
+  /** 往回看再走一次，同一章只算一次。 */
+  const counted = useRef(new Set<Chapter>())
+  const finish = () => {
+    const next = chapters[shown!.chapter + 1]
+    if (!counted.current.has(now!.id)) onDone(now!.id, next ? { chapter: next.id, n: 0 } : null)
+    counted.current.add(now!.id)
+    return next
+  }
+  // 一章接一章走到底；要停的人按「今天先練到這裡」。
+  const forward = () => { if (shown!.n < now!.steps.length - 1) go(shown!.chapter, shown!.n + 1); else if (finish()) go(shown!.chapter + 1, 0); else onEnd() }
+  const back = () => { if (shown!.n > 0) go(shown!.chapter, shown!.n - 1); else setAt({ chapter: shown!.chapter - 1, n: chapters[shown!.chapter - 1]!.steps.length - 1, back: true }) }
   return shown && now && (
-    <TourCard step={shown.step} busy={shown.step !== step} n={shown.n} of={now.steps.length} name={now.name} no={shown.chapter + 1} next={chapters[shown.chapter + 1]?.name}
-      onGo={(n) => go(shown.chapter, n)} onNext={() => { onDone(now.id); go(shown.chapter + 1, 0) }} onDone={() => { onDone(now.id); onEnd() }} onEnd={onEnd} />
+    <TourCard step={shown.step} busy={shown.step !== step} n={shown.n} of={now.steps.length} name={now.name} no={shown.chapter + 1} all={chapters.length} next={chapters[shown.chapter + 1]?.name}
+      onForward={forward} onBack={shown.chapter + shown.n > 0 ? back : undefined}
+      onStop={() => { if (shown.n === now.steps.length - 1) finish(); onEnd() }} />
   )
 }
 
-function TourCard({ step, busy, n, of, name, no, next: following, onGo, onNext, onDone, onEnd }: {
-  step: Step; /** 正在打開下一步的畫面。 */ busy: boolean; n: number; of: number; name: string; no: number; /** 下一章的名稱。 */ next: string | undefined
-  onGo: (n: number) => void; onNext: () => void; onDone: () => void; onEnd: () => void
+function TourCard({ step, busy, n, of, name, no, all, next: following, onForward, onBack, onStop }: {
+  step: Step; /** 正在打開下一步的畫面。 */ busy: boolean; n: number; of: number; name: string; no: number; /** 總共幾章。 */ all: number; /** 下一章的名稱。 */ next: string | undefined
+  onForward: () => void; /** 第一步沒有上一步。 */ onBack: (() => void) | undefined; onStop: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null), card = useRef<HTMLDivElement>(null), ring = useRef<HTMLDivElement>(null), next = useRef<HTMLButtonElement>(null), corner = useRef('')
   const last = n === of - 1
@@ -197,7 +216,8 @@ function TourCard({ step, busy, n, of, name, no, next: following, onGo, onNext, 
     // 正在打字或在表格裡移動的，方向鍵是它們的。
     if ((e.target as Element).closest?.('input, textarea, select, [contenteditable=true], .grid')) return
     e.preventDefault(); e.stopPropagation()
-    if (!busy) if (e.key === 'ArrowRight') { if (!last) onGo(n + 1) } else if (n > 0) onGo(n - 1)
+    // 全部走完那一步要按「走完了」才關，連續按右鍵不會不小心關掉。
+    if (!busy) if (e.key === 'ArrowRight') { if (!last || following) onForward() } else onBack?.()
   }
   // 按到說明外面，焦點就不在這裡了，左右鍵還是要能用。
   useEffect(() => {
@@ -205,27 +225,29 @@ function TourCard({ step, busy, n, of, name, no, next: following, onGo, onNext, 
     addEventListener('keydown', hear, true)
     return () => removeEventListener('keydown', hear, true)
   }, [])
-  // 走完一章就停，要不要看下一章由人自己決定。
-  const forward = () => { if (!busy) (last ? onDone : () => onGo(n + 1))() }
+  const forward = () => { if (!busy) onForward() }
   return (
-    <dialog ref={dialog} className="tour" aria-label="系統導讀" aria-busy={busy} onCancel={(e) => { e.preventDefault(); onEnd() }}
+    <dialog ref={dialog} className="tour" aria-label="系統導讀" aria-busy={busy} onCancel={(e) => { e.preventDefault(); onStop() }}
       onKeyDown={(e) => e.nativeEvent.stopPropagation()}>
       {/* 看到圈起來的會想按，按了就往下一步。 */}
       <div ref={ring} className="tour-ring" onClick={forward} />
       <div ref={card} className="tour-card">
         <div aria-live="polite">
+          <div className="tour-bar" aria-hidden="true">{Array.from({ length: all }, (_, i) => <i key={i} style={{ '--part': i + 1 < no ? 1 : i + 1 === no ? (n + 1) / of : 0 } as CSSProperties} />)}</div>
           <p className="hint tour-chapter">第 {no} 章　{name}</p>
           <h2>{step.title}</h2>
           <p>{step.text}</p>
         </div>
-        {last && following ? <button className="link tour-more" disabled={busy} onClick={onNext}>接著看「{following}」</button> : n === 0 && no === 1 && <p className="hint">跳過也沒關係，按「怎麼用」就能再看。</p>}
+        {last && following && <p className="hint">接下來是「{following}」</p>}
         <div className="tour-foot">
           <span className="hint">{n + 1} / {of}</span>
-          {!last && <button className="link" onClick={onEnd}>跳過</button>}
-          {n > 0 && <button disabled={busy} onClick={() => onGo(n - 1)}>上一步</button>}
-          <button ref={next} className="primary" onClick={forward}>{last ? '走完了' : '下一步'}</button>
+          {onBack && <button disabled={busy} onClick={onBack}>上一步</button>}
+          <button ref={next} className="primary" onClick={forward}>{!last ? '下一步' : following ? '下一章' : '走完了'}</button>
         </div>
-        {of > 1 && <p className="hint tour-keys">也可以按鍵盤的 <kbd>←</kbd> <kbd>→</kbd></p>}
+        <div className="tour-stop">
+          {(!last || following) && <button className="link" title="下次從這裡接著看" onClick={onStop}>今天先練到這裡</button>}
+          <p className="hint tour-keys">也可以按鍵盤的 <kbd>←</kbd> <kbd>→</kbd></p>
+        </div>
       </div>
     </dialog>
   )

@@ -72,7 +72,7 @@ import { UsageDialog } from './UsageDialog.tsx'
 import { begin, finish, useUsage } from './usage.ts'
 import { Tour } from './Tour.tsx'
 import { chaptersFor, mostLinked, type Place, type Who } from './chapters.ts'
-import type { Chapter } from '../../shared/tour.ts'
+import type { Chapter, TourAt, TourProgress } from '../../shared/tour.ts'
 import { Nudge } from './Nudge.tsx'
 import { setWelcomed, Welcome, welcomed } from './Welcome.tsx'
 import { BarIcon, barIconOf, BrandMark, Dialog, MenuGroup, MenuItem, Popover, SideMenu } from './ui.tsx'
@@ -292,7 +292,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const view = table?.views.find((v) => v.id === place.view)
   const { practice, put: putPractice, open: practiceOpen, show: showPractice, checking } = usePractice(current?.canCreateTables ? api : null, reload)
   /** 正在走導讀：從哪一章開始、主要用哪張表，走完回到哪裡。 */
-  const [touring, setTouring] = useState<{ chapter: Chapter; table: string; back: string } | null>(null)
+  const [touring, setTouring] = useState<{ chapter: Chapter; n: number; table: string; back: string } | null>(null)
   const { lastView, rememberView, openedTables } = useLastViews(id, api, current?.last)
   // 網址裡有寫表格時才算是看過，剛登入停在第一張表不算。
   // 提醒從左上角打開；記住它的話，處理完再按表格名稱會看到一張空的表。
@@ -374,7 +374,9 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const practiceStarted = async (to: string | null, now: Practice) => { showPractice(true); await renewed(now); setSkipped(true); go(id, to ?? undefined) }
   const openPractice = () => { setListOpen(false); if (practice?.now && !practiceOpen) { setHelp(false); showPractice(true) } else setModal('practice') }
   /** 指給他看：先回到那張表的「全部資料」，按鈕才在。 */
-  const [toured, setToured] = useState(me.toured)
+  const [toured, setToured] = useState(me.toured), [tour, setTour] = useState<TourProgress>(me.tour ?? { times: {} })
+  /** 導讀走到哪裡；全部走完就沒有了。 */
+  const tourAt = useRef<TourAt | null>(null)
   // 從連結來看某一筆、某個畫面的人，先讓他把事情做完；之後回到首頁才帶。
   const [fetched] = useState(() => !!place.view || place.row !== undefined || place.answer !== undefined || away || !!place.ai)
   const seeing = !!table && !overall && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing
@@ -385,10 +387,11 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
     const tables = current.tables
     return { database, table: tables.find((t) => t.name === name) ?? mostLinked([...openedTables(tables), ...tables]), tables, canCreate: current.canCreateTables, admin: me.admin, owner: database.owner, phone, cards: showsCards }
   }
-  const startTour = (chapter: Chapter) => {
+  const startTour = (chapter: Chapter, n = 0) => {
     const to = guideOn(place.table || place.view ? table?.name : undefined)!.table
     setHelp(false)
-    setTouring({ chapter, table: to.name, back: location.hash })
+    tourAt.current = null
+    setTouring({ chapter, n, table: to.name, back: location.hash })
     history.pushState({ tour: true }, '', location.href)
   }
   const tourVisit = (to: Place | undefined) => {
@@ -399,9 +402,16 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
     if (to === 'ask' || to === 'relations' || to === 'list') setTimeout(() => (to === 'ask' ? startAsk() : to === 'list' ? setListOpen(phone) : setRelating(true)), 30)
   }
   // 沒記到只是下次再出現一次，不必打擾。
-  const keepTour = (chapter: Chapter | null) => { setToured((now) => [...new Set([...now ?? [], ...chapter ? [chapter] : []])]); account.toured(chapter).catch(() => {}) }
+  const keepTour = (chapter: Chapter | null, at: TourAt | null) => {
+    tourAt.current = at
+    setToured((now) => [...new Set([...now ?? [], ...chapter ? [chapter] : []])])
+    setTour(({ times }) => ({ at, times: chapter ? { ...times, [chapter]: (times[chapter] ?? (toured?.includes(chapter) ? 1 : 0)) + 1 } : times }))
+    account.toured(chapter, at).catch(() => {})
+  }
+  /** 停在這裡，下次接著看。 */
+  const stopTour = () => { if (!toured || tourAt.current) keepTour(null, tourAt.current) }
   const endTour = () => {
-    if (!toured) keepTour(null)
+    stopTour()
     setListOpen(false); setPasting(null); setAsking(false); setRelating(false)
     jump(touring!.back)
     setTouring(null)
@@ -409,10 +419,10 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   // 中途按了瀏覽器的「上一頁」，導讀就停在那裡，不把人拉回來。
   useEffect(() => {
     if (!touring) return
-    const back = () => { if (!history.state?.tour) { if (!toured) keepTour(null); setListOpen(false); setPasting(null); setAsking(false); setRelating(false); setTouring(null) } }
+    const back = () => { if (!history.state?.tour) { stopTour(); setListOpen(false); setPasting(null); setAsking(false); setRelating(false); setTouring(null) } }
     addEventListener('popstate', back)
     return () => removeEventListener('popstate', back)
-  }, [touring])
+  }, [touring, toured])
   const newcomer = !toured && !touring && !practice?.now && (practice || !current?.canCreateTables) && !modal && !reviewing && !help && !listOpen && !menu && !!current?.tables.length && (homing || seeing && !place.view && !fetched)
   useEffect(() => { if (newcomer) startTour('look') }, [newcomer])
   const guided = touring && guideOn(touring.table)
@@ -591,12 +601,12 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
           <button aria-current={listOpen ? 'page' : undefined} onClick={() => { setListOpen(!listOpen); /* 每次都從最上面開始，說明寫的位置才對得上。 */ requestAnimationFrame(() => document.querySelectorAll('.sidebar, .side-scroll').forEach((e) => e.scrollTo(0, 0))) }}><BarIcon kind="list" />所有表格</button>
         </nav>}
         <AutomatedNote key={`a${id}`} db={id ?? ''} />
-        {help && current && <Help database={database!} table={helped} view={table && !homing && !away ? view?.kind : undefined} canCreate={current.canCreateTables} admin={me.admin} small={small} chapters={current.tables.length ? chaptersFor(guideOn(place.table || place.view ? table?.name : undefined)!) : []} toured={toured ?? []} onTour={startTour} practice={practiceEntry} onExpand={() => setSmall(false)} onPoint={point} onOpen={openFromHelp} onFeedback={() => { setHelp(false); setModal('feedback') }} onClose={() => setHelp(false)} />}
+        {help && current && <Help database={database!} table={helped} view={table && !homing && !away ? view?.kind : undefined} canCreate={current.canCreateTables} admin={me.admin} small={small} chapters={current.tables.length ? chaptersFor(guideOn(place.table || place.view ? table?.name : undefined)!) : []} toured={toured ?? []} tour={tour} practised={practice?.done} onPractice={openPractice} onTour={startTour} practice={practiceEntry} onExpand={() => setSmall(false)} onPoint={point} onOpen={openFromHelp} onFeedback={() => { setHelp(false); setModal('feedback') }} onClose={() => setHelp(false)} />}
         {practicing && <PracticePanel practice={practicing} checking={checking} tables={current!.tables} table={seeing ? table.name : undefined} onTable={(name) => go(id, name)} onStarted={practiceStarted} onPick={() => setModal('practice')}
           onCleared={async (now) => { await renewed(now); go(id) }} onHide={() => showPractice(false)} />}
         {modal === 'practice' && practice && <PracticeDialog practice={practice} onStarted={practiceStarted} onContinue={() => { close(); setHelp(false); showPractice(true) }} onCleared={async (now) => { close(); await renewed(now); go(id) }} onClose={close} />}
         {!!toured && !touring && !help && !practicing && !!current?.tables.length && <Nudge chapters={chaptersFor(guideOn(place.table || place.view ? table?.name : undefined)!).filter((c) => !toured.includes(c.id))} onTour={startTour} />}
-        {guided && <Tour key={touring.back + touring.chapter} {...guided} start={touring.chapter} onVisit={tourVisit} onDone={keepTour} onEnd={endTour} />}
+        {guided && <Tour key={touring.back + touring.chapter} {...guided} start={touring.chapter} from={touring.n} onVisit={tourVisit} onAt={(at) => { tourAt.current = at }} onDone={keepTour} onEnd={endTour} />}
         {modal === 'add' && <AddDatabaseDialog onClose={close} onAdded={async (d) => { await reloadDatabases(); go(d.id) }} />}
         {modal === 'sprout' && <SproutDialog onClose={close} />}
         {modal === 'order' && <OrderDialog onClose={close} />}
