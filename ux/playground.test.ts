@@ -47,7 +47,7 @@ test('只在按了才重建的測試區：說明寫著可能會重設，按之�
     await guest.evaluate(async () => {
       const read = async (path: string) => (await fetch(`/api${path}`)).json()
       const [d] = await read('/databases')
-      const res = await fetch(`/api/databases/${d.id}/tables/${encodeURIComponent('客戶')}/rows`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ values: { 名稱: '同事加的' } }) })
+      const res = await fetch(`/api/databases/${d.id}/tables/${encodeURIComponent('客戶')}/rows`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ values: { 客戶: '同事加的' } }) })
       if (!res.ok) throw new Error(await res.text())
     })
     await guest.close()
