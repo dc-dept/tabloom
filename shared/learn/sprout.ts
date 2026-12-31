@@ -39,7 +39,7 @@ export type QuestId = (typeof QUESTS)[number]['id']
 export type Slot = 'hat' | 'face' | 'wear' | 'back' | 'pot' | 'friend' | 'scene'
 export const SLOTS: Record<Slot, string> = { hat: '頭上', face: '表情', wear: '身上', back: '背後', pot: '小窩', friend: '朋友', scene: '背景' }
 
-/** 圖鑑：每個月推出一款，集滿一套得到榮耀造型。 */
+/** 圖鑑：一季一套，每週推出一款，集滿一套得到榮耀造型。推出後一直都能換。要加一套：這裡加一行、SKINS 用 one 寫每一款與推出日，再加一個 prize。 */
 export const SETS = { signs: '十二星座', years: '十二生肖' }
 export type SetId = keyof typeof SETS
 /** 有 quest 的只能完成任務得到，不能換；有 since 的到了那一天才推出，之後一直都能換，錯過也不會拿不到。 */
@@ -53,7 +53,7 @@ export const isNew = (k: Skin, day: string) => !!k.since && isOut(k, day) && Dat
 const skin = (slot: Slot, id: string, name: string, price: number, quest?: QuestId): Skin => ({ id, slot, name, price, ...(quest && { quest }) })
 /** 同一天推出的一組。要推出新造型時在 SKINS 加一組，再到 SproutArt.tsx 畫好同一個代號，到了那一天就自己出現。 */
 const from = (since: string, ...skins: Skin[]) => skins.map((k) => ({ ...k, since }))
-const one = (set: SetId, id: string, name: string, since: string): Skin => ({ ...skin('hat', `hat-${id}`, name, 80), since, set })
+const one = (set: SetId, id: string, name: string, since: string): Skin => ({ ...skin('hat', `hat-${id}`, name, 30), since, set })
 export const SKINS: Skin[] = [
   skin('pot', 'pot-mug', '咖啡杯', 40), skin('pot', 'pot-cat', '貓咪盆', 60), skin('pot', 'pot-pixel', '像素盆', 80), skin('pot', 'pot-star', '星空盆', 100), skin('pot', 'pot-rocket', '火箭', 200), skin('pot', 'pot-gold', '金盆', 0, 'keeper'),
   skin('hat', 'hat-straw', '草帽', 30), skin('hat', 'hat-bow', '蝴蝶結', 30), skin('hat', 'hat-cap', '棒球帽', 30), skin('hat', 'hat-phones', '耳機', 60), skin('hat', 'hat-wizard', '巫師帽', 120), skin('hat', 'hat-explorer', '探險帽', 0, 'explore'), skin('hat', 'hat-crown', '皇冠', 0, 'loved'), skin('hat', 'hat-grad', '學士帽', 0, 'guide'),
@@ -65,29 +65,29 @@ export const SKINS: Skin[] = [
   ...from('2026-12-01', skin('hat', 'hat-beanie', '毛球帽', 60), skin('wear', 'wear-scarf', '毛線圍巾', 50), skin('back', 'back-snow', '雪花光環', 160), skin('scene', 'scene-snow', '雪地', 100)),
   ...from('2027-03-01', skin('hat', 'hat-wreath', '櫻花環', 80), skin('wear', 'wear-sakura', '櫻花結', 60), skin('back', 'back-petal', '花瓣翅膀', 180), skin('scene', 'scene-sakura', '櫻花樹下', 100)),
   one('signs', 'capricorn', '摩羯座', '2026-12-22'),
-  one('signs', 'aquarius', '水瓶座', '2027-01-20'),
-  one('signs', 'pisces', '雙魚座', '2027-02-19'),
-  one('signs', 'aries', '牡羊座', '2027-03-21'),
-  one('signs', 'taurus', '金牛座', '2027-04-20'),
-  one('signs', 'gemini', '雙子座', '2027-05-21'),
-  one('signs', 'cancer', '巨蟹座', '2027-06-22'),
-  one('signs', 'leo', '獅子座', '2027-07-23'),
-  one('signs', 'virgo', '處女座', '2027-08-23'),
-  one('signs', 'libra', '天秤座', '2027-09-23'),
-  one('signs', 'scorpio', '天蠍座', '2027-10-24'),
-  one('signs', 'sagittarius', '射手座', '2027-11-23'),
+  one('signs', 'aquarius', '水瓶座', '2027-01-04'),
+  one('signs', 'pisces', '雙魚座', '2027-01-11'),
+  one('signs', 'aries', '牡羊座', '2027-01-18'),
+  one('signs', 'taurus', '金牛座', '2027-01-25'),
+  one('signs', 'gemini', '雙子座', '2027-02-01'),
+  one('signs', 'cancer', '巨蟹座', '2027-02-08'),
+  one('signs', 'leo', '獅子座', '2027-02-15'),
+  one('signs', 'virgo', '處女座', '2027-02-22'),
+  one('signs', 'libra', '天秤座', '2027-03-01'),
+  one('signs', 'scorpio', '天蠍座', '2027-03-08'),
+  one('signs', 'sagittarius', '射手座', '2027-03-15'),
   one('years', 'goat', '羊帽', '2027-02-06'),
-  one('years', 'monkey', '猴帽', '2027-03-06'),
-  one('years', 'rooster', '雞帽', '2027-04-06'),
-  one('years', 'dog', '狗帽', '2027-05-06'),
-  one('years', 'pig', '豬帽', '2027-06-06'),
-  one('years', 'rat', '鼠帽', '2027-07-06'),
-  one('years', 'ox', '牛帽', '2027-08-06'),
-  one('years', 'tiger', '虎帽', '2027-09-06'),
-  one('years', 'rabbit', '兔帽', '2027-10-06'),
-  one('years', 'dragon', '龍帽', '2027-11-06'),
-  one('years', 'snake', '蛇帽', '2027-12-06'),
-  one('years', 'horse', '馬帽', '2028-01-06'),
+  one('years', 'monkey', '猴帽', '2027-04-05'),
+  one('years', 'rooster', '雞帽', '2027-04-12'),
+  one('years', 'dog', '狗帽', '2027-04-19'),
+  one('years', 'pig', '豬帽', '2027-04-26'),
+  one('years', 'rat', '鼠帽', '2027-05-03'),
+  one('years', 'ox', '牛帽', '2027-05-10'),
+  one('years', 'tiger', '虎帽', '2027-05-17'),
+  one('years', 'rabbit', '兔帽', '2027-05-24'),
+  one('years', 'dragon', '龍帽', '2027-05-31'),
+  one('years', 'snake', '蛇帽', '2027-06-07'),
+  one('years', 'horse', '馬帽', '2027-06-14'),
   { ...skin('back', 'back-galaxy', '星河', 0), prize: 'signs' }, { ...skin('scene', 'scene-lantern', '燈會', 0), prize: 'years' },
 ]
 
