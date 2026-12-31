@@ -324,8 +324,9 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
                     onChange={(v, label) => {
                       // 新增選項要等伺服器，這段時間填的別格不能被舊的內容蓋掉。
                       // 選過領用之後只改數量，還是領用。
+                      // 貼上的內容自己帶著名稱時，整個換掉，不接在舊的名稱後面。
                       const out = isInOut(table, f, tables) && /^\d/.test(String(v ?? '')) && (sided[f.name] ?? (String(row?.values[f.name] ?? '').startsWith('-') ? 'out' : 'in')) === 'out'
-                      setDraft((now) => ({ ...now, [f.name]: out ? `-${v}` : part && v ? `${part.name} ${v}` : v }))
+                      setDraft((now) => ({ ...now, [f.name]: out ? `-${v}` : part && v && !apart(f, v) ? `${part.name} ${v}` : v }))
                       if (f.linkTable) setLabels((now) => ({ ...now, [f.name]: label ?? null }))
                     }} />}
               {(f.kind === 'text' || f.kind === 'longtext') && PICTURES.test(f.name) && !f.readonly && canEdit && <Peek key={String(f.name in draft ? draft[f.name] : row?.values[f.name])} url={linkOf(f, f.name in draft ? draft[f.name] : row?.values[f.name])} />}

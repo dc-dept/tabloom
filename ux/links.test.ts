@@ -36,6 +36,12 @@ test('文件的連結只顯示名稱，點名稱打開原本的系統；貼上�
     await page.getByRole('button', { name: '儲存', exact: true }).click()
     await expect.poll(async () => (await world.pool.query(`select "說明書" v from public."範本-設備清單" where id = $1`, [id])).rows[0].v).toBe('保養 步驟 https://example.com/docs/eq-006')
     await page.locator('.grid').getByRole('link', { name: '保養 步驟' }).waitFor()
+    // 再貼上自己帶著名稱的：整個換掉，不接在舊的名稱後面。
+    await page.goto('about:blank'); await page.goto(`${world.origin}/#1/${encodeURIComponent('範本-設備清單')}?row=${id}`)
+    await box.locator('input').first().fill('保固卡 https://example.com/docs/card')
+    expect(await box.getByLabel('顯示的名稱').inputValue()).toBe('保固卡')
+    await page.getByRole('button', { name: '儲存', exact: true }).click()
+    await expect.poll(async () => (await world.pool.query(`select "說明書" v from public."範本-設備清單" where id = $1`, [id])).rows[0].v).toBe('保固卡 https://example.com/docs/card')
   } finally {
     await page.context().close()
     await world.close()
