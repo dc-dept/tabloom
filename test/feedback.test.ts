@@ -102,7 +102,7 @@ test('處理完 30 天後刪掉截圖，文字與回覆留著；以前處理好�
 })
 
 test('整理給開發的文字不帶是誰提的；開發寫回來的讀得懂', () => {
-  const f: Feedback = { id: '12', text: '請問 amy@example.com 的資料怎麼印', at: '2026-12-30T01:00:00.000Z', shots: 2, state: 'new', reply: null, repliedAt: null, screen: 'grid', email: 'ben@example.com', source: null, reporter: null, kind: 'polish', todo: null, after: false, fixedIn: null, solved: false }
+  const f: Feedback = { id: '12', text: '請問 amy@example.com 的資料怎麼印', at: '2026-12-30T01:00:00.000Z', shots: 2, state: 'new', reply: null, repliedAt: null, screen: 'grid', email: 'ben@example.com', source: null, reporter: null, kind: 'polish', todo: null, after: false, fixedIn: null, solved: false, open: false }
   const text = briefOf([f, { ...f, id: '13', source: '客服網站', reporter: '小林', screen: null, kind: null, solved: null }])
   expect(text).toContain('#12（2026-12-30，在「表格」，細節打磨，改過一次但他說還沒解決，有 2 張截圖沒有附上）\n請問 （email） 的資料怎麼印')
   expect(text).not.toMatch(/@|小林|客服網站/)

@@ -27,8 +27,10 @@ function TodoCard({ todo, n, items, asked, as, first, onAs, onDecided, reload }:
       <span className="fb-n">{n}</span>
       <div className="fb-what">
         <p className="fb-title"><strong>{todo.title}</strong><span className="feedback-state">{KINDS[todo.kind]}</span></p>
-        <p className="hint">{asked.length} 則・{decided ? `${again ? '有人說還沒解決，' : ''}之前決定「${STATES[todo.state]}」` : `${todo.advice === 'skip' ? '建議不做：' : ''}${todo.why}`}</p>
-        <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起原文' : '看原文'}</button>
+        <p className="hint">{asked.length} 則{todo.wants > 1 && `・${todo.wants} 人想要`}・{decided ? `${again ? '有人說還沒解決，' : ''}之前決定「${STATES[todo.state]}」` : `${todo.advice === 'skip' ? '建議不做：' : ''}${todo.why}`}</p>
+        <div className="fb-links"><button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起原文' : '看原文'}</button>
+          {/* 決定做不做之前，先看有多少人想要。 */}
+          {todo.shown !== null && !decided && <button type="button" className="link" disabled={change.busy} onClick={() => change.run(() => account.showIdea(todo.id, !todo.shown))}>{todo.shown ? '大家看得到標題，收回' : '先給大家看標題'}</button>}</div>
       </div>
       {!as && <div className="fb-do"><button type="button" aria-label={`不做：${todo.title}`} onClick={() => pick('declined')}>不做</button><button type="button" className={first ? 'primary' : undefined} aria-label={`做：${todo.title}`} onClick={() => pick('planned')}>做</button></div>}
       {as && (

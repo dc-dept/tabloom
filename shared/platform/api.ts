@@ -1,5 +1,5 @@
 import type { Policy, Registry } from '../database/registry.ts'
-import type { FeedbackKind, Inbox, Said, Verdict, Voices, Wish } from './feedback.ts'
+import type { FeedbackKind, Ideas, Inbox, Said, Verdict, Voices, Wish } from './feedback.ts'
 import type { UsageItem, UsageReport } from './usage.ts'
 import type { HostProblems, Me } from '../types.ts'
 
@@ -7,13 +7,17 @@ import type { HostProblems, Me } from '../types.ts'
 
 export interface PlatformApi {
   'GET /version': {}
-  'POST /feedback': { sends: { text: string; screen: string; named: boolean; shots?: string[]; steps?: string[]; pool?: boolean; /** 許願還沒有的功能。 */ wish?: boolean }; gives: Said }
+  'POST /feedback': { sends: { text: string; screen: string; named: boolean; shots?: string[]; steps?: string[]; pool?: boolean; /** 許願還沒有的功能。 */ wish?: boolean; /** 整理過的標題可以給大家看。 */ open?: boolean }; gives: Said }
   'GET /feedback': { gives: Voices }
   'GET /feedback/pool': { gives: { items: Wish[]; link: string | null } }
   'POST /feedback/seen': {}
   'GET /feedback/:id/shots/:n': { gives: { data: string } }
   'GET /feedback/inbox': { gives: Inbox }
-  'POST /feedback/answer': { sends: { ids: string[]; state: Verdict; reply: string; /** 改好以後的畫面。 */ after?: string } }
+  'POST /feedback/answer': { sends: { ids: string[]; state: Verdict; reply: string; /** 改好以後的畫面。 */ after?: string; /** 給大家看的標題；還沒放進待辦的幾則會成為一張。 */ title?: string } }
+  'GET /feedback/ideas': { gives: Ideas }
+  'POST /feedback/ideas/:id/want': { sends: { on: boolean } }
+  'POST /feedback/ideas/:id/shown': { sends: { on: boolean } }
+  'POST /feedback/:id/open': { sends: { on: boolean } }
   'POST /feedback/sort': { sends: { ids: string[]; kind: FeedbackKind | '' } }
   /** 讓自己的 AI 整理意見，或關掉。 */
   'POST /feedback/sorter': { sends: { on: boolean } }

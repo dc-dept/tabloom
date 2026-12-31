@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { answersIn, askedIn, briefOf, KINDS, MAX_REPLY, placeOf, STATES, type Verdict, type Feedback, type FeedbackKind, type FeedbackState, type FeedbackTodo, type Inbox } from '../../../shared/platform/feedback.ts'
+import { answersIn, askedIn, briefOf, KINDS, MAX_REPLY, MAX_TODO, placeOf, STATES, type Verdict, type Feedback, type FeedbackKind, type FeedbackState, type FeedbackTodo, type Inbox } from '../../../shared/platform/feedback.ts'
 import { Token } from '../ai/AccountsDialog.tsx'
 import { account } from '../api.ts'
 import { useAction } from '../ui/dialogs.tsx'
@@ -23,12 +23,15 @@ export function InboxDialog({ onChanged, onClose }: { onChanged: () => void; onC
   const [failed, setFailed] = useState(''), [done, setDone] = useState('')
   const load = () => account.inbox().then(setInbox, (e: Error) => setFailed(e.message))
   useEffect(() => { void load() }, [])
-  const finish = async (count: number) => { setPicked([]); setReply(''); setAfter(null); setPage('list'); setDone(`已回覆 ${count} 則。`); await load(); onChanged() }
-  const { error, busy, run } = useAction(async (state: Verdict) => { await account.answerFeedback(picked, state, reply, state === 'done' && after ? await base64(after) : undefined); await finish(picked.length) }, () => {})
+  const finish = async (count: number) => { setPicked([]); setReply(''); setAfter(null); setTitle(''); setPage('list'); setDone(`已回覆 ${count} 則。`); await load(); onChanged() }
+  const { error, busy, run } = useAction(async (state: Verdict) => { await account.answerFeedback(picked, state, reply, state === 'done' && after ? await base64(after) : undefined, named.length ? title : ''); await finish(picked.length) }, () => {})
+  const [title, setTitle] = useState('')
   const [after, setAfter] = useState<Blob | null>(null), file = useRef<HTMLInputElement>(null)
   const sort = useAction(async (kind: FeedbackKind | null) => { await account.sortFeedback(picked, kind); await load() }, () => {})
   const attach = useAction(async (picture: File) => setAfter((await preparePicture(picture)).data), () => {})
   const items = inbox?.items ?? [], shown = items.filter((f) => f.state === tab), chosen = shown.filter((f) => picked.includes(f.id))
+  // 已經在待辦裡的有標題了；沒有同意公開的不用寫。
+  const named = chosen.filter((f) => !f.todo && f.open)
   // 還沒決定的待辦一張一張列；決定過的列在上面，一次選好底下的每一則。
   const all = inbox?.todos ?? [], todos = all.filter((t) => shown.some((f) => f.todo === t.id)), listed = tab === 'new' ? shown.filter((f) => !f.todo) : shown
   const back = () => { setPage('list'); void load() }
@@ -64,6 +67,7 @@ export function InboxDialog({ onChanged, onClose }: { onChanged: () => void; onC
             return <button type="button" key={k} aria-pressed={on} disabled={sort.busy} onClick={() => sort.run(on ? null : k)}>{KINDS[k]}</button> })}</div></div>
           <label>回覆這 {chosen.length} 則
             <textarea rows={2} maxLength={MAX_REPLY} value={reply} placeholder="例如：下個月會加上；或說明為什麼這次不改" onChange={(e) => setReply(e.target.value)} /></label>
+          {named.length > 0 && <label>給大家看的標題（可以不寫）<input maxLength={MAX_TODO} value={title} placeholder="例如：手機上的字可以放大" onChange={(e) => setTitle(e.target.value)} /><span className="hint">寫了才會出現在「大家提的」。不要寫人名和資料內容。</span></label>}
           {chosen.some((f) => !f.email) && <Hint>沒有留 email 的人，不會在 tabloom 看到回覆。</Hint>}
           <div className="picture-tools"><button type="button" disabled={attach.busy} onClick={() => file.current!.click()}>{after ? '換一張改好的畫面' : '附上改好的畫面'}</button>
             {after ? <span className="hint">按「{STATES.done}」時會一起給他看。<button type="button" className="link" onClick={() => setAfter(null)}>不附</button></span> : <span className="hint">改好了才需要，他能前後對照。</span>}
