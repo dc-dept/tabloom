@@ -220,7 +220,7 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
         {news && edits > 0 && (
           <NewsList db={db} news={news} tables={tables} rows={edits} onSeen={() => { api.sawNews(news.at).then(() => setNews({ ...news, tables: [] }), (e: Error) => setError(e.message)) }} />
         )}
-        {news && !edits && ready && <Hint>{day.format(new Date(news.since))} 以後，沒有別人改過。</Hint>}
+        {news && !edits && !notices.length && ready && <Hint>{day.format(new Date(news.since))} 以後，沒有別人改過。</Hint>}
       </div>
       {checking && <ReviewDialog table={tables.find((t) => t.name === checking.table)!} id={checking.id} onClose={() => setChecking(null)} onAccepted={async (done) => {
         recordFor(db, checking.table, done.undo)

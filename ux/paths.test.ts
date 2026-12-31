@@ -3586,6 +3586,10 @@ test('手機看板欄位多時，上面列出每一欄有幾件，點了就跳�
     await page.getByText('已儲存「會議室隔音」：「預計日期」改成 2027/01/08').waitFor()
     await page.locator('[data-column=":待驗收"] li', { hasText: '門禁更換' }).locator('select.move-to').selectOption({ label: '完成' })
     await columns.getByRole('button', { name: '待驗收 1' }).waitFor(); await columns.getByRole('button', { name: '完成 2' }).waitFor()
+    // 把卡片拖到上面那一排欄名上放開，也會移過去。
+    const card = (await page.locator('[data-column=":待驗收"] li strong').first().boundingBox())!, tab = (await columns.getByRole('button', { name: '完成 2' }).boundingBox())!
+    await fingerDrag(page, [card.x + 20, card.y + 8], [tab.x + tab.width / 2, tab.y + tab.height / 2])
+    await columns.getByRole('button', { name: '完成 3' }).waitFor()
   } finally { await page.context().close(); await world.close() }
 })
 

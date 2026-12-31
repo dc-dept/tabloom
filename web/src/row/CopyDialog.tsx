@@ -10,6 +10,8 @@ import { ValueInput } from './ValueInput.tsx'
 type Do = 'keep' | 'move' | 'clear' | 'set' | 'swap'
 /** 上一輪做出來的結果，新的一輪還沒有。 */
 const RESULT = /實際|完成|結案|歸還|上次|結果|簽到|簽收|已|狀態|進度|status|done/i
+/** 「原定完成日」是計畫，不是結果，跟著往後移。 */
+const PLANNED = /原定|預定|預計|計畫|^應/
 /** 新的一輪開始時的狀態；看得出來就先填好，不必留白。 */
 const fresh = (f: Field) => (f.kind === 'select' ? f.options?.find((o) => /^(未|待|尚未|還沒|新|排定|規劃)/.test(o)) : undefined)
 const canSwap = (f: Field) => ['select', 'person', 'link'].includes(f.kind)
@@ -25,7 +27,7 @@ const plain = (field: Field, row: Row) => {
 export function CopyDialog({ table, rows, onClose, onSave }: { table: Table; rows: Row[]; onClose: () => void; onSave: (fields: string[], rows: string[][]) => Promise<void> }) {
   const once = new Set(table.rules.flatMap((r) => (r.kind === 'unique' && r.fields.length === 1 ? r.fields : [])))
   const fields = table.fields.filter((f) => !f.readonly && !f.primaryKey && f.kind !== 'other' && rows.some((r) => ![null, undefined, '', false].includes(r.values[f.name] as null)))
-  const over = (f: Field) => f.name !== table.labelField && RESULT.test(f.name)
+  const over = (f: Field) => f.name !== table.labelField && RESULT.test(f.name) && !PLANNED.test(f.name)
   const [plan, setPlan] = useState<Record<string, Do>>(() => Object.fromEntries(fields.map((f) => [f.name, once.has(f.name) ? 'clear' : over(f) ? (fresh(f) ? 'set' : 'clear') : f.kind === 'date' ? 'move' : 'keep'])))
   const [set, setSet] = useState<Record<string, { value: CellValue; label: string | null }>>(() => Object.fromEntries(fields.flatMap((f) => (over(f) && fresh(f) ? [[f.name, { value: fresh(f)!, label: null }]] : []))))
   const [from, setFrom] = useState<Record<string, string>>({})
