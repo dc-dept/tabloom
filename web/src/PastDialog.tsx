@@ -80,7 +80,7 @@ export function PastDialog({ db, table, onClose }: { db: string; table: Table; o
                     <tbody>{data.rows.map((r) => {
                       const list = fields.filter((f) => r.changed.includes(f.name))
                       return <Fragment key={r.id}>{list.map((f, i) => (
-                        <tr key={f.name}>{i === 0 && <th scope="rowgroup" rowSpan={list.length}>{link(r)}</th>}<td>{f.name}</td><td className="was">{cell(f, r.was!, r.unsure.includes(f.name))}</td><td>{textOf(f, r.now!)}</td></tr>
+                        <tr key={f.name}>{i === 0 && <th scope="rowgroup" rowSpan={list.length}>{link(r)}</th>}<td>{f.name}</td><td data-kind={f.kind} className="was">{cell(f, r.was!, r.unsure.includes(f.name))}</td><td data-kind={f.kind}>{textOf(f, r.now!)}</td></tr>
                       ))}</Fragment>
                     })}</tbody>
                   </table>
@@ -90,7 +90,7 @@ export function PastDialog({ db, table, onClose }: { db: string; table: Table; o
                     <tbody>{data.rows.map((r) => (
                       <tr key={r.id}>{fields.map((f) => {
                         const row = r.was ?? r.now!, differs = r.changed.includes(f.name), text = f.kind === 'checkbox' ? textOf(f, row) : display(f, row)
-                        return <td key={f.name} className={differs ? 'was' : undefined}>{f === title && r.now ? link(r) : text}{r.unsure.includes(f.name) && <span className="unsure" title={UNSURE}> （不確定）</span>}{differs && <span className="hint">現在：{textOf(f, r.now!)}</span>}{f === title && show === 'all' && !r.now && <span className="hint">現在已經刪除</span>}</td>
+                        return <td key={f.name} data-kind={f.kind} className={differs ? 'was' : undefined}>{f === title && r.now ? link(r) : text}{r.unsure.includes(f.name) && <span className="unsure" title={UNSURE}> （不確定）</span>}{differs && <span className="hint">現在：{textOf(f, r.now!)}</span>}{f === title && show === 'all' && !r.now && <span className="hint">現在已經刪除</span>}</td>
                       })}</tr>
                     ))}</tbody>
                   </table>

@@ -3,7 +3,7 @@ import { lookup as resolve } from 'node:dns'
 import http from 'node:http'
 import https from 'node:https'
 import { BlockList, isIP, type LookupFunction } from 'node:net'
-import type { HookSend } from '../shared/types.ts'
+import type { HookSend, Unsent } from '../shared/types.ts'
 import type { Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { Secrets } from './secrets.ts'
@@ -136,7 +136,7 @@ export class Hooks {
     const hook = await this.#read(automation)
     if (!hook) return null
     const { rows } = await this.#db.query<HookSend>(
-      `select id::text, row_id as row, state, tries, at, error from tabloom.hook_sends where automation_id = $1 order by (state = 'failed') desc, at desc, seq desc limit 50`, [automation])
+      `select id::text, row_id as row, case when state = 'failed' and body is null then 'dropped' else state end as state, tries, at, error from tabloom.hook_sends where automation_id = $1 order by (state = 'failed') desc, at desc, seq desc limit 50`, [automation])
     return { host: new URL(hook.url).host, secret: hook.secret, sends: rows }
   }
 
@@ -210,6 +210,20 @@ export class Hooks {
     if (!rowCount) throw new UserError(HANDED, 409)
     await this.#db.query(`update tabloom.hook_sends set state = 'waiting', tries = 0, next_at = now() where automation_id = $1 and state = 'failed' and body is not null`, [automation])
     this.#start(automation)
+  }
+
+  /** 不用再送了：紀錄留著，內容刪掉。 */
+  async drop(automation: string) {
+    await this.#db.query(`update tabloom.hook_sends set body = null where automation_id = $1 and state = 'failed'`, [automation])
+  }
+
+  /** 試過都沒送到、要有人決定的，每個自動化一件。 */
+  async unsent(database: string, tables: string[]) {
+    const { rows } = await this.#db.query<Unsent>(
+      `select a.id::text, a.name, a.table_name as table, count(*)::int as count, (array_agg(s.error order by s.at desc))[1] as error
+         from tabloom.hook_sends s join tabloom.automations a on a.id = s.automation_id
+        where a.database_id = $1 and a.table_name = any($2) and s.state = 'failed' and s.body is not null group by a.id order by a.id`, [database, tables])
+    return rows
   }
 
   async purge() {

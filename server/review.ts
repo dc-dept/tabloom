@@ -53,19 +53,27 @@ export class Reviews {
     })
   }
 
-  /** 這個人最近因為期限到了而不能用的資料庫。名稱是他還能用時看到的；後來被移除的、又能用的都不算。 */
-  async ended(user: string): Promise<Ended[]> {
-    return (await this.#db.query<Ended>(
-      `select id, name, at, (select u.email from tabloom.databases d join tabloom.users u on u.id = d.owner_id where d.id::text = x.id) as manager from (select distinct on (e.database_id) e.database_id::text as id, e.place as name, to_json(e.at) #>> '{}' as at, e.what, e.why, e.at as sort
-           from tabloom.access_events e where e.user_id = $1 and e.what in ('get', 'lose', 'change') order by e.database_id, e.id desc) x
-        where what = 'lose' and why = 'overdue' and sort > now() - interval '30 days' and exists (select from tabloom.databases d where d.id::text = x.id)
-          and not exists (select from tabloom.members m where m.database_id::text = x.id and m.user_id = $1) order by sort desc`, [user])).rows
+  /**
+   * 這個人最近因為期限到了而不能用的（ended），或從可以改變成只能看的（less）資料庫。名稱是他還能用時看到的。
+   * 停掉之後可能又透過部門看過一陣子，部門的也沒了還是要說；之後管理者另外給過或移除的不算。
+   */
+  async ended(user: string): Promise<Pick<Whom, 'ended' | 'less'>> {
+    const { rows } = await this.#db.query<Ended & { member: boolean }>(
+      `with e as (select * from tabloom.access_events where user_id = $1 and what in ('get', 'lose', 'change')),
+            over as (select distinct on (database_id) * from e where what = 'lose' and why = 'overdue' and at > now() - interval '30 days' order by database_id, id desc)
+       select d.id::text, o.place as name, to_json(o.at) #>> '{}' as at, u.email as manager, m.user_id is not null as member
+         from over o join tabloom.databases d on d.id = o.database_id join tabloom.users u on u.id = d.owner_id
+         left join tabloom.members m on m.database_id = d.id and m.user_id = $1 left join tabloom.shares s on s.id = m.share_id
+        where not exists (select from e where e.database_id = o.database_id and e.id > o.id and not coalesce(e.about -> 'to', e.about -> 'from') ? 'group')
+          and (m.user_id is null or (s.access = 'view' and o.about #>> '{from,access}' = 'edit')) order by o.at desc`, [user])
+    const pick = (member: boolean) => rows.filter((r) => r.member === member).map(({ member: _, ...r }) => r)
+    return { ended: pick(false), less: pick(true) }
   }
 
   /** 期限到了的要找誰，以及誰是系統管理員。別的資料庫由誰管理不說。 */
   async whom(user: string): Promise<Whom> {
     const { rows } = await this.#db.query<{ email: string }>('select email from tabloom.users where admin and active order by email limit 5')
-    return { ended: await this.ended(user), admins: rows.map((r) => r.email) }
+    return { ...await this.ended(user), admins: rows.map((r) => r.email) }
   }
 
   async todo(user: string): Promise<AccessTodo['reviews']> {

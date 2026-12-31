@@ -6,7 +6,7 @@ import { Dialog, Hint } from './ui.tsx'
 
 /** 兩種狀態各是做什麼用的；建立時、狀態視窗與說明都用同一句。 */
 export const STAGES = {
-  draft: { name: '草稿', what: '還在準備，只有你、邀請的人和管理者看得到' },
+  draft: { name: '草稿', what: '還在準備，只有你和管理者看得到；建好再挑要給誰先看' },
   live: { name: '正式', what: '開始給大家用，看得到什麼照各自的權限' },
 } as const
 

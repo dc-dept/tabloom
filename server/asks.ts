@@ -108,11 +108,11 @@ export class Asks {
     const wrong = rows.filter((r) => answers.get(r.id)?.ok === false).map((r) => r.id)
     const now = new Map((wrong.length ? await getRows(this.#target, cat, table, wrong) : []).map((r) => [r.id, r]))
     const known = new Set(members)
-    const people = new Map<string, { email: string; label: string; member: boolean; left: number }>()
+    const people = new Map<string, { email: string; rows: string[]; member: boolean; left: number }>()
     for (const r of rows) {
       if (!r.email) continue
-      const p = people.get(r.email) ?? { email: r.email, label: r.label || r.email, member: known.has(r.email), ...(blind.includes(r.email) && { blind: true as const }), ...(pending.includes(r.email) && { pending: true as const }), left: 0 }
-      if (!answers.has(r.id)) p.left++
+      const p = people.get(r.email) ?? { email: r.email, rows: [], member: known.has(r.email), ...(blind.includes(r.email) && { blind: true as const }), ...(pending.includes(r.email) && { pending: true as const }), left: 0 }
+      if (!answers.has(r.id) && ++p.left <= 3) p.rows.push(r.label || '未命名')
       people.set(r.email, p)
     }
     return {

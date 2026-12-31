@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import { readEmails, typedSoFar, wrongText } from '../../shared/emails.ts'
+import { fixedText, readEmails, typedSoFar, wrongText } from '../../shared/emails.ts'
 import type { AccessRequest, GroupShare, Member, MyRequest, PeopleGroup, PeopleGroups, Table } from '../../shared/types.ts'
-import type { Whom } from '../../shared/org.ts'
+import type { Ended, Whom } from '../../shared/org.ts'
 import { account } from './api.ts'
 import { InviteLinks, leftoverText, linkOf, names, RemoveButton } from './DatabaseDialogs.tsx'
 import { useAction } from './dialogs.tsx'
@@ -223,7 +223,7 @@ function AskForm({ db, has, onOpen }: { db: string; has: boolean; /** 已經可�
 
 /** 為什麼看不到、可以找誰。 */
 function useWhom() {
-  const [whom, setWhom] = useState<Whom>({ ended: [], admins: [] })
+  const [whom, setWhom] = useState<Whom>({ ended: [], less: [], admins: [] })
   useEffect(() => { account.whom().then(setWhom, () => {}) }, [])
   return whom
 }
@@ -246,13 +246,17 @@ export function NothingYet({ email, onAsk, onLook }: { email: string; onAsk: (db
 const KNOWN = 'tabloom:ended'
 const known = (): string[] => { try { return JSON.parse(localStorage.getItem(KNOWN) ?? '[]') as string[] } catch { return [] } }
 /** 昨天還看得到、今天不見了的，說清楚為什麼、還要用怎麼辦。only 是一份資料都沒有的人，一直留著。 */
-export function EndedNotice({ only, onAsk }: { only?: boolean; onAsk: (db: string) => void }) {
-  const { ended } = useWhom(), [seen, setSeen] = useState(known)
-  const [first, ...more] = ended.filter((e) => only || !seen.includes(`${e.id} ${e.at}`))
+export function EndedNotice({ only, onAsk, onMore }: { only?: boolean; onAsk: (db: string) => void; /** 還能看，想再可以改。 */ onMore?: (db: string) => void }) {
+  const { ended, less } = useWhom(), [seen, setSeen] = useState(known), key = (e: Ended) => `${e.id} ${e.at}`
+  const [first, ...more] = ended.filter((e) => only || !seen.includes(key(e))), [weaker] = first ? [] : less.filter((e) => !seen.includes(key(e)))
+  const got = (e: Ended) => <button className="link" onClick={() => { const next = [...seen, key(e)].slice(-50); localStorage.setItem(KNOWN, JSON.stringify(next)); setSeen(next) }}>知道了</button>
+  if (weaker) return (
+    <p className="banner" role="status"><span>「{weaker.name}」現在只能看。單獨給你的「可以改」在 {untilText(weaker.at)} 到期了，管理者是 {weaker.manager}。</span> {onMore && <button onClick={() => onMore(weaker.id)}>申請可以改</button>}{got(weaker)}</p>
+  )
   if (!first) return null
   return (
     <p className={only ? 'notice warn' : 'banner'} role="status"><span>「{first.name}」可以用的期限到了，{untilText(first.at)} 起不能再打開。管理者是 {first.manager}。</span> <button onClick={() => onAsk(first.id)}>申請繼續用</button>
-      {!only && <button className="link" onClick={() => { const next = [...seen, `${first.id} ${first.at}`].slice(-50); localStorage.setItem(KNOWN, JSON.stringify(next)); setSeen(next) }}>知道了</button>}
+      {!only && got(first)}
       {only && more.map((e) => <button key={e.id} className="link" onClick={() => onAsk(e.id)}>「{e.name}」也到期了</button>)}</p>
   )
 }
@@ -363,7 +367,7 @@ function GroupPeople({ group: { id, name, used, databases, claim, leftover }, co
   const load = useCallback(() => account.groupPeople(id).then(setPeople), [id])
   const list = useAction(load, () => {})
   useEffect(() => { list.run() }, [load])
-  const { emails, wrong } = readEmails(typed), noted = typedSoFar(typed)
+  const { emails, wrong, fixed: widened } = readEmails(typed), noted = typedSoFar(typed)
   const add = useAction(async () => {
     if (!emails.length) throw new Error(wrong.length ? `${wrongText(wrong)}不是正確的 email，請改好再加入。` : '請輸入正確的 email。')
     const r = await account.addToGroup(id, emails)
@@ -383,6 +387,7 @@ function GroupPeople({ group: { id, name, used, databases, claim, leftover }, co
         <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
           <label>加入同事的 email（可以一次貼上很多個）<textarea autoFocus rows={Math.min(6, Math.max(2, typed.split('\n').length))} value={typed} onChange={(e) => setTyped(e.target.value)} /></label>
           {noted.length > 0 && !add.busy && !add.error && <p className="notice warn" role="status">{wrongText(noted)}寫錯了，不會加入。</p>}
+        {widened.length > 0 && <p className="hint" role="status">{fixedText(widened)}</p>}
           {used > 0 && <Hint>加入後，就看得到分享給這個群組的 {used} 個資料庫。</Hint>}
           <div className="actions"><button disabled={add.busy || !typed.trim()}>{add.busy ? '加入中…' : emails.length > 1 ? `加入 ${emails.length} 位` : '加入'}</button></div>
         </form>

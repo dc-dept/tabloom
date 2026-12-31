@@ -54,7 +54,7 @@ import { checkStage, linkedDrafts, outsiders, remindDrafts, settle, staleDrafts,
 import { unseenTables } from './similar.ts'
 import { applyLimit, keepColumns, previewLimit, touchesUnseen, type Managed } from './limits.ts'
 import { readMasks } from './masks.ts'
-import { GROUP, keepUnseen, keepUnseenLayout, Meta, seenOnly } from './meta.ts'
+import { GROUP, keepUnseen, keepUnseenLayout, Meta, seenName, seenOnly } from './meta.ts'
 import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type OidcOptions } from './oidc.ts'
 import { Platform, type PlatformOptions } from './platform.ts'
 import type { Backup } from './backup.ts'
@@ -167,7 +167,7 @@ const across = object({
   columns: list(object({ id: { type: 'string', minLength: 1, maxLength: 40 }, path, field: name, op: { type: 'string', enum: ['count', ...rollupOp.enum] }, only: object({ match, filters }, ['match', 'filters']), title: name }, ['id', 'path']), MAX_COLUMNS),
 }, ['rows', 'columns', 'match', 'filters', 'sorts'])
 const wide = object({ rows: { ...list(name, 5), minItems: 1 }, column: name, cells: { ...list(name, 6), minItems: 0 }, every, only: { type: 'boolean' }, sheet: name, sums: { type: 'boolean' }, blocks: { type: 'boolean' }, span: { type: 'string', enum: ['week', 'month', 'year'] } }, ['rows', 'column', 'cells'])
-const viewConfig = object({ across, wide, match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, first: { type: 'boolean' }, ...arrangement, form: formConfig, anyone: list({ type: 'object' }, 2000), timeline: object({ end: name, lane: name, color: name, wait: name, part: name, mark: name, planStart: name, planEnd: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, also: list(name, 3), whole: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
+const viewConfig = object({ search: { type: 'string', maxLength: 200 }, across, wide, match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, first: { type: 'boolean' }, ...arrangement, form: formConfig, anyone: list({ type: 'object' }, 2000), timeline: object({ end: name, lane: name, color: name, wait: name, part: name, mark: name, planStart: name, planEnd: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, also: list(name, 3), whole: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
 const clock = object({ today: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, timeZone: name }, ['today', 'timeZone'])
 const numbering = object({ field: name, prefix: { type: 'string', maxLength: 100 }, width: { type: 'integer', minimum: 1, maximum: 15 } }, ['field', 'prefix', 'width'])
@@ -605,7 +605,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
       return {}
     })
 
-  app.get<{ Params: { id: string } }>('/api/users/:id/duties', { preHandler: adminOnly, schema: { params: object({ id }, ['id']) } }, async (req) => handoff.duties(req.params.id))
+  app.get<{ Params: { id: string } }>('/api/users/:id/duties', { preHandler: adminOnly, schema: { params: object({ id }, ['id']) } }, async (req) => handoff.duties(req.params.id, req.me!.id))
 
   // ---- 群組 ----
 
@@ -1323,6 +1323,13 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     await hooks.retry(req.params.id)
     return {}
   })
+  app.post<{ Params: ViewParams }>('/api/databases/:db/automations/:id/drop', { schema: { params: viewParams } }, async (req) => {
+    await outside(req)
+    await hooks.drop(req.params.id)
+    return {}
+  })
+  /** 沒送到其他系統、也不會再試的；只有管理者能處理，所以只告訴他。 */
+  app.get<Params>('/api/databases/:db/unsent', async (req) => { const { cat } = await load(req); return (await isManager(req)) ? hooks.unsent(req.params.db, cat.tables.map((t) => t.name)) : [] })
   app.get<Params>('/api/databases/:db/notices', async (req) => {
     const { target, cat } = await load(req)
     return { notices: await automations.notices(target, cat, req.params.db, req.me!.id), plans: await plans.list(cat, req.params.db, req.me!.id) }
@@ -1422,7 +1429,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
       return { user, name: title, group, sees: draft ? draft.open.includes(user) && later !== 'none' : later !== 'none', ...(whole && { will: later }) }
     }
     const groups = roles.filter((r) => r.user.startsWith(GROUP)), apps = await databases.appsOf(target, cat, name)
-    const views = (await cat.meta.views(name)).filter((v) => v.kind !== 'base')
+    const views = (await cat.meta.views(name)).filter((v) => v.kind !== 'base').map((v) => ({ ...v, name: seenName(cat.tables, table, v) }))
     const { rows: [n] } = await pool.query<{ n: number }>(`select count(distinct user_id)::int as n from tabloom.history where database_id = $1 and table_oid = $2 and user_id <> $3 and at > now() - interval '30 days'`, [db, await tableOid(target, cat, table), me])
     return {
       draft: draft ? { by: draft.by, at: draft.at, guests: draft.guests } : null, owner: (await pool.query<{ email: string }>('select email from tabloom.users where id = $1', [owner])).rows[0]!.email,
@@ -2218,7 +2225,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
       return done
     })
     const state = await reports.add(target, cat, by, table.name, id, note.trim(), read, true)
-    return { message: `${state === 'again' ? '這一件之前已經送過，還在等維護的人處理，沒有再送一次。' : '已經替本人告訴維護的人。'}表格裡現在還是原本的內容，維護的人看過才會改；處理好之後，本人在 tabloom 的「提醒」與那一筆上面看得到結果。`, link: rowLink(database)(table.name, id) }
+    return { message: `${state === 'again' ? '這一件之前已經送過，還在等維護的人處理，沒有再送一次。' : '已經替本人告訴維護的人。'}表格裡現在還是原本的內容，維護的人看過才會改；處理好之後，本人在 tabloom 的「要處理的」與那一筆上面看得到結果。`, link: rowLink(database)(table.name, id) }
   }
 
   const saveFor = async (key: UsedKey, name: string, action: 'insert' | 'update', input: RowInput[], original?: string) => {
@@ -3472,7 +3479,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     const table = cat.tables.find((t) => t.name === view?.table_name)
     if (!table) throw new UserError('這個畫面已經被刪除。', 404)
     if (!view!.mine) checkArrange(table)
-    return { meta: cat.meta, cat, table, saved: view!.config, mine: view!.mine, called: view!.name }
+    return { meta: cat.meta, cat, table, saved: view!.config, mine: view!.mine, called: view!.name, /** 他看到的名稱。 */ known: seenName(cat.tables, table, view!) }
   }
 
   type ViewParams = DatabaseParams & { id: string }
@@ -3480,8 +3487,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   app.patch<{ Params: ViewParams; Body: { name?: string; config?: ViewConfig; mine?: false } }>('/api/databases/:db/views/:id',
     { schema: { params: viewParams, body: object({ name, config: viewConfig, mine: { type: 'boolean', const: false } }) } },
     async (req) => {
-      const { name, config } = req.body
-      const { meta, cat, table, saved, mine, called } = await viewMeta(req)
+      const { meta, cat, table, saved, mine, called, known } = await viewMeta(req)
+      // 他看到的是中性的名稱時，原樣送回來不算改名。
+      const { config } = req.body, name = known !== called && req.body.name === known ? undefined : req.body.name
       if (mine && req.body.mine === false) { checkArrange(table); await meta.shareView(req.params.id) }
       // 頻道裡會出現什麼由管理者決定：不能靠改條件把別的資料送出去，也不能用名稱與說明以 tabloom 的名義送出別的話。
       const shown = (c: ViewConfig) => JSON.stringify([c.match, c.filters, c.sorts])
@@ -3499,7 +3507,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
         view.config.anyone = [...view.config.anyone.filter((a) => asked.some((f) => f.name === a.name) && !added.some((f) => f.name === a.name)), ...agree(added, leaks)]
         await meta.setAnyone(req.params.id, view.config.anyone, true)
       }
-      return view && { ...view, ...(mine && req.body.mine !== false && { mine }), config: seenOnly(table, view.config, cat.tables) }
+      return view && { ...view, ...(mine && req.body.mine !== false && { mine }), name: seenName(cat.tables, table, { ...view, mine }), config: seenOnly(table, view.config, cat.tables) }
     })
 
   app.delete<{ Params: ViewParams }>('/api/databases/:db/views/:id', { schema: { params: viewParams } }, async (req) => {
