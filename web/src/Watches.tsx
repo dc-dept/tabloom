@@ -10,7 +10,7 @@ import { count, WeekCard } from './Weekly.tsx'
 
 /** 訂閱變了，左側的通知與別處的按鈕要跟著重讀。 */
 export const WATCHED = 'tabloom:watched'
-const MAILS: Record<WatchMail, string> = { no: '放在首頁的「提醒」', soon: '也寄信給我，一小時最多一封', day: '也寄信給我，每天早上一封' }
+const MAILS: Record<WatchMail, string> = { no: '放在「要處理的」', soon: '也寄信給我，一小時最多一封', day: '也寄信給我，每天早上一封' }
 
 /** 左側與首頁的那一行：同一張表不管改了幾次，都只有一則。 */
 export function watchText({ table, row, label, news, sign, columns = [] }: WatchNews) {
@@ -100,13 +100,13 @@ export function WatchDialog({ db, table, onClose }: { db: string; table: Table |
       {Object.entries(MAILS).map(([k, text]) => <label className="toggle" key={k}><input type="radio" name="mail" checked={w.mail === k} disabled={busy} onChange={() => run(api.watch(w.table, w.row, k as WatchMail)).then(() => setKept(true))} />{text}</label>)}
       <p className="kept" role="status">{kept && !busy && !error && <strong>✓ 已存好{w.mail === 'no' ? '' : `，會寄到 ${me}`}</strong>}</p>
     </fieldset>
-  ) : <p>有人改了，會出現在首頁的「提醒」。</p>
+  ) : <p>有人改了，會出現在「要處理的」。</p>
   const stop = (w: Watch) => <button className="link" disabled={busy} aria-label={`取消訂閱「${nameOf(w)}」`} onClick={() => run(api.unwatch(w.id))}>取消訂閱</button>
   return (
     <Dialog title={table ? `訂閱「${table.name}」` : '我的訂閱'} use={table ? 'watch' : undefined} onClose={onClose}>
       {!list && !error && <p className="hint">讀取中…</p>}
       {list && <>
-        <Hint>別人改了資料或欄位，就在「提醒」告訴你。一次改很多筆只算一則，自己改的不算，也只會提到你看得到的內容。算出來的、從別張表帶來的欄位，和直接寫進資料庫的修改不會通知。</Hint>
+        <Hint>別人改了資料或欄位，就在「要處理的」告訴你。一次改很多筆只算一則，自己改的不算，也只會提到你看得到的內容。算出來的、從別張表帶來的欄位，和直接寫進資料庫的修改不會通知。</Hint>
         {table && (here ? <div className="watch" data-here><strong>✓ 已訂閱這張表</strong>{stop(here)}{ways(here)}</div>
           : <p><button className="primary" disabled={busy} onClick={() => run(api.watch(table.name, null))}>別人改了就通知我</button></p>)}
         {!table && !others.length && <p>還沒有訂閱。打開一張表，按「更多 ⋯」選「訂閱這張表」；只關心某一筆時，打開它按「這筆改了通知我」。</p>}

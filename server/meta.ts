@@ -80,10 +80,12 @@ const tileFields = (tables: Seen, t: Tile, keep: 'seen' | 'unseen') => {
 export function seenOnly(table: Shown, config: ViewConfig, tables: Seen): ViewConfig {
   const unseen = unseenIn(table), absent = absentIn(table), blind = blindTo(table, tables)
   const seen = (name: string) => !unseen(name), shown = (name: string) => !absent(name)
-  const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, timeline, tiles, anyone, across, wide, ...rest } = config
+  const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, timeline, tiles, anyone, across, wide, search, ...rest } = config
   const [outer, inner] = [group, subgroup].filter((name) => name !== undefined && seen(name))
   return {
     ...withFilters(rest, rest.filters.filter((f) => !blind(f))),
+    // 搜尋的字可能就是他看不到的內容。
+    ...(search && table.fields.every((f) => seen(f.name)) && !(table as { partial?: true }).partial && { search }),
     sorts: rest.sorts.filter((s) => seen(s.field)), hidden: rest.hidden.filter(shown),
     ...(by !== undefined && seen(by) && { by }), ...(outer !== undefined && { group: outer }), ...(inner !== undefined && { subgroup: inner }),
     ...(order && { order: order.filter(shown) }), ...(widths && { widths: pickKeys(widths, shown) }), ...(totals && { totals: pickKeys(totals, seen) }),

@@ -6,7 +6,7 @@ import { quote, type Db } from './db.ts'
 import { UserError } from './errors.ts'
 import { checkUnused } from './formulas.ts'
 import { checkUnlimited, limitsOn, newlySeen } from './limits.ts'
-import { textExpr, valueExpr } from './rows.ts'
+import { codesOf, textExpr, valueExpr } from './rows.ts'
 import { addLinks, checkName, checkNoCells, lookupsOf, renameField, rollupsOf, setNote } from './schema.ts'
 
 // 原本用打字的欄位（例如客戶名稱），改成從已經有的表裡挑。用名稱對應，不分大小寫，也不看前後的空白。
@@ -37,9 +37,6 @@ const mentions = (ref: string, field: Field, many: boolean) => {
   return `select t, btrim(p) as v, lower(btrim(p)) as k from ${ref} t cross join lateral ${many ? `regexp_split_to_table(${text}, '${SEPARATOR}')` : `(select ${text})`} x(p) where btrim(p) <> ''`
 }
 
-/** 登記時常打編號而不是名稱，所以對方的編號也拿來對。 */
-const CODE = /(編號|代號|代碼|序號|單號|工號|料號|卡號|型號|財編|員編|統編)$/
-const codesOf = (target: Table) => target.fields.filter((f) => f.kind === 'text' && f.name !== target.labelField && !isBorrowed(f) && !f.formula && !f.primaryKey && CODE.test(f.name)).map((f) => f.name)
 /** 每個編號是哪一筆；名稱已經有的以名稱為準。 */
 const byCode = (cat: Catalog, target: Table, label: string, codes: string[]) =>
   `select k, min(id) as id, count(distinct id) as n from (${codes.map((c) => `select ${keyOf(c)} as k, ${quote(target.primaryKey!)}::text as id from ${cat.ref(target)} where ${filled(c)}`).join(' union all ')}) c
@@ -218,8 +215,11 @@ export async function connectField(tx: pg.PoolClient, cat: Catalog, table: Table
   const mine = mentions(ref, field, many)
   const theirs = named(cat, target, label, codes)
   if (add) {
-    await tx.query(`insert into ${cat.ref(target)} (${quote(label)})
-      select v from (select k, min(v collate "C") as v, min(rank) as rank from (select *, row_number() over () as rank from (${mine}) x) m group by 1) m
+    // 這一欄打的都是編號時，新加的也是編號，不能只放進名稱。
+    const { rows: [how] } = await tx.query<{ coded: boolean }>(codes.length ? `select exists (select from (${mine}) m join (${byCode(cat, target, label, codes)}) c using (k)) and not exists (select from (${mine}) m join ${cat.ref(target)} on ${keyOf(label)} = m.k) as coded` : 'select false as coded')
+    const both = how!.coded && !cat.field(target, codes[0]!).readonly
+    await tx.query(`insert into ${cat.ref(target)} (${[label, ...(both ? [codes[0]!] : [])].map(quote).join(', ')})
+      select ${both ? 'v, v' : 'v'} from (select k, min(v collate "C") as v, min(rank) as rank from (select *, row_number() over () as rank from (${mine}) x) m group by 1) m
        where not exists (select from (${theirs}) n where n.k = m.k) order by rank`, [JSON.stringify(same)])
   }
   if (many) {

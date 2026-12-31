@@ -71,6 +71,7 @@ OIDC_CLIENT_SECRET=…
 - 類型選 OpenID Connect，開啟 Client authentication 與 Standard flow，其他登入方式都關閉。
 - Valid redirect URIs 只填 `TABLOOM_URL` 加上 `/api/auth/oidc/callback`，例如 `https://tabloom.example.com/api/auth/oidc/callback`。
 - 密鑰在 Credentials 頁。tabloom 不需要 Keycloak 的管理員帳號。
+- 想讓登入頁和 tabloom 長得一樣，見 [deploy/keycloak](deploy/keycloak/README.md)，只影響這個 client。
 
 登入後的規則：
 

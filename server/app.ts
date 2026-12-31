@@ -167,7 +167,7 @@ const across = object({
   columns: list(object({ id: { type: 'string', minLength: 1, maxLength: 40 }, path, field: name, op: { type: 'string', enum: ['count', ...rollupOp.enum] }, only: object({ match, filters }, ['match', 'filters']), title: name }, ['id', 'path']), MAX_COLUMNS),
 }, ['rows', 'columns', 'match', 'filters', 'sorts'])
 const wide = object({ rows: { ...list(name, 5), minItems: 1 }, column: name, cells: { ...list(name, 6), minItems: 0 }, every, only: { type: 'boolean' }, sheet: name, sums: { type: 'boolean' }, blocks: { type: 'boolean' }, span: { type: 'string', enum: ['week', 'month', 'year'] } }, ['rows', 'column', 'cells'])
-const viewConfig = object({ across, wide, match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, first: { type: 'boolean' }, ...arrangement, form: formConfig, anyone: list({ type: 'object' }, 2000), timeline: object({ end: name, lane: name, color: name, wait: name, part: name, mark: name, planStart: name, planEnd: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, also: list(name, 3), whole: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
+const viewConfig = object({ search: { type: 'string', maxLength: 200 }, across, wide, match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, first: { type: 'boolean' }, ...arrangement, form: formConfig, anyone: list({ type: 'object' }, 2000), timeline: object({ end: name, lane: name, color: name, wait: name, part: name, mark: name, planStart: name, planEnd: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, also: list(name, 3), whole: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
 const clock = object({ today: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, timeZone: name }, ['today', 'timeZone'])
 const numbering = object({ field: name, prefix: { type: 'string', maxLength: 100 }, width: { type: 'integer', minimum: 1, maximum: 15 } }, ['field', 'prefix', 'width'])
@@ -1323,6 +1323,13 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     await hooks.retry(req.params.id)
     return {}
   })
+  app.post<{ Params: ViewParams }>('/api/databases/:db/automations/:id/drop', { schema: { params: viewParams } }, async (req) => {
+    await outside(req)
+    await hooks.drop(req.params.id)
+    return {}
+  })
+  /** 沒送到其他系統、也不會再試的；只有管理者能處理，所以只告訴他。 */
+  app.get<Params>('/api/databases/:db/unsent', async (req) => { const { cat } = await load(req); return (await isManager(req)) ? hooks.unsent(req.params.db, cat.tables.map((t) => t.name)) : [] })
   app.get<Params>('/api/databases/:db/notices', async (req) => {
     const { target, cat } = await load(req)
     return { notices: await automations.notices(target, cat, req.params.db, req.me!.id), plans: await plans.list(cat, req.params.db, req.me!.id) }
@@ -2218,7 +2225,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
       return done
     })
     const state = await reports.add(target, cat, by, table.name, id, note.trim(), read, true)
-    return { message: `${state === 'again' ? '這一件之前已經送過，還在等維護的人處理，沒有再送一次。' : '已經替本人告訴維護的人。'}表格裡現在還是原本的內容，維護的人看過才會改；處理好之後，本人在 tabloom 的「提醒」與那一筆上面看得到結果。`, link: rowLink(database)(table.name, id) }
+    return { message: `${state === 'again' ? '這一件之前已經送過，還在等維護的人處理，沒有再送一次。' : '已經替本人告訴維護的人。'}表格裡現在還是原本的內容，維護的人看過才會改；處理好之後，本人在 tabloom 的「要處理的」與那一筆上面看得到結果。`, link: rowLink(database)(table.name, id) }
   }
 
   const saveFor = async (key: UsedKey, name: string, action: 'insert' | 'update', input: RowInput[], original?: string) => {

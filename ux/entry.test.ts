@@ -170,3 +170,95 @@ test('直接在格子裡改狀態，上面每一種有幾筆跟著變；手機�
     expect(toast.y + toast.height).toBeLessThanOrEqual(tools.y + 1)
   } finally { await world.close() }
 })
+
+for (const phone of [false, true]) test(`${phone ? '手機' : '電腦'}：打完名稱或編號沒點清單也會選好；挑不出來時不會存成空的；搜尋跟著畫面存起來`, { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  const shot = async (n: string) => { if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-${phone}-${n}.png` }) }
+  await world.call('POST', '/tables', { name: '設備台帳', fields: [{ name: '名稱', kind: 'text' }, { name: '設備編號', kind: 'text' }, { name: '地點', kind: 'text' }] })
+  for (const [名稱, 設備編號, 地點] of [['數位電表', 'E-01', '二樓'], ['示波器', 'E-02', '二樓'], ['烤箱', 'E-04', '三樓']]) await world.call('POST', '/tables/設備台帳/rows', { values: { 名稱, 設備編號, 地點 } })
+  await world.call('POST', '/tables', { name: '外借', fields: [{ name: '借用人', kind: 'text' }, { name: '設備', kind: 'link', linkTable: '設備台帳' }] })
+  const page = await world.open(browser, { phone }); page.setDefaultTimeout(6000)
+  const open = async (name: string) => { if (phone && !await page.locator('.sidebar').isVisible()) await page.getByRole('button', { name: '所有表格', exact: true }).click(); await page.locator('.sidebar').getByText(name, { exact: true }).click(); await page.getByRole('heading', { name }).waitFor() }
+  try {
+    await open('外借')
+    const add = async (who: string, what: string) => {
+      await page.getByRole('button', { name: /新增一筆/ }).first().click()
+      await page.locator('.record-field[data-field="借用人"] input').fill(who)
+      await page.locator('.record-field[data-field="設備"] input[role=combobox]').fill(what)
+      await page.locator('.choices li').first().waitFor(); await page.waitForTimeout(500)
+      await page.locator('.panel').getByRole('button', { name: '新增', exact: true }).click()
+    }
+    const saved = async () => (await world.call('POST', '/tables/外借/query', { match: 'all', filters: [], sorts: [], search: '', offset: 0, limit: 50 })).rows.map((r: { labels: Record<string, string> }) => r.labels.設備)
+    await add('甲', '數位電表')
+    await expect.poll(saved, { timeout: 5000 }).toEqual(['數位電表'])
+    if (await page.locator('.panel').isVisible()) await page.getByRole('button', { name: /關閉$/ }).first().click()
+    await add('乙', 'e-04')
+    await expect.poll(saved, { timeout: 5000 }).toEqual(['數位電表', '烤箱'])
+    if (await page.locator('.panel').isVisible()) await page.getByRole('button', { name: /關閉$/ }).first().click()
+    await add('丙', 'E-0')
+    const box = page.locator('.record-field[data-field="設備"] input[role=combobox]')
+    expect(await box.evaluate((e: HTMLInputElement) => [document.activeElement === e, e.value, e.validationMessage])).toEqual([true, 'E-0', '「E-0」還沒挑好：請從清單點一個，或把字刪掉'])
+    await shot('1-還沒挑好')
+    expect(await saved()).toHaveLength(2)
+
+    await page.reload(); await open('設備台帳')
+    await page.locator('.search input, input[type=search]').first().fill('二樓')
+    await page.getByText('烤箱').first().waitFor({ state: 'detached' })
+    const id = (await world.call('POST', '/tables/設備台帳/views', { kind: 'grid', name: '二樓的', config: { match: 'all', filters: [], sorts: [{ field: '名稱', desc: false }], hidden: [], search: '二樓' } })).id
+    await page.goto(page.url().replace(/#.*/, '')); await page.reload(); await open('設備台帳')
+    if (phone) await page.getByRole('button', { name: /^換個畫面/ }).click()
+    await page.locator('.tabs').getByText('二樓的', { exact: true }).last().click()
+    await expect.poll(() => page.locator('.search input, input[type=search]').first().inputValue()).toBe('二樓')
+    await page.getByText('數位電表').first().waitFor()
+    expect(await page.getByText('烤箱').count()).toBe(0)
+    expect(id).toBeTruthy()
+    await shot('2-搜尋')
+  } finally { await world.close() }
+})
+
+for (const phone of [false, true]) test(`${phone ? '手機' : '電腦'}：從「更多」就能整張表不給某個人看；首頁直接填得到表單；字調成特大也不重疊`, { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  const shot = async (n: string) => { if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-${phone}-${n}.png` }) }
+  await world.call('POST', '/tables', { name: '設備月報', fields: [{ name: '設備', kind: 'text' }, { name: '用了幾小時', kind: 'number' }] })
+  for (const n of ['a', 'b']) await world.call('POST', '/tables/設備月報/rows', { values: { 設備: n } })
+  const blank = { match: 'all', filters: [], sorts: [], hidden: [] }
+  await world.call('POST', '/tables/設備月報/views', { name: '每月回報', kind: 'form', config: { ...blank, form: { intro: '', fields: ['設備', '用了幾小時'], required: [] } } })
+  for (const name of ['二樓的量測儀器', '還沒修好的設備', '今年新買的']) await world.call('POST', '/tables/設備月報/views', { name, kind: 'grid', config: blank })
+  const page = await world.open(browser, { phone }); page.setDefaultTimeout(6000)
+  const reader = await world.open(browser, { as: 'view' })
+  const open = async (name: string) => { if (phone && !await page.locator('.sidebar').isVisible()) await page.getByRole('button', { name: '所有表格', exact: true }).click(); await page.locator('.sidebar').getByText(name, { exact: true }).click(); await page.getByRole('heading', { name }).waitFor() }
+  try {
+    await reader.locator('.side-tables').getByText('設備月報', { exact: true }).waitFor()
+    await open('設備月報')
+    await page.getByRole('button', { name: '表格選項' }).click()
+    await page.getByText('誰看得到', { exact: true }).click()
+    const dialog = page.locator('dialog[open]')
+    await dialog.getByRole('button', { name: '整張表' }).click()
+    await dialog.getByRole('group', { name: /^reader/ }).getByRole('button', { name: '看不到' }).click()
+    await shot('1-誰看得到')
+    await dialog.getByRole('button', { name: '儲存' }).click()
+    await dialog.getByText('已經生效').waitFor()
+    await reader.reload(); await reader.locator('.sidebar').getByText('客戶', { exact: true }).waitFor()
+    expect(await reader.locator('.side-tables').getByText('設備月報', { exact: true }).count()).toBe(0)
+    await dialog.getByRole('button', { name: '完成' }).click()
+
+    const large = () => page.evaluate(() => document.documentElement.style.setProperty('--fs', '1.3'))
+    await large()
+    if (!phone) await page.setViewportSize({ width: 1200, height: 760 })
+    await open('設備月報')
+    if (phone) await page.getByRole('button', { name: /^換個畫面/ }).click()
+    await page.locator('.tabs').getByText('二樓的量測儀器', { exact: true }).first().click(); await page.waitForTimeout(600)
+    await shot('2-特大')
+    const cross = await page.evaluate(() => {
+      const box = (s: string) => [...document.querySelectorAll(s)].filter((e) => e.checkVisibility()).map((e) => e.getBoundingClientRect())
+      return [...document.querySelectorAll('.tabs button:not([data-cut])')].filter((e) => e.checkVisibility()).filter((e) => { const a = e.getBoundingClientRect(); return box('.toolbar .search, .toolbar .primary, .steps .tool').some((b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) }).map((e) => e.textContent)
+    })
+    expect(cross).toEqual([])
+    expect(await page.locator('.table-head h1').evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
+
+    if (phone) await page.getByRole('button', { name: '首頁', exact: true }).click(); else await page.locator('.sidebar').getByText('首頁', { exact: true }).click()
+    await page.locator('.home-forms').getByText('每月回報').scrollIntoViewIfNeeded(); await shot('3-首頁')
+    await page.locator('.home-forms').getByText('每月回報').click()
+    await page.getByLabel(/用了幾小時/).waitFor()
+  } finally { await world.close() }
+})

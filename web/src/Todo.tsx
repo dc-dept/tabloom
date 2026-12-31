@@ -12,7 +12,7 @@ import { ApproveList, SentList, sentText, toApprove, useWaiting } from './Gate.t
 import { doneText } from './next.ts'
 import { NextDialog } from './NextDialog.tsx'
 import { linkTo } from './place.ts'
-import { useFewer, type Duty } from './Reminders.tsx'
+import { DUTIES, useFewer, type Duty } from './Reminders.tsx'
 import { ReportLines, toFix, useReports, useWorkCount } from './Reports.tsx'
 import { acceptedText, ReviewDialog, useReady } from './Made.tsx'
 import { MissingLines, useMissing } from './Missing.tsx'
@@ -37,6 +37,7 @@ type Apply = (table: Table, change: Change, text: string) => Promise<void>
 /** 維護的人每天看一次的地方：要做的事與可能有錯的資料，跨所有能修改的表格，處理完就沒有了。 */
 export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advised, onReview, onOpen, onWeek }: { /** 剛才在視窗裡決定的結果。 */ outcome: { text: string } | null; /** 左邊數到的每一件。 */ duties: Duty[]; /** 停下來沒人改的。 */ quiet: Quiet[]; /** 看過每週整理了。 */ onWeek: () => void; db: string; /** 自己是這個資料庫的管理者。 */ owner: boolean; tables: Table[]; /** 變了就表示 AI 又提了建議。 */ advised: string | null; /** AI 送來、等我確認的修改。 */ waiting: KeyChange[]; onReview: (c: KeyChange) => void; onOpen: (r: { table: string; view?: string }) => void }) {
   const api = useApi()
+  useEffect(() => { dispatchEvent(new Event(DUTIES)) }, [])
   const mine = useMemo(() => tables.filter((t) => t.can.update && t.primaryKey), [tables])
   const [dues, setDues] = useState<Due[] | null>(null)
   const [asked, setAsked] = useState<AskedOf[]>([])
@@ -158,7 +159,7 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
       <header className="table-head">
         <h1>要處理的</h1>
         <p role="status" className="hint">{!ready ? `正在看過每一張表…（${looked} / ${mine.length}）`
-          : `看過 ${mine.length} 張表${work + doubts ? `：${[count && `${count.toLocaleString()} 件要做`, doubts && `${doubts.toLocaleString()} 項可能有錯`].filter(Boolean).join('、')}` : ''}`}{done.size > 0 && `，這次處理了 ${done.size.toLocaleString()} 項`}</p>
+          : `${mine.length ? `看過 ${mine.length} 張表${work + doubts ? '：' : ''}` : ''}${work + doubts ? `${[count && `${count.toLocaleString()} 件要做`, doubts && `${doubts.toLocaleString()} 項可能有錯`].filter(Boolean).join('、')}` : ''}`}{done.size > 0 && `，這次處理了 ${done.size.toLocaleString()} 項`}</p>
       </header>
       <div className="todo-body">
         {error && <p className="error" role="alert">{error}</p>}

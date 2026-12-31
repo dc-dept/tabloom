@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { SplitSuggestion, Table } from '../../shared/types.ts'
 import { HowMany } from './Advice.tsx'
 import { useApi } from './api.ts'
@@ -49,8 +49,9 @@ export function Relations({ db, tables, start, near, canCreate, reload, onOpen, 
   const api = useApi()
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
   /** 圖大約有多大的地方，決定往右排還是往下排；打開之後不再變，圖才不會自己換方向。 */
-  const [room] = useState(() => ({ width: innerWidth > 760 ? innerWidth - 300 : innerWidth - 32, height: innerHeight * (innerWidth > 760 ? 0.6 : 0.5) }))
-  const diagram = useMemo(() => arrange(tables, open, room), [tables, open, room])
+  const map = useRef<HTMLDivElement>(null), [room, setRoom] = useState<{ width: number; height: number } | null>(null)
+  useLayoutEffect(() => { const wide = innerWidth > 760; setRoom({ width: (map.current?.clientWidth || (wide ? innerWidth - 300 : innerWidth - 32)) - 2, height: innerHeight * (wide ? 0.62 : 0.46) - 2 }) }, [])
+  const diagram = useMemo(() => arrange(tables, open, room ?? undefined), [tables, open, room])
   const { boxes, edges, alone } = diagram
   const [focus, setFocus] = useState<Focus>(null)
   const [wanted, setPicked] = useState(start)
@@ -103,9 +104,9 @@ export function Relations({ db, tables, start, near, canCreate, reload, onOpen, 
       )}
       {boxes.length > 0 ? (
         <div className="relation-map" data-aside={alone.length > 0 || undefined}>
-          <div>
-            <Diagram diagram={diagram} near={start ?? near} focus={focus} picked={picked} line={line ? lined : null} open={open} onFocus={setFocus} onPick={pick} onToggle={toggle}
-              onLine={(l) => { setLined(lineKey(l)); if (picked && l.from !== picked && l.to !== picked) setPicked(null) }} />
+          <div ref={map}>
+            {room && <Diagram diagram={diagram} near={start ?? near} focus={focus} picked={picked} line={line ? lined : null} open={open} onFocus={setFocus} onPick={pick} onToggle={toggle}
+              onLine={(l) => { setLined(lineKey(l)); if (picked && l.from !== picked && l.to !== picked) setPicked(null) }} />}
             <div role="status" className="told">{line && <p ref={told}>{sentenceOf(line)}<span className="hint">（{line.from}的{line.fields.map((f) => `「${f}」`).join('、')}）</span></p>}</div>
             <div className="picked-head">
               <h2>{picked ? `「${picked}」怎麼連` : '怎麼連的'}</h2>

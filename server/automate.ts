@@ -224,7 +224,7 @@ export class Automations {
   /** 會新增到他看不到的表時，只說有這一個，不說內容。 */
   async list(cat: Catalog, database: string, table: Table): Promise<Automation[]> {
     const { rows } = await this.#db.query<Omit<Automation, 'config'> & { config: AutomationConfig }>(
-      `select a.id::text, a.name, a.config, a.active, a.last, coalesce(a.error, case when a.config ? 'send' and a.user_id is distinct from d.owner_id then $3 end) as error, u.email as by, (select nullif(count(*), 0)::int from tabloom.hook_sends s where s.automation_id = a.id and s.state = 'failed') as unsent from tabloom.automations a join tabloom.databases d on d.id = a.database_id left join tabloom.users u on u.id = a.user_id
+      `select a.id::text, a.name, a.config, a.active, a.last, coalesce(a.error, case when a.config ? 'send' and a.user_id is distinct from d.owner_id then $3 end) as error, u.email as by, (select nullif(count(*), 0)::int from tabloom.hook_sends s where s.automation_id = a.id and s.state = 'failed' and s.body is not null) as unsent, (select json_build_object('count', count(*), 'error', (array_agg(s.error order by s.at desc) filter (where s.error is not null))[1]) from tabloom.hook_sends s where s.automation_id = a.id and s.state = 'waiting' having count(*) > 0) as trying from tabloom.automations a join tabloom.databases d on d.id = a.database_id left join tabloom.users u on u.id = a.user_id
         where a.database_id = $1 and a.table_name = $2 order by a.id`, [database, table.name, HANDED])
     return rows.map((r) => {
       const { config: { seenBy: _, ...config } } = r, to = config.create && cat.tables.find((t) => t.name === config.create!.table)

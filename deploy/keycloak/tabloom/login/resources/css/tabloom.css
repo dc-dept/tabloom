@@ -1,0 +1,73 @@
+/* tabloom 的登入頁。顏色、字級與圓角照 docs/design.md；改了那裡，這裡也要改。 */
+@font-face { font-family: Archivo; font-weight: 100 900; font-display: swap; src: url(../fonts/archivo.woff2) format('woff2'); }
+:root {
+  color-scheme: light;
+  --bg: #ffffff; --text: #1a211e; --muted: #5b6761; --line: #e0e5e1; --edge: #8a958f;
+  --accent: #1c5546; --on-accent: #ffffff; --danger: #b42318; --danger-soft: #fdecea; --logo: url(../img/logo.svg);
+}
+:root.pf-v5-theme-dark {
+  color-scheme: dark;
+  --bg: #15191a; --text: #e6ebe8; --muted: #98a59f; --line: #2c3432; --edge: #65716c;
+  --accent: #7fc4ae; --on-accent: #06201e; --danger: #ff8f82; --danger-soft: #41201d; --logo: url(../img/logo-dark.svg);
+}
+.login-pf body, .login-pf body :is(button, input, select, a, h1, .pf-v5-c-button) { font-family: Archivo, system-ui, "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif; }
+.login-pf body { min-height: 100dvh; height: auto; background: var(--bg); color: var(--text); font-size: 15px; line-height: 1.5; }
+
+/* 左邊登入，右邊是放大的標誌：整個網站只有這裡用大面積的顏色。 */
+.pf-v5-c-login { display: grid; grid-template-columns: minmax(440px, 5fr) 6fr; align-items: stretch; min-height: 100dvh; padding: 0; background: none; }
+.pf-v5-c-login::after { content: ''; background: #1c5546 url(../img/weave.svg) center / cover; }
+.pf-v5-c-login__container { display: flex; flex-direction: column; justify-content: center; gap: 0; width: 100%; max-width: 408px; margin: 0 auto; padding: 48px 24px 12dvh; }
+.pf-v5-c-login__header { margin: 0 0 40px; padding: 0; }
+#kc-header-wrapper { display: flex; align-items: center; gap: 10px; color: var(--text) !important; font-size: 18px; font-weight: 600; letter-spacing: 0; text-align: left; text-transform: none; }
+#kc-header-wrapper::before { content: ''; width: 26px; height: 26px; background: var(--logo) center / contain no-repeat; }
+.pf-v5-c-login__main { width: 100%; margin: 0; background: none; box-shadow: none; }
+.pf-v5-c-login__main-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0; border: 0; }
+/* 每種語言都是同一份中文，選語言沒有作用。 */
+.pf-v5-c-login__main-header-utilities { display: none; }
+#kc-page-title { color: var(--text); font-size: 34px; font-weight: 600; line-height: 1.25; }
+.pf-v5-c-login__main-body { padding: 28px 0 0; }
+.pf-v5-c-form { --pf-v5-c-form--GridGap: 20px; }
+.pf-v5-c-helper-text { margin-top: 8px; }
+
+.pf-v5-c-form__label-text { color: var(--text); font-size: 13px; font-weight: 400; }
+.pf-v5-c-form-control { --pf-v5-c-form-control--before--BorderWidth: 0; --pf-v5-c-form-control--after--BorderBottomWidth: 0; background: var(--bg); border: 1px solid var(--edge); border-radius: 5px; color: var(--text); font-size: 16px; }
+.pf-v5-c-form-control::before, .pf-v5-c-form-control::after, .pf-v5-c-button.pf-m-control::before, .pf-v5-c-button.pf-m-control::after { border: 0 !important; }
+.pf-v5-c-form-control > :is(input, select) { min-height: 44px; padding-inline: 12px; color: inherit; font-size: inherit; outline: 0; }
+.pf-v5-c-form-control:focus-within { border-color: var(--accent); outline: 1px solid var(--accent); }
+.pf-v5-c-form-control.pf-m-error { border-color: var(--danger); }
+.pf-v5-c-form-control.pf-m-readonly { border-color: var(--line); }
+/* 密碼與「看密碼」是同一個框。 */
+.pf-v5-c-input-group { gap: 0; }
+.pf-v5-c-input-group > .pf-v5-c-input-group__item { border: 0; }
+.pf-v5-c-input-group__item:first-child:not(:last-child) .pf-v5-c-form-control { border-right: 0; border-radius: 5px 0 0 5px; }
+.pf-v5-c-button.pf-m-control { min-width: 46px; height: 100%; border: 1px solid var(--edge); border-left: 0 !important; border-radius: 0 5px 5px 0; background: var(--bg); color: var(--muted); }
+.pf-v5-c-button.pf-m-control:hover { color: var(--text); }
+.pf-v5-c-input-group:focus-within :is(.pf-v5-c-form-control, .pf-m-control) { border-color: var(--accent); outline: 0; }
+.pf-v5-c-input-group:focus-within { outline: 1px solid var(--accent); border-radius: 5px; }
+.pf-v5-c-check { display: flex; align-items: center; gap: 8px; }
+.pf-v5-c-check__input { width: 16px; height: 16px; margin: 0; align-self: center; transform: none; accent-color: var(--accent); }
+.pf-v5-c-check__label { color: var(--text); font-size: 13px; }
+
+.pf-v5-c-button:is(.pf-m-primary, .pf-m-secondary) { min-height: 46px; border-radius: 5px; font-size: 15px; font-weight: 600; }
+.pf-v5-c-button.pf-m-primary { background: var(--accent); color: var(--on-accent); }
+.pf-v5-c-button.pf-m-primary:hover { background: color-mix(in srgb, var(--accent) 88%, var(--text)); }
+.pf-v5-c-button.pf-m-secondary { display: flex; align-items: center; justify-content: center; border: 1px solid var(--line); color: var(--text); }
+.pf-v5-c-button.pf-m-secondary::before, .pf-v5-c-button.pf-m-secondary::after { border: 0 !important; }
+.login-pf a:not(.pf-v5-c-button) { color: var(--accent); font-size: 13px; text-decoration: none; } .login-pf a:not(.pf-v5-c-button):hover { text-decoration: underline; text-underline-offset: 3px; }
+.login-pf :is(a, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.pf-v5-c-alert { margin: 0 0 20px; padding: 10px 12px; border: 0; border-radius: 5px; background: color-mix(in srgb, var(--accent) 10%, var(--bg)); box-shadow: none; }
+.pf-v5-c-alert.pf-m-danger { background: var(--danger-soft); } .pf-v5-c-alert__title { color: var(--text); font-size: 13px; font-weight: 400; }
+.pf-v5-c-helper-text__item-text.pf-m-error, .kc-feedback-text { color: var(--danger); font-size: 13px; } .pf-v5-c-alert .kc-feedback-text { color: var(--text); }
+.pf-v5-c-form-control.pf-m-error .pf-v5-c-form-control__utilities { color: var(--danger); }
+#kc-info { margin: 0; padding: 20px 0 0; background: none; color: var(--muted); text-align: left; }
+.pf-v5-c-login__main-footer { padding: 0; }
+
+/* 手機與窄的視窗：織紋收成最上面的一條。 */
+@media (max-width: 860px) {
+  .pf-v5-c-login { grid-template-columns: minmax(0, 1fr); grid-template-rows: 64px 1fr; }
+  .pf-v5-c-login::after { grid-row: 1; background-size: 420px; background-position: center 61%; }
+  .pf-v5-c-login__container { grid-row: 2; justify-content: flex-start; padding: 32px 24px; }
+  .pf-v5-c-login__header { margin-bottom: 28px; }
+  #kc-page-title { font-size: 28px; }
+}

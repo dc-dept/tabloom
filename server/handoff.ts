@@ -195,7 +195,7 @@ export class Handoff {
       } else if (d.tables.length) {
         await this.#once(d.database, d.owner, 'left:tables', d.tables, send, (link) => ({
           title: `「${d.name}」有 ${d.tables.length} 張表要換人負責`, lines: d.tables.slice(0, 20).map((text) => ({ text, note: '原本負責的人離開了' })),
-          more: '打開 tabloom，在「提醒」裡選由誰接手。換人之前，先由你負責。', link: { text: '打開 tabloom', url: link },
+          more: '打開 tabloom，在「要處理的」裡選由誰接手。換人之前，先由你負責。', link: { text: '打開 tabloom', url: link },
         }))
       }
     }
