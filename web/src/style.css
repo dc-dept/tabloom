@@ -3137,3 +3137,24 @@ button, th { overflow-wrap: break-word; } .menu button, .help summary { word-bre
   .actions > .why-not { flex: 0 0 100%; } .menu button { padding-inline: 8px; letter-spacing: -.02em; }
   .month > header { flex-wrap: wrap !important; height: auto !important; } .month > header h2 { min-width: max-content !important; } .month > header button { white-space: nowrap; } .day > span { padding-inline: 2px; }
 }
+
+/* ── 新設計，第二批：看板與寬表 ── */
+/* 欄用一條自己顏色的線開頭，卡片直接放在紙上，不再盒子裝盒子。 */
+.kanban { gap: 20px; }
+.kanban section { padding: 0; border-radius: 0; background: none; border-top: var(--thread) solid var(--c, var(--line)); }
+.kanban h2 { min-height: 38px; font-size: 15px; font-weight: 600; } .kanban h2 > .hint:last-child { font-weight: 400; }
+.kanban h2 .chip { padding: 0; background: none; color: var(--text); font-size: 15px; }
+.kanban .card { gap: 4px; padding: 12px 14px 13px; border-radius: var(--r); } .kanban .card:hover { border-color: var(--muted); background: var(--bg); }
+.kanban .card > strong { margin-bottom: 3px; font-size: 15.5px; }
+/* 卡片上的字和表格一樣大，才不用湊近看；欄名同寬，內容才對得齊。 */
+:is(.kanban, .gallery) .card .detail { font-size: 14px; }
+.kanban .detail > .hint:first-child { width: 3.6em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kanban section > .link { color: var(--muted); }
+.gallery .card { border-radius: var(--r); } .gallery .card:hover:not(:disabled) { border-color: var(--muted); background: var(--bg); }
+@media (max-width: 760px) {
+  .kanban section { border-top: 0; } .kanban section > .link { border-radius: var(--r); text-decoration: none; }
+  .columns button { padding-inline: 9px; border-radius: 0; } .columns button[aria-current=true] { background: none; color: var(--text); box-shadow: inset 0 calc(-1 * var(--thread)) var(--weft); }
+}
+/* 寬表是拿來看和帶走的，主要按鈕是下載；怎麼排設定好就很少再動。 */
+.view-tools > .chart-tools > button.primary { order: 7; }
+@media (min-width: 761px) { .view-tools > .chart-tools > button.primary ~ .anchor > .tool { background: none; color: var(--muted); } .view-tools > .chart-tools > button.primary ~ .anchor > .tool:hover { color: var(--text); } }
