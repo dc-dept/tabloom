@@ -90,6 +90,10 @@ jobs:
             helm lint --strict deploy/chart --set "$values,$more"
             helm template tabloom deploy/chart --set "$values,$more" > /dev/null
           done
+          # 放在子路徑、入口由叢集自己處理。
+          helm template tabloom deploy/chart --set "$values,path=/tabloom/" > /tmp/under.yaml
+          grep -q 'value: "https://tabloom.example.com/tabloom/"' /tmp/under.yaml && grep -q 'path: /tabloom$' /tmp/under.yaml
+          ! helm template tabloom deploy/chart --set "$values,ingress.enabled=false" | grep 'kind: Ingress'
           # 不是試用站又沒有寫可以連哪些主機，要擋下來。
           ! helm template tabloom deploy/chart --set "$values,trial=false" 2> /dev/null
   # 新手任務的最短路徑最花時間，自己一台機器，依名稱分成兩份（ux/part.ts）同時跑。
@@ -187,7 +191,7 @@ jobs:
           retention-days: 7
       # 放在公司的應用程式平台、自帶 PostgreSQL 的那一種：登入、分享、重新啟動、備份、還原，再搬到別的 PostgreSQL。
       - run: |
-          docker build -t tabloom .
+          docker build --build-arg COMMIT="$GITHUB_SHA" -t tabloom .
           docker build -t tabloom-db deploy/hosted
           OUTSIDE_IMAGE=postgres:18 node deploy/hosted/test.ts tabloom tabloom-db
       - if: github.event_name == 'push'

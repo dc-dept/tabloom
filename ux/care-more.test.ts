@@ -157,6 +157,7 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：改提醒前看�
 
     if (phone && !await page.locator('.sidebar').isVisible()) await page.getByRole('button', { name: '所有表格', exact: true }).click()
     await page.getByText('邀請同事、設定權限').click()
+    await page.getByRole('button', { name: /^已經在用的人/ }).click()
     await page.getByLabel(/^reader.* 看得到哪些資料$/).click()
     await dialog.getByLabel('哪一張表').selectOption('合約')
     await dialog.getByLabel('完全不給看這張表').check()

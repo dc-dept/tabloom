@@ -212,7 +212,7 @@ describe('後來加的功能', () => {
       await dialog.getByLabel('新群組的名稱').fill(name)
       await dialog.getByRole('button', { name: '建立' }).click()
       await dialog.getByRole('button', { name: `「${name}」有誰` }).waitFor()
-      await dialog.getByLabel(/加入同事的 email/).fill('amy@example.com')
+      await dialog.getByLabel('要加入誰').fill('amy@example.com')
       await dialog.getByRole('button', { name: '加入', exact: true }).click()
       await dialog.getByText(`「${name}」加入了 1 位。`).waitFor()
       if (process.env.UX_SHOT) await page.screenshot({ path: `${process.env.UX_SHOT}-groups${phone ? '-phone' : ''}.png` })

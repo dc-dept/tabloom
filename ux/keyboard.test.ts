@@ -72,7 +72,7 @@ test('鍵盤也打得開右鍵選單與單筆資料，改完、刪掉後接著�
     await page.keyboard.press('Control+a'); await typeText(page, '日日選物店'); await page.keyboard.press('Enter')
     await page.locator('.panel').waitFor({ state: 'detached' })
     await expect.poll(() => at(page)).toBe('表格')
-    await expect.poll(() => page.locator('[data-cell="1-0"]').innerText()).toContain('日日選物店')
+    await expect.poll(() => page.locator('[data-cell="1-0"]').innerText(), { timeout: 5000 }).toContain('日日選物店')
     // 用滑鼠打開的，不搶走焦點。
     await page.locator('[data-cell="2-0"]').click(); await page.getByLabel('打開「安和診所」').click(); await page.locator('.panel').waitFor()
     expect(await page.evaluate(() => !!document.activeElement!.closest('.panel form'))).toBe(false)
@@ -197,5 +197,22 @@ test('和 Excel 一樣的快速鍵：打完按方向鍵就存、F2 在字裡面�
     await press('Escape'); await push(page, '怎麼用'); await page.locator('.help-find').fill('快速鍵')
     await page.locator('.help kbd', { hasText: 'Ctrl+Enter' }).waitFor()
     if (process.env.SHOT) await page.locator('.help').screenshot({ path: `${process.env.SHOT}/help-keys.png` })
+  } finally { await world.close() }
+})
+
+test('電腦忙的時候，用鍵盤打開表格也一定先選好第一格，第一次按方向鍵就往下走', { timeout: 90_000 }, async () => {
+  const world = await newWorld()
+  try {
+    const page = await world.open(browser, { home: true })
+    page.setDefaultTimeout(15_000)
+    await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: 12 })
+    await page.keyboard.press('Tab')
+    for (let i = 0; i < 12; i++) {
+      const name = ['專案', '客戶', '工作'][i % 3]!
+      await page.locator('.side-list button', { hasText: name }).first().focus(); await page.keyboard.press('Enter')
+      await page.locator('h1').getByText(name, { exact: true }).waitFor()
+      await page.locator('.grid:focus').waitFor(); await page.waitForTimeout(300)
+      expect(await cell(page), `第 ${i + 1} 次打開`).toBe('0-0')
+    }
   } finally { await world.close() }
 })

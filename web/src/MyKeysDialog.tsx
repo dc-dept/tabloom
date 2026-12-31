@@ -6,7 +6,7 @@ import { RemoveButton } from './DatabaseDialogs.tsx'
 import { useAction } from './dialogs.tsx'
 import { textOf } from './RowHistory.tsx'
 import { CODE_NAME } from '../../shared/csv.ts'
-import { hosted } from './hosted.ts'
+import { HOME, hosted } from './hosted.ts'
 import { Dialog, isComposing, Hint } from './ui.tsx'
 import { ValueInput } from './ValueInput.tsx'
 
@@ -136,7 +136,7 @@ export function MyKeysDialog({ database, tables, onReview, onChanged, onClose }:
 function keyText({ name, write, create, confirm }: KeySettings, token: string) {
   const more = [write && 'write', create && 'create', 'history'].filter(Boolean).join(',')
   return [`這是「${name}」使用 tabloom 的金鑰，可以${canText({ write, create, confirm })}。支援 MCP 的 AI 助理用 MCP 網址，其他的匯入 API 說明。請不要公開金鑰。`,
-    `MCP 網址：${location.origin}/mcp`, `API 說明（OpenAPI）：${location.origin}/api/v1/openapi.json?can=${more}`, `金鑰：${token}`, `標頭：Authorization: Bearer ${token}`].join('\n')
+    `MCP 網址：${HOME}mcp`, `API 說明（OpenAPI）：${HOME}api/v1/openapi.json?can=${more}`, `金鑰：${token}`, `標頭：Authorization: Bearer ${token}`].join('\n')
 }
 
 interface Typed { value: CellValue; label: string | null }

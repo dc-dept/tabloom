@@ -2,6 +2,8 @@
 
 # 必填：使用者看到的網域
 host: ""
+# 放在網域的哪個路徑底下，例如 /tabloom/。不是 / 時，前面的反向代理要先拿掉這一段再轉過來，見 README
+path: /
 # 必填：第一位管理員的 email
 adminEmail: ""
 
@@ -16,6 +18,8 @@ imagePullSecrets: []
 secretName: tabloom
 
 ingress:
+  # 叢集用其他方式處理入口（例如 Istio）時設成 false，自己把流量轉到 Service
+  enabled: true
   className: ""
   # 憑證的 Secret；由平台統一處理憑證時留空
   tlsSecret: ""
@@ -37,6 +41,8 @@ oidc:
   # 使用者不能自己改 email 時才設成 true
   trustEmail: false
   groupsClaim: ""
+  # 用姓名找全公司的同事時填 keycloak；要先給查詢的權限，說明見 docs/people.md
+  directory: ""
 
 # 內部網站用公司自己的憑證機構時，填放根憑證（PEM）的 ConfigMap
 ca:

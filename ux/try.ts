@@ -22,6 +22,7 @@ import { EDITING } from './editing.ts'
 import { LIFE } from './life.ts'
 import { HARDER } from './harder.ts'
 import { KEEPER } from './keeper.ts'
+import { TAUGHT } from './taught.ts'
 import { MIXED } from './mixed.ts'
 import { NEWER } from './newer.ts'
 import { MESSY } from './messy.ts'
@@ -30,7 +31,7 @@ import { SCENARIOS } from './scenarios.ts'
 import { TASKS as SHORT, type Task } from './tasks.ts'
 import { launch, newWorld } from './world.ts'
 
-const TASKS = [...SHORT, ...SCENARIOS, ...HARDER, ...MESSY, ...EDITING, ...BIG, ...ROLES, ...GUIDES, ...LIFE, ...MIXED, ...NEWER, ...ACCEPT, ...KEEPER]
+const TASKS = [...SHORT, ...SCENARIOS, ...HARDER, ...MESSY, ...EDITING, ...BIG, ...ROLES, ...GUIDES, ...LIFE, ...MIXED, ...NEWER, ...ACCEPT, ...KEEPER, ...TAUGHT]
 
 const PORT = Number(process.env.UX_TRY_PORT ?? 4555)
 const [command = '', ...args] = process.argv.slice(2)
@@ -72,6 +73,8 @@ const busy = new Set<object>()
 
 const look = async () => {
   await now!.page.waitForTimeout(350)
+  // 導覽示範按哪裡時會自己往下走，等它停下來；人看得到後面的，截圖看不到。
+  await now!.page.waitForFunction(() => !document.querySelector('.tour[aria-busy=true]'), undefined, { timeout: 5000 }).catch(() => {})
   // 只掃過畫面的試用者看不到說明，只看得到按鈕、名稱和數字。
   if (process.env.UX_TRY_SKIM) await skim(now!.page)
   const path = join(shots, `${String(++shot).padStart(4, '0')}.png`)

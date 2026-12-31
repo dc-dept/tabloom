@@ -10,6 +10,7 @@ const TEXT_ONLY: Record<string, string> = {
   '收到連結，請我確認自己的資料': '要有人先傳連結過來',
   '改了卻寫著「等同意」': '要先有送出的修改才看得到',
   '同事說打不開、想要能看': '要看的是同事的畫面',
+  '填錯資料庫時，搬到對的那一個': '有兩個以上的資料庫才有這個選項',
   用鍵盤填得更快: '就是一張按鍵表',
   檢查誰還能用這些資料: '入口就是這一則裡的按鈕',
 }
@@ -53,9 +54,9 @@ for (const [as, phone] of [[undefined, false], [undefined, true], ['edit', false
         if (card.x < 0 || card.y < 0 || card.x + card.width > size.width || card.y + card.height > size.height) wrong.push(`「${title}」第 ${n} 步的說明超出畫面`)
         const end = tour.getByRole('button', { name: '知道了' })
         if (await end.count()) { await end.click(); await tour.waitFor({ state: 'detached' }); if (n > 4) wrong.push(`「${title}」有 ${n} 步，太長了`); break }
-        const at = (await tour.locator('.tour-foot .hint').innerText())
+        const at = (await tour.locator('.tour-count').innerText())
         await tour.getByRole('button', { name: '下一步' }).click()
-        await expect.poll(async () => await page.locator('.tour[aria-busy=false]').count() ? tour.locator('.tour-foot .hint').innerText() : at, { timeout: 15_000, message: `「${title}」停在第 ${n} 步` }).not.toBe(at)
+        await expect.poll(async () => await page.locator('.tour[aria-busy=false]').count() ? tour.locator('.tour-count').innerText() : at, { timeout: 15_000, message: `「${title}」停在第 ${n} 步` }).not.toBe(at)
       }
       await expect.poll(() => page.locator('dialog[open], .popover, .panel').count(), { message: `「${title}」看完還開著東西` }).toBe(0)
       await expect.poll(() => decodeURIComponent(page.url())).toContain('#1/專案')

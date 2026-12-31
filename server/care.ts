@@ -35,6 +35,8 @@ export async function careOf(db: Db, target: Db, cat: Catalog, table: Table, { d
   const oid = await tableOid(target, cat, table)
   const keeper = await keepers(db, database), now = keeper.of(table.name, oid), gone = keeper.assigned(table.name, oid)?.here === false
   const who = { who: now.email, mine: now.id === user, ...(now.id === keeper.owner.id && !keeper.owner.active ? { left: 'nobody' as const } : gone && { left: 'keeper' as const }) }
+  const { rows: [made] } = await db.query<{ program: string; by: string }>('select m.program, u.email as by from tabloom.made_tables m join tabloom.users u on u.id = m.user_id where m.database_id = $1 and m.table_name = $2', [database, table.name])
+  if (made) Object.assign(who, { made })
   if (!seesAll(table)) return { ...who, at: null, outside: false }
   // 連結跟著變空白不算有人改過。
   const { rows: [last] } = await db.query<{ at: string | null }>(`select to_json(max(at)) #>> '{}' as at from tabloom.history where database_id = $1 and table_oid = $2 and action <> 'link'`, [database, oid])

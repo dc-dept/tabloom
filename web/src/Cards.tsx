@@ -1,4 +1,5 @@
-import { Fragment, type ReactNode } from 'react'
+import { useRef, Fragment, type ReactNode } from 'react'
+import { useSweep } from './sweep.ts'
 import type { Arrangement, Field, Group, GroupPath, Row, RowPage, Table, Totals } from '../../shared/types.ts'
 import { ENDS, lowOf } from './names.ts'
 import { statusField } from './StatusTabs.tsx'
@@ -30,6 +31,8 @@ interface Props {
   checked: ReadonlySet<string>
   /** 不能修改也不能刪除時，勾起來沒有用。 */
   onCheck: ((ids: ReadonlySet<string>) => void) | null
+  /** 長按一張就開始勾；還沒按「選取」時也可以。 */
+  onHold: ((ids: ReadonlySet<string>) => void) | null
   /** 連同別頁的一起勾。 */
   onCheckAll: (() => void) | null
   total: number
@@ -42,7 +45,8 @@ interface Props {
 }
 
 /** 手機上的表格：一筆一張卡片，不必左右捲動就看得到每一項內容。 */
-export function Cards({ filtered, table, fields, page, terms, groupBy, due, arrangement, sortedByGroup, checked, onCheck, onCheckAll, total, onToggleGroup, onOpen, onAddField, wanted, foot }: Props) {
+export function Cards({ filtered, table, fields, page, terms, groupBy, due, arrangement, sortedByGroup, checked, onCheck, onHold, onCheckAll, total, onToggleGroup, onOpen, onAddField, wanted, foot }: Props) {
+  const box = useRef<HTMLDivElement>(null), sweep = useSweep({ box, ids: page.rows.flatMap((r) => r.id ?? []), checked, onCheck: onHold })
   const paintRow = usePaint(table), waiting = useWaitingCells(table)
   const low = table.fields.some((f) => f.rollup) ? lowOf(table.fields) : null
   const title = fields.find((f) => f.name === table.labelField) ?? fields[0]
@@ -66,11 +70,11 @@ export function Cards({ filtered, table, fields, page, terms, groupBy, due, arra
     const short = low && Number(row.values[low.level[0]!.name] ?? 0) < Number(row.values[low.floor[0]!.name] ?? 0)
     const name = title ? display(title, row) : ''
     return (
-      <li key={row.key ?? row.id ?? i} className="card" {...tint(painted.row ?? (title && painted.cells[title.name]))} onClick={() => onOpen(row)}>
+      <li key={row.key ?? row.id ?? i} data-id={row.id ?? undefined} data-hold={(onHold && !!row.id) || undefined} onTouchStart={onHold && row.id ? (e) => { if (!(e.target as Element).closest('a')) sweep.hold(e, row.id!) } : undefined} className="card" {...tint(painted.row ?? (title && painted.cells[title.name]))} onClick={() => onOpen(row)}>
         {onCheck && row.id && (
           <label className="card-check" onClick={(e) => e.stopPropagation()}>
             <input type="checkbox" aria-label={`選取「${name || rowTitle(table, row)}」`} checked={checked.has(row.id)}
-              onChange={(e) => { const ids = new Set(checked); if (e.target.checked) ids.add(row.id!); else ids.delete(row.id!); onCheck(ids) }} />
+              onChange={(e) => sweep.tick(row.id!, (e.nativeEvent as MouseEvent).shiftKey)} />
           </label>
         )}
         <button className="card-title"><span>{name ? <Found text={name} terms={terms} /> : rowTitle(table, row)}{short && <span className="mark-low">低於{low.floor[0]!.name}</span>}<WaitingMark at={waiting.get(row.id ?? '')} />{title && <WaitingMark at={waiting.get(`${row.id}\n${title.name}`)} />}</span></button>
@@ -138,10 +142,10 @@ export function Cards({ filtered, table, fields, page, terms, groupBy, due, arra
     return { at: ranked ? order.findIndex((o) => o.path[0] === g.path[0]) : 0, node: <Fragment key={JSON.stringify(g.path)}>{head(g)}{r > from && <ul>{page.rows.slice(from, r).map(card)}</ul>}</Fragment> }
   }).toSorted((a, b) => a.at - b.at).map((g) => g.node)
   return (
-    <div className="cards" aria-label={table.name}>
+    <div className="cards" ref={box} aria-label={table.name}>
       {onCheck && page.rows.length > 1 && (onCheckAll || total === page.rows.length) && (
         <label className="check-all"><input type="checkbox" checked={checked.size >= total} onChange={(e) => { if (!e.target.checked) onCheck(new Set()); else if (onCheckAll) onCheckAll(); else onCheck(new Set(page.rows.flatMap((r) => r.id ?? []))) }} />
-          全選這 {total.toLocaleString()} 筆，一起修改</label>
+          全選這 {total.toLocaleString()} 筆，一起改或刪</label>
       )}
       {compared && (
         <ol className="group-sums" aria-label={`每個${groupBy[0]!.name}的${summed!.name}合計`}>
@@ -153,7 +157,7 @@ export function Cards({ filtered, table, fields, page, terms, groupBy, due, arra
       {groups}
       {r < page.rows.length && <ul>{page.rows.slice(r).map(card)}</ul>}
       {sums(page.totals)}
-      {table.can.alter && <button className="link" data-guide="add-field" onClick={onAddField}>＋ 新增欄位</button>}
+      {table.can.alter && !(filtered && !total) && <button className="link" data-guide="add-field" onClick={onAddField}>＋ 新增欄位</button>}
       {foot}
     </div>
   )

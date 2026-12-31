@@ -26,7 +26,7 @@ export function howUsed(kind: ViewKind | 'base', c: ViewConfig, name: string): H
   if (Object.entries(timeline ?? {}).some(([key, f]) => f === name && !['lane', 'color'].includes(key))) how.add('date')
   if (timeline?.lane === name || timeline?.color === name) how.add('group')
   if (c.wide && [...c.wide.rows, c.wide.column, c.wide.sheet].includes(name)) how.add('group')
-  if (c.wide?.cells.includes(name)) how.add('column')
+  if (c.wide?.cells.includes(name) || c.sets?.some((s) => s.parts.some((p) => p.field === name))) how.add('column')
   if (c.totals && name in c.totals) how.add('total')
   if (c.marks?.some((m) => markFilters(m).some((f) => uses(f, name)))) how.add('color')
   return [...how]
@@ -92,7 +92,7 @@ export async function findUses(settings: Db, all: Catalog, mine: Catalog, user: 
     if (other) { unseen.mine++; who.add(v.owner!); continue }
     if (!seen(v.table_name)) { unseen.other++; continue }
     const kind = v.kind === 'overview' ? 'report' : v.kind === 'form' || v.kind === 'across' || v.kind === 'base' ? v.kind : 'view'
-    found.push({ kind, table: v.table_name, name: v.kind === 'base' ? '' : seenName(mine.tables, seen(v.table_name)!, v), ...use, ...((v.delivery || typeof v.teams === 'number') && { sends: true as const }) })
+    found.push({ kind, table: v.table_name, name: v.kind === 'base' ? '' : seenName(mine, seen(v.table_name)!, v), ...use, ...((v.delivery || typeof v.teams === 'number') && { sends: true as const }) })
   }
 
   const { rows: automations } = await settings.query<{ table: string; name: string; config: AutomationConfig; user: string | null }>(

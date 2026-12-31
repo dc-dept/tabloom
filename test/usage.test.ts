@@ -8,6 +8,7 @@ const DB = '/api/databases/:db', TABLE = `${DB}/tables/:table`
 const DOES: Record<string, [string, object?][]> = {
   import: [[`POST ${DB}/import`], [`POST ${TABLE}/import`], [`POST ${TABLE}/paste`, { expect: [] }]],
   books: [[`POST ${DB}/books`]], table: [[`POST ${DB}/tables`]], template: [[`POST ${DB}/templates`]], samples: [[`POST ${TABLE}/changes`, { remove: ['1'] }]],
+  relocate: [[`POST ${DB}/moves`]],
   field: [[`POST ${TABLE}/fields`], [`POST ${TABLE}/cells`], [`PUT ${TABLE}/formulas`], [`PUT ${TABLE}/rollups`], [`PUT ${TABLE}/fields/:field/lookups`]],
   view: [[`POST ${TABLE}/views`, { kind: 'kanban' }]], remind: [[`POST ${TABLE}/views`, { config: { remind: {} } }], [`PATCH ${DB}/views/:id`]],
   teams: [[`PUT ${DB}/views/:id/teams`], [`DELETE ${DB}/views/:id/teams`]], delivery: [[`PUT ${DB}/deliveries/:what`], [`DELETE ${DB}/deliveries/:what`]],

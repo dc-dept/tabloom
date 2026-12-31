@@ -95,6 +95,7 @@ test('移除同事時分清楚只離開這個資料庫，還是離職了要停�
     const count = async (sql: string) => (await world.pool.query(sql)).rowCount
     const MEMBER = `select from tabloom.members m join tabloom.users u on u.id = m.user_id where u.email = 'leaver@example.com'`
     await boss.getByText('邀請同事、設定權限').click()
+    await boss.getByRole('button', { name: /^已經在用的人/ }).click()
     await boss.getByRole('button', { name: '移除 leaver@example.com' }).click()
     expect(await count(MEMBER)).toBe(1)
     const ways = boss.getByRole('group', { name: '怎麼移除 leaver@example.com' })
@@ -109,6 +110,7 @@ test('移除同事時分清楚只離開這個資料庫，還是離職了要停�
     await world.pool.query(`insert into tabloom.checks (database_id, table_name, user_id, every) select d.id, '工作', u.id, 90 from tabloom.databases d, tabloom.users u where u.email = 'gone@example.com'`)
     await boss.reload()
     await boss.getByText('邀請同事、設定權限').click()
+    await boss.getByRole('button', { name: /^已經在用的人/ }).click()
     await boss.getByRole('button', { name: '移除 gone@example.com' }).click()
     await boss.getByRole('button', { name: '停用 gone@example.com' }).click()
     await boss.getByText('他負責的 1 張表，先由管理者接手').waitFor()

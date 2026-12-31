@@ -201,3 +201,35 @@ test('部門跟著每次登入更新；沒有設定要讀就不記，給的不�
   await signIn(amy, grouped)
   expect(await saved()).toEqual([])
 })
+
+test('放在網站的子路徑時，轉址、cookie 與給別的程式的網址都帶著路徑', async () => {
+  // 前面的反向代理拿掉 /apps/tabloom 才轉過來，所以要求的路由和平常一樣。
+  const home = `http://${host}/apps/tabloom/`
+  const under = await createApp({ pool, secret: 'x'.repeat(32), url: home.slice(0, -1), oidc: { issuer, clientId: 'tabloom', clientSecret: 'secret' } })
+  try {
+    const paths = (res: { cookies: { name: string; path?: string }[] }) => Object.fromEntries(res.cookies.map((c) => [c.name, c.path]))
+    person = { sub: 'sub-path', email: 'path@example.com', email_verified: true }
+    const asked = await under.app.inject({ url: '/api/auth/oidc/login?to=1', headers: { host } })
+    expect(paths(asked)).toEqual({ tabloom_oidc: '/apps/tabloom/api/auth/oidc/callback' })
+    const query = new URL(asked.headers.location as string).searchParams
+    expect(query.get('redirect_uri')).toBe(`${home}api/auth/oidc/callback`)
+    codes.set('under', query)
+    const back = await under.app.inject({ url: `/api/auth/oidc/callback?code=under&state=${query.get('state')}`, headers: { host, cookie: cookies(asked) } })
+    expect(back.headers.location).toBe(`${home}#1`)
+    expect(paths(back)).toMatchObject({ tabloom_session: '/apps/tabloom/', tabloom_company: '/apps/tabloom/api/logout' })
+    // 重新整理之後還是登入的。
+    expect((await under.app.inject({ url: '/api/me', headers: { host, cookie: cookies(back) } })).json().me).toMatchObject({ email: 'path@example.com' })
+
+    const out = await under.app.inject({ method: 'POST', url: '/api/logout', payload: {}, headers: { host, cookie: cookies(back) } })
+    expect(out.json()).toEqual({ next: '/apps/tabloom/api/logout/company' })
+    expect(paths(out)).toEqual({ tabloom_session: '/apps/tabloom/' })
+    const end = await under.app.inject({ url: '/api/logout/company', headers: { host, cookie: cookies(back) } })
+    expect(new URL(end.headers.location as string).searchParams.get('post_logout_redirect_uri')).toBe(`${home}api/auth/oidc/callback`)
+    expect((await under.app.inject({ url: '/api/auth/oidc/callback', headers: { host } })).headers.location).toBe(home)
+
+    expect((await under.app.inject({ url: '/api/v1/openapi.json', headers: { host } })).json().servers).toEqual([{ url: `${home}api/v1` }])
+    // 主機名稱與來源照樣檢查。
+    expect((await under.app.inject({ url: '/api/me', headers: { host: 'other.example.com' } })).statusCode).toBe(403)
+    expect((await under.app.inject({ method: 'POST', url: '/api/logout', payload: {}, headers: { host, origin: 'http://other.example.com' } })).statusCode).toBe(403)
+  } finally { await under.app.close() }
+})
