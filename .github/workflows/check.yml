@@ -5,9 +5,10 @@ on:
     branches: [main]
 permissions:
   contents: read
-# 同一個 PR 有新的 commit 時，舊的檢查不必跑完。main 的每一次都要跑完，所以各自一組。
+# 同一個 PR 有新的 commit 時，舊的檢查不必跑完。main 已經開始的一定跑完；還在排隊的只留最新一次，它已經包含前面的內容。
+# 不然連續合併好幾個時，每一次都要一小時，最新版的映像檔會等上半天。
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   check:
