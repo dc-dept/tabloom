@@ -2949,3 +2949,4 @@ form > .actions.stay { flex-wrap: wrap; }
 .cell-panel-parts input[type=checkbox] { width: 28px; height: 28px; } .cell-panel-do { display: flex; align-items: center; gap: 10px; } .cell-panel-do button:not(.link) { flex: 1; min-height: 46px; }
 .table-head > .tabs .others { display: none; } /* 自己一排時旁邊還有「＋ 圖表、日曆…」，字調大會放不下。 */
 .paste-file { display: grid; gap: 8px; } .paste-file .file-pick { min-height: 0; } .paste-file .hint { white-space: normal; } .paste[data-over] .file-pick { border-color: var(--accent); background: var(--accent-soft); }
+.merge-list li > p { margin: 0; padding: 8px 14px; } .paste-scroll h3 + p { margin: 4px 0 0; }

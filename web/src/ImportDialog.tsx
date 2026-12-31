@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { firstSheet, openBook, otherSheets } from '../../shared/book.ts'
-import { fieldNames, kindsForNew } from '../../shared/csv.ts'
+import { fieldNames, kindsForNew, toTsv } from '../../shared/csv.ts'
 import { fillIn, matchFields } from '../../shared/match.ts'
 import { arrange, findTogether, ORIGINAL, whyNot, type Choice, type Together } from '../../shared/pieces.ts'
 import { explainColumn, tableTitle, tidy, tidyValues, UNNAMED, type TidyOptions } from '../../shared/tidy.ts'
@@ -17,12 +17,13 @@ import { useAction } from './dialogs.tsx'
 import { KIND_LABEL } from '../../shared/columns.ts'
 import { KINDS } from './format.ts'
 import { LastBooks } from './LastBooks.tsx'
+import { Differences, Names, type Use } from './Differences.tsx'
 import { MergeList } from './MergeList.tsx'
 import { useDoubts } from './Doubts.tsx'
 import { ReadNotes } from './ReadNotes.tsx'
 import { SplitCells } from './SplitCells.tsx'
 import { SimilarNote, useSimilar } from './Similar.tsx'
-import { Dialog, FilePick, Tallies } from './ui.tsx'
+import { Dialog, FilePick } from './ui.tsx'
 
 /** 一般的檔案 10 MB 就有好幾萬筆；有圖片的 Excel 檔大得多。 */
 const MAX_MB = 10, MAX_PICTURES_MB = 100
@@ -66,6 +67,19 @@ const splitsIn = (read: Read, about: string[], to: Table | null): Splits => {
 }
 const arranged = (read: Read, { list, choices }: Splits, about: string[]) => arrange(read.header, read.rows, list, choices, { about })
 
+/** 讀得乾淨的一份小清單，當成貼上的內容；要選工作表、有圖片、要整理或要拆開的，交給匯入問清楚。 */
+export async function asPasted(file: File, to: Table, most: number): Promise<string | null> {
+  try {
+    const { sheets, name } = await openFile(file), { index, data } = await firstSheet(sheets)
+    const read = tidy(data, {})
+    if (otherSheets(sheets, index).length || data.pictures?.size || data.uncalculated || read.notes.length || read.parts.length > 1 || read.head === null || !read.rows.length || read.rows.length > most || read.header.length > 200) return null
+    if (splitsIn(readSheet(data, {}, name), [name], to).list.length) return null
+    return toTsv([read.header, ...read.rows])
+  } catch {
+    return null // 讀不出來的原因由匯入說明。
+  }
+}
+
 const SKIP = '', NONE: string[][] = []
 
 /** into 是 null 時建立新表格，否則加到既有的表格。tables 用來發現其實已經有同名的表格。 */
@@ -97,6 +111,8 @@ export function ImportDialog({ start, near = null, canCreate = true, onBooks, in
   useEffect(() => { if (checked) form.current?.querySelector('[data-first]')?.scrollIntoView({ block: 'center' }) }, [checked])
   // 看過之後決定不要放進去的列。
   const [skip, setSkip] = useState<number[]>([])
+  /** 看過差異之後要不要寫入。 */
+  const [use, setUse] = useState<Use>('write'), looking = use === 'look' && !!checked?.merge
 
   const writableIn = (t: Table | null) => t?.fields.filter((f) => !f.readonly) ?? []
   const writable = writableIn(table)
@@ -199,7 +215,11 @@ export function ImportDialog({ start, near = null, canCreate = true, onBooks, in
   }
   /** 看過之後又被別人改過的是哪幾列。 */
   const [changed, setChanged] = useState<number[]>([])
-  const check = useAction(async (by: string, names: boolean = addNames) => { setMatch(by); setChecked(null); setSkip([]); setChanged([]); const next = await send(true, by, names); setChecked(next); setSkip(next.merge?.doubts?.map((d) => d.at) ?? []) }, () => {})
+  const check = useAction(async (by: string, names: boolean = addNames, first = false) => { setMatch(by); setChecked(null); setSkip([]); setChanged([])
+    let next = await send(true, by, names)
+    // 已經在這張表的選單裡說要和它比，就直接比，不用再問要不要更新。
+    if (!by && first && start && into && next.existing?.field) { setMatch(next.existing.field); next = await send(true, next.existing.field, names) }
+    setChecked(next); setSkip(next.merge?.doubts?.map((d) => d.at) ?? []) }, () => {})
   const commit = useAction(async () => {
     const done = await send(false)
     if (!done.moved) { await onDone(done); return onClose() }
@@ -235,7 +255,7 @@ export function ImportDialog({ start, near = null, canCreate = true, onBooks, in
 
   return (
     <Dialog use="import" title={table ? `匯入檔案到「${table.name}」` : '匯入 Excel 或 CSV'} onClose={onClose} wide>
-      <form ref={form} onSubmit={(e) => { e.preventDefault(); if (checked) commit.run(); else if (file) check.run(match) }}>
+      <form ref={form} onSubmit={(e) => { e.preventDefault(); if (looking) onClose(); else if (checked) commit.run(); else if (file) check.run(match, addNames, true) }}>
         {!file ? <>
           <label>{open.busy ? '讀取中…' : `${onBooks ? '可以一次選好幾個，' : ''}10 MB 以內（有圖片 100 MB）`}
             <FilePick accept={SHEET_TYPES} autoFocus disabled={open.busy} onPick={(picked) => open.run(picked)} onMany={onBooks} />
@@ -352,8 +372,8 @@ export function ImportDialog({ start, near = null, canCreate = true, onBooks, in
             )}
             {checked?.merge && (
               <div className="outcome" role="status" data-first>
-                <Tallies list={[[checked.merge.updated, '更新', 'main'], [checked.merge.added, '新增', 'main'], [checked.merge.same, '內容相同'], [checked.merge.untouched, '不在檔案裡，不動']]} />
-                <details>
+                <Differences same={checked.merge.same} changed={checked.merge.updated} listOnly={checked.merge.added} tableOnly={checked.merge.untouched} use={use} onUse={setUse} note="看完就好，什麼都不會改" />
+                {looking ? <Names title="只在表格裡的" names={checked.merge.untouchedNames} total={checked.merge.untouched} /> : <details>
                   <summary>哪些不會動</summary>
                   <ul>
                     {checked.merge.untouched > 0 && <li>不在檔案裡的 {checked.merge.untouched.toLocaleString()} 筆：{checked.merge.untouchedNames.join('、')}{checked.merge.untouched > checked.merge.untouchedNames.length && '…'}</li>}
@@ -361,14 +381,14 @@ export function ImportDialog({ start, near = null, canCreate = true, onBooks, in
                     <li>檔案裡空白的格子，會保留表格原本的內容。</li>
                     {checked.merge.kept > 0 && <li>有 {checked.merge.kept.toLocaleString()} 格不符合欄位類型，也會保留原本的內容。</li>}
                   </ul>
-                </details>
+                </details>}
               </div>
             )}
             {checked?.merge && table && (
-              <MergeList table={table} match={match} merge={checked.merge} skip={skip} onSkip={setSkip}
+              <MergeList looking={looking} table={table} match={match} merge={checked.merge} skip={skip} onSkip={setSkip}
                 cell={(at, field) => placedCell(dated!.rows[at]?.[targets.indexOf(field)] ?? '', targets.indexOf(field))} />
             )}
-            {checked?.newNames && <NewNamesNote list={checked.newNames} add={addNames} onAdd={(add) => { setAddNames(add); check.run(match, add) }} />}
+            {checked?.newNames && !looking && <NewNamesNote list={checked.newNames} add={addNames} onAdd={(add) => { setAddNames(add); check.run(match, add) }} />}
             {checked && (checked.blanked > 0 ? (
               <div className="notice warn" role="status" data-first>
                 <strong>有 {checked.blanked.toLocaleString()} 格不符合欄位類型</strong>，匯入後會變成空白，例如：
@@ -383,7 +403,7 @@ export function ImportDialog({ start, near = null, canCreate = true, onBooks, in
           <button type="button" onClick={onClose}>取消</button>
           {!file ? null
             : !checked ? <button className="primary" disabled={busy || nothing || !!duplicate || !!twin || !table && !canCreate || !!unready}>{check.busy ? working || '檢查中…' : '檢查'}</button>
-              : <button className={checked.blanked ? 'danger' : checked.existing ? '' : 'primary'} disabled={busy || (checked.merge && checked.merge.updated + checked.merge.added <= skip.length)}>
+              : looking ? <button className="primary">核對完了，關閉</button> : <button className={checked.blanked ? 'danger' : checked.existing ? '' : 'primary'} disabled={busy || (checked.merge && checked.merge.updated + checked.merge.added <= skip.length)}>
                 {commit.busy ? working || '匯入中…' : checked.merge ? (skip.length ? `更新表格，跳過 ${skip.length.toLocaleString()} 筆` : '更新表格') : `${checked.existing ? '仍然全部新增，' : '匯入 '}${checked.rows.toLocaleString()} 筆${checked.blanked ? `，清空 ${checked.blanked.toLocaleString()} 格` : ''}`}
               </button>}
           {/* 直接新增會重複，所以更新才是主要的按鈕，而且一定看得到。 */}

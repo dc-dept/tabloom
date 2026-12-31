@@ -17,7 +17,7 @@ const option = async (page: Page, name: string) => { await page.getByLabel('表�
 test('不能新增欄位的人核對名單時，要自己選寫在哪一欄，不會先選好工號', { timeout: 30_000 }, async () => {
   const page = await enter({ as: 'edit' })
   await table(page, '名冊')
-  await option(page, '盤點、點名')
+  await option(page, '匯入、核對名單')
   await page.locator('.paste textarea').fill('姓名\n王小明\n陳怡君')
   const into = page.getByLabel('寫在哪一欄')
   await into.waitFor()
