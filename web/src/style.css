@@ -1991,6 +1991,7 @@ input[type=search]::-webkit-search-cancel-button { appearance: none; width: 16px
 .people li:has(.sees) select { margin: 0; }
 @media (max-width: 760px) { .way.parts { gap: 4px; } .way.parts button { padding-inline: 2px; font-size: 14px; white-space: nowrap; } }
 .dialog-body > .way.parts ~ form:not(:last-child) > .actions:last-child { margin-bottom: 0; } .way.parts ~ form label > .hint { color: var(--muted); font-size: 14px; }
+@media (min-width: 761px) { .people.using li:has(.sees) > select { width: 104px; } }
 .people.using { max-height: none; margin: 0; } .people.using > li { padding: 10px 0; } .people .more { flex-basis: 100%; margin: 0; }
 .member-line > .sees[aria-expanded]::after { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 2px 3px 6px; border: solid; border-width: 0 1.5px 1.5px 0; rotate: 45deg; } .member-line > .sees[aria-expanded=true]::after { margin-bottom: 0; rotate: 225deg; }
 .member-more { grid-column: 1 / -1; flex-basis: 100%; display: grid; gap: 6px; padding: 10px 12px; border-radius: 8px; background: var(--panel); font-size: 14px; } .member-more p { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0; } .member-more p > span:first-child { flex: 1 1 auto; } .member-more input[type=date] { width: auto; }

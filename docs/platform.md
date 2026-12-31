@@ -28,6 +28,8 @@ PLATFORM={"launch":"ticket","userToken":"x-user","requestId":"x-request-id","err
 
 `DATABASE_URL`、`TABLOOM_SECRET` 與 `DATABASE_HOSTS` 和平常一樣；要讓各部門申請資料庫時，加上 `PROVISION_URL`（見[依業務申請與配發資料庫](provision.md)）。不能同時使用 `OIDC_*`。健康檢查用 `/health`，不必登入，也不查資料庫。映像檔用一般使用者（1000）執行，不需要寫入磁碟。
 
+分享時要用姓名找全公司的同事，請管理登入服務的人給 tabloom 查詢的權限，再設定 `DIRECTORY=keycloak`，說明見 [people.md](people.md)。
+
 ## 平台的 AI 助手
 
 有些平台會讀應用程式附的助手設定（名稱、範例問題、提示詞）。把平台要的 JSON 放在 `ASSISTANT`，tabloom 就原樣放在 `/assistant.json`，不用登入就讀得到，所以不要寫機密。

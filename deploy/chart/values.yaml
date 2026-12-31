@@ -37,6 +37,8 @@ oidc:
   # 使用者不能自己改 email 時才設成 true
   trustEmail: false
   groupsClaim: ""
+  # 用姓名找全公司的同事時填 keycloak；要先給查詢的權限，說明見 docs/people.md
+  directory: ""
 
 # 內部網站用公司自己的憑證機構時，填放根憑證（PEM）的 ConfigMap
 ca:

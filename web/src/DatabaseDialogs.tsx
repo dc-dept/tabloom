@@ -274,7 +274,7 @@ function MemberMore({ member: m, sees, open, onOpen, onLimit, onUntil, onFollow,
   return (
     <>
       <div className="member-line">
-        {m.access ? <button type="button" className={broken ? 'sees danger-text' : 'sees'} aria-label={`${m.email} 看得到哪些資料`} title={m.limits.map((l) => `${l.table}（${l.hidden ? '看不到' : [l.filters.length ? '部分資料' : '', columnsText(l.columns)].filter(Boolean).join('，')}）`).join('、')} onClick={onLimit}>{now}</button> : <span className="sees">{now}</span>}
+        {m.access ? <button type="button" className={broken ? 'sees danger-text' : 'sees'} aria-label={`${m.email} 看得到哪些資料`} title={m.limits.map((l) => `${l.table}（${l.hidden ? '看不到' : [l.filters.length ? '部分資料' : '', columnsText(l.columns)].filter(Boolean).join('，')}）`).join('、')} onClick={onLimit}>{now}（更改）</button> : <span className="sees">{now}</span>}
         <button type="button" className="sees" aria-expanded={open} aria-label={`${m.email} 的其他設定`} onClick={onOpen}>更多</button>
       </div>
       {open && (
