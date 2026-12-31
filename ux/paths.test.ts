@@ -1230,7 +1230,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.click('放進「分機表」'); await p.click('檢查')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-merge1.png` })
     await p.click('更新原有的資料')
-    await p.page.locator('.tallies').getByText('1 新增').waitFor()
+    await p.page.locator('.tallies').getByText('1 只在名單上').waitFor()
     // 只列出不一樣的，看得到原本的內容；不要的可以拿掉。
     const changed = p.page.getByRole('region', { name: '會更新的' })
     expect(await changed.locator('del').allInnerTexts()).toEqual(['102'])
