@@ -15,6 +15,7 @@ import { cardColor, usePaint } from './marks.ts'
 import { holdDrag } from './hold.ts'
 import { usePhone } from './phone.ts'
 import { track } from './track.ts'
+import { byKey } from './focus.ts'
 
 /** 伺服器一次最多給的筆數。 */
 const MAX = 500
@@ -659,9 +660,10 @@ export function Timeline(props: LayoutProps) {
     if (end.y < el.scrollTop + 70 || end.y > el.scrollTop + el.clientHeight - 20) el.scrollTop = end.y - el.clientHeight / 2
   }
   const closeLine = () => {
-    const keyed = line?.keyed
+    // 用滑鼠或手指點開、按 Esc 關掉的也停回線上，不然焦點會回到上面的按鈕，畫面跟著跳走。
+    const back = line?.keyed || (line && byKey()), key = line?.keys[0]
     setLine(null); setAimed(null)
-    if (keyed) setTimeout(() => (grid.current?.querySelector<SVGElement>('.time-waits [tabindex="0"]'))?.focus())
+    if (back) setTimeout(() => { const all = [...grid.current?.querySelectorAll<SVGElement>('.time-waits [data-line]') ?? []]; (all.find((g) => g.dataset.line === key) ?? all.find((g) => g.tabIndex === 0))?.focus({ preventScroll: true }) })
   }
   const both = (l: WaitLine) => ({ from: known.get(l.from)!, to: known.get(l.to)! })
   /** 用 Tab 走到線只停一次，再用方向鍵換一條。 */

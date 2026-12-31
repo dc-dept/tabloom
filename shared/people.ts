@@ -98,13 +98,13 @@ const flat = (text: string | null) => (text ?? '').normalize('NFKC').toLowerCase
 const wordsOf = (text: string | null) => (text ?? '').normalize('NFKC').toLowerCase().split(/[\s,]+/).filter(Boolean)
 const sorted = (text: string | null) => wordsOf(text).toSorted().join(' ')
 
-/** 打的字和這個人有多像：3 是一樣，2 是開頭一樣，1 是有一部分，0 是不符合。 */
+/** 打的字和這個人有多像：3 是一樣，2 是開頭一樣，1 是有一部分，0 是不符合。email 只比 @ 前面，後面大家都一樣；打到一半的 email 也只看前面。 */
 export function likeness(p: Person, typed: string): number {
   const q = flat(typed), local = p.email.split('@')[0]!
   if (!q) return 0
-  const own = [flat(p.name), flat(p.account), p.email.toLowerCase(), local.toLowerCase()].filter(Boolean)
-  if (own.includes(q) || (p.name && sorted(p.name) === sorted(typed))) return 3
-  if (own.some((t) => t.startsWith(q))) return 2
+  const own = [flat(p.name), flat(p.account), local.toLowerCase()].filter(Boolean)
+  if (own.includes(q) || p.email.toLowerCase() === q || (p.name && sorted(p.name) === sorted(typed))) return 3
+  if (own.some((t) => t.startsWith(q)) || (q.startsWith(`${local.toLowerCase()}@`) && p.email.toLowerCase().startsWith(q))) return 2
   return wordsOf(typed).every((w) => own.some((t) => t.includes(flat(w)))) ? 1 : 0
 }
 

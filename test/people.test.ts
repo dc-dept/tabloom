@@ -48,7 +48,8 @@ test('姓名、帳號、email 的一部分都找得到；整個一樣的分開',
   expect(exact('TRAIN.LIN')).toEqual(['rain@example.com'])
   expect(exact('yijun')).toEqual(['yijun@example.com'])
   expect(near('chang a')).toEqual(['amy@example.com'])
-  expect([...near('沒有這個人'), ...near(' ')]).toEqual([])
+  expect([...near('沒有這個人'), ...near(' '), ...near('example'), ...near('n@')]).toEqual([])
+  expect([near('rain@exam'), exact('rain@example.com')]).toEqual([['rain@example.com'], ['rain@example.com']])
   expect(mergePeople([p(null, 'a@example.com')], [p('甲', 'a@example.com', '業務部')])).toEqual([p('甲', 'a@example.com', '業務部')])
 })
 
@@ -138,8 +139,17 @@ test('只有能邀請別人的才能找；知道 email 的名字只給同一個�
   let status = 200
   // 只貼幾個字或數字，猜不出是誰；貼名單照貼的個數算，不能一次換到整份名單。
   expect((await call<{ found: Match[] }>(alone, 'find', { items: ['e', '君', '1', '12'] }, member)).body.found.flatMap((m) => m.near)).toEqual([])
-  for (const n of [1, 2]) expect((await call(alone, 'find', { items: Array.from({ length: 230 }, (_, i) => `沒有${n}${i}`) }, member)).status).toBe(200)
-  for (let i = 0; i < 60 && status === 200; i++) status = (await call(alone, 'search', { q: 'x' }, member)).status
+  // 只打一部分時，一小時最多看到 300 位不同的人；之後只給完全相同的，看過的也還在。
+  await pool.query(`insert into tabloom.people (email, name) select 'many' || i || '-' || k || '@example.com', '測試' || lpad(i::text, 3, '0') || k from generate_series(1, 110) i, unnest(array['甲', '乙', '丙']) k`)
+  const items = Array.from({ length: 110 }, (_, i) => `測試${String(i + 1).padStart(3, '0')}`)
+  const many = (await call<{ found: Match[] }>(alone, 'find', { items }, member)).body.found
+  expect(new Set(many.flatMap((m) => m.near.map((x) => x.email))).size).toBe(298) // 前面已經看過兩位
+  expect((await call<PeopleFound>(alone, 'search', { q: '小雨' }, member)).body).toMatchObject({ people: [], more: true })
+  expect((await call<PeopleFound>(alone, 'search', { q: '林小雨' }, member)).body.people).toHaveLength(1)
+  expect((await call<PeopleFound>(alone, 'search', { q: many.find((m) => m.near.length)!.near[0]!.name!.slice(0, 5) }, member)).body.people.length).toBeGreaterThan(0)
+  await pool.query(`delete from tabloom.people where email like 'many%'`)
+  expect((await call(alone, 'find', { items: Array.from({ length: 300 }, (_, i) => `沒有${i}`) }, member)).status).toBe(200)
+  for (let i = 0; i < 100 && status === 200; i++) status = (await call(alone, 'search', { q: 'x' }, member)).status
   expect(status).toBe(429)
   await pool.query('delete from tabloom.databases')
 })

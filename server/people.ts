@@ -16,8 +16,11 @@ export const PEOPLE = `
 `
 
 const SHOWN = 8, LOOK = 60
-/** 一個人一分鐘、一小時最多查幾次。貼名單時一個名字算一次，一分鐘要放得下一整份名單。 */
-const LIMITS = [{ span: 60_000, most: 500, again: '一分鐘' }, { span: 3_600_000, most: 1500, again: '一小時' }]
+const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR
+/** 一個人最多查幾次。貼名單時一個名字算一次，一分鐘要放得下一整份名單。 */
+const LIMITS = [{ span: MINUTE, most: 500, again: '一分鐘後' }, { span: HOUR, most: 1500, again: '一小時後' }, { span: DAY, most: 3000, again: '明天' }]
+/** 只打一部分時，一個人最多看到幾位不同的同事；看過的再出現不算。超過後只給打得完全相同的，貼名單照樣能用。 */
+const MET = [{ span: HOUR, most: 300 }, { span: DAY, most: 1000 }]
 /** 貼上的字太短（例如一個字或幾個數字）時不猜是誰，否則隨便貼一串就能抄走名單。 */
 const GUESS = 3
 const longEnough = (typed: string) => { const word = typed.normalize('NFKC').replace(/\s/g, ''); return /\p{Script=Han}/u.test(word) ? word.length >= 2 : /[a-z]/i.test(word) && word.length >= 3 }
@@ -29,6 +32,8 @@ export class People {
   readonly #db: pg.Pool
   readonly #directory: Directory | null
   readonly #asked = new Map<string, { count: number; until: number }>()
+  /** 誰只打一部分就看過哪些人，和第一次看到的時間。 */
+  readonly #met = new Map<string, Map<string, number>>()
   constructor(db: pg.Pool, directory: Directory | null) { this.#db = db; this.#directory = directory }
 
   /** 能邀請別人的才能查：系統管理員，或管理某個資料庫的人。查太快的先擋下，免得整份名單被抄走。 */
@@ -38,16 +43,27 @@ export class People {
     for (const [k, a] of this.#asked) if (a.until < now) this.#asked.delete(k)
     const windows = LIMITS.map((l) => ({ ...l, key: `${me.id} ${l.span}`, a: this.#asked.get(`${me.id} ${l.span}`) ?? { count: 0, until: now + l.span } }))
     const full = windows.findLast(({ a, most }) => a.count + cost > most)
-    if (full) throw new UserError(`查得太快了，請${full.again}後再試。`, 429)
+    if (full) throw new UserError(`查得太快了，請${full.again}再試。`, 429)
     for (const { key, a } of windows) { a.count += cost; this.#asked.set(key, a) }
+  }
+
+  /** 只打一部分找到的人，還能給這個人看幾位。 */
+  #ration(me: string, near: Person[]): Person[] {
+    const now = Date.now()
+    for (const [id, met] of this.#met) { for (const [email, at] of met) if (at <= now - DAY) met.delete(email); if (!met.size) this.#met.delete(id) }
+    const met = this.#met.get(me) ?? new Map<string, number>(), times = [...met.values()]
+    let left = Math.min(...MET.map((m) => m.most - times.filter((at) => at > now - m.span).length))
+    const shown = near.filter((p) => { if (met.has(p.email)) return true; if (left <= 0) return false; left--; met.set(p.email, now); return true })
+    if (met.size) this.#met.set(me, met)
+    return shown
   }
 
   async #known(typed: string): Promise<Person[]> {
     const words = typed.normalize('NFKC').toLowerCase().split(/[\s,]+/).filter(Boolean).slice(0, 6)
     if (!words.length) return []
     return (await this.#db.query<Person>(
-      `select * from ${KNOWN} k where (select bool_and(replace(lower(concat_ws(chr(1), name, account, email)), ' ', '') like w) from unnest($1::text[]) w)
-        order by lower(coalesce(name, '')) = $2 or email = $2 or account = $2 or split_part(email, '@', 1) = $2 desc, name nulls last, email limit ${LOOK}`, [words.map(like), typed.trim().toLowerCase()])).rows
+      `select * from ${KNOWN} k where (select bool_and(replace(lower(concat_ws(chr(1), name, account, split_part(email, '@', 1))), ' ', '') like w) from unnest($1::text[]) w) or email like $3
+        order by lower(coalesce(name, '')) = $2 or email = $2 or account = $2 or split_part(email, '@', 1) = $2 desc, name nulls last, email limit ${LOOK}`, [words.map(like), typed.trim().toLowerCase(), typed.includes('@') ? like(typed.trim().toLowerCase()).slice(1) : null])).rows
   }
 
   async #near(typed: string): Promise<Match> {
@@ -62,13 +78,14 @@ export class People {
   get directory(): DirectoryState { return this.#directory?.state ?? 'off' }
 
   /** 邊打邊找。 */
-  async search(typed: string): Promise<PeopleFound> {
+  async search(typed: string, me: string): Promise<PeopleFound> {
     const { exact, near } = await this.#near(typed), all = [...exact, ...near]
-    return { people: all.slice(0, SHOWN), more: all.length > SHOWN, directory: this.directory }
+    const first = all.slice(0, SHOWN), people = [...first.slice(0, exact.length), ...this.#ration(me, first.slice(exact.length))]
+    return { people, more: all.length > people.length, directory: this.directory }
   }
 
   /** 貼上的一串，一個一個對；順序和問的一樣。 */
-  async find(items: string[]): Promise<{ found: Match[]; directory: DirectoryState }> {
+  async find(items: string[], me: string): Promise<{ found: Match[]; directory: DirectoryState }> {
     const found: Match[] = new Array(items.length)
     let next = 0
     await Promise.all(Array.from({ length: 6 }, async () => {
@@ -78,7 +95,7 @@ export class People {
           const { rows } = await this.#db.query<Person>(`select * from ${KNOWN} k where email = $1`, [email])
           const company = rows[0]?.name ? [] : await this.#directory?.byEmail(email) ?? []
           found[i] = { exact: mergePeople(rows, company.length && await this.#stopped(email) ? [] : company), near: [] }
-        } else { const { exact, near } = await this.#near(q); found[i] = { exact: exact.slice(0, SHOWN), near: longEnough(q) ? near.slice(0, GUESS) : [] } }
+        } else { const { exact, near } = await this.#near(q); found[i] = { exact: exact.slice(0, SHOWN), near: longEnough(q) ? this.#ration(me, near.slice(0, GUESS)) : [] } }
       }
     }))
     return { found, directory: this.directory }

@@ -26,7 +26,11 @@ const shot = async (page: Page, name: string) => { if (process.env.SHOT) { await
 const line = (page: Page, from: string, to: string) => page.locator(`.time-waits [data-line][aria-label^="「${to}」要等「${from}」"]`)
 const card = (page: Page) => page.locator('.line-card')
 /** 這條線上真的點得到的位置：捲到看得見，而且最近的就是它（或和它疊在一起）。沒有就是 null。 */
+/** 手機往回捲時上面的工具會再出現，把圖往下推；沒看到就等它停好，再捲一次，和人一樣。 */
 const spot = async (page: Page, from: string, to: string) => {
+  for (let i = 0; ; i++) { const at = await look(page, from, to); if (at || i === 2) return at }
+}
+const look = async (page: Page, from: string, to: string) => {
   const l = line(page, from, to)
   await l.evaluate((g) => { const p = g.querySelector('path')!, q = p.getPointAtLength(p.getTotalLength() * 0.6), box = g.closest('.time-box')!; box.scrollIntoView({ block: 'end' }); box.scrollLeft = q.x - box.clientWidth * 0.6; box.scrollTop = q.y - box.clientHeight / 2; if (innerWidth < 700) g.scrollIntoView({ block: 'center', inline: 'nearest' }) })
   await page.waitForTimeout(150)
@@ -85,10 +89,13 @@ for (const phone of [false, true]) test(`${phone ? '手機' : '電腦'}：範本
       // 線貼著另一件很窄的橫條經過：點在線上是線，點在橫條上是那一件。
       const by = line(page, '訂貨架', '搬貨與盤點'), beside = page.locator('.time-row', { has: page.locator('.time-label').getByText('選攤位', { exact: true }) })
       await by.evaluate((g) => g.scrollIntoView({ block: 'center' })); await page.waitForTimeout(200)
-      const row = (await beside.boundingBox())!, bar = (await beside.locator('.time-bar').boundingBox())!
+      const row = (await beside.boundingBox())!
       const x = await by.evaluate((g) => { const p = g.querySelector('path')!; return p.getPointAtLength(p.getTotalLength() * 0.4).matrixTransform(p.getScreenCTM()!).x })
       await page.touchscreen.tap(x, row.y + 4); await page.getByRole('form', { name: '「搬貨與盤點」要等「訂貨架」' }).waitFor()
       await page.keyboard.press('Escape'); await card(page).waitFor({ state: 'detached' })
+      // 關掉以後還停在原本看的地方，不會跳回最上面。
+      await page.waitForTimeout(200); expect(Math.abs((await beside.boundingBox())!.y - row.y)).toBeLessThan(150)
+      const bar = (await beside.locator('.time-bar').boundingBox())!
       await page.touchscreen.tap(bar.x + bar.width / 2, bar.y + bar.height / 2); await page.getByRole('form', { name: '改「選攤位」' }).getByRole('button', { name: '關閉' }).click()
     }
     // 改接後面那一頭：兩筆一起改，一次復原；同時等好幾件的，其他的留著。

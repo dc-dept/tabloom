@@ -234,11 +234,11 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await expect.poll(() => p.page.getByRole('gridcell', { name: '五樓機房' }).count()).toBe(3)
     // 接著在關係圖上再連起兩張表。
     await p.page.getByRole('button', { name: '資料庫選項' }).click(); await p.page.getByRole('button', { name: /^表格之間的關係/ }).click()
-    await p.page.getByText('每一筆「借用紀錄」挑一筆「設備」').waitFor()
+    await p.page.getByRole('region', { name: '表格之間的關係' }).getByRole('listitem').filter({ hasText: /^設備.*借用紀錄/ }).first().waitFor({ state: 'attached' })
     await p.page.getByRole('button', { name: '＋ 連起兩張表' }).click()
     await p.page.getByLabel(/哪一張表的每一筆/).selectOption('設備'); await p.page.getByLabel(/從哪一張表/).selectOption('客戶')
     await p.page.getByRole('button', { name: '連起來' }).click()
-    await p.page.getByText('每一筆「設備」挑一筆「客戶」').first().waitFor()
+    await p.page.getByRole('region', { name: '表格之間的關係' }).getByRole('listitem').filter({ hasText: /^客戶.*設備/ }).first().waitFor({ state: 'attached' })
   },
   async 挑對的留下來(p) {
     await p.click(p.page.locator('.sidebar').getByText('叫修紀錄', { exact: true }))

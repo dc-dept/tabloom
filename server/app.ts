@@ -612,8 +612,8 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   // ---- 找同事 ----
 
   // 打的字放在內容裡，不會留在網址與伺服器紀錄。
-  app.post<{ Body: { q: string } }>('/api/people/search', { schema: { body: object({ q: name }, ['q']) } }, async (req) => { await staff.allow(req.me!); return staff.search(req.body.q) })
-  app.post<{ Body: { items: string[] } }>('/api/people/find', { schema: { body: object({ items: list(name, 300) }, ['items']) } }, async (req) => { await staff.allow(req.me!, req.body.items.length); return staff.find(req.body.items) })
+  app.post<{ Body: { q: string } }>('/api/people/search', { schema: { body: object({ q: name }, ['q']) } }, async (req) => { await staff.allow(req.me!); return staff.search(req.body.q, req.me!.id) })
+  app.post<{ Body: { items: string[] } }>('/api/people/find', { schema: { body: object({ items: list(name, 300) }, ['items']) } }, async (req) => { await staff.allow(req.me!, req.body.items.length); return staff.find(req.body.items, req.me!.id) })
   app.post<{ Body: { emails: string[] } }>('/api/people/names', { schema: { body: object({ emails: list(name, 2000) }, ['emails']) } }, async (req) => staff.names(req.me!, req.body.emails))
   app.get('/api/people/book', { preHandler: adminOnly }, async () => staff.book())
   const maybe = { type: ['string', 'null'], maxLength: 200 }
