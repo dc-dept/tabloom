@@ -8,6 +8,8 @@ import { shortName } from './Comments.tsx'
 import { useFresh } from './fresh.ts'
 import { WATCHED, watchText } from './Watches.tsx'
 
+/** 打開首頁或「要處理的」時發出：那裡讀到的是最新的，左邊的數字也要一起重新算。 */
+export const DUTIES = 'tabloom:duties'
 const PLAN = 'plan '
 /** 要這個人做的一件事，按了就去做。 */
 export interface Duty { key: string; text: string; count: number; title?: string; /** 是哪一個檢視的提醒。 */ view?: string; open: () => void; /** 整段都要看得到，不能只留兩行。 */ whole?: true; /** 自動通知：看過就好，不必做什麼。 */ seen?: { id: string; saw: (ids: string[]) => void } }
@@ -39,7 +41,8 @@ export function useDuties(api: DatabaseApi | null, contents: DatabaseContents | 
     addEventListener(CHANGED, soon)
     // 放著過了一夜，回來看到的也要是今天的。
     addEventListener('focus', soon)
-    return () => { live = false; clearTimeout(timer); removeEventListener(CHANGED, soon); removeEventListener('focus', soon) }
+    addEventListener(DUTIES, soon)
+    return () => { live = false; clearTimeout(timer); removeEventListener(CHANGED, soon); removeEventListener('focus', soon); removeEventListener(DUTIES, soon) }
   }, [api, tables, wanted, asking])
 
   // 自動通知也一樣，隨時會來。

@@ -153,7 +153,9 @@ function DateInput({ id, value, past, happened, time = false, autoFocus, onChang
   )
 }
 
-export interface Choice { id: string; label: string | null }
+export interface Choice { id: string; label: string | null; /** 打編號找到的，後面寫出那個編號。 */ code?: string }
+/** 打的字剛好就是這一筆的名稱或編號。 */
+const says = (c: Choice, typed: string) => [c.label, c.code].some((x) => x?.trim().toLowerCase() === typed.trim().toLowerCase())
 
 function SelectInput({ id, field, value, autoFocus, multi, onDone, onChange }: {
   onDone?: () => void
@@ -199,7 +201,7 @@ function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, se
   const [opened] = useState<Choice[]>(() => (multi ? splitMulti(value).map((v, i) => ({ id: v, label: splitMulti(label)[i] || null })) : []))
 
   useEffect(() => {
-    if (!open) return
+    if (!open && !search) return
     const abort = new AbortController()
     const timer = setTimeout(() => {
       api.choices(table, search, abort.signal).then(
@@ -213,7 +215,7 @@ function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, se
   const target = tables.find((t) => t.name === table)
   const typed = search.trim()
   // 等這次打的字找完才問，免得把已經有的再加一次；只看得到部分資料的人不知道是不是已經有了。
-  const missing = typed !== '' && found?.search === search && !found.choices.some((c) => c.label?.trim().toLowerCase() === typed.toLowerCase())
+  const missing = typed !== '' && found?.search === search && !found.choices.some((c) => says(c, typed))
   const addable = missing && !holdsNew(target) && !!target?.can.insert && !target.limit && !!target.labelField && !target.fields.find((f) => f.name === target.labelField)!.readonly
   const needs = target?.fields.filter((f) => f.required && f.name !== target.labelField) ?? []
   const closed = needs.filter((f) => f.readonly)
@@ -229,7 +231,7 @@ function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, se
   }
   const [made, setMade] = useState<{ row: Row; name: string } | null>(null)
   const more = made && target && splitMulti(value).includes(made.row.id!) && <MoreOf key={made.row.id} table={target} row={made.row} name={made.name} />
-  const twinOf = async (name: string) => (await api.choices(table, name)).find((c) => c.label?.trim().toLowerCase() === name.toLowerCase())
+  const twinOf = async (name: string) => (await api.choices(table, name)).find((c) => says(c, name))
   const createWith = (use: (c: Choice) => void) => (addable && !closed.length ? { label: `${fresh ? `＋ 新增${fresh.name}「${typed}」` : `＋ 把「${typed}」加到「${table}」`}${needs.length ? `，再填${needs.slice(0, 3).map((f) => `「${f.name}」`).join('、')}${needs.length > 3 ? `等 ${needs.length} 格` : ''}` : ''}`, run: async () => {
     // 打開清單之後，同事可能剛好也加了；已經有的就用那一筆。
     const twin = await twinOf(typed)
@@ -250,7 +252,7 @@ function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, se
     const isPicked = (c: Choice) => picked.some((p) => p.id === c.id)
     const pickNew = (c: Choice) => save([...picked, c])
     return (
-      <><Picker id={id} autoFocus={autoFocus} placeholder="可以挑好幾筆" onFinish={onFinish} text={picked.map((c) => c.label || `#${c.id}`).join('、')} picked={picked.map((c) => c.id)} search={search} onSearch={setSearch}
+      <><Picker must={table} id={id} autoFocus={autoFocus} placeholder="可以挑好幾筆" onFinish={onFinish} text={picked.map((c) => c.label || `#${c.id}`).join('、')} picked={picked.map((c) => c.id)} search={search} onSearch={setSearch}
         stale={found?.search !== search} onOpen={setOpen} choices={choices && (search ? choices : [...opened, ...choices.filter((c) => !opened.some((o) => o.id === c.id))])} empty={none} clear={value ? '清除' : null} create={createWith(pickNew)}
         onPick={(c) => save(!c ? [] : isPicked(c) ? picked.filter((p) => p.id !== c.id) : [...picked, c])} />{form(pickNew)}{more}</>
     )
@@ -258,18 +260,20 @@ function LinkInput({ id, table, field, value, label, autoFocus, multi, fresh, se
   return (
     <><Picker id={id} autoFocus={autoFocus} placeholder={fresh ? `選一個，或打字新增${fresh.name}` : `搜尋「${table}」`} createFirst={!!fresh && !choices?.some((c) => c.label?.startsWith(typed))} text={value ? label || `#${value}` : ''} search={search} onSearch={setSearch}
       stale={found?.search !== search} onOpen={setOpen} choices={choices} empty={none} clear={value ? '清除' : null} create={createWith((c) => onChange(c.id, c.label))} note={value && onWantMore ? { text: '還有別的？改成可以挑好幾個', run: () => onWantMore(field!) } : undefined}
-      onPick={(c) => onChange(c?.id ?? null, c?.label ?? null)} />{form((c) => onChange(c.id, c.label))}{more}</>
+      onPick={(c) => onChange(c?.id ?? null, c?.label ?? null)} must={table} />{form((c) => onChange(c.id, c.label))}{more}</>
   )
 }
 
 /** 可以打字搜尋的下拉選單。 */
-function Picker({ stale = false, id, autoFocus, placeholder, text, picked, search, choices, empty, clear, create, note, hint, createFirst, addTyped, onFinish, onDone, onSearch, onOpen, onPick }: {
+function Picker({ stale = false, id, autoFocus, placeholder, text, picked, search, choices, empty, clear, create, note, hint, createFirst, addTyped, must, onFinish, onDone, onSearch, onOpen, onPick }: {
   onDone?: () => void
   onFinish?: () => void
   /** 先反白「新增」，免得順手按 Enter 挑到只是名字有點像的。 */
   createFirst?: boolean
   /** 打完沒有按「新增」就離開，也照打的新增。 */
   addTyped?: boolean
+  /** 打了字沒挑就離開：剛好有一筆就選它，不然把字留著，說還沒挑；值是要從哪張表挑。 */
+  must?: string
   /** 清單還是上一次打的字找到的。 */
   stale?: boolean
   id?: string; autoFocus?: boolean; placeholder: string; text: string; search: string; hint?: string
@@ -315,10 +319,26 @@ function Picker({ stale = false, id, autoFocus, placeholder, text, picked, searc
   const [waiting, setWaiting] = useState(false)
   useEffect(() => { if (waiting && !stale) { setWaiting(false); take() } }, [waiting, stale])
 
+  // 格子與篩選裡沒有地方留字，只選剛好一樣的那一筆。
+  const only = () => { const same = stale || !search.trim() ? [] : items.filter((c) => says(c, search)); return same.length === 1 ? same[0]! : null }
+  const [left, setLeft] = useState(false), [tried, setTried] = useState(false)
+  useEffect(() => setTried(false), [search])
+  useEffect(() => { const same = left && !open && !stale ? only() : null; if (same) { setLeft(false); if (picked?.includes(same.id)) onSearch(''); else pick(same); setOpen(false) } }, [left, open, stale])
+  const undone = must !== undefined && search.trim() !== '' && (open || left)
+  useEffect(() => { box.current?.querySelector<HTMLInputElement>('input[role=combobox]')?.setCustomValidity(undone ? `「${search.trim()}」還沒挑好：請從清單點一個，或把字刪掉` : '') }, [undone, search])
+  const leave = () => {
+    const same = must === undefined ? null : only()
+    if (same) { if (picked?.includes(same.id)) onSearch(''); else pick(same); return setOpen(false) }
+    if (must !== undefined && search.trim() && !box.current!.closest('.editor, .popover, .bar-card')) { setLeft(true); return setOpen(false) }
+    setOpen(false); onSearch('')
+  }
+
   return (
-    <div className="link-input" ref={box} onBlur={(e) => { if (!box.current!.contains(e.relatedTarget)) { /* 整欄還沒有選項時寫著「直接打字」，打完就離開也算數。 */ if (addTyped && search.trim() && create) add(); else { setOpen(false); onSearch('') } } }}>
-      <input id={id} role="combobox" aria-expanded={open} autoFocus={autoFocus} placeholder={open && naming ? '新的名稱' : open && text ? text : placeholder} value={open ? search : text}
-        onFocus={() => setOpen(true)} onClick={() => setOpen(true)}
+    <div className="link-input" ref={box} onBlur={(e) => { if (!box.current!.contains(e.relatedTarget)) { /* 整欄還沒有選項時寫著「直接打字」，打完就離開也算數。 */ if (addTyped && search.trim() && create) add(); else leave() } }}>
+      <input id={id} role="combobox" aria-expanded={open} autoFocus={autoFocus} placeholder={open && naming ? '新的名稱' : open && text ? text : placeholder} value={open || left ? search : text} aria-invalid={left || tried || undefined}
+        // 瀏覽器自己的泡泡會蓋住清單，改寫在清單最上面。
+        onInvalid={(e) => { e.preventDefault(); setTried(true); e.currentTarget.focus(); e.currentTarget.scrollIntoView({ block: 'center' }) }}
+        onFocus={() => { setLeft(false); setOpen(true) }} onClick={() => setOpen(true)}
         onChange={(e) => { setOpen(true); setActive(-1); setWaiting(false); onSearch(e.target.value) }}
         onKeyDown={(e) => {
           if (isComposing(e) || !open) return
@@ -335,7 +355,8 @@ function Picker({ stale = false, id, autoFocus, placeholder, text, picked, searc
       {open && (
         <ul ref={list} style={fixedAt} className={`choices ${picked ? 'multi' : ''}`} onPointerDown={(e) => e.preventDefault()}>
           {error && <li className="hint error">{error}</li>}
-          {items.map((c, i) => <li key={c.id} aria-selected={i === at} onPointerMove={() => { if (i !== at) setActive(i) }} onClick={() => pick(c)}>{picked && <span className="check" data-on={picked.includes(c.id)}>{picked.includes(c.id) ? '✓' : ''}</span>}{c.label || `#${c.id}`}</li>)}
+          {tried && <li className="hint error" role="alert">{items.length ? `「${search.trim()}」還沒挑好，請點下面一個` : `「${must}」裡沒有「${search.trim()}」，要空著就把字刪掉`}</li>}
+          {items.map((c, i) => <li key={c.id} aria-selected={i === at} onPointerMove={() => { if (i !== at) setActive(i) }} onClick={() => pick(c)}>{picked && <span className="check" data-on={picked.includes(c.id)}>{picked.includes(c.id) ? '✓' : ''}</span>}{c.label || `#${c.id}`}{c.code && c.code !== c.label && <span className="hint code">{c.code}</span>}</li>)}
           {create && <li aria-selected={at === items.length} className="create" onClick={add}>{create.label}</li>}
           {hint && !search && items.length > 0 && (naming ? <li className="hint">在上面打新的名稱，按 Enter</li> : <li className="note create" onClick={() => { setNaming(true); box.current!.querySelector('input')!.focus() }}>{hint}</li>)}
           {/* 放在最後面：打開選單就按，不會不小心清成空白。 */}
@@ -345,6 +366,7 @@ function Picker({ stale = false, id, autoFocus, placeholder, text, picked, searc
           {choices && !items.length && empty && !create && <li className="hint">{empty}</li>}
         </ul>
       )}
+      {left && !open && !stale && <p className="error" role="alert">{items.length ? `「${search.trim()}」還沒挑好，請點一下這一格再選` : `「${must}」裡沒有「${search.trim()}」，這一格還是空的`}</p>}
     </div>
   )
 }

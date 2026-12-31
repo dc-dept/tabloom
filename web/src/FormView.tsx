@@ -109,6 +109,9 @@ export function FormView<T>({ table, view, keeper, guest, kept, onSubmit, onWith
     const wrong = shown.findIndex(({ field: f, must }) => problemOf(f, must, values[f.name]))
     setChecking(wrong >= 0)
     if (wrong >= 0) return form.current!.querySelector<HTMLElement>(`#question-${wrong}`)?.focus()
+    // 打了字卻沒挑好的那一格，不能當成空的送出。
+    const undone = form.current!.querySelector<HTMLInputElement>('input[role=combobox]:invalid')
+    if (undone) return undone.reportValidity()
     if (form.current!.querySelector('[data-uploading]')) return setError('檔案還在上傳，請等一下再送出。')
     run(async () => {
       // 只送出現在還看得到的問題；沒勾的就是「否」。

@@ -1,22 +1,12 @@
 import { useEffect, useState } from 'react'
 import { canKeep, type Arrived, type Missing, type Table } from '../../shared/types.ts'
-import { CHANGED, useApi } from './api.ts'
+import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
+import { useShared } from './shared.ts'
 import { tableHref } from './place.ts'
 
 /** 同事查不到、說少了的；不知道是誰說的。 */
-export function useMissing(): Missing[] {
-  const api = useApi()
-  const [all, setAll] = useState<Missing[]>([])
-  useEffect(() => {
-    let live = true
-    const load = () => { api.missing().then((r) => { if (live) setAll(r) }, () => {}) }
-    load()
-    addEventListener(CHANGED, load)
-    return () => { live = false; removeEventListener(CHANGED, load) }
-  }, [api])
-  return all
-}
+export const useMissing = () => useShared(useApi(), 'missing', (api) => api.missing())
 
 type OnDone = (text: string, undo: () => Promise<void>) => void
 

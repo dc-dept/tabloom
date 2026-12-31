@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Field, Table } from '../shared/types.ts'
-import { arrange, BOX, LABEL, labelsOf, neighborsOf, placed, routeAll, sentenceOf } from '../web/src/diagram.ts'
+import { arrange, BOX, inkOf, LABEL, labelsOf, neighborsOf, placed, routeAll, sentenceOf, WORDS } from '../web/src/diagram.ts'
 
 const field = (name: string, linkTable?: string): Field => ({ name, kind: linkTable ? 'link' : 'text', pgType: 'text', primaryKey: false, readonly: false, required: false, linkTable })
 const table = (name: string, ...links: string[]): Table => ({
@@ -64,9 +64,11 @@ test('一層接一層很深時改成由上往下排，字才不會縮得太小',
   expect(deep.boxes.toSorted((a, b) => a.y - b.y).map((b) => b.table.name)).toEqual(names)
 })
 
-test('表名太長時線上只寫一對多或多對多，整句另外說清楚', () => {
+test('表名太長時線上照位置寫幾筆對幾筆，整句另外說清楚', () => {
   const long = { from: '範本-每月預算分配', to: '範本-每月預算', many: false, fields: ['範本-每月預算'] }
-  expect([labelsOf(long), labelsOf({ ...long, many: true })]).toEqual([['一對多'], ['多對多']])
+  expect([labelsOf(long), labelsOf({ ...long, many: true })]).toEqual([['一筆對很多筆'], ['很多筆對很多筆']])
+  // 被挑的那張排在右邊或下面時，順序跟著反過來。
+  expect([labelsOf(long, { first: false }), labelsOf(long, { vertical: true, first: true }), labelsOf(long, { vertical: true })]).toEqual([['很多筆對一筆'], ['一筆', '很多筆'], ['很多筆', '一筆']])
   expect(sentenceOf(long)).toBe('一對多：一筆「範本-每月預算」可以有很多筆「範本-每月預算分配」，每一筆「範本-每月預算分配」只挑一筆「範本-每月預算」。')
 })
 
@@ -78,4 +80,17 @@ test('沒有連在一起的各自一塊，不會疊到；寬度放不下左右�
     for (const n of ['甲', '乙', '丙', '丁']) expect(down ? at(n).x === at(`${n}紀錄`).x : at(`${n}紀錄`).x - at(n).x === BOX.width + BOX.gapX).toBe(true)
     for (const a of boxes) for (const b of boxes) if (a !== b) expect(a.x + BOX.width <= b.x || b.x + BOX.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true)
   }
+})
+
+test('表很多時排緊一點，電腦上一眼看得到全部，字也看得清楚；線上的字不互相壓住', () => {
+  const tables = ['甲', '乙', '丙', '丁', '戊', '己', '庚', '辛'].flatMap((n) => [table(`範本-${n}清單`), table(`範本-${n}的紀錄`, `範本-${n}清單`)])
+  const room = { width: 708, height: 470 }, all = arrange(tables, new Set(), room), scale = Math.min(room.width / all.width, room.height / all.height)
+  expect([all.tight, scale >= WORDS, inkOf(scale) * scale >= 11.8]).toEqual([true, true, true])
+  const routes = routeAll(all)
+  expect(routes.every((r) => !r.crowded)).toBe(true)
+  // 自己排得很擠、真的放不下時，壓到別人的先不寫，留著的不會疊在一起。
+  const mine = placed(all, Object.fromEntries(all.boxes.map((b, i) => [b.table.name, [(i % 2) * 200, Math.floor(i / 2) * 14]])))
+  const shown = routeAll(mine).filter((r) => !r.crowded)
+  expect(shown.length).toBeLessThan(8)
+  for (const [i, a] of shown.entries()) for (const b of shown.slice(i + 1)) expect(Math.abs(a.x - b.x) >= 112 || Math.abs(a.y - b.y) >= 24).toBe(true)
 })

@@ -477,7 +477,7 @@ export function FieldDialog({ split, onMake, table, tables, seen, field, naming,
         )}
         {releasing && (
           <div className="notice" role="status">
-            <strong>內容都會留著，</strong>改成一般的文字，之後自己打字。
+            <strong>每一格換成對方的名稱，</strong>改成一般的文字，之後自己打字。
             <ul className="hint split-notes">
               {untouched.length > 0 && <li>從「{linkTable}」帶出來的{table.fields.filter((f) => f.lookup?.link === field.name).map((f) => `「${f.name}」`).join('、')}也會留著，但不再自動跟著變。</li>}
               <li>「{linkTable}」那張表還在，之後能再改回來。</li>
@@ -578,7 +578,7 @@ function Matched({ many, to, found: { label, codes, found, missing, ambiguous, c
 const After = ({ to }: { to: string }) => (
   <details className="hint"><summary>想改回來時、誰看得到</summary>
     <ul className="split-notes">
-      <li>按這一欄的名稱，選「改回自己打字」就好，內容都會留著。</li>
+      <li>按這一欄的名稱，選「改回自己打字」就好，每一格會是對方的名稱。</li>
       <li>沒有權限看「{to}」的同事，這一欄也會看不到內容。</li>
       <li>這個欄位以前的修改紀錄不再顯示。</li>
     </ul>

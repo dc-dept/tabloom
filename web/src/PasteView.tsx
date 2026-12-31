@@ -244,7 +244,8 @@ function Create({ onUse, tables, db, manager, stage, onStage, initial, data, abo
         {error && <p className="error" role="alert">{error}</p>}
       </div>
       <Foot onClose={onClose} message={name.trim() ? '' : '請先輸入新表的名稱。'}>
-        <button className="primary" disabled={busy || !name.trim() || names.some((n) => !n.trim())} onClick={run}>建立並放入 {rows.length.toLocaleString()} 筆</button>
+        {name.trim() || busy ? <button className="primary" disabled={busy || names.some((n) => !n.trim())} onClick={run}>建立並放入 {rows.length.toLocaleString()} 筆</button>
+          : <button className="primary" onClick={() => { const box = document.querySelector<HTMLInputElement>('.new-name input'); box?.scrollIntoView({ block: 'center' }); box?.focus() }}>先取個名稱，再放入 {rows.length.toLocaleString()} 筆</button>}
       </Foot>
     </>
   )

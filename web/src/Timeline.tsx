@@ -626,13 +626,16 @@ export function Timeline(props: LayoutProps) {
         </div>
         </ViewTools>
         <Editable {...props} kind="timeline" how="拖橫條改" opens="點橫條改" drag={canMove ? [by, end] : []} open={[...(quick.filter((f) => f !== titling && f !== owning)), by, end, who, lane, color, ...table.fields.filter((f) => f.readonly && props.fields.includes(f))]} now={{ by: by.name, end: end?.name, color: color?.name }}
+          beside={phone ? undefined : <div className="time-actions">{legend}{setups}{shift}</div>}
           onExtra={(x) => (x.slot === 'end' ? canEnd ? () => addEnd() : undefined : undefined)} />
-        {phone ? legend : <div className="time-actions">{legend}{setups}{shift}</div>}
+        {(phone || props.paper) && legend}
         {error && <p className="error" role="alert">{error}</p>}
         {page && page.total > page.rows.length && <p className="notice warn">共 {page.total.toLocaleString()} 筆，只畫出開始日最早的 {MAX} 筆。用搜尋或篩選縮小範圍，就能看到其他的。</p>}
         {page && !whole && <p className="notice warn">日期跨得太久，只畫出 {slashed(origin)} 到 {slashed(dayKey(to))}。用篩選縮小範圍，就能看到其他的。</p>}
         {page && !bars.length && <Hint>還沒有資料填了「{by.name}」。{canAdd && !phone && '在下面按住拖出一條，就是第一件事。'}</Hint>}
         {said && <p className="notice warn" role="status">{said}</p>}
+        {/* 要留意的收成一行，按了才列出來，圖一打開就看得到。 */}
+        {(compared || clashes.length > 0 || early.length > 0) && <div className="time-notes">
         {compared && (
           <ul className="time-compared" role="status" aria-label="和原定計畫比">
             <li><i className="time-plan-key" aria-hidden />原定</li>
@@ -640,7 +643,7 @@ export function Timeline(props: LayoutProps) {
           </ul>
         )}
         {clashes.length > 0 && (
-          <details className="notice warn clashes" role="status" open={innerHeight > 700 && !phone}>
+          <details className="notice warn clashes" role="status" open={!!props.paper}>
             <summary><strong>有 {clashes.length} 處時間重疊</strong></summary>
             <ul>{clashes.slice(0, 5).map((c) => (
               <li key={`${c.who} ${c.a.row.id} ${c.b.row.id}`}><button className="link" title="在圖上找到這幾天" onClick={() => showDay(c.start)}>{c.who}：「{rowTitle(table, c.a.row)}」和「{rowTitle(table, c.b.row)}」，{slashed(c.start)}{c.end !== c.start && ` 到 ${slashed(c.end)}`}</button></li>
@@ -649,7 +652,7 @@ export function Timeline(props: LayoutProps) {
           </details>
         )}
         {early.length > 0 && (
-          <details className="notice warn clashes" role="status" open={innerHeight > 700 && !phone}>
+          <details className="notice warn clashes" role="status" open={!!props.paper}>
             <summary><strong>有 {early.length} 件在前面做完之前就開始</strong></summary>
             <ul>{early.slice(0, 5).map(({ b, p }) => <li key={`${b.row.id} ${p.row.id}`}><button className="link" title="在圖上找到這幾天" onClick={() => showDay(b.start)}>「{rowTitle(table, b.row)}」{slashed(b.start)} 開始，但「{rowTitle(table, p.row)}」{slashed(p.end)} 才做完</button></li>)}</ul>
             {canMove && !end?.readonly && onEdit && <button onClick={() => whenFresh(early.flatMap(({ b, p }) => [b.row.id!, p.row.id!]), '再按一次', () => {
@@ -659,6 +662,7 @@ export function Timeline(props: LayoutProps) {
             })}>都往後排，接在前面做完之後</button>}
           </details>
         )}
+        </div>}
         {held && <div className="held card" ref={ghost} aria-hidden><strong>{rowTitle(table, held.row)}</strong><span className="hint">{moving?.start ? `放開就改成 ${newSpan(held, moving.start, moving.end).split(' 到 ').map((d) => dayName(d.replaceAll('/', '-'))).join('到 ')}，${moving.start > 0 ? '延後' : '提前'} ${Math.abs(moving.start)} 天` : '左右拖，就能改日期'}</span></div>}
         {(bars.length > 0 || page && canAdd && !phone) && (
           <div className="time-box" ref={box}>
