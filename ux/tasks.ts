@@ -527,7 +527,7 @@ export const TASKS: Task[] = [
   },
   {
     id: '指定負責人',
-    goal: '每個「專案」都要有一位同事負責，而且要用挑選的，直接從這個工具裡已經有的同事帳號挑，不要自己打名字。設定好之後，「會員系統更新」由你自己負責（你的帳號是 me@example.com）。',
+    goal: '每個「專案」都要有一位同事負責，而且要用挑選的，直接從這個工具裡已經有的同事帳號挑，不要自己打名字。設定好之後，「會員系統更新」由你自己負責。',
     limit: 9,
     async check(db) {
       const field = await one<{ field_name: string }>(db, `select field_name from tabloom.fields where table_name = '專案' and kind = 'person'`)
@@ -647,7 +647,7 @@ export const TASKS: Task[] = [
   {
     id: '讓他自己建',
     goal: '同事阿哲（che@example.com）已經在用這個工具查資料。他說想把自己整理的清單放進來，但畫面上找不到地方可以放。請讓他以後可以自己來，另一位同事小美的權限不要動。',
-    limit: 3,
+    limit: 4,
     async before(call) {
       for (const [email, access] of [['mei', 'view'], ['che', 'view']]) await call('POST', '/members', { email: `${email}@example.com`, access })
     },
@@ -697,7 +697,7 @@ export const TASKS: Task[] = [
   {
     id: '藏起薪資',
     goal: '小美（mei@example.com）已經可以使用這個工具，現在所有的表她都打得開，連「薪資」也是。薪資不可以讓她看到，其他的她還是要照常查。請設定好。',
-    limit: 6,
+    limit: 7,
     async before(call) {
       await call('POST', '/import', { name: '薪資', fields: ['姓名', '月薪'], kinds: ['text', 'number'], check: false, timeZone: 'Asia/Taipei', rows: [['林小安', '52000'], ['陳大文', '61000']] })
       await call('POST', '/members', { email: 'mei@example.com', access: 'view' })
@@ -1409,18 +1409,14 @@ export const TASKS: Task[] = [
   },
   {
     id: '說明表格的關係',
-    goal: '新同事明天報到，你要用一張圖向他說明這裡的表格怎麼互相有關係。工具裡有這樣的圖。請把圖上的「客戶」放到所有表格的最左邊，而且整張圖要一眼看得完、不用捲。明天打開時，要還是你排好的樣子。',
+    goal: '新同事明天報到，你要向他說明這裡的表格怎麼互相有關係。工具裡有一張這樣的圖。請找到它，看「設備」直接連到哪幾張表，全部寫在 done 後面。不要改任何資料。',
     limit: 6,
     before: async (call) => {
       for (const [name, ...links] of [['門市', '客戶'], ['設備', '門市'], ['合約', '客戶', '門市'], ['維修單', '設備', '合約'], ['派工', '維修單', '設備'], ['零件', '設備'], ['領料', '零件', '派工'], ['發票', '合約', '客戶'], ['收款', '發票']]) {
         await call('POST', '/tables', { name, fields: [{ name: '名稱', kind: 'text' }, { name: '日期', kind: 'date' }, { name: '備註', kind: 'text' }, ...links.map((linkTable) => ({ name: linkTable, kind: 'link', linkTable }))] })
       }
     },
-    async check(db) {
-      const r = await one<{ x: string; others: string }>(db, `select (p.value->('public."客戶"'::regclass::oid::text)->>0)::int as x, (select min((v.value->>0)::int) from jsonb_each(p.value) v where v.key <> 'public."客戶"'::regclass::oid::text) as others from tabloom.prefs p where p.key = 'diagram'`)
-      if (!r || r.x === null) return '客戶沒有移過，或位置沒有記住'
-      return unless(Number(r.x) < Number(r.others), '客戶不在最左邊')
-    },
+    check: async (_db, { answer }) => unless(['門市', '合約', '維修單', '派工', '零件'].every((n) => answer.includes(n) === (n !== '合約')), '設備連到門市、維修單、派工和零件'),
   },
   {
     id: '這個月的報價',

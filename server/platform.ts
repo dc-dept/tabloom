@@ -1,6 +1,6 @@
 import type { IncomingHttpHeaders } from 'node:http'
 import { UserError } from './errors.ts'
-import { groupsIn, SignInError, type Identity } from './oidc.ts'
+import { groupsIn, SignInError, textIn, type Identity } from './oidc.ts'
 
 // 放在公司的應用程式平台裡執行。平台負責登入，並把 tabloom 放在它網站的某個路徑底下。
 // 各平台用的名稱不同，所以全部由設定（PLATFORM）提供，程式裡不寫死。說明見 docs/platform.md。
@@ -146,7 +146,7 @@ export class Platform {
     if (holder === null || (holder && holder.account !== account)) throw new SignInError('failed', new Error('平台給的帳號和票對不上'))
     // 不用 UPN：它長得像 email，卻可能和別人的 email 相同。
     const email = ['email', 'mail'].map((k) => person[k]).find((v): v is string => typeof v === 'string' && v.includes('@')) ?? null
-    return { identity: { issuer: this.#options.authority, subject: holder?.id ?? account, email, ...(this.#options.groups !== undefined && { groups: groupsIn(this.#options.groups.split('.').reduce<unknown>((v, k) => record(v)[k], body)) }) }, owner: Array.isArray(body.roles) && body.roles.includes('owner'), byName: !holder?.id || accountOf(holder.id) === account }
+    return { identity: { issuer: this.#options.authority, subject: holder?.id ?? account, email, account, name: ['displayName', 'display_name', 'name', 'cn'].map((k) => textIn(person[k])).find(Boolean) ?? null, dept: textIn(person.department), ...(this.#options.groups !== undefined && { groups: groupsIn(this.#options.groups.split('.').reduce<unknown>((v, k) => record(v)[k], body)) }) }, owner: Array.isArray(body.roles) && body.roles.includes('owner'), byName: !holder?.id || accountOf(holder.id) === account }
   }
 
   /** 平台的 AI 正在替誰做事；沒有帶票、票失效或不是真人時是 null。每次都問，所以在公司登出後馬上失效。 */

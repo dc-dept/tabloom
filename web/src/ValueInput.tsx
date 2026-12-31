@@ -1,15 +1,19 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { type Condition, sortIds, splitMulti, type CellValue, type Field, type Row, type Table } from '../../shared/types.ts'
 import { readDate, readNumber, wholePercent } from '../../shared/values.ts'
 import { useApi } from './api.ts'
+import { useBelow } from './below.ts'
 import { holdsNew, whoText } from './Gate.tsx'
 import { fromLocalInput, toLocalInput } from './format.ts'
 import { recordFor } from './history.ts'
 import { MoreOf, NewLinked } from './NewLinked.tsx'
 import { FilesInput } from './attachments.tsx'
 import { PictureInput } from './pictures.tsx'
+import { returning } from './focus.ts'
 import { usePhone } from './phone.ts'
+import { useNames } from './PeopleInput.tsx'
 import { isComposing } from './ui.tsx'
+import { matchPeople } from '../../shared/people.ts'
 
 /** 直接在格子裡新增選項；沒有權限時是 null。 */
 export const AddOption = createContext<((field: Field, option: string) => Promise<void>) | null>(null)
@@ -157,6 +161,8 @@ export interface Choice { id: string; label: string | null; /** 打編號找到�
 /** 打的字剛好就是這一筆的名稱或編號。 */
 const says = (c: Choice, typed: string) => [c.label, c.code].some((x) => x?.trim().toLowerCase() === typed.trim().toLowerCase())
 
+const NOBODY: string[] = []
+
 function SelectInput({ id, field, value, autoFocus, multi, onDone, onChange }: {
   onDone?: () => void
   id?: string; field: Field; value: string; autoFocus?: boolean; multi?: boolean; onChange: (value: string) => void
@@ -164,7 +170,10 @@ function SelectInput({ id, field, value, autoFocus, multi, onDone, onChange }: {
   const addOption = useContext(AddOption)
   const [search, setSearch] = useState('')
   const q = search.trim().toLowerCase()
-  const choices: Choice[] = field.options!.filter((o) => o.toLowerCase().includes(q)).map((o) => ({ id: o, label: o }))
+  // 人員欄位也用姓名、帳號或 email 的一部分找，和分享時一樣。
+  const people = useNames(field.kind === 'person' ? field.options! : NOBODY), { exact, near } = matchPeople(people, search)
+  const choices: Choice[] = field.kind === 'person' ? (q ? [...exact, ...near] : people).map((p) => ({ id: p.email, label: p.name ?? p.email, ...(p.name && { code: p.email }) }))
+    : field.options!.filter((o) => o.toLowerCase().includes(q)).map((o) => ({ id: o, label: o }))
   const picked = multi ? splitMulti(value) : []
   // 依選項的順序排列，同樣的組合看起來才會一樣。
   const toggle = (o: string) => {
@@ -287,23 +296,7 @@ function Picker({ stale = false, id, autoFocus, placeholder, text, picked, searc
   const [error, setError] = useState('')
   const box = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLUListElement>(null)
-  // 篩選框會捲動，清單放在裡面會被切掉，所以固定在輸入框下面；下面放不下就往上開。
-  const [fixedAt, setFixedAt] = useState<React.CSSProperties>()
-  useLayoutEffect(() => {
-    if (!open || !box.current!.closest('.popover, .dialog, .bar-card, .edit-rows')) return setFixedAt(undefined)
-    const place = () => {
-      const { left, top, bottom, width } = box.current!.getBoundingClientRect()
-      const below = innerHeight - bottom - 8, down = below > 300 || below > top
-      setFixedAt({ position: 'fixed', left, right: 'auto', minWidth: width, maxHeight: Math.min(320, down ? below : top - 8), ...(down ? { top: bottom } : { top: 'auto', bottom: innerHeight - top }) })
-    }
-    place()
-    addEventListener('scroll', place, true); addEventListener('resize', place)
-    // 視窗置中，裡面的內容晚一點才出現時會長高，輸入框跟著往上移。
-    const grown = new ResizeObserver(place), around = box.current!.closest('.dialog')
-    if (around) for (const e of [around, ...around.querySelectorAll('.dialog-body')]) grown.observe(e)
-    return () => { grown.disconnect(); removeEventListener('scroll', place, true); removeEventListener('resize', place) }
-    // 挑了以後，上面的內容可能變多或變少。
-  }, [open, text])
+  const fixedAt = useBelow(box, open, text)
   // 靠近畫面底部時，清單會被切掉。
   useEffect(() => { if (open && !box.current!.closest('.popover, .dialog, .bar-card, .edit-rows')) { list.current?.scrollIntoView({ block: 'nearest' }); /* 選單比剩下的地方高時，寧可選單往下捲，也不要把輸入格推到固定的標題下面。 */ box.current!.scrollIntoView({ block: 'nearest', inline: 'nearest' }) } }, [open, choices === null])
   /** 按了「新增別的選項」，等著打名稱。 */
@@ -338,10 +331,11 @@ function Picker({ stale = false, id, autoFocus, placeholder, text, picked, searc
       <input id={id} role="combobox" aria-expanded={open} autoFocus={autoFocus} placeholder={open && naming ? '新的名稱' : open && text ? text : placeholder} value={open || left ? search : text} aria-invalid={left || tried || undefined}
         // 瀏覽器自己的泡泡會蓋住清單，改寫在清單最上面。
         onInvalid={(e) => { e.preventDefault(); setTried(true); e.currentTarget.focus(); e.currentTarget.scrollIntoView({ block: 'center' }) }}
-        onFocus={() => { setLeft(false); setOpen(true) }} onClick={() => setOpen(true)}
+        onFocus={() => { setLeft(false); if (!returning()) setOpen(true) }} onClick={() => setOpen(true)}
         onChange={(e) => { setOpen(true); setActive(-1); setWaiting(false); onSearch(e.target.value) }}
         onKeyDown={(e) => {
-          if (isComposing(e) || !open) return
+          if (isComposing(e)) return
+          if (!open) { if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true) } return }
           if (e.key === 'ArrowDown') { e.preventDefault(); setActive(Math.min(at + 1, items.length - 1 + (create ? 1 : 0))) }
           if (e.key === 'ArrowUp') { e.preventDefault(); setActive(Math.max(at - 1, 0)) }
           if (e.key === 'Enter' && (items[at] || create || (stale && search.trim()))) { e.preventDefault(); e.stopPropagation(); if (stale && search.trim()) setWaiting(true); else take() }

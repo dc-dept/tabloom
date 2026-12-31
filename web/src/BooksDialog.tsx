@@ -102,6 +102,13 @@ export function BooksDialog({ first, db, manager, tables, onClose, onChanged, on
   const empty = givens?.reduce((n, g) => n + (g.lists.length ? g.data.uncalculated : 0), 0) ?? 0
   const big = plan?.request.tables.find((t) => t.rows.length > MAX_ROWS)
   const error = read.error || move.error
+  const map = plan && lineage && (
+    <div className="books-map" data-open={!!now || undefined}>
+      <FlowMap boxes={shown} drawn={drawn} phone={phone} picked={picked} onPick={(id) => setPicked(picked === id ? null : id)} />
+      {now ? <Detail key={now.id} box={now} plan={plan} nodes={lineage.nodes} givens={givens!} choices={choices} choose={choose} disabled={busy} />
+        : <Hint>點一張，看它會怎麼搬。</Hint>}
+    </div>
+  )
   return (
     <Dialog use="books" title="一次搬好幾份 Excel" onClose={onClose} wide>
       <form className="books" onSubmit={(e) => { e.preventDefault(); if (plan) move.run() }}>
@@ -126,13 +133,10 @@ export function BooksDialog({ first, db, manager, tables, onClose, onChanged, on
           ))}
           {empty > 0 && <div className="notice warn" role="status"><strong>有 {empty.toLocaleString()} 格公式沒有存下結果</strong>，會是空白。用 Excel 打開並儲存一次就好。</div>}
 
-          <div className="books-map" data-open={!!now || undefined}>
-            <FlowMap boxes={shown} drawn={drawn} phone={phone} picked={picked} onPick={(id) => setPicked(picked === id ? null : id)} />
-            {now ? <Detail key={now.id} box={now} plan={plan} nodes={lineage.nodes} givens={givens!} choices={choices} choose={choose} disabled={busy} />
-              : <Hint>點一張，看它會怎麼搬。</Hint>}
-          </div>
+          {/* 還沒決定以哪一份為準時先只問這一題，圖收起來，一次看一件事。 */}
+          {plan.waits.length > 0 ? <details className="setup"><summary>看全部怎麼搬：{plan.tables.length} 張表</summary>{map}</details> : map}
 
-          {plan.tables.length > 0 && <details className="setup"><summary>誰看得到：{stage.draft ? '先當草稿，只有你' : '大家'}</summary><Audience db={db} manager={manager} stage={stage} onChange={setStage} /></details>}
+          {plan.tables.length > 0 && !plan.waits.length && <details className="setup"><summary>誰看得到：{stage.draft ? '先當草稿，只有你' : '大家'}</summary><Audience db={db} manager={manager} stage={stage} onChange={setStage} /></details>}
           {big && <p className="error" role="alert">「{big.name}」有 {big.rows.length.toLocaleString()} 筆，一次最多 {MAX_ROWS.toLocaleString()} 筆。</p>}
           {checked && checked.blanked > 0 && (
             <div className="notice warn" role="status" ref={(e) => { e?.scrollIntoView({ block: 'nearest' }) }}>

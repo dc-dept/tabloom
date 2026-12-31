@@ -8,7 +8,7 @@ import fastifyStatic from '@fastify/static'
 import type pg from 'pg'
 import { MAX_FILE } from '../shared/files.ts'
 import { MAX_PICTURE, MAX_READ } from '../shared/pictures.ts'
-import { type Attached, CONVERTIBLE, isBorrowed, type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, isComplete, MAX_CHANGES, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS, type IdleAction, ownsTable } from '../shared/types.ts'
+import { type Attached, CONVERTIBLE, isBorrowed, type Proposal, canArrange, canKeep, CHECK_EVERY, COLORS, comparable, type FieldSet, isComplete, MAX_CHANGES, MAX_PARTS, MAX_SAYS, OPS, PERIODS, ruleFields, FREE_ROWS, KEY_DAYS, type IdleAction, ownsTable } from '../shared/types.ts'
 import { similarTables } from '../shared/similar.ts'
 import type { AccessTodo, RegroupInput, ReviewAnswer, RosterInput } from '../shared/org.ts'
 import type { MyAi, Here, PastQuery, PastTable, Access, AddedNames, Advice, AppAccount, Arrangement, CellValue, Change, Numbering, Clock, DatabaseContents, EditableKind, Formula, ImportResult, ImportReverted, TableHistory, Look, Mark, Me, NewRule, Rollup, RowLimit, RuleCheck, Shared, Table, TableCheck, User, ViewConfig, Split, SameAs, ViewKind, Spread, News, AiNews, KeySettings, ProgramNews, ProgramSettings, Suggestion, Suspect, Week, DeliveryPlan, CommentTo, SavedQuestion, AutomationConfig, WatchMail, TableStage } from '../shared/types.ts'
@@ -48,6 +48,8 @@ import { RowHistory, type Entry, lastWeek, weekRange } from './history.ts'
 import { hostBackup, hostProblems } from './host.ts'
 import { compareRows, matchTables, type CompareRequest } from './compare.ts'
 import { buildBooks, keepPercent, undoBooks } from './books.ts'
+import { leaveSign, readGivens, relocate } from './relocate.ts'
+import { type RelocateDone, type RelocateRequest } from '../shared/relocate.ts'
 import type { BooksDone, BooksRequest } from '../shared/moving.ts'
 import { convert, importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
 import { assignNumbers } from './serial.ts'
@@ -60,7 +62,7 @@ import { applyLimit, keepColumns, previewLimit, touchesUnseen, type Managed } fr
 import { readMasks } from './masks.ts'
 import { GROUP, keepUnseen, keepUnseenLayout, Meta, seenName, seenOnly } from './meta.ts'
 import { siteOf, within } from './site.ts'
-import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type OidcOptions } from './oidc.ts'
+import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type Identity, type OidcOptions } from './oidc.ts'
 import { Platform, type PlatformOptions } from './platform.ts'
 import type { Backup } from './backup.ts'
 import { Playground } from './playground.ts'
@@ -81,7 +83,8 @@ import { Handoff } from './handoff.ts'
 import { answerOf, BROKEN_ANSWER } from './answer.ts'
 import { readAnswer } from './source.ts'
 import { checkAnswer, checkInput, type CheckRequest } from './check.ts'
-import { NEVER, AGREED, canCorrect, canGate, type Settled, type Automated, type Decided, type GateConfig, type GateMember, type GateSetup, type Row, adviceKey, markFilters, seesAll, type DiagramPlaces, type LinkBack, type Pin, type SplitBack, type ChangeResult } from '../shared/types.ts'
+import { canBeInSet } from '../shared/sets.ts'
+import { NEVER, AGREED, canCorrect, canGate, type Settled, type Automated, type Decided, type GateConfig, type GateMember, type GateSetup, type Row, adviceKey, markFilters, seesAll, type LinkBack, type Pin, type SplitBack, type ChangeResult } from '../shared/types.ts'
 import { Pins, read as readPins } from './pins.ts'
 import { Files } from './files.ts'
 import { Pictures } from './pictures.ts'
@@ -91,14 +94,17 @@ import { Reports } from './reports.ts'
 import { Orders } from './orders.ts'
 import type { Provisioner } from './provision.ts'
 import { Requests } from './requests.ts'
+import { Directory, type DirectoryOptions } from './directory.ts'
 import { Groups } from './groups.ts'
+import { People } from './people.ts'
+import type { Person } from '../shared/people.ts'
 import { Org } from './org.ts'
 import { Reviews } from './review.ts'
 import { checkAsked, Proposals, rehearse, type Asked } from './proposals.ts'
 import { actFor, readGates, syncGates, TEAM } from './gates.ts'
 import { Prefs } from './prefs.ts'
 import { checkColumn, checkRefs, hasRefs, keepColumn, seen, type Wanted } from './seen.ts'
-import { CHAPTERS, type Chapter } from '../shared/tour.ts'
+import { CHAPTERS, type Chapter, type TourAt } from '../shared/tour.ts'
 import { readBrand, saveBrand, saveDisplay, saveToured } from './brand.ts'
 import { BRAND_NAME, LOGO_LENGTH, LOGO_PATTERN, SIZES, THEMES, type Brand, type Display } from '../shared/theme.ts'
 import { buildTemplate, findSamples, findTemplate, type Built } from './templates.ts'
@@ -171,7 +177,7 @@ const across = object({
   rows: path, match, filters, sorts, group: name, totals: { type: 'object', maxProperties: MAX_COLUMNS, propertyNames: name, additionalProperties: rollupOp },
   columns: list(object({ id: { type: 'string', minLength: 1, maxLength: 40 }, path, field: name, op: { type: 'string', enum: ['count', ...rollupOp.enum] }, only: object({ match, filters }, ['match', 'filters']), title: name }, ['id', 'path']), MAX_COLUMNS),
 }, ['rows', 'columns', 'match', 'filters', 'sorts'])
-const wide = object({ rows: { ...list(name, 5), minItems: 1 }, column: name, cells: { ...list(name, 6), minItems: 0 }, every, only: { type: 'boolean' }, sheet: name, sums: { type: 'boolean' }, blocks: { type: 'boolean' }, span: { type: 'string', enum: ['week', 'month', 'year'] } }, ['rows', 'column', 'cells'])
+const wide = object({ rows: { ...list(name, 5), minItems: 1 }, column: name, cells: { ...list(name, 6), minItems: 0 }, sets: list(name, 6), every, only: { type: 'boolean' }, sheet: name, sums: { type: 'boolean' }, blocks: { type: 'boolean' }, span: { type: 'string', enum: ['week', 'month', 'year'] } }, ['rows', 'column', 'cells'])
 const viewConfig = object({ search: { type: 'string', maxLength: 200 }, across, wide, match, filters, sorts, hidden: list(name, 2000), by: name, group: name, subgroup: name, folded: { type: 'boolean' }, remind: { type: 'boolean' }, first: { type: 'boolean' }, ...arrangement, form: formConfig, anyone: list({ type: 'object' }, 2000), timeline: object({ end: name, lane: name, color: name, wait: name, part: name, mark: name, planStart: name, planEnd: name }), tiles, note: { type: 'string', maxLength: 5000 }, chart: object({ shape: { type: 'string', enum: ['bar', 'column', 'line', 'pie', 'table'] }, flip: { type: 'boolean' }, years: { type: 'boolean' }, also: list(name, 3), whole: { type: 'boolean' }, ...chartParts }, ['shape']) }, ['match', 'filters', 'sorts', 'hidden'])
 const values = { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } } as const
 const clock = object({ today: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, timeZone: name }, ['today', 'timeZone'])
@@ -255,6 +261,8 @@ export interface AppOptions {
   oidc?: OidcOptions | null
   /** 放在公司的應用程式平台裡執行；null 表示自己有網址。 */
   platform?: PlatformOptions | null
+  /** 從公司的登入服務查同事；null 表示只找用過 tabloom 的人與名冊。 */
+  directory?: DirectoryOptions | null
   /** 平台的 AI 助手要讀的設定，放在 /assistant.json，不用登入。 */
   assistant?: object | null
   /** 能從畫面備份與還原的資料庫；null 表示備份由別的方法負責。 */
@@ -263,6 +271,8 @@ export interface AppOptions {
   restart?: () => void
   /** 測試區：大家共用、每天重建的示範資料放在哪個資料庫（連線字串）。null 是正式區，這些功能完全不存在。 */
   playground?: string | null
+  /** 測試區要不要每天自動重建；false 只在管理員按「現在重建」時才重建。 */
+  playgroundDaily?: boolean
   /** 用一句話問資料時負責解讀的模型；null 表示用內建的規則。 */
   ai?: AiOptions | null
   /** VM 留下備份紀錄的檔案（deploy/tabloom）；null 表示不是裝在 VM。 */
@@ -277,7 +287,7 @@ export interface AppOptions {
   logger?: boolean
 }
 
-export async function createApp({ pool, secret, url, databaseHosts = null, ordering = false, provisioner = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, assistant = null, backup = null, restart, playground: playgroundUrl = null, ai = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) {
+export async function createApp({ pool, secret, url, databaseHosts = null, ordering = false, provisioner = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, directory: directoryOptions = null, assistant = null, backup = null, restart, playground: playgroundUrl = null, playgroundDaily = true, ai = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) {
   if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
   const oidc = oidcOptions && new Oidc(oidcOptions, secret, url)
   let restarting = false
@@ -308,6 +318,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   const requests = new Requests(pool)
   const orders = new Orders(pool)
   const groups = new Groups(pool)
+  const staff = new People(pool, directoryOptions && new Directory(directoryOptions))
   const proposals = new Proposals(pool, secret)
   const prefs = new Prefs(pool)
   const usage = new Usage(pool)
@@ -397,7 +408,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   const app = Fastify({ logger, trustProxy, return503OnClosing: false, ajv: { customOptions: { coerceTypes: false, removeAdditional: false, allowUnionTypes: true } } })
 
   const playground = playgroundUrl ? new Playground({ app, auth }, pool, url, playgroundUrl, databases, registrar, (db) => { fresh.touch(db, true); fresh.forget(db) }) : null
-  const daily = playground && setInterval(() => { void playground.tick() }, 60_000).unref()
+  const daily = playground && playgroundDaily && setInterval(() => { void playground.tick() }, 60_000).unref()
 
   app.decorateRequest('me', null)
   app.decorateRequest('doing')
@@ -474,6 +485,12 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   })
   if (platform) app.setNotFoundHandler((req, reply) => fail(req, reply, 404, '找不到這個網址，請確認路徑。'))
 
+  /** 登入時帶來的姓名、帳號與部門記下來，大家才能用名字找到他。記不下來也照樣登入。 */
+  const remember = async (token: string, { name, account, dept }: Identity) => {
+    const me = name || account || dept ? await auth.user(token) : null
+    if (me) await staff.remember([{ email: me.email, name: name ?? null, account: account ?? null, dept: dept ?? null }]).catch((e: Error) => console.error(`記不下姓名：${e.message}`))
+  }
+
   // ---- 登入與帳號 ----
 
   const open = { public: true }
@@ -489,8 +506,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
 
   app.put<{ Body: Display }>('/api/me/display', { schema: { body: object({ mode: { type: 'string', enum: ['auto', 'light', 'dark'] }, size: { type: 'integer', enum: SIZES }, density: { type: 'string', enum: ['compact', 'normal', 'roomy'] }, theme: { enum: [null, ...Object.keys(THEMES)] }, festive: { type: 'boolean' } }, ['mode', 'size', 'density', 'theme']) } },
     async (req) => { await saveDisplay(pool, req.me!.id, req.body); return {} })
-  app.put<{ Body: { chapter: Chapter | null } }>('/api/me/toured', { schema: { body: object({ chapter: { anyOf: [{ type: 'string', enum: Object.keys(CHAPTERS) }, { type: 'null' }] } }, ['chapter']) } },
-    async (req) => { await saveToured(pool, req.me!.id, req.body.chapter); if (req.body.chapter) sprouts.toured(req.me!.id, req.body.chapter); return {} })
+  app.put<{ Body: { chapter: Chapter | null; at?: TourAt | null } }>('/api/me/toured', { schema: { body: object({ chapter: { anyOf: [{ type: 'string', enum: Object.keys(CHAPTERS) }, { type: 'null' }] },
+    at: { anyOf: [object({ chapter: { type: 'string', enum: Object.keys(CHAPTERS) }, n: { type: 'integer', minimum: 0, maximum: 50 } }, ['chapter', 'n']), { type: 'null' }] } }, ['chapter']) } },
+    async (req) => { await saveToured(pool, req.me!.id, req.body.chapter, req.body.at ?? null); if (req.body.chapter) sprouts.toured(req.me!.id, req.body.chapter); return {} })
 
   app.put<{ Body: Brand }>('/api/brand', { preHandler: adminOnly, schema: { body: object({ name: { type: 'string', maxLength: BRAND_NAME }, color: { anyOf: [{ type: 'string', pattern: '^#[0-9a-f]{6}$' }, { type: 'null' }] }, logo: { anyOf: [{ type: 'string', maxLength: LOGO_LENGTH, pattern: LOGO_PATTERN }, { type: 'null' }] } }, ['name', 'color', 'logo']) } },
     async (req) => { await saveBrand(pool, req.body); return {} })
@@ -548,6 +566,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
         // 瀏覽器不接受超過 4 KB 的 cookie；太大時只記住是公司帳號。被拒絕登入的人也要能換帳號。
         setCookie(reply, idToken.length < 3500 ? idToken : 'large', 86_400, COMPANY_COOKIE, LOGOUT)
         const session = await auth.loginWith(identity)
+        await remember(session.token, identity)
         setCookie(reply, session.token, session.maxAge)
         return reply.redirect(home(to))
       } catch (e) {
@@ -563,6 +582,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
       try {
         const { identity, owner, byName } = await platform.redeem(req.body.ticket)
         const { token } = await auth.loginWith(identity, { owner, sameEmail: byName })
+        await remember(token, identity)
         return { me: await auth.user(token), token }
       } catch (e) {
         if (!(e instanceof SignInError)) throw e
@@ -596,6 +616,18 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   app.post<{ Body: { token: string; password: string } }>('/api/invite/accept',
     { config: open, schema: { body: object({ token: name, password: secretText }, ['token', 'password']) } },
     async (req, reply) => ({ me: await signIn(reply, await auth.acceptInvite(req.body.token, req.body.password)) }))
+
+  // ---- 找同事 ----
+
+  // 打的字放在內容裡，不會留在網址與伺服器紀錄。
+  app.post<{ Body: { q: string } }>('/api/people/search', { schema: { body: object({ q: name }, ['q']) } }, async (req) => { await staff.allow(req.me!); return staff.search(req.body.q, req.me!.id) })
+  app.post<{ Body: { items: string[] } }>('/api/people/find', { schema: { body: object({ items: list(name, 300) }, ['items']) } }, async (req) => { await staff.allow(req.me!, req.body.items.length); return staff.find(req.body.items, req.me!.id) })
+  app.post<{ Body: { emails: string[] } }>('/api/people/names', { schema: { body: object({ emails: list(name, 2000) }, ['emails']) } }, async (req) => staff.names(req.me!, req.body.emails))
+  app.get('/api/people/book', { preHandler: adminOnly }, async () => staff.book())
+  const maybe = { type: ['string', 'null'], maxLength: 200 }
+  app.post<{ Body: { people: Person[] } }>('/api/people/book', { bodyLimit: 8 * 1024 * 1024, preHandler: adminOnly, schema: { body: object({ people: list(object({ email: name, name: maybe, account: maybe, dept: maybe }, ['email', 'name', 'account', 'dept']), 20000) }, ['people']) } },
+    async (req) => { await staff.fill(req.body.people); return {} })
+  app.delete('/api/people/book', { preHandler: adminOnly }, async () => { await staff.clear(); return {} })
 
   app.get('/api/users', { preHandler: adminOnly }, async () =>
     (await pool.query<User>('select id::text, email, admin, active from tabloom.users order by email')).rows)
@@ -644,6 +676,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
         }
       }
       await groups.add(req.params.id, users)
+      void staff.met(req.body.emails)
       await databases.sync({})
       return { links, failed }
     })
@@ -753,10 +786,10 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     if (!playground) return databases.list(req.me!.id)
     await playground.join(req.me!)
     const shared = await playground.find(), all = await databases.list(req.me!.id)
-    return all.map((d) => (d.id === shared?.id ? { ...d, playground: true } : d))
+    return all.map((d) => (d.id === shared?.id ? { ...d, playground: playgroundDaily ? 'daily' : 'manual' } : d))
   })
   if (playground) {
-    app.get('/api/playground', { preHandler: adminOnly }, () => playground.plan())
+    app.get('/api/playground', { preHandler: adminOnly }, (req) => playground.plan(req.me!))
     app.post<{ Body: { tables: string[] } }>('/api/playground/reset', { preHandler: adminOnly, schema: { body: object({ tables: list(name, 10_000) }, ['tables']) } },
       async (req) => { await playground.reset(req.me!.email, req.body.tables); return {} })
   }
@@ -899,7 +932,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
       // 先確認是管理者，才查詢或建立對方的帳號。
       await databases.requireOwner(req.params.db, req.me!.id)
       const { token, ...member } = await auth.colleague(req.body.email, req.me!.admin)
-      return { token, ...await databases.share(req.params.db, req.me!.id, member, req.body.access ?? null, req.body) }
+      const shared = await databases.share(req.params.db, req.me!.id, member, req.body.access ?? null, req.body)
+      void staff.met([req.body.email])
+      return { token, ...shared }
     })
 
   app.patch<{ Params: DatabaseParams & { user: string }; Body: Omit<Terms, 'hidden'> }>('/api/databases/:db/members/:user',
@@ -1428,7 +1463,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   type StageBody = { params: TableParams; body: StageRequest['Body'] }
   type StageRequest = { Params: TableParams; Body: { draft: boolean; guests?: string[]; /** 一起變成正式的。 */ also?: string[]; /** 看過會影響誰，仍然要改回草稿。 */ agreed?: boolean } }
   /** 改回草稿會影響到的事。owner 是管理資料庫的人，只有他知道每個人看得到什麼。 */
-  const stageOf = async (db: string, target: Db, cat: Catalog, name: string, me: string): Promise<TableStage> => {
+  const stageOf = async (db: string, target: Db, cat: Catalog, name: string, me: string, /** 要給他看的那個人自己的。 */ mine: Catalog): Promise<TableStage> => {
     const table = checkStage(cat, name), owner = await databases.owner(db), whole = me === owner
     const draft = (await cat.meta.drafts()).find((d) => d.name === name), saved = await cat.meta.savedLimits(name), roles = await cat.meta.roles()
     const { rows: people } = await pool.query<{ user: string; email: string; username: string | null; share: string | null; own: boolean }>(
@@ -1440,7 +1475,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
       return { user, name: title, group, sees: draft ? draft.open.includes(user) && later !== 'none' : later !== 'none', ...(whole && { will: later }) }
     }
     const groups = roles.filter((r) => r.user.startsWith(GROUP)), apps = await databases.appsOf(target, cat, name)
-    const views = (await cat.meta.views(name)).filter((v) => v.kind !== 'base').map((v) => ({ ...v, name: seenName(cat.tables, table, v) }))
+    const views = (await cat.meta.views(name)).filter((v) => v.kind !== 'base').map((v) => ({ ...v, name: seenName(mine, mine.table(name), v) }))
     const { rows: [n] } = await pool.query<{ n: number }>(`select count(distinct user_id)::int as n from tabloom.history where database_id = $1 and table_oid = $2 and user_id <> $3 and at > now() - interval '30 days'`, [db, await tableOid(target, cat, table), me])
     return {
       draft: draft ? { by: draft.by, at: draft.at, guests: draft.guests } : null, owner: (await pool.query<{ email: string }>('select email from tabloom.users where id = $1', [owner])).rows[0]!.email,
@@ -1456,7 +1491,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     own(req, cat)
     const manager = await databases.asManager(db, req.me!.id)
     const all = manager && await Catalog.load(manager.pool, manager.schema, metaOf(pool, db, manager.user))
-    const stage = await stageOf(db, manager?.pool ?? target, all ?? cat, table, req.me!.id), sees = new Set(cat.tables.map((t) => t.name))
+    const stage = await stageOf(db, manager?.pool ?? target, all ?? cat, table, req.me!.id, cat), sees = new Set(cat.tables.map((t) => t.name))
     const mine = (names: string[]) => names.filter((n) => sees.has(n))
     return { cat, stage: { ...stage, linked: mine(stage.linked).filter((n) => cat.table(n).can.alter), from: mine(stage.from) } }
   }
@@ -1886,17 +1921,6 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   app.get<Params & { Querystring: { field: string } }>('/api/databases/:db/hint', { schema: { querystring: object({ field: name }, ['field']) } }, async (req) => {
     const { target, cat } = await load(req)
     return { hint: await hintFor(target, cat, req.query.field) }
-  })
-
-  const place = { type: 'array', items: { type: 'integer', minimum: 0, maximum: 20_000 }, minItems: 2, maxItems: 2 }
-  app.get<Params>('/api/databases/:db/diagram', async (req) => {
-    const { target, cat } = await load(req)
-    return prefs.places(target, cat, owner(req))
-  })
-  app.put<Params & { Body: DiagramPlaces }>('/api/databases/:db/diagram', { schema: { body: { type: 'object', maxProperties: 1000, propertyNames: name, additionalProperties: place } } }, async (req) => {
-    const { target, cat } = await load(req)
-    await prefs.place(target, cat, owner(req), req.body)
-    return {}
   })
 
   // 畫面開著時會一直問，所以盡量不碰資料庫；但每次都確認他還是成員。
@@ -3040,13 +3064,14 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
       }, () => [{ table: req.params.table, ids: added }, ...linked.map((l) => ({ table: l.table, ids: l.ids }))]))
     })
 
-  app.post<Params & { Body: NewTableImport & ImportBody }>('/api/databases/:db/import',
-    { bodyLimit, schema: { body: object({ ...importBody, name, kinds: list(kind, 200), hiddenFrom: list(name), draft: { type: 'boolean' } }, ['name', 'kinds', 'fields', 'rows', 'check', 'timeZone']) } },
+  app.post<Params & { Body: NewTableImport & ImportBody & { /** 數字欄位的單位，寫在數字後面。 */ units?: Record<string, string> } }>('/api/databases/:db/import',
+    { bodyLimit, schema: { body: object({ ...importBody, name, kinds: list(kind, 200), hiddenFrom: list(name), draft: { type: 'boolean' }, units: { type: 'object', additionalProperties: { type: 'string', maxLength: 20 }, maxProperties: 200 } }, ['name', 'kinds', 'fields', 'rows', 'check', 'timeZone']) } },
     (req) => dryRun(req, (done) => create(req, () => {}, async (tx, cat) => {
       await useTimeZone(tx, req.body.timeZone)
       const added: string[] = []
       const result = done(await importTable(tx, cat, req.body, () => Catalog.load(tx, cat.schema, cat.meta), added))
       const table = (await Catalog.load(tx, cat.schema, cat.meta)).table(result.table)
+      for (const f of table.fields) if (f.kind === 'number' && req.body.units?.[f.name]) await cat.meta.saveLook(table.name, f.name, { unit: req.body.units[f.name]! })
       await keepPercent(cat, table, req.body.fields, req.body.rows)
       await history.saveImport(tx, cat, table, { file: req.body.file ?? '', added, edits: [] }, owner(req), cat.meta.db)
       return { result, name: result.table }
@@ -3081,6 +3106,49 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
         await undoBooks(tx, cat, cat.meta.db, req.body.tables, (by) => manager || by === req.me!.id)
         return {}
       })
+    })
+
+  // ---- 把表搬到另一個資料庫，例如填在示範的搬到正式 ----
+
+  /** 網址裡的是要搬去的那一個，所以在那裡能不能建立、由誰負責，都和自己建立表格一樣。 */
+  app.post<Params & { Body: RelocateRequest }>('/api/databases/:db/moves',
+    { bodyLimit: 5 * 1024 * 1024, schema: { body: object({
+      from: name, tables: { ...list(object({ name, only: { ...list(name, MAX_CHANGES), minItems: 1 }, fresh: { type: 'boolean', enum: [true] } }, ['name']), 60), minItems: 1 },
+      samples: { type: 'boolean' }, sign: { type: 'string', minLength: 1, maxLength: SIGN_LENGTH }, timeZone: name, check: { type: 'boolean' }, seal: name,
+    }, ['from', 'tables', 'timeZone', 'check']) } },
+    async (req): Promise<RelocateDone> => {
+      const { from, check, seal, sign, timeZone } = req.body, to = req.params.db, me = req.me!
+      checkZone(timeZone)
+      if (from === to) throw new UserError('請選另一個資料庫。')
+      if ((await databases.connect(to, me.id)).frozen) throw new UserError(FROZEN, 409)
+      const source = await load({ params: { db: from }, me }), manager = await databases.manager(from)
+      const { rows: [boss] } = await pool.query<{ email: string }>('select email from tabloom.users where id = $1', [manager.user])
+      const all = await Catalog.load(manager.pool, manager.schema, metaOf(pool, from, manager.user))
+      const givens = await readGivens(source.target, source.cat, all, boss!.email, req.body, async (tx, table, ids) => history.edited(from, await tableOid(tx, source.cat, table), ids))
+      const there = await load(req), narrowed = await narrowedIn(there.target, there.cat)
+      let sees!: Catalog, done: RelocateDone | undefined
+      // 建好的新表先是草稿，看過再給大家用。
+      const ask = { params: req.params, me, body: { ...req.body, draft: true } }
+      try {
+        await create(ask, (mine) => { sees = mine }, async (tx, cat) => {
+          const { result, made } = await relocate(tx, cat, sees, givens, req.body, { cat: source.cat, database: from, narrowed }, history, owner(req))
+          done = result
+          if (check) throw new DryRun()
+          if (seal !== undefined && seal !== result.seal) throw new UserError('核對之後，內容又有人改了，所以還沒有搬。請再核對一次。', 409)
+          return { result, name: made }
+        })
+      } catch (e) {
+        if (!(e instanceof DryRun)) throw e
+        return { ...done!, tables: done!.tables.map(({ batch: _, ...t }) => t) }
+      }
+      // 已經搬好了，後面這些沒做成也不算失敗。
+      const after = async () => {
+        for (const g of givens) await registrar.exported(from, me.id, g.table.name, g.rows.length)
+        if (sign?.trim()) done!.signed = await leaveSign(source.target, source.cat, req.body.tables.filter((t) => !t.only).map((t) => t.name), sign.trim(), timeZone)
+        for (const t of done!.signed) fresh.signed(from, t)
+      }
+      await after().catch((e: unknown) => req.log.error(e, '搬好了，但原本的表沒有貼上告示'))
+      return done!
     })
 
   app.get<{ Params: RowParams }>('/api/databases/:db/tables/:table/rows/:id/history', async (req) => {
@@ -3337,7 +3405,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     })
 
   app.put<{ Params: TableParams; Body: { marks: Mark[] } }>('/api/databases/:db/tables/:table/marks',
-    { schema: { body: object({ marks: list(object({ field: name, op: name, value: str, than, and: list(object({ field: name, op: name, value: str, than }, ['field', 'op']), 5), color, row: { type: 'boolean' } }, ['field', 'op', 'color', 'row']), 50) }, ['marks']) } },
+    { schema: { body: object({ marks: list(object({ field: name, op: name, value: str, than, and: list(object({ field: name, op: name, value: str, than }, ['field', 'op']), 5), color, row: { type: 'boolean' }, says: { type: 'string', maxLength: MAX_SAYS } }, ['field', 'op', 'color', 'row']), 50) }, ['marks']) } },
     async (req) => {
       const { cat } = await load(req)
       const table = cat.table(req.params.table)
@@ -3349,6 +3417,28 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
         if (!isComplete(m)) throw new UserError(`請填好「${f.name}」的條件。`)
       }
       await cat.meta.saveMarks(table, req.body.marks, cat.tables)
+      return {}
+    })
+
+  const around = { type: 'string', maxLength: 10 }
+  app.put<{ Params: TableParams; Body: { sets: FieldSet[] } }>('/api/databases/:db/tables/:table/sets',
+    { schema: { body: object({ sets: list(object({ id: { type: 'string', pattern: '^[a-z0-9]{1,20}$' }, name: { type: 'string', maxLength: 40 }, parts: list(object({ field: name, before: around, after: around }, ['field']), MAX_PARTS) }, ['id', 'name', 'parts']), 20) }, ['sets']) } },
+    async (req) => {
+      const { cat } = await load(req)
+      const table = cat.table(req.params.table), { sets } = req.body, used = new Set<string>()
+      checkArrange(table)
+      if (new Set(sets.map((s) => s.id)).size !== sets.length) throw new UserError('有兩組的編號一樣，請重新整理後再試。')
+      for (const s of sets) {
+        // 有些欄位他看不到，原本就只剩一欄的照舊。
+        if (!s.parts.length || s.parts.length < 2 && !table.sets.some((x) => x.id === s.id && x.parts.length === 1)) throw new UserError('寫在同一格至少要有兩欄。')
+        for (const { field } of s.parts) {
+          const f = cat.field(table, field)
+          if (!canBeInSet(f)) throw new UserError(`「${f.name}」不能和別的欄位寫在同一格。`)
+          if (used.has(f.name)) throw new UserError(`「${f.name}」已經和別的欄位寫在同一格了，一欄只能在一組裡。`)
+          used.add(f.name)
+        }
+      }
+      await cat.meta.saveSets(table, sets)
       return {}
     })
 
@@ -3724,7 +3814,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     const table = cat.tables.find((t) => t.name === view?.table_name)
     if (!table) throw new UserError('這個畫面已經被刪除。', 404)
     if (!view!.mine) checkArrange(table)
-    return { meta: cat.meta, cat, table, saved: view!.config, mine: view!.mine, called: view!.name, /** 他看到的名稱。 */ known: seenName(cat.tables, table, view!) }
+    return { meta: cat.meta, cat, table, saved: view!.config, mine: view!.mine, called: view!.name, /** 他看到的名稱。 */ known: seenName(cat, table, view!) }
   }
 
   type ViewParams = DatabaseParams & { id: string }
@@ -3752,7 +3842,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
         view.config.anyone = [...view.config.anyone.filter((a) => asked.some((f) => f.name === a.name) && !added.some((f) => f.name === a.name)), ...agree(added, leaks)]
         await meta.setAnyone(req.params.id, view.config.anyone, true)
       }
-      return view && { ...view, ...(mine && req.body.mine !== false && { mine }), name: seenName(cat.tables, table, { ...view, mine }), config: seenOnly(table, view.config, cat.tables) }
+      return view && { ...view, ...(mine && req.body.mine !== false && { mine }), name: seenName(cat, table, { ...view, mine }), config: seenOnly(table, view.config, cat.tables) }
     })
 
   app.delete<{ Params: ViewParams }>('/api/databases/:db/views/:id', { schema: { params: viewParams } }, async (req) => {

@@ -91,25 +91,25 @@ try {
   const list = (who: string, want = 200) => call<Rows>(who, 'POST', `${customers}/query`, { match: 'all', filters: [], sorts: [], search: '', limit: 50, offset: 0 }, want)
   const all = await list('amy')
   assert.ok(all.rows.length > 1)
-  const industry = all.rows[0]!.values['產業']
+  const industry = all.rows[0]!.values['行業']
 
   step('同事只看得到選好的列與欄，直接連資料庫也一樣')
   await call('amy', 'POST', `${db}/members`, { email: 'ben@example.com', access: 'edit' })
   await enter('ben')
   const { members } = await call<{ members: { email: string; userId: string }[] }>('amy', 'GET', `${db}/members`)
   const ben = members.find((m) => m.email === 'ben@example.com')!.userId
-  await call('amy', 'PUT', `${db}/members/${ben}/limits/客戶`, { match: 'all', filters: [{ field: '產業', op: 'is', value: industry }], columns: { 聯絡人: 'hide' } })
-  await call('amy', 'PUT', `${db}/members/${ben}/limits/工作`, { match: 'all', filters: [], hidden: true })
+  await call('amy', 'PUT', `${db}/members/${ben}/limits/客戶`, { match: 'all', filters: [{ field: '行業', op: 'is', value: industry }], columns: { 預估用量: 'hide' } })
+  await call('amy', 'PUT', `${db}/members/${ben}/limits/工作單`, { match: 'all', filters: [], hidden: true })
   const check = async (server = DB, settings = 'tabloom', data = 'data') => {
     const { rows } = await list('ben')
     assert.ok(rows.length && rows.length < all.rows.length)
-    assert.ok(rows.every((r) => r.values['產業'] === industry && !('聯絡人' in r.values)))
-    assert.equal(JSON.stringify(await call('ben', 'GET', `${db}/tables`)).includes('工作'), false)
+    assert.ok(rows.every((r) => r.values['行業'] === industry && !('預估用量' in r.values)))
+    assert.equal(JSON.stringify(await call('ben', 'GET', `${db}/tables`)).includes('工作單'), false)
     const role = psql(server, settings, `select username from tabloom.members m join tabloom.users u on u.id = m.user_id where email = 'ben@example.com'`)
     const as = (sql: string) => psql(server, data, `set role "${role}"; ${sql}`)
     assert.equal(Number(as('select count(*) from "客戶"').split('\n').at(-1)), rows.length)
-    assert.throws(() => as('select "聯絡人" from "客戶"'), /permission denied/)
-    assert.throws(() => as('select * from "工作"'), /permission denied/)
+    assert.throws(() => as('select "預估用量" from "客戶"'), /permission denied/)
+    assert.throws(() => as('select * from "工作單"'), /permission denied/)
   }
   await check()
 
@@ -119,7 +119,7 @@ try {
   assert.equal(psql(DB, 'postgres', `select count(*) from pg_roles where rolname like 'tabloom%' and (rolsuper or rolreplication or rolbypassrls or pg_has_role(oid, 'pg_execute_server_program', 'member'))`), '0')
 
   step('重新啟動與換成新的容器後，資料還在')
-  const change = (who: string, name: string) => call(who, 'POST', `${customers}/rows`, { values: { 名稱: name, 產業: industry } })
+  const change = (who: string, name: string) => call(who, 'POST', `${customers}/rows`, { values: { 客戶: name, 行業: industry } })
   const has = async (name: string) => JSON.stringify((await list('amy')).rows).includes(name)
   await change('ben', '重新啟動前')
   const stopped = Date.now()
@@ -205,7 +205,7 @@ try {
   const role = psql(OUTSIDE, 'settings', 'select username from tabloom.keys')
   assert.equal(psql(OUTSIDE, 'roster', `select has_column_privilege('${role}', '"薪資"', '姓名', 'select'), has_column_privilege('${role}', '"薪資"', '內容', 'select')`), 't|f')
   await change('ben', '搬移之後')
-  assert.equal(psql(OUTSIDE, 'roster', `select count(*) from "客戶" where "名稱" = '搬移之後'`), '1')
+  assert.equal(psql(OUTSIDE, 'roster', `select count(*) from "客戶" where "客戶" = '搬移之後'`), '1')
   console.log('\n全部通過。')
 } finally {
   if (!process.env.KEEP) clean()

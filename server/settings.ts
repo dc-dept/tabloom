@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { Db } from './db.ts'
+import { PEOPLE } from './people.ts'
 import { TRAIL } from './trail.ts'
 
 /** 目前所有規定的樣子。還沒有 applied 的舊版會把規定改回去，樣子就會和最後一次執行完不同。 */
@@ -876,4 +877,5 @@ export async function ensureSettings(db: Db) {
     insert into tabloom.uploads select database_id, hash, user_id from tabloom.images where user_id is not null on conflict do nothing;
   `)
   await applyOnce(db, TRAIL)
+  await applyOnce(db, PEOPLE)
 }

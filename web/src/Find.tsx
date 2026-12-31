@@ -7,14 +7,15 @@ import { linkTo } from './place.ts'
 import { PICTURES } from './names.ts'
 import { usePhone } from './phone.ts'
 import { TellMissing } from './Missing.tsx'
+import { Together } from './Relations.tsx'
 import { Shelf } from './Shelf.tsx'
 import type { Unseen } from '../../shared/similar.ts'
 import { Locked } from './Similar.tsx'
 import { Chip, Found, Hint } from './ui.tsx'
 
 /** 一個搜尋框找遍看得到的每一張表。不必先知道資料放在哪裡。 */
-export function Find({ db, tables, start, manager, onText, onShow, onAsk }: {
-  db: string; tables: Table[]; start: string; /** 自己就是管理者時是 null。 */ manager: string | null
+export function Find({ db, tables, start, manager, onText, onShow, onMap, onAsk }: {
+  db: string; tables: Table[]; /** 打開關係圖。 */ onMap: () => void; start: string; /** 自己就是管理者時是 null。 */ manager: string | null
   onText: (text: string) => void; onShow: (table: string, search: string) => void; /** 問題交給平台的助手時是 null。 */ onAsk: ((question: string) => void) | null
 }) {
   const api = useApi()
@@ -54,7 +55,7 @@ export function Find({ db, tables, start, manager, onText, onShow, onAsk }: {
       <header className="table-head">
         <h1>找所有表格</h1>
         <input ref={input} type="search" autoFocus maxLength={200} aria-label="在所有表格裡找" value={text} placeholder="人名、編號、電話或表格名稱" onChange={(e) => { setText(e.target.value); setNear(false) }} />
-        <Hint>一次找遍你看得到的 {tables.length} 張表。用空格隔開幾個詞，會找同時有這些詞的那一筆。</Hint>
+        {!typed && <Hint>一次找遍你看得到的 {tables.length} 張表。用空格隔開幾個詞，會找同時有這些詞的那一筆。</Hint>}
       </header>
       <div className="find-body" aria-live="polite" aria-busy={busy}>
         {error && <p className="error" role="alert">{error}</p>}
@@ -63,6 +64,7 @@ export function Find({ db, tables, start, manager, onText, onShow, onAsk }: {
         {locked.length > 0 && <div className="similar" role="status"><Locked list={locked} /></div>}
         {typed && found && <Results key={found.text} onChanged={(text, undo) => { setDone({ text, undo }); setVersion((n) => n + 1) }} db={db} tables={tables} manager={manager} {...found} locked={locked.length > 0} stale={found.version !== version} onShow={onShow} onAsk={onAsk} onNear={() => setNear(true)} onOnly={(t) => { setText(t); input.current!.focus() }} />}
         {(!typed || typed === start.trim() && found) && <Shelf db={db} tables={tables} />}
+        {!typed && <Together db={db} tables={tables} onMap={onMap} />}
       </div>
     </section>
   )

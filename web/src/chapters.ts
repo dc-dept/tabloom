@@ -19,12 +19,8 @@ export interface Who { database: Database; table: Table; tables: Table[]; canCre
 export const mostLinked = (tables: Table[]) => tables.find((t) => linksIn(t).length > 0) ?? tables[0]!
 const linksIn = (table: Table) => table.fields.filter((f) => f.linkTable && !f.lookup)
 
-const DIALOG = ['dialog.dialog[open]'], POPOVER = ['.popover'], MENU = '[aria-label=表格選項]', ITEM = '.popover.menu button::'
+export const DIALOG = ['dialog.dialog[open]'], POPOVER = ['.popover'], MENU = '[aria-label=表格選項]', ITEM = '.popover.menu button::'
 
-/**
- * 人的注意力有限：第一章最多 6 步，其他每章最多 7 步，每步只說一句話，`ux/tour.test.ts` 會檢查。
- * 加新功能時先想能不能併進現有的一步；選單裡看得到、看了就懂的不必另外說。
- */
 /**
  * 人的注意力有限：第一章最多 6 步，其他每章最多 7 步，每步只說一句話，`ux/tour.test.ts` 會檢查。
  * 加新功能時先想能不能併進現有的一步；選單裡看得到、看了就懂的不必另外說。
@@ -42,7 +38,7 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
         ? { open: ROW, at: ['.panel .record-field', '.panel'], title: '改一格', text: table.gate?.holds ? '改好按「儲存」，負責人同意後才會生效。' : '打開以後直接改，再按「儲存」。' }
         : { at: ['.grid tbody td:not(.rownum):not(:has(input[type=checkbox]))'], title: '改一格', text: table.gate?.holds ? '點格子直接打字，負責人同意後才會生效。' : '點格子直接打字，按 Enter 就存好。' }),
       (table.can.update || table.can.insert) && { at: ['[data-guide=undo]'], title: '改錯了，按「復原」', text: '一步一步退回去，不用怕改壞。' },
-      { at: ['.help-button'], title: '忘了就按「怎麼用」', text: '想學什麼再挑那一章，每章幾步就看完。' },
+      { at: ['.help-button'], title: '忘了就按「怎麼用」', text: '隨時可以停，下次從停的地方接著看。' },
     ]
   },
 
@@ -59,7 +55,7 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
     return !(table.can.insert || table.can.update) ? [] : [
       table.can.insert && { open: ['[data-guide=add]'], at: ['.panel'], title: '新增一筆', text: '填到一半關掉，回來還能接著填。' },
       table.can.insert && table.can.update && { go: 'list', open: ['.side-menu[data-use=new-table] > button', `${ITEM}貼上資料`], at: ['.paste'], title: '整份貼上', text: '從 Excel 複製過來，先看哪些是新的、哪些要改，再寫入。' },
-      table.can.delete && table.can.update && { open: cards ? ['.status button::選取', '.card input[type=checkbox]'] : ['.grid tbody input[type=checkbox]'], at: ['.selected-rows'], title: '勾幾筆，一起改', text: '也能一起刪除，或把重複的合併成一筆。' },
+      table.can.delete && table.can.update && { open: cards ? ['.pick-line button::選取', '.card input[type=checkbox]'] : ['.grid tbody input[type=checkbox]'], at: ['.selected-rows'], title: '勾幾筆，一起改', text: cards ? '很多筆時，長按一筆再往下滑，一路勾過去。' : '很多筆時，按住最左邊往下拖，一路勾過去。' },
       table.can.update && { open: [MENU, `${ITEM}拿一份名單`], at: ['.paste'], title: '盤點、點名', text: '貼上一份名單，一次標好誰在、誰不在。' },
       !!duty && { go: { table: duty.name }, open: [MENU, `${ITEM}照順序接著往下排`], at: DIALOG, title: '值日、輪班接著排', text: '照原本的順序，一次排好後面幾次。' },
       { open: [...ROW, '.panel-tools button::誰改過'], at: ['.panel .history', '.panel [data-history]', '.panel'], title: '這一筆誰改過', text: '每次修改都有紀錄，按一下就改回。' },
@@ -100,7 +96,7 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
     const shared = canArrange(table)
     /** 已經有這種畫面就直接打開，沒有就看怎麼加。 */
     const kind = (k: ViewKind, label: string, title: string, text: string): Step | false => {
-      const has = [table, ...tables].flatMap((t) => t.views.filter((v) => v.kind === k).map((v) => ({ table: t.name, view: v.id })))[0]
+      const has = viewOf({ table, tables }, k)
       if (has) return { go: has, at: SHOWN[k] ?? ['main'], title, text }
       return shared && { open: [...ADD_VIEW, `.popover.layouts button::${label}`], at: DIALOG, title, text }
     }
@@ -163,14 +159,17 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
   ],
 }
 
+/** 已經有的這種畫面，正在看的表優先。 */
+export const viewOf = ({ table, tables }: Pick<Who, 'table' | 'tables'>, k: ViewKind) => [table, ...tables].flatMap((t) => t.views.filter((v) => v.kind === k).map((v) => ({ table: t.name, view: v.id })))[0]
+
 /** 打開第一筆；只能看的人沒有「打開」，點那一列就好。 */
-const ROW = ['.cards .card || .grid tbody button[aria-label^="打開「"] || .grid tbody td:not(.rownum)']
+export const ROW = ['.cards .card || .grid tbody button[aria-label^="打開「"] || .grid tbody td:not(.rownum)']
 /** 手機上已經有別的畫面時，要先打開清單才按得到「＋」。 */
-const ADD_VIEW = ['[data-guide=views]', '?.popover.menu button::＋ 圖表']
-const INVITE = ['.side-foot button::邀請同事'], DATABASE = ['[aria-label=資料庫選項]'], ACCOUNT = ['.side-menu[data-use=account] > button']
+export const ADD_VIEW = ['[data-guide=views]::＋ || [data-guide=views]', '?.popover.menu button::＋ 圖表']
+export const INVITE = ['.side-foot button::邀請同事'], DATABASE = ['[aria-label=資料庫選項]'], ACCOUNT = ['.side-menu[data-use=account] > button']
 const SHOWN: Partial<Record<ViewKind, string[]>> = { wide: ['.wide-page'], kanban: ['.kanban'], timeline: ['.timeline'], chart: ['.chart-page', '.chart'], overview: ['.overview'], form: ['.form-page'] }
 /** 欄位名稱上的選單。 */
-const head = (f: Field | undefined) => `th[data-field=${JSON.stringify(f?.name ?? '')}] > button[aria-haspopup=menu]`
+export const head = (f: Field | undefined) => `th[data-field=${JSON.stringify(f?.name ?? '')}] > button[aria-haspopup=menu]`
 /** 手機上直接是按鈕，電腦上收在同一顆裡。 */
 const tool = (use: string, phone: boolean, text: string) => ({ open: phone ? [`.toolbar [data-guide=${use}]`] : ['[data-use=tools]', `${ITEM}${text}`] })
 
