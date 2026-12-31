@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { MAX_SHOTS, type Verdict, type Feedback, type FeedbackKey, type FeedbackState, type Inbox, type MyFeedback } from '../../shared/platform/feedback.ts'
+import { AFTER, MAX_FEEDBACK, MAX_SHOTS, type Verdict, type Feedback, type FeedbackKey, type FeedbackKind, type FeedbackState, type Inbox, type MyFeedback } from '../../shared/platform/feedback.ts'
 import { MAX_PICTURE, pictureType } from '../../shared/row/pictures.ts'
 import type { Pool } from 'pg'
 import { transaction } from '../db.ts'
@@ -14,7 +14,7 @@ const hash = (token: string) => createHash('sha256').update(token).digest()
 
 export interface NewFeedback {
   text: string; screen: string | null; /** 沒有附上 email 時是 null。 */ user: string | null
-  shots: string[]; key?: { id: string; name: string }; /** 從哪個系統送來；沒寫時是金鑰的名稱。 */ source?: string; reporter?: string | null
+  shots: string[]; key?: { id: string; name: string }; /** 從哪個系統送來；沒寫時是金鑰的名稱。 */ source?: string; reporter?: string | null; /** 許願的送來時就分好類。 */ kind?: FeedbackKind | null
 }
 
 /** 大家的意見。誰都能送；只有管理員讀得到全部，提的人只看得到自己的與回覆。 */
@@ -29,17 +29,12 @@ export class FeedbackBox {
     const text = f.text.trim()
     if (!text) throw new UserError('請先寫下你的意見。')
     if (f.shots.length > MAX_SHOTS) throw new UserError(`截圖最多 ${MAX_SHOTS} 張。`)
-    const shots = f.shots.map((s) => {
-      const data = Buffer.from(s, 'base64')
-      if (data.length > MAX_PICTURE) throw new UserError(`圖片太大，一張最多 ${MAX_PICTURE / 1024 / 1024} MB。`, 413)
-      if (!pictureType(data)) throw new UserError('這不是看得懂的圖片，請用 JPG、PNG、GIF 或 WebP。')
-      return data
-    })
+    const shots = f.shots.map(pictureIn)
     if (who !== null) this.count(who, f.key ? PER_KEY : PER_PERSON)
     return transaction(this.#db, async (tx) => {
       const { rows: [r] } = await tx.query<{ id: string }>(
-        'insert into tabloom.feedback (text, screen, user_id, key_id, source, reporter) values ($1, $2, $3, $4, $5, $6) returning id::text',
-        [text, f.screen, f.user, f.key?.id ?? null, f.source ?? f.key?.name ?? null, f.reporter?.trim() || null])
+        'insert into tabloom.feedback (text, screen, user_id, key_id, source, reporter, kind) values ($1, $2, $3, $4, $5, $6, $7) returning id::text',
+        [text, f.screen, f.user, f.key?.id ?? null, f.source ?? f.key?.name ?? null, f.reporter?.trim() || null, f.kind ?? null])
       if (shots.length) await tx.query('insert into tabloom.feedback_shots (feedback_id, n, data) select $1, n - 1, data from unnest($2::bytea[]) with ordinality s (data, n)', [r!.id, shots])
       return r!.id
     })
@@ -68,19 +63,32 @@ export class FeedbackBox {
   async inbox(): Promise<Inbox> {
     // 還沒處理完的排前面，才不會被做好的擠掉。
     const { rows: items } = await this.#db.query<Feedback>(
-      `select f.id::text, f.text, f.at, f.state, f.reply, f.replied_at as "repliedAt", f.screen, u.email, f.source, f.reporter, ${SHOTS}
+      `select f.id::text, f.text, f.at, f.state, f.reply, f.replied_at as "repliedAt", f.screen, u.email, f.source, f.reporter, f.kind, ${SHOTS}
          from tabloom.feedback f left join tabloom.users u on u.id = f.user_id order by f.state in ('done', 'declined'), f.id desc limit 500`)
     const { rows: keys } = await this.#db.query<FeedbackKey>('select id::text, name, used_at as "usedAt" from tabloom.feedback_keys order by id')
     return { items, keys }
   }
 
-  /** 一次回覆好幾則，講同一件事的人都會收到。 */
-  async answer(ids: string[], state: Verdict, reply: string) {
+  /** 一次回覆好幾則，講同一件事的人都會收到。改好時記下是哪一版，也能附上改好的畫面。 */
+  async answer(ids: string[], state: Verdict, reply: string, { version = null, after }: { version?: string | null; after?: string } = {}) {
     // 不改一定要說為什麼，提的人才知道有人認真看過。
     if (state === 'declined' && !reply.trim()) throw new UserError('請寫下為什麼這次不改，提的人會看到。')
-    await this.#db.query(
-      `update tabloom.feedback set state = $2, reply = $3, replied_at = now(), seen_at = null, done_at = case when $2 = 'planned' then null else now() end where id = any($1::bigint[])`,
-      [ids, state, reply.trim() || null])
+    const picture = state === 'done' && after !== undefined ? pictureIn(after) : null
+    await transaction(this.#db, async (tx) => {
+      await tx.query(
+        `update tabloom.feedback set state = $2, reply = $3, replied_at = now(), seen_at = null, solved = null, done_at = case when $2 = 'planned' then null else now() end, fixed_in = case when $2 = 'done' then $4 end where id = any($1::bigint[])`,
+        [ids, state, reply.trim() || null, version])
+      await tx.query('delete from tabloom.feedback_shots where feedback_id = any($1::bigint[]) and n = $2', [ids, AFTER])
+      if (picture) await tx.query('insert into tabloom.feedback_shots (feedback_id, n, data) select id, $2, $3 from tabloom.feedback where id = any($1::bigint[])', [ids, AFTER, picture])
+    })
+  }
+  async sort(ids: string[], kind: FeedbackKind | null) { await this.#db.query('update tabloom.feedback set kind = $2 where id = any($1::bigint[])', [ids, kind]) }
+  /** 提的人自己說解決了沒；還沒的回到「還沒回覆」，管理員才會再看一次。 */
+  async settle(id: string, user: string, solved: boolean, more: string) {
+    const { rowCount } = await this.#db.query(
+      `update tabloom.feedback set solved = $3, state = case when $3 then state else 'new' end, done_at = case when $3 then done_at end,
+         text = left(case when $4 = '' then text else text || E'\\n\\n（還沒解決：' || $4 || '）' end, ${MAX_FEEDBACK * 2}) where id = $1 and user_id = $2 and state = 'done'`, [id, user, solved, more.trim()])
+    if (!rowCount) throw new UserError('這一則還沒改好，或已經有新的回覆，請重新打開看看。', 409)
   }
 
   /** 管理員看得到每一張，其他人只看得到自己送的。回傳 base64。 */
@@ -118,4 +126,11 @@ export class FeedbackBox {
     await this.#db.query('delete from tabloom.feedback_shots s using tabloom.feedback f where f.id = s.feedback_id and f.done_at < now() - make_interval(days => $1)', [KEEP_SHOTS])
   }
 }
-const SHOTS = '(select count(*)::int from tabloom.feedback_shots s where s.feedback_id = f.id) as shots'
+const SHOTS = `(select count(*)::int from tabloom.feedback_shots s where s.feedback_id = f.id and s.n <> ${AFTER}) as shots,
+  exists (select 1 from tabloom.feedback_shots s where s.feedback_id = f.id and s.n = ${AFTER}) as after, f.fixed_in as "fixedIn", f.solved`
+function pictureIn(encoded: string) {
+  const data = Buffer.from(encoded, 'base64')
+  if (data.length > MAX_PICTURE) throw new UserError(`圖片太大，一張最多 ${MAX_PICTURE / 1024 / 1024} MB。`, 413)
+  if (!pictureType(data)) throw new UserError('這不是看得懂的圖片，請用 JPG、PNG、GIF 或 WebP。')
+  return data
+}
