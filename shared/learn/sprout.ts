@@ -17,6 +17,21 @@ export const worth = (kind: Gain, n: number) => { const { each, full = n } = GAI
 /** 有來的日子：整理或查過資料就算，當天第一件事 first 點；每滿 days 天再多 more 點。累計就好，不必連續。 */
 export const VISIT = { first: 10, days: 5, more: 20 }
 export const visited = (days: number) => days * VISIT.first + Math.floor(days / VISIT.days) * VISIT.more
+/** 他提的意見做好了，每一件得到幾點。 */
+export const IDEA = 30
+/** 謝謝同事：從自己的陽光送出去。收到的能花，但不能再送，也不算長大，所以互相送不會有好處。 */
+export const THANKS = { each: 5, month: 5 }
+export const REASONS = { found: '幫我找到資料', tidy: '資料整理得很清楚', quick: '很快就幫我處理好', taught: '教我怎麼用' }
+export type Reason = keyof typeof REASONS
+export interface ThanksPage {
+  /** 可以謝的同事；once 是這個月謝過了。 */ people: { id: string; email: string; once: boolean }[]
+  /** 這個月還能謝幾次。 */ times: number
+  /** 收到的，新的在前面；by 是空的表示那個帳號不在了。 */ got: { by: string | null; day: string; why: Reason }[]
+}
+/** 收支：一個月因為什麼得到、花到哪裡、月底剩多少。 */
+export const INCOME = { used: '同事看你整理的資料', care: '整理資料', first: '當天的第一件事', week: `每滿 ${VISIT.days} 天`, look: '打開表格查資料', share: '同事開始用', help: '說出哪筆有錯', tour: '走完導覽', try: '第一次用新功能', idea: '你提的做好了', thanked: '同事送的謝謝' }
+export const SPENDING = { skin: '換造型', thanks: '謝謝同事' }
+export interface Month { /** 2026-12 */ month: string; gains: Partial<Record<keyof typeof INCOME, number>>; spent: Partial<Record<keyof typeof SPENDING, number>>; end: number }
 /** 第一次用會得到陽光的功能，代號和 usage.ts 的 TASKS 相同。 */
 export const TRIED = ['import', 'table', 'field', 'view', 'remind', 'rule', 'automate', 'check', 'confirm', 'gate', 'ask-people', 'answer', 'report', 'comment', 'ask', 'search', 'teams', 'delivery']
 
@@ -27,7 +42,7 @@ export const STAGES = [
 export const stageOf = (total: number) => STAGES.findLastIndex((s) => total >= s.from)
 
 /** 從紀錄算出來的，只會增加。 */
-export interface Feats { tours: number; tries: number; weeks: number; days: number; best: number; helps: number; /** 幾位自己加進來的同事真的打開過表格。 */ shares: number }
+export interface Feats { tours: number; tries: number; weeks: number; days: number; best: number; helps: number; /** 幾位自己加進來的同事真的打開過表格。 */ shares: number; /** 提的意見做好了幾件。 */ ideas: number }
 export const QUESTS = [
   { id: 'guide', name: '認路', text: '走完 5 章導覽', of: 'tours', goal: 5 },
   { id: 'explore', name: '探險家', text: '用過 8 種不同的功能', of: 'tries', goal: 8 },
@@ -35,6 +50,7 @@ export const QUESTS = [
   { id: 'steady', name: '細水長流', text: '有 6 個星期整理過資料', of: 'weeks', goal: 6 },
   { id: 'loved', name: '大家都在用', text: '一天有 5 位同事看你整理的資料', of: 'best', goal: 5 },
   { id: 'host', name: '帶路的人', text: '你加進來的同事有 5 位開始用', of: 'shares', goal: 5 },
+  { id: 'wish', name: '願望成真', text: '你提的意見有 1 件做好了', of: 'ideas', goal: 1 },
   { id: 'guard', name: '守護星', text: '有 12 個星期整理過資料', of: 'weeks', goal: 12 },
   { id: 'shine', name: '發光', text: '一天有 10 位同事看你整理的資料', of: 'best', goal: 10 },
   { id: 'keeper', name: '老朋友', text: '有 60 天整理過資料', of: 'days', goal: 60 },
@@ -61,7 +77,7 @@ const from = (since: string, ...skins: Skin[]) => skins.map((k) => ({ ...k, sinc
 const one = (set: SetId, id: string, name: string, since: string): Skin => ({ ...skin('hat', `hat-${id}`, name, 30), since, set })
 export const SKINS: Skin[] = [
   skin('pot', 'pot-mug', '咖啡杯', 40), skin('pot', 'pot-cat', '貓咪盆', 60), skin('pot', 'pot-pixel', '像素盆', 80), skin('pot', 'pot-star', '星空盆', 100), skin('pot', 'pot-rocket', '火箭', 200), skin('pot', 'pot-gold', '金盆', 0, 'keeper'),
-  skin('hat', 'hat-straw', '草帽', 30), skin('hat', 'hat-bow', '蝴蝶結', 30), skin('hat', 'hat-cap', '棒球帽', 30), skin('hat', 'hat-phones', '耳機', 60), skin('hat', 'hat-wizard', '巫師帽', 120), skin('hat', 'hat-explorer', '探險帽', 0, 'explore'), skin('hat', 'hat-crown', '皇冠', 0, 'loved'), skin('hat', 'hat-grad', '學士帽', 0, 'guide'),
+  skin('hat', 'hat-straw', '草帽', 30), skin('hat', 'hat-bow', '蝴蝶結', 30), skin('hat', 'hat-cap', '棒球帽', 30), skin('hat', 'hat-phones', '耳機', 60), skin('hat', 'hat-wizard', '巫師帽', 120), skin('hat', 'hat-explorer', '探險帽', 0, 'explore'), skin('hat', 'hat-crown', '皇冠', 0, 'loved'), skin('hat', 'hat-grad', '學士帽', 0, 'guide'), skin('hat', 'hat-idea', '點子燈泡', 0, 'wish'),
   skin('face', 'face-wink', '眨眼', 20), skin('face', 'face-sleepy', '愛睏', 20), skin('face', 'face-round', '圓眼鏡', 40), skin('face', 'face-shades', '墨鏡', 50),
   skin('friend', 'friend-bee', '蜜蜂', 50), skin('friend', 'friend-snail', '蝸牛', 50), skin('friend', 'friend-cat', '小貓', 120), skin('friend', 'friend-robot', '機器人', 120), skin('friend', 'friend-owl', '貓頭鷹', 0, 'sharp'), skin('friend', 'friend-puff', '小毛球', 0, 'host'),
   skin('scene', 'scene-sea', '海邊', 60), skin('scene', 'scene-night', '夜空', 60), skin('scene', 'scene-camp', '露營', 100), skin('scene', 'scene-game', '電玩', 100), skin('scene', 'scene-rainbow', '彩虹', 0, 'steady'),
@@ -103,6 +119,7 @@ export interface Sprout {
   off: boolean
   total: number; left: number; today: number
   /** 有來過幾天。 */ visits: number
+  /** 上次來那天到現在，收到幾次謝謝。 */ thanked: number
   /** 上次來那天到現在，一天最多有幾位同事看過他整理的資料：null 是沒有，0 是有但人少不說幾位，其他是「幾位以上」。 */ seen: number | null
   owned: string[]; worn: Worn; feats: Feats
 }

@@ -2565,6 +2565,11 @@ body:has(.tour) .dialog { margin: 24px auto auto 24px; max-width: calc(100vw - v
 .sprout-art[data-ahead] .sprout-top { filter: brightness(0); opacity: .16; }
 .sprout-quests, .sprout-gains { display: grid; gap: 12px; } .sprout-quests li, .sprout-gains li { display: grid; grid-template-columns: 58px 1fr; gap: 14px; align-items: center; } .sprout-gains li { grid-template-columns: 40px 1fr; }
 .sprout-quests div, .sprout-gains div { display: grid; gap: 3px; } .sprout-quests li:not([data-done]) .sprout-art { opacity: .6; } .sprout-gains b { font-size: 18px; color: var(--accent); }
+.sprout-more h3 { margin: 8px 0 0; font-size: 18px; }
+.sprout-thanks, .sprout-thanks form, .sprout-months { display: grid; gap: 14px; } .sprout-thanks label { display: grid; gap: 4px; } .sprout-thanks .actions .hint { margin-right: auto; }
+.sprout-thanks li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 8px 0; border-top: 1px solid var(--line); } .sprout-thanks li b { font-weight: 600; overflow-wrap: anywhere; } .sprout-thanks li .hint { grid-area: 1 / 2; }
+.sprout-months ol { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin: 0; padding: 0; list-style: none; align-items: end; } .sprout-months li { display: grid; justify-items: center; gap: 4px; font-size: 13px; } .sprout-months i { width: 100%; min-height: 2px; background: var(--line); } .sprout-months i[data-now] { background: var(--accent); }
+.sprout-months table { width: 100%; border-collapse: collapse; } .sprout-months :is(th, td) { padding: 6px 0; border-bottom: 1px solid var(--line); font-weight: 400; text-align: right; font-variant-numeric: tabular-nums; } .sprout-months th:first-child { text-align: left; } .sprout-months tfoot :is(th, td) { font-weight: 600; border: 0; }
 .sprout-foot > .hint { margin-right: auto; }
 @media (max-width: 760px) {
   .sprout { grid-template-columns: 1fr; gap: 18px; } .sprout-now { grid-template-columns: 120px 1fr; column-gap: 16px; align-items: center; } .sprout-now .sprout-art { grid-row: span 3; } .sprout-buy, .sprout-now .error { grid-column: 1 / -1; }
