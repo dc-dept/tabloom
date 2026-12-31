@@ -113,6 +113,26 @@ export class Playground {
     } finally { this.#resetting = false }
   }
 
+  /**
+   * 啟動時補做一次：示範資料在 before 之前放的才重建，之後不管重新啟動幾次都不會再做。
+   * 畫面上按不到按鈕的人（例如只管部署的）用它換上新的示範資料。before 還沒到就不做，免得那之前每次啟動都重建。
+   */
+  async renew(before: Date): Promise<boolean> {
+    try {
+      if (before.getTime() > Date.now()) throw new UserError('PLAYGROUND_RENEW 的時間還沒到。', 400)
+      const d = await this.find()
+      if (!d?.active) return false
+      const { rowCount } = await this.#db.query(`select from tabloom.events where database_id = $1 and action in ('add', 'reset') and at >= $2 limit 1`, [d.id, before])
+      if (rowCount) return false
+      await this.reset('系統（部署設定）', null)
+      console.log('已換上新的示範資料，原本的留在「重建前」。')
+      return true
+    } catch (e) {
+      console.error(`沒有換上新的示範資料，現在的內容不變：${(e as Error).message}`)
+      return false
+    }
+  }
+
   /** 每分鐘看一次。清晨有人在改就等他停下來；電腦關著錯過的，開機後補做。 */
   async tick(now = new Date()): Promise<boolean> {
     if (this.#resetting || now.getTime() < this.#wait) return false

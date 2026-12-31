@@ -91,6 +91,15 @@ export function isPlayground(env: Record<string, string | undefined>, url: strin
   return false
 }
 
+/** 示範資料在這個時間之前放的，啟動時換上新的一次（Playground.renew）。時區一定要寫，才不會在別的時區算錯。 */
+export function renewFromEnv(env: Record<string, string | undefined>): Date | null {
+  if (!env.PLAYGROUND_RENEW) return null
+  const at = new Date(env.PLAYGROUND_RENEW)
+  if (/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d)?(Z|[+-]\d\d:\d\d)$/.test(env.PLAYGROUND_RENEW) && !Number.isNaN(at.getTime())) return at
+  console.error('PLAYGROUND_RENEW 要寫完整的時間與時區，例如 2026-12-31T20:00:00+08:00；這次不重建。')
+  return null
+}
+
 /** 依環境變數啟動 tabloom；伺服器與示範資料共用。restart 是還原備份後要重新啟動自己。 */
 export async function startFromEnv(restart?: () => void) {
   const { DATABASE_URL, TABLOOM_SECRET, TABLOOM_URL, DATABASE_HOSTS, DATA_URL } = process.env
@@ -125,7 +134,7 @@ export async function startFromEnv(restart?: () => void) {
     process.exit(1)
   }
   if (provisioner && hosts?.length && !hosts.includes(provisioner.host)) hosts.push(provisioner.host)
-  const { app, auth, oidc } = await createApp({
+  const { app, auth, oidc, playground } = await createApp({
     pool, provisioner, ordering: provisioner !== null || process.env.DATABASE_REQUESTS === 'true', secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: modelFromEnv('AI', '「問問看」要使用 AI 模型'), voice: modelFromEnv('VOICE', '要用說的改資料'), mail: mailFromEnv(), platform, directory, wishes, assistant: assistantFromEnv(process.env), backup: process.env.BACKUP === 'true' ? new Backup(DATABASE_URL) : null, restart, hostFile: process.env.HOST_FILE || null, hookHosts: process.env.WEBHOOK_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean) ?? [],
     playground: isPlayground(process.env, url) ? data : null, playgroundDaily: process.env.PLAYGROUND_DAILY !== 'false',
     // 試用站只放示範資料，沒有另外設定時不能連到其他資料庫。
@@ -133,5 +142,5 @@ export async function startFromEnv(restart?: () => void) {
   })
   app.addHook('onClose', () => pool.end())
   if (trial) await setUpTrial({ app, auth }, pool, url, data)
-  return { app, auth, oidc, platform, pool, port, url }
+  return { app, auth, oidc, platform, playground, pool, port, url }
 }
