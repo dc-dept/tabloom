@@ -39,10 +39,11 @@ interface Props {
   wanted: ReadonlySet<string>
   /** 列在資料後面的建議，不佔掉一打開就看得到的位置。 */
   foot?: ReactNode
+  /** 長清單的建議，夾在第三張後面：上面留給資料，又不用捲到底才看得到。 */ tip?: ReactNode
 }
 
 /** 手機上的表格：一筆一張卡片，不必左右捲動就看得到每一項內容。 */
-export function Cards({ filtered, table, fields, page, terms, groupBy, due, arrangement, sortedByGroup, checked, onCheck, onCheckAll, total, onToggleGroup, onOpen, onAddField, wanted, foot }: Props) {
+export function Cards({ filtered, table, fields, page, terms, groupBy, due, arrangement, sortedByGroup, checked, onCheck, onCheckAll, total, onToggleGroup, onOpen, onAddField, wanted, foot, tip }: Props) {
   const paintRow = usePaint(table), waiting = useWaitingCells(table)
   const low = table.fields.some((f) => f.rollup) ? lowOf(table.fields) : null
   const title = fields.find((f) => f.name === table.labelField) ?? fields[0]
@@ -151,9 +152,9 @@ export function Cards({ filtered, table, fields, page, terms, groupBy, due, arra
         </ol>
       )}
       {groups}
-      {r < page.rows.length && <ul>{page.rows.slice(r).map(card)}</ul>}
+      {r < page.rows.length && <ul>{page.rows.slice(r).map((row, i) => (tip && r + i === 2 ? <Fragment key="tip">{card(row, i)}<li className="card-tip">{tip}</li></Fragment> : card(row, i)))}</ul>}
       {sums(page.totals)}
-      {table.can.alter && <button className="link" data-guide="add-field" onClick={onAddField}>＋ 新增欄位</button>}
+      {table.can.alter && !(filtered && !total) && <button className="link" data-guide="add-field" onClick={onAddField}>＋ 新增欄位</button>}
       {foot}
     </div>
   )

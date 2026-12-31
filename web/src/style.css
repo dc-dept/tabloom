@@ -2701,7 +2701,8 @@ button.need[data-missing] { min-height: 0; padding: 2px 8px 2px 3px; font-weight
 .people li > .leaver { grid-column: 1 / -1; } .leave-ways { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); align-items: start; } .leave-ways > button, .dialog .people li .leave-ways > .link { display: grid; gap: 1px; min-height: 44px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); text-align: left; text-decoration: none; font-weight: 600; } .leave-ways small { color: var(--muted); font-weight: 400; } .leave-ways > :is(.leaver, .error) { grid-column: 1 / -1; margin: 0; }
 .invited-as { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; } .invited-as > strong { padding: 2px 9px; border-radius: 999px; background: var(--bg); font-weight: 500; }
 .wide-page .grid th .passed { right: auto; left: calc(100% + 4px); }
-@media (max-width: 760px) { .side-foot { position: sticky; bottom: -10px; z-index: 2; margin-bottom: -10px; padding-bottom: 10px; background: var(--bg); } }
+/* 手機上邀請和帳號固定在底下，表格自己捲，不會蓋住最後一張。 */
+@media (max-width: 760px) { .sidebar { overflow: hidden; } .side-scroll { flex: 1 1 0; min-height: 0; overflow: auto; } }
 @media (max-width: 760px) { .tries { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .tries > button { flex: none; } .tries > p { display: none; } .timeline { gap: 8px; padding-top: 8px; } }
 @media (max-width: 760px) { .timeline > :is(.time-compared, .time-notes) { order: 1; } }
 form > .actions.stay { flex-wrap: wrap; }
@@ -2850,3 +2851,14 @@ form > .actions.stay { flex-wrap: wrap; }
 .toolbar .popover.menu { z-index: 28; }
 /* 手機的訊息和按鈕排成一行，只蓋住表名那一列。 */
 @media (max-width: 760px) { .toast[data-tap]:not(:has(> .link ~ .link)) { flex-wrap: nowrap; padding-right: 14px; font-size: 13.5px; line-height: 1.4; } .toast[data-tap] > .link { flex: none; } .toast[data-tap]:not(:has(> .link ~ .link)) > .link { max-width: 45%; white-space: normal; text-align: left; line-height: 1.3; } }
+/* 手機的建議：清單很長時夾在第三張後面，一行，往左滑看其他的。 */
+.card-tip { list-style: none; min-width: 0; padding: 4px 0; border-bottom: 1px solid var(--line); } .card-tip > .gains:not(.counts) { flex-wrap: nowrap; overflow-x: auto; padding: 4px 0; white-space: nowrap; }
+@media (max-width: 760px) { .title > .care-line { flex: 0 1 auto; min-width: 0; margin: 0 auto 0 0; } }
+/* 刻度線從數字後面過，不穿過去。 */
+.chart svg text.tick { paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
+@media (max-width: 760px) { .none-found { padding: 24px 16px 0; } .none-found > button { max-width: 100%; white-space: normal; } }
+.told { margin: 4px 0 0; color: var(--accent); font-size: 14px; } .draws { margin: 0; font-size: 14px; }
+.shift-too { justify-self: start; padding: 2px 0; font-size: 13.5px; }
+/* 手機的看板：分成幾排和「哪些能改」收進「其他工具」，資料先看到；新增做成按鈕，一眼看得出先按哪裡。 */
+@media (max-width: 760px) { .app:has(.toolbar[data-more=false]) .board > * > .editable, .app:has(.toolbar[data-more=false]) .board > .editable, .app:has(.toolbar[data-more=false]) .board .lane-tool { display: none; }
+  .kanban section > button.link:last-child { justify-self: stretch; min-height: 44px; margin: 8px 0 0; border-radius: 10px; background: var(--accent-soft); text-align: center; font-weight: 600; } }

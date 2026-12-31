@@ -54,7 +54,7 @@ export function Find({ db, tables, start, manager, onText, onShow, onAsk }: {
       <header className="table-head">
         <h1>找所有表格</h1>
         <input ref={input} type="search" autoFocus maxLength={200} aria-label="在所有表格裡找" value={text} placeholder="人名、編號、電話或表格名稱" onChange={(e) => { setText(e.target.value); setNear(false) }} />
-        <Hint>一次找遍你看得到的 {tables.length} 張表。用空格隔開幾個詞，會找同時有這些詞的那一筆。</Hint>
+        {!typed && <Hint>一次找遍你看得到的 {tables.length} 張表。用空格隔開幾個詞，會找同時有這些詞的那一筆。</Hint>}
       </header>
       <div className="find-body" aria-live="polite" aria-busy={busy}>
         {error && <p className="error" role="alert">{error}</p>}

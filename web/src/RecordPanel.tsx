@@ -5,7 +5,8 @@ import { clock, useApi } from './api.ts'
 import { display, fieldText, linkedNames, linkOf, namedLink, optionHue, rowTitle } from './format.ts'
 import { draftOf, dropDraft, keepDraft } from './drafts.ts'
 import { recordFor } from './history.ts'
-import { isInOut, PICTURES, stockOf } from './names.ts'
+import { between, dayKey, parseDay, plusDays } from './Calendar.tsx'
+import { ENDS, isInOut, PICTURES, RETURN, STARTS, stockOf } from './names.ts'
 import { Attachments } from './attachments.tsx'
 import { At, pictureOf, Thumb } from './pictures.tsx'
 import { linkTo } from './place.ts'
@@ -222,6 +223,15 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
     )
   }
 
+  /** 改了開始日，結束日還沒動：問要不要一起移，不必自己算。 */
+  const shiftOf = (f: Field) => {
+    const was = row!.values[f.name], now = draft[f.name]
+    if (f.kind !== 'date' || !STARTS.test(f.name) || typeof was !== 'string' || typeof now !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(now) || now === was) return null
+    const to = table.fields.find((x) => x.kind === 'date' && x !== f && !x.readonly && !hidden(x) && ENDS.test(x.name) && !RETURN.test(x.name)), end = to && row!.values[to.name], n = between(was, now)
+    if (!to || to.name in draft || typeof end !== 'string' || end < was) return null
+    const next = dayKey(plusDays(parseDay(end), n))
+    return <button type="button" className="link shift-too" onClick={() => setDraft((d) => ({ ...d, [to.name]: next }))}>「{to.name}」也{n > 0 ? '延後' : '提前'} {Math.abs(n)} 天，到 {next.replaceAll('-', '/')}</button>
+  }
   return (
     <AddOption value={makeOption}><aside className="panel" aria-label="單筆資料" onKeyDown={(e) => { if (e.key === 'Escape' && !typed.length) onClose() }}>
       <header>
@@ -284,6 +294,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
                     }} />}
               {(f.kind === 'text' || f.kind === 'longtext') && PICTURES.test(f.name) && !f.readonly && canEdit && <Peek key={String(f.name in draft ? draft[f.name] : row?.values[f.name])} url={linkOf(f, f.name in draft ? draft[f.name] : row?.values[f.name])} />}
               {canEdit && !f.readonly && f.kind === 'text' && !PICTURES.test(f.name) && <LinkName field={f} value={f.name in draft ? draft[f.name] : row?.values[f.name]} onChange={(v) => setDraft((now) => ({ ...now, [f.name]: v }))} />}
+              {canEdit && row && shiftOf(f)}
               {code && numbered(f.name) && <span className="hint">接著上一筆編的，可以改</span>}
               {canEdit && isInOut(table, f, tables) && (() => {
                 const now = String(f.name in draft ? draft[f.name] ?? '' : row?.values[f.name] ?? '').trim(), out = now.startsWith('-')

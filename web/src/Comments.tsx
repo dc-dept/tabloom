@@ -156,7 +156,7 @@ export function Comments({ db, table, row, owner }: { db: string; table: Table; 
           ))}
         </ul>
       )}
-      {told && <p className="hint" role="status">{told}</p>}
+      {told && <p className="told" role="status">{told}</p>}
       {!table.archived && <textarea ref={box} rows={2} maxLength={2000} aria-label={editing ? '修改留言' : '寫留言'} placeholder="寫下留言，輸入 @ 可以提到同事" value={text} onFocus={ask}
         onChange={(e) => { write(e.target.value); watch(e.target) }}
         onKeyDown={(e) => {
