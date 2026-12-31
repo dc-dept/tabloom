@@ -1,7 +1,10 @@
 // 放在公司的應用程式平台裡時，由伺服器寫在網頁上的設定；自己有網址時是 null。
-interface Hosted { /** 一次性的票放在網址的哪個參數。 */ launch: string; /** 給同事打開的網址。 */ home: string; /** 負責人可以從畫面備份。 */ backup: boolean }
+interface Hosted { /** 一次性的票放在網址的哪個參數。 */ launch: string; /** 給同事打開的網址。 */ home: string; /** 負責人可以從畫面備份。 */ backup: boolean; /** 平台上回答問題的助手。 */ expert?: string }
 const about = document.querySelector<HTMLMetaElement>('meta[name="tabloom-platform"]')?.content
 export const hosted = about ? JSON.parse(about) as Hosted : null
+
+/** 平台上回答問題的助手叫什麼；有它的時候只留一個問的地方，畫面不放「問問看」。 */
+export const EXPERT = hosted?.expert ?? null
 
 /** 給人打開的首頁。放在平台時，畫面自己的網址是平台內部用的，不能傳給別人。 */
 export const HOME = hosted?.home ?? `${location.origin}${location.pathname}`

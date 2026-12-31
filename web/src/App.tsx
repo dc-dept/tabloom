@@ -25,7 +25,7 @@ import { BackupDialog } from './BackupDialog.tsx'
 import { HostNotice } from './HostNotice.tsx'
 import { PlaygroundNotice } from './Playground.tsx'
 import { draftsFor } from './drafts.ts'
-import { hosted, reload, takeTicket } from './hosted.ts'
+import { EXPERT, hosted, reload, takeTicket } from './hosted.ts'
 import { arrive, forgetAll, forgetFor, recordFor } from './history.ts'
 import { BooksDialog } from './BooksDialog.tsx'
 import { ImportDialog } from './ImportDialog.tsx'
@@ -482,7 +482,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
             {homely && <button className="find-button" aria-current={homing ? 'page' : undefined} title="要你做的、常用的表和常問的問題" onClick={startHome}>首頁</button>}
             {(busy || doing) && <button className="find-button" data-guide="todo" aria-current={doing ? 'page' : undefined} title="通知、到期、漏填和可能打錯的，所有表格一次看完" onClick={startTodo}>要處理的{week !== null && !doing && <span className="week-new" title={week}>上週整理好了</span>}<ReportCount key={id} duties={duties} /></button>}
             {!!current?.tables.length && <button className="find-button" data-guide="find" aria-current={finding ? 'page' : undefined} title="在你看得到的每一張表裡找（Ctrl+K）" onClick={() => startFind()}>找所有表格</button>}
-            {!!current?.tables.length && <button className="find-button" aria-current={asking ? 'page' : undefined} onClick={startAsk}>問問看</button>}
+            {!EXPERT && !!current?.tables.length && <button className="find-button" aria-current={asking ? 'page' : undefined} onClick={startAsk}>問問看</button>}
             {!!current?.tables.length && <SidePins key={id} db={id!} tables={current.tables} onGo={() => setListOpen(false)} />}
             {!!current?.tables.length && <h2>表格</h2>}
             {current && <SideTables key={`tables ${id}`} contents={current} reload={reload} onMoved={(to) => go(id, to, to && place.view)}
@@ -562,7 +562,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
             onShow={(name, condition) => { setAsked({ table: name, condition }); setAsking(false); go(id, name) }} />}
           {homing && <Home until={phone ? ending : null} adder={phone && !listOpen && adder} key={id} onSprout={() => setModal('sprout')} db={id!} tables={listed} archived={current!.tables.filter((t) => t.archived)} opened={openedTables(listed)} viewOf={lastView} duties={duties} week={week} asking={database!.owner ? database!.asking : 0} onPeople={() => { setInviting(undefined); setModal('members') }}
             replies={replies} onReplies={() => setModal('feedback')} voices={voices?.waiting ?? 0} onVoices={() => setModal('inbox')}
-            onTable={(t) => go(id, t.name, lastView(t))} onTodo={startTodo} onFind={startFind} onAsk={(q) => { setQuestion({ ...q }); startAsk() }} practice={practice && !practicing && (practice.now || practice.done.length < LEVELS.length) ? practiceEntry : undefined}
+            onTable={(t) => go(id, t.name, lastView(t))} onTodo={startTodo} onFind={startFind} onAsk={EXPERT ? null : (q) => { setQuestion({ ...q }); startAsk() }} practice={practice && !practicing && (practice.now || practice.done.length < LEVELS.length) ? practiceEntry : undefined}
             onTry={current!.canCreateTables ? (what) => {
               // 已經建立過的直接打開，不必再選一次。
               const t = TRIES.find((x) => x.what === what), made = t && madeOf(current!.tables, t.table.name)
@@ -570,7 +570,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
               else { setTrying(what); setModal('templates') }
             } : undefined} />}
           {finding && <Find key={`${id} ${findings}`} tables={current.tables} db={id!} start={place.find!} manager={database!.owner ? null : database!.manager} onText={(text) => { setLastFind(text); /* 按了「首頁」要離開時還會閃過一次，不能把網址改回來。 */ if (location.hash.includes('?find=')) history.replaceState(null, '', findHref(id!, text)) }}
-            onShow={(name, search) => { setAsked({ table: name, search }); go(id, name) }} onAsk={(text) => { setQuestion({ text }); startAsk() }} />}
+            onShow={(name, search) => { setAsked({ table: name, search }); go(id, name) }} onAsk={EXPERT ? null : (text) => { setQuestion({ text }); startAsk() }} />}
           {doing && <Todo outcome={outcome} duties={duties} quiet={stopped} waiting={waiting} advised={advised} onReview={(c) => setReviewing(c.id)} key={id} db={id!} owner={database!.owner} tables={listed} onOpen={(r) => go(id, r.table, r.view)} onWeek={sawWeek} />}
           {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => setModal('import')} onNew={() => setModal('newTable')} onTemplate={() => { setTrying(undefined); setModal('templates') }} onPractice={practice && !practicing ? openPractice : undefined}
             onSkip={listed.length ? () => go(id, listed[0]!.name) : null} />}

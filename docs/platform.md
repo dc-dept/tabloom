@@ -24,6 +24,7 @@ PLATFORM={"launch":"ticket","userToken":"x-user","requestId":"x-request-id","err
 | `errorPrefix`、`errorSource` | 錯誤代碼的開頭，以及 `source` 的內容 |
 | `authority`、`clientId`、`clientSecret`、`redeem` | **環境變數的名稱**，不是內容：登入服務的網址、tabloom 在那裡的帳密、換票的網址 |
 | `groups` | 選填，部門放在換到的身分的哪裡，例如 `ad.department`；可以是一段文字或一份清單。沒有寫就不讀，由系統管理員在「群組」加人或在「部門調整」貼上名單 |
+| `expert` | 選填，平台上回答問題的 AI 助手的名稱。寫了以後只留一個問的地方：畫面不放「問問看」與「常問的問題」，「怎麼用」改成教人按右下角的圓鈕問它。存過的常問問題還在，拿掉這一項就會回來 |
 | `issuer` | 選填，也是環境變數的名稱：票上應該寫的發行者。寫了就一定要有內容，否則不會啟動；平台沒有提供時，把這一項拿掉 |
 
 `DATABASE_URL`、`TABLOOM_SECRET` 與 `DATABASE_HOSTS` 和平常一樣；要讓各部門申請資料庫時，加上 `PROVISION_URL`（見[依業務申請與配發資料庫](provision.md)）。不能同時使用 `OIDC_*`。健康檢查用 `/health`，不必登入，也不查資料庫。映像檔用一般使用者（1000）執行，不需要寫入磁碟。
@@ -31,6 +32,8 @@ PLATFORM={"launch":"ticket","userToken":"x-user","requestId":"x-request-id","err
 ## 平台的 AI 助手
 
 有些平台會讀應用程式附的助手設定（名稱、範例問題、提示詞）。把平台要的 JSON 放在 `ASSISTANT`，tabloom 就原樣放在 `/assistant.json`，不用登入就讀得到，所以不要寫機密。
+
+設定 `expert` 之前，先用平台右下角的助手試問幾題知道答案的，確認它真的叫到工具、等的時間能接受；它不能用時，畫面不會自己換回「問問看」。
 
 tabloom 只提供工具，回答是平台的 AI 寫的。工具保證回傳的數字、來源與核對結果是對的；AI 有沒有在送出前呼叫 `check_answer`、有沒有照結果修改，要靠提示詞要求。平台能在送出前自動呼叫 `POST /api/v1/answers/check` 的話，才算強制。提示詞至少要有這五句：
 

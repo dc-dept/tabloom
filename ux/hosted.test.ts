@@ -42,6 +42,11 @@ const portal = createServer((req, res) => {
   }))
 })
 
+const PLATFORM = (port: number | string) => ({
+  launch: 'ticket', authority: `http://127.0.0.1:${port}/sso`, clientId: 'app', clientSecret: 'secret', redeem: `http://127.0.0.1:${port}/redeem`,
+  userToken: 'x-person', requestId: 'x-trace', errorPrefix: 'apps.tabloom.', errorSource: 'apps',
+})
+
 let browser: Browser
 let home = ''
 let tabloom: Awaited<ReturnType<typeof createApp>>
@@ -52,10 +57,7 @@ beforeAll(async () => {
   await new Promise<void>((done) => portal.listen(0, '127.0.0.1', done))
   const { port } = portal.address() as AddressInfo
   home = `http://${HOST}:${port}${OUTER}`
-  tabloom = await createApp({ pool, secret: 'x'.repeat(32), url: home, platform: {
-    launch: 'ticket', authority: `http://127.0.0.1:${port}/sso`, clientId: 'app', clientSecret: 'secret', redeem: `http://127.0.0.1:${port}/redeem`,
-    userToken: 'x-person', requestId: 'x-trace', errorPrefix: 'apps.tabloom.', errorSource: 'apps',
-  } })
+  tabloom = await createApp({ pool, secret: 'x'.repeat(32), url: home, platform: PLATFORM(port) })
   // 新手導覽另外測，這裡當作都看過了。
   await pool.query(`alter table tabloom.users alter column display set default '{"toured":[]}'`)
   await tabloom.app.listen({ port: 0, host: '127.0.0.1' })
@@ -122,4 +124,34 @@ test('票已經用過時請他重新打開，不出現密碼欄位', async () =>
   await page.goto(home)
   await page.frameLocator('iframe').getByText('ben@example.com').first().waitFor()
   await page.close()
+}, 60_000)
+
+test('平台有回答問題的助手時只留一個問的地方：看不到問問看，說明教人去問它', async () => {
+  const expert = '資料小幫手', before = inner
+  const made = await createApp({ pool, secret: 'x'.repeat(32), url: home, platform: { ...PLATFORM(new URL(home).port), expert } })
+  await made.app.listen({ port: 0, host: '127.0.0.1' })
+  inner = (made.app.server.address() as AddressInfo).port
+  who = 'amy'
+  const context = await browser.newContext({ locale: 'zh-TW', viewport: { width: 1200, height: 760 } })
+  await context.addInitScript(() => localStorage.setItem('tabloom:welcomed', '1'))
+  const page = await context.newPage(), app = page.frameLocator('iframe')
+  const { rows: [db] } = await pool.query<{ id: string }>('select id::text from tabloom.databases')
+  try {
+    await page.goto(`${home}#${db!.id}/${encodeURIComponent('設備')}`)
+    await app.getByRole('grid').getByText('筆電').or(app.getByRole('grid').getByText('平板')).first().waitFor()
+    await app.getByRole('button', { name: '找所有表格' }).click()
+    await app.getByRole('searchbox').or(app.getByRole('textbox')).first().fill('投影機')
+    await app.getByText('投影機').first().waitFor()
+    expect(await app.getByText(/問問看|用一句話問/).count()).toBe(0)
+    await page.goto(`${home}#${db!.id}/${encodeURIComponent('設備')}`); await page.reload()
+    await app.getByRole('grid').waitFor()
+    await app.locator('.help-button:visible').first().click()
+    const guide = app.locator('.help details', { hasText: '用一句話問' }).first()
+    await guide.locator('summary').click()
+    await guide.getByText(`問「${expert}」`).waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/expert.png` })
+    expect(await app.locator('.help').textContent()).not.toContain('問問看')
+    await guide.getByRole('button', { name: '選哪些表給它查' }).click()
+    await app.getByRole('heading', { name: '讓我的 AI 幫忙' }).waitFor()
+  } finally { inner = before; await context.close(); await made.app.close() }
 }, 60_000)

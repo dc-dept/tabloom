@@ -18,6 +18,8 @@ export interface PlatformOptions {
   redeem: string
   /** 換到的身分裡，部門放在哪裡，例如 ad.department；沒有設定就不讀。 */
   groups?: string
+  /** 平台上回答問題的 AI 助手叫什麼名字；設定以後，畫面不再放「問問看」，改請人去問它。 */
+  expert?: string
   /** 平台的 AI 替某個人呼叫時，他的票放在哪個標頭。 */
   userToken: string
   /** 平台給每個請求的編號放在哪個標頭。 */
@@ -50,7 +52,8 @@ export function platformFromEnv(env: Env): PlatformOptions | null {
   if (!/^\w+$/.test(options.launch)) throw new Error('PLATFORM 的「launch」只能用英文、數字與底線。')
   for (const key of ['authority', 'redeem'] as const) if (!URL.canParse(options[key])) throw new Error(`PLATFORM 的「${key}」要是完整的網址。`)
   if (given.groups !== undefined && (typeof given.groups !== 'string' || !/^[\w-]+(\.[\w-]+)*$/.test(given.groups))) throw new Error('PLATFORM 的「groups」要是欄位的名稱，例如 ad.department。')
-  return { ...options, ...(given.groups !== undefined && { groups: given.groups as string }), authority: options.authority.replace(/\/+$/, ''), userToken: options.userToken.toLowerCase(), requestId: options.requestId.toLowerCase(),
+  if (given.expert !== undefined && (typeof given.expert !== 'string' || !given.expert.trim())) throw new Error('PLATFORM 的「expert」要是助手的名稱；不要用時把這一項拿掉。')
+  return { ...options, ...(given.expert !== undefined && { expert: (given.expert as string).trim() }), ...(given.groups !== undefined && { groups: given.groups as string }), authority: options.authority.replace(/\/+$/, ''), userToken: options.userToken.toLowerCase(), requestId: options.requestId.toLowerCase(),
     // 寫了卻沒有內容時不啟動，免得以為有檢查。
     ...(given.issuer !== undefined && { issuer: variable('issuer') }) }
 }
@@ -75,6 +78,7 @@ export class Platform {
   fields: string[] = []
   get groupsClaim() { return this.#options.groups ?? null }
   get launch() { return this.#options.launch }
+  get expert() { return this.#options.expert ?? null }
   get userTokenHeader() { return this.#options.userToken }
 
   /** 平台統計與轉告錯誤時要看的欄位。編號要原樣帶回去。 */

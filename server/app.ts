@@ -3666,7 +3666,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     await app.register(fastifyStatic, { root: dist, setHeaders, ...(platform && { index: false }) })
     if (platform) {
       // 畫面要知道票放在哪個參數，以及給同事的網址；它自己的網址是平台內部用的。
-      const about = JSON.stringify({ launch: platform.launch, home, backup: backup !== null }).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
+      const about = JSON.stringify({ launch: platform.launch, home, backup: backup !== null, ...(platform.expert && { expert: platform.expert }) }).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
       const page = readFileSync(join(dist, 'index.html'), 'utf8').replace('</head>', `  <meta name="tabloom-platform" content="${about}" />\n  </head>`)
       app.get('/', async (_req, reply) => reply.type('text/html; charset=utf-8').header('cache-control', 'no-cache').send(page))
     }

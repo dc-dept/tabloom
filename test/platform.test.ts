@@ -272,6 +272,17 @@ test('平台的 AI 助手讀得到設定，不用登入', async () => {
   expect(() => assistantFromEnv({ ASSISTANT: '{' })).toThrow('ASSISTANT')
 })
 
+test('平台有回答問題的助手時，網頁寫明叫什麼；沒有設定就不提', async () => {
+  const about = async (expert?: string) => {
+    const made = await createApp({ pool, secret: 'x'.repeat(32), url: HOME, platform: { ...options, ...(expert && { expert }) } })
+    const { body } = await made.app.inject({ url: '/', headers: FROM })
+    await made.app.close()
+    return JSON.parse(/name="tabloom-platform" content="([^"]*)"/.exec(body)![1]!.replace(/&#(\d+);/g, (_, c) => String.fromCharCode(Number(c))))
+  }
+  expect(await about('資料「小」幫手 <1>')).toMatchObject({ expert: '資料「小」幫手 <1>' })
+  expect(await about()).not.toHaveProperty('expert')
+})
+
 test('設定少了什麼會說清楚', () => {
   expect(platformFromEnv({})).toBeNull()
   expect(() => platformFromEnv({ PLATFORM: '{' })).toThrow('不是正確的 JSON')
