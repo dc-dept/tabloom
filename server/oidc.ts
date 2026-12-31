@@ -1,5 +1,6 @@
 import * as client from 'openid-client'
 import { Secrets } from './secrets.ts'
+import { within } from './site.ts'
 
 export interface OidcOptions {
   /** 登入服務的位址，例如 https://sso.example.com/realms/example。 */
@@ -61,7 +62,7 @@ export class Oidc {
     // 密鑰與使用者資料會經過這條連線，只有本機測試可以不加密。
     if (this.#issuer.protocol !== 'https:' && !isLocal(this.#issuer.hostname)) throw new Error('OIDC_ISSUER 要用 https。')
     this.#options = options
-    this.#redirect = new URL(CALLBACK, url)
+    this.#redirect = within(url, CALLBACK)
     this.#secrets = new Secrets(secret, 'tabloom oidc sign-in')
   }
 

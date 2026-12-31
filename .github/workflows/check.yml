@@ -90,6 +90,10 @@ jobs:
             helm lint --strict deploy/chart --set "$values,$more"
             helm template tabloom deploy/chart --set "$values,$more" > /dev/null
           done
+          # 放在子路徑、入口由叢集自己處理。
+          helm template tabloom deploy/chart --set "$values,path=/tabloom/" > /tmp/under.yaml
+          grep -q 'value: "https://tabloom.example.com/tabloom/"' /tmp/under.yaml && grep -q 'path: /tabloom$' /tmp/under.yaml
+          ! helm template tabloom deploy/chart --set "$values,ingress.enabled=false" | grep 'kind: Ingress'
           # 不是試用站又沒有寫可以連哪些主機，要擋下來。
           ! helm template tabloom deploy/chart --set "$values,trial=false" 2> /dev/null
   # 新手任務的最短路徑最花時間，自己一台機器，依名稱分成兩份（ux/part.ts）同時跑。

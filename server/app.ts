@@ -56,6 +56,7 @@ import { unseenTables } from './similar.ts'
 import { applyLimit, keepColumns, previewLimit, touchesUnseen, type Managed } from './limits.ts'
 import { readMasks } from './masks.ts'
 import { GROUP, keepUnseen, keepUnseenLayout, Meta, seenName, seenOnly } from './meta.ts'
+import { siteOf, within } from './site.ts'
 import { CALLBACK, explain, FLOW_SECONDS, Oidc, SignInError, type OidcOptions } from './oidc.ts'
 import { Platform, type PlatformOptions } from './platform.ts'
 import type { Backup } from './backup.ts'
@@ -383,6 +384,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   const deliver = setInterval(() => { hooks.tick().catch(() => {}) }, 60_000).unref()
   const { hostname: publicHost, protocol } = new URL(url)
   const secure = protocol === 'https:'
+  const site = siteOf(url)
 
   // 不自動轉型，否則空字串或數字會在驗證時被悄悄改成別的值。
   // 重新啟動時，把已經收到的要求做完；之後的由 Caddy 等新的一份啟動（deploy/Caddyfile）。
@@ -430,9 +432,9 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   // 平台上的應用程式都在同一個網站，cookie 會跟著別的應用程式送來的請求一起送出，所以改用只放在畫面記憶體裡的代碼。
   const sessionToken = (req: FastifyRequest) => (platform ? req.headers[SESSION_HEADER] as string | undefined : readCookie(req, COOKIE))
 
-  // 設定多個 cookie 時，Fastify 會各自送出。
+  // 設定多個 cookie 時，Fastify 會各自送出。放在子路徑時只送給這個路徑，同一個網域的其他服務收不到。
   const setCookie = (reply: FastifyReply, value: string, maxAge: number, name = COOKIE, path = '/') =>
-    reply.header('set-cookie', `${name}=${value}; Path=${path}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`)
+    reply.header('set-cookie', `${name}=${value}; Path=${within(url, path).pathname}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`)
 
   app.addHook('onRequest', async (req) => {
     if (platform && PASSWORD_ROUTES.includes(req.routeOptions.url ?? '')) throw new UserError('請從平台打開 tabloom，不用另外登入。', 404)
@@ -495,13 +497,13 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     await auth.logout(sessionToken(req)!)
     if (platform) return { next: null }
     setCookie(reply, '', 0)
-    return { next: oidc && readCookie(req, COMPANY_COOKIE) ? `${LOGOUT}/company` : null }
+    return { next: oidc && readCookie(req, COMPANY_COOKIE) ? within(url, `${LOGOUT}/company`).pathname : null }
   })
 
   if (oidc) {
     const flowCookie = (reply: FastifyReply, value: string, maxAge: number) => setCookie(reply, value, maxAge, FLOW_COOKIE, CALLBACK)
     // 只接受 # 後面的位置，所以不會被帶到別的網站。
-    const home = (hash: string) => { const to = new URL(url); to.pathname = '/'; to.hash = hash; return to.href }
+    const home = (hash: string) => { const to = new URL(site); to.hash = hash; return to.href }
     const failed = (reply: FastifyReply, e: unknown) => {
       const problem = e instanceof SignInError ? e.problem : 'failed'
       // 使用者只看到簡短說明，原因留給維護的人。
@@ -2061,7 +2063,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   /** 每把金鑰每分鐘的次數，免得一個寫錯的程式拖慢大家。 */
   const used = new Map<string, { minute: number; count: number }>()
   /** 給人打開的首頁。放在平台時，網址有平台給的路徑。 */
-  const home = platform ? url.replace(/\/*$/, '/') : new URL('/', url).href
+  const home = site.href
   const linkTo = (db: string, table: string, query: Record<string, string> = {}) => {
     const to = new URL(home)
     const said = Object.entries(query).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')
