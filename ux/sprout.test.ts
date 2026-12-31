@@ -7,7 +7,7 @@ let browser: Browser
 beforeAll(async () => { browser = await launch() }, 60_000)
 afterAll(() => browser?.close())
 
-test('小苗：先試戴再換，首頁跟著變，也能收起來再養回來', { timeout: 60_000 }, async () => {
+test('絨絨獸：先試戴再換，首頁跟著變，也能收起來再帶回來', { timeout: 60_000 }, async () => {
   const world = await newWorld()
   const page = await world.open(browser)
   const pool = createPool({ connectionString: process.env.UX_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_ux' })
@@ -34,15 +34,15 @@ test('小苗：先試戴再換，首頁跟著變，也能收起來再養回來',
     // 看得到每一階，還沒長到的說還差多少。
     await page.getByRole('button', { name: '長大', exact: true }).click()
     expect(await page.locator('.sprout-grow li').count()).toBe(6)
-    expect(await page.locator('.sprout-grow li[data-now]').innerText()).toContain('長出葉子')
+    expect(await page.locator('.sprout-grow li[data-now]').innerText()).toContain('冒出耳朵')
     expect(await page.locator('.sprout-grow [data-ahead]').count()).toBe(4)
     await page.getByRole('button', { name: '完成', exact: true }).click()
     expect(await card.locator('svg').innerHTML()).not.toBe(before)
     await card.click()
-    await page.getByRole('button', { name: '收起小苗' }).click()
-    await page.getByRole('button', { name: '再養回來' }).waitFor()
+    await page.getByRole('button', { name: '收起絨絨獸' }).click()
+    await page.getByRole('button', { name: '再帶回來' }).waitFor()
     expect(await card.count()).toBe(0)
-    await page.getByRole('button', { name: '再養回來' }).click()
+    await page.getByRole('button', { name: '再帶回來' }).click()
     await page.getByRole('button', { name: '完成', exact: true }).click()
     await card.waitFor()
   } finally { await pool.end(); await world.close() }

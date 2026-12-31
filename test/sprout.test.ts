@@ -138,6 +138,8 @@ test('換造型：陽光不夠、已經有、任務才有的都不能換；同�
   expect((await buy(now.owned[0]!)).statusCode).toBe(409)
   expect((await buy('hat-crown')).statusCode).toBe(400)
   expect((await buy('沒有的')).statusCode).toBe(404)
+  // 還沒推出的不能先換。
+  expect((await buy('scene-sakura')).json().error).toBe('「櫻花樹下」還沒推出。')
   const wear = (worn: object) => raw('PUT', '/api/sprout/worn', amy, worn)
   expect((await wear({ hat: 'hat-crown' })).statusCode).toBe(400)
   expect((await wear({ face: now.owned[0]! })).statusCode).toBe(400)
