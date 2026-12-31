@@ -140,11 +140,13 @@ function Sheet(props: SheetProps) {
       let undo: Change | null = null, said: string | null = null, trouble = ''
       try {
         const r = await api.changeWide(table.name, { wide, edits, fixed, ...(onSheet !== undefined && { sheet: onSheet }) })
-        undo = r.undo
+        // 一格都沒有放進去時，沒有東西可以復原，也不說「已貼上 0 格」。
+        const put = edits.length - r.rejected - r.skipped - r.taken
+        undo = put > 0 ? r.undo : null
         const wrong = r.rejected && `${r.rejected} 格看不懂，沒有放進去：${r.samples.map((s) => `「${s.value}」放不進「${s.field}」`).join('、')}`
         const busy = r.skipped && `${r.skipped} 格剛被同事改過，留著現在的內容`, taken = r.taken && `${r.taken} 格已經有別的資料，沒有蓋掉`
         trouble = [wrong, busy, taken].filter(Boolean).join('；')
-        said = first ? first(edits.length - r.rejected - r.skipped - r.taken) : null
+        said = first && put > 0 ? first(put) : null
       } catch (e) { trouble = `沒有儲存：${(e as Error).message}` }
       onWritten?.(undo, said)
       const next = await reader.current.read().catch(() => null)
