@@ -320,6 +320,7 @@ test('篩選開著也看得到整個選單；時間軸從「到哪天結束」�
     await page.locator('.views').getByText('時程').click()
     await settings(page); await page.getByLabel('到哪天結束').selectOption({ label: '＋ 加上「結束日」，畫成好幾天' })
     await expect.poll(() => page.getByLabel('到哪天結束').inputValue()).toBe('結束日')
+    await page.keyboard.press('Escape')
     const bar = page.locator('.time-bar').first(), box = (await bar.boundingBox())!
     // 一天的橫條很窄，按在右緣裡面一點點也算拉長，不是搬走。
     await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2); await page.mouse.down(); await page.mouse.move(box.x + box.width + 60, box.y + box.height / 2, { steps: 8 }); await page.mouse.up()

@@ -88,7 +88,7 @@ export function LayoutSet({ now, children }: { now: string[]; children: ReactNod
   return (
     <div className="anchor layout-set">
       <button type="button" className="tool" aria-expanded={open} title={`設定：${text}`} onClick={() => setOpen(!open)}><span>設定</span><span className="ellipsis hint">{text}</span></button>
-      {open && <Popover stay onClose={() => setOpen(false)} className="set-box"><div onClick={(e) => { if ((e.target as Element).closest('button')) setOpen(false) }}>{children}</div></Popover>}
+      {open && <Popover onClose={() => setOpen(false)} className="set-box"><div onClick={(e) => { if ((e.target as Element).closest('button')) setOpen(false) }}>{children}</div></Popover>}
     </div>
   )
 }
