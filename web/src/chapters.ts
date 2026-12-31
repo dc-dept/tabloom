@@ -19,12 +19,8 @@ export interface Who { database: Database; table: Table; tables: Table[]; canCre
 export const mostLinked = (tables: Table[]) => tables.find((t) => linksIn(t).length > 0) ?? tables[0]!
 const linksIn = (table: Table) => table.fields.filter((f) => f.linkTable && !f.lookup)
 
-const DIALOG = ['dialog.dialog[open]'], POPOVER = ['.popover'], MENU = '[aria-label=表格選項]', ITEM = '.popover.menu button::'
+export const DIALOG = ['dialog.dialog[open]'], POPOVER = ['.popover'], MENU = '[aria-label=表格選項]', ITEM = '.popover.menu button::'
 
-/**
- * 人的注意力有限：第一章最多 6 步，其他每章最多 7 步，每步只說一句話，`ux/tour.test.ts` 會檢查。
- * 加新功能時先想能不能併進現有的一步；選單裡看得到、看了就懂的不必另外說。
- */
 /**
  * 人的注意力有限：第一章最多 6 步，其他每章最多 7 步，每步只說一句話，`ux/tour.test.ts` 會檢查。
  * 加新功能時先想能不能併進現有的一步；選單裡看得到、看了就懂的不必另外說。
@@ -100,7 +96,7 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
     const shared = canArrange(table)
     /** 已經有這種畫面就直接打開，沒有就看怎麼加。 */
     const kind = (k: ViewKind, label: string, title: string, text: string): Step | false => {
-      const has = [table, ...tables].flatMap((t) => t.views.filter((v) => v.kind === k).map((v) => ({ table: t.name, view: v.id })))[0]
+      const has = viewOf({ table, tables }, k)
       if (has) return { go: has, at: SHOWN[k] ?? ['main'], title, text }
       return shared && { open: [...ADD_VIEW, `.popover.layouts button::${label}`], at: DIALOG, title, text }
     }
@@ -163,14 +159,17 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
   ],
 }
 
+/** 已經有的這種畫面，正在看的表優先。 */
+export const viewOf = ({ table, tables }: Pick<Who, 'table' | 'tables'>, k: ViewKind) => [table, ...tables].flatMap((t) => t.views.filter((v) => v.kind === k).map((v) => ({ table: t.name, view: v.id })))[0]
+
 /** 打開第一筆；只能看的人沒有「打開」，點那一列就好。 */
-const ROW = ['.cards .card || .grid tbody button[aria-label^="打開「"] || .grid tbody td:not(.rownum)']
+export const ROW = ['.cards .card || .grid tbody button[aria-label^="打開「"] || .grid tbody td:not(.rownum)']
 /** 手機上已經有別的畫面時，要先打開清單才按得到「＋」。 */
-const ADD_VIEW = ['[data-guide=views]', '?.popover.menu button::＋ 圖表']
-const INVITE = ['.side-foot button::邀請同事'], DATABASE = ['[aria-label=資料庫選項]'], ACCOUNT = ['.side-menu[data-use=account] > button']
+export const ADD_VIEW = ['[data-guide=views]::＋ || [data-guide=views]', '?.popover.menu button::＋ 圖表']
+export const INVITE = ['.side-foot button::邀請同事'], DATABASE = ['[aria-label=資料庫選項]'], ACCOUNT = ['.side-menu[data-use=account] > button']
 const SHOWN: Partial<Record<ViewKind, string[]>> = { wide: ['.wide-page'], kanban: ['.kanban'], timeline: ['.timeline'], chart: ['.chart-page', '.chart'], overview: ['.overview'], form: ['.form-page'] }
 /** 欄位名稱上的選單。 */
-const head = (f: Field | undefined) => `th[data-field=${JSON.stringify(f?.name ?? '')}] > button[aria-haspopup=menu]`
+export const head = (f: Field | undefined) => `th[data-field=${JSON.stringify(f?.name ?? '')}] > button[aria-haspopup=menu]`
 /** 手機上直接是按鈕，電腦上收在同一顆裡。 */
 const tool = (use: string, phone: boolean, text: string) => ({ open: phone ? [`.toolbar [data-guide=${use}]`] : ['[data-use=tools]', `${ITEM}${text}`] })
 

@@ -70,9 +70,10 @@ import { FeedbackDialog } from './FeedbackDialog.tsx'
 import { InboxDialog } from './InboxDialog.tsx'
 import { UsageDialog } from './UsageDialog.tsx'
 import { begin, finish, useUsage } from './usage.ts'
-import { Tour } from './Tour.tsx'
+import { Tour, type Solo } from './Tour.tsx'
+import { showFor } from './shows.ts'
 import { chaptersFor, mostLinked, type Place, type Who } from './chapters.ts'
-import type { Chapter, TourAt, TourProgress } from '../../shared/tour.ts'
+import { PRACTISED, type Chapter, type TourAt, type TourProgress } from '../../shared/tour.ts'
 import { Nudge } from './Nudge.tsx'
 import { setWelcomed, Welcome, welcomed } from './Welcome.tsx'
 import { BarIcon, barIconOf, BrandMark, Dialog, MenuGroup, MenuItem, Popover, SideMenu } from './ui.tsx'
@@ -292,7 +293,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const view = table?.views.find((v) => v.id === place.view)
   const { practice, put: putPractice, open: practiceOpen, show: showPractice, checking } = usePractice(current?.canCreateTables ? api : null, reload)
   /** 正在走導讀：從哪一章開始、主要用哪張表，走完回到哪裡。 */
-  const [touring, setTouring] = useState<{ chapter: Chapter; n: number; table: string; back: string } | null>(null)
+  const [touring, setTouring] = useState<{ chapter: Chapter; solo?: Solo; n: number; table: string; back: string } | null>(null)
   const { lastView, rememberView, openedTables } = useLastViews(id, api, current?.last)
   // 網址裡有寫表格時才算是看過，剛登入停在第一張表不算。
   // 提醒從左上角打開；記住它的話，處理完再按表格名稱會看到一張空的表。
@@ -387,12 +388,18 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
     const tables = current.tables
     return { database, table: tables.find((t) => t.name === name) ?? mostLinked([...openedTables(tables), ...tables]), tables, canCreate: current.canCreateTables, admin: me.admin, owner: database.owner, phone, cards: showsCards }
   }
-  const startTour = (chapter: Chapter, n = 0) => {
+  const startTour = (chapter: Chapter, n = 0, solo?: Solo) => {
     const to = guideOn(place.table || place.view ? table?.name : undefined)!.table
     setHelp(false)
     tourAt.current = null
-    setTouring({ chapter, n, table: to.name, back: location.hash })
+    setTouring({ chapter, solo, n, table: to.name, back: location.hash })
     history.pushState({ tour: true }, '', location.href)
+  }
+  /** 「怎麼用」的一件事，按「帶我看」時走的步驟；看完可以接著練的才給練習的入口。 */
+  const showing = (title: string) => {
+    const who = guideOn(place.table || place.view ? table?.name : undefined), show = who && showFor(title, who)
+    const practised = !!practice && !!show?.chapter && !!PRACTISED[show.chapter]
+    return show ? () => startTour('look', 0, { name: title, steps: show.steps, ...(practised && { onTry: openPractice }) }) : undefined
   }
   const tourVisit = (to: Place | undefined) => {
     setListOpen(false); setPasting(null); setAsking(false); setRelating(false)
@@ -601,12 +608,12 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
           <button aria-current={listOpen ? 'page' : undefined} onClick={() => { setListOpen(!listOpen); /* 每次都從最上面開始，說明寫的位置才對得上。 */ requestAnimationFrame(() => document.querySelectorAll('.sidebar, .side-scroll').forEach((e) => e.scrollTo(0, 0))) }}><BarIcon kind="list" />所有表格</button>
         </nav>}
         <AutomatedNote key={`a${id}`} db={id ?? ''} />
-        {help && current && <Help database={database!} table={helped} view={table && !homing && !away ? view?.kind : undefined} canCreate={current.canCreateTables} admin={me.admin} small={small} chapters={current.tables.length ? chaptersFor(guideOn(place.table || place.view ? table?.name : undefined)!) : []} toured={toured ?? []} tour={tour} practised={practice?.done} onPractice={openPractice} onTour={startTour} practice={practiceEntry} onExpand={() => setSmall(false)} onPoint={point} onOpen={openFromHelp} onFeedback={() => { setHelp(false); setModal('feedback') }} onClose={() => setHelp(false)} />}
+        {help && current && <Help database={database!} table={helped} view={table && !homing && !away ? view?.kind : undefined} canCreate={current.canCreateTables} admin={me.admin} small={small} chapters={current.tables.length ? chaptersFor(guideOn(place.table || place.view ? table?.name : undefined)!) : []} toured={toured ?? []} tour={tour} practised={practice?.done} onPractice={openPractice} showing={showing} onTour={startTour} practice={practiceEntry} onExpand={() => setSmall(false)} onPoint={point} onOpen={openFromHelp} onFeedback={() => { setHelp(false); setModal('feedback') }} onClose={() => setHelp(false)} />}
         {practicing && <PracticePanel practice={practicing} checking={checking} tables={current!.tables} table={seeing ? table.name : undefined} onTable={(name) => go(id, name)} onStarted={practiceStarted} onPick={() => setModal('practice')}
           onCleared={async (now) => { await renewed(now); go(id) }} onHide={() => showPractice(false)} />}
         {modal === 'practice' && practice && <PracticeDialog practice={practice} onStarted={practiceStarted} onContinue={() => { close(); setHelp(false); showPractice(true) }} onCleared={async (now) => { close(); await renewed(now); go(id) }} onClose={close} />}
         {!!toured && !touring && !help && !practicing && !!current?.tables.length && <Nudge chapters={chaptersFor(guideOn(place.table || place.view ? table?.name : undefined)!).filter((c) => !toured.includes(c.id))} onTour={startTour} />}
-        {guided && <Tour key={touring.back + touring.chapter} {...guided} start={touring.chapter} from={touring.n} onVisit={tourVisit} onAt={(at) => { tourAt.current = at }} onDone={keepTour} onEnd={endTour} />}
+        {guided && <Tour key={touring.back + touring.chapter} {...guided} start={touring.chapter} solo={touring.solo} from={touring.n} onVisit={tourVisit} onAt={(at) => { tourAt.current = at }} onDone={keepTour} onEnd={endTour} />}
         {modal === 'add' && <AddDatabaseDialog onClose={close} onAdded={async (d) => { await reloadDatabases(); go(d.id) }} />}
         {modal === 'sprout' && <SproutDialog onClose={close} />}
         {modal === 'order' && <OrderDialog onClose={close} />}

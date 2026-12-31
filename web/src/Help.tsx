@@ -215,9 +215,9 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
 }
 
 /** 放在畫面旁邊，才能一邊看說明一邊做。 */
-export function Help({ small, chapters, toured, tour, practised, onPractice, onTour, practice, onExpand, onPoint, onOpen, onFeedback, onClose, ...who }: Omit<Parameters<typeof guides>[0], 'cards' | 'phone'> & {
+export function Help({ small, chapters, toured, tour, practised, onPractice, showing, onTour, practice, onExpand, onPoint, onOpen, onFeedback, onClose, ...who }: Omit<Parameters<typeof guides>[0], 'cards' | 'phone'> & {
   /** 手機上縮在畫面下面，只留正在看的步驟。 */
-  small: boolean; /** 導讀的章節；還沒有表格時沒有。 */ chapters: { id: Chapter; name: string; steps: unknown[] }[]; /** 走完的。 */ toured: Chapter[]; /** 每章看過幾次、上次停在哪裡。 */ tour: TourProgress; /** 動手練習過了哪幾關；不能練習的人沒有。 */ practised?: number[]; onPractice: () => void; onTour: (chapter: Chapter, n?: number) => void; /** 動手練習的入口。 */ practice?: ReactNode; onExpand: () => void
+  small: boolean; /** 導讀的章節；還沒有表格時沒有。 */ chapters: { id: Chapter; name: string; steps: unknown[] }[]; /** 走完的。 */ toured: Chapter[]; /** 每章看過幾次、上次停在哪裡。 */ tour: TourProgress; /** 動手練習過了哪幾關；不能練習的人沒有。 */ practised?: number[]; onPractice: () => void; /** 帶著看一件事；這個人現在看不到的沒有。 */ showing: (title: string) => (() => void) | undefined; onTour: (chapter: Chapter, n?: number) => void; /** 動手練習的入口。 */ practice?: ReactNode; onExpand: () => void
   onPoint: (selectors: string[]) => void; onOpen: (action: HelpAction) => void; onFeedback: () => void; onClose: () => void
 }) {
   const cards = useCards(), phone = usePhone(), box = useRef<HTMLElement>(null)
@@ -259,14 +259,18 @@ export function Help({ small, chapters, toured, tour, practised, onPractice, onT
       {groups.map((group) => (
         <section key={group.title}>
           <h3>{group.title}</h3>
-          {group.list.map(({ title, steps, point, open }) => (
-            <details key={title} name="guide" open={title === best || undefined}>
+          {group.list.map(({ title, steps, point, open }) => {
+            const show = showing(title)
+            return <div key={title} className="guide">
+            <details name="guide" open={title === best || undefined}>
               <summary>{title}</summary>
               <ol>{steps.map((s, j) => <li key={j}><Brief>{s}</Brief></li>)}</ol>
               {point && <button onClick={() => onPoint([point].flat())}>在畫面上指給我看</button>}
               {open && <button onClick={() => onOpen(open.action)}>{open.label}</button>}
             </details>
-          ))}
+            {show && <button className="link" data-use="show" aria-label={`帶我看「${title}」`} onClick={show}>帶我看</button>}
+            </div>
+          })}
         </section>
       ))}
     </aside>
