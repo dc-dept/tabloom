@@ -951,22 +951,24 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 一起維護(p) {
     await p.click('邀請同事、設定權限')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-invite.png` })
-    // 要用到資料庫帳號的選項收在進階設定裡，選單只有兩個等級。
+    // 要用到資料庫帳號的選項收在「更改」裡，選單只有兩個等級。
     expect(await p.page.getByLabel(/^對方可以做什麼/).locator('option').count()).toBe(2)
     await p.type('che@example.com')
     await p.choose('對方可以做什麼', 'edit')
     await p.click('邀請')
     await p.click('複製連結')
     // 收起來的選項仍然能用。
-    await p.page.getByRole('button', { name: '再邀請別人' }).click(); await p.page.getByLabel('同事的 email').fill('own@example.com')
-    await p.page.getByText('進階設定').click()
+    await p.page.getByRole('button', { name: '再邀請別人' }).click(); await p.page.getByLabel('分享給誰').fill('own@example.com')
+    await p.page.locator('.scope > summary').click()
     await p.page.getByLabel(/^對方已經有自己的/).check()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-own.png` })
     await p.page.getByRole('button', { name: '邀請', exact: true }).click()
+    await p.page.getByRole('button', { name: /^已經在用的人/ }).click()
     await p.page.getByText('尚未輸入帳號').waitFor()
   },
   async 讓他自己建(p) {
     await p.click('邀請同事、設定權限')
+    await p.click(p.page.getByRole('button', { name: /^已經在用的人/ }))
     await p.choose(p.page.getByLabel('che@example.com 的權限'), 'edit')
     await p.page.getByText('已把 che@example.com 改成「可以改」').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-create.png` })
@@ -984,6 +986,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 只看業務部(p) {
     await p.click('邀請同事、設定權限')
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-members.png` })
+    await p.click(p.page.getByRole('button', { name: /^已經在用的人/ }))
     await p.click(p.page.getByLabel('mei@example.com 看得到哪些資料'))
     await p.choose('哪一張表', '通訊錄')
     await p.click(p.page.locator('dialog .field-choices').getByText('部門'))
@@ -1000,6 +1003,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 藏起薪資(p) {
     await p.click('邀請同事、設定權限')
+    await p.click(p.page.getByRole('button', { name: /^已經在用的人/ }))
     await p.click(p.page.getByLabel('mei@example.com 看得到哪些資料'))
     await p.choose('哪一張表', '薪資')
     await p.click('完全不給看這張表')
@@ -1009,6 +1013,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   },
   async 薪水不給看手機遮一半(p) {
     await p.click('邀請同事、設定權限')
+    await p.click(p.page.getByRole('button', { name: /^已經在用的人/ }))
     await p.click(p.page.getByLabel('mei@example.com 看得到哪些資料'))
     await p.choose('哪一張表', '名冊')
     await p.choose('「手機」看不看得到', 'mask')
@@ -4623,6 +4628,7 @@ test('手機上新增表格、邀請同事與畫面標籤都放得下；電腦�
     expect((await page.getByLabel('欄位 1', { exact: true }).boundingBox())!.width).toBeGreaterThan(180)
     await page.getByRole('button', { name: '取消' }).click()
     await page.locator('.sidebar').getByText('邀請同事、設定權限').click()
+    await page.getByRole('button', { name: /^已經在用的人/ }).click()
     const remove = page.getByRole('button', { name: /^移除 someone/ })
     await remove.scrollIntoViewIfNeeded()
     await shot('m-invite')

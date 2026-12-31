@@ -647,7 +647,7 @@ export const TASKS: Task[] = [
   {
     id: '讓他自己建',
     goal: '同事阿哲（che@example.com）已經在用這個工具查資料。他說想把自己整理的清單放進來，但畫面上找不到地方可以放。請讓他以後可以自己來，另一位同事小美的權限不要動。',
-    limit: 3,
+    limit: 4,
     async before(call) {
       for (const [email, access] of [['mei', 'view'], ['che', 'view']]) await call('POST', '/members', { email: `${email}@example.com`, access })
     },
@@ -697,7 +697,7 @@ export const TASKS: Task[] = [
   {
     id: '藏起薪資',
     goal: '小美（mei@example.com）已經可以使用這個工具，現在所有的表她都打得開，連「薪資」也是。薪資不可以讓她看到，其他的她還是要照常查。請設定好。',
-    limit: 6,
+    limit: 7,
     async before(call) {
       await call('POST', '/import', { name: '薪資', fields: ['姓名', '月薪'], kinds: ['text', 'number'], check: false, timeZone: 'Asia/Taipei', rows: [['林小安', '52000'], ['陳大文', '61000']] })
       await call('POST', '/members', { email: 'mei@example.com', access: 'view' })

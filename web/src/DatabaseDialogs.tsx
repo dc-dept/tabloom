@@ -11,7 +11,7 @@ import { columnsText, LimitDialog } from './LimitDialog.tsx'
 import { useAction } from './dialogs.tsx'
 import { conditionText } from './format.ts'
 import { findHref } from './place.ts'
-import { asMember, endOf, GroupRow, Requests, ShareGroup, TablePicker, untilText, UntilPicker } from './Sharing.tsx'
+import { asMember, endOf, GroupRow, Requests, ShareGroup, InviteScope, untilText } from './Sharing.tsx'
 import { copyToClipboard, Dialog, Hint } from './ui.tsx'
 
 /** 剛出現的訊息要在看得到的地方。 */
@@ -120,8 +120,10 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
   const [done, setDone] = useState(0)
   const [links, setLinks] = useState<{ email: string; url: string }[]>([])
   const [access, setAccess] = useState<Access>(start?.access ?? 'view')
-  /** 分享給整個群組，不是一個一個邀請。 */
-  const [whole, setWhole] = useState(false)
+  /** 邀請幾位、分享給整個群組，或看已經在用的人；分開才不會全部擠在一起。 */
+  const [part, setPart] = useState<'some' | 'whole' | 'now'>('some')
+  /** 正在看哪一位的詳細設定。 */
+  const [shown, setShown] = useState('')
   const [day, setDay] = useState('')
   const [ownAccount, setOwnAccount] = useState(false)
   const [link, setLink] = useState<{ email: string; url: string } | null>(null)
@@ -165,7 +167,7 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
     }
     if (made.length === 1) setLink(made[0]!)
     else setLinks(made)
-    setMessage([ready.length > 0 && `${ready.length > 3 ? `${ready.length} 位` : ready.join('、')} ${hosted ? `從平台打開 tabloom（${HOME}）` : '登入'}後就會看到「${database.name}」${own ? '，並輸入自己的資料庫帳號' : ''}。`, before.length > 0 && `${before.length > 3 ? `${before.length} 位` : before.join('、')} 以前加入過，沿用當時看得到的範圍；這段時間新增或改過的表格先藏起來，請在下面的清單確認。`, unshared([...notShared])].filter(Boolean).join(''))
+    setMessage([ready.length > 0 && `${ready.length > 3 ? `${ready.length} 位` : ready.join('、')} ${hosted ? `從平台打開 tabloom（${HOME}）` : '登入'}後就會看到「${database.name}」${own ? '，並輸入自己的資料庫帳號' : ''}。`, before.length > 0 && `${before.length > 3 ? `${before.length} 位` : before.join('、')} 以前加入過，沿用當時看得到的範圍；這段時間新增或改過的表格先藏起來，請在「已經在用的人」確認。`, unshared([...notShared])].filter(Boolean).join(''))
     // 沒有送出的留在格子裡，改好就能再按一次；看得到什麼、用到哪一天也照剛才選的。
     setPicks((now) => now.filter((p) => p.state !== 'ok' || failed.some((f) => f.split('：')[0] === p.person!.email)))
     if (!wrong.length && !failed.length) { setOwnAccount(false); setDay('') }
@@ -191,8 +193,12 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
   return (
     <Dialog use="invite" wide title={`邀請同事使用「${database.name}」`} onClose={onClose}>
       {data?.canCreateAccounts && <Requests database={database.id} tables={tables} onDone={told} />}
-      {data?.canCreateAccounts && <div className="way" role="group" aria-label="分享給誰"><button type="button" aria-pressed={!whole} onClick={() => setWhole(false)}>一位或幾位同事</button><button type="button" aria-pressed={whole} onClick={() => setWhole(true)}>整個部門或群組</button></div>}
-      {whole ? <ShareGroup database={database.id} tables={tables} shared={data!.groups} admin={me.admin} admins={data!.admins} onManage={onGroups} onDone={told} /> : finished ? null : <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
+      <div className="way parts" role="group" aria-label="邀請，或看誰在用">
+        <button type="button" aria-pressed={part === 'some'} onClick={() => setPart('some')}>一位或幾位同事</button>
+        {data?.canCreateAccounts && <button type="button" aria-pressed={part === 'whole'} onClick={() => setPart('whole')}>整個部門或群組</button>}
+        <button type="button" aria-pressed={part === 'now'} onClick={() => setPart('now')}>已經在用的人{data && ` ${data.members.length + data.groups.length}`}</button>
+      </div>
+      {part === 'whole' ? <ShareGroup database={database.id} tables={tables} shared={data!.groups} admin={me.admin} admins={data!.admins} onManage={onGroups} onDone={async (text) => { await told(text); setPart('now') }} /> : part === 'now' || finished ? null : <form onSubmit={(e) => { e.preventDefault(); add.run() }}>
         <PeopleInput label="分享給誰" autoFocus required value={picks} onChange={setPicks} />
         {data && !data.canCreateAccounts
           ? <Hint>你的資料庫帳號不能替同事建立帳號，所以對方要輸入自己的 PostgreSQL 帳號。資料庫管理者開放 CREATEROLE 後，就能直接選擇權限。</Hint>
@@ -205,57 +211,37 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
               </select>
               <span className="hint">{own ? '看得到什麼、能不能修改，由對方自己的帳號決定。' : `${access === 'view' ? '不確定就先選這個。' : '他建立的表由他負責，你也能管理。'}之後隨時能換。`}</span>
             </label>
-            {!own && <TablePicker tables={tables} hidden={hidden} open={!!start?.only} onChange={setHidden} />}
-            <UntilPicker day={day} onChange={setDay} />
-            <details>
-              <summary>進階設定</summary>
-              <label className="toggle"><input type="checkbox" checked={ownAccount} onChange={(e) => setOwnAccount(e.target.checked)} />對方已經有自己的 PostgreSQL 帳號，要用那個帳號連線</label>
-            </details>
+            <InviteScope tables={tables} hidden={hidden} onHidden={setHidden} day={day} onDay={setDay} own={ownAccount} onOwn={setOwnAccount} open={!!start?.only} />
             </>
           )}
         {(add.error || list.error) && <p className="error" role="alert">{add.error || list.error}</p>}
         <div className="actions"><button className="primary" disabled={add.busy || looking || !data}>{add.busy ? (emails.length > 1 ? `邀請中 ${done}／${emails.length}` : '邀請中…') : emails.length > 1 ? `邀請 ${emails.length} 位` : '邀請'}</button></div>
       </form>}
-      {link && (
+      {link && part !== 'whole' && (
         <InviteLink key={link.url} {...link} company={company}>
           {invited && <p className="invited-as"><strong>{invited.access ? ACCESS[invited.access] : '使用自己的帳號'}</strong><strong>{seesText(invited, tables)}</strong><strong>{invited.until ? `用到 ${untilText(invited.until)}` : '沒有期限'}</strong></p>}
           {invited?.access && !invited.limits.length && tables.length > 1 && <p>對方看得到全部 {tables.length} 張表格。<button type="button" className="link" onClick={() => setLimiting(invited)}>先藏起某些表格</button></p>}
         </InviteLink>
       )}
-      {finished && !whole && <button type="button" onClick={() => { setLink(null); setMessage('') }}>＋ 再邀請別人</button>}
-      {links.length > 0 && <InviteLinks links={links} company={company} onNext={start?.back && onClose} />}
-      {data?.superuser && <Hint>連線帳號的權限太大，建議換掉。現在用的是超級使用者帳號。請資料庫管理者另外準備一個一般帳號，做法在 README。</Hint>}
+      {finished && part === 'some' && <button type="button" onClick={() => { setLink(null); setMessage('') }}>＋ 再邀請別人</button>}
+      {links.length > 0 && part !== 'whole' && <InviteLinks links={links} company={company} onNext={start?.back && onClose} />}
+      {part === 'now' && data?.superuser && <Hint>連線帳號的權限太大，建議換掉。現在用的是超級使用者帳號。請資料庫管理者另外準備一個一般帳號，做法在 README。</Hint>}
       {message && <p key={message} ref={intoView} className="notice" role="status"><strong>{message.slice(0, message.indexOf('。') + 1 || undefined)}</strong>{message.includes('。') && message.slice(message.indexOf('。') + 1)}</p>}
       {left && waiting > 0 && <p className="notice" role="status">他負責的 {waiting} 張表要換人。{onHeirs && <button className="link" onClick={onHeirs}>選由誰接手</button>}</p>}
       {left && tables.length > 0 && <Hint className="notice" role="status">寫著他的資料都還在，要換人的話：<button className="link" onClick={() => { location.hash = findHref(database.id, left); onClose() }}>看哪些資料寫著他</button></Hint>}
-      {!!data?.members.length && <h3>已經在用的人</h3>}
-      <ul className="people">
+      {part === 'now' && list.error && <p className="error" role="alert">{list.error}</p>}
+      {part === 'now' && <ul className="people using">
         {data?.groups.map((g) => <GroupRow key={g.id} database={database.id} group={g} sees={seesText(asMember(g), tables)} broken={g.limits.some((l) => !l.active)} onLimit={() => { setMessage(''); setLimiting(asMember(g)) }} onDone={told} />)}
         {data?.members.map((m) => (
           <li key={m.userId}>
-            <span className="ellipsis" title={m.email}>
-              {m.email}
-              {m.pending && !m.off && !m.owner && (
-                <small className="hint">還沒開啟連結
-                  {me.admin && <button className="link" onClick={() => void account.invite(m.email, false).then(({ token: t }) => showLink(m.email, t), (e: Error) => setMessage(e.message))}>重新產生</button>}
-                </small>
-              )}
-              {m.access && !m.owner && !m.off ? <MemberUntil member={m} onSet={(until) => account.setAccess(database.id, m.userId, m.access!, until).then(load)} /> : m.until && <small className="hint">可以用到 {untilText(m.until)}</small>}
-              {m.group && <small className="hint">也在「{m.group}」，但照這裡的設定<button className="link" aria-label={`${m.email} 改成跟著群組`} onClick={() => void account.followGroup(database.id, m.userId).then((l) => told(l.length ? leftoverText(l) : `${m.email} 改成和「${m.group}」其他人一樣了。`), (e: Error) => setMessage(e.message))}>改成跟著群組</button></small>}
-            </span>
+            <span className="ellipsis" title={m.email}>{m.email}</span>
             {m.off ? <strong className="hint">已停用，不能登入</strong> : m.owner || !m.access
               ? <span className="hint">{m.owner ? '管理者' : m.connected ? '使用自己的帳號' : '尚未輸入帳號'}</span>
               : (
-                <>
-                <button className={m.limits.some((l) => !l.active) ? 'sees danger-text' : 'sees'} aria-label={`${m.email} 看得到哪些資料`}
-                  title={m.limits.map((l) => `${l.table}（${l.hidden ? '看不到' : [l.filters.length ? '部分資料' : '', columnsText(l.columns)].filter(Boolean).join('，')}）`).join('、')} onClick={() => { setMessage(''); setLimiting(m) }}>
-                  {m.limits.some((l) => !l.active) ? '限制已失效，重新設定' : `${seesText(m, tables)}（更改）`}
-                </button>
                 <select aria-label={`${m.email} 的權限`} value={m.access} onChange={(e) => (e.target.value === 'owner' ? setHanding(m.userId) : void change(m, e.target.value as Access))}>
                   {Object.entries(ACCESS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
-                  {!m.pending && !m.off && <option value="owner">管理者（交給他管理）</option>}
+                  {!m.pending && <option value="owner">管理者（交給他管理）</option>}
                 </select>
-                </>
               )}
             {!m.owner && <RemoveMember email={m.email} user={me.admin && !m.off ? m.userId : null} onLeave={async () => {
               const roles = await account.removeMember(database.id, m.userId)
@@ -264,33 +250,60 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
               setWaiting((await api.leaving().catch(() => [])).filter((l) => l.who === m.email).length)
               await load()
             }} onOff={async (said) => { setLeft(m.email); await told(said) }} />}
+            {!m.owner && !m.off && <MemberMore member={m} sees={seesText(m, tables)} open={shown === m.userId} onOpen={() => setShown(shown === m.userId ? '' : m.userId)}
+              onLimit={() => { setMessage(''); setLimiting(m) }}
+              onUntil={(until) => account.setAccess(database.id, m.userId, m.access!, until).then(load)}
+              onFollow={() => void account.followGroup(database.id, m.userId).then((l) => told(l.length ? leftoverText(l) : `${m.email} 改成和「${m.group}」其他人一樣了。`), (e: Error) => setMessage(e.message))}
+              onInvite={me.admin ? () => void account.invite(m.email, false).then(({ token: t }) => showLink(m.email, t), (e: Error) => setMessage(e.message)) : null} />}
           </li>
         ))}
-      </ul>
-      {data && data.members.length > 1 && <p className="hint"><button className="link" onClick={() => setHanding(true)}>換人管理這個資料庫</button></p>}
-      <p className="hint"><button className="link" onClick={onReview}>檢查權限、看變動紀錄</button></p>
+      </ul>}
+      {part === 'now' && data && data.members.length > 1 && <p className="hint"><button className="link" onClick={() => setHanding(true)}>換人管理這個資料庫</button></p>}
+      {part === 'now' && <p className="hint"><button className="link" onClick={onReview}>檢查權限、看變動紀錄</button></p>}
       <p className="hint"><button className="link" onClick={onAccounts}>給其他程式或 AI 使用</button></p>
-      <div className="actions"><button onClick={onClose}>關閉</button></div>
+      {(part === 'now' || link || links.length > 0 || message) && <div className="actions"><button onClick={onClose}>關閉</button></div>}
     </Dialog>
   )
 }
 
-/** 換人管理整個資料庫；按下去之後只有對方能再交回來，所以先說清楚會變成怎樣。 */
+/** 名單上每個人只寫一行現在的狀況，按了就改看得到什麼；期限、群組與連結收在「更多」。 */
+function MemberMore({ member: m, sees, open, onOpen, onLimit, onUntil, onFollow, onInvite }: { member: Member; sees: string; open: boolean; onOpen: () => void; onLimit: () => void; onUntil: (until: string | null) => Promise<void>; onFollow: () => void; /** 只有系統管理員能重新產生連結。 */ onInvite: (() => void) | null }) {
+  const broken = m.limits.some((l) => !l.active), waiting = m.pending && onInvite
+  const now = [m.pending && '還沒開啟連結', m.access && (broken ? '限制已失效，要重新設定' : sees), m.until && `可以用到 ${untilText(m.until)}`].filter(Boolean).join('，')
+  if (!m.access && !waiting) return now ? <small className="hint more">{now}</small> : null
+  return (
+    <>
+      <div className="member-line">
+        {m.access ? <button type="button" className={broken ? 'sees danger-text' : 'sees'} aria-label={`${m.email} 看得到哪些資料`} title={m.limits.map((l) => `${l.table}（${l.hidden ? '看不到' : [l.filters.length ? '部分資料' : '', columnsText(l.columns)].filter(Boolean).join('，')}）`).join('、')} onClick={onLimit}>{now}</button> : <span className="sees">{now}</span>}
+        <button type="button" className="sees" aria-expanded={open} aria-label={`${m.email} 的其他設定`} onClick={onOpen}>更多</button>
+      </div>
+      {open && (
+        <div className="member-more" role="group" aria-label={`${m.email} 的設定`}>
+          {m.access && <MemberUntil member={m} onSet={onUntil} />}
+          {m.group && <p><span>也在「{m.group}」，但照這裡的設定</span><button type="button" className="link" aria-label={`${m.email} 改成跟著群組`} onClick={onFollow}>改成跟著群組</button></p>}
+          {waiting && <p><button type="button" className="link" onClick={onInvite}>重新產生連結</button></p>}
+        </div>
+      )}
+    </>
+  )
+}
+
 /** 已經在名單上的人也能設、改或拿掉期限；看得到什麼照舊。 */
 function MemberUntil({ member: m, onSet }: { member: Member; onSet: (until: string | null) => Promise<void> }) {
   const [day, setDay] = useState<string | null>(null)
   const set = useAction(async (until: string | null) => { await onSet(until); setDay(null) }, () => {})
   const after = (days: number) => new Date(Date.now() + days * 86_400_000).toLocaleDateString('sv-SE')
   return (
-    <small className="hint member-until">{m.until && `可以用到 ${untilText(m.until)}`}
+    <p className="member-until"><span>{m.until ? `可以用到 ${untilText(m.until)}` : '一直可以用'}</span>
       {day === null ? <button type="button" className="link" aria-label={`${m.email} ${m.until ? '改期限' : '設期限'}`} onClick={() => setDay(m.until ? new Date(m.until).toLocaleDateString('sv-SE') : after(30))}>{m.until ? '改期限' : '設期限'}</button>
         : <><input type="date" aria-label={`${m.email} 可以用到哪一天`} min={after(0)} value={day} onChange={(e) => setDay(e.target.value)} />
           <button type="button" disabled={set.busy || !day} onClick={() => set.run(endOf(day))}>用到這一天</button><button type="button" className="link" onClick={() => setDay(null)}>取消</button></>}
       {m.until && day === null && <button type="button" className="link" aria-label={`${m.email} 不設期限`} disabled={set.busy} onClick={() => set.run(null)}>不設期限</button>}
-      {set.error && <span className="error" role="alert">{set.error}</span>}</small>
+      {set.error && <span className="error" role="alert">{set.error}</span>}</p>
   )
 }
 
+/** 換人管理整個資料庫；按下去之後只有對方能再交回來，所以先說清楚會變成怎樣。 */
 function HandOverDatabase({ start, database, members, canStay, onClose, onDone }: { /** 已經選好的人。 */ start: string | undefined; database: Database; members: Member[]; /** 能替自己建立一個「可以改」的帳號。 */ canStay: boolean; onClose: () => void; onDone: () => void }) {
   const others = members.filter((m) => !m.owner && !m.off), ready = others.filter((m) => !m.pending)
   const [picks, setPicks] = useState<Pick[]>(() => picksOf([others.find((m) => m.userId === start)?.email ?? (ready.length === 1 ? ready[0]!.email : '')].filter(Boolean)))

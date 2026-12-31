@@ -160,7 +160,7 @@ export function PeopleInput({ label, value, onChange, from, single = false, auto
   const who = (p: Person) => from?.find((x) => x.email === p.email) ?? p
   const alike = (p: Person) => value.filter((x) => x.person && (x.person.name ?? x.person.email) === (p.name ?? p.email)).length > 1 || !!from?.some((x) => x.email !== p.email && x.name === p.name && p.name)
   const input = (
-    <textarea key="entry" id={id} ref={entry} rows={1} className="people-entry" role="combobox" aria-expanded={showing} aria-controls={`${id}l`} aria-autocomplete="list" aria-activedescendant={showing && people[active] ? `${id}l${active}` : undefined} aria-describedby={`${id}h`}
+    <textarea key="entry" id={id} ref={(e) => { entry.current = e; /* 視窗打開時會找有這個標記的，不然會停在第一顆按鈕。 */ if (autoFocus) e?.setAttribute('autofocus', '') }} rows={1} className="people-entry" role="combobox" aria-expanded={showing} aria-controls={`${id}l`} aria-autocomplete="list" aria-activedescendant={showing && people[active] ? `${id}l${active}` : undefined} aria-describedby={`${id}h`}
       autoFocus={autoFocus} autoComplete="off" spellCheck={false} required={required && !value.length} placeholder={value.length ? undefined : placeholder ?? (from ? '打名字找，或從清單選' : '打姓名、帳號或 email')} value={text}
       style={{ width: `${Math.max(value.length ? 6 : 14, [...text].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 2 : 1), 0) + 2)}ch` }}
       onFocus={() => setOpen(true)} onClick={() => setOpen(true)}
@@ -190,7 +190,7 @@ export function PeopleInput({ label, value, onChange, from, single = false, auto
       }} />
   )
   return (
-    <div className="people-in" role="group" aria-label={label}>
+    <div className="people-in">
       <label htmlFor={id}>{label}</label>
       <div className="people-box" ref={box} onMouseDown={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); entry.current?.focus(); setOpen(true) } }}>
         {value.map((p) => (p.key === fixing ? input : (
