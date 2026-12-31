@@ -1,7 +1,7 @@
 import { CHAPTERS, type Chapter } from '../../shared/tour.ts'
 import { canProject } from '../../shared/project.ts'
 import { canArrange, canGate, canGroup, canKeep, type Database, type Field, type Table, type ViewKind } from '../../shared/types.ts'
-import { hosted } from './hosted.ts'
+import { EXPERT, SAME_ACCESS, hosted } from './hosted.ts'
 import { closable } from './LimitDialog.tsx'
 
 /** 這一步要先到哪裡。沒有寫就是導讀用的那張表。 */
@@ -45,7 +45,7 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
 
   find: ({ table, phone }) => [
     { go: 'find', at: ['.find .table-head'], title: '一次找遍每張表', text: '打人名、編號或電話的一部分，打錯字也找得到。' },
-    { go: 'ask', at: ['.ask-examples', '.ask form'], title: '用一句話問', text: '像問同事一樣打字，也能問總共多少。' },
+    !EXPERT && { go: 'ask', at: ['.ask-examples', '.ask form'], title: '用一句話問', text: '像問同事一樣打字，也能問總共多少。' },
     { open: ['[data-guide=filter]'], at: POPOVER, title: '只留要看的', text: '挑一個條件，常看的可以存成畫面。' },
     table.fields.some((f) => canGroup(f.kind)) && { open: ['[data-guide=group]'], at: POPOVER, title: '相同的排在一起', text: '分組還能加總，旁邊就是排序和隱藏欄位。' },
     { open: ROW, at: ['.panel-tools button::釘選', '.panel-tools', '.panel'], title: '常看的先釘選', text: `按「☆ 釘選」，這一筆就留在${phone ? '「所有表格」裡' : '左邊'}。` },
@@ -120,7 +120,7 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
     return [
       tables.some((t) => t.can.update) && { go: 'todo', at: ['.todo-body', '.todo'], title: '要處理的都在同一頁', text: '快到期、同事回報、等你同意的，在這裡就能改好。' },
       shared && { ...tool('remind', phone, '提醒'), at: DIALOG, title: '快到期時提醒我', text: '挑日期欄位和提前幾天就好。' },
-      keyed && { ...(shared ? { open: [MENU, `${ITEM}訂閱這張表`], at: DIALOG } : { at: ['[data-use=watch]'] }), title: '別人改了就通知我', text: '訂閱整張表，或只訂閱某一筆。' },
+      keyed && { ...(shared ? { open: [MENU, `${ITEM}別人改了通知我`], at: DIALOG } : { at: ['[data-use=watch]'] }), title: '別人改了就通知我', text: '訂閱整張表，或只訂閱某一筆。' },
       keyed && !table.can.update && { open: ROW, at: ['.panel button::這筆有錯'], title: '看到有錯就說一聲', text: '直接填對的內容，維護的人改好會通知你。' },
       canKeep(table) && keyed && { open: [MENU, `${ITEM}自動通知`], at: DIALOG, title: '狀態一改，自動通知', text: '例如改成「完成」時，通知負責的人。' },
       canKeep(table)
@@ -136,13 +136,13 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
     owner && table.can.alter && closable(table).length > 0 && { open: ['[data-guide=hide]', '.popover .not-for || .popover .only-me button'], at: DIALOG, title: '這一欄，不給某些人看', text: '能整欄藏起來，或只遮住一部分。' },
     { open: ROW, at: ['.panel-tools button::複製這一筆的連結', '.panel-tools'], title: '傳一筆給同事', text: '對方打開連結就是這一筆，不能看的當場能申請。' },
     canKeep(table) && { open: [MENU, `${ITEM}看懂這張表`], at: DIALOG, title: '交給別人時，先看這一頁', text: '做什麼、誰在用、還沒處理的，都整理好了。' },
-    { go: 'list', open: [...DATABASE, `${ITEM}關於這個資料庫`], at: DIALOG, title: '由誰負責、要留多久', text: owner ? '寫下用途和代理人，不用了也從這裡停用。' : '有問題要找誰，寫在這裡。' },
+    { go: 'list', open: [...DATABASE, `${ITEM}${owner ? '關於、停用這個資料庫' : '關於這個資料庫'}`], at: DIALOG, title: '由誰負責、要留多久', text: owner ? '寫下用途和代理人，不用了也從這裡停用。' : '有問題要找誰，寫在這裡。' },
     database.access === 'view' && database.state === 'active' && { go: 'list', open: [...DATABASE, `${ITEM}申請修改權限`], at: DIALOG, title: '想要能修改', text: '寫下原因送出，管理者同意後就能改。' },
   ],
 
   out: ({ owner, phone, canCreate }) => [
     { ...(phone ? {} : { open: ['[data-use=tools]'] }), at: ['.toolbar [data-guide=download]', '.popover.menu [data-use=download]'], title: '下載成 Excel 檔', text: '下載的就是畫面上看到的，旁邊也能列印。' },
-    { go: 'list', open: [...ACCOUNT, `${ITEM}我的 AI`], at: DIALOG, title: '讓我的 AI 幫忙', text: '選它能查、能改哪些表格，不會超過你自己的權限。' },
+    { go: 'list', open: [...ACCOUNT, `${ITEM}我的 AI`], at: DIALOG, title: '讓我的 AI 幫忙', text: SAME_ACCESS ? '它看得到的和你一樣，只能查；不要用時在這裡關掉。' : '選它能查、能改哪些表格，不會超過你自己的權限。' },
     owner && { go: 'list', open: [...DATABASE, `${ITEM}給其他程式或 AI 使用`], at: DIALOG, title: '給公司的系統或報表工具', text: '建立一把金鑰，隨時可以更換或刪除。' },
     { go: 'list', open: [...ACCOUNT, `${ITEM}顯示方式`], at: DIALOG, title: '字太小、畫面太亮', text: '只改你自己看到的畫面。' },
     { go: 'list', open: [...ACCOUNT, `${ITEM}給意見`], at: DIALOG, title: '哪裡不好用，告訴我們', text: '寫一句話就好，也能附截圖。' },

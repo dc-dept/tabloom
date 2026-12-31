@@ -1,6 +1,6 @@
 import { canProject } from '../../shared/project.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { emptyConfig, canBeUnique, canConnect, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ROLLUP_PERIODS, isBorrowed, ruleText, type Formula, type Rollup, type Row, type RollupOp, type ConnectPreview, type ConvertPreview, type EditableKind, type Field, type FieldKind, tableLike, tableNamed, type Table, type LinkBack, mostlyIn, type NameMatch } from '../../shared/types.ts'
+import { emptyConfig, canBeUnique, canGate, canConnect, canLookUp, CONVERTIBLE, ruleFields, formulaKind, rollupOps, ROLLUP_PERIODS, isBorrowed, ruleText, type Formula, type Rollup, type Row, type RollupOp, type ConnectPreview, type ConvertPreview, type EditableKind, type Field, type FieldKind, tableLike, tableNamed, type Table, type LinkBack, mostlyIn, type NameMatch } from '../../shared/types.ts'
 import { FillChoice, HowMany } from './Advice.tsx'
 import { clock, useApi } from './api.ts'
 import { saveSheet } from './files.ts'
@@ -55,6 +55,12 @@ interface Props {
   onDone: (connected?: string, released?: boolean, /** 改成從哪張表挑選。 */ to?: { table: string; field: string }, /** 改回自己打字之後，可以整次復原。 */ back?: LinkBack) => Promise<void>
   /** 設定這個欄位不能重複；不能設定時是 null。 */
   onRules: ((field: Field) => void) | null
+  /** 寫這一欄的說明；不能改表格的人沒有。 */
+  onNote?: ((field: Field) => void) | null
+  /** 改這一欄要先經過同意。 */
+  onGate?: ((field: Field) => void) | null
+  /** 改每個選項的顏色。 */
+  onLook?: ((field: Field) => void) | null
   /** 拿掉了幾個選項；可能還有資料在用。 */
   onDropped: (field: Field, dropped: string[]) => void
   /** 把幾種寫法改成同一個名稱：併成一種，資料也跟著改。 */
@@ -65,7 +71,7 @@ interface Props {
   onTidied: (field: Field, tidied: { from: string; to: string }[], many: boolean) => void
 }
 
-export function FieldDialog({ split, onMake, table, tables, seen, field, naming, computing, bringing, connect, tell, remove, onClose, onDone, onRules, onDropped, onMerged, onTidied, onYear, onTold }: Props) {
+export function FieldDialog({ split, onMake, table, tables, seen, field, naming, computing, bringing, connect, tell, remove, onClose, onDone, onRules, onNote, onGate, onLook, onDropped, onMerged, onTidied, onYear, onTold }: Props) {
   const api = useApi(), origin = useOrigin()
   const [name, setName] = useState(field?.name ?? naming ?? '')
   // null 表示還沒選過，依名稱自動判斷。
@@ -257,6 +263,9 @@ export function FieldDialog({ split, onMake, table, tables, seen, field, naming,
     const kept = same.find((x) => x.was === to) ?? same[0]
     return to && o.was && o !== kept && options.indexOf(o) === i ? [{ from: o.was, to }] : []
   }) : []
+
+  /** 只是換個名字的選項；用到的資料會跟著改。 */
+  const reworded = showOptions && field && !converting ? options.filter((o) => o.was && o.name.trim() && o.name.trim() !== o.was && !merged.some((m) => m.from === o.was)) : []
 
   // 從提問或「還有別的？」打開時只問那一件事，名稱與類型不必看到。
   const guided = !!connect && (kind === 'link' || kind === 'links' || releasing)
@@ -465,8 +474,13 @@ export function FieldDialog({ split, onMake, table, tables, seen, field, naming,
         {kind === 'lookup' && <ShowFields from={source!.link.linkTable!} fields={source!.fields} value={picked} onChange={setShown} />}
         {kind === 'person' && <Hint>可以挑選已經加入這個資料庫的同事。要挑選沒有 tabloom 帳號的人，請改用單選。</Hint>}
         {showOptions && !together && <OptionsEditor options={options} onChange={setOptions} />}
+        {/* 選項還有沒存的修改時先不離開。 */}
+        {showOptions && field && onLook && !converting && options.length === field.options?.length && options.every((o) => o.name === o.was) && <button type="button" className="link" onClick={() => onLook(field)}>改選項的顏色…</button>}
+        {reworded.length > 0 && !together && <Hint className="notice" role="status">已經填{reworded.map((o) => `「${o.was}」`).join('、')}的，會一起改成{reworded.map((o) => `「${o.name.trim()}」`).join('、')}。</Hint>}
         {merged.length > 0 && !together && <Hint className="notice" role="status">{merged.map((m) => `「${m.from}」會併進「${m.to}」`).join('、')}，用到的資料一起改。</Hint>}
         {field && !converting && table.rules.filter((r) => ruleFields(r).includes(field.name)).map((r) => <p className="hint" key={r.name}>規則：{ruleText(r)}</p>)}
+        {field && onNote && !converting && <button type="button" className="link" onClick={() => onNote(field)}>{field.note ? '改這一欄的說明…' : '寫這一欄的說明…'}</button>}
+        {field && onGate && !field.readonly && canGate(field) && !converting && <button type="button" className="link" onClick={() => onGate(field)}>{table.gate?.fields.includes(field.name) ? '改這一欄要先經過同意（更改）' : '改這一欄要先經過同意…'}</button>}
         {field && onRules && canBeUnique(field) && !converting && <button type="button" className="link" onClick={() => onRules(field)}>避免重複或撞期…</button>}
         {converting && !connecting && kind === 'links' && (
           <div className="notice" role="status">

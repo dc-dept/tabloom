@@ -23,7 +23,7 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：說少了的那�
   try {
     await go(seer, phone, '往來客戶')
     await seer.locator('.search input, input[type=search]').first().fill('周杰倫')
-    await seer.getByRole('button', { name: '告訴維護的人少了這筆' }).click()
+    await seer.getByRole('button', { name: '找不到要的？告訴負責的人' }).click()
     await seer.getByRole('button', { name: '告訴維護的人', exact: true }).click()
     await seer.getByText('已經告訴維護「往來客戶」的人').waitFor()
     expect(await seer.locator('.arrived').count()).toBe(0)

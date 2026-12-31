@@ -19,7 +19,7 @@ export function watchText({ table, row, label, news, sign, columns = [] }: Watch
   if (sign) return { text: `「${table}」貼了告示：${sign.text}`, title: `${sign.by ? `${sign.by.split('@')[0]} 貼的` : '貼了告示'}${all ? `；另外${all}` : ''}` }
   // 只改了一欄時直接說清楚，不必點開。
   if (columns.length === 1 && !news.tooMany && !count(news)) return { text: `${who(columns[0]!.by)} ${columnText(columns[0]!, table)}`, whole: true }
-  const people = [...new Set([...columns.flatMap((c) => c.by), ...news.people])], title = people.length ? `${who(people)}改了「${table}」` : undefined
+  const people = [...new Set([...columns.flatMap((c) => c.by), ...news.people])], title = people.length ? `${who(people)} 改了「${table}」` : undefined
   const text = row === null ? `「${table}」${all}`
     : news.removed ? `你在「${table}」訂閱的一筆刪除了`
     : news.added ? `「${label ?? table}」救回來了`
@@ -107,9 +107,9 @@ export function WatchDialog({ db, table, onClose }: { db: string; table: Table |
       {!list && !error && <p className="hint">讀取中…</p>}
       {list && <>
         <Hint>別人改了資料或欄位，就在「要處理的」告訴你。一次改很多筆只算一則，自己改的不算，也只會提到你看得到的內容。算出來的、從別張表帶來的欄位，和直接寫進資料庫的修改不會通知。</Hint>
-        {table && (here ? <div className="watch" data-here><strong>✓ 已訂閱這張表</strong>{stop(here)}{ways(here)}</div>
+        {table && (here ? <div className="watch" data-here><strong>✓ 別人改了會通知你</strong>{stop(here)}{ways(here)}</div>
           : <p><button className="primary" disabled={busy} onClick={() => run(api.watch(table.name, null))}>別人改了就通知我</button></p>)}
-        {!table && !others.length && <p>還沒有訂閱。打開一張表，按「更多 ⋯」選「訂閱這張表」；只關心某一筆時，打開它按「這筆改了通知我」。</p>}
+        {!table && !others.length && <p>還沒有訂閱。打開一張表，按「更多 ⋯」選「別人改了通知我」；只關心某一筆時，打開它按「這筆改了通知我」。</p>}
         {others.length > 0 && <section aria-label="訂閱的">{table && <h3>你還訂閱了</h3>}
           <ul className="watches">{others.map((w) => (
             <li className="watch" key={w.id}>

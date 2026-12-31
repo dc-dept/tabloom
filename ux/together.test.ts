@@ -103,7 +103,7 @@ test('訂閱的表和那一筆被別人改了，「要處理的」會說；看�
     await me.locator('.sidebar').getByText('客戶', { exact: true }).click()
     await me.getByRole('button', { name: '表格選項' }).click()
     await shot(me, 'menu')
-    await me.getByText('訂閱這張表', { exact: true }).click()
+    await me.getByText('別人改了通知我', { exact: true }).click()
     await me.getByRole('button', { name: '別人改了就通知我' }).waitFor()
     await shot(me, 'dialog')
     await me.getByRole('dialog').getByRole('button', { name: '關閉' }).last().click()
@@ -112,7 +112,7 @@ test('訂閱的表和那一筆被別人改了，「要處理的」會說；看�
     await shot(her, 'viewer')
     await her.getByRole('button', { name: '改了通知我', exact: true }).click()
     await her.getByRole('button', { name: '別人改了就通知我' }).click()
-    await her.getByText('✓ 已訂閱這張表').waitFor()
+    await her.getByText('✓ 別人改了會通知你').waitFor()
     await shot(her, 'on')
     await her.getByRole('dialog').getByRole('button', { name: '關閉' }).last().click()
     // 只關心一筆。
@@ -149,7 +149,7 @@ test('訂閱的表和那一筆被別人改了，「要處理的」會說；看�
     await phone.locator('.sidebar[data-open="true"]').getByText('客戶', { exact: true }).click()
     await phone.getByRole('button', { name: '表格選項' }).click()
     await shot(phone, 'phone-table')
-    await phone.getByText('訂閱這張表', { exact: true }).click()
+    await phone.getByText('別人改了通知我', { exact: true }).click()
     await phone.getByText('你還訂閱了').waitFor()
     await shot(phone, 'phone-dialog')
   } finally {
@@ -166,7 +166,7 @@ test('訂閱的表，別人改了欄位也會說；改好幾欄合成一則', { 
     await her.locator('.sidebar').getByText('客戶', { exact: true }).click()
     await her.getByRole('button', { name: '改了通知我', exact: true }).click()
     await her.getByRole('button', { name: '別人改了就通知我' }).click()
-    await her.getByText('✓ 已訂閱這張表').waitFor()
+    await her.getByText('✓ 別人改了會通知你').waitFor()
 
     // 在畫面上改名，和同事平常做的一樣。
     await me.locator('.sidebar').getByText('客戶', { exact: true }).click()
