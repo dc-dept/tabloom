@@ -12,8 +12,8 @@ type Made = Awaited<ReturnType<typeof createApp>>
 let tabloom: Made
 const tokens: Record<string, string> = {}
 
-const start = async (playground: string | null) => {
-  const made = await createApp({ pool, secret: 'x'.repeat(32), url: URL_, playground })
+const start = async (playground: string | null, playgroundDaily?: boolean) => {
+  const made = await createApp({ pool, secret: 'x'.repeat(32), url: URL_, playground, playgroundDaily })
   await setUpTrial(made, pool, URL_, DATA)
   return made
 }
@@ -27,7 +27,7 @@ const enter = async (who: string, admin = false) => {
   tokens[who] = /tabloom_session=([^;]+)/.exec(String(res.headers['set-cookie']))![1]!
   return res.json().me.id as string
 }
-const lists = async (who: string) => (await ok(who, 'GET', '/databases')) as { id: string; name: string; playground?: true; access: string | null }[]
+const lists = async (who: string) => (await ok(who, 'GET', '/databases')) as { id: string; name: string; playground?: 'daily' | 'manual'; access: string | null }[]
 const demo = async () => (await lists('boss')).find((d) => d.playground)!.id
 const names = async (who: string) => (await ok(who, 'GET', `/databases/${await demo()}/tables`)).tables.map((t: { name: string }) => t.name).sort()
 const reset = async () => ok('boss', 'POST', '/playground/reset', { tables: (await ok('boss', 'GET', '/playground')).tables })
@@ -70,7 +70,7 @@ test('正式區連 API 都沒有，也不會自動加入', async () => {
 test('登入就看得到、改得了示範資料；同時打開只加入一次，被移除的不會自己回來', async () => {
   const id = await enter('amy'), had = await roles('tabloom_amy_%')
   const [a] = await Promise.all([lists('amy'), lists('amy'), lists('amy')])
-  expect(a).toMatchObject([{ name: '示範資料庫', playground: true, access: 'edit' }])
+  expect(a).toMatchObject([{ name: '示範資料庫', playground: 'daily', access: 'edit' }])
   expect((await roles('tabloom_amy_%')).filter((r) => !had.includes(r))).toHaveLength(1)
   await ok('amy', 'POST', `/databases/${a![0]!.id}/tables/客戶/rows`, { values: { 名稱: '我加的' } })
   await ok('boss', 'DELETE', `/databases/${a![0]!.id}/members/${id}`)
@@ -159,4 +159,18 @@ test('每天清晨重建一次；剛開啟的先不動，有人在改就等', as
   expect(await at('2027-01-11T10:00:00Z')).toBe(false)
   // 停用了很久再開啟，也先讓大家看到說明。
   expect(await at('2027-02-20T21:00:00Z')).toBe(false)
+})
+
+test('關掉每天重建時，時間到了也不動，管理員仍然可以自己按', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const manual = await start(DATA, false)
+  try {
+    const tick = vi.spyOn(manual.playground!, 'tick')
+    await vi.advanceTimersByTimeAsync(3 * 60_000)
+    expect(tick).not.toHaveBeenCalled()
+    expect((await send('boss', 'GET', '/databases', undefined, manual)).body.find((d: { playground?: string }) => d.playground)).toMatchObject({ playground: 'manual' })
+    await pool.query(`insert into public."客戶" ("名稱") values ('亂玩的')`)
+    expect((await send('boss', 'POST', '/playground/reset', { tables: DEMO }, manual)).status).toBe(200)
+    expect((await pool.query(`select from public."客戶" where "名稱" = '亂玩的'`)).rowCount).toBe(0)
+  } finally { vi.useRealTimers(); await manual.app.close() }
 })

@@ -258,6 +258,8 @@ export interface AppOptions {
   restart?: () => void
   /** 測試區：大家共用、每天重建的示範資料放在哪個資料庫（連線字串）。null 是正式區，這些功能完全不存在。 */
   playground?: string | null
+  /** 測試區要不要每天自動重建；false 只在管理員按「現在重建」時才重建。 */
+  playgroundDaily?: boolean
   /** 用一句話問資料時負責解讀的模型；null 表示用內建的規則。 */
   ai?: AiOptions | null
   /** VM 留下備份紀錄的檔案（deploy/tabloom）；null 表示不是裝在 VM。 */
@@ -272,7 +274,7 @@ export interface AppOptions {
   logger?: boolean
 }
 
-export async function createApp({ pool, secret, url, databaseHosts = null, ordering = false, provisioner = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, assistant = null, backup = null, restart, playground: playgroundUrl = null, ai = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) {
+export async function createApp({ pool, secret, url, databaseHosts = null, ordering = false, provisioner = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, assistant = null, backup = null, restart, playground: playgroundUrl = null, playgroundDaily = true, ai = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) {
   if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
   const oidc = oidcOptions && new Oidc(oidcOptions, secret, url)
   let restarting = false
@@ -388,7 +390,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   const app = Fastify({ logger, trustProxy, return503OnClosing: false, ajv: { customOptions: { coerceTypes: false, removeAdditional: false, allowUnionTypes: true } } })
 
   const playground = playgroundUrl ? new Playground({ app, auth }, pool, url, playgroundUrl, databases, registrar, (db) => { fresh.touch(db, true); fresh.forget(db) }) : null
-  const daily = playground && setInterval(() => { void playground.tick() }, 60_000).unref()
+  const daily = playground && playgroundDaily && setInterval(() => { void playground.tick() }, 60_000).unref()
 
   app.decorateRequest('me', null)
   app.decorateRequest('doing')
@@ -744,7 +746,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     if (!playground) return databases.list(req.me!.id)
     await playground.join(req.me!)
     const shared = await playground.find(), all = await databases.list(req.me!.id)
-    return all.map((d) => (d.id === shared?.id ? { ...d, playground: true } : d))
+    return all.map((d) => (d.id === shared?.id ? { ...d, playground: playgroundDaily ? 'daily' : 'manual' } : d))
   })
   if (playground) {
     app.get('/api/playground', { preHandler: adminOnly }, () => playground.plan())

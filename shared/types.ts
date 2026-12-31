@@ -676,8 +676,8 @@ export interface Database {
   asking: number
   /** 停用之後只能看，封存之後打不開。 */
   state: DbState
-  /** 測試區大家共用的示範資料，每天重建。 */
-  playground?: true
+  /** 測試區大家共用的示範資料：每天重建，或管理員按了才重建。 */
+  playground?: 'daily' | 'manual'
   /** 由系統管理員配發的，連線的密碼只有 tabloom 知道。 */
   given: boolean
 }

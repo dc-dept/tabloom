@@ -103,7 +103,7 @@ export async function startFromEnv(restart?: () => void) {
   if (provisioner && hosts?.length && !hosts.includes(provisioner.host)) hosts.push(provisioner.host)
   const { app, auth, oidc } = await createApp({
     pool, provisioner, ordering: provisioner !== null || process.env.DATABASE_REQUESTS === 'true', secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: aiFromEnv(), mail: mailFromEnv(), platform, assistant: assistantFromEnv(process.env), backup: process.env.BACKUP === 'true' ? new Backup(DATABASE_URL) : null, restart, hostFile: process.env.HOST_FILE || null, hookHosts: process.env.WEBHOOK_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean) ?? [],
-    playground: isPlayground(process.env, url) ? data : null,
+    playground: isPlayground(process.env, url) ? data : null, playgroundDaily: process.env.PLAYGROUND_DAILY !== 'false',
     // 試用站只放示範資料，沒有另外設定時不能連到其他資料庫。
     databaseHosts: hosts?.length ? hosts : trial ? [new URL(data).hostname, ...(provisioner ? [provisioner.host] : [])] : null,
   })

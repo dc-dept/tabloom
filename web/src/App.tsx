@@ -500,7 +500,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
           </div>
         </nav>
         <main>
-          {!overall && database?.playground && <PlaygroundNotice admin={me.admin} onDone={async () => { await reloadDatabases(); go(id); await reload() }} />}
+          {!overall && database?.playground && <PlaygroundNotice daily={database.playground === 'daily'} admin={me.admin} onDone={async () => { await reloadDatabases(); go(id); await reload() }} />}
           {me.admin && <HostNotice />}
           {ordering && me.admin && !overall && <OrdersNotice onOpen={startPlatform} />}
           {!overall && modal !== 'about' && <OwnerQuestion here={database?.state === 'active' ? undefined : id} version={decided} onStuck={startPlatform} onOpen={(db) => { go(db); setModal('about') }} />}

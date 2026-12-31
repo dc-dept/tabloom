@@ -5,12 +5,12 @@ import { useAction } from './dialogs.tsx'
 import { Dialog, Hint } from './ui.tsx'
 
 /** 測試區一直看得到的說明；一進來就知道可以隨意玩，也知道內容留不住。 */
-export function PlaygroundNotice({ admin, onDone }: { admin: boolean; onDone: () => Promise<void> }) {
+export function PlaygroundNotice({ daily, admin, onDone }: { daily: boolean; admin: boolean; onDone: () => Promise<void> }) {
   const [open, setOpen] = useState(false)
   return (
     <>
       <p className="banner" role="note">
-        <span><b className="tag">測試區</b> 隨意玩，玩壞也沒關係，每天清晨都會重建。請不要放真實資料。</span>
+        <span><b className="tag">測試區</b> 隨意玩，玩壞也沒關係，{daily ? '每天清晨都會重建' : '內容隨時可能重建'}。請不要放真實資料。</span>
         {admin && <button className="link" onClick={() => setOpen(true)}>現在重建</button>}
       </p>
       {open && <ResetDialog onClose={() => setOpen(false)} onDone={onDone} />}
