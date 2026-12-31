@@ -12,7 +12,7 @@
 - 單筆資料的面板（`RecordPanel.tsx`）：中途才出現的提示放在下面的按鈕旁邊，不能插在欄位上面，否則手機上會按到別格；選項的「＋ 別的…」在原地打字。
 - 整欄空著的單選用 `FillDialog.tsx` 一組一組填，其他的仍然用 `BulkDialog.tsx`。
 - 照順序編號（`lots.ts`、`BulkDialog.tsx`）：桌次、組別、梯次這種「每幾筆一號」是填進去的內容，不是算式，所以有人取消要再編一次；可以先把同部門的排在一起。編完接著看每組各幾份的小表是 `CrossDialog.tsx`。
-- 登記繳清（`names.ts` 的 `owing`、`settledBy`）：算出「還要補多少」的算式最後一步減掉的那一欄就是已繳，按一下把差的補進去。存之前一定重讀那一筆（`TableView.tsx` 的 `payOff`、`changeChosen`）：畫面上的「還差多少」存好以前是舊的，照著加會多記一次錢；和按下時看到的不一樣就不記，請他再確認。`Formula.text` 的 `over` 是那一欄大於 0 才寫，繳清的人不會有催繳。
+- 登記繳清（`names.ts` 的 `owing`、`settledBy`）：算出「還要補多少」的算式最後一步減掉的那一欄就是已繳，按一下把差的補進去。存之前一定重讀那一筆（`TableBody.tsx` 的 `payOff`、`TableFoot.tsx` 的 `changeChosen`）：畫面上的「還差多少」存好以前是舊的，照著加會多記一次錢；和按下時看到的不一樣就不記，請他再確認。`Formula.text` 的 `over` 是那一欄大於 0 才寫，繳清的人不會有催繳。
 - 不管哪一年的月份（`types.ts` 的 `ANNUALS`、`annualMonth`）：是 `during` 的另一種值，例如「這個月（每年）」，找壽星和週年用。同一欄排序時改成照幾月幾號排（`rows.ts` 的 `sorted`）。
 - 還剩幾個名額（`amount.ts` 的 `seatsIn`、`ROOM_NAME`、`isRoom`）：是「名額」減掉統計的筆數，兩欄一起加。欄位名稱在問「還剩」時才這樣建議，也可以改成只數有幾筆。
 - 接著編的號碼（`web/src/row/serial.ts`、`server/table/serial.ts`）：畫面先猜下一號，每一種（例如部門）開頭都不同時分開編（`groupedOf`，`Change.number` 是一份清單），寫入時由伺服器排隊決定，被用掉就從最後一號接著編。
@@ -34,7 +34,7 @@
 - 稱呼一筆資料（`format.ts` 的 `rowTitle`、`titleField`）：只有備註是文字的表（值班表）改用挑的那一欄加日期。
 - 接著編號（`web/src/row/serial.ts`）：從最近 200 筆看出規律，看不出來就不猜；只看得到部分資料的人不提供。存之前再查一次編到幾號
 - 填到一半的內容（`web/src/row/drafts.ts`）：放在這個分頁的 sessionStorage，換人登入就清掉。`RecordPanel` 每次修改都存一份，`TableView` 上方提醒還有哪一筆沒儲存
-- 斷線與同時修改（`web/src/row/unsaved.ts`、`TableView.tsx` 的 `enqueue`）：只有 `Unreachable` 會自動重送；新增重送前先看是不是已經存到了。每次修改都帶 `expect`，不符就問
+- 斷線與同時修改（`web/src/row/unsaved.ts`、`tableEdits.ts` 的 `enqueue`）：只有 `Unreachable` 會自動重送；新增重送前先看是不是已經存到了。每次修改都帶 `expect`，不符就問
 - 合併成一筆（`server/row/merge.ts`、`MergeDialog.tsx`）：`Change.others` 是別張表跟著改的部分，和刪除、修改在同一個交易裡。又刪又改時先刪再改，留下的那一筆才能接手不能重複的內容；復原的順序相反。
 - 複製成新的（`CopyDialog.tsx`）：把今年的幾筆當底做成明年的，走貼上的 API，所以是新增、可以復原；上一輪的結果（狀態、完成日期）預設不帶過去。
 - 復原（`history.ts` 的 `changeText`）：按之前滑過去看得到會退掉哪一步，按完說出退了什麼，也能反悔。每張表各自一份，退不到別張表的修改。
