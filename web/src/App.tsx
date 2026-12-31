@@ -148,7 +148,9 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   useEffect(() => { setListOpen(false) }, [place])
   const close = () => setModal(null)
   /** 正在貼上資料；from 是從哪張表打開的。 */
-  const [pasting, setPasting] = useState<{ from: string | null; example?: boolean; text?: string; /** 不是要新增，是要核對誰在名單上。 */ check?: boolean } | null>(null)
+  /** 從「貼上資料」選好的檔案，與從哪張表打開的。 */
+  const [picked, setPicked] = useState<{ file: File; from: string | null; here?: boolean } | null>(null)
+  const [pasting, setPasting] = useState<{ from: string | null; example?: boolean; text?: string; /** 就和這張表比。 */ here?: boolean; /** 不是要新增，是要核對誰在名單上。 */ check?: boolean } | null>(null)
   /** 正在看表格之間的關係。 */
   /** 關係圖；從某張表打開時是那張表的名稱。 */
   const [relating, setRelating] = useState<boolean | string>(false)
@@ -183,7 +185,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
     const href = findHref(id!, text)
     if (location.hash !== href) location.hash = href
   }
-  const startPaste = (from: string | null, text?: string, check?: boolean) => { setListOpen(false); setRelating(false); setAsking(false); setPasting({ from, text, check }) }
+  const startPaste = (from: string | null, text?: string, how?: 'here' | 'check') => { setListOpen(false); setRelating(false); setAsking(false); setPasting({ from, text, here: !!how, check: how === 'check' }) }
 
   const reloadDatabases = useCallback(() => account.databases().then((d) => { setDatabases(d); setError('') }, (e: Error) => setError(e.message)), [])
   useEffect(() => {
@@ -473,9 +475,9 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   /** 左邊清單最下面；手機的清單平常收著，所以首頁也放一個。 */
   const adder = (current?.canCreateTables || current?.tables.some((t) => t.can.insert && t.can.update)) && (
     <SideMenu name={current.canCreateTables ? '＋ 新增表格' : '＋ 加資料'} use="new-table">
-      <MenuItem text="貼上資料" hint={current.canCreateTables ? '從 Excel 或網頁複製過來就好，也能加進現有的表' : '從 Excel 或網頁複製過來，加進現有的表'} onClick={() => startPaste(homing ? null : table?.name ?? null)} />
+      <MenuItem text="貼上資料" hint={current.canCreateTables ? '複製過來，或選整個檔案；也能加進現有的表' : '複製過來，或選整個檔案，加進現有的表'} onClick={() => startPaste(homing ? null : table?.name ?? null)} />
       {current.canCreateTables && <>
-        <MenuItem text="匯入 Excel 或 CSV" hint="把整個檔案變成一張表" onClick={() => setModal('import')} />
+        <MenuItem text="匯入 Excel 或 CSV" hint="把整個檔案變成一張表" onClick={() => { setPicked(null); setModal('import') }} />
         <MenuItem text="從範本開始" hint="看小圖挑，裡面有範例可以試" onClick={() => { setTrying(undefined); setModal('templates') }} />
         <MenuItem text="從空白開始" hint="自己寫下每一筆要記什麼" onClick={() => setModal('newTable')} />
       </>}
@@ -589,7 +591,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
             </div>
           )}
           {current && pasting && (
-            <PasteView db={id!} manager={database!.owner ? null : database!.manager} contents={current} from={pasting.from} example={pasting.example} check={pasting.check} initial={pasting.text} key={`${pasting.example} ${pasting.check}`} onClose={() => setPasting(null)}
+            <PasteView db={id!} manager={database!.owner ? null : database!.manager} contents={current} from={pasting.from} example={pasting.example} check={pasting.check} here={pasting.here} initial={pasting.text} onFiles={(files) => { if (files.length > 1 && current.canCreateTables) { setBooks(files); setModal('books') } else { setPicked({ file: files[0]!, from: pasting.from, here: pasting.here }); setModal('import') } }} key={`${pasting.example} ${pasting.check} ${pasting.here}`} onClose={() => setPasting(null)}
               onDone={async (name, created, condition) => { if (created) await reload(); setAsked(condition ? { table: name, condition } : null); if (name === table?.name) setPasting(null); go(id, name) }} reload={reload} />
           )}
           {current && relating && <Relations start={typeof relating === 'string' ? relating : null} near={table?.name ?? null} db={id!} tables={current.tables} canCreate={current.canCreateTables} reload={reload} onClose={() => setRelating(false)}
@@ -609,10 +611,10 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
           {finding && <Find key={`${id} ${findings}`} tables={current.tables} db={id!} start={place.find!} manager={database!.owner ? null : database!.manager} onText={(text) => { setLastFind(text); /* 按了「首頁」要離開時還會閃過一次，不能把網址改回來。 */ if (location.hash.includes('?find=')) history.replaceState(null, '', findHref(id!, text)) }}
             onShow={(name, search) => { setAsked({ table: name, search }); go(id, name) }} onMap={() => startMap(true)} onAsk={EXPERT ? null : (text) => { setQuestion({ text }); startAsk() }} />}
           {doing && <Todo outcome={outcome} duties={duties} quiet={stopped} waiting={waiting} advised={advised} onReview={(c) => setReviewing(c.id)} key={id} db={id!} owner={database!.owner} tables={listed} onOpen={(r) => go(id, r.table, r.view)} onWeek={sawWeek} />}
-          {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => setModal('import')} onNew={() => setModal('newTable')} onTemplate={() => { setTrying(undefined); setModal('templates') }} onPractice={practice && !practicing ? openPractice : undefined}
+          {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => { setPicked(null); setModal('import') }} onNew={() => setModal('newTable')} onTemplate={() => { setTrying(undefined); setModal('templates') }} onPractice={practice && !practicing ? openPractice : undefined}
             onSkip={listed.length ? () => go(id, listed[0]!.name) : null} />}
           <WhoSees db={id!} owner={!!database?.owner} table={table} onInvite={() => { setInviting(undefined); setModal('members') }}>
-          {seeing && <At table={table.name}><TableView elsewhere={(databases ?? []).filter((d) => d.id !== id && d.state === 'active' && d.username !== null && d.access !== 'view' && !d.playground)} onMap={() => setRelating(table.name)} handed={handoff.handed.find((h) => h.table === table.name)} onSaw={() => handoff.saw(table.name)} stale={drafts.find((d) => d.table === table.name)} staging={place.stage !== undefined} quiet={quiet.find((q) => q.table === table.name)} onMyAi={() => setModal('myKeys')} waiting={waiting.filter((c) => c.table === table.name)} onReview={(c) => setReviewing(c.id)} me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}/${place.answer ?? ''}/${asked?.at ?? ''}`} answer={place.answer} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} openField={place.field} tables={current!.tables} reload={reload} onPasteData={(text, check) => startPaste(table.name, text, check)} /></At>}
+          {seeing && <At table={table.name}><TableView elsewhere={(databases ?? []).filter((d) => d.id !== id && d.state === 'active' && d.username !== null && d.access !== 'view' && !d.playground)} onMap={() => setRelating(table.name)} handed={handoff.handed.find((h) => h.table === table.name)} onSaw={() => handoff.saw(table.name)} stale={drafts.find((d) => d.table === table.name)} staging={place.stage !== undefined} quiet={quiet.find((q) => q.table === table.name)} onMyAi={() => setModal('myKeys')} waiting={waiting.filter((c) => c.table === table.name)} onReview={(c) => setReviewing(c.id)} me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}/${place.answer ?? ''}/${asked?.at ?? ''}`} answer={place.answer} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} openField={place.field} tables={current!.tables} reload={reload} onPasteData={(text, how) => startPaste(table.name, text, how)} /></At>}
           </WhoSees>
           {!overall && current?.tables.length === 0 && !current.canCreateTables && !pasting && (
             <div className="empty">
@@ -685,11 +687,11 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
             onConfirm={async () => { const left = await account.removeDatabase(id!); go(''); await reloadDatabases(); if (left.length) setError(leftoverText(left)) }} />
         )}
         {modal === 'books' && <BooksDialog first={books} db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables ?? []} onClose={close} onChanged={async () => { await reload(); setImported(imported + 1) }} onOpen={(name) => { close(); go(id, name) }} />}
-        {modal === 'import' && <ImportDialog onBooks={(files) => { setBooks(files); setModal('books') }} reload={reload} into={null} db={id!} manager={database!.owner ? null : database!.manager} tables={current ? listed : undefined} onClose={close} onDone={async ({ table: name, undo, rows, merge, linked = [], proposed }) => {
+        {modal === 'import' && <ImportDialog start={picked?.file} near={current?.tables.find((t) => t.name === picked?.from)} canCreate={current?.canCreateTables} onBooks={current?.canCreateTables && !picked?.here ? (files) => { setPicked(null); setBooks(files); setModal('books') } : undefined} reload={reload} into={(picked?.here && current?.tables.find((t) => t.name === picked.from)) || null} db={id!} manager={database!.owner ? null : database!.manager} tables={current ? listed : undefined} onClose={() => { setPicked(null); close() }} onDone={async ({ table: name, undo, rows, merge, linked = [], proposed }, view) => {
           for (const l of linked) recordFor(id!, l.table, { remove: l.ids })
           const what = proposed ? sentText(proposed, !!(undo?.update?.length || undo?.remove?.length), current?.tables.find((t) => t.name === name)?.gate) : merge ? mergeText(merge) : `已匯入 ${rows.toLocaleString()} 筆`
           arrive(id!, name, undo ?? null, [what, ...linked.map((l) => `也在「${l.table}」加了 ${l.ids.length.toLocaleString()} 筆`)].join('，'))
-          await reload(); setImported(imported + 1); go(id, name)
+          await reload(); setImported(imported + 1); setPicked(null); setPasting(null); go(id, name, view)
         }} />}
         {modal === 'templates' && <TemplatesDialog start={trying} db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables ?? []} onClose={close}
           onOpen={(name, view) => { setPasting(null); go(id, name, view) }}

@@ -1,5 +1,6 @@
 import { useId } from 'react'
 import { MARKS, ORIGINAL, partsFor, type Arranged, type Choice, type MarkKey, type NewPart, type PartKind, type Together } from '../../shared/pieces.ts'
+import { MAX_PARTS } from '../../shared/types.ts'
 import { KIND_LABEL } from '../../shared/columns.ts'
 
 const KINDS: PartKind[] = ['text', 'number', 'select', 'date', 'checkbox']
@@ -80,6 +81,7 @@ export function SplitCells({ title, rows, about, together: t, choice, left, arra
         {left.alone.length > 0 && <label className="toggle"><input type="checkbox" checked={choice.alone} onChange={(e) => onChange(t, { ...choice, alone: e.target.checked })} /><span>有 {left.alone.length.toLocaleString()} 格只寫{[...new Set(left.alone)].slice(0, 3).map((v) => `「${v}」`).join('、')}，放進「{t.parts[0]!.name || '第一欄'}」，其他留空白</span></label>}
         {left.turned.length > 0 && <p className="notice warn">有 {left.turned.length.toLocaleString()} 格被 Excel 改成日期了，例如「{left.turned[0]}」，會留空白。請在 Excel 改回來再匯入，或匯入後補上。</p>}
         {odd.length > 0 && <p className="notice warn">有 {(left.odd.length - left.turned.length).toLocaleString()} 格分不開，會留空白：{odd.slice(0, 4).map((v) => `「${v}」`).join('、')}{odd.length > 4 && '…'}</p>}
+        {t.parts.length <= MAX_PARTS && <label className="toggle"><input type="checkbox" checked={!choice.loose} onChange={(e) => onChange(t, { ...choice, loose: !e.target.checked })} /><span>記住這幾欄是一組<span className="hint">{wide ? '匯入後照原本的樣子排好，' : '寬表裡能照原樣寫在同一格，'}存的仍是一欄一欄</span></span></label>}
         <p className="hint">Excel 原本寫的字也會留著，放在最後的「{ORIGINAL}」。</p>
       </>}
     </fieldset>

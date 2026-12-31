@@ -141,7 +141,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
   const manage: (Guide | false)[] = [
     (canCreate || (editable && table.can.insert && table.can.update)) && {
       title: '把手上的清單放進來', open: canCreate ? { action: 'example', label: '用範例試一次' } : { action: 'paste', label: '打開「貼上資料」' },
-      steps: ['在 Excel 或網頁選取整份清單，連同第一列的欄位名稱一起複製。', `${side}「${canCreate ? '＋ 新增表格' : '＋ 加資料'}」，選「貼上資料」貼上。`,
+      steps: [`${side}「${canCreate ? '＋ 新增表格' : '＋ 加資料'}」，選「貼上資料」。`, '貼上或選檔案都可以：從 Excel、網頁複製整份清單貼上，或把 Excel、CSV 檔拖進去。',
         `tabloom 會建議放進哪張表，並標出哪些是新的、哪些會修改。${canCreate ? '沒有合適的表就建立新表。' : ''}按下寫入之前都不會改到資料。`,
         canCreate && '新表先當「草稿」，只有你看得到；內容對了再變成「正式」給大家用。'].filter(Boolean),
     },
@@ -154,7 +154,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
       steps: ['打開值日表這種日期固定、照順序輪的表，按右上角的「更多 ⋯」，選「照順序接著往下排」。看不出順序的表沒有這一項。', 'tabloom 會看出多久一次、誰接著誰，填再排幾次就好；要換人或對調，在預覽上直接改。', `已經排好的，${cards ? '按清單上面的「選取」，勾選兩筆' : '在最左邊勾選兩筆'}，按下面的「對調」。`],
     },
     editable && table.can.update && {
-      title: '盤點、點名：核對一份名單', steps: ['把掃到的編號或簽到的名字複製起來，一行一個。', '打開那張表，按右上角的「更多 ⋯」，選「盤點、點名」，貼上。', `先看「寫在」是哪一欄：那一欄原本的內容會換掉${table.can.alter ? '，想留著就選「新增一欄」' : '，不要選工號這種欄位；沒有合適的，請管理者先新增一欄'}。`, '下面會列出誰在名單上、誰不在，按「標記」就一次寫好，也可以整批復原。'],
+      title: '盤點、點名：核對一份名單', steps: ['打開那張表，按右上角的「更多 ⋯」，選「匯入、核對名單」。掃到的編號或簽到的名字一行一個貼上，或選整個 Excel 檔。', '先看到哪些一樣、哪些不同、誰只在其中一邊，選「只核對」就不會改到內容。', `要記下誰在、誰不在，先看「寫在」是哪一欄：那一欄原本的內容會換掉${table.can.alter ? '，想留著就選「新增一欄」' : '，不要選工號這種欄位；沒有合適的，請管理者先新增一欄'}。`, '按「標記」就一次寫好，也可以整批復原。'],
     },
     canCreate && {
       title: '從頭建立一張表', open: { action: 'newTable', label: '新增表格' },

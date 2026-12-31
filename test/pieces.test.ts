@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { arrange, findTogether, namesIn, readPieces, whyNot, type Choice, type Piece } from '../shared/pieces.ts'
+import { arrange, findTogether, groupsOf, namesIn, readPieces, whyNot, type Choice, type Piece } from '../shared/pieces.ts'
 
 const slash = (...kinds: Piece[]): Piece[] => kinds.map((k, i) => (i ? { ...k, before: ' / ' } : k))
 const n: Piece = { kind: 'number' }, t: Piece = { kind: 'text' }, d: Piece = { kind: 'date' }
@@ -92,6 +92,17 @@ test('寬表攤成一筆一筆，每個值各自一欄，原本寫的留著', ()
   expect(whyNot(arrange(WIDE.header, WIDE.rows, bare, [yes]), bare, [yes])).toBe('每一欄都取好名字，才能匯入。')
   // 照原樣就完全不動。
   expect(arrange(WIDE.header, WIDE.rows, list, [{ ...yes, way: 'keep' }])).toMatchObject({ header: WIDE.header, rows: WIDE.rows })
+})
+
+test('記住分開的那幾欄是一組，攤平的寬表照原來的樣子畫', () => {
+  const list = findTogether(WIDE.header, WIDE.rows, ['寫入/讀取速度（MB/s）']), kind = (name: string) => ({ name, kind: list[0]!.parts.some((p) => p.name === name) ? 'number' as const : 'text' as const })
+  const parts = list[0]!.parts.map((p) => p.name), { sets, wide } = groupsOf(list, [yes], kind, (n) => `s${n}`)
+  expect(sets).toEqual([{ id: 's0', name: '', parts: [{ field: parts[0] }, { field: parts[1], before: ' / ' }] }])
+  expect(wide([WIDE.header[0]!])).toEqual({ rows: [WIDE.header[0]], column: list[0]!.top, cells: parts, sets: ['s0'] })
+  // 沒有左邊那一欄可以當列、不要記、少匯入一段，都不畫也不記。
+  expect(wide([])).toBeNull()
+  expect(groupsOf(list, [{ ...yes, loose: true }], kind, () => 's').sets).toEqual([])
+  expect(groupsOf(list, [yes], (n) => (n === parts[1] ? undefined : kind(n)), () => 's').sets).toEqual([])
 })
 
 test('只寫了狀態的先問；日期補上年份；Excel 變成日期的列出來', () => {

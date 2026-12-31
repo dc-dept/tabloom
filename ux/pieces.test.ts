@@ -33,7 +33,11 @@ test('寬表的每一格有兩個數字：攤成一筆一筆，單位寫在後�
     expect(rows).toHaveLength(12)
     expect(rows[1]).toEqual({ c: '256GB', w: 176, r: 188, o: '176/188' })
     expect(rows[11]).toEqual({ c: '512GB', w: null, r: null, o: 'N/A' })
-    await page.getByText('188 MB/s').first().waitFor()
+    // 匯入完先看到的，和原本的 Excel 一樣：左邊是溫度、上面是容量，一格兩個數字。
+    await page.getByText('/ 188 MB/s').or(page.getByText('188 MB/s')).first().waitFor()
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/wide-after.png` })
+    await page.locator('.wide-page').waitFor()
+    for (const name of ['128GB', '256GB', '512GB', '-10', '85']) await page.locator('.wide-page').getByText(name).first().waitFor()
   } finally { await page.context().close() }
 })
 
@@ -74,4 +78,47 @@ test('狀態和原因寫在一起；照原樣就不動；日期不問', { timeou
     await store(page)
     expect((await world.pool.query('select 審查結果 as a from 照舊 order by id')).rows[0]).toEqual({ a: '退回/缺高溫報告' })
   } finally { await page.context().close() }
+})
+
+/** 打開「貼上資料」，那頁也收檔案。 */
+const pasteView = async (phone = false, home = true) => {
+  const page = await world.open(browser, { phone, home })
+  page.setDefaultTimeout(8000)
+  await page.getByRole('button', { name: '新增表格' }).first().click()
+  await page.getByText('貼上資料', { exact: true }).first().click()
+  await page.locator('.paste .file-pick').waitFor()
+  return page
+}
+const csv = (name: string, lines: string[]) => ({ name, mimeType: 'text/csv', buffer: Buffer.from(lines.join('\n')) })
+
+test('「貼上資料」也能選檔案或拖檔案：接到匯入，建新表或加進現有的表', { timeout: 60_000 }, async () => {
+  const page = await pasteView(true)
+  try {
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/paste-phone.png` })
+    await page.locator('.paste input[type=file]').setInputFiles(csv('倉庫盤點.csv', ['品名,數量', '螺絲,30', '墊片,12']))
+    await store(page)
+    // 匯入完直接看到新表，不會停在貼上那一頁。
+    await page.locator('.paste').waitFor({ state: 'detached' })
+    expect((await world.pool.query('select 品名 as a, 數量::float as b from 倉庫盤點 order by id')).rows).toEqual([{ a: '螺絲', b: 30 }, { a: '墊片', b: 12 }])
+  } finally { await page.context().close() }
+  // 用拖的；從那張表打開時，欄位一樣就直接放進去。
+  const again = await world.open(browser, { home: true })
+  again.setDefaultTimeout(8000)
+  try {
+    await again.getByRole('button', { name: /倉庫盤點/ }).or(again.getByRole('link', { name: /倉庫盤點/ })).first().click()
+    await again.getByRole('heading', { name: '倉庫盤點' }).waitFor()
+    await again.getByRole('button', { name: '新增表格' }).first().click()
+    await again.getByText('貼上資料', { exact: true }).first().click()
+    if (process.env.SHOTS) await again.screenshot({ path: `${process.env.SHOTS}/paste-desktop.png` })
+    const drop = (name: string, text: string) => again.evaluate(([n, t]) => {
+      const d = new DataTransfer(); d.items.add(new File([t!], n!)); const at = document.querySelector('.paste')!
+      for (const type of ['dragover', 'drop']) at.dispatchEvent(new DragEvent(type, { dataTransfer: d, bubbles: true, cancelable: true }))
+    }, [name, text])
+    await drop('照片.png', 'x')
+    await again.getByText('這裡只收 Excel 或 CSV 檔。').waitFor()
+    await drop('十二月.csv', '品名,數量\n彈簧,7')
+    expect(await again.getByLabel('放進哪張表').inputValue()).toBe('倉庫盤點')
+    await store(again)
+    await expect.poll(async () => (await world.pool.query('select 品名 as a from 倉庫盤點 order by id')).rows.map((r) => r.a)).toEqual(['螺絲', '墊片', '彈簧'])
+  } finally { await again.context().close() }
 })

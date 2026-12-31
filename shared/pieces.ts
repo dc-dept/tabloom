@@ -1,6 +1,6 @@
 // 一格寫了好幾個值：「93/95」「3.0/3.3/3.6 V」「92（通過）」「王小明/12/24」「✓ 已寄」。
 // readPieces 照一組欄位的寫法拆開一格，匯入與貼上共用；其他的是匯入時找出這種欄位，並排成各自的欄位。
-import type { FieldKind } from './types.ts'
+import { canGroup, MAX_PARTS, type FieldKind, type FieldSet, type WideConfig } from './types.ts'
 import { isNothing, readDate, readMark, readNumber } from './values.ts'
 import { addYears, DATED, isPast, yearIn } from './years.ts'
 
@@ -298,7 +298,7 @@ export function findTogether(header: string[], rows: string[][], about: string[]
 }
 
 /** 使用者對一份建議的決定。 */
-export interface Choice { /** 要先問的，還沒選時是 null。 */ way: 'split' | 'date' | 'keep' | null; /** 只寫了第一段的也放進去，其他留空白。 */ alone: boolean }
+export interface Choice { /** 要先問的，還沒選時是 null。 */ way: 'split' | 'date' | 'keep' | null; /** 只寫了第一段的也放進去，其他留空白。 */ alone: boolean; /** 不要記住這幾欄是一組。 */ loose?: boolean }
 export const ORIGINAL = '原本內容'
 
 /** 只寫了「通過」：第一段認得，後面沒寫。 */
@@ -365,6 +365,27 @@ export function arrange(header: string[], rows: string[][], list: Together[], ch
     if (dated) dated.cells.forEach((v, r) => { out[r]![c] = v })
   })
   return { header: names, rows: out, kinds, units, from, left }
+}
+
+/** 分開以後，畫面上仍然寫成一格要記的那幾組；name 說某一欄後來叫什麼、是什麼類型，沒有匯入就是 undefined。 */
+export function groupsOf(list: Together[], choices: Choice[], field: (name: string) => { name: string; kind: FieldKind } | undefined, id: (n: number) => string): { sets: FieldSet[]; /** 攤平的寬表照原來的樣子畫。 */ wide: (rest: string[]) => WideConfig | null } {
+  const sign = (s: string | undefined) => (s && /^[/|]$/.test(s) ? ` ${s} ` : s), used = new Set<string>()
+  const kept = list.flatMap((t, n) => {
+    if (choices[n]!.way !== 'split' || choices[n]!.loose || t.parts.length > MAX_PARTS) return []
+    const parts = t.parts.map(({ name, before, after }) => ({ field: field(name.trim())?.name, before: sign(before), after }))
+    // 少匯入一段就不是原來那一格了；一欄也只能在一組裡。
+    if (parts.length < 2 || parts.some((p) => !p.field || used.has(p.field))) return []
+    parts.forEach((p) => used.add(p.field!))
+    return [{ t, set: { id: id(n), name: '', parts: parts.map(({ field, before, after }) => ({ field: field!, ...(before && { before }), ...(after && { after }) })) } }]
+  })
+  return {
+    sets: kept.map((k) => k.set),
+    wide: (rest) => {
+      const spread = kept.find((k) => k.t.columns.length > 1), column = spread && field(spread.t.top.trim())
+      const rows = rest.flatMap((h) => { const f = field(h); return f && canGroup(f.kind) ? [f.name] : [] })
+      return spread && column && canGroup(column.kind) && rows.length && rows.length <= 3 ? { rows, column: column.name, cells: spread.set.parts.map((p) => p.field), sets: [spread.set.id] } : null
+    },
+  }
 }
 
 /** 為什麼還不能匯入；可以就是 null。 */
