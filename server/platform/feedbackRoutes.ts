@@ -9,12 +9,12 @@ import { REPORTABLE, SCREENS } from '../../shared/platform/usage.ts'
 import { list, object, id, name } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
-export const feedbackRoutes = ({ app, version, siteName, wishes, feedback, sorting, adminOnly, platform, auth }: Context) => {
+export const feedbackRoutes = ({ app, version, siteName, wishes, feedback, sorting, ideas, adminOnly, platform, auth }: Context) => {
   const said = { type: 'string', maxLength: MAX_FEEDBACK } as const, shot = { type: 'string', maxLength: Math.ceil(MAX_PICTURE / 3) * 4 } as const, shots = list(shot, MAX_SHOTS)
   const SHOTS_LIMIT = MAX_SHOTS * 3 * 1024 * 1024
   // steps 是剛才用過的功能；畫面上先給他看過，沒有附上時就不送。
   app.post('/api/feedback',
-    { bodyLimit: SHOTS_LIMIT, schema: { body: object({ text: said, screen: { type: 'string', enum: Object.keys(SCREENS) }, named: { type: 'boolean' }, shots, steps: list({ type: 'string', enum: [...REPORTABLE] }, MAX_TRAIL), pool: { type: 'boolean' }, wish: { type: 'boolean' } }, ['text', 'screen', 'named']) } },
+    { bodyLimit: SHOTS_LIMIT, schema: { body: object({ text: said, screen: { type: 'string', enum: Object.keys(SCREENS) }, named: { type: 'boolean' }, shots, steps: list({ type: 'string', enum: [...REPORTABLE] }, MAX_TRAIL), pool: { type: 'boolean' }, wish: { type: 'boolean' }, open: { type: 'boolean' } }, ['text', 'screen', 'named']) } },
     async (req): Promise<Said> => {
       const { screen, named, steps, pool: there, shots = [] } = req.body, me = req.me!.id
       if (!req.body.text.trim()) throw new UserError('請先寫下你的意見。')
@@ -26,7 +26,7 @@ export const feedbackRoutes = ({ app, version, siteName, wishes, feedback, sorti
         feedback.count(`user/${me}`)
         try { return { pool: { link: await wishes.draft(me, text) } } } catch (e) { console.error(`意見沒有放進收需求的服務，改由 tabloom 收：${explain(e)}`) }
       }
-      await feedback.add(toPool ? null : `user/${me}`, { text, screen, user: named ? me : null, shots, kind: req.body.wish ? 'wish' : null })
+      await feedback.add(toPool ? null : `user/${me}`, { text, screen, user: named ? me : null, shots, kind: req.body.wish ? 'wish' : null, open: req.body.open })
       return toPool ? { missed: true } : {}
     })
   /** 只有打開整理之後才有。 */
@@ -51,10 +51,15 @@ export const feedbackRoutes = ({ app, version, siteName, wishes, feedback, sorti
   app.post('/api/feedback/todos/:id/title', { preHandler: adminOnly, schema: { params: object({ id }, ['id']), body: object({ title: { type: 'string', maxLength: MAX_TODO } }, ['title']) } },
     async (req) => { await sorting.rename(req.params.id, req.body.title); return {} })
   app.post('/api/feedback/apart', { preHandler: adminOnly, schema: { body: object({ ids: list(id, 500) }, ['ids']) } }, async (req) => { await sorting.apart(req.body.ids); return {} })
-  app.post('/api/feedback/answer', { preHandler: adminOnly, bodyLimit: SHOTS_LIMIT, schema: { body: object({ ids: list(id, 500), state: { type: 'string', enum: ['planned', 'done', 'declined'] }, reply: { type: 'string', maxLength: MAX_REPLY }, after: shot }, ['ids', 'state', 'reply']) } },
-    async (req) => { await feedback.answer(req.body.ids, req.body.state, req.body.reply, { version: versionLabel(version), after: req.body.after }); return {} })
+  app.post('/api/feedback/answer', { preHandler: adminOnly, bodyLimit: SHOTS_LIMIT, schema: { body: object({ ids: list(id, 500), state: { type: 'string', enum: ['planned', 'done', 'declined'] }, reply: { type: 'string', maxLength: MAX_REPLY }, after: shot, title: { type: 'string', maxLength: MAX_TODO } }, ['ids', 'state', 'reply']) } },
+    async (req) => { if (req.body.title) await ideas.title(req.body.ids, req.body.title); await feedback.answer(req.body.ids, req.body.state, req.body.reply, { version: versionLabel(version), after: req.body.after }); return {} })
   app.post('/api/feedback/sort', { preHandler: adminOnly, schema: { body: object({ ids: list(id, 500), kind: { type: 'string', enum: [...Object.keys(KINDS), ''] } }, ['ids', 'kind']) } },
     async (req) => { await feedback.sort(req.body.ids, req.body.kind || null); return {} })
+  app.get('/api/feedback/ideas', async (req) => ideas.all(req.me!.id))
+  const turn = { params: object({ id }, ['id']), body: object({ on: { type: 'boolean' } }, ['on']) }
+  app.post('/api/feedback/ideas/:id/want', { schema: turn }, async (req) => { await ideas.want(req.params.id, req.me!.id, req.body.on); return {} })
+  app.post('/api/feedback/ideas/:id/shown', { preHandler: adminOnly, schema: turn }, async (req) => { await ideas.show(req.params.id, req.body.on); return {} })
+  app.post('/api/feedback/:id/open', { schema: turn }, async (req) => { await ideas.open(req.params.id, req.me!.id, req.body.on); return {} })
   app.post('/api/feedback/:id/solved', { schema: { params: object({ id }, ['id']), body: object({ solved: { type: 'boolean' }, more: { type: 'string', maxLength: MAX_MORE } }, ['solved', 'more']) } },
     async (req) => { await feedback.settle(req.params.id, req.me!.id, req.body.solved, req.body.more); return {} })
   app.post('/api/feedback/keys', { preHandler: adminOnly, schema: { body: object({ name }, ['name']) } }, async (req) => ({ token: await feedback.addKey(req.body.name) }))

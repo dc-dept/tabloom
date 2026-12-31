@@ -704,6 +704,14 @@ export async function ensureSettings(db: Db) {
     -- apart_from 是管理員說過不是同一件事的待辦。
     alter table tabloom.feedback add column if not exists todo_id bigint references tabloom.feedback_todos on delete set null, add column if not exists apart_from bigint[] not null default '{}';
     create index if not exists feedback_todo on tabloom.feedback (todo_id);
+    -- open 是提的人同意把整理過的標題給大家看；shown 是管理員先給看（true）或收回（false），沒說時決定過才給看。
+    alter table tabloom.feedback add column if not exists open boolean not null default false;
+    alter table tabloom.feedback_todos add column if not exists shown boolean;
+    create table if not exists tabloom.feedback_wants (
+      todo_id bigint not null references tabloom.feedback_todos on delete cascade,
+      user_id bigint not null references tabloom.users on delete cascade,
+      primary key (todo_id, user_id)
+    );
     -- 誰的 AI 可以整理意見，只有一位；user_id 是 null 表示關著。
     create table if not exists tabloom.feedback_sorter (
       one boolean primary key default true check (one),

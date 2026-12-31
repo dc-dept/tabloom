@@ -45,7 +45,7 @@ export interface Wish { title: string; on: string; progress: string; waiting: bo
 export interface Voices { mine: MyFeedback[]; waiting: number; /** 收需求的服務叫什麼；沒有接是 null。 */ pool: string | null; version: string | null; /** 布在哪裡；部署時沒有取名字是 null。 */ site: string | null; /** 只有管理員有：幾張待辦等他決定、是不是該整理了。 */ todos?: number; due?: true }
 
 /** 自己提過的。fresh 是有還沒看過的回覆。 */
-export interface MyFeedback { id: string; text: string; at: string; shots: number; state: FeedbackState; reply: string | null; repliedAt: string | null; fresh: boolean; /** 附了改好以後的畫面。 */ after: boolean; /** 在哪一版改好的。 */ fixedIn: string | null; /** 提的人說解決了沒；還沒說是 null。 */ solved: boolean | null }
+export interface MyFeedback { id: string; text: string; at: string; shots: number; state: FeedbackState; reply: string | null; repliedAt: string | null; fresh: boolean; /** 附了改好以後的畫面。 */ after: boolean; /** 在哪一版改好的。 */ fixedIn: string | null; /** 提的人說解決了沒；還沒說是 null。 */ solved: boolean | null; /** 同意把整理過的標題給大家看。 */ open: boolean }
 /** source 是送進來的系統，reporter 是那個系統說的提的人；在 tabloom 裡寫的兩個都沒有。 */
 export interface Feedback extends Omit<MyFeedback, 'fresh'> { /** 放在哪一張待辦。 */ todo: string | null; screen: string | null; email: string | null; source: string | null; reporter: string | null; kind: FeedbackKind | null }
 /** 只能送意見進來的金鑰，給其他系統用。 */
@@ -53,7 +53,12 @@ export interface FeedbackKey { id: string; name: string; usedAt: string | null }
 export interface Inbox { items: Feedback[]; keys: FeedbackKey[]; todos: FeedbackTodo[]; /** 誰的 AI 在整理；沒有打開是 null。 */ sorter: Sorter | null }
 
 /** 同一件事的意見合成的一張待辦，由管理員的 AI 整理，管理員決定做不做。state 是決定的結果，底下又有新的意見時仍留著。標題之後可能給同事看，不寫人名與資料內容。 */
-export interface FeedbackTodo { id: string; title: string; kind: FeedbackKind; why: string; /** 擬好的回覆；決定之後是真的送出的那一句。 */ reply: string; advice: 'do' | 'skip'; state: FeedbackState; fixedIn: string | null }
+export interface FeedbackTodo { id: string; title: string; kind: FeedbackKind; why: string; /** 擬好的回覆；決定之後是真的送出的那一句。 */ reply: string; advice: 'do' | 'skip'; state: FeedbackState; fixedIn: string | null; /** 有幾個人想要。 */ wants: number; /** 大家現在看得到；null 是提的人都沒有同意公開。 */ shown: boolean | null }
+/** 大家看得到的一件：只有標題、分類與進度。wants 是有幾個人想要，thanks 是做出來以後要感謝的人。 */
+export interface Idea { id: string; title: string; kind: FeedbackKind; state: FeedbackState; fixedIn: string | null; wants: number; wanted: boolean; /** 自己也提過這一件。 */ mine: boolean; thanks: string[] }
+/** count 是他提的做出來幾件；一樣多的名次相同。 */
+export interface Thanked { place: number; name: string; count: number }
+export interface Ideas { items: Idea[]; /** 這一季。 */ quarter: Thanked[]; ever: Thanked[] }
 export interface Sorter { who: string; mine: boolean; sortedAt: string | null; unsorted: number; /** 滿一週，又有還沒整理的。 */ due: boolean }
 /** 幾天整理一次；AI 一次讀幾則。 */
 export const SORT_DAYS = 7, FEEDBACK_BATCH = 100

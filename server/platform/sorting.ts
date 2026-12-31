@@ -1,5 +1,6 @@
 import type { Pool } from 'pg'
 import { FEEDBACK_BATCH, KINDS, SORT_DAYS, STATES, withoutEmail, type FeedbackKind, type FeedbackState, type FeedbackTodo, type Sorter } from '../../shared/platform/feedback.ts'
+import { WANTS } from './ideas.ts'
 import { transaction } from '../db.ts'
 import { UserError } from '../errors.ts'
 
@@ -46,7 +47,8 @@ export class Sorting {
   }
   async todos(): Promise<FeedbackTodo[]> {
     return (await this.#db.query<FeedbackTodo>(
-      `select t.id::text, t.title, t.kind, t.why, t.reply, t.advice, t.state, t.fixed_in as "fixedIn" from tabloom.feedback_todos t
+      `select t.id::text, t.title, t.kind, t.why, t.reply, t.advice, t.state, t.fixed_in as "fixedIn", ${WANTS} as wants,
+          case when exists (select from tabloom.feedback f where f.todo_id = t.id and f.open) then coalesce(t.shown, t.state <> 'new') end as shown from tabloom.feedback_todos t
         where exists (select from tabloom.feedback f where f.todo_id = t.id) order by t.state = 'new' desc, t.place, t.id desc limit 500`)).rows
   }
   async rename(id: string, title: string) {

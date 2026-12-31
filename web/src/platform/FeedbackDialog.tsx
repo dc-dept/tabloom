@@ -4,6 +4,7 @@ import { account } from '../api.ts'
 import { useAction } from '../ui/dialogs.tsx'
 import { imageIn } from '../row/pictures.tsx'
 import { addPictures, back, bake, blank, change, circled, drop, go, reset, shoot, turnTo, useCollected, wishFor, type Item } from './collect.ts'
+import { IdeaList } from './Ideas.tsx'
 import { ScreenMarks, SentShots } from './Shots.tsx'
 import { Dialog, Hint } from '../ui/ui.tsx'
 
@@ -12,13 +13,13 @@ export const dayOf = (at: string) => new Date(at).toLocaleDateString('zh-TW', { 
 
 /** 任何人都能寫，管理員在「大家的意見」看到；附上 email 的，回覆會出現在「我提過的」。打開就截好後面的畫面，也能去別頁再截幾個，一起送。
  *  平台上有專門收需求的服務（pool）時，先放到那裡當草稿，本人打開看過、送出才算數。 */
-export function FeedbackDialog({ mine, pool, version, site, onSeen, onSent, onClose }: Omit<Voices, 'waiting'> & { onSeen: () => void; onSent: () => void; onClose: () => void }) {
+export function FeedbackDialog({ mine, pool, version, site, admin, onSeen, onSent, onClose }: Omit<Voices, 'waiting'> & { admin: boolean; onSeen: () => void; onSent: () => void; onClose: () => void }) {
   // 有新的回覆時先看回覆。
-  const [tab, setTab] = useState<'screen' | 'wish' | 'mine'>(() => (mine.some((f) => f.fresh) ? 'mine' : 'screen')), reading = tab === 'mine'
+  const [tab, setTab] = useState<'screen' | 'wish' | 'mine' | 'all'>(() => (mine.some((f) => f.fresh) ? 'mine' : 'screen')), reading = tab === 'mine'
   // 剛打開時還沒看過的，看的時候要一直標著。
   const [fresh] = useState(() => new Set(mine.filter((f) => f.fresh).map((f) => f.id)))
   const { items, at, busy: shooting, problem, wish: { goal, today } } = useCollected(), item = items[at]
-  const [named, setNamed] = useState(true)
+  const [named, setNamed] = useState(true), [open, setOpen] = useState(true)
   const [sent, setSent] = useState<(Said & { count: number; wish?: boolean }) | null>(null)
   const [placed, setPlaced] = useState(true), [leaving, setLeaving] = useState(false)
   // 手機上不自動跳出鍵盤，先看得到圖。
@@ -31,7 +32,7 @@ export function FeedbackDialog({ mine, pool, version, site, onSeen, onSent, onCl
     // 一個畫面是一則，各自有回覆；中途失敗時，送好的先拿掉，再按一次才不會重複。
     for (const i of items) {
       const shot = await bake(i)
-      const now = await account.sendFeedback({ text: writtenOf(circled(i), i.text), screen: i.screen, named, shots: shot ? [shot] : [], ...(placed && { steps: i.steps }), pool: poolable(i) })
+      const now = await account.sendFeedback({ text: writtenOf(circled(i), i.text), screen: i.screen, named, shots: shot ? [shot] : [], ...(placed && { steps: i.steps }), pool: poolable(i), open })
       said = { ...said, ...now }
       drop(i.key)
     }
@@ -41,7 +42,7 @@ export function FeedbackDialog({ mine, pool, version, site, onSeen, onSent, onCl
   // 許願的是還沒有的東西，沒有畫面可以圈，所以不附圖。
   const wish = useAction(async () => {
     const screen = item?.screen ?? 'grid'
-    const said = await account.sendFeedback({ text: wishOf(goal, today), screen, named, shots: [], ...(placed && { steps: item?.steps ?? [] }), pool: pool !== null && named, wish: true })
+    const said = await account.sendFeedback({ text: wishOf(goal, today), screen, named, shots: [], ...(placed && { steps: item?.steps ?? [] }), pool: pool !== null && named, wish: true, open })
     wishFor({ goal: '', today: '' })
     setSent({ ...said, count: 1, wish: true })
     onSent()
@@ -81,6 +82,9 @@ export function FeedbackDialog({ mine, pool, version, site, onSeen, onSent, onCl
     {!named && <Hint>不會記下是誰寫的，所以也沒辦法回覆你。</Hint>}
     <label className="toggle"><input type="checkbox" checked={placed} onChange={(e) => setPlaced(e.target.checked)} />附上我剛才在做什麼</label>
     {placed && item && <p className="hint feedback-context">{contextOf(item.screen, item.steps, version, site)}</p>}
+    {/* 放到收需求的服務時，公不公開在那邊選。 */}
+    {!(pool && named && (tab === 'wish' || (item && !item.open))) && <><label className="toggle"><input type="checkbox" checked={open} onChange={(e) => setOpen(e.target.checked)} />整理好之後，讓大家看到</label>
+      <Hint>只公開一句標題和進度{named && '，做出來時感謝你'}。原文和截圖只有{named && '你和'}管理員看得到。</Hint></>}
   </>
   const leave = <div className="actions" role="alert"><span>還沒送出，關掉就不見了。</span><button type="button" onClick={() => setLeaving(false)}>繼續寫</button><button type="button" onClick={close}>不要了</button></div>
   return (
@@ -89,8 +93,9 @@ export function FeedbackDialog({ mine, pool, version, site, onSeen, onSent, onCl
         <button type="button" aria-pressed={tab === 'screen'} onClick={() => setTab('screen')}>畫面有問題</button>
         <button type="button" aria-pressed={tab === 'wish'} onClick={() => setTab('wish')}>許願新功能</button>
         {(mine.length > 0 || pool) && <button type="button" aria-pressed={reading} onClick={() => setTab('mine')}>我提過的{mine.length > 0 && `（${mine.length}）`}</button>}
+        <button type="button" aria-pressed={tab === 'all'} onClick={() => setTab('all')}>大家提的</button>
       </div>
-      {reading ? <>
+      {tab === 'all' ? <IdeaList admin={admin} /> : reading ? <>
         {pool && <Wishes pool={pool} />}
         <ul className="feedback-list">{mine.map((f) => (
           <li key={f.id} data-fresh={fresh.has(f.id) || undefined}>
@@ -99,6 +104,7 @@ export function FeedbackDialog({ mine, pool, version, site, onSeen, onSent, onCl
             <SentShots id={f.id} count={f.shots} after={f.after} />
             {f.reply && <blockquote>{f.reply}</blockquote>}
             {f.state === 'done' && <Settle said={f} onDone={onSent} />}
+            <Openly said={f} onDone={onSent} />
           </li>
         ))}</ul>
       </> : tab === 'wish' ? (
@@ -133,6 +139,12 @@ export function FeedbackDialog({ mine, pool, version, site, onSeen, onSent, onCl
       )}
     </Dialog>
   )
+}
+
+/** 送出以後還能改變主意。 */
+function Openly({ said, onDone }: { said: MyFeedback; onDone: () => void }) {
+  const { error, busy, run } = useAction(async () => { await account.openFeedback(said.id, !said.open) }, onDone)
+  return <p className="hint">{said.open ? '整理好之後，大家看得到標題' : '只有你和管理員看得到'} <button type="button" className="link" disabled={busy} onClick={() => run()}>{said.open ? '不要公開' : '讓大家看到'}</button>{error && <span className="error" role="alert">{error}</span>}</p>
 }
 
 /** 改好了，請提的人說解決了沒；還沒的會回到管理員那裡。 */

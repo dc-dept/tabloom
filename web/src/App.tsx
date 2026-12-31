@@ -657,7 +657,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
         {modal === 'display' && <DisplayDialog onClose={close} />}
         {modal === 'brand' && <BrandDialog onClose={close} />}
         {modal === 'about' && <AboutDialog database={database!} onChanged={async () => { await reloadDatabases(); setDecided((n) => n + 1) }} onClose={close} />}
-        {modal === 'feedback' && voices && <FeedbackDialog {...voices} onSeen={hear} onSent={hear} onClose={close} />}
+        {modal === 'feedback' && voices && <FeedbackDialog {...voices} admin={me.admin} onSeen={hear} onSent={hear} onClose={close} />}
         {modal !== 'feedback' && <CollectBar onReview={() => setModal('feedback')} />}
         {modal === 'inbox' && <InboxDialog onChanged={hear} onClose={close} />}
         {modal === 'usage' && <UsageDialog onClose={close} />}
