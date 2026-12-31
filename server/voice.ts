@@ -1,11 +1,11 @@
 import { AiError, type AiOptions } from './ask.ts'
 import { UserError } from './errors.ts'
+import { VOICE_SECONDS } from '../shared/say.ts'
 
 /** 語音轉成文字的服務：相容 OpenAI 的 /audio/transcriptions，換模型只改設定。 */
 export type VoiceOptions = Pick<AiOptions, 'url' | 'model' | 'key' | 'timeout'>
 
-/** 一句話最長 30 秒：16 kHz、16 位元、單聲道的 WAV。 */
-export const VOICE_SECONDS = 30
+/** 16 kHz、16 位元、單聲道的 WAV。 */
 export const VOICE_BYTES = 44 + VOICE_SECONDS * 32_000
 /** 一個人一分鐘最多幾句。 */
 const PER_MINUTE = 30

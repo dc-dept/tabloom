@@ -32,6 +32,8 @@ export type Said =
   | { kind: 'which'; word: string; ids: string[] }
   | { kind: 'none'; why: string }
 
+/** 一句話最長幾秒。 */
+export const VOICE_SECONDS = 30
 const DAY = 86_400_000
 const ms = (day: string) => Date.parse(`${day}T00:00:00Z`)
 const iso = (at: number) => new Date(at).toISOString().slice(0, 10)

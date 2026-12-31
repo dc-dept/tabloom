@@ -12,7 +12,7 @@ export const TASKS: Record<string, string> = {
 
 /** 按一下就完成的功能，值是按鈕上的 data-guide 或 data-use。 */
 export const CLICKS: Record<string, string> = {
-  add: '新增一筆', next: '做好了，排下一次', filter: '篩選', sort: '排序', group: '分組', hide: '隱藏欄位', undo: '復原', download: '下載 Excel 檔', print: '列印', practice: '動手練習', help: '怎麼用',
+  add: '新增一筆', next: '做好了，排下一次', filter: '篩選', sort: '排序', group: '分組', hide: '隱藏欄位', undo: '復原', say: '用說的改', download: '下載 Excel 檔', print: '列印', practice: '動手練習', help: '怎麼用',
   narrow: '縮小範圍的條件', gain: '「還能幫你」的建議', 'gain-close': '關掉「還能幫你」', 'welcome-paste': '第一次進來：貼上我的清單', 'welcome-example': '第一次進來：用範例試', 'welcome-template': '第一次進來：挑範本', 'welcome-skip': '第一次進來：先看現有的表格',
 }
 
