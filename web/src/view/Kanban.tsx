@@ -2,7 +2,7 @@ import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Field, Row } from '../../../shared/types.ts'
 import { ENDS } from '../ui/names.ts'
 import { NameDialog } from '../ui/dialogs.tsx'
-import { display, rowTitle } from '../ui/format.ts'
+import { display, optionHue, rowTitle } from '../ui/format.ts'
 import { Cell } from './Grid.tsx'
 import { holdDrag } from '../ui/hold.ts'
 import { useRows, type LayoutProps } from './layout.ts'
@@ -105,7 +105,7 @@ function Column({ table, by, fields, query, onOpen, onAdd, option, dragging, onD
   // 都已經分類時，「未分類」只在拖曳時出現；手指容易拖過頭，手機上不臨時多一欄，要的話用「移到」。
   if (option === null && !page?.total && (!dragging || onHold)) return null
   return (
-    <section aria-label={option ?? '未分類'} data-column={`:${option ?? ''}`} data-over={above || over && dragging}
+    <section data-hue={option === null ? undefined : optionHue(by, option)} aria-label={option ?? '未分類'} data-column={`:${option ?? ''}`} data-over={above || over && dragging}
       onDragOver={(e) => { if (dragging) { e.preventDefault(); setOver(true) } }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(false) }}
       onDrop={(e) => { e.preventDefault(); setOver(false); void onDrop() }}>
