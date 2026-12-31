@@ -263,6 +263,12 @@ export class RowHistory {
     return rows.map((r) => r.id)
   }
 
+  /** 這幾筆裡，有哪些被人改過。 */
+  async edited(database: string, oid: number, ids: string[]) {
+    const { rows } = await this.#db.query<{ row: string }>(`select distinct row_id as row from tabloom.history where database_id = $1 and table_oid = $2 and action = 'update' and row_id = any($3)`, [database, oid, ids])
+    return new Set(rows.map((r) => r.row))
+  }
+
   /** 最近匯入的檔案，最新的在前面。 */
   async #batches(target: Db, cat: Catalog, table: Table, database: string, limit: number | null, only?: string, since?: string) {
     const { rows } = await this.#db.query<{ id: string; at: string; by: string; payload: Buffer }>(

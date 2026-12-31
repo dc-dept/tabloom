@@ -1,4 +1,5 @@
 import { Hint } from './ui.tsx'
+import { enter } from './focus.ts'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CellValue, Field, Row, Table } from '../../shared/types.ts'
 import { rowTitle } from './format.ts'
@@ -37,6 +38,7 @@ export function BarCard({ table, fields, by, end, row, preset, labels, at, part,
     // 日期的格子自己記著打的字，要重新放一次才會換。
     setAgain((n) => n + 1)
   }, [preset])
+  useEffect(() => { enter(box.current, 'input') }, [])
   useEffect(() => {
     const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node) && !changed.current) onClose() }
     addEventListener('pointerdown', away)

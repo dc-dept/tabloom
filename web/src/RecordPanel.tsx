@@ -1,3 +1,4 @@
+import { enter } from './focus.ts'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { usePhone } from './phone.ts'
 import { isBorrowed, splitMulti, OPS, type Backlink, type CellValue, type Field, type Row, type Table } from '../../shared/types.ts'
@@ -5,7 +6,8 @@ import { clock, useApi } from './api.ts'
 import { display, fieldText, linkedNames, linkOf, namedLink, optionHue, rowTitle } from './format.ts'
 import { draftOf, dropDraft, keepDraft } from './drafts.ts'
 import { recordFor } from './history.ts'
-import { isInOut, PICTURES, stockOf } from './names.ts'
+import { between, dayKey, parseDay, plusDays } from './Calendar.tsx'
+import { ENDS, isInOut, PICTURES, RETURN, STARTS, stockOf } from './names.ts'
 import { Attachments } from './attachments.tsx'
 import { At, pictureOf, Thumb } from './pictures.tsx'
 import { linkTo } from './place.ts'
@@ -126,6 +128,9 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   /** 上次填到一半之後，別人又改過的欄位。 */
   const moved = kept && row ? table.fields.filter((f) => f.name in kept.values && f.name in kept.was && (kept.was[f.name] ?? null) !== (row.values[f.name] ?? null)) : []
   const startOver = () => { dropDraft(db, table.name, row?.id ?? null); setKept(undefined); setDraft(fresh()); setLabels(presetLabels ?? {}); setSided({}) }
+  const panel = useRef<HTMLElement>(null)
+  // 用鍵盤打開的，直接停在第一個能改的地方；按 Esc 關掉就回到原本那一格。
+  useEffect(() => { enter(panel.current, 'form :is(input:not([type=checkbox], [role=combobox]), textarea)') }, [])
   // 新增時游標先停在第一格；手機不要，免得鍵盤一開就蓋住畫面。
   const phone = usePhone()
   const first = row || phone ? undefined : (order ?? table.fields).find((f) => !f.readonly && f.name !== serial?.field)
@@ -222,8 +227,17 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
     )
   }
 
+  /** 改了開始日，結束日還沒動：問要不要一起移，不必自己算。 */
+  const shiftOf = (f: Field) => {
+    const was = row!.values[f.name], now = draft[f.name]
+    if (f.kind !== 'date' || !STARTS.test(f.name) || typeof was !== 'string' || typeof now !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(now) || now === was) return null
+    const to = table.fields.find((x) => x.kind === 'date' && x !== f && !x.readonly && !hidden(x) && ENDS.test(x.name) && !RETURN.test(x.name)), end = to && row!.values[to.name], n = between(was, now)
+    if (!to || to.name in draft || typeof end !== 'string' || end < was) return null
+    const next = dayKey(plusDays(parseDay(end), n))
+    return <button type="button" className="link shift-too" onClick={() => setDraft((d) => ({ ...d, [to.name]: next }))}>「{to.name}」也{n > 0 ? '延後' : '提前'} {Math.abs(n)} 天，到 {next.replaceAll('-', '/')}</button>
+  }
   return (
-    <AddOption value={makeOption}><aside className="panel" aria-label="單筆資料" onKeyDown={(e) => { if (e.key === 'Escape' && !typed.length) onClose() }}>
+    <AddOption value={makeOption}><aside className="panel" ref={panel} aria-label="單筆資料" onKeyDown={(e) => { if (e.key === 'Escape' && !typed.length) onClose() }}>
       <header>
         <h2 className="ellipsis">{row ? rowTitle(table, row) : `新增到「${table.name}」`}</h2>
         <button className="icon" onClick={onClose} aria-label="關閉">✕</button>
@@ -284,6 +298,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
                     }} />}
               {(f.kind === 'text' || f.kind === 'longtext') && PICTURES.test(f.name) && !f.readonly && canEdit && <Peek key={String(f.name in draft ? draft[f.name] : row?.values[f.name])} url={linkOf(f, f.name in draft ? draft[f.name] : row?.values[f.name])} />}
               {canEdit && !f.readonly && f.kind === 'text' && !PICTURES.test(f.name) && <LinkName field={f} value={f.name in draft ? draft[f.name] : row?.values[f.name]} onChange={(v) => setDraft((now) => ({ ...now, [f.name]: v }))} />}
+              {canEdit && row && shiftOf(f)}
               {code && numbered(f.name) && <span className="hint">接著上一筆編的，可以改</span>}
               {canEdit && isInOut(table, f, tables) && (() => {
                 const now = String(f.name in draft ? draft[f.name] ?? '' : row?.values[f.name] ?? '').trim(), out = now.startsWith('-')
@@ -311,7 +326,8 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
             </div>
           )
         })}
-        {onAddField && !dirty && <button type="button" className="link add-field" title="例如放照片、附檔案、多記一個日期" onClick={onAddField}>＋ 新增欄位</button>}
+        {/* 改了以後先不能按，但位置留著：少掉一行會讓正在挑的名單往上跳，按到別人。 */}
+        {onAddField && <button type="button" className="link add-field" disabled={dirty} data-kept={dirty || undefined} title="例如放照片、附檔案、多記一個日期" onClick={onAddField}>＋ 新增欄位</button>}
         {backlinks.map((b, i) => (
           <div className="record-field" id={`related-${i}`} key={`${b.table}/${b.field}`}>
             <h3>{b.table === table.name ? `「${b.field}」選了它的` : `相關的「${b.table}」`}{b.table !== table.name && backlinks.some((x) => x !== b && x.table === b.table) && `，依「${b.field}」`}（{b.total}）

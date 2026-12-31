@@ -178,7 +178,7 @@ export function NewViewDialog({ into, table, kind, by: wanted, config, onClose, 
             </select>
           </label>
         )}
-        {until && <Hint>從「{by}」畫到「{until.name}」，好幾天的事會是一條長條{owner && `，依「${owner.name}」分顏色`}。</Hint>}
+        {until && <p className="draws"><b>從「{by}」畫到「{until.name}」</b>，好幾天的事會是一條長條{owner && `，依「${owner.name}」分顏色`}。</p>}
         {kind === 'kanban' && by && lanes.length > 0 && (
           <label>分成幾排
             <select value={lane} onChange={(e) => setLane(e.target.value)}>

@@ -1,69 +1,86 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { SplitSuggestion, Table } from '../../shared/types.ts'
 import { HowMany } from './Advice.tsx'
 import { useApi } from './api.ts'
 import { tableHref } from './place.ts'
-import { arrange, lineKey, linksOf, neighborsOf, sentenceOf, type Edge } from './diagram.ts'
-import { Diagram, keyOf, type Focus } from './RelationDiagram.tsx'
+import { bondsOf, columnsOf, HAS, isSelf, linksOf, MUTUAL, neighborsOf, say, sortOut, togetherOf, type Bond } from './diagram.ts'
+import { Diagram } from './RelationDiagram.tsx'
 import { useAction } from './dialogs.tsx'
 import { forgetFor } from './history.ts'
 import { SplitDialog } from './SplitDialog.tsx'
 import { Dialog, Hint } from './ui.tsx'
-
-/** 用一句話說明一條線，不必看懂圖上的符號。 */
-const explain = (e: Edge) => (e.many
-  ? `一筆「${e.from}」可以挑好幾筆「${e.to}」，一筆「${e.to}」也可以被好幾筆「${e.from}」挑到`
-  : `每一筆「${e.from}」挑一筆「${e.to}」，一筆「${e.to}」可以有好幾筆「${e.from}」`)
 
 /** 一排最多列幾張，其餘的到圖上看。 */
 const SHOWN = 3
 
 export const hasLinks = (table: string, tables: Table[]) => { const { to, from } = neighborsOf(table, linksOf(tables)); return to.length + from.length > 0 }
 
-/** 表名下面的一行：左邊是這張表挑的，右邊是挑這張表的；按了就過去。箭頭和關係圖上的一樣，指向被挑的。 */
+/** 表名下面的一行，念起來和關係圖一樣：客戶 有很多 專案 有很多 工作。按了就過去。 */
 export function LinkedRow({ db, table, tables, onMap }: { db: string; table: Table; tables: Table[]; onMap: () => void }) {
-  const edges = useMemo(() => linksOf(tables), [tables]), { to, from } = neighborsOf(table.name, edges)
-  if (!to.length && !from.length) return null
-  const side = (names: string[], out: boolean) => (
+  const bonds = useMemo(() => bondsOf(linksOf(tables)).filter((b) => !isSelf(b)), [tables]), me = table.name
+  const above = bonds.filter((b) => !b.both && b.kids.some((k) => k.name === me)).map((b) => b.one), below = bonds.filter((b) => !b.both && b.one === me).flatMap((b) => b.kids.map((k) => k.name))
+  const beside = [...new Set(bonds.filter((b) => b.both).flatMap((b) => (b.one === me ? b.kids.map((k) => k.name) : b.kids.some((k) => k.name === me) ? [b.one] : [])))]
+  if (!above.length && !below.length && !beside.length) return null
+  const side = (names: string[]) => (
     <>
-      {names.slice(0, SHOWN).map((n) => <a key={n} href={tableHref(db, n)} title={edges.filter((e) => (out ? e.from === table.name && e.to === n : e.from === n && e.to === table.name)).map(explain).join('；')}>{n}</a>)}
+      {names.slice(0, SHOWN).map((n) => <a key={n} href={tableHref(db, n)}>{n}</a>)}
       {names.length > SHOWN && <button className="link" onClick={onMap}>還有 {names.length - SHOWN} 張</button>}
     </>
   )
   return (
     <nav className="linked-row" aria-label="和這張表有關聯的表格">
       <span className="hint">關聯</span>
-      {to.length > 0 && <>{side(to, true)}<span className="points" aria-label="被挑選">←</span></>}
-      <strong aria-current="page">{table.name}</strong>
-      {from.length > 0 && <><span className="points" aria-label="被挑選">←</span>{side(from, false)}</>}
+      {above.length > 0 && <>{side(above)}<span className="points">{HAS}</span></>}
+      <strong aria-current="page">{me}</strong>
+      {below.length > 0 && <><span className="points">{HAS}</span>{side(below)}</>}
+      {beside.length > 0 && <><span className="points">{MUTUAL}</span>{side(beside)}</>}
       <button className="link" onClick={onMap}>看關係圖</button>
     </nav>
   )
 }
 
-/** 畫出每張表記了什麼、怎麼連在一起，也在這裡連起兩張表或拆開重複的內容。 */
+/** 不必打開表格，就列出哪些表連在一起；一行一塊，太多的到圖上看。 */
+export function Together({ db, tables, onMap }: { db: string; tables: Table[]; onMap: () => void }) {
+  const groups = useMemo(() => { const own = tables.filter((t) => !t.archived); return togetherOf(own.map((t) => t.name), linksOf(own)).filter((g) => g.length > 1) }, [tables])
+  if (!groups.length) return null
+  const [most, longest] = [6, 6]
+  return (
+    <section className="find-table linked-groups" aria-label="連在一起的表格">
+      <h2>連在一起的表格 <button className="link" onClick={onMap}>看關係圖</button></h2>
+      <ul>
+        {groups.slice(0, most).map((g) => <li key={g[0]}>{g.slice(0, longest).map((n) => <a key={n} href={tableHref(db, n)}>{n}</a>)}{g.length > longest && <span className="hint">還有 {g.length - longest} 張</span>}</li>)}
+      </ul>
+      {groups.length > most && <button className="link" onClick={onMap}>還有 {groups.length - most} 組，到關係圖看</button>}
+    </section>
+  )
+}
+
+/** 寫成字的關係，和圖上是同一份。圖已經說清楚的不再重複，只在點了一張表時寫出來；整份留給讀螢幕的軟體（unseen）。 */
+function Bonds({ bonds, unseen }: { bonds: Bond[]; unseen?: boolean }) {
+  return (
+    <ul className={unseen ? 'unseen' : 'bonds'} aria-label="怎麼連">
+      {bonds.map((b) => (
+        <li key={`${b.one}\n${b.both}\n${isSelf(b)}`}>
+          <strong>{b.one}</strong> <span className="hint">{b.both ? MUTUAL : HAS}</span> <span>{isSelf(b) ? '同一張表的其他筆' : b.kids.map((k) => k.name).join('、')}</span>{' '}
+          <span className="hint">{columnsOf(b)}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** 一張圖看每張表怎麼連在一起，也在這裡連起兩張表或拆開重複的內容。 */
 export function Relations({ db, tables, start, near, canCreate, reload, onOpen, onClose }: {
   db: string; /** 從哪張表打開的，先亮出和它有關的。 */ start: string | null; /** 正在看的表，圖從這裡開始看。 */ near: string | null; tables: Table[]; canCreate: boolean; reload: () => Promise<void>
   onOpen: (table: string) => void; onClose: () => void
 }) {
   const api = useApi()
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
-  /** 圖大約有多大的地方，決定往右排還是往下排；打開之後不再變，圖才不會自己換方向。 */
-  const map = useRef<HTMLDivElement>(null), [room, setRoom] = useState<{ width: number; height: number } | null>(null)
-  useLayoutEffect(() => { const wide = innerWidth > 760; setRoom({ width: (map.current?.clientWidth || (wide ? innerWidth - 300 : innerWidth - 32)) - 2, height: innerHeight * (wide ? 0.62 : 0.46) - 2 }) }, [])
-  const diagram = useMemo(() => arrange(tables, open, room ?? undefined), [tables, open, room])
-  const { boxes, edges, alone } = diagram
-  const [focus, setFocus] = useState<Focus>(null)
+  const { bonds, used, samples, alone } = useMemo(() => { const edges = linksOf(tables); return { bonds: bondsOf(edges), ...sortOut(tables.map((t) => t.name), edges) } }, [tables])
   const [wanted, setPicked] = useState(start)
   /** 沒有連結的表不在圖上，不能亮。 */
-  const picked = boxes.some((b) => b.table.name === wanted) ? wanted : null
-  const [lined, setLined] = useState<string | null>(null)
-  const line = diagram.lines.find((l) => lineKey(l) === lined)
-  const told = useRef<HTMLParagraphElement>(null)
-  useEffect(() => { if (lined) told.current?.scrollIntoView({ block: 'nearest' }) }, [lined])
-  const pick = (name: string | null) => { setPicked(name); setLined(null) }
-  const toggle = (name: string) => setOpen((o) => { const next = new Set(o); if (!next.delete(name)) next.add(name); return next })
-  const listed = picked ? edges.filter((e) => e.from === picked || e.to === picked) : edges
+  const picked = wanted && (used.includes(wanted) || samples.includes(wanted)) ? wanted : null
+  /** 和圖上一樣，一群一群寫。 */
+  const written = useMemo(() => { const order = togetherOf([...used, ...samples], linksOf(tables)).flat(); return bonds.filter((b) => order.includes(b.one)).toSorted((a, b) => order.indexOf(a.one) - order.indexOf(b.one)) }, [used, samples, bonds, tables])
   const [connecting, setConnecting] = useState(false)
   const [splitting, setSplitting] = useState<SplitSuggestion | null>(null)
   const [done, setDone] = useState('')
@@ -78,7 +95,6 @@ export function Relations({ db, tables, start, near, canCreate, reload, onOpen, 
   }, [api, tables, canCreate, editable])
   const suggestions = found.filter((s) => tables.some((t) => t.name === s.table))
 
-  const watch = (at: NonNullable<Focus>) => ({ onMouseEnter: () => setFocus(at), onMouseLeave: () => setFocus(null), onFocus: () => setFocus(at), onBlur: () => setFocus(null) })
   const splitTable = tables.find((t) => t.name === splitting?.table)
 
   return (
@@ -102,32 +118,30 @@ export function Relations({ db, tables, start, near, canCreate, reload, onOpen, 
           </ul>
         </section>
       )}
-      {boxes.length > 0 ? (
-        <div className="relation-map" data-aside={alone.length > 0 || undefined}>
-          <div ref={map}>
-            {room && <Diagram diagram={diagram} near={start ?? near} focus={focus} picked={picked} line={line ? lined : null} open={open} onFocus={setFocus} onPick={pick} onToggle={toggle}
-              onLine={(l) => { setLined(lineKey(l)); if (picked && l.from !== picked && l.to !== picked) setPicked(null) }} />}
-            <div role="status" className="told">{line && <p ref={told}>{sentenceOf(line)}<span className="hint">（{line.from}的{line.fields.map((f) => `「${f}」`).join('、')}）</span></p>}</div>
-            <div className="picked-head">
-              <h2>{picked ? `「${picked}」怎麼連` : '怎麼連的'}</h2>
-              {picked && <><button onClick={() => onOpen(picked)}>打開「{picked}」</button><button className="link" onClick={() => pick(null)}>看全部</button></>}
-            </div>
-            <ul className="links">
-              {listed.map((e) => <li key={keyOf(e)} tabIndex={0} {...watch({ edge: keyOf(e) })}>{explain(e)}<span className="hint">（{e.from}的「{e.field}」）</span></li>)}
-            </ul>
-          </div>
-          {alone.length > 0 && (
-            <aside>
-              <h2>沒有連到別張表</h2>
-              <ul className="alone">{alone.map((t) => <li key={t.name}><button onClick={() => onOpen(t.name)}>{t.name}</button></li>)}</ul>
-            </aside>
-          )}
+      {!used.length && !samples.length && <p>還沒有連在一起的表格。{editable && '例如每一筆借用紀錄挑一台設備，連起來之後，設備的資料只要記一次。'}</p>}
+      {used.length > 0 && (
+        <div className="relation-map">
+          <Diagram names={used} bonds={bonds} label="表格怎麼連" picked={picked} near={start ?? near} onPick={setPicked} />
         </div>
-      ) : (
-        <>
-          <p>還沒有連在一起的表格。{editable && '例如每一筆借用紀錄挑一台設備，連起來之後，設備的資料只要記一次。'}</p>
-          {alone.length > 0 && <ul className="alone">{alone.map((t) => <li key={t.name}><button onClick={() => onOpen(t.name)}>{t.name}</button></li>)}</ul>}
-        </>
+      )}
+      {samples.length > 0 && (
+        <section className="relation-map">
+          <h2>範本</h2>
+          <Diagram names={samples} bonds={bonds} label="範本怎麼連" picked={picked} near={start ?? near} onPick={setPicked} />
+        </section>
+      )}
+      {alone.length > 0 && (
+        <section>
+          <h2>沒有連到別張表</h2>
+          <ul className="alone">{alone.map((n) => <li key={n}><button onClick={() => onOpen(n)}>{n}</button></li>)}</ul>
+        </section>
+      )}
+      {!picked && <Bonds bonds={written} unseen />}
+      {picked && (
+        <section className="picked" aria-label={`「${picked}」怎麼連`}>
+          <header><h2>「{picked}」怎麼連</h2><button onClick={() => onOpen(picked)}>打開「{picked}」</button><button className="link" onClick={() => setPicked(null)}>看全部</button></header>
+          <Bonds bonds={bonds.flatMap((b) => (b.one === picked ? [b] : b.kids.some((k) => k.name === picked) ? [{ ...b, kids: b.kids.filter((k) => k.name === picked) }] : []))} />
+        </section>
       )}
       {connecting && <ConnectDialog tables={tables} onClose={() => setConnecting(false)} onDone={async (text) => { await reload(); setDone(text) }} />}
       {splitting && splitTable && (
@@ -168,7 +182,7 @@ function ConnectDialog({ tables, onClose, onDone }: { tables: Table[]; onClose: 
         {from && to && (
           <>
             <label>「{from}」會多一欄，叫什麼？<input value={title} onChange={(e) => setName(e.target.value)} /></label>
-            <Hint className="notice" role="status">{explain({ from, to, field: title, many })}。</Hint>
+            <Hint className="notice" role="status">{bondsOf([{ from, to, field: title, many }]).map(say)}。</Hint>
           </>
         )}
         {error && <p className="error" role="alert">{error}</p>}

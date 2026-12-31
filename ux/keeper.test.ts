@@ -40,6 +40,7 @@ test('先按了隱藏的人，旁邊就是不給誰看，並畫出對方看到�
   // 從欄位的選單直接打開同一個視窗，記得剛才的設定；從同事那邊看也一樣。
   await dialog.getByRole('button', { name: '完成' }).click()
   await page.getByText('邀請同事、設定權限').click()
+  await page.getByRole('button', { name: /^已經在用的人/ }).click()
   await page.getByLabel('mei@example.com 看得到哪些資料').click()
   await expect.poll(() => page.getByLabel('「薪級」看不看得到').inputValue()).toBe('hide')
   await page.locator('.seen-as td[data-as=hide]').waitFor()

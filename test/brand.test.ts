@@ -37,18 +37,28 @@ test('看過新手導覽記在自己的帳號，和顯示方式互不影響', as
   const me = async (who: string) => (await send('GET', '/me', undefined, who)).body.me
   const before = await me(admin)
   expect(before.toured).toBeUndefined()
-  const tell = async (chapter: string | null) => (await send('PUT', '/me/toured', { chapter }, admin)).status
+  const tell = async (chapter: string | null, at?: object | null) => (await send('PUT', '/me/toured', { chapter, ...(at !== undefined && { at }) }, admin)).status
   // 跳過也算看過；走完的章節各記一次。
   expect(await tell(null)).toBe(200)
-  expect(await me(admin)).toEqual({ ...before, toured: [] })
-  for (const chapter of ['look', 'find', 'look', null]) expect(await tell(chapter)).toBe(200)
+  expect(await me(admin)).toEqual({ ...before, toured: [], tour: { times: {}, at: null } })
+  for (const chapter of ['look', 'find', 'look']) expect(await tell(chapter)).toBe(200)
+  // 停在哪一章的哪一步，下次接著看；每章看過幾次各算各的。
+  expect(await tell(null, { chapter: 'edit', n: 2 })).toBe(200)
+  const tour = { times: { look: 2, find: 1 }, at: { chapter: 'edit', n: 2 } }
+  for (const wrong of [{ chapter: 'nothing', n: 0 }, { chapter: 'edit', n: -1 }, { chapter: 'edit' }]) expect(await tell(null, wrong)).toBe(400)
   expect(await tell('nothing')).toBe(400)
   const toured = expect.toSatisfy((list: string[]) => [...list].sort().join() === 'find,look')
-  expect(await me(admin)).toEqual({ ...before, toured })
+  expect(await me(admin)).toEqual({ ...before, toured, tour })
   const next = { ...PLAIN, theme: null, size: 115 }
   expect((await send('PUT', '/me/display', next, admin)).status).toBe(200)
-  expect(await me(admin)).toEqual({ ...before, toured, display: next })
+  expect(await me(admin)).toEqual({ ...before, toured, tour, display: next })
   expect((await me(colleague)).toured).toBeUndefined()
+  // 以前只記走完、沒記次數的，算看過一次。
+  await pool.query(`update tabloom.users set display = display - 'tour' where display ? 'tour'`)
+  expect(await tell('find', null)).toBe(200)
+  expect((await me(admin)).tour).toEqual({ times: { find: 2 }, at: null })
+  // 只有本人看得到。
+  expect(JSON.stringify((await send('GET', '/users', undefined, admin)).body)).not.toMatch(/tour|times/)
 })
 
 test('公司風格只有管理員能改，登入前也看得到；不是色碼或圖片的不收', async () => {

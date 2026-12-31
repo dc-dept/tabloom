@@ -113,6 +113,7 @@ export async function buildTemplate(tx: pg.PoolClient, cat: Catalog, template: T
       }
       if (last) continue
       for (const rule of t.rules ?? []) await createRule(tx, all, table, rule)
+      if (t.sets) await cat.meta.saveSets(table, t.sets)
       if (t.marks) await cat.meta.saveMarks(table, t.marks, all.tables)
       if (t.totals || t.order) await cat.meta.saveLayout(table.name, { ...(t.totals && { totals: t.totals }), ...(t.order && { order: t.order }) })
       // 範例資料還沒有人看過，不寫「確認過」。
