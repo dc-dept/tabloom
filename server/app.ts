@@ -749,7 +749,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
     return all.map((d) => (d.id === shared?.id ? { ...d, playground: playgroundDaily ? 'daily' : 'manual' } : d))
   })
   if (playground) {
-    app.get('/api/playground', { preHandler: adminOnly }, () => playground.plan())
+    app.get('/api/playground', { preHandler: adminOnly }, (req) => playground.plan(req.me!))
     app.post<{ Body: { tables: string[] } }>('/api/playground/reset', { preHandler: adminOnly, schema: { body: object({ tables: list(name, 10_000) }, ['tables']) } },
       async (req) => { await playground.reset(req.me!.email, req.body.tables); return {} })
   }

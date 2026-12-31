@@ -97,8 +97,11 @@ test('重建：全部換回示範資料，帳號、群組與權限不變，原�
   expect((await send('boss', 'POST', '/playground/reset', { tables: DEMO })).body.error).toContain('和你剛才看到的不一樣')
   expect(await names('boss')).toContain('亂玩的')
 
+  // 按之前看得到還有誰改過；自己不算。
+  expect((await ok('boss', 'GET', '/playground')).others).toEqual(['amy@example.com'])
   await reset()
   expect(await demo()).toBe(db)
+  expect((await ok('boss', 'GET', '/playground')).others).toEqual([])
   expect(await names('amy')).toEqual(DEMO)
   expect((await pool.query('select "名稱" from public."客戶" order by id')).rows.map((r) => r['名稱'])).toEqual(['山海精機', '日日選物', '安和診所', '青田學苑'])
   await ok('amy', 'POST', `${at}/tables/專案/rows`, { values: { 名稱: '重建後加的', 狀態: '進行中' } })

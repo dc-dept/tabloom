@@ -683,7 +683,7 @@ export interface Database {
 }
 
 /** 按下重建之前要看清楚的。 */
-export interface PlaygroundPlan { /** 會清掉的表格。 */ tables: string[]; /** 重建前的內容留給誰看。 */ manager: string; /** 已經有上一次留下的。 */ before: boolean }
+export interface PlaygroundPlan { /** 會清掉的表格。 */ tables: string[]; /** 除了自己，還有誰在這裡改過資料，最近的在前。 */ others: string[]; /** 重建前的內容留給誰看。 */ manager: string; /** 已經有上一次留下的。 */ before: boolean }
 
 /** tabloom 替成員建立帳號時給的權限；null 表示成員使用自己的 PostgreSQL 帳號。 */
 /** edit 的人也能建立新表，並管理自己建立的。 */

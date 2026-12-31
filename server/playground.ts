@@ -84,9 +84,13 @@ export class Playground {
     }
   }
 
-  async plan(): Promise<PlaygroundPlan> {
+  async plan(me: Pick<Me, 'id'>): Promise<PlaygroundPlan> {
     const d = await this.#found()
-    return { tables: (await this.#databases.tableList(d.id, d.owner)).map((t) => t.name), manager: d.manager, before: await this.#databases.before(d.id) !== null }
+    // 示範資料是用負責人的名義放的，分不出哪些是他自己改的，所以不列。
+    const { rows } = await this.#db.query<{ email: string }>(
+      `select u.email from tabloom.history h join tabloom.users u on u.id = h.user_id
+        where h.database_id = $1 and h.user_id <> $2 and h.user_id <> $3 group by u.id, u.email order by max(h.at) desc`, [d.id, me.id, d.owner])
+    return { others: rows.map((r) => r.email), tables: (await this.#databases.tableList(d.id, d.owner)).map((t) => t.name), manager: d.manager, before: await this.#databases.before(d.id) !== null }
   }
 
   /** 先在旁邊建好新的，再一次換上；失敗時大家正在用的完全不變。seen 是按的人看到會清掉的表格。 */
