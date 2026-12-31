@@ -2,6 +2,13 @@
 app.kubernetes.io/name: tabloom
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
+{{- define "tabloom.path" -}}
+/{{ trimAll "/" .Values.path }}
+{{- end }}
+{{- define "tabloom.url" -}}
+{{- $path := include "tabloom.path" . -}}
+https://{{ required "請設定 host。" .Values.host }}{{ if ne $path "/" }}{{ $path }}/{{ end }}
+{{- end }}
 {{- define "tabloom.image" -}}
 {{ .Values.image.repository }}:{{ .Values.image.tag }}
 {{- end }}
