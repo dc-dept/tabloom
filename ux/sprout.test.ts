@@ -31,6 +31,11 @@ test('絨絨獸：先試戴再換，首頁跟著變，也能收起來再帶回�
     await page.getByText(/還差 \d+ 點/).waitFor()
     await page.getByRole('button', { name: /皇冠/ }).click()
     await page.getByText('要完成任務「大家都在用」').waitFor()
+    // 圖鑑：還沒推出的只有影子，也不能先換。
+    await page.getByRole('button', { name: '圖鑑', exact: true }).click()
+    const horse = page.getByRole('button', { name: /馬帽/ })
+    expect(await horse.isDisabled()).toBe(true)
+    expect(await horse.locator('[data-ahead]').count()).toBe(1)
     // 看得到每一階，還沒長到的說還差多少。
     await page.getByRole('button', { name: '長大', exact: true }).click()
     expect(await page.locator('.sprout-grow li').count()).toBe(6)

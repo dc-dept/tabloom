@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto'
-import { GAINS, has, isOut, SKINS, TRIED, type Feats, type Gain, type Sprout, type Worn } from '../../shared/learn/sprout.ts'
+import { GAINS, has, isOut, SETS, SKINS, TRIED, type Feats, type Gain, type Sprout, type Worn } from '../../shared/learn/sprout.ts'
 import { transaction, type Db } from '../db.ts'
 import type pg from 'pg'
 import { UserError } from '../errors.ts'
@@ -123,6 +123,7 @@ export class Sprouts {
     if (!skin) throw new UserError('沒有這個造型。', 404)
     if (!isOut(skin, this.#day(user))) throw new UserError(`「${skin.name}」還沒推出。`)
     if (skin.quest) throw new UserError(`「${skin.name}」要完成任務才會得到，不能用陽光換。`)
+    if (skin.prize) throw new UserError(`「${skin.name}」要集滿「${SETS[skin.prize]}」才會得到，不能用陽光換。`)
     return this.#change(user, async (tx, now) => {
       if (now.owned.includes(id)) throw new UserError(`你已經有「${skin.name}」了。`, 409)
       if (now.left < skin.price) throw new UserError(`還差 ${skin.price - now.left} 點陽光才能換「${skin.name}」。`)

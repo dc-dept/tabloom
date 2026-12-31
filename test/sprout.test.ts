@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest'
 import type { DatabaseContents } from '../shared/types.ts'
-import { GAINS, QUESTS, SKINS, STAGES, stageOf, TRIED, type Sprout } from '../shared/learn/sprout.ts'
+import { GAINS, has, isGlory, QUESTS, SETS, SKINS, STAGES, stageOf, TRIED, type Sprout } from '../shared/learn/sprout.ts'
 import { TASKS } from '../shared/platform/usage.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
@@ -51,8 +51,14 @@ afterAll(async () => {
 
 test('每個造型都有圖，任務都有獎品，功能的代號都認得', () => {
   expect(DRAWN.toSorted()).toEqual(SKINS.map((k) => k.id).toSorted())
-  expect(SKINS.every((k) => k.id.startsWith(`${k.slot}-`) && (k.quest ? k.price === 0 : k.price > 0))).toBe(true)
+  expect(SKINS.every((k) => k.id.startsWith(`${k.slot}-`) && (isGlory(k) ? k.price === 0 : k.price > 0))).toBe(true)
   for (const q of QUESTS) expect(SKINS.filter((k) => k.quest === q.id)).toHaveLength(1)
+  for (const set of Object.keys(SETS)) {
+    const all = SKINS.filter((k) => k.set === set), prize = SKINS.filter((k) => k.prize === set)
+    expect([all.length, prize.length]).toEqual([12, 1])
+    const feats = { tours: 0, tries: 0, weeks: 0, days: 0, best: 0, helps: 0 }, owned = all.map((k) => k.id)
+    expect([has({ owned, feats }, prize[0]!), has({ owned: owned.slice(1), feats }, prize[0]!)]).toEqual([true, false])
+  }
   expect(TRIED.filter((t) => !(t in TASKS) && !['confirm', 'search'].includes(t))).toEqual([])
   expect(BODIES).toHaveLength(STAGES.length)
   expect([0, 39, 40, 5000].map(stageOf)).toEqual([0, 0, 1, STAGES.length - 1])
@@ -144,6 +150,8 @@ test('換造型：陽光不夠、已經有、任務才有的都不能換；同�
   expect((await wear({ hat: 'hat-crown' })).statusCode).toBe(400)
   expect((await wear({ face: now.owned[0]! })).statusCode).toBe(400)
   expect((await wear({})).json().worn).toEqual({})
+  expect((await buy('back-galaxy')).statusCode).toBe(400)
+  expect((await wear({ back: 'back-galaxy' })).statusCode).toBe(400)
   // 任務完成就能戴。
   await pool.query(`insert into tabloom.sunshine select id, '2020-02-01', 'used', 5, '{}' from tabloom.users where email = 'amy@example.com'`)
   expect((await wear({ hat: 'hat-crown' })).json().worn).toEqual({ hat: 'hat-crown' })

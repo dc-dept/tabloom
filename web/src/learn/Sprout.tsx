@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { GAINS, has, isNew, isOut, QUESTS, SKINS, SLOTS, STAGES, stageOf, type Skin, type Slot, type Sprout } from '../../../shared/learn/sprout.ts'
+import { GAINS, has, isGlory, isNew, isOut, QUESTS, SETS, SKINS, SLOTS, STAGES, stageOf, type SetId, type Skin, type Slot, type Sprout } from '../../../shared/learn/sprout.ts'
 import { account } from '../api.ts'
 import { SproutArt } from './SproutArt.tsx'
 import { Dialog, Hint } from '../ui/ui.tsx'
@@ -28,7 +28,7 @@ export function SproutCard({ onOpen }: { onOpen: () => void }) {
 }
 
 const today = () => new Intl.DateTimeFormat('en-CA').format(new Date())
-const PAGES = { skins: '造型', grow: '長大', quests: '任務', gains: '怎麼得到陽光' }
+const PAGES = { skins: '造型', book: '圖鑑', grow: '長大', quests: '任務', gains: '得到陽光' }
 
 export function SproutDialog({ onClose }: { onClose: () => void }) {
   const [sprout, setSprout] = useState<Sprout | null>(null)
@@ -61,6 +61,13 @@ export function SproutDialog({ onClose }: { onClose: () => void }) {
     const { [k.slot]: on, ...rest } = worn
     act(account.wearSkins(on === k.id ? rest : { ...worn, [k.slot]: k.id }))
   }
+  /** 一個造型：還沒推出的只看得到影子（圖鑑）或變淡。 */
+  const tile = (k: Skin) => {
+    const mine = has(sprout, k), on = worn[k.slot] === k.id, soon = !mine && !isOut(k, day), glory = isGlory(k)
+    const [, month, date] = (k.since ?? '').split('-').map(Number)
+    const says = on ? '戴著' : mine ? '已經有' : soon ? (k.set ? `${month}/${date} 推出` : `${month} 月推出`) : k.quest ? '任務' : k.prize ? '集滿' : `${k.price} 點`
+    return <li key={k.id}><button aria-pressed={on || trying?.id === k.id} data-mine={mine || undefined} data-glory={glory || undefined} disabled={busy || soon} onClick={() => pick(k)}><SproutArt worn={{ [k.slot]: k.id }} stage={3} ahead={soon && !!k.set} /><b>{k.name}</b><span className="hint">{says}{glory && <em>榮耀</em>}{!mine && isNew(k, day) && <em>新</em>}</span></button></li>
+  }
   return (
     <Dialog title="我的絨絨獸" wide onClose={onClose}>
       <div className="sprout">
@@ -73,7 +80,8 @@ export function SproutDialog({ onClose }: { onClose: () => void }) {
           </> : <p className="hint">{now.name}，已經長到最大了</p>}
           {trying && (
             <div className="sprout-buy" role="status">
-              {quest ? <p><b>{trying.name}</b> 要完成任務「{quest.name}」：{quest.text}</p>
+              {trying.prize ? <p><b>{trying.name}</b> 要集滿「{SETS[trying.prize]}」才會得到</p>
+                : quest ? <p><b>{trying.name}</b> 要完成任務「{quest.name}」：{quest.text}</p>
                 : left >= trying.price ? <button className="primary" disabled={busy} onClick={() => act(account.buySkin(trying.id))}>用 {trying.price} 點換「{trying.name}」</button>
                   : <p><b>{trying.name}</b> 還差 {trying.price - left} 點</p>}
               <button className="link" onClick={() => setTrying(null)}>先不要</button>
@@ -85,12 +93,12 @@ export function SproutDialog({ onClose }: { onClose: () => void }) {
           <div className="segments" role="group" aria-label="看什麼">{(Object.keys(PAGES) as (keyof typeof PAGES)[]).map((p) => <button key={p} aria-pressed={p === page} onClick={() => setPage(p)}>{PAGES[p]}</button>)}</div>
           {page === 'skins' && <>
             <div className="sprout-slots" role="group" aria-label="換哪裡">{(Object.keys(SLOTS) as Slot[]).map((s) => <button key={s} className="link" aria-pressed={s === slot} onClick={() => setSlot(s)}>{SLOTS[s]}</button>)}</div>
-            <ul className="sprout-skins">{SKINS.filter((k) => k.slot === slot).toSorted((a, b) => Number(isNew(b, day)) - Number(isNew(a, day))).map((k) => {
-              const mine = has(sprout, k), on = worn[slot] === k.id, soon = !mine && !isOut(k, day)
-              const says = on ? '戴著' : mine ? '已經有' : soon ? `${Number(k.since!.slice(5, 7))} 月推出` : k.quest ? '任務' : `${k.price} 點`
-              return <li key={k.id}><button aria-pressed={on || trying?.id === k.id} data-mine={mine || undefined} data-glory={k.quest ? true : undefined} disabled={busy || soon} onClick={() => pick(k)}><SproutArt worn={{ [slot]: k.id }} stage={3} /><b>{k.name}</b><span className="hint">{says}{k.quest && <em>榮耀</em>}{isNew(k, day) && <em>新</em>}</span></button></li>
-            })}</ul>
+            <ul className="sprout-skins">{SKINS.filter((k) => k.slot === slot && (!k.set || isOut(k, day) || has(sprout, k))).toSorted((a, b) => Number(isNew(b, day)) - Number(isNew(a, day))).map((k) => tile(k))}</ul>
           </>}
+          {page === 'book' && (Object.keys(SETS) as SetId[]).map((id) => {
+            const all = SKINS.filter((k) => k.set === id), got = all.filter((k) => has(sprout, k)).length, prize = SKINS.find((k) => k.prize === id)!
+            return <section key={id} className="sprout-book"><h3>{SETS[id]}<span className="hint">{got} / {all.length}</span></h3><Hint>每個月推出一款，之後一直都能換。集滿得到榮耀造型「{prize.name}」。</Hint><ul className="sprout-skins">{[...all, prize].map((k) => tile(k))}</ul></section>
+          })}
           {page === 'grow' && <ol className="sprout-grow">{STAGES.map((g, i) => (
             <li key={g.name} data-now={i === stage || undefined}><SproutArt worn={i > stage ? {} : worn} stage={i} ahead={i > stage} /><b>{g.name}</b><span className="hint">{i === stage ? '現在' : i < stage ? '長過了' : `還差 ${(g.from - total).toLocaleString()} 點`}</span></li>
           ))}</ol>}
