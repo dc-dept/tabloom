@@ -52,6 +52,7 @@ spec:
             - { name: http, containerPort: 3000 }
           env:
             - { name: TABLOOM_URL, value: {{ include "tabloom.url" . | quote }} }
+            - { name: SITE_NAME, value: {{ .Values.siteName | default "" | quote }} }
             - { name: ADMIN_EMAIL, value: {{ required "請設定 adminEmail。" .Values.adminEmail | quote }} }
             - { name: TRIAL, value: {{ .Values.trial | quote }} }
             {{- if .Values.playground }}

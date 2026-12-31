@@ -73,6 +73,7 @@ import { madeOf, startTry, TemplatesDialog } from './learn/Templates.tsx'
 import { TableView } from './view/TableView.tsx'
 import { LinkedTables } from './row/ValueInput.tsx'
 import { FeedbackDialog } from './platform/FeedbackDialog.tsx'
+import { CollectBar } from './platform/CollectBar.tsx'
 import { InboxDialog } from './platform/InboxDialog.tsx'
 import { UsageDialog } from './platform/UsageDialog.tsx'
 import { begin, finish, useUsage } from './platform/usage.ts'
@@ -85,6 +86,7 @@ import { versionText } from './platform/version.ts'
 import { Nudge } from './learn/Nudge.tsx'
 import { setWelcomed, Welcome, welcomed } from './learn/Welcome.tsx'
 import { BarIcon, barIconOf, BrandMark, Dialog, MenuGroup, MenuItem, Popover, SideMenu } from './ui/ui.tsx'
+import { SideGrip, SideToggle } from './ui/SideGrip.tsx'
 
 // 票只能用一次，所以在畫面開始前就取出並登入。
 const ticket = takeTicket()
@@ -208,7 +210,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
 
   // 自己提過的意見與回覆；管理員還有幾則沒看。
   const [voices, setVoices] = useState<Voices>()
-  const hear = useCallback(() => void account.feedback().then(setVoices, () => setVoices((now) => now ?? { mine: [], waiting: 0, pool: null, version: null })), [])
+  const hear = useCallback(() => void account.feedback().then(setVoices, () => setVoices((now) => now ?? { mine: [], waiting: 0, pool: null, version: null, site: null })), [])
   useEffect(() => { hear(); const timer = setInterval(() => { if (!document.hidden) hear() }, 300_000); return () => clearInterval(timer) }, [hear])
   const replies = voices?.mine.filter((f) => f.fresh).length ?? 0
   // 從群組或別的網站點「給意見」的連結進來。
@@ -494,7 +496,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
         <div className="topbar"><span className="brand"><BrandMark /></span>{databases?.length === 0 && !hosted && <button className="link" onClick={signOut}>登出 {me.email}</button>}{helpButton}</div>
         {phone && <NewVersion />}
         <nav className="sidebar" aria-label="資料庫與表格" data-open={listOpen && databases?.length !== 0}>
-          <div className="brand"><BrandMark />{helpButton}{table && <button className="icon" aria-label="關閉清單" onClick={() => setListOpen(false)}>✕</button>}</div>
+          <div className="brand"><BrandMark />{helpButton}<SideToggle />{table && <button className="icon" aria-label="關閉清單" onClick={() => setListOpen(false)}>✕</button>}</div>
           {database && (
             <div className="database anchor">
               <select aria-label="資料庫" value={id} onChange={(e) => go(e.target.value)}>
@@ -521,10 +523,10 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
           )}
           {ending && <p className="hint side-until">{ending}</p>}
           <div className="side-scroll">
-            {homely && <button className="find-button" aria-current={homing ? 'page' : undefined} title="要你做的、常用的表和常問的問題" onClick={startHome}>首頁</button>}
-            {(busy || doing) && <button className="find-button" data-guide="todo" aria-current={doing ? 'page' : undefined} title="通知、到期、漏填和可能打錯的，所有表格一次看完" onClick={startTodo}>要處理的{week !== null && !doing && <span className="week-new" title={week}>上週整理好了</span>}<ReportCount key={id} duties={duties} /></button>}
-            {!!current?.tables.length && <button className="find-button" data-guide="find" aria-current={finding ? 'page' : undefined} title="在你看得到的每一張表裡找（Ctrl+K）" onClick={() => startFind()}>找所有表格</button>}
-            {!EXPERT && !!current?.tables.length && <button className="find-button" aria-current={asking ? 'page' : undefined} onClick={startAsk}>問問看</button>}
+            {homely && <button className="find-button" aria-current={homing ? 'page' : undefined} title="要你做的、常用的表和常問的問題" onClick={startHome}><BarIcon kind="home" />首頁</button>}
+            {(busy || doing) && <button className="find-button" data-guide="todo" aria-current={doing ? 'page' : undefined} title="通知、到期、漏填和可能打錯的，所有表格一次看完" onClick={startTodo}><BarIcon kind="todo" />要處理的{week !== null && !doing && <span className="week-new" title={week}>上週整理好了</span>}<ReportCount key={id} duties={duties} /></button>}
+            {!!current?.tables.length && <button className="find-button" data-guide="find" aria-current={finding ? 'page' : undefined} title="在你看得到的每一張表裡找（Ctrl+K）" onClick={() => startFind()}><BarIcon kind="find" />找所有表格</button>}
+            {!EXPERT && !!current?.tables.length && <button className="find-button" aria-current={asking ? 'page' : undefined} onClick={startAsk}><BarIcon kind="ask" />問問看</button>}
             {!!current?.tables.length && <SidePins key={id} db={id!} tables={current.tables} onGo={() => setListOpen(false)} />}
             {!!current?.tables.length && <div className="side-head"><h2>表格</h2>{linksOf(current.tables).length > 0 && <button className="link" title="一張圖看哪些表連在一起；清單上用線括起來的也是" aria-current={relating ? 'page' : undefined} onClick={() => startMap(true)}>看關係圖</button>}</div>}
             {current && <SideTables key={`tables ${id}`} contents={current} reload={reload} onMap={startMap} together={together?.name ?? null} onTogether={(name) => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); location.hash = togetherHref(id!, name) }} onMoved={(to) => go(id, to, to && place.view)}
@@ -533,15 +535,16 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
             {adder}
             {!!current?.gone.length && <button className="find-button side-gone" onClick={() => setModal('gone')}>最近刪除的表格<small>{current.gone.length}</small></button>}
           </div>
+          <SideGrip />
           <div className="side-foot">
             {!phone && <NewVersion />}
-            {ready && database?.owner && <button className="find-button" onClick={() => { setInviting(undefined); setModal('members') }}>邀請同事、設定權限{database.asking > 0 && <span className="count" title={`${database.asking} 個人申請使用`}>{database.asking}</span>}</button>}
+            {ready && database?.owner && <button className="find-button" onClick={() => { setInviting(undefined); setModal('members') }}><BarIcon kind="invite" />邀請同事、設定權限{database.asking > 0 && <span className="count" title={`${database.asking} 個人申請使用`}>{database.asking}</span>}</button>}
             <SideMenu name={me.email} label={`你的帳號與設定（${me.email}）`} use="account" face={me.email}>
               {ready && !!current?.tables.length && <MenuItem text={aiUsed && !SAME_ACCESS ? '我的 AI 做了什麼' : '讓我的 AI 幫忙'} hint={SAME_ACCESS ? AI_SAME : aiUsed ? undefined : '讓你的 AI 助理查資料、修改或建表'} onClick={() => setModal('myKeys')} />}
               <MenuItem text="我的小苗" hint="整理資料會得到陽光，可以換造型" onClick={() => setModal('sprout')} />
               {ready && !!current?.tables.length && <MenuItem text="我的訂閱" hint="哪些表或哪一筆改了要通知你、要不要寄信" onClick={() => setModal('watches')} />}
               <MenuItem text="顯示方式" hint="深色、字的大小、每一列多高" onClick={() => setModal('display')} />
-              <MenuItem text="給意見" hint={replies ? `有 ${replies} 則新回覆` : '哪裡不好用，截圖告訴我們'} onClick={() => setModal('feedback')} />
+              <MenuItem text="給意見" hint={replies ? `有 ${replies} 則新回覆` : '哪裡不好用，或想要新功能'} onClick={() => setModal('feedback')} />
               {me.admin && <>
                 <MenuGroup text="系統管理" />
                 <MenuItem text="平台總覽" hint="每個資料庫由誰負責、有沒有問題" onClick={startPlatform} />
@@ -655,6 +658,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
         {modal === 'brand' && <BrandDialog onClose={close} />}
         {modal === 'about' && <AboutDialog database={database!} onChanged={async () => { await reloadDatabases(); setDecided((n) => n + 1) }} onClose={close} />}
         {modal === 'feedback' && voices && <FeedbackDialog {...voices} onSeen={hear} onSent={hear} onClose={close} />}
+        {modal !== 'feedback' && <CollectBar onReview={() => setModal('feedback')} />}
         {modal === 'inbox' && <InboxDialog onChanged={hear} onClose={close} />}
         {modal === 'usage' && <UsageDialog onClose={close} />}
         {modal === 'backup' && <BackupDialog onClose={close} />}

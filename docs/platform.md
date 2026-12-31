@@ -11,6 +11,7 @@
 ## 設定
 
 ```sh
+SITE_NAME=測試區   # 布在哪裡，附在同事的意見後面；測試區與正式區共用設定時就寫平台的名字
 TABLOOM_URL=https://portal.example.com/open/tabloom/   # 同事打開的網址，含路徑
 HOST=0.0.0.0
 PLATFORM={"launch":"ticket","userToken":"x-user","requestId":"x-request-id","errorPrefix":"apps.tabloom.","errorSource":"apps","authority":"SSO_URL","clientId":"SSO_ID","clientSecret":"SSO_SECRET","issuer":"SSO_ISSUER","redeem":"REDEEM_URL"}
@@ -92,8 +93,8 @@ WISHES_URL=https://portal.example.com/ai/tools/123   # 平台轉接那個服務�
 | 查進度（`list`） | 不用參數 | `wishes[]`，每筆有 `title`、`submitted_on`、`progress`、`waiting_for_you`；`mine_url` 選填 |
 
 - 一律用本人的身分，只放草稿；本人在那邊看過、按送出才算數。
-- 送出前看得到完整內容。自動附上的只有畫面、最近用過的功能與版本，不含表格名稱與內容，也可以不附。
-- 不留名的、有截圖的都留在 tabloom，不會放過去。
+- 送出前看得到完整內容。自動附上的文字只有畫面、最近用過的功能、布在哪裡與版本，不含表格名稱與內容，也可以不附。
+- 不留名的、有截圖的都留在 tabloom，不會放過去。打開時會自動截圖，所以要按「不附這張圖」才會放過去；「許願新功能」本來就沒有圖，會直接放過去。
 - 那邊收不到時改由 tabloom 收，並告訴他。
 - 使用者證明只留在記憶體，最多 24 小時；tabloom 重新啟動後，要從平台重新打開才放得過去。
 - 網址不是同一個平台的，不會給使用者。

@@ -2,7 +2,7 @@ import type { Asks, Call, Gives, In, Sends } from '../../shared/api.ts'
 import type { Person } from '../../shared/account/people.ts'
 import type { RelocateRequest } from '../../shared/table/relocate.ts'
 import type { Chapter, TourAt } from '../../shared/learn/tour.ts'
-import type { Verdict } from '../../shared/platform/feedback.ts'
+import type { FeedbackKind, Verdict } from '../../shared/platform/feedback.ts'
 import type { Worn } from '../../shared/learn/sprout.ts'
 import type { MadeField } from '../../shared/table/project.ts'
 import type { RegroupInput, ReviewAnswer, RosterInput } from '../../shared/account/org.ts'
@@ -161,14 +161,16 @@ export const account = {
 
   usage: () => request('GET /usage'),
   host: () => request('GET /host'),
-  sendFeedback: (said: { text: string; screen: string; named: boolean; shots: string[]; steps?: string[]; pool: boolean }) => request('POST /feedback', {}, said),
+  sendFeedback: (said: { text: string; screen: string; named: boolean; shots: string[]; steps?: string[]; pool: boolean; wish?: boolean }) => request('POST /feedback', {}, said),
   wishes: () => request('GET /feedback/pool'),
   /** 自己提過的意見；waiting 是還沒看的有幾則，管理員才有。 */
   feedback: () => request('GET /feedback'),
   sawReplies: () => request('POST /feedback/seen', {}, {}),
   feedbackShot: (id: string, n: number) => request('GET /feedback/:id/shots/:n', { id, n: String(n) }).then((r) => r.data),
   inbox: () => request('GET /feedback/inbox'),
-  answerFeedback: (ids: string[], state: Verdict, reply: string) => request('POST /feedback/answer', {}, { ids, state, reply }),
+  answerFeedback: (ids: string[], state: Verdict, reply: string, after?: string) => request('POST /feedback/answer', {}, { ids, state, reply, ...(after !== undefined && { after }) }),
+  sortFeedback: (ids: string[], kind: FeedbackKind | null) => request('POST /feedback/sort', {}, { ids, kind: kind ?? '' }),
+  settleFeedback: (id: string, solved: boolean, more: string) => request('POST /feedback/:id/solved', { id }, { solved, more }),
   addFeedbackKey: (name: string) => request('POST /feedback/keys', {}, { name }).then((r) => r.token),
   dropFeedbackKey: (id: string) => request('DELETE /feedback/keys/:id', { id }),
 

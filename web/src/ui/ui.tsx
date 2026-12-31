@@ -6,7 +6,10 @@ import type { CellValue, Field, ViewKind } from '../../../shared/types.ts'
 import { linkOf, namedLink, optionHue, personName } from './format.ts'
 import { useDoing } from '../platform/usage.ts'
 
-export function Dialog({ title, onClose, wide, use, children }: { title: string; onClose: () => void; wide?: boolean; /** 統計打開後有沒有做完。 */ use?: string; children: ReactNode }) {
+/** 視窗打開時，外面的東西都按不到；要一直按得到的放進視窗裡。 */
+export const overDialogs: { bar: (() => ReactNode) | null } = { bar: null }
+
+export function Dialog({ title, onClose, wide, own, use, children }: { title: string; onClose: () => void; wide?: boolean; /** 給意見自己的視窗：截畫面時不算在裡面。 */ own?: boolean; /** 統計打開後有沒有做完。 */ use?: string; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
   useDoing(use)
   useEffect(() => {
@@ -30,7 +33,7 @@ export function Dialog({ title, onClose, wide, use, children }: { title: string;
   const filled = useRef(false), typed = useRef(false)
   const [nudge, setNudge] = useState(false), [asked, setAsked] = useState(false)
   return (
-    <dialog ref={ref} className={`dialog ${wide ? 'wide' : ''} ${nudge ? 'nudge' : ''}`} onInput={(e) => { filled.current = true; if ((e.target as Element).matches('textarea, input:not([type=checkbox], [type=radio], [type=search], [type=file])')) typed.current = true; setAsked(false) }} onAnimationEnd={() => setNudge(false)} onCancel={(e) => {
+    <dialog ref={ref} data-feedback={own ? '' : undefined} className={`dialog ${wide ? 'wide' : ''} ${nudge ? 'nudge' : ''}`} onInput={(e) => { filled.current = true; if ((e.target as Element).matches('textarea, input:not([type=checkbox], [type=radio], [type=search], [type=file])')) typed.current = true; setAsked(false) }} onAnimationEnd={() => setNudge(false)} onCancel={(e) => {
       // 檔案選擇器取消時也會冒泡同名的事件，不能因此關掉對話框。
       if (e.target !== ref.current) return
       e.preventDefault()
@@ -45,6 +48,7 @@ export function Dialog({ title, onClose, wide, use, children }: { title: string;
       </div>
       {/* 排在最後面，打開時游標才會先停在要填的地方。 */}
       <button type="button" className="icon dialog-x" aria-label="關掉這個視窗" onClick={onClose}>✕</button>
+      {!own && overDialogs.bar && <overDialogs.bar />}
     </dialog>
   )
 }
@@ -249,6 +253,7 @@ export function BrandMark() {
 }
 
 const BAR = { filter: 'M4 7h16M7 12h10M10 17h4', sort: 'M8 5v14M4.5 15.5L8 19l3.5-3.5M16 19V5M12.5 8.5L16 5l3.5 3.5', group: 'M4 6h16M8 11h12M4 16h16M8 21h12', hide: 'M4 5h16v14H4zM10 5v14M15 5v14',
+  todo: 'M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17M8 12.2l2.8 2.8L16 9.5', find: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13M15.3 15.3L20.5 20.5', ask: 'M4 4.5h16v11.5h-9l-4.5 4v-4H4zM9 10.2h.01M12 10.2h.01M15 10.2h.01', invite: 'M9.5 11.5a3.8 3.8 0 1 0 0-7.6 3.8 3.8 0 0 0 0 7.6M2.500 20c0-3.7 3-5.5 7-5.5s7 1.800 7 5.5M19 8v6M16 11h6',
   home: 'M3 11l9-8 9 8M5.5 9.5V20h5v-6h3v6h5V9.5', table: 'M4 5h16v14H4zM4 10h16M10 10v9', list: 'M4 6h16M4 12h16M4 18h16',
   people: 'M12 11.5a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4.5 20.5c0-4 3.2-6 7.5-6s7.5 2 7.5 6', tasks: 'M4 6.5l1.5 1.5L8.5 5M4 16.5l1.5 1.5L8.5 15M12 7h8M12 17h8', money: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9.5 8.5h5M9.5 12.5h5', things: 'M4 8l8-4.5L20 8v8.5L12 21l-8-4.5zM4 8l8 4.5L20 8M12 12.5V21' }
 /** 照表格的名稱挑圖示，下面那一排才分得出是哪一張；看不出來的就用表格。 */

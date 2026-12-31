@@ -11,7 +11,13 @@ export interface Display {
   theme: string | null
   /** 過年過節時換上應景的圖。 */
   festive: boolean
+  /** 左側欄的寬度（字是標準大小時的點數）；沒有是原本的。 */
+  side?: number
+  /** 左側欄收起來，只留圖示。 */
+  sideShut?: boolean
 }
+/** 左側欄的寬度範圍。 */
+export const SIDE = { min: 180, usual: 214, max: 480 } as const
 export const SIZES = [90, 100, 115, 130] as const
 export const PLAIN: Display = { mode: 'auto', size: 100, density: 'normal', theme: null, festive: true }
 

@@ -7,7 +7,7 @@
 
 ## 進行中
 
-- 整個網站換新設計（[design.md](design.md)），還有兩批：首頁與左側欄（可以拖寬、收起）；圖表、報告與表單。四批都進 `main` 後用[驗收清單](acceptance.md)再完整驗收一次，然後才請真人試用。
+- 整個網站換新設計（[design.md](design.md)），還有一批：圖表、報告與表單。四批都進 `main` 後用[驗收清單](acceptance.md)再完整驗收一次，然後才請真人試用。
 - 和其他系統的介面約定在 [contract.md](contract.md)（使用者決定，2026-12-31：放在 GitHub 管，是兩邊唯一的依據）。改 `/api/v1` 的回應、連結格式或遮罩時要一起改這一頁。還沒做：契約測試（`contract/v1/` 與 `test/contract.test.ts`）、專用的 view。
 - 一格多值（[notes/view.md](notes/view.md)）還沒做：上面放兩層分類、圖表直接選一組。
 - 2026-12-31 以前開的分支：檔案已依功能分資料夾，API 從 `server/app.ts` 搬到各功能的 `*Routes.ts`，這一頁的做法搬到 `docs/notes`。合併 `main` 時要把改到的地方搬過去，搜尋網址或原文就找得到。

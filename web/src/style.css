@@ -1424,6 +1424,14 @@ details[open] > summary::before { transform: translateY(-1px) rotate(45deg); }
 .shot-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .shot { position: relative; display: block; width: fit-content; border: 1px solid var(--line); cursor: crosshair; touch-action: none; user-select: none; } .shot img { display: block; max-width: 100%; max-height: 46dvh; }
 .shot i { position: absolute; border: 2px solid #e5342a; pointer-events: none; } .shot i[data-hide] { z-index: 1; border: 0; background: #111; }
+.shot i b { position: absolute; left: -11px; top: -11px; width: 22px; border-radius: 50%; background: #e5342a; color: #fff; font: 600 13px/22px sans-serif; text-align: center; }
+.shot-wait { display: grid; place-items: center; height: min(46dvh, 300px); margin: 0; border: 1px solid var(--line); }
+.shot-notes { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; counter-reset: note; } .shot-notes li { display: flex; align-items: end; gap: 6px; counter-increment: note; }
+.shot-notes label { flex: 1; min-width: 0; } .shot-notes label > span::before { content: counter(note) ". "; color: #e5342a; font-weight: 700; } .shot-notes input { width: 100%; }
+.feedback-screens { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; } .feedback-form .more-screens { margin-right: auto; } .feedback-kind { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.feedback-settle { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; } .feedback-settle label { flex: 1; min-width: 180px; }
+.collect { position: fixed; z-index: 60; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px 12px; width: max-content; max-width: calc(100vw - 24px); padding: 10px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); box-shadow: 0 6px 24px rgb(0 0 0 / .22); }
+.sent-shots figure { margin: 0; } .sent-shots figcaption { color: var(--muted); font-size: 13px; }
 .sent-shots { display: flex; flex-wrap: wrap; gap: 8px; } .sent-shots button { max-width: 100%; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); overflow: hidden; } .sent-shots button:disabled { padding: 20px; }
 .sent-shots img { display: block; max-width: 100%; max-height: 96px; } .sent-shots [data-big] img { max-height: none; }
 :root[data-shooting] .dialog { opacity: 0; } :root[data-shooting] .dialog::backdrop { background: none; }
@@ -2906,7 +2914,7 @@ form > .actions.stay { flex-wrap: wrap; }
 /* 打編號找到的，後面寫出那個編號。 */
 .choices .code { float: right; margin-left: 12px; } .link-input > input[aria-invalid] { border-color: var(--danger); } .link-input > .error { margin: 4px 0 0; font-size: 13px; }
 /* 首頁的表單：一按就開始填。 */
-.home-forms { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; } .home-forms a { display: grid; flex: 1 1 190px; max-width: 100%; padding: 9px 16px; border: 1px solid var(--line); border-radius: 12px; color: inherit; text-decoration: none; } .home-forms strong::after { content: '　填寫 ›'; color: var(--accent); font-weight: 500; } .home-forms .hint { font-size: 13px; }
+.home-forms { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; } .home-forms a { display: grid; flex: 1 1 190px; max-width: 100%; padding: 9px 16px; border: 1px solid var(--line); border-radius: var(--r); color: inherit; text-decoration: none; } .home-forms strong::after { content: '　填寫 ›'; color: var(--accent); font-weight: 500; } .home-forms .hint { font-size: 13px; }
 /* 字調成特大、很擠的時候。 */
 .tabs[data-tiny] > .more-tabs :is(.name, .etc) { display: none; } .tabs[data-tiny] > .more-tabs button:has(.etc)::before { content: '還有'; } .tabs[data-tiny] > .views > button .name { max-width: 4em; } .table-head:has(> .tabs[data-tiny]) .search { flex: 0 1 120px; min-width: 0; }
 /* 手機上旁邊還有關聯那一行時，分段自己一行，不會只剩切掉一半的「全部」。 */
@@ -3084,9 +3092,9 @@ button, input:not([type=checkbox], [type=radio]), select, textarea { border-radi
 
 /* 工具：圖示加字；位置不夠時先拿掉圖示。 */
 .toolbar .tool > svg { flex: none; width: 17px; height: 17px; }
-@media (max-width: 1400px) { .toolbar .tool > svg { display: none; } }
+[data-tight] .toolbar .tool > svg { display: none; }
+@media (max-width: 760px) { .toolbar .tool > svg { display: none; } }
 @media (max-width: 1500px) { .toolbar:has(.view-tools > *) .tool > svg { display: none; } }
-@media (max-width: 1780px) { .app[data-help=true] .toolbar .tool > svg { display: none; } }
 .toolbar .tool[data-active=true] { background: none; color: var(--accent); }
 .toolbar .tool[data-active=true]:not(.primary) { color: var(--text); font-weight: 500; }
 .toolbar input[type=search].search { background-color: var(--bg); border-color: var(--line); }
@@ -3158,3 +3166,93 @@ button, th { overflow-wrap: break-word; } .menu button, .help summary { word-bre
 /* 寬表是拿來看和帶走的，主要按鈕是下載；怎麼排設定好就很少再動。 */
 .view-tools > .chart-tools > button.primary { order: 7; }
 @media (min-width: 761px) { .view-tools > .chart-tools > button.primary ~ .anchor > .tool { background: none; color: var(--muted); } .view-tools > .chart-tools > button.primary ~ .anchor > .tool:hover { color: var(--text); } }
+
+/* ── 新設計，第三批：左側欄與首頁 ── */
+/* 左側欄：底色分出兩區，不畫線；你在哪裡，用一條橘線說。 */
+.sidebar { border-right: 0; background: var(--panel); }
+.sidebar h2 { font-size: 12px; padding-top: 20px; }
+:is(.find-button, .side-tables button:first-child) { position: relative; gap: 10px; border-radius: 0; }
+.side-tables button:first-child { display: flex; }
+:is(.find-button, .side-tables button:first-child) > svg:first-child { flex: none; width: 19px; height: 19px; color: var(--muted); stroke-width: 1.7; }
+.side-tables .pin-mark { width: 13px; height: 13px; margin-left: auto; margin-right: 22px; }
+.side-scroll { margin-inline: -10px; }
+:is(.find-button, .side-tables button:first-child, .reminders li > button):hover:not(:disabled) { background: var(--quiet); }
+:is(.find-button, .side-tables button, .reminders li > button)[aria-current] { background: none !important; }
+:is(.find-button, .side-tables button, .reminders li > button)[aria-current] > svg { color: var(--text); }
+.reminders li > button { position: relative; padding-left: 39px; }
+:is(.find-button, .side-tables button, .reminders li > button)[aria-current]::before { content: ''; position: absolute; left: -10px; top: 8px; bottom: 8px; width: var(--thread); background: var(--weft); }
+.sidebar .side-menu[data-use=new-table] > button { padding-left: 13px; }
+.side-foot { border-top: 0; }
+.face { background: var(--text); color: var(--bg); }
+.side-tables button:first-child { overflow: visible; }
+.reminders li > button { justify-content: flex-start; padding-left: 10px; gap: 10px; } .reminders li > button > svg { flex: none; width: 19px; height: 19px; color: var(--muted); stroke-width: 1.7; }
+.sidebar .side-menu[data-use=new-table] > button { padding-left: 10px; word-spacing: 10px; }
+.side-foot .face { margin-inline: -2.5px; }
+
+/* 首頁：像一張清單，不是一疊卡片。 */
+.home h1 { font-size: 34px; font-weight: 700; line-height: 1.25; }
+.home form input[type=search] { background-color: var(--bg); border: 1px solid var(--muted); border-radius: var(--r); }
+.today-part li strong { font-size: 15px; } .today-part li .hint { font-size: 13px; }
+.today-part li { min-height: 60px; }
+button.soft { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-weight: 400; }
+button.soft::before { content: ''; width: 15px; height: 15px; background: var(--accent); mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.600' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.500l4.500 4.500L19 7.500'/%3E%3C/svg%3E") center / contain no-repeat; }
+button.soft:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-soft); }
+.home-tables { gap: 0 32px; }
+.home-tables button { grid-template-columns: 22px minmax(0, 1fr); column-gap: 12px; padding: 11px 0; border-radius: 0; border-bottom: 1px solid var(--line); background: none; }
+.home-tables button:hover:not(:disabled) { background: none; border-bottom-color: var(--text); }
+.home-tables button > svg { grid-row: span 2; align-self: center; width: 22px; height: 22px; color: var(--muted); }
+.tryouts > button { padding: 0; border-radius: 0; background: none; } .tryouts > button:hover { background: none; }
+.tryouts .sketch { border: 1px solid var(--line); border-radius: var(--r); } .tryouts > button:hover .sketch { border-color: var(--text); }
+/* 有節慶圖的日子照圖旁邊排；平常找東西放在標題右邊，再右邊留給小苗。 */
+@media (min-width: 1200px) {
+  .home .find-body > header:not(:has(> .festive)) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 380px); align-items: end; column-gap: 40px; }
+  .home .find-body > header:not(:has(> .festive)) > .hint { grid-column: 1 / -1; } .home .find-body > header:not(:has(> .festive)) form { margin: 0; }
+  .home .find-body > header:has(> .sprout-card):not(:has(> .festive)) { padding-right: 120px; } .home .find-body > header:has(> .sprout-card):not(:has(> .festive)) > :is(h1, .hint) { padding-right: 0; }
+}
+@media (min-width: 900px) {
+  .home .find-body { gap: 34px; }
+  .home .find-body > section:not([aria-label=要你做的]), .today-part { display: grid; grid-template-columns: 120px minmax(0, 1fr); }
+  .home .find-body > section > h2, .home .today-part > h2 { margin: 0; padding-top: 16px; font-size: 15px; }
+  .home .find-body > section:not([aria-label=要你做的]) > :not(h2), .today-part > :not(h2) { grid-column: 2; }
+  .home-lists { margin: 12px 0 0 120px; } .home .find-body section > section + section { margin-top: 8px; }
+  .home h2 > .link { display: block; margin: 0; }
+}
+.today-part > h2, .home .find-body > section > h2 { line-height: 24px; }
+.home .find-body .today-part > h2 { padding-top: 9px; } .home .find-body > section > h2 { padding-top: 13px; }
+/* 找到的內容：一欄一格，欄名和內容同一條線。 */
+.find-row dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(176px * var(--fs))), 1fr)); } .find-row dl div { align-items: baseline; } .find-row dl div:has(.find-long) { grid-column: 1 / -1; }
+:is(.find, .todo, .ask) { --page: 1096px; }
+@media (max-width: 760px) {
+  .home h1 { font-size: 28px; } .sidebar { background: var(--bg); } .find-row dt { min-width: 3.2em; }
+  .bottombar button { position: relative; } .bottombar button[aria-current] { color: var(--text); }
+  .bottombar button[aria-current]::before { content: ''; position: absolute; top: -1px; left: 50%; width: 36px; translate: -50%; height: var(--thread); background: var(--weft); }
+}
+
+/* 左側欄的寬窄：拖右邊的邊界，再窄就收成一排圖示。手機的清單是整頁，不適用。 */
+.side-toggle, .side-grip { display: none; }
+@media (min-width: 761px) {
+  .app { --side-now: min(calc(var(--side) * var(--fs)), 40vw); grid-template-columns: var(--side-now) minmax(0, 1fr); }
+  .app[data-help=true] { grid-template-columns: var(--side-now) minmax(0, 1fr) var(--w-side); }
+  .sidebar { position: relative; min-width: 0; }
+  /* 放不下時先拿掉節慶的小圖，名稱才看得完。 */
+  .sidebar > .brand { container-type: inline-size; } @container (max-width: 175px) { .sidebar .charm { display: none; } } .sidebar .charm { margin-left: -3px; }
+  .sidebar > .brand { gap: 4px; padding-right: 0; } .sidebar > .brand .help-button { padding-inline: 0; font-size: 13px; }
+  .sidebar > .brand > .ellipsis { flex: 0 1 auto; min-width: 0; }
+  .side-toggle { flex: none; display: grid; place-items: center; width: 26px; height: 28px; margin: -4px 0; padding: 0; border: 0; background: none; color: var(--muted); }
+  .help-button { flex: none; } .side-toggle:first-of-type { margin-left: auto; } .help-button + .side-toggle { margin-left: 0; }
+  .side-toggle:hover { background: var(--quiet); color: var(--text); } .side-toggle svg { width: 18px; height: 18px; }
+  .side-grip { display: block; position: absolute; z-index: 5; top: 0; bottom: 0; right: -5px; width: 10px; cursor: col-resize; touch-action: none; outline: 0; }
+  .side-grip::after { content: ''; position: absolute; inset: 0 4px; background: var(--accent); opacity: 0; transition: opacity .15s; }
+  .side-grip:is(:hover, :focus-visible, [data-moving])::after { opacity: 1; }
+
+  /* 收起：按得到的地方都還在，只剩圖示；名稱停一下就會出現。 */
+  [data-side-shut] .app { --side-now: calc(56px * var(--fs)); }
+  [data-side-shut] .sidebar > .brand { padding-left: 0; justify-content: center; }
+  [data-side-shut] .sidebar > .brand > :not(.side-toggle) { display: none; }
+  [data-side-shut] .sidebar > .brand > .side-toggle { margin-inline: 0; }
+  [data-side-shut] :is(.sidebar > .database, .side-scroll > :not(.find-button), .side-gone, .sidebar .week-new) { display: none; }
+  [data-side-shut] .sidebar .find-button { justify-content: center; gap: 0; padding-inline: 0; font-size: 0; }
+  [data-side-shut] .sidebar .find-button > .ellipsis { display: none; }
+  [data-side-shut] .sidebar .find-button > .count { position: absolute; left: 22px; top: 1px; min-width: 15px; padding: 0 3px; border-radius: 8px; background: var(--danger); color: var(--bg); font-size: 10px; line-height: 15px; text-align: center; }
+}
+@media print { .side-grip { display: none; } }
