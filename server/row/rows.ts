@@ -10,16 +10,11 @@ import { isPooled, quote, type Db } from '../db.ts'
 import { decidingColumns } from '../access/deciding.ts'
 import { isPgError, NEEDS_YES, SHELVED, UserError } from '../errors.ts'
 import { covered } from '../access/masks.ts'
+import { Params } from './params.ts'
+
+export { Params }
 
 // SQL 只由系統目錄查到的名稱（加引號）和固定片段組成，使用者的值一律走參數。
-export class Params {
-  readonly values: unknown[] = []
-  add(value: unknown) {
-    this.values.push(value)
-    return `$${this.values.length}`
-  }
-}
-
 export const likePattern = (s: string) => `%${s.replace(/[\\%_]/g, '\\$&')}%`
 
 /** 文字裡有沒有這段字，不分大小寫。資料多時 ilike 很慢；中文與數字沒有大小寫，英文字母用 C 的規則轉成小寫就好。 */

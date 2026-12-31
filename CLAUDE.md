@@ -45,6 +45,8 @@
 | `learn` | 範本、導讀、練習、測試區、示範資料、小苗、節慶 |
 | `ui` | 只有畫面有：每個功能都會用到的零件 |
 
+API 寫在 `server/<資料夾>/*Routes.ts`，由 `server/app.ts` 接起來。每個檔案從 `Context` 拿自己要用的：`context.ts` 是啟動時建立的物件，`editing.ts` 是讀取與修改表格共用的做法，`formats.ts` 是好幾個功能都用到的格式檢查。`test/layout.test.ts` 會擋下放錯地方的。
+
 測試仍放在 `test/` 與 `ux/`，檔名和功能相同。
 
 ## 開發

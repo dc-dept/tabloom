@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
 import { CLICKS, DOING, SCREENS, TASKS } from '../shared/platform/usage.ts'
 import { Usage } from '../server/platform/usage.ts'
+import { serverCode } from './serverCode.ts'
 
 const DB = '/api/databases/:db', TABLE = `${DB}/tables/:table`
 /** 每一項功能怎樣算做完。加了新的功能就要在這裡寫，不然「做完」會一直是 0。 */
@@ -36,7 +37,7 @@ test('每一項功能都算得到做完', async () => {
 })
 
 test('這些請求真的存在', () => {
-  const app = readFileSync(new URL('../server/app.ts', import.meta.url), 'utf8')
+  const app = serverCode()
   const paths = new Set([...app.matchAll(/app\.(post|put|patch|delete)\b[^\n]*?\('(\/api\/[^']+)'|app\.(post|put|patch|delete)<[^\n]*\n\s+'(\/api\/[^']+)'/g)].map((m) => `${(m[1] ?? m[3])!.toUpperCase()} ${m[2] ?? m[4]}`))
   expect(Object.values(DOES).flat().map(([request]) => request).filter((r) => !paths.has(r))).toEqual([])
 })
