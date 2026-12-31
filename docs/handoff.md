@@ -335,7 +335,6 @@
   - 看不出有沒有人用的只問、不自動封存（`unsure`）：別的帳號讀得到而且最近有人讀過、定時送出的報告、自動化、開放填寫的表單、提醒。已知的限制：別的程式用和 tabloom 同一個帳號或超級使用者只讀不寫時，看不出來。
 - 還原演練（`deploy/tabloom` 的 `drill`）：每週把最近的備份還原到沒有網路的 PostgreSQL，讀過每一張表，結果寫在 `state/host.json`。`deploy/test.sh` 會實際跑一次。
 - 大家的意見（`shared/platform/feedback.ts`、`server/platform/feedback.ts`，畫面是 `FeedbackDialog.tsx`、`InboxDialog.tsx`、`Shots.tsx`，流程與判斷準則在 [feedback.md](feedback.md)）：沒有附上 email 的不記是誰，次數限制只在記憶體裡數。圈的與塗的在瀏覽器裡畫進圖才送出，伺服器拿不到塗掉的內容；截圖只有系統管理員與本人看得到，處理完 30 天後刪除。`/api/v1/feedback` 認自己的金鑰（`tabloom_in_`，只能送意見與查自己送的回覆），放在平台時改認平台給的身分，不必先開放表格給 AI。整理給開發的文字不附截圖與提的人，內文由管理員看過才複製；要自動送到公司外面以前，先問使用者。 給意見時附上的那一句由 `contextOf` 組成，只有畫面與功能的名稱；畫面和伺服器用同一個，送出的就是他看到的。設定 `WISHES` 時（`server/platform/wishes.ts`，說明在 [platform.md](platform.md#把意見放到專門收需求的服務)），留名而且沒有截圖的改放到平台上收需求的服務當草稿，tabloom 不存；失敗時改存在 tabloom。截畫面不用瀏覽器的分享視窗（`capture.ts`）：把畫面抄一份畫成圖，介面的字在程式檔裡找得到的才留著，找不到的、有數字的都蓋住；新加的地方要露出名稱時改 `SHAPE`，一定是內容的改 `CONTENT`，不該入鏡的加 `data-feedback`。還沒送出的畫面在 `collect.ts`，只在記憶體裡。布在哪裡由 `SITE_NAME` 決定，每個站部署時要各自填。改好的畫面存成第 9 張（`AFTER`）。目前只用假的服務測過（`test/wishes.test.ts`、`ux/wishes.test.ts`），還沒接過真的。
-- 意見整理成待辦（`server/platform/sorting.ts`，畫面是 `Todos.tsx`，說明在 [feedback.md](feedback.md#讓-ai-整理成待辦)）：不接模型，由打開的那位管理員的 AI 用 MCP 的 `sort_feedback` 讀與送回。能不能用每次由 `Sorting.allowed` 現查；平台不帶使用者來看工具清單時，有人打開就列出來，用的時候才擋。待辦的 `state` 由 `FeedbackBox.answer` 一起改（底下每一則都得到同一個答案時），不要另外寫；「等決定」是看底下有沒有 `new` 的意見，不是看待辦的 `state`。`title` 之後可能給同事看，不寫人名與資料內容。`apart_from` 記下管理員拿出來過的，AI 不能再放回同一張。
 
 ## 進行中
 
