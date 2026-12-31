@@ -1577,6 +1577,11 @@ details[open] > summary::before { transform: translateY(-1px) rotate(45deg); }
 .todo-done { display: flex; align-items: center; gap: 12px; margin: 0 18px 12px; padding: 8px 14px; border-radius: 8px; background: var(--text); color: var(--bg); }
 .todo-over { color: var(--muted); }
 .todo-card li.todo-over { min-height: 66px; box-sizing: border-box; }
+/* 做完一件事時出來的絨絨獸：不佔位置、不擋按鈕，來去時下面的都不會動。 */
+.joy { flex: none; display: block; width: 128px; } .joy-sun { font-size: 13px; color: var(--accent); white-space: nowrap; }
+.todo-over:has(.todo-joy) { position: relative; } .todo-joy { position: absolute; inset: 0 46px 0 auto; display: flex; align-items: center; gap: 8px; pointer-events: none; } .todo-joy .joy { width: 56px; }
+.todo-over:has(.todo-joy) > span:first-child { box-sizing: border-box; max-width: calc(100% - 46px); padding-right: 66px; } @media (max-width: 760px) { .todo-joy .joy-sun { display: none; } }
+.todo-none > .joy { width: 112px; margin-bottom: 12px; }
 .todo-ask pre { flex-basis: 100%; max-height: 220px; overflow: auto; margin: 0; white-space: pre-wrap; font: inherit; font-size: 14px; }
 .todo-why { color: var(--danger); font-size: 14px; }
 .todo-asked { padding: 0 8px; border-radius: 6px; background: var(--accent-soft); font-size: 13px; }
