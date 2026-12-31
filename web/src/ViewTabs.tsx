@@ -67,7 +67,7 @@ export function ViewTabs({ tabs, phone, tight, options, onAdd, children }: { tab
   if (phone) return (
     <div className="tabs" data-one={tabs.length < 2 || undefined}>
       {tabs.length > 1 && <div className="anchor more-tabs">
-        <button data-guide={onAdd ? 'views' : undefined} aria-label={`換個畫面，正在看「${now.name}」`} aria-expanded={listing} onClick={() => setListing(!listing)}>{now.kind && <ViewIcon kind={now.kind} />}<span className="name">{now.name}</span>{tabs.length > 1 && !tight && <span className="others" title={`還有 ${tabs.length - 1} 個畫面`}>+{tabs.length - 1}</span>} ▾</button>
+        <button data-guide={onAdd ? 'views' : undefined} aria-label={`換個畫面，正在看「${now.name}」`} aria-expanded={listing} onClick={() => setListing(!listing)}>{now.kind && <ViewIcon kind={now.kind} />}<span className="name">{now.name}</span>{tabs.length > 1 && !tight && <span className="others" title={`還有 ${tabs.length - 1} 個畫面`}>另 {tabs.length - 1} 個</span>} ▾</button>
         {listing && <Popover className="menu" onClose={() => setListing(false)}>
           {tabs.map((t) => <button key={t.key} aria-current={t.current ? 'page' : undefined} onClick={() => { setListing(false); t.open() }}>{t.kind && <ViewIcon kind={t.kind} />}<span>{t.name}</span>{t.mine && <span className="hint mine-tag">只有我</span>}</button>)}
           {onAdd && <button onClick={() => { setListing(false); onAdd() }}><span className="accent">＋ 圖表、日曆…</span></button>}
