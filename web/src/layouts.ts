@@ -21,7 +21,7 @@ export const LAYOUTS: Partial<Record<ViewKind, Layout>> = {
   overview: { label: '報告', hint: '數字、圖和清單放在同一頁', kinds: [], by: '', free: '', page: true, component: Overview },
   across: { label: '跨表畫面', hint: '把連在一起的好幾張表合成一個畫面', kinds: [], by: '', free: '', page: true, drafts: true, component: Across },
   kanban: {
-    label: '看板', hint: '依狀態分成幾欄，拖曳卡片就改狀態；也能再依負責人分排', kinds: ['select'], by: '照什麼分欄',
+    label: '看板', hint: '依狀態分欄，拖卡片就改；也能依負責人分排', kinds: ['select'], by: '照什麼分欄',
     starter: { name: '狀態', kind: 'select', options: ['待處理', '進行中', '已完成'] }, component: Board,
   },
   calendar: {

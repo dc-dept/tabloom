@@ -498,7 +498,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
                   {database.owner && <MenuItem text="給其他程式或 AI 使用" hint="大家共用的：公司的 AI 平台、其他系統或報表工具" onClick={() => choose('accounts')} />}
                   {database.owner && <MenuItem text="重新命名" hint="只改這裡顯示的名稱，同事也會看到" onClick={() => choose('rename')} />}
                   {!(database.owner && database.given) && <MenuItem danger text={database.owner ? '移除連線' : '離開這個資料庫'} onClick={() => choose('remove')}
-                    hint={database.owner ? '以後不從 tabloom 管理，資料仍留在 PostgreSQL；只是不再需要的話，請先停用' : '之後要由管理者重新邀請才看得到'} />}
+                    hint={database.owner ? '只拿掉連線，資料還在；不再需要的話，請先停用' : '之後要由管理者重新邀請才看得到'} />}
                 </Popover>
               )}
             </div>
