@@ -254,6 +254,7 @@ function Objection({ about, onDone }: { about: About; onDone: (message: string) 
     return (
       <section>
         <p>你說還要用：「{about.mine}」</p>
+        <p>已經交給 {about.manager}，由他決定要不要恢復；決定以前你還是可以看和下載。</p>
         {error && <p className="error" role="alert">{error}</p>}
         <p className="buttons"><button disabled={busy} onClick={() => setEditing(true)}>修改</button><button disabled={busy} onClick={() => run('')}>不用了，收回</button></p>
       </section>
