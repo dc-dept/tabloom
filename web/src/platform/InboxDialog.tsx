@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { answersIn, briefOf, KINDS, MAX_REPLY, placeOf, STATES, type Verdict, type Feedback, type FeedbackKind, type FeedbackState, type Inbox } from '../../../shared/platform/feedback.ts'
+import { answersIn, askedIn, briefOf, KINDS, MAX_REPLY, placeOf, STATES, type Verdict, type Feedback, type FeedbackKind, type FeedbackState, type FeedbackTodo, type Inbox } from '../../../shared/platform/feedback.ts'
 import { Token } from '../ai/AccountsDialog.tsx'
 import { account } from '../api.ts'
 import { useAction } from '../ui/dialogs.tsx'
 import { dayOf, StateMark } from './FeedbackDialog.tsx'
 import { HOME, hosted } from './hosted.ts'
 import { SentShots } from './Shots.tsx'
+import { SortNow, SortSetting, TodoList } from './Todos.tsx'
 import { ACCEPT, base64, preparePicture } from '../row/pictures.tsx'
 import { copyToClipboard, Dialog, Hint } from '../ui/ui.tsx'
 
@@ -18,7 +19,7 @@ export function InboxDialog({ onChanged, onClose }: { onChanged: () => void; onC
   const [tab, setTab] = useState<FeedbackState>('new')
   const [picked, setPicked] = useState<string[]>([])
   const [reply, setReply] = useState('')
-  const [page, setPage] = useState<'list' | 'brief' | 'paste' | 'outside'>('list')
+  const [page, setPage] = useState<'list' | 'brief' | 'paste' | 'outside' | 'sorter'>('list')
   const [failed, setFailed] = useState(''), [done, setDone] = useState('')
   const load = () => account.inbox().then(setInbox, (e: Error) => setFailed(e.message))
   useEffect(() => { void load() }, [])
@@ -28,11 +29,14 @@ export function InboxDialog({ onChanged, onClose }: { onChanged: () => void; onC
   const sort = useAction(async (kind: FeedbackKind | null) => { await account.sortFeedback(picked, kind); await load() }, () => {})
   const attach = useAction(async (picture: File) => setAfter((await preparePicture(picture)).data), () => {})
   const items = inbox?.items ?? [], shown = items.filter((f) => f.state === tab), chosen = shown.filter((f) => picked.includes(f.id))
+  // 還沒決定的待辦一張一張列；決定過的列在上面，一次選好底下的每一則。
+  const all = inbox?.todos ?? [], todos = all.filter((t) => shown.some((f) => f.todo === t.id)), listed = tab === 'new' ? shown.filter((f) => !f.todo) : shown
   const back = () => { setPage('list'); void load() }
 
-  if (page === 'brief') return <Brief items={chosen.length ? chosen : shown} onBack={back} onClose={onClose} />
+  if (page === 'brief') return <Brief items={chosen.length ? chosen : shown} todos={all} onBack={back} onClose={onClose} />
   if (page === 'paste') return <PasteAnswers items={items} onDone={finish} onBack={back} onClose={onClose} />
   if (page === 'outside') return <Outside inbox={inbox!} reload={load} onBack={back} onClose={onClose} />
+  if (page === 'sorter') return <SortSetting sorter={inbox!.sorter} reload={async () => { await load(); onChanged() }} onBack={back} onClose={onClose} />
   return (
     <Dialog wide title="大家的意見" onClose={onClose}>
       <div className="segments">{(Object.keys(TABS) as FeedbackState[]).map((s) => { const n = items.filter((f) => f.state === s).length
@@ -40,7 +44,11 @@ export function InboxDialog({ onChanged, onClose }: { onChanged: () => void; onC
       {done && <p className="notice" role="status">{done}</p>}
       {failed && <p className="error" role="alert">{failed}</p>}
       {inbox && !shown.length && <Hint>{tab === 'new' ? '都回覆了。每個人都能從左下角自己的名字選「給意見」。' : '還沒有。'}</Hint>}
-      <ul className="feedback-list">{shown.map((f) => (
+      {tab === 'new' && todos.length > 0 && <TodoList todos={todos} items={items} onDecided={finish} reload={async () => { await load(); onChanged() }} />}
+      {tab === 'new' && inbox?.sorter && <SortNow sorter={inbox.sorter} />}
+      {tab !== 'new' && todos.length > 0 && <div className="fb-picks">{todos.map((t) => { const ids = askedIn(items, t.id).filter((f) => f.state === tab).map((f) => f.id), on = ids.length > 0 && ids.every((id) => picked.includes(id))
+        return ids.length > 0 && <button type="button" key={t.id} aria-pressed={on} onClick={() => setPicked(on ? picked.filter((id) => !ids.includes(id)) : [...new Set([...picked, ...ids])])}>{t.title}<span className="hint">{ids.length} 則</span></button> })}</div>}
+      <ul className="feedback-list">{listed.map((f) => (
         <li key={f.id}>
           <label className="toggle"><input type="checkbox" checked={picked.includes(f.id)} aria-label={`選這一則：${f.text.slice(0, 30)}`} onChange={(e) => setPicked(e.target.checked ? [...picked, f.id] : picked.filter((x) => x !== f.id))} />
             <small className="hint">#{f.id}・{dayOf(f.at)}・{placeOf(f)}・{f.email ?? f.reporter ?? '沒有留名'}</small>{f.kind && <span className="feedback-state">{KINDS[f.kind]}</span>}{f.solved !== null && <span className="feedback-state" data-state={f.solved ? 'done' : undefined}>{f.solved ? '他說解決了' : '他說還沒解決'}</span>}</label>
@@ -67,6 +75,7 @@ export function InboxDialog({ onChanged, onClose }: { onChanged: () => void; onC
       <div className="actions feedback-more">
         {shown.length > 0 && <button type="button" onClick={() => setPage('brief')}>整理給開發{chosen.length > 0 && `（${chosen.length}）`}</button>}
         {items.length > 0 && <button type="button" onClick={() => setPage('paste')}>貼上開發的回覆</button>}
+        {inbox && <button type="button" onClick={() => setPage('sorter')}>{inbox.sorter ? 'AI 整理的設定' : '讓 AI 整理'}</button>}
         {inbox && <button type="button" onClick={() => setPage('outside')}>從外面送進來</button>}
       </div>
     </Dialog>
@@ -74,8 +83,8 @@ export function InboxDialog({ onChanged, onClose }: { onChanged: () => void; onC
 }
 
 /** 要離開公司的文字，由管理員看過、改過才複製。 */
-function Brief({ items, onBack, onClose }: { items: Feedback[]; onBack: () => void; onClose: () => void }) {
-  const [text, setText] = useState(() => briefOf(items))
+function Brief({ items, todos, onBack, onClose }: { items: Feedback[]; todos: FeedbackTodo[]; onBack: () => void; onClose: () => void }) {
+  const [text, setText] = useState(() => briefOf(items, todos))
   const [copied, setCopied] = useState(false)
   return (
     <Dialog wide title={`把 ${items.length} 則整理給開發`} onClose={onClose}>

@@ -15,6 +15,11 @@ export interface PlatformApi {
   'GET /feedback/inbox': { gives: Inbox }
   'POST /feedback/answer': { sends: { ids: string[]; state: Verdict; reply: string; /** 改好以後的畫面。 */ after?: string } }
   'POST /feedback/sort': { sends: { ids: string[]; kind: FeedbackKind | '' } }
+  /** 讓自己的 AI 整理意見，或關掉。 */
+  'POST /feedback/sorter': { sends: { on: boolean } }
+  'POST /feedback/todos/:id/title': { sends: { title: string } }
+  /** 合錯的從待辦拿出來。 */
+  'POST /feedback/apart': { sends: { ids: string[] } }
   'POST /feedback/:id/solved': { sends: { solved: boolean; more: string } }
   'POST /feedback/keys': { sends: { name: string }; gives: { token: string } }
   'DELETE /feedback/keys/:id': {}
