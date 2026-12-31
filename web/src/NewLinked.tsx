@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { CellValue, Field, Row, Table } from '../../shared/types.ts'
 import { useApi } from './api.ts'
 import { useAction } from './dialogs.tsx'
@@ -45,6 +45,37 @@ export function NewLinked({ table, name: typed, needs, twinOf, onUse, onClose, o
           </div>
         </div>
       </Dialog>
+    </div>
+  )
+}
+
+/** 剛加進去的那一筆還空著的內容，就在原地填，不必離開正在填的這一張；填了自己存。 */
+export function MoreOf({ table, row, name }: { table: Table; row: Row; name: string }) {
+  const api = useApi()
+  const [fields] = useState(() => table.fields.filter((f) => !f.readonly && !f.primaryKey && ['select', 'text', 'number', 'date', 'person'].includes(f.kind) && row.values[f.name] == null).slice(0, 2))
+  const [values, setValues] = useState<Record<string, CellValue>>({})
+  const [state, setState] = useState<'idle' | 'saved' | 'bad'>('idle')
+  const wait = useRef<{ timer: ReturnType<typeof setTimeout>; save: () => void } | null>(null)
+  const set = (field: Field, value: CellValue) => {
+    const all = { ...values, [field.name]: value }
+    setValues(all); setState('idle')
+    if (wait.current) clearTimeout(wait.current.timer)
+    const save = () => { wait.current = null; api.change(table.name, { update: [{ id: row.id!, values: all }] }).then(() => setState('saved'), () => setState('bad')) }
+    // 打字時停一下才存；挑的馬上存。
+    wait.current = { save, timer: setTimeout(save, field.kind === 'select' || field.kind === 'person' ? 0 : 600) }
+  }
+  // 還沒存就送出或關掉時，馬上存。
+  useEffect(() => () => { if (wait.current) { clearTimeout(wait.current.timer); wait.current.save() } }, [])
+  if (!fields.length) return null
+  return (
+    <div className="more-of" role="group" aria-label={`「${name}」的其他內容`}>
+      <p><strong>新的「{name}」</strong>{state === 'saved' ? <span className="ok" role="status">✓ 已存好</span> : state === 'bad' ? <span className="error" role="alert">沒有存好，可以之後到「{table.name}」填</span> : <span className="hint">可以現在就填</span>}</p>
+      {fields.map((f, i) => (
+        <div className="record-field" key={f.name}>
+          <label htmlFor={`more-${row.id}-${i}`}>{f.name}</label>
+          <ValueInput id={`more-${row.id}-${i}`} field={f} value={values[f.name] ?? null} onChange={(v) => set(f, v)} />
+        </div>
+      ))}
     </div>
   )
 }

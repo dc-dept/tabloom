@@ -587,6 +587,8 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'DELETE /api/databases/:db/automations/:id': () => each([at.rule密!, at.rule外!], (r) => [[[r]]]),
   'GET /api/databases/:db/automations/:id/hook': () => each([at.rule密!, at.rule外!], (r) => [[[r]]]),
   'POST /api/databases/:db/automations/:id/test': () => each([at.rule密!, at.rule外!], (r) => [[[r]]]),
+  'POST /api/databases/:db/automations/:id/drop': () => each([at.rule密!, at.rule外!], (r) => [[[r]]]),
+  'GET /api/databases/:db/unsent': () => [[[]]],
   'POST /api/databases/:db/automations/:id/retry': () => each([at.rule密!, at.rule外!], (r) => [[[r]]]),
   'GET /api/databases/:db/notices': () => [[[]]],
   'POST /api/databases/:db/notices/seen': () => [[[], { ids: ['1', '2', '3'], plans: ['1', '2', '3'] }]],

@@ -8,12 +8,14 @@ import { shortName } from './Comments.tsx'
 import { useFresh } from './fresh.ts'
 import { WATCHED, watchText } from './Watches.tsx'
 
+/** 打開首頁或「要處理的」時發出：那裡讀到的是最新的，左邊的數字也要一起重新算。 */
+export const DUTIES = 'tabloom:duties'
 const PLAN = 'plan '
 /** 要這個人做的一件事，按了就去做。 */
 export interface Duty { key: string; text: string; count: number; title?: string; /** 是哪一個檢視的提醒。 */ view?: string; open: () => void; /** 整段都要看得到，不能只留兩行。 */ whole?: true; /** 自動通知：看過就好，不必做什麼。 */ seen?: { id: string; saw: (ids: string[]) => void } }
 
 /** AI 送來的、請他確認的和他設定的提醒；資料改了就重新計算。 */
-export function useDuties(api: DatabaseApi | null, contents: DatabaseContents | null, waiting: KeyChange[], quiet: Quiet[], onReview: (c: KeyChange) => void, onOpen: (r: { table: string; view?: string }) => void, /** 打開某一筆。 */ onRow: (table: string, row: string) => void, /** 訂閱的有變動，看改了什麼。 */ onWatched: (n: WatchNews) => void): Duty[] {
+export function useDuties(api: DatabaseApi | null, contents: DatabaseContents | null, waiting: KeyChange[], quiet: Quiet[], /** 剛交給自己負責的表：接手時一起確認，不再另外列。 */ handed: { table: string }[], onReview: (c: KeyChange) => void, onOpen: (r: { table: string; view?: string }) => void, /** 打開某一筆。 */ onRow: (table: string, row: string) => void, /** 訂閱的有變動，看改了什麼。 */ onWatched: (n: WatchNews) => void): Duty[] {
   const tables = useMemo(() => contents?.tables ?? [], [contents])
   const [list, setList] = useState<Reminder[]>([])
   const [asked, setAsked] = useState<AskedOf[]>([])
@@ -39,7 +41,8 @@ export function useDuties(api: DatabaseApi | null, contents: DatabaseContents | 
     addEventListener(CHANGED, soon)
     // 放著過了一夜，回來看到的也要是今天的。
     addEventListener('focus', soon)
-    return () => { live = false; clearTimeout(timer); removeEventListener(CHANGED, soon); removeEventListener('focus', soon) }
+    addEventListener(DUTIES, soon)
+    return () => { live = false; clearTimeout(timer); removeEventListener(CHANGED, soon); removeEventListener('focus', soon); removeEventListener(DUTIES, soon) }
   }, [api, tables, wanted, asking])
 
   // 自動通知也一樣，隨時會來。
@@ -104,7 +107,7 @@ export function useDuties(api: DatabaseApi | null, contents: DatabaseContents | 
   }, {}, undefined, api)
   useEffect(() => () => clearTimeout(counting.current), [])
 
-  const toCheck = tables.filter((t) => !t.draft && t.check?.mine && canKeep(t) && isStale(t))
+  const toCheck = tables.filter((t) => !t.draft && t.check?.mine && canKeep(t) && isStale(t) && !handed.some((h) => h.table === t.name))
   // 三種通知分開存，可以一起當作看過；編號前面加上「plan 」「watch 」，才不會混在一起。
   const watchKey = (n: WatchNews) => `watch ${n.id}`
   const saw = (keys: string[]) => {

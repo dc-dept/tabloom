@@ -1,3 +1,4 @@
+import { half } from '../shared/emails.ts'
 import { PLAIN } from '../shared/theme.ts'
 import { createHash, randomBytes, scrypt, timingSafeEqual, type ScryptOptions } from 'node:crypto'
 import { promisify } from 'node:util'
@@ -36,7 +37,7 @@ async function checkPassword(password: string, stored: string) {
 const DUMMY = `${randomBytes(16).toString('base64')}:${randomBytes(32).toString('base64')}`
 
 function normalizeEmail(raw: string) {
-  const email = raw.trim().toLowerCase()
+  const email = half(raw).trim().toLowerCase()
   if (!/^[^\s@]+@[^\s@]+$/.test(email)) throw new UserError('請輸入正確的 email。')
   return email
 }

@@ -654,6 +654,8 @@ function Bars(props: PlotProps) {
                   return <path key={p.i} data-series={p.i} className="fill" {...hueProps(series[p.i]!, series.length === 1)}
                     d={blockPath(p.to > p.from ? a + gap : a, at + lane(p.i), Math.max(1, b - a - gap), thick, (side || p.i === last.up) && p.to > p.from ? 'right' : (side || p.i === last.down) && p.to < p.from ? 'left' : null)} />
                 })}
+                {/* 每一段放得下就寫出數字，不必比長短。 */}
+                {!side && series.length > 1 && parts.map((p) => x(Math.max(p.from, p.to)) - x(Math.min(p.from, p.to)) > widthOf(text(Math.abs(p.to - p.from))) + 6 && <text key={`數字 ${p.i}`} className="part" x={(x(p.from) + x(p.to)) / 2} y={at + thick / 2} textAnchor="middle" dominantBaseline="central">{text(s.values[p.i]!)}</text>)}
                 {pull && parts.map((p) => pull.can(s, p.i) && p.to > p.from && <rect key={`握把 ${p.i}`} data-series={p.i} className="pull-grip" x={x(p.to) - 6} y={at + lane(p.i) + thick / 2 - 6} width={3} height={12} rx={1.5} />)}
                 {side ? s.values.map((v, i) => <text key={i} className="tick" x={(v ?? 0) < 0 ? x(v!) - 7 : x(v ?? 0) + 7} y={at + lane(i) + thick / 2} textAnchor={(v ?? 0) < 0 ? 'end' : 'start'} dominantBaseline="central">{say(i, v)}{s.pale && i === s.values.length - 1 && '（還沒填齊）'}</text>) : <text className="tick" x={(s.total ?? 0) < 0 ? x(down) - 7 : x(up) + 7} y={y + row / 2} textAnchor={(s.total ?? 0) < 0 ? 'end' : 'start'} dominantBaseline="central">{text(s.total)}</text>}
               </g>
@@ -733,6 +735,7 @@ function Upright(props: PlotProps & { line: boolean }) {
                       return <path key={p.i} data-series={p.i} className="fill" {...hueProps(series[p.i]!, series.length === 1)}
                         d={blockPath(x(n) + shift(p.i) - thick / 2, p.to > p.from ? a : a + gap, thick, Math.max(1, b - a - gap), (side || p.i === last.up) && p.to > p.from ? 'top' : (side || p.i === last.down) && p.to < p.from ? 'bottom' : null)} />
                     })}
+                  {!line && !side && series.length > 1 && parts.map((p) => y(Math.min(p.from, p.to)) - y(Math.max(p.from, p.to)) > 17 && thick > widthOf(tick(s.values[p.i]!)) + 4 && <text key={`數字 ${p.i}`} className="part" x={x(n)} y={(y(p.from) + y(p.to)) / 2} textAnchor="middle" dominantBaseline="central">{tick(s.values[p.i]!)}</text>)}
                   {pull && !line && parts.map((p) => pull.can(s, p.i) && p.to > p.from && <rect key={`握把 ${p.i}`} data-series={p.i} className="pull-grip" x={x(n) + shift(p.i) - 7} y={y(p.to) + 4} width={14} height={3} rx={1.5} />)}
                   {(capped || (!line && !side && s === top1 && (s.total ?? 0) > 0)) && (s.counts > 0 || s.total === 0) && pulling.pulled?.slot !== s.key && <text className="tick" x={Math.min(Math.max(x(n), left + widthOf(cap(s)) / 2), inner - widthOf(cap(s)) / 2)} y={(s.total ?? 0) < 0 ? y(down) + 12 : y(up) - 10} textAnchor="middle" dominantBaseline="central">{cap(s)}</text>}
                   {side && !line && !pull && (s.pale || !!s.missing) && band > 40 && <text className="tick" x={x(n)} y={y(up) - 10} textAnchor="middle">{s.pale ? '沒填齊' : `${s.missing} 筆沒填`}</text>}

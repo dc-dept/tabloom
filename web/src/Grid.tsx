@@ -27,6 +27,8 @@ import { linkTo } from './place.ts'
 import { PeerCell } from './Peers.tsx'
 import { usePlace } from './together.ts'
 import { LinkedTables, ValueInput } from './ValueInput.tsx'
+import { useMoreRight } from './more.ts'
+import { usePhone } from './phone.ts'
 
 /** 寬表借用同一個表格：欄是另一張表排出來的，一格可能有好幾筆，也可能還沒有。 */
 export interface WideGrid {
@@ -172,6 +174,9 @@ const tagWidth = (f: Field) => Math.max(112, Math.min(168, Math.max(wide(f.name)
 const wide = (s: string) => [...s].reduce((n, c) => n + (c < '\u0250' ? 0.6 : 1), 0)
 /** 有清單或日曆可以挑選的類型，選到格子時顯示 ▾。 */
 const PICKED: Field['kind'][] = ['select', 'multi', 'person', 'link', 'links', 'date', 'datetime', 'image', 'file']
+
+/** 手機往右捲時留在左邊的欄位最寬多少；再寬就看不到別的欄。 */
+const PINNED = 160, LEADS_ROOM = 230
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
@@ -327,6 +332,8 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
 
   // 合計排到最前面了，原本捲在右邊的話會看不到。
   useEffect(() => { if (brief) grid.current!.scrollLeft = 0 }, [brief])
+
+  useMoreRight(grid)
 
   // 被固定的欄位蓋住的欄位，在旁邊寫出來，才不會以為不見了。
   const [passed, setPassed] = useState<string[]>([])
@@ -551,7 +558,10 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
   // 螢幕寬、欄位少時，把右邊空著的寬度分給各欄；字多的分多一點。自己調過寬度的那一欄不變，拖曳時其他欄也不動。
   const grown = useRef<Map<string, number>>(new Map())
   if (!resizing) grown.current = room >= 1000 ? shareOut(fields.filter((f) => (across ? !across.tuned(f) : !arrangement.widths?.[f.name])).map((f) => ({ name: f.name, width: naturalOf(f), kind: f.kind })), space - loose) : new Map()
-  const widthOf = (f: Field) => { const n = naturalOf(f); return resizing || !squeeze ? n + (resizing?.name === f.name ? 0 : grown.current.get(f.name) ?? 0) : Math.floor(n - (n - tightOf(f)) * squeeze) }
+  /** 往右捲時留住第一欄；工號後面才是姓名的話，連姓名一起留住。 */
+  const frozenTo = across ? across.lead - 1 : fields[1]?.name === table.labelField ? 1 : 0
+  const phone = usePhone()
+  const widthOf = (f: Field) => { const n = naturalOf(f); if (phone && !across && f === fields[frozenTo] && resizing?.name !== f.name) return Math.min(n, PINNED); return resizing || !squeeze ? n + (resizing?.name === f.name ? 0 : grown.current.get(f.name) ?? 0) : Math.floor(n - (n - tightOf(f)) * squeeze) }
   // 分完還有剩就給最後的空欄，每一列的線才會到底。
   const rest = resizing || room < 1000 ? 0 : Math.max(0, room - gutter - addWidth - sum(widthOf))
   const [moving, setMoving] = useState<{ from: number; to: number } | null>(null)
@@ -597,7 +607,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
   const totalCells = (totals: Totals | undefined, from = 0) => fields.slice(from).map((f, i) => {
     const total = arrangement.totals?.[f.name]
     return (
-      <td key={f.name} data-kind={f.kind} className={`total ${frozen(from + i)}`} style={place(from + i)}>
+      <td key={f.name} data-kind={f.kind} className={`total ${from && phone ? '' : frozen(from + i)}`} style={from && phone ? undefined : place(from + i)}>
         {/* 只看其中幾筆時，最後一筆不是現在剩多少，寫出來會被抄錯。 */}
         {total && filtered && f.formula?.running && total === 'sum' ? null : total ? <>{!across && <span className="hint">{totalLabel(total, f.kind, f)}</span>} {totalText(f, total, totals?.[f.name])}</> : across ? from + i === 0 && Object.keys(arrangement.totals ?? {}).length > 0 && <span className="hint">合計</span> : <span className="hint calc">＋ 合計</span>}
         {!across && <select aria-label={`「${f.name}」的合計`} value={total ?? ''} onChange={(e) => {
@@ -610,10 +620,13 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
       </td>
     )
   })
-  /** 往右捲時留住第一欄；工號後面才是姓名的話，連姓名一起留住。 */
-  const frozenTo = across ? across.lead - 1 : fields[1]?.name === table.labelField ? 1 : 0
-  const frozen = (c: number) => (c <= frozenTo ? `frozen${c === frozenTo ? ' frozen-last' : ''}` : '')
-  const place = (c: number) => (c <= frozenTo ? { '--left': `${fields.slice(0, c).reduce((n, f) => n + widthOf(f), gutter)}px` } as React.CSSProperties : undefined)
+  /** 前面幾欄加起來多寬。 */
+  const upTo = (to: number) => fields.slice(0, to).reduce((n, f) => n + widthOf(f), 0)
+  // 手機放不下那麼多：一般表格只留看得出是哪一筆的那一欄，寬表留放得下的前幾欄；編號和「打開」捲過去就讓出位置。
+  const lastPin = !phone || !across ? frozenTo : Math.max(0, fields.slice(0, frozenTo + 1).findLastIndex((_, c) => upTo(c + 1) <= LEADS_ROOM))
+  const pinned = (c: number) => (phone && !across ? c === frozenTo : c <= lastPin)
+  const frozen = (c: number) => (pinned(c) ? `frozen${c === lastPin ? ' frozen-last' : ''}` : '')
+  const place = (c: number) => (pinned(c) ? { '--left': `${phone ? across ? upTo(c) : 0 : gutter + upTo(c)}px` } as React.CSSProperties : undefined)
   const groupHead = ({ path, label, open, count, totals }: Group) => {
     const depth = path.length - 1
     const field = groupBy[depth]
@@ -630,7 +643,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
           <button aria-label={`在「${text}」新增`} title="在這一組新增一筆"
             onClick={() => onAdd(Object.fromEntries(path.map((k, i) => [groupBy[i]!.name, groupBy[i]!.kind === 'checkbox' ? k === 'true' : k])), labels)}>＋</button>
         )}</td>
-        <td className={frozen(0)} style={place(0)}>
+        <td className={phone ? 'frozen' : frozen(0)} style={phone ? { '--left': '0px' } as React.CSSProperties : place(0)}>
           <button className="group-label" aria-expanded={open} title={open ? '收合' : '展開，看這一組的資料'} onClick={() => onToggleGroup(path)}>
             <span className="fold" aria-hidden>{open ? '▾' : '▸'}</span>
             {key !== null && (field.kind === 'select' || field.kind === 'person') ? <Chip field={field} value={key} /> : <span className={key === null ? 'hint' : 'ellipsis'}>{text}</span>}
@@ -769,7 +782,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
 
   return (
     <div className={`grid ${canEdit ? '' : 'lookup'}`} ref={grid} tabIndex={0} role="grid" aria-label={table.name} aria-rowcount={rows.length}
-      style={{ '--first': `${fields.slice(0, frozenTo + 1).reduce((n, f) => n + widthOf(f), 0)}px` } as React.CSSProperties} onKeyDown={onGridKey}
+      style={{ '--first': `${phone && !across ? widthOf(fields[frozenTo] ?? fields[0]!) : upTo(lastPin + 1)}px` } as React.CSSProperties} onKeyDown={onGridKey}
       onFocus={(e) => { if (e.target === grid.current && !sel && last.r >= 0) select({ r: 0, c: 0 }) }}>
       <table>
         <colgroup>
@@ -805,7 +818,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
                   {table.gate?.fields.includes(f.name) && <span className="gated" role="img" aria-label="修改要先經過同意" title="修改要先經過同意" />}
                   {!across && <span className="caret" aria-hidden>▾</span>}
                 </button>
-                {c === frozenTo && passed.length > 0 && (
+                {c === lastPin && passed.length > 0 && (
                   <button className="passed" title={`左邊還有：${passed.join('、')}`} onPointerDown={(e) => e.stopPropagation()} onClick={() => grid.current!.scrollTo({ left: 0 })} aria-label={`左邊還有 ${passed.length} 欄，回到最左邊`}>◂ 還有 {passed.length} 欄</button>
                 )}
                 <span className="resizer" title="拖曳調整寬度，點兩下自動符合內容" onPointerDown={(e) => startResize(e, f)} onDoubleClick={() => fit(f, c)} />
