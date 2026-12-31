@@ -38,6 +38,8 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：同事用 AI 查
     await shot('1-要處理的')
     await wrong.getByRole('button', { name: '照這樣改' }).click()
     await expect.poll(now).toBe('林美華')
+    // 等這句話出來再按下一個；太早按，晚到的這句會蓋掉下一句。
+    await page.getByText(/^已照.*改好/).waitFor()
     await line('保固').getByRole('button', { name: '不用再列' }).click()
     await page.getByText('不再列出「每台設備的保固到哪一天」').waitFor()
     await expect.poll(() => line('保固').count()).toBe(0)

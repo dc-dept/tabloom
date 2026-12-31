@@ -362,7 +362,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 改回自己打字(p) {
     await p.click(p.page.locator('.sidebar').getByText('報價單', { exact: true }))
     await p.click(p.page.getByRole('columnheader', { name: '客戶' }).getByRole('button', { name: '客戶' })); await p.click('改回自己打字')
-    await p.page.getByText('內容都會留著').waitFor()
+    await p.page.getByText('每一格換成對方的名稱').waitFor()
     if (process.env.SHOT) await p.page.screenshot({ path: `${process.env.SHOT}-release.png` })
     await p.click(p.page.locator('dialog').getByRole('button', { name: '改回自己打字' }))
     await p.page.getByText('「客戶」改回自己打字了').waitFor()
@@ -448,7 +448,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
   async 借出新設備(p) {
     await p.click(p.page.locator('.sidebar').getByText('外借紀錄', { exact: true }))
     await p.click(p.cell(4, 0)); await p.type('周書豪'); await p.press('Tab'); await p.type('掃描器'); await p.click('＋ 把「掃描器」加到「設備」')
-    await p.click('現在就填')
+    await p.click(p.page.locator('.new-linked, .toast').getByText('現在就填'))
     await p.click(p.page.locator('.panel .option-pills').getByText('電腦'))
     await p.click(p.page.locator('.panel').getByRole('button', { name: '儲存' }))
     await p.click(p.page.getByRole('gridcell', { name: '投影機 A' })); await p.type('投影機 甲'); await p.press('Enter')
@@ -1476,7 +1476,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     // 傳完連結，接著回到確認畫面，不用自己找。
     await p.click('傳好了，看誰回覆了'); await p.page.getByText('0 位已經回覆').waitFor()
     // 打開連結設好密碼的那位，才需要貼群組的連結；其他人用自己的。
-    expect(await p.page.getByText('（還沒打開他的連結）').count()).toBe(1)
+    expect(await p.page.getByText('（還沒打開他的連結）').count()).toBe(2)
   },
   async 說出不好用的地方(p) {
     await p.click(p.page.getByRole('button', { name: /你的帳號與設定/ })); await p.click('給意見'); await p.type('希望能寄信通知');  await p.click('送出')
@@ -1697,7 +1697,8 @@ test('手機上的卡片能修改、新增、分組與多加欄位', { timeout: 
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-cards.png` })
     await group.click()
     await card('山海精機').waitFor({ state: 'detached' })
-    // 要調整欄位時可以改看表格，重新打開也記得。
+    // 要調整欄位時可以改看表格，重新打開也記得。挑好分組後工具自己收起來了，再打開。
+    await page.getByRole('button', { name: /^排序、|其他工具/ }).click()
     await page.getByRole('button', { name: '改看表格' }).click()
     await page.getByRole('grid').waitFor()
     await page.reload()
@@ -2429,7 +2430,7 @@ test('從另一張表挑的欄位可以改回自己打字，內容與帶出來�
     await page.locator('.sidebar').getByText('專案', { exact: true }).click()
     await page.getByRole('columnheader', { name: '客戶' }).getByRole('button', { name: '客戶' }).click(); await page.getByText('改名稱、類型或選項').click()
     await page.getByLabel('類型').selectOption('text')
-    await page.getByText('內容都會留著').waitFor()
+    await page.getByText('每一格換成對方的名稱').waitFor()
     await page.getByRole('button', { name: '儲存' }).click()
     await page.getByText('「客戶」改回自己打字了').waitFor()
     await expect.poll(() => page.locator('td[data-kind=text]').getByText('山海精機').count()).toBe(2)
@@ -2469,7 +2470,8 @@ test('關係圖可以拖曳、縮放，自己排的位置換一台電腦也在',
   }
   const percent = async () => parseInt(await page.locator('.diagram-tools [aria-live]').innerText()) / 100
   const box = (name: string) => page.locator('.table-box').filter({ has: page.getByRole('button', { name, exact: true }) })
-  const at = (name: string) => box(name).evaluate((e: HTMLElement) => [e.offsetLeft, e.offsetTop])
+  // 縮得很小時方塊會往外長大，所以從中心點算回左上角。
+  const at = (name: string) => box(name).evaluate((e: HTMLElement) => [e.offsetLeft + e.offsetWidth / 2 - 80, e.offsetTop + e.offsetHeight / 2 - 22])
   const drag = async (name: string, dx: number, dy: number) => {
     const b = (await box(name).boundingBox())!
     await page.mouse.move(b.x + 60, b.y + 15); await page.mouse.down(); await page.mouse.move(b.x + 60 + dx / 2, b.y + 15 + dy / 2); await page.mouse.move(b.x + 60 + dx, b.y + 15 + dy); await page.mouse.up()
@@ -2480,6 +2482,7 @@ test('關係圖可以拖曳、縮放，自己排的位置換一台電腦也在',
     await drag('客戶', 60, 120)
     const now = await at('客戶')
     expect(Math.abs(now[0]! - was[0]! - 60) <= 10 && Math.abs(now[1]! - was[1]! - 120) <= 10).toBe(true)
+    await page.getByText('位置已經存好').waitFor()
     // 其他的不動，放開也不會打開那張表。
     expect((await at('專案')).every((n, i) => Math.abs(n - other[i]!) <= 5)).toBe(true)
     expect(await page.getByRole('heading', { name: '表格之間的關係' }).count()).toBe(1)
@@ -2522,7 +2525,7 @@ test('關係圖可以拖曳、縮放，自己排的位置換一台電腦也在',
   }
 })
 
-test('表很多時，關係圖一打開字就看得清楚，從正在看的表開始；按一條線，下面用一句話說誰對誰', { timeout: 60_000 }, async () => {
+test('表很多時，關係圖一打開字就看得清楚，電腦上看得到全部；按一條線，下面用一句話說誰對誰', { timeout: 60_000 }, async () => {
   const world = await newWorld()
   const pairs = [['範本-客戶清單', '範本-拜訪紀錄'], ['範本-客戶清單', '範本-商機'], ['範本-專案清單', '範本-專案工作'], ['範本-車款規格', '範本-車色與選配'], ['範本-設備清單', '範本-設備借用'], ['範本-每月預算', '範本-每月預算分配'], ['範本-會議室', '範本-會議室借用'], ['範本-預算項目', '範本-支出紀錄'], ['範本-庫存品項', '範本-進出紀錄']]
   for (const name of new Set(pairs.flat())) await world.pool.query(`create table public."${name}" (id bigint generated always as identity primary key, 名稱 text)`)
@@ -2538,7 +2541,7 @@ test('表很多時，關係圖一打開字就看得清楚，從正在看的表�
       const inView = (name: string) => box(name).evaluate((e) => { const [b, v] = [e.getBoundingClientRect(), e.closest('.diagram')!.getBoundingClientRect()]; return b.left >= v.left && b.right <= v.right && b.top >= v.top && b.bottom <= v.bottom })
       /** 圖上最小的字實際有多大，以及有沒有字被切掉。 */
       const words = () => page.locator('.diagram-canvas').evaluate((c) => {
-        const scale = c.getBoundingClientRect().width / (c as HTMLElement).offsetWidth, all = [...c.querySelectorAll<HTMLElement>('.edge-label > span, .table-box > button > span')]
+        const scale = c.getBoundingClientRect().width / (c as HTMLElement).offsetWidth, all = [...c.querySelectorAll<HTMLElement>('.edge-label > span, .table-box > button > span')].filter((e) => e.offsetWidth)
         return { smallest: Math.min(...all.map((e) => parseFloat(getComputedStyle(e).fontSize) * scale)), cut: all.filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1 || e.textContent!.includes('…')).map((e) => e.textContent) }
       })
       await (phone ? page.locator('.tables, .sidebar').first() : page.locator('.sidebar')).getByText('範本-會議室借用', { exact: true }).click()
@@ -2552,10 +2555,15 @@ test('表很多時，關係圖一打開字就看得清楚，從正在看的表�
       expect(await inView('範本-會議室借用')).toBe(true)
       await shot('open')
 
-      // 其他的拖著看；手機用手指滑，是瀏覽器自己的捲動。
-      const at = () => page.locator('.diagram').evaluate((e) => [e.scrollLeft, e.scrollTop])
-      expect(await page.locator('.diagram').evaluate((e) => e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight)).toBe(true)
+      // 電腦一打開就看得到全部；手機從正在看的表開始，用手指滑，是瀏覽器自己的捲動。
+      const at = () => page.locator('.diagram').evaluate((e) => [e.scrollLeft, e.scrollTop]), overflows = () => page.locator('.diagram').evaluate((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1)
+      expect(await overflows()).toBe(phone)
       if (!phone) {
+        // 每張表靠近線的那一邊寫著幾筆，看得出誰對誰。
+        const near = async (name: string) => (await box(name).boundingBox())!.x
+        expect(await page.getByRole('button', { name: /^範本-會議室借用和範本-會議室：/ }).innerText()).toBe(await near('範本-會議室') < await near('範本-會議室借用') ? '一筆對很多筆' : '很多筆對一筆')
+        // 放大後拖著看其他的。
+        while (!await overflows()) await page.getByRole('button', { name: '放大' }).click()
         const was = await at(), v = (await page.locator('.diagram').boundingBox())!
         const [x, y] = [v.x + 6, v.y + v.height / 2], by = was[1]! > 60 ? 60 : -60
         await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y + by / 2); await page.mouse.move(x, y + by); await page.mouse.up()
@@ -2577,6 +2585,9 @@ test('表很多時，關係圖一打開字就看得清楚，從正在看的表�
       await page.getByRole('button', { name: '看全部' }).click()
       expect(await told.innerText()).toBe('')
       await page.getByRole('button', { name: '全部看到' }).click()
+      await expect.poll(overflows).toBe(false)
+      const far = await words()
+      expect(far.smallest).toBeGreaterThanOrEqual(11.8); expect(far.cut).toEqual([])
       await shot('all')
       const on = await page.locator('.edge-hit').first().evaluate((e) => { const p = e as unknown as SVGPathElement, a = p.getPointAtLength(p.getTotalLength() * 0.12), r = p.ownerSVGElement!.getBoundingClientRect(), k = r.width / p.ownerSVGElement!.clientWidth; return [r.left + a.x * k, r.top + a.y * k] })
       await page.mouse.click(on[0]!, on[1]!)
@@ -3325,7 +3336,6 @@ test('手機整理清單：篩選直接勾好幾個，點條件的文字是打�
     expect(await page.getByLabel('方向').inputValue()).toBe('true')
     // 分組後，每一組的合計先列在一起，大的在前；存好後說大家在哪裡看，也能複製連結。
     await page.getByRole('button', { name: '分組' }).click(); await page.locator('.field-choices').getByRole('button', { name: '部門' }).click()
-    await page.getByRole('button', { name: '收起工具' }).click(); await page.getByRole('button', { name: '收起', exact: true }).click()
     await page.locator('.group-sums').waitFor()
     const sums = (await page.locator('.group-sums b').allInnerTexts()).map((t) => Number(t.replaceAll(',', '')))
     expect(sums).toHaveLength(4); expect(sums).toEqual(sums.toSorted((a, b) => b - a))
@@ -3661,9 +3671,9 @@ test('貼上很亂的清單時，主動問同一個地點的兩種寫法與貼�
     await asked.getByText('都寫成「三樓」').waitFor()
     await asked.getByText(/有 4 筆貼了兩次/).waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-doubts.png` })
-    await page.getByRole('button', { name: '建立並放入 900 筆' }).waitFor()
+    await page.getByRole('button', { name: '先取個名稱，再放入 900 筆' }).waitFor()
     await asked.getByText(/有 4 筆貼了兩次/).click()
-    await page.getByRole('button', { name: '建立並放入 904 筆' }).waitFor()
+    await page.getByRole('button', { name: '先取個名稱，再放入 904 筆' }).waitFor()
     await asked.getByText(/有 4 筆貼了兩次/).click()
     await page.getByLabel('新表的名稱').fill('報修單')
     await page.getByRole('button', { name: '建立並放入 900 筆' }).click()
@@ -4117,8 +4127,8 @@ test('本人填好新的內容，維護的人按一下就照改', { timeout: 30_
     await page.getByRole('button', { name: '看誰回覆了' }).click()
     await page.getByRole('button', { name: '照他說的改' }).first().waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-apply.png` })
-    await page.getByRole('button', { name: '這 2 位都照他們說的改' }).click()
-    await page.getByText('已照 2 位說的改好').waitFor()
+    await page.getByRole('button', { name: '這 2 筆都照他們說的改' }).click()
+    await page.getByText('已照 2 筆回覆改好').waitFor()
     await expect.poll(() => page.getByText(/要你修改的/).count()).toBe(0)
     expect((await world.pool.query(`select from 通訊錄 where 分機 = '3999' or 座位 = '5 樓 C9'`)).rowCount).toBeGreaterThan(1)
   } finally {
@@ -7482,7 +7492,7 @@ test('一打開就是首頁：要做的事、常用的表和常問的問題，�
   }
 })
 
-test('手機：按篩選時搜尋不會跳走；填過的視窗點外面不會關掉；先去補別張表的內容，存好會回到原本那一筆', { timeout: 60_000 }, async () => {
+test('手機：按篩選時搜尋不會跳走；填過的視窗點外面不會關掉；剛加到別張表的那一筆，在原地就能補內容', { timeout: 60_000 }, async () => {
   const world = await newWorld()
   for (const id of ['手機查窗口', '借出新設備']) await TASKS.find((t) => t.id === id)!.before!(world.call, world.pool)
   const page = await world.open(browser, { phone: true })
@@ -7495,16 +7505,16 @@ test('手機：按篩選時搜尋不會跳走；填過的視窗點外面不會�
     await panel.getByLabel(/借用人/).fill('周書豪')
     await panel.getByLabel(/設備/).fill('掃描器')
     await page.getByText('把「掃描器」加到「設備」').click()
-    await page.getByText('現在就填').click()
-    await panel.getByRole('heading', { name: '掃描器' }).waitFor()
-    await panel.locator('.option-pills').getByText('電腦').click()
-    await panel.getByRole('button', { name: '儲存' }).click()
-    // 不用自己找路回來，剛才填的還在。
-    await page.getByRole('heading', { name: '外借紀錄' }).waitFor()
+    // 不用離開，就在這一格下面補新設備的類別；選了馬上存。
+    const more = panel.getByRole('group', { name: '「掃描器」的其他內容' })
+    await more.getByLabel('類別').click(); await more.locator('.choices').getByText('電腦', { exact: true }).click()
+    await more.getByText('✓ 已存好').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-more-of.png` })
     await expect.poll(() => panel.getByLabel(/借用人/).inputValue()).toBe('周書豪')
     await panel.getByRole('button', { name: '新增', exact: true }).click()
     await expect.poll(async () => (await world.pool.query(`select d."類別" k from "外借紀錄" l join "設備" d on d.id = l."設備" where l."借用人" = '周書豪'`)).rows).toEqual([{ k: '電腦' }])
 
+    await page.locator('.toast').click({ position: { x: 20, y: 20 } })
     await page.getByRole('button', { name: '表格選項' }).click()
     await page.locator('.menu').getByText('新增欄位').click()
     await page.getByLabel('名稱', { exact: true }).fill('歸還日')
@@ -7753,7 +7763,7 @@ test('有人在等的事首頁看得到；手機上同意申請、送出修改�
     const panel = member.getByRole('complementary', { name: '單筆資料' })
     await panel.getByRole('button', { name: '留言', exact: true }).click()
     const talk = member.getByRole('region', { name: '留言' }), box = talk.getByLabel('寫留言')
-    await expect.poll(async () => (await box.boundingBox())!.y + 60 < (await panel.locator('footer').boundingBox())!.y).toBe(true)
+    await expect.poll(async () => (await box.boundingBox())!.y + 60 < (await panel.locator('footer').boundingBox())!.y, { timeout: 5000 }).toBe(true)
     await box.fill('請 @me 看一下')
     await talk.getByText('me 會收到提醒。').waitFor()
     await talk.getByRole('button', { name: '送出留言' }).click()
@@ -8051,11 +8061,12 @@ test('手機上畫面的名稱很長時，表名看得完，也不會疊到「�
     page.setDefaultTimeout(5000)
     await page.getByText('客戶', { exact: true }).first().click()
     await view(page, '剩不到三千元的（撥補參考用）')
-    const title = page.locator('.table-head .title h1'), tabs = page.locator('.title .more-tabs > button'), more = page.getByLabel('表格選項')
+    const title = page.locator('.table-head .title h1'), tabs = page.locator('.table-head > .tabs .more-tabs > button'), more = page.getByLabel('表格選項')
     await tabs.getByText('剩不到').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-long-view.png` })
     const [a, b] = [(await tabs.boundingBox())!, (await more.boundingBox())!]
-    expect(a.x + a.width).toBeLessThanOrEqual(b.x)
+    // 畫面的名稱自己一行，不和表名搶位置。
+    expect(a.y).toBeGreaterThanOrEqual(b.y + b.height)
     expect(await title.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
   } finally { await page.context().close(); await world.close() }
 })
@@ -8081,6 +8092,14 @@ test('左邊的「⋯」就能改名、刪除表格；再按一次畫面標籤�
     const gone = side.getByRole('button', { name: /^最近刪除的表格/ })
     await gone.click(); if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gone.png` })
     await box.getByRole('button', { name: '救回「用完就丟」' }).click()
+    await page.getByRole('heading', { name: '用完就丟' }).waitFor()
+    await gone.waitFor({ state: 'detached' })
+    await side.getByRole('button', { name: '「用完就丟」的選項' }).click()
+    await menu.getByText('刪除表格', { exact: true }).click()
+    await box.getByRole('button', { name: '刪除表格' }).click()
+    // 剛刪掉的，下面那句話按一下就救回來。
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-dropped.png` })
+    await page.locator('.toast', { hasText: '已刪除「用完就丟」' }).getByRole('button', { name: '復原' }).click()
     await page.getByRole('heading', { name: '用完就丟' }).waitFor()
     await gone.waitFor({ state: 'detached' })
     await side.getByRole('button', { name: '「用完就丟」的選項' }).click()

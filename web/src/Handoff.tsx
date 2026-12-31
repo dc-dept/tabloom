@@ -39,8 +39,13 @@ export function useHandoff(api: DatabaseApi | null, tables: Table[] | undefined,
   return { handed, leaving, duties, saw, load }
 }
 
-/** 剛接手的表，打開時問一次。 */
-export function HandedNote({ from, onOpen, onSaw }: { from: string | null; onOpen: () => void; onSaw: () => void }) {
+/** 剛接手的表，打開時問一次。內容也該確認時一起做完（onRight），不要接手完又被問一次。 */
+export function HandedNote({ from, onOpen, onSaw, onRight }: { from: string | null; onOpen: () => void; onSaw: () => void; onRight: (() => Promise<void>) | null }) {
+  const right = useAction(async () => { await onRight?.() }, onSaw)
+  if (onRight) return (
+    <p className="banner" role="status">這張表現在由你負責{from && `，原本是 ${shortName(from)}`}。看過一遍，內容都對就按一下；有錯的直接改。
+      <button className="primary" disabled={right.busy} onClick={() => right.run()}>內容都對</button><button className="link" onClick={onOpen}>看懂這張表</button>{right.error && <span className="error" role="alert">{right.error}</span>}</p>
+  )
   return (
     <p className="banner" role="status">這張表現在由你負責{from && `，原本是 ${shortName(from)}`}。
       <button className="primary" onClick={onOpen}>看懂這張表</button><button className="link" onClick={onSaw}>知道了</button></p>
@@ -94,14 +99,19 @@ export function HandDraft({ table, days, me, onClose, onDone }: { table: string;
     : <Dialog title="這些表由誰負責" onClose={onClose}>{error ? <p className="error" role="alert">{error}</p> : <p className="hint">正在讀取可以交給誰…</p>}</Dialog>
 }
 
+const MOST_NAMES = 10
 /** 停用之後，他負責的由誰接。 */
-export function DutiesList({ duties: { databases, tables } }: { duties: Duties }) {
+export function DutiesList({ duties: { databases, tables, list } }: { duties: Duties }) {
   const stuck = databases.filter((d) => !d.deputy)
   return (
     <ul>
       {stuck.length > 0 && <li>「{stuck.map((d) => d.name).join('」「')}」停用後沒有人能管理。先換人管理，或指定代理人。</li>}
       {databases.map((d) => d.deputy && <li key={d.name}>「{d.name}」會請代理人 {shortName(d.deputy)} 接手。</li>)}
-      {tables > 0 && <li><strong>負責的 {tables} 張表先由管理者接手</strong>，再到「要處理的」選由誰負責。</li>}
+      {tables > 0 && <li><strong>他負責的 {tables} 張表，先由管理者接手：</strong>
+        <ul className="duty-tables">{list.map((d) => <li key={d.database}>「{d.database}」的 {d.tables.slice(0, MOST_NAMES).join('、')}
+          {d.tables.length > MOST_NAMES && <details><summary>還有 {d.tables.length - MOST_NAMES} 張</summary>{d.tables.slice(MOST_NAMES).join('、')}</details>}
+          {d.more > 0 && `${d.tables.length ? '，另外 ' : ''}${d.more} 張你看不到的表`}</li>)}</ul></li>}
+      {tables > 0 && <li>停用後到「要處理的」，選由誰負責。</li>}
     </ul>
   )
 }

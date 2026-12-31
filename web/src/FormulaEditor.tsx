@@ -40,6 +40,9 @@ export function guessFormula(all: Field[]): Formula {
   if (a && b) return { first: a.name, steps: [{ op: '*', field: b.name }] }
   const [from, to] = fields.filter((f) => f.kind === 'date')
   if (from && to) return { first: from.name, steps: [{ op: 'to', field: to.name }] }
+  // 「上次校驗日」加「校驗週期（月）」，就是下一次。
+  const length = from && fields.find((f) => f.kind === 'number' && !isBorrowed(f) && /週期|間隔|期限|保固|效期|頻率|每隔/.test(f.name) && /[天日月年]/.test(f.name))
+  if (from && length) return { first: from.name, steps: [{ op: '+', field: length.name, ...(/月/.test(length.name) ? { unit: 'month' as const } : /年/.test(length.name) ? { unit: 'year' as const } : {}) }] }
   const first = a ?? from ?? fields[0]!
   return { first: first.name, steps: [nextStep(fields, first)] }
 }

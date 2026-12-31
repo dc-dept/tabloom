@@ -2759,7 +2759,7 @@ test('請每個人確認自己的資料：只看得到自己的，能回報哪�
   expect(await ok('GET', `${at}?field=email`)).toMatchObject({ total: 2, unknown: 1 })
   await ok('PUT', at, { field: 'email', message: '請看一下' })
   expect(await ok('GET', at)).toEqual({ total: 2, unknown: 1, fixes: [],
-    waiting: [{ email: 'asked@example.com', label: '小安', member: true, left: 1 }, { email: 'not-asked@example.com', label: '小安的代理人', member: false, left: 1 }] })
+    waiting: [{ email: 'asked@example.com', rows: ['小安'], member: true, left: 1 }, { email: 'not-asked@example.com', rows: ['小安的代理人'], member: false, left: 1 }] })
   expect((await send('GET', at, undefined, an)).status).toBe(403)
 
   const [{ table: name, rows }] = await mine() as any

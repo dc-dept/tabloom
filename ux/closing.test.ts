@@ -1,4 +1,4 @@
-import type { Browser, Page } from 'playwright-core'
+import type { Browser, Locator, Page } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { launch, newWorld } from './world.ts'
 
@@ -78,12 +78,14 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：打開 AI 附的
   page.setDefaultTimeout(6000)
   const open = async (link: string) => { await page.goto('about:blank'); await page.goto(`${world.origin}/${new URL(link).hash}`) }
   const strip = page.locator('.answered'), body = page.locator('.grid, .cards').first()
+  /** 打開時先有整張表，答案回來才換成那幾筆，所以要等換好。 */
+  const gone = (rows: Locator) => expect.poll(() => rows.count(), { timeout: 5000 }).toBe(0)
   try {
     const sum = await ask({ filters: [{ field: '狀態', op: 'is', value: '進行中' }], totals: [{ field: '預算', op: 'sum' }] })
     await open(sum.sources[0].link)
     await strip.getByText('共 2 筆，「預算」合計是 470,000').waitFor()
     await body.getByText('預約流程').waitFor()
-    expect(await body.getByText(/產線設備|保養紀錄/).count()).toBe(0)
+    await gone(body.getByText(/產線設備|保養紀錄/))
     await shot(page, '4-合計')
     await strip.getByRole('button', { name: '看全部資料' }).click()
     await body.getByText('產線設備').waitFor()
@@ -97,7 +99,7 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：打開 AI 附的
     await open((await ask({ related: [{ table: '專案會議', has: false }], filters: [{ field: '預算', op: 'gt', value: '300000' }] })).link)
     await strip.getByText('共 2 筆').waitFor()
     await body.getByText('產線設備').waitFor()
-    expect(await body.getByText(/預約流程|保養紀錄/).count()).toBe(0)
+    await gone(body.getByText(/預約流程|保養紀錄/))
     await shot(page, '6-別張表')
 
     await open(sum.link.slice(0, -5))

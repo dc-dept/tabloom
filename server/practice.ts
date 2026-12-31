@@ -134,7 +134,7 @@ const TESTS: Record<string, Test> = {
   '2/photo': async (s) => { const f = s.at('場地')?.fields.find((x) => x.kind === 'image'); return !!f && !!shown(await find(s, '場地', '場地', '大禮堂'), f.name) },
 
   '3/search': ticked('要追', ['寄邀請信', '佈置場地', '寫活動紀錄']),
-  '3/filter': (s) => viewOf(s, TODO, ['grid'], (v) => unfinished(v) && v.config.filters.some((f) => f.field === '到期日' && f.op === 'within' && f.value === '7')),
+  '3/filter': (s) => viewOf(s, TODO, ['grid'], (v) => !v.config.search && unfinished(v) && v.config.filters.some((f) => f.field === '到期日' && f.op === 'within' && f.value === '7')),
   '3/soon': ticked('這週做', ['設計海報', '寄邀請信', '訂便當', '印議程', '借投影機']),
   '3/sort': async (s) => shown(await find(s, TODO, '工作', '寫活動紀錄'), '備註').includes('可以延後'),
 
