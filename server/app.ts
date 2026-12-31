@@ -110,6 +110,7 @@ import { checkColumn, checkRefs, hasRefs, keepColumn, seen, type Wanted } from '
 import { CHAPTERS, type Chapter, type TourAt } from '../shared/tour.ts'
 import { readBrand, saveBrand, saveDisplay, saveToured } from './brand.ts'
 import { BRAND_NAME, LOGO_LENGTH, LOGO_PATTERN, SIZES, THEMES, type Brand, type Display } from '../shared/theme.ts'
+import { familyList, familyRows } from './family.ts'
 import { buildTemplate, findSamples, findTemplate, type Built } from './templates.ts'
 import { mainTable, type Template } from '../shared/templates.ts'
 import { LEVELS, PRACTICE_DAYS, startAt, type Practice } from '../shared/practice.ts'
@@ -3209,6 +3210,19 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   app.get<{ Params: RowParams }>('/api/databases/:db/tables/:table/rows/:id/backlinks', async (req) => {
     const { target, cat } = await load(req)
     return rows.backlinks(target, cat, cat.table(req.params.table), req.params.id)
+  })
+
+  // ---- 互相關聯的表當成一組來改 ----
+
+  app.get<{ Params: TableParams; Querystring: { search?: string; limit?: number } }>('/api/databases/:db/tables/:table/family',
+    { schema: { querystring: object({ search: str, limit: { type: 'integer', minimum: 1, maximum: 200 } }) } }, async (req) => {
+      const { target, cat } = await load(req)
+      return familyList(target, cat, cat.table(req.params.table), req.query.search ?? '', req.query.limit ?? 50)
+    })
+  app.get<{ Params: RowParams }>('/api/databases/:db/tables/:table/rows/:id/family', async (req) => {
+    const { target, cat } = await load(req), result = await familyRows(target, cat, cat.table(req.params.table), req.params.id, viewer(req))
+    for (const p of result.parts) if (p.rows.length) idle.opened(req.params.db, p.table, req.me!.id)
+    return result
   })
 
   app.get<{ Params: TableParams; Querystring: { search?: string } }>('/api/databases/:db/tables/:table/choices',
