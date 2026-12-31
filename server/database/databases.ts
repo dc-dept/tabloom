@@ -1,6 +1,8 @@
+import type { Credentials, Target } from '../../shared/database/api.ts'
+export type { Credentials, Target }
 import pg from 'pg'
 import { createHash, randomBytes } from 'node:crypto'
-import type { Access, AccessKey, AppAccount, AppConnection, Database, GroupShare, Member, MemberLimit, Members, RowLimit, Shared, SslMode } from '../../shared/types.ts'
+import type { Access, AccessKey, AppAccount, AppConnection, Database, GroupShare, Member, MemberLimit, Members, RowLimit, Shared } from '../../shared/types.ts'
 import { NEVER } from '../../shared/types.ts'
 import { Budget } from '../budget.ts'
 import { createPool, prepare, quote, restructure, transaction, type Db } from '../db.ts'
@@ -16,9 +18,6 @@ import { WAITING } from './requests.ts'
 import { because } from '../access/trail.ts'
 import { Secrets } from '../secrets.ts'
 import type { Cared, DbState } from '../../shared/database/registry.ts'
-
-export interface Target { host: string; port: number; database: string; schema: string; ssl: SslMode }
-export interface Credentials { username: string; password: string }
 
 export interface Facts {
   size: number; tables: number; rows: number; /** 資料庫自己數的：總共改過幾筆。 */ writes: number

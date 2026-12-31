@@ -1,0 +1,33 @@
+import type { Policy, Registry } from '../database/registry.ts'
+import type { FeedbackKind, Inbox, Said, Verdict, Voices, Wish } from './feedback.ts'
+import type { UsageItem, UsageReport } from './usage.ts'
+import type { HostProblems, Me } from '../types.ts'
+
+
+
+export interface PlatformApi {
+  'GET /version': {}
+  'POST /feedback': { sends: { text: string; screen: string; named: boolean; shots?: string[]; steps?: string[]; pool?: boolean }; gives: Said }
+  'GET /feedback': { gives: Voices }
+  'GET /feedback/pool': { gives: { items: Wish[]; link: string | null } }
+  'POST /feedback/seen': {}
+  'GET /feedback/:id/shots/:n': { gives: { data: string } }
+  'GET /feedback/inbox': { gives: Inbox }
+  'POST /feedback/answer': { sends: { ids: string[]; state: Verdict; reply: string; /** 改好以後的畫面。 */ after?: string } }
+  'POST /feedback/sort': { sends: { ids: string[]; kind: FeedbackKind | '' } }
+  'POST /feedback/:id/solved': { sends: { solved: boolean; more: string } }
+  'POST /feedback/keys': { sends: { name: string }; gives: { token: string } }
+  'DELETE /feedback/keys/:id': {}
+  'POST /v1/feedback': { sends: { text: string; from?: string; shots?: string[] } }
+  'GET /v1/feedback/:id': {}
+  'POST /auth/launch': { sends: { ticket: string }; gives: { me: Me | null; token: string } }
+  'GET /backup': { gives: Blob }
+  'PUT /backup': { sends: Blob }
+  'POST /usage': { sends: { items: UsageItem[] } }
+  'GET /usage': { gives: UsageReport }
+  'GET /host': { gives: HostProblems }
+  'GET /registry': { gives: Registry }
+  'POST /registry/check': {}
+  'PUT /registry/policy': { sends: Policy }
+  'POST /registry/drill': { sends: { note: string } }
+}

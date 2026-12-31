@@ -1,3 +1,5 @@
+import type { CompareRequest } from '../../shared/row/api.ts'
+export type { CompareRequest }
 import { KEY_NAME, normalizeCell } from '../../shared/import/csv.ts'
 import { fitness, looksHeaded, matchFields, sameName, similarFinder } from '../../shared/import/match.ts'
 import { isBorrowed, type CellValue, type CompareResult, type CompareRow, type Field, type MatchResult, type Row, type Table } from '../../shared/types.ts'
@@ -89,8 +91,6 @@ export async function matchTables(db: Db, cat: Catalog, rows: string[][], headed
   }).sort((a, b) => b.score - a.score)
   return { headed: hasHead, tables }
 }
-
-export interface CompareRequest { fields: string[]; rows: string[][]; key?: string[] }
 
 /** 哪些欄位可以判斷是不是同一筆：先用資料庫的規則，再用幾乎每筆都不同的名稱。 */
 async function guessKey(tx: Db, cat: Catalog, table: Table, fields: Field[]): Promise<string[]> {

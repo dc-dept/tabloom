@@ -1,23 +1,23 @@
 // 讀取、新增、修改、貼上與合併一筆一筆的資料。
-import { MAX_CHANGES, type CellValue, type Change, type Numbering, type Clock, type Row } from '../../shared/types.ts'
-import { applyChange, paste, type PasteRequest } from './changes.ts'
+import { MAX_CHANGES, type Row } from '../../shared/types.ts'
+import { applyChange, paste } from './changes.ts'
 import { UserError } from '../errors.ts'
 import { askedIn, checkAnswers } from '../view/forms.ts'
 import type { Entry } from './history.ts'
-import { compareRows, type CompareRequest } from './compare.ts'
+import { compareRows } from './compare.ts'
 import { assignNumbers } from '../table/serial.ts'
-import { mergeChange, type MergeRequest } from './merge.ts'
+import { mergeChange } from './merge.ts'
 import * as rows from './rows.ts'
 import { SPOKEN_VIA } from '../../shared/ask/say.ts'
 import * as schemaOps from '../table/schema.ts'
-import { type TableParams, object, match, filters, sorts, str, list, name, every, totals, clock, values, numbering, id, ids, type Touched, type DatabaseParams, cells, type RowParams } from '../formats.ts'
+import { object, match, filters, sorts, str, list, name, every, totals, clock, values, numbering, id, ids, type Touched, type DatabaseParams, cells } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
 export const rowRoutes = ({
   app, trash, history, tryHeld, projections, load, viewer, writeLogged, checkRemoval, rescuer, owner, guard, followAll, automate, changed, propose,
   useTimeZone, write,
 }: Context) => {
-  app.post<{ Params: TableParams; Body: rows.RowQuery & { clock?: Clock } }>('/api/databases/:db/tables/:table/query',
+  app.post('/api/databases/:db/tables/:table/query',
     { schema: { body: object({
       match, filters, sorts, search: str, within: filters, picks: list(object({ field: name, every, key: { ...str, type: ['string', 'null'] } }, ['field', 'key']), 2), group: name, subgroup: name, folded: { type: 'boolean' },
       toggled: list({ type: 'array', minItems: 1, maxItems: 2, items: { type: ['string', 'null'] } }, 5000), totals, clock,
@@ -28,7 +28,7 @@ export const rowRoutes = ({
       return rows.listRows(target, cat, cat.table(req.params.table), req.body, viewer(req, req.body.clock))
     })
 
-  app.post<{ Params: TableParams; Body: { values: Record<string, CellValue>; number?: Numbering; /** 照哪一份表單填的，要符合它的規定。 */ form?: string } }>('/api/databases/:db/tables/:table/rows', { schema: { body: object({ values, number: numbering, form: id }, ['values']) } },
+  app.post('/api/databases/:db/tables/:table/rows', { schema: { body: object({ values, number: numbering, form: id }, ['values']) } },
     (req) => writeLogged(req, async (tx, cat, table, log): Promise<Row> => {
       const { form } = req.body, view = form === undefined ? undefined : table.views.find((v) => v.id === form && v.kind === 'form' && v.config.form)
       if (form !== undefined && !view) throw new UserError('這份表單已經被刪除，請重新整理。', 409)
@@ -43,7 +43,7 @@ export const rowRoutes = ({
       log.push({ id: row.id!, action: 'insert' })
       return row
     }))
-  app.post<{ Params: TableParams; Body: Change }>('/api/databases/:db/tables/:table/changes',
+  app.post('/api/databases/:db/tables/:table/changes',
     { bodyLimit: 40 * 1024 * 1024, schema: { body: object({ update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES), remove: ids, restore: list(id, MAX_CHANGES), whole: { type: 'boolean' }, revive: { type: 'boolean' }, back: { type: 'boolean' }, spoken: { type: 'boolean' }, same: name, number: list(numbering, 200),
       others: list(object({ table: name, update: list(object({ id: name, values, expect: values }, ['id', 'values']), MAX_CHANGES) }, ['table', 'update']), 200),
       also: list(object({ table: name, remove: ids, restore: list(id, MAX_CHANGES) }, ['table']), 200) }) } },
@@ -61,7 +61,7 @@ export const rowRoutes = ({
       return { ...done, ...await followAll(req, cat, [{ table, log, same: req.body.same }, ...others]), ...await automate(req, cat, changed([{ table, log }, ...others])), ...await propose(req, target, cat) }
     })
 
-  app.post<{ Params: TableParams; Body: PasteRequest & { timeZone: string } }>('/api/databases/:db/tables/:table/paste',
+  app.post('/api/databases/:db/tables/:table/paste',
     { bodyLimit: 10 * 1024 * 1024, schema: { body: object({
       fields: list(name, 200), ids, rows: cells(1000), expect: list(values, 1000), addNames: { type: 'boolean' }, timeZone: name,
     }, ['fields', 'ids', 'rows', 'timeZone']) } },
@@ -71,7 +71,7 @@ export const rowRoutes = ({
       return paste(tx, cat, table, req.body, log)
     }))
 
-  app.post<{ Params: TableParams; Body: MergeRequest }>('/api/databases/:db/tables/:table/merge',
+  app.post('/api/databases/:db/tables/:table/merge',
     { schema: { body: object({ keep: name, remove: list(name, 20), values, seen: { type: 'object', additionalProperties: values, maxProperties: 21 } }, ['keep', 'remove', 'values']) } },
     async (req) => {
       const { target, cat } = await load(req)
@@ -82,24 +82,24 @@ export const rowRoutes = ({
     })
 
   /** 合併之前先看有幾筆連到其中任何一筆；同一筆用兩個欄位連過來只算一次。 */
-  app.post<{ Params: TableParams; Body: { ids: string[] } }>('/api/databases/:db/tables/:table/links', { schema: { body: object({ ids: list(name, 21) }, ['ids']) } }, async (req) => {
+  app.post('/api/databases/:db/tables/:table/links', { schema: { body: object({ ids: list(name, 21) }, ['ids']) } }, async (req) => {
     const { target, cat } = await load(req)
     return rows.linkCounts(target, cat, cat.table(req.params.table), req.body.ids)
   })
 
-  app.post<{ Params: TableParams; Body: CompareRequest & { timeZone: string } }>('/api/databases/:db/tables/:table/compare',
+  app.post('/api/databases/:db/tables/:table/compare',
     { bodyLimit: 10 * 1024 * 1024, schema: { body: object({ fields: list(name, 200), rows: cells(1000), key: list(name, 10), timeZone: name }, ['fields', 'rows', 'timeZone']) } },
     (req) => write(req, async (tx, cat) => {
       await useTimeZone(tx, req.body.timeZone)
       return compareRows(tx, cat, cat.table(req.params.table), req.body)
     }))
 
-  app.get<{ Params: RowParams }>('/api/databases/:db/tables/:table/rows/:id/backlinks', async (req) => {
+  app.get('/api/databases/:db/tables/:table/rows/:id/backlinks', async (req) => {
     const { target, cat } = await load(req)
     return rows.backlinks(target, cat, cat.table(req.params.table), req.params.id)
   })
 
-  app.get<{ Params: TableParams; Querystring: { search?: string } }>('/api/databases/:db/tables/:table/choices',
+  app.get('/api/databases/:db/tables/:table/choices',
     { schema: { querystring: object({ search: str }) } },
     async (req) => {
       const { target, cat } = await load(req)

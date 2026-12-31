@@ -1,5 +1,5 @@
 // 維護的人要處理的：可疑的、建議、定期確認、沒人用的表、誰在看，以及大家說哪裡有錯。
-import { type Proposal, CHECK_EVERY, type IdleAction, ownsTable, type Advice, type Clock, type TableCheck, type News, type Suggestion, type Week, NEVER, type Settled, adviceKey, seesAll } from '../../shared/types.ts'
+import { CHECK_EVERY, ownsTable, type Advice, type News, type Suggestion, type Week, NEVER, adviceKey, seesAll } from '../../shared/types.ts'
 import { suggestConnect } from '../table/connect.ts'
 import { Catalog } from '../table/catalog.ts'
 import { UserError } from '../errors.ts'
@@ -8,14 +8,14 @@ import { suggestSplits } from '../table/split.ts'
 import { suggestSpread } from '../table/spread.ts'
 import { careOf, keepers, quietOf } from './care.ts'
 import { tableOid } from '../row/trash.ts'
-import { type TableParams, object, list, name, type Params, clock, checkClock, type DatabaseParams, answered, proposed, id } from '../formats.ts'
+import { object, list, name, clock, checkClock, answered, proposed, id } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
 export const careRoutes = ({
   pool, app, databases, metaOf, idle, fresh, prefs, suspects, advice, history, handoff, reports, sprouts, load, owner, own, checkable,
 }: Context) => {
   /** 還要用、一直留著、收進封存區或拿回來：能調整這張表的人都可以決定。 */
-  app.put<{ Params: TableParams; Body: { to: IdleAction } }>('/api/databases/:db/tables/:table/idle', { schema: { body: object({ to: { type: 'string', enum: ['use', 'keep', 'free', 'archive', 'restore'] } }, ['to']) } }, async (req) => {
+  app.put('/api/databases/:db/tables/:table/idle', { schema: { body: object({ to: { type: 'string', enum: ['use', 'keep', 'free', 'archive', 'restore'] } }, ['to']) } }, async (req) => {
     const { db } = req.params, table = (await load(req)).cat.table(req.params.table)
     if (!ownsTable(table)) throw new UserError('只有建立這張表的人與管理者可以決定。', 403)
     const manager = await databases.manager(db)
@@ -27,7 +27,7 @@ export const careRoutes = ({
   })
 
   /** 打開表格時，最多提一件值得整理的事。 */
-  app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/advice', async (req): Promise<Advice[]> => {
+  app.get('/api/databases/:db/tables/:table/advice', async (req): Promise<Advice[]> => {
     const { target, cat, access } = await load(req)
     const table = cat.table(req.params.table)
     if (!table.can.alter || !table.primaryKey || !seesAll(table)) return []
@@ -41,21 +41,21 @@ export const careRoutes = ({
   })
 
   /** 按了「先不要」：跟著帳號，換一台電腦也不再問。 */
-  app.post<{ Params: TableParams; Body: { keys: string[][] } }>('/api/databases/:db/tables/:table/advice/decline', { schema: { body: object({ keys: list(list(name, 3), 200) }, ['keys']) } }, async (req) => {
+  app.post('/api/databases/:db/tables/:table/advice/decline', { schema: { body: object({ keys: list(list(name, 3), 200) }, ['keys']) } }, async (req) => {
     const { target, cat } = await load(req)
     await prefs.decline(await tableOid(target, cat, own(req, cat)), owner(req), req.body.keys)
     return {}
   })
 
   /** 自己維護的表大概有多少人在看；只有級距與部門，不說是誰。 */
-  app.get<Params>('/api/databases/:db/readers', async (req) => { const { target, cat } = await load(req); return prefs.readers(target, cat, owner(req)) })
+  app.get('/api/databases/:db/readers', async (req) => { const { target, cat } = await load(req); return prefs.readers(target, cat, owner(req)) })
 
-  app.post<{ Params: TableParams }>('/api/databases/:db/tables/:table/suspects', async (req) => {
+  app.post('/api/databases/:db/tables/:table/suspects', async (req) => {
     const { target, cat } = await load(req)
     return suspects.find(target, cat, cat.table(req.params.table), req.params.db)
   })
 
-  app.post<{ Params: TableParams; Body: { keys: string[]; undo?: boolean } }>('/api/databases/:db/tables/:table/settle',
+  app.post('/api/databases/:db/tables/:table/settle',
     { schema: { body: object({ keys: list({ type: 'string', pattern: '^[\\w-]{43}$' }, 500), undo: { type: 'boolean' } }, ['keys']) } },
     async (req) => {
       const { target, cat } = await load(req)
@@ -66,22 +66,22 @@ export const careRoutes = ({
     })
 
   /** 我的 AI 對可能有錯的資料提的建議，只有自己看得到。 */
-  app.get<Params>('/api/databases/:db/suggestions', async (req): Promise<Record<string, Suggestion[]>> => {
+  app.get('/api/databases/:db/suggestions', async (req): Promise<Record<string, Suggestion[]>> => {
     const { target, cat } = await load(req)
     return advice.all(owner(req), target, cat)
   })
 
   /** 上次看過之後，別人改了什麼。 */
-  app.get<Params>('/api/databases/:db/news', async (req): Promise<News> => {
+  app.get('/api/databases/:db/news', async (req): Promise<News> => {
     const { target, cat } = await load(req)
     return history.news(target, cat, owner(req))
   })
 
-  app.post<Params & { Body: { at: string } }>('/api/databases/:db/news/seen', { schema: { body: object({ at: { type: 'string', maxLength: 40 } }, ['at']) } },
+  app.post('/api/databases/:db/news/seen', { schema: { body: object({ at: { type: 'string', maxLength: 40 } }, ['at']) } },
     async (req) => { await load(req); await history.seen(owner(req), req.body.at); return {} })
 
   /** 每週整理：一整個星期（星期一到星期日）裡每張表的變化。ago 是往前幾週；unseen 是只有還沒看過才整理。 */
-  app.post<Params & { Body: { clock: Clock; ago: number; unseen?: boolean } }>('/api/databases/:db/weekly', { schema: { body: object({ clock, ago: { type: 'integer', minimum: 0, maximum: 51 }, unseen: { type: 'boolean' } }, ['clock', 'ago']) } },
+  app.post('/api/databases/:db/weekly', { schema: { body: object({ clock, ago: { type: 'integer', minimum: 0, maximum: 51 }, unseen: { type: 'boolean' } }, ['clock', 'ago']) } },
     async (req): Promise<Week> => {
       checkClock(req.body.clock)
       const { target, cat } = await load(req)
@@ -91,13 +91,13 @@ export const careRoutes = ({
       return { from, to, seen, tables: await history.week(target, cat, owner(req), at) }
     })
 
-  app.post<Params & { Body: Clock }>('/api/databases/:db/weekly/seen', { schema: { body: clock } },
+  app.post('/api/databases/:db/weekly/seen', { schema: { body: clock } },
     async (req) => { checkClock(req.body); await load(req); await prefs.sawWeek(owner(req), lastWeek(req.body.today).from); return {} })
-  app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/check/people', async (req) => {
+  app.get('/api/databases/:db/tables/:table/check/people', async (req) => {
     const { meta, table } = await checkable(req)
     return { people: (await meta.checkers(table)).map((p) => p.email) }
   })
-  app.put<{ Params: TableParams; Body: TableCheck }>('/api/databases/:db/tables/:table/check',
+  app.put('/api/databases/:db/tables/:table/check',
     { schema: { body: object({ every: { type: 'integer', enum: [...Object.keys(CHECK_EVERY).map(Number), NEVER] }, who: name }, ['every', 'who']) } },
     async (req) => {
       const { meta, table, target, cat } = await checkable(req)
@@ -108,24 +108,24 @@ export const careRoutes = ({
       if (who.id !== was.id && who.id !== req.me!.id) await handoff.tell(req.params.db, oid, who.id, was.email)
       return {}
     })
-  app.post<{ Params: TableParams }>('/api/databases/:db/tables/:table/check', async (req) => {
+  app.post('/api/databases/:db/tables/:table/check', async (req) => {
     const { meta, table } = await checkable(req)
     if (!await meta.confirm(table)) throw new UserError('這張表已經不用定期確認了。', 404)
     return {}
   })
-  app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/care', async (req) => {
+  app.get('/api/databases/:db/tables/:table/care', async (req) => {
     const { target, cat } = await load(req)
     return careOf(pool, target, cat, cat.table(req.params.table), owner(req))
   })
   /** 太久沒有人改、該問問負責的人的表格。 */
-  app.get<Params>('/api/databases/:db/quiet', async (req) => { const { target, cat } = await load(req); return quietOf(pool, target, cat, owner(req)) })
+  app.get('/api/databases/:db/quiet', async (req) => { const { target, cat } = await load(req); return quietOf(pool, target, cat, owner(req)) })
 
-  app.get<{ Params: DatabaseParams }>('/api/databases/:db/reports', async (req) => { const { target, cat } = await load(req); return reports.list(target, cat, owner(req)) })
-  app.post<{ Params: TableParams; Body: { row: string; note: string; changes?: Proposal[] } }>('/api/databases/:db/tables/:table/reports',
+  app.get('/api/databases/:db/reports', async (req) => { const { target, cat } = await load(req); return reports.list(target, cat, owner(req)) })
+  app.post('/api/databases/:db/tables/:table/reports',
     { schema: { body: object({ ...answered, note: { type: 'string', maxLength: 1000 }, changes: proposed }, ['row', 'note']) } },
     async (req) => { const { target, cat } = await load(req); await reports.add(target, cat, owner(req), req.params.table, req.body.row, req.body.note.trim(), req.body.changes ?? []); return {} })
   /** undo 是復原照他寫的改的那一步，這一件也跟著回到還沒處理。 */
-  app.post<{ Params: DatabaseParams & { id: string }; Body?: { how?: Settled; reply?: string; undo?: boolean } }>('/api/databases/:db/reports/:id/done',
+  app.post('/api/databases/:db/reports/:id/done',
     { schema: { body: { anyOf: [{ type: 'null' }, object({ how: { type: 'string', enum: ['applied', 'done', 'kept'] }, reply: { type: 'string', maxLength: 1000 }, undo: { type: 'boolean' } })] } } }, async (req) => {
       const { cat } = await load(req), { how = 'done', reply = '', undo } = req.body ?? {}
       if (undo) await reports.reopen(cat, owner(req), req.params.id)
@@ -135,5 +135,5 @@ export const careRoutes = ({
       }
       return {}
     })
-  app.post<{ Params: DatabaseParams; Body: { ids: string[] } }>('/api/databases/:db/reports/seen', { schema: { body: object({ ids: list(id) }, ['ids']) } }, async (req) => { await load(req); await reports.saw(owner(req), req.body.ids); return {} })
+  app.post('/api/databases/:db/reports/seen', { schema: { body: object({ ids: list(id) }, ['ids']) } }, async (req) => { await load(req); await reports.saw(owner(req), req.body.ids); return {} })
 }

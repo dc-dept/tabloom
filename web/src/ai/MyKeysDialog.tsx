@@ -39,7 +39,7 @@ export function MyKeysDialog({ database, tables, onReview, onChanged, onClose }:
       setMessage(`已更改「${form.name.trim()}」，馬上生效。`)
     } else {
       const { token } = await account.addMyKey(database.id, form, days)
-      if (hosted) setMessage(`「${form.name.trim()}」可以用了。平台上的 AI 助理替你做事時，就照這裡勾選的。`)
+      if (hosted || !token) setMessage(`「${form.name.trim()}」可以用了。平台上的 AI 助理替你做事時，就照這裡勾選的。`)
       else setShown({ key: { ...form, name: form.name.trim() }, token })
     }
     await load()

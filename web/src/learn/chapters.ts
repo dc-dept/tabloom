@@ -133,7 +133,7 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
 
   share: ({ database, table, owner }) => [
     owner && { go: 'list', open: INVITE, at: ['dialog.dialog[open] label::對方可以做什麼'], title: '邀請同事', text: '先選只能看或可以改，之後隨時能換。' },
-    owner && table.can.alter && closable(table).length > 0 && { open: ['[data-guide=hide]', '.popover .not-for || .popover .only-me button'], at: DIALOG, title: '這一欄，不給某些人看', text: '能整欄藏起來，或只遮住一部分。' },
+    owner && table.can.alter && closable(table).length > 0 && { open: ['[data-guide=hide] || [data-use=tools]', '?.popover.menu [data-use=hide]', '.popover .not-for || .popover .only-me button'], at: DIALOG, title: '這一欄，不給某些人看', text: '能整欄藏起來，或只遮住一部分。' },
     { open: ROW, at: ['.panel-tools button::複製這一筆的連結', '.panel-tools'], title: '傳一筆給同事', text: '對方打開連結就是這一筆，不能看的當場能申請。' },
     canKeep(table) && { open: [MENU, `${ITEM}看懂這張表`], at: DIALOG, title: '交給別人時，先看這一頁', text: '做什麼、誰在用、還沒處理的，都整理好了。' },
     { go: 'list', open: [...DATABASE, `${ITEM}${owner ? '關於、停用這個資料庫' : '關於這個資料庫'}`], at: DIALOG, title: '由誰負責、要留多久', text: owner ? '寫下用途和代理人，不用了也從這裡停用。' : '有問題要找誰，寫在這裡。' },

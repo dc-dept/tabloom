@@ -1,3 +1,5 @@
+import type { FieldChange, NewField } from '../../shared/table/api.ts'
+export type { NewField }
 import { KINDS, type StoredKind } from '../../shared/table/kinds.ts'
 import pg from 'pg'
 import { splitMulti, canLookUp, canSingleOut, CONVERTIBLE, isBorrowed, rollupOps, ROLLUP_PERIODS, ruleFields, ruleText, type ConvertPreview, type CellValue, type EditableKind, type Field, type FieldKind, type Lookup, type Rollup, type Table } from '../../shared/types.ts'
@@ -249,8 +251,6 @@ export async function dropTable(db: Db, cat: Catalog, table: Table) {
   await cat.meta.forgetTable(table.name)
 }
 
-export interface NewField { name: string; kind: EditableKind; options?: string[]; linkTable?: string }
-
 /** 太長時 PostgreSQL 會自己截斷，可能剩下半個中文字或變成同名。 */
 export function fit(name: string, bytes = 63) {
   while (Buffer.byteLength(name) > bytes) name = name.slice(0, -1)
@@ -410,17 +410,6 @@ export async function previewConversion(db: Db, cat: Catalog, table: Table, fiel
   checkConversion(table, field, to)
   const { written: _, original: __, ...preview } = await readTexts(db, cat.ref(table), asText(field), to, KINDS[to as StoredKind].pg, field.name)
   return preview
-}
-
-export interface FieldChange {
-  name?: string
-  kind?: EditableKind
-  /** was 是改名前的選項，已填的資料會跟著改。 */
-  options?: { name: string; was?: string }[]
-  /** 使用者看過預檢後同意清空的筆數。 */
-  acceptLoss?: number
-  /** 看不懂或會少掉單位的，把原文留在新的一欄。 */
-  keepOriginal?: boolean
 }
 
 /** 放原文的那一欄叫什麼。 */

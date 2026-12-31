@@ -1,5 +1,5 @@
 // 修改紀錄、回看某一天、改回去，以及刪除的資料。
-import { MAX_CHANGES, type PastQuery, type PastTable, type CellValue, type Change, type ImportReverted, type TableHistory } from '../../shared/types.ts'
+import { MAX_CHANGES, type PastTable, type CellValue, type Change, type ImportReverted, type TableHistory } from '../../shared/types.ts'
 import { applyChange } from './changes.ts'
 import { UserError } from '../errors.ts'
 import { tableAt } from './asof.ts'
@@ -7,11 +7,11 @@ import type { Entry } from './history.ts'
 import * as rows from './rows.ts'
 import * as schemaOps from '../table/schema.ts'
 import { checkRefs } from '../access/seen.ts'
-import { type TableParams, object, str, id, type RowParams } from '../formats.ts'
+import { object, str, id } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
 export const historyRoutes = ({ pool, app, history, trash, load, rescuer, checkRemoval, owner, guard, follow }: Context) => {
-  app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/history', async (req): Promise<TableHistory> => {
+  app.get('/api/databases/:db/tables/:table/history', async (req): Promise<TableHistory> => {
     const { target, cat } = await load(req)
     const table = cat.table(req.params.table)
     const { imports, edits: apart } = await history.imports(target, cat, table, req.params.db)
@@ -20,7 +20,7 @@ export const historyRoutes = ({ pool, app, history, trash, load, rescuer, checkR
   })
 
   /** 整張表在某一刻的樣子，只能看。 */
-  app.post<{ Params: TableParams; Body: PastQuery }>('/api/databases/:db/tables/:table/past',
+  app.post('/api/databases/:db/tables/:table/past',
     { schema: { body: object({ at: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}T[\\d:.]+Z$' }, show: { type: 'string', enum: ['changed', 'added', 'removed', 'all'] }, search: str, offset: { type: 'integer', minimum: 0 } }, ['at', 'show']) } },
     async (req): Promise<PastTable> => {
       const { target, cat } = await load(req)
@@ -28,7 +28,7 @@ export const historyRoutes = ({ pool, app, history, trash, load, rescuer, checkR
     })
 
   /** 把一次匯入整批改回。之後又有人改過、有別的資料連到的留著，不弄丟別人做的事。 */
-  app.post<{ Params: TableParams; Body: { id: string } }>('/api/databases/:db/tables/:table/history/revert', { schema: { body: object({ id }, ['id']) } }, async (req): Promise<ImportReverted> => {
+  app.post('/api/databases/:db/tables/:table/history/revert', { schema: { body: object({ id }, ['id']) } }, async (req): Promise<ImportReverted> => {
     const { target, cat, access } = await load(req)
     const table = cat.table(req.params.table)
     const { added, changed, edits } = await history.undoImport(target, cat, table, req.params.db, req.body.id)
@@ -55,12 +55,12 @@ export const historyRoutes = ({ pool, app, history, trash, load, rescuer, checkR
     return { removed: remove.length, reverted: update.size, changed: changed.size, linked: linked.size, cells: left.length, first: left[0] ? { name: left[0].name, field: left[0].field } : null, undo: remove.length > MAX_CHANGES ? null : done.undo, ...await follow(req, cat, table, log) }
   })
 
-  app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/trash', async (req) => {
+  app.get('/api/databases/:db/tables/:table/trash', async (req) => {
     const { target, cat } = await load(req)
     return trash.list(target, cat, cat.table(req.params.table), await rescuer(req), req.me!.email)
   })
 
-  app.get<{ Params: RowParams }>('/api/databases/:db/tables/:table/rows/:id/history', async (req) => {
+  app.get('/api/databases/:db/tables/:table/rows/:id/history', async (req) => {
     const { target, cat } = await load(req)
     return history.list(target, cat, cat.table(req.params.table), req.params.id, req.params.db)
   })

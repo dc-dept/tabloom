@@ -19,17 +19,14 @@ import { Dialog, Hint } from '../ui/ui.tsx'
 export function useHandoff(api: DatabaseApi | null, tables: Table[] | undefined, owner: boolean, { onHeirs, onHanded, onTable }: { onHeirs: () => void; onHanded: () => void; onTable: (table: string) => void }) {
   const [handed, setHanded] = useState<Handed[]>([])
   const [leaving, setLeaving] = useState<Leaving[]>([])
-  /** 說了看過、伺服器還沒記下的；這時讀到的是舊的，不能又放回來。 */
-  const seen = useRef(new Set<string>()), turn = useRef(0)
+  /** 第幾次問；看過之前問的那幾次，回來時還寫著沒看過，不能拿來用。 */
+  const asked = useRef(0)
   const load = useCallback(async () => {
     if (!api) return
-    const now = ++turn.current, skip = new Set(seen.current)
-    await Promise.all([api.handed().then((list) => { if (now === turn.current) setHanded(list.filter((h) => !skip.has(h.table))) }, () => {}), owner && api.leaving().then(setLeaving, () => {})])
+    const turn = ++asked.current
+    await Promise.all([api.handed().then((list) => { if (turn === asked.current) setHanded(list) }, () => {}), owner && api.leaving().then(setLeaving, () => {})])
   }, [api, owner])
-  useEffect(() => { seen.current.clear(); setHanded([]); setLeaving([]) }, [api])
-  // 送到時可能已經換到另一個資料庫。
-  const latest = useRef(load)
-  useEffect(() => { latest.current = load })
+  useEffect(() => { setHanded([]); setLeaving([]) }, [api])
   useEffect(() => {
     if (!tables?.length) return
     const again = () => void load()
@@ -37,11 +34,7 @@ export function useHandoff(api: DatabaseApi | null, tables: Table[] | undefined,
     addEventListener('focus', again)
     return () => removeEventListener('focus', again)
   }, [load, tables])
-  const saw = (table: string) => {
-    turn.current++; seen.current.add(table)
-    setHanded((now) => now.filter((h) => h.table !== table))
-    void api?.sawHanded(table).catch(() => {}).then(() => { seen.current.delete(table); return latest.current() })
-  }
+  const saw = (table: string) => { asked.current++; setHanded((now) => now.filter((h) => h.table !== table)); void api?.sawHanded(table).catch(() => {}).then(load) }
   const duties = useMemo((): Duty[] => [
     ...(leaving.length ? [{ key: 'leaving', text: leaving.length > 1 ? `有 ${leaving.length} 張表要決定由誰負責` : `「${leaving[0]!.table}」由誰負責？`, count: leaving.length, title: leaving.some((l) => l.days === null) ? '原本負責的人離開了' : '負責的人很久沒進來了', open: onHeirs }] : []),
     ...(handed.length > 1 ? [{ key: 'handed', text: `有 ${handed.length} 張表交給你負責`, count: handed.length, open: onHanded }] : handed.map((h) => ({ key: 'handed', text: `「${h.table}」交給你負責`, count: 1, ...(h.from && { title: `原本是 ${shortName(h.from)}` }), open: () => onTable(h.table) }))),

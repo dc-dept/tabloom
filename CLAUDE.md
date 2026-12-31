@@ -47,6 +47,8 @@
 
 API 寫在 `server/<資料夾>/*Routes.ts`，由 `server/app.ts` 接起來。每個檔案從 `Context` 拿自己要用的：`context.ts` 是啟動時建立的物件，`editing.ts` 是讀取與修改表格共用的做法，`formats.ts` 是好幾個功能都用到的格式檢查。`test/layout.test.ts` 會擋下放錯地方的。
 
+每個 API 的網址、要送什麼與回傳什麼，寫在 `shared/<功能>/api.ts`，畫面（`web/src/api.ts`）與伺服器都從那裡取型別，只改一邊就通不過型別檢查。伺服器另外用 `schema` 檢查實際收到的內容。給外部程式用的 `/api/v1`、`/mcp` 不在這裡。
+
 欄位類型（名稱、符號、PostgreSQL 型別、能不能分組…）只寫在 `shared/table/kinds.ts`，伺服器、畫面、設定資料庫與給 AI 看的說明都從那裡取。
 
 測試仍放在 `test/` 與 `ux/`，檔名和功能相同。

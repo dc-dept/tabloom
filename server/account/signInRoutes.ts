@@ -2,9 +2,9 @@
 import type { FastifyReply } from 'fastify'
 import { within } from '../site.ts'
 import { CALLBACK, explain, FLOW_SECONDS, SignInError } from './oidc.ts'
-import { CHAPTERS, type Chapter, type TourAt } from '../../shared/learn/tour.ts'
+import { CHAPTERS } from '../../shared/learn/tour.ts'
 import { readBrand, saveBrand, saveDisplay, saveToured } from './brand.ts'
-import { BRAND_NAME, LOGO_LENGTH, LOGO_PATTERN, SIZES, THEMES, type Brand, type Display } from '../../shared/account/theme.ts'
+import { BRAND_NAME, LOGO_LENGTH, LOGO_PATTERN, SIZES, THEMES } from '../../shared/account/theme.ts'
 import { object, name, secretText } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
@@ -28,16 +28,16 @@ export const signInRoutes = ({
 
   app.get('/api/me', { config: open }, async (req) => ({ me: req.me, companySignIn: oidc !== null || platform !== null, ordering, voice: voice !== null, brand: await readBrand(pool) }))
 
-  app.put<{ Body: Display }>('/api/me/display', { schema: { body: object({ mode: { type: 'string', enum: ['auto', 'light', 'dark'] }, size: { type: 'integer', enum: SIZES }, density: { type: 'string', enum: ['compact', 'normal', 'roomy'] }, theme: { enum: [null, ...Object.keys(THEMES)] }, festive: { type: 'boolean' } }, ['mode', 'size', 'density', 'theme']) } },
+  app.put('/api/me/display', { schema: { body: object({ mode: { type: 'string', enum: ['auto', 'light', 'dark'] }, size: { type: 'integer', enum: SIZES }, density: { type: 'string', enum: ['compact', 'normal', 'roomy'] }, theme: { enum: [null, ...Object.keys(THEMES)] }, festive: { type: 'boolean' } }, ['mode', 'size', 'density', 'theme']) } },
     async (req) => { await saveDisplay(pool, req.me!.id, req.body); return {} })
-  app.put<{ Body: { chapter: Chapter | null; at?: TourAt | null } }>('/api/me/toured', { schema: { body: object({ chapter: { anyOf: [{ type: 'string', enum: Object.keys(CHAPTERS) }, { type: 'null' }] },
+  app.put('/api/me/toured', { schema: { body: object({ chapter: { anyOf: [{ type: 'string', enum: Object.keys(CHAPTERS) }, { type: 'null' }] },
     at: { anyOf: [object({ chapter: { type: 'string', enum: Object.keys(CHAPTERS) }, n: { type: 'integer', minimum: 0, maximum: 50 } }, ['chapter', 'n']), { type: 'null' }] } }, ['chapter']) } },
     async (req) => { await saveToured(pool, req.me!.id, req.body.chapter, req.body.at ?? null); if (req.body.chapter) sprouts.toured(req.me!.id, req.body.chapter); return {} })
 
-  app.put<{ Body: Brand }>('/api/brand', { preHandler: adminOnly, schema: { body: object({ name: { type: 'string', maxLength: BRAND_NAME }, color: { anyOf: [{ type: 'string', pattern: '^#[0-9a-f]{6}$' }, { type: 'null' }] }, logo: { anyOf: [{ type: 'string', maxLength: LOGO_LENGTH, pattern: LOGO_PATTERN }, { type: 'null' }] } }, ['name', 'color', 'logo']) } },
+  app.put('/api/brand', { preHandler: adminOnly, schema: { body: object({ name: { type: 'string', maxLength: BRAND_NAME }, color: { anyOf: [{ type: 'string', pattern: '^#[0-9a-f]{6}$' }, { type: 'null' }] }, logo: { anyOf: [{ type: 'string', maxLength: LOGO_LENGTH, pattern: LOGO_PATTERN }, { type: 'null' }] } }, ['name', 'color', 'logo']) } },
     async (req) => { await saveBrand(pool, req.body); return {} })
 
-  app.post<{ Body: { email: string; password: string } }>('/api/login',
+  app.post('/api/login',
     { config: open, schema: { body: object({ email: name, password: secretText }, ['email', 'password']) } },
     async (req, reply) => ({ me: await signIn(reply, await auth.login(req.body.email, req.body.password, req.ip)) }))
 
@@ -59,7 +59,7 @@ export const signInRoutes = ({
       return reply.redirect(home(`sign-in/${problem}`))
     }
 
-    app.get<{ Querystring: { to?: string } }>('/api/auth/oidc/login',
+    app.get('/api/auth/oidc/login',
       { config: open, schema: { querystring: object({ to: { type: 'string', maxLength: 1500 } }) } },
       async (req, reply) => {
         try {
@@ -81,7 +81,7 @@ export const signInRoutes = ({
       }
     })
 
-    app.get<{ Querystring: { code?: string; error?: string } }>(CALLBACK, { config: open }, async (req, reply) => {
+    app.get(CALLBACK, { config: open }, async (req, reply) => {
       // 從登入服務登出後也會回到這裡。
       if (!req.query.code && !req.query.error) return reply.redirect(home(''))
       flowCookie(reply, '', 0)
@@ -100,10 +100,10 @@ export const signInRoutes = ({
   }
 
   // 邀請碼放在內容而不是網址裡，才不會留在伺服器紀錄。
-  app.post<{ Body: { token: string } }>('/api/invite/check', { config: open, schema: { body: object({ token: name }, ['token']) } },
+  app.post('/api/invite/check', { config: open, schema: { body: object({ token: name }, ['token']) } },
     async (req) => ({ email: await auth.inviteEmail(req.body.token) }))
 
-  app.post<{ Body: { token: string; password: string } }>('/api/invite/accept',
+  app.post('/api/invite/accept',
     { config: open, schema: { body: object({ token: name, password: secretText }, ['token', 'password']) } },
     async (req, reply) => ({ me: await signIn(reply, await auth.acceptInvite(req.body.token, req.body.password)) }))
 }

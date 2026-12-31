@@ -13,6 +13,8 @@ const middle = async (l: Locator): Promise<[number, number]> => { const b = (awa
 const zone = { check: false, timeZone: 'Asia/Taipei' }
 type World = Awaited<ReturnType<typeof newWorld>>
 const shot = async (page: Awaited<ReturnType<World['open']>>, name: string) => { if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-${name}.png` }) }
+/** 電腦上收在最下面那一排，按別的地方就收起來；要看時再打開。 */
+const unfold = async (page: Awaited<ReturnType<World['open']>>) => { const b = page.getByRole('group', { name: '哪些能改' }).getByRole('button', { name: /^哪些能改/ }); if (await b.getAttribute('aria-expanded') !== 'true') await b.click() }
 const go = async (page: Awaited<ReturnType<World['open']>>, table: string, name: string) => {
   await page.locator('.sidebar').getByText(table, { exact: true }).click()
   await view(page, name)
@@ -27,7 +29,7 @@ test('甘特圖標出拖著改、點開改與只能看的欄位；建議的欄�
   try {
     await go(page, '工程', '時程')
     const marks = page.getByRole('group', { name: '哪些能改' }), set = (how: string) => marks.locator(`[data-how=${how}] .need`).allTextContents()
-    // 平常收著，也說得出還能加幾欄；展開以後記得。
+    // 平常收著，也說得出還能加幾欄；打開後列在上方，不蓋住圖的工具。
     await marks.getByRole('button', { name: '哪些能改，還能加 3 欄' }).click()
     await marks.locator('[data-how=drag]').waitFor()
     await shot(page, 'timeline-before')
@@ -38,19 +40,17 @@ test('甘特圖標出拖著改、點開改與只能看的欄位；建議的欄�
     expect(await more.locator('.need').count()).toBe(3)
     await more.getByRole('button', { name: /^加上結束日/ }).click()
     await settings(page); await expect.poll(() => page.getByLabel('到哪天結束').inputValue()).toBe('結束日')
-    await page.keyboard.press('Escape'); await more.getByRole('button', { name: /^加上狀態/ }).click(); await settings(page)
+    await page.keyboard.press('Escape'); await unfold(page); await more.getByRole('button', { name: /^加上狀態/ }).click(); await settings(page)
     await expect.poll(() => page.locator('label', { hasText: /^顏色/ }).locator('select').inputValue()).toBe('狀態')
-    await page.keyboard.press('Escape'); await more.getByRole('button', { name: /^加上負責人/ }).click()
+    await page.keyboard.press('Escape'); await unfold(page); await more.getByRole('button', { name: /^加上負責人/ }).click()
     await more.waitFor({ state: 'detached' })
     await expect.poll(async () => (await set('drag')).length).toBe(2)
     expect((await set('open')).join()).toMatch(/負責人/)
     const { rows } = await world.pool.query(`select column_name as n from information_schema.columns where table_name = '工程'`)
     expect(rows.map((r) => r.n)).toEqual(expect.arrayContaining(['結束日', '負責人', '狀態']))
     await shot(page, 'timeline-after')
-    await page.reload()
-    await marks.locator('.need').first().waitFor()
     // 收起來以後，重新打開還是收著。
-    await page.getByRole('button', { name: '哪些能改' }).click()
+    await page.keyboard.press('Escape')
     await expect.poll(() => marks.locator('.need').count()).toBe(0)
     await page.reload()
     await page.locator('.time-bar').first().waitFor()
@@ -77,19 +77,20 @@ test('圖表：算出來的欄位標成只能看，改資料時能拖的才有�
     await marks.getByText('按「改資料」就能改').waitFor()
     await shot(page, 'chart')
     await page.getByRole('button', { name: '改資料' }).click()
+    await unfold(page)
     // 十月與十二月各一筆，拖得動；十一月是兩筆加起來的，沒有握把。
     await expect.poll(() => page.locator('.pull-grip').count()).toBe(2)
     expect(await set('drag')).toContain('數量')
     await page.getByText('沒有握把的是好幾筆加起來的').waitFor()
     await shot(page, 'chart-edit')
-    await go(page, '採購', '各部門總價')
+    await go(page, '採購', '各部門總價'); await unfold(page)
     await expect.poll(() => set('fixed')).toContain('總價')
     await shot(page, 'chart-fixed')
-    await go(page, '採購', '進度')
+    await go(page, '採購', '進度'); await unfold(page)
     await expect.poll(() => set('drag')).toContain('狀態')
     expect(await set('fixed')).toContain('總價')
     await shot(page, 'kanban')
-    await go(page, '採購', '採購日曆')
+    await go(page, '採購', '採購日曆'); await unfold(page)
     await expect.poll(() => set('drag')).toContain('日期')
     await shot(page, 'calendar')
   } finally { await page.context().close(); await world.close() }
@@ -111,7 +112,9 @@ test('手機上按「哪些能改」才列出來', { timeout: 60_000 }, async ()
     await page.getByRole('button', { name: '其他工具' }).click()
     expect(await marks.locator('.need').count()).toBe(0)
     await marks.getByRole('button', { name: '哪些能改' }).click()
-    await marks.locator('[data-how=drag] .need').first().waitFor()
+    // 按了要一直看得到，不能閃一下就跟著工具收起來。
+    await page.waitForTimeout(400)
+    expect(await marks.locator('[data-how=drag] .need').first().isVisible()).toBe(true)
     await shot(page, 'phone-open')
   } finally { await page.context().close(); await world.close() }
 })

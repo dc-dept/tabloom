@@ -95,10 +95,13 @@ export function nextMove(way: Move[], /** 填好的格子；捲到旁邊、看�
     // 手機上打開了畫面的清單，是要換到那一個。
     const back = layer.matches('.more-tabs *') && all(layer, 'button:not([aria-current])').find((e) => plain(e.textContent) === plain(on))
     if (back) return { e: back }
+    // 手機上寬表的排法蓋住整張表，這裡面沒有要按的就先收起來。
+    const fold = layer.matches('.wide-setup') && matchMedia('(max-width: 760px)').matches && all(layer, '.close')[0]
+    if (fold) return { e: fold }
   }
   // 和這一步無關、自己打開的視窗，不替他按裡面的按鈕。
   if (dialog) return open(dialog)[0] ?? (led || way.some((m) => find(m, dialog)) ? save(dialog) : undefined)
-  for (const panel of all(document, '.panel, .bar-card')) {
+  for (const panel of all(document, '.panel, .bar-card, .cell-panel')) {
     const [first] = open(panel)
     if (first) return first
     if (way.some((m, i) => i > 0 && find(m, panel))) return save(panel)

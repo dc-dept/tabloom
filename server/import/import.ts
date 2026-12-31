@@ -1,3 +1,5 @@
+import type { ImportRequest, NewTableImport } from '../../shared/import/api.ts'
+export type { ImportRequest, NewTableImport }
 import { createHash } from 'node:crypto'
 import type pg from 'pg'
 import { unlike } from '../../shared/row/identity.ts'
@@ -5,7 +7,7 @@ import { similarFinder } from '../../shared/import/match.ts'
 import { isFilesValue } from '../../shared/row/files.ts'
 import { isPictureValue } from '../../shared/row/pictures.ts'
 import { KEY_NAME, normalizeCell, splitCell } from '../../shared/import/csv.ts'
-import { canAddName, canBeUnique, canMatch, MAX_CHANGES, ruleText, sortIds, splitMulti, type AddedNames, type EditableKind, type Field, type ImportResult, type NewNames, type Row, type Table } from '../../shared/types.ts'
+import { canAddName, canBeUnique, canMatch, MAX_CHANGES, ruleText, sortIds, splitMulti, type AddedNames, type Field, type ImportResult, type NewNames, type Row, type Table } from '../../shared/types.ts'
 import { wholePercent } from '../../shared/row/values.ts'
 import type { Catalog } from '../table/catalog.ts'
 import { updateRows } from '../row/changes.ts'
@@ -15,25 +17,6 @@ import { UserError } from '../errors.ts'
 import { filled, keyOf } from '../table/rules.ts'
 import { getRows, holdAdd, holdsAdd, labelOf, oddValue, saveCells, valueExpr } from '../row/rows.ts'
 import { addField, createTable } from '../table/schema.ts'
-
-export interface ImportRequest {
-  /** 每一欄要寫入的欄位名稱，和 rows 的每一列對應。 */
-  fields: string[]
-  rows: string[][]
-  /** 依這個欄位找出同一筆並更新；沒有的話全部新增。 */
-  match?: string
-  /** 連結的欄位裡對方還沒有的名稱，一起加進去。 */
-  addNames?: boolean
-  check?: boolean
-  /** 不要放進去的列，從 0 開始。 */
-  skip?: number[]
-  /** 檢查時回傳的 merge.seen。 */
-  seen?: Record<number, string>
-  /** 從哪個檔案匯入，記在修改紀錄裡。 */
-  file?: string
-}
-
-export interface NewTableImport extends ImportRequest { name: string; kinds: EditableKind[] }
 
 const fold = (s: string) => s.trim().toLowerCase()
 

@@ -23,15 +23,11 @@ export const AFTER = 9
 export const MAX_MORE = 300
 
 const stepName = (event: string) => { const [kind, key = ''] = event.split('.'); return (kind === 'screen' ? SCREENS : kind === 'open' ? TASKS : CLICKS)[key] }
-/** 當時的情況。site 是布在哪裡（部署時取的名字），error 是剛跳出過的說明，已經拿掉名稱與數字。 */
-export interface Around { site?: string | null; device?: string; role?: string; error?: string }
-/** 附在意見後面的一句，讓看的人知道卡在哪裡；只有畫面與功能的名稱，不含表格名稱與內容。送出前的畫面顯示的也是這一句。 */
-export function contextOf(screen: string, steps: string[], version: string | null, { site, device, role, error }: Around = {}) {
+/** 附在意見後面的一句，site 是布在哪裡（部署時取的名字）；讓看的人知道卡在哪裡；只有畫面與功能的名稱，不含表格名稱與內容。送出前的畫面顯示的也是這一句。 */
+export function contextOf(screen: string, steps: string[], version: string | null, site: string | null = null) {
   const names = steps.map(stepName).filter(Boolean)
-  return `（在「${SCREENS[screen] ?? screen}」${names.length ? `，剛才用過：${names.join('、')}` : ''}${site || version ? `，${[site, version && `tabloom ${version.slice(0, 40)}`].filter(Boolean).join('的 ')}` : ''}${[device, role].filter(Boolean).map((s) => `，${s}`).join('')}${error ? `，剛才跳出：${error}` : ''}）`
+  return `（在「${SCREENS[screen] ?? screen}」${names.length ? `，剛才用過：${names.join('、')}` : ''}${site || version ? `，${[site, version && `tabloom ${version.slice(0, 40)}`].filter(Boolean).join('的 ')}` : ''}）`
 }
-/** 說明裡的名稱、數字與英文可能是資料，只留下句子。代碼與編號不是資料，查得到伺服器的紀錄。 */
-export const plainError = (text: string) => text.replace(/「[^」]*」?/g, '「…」').replace(/（代碼 .*$/s, '').replace(/[A-Za-z0-9][\w@.:/%+-]*/g, '…').replace(/\s+/g, ' ').trim().slice(0, 100)
 
 const ROUND = '①②③④⑤⑥⑦⑧⑨⑩'
 export const MAX_MARKS = ROUND.length

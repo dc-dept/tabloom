@@ -1164,6 +1164,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
   const [pill, setPill] = useState('')
   const byPill = !!pill && pill === JSON.stringify([db, table.name, view?.id, config.filters]) && !tool
   const status = layout || isForm || (view && saved.filters.length) || config.match === 'any' ? undefined : statusField(table)
+  const [ideas, setIdeas] = useState(false)
   const [gainsHidden, setGainsHidden] = useState(() => gainsClosed(gainsKey))
   /** 攤開的欄位接著加下一個月；不動表格的結構，所以隨時可以拿掉。 */
   const addCell = (field: Field, { name, at }: { name: string; at: string }) => {
@@ -1414,6 +1415,8 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
   const signs = [...new Map([table, ...(layout?.page ? (config.tiles ?? []).flatMap((x) => tables.find((t) => t.name === x.table) ?? []) : [])].flatMap((t) => signsFor(t, tables)).map((s) => [s.table, s])).values()]
   // 先留好位置，讀到時旁邊的按鈕才不會跳走。
   const careLine = !isForm && <div className="care-line"><CheckedOn table={table} version={version} onEdit={keeper ? () => setModal({ type: 'check' }) : null} /></div>
+  /** 電腦上資料上方最多兩排：誰負責、連到哪些表放到最下面，要看時才找得到，平常不和資料搶。 */
+  const low = !phone && !isForm && !layout?.page
   const switcher = (
     <ViewTabs phone={phone} tight={table.name.length > 3} options={view && own ? [
       { text: '改名', run: () => setModal({ type: 'renameView' }) },
@@ -1463,9 +1466,16 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
   const toConfirm = keeper && (table.check?.mine ? isStale(table) : !!quiet && !table.check)
   const offers = !quiet && !question && !sampling && !(counts && counts.key === `${queryKey} ${version}`) && (!view || (lasting && view.kind === 'grid')) && !gainsHidden && !(table.check?.mine && isStale(table)) && !quiet && !handed && !fixing && (lasting || (!dirty && !tool)) && total > 0 && gains.length > 0 && (
         <section className="gains" aria-label="這張表還能幫你">
-          <strong>{phone ? '還可以' : '這張表還能幫你'}</strong>
-          {gains.slice(0, 3).map((g) => <button key={g.text} data-use="gain" title={g.why} onClick={() => gain(g.action)}>{g.text}</button>)}
-          <button className="icon" data-use="gain-close" aria-label="不再顯示這些建議" title="這張表不再顯示這些建議" onClick={() => { closeGains(gainsKey); setGainsHidden(true) }}>✕</button>
+          {/* 電腦上最有用的那一個直接看得到、按一下就做；其他的收在後面。 */}
+          {!phone && <button className="link" data-use="gain" title={gains[0]!.why} onClick={() => gain(gains[0]!.action)}>{gains[0]!.text}</button>}
+          {!phone && <div className="anchor"><button type="button" className="link more-ideas" aria-label="其他建議" aria-expanded={ideas} onClick={() => setIdeas(!ideas)}>{gains.length > 1 ? `還有 ${Math.min(3, gains.length) - 1} 個建議 ▾` : '▾'}</button>
+            {ideas && <Popover onClose={() => setIdeas(false)} className="menu up">
+              {gains.slice(1, 3).map((g) => <MenuItem key={g.text} text={g.text} hint={g.why ?? ''} onClick={() => { setIdeas(false); gain(g.action) }} />)}
+              <MenuItem text="不再顯示這些建議" onClick={() => { setIdeas(false); closeGains(gainsKey); setGainsHidden(true) }} />
+            </Popover>}</div>}
+          {phone && <strong>還可以</strong>}
+          {phone && gains.slice(0, 3).map((g) => <button key={g.text} data-use="gain" title={g.why} onClick={() => gain(g.action)}>{g.text}</button>)}
+          {phone && <button className="icon" data-use="gain-close" aria-label="不再顯示這些建議" title="這張表不再顯示這些建議" onClick={() => { closeGains(gainsKey); setGainsHidden(true) }}>✕</button>}
         </section>
       )
   return (
@@ -1531,9 +1541,9 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
           <Peers />
         </div>
         {phone && !choosing && (pickable || careAt === 'row') && <div className="pick-line">{careAt === 'row' && careLine}{pickable && <button className="link" onClick={() => setPicking(true)}>選取</button>}</div>}
-        {!isForm && !layout?.page && !(phone && (editable || own)) && <LinkedRow db={db} table={table} tables={tables} onMap={onMap} />}
+        {!isForm && !low && !layout?.page && !(phone && (editable || own)) && <LinkedRow db={db} table={table} tables={tables} onMap={onMap} />}
         {/* 比較晚才讀到，所以放在後面，要按的表名才不會移動。 */}
-        {!phone && careLine}
+        {!phone && !low && careLine}
         {!tucked && switcher}
         {isForm ? own && (
           <div className="toolbar">
@@ -1819,6 +1829,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
             {table.can.delete && <button className="danger" title={table.restorable ? '刪除後可以復原' : undefined} onClick={() => askRemove(chosen())}>刪除 {checked.size} 筆{table.restorable && <small aria-hidden>可復原</small>}</button>}
             <button className="link" onClick={() => { setChecked(new Set()); setPicking(false) }}>取消選取</button></span>
         ) : page && !beside && <span>共 {total.toLocaleString()} 筆{table.limit ? <span className="hint" title={limitText(table)}>。管理者設定你只看得到部分資料</span> : partly.length > 0 && <span className="hint partial">。{partly.map((f) => `「${f.name}」`).join('、')}只算你看得到的資料</span>}</span>}
+        {low && !checked.size && <div className="about"><LinkedRow db={db} table={table} tables={tables} onMap={onMap} />{careLine}</div>}
         {!checked.size && rangeOffer}
         {!(phone && cards) && !checked.size && offers}
         {!checked.size && !notice && <SavedMark />}

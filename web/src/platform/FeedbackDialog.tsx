@@ -10,16 +10,9 @@ import { Dialog, Hint } from '../ui/ui.tsx'
 export const StateMark = ({ state }: { state: FeedbackState }) => <span className="feedback-state" data-state={state}>{STATES[state]}</span>
 export const dayOf = (at: string) => new Date(at).toLocaleDateString('zh-TW', { month: 'numeric', day: 'numeric' })
 
-/** 用什麼裝置看的；只有種類與大小，認不出是誰。 */
-const deviceOf = (phone: boolean) => {
-  const ua = navigator.userAgent, browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : ''
-  const style = getComputedStyle(document.documentElement).colorScheme, dark = style === 'dark' || (style !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
-  return [`${phone ? '手機' : '電腦'} ${innerWidth}×${innerHeight}`, browser, dark ? '深色' : '淺色'].filter(Boolean).join(' ')
-}
-
 /** 任何人都能寫，管理員在「大家的意見」看到；附上 email 的，回覆會出現在「我提過的」。打開就截好後面的畫面，也能去別頁再截幾個，一起送。
  *  平台上有專門收需求的服務（pool）時，先放到那裡當草稿，本人打開看過、送出才算數。 */
-export function FeedbackDialog({ mine, pool, version, site, role, onSeen, onSent, onClose }: Omit<Voices, 'waiting'> & { /** 他在這個資料庫能做什麼。 */ role: string; onSeen: () => void; onSent: () => void; onClose: () => void }) {
+export function FeedbackDialog({ mine, pool, version, site, onSeen, onSent, onClose }: Omit<Voices, 'waiting'> & { onSeen: () => void; onSent: () => void; onClose: () => void }) {
   // 有新的回覆時先看回覆。
   const [reading, setReading] = useState(() => mine.some((f) => f.fresh))
   // 剛打開時還沒看過的，看的時候要一直標著。
@@ -28,8 +21,6 @@ export function FeedbackDialog({ mine, pool, version, site, role, onSeen, onSent
   const [named, setNamed] = useState(true)
   const [sent, setSent] = useState<(Said & { count: number }) | null>(null)
   const [placed, setPlaced] = useState(true), [leaving, setLeaving] = useState(false)
-  const [device] = useState(() => deviceOf(matchMedia('(max-width: 760px)').matches))
-  const around = (i: Item) => ({ device, ...(role && { role }), ...(i.error && { error: i.error }) })
   // 手機上不自動跳出鍵盤，先看得到圖。
   useEffect(() => { back(); if (!items.length) void shoot() }, [])
   // 那邊會記下是誰，截圖也可能有資料，所以這兩種留在 tabloom。
@@ -40,7 +31,7 @@ export function FeedbackDialog({ mine, pool, version, site, role, onSeen, onSent
     // 一個畫面是一則，各自有回覆；中途失敗時，送好的先拿掉，再按一次才不會重複。
     for (const i of items) {
       const shot = await bake(i)
-      const now = await account.sendFeedback({ text: writtenOf(circled(i), i.text), screen: i.screen, named, shots: shot ? [shot] : [], ...(placed && { steps: i.steps, around: around(i) }), pool: poolable(i) })
+      const now = await account.sendFeedback({ text: writtenOf(circled(i), i.text), screen: i.screen, named, shots: shot ? [shot] : [], ...(placed && { steps: i.steps }), pool: poolable(i) })
       said = { ...said, ...now }
       drop(i.key)
     }
@@ -107,7 +98,7 @@ export function FeedbackDialog({ mine, pool, version, site, role, onSeen, onSent
           <label className="toggle"><input type="checkbox" checked={named} onChange={(e) => setNamed(e.target.checked)} />附上我的 email，讓我看得到回覆</label>
           {!named && <Hint>不會記下是誰寫的，所以也沒辦法回覆你。</Hint>}
           <label className="toggle"><input type="checkbox" checked={placed} onChange={(e) => setPlaced(e.target.checked)} />附上我剛才在做什麼</label>
-          {placed && item && <p className="hint feedback-context">{contextOf(item.screen, item.steps, version, { ...around(item), site })}</p>}
+          {placed && item && <p className="hint feedback-context">{contextOf(item.screen, item.steps, version, site)}</p>}
           {pool && item && <Hint>{poolable(item) ? `會先放到「${pool}」，你打開看過、按送出才算數。` : `這一則會交給 tabloom 的管理員，不會放到「${pool}」。`}</Hint>}
           {(problem || error) && <p className="error" role="alert">{problem || error}</p>}
           {leaving ? <div className="actions" role="alert"><span>還沒送出，關掉就不見了。</span><button type="button" onClick={() => setLeaving(false)}>繼續寫</button><button type="button" onClick={close}>不要了</button></div>

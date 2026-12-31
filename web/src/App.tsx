@@ -346,7 +346,8 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const duties = useMemo(() => [...asks, ...programs, ...others], [asks, programs, others])
   const finding = place.find !== undefined && !!current?.tables.length && !greeting && !pasting && !asking && !relating
   const keeps = !!current?.tables.some((t) => t.can.update)
-  const busy = keeps || duties.length > 0 // 只能看的人也會有要確認、要知道的事。
+  // 只能看的人也會有要確認、要知道的事；一開始就放好，不要讀完才冒出來把下面的表格往下推，害人按到別的。
+  const busy = !!current?.tables.length || duties.length > 0
   const doing = place.todo !== undefined && !!current && !greeting && !pasting && !asking && !relating
   const together = place.together !== undefined && !greeting && !pasting && !asking && !relating ? listed.find((t) => t.name === place.together) : undefined
   const { week, sawWeek } = useWeek(id && keeps ? api : null, id)
@@ -654,7 +655,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
         {modal === 'display' && <DisplayDialog onClose={close} />}
         {modal === 'brand' && <BrandDialog onClose={close} />}
         {modal === 'about' && <AboutDialog database={database!} onChanged={async () => { await reloadDatabases(); setDecided((n) => n + 1) }} onClose={close} />}
-        {modal === 'feedback' && voices && <FeedbackDialog {...voices} role={me.admin ? '管理員' : !database ? '' : database.owner ? '負責人' : database.access === 'edit' ? '可以改的人' : '只能看的人'} onSeen={hear} onSent={hear} onClose={close} />}
+        {modal === 'feedback' && voices && <FeedbackDialog {...voices} onSeen={hear} onSent={hear} onClose={close} />}
         {modal !== 'feedback' && <CollectBar onReview={() => setModal('feedback')} />}
         {modal === 'inbox' && <InboxDialog onChanged={hear} onClose={close} />}
         {modal === 'usage' && <UsageDialog onClose={close} />}

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect } from 'react'
 import { sessionHeader } from './hosted.ts'
 import { touring } from '../learn/touring.ts'
-import { MAX_TRAIL, plainError } from '../../../shared/platform/feedback.ts'
+import { MAX_TRAIL } from '../../../shared/platform/feedback.ts'
 import { CLICKS, DOING, type UsageItem } from '../../../shared/platform/usage.ts'
 
 // 記下哪個功能用了幾次、每個畫面停留多久，隔一陣子一起送出；不包含是誰，也不包含資料內容。
@@ -9,12 +9,6 @@ const waiting = new Map<string, UsageItem>()
 /** 最近用過的，新的在後面；給意見時附上，才知道卡在哪裡。 */
 let steps: string[] = []
 export const recentSteps = (now: string) => steps.filter((s) => s !== `screen.${now}`).slice(-MAX_TRAIL)
-/** 剛跳出過的說明，過一會兒就不算；只在這一頁的記憶體裡，給意見時附上。 */
-let failed = { at: 0, text: '' }
-const RECENT = 10 * 60_000
-export const recentError = () => (Date.now() - failed.at < RECENT ? failed.text : '')
-/** code 與 request 查得到伺服器的紀錄，不是資料。 */
-export const noteError = (text: string, code = '', request = '') => { failed = { at: Date.now(), text: [plainError(text), code && `代碼 ${code}`, request && `編號 ${request.slice(0, 40)}`].filter(Boolean).join('，') } }
 function add(event: string, n: number, seconds: number) {
   // 導讀自動打開的不算有人用。
   if (touring.now) return

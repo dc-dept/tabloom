@@ -51,16 +51,21 @@ export function useWide(table: Table, { config, search, version, within }: Layou
   const shape = JSON.stringify([wide.rows, wide.column, wide.cells, wide.every, wide.blocks, wide.sheet])
   // 換了排法、新的還沒讀到時，舊的那一頁欄和列都對不上，不能拿來畫。
   const [held, setHeld] = useState<{ shape: string; page: WidePage } | null>(null), [error, setError] = useState('')
-  const page = held?.shape === shape ? held.page : null, setPage = (p: WidePage) => setHeld({ shape, page: p })
+  const page = held?.shape === shape ? held.page : null
+  // 先問的可能後到：比畫面上的還早問的就不要了，不然剛寫好的會變回舊的。
+  const asked = useRef(0), shown = useRef(0), turns = useRef(new WeakMap<WidePage, number>())
+  const setPage = (p: WidePage) => { const turn = turns.current.get(p) ?? 0; if (turn >= shown.current) { shown.current = turn; setHeld({ shape, page: p }) } }
   const { match, filters } = config
   const body = JSON.stringify({ match, filters, within, search, wide, limit: PAGE, ...more })
-  const read = useCallback(() => api.wide(table.name, JSON.parse(body)), [api, table.name, body])
+  const read = useCallback(async (signal?: AbortSignal) => { const turn = ++asked.current, p = await api.wide(table.name, JSON.parse(body), signal); turns.current.set(p, turn); return p }, [api, table.name, body])
   useEffect(() => {
     const abort = new AbortController()
-    api.wide(table.name, JSON.parse(body), abort.signal).then((p) => { setPage(p); setError('') }, (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
+    read(abort.signal).then((p) => { setPage(p); setError('') }, (e: Error) => { if (!abort.signal.aborted) setError(e.message) })
     return () => abort.abort()
   }, [api, table, body, version, again])
-  return { page, setPage, error, read, body }
+  /** 這一頁比那一頁早問的。 */
+  const older = (a: WidePage, b: WidePage) => (turns.current.get(a) ?? 0) < (turns.current.get(b) ?? 0)
+  return { page, setPage, error, read, body, older }
 }
 
 /** 要寫進哪一格。page 是改的時候看到的內容，用來發現同事剛改過。 */
@@ -97,7 +102,7 @@ function Sheet(props: SheetProps) {
   const [at, setAt] = useState(was?.at ?? here()), [sheet, setSheet] = useState<string | null | undefined>(was?.sheet), [offset, setOffset] = useState(0)
   useEffect(() => { left.set(place, { at, sheet }) }, [at, sheet])
   const span = isDay(column) ? wide.span : undefined
-  const { page, setPage, error, read, body } = useWide(table, query, wide, { ...(wide.sheet && sheet !== undefined && { sheet }), ...(span && { at }), offset })
+  const { page, setPage, error, read, body, older } = useWide(table, query, wide, { ...(wide.sheet && sheet !== undefined && { sheet }), ...(span && { at }), offset })
   useEffect(() => { setOffset(0) }, [JSON.stringify([query.config.filters, query.search, wide, sheet])])
   const sheetField = table.fields.find((f) => f.name === wide.sheet), onSheet = page?.sheets ? page.sheet ?? null : undefined
 
@@ -108,8 +113,9 @@ function Sheet(props: SheetProps) {
 
   // 寫入一個接一個；連續改的先記在畫面上（overlay），等存好、讀到新的內容再換掉。
   const [overlay, setOverlay] = useState<ReadonlyMap<string, Put>>(new Map())
-  const waiting = useRef<{ put: Put; done: Done }[]>([]), sending = useRef(false), latest = useRef<WidePage | null>(null)
-  if (!sending.current) latest.current = page
+  const waiting = useRef<{ put: Put; done: Done }[]>([]), sending = useRef(false)
+  /** 自己寫過的格子，和寫完讀到的那一頁：接著改時，要用寫完後的內容比對，不然會以為是同事改的。 */
+  const mine = useRef<{ page: WidePage; cells: Set<string> } | null>(null)
   const reader = useRef({ read, body })
   reader.current = { read, body }
   /** 條件是「類別是差旅」時，新增的也要是差旅，不然填完就不見了。 */
@@ -122,13 +128,12 @@ function Sheet(props: SheetProps) {
     sending.current = true
     let finished!: () => void
     onWriting?.(new Promise<void>((done) => { finished = done }))
-    /** 自己這一輪寫過的格子：接著改時，要用寫完後的內容比對。 */
-    const wrote = new Set<string>()
     while (waiting.current.length) {
       const first = waiting.current[0]!.done, stop = waiting.current.findIndex((w) => w.done !== first), batch = waiting.current.splice(0, stop < 0 ? waiting.current.length : stop)
       const list = [...new Map(batch.map(({ put: p }, i) => [p.more ? `more ${i}` : spotOf(p), p])).values()]
       const edits = list.map((p): WideEdit => {
-        const cell = p.more ? null : cellAt(wrote.has(joinKeys([...p.keys, p.column])) ? latest.current! : p.page, p.keys, p.column), row = cell?.count === 1 ? cell.rows[0] : undefined
+        const own = mine.current, after = own?.cells.has(joinKeys([...p.keys, p.column])) && older(p.page, own.page) ? own.page : p.page
+        const cell = p.more ? null : cellAt(after, p.keys, p.column), row = cell?.count === 1 ? cell.rows[0] : undefined
         return { row: p.keys, column: p.column, field: p.field, ...(p.text !== undefined ? { text: p.text } : { value: p.value ?? null }), seen: row?.id ? { id: row.id, value: row.values[p.field] ?? null } : null, ...(p.more && { more: true }) }
       })
       const from = reader.current
@@ -141,11 +146,12 @@ function Sheet(props: SheetProps) {
         trouble = [wrong, busy, taken].filter(Boolean).join('；')
         said = first ? first(edits.length - r.rejected - r.skipped - r.taken) : null
       } catch (e) { trouble = `沒有儲存：${(e as Error).message}` }
-      list.forEach((p) => wrote.add(joinKeys([...p.keys, p.column])))
       onWritten?.(undo, said)
       const next = await reader.current.read().catch(() => null)
       if (next) {
-        latest.current = next
+        // 寫了第二次，前一次寫的也看得到；畫面都換成新的以後，就不必再記著。
+        const had = mine.current && list.some((p) => older(p.page, mine.current!.page)) ? mine.current.cells : []
+        mine.current = { page: next, cells: new Set([...had, ...list.map((p) => joinKeys([...p.keys, p.column]))]) }
         // 讀的時候換了頁，新的那一頁自己會讀。
         if (from.body === reader.current.body) setPage(next)
         const has = new Set(next.lines.map((l) => joinKeys(l.keys.map((k) => k.key)))), lost = !trouble && !!undo?.remove?.length && from.body === reader.current.body && list.some((p) => (query.config.filters.length > 0 || query.search) && has.has(joinKeys(p.keys)) && !cellAt(next, p.keys, p.column))

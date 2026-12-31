@@ -1,6 +1,6 @@
 // 貼在表上的告示。
-import { canKeep, type Clock, type Me } from '../../shared/types.ts'
-import { SIGN_DAYS, SIGN_LENGTH, type SignInput } from '../../shared/row/sign.ts'
+import { canKeep, type Me } from '../../shared/types.ts'
+import { SIGN_DAYS, SIGN_LENGTH } from '../../shared/row/sign.ts'
 import { isDate } from '../ai/data.ts'
 import { UserError } from '../errors.ts'
 import { tableOid } from './trash.ts'
@@ -14,7 +14,7 @@ export const signRoutes = ({ app, fresh, load }: Context) => {
     if (!canKeep(table)) throw new UserError('只有可以修改、也看得到全部資料的人能貼告示。', 403)
     return { target, cat, table: table.name }
   }
-  app.put<{ Params: TableParams; Body: SignInput & { clock: Clock } }>('/api/databases/:db/tables/:table/sign',
+  app.put('/api/databases/:db/tables/:table/sign',
     { schema: { body: object({ text: { type: 'string', minLength: 1, maxLength: SIGN_LENGTH }, until: { type: 'string', maxLength: 10 }, instead: name, clock }, ['text', 'until', 'clock']) } },
     async (req) => {
       const { target, cat, table } = await signable(req)
@@ -32,7 +32,7 @@ export const signRoutes = ({ app, fresh, load }: Context) => {
       fresh.signed(req.params.db, table)
       return {}
     })
-  app.delete<{ Params: TableParams }>('/api/databases/:db/tables/:table/sign', async (req) => {
+  app.delete('/api/databases/:db/tables/:table/sign', async (req) => {
     const { cat, table } = await signable(req)
     await cat.meta.removeSign(table)
     fresh.signed(req.params.db, table)

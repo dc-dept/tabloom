@@ -69,7 +69,7 @@ for (const phone of [false, true]) {
     await page.getByRole('button', { name: '送出 2 個畫面' }).click(); await page.getByText('2 個畫面各算一則').waitFor()
     const [second, first] = await newest()
     expect(first).toMatchObject({ shots: 1, text: expect.stringMatching(/^① .*找不到這個\n\n（在「/) })
-    expect(second).toMatchObject({ shots: 1, text: expect.stringMatching(/^字太小\n\n（在「.*(電腦|手機) \d+×\d+/) })
+    expect(second).toMatchObject({ shots: 1, text: expect.stringMatching(/^字太小\n\n（在「.*tabloom \d{4}-/) })
     await page.getByRole('button', { name: '關閉', exact: true }).click()
 
     const me = await world.open(browser, { home: true }); me.setDefaultTimeout(8000)

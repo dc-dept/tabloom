@@ -2,13 +2,13 @@ import { useSyncExternalStore } from 'react'
 import { MAX_MARKS, MAX_SCREENS } from '../../../shared/platform/feedback.ts'
 import { preparePicture, toBlob, base64 } from '../row/pictures.tsx'
 import { copyScreen, partAt, type Part } from './capture.ts'
-import { currentScreen, recentError, recentSteps } from './usage.ts'
+import { currentScreen, recentSteps } from './usage.ts'
 
 /** 圈出來或塗掉的一塊，位置是佔整張圖的比例。 */
 export interface Mark { hide: boolean; x: number; y: number; w: number; h: number; /** 圈到的是哪一個按鈕或欄位；認不出來是 null。 */ part: string | null; note: string }
 interface Picture { url: string; data: Blob }
 /** 一個畫面，送出後是一則意見。自己放的圖沒有 covered；只寫字的沒有圖。 */
-export interface Item { key: number; open: Picture | null; covered: Picture | null; cover: boolean; parts: Part[]; marks: Mark[]; text: string; screen: string; steps: string[]; error: string }
+export interface Item { key: number; open: Picture | null; covered: Picture | null; cover: boolean; parts: Part[]; marks: Mark[]; text: string; screen: string; steps: string[] }
 
 /** 還沒送出的，換頁也留著；只在這一頁的記憶體裡，重新整理就沒有了。going 是正在逛別頁、等著再截。 */
 interface State { items: Item[]; at: number; going: boolean; busy: boolean; problem: string }
@@ -24,7 +24,7 @@ const keep = (data: Blob): Picture => ({ data, url: URL.createObjectURL(data) })
 const free = (i: Item) => { for (const p of [i.open, i.covered]) if (p) URL.revokeObjectURL(p.url) }
 const add = (item: Partial<Item>) => {
   const screen = item.screen ?? (currentScreen() || 'grid')
-  const added: Item = { key: made++, open: null, covered: null, cover: false, parts: [], marks: [], text: '', screen, steps: recentSteps(screen), error: recentError(), ...item }
+  const added: Item = { key: made++, open: null, covered: null, cover: false, parts: [], marks: [], text: '', screen, steps: recentSteps(screen), ...item }
   set({ items: [...state.items, added], at: state.items.length })
   return added
 }

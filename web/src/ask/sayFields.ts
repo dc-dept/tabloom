@@ -25,7 +25,7 @@ export const flash = (changes: { id: string; values: Record<string, unknown> }[]
     })
     row?.scrollIntoView({ block: 'nearest' })
     for (const el of cells.length ? cells : row ? [row] : []) {
-      const mark = (to: string) => ({ boxShadow: `inset 0 0 0 2px ${to}` }), color = getComputedStyle(el).getPropertyValue('--accent') || '#0f766e'
+      const mark = (to: string) => ({ boxShadow: `inset 0 0 0 2px ${to}` }), color = getComputedStyle(el).getPropertyValue('--accent') || '#1c5546'
       el.animate([mark(color), mark(color), mark('transparent')], { duration: 3200, easing: 'ease-in' })
     }
   }

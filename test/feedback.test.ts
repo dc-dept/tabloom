@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import { AFTER, answersIn, briefOf, contextOf, plainError, writtenOf, type Feedback, type Inbox, type MyFeedback } from '../shared/platform/feedback.ts'
+import { AFTER, answersIn, briefOf, contextOf, writtenOf, type Feedback, type Inbox, type MyFeedback } from '../shared/platform/feedback.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 
@@ -110,10 +110,9 @@ test('整理給開發的文字不帶是誰提的；開發寫回來的讀得懂',
     { id: '12', state: 'planned', reply: '下個月加上' }, { id: '13', state: 'declined', reply: '會多一個步驟' }])
 })
 
-test('附上布在哪裡、版本、裝置、角色與剛跳出的說明；說明裡的名稱和數字不留', () => {
-  const error = plainError('「客戶名單」的「電話」不能是 0912-345-678，請改 abc@x.com（代碼 23505）')
-  expect(error).toBe('「…」的「…」不能是 …，請改 …')
-  expect(contextOf('grid', [], '2026-12-31', { site: '測試區', device: '手機 390×844 Safari 淺色', role: '負責人', error })).toBe(`（在「表格」，測試區的 tabloom 2026-12-31，手機 390×844 Safari 淺色，負責人，剛才跳出：${error}）`)
+test('附上布在哪裡與版本；圈起來的每一處照圖上的編號寫', () => {
+  expect(contextOf('grid', [], '2026-12-31', '測試區')).toBe('（在「表格」，測試區的 tabloom 2026-12-31）')
+  expect(contextOf('grid', [], '2026-12-31')).toBe('（在「表格」，tabloom 2026-12-31）')
   expect(writtenOf([{ part: '「分組」按鈕', note: '找不到這個' }, { part: null, note: '' }], ' 想放大 ')).toBe('① 「分組」按鈕：找不到這個\n② 圈起來的地方\n\n想放大')
 })
 

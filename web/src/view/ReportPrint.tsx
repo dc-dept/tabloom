@@ -36,6 +36,8 @@ export function ReportPrint({ page, lists, rows, onRows, onClose, onPrint }: {
     const draw = () => {
       if (from.querySelector('[data-loading]')) return later()
       const next = paperOf(from, to, fit)
+      // 字型讀好後字的高低會變，再排一次才和印出來一樣。
+      if (to.fonts.status === 'loading') return void to.fonts.ready.then(later)
       // 只印一頁時，先讓清單少列一點，字才不會太小。
       if (fit && next.zoom < CLEAR && latest.current.fewer) return latest.current.onRows(latest.current.fewer)
       setSize(next)
@@ -90,9 +92,11 @@ function paperOf(from: HTMLElement, to: Document, fit: boolean) {
   copy.querySelectorAll('textarea').forEach((t, i) => { t.textContent = typed[i]!.value })
   copy.style.zoom = ''
   for (const { name, value } of document.documentElement.attributes) to.documentElement.setAttribute(name, value)
-  to.head.innerHTML = '<style></style><style></style>'
+  // 樣式沒變就不重寫，字型才不會又重讀一次。
+  if (to.head.querySelectorAll('style').length !== 2) to.head.innerHTML = '<style></style><style></style>'
   const [usual, own] = to.head.querySelectorAll('style')
-  usual!.textContent = printed()
+  const css = printed()
+  if (usual!.textContent !== css) usual!.textContent = css
   own!.textContent = `html, body { margin: 0; height: auto !important; overflow: visible !important; background: #8a9296 !important; } .paper { display: block; box-sizing: border-box; width: ${WIDTH + EDGE * 2}px; height: ${HEIGHT + EDGE * 2}px !important; padding: ${EDGE}px !important; margin: 0 0 26px; background: #fff; }
     .paper > div { display: block; overflow: hidden !important; } .paper .overview { margin: 0 auto; pointer-events: none; }`
   const sheet = (start: number, end: number, zoom: number) => {
@@ -143,7 +147,9 @@ function cutsOf(body: HTMLElement) {
 
 /** 目前的樣式，把只有列印時才用的打開、只有螢幕用的關掉。 */
 function printed() {
-  return [...document.styleSheets].flatMap((s) => [...s.cssRules]).map((r) => (r instanceof CSSMediaRule
+  // 字型的網址是照樣式檔的位置寫的，換到預覽裡要寫完整。
+  const whole = (css: string, sheet: CSSStyleSheet) => css.replace(/url\("(\.[^"]*)"\)/g, (_, at: string) => `url("${new URL(at, sheet.href ?? document.baseURI).href}")`)
+  return [...document.styleSheets].flatMap((s) => [...s.cssRules].map((r) => r instanceof CSSFontFaceRule ? { cssText: whole(r.cssText, s) } : r)).map((r) => (r instanceof CSSMediaRule
     ? /print/.test(r.conditionText) ? r.cssText.replace(r.conditionText, 'all') : /screen/.test(r.conditionText) ? '' : r.cssText
     : r.cssText)).join('\n')
 }
