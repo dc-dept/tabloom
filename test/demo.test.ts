@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { STORY, STORY_VIEWS } from '../server/demoStory.ts'
+import { STORY, STORY_VIEWS } from '../server/learn/demoStory.ts'
 
 // 示範資料對得起來才能拿給人看；放不放得進去由 playground.test.ts 測。
 const table = (name: string) => STORY.find((t) => t.name === name)!

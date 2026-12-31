@@ -1,4 +1,4 @@
-import { similarTables } from '../../shared/similar.ts'
+import { similarTables } from '../../shared/table/similar.ts'
 import type { Field, Table } from '../../shared/types.ts'
 import { TABLES } from '../big.ts'
 import { EXAM, PRACTICE, type Case } from './cases.ts'

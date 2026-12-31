@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
 import type { Attached, ChangeResult, DeletedRow, PastTable, Row, RowPage } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { dropRole } from '../server/roles.ts'
+import { dropRole } from '../server/access/roles.ts'
 
 // 刪除一筆時，連著它的資料可以留著，也可以挑幾筆一起刪；不管怎麼刪都要救得回來。
 

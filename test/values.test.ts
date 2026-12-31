@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest'
-import { guessKind, normalizeCell, parseCsvLines } from '../shared/csv.ts'
-import { readDate, readMark, readNumber } from '../shared/values.ts'
-import { tidyValues } from '../shared/tidy.ts'
-import { addYears, isPast, yearIn } from '../shared/years.ts'
+import { guessKind, normalizeCell, parseCsvLines } from '../shared/import/csv.ts'
+import { readDate, readMark, readNumber } from '../shared/row/values.ts'
+import { tidyValues } from '../shared/import/tidy.ts'
+import { addYears, isPast, yearIn } from '../shared/row/years.ts'
 
 test('日期：民國、中文、英文、星期與上午下午', () => {
   for (const v of ['113/5/1', '113.05.01', '民國113年5月1日', '113年5月1日', '２０２４／５／１', '2024.5.1', '2024年5月1日', '2024/5/1 (三)', '2024/5/1 星期三', 'May 1, 2024', '1-May-2024', '5/1/2024', 'R.O.C. 113.5.1']) expect(readDate(v), v).toBe('2024-05-01')

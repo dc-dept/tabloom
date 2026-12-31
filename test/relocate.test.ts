@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
-import type { Relocated, RelocateDone } from '../shared/relocate.ts'
+import type { Relocated, RelocateDone } from '../shared/table/relocate.ts'
 import type { Database, DatabaseContents, RowPage } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { dropRole } from '../server/roles.ts'
+import { dropRole } from '../server/access/roles.ts'
 
 // 把表從一個資料庫搬到另一個：例如填在示範資料庫的，搬到正式資料庫。
 

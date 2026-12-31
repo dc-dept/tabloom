@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
 import type { AccessKey, Database, Table } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { dropRole } from '../server/roles.ts'
+import { dropRole } from '../server/access/roles.ts'
 
 // 給 AI 助理與其他系統的查詢。會清空測試資料庫，說明見 api.test.ts。
 const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'

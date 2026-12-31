@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { cutAll, looksJoined, namesFor, waysFor } from '../web/src/parts.ts'
+import { cutAll, looksJoined, namesFor, waysFor } from '../web/src/table/parts.ts'
 
 const cut = (values: string[], field = '內容', key?: string) => {
   const ways = waysFor(values), way = key ? ways.find((w) => w.key === key)! : ways[0]!

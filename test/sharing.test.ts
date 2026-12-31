@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
 import type { AccessRequest, Database, DatabaseContents, Members, MyRequest, PeopleGroups } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { dropRole } from '../server/roles.ts'
+import { dropRole } from '../server/access/roles.ts'
 
 // 分享給整個群組、人員異動、有期限的邀請，以及自己申請權限。
 

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { findDoubts, settle, spelling } from '../shared/doubts.ts'
+import { findDoubts, settle, spelling } from '../shared/import/doubts.ts'
 
 test('同一個東西的不同寫法算同一種，不同的東西不會混在一起', () => {
   for (const [a, b] of [['3樓', '三樓'], ['１２樓', '十二樓'], ['二十三', '23'], ['臺北', '台北'], ['ups', 'UPS'], ['會議室 A', '會議室A']]) expect(spelling(a!)).toBe(spelling(b!))

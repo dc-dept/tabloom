@@ -70,7 +70,7 @@ const report = setInterval(() => {
   minute = new Times()
 }, 60_000)
 
-// 畫面開著時一直問有沒有改過、同事在哪一格，順便說自己在哪一格；改過就重新讀一頁。和 web/src/fresh.ts 相同。
+// 畫面開著時一直問有沒有改過、同事在哪一格，順便說自己在哪一格；改過就重新讀一頁。和 web/src/notify/fresh.ts 相同。
 const EVERY = Number(process.env.LOAD_EVERY ?? 1500)
 /** 每個人實際隔多久看一次；同事改的最晚這麼久才出現。 */
 const arrived = new Times()

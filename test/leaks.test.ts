@@ -3,11 +3,11 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import type { Database, DatabaseContents, Row, WideConfig } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
-import { answerCode } from '../server/source.ts'
+import { answerCode } from '../server/ai/source.ts'
 import { Secrets } from '../server/secrets.ts'
-import { Backup } from '../server/backup.ts'
+import { Backup } from '../server/platform/backup.ts'
 import { createPool } from '../server/db.ts'
-import { dropRole } from '../server/roles.ts'
+import { dropRole } from '../server/access/roles.ts'
 
 // 用每一種成員的身分，把每一個 API 都試一遍，再直接連資料庫試一遍。
 // 不該看到的內容一律含有「密」，不該看到的表格與欄位名稱一律含有「薪」，所以回應裡出現任何一個就是外洩。
@@ -621,7 +621,7 @@ const SEPARATE = ['GET /api/databases/:db/requests/mine', 'POST /api/databases/:
 
 const routes = () => {
   const dir = new URL('../server/', import.meta.url)
-  return readdirSync(dir).filter((f) => f.endsWith('.ts')).flatMap((f) => [...readFileSync(new URL(f, dir), 'utf8').matchAll(/\bapp\.(get|post|put|patch|delete)\b(?:(?!\bapp\.)[\s\S])*?\(\s*'(\/[^']+)'/g)].map((m) => `${m[1]!.toUpperCase()} ${m[2]}`))
+  return readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts')).flatMap((f) => [...readFileSync(new URL(f, dir), 'utf8').matchAll(/\bapp\.(get|post|put|patch|delete)\b(?:(?!\bapp\.)[\s\S])*?\(\s*'(\/[^']+)'/g)].map((m) => `${m[1]!.toUpperCase()} ${m[2]}`))
 }
 test('每一個資料庫的 API 都有試到', () => {
   expect(routes().length).toBeGreaterThan(50)

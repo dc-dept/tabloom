@@ -6,7 +6,7 @@ const LONGEST = 36
 
 test(`畫面上的說明，一句話不超過 ${LONGEST} 個字`, () => {
   const dir = new URL('../web/src/', import.meta.url), long: string[] = []
-  for (const file of readdirSync(dir).filter((f) => f.endsWith('.tsx'))) {
+  for (const file of readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.tsx'))) {
     const source = readFileSync(new URL(file, dir), 'utf8')
     for (const m of source.matchAll(/<(p|span|div|Hint|Brief)( className="(?:hint|notice|banner|tip|empty)[^"]*")?[^>]*>/g)) {
       if (!m[2] && !['Hint', 'Brief'].includes(m[1]!)) continue

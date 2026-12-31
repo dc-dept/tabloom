@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
 import type { AppConnection, Database, DatabaseContents, Members, StaleDraft, TableStage } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { dropRole } from '../server/roles.ts'
+import { dropRole } from '../server/access/roles.ts'
 import { fakeMail } from '../ux/smtp.ts'
 
 // 一張表是草稿還是正式：草稿在資料庫裡就讀不到，不只是畫面上沒有。

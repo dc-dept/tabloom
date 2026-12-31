@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { tableLike, tableNamed, type Table } from '../shared/types.ts'
-import { findSplit } from '../server/split.ts'
+import { findSplit } from '../server/table/split.ts'
 
 test('欄位名稱正好是哪張表裡的東西', () => {
   const tables = ['客戶名單', '設備', '專案'].map((name) => ({ name, primaryKey: 'id', labelField: '名稱' }) as Table)

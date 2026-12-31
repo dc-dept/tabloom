@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import { tell, type ReadersPage } from '../shared/readers.ts'
+import { tell, type ReadersPage } from '../shared/care/readers.ts'
 import type { Database } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { dropRole } from '../server/roles.ts'
+import { dropRole } from '../server/access/roles.ts'
 
 // 維護的人看得到自己的表大概有多少人在看，但看不出是誰。
 

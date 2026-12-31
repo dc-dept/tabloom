@@ -1,6 +1,6 @@
 import type { Browser } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import type { ToFill } from '../shared/project.ts'
+import type { ToFill } from '../shared/table/project.ts'
 import { launch, newWorld } from './world.ts'
 
 let browser: Browser

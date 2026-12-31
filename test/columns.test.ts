@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import type { AccessKey, DatabaseContents, Member, Row, RowPage, Table } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { dropRole } from '../server/roles.ts'
+import { dropRole } from '../server/access/roles.ts'
 import { timeless } from './timeless.ts'
 
 // 每位同事、每把共用金鑰看得到哪幾欄。看不到與遮住的原文，從任何地方都不能拿到，直接連資料庫也不行。

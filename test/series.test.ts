@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Field, Row, Table } from '../shared/types.ts'
-import { after, orderOf, seriesOf } from '../web/src/series.ts'
+import { after, orderOf, seriesOf } from '../web/src/row/series.ts'
 
 const field = (name: string, kind: Field['kind'], more = {}) => ({ name, kind, readonly: false, primaryKey: false, ...more }) as Field
 const table = { primaryKey: 'id', labelField: '值日生', can: { insert: true }, fields: [field('id', 'number', { primaryKey: true, readonly: true }), field('日期', 'date'), field('值日生', 'select'), field('地點', 'text'), field('備註', 'text')] } as Table

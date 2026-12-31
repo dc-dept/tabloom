@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { looksHeaded, matchFields, readPasted, sameName, similarFinder, titlesIn } from '../shared/match.ts'
+import { looksHeaded, matchFields, readPasted, sameName, similarFinder, titlesIn } from '../shared/import/match.ts'
 import type { Field, FieldKind, Table } from '../shared/types.ts'
 
 const field = (name: string, kind: FieldKind = 'text', options?: string[]): Field => ({ name, kind, pgType: 'text', primaryKey: false, readonly: false, required: false, options })

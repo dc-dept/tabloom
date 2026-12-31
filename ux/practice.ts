@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import type { Page } from 'playwright-core'
-import type { Move } from '../shared/practice.ts'
+import type { Move } from '../shared/learn/practice.ts'
 import { typeText, type Person } from './person.ts'
 
 /** 畫面上剛好就是這幾個字的；旁邊的步驟也畫了按鈕，不算在內。 */
@@ -74,7 +74,7 @@ export async function olds(p: Page, press: () => Promise<unknown>) {
   return files
 }
 
-/** 圈的地方不夠、要自己想或拖曳的步驟，在畫面上一步一步做完每一關。鍵是「關/步」，和 shared/practice.ts 相同。 */
+/** 圈的地方不夠、要自己想或拖曳的步驟，在畫面上一步一步做完每一關。鍵是「關/步」，和 shared/learn/practice.ts 相同。 */
 export const WALK: Record<string, (p: Page, h: Person) => Promise<unknown>> = {
   '10/move': async (p) => {
     await p.getByRole('button', { name: '想不起來？' }).click()

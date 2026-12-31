@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
 import type { AiNews, Database, HistoryEntry, KeyChange, KeyPreview, MemberKey, Row, Suggestion, Table, TableAdd } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
-import { backed, unusedLines } from '../server/assistant.ts'
+import { backed, unusedLines } from '../server/ai/assistant.ts'
 import { createPool } from '../server/db.ts'
 import { timeless } from './timeless.ts'
 

@@ -4,7 +4,7 @@ import pg from 'pg'
 import type { Awaiting, ChangeResult, Database, DatabaseContents, Decided, GateConfig, PasteResult, Row, RowPage } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { dropRole } from '../server/roles.ts'
+import { dropRole } from '../server/access/roles.ts'
 
 // 要負責人同意才會生效的修改：每一種寫入的方法都要擋得住，同意之後才寫進去。
 const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'

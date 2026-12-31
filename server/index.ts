@@ -1,5 +1,5 @@
 import { startFromEnv } from './config.ts'
-import { CALLBACK, explain } from './oidc.ts'
+import { CALLBACK, explain } from './account/oidc.ts'
 import { siteOf, within } from './site.ts'
 
 const { app, auth, oidc, platform, port, url } = await startFromEnv(() => {

@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
-import { bareName, mainTable, SAMPLE_PREFIX, sampleDay, sampleYearDay, TEMPLATES, TRIES, type Samples } from '../shared/templates.ts'
+import { bareName, mainTable, SAMPLE_PREFIX, sampleDay, sampleYearDay, TEMPLATES, TRIES, type Samples } from '../shared/learn/templates.ts'
 import { formulaKind, OPS, type Awaiting, type Change, type ChangeResult, type ChartData, type Database, type DatabaseContents, type Reminder, type Report, type Row, type RowPage, type Table } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { dropRole } from '../server/roles.ts'
+import { dropRole } from '../server/access/roles.ts'
 
 const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'
 const pool = createPool({ connectionString: TEST_URL })

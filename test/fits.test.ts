@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { emptyConfig, type Field, type FieldKind, type Table, type ViewKind } from '../shared/types.ts'
-import { extrasOf, fitOf, openOnly, picksOf, guessWide } from '../web/src/fits.ts'
+import { extrasOf, fitOf, openOnly, picksOf, guessWide } from '../web/src/view/fits.ts'
 
 const KINDS: Partial<Record<ViewKind, FieldKind[]>> = { kanban: ['select'], calendar: ['date', 'datetime'], timeline: ['date', 'datetime'], gallery: ['image', 'text', 'longtext'], across: [] }
 const field = (text: string): Field => { const [name, kind = 'date', ...options] = text.split(':'); return { name, kind, pgType: '', primaryKey: false, readonly: false, required: false, ...(kind === 'select' && { options }), ...(kind === 'link' && { linkTable: options[0] }) } as Field }

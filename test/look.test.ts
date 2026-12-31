@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import { dateText, matches, numberText } from '../shared/look.ts'
+import { dateText, matches, numberText } from '../shared/row/look.ts'
 import { OPS, opNeedsValue, ANNUALS, PERIODS, periodRange, type ChartData, type Database, type DatabaseContents, type Field, type Filter, type RowPage } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'

@@ -18,7 +18,7 @@ swap() {
   rm -f "$PGDATA/.ready"
   local quiet="-c listen_addresses='' -c max_connections=200"
   # 密碼照現在的設定，不是備份當時的；備份當時的登入一律失效，否則之後停用或換掉的人又能進來。
-  # 換上的記號每次不同，畫面靠它分辨是還原了，還是換回原本的（server/backup.ts）。
+  # 換上的記號每次不同，畫面靠它分辨是還原了，還是換回原本的（server/platform/backup.ts）。
   if pg_ctl -s -w -t 600 -D "$PGDATA" -o "$quiet" start \
     && PGPASSWORD='' psql -X -q -U postgres -d tabloom -v ON_ERROR_STOP=1 -v password="$PGPASSWORD" -v mark="$(cat /proc/sys/kernel/random/uuid)" --single-transaction \
       <<< "alter role tabloom password :'password'; alter role tabloom_admin password :'password'; delete from tabloom.sessions; comment on schema backup is :'mark';"

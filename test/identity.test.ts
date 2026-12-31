@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest'
-import { normalizeCell } from '../shared/csv.ts'
-import { addZeros, unlike } from '../shared/identity.ts'
-import { fillIn, planRow, similarFinder } from '../shared/match.ts'
-import { tableTitle, tidyValues } from '../shared/tidy.ts'
+import { normalizeCell } from '../shared/import/csv.ts'
+import { addZeros, unlike } from '../shared/row/identity.ts'
+import { fillIn, planRow, similarFinder } from '../shared/import/match.ts'
+import { tableTitle, tidyValues } from '../shared/import/tidy.ts'
 import type { CompareRow, Field } from '../shared/types.ts'
 
 const field = (name: string, kind = 'text') => ({ name, kind }) as Field

@@ -1,7 +1,7 @@
 import { appendFileSync } from 'node:fs'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'vitest'
 import type { Browser, Page } from 'playwright-core'
-import { CHAPTERS } from '../shared/tour.ts'
+import { CHAPTERS } from '../shared/learn/tour.ts'
 import { fill } from './looks.ts'
 import { launch, newWorld } from './world.ts'
 

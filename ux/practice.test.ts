@@ -1,6 +1,6 @@
 import type { Browser } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import { LEVELS, stepsOf } from '../shared/practice.ts'
+import { LEVELS, stepsOf } from '../shared/learn/practice.ts'
 import { follow, WALK } from './practice.ts'
 import { tapRings } from './practicePhone.ts'
 import { Person } from './person.ts'

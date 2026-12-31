@@ -4,8 +4,8 @@ import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
 import type { Automated, Automation, AutomationCheck, HookInfo, Unsent, Notice, Row } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { checkUrl, isPublic, sign } from '../server/hooks.ts'
-import { dropRole } from '../server/roles.ts'
+import { checkUrl, isPublic, sign } from '../server/notify/hooks.ts'
+import { dropRole } from '../server/access/roles.ts'
 
 // 某一筆變成符合條件時自動通知、新增，或通知其他系統。
 
@@ -453,7 +453,7 @@ test('網址不能連到沒有開放的內部位址', async () => {
   for (const a of ['8.8.8.8', '2606:4700::1111']) expect(isPublic(a)).toBe(true)
   // 名稱看起來是公開的，查到內部的位址時也不連；沒有寫進 WEBHOOK_HOSTS 就不能用。
   await no(400, 'WEBHOOK_HOSTS', 'POST', url('tables', '案子', 'automations'), { name: 'x', config: { ...done, send: { fields: ['名稱'] } }, url: 'http://127.0.0.1:5432/' })
-  const { send } = await import('../server/hooks.ts')
+  const { send } = await import('../server/notify/hooks.ts')
   expect(await send(new URL(hookUrl.replace('127.0.0.1', 'localhost')), {}, '{}', false)).toBe(0)
   expect(got).toEqual([])
   expect(await send(new URL(hookUrl), {}, '{}', true)).toBe(200)

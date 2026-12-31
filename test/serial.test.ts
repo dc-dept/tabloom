@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Field } from '../shared/types.ts'
-import { codeAt, codeFor, groupedOf, serialOf } from '../web/src/serial.ts'
+import { codeAt, codeFor, groupedOf, serialOf } from '../web/src/row/serial.ts'
 
 const today = '2026-12-28'
 const next = (...values: string[]) => { const s = serialOf(values, today); return s && codeAt(s) }

@@ -2,9 +2,9 @@ import { afterAll, beforeAll, expect, test } from 'vitest'
 import type { DatabaseContents, Members, News, Pin, ShelfItem, Suspect, Week } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
-import { dropRole } from '../server/roles.ts'
-import { tug, zeros } from '../server/slips.ts'
-import { fit, spellings, typo } from '../server/suspects.ts'
+import { dropRole } from '../server/access/roles.ts'
+import { tug, zeros } from '../server/care/slips.ts'
+import { fit, spellings, typo } from '../server/care/suspects.ts'
 
 const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'
 const pool = createPool({ connectionString: TEST_URL })
