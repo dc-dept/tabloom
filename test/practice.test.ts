@@ -112,9 +112,14 @@ const DO: Record<string, (h: Hands) => Promise<unknown>> = {
   '4/miss': async (h) => h.set(JOB, 'FW-140', { 規格: await h.id(SPEC, 'SP-032') }),
   '4/count': (h) => h.count('需求', '達標幾條', SPEC, '需求', { only: { field: '結果', value: '達標' } }),
 
-  '5/wide': (h) => h.view('高溫速度', 'wide', { wide: { rows: ['溫度'], column: '容量', cells: ['寫入%', '讀取%'] } }),
+  '5/wide': async (h) => {
+    await ok('PUT', await h.at('高溫速度', 'sets'), { sets: [{ id: 's1', name: '', parts: [{ field: '寫入%' }, { field: '讀取%', before: ' / ' }] }] }, h.who)
+    await h.view('高溫速度', 'wide', { wide: { rows: ['溫度'], column: '容量', cells: ['寫入%', '讀取%'], sets: ['s1'] } })
+  },
+  '5/mark': async (h) => ok('PUT', await h.at('高溫速度', 'marks'), { marks: [{ field: '寫入%', op: 'lt', value: '90', color: 7, row: false }] }, h.who),
   '5/cells': (h) => h.add('高溫速度', { 溫度: '45°C', 容量: '8TB', '寫入%': 84, '讀取%': 93 }),
   '5/fix': (h) => h.set('高溫速度', '9.8', { '寫入%': 98 }),
+  '5/turn': (h) => h.view('高溫速度', 'wide', { wide: { rows: ['容量'], column: '溫度', cells: ['寫入%', '讀取%'], sets: ['s1'] } }),
 
   '6/gantt': async (h) => { await h.view(JOB, 'timeline', { by: '開始日', timeline: { end: '預計完成日' } }); await h.set(JOB, '過熱降速', { 預計完成日: day(7) }) },
   '6/order': (h) => h.set(JOB, '連續寫入測試', { 開始日: day(8), 預計完成日: day(11) }),

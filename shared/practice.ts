@@ -67,6 +67,8 @@ const renamed = (from: string, to: string): Move[] => [{ press: from, at: `dialo
 const bar = (name: string) => `.time-bar:has(button[aria-label^="${name}"])`
 /** 寬表的一格：第幾列、第幾格。 */
 const wide = (name: string, at: string, value: string): Move[] => [{ press: name, at: `.wide-page [data-cell="${at}"]`, fill: true, first: true }, act(value)]
+/** 手機上點一格，會打開一張小卡片，一段一段填。 */
+const tapWide = (name: string, at: string, ...parts: [string, string][]): Move[] => [{ press: name, at: `.wide-page [data-cell="${at}"]`, until: '.cell-panel' }, ...parts.flatMap(([f, v]) => fill(f, v)), press('完成', '.cell-panel-do button', '完成')]
 
 /** 退回練習的那一件；同一頁也有別張表等同意的，不能圈到那裡去。 */
 const MINE_ONLY = '.todo-card[data-practice="對外說法"]'
@@ -102,9 +104,11 @@ export const LEVELS: PracticeLevel[] = [
     { id: 'count', at: '需求', after: 'need', goal: '自動數出每條需求達標幾條', way: [ADD_FIELD, ...fill('名稱', '達標幾條'), ...fill('類型', '統計「練習-規格」'), ...fill('算哪一種的', '只算「達標」的')] },
   ] },
   { no: 5, name: '用寬表填', story: '哪個容量在高溫時會變慢？', steps: [
-    { id: 'wide', at: '高溫速度', goal: '排成寬表：上面容量、左邊溫度', way: [until('.wide-page'), layout('寬表'), { press: '並排再放一欄', at: '[aria-label=並排再放一欄]', fill: true, until: '[aria-label="格子裡放，第 2 個"]' }, act('讀取%')] },
-    { id: 'cells', at: '高溫速度', after: 'wide', goal: '補上 45°C、8TB：寫入 84、讀取 93', way: [...wide('45°C，8TB 寫入', '2-7', '84'), ...wide('讀取', '2-8', '93')] },
-    { id: 'fix', at: '高溫速度', after: 'wide', goal: '25°C、2TB 的 9.8 改成 98', way: wide('25°C，2TB 寫入', '0-3', '98') },
+    { id: 'wide', at: '高溫速度', goal: '排成寬表，寫入和讀取寫在同一格', way: [until('.wide-page'), layout('寬表'), { press: '＋ 把幾欄寫在同一格', until: '.set-form, .wide-set' }] },
+    { id: 'mark', at: '高溫速度', after: 'wide', goal: '寫入低於 90 就變色', way: [press('怎麼排'), press('調整', '.wide-set .link'), { press: '＋ 設標準', at: '.set-parts li:first-child .set-part .link', until: '.set-parts .mark' }, { press: '條件', at: '.set-parts select[aria-label=條件]', fill: true }, act('小於'), { press: '多少', at: '.set-parts .against input', fill: true }, act('90')] },
+    { id: 'cells', at: '高溫速度', after: 'wide', goal: '補上 45°C、8TB：寫入 84、讀取 93', way: wide('45°C，8TB', '2-7', '84/93'), phone: tapWide('45°C，8TB', '2-7', ['寫入%', '84'], ['讀取%', '93']) },
+    { id: 'fix', at: '高溫速度', after: 'wide', goal: '25°C、2TB 的 9.8 改成 98', way: wide('25°C，2TB', '0-3', '98'), phone: tapWide('25°C，2TB', '0-3', ['寫入%', '98']) },
+    { id: 'turn', at: '高溫速度', after: 'wide', goal: '換個排法：每一列改成容量', way: [{ press: '各溫度的寫入%', first: true, tab: true }, { press: '怎麼排', until: '.draft' }, { press: '每一列', at: '.wide-setup select[aria-label=每一列]', fill: true }, act('容量'), press('更新「各溫度的寫入%」')] },
   ] },
   { no: 6, name: '在圖上改資料', story: '韌體晚一週，還趕得上送樣嗎？', steps: [
     { id: 'gantt', at: '工作單', goal: '甘特圖：「過熱降速」拉長一週', way: [until('.timeline'), layout('時間軸'), act('拖右邊', bar('過熱降速'))], phone: [until('.timeline'), layout('時間軸'), act('按「過熱降速」', bar('過熱降速')), { press: '預計完成日', fill: true, change: true }, act('往後一週')] },
