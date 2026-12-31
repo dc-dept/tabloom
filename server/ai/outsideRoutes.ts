@@ -32,7 +32,7 @@ const KEY_LIMIT = 300
 
 export const outsideRoutes = ({
   pool, url, platform, auth, memberKeys, registrar, databases, idle, programs, metaOf, CONFLICTS, explainError, history, trash, fresh, tryHeld,
-  projections, prefs, suspects, advice, missing, reports, app, open, home, rowLink, load, mentionsUnseen, writeLogged, checkRemoval, guard, followAll,
+  projections, prefs, suspects, advice, missing, reports, outside: app, open, home, rowLink, load, mentionsUnseen, writeLogged, checkRemoval, guard, followAll,
   automate, changed, propose, setStage, linkTo, canCreate, newTable, makes,
 }: Context) => {
   /** 每把金鑰每分鐘的次數，免得一個寫錯的程式拖慢大家。 */

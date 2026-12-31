@@ -10,7 +10,7 @@ import * as rows from '../row/rows.ts'
 import { explainViolation } from '../table/rules.ts'
 import { checkAsked, type Asked } from './proposals.ts'
 import { readGates, syncGates, TEAM } from './gates.ts'
-import { type TableParams, object, list, name, id, type Params, type DatabaseParams, accountParams, values, type DbRequest } from '../formats.ts'
+import { object, list, name, id, type DatabaseParams, accountParams, values, type DbRequest } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
 export const gateRoutes = ({
@@ -18,7 +18,7 @@ export const gateRoutes = ({
   follow, automate,
 }: Context) => {
   /** 哪些修改要同意，只有管理者能決定。 */
-  app.get<{ Params: TableParams }>('/api/databases/:db/tables/:table/gate', async (req): Promise<GateSetup> => {
+  app.get('/api/databases/:db/tables/:table/gate', async (req): Promise<GateSetup> => {
     await databases.requireOwner(req.params.db, req.me!.id)
     const { cat } = await load(req)
     const { name } = cat.table(req.params.table)
@@ -39,7 +39,7 @@ export const gateRoutes = ({
     return { config, members, accounts: n!.n }
   })
   const gateBody = object({ fields: { anyOf: [{ type: 'string', const: 'all' }, list(name, 2000)] }, add: { type: 'boolean' }, del: { type: 'boolean' }, only: { anyOf: [{ type: 'null' }, list({ type: 'string', pattern: '^(team:)?[0-9]{1,18}$' }, 1000)] }, people: list(id, 1000) }, ['fields', 'add', 'del', 'only', 'people'])
-  app.put<{ Params: TableParams; Body: GateConfig }>('/api/databases/:db/tables/:table/gate', { schema: { body: gateBody } }, async (req) => {
+  app.put('/api/databases/:db/tables/:table/gate', { schema: { body: gateBody } }, async (req) => {
     await databases.requireOwner(req.params.db, req.me!.id)
     return change(req, async (tx, cat) => {
       const table = cat.table(req.params.table), { fields, add, del, only, people } = req.body
@@ -62,14 +62,14 @@ export const gateRoutes = ({
     })
   })
 
-  app.get<Params>('/api/databases/:db/proposals', async (req) => {
+  app.get('/api/databases/:db/proposals', async (req) => {
     const { target, cat } = await load(req)
     return proposals.list(target, cat, owner(req))
   })
-  app.delete<{ Params: DatabaseParams & { id: string } }>('/api/databases/:db/proposals/:id', accountParams, async (req) => { await load(req); await proposals.withdraw(owner(req), req.params.id); return {} })
+  app.delete('/api/databases/:db/proposals/:id', accountParams, async (req) => { await load(req); await proposals.withdraw(owner(req), req.params.id); return {} })
 
   /** 一件一件做：其中一件做不成，不影響別件。seen 是同意的人看到的現況；沒有給的，送出之後又被別人改過就不動。 */
-  app.post<Params & { Body: { items: { id: string; version: string; seen?: Record<string, CellValue> }[]; ok: boolean; reason?: string } }>('/api/databases/:db/proposals/decide',
+  app.post('/api/databases/:db/proposals/decide',
     { schema: { body: object({ items: { ...list(object({ id, version: name, seen: values }, ['id', 'version']), 200), minItems: 1 }, ok: { type: 'boolean' }, reason: { type: 'string', maxLength: 1000 } }, ['items', 'ok']) } }, async (req): Promise<Decided> => {
       const { db } = req.params, reason = req.body.reason?.trim() || null
       if (!req.body.ok && !reason) throw new UserError('請寫下為什麼退回，對方才知道要怎麼改。')

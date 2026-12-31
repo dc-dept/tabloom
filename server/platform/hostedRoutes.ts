@@ -22,7 +22,7 @@ export const hostedRoutes = ({ assistant, backup, restart, platform, app, open, 
   if (platform) {
     // 平台確認容器還在不在；不查資料庫，免得資料庫忙的時候被重新啟動。還原之後即將換成新的程式，畫面靠它知道新的好了沒。
     app.get('/health', async (_req, reply) => (restarting ? reply.code(503).send({ ok: false }) : { ok: true }))
-    app.post<{ Body: { ticket: string } }>('/api/auth/launch', { config: open, schema: { body: object({ ticket: { type: 'string', minLength: 1, maxLength: 10_000 } }, ['ticket']) } }, async (req) => {
+    app.post('/api/auth/launch', { config: open, schema: { body: object({ ticket: { type: 'string', minLength: 1, maxLength: 10_000 } }, ['ticket']) } }, async (req) => {
       try {
         const { identity, owner, byName, proof } = await platform.redeem(req.body.ticket)
         const { token } = await auth.loginWith(identity, { owner, sameEmail: byName })
@@ -45,7 +45,7 @@ export const hostedRoutes = ({ assistant, backup, restart, platform, app, open, 
     const ownerOnly = async (req: FastifyRequest) => { if (!req.me?.owner) throw new UserError('只有這個應用程式的負責人可以備份與還原。', 403) }
     app.addContentTypeParser('application/gzip', (_req, payload, done) => done(null, payload))
     app.get('/api/backup', { preHandler: ownerOnly }, async (_req, reply) => reply.type('application/gzip').send(Readable.from(await backup.make(), { objectMode: false })))
-    app.put<{ Body: Readable }>('/api/backup', { preHandler: ownerOnly, bodyLimit: 600 * 1024 * 1024 }, async (req, reply) => {
+    app.put('/api/backup', { preHandler: ownerOnly, bodyLimit: 600 * 1024 * 1024 }, async (req, reply) => {
       if (!(req.body instanceof Readable)) throw new UserError('請選擇備份檔。')
       await backup.restore(req.body)
       restarting = true

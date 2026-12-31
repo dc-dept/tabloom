@@ -1,5 +1,7 @@
+import type { WideAsk, WideQuery } from '../../shared/view/api.ts'
+export type { WideAsk, WideQuery }
 import type pg from 'pg'
-import { canBeAxis, canBeColumn, canBeInCell, type CellValue, type Change, type ChartKey, type ChartPick, type Condition, type Every, type Field, type Filter, isBorrowed, markFilters, type Table, type WideCell, type WideConfig, type WideEdit, type WidePage } from '../../shared/types.ts'
+import { canBeAxis, canBeColumn, canBeInCell, type CellValue, type Change, type ChartKey, type ChartPick, type Every, type Field, isBorrowed, markFilters, type Table, type WideCell, type WideConfig, type WideEdit, type WidePage } from '../../shared/types.ts'
 import { everyKey, follows, windowOf } from '../../shared/view/wide.ts'
 import { unescapeFormula } from '../../shared/import/csv.ts'
 import type { Catalog } from '../table/catalog.ts'
@@ -19,8 +21,6 @@ const MAX_GAPS = 200
 const SHOWN = 4
 /** 排班格的每一筆都要看得到。 */
 const BLOCKS = 30
-
-export type WideQuery = Condition & { within?: Filter[]; search: string; wide: WideConfig; /** 看哪一頁；沒有給就是第一頁。 */ sheet?: string | null; /** 一次看一段時間時，看包含哪一天的那一段。 */ at?: string; limit: number; offset: number }
 
 function layoutOf(cat: Catalog, table: Table, wide: WideConfig) {
   if (!table.primaryKey) throw new UserError(`「${table.name}」沒有單一欄位的主鍵，不能排成寬表。`, 409)
@@ -162,14 +162,6 @@ const part = (cat: Catalog, table: Table, fields: Field[]): Table => ({ ...table
 const marked = (table: Table, cells: Field[]) => { const names = new Set(table.marks.filter((m) => m.row || cells.some((f) => f.name === m.field)).flatMap(markFilters).flatMap((c) => [c.field, ...c.than ? [c.than.field] : []])); return table.fields.filter((f) => names.has(f.name)) }
 
 const filled = (v: CellValue | undefined) => v !== null && v !== undefined && v !== '' && v !== false
-
-export interface WideAsk {
-  wide: WideConfig; edits: WideEdit[]
-  /** 正在看的那一頁。 */
-  sheet?: string | null
-  /** 畫面篩選成固定的內容，例如「類別是差旅」；新增的那一筆也要是，不然填完就不見了。 */
-  fixed?: { field: string; value: string }[]
-}
 export interface WideNote { skipped: number; taken: number; rejected: number; samples: { field: string; value: string }[] }
 
 /**

@@ -1,3 +1,5 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest, RouteHandlerMethod, RouteShorthandOptions } from 'fastify'
+import type { Asks, Call, Gives, In, Sends } from '../shared/api.ts'
 // 要求的格式與網址裡的參數；好幾個功能都用到的放在這裡，只有一個功能用的放在它自己的檔案。
 import { EDITABLE } from '../shared/table/kinds.ts'
 import { COLORS, MAX_CHANGES, PERIODS, KEY_DAYS, type Clock, type Formula, type Me, type Table } from '../shared/types.ts'
@@ -123,3 +125,14 @@ export const answered = { row: { type: 'string', minLength: 1, maxLength: 1000 }
 export const proposed = { type: 'array', maxItems: 50, items: object({ field: name, value: { type: ['string', 'boolean', 'null'], maxLength: 20_000 } }, ['field', 'value']) }
 
 export type ViewParams = DatabaseParams & { id: string }
+
+type Method = 'get' | 'post' | 'put' | 'patch' | 'delete'
+type Route<K extends Call> = { Params: In<K>; Body: Sends<K>; Querystring: Asks<K> }
+type Handler<K extends Call> = (req: FastifyRequest<Route<K>>, reply: FastifyReply) => Gives<K> | FastifyReply | Promise<Gives<K> | FastifyReply>
+interface Register<M extends string> {
+  <P extends string>(path: `/api${P}`, handler: Handler<`${M} ${P}` & Call>): unknown
+  <P extends string>(path: `/api${P}`, options: RouteShorthandOptions, handler: Handler<`${M} ${P}` & Call>): unknown
+}
+/** 登記 API 用的：網址要寫在 shared/api.ts，收到與回傳的內容也照那裡的型別。 */
+type Plain = (path: '/' | '/health' | '/assistant.json', ...rest: [handler: RouteHandlerMethod] | [options: RouteShorthandOptions, handler: RouteHandlerMethod]) => unknown
+export type Server = Omit<FastifyInstance, Method> & { [M in Method]: Register<Uppercase<M>> } & { get: Plain }

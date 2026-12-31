@@ -1,3 +1,5 @@
+import type { AskRequest } from '../../shared/ask/api.ts'
+export type { AskRequest }
 import { annualMonth, OPS, opNeedsValue, periodRange, PERIODS, type Answer, type AskFilter, type AskPlan, type Clock, type Field, type FilterOp, type Table } from '../../shared/types.ts'
 import type { Catalog } from '../table/catalog.ts'
 import { checkName, emptyPlan, readQuestion, translate, type Understanding } from './askRules.ts'
@@ -20,17 +22,6 @@ export interface AiOptions {
   timeout?: number
   /** 比較成績時要知道為什麼沒有回應。 */
   onError?: (e: unknown) => void
-}
-
-export interface AskRequest {
-  question: string
-  /** 指定要問哪張表。 */
-  table?: string
-  /** 提問的人調整過的查詢；有的話就不再解讀問題。 */
-  plan?: AskPlan
-  /** 一次列出幾筆。 */
-  limit?: number
-  clock?: Clock
 }
 
 const SHOWN = 20

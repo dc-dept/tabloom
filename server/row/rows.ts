@@ -1,8 +1,10 @@
+import type { RowQuery as Sent } from '../../shared/row/api.ts'
+import type { ChartQuery } from '../../shared/view/api.ts'
 import pg from 'pg'
 import { CODE_NAME, csvLine } from '../../shared/import/csv.ts'
 import { FILE_REF, FILES_VALUE } from '../../shared/row/files.ts'
 import { PICTURE_VALUE } from '../../shared/row/pictures.ts'
-import { comparable, comparesText, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, annualMonth, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Attached, type Backlink, type CellValue, type ChartConfig, type ChartData, type ChartKey, type ChartPick, type Clock, type Every, type Field, type Formula, type Filter, type Group, type GroupPath, type Numbering, type Reminder, type Rollup, type Row, type RowPage, type Sort, type Table, type Total, type Totals, type LinkCounts } from '../../shared/types.ts'
+import { comparable, comparesText, canChart, canChartTotal, canGroup, isBorrowed, OPS, opNeedsValue, annualMonth, periodRange, searchTerms, sortIds, splitMulti, totalsFor, type Attached, type Backlink, type CellValue, type ChartData, type ChartKey, type Clock, type Every, type Field, type Formula, type Filter, type Group, type Numbering, type Reminder, type Rollup, type Row, type RowPage, type Table, type Total, type Totals, type LinkCounts } from '../../shared/types.ts'
 import { groupBy } from '../../shared/table/spread.ts'
 import { formulaSql } from '../table/formulaSql.ts'
 import type { Catalog } from '../table/catalog.ts'
@@ -354,30 +356,12 @@ async function cover<T extends Row>(cat: Catalog, table: Table, rows: T[]): Prom
   return rows
 }
 
-export interface RowQuery {
-  match: 'all' | 'any'
-  filters: Filter[]
-  sorts: Sort[]
-  search: string
-  /** 版面自己的條件，例如看板的某一欄；一定要符合，不受 match 影響。 */
-  within?: Filter[]
-  /** 圖上某一塊的資料。 */
-  picks?: ChartPick[]
+/** 畫面送來的，加上其他模組自己組的條件。 */
+export interface RowQuery extends Sent {
   /** 其他模組組好的條件，例如「問問看」跨表的條件；資料在 SQL 裡叫 r。 */
   also?: (params: Params) => string[]
   /** 一筆要算在好幾組時，把它展開成好幾列。 */
   spread?: string
-  group?: string
-  subgroup?: string
-  folded?: boolean
-  /** 和預設相反的組：平常展開的收合，平常收合的展開。 */
-  toggled?: GroupPath[]
-  totals?: Record<string, Total>
-  /** 收合的組也算一列。 */
-  limit: number
-  offset: number
-  /** 改讀這一筆所在的那一頁；分組時，或看不到那一筆時不變。 */
-  at?: string
 }
 
 export type Selection = Omit<RowQuery, 'limit' | 'offset' | 'totals' | 'folded' | 'toggled'>
@@ -556,8 +540,6 @@ export function chartKey(cat: Catalog, table: Table, f: Field, every: Every | 'q
 const EVERY = new Set<Every | 'quarter'>(['day', 'week', 'month', 'quarter', 'year'])
 /** 一張圖最多幾組；再多也看不清楚。 */
 const MAX_KEYS = 200
-
-export type ChartQuery = Omit<Selection, 'group' | 'subgroup' | 'picks'> & { by: string; chart: Omit<ChartConfig, 'shape'> }
 
 /** 每一組有幾筆，或某個欄位的加總、平均。 */
 export async function chart(db: Db, cat: Catalog, table: Table, q: ChartQuery, viewer: Viewer): Promise<ChartData> {

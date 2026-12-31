@@ -1,24 +1,25 @@
+import type { ImportBody } from '../../shared/import/api.ts'
 // 貼上前的比對、匯入與匯出，以及一次搬好幾份 Excel。
 import { MAX_CHANGES, type AddedNames, type ImportResult } from '../../shared/types.ts'
 import { Catalog } from '../table/catalog.ts'
 import { UNSEEN_LINK, UserError } from '../errors.ts'
 import { matchTables } from '../row/compare.ts'
 import { buildBooks, keepPercent, undoBooks } from './books.ts'
-import type { BooksDone, BooksRequest } from '../../shared/import/moving.ts'
-import { importRows, importTable, type ImportRequest, type NewTableImport } from './import.ts'
+import type { BooksDone } from '../../shared/import/moving.ts'
+import { importRows, importTable } from './import.ts'
 import * as rows from '../row/rows.ts'
-import { type Params, object, cells, type TableParams, match, filters, sorts, name, str, list, clock, DryRun, type DatabaseParams, kind, formula, rollup, viewConfig, zoned } from '../formats.ts'
+import { object, cells, match, filters, sorts, name, str, list, clock, DryRun, type DatabaseParams, kind, formula, rollup, viewConfig, zoned } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
 export const importRoutes = ({ app, registrar, tryHeld, history, load, sendCsv, viewer, writeLogged, useTimeZone, owner, create, alter, isManager }: Context) => {
-  app.post<Params & { Body: { rows: string[][]; headed?: boolean } }>('/api/databases/:db/match',
+  app.post('/api/databases/:db/match',
     { bodyLimit: 10 * 1024 * 1024, schema: { body: object({ rows: cells(1000), headed: { type: 'boolean' } }, ['rows']) } },
     async (req) => {
       const { target, cat } = await load(req)
       return matchTables(target, cat, req.body.rows, req.body.headed)
     })
 
-  app.post<{ Params: TableParams; Body: Omit<rows.RowQuery, 'limit' | 'offset'> & { fields: string[]; timeZone: string; today?: string } }>(
+  app.post(
     '/api/databases/:db/tables/:table/export',
     { schema: { body: object({ match, filters, within: filters, sorts, group: name, subgroup: name, search: str, fields: list(name, 2000), ...clock.properties },
       ['match', 'filters', 'sorts', 'search', 'fields', 'timeZone']) } },
@@ -28,7 +29,6 @@ export const importRoutes = ({ app, registrar, tryHeld, history, load, sendCsv, 
       return sendCsv(reply, target, req.body.timeZone, (tx) => rows.exportCsv(tx, cat, table, req.body, viewer(req, req.body.today ? { today: req.body.today, timeZone: req.body.timeZone } : undefined)),
         (count) => registrar.exported(req.params.db, req.me!.id, table.name, count))
     })
-  type ImportBody = { check: boolean; acceptLoss?: number; timeZone: string }
   const dryRun = async <R extends ImportResult | BooksDone = ImportResult>(req: { body: ImportBody }, run: (done: (r: R) => R) => Promise<R>): Promise<R> => {
     let result: R | undefined
     try {
@@ -49,7 +49,7 @@ export const importRoutes = ({ app, registrar, tryHeld, history, load, sendCsv, 
   }
   const bodyLimit = 40 * 1024 * 1024
 
-  app.post<{ Params: TableParams; Body: ImportRequest & ImportBody }>('/api/databases/:db/tables/:table/import',
+  app.post('/api/databases/:db/tables/:table/import',
     { bodyLimit, schema: { body: object({ ...importBody, match: name, addNames: { type: 'boolean' }, seen: { type: 'object', additionalProperties: { type: 'string', maxLength: 20 }, maxProperties: MAX_CHANGES }, skip: { type: 'array', maxItems: 1000, items: { type: 'integer', minimum: 0 } } }, ['fields', 'rows', 'check', 'timeZone']) } },
     (req) => {
       const added: string[] = []
@@ -69,7 +69,7 @@ export const importRoutes = ({ app, registrar, tryHeld, history, load, sendCsv, 
       }, () => [{ table: req.params.table, ids: added }, ...linked.map((l) => ({ table: l.table, ids: l.ids }))]))
     })
 
-  app.post<Params & { Body: NewTableImport & ImportBody & { /** 數字欄位的單位，寫在數字後面。 */ units?: Record<string, string> } }>('/api/databases/:db/import',
+  app.post('/api/databases/:db/import',
     { bodyLimit, schema: { body: object({ ...importBody, name, kinds: list(kind, 200), hiddenFrom: list(name), draft: { type: 'boolean' }, units: { type: 'object', additionalProperties: { type: 'string', maxLength: 20 }, maxProperties: 200 } }, ['name', 'kinds', 'fields', 'rows', 'check', 'timeZone']) } },
     (req) => dryRun(req, (done) => create(req, () => {}, async (tx, cat) => {
       await useTimeZone(tx, req.body.timeZone)
@@ -88,7 +88,7 @@ export const importRoutes = ({ app, registrar, tryHeld, history, load, sendCsv, 
     computed: list({ ...object({ table: name, name, lookup: object({ link: name, field: name }, ['link', 'field']), formula, rollup }, ['table', 'name']), oneOf: ['lookup', 'formula', 'rollup'].map((r) => ({ required: [r] })) }, 1000),
     views: list(object({ table: name, name, kind: { type: 'string', enum: ['grid', 'chart'] }, config: viewConfig }, ['table', 'name', 'kind', 'config']), 60),
   }
-  app.post<Params & { Body: BooksRequest & ImportBody & { hiddenFrom?: string[]; draft?: boolean } }>('/api/databases/:db/books',
+  app.post('/api/databases/:db/books',
     { bodyLimit, schema: { body: object({ ...booksSpec, check: { type: 'boolean' }, acceptLoss: { type: 'integer', minimum: 0 }, timeZone: name, hiddenFrom: list(name), draft: { type: 'boolean' } }, ['tables', 'links', 'computed', 'views', 'check', 'timeZone']) } },
     (req) => {
       for (const c of req.body.computed) if ('formula' in c) zoned(c.formula)
@@ -99,7 +99,7 @@ export const importRoutes = ({ app, registrar, tryHeld, history, load, sendCsv, 
       }))
     })
 
-  app.post<Params & { Body: { tables: { name: string; rows: number }[] } }>('/api/databases/:db/books/undo',
+  app.post('/api/databases/:db/books/undo',
     { schema: { body: object({ tables: { ...list(object({ name, rows: { type: 'integer', minimum: 0 } }, ['name', 'rows']), 60), minItems: 1 } }, ['tables']) } }, (req) => {
       let mine: Catalog | undefined
       return alter(req, (c) => { mine = c; for (const t of req.body.tables) if (!c.table(t.name).can.alter) throw new UserError('只有建立這張表的人與管理者可以調整它。', 403) }, async (tx, cat) => {

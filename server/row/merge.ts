@@ -1,17 +1,11 @@
-import { sortIds, splitMulti, MAX_CHANGES, type CellValue, type Change, type Table } from '../../shared/types.ts'
+import type { MergeRequest } from '../../shared/row/api.ts'
+export type { MergeRequest }
+import { sortIds, splitMulti, MAX_CHANGES, type Change, type Table } from '../../shared/types.ts'
 import type { Catalog } from '../table/catalog.ts'
 import { CHANGED } from './changes.ts'
 import { quote, type Db } from '../db.ts'
 import { UserError } from '../errors.ts'
 import { checkOpen, getRows, linksTo } from './rows.ts'
-
-export interface MergeRequest {
-  keep: string
-  remove: string[]
-  values: Record<string, CellValue>
-  /** 挑選的時候，每一筆（用編號找）當時的內容；後來有人改過就先不合併，免得蓋掉。 */
-  seen?: Record<string, Record<string, CellValue>>
-}
 
 /** 把登記了兩次的合併成一筆：連到其他幾筆的資料都改成連到留下的那一筆。這裡只算出要改什麼，不寫入。 */
 export async function mergeChange(db: Db, cat: Catalog, table: Table, { keep, remove, values, seen }: MergeRequest): Promise<Change> {
