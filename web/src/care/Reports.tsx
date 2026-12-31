@@ -10,7 +10,7 @@ import { useShared } from '../ui/shared.ts'
 import { linkTo } from '../ui/place.ts'
 import type { Duty } from '../notify/Reminders.tsx'
 import { textOf } from '../row/RowHistory.tsx'
-import { Hint } from '../ui/ui.tsx'
+import { Hint, Waiting } from '../ui/ui.tsx'
 import { useDoing } from '../platform/usage.ts'
 import { ValueInput } from '../row/ValueInput.tsx'
 
@@ -24,8 +24,7 @@ export const toFix = (all: Report[], table?: string) => all.filter((r) => r.keep
 
 /** 左邊「要處理的」旁邊的件數。 */
 export function ReportCount({ duties }: { duties: Duty[] }) {
-  const n = useWorkCount(duties)
-  return n ? <span className="count">{n.toLocaleString()}</span> : null
+  return <Waiting n={useWorkCount(duties)} says="件要處理" />
 }
 /** 有幾件要做：左邊、首頁與「要處理的」都用這一個數字。 */
 export function useWorkCount(duties: Duty[]) {

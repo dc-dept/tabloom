@@ -193,11 +193,16 @@ export function FilePick({ accept, disabled, autoFocus, name, onPick, onMany }: 
 export const MenuGroup = ({ text }: { text: string }) => <p className="menu-group" role="presentation">{text}</p>
 
 /** 選單裡的一項：名稱說不清楚的，下面用一行說明會發生什麼事。 */
-export const MenuItem = ({ text, hint, danger, use, onClick }: { text: string; hint?: string; danger?: boolean; use?: string; onClick: () => void }) =>
-  <button data-use={use} title={hint} onClick={onClick}><span className={danger ? 'danger-text' : undefined}>{text}</span>{hint && <small className="hint">{hint}</small>}</button>
+/** 等這個人處理的有幾件。做完才會不見；不急的用 NewsDot，不寫數字。 */
+export const Waiting = ({ n, says }: { n: number; /** 是什麼事，停一下與報讀時用，例如「個人申請使用」。 */ says: string }) => (n > 0 ? <span className="count" role="img" aria-label={`${n.toLocaleString()} ${says}`} title={`${n.toLocaleString()} ${says}`}>{n.toLocaleString()}</span> : null)
+/** 有新的可以看，不急。看過就不見，不寫數字、不閃也不跳出來。 */
+export const NewsDot = ({ says }: { says: string }) => <i className="news-dot" role="img" aria-label={says} title={says} />
+
+export const MenuItem = ({ text, hint, danger, use, mark, onClick }: { text: string; hint?: string; danger?: boolean; use?: string; /** 提醒的記號：Waiting 或 NewsDot。 */ mark?: ReactNode; onClick: () => void }) =>
+  <button data-use={use} title={hint} onClick={onClick}><span className={danger ? 'danger-text' : undefined}>{text}{mark}</span>{hint && <small className="hint">{hint}</small>}</button>
 
 /** 側欄裡的選單：側欄自己會捲、會裁掉超出的部分，所以貼著按鈕浮在畫面上；下面放不下就往上開。 */
-export function SideMenu({ name, label, use, face, children }: { name: string; label?: string; use: string; /** 有的話，前面放一個圓圈寫第一個字。 */ face?: string; children: ReactNode }) {
+export function SideMenu({ name, label, use, face, mark, children }: { name: string; label?: string; use: string; /** 選單裡有提醒時，外面也標出來，才找得到。 */ mark?: ReactNode; /** 有的話，前面放一個圓圈寫第一個字。 */ face?: string; children: ReactNode }) {
   const [at, setAt] = useState<CSSProperties | null>(null)
   const open = (e: Clicked<HTMLButtonElement>) => {
     const r = e.currentTarget.getBoundingClientRect(), below = innerHeight - r.bottom
@@ -205,7 +210,7 @@ export function SideMenu({ name, label, use, face, children }: { name: string; l
   }
   return (
     <div className="side-menu" data-use={use}>
-      <button className="find-button" aria-label={label} title={face && name} aria-expanded={!!at} onClick={open}>{face && <i className="face" aria-hidden>{face[0]!.toUpperCase()}</i>}<span className="ellipsis">{name}</span></button>
+      <button className="find-button" aria-label={label} title={face && name} aria-expanded={!!at} onClick={open}>{face && <i className="face" aria-hidden>{face[0]!.toUpperCase()}</i>}<span className="ellipsis">{name}</span>{mark}</button>
       {at && <Popover className="menu" style={at} onClose={() => setAt(null)} onPick={() => setAt(null)}>{children}</Popover>}
     </div>
   )
