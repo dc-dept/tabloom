@@ -305,7 +305,7 @@ const projects: Template = {
       automations: [{ name: '工作卡住了就通知負責人', config: { match: 'all', filters: [{ field: '狀態', op: 'is', value: '卡住了' }], notify: { fields: ['負責人'], people: [] } } }],
       comments: [{ row: '拍產品照片', text: '範例留言：樣品改成下星期寄到，拍照先往後排。' }],
       tries: [
-        { kind: '畫面', what: '甘特圖', pic: 'gantt', view: '甘特圖', how: '點一條改先後與里程碑，按「＋」加一件事。' },
+        { kind: '畫面', what: '甘特圖', pic: 'gantt', view: '甘特圖', how: '點橫條改內容，點線改先後，按「＋」加一件事。' },
         { kind: '畫面', what: '看板', pic: 'kanban', view: '看板', how: '拖卡片到另一欄，狀態就改了。' },
         { kind: '提醒與把關', what: '自動通知同事', pic: 'bell', how: '同事把你負責的工作改成「卡住了」，你就會收到通知。' },
         { kind: '提醒與把關', what: '留言與提到同事', pic: 'chat', how: '打開「拍產品照片」，拉到最下面。輸入 @ 提到同事。' },

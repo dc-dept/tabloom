@@ -7,6 +7,7 @@ import { alsoBusy, between, dayKey, dayName, onDay, parseDay, plusDays, rowDay, 
 import { display, optionHue, rowTitle } from './format.ts'
 import { useApi } from './api.ts'
 import { WaitsDialog } from './WaitsDialog.tsx'
+import { LineCard, linesAt, pathOf, type Point, type WaitLine } from './WaitLines.tsx'
 import { useRows, type FollowUp, type LayoutProps } from './layout.ts'
 import { Dialog, Hint, ViewTools } from './ui.tsx'
 import { ENDS, WHO } from './names.ts'
@@ -75,7 +76,13 @@ export function Timeline(props: LayoutProps) {
   /** 直接在圖上改或新增時，旁邊那張小卡片。 */
   const [card, setCard] = useState<{ row: Row | null; preset: Record<string, CellValue>; labels?: Record<string, string | null>; at: { x: number; y: number }; /** 拖出了好幾天，但這張表沒有結束日可以記。 */ until?: string } | null>(null)
   const [drawn, setDrawn] = useState<{ lane: string; from: number; to: number } | null>(null)
-  const [joining, setJoining] = useState<{ id: string; x: number; y: number } | null>(null)
+  /** 正在拉的線：from 是固定的那一頭，over 是放開就會接到的那一件。 */
+  const [joining, setJoining] = useState<{ from: Point; x: number; y: number; over: string | null } | null>(null)
+  /** 選到的線；疊在一起的好幾條時先挑一條。keyed 是用鍵盤打開的，關掉後游標要回到線上。 */
+  const [line, setLine] = useState<{ keys: string[]; at: Point; keyed?: boolean } | null>(null)
+  /** 滑鼠或游標指著的線。 */
+  const [aimed, setAimed] = useState<string | null>(null), [stop, setStop] = useState('')
+  const pressed = useRef<Point>({ x: 0, y: 0 })
   const set = (patch: TimelineConfig) => onConfig({ timeline: { ...saved, ...patch } })
   const { page, setPage, error, read } = useRows(table, sortedBy(query, { field: by.name, desc: false }), [{ field: by.name, op: 'notEmpty' }], MAX)
   // 大項可以不填日期，照底下的小項算。
@@ -291,16 +298,39 @@ export function Timeline(props: LayoutProps) {
   const extraMoves = (extra: ReturnType<typeof pushed>) => [...extra.values()].flatMap((e) => shifted([e.bar], e.days))
   const uppers = (b: Bar) => chain(b.row).flatMap((r) => known.get(r.id!) ?? [])
   /** 大項要等小項都做完；小項也要等大項在等的事。 */
-  const circles = (from: Bar, target: Bar): boolean => { const seen = new Set<Bar>(), go = (b: Bar): boolean => b === target || !seen.has(b) && (seen.add(b), [...waitsFor(b), ...b.kids, ...uppers(b).flatMap(waitsFor)].some(go)); return go(from) }
-  const join = (first: Bar, then: Bar) => {
-    const [a, b] = [first, then].map((x) => rowTitle(table, x.row)), list = waitsFor(then)
-    // 被篩選掉、沒有畫出來的也要留著，不能因為多拉一條線就不見。
-    const waited = splitMulti(String(then.row.values[wait!.name] ?? '') || null)
-    if (first === then || list.includes(first) || waited.includes(first.row.id!)) return
-    if (uppers(first).includes(then) || uppers(then).includes(first)) return setSaid(`「${a}」和「${b}」是大項和它底下的小項，不必再標先後`)
-    if (circles(first, then)) return setSaid(`「${a}」已經在等「${b}」，不能反過來再等一次`)
-    setSaid('')
-    void onEdit!(table, { update: [{ id: then.row.id!, values: { [wait!.name]: wait!.kind === 'links' ? [...waited, first.row.id!].join('\n') : first.row.id! } }] }, `「${b}」要等「${a}」做完`)
+  const circles = (from: Bar, target: Bar, /** 正要拿掉的那一條，不算。 */ except?: { from: Bar; to: Bar }): boolean => {
+    const before = (b: Bar) => waitsFor(b).filter((p) => !(except && b === except.to && p === except.from))
+    const seen = new Set<Bar>(), go = (b: Bar): boolean => b === target || !seen.has(b) && (seen.add(b), [...before(b), ...b.kids, ...uppers(b).flatMap(before)].some(go))
+    return go(from)
+  }
+  /** 被篩選掉、沒有畫出來的也在裡面，改線時不能不見。 */
+  const waitedBy = (b: Bar) => splitMulti(String(b.row.values[wait!.name] ?? '') || null)
+  /**
+   * 畫一條線、改接、對調或刪掉，都在這裡存：was 是原本的那一條，now 是改成的樣子。
+   * 沒有存成時回傳原因，或 false（原因已經在別處說了）。
+   */
+  const saveLine = async (was: { from: Bar; to: Bar } | null, now: { from: Bar; to: Bar } | null): Promise<string | boolean> => {
+    const name = (b: Bar) => rowTitle(table, b.row), next = new Map<Bar, string[]>()
+    if (was) next.set(was.to, waitedBy(was.to).filter((id) => id !== was.from.row.id))
+    let instead = ''
+    if (now) {
+      const { from, to } = now, others = next.get(to) ?? waitedBy(to)
+      if (from === to) return '同一件事不能等自己，請換一件。'
+      if (others.includes(from.row.id!)) return `「${name(to)}」本來就在等「${name(from)}」了。`
+      if (uppers(from).includes(to) || uppers(to).includes(from)) return `「${name(from)}」和「${name(to)}」是大項和它底下的小項，不必再標先後`
+      if (circles(from, to, was ?? undefined)) return `「${name(from)}」已經在等「${name(to)}」，不能反過來再等一次`
+      if (wait!.kind !== 'links' && others.length) instead = '，取代原本等的那一件'
+      next.set(to, wait!.kind === 'links' ? [...others, from.row.id!] : [from.row.id!])
+    }
+    const text = await outdated([...next.keys()].map((b) => b.row.id!), '再改一次')
+    if (text) return text
+    const said = !now ? `「${name(was!.to)}」不用再等「${name(was!.from)}」` : `${was ? '改好了：' : ''}「${name(now.to)}」要等「${name(now.from)}」做完${instead}`
+    return onEdit!(table, { update: [...next].map(([b, ids]) => ({ id: b.row.id!, values: { [wait!.name]: sortIds(ids).join('\n') || null }, expect: { [wait!.name]: b.row.values[wait!.name] ?? null } })) }, said)
+  }
+  /** 在圖上拉的，沒有存成就在圖的上方說。 */
+  const pullTo = (was: { from: Bar; to: Bar } | null, now: { from: Bar; to: Bar }) => {
+    if (was ? was.from === now.from && was.to === now.to : now.from === now.to) return
+    setSaid(''); void saveLine(was, now).then((text) => { if (typeof text === 'string') setSaid(text) })
   }
   const [said, setSaid] = useState('')
   /**
@@ -331,19 +361,39 @@ export function Timeline(props: LayoutProps) {
   const whenFresh = (ids: string[], retry: string, go: () => void) => { setSaid(''); void outdated(ids, retry).then((text) => (text ? setSaid(text) : go())) }
   /** 先後是工作內容的一部分，標了就讓大家都看到，不必再存一次畫面。 */
   const share = (patch: TimelineConfig, said?: string) => (props.onShare ? props.onShare({ timeline: { ...saved, ...patch } }, said) : set(patch))
-  const canJoin = !!wait && !wait.readonly && table.can.update && !!onEdit && !phone && !props.paper
-  const startJoin = (e: React.PointerEvent, b: Bar) => {
+  const canLine = !!wait && !wait.readonly && table.can.update && !!onEdit && !props.paper
+  const canJoin = canLine && !phone
+  /** 這個位置的那一件：在橫條上，或那一列只有一件時整列都算，不必對得很準。 */
+  const barAt = (x: number, y: number) => {
+    const el = document.elementFromPoint(x, y), row = el?.closest('.time-row')?.querySelectorAll('[data-bar]')
+    if (!grid.current?.contains(el)) return null
+    const b = known.get((el!.closest('[data-bar]') ?? (row?.length === 1 ? row[0]! : null))?.getAttribute('data-bar') ?? '')
+    return b && !b.wrong ? b : null
+  }
+  /** 從固定的一頭拉線到另一件；拉到邊緣時跟著捲，畫面外的也接得到。 */
+  const pullLine = (e: React.PointerEvent, from: Point, drop: (b: Bar) => void) => {
     if (e.button !== 0) return
     e.stopPropagation(); e.preventDefault()
-    const area = grid.current!.getBoundingClientRect()
-    let over: Element | null = null
-    track((m) => { over = document.elementFromPoint(m.clientX, m.clientY); setJoining({ id: b.row.id!, x: m.clientX - area.left, y: m.clientY - area.top }) }, (done) => {
-      setJoining(null)
-      const then = known.get(over?.closest('[data-bar]')?.getAttribute('data-bar') ?? '')
-      if (done && then) join(b, then)
+    const start = { x: e.clientX, y: e.clientY }, frameBox = box.current!
+    let { x, y } = start, far = false, frame = 0
+    const see = () => { const area = grid.current!.getBoundingClientRect(); setJoining({ from, x: x - area.left, y: y - area.top, over: barAt(x, y)?.row.id ?? null }) }
+    const scroll = () => {
+      const r = frameBox.getBoundingClientRect(), bottom = Math.min(r.bottom, innerHeight)
+      // 本來就按在邊緣的，往那邊移動才捲。
+      const side = (v: number, low: number, high: number, moved: number) => (v < low && moved < -12 ? -1 : v > high && moved > 12 ? 1 : 0)
+      const dx = side(x, r.left + label + 24, r.right - 24, x - start.x), dy = side(y, r.top + 48 + 16, bottom - 20, y - start.y)
+      if (far && (dx || dy)) { frameBox.scrollBy(dx * 8, dy * 6); see() }
+      frame = requestAnimationFrame(scroll)
+    }
+    frame = requestAnimationFrame(scroll)
+    track((m) => { x = m.clientX; y = m.clientY; far ||= Math.hypot(x - start.x, y - start.y) > 4; if (far) see() }, (done) => {
+      cancelAnimationFrame(frame); setJoining(null)
+      if (!done || !far) return
+      const to = barAt(x, y)
+      if (to) drop(to)
+      else setSaid('沒有接到任何一件，先後沒有變。把線拉到另一件事的那一列再放開。')
     })
   }
-
   const free = (name: string) => { let own = name; for (let n = 2; table.fields.some((f) => f.name === own); n++) own = `${name} ${n}`; return own }
   // 卡片上先放最常改的：名稱、負責人、進度、起訖、要等誰。
   const owner = lane && lane.kind !== 'multi' && !lane.readonly ? lane : who ?? table.fields.find((f) => f.kind === 'person')
@@ -578,12 +628,44 @@ export function Timeline(props: LayoutProps) {
     }
     below += l.levels * (BAR + GAP) + GAP
   }
-  const arrow = (a: { right: number; y: number }, b: { left: number; y: number }) => {
+  const arrow = (a: { right: number; y: number }, b: { left: number; y: number }): Point[] => {
     const out = a.right + 8, into = b.left - 9, mid = a.y + (b.y > a.y ? 1 : -1) * (BAR / 2 + GAP / 2)
-    return into >= out ? `M${a.right},${a.y}H${out}V${b.y}H${b.left - 2}` : `M${a.right},${a.y}H${out}V${mid}H${into}V${b.y}H${b.left - 2}`
+    const turns: [number, number][] = into >= out ? [[a.right, a.y], [out, a.y], [out, b.y], [b.left - 2, b.y]] : [[a.right, a.y], [out, a.y], [out, mid], [into, mid], [into, b.y], [b.left - 2, b.y]]
+    return turns.map(([x, y]) => ({ x, y }))
   }
-  const lines = !wait ? [] : bars.flatMap((b) => waitsFor(b).flatMap((p) => { const [a, z] = [places.get(p.row.id!), places.get(b.row.id!)]; return a && z && p !== b ? [{ key: `${p.row.id} ${b.row.id}`, d: arrow(a, z), bad: early.some((e) => e.b === b && e.p === p) }] : [] }))
-  const pulling = joining && places.get(joining.id)
+  const lines: WaitLine[] = !wait ? [] : bars.flatMap((b) => waitsFor(b).flatMap((p) => { const [a, z] = [places.get(p.row.id!), places.get(b.row.id!)]; return a && z && p !== b ? [{ key: `${p.row.id} ${b.row.id}`, from: p.row.id!, to: b.row.id!, names: [rowTitle(table, p.row), rowTitle(table, b.row)] as [string, string], points: arrow(a, z), bad: early.some((e) => e.b === b && e.p === p) }] : [] }))
+  const chosenLines = line ? lines.filter((l) => line.keys.includes(l.key)) : []
+  const only = chosenLines.length === 1 ? chosenLines[0]! : null
+  /** 畫在最上面的那一條：選到的，或清單上正指著的。 */
+  const shown = only ?? lines.find((l) => l.key === aimed && line)
+  // 刪掉、改接或篩選後就沒有這條線了；復原回來時不要自己又打開。
+  useEffect(() => { if (line && page && !chosenLines.length) setLine(null) }, [line, page, chosenLines.length])
+  /** 點在橫條、把手與名稱上的不算點線。 */
+  const linesUnder = (at: Point, target: Element, touch = false) => {
+    // 手機瀏覽器會把點在旁邊的算成點到最近的按鈕，所以看手指真正的位置。
+    const on = touch ? document.elementFromPoint(at.x, at.y) : target
+    if (!lines.length || props.paper || !on || on.closest('.time-bar > button, .time-grip, .time-end, .time-label, .time-head')) return []
+    // 手機上橫條可能只有幾個像素寬，按在旁邊一點的是要點橫條。
+    const thin = touch && on.closest('.time-row')?.querySelectorAll('[data-bar]')
+    if (thin && thin.length === 1) { const r = thin[0]!.getBoundingClientRect(); if (r.width < 24 && at.x > r.left - 10 && at.x < r.right + 6) return [] }
+    const area = grid.current!.getBoundingClientRect()
+    return linesAt(lines, { x: at.x - area.left, y: at.y - area.top }, touch)
+  }
+  const openLine = (l: WaitLine, el: Element) => { const r = el.getBoundingClientRect(), view = box.current!.getBoundingClientRect(); setLine({ keys: [l.key], keyed: true, at: { x: Math.min(Math.max(r.right, view.left + label), view.right), y: Math.min(r.bottom, view.bottom) } }) }
+  /** 用鍵盤走到畫面外的線時，捲過去。 */
+  const reveal = (l: WaitLine) => {
+    const el = box.current!, end = l.points.at(-1)!
+    if (end.x < el.scrollLeft + label + 20 || end.x > el.scrollLeft + el.clientWidth - 20) el.scrollLeft = end.x - label - el.clientWidth * 0.3
+    if (end.y < el.scrollTop + 70 || end.y > el.scrollTop + el.clientHeight - 20) el.scrollTop = end.y - el.clientHeight / 2
+  }
+  const closeLine = () => {
+    const keyed = line?.keyed
+    setLine(null); setAimed(null)
+    if (keyed) setTimeout(() => (grid.current?.querySelector<SVGElement>('.time-waits [tabindex="0"]'))?.focus())
+  }
+  const both = (l: WaitLine) => ({ from: known.get(l.from)!, to: known.get(l.to)! })
+  /** 用 Tab 走到線只停一次，再用方向鍵換一條。 */
+  const resting = lines.find((l) => l.key === stop) ?? lines[0]
   const used = color?.options?.filter((o) => bars.some((b) => b.row.values[color.name] === o)) ?? []
 
   const unset = !!color && used.length > 0 && bars.some((b) => hue(b) === '-1')
@@ -667,7 +749,18 @@ export function Timeline(props: LayoutProps) {
         {held && <div className="held card" ref={ghost} aria-hidden><strong>{rowTitle(table, held.row)}</strong><span className="hint">{moving?.start ? `放開就改成 ${newSpan(held, moving.start, moving.end).split(' 到 ').map((d) => dayName(d.replaceAll('/', '-'))).join('到 ')}，${moving.start > 0 ? '延後' : '提前'} ${Math.abs(moving.start)} 天` : '左右拖，就能改日期'}</span></div>}
         {(bars.length > 0 || page && canAdd && !phone) && (
           <div className="time-box" ref={box}>
-            <div className="time-grid" ref={grid} data-waits={wait ? (phone ? 'near' : 'far') : undefined} style={{ width: label + days * width, '--label': `${label}px` } as React.CSSProperties}>
+            <div className="time-grid" ref={grid} data-line-near={aimed && !line ? '' : undefined}
+              onPointerDownCapture={(e) => { pressed.current = { x: e.clientX, y: e.clientY } }}
+              onPointerMove={(e) => { if (e.pointerType !== 'mouse' || e.buttons || line) return; const at = linesUnder({ x: e.clientX, y: e.clientY }, e.target as Element)[0]?.key ?? null; if (at !== aimed) setAimed(at) }}
+              onPointerLeave={() => { if (!line) setAimed(null) }}
+              onClickCapture={(e) => {
+                // 小卡片還有沒存的內容時先不換；拖曳放開時也會收到 click，那不是要點線。click 的位置在手機上會被瀏覽器挪到按鈕上，所以用按下去的位置。
+                const at = pressed.current, touch = phone || (e.nativeEvent as PointerEvent).pointerType === 'touch'
+                if (card || !e.detail || !touch && Math.hypot(e.clientX - at.x, e.clientY - at.y) > 4) return
+                const hit = linesUnder(at, e.target as Element, touch)
+                if (!hit.length) return
+                e.stopPropagation(); setAimed(null); setSaid(''); setLine({ keys: hit.map((l) => l.key), at })
+              }} data-waits={wait ? (phone ? 'near' : 'far') : undefined} style={{ width: label + days * width, '--label': `${label}px` } as React.CSSProperties}>
               <div className="time-head">
                 <div className="time-corner">{lane ? lane.name : table.labelField ?? '名稱'}</div>
                 <div className="time-scale" aria-hidden>
@@ -681,11 +774,6 @@ export function Timeline(props: LayoutProps) {
                 {months.slice(1).map((m) => <i key={m.at} className="time-line-month" style={{ left: m.at }} />)}
                 {today >= origin && today <= dayKey(to) && <i className="time-today" style={{ left: x(today) + width / 2 }} />}
               </div>
-              {(lines.length > 0 || pulling) && <svg className="time-waits" aria-hidden width={label + days * width} height={below}>
-                <defs>{['ok', 'bad'].map((k) => <marker key={k} id={`wait-${k}`} data-bad={k === 'bad' || undefined} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L8,4L0,8z" /></marker>)}</defs>
-                {lines.map((l) => <path key={l.key} d={l.d} data-bad={l.bad || undefined} markerEnd={`url(#wait-${l.bad ? 'bad' : 'ok'})`} />)}
-                {pulling && <path className="joining" d={`M${pulling.right},${pulling.y}L${joining!.x},${joining!.y}`} />}
-              </svg>}
               {lanes.map((l) => (
                 <div className="time-row" key={l.key} role="group" aria-label={l.name} style={{ height: l.levels * (BAR + GAP) + GAP }}>
                   <div className="time-label" title={l.name} style={l.depth ? { paddingLeft: 10 + Math.min(l.depth, 4) * 18 } : undefined}>
@@ -711,7 +799,7 @@ export function Timeline(props: LayoutProps) {
                       const span = `${slashed(b.start)}${b.end !== b.start ? ` 到 ${slashed(b.end)}，共 ${between(b.start, b.end) + 1} 天` : ''}${b.mark ? '，里程碑' : ''}${b.was ? `，原定 ${spanText({ ...b, ...b.was })}${late ? `，${moreLess(late)}` : ''}` : ''}`
                       const wide = right - left > 70 && !b.mark
                       return (
-                        <div key={b.row.id} className="time-bar" data-bar={b.row.id} data-hue={hue(b)} data-touched={touched === b.row.id || undefined} data-mark={b.mark || undefined} data-whole={b.kids.length > 0 || undefined} data-wrong={b.wrong || undefined} data-moving={!!(shift.start || shift.end) || undefined} data-can={canMove || undefined}
+                        <div key={b.row.id} className="time-bar" data-bar={b.row.id} data-hue={hue(b)} data-touched={touched === b.row.id || undefined} data-mark={b.mark || undefined} data-whole={b.kids.length > 0 || undefined} data-wrong={b.wrong || undefined} data-moving={!!(shift.start || shift.end) || undefined} data-can={canMove || undefined} data-tied={only && !joining && (only.from === b.row.id || only.to === b.row.id) || joining?.over === b.row.id || undefined}
                           style={{ left, width: Math.max(8, right - left - 2), top: GAP + b.level * (BAR + GAP), height: BAR }}>
                           <button aria-label={`${title}，${span}`} title={`${title}\n${span}${b.wrong ? `\n「${end!.name}」比「${by.name}」早，請檢查` : ''}`} style={{ cursor: canMove ? 'grab' : undefined }}
                             onPointerDown={(e) => canMove && startDrag(e, b, 'move')} onTouchStart={canMove && phone && !b.wrong ? (e) => startHold(e, b) : undefined} onClick={(e) => { if (!dragged.current) showCard(b.row, { x: e.clientX || e.currentTarget.getBoundingClientRect().left, y: e.clientY || e.currentTarget.getBoundingClientRect().top }); setTouched(b.row.id!); dragged.current = false }}
@@ -724,13 +812,38 @@ export function Timeline(props: LayoutProps) {
                             && <span className="time-name" onClick={() => onOpen(b.row)}>{[!wide && lane && title, b.wrong && '⚠ 結束比開始早'].filter(Boolean).join('　')}</span>}
                           {canMove && canStretch && !phone && !b.mark && !b.kids.length && right - left > 28 && <i className="time-grip" data-side="start" onPointerDown={(e) => startDrag(e, b, 'start')} />}
                           {(canStretch || canEnd) && !phone && !b.mark && !b.kids.length && <i className="time-grip" data-side="end" data-thin={right - left <= 28 || undefined} onPointerDown={(e) => startDrag(e, b, 'end')} />}
-                          {canJoin && !b.wrong && <i className="time-join" title="拖到要等這件做完的那一條" onPointerDown={(e) => startJoin(e, b)} />}
+                          {canJoin && !b.wrong && <i className="time-join" title="拖到要等這件做完的那一條" onPointerDown={(e) => { const at = places.get(b.row.id!)!; pullLine(e, { x: at.right, y: at.y }, (to) => pullTo(null, { from: b, to })) }} />}
                         </div>
                       )
                     })}
                   </div>
                 </div>
               ))}
+              {/* 畫在每一列之後、橫條底下；用 z-index 決定上下。 */}
+              {(lines.length > 0 || joining) && <svg className="time-waits" role="group" aria-label="先後的線，用方向鍵換一條" width={label + days * width} height={below}>
+                <defs>{['ok', 'bad', 'on'].map((k) => <marker key={k} id={`wait-${k}`} data-look={k} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0L8,4L0,8z" /></marker>)}</defs>
+                {lines.map((l, i) => (
+                  <g key={l.key} data-line={l.key} data-near={aimed === l.key || undefined} {...(!props.paper && {
+                    role: 'button', tabIndex: l === resting ? 0 : -1, 'aria-label': `「${l.names[1]}」要等「${l.names[0]}」${l.bad ? '，但還沒做完就開始' : ''}`,
+                    onFocus: () => { setStop(l.key); setAimed(l.key); reveal(l) }, onBlur: () => setAimed(null),
+                    onKeyDown: (e: React.KeyboardEvent<SVGGElement>) => {
+                      const step = ({ ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 } as Record<string, number>)[e.key]
+                      if (step) { e.preventDefault(); grid.current!.querySelectorAll<SVGElement>('.time-waits [data-line]')[(i + step + lines.length) % lines.length]!.focus() }
+                      else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openLine(l, e.currentTarget) }
+                      else if (canLine && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); setSaid(''); void saveLine(both(l), null).then((text) => { if (typeof text === 'string') setSaid(text) }) }
+                    },
+                  })}><path d={pathOf(l.points)} data-bad={l.bad || undefined} markerEnd={`url(#wait-${l.bad ? 'bad' : 'ok'})`} /></g>
+                ))}
+              </svg>}
+              {(shown || joining) && <svg className="time-waits" data-top aria-hidden width={label + days * width} height={below}>
+                {shown && <g data-off={!!joining || undefined}><path className="halo" d={pathOf(shown.points)} /><path d={pathOf(shown.points)} markerEnd="url(#wait-on)" /></g>}
+                {joining && <path className="joining" d={`M${joining.from.x},${joining.from.y}L${joining.x},${joining.y}`} />}
+              </svg>}
+              {only && canLine && (['from', 'to'] as const).map((side) => {
+                const at = side === 'from' ? only.points[0]! : only.points.at(-1)!, fixed = side === 'from' ? only.points.at(-1)! : only.points[0]!
+                return <i key={side} className="time-end" data-side={side} data-off={!!joining || undefined} title={side === 'from' ? '拖到別件，改成先做那一件' : '拖到別件，改成那一件要等'} style={{ left: at.x, top: at.y }}
+                  onPointerDown={(e) => pullLine(e, fixed, (b) => { const was = both(only); setLine(null); pullTo(was, { ...was, [side]: b }) })} />
+              })}
               {canAdd && !phone && !props.paper && (
                 <div className="time-row time-new" style={{ height: BAR + GAP * 2 }}>
                   <div className="time-label"><button className="link" onClick={() => onAdd({})}>＋ 新的事</button></div>
@@ -743,8 +856,8 @@ export function Timeline(props: LayoutProps) {
             </div>
           </div>
         )}
-        {phone && table.can.update && !!onEdit && bars.length > 0 && <Hint>{canMove ? '點一下改內容，按住可以拖' : '點一下改內容'}。</Hint>}{phone && table.can.insert && bars.length > 0 && <button className="link" onClick={() => onAdd({})}>＋ 新增一筆</button>}
-        {canMove && !phone && !props.paper && bars.length > 0 && <Hint className="hint time-how">{canMove && !phone && titling ? '點一下打名稱，拖曳改日期。' : (canStretch ? '拖曳改日期，點一下改內容。拉兩端可以改長短。' + (canJoin ? '把右邊的小圓點拖到另一條，就是「那一件要等這件做完」。' : '') : '拖曳就能改日期。')}</Hint>}
+        {phone && table.can.update && !!onEdit && bars.length > 0 && <Hint>{canMove ? '點一下改內容，按住可以拖' : '點一下改內容'}{canLine && lines.length > 0 && '，點線改先後'}。</Hint>}{phone && table.can.insert && bars.length > 0 && <button className="link" onClick={() => onAdd({})}>＋ 新增一筆</button>}
+        {canMove && !phone && !props.paper && bars.length > 0 && <Hint className="hint time-how">{canMove && !phone && titling ? '點一下打名稱，拖曳改日期。' : (canStretch ? '拖曳改日期，點一下改內容。拉兩端可以改長短。' + (canJoin ? '把右邊的小圓點拖到另一條，就是「那一件要等這件做完」。點一條線可以改接或刪掉。' : '') : '拖曳就能改日期。')}</Hint>}
         <div className="chart-tools">
           {page && <span className="hint">共 {page.total.toLocaleString()} 筆。</span>}
           {table.can.insert && !(phone && table.can.update && !!onEdit && bars.length > 0) && <button className="link" onClick={() => onAdd({})}>＋ 新增一筆</button>}
@@ -771,6 +884,10 @@ export function Timeline(props: LayoutProps) {
         }} />}
       {marking && <PlanMarks list={markings} onClose={() => setMarking(false)} />}
       {ordering && canOrder && <WaitsDialog list={[...bars].sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end)).map((b) => ({ id: b.row.id!, name: rowTitle(table, b.row), when: spanText(b).replace(/\d{4}\//g, ''), waits: waitsFor(b).map((p) => p.row.id!) }))} onClose={() => setOrdering(false)} onSave={saveWaits} />}
+      {line && chosenLines.length > 0 && !joining && <LineCard lines={chosenLines} at={line.at} locked={canLine ? undefined : !table.can.update || wait?.readonly ? '你可以看，但不能改先後。' : '按「改資料」後才能改先後。'}
+        bars={bars.filter((b) => !b.wrong || b.row.id === only?.from || b.row.id === only?.to).map((b) => ({ id: b.row.id!, name: rowTitle(table, b.row), when: spanText(b).replace(/\d{4}\//g, '') }))}
+        onPick={(key) => { setAimed(null); setLine({ ...line, keys: [key] }) }} onPoint={setAimed} onClose={closeLine}
+        onSave={(from, to) => saveLine(both(only!), { from: known.get(from)!, to: known.get(to)! })} onRemove={() => saveLine(both(only!), null)} />}
       {card && <BarCard key={card.row?.id ?? 'new'} table={table} by={by} end={end} fields={quickFor(card.row)} {...card} more={card.until && canEnd ? { until: card.until, name: spareEnd?.name, add: () => addEnd(card.until) } : undefined} part={part && { name: part.name, first: bars.filter((b) => b.kids.length && b.row.id !== card.row?.id).map((b) => ({ id: b.row.id!, label: rowTitle(table, b.row) })) }}
         onShift={card.row && known.get(card.row.id!)?.kids.length && canMove && !end?.readonly ? () => { setTouched(card.row!.id!); setCard(null); setAlone(true); setShifting(true) } : undefined} onSave={saveCard} onClose={closeCard} onOpen={(values) => { closeCard(); if (card.row) onOpen(card.row); else void withTitle(values).then((all) => { if (all) onAdd(all) }) }} />}
       <Undated {...props} skip={bars.filter((b) => b.kids.length && rowDay(by, b.row) === null).map((b) => b.row.id!)} dragged={null} onDrag={null} onDrop={() => {}} />
