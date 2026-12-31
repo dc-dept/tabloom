@@ -171,6 +171,16 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, playg
   } }
 }
 
+/** 時間軸與日曆很少改的，電腦上收在「設定」，手機上收在「其他工具」，先打開才選得到。 */
+export async function settings(page: Page) {
+  if (page.viewportSize()!.width <= 760) { const more = page.getByRole('button', { name: '其他工具' })
+    // 剛存好的訊息會蓋住它，點一下訊息就收起來。
+    const said = page.locator('.toast[data-tap]'); if (await said.count()) { await said.click({ position: { x: 20, y: 12 } }).catch(() => {}); await said.waitFor({ state: 'detached' }) }
+    if (await more.count()) await more.click(); return }
+  const b = page.getByRole('button', { name: /^設定/ })
+  if (await b.getAttribute('aria-expanded') !== 'true') await b.click()
+}
+
 /** 換到存好的畫面；手機上要先打開選單才看得到有哪些。 */
 export async function view(page: Page, name: string) {
   const pick = page.getByRole('button', { name: /^換個畫面/ })

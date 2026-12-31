@@ -11,7 +11,7 @@ import { HARDER, HARDER_FACTS } from './harder.ts'
 import { MESSY } from './messy.ts'
 import { ROLES } from './roles.ts'
 import { TASKS } from './tasks.ts'
-import { launch, newWorld, view } from './world.ts'
+import { launch, newWorld, view, settings } from './world.ts'
 import { line, xlsx } from './xlsx.ts'
 
 /** 每個任務的最短路徑：做得到，而且步數不超過上限。 */
@@ -760,7 +760,7 @@ const PATHS: Record<string, (p: Person) => Promise<void>> = {
     await p.page.getByText('已把「搬遷」改到 2027/01/13 到 2027/01/15').waitFor()
     await p.page.getByRole('button', { name: '搬遷，2027/01/13 到 2027/01/15' }).waitFor()
     // 三個月排在一起時，跨月的在兩個月都看得到。
-    await p.page.getByRole('button', { name: '上個月' }).click(); await p.page.getByLabel('一次看幾個月').selectOption('3')
+    await p.page.getByRole('button', { name: '上個月' }).click(); await settings(p.page); await p.page.getByLabel('一次看幾個月').selectOption('3')
     await p.page.getByRole('heading', { name: '2027 年 2 月' }).waitFor()
     await p.page.getByRole('button', { name: /^家具採購，2026\/12\/15 到 2027\/01\/08/ }).nth(3).waitFor()
   },
@@ -3221,7 +3221,7 @@ test('手機上內容只多出一點點時也捲得下去，不會彈回最上�
   try {
     page.setDefaultTimeout(5000)
     // 畫面剛好差一點放不下。
-    const { width, height } = page.viewportSize()!; await page.setViewportSize({ width, height: height - 46 })
+    const { width, height } = page.viewportSize()!; await page.setViewportSize({ width, height: height - 76 })
     await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
     await page.getByText('搬遷', { exact: true }).first().click()
     await view(page, '時程')
@@ -3779,7 +3779,7 @@ test('手機上的報告：清單一筆一段、看得到完整內容；清單�
     await page.getByRole('button', { name: /所有表格/ }).click()
     await page.locator('.sidebar').getByText('搬遷', { exact: true }).click()
     await view(page, '時程')
-    await page.getByRole('button', { name: '標出負責人、先後、里程碑' }).click()
+    await settings(page); await page.getByRole('button', { name: '標出負責人、先後、里程碑' }).click()
     await page.getByLabel('先後', { exact: true }).click()
     await page.getByRole('button', { name: '好了', exact: true }).click()
     for (const name of ['簽約', '打包', '搬運', '網路安裝', '驗收']) {
@@ -3796,7 +3796,7 @@ test('手機上的報告：清單一筆一段、看得到完整內容；清單�
       await page.locator('.bar-card').waitFor({ state: 'detached' })
     }
     // 好幾件的先後一次設好；繞回自己的擋下來，已經設好的「打包」等「簽約」要留著。
-    await page.getByRole('button', { name: '一次設好先後' }).click()
+    await settings(page); await page.getByRole('button', { name: '一次設好先後' }).click()
     const waits = (name: string) => page.getByLabel(`「${name}」要等`)
     expect(await waits('打包').locator('option:checked').innerText()).toBe('簽約')
     await waits('簽約').selectOption({ label: '打包' })
@@ -3806,7 +3806,7 @@ test('手機上的報告：清單一筆一段、看得到完整內容；清單�
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-order.png` })
     await page.getByRole('button', { name: '儲存 2 件' }).click()
     await page.getByText('已存好 2 件的先後').waitFor()
-    await page.getByRole('button', { name: '一次設好先後' }).click()
+    await settings(page); await page.getByRole('button', { name: '一次設好先後' }).click()
     // 訊息比重新讀到的內容早一點出現，視窗會跟著換成新的。
     await expect.poll(() => Promise.all(['簽約', '打包', '搬運', '驗收'].map((n) => waits(n).locator('option:checked').innerText()))).toEqual(['不用等', '簽約', '打包', '搬運'])
     await page.getByRole('button', { name: '取消' }).click()
@@ -3945,7 +3945,7 @@ test('時間軸沒有結束日：拖出好幾天時按一下就加上並記好�
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-bare.png` })
     await page.getByRole('button', { name: '哪些能改，還能加' }).click()
     await page.getByRole('button', { name: '加上結束日' }).click()
-    await expect.poll(() => page.getByLabel('到哪天結束').inputValue()).toBe('結束日')
+    await settings(page); await expect.poll(() => page.getByLabel('到哪天結束').inputValue()).toBe('結束日')
     await fill('值班二', ['名稱', '時間起'], ['text', 'datetime'], [['小王', '2026/12/28 09:00']], '時間起')
     await page.reload(); await go('值班二')
     await bar('小王').hover()
@@ -4039,7 +4039,7 @@ test('甘特圖：從空白拖出一條就新增；點一下改內容；標出�
     await edit.getByText('還沒儲存。').waitFor()
     await edit.getByRole('button', { name: '不要了' }).click(); await edit.waitFor({ state: 'detached' })
     // 先後
-    await page.getByRole('button', { name: '標出負責人、先後、里程碑' }).click()
+    await settings(page); await page.getByRole('button', { name: '標出負責人、先後、里程碑' }).click()
     await page.getByRole('checkbox', { name: '先後' }).check(); await page.getByRole('button', { name: '好了' }).click()
     // 沒有日期、圖上看不到的前置工作，多拉一條線時要留著。
     await page.getByText(/已存到「時程」/).waitFor()
@@ -4084,7 +4084,7 @@ test('甘特圖：里程碑、大項底下分小項、和原定計畫比；拖�
     await view(page, '時程')
     const bar = (name: string) => page.locator('.time-bar', { has: page.getByRole('button', { name: new RegExp(`^${name}，`) }) })
     await bar('簽約').waitFor()
-    await page.getByRole('button', { name: '標出負責人、先後、里程碑' }).click()
+    await settings(page); await page.getByRole('button', { name: '標出負責人、先後、里程碑' }).click()
     for (const name of ['里程碑', '大項小項', '和原定計畫比']) { await page.getByRole('checkbox', { name }).check(); await expect.poll(() => page.getByRole('checkbox', { name }).isChecked()).toBe(true); await expect.poll(() => page.getByRole('checkbox', { name }).isEnabled()).toBe(true) }
     await shot('marks')
     await page.getByRole('button', { name: '好了' }).click()

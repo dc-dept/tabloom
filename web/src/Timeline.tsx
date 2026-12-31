@@ -3,13 +3,13 @@ import { canGroup, sortIds, splitMulti, type CellValue, type Field, type Row, ty
 import { Editable } from './Editable.tsx'
 import { BarCard } from './BarCard.tsx'
 import { PlanMarks, type Marking } from './PlanMarks.tsx'
-import { alsoBusy, between, dayKey, dayName, onDay, parseDay, plusDays, rowDay, slashed, sortedBy, Undated } from './Calendar.tsx'
+import { alsoBusy, between, dayKey, dayName, onDay, parseDay, plusDays, rowDay, slashed, sortedBy, Undated, UndatedButton, useListing } from './Calendar.tsx'
 import { display, optionHue, rowTitle } from './format.ts'
 import { useApi } from './api.ts'
 import { WaitsDialog } from './WaitsDialog.tsx'
 import { awayFrom, LineCard, linesAt, pathOf, type Point, type WaitLine } from './WaitLines.tsx'
 import { useRows, type FollowUp, type LayoutProps } from './layout.ts'
-import { Dialog, Hint, ViewTools } from './ui.tsx'
+import { Dialog, Hint, LayoutSet, ViewTools } from './ui.tsx'
 import { ENDS, WHO } from './names.ts'
 import { cardColor, usePaint } from './marks.ts'
 import { holdDrag } from './hold.ts'
@@ -75,6 +75,7 @@ export function Timeline(props: LayoutProps) {
   const mark = pick(saved.mark, (f) => f.kind === 'checkbox')
   const planStart = pick(saved.planStart, (f) => isDay(f) && f !== by), planEnd = pick(saved.planEnd, (f) => isDay(f) && f !== end)
   const [marking, setMarking] = useState(false)
+  const [undated, setUndated] = useState(0), [listing, setListing] = useListing()
   const [ordering, setOrdering] = useState(false)
   /** 收起來的大項，只影響自己的畫面。 */
   const [folded, setFolded] = useState<string[]>([])
@@ -729,8 +730,10 @@ export function Timeline(props: LayoutProps) {
 
   // 剛標出負責人時，接著要填誰；按了就打開還沒填的第一件。
   const unowned = who && table.can.update && !!onEdit && !props.paper ? bars.filter((b) => !display(who, b.row)) : []
-  const setups = <>
+  const fill = <>
     {unowned.length > 0 && <button data-use="owner" onClick={() => onOpen(unowned[0]!.row)}>{unowned.length} 件還沒填「{who!.name}」</button>}
+  </>
+  const marks = <>
     {markings.some((m) => m.on || !m.blocked) && !props.paper && <button onClick={() => setMarking(true)}>標出負責人、先後、里程碑</button>}
     {canOrder && <button onClick={() => setOrdering(true)}>一次設好先後</button>}
   </>
@@ -739,12 +742,19 @@ export function Timeline(props: LayoutProps) {
   const sayOpen = canSay && <button data-use="say" aria-pressed={saying} onClick={() => setSaying(!saying)}>{canListen() ? '用說的改' : '打一句話改'}</button>
   const legend = used.length > 0 && <div className="legend" aria-label="顏色的意思">{used.map((o) => <span key={o}><span className="dot" data-hue={optionHue(color!, o)} /> {o}</span>)}{unset && <span><span className="dot" data-hue="-1" /> 沒填「{color!.name}」</span>}</div>
 
+  const editable = <Editable {...props} kind="timeline" how="拖橫條改" opens="點橫條改" drag={canMove ? [by, end] : []} open={[...(quick.filter((f) => f !== titling && f !== owning)), by, end, who, lane, color, ...table.fields.filter((f) => f.readonly && props.fields.includes(f))]} now={{ by: by.name, end: end?.name, color: color?.name }}
+          beside={phone ? undefined : <div className="time-actions">{legend}{sayOpen}{!saying && fill}{!saying && shift}</div>}
+          onExtra={(x) => (x.slot === 'end' ? canEnd ? () => addEnd() : undefined : undefined)} />
   return (
     <>
       <div className="timeline" ref={tools}>
         <ViewTools inline={phone || props.paper}>
         <div className="chart-tools">
           <span className="shapes" role="group" aria-label="一次看多久">{ZOOMS.map(([text], i) => <button key={text} aria-pressed={zoom === i} onClick={() => setZoom(i)}>{text}</button>)}</span>
+          {!phone && <LayoutSet now={[`${by.name}${end ? `到${end.name}` : ''}`, ...(lane ? [`依「${lane.name}」排`] : []), ...(color ? [`顏色看「${color.name}」`] : [])]}>
+          <label>從哪天開始
+            <select value={by.name} onChange={(e) => onConfig({ by: e.target.value })}>{table.fields.filter(isDay).map((f) => <option key={f.name}>{f.name}</option>)}</select>
+          </label>
           <label>到哪天結束
             <select value={end?.name ?? ''} onChange={(e) => (e.target.value === '＋' ? void addEnd() : set({ end: e.target.value || undefined }))}>
               <option value="">沒有，只標一天</option>
@@ -764,13 +774,12 @@ export function Timeline(props: LayoutProps) {
               {table.fields.filter((f) => f.kind === 'select').map((f) => <option key={f.name} value={f.name}>依「{f.name}」</option>)}
             </select>
           </label>
-          {phone && shift}
+          {!props.paper && marks}
+          </LayoutSet>}
+          {phone ? <>{shift}{!props.paper && <span className="in-more">{marks}</span>}</> : !props.paper && <UndatedButton count={undated} open={listing} onToggle={setListing} dragged={null} onDrop={() => {}} />}
         </div>
         </ViewTools>
-        <Editable {...props} kind="timeline" how="拖橫條改" opens="點橫條改" drag={canMove ? [by, end] : []} open={[...(quick.filter((f) => f !== titling && f !== owning)), by, end, who, lane, color, ...table.fields.filter((f) => f.readonly && props.fields.includes(f))]} now={{ by: by.name, end: end?.name, color: color?.name }}
-          beside={phone ? undefined : <div className="time-actions">{legend}{sayOpen}{!saying && setups}{!saying && shift}</div>}
-          onExtra={(x) => (x.slot === 'end' ? canEnd ? () => addEnd() : undefined : undefined)} />
-        {(phone || props.paper) && legend}
+        {props.paper && legend}
         {error && <p className="error" role="alert">{error}</p>}
         {page && page.total > page.rows.length && <p className="notice warn">共 {page.total.toLocaleString()} 筆，只畫出開始日最早的 {MAX} 筆。用搜尋或篩選縮小範圍，就能看到其他的。</p>}
         {page && !whole && <p className="notice warn">日期跨得太久，只畫出 {slashed(origin)} 到 {slashed(dayKey(to))}。用篩選縮小範圍，就能看到其他的。</p>}
@@ -919,12 +928,13 @@ export function Timeline(props: LayoutProps) {
             </div>
           </div>
         )}
+        {!props.paper && (phone ? <>{legend}<div className="in-more">{editable}</div></> : editable)}
         {phone && table.can.update && !!onEdit && bars.length > 0 && <Hint>{canMove ? '點一下改內容，按住可以拖' : '點一下改內容'}{canLine && lines.length > 0 && '，點線改先後'}。</Hint>}{phone && table.can.insert && bars.length > 0 && <button className="link" onClick={() => onAdd({})}>＋ 新增一筆</button>}
         {canMove && !phone && !props.paper && bars.length > 0 && <Hint className="hint time-how">{canMove && !phone && titling ? '點一下打名稱，拖曳改日期。' : (canStretch ? '拖曳改日期，點一下改內容。拉兩端可以改長短。' + (canJoin ? '把右邊的小圓點拖到另一條，就是「那一件要等這件做完」。點一條線可以改接或刪掉。' : '') : '拖曳就能改日期。')}</Hint>}
         <div className="chart-tools">
           {page && <span className="hint">共 {page.total.toLocaleString()} 筆。</span>}
           {table.can.insert && !(phone && table.can.update && !!onEdit && bars.length > 0) && <button className="link" onClick={() => onAdd({})}>＋ 新增一筆</button>}
-          {phone && sayOpen}{phone && !saying && setups}
+          {phone && <>{sayOpen}{!saying && fill}</>}
         </div>
       </div>
       {shifting && phone && !alone && <ShiftMany bars={bars.filter((b) => !b.wrong && !b.kids.length)} title={(b) => rowTitle(table, b.row)} onClose={() => setShifting(false)} onOne={() => setAlone(true)}
@@ -953,7 +963,7 @@ export function Timeline(props: LayoutProps) {
         onSave={(from, to) => saveLine(both(only!), { from: known.get(from)!, to: known.get(to)! })} onRemove={() => saveLine(both(only!), null)} />}
       {card && <BarCard key={card.row?.id ?? 'new'} table={table} by={by} end={end} fields={quickFor(card.row)} {...card} more={card.until && canEnd ? { until: card.until, name: spareEnd?.name, add: () => addEnd(card.until) } : undefined} part={part && { name: part.name, first: bars.filter((b) => b.kids.length && b.row.id !== card.row?.id).map((b) => ({ id: b.row.id!, label: rowTitle(table, b.row) })) }}
         onShift={card.row && known.get(card.row.id!)?.kids.length && canMove && !end?.readonly ? () => { setTouched(card.row!.id!); setCard(null); setAlone(true); setShifting(true) } : undefined} onSave={saveCard} onClose={closeCard} onOpen={(values) => { closeCard(); if (card.row) onOpen(card.row); else void withTitle(values).then((all) => { if (all) onAdd(all) }) }} />}
-      <Undated {...props} skip={bars.filter((b) => b.kids.length && rowDay(by, b.row) === null).map((b) => b.row.id!)} dragged={null} onDrag={null} onDrop={() => {}} />
+      <Undated {...props} shut={!phone && !props.paper && !listing} onCount={setUndated} skip={bars.filter((b) => b.kids.length && rowDay(by, b.row) === null).map((b) => b.row.id!)} dragged={null} onDrag={null} onDrop={() => {}} />
     </>
   )
 }
