@@ -51,6 +51,14 @@ export function keepFocus() {
     if (/^(Tab|Arrow.*|F\d+|ContextMenu|Escape)$/.test(e.key)) touch = false
     if (!touch) keyed = true
   }, true)
+  // 選單裡按上下換一項，不必一直按 Tab。
+  addEventListener('keydown', (e) => {
+    const on = e.target as HTMLElement, by = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0, menu = by && on.matches?.('button, a[href]') && on.closest<HTMLElement>('.popover')
+    if (!menu || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
+    const all = stops(menu)
+    e.preventDefault()
+    all[(all.indexOf(on) + by + all.length) % all.length]?.focus()
+  })
   addEventListener('pointerdown', (e) => { touch = e.pointerType === 'touch'; keyed = false; arriving = false }, true)
   addEventListener('focusin', (e) => {
     const el = e.target as HTMLElement, over = el.closest<HTMLElement>(OVER), near = stops(over ?? document.querySelector('main') ?? document)

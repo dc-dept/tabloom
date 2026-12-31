@@ -19,6 +19,22 @@ interface Guide {
   open?: { action: HelpAction; label: string }
 }
 
+/** 大多和 Excel 一樣。改了 Grid.tsx 的按鍵，這裡也要改。 */
+const KEYS: [string[], string][] = [
+  [['← ↑ ↓ →'], '直接打字後按，存好並移到那一格'],
+  [['F2'], '改原本的內容，方向鍵在字裡面移'],
+  [['Tab', 'Enter'], '往右填、往下填；Enter 會回到開始的那一欄'],
+  [['Alt+↓'], '打開選項的清單'],
+  [['空白鍵'], '打開整筆資料；勾選的格子是打勾'],
+  [['Ctrl+;'], '在日期的格子填今天'],
+  [['Ctrl+D'], '選好幾格，用最上面那一列往下填滿'],
+  [['Ctrl+Enter'], '選好幾格再打字，全部填一樣的'],
+  [['Home', 'End'], '到最左、最右；加 Ctrl 到最上面、最下面'],
+  [['PageUp', 'PageDown'], '一次翻一個畫面'],
+  [['Ctrl+Z', 'Ctrl+Y'], '復原、重做'],
+  [['Ctrl+H'], '尋找與取代'],
+]
+
 const guide = (at: string) => `[data-guide~=${at}]`
 
 /** 只列出這個人在這張表真的做得到的事；做不到的說明要找誰。 */
@@ -99,6 +115,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
       title: '新增或修改一筆', point: table.can.insert ? guide('add') : '.grid, .cards',
       steps: cards ? [table.can.update && '點一下那張卡片，改好後按「儲存」。', table.can.insert && '要多一筆，按右下角的「＋」。'].filter(Boolean) : [table.can.update && `點一下格子直接打字，按 Enter 就存好了，不必另外存檔。${held ? '寫著「等同意」的還沒有生效。' : ''}`, table.can.insert && '要多一筆，按上面的「＋ 新增一筆」，或在最下面空白的那一列打字。'].filter(Boolean),
     },
+    !phone && !cards && { title: '用鍵盤填得更快', also: 'Excel 快速鍵 熱鍵 方向鍵 Ctrl', steps: KEYS.map(([keys, what]) => <>{keys.map((k) => <kbd key={k}>{k}</kbd>)} {what}</>) },
     table.can.update && table.can.delete && { title: '一次改好幾筆', steps: [cards ? '先用搜尋或篩選找出來，按清單上面的「選取」，再勾選，或按「全選這幾筆」。' : '在最左邊勾選要改的那幾筆，可以先用搜尋或篩選找出來。', '按下面的「一起修改」，挑一個欄位，填上新的內容。數字可以一起調高幾成，日期可以一起往後移。'] },
     {
       title: '改錯了、刪錯了', point: guide('undo'),
