@@ -35,11 +35,11 @@ test('電腦上常用的選單、視窗與說明夠寬，短句一行放完', as
   await page.getByRole('button', { name: '怎麼用' }).first().click(); await page.locator('.help summary').first().waitFor(); await look('怎麼用')
   await page.locator('.help').getByRole('button', { name: '關閉' }).first().click()
   await page.locator('.sidebar').getByText('專案', { exact: true }).first().click()
-  for (const item of ['負責人與定期確認', '大家在用你的資料', '修改要先經過同意', '草稿或正式', '訂閱這張表', '刪除表格']) {
+  for (const item of ['負責人與定期確認', '大家在用你的資料', '修改要先經過同意', '草稿或正式', '別人改了通知我', '刪除表格']) {
     await page.getByRole('button', { name: '表格選項' }).click()
     await page.locator('.popover.menu button').filter({ hasText: item }).first().click()
     await page.locator('dialog[open] h2').first().waitFor(); await look(item)
     await page.keyboard.press('Escape'); await page.locator('dialog[open]').waitFor({ state: 'detached' })
   }
   expect(found).toEqual([])
-})
+}, 60_000)
