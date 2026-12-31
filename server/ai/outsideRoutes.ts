@@ -32,7 +32,7 @@ const KEY_LIMIT = 300
 
 export const outsideRoutes = ({
   pool, url, platform, auth, memberKeys, registrar, databases, idle, programs, metaOf, CONFLICTS, explainError, history, trash, fresh, tryHeld,
-  projections, prefs, suspects, advice, missing, reports, outside: app, open, home, rowLink, load, mentionsUnseen, writeLogged, checkRemoval, guard, followAll,
+  projections, prefs, suspects, advice, missing, reports, sorting, outside: app, open, home, rowLink, load, mentionsUnseen, writeLogged, checkRemoval, guard, followAll,
   automate, changed, propose, setStage, linkTo, canCreate, newTable, makes,
 }: Context) => {
   /** 每把金鑰每分鐘的次數，免得一個寫錯的程式拖慢大家。 */
@@ -66,7 +66,7 @@ export const outsideRoutes = ({
       if (who.byName) throw new UserError('登入服務沒有說清楚是哪一個人，只給了可能重複使用的帳號，所以不能照本人的權限查。請告訴系統管理員。', 403)
       countCalls(`person/${me.id}`, reply)
       await startAi(pool, me.id)
-      return asPerson(me)
+      return { ...await asPerson(me), user: me.id }
     }
     const key = await memberKeys.useOf(me.id)
     if (!key && platform!.sameAccess) throw new UserError(`你以前開放給 AI 的已經刪除或到期。要讓它和你看到的一樣，請打開 tabloom，在「讓我的 AI 幫忙」打開：${home}`, 403)
@@ -88,7 +88,7 @@ export const outsideRoutes = ({
   const stranger = (reason: UserError): Caller => {
     const no = async (): Promise<never> => { throw reason }
     // 知道是誰、只是還沒開放，不算出錯：問有哪些表格時告訴他怎麼開放。
-    return { can: { write: false, create: false, history: true, tell: true }, readOnly: true, personal: false, ...(platform?.sameAccess && { spans: true as const }), ...(reason.status === 403 && { closed: `現在沒有可以查的表格。${reason.message}` }), read: no, save: no, create: no, doubts: no, advise: no, changes: no, tell: no }
+    return { can: { write: false, create: false, history: true, tell: true }, readOnly: true, personal: false, ...(platform?.sameAccess && { spans: true as const }), ...(reason.status === 403 && { closed: `現在沒有可以查的表格。${reason.message}` }), sort: no, read: no, save: no, create: no, doubts: no, advise: no, changes: no, tell: no }
   }
   /** AI 與其他系統查過的表，也算有人用。 */
   const counted = (cat: Catalog, db: string, user: string | null) => { cat.used = (table) => idle.opened(db, table, user); return cat }
@@ -244,7 +244,7 @@ export const outsideRoutes = ({
       return run()
     }
     const refused = async (): Promise<never> => { throw new UserError(readOnly ? READ_ONLY : NOT_ALLOWED, 403) }
-    return { can: { write: key.write, create: key.create, history: true, tell: true }, ...(readOnly && { readOnly: true as const }), personal: true, read, tell: (input) => tellFor(key, input),
+    return { can: { write: key.write, create: key.create, history: true, tell: true }, ...(readOnly && { readOnly: true as const }), personal: true, user: me.id, read, tell: (input) => tellFor(key, input),
       changes: (name, q) => read(async (reader) => {
         const found = await listChanges(reader, name, q, history, trash, { database, user: me.id, every: await databases.owner(database) === me.id }, me.email)
         await reader.used?.([reader.cat.table(name)])
@@ -433,7 +433,10 @@ export const outsideRoutes = ({
   app.post<{ Body: RpcBody }>('/mcp', async (req, reply) => {
     // AI 助理要先讓本人確認；程式用的不必確認，所以不能拿來給 AI。
     if (isProgramToken(/^Bearer +(\S+)$/i.exec(req.headers.authorization ?? '')?.[1] ?? '')) throw new UserError('這把金鑰給程式用，不能給 AI 助理。請在 tabloom 的「讓我的 AI 幫忙」另外開一把。', 403)
-    const { status, body } = await mcp(req.body, req.headers, platform ? await caller(req, reply).catch((e: unknown) => { if (e instanceof UserError) return stranger(e); throw e }) : await caller(req, reply), (schema, input) => {
+    const who = platform ? await caller(req, reply).catch((e: unknown) => { if (e instanceof UserError) return stranger(e); throw e }) : await caller(req, reply)
+    // 平台先不帶使用者來看有哪些功能，所以有人打開時就列出來；用的時候才看是不是他。
+    const sorts = who.user !== undefined ? await sorting.allowed(who.user) : who.sort !== undefined && await sorting.on()
+    const { status, body } = await mcp(req.body, req.headers, sorts ? { ...who, can: { ...who.can, sort: true }, sort: who.sort ?? ((input) => sorting.run(input)) } : who, (schema, input) => {
       const validate = req.compileValidationSchema(schema)
       return validate(input) ? null : (validate.errors ?? []).map((e) => (e.keyword === 'additionalProperties' ? `${e.instancePath || '內容'} 不能寫「${String(e.params.additionalProperty).slice(0, 100)}」，請拿掉再試一次` : `${e.instancePath || '內容'} ${e.message}`)).join('；')
     }, (e) => explainError(e) ?? (console.error(e), null),

@@ -4,12 +4,12 @@ import type { FastifyReply, FastifyRequest } from 'fastify'
 import { MAX_PICTURE } from '../../shared/row/pictures.ts'
 import { UserError } from '../errors.ts'
 import { explain, SignInError } from '../account/oidc.ts'
-import { contextOf, KINDS, MAX_FEEDBACK, MAX_MORE, MAX_REPLY, MAX_SHOTS, MAX_TRAIL, type Said } from '../../shared/platform/feedback.ts'
+import { contextOf, KINDS, MAX_FEEDBACK, MAX_MORE, MAX_REPLY, MAX_SHOTS, MAX_TODO, MAX_TRAIL, type Said } from '../../shared/platform/feedback.ts'
 import { REPORTABLE, SCREENS } from '../../shared/platform/usage.ts'
 import { list, object, id, name } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
-export const feedbackRoutes = ({ app, version, siteName, wishes, feedback, adminOnly, platform, auth }: Context) => {
+export const feedbackRoutes = ({ app, version, siteName, wishes, feedback, sorting, adminOnly, platform, auth }: Context) => {
   const said = { type: 'string', maxLength: MAX_FEEDBACK } as const, shot = { type: 'string', maxLength: Math.ceil(MAX_PICTURE / 3) * 4 } as const, shots = list(shot, MAX_SHOTS)
   const SHOTS_LIMIT = MAX_SHOTS * 3 * 1024 * 1024
   // steps 是剛才用過的功能；畫面上先給他看過，沒有附上時就不送。
@@ -29,7 +29,9 @@ export const feedbackRoutes = ({ app, version, siteName, wishes, feedback, admin
       await feedback.add(toPool ? null : `user/${me}`, { text, screen, user: named ? me : null, shots, kind: req.body.wish ? 'wish' : null })
       return toPool ? { missed: true } : {}
     })
-  app.get('/api/feedback', async (req) => ({ mine: await feedback.mine(req.me!.id), waiting: req.me!.admin ? await feedback.waiting() : 0, pool: wishes?.name ?? null, version: versionLabel(version), site: siteName }))
+  /** 只有打開整理之後才有。 */
+  const sorted = async (me: string) => { const s = await sorting.state(me); return s ? { todos: await sorting.open(), ...(s.due && { due: true as const }) } : {} }
+  app.get('/api/feedback', async (req) => ({ ...(req.me!.admin && await sorted(req.me!.id)), mine: await feedback.mine(req.me!.id), waiting: req.me!.admin ? await feedback.waiting() : 0, pool: wishes?.name ?? null, version: versionLabel(version), site: siteName }))
   app.get('/api/feedback/pool', async (req) => {
     if (!wishes) throw new UserError('這裡沒有接收需求的服務。', 404)
     try { return await wishes.mine(req.me!.id) } catch (e) {
@@ -41,7 +43,14 @@ export const feedbackRoutes = ({ app, version, siteName, wishes, feedback, admin
   app.get('/api/feedback/:id/shots/:n', { schema: { params: object({ id, n: { type: 'string', pattern: '^[0-9]$' } }, ['id', 'n']) } },
     async (req) => ({ data: await feedback.shot(req.params.id, Number(req.params.n), req.me!) }))
 
-  app.get('/api/feedback/inbox', { preHandler: adminOnly }, async () => feedback.inbox())
+  app.get('/api/feedback/inbox', { preHandler: adminOnly }, async (req) => {
+    await sorting.renew(req.me!.id)
+    return { ...await feedback.inbox(), todos: await sorting.todos(), sorter: await sorting.state(req.me!.id) }
+  })
+  app.post('/api/feedback/sorter', { preHandler: adminOnly, schema: { body: object({ on: { type: 'boolean' } }, ['on']) } }, async (req) => { await sorting.set(req.body.on ? req.me!.id : null); return {} })
+  app.post('/api/feedback/todos/:id/title', { preHandler: adminOnly, schema: { params: object({ id }, ['id']), body: object({ title: { type: 'string', maxLength: MAX_TODO } }, ['title']) } },
+    async (req) => { await sorting.rename(req.params.id, req.body.title); return {} })
+  app.post('/api/feedback/apart', { preHandler: adminOnly, schema: { body: object({ ids: list(id, 500) }, ['ids']) } }, async (req) => { await sorting.apart(req.body.ids); return {} })
   app.post('/api/feedback/answer', { preHandler: adminOnly, bodyLimit: SHOTS_LIMIT, schema: { body: object({ ids: list(id, 500), state: { type: 'string', enum: ['planned', 'done', 'declined'] }, reply: { type: 'string', maxLength: MAX_REPLY }, after: shot }, ['ids', 'state', 'reply']) } },
     async (req) => { await feedback.answer(req.body.ids, req.body.state, req.body.reply, { version: versionLabel(version), after: req.body.after }); return {} })
   app.post('/api/feedback/sort', { preHandler: adminOnly, schema: { body: object({ ids: list(id, 500), kind: { type: 'string', enum: [...Object.keys(KINDS), ''] } }, ['ids', 'kind']) } },

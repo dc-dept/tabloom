@@ -98,7 +98,7 @@ p.error { max-height: 40vh; overflow-y: auto; scroll-margin-bottom: 90px; }
 :is(.find-button, .side-tables button, .reminders li > button, .pinned a):hover:not(:disabled) { background: var(--panel); }
 :is(.find-button, .side-tables button, .reminders li > button)[aria-current], .side-menu > [aria-expanded=true] { background: var(--quiet) !important; font-weight: 650; }
 .sidebar .find-button > .count, .badge { flex: none; min-width: 0; margin-left: auto; padding: 0; background: none; color: var(--muted); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.sidebar .find-button > .count, .badge[data-any=true] { color: var(--danger); }
+.badge[data-any=true] { color: var(--danger); }
 .reminders li > button { justify-content: space-between; }
 .side-menu[data-use=new-table] > button { color: var(--muted); }
 .side-menu .popover.menu { position: fixed; z-index: 40; width: var(--w-menu); }
@@ -1429,6 +1429,15 @@ details[open] > summary::before { transform: translateY(-1px) rotate(45deg); }
 .shot-notes { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; counter-reset: note; } .shot-notes li { display: flex; align-items: end; gap: 6px; counter-increment: note; }
 .shot-notes label { flex: 1; min-width: 0; } .shot-notes label > span::before { content: counter(note) ". "; color: #e5342a; font-weight: 700; } .shot-notes input { width: 100%; }
 .feedback-screens { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; } .feedback-form .more-screens { margin-right: auto; } .feedback-kind { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+/* 意見整理成的待辦：左邊順序，右邊做或不做。 */
+.fb-cards { margin: 0; padding: 0; list-style: none; }
+.fb-cards > li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 8px 12px; padding: 16px 0; border-bottom: 1px solid var(--line); }
+.fb-n { font-size: 18px; font-weight: 600; color: var(--muted); } .fb-what { display: grid; justify-items: start; gap: 4px; }
+.fb-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; } .fb-title strong { font-size: 18px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.fb-do { display: flex; gap: 8px; align-self: center; } .fb-reply, .fb-from { grid-column: 2 / -1; display: grid; gap: 8px; min-width: 0; } .fb-reply textarea { width: 100%; } .fb-from > .link { justify-self: start; } .fb-from .feedback-head { justify-content: space-between; }
+.fb-sort { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 12px 0; } .fb-sort .hint { margin-left: 8px; } .fb-sort[data-due] { padding: 12px; border-radius: 5px; background: var(--warn-soft); }
+.fb-picks { display: flex; flex-wrap: wrap; gap: 8px; } .fb-picks .hint { margin-left: 8px; } .fb-picks button { white-space: normal; text-align: left; }
+@media (max-width: 760px) { .fb-cards > li { grid-template-columns: 24px minmax(0, 1fr); } .fb-do { grid-column: 2; } .fb-do button { min-width: 88px; min-height: 44px; } }
 .feedback-settle { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; } .feedback-settle label { flex: 1; min-width: 180px; }
 .collect { position: fixed; z-index: 60; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px 12px; width: max-content; max-width: calc(100vw - 24px); padding: 10px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); box-shadow: 0 6px 24px rgb(0 0 0 / .22); }
 .sent-shots figure { margin: 0; } .sent-shots figcaption { color: var(--muted); font-size: 13px; }
@@ -1571,7 +1580,6 @@ details[open] > summary::before { transform: translateY(-1px) rotate(45deg); }
 .weekly-go { display: flex; gap: 6px; }
 .weekly-new { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 6px 0 0; font-size: 14px; }
 .weekly-new a { color: var(--accent); }
-.find-button .week-new { margin: 0 -6px 0 auto; padding: 1px 5px; border-radius: 9px; background: var(--accent-soft); color: var(--accent); font-size: 12px; line-height: 1.5; white-space: nowrap; }
 .todo-none { padding: 26px 0 10px; }
 .todo-none h2 { font-size: 20px; }
 .todo-done { display: flex; align-items: center; gap: 12px; margin: 0 18px 12px; padding: 8px 14px; border-radius: 8px; background: var(--text); color: var(--bg); }
@@ -1744,7 +1752,7 @@ h4 + .asked { margin-top: 8px; }
 .filled ul { margin: 0; padding: 0; list-style: none; } .filled h2 { font-size: 15px; } .filled a { display: inline-block; padding: 6px 0; }
 .form-sheet .my-row { margin-bottom: 14px; }
 /* 位子不夠兩個都放；同事說要改的比較急，上週的整理打開就看得到。 */
-.find-button:has(.count) .week-new { display: none; }
+
 
 /* 同事在哪裡：表格名稱旁邊的圓圈，以及格子的外框。 */
 .peers { display: inline-flex; align-items: center; flex: none; margin-left: 8px; }
@@ -2524,7 +2532,6 @@ body:has(.tour) .dialog { margin: 24px auto auto 24px; max-width: calc(100vw - v
   .sprout-wag { transform-box: fill-box; transform-origin: 0 100%; } .sprout-card:hover .sprout-wag, .sprout-now .sprout-wag { animation: sprout-wave 1.4s ease-in-out infinite; }
   .sprout-art[data-mood=happy] .sprout-top { animation: sprout-hop .45s ease-out; } .sprout-art[data-mood=cheer] .sprout-top { animation: sprout-hop .45s ease-out 3; }
   @keyframes sprout-hop { 40% { transform: translateY(-12px) scale(.98, 1.03); } 85% { transform: scale(1.03, .96); } }
-  .sprout-wave { transform-box: fill-box; transform-origin: 0 100%; } .sprout-card:hover .sprout-wave, .sprout-now .sprout-wave { animation: sprout-wave 1.75s ease-in-out infinite; }
   @keyframes sprout-blink { 0%, 95%, 100% { transform: scaleY(1); } 97.5% { transform: scaleY(.1); } }
   @keyframes sprout-wave { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(8deg); } }
   @keyframes sprout-sway { 0%, 100% { transform: rotate(-1deg); } 50% { transform: rotate(1deg); } }
@@ -2533,6 +2540,7 @@ body:has(.tour) .dialog { margin: 24px auto auto 24px; max-width: calc(100vw - v
 .sprout-now { display: grid; gap: 8px; } .sprout-sun { display: flex; align-items: baseline; gap: 10px; font-size: 18px; } .sprout-sun span { font-size: 14px; color: var(--accent); }
 .sprout progress { width: 100%; height: 8px; appearance: none; border: 0; border-radius: 4px; background: var(--quiet); overflow: hidden; accent-color: var(--accent); }
 .sprout progress::-webkit-progress-bar { background: var(--quiet); } .sprout progress::-webkit-progress-value { background: var(--accent); border-radius: 4px; } .sprout progress::-moz-progress-bar { background: var(--accent); }
+.sprout-days { display: flex; align-items: center; gap: 10px; } .sprout-days i { display: flex; gap: 5px; } .sprout-days span { width: 9px; height: 9px; border-radius: 50%; background: var(--line); } .sprout-days [data-on] { background: var(--accent); }
 .sprout-buy { display: grid; gap: 4px; justify-items: start; } .sprout-buy .primary { width: 100%; white-space: normal; }
 .sprout-more { display: grid; gap: 14px; align-content: start; min-height: 460px; }
 .sprout-slots { display: flex; flex-wrap: wrap; gap: 4px 18px; } .sprout-slots button { color: var(--muted); } .sprout-slots button[aria-pressed=true] { color: var(--accent); font-weight: 600; box-shadow: 0 2px 0 var(--accent); }
@@ -3263,10 +3271,10 @@ button.soft:hover:not(:disabled) { border-color: var(--accent); background: var(
   [data-side-shut] .sidebar > .brand { padding-left: 0; justify-content: center; }
   [data-side-shut] .sidebar > .brand > :not(.side-toggle) { display: none; }
   [data-side-shut] .sidebar > .brand > .side-toggle { margin-inline: 0; }
-  [data-side-shut] :is(.sidebar > .database, .side-scroll > :not(.find-button), .side-gone, .sidebar .week-new) { display: none; }
+  [data-side-shut] :is(.sidebar > .database, .side-scroll > :not(.find-button), .side-gone) { display: none; }
   [data-side-shut] .sidebar .find-button { justify-content: center; gap: 0; padding-inline: 0; font-size: 0; }
   [data-side-shut] .sidebar .find-button > .ellipsis { display: none; }
-  [data-side-shut] .sidebar .find-button > .count { position: absolute; left: 22px; top: 1px; min-width: 15px; padding: 0 3px; border-radius: 8px; background: var(--danger); color: var(--bg); font-size: 10px; line-height: 15px; text-align: center; }
+  [data-side-shut] .sidebar .find-button > .count { position: absolute; left: 22px; top: 1px; min-width: 15px; padding: 0 3px; border-radius: 8px; font-size: 10px; line-height: 15px; }
 }
 @media print { .side-grip { display: none; } }
 
@@ -3279,3 +3287,13 @@ button.soft:hover:not(:disabled) { border-color: var(--accent); background: var(
 .tile-list th { font-size: 13px; border-bottom-color: var(--text); } .tile-list td { border-bottom-color: color-mix(in srgb, var(--line) 75%, var(--bg)); } .tile-list tbody td:not(:first-child) { color: var(--body); }
 /* 圖自己的設定放不下一排時，每張表都有的工具整組換到下一排，不讓最後一個單獨掉下去。 */
 @media (min-width: 761px) { [data-tight] .toolbar:has(.chart-tools > label ~ label, .chart-tools > select ~ select)::after { content: ''; order: 7; flex: 0 0 100%; } }
+
+/* ── 提醒的記號：只有兩種 ── */
+/* 等你處理的：實心、有數字，做完才不見。不用紅色，紅色只給過期與刪除。 */
+.sidebar .find-button > .count, .menu .count, .bottombar .count { flex: none; display: inline-block; min-width: 20px; margin-left: auto; padding: 0 6px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; }
+.menu .count { margin-left: 8px; }
+/* 有新的可以看：一個小點，看過就不見。同一列有數字時只留數字。 */
+.news-dot { flex: none; position: relative; display: inline-block; width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: color-mix(in srgb, var(--accent) 55%, var(--bg)); }
+.sidebar .find-button > .news-dot { margin-right: 6px; } .menu .news-dot { margin-left: 8px; vertical-align: 2px; } .find-button:has(> .count) > .news-dot { display: none; }
+.bottombar .count { position: absolute; top: 7px; left: calc(50% + 5px); min-width: 18px; padding: 0 5px; line-height: 18px; font-size: 11px; }
+@media (min-width: 761px) { [data-side-shut] .sidebar .find-button > .count { min-width: 16px; padding: 0 4px; border-radius: 8px; font-size: 10px; line-height: 16px; } [data-side-shut] .sidebar .find-button > .news-dot { position: absolute; left: 28px; top: 4px; margin: 0; } }

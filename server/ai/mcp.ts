@@ -27,6 +27,9 @@ export const NOBODY = '共用的金鑰不是某個人，不能替人送出。請
 /** 從平台來的 AI，不管以前勾選過什麼都只能查。 */
 export const READ_ONLY = '這裡只能查詢，不能直接新增、修改或建表。某一筆有錯或缺資料時，用 tell_keeper 告訴維護的人；自己維護的表，請本人在 tabloom 改。'
 
+/** 整理意見要由管理員打開，而且只認他的 AI。 */
+export const NOT_SORTER = '只有在 tabloom 的「大家的意見」打開「讓 AI 整理」的管理員，他的 AI 才能整理意見。'
+
 type Reply = { status: number; body?: object }
 /** 檢查參數，不符合時回傳原因。 */
 type Check = (schema: object, input: unknown) => string | null
@@ -83,7 +86,7 @@ export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, caller: C
       if (!modern) break
       return done({ supportedVersions: [...MODERN, ...LEGACY], capabilities, instructions: guideFor(caller.can) }, cachedFor(caller))
     case 'tools/list':
-      return done({ tools: toolsFor(caller.can).map(({ run: _, accepts: __, needs, ...t }) => ({ ...t, ...(caller.spans && { inputSchema: spanning(t, t.inputSchema) }), annotations: { readOnlyHint: !needs || needs === 'history', ...(needs && needs !== 'history' && { destructiveHint: t.name === 'update_rows' }), openWorldHint: false } })) }, cachedFor(caller))
+      return done({ tools: toolsFor(caller.can).map(({ run: _, accepts: __, apart: ___, needs, ...t }) => ({ ...t, ...(caller.spans && { inputSchema: spanning({ name: t.name, apart: ___ }, t.inputSchema) }), annotations: { readOnlyHint: !needs || needs === 'history', ...(needs && needs !== 'history' && { destructiveHint: t.name === 'update_rows' }), openWorldHint: false } })) }, cachedFor(caller))
     case 'tools/call': {
       const tool = TOOLS.find((t) => t.name === params.name)
       if (!tool) return fail(modern ? 400 : 200, -32602, `Unknown tool: ${String(params.name)}`, undefined, '沒有這個功能，請改用清單上的工具。')
@@ -92,12 +95,12 @@ export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, caller: C
         const detail = failure?.(status, message)
         return done({ content: [{ type: 'text', text: detail ? JSON.stringify(detail) : message }], ...(detail && { structuredContent: detail }), isError: true })
       }
-      if (tool.needs && !caller.can[tool.needs]) return refuse(tool.needs === 'history' ? NO_HISTORY : tool.needs === 'tell' ? NOBODY : caller.readOnly ? READ_ONLY : NOT_ALLOWED, 403)
+      if (tool.needs && !caller.can[tool.needs]) return refuse(tool.needs === 'history' ? NO_HISTORY : tool.needs === 'tell' ? NOBODY : tool.needs === 'sort' ? NOT_SORTER : caller.readOnly ? READ_ONLY : NOT_ALLOWED, 403)
       const accepts = tool.accepts ?? tool.inputSchema, schema = caller.spans ? spanning(tool, accepts) : accepts
       const args = withoutBlanks(params.arguments ?? {}, schema), wrong = check(schema, args)
       if (wrong) return refuse(`參數不正確：${wrong}`)
       try {
-        const { database, ...rest } = args as { database?: string }, spans = caller.at && tool.name !== 'list_tables'
+        const { database, ...rest } = args as { database?: string }, spans = caller.at && tool.name !== 'list_tables' && !tool.apart
         const result = await tool.run(spans ? await caller.at!(rest, database) : caller, (spans ? rest : args) as never)
         return done({ content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result })
       } catch (e) {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { GAINS, has, isGlory, isNew, isOut, QUESTS, SETS, SKINS, SLOTS, STAGES, stageOf, type SetId, type Skin, type Slot, type Sprout } from '../../../shared/learn/sprout.ts'
+import { GAINS, has, isGlory, isNew, isOut, QUESTS, SETS, SKINS, SLOTS, STAGES, stageOf, VISIT, type SetId, type Skin, type Slot, type Sprout } from '../../../shared/learn/sprout.ts'
 import { account } from '../api.ts'
 import { SproutArt } from './SproutArt.tsx'
 import { Dialog, Hint } from '../ui/ui.tsx'
@@ -51,7 +51,9 @@ export function SproutDialog({ onClose }: { onClose: () => void }) {
       </Dialog>
     )
   }
-  const { total, left, today: gained, worn, feats } = sprout, day = today()
+  const { total, left, today: gained, visits, seen, worn, feats } = sprout, day = today()
+  /** 這一輪來了幾天；剛滿的那天還看得到全滿。 */
+  const came = visits && gained >= VISIT.first + VISIT.more && visits % VISIT.days === 0 ? VISIT.days : visits % VISIT.days
   const stage = stageOf(total), now = STAGES[stage]!, next = STAGES[stage + 1]
   const shown = trying ? { ...worn, [trying.slot]: trying.id } : worn
   const quest = trying?.quest && QUESTS.find((q) => q.id === trying.quest)
@@ -66,7 +68,7 @@ export function SproutDialog({ onClose }: { onClose: () => void }) {
     const mine = has(sprout, k), on = worn[k.slot] === k.id, soon = !mine && !isOut(k, day), glory = isGlory(k)
     const [, month, date] = (k.since ?? '').split('-').map(Number)
     const says = on ? '戴著' : mine ? '已經有' : soon ? (k.set ? `${month}/${date} 推出` : `${month} 月推出`) : k.quest ? '任務' : k.prize ? '集滿' : `${k.price} 點`
-    return <li key={k.id}><button aria-pressed={on || trying?.id === k.id} data-mine={mine || undefined} data-glory={glory || undefined} disabled={busy || soon} onClick={() => pick(k)}><SproutArt worn={{ [k.slot]: k.id }} stage={3} ahead={soon && !!k.set} /><b>{k.name}</b><span className="hint">{says}{glory && <em>榮耀</em>}{!mine && isNew(k, day) && <em>新</em>}</span></button></li>
+    return <li key={k.id}><button aria-pressed={on || trying?.id === k.id} data-mine={mine || undefined} data-glory={glory || undefined} disabled={busy || soon} onClick={() => pick(k)}><SproutArt worn={{ [k.slot]: k.id }} stage={2} ahead={soon && !!k.set} /><b>{k.name}</b><span className="hint">{says}{glory && <em>榮耀</em>}{!mine && isNew(k, day) && <em>新</em>}</span></button></li>
   }
   return (
     <Dialog title="我的絨絨獸" wide onClose={onClose}>
@@ -78,6 +80,8 @@ export function SproutDialog({ onClose }: { onClose: () => void }) {
             <progress max={next.from - now.from} value={total - now.from} aria-label={`離「${next.name}」還差多少`} />
             <p className="hint">{now.name}，再 {(next.from - total).toLocaleString()} 點就{next.name}</p>
           </> : <p className="hint">{now.name}，已經長到最大了</p>}
+          {!trying && <p className="sprout-days hint"><i aria-hidden>{Array.from({ length: VISIT.days }, (_, i) => <span key={i} data-on={i < came || undefined} />)}</i>{came === VISIT.days ? `滿 ${VISIT.days} 天，多了 ${VISIT.more} 點` : `再來 ${VISIT.days - came} 天多 ${VISIT.more} 點`}</p>}
+          {!trying && seen !== null && <p>上次來之後，有{seen ? ` ${seen} 位以上的` : ''}同事看了你整理的資料</p>}
           {trying && (
             <div className="sprout-buy" role="status">
               {trying.prize ? <p><b>{trying.name}</b> 要集滿「{SETS[trying.prize]}」才會得到</p>
@@ -104,10 +108,10 @@ export function SproutDialog({ onClose }: { onClose: () => void }) {
           ))}</ol>}
           {page === 'quests' && <ul className="sprout-quests">{QUESTS.map((q) => {
             const at = Math.min(feats[q.of], q.goal), gift = SKINS.find((k) => k.quest === q.id)!
-            return <li key={q.id} data-done={at >= q.goal || undefined}><SproutArt worn={{ [gift.slot]: gift.id }} stage={3} /><div><b>{q.name}</b><span>{q.text}</span><progress max={q.goal} value={at} aria-label={`「${q.name}」的進度`} /><span className="hint">{at >= q.goal ? `完成了，得到「${gift.name}」` : `${at} / ${q.goal}，完成得到「${gift.name}」`}</span></div></li>
+            return <li key={q.id} data-done={at >= q.goal || undefined}><SproutArt worn={{ [gift.slot]: gift.id }} stage={2} /><div><b>{q.name}</b><span>{q.text}</span><progress max={q.goal} value={at} aria-label={`「${q.name}」的進度`} /><span className="hint">{at >= q.goal ? `完成了，得到「${gift.name}」` : `${at} / ${q.goal}，完成得到「${gift.name}」`}</span></div></li>
           })}</ul>}
           {page === 'gains' && <>
-            <ul className="sprout-gains">{Object.values(GAINS).map((g) => <li key={g.text}><b>+{g.each}</b><div>{g.text}<span className="hint">{g.how}</span></div></li>)}</ul>
+            <ul className="sprout-gains"><li><b>+{VISIT.first}</b><div>當天做的第一件事<span className="hint">改一筆、查一張表都算；每來滿 {VISIT.days} 天再多 {VISIT.more} 點，不必連續</span></div></li>{Object.values(GAINS).map((g) => <li key={g.text}><b>+{g.each}</b><div>{g.text}<span className="hint">{g.how}</span></div></li>)}</ul>
             <Hint>用程式或 AI 送出的不算。每一種一天都有上限，一直重複按不會比較多。照固定間隔送出、快得不像人在操作的，也不算。</Hint>
           </>}
         </div>

@@ -23,11 +23,11 @@ const TABLES = 6
 const FIRST = 3
 
 /** 一打開就看到的：要做的事、常用的表、常問的問題和看過的資料。都是照本人平常用的排，不用設定。 */
-export function Home({ until, adder, archived, db, tables, opened, viewOf, duties, week, asking, replies, onReplies, voices, onVoices, onTable, onTodo, onPeople, onFind, onAsk, onTry, onSprout, practice }: {
+export function Home({ until, adder, archived, db, tables, opened, viewOf, duties, week, asking, replies, onReplies, voices, sorted, onVoices, onTable, onTodo, onPeople, onFind, onAsk, onTry, onSprout, practice }: {
   /** 自己可以用到哪一天；沒有期限時是空的。 */ until?: string | null; /** 動手練習的入口；全部練完或不能建立表格的人沒有。 */ practice?: ReactNode
   /** 新增表格的選單。 */ adder?: ReactNode; db: string; tables: Table[]; /** 收進封存區的表。 */ archived: Table[]; /** 打開過的表，剛看過的在前面。 */ opened: Table[]; /** 這張表上次停在哪個畫面。 */ viewOf: (t: Table) => string | undefined
   onSprout: () => void; duties: Duty[]; /** 上週的整理，還沒看過才有。 */ week: string | null; /** 有幾個人申請使用；只有管理者看得到。 */ asking: number; onPeople: () => void
-  /** 自己提的意見有幾則新回覆。 */ replies: number; onReplies: () => void; /** 還沒回覆的意見有幾則；只有系統管理員看得到。 */ voices: number; onVoices: () => void
+  /** 自己提的意見有幾則新回覆。 */ replies: number; onReplies: () => void; /** 還沒回覆的意見有幾則；只有系統管理員看得到。 */ voices: number; /** 整理好、等他決定的待辦有幾張，或該整理了。 */ sorted?: { todos: number; due: boolean }; onVoices: () => void
   onTable: (t: Table) => void; onTodo: () => void; onFind: (text: string) => void; /** 問題交給平台的助手時是 null。 */ onAsk: ((q: SavedQuestion) => void) | null; /** 不能建立表格的人沒有。 */ onTry?: (what: string) => void
 }) {
   const [text, setText] = useState(''), phone = usePhone()
@@ -66,7 +66,7 @@ export function Home({ until, adder, archived, db, tables, opened, viewOf, dutie
                 {asking > 0 && <li><button onClick={onPeople}><strong>有 {asking.toLocaleString()} 個人申請使用</strong><span className="hint">你同意之後，他們才打得開</span></button></li>}
                 {back > 0 && <li><button onClick={onTodo}><strong>你送出的有 {back.toLocaleString()} 件被退回</strong><span className="hint">看原因，改好再送一次</span></button></li>}
                 {replies > 0 && <li><button onClick={onReplies}><strong>你的意見有回覆了</strong><span className="hint">看看會不會改</span></button></li>}
-                {voices > 0 && <li><button onClick={onVoices}><strong>有 {voices.toLocaleString()} 則意見還沒回覆</strong><span className="hint">決定改不改，並告訴提的人</span></button></li>}
+                {voices > 0 && <li><button onClick={onVoices}><strong>{sorted?.todos ? `有 ${sorted.todos} 張意見的待辦等你決定` : sorted?.due ? `有 ${voices.toLocaleString()} 則意見可以請 AI 整理了` : `有 ${voices.toLocaleString()} 則意見還沒回覆`}</strong><span className="hint">{sorted?.todos ? '做或不做，按一下就好' : sorted?.due ? '同一件事會合成一張待辦' : '決定改不改，並告訴提的人'}</span></button></li>}
                 {todo.map((d) => <li key={d.key}><button onClick={d.open}><strong>{d.text}</strong>{d.title && <span className="hint">{d.title}</span>}</button></li>)}
                 {wrong > 0 && <li><button onClick={onTodo}><strong>同事說有資料要改</strong><span className="hint">有 {wrong} 筆</span></button></li>}
                 {lacking > 0 && <li><button onClick={onTodo}><strong>同事找不到 {lacking.toLocaleString()} 筆資料</strong><span className="hint">看要不要補上</span></button></li>}
