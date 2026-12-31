@@ -72,7 +72,7 @@ export function TellThem({ table, field, impact, action, to, onDone, onBack }: {
   const { error, busy, run } = useAction(async () => { await api.planField(table, field, { action, ...(to && { to }), ...(on && { on }), ...(note.trim() && { note }) }) }, onDone)
   return (
     <form onSubmit={(e) => { e.preventDefault(); e.stopPropagation(); run() }}>
-      <Hint>{`通知會出現在他們左邊的「要處理的」。訂閱這張表或最近 30 天打開過的同事會收到。自己的畫面或 AI 用到的也會。看不到這一欄的人不會收到。`}</Hint>
+      <Hint>{`通知會出現在他們的「要處理的」。訂閱這張表或最近 30 天打開過的同事會收到。自己的畫面或 AI 用到的也會。看不到這一欄的人不會收到。`}</Hint>
       <label>哪一天改（可以不填）<input type="date" min={clock().today} value={on} onChange={(e) => setOn(e.target.value)} /></label>
       <label>想說的話（可以不填）<textarea rows={2} maxLength={MAX_PLAN_NOTE} value={note} placeholder="例如：以後請看「保管單位」" onChange={(e) => setNote(e.target.value)} /></label>
       <p className="notice" aria-label="他們會看到">{planText({ action, table, field, done: false, ...(to && { to }), ...(on && { on }) })}{note.trim() && `：${note.trim()}`}</p>

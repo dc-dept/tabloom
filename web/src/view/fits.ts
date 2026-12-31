@@ -119,7 +119,7 @@ export function picksOf(table: Table): ViewPick[] {
     picks.push({ type: 'open', name: open.name, hint: filter.op === 'empty' ? '這一欄還空白的' : filter.op === 'isFalse' ? '這一欄還沒打勾的' : `這一欄不是「${filter.value}」的`, fit: have(open.field), filter, sort: sort?.name,
       view: views.find((v) => v.kind === 'grid' && !v.config.remind && v.config.filters.length === 1 && alike(v.config.filters[0]!, filter)) })
   } else if (table.can.alter && lent) picks.push({ type: 'missing', name: '還沒還的', hint: '還空白的就是還沒還', fit: lack('歸還日') })
-  if (due) picks.push({ type: 'due', name: dueName(due.name), hint: '快到或過了的，左邊會提醒有幾筆', fit: have(due), date: due.name, view: views.find((v) => v.config.remind && v.config.filters.some((f) => f.op === 'within' && f.field === due.name)) })
+  if (due) picks.push({ type: 'due', name: dueName(due.name), hint: '快到或過了的，會提醒有幾筆', fit: have(due), date: due.name, view: views.find((v) => v.config.remind && v.config.filters.some((f) => f.op === 'within' && f.field === due.name)) })
   else if (table.can.alter) picks.push({ type: 'missing', name: lent ? '該還了' : '快到期的', hint: '快到或過了的，會提醒有幾筆', fit: lack(lent ? '預計歸還日' : '到期日') })
   return picks
 }

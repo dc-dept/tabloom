@@ -24,7 +24,7 @@ const plain = (field: Field, row: Row) => {
 }
 
 /** 把去年的幾筆當底，複製成今年的：日期一起往後，上次的結果留白。 */
-export function CopyDialog({ table, rows, onClose, onSave }: { table: Table; rows: Row[]; onClose: () => void; onSave: (fields: string[], rows: string[][]) => Promise<void> }) {
+export function CopyDialog({ table, rows, onClose, onSave }: { table: Table; rows: Row[]; onClose: () => void; /** linked 是照原本帶過去的欄位才接：自己改過要連到誰的，照他選的。 */ onSave: (fields: string[], rows: string[][], copied: Row[], linked: string[]) => Promise<void> }) {
   const once = new Set(table.rules.flatMap((r) => (r.kind === 'unique' && r.fields.length === 1 ? r.fields : [])))
   const fields = table.fields.filter((f) => !f.readonly && !f.primaryKey && f.kind !== 'other' && rows.some((r) => ![null, undefined, '', false].includes(r.values[f.name] as null)))
   const over = (f: Field) => f.name !== table.labelField && RESULT.test(f.name) && !PLANNED.test(f.name)
@@ -54,7 +54,7 @@ export function CopyDialog({ table, rows, onClose, onSave }: { table: Table; row
   const dates = fields.flatMap((f, i) => (f.kind === 'date' && plan[f.name] !== 'clear' ? [i] : []))
   // 和原本不同的欄位也列出來，按下去之前就看得到狀態會是什麼。
   const told = fields.flatMap((f, i) => (f.kind !== 'date' && ['clear', 'set', 'swap'].includes(plan[f.name]!) ? [i] : [])).slice(0, 3)
-  const { error, busy, run } = useAction(() => onSave(fields.map((f) => f.name), made), onClose)
+  const { error, busy, run } = useAction(() => onSave(fields.map((f) => f.name), made, rows, kept.map((f) => f.name)), onClose)
   const ready = fields.every((f) => plan[f.name] !== 'swap' || (from[f.name] && typed(f))) && (!moving || rows.some((r) => fields.some((f) => plan[f.name] === 'move' && adjusted(r.values[f.name], how))))
 
   return (
