@@ -14,7 +14,7 @@ const SCHEMA = 'tabloom_test'
 let tabloom: Awaited<ReturnType<typeof createApp>>
 let owner: string, amy: string, ben: string, db: string
 
-type Method = 'GET' | 'POST' | 'PUT' | 'DELETE'
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 const raw = (method: Method, url: string, cookie: string, payload?: object, headers: object = { 'x-time-zone': 'Asia/Taipei' }) =>
   tabloom.app.inject({ method, url: encodeURI(url), payload, headers: { host: 'localhost:3000', cookie, ...headers } })
 const ok = async (...args: Parameters<typeof raw>) => { const res = await raw(...args); expect(res.statusCode, res.body).toBe(200); return res.json() }
@@ -56,7 +56,7 @@ test('每個造型都有圖，任務都有獎品，功能的代號都認得', ()
   for (const set of Object.keys(SETS)) {
     const all = SKINS.filter((k) => k.set === set), prize = SKINS.filter((k) => k.prize === set)
     expect([all.length, prize.length]).toEqual([12, 1])
-    const feats = { tours: 0, tries: 0, weeks: 0, days: 0, best: 0, helps: 0 }, owned = all.map((k) => k.id)
+    const feats = { tours: 0, tries: 0, weeks: 0, days: 0, best: 0, helps: 0, shares: 0 }, owned = all.map((k) => k.id)
     expect([has({ owned, feats }, prize[0]!), has({ owned: owned.slice(1), feats }, prize[0]!)]).toEqual([true, false])
   }
   expect(TRIED.filter((t) => !(t in TASKS) && !['confirm', 'search'].includes(t))).toEqual([])
@@ -119,6 +119,22 @@ test('有人看：每位同事一天算一次，自己看自己的不算', async
   await open(ben); await open(ben)
   expect(await sprout(ben)).toMatchObject({ total: GAINS.look.each, feats: { best: 0 } })
   expect(await sprout(amy)).toMatchObject({ total: start + GAINS.look.each + GAINS.used.each, feats: { best: 1 } })
+})
+
+test('分享：加進來的同事真的打開才算，每位只算一次；隔天再開、開更大的權限都不會變多', async () => {
+  expect((await sprout(owner)).feats.shares).toBe(0)
+  await open(owner)
+  expect((await sprout(owner)).feats.shares).toBe(0)
+  await open(ben)
+  expect((await sprout(owner)).feats.shares).toBe(1)
+  await ok('PATCH', `/api/databases/${db}/members/${(await ok('GET', '/api/me', ben)).me.id}`, owner, { access: 'edit' })
+  vi.setSystemTime(Date.now() + 86_400_000)
+  await open(ben)
+  expect((await sprout(owner)).feats.shares).toBe(1)
+  expect((await sprout(ben)).feats.shares).toBe(0)
+  await open(amy)
+  expect(await sprout(owner)).toMatchObject({ feats: { shares: 2 } })
+  await ok('PATCH', `/api/databases/${db}/members/${(await ok('GET', '/api/me', ben)).me.id}`, owner, { access: 'view' })
 })
 
 test('說出有錯的，維護的人處理好才算；自己處理自己的不算', async () => {

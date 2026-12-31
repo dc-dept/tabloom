@@ -1,11 +1,12 @@
 // 每個人自己的一隻絨絨獸（程式裡一直叫 sprout）：整理資料、資料有人用、試新功能都會得到陽光，陽光可以換造型。
 // 每一種陽光都有一天的上限，而且同一筆資料、同一位同事一天只算一次，所以用程式重複送也不會比平常認真用的人多。
 
-export type Gain = 'care' | 'used' | 'look' | 'help' | 'try' | 'tour'
+export type Gain = 'care' | 'used' | 'look' | 'help' | 'try' | 'tour' | 'share'
 /** each 是一次幾點，most 是一天最多算幾次；試新功能是每一種只算一次。 */
 export const GAINS: Record<Gain, { text: string; how: string; each: number; most: number }> = {
   used: { text: '你整理的資料有人看', how: '每天每位同事算一次', each: 3, most: 10 },
   care: { text: '整理資料', how: '新增、修改，同一筆一天算一次', each: 2, most: 10 },
+  share: { text: '你加進來的同事開始用了', how: '他打開表格才算，每位同事只算一次', each: 5, most: 20 },
   help: { text: '說出哪一筆有錯，也處理好了', how: '由維護的人確認才算', each: 5, most: 4 },
   look: { text: '打開表格查資料', how: '每天前三張表', each: 1, most: 3 },
   tour: { text: '走完一章導覽', how: '每一章算一次', each: 5, most: 20 },
@@ -21,13 +22,14 @@ export const STAGES = [
 export const stageOf = (total: number) => STAGES.findLastIndex((s) => total >= s.from)
 
 /** 從紀錄算出來的，只會增加。 */
-export interface Feats { tours: number; tries: number; weeks: number; days: number; best: number; helps: number }
+export interface Feats { tours: number; tries: number; weeks: number; days: number; best: number; helps: number; /** 幾位自己加進來的同事真的打開過表格。 */ shares: number }
 export const QUESTS = [
   { id: 'guide', name: '認路', text: '走完 5 章導覽', of: 'tours', goal: 5 },
   { id: 'explore', name: '探險家', text: '用過 8 種不同的功能', of: 'tries', goal: 8 },
   { id: 'sharp', name: '火眼金睛', text: '說出 3 筆有錯，也都處理好了', of: 'helps', goal: 3 },
   { id: 'steady', name: '細水長流', text: '有 6 個星期整理過資料', of: 'weeks', goal: 6 },
   { id: 'loved', name: '大家都在用', text: '一天有 5 位同事看你整理的資料', of: 'best', goal: 5 },
+  { id: 'host', name: '帶路的人', text: '你加進來的同事有 5 位開始用', of: 'shares', goal: 5 },
   { id: 'guard', name: '守護星', text: '有 12 個星期整理過資料', of: 'weeks', goal: 12 },
   { id: 'shine', name: '發光', text: '一天有 10 位同事看你整理的資料', of: 'best', goal: 10 },
   { id: 'keeper', name: '老朋友', text: '有 60 天整理過資料', of: 'days', goal: 60 },
@@ -56,7 +58,7 @@ export const SKINS: Skin[] = [
   skin('pot', 'pot-mug', '咖啡杯', 40), skin('pot', 'pot-cat', '貓咪盆', 60), skin('pot', 'pot-pixel', '像素盆', 80), skin('pot', 'pot-star', '星空盆', 100), skin('pot', 'pot-rocket', '火箭', 200), skin('pot', 'pot-gold', '金盆', 0, 'keeper'),
   skin('hat', 'hat-straw', '草帽', 30), skin('hat', 'hat-bow', '蝴蝶結', 30), skin('hat', 'hat-cap', '棒球帽', 30), skin('hat', 'hat-phones', '耳機', 60), skin('hat', 'hat-wizard', '巫師帽', 120), skin('hat', 'hat-explorer', '探險帽', 0, 'explore'), skin('hat', 'hat-crown', '皇冠', 0, 'loved'), skin('hat', 'hat-grad', '學士帽', 0, 'guide'),
   skin('face', 'face-wink', '眨眼', 20), skin('face', 'face-sleepy', '愛睏', 20), skin('face', 'face-round', '圓眼鏡', 40), skin('face', 'face-shades', '墨鏡', 50),
-  skin('friend', 'friend-bee', '蜜蜂', 50), skin('friend', 'friend-snail', '蝸牛', 50), skin('friend', 'friend-cat', '小貓', 120), skin('friend', 'friend-robot', '機器人', 120), skin('friend', 'friend-owl', '貓頭鷹', 0, 'sharp'),
+  skin('friend', 'friend-bee', '蜜蜂', 50), skin('friend', 'friend-snail', '蝸牛', 50), skin('friend', 'friend-cat', '小貓', 120), skin('friend', 'friend-robot', '機器人', 120), skin('friend', 'friend-owl', '貓頭鷹', 0, 'sharp'), skin('friend', 'friend-puff', '小毛球', 0, 'host'),
   skin('scene', 'scene-sea', '海邊', 60), skin('scene', 'scene-night', '夜空', 60), skin('scene', 'scene-camp', '露營', 100), skin('scene', 'scene-game', '電玩', 100), skin('scene', 'scene-rainbow', '彩虹', 0, 'steady'),
   skin('wear', 'wear-bow', '蝴蝶結領結', 40), skin('wear', 'wear-cape', '星空披風', 0, 'guard'),
   skin('back', 'back-wings', '小翅膀', 150), skin('back', 'back-light', '光之翼', 0, 'shine'),

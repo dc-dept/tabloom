@@ -11,7 +11,7 @@ const EVEN = 6, SAME = 0.03
 /** 最近這麼多天整理過的人，有人看時算他的。 */
 const KEPT = 30
 /** 第一次用的功能不分哪一天，都記在這一天。 */
-const ONCE = '2000-01-01', ONLY_ONCE: Gain[] = ['try', 'tour']
+const ONCE = '2000-01-01', ONLY_ONCE: Gain[] = ['try', 'tour', 'share']
 
 /** 看間隔像不像人在操作。times 是之前每一次的時間（毫秒），由早到晚。 */
 export function byHand(times: number[], now: number) {
@@ -90,7 +90,19 @@ export class Sprouts {
           where database_id = $1 and table_oid = $2 and via is null and action in ('insert', 'update', 'delete', 'import') and user_id <> $3 and at > now() - make_interval(days => $4) limit 50`,
         [database, oid, user, KEPT])
       for (const { id } of rows) await this.#add(id, 'used', user)
+      await this.#shared(user, database)
     })
+  }
+
+  /**
+   * 誰把他加進來的，等他真的打開表格才算。每位同事一輩子算一次，和加進幾個資料庫、給多大的權限無關，
+   * 所以把資料開給更多人、開得更大都不會多拿。跟著群組進來的不算；依據是權限紀錄，不另外記。
+   */
+  async #shared(user: string, database: string) {
+    const { rows: [by] } = await this.#db.query<{ id: string }>(
+      `select u.id::text as id from tabloom.access_events e join tabloom.users u on u.email = e.by_email
+        where e.what = 'get' and e.database_id = $1 and e.user_id = $2 and e.why is null and u.id <> $2 order by e.id desc limit 1`, [database, user])
+    if (by) await this.#add(by.id, 'share', createHmac('sha256', this.#secret).update(JSON.stringify([by.id, 'share', user])).digest('base64url').slice(0, 16), ONCE)
   }
 
   async #read(db: Db, user: string): Promise<Sprout> {
@@ -99,7 +111,7 @@ export class Sprouts {
          from tabloom.sunshine where user_id = $1 group by kind`, [user, this.#day(user)])
     const { rows: [saved] } = await db.query<{ off: boolean; owned: string[]; spent: number; worn: Worn }>('select off, owned, spent, worn from tabloom.sprouts where user_id = $1', [user])
     const of = (kind: Gain) => rows.find((r) => r.kind === kind), sum = (what: 'n' | 'today') => rows.reduce((all, r) => all + r[what] * GAINS[r.kind].each, 0)
-    const feats: Feats = { tours: of('tour')?.n ?? 0, tries: of('try')?.n ?? 0, weeks: of('care')?.weeks ?? 0, days: of('care')?.days ?? 0, best: of('used')?.best ?? 0, helps: of('help')?.n ?? 0 }
+    const feats: Feats = { tours: of('tour')?.n ?? 0, tries: of('try')?.n ?? 0, weeks: of('care')?.weeks ?? 0, days: of('care')?.days ?? 0, best: of('used')?.best ?? 0, helps: of('help')?.n ?? 0, shares: of('share')?.n ?? 0 }
     const total = sum('n')
     return { off: saved?.off ?? false, total, left: total - (saved?.spent ?? 0), today: sum('today'), owned: saved?.owned ?? [], worn: saved?.worn ?? {}, feats }
   }
