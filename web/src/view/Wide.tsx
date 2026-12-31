@@ -203,8 +203,8 @@ function Sheet(props: SheetProps) {
   }
 
   const tools = <div className="chart-tools">
-    {page && page.lines.length > 0 && !phone && <button className="primary" onClick={() => { void download().catch((e: Error) => onTrouble?.(e.message)) }}>下載這張寬表</button>}
     <WideArrange table={table} value={wide} onReload={props.onReload} onChange={(next) => props.onConfig({ wide: next })} />
+    {page && page.lines.length > 0 && !phone && <button className="tool" onClick={() => { void download().catch((e: Error) => onTrouble?.(e.message)) }}>下載這張寬表</button>}
   </div>
   const turn = (n: number) => { const from = periodKey(at, span!); setAt(n > 0 ? nextKey(from, span!) : periodKey(dayKey(plusDays(parseDay(from), -1)), span!)) }
   const heading = span && (() => { const from = periodKey(at, span), to = dayKey(plusDays(parseDay(nextKey(from, span)), -1)); return span === 'year' ? `${from.slice(0, 4)} 年` : span === 'month' ? `${from.slice(0, 4)} 年 ${Number(from.slice(5, 7))} 月` : `${slashed(from)} 到 ${to.slice(5).replace('-', '/')}` })()

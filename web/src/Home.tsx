@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { SavedQuestion, Table } from '../../shared/types.ts'
-import { FestiveDate } from './learn/Festive.tsx'
+import { FestiveArt } from './learn/Festive.tsx'
 import { toApprove, useWaiting } from './access/Gate.tsx'
 import { toFix, useReports, useWorkCount } from './care/Reports.tsx'
 import { useReady } from './table/Made.tsx'
@@ -50,8 +50,8 @@ export function Home({ until, adder, archived, db, tables, opened, viewOf, dutie
       <div className="find-body">
         <header>
           <SproutCard onOpen={onSprout} />
-          <FestiveDate text={day.format(new Date(`${clock().today}T00:00:00`)).replace('日', '日，')} />
-          <h1>{headline.map((t, i) => <span key={t}>{t}{i < headline.length - 1 && '，'}</span>)}</h1>
+          <p className="hint">{day.format(new Date(`${clock().today}T00:00:00`)).replace('日', '日，')}</p>
+          <h1>{headline.map((t, i) => <span key={t}><b data-late={t.startsWith('過期') || undefined}>{t}</b>{i < headline.length - 1 && '，'}</span>)}</h1>
           {until && <p className="hint home-until">{until}</p>}
           <form role="search" onSubmit={(e) => { e.preventDefault(); if (text.trim()) onFind(text.trim()) }}>
             <input type="search" className="search" maxLength={200} aria-label="在每一張表裡找" placeholder="找人名、編號或電話" value={text} onChange={(e) => setText(e.target.value)} />
@@ -85,7 +85,7 @@ export function Home({ until, adder, archived, db, tables, opened, viewOf, dutie
             return <button key={t.name} onClick={() => onTable(t)}><BarIcon kind={barIconOf(t.name)} /><strong className="ellipsis">{t.name}</strong><span className="hint ellipsis">{view?.name ?? t.note ?? t.fields.filter((f) => f.name !== t.labelField && !f.primaryKey).slice(0, 4).map((f) => f.name).join('、')}</span></button>
           })}</div>
           {adder}
-          {forms.length > 0 && <div className="home-forms">{forms.map(({ table, view }) => <a key={view.id} href={viewLink(db, view.id)}><strong>{view.name}</strong><span className="hint">填表單，會記到「{table.name}」</span></a>)}</div>}
+          {forms.length > 0 && <div className="home-forms">{forms.map(({ table, view }) => <a key={view.id} href={viewLink(db, view.id)}><strong>{view.name}</strong><span className="hint">會記到「{table.name}」</span></a>)}</div>}
           {/* 電腦的封存區在左邊的清單裡；手機看不到左邊，沒有這一行會以為表不見了。 */}
           {phone && archived.length > 0 && <details className="home-shelf"><summary>封存區（{archived.length} 張）</summary>
             <div className="home-tables">{archived.map((t) => <button key={t.name} onClick={() => onTable(t)}><strong className="ellipsis">{t.name}</strong><span className="hint">只能看，隨時可以拿回來</span></button>)}</div>
@@ -97,6 +97,7 @@ export function Home({ until, adder, archived, db, tables, opened, viewOf, dutie
         {practice}
         {onTry && <Tryouts onTry={onTry} />}
         <p className="home-say"><button className="link" onClick={onReplies}>哪裡不好用？給意見</button></p>
+        <FestiveArt />
       </div>
     </section>
   )

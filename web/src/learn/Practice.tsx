@@ -50,7 +50,7 @@ export const practiceText = ({ now, done }: Practice) => (now ? `接著練${leve
 
 /** 畫面上的入口；和只看不動的導讀分開說。 */
 export const PracticeEntry = ({ practice, onOpen }: { practice: Practice; onOpen: () => void }) => (
-  <button className="practice-entry" data-use="practice" onClick={onOpen}>{practiceText(practice)}<small>{practice.done.length ? `過了 ${practice.done.length} / ${LAST} 關` : '用假資料自己做一遍，做對了會打勾'}</small></button>
+  <button className="practice-entry" data-use="practice" onClick={onOpen}>{practiceText(practice)}<small>{practice.done.length ? `過了 ${practice.done.length} / ${LAST} 關` : '用假資料，做對會打勾'}</small></button>
 )
 
 /** 挑一關。由淺入深排好，但想從哪一關開始都可以。 */

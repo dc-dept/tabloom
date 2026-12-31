@@ -93,20 +93,20 @@ export function Charm() {
   return festival && <svg className="charm" data-named={!!brand.name} data-festival={festival.kind} viewBox="0 0 24 24" width="20" height="20" aria-hidden>{CHARMS[festival.kind]}</svg>
 }
 
-/** 首頁最上面的日期；過節時多一句祝福和一張圖，按了圖換下一句。 */
-export function FestiveDate({ text }: { text: string }) {
+/** 首頁最下面：過節時一張圖和一句祝福，按了圖換下一句。放在最下面，才不會和要做的事搶。 */
+export function FestiveArt() {
   const festival = useFestival()
   const [turn, setTurn] = useState(0)
-  if (!festival) return <p className="hint">{text}</p>
+  if (!festival) return null
   return (
-    <>
-      <p className="hint">{text}<span className="wish" aria-live="polite">{festival.wishes[turn % festival.wishes.length]}</span></p>
+    <div className="home-play">
       <button type="button" className="festive" data-festival={festival.kind} aria-label={`${festival.name}的圖，按一下換一句祝福`} title="按一下換一句祝福" onClick={() => setTurn(turn + 1)}>
         {/* 換了 key 就重新動一次。 */}
         <svg key={turn} viewBox="0 0 200 104" aria-hidden>{ART[festival.kind](festival.mark)}
           {turn > 0 && <g className="confetti">{[RED, GOLD, SKY, GREEN, ROSE, ORANGE, GOLD, SKY].map((color, i) => <rect key={i} x={98} y={50} width="5" height="8" rx="1" fill={color} style={{ '--dx': `${(i - 3.5) * 27}px`, '--dy': `${-34 - (i % 3) * 10}px` } as CSSProperties} />)}</g>}
         </svg>
       </button>
-    </>
+      <span className="wish" aria-live="polite">{festival.wishes[turn % festival.wishes.length]}</span>
+    </div>
   )
 }
