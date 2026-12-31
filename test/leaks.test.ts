@@ -638,7 +638,7 @@ const claimsOn = (table: string, field: string, ids: string[]) => {
 /** 和資料庫無關的 API：誰能用。admin 是只有系統管理員，me 是登入的人，open 是還沒登入也能用，key 是只認金鑰，登入了也不能用（內容見 data.test.ts）。 */
 const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
   'GET /api/version': ['open'],
-  'GET /api/me': ['open'], 'PUT /api/me/display': ['me', { mode: 'dark', size: 100, density: 'normal', theme: null }], 'PUT /api/me/toured': ['me', { chapter: null }], 'PUT /api/brand': ['admin', { name: '', color: null, logo: null }], 'POST /api/login': ['open'], 'GET /api/auth/oidc/login': ['open'],
+  'GET /api/me': ['open'], 'PUT /api/me/display': ['me', { mode: 'dark', size: 100, density: 'normal', theme: null }], 'PUT /api/me/toured': ['me', { chapter: null }], 'GET /api/me/ai': ['me'], 'PUT /api/me/ai': ['me', { on: false }], 'PUT /api/brand': ['admin', { name: '', color: null, logo: null }], 'POST /api/login': ['open'], 'GET /api/auth/oidc/login': ['open'],
   'GET /api/playground': ['admin'], 'POST /api/playground/reset': ['admin', { tables: [] }],
   'GET /api/backup': ['admin'], 'PUT /api/backup': ['admin'],
   'GET /health': ['open'], 'GET /assistant.json': ['open'], 'POST /api/auth/launch': ['open'], 'POST /api/invite/check': ['open'], 'POST /api/invite/accept': ['open'],

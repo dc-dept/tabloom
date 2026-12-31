@@ -768,6 +768,8 @@ export interface AccessKey { id: string; name: string; tables: string[]; usedAt:
 /** 個人金鑰：能做的是本人的權限，再減去沒勾選的。who 是誰的，只有管理者看別人的時候才有。 */
 export interface MemberKey { id: string; name: string; tables: string[]; write: boolean; create: boolean; confirm: boolean; usedAt: string | null; expiresAt: string; who?: string }
 /** confirm 是每次寫入前都先請本人確認；沒有寫就維持原本的，新開的則是不用。 */
+/** 平台的 AI 和我看到的一樣時的設定：before 是以前選過範圍、還沒改成一樣的，chosen 是那時選的（到期或刪除的是 null）。recent 是 AI 最近查過的表。 */
+export interface MyAi { state: 'same' | 'off' | 'before'; chosen: { database: string; tables: string[] } | null; recent: { database: string; table: string; at: string }[] }
 export interface KeySettings { name: string; tables: string[]; write: boolean; create: boolean; confirm?: boolean }
 export const KEY_DAYS = [30, 90, 365]
 /** 程式用的金鑰剩這麼多天時提醒。 */
