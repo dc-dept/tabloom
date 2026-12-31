@@ -198,6 +198,8 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
   const [arrived] = useState(() => arrivalAt(db, table.name)?.added)
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
   const [far, setFar] = useState<Row[]>([])
+  /** 在格子上選到的好幾列，可以改成勾選。 */
+  const [ranged, setRanged] = useState<string[]>([])
   const [confirming, setConfirming] = useState<{ rows: Row[]; found: Attached[] } | null>(null)
   // 在提醒裡處理完，要往後排的是那個提醒看的日期。
   const dueBy = view?.config.remind ? view.config.filters.find((f) => table.fields.find((x) => x.name === f.field)?.kind === 'date')?.field : undefined
@@ -807,6 +809,7 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
   const known = () => [...new Map([...far, ...(page?.rows ?? [])].flatMap((r) => (r.id ? [[r.id, r] as const] : []))).values()]
   /** 勾選的那幾筆；在別頁勾的也算。 */
   const chosen = () => known().filter((r) => checked.has(r.id!))
+  const check = (ids: ReadonlySet<string>) => { setFar(known()); setChecked(ids) }
   // 挑幾筆多半就是想知道加起來多少。
   const pickedSum = (() => {
     const f = checked.size > 1 ? moneyIn(table) : undefined, rows = f ? chosen() : []
@@ -1377,6 +1380,15 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
       </div>}
     </ViewTabs>
   )
+  /** 選了幾筆時，看不到的也要說清楚：還有幾筆沒選、別頁的有沒有算進來。 */
+  const pickedNote = (() => {
+    if (!page || !checked.size) return ''
+    const left = total - checked.size, away = checked.size - page.rows.filter((r) => r.id && checked.has(r.id)).length
+    const elsewhere = away > 0 ? `${groupBy.length ? '含別頁和收起來的' : '含別頁'} ${away.toLocaleString()} 筆` : ''
+    if (left === 0) return `全部都選了${elsewhere && `，${elsewhere}`}`
+    return [left > 0 && left < checked.size && `${left.toLocaleString()} 筆沒選`, elsewhere, total > MAX_CHANGES && checked.size >= PAGE && `一次最多改 ${MAX_CHANGES.toLocaleString()} 筆`].filter(Boolean).join('，')
+  })()
+  const rangeOffer = !cards && !layout && ranged.length > 1 && <button className="link" data-use="tick-range" onClick={() => { check(new Set([...checked, ...ranged])); setRanged([]) }}>勾選這 {ranged.length} 筆</button>
   const pickable = cards && !layout && !!table.primaryKey && (table.can.update || table.can.delete) && total > 1
   const add = (short: boolean) => cards && !layout && table.can.insert && <button className="fab" data-guide="add" aria-label="＋ 新增一筆" onClick={() => setPanel({ row: null })}>＋ 新增{short ? '' : '一筆'}</button>
   /** 手機上，狀態那一排已經寫了有幾筆，新增放在搜尋那一排，不蓋住狀態。 */
@@ -1616,13 +1628,13 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
               <Cards foot={<>{pager}{offers}</>} filtered={config.filters.length > 0 || !!search.trim()} sortedByGroup={config.sorts.some((s) => s.field === groupBy[0]?.name)} table={table} fields={fields} page={page} terms={searchTerms(search)} arrangement={arrangement}
                 groupBy={groupBy} onToggleGroup={toggleGroup} due={due}
                 checked={checked} onCheckAll={!group && total > page.rows.length && total <= MAX_CHANGES ? () => { chooseAll().catch(fail) } : null} total={total}
-                onCheck={(picking || checked.size > 0) && table.primaryKey && (table.can.update || table.can.delete) ? (ids) => { setFar(known()); setChecked(ids) } : null}
+                onCheck={(picking || checked.size > 0) && table.primaryKey && (table.can.update || table.can.delete) ? check : null} onHold={pickable ? check : null}
                 onOpen={(row) => { /* 上一筆的提示會蓋住這一筆下面的按鈕。 */ if (phone) setNotice(null); openRow(row) }} onAddField={() => setModal({ type: 'field', field: null })} wanted={new Set([...added, ...config.filters.map((f) => f.field), ...sorts.map((s) => s.field)])} />
             ) : <Grid filtered={config.filters.length > 0 || !!search.trim()} narrow={panel !== null} brief={!!folded && groupBy.length > 0} table={table} fields={folded && groupBy.length ? byTotal(fields, totals, page.groups.some((g) => g.open)) : fields} page={page} terms={searchTerms(search)} offset={offset}
               groupBy={groupBy} onToggleGroup={toggleGroup}
               due={due}
               arrangement={arrangement} onArrange={arrange} onMoveField={moveField} onAdd={(preset, labels) => setPanel({ row: null, preset, labels })} canAppend={table.can.insert && !needsForm && lastPage}
-              checked={checked} onCheckAll={!group && total > page.rows.length && total <= MAX_CHANGES ? () => { chooseAll().catch(fail) } : null} onCheck={(ids) => { setFar(known()); setChecked(ids) }} onSave={saveCell} onSettle={payOff} onClear={clear} onFixed={(f) => setError(`${whyFixed(f)}。`)} onPaste={paste} unplaced={notice?.next && 'cells' in notice.next ? notice.next.cells : undefined}
+              checked={checked} onCheckAll={!group && total > page.rows.length && total <= MAX_CHANGES ? () => { chooseAll().catch(fail) } : null} onCheck={check} onRange={setRanged} onSave={saveCell} onSettle={payOff} onClear={clear} onFixed={(f) => setError(`${whyFixed(f)}。`)} onPaste={paste} unplaced={notice?.next && 'cells' in notice.next ? notice.next.cells : undefined}
               onError={(m) => setError(m)} onOpen={openRow} onDuplicate={duplicate} added={arrived} onContinue={series ? () => setModal({ type: 'series' }) : null} onDelete={askRemove}
               onAddField={() => setModal({ type: 'field', field: null })} aim={openId} aimField={openField}
               onSort={(f, desc) => change({ ...config, sorts: [{ field: f.name, desc }] })} fresh={fresh} onLook={shared ? (field) => setModal({ type: 'look', field }) : null} onMark={shared ? (field) => setModal({ type: 'marks', field }) : null} onHide={(f) => { change({ ...config, hidden: [...config.hidden, f.name] }); setTool('hide') }}
@@ -1728,7 +1740,8 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
       {checked.size > 0 && !(phone && cards) && offers}
       {!isForm && !layout?.page && <footer className="status">
         {checked.size > 0 ? (
-          <span className="selected-rows" role="status"><span className="picked-count">已選取 {checked.size.toLocaleString()} 筆{pickedSum && <small>「{pickedSum.name}」合計 <strong>{pickedSum.text}</strong></small>}</span>
+          <span className="selected-rows" role="status"><span className="picked-count">已選取 {checked.size.toLocaleString()} 筆{pickedSum && <small>「{pickedSum.name}」合計 <strong>{pickedSum.text}</strong></small>}{pickedNote && <small>{pickedNote}</small>}</span>
+            {rangeOffer}
             {total > checked.size && total <= MAX_CHANGES && page!.rows.every((r) => r.id && checked.has(r.id)) && <button onClick={() => { chooseAll().catch(fail) }}>選取全部 {total.toLocaleString()} 筆</button>}
             {table.can.update && <button className="primary" onClick={() => (settled ? changeChosen() : setModal({ type: 'bulk', rows: chosen() }))}>一起修改</button>}
             {table.can.update && settled && !settled.paid.readonly && <button onClick={() => changeChosen(settled.paid)}>登記繳清</button>}
@@ -1737,9 +1750,10 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
             <button onClick={() => void downloadChosen()}>下載這 {checked.size.toLocaleString()} 筆</button>
             {copyable && checked.size <= 1000 && <button onClick={() => setModal({ type: 'copy', rows: chosen() })}>複製成新的</button>}
             {next && (view?.config.remind || repeating(table, dueBy)!.last || repeating(table, dueBy)!.period || renews(table, repeating(table, dueBy)!)) && <button data-use="next" title={`${next}：把「${repeating(table, dueBy)!.next.name}」往後排`} onClick={() => setModal({ type: 'next', rows: chosen() })}>「{repeating(table, dueBy)!.next.name}」排下一次</button>}
-            <button className="danger" title={table.restorable ? '刪除後可以復原' : undefined} onClick={() => askRemove(chosen())}>刪除 {checked.size} 筆{table.restorable && <small aria-hidden>可復原</small>}</button>
+            {table.can.delete && <button className="danger" title={table.restorable ? '刪除後可以復原' : undefined} onClick={() => askRemove(chosen())}>刪除 {checked.size} 筆{table.restorable && <small aria-hidden>可復原</small>}</button>}
             <button className="link" onClick={() => { setChecked(new Set()); setPicking(false) }}>取消選取</button></span>
         ) : page && !beside && <span>共 {total.toLocaleString()} 筆{table.limit ? <span className="hint" title={limitText(table)}>。管理者設定你只看得到部分資料</span> : partly.length > 0 && <span className="hint partial">。{partly.map((f) => `「${f.name}」`).join('、')}只算你看得到的資料</span>}</span>}
+        {!checked.size && rangeOffer}
         {!(phone && cards) && !checked.size && offers}
         {!checked.size && !notice && <SavedMark />}
         {/* 視窗或側邊開著時不說，關掉就會自己換上。 */}

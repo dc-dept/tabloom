@@ -26,6 +26,7 @@ const KEYS: [string[], string][] = [
   [['Tab', 'Enter'], '往右填、往下填；Enter 會回到開始的那一欄'],
   [['Alt+↓'], '打開選項的清單'],
   [['空白鍵'], '打開整筆資料；勾選的格子是打勾'],
+  [['Shift+空白鍵'], '勾選這一列；先按 Shift+↓ 選好幾列，就一起勾'],
   [['Ctrl+;'], '在日期的格子填今天'],
   [['Ctrl+D'], '選好幾格，用最上面那一列往下填滿'],
   [['Ctrl+Enter'], '選好幾格再打字，全部填一樣的'],
@@ -116,7 +117,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
       steps: cards ? [table.can.update && '點一下那張卡片，改好後按「儲存」。', table.can.insert && '要多一筆，按右下角的「＋」。'].filter(Boolean) : [table.can.update && `點一下格子直接打字，按 Enter 就存好了，不必另外存檔。${held ? '寫著「等同意」的還沒有生效。' : ''}`, table.can.insert && '要多一筆，按上面的「＋ 新增一筆」，或在最下面空白的那一列打字。'].filter(Boolean),
     },
     !phone && !cards && { title: '用鍵盤填得更快', also: 'Excel 快速鍵 熱鍵 方向鍵 Ctrl', steps: KEYS.map(([keys, what]) => <>{keys.map((k) => <kbd key={k}>{k}</kbd>)} {what}</>) },
-    table.can.update && table.can.delete && { title: '一次改好幾筆', steps: [cards ? '先用搜尋或篩選找出來，按清單上面的「選取」，再勾選，或按「全選這幾筆」。' : '在最左邊勾選要改的那幾筆，可以先用搜尋或篩選找出來。', '按下面的「一起修改」，挑一個欄位，填上新的內容。數字可以一起調高幾成，日期可以一起往後移。'] },
+    table.can.update && table.can.delete && { title: '一次改好幾筆', also: '勾選 全選 框選 多選', steps: [cards ? '先用搜尋或篩選找出來，長按一筆再往下滑，一路勾過去。也可以按「選取」，一筆一筆勾。' : '先用搜尋或篩選找出來，再按住最左邊往下拖，一路勾過去。也可以點第一筆，按著 Shift 點最後一筆。', '大部分都要改的話，先全選，再取消不要的幾筆。', '按下面的「一起修改」，挑一個欄位，填上新的內容。數字可以一起調高幾成，日期可以一起往後移。'] },
     {
       title: '改錯了、刪錯了', point: guide('undo'),
       steps: [`按「復原」${phone ? tucked : '，或按 Ctrl+Z'}，可以一步一步退回。`,

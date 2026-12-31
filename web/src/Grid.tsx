@@ -25,6 +25,7 @@ import { track } from './track.ts'
 import { Chip, copyToClipboard, Found, isComposing, MenuGroup, MenuItem, NamedLink, OpenLink, Hint, skipClick } from './ui.tsx'
 import { linkTo } from './place.ts'
 import { byKey, enter } from './focus.ts'
+import { useSweep } from './sweep.ts'
 import { PeerCell } from './Peers.tsx'
 import { usePlace } from './together.ts'
 import { LinkedTables, ValueInput } from './ValueInput.tsx'
@@ -87,6 +88,8 @@ interface Props {
   onCheck: (ids: ReadonlySet<string>) => void
   /** 還有別頁時，全選是選到的每一筆，不只這一頁。 */
   onCheckAll: (() => void) | null
+  /** 在格子上選了好幾列，可以改成勾選；沒有就是空的。 */
+  onRange?: (ids: string[]) => void
   /** row 是 undefined 時新增一筆。 */
   onSave: (row: Row | undefined, field: Field, value: CellValue, label?: string | null) => void
   /** 把還差的補進已繳的那一欄。 */
@@ -182,7 +185,7 @@ const PINNED = 160, LEADS_ROOM = 230
 
 const keyOf = (row: Row | undefined) => row && (row.key ?? row.id)
 
-export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onSave, onSettle, onClear, onFixed, onPaste, unplaced, onError, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onBring, onTellField, onDeleteField, onSort, onReplace, onPart, onMade, onHowMade, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onGate, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh, aim, aimField }: Props) {
+export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, table, fields, page, terms, groupBy, due, onToggleGroup, arrangement, onArrange, onMoveField, onAdd, offset, canAppend, checked, onCheck, onCheckAll, onRange, onSave, onSettle, onClear, onFixed, onPaste, unplaced, onError, onOpen, onDuplicate, onContinue, added, onDelete, onAddField, onEditField, onBring, onTellField, onDeleteField, onSort, onReplace, onPart, onMade, onHowMade, onChangeAll, onFilter, onGroup, onHide, onRules, onNote, onGate, onLook, onMark, onSplit, onConnect, onRelease, onSpread, onNextCell, onUnspread, fresh, aim, aimField }: Props) {
   const whoSees = useWhoSees()
   const { rows } = page
   const { db, tables } = useContext(LinkedTables)
@@ -207,6 +210,10 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
   // finish() 移走焦點時會觸發輸入框的 blur，這時不能再存一次（按 Esc 時更不能存）。
   const finishing = useRef(false)
   const canEdit = table.can.update
+  /** 勾起來有事可做的才能勾。 */
+  const tickable = !across && !!table.primaryKey && (canEdit || table.can.delete)
+  const ids = rows.flatMap((r) => r.id ?? [])
+  const sweep = useSweep({ box: grid, ids, checked, onCheck: tickable ? onCheck : null })
   const last = { r: rows.length - (canAppend ? 0 : 1), c: fields.length - 1 }
 
   // 資料或欄位變少時，選取範圍跟著收回來。
@@ -217,6 +224,18 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
   const inRange = (r: number, c: number) => range !== null && r >= range.r1 && r <= range.r2 && c >= range.c1 && c <= range.c2
   // 選了一塊時，打字、Enter 都是改開始選的那一格，不是最後拉到的那一格。
   const active = held && inRange(held.r, held.c) ? held : from
+  /** 格子上選到的那幾列。 */
+  const ranged = tickable && range ? rows.slice(range.r1, range.r2 + 1).flatMap((r) => r.id ?? []) : []
+  /** 都勾了就是取消。 */
+  const tickRange = () => { const next = new Set(checked), off = ranged.every((id) => checked.has(id)); for (const id of ranged) if (off) next.delete(id); else next.add(id); onCheck(next) }
+  const offered = ranged.length > 1 && !ranged.every((id) => checked.has(id)) ? ranged.join('\n') : ''
+  // 拖的時候一直在變，停下來才說。
+  useEffect(() => {
+    if (!offered) return onRange?.([])
+    const timer = setTimeout(() => onRange?.(offered.split('\n')), 150)
+    return () => clearTimeout(timer)
+  }, [offered])
+  useEffect(() => () => onRange?.([]), [])
   const select = (p: Pos, extend = false) => { setHeld(null); setSel(p); if (!extend) setAnchor(p) }
   // 讓同事知道自己在哪一格。新增的還沒有編號，別人的畫面上也沒有那一列。
   const mine = edit ? { row: edit.row, c: edit.c } : active && { row: rows[active.r], c: active.c }
@@ -484,6 +503,8 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
       case 'Enter': if (field.kind === 'checkbox' && rows[active.r]) return move(e.shiftKey ? -1 : 1, 0); e.preventDefault(); return startEdit(active)
       case 'F2': e.preventDefault(); return startEdit(active)
       case ' ':
+        // 和 Excel 一樣選整列；選了好幾列就一起勾。
+        if (e.shiftKey && ranged.length) { e.preventDefault(); return tickRange() }
         if (field.kind !== 'checkbox' && !rows[active.r]) return
         e.preventDefault()
         return field.kind === 'checkbox' ? startEdit(active) : openAt(rows[active.r]!, field)
@@ -707,8 +728,6 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
     return <>{grouped}{rest}</>
   }
 
-  const ids = rows.flatMap((r) => r.id ?? [])
-  const toggle = (id: string) => { const next = new Set(checked); if (!next.delete(id)) next.add(id); onCheck(next) }
   const menuRows = menu && checked.has(menu.row.id!) ? rows.filter((r) => checked.has(r.id!)) : menu ? [menu.row] : []
 
   const waiting = useWaitingCells(table)
@@ -717,12 +736,18 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
     return (
     <tr key={row ? row.key ?? row.id ?? r : 'new'} data-id={row?.id ?? undefined} className={row ? row.id && checked.has(row.id) ? 'checked' : '' : 'new-row'}
       onContextMenu={(e) => { if (row?.id && !edit) { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, row }) } }}>
-      <td className="rownum" {...tint(painted?.row)}>
+      <td className="rownum" data-tick={(tickable && !!row?.id) || undefined} {...tint(painted?.row)} {...(tickable && row?.id && {
+        onPointerDown: (e: React.PointerEvent) => sweep.press(e, row.id!),
+        onTouchStart: (e: React.TouchEvent) => sweep.hold(e, row.id!),
+        // 按在編號上時焦點不要跑到表格，不然畫面會捲回選到的那一格。
+        onMouseDown: (e: React.MouseEvent) => { if (e.button === 0 && !(e.target as Element).closest('input, button')) e.preventDefault() },
+        onClick: (e: React.MouseEvent) => { if (!sweep.swept() && !(e.target as Element).closest('input, button')) sweep.tick(row.id!, e.shiftKey) },
+      })}>
         {row && (
           <div>
-            {table.can.delete && row.id && <input type="checkbox" aria-label={`選取「${rowTitle(table, row)}」`} checked={checked.has(row.id)} onChange={() => toggle(row.id!)} />}
+            {tickable && row.id && <input type="checkbox" aria-label={`選取「${rowTitle(table, row)}」`} checked={checked.has(row.id)} onChange={(e) => { if (!sweep.swept()) sweep.tick(row.id!, (e.nativeEvent as MouseEvent).shiftKey) }} />}
             <span>{page.first + r + 1}</span>
-            {!across && <button onClick={() => onOpen(row)} aria-label={`打開「${rowTitle(table, row)}」`} title="打開這筆資料">打開</button>}
+            {!across && <button onClick={() => { if (!sweep.swept()) onOpen(row) }} aria-label={`打開「${rowTitle(table, row)}」`} title="打開這筆資料">打開</button>}
           </div>
         )}
       </td>
@@ -847,8 +872,8 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
         <thead>
           <tr>
             <th className="rownum">
-              {table.can.delete && ids.length > 0 && (
-                <div><input type="checkbox" aria-label="全選" checked={ids.every((id) => checked.has(id))} onChange={(e) => { onCheck(new Set(e.target.checked ? ids : [])); if (e.target.checked) onCheckAll?.() }} /></div>
+              {tickable && ids.length > 0 && (
+                <div><input type="checkbox" aria-label="全選" ref={(e) => { if (e) e.indeterminate = checked.size > 0 && !ids.every((id) => checked.has(id)) }} checked={ids.every((id) => checked.has(id))} onChange={(e) => { /* 別頁勾好的要留著。 */ onCheck(e.target.checked ? new Set([...checked, ...ids]) : new Set()); if (e.target.checked) onCheckAll?.() }} /></div>
               )}
             </th>
             {fields.map((f, c) => (
@@ -940,6 +965,7 @@ export function Grid({ wide: across, filtered, narrow, brief, gains, onGain, tab
           <button onClick={() => { closeMenu(); onOpen(menu.row) }}>打開這筆</button>
           <button onClick={() => { closeMenu(); onOpen(menu.row, true) }}>{table.can.update ? '誰改過、改回' : '誰改過'}</button>
           {table.can.insert && <button onClick={() => { closeMenu(); onDuplicate(menu.row) }}>再製一筆相同的</button>}
+          {ranged.length > 1 && ranged.includes(menu.row.id!) && <button onClick={() => { closeMenu(); tickRange() }}>{ranged.every((id) => checked.has(id)) ? '取消勾選' : '勾選'}這 {ranged.length} 筆</button>}
           {onContinue && <button onClick={() => { closeMenu(); onContinue() }}>照順序接著往下排</button>}
           {table.can.delete && <button className="danger-text" onClick={() => { closeMenu(); onDelete(menuRows) }}>{menuRows.length > 1 ? `刪除選取的 ${menuRows.length} 筆` : '刪除這筆'}</button>}
         </RowMenu>

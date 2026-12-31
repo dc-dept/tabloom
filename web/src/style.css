@@ -324,12 +324,15 @@ button.checked-on::after { content: '▾'; margin-left: 5px; } .checked-on > spa
 .grid td[data-kind=date], .grid td[data-kind=datetime] { font-variant-numeric: tabular-nums; }
 .grid td.selected { box-shadow: inset 0 0 0 2px var(--line); border-radius: 4px; }
 .grid:focus td.selected, .grid td.editing { box-shadow: inset 0 0 0 2px var(--accent); }
-.grid tbody tr:hover td { background: color-mix(in srgb, var(--panel) 55%, var(--bg)); }
+.grid tbody tr:not(.checked):hover td { background: color-mix(in srgb, var(--panel) 55%, var(--bg)); }
 .grid .rownum { position: sticky; left: 0; z-index: 2; background: var(--bg); color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
 .grid th.rownum { z-index: 4; background: var(--bg); }
 .grid td.rownum { padding: 0; }
 .rownum > div { display: grid; grid-template-columns: 16px 1fr; align-items: center; gap: 4px; padding: 0 4px 0 10px; }
 .rownum input { opacity: .45; margin: 0; }
+/* 整個窄欄都能按住往下拖，一路勾選。 */
+.grid td.rownum[data-tick] { cursor: pointer; -webkit-user-select: none; -webkit-touch-callout: none; } [data-sweeping] * { cursor: ns-resize !important; user-select: none !important; }
+.card[data-hold] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 tr:hover .rownum input, .rownum input:is(:checked, :focus-visible) { opacity: 1; }
 .rownum button { border: 0; padding: 2px 3px; font-size: 13px; background: none; color: var(--muted); }
 .rownum button:hover { color: var(--accent); }
