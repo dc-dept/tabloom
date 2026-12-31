@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { GAINS, has, IDEA, isGlory, isNew, INCOME, isOut, QUESTS, REASONS, SETS, SKINS, SLOTS, SPENDING, STAGES, stageOf, THANKS, VISIT, type Month, type Reason, type SetId, type Skin, type Slot, type Sprout, type ThanksPage } from '../../../shared/learn/sprout.ts'
 import { account } from '../api.ts'
+import { roomOpen } from '../../../shared/learn/room.ts'
+import { Room } from './Room.tsx'
 import { SproutArt } from './SproutArt.tsx'
 import { Dialog, Hint } from '../ui/ui.tsx'
 
@@ -28,7 +30,7 @@ export function SproutCard({ onOpen }: { onOpen: () => void }) {
 }
 
 const today = () => new Intl.DateTimeFormat('en-CA').format(new Date())
-const PAGES = { skins: '造型', book: '圖鑑', grow: '長大', quests: '任務', thanks: '謝謝', gains: '陽光' }
+const PAGES = { skins: '造型', book: '圖鑑', room: '房間', grow: '長大', quests: '任務', thanks: '謝謝', gains: '陽光' }
 
 /** 謝謝同事：挑一位、挑原因；下面是收到的。 */
 function Thanks({ busy, onThank }: { busy: boolean; onThank: (to: string, why: Reason) => void }) {
@@ -84,7 +86,7 @@ export function SproutDialog({ onClose }: { onClose: () => void }) {
   useEffect(() => { account.sprout().then(setSprout, (e: Error) => setError(e.message)) }, [])
   const act = (run: Promise<Sprout>) => {
     setBusy(true); setError('')
-    run.then((s) => { setSprout(s); setTrying(null); dispatchEvent(new CustomEvent(SPROUT, { detail: s })) }, (e: Error) => setError(e.message)).finally(() => setBusy(false))
+    return run.then((s) => { setSprout(s); setTrying(null); dispatchEvent(new CustomEvent(SPROUT, { detail: s })) }, (e: Error) => setError(e.message)).finally(() => setBusy(false))
   }
   if (!sprout || sprout.off) {
     return (
@@ -115,7 +117,7 @@ export function SproutDialog({ onClose }: { onClose: () => void }) {
   }
   return (
     <Dialog title="我的絨絨獸" wide onClose={onClose}>
-      <div className="sprout">
+      <div className="sprout" data-page={page}>
         <div className="sprout-now">
           <SproutArt worn={shown} stage={stage} label={`你的絨絨獸，${now.name}`} />
           <p className="sprout-sun"><strong>陽光 {left.toLocaleString()}</strong>{gained > 0 && <span>今天 +{gained}</span>}</p>
@@ -138,7 +140,7 @@ export function SproutDialog({ onClose }: { onClose: () => void }) {
           {error && <p className="error" role="alert">{error}</p>}
         </div>
         <div className="sprout-more">
-          <div className="segments" role="group" aria-label="看什麼">{(Object.keys(PAGES) as (keyof typeof PAGES)[]).map((p) => <button key={p} aria-pressed={p === page} onClick={() => setPage(p)}>{PAGES[p]}</button>)}</div>
+          <div className="segments" role="group" aria-label="看什麼">{(Object.keys(PAGES) as (keyof typeof PAGES)[]).filter((p) => p !== 'room' || roomOpen(sprout, day)).map((p) => <button key={p} aria-pressed={p === page} onClick={() => setPage(p)}>{PAGES[p]}</button>)}</div>
           {page === 'skins' && <>
             <div className="sprout-slots" role="group" aria-label="換哪裡">{(Object.keys(SLOTS) as Slot[]).map((s) => <button key={s} className="link" aria-pressed={s === slot} onClick={() => setSlot(s)}>{SLOTS[s]}</button>)}</div>
             <ul className="sprout-skins">{SKINS.filter((k) => k.slot === slot && (!k.set || isOut(k, day) || has(sprout, k))).toSorted((a, b) => Number(isNew(b, day)) - Number(isNew(a, day))).map((k) => tile(k))}</ul>
@@ -147,6 +149,7 @@ export function SproutDialog({ onClose }: { onClose: () => void }) {
             const all = SKINS.filter((k) => k.set === id), got = all.filter((k) => has(sprout, k)).length, prize = SKINS.find((k) => k.prize === id)!
             return <section key={id} className="sprout-book"><h3>{SETS[id]}<span className="hint">{got} / {all.length}</span></h3><Hint>每週推出一款，之後一直都能換。集滿得到榮耀造型「{prize.name}」。</Hint><ul className="sprout-skins">{[...all, prize].map((k) => tile(k))}</ul></section>
           })}
+          {page === 'room' && <Room sprout={sprout} day={day} busy={busy} error={error} act={act} />}
           {page === 'grow' && <ol className="sprout-grow">{STAGES.map((g, i) => (
             <li key={g.name} data-now={i === stage || undefined}><SproutArt worn={i > stage ? {} : worn} stage={i} ahead={i > stage} /><b>{g.name}</b><span className="hint">{i === stage ? '現在' : i < stage ? '長過了' : `還差 ${(g.from - total).toLocaleString()} 點`}</span></li>
           ))}</ol>}

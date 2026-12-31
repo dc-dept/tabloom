@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest'
 import type { DatabaseContents } from '../shared/types.ts'
+import { fit, FURNITURE, ME, ROOM, ROOMS } from '../shared/learn/room.ts'
+import { DRAWINGS } from '../web/src/learn/furniture.ts'
 import { GAINS, has, IDEA, isGlory, QUESTS, SETS, SKINS, STAGES, stageOf, TRIED, VISIT, visited, worth, type Sprout } from '../shared/learn/sprout.ts'
 import { TASKS } from '../shared/platform/usage.ts'
 import { createApp } from '../server/app.ts'
@@ -233,6 +235,36 @@ test('提的意見做好了：同一件只給一次，得到限定造型', async
   expect(has(now, SKINS.find((k) => k.id === 'hat-idea')!)).toBe(true)
   await tabloom.sprouts.wished([id], 'idea:2')
   expect((await ok('GET', '/api/sprout/months', ben)).at(-1).gains.idea).toBe(IDEA * 2)
+})
+
+test('小房間：到了日期才能換家具，擺的位置不會超出房間，沒有的不能擺', async () => {
+  const furnish = (item: string) => raw('POST', '/api/sprout/furniture', amy, { item }), arrange = (room: object) => raw('PUT', '/api/sprout/room', amy, room)
+  await give('amy@example.com', 600)
+  expect((await furnish('room-plant')).json().error).toBe('「盆栽」還沒推出。')
+  const now = Date.now()
+  vi.setSystemTime(Date.parse('2027-04-02T02:00:00Z'))
+  try {
+    // 時間往後跳，登入會過期，直接呼叫。
+    const { id } = (await pool.query<{ id: string }>(`select id::text from tabloom.users where email = 'amy@example.com'`)).rows[0]!
+    const { sprouts } = tabloom, before = await sprouts.read(id)
+    await sprouts.furnish(id, 'room-plant')
+    await expect(sprouts.furnish(id, 'room-plant')).rejects.toThrow('已經有')
+    expect(() => sprouts.furnish(id, 'hat-straw')).toThrow('沒有這件家具')
+    await sprouts.furnish(id, 'room-size')
+    await expect(sprouts.furnish(id, 'room-size')).rejects.toThrow(/還差 \d+ 點/)
+    let mine = await sprouts.read(id)
+    expect(mine).toMatchObject({ left: before.left - 540, owned: ['room-plant', 'room-size-1'], room: { 'room-plant': [262, 212] } })
+    mine = await sprouts.arrange(id, { me: [-50, 0], 'room-plant': [9999, 9999] })
+    expect(mine.room).toEqual({ me: [0, ROOM.floor - ME.h], 'room-plant': [ROOMS[1].w - 86, ROOM.bottom - 122] })
+    await expect(sprouts.arrange(id, { 'room-bed': [0, 0] })).rejects.toThrow('還沒有這件家具')
+    expect((await sprouts.arrange(id, {})).room).toEqual({})
+    expect((await sprouts.months(id)).at(-1)).toMatchObject({ spent: { room: 540 }, end: before.left - 540 })
+  } finally { vi.setSystemTime(now) }
+  expect((await arrange({ me: ['x', 1] })).statusCode).toBe(400)
+})
+test('每一件家具都有圖，剛換到時放得進它推出時的房間', () => {
+  expect(Object.keys(DRAWINGS).toSorted()).toEqual(FURNITURE.map((f) => f.id).toSorted())
+  for (const f of FURNITURE) expect([f.id, ...fit(f, f.at, ROOMS.at(-1)!.w)]).toEqual([f.id, ...f.at])
 })
 
 test('團隊任務完成了：每一位記一次，不給陽光', async () => {

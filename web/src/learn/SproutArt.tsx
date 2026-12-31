@@ -104,7 +104,7 @@ const CLOTHS: Record<string, Cloth> = {
 const HAT = 'translate(0 -30) scale(.95) translate(-100 -66)', PHONES = 'translate(0 6) scale(1.02) translate(-100 -94)', NECK = 'scale(.44) translate(-150 -264)', BACK = 'translate(0 -8) scale(.6) translate(-150 -236)'
 const GLORY = new Set(SKINS.filter(isGlory).map((k) => k.id))
 /** label 給看不到圖的人聽；旁邊已經有文字時不用寫。ahead 是還沒長到，只看得到影子；mood 換了會跳一下。 */
-export function SproutArt({ worn, stage, label, ahead, mood = 'calm' }: { worn: Worn; stage: number; label?: string; ahead?: boolean; mood?: Mood }) {
+export function SproutArt({ worn, stage, label, ahead, mood = 'calm', bare }: { /** 站在小房間裡：不畫背景，畫在房間的哪裡、多大。 */ bare?: { x: number; y: number; width: number; height: number }; worn: Worn; stage: number; label?: string; ahead?: boolean; mood?: Mood }) {
   const id = useId().replace(/\W/g, ''), { hat = '', wear: dress = '', face = '', back = '' } = worn, nest = POTS[worn.pot ?? ''], wear = WEARS[dress]
   const b = beast(id, stage, {
     tucked: !!(nest || back), dressed: !!wear, cloth: CLOTHS[hat] ?? CLOTHS[dress], glasses: face === 'face-round', cheer: mood === 'cheer' && !nest,
@@ -114,9 +114,9 @@ export function SproutArt({ worn, stage, label, ahead, mood = 'calm' }: { worn: 
   /** 靠任務得到的戴愈多，周圍的光愈亮。 */
   const glory = Object.values(worn).filter((k) => GLORY.has(k)).length
   return (
-    <svg className="sprout-art" viewBox="0 0 200 200" role={label ? 'img' : undefined} aria-label={label} aria-hidden={!label} data-ahead={ahead || undefined} data-mood={mood}>
+    <svg className={bare ? undefined : 'sprout-art'} {...bare} overflow={bare && 'visible'} viewBox="0 0 200 200" role={label ? 'img' : undefined} aria-label={label} aria-hidden={!label} data-ahead={ahead || undefined} data-mood={mood}>
       <Defs /><defs dangerouslySetInnerHTML={{ __html: b.defs }} />
-      {SCENES[worn.scene ?? ''] ?? SCENES['']}
+      {!bare && (SCENES[worn.scene ?? ''] ?? SCENES[''])}
       {glory > 2 && <g fill="none" stroke={GOLD}><circle cx="100" cy="98" r="86" strokeWidth="1.5" opacity=".8" /><circle cx="100" cy="98" r="92" strokeWidth="2.5" strokeDasharray="1 10" strokeLinecap="round" /></g>}
       <ellipse cx={b.at.x + 6} cy="181" rx={nest ? 46 : 40} ry="4.5" fill="#3b2614" opacity=".2" />
       <g className="sprout-top">

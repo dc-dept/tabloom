@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto'
 import { STEPS } from '../../shared/care/readers.ts'
+import { fit, FURNITURE, ME, ROOM_FROM, ROOMS, sizeOf, type Furniture, type Spots } from '../../shared/learn/room.ts'
 import { GAINS, has, IDEA, isOut, SETS, SKINS, THANKS, TRIED, VISIT, visited, worth, type Feats, type Gain, type Month, type Reason, type Sprout, type ThanksPage, type Worn } from '../../shared/learn/sprout.ts'
 import { transaction, type Db } from '../db.ts'
 import type pg from 'pg'
@@ -130,7 +131,7 @@ export class Sprouts {
     const { rows } = await db.query<{ kind: Gain; n: number; over: number; today: number; days: number; weeks: number; best: number }>(
       `select kind, sum(n)::int as n, sum(greatest(n - $3, 0))::int as over, coalesce(sum(n) filter (where day = $2), 0)::int as today, count(*)::int as days, count(distinct date_trunc('week', day))::int as weeks, max(n)::int as best
          from tabloom.sunshine where user_id = $1 group by kind`, [user, today, full])
-    const { rows: [saved] } = await db.query<{ off: boolean; owned: string[]; spent: number; worn: Worn }>('select off, owned, spent, worn from tabloom.sprouts where user_id = $1', [user])
+    const { rows: [saved] } = await db.query<{ off: boolean; owned: string[]; spent: number; worn: Worn; room: Spots }>('select off, owned, spent, worn, room from tabloom.sprouts where user_id = $1', [user])
     // 有來的日子；上次來那天到現在，一天最多幾位看過。
     const { rows: [came] } = await db.query<{ days: number; now: boolean; seen: number | null; got: number; ideas: number; teams: number; thanked: number }>(
       `with days as (select distinct day from tabloom.sunshine where user_id = $1 and kind in ('care', 'look') and day <> '${ONCE}')
@@ -145,7 +146,7 @@ export class Sprouts {
     const gained = rows.reduce((all, r) => all + worth(r.kind, r.today), 0) + (now ? visited(visits) - visited(visits - 1) : 0)
     const feats: Feats = { tours: of('tour')?.n ?? 0, tries: of('try')?.n ?? 0, weeks: of('care')?.weeks ?? 0, days: of('care')?.days ?? 0, best: of('used')?.best ?? 0, helps: of('help')?.n ?? 0, shares: of('share')?.n ?? 0, ideas, teams }
     const total = rows.reduce((all, r) => all + (r.kind === 'used' ? (r.n - r.over) * GAINS.used.each + r.over : r.n * GAINS[r.kind].each), 0) + visited(visits) + ideas * IDEA
-    return { off: saved?.off ?? false, total, left: total + got - (saved?.spent ?? 0), today: gained, visits, thanked, seen: seen === null ? null : STEPS.findLast((k) => k <= seen) ?? 0, owned: saved?.owned ?? [], worn: saved?.worn ?? {}, feats }
+    return { off: saved?.off ?? false, total, left: total + got - (saved?.spent ?? 0), today: gained, visits, thanked, seen: seen === null ? null : STEPS.findLast((k) => k <= seen) ?? 0, owned: saved?.owned ?? [], worn: saved?.worn ?? {}, feats, room: saved?.room ?? {} }
   }
 
   async read(user: string) { await this.settled(); return this.#read(this.#db, user) }
@@ -183,6 +184,36 @@ export class Sprouts {
         if (!skin || !has(now, skin)) throw new UserError('還沒有這個造型。')
       }
       await tx.query('update tabloom.sprouts set worn = $2 where user_id = $1', [user, worn])
+    })
+  }
+
+  /** 換一件家具，換到就擺在房間裡；room-size 是把房間換大一號。 */
+  furnish(user: string, id: string) {
+    const item = FURNITURE.find((f) => f.id === id), bigger = id === 'room-size'
+    if (!item && !bigger) throw new UserError('沒有這件家具。', 404)
+    if (this.#day(user) < (item?.since ?? ROOM_FROM)) throw new UserError(`「${item?.name ?? '小房間'}」還沒推出。`)
+    return this.#change(user, async (tx, now) => {
+      const size = sizeOf(now.owned), next = ROOMS[size + 1]
+      if (bigger && !next) throw new UserError('房間已經最大了。', 409)
+      if (item && now.owned.includes(id)) throw new UserError(`你已經有「${item.name}」了。`, 409)
+      const price = item?.price ?? next!.price, got = item ? id : `room-size-${size + 1}`
+      if (now.left < price) throw new UserError(`還差 ${price - now.left} 點陽光。`)
+      const room = item ? { ...now.room, [id]: fit(item, item.at, ROOMS[size]!.w) } : now.room
+      await tx.query('update tabloom.sprouts set owned = owned || $2::text, spent = spent + $3, room = $4 where user_id = $1', [user, got, price, room])
+      await this.#note(tx, user, 'room', -price, got)
+    })
+  }
+
+  /** 重新擺：沒送來的就是收起來；超出房間的拉回來。 */
+  arrange(user: string, spots: Spots) {
+    return this.#change(user, async (tx, now) => {
+      const width = ROOMS[sizeOf(now.owned)]!.w
+      const room = Object.fromEntries(Object.entries(spots).map(([id, at]) => {
+        const item: Pick<Furniture, 'w' | 'h' | 'wall'> | undefined = id === ME.id ? ME : now.owned.includes(id) ? FURNITURE.find((f) => f.id === id) : undefined
+        if (!item) throw new UserError('還沒有這件家具。')
+        return [id, fit(item, at, width)]
+      }))
+      await tx.query('update tabloom.sprouts set room = $2 where user_id = $1', [user, room])
     })
   }
 
@@ -234,7 +265,7 @@ export class Sprouts {
       const of = (kind: string) => rows.find((r) => r.month === m && r.kind === kind)?.n ?? 0
       const before = rows.filter((r) => r.kind === 'came' && r.month < m).reduce((all, r) => all + r.n, 0), came = of('came'), weeks = (days: number) => Math.floor(days / VISIT.days)
       const gains = { used: of('used'), care: of('care') * GAINS.care.each, first: came * VISIT.first, week: (weeks(before + came) - weeks(before)) * VISIT.more, look: of('look') * GAINS.look.each, share: of('share'), help: of('help') * GAINS.help.each, tour: of('tour'), try: of('try'), idea: of('idea'), thanked: of('thanked') }
-      const spent = { skin: -of('skin'), thanks: -of('thanks') }, sum = (x: object) => Object.values(x).reduce((a: number, b: number) => a + b, 0), now = end
+      const spent = { skin: -of('skin'), room: -of('room'), thanks: -of('thanks') }, sum = (x: object) => Object.values(x).reduce((a: number, b: number) => a + b, 0), now = end
       end -= sum(gains) - sum(spent)
       return { month: m, gains, spent, end: now }
     }).toReversed()
