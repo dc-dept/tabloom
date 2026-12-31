@@ -1,3 +1,4 @@
+import { PRACTICE_PREFIX } from '../../shared/practice.ts'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { canGate, type Awaiting, type CellValue, type Gate, type GateConfig, type GateSetup, type Row, type Table } from '../../shared/types.ts'
 import { CHANGED, useApi } from './api.ts'
@@ -139,20 +140,21 @@ const Refuse = ({ who, busy, onSend, onClose }: { who: string; busy: boolean; on
 function ToApprove({ db, table, item, why, named = true, picked, onPick, onDone }: { db: string; table: Table; item: Awaiting; /** 剛才一起同意時沒有成功的原因。 */ why?: string; /** 已經打開那一筆時不必再說是哪一筆。 */ named?: boolean; picked?: boolean; onPick?: (on: boolean) => void; onDone?: (text: string) => void }) {
   const [refusing, setRefusing] = useState(false)
   const { run } = useDecide()
-  const act = useAction(async (ok: boolean, reason?: string) => { await run([item], ok, reason); onDone?.(ok ? '已同意，表上改好了' : `已退回給 ${short(item.by)}`) }, () => {})
+  const sender = !item.by && item.table.startsWith(PRACTICE_PREFIX) ? '練習的同事' : short(item.by)
+  const act = useAction(async (ok: boolean, reason?: string) => { await run([item], ok, reason); onDone?.(ok ? '已同意，表上改好了' : `已退回給 ${sender}`) }, () => {})
   const title = item.label ?? (item.gone ? '已經刪除的一筆' : '')
   return (
     <div className="asked">
       <div className="asked-head">
-        {onPick && <input type="checkbox" aria-label={`選取${short(item.by)}要${what(item)}的「${title}」`} checked={!!picked} onChange={(e) => onPick(e.target.checked)} />}
-        <span>{short(item.by)} 想{what(item)}{named && title && (item.row && !item.gone ? <a href={linkTo(db, item.table, item.row)}>「{title}」</a> : `「${title}」`)}{!named && item.action === 'del' && '這一筆'} <span className="hint">{day.format(new Date(item.at))}</span></span>
+        {onPick && <input type="checkbox" aria-label={`選取${sender}要${what(item)}的「${title}」`} checked={!!picked} onChange={(e) => onPick(e.target.checked)} />}
+        <span>{sender} 想{what(item)}{named && title && (item.row && !item.gone ? <a href={linkTo(db, item.table, item.row)}>「{title}」</a> : `「${title}」`)}{!named && item.action === 'del' && '這一筆'} <span className="hint">{day.format(new Date(item.at))}</span></span>
         <span className="ask-actions"><button type="button" className="primary" disabled={act.busy || !!item.gone} onClick={() => act.run(true)}>{isStale(item) && !item.gone ? '還是要改' : '同意'}</button>
           <button type="button" disabled={act.busy} aria-expanded={refusing} onClick={() => setRefusing(!refusing)}>退回</button></span>
       </div>
       <Edits table={table} item={item} />
       {item.gone && <p className="todo-why">這一筆已經被刪除，只能退回。</p>}
       {(act.error || why) && <p className="error" role="alert">{act.error || why}</p>}
-      {refusing && <Refuse who={short(item.by)} busy={act.busy} onSend={(reason) => act.run(false, reason)} onClose={() => setRefusing(false)} />}
+      {refusing && <Refuse who={sender} busy={act.busy} onSend={(reason) => act.run(false, reason)} onClose={() => setRefusing(false)} />}
     </div>
   )
 }

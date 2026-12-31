@@ -14,7 +14,7 @@ export async function saveBrand(db: Db, { name, color, logo }: Brand) {
 }
 
 /** 顯示方式跟著人，不分是哪個資料庫。導讀和練習的進度放在一起，要留著。 */
-export const saveDisplay = (db: Db, user: string, display: Display) => db.query("update tabloom.users set display = jsonb_strip_nulls(jsonb_build_object('toured', display->'toured', 'tour', display->'tour', 'practice', display->'practice')) || $2 where id = $1", [user, JSON.stringify(display)])
+export const saveDisplay = (db: Db, user: string, display: Display) => db.query("update tabloom.users set display = jsonb_strip_nulls(jsonb_build_object('toured', display->'toured', 'tour', display->'tour', 'lessons', display->'lessons')) || $2 where id = $1", [user, JSON.stringify(display)])
 
 /** 記下走完的導讀章節、看過幾次和停在哪裡；章節是 null 時只是停下來，之後不再自動出現。和顯示方式放在一起，換一台電腦也記得。 */
 export const saveToured = (db: Db, user: string, chapter: Chapter | null, at: TourAt | null) => db.query(`update tabloom.users set display = display || jsonb_build_object('toured',

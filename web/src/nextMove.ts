@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import type { Cell, Move } from '../../shared/practice.ts'
 
 /** 只比字，不管空白、「＋」「▾」「⋯」和千分位。 */
@@ -46,6 +46,9 @@ const controlOf = (e: HTMLElement) => (e.matches('input, select, textarea') ? e 
 
 /** 每一格一開始寫的；只說要改、沒說改成什麼的，和它不一樣就算改好了。 */
 const before = new WeakMap<HTMLElement, string>()
+/** 表格的格子會重畫，用第幾列、哪一欄記。 */
+const cells = new Map<string, string>()
+let doing = ''
 
 /** 這一樣已經選好、填好或打勾了，就換下一樣。next 是接著要打的字。 */
 function settled(e: HTMLElement, move: Move, next: Move | undefined) {
@@ -53,9 +56,10 @@ function settled(e: HTMLElement, move: Move, next: Move | undefined) {
   if (!('cell' in move) && move.until && all(document, move.until).length) return true
   // 工具已經打開了，再按一次會收起來。
   if (e.closest('.toolbar') && e.getAttribute('aria-expanded') === 'true') return true
-  if (e.getAttribute('aria-pressed') === 'true' || e.hasAttribute('aria-current')) return true
+  if (e.getAttribute('aria-pressed') === 'true' || e.querySelector(':scope > .check[data-on=true]') || e.hasAttribute('aria-current')) return true
   const want = next && 'act' in next ? plain(next.act) : ''
   if (e.tagName === 'TD' && e.dataset.kind === 'checkbox') return !!e.querySelector('[data-on=true]')
+  if ('cell' in move && move.change) { const key = `${move.cell} ${move.field}`, text = plain(e.textContent); if (!cells.has(key)) cells.set(key, text); return text !== cells.get(key) }
   if (e.tagName === 'TD') return !!want && (plain(e.textContent) === want || (want.startsWith('今天') && /\d/.test(e.textContent!)))
   const control = controlOf(e)
   if (!control || control.type === 'file') return false
@@ -76,8 +80,18 @@ export function nextMove(way: Move[], /** 填好的格子；捲到旁邊、看�
   const save = (root: ParentNode) => { const e = all(root, '.primary:not(:disabled)')[0]; return e && { e } }
   const dialog = [...document.querySelectorAll<HTMLElement>('dialog[open]')].at(-1)
   // 正在挑關卡，不是在做這一步。
-  if (dialog?.querySelector('.practice-stage, .practice-scenes')) return undefined
-  for (const layer of all(dialog ?? document, '.popover').toReversed()) { const [first] = open(layer); if (first) return first }
+  if (dialog?.querySelector('.practice-stage')) return undefined
+  // 還沒到那張表：只指剛搬好的視窗，別的視窗不替他按。
+  if (way[0] && 'press' in way[0] && way[0].only) return open(dialog ?? document)[0]
+  // 這一步要在哪個畫面上做；沒有寫就是整張表。
+  const on = way.flatMap((m) => ('press' in m && m.tab ? [m.press] : []))[0] ?? HOME
+  for (const layer of all(dialog ?? document, '.popover').toReversed()) {
+    const [first] = open(layer)
+    if (first) return first
+    // 手機上打開了畫面的清單，是要換到那一個。
+    const back = layer.matches('.more-tabs *') && all(layer, 'button:not([aria-current])').find((e) => plain(e.textContent) === plain(on))
+    if (back) return { e: back }
+  }
   if (dialog) return open(dialog)[0] ?? save(dialog)
   for (const panel of all(document, '.panel, .bar-card')) {
     const [first] = open(panel)
@@ -99,18 +113,21 @@ export function nextMove(way: Move[], /** 填好的格子；捲到旁邊、看�
   const cards = way.some((m) => 'cell' in m || m.at?.startsWith('.grid')) && all(document, '.cards').length > 0
   const here = cards ? open(document).filter((o) => o.first && !!(way[o.i] as { first?: true }).first) : open(document).filter((o) => gate < 0 || o.i <= gate), next = here.find((o) => o.first) ?? here[0]
   if (next || !way[0] || ('act' in way[0] && !cards) || way.some((m) => 'press' in m && !m.tab && m.until && all(document, m.until).length)) return next
-  const back = find({ press: HOME, tab: true }, document), away = back === tabOnPhone() ? back : undefined
-  const e = away ?? all(document, '.views > button:not([aria-current]), main button').find((e) => e !== tabOnPhone() && [HOME, '改看表格'].includes(plain(e.textContent)) && !e.hasAttribute('aria-current'))
+  const back = find({ press: on, tab: true }, document), away = back === tabOnPhone() ? back : undefined
+  const e = away ?? all(document, '.views > button:not([aria-current]), main button').find((e) => e !== tabOnPhone() && [plain(on), '改看表格'].includes(plain(e.textContent)) && !e.hasAttribute('aria-current'))
     // 手機上「改看表格」收在這裡面。
     ?? all(document, 'main .toolbar button[aria-expanded=false]').find((e) => plain(e.textContent) === '其他工具')
   return e && { e }
 }
 
-/** 把下一個要按的地方圈起來，跟著他做的事換；沒有要指的時候給 null。 */
+/** 把下一個要按的地方圈起來，跟著他做的事換；沒有要指的時候給 null。回傳現在有沒有圈，旁邊的按鈕就不必再圈一次。 */
 export function useNextMove(way: Move[] | null) {
+  const [on, setOn] = useState(false)
   const key = JSON.stringify(way)
   useEffect(() => {
     let marked: HTMLElement | undefined, touched = 0
+    // 檢查做對了沒時會先不圈，回來還是同一步。
+    if (way && doing !== key) { doing = key; cells.clear() }
     const filled = new Set<number>()
     const mark = (e: HTMLElement | undefined) => {
       if (e === marked && (!e || e.hasAttribute('data-next'))) return
@@ -128,7 +145,12 @@ export function useNextMove(way: Move[] | null) {
       const told = top?.closest<HTMLElement>('.toast')
       under = told ? under + 1 : 0
       if (told && under > 6 && matchMedia('(max-width: 760px)').matches) { under = 0; told.click() }
-      if (!top || !(e.contains(top) || top.contains(e) || top.closest('.toast, .popover'))) e.scrollIntoView({ block: 'center', inline: 'nearest' })
+      if (!top || !(e.contains(top) || top.contains(e) || top.closest('.toast, .popover'))) {
+        e.scrollIntoView({ block: 'center', inline: 'nearest' })
+        // 手機上表格會對齊欄位的邊緣，只捲一點會被推回去；讓那一欄緊接在固定的欄位後面。
+        const grid = x >= innerWidth - 8 && e.closest<HTMLElement>('.grid'), edge = grid && grid.querySelector('thead .frozen-last')?.getBoundingClientRect().right
+        if (grid && edge) grid.scrollLeft += e.getBoundingClientRect().left - edge
+      }
     }
     /** 手機上視窗會蓋住下面那一串，要打什麼、選什麼就寫在圈的旁邊。 */
     const cue = document.createElement('p')
@@ -158,10 +180,14 @@ export function useNextMove(way: Move[] | null) {
     const look = () => {
       // 正在格子裡打字，打完再看。
       if (marked?.matches('.grid td') && marked.contains(document.activeElement)) return
-      const next = document.hidden || !way ? undefined : nextMove(way, filled, Date.now() - touched < 4000), e = next?.e
+      const found = document.hidden || !way ? undefined : nextMove(way, filled, Date.now() - touched < 4000)
+      // 可以複選的清單勾好了還開著，會蓋住下一樣；先按「選好了」。
+      const finish = found && !found.e.closest('.choices') && all(document, '.choices.multi .finish .primary')[0]
+      const next: Next | undefined = finish ? { e: finish } : found, e = next?.e
       // 欄位的名稱在上面，圈真正要按的那一格。
       const control = e?.tagName === 'LABEL' ? controlOf(e) : null
       mark(control && !['checkbox', 'radio', 'file'].includes(control.type) ? control : e)
+      setOn(!!marked)
       if (marked) show(marked)
       if (way && next) point(next.i)
       say(next?.i)
@@ -173,4 +199,5 @@ export function useNextMove(way: Move[] | null) {
     return () => { clearInterval(timer); mark(undefined); cue.remove(); removeEventListener('wheel', moved); removeEventListener('touchmove', moved) }
   // way 每次都是新的陣列，內容一樣就不重來。
   }, [key])
+  return on
 }

@@ -107,7 +107,7 @@ import { readBrand, saveBrand, saveDisplay, saveToured } from './brand.ts'
 import { BRAND_NAME, LOGO_LENGTH, LOGO_PATTERN, SIZES, THEMES, type Brand, type Display } from '../shared/theme.ts'
 import { buildTemplate, findSamples, findTemplate, type Built } from './templates.ts'
 import { mainTable, type Template } from '../shared/templates.ts'
-import { LEVELS, PRACTICE_DAYS, SCENES, startAt, type Practice } from '../shared/practice.ts'
+import { LEVELS, PRACTICE_DAYS, startAt, type Practice } from '../shared/practice.ts'
 import { Trash, tableOid } from './trash.ts'
 import { FeedbackBox } from './feedback.ts'
 import { Usage } from './usage.ts'
@@ -1565,20 +1565,31 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
   }
   app.get<Params>('/api/databases/:db/practice', practiced)
   /** 開始一關，或把這一關重來：自己練習的表格整組換新。 */
-  app.post<Params & { Body: { level: number; scene?: string; clock: Clock } }>('/api/databases/:db/practice',
-    { schema: { body: object({ level: { type: 'integer', minimum: 1, maximum: LEVELS.length }, scene: { type: 'string', enum: SCENES.map((s) => s.id) }, clock }, ['level', 'clock']) } }, async (req) => {
-      const { level, scene, clock: now } = req.body
+  app.post<Params & { Body: { level: number; clock: Clock } }>('/api/databases/:db/practice',
+    { schema: { body: object({ level: { type: 'integer', minimum: 1, maximum: LEVELS.length }, clock }, ['level', 'clock']) } }, async (req) => {
+      const { level, clock: now } = req.body
       checkClock(now)
-      const setup = practice.setupOf(level, scene)
+      const setup = practice.setupOf(level), manager = await isManager(req)
       const table = await create(req, () => {}, async (tx, cat) => {
         await useTimeZone(tx, now.timeZone)
         await practice.clear(tx, () => Catalog.load(tx, cat.schema, cat.meta), (p) => p.user === req.me!.id)
         const { names, details } = await buildTemplate(tx, await Catalog.load(tx, cat.schema, cat.meta), setup, now, req.me!.email, history, owner(req), false, pictures, files, req.me!.id)
-        return { result: names.get(startAt(level, scene) ?? '') ?? null, name: [...names.values(), ...details] }
+        // 這幾欄別人改要先問過；只有管理者設得了。
+        const { gate } = practice, held = names.get(gate.table)
+        if (level === gate.level && held && manager) {
+          await cat.meta.db.query('insert into tabloom.gates values ($1, $2, $3)', [req.params.db, held, { fields: gate.fields, add: false, del: false, only: null, people: [] } satisfies GateConfig])
+          await syncGates(tx, cat.meta.db, req.params.db, cat.schema)
+        }
+        return { result: names.get(startAt(level) ?? '') ?? null, name: [...names.values(), ...details] }
       })
-      await practice.begin(pool, req.me!.id, req.params.db, level, scene, now.today)
+      await practice.begin(pool, req.me!.id, req.params.db, level, now.today)
       return { table, practice: await practiced(req) }
     })
+  /** 要復原卻已經沒有紀錄了：退回上一步再做一次。 */
+  app.put<Params>('/api/databases/:db/practice', async (req) => {
+    await write(req, (tx, cat) => practice.redo(pool, tx, cat, req.me!.id))
+    return practiced(req)
+  })
   /** 練完了：清掉練習的表格，過了哪幾關仍然記得。 */
   app.delete<Params>('/api/databases/:db/practice', async (req) => {
     await alter(req, () => {}, (tx, cat) => practice.clear(tx, () => Catalog.load(tx, cat.schema, cat.meta), (p) => p.user === req.me!.id))
@@ -2970,7 +2981,7 @@ export async function createApp({ pool, secret, url, databaseHosts = null, order
       const { target, cat } = await load(req)
       const table = cat.table(req.params.table)
       return sendCsv(reply, target, req.body.timeZone, (tx) => rows.exportCsv(tx, cat, table, req.body, viewer(req, req.body.today ? { today: req.body.today, timeZone: req.body.timeZone } : undefined)),
-        async (count) => { await registrar.exported(req.params.db, req.me!.id, table.name, count); if (table.practice) await practice.did(pool, req.me!.id, req.params.db, 8, 'export') })
+        (count) => registrar.exported(req.params.db, req.me!.id, table.name, count))
     })
 
   /** 檢查時真的執行一次再還原，連資料庫的限制條件都會驗到。 */

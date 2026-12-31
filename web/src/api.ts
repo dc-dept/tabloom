@@ -312,7 +312,8 @@ export const databaseApi = (db: string) => {
     waitDraft: (table: string) => changed(request<object>('POST', at('tables', table, 'stage', 'wait'))),
     useTemplate: (template: string, stage: { draft?: boolean; hiddenFrom: string[] }) => changed(request<{ table: string; tables: string[] }>('POST', at('templates'), { template, clock: clock(), ...stage })),
     practice: () => request<Practice>('GET', at('practice')),
-    startPractice: (level: number, scene?: string) => request<{ table: string | null; practice: Practice }>('POST', at('practice'), { level, scene, clock: clock() }),
+    startPractice: (level: number) => request<{ table: string | null; practice: Practice }>('POST', at('practice'), { level, clock: clock() }),
+    redoPractice: () => changed(request<Practice>('PUT', at('practice'))),
     endPractice: () => request<Practice>('DELETE', at('practice')),
     /** 還剩哪些範例；keep 是改過的也留著。 */
     samples: (table: string, keep: boolean, signal?: AbortSignal) => request<{ samples: Samples | null }>('GET', `${at('tables', table, 'samples')}?edited=${keep ? 'keep' : 'remove'}`, undefined, signal).then((r) => r.samples),
