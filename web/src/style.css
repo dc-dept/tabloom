@@ -3339,3 +3339,13 @@ button.soft:hover:not(:disabled) { border-color: var(--accent); background: var(
 @media (max-width: 699px) { .table-head .title .menu-part > .menu-group { padding-left: 8px; } }
 /* 視窗窄時，最下面那一列只留「看關係圖」，表名在左邊和關係圖裡都看得到。 */
 @media (min-width: 761px) and (max-width: 1100px) { .status > .about .linked-row > :not(.link:last-child) { display: none; } .status > .about .linked-row > .link:last-child { margin-left: 0; } }
+
+/* 手機的時間軸：點選一條，兩端才出現把手。很窄的橫條把手往外讓，中間才按得到。 */
+.time-bar[data-grab] { z-index: 3; } .time-grid:has([data-grab]) .time-row .time-label { z-index: 4; } @media (max-width: 760px) { .time-bar > button { padding-inline: min(7px, 30%); } }
+.time-grab { position: absolute; z-index: 4; inset: -6px calc(-1 * max(0px, (30px - 100%) / 2)); touch-action: pan-y; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+.time-grab[data-side] { width: 34px; touch-action: none; } .time-grab[data-side=start] { left: auto; right: calc(100% + max(0px, (30px - 100%) / 2)); } .time-grab[data-side=end] { right: auto; left: calc(100% + max(0px, (30px - 100%) / 2)); }
+.time-grab[data-side]::before { content: ''; position: absolute; top: 50%; box-sizing: border-box; width: 24px; height: 24px; margin-top: -12px; border: 3px solid var(--accent); border-radius: 50%; background: var(--bg); } .time-grab[data-side=start]::before { right: 2px; } .time-grab[data-side=end]::before { left: 2px; }
+.time-grid .time-bar[data-grab] > .time-name { left: calc(100% + max(0px, (30px - 100%) / 2) + 34px); }
+.bar-picked { position: fixed; z-index: 20; inset: auto 8px calc(var(--bar) + 8px); display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; border: 1px solid var(--accent); border-radius: 10px; background: var(--bg); box-shadow: var(--shadow); }
+.bar-picked > span { display: grid; flex: 1; min-width: 0; } .bar-picked > button { flex: none; min-height: 44px; } .bar-picked > .icon { min-width: 44px; }
+.timeline:has(.bar-picked) { padding-bottom: 80px; }

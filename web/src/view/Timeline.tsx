@@ -33,6 +33,8 @@ const ZOOMS = [['全部', 0], ['週', 34], ['月', 13], ['季', 4.5]] as const
 /** 這幾種欄位分的是類別，同時有好幾件很正常，不必說重疊。 */
 const CATEGORY = /狀態|進度|階段|類|優先|等級|標籤|部門|地點/
 const BAR = 26, GAP = 6
+/** 手機上點選後，橫條左右各要多少像素才放得下把手。 */
+const GRAB = 34
 /** 這樣的狀態算做完，大項上寫「做完幾件」。 */
 const DONE = /^已?(完成|結束|結案|做完|驗收)/
 
@@ -102,8 +104,8 @@ export function Timeline(props: LayoutProps) {
   const [shifting, setShifting] = useState(false), [alone, setAlone] = useState(false)
   /** 剛點過的那一件，按「延後」時就不必再選。 */
   const [touched, setTouched] = useState('')
-  // 改完或換了資料就放掉，按鈕上才不會留著上一件的名字。
-  useEffect(() => { setTouched('') }, [query.version])
+  // 改完或換了資料就放掉，按鈕上才不會留著上一件的名字。手機上留著，才能接著拉另一頭。
+  useEffect(() => { if (!phone) setTouched('') }, [query.version])
   const dragged = useRef(false)
   const box = useRef<HTMLDivElement>(null), tools = useRef<HTMLDivElement>(null)
   // 上面的說明很多、畫面又矮時，圖至少留這麼高，放不下就捲動。
@@ -144,17 +146,23 @@ export function Timeline(props: LayoutProps) {
   // 前後各留一點空間，才拖得出去；今天就在附近時一起畫進來。
   let from = plusDays(parseDay(whole ? first : near ? dayKey(plusDays(parseDay(today), -500)) : first), -4)
   let to = plusDays(parseDay(whole ? last : dayKey(plusDays(from, MAX_DAYS))), 12)
-  if (whole && today < first && between(today, first) <= 120) from = plusDays(parseDay(today), -7)
-  if (whole && today > last && between(last, today) <= 120) to = plusDays(parseDay(today), 14)
+  // 只在剛打開時決定一次：旁邊打開一筆資料時，圖不會自己換比例。
+  const opened = useRef<number | null>(null)
   // 橫條右邊還要寫日期和負責人，最後一件也要放得下。
   const label = phone ? 104 : 190, beside = lane ? (phone ? 84 : 0) : phone ? (who ? 140 : 100) : who ? 190 : 150, space = room - label - 4
+  // 手機上點選了最前面的一件時，左邊才多留一點放把手；一直留著會讓整張圖更擠。
+  const grabbed = phone && bars.find((b) => b.row.id === touched)
+  if (grabbed && whole && space - beside > GRAB * 2) {
+    const z = chosen ?? opened.current, lead = z ? GRAB / ZOOMS[z]![1] : GRAB * (between(grabbed.start, last) + 1) / (space - beside - GRAB), at = plusDays(parseDay(grabbed.start), -Math.ceil(lead))
+    if (at < from) from = at
+  }
+  if (whole && today < first && between(today, first) <= 120) from = plusDays(parseDay(today), -7)
+  if (whole && today > last && between(last, today) <= 120) to = plusDays(parseDay(today), 14)
   if (space > beside * (phone ? 1.4 : 2)) { const least = Math.ceil(beside * between(dayKey(from), last) / (space - beside)); if (whole && between(last, dayKey(to)) < least) to = plusDays(parseDay(last), least) }
   if (!bars.length) to = plusDays(parseDay(today), 45)
   const origin = dayKey(from), days = between(origin, dayKey(to)) + 1
   // 先試著一次看到全部；擠到看不清楚時，才改成要左右捲的比例。
   const fit = Math.min(34, space / days)
-  // 只在剛打開時決定一次：旁邊打開一筆資料時，圖不會自己換比例。
-  const opened = useRef<number | null>(null)
   if (opened.current === null && page && room) opened.current = fit >= (phone ? 1 : 9) ? 0 : between(first, last) <= 45 ? 1 : between(first, last) <= 300 ? 2 : 3
   const zoom = props.paper ? 0 : chosen ?? opened.current ?? 0
   const width = zoom ? ZOOMS[zoom]![1] : Math.max(phone ? 1.2 : 2, fit)
@@ -212,6 +220,8 @@ export function Timeline(props: LayoutProps) {
 
   const canMove = table.can.update && !by.readonly
   const picked = bars.find((b) => b.row.id === touched && !b.wrong)
+  /** 依人分列時每一列的橫條是另外排的，所以比編號。 */
+  const isPicked = (b: Bar) => !!picked && picked.row.id === b.row.id
   const canStretch = table.can.update && !!end && !end.readonly
   /** 沒有選結束日時：表裡已經有就用它，沒有就加一個。 */
   const spareEnd = end ? undefined : table.fields.find((f) => isDay(f) && f !== by && !f.readonly && ENDS.test(f.name))
@@ -486,24 +496,31 @@ export function Timeline(props: LayoutProps) {
   }
   const closeCard = () => { setCard(null); setDrawn(null) }
 
+  /** 這樣拖到第幾天，開始與結束各要移動幾天；拉兩端時至少留一天。 */
+  const stretched = (b: Bar, part: 'move' | 'start' | 'end', shift: number): [number, number] => {
+    const length = between(b.start, b.end)
+    return part === 'move' ? [shift, shift] : part === 'start' ? [Math.min(shift, length), 0] : [0, Math.max(shift, -length)]
+  }
+  const dropped = (b: Bar, part: 'move' | 'start' | 'end', moved: [number, number], y: number) => {
+    const last = dayKey(plusDays(parseDay(b.end), moved[1]))
+    // 還沒有結束日就拉長：問要不要加上，不能默默改成搬走。
+    if (part === 'end' && !end) return void (moved[1] > 0 && setCard({ row: b.row, preset: Object.fromEntries(quickFor(b.row).map((f) => [f.name, b.row.values[f.name] ?? null])), labels: b.row.labels, until: last, at: { x: x(last) + width + (grid.current?.getBoundingClientRect().left ?? 0) + label, y } }))
+    landed(b, part, ...moved)
+  }
   const startDrag = (e: React.PointerEvent, b: Bar, part: 'move' | 'start' | 'end') => {
     if (e.button !== 0 || e.pointerType === 'touch') return
     e.stopPropagation()
     const at = e.clientX
     let shift = 0
     dragged.current = false
-    const length = between(b.start, b.end)
-    const moved = () => (part === 'move' ? [shift, shift] : part === 'start' ? [Math.min(shift, length), 0] : [0, Math.max(shift, -length)]) as [number, number]
+    const moved = () => stretched(b, part, shift)
     track((m) => {
       shift = Math.round((m.clientX - at) / width)
       if (Math.abs(m.clientX - at) > 3) dragged.current = true
       if (dragged.current) setMoving({ id: b.row.id!, start: moved()[0], end: moved()[1] })
     }, (done) => {
       setMoving(null)
-      const last = dayKey(plusDays(parseDay(b.end), moved()[1]))
-      // 還沒有結束日就拉長：問要不要加上，不能默默改成搬走。
-      if (done && part === 'end' && !end) return void (moved()[1] > 0 && setCard({ row: b.row, preset: Object.fromEntries(quickFor(b.row).map((f) => [f.name, b.row.values[f.name] ?? null])), labels: b.row.labels, until: last, at: { x: x(last) + width + (grid.current?.getBoundingClientRect().left ?? 0) + label, y: e.clientY } }))
-      if (done) landed(b, part, ...moved())
+      if (done) dropped(b, part, moved(), e.clientY)
     })
   }
   /** 移動或拉長後的日期，寫給人看的。 */
@@ -511,21 +528,31 @@ export function Timeline(props: LayoutProps) {
     const day = (d: string, by: number) => slashed(dayKey(plusDays(parseDay(d), by)))
     return `${day(b.start, s)}${end && between(b.start, b.end) + n - s ? ` 到 ${day(b.end, n)}` : ''}`
   }
-  // 手機上按住橫條再左右拖；手指會蓋住橫條，所以把新的日期寫在跟著手指走的卡片上。
+  /** 手機上先點選一條才拖得動，沒點選時手指滑過去只是捲動，不會不小心改到日期。 */
+  const grabs = phone && canMove && !props.paper
+  const pickBar = (b: Bar) => {
+    setTouched(b.row.id!)
+    const el = box.current!, left = x(b.start) - el.scrollLeft
+    if (left > el.clientWidth - label - 40 || x(b.end) + width < el.scrollLeft + 8) showDay(b.start)
+  }
+  const tapBar = (b: Bar, at: { x: number; y: number }) => (grabs && !b.wrong && !isPicked(b) ? pickBar(b) : showCard(b.row, at))
+  // 手指會蓋住橫條，所以把新的日期寫在跟著手指走的卡片上。
   const ghost = useRef<HTMLDivElement>(null)
-  const [held, setHeld] = useState<Bar | null>(null)
-  const startHold = (e: React.TouchEvent, b: Bar) => {
+  const [held, setHeld] = useState<{ bar: Bar; part: 'move' | 'start' | 'end' } | null>(null)
+  const startHold = (e: React.TouchEvent, b: Bar, part: 'move' | 'start' | 'end') => {
     const box = grid.current!.parentElement!, at = e.touches[0]!.clientX, was = box.scrollLeft
     let shift = 0
+    e.stopPropagation()
     holdDrag(e, box, {
-      onStart: () => { setHeld(b); setMoving({ id: b.row.id!, start: 0, end: 0 }) },
+      onStart: () => { setHeld({ bar: b, part }); setMoving({ id: b.row.id!, start: 0, end: 0 }) },
       onMove: (x, y) => {
         shift = Math.round(fingerDays(x - at, width) + (box.scrollLeft - was) / width)
         if (ghost.current) ghost.current.style.translate = `${Math.min(Math.max(x, 104), innerWidth - 104)}px ${y}px`
-        setMoving({ id: b.row.id!, start: shift, end: shift })
+        const [s, n] = stretched(b, part, shift)
+        setMoving({ id: b.row.id!, start: s, end: n })
       },
-      onEnd: (done) => { setHeld(null); setMoving(null); setTouched(b.row.id!); if (done) landed(b, 'move', shift, shift) },
-    })
+      onEnd: (done) => { setHeld(null); setMoving(null); if (done) dropped(b, part, stretched(b, part, shift), done.y) },
+    }, part === 'move' ? 'across' : 'now')
   }
   const landed = (b: Bar, part: 'move' | 'start' | 'end', s: number, n: number) => { if (s || n) whenFresh([b.row.id!], '再拖一次', () => moveBar(b, part, s, n)) }
   const moveBar = (b: Bar, part: 'move' | 'start' | 'end', s: number, n: number) => {
@@ -742,7 +769,7 @@ export function Timeline(props: LayoutProps) {
   const sayOpen = canSay && <button data-use="say" aria-pressed={saying} onClick={() => setSaying(!saying)}>{canListen() ? '用說的改' : '打一句話改'}</button>
   const legend = used.length > 0 && <div className="legend" aria-label="顏色的意思">{used.map((o) => <span key={o}><span className="dot" data-hue={optionHue(color!, o)} /> {o}</span>)}{unset && <span><span className="dot" data-hue="-1" /> 沒填「{color!.name}」</span>}</div>
 
-  const editable = <Editable {...props} kind="timeline" how="拖橫條改" opens="點橫條改" drag={canMove ? [by, end] : []} open={[...(quick.filter((f) => f !== titling && f !== owning)), by, end, who, lane, color, ...table.fields.filter((f) => f.readonly && props.fields.includes(f))]} now={{ by: by.name, end: end?.name, color: color?.name }}
+  const editable = <Editable {...props} kind="timeline" how="拖橫條改" first="點一下，再" opens={grabs ? '點橫條，按「改內容」' : '點橫條改'} drag={canMove ? [by, end] : []} open={[...(quick.filter((f) => f !== titling && f !== owning)), by, end, who, lane, color, ...table.fields.filter((f) => f.readonly && props.fields.includes(f))]} now={{ by: by.name, end: end?.name, color: color?.name }}
           beside={phone ? undefined : <div className="time-actions">{legend}{sayOpen}{!saying && fill}{!saying && shift}</div>}
           onExtra={(x) => (x.slot === 'end' ? canEnd ? () => addEnd() : undefined : undefined)} />
   return (
@@ -818,7 +845,7 @@ export function Timeline(props: LayoutProps) {
           </details>
         )}
         </div>}
-        {held && <div className="held card" ref={ghost} aria-hidden><strong>{rowTitle(table, held.row)}</strong><span className="hint">{moving?.start ? `放開就改成 ${newSpan(held, moving.start, moving.end).split(' 到 ').map((d) => dayName(d.replaceAll('/', '-'))).join('到 ')}，${moving.start > 0 ? '延後' : '提前'} ${Math.abs(moving.start)} 天` : '左右拖，就能改日期'}</span></div>}
+        {held && <div className="held card" ref={ghost} aria-hidden><strong>{rowTitle(table, held.bar.row)}</strong><span className="hint">{moving?.start || moving?.end ? `放開就改成 ${(end ? newSpan(held.bar, moving.start, moving.end) : `${slashed(dayKey(plusDays(parseDay(held.bar.start), moving.start)))}${held.part === 'end' ? ` 到 ${slashed(dayKey(plusDays(parseDay(held.bar.end), moving.end)))}` : ''}`).split(' 到 ').map((d) => dayName(d.replaceAll('/', '-'))).join('到 ')}，${held.part === 'move' ? `${moving.start > 0 ? '延後' : '提前'} ${Math.abs(moving.start)} 天` : `共 ${between(held.bar.start, held.bar.end) + 1 + moving.end - moving.start} 天`}` : '左右拖，就能改日期'}</span></div>}
         {(bars.length > 0 || page && canAdd && !phone) && (
           <div className="time-box" ref={box}>
             <div className="time-grid" ref={grid} data-line-near={aimed && !line ? '' : undefined}
@@ -857,10 +884,8 @@ export function Timeline(props: LayoutProps) {
                     </> : <><span className="ellipsis">{l.name}</span><span className="hint">{l.bars.length}</span></>}
                   </div>
                   <div className="time-track" data-draw={canAdd || undefined} onPointerDown={(e) => startDraw(e, l)}
-                    // 一天的橫條在手機上只有幾個像素寬，點那一列的任何地方都算。
-                    /* 橫條很短時手指不好按，按在同一列的空白處也算。 */
-                    onTouchStart={phone && canMove && l.bars.length === 1 && !l.bars[0]!.wrong ? (e) => { if ((e.target as HTMLElement).closest('.time-bar button')) return; /* 橫條很細，旁邊一點也算；離得遠或橫條在畫面外的是要捲動。 */ const r = e.currentTarget.querySelector('.time-bar')!.getBoundingClientRect(), at = e.touches[0]!.clientX; if (at > r.left - 28 && at < r.right + 28) startHold(e, l.bars[0]!) } : undefined}
-                    onClick={phone && l.bars.length === 1 ? (e) => { if (!(e.target as HTMLElement).closest('.time-bar button')) showCard(l.bars[0]!.row, { x: e.clientX, y: e.clientY }) } : undefined}>
+                    // 一天的橫條在手機上只有幾個像素寬，點那一列的任何地方都算；已經點選的，點旁邊就是放掉。
+                    onClick={phone && l.bars.length === 1 ? (e) => { if ((e.target as HTMLElement).closest('.time-bar button, .time-grab')) return; if (grabs && isPicked(l.bars[0]!)) setTouched(''); else tapBar(l.bars[0]!, { x: e.clientX, y: e.clientY }) } : undefined}>
                     {drawn?.lane === l.key && <i className="time-drawn" style={{ left: drawn.from * width, width: (drawn.to - drawn.from + 1) * width - 2 }} />}
                     {planStart && l.bars.map((b) => b.was && <i key={`${b.row.id} 原定`} className="time-plan" style={{ left: x(b.was.start), width: (between(b.was.start, b.was.end) + 1) * width - 2, top: (b.level + 1) * (BAR + GAP) - 1 }} />)}
                     {l.clashes.map((c) => <i key={`${c.a.row.id} ${c.b.row.id}`} className="time-clash" style={{ left: x(c.start), width: (between(c.start, c.end) + 1) * width - 2 }} />)}
@@ -871,10 +896,10 @@ export function Timeline(props: LayoutProps) {
                       const span = `${slashed(b.start)}${b.end !== b.start ? ` 到 ${slashed(b.end)}，共 ${between(b.start, b.end) + 1} 天` : ''}${b.mark ? '，里程碑' : ''}${b.was ? `，原定 ${spanText({ ...b, ...b.was })}${late ? `，${moreLess(late)}` : ''}` : ''}`
                       const wide = right - left > 70 && !b.mark
                       return (
-                        <div key={b.row.id} className="time-bar" data-bar={b.row.id} data-hue={hue(b)} data-touched={touched === b.row.id || undefined} data-fresh={fresh?.has(b.row.id!) || undefined} data-mark={b.mark || undefined} data-whole={b.kids.length > 0 || undefined} data-wrong={b.wrong || undefined} data-moving={!!(shift.start || shift.end) || undefined} data-can={canMove || undefined} data-tied={only && !joining && (only.from === b.row.id || only.to === b.row.id) || joining?.over === b.row.id || undefined}
+                        <div key={b.row.id} className="time-bar" data-bar={b.row.id} data-hue={hue(b)} data-touched={touched === b.row.id || undefined} data-fresh={fresh?.has(b.row.id!) || undefined} data-mark={b.mark || undefined} data-whole={b.kids.length > 0 || undefined} data-wrong={b.wrong || undefined} data-moving={!!(shift.start || shift.end) || undefined} data-can={canMove || undefined} data-grab={grabs && isPicked(b) || undefined} data-tied={only && !joining && (only.from === b.row.id || only.to === b.row.id) || joining?.over === b.row.id || undefined}
                           style={{ left, width: Math.max(8, right - left - 2), top: GAP + b.level * (BAR + GAP), height: BAR }}>
                           <button aria-label={`${title}，${span}`} title={`${title}\n${span}${b.wrong ? `\n「${end!.name}」比「${by.name}」早，請檢查` : ''}`} style={{ cursor: canMove ? 'grab' : undefined }}
-                            onPointerDown={(e) => canMove && startDrag(e, b, 'move')} onTouchStart={canMove && phone && !b.wrong ? (e) => startHold(e, b) : undefined} onClick={(e) => { if (!dragged.current) showCard(b.row, { x: e.clientX || e.currentTarget.getBoundingClientRect().left, y: e.clientY || e.currentTarget.getBoundingClientRect().top }); setTouched(b.row.id!); dragged.current = false }}
+                            onPointerDown={(e) => canMove && startDrag(e, b, 'move')} aria-pressed={grabs && !b.wrong ? isPicked(b) : undefined} onClick={(e) => { if (!dragged.current) tapBar(b, { x: e.clientX || e.currentTarget.getBoundingClientRect().left, y: e.clientY || e.currentTarget.getBoundingClientRect().top }); setTouched(b.row.id!); dragged.current = false }}
                             onContextMenu={(e) => { if (phone) return e.preventDefault(); if (!canMove || end?.readonly || b.wrong) return; e.preventDefault(); setTouched(b.row.id!); setShifting(true) }}>
                             {wide && !!lane && <span className="ellipsis">{title}</span>}
                           </button>
@@ -884,6 +909,11 @@ export function Timeline(props: LayoutProps) {
                             && <span className="time-name" onClick={() => onOpen(b.row)}>{[!wide && lane && title, b.wrong && '⚠ 結束比開始早'].filter(Boolean).join('　')}</span>}
                           {canMove && canStretch && !phone && !b.mark && !b.kids.length && right - left > 28 && <i className="time-grip" data-side="start" onPointerDown={(e) => startDrag(e, b, 'start')} />}
                           {(canStretch || canEnd) && !phone && !b.mark && !b.kids.length && <i className="time-grip" data-side="end" data-thin={right - left <= 28 || undefined} onPointerDown={(e) => startDrag(e, b, 'end')} />}
+                          {grabs && isPicked(b) && <>
+                            <i className="time-grab" onTouchStart={(e) => startHold(e, b, 'move')} onClick={(e) => showCard(b.row, { x: e.clientX, y: e.clientY })} />
+                            {canStretch && !b.mark && !b.kids.length && <i className="time-grab" data-side="start" onTouchStart={(e) => startHold(e, b, 'start')} />}
+                            {(canStretch || canEnd) && !b.mark && !b.kids.length && <i className="time-grab" data-side="end" onTouchStart={(e) => startHold(e, b, 'end')} />}
+                          </>}
                           {canJoin && !b.wrong && <i className="time-join" title="拖到要等這件做完的那一條" onPointerDown={(e) => { const at = places.get(b.row.id!)!; pullLine(e, { x: at.right, y: at.y }, (to) => pullTo(null, { from: b, to })) }} />}
                         </div>
                       )
@@ -929,8 +959,13 @@ export function Timeline(props: LayoutProps) {
           </div>
         )}
         {!props.paper && (phone ? <>{legend}<div className="in-more">{editable}</div></> : editable)}
-        {phone && table.can.update && !!onEdit && bars.length > 0 && <Hint>{canMove ? '點一下改內容，按住可以拖' : '點一下改內容'}{canLine && lines.length > 0 && '，點線改先後'}。</Hint>}{phone && table.can.insert && bars.length > 0 && <button className="link" onClick={() => onAdd({})}>＋ 新增一筆</button>}
+        {phone && table.can.update && !!onEdit && bars.length > 0 && <Hint>{canMove ? '點一條橫條，就能拖著改日期或改內容' : '點一下改內容'}{canLine && lines.length > 0 && '，點線改先後'}。</Hint>}{phone && table.can.insert && bars.length > 0 && <button className="link" onClick={() => onAdd({})}>＋ 新增一筆</button>}
         {canMove && !phone && !props.paper && bars.length > 0 && <Hint className="hint time-how">{canMove && !phone && titling ? '點一下打名稱，拖曳改日期。' : (canStretch ? '拖曳改日期，點一下改內容。拉兩端可以改長短。' + (canJoin ? '把右邊的小圓點拖到另一條，就是「那一件要等這件做完」。點一條線可以改接或刪掉。' : '') : '拖曳就能改日期。')}</Hint>}
+        {grabs && picked && !card && !line && !saying && <div className="bar-picked" role="group" aria-label={`點選的「${rowTitle(table, picked.row)}」`}>
+          <span><strong className="ellipsis">{rowTitle(table, picked.row)}</strong><span className="hint">{picked.mark || picked.kids.length || !canStretch && !canEnd ? '左右拖，改日期' : '拖中間搬走，拖兩端改長短'}</span></span>
+          <button onClick={(e) => showCard(picked.row, { x: e.clientX, y: e.clientY })}>改內容</button>
+          <button className="icon" aria-label="不選了" onClick={() => setTouched('')}>✕</button>
+        </div>}
         <div className="chart-tools">
           {page && <span className="hint">共 {page.total.toLocaleString()} 筆。</span>}
           {table.can.insert && !(phone && table.can.update && !!onEdit && bars.length > 0) && <button className="link" onClick={() => onAdd({})}>＋ 新增一筆</button>}

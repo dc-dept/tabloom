@@ -1,7 +1,7 @@
 import './part.ts'
 import { DOUBTS } from './doubts.ts'
 import { readFile } from 'node:fs/promises'
-import type { Browser, Page } from 'playwright-core'
+import type { Browser, Locator, Page } from 'playwright-core'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { openXlsx } from '../shared/import/xlsx.ts'
 import { emptyConfig } from '../shared/types.ts'
@@ -3034,36 +3034,61 @@ test('手機上的日曆，按住一件事拖到別天就改日期，停在換�
   } finally { await page.context().close(); await world.close() }
 })
 
-test('手機上的甘特圖，按住橫條左右拖就改日期，天數不變；輕輕滑過去只是捲動', { timeout: 40_000 }, async () => {
+test('手機上的甘特圖，沒點選時滑過去只是捲動；點選後拖中間搬走、拖兩端改長短', { timeout: 60_000 }, async () => {
   const world = await newWorld()
   await EDITING.find((t) => t.id === '手機甘特圖：臨時改期')!.before!(world.call, world.pool)
   const page = await world.open(browser, { phone: true })
   const at = async () => (await world.pool.query<{ d: string }>(`select "開始日"::text || ' ' || "完成日"::text as d from "搬遷" where "項目" = '簽約'`)).rows[0]!.d
+  const middle = async (l: Locator): Promise<[number, number]> => { const r = (await l.boundingBox())!; return [r.x + r.width / 2, r.y + r.height / 2] }
   try {
     page.setDefaultTimeout(5000)
     await page.getByRole('button', { name: /所有表格/ }).click().catch(() => {})
     await page.getByText('搬遷', { exact: true }).first().click()
     await view(page, '時程')
-    const bar = page.locator('.time-bar button[aria-label^="簽約，"]')
+    const bar = page.locator('.time-bar > button[aria-label^="簽約，"]'), whole = page.locator('.time-grab:not([data-side])'), side = (s: string) => page.locator(`.time-grab[data-side=${s}]`)
     await bar.waitFor(); await bar.scrollIntoViewIfNeeded(); await page.waitForTimeout(300)
-    const b = (await bar.boundingBox())!, [x, y] = [b.x + b.width / 2, b.y + b.height / 2]
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gantt0.png` })
-    await fingerDrag(page, [x, y], [x + 60, y], { hold: 0 })
-    await page.waitForTimeout(300)
+    // 沒點選時，直接滑或按住再滑都不會改到日期。
+    for (const hold of [0, 600]) { const p = await middle(bar); await fingerDrag(page, p, [p[0] + 60, p[1]], { hold }); await page.waitForTimeout(300) }
     expect(await at()).toBe('2026-12-25 2026-12-28')
-    await bar.scrollIntoViewIfNeeded()
-    const c = (await bar.boundingBox())!, from: [number, number] = [c.x + c.width / 2, c.y + c.height / 2]
-    const cdp = await page.context().newCDPSession(page), send = (type: 'touchStart' | 'touchMove' | 'touchEnd', p?: [number, number]) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: p ? [{ x: p[0], y: p[1] }] : [] })
-    await send('touchStart', from); await page.locator('.held').waitFor()
-    await send('touchMove', [from[0] + 28, from[1]])
-    await page.locator('.held', { hasText: '放開就改成 12/27（日）到 12/30（三），延後 2 天' }).waitFor()
-    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gantt.png` })
-    await send('touchEnd'); await cdp.detach()
+    expect(await page.locator('.held, .bar-card, .time-grab').count()).toBe(0)
+    // 點一下只是選起來，兩端出現把手，三個地方都按得到而且不重疊。
+    await bar.tap(); await side('end').waitFor()
+    expect(await page.locator('.bar-card').count()).toBe(0)
+    const [l, m, r] = [(await side('start').boundingBox())!, (await whole.boundingBox())!, (await side('end').boundingBox())!]
+    for (const b of [l, m, r]) { expect(b.width).toBeGreaterThanOrEqual(30); expect(b.height).toBeGreaterThanOrEqual(34) }
+    expect(l.x + l.width).toBeLessThanOrEqual(m.x + 1); expect(m.x + m.width).toBeLessThanOrEqual(r.x + 1)
+    // 從選起來的橫條往上下滑仍然是捲動。
+    const v = await middle(whole); await fingerDrag(page, v, [v[0] + 4, v[1] - 70], { hold: 0 }); await page.waitForTimeout(300)
+    expect(await at()).toBe('2026-12-25 2026-12-28')
+    await bar.scrollIntoViewIfNeeded(); await page.waitForTimeout(200)
+    const from = await middle(whole)
+    await fingerDrag(page, from, [from[0] + 36, from[1]], { hold: 0, before: async () => {
+      await page.locator('.held', { hasText: '放開就改成 12/27（日）到 12/30（三），延後 2 天' }).waitFor()
+      if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gantt.png` })
+    } })
     await page.getByText('已把「簽約」改成 2026/12/27 到 2026/12/30').waitFor()
     expect(await at()).toBe('2026-12-27 2026-12-30')
-    // 拖完放開不算點一下，不會打開卡片。
+    // 拖完放開不算點一下，不會打開卡片；還選著，可以接著拉長。
     expect(await page.getByRole('form').count()).toBe(0)
-    // 看一週時還看得到剛改的那件；橫條在畫面外的那一列，按住再滑不會改到它。
+    await page.waitForTimeout(300); const e = await middle(side('end'))
+    await fingerDrag(page, e, [e[0] + 54, e[1]], { hold: 0, before: async () => { if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-longer.png` }); await page.locator('.held', { hasText: '到 1/2（六），共 7 天' }).waitFor() } })
+    await expect.poll(at).toBe('2026-12-27 2027-01-02')
+    await page.waitForTimeout(300); const s = await middle(side('start'))
+    await fingerDrag(page, s, [s[0] + 18, s[1]], { hold: 0 })
+    await expect.poll(at).toBe('2026-12-28 2027-01-02')
+    // 拉過頭也至少留一天。
+    await page.waitForTimeout(300); const t = await middle(side('end'))
+    await fingerDrag(page, t, [t[0] - 140, t[1]], { hold: 0 })
+    await expect.poll(at).toBe('2026-12-28 2026-12-28')
+    await world.pool.query(`update "搬遷" set "開始日" = '2026-12-27', "完成日" = '2026-12-30' where "項目" = '簽約'`)
+    await page.reload(); await bar.waitFor()
+    // 再點一次、或按「改內容」都打開卡片；按 ✕ 就不選了。
+    await bar.tap(); await whole.tap(); await page.locator('.bar-card').waitFor(); await page.locator('.bar-card').getByRole('button', { name: '關閉' }).click()
+    await page.getByRole('button', { name: '改內容', exact: true }).click(); await page.locator('.bar-card').waitFor(); await page.locator('.bar-card').getByRole('button', { name: '關閉' }).click()
+    await page.getByRole('button', { name: '不選了' }).click(); await page.locator('.time-grab').first().waitFor({ state: 'detached' })
+    // 橫條在畫面外的那一列，按住再滑不會改到它。
+    await bar.tap()
     await page.getByRole('button', { name: '週', exact: true }).click(); await page.waitForTimeout(300)
     expect((await bar.boundingBox())!.x).toBeLessThan(390)
     const far = (await page.locator('.time-row[aria-label="驗收"] .time-track').boundingBox())!.y + 18, before = await world.pool.query('select * from "搬遷" order by 1')
@@ -3290,14 +3315,15 @@ test('手機甘特圖：依負責人分列時每一件都有名字；改開始�
     for (const name of ['找搬家公司', '簽約', '打包', '搬運', '網路安裝', '驗收']) await page.locator('.time-name, .time-bar .ellipsis', { hasText: name }).first().waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gantt.png` })
     const set = (label: string, day: string) => page.locator('.bar-card').getByLabel(label, { exact: true }).fill(day)
-    await page.locator('.time-bar > button[aria-label^="網路安裝"]').click()
+    await page.locator('.time-bar > button[aria-label^="網路安裝"]').tap()
+    await page.getByRole('button', { name: '改內容', exact: true }).tap()
     await set('開始日', '2027-01-11')
     await page.getByText('「結束日」跟著延後 2 天。').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-gantt-card.png` })
     await page.getByRole('button', { name: '儲存', exact: true }).click()
     await expect.poll(dates).toEqual({ a: '2027-01-11', b: '2027-01-14' })
     // 不想跟著動時按一下就好。
-    await page.locator('.time-bar > button[aria-label^="網路安裝"]').click()
+    await page.locator('.time-grab:not([data-side])').tap()
     await set('開始日', '2027-01-12')
     await page.getByRole('button', { name: '「結束日」不要動' }).click()
     await page.getByRole('button', { name: '儲存', exact: true }).click()
@@ -3861,10 +3887,11 @@ test('手機上的報告：清單一筆一段、看得到完整內容；清單�
     }
     await change('簽約', '完成日', '2027/01/01')
     await page.getByText(/已把「簽約」的「完成日」改成「2027\/01\/01」，要等它的「打包、搬運」也往後排好了，有 2 件碰到週末/).waitFor()
-    // 兩天的長條只有幾個像素寬，點到邊緣也要打開，不能變成拉長短。
+    // 兩天的長條只有幾個像素寬，點到邊緣也要選得起來。
     await page.locator('.time-bar').last().scrollIntoViewIfNeeded()
     const bar = (await page.locator('.time-bar').last().boundingBox())!
     await page.touchscreen.tap(bar.x + bar.width + 3, bar.y + bar.height / 2)
+    await page.getByRole('button', { name: '改內容', exact: true }).tap()
     await page.locator('.bar-card').waitFor()
   } finally {
     await page.context().close()
