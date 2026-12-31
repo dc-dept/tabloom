@@ -897,6 +897,14 @@ export function TableView({ onMap, stale, staging = false, handed, onSaw, quiet,
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const typing = (e.target as Element).closest?.('input:not([type=checkbox]), textarea, select, dialog')
+      if (e.key.toLowerCase() === 's' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && !e.defaultPrevented) {
+        // 習慣按 Ctrl+S 的人：正在填的就存，其他的本來就存好了，也不要跳出瀏覽器的「另存網頁」。
+        e.preventDefault()
+        if (document.querySelector('dialog[open]') || isForm) return
+        const store = document.querySelector<HTMLButtonElement>('.panel button.primary[form]:not(:disabled)')
+        if (store) return store.click()
+        return say('都已經存好了，改完就會自動存，不用按 Ctrl+S', false)
+      }
       // 表單上看不到資料，復原了什麼也看不出來。
       if (isForm || typing || !(e.ctrlKey || e.metaKey)) return
       const run = e.key.toLowerCase() === 'z' ? (e.shiftKey ? redo : undo ?? history.undoLater()) : e.key.toLowerCase() === 'y' ? redo : null

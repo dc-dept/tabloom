@@ -27,22 +27,25 @@ function boxOf(e: HTMLElement): Box {
 const GAP = 14, EDGE = 12
 /** 說明固定放在角落、從右下角量，連續按「下一步」時按鈕不會跑；會蓋住圈起來的才換一個角落。四個角落都不行，才放在它旁邊。 */
 function placeFor(b: Box, width: number, height: number, last: string): { corner: string; right: number; bottom: number } {
+  // 放在公司的平台裡時，右下角有平台的浮動按鈕（style.css 的 --corner），要讓開。
+  const keep = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--corner')) || 0
+  const under = (left: number) => (keep && left + width > innerWidth - keep ? keep : EDGE)
   const far = { right: innerWidth - width - EDGE, bottom: innerHeight - height - EDGE }
-  const corners: Record<string, { right: number; bottom: number }> = { 右下: { right: EDGE, bottom: EDGE }, 左下: { right: far.right, bottom: EDGE }, 右上: { right: EDGE, bottom: far.bottom }, 左上: far }
+  const corners: Record<string, { right: number; bottom: number }> = { 右下: { right: EDGE, bottom: under(innerWidth - width - EDGE) }, 左下: { right: far.right, bottom: under(EDGE) }, 右上: { right: EDGE, bottom: far.bottom }, 左上: far }
   for (const corner of [last, ...Object.keys(corners)]) {
     const at = corners[corner]
     if (!at) continue
     const right = innerWidth - at.right, bottom = innerHeight - at.bottom
     if (right - width >= b.right + GAP || right <= b.left - GAP || bottom - height >= b.bottom + GAP || bottom <= b.top - GAP) return { corner, ...at }
   }
-  const x = Math.min(Math.max(b.left, EDGE), innerWidth - width - EDGE), y = Math.min(Math.max(b.top, EDGE), innerHeight - height - EDGE)
+  const x = Math.min(Math.max(b.left, EDGE), innerWidth - width - EDGE), y = (left: number) => Math.max(EDGE, Math.min(Math.max(b.top, EDGE), innerHeight - height - under(left)))
   const at = (left: number, top: number) => ({ corner: '', right: innerWidth - left - width, bottom: innerHeight - top - height })
-  if (b.bottom + GAP + height + EDGE <= innerHeight) return at(x, b.bottom + GAP)
-  if (b.right + GAP + width + EDGE <= innerWidth) return at(b.right + GAP, y)
+  if (b.bottom + GAP + height + under(x) <= innerHeight) return at(x, b.bottom + GAP)
+  if (b.right + GAP + width + EDGE <= innerWidth) return at(b.right + GAP, y(b.right + GAP))
   if (b.top - GAP - height >= EDGE) return at(x, b.top - GAP - height)
-  if (b.left - GAP - width >= EDGE) return at(b.left - GAP - width, y)
+  if (b.left - GAP - width >= EDGE) return at(b.left - GAP - width, y(b.left - GAP - width))
   // 哪裡都放不下，就貼在畫面邊上，離它遠的那一頭。
-  return { corner: '', right: EDGE, bottom: b.top > innerHeight - b.bottom ? far.bottom : EDGE }
+  return { corner: '', right: EDGE, bottom: b.top > innerHeight - b.bottom ? far.bottom : under(innerWidth - width - EDGE) }
 }
 
 const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))

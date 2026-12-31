@@ -212,3 +212,23 @@ for (const phone of [false, true]) test(`${phone ? '手機' : '電腦'}上第一
   await page.waitForTimeout(900)
   expect(await page.locator('.nudge').count()).toBe(0)
 })
+
+test('放在公司的平台裡：說明讓開右下角的浮動按鈕，還是不蓋住圈起來的', { timeout: 180_000 }, async () => {
+  const page = await world.open(browser, { home: true, tour: true })
+  page.setDefaultTimeout(15_000)
+  await page.locator('.tour').waitFor()
+  await page.addStyleTag({ content: ':root { --corner: 140px }' })
+  await page.keyboard.press('ArrowRight'); await page.getByText('2 / 6').waitFor(); await page.keyboard.press('ArrowLeft'); await page.getByText('1 / 6').waitFor(); await page.waitForTimeout(300)
+  await page.evaluate(() => {
+    const w = window as unknown as { low: string[] }
+    w.low = []
+    setInterval(() => {
+      const next = document.querySelector('.tour[aria-busy=false] .tour-foot .primary')?.getBoundingClientRect(), title = document.querySelector('.tour h2')?.textContent
+      if (next && next.right > innerWidth - 140 && next.bottom > innerHeight - 140) w.low.push(title!)
+    }, 250)
+  })
+  await walk(page, 'hosted')
+  // 剛換地方時還在移動的不算，同一步看到兩次才算。
+  const low = await page.evaluate(() => (window as unknown as { low: string[] }).low)
+  expect(low.filter((t, i) => low[i - 1] === t)).toEqual([])
+})

@@ -1102,6 +1102,7 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--found); color: inhe
 .help details[open] { justify-items: start; gap: 8px; padding-bottom: 14px; }
 .help summary { padding: 8px 0; color: inherit; } .help details[open] > summary { font-weight: 600; }
 .help ol { display: grid; gap: 6px; margin: 0; padding-left: 20px; }
+.help ol:has(kbd) { padding-left: 0; list-style: none; } .help ol kbd { display: inline-block; margin-right: 4px; padding: 0 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); font: inherit; font-size: 12.5px; white-space: nowrap; }
 .help ol ul { display: grid; gap: 4px; margin-top: 4px; padding-left: 16px; list-style: disc; }
 .help details button { margin-top: 10px; border-color: var(--accent); color: var(--accent); }
 .help .help-chapters { border: 0; } .help .help-chapters[open] { justify-items: stretch; } .help .help-chapters ol { gap: 0; padding: 0; list-style: none; }
