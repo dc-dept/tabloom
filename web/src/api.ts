@@ -17,7 +17,7 @@ import type { BooksDone, BooksRequest } from '../../shared/moving.ts'
 import type { Brand, Display } from '../../shared/theme.ts'
 import type { About, AboutInput, Asked, DbState, MyOrder, OrderInput, Orders, Policy, Registry } from '../../shared/registry.ts'
 import type { Practice } from '../../shared/practice.ts'
-import type { Samples } from '../../shared/templates.ts'
+import type { Again, Samples } from '../../shared/templates.ts'
 import { sessionHeader, startSession } from './hosted.ts'
 import { doingHeader } from './usage.ts'
 import { Unreachable } from './unsaved.ts'
@@ -322,6 +322,9 @@ export const databaseApi = (db: string) => {
     redoPractice: () => changed(request<Practice>('PUT', at('practice'))),
     endPractice: () => request<Practice>('DELETE', at('practice')),
     /** 還剩哪些範例；keep 是改過的也留著。 */
+    /** 收起現在的，照範本重新建立一份。 */
+    again: (table: string, edits: number) => changed(request<Again & { table: string }>('POST', at('again'), { table, changed: edits, clock: clock() })),
+    undoAgain: (back: Again) => changed(request('POST', at('again', 'undo'), back)),
     samples: (table: string, keep: boolean, signal?: AbortSignal) => request<{ samples: Samples | null }>('GET', `${at('tables', table, 'samples')}?edited=${keep ? 'keep' : 'remove'}`, undefined, signal).then((r) => r.samples),
     renameTable: (table: string, name: string) => request<{ name: string }>('PATCH', at('tables', table), { name }),
     deleteTable: (table: string) => request('DELETE', at('tables', table)),

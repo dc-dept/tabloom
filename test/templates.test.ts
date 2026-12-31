@@ -337,3 +337,44 @@ test('清掉範例後把名稱的「範本-」拿掉，畫面、報告和自動�
   const { automations } = await ok<{ automations: { config: { create: { table: string } } }[] }>('GET', url('tables', '檢驗紀錄', 'automations'))
   expect(automations[0]!.config.create.table).toBe('異常紀錄')
 })
+
+test('回到範本原樣：內容、欄位和畫面整組換新，復原就換回原本那幾張', async () => {
+  const { tables: names } = await use('projects'), [list, work] = [names.find((n) => n.endsWith('專案清單'))!, names.find((n) => n.endsWith('專案工作'))!]
+  const again = (changed: number, cookie?: string) => send('POST', url('again'), { table: work, changed, clock }, cookie)
+  const before = (await tables()).find((t) => t.name === work)!, rows = (await query(work)).rows
+  // 改一筆、加一筆、拿掉一個畫面、多一欄。
+  await change(work, { update: [{ id: rows[0]!.id!, values: { 工作內容: '改過了' } }] })
+  await ok('POST', url('tables', work, 'rows'), { values: { 工作內容: '我加的' } })
+  await ok('DELETE', url('views', before.views[0]!.id))
+  await ok('POST', url('tables', work, 'fields'), { name: '多的', kind: 'text' })
+  expect(await samples(work, false)).toMatchObject({ others: [] })
+  // 看過之後又有人改，就再看一次。
+  expect(await again(1)).toMatchObject({ status: 409, body: { error: expect.stringContaining('再看一次') } })
+  const now = (await again(2)).body
+  expect(now).toMatchObject({ table: work, made: expect.arrayContaining([list, work]) })
+  const fresh = (await tables()).find((t) => t.name === work)!, shape = (t: Table) => [t.fields.map((f) => f.name), t.views.map((v) => v.name)]
+  expect(shape(fresh)).toEqual(shape(before))
+  expect((await query(work)).rows.map((r) => r.values['工作內容'])).toEqual(rows.map((r) => r.values['工作內容']))
+  expect((await tables()).map((t) => t.name).sort()).toEqual([...names].sort())
+  // 按錯了：改過的、加的都回來，名稱不變。
+  await ok('POST', url('again', 'undo'), { made: now.made, gone: now.gone })
+  expect((await tables()).map((t) => t.name).sort()).toEqual([...names].sort())
+  // 沒人動過的新的那一份直接丟掉。
+  expect((await ok<DatabaseContents>('GET', url('tables'))).gone).toEqual([])
+  const back = (await query(work)).rows.map((r) => r.values['工作內容'])
+  expect(back).toEqual(expect.arrayContaining(['改過了', '我加的']))
+  expect((await tables()).find((t) => t.name === work)!.fields.some((f) => f.name === '多的')).toBe(true)
+  // 可以一直重來。
+  expect((await again(2)).status).toBe(200)
+  expect((await again(0)).status).toBe(200)
+})
+
+test('回到範本原樣只給範例還在、自己管得到的表：清掉範例的、自己的表、別的表連著的都不動', async () => {
+  const { table } = await use('equipment'), again = (name: string, changed = 0) => send('POST', url('again'), { table: name, changed, clock })
+  await ok('POST', url('tables'), { name: '我的表', fields: [{ name: '設備', kind: 'link', linkTable: table }] })
+  expect(await again('我的表')).toMatchObject({ status: 409 })
+  expect(await again(table)).toMatchObject({ status: 409, body: { error: expect.stringContaining('我的表') } })
+  await ok('DELETE', url('tables', '我的表'))
+  await clear((await samples(table))!)
+  expect(await again(table)).toMatchObject({ status: 409, body: { error: expect.stringContaining('已經清掉') } })
+})
