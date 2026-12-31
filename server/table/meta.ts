@@ -1,3 +1,4 @@
+import type { SavedKind } from '../../shared/table/kinds.ts'
 import { emptyConfig, markFilters, type AutomationConfig, type AgreedField, type Arrangement, type Ask, type Cell, type Deleted, type FieldSet, type FieldKind, type Filter, type FilterOp, type FormConfig, type Formula, type Look, type Lookup, type Mark, type Rollup, type RowLimit, type Sample, type Table, type Tile, type View, type ViewConfig, OPS, type ViewKind, NEVER, type ColumnLimit, type WideConfig } from '../../shared/types.ts'
 import { keepUnseenAcross, renameFieldIn, renameTableIn, seenAcross, type AcrossConfig } from '../../shared/view/across.ts'
 import { PRACTICE_GROUP } from '../../shared/learn/practice.ts'
@@ -211,9 +212,6 @@ export interface Draft { name: string; /** 建立的人的編號。 */ maker: st
 
 const sharedIn = (user: string) => (user.startsWith(KEY) ? 'keys' : user.startsWith(GROUP) ? 'shares' : null)
 const idOf = (user: string) => (sharedIn(user) ? user.slice(user.indexOf(':') + 1) : user)
-
-/** 只看 PostgreSQL 的型別分不出來，要另外記下的類型。 */
-export type SavedKind = 'formula' | 'lookup' | 'rollup' | 'links' | 'cell' | 'longtext' | 'select' | 'multi' | 'person' | 'image' | 'file'
 
 export type SavedField = { kind: Exclude<SavedKind, 'formula' | 'lookup' | 'rollup' | 'links' | 'cell'>; options: string[] } | { kind: 'formula'; options: Formula } | { kind: 'lookup'; options: Lookup } | { kind: 'rollup'; options: Rollup }
   /** via 是存放配對的表格。 */

@@ -80,6 +80,76 @@ test('貼上：Excel 裡寫在一格的拆成每一段；分不清楚的不放�
   } finally { await page.context().close() }
 })
 
+test('正在重讀時改了一格：晚到的舊內容不能蓋掉剛寫好的', { timeout: 40_000 }, async () => {
+  const page = await open('功耗測試')
+  try {
+    await page.waitForLoadState('networkidle')
+    // 同事改了別格，回到這個分頁時會重讀；那一次的回應先扣著，等自己改完才放。
+    await page.evaluate(() => {
+      const ask = window.fetch, w = window as typeof window & { late?: () => void; arrived?: boolean }
+      window.fetch = async (...of) => {
+        const answer = await ask(...of)
+        if (!w.late && /\/wide$/.test(String(of[0]))) { await new Promise<void>((go) => { w.late = go }); setTimeout(() => { w.arrived = true }, 200) }
+        return answer
+      }
+    })
+    // 改之前還沒問過第一次的話，看不出有人改，所以改到它重讀為止。
+    for (let n = 0; !await page.evaluate(() => 'late' in window); n++) {
+      expect(n, '一直沒有重讀').toBeLessThan(20)
+      await world.pool.query(`begin; select pg_stat_force_next_flush(); update 功耗測試 set 典型 = 46.3 where 項目 = '待機功耗' and 電壓 = '3.0 V'; commit`)
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await page.waitForTimeout(300)
+    }
+    const was = (await power('睡眠功耗'))[0]!.split(':')[1]!.split(',')
+    await cell(page, '0-1').click(); await paste(page, '1/2/3')
+    await expect.poll(() => cell(page, '0-2').textContent()).toContain('2.0')
+    await page.locator('.toast, [role=status]').filter({ hasText: '已貼上 3 格' }).first().waitFor()
+    await page.waitForTimeout(300)
+    await page.evaluate(() => (window as typeof window & { late: () => void }).late())
+    await page.waitForFunction(() => 'arrived' in window)
+    expect(await cell(page, '0-1').textContent()).toContain('1.0')
+    // 馬上改回原本的，也要真的寫進去。
+    await cell(page, '0-1').click(); await paste(page, was.join('\t'))
+    await expect.poll(async () => (await power('睡眠功耗'))[0]).toBe(`3.0 V:${was.join(',')}`)
+  } finally {
+    await world.pool.query(`update 功耗測試 set 典型 = 46.2 where 項目 = '待機功耗' and 電壓 = '3.0 V'`)
+    await page.context().close()
+  }
+})
+
+test('同一格很快地連改兩次：剛讀回來、畫面還沒換上時改的，也存得進去', { timeout: 40_000 }, async () => {
+  const page = await open('功耗測試')
+  try {
+    const was = (await power('睡眠功耗'))[0]!.split(':')[1]!.split(',')
+    // 寫完後讀回來的那一刻馬上再貼一次，比畫面換上新內容還早。
+    await page.evaluate((text) => {
+      const ask = window.fetch, w = window as typeof window & { again?: boolean }
+      let written = false
+      window.fetch = async (...of) => {
+        const answer = await ask(...of), url = String(of[0])
+        if (/wide\/changes$/.test(url)) written = true
+        else if (written && !w.again && /\/wide$/.test(url)) {
+          const body = await answer.json()
+          answer.json = async () => {
+            void (async () => {
+              for (let i = 0; i < 50; i++) await null
+              const d = new DataTransfer(); d.setData('text/plain', text)
+              w.again = true
+              document.activeElement!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }))
+            })()
+            return body
+          }
+        }
+        return answer
+      }
+    }, was.join('\t'))
+    await cell(page, '0-1').click(); await paste(page, '1/2/3')
+    await page.waitForFunction(() => 'again' in window)
+    await expect.poll(async () => (await power('睡眠功耗'))[0]).toBe(`3.0 V:${was.join(',')}`)
+    expect(await page.getByText('剛被同事改過').count()).toBe(0)
+  } finally { await page.context().close() }
+})
+
 test('人、日期、勾選寫在一起：過期的變色，沒填的寫出說法；看不到就不出現', { timeout: 40_000 }, async () => {
   const page = await open('專案進度')
   try {

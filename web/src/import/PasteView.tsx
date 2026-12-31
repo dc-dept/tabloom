@@ -10,8 +10,8 @@ import { sentText } from '../access/Gate.tsx'
 import { NewNamesNote } from '../care/Advice.tsx'
 import { Audience, FIRST, stageBody, type NewStage } from '../access/Audience.tsx'
 import { useAction } from '../ui/dialogs.tsx'
-import { KIND_LABEL } from '../../../shared/table/columns.ts'
-import { display, KINDS, personName, rowTitle } from '../ui/format.ts'
+import { EDITABLE, KINDS } from '../../../shared/table/kinds.ts'
+import { display, personName, rowTitle } from '../ui/format.ts'
 import { arrive, recordFor } from '../row/history.ts'
 import { useDoubts } from './Doubts.tsx'
 import { ReadNotes } from './ReadNotes.tsx'
@@ -257,7 +257,7 @@ function Create({ onUse, tables, db, manager, stage, onStage, initial, data, abo
                 <input aria-label={`第 ${i + 1} 欄的名稱`} value={n} onChange={(e) => setNames(names.with(i, e.target.value))} />
                 <select aria-label={`「${n}」的類型`} value={join && known.at === i ? 'join' : kinds[i]} onChange={(e) => { const to = e.target.value; if (known?.at === i) setJoins(to === 'join'); setKinds(kinds.with(i, to === 'join' ? 'text' : to as EditableKind)) }}>
                   {known?.at === i && <option value="join">從「{known.table}」挑選</option>}
-                  {KINDS.filter((k) => k !== 'link' && k !== 'links').map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+                  {EDITABLE.filter((k) => k !== 'link' && k !== 'links').map((k) => <option key={k} value={k}>{KINDS[k].label}</option>)}
                 </select>
               </th>
             ))}</tr></thead>

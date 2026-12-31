@@ -150,9 +150,11 @@ const TESTS: Record<string, Test> = {
   '4/miss': async (s) => shown(await find(s, JOB, 'FW-140'), '規格') === 'SP-032',
   '4/count': (s) => !!s.at(NEED)?.fields.some((f) => f.rollup && !f.rollup.total && f.rollup.table === s.at(SPEC)?.name && f.rollup.only?.field === '結果' && f.rollup.only.value === '達標'),
 
-  '5/wide': (s) => viewOf(s, '高溫速度', ['wide'], ({ config: { wide: w } }) => w?.rows.join() === '溫度' && w.column === '容量' && ['寫入%', '讀取%'].every((c) => w.cells.includes(c))),
+  '5/wide': (s) => viewOf(s, '高溫速度', ['wide'], ({ config: { wide: w } }) => !!w && [w.rows.join(), w.column].toSorted().join() === ['容量', '溫度'].toSorted().join() && !!s.at('高溫速度')!.sets.some((x) => w.sets?.includes(x.id) && ['寫入%', '讀取%'].every((c) => x.parts.some((p) => p.field === c)))),
+  '5/mark': (s) => !!s.at('高溫速度')?.marks.some((m) => m.field === '寫入%' && ['lt', 'lte'].includes(m.op) && Number(m.value) === 90),
   '5/cells': async (s) => { const r = await heat(s, '45°C', '8TB'); return amount(r, '寫入%') === 84 && amount(r, '讀取%') === 93 },
   '5/fix': async (s) => amount(await heat(s, '25°C', '2TB'), '寫入%') === 98,
+  '5/turn': (s) => viewOf(s, '高溫速度', ['wide'], ({ config: { wide: w } }) => w?.rows.join() === '容量' && w.column === '溫度'),
 
   '6/gantt': every((s) => viewOf(s, JOB, ['timeline'], (v) => v.config.by === '開始日' && v.config.timeline?.end === '預計完成日'), delayed),
   '6/order': inTurn,

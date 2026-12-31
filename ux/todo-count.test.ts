@@ -121,3 +121,19 @@ test('只能看的人：「要處理的」不說看過 0 張表，訂閱的視�
     expect(await page.locator('.todo header').innerText()).not.toContain('0 張表')
   } finally { await world.close() }
 })
+
+test('只能看的人打開後，左邊的表格不會往下跳', { timeout: 50_000 }, async () => {
+  const world = await newWorld()
+  try {
+    await world.call('POST', '/tables/工作/views', { kind: 'grid', name: '要看的', config: { match: 'all', filters: [], sorts: [], hidden: [], remind: true } })
+    const page = await world.open(browser, { as: 'view', home: true })
+    await page.addInitScript(() => {
+      const seen: number[] = []; (window as never as { seen: number[] }).seen = seen
+      const look = () => { const y = document.querySelector('.side-tables li button')?.getBoundingClientRect().top; if (y !== undefined && y !== seen.at(-1)) seen.push(y); requestAnimationFrame(look) }
+      look()
+    })
+    await page.reload(); await page.locator('.home').waitFor(); await page.waitForTimeout(2000)
+    const seen = await page.evaluate(() => (window as never as { seen: number[] }).seen)
+    expect(seen, seen.join('、')).toHaveLength(1)
+  } finally { await world.close() }
+})

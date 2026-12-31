@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { WEEKS, type Duties, type Guide, type Handed, type Leaving, type Rhythm } from '../../../shared/care/handoff.ts'
 import { CHECK_EVERY, NEVER, type Care, type Table } from '../../../shared/types.ts'
 import { READER_DAYS } from '../../../shared/care/readers.ts'
@@ -19,9 +19,12 @@ import { Dialog, Hint } from '../ui/ui.tsx'
 export function useHandoff(api: DatabaseApi | null, tables: Table[] | undefined, owner: boolean, { onHeirs, onHanded, onTable }: { onHeirs: () => void; onHanded: () => void; onTable: (table: string) => void }) {
   const [handed, setHanded] = useState<Handed[]>([])
   const [leaving, setLeaving] = useState<Leaving[]>([])
+  /** 第幾次問；看過之前問的那幾次，回來時還寫著沒看過，不能拿來用。 */
+  const asked = useRef(0)
   const load = useCallback(async () => {
     if (!api) return
-    await Promise.all([api.handed().then(setHanded, () => {}), owner && api.leaving().then(setLeaving, () => {})])
+    const turn = ++asked.current
+    await Promise.all([api.handed().then((list) => { if (turn === asked.current) setHanded(list) }, () => {}), owner && api.leaving().then(setLeaving, () => {})])
   }, [api, owner])
   useEffect(() => { setHanded([]); setLeaving([]) }, [api])
   useEffect(() => {
@@ -31,7 +34,7 @@ export function useHandoff(api: DatabaseApi | null, tables: Table[] | undefined,
     addEventListener('focus', again)
     return () => removeEventListener('focus', again)
   }, [load, tables])
-  const saw = (table: string) => { setHanded((now) => now.filter((h) => h.table !== table)); void api?.sawHanded(table).catch(() => {}) }
+  const saw = (table: string) => { asked.current++; setHanded((now) => now.filter((h) => h.table !== table)); void api?.sawHanded(table).catch(() => {}).then(load) }
   const duties = useMemo((): Duty[] => [
     ...(leaving.length ? [{ key: 'leaving', text: leaving.length > 1 ? `有 ${leaving.length} 張表要決定由誰負責` : `「${leaving[0]!.table}」由誰負責？`, count: leaving.length, title: leaving.some((l) => l.days === null) ? '原本負責的人離開了' : '負責的人很久沒進來了', open: onHeirs }] : []),
     ...(handed.length > 1 ? [{ key: 'handed', text: `有 ${handed.length} 張表交給你負責`, count: handed.length, open: onHanded }] : handed.map((h) => ({ key: 'handed', text: `「${h.table}」交給你負責`, count: 1, ...(h.from && { title: `原本是 ${shortName(h.from)}` }), open: () => onTable(h.table) }))),

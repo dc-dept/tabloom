@@ -7,21 +7,9 @@ import type { AcrossConfig } from './view/across.ts'
 import type { Sign } from './row/sign.ts'
 
 import type { Display } from './account/theme.ts'
+import { kindCan, kindsThatCan, type EditableKind, type FieldKind } from './table/kinds.ts'
 
-export type FieldKind =
-  | 'text' | 'longtext' | 'number' | 'checkbox' | 'date' | 'datetime' | 'select' | 'multi' | 'person' | 'link'
-  /** 一張圖：上傳的代號或網址，見 pictures.ts。 */
-  | 'image'
-  /** 附件：一行一個，寫著代號與檔名，見 files.ts。 */
-  | 'file'
-  /** 連到好幾筆：編號用換行隔開，和複選一樣。 */
-  | 'links'
-  /** 認不得的 PostgreSQL 型別（json、陣列…）：以文字顯示，不能編輯。 */
-  | 'other'
-  /** 管理的人把內容遮住的欄位：只有畫面用來顯示，不能搜尋、篩選、排序或修改。 */
-  | 'masked'
-
-export type EditableKind = Exclude<FieldKind, 'other' | 'masked'>
+export type { EditableKind, FieldKind }
 
 export interface Field {
   name: string
@@ -237,7 +225,7 @@ export const totalsFor = (kind: FieldKind): Total[] => [
 ]
 
 /** 可以用來分組的欄位；多行文字和精確的時間幾乎每筆都不同。 */
-export const canGroup = (kind: FieldKind) => !['longtext', 'datetime', 'multi', 'links', 'image', 'file', 'other', 'masked'].includes(kind)
+export const canGroup = (kind: FieldKind) => kindCan(kind, 'group')
 
 /** 表格的排版。調整後直接存起來，不必按儲存。 */
 export interface Arrangement {
@@ -450,7 +438,7 @@ export type NewRule =
 /** own 是 tabloom 建立的；其他的是資料庫裡原本就有的，不在這裡移除。 */
 export type Rule = NewRule & { name: string; own: boolean }
 
-export const canBeUnique = (f: Field) => !f.primaryKey && !isBorrowed(f) && ['text', 'select', 'number', 'date', 'datetime', 'link', 'person'].includes(f.kind)
+export const canBeUnique = (f: Field) => !f.primaryKey && !isBorrowed(f) && kindCan(f.kind, 'unique')
 export const canBeResource = (f: Field) => canBeUnique(f) && f.kind !== 'date' && f.kind !== 'datetime'
 export const canBePeriod = (f: Field) => !isBorrowed(f) && (f.kind === 'date' || f.kind === 'datetime')
 
@@ -1164,7 +1152,7 @@ export interface Pin { table: string; row: string }
 export interface ShelfItem { table: string; row: Row }
 
 /** 更新時用來找出同一筆的欄位；連結、勾選與複選不能代表一筆資料。 */
-export const canMatch = (f: Field) => !f.cell && ['text', 'longtext', 'number', 'date', 'datetime', 'select', 'person'].includes(f.kind)
+export const canMatch = (f: Field) => !f.cell && kindCan(f.kind, 'match')
 
 /** 連結的欄位裡，對方那張表還沒有的名稱。 */
 export interface NewNames { field: string; table: string; /** 其中幾個。 */ names: string[]; count: number; /** 能不能只用名稱加進去。 */ canAdd: boolean }
@@ -1361,7 +1349,7 @@ export const isComplete = (f: Filter) => !opNeedsValue(f.op) || !!f.value || f.t
 export const opNeedsValue = (op: FilterOp) => !['isTrue', 'isFalse', 'empty', 'notEmpty', 'isMe', 'past'].includes(op)
 
 /** 可以互相轉換的欄位類型。改成連結要對應到另一張表，見 canConnect。 */
-export const CONVERTIBLE: FieldKind[] = ['text', 'longtext', 'number', 'checkbox', 'date', 'datetime', 'select', 'multi', 'person', 'image']
+export const CONVERTIBLE = kindsThatCan('convert')
 
 type PeriodUnit = 'day' | 'week' | 'month' | 'quarter' | 'year'
 const PERIOD_OF: Record<string, [PeriodUnit, number]> = {

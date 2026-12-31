@@ -6,8 +6,7 @@ import type { NewField } from '../api.ts'
 import { Audience, FIRST, stageBody, type NewStage } from '../access/Audience.tsx'
 import { useAction } from '../ui/dialogs.tsx'
 import { kindFromName, OptionsEditor, type Option } from './FieldEditor.tsx'
-import { KIND_LABEL } from '../../../shared/table/columns.ts'
-import { KINDS } from '../ui/format.ts'
+import { EDITABLE, KINDS } from '../../../shared/table/kinds.ts'
 import { useHints } from './hints.ts'
 import { SimilarNote, useSimilar } from './Similar.tsx'
 import { Dialog, isComposing, Hint } from '../ui/ui.tsx'
@@ -64,7 +63,7 @@ export function NewTableDialog({ db, manager, tables, onClose, onTemplate, onPla
                 <input className="field-name" aria-label={`欄位 ${i + 1}`} placeholder={EXAMPLES[i] ?? '欄位名稱'} value={f.name} onChange={(e) => set(i, { name: e.target.value })}
                   onKeyDown={(e) => { if (e.key === 'Enter' && !isComposing(e)) { e.preventDefault(); if (f.name.trim()) focus(i + 1) } }} />
                 <select aria-label={`欄位 ${i + 1} 的類型`} value={kindOf(f)} onChange={(e) => set(i, { kind: e.target.value as EditableKind, ...(f.kind === null && askOf(f) && { linkTable: askOf(f)!.name }) })}>
-                  {KINDS.map((k) => <option key={k} value={k} disabled={(k === 'link' || k === 'links') && !linkable.length}>{KIND_LABEL[k]}</option>)}
+                  {EDITABLE.map((k) => <option key={k} value={k} disabled={(k === 'link' || k === 'links') && !linkable.length}>{KINDS[k].label}</option>)}
                 </select>
                 <button type="button" className="icon" aria-label={`移除欄位 ${i + 1}`} onClick={() => setFields(fields.toSpliced(i, 1))}>✕</button>
               </div>
