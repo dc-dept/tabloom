@@ -119,7 +119,7 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
     return [
       tables.some((t) => t.can.update) && { go: 'todo', at: ['.todo-body', '.todo'], title: '要處理的都在同一頁', text: '快到期、同事回報、等你同意的，在這裡就能改好。' },
       shared && { ...tool('remind', phone, '提醒'), at: DIALOG, title: '快到期時提醒我', text: '挑日期欄位和提前幾天就好。' },
-      keyed && { ...(shared ? { open: [MENU, `${ITEM}訂閱這張表`], at: DIALOG } : { at: ['[data-use=watch]'] }), title: '別人改了就通知我', text: '訂閱整張表，或只訂閱某一筆。' },
+      keyed && { ...(shared ? { open: [MENU, `${ITEM}別人改了通知我`], at: DIALOG } : { at: ['[data-use=watch]'] }), title: '別人改了就通知我', text: '訂閱整張表，或只訂閱某一筆。' },
       keyed && !table.can.update && { open: ROW, at: ['.panel button::這筆有錯'], title: '看到有錯就說一聲', text: '直接填對的內容，維護的人改好會通知你。' },
       canKeep(table) && keyed && { open: [MENU, `${ITEM}自動通知`], at: DIALOG, title: '狀態一改，自動通知', text: '例如改成「完成」時，通知負責的人。' },
       canKeep(table)
@@ -135,7 +135,7 @@ const chapters: Record<Chapter, (who: Who) => (Step | false)[]> = {
     owner && table.can.alter && closable(table).length > 0 && { open: ['[data-guide=hide]', '.popover .not-for || .popover .only-me button'], at: DIALOG, title: '這一欄，不給某些人看', text: '能整欄藏起來，或只遮住一部分。' },
     { open: ROW, at: ['.panel-tools button::複製這一筆的連結', '.panel-tools'], title: '傳一筆給同事', text: '對方打開連結就是這一筆，不能看的當場能申請。' },
     canKeep(table) && { open: [MENU, `${ITEM}看懂這張表`], at: DIALOG, title: '交給別人時，先看這一頁', text: '做什麼、誰在用、還沒處理的，都整理好了。' },
-    { go: 'list', open: [...DATABASE, `${ITEM}關於這個資料庫`], at: DIALOG, title: '由誰負責、要留多久', text: owner ? '寫下用途和代理人，不用了也從這裡停用。' : '有問題要找誰，寫在這裡。' },
+    { go: 'list', open: [...DATABASE, `${ITEM}${owner ? '關於、停用這個資料庫' : '關於這個資料庫'}`], at: DIALOG, title: '由誰負責、要留多久', text: owner ? '寫下用途和代理人，不用了也從這裡停用。' : '有問題要找誰，寫在這裡。' },
     database.access === 'view' && database.state === 'active' && { go: 'list', open: [...DATABASE, `${ITEM}申請修改權限`], at: DIALOG, title: '想要能修改', text: '寫下原因送出，管理者同意後就能改。' },
   ],
 

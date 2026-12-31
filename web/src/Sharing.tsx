@@ -72,7 +72,7 @@ function UntilChoices({ day, onChange }: { day: string; onChange: (day: string) 
 export function InviteScope({ tables, hidden, onHidden, day, onDay, own, onOwn, open }: { tables: Table[]; hidden: string[]; onHidden: (hidden: string[]) => void; day: string; onDay: (day: string) => void; /** 用對方自己的資料庫帳號，看得到什麼不由這裡決定。 */ own: boolean; onOwn: (own: boolean) => void; open?: boolean }) {
   return (
     <details className="which scope" open={open || undefined}>
-      <summary><span>{own ? '看得到什麼由對方的帳號決定' : `看得到${hidden.length ? ' ' : ''}${countText(tables, hidden)}表`}，{day ? `用到 ${untilText(endOf(day))}` : '一直可以用'}</span><b>更改</b></summary>
+      <summary><span>{own ? '看得到什麼由對方的帳號決定' : `看得到${hidden.length ? ' ' : ''}${countText(tables, hidden)}表`}，{day ? `用到 ${untilText(endOf(day))}` : '一直可以用'}</span><b>{own ? '更改' : '挑表格、設期限'}</b></summary>
       {!own && tables.length > 1 && <section><h4>看得到哪些表格</h4><TableChoices tables={tables} hidden={hidden} onChange={onHidden} /></section>}
       <section><h4>可以用到什麼時候</h4><UntilChoices day={day} onChange={onDay} /></section>
       <section><h4>用哪個帳號連線</h4><label className="toggle"><input type="checkbox" checked={own} onChange={(e) => onOwn(e.target.checked)} />對方已經有自己的 PostgreSQL 帳號，要用那個帳號連線</label></section>

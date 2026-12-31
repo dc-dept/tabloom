@@ -36,7 +36,7 @@ export function Clashes({ by, fields, clashes, total, kept, onKeep }: { by: stri
             const pick = (value: string) => ({ type: 'radio' as const, name, checked: !now.own && now.value === value, onChange: () => put(c, value) })
             return (
               <fieldset key={c.field}><legend>{c.field}</legend>
-                {c.choices.map((x) => <label key={x.value} className="toggle"><input {...pick(x.value)} /><span>{groupText(f, x.value, null)} <span className="hint">{x.count.toLocaleString()} 筆{x.last && '，最近新增的'}</span></span></label>)}
+                {c.choices.map((x) => <label key={x.value} className="toggle"><input {...pick(x.value)} /><span>{groupText(f, x.value, null)} <span className="hint">{x.count.toLocaleString()} 筆</span>{x.last && <strong className="tag">最近新增</strong>}</span></label>)}
                 {typed && c.choices.length <= 3 && both.length <= 200 && <label className="toggle"><input {...pick(both)} /><span>都留著 <span className="hint">{both}</span></span></label>}
                 {typed && <label className="toggle"><input type="radio" name={name} checked={!!now.own} onChange={() => put(c, '', true)} /><span>都不對，自己打</span></label>}
                 {typed && now.own && <input autoFocus aria-label={`「${c.by}」的${c.field}`} value={now.value} onChange={(e) => put(c, e.target.value, true)} />}

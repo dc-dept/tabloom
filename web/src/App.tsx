@@ -294,6 +294,13 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const table = current?.tables.find((t) => t.name === place.table)
     ?? current?.tables.find((t) => t.views.some((v) => v.id === place.view)) ?? listed[0] ?? current?.tables[0]
   useEffect(() => { if (place.table) setDropped(null) }, [place.table])
+  // 連結上的表不在清單裡：說清楚並回到首頁，不要默默打開別張。剛改名、剛建好的先等清單更新。
+  const lost = !!current && !!place.table && !place.view && !current.tables.some((t) => t.name === place.table)
+  useEffect(() => {
+    if (!lost) return
+    const name = place.table!, timer = setTimeout(() => { go(id); setDropped({ name, error: `找不到「${name}」。可能改了名稱、刪除了，或沒有開放給你看。` }) }, 1500)
+    return () => clearTimeout(timer)
+  }, [lost, place.table, id])
   const view = table?.views.find((v) => v.id === place.view)
   const { practice, put: putPractice, open: practiceOpen, show: showPractice, checking } = usePractice(current?.canCreateTables ? api : null, reload)
   /** 正在走導讀：從哪一章開始、主要用哪張表，走完回到哪裡。 */
@@ -488,7 +495,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
               {menu && (
                 <Popover onClose={closeMenu} className="menu">
                   {!!current?.tables.length && <MenuItem text="表格之間的關係" hint="一張圖看每張表記了什麼、怎麼連在一起" onClick={() => { closeMenu(); startMap(true) }} />}
-                  <MenuItem text="關於這個資料庫" hint={database.owner ? '由誰負責、要保留多久，不再需要時在這裡停用' : '由誰負責、用來做什麼、要保留多久'} onClick={() => choose('about')} />
+                  <MenuItem text={database.owner ? '關於、停用這個資料庫' : '關於這個資料庫'} hint={database.owner ? '由誰負責、要保留多久，不再需要時在這裡停用' : '由誰負責、用來做什麼、要保留多久'} onClick={() => choose('about')} />
                   {ordering && <MenuItem text="申請新的資料庫" hint="給另一個業務或部門用，由系統管理員核准" onClick={() => choose('order')} />}
                   {(!ordering || me.admin) && <MenuItem text="加入另一個資料庫" hint="連到別的 PostgreSQL，再從左上角切換" onClick={() => choose('add')} />}
                   {ready && !database.access && <MenuItem text="更換我的資料庫帳號" hint="密碼換了，或要改用別的帳號連線時" onClick={() => choose('credentials')} />}
@@ -613,10 +620,10 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
           )}
           </Boundary>
         </main>
-        {!!databases?.length && <nav className="bottombar" aria-label="主要的地方">
+        {(!!databases?.length || (me.admin && databases)) && <nav className="bottombar" aria-label="主要的地方">
           {homely && <button aria-current={homing && !listOpen ? 'page' : undefined} onClick={startHome}><BarIcon kind="home" />首頁</button>}
           {nearby.map((t) => <button key={t.name} aria-current={t === table && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !overall && !listOpen ? 'page' : undefined} onClick={() => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }}><BarIcon kind={barIconOf(t.name)} /><span className="ellipsis">{t.name}</span></button>)}
-          <button aria-current={listOpen ? 'page' : undefined} onClick={() => { setListOpen(!listOpen); /* 每次都從最上面開始，說明寫的位置才對得上。 */ requestAnimationFrame(() => document.querySelectorAll('.sidebar, .side-scroll').forEach((e) => e.scrollTo(0, 0))) }}><BarIcon kind="list" />所有表格</button>
+          <button aria-current={listOpen ? 'page' : undefined} onClick={() => { setListOpen(!listOpen); /* 每次都從最上面開始，說明寫的位置才對得上。 */ requestAnimationFrame(() => document.querySelectorAll('.sidebar, .side-scroll').forEach((e) => e.scrollTo(0, 0))) }}><BarIcon kind="list" />{databases?.length ? '所有表格' : '選單'}</button>
         </nav>}
         <AutomatedNote key={`a${id}`} db={id ?? ''} />
         {help && current && <Help database={database!} table={helped} view={table && !homing && !away ? view?.kind : undefined} canCreate={current.canCreateTables} admin={me.admin} small={small} chapters={current.tables.length ? chaptersFor(guideOn(place.table || place.view ? table?.name : undefined)!) : []} toured={toured ?? []} tour={tour} practised={practice?.done} onPractice={openPractice} showing={showing} onTour={startTour} practice={practiceEntry} onExpand={() => setSmall(false)} onPoint={point} onOpen={openFromHelp} onFeedback={() => { setHelp(false); setModal('feedback') }} onClose={() => setHelp(false)} />}

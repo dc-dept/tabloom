@@ -33,8 +33,8 @@ export function columnsText(columns: RowLimit['columns']) {
 }
 
 /** 一張表開放哪幾筆、哪幾欄。同事與共用金鑰用同一套。 */
-export function LimitFields({ database, table, limit, who, preview, onChange }: {
-  database: string; table: Table; limit: RowLimit; who: string; preview: (limit: RowLimit) => Promise<{ total: number; visible: number }>; onChange: (limit: RowLimit) => void
+export function LimitFields({ database, table, limit, who, rowsOnly = false, preview, onChange }: {
+  rowsOnly?: boolean; database: string; table: Table; limit: RowLimit; who: string; preview: (limit: RowLimit) => Promise<{ total: number; visible: number }>; onChange: (limit: RowLimit) => void
 }) {
   const [count, setCount] = useState<{ total: number; visible: number } | string | null>(null)
   const complete = isComplete(limit), key = JSON.stringify({ match: limit.match, filters: limit.filters })
@@ -48,8 +48,8 @@ export function LimitFields({ database, table, limit, who, preview, onChange }: 
   const it = who === A_KEY ? '拿到金鑰的程式' : '對方'
   return (
     <>
-      <ColumnLimits database={database} table={table} limit={limit} it={it} canEdit={who !== A_KEY} onChange={onChange} />
-      <h3>看得到哪幾筆</h3>
+      {!rowsOnly && <ColumnLimits database={database} table={table} limit={limit} it={it} canEdit={who !== A_KEY} onChange={onChange} />}
+      {!rowsOnly && <h3>看得到哪幾筆</h3>}
       <Filters text="現在每一筆都看得到。只想給其中幾筆的話，依哪個欄位決定？" fields={choosable(table)} value={limit} who={who} onChange={({ match, filters }) => onChange({ ...limit, match, filters })} />
       {typeof count === 'string' ? <p className="error" role="alert">{count}</p>
         : count && <Hint className="notice" role="status">{it}看得到 <strong>{count.visible.toLocaleString()} 筆</strong>，全部有 {count.total.toLocaleString()} 筆。</Hint>}
@@ -115,8 +115,9 @@ function ColumnLimits({ database, table, limit, it, canEdit, onChange }: { datab
 }
 
 /** 替一位同事設定每張表看得到哪些資料。 */
-export function LimitDialog({ database, member, tables, onDone, onClose }: {
-  database: string; member: Member; tables: Table[]; onDone: (text: string) => Promise<void>; onClose: () => void
+export function LimitDialog({ database, member, tables, only = false, onDone, onClose }: {
+  /** 已經挑好是哪一張表，只要決定看得到哪幾筆。 */
+  only?: boolean; database: string; member: Member; tables: Table[]; onDone: (text: string) => Promise<void>; onClose: () => void
 }) {
   const [name, setName] = useState(member.limits[0]?.table ?? (tables.length === 1 ? tables[0]!.name : ''))
   const table = tables.find((t) => t.name === name)
@@ -132,26 +133,26 @@ export function LimitDialog({ database, member, tables, onDone, onClose }: {
   const hint = (table: string) => { const l = member.limits.find((x) => x.table === table); return !l ? '' : l.hidden ? '（看不到）' : l.filters.length ? '（部分資料）' : '（部分欄位）' }
 
   return (
-    <Dialog title={`${member.email} 看得到哪些資料`} onClose={onClose} wide>
+    <Dialog title={only ? `${member.email} 看得到「${name}」的哪幾筆` : `${member.email} 看得到哪些資料`} onClose={onClose} wide>
       <form onSubmit={(e) => { e.preventDefault(); save.run() }}>
-        <label>哪一張表
+        {!only && <label>哪一張表
           <select value={name} onChange={(e) => { setName(e.target.value); setDraft(null) }}>
             {!name && <option value="">請選擇</option>}
             {tables.map((t) => <option key={t.name} value={t.name}>{t.name}{hint(t.name)}{t.draft && '（草稿）'}</option>)}
           </select>
-        </label>
+        </label>}
         {saved && !saved.active && <p className="error" role="alert">這個限制已經在 tabloom 之外被移除，對方現在看得到全部。再按一次「儲存」就會恢復。</p>}
         {table?.draft && <Hint className="notice">這張表還是草稿，變成正式後才照這裡設定的給看。</Hint>}
         {table && !ownsTable(table) && <p className="error">這張表不是用你的資料庫帳號建立的，不能設定。請資料庫管理者處理。</p>}
         {table && ownsTable(table) && (
           <>
-            <label className="toggle"><input type="checkbox" checked={!!limit.hidden} onChange={(e) => setDraft(e.target.checked ? HIDDEN : saved?.hidden ? NONE : null)} />完全不給看這張表</label>
+            {!only && <label className="toggle"><input type="checkbox" checked={!!limit.hidden} onChange={(e) => setDraft(e.target.checked ? HIDDEN : saved?.hidden ? NONE : null)} />完全不給看這張表</label>}
             {limit.hidden ? <Hint className="notice" role="status">對方看不到內容，但要建類似的表時會知道有「{name}」。那時只說表名、相近的欄位和找誰開放。其他表格裡連到它的欄位也不會出現。連名稱都要保密的，請留在草稿。</Hint> : <>
-            <LimitFields key={name} database={database} table={table} limit={limit} who={member.email} preview={(l) => account.previewLimit(database, member.userId, name, l)} onChange={setDraft} />
+            <LimitFields key={name} rowsOnly={only} database={database} table={table} limit={limit} who={member.email} preview={(l) => account.previewLimit(database, member.userId, name, l)} onChange={setDraft} />
             </>}
           </>
         )}
-        <Hint>{others.length ? `${others.join('、')}也有限制；其他表格` : name ? '其他表格' : '沒有設定的表格'}與之後新增的表格，對方都看得到全部。還沒建立的表，在建立的時候就能選誰看不到。</Hint>
+        {!only && <Hint>{others.length ? `${others.join('、')}也有限制；其他表格` : name ? '其他表格' : '沒有設定的表格'}與之後新增的表格，對方都看得到全部。還沒建立的表，在建立的時候就能選誰看不到。</Hint>}
         {save.error && <p className="error" role="alert">{save.error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
