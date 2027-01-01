@@ -208,7 +208,7 @@ export function MembersDialog({ onHeirs, start, database, tables, me, company, o
     }
     if (made.length === 1) setLink(made[0]!)
     else setLinks(made)
-    setMessage([whole.length > 0 && `${whole.join('、')}登入後就會看到「${database.name}」。`, covered > 0 && `${covered} 欄看起來敏感，先收起來了，負責人確認後才打開。`, ready.length > 0 && `${ready.length > 3 ? `${ready.length} 位` : ready.join('、')} ${hosted ? `從平台打開 tabloom（${HOME}）` : '登入'}後就會看到「${database.name}」${own ? '，並輸入自己的資料庫帳號' : ''}。`, before.length > 0 && `${before.length > 3 ? `${before.length} 個` : before.join('、')} 以前加入過，沿用當時看得到的範圍；這段時間新增或改過的表格先藏起來，請在「已經在用的人」確認。`, unshared([...notShared])].filter(Boolean).join(''))
+    setMessage([whole.length > 0 && `${whole.join('、')}登入後就會看到「${database.name}」。`, covered > 0 && `${covered}\u00a0欄看起來敏感，先收起來了，負責人確認後才打開。`, ready.length > 0 && `${ready.length > 3 ? `${ready.length} 位` : ready.join('、')} ${hosted ? `從平台打開 tabloom（${HOME}）` : '登入'}後就會看到「${database.name}」${own ? '，並輸入自己的資料庫帳號' : ''}。`, before.length > 0 && `${before.length > 3 ? `${before.length} 個` : before.join('、')} 以前加入過，沿用當時看得到的範圍；這段時間新增或改過的表格先藏起來，請在「已經在用的人」確認。`, unshared([...notShared])].filter(Boolean).join(''))
     // 沒有送出的留在格子裡，改好就能再按一次；看得到什麼、用到哪一天也照剛才選的。
     setPicks((now) => now.filter((p) => p.state !== 'ok' || failed.some((f) => f.split('：')[0] === (p.group ? `「${p.group.name}」` : p.person!.email))))
     if (!wrong.length && !failed.length) { setOwnAccount(false); setDay('') }

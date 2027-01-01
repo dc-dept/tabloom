@@ -292,6 +292,9 @@ button.checked-on::after { content: '▾'; margin-left: 5px; } .checked-on > spa
 /* 勾選資料時，下面那一排按鈕不能被蓋住。 */
 @media (min-width: 700px) { .status:has(.selected-rows) ~ .toast { bottom: 104px; } }
 .status .news { margin-right: auto; padding: 2px 10px; border-radius: 999px; background: var(--accent-soft, color-mix(in srgb, currentColor 12%, transparent)); font-weight: 600; }
+/* 敏感欄位先收起來的那一則和「已建立…復原」同時出現，往旁邊讓一排，兩則都按得到。 */
+body:has(.toast:not(.covered)) .toast.covered { translate: 0 -52px; }
+@media (max-width: 760px) { body:has(.toast:not(.covered)) .toast.covered { translate: 0 -66px; } body:has(.kanban, .calendar, .timeline, .edit-rows):has(.toast:not(.covered)) .toast.covered { translate: 0 66px; } }
 .toast strong { font-weight: 600; } .toast .rest { opacity: .78; }
 .toast .link { color: light-dark(#a5dccb, #1c5546); font-weight: 600; }
 .toast .icon { color: inherit; opacity: .7; }
@@ -3400,7 +3403,7 @@ button.soft:hover:not(:disabled) { border-color: var(--accent); background: var(
 .joined-form { max-width: 640px; } .joined-form > h2 { margin: 0; }
 .joined-key { display: grid; justify-items: start; gap: 10px; max-width: 760px; } .joined-key > :first-child { width: 100%; }
 .joined .request + .request { margin-top: 10px; }
-@media (max-width: 699px) { .joined-list > li { grid-template-columns: minmax(0, 1fr) auto; } .joined-who, .joined-use { grid-column: 1; } .joined-list > li > :is(.todo-fix, .joined-more, .hint:last-child) { grid-column: 2; } .joined-list > li > .todo-fix { grid-row: 1; } }
+@media (max-width: 699px) { .joined-list > li { grid-template-columns: minmax(0, 1fr) auto; } .joined-who, .joined-use { grid-column: 1; } .joined-list > li > :is(.todo-fix, .joined-more, .hint:last-child) { grid-column: 2; } .joined-list > li > .todo-fix { grid-row: 1; } .joined-list > li:has(.joined-more[open]) .joined-more > summary { grid-column: 2; } }
 .joined-form label.toggle { display: flex; gap: 8px; margin: 0; } .joined-form .toggle input { flex: none; width: auto; margin-top: 4px; } .joined-form .toggle .hint { display: block; color: var(--muted); } .joined-form fieldset { min-width: 0; margin: 0; padding: 0; border: 0; } .joined-form legend { padding: 0 0 6px; color: var(--muted); }
 .joined .todo-body h2 .hint { font-size: 15px; }
 .joined-review { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; color: var(--muted); }
