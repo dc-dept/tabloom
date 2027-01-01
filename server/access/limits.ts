@@ -41,6 +41,10 @@ export function conditionOf(cat: Catalog, table: Table, { match, filters }: RowL
   return parts.join(match === 'any' ? ' or ' : ' and ')
 }
 
+/** 明細存的是寬表的每一格，看得到哪幾筆照寬表的設定；只拿明細、沒拿寬表的金鑰帶不到那個設定。limits 是本人的，回傳這樣的明細。 */
+export const detached = (cat: Catalog, limits: { name: string }[], tables: string[]) => tables.flatMap((detail) =>
+  cat.cellsIn(detail).filter((c) => !tables.includes(c.table.name) && limits.some((l) => l.name === c.table.name)).map((c) => ({ detail, main: c.table.name })))
+
 /** 還沒儲存前先看會剩下幾筆。 */
 export async function previewLimit(db: Db, cat: Catalog, table: Table, limit: RowLimit, email: string) {
   const { rows: [r] } = await db.query<{ total: string; visible: string }>(
