@@ -567,6 +567,7 @@ export class Meta {
   }
 
   async renameField(table: string, from: string, to: string) {
+    await this.#db.query('insert into tabloom.renames (database_id, table_name, field_name, name) values ($1, $2, $3, $4)', [this.#database, table, from, to])
     await this.saveField(table, to, 'text')
     await this.#db.query('update tabloom.fields set field_name = $4 where database_id = $1 and table_name = $2 and field_name = $3', [this.#database, table, from, to])
     await this.rewriteViews(table, from, to)
@@ -623,6 +624,7 @@ export class Meta {
 
   async renameTable(from: string, to: string) {
     await this.forgetTable(to)
+    await this.#db.query('insert into tabloom.renames (database_id, table_name, name) values ($1, $2, $3)', [this.#database, from, to])
     for (const t of ['fields', 'views', 'limits', 'managers', 'checks', 'asks', 'reports', 'gates', 'proposals', 'automations', 'notices', 'plans', 'table_groups', 'signs', 'table_use', 'drafts', 'projections', 'program_tables', 'made_tables']) {
       await this.#db.query(`update tabloom.${t} set table_name = $3 where database_id = $1 and table_name = $2`, [this.#database, from, to])
     }

@@ -25,6 +25,7 @@ import { PracticeDialog, PracticeEntry, PracticePanel, usePractice } from './lea
 import { Help, onScreen, pointAt, type HelpAction } from './learn/Help.tsx'
 import { BackupDialog } from './platform/BackupDialog.tsx'
 import { HostNotice } from './platform/HostNotice.tsx'
+import { RestoredNotice } from './platform/Restored.tsx'
 import { PlaygroundNotice } from './learn/Playground.tsx'
 import { draftsFor } from './row/drafts.ts'
 import { MyAiDialog } from './ai/MyAiDialog.tsx'
@@ -596,6 +597,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
         <main>
           {!overall && database?.playground && <PlaygroundNotice daily={database.playground === 'daily'} admin={me.admin} onDone={async () => { await reloadDatabases(); go(id); await reload() }} />}
           {me.admin && <HostNotice />}
+          <RestoredNotice onDone={() => { void reloadDatabases(); void reload(); setDecided((n) => n + 1) }} />
           {ordering && me.admin && !overall && <OrdersNotice onOpen={startPlatform} />}
           {!overall && modal !== 'about' && <OwnerQuestion here={database?.state === 'active' ? undefined : id} version={decided} onStuck={startPlatform} onOpen={(db) => { go(db); setModal('about') }} />}
           {!overall && current && <IdleQuestion key={`idle ${id}`} tables={current.tables} reload={reload} onOpen={(name) => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); go(id, name) }} />}

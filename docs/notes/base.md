@@ -16,6 +16,6 @@
 - 資料庫可能在另一台機器，每問一次都要等網路來回，所以不要在迴圈裡逐筆查詢或寫入；很多筆用 `rows.ts` 的 `getRows`、`writeRows` 與 `insertRows`。
 - 連線可能忽然沒有回應又不通知（網路或主機斷線）。`db.ts` 讓每一句最多等 35 秒，放棄後丟掉那條連線；停住的交易由資料庫在兩分鐘後自己還原。
 - 試用站放在 Kubernetes（`deploy/chart/`，說明在 [README](../../deploy/chart/README.md)）：Helm chart，在本機的 k3s 測過安裝、公司帳號登入的轉址、測試區重建、更新與壞版本；還沒部署到公司的叢集，等使用者提供公司的範本，部署前先問。公司的值只放內部 repo。`server/config.ts` 新增必要的環境變數時，chart 也要加；選用的由 `extraEnv` 帶入。`deploy/init-db.sh` 在 chart 裡有一份一樣的，要一起改，自動檢查會比對。
-- 還原（`deploy/tabloom` 的 `restore`）會清空 `tabloom.sessions`，備份當時的登入不能再用；別的還原方式也要這樣做。
+- 還原（`deploy/tabloom` 的 `restore`）會清空 `tabloom.sessions`，備份當時的登入不能再用，並在 `tabloom.restored_now` 放還原前的權限（`select tabloom.access_now()` 的結果，沒有就放 null）；別的還原方式也要這樣做，否則收回過的權限會跟著回來。
 - `load/backup.sh` 在用完即丟的正式站環境走一次備份與還原，並逐張表比對。
 - 還原演練（`deploy/tabloom` 的 `drill`）：每週把最近的備份還原到沒有網路的 PostgreSQL，讀過每一張表，結果寫在 `state/host.json`。`deploy/test.sh` 會實際跑一次。

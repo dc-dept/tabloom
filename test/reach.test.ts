@@ -56,6 +56,10 @@ beforeAll(async () => {
   for (const who of ['maker', 'limited']) await ok('POST', inDb('members'), { email: `${who}@example.com`, access: 'edit' })
   await ok('PUT', inDb('members', ids.limited!, 'limits', '薪資'), { match: 'all', filters: [], hidden: true })
   at.file = (await ok('POST', inDb('originals'), { name: '密檔.txt', data: Buffer.from('密內容').toString('base64') })).id
+  // 還原之後先沒有恢復的，只有管理那個資料庫的人看得到、決定得了。
+  at.held = (await pool.query(`with d as (insert into tabloom.databases overriding system value select (jsonb_populate_record(d, jsonb_build_object('id', 900000, 'owner_id', $1::text, 'name', '別的', 'schema_name', 'none', 'state', 'archived'))).* from tabloom.databases d where id = $2 returning id),
+    r as (insert into tabloom.restores (at, compared) values (now(), true) returning id)
+    insert into tabloom.withheld (restore_id, kind, item, database_id, who) select r.id, 'owner', d.id::text, d.id, '密的人' from r, d returning id::text`, [ids.maker, db])).rows[0].id
   const sum = { first: { table: '薪資', total: 'sum', field: '金額', match: 'all', filters: [] } }
   await ok('POST', inDb('measures'), { name: '薪資總額', recipe: sum, unit: '', note: '密說明', also: [] })
 
@@ -158,6 +162,7 @@ const MINE: Record<string, { at?: () => Record<string, string>; body?: () => obj
   'GET /api/me/ai': { own: true }, 'PUT /api/me/ai': { own: true, body: () => ({ on: false }) },
   'PUT /api/me/display': { own: true, body: () => ({ mode: 'dark', size: 100, density: 'normal', theme: null }) }, 'PUT /api/me/toured': { own: true, body: () => ({ chapter: null }) },
   'GET /api/groups': { own: true }, 'GET /api/access/todo': { own: true }, 'GET /api/access/whom': { own: true, says: 'owner@example.com' }, 'GET /api/questions': { own: true },
+  'GET /api/restored': {}, 'POST /api/restored': { body: () => ({ give: [at.held!], leave: [] }), gains: /failed/ },
   'POST /api/people/names': { body: () => ({ emails: ['limited@example.com'] }) },
   'GET /api/sprout': { own: true }, 'GET /api/sprout/months': { own: true }, 'GET /api/sprout/thanks': { gains: /limited@/ }, 'PUT /api/sprout/room': { own: true, body: () => ({}) }, 'PUT /api/sprout/worn': { own: true, body: () => ({}) }, 'PUT /api/sprout/off': { own: true, body: () => ({ off: true }) },
   'POST /api/sprout/furniture': { own: true, body: () => ({ item: 'x' }) }, 'POST /api/sprout/skins': { own: true, body: () => ({ skin: 'x' }) },
@@ -257,7 +262,7 @@ test('申請使用與刪除資料庫，也拿別人的試過', async () => {
 })
 
 test('程式裡真的開著的網址，和檢查用的清單一樣', () => {
-  const at: string[] = [], open: string[] = []
+  const at: string[] = [], open: string[] = [], known = new Set(routes())
   for (const line of app.printRoutes({ commonPrefix: false }).split('\n')) {
     const found = /^((?:[│ ] {3})*)[├└]── (.*?)(?: \(([A-Z, ]+)\))?$/.exec(line)
     if (!found) continue
@@ -267,5 +272,5 @@ test('程式裡真的開著的網址，和檢查用的清單一樣', () => {
   }
   expect(open.length).toBeGreaterThan(400)
   // 網頁的檔案、用變數寫網址的登出，以及不能用 GET 打開的 MCP。
-  expect(open.filter((r) => !/^(GET|OPTIONS) \/?\*?$/.test(r) && !routes().includes(r)).toSorted()).toEqual(['DELETE /mcp', 'GET /mcp', 'POST /api/logout'])
+  expect(open.filter((r) => !/^(GET|OPTIONS) \/?\*?$/.test(r) && !known.has(r)).toSorted()).toEqual(['DELETE /mcp', 'GET /mcp', 'POST /api/logout'])
 })

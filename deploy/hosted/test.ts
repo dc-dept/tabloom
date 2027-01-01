@@ -139,11 +139,22 @@ try {
   await call('amy', 'POST', `${db}/keys`, { name: '查詢', tables: ['客戶', '薪資'], limits: { 薪資: { match: 'all', filters: [], columns: { 內容: 'hide' } } } })
   const kid = (await call<{ id: string }[]>('amy', 'GET', `${db}/keys`))[0]!.id
   await call('amy', 'PUT', `${db}/keys/${kid}`, { tables: ['客戶'] })
+  await call('amy', 'POST', `${db}/members`, { email: 'cat@example.com', access: 'edit' })
+  await enter('cat')
+  assert.ok((await list('cat')).rows.length)
   const backup = await call<Buffer>('amy', 'GET', '/api/backup')
   console.log(`  ${(backup.length / 1e6).toFixed(1)} MB`)
   const file = join(work, 'backup.tar.gz')
   writeFileSync(file, backup)
   await change('amy', '備份之後')
+  // 備份之後收回的：移除一個人、刪除一把金鑰。還原後預設都不恢復。
+  const cat = (await call<{ members: { email: string; userId: string }[] }>('amy', 'GET', `${db}/members`)).members.find((m) => m.email === 'cat@example.com')!.userId
+  await call('amy', 'DELETE', `${db}/members/${cat}`)
+  await call('amy', 'DELETE', `${db}/keys/${kid}`)
+  type Page = { compared: boolean; items: { id: string; kind: string; who: string }[]; closed: string[] }
+  const withheld = async () => { const p = await call<Page>('amy', 'GET', '/api/restored'); return { ...p, kinds: p.items.map((i) => `${i.kind} ${i.who}`).toSorted() } }
+  const shut = async (who: string) => { await assert.rejects(list(who), /：40[34] /) }
+  const keyOpen = () => psql(DB, 'tabloom', `select count(*) from tabloom.keys where id = ${kid} and paused_at is null`)
 
   step('不完整的檔案不會影響現在的內容')
   await call('amy', 'PUT', '/api/backup', backup.subarray(0, backup.length / 2), 400)
@@ -169,6 +180,19 @@ try {
   assert.ok(!await has('備份之後'))
   await check()
   await change('ben', '還原之後')
+
+  step('備份之後收回的權限與金鑰沒有恢復，勾了才恢復')
+  await enter('cat')
+  await shut('cat')
+  assert.equal(keyOpen(), '0')
+  const first = await withheld()
+  assert.deepEqual([first.compared, first.closed, first.kinds], [true, [], ['key 查詢', 'member cat@example.com']])
+  assert.deepEqual(await call('amy', 'POST', '/api/restored', { give: first.items.map((i) => i.id), leave: [] }), { failed: [] })
+  assert.ok((await list('cat')).rows.length)
+  assert.equal(keyOpen(), '1')
+  assert.deepEqual((await withheld()).items, [])
+  assert.equal(psql(DB, 'tabloom', 'select count(*) from tabloom.restored_now'), '0')
+  assert.equal(docker('exec', DB, 'sh', '-c', 'find /var/lib/postgresql -name .now -o -name .ready'), '')
   assert.match(logs(DB), /已還原備份/)
 
   step('在全新的硬碟還原同一個檔案')
@@ -182,6 +206,10 @@ try {
   await enter('amy'); await enter('ben')
   assert.ok(await has('重新啟動前'))
   await check()
+  // 沒有還原前的可以比：金鑰先停著，也要說出來。
+  const fresh = await withheld()
+  assert.deepEqual([fresh.compared, fresh.kinds], [false, ['key 查詢']])
+  assert.equal(keyOpen(), '0')
 
   step('用備份搬到另一台 PostgreSQL，帳號名稱也不同')
   docker('rm', '-f', WEB, DB)
