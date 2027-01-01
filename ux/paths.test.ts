@@ -6048,10 +6048,11 @@ test('畫面名稱取得很長時，不會蓋到旁邊的搜尋；完成的訊�
 
 test('畫圖時發現每月各一欄：整理好就直接接著畫，不用再找一次', { timeout: 40_000 }, async () => {
   const world = await newWorld({ demo: false })
-  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '部門費用', fields: ['部門', '2026/01', '2026/02', '2026/03'], kinds: ['text', 'number', 'number', 'number'], rows: [['業務部', '1', '2', '3'], ['研發部', '4', '5', '6']] })
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '部門費用', fields: ['部門', '2026/01', '2026/02', '2026/04'], kinds: ['text', 'number', 'number', 'number'], rows: [['業務部', '1', '2', '3'], ['研發部', '4', '5', '6']] })
   const page = await world.open(browser)
   try {
     page.setDefaultTimeout(5000)
+    // 少了三月，系統才不會在匯入時就自己改好。
     await page.locator('.sidebar').getByText('部門費用', { exact: true }).click()
     await page.getByText('＋ 圖表、日曆…').click(); await page.locator('.layouts').getByText('圖表', { exact: true }).click()
     await page.getByRole('button', { name: '畫每一個月的比較' }).click()
@@ -6059,7 +6060,7 @@ test('畫圖時發現每月各一欄：整理好就直接接著畫，不用再�
     await page.getByText('要畫哪一種？').waitFor()
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-spread-chart.png` })
     await page.getByRole('button', { name: '建立圖表' }).click()
-    await page.getByRole('button', { name: '2026/03：9' }).waitFor()
+    await page.getByRole('button', { name: '2026/04：9' }).waitFor()
   } finally { await page.close() }
 })
 
