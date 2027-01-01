@@ -16,7 +16,8 @@ import { isPgError, UserError } from '../errors.ts'
 import { listChanges } from './changed.ts'
 import type { Entry } from '../row/history.ts'
 import { convert } from '../import/import.ts'
-import { mcp, NO_HISTORY, NOBODY, NOT_ALLOWED, NOT_OPENED, type RpcBody } from './mcp.ts'
+import { connecting, guideInput, prepareInput, type GuideInput, type PrepareInput } from './connecting.ts'
+import { mcp, NO_CONNECT, NO_HISTORY, NOBODY, NOT_ALLOWED, NOT_OPENED, type RpcBody } from './mcp.ts'
 import * as rows from '../row/rows.ts'
 import { explainViolation } from '../table/rules.ts'
 import * as schemaOps from '../table/schema.ts'
@@ -31,11 +32,12 @@ import type { Context } from '../editing.ts'
 /** 每把金鑰每分鐘最多查詢幾次。 */
 const KEY_LIMIT = 300
 
-export const outsideRoutes = ({
+export const outsideRoutes = (ctx: Context) => {
+  const {
   pool, url, platform, auth, memberKeys, registrar, databases, idle, programs, metaOf, CONFLICTS, explainError, history, trash, fresh, tryHeld,
   projections, prefs, suspects, advice, missing, measures, reports, sorting, outside: app, open, home, rowLink, load, mentionsUnseen, writeLogged, checkRemoval, guard, followAll,
   automate, changed, propose, setStage, linkTo, canCreate, newTable, makes,
-}: Context) => {
+  } = ctx, connect = connecting(ctx)
   /** 每把金鑰每分鐘的次數，免得一個寫錯的程式拖慢大家。 */
   const used = new Map<string, { minute: number; count: number }>()
 
@@ -89,7 +91,7 @@ export const outsideRoutes = ({
   const stranger = (reason: UserError): Caller => {
     const no = async (): Promise<never> => { throw reason }
     // 知道是誰、只是還沒開放，不算出錯：問有哪些表格時告訴他怎麼開放。
-    return { can: { write: true, create: true, history: true, tell: true }, platform: true, personal: false, ...(platform?.sameAccess && { spans: true as const }), ...(reason.status === 403 && { closed: `現在沒有可以查的表格。${reason.message}` }), sort: no, measures: { list: no, work: no, tell: no }, read: no, save: no, create: no, doubts: no, advise: no, changes: no, tell: no }
+    return { can: { write: true, create: true, history: true, tell: true, connect: true }, connect: { guide: no, prepare: no }, platform: true, personal: false, ...(platform?.sameAccess && { spans: true as const }), ...(reason.status === 403 && { closed: `現在沒有可以查的表格。${reason.message}` }), sort: no, measures: { list: no, work: no, tell: no }, read: no, save: no, create: no, doubts: no, advise: no, changes: no, tell: no }
   }
   /** AI 與其他系統查過的表，也算有人用。 */
   const counted = (cat: Catalog, db: string, user: string | null) => { cat.used = (table) => idle.opened(db, table, user); return cat }
@@ -246,7 +248,7 @@ export const outsideRoutes = ({
       return run()
     }
     const refused = async (): Promise<never> => { throw new UserError(platform ? NOT_OPENED : NOT_ALLOWED, 403) }
-    return { can: { write: key.write, create: key.create, history: true, tell: true }, ...(platform && { platform: true as const }), personal: true, user: me.id, read, measures: deskAt(database, me.id, read), tell: (input) => tellFor(key, input),
+    return { can: { write: key.write, create: key.create, history: true, tell: true, connect: true }, connect: connect({ database, me }, read), ...(platform && { platform: true as const }), personal: true, user: me.id, read, measures: deskAt(database, me.id, read), tell: (input) => tellFor(key, input),
       changes: (name, q) => read(async (reader) => {
         const found = await listChanges(reader, name, q, history, trash, { database, user: me.id, every: await databases.owner(database) === me.id }, me.email)
         await reader.used?.([reader.cat.table(name)])
@@ -390,7 +392,7 @@ export const outsideRoutes = ({
     return c.at ? c.at(input, typeof database === 'string' ? database : undefined) : c
   }
   app.get<{ Querystring: { can?: string } }>('/api/v1/openapi.json', { config: open, schema: { querystring: object({ can: { type: 'string', pattern: '^(program|(write|create|history)(,(write|create|history)){0,2})$' } }) } },
-    async (req) => { const can = req.query.can?.split(',') ?? []; if (can.includes('program')) return programApi(url); const person = !!platform || can.includes('history'); return openApi(url, { write: !!platform || can.includes('write'), create: !!platform || can.includes('create'), history: person, tell: person }, platform?.userTokenHeader, platform?.sameAccess) })
+    async (req) => { const can = req.query.can?.split(',') ?? []; if (can.includes('program')) return programApi(url); const person = !!platform || can.includes('history'); return openApi(url, { write: !!platform || can.includes('write'), create: !!platform || can.includes('create'), history: person, tell: person, connect: person }, platform?.userTokenHeader, platform?.sameAccess) })
   app.get('/api/v1/tables', { config: open }, async (req, reply) => { const c = await caller(req, reply); return c.list ? c.list() : c.read((r) => listTables(r)) })
   /** 程式用的金鑰才有的。 */
   const program = async (req: FastifyRequest, reply: FastifyReply) => {
@@ -434,6 +436,11 @@ export const outsideRoutes = ({
   })
   app.post<{ Body: TellInput }>('/api/v1/tell', { config: open, schema: { body: tellInput(true) } },
     async (req, reply) => (await callerAt(req, reply, req.body)).tell(req.body))
+  const connects = (c: Caller) => { if (!c.connect) throw new UserError(NO_CONNECT, 403); return c.connect }
+  app.get<{ Querystring: GuideInput & { database?: string } }>('/api/v1/connect', { config: open, schema: { querystring: { ...guideInput, properties: { ...guideInput.properties, database: { type: 'string', maxLength: 200 } } } } },
+    async (req, reply) => { const { database: _, ...input } = req.query; return connects(await callerAt(req, reply, input)).guide(input) })
+  app.post<{ Body: PrepareInput }>('/api/v1/connect', { config: open, schema: { body: prepareInput } },
+    async (req, reply) => connects(await callerAt(req, reply, req.body)).prepare(req.body))
   app.get<{ Querystring: { table?: string } }>('/api/v1/doubts', { config: open, schema: { querystring: object({ table: { type: 'string', maxLength: 200 } }) } },
     async (req, reply) => (await callerAt(req, reply, req.query)).doubts(req.query.table))
   app.post<{ Params: { table: string }; Body: { suggestions: AdviceInput[] } }>('/api/v1/tables/:table/suggestions', { config: open, schema: { body: adviceInput(true) } },

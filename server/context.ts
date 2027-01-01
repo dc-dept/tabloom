@@ -12,6 +12,7 @@ import type { AiOptions } from './ask/ask.ts'
 import type { VoiceOptions } from './ask/voice.ts'
 import { AdviceBook } from './ai/advice.ts'
 import { Programs } from './ai/programs.ts'
+import { closeLapsed } from './ai/integrations.ts'
 import { MemberKeys } from './ai/assistant.ts'
 import { Auth } from './account/auth.ts'
 import { Idle } from './care/idle.ts'
@@ -237,7 +238,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
     } catch (e) { console.error(`練習的表格沒有清掉：${(e as Error).message}`) }
   }
   // 期限到了、公司帳號太久沒登入的，一小時整理一次；能不能用不必等整理。
-  const purge = setInterval(() => { void databases.expire().catch(() => {}).then(() => databases.sync({})).then(() => reviews.mail()).catch(() => {}); purgeAll().catch(() => {}); purgeTables().catch(() => {}); purgePractice().catch(() => {}); measures.tidy().catch(() => {}) }, 3_600_000).unref()
+  const purge = setInterval(() => { void databases.expire().catch(() => {}).then(() => databases.sync({})).then(() => reviews.mail()).catch(() => {}); purgeAll().catch(() => {}); purgeTables().catch(() => {}); purgePractice().catch(() => {}); closeLapsed(pool, databases).catch(() => {}); measures.tidy().catch(() => {}) }, 3_600_000).unref()
   const flush = setInterval(() => { usage.flush().catch(() => {}) }, 60_000).unref()
   const beat = setInterval(() => { registrar.beat().then(() => registrar.flush()).then(() => idle.flush()).catch(() => {}) }, 60_000).unref()
   /** 負責的人離開了，寄信給能決定的人；沒有郵件伺服器時只在畫面上提醒。 */

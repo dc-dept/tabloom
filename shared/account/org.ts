@@ -119,6 +119,7 @@ const named = (v: unknown) => (Array.isArray(v) ? v.join('、') : '')
 export function eventText({ what, person, team, place, about }: AccessEvent): string {
   const who = person ?? '（已刪除的帳號）', group = `群組「${team ?? '（已刪除）'}」`, db = `「${place ?? '（已移除）'}」`
   const from = about.from as Held, to = about.to as Held, table = `「${String(about.table ?? '')}」`
+  const linked = { keys: '查詢金鑰', programs: '程式金鑰', accounts: '資料庫帳號' }[String(about.kind)] ?? '程式'
   switch (what) {
     case 'account': return `${who} 有了帳號${about.admin ? '，是系統管理員' : ''}`
     case 'on': return `${who} 的帳號恢復使用`
@@ -143,9 +144,20 @@ export function eventText({ what, person, team, place, about }: AccessEvent): st
     case 'draft': return `${table}改成草稿，${named(about.added) ? `另外給 ${named(about.added)} 看` : '只有負責的人看得到'}`
     case 'draft-guests': return `草稿${table}${[named(about.added) && `開始給 ${named(about.added)} 看`, named(about.removed) && `不再給 ${named(about.removed)} 看`].filter(Boolean).join('，') || '能看的人改了'}`
     case 'not-draft': return `${table}不再是草稿`
-    case 'program': return `開放${db}給${about.kind === 'keys' ? '金鑰' : '程式'}「${String(about.name)}」`
-    case 'not-program': return `收回${about.kind === 'keys' ? '金鑰' : '程式'}「${String(about.name)}」`
-    case 'program-changed': return `金鑰「${String(about.name)}」看得到的範圍改了`
+    case 'program': return `開放${db}給${linked}「${String(about.name)}」`
+    case 'not-program': return `收回${linked}「${String(about.name)}」`
+    case 'program-changed': return `${linked}「${String(about.name)}」的範圍改了`
+    case 'program-token': return `換了${linked}「${String(about.name)}」${about.kept ? '，舊的還能用幾天' : ''}`
+    case 'program-cut': return `提早停掉${linked}「${String(about.name)}」舊的那一把`
+    case 'program-off': return `停用${linked}「${String(about.name)}」`
+    case 'program-on': return `恢復${linked}「${String(about.name)}」`
+    case 'program-term': return `${linked}「${String(about.name)}」${about.until ? `可以用到 ${new Date(String(about.until)).toLocaleDateString('zh-TW')}` : '改成沒有期限'}`
+    case 'program-keeper': return `${linked}「${String(about.name)}」換人負責`
+    case 'hook': return `「${String(about.table)}」有變動時開始通知 ${String(about.host)}`
+    case 'hook-changed': return `「${String(about.table)}」有變動時改成通知 ${String(about.host)}`
+    case 'hook-on': return `恢復「${String(about.table)}」對 ${String(about.host)} 的通知`
+    case 'hook-off': return `停止「${String(about.table)}」對 ${String(about.host)} 的通知`
+    case 'not-hook': return `「${String(about.table)}」不再通知 ${String(about.host)}`
     case 'owner': return `${who} 成為${db}的管理者${about.from ? `，原本是 ${String(about.from)}` : ''}`
     default: return what
   }
