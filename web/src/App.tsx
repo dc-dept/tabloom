@@ -61,7 +61,9 @@ import { WatchDialog, WatchedDialog } from './notify/Watches.tsx'
 import { AutomatedNote, AutomationDialog } from './notify/AutomationDialog.tsx'
 import { AccountsDialog } from './ai/AccountsDialog.tsx'
 import { ProgramsDialog, useProgramDuties } from './ai/ProgramsDialog.tsx'
-import { MyKeysDialog, ReviewDialog } from './ai/MyKeysDialog.tsx'
+import { MyKeysDialog } from './ai/MyKeysDialog.tsx'
+import { ReviewDialog } from './ai/ReviewChange.tsx'
+import { AiCells } from './ai/AiCells.tsx'
 import { AcceptInvite, Login } from './account/SignIn.tsx'
 import { AskMoreDialog, EndedNotice, NothingYet, untilText, GroupsDialog, RequestPage } from './access/Sharing.tsx'
 import { GoneDialog } from './table/GoneDialog.tsx'
@@ -132,7 +134,7 @@ export function App() {
   return <Workspace key={me.id} me={me} company={company} ordering={ordering} onSignOut={() => setMe(null)} />
 }
 
-const AI_SAME = '它看得到的和你一樣，只能查；不要用時在這裡關掉'
+const AI_SAME = '它看得到的和你一樣，要改資料時先問你'
 type Modal = 'practice' | 'gone' | 'sprout' | 'heirs' | 'handed' | 'display' | 'brand' | 'about' | 'groups' | 'org' | 'access' | 'askMore' | 'backup' | 'feedback' | 'inbox' | 'usage' | 'add' | 'order' | 'members' | 'credentials' | 'accounts' | 'myKeys' | 'programs' | 'rename' | 'remove' | 'users' | 'newTable' | 'plan' | 'import' | 'books' | 'templates' | 'watches'
 
 function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: boolean; /** 一般人要申請資料庫，不能自己加入。 */ ordering: boolean; onSignOut: () => void }) {
@@ -491,7 +493,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
     </SideMenu>
   )
   return (
-    <ApiContext value={api}><MyEmail value={me.email}><LinkedTables value={linked}><WaitingProvider key={id} db={id ?? ''} tables={linked.tables}>
+    <ApiContext value={api}><MyEmail value={me.email}><LinkedTables value={linked}><AiCells waiting={waiting}><WaitingProvider key={id} db={id ?? ''} tables={linked.tables}>
       <div className="app" data-help={help || !!practicing}>
         <div className="topbar"><span className="brand"><BrandMark /></span>{databases?.length === 0 && !hosted && <button className="link" onClick={signOut}>登出 {me.email}</button>}{helpButton}</div>
         {phone && <NewVersion />}
@@ -540,7 +542,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
             {!phone && <NewVersion />}
             {ready && database?.owner && <button className="find-button" onClick={() => { setInviting(undefined); setModal('members') }}><BarIcon kind="invite" />邀請同事、設定權限<Waiting n={database.asking} says="個人申請使用" /></button>}
             <SideMenu name={me.email} label={`你的帳號與設定（${me.email}）${replies > 0 ? '，你的意見有新回覆' : voices?.waiting ? `，${voices.waiting} 則意見還沒回覆` : ''}`} use="account" face={me.email} mark={replies > 0 ? <NewsDot says="你的意見有新回覆" /> : me.admin && <Waiting n={voices?.waiting ?? 0} says="則意見還沒回覆" />}>
-              {ready && !!current?.tables.length && <MenuItem text={aiUsed && !SAME_ACCESS ? '我的 AI 做了什麼' : '讓我的 AI 幫忙'} hint={SAME_ACCESS ? AI_SAME : aiUsed ? undefined : '讓你的 AI 助理查資料、修改或建表'} onClick={() => setModal('myKeys')} />}
+              {ready && !!current?.tables.length && <MenuItem text={aiUsed ? '我的 AI 做了什麼' : '讓我的 AI 幫忙'} hint={SAME_ACCESS ? AI_SAME : aiUsed ? undefined : '讓你的 AI 助理查資料、修改或建表'} onClick={() => setModal('myKeys')} />}
               <MenuItem text="我的絨絨獸" hint="整理資料會得到陽光，可以換造型" onClick={() => setModal('sprout')} />
               {ready && !!current?.tables.length && <MenuItem text="我的訂閱" hint="哪些表或哪一筆改了要通知你、要不要寄信" onClick={() => setModal('watches')} />}
               <MenuItem text="顯示方式" hint="深色、字的大小、每一列多高" onClick={() => setModal('display')} />
@@ -677,10 +679,11 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
         {modal === 'gone' && <GoneDialog gone={current?.gone ?? []} reload={reload} onClose={close} onBack={(name) => { close(); setListOpen(false); go(id, name) }} />}
         {modal === 'accounts' && <AccountsDialog onMine={() => setModal('myKeys')} database={database!} tables={current?.tables ?? []} onClose={close} />}
         {modal === 'programs' && <ProgramsDialog database={database!} tables={current?.tables ?? []} onClose={close} onChanged={reload} />}
-        {modal === 'myKeys' && SAME_ACCESS && <MyAiDialog onClose={close} />}
+        {modal === 'myKeys' && SAME_ACCESS && <MyAiDialog database={database!} onClose={close} onReview={(c) => { close(); setReviewing(c.id) }} onChanged={async () => { await reload(); setImported((n) => n + 1) }} />}
         {modal === 'myKeys' && !SAME_ACCESS && <MyKeysDialog database={database!} tables={current?.tables ?? []} onClose={close} onReview={(c) => { close(); setReviewing(c.id) }} onChanged={async () => { await reload(); setImported((n) => n + 1) }} />}
-        {current && (reviewing ?? place.ai) && <ReviewDialog key={reviewing ?? place.ai} id={(reviewing ?? place.ai)!} tables={current.tables}
-          onClose={() => { setReviewing(null); if (place.ai) go(id, place.table) }}
+        {current && (reviewing ?? place.ai) && <ReviewDialog key={reviewing ?? place.ai} db={id!} id={(reviewing ?? place.ai)!} tables={current.tables}
+          onJump={(changed) => { setReviewing(null); if (changed) setImported((n) => n + 1) }}
+          onClose={(changed) => { setReviewing(null); if (changed) setImported((n) => n + 1); if (place.ai) go(id, place.table) }}
           onRefused={(done) => { if (doing) setOutcome({ text: done }); else if (table) arrive(id!, table.name, null, done); setImported((n) => n + 1) }}
           onDone={async (name, undo, done) => { arrive(id!, name, undo, done); await reload(); setImported((n) => n + 1); go(id, name) }} />}
         {modal === 'credentials' && (
@@ -719,6 +722,6 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
         )}
       </div>
       <PictureViewer />
-    </WaitingProvider></LinkedTables></MyEmail></ApiContext>
+    </WaitingProvider></AiCells></LinkedTables></MyEmail></ApiContext>
   )
 }
