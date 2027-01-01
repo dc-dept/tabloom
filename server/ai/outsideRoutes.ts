@@ -5,7 +5,7 @@ import { type Proposal, type EditableKind, type Me, type Table, type Suspect, ca
 import { similarTables } from '../../shared/table/similar.ts'
 import { readAdvice, todoList, type AdviceInput } from './advice.ts'
 import { addMatch, findKeys, grantOf, isProgramToken, MAX_ROWS, ProblemsError, putRows, readBatch, type Sent, type UsedProgram } from './programs.ts'
-import { isMemberToken, repeated, unusedLines, suspicious, readItems, type RowInput, type UsedKey } from './assistant.ts'
+import { isMemberToken, repeated, unusedLines, suspicious, readItems, taken, type Item, type RowInput, type UsedKey } from './assistant.ts'
 import { PLAIN } from '../../shared/account/theme.ts'
 import { isEmail } from '../../shared/account/people.ts'
 import { writer } from './writing.ts'
@@ -14,7 +14,7 @@ import { readAsks } from './asks.ts'
 import { aiState, everywhere, startAi } from './aiAccess.ts'
 import { applyChange } from '../row/changes.ts'
 import { Catalog, forMe } from '../table/catalog.ts'
-import { adviceInput, changesInput, fieldsInput, find, isDate, removeInput, rescueInput, shareInput, getRecord, listTables, openApi, programApi, queryInput, queryTable, programTable, rowsInput, tellInput, type Caller, type ChangesInput, type DataQuery, type FieldInput, type ShareInput, type TableInput, type TellInput } from './data.ts'
+import { adviceInput, changesInput, fieldsInput, find, isDate, removeInput, rescueInput, shareInput, getRecord, listTables, openApi, programApi, queryInput, queryTable, programTable, rowsInput, tellInput, type Caller, type ChangesInput, type DataQuery, type FieldInput, type FirstInput, type ShareInput, type TableInput, type TellInput } from './data.ts'
 import { transaction, type Db } from '../db.ts'
 import { isPgError, UserError } from '../errors.ts'
 import { listChanges } from './changed.ts'
@@ -255,7 +255,7 @@ export const outsideRoutes = (context: Context) => {
         await reader.used?.([reader.cat.table(name)])
         return found
       }),
-      save: key.write ? (name, action, input, original) => checked(input, () => saveFor(key, name, action, input, original)) : refused,
+      save: key.write ? (name, action, input, original, first) => checked([input, first], () => saveFor(key, name, action, input, original, first)) : refused,
       create: key.create ? (input) => checked(input, () => createFor(key, input)) : refused,
       reshape: key.write ? (name, changes) => reshapeFor(key, read, name, changes) : refused,
       remove: key.write ? (name, ids) => removeFor(key, read, name, ids) : refused,
@@ -383,39 +383,52 @@ export const outsideRoutes = (context: Context) => {
     return { message: `${state === 'again' ? '這一件之前已經送過，還在等維護的人處理，沒有再送一次。' : '已經替本人告訴維護的人。'}表格裡現在還是原本的內容，維護的人看過才會改；處理好之後，本人在 tabloom 的「要處理的」與那一筆上面看得到結果。`, link: rowLink(database)(table.name, id) }
   }
 
-  const saveFor = async (key: UsedKey, name: string, action: 'insert' | 'update', input: RowInput[], original?: string) => {
+  const saveFor = async (key: UsedKey, name: string, action: 'insert' | 'update', input: RowInput[], original?: string, firstInput: FirstInput[] = []) => {
     const { database, me } = key
     const { pool: target, schema } = await databases.connect(database, me.id)
     const meta = metaOf(pool, database, me.id)
-    const { oid, items, twins, odd } = await transaction(target, async (tx) => {
+    const { oid, items, twins, odd, first } = await transaction(target, async (tx) => {
       await tx.query('set transaction read only')
       const cat = await Catalog.load(tx, schema, meta, key.tables)
       const table = cat.table(name)
       rows.checkOpen(table)
-      const items = await readItems(tx, cat, table, action, input)
-      return { oid: String(await tableOid(tx, cat, table.name)), items, twins: (await repeated(tx, cat, table, items)).size, odd: await suspicious(tx, cat, table, items) }
+      const first: { oid: string; table: Table; items: Item[] }[] = []
+      for (const f of firstInput) {
+        const at = cat.table(f.table)
+        rows.checkOpen(at)
+        if (at === table || first.some((x) => x.table === at)) throw new UserError(`「${at.name}」只能寫一次；同一張表的寫在一起。`)
+        const list = await readItems(tx, cat, at, 'insert', f.rows, first), had = await taken(tx, cat, at, list)
+        if (had) throw new UserError(`「${at.name}」裡已經有「${had}」，不用再新增；從 first 拿掉，rows 直接寫它的名稱就會連過去。`, 409)
+        first.push({ oid: String(await tableOid(tx, cat, at.name)), table: at, items: list })
+      }
+      if (first.length && [table, ...first.map((f) => f.table)].some(rows.holdsAdd)) throw new UserError('其中有表的新增要先經過同意，不能一起送。請拿掉 first，先新增被連到的那一筆，請本人按「對」，同意後再送其他的。', 409)
+      const items = await readItems(tx, cat, table, action, input, first)
+      const spare = first.find((f, to) => f.items.some((_, at) => ![...items, ...first.flatMap((x) => x.items)].some((i) => Object.values(i.links ?? {}).some((l) => l.to === to && l.at === at))))
+      if (spare) throw new UserError(`first 的「${spare.table.name}」有一筆沒有被連到。rows 的連結欄位要寫它的名稱；沒有關係的請另外送。`)
+      return { oid: String(await tableOid(tx, cat, table.name)), items, twins: (await repeated(tx, cat, table, items)).size, odd: await suspicious(tx, cat, table, items), first }
     })
     if (!items.length) return { state: 'done', message: '內容已經是這樣，沒有要改的。', rows: [] }
-    const sources = input.flatMap((i) => i.source ?? [])
+    const sources = [...firstInput.flatMap((f) => f.rows), ...input].flatMap((i) => i.source ?? []), ahead = first.flatMap((f) => f.items)
     const missed = original ? unusedLines(original, [...(await memberKeys.around({ database, user: me.id }, { id: key.platform ? null : key.id })).sources, ...sources]) : []
     const rest = missed.length ? `原文裡這幾句還沒有對應到任何一筆：${missed.slice(0, 20).map((m) => `「${m}」`).join('、')}。漏掉的請補送，本來就不用改或沒辦法改的，請告訴本人。` : ''
-    const id = await memberKeys.reserve(key, oid, action, items, { letter: original, sources })
+    const id = await memberKeys.reserve(key, oid, action, items, { letter: original, sources, ...(first.length && { first: first.map((f) => ({ table: f.oid, items: f.items })) }) })
     // 先前送的已經寫入時，讓 AI 知道這次是重複的。
     const again = twins ? `其中 ${twins} 筆和表裡原本就有的一樣，可能是重複送出，請告訴本人。` : ''
-    const open = items.filter((i) => i.doubt || odd.has(i)).length
+    const open = [...ahead, ...items].filter((i) => i.doubt || odd.has(i)).length
+    const along = first.map((f) => `，連同先新增的「${f.table.name}」${f.items.length} 筆`).join('')
     const why = open ? `，其中 ${open} 筆有疑問${odd.size ? `（${[...new Set(odd.values())].slice(0, 3).join('、')}）` : ''}` : ''
     // 一般的表、沒有疑問的，本人打開了直接寫入才不等；其他的照舊先給他看。
-    if (!open && !twins && !missed.length && (!platform || platform.autoWrite) && !(await importantTables(pool, database)).has(name) && await memberKeys.goAhead(key, id, items.length)) {
+    if (!open && !twins && !missed.length && (!platform || platform.autoWrite) && !await importantTables(pool, database).then((all) => [name, ...first.map((f) => f.table.name)].some((t) => all.has(t))) && await memberKeys.goAhead(key, id, items.length + ahead.length)) {
       try {
-        const done = await perform(database, me, id, name, items, key.name, sources), skipped = items.length - done.rows.length
+        const done = await perform(database, me, id, name, items, key.name, sources, first), skipped = items.length - done.rows.length
         if (done.proposed) return { state: 'waiting', message: `已經送出，要等負責人同意才會生效，請告訴本人。不需要再送一次。`, link: linkTo(database, name) }
-        return { state: 'done', message: `已經寫入「${name}」${done.rows.length} 筆${skipped > 0 ? `，另外 ${skipped} 筆剛才有人改過，所以沒有動` : ''}。請告訴本人改了哪些，並把 link 給他：打開看得到改前改後，不對就按「改回去」。`, link: linkTo(database, name, { ai: id }), rows: [] }
+        return { state: 'done', message: `已經寫入「${name}」${done.rows.length} 筆${along}${skipped > 0 ? `，另外 ${skipped} 筆剛才有人改過，所以沒有動` : ''}。請告訴本人改了哪些，並把 link 給他：打開看得到改前改後，不對就按「改回去」。`, link: linkTo(database, name, { ai: id }), rows: [] }
       } catch (e) {
         await memberKeys.forget(id)
         throw e
       }
     }
-    return { state: 'waiting', message: `還沒有寫入。這次要${action === 'insert' ? '新增' : '修改'} ${items.length} 筆「${name}」${why}，要請本人在 tabloom 打開 link 看過並確認。不需要再送一次。${again}${rest}`, link: linkTo(database, name, { ai: id }) }
+    return { state: 'waiting', message: `還沒有寫入。這次要${action === 'insert' ? '新增' : '修改'} ${items.length} 筆「${name}」${along}${why}，要請本人在 tabloom 打開 link 看過並確認。不需要再送一次。${again}${rest}`, link: linkTo(database, name, { ai: id }) }
   }
 
   const createFor = async (key: UsedKey, { name, fields, evenIfSimilar }: TableInput) => {
@@ -478,9 +491,9 @@ export const outsideRoutes = (context: Context) => {
     async (req, reply) => { const c = await callerAt(req, reply), table = c.names?.(req.params.table) ?? req.params.table; return c.read((r) => queryTable(r, table, req.body)) })
   app.post<{ Params: { table: string }; Body: ChangesInput }>('/api/v1/tables/:table/changes', { config: open, schema: { body: changesInput(500) } },
     async (req, reply) => (await callerAt(req, reply)).changes(req.params.table, req.body))
-  type RowsRequest = { Params: { table: string }; Body: { rows: RowInput[]; original?: string } }
+  type RowsRequest = { Params: { table: string }; Body: { rows: RowInput[]; original?: string; first?: FirstInput[] } }
   app.post<RowsRequest>('/api/v1/tables/:table/rows', { config: open, schema: { body: rowsInput('insert', true) } },
-    async (req, reply) => (await callerAt(req, reply)).save(req.params.table, 'insert', req.body.rows, req.body.original))
+    async (req, reply) => (await callerAt(req, reply)).save(req.params.table, 'insert', req.body.rows, req.body.original, req.body.first))
   app.patch<RowsRequest>('/api/v1/tables/:table/rows', { config: open, schema: { body: rowsInput('update', true) } },
     async (req, reply) => (await callerAt(req, reply)).save(req.params.table, 'update', req.body.rows, req.body.original))
   app.get<{ Params: { table: string; id: string } }>('/api/v1/tables/:table/rows/:id', { config: open },

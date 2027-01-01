@@ -70,6 +70,25 @@ function Gap({ field, edit, value }: { field: Field; edit: FieldEdit; value: Cel
   return <span className="ai-gap">{field.kind === 'date' ? `${gap > 0 ? '晚' : '早'} ${Math.abs(gap).toLocaleString()} 天` : `${gap > 0 ? '多' : '少'} ${textOf(field, String(Math.abs(gap)), { ...edit, labels: {} })}`}</span>
 }
 
+/** 一起先新增的，例如新客戶；和下面的一起決定，所以這裡只看不按。 */
+function Before({ first, tables, past }: { first: NonNullable<KeyPreview['first']>; tables: Table[]; past: boolean }) {
+  return <>{first.map(({ table, rows }) => {
+    const fields = tables.find((t) => t.name === table)?.fields ?? []
+    return (
+      <section key={table} className="ai-before">
+        <h3>{past ? '一起新增了' : '先新增'}「{table}」{rows.length} 筆</h3>
+        <ol className="ai-list">{rows.map((r, n) => { const why = past ? [] : reasons(r); return (
+          <li key={n} data-asked={why.length > 0 || undefined}><div className="ai-what">
+            <dl>{r.edits.map((e) => { const f = fields.find((x) => x.name === e.field); return f && <div key={e.field}><dt>{e.field}</dt><dd><b>{e.fresh ? e.labels.new : textOf(f, e.after, e)}</b></dd></div> })}</dl>
+            {why.map((w) => <p key={w} className="ai-why">{w}</p>)}
+            {r.source && <p className="quote">依據：<Quote text={r.source} edits={r.edits} fields={fields} /></p>}
+          </div></li>
+        ) })}</ol>
+      </section>
+    )
+  })}</>
+}
+
 type State = 'open' | 'yes' | 'sent' | 'late' | 'no' | 'back'
 /** at 是送來時的第幾筆；done 是寫入的那一次，改回去時用。 */
 interface Item { at: number; row: KeyPreview['rows'][number]; state: State; done?: { id: string; undo: Change | null } }
@@ -79,7 +98,7 @@ const SAID: Record<Exclude<State, 'open' | 'yes'>, string> = { sent: '已送出�
  * AI 想改、或已經改了什麼：看得到哪一筆、哪一格、前後差多少、依據什麼，點一下就決定。
  * 還沒寫入的是「對」「不要改」，已經寫入的是「對」「改回去」，兩種說法不能混用。
  */
-export function ReviewDialog({ db, id, tables, onDone, onRefused, onJump, onClose }: { db: string; id: string; tables: Table[]; onRefused: (message: string) => void; onDone: (table: string, undo: Change | null, message: string) => Promise<void>; /** 去看表格裡的那一格；changed 是已經決定了幾筆。 */ onJump: (changed: boolean) => void; onClose: (changed: boolean) => void }) {
+export function ReviewDialog({ db, id, tables, onDone, onRefused, onJump, onClose }: { db: string; id: string; tables: Table[]; onRefused: (message: string) => void; onDone: (table: string, undo: Change | null, message: string, /** 一起先新增的。 */ first: { table: string; ids: string[] }[]) => Promise<void>; /** 去看表格裡的那一格；changed 是已經決定了幾筆。 */ onJump: (changed: boolean) => void; onClose: (changed: boolean) => void }) {
   const api = useApi()
   const [shown, setShown] = useState<KeyPreview | null>(null), [items, setItems] = useState<Item[]>([])
   /** 決定了其中幾筆之後，剩下的換了編號。 */
@@ -99,7 +118,7 @@ export function ReviewDialog({ db, id, tables, onDone, onRefused, onJump, onClos
   }, [api, id])
 
   const waiting = items.filter((i) => i.state === 'open').sort((a, b) => a.at - b.at)
-  const finish = async (all: Item[], left: string | null) => {
+  const finish = async (all: Item[], left: string | null, first: { table: string; ids: string[] }[] = []) => {
     // 剩下的都是後來有人改過、不能照著寫的，一起收掉。
     if (left) await api.refuseAiChange(left)
     const count = (s: State) => all.filter((i) => i.state === s).length, wrote = count('yes'), sent = count('sent'), late = count('late') + count('open'), no = count('no') + count('back')
@@ -109,18 +128,18 @@ export function ReviewDialog({ db, id, tables, onDone, onRefused, onJump, onClos
     if (!wrote && !sent && !late) onRefused(`沒有${adding ? '新增' : '改'}，「${table!.name}」維持原樣`)
     else {
       const update = undo.flatMap((u) => u.update ?? []).filter((u) => !back.has(u.id)), remove = undo.flatMap((u) => u.remove ?? []).filter((r) => !back.has(r))
-      await onDone(table!.name, update.length || remove.length ? { update, remove } : null, message)
+      await onDone(table!.name, update.length || remove.length ? { update, remove } : null, [message, ...first.map((f) => `也在「${f.table}」新增了 ${f.ids.length} 筆`)].join('，'), first)
     }
     onClose(false)
   }
   const decide = useAction(async (picked: Item[], yes: boolean) => {
     const mine = new Set(picked.map((i) => i.at)), places = new Map(waiting.map((i, n) => [i.at, n]))
-    let left: string | null, next: Item[]
+    let left: string | null, next: Item[], first: { table: string; ids: string[] }[] | undefined
     if (yes) {
       const edit = picked.flatMap((i) => (typed[i.at] ? [{ row: places.get(i.at)!, values: Object.fromEntries(Object.entries(typed[i.at]!).map(([n, t]) => [n, t.value])) }] : []))
       const r = await api.acceptAiChange(now!, waiting.flatMap((i, n) => (mine.has(i.at) ? [] : [n])), edit)
       const wrote = new Set(r.undo.update?.map((u) => u.id))
-      left = r.left
+      left = r.left; first = r.first
       // 要新增的沒有編號，只知道一共寫入幾筆。
       const state = (i: Item): State => (i.row.id === undefined ? (r.done ? 'yes' : 'sent') : wrote.has(i.row.id) ? 'yes' : r.proposed ? 'sent' : 'late')
       next = items.map((i) => (mine.has(i.at) ? { ...i, state: state(i), done: { id: r.id, undo: r.undo } } : i))
@@ -129,7 +148,7 @@ export function ReviewDialog({ db, id, tables, onDone, onRefused, onJump, onClos
       next = items.map((i) => (mine.has(i.at) ? { ...i, state: 'no' } : i))
     }
     setNow(left); setItems(next); setSwapping(null)
-    if (!next.some((i) => i.state === 'open' && !i.row.stale)) await finish(next, left)
+    if (!next.some((i) => i.state === 'open' && !i.row.stale)) await finish(next, left, first)
   }, () => {})
   const back = useAction(async (picked: Item[]) => {
     const whole = picked.length === items.filter((i) => i.done?.id === picked[0]!.done!.id).length
@@ -156,18 +175,21 @@ export function ReviewDialog({ db, id, tables, onDone, onRefused, onJump, onClos
   if (!shown || !table) return <Dialog title="AI 想改資料" onClose={close}>{failed ? <p className="error" role="alert">{failed}</p> : <p className="hint">讀取中…</p>}<div className="actions"><button onClick={close}>關閉</button></div></Dialog>
   const { change } = shown, busy = decide.busy || back.busy
   const able = waiting.filter((i) => !i.row.stale), doubted = able.filter((i) => reasons(i.row).length), clear = able.filter((i) => !reasons(i.row).length)
-  const one = items.length === 1, no = adding ? '不要新增' : '不要改', undoing = items.filter((i) => i.state === 'yes' && !i.row.stale)
+  // 連在一起的一次決定，不能只要其中一筆。
+  const joined = !!shown.first
+  const one = items.length === 1 || joined, no = adding ? '不要新增' : '不要改', undoing = items.filter((i) => i.state === 'yes' && !i.row.stale)
   const held = !past && table.gate?.holds && (adding ? table.gate.add : shown.fields.some((f) => table.gate!.fields.includes(f)))
   const sourced = items.some((i) => i.row.source)
   // 只有一筆時直接決定它；好幾筆時，有疑問的要一筆一筆按。
   const all = one ? able : clear
   return (
-    <Dialog title={`「${change.key}」${past ? (adding ? '新增了' : '改了') : adding ? '想新增' : '想改'}「${table.name}」${items.length} 筆`} onClose={close} wide>
+    <Dialog title={`「${change.key}」${past ? (adding ? '新增了' : '改了') : adding ? '想新增' : '想改'}${[...shown.first?.map((f) => `「${f.table}」${f.rows.length} 筆`) ?? [], `「${table.name}」${items.length} 筆`].join('和')}`} onClose={close} wide>
       <p className="ai-stand">{past ? <><strong>已經{adding ? '新增' : '改'}好了</strong>，不對就按「改回去」。</> : <><strong>還沒{adding ? '新增' : '改'}</strong>，按「對」才會{held ? `送出，再等${whoText(table.gate!)}同意` : '寫入'}。</>}
         {items.length > 5 && !adding && ` 一共 ${items.length} 筆，差最多的在最上面。`}{!past && !sourced && ' AI 沒有附依據，請自己核對。'}</p>
       {!one && doubted.length > 0 && <p className="notice warn"><strong>有 {doubted.length} 筆要你一筆一筆看</strong>，排在最上面。</p>}
       {!!shown.missed?.length && <div className="notice warn unhandled"><strong>原文裡有 {shown.missed.length} 句沒有對應的修改，</strong>請看 AI 是不是漏了。
         <ul>{shown.missed.map((m, i) => <li key={i}>{m}</li>)}</ul></div>}
+      {shown.first && <><Before first={shown.first} tables={tables} past={past} /><h3 className="ai-then">{past ? '連到它的' : '再新增'}「{table.name}」{items.length} 筆</h3></>}
       <ol className="ai-list">
         {items.map((item) => {
           const { at, row: r, state } = item, why = state === 'open' && !r.stale ? reasons(r) : [], name = r.name ?? `第 ${at + 1} 筆`
@@ -181,7 +203,7 @@ export function ReviewDialog({ db, id, tables, onDone, onRefused, onJump, onClos
                 <dl>{r.edits.map((e) => {
                   const f = table.fields.find((x) => x.name === e.field), mine = typed[at]?.[e.field]
                   return f && <div key={e.field}><dt>{e.field}</dt><dd>{!adding && <><del>{textOf(f, e.before, e)}</del> → </>}
-                    {state === 'open' && !r.stale ? <Editable field={f} edit={e} typed={mine} onType={(t) => setTyped((all) => ({ ...all, [at]: { ...all[at], [e.field]: t } }))} /> : <b>{textOf(f, mine ? mine.value : e.after, mine ? { ...e, labels: { ...e.labels, [String(mine.value)]: mine.label } } : e)}</b>}
+                    {e.fresh ? <b>{e.labels.new}</b> : state === 'open' && !r.stale ? <Editable field={f} edit={e} typed={mine} onType={(t) => setTyped((all) => ({ ...all, [at]: { ...all[at], [e.field]: t } }))} /> : <b>{textOf(f, mine ? mine.value : e.after, mine ? { ...e, labels: { ...e.labels, [String(mine.value)]: mine.label } } : e)}</b>}
                     {!adding && <Gap field={f} edit={e} value={mine ? mine.value : e.after} />}</dd></div>
                 })}</dl>
                 {why.map((w) => <p key={w} className="ai-why">{w}</p>)}

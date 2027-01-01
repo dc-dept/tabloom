@@ -184,6 +184,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .asked-rows li { display: flex; flex-wrap: wrap; gap: 0 12px; padding: 8px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .ai-list { max-height: 56vh; margin: 0; padding: 0; overflow: auto; list-style: none; border-top: 1px solid var(--line); }
 .ai-list li { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; padding: 12px 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.ai-before h3, .ai-then { margin: 12px 0 4px; font-size: 14px; } .ai-then { margin-bottom: -10px; } .ai-before .ai-list { max-height: none; }
 .ai-what { display: grid; flex: 1 1 280px; gap: 4px; min-width: 0; }
 .ai-where { font-weight: 600; }
 .ai-where .code { margin-left: 8px; color: var(--muted); font-size: 13px; font-weight: 400; }

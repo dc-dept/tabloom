@@ -20,7 +20,7 @@ export interface AiApi {
   'POST /databases/:db/ai-asks/open': { sends: { ask: string }; gives: Ask }
   'POST /databases/:db/ai-changes/:id/seen': {}
   'GET /databases/:db/ai-changes/:id': { gives: KeyPreview }
-  'POST /databases/:db/ai-changes/:id/accept': { sends: { skip?: number[]; edit?: { row: number; values: Record<string, CellValue> }[] } | null; gives: { done: number; skipped: number; undo: Change; /** 寫入的這一次，改回去時用。 */ id: string; /** 還沒決定的那幾筆換了編號。 */ left: string | null; /** 送給負責人、同意後才生效的件數。 */ proposed?: number } }
+  'POST /databases/:db/ai-changes/:id/accept': { sends: { skip?: number[]; edit?: { row: number; values: Record<string, CellValue> }[] } | null; gives: { done: number; skipped: number; undo: Change; /** 寫入的這一次，改回去時用。 */ id: string; /** 還沒決定的那幾筆換了編號。 */ left: string | null; /** 送給負責人、同意後才生效的件數。 */ proposed?: number; /** 一起先新增的。 */ first?: { table: string; ids: string[] }[] } }
   'POST /databases/:db/ai-changes/:id/retarget': { sends: { row: number; to: string } }
   'POST /databases/:db/ai-changes/:id/refuse': { sends: { rows?: number[] } | null; gives: { left: string | null } }
   'POST /databases/:db/ai-changes/:id/undo': { sends: { rows?: string[] } | null; gives: { skipped: number } }

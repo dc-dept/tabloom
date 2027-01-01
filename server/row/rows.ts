@@ -58,6 +58,16 @@ export const linkedToAny = (cat: Catalog, source: Table, link: Field, alias: str
     : `${alias}.${quote(link.name)} = ${list}`
 }
 
+/** 這幾筆裡，還有別的資料連著的是哪幾筆。 */
+export async function linkedRows(db: Db, cat: Catalog, table: Table, ids: string[]): Promise<Set<string>> {
+  const found = new Set<string>(), links = cat.incomingLinks(table.name).filter((l) => !l.field.lookup && l.table.primaryKey)
+  for (const id of ids) for (const l of links) {
+    const { rowCount } = await db.query(`select from ${cat.ref(l.table)} l where ${linkedToAny(cat, l.table, l.field, 'l', '$1')} limit 1`, [[id]])
+    if (rowCount) { found.add(id); break }
+  }
+  return found
+}
+
 /** 只算某一種、某一段時間時的條件；每次查詢都照那個時區的今天重算。 */
 function rollupWhere(cat: Catalog, source: Table, { during, only }: Rollup, as = 'k'): string[] {
   const one = only ? [`${valueExpr(cat, source, cat.field(source, only.field), as)}::text = ${pg.escapeLiteral(only.value)}`] : []

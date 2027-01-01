@@ -22,6 +22,10 @@
   - 只處理其中幾筆時，剩下的換成新的編號（回傳的 `left`）繼續等：送出的內容是整批加密的，換編號才不會讓另一個開著的畫面照舊的編號按到已經變少的那一批。
   - 已經改好的走同一個畫面，可以只改回幾筆，剩下的仍然能改回。直接寫入的按「對」會記成看過（`seen`），不再提醒。
   - 表格上的顏色與「AI 想改成」來自 `AiCells.tsx`，和等同意的共用 `Gate.tsx` 的 `Mark`；只給本人看，因為還沒寫入。
+- 相連的兩件事一次送（`add_rows` 的 `first`，`assistant.ts` 的 `readItems`、`writeFirst`，測試在 `test/aiTogether.test.ts`、`ux/ai-together.test.ts`）：新客戶和他的訂單，AI 照樣在連結欄位寫名稱，tabloom 找到是 `first` 的哪一筆，寫入時才換成編號。
+  - 一起寫入或一起不寫，也只能一起決定；其中一張表的新增要先經過同意時不收，請 AI 分開送。
+  - 有代號（料號）的看代號是不是已經有，名稱一樣、料號不同的算另一筆。
+  - 改回去時先拿掉訂單，再拿掉客戶；後來又有別的資料連到那位客戶，就留著他。
 - AI 直接寫入（`outsideRoutes.ts` 的 `saveFor`、`assistant.ts` 的 `goAhead`，測試在 `test/autoWrite.test.ts`、`ux/ai-auto.test.ts`）：
   - 開關存在 `users.display.aiAuto`（金鑰編號，平台的是 `platform`），只有本人登入網頁才改得到；平台另外要有 `PLATFORM.autoWrite`。
   - 要先送出再決定，所以每一次都留在 `key_changes`，和等本人按的走同一段寫入（`writing.ts`），通知負責人、紀錄與改回去都一樣。

@@ -778,7 +778,7 @@ export interface KeyChange { id: string; key: string; table: string | null; acti
 /** 畫面定時來問的。active 是有沒有還能用的金鑰，沒有就不必一直問；fresh 是上次問過之後，AI 直接改好的。 */
 export interface AiNews { active: boolean; /** AI 改過、建過，或有在等確認的。 */ used: boolean; latest: string; /** 最新的一則建議，變了才需要重新讀。 */ advised: string | null; waiting: KeyChange[]; /** AI 直接寫入，本人還沒說對也沒改回去的。 */ written: KeyChange[]; fresh: KeyChange[] }
 /** 等確認的內容。name 是哪一筆，新增的沒有；stale 是送來之後有人改過，確認時會跳過；repeat 是要新增的，表裡已經有一樣的；doubt 是 AI 說哪裡不確定，check 是 tabloom 覺得要留意的，都要本人決定。 */
-export interface KeyPreview { change: KeyChange; fields: string[]; rows: { /** 表裡的哪一筆；要新增的還沒有。 */ id?: string; name: string | null; /** 代號，名稱很像時才分得出是哪一筆。 */ code?: string; stale: boolean; repeat?: boolean; doubt?: string; check?: string; /** AI 抄下的原文，給本人核對。 */ source?: string; edits: FieldEdit[] }[]; /** AI 附上的整份原文裡，還沒有對應到任何一筆的句子。 */ missed?: string[] }
+export interface KeyPreview { change: KeyChange; fields: string[]; rows: { /** 表裡的哪一筆；要新增的還沒有。 */ id?: string; name: string | null; /** 代號，名稱很像時才分得出是哪一筆。 */ code?: string; stale: boolean; repeat?: boolean; doubt?: string; check?: string; /** AI 抄下的原文，給本人核對。 */ source?: string; edits: FieldEdit[] }[]; /** AI 附上的整份原文裡，還沒有對應到任何一筆的句子。 */ missed?: string[]; /** 一起先新增的，例如新客戶和他的訂單；一起決定，不能只要其中幾筆。 */ first?: { table: string; rows: KeyPreview['rows'] }[] }
 
 /** active 是 false 表示有人在 tabloom 之外移除了限制，對方看得到全部。 */
 export interface MemberLimit extends RowLimit { table: string; active: boolean }
@@ -800,7 +800,7 @@ export interface Row {
 }
 
 /** labels 是連結對象的名稱，用編號查。 */
-export interface FieldEdit { field: string; before: CellValue; after: CellValue; labels: Record<string, string | null> }
+export interface FieldEdit { field: string; before: CellValue; after: CellValue; labels: Record<string, string | null>; /** 連到這一次才要新增的那一筆。 */ fresh?: true }
 /** 整張表最近的一項修改；latest 表示之後沒有人再改過這一格，可以直接改回去。 */
 export interface TableEdit extends FieldEdit { id: string; row: string; name: string | null; at: string; by: string; via: string | null; latest: boolean }
 /** 整張表最近新增、現在還在的一筆。 */

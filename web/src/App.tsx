@@ -688,7 +688,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
           onJump={(changed) => { setReviewing(null); if (changed) setImported((n) => n + 1) }}
           onClose={(changed) => { setReviewing(null); if (changed) setImported((n) => n + 1); if (place.ai) go(id, place.table) }}
           onRefused={(done) => { if (doing) setOutcome({ text: done }); else if (table) arrive(id!, table.name, null, done); setImported((n) => n + 1) }}
-          onDone={async (name, undo, done) => { arrive(id!, name, undo, done); await reload(); setImported((n) => n + 1); go(id, name) }} />}
+          onDone={async (name, undo, done, first) => { for (const f of first) recordFor(id!, f.table, { remove: f.ids }); arrive(id!, name, undo, done); await reload(); setImported((n) => n + 1); go(id, name) }} />}
         {current && place.change && <AskDialog key={place.change} ask={place.change} tables={current.tables} onPart={reload} onShare={({ people, access, tables: see, day, key: by }) => { go(id, place.table); setInviting({ emails: people, access, by, ...(see && { see }), ...(day && { day }) }); setModal('members') }} onClose={() => go(id, place.table)}
           onDone={(name, undo, done) => { arrive(id!, name, undo, done); go(id, name); void reload(); setImported((n) => n + 1) }} />}
         {modal === 'credentials' && (
