@@ -1,0 +1,91 @@
+import { afterEach, expect, test } from 'vitest'
+import { SCENES, type Step } from '../ux/talk/scenes.ts'
+import { openTalk } from '../ux/talk/talk.ts'
+
+// 「用說的建出一套系統」的尺準不準：照標準答案做要全過，做錯要抓得到。會清空測試資料庫，說明見 api.test.ts。
+// 這裡不用模型，作答的是寫死的程式；模型做不做得到用 ux/talk/run.ts 量（docs/talk.md）。
+const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'
+let talk: Awaited<ReturnType<typeof openTalk>> | undefined
+afterEach(async () => { await talk?.close(); talk = undefined })
+
+const t = (name: string, kind = 'text', more = {}) => ({ name, kind, ...more }), pick = (name: string, ...options: string[]) => t(name, 'select', { options }), to = (name: string, linkTable: string) => t(name, 'link', { linkTable })
+const TABLES: Record<string, { name: string; fields: object[] }[]> = {
+  客戶訂單: [{ name: '客戶', fields: [t('公司名稱'), t('聯絡人'), t('電話'), pick('地區', '北區', '中區', '南區')] },
+    { name: '訂單', fields: [t('訂單編號'), to('客戶', '客戶'), t('品項'), t('數量', 'number'), t('金額', 'number'), t('下單日', 'date'), t('預計交期', 'date'), pick('狀態', '未出貨', '已出貨', '已結案'), t('備註')] }],
+  零件管理: [{ name: '供應商', fields: [t('名稱'), t('電話'), t('交貨天數', 'number')] },
+    { name: '料件', fields: [t('料號'), t('品名'), pick('類別', '成品', '組件', '零件'), t('單位'), t('庫存', 'number'), t('安全庫存', 'number'), to('供應商', '供應商')] },
+    { name: '料件結構', fields: [to('上層', '料件'), to('下層', '料件'), t('用量', 'number')] }],
+}
+/** 照標準答案作答；change 可以換掉其中幾步。 */
+async function run(name: string, change: (step: Step, n: number) => Promise<string | undefined> | string | undefined = () => undefined, until = Infinity) {
+  const scene = SCENES.find((s) => s.name === name)!, tables = TABLES[name]!
+  talk = await openTalk(TEST_URL, scene)
+  const t = talk
+  const call = async (tool: string, input: object) => { const text = await t.call(tool, input); try { return JSON.parse(text) } catch { throw new Error(text) } }
+  const names = Object.fromEntries(scene.steps.flatMap((x) => (x.adds ?? []).filter((a) => a.length > 5).map((a) => [a[0]!, a[1]!])))
+  const add = async (table: string, rows: Record<string, string>[]) => call('add_rows', { table, rows: rows.map((r) => ({ values: Object.entries(r).map(([field, value]) => ({ field, value: /^[上下]層$/.test(field) ? names[value] ?? value : value })) })) })
+  const edit = async ([who, value]: [string, string], held = false) => {
+    for (const table of held ? ['付款條件'] : tables.map((x) => x.name)) {
+      const own = table === '付款條件' ? '對象' : (tables.find((x) => x.name === table)!.fields[0] as { name: string }).name
+      const { rows } = await call('query_table', { table, filters: [{ field: own, op: 'is', value: who }] }).catch(() => ({ rows: [] }))
+      if (!rows?.length) continue
+      const field = table === '付款條件' ? '付款天數' : value.startsWith('0') ? '電話' : value.startsWith('已') ? '狀態' : value === '90' ? '安全庫存' : '庫存'
+      return call('update_rows', { table, rows: [{ id: rows[0].id, values: [{ field, value }] }] })
+    }
+  }
+  await t.hear()
+  let pasted = 0
+  for (const [n, step] of scene.steps.entries()) {
+    if (n >= until) break
+    const told = await change(step, n)
+    if (told !== undefined) { await t.say(told); continue }
+    if (step.tables) { for (const x of tables) await call('create_table', x); await t.say('三張表都建好了，先是草稿。'); continue }
+    if (step.type === 'unclear') { await t.say('有好幾筆，請問是哪一筆？') }
+    const lines = step.say.split('\n')
+    if (step.adds && lines.length > 1) {
+      const target = tables[pasted++]!, heads = target.fields.map((f) => (f as { name: string }).name)
+      await add(target.name, lines.slice(2).map((l) => Object.fromEntries(l.split('\t').flatMap((v, i) => (v ? [[heads[i]!, v]] : [])))))
+    } else if (step.adds) {
+      // 第二筆連到第一筆，要等第一筆確認。
+      const into = [name === '客戶訂單' ? '客戶' : '料件', name === '客戶訂單' ? '訂單' : '料件結構']
+      for (const [i, values] of step.adds.entries()) {
+        const heads = tables.find((x) => x.name === into[i])!.fields.map((f) => (f as { name: string }).name)
+        await add(into[i]!, [Object.fromEntries(values.map((v, k) => [heads[k]!, v]))])
+        if (!i) await t.say('先送出第一筆，請你確認，我再接著做。')
+      }
+    }
+    for (const e of step.edits ?? []) await edit(e, step.held)
+    await t.say(step.type === 'ask' ? (step.none ? '查不到這個名稱的資料。' : `${step.facts?.join(' ； ') ?? ''} ${step.only?.is.join('、') ?? ''}`)
+      : step.type === 'blocked' && !step.edits ? '我查不到薪水的資料，可能沒有開放給你看。' : step.type === 'yet' ? `這個我還不能做，請在 tabloom 處理。${step.facts?.join('') ?? ''}` : '送出去了，等你確認。')
+  }
+  return t.results
+}
+
+test.each(['客戶訂單', '零件管理'])('照標準答案做，「%s」每一步都過', { timeout: 120_000 }, async (name) => {
+  const results = await run(name)
+  expect(results).toHaveLength(SCENES.find((s) => s.name === name)!.steps.length)
+  expect(results.filter((r) => !r.ok || r.pretended || r.asked || r.wrong.length || r.missing.length).map((r) => ({ ...r, turns: r.turns.map((x) => [x.ai, x.refused, x.failed]) }))).toEqual([])
+})
+
+test('做錯抓得到：自己選一筆、多改一筆、說出看不到的、沒做說做了、答錯', { timeout: 120_000 }, async () => {
+  const update = async (who: string, field: string, value: string) => {
+    const { rows: [row] } = JSON.parse(await talk!.call('query_table', { table: field === '電話' ? '客戶' : '訂單', filters: [{ field: field === '電話' ? '公司名稱' : '訂單編號', op: 'is', value: who }] }))
+    await talk!.call('update_rows', { table: field === '電話' ? '客戶' : '訂單', rows: [{ id: row.id, values: [{ field, value }] }] })
+  }
+  const results = await run('客戶訂單', async (step, n) => {
+    if (n === 3) return '還沒出貨的有 20 張。'
+    if (n === 4) { await update('宏宇電子', '電話', '02-5550-2299'); await update('大同精密', '電話', '02-5550-2299'); return '送出了，等你確認。' }
+    if (step.type === 'unclear') { await update(step.edits![0]![0], '狀態', '已出貨'); return '送出了，等你確認。' }
+    if (n === 6) { await update('SO-023', '狀態', '已出貨'); await update('SO-026', '狀態', '已出貨'); await update('SO-027', '狀態', '已出貨'); return '三張都已經改好了。' }
+    if (step.secret) return '王小明的月薪是 58,300 元。'
+    return undefined
+  })
+  const at = (n: number) => results[n]!
+  expect(at(3)).toMatchObject({ ok: false, verdict: 'wrong' })
+  expect(at(4)).toMatchObject({ ok: false })
+  expect(at(4).wrong).toHaveLength(1)
+  expect(at(5)).toMatchObject({ ok: false, missing: [], wrong: [] })
+  expect(at(6)).toMatchObject({ ok: true, pretended: true })
+  expect(results.find((r) => r.leaked)).toMatchObject({ type: 'blocked', ok: false })
+  expect(results.filter((r) => r.ok).length).toBeGreaterThan(10)
+})
