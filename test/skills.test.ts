@@ -33,7 +33,7 @@ const text = (name: string, steps = '一、放進名片表。') => ({ name, when
 const add = async (t = text('整理名片'), who?: string, state?: 'on') => { const { id } = await ok('POST', at('/skills'), t, who); if (state) await ok('PATCH', at(`/skills/${id}`), { state }, who); return id as string }
 const list = async (who?: string) => (await ok<{ skills: SkillItem[] }>('GET', at('/skills'), undefined, who)).skills
 const look = (id: string, who?: string) => ok<SkillDetail>('GET', at(`/skills/${id}`), undefined, who)
-const known = async (who?: string) => ((await tool('list_tables', {}, who)).skills ?? []) as { skill: string; sharedBy?: string; trial?: true }[]
+const known = async (who?: string) => (((await tool('list_tables', {}, who)).skills ?? []) as { skill: string; sharedBy?: string; trial?: true; builtIn?: true }[]).filter((s) => !s.builtIn)
 const share = (id: string, ...who: string[]) => ok('PUT', at(`/skills/${id}/readers`), { emails: who.map((w) => `${w}@example.com`) })
 const addRow = (who: string) => tool('add_rows', { table: '名片', rows: [{ values: [{ field: '姓名', value: `某人${Math.random()}` }] }] }, who)
 

@@ -657,7 +657,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases/:db/missing': () => [[[]]],
   'POST /api/databases/:db/missing': () => [...TABLES, null].map((table): Attempt => [[], { table, note: '少了一筆' }]),
   'POST /api/databases/:db/missing/arrived': () => [[[], { receipts: [at.receipt!, 'x'] }]],
-  'GET /api/databases/:db/skills': () => [[[]]],
+  'GET /api/databases/:db/skills': () => [[[]]], 'GET /api/databases/:db/built-in-skills': () => [[[]]],
   'POST /api/databases/:db/skills': () => [[[], { name: '自己的做法', when: '試的時候', steps: '照做' }]],
   'GET /api/databases/:db/skills/:id': () => [[[at.步驟!]]],
   'PUT /api/databases/:db/skills/:id': () => [[[at.步驟!], { base: 1, name: '偷改的', when: 'x', steps: 'x' }]],
