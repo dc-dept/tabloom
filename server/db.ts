@@ -16,24 +16,34 @@ const LIMITS = { statement_timeout: '30s', idle_in_transaction_session_timeout: 
 const pooled = new WeakSet<pg.ClientBase>()
 /** 經過連線池、而且只能讀的連線。 */
 const reading = new WeakSet<pg.ClientBase>()
+/** 一個帳號好幾個人用時，這條連線是替誰開的。 */
+const asking = new WeakMap<pg.ClientBase, string>()
+/**
+ * 資料列的規則用這個設定分辨是誰（access/limits.ts）。沒有說是誰時比不到任何一筆，所以漏了只會看不到，不會看到別人的。
+ * 只有群組共用的帳號會用到；那些帳號的密碼不離開伺服器，使用的人改不了這個設定。
+ */
+export const ME = 'tabloom.me'
+/** 這個交易是替誰做的；用管理者的連線換成群組的帳號時要說。 */
+export const askFor = (tx: pg.ClientBase, email: string) => tx.query('select set_config($1, $2, true)', [ME, email])
 
 /**
  * 剛連上時設定時限。代管的 PostgreSQL 前面常有連線池（PgBouncer）：它不收開頭就帶的設定，而且每個交易可能換一條連線，
  * 設在連線上會影響別人。經過連線池時，看到的程序編號和真正的不同，這時改成每個交易各自設定。
  */
-export async function prepare(c: pg.ClientBase, /** 停用的資料庫：由 PostgreSQL 擋下所有的修改。 */ readOnly = false) {
+export async function prepare(c: pg.ClientBase, /** 停用的資料庫：由 PostgreSQL 擋下所有的修改。 */ readOnly = false, /** 群組共用的帳號：現在是誰。 */ me: string | null = null) {
   const limits = readOnly ? { ...LIMITS, default_transaction_read_only: 'on' } : LIMITS
   const { rows: [r] } = await c.query<{ direct: boolean; allowed: number }>(
-    `select x.direct, current_setting('max_connections')::int as allowed, ${Object.entries(limits).map(([name, value]) => `case when x.direct then set_config('${name}', '${value}', false) end`).join(', ')}
-       from (select pg_backend_pid() = $1 as direct) x`, [(c as unknown as { processID: number | null }).processID ?? 0])
-  if (!r!.direct) { pooled.add(c); if (readOnly) reading.add(c) }
+    `select x.direct, current_setting('max_connections')::int as allowed, ${Object.entries(limits).map(([name, value]) => `case when x.direct then set_config('${name}', '${value}', false) end`).join(', ')},
+            case when x.direct and $2::text is not null then set_config('${ME}', $2, false) end
+       from (select pg_backend_pid() = $1 as direct) x`, [(c as unknown as { processID: number | null }).processID ?? 0, me])
+  if (!r!.direct) { pooled.add(c); if (me !== null) asking.set(c, me); if (readOnly) reading.add(c) }
   return r!
 }
 const SETTINGS = `${Object.entries(LIMITS).map(([name, value]) => `set local ${name} = '${value}'`).join('; ')}`
 
 export const isPooled = (c: pg.ClientBase) => pooled.has(c)
 /** 開始一個交易；經過連線池時一併設定時限。 */
-export const begin = (tx: pg.ClientBase, mode = '') => tx.query(`begin ${mode || (reading.has(tx) ? 'read only' : '')}${isPooled(tx) ? `; ${SETTINGS}` : ''}`)
+export const begin = (tx: pg.ClientBase, mode = '') => tx.query(`begin ${mode || (reading.has(tx) ? 'read only' : '')}${isPooled(tx) ? `; ${SETTINGS}${asking.has(tx) ? `; set local ${ME} = ${pg.escapeLiteral(asking.get(tx)!)}` : ''}` : ''}`)
 
 export function createPool(config: pg.PoolConfig, budget?: Budget) {
   const options: pg.PoolConfig = {
@@ -58,6 +68,29 @@ export function createPool(config: pg.PoolConfig, budget?: Budget) {
 export type Db = pg.Pool | pg.PoolClient
 
 export const quote = pg.escapeIdentifier
+
+/** 經過連線池時，是誰只能說在交易裡，所以單獨的一句查詢也包成交易。 */
+export function alwaysAsked(pool: pg.Pool) {
+  const run = async (...args: unknown[]) => {
+    const c = await pool.connect(), ask = () => (c.query as (...a: unknown[]) => Promise<unknown>)(...args)
+    let broken: Error | undefined
+    try {
+      if (!isPooled(c)) return await ask()
+      await begin(c)
+      const result = await ask()
+      await c.query('commit')
+      return result
+    } catch (e) {
+      if (isUnanswered(e)) broken = e as Error
+      else if (isPooled(c)) await c.query('rollback').catch((err: Error) => { broken = err })
+      throw e
+    } finally {
+      c.release(broken)
+    }
+  }
+  pool.query = run as unknown as typeof pool.query
+  return pool
+}
 
 export async function transaction<T>(pool: pg.Pool, run: (tx: pg.PoolClient) => Promise<T>): Promise<T> {
   const tx = await pool.connect()

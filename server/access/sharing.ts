@@ -124,7 +124,7 @@ export const createSharing = ({ pool, databases, metaOf, load, mentionsUnseen, h
   }
   const preview = async (req: DbRequest, to: string, name: string, limit: RowLimit) => {
     const by = await requireDecider(req, name, false), { email } = await databases.memberOf(dbOf(req), to), { target, cat } = await load(req)
-    return previewLimit(target, by?.cat ?? cat, (by?.cat ?? cat).table(name), limit, email)
+    return previewLimit(target, by?.cat ?? cat, (by?.cat ?? cat).table(name), limit, to.startsWith(GROUP) ? null : email)
   }
 
   /** 這張表每個人看得到多少；只說這一張，別張表、邀請與期限仍然只有管理者知道。 */
