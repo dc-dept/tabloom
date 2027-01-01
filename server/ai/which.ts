@@ -13,8 +13,8 @@ function common(a: string, b: string) {
   return best.trim()
 }
 
-/** 還有哪幾筆也符合這句話；changed 是要改成的內容，不能拿來認是哪一筆。看得到的範圍由 db 的帳號決定。 */
-export async function alsoFits(db: Db, cat: Catalog, table: Table, row: Row, source: string, changed: Record<string, CellValue>): Promise<string[]> {
+/** 還有哪幾筆也符合這句話，第一個是 row 自己；沒有別筆時是空的。changed 是要改成的內容，不能拿來認是哪一筆。看得到的範圍由 db 的帳號決定。 */
+export async function alsoFits(db: Db, cat: Catalog, table: Table, row: Row, source: string, changed: Record<string, CellValue>): Promise<{ id: string; text: string }[]> {
   const said = source.toLowerCase(), label = table.fields.find((f) => f.name === table.labelField), code = codeField(table)?.name
   const filters: Filter[] = []
   for (const f of table.fields) {
@@ -35,5 +35,6 @@ export async function alsoFits(db: Db, cat: Catalog, table: Table, row: Row, sou
   if (code && others.some((r) => r.values[code] && source.includes(String(r.values[code])))) return []
   // 後面又說了「濾網那個」，名稱對得比較多的就是那一筆。
   const hits = (r: Row) => { const name = nameOf(r); return Array.from(name.slice(1), (_, i) => name.slice(i, i + 2)).filter((two) => source.includes(two)).length }, own = hits(row)
-  return others.filter((r) => hits(r) >= own).map((r) => [code ? r.values[code] : null, nameOf(r)].filter(Boolean).join(' ') || `#${r.id}`).slice(0, 5)
+  const fits = others.filter((r) => hits(r) >= own).slice(0, 5)
+  return fits.length ? [row, ...fits].map((r) => ({ id: r.id!, text: [code ? r.values[code] : null, nameOf(r)].filter(Boolean).join(' ') || `#${r.id}` })) : []
 }
