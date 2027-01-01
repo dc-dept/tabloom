@@ -5,7 +5,7 @@ import type { Catalog } from '../table/catalog.ts'
 import { quote, transaction, type Db } from '../db.ts'
 import { UserError } from '../errors.ts'
 import { conditionOf } from '../access/limits.ts'
-import { checkOpen, codeField, getRows, saveCells } from './rows.ts'
+import { checkOpen, codeField, getRows, linkedFrom, saveCells } from './rows.ts'
 import { Secrets } from '../secrets.ts'
 import { held, refsIn } from '../access/seen.ts'
 import { collect, handsFor, MOST, putBack, seesAllOf, type Collected, type Deep, type Hands } from './deep.ts'
@@ -99,6 +99,14 @@ export class Trash {
       const found = hands ? await hands.lend(tx, look) : await look()
       return { many: !found, unseen: how === 'system' && (!found || !await seesAllOf(tx, found.places)) }
     })
+  }
+
+  /** 哪幾筆有別的資料連著，他看不到的也算；只說是哪幾筆，不說被什麼連著。 */
+  async linked(target: pg.Pool, cat: Catalog, table: Table, ids: string[], owner: Owner): Promise<Set<string>> {
+    const seen = await linkedFrom(target, cat, table, ids)
+    if (!ids.length || cat.deep.get(table.name) !== 'system') return seen
+    const all = await this.#manager(owner.database)
+    return new Set([...seen, ...await linkedFrom(all.pool, all.cat, all.cat.table(table.name), ids)])
   }
 
   /** 刪除資料並保留一份；回傳保留的編號，無法復原的表格回傳 null。交易失敗時要用 forget 清掉。 */

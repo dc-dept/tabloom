@@ -221,3 +221,14 @@ test('救回時一定要連的對象已經不在，就不放那一筆，並說�
     expect([back.left, (await state()).訂單.length]).toEqual([[{ why: expect.stringContaining('有 1 筆') }], 3])
   } finally { await pool.query(`drop table ${SCHEMA}.出貨, ${SCHEMA}.倉`) }
 })
+
+test('整批改回匯入時，他看不到的資料連著的那幾筆也留著', async () => {
+  await limit('備忘', { match: 'all', filters: [], hidden: true })
+  const zone = { timeZone: 'Asia/Taipei', check: false }
+  await ok('POST', url('tables', '客戶', 'import'), { fields: ['id', '名稱'], rows: [['7', '新一'], ['8', '新二']], file: '新客戶.xlsx', ...zone }, 'part')
+  await pool.query(`insert into ${SCHEMA}.備忘 values (7, '機密約定', 7)`)
+  const { imports: [one] } = await ok('GET', url('tables', '客戶', 'history'), undefined, 'part')
+  const done = await ok('POST', url('tables', '客戶', 'history', 'revert'), { id: one.id }, 'part')
+  expect([done.removed, done.linked, JSON.stringify(done)]).toEqual([1, 1, expect.not.stringMatching(/備忘|機密/)])
+  expect([(await state()).客戶.length, (await state()).備忘.at(-1)]).toEqual([3, '7:機密約定:7'])
+})
