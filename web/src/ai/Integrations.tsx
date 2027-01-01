@@ -84,7 +84,7 @@ const tookText = (l: Link) => {
   if (l.kind === 'hook' || l.state === 'fresh') return ''
   if (!l.took) return '記不到它拿了什麼'
   const rows = l.took.reduce((n, t) => n + t.rows, 0)
-  return l.took.length ? `${TOOK_DAYS} 天拿了 ${rows.toLocaleString('zh-TW')} 筆` : l.usedAt ? `${TOOK_DAYS} 天沒有拿資料的紀錄` : ''
+  return l.took.length ? `${TOOK_DAYS}\u00a0天拿了 ${rows.toLocaleString('zh-TW')} 筆` : l.usedAt ? `${TOOK_DAYS}\u00a0天沒有拿資料的紀錄` : ''
 }
 
 /** 對方有沒有照名單。數字是它自己回報的，tabloom 只能核對對不對得上。 */

@@ -717,7 +717,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
         {modal === 'askMore' && <AskMoreDialog db={id!} name={database!.name} onOpen={() => { close(); void reloadDatabases(); void reload() }} onClose={close} />}
         {modal === 'members' && <MembersDialog onHeirs={database!.owner ? () => void handoff.load().then(() => setModal('heirs')) : null} start={inviting} tables={current?.tables ?? []} database={database!} me={me} company={company} onGroups={() => setModal('groups')} onHanded={() => { close(); void reloadDatabases().then(reload) }} onAccounts={() => setModal('accounts')} onReview={() => setModal('access')} onClose={() => { close(); /* 剛邀請的同事，人員欄位馬上就挑得到。 */ void reloadDatabases().then(reload); void handoff.load(); inviting?.back?.() }} />}
         {covered && (
-          <p className="toast" role="status">
+          <p className="toast covered" role="status">
             <span><strong>{covered.count === 1 ? `「${covered.first.field}」看起來是敏感資料` : `新的內容有 ${covered.count} 欄看起來是敏感資料`}</strong>，部門與全公司先{covered.count > 1 ? '收起來了' : covered.first.how === 'mask' ? '只看得到一部分' : '看不到'}。負責人可以在「誰看得到」打開。</span>
             <button className="icon" aria-label="關閉訊息" onClick={() => setCovered(null)}>✕</button>
           </p>
