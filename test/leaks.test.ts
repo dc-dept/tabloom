@@ -656,6 +656,7 @@ const claimsOn = (table: string, field: string, ids: string[]) => {
 /** 和資料庫無關的 API：誰能用。admin 是只有系統管理員，me 是登入的人，open 是還沒登入也能用，key 是只認金鑰，登入了也不能用（內容見 data.test.ts）。 */
 const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
   'GET /api/version': ['open'],
+  'GET /api/v1/connect': ['key'], 'POST /api/v1/connect': ['key', { way: 'account', system: 'x', purpose: 'x' }],
   'GET /api/me': ['open'], 'PUT /api/me/display': ['me', { mode: 'dark', size: 100, density: 'normal', theme: null }], 'PUT /api/me/toured': ['me', { chapter: null }], 'GET /api/me/ai': ['me'], 'PUT /api/me/ai': ['me', { on: false }], 'PUT /api/brand': ['admin', { name: '', color: null, logo: null }], 'POST /api/login': ['open'], 'GET /api/auth/oidc/login': ['open'],
   'GET /api/playground': ['admin'], 'POST /api/playground/reset': ['admin', { tables: [] }],
   'GET /api/backup': ['admin'], 'PUT /api/backup': ['admin'],
@@ -1213,6 +1214,14 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
       for (const f of columns) await both('tell_keeper', 'POST', '/api/v1/tell', t, { about: 'wrong', table: t, id, changes: [{ field: f, value: '密客' }] }, [t, f, id, '密客'])
     }
   }
+  // 準備對接：看不到的表與欄位選不進去，也說不出有沒有；說明裡只有本人看得到的。
+  await ask('connect_guide', 'GET', '/api/v1/connect', undefined, [])
+  for (const t of targets) {
+    await ask('connect_guide', 'GET', `/api/v1/connect?table=${t}`, undefined, [t])
+    const about = { system: '系統', purpose: '測試' }
+    for (const body of [{ way: 'read', ...about, tables: [{ table: t }] }, ...columns.flatMap((f) => [{ way: 'read', ...about, tables: [{ table: t, fields: [f] }] }, { way: 'write', ...about, tables: [{ table: t, match: [f], fields: [f] }] }])])
+      await (turn++ % 2 ? ask('prepare_connection', 'POST', '/api/v1/connect', body, [t, ...columns]) : ask('prepare_connection', 'POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'prepare_connection', arguments: body } }, [t, ...columns]))
+  }
   for (const t of targets) {
     for (const f of columns) {
       for (const value of ['密客', '密P5', '甲', '1', '研發', '重要']) {
@@ -1225,7 +1234,7 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
   }
   vi.restoreAllMocks()
   expect(found).toEqual([])
-  expect([...worked].toSorted()).toEqual(['check_answer', 'list_changes', 'list_doubts', 'list_tables', 'query_table', 'tell_keeper', ...(access === 'view' ? [] : ['add_rows', 'update_rows']), ...(access === 'edit' ? ['create_table'] : [])].toSorted())
+  expect([...worked].toSorted()).toEqual(['check_answer', 'connect_guide', 'prepare_connection', 'list_changes', 'list_doubts', 'list_tables', 'query_table', 'tell_keeper', ...(access === 'view' ? [] : ['add_rows', 'update_rows']), ...(access === 'edit' ? ['create_table'] : [])].toSorted())
   expect(await guarded(who)).toEqual(before)
 }, LONG)
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ASK_KINDS, emptyAsk, LINK_STATES, OVERLAP, WAYS, type AskKind, type Handed, type Link, type LinkAsk, type LinkRequest, type Links } from '../../../shared/ai/integration.ts'
+import { ASK_KINDS, emptyAsk, keyAt, LINK_STATES, OVERLAP, WAY_HINT, WAYS, type AskKind, type Handed, type Link, type LinkAsk, type LinkRequest, type Links } from '../../../shared/ai/integration.ts'
 import { isBorrowed, KEY_DAYS, type Database, type ProgramTable, type Table } from '../../../shared/types.ts'
 import { writeSample } from '../../../shared/ai/howto.ts'
 import { useApi, type DatabaseApi } from '../api.ts'
@@ -7,7 +7,7 @@ import { RemoveButton } from '../database/DatabaseDialogs.tsx'
 import type { Duty } from '../notify/Reminders.tsx'
 import { HOME } from '../platform/hosted.ts'
 import { useAction } from '../ui/dialogs.tsx'
-import { keyAt, linksHref } from '../ui/place.ts'
+import { linksHref } from '../ui/place.ts'
 import { useShared } from '../ui/shared.ts'
 import { Hint } from '../ui/ui.tsx'
 import { Connection, Key, Token } from './AccountsDialog.tsx'
@@ -15,7 +15,6 @@ import { day, lasts, short, when, WriteTables } from './ProgramsDialog.tsx'
 
 // 系統對接：一頁看完誰在用、怎麼接，申請、核可、換、停用都在這裡。金鑰只給本人看：點連結就看到，按複製就拿到。
 
-const WAY_HINT: Record<AskKind, string> = { read: '對方用金鑰來查選好的表，不能修改', write: '對方的程式把資料寫進選好的表，每一筆都有紀錄', account: '報表工具直接連到資料庫，看得到所有的表' }
 const isAsk = (l: Link): l is Link & { kind: AskKind } => l.kind !== 'hook'
 
 /** 要提醒的，和「要處理的」其他事放在一起。 */

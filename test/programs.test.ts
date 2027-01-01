@@ -238,8 +238,9 @@ test('看不到的那一筆撞到時，只說撞到了；離開又加回來的�
 test('新增要先經過同意的表：先等同意，重送不會越積越多', async () => {
   await ok('POST', url('tables'), { name: '規格', fields: [{ name: '代號', kind: 'text' }, { name: '值', kind: 'number' }] })
   await ok('POST', url('tables', '規格', 'rules'), { kind: 'unique', fields: ['代號'] })
-  await ok('PUT', url('tables', '規格', 'gate'), { fields: [], add: true, del: false, only: null, people: [ids.owner] })
+  // 先開好金鑰，這張表後來才變成重要的；先開好的照樣能用。
   const { token } = await open({ tables: [{ table: '規格', match: ['代號'], fields: ['值'] }], create: false })
+  await ok('PUT', url('tables', '規格', 'gate'), { fields: [], add: true, del: false, only: null, people: [ids.owner] })
   for (const 值 of [1, 2, 2]) expect(await ok('PUT', v1('規格', 'rows'), { rows: [{ 代號: 'Z1', 值 }] }, token)).toMatchObject({ added: 0, updated: 0, waiting: 1 })
   expect((await pool.query(`select count(*)::int as n from tabloom.proposals where state = 'waiting'`)).rows).toEqual([{ n: 1 }])
   expect(await read('規格')).toEqual([])

@@ -78,3 +78,24 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：申請、核可�
     for (const p of [mine, boss]) expect(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
   } catch (e) { await shot(mine, '失敗-本人'); await shot(boss, '失敗-負責'); throw e } finally { await mine.context().close(); await boss.context().close(); await world.close() }
 })
+
+test('AI 準備好的申請：點連結看過、按送出，馬上看到金鑰', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/tables', { name: '測試計畫', fields: [{ name: '計畫編號', kind: 'text' }, { name: '進度', kind: 'number' }] })
+  const { token } = await world.call('POST', '/my-keys', { name: '我的 AI', tables: ['測試計畫'], write: false, create: false, days: 30 }) as { token: string }
+  const page = await world.open(browser, { phone: true })
+  page.setDefaultTimeout(8000)
+  try {
+    const link = await page.evaluate(async (t) => {
+      const r = await fetch('/mcp', { method: 'POST', credentials: 'omit', headers: { authorization: `Bearer ${t}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'prepare_connection', arguments: { way: 'read', system: '每月看板', purpose: '放到部門看板', tables: [{ table: '測試計畫', fields: ['進度'] }] } } }) })
+      return (await r.json()).result.structuredContent.link as string
+    }, token)
+    await page.evaluate((hash) => { location.hash = hash }, new URL(link).hash)
+    await expect.poll(() => page.getByLabel('哪個系統').inputValue()).toBe('每月看板')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-手機-6-AI準備的.png` })
+    await page.getByRole('button', { name: '送出' }).click()
+    await page.getByRole('textbox', { name: '金鑰' }).waitFor()
+    await page.getByRole('button', { name: '複製', exact: true }).click()
+    await page.getByRole('button', { name: '已複製' }).waitFor()
+  } finally { await world.close() }
+})

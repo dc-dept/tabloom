@@ -187,7 +187,7 @@ test('平台的 AI 只能用本人勾選過的表格與動作', async () => {
   // 以前勾選過能改能建表的，現在也只能查詢與告訴維護的人；勾選時也不會存起來。
   await pool.query('update tabloom.member_keys set can_write = true, can_create = true')
   const names = async (headers = {}) => (await rpc('tools/list', {}, headers)).json().result.tools.map((t: { name: string }) => t.name)
-  const can = ['list_tables', 'query_table', 'get_row', 'list_changes', 'check_answer', 'tell_keeper']
+  const can = ['list_tables', 'query_table', 'get_row', 'list_changes', 'check_answer', 'tell_keeper', 'connect_guide', 'prepare_connection']
   expect([await names(), await names({ 'x-person': 'amy' })]).toEqual([can, can])
   const count = async () => (await pool.query(`select (select count(*)::int from ${SCHEMA}.open) as rows, (select count(*)::int from tabloom.key_changes) as changes`)).rows[0]
   const was = await count()

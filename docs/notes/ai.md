@@ -10,9 +10,10 @@
   - `program_tables` 記的是名稱，跟著 `meta.renameTable`、`rewriteViews` 改（`followPrograms`），所以改名後程式照原本的名稱仍然能寫；舊名稱後來給了別欄或別張表時不猜，請他改寫。以後新增用名稱存的設定時，照樣加進 `meta.ts` 的那兩份清單。
   - 重設密碼、停用帳號時（`auth.ts` 的 `#lockOut`）AI 的金鑰刪除，程式用的只停下來：本人回來按「恢復」，不回來由管理者「接手」，金鑰不變。
   - 誰建的記在 `tabloom.made_tables`，金鑰刪掉仍然留著。上限是一個人一小時 5 張、一把金鑰 30 張。沒寫說明、和別張很像、金鑰剩 14 天，在「要處理的」提醒（`useProgramDuties`）；很久沒人用、停止更新與換人負責走原本的 `idle.ts`、`care.ts`、`handoff.ts`。程式寫入不算「有人用」，只有查詢算。
-- 系統對接（`server/ai/integrations.ts`、`granting.ts`、`integrationRoutes.ts`、`Integrations.tsx`，網址是 `#編號?links=list`，測試在 `test/integrations.test.ts`、`ux/integrations.test.ts`）：申請存在 `tabloom.integrations`，接好的仍然是原本的 `keys`、`programs`、`accounts`，沒有另外一份。網頁是根本，AI 以後也只呼叫 `integrating` 的同一份功能。
+- 系統對接（`server/ai/integrations.ts`、`granting.ts`、`integrationRoutes.ts`、`Integrations.tsx`，網址是 `#編號?links=list`，測試在 `test/integrations.test.ts`、`ux/integrations.test.ts`）：申請存在 `tabloom.integrations`，接好的仍然是原本的 `keys`、`programs`、`accounts`，沒有另外一份。網頁是根本，AI 也只呼叫 `integrating` 的同一份功能。
   - 誰要同意只寫在 `parts`：查詢與資料庫帳號是管理者，程式金鑰只有**多用到**重要的表時（`granting.ts` 的 `importantIn`，現在的意思是設了「要先同意才能改」）由那些表能同意的人。自己就能同意的當場做好。用舊的「讓程式寫入」直接開也走同一份檢查，繞不過。這兩點是先照建議做的，要換就改這兩個地方。
-  - 金鑰在核可時產生一把沒有人知道的（`handed` 是 false），申請的人按「拿金鑰」才換成真的；期限從那時開始算。核可的回應裡沒有金鑰。申請來的金鑰管理者不能換成自己知道的（`databases.ts` 的 `#mine`），只能停用、延長、刪除，本人離開後才能接手。
+  - 金鑰在核可時產生一把沒有人知道的（`handed` 是 false），申請的人打開 `?links=key-read-3` 這種連結（通知、AI 的回答、剛送出時都直接到那裡）或按「拿金鑰」才換成真的；期限從那時開始算。按了複製（`/links/…/got`）或對方用過才算拿到，在那之前再打開會換一把新的，所以不小心關掉也不必找人。網址裡沒有金鑰，別人打開只看到一句話。核可的回應裡沒有金鑰。申請來的金鑰管理者不能換成自己知道的（`databases.ts` 的 `#mine`），只能停用、延長、刪除，本人離開後才能接手。
+  - AI 的工具在 `server/ai/connecting.ts`：`connect_guide` 說明接法、範例與他的對接現在怎樣，`prepare_connection` 只存草稿，HTTP 是 `/api/v1/connect`。送出、核可、停用與金鑰都沒有工具；表與欄位先用 AI 看得到的範圍檢查，才不會說出沒開放的名稱。範例和網頁用同一份 `shared/ai/howto.ts`。共用的金鑰不是某個人，不能用。
   - 查詢金鑰不會超過申請的人：`limitsFor` 帶過他的列條件與遮住的欄位，沒選的欄位藏起來。改範圍時，沒有改到的表照原本的，不然會把管理者後來另外收緊的放寬。
   - 換金鑰時舊的放在 `old_hash`，7 天內兩把都能用；資料庫帳號只有一組密碼，做不到。停用時舊的一起失效。
   - 資料庫帳號的期限用 `VALID UNTIL`，停用用 `NOLOGIN`，都由 PostgreSQL 擋；還連著的由 `closeLapsed` 一小時內中斷。恢復封存的資料庫時（`#limitAccounts`）不能把停用的一起打開。

@@ -210,3 +210,39 @@ test('以前開的金鑰沒有期限，照常能用', async () => {
   await ok('POST', url('keys'), { name: '有期限', tables: ['規格'], days: 30 })
   expect((await links()).links[1]!.expiresAt).not.toBeNull()
 })
+
+test('AI 說明怎麼接、準備申請；送出、核可與金鑰都只在網頁，AI 停掉時照樣做得完', async () => {
+  await ok('PUT', url('members', ids.maker!, 'limits', '規格'), { match: 'all', filters: [], columns: { 成本: 'hide' } })
+  const { token: mine } = await ok('POST', url('my-keys'), { name: '我的 AI', tables: ['測試', '規格'], write: false, create: false, days: 30 }, 'maker')
+  const call = async (name: string, args: object, token = mine) => {
+    const { body } = await send('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, token)
+    return { failed: !!body.result.isError, text: body.result.content[0].text as string, ...body.result.structuredContent }
+  }
+  const guide = await call('connect_guide', { table: '測試' })
+  expect(guide.ways.map((w: { way: string }) => w.way)).toEqual(['read', 'write', 'account'])
+  expect([guide.text.includes('/api/v1/tables'), guide.text.includes('編號'), guide.mine]).toEqual([true, true, []])
+  // 看不到的欄位選不進去，說法和沒有這一欄一樣。
+  const a = { way: 'read', system: '月報', purpose: '每月產出報告' }
+  const [hidden, none] = [await call('prepare_connection', { ...a, tables: [{ table: '規格', fields: ['成本'] }] }), await call('prepare_connection', { ...a, tables: [{ table: '規格', fields: ['沒有'] }] })]
+  expect([hidden.failed, hidden.text.replace('成本', '沒有')]).toEqual([true, none.text])
+  const draft = await call('prepare_connection', { ...a, tables: [{ table: '規格' }] })
+  expect(draft).toMatchObject({ failed: false, state: 'draft', approvers: ['owner@example.com'] })
+  // 再準備一次是改同一份；負責的人還看不到，金鑰也還沒有。
+  expect((await call('prepare_connection', { ...a, days: 30, tables: [{ table: '測試', fields: ['編號'] }] })).link).toBe(draft.link)
+  expect([(await links()).requests, await news(), await news('maker'), (await links('maker')).links]).toEqual([[], [], ['draft 月報'], []])
+  const [r] = (await links('maker')).requests
+  expect(r).toMatchObject({ byAi: true, days: 30, tables: [{ table: '測試', fields: ['編號'] }] })
+  expect(draft.link).toContain(`?links=${r!.id}`)
+  // 本人在網頁送出，負責的人核可；AI 只拿得到領金鑰的連結。
+  const { kind, system, purpose, days, tables, create, remove, access } = r!
+  await ok('PUT', url('integrations', r!.id), { ask: { kind, system, purpose, days, tables, create, remove, access } }, 'maker')
+  await ok('POST', url('integrations', r!.id, 'approve'), undefined)
+  const [link] = (await links('maker')).links, ready = await call('connect_guide', {})
+  expect(ready.mine).toMatchObject([{ system: '月報', state: '等著拿金鑰' }])
+  expect(ready.mine[0].link).toContain(`?links=key-read-${link!.id}`)
+  const { token } = await ok('POST', url('links', 'read', link!.id, 'token'), { keep: false }, 'maker')
+  expect((await call('connect_guide', {})).text).not.toContain(token)
+  // 查詢用的共用金鑰不是某個人，不能替人申請；HTTP 也一樣。
+  expect([(await call('prepare_connection', { ...a, tables: [{ table: '測試' }] }, token)).failed, (await send('GET', '/api/v1/connect', undefined, token)).status]).toEqual([true, 403])
+  expect((await send('GET', '/api/v1/connect?way=read', undefined, mine)).body.ways).toHaveLength(1)
+})

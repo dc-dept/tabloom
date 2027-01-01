@@ -32,8 +32,6 @@ export const findHref = (db: string, text: string) => `#${encodeURIComponent(db)
 export const todoHref = (db: string) => `#${encodeURIComponent(db)}?todo=1`
 
 /** 系統對接：申請、核可與管理。 */
-/** 直接打開那一把金鑰；連結裡沒有金鑰，本人登入才看得到。 */
-export const keyAt = (kind: string, id: string) => `key-${kind}-${id}`
 export const linksHref = (db: string, at = 'list') => `#${encodeURIComponent(db)}?links=${encodeURIComponent(at)}`
 
 /** 互相關聯的表一起改；table 是最上面那一張。 */

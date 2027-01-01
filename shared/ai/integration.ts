@@ -9,6 +9,10 @@ export type LinkKind = keyof typeof WAYS
 export type AskKind = Exclude<LinkKind, 'hook'>
 export const ASK_KINDS = ['read', 'write', 'account'] as const satisfies readonly AskKind[]
 
+export const WAY_HINT: Record<AskKind, string> = { read: '對方用金鑰來查選好的表，不能修改', write: '對方的程式把資料寫進選好的表，每一筆都有紀錄', account: '報表工具直接連到資料庫，看得到所有的表' }
+/** 放在網址裡，直接打開那一把金鑰；網址裡沒有金鑰，本人登入才看得到。 */
+export const keyAt = (kind: string, id: string) => `key-${kind}-${id}`
+
 /** 換金鑰時舊的還能用幾天，讓對方有時間換。 */
 export const OVERLAP = 7
 
