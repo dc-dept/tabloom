@@ -836,7 +836,14 @@ function prepare(cat: Catalog, table: Table, values: Record<string, CellValue>) 
 /** 只看得到「部門是業務」的人新增資料時，沒填的部門就是業務，否則存不進去。 */
 function withinLimit(table: Table, values: Record<string, CellValue>) {
   if (!table.limit || (table.limit.match === 'any' && table.limit.filters.length > 1)) return {}
-  return Object.fromEntries(table.limit.filters.flatMap((f) => (f.op === 'is' && (values[f.field] ?? null) === null ? [[f.field, f.value!]] : [])))
+  return Object.fromEntries(table.limit.filters.flatMap((f) => ((f.op === 'is' || (f.op === 'isMe' && f.value)) && (values[f.field] ?? null) === null ? [[f.field, f.value!]] : [])))
+}
+
+/** 只能填自己的，卻要填成別人的；存的時候一定會被擋，送出之前就說。沒有就回傳 null。 */
+export function notMine(table: Table, values: Record<string, CellValue>): string | null {
+  if (!table.limit || (table.limit.match === 'any' && table.limit.filters.length > 1)) return null
+  const f = table.limit.filters.find((x) => x.op === 'isMe' && x.value && (values[x.field] ?? null) !== null && String(values[x.field]).toLowerCase() !== x.value)
+  return f ? `在「${table.name}」只能填自己的，「${f.field}」要是 ${f.value}，不能幫 ${String(values[f.field])} 填。請對方自己填，或請負責這張表的人填。` : null
 }
 
 /**
@@ -1064,6 +1071,7 @@ export async function insertRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
 /** 連結欄位的候選資料。 */
 /** 登記時常打編號而不是名稱，所以對方的編號也拿來對。 */
 const CODE = /(編號|代號|代碼|序號|單號|工號|料號|卡號|型號|財編|員編|統編)$/
+export const isCode = (name: string) => CODE.test(name)
 export const codesOf = (target: Table) => target.fields.filter((f) => f.kind === 'text' && f.name !== target.labelField && !isBorrowed(f) && !f.formula && !f.primaryKey && CODE.test(f.name)).map((f) => f.name)
 
 /** 打名稱或編號都找得到；因為編號找到的，code 是那個編號。 */

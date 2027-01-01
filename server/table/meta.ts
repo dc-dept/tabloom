@@ -103,7 +103,7 @@ export function seenOnly(table: Shown, config: ViewConfig, tables: Seen): ViewCo
     ...(chart && { chart: { ...chart, total: chart.total && seen(chart.total.field) ? chart.total : undefined, split: chart.split !== undefined && seen(chart.split) ? chart.split : undefined, ...(chart.also && { also: chart.also.filter(seen) }) } }),
     // 少了列或欄就排不出來，整個拿掉；格子裡的少一種還是排得出來。
     ...(wide && [...wide.rows, wide.column].every(seen) && { wide: { ...wide, sheet: wide.sheet !== undefined && seen(wide.sheet) ? wide.sheet : undefined, cells: wide.cells.filter(seen) } }),
-    ...(timeline && { timeline: Object.fromEntries(Object.entries(timeline).filter(([, f]) => seen(f))) }),
+    ...(timeline && { timeline: Object.fromEntries(Object.entries(timeline).filter(([, f]) => f === '' || seen(f))) }),
     ...(across && { across: seenAcross(tables, table.name, across) }),
     ...(tiles && { tiles: tiles.filter(seesTile(tables)).map(({ fields, ...t }) => {
       const left = tileFields(tables, { ...t, fields }, 'seen')
@@ -196,7 +196,7 @@ export function keepUnseen(table: Shown, saved: ViewConfig, next: ViewConfig, ta
     ...(saved.anyone && { anyone: saved.anyone }), ...(saved.keeper && { keeper: saved.keeper }),
     ...(next.chart && { chart: { ...(unseen(saved.chart?.total?.field) && { total: saved.chart!.total }), ...(unseen(saved.chart?.split) && { split: saved.chart!.split }), ...next.chart, ...(saved.chart?.also?.some(unseen) && { also: [...next.chart.also ?? [], ...saved.chart.also.filter(unseen)] }) } }),
     ...((next.wide || saved.wide) && { wide: keepUnseenWide(saved.wide, next.wide, unseen) }),
-    ...(next.timeline && { timeline: { ...Object.fromEntries(Object.entries(saved.timeline ?? {}).filter(([, f]) => unseen(f))), ...next.timeline } }),
+    ...(next.timeline && { timeline: { ...Object.fromEntries(Object.entries(saved.timeline ?? {}).filter(([, f]) => f && unseen(f))), ...next.timeline } }),
     ...(next.across && { across: saved.across ? keepUnseenAcross(tables, table.name, saved.across, next.across) : seenAcross(tables, table.name, next.across) }),
     ...(next.tiles && { tiles: keepUnseenTiles(tables, saved.tiles ?? [], next.tiles) }),
   }
@@ -442,7 +442,11 @@ export class Meta {
 
   /** 目前這個人或這把金鑰在各張表的限制。 */
   async myLimits() {
-    return new Map((await this.limitsOf(this.#key === null ? this.#user : KEY + this.#key)).map((l) => [l.name, l]))
+    const mine = await this.limitsOf(this.#key === null ? this.#user : KEY + this.#key)
+    if (!mine.some((l) => l.filters.some((f) => f.op === 'isMe'))) return new Map(mine.map((l) => [l.name, l]))
+    // 「是他本人」先換成是誰，新增時才填得出來。
+    const { rows: [me] } = await this.#db.query<{ email: string }>('select email from tabloom.users where id = $1', [this.#user])
+    return new Map(mine.map((l) => [l.name, { ...l, filters: l.filters.map((f) => (f.op === 'isMe' && me ? { ...f, value: me.email.toLowerCase() } : f)) }]))
   }
 
   async saveLimit(table: string, user: string, { columns: chosen, ...rest }: RowLimit) {
