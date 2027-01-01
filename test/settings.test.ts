@@ -48,5 +48,5 @@ test('從還沒有記錄版本的舊資料庫更新，兩個版本同時啟動�
   await ensureSettings(pool)
   await pool.query('drop table tabloom.applied')
   await Promise.all([ensureSettings(pool), ensureSettings(pool)])
-  expect((await pool.query('select from tabloom.applied')).rowCount).toBe(6)
+  expect((await pool.query('select from tabloom.applied')).rowCount).toBe(8)
 })
