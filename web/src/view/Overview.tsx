@@ -67,8 +67,10 @@ export function Overview({ delivery, name, table, tables, query, onConfig, onVis
   // 看不到的表格、已經刪掉的檢視就略過，但保留設定。
   const tiles = saved.flatMap((tile, i) => {
     const t = tables.find((x) => x.name === tile.table), view = tile.view === undefined ? undefined : t?.views.find((v) => v.id === tile.view)
-    return t && (view || tile.view === undefined) ? [{ tile, i, t, view }] : []
+    return t && (view || tile.view === undefined) && !view?.loose ? [{ tile, i, t, view }] : []
   })
+  // 少了條件的數字會誤導，所以那一塊不列，但要說一聲。
+  const lost = less || saved.some((tile) => tables.find((x) => x.name === tile.table)?.views.find((v) => v.id === tile.view)?.loose)
   const editable = onNewChart !== null
   const [adding, setAdding] = useState(false)
   /** 按了「寫一段說明」，還沒寫。 */
@@ -182,7 +184,7 @@ export function Overview({ delivery, name, table, tables, query, onConfig, onVis
       {editing && <p className="notice screen-only editing" role="status"><strong>正在改資料。</strong>點格子就能改；點數字或圖，會列出那幾筆。</p>}
       {span && <Hint className="hint screen-only">現在只看 {span.text}（依「{cutBy.join('、')}」），印出來也是。同事看到的不變，<button className="link" onClick={() => setWhen('')}>回到原本的設定</button></Hint>}
       {editable && (noting || query.config.note) ? <Note autoFocus={noting} value={query.config.note ?? ''} onSave={(note) => onConfig({ note: note || undefined })} /> : query.config.note && <p className="report-note">{query.config.note}</p>}
-      {less && <Hint>有些數字用到你看不到的欄位，沒有列出來。</Hint>}
+      {lost && <Hint>有些數字用到你看不到的欄位，沒有列出來。</Hint>}
       {!tiles.length && <Hint>這一頁還是空的。{editable && `按「${phone ? '放進圖或清單' : '放進數字、圖或清單'}」，挑選要放在一起看的內容。`}</Hint>}
       {numbers.length > 0 && <div className="tiles-numbers">{numbers.map(block)}</div>}
       {blocks.length > 0 && <div className="tiles">{blocks.map(block)}</div>}
@@ -241,7 +243,7 @@ function ChartTile({ version, onEdit, editing, numbers, during, span, day, title
       {by && config.chart ? (
         <Chart name={view.name} table={table} by={by} fields={[]} onEdit={onEdit} editing={editing} query={{ config, search: '', version, within }} tables={tables} onVisit={onVisit} onNewChart={null}
           onOpen={() => {}} onAdd={() => {}} onChange={async () => {}} onShift={async () => {}} onConfig={() => {}} onSmall={open} smallNumbers={numbers} />
-      ) : <Hint>這張圖用的欄位已經不能用了，打開它重新選擇。</Hint>}
+      ) : <Hint>{table.partial ? '這張圖用到你看不到的欄位，所以畫不出來。' : '這張圖用的欄位已經不能用了，打開它重新選擇。'}</Hint>}
       {!span && own ? <Kept text={`只算${own.text}。`} /> : !span && loose && <Kept text="算的是全部時間。" />}
       {span && by && !within && <Kept text={trend ? '這張看的是每段時間的變化，所以仍然畫全部。' : '這張表沒有日期，所以仍然是全部。'} />}
     </>
