@@ -8,7 +8,7 @@
 ## 進行中
 
 - 整個網站換新設計（[design.md](design.md)），四批都已進 `main`。接著用[驗收清單](acceptance.md)再完整驗收一次，然後才請真人試用。
-- 和其他系統的介面約定在 [contract.md](contract.md)（使用者決定，2026-12-31：放在 GitHub 管，是兩邊唯一的依據）。改 `/api/v1` 的回應、連結格式或遮罩時要一起改這一頁。還沒做：契約測試（`contract/v1/` 與 `test/contract.test.ts`）、專用的 view。
+- 和其他系統的介面約定在 [contract.md](contract.md)（使用者決定，2026-12-31：放在 GitHub 管，是兩邊唯一的依據）。改 `/api/v1` 的回應、連結格式或遮罩時要一起改這一頁。其他系統除了定時讀取，也能當場查（使用者決定，2027-01-01），用現有的 API，不必另外寫程式；放在平台時要等專用的 view。還沒做：契約測試（`contract/v1/` 與 `test/contract.test.ts`）、專用的 view。
 - 系統對接（[notes/ai.md](notes/ai.md)）：指標與成績在 [scores.md](scores.md#系統對接)。申請、核可、換、停用在同一頁，AI 能說明與準備申請，都已完成。核可分三級，**暫定**：一般的表馬上能用、重要的表由負責人、整個資料庫的帳號由管理者。平台會轉送金鑰以後，把 `integrations.ts` 的 `kinds` 放寬。
 - 一層一層展開（[notes/view.md](notes/view.md)）已完成：展開、合計、反查、擋下繞一圈（救回刪掉的料時也擋）。還沒做：損耗率、替代的、扣庫存，以及一次算好幾個起點（例如好幾張訂單一起備料）。
 - 一格多值（[notes/view.md](notes/view.md)）還沒做：上面放兩層分類、圖表直接選一組。
