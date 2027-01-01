@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import type { Database } from '../shared/types.ts'
-import { TOOLS } from '../server/ai/data.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/access/roles.ts'
@@ -48,9 +47,9 @@ beforeAll(async () => {
   }
   db = (await ok<Database>('POST', '/api/databases', { name: '測試', host: hostname, port: Number(port), database: pathname.slice(1), schema: SCHEMA, ssl: 'disable', username, password })).id
   await ok('POST', inDb('tables'), { name: '客戶', fields: [{ name: '名稱', kind: 'text' }] })
-  await ok('POST', inDb('tables'), { name: '薪資', fields: [{ name: '編號', kind: 'text' }, { name: '窗口', kind: 'text' }, { name: '金額', kind: 'number' }] })
+  await ok('POST', inDb('tables'), { name: '薪資', fields: [{ name: '編號', kind: 'text' }, { name: '窗口', kind: 'text' }, { name: '金額', kind: 'number' }, { name: '發放日', kind: 'date' }] })
   await ok('PUT', inDb('tables', '薪資', 'notes'), { table: '密的表' })
-  await pool.query(`insert into ${SCHEMA}.薪資 (編號, 窗口, 金額) select 'P-' || lpad(i::text, 3, '0'), '密窗口' || i % 5, 7000 from generate_series(1, 100) i`)
+  await pool.query(`insert into ${SCHEMA}.薪資 (編號, 窗口, 金額, 發放日) select 'P-' || lpad(i::text, 3, '0'), '密窗口' || i % 5, 7000, date '2027-01-01' + i from generate_series(1, 100) i`)
   await ok('POST', inDb('tables', '薪資', 'changes'), { update: [{ id: '7', values: { 窗口: null } }] })
   await ok('POST', inDb('tables', '薪資', 'changes'), { remove: ['50'] })
   for (const [table, field] of [['客戶', '名稱'], ['薪資', '編號']] as const) await ok('POST', inDb('tables', table, 'rules'), { kind: 'unique', fields: [field] })
@@ -88,6 +87,8 @@ beforeAll(async () => {
 afterAll(async () => { await app.close(); await pool.query(`drop schema if exists ${SCHEMA} cascade`); await pool.end() })
 
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` })
+/** 當作畫得出畫面的對話軟體（server/ai/inChat.ts）。 */
+const drawing = (token: string) => ({ ...bearer(token), 'mcp-session-id': 'ui' })
 
 interface Try {
   /** 對應的 AI 工具；兩個入口都會試。 */
@@ -132,6 +133,7 @@ const KEYED: Record<string, Try> = {
   // 給其他系統的名單：只有開放給那一把的表。
   'GET /api/v1/access': { as: system, gains: /薪資/ },
   'POST /api/v1/access/report': { as: system, gains: /"ok":true/, body: () => ({ day: new Date().toISOString().slice(0, 10), tables: [{ name: '薪資', people: 1, rows: 100, fields: ['編號'] }], outside: [] }) },
+  'MCP show_timeline': { tool: 'show_timeline', at: 薪資 },
   'MCP sort_feedback': { tool: 'sort_feedback', body: () => ({}) },
   'PUT /api/v1/tables/:table/rows': { as: program, at: 薪資, body: () => ({ rows: [{ 編號: 'P-001', 金額: 2 }] }) },
   'DELETE /api/v1/tables/:table/rows': { as: program, at: 薪資, body: () => ({ keys: ['P-002'] }) },
@@ -204,7 +206,9 @@ async function crosses(what: string, other: () => Promise<{ status: number; text
 
 test('每一個 AI 工具與只認金鑰的網址，都拿看不到的東西試過', async () => {
   expect(Object.keys(KEYED).filter((r) => !r.startsWith('MCP ')).toSorted()).toEqual(Object.keys(OTHERS).filter((r) => OTHERS[r]![0] === 'key').toSorted())
-  expect(Object.values(KEYED).flatMap((t) => t.tool ?? []).toSorted()).toEqual(TOOLS.map((t) => t.name).toSorted())
+  // 向伺服器問有哪些工具，不照程式裡的清單；畫得出畫面的對話軟體拿到的最多。
+  const listed = JSON.parse((await call('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, drawing(key.able))).text).result.tools as { name: string }[]
+  expect(Object.values(KEYED).flatMap((t) => t.tool ?? []).toSorted()).toEqual(listed.map((t) => t.name).toSorted())
   const wrong: string[] = []
   for (const [route, { tool, as = key, gains, ...t }] of Object.entries(KEYED)) {
     const again = () => pool.query('delete from tabloom.key_changes')
@@ -215,7 +219,7 @@ test('每一個 AI 工具與只認金鑰的網址，都拿看不到的東西試�
       await again()
     }
     if (tool) {
-      const go = (token: string) => call('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: { ...t.at?.(), ...t.body?.() } } }, bearer(token))
+      const go = (token: string) => call('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: { ...t.at?.(), ...t.body?.() } } }, drawing(token))
       wrong.push(...await crosses(`MCP ${tool}`, () => go(as.other), () => go(as.able), gains))
     }
   }
