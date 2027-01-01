@@ -239,7 +239,7 @@ async function build() {
       [db, table && `${SCHEMA}."${table}"`, Buffer.from(note), new Secrets('x'.repeat(32), 'tabloom missing data').encrypt(note, db)])
   }
   // 看得到全部的人說過、已經補好的；收據落到別人手上也不能用。
-  at.receipt = (await ok('POST', url('missing'), { table: '薪資', note: '密補上' }, cookie.fview)).receipt
+  at.receipt = (await ok('POST', url('missing'), { table: '薪資', note: '密補上' }, cookie[built++ < 14 ? 'fview' : 'fedit']!)).receipt
   await add('薪資', { 名稱: '密補上' })
   const [pay, none] = await ok('GET', url('missing'))
   Object.assign(at, { 缺薪資: pay.id, 缺表: none.id })
@@ -330,6 +330,7 @@ const AUTOMATIONS = [
 
 /** 參數依序填進網址的 :db 以外的位置。 */
 const booksOf = (more: object) => ({ tables: [{ name: '搬來的', file: 'a.xlsx', fields: ['a'], kinds: ['text'], rows: [['1']], order: ['a'] }], links: [], computed: [], views: [], ...zone, ...more })
+let built = 0
 const linkAsk = (kind: string, table: string, field: string) => ({ kind, system: 'x', purpose: 'x', days: 90, tables: [{ table, match: kind === 'write' ? [field] : [], fields: [field] }], create: false, remove: false, access: 'view' })
 const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases': () => [[[]]],
