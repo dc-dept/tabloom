@@ -26,7 +26,7 @@ const usualSpan = (every: DeliveryPlan['every'], tiles: Tile[]): DeliveryPlan['s
   (every === 'month' && tiles.some((t) => t.during?.value === '這個月') ? '上個月' : every === 'week' && tiles.some((t) => t.during?.value === '這個星期') ? '上個星期' : null)
 
 /** 每週或每月自動把一份報告送出去；what 是報告的編號，或每週整理。 */
-export function DeliveryDialog({ what, name, tiles = [], onClose, onDone }: { what: string; name: string; tiles?: Tile[]; onClose: () => void; onDone: (text: string) => void | Promise<void> }) {
+export function DeliveryDialog({ what, name, owner, tiles = [], onClose, onDone }: { what: string; /** 加頻道與改頻道只有管理者能做；負責人挑已經加好的。 */ owner: boolean; name: string; tiles?: Tile[]; onClose: () => void; onDone: (text: string) => void | Promise<void> }) {
   const api = useApi(), weekly = what === 'weekly'
   const [info, setInfo] = useState<DeliveryInfo | null>(null)
   const [plan, setPlan] = useState<DeliveryPlan>({ every: 'week', day: 1, hour: 8, span: usualSpan('week', tiles), detail: false, channel: null, people: [] })
@@ -77,12 +77,13 @@ export function DeliveryDialog({ what, name, tiles = [], onClose, onDone }: { wh
         <label>送到 Teams 頻道<select value={adding ? 'new' : channel ?? ''} disabled={!info} onChange={(e) => { setAdding(e.target.value === 'new'); set({ channel: e.target.value === 'new' ? null : e.target.value || null }) }}>
           <option value="">不送到 Teams</option>
           {info?.channels.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          <option value="new">＋ 加一個頻道…</option>
+          {owner && <option value="new">＋ 加一個頻道…</option>}
         </select></label>
+        {!owner && info?.channels.length === 0 && <Hint>還沒有頻道可以挑，請管理者先加一個。</Hint>}
         {adding && info && <NewChannel onAdded={(c) => { setInfo({ ...info, channels: [...info.channels, c] }); setAdding(false); setAdded(c.id); set({ channel: c.id }) }} />}
         {channel !== null && channel === added && <Hint className="notice" role="status">已經送了一則過去，請到 Teams 看看有沒有收到。</Hint>}
         {channel !== null && <Hint>頻道裡的每個人都看得到，沒有 tabloom 帳號的人也一樣。內容用你的權限產生。
-          {' '}<ManageChannel key={channel} channel={info!.channels.find((c) => c.id === channel) ?? { id: channel, name: '' }} onRenamed={(name) => setInfo({ ...info!, channels: info!.channels.map((c) => (c.id === channel ? { ...c, name } : c)) })} onGone={() => { setInfo({ ...info!, channels: info!.channels.filter((c) => c.id !== channel) }); set({ channel: null }) }} /></Hint>}
+          {' '}{owner && <ManageChannel key={channel} channel={info!.channels.find((c) => c.id === channel) ?? { id: channel, name: '' }} onRenamed={(name) => setInfo({ ...info!, channels: info!.channels.map((c) => (c.id === channel ? { ...c, name } : c)) })} onGone={() => { setInfo({ ...info!, channels: info!.channels.filter((c) => c.id !== channel) }); set({ channel: null }) }} />}</Hint>}
         {info?.mail ? (
           <div className="delivery-people">
             <PeopleInput label="寄 email 給" from={known} value={mails} onChange={setMails} />

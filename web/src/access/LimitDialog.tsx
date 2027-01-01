@@ -115,7 +115,9 @@ function ColumnLimits({ database, table, limit, it, canEdit, onChange }: { datab
 }
 
 /** 替一位同事設定每張表看得到哪些資料。 */
-export function LimitDialog({ database, member, tables, only = false, onDone, onClose }: {
+export function LimitDialog({ database, member, tables, only = false, send, onDone, onClose }: {
+  /** 回答別人的申請：只有這張表，存的時候一起同意。 */
+  send?: (limit: RowLimit) => Promise<unknown>;
   /** 已經挑好是哪一張表，只要決定看得到哪幾筆。 */
   only?: boolean; database: string; member: Member; tables: Table[]; onDone: (text: string) => Promise<void>; onClose: () => void
 }) {
@@ -125,7 +127,7 @@ export function LimitDialog({ database, member, tables, only = false, onDone, on
   const [draft, setDraft] = useState<RowLimit | null>(null)
   const limit = draft ?? savedLimit(table, saved)
   const save = useAction(async () => {
-    await account.setLimit(database, member.userId, name, limit)
+    await (send ? send(limit) : account.setLimit(database, member.userId, name, limit))
     await onDone(`已存好 ${member.email} 看「${name}」的範圍。${limit.hidden ? '他看不到這張表。' : limit.filters.length || Object.keys(limit.columns ?? {}).length ? '馬上開始，他正開著的畫面也會換成新的範圍。' : '他看得到全部。'}`)
   }, onClose)
   const others = member.limits.filter((l) => l.table !== name).map((l) => `「${l.table}」`)
@@ -133,9 +135,9 @@ export function LimitDialog({ database, member, tables, only = false, onDone, on
   const hint = (table: string) => { const l = member.limits.find((x) => x.table === table); return !l ? '' : l.hidden ? '（看不到）' : l.filters.length ? '（部分資料）' : '（部分欄位）' }
 
   return (
-    <Dialog title={only ? `${member.email} 看得到「${name}」的哪幾筆` : `${member.email} 看得到哪些資料`} onClose={onClose} wide>
+    <Dialog title={send ? `只給 ${member.email} 看「${name}」的一部分` : only ? `${member.email} 看得到「${name}」的哪幾筆` : `${member.email} 看得到哪些資料`} onClose={onClose} wide>
       <form onSubmit={(e) => { e.preventDefault(); save.run() }}>
-        {!only && <label>哪一張表
+        {!only && !send && <label>哪一張表
           <select value={name} onChange={(e) => { setName(e.target.value); setDraft(null) }}>
             {!name && <option value="">請選擇</option>}
             {tables.map((t) => <option key={t.name} value={t.name}>{t.name}{hint(t.name)}{t.draft && '（草稿）'}</option>)}
@@ -146,17 +148,17 @@ export function LimitDialog({ database, member, tables, only = false, onDone, on
         {table && !ownsTable(table) && <p className="error">這張表不是用你的資料庫帳號建立的，不能設定。請資料庫管理者處理。</p>}
         {table && ownsTable(table) && (
           <>
-            {!only && <label className="toggle"><input type="checkbox" checked={!!limit.hidden} onChange={(e) => setDraft(e.target.checked ? HIDDEN : saved?.hidden ? NONE : null)} />完全不給看這張表</label>}
+            {!only && !send && <label className="toggle"><input type="checkbox" checked={!!limit.hidden} onChange={(e) => setDraft(e.target.checked ? HIDDEN : saved?.hidden ? NONE : null)} />完全不給看這張表</label>}
             {limit.hidden ? <Hint className="notice" role="status">對方看不到內容，但要建類似的表時會知道有「{name}」。那時只說表名、相近的欄位和找誰開放。其他表格裡連到它的欄位也不會出現。連名稱都要保密的，請留在草稿。</Hint> : <>
             <LimitFields key={name} rowsOnly={only} database={database} table={table} limit={limit} who={member.email} preview={(l) => account.previewLimit(database, member.userId, name, l)} onChange={setDraft} />
             </>}
           </>
         )}
-        {!only && <Hint>{others.length ? `${others.join('、')}也有限制；其他表格` : name ? '其他表格' : '沒有設定的表格'}與之後新增的表格，對方都看得到全部。還沒建立的表，在建立的時候就能選誰看不到。</Hint>}
+        {!only && !send && <Hint>{others.length ? `${others.join('、')}也有限制；其他表格` : name ? '其他表格' : '沒有設定的表格'}與之後新增的表格，對方都看得到全部。還沒建立的表，在建立的時候就能選誰看不到。</Hint>}
         {save.error && <p className="error" role="alert">{save.error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
-          <button className="primary" disabled={save.busy || !table || !ownsTable(table) || !isComplete(limit) || (!draft && saved?.active !== false)}>{save.busy ? '儲存中…' : '儲存'}</button>
+          <button className="primary" disabled={save.busy || !table || !ownsTable(table) || !isComplete(limit) || (!draft && saved?.active !== false)}>{save.busy ? '儲存中…' : send ? '同意，只給看這些' : '儲存'}</button>
         </div>
       </form>
     </Dialog>

@@ -248,6 +248,8 @@ export interface ViewConfig extends Arrangement {
   form?: FormConfig
   /** 表單開放給每個登入的人填，不必先受邀。只有管理者能開關，存的是他當時同意給大家看的題目；後來加的不算。 */
   anyone?: AgreedField[]
+  /** 哪幾樣是表的負責人設定的；每次用到都要確認全公司仍然看得到。只存在設定裡，不給畫面。 */
+  keeper?: { anyone?: true; teams?: true; delivery?: true }
   /** 表格依這個欄位分組。 */
   group?: string
   /** 每一組裡面再依這個欄位分組。 */
@@ -522,7 +524,7 @@ export interface GateConfig { fields: 'all' | string[]; add: boolean; del: boole
 /** 對目前這個人來說：holds 表示他改的要先經過同意，approve 表示他可以同意別人改的。who 是可以同意的人。 */
 export interface Gate { fields: string[]; add: boolean; del: boolean; holds: boolean; approve: boolean; /** 我是負責人或管理者，可以改這些設定。 */ lead?: true; who: string[] }
 /** why 是不能同意的原因；always 是一定可以同意的人。 */
-export interface GateMember { id: string; email: string; always: boolean; why: string | null }
+export interface GateMember { id: string; email: string; always: boolean; why: string | null; /** 整個群組，或透過群組進來的人；要先問的時候只能選整個群組。 */ team?: boolean }
 export interface GateSetup { config: GateConfig | null; members: GateMember[]; /** 給其他程式用、能修改的帳號有幾個。 */ accounts: number; /** 管理者；負責人不能改成只有某幾位要先同意。 */ whole: boolean }
 /** 送出、等負責人同意的修改。不是我送的、我也不能同意的，只看得到是哪幾格，不列出內容（open 是 false）。 */
 export interface Awaiting {
@@ -622,6 +624,10 @@ export interface Table {
   ask?: Ask
   /** 這張表有些修改要負責人同意才會生效。 */
   gate?: Gate
+  /** 由目前這個人決定：管理者，或這張表的負責人。 */
+  keeps?: true
+  /** 能直接決定給誰看；負責人的這一項可以關掉。 */
+  shares?: true
   /** 還是草稿：只有負責人與受邀的人看得到。沒有就是正式。of 是跟著哪一張表。 */
   draft?: { by: string | null; at: string; of?: string }
   /** 從範本建立的，可能還有範例。 */
@@ -792,7 +798,7 @@ export interface AiNews { active: boolean; /** AI 改過、建過，或有在等
 export interface KeyPreview { change: KeyChange; fields: string[]; rows: { /** 表裡的哪一筆；要新增的還沒有。 */ id?: string; name: string | null; /** 代號，名稱很像時才分得出是哪一筆。 */ code?: string; stale: boolean; repeat?: boolean; doubt?: string; check?: string; /** AI 抄下的原文，給本人核對。 */ source?: string; /** 依據哪幾份原檔。 */ files?: string[]; edits: FieldEdit[] }[]; /** 用到的原檔；本人自己傳的。 */ files?: { id: string; name: string; picture: boolean; cleared?: true }[]; /** AI 附上的整份原文裡，還沒有對應到任何一筆的句子。 */ missed?: string[]; /** 一起先新增的，例如新客戶和他的訂單；一起決定，不能只要其中幾筆。 */ first?: { table: string; rows: KeyPreview['rows'] }[] }
 
 /** active 是 false 表示有人在 tabloom 之外移除了限制，對方看得到全部。 */
-export interface MemberLimit extends RowLimit { table: string; active: boolean }
+export interface MemberLimit extends RowLimit { table: string; active: boolean; /** 用到負責人看不到的欄位，所以只有管理者能改。 */ beyond?: true }
 /** superuser 是管理者的連線用了超級使用者帳號。 */
 export interface Members { members: Member[]; groups: GroupShare[]; canCreateAccounts: boolean; superuser: boolean; /** 系統管理員的 email；群組要請他們建立。 */ admins: string[] }
 /** unshared 是目前的帳號沒有資格分享的表格。 */

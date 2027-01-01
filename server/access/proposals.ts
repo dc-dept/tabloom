@@ -112,7 +112,7 @@ export class Proposals {
       if (!saved.length) continue
       const now = new Map((table.primaryKey ? await getRows(target, cat, table, [...new Set(saved.flatMap((s) => s.row ?? []))]) : []).map((r) => [r.id!, r]))
       const found = (await this.#read(target, cat, table, saved, database)).flatMap((s): Awaiting[] => {
-        const mine = s.user === String(user), approve = !!table.gate?.approve && !mine, open = mine || approve
+        const mine = s.user === String(user), approve = !!table.gate?.approve && (!mine || table.gate.holds), open = mine || approve
         const row: Row | undefined = s.row === null ? undefined : now.get(s.row)
         // 別人送的：只說哪幾格在等。看不到的那一筆不提；能處理的人才知道有人要新增。
         if (!open && !row) return []
@@ -138,7 +138,8 @@ export class Proposals {
     const table = s && cat.tables.find((t) => t.name === s.table)
     if (table) checkOpen(table)
     if (!s || !table?.gate?.approve) throw new UserError('這一件已經處理過，或不是由你同意的。', 404)
-    if (s.user === String(user)) throw new UserError('自己送出的要由別人同意。不要了的話，可以取消。', 403)
+    // 透過群組進來的負責人自己改的，因為帳號是整組共用的才停在這裡，所以由他自己確認。
+    if (s.user === String(user) && !table.gate.holds) throw new UserError('自己送出的要由別人同意。不要了的話，可以取消。', 403)
     if (versionOf(s.payload) !== version) throw new UserError('你看過之後，對方又改了要送的內容。請看過新的再決定。', 409)
     const [read] = await this.#read(target, cat, table, [s], database)
     if (state === 'done' && read!.cells.length < this.#open(s.payload, database).cells.length) throw new UserError('有些要改的欄位已經刪除了，請退回，請對方重新送出。', 409)

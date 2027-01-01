@@ -9,11 +9,11 @@ import { tableOid } from '../row/trash.ts'
 import { object, name, list, newField, viewParams } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
-export const tableRoutes = ({ pool, app, prefs, databases, metaOf, load, isManager, canCreate, owner, checkArrange, viewName, newTable, alter, own, tidyWide }: Context) => {
+export const tableRoutes = ({ pool, app, prefs, databases, metaOf, load, isManager, canCreate, owner, checkArrange, viewName, newTable, alter, own, tidyWide, sharing }: Context) => {
   app.get('/api/databases/:db/tables', async (req): Promise<DatabaseContents> => {
     const { target, cat, access } = await load(req)
     const groups = await cat.meta.groups(cat.tables)
-    return { gone: gone.mine(cat, req.me!.id, await isManager(req)), tables: cat.tables, canCreateTables: await canCreate(target, cat, access), last: await prefs.views(target, cat, owner(req)),
+    return { gone: gone.mine(cat, req.me!.id, await isManager(req)), tables: await sharing.marked(req, cat), canCreateTables: await canCreate(target, cat, access), last: await prefs.views(target, cat, owner(req)),
       groups, pinned: await prefs.tables(target, cat, owner(req)), folded: await prefs.folded(owner(req), Object.values(groups)) }
   })
 

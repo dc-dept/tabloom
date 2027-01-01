@@ -84,6 +84,30 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：AI 填好邀請�
   } finally { await page.context().close(); await w.close() }
 })
 
+test.each([['電腦', false], ['手機', true]] as const)('%s：AI 幫忙開放一張表給已經在用的人，打開就是選好的「誰看得到」，按儲存才生效', { timeout: 60_000 }, async (device, phone) => {
+  const w = await newWorld({ demo: false })
+  await w.call('POST', '/tables', { name: '零件', fields: [{ name: '名稱', kind: 'text' }] })
+  await w.colleague('bob@example.com')
+  const limits = async () => (await w.call('GET', '/members') as { members: { userId: string; email: string; limits: { table: string; hidden?: boolean }[] }[] }).members.find((m) => m.email === 'bob@example.com')!
+  await w.call('PUT', `/members/${(await limits()).userId}/limits/零件`, { match: 'all', filters: [], hidden: true })
+  const { token } = await w.call('POST', '/my-keys', { name: '我的助理', tables: ['零件'], write: true, create: false, days: 30 }) as { token: string }
+  const { link } = await w.call('POST', '/share', { people: ['bob@example.com'], access: 'view', tables: ['零件'] }, token) as { link: string }
+  const page = await w.open(browser, { home: true, phone })
+  page.setDefaultTimeout(12_000)
+  try {
+    await page.evaluate((to) => { location.hash = to }, link.split('#')[1]!)
+    const dialog = page.locator('dialog', { hasText: '「我的助理」幫你選好了' })
+    await dialog.getByText('bob@example.com').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/see-${device}.png` })
+    expect((await limits()).limits).toMatchObject([{ table: '零件', hidden: true }])
+    await dialog.getByRole('button', { name: '儲存' }).click()
+    await page.locator('dialog').getByText('已經生效').waitFor()
+    expect((await limits()).limits).toEqual([])
+    await page.locator('dialog').getByRole('button', { name: '完成' }).click()
+    await page.locator('dialog').waitFor({ state: 'detached' })
+  } finally { await page.context().close(); await w.close() }
+})
+
 test.each([['電腦', false], ['手機', true]] as const)('%s：AI 想刪兩筆，先看得到是哪兩筆、連著什麼；按一下才刪，可以復原', { timeout: 60_000 }, async (device, phone) => {
   const w = await newWorld({ demo: false })
   await w.call('POST', '/tables', { name: '客戶', fields: [{ name: '名稱', kind: 'text' }, { name: '城市', kind: 'text' }] })
