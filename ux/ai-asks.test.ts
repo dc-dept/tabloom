@@ -138,3 +138,27 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：AI 想刪兩筆�
     await expect.poll(names).toEqual(['大成', '永新', '宏達'])
   } finally { await page.context().close(); await w.close() }
 })
+
+test.each([['電腦', false], ['手機', true]] as const)('%s：AI 要把我的名片分享給同事，按之前沒有人看得到；按了只多他一位', { timeout: 60_000 }, async (device, phone) => {
+  const w = await newWorld({ demo: false })
+  await w.call('POST', '/tables', { name: '我的名片', draft: true, fields: [{ name: '姓名', kind: 'text' }, { name: '名片圖', kind: 'image' }] })
+  const [amy, bob] = [await w.colleague('amy@example.com'), await w.colleague('bob@example.com')]
+  const { token } = await w.call('POST', '/my-keys', { name: '我的助理', tables: ['我的名片'], write: true, create: false, days: 30 }) as { token: string }
+  const { link } = await w.call('POST', '/share', { people: ['amy@example.com'], access: 'view', tables: ['我的名片'] }, token) as { link: string }
+  const page = await w.open(browser, { home: true, phone })
+  page.setDefaultTimeout(12_000)
+  const sees = async () => Promise.all([amy, bob].map(async (who) => (await who('GET', '/tables') as { tables: { name: string }[] }).tables.some((t) => t.name === '我的名片')))
+  try {
+    const visit = () => page.evaluate((to) => { location.hash = to }, link.split('#')[1]!)
+    await visit()
+    const dialog = page.locator('dialog', { hasText: '「我的助理」想分享「我的名片」' })
+    await dialog.getByText('amy@example.com').waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/guests-${device}.png` })
+    expect(await sees()).toEqual([false, false])
+    await dialog.getByRole('button', { name: '分享', exact: true }).click()
+    await page.getByText('「我的名片」分享給 amy@example.com 了').waitFor()
+    expect(await sees()).toEqual([true, false])
+    await visit()
+    await dialog.getByText('他們已經看得到了').waitFor()
+  } finally { await page.context().close(); await w.close() }
+})

@@ -55,5 +55,5 @@ export interface AccessApi {
   'GET /databases/:db/tables/:table/stage': { gives: TableStage }
   'PUT /databases/:db/tables/:table/stage': { sends: { draft: boolean; guests?: string[]; /** 一起變成正式的。 */ also?: string[]; /** 看過會影響誰，仍然要改回草稿。 */ agreed?: boolean } }
   'GET /databases/:db/drafts': { gives: StaleDraft[] }
-  'POST /databases/:db/tables/:table/stage/wait': {}
+  'POST /databases/:db/tables/:table/stage/wait': { sends: { /** 只給自己用，不再問。 */ alone?: boolean } | null }
 }

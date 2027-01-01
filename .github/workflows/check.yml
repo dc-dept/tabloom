@@ -79,15 +79,15 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: node test/split.ts test ${{ matrix.machine }}/3 5432 5433 5434
-  # 畫面測試分給四台。一台同時開太多份，畫面會慢到偶爾等不到，所以每台只跑兩份；要更快就多分一台。
-  screens:
+  # 畫面測試分給六台。一台同時開太多份，畫面會慢到偶爾等不到：最短路徑（paths）兩份一起跑還穩，其他的每台只跑一份。
+  paths:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        machine: [1, 2, 3, 4]
+        machine: [1, 2]
     services:
       postgres:
         image: postgres:18
@@ -107,7 +107,38 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: node test/split.ts ux ${{ matrix.machine }}/4 5432 5433
+      - run: node test/split.ts paths ${{ matrix.machine }}/2 5432 5433
+      # 畫面測試失敗時留下當時的截圖，偶爾才失敗的才查得出原因。測試用的都是編造的資料。
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failed-paths-${{ matrix.machine }}
+          path: /tmp/tabloom-ux-*.png
+          if-no-files-found: ignore
+          retention-days: 7
+  screens:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3, 4]
+    services:
+      postgres:
+        image: postgres:18
+        env: { POSTGRES_USER: tabloom, POSTGRES_PASSWORD: tabloom, POSTGRES_DB: tabloom_ux }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U tabloom" --health-interval 2s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node test/split.ts ux ${{ matrix.machine }}/4 5432
       # 畫面測試失敗時留下當時的截圖，偶爾才失敗的才查得出原因。測試用的都是編造的資料。
       - if: failure()
         uses: actions/upload-artifact@v4
@@ -243,7 +274,7 @@ jobs:
   # 發布剛才檢查過的同一份映像檔，正式站每晚自己抓取。
   publish:
     if: github.event_name == 'push'
-    needs: [tests, screens, image, chart, looks]
+    needs: [tests, paths, screens, image, chart, looks]
     runs-on: ubuntu-latest
     concurrency: publish
     permissions:

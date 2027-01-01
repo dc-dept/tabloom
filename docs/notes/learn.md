@@ -32,3 +32,4 @@
   - 其他操作測試預設當作看過，要測第一次進來時用 `open` 的 `tour`；加上 `TOUR_SHOTS=目錄` 會存下每一步的截圖。
 - 教學的盤查情境在 `ux/guides.ts`，每個問題的測試在 `ux/guides.test.ts`。
 - 節慶佈置（`shared/learn/festive.ts`、`web/src/learn/Festive.tsx`）：只看使用者那裡的日期，不必有人去開關（使用者要的就是不用每年提醒）。農曆節日是照曆書寫下來的，到 2060 年；不要改用 `Intl` 的農曆，它把 2027、2030 年的春節都算錯一天。加一個節日：在 `festivalsOf` 寫日期與祝福，在 `ART`、`CHARMS` 各畫一張，`ux/festive.test.ts` 的 `DAYS` 加一天。清明不放；二十四節氣只放冬至與立春（使用者決定），立春遇到春節或元宵就讓開，冬至那天蓋過聖誕節；圖裡可以用紅色，按鈕與文字不行。個人的開關是 `Display.festive`。
+- 名片範本的樣本圖（`server/learn/samples/card-*.webp`）是程式畫的虛構名片，圖上印的要和那一筆的內容一樣。圖庫遇到名片、收據、證件這類印著字的圖（`Gallery.tsx` 的 `PRINTED`）整張顯示，不裁邊。
