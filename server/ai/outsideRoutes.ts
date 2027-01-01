@@ -222,7 +222,7 @@ export const outsideRoutes = (ctx: Context) => {
     if (odd.length) throw new UserError(`key 寫的 ${odd.map((k) => `「${k}」`).join('、')} 不在 fields 裡。`)
     for (const f of fields) if (f.kind === 'link' || f.kind === 'links') {
       if (!f.linkTable) throw new UserError(`「${f.name}」要寫 linkTable，說明連到哪一張表。`)
-      f.linkTable = grantOf(p, f.linkTable).table
+      if (f.linkTable !== name.trim()) f.linkTable = grantOf(p, f.linkTable).table
     }
     if (!await canCreate(target, cat, access)) throw new UserError('開金鑰的人不能在這個資料庫建表，所以程式也不能。', 403)
     const like = evenIfSimilar || cat.tables.some((t) => t.name === name.trim()) ? [] : similarTables({ name, fields: fields.map((f) => f.name) }, cat.tables)
@@ -416,13 +416,14 @@ export const outsideRoutes = (ctx: Context) => {
       for (const f of firstInput) {
         const at = cat.table(f.table)
         rows.checkOpen(at)
-        if (at === table || first.some((x) => x.table === at)) throw new UserError(`「${at.name}」只能寫一次；同一張表的寫在一起。`)
+        if (at === table || first.some((x) => x.table === at)) throw new UserError(`「${at.name}」只能寫一次；同一張表的都寫在 rows，彼此要連的，連結欄位直接寫對方的名稱。`)
         const from = await fromFiles.place(at, { database, user: me.id }, f.rows, file), list = await readItems(tx, cat, at, 'insert', from.input, from.from, first), had = await taken(tx, cat, at, list)
         if (had) throw new UserError(`「${at.name}」裡已經有「${had}」，不用再新增；從 first 拿掉，rows 直接寫它的名稱就會連過去。`, 409)
         first.push({ oid: String(await tableOid(tx, cat, at.name)), table: at, items: list })
       }
       if (first.length && [table, ...first.map((f) => f.table)].some(rows.holdsAdd)) throw new UserError('其中有表的新增要先經過同意，不能一起送。請拿掉 first，先新增被連到的那一筆，請本人按「對」，同意後再送其他的。', 409)
       const items = await readItems(tx, cat, table, action, placed.input, placed.from, first)
+      if (items.some((i) => i.peers) && rows.holdsAdd(table)) throw new UserError(`「${table.name}」的新增要先經過同意，同意後才連得起來。請先不要寫彼此的連結，同意後再用 update_rows 補上。`, 409)
       const spare = first.find((f, to) => f.items.some((_, at) => ![...items, ...first.flatMap((x) => x.items)].some((i) => Object.values(i.links ?? {}).some((l) => l.to === to && l.at === at))))
       if (spare) throw new UserError(`first 的「${spare.table.name}」有一筆沒有被連到。rows 的連結欄位要寫它的名稱；沒有關係的請另外送。`)
       return { oid: String(await tableOid(tx, cat, table.name)), items, gated: action === 'insert' ? rows.holdsAdd(table) : !!table.gate?.holds && items.some((i) => Object.keys(i.values).some((f) => table.gate!.fields.includes(f))), twins: (await repeated(tx, cat, table, items)).size, odd: await suspicious(tx, cat, table, items), first }
@@ -458,7 +459,7 @@ export const outsideRoutes = (ctx: Context) => {
     for (const f of fields) {
       const links = f.kind === 'link' || f.kind === 'links'
       if (links && !f.linkTable) throw new UserError(`「${f.name}」要寫 linkTable，說明連到哪一張表。`)
-      if (links) cat.table(f.linkTable!)
+      if (links && f.linkTable !== name.trim()) cat.table(f.linkTable!)
     }
     // 只比這把金鑰看得到的表；看不到的連提都不提。
     const like = evenIfSimilar ? [] : similarTables({ name, fields: fields.map((f) => f.name) }, cat.tables)

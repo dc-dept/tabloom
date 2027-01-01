@@ -1,15 +1,16 @@
 import { PLAIN } from '../../shared/account/theme.ts'
 import type pg from 'pg'
 import { createHash, randomBytes } from 'node:crypto'
-import { isBorrowed, KEY_DAYS, type CellValue, type Change, type Field, type FieldEdit, type KeyChange, type KeyPreview, type KeySettings, type Me, type MemberKey, type Row, type Table } from '../../shared/types.ts'
+import { isBorrowed, KEY_DAYS, splitMulti, type CellValue, type Change, type Field, type FieldEdit, type KeyChange, type KeyPreview, type KeySettings, type Me, type MemberKey, type Row, type Table } from '../../shared/types.ts'
 import { ASK_DAYS, type Ask, type AskBody } from '../../shared/ai/ask.ts'
 import { isAuto, saveAi, setAuto } from './aiAccess.ts'
 import type { Catalog } from '../table/catalog.ts'
 import { updateRows } from '../row/changes.ts'
 import { quote, transaction, type Db } from '../db.ts'
-import { UserError } from '../errors.ts'
+import { NEEDS_YES, UserError } from '../errors.ts'
 import { nameLinks, type Entry } from '../row/history.ts'
 import { convert } from '../import/import.ts'
+import { splitCell } from '../../shared/import/csv.ts'
 import { codeField, getRows, holdAdd, holdsAdd, insertRows, similarValues } from '../row/rows.ts'
 import { Secrets } from '../secrets.ts'
 
@@ -31,7 +32,7 @@ const UNDO_DAYS = 30
 export interface UsedKey { id: string; name: string; database: string; me: Me; /** null 是本人看得到的全部。 */ tables: ReadonlySet<string> | null; write: boolean; create: boolean; /** 從平台來的，沒有金鑰；要不要用看本人的開關（aiAccess.ts）。 */ platform?: true }
 
 /** 一筆新增或修改；id 只有修改時才有，expect 是送出當時的內容，doubt 是 AI 說哪裡不確定，source 是它抄下的原文。 */
-export interface Item { id?: string; /** 依據或放進去的是哪幾份原檔（originals.ts）。 */ files?: string[]; doubt?: string; source?: string; values: Record<string, CellValue>; expect?: Record<string, CellValue>; /** 連到這一次才要新增的：First 的第幾張表、第幾筆；寫入時才有編號。 */ links?: Record<string, { to: number; at: number }> }
+export interface Item { id?: string; /** 依據或放進去的是哪幾份原檔（originals.ts）。 */ files?: string[]; doubt?: string; source?: string; values: Record<string, CellValue>; expect?: Record<string, CellValue>; /** 連到這一次才要新增的：First 的第幾張表、第幾筆；寫入時才有編號。 */ links?: Record<string, { to: number; at: number }>; /** 連到同一次、同一張表的第幾筆，例如「要等哪幾件」；和 links 一樣，寫入時才有編號。 */ peers?: Record<string, number[]> }
 /** 要先新增的，例如新客戶和他的訂單；和主要的那幾筆一起寫入或一起不寫。table 是表的編號，改名也找得到。 */
 export interface First { table: string; items: Item[] }
 /** 建立新表沒有內容要留。 */
@@ -333,8 +334,13 @@ export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, a
       if (f.readonly) throw new UserError(`「${field}」是自動產生的，不能填。`)
       const text = value === null ? '' : String(value), fresh = f.kind === 'link' && text.trim() ? freshRow(first, f, text.trim()) : null
       if (fresh) { items[row]!.links = { ...items[row]!.links, [f.name]: fresh }; continue }
+      const near = action === 'insert' && f.linkTable === table.name && !isBorrowed(f) ? peersIn(table, rows, row, f, text) : null
+      if (near?.peers.length) {
+        items[row]!.peers = { ...items[row]!.peers, [f.name]: near.peers }
+        if (!near.rest) continue
+      }
       if (!cells.has(f)) cells.set(f, [])
-      cells.get(f)!.push({ row, text })
+      cells.get(f)!.push({ row, text: near?.peers.length ? near.rest : text })
     }
   }
   for (const [f, list] of cells) {
@@ -345,7 +351,7 @@ export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, a
     for (const [i, v] of (await convert(tx, cat, f, list.map((c) => c.text))).entries()) {
       const { row, text } = list[i]!
       const fits = v === undefined ? await whatFits(tx, cat, f, text) : ''
-      if (v === undefined) throw new UserError(`第 ${row + 1} 筆的「${f.name}」不能填「${text.slice(0, 40)}」。${fits}${action === 'insert' && f.kind === 'link' && !fits.includes('相近的有') ? `如果「${f.linkTable}」要新增這一筆，把它寫在 first，和這次一起送。` : ''}`)
+      if (v === undefined) throw new UserError(`第 ${row + 1} 筆的「${f.name}」不能填「${text.slice(0, 40)}」。${fits}${action === 'insert' && f.linkTable === table.name ? '要連到的也是這次新增的，就一起寫在 rows，名稱要完全一樣。' : action === 'insert' && f.kind === 'link' && !fits.includes('相近的有') ? `如果「${f.linkTable}」要新增這一筆，把它寫在 first，和這次一起送。` : ''}`)
       items[row]!.values[f.name] = f.kind === 'checkbox' ? v === 'true' : v
     }
   }
@@ -360,8 +366,9 @@ export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, a
     if (wrong) throw new UserError(`第 ${i + 1} 筆的「${wrong[0]}」是 ${wrong[1]}，但你抄的原文裡沒有這個${cat.field(table, wrong[0]).kind === 'number' ? '數字' : '日期'}。抄錯了請改正；確定沒錯，就在 doubt 寫出是怎麼來的，讓本人決定。`)
   }
   if (action === 'insert') {
-    const empty = items.findIndex((i) => !i.links && Object.values(i.values).every((v) => v === null || v === false))
+    const empty = items.findIndex((i) => !i.links && !i.peers && Object.values(i.values).every((v) => v === null || v === false))
     if (empty >= 0) throw new UserError(`第 ${empty + 1} 筆沒有內容。`)
+    inOrder(items)
     return items
   }
   const found = new Map((await getRows(tx, cat, table, items.map((i) => i.id!))).map((r) => [r.id, r]))
@@ -386,6 +393,53 @@ function freshRow(first: { table: Table; items: Item[] }[], f: Field, text: stri
   const found = called.length ? called : items.flatMap((i, at) => (Object.entries(i.values).some(([n, v]) => v === text && table.fields.some((x) => x.name === n && x.kind === 'text')) ? [at] : []))
   if (found.length > 1) throw new UserError(`這次要新增的「${table.name}」有好幾筆叫「${text.slice(0, 40)}」，分不出是哪一筆。`)
   return found.length ? { to, at: found[0]! } : null
+}
+
+/** 連結寫的是同一次新增的哪幾筆；剩下的是表裡原本就有的。名稱一樣時當作這次新增的，表裡同名的會另外請本人留意。 */
+function peersIn(table: Table, rows: RowInput[], row: number, f: Field, text: string) {
+  const whole = text.trim(), texts = table.fields.filter((x) => x.kind === 'text' && x.name !== table.labelField).map((x) => x.name)
+  const find = (name: string) => {
+    const has = (fields: string[]) => rows.flatMap(({ values }, at) => (values.some((v) => fields.includes(v.field) && String(v.value ?? '').trim() === name) ? [at] : []))
+    const called = has(table.labelField ? [table.labelField] : []), found = called.length ? called : has(texts)
+    if (found.length > 1) throw new UserError(`這次要新增的有好幾筆叫「${name.slice(0, 40)}」，分不出第 ${row + 1} 筆的「${f.name}」是哪一筆。`)
+    if (found[0] === row) throw new UserError(`第 ${row + 1} 筆的「${f.name}」不能連到自己。`)
+    return found[0]
+  }
+  if (!whole) return null
+  const all = find(whole), parts = all !== undefined || !f.via ? [{ name: whole, at: all }] : splitCell(whole).map((name) => ({ name, at: find(name) }))
+  return { peers: [...new Set(parts.flatMap((p) => p.at ?? []))], rest: parts.flatMap((p) => (p.at === undefined ? [p.name] : [])).join('\n') }
+}
+
+/** 新增的先後：被連到的先寫，其他的照原本的順序。 */
+function inOrder(items: Item[]): number[] {
+  const order: number[] = [], state = new Map<number, 'open' | 'done'>()
+  const visit = (at: number) => {
+    if (state.get(at) === 'done') return
+    if (state.has(at)) throw new UserError(`第 ${at + 1} 筆連來連去又連回自己，不能一次新增。請先拿掉其中一個連結；真的要互相連，新增以後再用 update_rows 補上。`)
+    state.set(at, 'open')
+    for (const p of Object.values(items[at]!.peers ?? {}).flat()) visit(p)
+    state.set(at, 'done')
+    order.push(at)
+  }
+  items.forEach((_, at) => visit(at))
+  return order
+}
+
+/** 新增一批，彼此的連結換成真正的編號；回傳的編號照原本的順序。 */
+async function insertItems(tx: pg.PoolClient, cat: Catalog, table: Table, items: Item[]): Promise<string[]> {
+  const ids: string[] = []
+  let batch: number[] = []
+  const flush = async () => {
+    const made = await insertRows(tx, cat, table, batch.map((at) => { const { values, peers } = items[at]!; return { ...values, ...Object.fromEntries(Object.entries(peers ?? {}).map(([n, to]) => [n, [...splitMulti(values[n] ?? null), ...to.map((p) => ids[p]!)].join('\n')])) } }))
+    batch.forEach((at, i) => { ids[at] = made[i]! })
+    batch = []
+  }
+  for (const at of inOrder(items)) {
+    if (Object.values(items[at]!.peers ?? {}).flat().some((p) => batch.includes(p))) await flush()
+    batch.push(at)
+  }
+  await flush()
+  return ids
 }
 
 /** 日期或數字在不在原文裡；原文沒有寫數字（例如「下週三」「三千元」）時看不出來，當作有。 */
@@ -441,9 +495,11 @@ export async function whatFits(db: Db, cat: Catalog, f: Field, text: string) {
 /** 真正寫入，用本人的權限。回傳寫好的資料與怎麼復原。 */
 export async function writeItems(tx: pg.PoolClient, cat: Catalog, table: Table, items: Item[], log: Entry[]) {
   const updated = await updateRows(tx, cat, table, items.filter((i) => i.id !== undefined).map((i) => ({ id: i.id!, values: i.values, expect: i.expect })), log)
-  const fresh = items.flatMap((i) => (i.id === undefined ? [i.values] : [])), wait = holdsAdd(table)
-  if (wait) for (const values of fresh) await holdAdd(tx, cat, table, values)
-  const added = await getRows(tx, cat, table, wait ? [] : await insertRows(tx, cat, table, fresh))
+  const fresh = items.filter((i) => i.id === undefined), wait = holdsAdd(table)
+  // 等同意的還沒有編號，連不起來；少了連結不能當作照他看過的寫。
+  if (wait && fresh.some((i) => i.peers)) throw new UserError(NEEDS_YES, 409)
+  if (wait) for (const { values } of fresh) await holdAdd(tx, cat, table, values)
+  const added = await getRows(tx, cat, table, wait ? [] : await insertItems(tx, cat, table, fresh))
   log.push(...added.map((r) => ({ id: r.id!, action: 'insert' as const })))
   const undo: Change = { update: updated.undo, remove: added.map((r) => r.id!) }
   // 整筆都在等負責人同意的還沒有改，不算在內。
@@ -467,7 +523,7 @@ export async function taken(db: Db, cat: Catalog, table: Table, items: Item[]): 
 export async function writeFirst(tx: pg.PoolClient, cat: Catalog, first: { table: Table; items: Item[] }[], items: Item[]): Promise<{ ids: string[][]; items: Item[] }> {
   const ids: string[][] = []
   const filled = (list: Item[]) => list.map(({ links, ...i }) => ({ ...i, values: { ...i.values, ...Object.fromEntries(Object.entries(links ?? {}).map(([n, l]) => [n, ids[l.to]![l.at]!])) } }))
-  for (const f of first) ids.push(await insertRows(tx, cat, f.table, filled(f.items).map((i) => i.values)))
+  for (const f of first) ids.push(await insertItems(tx, cat, f.table, filled(f.items)))
   return { ids, items: filled(items) }
 }
 
@@ -556,6 +612,11 @@ export async function preview(db: Db, cat: Catalog, table: Table, items: Item[],
   for (const [i, { links }] of items.entries()) for (const [field, { to, at }] of Object.entries(links ?? {})) {
     const { table: on, items: list } = first[to]!, v = list[at]!.values
     if (seen(field)) rows[i]!.edits.push({ field, before: null, after: 'new', labels: { new: String((on.labelField && v[on.labelField]) ?? Object.values(v).find((x) => x !== null) ?? '') }, fresh: true })
+  }
+  const nameOf = (v: Record<string, CellValue>) => String((table.labelField && v[table.labelField]) ?? Object.values(v).find((x) => x !== null) ?? '')
+  for (const [i, { peers }] of items.entries()) for (const [field, to] of Object.entries(peers ?? {})) if (seen(field)) {
+    const had = rows[i]!.edits.find((e) => e.field === field), kept = splitMulti(had?.after ?? null).map((id) => had!.labels[id] ?? `#${id}`)
+    rows[i]!.edits = [...rows[i]!.edits.filter((e) => e !== had), { field, before: null, after: 'new', labels: { new: [...kept, ...to.map((p) => nameOf(items[p]!.values))].join('、') }, fresh: true }]
   }
   const used = new Set(rows.flatMap((r) => r.edits.map((e) => e.field))), fields = table.fields.map((f) => f.name).filter((n) => used.has(n))
   for (const r of rows) r.edits.sort((a, b) => fields.indexOf(a.field) - fields.indexOf(b.field))

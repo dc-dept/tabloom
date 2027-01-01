@@ -7,12 +7,12 @@ const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@lo
 const pool = createPool({ connectionString: TEST_URL })
 const { hostname, port, pathname, username, password } = new URL(TEST_URL)
 const SCHEMA = 'together_ai_test'
-let app: Awaited<ReturnType<typeof createApp>>, db: string, cookie: string, key: string
+let app: Awaited<ReturnType<typeof createApp>>, db: string, cookie: string, key: string, maker: string
 type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
 const send = async (method: Method, url: string, payload?: object) => { const r = await app.app.inject({ method, url, payload, headers: { host: 'localhost:3000', cookie } }); return { status: r.statusCode, body: r.json() } }
 const at = (...parts: string[]) => ['/api/databases', db, ...parts.map(encodeURIComponent)].join('/')
 const ok = async (method: Method, url: string, payload?: object) => { const r = await send(method, url, payload); expect([r.status, r.body.error]).toEqual([200, undefined]); return r.body }
-const call = async (args: object) => (await app.app.inject({ method: 'POST', url: '/mcp', headers: { host: 'localhost:3000', authorization: `Bearer ${key}` }, payload: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'add_rows', arguments: args } } })).json().result
+const call = async (args: object, by = key) => (await app.app.inject({ method: 'POST', url: '/mcp', headers: { host: 'localhost:3000', authorization: `Bearer ${by}` }, payload: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'add_rows', arguments: args } } })).json().result
 const row = (values: Record<string, string>, more = {}) => ({ values: Object.entries(values).map(([field, value]) => ({ field, value })), ...more })
 const names = async (table: string, field = '名稱') => (await pool.query(`select "${field}" as n from ${SCHEMA}."${table}" order by id`)).rows.map((r) => r.n)
 const idIn = (r: { structuredContent: { link: string } }) => /ai=(\d+)/.exec(r.structuredContent.link)![1]!
@@ -29,6 +29,7 @@ beforeAll(async () => {
   })) await ok('POST', at('tables'), { name, fields })
   await ok('POST', at('tables', '零件', 'rows'), { values: { 品名: '油封', 料號: 'S-010' } })
   key = (await ok('POST', at('my-keys'), { name: '我的助理', tables: ['客戶', '零件', '訂單', '用料'], write: true, create: false, days: 30 })).token
+  maker = (await ok('POST', at('my-keys'), { name: '會建表的', tables: ['客戶'], write: true, create: true, days: 30 })).token
 }, 60_000)
 beforeEach(async () => { await pool.query(`delete from ${SCHEMA}."訂單"; delete from ${SCHEMA}."用料"; delete from ${SCHEMA}."客戶"; delete from ${SCHEMA}."零件" where "料號" <> 'S-010'; delete from tabloom.key_changes`) })
 afterAll(async () => { await app.app.close(); await pool.query(`drop schema ${SCHEMA} cascade`); await pool.end() })
@@ -108,4 +109,32 @@ test('要先經過同意的表不能一起送；送出以後才設成重要的�
   await ok('POST', at('ai-changes', (await ok('GET', at('ai-changes'))).written[0].id, 'undo'))
   expect(await names('客戶')).toEqual([])
   cookie = owner.cookie; key = owner.key
+})
+
+test('同一次新增的幾筆可以彼此連：會議紀錄的時程按一次就連好先後，順序不變，一次改回去', async () => {
+  const made = await app.app.inject({ method: 'POST', url: '/mcp', headers: { host: 'localhost:3000', authorization: `Bearer ${maker}` }, payload: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'create_table', arguments: { name: '時程', fields: [{ name: '工作', kind: 'text' }, { name: '要等哪幾件', kind: 'links', linkTable: '時程' }, { name: '大項', kind: 'link', linkTable: '時程' }] } } } })
+  expect(made.json().result.structuredContent).toMatchObject({ table: '時程' })
+  const add = (rows: object[]) => call({ table: '時程', rows }, maker)
+  const waits = async () => Object.fromEntries((await ok('POST', at('tables', '時程', 'query'), { match: 'all', filters: [], sorts: [], search: '', limit: 50, offset: 0 })).rows.map((r: { values: Record<string, string>; labels: Record<string, string> }) => [r.values['工作'], [r.labels['要等哪幾件'] ?? null, r.labels['大項'] ?? null]]))
+  await ok('POST', at('tables', '時程', 'rows'), { values: { 工作: '談規格' } })
+
+  // 打樣寫在它要等的電路圖前面；要等的有表裡原本的，也有這次才新增的。
+  const id = idIn(await add([row({ 工作: '打樣', 要等哪幾件: '電路圖、談規格', 大項: '樣品' }), row({ 工作: '電路圖', 要等哪幾件: '談規格' }), row({ 工作: '樣品' })]))
+  const shown = await ok('GET', at('ai-changes', id))
+  expect(shown.rows[0].edits).toMatchObject([{ field: '工作' }, { field: '大項', labels: { new: '樣品' }, fresh: true }, { field: '要等哪幾件', labels: { new: '談規格、電路圖' }, fresh: true }])
+  expect((await send('POST', at('ai-changes', id, 'accept'), { skip: [1] })).status).toBe(409)
+  expect((await send('POST', at('ai-changes', id, 'refuse'), { rows: [1] })).status).toBe(409)
+  await ok('POST', at('ai-changes', id, 'accept'), {})
+  const now = await waits()
+  expect(now).toMatchObject({ 電路圖: ['談規格', null], 樣品: [null, null] })
+  expect([now['打樣'][0].split('\n').sort(), now['打樣'][1]]).toEqual([['談規格', '電路圖'].sort(), '樣品'])
+  expect(await ok('POST', at('ai-changes', id, 'undo'))).toMatchObject({ skipped: 0 })
+  expect(Object.keys(await waits())).toEqual(['談規格'])
+
+  const fail = async (rows: object[]) => { const r = await add(rows); expect(r.isError).toBe(true); return JSON.stringify(r.content) }
+  expect(await fail([row({ 工作: '甲', 要等哪幾件: '乙' }), row({ 工作: '乙', 要等哪幾件: '甲' })])).toContain('連回自己')
+  expect(await fail([row({ 工作: '甲', 要等哪幾件: '甲' })])).toContain('不能連到自己')
+  expect(await fail([row({ 工作: '甲' }), row({ 工作: '甲' }), row({ 工作: '乙', 要等哪幾件: '甲' })])).toContain('有好幾筆叫「甲」')
+  expect(await fail([row({ 工作: '甲', 要等哪幾件: '沒有這件' })])).toContain('一起寫在 rows')
+  expect(Object.keys(await waits())).toEqual(['談規格'])
 })

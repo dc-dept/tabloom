@@ -540,7 +540,7 @@ export const tableInput = { type: 'object', additionalProperties: false, require
   fields: { type: 'array', minItems: 1, maxItems: 50, description: '有哪些欄位，最多 50 個', items: { type: 'object', additionalProperties: false, required: ['name', 'kind'], properties: {
     name: { type: 'string', minLength: 1, maxLength: 200, description: '欄位名稱' }, kind: { type: 'string', enum: kinds.map(([k]) => k), description: kinds.map(([k, v]) => `${k}：${v}`).join('；') },
     options: { type: 'array', maxItems: 100, items: { type: 'string', maxLength: 200 }, description: '單選與複選的選項' },
-    linkTable: { type: 'string', maxLength: 200, description: 'link 與 links 要連到哪一張表' },
+    linkTable: { type: 'string', maxLength: 200, description: 'link 與 links 要連到哪一張表；連到這張新表自己時，寫它的名稱，例如「要等哪幾件做完」' },
   } } },
   evenIfSimilar: { type: 'boolean', description: '已經有類似的表，而且對方看過後仍然要另外建時才寫 true' },
 } }
@@ -641,7 +641,7 @@ export const TOOLS: Tool[] = [
   { name: 'list_changes', title: '某段時間改了什麼', needs: 'history', description: '列出一張表在兩個時間之間新增、修改、刪除了哪些：每一格原本是什麼、後來變成什麼、誰在什麼時候改的。用來回答「上週一到這週一改了什麼」「這一筆的狀態什麼時候變的」（用 id 與 field 縮小範圍）。只包含在 tabloom 裡的修改，保留一年；回答時要說出 notCovered 裡和問題有關的限制，沒有查到不等於沒有改過。',
     inputSchema: { ...changesInput(100), properties: { table, ...changesInput(100).properties }, required: ['table', 'from'] },
     run: (c, { table, ...q }: ChangesInput & { table: string }) => c.changes(table, q) },
-  { name: 'add_rows', title: '新增資料', needs: 'write', description: '在一張表新增一筆或好幾筆，不會改到或刪除原有的資料。只在對話的人要求時使用；先查有沒有相同的，免得重複。要連到的那一筆也是新的（例如新客戶和他的第一張訂單），把它寫在 first 一次送出，不要分兩次。' + WAITS,
+  { name: 'add_rows', title: '新增資料', needs: 'write', description: '在一張表新增一筆或好幾筆，不會改到或刪除原有的資料。只在對話的人要求時使用；先查有沒有相同的，免得重複。要連到的那一筆也是新的（例如新客戶和他的第一張訂單），把它寫在 first 一次送出，不要分兩次。同一張表、同一次新增的幾筆可以彼此連，例如「要等哪幾件做完」：全部寫在 rows，連結欄位寫對方的名稱。' + WAITS,
     inputSchema: inTable(rowsInput('insert')), accepts: inTable(rowsInput('insert', true)),
     run: (c, { table, rows, original, file, first }: { table: string; rows: RowInput[]; original?: string; file?: string; first?: FirstInput[] }) => c.save(table, 'insert', rows, original, file, first) },
   { name: 'update_rows', title: '修改資料', needs: 'write', description: '修改現有的資料，只寫要改的欄位；會蓋掉那幾格原本的內容，本人可以在 tabloom 復原，不會刪除資料。只在對話的人要求時使用；先用 query_table 查出 id，確認是哪幾筆。' + WAITS,
