@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
-import { ELSEWHERE, forMachine, plan, share, SPLIT, testFiles } from './split.ts'
+import { alike, DOCS, ELSEWHERE, forMachine, plan, share, SPLIT, testFiles } from './split.ts'
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 const check = read('.github/workflows/check.yml')
@@ -29,7 +29,13 @@ test('一個檔案裡的測試分成幾份，不漏也不重複', () => {
 })
 
 test('只改文件的 PR，會讀文件的測試都有跑', () => {
-  const docs = [...testFiles('test').map((f) => `test/${f}.test.ts`), ...testFiles('ux').map((f) => `ux/${f}.test.ts`)]
-    .filter((f) => f !== 'test/split.test.ts' && /\.\.\/docs\/|new URL\('docs\/|README\.md'|CLAUDE\.md'/.test(read(f)))
-  expect(docs).toEqual(/npm test -- (.*)/.exec(check)![1]!.split(' '))
+  const readers = (dir: 'test' | 'ux') => testFiles(dir).filter((f) => `${dir}/${f}` !== 'test/split' && /\.\.\/docs\/|new URL\('docs\/|README\.md'|CLAUDE\.md'/.test(read(`${dir}/${f}.test.ts`)))
+  expect(readers('test')).toEqual(DOCS)
+  expect(readers('ux')).toEqual([])
+  expect(check).toContain('node test/split.ts docs')
+})
+
+test('名稱結尾一樣的檔案不會一起跑', () => {
+  expect(alike('test', ['test/layout.test.ts'])).toEqual(['--exclude', '**/relayout.test.ts'])
+  expect(alike('test', ['test/layout.test.ts', 'test/relayout.test.ts'])).toEqual([])
 })

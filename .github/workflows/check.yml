@@ -39,7 +39,7 @@ jobs:
           cache: npm
       # 哪些測試會讀文件，由 test/split.test.ts 確認沒有漏掉。
       - if: steps.look.outputs.code == 'false'
-        run: npm ci && npm test -- test/acceptance.test.ts test/layout.test.ts
+        run: npm ci && node test/split.ts docs
   # 伺服器的測試分給三台，每台三份同時跑；怎麼分在 test/split.ts。
   # 帳號是整台 PostgreSQL 共用的，所以同時跑的每一份各用一台。
   tests:

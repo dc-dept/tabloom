@@ -18,6 +18,13 @@ export const SPLIT: Record<Dir, Record<string, number>> = { test: { leaks: 6 }, 
 /** 要另外準備環境的，在 check.yml 的 looks 那一台跑。 */
 export const ELSEWHERE: Record<Dir, string[]> = { test: [], ux: ['looks', 'sign-in'] }
 
+/** 會讀說明文件的測試；只改文件的 PR 只跑這些，不需要資料庫。 */
+export const DOCS = ['acceptance', 'layout']
+
+/** vitest 用名稱的結尾找檔案，寫 layout 也會找到 relayout，所以要另外排除。 */
+export const alike = (dir: Dir, files: string[]) =>
+  testFiles(dir).filter((f) => !files.includes(`${dir}/${f}.test.ts`) && files.some((x) => f.endsWith(x.slice(dir.length + 1, -8)))).flatMap((f) => ['--exclude', `**/${f}.test.ts`])
+
 /** 久的先放，每次放進目前最少的那一份。 */
 export function share<T>(items: T[], parts: number, seconds: (item: T) => number): T[][] {
   const bins = Array.from({ length: parts }, () => ({ total: 0, items: [] as T[] }))
@@ -46,7 +53,7 @@ export const forMachine = (dir: Dir, machine: number, machines: number, each: nu
 
 const run = (dir: Dir, files: string[], port: string, part?: string) => new Promise<boolean>((done) => {
   const database = `postgres://tabloom:tabloom@localhost:${port}/tabloom_${dir}`
-  const child = spawn('npm', ['run', dir, '--', ...files], { env: { ...process.env, [dir === 'ux' ? 'UX_DATABASE_URL' : 'TEST_DATABASE_URL']: database, TEST_PART: part ?? '1/1' } })
+  const child = spawn('npm', ['run', dir, '--', ...files, ...alike(dir, files)], { env: { ...process.env, [dir === 'ux' ? 'UX_DATABASE_URL' : 'TEST_DATABASE_URL']: database, TEST_PART: part ?? '1/1' } })
   const said: Buffer[] = [], begun = Date.now()
   for (const out of [child.stdout, child.stderr]) out.on('data', (b: Buffer) => said.push(b))
   child.on('close', (code) => {
@@ -56,9 +63,11 @@ const run = (dir: Dir, files: string[], port: string, part?: string) => new Prom
   })
 })
 
-if (import.meta.main) {
+if (import.meta.main && process.argv[2] === 'docs') {
+  process.exitCode = await run('test', DOCS.map((f) => `test/${f}.test.ts`), '5432') ? 0 : 1
+} else if (import.meta.main) {
   const [dir, which, ...ports] = process.argv.slice(2), [machine, machines] = (which ?? '').split('/').map(Number)
-  if ((dir !== 'test' && dir !== 'ux') || !machine || !machines || machine > machines || !ports.length) throw new Error('用法：node test/split.ts test|ux 第幾台/共幾台 連接埠…')
+  if ((dir !== 'test' && dir !== 'ux') || !machine || !machines || machine > machines || !ports.length) throw new Error('用法：node test/split.ts test|ux 第幾台/共幾台 連接埠…，或 node test/split.ts docs')
   const results = await Promise.all(forMachine(dir, machine, machines, ports.length).map(async (units, i) => {
     let ok = true
     for (const u of units.filter((x) => x.part)) ok = await run(dir, [u.file], ports[i]!, u.part) && ok
