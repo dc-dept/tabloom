@@ -11,6 +11,7 @@ import type { RowInput } from './assistant.ts'
 import type { Sent } from './programs.ts'
 import type { Catalog } from '../table/catalog.ts'
 import { guideInput, prepareInput, type GuideInput, type PrepareInput } from './connecting.ts'
+import { gapsFor } from './covers.ts'
 import { bomInput, bomNote, expandBom, type BomInput } from './structure.ts'
 import { checkAnswer, checkInput, type CheckRequest } from './check.ts'
 import { quote, type Db } from '../db.ts'
@@ -96,9 +97,9 @@ export interface Caller {
 }
 
 /** 一起用到的表，每一張的來源；帶出或統計自別張表的，那張表也算。 */
-export async function sourcesOf(reader: Reader, tables: Table[], notices: Notices): Promise<Source[]> {
+export async function sourcesOf(reader: Reader, tables: Table[], notices: Notices, /** 每張表問的那段時間有哪幾個月沒有記。 */ gaps: Record<string, string[]> = {}): Promise<Source[]> {
   const all: Source[] = []
-  for (const t of new Set(tables.map((x) => x.name))) all.push(await sourceOf(reader, reader.cat.tables.find((x) => x.name === t)!, notices.notices ?? []))
+  for (const t of new Set(tables.map((x) => x.name))) all.push(await sourceOf(reader, reader.cat.tables.find((x) => x.name === t)!, notices.notices ?? [], gaps[t]))
   return all
 }
 
@@ -149,6 +150,7 @@ function rulesOf(t: Table) {
   return rules.length ? { rules } : {}
 }
 
+const UNLISTED = '這裡只有開放給他看的表格與欄位。沒有列出的，可能是沒有記錄，也可能是沒有開放，這裡分不出來；他問到時兩種可能都要說，不要說成沒有這張表或沒有這個欄位。'
 export async function listTables({ cat, link, write, toFill, self }: Reader) {
   const kinds = new Set<FieldKind>()
   // 封存的不列出來，但知道名稱的仍然查得到。
@@ -171,7 +173,8 @@ export async function listTables({ cat, link, write, toFill, self }: Reader) {
     ...setsOf(t), ...rulesOf(t),
   }))
   for (const t of tables) { const list = await toFill?.(cat.table(t.name)); if (list?.length) t.toFill = list }
-  return { tables, filterOps: Object.fromEntries([...kinds].map((k) => [k, opsFor(k)])) }
+  // 每個人都看到同一句：說得比較仔細，就會知道有沒有看不到的。
+  return { note: UNLISTED, tables, filterOps: Object.fromEntries([...kinds].map((k) => [k, opsFor(k)])) }
 }
 
 export interface DataQuery {
@@ -433,7 +436,7 @@ async function byCode<F extends NonNullable<DataQuery['filters']>[number]>({ db,
   }))
 }
 
-export async function queryTable(reader: Reader, name: string, asked: DataQuery, /** 連到別張表的欄位，連對方的編號一起給；回給其他系統的內容不變。 */ coded = false) {
+export async function queryTable(reader: Reader, name: string, asked: DataQuery, /** 給 AI 的：連到別張表的欄位，連對方的編號一起給，也說出哪幾個月沒有記；回給其他系統的內容不變。 */ coded = false) {
   const { db, cat, link } = reader
   const whole = find(cat, name)
   const q: DataQuery = { ...asked, ...(asked.filters && { filters: await byCode(reader, whole, asked.filters) }),
@@ -470,7 +473,8 @@ export async function queryTable(reader: Reader, name: string, asked: DataQuery,
   const grouping = q.groupBy && table.fields.find((f) => f.name === q.groupBy!.field)
   const behind = tablesBehind(reader, table, [...(q.groupBy ? [] : fields), ...(grouping ? [grouping] : []), ...[...filters, ...totals].map((x) => field(table, x.field))])
   const to = link(name, undefined, answerCode(q)), sent = await reader.sent?.(name)
-  const sources = (await sourcesOf(reader, [whole, ...related.map((r) => r.source), ...behind], notices)).map((s) => (s.table === name ? { ...s, link: to, ...(sent && { sent }) } : s))
+  const gaps = coded ? await gapsFor(reader, whole, q) : undefined
+  const sources = (await sourcesOf(reader, [whole, ...related.map((r) => r.source), ...behind], notices, gaps && { [name]: gaps.cautions })).map((s) => (s.table === name ? { ...s, link: to, ...(sent && { sent }) } : s))
   await reader.used?.([whole, ...related.map((r) => r.source)])
   const { offset = 0 } = q
   const condition = { match: q.match ?? 'all', filters, search: q.search ?? '', related, also: (params: Params) => related.map((r) => relatedSql(cat, whole, r, params)) }
@@ -491,7 +495,7 @@ export async function queryTable(reader: Reader, name: string, asked: DataQuery,
     const say = (g: typeof groups[number]) => `「${table.name}」${scopeText(table, condition)}，「${by.name}」${g.key === null ? '空白' : `是${periodName(by, g.key, q.groupBy!.every)}`}的有 ${g.count} 筆${totals.length ? `，${totals.map((t, i) => totalText(field(table, t.field), t.op, g.cells[i] ?? null)).join('，')}` : ''}。`
     return {
       summary: summarize(table, condition, `共 ${total} 筆，依「${by.name}」分成 ${count} 組${canSpread(by) ? '（一筆可以同時在好幾組）' : ''}`, '組', offset, groups.length, count), ...notices,
-      table: name, link: to, total, ...await hintFor(total), ...(!total && { nothing: nothing(whole, sources[0]!) }), sources, ...(groups.length > 0 && groups.length <= QUOTED && { quotes: groups.map(say) }), groupCount: count, ...(offset + groups.length < count && { nextOffset: offset + groups.length }),
+      table: name, link: to, total, ...await hintFor(total), ...(!total && { nothing: nothing(whole, sources[0]!, gaps?.none) }), sources, ...(groups.length > 0 && groups.length <= QUOTED && { quotes: groups.map(say) }), groupCount: count, ...(offset + groups.length < count && { nextOffset: offset + groups.length }),
       groups: groups.map((g) => ({ group: groupName(by, g.key), count: g.count, ...(totals.length && { totals: totalsOf(table, totals, g.cells) }) })),
     }
   }
@@ -500,7 +504,7 @@ export async function queryTable(reader: Reader, name: string, asked: DataQuery,
   const sums = totals.length ? await groupTotals(db, cat, table, { ...condition, sorts: [], by: null, totals, limit: 1, offset: 0 }) : null
   return {
     summary: summarize(table, condition, `共 ${page.total} 筆`, '筆', offset, page.rows.length, page.total), ...notices,
-    table: name, link: to, total: page.total, ...await hintFor(page.total), ...(!page.total && { nothing: nothing(whole, sources[0]!) }), sources,
+    table: name, link: to, total: page.total, ...await hintFor(page.total), ...(!page.total && { nothing: nothing(whole, sources[0]!, gaps?.none) }), sources,
     ...(sums && { totals: totalsOf(table, totals, sums.groups[0]!.cells), quotes: totals.map((t, i) => `「${table.name}」${scopeText(table, condition)}共 ${page.total} 筆，${totalText(field(table, t.field), t.op, sums.groups[0]!.cells[i] ?? null)}。`) }),
     // 還有下一頁時明說，免得把一部分當成全部。
     ...(offset + page.rows.length < page.total && { nextOffset: offset + page.rows.length }),
