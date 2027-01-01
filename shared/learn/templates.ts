@@ -922,7 +922,7 @@ const finder: Template = {
       order: ['想做什麼', '大家也會這樣說', '類別', '找誰', '今天不在', '代理人', '分機', '要填的表單', '要準備什麼', '大約幾天', '下次確認'],
       marks: [{ field: '今天不在', op: 'isTrue', color: ORANGE, row: true }],
       views: [
-        { kind: 'grid', name: '依類別', config: { group: '類別', order: ['想做什麼', '大家也會這樣說', '類別', '找誰', '今天不在', '代理人', '分機', '要填的表單'], filters: [{ field: '找誰', op: 'notEmpty' }] } },
+        { kind: 'grid', name: '依類別', config: { group: '類別', order: ['想做什麼', '找誰', '今天不在', '代理人', '分機', '要填的表單', '大家也會這樣說', '類別'], filters: [{ field: '找誰', op: 'notEmpty' }] } },
         { kind: 'grid', name: '今天要找代理人的事', config: { filters: [{ field: '今天不在', op: 'isTrue' }], order: ['想做什麼', '代理人', '找誰', '今天不在', '要填的表單'] } },
         { kind: 'grid', name: '還沒有答案', config: { filters: [{ field: '找誰', op: 'empty' }] } },
         { kind: 'grid', name: '該確認還對不對', config: { filters: [{ field: '下次確認', op: 'within', value: '7' }], sorts: [{ field: '下次確認', desc: false }], remind: true } },
@@ -1035,7 +1035,7 @@ const chase: Template = {
       marks: [{ field: '最晚哪天回', op: 'past', and: [{ field: '狀態', op: 'isNot', value: '已回覆' }], color: RED, row: false }],
       automations: [{ name: '需要協助就通知交辦的人', config: { match: 'all', filters: [{ field: '狀態', op: 'is', value: '需要協助' }], notify: { fields: ['交辦的人'], people: [] } } }],
       views: [
-        { kind: 'grid', name: '超過 3 天沒回', config: { filters: [{ field: '最晚哪天回', op: 'past' }, { field: '狀態', op: 'isNot', value: '已回覆' }], sorts: [{ field: '等了幾天', desc: true }], remind: true } },
+        { kind: 'grid', name: '超過 3 天沒回', config: { order: ['編號', '要回什麼', '負責人', '等了幾天', '狀態', '單位', '事項'], filters: [{ field: '最晚哪天回', op: 'past' }, { field: '狀態', op: 'isNot', value: '已回覆' }], sorts: [{ field: '等了幾天', desc: true }], remind: true } },
         { kind: 'grid', name: '我要回的', config: { filters: [{ field: '負責人', op: 'isMe' }, { field: '狀態', op: 'isNot', value: '已回覆' }], sorts: [{ field: '發出日', desc: false }] } },
         { kind: 'kanban', name: '回覆看板', config: { by: '狀態' } },
         { kind: 'grid', name: '依事項', config: { group: '事項' } },
