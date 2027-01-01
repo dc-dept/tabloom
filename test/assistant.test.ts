@@ -809,3 +809,10 @@ test('自己負責的表不叫他去問自己；要負責人同意的，送出�
   expect(await change({ 數量: '4' })).toContain('還要等負責的人同意')
   expect(await change({ 品名: '螢幕 27 吋' })).not.toContain('還要等')
 })
+
+test('AI 把本人的內容換成「省略」時退回，請它照原文填', async () => {
+  const token = await newKey('editor'), send = async (r: object) => (await tool(token, 'add_rows', { table: '訂單', rows: [r] }))
+  for (const 品名 of ['[passage omitted]', '（內容已省略）']) expect((await send(row({ 品名 }))).content[0].text).toContain('不是本人給的內容')
+  expect((await send({ ...row({ 品名: '[已移除]' }), doubt: '沒有放原文' })).isError).toBe(true)
+  expect((await send(row({ 品名: '螢幕（已移除外框）' }))).isError).toBeFalsy()
+})

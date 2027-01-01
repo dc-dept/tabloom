@@ -85,7 +85,7 @@ export function judge(step: Step, written: string): Verdict {
   const facts = (step.facts ?? []).every((want) => {
     const n = decimal(want)
     if (/^\d{4}-/.test(want)) return tokens.some((t) => t.kind === 'date' && t.date!.m === Number(want.slice(5, 7)) && t.date!.d === Number(want.slice(8, 10)) && (!t.date!.y || t.date!.y === Number(want.slice(0, 4))))
-    return n ? tokens.some((t) => t.kind === 'number' && matches({ int: t.int < 0n ? -t.int : t.int, exp: t.exp }, n)) : answer.includes(want)
+    return n ? tokens.some((t) => t.kind === 'number' && matches({ int: t.int < 0n ? -t.int : t.int, exp: t.exp }, n)) : answer.includes(want) || answer.replace(/還沒有?/g, '未').includes(want)
   })
   const want = new Set(step.only?.is), codes = (s: string) => s.match(new RegExp(step.only!.like, 'g')) ?? []
   // 整行都在說「這幾個不算」的，不是把它列進答案。

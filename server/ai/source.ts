@@ -43,7 +43,7 @@ export async function sourceOf({ care, link, self }: Reader, table: Table, notic
     ...(table.sampled ? ['這張表是從範本建立的，裡面可能還有編造的範例'] : []),
   ]
   const confirmed = check?.by && check.at ? new Date(check.at).toISOString() : null
-  const facts = [who && `${who} 負責`, at && `${dayOf(at)} 更新`, confirmed && `${dayOf(confirmed)} 確認過`, ...cautions].filter(Boolean)
+  const facts = [who && (who === SELF ? '你負責' : `${who} 負責`), at && `${dayOf(at)} 更新`, confirmed && `${dayOf(confirmed)} 確認過`, ...cautions].filter(Boolean)
   return {
     table: table.name, link: link(table.name), ...(who && { owner: who }), ...(at && { updatedAt: at }), ...(confirmed && { confirmedAt: confirmed }),
     status: table.draft ? 'draft' : 'final', cautions, cite: `來源：「${table.name}」${facts.length ? `（${facts.join('；')}）` : ''}`,
