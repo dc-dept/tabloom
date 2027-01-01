@@ -12,7 +12,7 @@ import { addNewNames, convert, findNewNames } from '../import/import.ts'
 import { quote } from '../db.ts'
 import { checkOpen, getRows, holdAdd, holdEdit, holdsAdd, insertRows, linkedToAny, writeRows } from './rows.ts'
 import type { Entry, RowHistory } from './history.ts'
-import type { Along, Owner, Trash } from './trash.ts'
+import type { Along, Fell, Owner, Restored, Trash } from './trash.ts'
 
 const pick = (row: Pick<Row, 'values'>, names: string[]) => Object.fromEntries(names.map((n) => [n, row.values[n] ?? null]))
 
@@ -119,10 +119,18 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
   /** 這幾筆刪除的時間。 */
   let deletedAt: string | undefined
   let result: ChangeResult
+  // 有他看不到的資料連著時，交易用管理者的連線開，平常換成他；備份與放回的那幾步才換回來。
+  const hands = change.remove?.length || change.restore?.length || also.length || change.along?.length
+    ? await trash.handsFor(target, cat, [...(change.remove?.length ? [table] : []), ...also.filter((a) => a.remove.length).map((a) => a.table)], [...change.restore ?? [], ...also.flatMap((a) => a.restore), ...(change.along ?? []).map((a) => a.trash)], owner) : null
+  /** 連帶動到的紀錄：有他看不到的就用管理者看到的結構來記，讀的時候仍然照讀的人的權限。 */
+  const noted = async (tx: pg.PoolClient, run: (at: Catalog) => Promise<string[]>) => { logged.push(...hands ? await hands.lend(tx, () => run(hands.cat)) : await run(cat)) }
+  /** 跟著刪掉的，沒有刪成時要接回來。 */
+  const fallen: { table: Table; ids: string[]; at: string }[] = []
   /** 跟著救回的那幾筆。 */
   const came: Along[] = [], left: NonNullable<ChangeResult['left']> = []
   try {
-    result = await transaction(target, async (tx) => {
+    result = await transaction(hands?.pool ?? target, async (tx) => {
+      await hands?.begin(tx)
       await plan?.(tx)
       let remove = [...new Set(change.remove)]
       if (remove.length && table.gate?.holds && table.gate.del) {
@@ -152,7 +160,25 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
         if (!remove.length) return
         gone = new Map((await getRows(tx, cat, ownOf(table), remove)).map((r) => [r.id!, r]))
         const along = new Map([[table.name, new Set(remove)], ...also.map((a) => [a.table.name, new Set(a.remove)] as const)])
-        const loose = await loosen(tx, cat, table, remove, 'remove', along)
+        const loose: { table: Table; log: Entry[] }[] = []
+        const loosening = async (at: Table, ids: string[]) => { const look = (c: Catalog) => loosen(tx, c, c.table(at.name), ids, 'remove', along); loose.push(...hands ? await hands.lend(tx, () => look(hands.cat)) : await look(cat)) }
+        /** 跟著刪掉的整筆記下來，不算變空白。 */
+        const fell = async (found: Fell, trashed: string[]) => {
+          const at = await trash.timeOf(trashed[0]!)
+          await noted(tx, async (c) => {
+            const ids: string[] = []
+            for (const [name, gone] of found) {
+              const t = c.tables.find((x) => x.name === name)
+              if (!t?.primaryKey) continue
+              const set = new Set(gone), rows = await getRows(tx, c, ownOf(t), gone)
+              for (const l of loose) if (l.table.name === name) l.log = l.log.filter((e) => !set.has(e.id))
+              fallen.push({ table: t, ids: gone, at })
+              ids.push(...await history.save(tx, c, t, rows.map((r) => ({ id: r.id!, action: 'delete' as const, before: r, deletedAt: at })), owner, via))
+            }
+            return ids
+          })
+        }
+        await loosening(table, remove)
         for (const a of also) if (a.remove.length) await checkAttached(tx, cat, table, remove, a.table, a.remove)
         const attached: Entry[][] = []
         for (const a of also) {
@@ -162,32 +188,36 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
         kept = await trash.remove(tx, cat, table, remove, owner, async () => {
           for (const [i, a] of also.entries()) {
             if (!a.remove.length) continue
-            loose.push(...await loosen(tx, cat, a.table, a.remove, 'remove', along))
-            a.kept = await trash.remove(tx, cat, a.table, a.remove, owner) ?? []
+            await loosening(a.table, a.remove)
+            a.kept = await trash.remove(tx, cat, a.table, a.remove, owner, undefined, { hands, fell }) ?? []
             a.at = await trash.timeOf(a.kept[0]!)
             const entries = attached[i]!.map((e) => ({ ...e, deletedAt: a.at }))
             elsewhere.push({ table: a.table, log: entries })
             logged.push(...await history.save(tx, cat, a.table, entries, owner, via))
           }
-        })
+        }, { hands, forever: change.forever, fell })
         // 不能復原的也記時間，沒有刪成時才接得回來。
         deletedAt = kept?.length ? await trash.timeOf(kept[0]!) : new Date().toISOString()
-        for (const l of loose) logged.push(...await history.save(tx, cat, l.table, l.log, owner, via))
+        await noted(tx, async (c) => { const ids: string[] = []; for (const l of loose) ids.push(...await history.save(tx, c, l.table, l.log, owner, via)); return ids })
       }
       if (merging) { await carry(); await drop() }
       // 每個部門各編各的時，各自接著自己的最後一號。
       for (const n of change.number ?? []) await assignNumbers(tx, cat, table, n, change.update?.map((u) => u.values).filter((v) => { const code = String(v[n.field] ?? ''); return code.startsWith(n.prefix) && /^\d+$/.test(code.slice(n.prefix.length)) }) ?? [])
       const { rows, undo, skipped } = await updateRows(tx, cat, table, change.update ?? [], log)
       if (merging && skipped) throw new UserError(CHANGED, 409)
-      const restored = change.restore?.length ? await trash.restore(tx, cat, table, change.restore, owner) : []
+      /** 連帶回來的與放不回去的筆數。 */
+      const followed: Restored['back'] = []
+      let lost = 0
+      const bring = async (at: Table, ids: string[]) => { const done = await trash.restore(tx, cat, at, ids, owner, hands); followed.push(...done.back); lost += done.lost; return done.rows }
+      const restored = change.restore?.length ? await bring(table, change.restore) : []
       // 先有被連的，連過來的才接得回去。
       const back: { table: Table; rows: { id: string; deletedAt: string }[] }[] = []
-      for (const a of also) if (a.restore.length) back.push({ table: a.table, rows: await trash.restore(tx, cat, a.table, a.restore, owner) })
+      for (const a of also) if (a.restore.length) back.push({ table: a.table, rows: await bring(a.table, a.restore) })
       /** 試著救回，救不回來就當作沒試過，回傳原因。 */
       const attempt = async (at: Table, some: Along[]) => {
         await tx.query('savepoint along')
         try {
-          const done = await trash.restore(tx, cat, at, some.map((a) => a.trash), owner)
+          const done = await bring(at, some.map((a) => a.trash))
           await tx.query('release savepoint along')
           came.push(...some)
           const mine = at === table ? restored : back.find((b) => b.table === at)?.rows
@@ -219,22 +249,35 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
       if (!merging) { await carry(); await drop() }
       log.push(...restored.map((r) => ({ ...r, action: 'restore' as const })), ...remove.map((id) => ({ id, action: 'delete' as const, before: gone.get(id), deletedAt })))
       const returned = new Map([[table.name, new Set(restored.map((r) => r.id))], ...back.map((b) => [b.table.name, new Set(b.rows.map((r) => r.id))] as const)])
+      for (const f of followed) returned.set(f.table, new Set([...returned.get(f.table) ?? [], ...f.rows.map((r) => r.id)]))
+      const rejoined = (at: Table, ids: string[]) => noted(tx, async (c) => {
+        const saved: string[] = []
+        for (const l of await loosen(tx, c, c.table(at.name), ids, 'restore', returned)) saved.push(...await history.save(tx, c, l.table, l.log, owner, via))
+        return saved
+      })
+      if (followed.length) await noted(tx, async (c) => {
+        const saved: string[] = []
+        for (const f of followed) { const t = c.tables.find((x) => x.name === f.table); if (t?.primaryKey) saved.push(...await history.save(tx, c, t, f.rows.map((r) => ({ ...r, action: 'restore' as const })), owner, via)) }
+        return saved
+      })
       for (const b of back) {
         const entries = b.rows.map((r) => ({ ...r, action: 'restore' as const }))
         elsewhere.push({ table: b.table, log: entries })
         logged.push(...await history.save(tx, cat, b.table, entries, owner, via))
-        for (const l of await loosen(tx, cat, b.table, b.rows.map((r) => r.id), 'restore', returned)) logged.push(...await history.save(tx, cat, l.table, l.log, owner, via))
+        await rejoined(b.table, b.rows.map((r) => r.id))
       }
-      for (const l of await loosen(tx, cat, table, restored.map((r) => r.id), 'restore', returned)) logged.push(...await history.save(tx, cat, l.table, l.log, owner, via))
+      await rejoined(table, restored.map((r) => r.id))
       logged.push(...await history.save(tx, cat, table, log, owner, via))
       const together = [...also.map((a) => ({ table: a.table.name, ...(a.kept.length ? { restore: a.kept } : { remove: back.find((b) => b.table === a.table)?.rows.map((r) => r.id) ?? [] }) })),
         ...back.filter((b) => !also.some((a) => a.table === b.table)).map((b) => ({ table: b.table.name, remove: b.rows.map((r) => r.id) }))]
+      if (lost) left.push({ why: hands ? '連著的資料裡，有些一定要連的對象已經不在了，所以沒有一起回來。' : `跟著刪掉的有 ${lost.toLocaleString()} 筆，一定要連的對象已經不在了，所以沒有一起回來。` })
       return { rows, skipped, ...(came.length && { along: came.map((a) => ({ table: a.table.name, label: a.label })) }), ...(left.length && { left }), undo: kept && { update: undo, remove: [...restored.map((r) => r.id), ...added], restore: kept, ...(others.length && { others }), ...(together.length && { also: together }), ...(change.same && { same: change.same }) } }
     })
   } catch (e) {
     if (kept?.length) await trash.forget(kept, owner)
     for (const a of also) if (a.kept.length) await trash.forget(a.kept, owner)
     await history.forget(logged)
+    for (const f of fallen) await history.undelete(hands?.pool ?? target, hands?.cat ?? cat, f.table, owner, f.ids, f.at)
     for (const a of also) if (a.at) await history.undelete(target, cat, a.table, owner, a.remove, a.at)
     if (deletedAt) await history.undelete(target, cat, table, owner, [...new Set(change.remove)], deletedAt)
     throw e

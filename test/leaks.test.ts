@@ -1010,13 +1010,22 @@ test('代表名稱的欄位換了一欄，也不能繞過限制', async () => {
   expect(await seen()).toEqual(['A', 'B'])
 }, 60_000)
 
-test('刪除會動到看不到的資料時先擋下，其他的照常刪除', async () => {
+test('刪除會動到看不到的資料時由系統備份，回應裡不說是什麼，復原後原樣接回；其他的照常刪除', async () => {
   await build()
   const remove = (name: string, id: string, who = 'ledit') => send('POST', url('tables', name, 'changes'), { remove: [id] }, cookie[who])
   // 甲還有研發的訂單連著，活動有藏起來的薪資連著。
+  const raw = async () => JSON.stringify((await Promise.all(['客戶', '活動', '訂單', '薪資'].map((t) => pool.query(`select to_jsonb(t) as row from ${SCHEMA}."${t}" t order by id`)))).map((r) => r.rows))
+  const before = await raw()
   for (const [name, id] of [['客戶', at.甲!], ['活動', at.活動!]] as const) {
-    const refused = await remove(name, id)
-    expect([refused.status, refused.text]).toEqual([409, expect.stringContaining('你看不到的資料連到這一筆')])
+    const asked = await send('POST', url('tables', name, 'attached', 'read'), { ids: [id] }, cookie['ledit'])
+    expect(JSON.parse(asked.text).unseen).toBe(true)
+    const gone = await remove(name, id)
+    expect(gone.status).toBe(200)
+    const listed = await send('GET', url('tables', name, 'trash'), undefined, cookie['ledit'])
+    const back = await send('POST', url('tables', name, 'changes'), JSON.parse(gone.text).undo, cookie['ledit'])
+    expect(back.status).toBe(200)
+    expect([asked, gone, listed, back].map((r) => r.text).join()).not.toMatch(/密|研發|薪/)
+    expect(await raw()).toBe(before)
   }
   // 沒有別的資料連著，或連著的都看得到；自己連出去的（A 連到看不到的薪資）不影響。
   expect((await remove('客戶', at.乙!)).status).toBe(200)

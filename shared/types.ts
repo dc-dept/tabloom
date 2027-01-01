@@ -631,6 +631,8 @@ export interface Table {
   can: { insert: boolean; update: boolean; delete: boolean; alter: boolean }
   /** 刪除一筆資料後可以復原。 */
   restorable: boolean
+  /** 可能有他看不到的資料連到這裡；刪除時由系統一起備份。 */
+  unseen?: true
 }
 
 /** 檢視、提醒與「全部資料」的排版大家共用，只來查資料的人不能更動。沒有主鍵的表格不能改資料，但擁有的人仍然可以調整。 */
@@ -998,6 +1000,8 @@ export interface Change {
   insert?: Record<string, CellValue>[]
   /** 最近刪除的資料的編號。 */
   restore?: string[]
+  /** 牽連太多筆、備份不了時還是要刪；已經確認過刪了就沒了。 */
+  forever?: boolean
   /** 救回時，當時連著一起刪掉的也跟著救回。 */
   whole?: boolean
   /** 改回以前的內容時，已經拿掉的選項一起加回來。 */
@@ -1024,12 +1028,23 @@ export interface Attached {
   total: number
   /** 一定要挑一筆，不能變空白的那一欄。 */
   required?: string
+  /** 資料庫設定成跟著刪除，不能留下來；救回時也跟著回來。 */
+  falls?: true
   /** 不能一起刪除的原因：沒有權限、要先經過同意、刪了救不回來。 */
   blocked?: 'can' | 'gate' | 'lost'
   /** 認得出是哪一筆的內容；太多筆時只有前面的。deeper 是還有別的資料連著它。 */
   rows: { id: string; label: string | null; about: Record<string, CellValue>; deeper?: true }[]
   /** 其餘的編號，不列出內容。 */
   rest: string[]
+}
+
+/** 刪除之前先看會牽連什麼。 */
+export interface Attachment {
+  found: Attached[]
+  /** 還有他看不到的資料連著；不說是什麼、有幾筆。 */
+  unseen?: true
+  /** 牽連太多筆，系統備份不了；要確認過刪了就沒了才能刪，看不到全部的人不能刪。 */
+  many?: true
 }
 
 export interface ChangeResult {

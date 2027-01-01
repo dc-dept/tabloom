@@ -13,7 +13,7 @@ export async function mergeChange(db: Db, cat: Catalog, table: Table, { keep, re
   const pk = table.primaryKey
   if (!pk || !table.can.update || !table.can.delete) throw new UserError(`你不能修改或刪除「${table.name}」的資料，所以不能合併。`, 403)
   // 看不到全部的人，不知道還有哪些資料連過來。
-  if (!table.restorable) throw new UserError(`有些連到「${table.name}」的資料你看不到，合併會動到它們。請管理者處理。`, 403)
+  if (!table.restorable || cat.deep.has(table.name)) throw new UserError(`有些連到「${table.name}」的資料你看不到，合併會動到它們。請管理者處理。`, 403)
   const gone = new Set(remove)
   if (!gone.size || gone.has(keep)) throw new UserError('請選擇要留下哪一筆，以及要併進來的其他筆。')
   const current = await getRows(db, cat, table, [keep, ...gone])
