@@ -95,10 +95,12 @@ const repairs = ['日期,地點,問題,廠商,廠商電話,廠商窗口', '2026/
   '2026/12/03,二樓,卡紙,快修影印,02-2111-2222,林先生', '2026/12/08,三樓,冷氣滴水,涼風冷氣,02-2333-4444,陳小姐', '2026/12/15,一樓,不能掃描,快修影印,02-2111-2222,林先生'].join('\n')
 /** 每個月各一欄的費用表；三月還沒收齊。 */
 const monthly: Task['before'] = async (call) => {
-  await call('POST', '/import', { name: '2026 部門費用', fields: ['部門', '窗口', '1月', '2月', '3月', '合計'], kinds: ['text', 'text', 'number', 'number', 'number', 'number'], check: false, timeZone: 'Asia/Taipei', rows: [
+  // 先不寫年份，匯入時系統才不會自己改好。
+  await call('POST', '/import', { name: '部門費用', fields: ['部門', '窗口', '1月', '2月', '3月', '合計'], kinds: ['text', 'text', 'number', 'number', 'number', 'number'], check: false, timeZone: 'Asia/Taipei', rows: [
     ['業務部', '林小安', '12000', '11500', '13200', '36700'], ['客服部', '陳大文', '8000', '0', '7600', '15600'], ['研發部', '張雅婷', '20500', '19800', '22000', '62300'],
     ['人資部', '吳佳穎', '5200', '6100', '', '11300'], ['資訊部', '周書豪', '9400', '8700', '', '18100'],
   ] })
+  await call('PATCH', '/tables/部門費用', { name: '2026 部門費用' })
 }
 const pgName = (s: string) => `"${s.replaceAll('"', '""')}"`
 const columnNames = async (db: pg.Pool, table: string) =>
@@ -1542,8 +1544,7 @@ export const TASKS: Task[] = [
     before: async (call) => {
       await call('POST', '/tables', { name: '2026 部門費用', fields: [{ name: '部門', kind: 'text' }, ...Array.from({ length: 12 }, (_, i) => ({ name: `${i + 1}月`, kind: 'number' }))] })
       for (const [i, 部門] of ['業務部', '研發部', '人資部'].entries()) await call('POST', '/tables/2026 部門費用/rows', { values: { 部門, ...Object.fromEntries(Array.from({ length: 12 }, (_, m) => [`${m + 1}月`, String(9000 + i * 1000 + m * 100)])) } })
-      const [{ spread: { columns, dated, by, values, name } }] = await call('GET', '/tables/2026 部門費用/advice')
-      await call('POST', '/tables/2026 部門費用/spread', { columns, dated, by, values, name })
+      // 表名有年份，建立時系統就改成一格一筆了。
     },
     async check(db) {
       const { rows } = await db.query<{ n: string; v: string | null }>(`select count(*)::text as n, max("金額") filter (where "月份" = '2027-01-01')::text as v from public."2026 部門費用明細"`)

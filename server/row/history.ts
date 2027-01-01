@@ -8,7 +8,7 @@ import { quote, type Db } from '../db.ts'
 import { UserError } from '../errors.ts'
 import { codeField, getRow, getRows, labelOf } from './rows.ts'
 import { Secrets } from '../secrets.ts'
-import { columnNames, tableOid, type Owner } from './trash.ts'
+import { columnNames, relaidTo, tableOid, type Owner } from './trash.ts'
 
 const DAYS = 365
 
@@ -93,7 +93,9 @@ export async function fieldKeys(db: Db, cat: Catalog, table: Table) {
   // 後面的優先：新的紀錄一律用配對表格的編號。
   for (const f of table.fields) if (f.cell) names.set(f.cell.key, f.name)
   for (const f of table.fields) if (f.via) names.set(-await tableOid(db, cat, f.via.table), f.name)
-  return names
+  // 重新建立過的欄位，以前的編號也認得。放在最前面，新的紀錄才會用現在的編號。
+  const old = [...new Set((table.relaid ?? []).map(([from]) => from))].flatMap((n): [number, string][] => { const now = names.has(n) ? undefined : names.get(relaidTo(table, n)); return now === undefined ? [] : [[n, now]] })
+  return old.length ? new Map([...old, ...names]) : names
 }
 
 /** 連結對象的名稱用讀取者的權限現查，不保存。 */
@@ -265,6 +267,13 @@ export class RowHistory {
       [owner.database, owner.user, oid, WHOLE, IMPORT, payload])
     this.#saved?.(owner, `${owner.database}:${oid}:${WHOLE}`)
     return rows.map((r) => r.id)
+  }
+
+  /** 現在的每一筆是不是都經過 tabloom 新增或匯入。 */
+  async broughtAll(database: string, oid: number, ids: string[]) {
+    const { rows } = await this.#db.query<{ row: string; payload: Buffer | null }>(`select row_id as row, case when action = '${IMPORT}' then payload end as payload from tabloom.history where database_id = $1 and table_oid = $2 and action in ('insert', '${IMPORT}')`, [database, oid])
+    const known = new Set(rows.filter((r) => !r.payload).map((r) => r.row)), batches = rows.flatMap((r) => (r.payload ? this.#batch(r.payload, database) ?? [] : []))
+    return ids.every((id) => known.has(id) || batches.some((b) => holds(b.added, id)))
   }
 
   /** 這幾筆裡，有哪些被人改過。 */

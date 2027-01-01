@@ -337,6 +337,7 @@ export class Trash {
       [trash, owner.database, owner.user, await tableOid(tx, cat, table), seesOthers(owner, table)])
     const payloads = rows.flatMap((r) => this.#open(r.payload, { ...owner, user: r.user_id }) ?? [])
     if (payloads.length !== trash.length) throw new UserError('這筆資料已經復原，或超過保留期限。', 404)
+    if (table.relaid) for (const p of payloads) for (const c of p.columns) c.attnum = relaidTo(table, c.attnum)
 
     const current = await columnNames(tx, cat.ref(table))
     const renamed = nameMaps(payloads, current)
@@ -537,6 +538,13 @@ export async function tableOid(db: Db, cat: Catalog, table: Table | string) {
 export async function tableOids(db: Db, cat: Catalog, tables: readonly Table[]) {
   const { rows } = await db.query<{ oid: string }>('select r::regclass::oid::text as oid from unnest($1::text[]) with ordinality as x(r, n) order by n', [tables.map((t) => cat.ref(t))])
   return new Map(tables.map((t, i) => [t.name, Number(rows[i]!.oid)]))
+}
+
+/** 這個編號的欄位後來重新建立過幾次的話，現在是哪個編號。 */
+export function relaidTo(table: Pick<Table, 'relaid'>, attnum: number) {
+  let now = attnum
+  for (const [from, to] of table.relaid ?? []) if (from === now) now = to
+  return now
 }
 
 export async function columnNames(db: Db, ref: string) {

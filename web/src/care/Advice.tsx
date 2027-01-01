@@ -15,13 +15,13 @@ export const wasDeclined = (db: string, table: string, a: Advice) => {
 export const releasedKeys = (link: { name: string; linkTable?: string }, brought: string[]) => [['connect', link.name, link.linkTable!], ...[link.name, ...brought].map((by) => ['split', by])]
 
 /** 用他自己的資料問一個答得出來的問題，不提表格之間的關係。 */
-export function AdviceBar({ advice, sums, seats, onLook, onDecline }: { advice: Advice; /** 可以加總的金額欄位 */ sums?: string; /** 那張表寫的名額 */ seats?: string; onLook: () => void; onDecline: () => void }) {
+export function AdviceBar({ advice, why, sums, seats, onLook, onDecline }: { advice: Advice; /** 系統沒有自己整理的原因。 */ why?: string; /** 可以加總的金額欄位 */ sums?: string; /** 那張表寫的名額 */ seats?: string; onLook: () => void; onDecline: () => void }) {
   return (
     <section className="advice" aria-label="可以整理的地方">
       <p>{'connect' in advice
         ? <><strong>「{advice.connect.field}」要不要改成用挑的？</strong>這一欄打的 {advice.connect.values.toLocaleString()} 個名稱{advice.connect.many && '（有些一格寫了好幾個）'}，{advice.connect.found === advice.connect.values ? '都' : `有 ${advice.connect.found.toLocaleString()} 個`}已經在「{advice.connect.to}」裡，例如「{advice.connect.example}」。改了以後，就能看到每個「{advice.connect.field}」{seats ? `有幾筆、還剩幾個${seats}` : sums ? `合計多少${sums}` : '有哪幾筆'}。</>
         : 'spread' in advice
-        ? <><strong>想看「{advice.spread.columns[0]!.field}、{advice.spread.columns[1]!.field}…」每一{UNIT_WORD[advice.spread.unit] ?? '個'}的合計或圖嗎？</strong>整理一下就能看。大家填的表不變，以後多加一欄也按一下就好。</>
+        ? <><strong>想看「{advice.spread.columns[0]!.field}、{advice.spread.columns[1]!.field}…」每一{UNIT_WORD[advice.spread.unit] ?? '個'}的合計或圖嗎？</strong>{why ? `${why}。還沒有改任何內容。` : '整理一下就能看。大家填的表不變，以後多加一欄也按一下就好。'}</>
         : <><strong>「{advice.split.example}」的{quoted(advice.split.fields)}重複打了 {advice.split.count.toLocaleString()} 次，要不要只記在一個地方？</strong>以後挑「{advice.split.example}」就會自己帶出來，要改也只改一次。</>}</p>
       {/* 上面那句多半不會讀，所以按鈕自己說得出要做什麼；按了還會先看改完的樣子。 */}
       <button className="primary" onClick={onLook}>{'connect' in advice ? `「${advice.connect.field}」改成用挑的…` : 'spread' in advice ? `看每一${UNIT_WORD[advice.spread.unit] ?? '個'}的合計和圖…` : '重複的只記一次…'}</button>
