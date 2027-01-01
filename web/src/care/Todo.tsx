@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { canKeep, type AskedOf, type Attached, type CellValue, type Change, type Field, type KeyChange, type News, type Reminder, type Row, type Suspect, type Suggestion, type SuspectItem, type Table, type View, type Quiet } from '../../../shared/types.ts'
+import { canKeep, type AskedOf, type Attachment, type CellValue, type Change, type Field, type KeyChange, type News, type Reminder, type Row, type Suspect, type Suggestion, type SuspectItem, type Table, type View, type Quiet } from '../../../shared/types.ts'
 import { joins } from '../../../shared/care/missions.ts'
 import { num, reason, whyOf } from '../../../shared/care/suspects.ts'
 import { waitingText } from '../ai/ai.ts'
@@ -370,10 +370,10 @@ function Context({ table, row, not = [] }: { table: Table; row: Row; not?: (stri
 
 function Item({ db, tables, table, field, other, kind, item, now, why, tip, lookup, onTake, asked, onAsk, onFix, onSave, onRemove, onRight }: {
   db: string; tables: Table[]; table: Table; field: Field; other?: Field; kind: Suspect['kind']; item: SuspectItem; now: CellValue; why: string; tip?: Suggestion; lookup?: Lookup; onTake: (t: Suggestion) => Promise<void>; asked: boolean; onAsk: (on: boolean) => void
-  onFix: () => Promise<void>; onSave: (f: Field, row: Row, value: CellValue) => Promise<void>; onRemove: (row: Row, change: Pick<Change, 'remove' | 'also'>, along: number) => Promise<void>; onRight: () => void
+  onFix: () => Promise<void>; onSave: (f: Field, row: Row, value: CellValue) => Promise<void>; onRemove: (row: Row, change: Pick<Change, 'remove' | 'also' | 'forever'>, along: number) => Promise<void>; onRight: () => void
 }) {
   const [editing, setEditing] = useState<{ field: Field; row: Row } | null>(null)
-  const [removing, setRemoving] = useState<{ row: Row; found: Attached[] } | null>(null)
+  const [removing, setRemoving] = useState<({ row: Row } & Attachment) | null>(null)
   const [busy, setBusy] = useState(false)
   const api = useApi()
   const box = useRef<HTMLLIElement>(null)
@@ -394,7 +394,7 @@ function Item({ db, tables, table, field, other, kind, item, now, why, tip, look
 
   if (kind === 'repeat') {
     const differ = table.fields.filter((f) => f !== field && f.name !== table.labelField && !(f.primaryKey && f.readonly) && item.rows.some((r) => text(f, r) !== text(f, row)))
-    const remove = async (r: Row) => setRemoving({ row: r, found: await api.attached(table.name, [r.id!]) })
+    const remove = async (r: Row) => setRemoving({ row: r, ...await api.attached(table.name, [r.id!]) })
     return (
       <li ref={box}><div className="todo-what"><b>{text(field, row)}</b><span>有 {item.rows.length} 筆</span></div>
         {item.rows.map((r) => (
@@ -404,8 +404,8 @@ function Item({ db, tables, table, field, other, kind, item, now, why, tip, look
         ))}
         {!twin && said}
         <div className="todo-acts">{given}{asked && <span className="todo-asked">要問人</span>}{unknown}{ask}{tip?.do !== 'right' && right}</div>
-        {removing && (removing.found.length
-          ? <RemoveDialog table={table} tables={tables} rows={[removing.row]} found={removing.found} onClose={() => setRemoving(null)} onConfirm={(change, along) => onRemove(removing.row, change, along)} />
+        {removing && (removing.found.length || removing.unseen || removing.many
+          ? <RemoveDialog table={table} tables={tables} rows={[removing.row]} found={removing.found} unseen={removing.unseen} many={removing.many} onClose={() => setRemoving(null)} onConfirm={(change, along) => onRemove(removing.row, change, along)} />
           : <ConfirmDialog title={`刪掉「${titleOf(table, removing.row)}」？`} action="刪掉這筆" onClose={() => setRemoving(null)} onConfirm={() => onRemove(removing.row, { remove: [removing.row.id!] }, 0)}
             text="沒有其他資料連到這一筆。刪掉之後可以復原。" />)}</li>
     )

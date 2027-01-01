@@ -153,7 +153,10 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
     meta.frozen = databases.isFrozen(db)
     return meta
   }
-  const trash = new Trash(pool, secret)
+  const trash = new Trash(pool, secret, async (db) => {
+    const manager = await databases.manager(db)
+    return { pool: manager.pool, cat: await Catalog.load(manager.pool, manager.schema, metaOf(pool, db, manager.user)) }
+  })
   const sprouts = new Sprouts(pool, secret)
   const history = new RowHistory(pool, secret, (by, what) => sprouts.cared(by.user, what))
   const fresh = new Fresh()

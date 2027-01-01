@@ -4,7 +4,6 @@ import { applyChange } from './changes.ts'
 import { UserError } from '../errors.ts'
 import { tableAt } from './asof.ts'
 import type { Entry } from './history.ts'
-import * as rows from './rows.ts'
 import * as schemaOps from '../table/schema.ts'
 import { checkRefs } from '../access/seen.ts'
 import { object, str, id } from '../formats.ts'
@@ -32,7 +31,7 @@ export const historyRoutes = ({ pool, app, history, trash, load, rescuer, checkR
     const { target, cat, access } = await load(req)
     const table = cat.table(req.params.table)
     const { added, changed, edits } = await history.undoImport(target, cat, table, req.params.db, req.body.id)
-    const linked = await rows.linkedFrom(target, cat, table, added)
+    const linked = await trash.linked(target, cat, table, added, owner(req))
     const remove = table.can.delete && table.restorable ? added.filter((x) => !linked.has(x)) : []
     const update = new Map<string, NonNullable<Change['update']>[number] & { expect: Record<string, CellValue> }>()
     const left: typeof edits = []
