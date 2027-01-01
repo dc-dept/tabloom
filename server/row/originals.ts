@@ -286,7 +286,7 @@ export class Originals {
 
   /** 自己傳的這幾份叫什麼，給確認 AI 的修改時看。 */
   async names({ database, user }: Seat, ids: string[]) {
-    const { rows } = await this.#db.query<{ id: string; name: string; cleared: boolean }>(`select id::text, name, state <> 'kept' as cleared from tabloom.originals where database_id = $1 and user_id = $2 and id = any($3) order by id`, [database, user, [...new Set(ids)]])
+    const { rows } = await this.#db.query<{ id: string; name: string; cleared: boolean }>(`select id::text, name, state <> 'kept' as cleared from tabloom.originals where database_id = $1 and user_id = $2 and id = any($3) order by originals.id`, [database, user, [...new Set(ids)]])
     return rows.map(({ cleared, ...o }) => ({ ...o, picture: kindOfFile(o.name) === 'picture', ...(cleared && { cleared: true as const }) }))
   }
 

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import type { KeyChange, KeyPreview, Row } from '../shared/types.ts'
+import type { DatabaseContents, KeyChange, KeyPreview, Row } from '../shared/types.ts'
 import type { Basis, Found, Original, Piece, Shelf } from '../shared/row/originals.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
@@ -150,6 +150,30 @@ test('看得到整張表的人才拿得到整份原檔；每一種人、每一�
   expect([await basis(shan, 'owner'), (await rows('訂單')).length, await find('青田 9999', 'oall')]).toEqual([[['報價.csv', false]], 2, []])
   expect((await shelf('oall')).files[0]).toMatchObject({ id, tables: [{ name: '訂單', rows: 2 }], cleared: expect.any(String) })
   expect((await pool.query('select data is null as gone, (select count(*)::int from tabloom.original_parts where original_id = o.id) as parts from tabloom.originals o where id = $1', [id])).rows).toEqual([{ gone: true, parts: 0 }])
+}, 60_000)
+
+test('寬表只看得到幾筆的人，放進寬表或它的明細表的檔案都拿不到整份，也找不到別筆的內容', async () => {
+  await ok('POST', at('/tables'), { name: '備料', fields: [{ name: '料號', kind: 'text' }, { name: '1月', kind: 'number' }, { name: '2月', kind: 'number' }] })
+  const add = async (料號: string) => (await ok<{ id: string }>('POST', at('/tables/備料/rows'), { values: { 料號, '1月': 1, '2月': 2 } })).id
+  const screw = await add('螺絲')
+  await add('密料')
+  const { columns, dated, by, values, name: detail } = await ok('POST', at('/tables/備料/spread/suggest'), { fields: ['1月', '2月'] })
+  await ok('POST', at('/tables/備料/spread'), { columns, dated, by, values, name: detail })
+  for (const who of ['oview', 'oall']) await ok('PUT', at(`/members/${ids[who]}/limits/備料`), { match: 'all', filters: who === 'oview' ? [{ field: '料號', op: 'is', value: '螺絲' }] : [] })
+  const put = async (table: string, fields: string[], list: string[][], name: string) => {
+    const id = await keep(name, [fields, ...list].map((r) => r.join(',')).join('\n') + '\n')
+    await ok('POST', at(`/tables/${table}/import`), { fields, rows: list, file: name, timeZone: 'Asia/Taipei', check: false, original: id })
+    return id
+  }
+  const wide = await put('備料', ['料號'], [['螺帽'], ['密件甲']], '備料.csv')
+  const contents = (await ok<DatabaseContents>('GET', at('/tables'))).tables.find((t) => t.name === detail)!, link = contents.fields.find((f) => f.linkTable === '備料')!.name, rest = contents.fields.filter((f) => !f.readonly && f.name !== link)
+  const deep = await put(detail, [link, ...rest.map((f) => f.name)], [['密件甲', ...rest.map((f) => f.kind === 'number' ? '98765' : '1月')]], '明細.csv')
+  const sees = async (who: string, id: string, what: string) => [...(await Promise.all([raw('GET', at(`/originals/${id}`), undefined, who), raw('GET', at(`/originals/${id}/content`), undefined, who)])).map((r) => r.statusCode === 200), (await find(what, who)).some((f) => f.file.id === id)]
+  for (const [id, what] of [[wide, '密件甲'], [deep, '密件甲 98765']] as const) expect({ owner: await sees('owner', id, what), oall: await sees('oall', id, what), oview: await sees('oview', id, what) }).toEqual({ owner: [true, true, true], oall: [true, true, true], oview: [false, false, false] })
+  // 看得到的那一筆照樣看得到；別筆的依據說的是找不到。
+  const cell = (await rows(detail)).find((r) => r.values[link] !== screw && Object.values(r.values).some((v) => String(v) === '98765'))!
+  expect((await raw('GET', at(`/tables/${detail}/rows/${cell.id}/originals`), undefined, 'oview')).statusCode).toBe(404)
+  expect((await raw('GET', at(`/tables/備料/rows/${screw}/originals`), undefined, 'oview')).statusCode).toBe(200)
 }, 60_000)
 
 // ---- 從對話傳檔案與圖片 ----
