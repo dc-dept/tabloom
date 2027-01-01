@@ -26,6 +26,7 @@ import { halfWritten, RowReports, SayWrong, toFix, useReports } from '../care/Re
 import { MadeMark } from '../table/Made.tsx'
 import { holdsNew, RowWaiting, useWaitingCells, WaitingMark, whoText } from '../access/Gate.tsx'
 import { RowHistory } from './RowHistory.tsx'
+import { FromFiles } from './Originals.tsx'
 import { copyToClipboard, isComposing, OpenLink, Hint } from '../ui/ui.tsx'
 import { AddOption, LinkedTables, ValueInput } from './ValueInput.tsx'
 
@@ -384,6 +385,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
         ))}
         {row?.id && table.primaryKey && !canEdit && <SayWrong key={row.id} table={table} row={row} writing={wrong} onWriting={setWrong} />}
         {row?.id && table.primaryKey && <Comments key={`comments ${row.id}`} db={db} table={table} row={row.id} owner={manager === null} />}
+        {row?.id && table.primaryKey && <FromFiles table={table.name} row={row.id} />}
         {row?.id && table.primaryKey && <RowHistory table={table} row={row} open={history} onRevert={onRevert} onRecent={onRecent} />}
       </form></At>
       {!canEdit && (table.archived ? <footer className="hint">這張表收進封存區了，只能看。</footer> : row?.id && table.primaryKey ? !wrong && (

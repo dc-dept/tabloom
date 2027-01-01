@@ -63,6 +63,7 @@ import { AccountsDialog } from './ai/AccountsDialog.tsx'
 import { ProgramsDialog, useProgramDuties } from './ai/ProgramsDialog.tsx'
 import { MyKeysDialog } from './ai/MyKeysDialog.tsx'
 import { ReviewDialog } from './ai/ReviewChange.tsx'
+import { FilesDialog } from './row/Originals.tsx'
 import { AiCells } from './ai/AiCells.tsx'
 import { AcceptInvite, Login } from './account/SignIn.tsx'
 import { AskMoreDialog, EndedNotice, NothingYet, untilText, GroupsDialog, RequestPage } from './access/Sharing.tsx'
@@ -135,7 +136,7 @@ export function App() {
 }
 
 const AI_SAME = '它看得到的和你一樣，要改資料時先問你'
-type Modal = 'practice' | 'gone' | 'sprout' | 'heirs' | 'handed' | 'display' | 'brand' | 'about' | 'groups' | 'org' | 'access' | 'askMore' | 'backup' | 'feedback' | 'inbox' | 'usage' | 'add' | 'order' | 'members' | 'credentials' | 'accounts' | 'myKeys' | 'programs' | 'rename' | 'remove' | 'users' | 'newTable' | 'plan' | 'import' | 'books' | 'templates' | 'watches'
+type Modal = 'files' | 'practice' | 'gone' | 'sprout' | 'heirs' | 'handed' | 'display' | 'brand' | 'about' | 'groups' | 'org' | 'access' | 'askMore' | 'backup' | 'feedback' | 'inbox' | 'usage' | 'add' | 'order' | 'members' | 'credentials' | 'accounts' | 'myKeys' | 'programs' | 'rename' | 'remove' | 'users' | 'newTable' | 'plan' | 'import' | 'books' | 'templates' | 'watches'
 
 function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: boolean; /** 一般人要申請資料庫，不能自己加入。 */ ordering: boolean; onSignOut: () => void }) {
   const place = usePlace()
@@ -321,7 +322,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   // 提醒從左上角打開；記住它的話，處理完再按表格名稱會看到一張空的表。
   useEffect(() => { if (id && table && place.table === table.name && !view?.config.remind && !touring) rememberView(table.name, view?.id) }, [id, table?.name, place.table, view?.id])
   // 從 AI 給的連結來確認時，先收起開著的視窗，寫入後直接看得到結果。
-  useEffect(() => { if (reviewing ?? place.ai) setModal(null) }, [reviewing, place.ai])
+  useEffect(() => { if (reviewing ?? place.ai ?? place.files) setModal(null) }, [reviewing, place.ai, place.files])
   // 能建立表格的人第一次進來，先看能得到什麼；從連結打開某張表的人直接看那張表。
   const [skipped, setSkipped] = useState(() => welcomed() || !!place.table)
   const greeting = !!current?.canCreateTables && (!current.tables.length || !skipped) && !pasting && !asking && !relating && !away
@@ -535,6 +536,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
               current={table && !homing && !greeting && !pasting && !relating && !asking && !finding && !doing && !together && !overall ? table.name : null}
               onOpen={(t) => { setListOpen(false); setPasting(null); setRelating(false); setAsking(false); setAsked(null); go(id, t.name, lastView(t)) }} />}
             {adder}
+            {!!current?.tables.length && <button className="find-button" title="傳過的檔案與圖片：找內容、下載、放進表格" onClick={() => { setListOpen(false); setModal('files') }}><BarIcon kind="file" />檔案</button>}
             {!!current?.gone.length && <button className="find-button side-gone" onClick={() => setModal('gone')}>最近刪除的表格<small>{current.gone.length}</small></button>}
           </div>
           <SideGrip />
@@ -686,6 +688,8 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
           onClose={(changed) => { setReviewing(null); if (changed) setImported((n) => n + 1); if (place.ai) go(id, place.table) }}
           onRefused={(done) => { if (doing) setOutcome({ text: done }); else if (table) arrive(id!, table.name, null, done); setImported((n) => n + 1) }}
           onDone={async (name, undo, done) => { arrive(id!, name, undo, done); await reload(); setImported((n) => n + 1); go(id, name) }} />}
+        {current && (modal === 'files' || place.files && !modal) && <FilesDialog key={id} db={id!} canUpload={current.canCreateTables || current.tables.some((t) => t.can.insert || t.can.update || t.can.alter)} onClose={() => { close(); if (place.files) go(id) }}
+          onImport={current.canCreateTables || current.tables.some((t) => t.can.insert && t.can.update) ? (file) => { if (place.files) go(id); setPicked({ file, from: null }); setModal('import') } : undefined} />}
         {modal === 'credentials' && (
           <Dialog title="更換我的資料庫帳號" onClose={close}>
             <CredentialsForm database={database!} onSaved={async () => { close(); await reloadDatabases(); await reload() }} />
@@ -701,10 +705,10 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
             onConfirm={async () => { const left = await account.removeDatabase(id!); go(''); await reloadDatabases(); if (left.length) setError(leftoverText(left)) }} />
         )}
         {modal === 'books' && <BooksDialog first={books} db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables ?? []} onClose={close} onChanged={async () => { await reload(); setImported(imported + 1) }} onOpen={(name) => { close(); go(id, name) }} />}
-        {modal === 'import' && <ImportDialog start={picked?.file} near={current?.tables.find((t) => t.name === picked?.from)} canCreate={current?.canCreateTables} onBooks={current?.canCreateTables && !picked?.here ? (files) => { setPicked(null); setBooks(files); setModal('books') } : undefined} reload={reload} into={(picked?.here && current?.tables.find((t) => t.name === picked.from)) || null} db={id!} manager={database!.owner ? null : database!.manager} tables={current ? listed : undefined} onClose={() => { setPicked(null); close() }} onDone={async ({ table: name, undo, rows, merge, linked = [], proposed }, view) => {
+        {modal === 'import' && <ImportDialog start={picked?.file} near={current?.tables.find((t) => t.name === picked?.from)} canCreate={current?.canCreateTables} onBooks={current?.canCreateTables && !picked?.here ? (files) => { setPicked(null); setBooks(files); setModal('books') } : undefined} reload={reload} into={(picked?.here && current?.tables.find((t) => t.name === picked.from)) || null} db={id!} manager={database!.owner ? null : database!.manager} tables={current ? listed : undefined} onClose={() => { setPicked(null); close() }} onDone={async ({ table: name, undo, rows, merge, linked = [], proposed }, view, notKept) => {
           for (const l of linked) recordFor(id!, l.table, { remove: l.ids })
           const what = proposed ? sentText(proposed, !!(undo?.update?.length || undo?.remove?.length), current?.tables.find((t) => t.name === name)?.gate) : merge ? mergeText(merge) : `已匯入 ${rows.toLocaleString()} 筆`
-          arrive(id!, name, undo ?? null, [what, ...linked.map((l) => `也在「${l.table}」加了 ${l.ids.length.toLocaleString()} 筆`)].join('，'))
+          arrive(id!, name, undo ?? null, [what, ...linked.map((l) => `也在「${l.table}」加了 ${l.ids.length.toLocaleString()} 筆`), ...(notKept ? [`原檔沒有留下：${notKept}`] : [])].join('，'))
           await reload(); setImported(imported + 1); setPicked(null); setPasting(null); go(id, name, view)
         }} />}
         {modal === 'templates' && <TemplatesDialog start={trying} db={id!} manager={database!.owner ? null : database!.manager} tables={current?.tables ?? []} onClose={close}

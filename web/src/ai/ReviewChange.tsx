@@ -5,6 +5,7 @@ import { isBorrowed, type CellValue, type Change, type Field, type FieldEdit, ty
 import { whoText } from '../access/Gate.tsx'
 import { account, useApi } from '../api.ts'
 import { textOf } from '../row/RowHistory.tsx'
+import { UsedFiles } from '../row/Originals.tsx'
 import { ValueInput } from '../row/ValueInput.tsx'
 import { useAction } from '../ui/dialogs.tsx'
 import { linkTo } from '../ui/place.ts'
@@ -183,6 +184,7 @@ export function ReviewDialog({ db, id, tables, onDone, onRefused, onJump, onClos
                     {!adding && <Gap field={f} edit={e} value={mine ? mine.value : e.after} />}</dd></div>
                 })}</dl>
                 {why.map((w) => <p key={w} className="ai-why">{w}</p>)}
+                {r.files && shown.files && <p className="quote"><UsedFiles files={shown.files} ids={r.files} /></p>}
                 {r.source ? <p className="quote">依據：<Quote text={r.source} edits={r.edits} fields={table.fields} /></p> : sourced && !past && <p className="quote">AI 沒有附依據</p>}
               </div>
               {r.stale && state !== 'back' ? <span className="ai-state">{past ? '後來又改過，不會動它' : '後來有人改過，會跳過'}</span>

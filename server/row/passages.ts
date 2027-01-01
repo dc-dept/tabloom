@@ -2,7 +2,8 @@
 
 export interface Said { text: string; title: string }
 
-const plain = (s: string) => s.normalize('NFKC').toLowerCase()
+/** 比對用的寫法：全形半形、大小寫都一樣。 */
+export const plain = (s: string) => s.normalize('NFKC').toLowerCase()
 /** 問句裡有、但分不出要找什麼的；從這裡切開，前後的字才不會黏成沒有的詞。 */
 const ASKING = /請問|請教|想知道|告訴我|有沒有|是不是|能不能|會不會|要不要|可不可以|可以|應該|需要|多久|多少|多大|多高|多長|多重|什麼時候|什麼|為何|如何|怎麼樣|怎樣|怎麼|哪一?[些個種裡張份家位]|哪裡|幾[個天週月年次種]|檔案|裡面|我們|這個|那個|這些|[的了是嗎呢吧啊要有會能在和與或把被給讓請我你他她它]/gu
 

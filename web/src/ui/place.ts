@@ -4,16 +4,16 @@ import type { DatabaseApi } from '../api.ts'
 import { LOOK_AGAIN } from '../notify/fresh.ts'
 import { HOME } from '../platform/hosted.ts'
 
-interface Place { db: string; table: string; view: string; /** 打開後直接決定這張草稿要不要變成正式。 */ stage?: string; /** 直接打開的那一筆。 */ row?: string; /** 那一筆的哪一欄，打開後捲過去並標出來。 */ field?: string; /** 正在所有表格裡找的字。 */ find?: string; /** 正在看要處理的。 */ todo?: string; /** AI 的回答查了什麼，打開就是那幾筆。 */ answer?: string; /** 要確認的那一次修改，由 AI 給的連結帶過來。 */ ai?: string; /** 整組一起改：從哪張表的哪一筆開始。 */ together?: string }
+interface Place { db: string; table: string; view: string; /** 打開後直接決定這張草稿要不要變成正式。 */ stage?: string; /** 直接打開的那一筆。 */ row?: string; /** 那一筆的哪一欄，打開後捲過去並標出來。 */ field?: string; /** 正在所有表格裡找的字。 */ find?: string; /** 正在看要處理的。 */ todo?: string; /** AI 的回答查了什麼，打開就是那幾筆。 */ answer?: string; /** 要確認的那一次修改，由 AI 給的連結帶過來。 */ ai?: string; /** 整組一起改：從哪張表的哪一筆開始。 */ together?: string; /** 打開「檔案」，由 AI 給的上傳連結帶過來。 */ files?: string }
 
 /** 網址記住目前的資料庫、表格與檢視，重新整理或分享連結時會回到同一處。 */
 function read(): Place {
   try {
-    const [path = '', query = ''] = location.hash.slice(1).split(/\?(?=row=|find=|todo=|ai=|stage=|answer=|together=)/)
+    const [path = '', query = ''] = location.hash.slice(1).split(/\?(?=row=|find=|todo=|ai=|stage=|answer=|together=|files=)/)
     const [first = '', field] = query.startsWith('row=') ? query.split('&field=') : [query]
     const after = (key: string) => (first.startsWith(`${key}=`) ? { [key]: decodeURIComponent(first.slice(key.length + 1)) } : {})
     const [db = '', table = '', view = ''] = path.split('/').map(decodeURIComponent)
-    return { db, table, view, ...after('row'), ...after('find'), ...after('todo'), ...after('ai'), ...after('stage'), ...after('answer'), ...(first.startsWith('together=') && { together: decodeURIComponent(first.slice(9).split('&row=')[0]!), ...(first.includes('&row=') && { row: decodeURIComponent(first.split('&row=')[1]!) }) }), ...(field && { field: decodeURIComponent(field) }) }
+    return { db, table, view, ...after('row'), ...after('find'), ...after('todo'), ...after('ai'), ...after('stage'), ...after('answer'), ...after('files'), ...(first.startsWith('together=') && { together: decodeURIComponent(first.slice(9).split('&row=')[0]!), ...(first.includes('&row=') && { row: decodeURIComponent(first.split('&row=')[1]!) }) }), ...(field && { field: decodeURIComponent(field) }) }
   } catch {
     return { db: '', table: '', view: '' }
   }

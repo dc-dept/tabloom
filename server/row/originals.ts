@@ -9,7 +9,7 @@ import { UserError } from '../errors.ts'
 import { narrowedIn } from '../notify/comments.ts'
 import type { Catalog } from '../table/catalog.ts'
 import { embed, packed, type EmbedOptions } from './embed.ts'
-import { grams, rank, type Said } from './passages.ts'
+import { grams, plain, rank, type Said } from './passages.ts'
 import { readApart } from './reading.ts'
 import { getRows } from './rows.ts'
 import { objectStore, type Store, type StoreOptions } from './store.ts'
@@ -48,6 +48,8 @@ export const ORIGINALS = `
     title text not null,
     head text,
     body text not null,
+    -- 找字時比對的寫法（passages.ts 的 plain），連檔名一起；先算好才找得快。
+    plain text not null,
     -- 向量是哪個模型算的；換了模型就重算。用 real[] 存，沒有 pgvector 也能用，有的話查詢時直接轉。
     model text,
     vector real[],
@@ -192,7 +194,8 @@ export class Originals {
       const { rowCount } = await tx.query(`update tabloom.originals set read = $2, said = $3 where id = $1 and state = 'kept'`, [id, read, said])
       if (!rowCount) return
       await tx.query('delete from tabloom.original_parts where original_id = $1', [id])
-      await tx.query('insert into tabloom.original_parts (original_id, n, title, head, body) select $1, n, t, h, b from unnest($2::text[], $3::text[], $4::text[]) with ordinality x(t, h, b, n)', [id, pieces.map((p) => p.title), pieces.map((p) => p.head ?? null), pieces.map((p) => p.body)])
+      await tx.query('insert into tabloom.original_parts (original_id, n, title, head, body, plain) select $1, n, t, h, b, p from unnest($2::text[], $3::text[], $4::text[], $5::text[]) with ordinality x(t, h, b, p, n)',
+        [id, pieces.map((p) => p.title), pieces.map((p) => p.head ?? null), pieces.map((p) => p.body), pieces.map((p) => plain([o.name, p.title, p.head, p.body].filter(Boolean).join('\n')))])
     })
     await this.#measure(id).catch((e: Error) => console.error(`原檔還沒有算好意思相近的索引，下次再試：${e.message}`))
   }
@@ -322,7 +325,7 @@ export class Originals {
     if (like.length) {
       const { rows } = await this.#db.query<{ file: string; n: number; title: string; head: string | null; body: string }>(
         `select p.original_id::text as file, p.n, p.title, p.head, p.body from tabloom.original_parts p join tabloom.originals o on o.id = p.original_id
-          where o.database_id = $1 and o.state = 'kept' and ${WHOLE} and lower(normalize(concat_ws(E'\\n', o.name, p.title, p.head, p.body), NFKC)) like any($5) order by (select count(*) from unnest($5::text[]) w where lower(normalize(concat_ws(E'\\n', p.title, p.body), NFKC)) like w) desc, p.original_id desc limit 500`, [...at, like])
+          where o.database_id = $1 and o.state = 'kept' and ${WHOLE} and p.plain like any($5) order by (select count(*) from unnest($5::text[]) w where p.plain like w) desc, p.original_id desc limit 500`, [...at, like])
       said.push(...rows.map((r) => ({ file: r.file, n: r.n, title: r.title, text: [r.head, r.body].filter(Boolean).join('\n') })))
     }
     const { rows: quotes } = like.length && sight.plain.length ? await this.#db.query<{ file: string; oid: string; row: string; quote: string }>(

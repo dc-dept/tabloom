@@ -113,7 +113,7 @@ export interface FieldPatch {
   timeZone?: string
 }
 export interface NewField { name: string; kind: EditableKind; options?: string[]; linkTable?: string }
-interface ImportData { fields: string[]; rows: string[][]; match?: string; addNames?: boolean; seen?: Record<number, string>; check: boolean; acceptLoss: number; timeZone: string; /** 記在修改紀錄裡的檔名。 */ file?: string }
+interface ImportData { fields: string[]; rows: string[][]; match?: string; addNames?: boolean; seen?: Record<number, string>; check: boolean; acceptLoss: number; timeZone: string; /** 記在修改紀錄裡的檔名。 */ file?: string; /** 留下的那份原檔。 */ original?: string }
 export type Query = Omit<ViewConfig, 'hidden' | 'by' | 'form' | 'widths' | 'order' | 'remind' | 'chart' | 'looks' | 'marks'> & { search: string; within?: Filter[]; picks?: ChartPick[]; toggled?: GroupPath[]; limit: number; offset: number }
 type Values = Record<string, CellValue>
 
@@ -350,6 +350,14 @@ export const databaseApi = (db: string) => {
     saveImage: (data: string, thumb?: string) => request('POST /databases/:db/images', { db }, { data, thumb }),
     saveAttachment: (data: string) => request('POST /databases/:db/files', { db }, { data }),
     attachment: (hash: string, { table, row, past, asked }: Spot) => request('GET /databases/:db/files/:hash', { db, hash }, undefined, { query: { table, row, past: past ? '1' : undefined, asked: asked || undefined } }),
+    /** 自己上傳的原檔。 */
+    originals: () => request('GET /databases/:db/originals', { db }),
+    keepOriginal: (name: string, data: string, picture?: string) => request('POST /databases/:db/originals', { db }, { name, data, picture }),
+    findOriginals: (search: string) => request('POST /databases/:db/originals/find', { db }, { search }),
+    originalText: (id: string, from = 0) => request('GET /databases/:db/originals/:id', { db, id }, undefined, { query: { from: String(from) } }),
+    original: (id: string) => request('GET /databases/:db/originals/:id/content', { db, id }),
+    clearOriginal: (id: string) => request('POST /databases/:db/originals/:id/clear', { db, id }),
+    rowOriginals: (table: string, id: string) => request('GET /databases/:db/tables/:table/rows/:id/originals', { db, table, id }),
     /** 看不到或不存在的是 null。 */
     readImages: (images: (Spot & { hash: string })[], small: boolean) => request('POST /databases/:db/images/read', { db }, { small, images }),
     saveNotes: (table: string, notes: { table?: string; fields: Record<string, string> }) => request('PUT /databases/:db/tables/:table/notes', { db, table }, notes),
