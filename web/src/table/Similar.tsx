@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { similarTables, type NewTable, type Similar, type Unseen } from '../../../shared/table/similar.ts'
 import type { Row, Table } from '../../../shared/types.ts'
+import { AskToSee } from '../access/Sees.tsx'
 import { useApi } from '../api.ts'
 import { display } from '../ui/format.ts'
 import { go as open } from '../ui/place.ts'
-import { copyToClipboard } from '../ui/ui.tsx'
 
 export interface Alike { seen: { table: Table; about: Similar }[]; unseen: Unseen[] }
 
@@ -74,17 +74,13 @@ export function SimilarNote({ db, alike: { seen, unseen }, rows = 0, onUse, onLe
   )
 }
 
-/** 沒有權限的表：只說有這張、哪幾欄相近、找誰開放。 */
+/** 沒有權限的表：只說有這張、哪幾欄相近，按一下就去問負責的人。 */
 export function Locked({ list, close }: { list: Unseen[]; close?: (name: string) => React.ReactNode }) {
-  const [copied, setCopied] = useState('')
   return list.map((u) => (
     <section key={u.table} className="locked">
       <header><strong>已經有「{u.table}」</strong><span className="hint">你還看不到內容</span>{close?.(u.table)}</header>
       {u.fields.length > 0 && <p className="same-fields" aria-label="相近的欄位">{u.fields.map((f) => <span key={f}>{f}</span>)}</p>}
-      <div className="inline">
-        <button type="button" onClick={() => { if (copyToClipboard(`想請你在 tabloom 開放「${u.table}」給我看，我要用的資料和它很像，不想再另外建一份。`)) setCopied(u.table) }}>{copied === u.table ? '已複製，貼給他就好' : '複製要傳給負責人的話'}</button>
-        <span className="hint ellipsis">{u.ask}</span>
-      </div>
+      <AskToSee table={u.table} ask={u.ask} />
     </section>
   ))
 }

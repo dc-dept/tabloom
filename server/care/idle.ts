@@ -166,7 +166,7 @@ export class Idle {
     const found = new Map<string, Set<IdleWhy>>()
     const add = (name: string, why: IdleWhy) => found.set(name, (found.get(name) ?? new Set()).add(why))
     const { rows: views } = await this.#db.query<{ table: string; config: string; sent: boolean; form: boolean; remind: boolean }>(
-      `select v.table_name as table, v.config::text as config, v.config ? 'anyone' as form, coalesce(v.config ->> 'remind' = 'true', false) as remind,
+      `select v.table_name as table, (v.config - 'goneViews')::text as config, v.config ? 'anyone' as form, coalesce(v.config ->> 'remind' = 'true', false) as remind,
               exists (select from tabloom.teams x where x.view_id = v.id) or exists (select from tabloom.deliveries x where x.view_id = v.id) as sent
          from tabloom.views v where v.database_id = $1`, [id])
     for (const v of views) {

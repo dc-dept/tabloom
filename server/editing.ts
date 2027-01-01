@@ -17,6 +17,8 @@ import * as schemaOps from './table/schema.ts'
 import { narrowedIn } from './notify/comments.ts'
 import { actFor, syncGates, tablesKeptBy } from './access/gates.ts'
 import { tableOid } from './row/trash.ts'
+import type { Agreed } from './row/deep.ts'
+import type { createSharing } from './access/sharing.ts'
 import type { Actor, Touched as Changed } from './notify/automate.ts'
 import { type DbRequest, type DatabaseParams, type TableParams, checkClock, type Touched, type StageRequest, checkZone } from './formats.ts'
 import type { Base } from './context.ts'
@@ -156,10 +158,13 @@ export const createEditing = ({
   }
 
   /** 只動資料、不動結構：不需要占用設定資料庫的交易。 */
-  const write = async <T>(req: DbRequest, run: (tx: pg.PoolClient, cat: Catalog) => Promise<T>) => {
+  const write = async <T>(req: DbRequest, run: (tx: pg.PoolClient, cat: Catalog) => Promise<T>, agreed: Agreed | null = null) => {
     const { db } = req.params as DatabaseParams
     const { pool: target, schema } = await databases.connect(db, req.me!.id)
-    return transaction(target, async (tx) => run(tx, await Catalog.load(tx, schema, metaOf(pool, db, req.me!.id))))
+    return transaction(agreed?.pool ?? target, async (tx) => {
+      await agreed?.begin(tx)
+      return run(tx, await Catalog.load(tx, schema, metaOf(pool, db, req.me!.id)))
+    })
   }
 
   const viewer = (req: DbRequest, clock?: Clock): rows.Viewer => {
@@ -237,7 +242,7 @@ export const createEditing = ({
 
   /** 修改資料並留下紀錄。by 是紀錄上寫誰改的，沒有就是本人。check 讓還沒提交就要知道結果的人先檢查。 */
   const writeLogged = async <T>(req: DbRequest, run: (tx: pg.PoolClient, cat: Catalog, table: Table, log: Entry[], check: () => Promise<void>) => Promise<T>, via: string | null = null,
-    /** 另外要留的紀錄；edits 是這次修改記在哪幾筆。 */ also?: (tx: pg.PoolClient, cat: Catalog, table: Table, edits: string[]) => AsyncIterable<string[]>, /** 整批新增、不在 log 裡的。 */ came: () => { table: string; ids: string[] }[] = () => [], by = owner(req)) => {
+    /** 另外要留的紀錄；edits 是這次修改記在哪幾筆。 */ also?: (tx: pg.PoolClient, cat: Catalog, table: Table, edits: string[]) => AsyncIterable<string[]>, /** 整批新增、不在 log 裡的。 */ came: () => { table: string; ids: string[] }[] = () => [], by = owner(req), agreed: Agreed | null = null) => {
     let logged: string[] = []
     const log: Entry[] = []
     try {
@@ -250,7 +255,7 @@ export const createEditing = ({
         logged = await history.save(tx, cat, table, log, by, via)
         if (also) for await (const more of also(tx, cat, table, [...logged])) logged.push(...more)
         return { result, table, cat }
-      })
+      }, agreed)
       const followed = await follow(req, done.cat, done.table, log)
       return { ...done.result, ...followed, ...await automate(req, done.cat, [{ table: done.table.name, log }, ...came().map((c) => ({ table: c.table, log: [], came: c.ids }))]), ...(done.cat.held?.length && await propose(req, (await databases.connect((req.params as DatabaseParams).db, req.me!.id)).pool, done.cat)) }
     } catch (e) {
@@ -456,4 +461,4 @@ export const createEditing = ({
 }
 
 /** 每個功能的 API 拿到的東西；只取自己要用的。 */
-export type Context = Base & ReturnType<typeof createEditing>
+export type Context = Base & ReturnType<typeof createEditing> & ReturnType<typeof createSharing>

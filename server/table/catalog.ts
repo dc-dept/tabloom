@@ -447,7 +447,8 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   for (const g of await meta.gates()) {
     const table = tables.get(g.table), { fields, add, del } = g.config
     if (!table) continue
-    const listed = g.approvers.some((a) => meta.isMe(a.user)), holds = !listed && (g.held === null || g.held.users.some(meta.isMe)), who = g.approvers.map((a) => a.email), lead = g.approvers.some((a) => a.keeper && meta.isMe(a.user))
+    // 透過群組進來的負責人能同意，但整組共用的帳號不能直接改，所以他自己改的也要再按一次。
+    const me = g.approvers.find((a) => meta.isMe(a.user)), listed = !!me, holds = (!me || !!me.shared) && (g.held === null || g.held.users.some(meta.isMe)), who = g.approvers.map((a) => a.email), lead = !!me?.keeper
     const gated = table.fields.filter((f) => canGate(f) && (fields === 'all' || fields.includes(f.name))), apart = gated.filter((f) => f.via || f.cell)
     const some = fields === 'all' || fields.length > 0
     const approve = (t: Table) => listed && t.can.update && !limits.has(t.name) && !t.partial

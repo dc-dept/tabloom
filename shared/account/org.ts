@@ -87,7 +87,7 @@ export interface OrgNews {
 // ---- 權限檢查 ----
 
 export type Doubt = 'moved' | 'back' | 'gone' | 'idle' | 'old'
-export interface ReviewPerson { id: string; email: string; access: Reach; why: Doubt; /** 沒有人確認的話，哪一天停。 */ until: string | null; /** 離開了哪些群組。 */ left: string[]; /** 現在在哪些群組。 */ now: string[]; /** 改成跟著群組時的權限。 */ follow: 'view' | 'edit' | null; usedOn: string | null }
+export interface ReviewPerson { /** 調了部門的人：幾張表已經有負責人說要留、幾張在等負責人，以及要由管理者決定的。 */ tables?: { kept: number; asked: number; yours: string[] }; id: string; email: string; access: Reach; why: Doubt; /** 沒有人確認的話，哪一天停。 */ until: string | null; /** 離開了哪些群組。 */ left: string[]; /** 現在在哪些群組。 */ now: string[]; /** 改成跟著群組時的權限。 */ follow: 'view' | 'edit' | null; usedOn: string | null }
 export interface ReviewTeam { id: string; name: string; access: 'view' | 'edit'; size: number; /** 部門調整前的人。 */ leftover: boolean }
 export interface Review { people: ReviewPerson[]; teams: ReviewTeam[] }
 export interface ReviewAnswer { keep: string[]; remove: string[]; follow: string[]; keepTeams: string[]; stopTeams: string[] }
@@ -139,6 +139,7 @@ export function eventText({ what, person, team, place, about }: AccessEvent): st
     case 'unshare': return `${db}停止分享給${group}`
     case 'share-changed': return about.wasGroup ? `${db}的分享換成給${group}` : about.from !== about.to ? `${group}在${db}改成${REACH[about.to as Reach] ?? ''}` : `${group}在${db}看得到的範圍改了${listed(about.tables) && `：${listed(about.tables)}`}`
     case 'limit': return `${who} 在${table}${about.how === 'all' ? '看得到全部' : about.how === 'hidden' ? '整張看不到' : '只看得到一部分'}`
+    case 'still': return `${who} 可以繼續看${table}`
     case 'manage': return `${who} 可以調整${table}`
     case 'not-manage': return `${who} 不能再調整${table}`
     case 'draft': return `${table}改成草稿，${named(about.added) ? `另外給 ${named(about.added)} 看` : '只有負責的人看得到'}`

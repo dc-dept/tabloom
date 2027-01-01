@@ -1,15 +1,15 @@
 // 定時送到 Teams 的頻道與 email。
+import { tablesIn } from '../access/everyone.ts'
 import { UserError } from '../errors.ts'
 import { type DbRequest, viewParams, object, name, type DatabaseParams, list } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
-export const deliveryRoutes = ({ databases, app, teams, deliveries, viewMeta, knownZone, load, viewName }: Context) => {
-  /** 頻道裡的人不一定有權限看這張表，所以只有管理者能決定要不要送。 */
+export const deliveryRoutes = ({ databases, app, teams, deliveries, viewMeta, knownZone, load, viewName, sharing }: Context) => {
+  /** 頻道裡的人不一定有權限看這張表，所以由管理者決定要不要送；全公司本來就看得到的，負責人也可以。 */
   const teamsView = async (req: DbRequest) => {
     const { db, id } = req.params as { db: string; id: string }
-    await databases.requireOwner(db, req.me!.id)
-    await viewMeta(req)
-    return { db, id }
+    const { meta, table } = await viewMeta(req)
+    return { db, id, meta, by: await sharing.publisher(req, [table.name], { content: true }) }
   }
   app.get('/api/databases/:db/views/:id/teams', { schema: { params: viewParams } }, async (req) => {
     const { db, id } = await teamsView(req)
@@ -19,9 +19,11 @@ export const deliveryRoutes = ({ databases, app, teams, deliveries, viewMeta, kn
   app.put('/api/databases/:db/views/:id/teams',
     { schema: { params: viewParams, body: object({ url: { type: 'string', minLength: 1, maxLength: 4000 }, hour: { type: 'integer', minimum: 0, maximum: 23 }, timeZone: name }, ['hour', 'timeZone']) } },
     async (req) => {
-      const { db, id } = await teamsView(req)
+      const { db, id, meta, by } = await teamsView(req)
       const { url: given, hour, timeZone } = req.body
+      if (by === 'keeper') await meta.setKeeper(id, 'teams', true)
       await teams.save(db, req.me!.id, id, given, hour, knownZone(timeZone))
+      if (by === 'manager') await meta.setKeeper(id, 'teams', false)
       return {}
     })
   app.delete('/api/databases/:db/views/:id/teams', { schema: { params: viewParams } }, async (req) => { await teams.remove((await teamsView(req)).id); return {} })
@@ -36,11 +38,12 @@ export const deliveryRoutes = ({ databases, app, teams, deliveries, viewMeta, kn
     ['every', 'day', 'hour', 'span', 'detail', 'channel', 'people', 'timeZone'])
   const deliveryOf = async (req: DbRequest) => {
     const { db, what } = req.params as DeliveryParams
-    await databases.requireOwner(db, req.me!.id)
-    if (what === 'weekly') return { db, view: null }
-    const { cat } = await load(req)
-    if (!cat.tables.some((t) => t.views.some((v) => v.id === what && v.kind === 'overview'))) throw new UserError('這份報告已經被刪除。', 404)
-    return { db, view: what }
+    if (what === 'weekly') { await databases.requireOwner(db, req.me!.id); return { db, view: null, meta: null, by: 'manager' as const } }
+    const { cat } = await load(req), table = cat.tables.find((t) => t.views.some((v) => v.id === what && v.kind === 'overview'))
+    if (!table) { await databases.requireOwner(db, req.me!.id); throw new UserError('這份報告已經被刪除。', 404) }
+    // 用存好的內容判斷：有他看不到的表時，畫面上的那一份已經拿掉了。
+    const { config } = (await cat.meta.view(what))!
+    return { db, view: what, meta: cat.meta, by: await sharing.publisher(req, tablesIn(table.name, config.tiles), { content: true }) }
   }
   app.get('/api/databases/:db/deliveries/:what', { schema: { params: deliveryParams } }, async (req) => { const { db, view } = await deliveryOf(req); return deliveries.read(db, view) })
   app.post('/api/databases/:db/deliveries/:what/preview',
@@ -49,8 +52,10 @@ export const deliveryRoutes = ({ databases, app, teams, deliveries, viewMeta, kn
       return { preview: await deliveries.preview(db, req.me!.id, view, req.body, knownZone(req.body.timeZone)) }
     })
   app.put('/api/databases/:db/deliveries/:what', { schema: { params: deliveryParams, body: planBody } }, async (req) => {
-    const { db, view } = await deliveryOf(req)
+    const { db, view, meta, by } = await deliveryOf(req)
+    if (by === 'keeper') await meta!.setKeeper(view!, 'delivery', true)
     await deliveries.save(db, req.me!.id, view, req.body, knownZone(req.body.timeZone))
+    if (by === 'manager' && view !== null) await meta!.setKeeper(view, 'delivery', false)
     return {}
   })
   app.delete('/api/databases/:db/deliveries/:what', { schema: { params: deliveryParams } }, async (req) => { const { db, view } = await deliveryOf(req); await deliveries.remove(db, view); return {} })

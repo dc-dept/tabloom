@@ -14,6 +14,7 @@ import { checkOpen, getRows, holdAdd, holdEdit, holdsAdd, insertRows, linkedToAn
 import type { Entry, RowHistory } from './history.ts'
 import type { Along, Fell, Moved, Owner, Restored, Trash } from './trash.ts'
 import { linksMoved } from './merge.ts'
+import type { Agreed } from './deep.ts'
 
 const pick = (row: Pick<Row, 'values'>, names: string[]) => Object.fromEntries(names.map((n) => [n, row.values[n] ?? null]))
 
@@ -96,7 +97,7 @@ async function checkAttached(tx: pg.PoolClient, cat: Catalog, table: Table, ids:
 export const CHANGED = '這幾筆剛被別人改過，還沒有合併。請再看一次要留哪個。'
 
 /** 整批在一個交易裡完成，任何一筆失敗就全部不改。 */
-export async function applyChange(target: pg.Pool, trash: Trash, history: RowHistory, cat: Catalog, table: Table, change: Change & { /** 救回時跟著救回的；哪一筆救不回來就留在原地，不擋其他的。 */ along?: Along[] }, owner: Owner, log: Entry[], /** 提交之前檢查改名會不會動到權限。 */ guard: (tx: pg.PoolClient, table: Table, log: Entry[]) => Promise<void>, /** 一起改到的其他表格。 */ elsewhere: { table: Table; log: Entry[] }[] = [], /** 紀錄上寫是經過誰同意的。 */ via: string | null = null, /** 要鎖住、讀過現在的內容才知道怎麼改的，在同一個交易裡補進 change。 */ plan?: (tx: pg.PoolClient) => Promise<void>): Promise<ChangeResult> {
+export async function applyChange(target: pg.Pool, trash: Trash, history: RowHistory, cat: Catalog, table: Table, change: Change & { /** 救回時跟著救回的；哪一筆救不回來就留在原地，不擋其他的。 */ along?: Along[] }, owner: Owner, log: Entry[], /** 提交之前檢查改名會不會動到權限。 */ guard: (tx: pg.PoolClient, table: Table, log: Entry[]) => Promise<void>, /** 一起改到的其他表格。 */ elsewhere: { table: Table; log: Entry[] }[] = [], /** 紀錄上寫是經過誰同意的。 */ via: string | null = null, /** 要鎖住、讀過現在的內容才知道怎麼改的，在同一個交易裡補進 change。 */ plan?: (tx: pg.PoolClient) => Promise<void>, /** 透過群組進來的人同意的：用管理者的連線換成他的帳號寫入。 */ agreed: Agreed | null = null): Promise<ChangeResult> {
   for (const at of [table, ...[...change.others ?? [], ...change.also ?? []].map((o) => cat.table(o.table))]) checkOpen(at, at !== table)
   // 好幾步合在一起的（合併、搬走連結、救回、編號），少做一步就對不起來，所以不能只等其中幾步的同意。
   if (change.others?.length || change.also?.length || change.along?.length || change.number?.length || (change.remove?.length && change.update?.length)) cat.held = null
@@ -130,8 +131,8 @@ export async function applyChange(target: pg.Pool, trash: Trash, history: RowHis
   /** 跟著救回的那幾筆。 */
   const came: Along[] = [], left: NonNullable<ChangeResult['left']> = []
   try {
-    result = await transaction(hands?.pool ?? target, async (tx) => {
-      await hands?.begin(tx)
+    result = await transaction(hands?.pool ?? agreed?.pool ?? target, async (tx) => {
+      await (agreed ?? hands)?.begin(tx)
       await plan?.(tx)
       let remove = [...new Set(change.remove)]
       if (remove.length && table.gate?.holds && table.gate.del) {

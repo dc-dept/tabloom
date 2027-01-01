@@ -137,6 +137,8 @@ export interface AppOptions {
   /** 自動化可以通知的內部主機（WEBHOOK_HOSTS）。 */
   hookHosts?: string[]
   sendHook?: Send
+  /** 表的負責人能不能自己決定那張表給誰看（TABLE_OWNERS_SHARE）；false 時只有資料庫的管理者可以。 */
+  keepersShare?: boolean
   /** 送出 Teams 訊息的方法；測試時換掉。 */
   post?: Post
   /** 公司的郵件伺服器；null 表示不能寄 email。 */
@@ -144,7 +146,7 @@ export interface AppOptions {
   logger?: boolean
 }
 
-export const createBase = async ({ pool, secret, url, databaseHosts = null, ordering = false, provisioner = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, directory: directoryOptions = null, wishes: wishesOptions = null, siteName = null, assistant = null, backup = null, restart, playground: playgroundUrl = null, playgroundDaily = true, ai = null, voice = null, originals: originalsOptions = {}, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) => {
+export const createBase = async ({ pool, secret, url, databaseHosts = null, ordering = false, keepersShare = true, provisioner = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, directory: directoryOptions = null, wishes: wishesOptions = null, siteName = null, assistant = null, backup = null, restart, playground: playgroundUrl = null, playgroundDaily = true, ai = null, voice = null, originals: originalsOptions = {}, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) => {
   if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
   const oidc = oidcOptions && new Oidc(oidcOptions, secret, url)
   await ensureSettings(pool)
@@ -323,7 +325,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
     suspects, missions, advice, missing, measures, reports, app: app as unknown as Server, /** 給外部程式用的 API，不在 shared/api.ts。 */ outside: app, open, pool, url, COOKIE, secure, oidc, sprouts, adminOnly, sessionToken, readCookie, site, remember, ordering,
     voice, wishes, siteName, assistant, backup, restart, staff, handoff, groups, org, reviews, usage, hostFile, version, feedback, sorting, ideas, playground, playgroundDaily,
     provisioner, orders, requests, automations, hooks, plans, comments, proposals, pictures, files, originals, presence, watches, openAs, ai, deliveries, teams, pins,
-    publicHost, dist, tidyWide, purgeTables, purgePractice, remindStale, remindAsked, tellPeople, logger,
+    publicHost, dist, tidyWide, purgeTables, purgePractice, remindStale, remindAsked, tellPeople, keepersShare, logger,
   }
 }
 export type Base = Awaited<ReturnType<typeof createBase>>
