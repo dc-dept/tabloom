@@ -26,6 +26,7 @@ const holding = ({ table }: Who, kind: 'image' | 'file', name: string, text: str
  */
 const SHOWS: Record<string, string | ((who: Who) => Step | false)> = {
   不知道在哪張表: '一次找遍每張表',
+  想看一張還看不到的表: () => ({ go: 'find', at: ['.find .table-head'], title: '打那張表的名稱', text: '還沒開放給你的也會列出來，按「申請看這張表」就送出。' }),
   找一筆資料: () => ({ at: ['.search'], title: '在這裡打幾個字', text: '不必打完整，用空格隔開可以找得更準。' }),
   用一句話問: '用一句話問',
   同一件事大家的說法不一樣: () => menu('寫說明', '在那一欄寫下「也叫」', '例如「已下單也叫：成交、接單」。'),
@@ -89,6 +90,7 @@ const SHOWS: Record<string, string | ((who: Who) => Step | false)> = {
   重要的內容要先問過才能改: '重要的表先經過同意',
   看表格怎麼連在一起: '一張圖看懂怎麼連',
   讓同事一起用: '邀請同事',
+  決定誰看得到這張表: () => menu('誰看得到', '一個人一個人選', '選完按「儲存」馬上生效，之後隨時能改。'),
   讓整個部門一起用: () => ({ go: 'list', open: INVITE, at: DIALOG, title: '分享給群組，整組都能用', text: '以後加進群組的人也看得到。' }),
   讓別的系統接進來: () => ({ go: 'list', open: DATABASE, at: [`${ITEM}系統對接`], title: '從這裡申請', text: '寫哪個系統、要用哪些表。核可後點通知就拿到金鑰。' }),
   讓我寫的程式把資料寫進來: () => ({ go: 'list', open: [...DATABASE, `${ITEM}讓程式寫入`], at: DIALOG, title: '替程式開一把金鑰', text: '選它能寫哪些表，複製下面的程式就能執行。' }),

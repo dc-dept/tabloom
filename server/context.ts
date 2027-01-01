@@ -136,7 +136,7 @@ export interface AppOptions {
   /** 自動化可以通知的內部主機（WEBHOOK_HOSTS）。 */
   hookHosts?: string[]
   sendHook?: Send
-  /** 表的負責人能不能自己決定那張表給誰看（暫定，TABLE_OWNERS_SHARE）；false 時只有資料庫的管理者可以。 */
+  /** 表的負責人能不能自己決定那張表給誰看（TABLE_OWNERS_SHARE）；false 時只有資料庫的管理者可以。 */
   keepersShare?: boolean
   /** 送出 Teams 訊息的方法；測試時換掉。 */
   post?: Post
