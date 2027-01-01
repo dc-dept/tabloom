@@ -3,7 +3,7 @@ import { groupBy } from '../../shared/table/spread.ts'
 import { MAX_CHANGES, type Table } from '../../shared/types.ts'
 import { actFor, agreeFor } from '../access/gates.ts'
 import { held, refsIn } from '../access/seen.ts'
-import { quote, type Db } from '../db.ts'
+import { askFor, quote, type Db } from '../db.ts'
 import { explainPgError, isPgError, NEEDS_YES, UserError } from '../errors.ts'
 import type { Catalog } from '../table/catalog.ts'
 import { columnNames, nameMaps, populate } from './trash.ts'
@@ -25,7 +25,7 @@ export interface Hands {
 }
 
 /** 管理者換不成這個帳號時是 null，例如自己帶帳號進來的同事。 */
-export async function handsFor(manager: pg.Pool, cat: Catalog, role: string): Promise<Hands | null> {
+export async function handsFor(manager: pg.Pool, cat: Catalog, role: string, /** 群組共用的帳號還要說是誰，才分得出他自己的。 */ me: string): Promise<Hands | null> {
   const { rows: [can] } = await manager.query<{ own: boolean; set: boolean; grant: boolean }>(
     `select current_user = $1 as own, pg_has_role(oid, 'SET') as set, pg_has_role(oid, 'MEMBER WITH ADMIN OPTION') as grant from pg_roles where rolname = $1`, [role])
   if (!can || can.own || !(can.set || can.grant)) return null
@@ -37,6 +37,7 @@ export async function handsFor(manager: pg.Pool, cat: Catalog, role: string): Pr
       if (!can.set) await tx.query(`grant ${quote(role)} to current_user with inherit false, set true`)
       // 要同意才能改的表，仍然照刪除的人判斷（gates.ts）。
       await actFor(tx, role)
+      await askFor(tx, me)
       await become(tx)
     },
     lend: async (tx, run) => {
@@ -53,8 +54,8 @@ export async function handsFor(manager: pg.Pool, cat: Catalog, role: string): Pr
 /** 透過群組進來的人同意了一件：那個帳號整組共用，不能放行，所以由 tabloom 認人之後代他寫入。
  * 換成他的帳號執行，讀寫的範圍仍然是他的；只有這一張表（oid）不用再問一次。 */
 export type Agreed = Pick<Hands, 'pool' | 'begin'>
-export async function agreedBy(manager: pg.Pool, cat: Catalog, role: string, database: string, oid: string): Promise<Agreed | null> {
-  const hands = await handsFor(manager, cat, role)
+export async function agreedBy(manager: pg.Pool, cat: Catalog, role: string, me: string, database: string, oid: string): Promise<Agreed | null> {
+  const hands = await handsFor(manager, cat, role, me)
   return hands && { pool: hands.pool, begin: async (tx) => { await agreeFor(tx, database, oid); await hands.begin(tx) } }
 }
 

@@ -7,7 +7,7 @@ import { quote, type Db } from '../db.ts'
 import { isPgError, UserError } from '../errors.ts'
 
 export interface Person { issuer: string; sub: string }
-/** 一個資料庫帳號與現在用它的人；群組的人共用一個。user 是其中一位，用來開他的連線。 */
+/** 一個資料庫帳號與現在用它的人；群組的人共用一個；群組設了每個人只看自己的時，一個人一份。user 是其中一位，用來開他的連線。 */
 export interface Readership { role: string; user: string; people: Person[] }
 
 /** 要看得到這一欄，別張表（或這張表）的哪些欄位要讀得到；whole 是還要看得到每一筆，不然他看到的會和給出去的不同。 */
@@ -81,7 +81,7 @@ export async function audienceOf(db: Db, cat: Catalog, readers: Readership[], as
   for (const t of cat.tables) for (const m of t.masked ?? []) needs.get(t.name)!.set(m.name, [{ table: t.name, columns: [m.name], whole: false }])
   const extra = new Map((asked?.fields ?? []).filter((f) => f.kind !== 'masked').map((f) => [f.name, needsOf(cat, asked!.table, f)]))
   const names = [...new Set([...cat.tables.map((t) => t.name), ...[...needs.values(), extra].flatMap((fields) => [...fields.values()].flatMap((n) => (n ?? []).map((x) => x.table)))])].sort()
-  const order = [...readers].sort((a, b) => (a.role < b.role ? -1 : 1)), facts = new Map((await factsOf(db, cat.schema, order.map((r) => r.role), names)).map((f) => [JSON.stringify([f.role, f.table]), f]))
+  const order = [...readers].sort((a, b) => (a.role < b.role || (a.role === b.role && Number(a.user) < Number(b.user)) ? -1 : 1)), facts = new Map((await factsOf(db, cat.schema, order.map((r) => r.role), names)).map((f) => [JSON.stringify([f.role, f.table]), f]))
   const fact = (r: Readership, table: string) => facts.get(JSON.stringify([r.role, table]))
   const reads = (r: Readership, table: string, columns: string[]) => { const at = fact(r, table); return !!at && columns.every((c) => at.columns === null || at.columns.includes(c)) }
   /** 只看得到某幾筆。明細跟著寬表的那一條規則不算。 */

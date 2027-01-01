@@ -154,3 +154,16 @@ test('只有其他系統的查詢金鑰能要名單；合計與分組附不了�
   const only = await now()
   expect([only.tables.map((t) => t.name), Object.keys(only.tables[0]!.fields).includes('客戶')]).toEqual([['訂單'], false])
 })
+
+test('群組設了每個人只看自己的：同一個帳號，每個人的名單仍然分開', async () => {
+  await pool.query('delete from tabloom.members where user_id = $1', [ids.cat])
+  const { groups: [g] } = await ok('GET', '/api/groups'), { groups: [share] } = await ok('GET', at('members'))
+  await ok('POST', `/api/groups/${g.id}/people`, { emails: ['cat@example.com'] })
+  await ok('POST', at('tables', '訂單', 'fields'), { name: '業務', kind: 'person' })
+  await pool.query(`update ${SCHEMA}."訂單" set "業務" = case id when 1 then 'cat@example.com' when 2 then 'dan@example.com' end`)
+  await openKey(['訂單', '客戶'])
+  await ok('PUT', at('members', `group:${share.id}`, 'limits', '訂單'), { match: 'all', filters: [{ field: '業務', op: 'isMe' }] })
+  const { access, rows } = await given('訂單')
+  expect(rows.map((r) => on(access, r.list))).toEqual([['ann', 'ben', 'cat', 'owner'], ['ann', 'ben', 'dan', 'owner'], ['ann', 'ben', 'owner']])
+  expect(await same(['訂單', '客戶'], ['ann', 'ben', 'cat', 'dan'])).toBeGreaterThan(40)
+})

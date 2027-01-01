@@ -3,7 +3,7 @@ import { canMask, maskText } from '../../../shared/access/mask.ts'
 import { ownsTable, formulaDepends, isBorrowed, opNeedsValue, type ColumnLimit, type Field, type Member, type MemberLimit, type RowLimit, type Table, type Row } from '../../../shared/types.ts'
 import { account, databaseApi } from '../api.ts'
 import { useAction } from '../ui/dialogs.tsx'
-import { A_KEY, Filters } from '../view/Filters.tsx'
+import { A_KEY, Filters, isTeam } from '../view/Filters.tsx'
 import { Eye, SeenAs } from '../account/SeenAs.tsx'
 import { Dialog, Hint } from '../ui/ui.tsx'
 
@@ -45,13 +45,18 @@ export function LimitFields({ database, table, limit, who, rowsOnly = false, pre
     const timer = setTimeout(() => preview(JSON.parse(key)).then((c) => { if (current) setCount(c) }, (e: Error) => { if (current) setCount(e.message) }), 200)
     return () => { current = false; clearTimeout(timer) }
   }, [table.name, key, complete])
+  const people = who === A_KEY || limit.filters.length ? [] : choosable(table).filter((f) => f.kind === 'person'), team = isTeam(who)
+  /** 整個群組各看各的：筆數是大家加起來的。 */
+  const each = team && limit.filters.some((f) => f.op === 'isMe')
   const it = who === A_KEY ? '拿到金鑰的程式' : '對方'
   return (
     <>
       {!rowsOnly && <ColumnLimits database={database} table={table} limit={limit} it={it} canEdit={who !== A_KEY} onChange={onChange} />}
       {!rowsOnly && <h3>看得到哪幾筆</h3>}
+      {people.length > 0 && <div className="ideas" role="group" aria-label="只給看自己的">{people.map((f) => <button type="button" key={f.name} onClick={() => onChange({ ...limit, match: 'all', filters: [{ field: f.name, op: 'isMe' }] })}>{team ? '每個人只看自己的' : '只給看他自己的'}（照「{f.name}」）</button>)}</div>}
       <Filters text="現在每一筆都看得到。只想給其中幾筆的話，依哪個欄位決定？" fields={choosable(table)} value={limit} who={who} onChange={({ match, filters }) => onChange({ ...limit, match, filters })} />
       {typeof count === 'string' ? <p className="error" role="alert">{count}</p>
+        : count && each ? <Hint className="notice" role="status">每個人只看得到自己的{count.visible < count.total ? <>，還有 <strong>{(count.total - count.visible).toLocaleString()} 筆</strong>分不出是誰的，他們都看不到</> : ''}。</Hint>
         : count && <Hint className="notice" role="status">{it}看得到 <strong>{count.visible.toLocaleString()} 筆</strong>，全部有 {count.total.toLocaleString()} 筆。</Hint>}
       {limit.filters.length > 0 && <Hint>不符合條件的資料，{it}完全看不到，也不會算進筆數與合計。之後新增或修改的資料會自動依條件判斷。</Hint>}
     </>

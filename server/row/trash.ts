@@ -67,7 +67,8 @@ export class Trash {
   async #hands(target: pg.Pool, owner: Owner): Promise<Hands | null> {
     const { rows: [me] } = await target.query<{ role: string }>('select current_user::text as role')
     const { pool, cat } = await this.#manager(owner.database)
-    return handsFor(pool, cat, me!.role)
+    const { rows: [who] } = await this.#db.query<{ email: string }>('select lower(email) as email from tabloom.users where id = $1', [owner.user])
+    return handsFor(pool, cat, me!.role, who?.email ?? '')
   }
 
   /** 要備份或放回他看不到的內容時，改用管理者的連線開交易；不需要時是 null。 */
