@@ -415,6 +415,11 @@ export class Trash {
       const since = rows.map((r) => r.deleted_at).sort()[0]!
       back = [...done.back].map(([name, ids]) => ({ table: name, rows: ids.map((id) => ({ id, deletedAt: since })) }))
       lost = done.lost
+      // 跟著放回去的、連結接回來的，也可能和刪除之後新加的繞成一圈。只看他看得到的。
+      for (const [name, ids] of [...done.back, ...done.joined, [table.name, restored.map((r) => r.id)] as const]) {
+        const at = cat.tables.find((t) => t.name === name)
+        if (at?.primaryKey) await checkCircle(tx, cat, at, ids, at.fields.map((f) => f.name))
+      }
     }
     const same = names.filter((n) => table.fields.some((f) => f.name === n))
     return { rows: restored.map((r) => ({ id: r.id, deletedAt: deletedAt.get(r.id)! })), back, lost, was: payloads.map((p, i) => ({ id: idOf(p), row: p.row, map: renamed[i]!, names: same })) }

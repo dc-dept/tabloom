@@ -163,8 +163,8 @@ interface Key { child: string; parent: string; /** parent 的編號。 */ of: st
 export interface PutBack {
   /** 刪的那幾筆放回去之前：它們必填的對象也是跟著刪掉的，就先放回。回傳每一筆哪幾欄要先空著，對象還沒回來。 */
   ahead(): Promise<string[][]>
-  /** 刪的那幾筆放回去之後：其他的放回來，先空著的連結接好。回傳放回了哪些，以及幾筆因為必填的對象已經不在而沒有放。 */
-  rest(): Promise<{ back: Map<string, string[]>; lost: number }>
+  /** 刪的那幾筆放回去之後：其他的放回來，先空著的連結接好。回傳放回了哪些、哪些的連結接了回來，以及幾筆因為必填的對象已經不在而沒有放。 */
+  rest(): Promise<{ back: Map<string, string[]>; joined: Map<string, string[]>; lost: number }>
 }
 
 /** 把連帶動到的放回去，root 是刪的那幾筆。有一筆和現在的資料衝突就整個不做，留著下次再救。 */
@@ -250,6 +250,7 @@ export async function putBack(tx: pg.PoolClient, cat: Catalog, deep: Deep[], roo
     await rejoin(own, root.table.name, root.rows.map((row, i) => ({ row, map: ownMaps[i]! })), pkOf(own))
 
     // 變空白的連結接回來；刪除後改連到別筆的保留新的。
+    const joined = new Map<string, string[]>()
     for (const l of deep.flatMap((d) => d.links)) {
       const name = known.get(String(l.table))?.name
       if (!name) continue
@@ -258,11 +259,12 @@ export async function putBack(tx: pg.PoolClient, cat: Catalog, deep: Deep[], roo
       const [pk, key, set] = [l.pk, l.key, l.set].map((ns) => ns.map((n) => quote(at(n)!))) as [string[], string[], string[]]
       const target = keys.filter((k) => k.child === String(l.table) && k.names.length === key.length && key.every((n) => k.names.map(quote).includes(n)))
       const [map] = nameMaps([{ columns: [...new Set([...l.pk, ...l.key])].map((n) => ({ attnum: n, name: String(n) })) }], now)
-      await tx.query(
+      const { rows } = await tx.query<{ id: string }>(
         `update ${cat.ref(name)} s set ${set.map((n) => `${n} = r.${n}`).join(', ')} from unnest($1::text[]) as x(old), lateral (select x.old, $2::text as map) as t, lateral ${populate(cat, name, 't')} as r
-          where ${pk.map((n) => `s.${n} = r.${n}`).join(' and ')} and ${set.map((n) => `s.${n} is null`).join(' and ')}${key.filter((n) => !set.includes(n)).map((n) => ` and s.${n} = r.${n}`).join('')}${target.map((k) => ` and ${there(k)}`).join('')}`, [l.rows, map])
+          where ${pk.map((n) => `s.${n} = r.${n}`).join(' and ')} and ${set.map((n) => `s.${n} is null`).join(' and ')}${key.filter((n) => !set.includes(n)).map((n) => ` and s.${n} = r.${n}`).join('')}${target.map((k) => ` and ${there(k)}`).join('')} returning s.${pk[0]}::text as id`, [l.rows, map])
+      if (pk.length === 1) joined.set(name, [...joined.get(name) ?? [], ...rows.map((r) => r.id)])
     }
-    return { back, lost }
+    return { back, joined, lost }
   }
   return { ahead, rest }
 }
