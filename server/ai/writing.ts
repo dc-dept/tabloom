@@ -23,7 +23,7 @@ export const writer = ({ writeLogged, memberKeys, history, originals }: Context)
     let made: string[][] = [], oid = 0
     const done = await writeLogged({ params: { db, table }, me }, async (tx, cat, t, log) => {
       // 少了哪一張都對不起來，所以不能只等其中一張的同意。
-      cat.held = first.length ? null : []
+      cat.held = first.length || items.some((i) => i.peers) ? null : []
       oid = await tableOid(tx, cat, t.name)
       const at = first.map((f) => ({ ...f, table: cat.table(f.table.name) }))
       if (at.some((f) => holdsAdd(f.table))) throw new UserError(NEEDS_YES, 409)
