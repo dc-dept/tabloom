@@ -325,6 +325,16 @@ function Picker({ stale = false, id, autoFocus, placeholder, text, picked, searc
     if (must !== undefined && search.trim() && !box.current!.closest('.editor, .popover, .bar-card')) { setLeft(true); return setOpen(false) }
     setOpen(false); onSearch('')
   }
+  // 按「選好了」時打的字還沒挑：剛好有一個就選它，不然留著說還沒挑。等外面收到挑的值，再關起來存。
+  const [finishing, setFinishing] = useState(false)
+  useEffect(() => {
+    if (!finishing || (search.trim() && stale)) return
+    const same = only()
+    if (same) { if (picked!.includes(same.id)) onSearch(''); else pick(same); return }
+    setFinishing(false)
+    if (search.trim()) return setTried(true)
+    ;(document.activeElement as HTMLElement).blur(); setOpen(false); onFinish?.(); onDone?.()
+  }, [finishing, stale, search])
 
   return (
     <div className="link-input" ref={box} onBlur={(e) => { if (!box.current!.contains(e.relatedTarget)) { /* 整欄還沒有選項時寫著「直接打字」，打完就離開也算數。 */ if (addTyped && search.trim() && create) add(); else leave() } }}>
@@ -332,7 +342,7 @@ function Picker({ stale = false, id, autoFocus, placeholder, text, picked, searc
         // 瀏覽器自己的泡泡會蓋住清單，改寫在清單最上面。
         onInvalid={(e) => { e.preventDefault(); setTried(true); e.currentTarget.focus(); e.currentTarget.scrollIntoView({ block: 'center' }) }}
         onFocus={() => { setLeft(false); if (!returning()) setOpen(true) }} onClick={() => setOpen(true)}
-        onChange={(e) => { setOpen(true); setActive(-1); setWaiting(false); onSearch(e.target.value) }}
+        onChange={(e) => { setOpen(true); setActive(-1); setWaiting(false); setFinishing(false); onSearch(e.target.value) }}
         onKeyDown={(e) => {
           if (isComposing(e)) return
           if (!open) { if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true) } return }
@@ -349,13 +359,13 @@ function Picker({ stale = false, id, autoFocus, placeholder, text, picked, searc
       {open && (
         <ul ref={list} style={fixedAt} className={`choices ${picked ? 'multi' : ''}`} onPointerDown={(e) => e.preventDefault()}>
           {error && <li className="hint error">{error}</li>}
-          {tried && <li className="hint error" role="alert">{items.length ? `「${search.trim()}」還沒挑好，請點下面一個` : `「${must}」裡沒有「${search.trim()}」，要空著就把字刪掉`}</li>}
+          {tried && <li className="hint error" role="alert">{items.length || (must === undefined && create) ? `「${search.trim()}」還沒挑好，請點下面一個` : `${must === undefined ? '' : `「${must}」裡`}沒有「${search.trim()}」，${picked?.length ? '不用它' : '要空著'}就把字刪掉`}</li>}
           {items.map((c, i) => <li key={c.id} aria-selected={i === at} onPointerMove={() => { if (i !== at) setActive(i) }} onClick={() => pick(c)}>{picked && <span className="check" data-on={picked.includes(c.id)}>{picked.includes(c.id) ? '✓' : ''}</span>}{c.label || `#${c.id}`}{c.code && c.code !== c.label && <span className="hint code">{c.code}</span>}</li>)}
           {create && <li aria-selected={at === items.length} className="create" onClick={add}>{create.label}</li>}
           {hint && !search && items.length > 0 && (naming ? <li className="hint">在上面打新的名稱，按 Enter</li> : <li className="note create" onClick={() => { setNaming(true); box.current!.querySelector('input')!.focus() }}>{hint}</li>)}
           {/* 放在最後面：打開選單就按，不會不小心清成空白。 */}
           {clear && !picked && !search && <li onClick={() => pick(null)} className="clear">{clear}</li>}
-          {picked && <li className="finish">{clear && <button type="button" tabIndex={-1} className="link" onClick={() => pick(null)}>{clear}</button>}<button type="button" tabIndex={-1} className="primary" onClick={() => { (document.activeElement as HTMLElement).blur(); onFinish?.(); onDone?.() }}>{onFinish ? '儲存' : '選好了'}</button></li>}
+          {picked && <li className="finish">{clear && <button type="button" tabIndex={-1} className="link" onClick={() => pick(null)}>{clear}</button>}<button type="button" tabIndex={-1} className="primary" onClick={() => setFinishing(true)}>{onFinish ? '儲存' : '選好了'}</button></li>}
           {note && !search && <li className="note create" onClick={note.run}>{note.text}</li>}
           {choices && !items.length && empty && !create && <li className="hint">{empty}</li>}
         </ul>

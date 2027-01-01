@@ -583,7 +583,7 @@ export const tableInput = { type: 'object', additionalProperties: false, require
   fields: { type: 'array', minItems: 1, maxItems: 50, description: '有哪些欄位，最多 50 個', items: { type: 'object', additionalProperties: false, required: ['name', 'kind'], properties: {
     name: { type: 'string', minLength: 1, maxLength: 200, description: '欄位名稱' }, kind: { type: 'string', enum: kinds.map(([k]) => k), description: kinds.map(([k, v]) => `${k}：${v}`).join('；') },
     options: { type: 'array', maxItems: 100, items: { type: 'string', maxLength: 200 }, description: '單選與複選的選項' },
-    linkTable: { type: 'string', maxLength: 200, description: 'link 與 links 要連到哪一張表' },
+    linkTable: { type: 'string', maxLength: 200, description: 'link 與 links 要連到哪一張表；連到這張新表自己時，寫它的名稱，例如「要等哪幾件做完」' },
   } } },
   evenIfSimilar: { type: 'boolean', description: '已經有類似的表，而且對方看過後仍然要另外建時才寫 true' },
 } }
@@ -689,7 +689,7 @@ export const TOOLS: Tool[] = [
   { name: 'list_changes', title: '某段時間改了什麼', needs: 'history', description: '列出一張表在兩個時間之間新增、修改、刪除了哪些：每一格原本是什麼、後來變成什麼、誰在什麼時候改的。用來回答「上週一到這週一改了什麼」「這一筆的狀態什麼時候變的」（用 id 與 field 縮小範圍）。只包含在 tabloom 裡的修改，保留一年；回答時要說出 notCovered 裡和問題有關的限制，沒有查到不等於沒有改過。',
     inputSchema: { ...changesInput(100), properties: { table, ...changesInput(100).properties }, required: ['table', 'from'] },
     run: (c, { table, ...q }: ChangesInput & { table: string }) => c.changes(table, q) },
-  { name: 'add_rows', title: '新增資料', needs: 'write', description: '在一張表新增一筆或好幾筆，不會改到或刪除原有的資料。只在對話的人要求時使用；先查有沒有相同的，免得重複。要連到的那一筆也是新的（例如新客戶和他的第一張訂單），把它寫在 first 一次送出，不要分兩次。' + WAITS,
+  { name: 'add_rows', title: '新增資料', needs: 'write', description: '在一張表新增一筆或好幾筆，不會改到或刪除原有的資料。只在對話的人要求時使用；先查有沒有相同的，免得重複。要連到的那一筆也是新的（例如新客戶和他的第一張訂單），把它寫在 first 一次送出，不要分兩次。同一張表、同一次新增的幾筆可以彼此連，例如「要等哪幾件做完」：全部寫在 rows，連結欄位寫對方的名稱。' + WAITS,
     inputSchema: inTable(rowsInput('insert')), accepts: inTable(rowsInput('insert', true)),
     run: (c, { table, rows, original, file, first }: { table: string; rows: RowInput[]; original?: string; file?: string; first?: FirstInput[] }) => c.save(table, 'insert', rows, original, file, first) },
   { name: 'update_rows', title: '修改資料', needs: 'write', description: '修改現有的資料，只寫要改的欄位；會蓋掉那幾格原本的內容，本人可以在 tabloom 復原，不會刪除資料。只在對話的人要求時使用；先用 query_table 查出 id，確認是哪幾筆。' + WAITS,
@@ -709,7 +709,7 @@ export const TOOLS: Tool[] = [
     inputSchema: { type: 'object', additionalProperties: false, properties: { table: { ...table, description: '只看這張表；沒有寫就是全部' } } }, run: (c, a: { table?: string }) => c.doubts(a.table) },
   { name: 'suggest_fixes', title: '對可能有錯的資料提建議', needs: 'write', description: '對 list_doubts 列出的項目，逐項建議改成什麼、其實是對的，或要去問人。這裡不會改資料，由本人在 tabloom 看過依據後決定，不要另外用 update_rows 改。沒有查到依據就用 ask，不要用平均、猜測、照其他筆的規律推算或「看起來比較合理」當依據；tabloomGuess 也只是猜的，要另外找到依據才能用。',
     inputSchema: withDoubts(adviceInput()), accepts: withDoubts(adviceInput(true)), run: (c, a: { table: string; suggestions: AdviceInput[] }) => c.advise(a.table, a.suggestions) },
-  { name: 'check_answer', title: '送出前核對數字', description: '回答裡有數字或日期時，送出以前把整份草稿和每個數字的依據交來核對。會照依據重新查一次，列出哪些和現在的資料不同、哪些沒有依據。ok 是 false 時不要送出，照 problems 改好再核對一次；ok 是 true 時附上 cite 再送出。要算兩個數字相差多少或占百分之幾時用 calc，不要自己算。不會改資料。',
+  { name: 'check_answer', title: '送出前核對數字', description: '回答裡有數字或日期時，送出以前把整份草稿和每個數字的依據交來核對。會照依據重新查一次，列出哪些和現在的資料不同、哪些沒有依據。ok 是 false 時不要送出，照 problems 改好再核對一次；ok 是 true 時附上 cite 再送出。要把幾個數字加起來、減掉（例如名額減報名的人與同行的人）、相差多少或占百分之幾時用 calc，不要自己算，也不要只列出數字請對方自己加。不會改資料。',
     inputSchema: checkInput(), accepts: checkInput(true), run: async (c, a: CheckRequest) => withLately(c, await checkAnswer(c, a)) },
   { name: 'tell_keeper', title: '告訴維護的人', needs: 'tell', description: '替對話的人告訴維護的人：某一筆寫錯了（about 是 wrong，可以附上應該改成什麼），或沒有他要的那類資料（about 是 missing）；也用來送回替他填好的欄位（about 是 filled，等他確認才寫入）。先把要送的內容說給他聽，他同意才送。這裡不會改資料，維護的人看過才會改。wrong 會寫明是他說的，處理好他在 tabloom 看得到結果；missing 不會寫是誰問的。查詢的條件或名稱寫錯而查不到時，先換個方式查，不要用這個。',
     inputSchema: tellInput(), accepts: tellInput(true), run: (c, a: TellInput) => c.tell(a) },

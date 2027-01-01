@@ -177,7 +177,7 @@ export function ReviewDialog({ db, id, tables, onDone, onRefused, onJump, onClos
   const { change } = shown, busy = decide.busy || back.busy
   const able = waiting.filter((i) => !i.row.stale), doubted = able.filter((i) => reasons(i.row).length), clear = able.filter((i) => !reasons(i.row).length)
   // 連在一起的一次決定，不能只要其中一筆。
-  const joined = !!shown.first
+  const joined = !!shown.first || items.some((i) => i.row.edits.some((e) => e.fresh))
   const one = items.length === 1 || joined, no = adding ? '不要新增' : '不要改', undoing = items.filter((i) => i.state === 'yes' && !i.row.stale)
   const held = !past && table.gate?.holds && (adding ? table.gate.add : shown.fields.some((f) => table.gate!.fields.includes(f)))
   const sourced = items.some((i) => i.row.source)

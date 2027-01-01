@@ -442,7 +442,11 @@ export class Meta {
 
   /** 目前這個人或這把金鑰在各張表的限制。 */
   async myLimits() {
-    return new Map((await this.limitsOf(this.#key === null ? this.#user : KEY + this.#key)).map((l) => [l.name, l]))
+    const mine = await this.limitsOf(this.#key === null ? this.#user : KEY + this.#key)
+    if (!mine.some((l) => l.filters.some((f) => f.op === 'isMe'))) return new Map(mine.map((l) => [l.name, l]))
+    // 「是他本人」先換成是誰，新增時才填得出來。
+    const { rows: [me] } = await this.#db.query<{ email: string }>('select email from tabloom.users where id = $1', [this.#user])
+    return new Map(mine.map((l) => [l.name, { ...l, filters: l.filters.map((f) => (f.op === 'isMe' && me ? { ...f, value: me.email.toLowerCase() } : f)) }]))
   }
 
   async saveLimit(table: string, user: string, { columns: chosen, ...rest }: RowLimit) {
