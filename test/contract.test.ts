@@ -136,20 +136,11 @@ test('當場查拿到的是那一刻的內容：剛改完，讀一筆、查詢�
 })
 
 test('點回原始資料的連結照約定寫的格式，表名有斜線與空白也一樣', async () => {
-  const name = '舊/新 對照', text = readFileSync(new URL('../docs/contract.md', import.meta.url), 'utf8')
-  expect(text).toContain('<tabloom 的首頁>#<資料庫編號>/<表名>?row=<編號>')
+  const name = '舊/新 對照'
   await pool.query(`create table ${SCHEMA}."${name}" (id text primary key, "名稱" text); insert into ${SCHEMA}."${name}" values ('A 1/2', '甲')`)
   const { token } = await ok<{ token: string }>('POST', at('keys'), { name: '連結', tables: [name] })
   const { body } = await v1(`/tables/${encodeURIComponent(name)}/query`, {}, token)
   expect(body.rows[0].link).toBe(`${HOME}/#${[db, name].map(encodeURIComponent).join('/')}?row=${encodeURIComponent('A 1/2')}`)
-})
-
-test('約定寫的每一種狀態碼都有範例', () => {
-  const text = readFileSync(new URL('../docs/contract.md', import.meta.url), 'utf8')
-  const listed = [...text.matchAll(/^\| (\d{3}|5xx|其他 4xx) \|/gm)].map((m) => m[1]!)
-  expect(listed.length).toBeGreaterThan(6)
-  const row = (status: number) => (status >= 500 ? '5xx' : listed.includes(String(status)) ? String(status) : '其他 4xx')
-  expect([...new Set(Object.values(examples).filter((e) => e.status >= 400).map((e) => row(e.status)))].toSorted()).toEqual(listed.toSorted())
 })
 
 test('資料庫封存後，其他系統也查不到；拿回來就恢復', async () => {

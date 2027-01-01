@@ -19,7 +19,7 @@ export const SPLIT: Record<Dir, Record<string, number>> = { test: { leaks: 6 }, 
 export const ELSEWHERE: Record<Dir, string[]> = { test: [], ux: ['looks', 'sign-in'] }
 
 /** 會讀說明文件的測試；只改文件的 PR 只跑這些，不需要資料庫。 */
-export const DOCS = ['acceptance', 'layout']
+export const DOCS = ['acceptance', 'contractDoc', 'layout']
 
 /** vitest 用名稱的結尾找檔案，寫 layout 也會找到 relayout，所以要另外排除。 */
 export const alike = (dir: Dir, files: string[]) =>
