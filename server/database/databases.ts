@@ -1326,15 +1326,19 @@ export class Databases {
   /** 分享給哪些群組，各有誰；removed 是在群組裡、但以前移除過的人，所以進不來。 */
   async #shares(id: string) {
     const { rows } = await this.#db.query<Omit<GroupShare, 'limits'> & { username: string; saved: Omit<MemberLimit, 'active'>[] }>(
-      `select s.id::text, g.name, g.claim is not null as company, g.claim = '*' as everyone, s.access, s.username,
+      `with ${BEST} select s.id::text, g.name, g.claim is not null as company, g.claim = '*' as everyone, s.access, s.username,
               coalesce((select json_agg(t.value || jsonb_build_object('table', t.key) order by t.key) from jsonb_each(s.limits) t), '[]') as saved,
               coalesce((select json_agg(json_build_object('id', u.id::text, 'email', u.email) order by u.email) from tabloom.members m join tabloom.users u on u.id = m.user_id where m.share_id = s.id and u.active), '[]') as people,
               coalesce((select json_agg(json_build_object('id', u.id::text, 'email', u.email) order by u.email) from tabloom.group_people p join tabloom.users u on u.id = p.user_id
                          join tabloom.blocked b on b.database_id = s.database_id and b.user_id = u.id where p.group_id = s.group_id and u.active), '[]') as removed,
               coalesce((select json_agg(json_build_object('email', u.email, 'group', og.name) order by u.email) from tabloom.group_people p join tabloom.users u on u.id = p.user_id
                          join tabloom.members m on m.database_id = s.database_id and m.user_id = u.id join tabloom.shares o on o.id = m.share_id and o.id <> s.id join tabloom.groups og on og.id = o.group_id
-                        where p.group_id = s.group_id and u.active), '[]') as elsewhere
-         from tabloom.shares s join tabloom.groups g on g.id = s.group_id where s.database_id = $1 order by g.name`, [id])
+                        where p.group_id = s.group_id and u.active), '[]') as elsewhere,
+              coalesce((select json_agg(json_build_object('email', u.email, 'follows', case when m.share_id is null then u.id::text else '${GROUP}' || b.share_id end) order by u.email)
+                          from tabloom.group_people p join tabloom.users u on u.id = p.user_id and u.active join tabloom.members m on m.database_id = s.database_id and m.user_id = u.id
+                          left join best b on b.database_id = s.database_id and b.user_id = u.id
+                         where p.group_id = s.group_id and u.id <> d.owner_id and (m.share_id is null or b.share_id <> s.id)), '[]') as away
+         from tabloom.shares s join tabloom.groups g on g.id = s.group_id join tabloom.databases d on d.id = s.database_id where s.database_id = $1 order by g.name`, [id, null, null])
     return rows
   }
 

@@ -78,3 +78,35 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：系統管理員�
     expect(saved.policy.words).toEqual([{ word: '專案代號', level: 'mask' }])
   } finally { await world.close() }
 })
+
+test.each([['電腦', false], ['手機', true]] as const)('%s：擋一個群組時，當場說誰還看得到，按一下一起擋住', { timeout: 90_000 }, async (_device, phone) => {
+  const world = await newWorld()
+  try {
+    const { pool } = world
+    await world.call('POST', '/tables', { name: '客戶名單', fields: [{ name: '客戶名稱', kind: 'text' }, { name: '電話', kind: 'text' }] })
+    // hugo 是個別邀請的，同時也在業務部。
+    const hugo = await world.open(browser, { as: 'view', email: 'hugo@example.com' })
+    const { rows: [g] } = await pool.query<{ id: string }>(`insert into tabloom.groups (name) values ('業務部') returning id::text`)
+    await pool.query(`insert into tabloom.group_members select $1, id from tabloom.users where email = 'hugo@example.com'`, [g!.id])
+    await world.call('POST', '/groups', { group: g!.id, access: 'view', hidden: [] })
+    const page = await world.open(browser, { phone }); page.setDefaultTimeout(6000)
+    if (phone) await page.getByRole('button', { name: /表格清單|選單/ }).first().click().catch(() => {})
+    await page.locator('.side-tables').getByText('客戶名單').click()
+    await page.getByRole('button', { name: '表格選項' }).click()
+    await page.getByText('誰看得到', { exact: true }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('button', { name: '整張表' }).click()
+    await dialog.getByRole('group', { name: /群組「業務部」 看不看得到/ }).getByRole('button', { name: '看不到' }).click()
+    await dialog.getByRole('button', { name: '儲存' }).click()
+    await dialog.getByText('1 位還看得到').waitFor()
+    await dialog.getByText(/hugo@example.com。他們照個別邀請，不照這一組/).waitFor()
+    if (process.env.UX_SHOT) await page.screenshot({ path: `${process.env.UX_SHOT}-leak${phone ? '-phone' : ''}.png` })
+    await dialog.getByRole('button', { name: '把那邊也選成看不到' }).click()
+    await dialog.getByRole('button', { name: '儲存' }).click()
+    await dialog.getByText('已經生效').waitFor()
+    expect(await dialog.getByText('還看得到').count()).toBe(0)
+    await hugo.reload()
+    await hugo.locator('.home, .grid, .roster, .cards, .welcome, .empty').first().waitFor()
+    expect(await hugo.locator('.side-tables').getByText('客戶名單').count()).toBe(0)
+  } finally { await world.close() }
+})

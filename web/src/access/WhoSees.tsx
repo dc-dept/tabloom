@@ -60,6 +60,10 @@ function WhoSeesDialog({ db, table, start, given, owner, onInvite, onClose }: { 
   /** 整張表都看不到、用自己的帳號，或正好用這一欄決定看得到哪幾筆的，不能在這裡改。 */
   const fixed = (m: Member) => (!m.access ? '用自己的資料庫帳號，由資料庫管理者決定' : beyond(m) ? '用你看不到的欄位決定看得到哪幾筆，要請管理者改' : whole ? '' : limitOf(m).hidden ? '整張表都看不到' : limitOf(m).filters.some((f) => f.field === name) ? '用這一欄決定看得到哪幾筆，所以要看得到' : null)
   const free = members?.filter((m) => !fixed(m)) ?? [], changed = free.filter((m) => now(m) !== was(m))
+  /** 在這個群組擋不住的人：他們照另一列（別的群組或個別邀請），而那一列看得比較多。 */
+  const RANK = { show: 0, mask: 1, hide: 2 } as const
+  // 只說已經存好的：存了之後，同時在兩組的人可能改照這一組，那時就擋住了。
+  const leaks = (m: Member) => (now(m) === 'show' || now(m) !== was(m) ? [] : (m.away ?? []).flatMap((a) => { const row = members?.find((x) => x.userId === a.follows); return !row || RANK[now(row)] < RANK[now(m)] ? [{ ...a, row }] : [] }))
   const pick = (list: Member[], as: As) => { setSaved(false); setPicked((p) => ({ ...p, ...Object.fromEntries(list.map((m) => [m.userId, as])) })); setLast(list[0]?.userId ?? null) }
   const save = useAction(async () => {
     // 一位一位存；中間有人沒存成，重新讀過就知道剩下誰。
@@ -100,13 +104,22 @@ function WhoSeesDialog({ db, table, start, given, owner, onInvite, onClose }: { 
             {members.map((m) => (
               <li key={m.userId}>
                 <span className="ellipsis" title={m.email}>{m.email}</span>
-                {!!m.stricter && <span className="hint">其中 {m.stricter} 人也在別的群組，照比較嚴的那一組</span>}
                 {fixed(m) ? <span className="hint">{fixed(m)}</span> : (
                   <span className="see-ways" role="group" aria-label={`${m.email} 看不看得到「${whole ? table.name : name}」`}>
                     {ways.map((w) => <button type="button" key={w} data-as={w} aria-pressed={now(m) === w} onClick={() => pick([m], w)}><Eye as={w} />{SAYS[w]}</button>)}
                     {whole && now(m) === 'show' && <button type="button" className="link" aria-label={`${m.email} 只看其中幾筆`} onClick={() => setSome(m)}>{limitOf(m).filters.length ? '只看其中幾筆（更改）' : '只看其中幾筆…'}</button>}
                   </span>
                 )}
+                {leaks(m).length > 0 && (() => {
+                  const list = leaks(m), rows = [...new Set(list.flatMap((l) => (l.row && !fixed(l.row) ? [l.row] : [])))], stuck = list.some((l) => !l.row || fixed(l.row))
+                  return (
+                    <p className="leak" role="status">
+                      <strong>{list.length} 位還{now(m) === 'hide' ? '看得到' : '看得到原文'}</strong>：{list.map((l) => l.email).join('、')}。他們照{rows.length ? rows.map((r) => (r.userId.startsWith('group:') ? r.email : '個別邀請')).filter((x, i, all) => all.indexOf(x) === i).join('、') : '別的設定'}，不照這一組。
+                      {rows.length > 0 && <button type="button" className="link" onClick={() => pick(rows, now(m))}>把那邊也選成{SAYS[now(m)]}</button>}
+                      {stuck && <span className="hint">有人要請資料庫的管理者處理。</span>}
+                    </p>
+                  )
+                })()}
               </li>
             ))}
           </ul>

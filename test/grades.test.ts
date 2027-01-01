@@ -156,7 +156,7 @@ test('同時在兩個群組的人照比較嚴的那一組，管理者與負責�
   expect(Object.fromEntries(groups.map((g: { name: string; people: { email: string }[]; elsewhere: object[] }) => [g.name, [g.people.map((p) => p.email), g.elsewhere]])))
     .toEqual({ 專案組: [['cat@example.com'], [{ email: 'dan@example.com', group: '外包組' }]], 外包組: [['dan@example.com'], []] })
   const { members } = await ok('GET', url('tables', T, 'people'), undefined, who.amy)
-  expect(members.filter((m: { userId: string }) => m.userId.startsWith('group:')).map((m: { email: string; stricter?: number }) => [m.email, m.stricter])).toEqual([['群組「外包組」', undefined], ['群組「專案組」', 1]])
+  expect(members.filter((m: { userId: string }) => m.userId.startsWith('group:')).map((m: { email: string; away?: { email: string }[] }) => [m.email, m.away?.map((a) => a.email)])).toEqual([['群組「外包組」', undefined], ['群組「專案組」', ['dan@example.com']]])
   // 要讓他多看一點，個別邀請他；先沿用群組的限制，再打開要給他看的。
   await ok('POST', url('members'), { email: 'dan@example.com', access: 'view' })
   expect(await tables('dan')).toEqual(['公告'])
@@ -188,4 +188,33 @@ test('為什麼他看不到：照實際的判斷說出是哪一條，負責人�
   // 草稿：沒有受邀的人看不到。
   await ok('PUT', url('tables', T, 'stage'), { draft: true, guests: [], agreed: true }, who.amy)
   expect(await ask('amy', 'ben')).toMatchObject({ sees: 'none', lines: ['這張表還是草稿，只有建立的人、受邀的人與管理者看得到。', '他是個別邀請進來的，照他自己的設定，不照群組。'] })
+})
+
+test('擋一個群組時，同時在別組的人：多半跟著被擋住；擋不住的當場列出來，那邊也擋就擋住', async () => {
+  await ok('POST', url('tables'), { name: '公告', fields: [{ name: '標題', kind: 'text' }] })
+  await ok('DELETE', url('members', ids.dan!))
+  await pool.query('delete from tabloom.blocked')
+  const make = async (name: string, hidden: string[] = []) => {
+    const { id } = await ok('POST', '/api/groups', { name })
+    await ok('POST', `/api/groups/${id}/people`, { emails: ['dan@example.com'] })
+    await ok('POST', url('groups'), { group: id, access: 'view', hidden })
+    return `group:${(await pool.query('select id from tabloom.shares where group_id = $1', [id])).rows[0].id}`
+  }
+  const tables = async () => (await ok<DatabaseContents>('GET', url('tables'), undefined, who.dan)).tables.map((t) => t.name).toSorted()
+  const away = async () => Object.fromEntries((await ok('GET', url('tables', T, 'people'), undefined, who.amy)).members.filter((m: { userId: string }) => m.userId.startsWith('group:')).map((m: { email: string; away?: object[] }) => [m.email, m.away]))
+  const hide = (to: string) => ok('PUT', url('members', to, 'limits', T), { match: 'all', filters: [], hidden: true }, who.amy)
+  const a = await make('甲組'), b = await make('乙組')
+  expect(await tables()).toEqual([T, '公告'].toSorted())
+  // 乙組擋住客戶名單：乙組變成比較嚴的，dan 改照乙組，真的看不到。
+  await hide(b)
+  expect(await tables()).toEqual(['公告'])
+  expect(await away()).toEqual({ '群組「甲組」': [{ email: 'dan@example.com', follows: b }], '群組「乙組」': undefined })
+  // 丙組本來就擋了另一張表，和乙組一樣嚴：dan 照誰不一定，所以擋不住的要說出來。
+  const c = await make('丙組', ['公告'])
+  const seen = await tables(), follows = seen.includes(T) ? c : b
+  expect(seen).toEqual(follows === c ? [T] : ['公告'])
+  expect((await away())[follows === c ? '群組「乙組」' : '群組「丙組」']).toEqual([{ email: 'dan@example.com', follows }])
+  // 兩邊都擋，就一定看不到。
+  await hide(c); await hide(a)
+  expect((await tables()).includes(T)).toBe(false)
 })

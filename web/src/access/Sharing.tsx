@@ -12,7 +12,7 @@ import { BrandMark, Dialog, Hint, isComposing } from '../ui/ui.tsx'
 
 /** 群組在選人的地方和同事用同一個樣子。 */
 export const asMember = (g: GroupShare): Member =>
-  ({ userId: `group:${g.id}`, email: `群組「${g.name}」`, owner: false, connected: true, access: g.access, pending: false, limits: g.limits, until: null, group: null, ...(!g.everyone && g.elsewhere.length && { stricter: g.elsewhere.length }) })
+  ({ userId: `group:${g.id}`, email: `群組「${g.name}」`, owner: false, connected: true, access: g.access, pending: false, limits: g.limits, until: null, group: null, ...(g.away.length && { away: g.away }) })
 
 const pad = (n: number) => String(n).padStart(2, '0')
 const dayOf = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
