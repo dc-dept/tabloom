@@ -6538,6 +6538,27 @@ test('貼上訂單：品項對得上價目表就直接接起來，金額一按�
   }
 })
 
+test('貼上的一欄都是另一張表的編號時也直接接起來，建好後寫的是名稱', { timeout: 60_000 }, async () => {
+  const world = await newWorld()
+  await world.call('POST', '/import', { check: false, timeZone: 'Asia/Taipei', name: '零件', fields: ['料號', '品名', '安全庫存'], kinds: ['text', 'text', 'number'], rows: [['P-100', '葉輪', '20'], ['P-101', '軸封', '30'], ['P-102', '泵殼', '5'], ['P-103', '底座', '8']] })
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.getByRole('button', { name: '＋ 新增表格' }).click(); await page.getByRole('button', { name: '貼上資料' }).click()
+    await page.locator('#pasted').fill('單號\t用料\t領用數\t領用人\nL-1\tP-100\t2\t王小明\nL-2\tP-101\t4\t陳美玲\nL-3\tp-100\t1\t王小明\nL-4\tP-103\t6\t林志成')
+    await page.getByText('「用料」裡的編號都在「零件」這張表，建好就會接起來').waitFor()
+    await page.getByLabel('新表的名稱').fill('領料')
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-code.png` })
+    await page.getByRole('button', { name: /^建立並放入/ }).click()
+    await page.getByRole('columnheader', { name: /安全庫存/ }).waitFor()
+    expect((await world.pool.query('select l.單號, p.品名 from 領料 l join 零件 p on p.id = l.用料 order by 1')).rows.map((r) => r.品名)).toEqual(['葉輪', '軸封', '葉輪', '底座'])
+    expect((await world.pool.query('select count(*)::int as n from 零件')).rows[0].n).toBe(4)
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
 test('貼上新座位：直接更新、自動對到座位，先說那個位子現在是誰坐', { timeout: 60_000 }, async () => {
   const world = await newWorld()
   const task = HARDER.find((t) => t.id === '難題：搬座位')!
