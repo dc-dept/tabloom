@@ -380,7 +380,7 @@ export function GroupsDialog({ company, onClose }: { company: boolean; onClose: 
             {whole && <option value={EVERYONE}>全公司：每個用公司帳號登入的人</option>}
             {free.map((c) => <option key={c.value} value={c.value}>跟著公司帳號的「{c.value}」（目前登入過 {c.size} 人）</option>)}
           </select>
-          {claim && <span className="hint">{claim === EVERYONE ? '分享給它的資料庫，每個用公司帳號登入的人都看得到，只能看；用 email 另外邀請的外部人員不算。' : '換部門的人下次登入就會跟著換；還沒登入過的人，第一次登入時加入。'}</span>}
+          {claim && <span className="hint">{claim === EVERYONE ? '分享給它，每個用公司帳號登入的人都看得到，只能看。用 email 邀請的外部人員不算。' : '換部門的人下次登入就會跟著換；還沒登入過的人，第一次登入時加入。'}</span>}
         </label>}
         <label>新群組的名稱與代號<span className="inline"><input required={!claim} maxLength={100} placeholder={claim === EVERYONE ? EVERYONE_NAME : claim || '例如：業務部'} value={name} onChange={(e) => setName(e.target.value)} /><input className="code-in" maxLength={40} aria-label="代號，選填" placeholder="代號，選填" value={code} onChange={(e) => setCode(e.target.value)} /><button className="primary" disabled={create.busy}>建立</button></span></label>
         {(create.error || list.error) && <p className="error" role="alert">{create.error || list.error}</p>}

@@ -19,7 +19,7 @@ test('建立「全公司」再分享：寫清楚是誰、只能看，不能選�
       await page.getByRole('button', { name: /^群組/ }).click()
       const dialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: '群組' }) })
       await dialog.getByLabel('成員從哪裡來').selectOption({ label: '全公司：每個用公司帳號登入的人' })
-      await dialog.getByText(/只能看；用 email 另外邀請的外部人員不算/).waitFor()
+      await dialog.getByText(/用 email 邀請的外部人員不算/).waitFor()
       await shot('new')
       await dialog.getByRole('button', { name: '建立' }).click()
       await dialog.getByText('每個用公司帳號登入的人，只能看').waitFor()
