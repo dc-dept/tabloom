@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import type { Db } from './db.ts'
 import { PEOPLE } from './account/people.ts'
 import { TRAIL } from './access/trail.ts'
+import { INTEGRATIONS } from './ai/integrations.ts'
 
 /** 目前所有規定的樣子。還沒有 applied 的舊版會把規定改回去，樣子就會和最後一次執行完不同。 */
 const SHAPE = `(select md5(coalesce(string_agg(t.relname || c.conname || pg_get_constraintdef(c.oid), ',' order by t.relname, c.conname), ''))
@@ -939,6 +940,7 @@ export async function ensureSettings(db: Db) {
     update tabloom.feedback set state = 'done' where done_at is not null and state = 'new';
     insert into tabloom.uploads select database_id, hash, user_id from tabloom.images where user_id is not null on conflict do nothing;
   `)
+  await applyOnce(db, INTEGRATIONS)
   await applyOnce(db, TRAIL)
   await applyOnce(db, PEOPLE)
 }

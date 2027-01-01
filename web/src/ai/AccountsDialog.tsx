@@ -1,6 +1,6 @@
 import { HOME, hosted } from '../platform/hosted.ts'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ownsTable, type AccessKey, type AppAccount, type AppConnection, type Database, type MemberKey, type RowLimit, type Table } from '../../../shared/types.ts'
+import { ownsTable, type AccessKey, type AppAccount, type AppConnection, type Database, KEY_DAYS, type MemberKey, type RowLimit, type Table } from '../../../shared/types.ts'
 import { account } from '../api.ts'
 import { names, RemoveButton } from '../database/DatabaseDialogs.tsx'
 import { useAction } from '../ui/dialogs.tsx'
@@ -8,6 +8,8 @@ import { canText, untilText } from './MyKeysDialog.tsx'
 import { A_KEY } from '../view/Filters.tsx'
 import { columnsText, isComplete, isOpen, LimitFields, savedLimit } from '../access/LimitDialog.tsx'
 import { Dialog, Hint } from '../ui/ui.tsx'
+import { readSample } from '../../../shared/ai/howto.ts'
+import { lasts } from './ProgramsDialog.tsx'
 
 const ACCESS: Record<AppAccount['access'], string> = { view: '只能讀', edit: '可以讀和修改' }
 
@@ -24,6 +26,8 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
   const [limits, setLimits] = useState<Record<string, RowLimit>>({})
   const [limiting, setLimiting] = useState<{ table: Table; limit: RowLimit } | null>(null)
   const chosen = () => Object.fromEntries(picked.map((t) => [t, limits[t] ?? savedLimit(undefined, undefined)]))
+  /** 0 是沒有期限。 */
+  const [days, setDays] = useState(365)
   const [access, setAccess] = useState<AppAccount['access']>('view')
   const [editing, setEditing] = useState<AccessKey | null>(null)
   /** 正在改名稱或權限的帳號。 */
@@ -41,10 +45,10 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
   const add = useAction(async () => {
     setMessage('')
     if (how === 'key') {
-      const { token } = await account.addKey(database.id, name, picked, chosen())
+      const { token } = await account.addKey(database.id, name, picked, chosen(), days || undefined)
       setShown({ id: '', name: name.trim(), token })
     } else {
-      const { connection, unshared } = await account.addAccount(database.id, name, access)
+      const { connection, unshared } = await account.addAccount(database.id, name, access, days || undefined)
       setShown(connection)
       if (unshared.length) setMessage(`你的資料庫帳號不能完整分享${names(unshared)}，請資料庫管理者開放。`)
     }
@@ -127,6 +131,8 @@ export function AccountsDialog({ onMine, database, tables, onClose }: { /** 改�
             </fieldset>
             {how === 'key' && <p className="notice">只有你自己的 AI 助理要用，或想讓它幫你改資料？<button type="button" className="link" onClick={onMine}>讓我的 AI 幫忙</button></p>}
             {how === 'key' ? <TablePicker legend="看得到哪些表格？" tables={tables} picked={picked} onChange={setPicked} {...limitable} /> : accessChoice}
+            <label>可以用多久
+              <select value={days} onChange={(e) => setDays(Number(e.target.value))}>{KEY_DAYS.map((d) => <option key={d} value={d}>{lasts(d)}</option>)}<option value={0}>沒有期限</option></select></label>
             <div className="actions"><button className="primary" disabled={add.busy || !data || !name.trim() || (how === 'key' && !picked.length)}>
               {add.busy ? '建立中…' : how === 'key' ? '建立金鑰' : '建立帳號'}</button></div>
           </form>
@@ -230,8 +236,8 @@ function Copyable({ label, text, children }: { label: string; text: string; chil
   )
 }
 
-function Key({ name, token }: { name: string; token: string }) {
-  const text = [`這是「${name}」查詢 tabloom 資料用的金鑰，只能查，不能修改。支援 MCP 的 AI 助理用 MCP 網址，其他的匯入 API 說明。請不要公開金鑰。`, `MCP 網址：${HOME}mcp`, `API 說明（OpenAPI）：${HOME}api/v1/openapi.json`, `金鑰：${token}`, `標頭：Authorization: Bearer ${token}`].join('\n')
+export function Key({ name, token }: { name: string; token: string }) {
+  const text = readSample(name, token, HOME)
   return <Token name={name} text={text}>請現在複製，交給管理那個 AI 助理或系統的人。AI 助理用 MCP 網址；不支援 MCP 的，匯入 API 說明。</Token>
 }
 
@@ -245,7 +251,7 @@ export function Token({ name, text, children }: { name: string; text: string; ch
   )
 }
 
-function Connection({ name, host, port, database, schema, ssl, username, password }: AppConnection) {
+export function Connection({ name, host, port, database, schema, ssl, username, password }: AppConnection) {
   const inUrl = (h: string) => (h.includes(':') ? `[${h}]` : h)
   const mode = { verify: 'verify-full', require: 'require', disable: 'disable' }[ssl]
   const text = [

@@ -1,0 +1,206 @@
+import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
+import pg from 'pg'
+import type { Link, LinkAsk, LinkNews, Links } from '../shared/ai/integration.ts'
+import { createApp } from '../server/app.ts'
+import { createPool } from '../server/db.ts'
+import { dropRole } from '../server/access/roles.ts'
+import { eventText, type AccessEvent } from '../shared/account/org.ts'
+
+// 系統對接：網頁上申請、核可、拿金鑰、換、停用。核可的人拿不到金鑰，申請的人開不了比自己多的。
+
+const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'
+const pool = createPool({ connectionString: TEST_URL })
+const SCHEMA = 'tabloom_integrations'
+const { hostname, port, pathname, username, password } = new URL(TEST_URL)
+const target = { name: '產品測試', host: hostname, port: Number(port), database: pathname.slice(1), schema: SCHEMA, ssl: 'disable', username, password }
+
+let app: Awaited<ReturnType<typeof createApp>>['app'], auth: Awaited<ReturnType<typeof createApp>>['auth'], db = ''
+const who: Record<string, string> = {}, ids: Record<string, string> = {}
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+const signUp = async (name: string, admin = false) => `tabloom_session=${(await auth.acceptInvite(await auth.invite(`${name}@example.com`, admin), 'correct horse battery')).token}`
+async function send(method: Method, path: string, payload?: object, as = 'owner') {
+  const headers = as.startsWith('tabloom_') ? { authorization: `Bearer ${as}` } : { cookie: who[as] }
+  const res = await app.inject({ method, url: path, payload, headers: { host: 'localhost:3000', ...headers } })
+  return { status: res.statusCode, body: res.json(), text: res.body }
+}
+async function ok<T = any>(...args: Parameters<typeof send>): Promise<T> {
+  const { status, body } = await send(...args)
+  expect([status, body.error, body.problems]).toEqual([200, undefined, undefined])
+  return body
+}
+const url = (...parts: string[]) => ['/api/databases', db, ...parts.map(encodeURIComponent)].join('/')
+const links = (as = 'owner') => ok<Links>('GET', url('integrations'), undefined, as)
+const news = async (as = 'owner') => (await ok<LinkNews[]>('GET', url('integrations', 'news'), undefined, as)).map((n) => `${n.why} ${n.system}`)
+const ask = (kind: LinkAsk['kind'], more: Partial<LinkAsk> = {}): LinkAsk => ({ kind, system: '速度測試機', purpose: '每晚把結果寫進來', days: 90, tables: [], create: false, remove: false, access: 'view', ...more })
+const request = (a: LinkAsk, as = 'maker', of?: string) => ok<{ id: string; made: string | null }>('POST', url('integrations'), { ask: a, ...(of && { of }) }, as)
+const act = (l: Pick<Link, 'kind' | 'id'>, what: string, as: string, body: object = {}) => send('POST', url('links', l.kind, l.id, what), body, as)
+const query = (token: string, table: string) => send('POST', `/api/v1/tables/${encodeURIComponent(table)}/query`, {}, token)
+const put = (token: string, table: string, row: object) => send('PUT', `/api/v1/tables/${encodeURIComponent(table)}/rows`, { rows: [row] }, token)
+const WRITE = { table: '測試', match: ['編號'], fields: ['編號', '結果'] }
+
+const clear = async () => {
+  const { rows } = await pool.query<{ r: string }>(`select rolname as r from pg_roles where rolname like 'tabloom\\_%' and rolname <> 'tabloom_everyone' and has_schema_privilege(rolname, '${SCHEMA}', 'usage') and not rolsuper`).catch(() => ({ rows: [] }))
+  for (const { r } of rows) await dropRole(pool, r, true)
+  await pool.query(`drop schema if exists ${SCHEMA} cascade`)
+}
+beforeAll(async () => {
+  await clear()
+  await pool.query('drop schema if exists tabloom cascade')
+  ;({ app, auth } = await createApp({ pool, secret: 'x'.repeat(32), url: 'http://localhost:3000' }))
+  for (const name of ['owner', 'maker', 'keeper', 'viewer', 'stranger']) who[name] = await signUp(name, name === 'owner')
+  for (const r of (await pool.query<{ id: string; email: string }>('select id::text, email from tabloom.users')).rows) ids[r.email.split('@')[0]!] = r.id
+})
+beforeEach(async () => {
+  await pool.query('delete from tabloom.databases; delete from tabloom.access_events')
+  await clear()
+  await pool.query(`create schema ${SCHEMA}; set search_path to ${SCHEMA};
+    create table "測試" (id bigint generated always as identity primary key, "編號" text, "結果" text, "備註" text);
+    create table "規格" (id bigint generated always as identity primary key, "料號" text, "上限" numeric, "成本" numeric);
+    insert into "測試" ("編號", "結果", "備註") values ('T1', '過', '內部'); insert into "規格" ("料號", "上限", "成本") values ('P1', 80, 5), ('Q1', 90, 6); reset search_path`)
+  db = (await ok('POST', '/api/databases', target)).id
+  for (const [name, access] of [['maker', 'edit'], ['keeper', 'edit'], ['viewer', 'view']] as const) await ok('POST', url('members'), { email: `${name}@example.com`, access })
+})
+afterAll(async () => { await app.close(); await clear(); await pool.end() })
+
+/** 送出、核可、拿金鑰。 */
+async function open(a: LinkAsk, as = 'maker') {
+  const { id, made } = await request(a, as)
+  if (!made) await ok('POST', url('integrations', id, 'approve'), undefined)
+  const link = (await links(as)).links.find((l) => l.kind === a.kind && l.mine)!
+  return { link, ...(await ok<{ token: string; connection: { username: string; password: string } }>('POST', url('links', a.kind, link.id, 'token'), { keep: false }, as)) }
+}
+
+test('查詢金鑰：申請、管理者同意、本人拿；核可的人看不到金鑰，也開不了比申請的人多的', async () => {
+  await ok('PUT', url('members', ids.viewer!, 'limits', '規格'), { match: 'all', filters: [{ field: '料號', op: 'contains', value: 'P' }], columns: { 成本: 'hide' } })
+  const a = ask('read', { system: '月報', tables: [{ table: '規格', match: [], fields: ['料號', '上限'] }] })
+  expect((await send('POST', url('integrations'), { ask: { ...a, tables: [{ table: '規格', match: [], fields: ['料號', '成本'] }] } }, 'viewer')).status).toBe(404)
+  expect((await send('POST', url('integrations'), { ask: { ...a, tables: [{ table: '規格', match: [], fields: ['上限'] }] } }, 'viewer')).body.error).toContain('「料號」決定看得到哪幾筆')
+  const { id, made } = await request(a, 'viewer')
+  expect(made).toBeNull()
+  expect((await links('viewer')).requests).toMatchObject([{ id, state: 'waiting', mine: true, decide: false, approvals: [{ table: null, who: ['owner@example.com'], by: null }] }])
+  // 沒有關係的同事看不到，也不能替別人決定或收回。
+  expect((await links('maker')).requests).toEqual([])
+  for (const [what, as] of [['approve', 'viewer'], ['approve', 'maker'], ['refuse', 'maker']] as const) expect((await send('POST', url('integrations', id, what), { reply: '' }, as)).status).toBe(403)
+  expect((await send('DELETE', url('integrations', id), undefined, 'maker')).status).toBe(409)
+  expect(await news()).toEqual(['decide 月報'])
+  const approved = await send('POST', url('integrations', id, 'approve'))
+  expect([approved.status, approved.text.includes('tabloom_')]).toEqual([200, false])
+  expect((await send('POST', url('integrations', id, 'approve'))).status).toBe(409)
+
+  const [link] = (await links('viewer')).links
+  expect(link).toMatchObject({ state: 'fresh', purpose: '每晚把結果寫進來', who: 'viewer@example.com', acts: ['token', 'pause', 'remove'], tables: [{ table: '規格', fields: ['料號', '上限'] }] })
+  expect([await news(), await news('viewer')]).toEqual([[], ['ready 月報']])
+  expect((await act(link!, 'token', 'owner', { keep: false })).status).toBe(409)
+  expect((await send('POST', url('keys', link!.id, 'token'))).body.error).toContain('viewer@example.com 申請的')
+  const { token } = await ok('POST', url('links', 'read', link!.id, 'token'), { keep: false }, 'viewer')
+  const seen = await query(token, '規格')
+  expect([seen.status, seen.text.includes('P1'), seen.text.includes('Q1'), seen.text.includes('成本')]).toEqual([200, true, false, false])
+  expect((await query(token, '測試')).status).not.toBe(200)
+  expect((await links()).links).toMatchObject([{ id: link!.id, mine: false, state: 'active', acts: ['extend', 'pause', 'remove'] }])
+})
+
+test('程式金鑰：一般的表自己開，用到重要的表要那張表的負責人同意；直接開也繞不過', async () => {
+  const own = await open(ask('write', { tables: [WRITE] }), 'owner')
+  expect((await put(own.token, '測試', { 編號: 'T2', 結果: '過' })).body).toMatchObject({ added: 1 })
+
+  // 沒有重要的表，送出就做好。
+  const spec = { table: '規格', match: ['料號'], fields: ['料號', '上限'] }
+  const plain = await request(ask('write', { system: '一般', tables: [WRITE] }))
+  expect(plain.made).not.toBeNull()
+  // 規格改成重要的表，由 keeper 同意。
+  await ok('POST', url('tables', '規格', 'rules'), { kind: 'unique', fields: ['料號'] })
+  await ok('PUT', url('tables', '規格', 'gate'), { fields: 'all', add: true, del: true, only: null, people: [ids.keeper] })
+  expect((await send('POST', url('programs'), { name: '繞過', tables: [spec], create: false, remove: false, days: 90 }, 'maker')).body.error).toContain('到「系統對接」申請')
+  const { id, made } = await request(ask('write', { system: '規格同步', tables: [WRITE, spec] }))
+  expect(made).toBeNull()
+  expect(await news('keeper')).toEqual(['decide 規格同步'])
+  await ok('POST', url('integrations', id, 'refuse'), { reply: '先問過品保' }, 'keeper')
+  expect((await links('maker')).requests).toMatchObject([{ state: 'refused', reply: '先問過品保' }])
+  // 改過再送一次，這次同意。
+  await ok('PUT', url('integrations', id), { ask: ask('write', { system: '規格同步', tables: [spec] }) }, 'maker')
+  expect((await ok('POST', url('integrations', id, 'approve'), undefined, 'keeper')).made).not.toBeNull()
+  const link = (await links('maker')).links.find((l) => l.system === '規格同步')!
+  const { token } = await ok('POST', url('links', 'write', link.id, 'token'), { keep: false }, 'maker')
+  // 金鑰能用，不過改重要的表仍然要先同意。
+  expect((await put(token, '規格', { 料號: 'P1', 上限: 99 })).status).toBe(200)
+  expect((await pool.query(`select "上限"::int as n from ${SCHEMA}."規格" where "料號" = 'P1'`)).rows).toEqual([{ n: 80 }])
+  // 之後多用到欄位要再申請，少用的不必。
+  const wider = ask('write', { system: '規格同步', tables: [{ ...spec, fields: ['料號', '上限', '成本'] }] })
+  expect((await send('PUT', url('programs', link.id), { name: '規格同步', tables: wider.tables, create: false, remove: false }, 'maker')).status).toBe(409)
+  const more = await request(wider, 'maker', link.id)
+  expect(more.made).toBeNull()
+  expect((await links('maker')).links.find((l) => l.id === link.id && l.kind === 'write')).toMatchObject({ pending: true })
+  await ok('POST', url('integrations', more.id, 'approve'), undefined, 'keeper')
+  expect((await links('maker')).links.find((l) => l.id === link.id && l.kind === 'write')!.tables[0]!.fields).toEqual(expect.arrayContaining(['成本']))
+  expect((await put(token, '規格', { 料號: 'P1', 成本: 7 })).status).toBe(200)
+})
+
+test('換金鑰時新舊可以一起用幾天；停用、到期馬上擋下，恢復後程式不用改', async () => {
+  for (const [kind, tables] of [['read', [{ table: '規格', match: [], fields: ['料號'] }]], ['write', [WRITE]]] as const) {
+    const { link, token: first } = await open(ask(kind, { tables: tables.map((t) => ({ table: t.table, match: [...t.match], fields: [...t.fields] })) }), kind === 'write' ? 'owner' : 'maker'), me = kind === 'write' ? 'owner' : 'maker', table = tables[0]!.table
+    const tries = async (...tokens: string[]) => Promise.all(tokens.map(async (t) => (await query(t, table)).status))
+    const { token: second } = await ok('POST', url('links', kind, link.id, 'token'), { keep: true }, me)
+    expect(await tries(first, second)).toEqual([200, 200])
+    expect((await act(link, 'cut', me)).status).toBe(200)
+    expect(await tries(first, second)).toEqual([401, 200])
+    const { token: third } = await ok('POST', url('links', kind, link.id, 'token'), { keep: false }, me)
+    expect(await tries(second, third)).toEqual([401, 200])
+    expect((await act(link, 'pause', me)).status).toBe(200)
+    expect((await query(third, table)).body.error).toContain('停用')
+    expect((await act(link, 'token', me, { keep: false })).status).toBe(409)
+    expect((await act(link, 'resume', me)).status).toBe(200)
+    expect(await tries(third)).toEqual([200])
+    await pool.query(`update tabloom.${kind === 'read' ? 'keys' : 'programs'} set expires_at = now() - interval '1 minute' where id = $1`, [link.id])
+    expect((await query(third, table)).body.error).toContain('到期')
+    expect((await ok('POST', url('links', kind, link.id, 'extend'), { days: 30 }, me)).waiting).toBe(kind === 'read')
+    if (kind === 'read') await ok('POST', url('integrations', (await links()).requests[0]!.id, 'approve'))
+    expect(await tries(third)).toEqual([200])
+  }
+  // 管理者停的，本人不能自己恢復。
+  const { link } = await open(ask('read', { system: '另一把', tables: [{ table: '規格', match: [], fields: ['料號'] }] }), 'keeper')
+  await act(link, 'pause', 'owner')
+  expect([(await act(link, 'resume', 'keeper')).status, (await act(link, 'resume', 'stranger')).status, (await act(link, 'pause', 'maker')).status]).toEqual([409, 404, 404])
+  expect(await news('keeper')).toEqual(['paused 另一把'])
+  expect((await act(link, 'resume', 'owner')).status).toBe(200)
+})
+
+test('資料庫帳號：密碼只給申請的人，停用與到期由資料庫擋', async () => {
+  const { link, connection: c } = await open(ask('account', { system: 'BI' }), 'maker')
+  const login = async (pass = c.password) => { const client = new pg.Client({ host: hostname, port: Number(port), database: target.database, user: c.username, password: pass }); try { await client.connect(); return true } catch { return false } finally { await client.end().catch(() => {}) } }
+  expect(await login()).toBe(true)
+  expect((await act(link, 'pause', 'owner')).status).toBe(200)
+  expect(await login()).toBe(false)
+  // 封存再恢復整個資料庫，停用的不會跟著打開。
+  expect((await act(link, 'resume', 'owner')).status).toBe(200)
+  expect(await login()).toBe(true)
+  const { rows: [r] } = await pool.query<{ until: string }>('select rolvaliduntil as until from pg_roles where rolname = $1', [c.username])
+  expect(Math.round((Date.parse(r!.until) - Date.now()) / 86_400_000)).toBe(90)
+  const next = await ok('POST', url('links', 'account', link.id, 'token'), { keep: true }, 'maker')
+  expect([await login(), await login(next.connection.password)]).toEqual([false, true])
+  expect((await send('DELETE', url('links', 'account', link.id), undefined, 'maker')).status).toBe(200)
+  expect(await login(next.connection.password)).toBe(false)
+})
+
+test('負責的人離開後由管理者接手；每一步都在權限紀錄裡，裡面沒有金鑰', async () => {
+  const { link, token } = await open(ask('read', { system: '月報', tables: [{ table: '規格', match: [], fields: ['料號'] }] }), 'maker')
+  await ok('POST', url('links', 'read', link.id, 'token'), { keep: true }, 'maker')
+  await act(link, 'pause', 'maker'); await act(link, 'resume', 'maker')
+  await ok('DELETE', url('members', ids.maker!))
+  expect((await links()).links).toMatchObject([{ state: 'gone', acts: ['take', 'pause', 'remove'] }])
+  expect(await news()).toEqual(['gone 月報'])
+  expect((await act(link, 'take', 'owner')).status).toBe(200)
+  expect((await links()).links).toMatchObject([{ state: 'active', mine: true, who: 'owner@example.com' }])
+  await ok('DELETE', url('links', 'read', link.id))
+  const { rows } = await pool.query<AccessEvent>(`select what, person, team, place, about, by_email as by, why, at from tabloom.access_events where about ->> 'name' = '月報' order by id`)
+  expect(rows.map((e) => `${e.by?.split('@')[0]} ${eventText(e)}`.replace(/用到 .*/, '用到'))).toEqual([
+    'owner 開放「產品測試」給查詢金鑰「月報」', 'owner 查詢金鑰「月報」的範圍改了', 'maker 查詢金鑰「月報」可以用到', 'maker 換了查詢金鑰「月報」', 'maker 換了查詢金鑰「月報」，舊的還能用幾天', 'maker 停用查詢金鑰「月報」', 'maker 恢復查詢金鑰「月報」', 'owner 查詢金鑰「月報」換人負責', 'owner 收回查詢金鑰「月報」'])
+  expect(JSON.stringify(rows)).not.toContain(token)
+})
+
+test('以前開的金鑰沒有期限，照常能用', async () => {
+  const { token } = await ok('POST', url('keys'), { name: '以前的', tables: ['規格'] })
+  expect((await query(token, '規格')).status).toBe(200)
+  expect((await links()).links).toMatchObject([{ state: 'active', expiresAt: null, mine: true, who: 'owner@example.com' }])
+  await ok('POST', url('keys'), { name: '有期限', tables: ['規格'], days: 30 })
+  expect((await links()).links[1]!.expiresAt).not.toBeNull()
+})

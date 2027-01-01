@@ -18,8 +18,8 @@ import { tableOids } from '../row/trash.ts'
 // 照不能重複的欄位認出同一筆，所以重送也不會變兩筆。改欄位、改權限一律沒有對應的功能。
 
 const PREFIX = 'tabloom_app_'
-const newToken = () => PREFIX + randomBytes(32).toString('base64url')
-const hash = (token: string) => createHash('sha256').update(token).digest()
+export const newToken = () => PREFIX + randomBytes(32).toString('base64url')
+export const hash = (token: string) => createHash('sha256').update(token).digest()
 export const isProgramToken = (token: string) => token.startsWith(PREFIX)
 
 /** 一個人一小時內最多用程式建幾張表。 */
@@ -92,11 +92,20 @@ export class Programs {
   async change({ database, user }: Owner, id: string, s: ProgramSettings, /** 本人看得到的；看不到的留著，不會因為存一次就不見。 */ seen: ReadonlySet<string>) {
     checkSettings(s)
     await transaction(this.#db, async (tx) => {
-      const { rowCount } = await tx.query('update tabloom.programs set name = $4, can_create = $5, can_delete = $6 where id = $1 and database_id = $2 and user_id = $3', [id, database, user, s.name.trim(), s.create, s.remove])
+      const { rowCount } = await tx.query('update tabloom.programs set name = $4, can_create = $5, can_delete = $6, changed_at = now() where id = $1 and database_id = $2 and user_id = $3', [id, database, user, s.name.trim(), s.create, s.remove])
       if (!rowCount) throw new UserError(GONE, 404)
       await tx.query('delete from tabloom.program_tables where program_id = $1 and table_name = any($2) and table_name <> all($3)', [id, [...seen], s.tables.map((t) => t.table)])
       await this.#grant(tx, database, id, s.tables)
     })
+  }
+
+  /** 現在選了哪些，用來看這次多用到什麼。 */
+  async settings(database: string, id: string): Promise<Omit<ProgramSettings, 'name'>> {
+    const { rows: [p] } = await this.#db.query<{ create: boolean; remove: boolean; tables: Grant[] }>(
+      `select p.can_create as create, p.can_delete as remove, coalesce((select jsonb_agg(jsonb_build_object('table', t.table_name, 'match', t.match, 'fields', t.fields)) from tabloom.program_tables t where t.program_id = p.id), '[]') as tables
+         from tabloom.programs p where p.id = $1 and p.database_id = $2`, [id, database])
+    if (!p) throw new UserError(GONE, 404)
+    return { ...p, tables: p.tables.map((t) => ({ table: t.table, match: t.match, fields: [...new Set(Object.values(t.fields))] })) }
   }
 
   async #grant(tx: Db, database: string, program: string, tables: ProgramTable[]) {
@@ -116,7 +125,7 @@ export class Programs {
   async renew({ database, user }: Owner, id: string, days: number): Promise<{ token: string }> {
     if (!KEY_DAYS.includes(days)) throw new UserError('請選擇可以用多久。')
     const token = newToken()
-    const { rowCount } = await this.#db.query('update tabloom.programs set token_hash = $4, expires_at = now() + make_interval(days => $5), paused_at = null where id = $1 and database_id = $2 and user_id = $3', [id, database, user, hash(token), days])
+    const { rowCount } = await this.#db.query('update tabloom.programs set token_hash = $4, old_hash = null, old_until = null, handed = true, expires_at = now() + make_interval(days => $5), paused_at = null where id = $1 and database_id = $2 and user_id = $3', [id, database, user, hash(token), days])
     if (!rowCount) throw new UserError(GONE, 404)
     return { token }
   }
@@ -153,7 +162,7 @@ export class Programs {
       `select p.id::text, p.name, p.database_id::text as database, p.can_create as create, p.can_delete as remove, u.id::text as "user", u.email, coalesce(p.used_at < now() - interval '1 minute', true) as stale,
               p.paused_at is not null as paused, p.expires_at <= now() as expired, u.active and exists (select from tabloom.members m where m.database_id = p.database_id and m.user_id = p.user_id) as here,
               coalesce((select jsonb_agg(jsonb_build_object('table', t.table_name, 'match', t.match, 'fields', t.fields, 'was', t.was) order by t.table_name) from tabloom.program_tables t where t.program_id = p.id), '[]') as tables
-         from tabloom.programs p join tabloom.users u on u.id = p.user_id where p.token_hash = $1`, [hash(token)])
+         from tabloom.programs p join tabloom.users u on u.id = p.user_id where p.token_hash = $1 or (p.old_hash = $1 and p.old_until > now())`, [hash(token)])
     if (!p) return null
     // 拿得出金鑰的人才看得到原因，所以可以說清楚。
     // 之後又加回來的，要本人按恢復才繼續，不會自己又能寫。

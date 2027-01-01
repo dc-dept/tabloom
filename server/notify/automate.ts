@@ -293,6 +293,8 @@ export class Automations {
   }
 
   async remove(id: string) {
+    // 先刪通知的設定，權限紀錄才看得到是哪一份資料停止送出去。
+    await this.#db.query('delete from tabloom.hooks where automation_id = $1', [id])
     await this.#db.query('delete from tabloom.automations where id = $1', [id])
   }
 

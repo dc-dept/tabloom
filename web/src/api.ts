@@ -1,3 +1,4 @@
+import type { AskKind, LinkAsk } from '../../shared/ai/integration.ts'
 import type { Asks, Call, Gives, In, Sends } from '../../shared/api.ts'
 import type { Person } from '../../shared/account/people.ts'
 import type { RelocateRequest } from '../../shared/table/relocate.ts'
@@ -274,13 +275,13 @@ export const account = {
     request('POST /databases/:db/members/:user/limits/:table/preview', { db: id, user, table }, limit),
   setLimit: (id: string, user: string, table: string, limit: RowLimit) => request('PUT /databases/:db/members/:user/limits/:table', { db: id, user, table }, limit),
   accounts: (id: string) => request('GET /databases/:db/accounts', { db: id }),
-  addAccount: (id: string, name: string, access: AppAccount['access']) =>
-    request('POST /databases/:db/accounts', { db: id }, { name, access }),
+  addAccount: (id: string, name: string, access: AppAccount['access'], days?: number) =>
+    request('POST /databases/:db/accounts', { db: id }, { name, access, ...(days && { days }) }),
   resetAccount: (id: string, account: string) => request('POST /databases/:db/accounts/:id/password', { db: id, id: account }, {}),
   changeAccount: (id: string, account: string, name: string, access: AppAccount['access'], open: string[] = []) => request('PATCH /databases/:db/accounts/:id', { db: id, id: account }, { name, access, ...(open.length && { open }) }),
   removeAccount: (id: string, account: string) => request('DELETE /databases/:db/accounts/:id', { db: id, id: account }),
   keys: (id: string) => request('GET /databases/:db/keys', { db: id }),
-  addKey: (id: string, name: string, tables: string[], limits: Record<string, RowLimit>) => request('POST /databases/:db/keys', { db: id }, { name, tables, limits }),
+  addKey: (id: string, name: string, tables: string[], limits: Record<string, RowLimit>, days?: number) => request('POST /databases/:db/keys', { db: id }, { name, tables, limits, ...(days && { days }) }),
   setKeyTables: (id: string, key: string, name: string, tables: string[], limits: Record<string, RowLimit>) => request('PUT /databases/:db/keys/:id', { db: id, id: key }, { name, tables, limits }),
   previewKeyLimit: (id: string, table: string, { match, filters }: RowLimit) => request('POST /databases/:db/keys/preview/:table', { db: id, table }, { match, filters }),
   renewKey: (id: string, key: string) => request('POST /databases/:db/keys/:id/token', { db: id, id: key }, {}),
@@ -474,6 +475,16 @@ export const databaseApi = (db: string) => {
     confirmCheck: (table: string) => request('POST /databases/:db/tables/:table/check', { db, table }),
     care: (table: string) => request('GET /databases/:db/tables/:table/care', { db, table }),
     programNews: () => request('GET /databases/:db/programs/news', { db }),
+    links: () => request('GET /databases/:db/integrations', { db }),
+    linkNews: () => request('GET /databases/:db/integrations/news', { db }),
+    askLink: (ask: LinkAsk, { id, of }: { id?: string; of?: string } = {}) => changed(id ? request('PUT /databases/:db/integrations/:id', { db, id }, { ask }) : request('POST /databases/:db/integrations', { db }, { ask, ...(of && { of }) })),
+    dropAsk: (id: string) => changed(request('DELETE /databases/:db/integrations/:id', { db, id })),
+    approveLink: (id: string) => changed(request('POST /databases/:db/integrations/:id/approve', { db, id }, {})),
+    refuseLink: (id: string, reply: string) => changed(request('POST /databases/:db/integrations/:id/refuse', { db, id }, { reply })),
+    linkToken: (kind: AskKind, id: string, keep: boolean) => changed(request('POST /databases/:db/links/:kind/:id/token', { db, kind, id }, { keep })),
+    extendLink: (kind: AskKind, id: string, days: number) => changed(request('POST /databases/:db/links/:kind/:id/extend', { db, kind, id }, { days })),
+    actLink: (kind: AskKind, id: string, act: 'pause' | 'resume' | 'cut' | 'take') => changed(request('POST /databases/:db/links/:kind/:id/:act', { db, kind, id, act }, {})),
+    removeLink: (kind: AskKind, id: string) => changed(request('DELETE /databases/:db/links/:kind/:id', { db, kind, id })),
     apart: (table: string) => changed(request('POST /databases/:db/tables/:table/apart', { db, table })),
     quiet: () => request('GET /databases/:db/quiet', { db }),
     guide: (table: string) => request('POST /databases/:db/tables/:table/guide', { db, table }, clock()),

@@ -12,7 +12,7 @@ import { settle } from '../access/drafts.ts'
 import { applyLimit, dropLimits, hiddenTables, limitedTables, openColumns, type Managed } from '../access/limits.ts'
 import { Catalog } from '../table/catalog.ts'
 import { ACCOUNT, GROUP, KEY, Meta } from '../table/meta.ts'
-import { changeAccess, changePassword, createReader, createRole, dropRole, grant, myRole, readableBy, setLogin, setReadable, takeOver, useSchema } from '../access/roles.ts'
+import { changeAccess, changePassword, createReader, createRole, dropRole, grant, myRole, readableBy, setExpiry, setLogin, setReadable, takeOver, useSchema } from '../access/roles.ts'
 import { attempt, forget, putAway, reviveKey, reviveMember, shapes, UNKNOWN } from '../access/past.ts'
 import { WAITING } from './requests.ts'
 import { because } from '../access/trail.ts'
@@ -107,10 +107,13 @@ const CARRIED = ['fields', 'views', 'images', 'files', 'uploads', 'table_groups'
 /** 停用時另外開的唯讀連線。 */
 const READ = '/read'
 
-const newToken = () => `tabloom_${randomBytes(32).toString('base64url')}`
-const hashToken = (token: string) => createHash('sha256').update(token).digest()
+export const newToken = () => `tabloom_${randomBytes(32).toString('base64url')}`
+export const hashToken = (token: string) => createHash('sha256').update(token).digest()
 
 /** 停用之後不再開新的入口。 */
+/** 申請來的：誰保管，以及拿到之後能用幾天。沒有 user 的是管理者自己開的。 */
+export interface Asked { user?: string; days: number | null }
+
 const inUse = (row: MemberRow, what = '開放給其他程式') => { if (row.state !== 'active') throw new UserError(`這個資料庫已經停用，要先恢復使用才能再${what}。`, 409) }
 
 const noDrafts = (cat: Catalog, tables: string[]) => { const draft = tables.find((t) => cat.tables.find((x) => x.name === t)?.draft); if (draft) throw new UserError(`「${draft}」還是草稿，變成正式之後才能開放給金鑰。`, 409) }
@@ -516,24 +519,29 @@ export class Databases {
     }
   }
 
-  addAccount(id: string, userId: string, rawName: string, access: AppAccount['access']) { return this.#inLine(id, () => this.#addAccount(id, userId, rawName, access)) }
-  async #addAccount(id: string, userId: string, rawName: string, access: AppAccount['access']): Promise<{ connection: AppConnection; unshared: string[] }> {
+  addAccount(id: string, userId: string, rawName: string, access: AppAccount['access'], asked?: Asked) { return this.#inLine(id, () => this.#addAccount(id, userId, rawName, access, asked)) }
+  async #addAccount(id: string, userId: string, rawName: string, access: AppAccount['access'], asked?: Asked): Promise<{ id: string; connection: AppConnection; unshared: string[] }> {
     const target = await this.#owned(id, userId)
     inUse(target)
     const name = rawName.trim()
     if (!name) throw new UserError('請輸入用途，例如「報表」。')
     const { pool, schema } = await this.#admin(id, userId)
     const { unshared, ...credentials } = await createRole(pool, schema, 'app', access, await this.#closed(id), await this.#pairings(id))
+    let made = ''
     try {
       await useSchema(pool, credentials.username, schema)
       await this.#test(target, credentials)
-      await this.#db.query('insert into tabloom.accounts (database_id, name, username, access) values ($1, $2, $3, $4)', [id, name, credentials.username, access])
+      const { rows: [a] } = await this.#db.query<{ id: string; until: string | null }>(`insert into tabloom.accounts (database_id, name, username, access, user_id, term, expires_at, handed) values ($1, $2, $3, $4, $5, $6, now() + make_interval(days => $6), $5::bigint is null) returning id::text, to_json(expires_at) #>> '{}' as until`,
+        [id, name, credentials.username, access, asked?.user ?? null, asked?.days ?? null])
+      made = a!.id
+      if (a!.until) await setExpiry(pool, credentials.username, a!.until)
     } catch (e) {
+      await this.#db.query('delete from tabloom.accounts where username = $1 and database_id = $2', [credentials.username, id])
       await dropRole(pool, credentials.username).catch(() => {})
       throw e
     }
     await this.#syncGone(id).catch(() => {})
-    return { connection: this.#connection(target, name, credentials), unshared }
+    return { id: made, connection: this.#connection(target, name, credentials), unshared }
   }
 
   resetAccount(id: string, userId: string, accountId: string) { return this.#inLine(id, () => this.#resetAccount(id, userId, accountId)) }
@@ -541,8 +549,11 @@ export class Databases {
     const target = await this.#owned(id, userId)
     inUse(target)
     const account = await this.#account(id, accountId)
+    await this.#mine('accounts', accountId, userId)
     const { pool } = await this.#admin(id, userId)
-    return this.#connection(target, account.name, { username: account.username, password: await changePassword(pool, account.username) })
+    const password = await changePassword(pool, account.username)
+    await this.#db.query('update tabloom.accounts set changed_at = now() where id = $1', [accountId])
+    return this.#connection(target, account.name, { username: account.username, password })
   }
 
   /** 改用途的名稱，或能不能修改；密碼不變，對方不用重新設定。 */
@@ -610,7 +621,7 @@ export class Databases {
   }
 
   /** 金鑰只在建立或更換時出現一次。 */
-  async addKey(id: string, userId: string, rawName: string, tables: string[], limits: Record<string, RowLimit> = {}): Promise<{ token: string }> {
+  async addKey(id: string, userId: string, rawName: string, tables: string[], limits: Record<string, RowLimit> = {}, asked?: Asked): Promise<{ id: string; token: string }> {
     const target = await this.#owned(id, userId)
     inUse(target)
     const name = rawName.trim()
@@ -620,10 +631,12 @@ export class Databases {
     noDrafts(cat, tables)
     const { username, password } = await createReader(pool, cat, tables)
     const token = newToken()
+    let made = ''
     try {
       await this.#test(target, { username, password })
-      const { rows: [key] } = await this.#db.query<{ id: string }>('insert into tabloom.keys (database_id, name, token_hash, username, password_encrypted) values ($1, $2, $3, $4, $5) returning id::text',
-        [id, name, hashToken(token), username, this.#secrets.encrypt(password, `${id}/${username}`)])
+      const { rows: [key] } = await this.#db.query<{ id: string }>(`insert into tabloom.keys (database_id, name, token_hash, username, password_encrypted, user_id, term, expires_at, handed) values ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(days => $7), $6::bigint is null) returning id::text`,
+        [id, name, hashToken(token), username, this.#secrets.encrypt(password, `${id}/${username}`), asked?.user ?? null, asked?.days ?? null])
+      made = key!.id
       // 金鑰還沒交給任何人，所以分兩步也不會有人先看到。
       if (Object.keys(limits).length) await this.setKeyTables(id, userId, key!.id, tables, limits)
     } catch (e) {
@@ -631,7 +644,7 @@ export class Databases {
       await dropRole(pool, username).catch(() => {})
       throw e
     }
-    return { token }
+    return { id: made, token }
   }
 
   /** limits 是每張表看得到哪幾筆、哪幾欄；沒有提到的表格照原本的，以前拿掉又選回來的也是。要全部開放就給空的條件。 */
@@ -653,6 +666,7 @@ export class Databases {
   async #setKey(settings: pg.PoolClient, tx: pg.PoolClient, cat: Catalog, keyId: string, tables: string[], limits?: Record<string, RowLimit>) {
       const id = cat.meta.database, meta = cat.meta
       const { rows: [saved] } = await settings.query<{ name: string; username: string; limits: Record<string, RowLimit> }>('select name, username, limits from tabloom.keys where id = $1 for update', [keyId])
+      await settings.query('update tabloom.keys set changed_at = now() where id = $1', [keyId])
       const user = KEY + keyId, { username } = saved!
       const now = await shapes(tx, cat), before = await reviveKey(settings, id, user, cat, async () => now)
       await putAway(settings, id, user, Object.entries(saved!.limits).flatMap(([table, limit]) => (tables.includes(table) ? [] : [{ table, limit }])), now)
@@ -718,9 +732,17 @@ export class Databases {
   async renewKey(id: string, userId: string, keyId: string): Promise<{ token: string }> {
     await this.#owned(id, userId)
     await this.#key(id, keyId)
+    await this.#mine('keys', keyId, userId)
     const token = newToken()
-    await this.#db.query('update tabloom.keys set token_hash = $2 where id = $1', [keyId, hashToken(token)])
+    await this.#db.query('update tabloom.keys set token_hash = $2, old_hash = null, old_until = null where id = $1', [keyId, hashToken(token)])
     return { token }
+  }
+
+  /** 申請來的由申請的人保管；他還在的時候，管理者能停用，但不能換成自己知道的。 */
+  async #mine(table: 'keys' | 'accounts', id: string, userId: string) {
+    const { rows: [k] } = await this.#db.query<{ email: string }>(
+      `select u.email from tabloom.${table} k join tabloom.users u on u.id = k.user_id and u.active join tabloom.members m on m.user_id = u.id and m.database_id = k.database_id where k.id = $1 and k.user_id <> $2`, [id, userId])
+    if (k) throw new UserError(`這是 ${k.email} 申請的，要由本人在「系統對接」更換。要先擋下來可以按「停用」。`, 409)
   }
 
   /** 先刪金鑰再刪角色：資料庫連不上時，金鑰也會馬上失效。 */
@@ -741,11 +763,14 @@ export class Databases {
 
   /** 用金鑰連線；認不得時是 null。 */
   async useKey(token: string) {
-    const { rows: [k] } = await this.#db.query<Target & Credentials & { key: string; id: string; name: string; state: DbState; password_encrypted: Buffer; stale: boolean }>(
-      `select k.id::text as key, d.id::text, d.name, d.state, d.host, d.port, d.database, d.schema_name as schema, d.ssl, k.username, k.password_encrypted,
+    const { rows: [k] } = await this.#db.query<Target & Credentials & { key: string; id: string; name: string; state: DbState; password_encrypted: Buffer; stale: boolean; paused: boolean; expired: boolean }>(
+      `select k.id::text as key, k.paused_at is not null as paused, coalesce(k.expires_at <= now(), false) as expired, d.id::text, d.name, d.state, d.host, d.port, d.database, d.schema_name as schema, d.ssl, k.username, k.password_encrypted,
               coalesce(k.used_at < now() - interval '1 minute', true) as stale
-         from tabloom.keys k join tabloom.databases d on d.id = k.database_id where k.token_hash = $1`, [hashToken(token)])
+         from tabloom.keys k join tabloom.databases d on d.id = k.database_id where k.token_hash = $1 or (k.old_hash = $1 and k.old_until > now())`, [hashToken(token)])
     if (!k) return null
+    // 拿得出金鑰的人才看得到原因，所以可以說清楚。
+    if (k.paused) throw new UserError('這把金鑰已經停用。請負責的人在 tabloom 的「系統對接」恢復，程式不用改。', 401)
+    if (k.expired) throw new UserError('這把金鑰已經到期。請負責的人在 tabloom 的「系統對接」延長，程式不用改。', 401)
     if (k.state === 'archived') throw new UserError('這份資料已經封存，不能再查。', 409)
     if (k.stale) await this.#db.query('update tabloom.keys set used_at = now() where id = $1', [k.key])
     const pool = this.#connect(`${k.id}/${k.username}`, k, () => ({ username: k.username, password: this.#decrypt(k.password_encrypted, k.id, k.username) }))
@@ -758,6 +783,9 @@ export class Databases {
     if (!row) throw new UserError('找不到這個帳號，可能已經刪除。', 404)
     return row
   }
+
+  /** 交給申請的人的連線資料。 */
+  async connectionOf(id: string, name: string, credentials: Credentials) { return this.#connection(await this.#owned(id, await this.owner(id)), name, credentials) }
 
   #connection({ host, port, database, schema, ssl }: Target, name: string, credentials: Credentials): AppConnection {
     return { name, host, port, database, schema, ssl, ...credentials }
@@ -933,12 +961,14 @@ export class Databases {
   async #limitAccounts(id: string, ownerId: string, state: DbState) {
     const accounts = (await this.#managed(id)).filter((m) => !m.user), left: string[] = []
     if (!accounts.length) return left
+    // 在「系統對接」停用或已經到期的，恢復使用資料庫時不會跟著打開。
+    const { rows: off } = await this.#db.query<{ username: string }>('select username from tabloom.accounts where database_id = $1 and (paused_at is not null or expires_at <= now())', [id])
     const admin = await this.#admin(id, ownerId).catch(() => null)
     for (const a of accounts) {
       try {
         if (!admin) throw new Error('連不上')
         await this.#changeAccess(id, admin.pool, admin.schema, a, a.access)
-        await setLogin(admin.pool, a.username, state !== 'archived')
+        await setLogin(admin.pool, a.username, state !== 'archived' && !off.some((o) => o.username === a.username))
       } catch { left.push(a.name) }
     }
     return left

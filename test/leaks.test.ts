@@ -330,6 +330,7 @@ const AUTOMATIONS = [
 
 /** 參數依序填進網址的 :db 以外的位置。 */
 const booksOf = (more: object) => ({ tables: [{ name: '搬來的', file: 'a.xlsx', fields: ['a'], kinds: ['text'], rows: [['1']], order: ['a'] }], links: [], computed: [], views: [], ...zone, ...more })
+const linkAsk = (kind: string, table: string, field: string) => ({ kind, system: 'x', purpose: 'x', days: 90, tables: [{ table, match: kind === 'write' ? [field] : [], fields: [field] }], create: false, remove: false, access: 'view' })
 const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases': () => [[[]]],
   'POST /api/databases': () => [[[], { ...target, username: 'nobody', password: 'x' }]],
@@ -616,6 +617,17 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/automations/:id/retry': () => each([at.rule密!, at.rule外!], (r) => [[[r]]]),
   'GET /api/databases/:db/notices': () => [[[]]],
   'POST /api/databases/:db/notices/seen': () => [[[], { ids: ['1', '2', '3'], plans: ['1', '2', '3'] }]],
+  'GET /api/databases/:db/integrations': () => [[[]]],
+  'GET /api/databases/:db/integrations/news': () => [[[]]],
+  'POST /api/databases/:db/integrations': () => each(TABLES, (t) => each(['名稱', '薪等'], (field) => each(['read', 'write'], (kind) => [[[], { ask: linkAsk(kind, t, field) }]]))),
+  'PUT /api/databases/:db/integrations/:id': () => each(TABLES, (t) => [[['1'], { ask: linkAsk('read', t, '薪等') }]]),
+  'DELETE /api/databases/:db/integrations/:id': () => [[['1']]],
+  'POST /api/databases/:db/integrations/:id/approve': () => [[['1']]],
+  'POST /api/databases/:db/integrations/:id/refuse': () => [[['1'], { reply: 'x' }]],
+  'POST /api/databases/:db/links/:kind/:id/token': () => each(['read', 'write', 'account'], (k) => [[[k, '1'], { keep: false }]]),
+  'POST /api/databases/:db/links/:kind/:id/extend': () => each(['read', 'write', 'account'], (k) => [[[k, '1'], { days: 90 }]]),
+  'POST /api/databases/:db/links/:kind/:id/:act': () => each(['read', 'write', 'account'], (k) => each(['pause', 'resume', 'cut', 'take'], (act) => [[[k, '1', act]]])),
+  'DELETE /api/databases/:db/links/:kind/:id': () => each(['read', 'write', 'account'], (k) => [[[k, '1']]]),
   // 會讓後面的試不下去，放在最後。
   'DELETE /api/databases/:db/tables/:table': () => each(TABLES, (t) => [[[t]]]),
   'POST /api/databases/:db/gone/:id/restore': () => [[[at.gone!]]],
