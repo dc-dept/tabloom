@@ -335,3 +335,35 @@ test('刪掉的畫面放得回來，還在原本的報告裡；會送到頻道�
   for (const m of more) ids_.push((await ok('POST', at('tables', '訂單', 'views'), m)).id)
   expect(new Set([chart, '999999', ...ids_]).size).toBe(5)
 })
+
+test('分享給全公司的資料庫，送到頻道的只含全公司看得到的：收起來的表不出現', async () => {
+  const { id } = await report()
+  const channel = await ok('POST', at('channels'), { name: '業務', url: HOOK })
+  await ok('PUT', at('deliveries', id), { ...plan, every: 'month', span: '上個月', channel: channel.id })
+  const whole = (await pool.query(`insert into tabloom.groups (name, claim) values ('全公司', '*') returning id::text`)).rows[0].id
+  await ok('POST', at('groups'), { group: whole, access: 'view', hidden: ['薪資'] })
+  try {
+    sent.length = 0
+    await pool.query(`update tabloom.deliveries set sent_on = '2029-12-01'`)
+    await tick('2030-01-01T00:01:00Z')
+    expect(sent).toHaveLength(1)
+    expect(sent[0]!.text).toContain('訂單的金額加總　1,500 元')
+    expect(sent[0]!.text).not.toContain('88,888')
+    expect(sent[0]!.text).not.toContain('月薪')
+    // 預覽也一樣，管理者送出前就看得到頻道裡會出現什麼。
+    const preview = await ok('POST', at('deliveries', id, 'preview'), { span: '上個月', detail: false, channel: channel.id, timeZone: 'Asia/Taipei' })
+    expect(JSON.stringify(preview)).not.toContain('88,888')
+    expect(preview.preview.everyone).toBe(true)
+    // 每天的提醒也一樣：全公司看不到的表不送，說出原因；看得到的照送。
+    const remind = async (table: string) => (await ok('POST', at('tables', table, 'views'), { name: `${table}提醒`, kind: 'grid', config: { ...EMPTY, remind: true } })).id as string
+    const teams = (view: string) => send('PUT', at('views', view, 'teams'), { url: HOOK, hour: 8, timeZone: 'Asia/Taipei' })
+    expect((await teams(await remind('薪資'))).body.error).toContain('全公司看不到「薪資」')
+    const open = await remind('訂單')
+    expect((await teams(open)).status).toBe(200)
+    expect((await ok('GET', at('views', open, 'teams'))).preview.everyone).toBe(true)
+  } finally {
+    const { rows: [s] } = await pool.query(`select id::text from tabloom.shares where group_id = $1`, [whole])
+    await ok('DELETE', at('groups', s.id))
+    await pool.query('delete from tabloom.groups where id = $1', [whole])
+  }
+})

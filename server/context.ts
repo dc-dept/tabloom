@@ -215,7 +215,8 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
   const channels = new Channels(pool, secret)
   /** shared 是要送到大家都看得到的地方，所以還是草稿的表都當作沒有。 */
   const openAs = async (db: string, user: string, shared = false) => {
-    const { pool: target, schema } = await databases.connect(db, user), meta = metaOf(pool, db, user)
+    // 分享給全公司的資料庫，送到大家都看得到的地方時用全公司的帳號讀：收起來的表、遮住的欄位都不會出現。
+    const { pool: target, schema } = (shared ? await databases.connectEveryone(db) : null) ?? await databases.connect(db, user), meta = metaOf(pool, db, user)
     meta.forEveryone = shared
     const { rows: [u] } = await pool.query<{ email: string }>('select email from tabloom.users where id = $1', [user])
     return { db: target, cat: forMe(await Catalog.load(target, schema, meta), user), email: u!.email }

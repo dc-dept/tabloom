@@ -23,6 +23,7 @@ import { closeRest, staysFor } from '../access/keeping.ts'
 import { WAITING } from './requests.ts'
 import { because } from '../access/trail.ts'
 import { Secrets } from '../secrets.ts'
+import { EVERYONE } from '../../shared/account/groups.ts'
 import type { Cared, DbState } from '../../shared/database/registry.ts'
 import { isEveryone } from '../../shared/account/groups.ts'
 
@@ -253,6 +254,16 @@ export class Databases {
     const frozen = row.state !== 'active'
     await this.#check(id)
     return { pool: this.#pool(row, userId, frozen), schema: row.schema, access: row.access, frozen }
+  }
+
+  /** 全公司看到的樣子：用分享給全公司的那個帳號連線，收起來的表、遮住的欄位都照它的限制。沒有分享給全公司時是 null。 */
+  async connectEveryone(id: string): Promise<{ pool: pg.Pool; schema: string } | null> {
+    const { rows: [row] } = await this.#db.query<Target & { id: string; schema: string; state: DbState; username: string; password_encrypted: Buffer }>(
+      `select d.id::text, d.host, d.port, d.database, d.schema_name as schema, d.ssl, d.state, s.username, s.password_encrypted
+         from tabloom.databases d join tabloom.shares s on s.database_id = d.id join tabloom.groups g on g.id = s.group_id and g.claim = '${EVERYONE}' where d.id::text = $1`, [id])
+    if (!row || row.state === 'archived') return null
+    const readOnly = row.state !== 'active'
+    return { pool: this.#connect(`${row.id}/${row.username}${readOnly ? READ : ''}`, row, () => ({ username: row.username, password: this.#decrypt(row.password_encrypted, row.id, row.username) }), readOnly, 10), schema: row.schema }
   }
 
   /** 管理帳號與權限用的連線：停用、封存之後仍然能收回權限與刪除帳號。不要拿來改資料。 */

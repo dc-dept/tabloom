@@ -93,3 +93,10 @@
   - 加入的是看過的那一版（`skill_readers.n`），連名稱與什麼時候用都固定；作者改了，要看過差在哪才換。作者停止分享或刪除，馬上不能用；作者自己停用，不影響已經加入的人。
   - 只能分享給同一個資料庫的人。看不到的、沒有分享的、不存在的，說的是同一句。
   - 下載是公開的 SKILL.md 格式（ZIP 裡一個資料夾），名稱只能用小寫英數，所以寫 `tabloom-編號`。
+- 對話軟體支援時才有的三件事（使用者決定，2027-01-01：三個都要；測試在 `test/chat.test.ts`、`ux/in-chat.test.ts`）。對方不支援時，工具、說明與結果和沒有這些時一模一樣，所以模型的成績不必重量。
+  - 範本（`server/ai/choosing.ts`，MCP 的 prompts）：選單就是教過的步驟，沒有另外存一份。點了走 `Skills.use`，次數與 `wary` 才會照算；不要直接讀步驟的內容。
+  - 反問（`server/ai/eliciting.ts`，MCP 的 elicitation）：必填沒填的、AI 寫在 `ask` 的，以及兩筆都符合的，直接跳表單請他填。狀態加密後請對方帶回來，綁著是誰、整份內容與 30 分鐘，伺服器不存。只有 2026-07-28 版而且說了會跳表單的才有：較早的版本要由伺服器主動送訊息，`/mcp` 沒有保留連線，做不到，照舊由 AI 在對話裡問。不問密碼、圖片與附件。
+  - 互動畫面（`server/ai/inChat.ts`、`inChat.html`，MCP Apps）：`add_rows`、`update_rows` 的結果多帶改前改後（放在 `_meta`，不進模型），另外有只給這種軟體的 `show_timeline`。頁面是單獨一個檔案，不連任何網址、不用套件。較早的版本只在打招呼時說畫不畫得出來，所以回一個固定的 `mcp-session-id: ui` 記得，裡面沒有別的內容。
+  - **畫面與表單都不能代替「對」**：回答是對話軟體代傳的，分不出是不是本人按的，所以畫面上只有「到 tabloom 確認」。拖甘特圖也是走 `update_rows`，一樣先等他確認。
+  - 在對話裡拖，後面的工作不會跟著延；要連動的請到 tabloom 拖。大項的日期由小項決定，不能拖。一次最多畫 60 件。
+  - 用官方的 `@modelcontextprotocol/client` 與 `@modelcontextprotocol/ext-apps` 的 AppBridge 試過。自己的對話平台支不支援還不知道，要問平台的人：prompts、elicitation（form）、MCP Apps 這三個。
