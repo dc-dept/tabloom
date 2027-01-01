@@ -8,8 +8,8 @@ let browser: Browser
 beforeAll(async () => { browser = await launch() }, 60_000)
 afterAll(async () => { await browser?.close() })
 const DEVICES = [['電腦', false], ['手機', true]] as const
-const now = new Date(), year = now.getFullYear()
-const today = `${year}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+// 伺服器算「今年」看的是真正的今天，所以畫面也要用真正的今天（today），不然跨年就對不上。
+const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' }), year = Number(today.slice(0, 4))
 const shot = async (page: Page, device: string, name: string) => { if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-${device}-${name}.png` }) }
 const pick = async (page: Page, phone: boolean, table: string) => {
   if (phone && !await page.locator('.sidebar').isVisible()) await page.getByRole('button', { name: '所有表格', exact: true }).click()
@@ -30,7 +30,7 @@ test.each(DEVICES)('%s：報告的數字按下去，剛好是算進去的那幾�
   const money = `NT$${Number(real!.sum).toLocaleString()}`
   const { tables } = await world.call('GET', '/tables')
   const spent = tables.find((t: { name: string }) => t.name === '範本-支出紀錄'), report = spent.views.find((v: { name: string }) => v.name === '預算報告')
-  const page = await world.open(browser, { phone })
+  const page = await world.open(browser, { phone, today: true })
   page.setDefaultTimeout(8000)
   try {
     const to = () => page.evaluate((h) => { location.hash = h }, `#1/${encodeURIComponent('範本-支出紀錄')}/${report.id}`)
@@ -67,7 +67,7 @@ test('符合任何一項的檢視，加上時間以後打開的還是同樣那�
   const base = { hidden: [], sorts: [] }
   const some = await world.call('POST', '/tables/報修/views', { name: '一樓或倉庫', kind: 'grid', config: { ...base, match: 'any', filters: [{ field: '地點', op: 'is', value: '一樓' }, { field: '地點', op: 'is', value: '倉庫' }] } })
   const report = await world.call('POST', '/tables/報修/views', { name: '月報', kind: 'overview', config: { ...base, match: 'all', filters: [], tiles: [{ table: '報修', view: some.id, total: { op: 'sum', field: '費用' }, during: { field: '日期', value: '今年' } }] } })
-  const page = await world.open(browser)
+  const page = await world.open(browser, { today: true })
   page.setDefaultTimeout(8000)
   try {
     await page.evaluate((h) => { location.hash = h }, `#1/${encodeURIComponent('報修')}/${report.id}`)
@@ -92,7 +92,7 @@ test.each(DEVICES)('%s：統計欄自己取名，改成只算今年以後，不�
   const { rows: [row] } = await world.pool.query<{ id: number }>('select id from public."設備台帳"')
   for (const 借出日 of [`${year}-01-02`, `${year - 1}-05-02`]) await world.call('POST', '/tables/外借紀錄/rows', { values: { 事由: '展覽', 借出日, 設備: String(row!.id) } })
   await world.call('PUT', '/tables/設備台帳/rollups', { name: '借過幾次', rollup: { table: '外借紀錄', link: '設備', during: { field: '借出日', value: '今年', timeZone: 'Asia/Taipei' } } })
-  const page = await world.open(browser, { phone })
+  const page = await world.open(browser, { phone, today: true })
   page.setDefaultTimeout(8000)
   try {
     await pick(page, phone, '設備台帳')
@@ -112,7 +112,7 @@ test.each(DEVICES)('%s：報告裡只算今年的圖，按標題打開也只算�
   const all = await world.call('POST', '/tables/報修/views', { name: '各地點費用', kind: 'chart', config: { ...base, match: 'all', filters: [], ...chart } })
   const some = await world.call('POST', '/tables/報修/views', { name: '兩個地點', kind: 'chart', config: { ...base, match: 'any', filters: [{ field: '地點', op: 'is', value: '一樓' }, { field: '地點', op: 'is', value: '倉庫' }], ...chart } })
   const report = await world.call('POST', '/tables/報修/views', { name: '月報', kind: 'overview', config: { ...base, match: 'all', filters: [], tiles: [{ table: '報修', view: all.id, during }, { table: '報修', view: some.id, during }] } })
-  const page = await world.open(browser, { phone })
+  const page = await world.open(browser, { phone, today: true })
   page.setDefaultTimeout(8000)
   try {
     for (const name of ['各地點費用', '兩個地點']) {
