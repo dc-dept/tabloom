@@ -20,9 +20,14 @@
 - 看過再按「對」（`ReviewChange.tsx`、`shared/ai/change.ts`、`changeRoutes.ts`，測試在 `ux/ai-review.test.ts`）：
   - 按「對」就寫入，不再要人輸入數字確認；要仔細看的（`doubt`、`suspicious`）排最上面，一筆一筆按，不算在「其他幾筆都對」裡。其餘照差多少排（`byGap`）。
   - 只處理其中幾筆時，剩下的換成新的編號（回傳的 `left`）繼續等：送出的內容是整批加密的，換編號才不會讓另一個開著的畫面照舊的編號按到已經變少的那一批。
-  - 已經改好的走同一個畫面，可以只改回幾筆，剩下的仍然能改回。「對」只是關掉，沒有記下來；做自動寫入時要補上。
+  - 已經改好的走同一個畫面，可以只改回幾筆，剩下的仍然能改回。直接寫入的按「對」會記成看過（`seen`），不再提醒。
   - 表格上的顏色與「AI 想改成」來自 `AiCells.tsx`，和等同意的共用 `Gate.tsx` 的 `Mark`；只給本人看，因為還沒寫入。
-  - 以後做自動寫入時，負責人自己的 AI 改重要的表仍要本人按（先這樣做，使用者還沒回答）。
+- AI 直接寫入（`outsideRoutes.ts` 的 `saveFor`、`assistant.ts` 的 `goAhead`，測試在 `test/autoWrite.test.ts`、`ux/ai-auto.test.ts`）：
+  - 開關存在 `users.display.aiAuto`（金鑰編號，平台的是 `platform`），只有本人登入網頁才改得到；平台另外要有 `PLATFORM.autoWrite`。
+  - 要先送出再決定，所以每一次都留在 `key_changes`，和等本人按的走同一段寫入（`writing.ts`），通知負責人、紀錄與改回去都一樣。
+  - 照舊先等本人的：重要的表（`importantTables`）、有 `doubt`、`suspicious`、可能重複、送來的有漏、一次超過 50 筆、一小時內還沒看過的累積超過 300 筆。
+  - `key_changes.confirmed` 是 false 就是直接寫入、本人還沒看過；提醒 7 天，按「對」或改回去就收掉。
+  - 負責人自己的 AI 改重要的表仍要本人按（先這樣做，使用者還沒回答）。
 - AI 想做、但要本人按了才算的事，都走同一種連結（`shared/ai/ask.ts` 的 `AskBody`，`web/src/ai/Ask.tsx` 依 `about` 換成不同的畫面）。要再接一件網頁上的事時：加一種 `about`、一個只檢查不修改的工具，畫面直接呼叫或打開原本那個功能，不要另外寫一套。
 - AI 提議調整欄位（工具 `change_fields`，`server/ai/asks.ts`、`shared/ai/ask.ts`、`web/src/ai/AskFields.tsx`，測試在 `test/asks.test.ts`、`ux/ai-asks.test.ts`）：
   - 伺服器只檢查、不修改也不存。整份提議加密在連結的 `?change=` 裡，只有本人解得開，7 天有效；送來的金鑰停用、不能再改或平台的 AI 關掉時就打不開。這樣不必在設定資料庫多存一種等待中的東西；代價是「要處理的」看不到它，連結不見了要再請 AI 送一次。

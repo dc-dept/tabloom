@@ -166,6 +166,23 @@ test('關掉 AI 時，它送來還沒決定的也一起收掉', async () => {
   expect([sent.state, (await pool.query(`select "名稱" as n from ${ONE}."客戶"`)).rows[0].n]).toEqual(['waiting', '甲'])
 })
 
+test('平台沒有開放直接寫入時打不開；開放以後本人自己打開，一般的表馬上寫入', async () => {
+  const before = (await pool.query(`select "名稱" as n from ${ONE}."客戶"`)).rows[0].n
+  const change = (to = '直接寫的') => ai('full', 'update_rows', { table: '客戶', rows: [edit('1', to)] })
+  expect((await as('full', 'GET', '/api/me/ai'))).toMatchObject({ canAuto: false, auto: false })
+  await expect(as('full', 'PUT', '/api/me/ai', { on: true, auto: true })).rejects.toThrow('403')
+  const open = await createApp({ pool, secret: 'x'.repeat(32), url: HOME, platform: { ...options, autoWrite: true } }), mine = tabloom
+  try {
+    tabloom = open
+    expect((await change()).state).toBe('waiting')
+    await as('full', 'PUT', '/api/me/ai', { on: true, auto: true })
+    expect((await change()).state).toBe('done')
+    expect((await pool.query(`select "名稱" as n from ${ONE}."客戶"`)).rows[0].n).toBe('直接寫的')
+    await as('full', 'PUT', '/api/me/ai', { on: true, auto: false })
+    expect((await change('關掉以後')).state).toBe('waiting')
+  } finally { tabloom = mine; await open.app.close(); await as('full', 'PUT', '/api/me/ai', { on: false }); await as('full', 'PUT', '/api/me/ai', { on: true }); await pool.query(`update ${ONE}."客戶" set "名稱" = $1 where id = 1`, [before]) }
+})
+
 test('一個開關整個關掉；關掉之後以前選過的也不能用', async () => {
   await key('full', ['客戶'])
   await as('full', 'PUT', '/api/me/ai', { on: false })
