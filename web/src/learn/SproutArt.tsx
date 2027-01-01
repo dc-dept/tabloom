@@ -2,7 +2,7 @@ import { useId, type ReactNode } from 'react'
 import { beast, cloth, cub, type Cloth } from './beast.ts'
 import { CLOTH_OF, SIGNS, YEARS } from './signs.tsx'
 import { BALLOON, WORLDS } from './world.tsx'
-import { PLACES, TASTE_CLOTH, TASTES } from './seasons.tsx'
+import { LEAVES, PLACES, TASTE_CLOTH, TASTES } from './seasons.tsx'
 import { isGlory, SKINS, type Worn } from '../../../shared/learn/sprout.ts'
 
 // 絨絨獸：身體在 beast.ts，這裡是造型與怎麼疊在一起。都是自己畫的 SVG，畫布是 200 × 200。顏色不跟著深色模式變，像一張貼紙。
@@ -59,7 +59,7 @@ const WEARS: Record<string, { behind?: ReactNode; front: ReactNode }> = {
 }
 /** 背後的，肩膀在 (150, 236)。 */
 const BACKS: Record<string, ReactNode> = {
-  'back-balloon': BALLOON,
+  'back-balloon': BALLOON, 'back-maple': LEAVES,
   'back-wings': <Both><path d="M118 236C86 176 44 168 26 188C38 194 36 210 50 214C48 228 64 230 68 240C84 242 100 250 118 254Z" fill={url('wing')} stroke="#9cc8f0" strokeWidth="2" /></Both>,
   'back-snow': <g stroke="#b9def8" strokeWidth="5" strokeLinecap="round" fill="none">{[0, 45, 90, 135, 180, 225, 270, 315].map((a) => <path key={a} d="M150 100V34M150 62l-14-14M150 62l14-14M150 82l-11-11M150 82l11-11" transform={`rotate(${a} 150 170)`} />)}<circle cx="150" cy="170" r="104" stroke="#8fc3f2" strokeWidth="3" /></g>,
   'back-petal': <Both><path d="M124 240C92 168 40 140 16 164C10 190 60 226 120 250Z" fill={url('petal')} /><path d="M120 246C78 226 34 234 30 256C40 278 92 276 122 258Z" fill={url('petal')} /><path d="M116 238Q74 186 32 172M114 252Q74 248 44 256" fill="none" stroke="#fff" strokeWidth="3" opacity=".8" /></Both>,
