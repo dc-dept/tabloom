@@ -18,6 +18,7 @@ import { goneText } from './gone.ts'
 import { clockText } from '../notify/TeamsDialog.tsx'
 import { SamplesBar } from '../learn/Templates.tsx'
 import { arrive, recordAgain } from '../row/history.ts'
+import { someFields, whyText } from '../../../shared/table/tidied.ts'
 import { NarrowBar } from './NarrowBar.tsx'
 import { FarMatch } from './FarMatch.tsx'
 import { sayFields, storedOf, saidText, flash } from '../ask/sayFields.ts'
@@ -120,7 +121,7 @@ export function TableNotices({ parts }: { parts: TableParts }) {
             <button className="link" onClick={() => dropDraft(unfinished.db, unfinished.table, unfinished.row)}>不要了</button></p>
         )}
         {question && !sampling && !gainsHidden && !view && !fixing && !dirty && !tool && (
-          <AdviceBar advice={question} seats={'connect' in question ? seatsOf(tables.find((t) => t.name === question.connect.to)) : undefined} sums={moneyIn(table)?.name} onDecline={() => { refused.current.add(refusal(question)); setAdvice(advice.map((a) => (a === question ? { ...a, declined: true } : a))); api.decline(table.name, [adviceKey(question)]).catch(fail) }}
+          <AdviceBar advice={question} why={table.tidied?.why && whyText(table.tidied.why)} seats={'connect' in question ? seatsOf(tables.find((t) => t.name === question.connect.to)) : undefined} sums={moneyIn(table)?.name} onDecline={() => { refused.current.add(refusal(question)); setAdvice(advice.map((a) => (a === question ? { ...a, declined: true } : a))); api.decline(table.name, [adviceKey(question)]).catch(fail) }}
             onLook={() => setModal('connect' in question ? { type: 'field', field: table.fields.find((f) => f.name === question.connect.field)!, connect: question.connect } : 'spread' in question ? { type: 'spread', start: question.spread } : { type: 'split', start: question.split })} />
         )}
         {routine && !config.filters.length && !search.trim() && !tool && !checked.size && (
@@ -151,6 +152,11 @@ export function TableNotices({ parts }: { parts: TableParts }) {
         {table.check?.mine && isStale(table) && keeper && !handed && (
           <p className="banner" role="status">輪到你確認「{table.name}」了。看過一遍，內容都對就按一下；有錯的直接改。
             <button className="primary" onClick={() => { api.confirmCheck(table.name).then(reload).then(() => say('謝謝，大家會看到你今天確認過了', false), fail) }}>內容都對</button></p>
+        )}
+        {table.tidied?.state === 'done' && (
+          <p className="banner" role="status"><span><strong>「{someFields(table.fields.filter((f) => f.cell).map((f) => f.name))}」改成一格存一筆了。</strong>照原本的方式填就好，也能看每一段時間的合計和圖。</span>
+            <button className="primary" onClick={() => { api.sawTidied(table.name).then(reload, fail) }}>知道了</button>
+            <button className="link" onClick={() => setModal({ type: 'unspread', field: table.fields.find((f) => f.cell)! })}>改回原本的樣子</button></p>
         )}
         {source && !view && <p className="tip">這裡是「{source.name}」的每一格，在那裡一列一列填比較快，這裡會自動更新。<a href={tableHref(db, source.name)}>打開「{source.name}」</a></p>}
         {gone.length > 0 && !tool && (

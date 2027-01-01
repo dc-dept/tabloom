@@ -168,3 +168,31 @@ test('改成一格存一筆：剛勾完就按，也會存，而且不漏掉剛�
   expect(rows.map((r) => Object.values(r.d).map(Number).find((n) => n >= 10)).toSorted()).toEqual([10, 20, 30])
   await page.context().close()
 })
+
+test('系統自己改成一格一筆：打開就看得到說明，照樣填，按知道了就收起來，也能改回原本的樣子', { timeout: 30_000 }, async () => {
+  await world.call('POST', '/import', { name: '2026 水電費', fields: ['地點', '1月', '2月', '3月'], kinds: ['text', 'number', 'number', 'text'], check: false, timeZone: 'Asia/Taipei', rows: [['一樓', '1200', '1150', ''], ['二樓', '980', '0', ''], ['倉庫', '2100', '2040', '']] })
+  await world.call('POST', '/import', { name: '倉租', fields: ['地點', '1月', '2月', '3月'], kinds: ['text', 'number', 'number', 'number'], check: false, timeZone: 'Asia/Taipei', rows: [['北倉', '10', '20', '30']] })
+  await world.tidyWide.sweep()
+  for (const phone of [false, true]) {
+    const page = await world.open(browser, { phone, home: true }), { rows: [d] } = await world.pool.query('select id::text from tabloom.databases')
+    page.setDefaultTimeout(6000)
+    await page.goto(`${world.origin}/#${d.id}/${encodeURIComponent('倉租')}`)
+    await page.getByText('看不出這幾欄是哪一年的').first().waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-ask${phone ? '-phone' : ''}.png` })
+    await page.goto(`${world.origin}/#${d.id}/${encodeURIComponent('2026 水電費')}`)
+    const note = page.locator('.banner', { hasText: '改成一格存一筆了' })
+    await note.waitFor()
+    await page.getByText('2,040').or(page.getByText('2040')).first().waitFor()
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-done${phone ? '-phone' : ''}.png` })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    if (phone) {
+      await note.getByText('知道了').click()
+      await note.waitFor({ state: 'detached' })
+    } else {
+      await note.getByText('改回原本的樣子').click()
+      await page.locator('dialog[open]').getByText('填好的內容都會留在這幾欄').waitFor()
+      await page.keyboard.press('Escape')
+    }
+    await page.context().close()
+  }
+})
