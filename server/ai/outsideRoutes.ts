@@ -561,7 +561,7 @@ export const outsideRoutes = (ctx: Context) => {
     const sorts = who.user !== undefined ? await sorting.allowed(who.user) : who.sort !== undefined && await sorting.on()
     const { status, body } = await mcp(req.body, req.headers, sorts ? { ...who, can: { ...who.can, sort: true }, sort: who.sort ?? ((input) => sorting.run(input)) } : who, (schema, input) => {
       const validate = req.compileValidationSchema(schema)
-      return validate(input) ? null : (validate.errors ?? []).map((e) => (e.keyword === 'additionalProperties' ? `${e.instancePath || '內容'} 不能寫「${String(e.params.additionalProperty).slice(0, 100)}」，請拿掉再試一次` : e.keyword === 'required' ? `${e.instancePath || '內容'} 缺「${String(e.params.missingProperty)}」` : `${e.instancePath || '內容'} ${e.message}`) + writable(schema, e)).join('；')
+      return validate(input) ? null : (validate.errors ?? []).map((e) => (e.keyword === 'additionalProperties' ? `${e.instancePath || '內容'} 不能寫「${String(e.params.additionalProperty).slice(0, 100)}」，請拿掉再試一次` : e.keyword === 'required' ? `${e.instancePath || '內容'} 缺「${String(e.params.missingProperty)}」` : e.keyword === 'enum' ? `${e.instancePath || '內容'} 只能寫 ${(e.params.allowedValues as unknown[]).join('、')} 其中一個` : `${e.instancePath || '內容'} ${e.message}`) + writable(schema, e)).join('；')
     }, (e) => explainError(e) ?? (console.error(e), null),
     platform ? (status, message, code) => platform.failure(req.headers, status, message, code) : undefined)
     return reply.code(status).send(body)

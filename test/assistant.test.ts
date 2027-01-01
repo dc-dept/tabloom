@@ -821,4 +821,5 @@ test('參數寫錯時，說出可以寫什麼', async () => {
   const call = async (name: string, args: object) => (await started.app.inject({ method: 'POST', url: '/mcp', headers: { host: 'localhost:3000', authorization: `Bearer ${await newKey('editor')}` }, payload: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } } })).json().result.content[0].text as string
   expect(await call('check_answer', { queries: [] })).toMatch(/缺「answer」。這裡可以寫的有：answer（必填）、question、numbers（清單，每一項可以寫 text（必填）、table、/)
   expect(await call('check_answer', { answer: '共 3 筆', numbers: [{ text: '3 筆', evidence: 'x' }] })).toMatch(/numbers\/0 不能寫「evidence」，請拿掉再試一次。這裡可以寫的有：text（必填）、table、/)
+  expect(await call('check_answer', { answer: '占 3%', numbers: [{ text: '3%', calc: 'rate' }] })).toMatch(/numbers\/0\/calc 只能寫 .*、.* 其中一個/)
 })
