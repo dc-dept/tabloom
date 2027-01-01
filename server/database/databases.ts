@@ -11,6 +11,7 @@ import { createPool, prepare, quote, restructure, transaction, type Db } from '.
 import { syncGates, TEAM } from '../access/gates.ts'
 import { explainConnectError, UserError } from '../errors.ts'
 import { settle } from '../access/drafts.ts'
+import { cover, coveredIn } from '../access/grades.ts'
 import { applyLimit, detached, dropLimits, hiddenTables, limitedTables, openColumns, type Managed } from '../access/limits.ts'
 import { sealAccounts } from '../access/sealing.ts'
 import { Catalog } from '../table/catalog.ts'
@@ -22,6 +23,7 @@ import { WAITING } from './requests.ts'
 import { because } from '../access/trail.ts'
 import { Secrets } from '../secrets.ts'
 import type { Cared, DbState } from '../../shared/database/registry.ts'
+import { isEveryone } from '../../shared/account/groups.ts'
 
 export interface Facts {
   size: number; tables: number; rows: number; /** 資料庫自己數的：總共改過幾筆。 */ writes: number
@@ -67,6 +69,8 @@ const SYSTEM = 'select system_identifier::text as id from pg_control_system()'
 const MAX_CONNECTIONS = 60
 export const shareOf = (allowed: number) => Math.min(200, Math.max(5, Math.floor(allowed * 0.6)))
 
+/** 全公司只能看（使用者決定，2026-12-31）：要修改的人另外邀請，或分享給他的部門。 */
+const VIEW_ONLY = '「全公司」只能設成可以看。要修改的人請另外邀請，或分享給他的部門。'
 /** 整理群組成員時的鎖，避免兩邊同時整理。 */
 const SYNC = 7_140_231
 /** 剛離開的人（或停止的分享）當時的限制。 */
@@ -74,12 +78,16 @@ interface Aside { database: string; who: string; /** 哪一次離開記下的。
 /** 調部門之後，個別開的權限先留幾天等負責人確認；沒有人確認就停（使用者決定，2026-12-31）。 */
 export const GRACE = 14
 export const OVERDUE = `now() - interval '${GRACE} days'`
-/** 每個人照哪一個群組的分享；$3 是正要停止的那一個。 */
+/**
+ * 每個人照哪一個群組的分享；$3 是正要停止的那一個。同時在兩個群組時照比較嚴的：只能看的先於能改的，整張看不到的表多的先，再來是有限制的表多的，
+ * 所以擋住一個部門時，另外也在別的部門的人一樣擋得住（擋下優先，2027-01-01）。要讓某一位多看一點，個別邀請他。
+ * 「全公司」排最後：它是大家的底線，另外在別的群組時照那個群組。
+ */
 export const BEST = `best as (select distinct on (s.database_id, p.user_id) s.database_id, p.user_id, s.id as share_id
     from tabloom.shares s join tabloom.group_people p on p.group_id = s.group_id join tabloom.databases d on d.id = s.database_id
    where ($1::bigint is null or s.database_id = $1) and ($2::bigint is null or p.user_id = $2) and ($3::bigint is null or s.id <> $3) and d.owner_id <> p.user_id
      and not exists (select from tabloom.blocked b where b.database_id = s.database_id and b.user_id = p.user_id)
-   order by s.database_id, p.user_id, s.access = 'edit' desc, (select count(*) from jsonb_object_keys(s.limits)), s.id)`
+   order by s.database_id, p.user_id, exists (select from tabloom.groups g where g.id = s.group_id and g.claim = '*'), s.access = 'edit', (select count(*) from jsonb_each(s.limits) t where t.value ->> 'hidden' = 'true') desc, (select count(*) from jsonb_object_keys(s.limits)) desc, s.id)`
 
 /** 人離開或不能再改時，他負責的表會跟著從 managers 消失。先留在 checks，才知道要請管理者找誰接手；g 是 managers。 */
 const keepDuties = (where: string) => `insert into tabloom.checks (database_id, table_name, every, user_id) select g.database_id, g.table_name, ${NEVER}, g.user_id from tabloom.managers g where ${where}
@@ -970,10 +978,16 @@ export class Databases {
    */
   async #restore(settings: pg.PoolClient, pool: pg.Pool, schema: string, id: string, ownerId: string, member: Managed, who: string, hidden: string[], open: string[] = []) {
     const meta = new Meta(settings, id, ownerId), before = (await settings.query('select from tabloom.past_limits where database_id = $1 and who = $2 limit 1', [id, who])).rowCount
-    if (!before && !hidden.length) return []
+    // 負責人決定收起來的欄位：透過群組進來的人不在名單上，一開始就看不到。個別邀請的人照邀請的人選的。
+    const graded = member.user.startsWith(GROUP) && (await settings.query(`select from tabloom.graded where database_id = $1 and level <> 'open' limit 1`, [id])).rowCount
+    if (!before && !hidden.length && !graded) return []
     return transaction(pool, async (tx) => {
       const cat = await Catalog.load(tx, schema, meta, null, true), all = (await reviveMember(settings, id, who, cat, tx)).filter((p) => !(p.limit.hidden && open.includes(p.table)))
       const past = [...all.filter((p) => !hidden.includes(p.table)), ...hidden.map((name) => ({ table: cat.table(name).name, limit: { match: 'all', filters: [], hidden: true } as RowLimit }))]
+      for (const [table, columns] of graded ? await coveredIn(settings, tx, cat, id) : []) {
+        const at = past.findIndex((p) => p.table === table), next = cover(past[at]?.limit, columns)
+        if (next) past.splice(at < 0 ? past.length : at, at < 0 ? 0 : 1, { table, limit: next })
+      }
       // 受限制的表不再由他負責，否則他看得到全部。
       if (!member.user.startsWith(GROUP)) await settings.query('delete from tabloom.managers where database_id = $1 and user_id = $2 and table_name = any($3)', [id, member.user, past.map((p) => p.table)])
       // 條件可能互相參照，所以先全部存好再套用。
@@ -1330,21 +1344,25 @@ export class Databases {
   /** 分享給哪些群組，各有誰；removed 是在群組裡、但以前移除過的人，所以進不來。 */
   async #shares(id: string) {
     const { rows } = await this.#db.query<Omit<GroupShare, 'limits'> & { username: string; saved: Omit<MemberLimit, 'active'>[] }>(
-      `select s.id::text, g.name, g.claim is not null as company, s.access, s.username,
+      `with ${BEST} select s.id::text, g.name, g.claim is not null as company, g.claim = '*' as everyone, s.access, s.username,
               coalesce((select json_agg(t.value || jsonb_build_object('table', t.key) order by t.key) from jsonb_each(s.limits) t), '[]') as saved,
               coalesce((select json_agg(json_build_object('id', u.id::text, 'email', u.email) order by u.email) from tabloom.members m join tabloom.users u on u.id = m.user_id where m.share_id = s.id and u.active), '[]') as people,
               coalesce((select json_agg(json_build_object('id', u.id::text, 'email', u.email) order by u.email) from tabloom.group_people p join tabloom.users u on u.id = p.user_id
                          join tabloom.blocked b on b.database_id = s.database_id and b.user_id = u.id where p.group_id = s.group_id and u.active), '[]') as removed,
               coalesce((select json_agg(json_build_object('email', u.email, 'group', og.name) order by u.email) from tabloom.group_people p join tabloom.users u on u.id = p.user_id
                          join tabloom.members m on m.database_id = s.database_id and m.user_id = u.id join tabloom.shares o on o.id = m.share_id and o.id <> s.id join tabloom.groups og on og.id = o.group_id
-                        where p.group_id = s.group_id and u.active), '[]') as elsewhere
-         from tabloom.shares s join tabloom.groups g on g.id = s.group_id where s.database_id = $1 order by g.name`, [id])
+                        where p.group_id = s.group_id and u.active), '[]') as elsewhere,
+              coalesce((select json_agg(json_build_object('email', u.email, 'follows', case when m.share_id is null then u.id::text else '${GROUP}' || b.share_id end) order by u.email)
+                          from tabloom.group_people p join tabloom.users u on u.id = p.user_id and u.active join tabloom.members m on m.database_id = s.database_id and m.user_id = u.id
+                          left join best b on b.database_id = s.database_id and b.user_id = u.id
+                         where p.group_id = s.group_id and u.id <> d.owner_id and (m.share_id is null or b.share_id <> s.id)), '[]') as away
+         from tabloom.shares s join tabloom.groups g on g.id = s.group_id join tabloom.databases d on d.id = s.database_id where s.database_id = $1 order by g.name`, [id, null, null])
     return rows
   }
 
   async #share(id: string, shareId: string) {
-    const { rows: [s] } = await this.#db.query<{ id: string; name: string; username: string; access: Access }>(
-      `select s.id::text, g.name, s.username, s.access from tabloom.shares s join tabloom.groups g on g.id = s.group_id where s.database_id = $1 and s.id::text = $2`, [id, shareId])
+    const { rows: [s] } = await this.#db.query<{ id: string; name: string; username: string; access: Access; claim: string | null }>(
+      `select s.id::text, g.name, g.claim, s.username, s.access from tabloom.shares s join tabloom.groups g on g.id = s.group_id where s.database_id = $1 and s.id::text = $2`, [id, shareId])
     if (!s) throw new UserError('找不到這個群組，可能已經停止分享。', 404)
     return s
   }
@@ -1354,9 +1372,10 @@ export class Databases {
   async #addShare(id: string, ownerId: string, groupId: string, access: 'view' | 'edit', hidden: string[]): Promise<Omit<Shared, 'token'>> {
     const target = await this.#owned(id, ownerId)
     inUse(target, '分享')
-    const { rows: [group] } = await this.#db.query<{ name: string; used: boolean }>(
-      'select name, exists (select from tabloom.shares where database_id = $2 and group_id = g.id) as used from tabloom.groups g where id = $1', [groupId, id])
+    const { rows: [group] } = await this.#db.query<{ name: string; used: boolean; claim: string | null }>(
+      'select name, claim, exists (select from tabloom.shares where database_id = $2 and group_id = g.id) as used from tabloom.groups g where id = $1', [groupId, id])
     if (!group) throw new UserError('找不到這個群組，可能已經刪除。', 404)
+    if (isEveryone(group) && access !== 'view') throw new UserError(VIEW_ONLY)
     if (group.used) throw new UserError(`已經分享給「${group.name}」了，直接在下面改權限就好。`, 409)
     const { pool, schema } = await this.#admin(id, ownerId)
     const { unshared, ...credentials } = await createRole(pool, schema, 'group', access, await this.#closed(id), await this.#pairings(id))
@@ -1412,7 +1431,8 @@ export class Databases {
   setShare(id: string, ownerId: string, shareId: string, access: 'view' | 'edit') { return this.#inLine(id, () => this.#setShare(id, ownerId, shareId, access)) }
   async #setShare(id: string, ownerId: string, shareId: string, access: 'view' | 'edit'): Promise<{ unshared: string[] }> {
     await this.#owned(id, ownerId)
-    const { username } = await this.#share(id, shareId)
+    const { username, claim } = await this.#share(id, shareId)
+    if (isEveryone({ claim }) && access !== 'view') throw new UserError(VIEW_ONLY)
     const { pool, schema } = await this.#admin(id, ownerId)
     const unshared = await this.#changeAccess(id, pool, schema, { username, user: GROUP + shareId }, access)
     await this.#db.query('update tabloom.shares set access = $2 where id = $1', [shareId, access])
@@ -1463,7 +1483,7 @@ export class Databases {
   }
 
   /**
-   * 照群組現在有誰，補上與拿掉成員；個別邀請的不動。在好幾個群組裡時照能做最多的，一樣時照限制最少的。
+   * 照群組現在有誰，補上與拿掉成員；個別邀請的不動。在好幾個群組裡時照比較嚴的那一組（見 BEST）。
    * 能不能用在每個請求都會重新判斷（SELECT），這裡是讓名單、個人金鑰跟著對。
    */
   async sync({ database = null, user = null }: { database?: string | null; user?: string | null }) {

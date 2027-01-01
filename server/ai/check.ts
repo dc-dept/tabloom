@@ -4,6 +4,7 @@ import { groupFilter } from '../ask/answer.ts'
 import { decimal, matches, placesOf, plainText, sameDate, shift, tokensIn, type Token } from './claims.ts'
 import { canLookUp } from '../../shared/types.ts'
 import { codesOf } from '../row/rows.ts'
+import { gapsThisYear, spanAsked } from './covers.ts'
 import { bomClaim, checkBom, type BomClaim, type BomFound } from './structure.ts'
 import { find, getRecord, queryInput, queryTable, type Caller, type DataQuery, type Reader, measureRecipe } from './data.ts'
 import { explainPgError, UserError } from '../errors.ts'
@@ -78,7 +79,7 @@ async function look(reader: Reader, claim: Claim): Promise<Found> {
   }
   // 條件剛好只找到一筆時，說的就是那一筆。
   if (op === undefined && !groupBy && filters?.length) {
-    const r = await queryTable(reader, table, { filters, match, related, search, days, limit: 1 }) as { total: number; rows: { id: string | null }[] }
+    const r = await queryTable(reader, table, { filters, match, related, search, days, limit: 1 }, true) as { total: number; rows: { id: string | null }[] }
     if (r.total === 1 && r.rows[0]!.id !== null) return look(reader, { text: claim.text, table, id: r.rows[0]!.id, field })
   }
   if (op === undefined) throw new UserError(`「${field}」要說是哪一筆的（寫 id），還是怎麼算的（寫 op，例如 sum）。`)
@@ -90,7 +91,7 @@ async function look(reader: Reader, claim: Claim): Promise<Found> {
   const f = KEYED.includes(op) ? null : days?.some((d) => d.name === field) ? { name: field!, kind: 'number' } as Field : fieldOf(field!) ?? { name: field!, kind: 'text' } as Field
   const count = !['sum', 'avg', 'min', 'max'].includes(op), key = `${op}(${field})`
   if (!groupBy) {
-    const r = await queryTable(reader, table, { ...q, limit: 0 }) as { total: number; summary: string; quotes?: string[]; totals?: Record<string, CellValue>; link: string; sources: Source[] }
+    const r = await queryTable(reader, table, { ...q, limit: 0 }, true) as { total: number; summary: string; quotes?: string[]; totals?: Record<string, CellValue>; link: string; sources: Source[] }
     return { value: f ? r.totals![key]! : r.total, f, count, means: r.quotes?.[0] ?? r.summary.split('。')[0]!, link: r.link, sources: r.sources }
   }
   /** 問的是其中一組時，連結打開就只有那一組。 */
@@ -101,7 +102,7 @@ async function look(reader: Reader, claim: Claim): Promise<Found> {
     return { link, sources: r.sources.map((s) => (s.table === table ? { ...s, link } : s)) }
   }
   for (let offset = 0; ;) {
-    const r = await queryTable(reader, table, { ...q, groupBy, limit: 500, offset }) as { groupCount: number; summary: string; groups: { group: CellValue; count: number; totals?: Record<string, CellValue> }[]; nextOffset?: number; link: string; sources: Source[] }
+    const r = await queryTable(reader, table, { ...q, groupBy, limit: 500, offset }, true) as { groupCount: number; summary: string; groups: { group: CellValue; count: number; totals?: Record<string, CellValue> }[]; nextOffset?: number; link: string; sources: Source[] }
     if (op === 'groups') return { value: r.groupCount, f: null, count: true, means: r.summary.split('。')[0]!, link: r.link, sources: r.sources }
     const g = r.groups.find((x) => String(x.group ?? '') === group)
     if (g) return { value: f ? g.totals![key]! : g.count, f, count, means: `${r.summary.split('。')[0]}，其中「${group || '空白'}」這一組的${f ? `「${field}」${op}` : '筆數'}`, ...only(r, group ?? '') }
@@ -114,6 +115,8 @@ const UNITS: [RegExp, number][] = [[/^百萬/, 6], [/^千萬/, 7], [/^萬/, 4], 
 /** 欄位的單位：畫面上設定的，或說明裡寫的「萬元」「單位：千元」。 */
 const unitOf = (f: Field | null) => f?.look?.unit ?? /(?:^|單位[是為：:\s]*)((?:百萬|千萬|萬|億|千)[元塊])/.exec(f?.note ?? '')?.[1]
 const sameToken = (t: Token, u: Token) => t.kind === u.kind && t.int === u.int && t.exp === u.exp && t.percent === u.percent && JSON.stringify(t.date) === JSON.stringify(u.date)
+/** 「4 月」「4/8」說的是「2026-04-08」。 */
+const within = ({ date: a }: Token, { date: b }: Token) => !!a && !!b && a.m === b.m && (a.y ?? b.y) === b.y && (a.d ?? b.d) === b.d
 const LESS = /[少減降低跌縮]|不到|不如/, MORE = /[多增升高漲]|超過/
 
 /** 沒有對上時回傳 null。 */
@@ -370,12 +373,15 @@ export async function checkAnswer(caller: Caller, { answer: written, question = 
     }
     return '由兩個查到的數字相減或相除的，用 calc 與 of 說是哪兩項；'
   }
-  const dates = numbers.flatMap((c, i) => (good[i] ? datesIn(c) : [])), quoted = [...sources, ...also].flatMap((s) => tokensIn(plainText(s.cite)))
+  // 問的是今年，查的時候卻沒有寫日期的。
+  const undated: string[] = [], loose = [...new Set(numbers.flatMap((c, i) => (found[i] && c.table !== undefined && c.id === undefined && !c.structure ? [c.table] : [])))]
+  await caller.read(async (reader) => { for (const name of loose) { const t = find(reader.cat, name); if (numbers.every((c) => c.table !== name || !spanAsked(t, c))) undated.push(...(await gapsThisYear(reader, t, asked)).cautions.map((c) => `「${name}」${c}`)) } })
+  const dates = numbers.flatMap((c, i) => (good[i] ? datesIn(c) : [])), quoted = [...[...sources, ...also].map((s) => s.cite), ...undated].flatMap((s) => tokensIn(plainText(s)))
   for (const t of tokens) {
     if (covered.has(t)) continue
     const line = answer.slice(answer.lastIndexOf('\n', t.start - 1) + 1, answer.indexOf('\n', t.end) < 0 ? undefined : answer.indexOf('\n', t.end))
     if (t.kind === 'date' && dates.some((d) => sameDate(t, d))) notChecked.push({ text: t.text, why: '查詢條件裡的日期' })
-    else if (/來源|更新|確認|告示|草稿|過期|太舊|負責/.test(line) && quoted.some((u) => sameToken(t, u))) notChecked.push({ text: t.text, why: '來源說明裡的內容' })
+    else if (/來源|更新|確認|告示|草稿|過期|太舊|負責/.test(line) && quoted.some((u) => sameToken(t, u)) || t.kind === 'date' && /[紀記]錄|沒有?記/.test(line) && quoted.some((u) => within(t, u))) notChecked.push({ text: t.text, why: '來源說明裡的內容' })
     else problems.push({ text: t.text, why: `沒有附依據。在「${answer.slice(Math.max(0, t.start - 10), t.end + 10).replace(/\s+/g, ' ').trim()}」。查到的請補上依據；${byTwo(t)}不是資料就改寫成不用數字的說法。` })
   }
 
@@ -386,7 +392,7 @@ export async function checkAnswer(caller: Caller, { answer: written, question = 
   if (most && numbers.some((c) => c.table) && !numbers.some((c) => ['min', 'max'].includes(c.op ?? '') || c.groupBy || c.measure !== undefined || c.recipe || c.structure))
     problems.push({ text: most, why: `只核對了那一筆的內容，沒有核對它是不是「${most}」。把那個數字或日期的依據改成 table、field、op 寫 min（最早、最小）或 max（最晚、最大），filters 寫他問的條件；是好幾筆加起來比的，用 groupBy。` })
 
-  const cautions = [...new Set(sources.flatMap((s) => s.cautions.map((c) => `「${s.table}」${c}`)))]
+  const cautions = [...new Set(sources.flatMap((s) => s.cautions.map((c) => `「${s.table}」${c}`)).concat(undated))]
   const ok = !problems.length
   return {
     ok,

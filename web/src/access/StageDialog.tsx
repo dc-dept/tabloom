@@ -3,6 +3,7 @@ import type { StaleDraft, Table, TableStage } from '../../../shared/types.ts'
 import { CHANGED, useApi, type DatabaseApi } from '../api.ts'
 import { useAction } from '../ui/dialogs.tsx'
 import { Dialog, Hint } from '../ui/ui.tsx'
+import { GradePicks, useGrades } from './Grades.tsx'
 
 /** 兩種狀態各是做什麼用的；建立時、狀態視窗與說明都用同一句。 */
 export const STAGES = {
@@ -65,8 +66,11 @@ export function StageDialog({ table, stale, onHand, onDelete, onClose, onDone }:
     await api.setStage(table.name, { draft: true, guests })
     await onDone(guests.length ? '名單存好了，還是草稿' : '名單存好了，只有你看得到')
   }, onClose)
+  const grades = useGrades(table.name)
   const publish = useAction(async () => {
     const also = stage!.linked.filter((n) => !alone.includes(n))
+    // 先收起來再開放，別人不會先看到。
+    if (table.draft) await grades.save()
     await api.setStage(table.name, { draft: false, also })
     await onDone(`「${table.name}」${also.length ? `和${quoted(also)}` : ''}是正式的了，大家照各自的權限使用`)
   }, onClose)
@@ -125,6 +129,7 @@ export function StageDialog({ table, stale, onHand, onDelete, onClose, onDone }:
             {alone.length > 0 && <Hint>留在草稿的，大家在這張表看不到連過去的內容。</Hint>}
           </fieldset>
         )}
+        <GradePicks grades={grades} />
         <p>變成正式後，{will.length ? `${will.length} 位同事就看得到：${listed(will)}` : '同事就看得到。現在還沒有邀請別人，之後加入的一來就看得到'}{apps && `，${apps}也讀得到`}。</p>
         {outside.length > 0 && <Hint>{listed(outside)} 用自己的資料庫帳號，現在直接連資料庫就讀得到。要擋住的話，請資料庫管理者處理。</Hint>}
         {error && <p className="error" role="alert">{error}</p>}

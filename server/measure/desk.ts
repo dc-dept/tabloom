@@ -3,6 +3,7 @@ import type { Condition, Piece, Recipe, Scope } from '../../shared/measure/recip
 import { piecesIn } from '../../shared/measure/recipe.ts'
 import { leftText, spanOf, valueOf } from '../../shared/measure/say.ts'
 import type { Access, Every, FilterOp } from '../../shared/types.ts'
+import { gapsIn } from '../ai/covers.ts'
 import { isDate, toNumber, sourcesOf, type Reader } from '../ai/data.ts'
 import { shift } from '../ask/askWords.ts'
 import { UserError } from '../errors.ts'
@@ -61,13 +62,15 @@ export function deskFor(measures: Measures, who: Who): Desk {
       const scope = { ...asked, ...(all.length && { filters: all }) }, r = once ? await work(at.db, at.cat, once, scope, clock()) : await measures.work(at, m.id, scope, clock())
       const used = [...new Set(piecesIn(m.recipe).map((p) => p.table))].map((t) => at.cat.table(t))
       await reader.used?.(used)
+      const gaps: Record<string, string[]> = {}
+      if (scope.from || scope.until || scope.by && 'every' in scope.by) for (const p of piecesIn(m.recipe)) if (p.date && at.cat.table(p.table).fields.some((f) => f.name === p.date)) gaps[p.table] = [...new Set([...gaps[p.table] ?? [], ...(await gapsIn(reader, at.cat.table(p.table), p.date, scope)).cautions])]
       const where = [spanOf(scope), all.length ? onlyText(at.cat, m.recipe, all) : ''].filter(Boolean).join('，')
       return {
         summary: `「${m.name}」${where && `（${where}）`}${r.value === null ? '沒有數字：' : '是 '}${valueOf(r, m.unit, m.recipe.percent)}。`, name: m.name, ...(own && { said: `本人說的「${own.word}」就是「${m.name}」` }), value: r.value === null ? null : toNumber(r.value), ...(r.why && { cannot: valueOf({ value: null, why: r.why, pieces: [] }, '') }),
         ...(m.unit && { unit: m.unit }), how: m.text, ...(m.note && { note: m.note }), ...(m.n && { version: m.n }), pieces: piecesIn(m.recipe).map((p, i) => ({ table: p.table, value: r.pieces[i] == null ? null : toNumber(r.pieces[i]) })),
         ...(r.groups && { groupCount: r.groupCount, groups: r.groups.map((g) => ({ group: g.label, value: g.value === null ? null : toNumber(g.value), ...(g.why && { cannot: valueOf({ value: null, why: g.why, pieces: [] }, '') }) })) }),
         ...(r.left.length && { notCounted: leftText(r) }), ...(r.partial && { partial: '這把金鑰只看得到一部分資料，所以這個數字不是全部；回答時一定要說。' }), ...(m.waiting && { changing: '有人提出修改這個算法，還沒有決定；這是照現在的算法。' }),
-        ...(m.id && { link: who.link(m.id) }), sources: await sourcesOf(reader, used, {}),
+        ...(m.id && { link: who.link(m.id) }), sources: await sourcesOf(reader, used, {}, gaps),
       }
     }),
     tell: async (input) => {
