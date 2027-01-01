@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { formulaFields, isShared, type Table } from '../../shared/types.ts'
 import type { Commenter, CommentTo, Mention, RowComment } from '../../shared/types.ts'
 import type { Catalog } from '../table/catalog.ts'
+import { EACH } from '../database/databases.ts'
 import type { Db } from '../db.ts'
 import { UserError } from '../errors.ts'
 import { fieldKeys } from '../row/history.ts'
@@ -205,8 +206,8 @@ export class Comments {
   async people(mine: Seat, all: Seat, open: Open, owner: Owner, name: string, row: string, only?: string[]): Promise<Commenter[]> {
     const { table, id } = await this.#row(mine, name, row)
     const shown = [...await shownTo(mine, all, table.name)]
-    const { rows: members } = await this.#db.query<{ id: string; email: string; username: string | null; share: string | null; plain: boolean }>(
-      `select u.id::text, u.email, m.username, m.share_id::text as share, u.id <> d.owner_id and m.access is not null and not exists (select from tabloom.limits l where l.database_id = m.database_id and l.user_id = m.user_id) as plain
+    const { rows: members } = await this.#db.query<{ id: string; email: string; username: string | null; share: string | null; each: boolean; plain: boolean }>(
+      `select u.id::text, u.email, m.username, m.share_id::text as share, exists (select from tabloom.shares s where s.id = m.share_id and ${EACH('s')}) as each, u.id <> d.owner_id and m.access is not null and not exists (select from tabloom.limits l where l.database_id = m.database_id and l.user_id = m.user_id) as plain
          from tabloom.members m join tabloom.users u on u.id = m.user_id join tabloom.databases d on d.id = m.database_id
         where m.database_id = $1 and u.id <> $2 and u.active and (u.id = d.owner_id or m.until is null or m.until > now())
           and case when m.share_id is null then m.username is not null
@@ -217,8 +218,8 @@ export class Comments {
     const { rows: roles } = await all.db.query<{ name: string }>(`select rolname as name from pg_roles where rolname = any($1) and has_table_privilege(oid, $2::regclass, 'select')`,
       [members.filter((m) => m.plain).map((m) => m.username), all.cat.ref(all.cat.table(table.name))])
     const plain = new Set(roles.map((r) => r.name)), found = new Map<string, string[]>()
-    // 透過同一個群組使用的人共用一個帳號，看到的都一樣，問其中一位就好。
-    const team = (m: { id: string; share: string | null }) => (m.share === null ? m.id : `group:${m.share}`), asked = new Set<string>()
+    // 透過同一個群組使用的人共用一個帳號，看到的都一樣，問其中一位就好；每個人只看自己的時要一個一個問。
+    const team = (m: { id: string; share: string | null; each: boolean }) => (m.share === null || m.each ? m.id : `group:${m.share}`), asked = new Set<string>()
     const left = members.filter((m) => {
       if (m.plain && plain.has(m.username!)) found.set(m.id, [])
       if (m.plain || asked.has(team(m))) return false
