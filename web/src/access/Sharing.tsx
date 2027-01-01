@@ -12,7 +12,7 @@ import { BrandMark, Dialog, Hint, isComposing } from '../ui/ui.tsx'
 
 /** 群組在選人的地方和同事用同一個樣子。 */
 export const asMember = (g: GroupShare): Member =>
-  ({ userId: `group:${g.id}`, email: `群組「${g.name}」`, owner: false, connected: true, access: g.access, pending: false, limits: g.limits, until: null, group: null })
+  ({ userId: `group:${g.id}`, email: `群組「${g.name}」`, owner: false, connected: true, access: g.access, pending: false, limits: g.limits, until: null, group: null, ...(!g.everyone && g.elsewhere.length && { stricter: g.elsewhere.length }) })
 
 const pad = (n: number) => String(n).padStart(2, '0')
 const dayOf = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
@@ -150,7 +150,7 @@ export function GroupRow({ database, group: g, sees, broken, onLimit, onDone }: 
   const left = (roles: string[]) => (roles.length ? leftoverText(roles) : '')
   return (
     <li>
-      <span className="ellipsis" title={g.name}>群組「{g.name}」<small><button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>{g.people.length} 人{g.removed.length ? `，另外 ${g.removed.length} 人移除過` : ''}</button></small>{others.length > 0 && <small className="hint">另外 {g.elsewhere.length} 人也在{others.map((n) => `「${n}」`).join('')}，照那邊的設定</small>}</span>
+      <span className="ellipsis" title={g.name}>群組「{g.name}」<small><button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>{g.people.length} 人{g.removed.length ? `，另外 ${g.removed.length} 人移除過` : ''}</button></small>{others.length > 0 && <small className="hint">另外 {g.elsewhere.length} 人也在{others.map((n) => `「${n}」`).join('')}，{g.everyone ? '照那邊的設定' : '照比較嚴的那一組'}</small>}</span>
       <button className={broken ? 'sees danger-text' : 'sees'} aria-label={`群組「${g.name}」看得到哪些資料`} onClick={onLimit}>{broken ? '限制已失效，重新設定' : `${sees}（更改）`}</button>
       <select aria-label={`群組「${g.name}」的權限`} value={g.access} disabled={act.busy} onChange={(e) => {
         const to = e.target.value as 'view' | 'edit'
@@ -162,7 +162,8 @@ export function GroupRow({ database, group: g, sees, broken, onLimit, onDone }: 
         <ul className="group-people">
           {g.people.map((p) => <li key={p.id}><span className="ellipsis">{p.email}</span><RemoveButton label={`不給 ${p.email} 用`} text="不給他用" action={async () => { await account.removeMember(database, p.id); await onDone(`${p.email} 看不到了，群組裡其他人不受影響。`) }} /></li>)}
           {g.removed.map((p) => <li key={p.id}><span className="ellipsis hint">{p.email}：以前移除過，所以看不到</span><RemoveButton label={`讓 ${p.email} 也能用`} text="讓他也能用" action={async () => onDone(left(await account.followGroup(database, p.id)))} /></li>)}
-          {g.elsewhere.map((p) => <li key={p.email}><span className="ellipsis hint">{p.email}：照「{p.group}」的設定</span></li>)}
+          {g.elsewhere.map((p) => <li key={p.email}><span className="ellipsis hint">{p.email}：{g.everyone ? `照「${p.group}」的設定` : `也在「${p.group}」，照比較嚴的那一組`}</span></li>)}
+          {g.elsewhere.length > 0 && !g.everyone && <li className="hint">要讓其中一位多看一點，請個別邀請他，再改他看得到的。</li>}
           {!g.people.length && !g.removed.length && !g.elsewhere.length && <li className="hint">群組裡還沒有人；有另外個別設定的人列在下面。</li>}
         </ul>
       )}

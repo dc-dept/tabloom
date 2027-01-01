@@ -133,3 +133,32 @@ test('系統管理員改全公司的原則：只影響之後的建議，負責�
   expect((await send('PUT', '/api/grade-policy', { topics: ['nothing'], words: [] })).status).toBe(400)
   await ok('PUT', '/api/grade-policy', was)
 })
+
+test('同時在兩個群組的人照比較嚴的那一組，管理者與負責人都看得到是誰', async () => {
+  await ok('POST', url('tables'), { name: '公告', fields: [{ name: '標題', kind: 'text' }] })
+  for (const n of ['cat', 'dan']) await ok('DELETE', url('members', ids[n]!))
+  await pool.query('delete from tabloom.blocked')
+  const make = async (name: string, people: string[], share: object) => {
+    const { id } = await ok('POST', '/api/groups', { name })
+    await ok('POST', `/api/groups/${id}/people`, { emails: people.map((n) => `${n}@example.com`) })
+    await ok('POST', url('groups'), { group: id, ...share })
+  }
+  // 專案組可以改、全部看得到；外包組只能看，而且看不到客戶名單。dan 兩邊都在。
+  await make('專案組', ['cat', 'dan'], { access: 'edit' })
+  await make('外包組', ['dan'], { access: 'view', hidden: [T] })
+  const tables = async (name: string) => (await ok<DatabaseContents>('GET', url('tables'), undefined, who[name])).tables.map((t) => t.name).toSorted()
+  expect(await tables('cat')).toEqual([T, '公告'].toSorted())
+  expect(await tables('dan')).toEqual(['公告'])
+  expect((await send('POST', url('tables', '公告', 'rows'), { values: { 標題: 'x' } }, who.dan)).status).toBe(403)
+  expect((await send('POST', url('tables', '公告', 'rows'), { values: { 標題: 'x' } }, who.cat)).status).toBe(200)
+  const { groups } = await ok('GET', url('members'))
+  expect(Object.fromEntries(groups.map((g: { name: string; people: { email: string }[]; elsewhere: object[] }) => [g.name, [g.people.map((p) => p.email), g.elsewhere]])))
+    .toEqual({ 專案組: [['cat@example.com'], [{ email: 'dan@example.com', group: '外包組' }]], 外包組: [['dan@example.com'], []] })
+  const { members } = await ok('GET', url('tables', T, 'people'), undefined, who.amy)
+  expect(members.filter((m: { userId: string }) => m.userId.startsWith('group:')).map((m: { email: string; stricter?: number }) => [m.email, m.stricter])).toEqual([['群組「外包組」', undefined], ['群組「專案組」', 1]])
+  // 要讓他多看一點，個別邀請他；先沿用群組的限制，再打開要給他看的。
+  await ok('POST', url('members'), { email: 'dan@example.com', access: 'view' })
+  expect(await tables('dan')).toEqual(['公告'])
+  await ok('PUT', url('members', ids.dan!, 'limits', T), { match: 'all', filters: [] })
+  expect(await tables('dan')).toEqual([T, '公告'].toSorted())
+})

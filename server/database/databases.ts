@@ -76,12 +76,16 @@ interface Aside { database: string; who: string; /** 哪一次離開記下的。
 /** 調部門之後，個別開的權限先留幾天等負責人確認；沒有人確認就停（使用者決定，2026-12-31）。 */
 export const GRACE = 14
 export const OVERDUE = `now() - interval '${GRACE} days'`
-/** 每個人照哪一個群組的分享；$3 是正要停止的那一個。「全公司」排最後：他另外在別的群組時照那個群組，才擋得住某一個部門。 */
+/**
+ * 每個人照哪一個群組的分享；$3 是正要停止的那一個。同時在兩個群組時照比較嚴的：只能看的先於能改的，限制多的先於限制少的，
+ * 所以擋住一個部門時，另外也在別的部門的人一樣擋得住（擋下優先，2027-01-01）。要讓某一位多看一點，個別邀請他。
+ * 「全公司」排最後：它是大家的底線，另外在別的群組時照那個群組。
+ */
 export const BEST = `best as (select distinct on (s.database_id, p.user_id) s.database_id, p.user_id, s.id as share_id
     from tabloom.shares s join tabloom.group_people p on p.group_id = s.group_id join tabloom.databases d on d.id = s.database_id
    where ($1::bigint is null or s.database_id = $1) and ($2::bigint is null or p.user_id = $2) and ($3::bigint is null or s.id <> $3) and d.owner_id <> p.user_id
      and not exists (select from tabloom.blocked b where b.database_id = s.database_id and b.user_id = p.user_id)
-   order by s.database_id, p.user_id, exists (select from tabloom.groups g where g.id = s.group_id and g.claim = '*'), s.access = 'edit' desc, (select count(*) from jsonb_object_keys(s.limits)), s.id)`
+   order by s.database_id, p.user_id, exists (select from tabloom.groups g where g.id = s.group_id and g.claim = '*'), s.access = 'edit', (select count(*) from jsonb_object_keys(s.limits)) desc, s.id)`
 
 /** 人離開或不能再改時，他負責的表會跟著從 managers 消失。先留在 checks，才知道要請管理者找誰接手；g 是 managers。 */
 const keepDuties = (where: string) => `insert into tabloom.checks (database_id, table_name, every, user_id) select g.database_id, g.table_name, ${NEVER}, g.user_id from tabloom.managers g where ${where}
@@ -1457,7 +1461,7 @@ export class Databases {
   }
 
   /**
-   * 照群組現在有誰，補上與拿掉成員；個別邀請的不動。在好幾個群組裡時照能做最多的，一樣時照限制最少的。
+   * 照群組現在有誰，補上與拿掉成員；個別邀請的不動。在好幾個群組裡時照比較嚴的那一組（見 BEST）。
    * 能不能用在每個請求都會重新判斷（SELECT），這裡是讓名單、個人金鑰跟著對。
    */
   async sync({ database = null, user = null }: { database?: string | null; user?: string | null }) {

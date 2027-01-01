@@ -132,10 +132,16 @@ export const createSharing = ({ pool, databases, metaOf, load, mentionsUnseen, h
       `select * from (select u.id::text as id, u.email, case when m.username is null then null else m.access end as access, 1 as n from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = $1 and m.share_id is null and u.active and u.id <> all($2::bigint[])
        union all select '${GROUP}' || s.id, '群組「' || g.name || '」', s.access, 0 from tabloom.shares s join tabloom.groups g on g.id = s.group_id where s.database_id = $1) x order by n, email`, [db, [owner, req.me!.id]])
     const mine = await groupOf(db, req.me!.id)
+    // 同時在兩個群組的人照比較嚴的那一組；負責人要看得到有幾位，才知道為什麼有人少看到。
+    const { rows: away } = await pool.query<{ id: string; n: number }>(
+      `select '${GROUP}' || s.id as id, count(*)::int as n from tabloom.shares s join tabloom.groups g on g.id = s.group_id and g.claim is distinct from '*' join tabloom.group_people p on p.group_id = s.group_id
+         join tabloom.users u on u.id = p.user_id and u.active join tabloom.members m on m.database_id = s.database_id and m.user_id = p.user_id and m.share_id is not null and m.share_id <> s.id
+        where s.database_id = $1 group by s.id`, [db])
     return { members: rows.filter((r) => r.id !== mine).map(({ id, email, access }) => {
       const limit = saved.find((l) => l.user === id)?.limit, beyond = !!limit?.filters.some((f) => !own.has(f.field))
       const columns = Object.entries(limit?.columns ?? {}).filter(([c]) => own.has(c))
-      return { userId: id, email, access, owner: false, connected: true, pending: false, until: null, group: null,
+      const stricter = away.find((x) => x.id === id)?.n
+      return { userId: id, email, access, owner: false, connected: true, pending: false, until: null, group: null, ...(stricter && { stricter }),
         limits: limit ? [{ table: name, match: limit.match, filters: beyond ? [] : limit.filters, active: true, ...(limit.hidden && { hidden: true }), ...(columns.length && { columns: Object.fromEntries(columns) }), ...(beyond && { beyond: true as const }) }] : [] }
     }) }
   }

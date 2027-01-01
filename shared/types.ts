@@ -738,6 +738,8 @@ export interface Member {
   pending: boolean
   /** 只看得到部分資料的表格。 */
   limits: MemberLimit[]
+  /** 群組：裡面有幾位同時在別的群組，所以照比較嚴的那一組，不照這裡。 */
+  stricter?: number
   /** 個別邀請的期限；沒有就是一直可以用。 */
   until: string | null
   /** 也在這個分享到的群組裡，但照個別的設定。 */

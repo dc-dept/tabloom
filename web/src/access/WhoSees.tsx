@@ -99,6 +99,7 @@ function WhoSeesDialog({ db, table, start, given, owner, onInvite, onClose }: { 
             {members.map((m) => (
               <li key={m.userId}>
                 <span className="ellipsis" title={m.email}>{m.email}</span>
+                {!!m.stricter && <span className="hint">其中 {m.stricter} 人也在別的群組，照比較嚴的那一組</span>}
                 {fixed(m) ? <span className="hint">{fixed(m)}</span> : (
                   <span className="see-ways" role="group" aria-label={`${m.email} 看不看得到「${whole ? table.name : name}」`}>
                     {ways.map((w) => <button type="button" key={w} data-as={w} aria-pressed={now(m) === w} onClick={() => pick([m], w)}><Eye as={w} />{SAYS[w]}</button>)}
