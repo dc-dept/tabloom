@@ -123,7 +123,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
     {
       title: '改錯了、刪錯了', point: guide('undo'),
       steps: [`按「復原」${phone ? tucked : '，或按 Ctrl+Z'}，可以一步一步退回。`,
-        table.can.delete && table.restorable && '你刪除的資料 7 天內都救得回來：按右上角的「更多 ⋯」，選「最近刪除的資料」。別人刪除的，由對方自己或管理者救回。',
+        table.can.delete && table.restorable && '你刪除的資料 7 天內都救得回來：按右上角的「更多 ⋯」，選「最近刪除的資料」。別人刪除的，由對方自己、這張表的負責人或管理者救回。',
         `想知道是誰改的，${cards ? '點一下那張卡片' : '按那一列最左邊的「打開」'}，按上面的「誰改過、改回」。`].filter(Boolean),
     },
     !!table?.primaryKey && { title: '那天這張表寫的是什麼', point: '[aria-label=表格選項]', steps: ['按右上角的「更多 ⋯」，選「回看某一天的樣子」，再選日期。', '先列出和現在不一樣的，那天和現在的內容會排在一起；也能看後來刪除的，或那天的整張表。', '只能看，不會改到現在的資料。'] },

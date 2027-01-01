@@ -1,6 +1,6 @@
 import type pg from 'pg'
 import { groupBy } from '../../shared/table/spread.ts'
-import type { CellValue, DeletedRow, Row, Table } from '../../shared/types.ts'
+import { seesAll, type CellValue, type DeletedRow, type Row, type Table } from '../../shared/types.ts'
 import type { Catalog } from '../table/catalog.ts'
 import { quote, transaction, type Db } from '../db.ts'
 import { UserError } from '../errors.ts'
@@ -12,8 +12,11 @@ import { collect, handsFor, MOST, putBack, seesAllOf, type Collected, type Deep,
 
 export const DAYS = 7
 
-/** every：這個資料庫的管理者，別人刪除的也看得到、能救回。 */
-export interface Owner { database: string; user: string; every?: boolean }
+/** every：這個資料庫的管理者，別人刪除的也看得到、能救回。keeps：他負責的表，那幾張也是。 */
+export interface Owner { database: string; user: string; every?: boolean; keeps?: ReadonlySet<string> }
+
+/** 別人從這張表刪除的，他能不能看到與救回：每一筆、每一欄都要本來就看得到。 */
+const seesOthers = (owner: Owner, table: Table) => (!!owner.every || !!owner.keeps?.has(table.name)) && seesAll(table)
 
 interface Payload {
   label: string | null
@@ -40,7 +43,7 @@ const TOO_MANY = `這次會牽連超過 ${MOST.toLocaleString()} 筆別的資料
 export type Fell = Collected['fell']
 
 /**
- * 刪除的資料加密後保留在設定資料庫，只有刪除的人和看得到整張表的管理者能復原，
+ * 刪除的資料加密後保留在設定資料庫，只有刪除的人，和看得到整張表的管理者與這張表的負責人能復原，
  * 其他人不會因此看到原本沒有權限的內容。
  */
 export class Trash {
@@ -207,7 +210,7 @@ export class Trash {
   }
 
   async forget(ids: string[], owner: Owner) {
-    await this.#db.query('delete from tabloom.trash where id = any($1) and database_id = $2 and (user_id = $3 or $4)', [ids, owner.database, owner.user, !!owner.every])
+    await this.#db.query('delete from tabloom.trash where id = any($1) and database_id = $2 and (user_id = $3 or $4)', [ids, owner.database, owner.user, !!owner.every || !!owner.keeps?.size])
   }
 
   /** user 是刪除的那個人，內容用他的編號加密。 */
@@ -241,7 +244,7 @@ export class Trash {
     const { rows } = await this.#db.query<{ id: string; payload: Buffer; deleted_at: string; user_id: string; email: string }>(
       `select t.id::text, t.payload, to_json(t.deleted_at) #>> '{}' as deleted_at, t.user_id::text, u.email from tabloom.trash t join tabloom.users u on u.id = t.user_id
         where t.database_id = $1 and (t.user_id = $2 or $4) and t.table_oid = $3 and t.expires_at > now() and ($5::bigint[] is null or t.id = any($5)) order by t.id desc limit $6`,
-      [owner.database, owner.user, await tableOid(target, cat, table), !!owner.every && !table.limit?.filters.length, only, only ? null : 100])
+      [owner.database, owner.user, await tableOid(target, cat, table), seesOthers(owner, table), only, only ? null : 100])
     const kept = rows.flatMap((r) => {
       const payload = this.#open(r.payload, { ...owner, user: r.user_id })
       return payload ? [{ payload, row: { id: r.id, label: payload.label, deletedAt: r.deleted_at, ...(r.user_id !== String(owner.user) && { by: r.email }) } }] : []
@@ -270,7 +273,7 @@ export class Trash {
       return rows.flatMap((r) => { const payload = this.#open(r.payload, { ...owner, user: r.user_id }); return payload ? [{ id: r.id, oid: Number(r.oid), user: r.user_id, at: r.at, payload }] : [] })
     }
     const oids = await tableOids(target, cat, cat.tables), tableAt = new Map([...oids].map(([name, oid]) => [oid, cat.table(name)]))
-    let edge = await read('id = any($2) and table_oid = $3 and (user_id = $4 or $5)', [trash, oids.get(table.name), owner.user, !!owner.every && !table.limit?.filters.length])
+    let edge = await read('id = any($2) and table_oid = $3 and (user_id = $4 or $5)', [trash, oids.get(table.name), owner.user, seesOthers(owner, table)])
     const seen = new Set(edge.map((k) => k.id)), all: Kept[] = []
     while (edge.length) {
       const next: Kept[] = []
@@ -308,7 +311,7 @@ export class Trash {
     const { rows } = await this.#db.query<{ payload: Buffer; user_id: string; deleted_at: string }>(
       `select payload, user_id::text, to_json(deleted_at) #>> '{}' as deleted_at from tabloom.trash
         where id = any($1) and database_id = $2 and (user_id = $3 or $5) and table_oid = $4 and expires_at > now() order by id`,
-      [trash, owner.database, owner.user, await tableOid(tx, cat, table), !!owner.every && !table.limit?.filters.length])
+      [trash, owner.database, owner.user, await tableOid(tx, cat, table), seesOthers(owner, table)])
     const payloads = rows.flatMap((r) => this.#open(r.payload, { ...owner, user: r.user_id }) ?? [])
     if (payloads.length !== trash.length) throw new UserError('這筆資料已經復原，或超過保留期限。', 404)
 
