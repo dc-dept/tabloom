@@ -331,12 +331,17 @@ test('別張表連到明細時，清空格子不會弄斷那個連結；只能�
   await change(T, undo!)
   expect((await cells(T, ['1月']))['業務部']).toEqual(['100'])
 
-  // 看不到「說明」的人刪整列時，不能默默弄斷那個連結。
+  // 看不到「說明」的人刪整列時，先告訴他還有看不到的連著；系統一起備份，復原後接回來。
   await ok('POST', url('members'), { email: 'unseen@example.com', access: 'edit' })
   const blind = await signUp('unseen@example.com')
   const { userId } = (await ok('GET', url('members'))).members.find((m: { email: string }) => m.email === 'unseen@example.com')
   await ok('PUT', url('members', userId, 'limits', '說明'), { match: 'all', filters: [], hidden: true })
-  expect((await send('POST', url('tables', T, 'changes'), { remove: [row] }, blind)).status).toBe(409)
+  expect((await ok('POST', url('tables', T, 'attached', 'read'), { ids: [row] }, blind)).unseen).toBe(true)
+  const gone = await ok('POST', url('tables', T, 'changes'), { remove: [row] }, blind)
+  expect((await query('說明')).rows[0]!.values['哪一格']).toBeNull()
+  await ok('POST', url('tables', T, 'changes'), gone.undo, blind)
+  expect(JSON.stringify((await query('說明')).rows[0])).toContain(`"${cell}"`)
+  expect((await cells(T, ['1月']))['業務部']).toEqual(['100'])
   await change(T, { update: [{ id: row, values: { '1月': null } }] }, blind)
   expect(JSON.stringify((await query('說明')).rows[0])).toContain(`"${cell}"`)
   await change(T, { update: [{ id: row, values: { '1月': 100 } }] }, blind)

@@ -2,12 +2,13 @@ import type pg from 'pg'
 import { groupBy } from '../../shared/table/spread.ts'
 import type { CellValue, DeletedRow, Row, Table } from '../../shared/types.ts'
 import type { Catalog } from '../table/catalog.ts'
-import { quote, type Db } from '../db.ts'
+import { quote, transaction, type Db } from '../db.ts'
 import { UserError } from '../errors.ts'
 import { conditionOf } from '../access/limits.ts'
 import { checkOpen, codeField, getRows, saveCells } from './rows.ts'
 import { Secrets } from '../secrets.ts'
 import { held, refsIn } from '../access/seen.ts'
+import { collect, handsFor, MOST, putBack, seesAllOf, type Collected, type Deep, type Hands } from './deep.ts'
 
 export const DAYS = 7
 
@@ -28,7 +29,15 @@ interface Payload {
   refs?: string[]
   /** 攤開的欄位存在明細表的那幾筆；wide 是當時每一欄的內容，明細表不在了就放回欄位。 */
   cells?: { table: number; columns: { attnum: number; name: string }[]; rows: string[]; wide: Record<string, CellValue> }[]
+  /** 連帶刪掉或變空白的（deep.ts）。system 是裡面有刪的人看不到的，只有系統能放回去，也不能說出來。 */
+  deep?: Deep
+  system?: true
 }
+
+/** 牽連太多筆，備份不了。 */
+const TOO_MANY = `這次會牽連超過 ${MOST.toLocaleString()} 筆別的資料，系統備份不了，刪了就沒了，所以沒有刪。`
+/** 刪除時跟著刪掉的，每張表是哪幾筆。 */
+export type Fell = Collected['fell']
 
 /**
  * 刪除的資料加密後保留在設定資料庫，只有刪除的人和看得到整張表的管理者能復原，
@@ -37,7 +46,9 @@ interface Payload {
 export class Trash {
   readonly #db: Db
   readonly #secrets: Secrets
-  constructor(db: Db, secret: string) {
+  readonly #manager: (database: string) => Promise<{ pool: pg.Pool; cat: Catalog }>
+  constructor(db: Db, secret: string, /** 管理者的連線與他看到的結構。 */ manager: (database: string) => Promise<{ pool: pg.Pool; cat: Catalog }>) {
+    this.#manager = manager
     this.#db = db
     this.#secrets = new Secrets(secret, 'tabloom deleted rows')
   }
@@ -46,8 +57,51 @@ export class Trash {
     await this.#db.query('delete from tabloom.trash where expires_at < now()')
   }
 
+  async #hands(target: pg.Pool, owner: Owner): Promise<Hands | null> {
+    const { rows: [me] } = await target.query<{ role: string }>('select current_user::text as role')
+    const { pool, cat } = await this.#manager(owner.database)
+    return handsFor(pool, cat, me!.role)
+  }
+
+  /** 要備份或放回他看不到的內容時，改用管理者的連線開交易；不需要時是 null。 */
+  async handsFor(target: pg.Pool, cat: Catalog, tables: Table[], restore: string[], owner: Owner): Promise<Hands | null> {
+    let needed = tables.some((t) => cat.deep.get(t.name) === 'system'), system = needed
+    if (restore.length) {
+      const { rows } = await this.#db.query<{ payload: Buffer; user_id: string }>('select payload, user_id::text from tabloom.trash where id = any($1) and database_id = $2', [restore, owner.database])
+      const kept = rows.flatMap((r) => this.#open(r.payload, { ...owner, user: r.user_id }) ?? [])
+      // 刪的時候看得到全部的人，現在不一定還看得到。
+      needed ||= kept.some((p) => p.deep)
+      system ||= kept.some((p) => p.system)
+    }
+    if (!needed) return null
+    const hands = await this.#hands(target, owner)
+    if (!hands && system && !owner.every && await this.#notManager(target, cat)) throw new UserError('連著的資料有些你看不到，請管理者處理。', 409)
+    return hands
+  }
+
+  async #notManager(target: pg.Pool, cat: Catalog) {
+    const { rows: [me] } = await target.query<{ role: string }>('select current_user::text as role')
+    return me!.role !== await cat.meta.keeper()
+  }
+
+  /** 刪除之前先看：有沒有他看不到的會一起動到、是不是太多筆。只說有沒有，不說是什麼。 */
+  async foresee(target: pg.Pool, cat: Catalog, table: Table, ids: string[], owner: Owner): Promise<{ unseen: boolean; many: boolean }> {
+    const how = cat.deep.get(table.name)
+    if (!how || !table.can.delete || !ids.length) return { unseen: false, many: false }
+    const hands = how === 'system' ? await this.#hands(target, owner) : null
+    return transaction(hands?.pool ?? target, async (tx) => {
+      await hands?.begin(tx)
+      // 要刪的那幾筆本身就看不到時，什麼都不說。
+      const pk = quote(table.primaryKey!)
+      const { rows: mine } = await tx.query<{ id: string }>(`select r.${pk}::text as id from ${cat.ref(table)} r where r.${pk}::text = any($1)`, [ids])
+      const look = () => collect(tx, hands?.cat ?? cat, table.name, table.primaryKey!, mine.map((r) => r.id), true)
+      const found = hands ? await hands.lend(tx, look) : await look()
+      return { many: !found, unseen: how === 'system' && (!found || !await seesAllOf(tx, found.places)) }
+    })
+  }
+
   /** 刪除資料並保留一份；回傳保留的編號，無法復原的表格回傳 null。交易失敗時要用 forget 清掉。 */
-  async remove(tx: pg.PoolClient, cat: Catalog, table: Table, ids: string[], owner: Owner, /** 保留好之後、刪除之前要做的事：連著的一起刪時，先記下連結再刪它們，兩邊不管先救回哪一邊都接得回來。 */ between = async () => {}): Promise<string[] | null> {
+  async remove(tx: pg.PoolClient, cat: Catalog, table: Table, ids: string[], owner: Owner, /** 保留好之後、刪除之前要做的事：連著的一起刪時，先記下連結再刪它們，兩邊不管先救回哪一邊都接得回來。 */ between = async () => {}, more: { hands?: Hands | null; /** 已經確認過刪了就沒了。 */ forever?: boolean; /** 跟著刪掉的有哪些；在真的刪除之前呼叫。 */ fell?: (fell: Fell, trash: string[]) => Promise<void> } = {}): Promise<string[] | null> {
     checkOpen(table)
     const pk = quote(table.primaryKey!)
     const key = `any($1::text[]::${cat.field(table, table.primaryKey!).pgType}[])`
@@ -61,11 +115,11 @@ export class Trash {
       return null
     }
 
-    const { rows: found } = await tx.query<{ id: string; row: string; label: string | null }>(
+    const { rows: kept } = await tx.query<{ id: string; row: string; label: string | null }>(
       `select r.${pk}::text as id, to_jsonb(r)::text as row, r.${quote(table.labelField ?? table.primaryKey!)}::text as label
          from ${cat.ref(table)} r where r.${pk} = ${key}`, [ids])
     const columns = [...await columnNames(tx, cat.ref(table))].map(([attnum, name]) => ({ attnum, name }))
-    const links = new Map<string, Payload['links']>(found.map((f) => [f.id, []]))
+    const links = new Map<string, Payload['links']>(kept.map((f) => [f.id, []]))
     for (const { table: source, field } of cat.incomingLinks(table.name)) {
       if (!source.primaryKey || field.via) continue
       const { rows } = await tx.query<{ id: string; ids: string[] }>(
@@ -77,7 +131,7 @@ export class Trash {
       for (const r of rows) links.get(r.id)?.push({ table: oid, attnum, ids: r.ids })
     }
 
-    const pairs = new Map<string, NonNullable<Payload['pairs']>>(found.map((f) => [f.id, []]))
+    const pairs = new Map<string, NonNullable<Payload['pairs']>>(kept.map((f) => [f.id, []]))
     for (const side of pairings(cat, table)) {
       const { rows } = await tx.query<{ id: string; ids: string[] }>(
         `select ${side.own}::text as id, array_agg(${side.other}::text) as ids from ${cat.ref(side.via)} where ${side.own} = ${key} group by 1`, [ids])
@@ -85,7 +139,7 @@ export class Trash {
       for (const r of rows) pairs.get(r.id)?.push({ table: oid, mine: side.mine, ids: r.ids })
     }
 
-    const cells = new Map<string, NonNullable<Payload['cells']>>(found.map((f) => [f.id, []])), refs = new Map(found.map((f) => [f.id, new Set<string>()]))
+    const cells = new Map<string, NonNullable<Payload['cells']>>(kept.map((f) => [f.id, []])), refs = new Map(kept.map((f) => [f.id, new Set<string>()]))
     const spread = detailsOf(table)
     const wide = new Map((spread.size ? await getRows(tx, cat, table, ids) : []).map((r) => [r.id!, r.values]))
     for (const [detail, link] of spread) {
@@ -104,17 +158,31 @@ export class Trash {
     if (table.fields.some((f) => f.kind === 'image' || f.kind === 'file')) for (const r of await getRows(tx, cat, table, ids)) for (const h of held(table, [r])) refs.get(r.id!)?.add(h)
 
     // 先存好再刪除：萬一中途失敗，最多是多一筆可以復原的紀錄，不會兩邊都沒有。
-    const payloads = found.map((f) => {
-      const payload: Payload = { label: f.label, row: f.row, columns, links: links.get(f.id)!, pairs: pairs.get(f.id)!, refs: [...refs.get(f.id)!], ...(cells.get(f.id)!.length && { cells: cells.get(f.id)! }) }
-      return this.#secrets.encrypt(JSON.stringify(payload), `${owner.database}/${owner.user}`)
-    })
+    const seal = (payload: Payload) => this.#secrets.encrypt(JSON.stringify(payload), `${owner.database}/${owner.user}`)
+    const bare = kept.map((f): Payload => ({ label: f.label, row: f.row, columns, links: links.get(f.id)!, pairs: pairs.get(f.id)!, refs: [...refs.get(f.id)!], ...(cells.get(f.id)!.length && { cells: cells.get(f.id)! }) }))
     const { rows: saved } = await this.#db.query<{ id: string }>(
       `insert into tabloom.trash (database_id, user_id, table_oid, payload, expires_at)
        select $1, $2, $3, p, now() + make_interval(days => $5) from unnest($4::bytea[]) as p returning id::text`,
-      [owner.database, owner.user, await tableOid(tx, cat, table), payloads, DAYS])
+      [owner.database, owner.user, await tableOid(tx, cat, table), bare.map(seal), DAYS])
     const trash = saved.map((r) => r.id)
     try {
       await between()
+      const how = cat.deep.get(table.name), { hands } = more
+      // 他看不到的那一筆不在 kept 裡，後面會說已經不存在；不能先用管理者的身分去找。
+      if (how && kept.length === ids.length) {
+        const all = () => collect(tx, hands?.cat ?? cat, table.name, table.primaryKey!, kept.map((k) => k.id))
+        const found = hands ? await hands.lend(tx, all) : await all()
+        if (!found) {
+          if (how === 'system') throw new UserError(`${TOO_MANY}請管理者處理。`, 409)
+          if (!more.forever) throw new UserError(`${TOO_MANY}可以分幾次刪，或到表格上刪除，確認後再刪。`, 409)
+          await remove()
+          await this.forget(trash, owner)
+          return null
+        }
+        const extra = kept.flatMap(({ id }, i) => { const deep = found.of.get(id); return deep && (deep.rows.length || deep.links.length) ? [{ id: trash[i]!, payload: seal({ ...bare[i]!, deep, ...(how === 'system' && { system: true }) }) }] : [] })
+        if (extra.length) await this.#db.query('update tabloom.trash t set payload = x.payload from unnest($1::bigint[], $2::bytea[]) as x(id, payload) where t.id = x.id', [extra.map((e) => e.id), extra.map((e) => e.payload)])
+        if (found.fell.size) await more.fell?.(found.fell, trash)
+      }
       await remove()
     } catch (e) {
       await this.forget(trash, owner)
@@ -231,7 +299,7 @@ export class Trash {
   }
 
   /** 復原資料並回傳主鍵與當時刪除的時間；交易完成後要用 forget 清掉保留的那一份。 */
-  async restore(tx: pg.PoolClient, cat: Catalog, table: Table, trash: string[], owner: Owner): Promise<{ id: string; deletedAt: string }[]> {
+  async restore(tx: pg.PoolClient, cat: Catalog, table: Table, trash: string[], owner: Owner, hands: Hands | null = null): Promise<Restored> {
     checkOpen(table)
     const { rows } = await this.#db.query<{ payload: Buffer; user_id: string; deleted_at: string }>(
       `select payload, user_id::text, to_json(deleted_at) #>> '{}' as deleted_at from tabloom.trash
@@ -322,7 +390,17 @@ export class Trash {
     }
     await this.#onlyHeld(tx, cat, table, payloads, restored.map((r) => r.id), idOf)
     const deletedAt = new Map(payloads.map((p, i) => [idOf(p), rows[i]!.deleted_at]))
-    return restored.map((r) => ({ id: r.id, deletedAt: deletedAt.get(r.id)! }))
+    const deep = payloads.filter((p) => p.deep)
+    let back: Restored['back'] = [], lost = 0
+    if (deep.length) {
+      const at = hands?.cat ?? cat, put = () => putBack(tx, at, deep.map((p) => p.deep!), { table: at.table(table.name), columns: payloads.map((p) => p.columns), rows: payloads.map((p) => p.row) })
+      const done = hands ? await hands.lend(tx, put) : await put()
+      // 刪除的時間用最早的那一次：它們的紀錄都從那時候開始接。
+      const since = rows.map((r) => r.deleted_at).sort()[0]!
+      back = [...done.back].map(([name, ids]) => ({ table: name, rows: ids.map((id) => ({ id, deletedAt: since })) }))
+      lost = done.lost
+    }
+    return { rows: restored.map((r) => ({ id: r.id, deletedAt: deletedAt.get(r.id)! })), back, lost }
   }
 
   /** 刪除時只是文字的代號，不能因為那一欄後來換成圖片，或名稱給了圖片欄位，就變成打得開的圖片。 */
@@ -344,6 +422,14 @@ export class Trash {
   }
 }
 
+export interface Restored {
+  rows: { id: string; deletedAt: string }[]
+  /** 連帶回來的；可能是他看不到的表，不能告訴他。 */
+  back: { table: string; rows: { id: string; deletedAt: string }[] }[]
+  /** 幾筆因為一定要連的對象已經不在，沒有放回去。 */
+  lost: number
+}
+
 /** 和要救回的那幾筆一起刪掉的。 */
 export interface Along { table: Table; trash: string; label: string | null }
 
@@ -351,10 +437,10 @@ export interface Along { table: Table; trash: string; label: string | null }
 const valueIn = (p: Payload, attnum: number) => JSON.parse(p.row)[p.columns.find((c) => c.attnum === attnum)?.name ?? ''] ?? null
 
 /** 刪除當時的名稱對應到現在的哪一欄。 */
-const nameMaps = (payloads: Pick<Payload, 'columns'>[], current: ReadonlyMap<number, string>) =>
+export const nameMaps = (payloads: Pick<Payload, 'columns'>[], current: ReadonlyMap<number, string>) =>
   payloads.map((p) => JSON.stringify(p.columns.flatMap((c) => (current.has(c.attnum) ? [{ was: c.name, now: current.get(c.attnum) }] : []))))
 /** 把保留的內容 from.old 依 from.map 換回現在的一筆資料。 */
-const populate = (cat: Catalog, table: Table, from: string) => `jsonb_populate_record(null::${cat.ref(table)},
+export const populate = (cat: Catalog, table: Table | string, from: string) => `jsonb_populate_record(null::${cat.ref(table)},
   (select jsonb_object_agg(n.now, ${from}.old::jsonb -> n.was) from jsonb_to_recordset(${from}.map::jsonb) as n(was text, now text)))`
 
 /** 要放回哪幾欄，以及每一欄的內容。 */

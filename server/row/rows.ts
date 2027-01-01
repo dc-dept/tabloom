@@ -1108,12 +1108,13 @@ export async function attachedTo(db: Db, cat: Catalog, table: Table, ids: string
     const total = Number(rows[0]!.total)
     const all = total > rows.length ? (await db.query<{ id: string }>(`select ${pk}::text as id from ${cat.ref(source)} l where ${where} order by ${pk} desc offset ${LISTED} limit ${most}`, [ids])).rows.map((r) => r.id) : []
     const deeper = await linkedFrom(db, cat, source, rows.map((r) => r.id), table)
-    const required = mine.find((f) => f.required && !f.via)
-    const blocked = !source.can.delete ? 'can' : source.gate?.holds && source.gate.del || table.gate?.holds && table.gate.del ? 'gate' : !source.restorable || !table.restorable || all.length + rows.length < total ? 'lost' : undefined
+    const falls = mine.some((f) => cat.fallsWith(source, f))
+    const required = falls ? undefined : mine.find((f) => f.required && !f.via)
+    const blocked = falls ? undefined : !source.can.delete ? 'can' : source.gate?.holds && source.gate.del || table.gate?.holds && table.gate.del ? 'gate' : !source.restorable || !table.restorable || all.length + rows.length < total ? 'lost' : undefined
     found.push({
-      table: source.name, fields: mine.map((f) => f.name), total, ...(required && { required: required.name }), ...(blocked && { blocked }),
+      table: source.name, fields: mine.map((f) => f.name), total, ...(required && { required: required.name }), ...(blocked && { blocked }), ...(falls && { falls: true as const }),
       rows: rows.map((r) => ({ id: r.id, label: r.label, about: Object.fromEntries(about.flatMap((f, i) => (r[`v${i}`] ? [[f.name, r[`v${i}`]!]] : []))), ...(deeper.has(r.id) && { deeper: true as const }) })),
-      rest: blocked ? [] : all,
+      rest: blocked || falls ? [] : all,
     })
   }
   return found

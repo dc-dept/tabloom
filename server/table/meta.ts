@@ -412,6 +412,13 @@ export class Meta {
   }
 
   /** 目前這個人可以調整的表格與它的編號。 */
+  /** 這個資料庫的管理者在 PostgreSQL 的帳號。 */
+  async keeper() {
+    const { rows: [r] } = await this.#db.query<{ name: string | null }>(
+      'select coalesce(s.username, m.username) as name from tabloom.databases d join tabloom.members m on m.database_id = d.id and m.user_id = d.owner_id left join tabloom.shares s on s.id = m.share_id where d.id = $1', [this.#database])
+    return r?.name ?? null
+  }
+
   async managed() {
     const { rows } = await this.#db.query<{ name: string; oid: string }>(
       'select table_name as name, table_oid::text as oid from tabloom.managers where database_id = $1 and user_id = $2', [this.#database, this.#user])
