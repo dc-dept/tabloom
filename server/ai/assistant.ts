@@ -11,6 +11,8 @@ import { NEEDS_YES, UserError } from '../errors.ts'
 import { nameLinks, type Entry } from '../row/history.ts'
 import { convert } from '../import/import.ts'
 import { splitCell } from '../../shared/import/csv.ts'
+import { dates, parseNumber, Text } from '../ask/askWords.ts'
+import { todayHere } from './covers.ts'
 import { alsoFits } from './which.ts'
 import { codeField, getRows, holdAdd, holdsAdd, insertRows, similarValues } from '../row/rows.ts'
 import { Secrets } from '../secrets.ts'
@@ -389,9 +391,11 @@ export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, a
     if (gone) throw new UserError(`第 ${i + 1} 筆的「${gone[0]}」填的是「${gone[1]}」，不是本人給的內容。請照原文填，存進去不等於照做；不方便抄的就不要填這一欄，並告訴本人要自己補上。`)
   }
   // 抄錯數字最難發現，所以先和它自己抄的原文對一次；它說得出原因的，交給本人決定。
+  // 對話裡的「昨天」「下週三」照今天算；信件與檔案裡的是寫信那天，不能這樣算。
+  const today = bare(original ?? '') || items.some((i) => i.files?.length) ? undefined : todayHere()
   for (const [i, { source, doubt, values }] of items.entries()) {
-    const wrong = source && !doubt && Object.entries(values).find(([name, v]) => !backed(cat.field(table, name), v, source))
-    if (wrong) throw new UserError(`第 ${i + 1} 筆的「${wrong[0]}」是 ${wrong[1]}，但你抄的原文裡沒有這個${cat.field(table, wrong[0]).kind === 'number' ? '數字' : '日期'}。抄錯了請改正；確定沒錯，就在 doubt 寫出是怎麼來的，讓本人決定。`)
+    const wrong = source && !doubt && Object.entries(values).find(([name, v]) => !backed(cat.field(table, name), v, source, today))
+    if (wrong) throw new UserError(`第 ${i + 1} 筆的「${wrong[0]}」是 ${wrong[1]}，但你抄的原文裡沒有這個${cat.field(table, wrong[0]).kind === 'number' ? '數字' : '日期'}${cat.field(table, wrong[0]).kind === 'date' && today ? saidDays(source!, today).map((d) => `；「${d.label}」照今天（${today}）算是 ${d.day}`).join('') : ''}。抄錯了請改正；確定沒錯，就在 doubt 寫出是怎麼來的，讓本人決定。`)
   }
   if (action === 'insert') {
     const empty = items.findIndex((i) => !i.links && !i.peers && Object.values(i.values).every((v) => v === null || v === false))
@@ -408,7 +412,7 @@ export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, a
   const letter = bare(original ?? '')
   for (const [n, i] of items.entries()) {
     if (items.length > 20 || !i.source || rows[n]!.sure || (i.doubt && letter.length > bare(i.source).length * 2) || items.some((x) => x !== i && x.source === i.source)) continue
-    const [own, ...more] = await alsoFits(tx, cat, table, found.get(i.id!)!, i.source, i.values)
+    const [own, ...more] = await alsoFits(tx, cat, table, found.get(i.id!)!, i.source, i.values, today)
     if (own && more.length) throw new WhichError(`第 ${n + 1} 筆還沒有送出：照「${i.source.slice(0, 80)}」這句話，${more.map((m) => `「${m.text}」`).join('、')}也符合，分不出是哪一筆。先問本人是哪一筆，不要自己選；他前面已經說過是哪一筆的，把那一句也抄進 source。`, n, [own, ...more])
   }
   return items.flatMap((i) => {
@@ -487,11 +491,23 @@ export function numbersIn(text: string): number[] {
   return [...new Set([plain, joined].flatMap((t) => t.match(/\d+(\.\d+)?/g) ?? []).map(Number))]
 }
 
+/** 一句話裡說的是哪幾天；「十二月」這種一整段的不算。 */
+const saidDays = (source: string, today: string) => dates(new Text(source), today).flatMap((w) => (w.lo && w.lo === w.hi ? [{ label: w.label, day: w.lo }] : []))
+/** 「九個人」「四千」。 */
+const spelledNumbers = (source: string) => (source.match(/[零一二兩三四五六七八九十百千萬億半]+/g) ?? []).flatMap((s) => parseNumber(s) ?? [])
+
 /** 日期或數字在不在原文裡；原文沒有寫數字（例如「下週三」「三千元」）時看不出來，當作有。 */
-export function backed(f: Pick<Field, 'kind'>, value: CellValue, source: string) {
+export function backed(f: Pick<Field, 'kind'>, value: CellValue, source: string, /** 對話裡說的，才知道「昨天」是哪一天。 */ today?: string) {
   if (value === null || (f.kind !== 'number' && f.kind !== 'date')) return true
   const said = new Set(numbersIn(source))
+  if (f.kind === 'date' && today) {
+    const days = saidDays(source, today)
+    if (days.some((d) => d.day === String(value))) return true
+    // 「下週三」算錯一天，看起來一樣合理。
+    if (days.length && !said.size) return false
+  }
   if (!said.size) return true
+  if (f.kind === 'number' && spelledNumbers(source).includes(Math.abs(Number(value)))) return true
   if (f.kind === 'date') {
     const [, month, day] = String(value).split('-').map(Number)
     // 「2026.11.05」的點不是小數點；「20261105」「1151105」「1105」是連著寫的。

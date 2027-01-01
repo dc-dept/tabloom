@@ -425,7 +425,7 @@ export type ViewKind = 'grid' | 'kanban' | 'calendar' | 'timeline' | 'gallery' |
 export interface View { id: string; kind: ViewKind; name: string; config: ViewConfig; /** 只有自己看得到。 */ mine?: boolean; /** 有些內容用到他看不到的欄位，已經拿掉；不說是哪一欄。 */ less?: true; /** 這個提醒工作天幾點送到 Teams。 */ teams?: number | null; /** 這份報告什麼時候會自動送出。 */ delivery?: Pick<DeliveryPlan, 'every' | 'day' | 'hour'> | null }
 /** 提醒送到 Teams 的時間與上一次的結果；網址不會傳回畫面。 */
 /** 現在送出的話，頻道裡會看到的內容。 */
-export interface TeamsPreview { title: string; lines: string[] }
+export interface TeamsPreview { title: string; lines: string[]; /** 照全公司看得到的內容產生的。 */ everyone?: true }
 /** 一個加過的 Teams 頻道；網址不會傳回畫面。 */
 export interface Channel { id: string; name: string }
 /** 每週或每月幾點，把一份報告（或每週整理）送到哪裡。 */

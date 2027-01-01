@@ -746,7 +746,7 @@ export const TOOLS: Tool[] = [
     inputSchema: tableInput, run: (c, a: TableInput) => c.create(a) },
   { name: 'change_fields', title: '調整欄位', needs: 'write', description: '在現有的表格新增欄位、改欄位名稱、換類型，或加選項、改選項的名稱。只在對話的人要求時使用；先用 list_tables 看現在有哪些欄位。這裡不會馬上改：請把 link 給他，他打開就看得到會影響哪些地方，按「對」才會改。不能刪除欄位或選項，也不能改算出來的欄位，請他在 tabloom 做。',
     inputSchema: { ...fieldsInput, properties: { table, ...fieldsInput.properties }, required: ['table', 'changes'] }, run: (c, a: { table: string; changes: FieldInput[] }) => c.reshape(a.table, a.changes) },
-  { name: 'remove_rows', title: '刪除資料', needs: 'write', description: '刪除資料。只在對話的人明確要求刪除時使用，而且只刪他說的那幾筆；先用 query_table 查出 id，名稱對到好幾筆時先問他。這裡不會馬上刪：請把 link 給他，他打開會看到是哪幾筆、有哪些資料連著，按了才會刪，7 天內救得回來。不要說已經刪了。',
+  { name: 'remove_rows', title: '刪除資料', needs: 'write', description: '刪除資料。只在對話的人明確要求刪除時使用，而且只刪他說的那幾筆；先用 query_table 查出 id，名稱對到好幾筆時先問他；要刪的超過 50 筆，或是整張表，先說總共幾筆、從哪天到哪天，問清楚才送，不要自己分成好幾批。這裡不會馬上刪：請把 link 給他，他打開會看到是哪幾筆、有哪些資料連著，按了才會刪，7 天內救得回來。不要說已經刪了。',
     inputSchema: { ...removeInput, properties: { table, ...removeInput.properties }, required: ['table', 'ids'] }, run: (c, a: { table: string; ids: string[] }) => c.remove(a.table, a.ids) },
   { name: 'restore_rows', title: '救回刪掉的資料', needs: 'write', description: '救回最近 7 天刪掉的資料。先只寫 table 叫一次，會列出還救得回來的有哪些、什麼時候刪的；再把要救的 id 寫在 ids。只在對話的人要求時使用，而且只救他說的那幾筆；名稱對到好幾筆時先問他。這裡不會馬上救回：請把 link 給他，他看過按「對」才會救回，所以不要說已經救回了。',
     inputSchema: { ...rescueInput, properties: { table, ...rescueInput.properties }, required: ['table'] }, run: (c, a: { table: string; ids?: string[] }) => c.rescue(a.table, a.ids) },

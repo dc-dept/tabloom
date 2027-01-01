@@ -593,7 +593,7 @@ export class Catalog {
   field(table: Table, name: string): Field {
     const field = table.fields.find((f) => f.name === name)
     if (!field && table.masked?.some((m) => m.name === name)) throw new UserError(`「${name}」的內容已經遮住，不能用來搜尋、篩選、排序、統計或修改。`, 403)
-    if (!field) throw new UserError(`「${table.name}」沒有「${name}」這個欄位。`, 404)
+    if (!field) throw new UserError(`「${table.name}」沒有「${name}」這個欄位，或沒有開放給你看。`, 404)
     return field
   }
 
