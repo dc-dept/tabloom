@@ -723,7 +723,7 @@ const claimsOn = (table: string, field: string, ids: string[]) => {
 /** 和資料庫無關的 API：誰能用。admin 是只有系統管理員，me 是登入的人，open 是還沒登入也能用，key 是只認金鑰，登入了也不能用（內容見 data.test.ts）。 */
 const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
   'GET /api/version': ['open'],
-  'GET /api/v1/access': ['key'], 'GET /api/v1/connect': ['key'], 'POST /api/v1/connect': ['key', { way: 'account', system: 'x', purpose: 'x' }],
+  'GET /api/v1/access': ['key'], 'POST /api/v1/access/report': ['key', { day: '2027-01-01', tables: [], outside: [] }], 'GET /api/v1/connect': ['key'], 'POST /api/v1/connect': ['key', { way: 'account', system: 'x', purpose: 'x' }],
   'GET /api/me': ['open'], 'PUT /api/me/display': ['me', { mode: 'dark', size: 100, density: 'normal', theme: null }], 'PUT /api/me/toured': ['me', { chapter: null }], 'GET /api/me/ai': ['me'], 'PUT /api/me/ai': ['me', { on: false }], 'PUT /api/brand': ['admin', { name: '', color: null, logo: null }], 'POST /api/login': ['open'], 'GET /api/auth/oidc/login': ['open'],
   'GET /api/playground': ['admin'], 'POST /api/playground/reset': ['admin', { tables: [] }],
   'GET /api/backup': ['admin'], 'PUT /api/backup': ['admin'],
@@ -1237,6 +1237,9 @@ test('金鑰只讀得到選好的表格，也不能拿來做別的事', async ()
   }
   await look('列出表格', await ask('GET', '/api/v1/tables'), [])
   await look('誰看得到', await ask('GET', '/api/v1/access'), [])
+  // 回報時猜欄位名稱：只會說沒有開放，不會說真的有沒有這一欄。
+  const guess = async (table: string, field: string) => JSON.parse((await ask('POST', '/api/v1/access/report', { day: new Date(now()).toISOString().slice(0, 10), tables: [{ name: table, people: 1, rows: 1, fields: [field] }], outside: [] })).text.replaceAll(table, '表').replaceAll(field, '欄')) as object
+  expect(await guess('薪資', '月薪')).toEqual(await guess('沒有這張表', '亂猜的'))
   // 「連結欄位.對方的欄位」：連過去的客戶與薪資都沒有開放。
   const across = ['客戶.名稱', '客戶.電話', '參與.電話', '薪等.名稱', '薪等.金額', '薪等.職稱', '薪級.金額']
   const names = [...new Set([...across, ...FIELDS, ...tables.flatMap((t) => t.fields.map((f) => f.name))])]

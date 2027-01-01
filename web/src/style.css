@@ -3402,6 +3402,7 @@ button.soft:hover:not(:disabled) { border-color: var(--accent); background: var(
 .joined-form label.toggle { display: flex; gap: 8px; margin: 0; } .joined-form .toggle input { flex: none; width: auto; margin-top: 4px; } .joined-form .toggle .hint { display: block; color: var(--muted); } .joined-form fieldset { min-width: 0; margin: 0; padding: 0; border: 0; } .joined-form legend { padding: 0 0 6px; color: var(--muted); }
 .joined .todo-body h2 .hint { font-size: 15px; }
 .joined-review { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; color: var(--muted); }
+.joined-review:has(.warn-text) { padding: 8px 12px; border-radius: 9px; background: var(--warn-soft); color: var(--text); } .joined-review .warn-text { margin: 0; padding: 0; list-style: none; }
 
 /* 傳上來的檔案：一份一行，內容點開才看。 */
 .originals { display: grid; margin: 0; padding: 0; list-style: none; } .originals > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 8px 0; border-bottom: 1px solid var(--line); } .originals > li > :is(p, .original-inside) { flex: 1 1 100%; margin: 0; }

@@ -23,6 +23,7 @@ export function useLinkDuties(api: DatabaseApi | null, db: string | undefined): 
   return news.map((n) => ({ key: `link ${n.why} ${n.kind} ${n.id} ${n.table ?? ''}`, count: 1, open: () => { location.hash = linksHref(db!, n.why === 'draft' ? n.id : n.why === 'ready' ? keyAt(n.kind, n.id) : 'list') }, text: {
     decide: `${short(n.who)} 申請讓「${n.system}」接進來`, ready: `「${n.system}」核可了，可以拿金鑰`, refused: `「${n.system}」的申請沒有核可`, draft: `AI 準備好「${n.system}」的申請，看過再送出`,
     soon: `「${n.system}」${n.at ? `${day(n.at)} ` : ''}到期`, expired: `「${n.system}」到期了，對方連不進來`, paused: `「${n.system}」停用了，對方連不進來`, gone: `負責「${n.system}」的人離開了，要接手嗎？`, review: `「${n.table ?? ''}」變成重要的表了，「${n.system}」還在用，要留著嗎？`,
+    astray: `「${n.system}」沒有照權限給人看`, silent: `「${n.system}」好幾天沒有回報給誰看了`,
   }[n.why] }))
 }
 
@@ -86,6 +87,16 @@ const tookText = (l: Link) => {
   return l.took.length ? `${TOOK_DAYS} 天拿了 ${rows.toLocaleString('zh-TW')} 筆` : l.usedAt ? `${TOOK_DAYS} 天沒有拿資料的紀錄` : ''
 }
 
+/** 對方有沒有照名單。數字是它自己回報的，tabloom 只能核對對不對得上。 */
+function Spot({ spot }: { spot: NonNullable<Link['spot']> }) {
+  const names = (f: string[] = []) => (f.length ? f.map((n) => `「${n}」`).join('、') : '你看不到的欄位')
+  const said = [...spot.found.map((f) => (f.why === 'outside' ? `「${f.table}」有 ${f.count!.toLocaleString('zh-TW')} 次給沒有權限的人看`
+    : f.why === 'table' ? `還存著沒有開放的「${f.table}」` : `「${f.table}」還存著${f.why === 'sealed' ? '機密的' : '沒有開放的'}${names(f.fields)}`)),
+    ...(spot.hiddenFound ? [`你看不到的表還有 ${spot.hiddenFound} 項`] : []),
+    ...(spot.late ? [spot.day ? `${day(spot.day)} 之後沒有再回報給誰看` : '拿了名單，還沒有回報過給誰看'] : [])]
+  return said.length > 0 && <div className="joined-review"><ul className="warn-text">{said.map((s) => <li key={s}>{s}</li>)}</ul><span>請對方改好；不改就先停用。</span></div>
+}
+
 function Given({ link, got, tables, onCopied }: { link: Link; got: Handed; tables: Table[]; onCopied: () => void }) {
   if (got.connection) return <Connection {...got.connection} onCopied={onCopied} />
   if (link.kind === 'read') return <Key name={link.system} token={got.token!} onCopied={onCopied} />
@@ -140,11 +151,14 @@ function Row({ link: l, onDone, onGiven, onChange }: { link: Link; onDone: (said
       {l.state === 'fresh' && can('token') ? <button className="todo-fix" disabled={take.busy} title={take.error || undefined} onClick={() => take.run()}>{take.error ? '失敗，再試一次' : l.kind === 'account' ? '拿帳號密碼' : '拿金鑰'}</button> : null}
       {l.unkept.length > 0 && <div className="joined-review"><span>{l.unkept.map((g) => `「${g.table}」`).join('、')}後來變成重要的表。{can('keep') ? '還要讓它用嗎？' : `等 ${[...new Set(l.unkept.flatMap((g) => g.who.map(short)))].join('或')} 決定要不要留著，先照常能用。`}</span>
         {can('keep') && <><RemoveButton label={`留著${name}`} text="留著" action={run((k) => api.actLink(k, l.id, 'keep'), `${name}留著，照常能用。`)} />{can('pause') && <RemoveButton label={`停掉${name}`} text="停用" confirm="對方會馬上連不進來，確定？" action={run((k) => api.actLink(k, l.id, 'pause'), `${name}停用了，隨時可以恢復。`)} />}</>}</div>}
+      {l.spot && <Spot spot={l.spot} />}
       {(l.acts.length > 0 || !!l.took?.length) && <details className="joined-more"><summary aria-label={`${l.acts.length ? '管理' : '看'}${name}`}>{l.acts.length ? '管理' : '看'}</summary>
         {l.purpose && <p>{l.purpose}</p>}
         {l.tables.length > 0 && <Scope tables={l.tables} />}
         {!!l.took?.length && <table className="joined-took"><caption>{TOOK_DAYS} 天拿了什麼</caption><thead><tr><th scope="col">表</th><th scope="col">次數</th><th scope="col">筆數</th></tr></thead>
           <tbody>{l.took.map((t) => <tr key={t.table}><th scope="row">{t.table}</th><td>{t.times.toLocaleString('zh-TW')}</td><td>{t.rows ? t.rows.toLocaleString('zh-TW') : '只拿合計或連過去'}</td></tr>)}</tbody></table>}
+        {l.spot?.day && <table className="joined-took"><caption>{day(l.spot.day)} 給誰看（對方回報）</caption><thead><tr><th scope="col">表</th><th scope="col">幾個人</th><th scope="col">筆數</th></tr></thead>
+          <tbody>{l.spot.tables.map((t) => <tr key={t.name}><th scope="row">{t.name}</th><td>{t.people.toLocaleString('zh-TW')}</td><td>{t.rows.toLocaleString('zh-TW')}</td></tr>)}</tbody></table>}
         {l.oldUntil && <p className="hint">換過金鑰，舊的還能用到 {day(l.oldUntil)}。{can('cut') && <RemoveButton label={`停掉${name}舊的金鑰`} text="現在就停掉" confirm="還在用舊的會馬上斷線，確定？" action={run((k) => api.actLink(k, l.id, 'cut'), `${name}舊的金鑰停掉了。`)} />}</p>}
         <div className="todo-acts">
           {can('take') && <RemoveButton label={`接手${name}`} text="由我接手" confirm="對方不用改，之後由你負責，確定？" action={run((k) => api.actLink(k, l.id, 'take'), `${name}由你接手了。離開的人知道金鑰，建議換一把。`)} />}

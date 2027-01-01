@@ -17,6 +17,7 @@ import { MemberKeys } from './ai/assistant.ts'
 import { Auth } from './account/auth.ts'
 import { Idle } from './care/idle.ts'
 import { Handouts } from './ai/handouts.ts'
+import { SpotChecks } from './ai/spotChecks.ts'
 import * as gone from './table/gone.ts'
 import { Plans } from './table/plans.ts'
 import { markBefore } from './ai/aiAccess.ts'
@@ -201,6 +202,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
   const sorting = new Sorting(pool, platform !== null)
   const registrar = new Registrar(pool, databases)
   const handoff = new Handoff(pool, prefs)
+  const spots = new SpotChecks(pool)
   const handouts = new Handouts(pool)
   const idle = new Idle(pool, managed, () => registrar.policy(), sender.mails ? async (user, db, message) => {
     const { rows: [u] } = await pool.query<{ email: string }>('select email from tabloom.users where id = $1 and active', [user])
@@ -228,7 +230,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
   if (platform) await markBefore(pool)
   const programs = new Programs(pool)
   const advice = new AdviceBook(pool, secret)
-  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await projections.purge(); await trash.purge(); await history.purge(); await comments.purge(); await watches.purge(); await usage.purge(); await feedback.purge(); await registrar.purge(); await proposals.purge(); await automations.purge(); await sprouts.purge(); await plans.purge(); await reports.purge(); await missing.purge(); await missions.purge(); await org.purge(); await handouts.purge() }
+  const purgeAll = async () => { await memberKeys.purge(); await advice.purge(); await projections.purge(); await trash.purge(); await history.purge(); await comments.purge(); await watches.purge(); await usage.purge(); await feedback.purge(); await registrar.purge(); await proposals.purge(); await automations.purge(); await sprouts.purge(); await plans.purge(); await reports.purge(); await missing.purge(); await missions.purge(); await org.purge(); await handouts.purge(); await spots.purge() }
   await purgeAll()
   /** 刪除超過 7 天的表格這時才真的刪除；連不上、還有別的程式用到的，下次再試。 */
   const purgeTables = async () => {
@@ -316,7 +318,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
   }
 
   return {
-    platform, auth, memberKeys, registrar, databases, idle, handouts, programs, metaOf, CONFLICTS, explainError, history, trash, fresh, tryHeld, projections, prefs,
+    platform, auth, memberKeys, registrar, databases, idle, handouts, spots, programs, metaOf, CONFLICTS, explainError, history, trash, fresh, tryHeld, projections, prefs,
     suspects, missions, advice, missing, measures, reports, app: app as unknown as Server, /** 給外部程式用的 API，不在 shared/api.ts。 */ outside: app, open, pool, url, COOKIE, secure, oidc, sprouts, adminOnly, sessionToken, readCookie, site, remember, ordering,
     voice, wishes, siteName, assistant, backup, restart, staff, handoff, groups, org, reviews, usage, hostFile, version, feedback, sorting, ideas, playground, playgroundDaily,
     provisioner, orders, requests, automations, hooks, plans, comments, proposals, pictures, files, originals, presence, watches, openAs, ai, deliveries, teams, pins,

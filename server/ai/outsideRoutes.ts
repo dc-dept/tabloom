@@ -9,6 +9,7 @@ import { isMemberToken, repeated, unusedLines, suspicious, readItems, taken, typ
 import { PLAIN } from '../../shared/account/theme.ts'
 import { isEmail } from '../../shared/account/people.ts'
 import { writer } from './writing.ts'
+import type { SpotReport } from '../../shared/ai/integration.ts'
 import { audienceOf, NO_LISTS } from '../access/audience.ts'
 import { importantTables, tablesKeptBy } from '../access/gates.ts'
 import { readAsks } from './asks.ts'
@@ -33,7 +34,7 @@ import { careOf } from '../care/care.ts'
 import { checkAnswer, checkInput, type CheckRequest } from './check.ts'
 import { checkRefs, hasRefs } from '../access/seen.ts'
 import { DAYS, tableOid } from '../row/trash.ts'
-import { type Touched, object } from '../formats.ts'
+import { type Touched, list, name, object } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
 /** 每把金鑰每分鐘最多查詢幾次。 */
@@ -51,7 +52,7 @@ function writable(schema: object, { keyword, instancePath }: { keyword: string; 
 export const outsideRoutes = (ctx: Context) => {
   const perform = writer(ctx)
   const {
-  pool, url, platform, auth, memberKeys, registrar, databases, idle, handouts, programs, metaOf: insideOf, CONFLICTS, explainError, history, trash, fresh, tryHeld,
+  pool, url, platform, auth, memberKeys, registrar, databases, idle, handouts, spots, programs, metaOf: insideOf, CONFLICTS, explainError, history, trash, fresh, tryHeld,
   projections, prefs, suspects, advice, missing, measures, reports, sorting, outside: app, open, home, rowLink, load, mentionsUnseen, writeLogged, checkRemoval, guard, followAll,
   automate, changed, propose, setStage, linkTo, canCreate, newTable, makes, originals, pictures, files,
   } = ctx, connect = connecting(ctx)
@@ -145,7 +146,7 @@ export const outsideRoutes = (ctx: Context) => {
     const read: Caller['read'] = async (run) => {
         const cat = counted(forMe(await Catalog.load(target, schema, metaOf(pool, database, '0', key)), '0'), database, null)
         // 金鑰不是某個人，所以不給同事的 email。
-        return handing(database, 'read', key)({ db: target, cat, link: rowLink(database), care: async (t) => ({ ...await careOf(pool, target, cat, t, { database, user: '0' }), who: null }), audience: async (asked) => audienceOf(target, cat, await databases.readers(database), async (user) => (await databases.connect(database, user)).pool, asked) }, run)
+        return handing(database, 'read', key)({ db: target, cat, link: rowLink(database), care: async (t) => ({ ...await careOf(pool, target, cat, t, { database, user: '0' }), who: null }), report: (input) => spots.report(database, key, cat, input), audience: async (asked) => { await spots.listed(database, key); return audienceOf(target, cat, await databases.readers(database), async (user) => (await databases.connect(database, user)).pool, asked) } }, run)
       }
     return { can: { write: false, create: false, history: false, tell: false }, personal: false, measures: deskAt(database, null, read), read, tell: async () => { throw new UserError(NOBODY, 403) }, save: refused, create: refused, reshape: refused, remove: refused, rescue: refused, share: refused, doubts: refused, advise: refused, changes: async () => { throw new UserError(NO_HISTORY, 403) } }
   }
@@ -559,6 +560,13 @@ export const outsideRoutes = (ctx: Context) => {
     const { version, tables, lists } = await r.audience()
     return { version, tables, lists }
   }))
+  const counts = { type: 'integer', minimum: 0, maximum: 1_000_000_000 }
+  app.post<{ Body: SpotReport }>('/api/v1/access/report', { config: open, schema: { body: object({ day: { type: 'string', format: 'date' },
+    tables: list(object({ name, people: counts, rows: counts, fields: list(name, 2000) }, ['name', 'people', 'rows', 'fields']), 1000), outside: list(object({ name, count: counts }, ['name', 'count']), 1000) }, ['day', 'tables', 'outside']) } },
+    async (req, reply) => (await callerAt(req, reply, {})).read(async (r) => {
+      if (!r.report) throw NO_LISTS()
+      return r.report(req.body)
+    }))
   app.get('/api/v1/measures', { config: open }, async (req, reply) => (await caller(req, reply)).measures!.list())
   app.post<{ Body: MeasureInput }>('/api/v1/measures/work', { config: open, schema: { body: measureInput(true) } }, async (req, reply) => (await callerAt(req, reply, req.body)).measures!.work(req.body))
   app.post<{ Body: MeasureTell }>('/api/v1/measures/suggest', { config: open, schema: { body: measureTell(true) } }, async (req, reply) => {

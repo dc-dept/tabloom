@@ -18,6 +18,7 @@ import type { Desk, MeasureInput, MeasureTell } from '../measure/desk.ts'
 import { MISSING_LENGTH } from './missing.ts'
 import { sortInput, type SortInput } from '../platform/sorting.ts'
 import { type Audience, NO_LISTS } from '../access/audience.ts'
+import type { SpotReport } from '../../shared/ai/integration.ts'
 import { within } from '../site.ts'
 import { answerCode, nothing, sourceOf, tablesBehind, totalText, type Source } from './source.ts'
 import { canSpread, codesOf, filterSql, getRow, groupTotals, linksTo, listRows, similarValues, type Params } from '../row/rows.ts'
@@ -42,6 +43,8 @@ export interface Reader {
   /** 誰負責、多久前更新；共用的金鑰不屬於誰，所以沒有 who。 */
   /** 誰看得到這幾欄、這幾筆；只有給其他系統的查詢金鑰有。 */
   audience?: (asked?: { table: Table; fields: Field[] }) => Promise<Audience>
+  /** 收下對方回報的看的情況，說出哪裡沒有照名單。 */
+  report?: (input: SpotReport) => Promise<object>
   care: (table: Table) => Promise<{ who: string | null; at: string | null; outside: boolean; made?: { program: string } }>
 }
 
