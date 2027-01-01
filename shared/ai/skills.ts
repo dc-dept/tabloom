@@ -41,6 +41,8 @@ export interface SkillDetail extends SkillItem {
 }
 
 export interface SkillApi {
+  /** 內建的步驟裡他做得到的。 */
+  'GET /databases/:db/built-in-skills': { gives: { skills: (SkillText & { key: string })[] } }
   'GET /databases/:db/skills': { gives: { skills: SkillItem[] } }
   'POST /databases/:db/skills': { sends: SkillText; gives: { id: string } }
   'GET /databases/:db/skills/:id': { gives: SkillDetail }

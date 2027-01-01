@@ -531,6 +531,7 @@ export const databaseApi = (db: string) => {
     reopenReport: (id: string) => changed(request('POST /databases/:db/reports/:id/done', { db, id }, { undo: true })),
     /** 同事透過 AI 查不到的。 */
     skills: () => request('GET /databases/:db/skills', { db }),
+    builtInSkills: () => request('GET /databases/:db/built-in-skills', { db }),
     skill: (id: string) => request('GET /databases/:db/skills/:id', { db, id }),
     addSkill: (text: SkillText) => changed(request('POST /databases/:db/skills', { db }, text)),
     changeSkill: (id: string, base: number, { name, when, steps }: SkillText) => changed(request('PUT /databases/:db/skills/:id', { db, id }, { base, name, when, steps })),

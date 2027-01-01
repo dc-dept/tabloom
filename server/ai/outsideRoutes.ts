@@ -30,6 +30,7 @@ import { explainViolation } from '../table/rules.ts'
 import * as schemaOps from '../table/schema.ts'
 import { filing, type FindInput, type OpenInput } from './filing.ts'
 import { skillDesk } from './skills.ts'
+import { builtInOf } from './skillRoutes.ts'
 import type { SkillText } from '../../shared/ai/skills.ts'
 import { deskFor, type MeasureInput, type MeasureTell } from '../measure/desk.ts'
 import { careOf } from '../care/care.ts'
@@ -57,7 +58,7 @@ export const outsideRoutes = (ctx: Context) => {
   pool, url, platform, auth, memberKeys, registrar, databases, idle, handouts, spots, programs, metaOf: insideOf, CONFLICTS, explainError, history, trash, fresh, tryHeld,
   projections, prefs, suspects, advice, missing, measures, skills, reports, sorting, outside: app, open, home, rowLink, load, mentionsUnseen, writeLogged, checkRemoval, guard, followAll,
   automate, changed, propose, sharing, setStage, stager, linkTo, canCreate, newTable, makes, originals, pictures, files,
-  } = ctx, connect = connecting(ctx)
+  } = ctx, connect = connecting(ctx), builtIn = builtInOf(ctx)
   /** 從這裡出去的一律看不到標成機密的欄位。insideOf 只給程式寫入時找欄位用，讀到的內容不能回給對方。 */
   const metaOf: Context['metaOf'] = (...from) => { const meta = insideOf(...from); meta.outside = true; return meta }
   /** 每把金鑰每分鐘的次數，免得一個寫錯的程式拖慢大家。 */
@@ -286,7 +287,7 @@ export const outsideRoutes = (ctx: Context) => {
       return run()
     }
     const refused = async (): Promise<never> => { throw new UserError(platform ? NOT_OPENED : NOT_ALLOWED, 403) }
-    return { can: { write: key.write, create: key.create, history: true, tell: true, connect: true, files: true, skills: true }, skills: skillDesk(skills, { database, user: me.id }, (id) => `${home}#${encodeURIComponent(database)}?skills=${id}`), connect: connect({ database, me }, read), ...(platform && { platform: true as const }), personal: true, user: me.id, read, measures: deskAt(database, me.id, read), tell: (input) => tellFor(key, input),
+    return { can: { write: key.write, create: key.create, history: true, tell: true, connect: true, files: true, skills: true }, skills: skillDesk(skills, { database, user: me.id }, (id) => `${home}#${encodeURIComponent(database)}?skills=${id}`, () => builtIn({ params: { db: database }, me })), connect: connect({ database, me }, read), ...(platform && { platform: true as const }), personal: true, user: me.id, read, measures: deskAt(database, me.id, read), tell: (input) => tellFor(key, input),
       files: { find: async (input) => fromFiles.find(read, await seatOf(key), filesLink(database), input), open: async (input) => fromFiles.open(read, await seatOf(key), input) },
       lately: async () => {
         const settled = await memberKeys.settled({ database, user: me.id })
