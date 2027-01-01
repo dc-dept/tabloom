@@ -446,6 +446,8 @@ export const databaseApi = (db: string) => {
     /** db 是要搬去的那一個。 */
     relocate: (data: RelocateRequest) => { const sent = request('POST /databases/:db/moves', { db }, data); return data.check ? sent : changed(sent) },
     undoBooks: (tables: BooksDone['tables']) => changed(request('POST /databases/:db/books/undo', { db }, { tables })),
+    bomList: (table: string, by: string, search: string, signal?: AbortSignal) => request('GET /databases/:db/tables/:table/bom', { db, table }, undefined, { query: { by, search }, signal }),
+    bom: (table: string, id: string, by: string, up: boolean, signal?: AbortSignal) => request('GET /databases/:db/tables/:table/rows/:id/bom', { db, table, id }, undefined, { query: { by, ...(up && { up: '1' as const }) }, signal }),
     familyList: (table: string, search: string, signal?: AbortSignal) => request('GET /databases/:db/tables/:table/family', { db, table }, undefined, { query: { search }, signal }),
     familyRows: (table: string, id: string, signal?: AbortSignal) => request('GET /databases/:db/tables/:table/rows/:id/family', { db, table, id }, undefined, { signal }),
     backlinks: (table: string, id: string) => request('GET /databases/:db/tables/:table/rows/:id/backlinks', { db, table, id }),

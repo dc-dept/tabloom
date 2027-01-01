@@ -337,7 +337,7 @@ export const createEditing = ({
     to.hash = [db, table].map(encodeURIComponent).join('/') + (said && `?${said}`)
     return to.href
   }
-  const rowLink = (db: string) => (table: string, row?: string, answer?: string) => linkTo(db, table, row !== undefined ? { row } : answer !== undefined ? { answer } : {})
+  const rowLink = (db: string) => (table: string, row?: string, answer?: string, bom?: Record<string, string>) => linkTo(db, table, bom && row !== undefined ? { bom: bom.bom!, row, ...bom } : row !== undefined ? { row } : answer !== undefined ? { answer } : {})
 
   /** 負責這張表、也能改內容的人。 */
   const makes = (t: Table) => t.can.alter && t.can.update && !!t.primaryKey

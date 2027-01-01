@@ -16,6 +16,7 @@ import type { Entry } from '../row/history.ts'
 import { UserError } from '../errors.ts'
 import { filled, keyOf } from '../table/rules.ts'
 import { codesOf, getRows, holdAdd, holdsAdd, labelOf, oddValue, saveCells, valueExpr } from '../row/rows.ts'
+import { checkCircle } from '../row/circle.ts'
 import { addField, createTable } from '../table/schema.ts'
 
 const fold = (s: string) => s.trim().toLowerCase()
@@ -295,6 +296,7 @@ async function insertAll(tx: pg.PoolClient, cat: Catalog, table: Table, fields: 
       [pairs.map((p) => p[0]), pairs.map((p) => p[1])])
   }
   if (cells.length) await saveCells(tx, cat, table, at.map((i, n) => ({ id: rows[n]!.id, values: Object.fromEntries(cells.map((c) => [c.name, c.checkbox ? c.column[i] === 'true' : c.column[i] ?? null])) })))
+  if (table.primaryKey) await checkCircle(tx, cat, table, rows.map((r) => r.id), fields.map((f) => f.name))
   return table.primaryKey ? rows.map((r) => r.id) : null
 }
 

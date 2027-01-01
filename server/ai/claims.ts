@@ -15,7 +15,7 @@ export interface Token {
 }
 
 /** 全形數字、逗號與百分比都換成半形再找。 */
-export const plainText = (text: string) => text.normalize('NFKC').replace(/−/g, '-')
+export const plainText = (text: string) => text.replace(/(\d)，(?=\d)(?!\d{3}(?!\d))/g, '$1, ').normalize('NFKC').replace(/−/g, '-')
 
 const HAN: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 }
 const TENS: Record<string, number> = { 十: 10, 百: 100, 千: 1000 }
@@ -55,6 +55,8 @@ export function tokensIn(text: string): Token[] {
   for (const m of [...rest.matchAll(/https?:\/\/[!-'*-~]+/g)]) rest = blank(rest, m.index, m.index + m[0].length)
   // 「EQ-005」「CT-011」這種編號裡的數字也不是；編號對不對，可以整個當成文字核對。
   for (const m of [...rest.matchAll(/(?<![A-Za-z0-9])[A-Za-z]{1,10}[-_]?\d+(?:[-_]\d+)*(?![\d.,]*\d|\s*%)/g)]) rest = blank(rest, m.index, m.index + m[0].length)
+  // 「零件」的零不是 0。
+  for (const m of [...rest.matchAll(/一?零(?=件|組件|配件)/g)]) rest = blank(rest, m.index, m.index + m[0].length)
   // 「1. 2. 3.」的編號；要從 1 開始一路接下去才算，免得把內容當成編號。
   let next = 1
   for (const m of [...rest.matchAll(/^([ \t>*#-]*)(\d{1,2})([.)、])(?=\s|\D)/gm)]) {

@@ -1,3 +1,4 @@
+import { checkCircle } from './circle.ts'
 import type pg from 'pg'
 import { groupBy } from '../../shared/table/spread.ts'
 import type { CellValue, DeletedRow, Row, Table } from '../../shared/types.ts'
@@ -344,7 +345,9 @@ export class Trash {
       await tx.query(
         `update ${cat.ref(source)} s set ${quote(field.name)} = l.id from unnest($1::text[], $2::text[]::${field.pgType}[]) as l(source, id)
           where s.${quote(field.name)} is null and s.${quote(source.primaryKey)}::text = l.source`, [pairs.map((p) => p[0]), pairs.map((p) => p[1])])
+      await checkCircle(tx, cat, source, pairs.map((p) => p[0]), [field.name])
     }
+    await checkCircle(tx, cat, table, restored.map((r) => r.id), names)
     const details = new Set<number>()
     for (const [detail] of detailsOf(table)) {
       const oid = await tableOid(tx, cat, detail)

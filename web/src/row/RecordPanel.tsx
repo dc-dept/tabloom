@@ -13,7 +13,8 @@ import { between, dayKey, parseDay, plusDays } from '../view/Calendar.tsx'
 import { ENDS, isInOut, PICTURES, RETURN, STARTS, stockOf } from '../ui/names.ts'
 import { Attachments } from './attachments.tsx'
 import { At, pictureOf, Thumb } from './pictures.tsx'
-import { linkTo, togetherHref } from '../ui/place.ts'
+import { bomHref, linkTo, togetherHref } from '../ui/place.ts'
+import { bomsOf } from '../../../shared/view/bom.ts'
 import { familyOf } from '../../../shared/view/family.ts'
 import { bareName } from '../../../shared/learn/templates.ts'
 import { PeerNote } from '../account/Peers.tsx'
@@ -232,6 +233,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
   /** 連到這一筆的都放在同一頁改。 */
   const family = tables.some((t) => t.name === table.name) ? familyOf(tables, table.name) : []
   const related = backlinks.filter((b) => b.total > 0).length
+  const boms = bomsOf(tables, table.name).filter((b) => backlinks.some((l) => l.table === b.table.name && l.total > 0))
   /** 帶到留言。相關資料還在讀的時候內容會往下推，所以五秒內一直對準；一開始操作就放手。 */
   const toTalk = () => {
     const stop = new AbortController(), go = () => form.current?.querySelector('.comments')?.scrollIntoView({ block: 'start' })
@@ -276,6 +278,7 @@ export function RecordPanel({ order, manager, table, row, preset, serial, more, 
       {row?.id && table.primaryKey && <RowReports key={`said ${row.id}`} db={db} table={table} row={row.id} onDone={(text) => onRelated?.(text)} />}
       {reply !== undefined && <p className="notice" role="note">{reply}</p>}
       {row?.id && family.length > 0 && related > 0 && <a className="button family-go" href={togetherHref(db, table.name, row.id)} {...jump}>和{family.slice(0, 2).map((p) => `「${bareName(p.table.name)}」`).join('')}{family.length > 2 && `等 ${family.length} 張表`}一起改</a>}
+      {row?.id && boms.map((b) => <a key={b.table.name} className="button family-go" href={bomHref(db, table.name, b.table.name, { row: row.id!, up: !backlinks.some((l) => l.table === b.table.name && l.field === b.parent.name && l.total > 0) })} {...jump}>一層一層展開{boms.length > 1 && `（${b.table.name}）`}</a>)}
       {row?.id && table.primaryKey && (
         <p className="panel-tools">
           {OPS[table.fields.find((f) => f.name === table.primaryKey)!.kind].includes('is') && (
