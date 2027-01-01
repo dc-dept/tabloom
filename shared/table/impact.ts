@@ -9,8 +9,8 @@ export type How = keyof typeof HOW
 /** 換類型時會拿掉的；其他的（例如分組）照樣能用。 */
 const RESET: How[] = ['filter', 'color', 'chart']
 
-export type UseKind = 'view' | 'report' | 'form' | 'across' | 'base' | 'automation' | 'field' | 'ask' | 'gate'
-/** 用到這一欄的地方。base 是「全部資料」自己的設定；ask 是請大家確認，gate 是修改要先經過同意。 */
+export type UseKind = 'view' | 'report' | 'form' | 'across' | 'base' | 'automation' | 'field' | 'ask' | 'gate' | 'measure'
+/** 用到這一欄的地方。base 是「全部資料」自己的設定；ask 是請大家確認，gate 是修改要先經過同意，measure 是大家共用的算法。 */
 export interface Use {
   kind: UseKind; table: string; name: string; how: How[]
   /** 不是直接用到，而是用到會跟著刪除的這一欄；空白是看不到它叫什麼。 */
@@ -44,7 +44,7 @@ export const aboutText = (n: number) => (n < 5 ? '不到 5 位' : `${n} 位以�
 /** 換類型時會受影響的。 */
 export const resetBy = (uses: Use[]) => uses.flatMap((u): Use[] => {
   if (u.through !== undefined || u.kind === 'field' || u.kind === 'ask' || u.kind === 'gate') return []
-  const how = u.kind === 'automation' ? u.how : u.how.filter((h) => RESET.includes(h))
+  const how = u.kind === 'automation' || u.kind === 'measure' ? u.how : u.how.filter((h) => RESET.includes(h))
   return how.length || u.kind === 'across' ? [{ ...u, how: how.length ? how : u.how }] : []
 })
 export const outsiders = (i: Impact) => i.readers.length + i.unseen.ai

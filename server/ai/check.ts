@@ -1,7 +1,9 @@
+import type { MeasureInput } from '../measure/desk.ts'
 import type { CellValue, Field, Total } from '../../shared/types.ts'
 import { groupFilter } from '../ask/answer.ts'
 import { decimal, matches, placesOf, plainText, sameDate, shift, tokensIn, type Token } from './claims.ts'
-import { find, getRecord, queryInput, queryTable, type Caller, type DataQuery, type Reader } from './data.ts'
+import { bomClaim, checkBom, type BomClaim, type BomFound } from './structure.ts'
+import { find, getRecord, queryInput, queryTable, type Caller, type DataQuery, type Reader, measureRecipe } from './data.ts'
 import { explainPgError, UserError } from '../errors.ts'
 import { answerCode, dayOf, numberText, type Source } from './source.ts'
 
@@ -16,9 +18,17 @@ export interface Claim extends Pick<DataQuery, 'filters' | 'match' | 'related' |
   calc?: keyof typeof CALC
   of?: number[]
   table?: string
+  /** 用共用的算法算的。 */
+  measure?: string
+  /** 沒有共用的算法，這次自己寫的。 */
+  recipe?: MeasureInput['recipe']
+  from?: string
+  to?: string
   id?: string
   field?: string
   op?: Op
+  /** 用 expand_bom 查到的。 */
+  structure?: BomClaim
   group?: string
 }
 export interface CheckRequest { answer: string; question?: string; numbers?: Claim[] }
@@ -32,10 +42,13 @@ export const checkInput = (lenient = false) => {
     numbers: { type: 'array', maxItems: MAX, description: `回答裡每一個數字與日期的依據，一個一項，最多 ${MAX} 項。查詢的條件照當時用 query_table 查的寫`, items: { type: 'object', additionalProperties: false, required: ['text'], properties: {
       text: { type: 'string', minLength: 1, maxLength: 500, description: '從回答裡一字不改抄下那個數字，連同單位，例如「12 台」；同一個數字出現在好幾個地方、意思不同時多抄幾個字。也可以核對名稱或狀態，要和那一格的內容完全相同' },
       table: { type: 'string', maxLength: 200, description: '從哪張表查的' },
+      measure: { type: 'string', maxLength: 60, description: '用 work_measure 算的時候寫算法的名稱，不必寫 table；from、to、filters 照當時的寫，分開算的那一組寫成 filters' },
+      recipe: { ...measureRecipe(lenient), description: '用 work_measure 的 recipe 算的時候照當時的寫' },
+      from: { type: 'string', maxLength: 10, description: '用 measure 時從哪一天' }, to: { type: 'string', maxLength: 10, description: '用 measure 時到哪一天，包含這一天' },
       id: { type: 'string', maxLength: 1000, description: '數字是某一筆的內容時，寫那一筆的 id，並用 field 說是哪一欄' },
       field: { type: 'string', maxLength: 400, description: '哪個欄位；只算筆數時不必寫' },
       op: { type: 'string', enum: ['count', 'groups', 'sum', 'avg', 'min', 'max', 'checked', 'filled', 'empty'], description: '怎麼算的：count 是符合條件的筆數（沒有寫就是這個），groups 是分成幾組，其他是 field 的合計、平均等。寫 id 時不必寫' },
-      filters, match, related, search, days, groupBy,
+      filters, match, related, search, days, groupBy, structure: bomClaim(lenient),
       group: { type: 'string', maxLength: 1000, description: '用 groupBy 時，是哪一組，照 query_table 回傳的 group 寫；空白的那一組寫空字串' },
       calc: { type: 'string', enum: Object.keys(CALC), description: `由另外兩項算出來的：${Object.entries(CALC).map(([k, v]) => `${k} 是${v}`).join('；')}。由 tabloom 計算，不必寫 table。text 連同方向一起抄，例如「少 1,200 元」「增加 8%」` },
       of: { type: 'array', maxItems: 2, items: { type: 'integer', minimum: 1, maximum: MAX }, description: '用 calc 時，是 numbers 裡的第幾項和第幾項，從 1 開始' },
@@ -44,13 +57,14 @@ export const checkInput = (lenient = false) => {
   } }
 }
 
-interface Found { value: CellValue | string[]; f: Field | null; means: string; link: string; sources: Source[]; count?: boolean }
+interface Found { value: CellValue | string[]; f: Field | null; means: string; link: string; sources: Source[]; count?: boolean; structure?: BomFound }
 
 const KEYED: Op[] = ['count', 'groups']
 /** 照依據重新查一次。權限、找不到時怎麼說，都和 query_table、get_row 完全一樣。 */
 async function look(reader: Reader, claim: Claim): Promise<Found> {
   const { table, id, field, op = field === undefined ? 'count' : undefined, group, filters, match, related, search, days, groupBy } = claim
   if (table === undefined) throw new UserError('沒有寫依據：從資料查到的要寫 table，由另外兩項算出來的要寫 calc 與 of，使用者說的條件要寫 given。')
+  if (claim.structure) { const structure = await checkBom(reader, table, claim.structure, claim.text); const { value, means, link, sources } = structure; return { value, f: null, means, link, sources, count: !['unused', 'loop'].includes(claim.structure.what ?? ''), structure } }
   const known = find(reader.cat, table), fieldOf = (name: string) => known.fields.find((f) => f.name === name) ?? null
   if (id !== undefined) {
     if (field === undefined) throw new UserError('有寫 id 時，要用 field 說是哪一欄。')
@@ -138,7 +152,8 @@ const datesIn = (claim: Claim) => [claim.filters, ...(claim.related ?? []).map((
 interface Problem { text: string; why: string; actual?: string; means?: string }
 
 export async function checkAnswer(caller: Caller, { answer: written, question = '', numbers = [] }: CheckRequest) {
-  const answer = plainText(written), asked = plainText(question), tokens = tokensIn(answer)
+  const answer = plainText(written), asked = plainText(question)
+  let tokens = tokensIn(answer)
   const texts = numbers.map((c) => plainText(c.text).trim())
   const covered = new Set<Token>(), problems: Problem[] = [], notChecked: { text: string; why: string }[] = []
   const found: (Found | null)[] = numbers.map(() => null), good = numbers.map(() => false)
@@ -160,6 +175,12 @@ export async function checkAnswer(caller: Caller, { answer: written, question = 
 
   // 先照依據查。資料庫回報錯誤之後，同一次讀取就不能再用，所以從下一項重新開始。
   const errors: (string | null)[] = numbers.map(() => null)
+  for (const [i, { measure, recipe, from, to, filters }] of numbers.entries()) if (measure !== undefined || recipe) {
+    try {
+      const r = await caller.measures!.work({ name: measure, recipe, from, to, filters }) as { value: CellValue; unit?: string; how: string; summary: string; link: string; sources: Source[] }
+      found[i] = { value: r.value, f: { name: measure ?? '', kind: 'number', ...(r.unit && { look: { unit: r.unit } }) } as Field, means: `${r.summary}算法：${r.how}`, link: r.link, sources: r.sources }
+    } catch (e) { const said = e instanceof UserError ? e : explainPgError(e); if (!said) throw e; errors[i] = said.message }
+  }
   for (let i = 0; i < numbers.length;) {
     await caller.read(async (reader) => {
       // 一份草稿常常只問一兩張表，同一張表的負責人只查一次。
@@ -167,7 +188,7 @@ export async function checkAnswer(caller: Caller, { answer: written, question = 
       const once: Reader = { ...reader, care: (t) => { const k = known.get(t.name) ?? reader.care(t); known.set(t.name, k); return k } }
       while (i < numbers.length) {
         const at = i++, claim = numbers[at]!
-        if (claim.given || claim.calc) continue
+        if (claim.given || claim.calc || claim.measure !== undefined || claim.recipe) continue
         try { found[at] = await look(once, claim) } catch (e) {
           const said = e instanceof UserError ? e : explainPgError(e)
           if (!said) throw e
@@ -177,6 +198,10 @@ export async function checkAnswer(caller: Caller, { answer: written, question = 
       }
     })
   }
+
+  // 「軸承 6203」「葉輪 200」是名稱，裡面的數字不是在說有幾個。
+  const inNames = [...new Set(found.flatMap((f) => f?.structure?.names ?? []).map((n) => plainText(n).trim()))].filter((n) => /\d/.test(n) && /\D/.test(n)).flatMap((n) => placesOf(answer, n).map((at) => [at, at + n.length] as const))
+  tokens = tokens.filter((t) => !inNames.some(([from, to]) => t.start >= from && t.end <= to))
 
   const settle = (i: number, how: ReturnType<typeof compare>, where: Token[], actual: string, means: string, link: string) => {
     for (const t of where) covered.add(t)
@@ -228,6 +253,27 @@ export async function checkAnswer(caller: Caller, { answer: written, question = 
     if (!where.length || !where.every((t) => from.some((u) => same(t, u))) && !asked.includes(text)) return void problems.push({ text: claim.text, why: '在使用者的問題和查詢的條件裡都找不到，不能當成他說的。是查到的就要寫依據。' })
     notChecked.push({ text: claim.text, why: '使用者說的條件' })
   })
+
+  // 「做 50 台」的 50 已經寫在依據裡，不必再寫一次。
+  for (const [i, f] of found.entries()) if (f?.structure && good[i] && f.structure.made !== '1') for (const t of tokens) {
+    if (covered.has(t) || t.kind !== 'number' || t.percent || matches(t, decimal(f.structure.made)!) !== 'exact' || !tokensIn(asked).some((u) => sameToken(t, u))) continue
+    covered.add(t); notChecked.push({ text: t.text, why: '使用者說的條件' })
+  }
+
+  // 列出好幾種各幾個時，照寫在前面的名稱核對；查的是好幾份時分不出是哪一份，就不自動核對。
+  const whole = found.flatMap((f, i) => (f?.structure && good[i] ? [f.structure] : []))
+  if (whole.length && new Set(whole.map((s) => s.same)).size === 1) {
+    const { totals, link } = whole[0]!, places = totals.flatMap((p) => p.names.flatMap((n) => { const name = plainText(n).trim(); return placesOf(answer, name).map((at) => ({ p, at, end: at + name.length })) }))
+    for (const t of tokens) {
+      if (covered.has(t) || t.kind !== 'number' || t.percent) continue
+      // 同一個位置有「軸承」和「軸承 6203」時，用比較長的。
+      const near = places.filter((x) => x.end <= t.start && !/[。；;\n]/.test(answer.slice(x.end, t.start)) && !tokens.some((o) => o !== t && o.start >= x.end && o.end <= t.start)).toSorted((a, b) => b.end - a.end || a.at - b.at)[0]
+      const how = near && matches(t, decimal(near.p.total)!)
+      if (!near || !how) continue
+      covered.add(t)
+      checked.push({ text: answer.slice(near.at, t.end), actual: near.p.total, means: near.p.means, link, ...(how === 'rounded' && { note: '四捨五入以後相同，請寫「約」' }) })
+    }
+  }
 
   const sources = [...new Map(found.flatMap((f) => f?.sources ?? []).map((s) => [s.table, s])).values()]
   // 查詢條件裡的日期，以及照抄來源說明（cite、cautions）裡的日期與天數，不必一個一個寫依據。

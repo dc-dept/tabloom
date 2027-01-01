@@ -28,7 +28,7 @@ interface Row {
   usedAt: string | null; changedAt: string | null; outsideAt: string | null; downAt: string | null; downWhy: string | null
   sealed: Seal | null; own: string[]
   weekly: number; members: number; leavers: number; drafts: number; objections: number; staleKeys: number; writers: number; keys: number; exports: number; exported: number
-  /** 存在 tabloom 裡的圖片與附件。 */ stored: number
+  /** 存在 tabloom 裡的圖片、附件與原檔；放在物件儲存的不算。 */ stored: number
   checkedAt: string | null; facts: Facts | null; was: number | null
 }
 
@@ -50,7 +50,8 @@ const SELECT = `
          (select count(*)::int from tabloom.exports e where e.database_id = d.id and e.at > now() - interval '30 days' and e.rows >= ${MANY}) as exports,
          (select coalesce(sum(e.rows), 0)::int from tabloom.exports e where e.database_id = d.id and e.at > now() - interval '30 days' and e.rows >= ${MANY}) as exported,
          (select coalesce(sum(octet_length(data) + coalesce(octet_length(thumb), 0)), 0)::float8 from tabloom.images where database_id = d.id)
-           + (select coalesce(sum(octet_length(data)), 0)::float8 from tabloom.files where database_id = d.id) as stored,
+           + (select coalesce(sum(octet_length(data)), 0)::float8 from tabloom.files where database_id = d.id)
+           + (select coalesce(sum(octet_length(data)), 0)::float8 from tabloom.originals where database_id = d.id) as stored,
          ${iso('s.at')} as "checkedAt", s.facts, (select (w.facts ->> 'size')::float8 from tabloom.sizes w where w.database_id = d.id and w.day between current_date - 40 and current_date - 25 order by w.day desc limit 1) as was
     from tabloom.databases d join tabloom.users o on o.id = d.owner_id left join tabloom.users p on p.id = d.deputy_id
     left join lateral (select at, facts from tabloom.sizes where database_id = d.id order by day desc limit 1) s on true`

@@ -1,4 +1,6 @@
 import type { AskKind, LinkAsk } from '../../shared/ai/integration.ts'
+import type { MeasureApi } from '../../shared/measure/api.ts'
+import type { Recipe, Scope } from '../../shared/measure/recipe.ts'
 import type { Asks, Call, Gives, In, Sends } from '../../shared/api.ts'
 import type { Person } from '../../shared/account/people.ts'
 import type { RelocateRequest } from '../../shared/table/relocate.ts'
@@ -36,7 +38,7 @@ export interface ProposedDetail { count: number; some: boolean }
 /** 在資料庫裡做完一個動作；動手練習用來看有沒有做對。 */
 export const ACTED = 'tabloom:acted'
 /** 只是讀取、試算或記住看到哪裡的，不算做了什麼。 */
-const QUIET = /\/(query|chart|fresh|across|groups|narrow|reminders|read|preview|suggest|find|ask|weekly|seen|last|recent|folded|links|match|compare|suspects|past|check|practice|diagram|news)$/
+const QUIET = /\/(query|chart|fresh|across|groups|narrow|reminders|read|preview|suggest|find|ask|work|weekly|seen|last|recent|folded|links|match|compare|suspects|past|check|practice|diagram|news)$/
 const act = (method: string, path: string) => { if (method !== 'GET' && path.startsWith('/databases/') && !QUIET.test(path)) dispatchEvent(new Event(ACTED)) }
 /** 存好的條件跟著改了名稱，要重新讀取。 */
 export const FOLLOWED = 'tabloom:followed'
@@ -114,7 +116,7 @@ export interface FieldPatch {
   timeZone?: string
 }
 export interface NewField { name: string; kind: EditableKind; options?: string[]; linkTable?: string }
-interface ImportData { fields: string[]; rows: string[][]; match?: string; addNames?: boolean; seen?: Record<number, string>; check: boolean; acceptLoss: number; timeZone: string; /** 記在修改紀錄裡的檔名。 */ file?: string }
+interface ImportData { fields: string[]; rows: string[][]; match?: string; addNames?: boolean; seen?: Record<number, string>; check: boolean; acceptLoss: number; timeZone: string; /** 記在修改紀錄裡的檔名。 */ file?: string; /** 留下的那份原檔。 */ original?: string }
 export type Query = Omit<ViewConfig, 'hidden' | 'by' | 'form' | 'widths' | 'order' | 'remind' | 'chart' | 'looks' | 'marks'> & { search: string; within?: Filter[]; picks?: ChartPick[]; toggled?: GroupPath[]; limit: number; offset: number }
 type Values = Record<string, CellValue>
 
@@ -287,7 +289,7 @@ export const account = {
   renewKey: (id: string, key: string) => request('POST /databases/:db/keys/:id/token', { db: id, id: key }, {}),
   removeKey: (id: string, key: string) => request('DELETE /databases/:db/keys/:id', { db: id, id: key }),
   myAi: () => request('GET /me/ai'),
-  setMyAi: (on: boolean) => request('PUT /me/ai', {}, { on }),
+  setMyAi: (on: boolean, auto?: boolean) => request('PUT /me/ai', {}, { on, auto }),
   myKeys: (id: string) => request('GET /databases/:db/my-keys', { db: id }),
   addMyKey: (id: string, key: KeySettings, days: number) => changed(request('POST /databases/:db/my-keys', { db: id }, { ...key, days })),
   changeMyKey: (id: string, key: string, to: KeySettings) => request('PUT /databases/:db/my-keys/:id', { db: id, id: key }, to),
@@ -351,6 +353,14 @@ export const databaseApi = (db: string) => {
     saveImage: (data: string, thumb?: string) => request('POST /databases/:db/images', { db }, { data, thumb }),
     saveAttachment: (data: string) => request('POST /databases/:db/files', { db }, { data }),
     attachment: (hash: string, { table, row, past, asked }: Spot) => request('GET /databases/:db/files/:hash', { db, hash }, undefined, { query: { table, row, past: past ? '1' : undefined, asked: asked || undefined } }),
+    /** 自己上傳的原檔。 */
+    originals: () => request('GET /databases/:db/originals', { db }),
+    keepOriginal: (name: string, data: string, picture?: string) => request('POST /databases/:db/originals', { db }, { name, data, picture }),
+    findOriginals: (search: string) => request('POST /databases/:db/originals/find', { db }, { search }),
+    originalText: (id: string, from = 0) => request('GET /databases/:db/originals/:id', { db, id }, undefined, { query: { from: String(from) } }),
+    original: (id: string) => request('GET /databases/:db/originals/:id/content', { db, id }),
+    clearOriginal: (id: string) => request('POST /databases/:db/originals/:id/clear', { db, id }),
+    rowOriginals: (table: string, id: string) => request('GET /databases/:db/tables/:table/rows/:id/originals', { db, table, id }),
     /** 看不到或不存在的是 null。 */
     readImages: (images: (Spot & { hash: string })[], small: boolean) => request('POST /databases/:db/images/read', { db }, { small, images }),
     saveNotes: (table: string, notes: { table?: string; fields: Record<string, string> }) => request('PUT /databases/:db/tables/:table/notes', { db, table }, notes),
@@ -446,6 +456,8 @@ export const databaseApi = (db: string) => {
     /** db 是要搬去的那一個。 */
     relocate: (data: RelocateRequest) => { const sent = request('POST /databases/:db/moves', { db }, data); return data.check ? sent : changed(sent) },
     undoBooks: (tables: BooksDone['tables']) => changed(request('POST /databases/:db/books/undo', { db }, { tables })),
+    bomList: (table: string, by: string, search: string, signal?: AbortSignal) => request('GET /databases/:db/tables/:table/bom', { db, table }, undefined, { query: { by, search }, signal }),
+    bom: (table: string, id: string, by: string, up: boolean, signal?: AbortSignal) => request('GET /databases/:db/tables/:table/rows/:id/bom', { db, table, id }, undefined, { query: { by, ...(up && { up: '1' as const }) }, signal }),
     familyList: (table: string, search: string, signal?: AbortSignal) => request('GET /databases/:db/tables/:table/family', { db, table }, undefined, { query: { search }, signal }),
     familyRows: (table: string, id: string, signal?: AbortSignal) => request('GET /databases/:db/tables/:table/rows/:id/family', { db, table, id }, undefined, { signal }),
     backlinks: (table: string, id: string) => request('GET /databases/:db/tables/:table/rows/:id/backlinks', { db, table, id }),
@@ -495,9 +507,12 @@ export const databaseApi = (db: string) => {
     assign: (items: { table: string; to: string }[]) => changed(request('PUT /databases/:db/leaving', { db }, { items })),
     /** AI 送來、等本人確認的修改。 */
     aiChanges: (after?: string) => request('GET /databases/:db/ai-changes', { db }, undefined, { query: { after: after || undefined } }),
+    openAsk: (ask: string) => request('POST /databases/:db/ai-asks/open', { db }, { ask }),
     aiChange: (id: string) => request('GET /databases/:db/ai-changes/:id', { db, id }),
     acceptAiChange: (id: string, skip: number[], edit: { row: number; values: Record<string, CellValue> }[]) => changed(request('POST /databases/:db/ai-changes/:id/accept', { db, id }, { skip, edit })),
     retargetAiChange: (id: string, row: number, to: string) => request('POST /databases/:db/ai-changes/:id/retarget', { db, id }, { row, to }),
+    /** 直接寫入的，看過說對。 */
+    sawAiChange: (id: string) => changed(request('POST /databases/:db/ai-changes/:id/seen', { db, id })),
     refuseAiChange: (id: string, rows?: number[]) => changed(request('POST /databases/:db/ai-changes/:id/refuse', { db, id }, { rows })),
     suspects: (table: string) => request('POST /databases/:db/tables/:table/suspects', { db, table }),
     reports: () => request('GET /databases/:db/reports', { db }),
@@ -506,6 +521,23 @@ export const databaseApi = (db: string) => {
     /** 照他寫的改完又復原：這一件也回到還沒處理。 */
     reopenReport: (id: string) => changed(request('POST /databases/:db/reports/:id/done', { db, id }, { undo: true })),
     /** 同事透過 AI 查不到的。 */
+    measures: () => request('GET /databases/:db/measures', { db }),
+    measure: (id: string) => request('GET /databases/:db/measures/:id', { db, id }),
+    addMeasure: (m: MeasureApi['POST /databases/:db/measures']['sends']) => changed(request('POST /databases/:db/measures', { db }, m)),
+    previewMeasure: (recipe: Recipe, scope: Scope) => request('POST /databases/:db/measures/preview', { db }, { recipe, scope, clock: clock() }),
+    askMeasure: (text: string) => request('POST /databases/:db/measures/ask', { db }, { text, clock: clock() }),
+    workMeasure: (id: string, scope: Scope) => request('POST /databases/:db/measures/:id/work', { db, id }, { scope, clock: clock() }),
+    compareMeasure: (id: string, scope: Scope, recipe?: Recipe) => request('POST /databases/:db/measures/:id/compare', { db, id }, { scope, clock: clock(), ...(recipe && { recipe }) }),
+    changeMeasure: (id: string, edit: MeasureApi['PUT /databases/:db/measures/:id']['sends']) => changed(request('PUT /databases/:db/measures/:id', { db, id }, edit)),
+    manageMeasure: (id: string, to: { name?: string; owner?: string }) => changed(request('PATCH /databases/:db/measures/:id', { db, id }, to)),
+    removeMeasure: (id: string) => changed(request('DELETE /databases/:db/measures/:id', { db, id })),
+    restoreMeasure: (id: string) => changed(request('POST /databases/:db/measures/:id/restore', { db, id })),
+    decideMeasure: (id: string, change: string, ok: boolean, said: string) => changed(request('POST /databases/:db/measures/:id/decide', { db, id }, { change, ok, said })),
+    sayMeasure: (word: MeasureApi['PUT /databases/:db/measures/words']['sends']) => changed(request('PUT /databases/:db/measures/words', { db }, word)),
+    forgetMeasureWord: (word: string) => changed(request('POST /databases/:db/measures/words/forget', { db }, { word })),
+    doubtMeasure: (id: string, scope: Scope, expected: string | null, note: string) => changed(request('POST /databases/:db/measures/:id/checks', { db, id }, { scope, expected, note })),
+    keepMeasureCheck: (id: string, check: string, expected: string) => changed(request('PUT /databases/:db/measures/:id/checks/:check', { db, id, check }, { expected })),
+    dropMeasureCheck: (id: string, check: string) => changed(request('DELETE /databases/:db/measures/:id/checks/:check', { db, id, check })),
     missing: () => request('GET /databases/:db/missing', { db }),
     addMissing: (table: string | null, note: string) => changed(request('POST /databases/:db/missing', { db }, { table, note })),
     arrivedMissing: (receipts: string[]) => request('POST /databases/:db/missing/arrived', { db }, { receipts }),

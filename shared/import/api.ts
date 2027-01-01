@@ -17,6 +17,8 @@ export interface ImportRequest {
   seen?: Record<number, string>
   /** 從哪個檔案匯入，記在修改紀錄裡。 */
   file?: string
+  /** 留下的那份原檔（originals.ts），匯入後每一筆都查得到是從它來的。 */
+  original?: string
 }
 export type ImportBody = { check: boolean; acceptLoss?: number; timeZone: string }
 export interface NewTableImport extends ImportRequest { name: string; kinds: EditableKind[] }

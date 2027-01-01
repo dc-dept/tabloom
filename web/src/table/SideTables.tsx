@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState, type CSSProperties, type DragEvent, type MouseEvent } from 'react'
 import { canArrange, type DatabaseContents, type Table } from '../../../shared/types.ts'
+import { bomIn, type Bom } from '../../../shared/view/bom.ts'
 import { familyOf, topsOf } from '../../../shared/view/family.ts'
 import { useApi } from '../api.ts'
 import { linksOf, neighborsOf, togetherOf } from './diagram.ts'
@@ -28,7 +29,7 @@ const placed = ({ left, top }: Menu) => ({ '--left': `${left}px`, '--top': `${to
 const PinIcon = () => <svg className="pin-mark" viewBox="0 0 16 16" aria-label="已釘選" role="img"><path d="M5.5 2h5l-.7 4.2L12 8.5v1H4v-1l2.2-2.3zM8 9.5V14" /></svg>
 
 /** 左側的表格：自己釘選的在最上面，再來是沒有分組的，最後是可以收起來的各組。 */
-export function SideTables({ contents, current, together, onOpen, onMap, onTogether, onMoved, reload }: { /** 打開關係圖，先亮出這張表。 */ onMap: (table: string) => void; /** 正在一起改的那一組，最上面是哪張表。 */ together: string | null; /** 把相連的表放在同一頁改。 */ onTogether: (top: string) => void; /** 正在看的那張改了名，或刪掉了。 */ onMoved: (to?: string) => void; contents: DatabaseContents; /** 正在看的那張表。 */ current: string | null; onOpen: (table: Table) => void; reload: () => Promise<void> }) {
+export function SideTables({ contents, current, together, structure, onOpen, onMap, onTogether, onStructure, onMoved, reload }: { /** 打開關係圖，先亮出這張表。 */ onMap: (table: string) => void; /** 正在一起改的那一組，最上面是哪張表。 */ together: string | null; /** 把相連的表放在同一頁改。 */ onTogether: (top: string) => void; /** 正在展開的是用量寫在哪張表。 */ structure: string | null; onStructure: (bom: Bom) => void; /** 正在看的那張改了名，或刪掉了。 */ onMoved: (to?: string) => void; contents: DatabaseContents; /** 正在看的那張表。 */ current: string | null; onOpen: (table: Table) => void; reload: () => Promise<void> }) {
   const api = useApi()
   const { groups, pinned } = contents, tables = contents.tables.filter((t) => !t.archived), archived = contents.tables.filter((t) => t.archived)
   const [shelf, setShelf] = useState(false)
@@ -76,6 +77,7 @@ export function SideTables({ contents, current, together, onOpen, onMap, onToget
     if (!sets.has(name)) { const tops = topsOf(tables, name), names = tops.length ? [tops[0]!.name, ...familyOf(tables, tops[0]!.name).map((p) => p.table.name)] : []; sets.set(name, tops.length ? { tops: tops.map((t) => t.name), names, count: names.length } : null) }
     return sets.get(name)!
   }
+  const boms = useMemo(() => new Map(tables.flatMap((t) => { const b = bomIn(t, tables); return b ? [[t.name, b] as const] : [] })), [contents])
   /** 同一組表分散在好幾個分組時，入口只放一次。 */
   const offered = new Set<string>()
   const entry = (name: string) => {
@@ -84,12 +86,17 @@ export function SideTables({ contents, current, together, onOpen, onMap, onToget
     offered.add(set.tops[0]!)
     return [<li key={`together ${name}`} className="side-together"><button title={`${set.names.map((n) => `「${n}」`).join('、')}放在同一頁改`} aria-current={together !== null && set.tops.includes(together) ? 'page' : undefined} onClick={() => onTogether(set.tops[0]!)}>一起改這 {set.count} 張表</button></li>]
   }
+  /** 寫用量的那張表下面，放一個看整個結構的入口。 */
+  const structureOf = (name: string) => {
+    const b = boms.get(name)
+    return b ? [<li key={`bom ${name}`} className="side-together"><button title={`從最上層展開到最底層，或反查用在哪裡（照「${name}」算）`} aria-current={structure === name ? 'page' : undefined} onClick={() => onStructure(b)}>一層一層展開</button></li>] : []
+  }
   /** 連在一起的排在一起，左邊用一條線括起來。 */
   const rows = (list: Table[]) => {
     const names = list.map((t) => t.name), key = JSON.stringify(names)
     // 滑過每一列都會重畫，表很多時不必每次重排。
     if (!orders.has(key)) orders.set(key, togetherOf(names, edges))
-    return orders.get(key)!.flatMap((group) => [...group.map((name, i) => row(list.find((t) => t.name === name)!, group.length < 2 ? undefined : i === 0 ? 'first' : i === group.length - 1 ? 'last' : 'mid')), ...(group.length > 1 ? entry(group[0]!) : [])])
+    return orders.get(key)!.flatMap((group) => [...group.map((name, i) => row(list.find((t) => t.name === name)!, group.length < 2 ? undefined : i === 0 ? 'first' : i === group.length - 1 ? 'last' : 'mid')), ...(group.length > 1 ? entry(group[0]!) : []), ...group.flatMap((name) => structureOf(name))])
   }
   const row = (t: Table, run?: 'first' | 'mid' | 'last') => {
     const linked = linkedTo(t.name)
@@ -112,6 +119,7 @@ export function SideTables({ contents, current, together, onOpen, onMap, onToget
         {linked.length > 0 && <>
           <MenuGroup text="連在一起的表" />
           {linked.slice(0, LINKED).map((n) => <MenuItem key={n} text={n} onClick={() => { closeMenu(); onOpen(contents.tables.find((x) => x.name === n)!) }} />)}
+          {[...boms.values()].filter((b) => b.table === t || b.parts === t).map((b, _, { length }) => <MenuItem key={`bom ${b.table.name}`} text="一層一層展開" hint={length > 1 ? b.table.name : undefined} onClick={() => { closeMenu(); onStructure(b) }} />)}
           {setOf(t.name) && <MenuItem text={`一起改這 ${setOf(t.name)!.count} 張表`} onClick={() => { closeMenu(); onTogether(setOf(t.name)!.tops[0]!) }} />}
           <MenuItem text="看關係圖" hint={linked.length > LINKED ? `還有 ${linked.length - LINKED} 張` : undefined} onClick={() => { closeMenu(); onMap(t.name) }} />
         </>}

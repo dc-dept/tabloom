@@ -1,3 +1,4 @@
+import { checkCircle } from './circle.ts'
 import type pg from 'pg'
 import { groupBy } from '../../shared/table/spread.ts'
 import type { CellValue, DeletedRow, Row, Table } from '../../shared/types.ts'
@@ -225,14 +226,19 @@ export class Trash {
 
   /** 看得到的那幾筆原本叫什麼，用編號查。名稱取自現在看得到的欄位，因為保留的名稱可能是現在看不到的那一欄。 */
   async names(target: Db, cat: Catalog, table: Table, owner: Owner, email: string): Promise<Map<string, string | null>> {
+    return new Map((await this.keeping(target, cat, table, owner, email)).toReversed().map((k) => [k.row, k.name]))
+  }
+
+  /** 還救得回來的，最近刪的在前面；row 是原本的編號，id 是保留的編號。 */
+  async keeping(target: Db, cat: Catalog, table: Table, owner: Owner, email: string): Promise<(DeletedRow & { row: string; name: string | null })[]> {
     const kept = await this.#visible(target, cat, table, owner, email)
-    if (!kept.length) return new Map()
+    if (!kept.length) return []
     const now = new Map([...await columnNames(target, cat.ref(table))].map(([attnum, name]) => [name, attnum]))
     const shown = [codeField(table)?.name, table.labelField].map((name) => (name ? now.get(name) : undefined)), pk = now.get(table.primaryKey!)
-    return new Map(kept.toReversed().map(({ payload: { row, columns } }) => {
+    return kept.map(({ row: about, payload: { row, columns } }) => {
       const values = JSON.parse(row), read = (attnum: number | undefined) => values[columns.find((c) => c.attnum === attnum)?.name ?? ''] ?? null
-      return [String(read(pk)), shown.map(read).filter(Boolean).join(' ') || null]
-    }))
+      return { ...about, row: String(read(pk)), name: shown.map(read).filter(Boolean).join(' ') || null }
+    })
   }
 
   async #visible(target: Db, cat: Catalog, table: Table, owner: Owner, email: string, /** 只看這幾筆。 */ only: string[] | null = null): Promise<{ payload: Payload; row: DeletedRow }[]> {
@@ -344,7 +350,9 @@ export class Trash {
       await tx.query(
         `update ${cat.ref(source)} s set ${quote(field.name)} = l.id from unnest($1::text[], $2::text[]::${field.pgType}[]) as l(source, id)
           where s.${quote(field.name)} is null and s.${quote(source.primaryKey)}::text = l.source`, [pairs.map((p) => p[0]), pairs.map((p) => p[1])])
+      await checkCircle(tx, cat, source, pairs.map((p) => p[0]), [field.name])
     }
+    await checkCircle(tx, cat, table, restored.map((r) => r.id), names)
     const details = new Set<number>()
     for (const [detail] of detailsOf(table)) {
       const oid = await tableOid(tx, cat, detail)

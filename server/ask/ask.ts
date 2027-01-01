@@ -4,6 +4,7 @@ import { annualMonth, OPS, opNeedsValue, periodRange, PERIODS, type Answer, type
 import type { Catalog } from '../table/catalog.ts'
 import { checkName, emptyPlan, readQuestion, translate, type Understanding } from './askRules.ts'
 import { shift, unitRate } from './askWords.ts'
+import { askBom } from './askBom.ts'
 import { runPlan } from './askRun.ts'
 import type { Db } from '../db.ts'
 import { UserError } from '../errors.ts'
@@ -30,6 +31,8 @@ export async function ask(db: Db, cat: Catalog, q: AskRequest, viewer: Viewer, a
   const question = q.question.normalize('NFKC').trim()
   if (!question) throw new UserError('請輸入想問的問題。')
   const tables = q.table === undefined ? cat.tables.filter((t) => !t.archived) : [cat.table(q.table)]
+  const bom = q.plan ? null : await askBom(db, cat, tables, question)
+  if (bom) return { ...emptyPlan(), table: bom.table, unsure: [], by: 'rules', rows: [], total: 0, value: null, groups: null, sides: null, near: [], maybe: [], bom: bom.answer }
   let by: Answer['by'] = 'rules'
   let found: Understanding | null = null
   if (q.plan) found = { ...q.plan, table: cat.table(q.table ?? '').name, unsure: [] }

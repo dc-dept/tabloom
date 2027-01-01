@@ -1,4 +1,5 @@
 import type { Handed, LinkAsk, LinkNews, Links } from './integration.ts'
+import type { Ask } from './ask.ts'
 import type { AccessKey, AiNews, AppAccount, AppConnection, Arrived, CellValue, Change, KeyChange, KeyPreview, KeySettings, MadeTable, MemberKey, Missing, MyAi, Program, ProgramNews, ProgramSettings, RowLimit } from '../types.ts'
 
 export type KeyBody = { name?: string; tables: string[]; limits?: Record<string, RowLimit> }
@@ -16,14 +17,17 @@ export interface AiApi {
   'POST /databases/:db/keys/:id/token': { gives: { token: string } }
   'DELETE /databases/:db/keys/:id': { gives: { leftover: string[] } }
   'GET /databases/:db/ai-changes': { asks: { after?: string }; gives: AiNews }
+  /** 打開 AI 給的連結裡的提議。 */
+  'POST /databases/:db/ai-asks/open': { sends: { ask: string }; gives: Ask }
+  'POST /databases/:db/ai-changes/:id/seen': {}
   'GET /databases/:db/ai-changes/:id': { gives: KeyPreview }
-  'POST /databases/:db/ai-changes/:id/accept': { sends: { skip?: number[]; edit?: { row: number; values: Record<string, CellValue> }[] } | null; gives: { done: number; skipped: number; undo: Change; /** 寫入的這一次，改回去時用。 */ id: string; /** 還沒決定的那幾筆換了編號。 */ left: string | null; /** 送給負責人、同意後才生效的件數。 */ proposed?: number } }
+  'POST /databases/:db/ai-changes/:id/accept': { sends: { skip?: number[]; edit?: { row: number; values: Record<string, CellValue> }[] } | null; gives: { done: number; skipped: number; undo: Change; /** 寫入的這一次，改回去時用。 */ id: string; /** 還沒決定的那幾筆換了編號。 */ left: string | null; /** 送給負責人、同意後才生效的件數。 */ proposed?: number; /** 一起先新增的。 */ first?: { table: string; ids: string[] }[] } }
   'POST /databases/:db/ai-changes/:id/retarget': { sends: { row: number; to: string } }
   'POST /databases/:db/ai-changes/:id/refuse': { sends: { rows?: number[] } | null; gives: { left: string | null } }
   'POST /databases/:db/ai-changes/:id/undo': { sends: { rows?: string[] } | null; gives: { skipped: number } }
   'GET /me/ai': { gives: MyAi }
-  'PUT /me/ai': { sends: { on: boolean } }
-  'GET /databases/:db/my-keys': { gives: { keys: MemberKey[]; changes: KeyChange[]; canCreate: boolean } }
+  'PUT /me/ai': { sends: { on: boolean; /** 沒有寫就不變。 */ auto?: boolean } }
+  'GET /databases/:db/my-keys': { gives: { keys: MemberKey[]; changes: KeyChange[]; canCreate: boolean; /** 這裡准不准讓 AI 直接寫入。 */ canAuto: boolean } }
   'POST /databases/:db/my-keys': { sends: KeySettings & { days: number }; /** 放在平台時用平台的身分，沒有金鑰。 */ gives: { token?: string } }
   'PUT /databases/:db/my-keys/:id': { sends: KeySettings }
   'POST /databases/:db/my-keys/:id/token': { sends: { days: number }; gives: { token: string } }

@@ -8,10 +8,11 @@ import { buildBooks, keepPercent, undoBooks } from './books.ts'
 import type { BooksDone } from '../../shared/import/moving.ts'
 import { importRows, importTable } from './import.ts'
 import * as rows from '../row/rows.ts'
-import { object, cells, match, filters, sorts, name, str, list, clock, DryRun, type DatabaseParams, kind, formula, rollup, viewConfig, zoned } from '../formats.ts'
+import { object, cells, match, filters, sorts, name, str, list, clock, DryRun, type DatabaseParams, kind, formula, rollup, viewConfig, zoned, id, type DbRequest } from '../formats.ts'
+import { tableOid } from '../row/trash.ts'
 import type { Context } from '../editing.ts'
 
-export const importRoutes = ({ app, registrar, tryHeld, history, load, sendCsv, viewer, writeLogged, useTimeZone, owner, create, alter, isManager }: Context) => {
+export const importRoutes = ({ app, registrar, tryHeld, history, load, sendCsv, viewer, writeLogged, useTimeZone, owner, create, alter, isManager, originals }: Context) => {
   app.post('/api/databases/:db/match',
     { bodyLimit: 10 * 1024 * 1024, schema: { body: object({ rows: cells(1000), headed: { type: 'boolean' } }, ['rows']) } },
     async (req) => {
@@ -45,20 +46,30 @@ export const importRoutes = ({ app, registrar, tryHeld, history, load, sendCsv, 
   }
   const importBody = {
     fields: list(name, 200), rows: cells(50_000),
-    file: { type: 'string', maxLength: 200 }, check: { type: 'boolean' }, acceptLoss: { type: 'integer', minimum: 0 }, timeZone: name,
+    file: { type: 'string', maxLength: 200 }, original: id, check: { type: 'boolean' }, acceptLoss: { type: 'integer', minimum: 0 }, timeZone: name,
+  }
+  /** 匯入好了才記從哪份原檔來；資料已經存了，這裡沒記成不算匯入失敗。 */
+  const keep = async (req: DbRequest & { body: { original?: string; check: boolean } }, table: string, ids: string[]) => {
+    const { original } = req.body
+    if (!original || req.body.check || !ids.length) return
+    try {
+      const { target, cat } = await load(req)
+      await originals.link(owner(req), (await originals.mine(owner(req), original)).id, await tableOid(target, cat, table), [...new Set(ids)].map((id) => ({ id })))
+    } catch (e) { console.error(`沒有記下是從哪份原檔匯入的：${(e as Error).message}`) }
   }
   const bodyLimit = 40 * 1024 * 1024
 
   app.post('/api/databases/:db/tables/:table/import',
     { bodyLimit, schema: { body: object({ ...importBody, match: name, addNames: { type: 'boolean' }, seen: { type: 'object', additionalProperties: { type: 'string', maxLength: 20 }, maxProperties: MAX_CHANGES }, skip: { type: 'array', maxItems: 1000, items: { type: 'integer', minimum: 0 } } }, ['fields', 'rows', 'check', 'timeZone']) } },
-    (req) => {
+    async (req) => {
       const added: string[] = []
-      let linked: AddedNames[] = []
-      return dryRun(req, (done) => writeLogged(req, async (tx, cat, table, log, check) => {
+      let linked: AddedNames[] = [], edited: string[] = []
+      const result = await dryRun(req, (done) => writeLogged(req, async (tx, cat, table, log, check) => {
         await useTimeZone(tx, req.body.timeZone)
         cat.held = []
         const result = await importRows(tx, cat, table, req.body, log, added)
         linked = result.linked ?? []
+        edited = log.map((e) => e.id)
         await check()
         if (req.body.check) await tryHeld((req.params as DatabaseParams).db, cat.held)
         return done(result)
@@ -67,20 +78,26 @@ export const importRoutes = ({ app, registrar, tryHeld, history, load, sendCsv, 
         yield await history.saveImport(tx, cat, table, { file, added, edits }, owner(req))
         for (const l of linked) yield await history.saveImport(tx, cat, cat.table(l.table), { file, added: l.ids, edits: [] }, owner(req))
       }, () => [{ table: req.params.table, ids: added }, ...linked.map((l) => ({ table: l.table, ids: l.ids }))]))
+      await keep(req, req.params.table, [...added, ...edited])
+      return result
     })
 
   app.post('/api/databases/:db/import',
     { bodyLimit, schema: { body: object({ ...importBody, name, kinds: list(kind, 200), hiddenFrom: list(name), draft: { type: 'boolean' }, units: { type: 'object', additionalProperties: { type: 'string', maxLength: 20 }, maxProperties: 200 } }, ['name', 'kinds', 'fields', 'rows', 'check', 'timeZone']) } },
-    (req) => dryRun(req, (done) => create(req, () => {}, async (tx, cat) => {
-      await useTimeZone(tx, req.body.timeZone)
+    async (req) => {
       const added: string[] = []
-      const result = done(await importTable(tx, cat, req.body, () => Catalog.load(tx, cat.schema, cat.meta), added))
-      const table = (await Catalog.load(tx, cat.schema, cat.meta)).table(result.table)
-      for (const f of table.fields) if (f.kind === 'number' && req.body.units?.[f.name]) await cat.meta.saveLook(table.name, f.name, { unit: req.body.units[f.name]! })
-      await keepPercent(cat, table, req.body.fields, req.body.rows)
-      await history.saveImport(tx, cat, table, { file: req.body.file ?? '', added, edits: [] }, owner(req), cat.meta.db)
-      return { result, name: result.table }
-    })))
+      const made = await dryRun(req, (done) => create(req, () => {}, async (tx, cat) => {
+        await useTimeZone(tx, req.body.timeZone)
+        const result = done(await importTable(tx, cat, req.body, () => Catalog.load(tx, cat.schema, cat.meta), added))
+        const table = (await Catalog.load(tx, cat.schema, cat.meta)).table(result.table)
+        for (const f of table.fields) if (f.kind === 'number' && req.body.units?.[f.name]) await cat.meta.saveLook(table.name, f.name, { unit: req.body.units[f.name]! })
+        await keepPercent(cat, table, req.body.fields, req.body.rows)
+        await history.saveImport(tx, cat, table, { file: req.body.file ?? '', added, edits: [] }, owner(req), cat.meta.db)
+        return { result, name: result.table }
+      }))
+      await keep(req, made.table, added)
+      return made
+    })
 
   const booksSpec = {
     tables: list(object({ name, file: { type: 'string', maxLength: 200 }, fields: list(name, 200), kinds: list(kind, 200), rows: cells(50_000), order: list(name, 400), long: object({ fields: list(name, 200), year: { type: 'integer', minimum: 1900, maximum: 2200 } }, ['fields']) }, ['name', 'file', 'fields', 'kinds', 'rows', 'order']), 60),

@@ -6,8 +6,9 @@ import { Dialog, Hint } from '../ui/ui.tsx'
 
 const WHY = { can: '你不能刪除這張表的資料。', gate: '這張表的刪除要先經過同意，請到那裡刪。', lost: '這些不能在這裡一起刪。' }
 /** 要刪的資料有別的資料連著時，先列出來。預設只刪這一筆；勾了的才一起刪。 */
-export function RemoveDialog({ table, tables, rows, found, unseen, many, onClose, onConfirm }: Attachment & {
-  table: Table; tables: Table[]; rows: Row[]; onClose: () => void
+export function RemoveDialog({ table, tables, rows, found, unseen, many, by, onClose, onConfirm }: Attachment & {
+  /** 是哪個 AI 想刪的；本人沒有自己勾，所以每一筆都列出來。 */
+  by?: string; table: Table; tables: Table[]; rows: Row[]; onClose: () => void
   /** along 是一起刪了別的幾筆。 */
   onConfirm: (change: Pick<Change, 'remove' | 'also' | 'forever'>, along: number) => Promise<void>
 }) {
@@ -28,6 +29,8 @@ export function RemoveDialog({ table, tables, rows, found, unseen, many, onClose
   const what = rows.length === 1 ? '這一筆' : `這 ${rows.length.toLocaleString()} 筆`
   return (
     <Dialog title={rows.length === 1 ? `刪除「${rowTitle(table, rows[0]!)}」？` : `刪除 ${rows.length.toLocaleString()} 筆資料？`} onClose={onClose}>
+      {by && <><p className="ai-stand">「{by}」想刪除「{table.name}」的{what}，<strong>還沒刪</strong>。</p>
+        <ul className="asked-rows">{rows.map((r) => <li key={r.id}><b>{rowTitle(table, r)}</b><span className="hint">{table.fields.filter((f) => f.name !== table.labelField && !(f.primaryKey && f.readonly) && !['checkbox', 'longtext', 'image', 'file'].includes(f.kind)).flatMap((f) => display(f, r) || []).slice(0, 4).join('　')}</span></li>)}</ul></>}
       {closed ? <p className="notice warn" role="alert">牽連的資料太多，系統備份不了，其中有你看不到的。請管理者刪除。</p>
         : gone && <p className="notice warn" role="alert"><strong>刪了就沒了，救不回來。</strong>{many ? '牽連的資料太多，系統備份不了。' : found.length ? '連著的資料可能也會一起不見。' : ''}</p>}
       {fall > 0 && <p>有 {fall.toLocaleString()} 筆連著{what}，會跟著刪除{gone ? '' : '；救回時也一起回來'}。</p>}

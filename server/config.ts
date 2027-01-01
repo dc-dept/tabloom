@@ -3,6 +3,8 @@ import type pg from 'pg'
 import type { AiOptions } from './ask/ask.ts'
 import { Backup } from './platform/backup.ts'
 import { createPool } from './db.ts'
+import { DEFAULT_QUOTA, type OriginalsOptions } from './row/originals.ts'
+import { storeFromEnv } from './row/store.ts'
 import type { MailOptions } from './notify/deliver.ts'
 import type { OidcOptions } from './account/oidc.ts'
 import { Directory, type DirectoryOptions } from './account/directory.ts'
@@ -33,8 +35,8 @@ export function directoryFromEnv(env: Record<string, string | undefined>, oidc: 
   return options
 }
 
-/** 「問問看」（AI_*）與語音輸入（VOICE_*）各接各的模型，設定的寫法一樣。 */
-function modelFromEnv(prefix: 'AI' | 'VOICE', what: string): AiOptions | null {
+/** 「問問看」（AI_*）、語音輸入（VOICE_*）與用意思找原檔（EMBED_*）各接各的模型，設定的寫法一樣。 */
+function modelFromEnv(prefix: 'AI' | 'VOICE' | 'EMBED', what: string): AiOptions | null {
   const [url, model, key, seconds] = ['URL', 'MODEL', 'KEY', 'TIMEOUT'].map((n) => process.env[`${prefix}_${n}`])
   if (!url && !model) return null
   if (!url || !model || !URL.canParse(url)) {
@@ -44,6 +46,15 @@ function modelFromEnv(prefix: 'AI' | 'VOICE', what: string): AiOptions | null {
   const timeout = Number(seconds || 20) * 1000
   if (!(timeout >= 1000 && timeout <= 120_000)) { console.error(`${prefix}_TIMEOUT 要寫 1 到 120 秒。`); process.exit(1) }
   return { url, model, key, timeout }
+}
+
+/** 原檔放哪裡、每人最多多少，以及用意思找的模型。 */
+export function originalsFromEnv(env: Record<string, string | undefined>): OriginalsOptions {
+  const most = Number(env.FILE_QUOTA_MB || DEFAULT_QUOTA / 1024 / 1024), least = Number(env.EMBED_LEAST || 0.4)
+  if (!(most > 0)) throw new Error('FILE_QUOTA_MB 要寫每人最多幾 MB，例如 500。')
+  if (!(least > 0 && least < 1)) throw new Error('EMBED_LEAST 要寫 0 到 1 之間的數字，例如 0.4。')
+  const model = modelFromEnv('EMBED', '用意思找原檔的內容')
+  return { store: storeFromEnv(env), quota: most * 1024 * 1024, embed: model && { ...model, least } }
 }
 
 function mailFromEnv(): MailOptions | null {
@@ -123,6 +134,8 @@ export async function startFromEnv(restart?: () => void) {
   }
   let directory
   try { directory = directoryFromEnv(process.env, oidcFromEnv(), platform) } catch (e) { console.error((e as Error).message); process.exit(1) }
+  let originals
+  try { originals = originalsFromEnv(process.env) } catch (e) { console.error((e as Error).message); process.exit(1) }
   const pool = createPool({ connectionString: DATABASE_URL })
   // 在平台上，資料庫常和 tabloom 一起啟動，第一次還要建立資料；平台等 90 秒。
   if (platform) await untilReady(pool, 80_000)
@@ -135,7 +148,7 @@ export async function startFromEnv(restart?: () => void) {
   }
   if (provisioner && hosts?.length && !hosts.includes(provisioner.host)) hosts.push(provisioner.host)
   const { app, auth, oidc, playground } = await createApp({
-    pool, provisioner, ordering: provisioner !== null || process.env.DATABASE_REQUESTS === 'true', secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: modelFromEnv('AI', '「問問看」要使用 AI 模型'), voice: modelFromEnv('VOICE', '要用說的改資料'), mail: mailFromEnv(), platform, directory, wishes, siteName: process.env.SITE_NAME?.trim().slice(0, 40) || null, assistant: assistantFromEnv(process.env), backup: process.env.BACKUP === 'true' ? new Backup(DATABASE_URL) : null, restart, hostFile: process.env.HOST_FILE || null, hookHosts: process.env.WEBHOOK_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean) ?? [],
+    pool, originals, provisioner, ordering: provisioner !== null || process.env.DATABASE_REQUESTS === 'true', secret: TABLOOM_SECRET, url, trustProxy: process.env.TRUST_PROXY === 'true', oidc: oidcFromEnv(), ai: modelFromEnv('AI', '「問問看」要使用 AI 模型'), voice: modelFromEnv('VOICE', '要用說的改資料'), mail: mailFromEnv(), platform, directory, wishes, siteName: process.env.SITE_NAME?.trim().slice(0, 40) || null, assistant: assistantFromEnv(process.env), backup: process.env.BACKUP === 'true' ? new Backup(DATABASE_URL) : null, restart, hostFile: process.env.HOST_FILE || null, hookHosts: process.env.WEBHOOK_HOSTS?.split(',').map((h) => h.trim()).filter(Boolean) ?? [],
     playground: isPlayground(process.env, url) ? data : null, playgroundDaily: process.env.PLAYGROUND_DAILY !== 'false',
     // 試用站只放示範資料，沒有另外設定時不能連到其他資料庫。
     databaseHosts: hosts?.length ? hosts : trial ? [new URL(data).hostname, ...(provisioner ? [provisioner.host] : [])] : null,
