@@ -7781,7 +7781,7 @@ test('這張表有多重要：負責人自己按四下設好，再指定代理�
   await world.call('POST', '/tables', { name: '料號', fields: [{ name: '料號', kind: 'text' }] })
   try {
     const keeper = await world.open(browser, { as: 'edit' }), me = new Person(keeper)
-    await world.open(browser, { as: 'edit', email: 'mei@example.com' })
+    const mei = await world.open(browser, { as: 'edit', email: 'mei@example.com' })
     await keeper.reload()
     await keeper.locator('.sidebar').getByText('料號', { exact: true }).click()
     await keeper.getByLabel('表格選項').click()
@@ -7807,7 +7807,7 @@ test('這張表有多重要：負責人自己按四下設好，再指定代理�
     if (process.env.SHOT) await keeper.screenshot({ path: `${process.env.SHOT}-deputy.png` })
     await dialog.getByRole('button', { name: '儲存' }).click()
     await dialog.waitFor({ state: 'detached' })
-    const mei = await world.open(browser, { as: 'edit', email: 'mei@example.com' })
+    await mei.reload()
     await mei.locator('.sidebar').getByText('料號', { exact: true }).click()
     await mei.getByText('你改的直接生效', { exact: false }).waitFor()
   } finally { await world.close() }
