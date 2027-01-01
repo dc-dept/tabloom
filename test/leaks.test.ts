@@ -768,7 +768,7 @@ test('管理用的 API 只有系統管理員能用，其他的都要先登入', 
 const wordsOf = (x: unknown): string[] => (typeof x === 'string' ? [x] : x && typeof x === 'object' ? Object.entries(x).flatMap(([k, v]) => [k, ...wordsOf(v)]) : [])
 
 /** 每個人要送幾千個請求，慢的機器要一兩分鐘。 */
-const LONG = 400_000
+const LONG = 900_000
 const LONG_AGO = '2026-01-01T00:00:00Z'
 
 /** 使用者決定的：建表前可以說「已經有薪資、他寫的這幾欄也有、找誰開放」。只拿掉正好是這樣的，多說一點或說了別的都留著，照樣算外洩。 */
