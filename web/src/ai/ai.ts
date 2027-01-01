@@ -19,7 +19,7 @@ export function useAiChanges(api: ReturnType<typeof databaseApi> | null) {
       active = r.active
       after = r.latest
       setAdvised(r.advised)
-      setUsed(r.active && (r.latest !== '0' || r.waiting.length > 0))
+      setUsed(r.used)
       setWaiting((now) => (JSON.stringify(now) === JSON.stringify(r.waiting) ? now : r.waiting))
       if (r.fresh.length) dispatchEvent(new CustomEvent(AI_CHANGED, { detail: r.fresh }))
     }, () => {})

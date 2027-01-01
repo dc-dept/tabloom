@@ -24,8 +24,8 @@ export const NO_HISTORY = '共用的金鑰只能查現在的內容，查不到�
 
 /** 共用的金鑰不屬於誰，維護的人不知道要回覆誰。 */
 export const NOBODY = '共用的金鑰不是某個人，不能替人送出。請對話的人在 tabloom 打開那一筆，按「這筆有錯」。'
-/** 從平台來的 AI，不管以前勾選過什麼都只能查。 */
-export const READ_ONLY = '這裡只能查詢，不能直接新增、修改或建表。某一筆有錯或缺資料時，用 tell_keeper 告訴維護的人；自己維護的表，請本人在 tabloom 改。'
+/** 從平台來的 AI 沒有金鑰，說法不同。 */
+export const NOT_OPENED = '本人還沒有開放這件事。要開放的話，請他到 tabloom 的「讓我的 AI 幫忙」打開；某一筆有錯或缺資料時，可以先用 tell_keeper 告訴維護的人。'
 
 /** 整理意見要由管理員打開，而且只認他的 AI。 */
 export const NOT_SORTER = '只有在 tabloom 的「大家的意見」打開「讓 AI 整理」的管理員，他的 AI 才能整理意見。'
@@ -95,7 +95,7 @@ export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, caller: C
         const detail = failure?.(status, message)
         return done({ content: [{ type: 'text', text: detail ? JSON.stringify(detail) : message }], ...(detail && { structuredContent: detail }), isError: true })
       }
-      if (tool.needs && !caller.can[tool.needs]) return refuse(tool.needs === 'history' ? NO_HISTORY : tool.needs === 'tell' ? NOBODY : tool.needs === 'sort' ? NOT_SORTER : caller.readOnly ? READ_ONLY : NOT_ALLOWED, 403)
+      if (tool.needs && !caller.can[tool.needs]) return refuse(tool.needs === 'history' ? NO_HISTORY : tool.needs === 'tell' ? NOBODY : tool.needs === 'sort' ? NOT_SORTER : caller.platform ? NOT_OPENED : NOT_ALLOWED, 403)
       const accepts = tool.accepts ?? tool.inputSchema, schema = caller.spans ? spanning(tool, accepts) : accepts
       const args = withoutBlanks(params.arguments ?? {}, schema), wrong = check(schema, args)
       if (wrong) return refuse(`參數不正確：${wrong}`)

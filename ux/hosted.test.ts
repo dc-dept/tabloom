@@ -103,9 +103,8 @@ test('放在平台底下：打開就登入，重新整理還在同一張表，�
   await app.getByText('讓我的 AI 幫忙').first().click()
   if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/ai.png` })
   await app.getByRole('button', { name: '開放給 AI' }).waitFor()
-  // 平台的 AI 只能查詢，不出現不會生效的勾選。
-  await app.getByText('再替你告訴維護的人').waitFor()
-  expect(await app.getByText('新增與修改資料').count()).toBe(0)
+  // 要不要讓它改，由本人勾選，預設沒有勾。
+  expect(await app.getByRole('checkbox', { name: /^新增與修改資料/ }).isChecked()).toBe(false)
 
   const kept = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie]))
   expect(kept).not.toMatch(/平板|投影機|session/)
@@ -245,7 +244,7 @@ test('AI 看得到的和本人一樣時：不取名字、不勾表格，只有�
     await app.getByText('讓我的 AI 幫忙').first().click()
     await app.getByRole('heading', { name: '讓我的 AI 幫忙' }).waitFor()
   }
-  const on = app.getByRole('checkbox', { name: '讓「資料小幫手」替我查資料' })
+  const on = app.getByRole('checkbox', { name: '讓「資料小幫手」替我查、幫我改' })
   try {
     await open()
     await expect.poll(() => on.isChecked()).toBe(true)
