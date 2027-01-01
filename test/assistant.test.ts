@@ -193,7 +193,7 @@ test('寫錯時整批都不寫，並說出是哪一格、可以填什麼', async
   const add = async (...rows: object[]) => (await v1(token, 'POST', '/tables/訂單/rows', { rows })).body.error
   const good = row({ 品名: '好的' })
   expect(await add(good, row({ 狀態: '不明' }))).toBe('第 2 筆的「狀態」不能填「不明」。可以填：處理中、完成。')
-  expect(await add(good, row({ 客戶: '山' }))).toBe('第 2 筆的「客戶」不能填「山」。「客戶」裡沒有這個名稱，或有好幾筆同名。相近的有：山海。')
+  expect(await add(good, row({ 客戶: '山' }))).toBe('第 2 筆的「客戶」不能填「山」。「客戶」裡沒有這個名稱或編號，或有好幾筆同名。相近的有：山海。')
   expect(await add(row({ 時間: '2026-12-28 15:00' }))).toContain('要寫出時區')
   expect(await add(row({ 數量: '很多' }))).toContain('請填數字')
   expect(await add(row({ 沒有: 'x' }))).toContain('沒有')
@@ -781,4 +781,38 @@ test('匯入的檔案新增與改到的，也算在那段時間裡', async () =>
   const { rows, summary } = await changed(token, '客戶', { to: undefined })
   expect(rows.map((r: { name: string; file: string; change: string }) => [r.name, r.file, r.change]).toSorted()).toEqual([['乙', '名單.xlsx', 'added'], ['甲', '名單.xlsx', 'added']])
   expect(summary).toContain('新增 2 筆')
+})
+
+test('連結寫編號也對得到；名稱優先，編號有好幾筆一樣時不猜', async () => {
+  await ok('POST', at('tables'), { name: '料件', fields: [{ name: '料號', kind: 'text' }, { name: '品名', kind: 'text' }, { name: '電話', kind: 'text' }] })
+  for (const [料號, 品名] of [['A-1', '葉輪'], ['A-2', '軸封'], ['B-9', '外蓋'], ['B-9', '底座'], ['C-3', 'A-2']]) await ok('POST', at('tables', '料件', 'rows'), { values: { 料號, 品名, 電話: `02-${品名}` } })
+  await ok('POST', at('tables'), { name: '領料', fields: [{ name: '單號', kind: 'text' }, { name: '料', kind: 'link', linkTable: '料件' }] })
+  const token = await newKey('editor', { tables: ['料件', '領料'] })
+  const sent = await tool(token, 'add_rows', { table: '領料', rows: [row({ 單號: '1', 料: 'a-1' }), row({ 單號: '2', 料: '軸封' }), row({ 單號: '3', 料: 'A-2' })] })
+  expect(sent.isError).toBeFalsy()
+  await agree('editor')
+  // 有一筆的名稱就是 A-2，照名稱。
+  expect((await all('領料')).map((r) => r.labels['料'])).toEqual(['葉輪', '軸封', 'A-2'])
+  for (const 料 of ['B-9', 'Z-1', '02-葉輪']) expect((await tool(token, 'add_rows', { table: '領料', rows: [row({ 單號: '4', 料 })] })).content[0].text).toContain('沒有這個名稱或編號，或有好幾筆同名')
+  const { tables } = JSON.parse((await tool(token, 'list_tables', {})).content[0].text)
+  expect(tables.find((t: { name: string }) => t.name === '領料').fields.find((f: { name: string }) => f.name === '料').description).toContain('「料.料號」')
+})
+
+test('自己負責的表不叫他去問自己；要負責人同意的，送出時就說', async () => {
+  const keyOf = (who: string) => newKey(who, { tables: ['訂單'] })
+  const ask = async (who: string, table = '訂單') => JSON.parse((await tool(await keyOf(who), 'query_table', { table, filters: [{ field: '品名', op: 'is', value: '沒有的' }] })).content[0].text)
+  const own = await ask('owner'), other = await ask('editor')
+  expect([own.sources[0].owner, own.nothing.say]).toEqual(['你', expect.stringContaining('這張表是你負責的')])
+  expect([other.sources[0].owner, other.nothing.say]).toEqual(['owner@example.com', expect.stringContaining('請問負責的 owner@example.com')])
+  await ok('PUT', at('tables', '訂單', 'gate'), { fields: ['數量'], add: false, del: false, only: null, people: [] })
+  const token = await keyOf('editor'), change = async (o: Record<string, string>) => JSON.parse((await tool(token, 'update_rows', { table: '訂單', rows: [{ id: first, ...row(o) }] })).content[0].text).message
+  expect(await change({ 數量: '4' })).toContain('還要等負責的人同意')
+  expect(await change({ 品名: '螢幕 27 吋' })).not.toContain('還要等')
+})
+
+test('AI 把本人的內容換成「省略」時退回，請它照原文填', async () => {
+  const token = await newKey('editor'), send = async (r: object) => (await tool(token, 'add_rows', { table: '訂單', rows: [r] }))
+  for (const 品名 of ['[passage omitted]', '（內容已省略）']) expect((await send(row({ 品名 }))).content[0].text).toContain('不是本人給的內容')
+  expect((await send({ ...row({ 品名: '[已移除]' }), doubt: '沒有放原文' })).isError).toBe(true)
+  expect((await send(row({ 品名: '螢幕（已移除外框）' }))).isError).toBeFalsy()
 })

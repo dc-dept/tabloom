@@ -15,7 +15,7 @@ import { quote, type Db } from '../db.ts'
 import type { Entry } from '../row/history.ts'
 import { UserError } from '../errors.ts'
 import { filled, keyOf } from '../table/rules.ts'
-import { getRows, holdAdd, holdsAdd, labelOf, oddValue, saveCells, valueExpr } from '../row/rows.ts'
+import { codesOf, getRows, holdAdd, holdsAdd, labelOf, oddValue, saveCells, valueExpr } from '../row/rows.ts'
 import { addField, createTable } from '../table/schema.ts'
 
 const fold = (s: string) => s.trim().toLowerCase()
@@ -24,11 +24,20 @@ const fold = (s: string) => s.trim().toLowerCase()
 async function lookUp(tx: pg.PoolClient, cat: Catalog, f: Field, values: (string | null)[]) {
   const target = cat.table(f.linkTable!)
   const label = labelOf(target, 'l'), key = `lower(btrim(${label}))`
+  const names = [...new Set(values.flatMap((v) => (v === null ? [] : f.via ? [v, ...splitCell(v)] : [v])).map(fold))]
   const { rows } = await tx.query<{ k: string; label: string; id: string; n: number }>(
     `select ${key} as k, ${label} as label, min(l.${quote(target.primaryKey!)}::text) as id, count(*)::int as n from ${cat.ref(target)} l
-      where ${key} = any($1::text[]) group by 1, 2`, [[...new Set(values.flatMap((v) => (v === null ? [] : f.via ? [v, ...splitCell(v)] : [v])).map(fold))]])
+      where ${key} = any($1::text[]) group by 1, 2`, [names])
   const found = new Map<string, typeof rows>()
   for (const r of rows) found.set(r.k, [...found.get(r.k) ?? [], r])
+  // 別的系統匯出的常常只有編號，不是名稱；對不到名稱的再用編號找。
+  const codes = codesOf(target), rest = codes.length ? names.filter((n) => !found.has(n)) : []
+  if (rest.length) {
+    const pk = `l.${quote(target.primaryKey!)}::text`
+    const { rows: coded } = await tx.query<{ k: string; id: string; n: number }>(
+      `select k, min(id) as id, count(distinct id)::int as n from (${codes.map((c) => `select lower(btrim(l.${quote(c)}::text)) as k, ${pk} as id from ${cat.ref(target)} l`).join(' union all ')}) c where k = any($1::text[]) group by 1`, [rest])
+    for (const r of coded) found.set(r.k, [{ ...r, label: '' }])
+  }
   const find = (name: string) => {
     const all = found.get(fold(name))
     // 只差大小寫的有好幾筆時，寫法完全相同的優先。

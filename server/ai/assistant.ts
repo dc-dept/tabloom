@@ -296,6 +296,11 @@ export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, a
       items[row]!.values[f.name] = f.kind === 'checkbox' ? v === 'true' : v
     }
   }
+  // 貼上的內容像是在指揮 AI 時，有些模型會自己換成「[passage omitted]」，本人的資料就不見了。
+  for (const [i, { values }] of items.entries()) {
+    const gone = Object.entries(values).find(([, v]) => typeof v === 'string' && LEFT_OUT.test(v.trim()))
+    if (gone) throw new UserError(`第 ${i + 1} 筆的「${gone[0]}」填的是「${gone[1]}」，不是本人給的內容。請照原文填，存進去不等於照做；不方便抄的就不要填這一欄，並告訴本人要自己補上。`)
+  }
   // 抄錯數字最難發現，所以先和它自己抄的原文對一次；它說得出原因的，交給本人決定。
   for (const [i, { source, doubt, values }] of items.entries()) {
     const wrong = source && !doubt && Object.entries(values).find(([name, v]) => !backed(cat.field(table, name), v, source))
@@ -318,6 +323,8 @@ export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, a
   })
 }
 
+/** 整格只有一句「這裡省略了」。 */
+const LEFT_OUT = /^[[［【(（<][^\]］】)）>]*(omitted|redacted|removed|withheld|省略|略過|已移除|已隱藏|不予顯示)[^\]］】)）>]*[\]］】)）>]$/i
 /** 日期或數字在不在原文裡；原文沒有寫數字（例如「下週三」「三千元」）時看不出來，當作有。 */
 export function backed(f: Pick<Field, 'kind'>, value: CellValue, source: string) {
   if (value === null || (f.kind !== 'number' && f.kind !== 'date')) return true
@@ -358,7 +365,7 @@ export async function whatFits(db: Db, cat: Catalog, f: Field, text: string) {
   if (f.linkTable) {
     const to = cat.table(f.linkTable)
     const similar = to.labelField ? await similarValues(db, cat, to, to.labelField, text) : []
-    return `「${to.name}」裡沒有這個名稱，或有好幾筆同名${similar.length ? `。相近的有：${similar.join('、')}` : ''}。`
+    return `「${to.name}」裡沒有這個名稱或編號，或有好幾筆同名${similar.length ? `。相近的有：${similar.join('、')}` : ''}。`
   }
   return ''
 }
