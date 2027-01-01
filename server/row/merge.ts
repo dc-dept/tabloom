@@ -12,8 +12,8 @@ export async function mergeChange(db: Db, cat: Catalog, table: Table, { keep, re
   checkOpen(table)
   const pk = table.primaryKey
   if (!pk || !table.can.update || !table.can.delete) throw new UserError(`你不能修改或刪除「${table.name}」的資料，所以不能合併。`, 403)
-  // 看不到全部的人，不知道還有哪些資料連過來。
-  if (!table.restorable || cat.deep.has(table.name)) throw new UserError(`有些連到「${table.name}」的資料你看不到，合併會動到它們。請管理者處理。`, 403)
+  // 他看不到的連結由系統一起改到留下的那一筆（changes.ts 的 into）；連系統都備份不了的才要請管理者。
+  if (!table.restorable) throw new UserError(`有些連到「${table.name}」的資料你看不到，合併會動到它們。請管理者處理。`, 403)
   const gone = new Set(remove)
   if (!gone.size || gone.has(keep)) throw new UserError('請選擇要留下哪一筆，以及要併進來的其他筆。')
   const current = await getRows(db, cat, table, [keep, ...gone])
@@ -29,6 +29,13 @@ export async function mergeChange(db: Db, cat: Catalog, table: Table, { keep, re
     values = Object.fromEntries(Object.entries(values).filter(([n]) => !cells.some((f) => f.name === n)))
   }
 
+  const others = await linksMoved(db, cat, table, keep, gone)
+  const before = current.find((r) => r.id === keep)!.values
+  return { update: [{ id: keep, values, expect: Object.fromEntries(Object.keys(values).map((n) => [n, before[n] ?? null])) }], remove: [...gone], others, ...(cat.deep.get(table.name) === 'system' && { into: keep }) }
+}
+
+/** 連到 gone 的都改連到 keep，要改哪些。db 是誰的身分，就只找得到他看得到的。 */
+export async function linksMoved(db: Db, cat: Catalog, table: Table, keep: string, gone: ReadonlySet<string>): Promise<NonNullable<Change['others']>> {
   const others: NonNullable<Change['others']> = []
   let count = 0
   for (const { table: source, field } of cat.incomingLinks(table.name)) {
@@ -49,6 +56,5 @@ export async function mergeChange(db: Db, cat: Catalog, table: Table, { keep, re
     })
     others.push({ table: source.name, update })
   }
-  const before = current.find((r) => r.id === keep)!.values
-  return { update: [{ id: keep, values, expect: Object.fromEntries(Object.keys(values).map((n) => [n, before[n] ?? null])) }], remove: [...gone], others }
+  return others
 }

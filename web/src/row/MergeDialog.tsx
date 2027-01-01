@@ -60,7 +60,7 @@ export function MergeDialog({ table, rows, onClose, onSave }: { table: Table; ro
             {alike.map(({ field, choices }) => <li key={field.name}><span className="hint">{field.name}</span><span className="ellipsis">{choices[0]!.text}</span></li>)}
           </ul>
         )}
-        <p role="status">{!linked ? '正在看哪些資料連到這裡…' : linked.tables.length ? `連到這幾筆的 ${linked.tables.map((u) => `${u.total.toLocaleString()} 筆「${u.table}」`).join('、')}，都會歸到留下的這一筆，不會不見。` : '沒有別的資料連到這幾筆。'}</p>
+        <p role="status">{!linked ? '正在看哪些資料連到這裡…' : linked.tables.length ? `連到這幾筆的 ${linked.tables.map((u) => `${u.total.toLocaleString()} 筆「${u.table}」`).join('、')}，都會歸到留下的這一筆，不會不見。` : table.unseen ? '你看得到的資料裡，沒有連到這幾筆的。' : '沒有別的資料連到這幾筆。'}{linked && table.unseen && '你看不到的如果也連著，系統會一起改過去。'}</p>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>

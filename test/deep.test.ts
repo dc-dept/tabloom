@@ -232,3 +232,28 @@ test('整批改回匯入時，他看不到的資料連著的那幾筆也留著',
   expect([done.removed, done.linked, JSON.stringify(done)]).toEqual([1, 1, expect.not.stringMatching(/備忘|機密/)])
   expect([(await state()).客戶.length, (await state()).備忘.at(-1)]).toEqual([3, '7:機密約定:7'])
 })
+
+test('合併重複的：看不到的連結由系統改到留下的那一筆，復原與重做都完整，不說是什麼', async () => {
+  await only('業務')
+  await limit('備忘', { match: 'all', filters: [], hidden: true })
+  // 沒有單一主鍵的表改不了，連著時不能合併；最後再接回來試。
+  await pool.query(`alter table ${SCHEMA}.參展 drop constraint "參展_客戶_fkey"`)
+  const before = await state(), body = { keep: '2', remove: ['1'], values: { 名稱: '永昌' } }
+  const done = await ok<ChangeResult>('POST', url('tables', '客戶', 'merge'), body, 'part')
+  const after = await state()
+  expect([after.客戶.length, after.訂單.map((r) => r.split(':')[2]), after.明細.map((r) => r.split(':')[2]), after.備忘]).toEqual([1, ['2', '2', '2'], ['2', '2', '2'], ['1:要回電:2', '2:機密備忘:2', '3:送禮:2']])
+  const back = await change('客戶', done.undo!, 'part')
+  expect(await state()).toEqual(before)
+  const again = await change('客戶', back.undo!, 'part')
+  expect(await state()).toEqual(after)
+  // 之後又改過的保留新的，刪掉的不理會。
+  await pool.query(`update ${SCHEMA}.備忘 set 客戶 = null where id = 1; delete from ${SCHEMA}.備忘 where id = 2`)
+  const last = await change('客戶', again.undo!, 'part')
+  expect([(await state()).訂單, (await state()).備忘]).toEqual([before.訂單, ['1:要回電:', '3:送禮:2']])
+  expect(JSON.stringify([done, back, again, last])).not.toMatch(/研發|A-12|機密|備忘|要回電/)
+  // 看不到的那一邊改不過去，就全部不動，也不說是什麼。
+  await pool.query(`alter table ${SCHEMA}.參展 add constraint "參展_客戶_fkey" foreign key (客戶) references ${SCHEMA}.客戶 on delete cascade`)
+  await limit('參展', { match: 'all', filters: [], hidden: true })
+  const now = await state(), res = await send('POST', url('tables', '客戶', 'merge'), body, 'part')
+  expect([res.status >= 400, JSON.stringify(res.body).match(/參展|春展/), await state()]).toEqual([true, null, now])
+})

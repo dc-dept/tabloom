@@ -7,7 +7,7 @@ import type { TableParts } from './tableParts.ts'
 /** 表名旁邊「更多」裡的動作。 */
 export function TableMenu({ parts }: { parts: TableParts }) {
   const {
-    onMap, manager, table, view, tables, reload, onPasteData, api, phone, whoSees, setError, setModal, menu, setMenu, shared, keeper, own, editable,
+    onMap, table, view, tables, reload, onPasteData, api, phone, whoSees, setError, setModal, menu, setMenu, shared, keeper, own, editable,
     isForm, checkable, splittable, closeMenu, fail, makeable, say, series, relocatable, showFirst, replaceable, gateable,
   } = parts
   const ruled = table.rules.filter((r) => r.own)
@@ -27,7 +27,7 @@ export function TableMenu({ parts }: { parts: TableParts }) {
             {makeable && <MenuItem text="把內容整理成欄位" hint="從大家自己寫的話，分出類型、急迫程度這些" onClick={() => { setMenu(false); setModal({ type: 'make' }) }} />}
           </MenuPart>
           <MenuPart text="紀錄與通知">
-            {table.can.delete && table.restorable && <MenuItem text="最近刪除的資料" hint={manager === null ? '你和同事刪除的資料，7 天內都能救回來' : '你刪除的資料，7 天內都能救回來'} onClick={() => { setMenu(false); setModal({ type: 'trash' }) }} />}
+            {table.can.delete && table.restorable && <MenuItem text="最近刪除的資料" hint="7 天內都能救回來" onClick={() => { setMenu(false); setModal({ type: 'trash' }) }} />}
             {table.primaryKey && <MenuItem text="最近改了什麼" hint="誰新增、改了什麼；改錯的可以一次改回去" onClick={() => { setMenu(false); setModal({ type: 'recent' }) }} />}
             {table.primaryKey && <MenuItem text="別人改了通知我" hint="訂閱整張表；只有自己看得到，不影響同事" onClick={() => { setMenu(false); setModal({ type: 'watch' }) }} />}
             {table.primaryKey && <MenuItem text="回看某一天的樣子" hint="整張表那天的內容，和現在並排比較" onClick={() => { setMenu(false); setModal({ type: 'past' }) }} />}
