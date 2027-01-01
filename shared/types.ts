@@ -7,6 +7,7 @@ import type { AcrossConfig } from './view/across.ts'
 import type { Sign } from './row/sign.ts'
 
 import type { Display } from './account/theme.ts'
+import type { Tidied } from './table/tidied.ts'
 import { kindCan, kindsThatCan, type EditableKind, type FieldKind } from './table/kinds.ts'
 
 export type { EditableKind, FieldKind }
@@ -276,6 +277,10 @@ export interface ViewConfig extends Arrangement {
   sample?: Sample
   /** 這張表已經刪除，7 天內還救得回來。 */
   deleted?: Deleted
+  /** 只存在「全部資料」：系統自己把攤開的月份改成一格一筆，做到哪裡。 */
+  tidied?: Tidied
+  /** 改回原本的樣子時重新建立的欄位，從哪個編號換成哪個。 */
+  relaid?: [number, number][]
   /** 看不到這張表的程式帳號；只存在設定裡。 */
   closed?: string[]
 }
@@ -635,6 +640,10 @@ export interface Table {
   kept?: true
   /** 自己動手練習用的，換一關就會換新。 */
   practice?: Practiced
+  /** 系統剛把攤開的月份改成一格一筆，或要先問；只有被告訴的那個人看得到。 */
+  tidied?: Pick<Tidied, 'state' | 'why'>
+  /** 重新建立過的欄位，以前的編號換成哪個。 */
+  relaid?: [number, number][]
   /** 目前的資料庫角色在這張表能做的事。 */
   can: { insert: boolean; update: boolean; delete: boolean; alter: boolean }
   /** 刪除一筆資料後可以復原。 */

@@ -30,6 +30,11 @@
 - 一格寫了好幾個名稱（`connect.ts` 的 `SEPARATOR`、`many`）：拆開後各自對應，建立配對表格（`addLinks`）；不在清單的篩選條件由 `keepLinkFilters` 移除。
 - 改回自己打字（`disconnectField`）：把對方的名稱與帶出來的內容寫成真的欄位，對方那張表不動。回傳的 `LinkBack` 記著每一筆原本挑了誰，按「復原」時由 `reconnectField` 接回去，會弄丟內容就擋下。有人看不到對方全部資料時不能改，否則會露出內容。拆成另一張表的反悔也走這裡。
 - 照寬表填寫（`shared/table/spread.ts`、`server/table/spread.ts`、`SpreadDialog.tsx`）：「1月、2月…」改存成明細表的列（`unique(連結, 月份)`，月份是每月 1 日的日期），原本的欄位變成 `Field.cell`，只存在設定資料庫。`isBorrowed` 對它是真的，但可以修改；讀用 `valueExpr`，寫只走 `rows.ts` 的 `saveCells`：空白就刪掉那一筆（有別的資料連著時只清空），0 照樣存。剛好等於各月加總的欄位改成 `rollup`。`key` 是原本欄位的編號，修改紀錄與最近刪除靠它對上。在寬表改的只記在寬表那一列，明細表的一筆讀紀錄時再到寬表把那一格的找出來（`history.ts` 的 `#wide`）。
+- 系統自己把寬表改成一格一筆（`server/table/tidyWide.ts`，使用者決定，2027-01-01：知會負責的人就好，不必先同意）：匯入、建表之後馬上看一次（`fresh`），其他的每小時看一次（`sweep`，剛啟動時不做）。做法和人按的一樣走 `spreadTable`，只差打字的合計留著不動，改回來才會一模一樣。改存前後每一格合成代碼比對，不一樣就整個還原。
+  - 先問的（`#doubt`，原因在 `shared/table/tidied.ts`）：年份看不出來或表名有兩個年份、月份沒有連著、重要的表、圖表或自動化或算式用到、有程式帳號或 tabloom 以外的角色讀得到、有資料不是經過 tabloom 加的、欄位寫了說明、超過 30 萬格。檢視的條件、排序、合計與標色照樣能用，不算。問之前先試做一次再還原；做不到的（例如檢視表用到）不吵人，7 天後再看。
+  - 做到哪裡記在「全部資料」檢視的 `config.tidied`，只有被告訴的那個人看得到。人自己按過攤開、改回、「知道了」或「不用」之後是 `left`，系統不再動這張表。
+  - 改回原本的樣子時欄位是重新建立的，編號從哪個換成哪個記在 `config.relaid`，修改紀錄（`fieldKeys`）與最近刪除（`trash.ts`）用它接回來。
+  - 測試要量「人自己按」時，先用沒有年份的表名匯入再改名，不然匯入時就改好了。
 - 名稱改了，條件跟著改（`server/table/follow.ts`）：篩選、提醒、上色與權限的條件存的是名稱，所以選項改名、名單上的名稱改了、把幾種寫法併成一種（`Change.same`）之後都要一起換。併進原本就有的名稱時，條件兩個都留著，復原後才找得到。改名前後，受限的同事看到的必須是同一批，會變的由 `guardNames` 在提交前擋下；新增會改資料的路徑時，要呼叫 `writeLogged`，或把 `guard` 交給 `applyChange`。條件裡的內容真的不在了，由 `gone.ts` 說明。
 - 建表時的引導（`Advice.tsx`）：欄位名稱對應到哪張表由 `tableNamed` 決定，只是像的由 `tableLike` 找，`GET /hint`（`hintFor`）看別張表同樣的欄位對得上才預選；打字的欄位改成用挑的時，`namesIn` 算出每張表對得上幾個。「先不要」記在 `tabloom.prefs`（`prefs.ts`，每個人自己的習慣都放這裡）；匯入後的問題來自 `GET /tables/:table/advice`（`suggestConnect`、`suggestSplits`），`TableView.tsx` 一次只問第一個還沒回答的。從問題打開 `SplitDialog` 時（`start`）先給看結果，設定收起來。
 - 左側清單的關聯（`SideTables.tsx`）：每一組裡用 `diagram.ts` 的 `togetherOf` 把連在一起的排在一起，`data-run` 畫括號線，`data-near` 標出和滑到或正在看的那張相連的；釘選的照自己的順序，不重排。只用已經讀到的結構，看不到的表不會出現。「找所有表格」還沒打字時的清單是 `Relations.tsx` 的 `Together`。

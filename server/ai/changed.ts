@@ -1,8 +1,8 @@
 import { isBorrowed, seesAll, splitMulti, type CellValue, type Field, type FieldEdit, type Row } from '../../shared/types.ts'
 import { find, isDate, record, toNumber, WHEN, type ChangesInput, type Reader } from './data.ts'
 import { UserError } from '../errors.ts'
-import { nameOf, type RowHistory, type Span, type Who } from '../row/history.ts'
-import { getRows } from '../row/rows.ts'
+import { nameOf, net, type RowHistory, type Span, type Who } from '../row/history.ts'
+import { codesOf, getRows } from '../row/rows.ts'
 import type { Owner, Trash } from '../row/trash.ts'
 
 // 個人金鑰的 AI 問「這段時間改了什麼」。看得到的和本人在畫面上的修改紀錄、最近刪除一樣，不會更多。
@@ -116,4 +116,32 @@ export async function listChanges({ db, cat, link }: Reader, name: string, q: Ch
       ...(gone.length > REMOVED && { removedNotListed: gone.length - REMOVED }),
     }),
   }
+}
+
+/** 一次最多提幾筆，免得整批匯入之後每次查詢都很長。 */
+const LATELY = 12
+
+/**
+ * 他最近一小時自己改好或新增的幾筆，現在是什麼。AI 前面說過的話還留在對話裡，常常照舊的狀態順口再提一次，
+ * 所以把現在的內容直接寫給它看。只有他看得到的。
+ */
+export async function latelyDone({ db, cat }: Reader, tables: string[], history: RowHistory, owner: Owner, email: string): Promise<string[]> {
+  const span = { from: new Date(Date.now() - 3_600_000).toISOString(), to: new Date(Date.now() + 1000).toISOString() }, said: { at: string; text: string }[] = [], added: string[] = []
+  for (const table of cat.tables.filter((t) => tables.includes(t.name) && t.primaryKey)) {
+    const got = await history.between(db, cat, table, owner, span).catch((e) => { if (e instanceof UserError) return null; throw e })
+    const mine = (got?.spans ?? []).map((s) => ({ row: s.row, came: s.came?.by === email ? s.came : undefined, edits: net(s.edits).filter((e) => e.by === email) })).filter((s) => s.came || s.edits.length)
+      .sort((a, b) => b.edits.length - a.edits.length).slice(0, LATELY)
+    const rows = new Map((await getRows(db, cat, table, mine.map((m) => m.row))).map((r) => [r.id, r]))
+    for (const { row, edits } of mine) {
+      const r = rows.get(row)
+      if (!r) continue
+      const say = (f: Field, v: CellValue, labels: FieldEdit['labels']) => { const x = shown(f, v, labels), t = x === null ? '' : String(x); return !t ? '空白' : `「${t.length > 40 ? `${t.slice(0, 40)}…` : t}」` }
+      const codes = table.fields.filter((f) => f.name !== table.labelField && codesOf(table).includes(f.name) && r.values[f.name] != null).map((f) => String(r.values[f.name]))
+      const who = `「${table.name}」的「${nameOf(table, r) ?? `#${row}`}」${codes.length ? `（${codes.join('、')}）` : ''}`
+      // 剛新增又馬上改過的，要說改成什麼；只說新增好了，AI 會以為後來的修改還沒寫進去。
+      if (edits.length) said.push({ at: edits.at(-1)!.at, text: `${who}：${edits.map((e) => { const f = cat.field(table, e.field); return `${e.field}已經改成${say(f, e.after, e.labels)}，不再是${say(f, e.before, e.labels)}` }).join('；')}，已經寫進去了` })
+      else added.push(who)
+    }
+  }
+  return [...said.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, LATELY).map((s) => s.text), ...(added.length ? [`已經新增好、查得到的：${added.join('、')}`] : [])]
 }

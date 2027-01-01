@@ -478,6 +478,8 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
       else if (whole.sample && whole.sample.template !== DEMO) table.sampled = true
       table.layout = { widths: view.config.widths, order: view.config.order, totals: view.config.totals }
       table.sets = view.config.sets ?? []
+      if (whole.relaid) table.relaid = whole.relaid
+      if (whole.tidied?.to && meta.isMe(whole.tidied.to) && table.can.alter && (whole.tidied.state === 'ask' || (whole.tidied.state === 'done' && table.fields.some((f) => f.cell)))) table.tidied = { state: whole.tidied.state, ...(whole.tidied.why && { why: whole.tidied.why }) }
       // 已經不適用的條件就略過。
       table.marks = (view.config.marks ?? []).filter((m) => markFilters(m).every((c) => { const f = table.fields.find((x) => x.name === c.field); return !!f && OPS[f.kind].includes(c.op) }))
     }
