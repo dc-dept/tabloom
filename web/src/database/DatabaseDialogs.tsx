@@ -1,5 +1,5 @@
 import { wrongText } from '../../../shared/account/emails.ts'
-import { MANY } from '../../../shared/account/groups.ts'
+import { EVERYONE, MANY } from '../../../shared/account/groups.ts'
 import { readBook } from '../../../shared/account/people.ts'
 import { emailsOf, groupsOf, PeopleInput, picksOf, unsettled, useNames, type Pick } from '../account/PeopleInput.tsx'
 import { HOME, hosted } from '../platform/hosted.ts'
@@ -71,12 +71,34 @@ export function ConnectionFields<T extends NewConnection>({ value: d, onChange }
 
 export function AddDatabaseDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (d: Database) => Promise<void> }) {
   const [d, setD] = useState<NewDatabase>({ name: '', ...noConnection })
-  const { error, busy, run } = useAction(async () => onAdded(await account.addDatabase(d)), onClose)
+  // 預設公開：有「全公司」這個群組時，新的資料庫一開始就給全公司看（只能看），可以不勾。
+  const [company, setCompany] = useState(false), [everyone, setEveryone] = useState(true)
+  useEffect(() => { account.groups().then((g) => setCompany(g.groups.some((x) => x.claim === EVERYONE)), () => {}) }, [])
+  /** 加好了，但沒有分享給全公司：說清楚原因再關。 */
+  const [kept, setKept] = useState<{ added: Database; why: 'tables' | 'failed' } | null>(null)
+  const { error, busy, run } = useAction(async () => {
+    const { everyone: shared, ...added } = await account.addDatabase({ ...d, ...(company && everyone && { everyone: true }) })
+    if (shared === 'tables' || shared === 'failed') return setKept({ added, why: shared })
+    await onAdded(added); onClose()
+  }, () => {})
+  if (kept) return (
+    <Dialog title={`「${kept.added.name}」加好了`} onClose={() => { void onAdded(kept.added); onClose() }}>
+      <p>{kept.why === 'tables' ? '裡面已經有表，所以先不分享給全公司。' : '資料庫帳號不能建立新帳號，所以還沒分享給全公司。'}</p>
+      <Hint>{kept.why === 'tables' ? '確認沒有不能公開的表之後，到「邀請同事、設定權限」分享給全公司。' : '請資料庫管理者開放建立帳號的權限，再到「邀請同事、設定權限」分享。'}</Hint>
+      <div className="actions"><button type="button" className="primary" onClick={() => { void onAdded(kept.added); onClose() }}>知道了</button></div>
+    </Dialog>
+  )
   return (
     <Dialog title="加入資料庫" onClose={onClose}>
       <form autoComplete="off" onSubmit={(e) => { e.preventDefault(); run() }}>
         <label>名稱<input autoFocus required placeholder="例如：業務部資料" value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} /></label>
         <ConnectionFields value={d} onChange={(now) => setD(now.database !== d.database && now.host !== d.host ? { ...now, name: d.name || now.database } : now)} />
+        {company && (
+          <>
+            <label className="toggle"><input type="checkbox" checked={everyone} onChange={(e) => setEveryone(e.target.checked)} />給全公司看（只能看）</label>
+            <Hint>新建的表先是草稿，變成正式才公開。<br />裡面已經有表的話，這次不會分享。</Hint>
+          </>
+        )}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>取消</button>
