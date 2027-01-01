@@ -76,6 +76,10 @@ test('不看過就改回去，也不再提醒', async () => {
 test('重要的表、AI 不確定的、一次太多筆的，照舊等本人', async () => {
   expect([(await edit(11, {}, '規格', spec)).state, await stock('規格')]).toEqual(['waiting', 10])
   expect([(await edit(11, { doubt: '寫得含糊' })).state, await stock()]).toEqual(['waiting', 10])
+  // 檔案裡可能夾著寫給 AI 的話。
+  const { id: file } = await ok('POST', at('originals'), { name: '叫料單.csv', data: Buffer.from('品名,庫存\n彈簧,5\n').toString('base64') })
+  const rows = [{ values: [{ field: '品名', value: '彈簧' }], source: '彈簧 | 5' }]
+  expect((await call('add_rows', { table: '零件', file, rows })).structuredContent.state).toBe('waiting')
   const many = (n: number, from: number) => call('add_rows', { table: '零件', rows: Array.from({ length: n }, (_, i) => ({ values: [{ field: '品名', value: `墊片 ${from + i}` }] })) })
   expect((await many(51, 0)).structuredContent.state).toBe('waiting')
   // 一小時 300 筆；前面直接寫入又改回去的 1 筆沒有說對，也算在內。

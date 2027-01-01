@@ -7,15 +7,14 @@
 
 ## 進行中
 
-- 整個網站換新設計（[design.md](design.md)），四批都已進 `main`，視覺檢查與第二輪試用找到的版面問題也改了；手機的甘特圖改成先點選一條才拖得動。接著用[驗收清單](acceptance.md)再完整驗收一次，然後才請真人試用。
+- 整個網站換新設計（[design.md](design.md)），四批都已進 `main`。接著用[驗收清單](acceptance.md)再完整驗收一次，然後才請真人試用。
 - 和其他系統的介面約定在 [contract.md](contract.md)（使用者決定，2026-12-31：放在 GitHub 管，是兩邊唯一的依據）。改 `/api/v1` 的回應、連結格式或遮罩時要一起改這一頁。還沒做：契約測試（`contract/v1/` 與 `test/contract.test.ts`）、專用的 view。
 - 系統對接（[notes/ai.md](notes/ai.md)）：指標與成績在 [scores.md](scores.md#系統對接)。申請、核可、換、停用在同一頁，AI 能說明與準備申請，都已完成。核可分三級，**暫定**：一般的表馬上能用、重要的表由負責人、整個資料庫的帳號由管理者。平台會轉送金鑰以後，把 `integrations.ts` 的 `kinds` 放寬。
 - 一層一層展開（[notes/view.md](notes/view.md)）已完成：展開、合計、反查、擋下繞一圈。還沒做：損耗率、替代的、扣庫存，以及一次算好幾個起點（例如好幾張訂單一起備料）。
 - 一格多值（[notes/view.md](notes/view.md)）還沒做：上面放兩層分類、圖表直接選一組。
-- 2026-12-31 以前開的分支：檔案已依功能分資料夾，合併 `main` 時要把改到的搬過去。
 
 - 數字的算法（使用者決定，2027-01-01）：一個數字只有一份算法，網頁、AI 與其他系統都用它；只算 tabloom 自己的資料。網頁、AI 工具與 `/api/v1/measures` 都做好了，做法在 [notes/measure.md](notes/measure.md)，成績在 [scores.md](scores.md#數字的算法)。還沒做：有人提出修改時寄信或傳 Teams（等 `tellPeople` 進 `main`），現在是負責人打開「要處理的」才看到。
-- **讓 AI 操作網頁上做得到的事**（使用者決定，2027-01-01：功能以網頁為準，AI 呼叫同一個功能，沒有 AI 時人也做得完）：點一下就確認、平台的 AI 能新增與修改、AI 提議調整欄位（`change_fields`）、刪除（`remove_rows`）、救回（`restore_rows`）與分享（`share_with`，一定要本人按）已完成。自動寫入也完成了：本人自己打開、只限一般的表。做法在 [notes/ai.md](notes/ai.md)。
+- **讓 AI 操作網頁上做得到的事**（使用者決定，2027-01-01：功能以網頁為準，AI 呼叫同一個功能，沒有 AI 時人也做得完）：點一下就確認、平台的 AI 能新增與修改、AI 提議調整欄位（`change_fields`）、兩件相連的一起送（`add_rows` 的 `first`）、刪除（`remove_rows`）、救回（`restore_rows`）與分享（`share_with`，一定要本人按）已完成。自動寫入也完成了：本人自己打開、只限一般的表。做法在 [notes/ai.md](notes/ai.md)。
 - 用說的建出一套系統（[talk.md](talk.md)，成績在 [scores.md](scores.md#用說的建出一套系統)）：指標與兩個通用情境已量過，改到達標為止。還沒做：貼上的一欄都是別張表的編號時自動接起來（`PasteView.tsx` 的 `known` 只看名稱）、重新出保留題、從平台的 AI 量一次。
 - **對話裡傳檔案與圖片**已完成（[notes/row.md](notes/row.md) 的「原檔」）。還沒確定：對話平台能不能直接交檔案、有沒有物件儲存與 pgvector；沒有也能用。
 
