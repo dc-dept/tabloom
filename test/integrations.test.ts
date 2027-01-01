@@ -246,3 +246,18 @@ test('AI 說明怎麼接、準備申請；送出、核可與金鑰都只在網�
   expect([(await call('prepare_connection', { ...a, tables: [{ table: '測試' }] }, token)).failed, (await send('GET', '/api/v1/connect', undefined, token)).status]).toEqual([true, 403])
   expect((await send('GET', '/api/v1/connect?way=read', undefined, mine)).body.ways).toHaveLength(1)
 })
+
+test('查詢金鑰用到重要的表：管理者和那張表的負責人都要同意；只改到一般的表不必再問他', async () => {
+  await ok('POST', url('tables', '規格', 'rules'), { kind: 'unique', fields: ['料號'] })
+  await ok('PUT', url('tables', '規格', 'gate'), { fields: 'all', add: true, del: true, only: null, people: [ids.keeper] })
+  const spec = { table: '規格', match: [], fields: ['料號'] }, test = { table: '測試', match: [], fields: ['編號'] }
+  const { id } = await request(ask('read', { system: '月報', tables: [spec] }))
+  expect([await news('keeper'), await news()]).toEqual([['decide 月報'], ['decide 月報']])
+  expect((await ok('POST', url('integrations', id, 'approve'))).made).toBeNull()
+  const made = (await ok('POST', url('integrations', id, 'approve'), undefined, 'keeper')).made as string
+  expect(made).not.toBeNull()
+  await ok('POST', url('links', 'read', made, 'token'), { keep: false }, 'maker')
+  await act({ kind: 'read', id: made }, 'got', 'maker')
+  await request(ask('read', { system: '月報', tables: [spec, test] }), 'maker', made)
+  expect([await news('keeper'), await news()]).toEqual([[], ['decide 月報']])
+})

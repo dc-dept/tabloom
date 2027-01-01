@@ -158,8 +158,10 @@ function AskForm({ start, data, tables, onClose, onDone }: { start: { ask: LinkA
   const changing = !!start.of || !!data.requests.find((r) => r.id === start.id)?.of
   const send = useAction(async () => { const { made } = await api.askLink({ ...ask, create: ask.create && data.canCreate }, start); await onDone(made && (changing ? '' : keyAt(ask.kind, made))) }, () => {})
   const open = tables.filter((t) => !t.archived && !t.sampled && !t.practice)
-  const gates = ask.kind === 'write' ? data.important.filter((g) => !g.mine && ask.tables.some((t) => t.table === g.table)) : []
-  const who = ask.kind === 'write' ? [...new Set(gates.map((g) => g.who.map(short).join('或')))].join('、') : data.all ? '' : short(data.manager)
+  // 查詢的本來就要管理者同意，重要的表再加上他以外的負責人。
+  const gates = ask.kind === 'account' ? [] : data.important.filter((g) => ask.tables.some((t) => t.table === g.table))
+    .map((g) => (ask.kind === 'read' ? { ...g, mine: g.mine && !data.all, who: g.who.filter((w) => w !== data.manager) } : g)).filter((g) => !g.mine && g.who.length)
+  const who = [...new Set([...(ask.kind === 'write' || data.all ? [] : [short(data.manager)]), ...gates.map((g) => g.who.map(short).join('或'))])].join('、')
   const ok = ask.system.trim() && ask.purpose.trim() && (ask.kind === 'account' || ask.tables.length > 0 || (ask.kind === 'write' && ask.create && data.canCreate))
   return (
     <form className="stack joined-form" onSubmit={(e) => { e.preventDefault(); send.run() }}>

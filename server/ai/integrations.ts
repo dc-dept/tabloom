@@ -136,15 +136,22 @@ export const integrating = (ctx: Context) => {
 
   // ---- 誰要同意 ----
 
-  /** 查詢金鑰與資料庫帳號由管理者同意；程式金鑰只有多用到重要的表時，由那些表的負責人同意。 */
+  /** 暫定的規則，要換只改這裡：查詢金鑰與資料庫帳號由管理者同意；查詢與程式金鑰多用到重要的表時，再加上那張表能同意的人。程式金鑰只用到一般的表就不必等人。 */
   const parts = async (database: string, kind: AskKind, config: Saved | Omit<Saved, 'kind'>, of: string | null, agreed: Row['agreed'] = []): Promise<(Approval & { ids: string[] })[]> => {
+    const need: { table: string | null; who: string[]; ids: string[] }[] = []
     if (kind !== 'write') {
       const { rows: [o] } = await pool.query<{ id: string; email: string }>('select u.id::text, u.email from tabloom.databases d join tabloom.users u on u.id = d.owner_id where d.id = $1', [database])
-      return [{ table: null, who: [o!.email], ids: [o!.id], by: agreed.find((a) => a.table === null)?.by ?? null }]
+      need.push({ table: null, who: [o!.email], ids: [o!.id] })
     }
-    if (config.extend) return []
-    const before = of === null ? null : await programs.settings(database, of)
-    return (await importantIn(pool, database, config, before)).map((g) => ({ table: g.table, who: g.approvers.map((a) => a.email), ids: g.approvers.map((a) => a.user), by: agreed.find((a) => a.table === g.table)?.by ?? null }))
+    if (kind !== 'account' && !config.extend) {
+      const before = of === null ? null : kind === 'write' ? await programs.settings(database, of) : { ...await currentRead(database, of, await databases.owner(database)), remove: false }
+      for (const g of await importantIn(pool, database, config, before)) {
+        // 查詢金鑰本來就要管理者同意；這張表另外有人負責時，要他也看過，不能由管理者一個人按完。
+        const others = g.approvers.filter((a) => !need[0]?.ids.includes(a.user)), able = others.length ? others : g.approvers
+        need.push({ table: g.table, who: able.map((a) => a.email), ids: able.map((a) => a.user) })
+      }
+    }
+    return need.map((n) => ({ ...n, by: agreed.find((a) => a.table === n.table)?.by ?? null }))
   }
   const sign = (list: Awaited<ReturnType<typeof parts>>, agreed: Row['agreed'], me: Me) =>
     [...agreed, ...list.filter((p) => p.by === null && p.ids.includes(me.id)).map((p) => ({ table: p.table, by: me.email, at: new Date().toISOString() }))]
