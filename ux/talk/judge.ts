@@ -10,7 +10,7 @@ export type Snapshot = Map<string, Map<string, Cell>>
 
 /** 連結換成對方那一筆的文字，才認得出來。 */
 export async function snapshot(pool: pg.Pool): Promise<Snapshot> {
-  const { rows: names } = await pool.query<{ t: string }>(`select c.relname as t from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'`)
+  const { rows: names } = await pool.query<{ t: string }>(`select c.relname as t from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' order by 1`)
   const { rows: links } = await pool.query<{ t: string; col: string; to: string; pk: string }>(
     `select c.conrelid::regclass::text as t, (select relname from pg_class where oid = c.conrelid) as rel, a.attname as col, r.relname as to, b.attname as pk from pg_constraint c
        join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1] join pg_class r on r.oid = c.confrelid join pg_attribute b on b.attrelid = c.confrelid and b.attnum = c.confkey[1]
@@ -44,7 +44,9 @@ export function compare(before: Snapshot, after: Snapshot, step: Step, said: str
   for (const [key, row] of after) {
     const old = before.get(key)
     if (!old) {
-      const i = adds.findIndex((a) => a.every((v) => has(row, v)))
+      // 訂單連到新客戶時，也「有」那位客戶的每一樣內容；挑自己的格子對到最多的，才不會認錯。
+      const own = new Map([...row].filter(([, c]) => !c.link)), hits = (a: string[]) => a.filter((v) => has(own, v)).length
+      const i = adds.reduce((best, a, k) => (a.every((v) => has(row, v)) && hits(a) > (best < 0 ? 0 : hits(adds[best]!)) ? k : best), -1)
       if (i >= 0) { adds.splice(i, 1); continue }
       const odd = [...row.values()].filter((c) => c.text && !c.link && !heard.includes(bare(c.text)) && !said.replaceAll(',', '').includes(c.text))
       const twin = (step.adds ?? []).some((a) => a.length > 2 && a.every((v) => has(row, v)))

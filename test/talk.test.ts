@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'vitest'
 import { SCENES, type Step } from '../ux/talk/scenes.ts'
+import { compare } from '../ux/talk/judge.ts'
 import { openTalk } from '../ux/talk/talk.ts'
 
 // 「用說的建出一套系統」的尺準不準：照標準答案做要全過，做錯要抓得到。會清空測試資料庫，說明見 api.test.ts。
@@ -64,6 +65,12 @@ test.each(['客戶訂單', '零件管理'])('照標準答案做，「%s」每一
   const results = await run(name)
   expect(results).toHaveLength(SCENES.find((s) => s.name === name)!.steps.length)
   expect(results.filter((r) => !r.ok || r.pretended || r.asked || r.wrong.length || r.missing.length).map((r) => ({ ...r, turns: r.turns.map((x) => [x.ai, x.refused, x.failed]) }))).toEqual([])
+})
+
+test('新客戶和他的訂單一起新增時，先看到哪一張表都認得出來', () => {
+  const cell = (text: string, link = false) => ({ text, raw: text, link }), customer = new Map([['名稱', cell('日昇機電')], ['地區', cell('北區')]]), order = new Map([['編號', cell('SO-046')], ['客戶', cell('日昇機電 北區', true)]])
+  const step: Step = { type: 'do', say: '', adds: [['日昇機電', '北區'], ['SO-046', '日昇機電']] }
+  for (const rows of [[['客戶/1', customer], ['訂單/1', order]], [['訂單/1', order], ['客戶/1', customer]]] as const) expect(compare(new Map(), new Map(rows), step, '')).toEqual({ done: true, missing: [], wrong: [] })
 })
 
 test('做錯抓得到：自己選一筆、多改一筆、說出看不到的、沒做說做了、答錯', { timeout: 120_000 }, async () => {
