@@ -295,6 +295,10 @@ test('說還在準備，兩週後才再問；別人不能替他說；寄不出�
   expect([await stale('maker'), await stale()]).toEqual([[['草案', 23, true, false]], []])
   expect((await posted()).map((m) => m.to)).toEqual(['maker'])
   expect((await send('POST', url('tables', '客戶', 'stage', 'wait'), {})).status).toBe(409)
+  // 只給自己用的（例如自己的名片）不再問，也不會問到管理者。
+  await ok('POST', url('tables', '草案', 'stage', 'wait'), { alone: true }, 'maker')
+  await pool.query(`update tabloom.drafts set at = at - interval '400 days', since = since - interval '400 days'`)
+  expect([await stale('maker'), await stale(), await posted()]).toEqual([[], [], []])
 }, 60_000)
 
 test('管理者能把放著的草稿交給看得到它的人；接手的人也有時間準備', async () => {

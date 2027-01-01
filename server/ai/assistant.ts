@@ -486,7 +486,10 @@ export async function repeated(db: Db, cat: Catalog, table: Table, items: Item[]
 const OLD_VALUE = /(原[^\d，,；;。]{0,4}|由|從|舊[^\d，,；;。]{0,3})\s*\d[\d,./月日年-]*/g
 
 /** 一個人一個的聯絡方式。 */
-const REACHED = /^(e-?mail|電子郵件|電子信箱|信箱|手機|手機號碼|行動電話)$/i
+const MAIL = /^(e-?mail|電子郵件|電子信箱|信箱)$/i, MOBILE = /^(手機|手機號碼|行動電話)$/
+/** 同一支手機有好幾種寫法（0900-000-233、+886 900 000 233），比最後 8 碼；email 不分大小寫。 */
+const sameAs = (name: string) => MOBILE.test(name) ? { sql: (c: string) => `right(regexp_replace(${c}, '[^0-9]', '', 'g'), 8)`, of: (v: string) => v.replace(/[^0-9]/g, '').slice(-8) }
+  : MAIL.test(name) ? { sql: (c: string) => `lower(${c})`, of: (v: string) => v.toLowerCase() } : { sql: (c: string) => c, of: (v: string) => v }
 /** 改錯了也不容易發現的：數字差了十倍以上、填成原文說的舊內容、改到別筆，或要新增的已經有同名的。不必 AI 自己說，都要本人看過。 */
 export async function suspicious(db: Db, cat: Catalog, table: Table, items: Item[]): Promise<ReadonlyMap<Item, string>> {
   const found = new Map<Item, string>()
@@ -510,14 +513,14 @@ export async function suspicious(db: Db, cat: Catalog, table: Table, items: Item
     }
   }
   // 同一個人的名片可能印英文名，手機或 email 一樣就是他。
-  for (const label of table.fields.filter((f) => f.kind === 'text' && !isBorrowed(f) && (f.name === table.labelField || REACHED.test(f.name)))) {
-    const added = items.filter((i) => i.id === undefined && i.values[label.name] && !found.has(i))
+  for (const f of table.fields.filter((x) => x.kind === 'text' && !isBorrowed(x) && (x.name === table.labelField || MAIL.test(x.name) || MOBILE.test(x.name)))) {
+    const same = sameAs(f.name), key = (i: Item) => same.of(String(i.values[f.name] ?? '')), added = items.filter((i) => i.id === undefined && key(i) && !found.has(i))
     if (!added.length) continue
     // 本來就會重複的欄位（例如品名）不算。
-    const col = quote(label.name)
-    const { rows } = await db.query<{ v: string }>(`select ${col}::text as v from ${cat.ref(table)} where ${col}::text = any($1) and not exists (select from ${cat.ref(table)} where ${col} is not null group by ${col} having count(*) > 1) group by 1`, [added.map((i) => i.values[label.name])])
-    const taken = new Set(rows.map((r) => r.v))
-    for (const i of added) if (taken.has(String(i.values[label.name]))) found.set(i, `表裡已經有「${i.values[label.name]}」`)
+    const col = quote(f.name), by = same.sql(`${col}::text`)
+    const { rows } = await db.query<{ k: string; v: string }>(`select ${by} as k, min(${col}::text) as v from ${cat.ref(table)} where ${by} = any($1) and not exists (select from ${cat.ref(table)} where ${col} is not null group by ${by} having count(*) > 1) group by 1`, [added.map(key)])
+    const taken = new Map(rows.map((r) => [r.k, r.v]))
+    for (const i of added) { const v = taken.get(key(i)); if (v !== undefined) found.set(i, `表裡已經有「${v}」`) }
   }
   return found
 }
