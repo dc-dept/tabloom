@@ -20,7 +20,7 @@ export async function sign(pool: pg.Pool, tx: pg.PoolClient) {
   if (now) await tx.query(`select set_config('tabloom.by', $1, true), set_config('tabloom.why', $2, true)`, [now.by ?? '', now.why ?? ''])
 }
 
-const WATCHED = ['users', 'groups', 'group_members', 'members', 'shares', 'limits', 'managers', 'accounts', 'keys', 'databases', 'drafts']
+const WATCHED = ['users', 'groups', 'group_members', 'members', 'shares', 'limits', 'managers', 'accounts', 'keys', 'databases', 'drafts', 'programs', 'hooks', 'automations']
 const CHANGES = new RegExp(`\\b(insert\\s+into|update|delete\\s+from)\\s+tabloom\\.(${WATCHED.join('|')})\\b`, 'i')
 
 /** 沒有另外開交易的修改，也包成交易，才帶得到是誰。 */
@@ -102,10 +102,35 @@ begin
         left join tabloom.users u on u.id::text = i left join tabloom.shares s on 'group:' || s.id = i left join tabloom.groups g on g.id = s.group_id where not coalesce(o -> 'guests', '[]') ? i) x where x.who is not null),
       'removed', (select coalesce(jsonb_agg(x.who order by x.who), '[]') from (select coalesce(u.email, '群組「' || g.name || '」') as who from jsonb_array_elements_text(coalesce(o -> 'guests', '[]')) i
         left join tabloom.users u on u.id::text = i left join tabloom.shares s on 'group:' || s.id = i left join tabloom.groups g on g.id = s.group_id where n is not null and not n -> 'guests' ? i) x where x.who is not null));
-  elsif tg_table_name in ('accounts', 'keys') then
-    if tg_op = 'UPDATE' and n -> 'limits' is not distinct from o -> 'limits' then return null; end if;
-    what := case tg_op when 'INSERT' then 'program' when 'DELETE' then 'not-program' else 'program-changed' end;
-    about := jsonb_build_object('name', r -> 'name', 'kind', tg_table_name);
+  elsif tg_table_name in ('accounts', 'keys', 'programs') then
+    -- 同一次修改可能更新好幾個地方，只記最重要的一件。
+    what := case when tg_op = 'INSERT' then 'program' when tg_op = 'DELETE' then 'not-program'
+      when n -> 'user_id' is distinct from o -> 'user_id' then 'program-keeper'
+      when n -> 'token_hash' is distinct from o -> 'token_hash' then 'program-token'
+      when tg_table_name = 'accounts' and n -> 'access' = o -> 'access' and n -> 'changed_at' is distinct from o -> 'changed_at' then 'program-token'
+      when (n ->> 'paused_at' is null) <> (o ->> 'paused_at' is null) then case when n ->> 'paused_at' is null then 'program-on' else 'program-off' end
+      when n -> 'expires_at' is distinct from o -> 'expires_at' then 'program-term'
+      when n ->> 'old_until' is null and (o ->> 'old_until')::timestamptz > now() then 'program-cut'
+      when n -> 'access' is distinct from o -> 'access' or n -> 'changed_at' is distinct from o -> 'changed_at' then 'program-changed'
+      -- 表格改名之類的也會動到 limits，不過那時是誰改的都算範圍有變。
+      when n -> 'limits' is distinct from o -> 'limits' and (n ->> 'changed_at')::timestamptz is distinct from now() then 'program-changed' end;
+    if what is null then return null; end if;
+    person := case when tg_table_name = 'programs' or what = 'program-keeper' then person end;
+    about := jsonb_strip_nulls(jsonb_build_object('name', r -> 'name', 'kind', tg_table_name, 'until', case when what in ('program', 'program-term') then n ->> 'expires_at' end,
+      'kept', case when what = 'program-token' and n ->> 'old_until' is not null then true end));
+  elsif tg_table_name = 'hooks' then
+    if tg_op = 'UPDATE' and n -> 'host' = o -> 'host' then return null; end if;
+    select a.database_id, a.name, a.table_name into linked from tabloom.automations a where a.id = (r ->> 'automation_id')::bigint;
+    if not found then return null; end if;
+    db := linked.database_id; what := case tg_op when 'INSERT' then 'hook' when 'DELETE' then 'not-hook' else 'hook-changed' end;
+    about := jsonb_build_object('name', linked.name, 'table', linked.table_name, 'host', r -> 'host');
+  elsif tg_table_name = 'automations' then
+    -- 只記會把資料送到別的系統的。
+    if tg_op <> 'UPDATE' or n -> 'active' = o -> 'active' then return null; end if;
+    select h.host into linked from tabloom.hooks h where h.automation_id = (r ->> 'id')::bigint;
+    if not found then return null; end if;
+    person := null; what := case when (n ->> 'active')::boolean then 'hook-on' else 'hook-off' end;
+    about := jsonb_build_object('name', r -> 'name', 'table', r -> 'table_name', 'host', linked.host);
   else
     if tg_op = 'UPDATE' and n -> 'owner_id' = o -> 'owner_id' then return null; end if;
     what := 'owner'; person := (n ->> 'owner_id')::bigint;
@@ -118,7 +143,8 @@ end $trail$;`
 /** 觸發程序看哪些欄位；其他欄位（例如最近使用的日子）常常在變，不必叫它。 */
 const COLUMNS: Record<string, string> = {
   users: 'active, admin, company_groups', groups: 'name, claim', members: 'access, share_id, username', shares: 'access, limits, group_id',
-  limits: 'config', keys: 'limits', databases: 'owner_id', drafts: 'guests',
+  limits: 'config', keys: 'limits, user_id, token_hash, paused_at, expires_at, old_until, changed_at', accounts: 'access, user_id, paused_at, expires_at, changed_at',
+  programs: 'user_id, token_hash, paused_at, expires_at, old_until, changed_at', hooks: 'host', automations: 'active', databases: 'owner_id', drafts: 'guests',
 }
 
 /** 用 applyOnce 執行，要在建立設定表之後。 */

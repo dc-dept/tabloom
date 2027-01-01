@@ -8,11 +8,12 @@ import { useAction } from '../ui/dialogs.tsx'
 import type { Duty } from '../notify/Reminders.tsx'
 import { tableHref } from '../ui/place.ts'
 import { Dialog, Hint } from '../ui/ui.tsx'
+import { writeSample } from '../../../shared/ai/howto.ts'
 
-const when = new Intl.DateTimeFormat('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-const day = (at: string) => new Date(at).toLocaleDateString('zh-TW')
-const lasts = (days: number) => (days === 365 ? '一年' : `${days} 天`)
-const short = (email: string) => email.split('@')[0]
+export const when = new Intl.DateTimeFormat('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+export const day = (at: string) => new Date(at).toLocaleDateString('zh-TW')
+export const lasts = (days: number) => (days === 365 ? '一年' : `${days} 天`)
+export const short = (email: string) => email.split('@')[0]
 const EMPTY: ProgramSettings = { name: '', tables: [], create: true, remove: false }
 
 const canSend = (f: Field) => !f.readonly && !f.primaryKey && f.kind !== 'file' && f.kind !== 'other'
@@ -46,6 +47,43 @@ export function useProgramDuties(api: DatabaseApi | null, open: () => void): Dut
   ]
 }
 
+/** 選程式能寫哪些表、靠哪一欄認出同一筆、能寫哪幾欄；申請對接時也用這一份。 */
+export function WriteTables({ tables, value, onChange, important = [] }: { tables: Table[]; value: ProgramTable[]; onChange: (value: ProgramTable[]) => void; /** 要負責的人同意才能寫的表。 */ important?: string[] }) {
+  const set = (t: Table, to: Partial<ProgramTable>) => onChange(value.map((x) => (x.table === t.name ? { ...x, ...to } : x)))
+  const pick = (t: Table, on: boolean) => {
+    const [match = []] = canWrite(t) ? keysOf(t) : []
+    onChange(on ? [...value, { table: t.name, match, fields: match.length && ownsTable(t) ? t.fields.filter(canSend).map((f) => f.name) : [...match] }] : value.filter((x) => x.table !== t.name))
+  }
+  return (
+    <fieldset className="audience programs-tables">
+      <legend>現有的表，它能寫哪些？</legend>
+      {tables.filter((t) => !t.archived && !t.sampled && !t.practice).map((t) => {
+        const picked = value.find((x) => x.table === t.name), keys = canWrite(t) ? keysOf(t) : []
+        return (
+          <div key={t.name}>
+            <label className="toggle"><input type="checkbox" checked={!!picked} onChange={(e) => pick(t, e.target.checked)} />
+              <span className="ellipsis">{t.name}{important.includes(t.name) && <small className="side-stage">重要，要先核可</small>}{picked && !picked.match.length && <small className="hint">　只能查{canWrite(t) && !keys.length ? '；要寫入，請負責的人先設定哪一欄不能重複' : ''}</small>}</span></label>
+            {picked && keys.length > 0 && (
+              <div className="within">
+                <label>靠哪一欄認出同一筆
+                  <select value={JSON.stringify(picked.match)} onChange={(e) => { const match = JSON.parse(e.target.value) as string[]; set(t, { match, fields: match.length ? [...new Set([...match, ...picked.fields])] : [] }) }}>
+                    {keys.map((k) => <option key={JSON.stringify(k)} value={JSON.stringify(k)}>{k.join('＋')}</option>)}
+                    <option value="[]">不寫入，只能查</option>
+                  </select></label>
+                {picked.match.length > 0 && !t.rules.some((r) => r.kind === 'unique' && r.fields.length === picked.match.length && r.fields.every((n) => picked.match.includes(n))) && <Hint>這一欄會設定成不能重複，畫面上填也一樣。</Hint>}
+                {picked.match.length > 0 && <div><span className="hint">能寫哪幾欄</span><div className="chips" role="group" aria-label={`「${t.name}」能寫的欄位`}>
+                  {t.fields.filter(canSend).map((f) => <label className="toggle" key={f.name}><input type="checkbox" disabled={picked.match.includes(f.name)} checked={picked.fields.includes(f.name) || picked.match.includes(f.name)}
+                    onChange={(e) => set(t, { fields: e.target.checked ? [...picked.fields, f.name] : picked.fields.filter((n) => n !== f.name) })} />{f.name}</label>)}</div></div>}
+              </div>
+            )}
+          </div>
+        )
+      })}
+      <Hint>沒勾的表看不到，沒勾的欄位寫不進去。它自己建的表會自動加進來。</Hint>
+    </fieldset>
+  )
+}
+
 /** 寫程式的人自己開金鑰、選程式能寫哪些表與欄位，不必等人；管理者看得到每一把，可以停用。 */
 export function ProgramsDialog({ database, tables, onChanged, onClose }: { database: Database; tables: Table[]; onChanged: () => Promise<void>; onClose: () => void }) {
   const [data, setData] = useState<{ programs: Program[]; others: Program[]; made: MadeTable[]; canCreate: boolean } | null>(null)
@@ -68,11 +106,6 @@ export function ProgramsDialog({ database, tables, onChanged, onClose }: { datab
   }, stop)
   const act = (run: () => Promise<unknown>, said: string) => async () => { await run(); setMessage(said); await load() }
   const forming = !!data && !shown && (adding || !!editing || !data.programs.length)
-  const set = (t: Table, to: Partial<ProgramTable>) => setForm({ ...form, tables: form.tables.map((x) => (x.table === t.name ? { ...x, ...to } : x)) })
-  const pick = (t: Table, on: boolean) => {
-    const [match = []] = canWrite(t) ? keysOf(t) : []
-    setForm({ ...form, tables: on ? [...form.tables, { table: t.name, match, fields: match.length && ownsTable(t) ? t.fields.filter(canSend).map((f) => f.name) : [...match] }] : form.tables.filter((x) => x.table !== t.name) })
-  }
 
   return (
     <Dialog title="讓程式寫入" onClose={onClose} wide>
@@ -87,32 +120,7 @@ export function ProgramsDialog({ database, tables, onChanged, onClose }: { datab
             <label className="toggle"><input type="checkbox" checked={form.remove} onChange={(e) => setForm({ ...form, remove: e.target.checked })} />
               <span>刪除資料<span className="hint">刪掉的 7 天內救得回來</span></span></label>
           </fieldset>
-          <fieldset className="audience programs-tables">
-            <legend>現有的表，它能寫哪些？</legend>
-            {tables.filter((t) => !t.archived && !t.sampled && !t.practice).map((t) => {
-              const picked = form.tables.find((x) => x.table === t.name), keys = canWrite(t) ? keysOf(t) : []
-              return (
-                <div key={t.name}>
-                  <label className="toggle"><input type="checkbox" checked={!!picked} onChange={(e) => pick(t, e.target.checked)} />
-                    <span className="ellipsis">{t.name}{picked && !picked.match.length && <small className="hint">　只能查{canWrite(t) && !keys.length ? '；要寫入，請負責的人先設定哪一欄不能重複' : ''}</small>}</span></label>
-                  {picked && keys.length > 0 && (
-                    <div className="within">
-                      <label>靠哪一欄認出同一筆
-                        <select value={JSON.stringify(picked.match)} onChange={(e) => { const match = JSON.parse(e.target.value) as string[]; set(t, { match, fields: match.length ? [...new Set([...match, ...picked.fields])] : [] }) }}>
-                          {keys.map((k) => <option key={JSON.stringify(k)} value={JSON.stringify(k)}>{k.join('＋')}</option>)}
-                          <option value="[]">不寫入，只能查</option>
-                        </select></label>
-                      {picked.match.length > 0 && !t.rules.some((r) => r.kind === 'unique' && r.fields.length === picked.match.length && r.fields.every((n) => picked.match.includes(n))) && <Hint>這一欄會設定成不能重複，畫面上填也一樣。</Hint>}
-                      {picked.match.length > 0 && <div><span className="hint">能寫哪幾欄</span><div className="chips" role="group" aria-label={`「${t.name}」能寫的欄位`}>
-                        {t.fields.filter(canSend).map((f) => <label className="toggle" key={f.name}><input type="checkbox" disabled={picked.match.includes(f.name)} checked={picked.fields.includes(f.name) || picked.match.includes(f.name)}
-                          onChange={(e) => set(t, { fields: e.target.checked ? [...picked.fields, f.name] : picked.fields.filter((n) => n !== f.name) })} />{f.name}</label>)}</div></div>}
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-            <Hint>沒勾的表看不到，沒勾的欄位寫不進去。它自己建的表會自動加進來。</Hint>
-          </fieldset>
+          <WriteTables tables={tables} value={form.tables} onChange={(tables) => setForm({ ...form, tables })} />
           {!editing && <label>可以用多久
             <select value={days} onChange={(e) => setDays(Number(e.target.value))}>{KEY_DAYS.map((d) => <option key={d} value={d}>{lasts(d)}</option>)}</select></label>}
           <div className="actions">{(editing || adding) && <button type="button" onClick={stop}>取消</button>}
@@ -121,7 +129,7 @@ export function ProgramsDialog({ database, tables, onChanged, onClose }: { datab
       )}
       {!data && !list.error && <p className="hint">讀取中…</p>}
       {(save.error || list.error) && <p className="error" role="alert">{save.error || list.error}</p>}
-      {shown && <Token key={shown.token} name={shown.key.name} text={sample(shown.key, shown.token, tables)}>請現在複製。下面是可以直接執行的 Python，改掉內容就能用。金鑰不要放進公開的程式碼。</Token>}
+      {shown && <Token key={shown.token} name={shown.key.name} text={writeSample(shown.key, shown.token, tables, HOME)}>請現在複製。下面是可以直接執行的 Python，改掉內容就能用。金鑰不要放進公開的程式碼。</Token>}
       {message && <p className="notice" role="status">{message}</p>}
       {!!data?.programs.length && !forming && <><h3>我開的金鑰</h3>
         <ul className="people">
@@ -171,21 +179,4 @@ function Made({ db, table: t, onDone }: { db: string; table: MadeTable; onDone: 
         <button disabled={save.busy || !note.trim()}>存說明</button>{save.error && <span className="error" role="alert">{save.error}</span>}</form>}
     </li>
   )
-}
-
-const example = (f: Field) => (f.kind === 'number' ? '1' : f.kind === 'checkbox' ? 'True' : f.kind === 'date' ? '"2026-12-31"' : f.kind === 'datetime' ? '"2026-12-31T09:00:00+08:00"' : JSON.stringify(f.options?.[0] ?? (f.kind === 'text' ? 'A-001' : '')))
-/** 複製下來就能執行的一段；照選的表填好欄位。 */
-function sample(p: ProgramSettings, token: string, tables: Table[]) {
-  const to = p.tables.find((t) => t.match.length), table = to && tables.find((t) => t.name === to.table)
-  const fields = table && [...to.match, ...to.fields.filter((f) => !to.match.includes(f))].slice(0, 5).flatMap((n) => table.fields.find((f) => f.name === n) ?? [])
-  const name = to?.table ?? '測試結果'
-  return [
-    `# 「${p.name}」寫入 tabloom 用的`, 'import requests', '', `URL = "${HOME}api/v1/tables"`, `HEAD = {"Authorization": "Bearer ${token}"}`, '',
-    ...(!fields && p.create ? ['# 建表；已經建好就直接用，每次執行都可以留著這一段', 'r = requests.post(URL, headers=HEAD, json={', `    "name": "${name}", "key": ["結果編號"], "description": "這張表放什麼",`, '    "fields": [{"name": "結果編號", "kind": "text"}, {"name": "實測值", "kind": "number"}],', '})', 'print(r.json())', ''] : []),
-    ...(fields || p.create ? ['# 寫入：有就更新，沒有就新增；一次最多 200 筆', `r = requests.put(f"{URL}/${name}/rows", headers=HEAD, json={"rows": [`, `    {${fields ? fields.map((f) => `${JSON.stringify(f.name)}: ${example(f)}`).join(', ') : '"結果編號": "A-001", "實測值": 95.2'}},`, ']})', 'print(r.json())  # 寫錯時會列出哪一筆、哪一欄']
-      : ['# 查詢', `r = requests.post(f"{URL}/${p.tables[0]?.table}/query", headers=HEAD, json={"limit": 100})`, 'print(r.json())']),
-    ...(!fields && p.create ? ['', '# 試好了，變成正式，同事就看得到', `# requests.put(f"{URL}/${name}/stage", headers=HEAD, json={"draft": False})`] : []),
-    ...(fields && p.create ? ['', '# 也能建新表：', '# requests.post(URL, headers=HEAD, json={"name": "測試結果", "key": ["結果編號"],', '#     "fields": [{"name": "結果編號", "kind": "text"}, {"name": "實測值", "kind": "number"}]})'] : []),
-    '', `# 其他寫法：${HOME}api/v1/openapi.json?can=program`,
-  ].join('\n')
 }

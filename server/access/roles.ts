@@ -1,5 +1,5 @@
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto'
-import type pg from 'pg'
+import pg from 'pg'
 import { groupBy } from '../../shared/table/spread.ts'
 import type { Access, Table } from '../../shared/types.ts'
 import type { Catalog } from '../table/catalog.ts'
@@ -115,6 +115,9 @@ export async function changePassword(pool: pg.Pool, role: string) {
   })
   return password
 }
+
+/** 到期之後資料庫自己就不讓它連進來，tabloom 沒在執行也一樣；null 是沒有期限。 */
+export const setExpiry = (pool: pg.Pool, role: string, until: string | null) => pool.query(`alter role ${quote(role)} valid until ${pg.escapeLiteral(until ?? 'infinity')}`)
 
 /** 封存時讓直接連線的帳號進不來，正在用的也中斷；恢復時密碼不變。 */
 export const setLogin = (pool: pg.Pool, role: string, open: boolean) => transaction(pool, async (tx) => {
