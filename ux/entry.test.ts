@@ -451,3 +451,24 @@ test('手機：從一筆資料就能改算法；改選項的名字會先說資�
     await phone.getByLabel('選項 2', { exact: true }).fill('報廢'); await phone.getByRole('button', { name: '改選項的顏色…' }).click(); await phone.getByText('「狀態」標籤的顏色').waitFor()
   } finally { await world.close() }
 })
+
+test.each([100, 130])('手機：表名再長、字調到百分之 %s，上面的表名都看得完整，也不會蓋到別的', { timeout: 60_000 }, async (size) => {
+  const world = await newWorld({ demo: false })
+  try {
+    const names = ['設備', '範本-設備清單', '範本-會議室預約', '範本-每月預算的每一格', '二樓實驗室量測儀器校驗紀錄總表']
+    for (const name of names) await world.call('POST', '/tables', { name, fields: [{ name: '名稱', kind: 'text' }] })
+    const page = await world.open(browser, { home: true, phone: true }); page.setDefaultTimeout(8000)
+    await world.pool.query(`update tabloom.users set display = display || $1::jsonb`, [JSON.stringify({ size })])
+    await page.reload()
+    for (const name of names) {
+      await page.getByRole('button', { name: '所有表格' }).tap()
+      await page.locator('.sidebar').getByText(name, { exact: true }).first().tap()
+      const title = page.locator('.title h1').filter({ hasText: name }); await title.waitFor()
+      const at = await title.evaluate((e) => {
+        const text = e.querySelector('.ellipsis') ?? e, box = e.getBoundingClientRect(), bar = document.querySelector('.toolbar')!.getBoundingClientRect()
+        return { cut: text.scrollWidth - text.clientWidth > 1 || text.scrollHeight - text.clientHeight > 4, top: box.top, over: box.bottom - bar.top, next: [...e.closest('.title')!.children].filter((c) => !c.contains(e)).some((c) => { const b = c.getBoundingClientRect(); return b.width > 0 && b.left < box.right - 1 }) }
+      })
+      expect({ name, ...at, top: at.top >= 0, over: at.over <= 2 }).toEqual({ name, cut: false, top: true, over: true, next: false })
+    }
+  } finally { await world.close() }
+})

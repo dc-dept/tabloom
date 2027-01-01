@@ -488,6 +488,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/tables/:table/spread/preview': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t], spreadOf(f, '備註')]])),
   'POST /api/databases/:db/tables/:table/spread': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t], { ...spreadOf(f, '名稱'), name: `攤${f}` }], [[t], { ...spreadOf(f, '2月'), name: '訂單明細' }]])),
   'POST /api/databases/:db/tables/:table/cells': () => each(TABLES, (t) => [[[t], { detail: '訂單明細', name: '4月', at: '4月', value: '內容' }], [[t], { detail: '薪資', name: '4月', at: '4月', value: '金額' }]]),
+  'POST /api/databases/:db/tables/:table/tidied': () => each(TABLES, (t) => [[[t]]]),
   'POST /api/databases/:db/tables/:table/unspread': () => each(TABLES, (t) => [[[t], { detail: '訂單明細' }], [[t], { detail: '薪資' }]]),
   'POST /api/databases/:db/tables/:table/rules/check': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t], { kind: 'unique', fields: [f] }]])),
   'POST /api/databases/:db/tables/:table/rules': () => each(TABLES, (t) => each(FIELDS, (f) => [[[t], { kind: 'unique', fields: [f] }]])),

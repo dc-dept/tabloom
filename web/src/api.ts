@@ -411,6 +411,7 @@ export const databaseApi = (db: string) => {
     previewSpread: (table: string, spread: Spread, signal?: AbortSignal) => request('POST /databases/:db/tables/:table/spread/preview', { db, table }, spread, { signal }),
     spread: (table: string, { columns, dated, by, values, name }: Spread & { name: string }) => request('POST /databases/:db/tables/:table/spread', { db, table }, { columns, dated, by, values, name }),
     addCell: (table: string, cell: { detail: string; name: string; at: string; value: string }) => request('POST /databases/:db/tables/:table/cells', { db, table }, cell),
+    sawTidied: (table: string) => request('POST /databases/:db/tables/:table/tidied', { db, table }),
     unspread: (table: string, detail: string) => request('POST /databases/:db/tables/:table/unspread', { db, table }, { detail }),
 
     checkRule: (table: string, rule: NewRule, signal?: AbortSignal) => request('POST /databases/:db/tables/:table/rules/check', { db, table }, rule, { signal }),
