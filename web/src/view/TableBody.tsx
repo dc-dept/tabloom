@@ -42,13 +42,20 @@ export function TableBody({ parts }: { parts: TableParts }) {
     const rest = toggled.filter((p) => !samePath(p, path))
     setToggles({ grouping, paths: rest.length < toggled.length ? rest : [...toggled, path] })
   }
+  /** 前面打的字都存好才送出，後面的修改與復原也等它存好；不然網路慢時先後會顛倒，復原到更早的那一步。 */
+  const inTurn = <T,>(send: () => Promise<T>) => {
+    // 輪到了才算正在存：先算進去的話，排在前面的復原會等它，它又在等復原。
+    const work = queue.last.then(() => history.track(send()))
+    queue.last = work.then(() => {}, () => {})
+    return work
+  }
   const clear = (rows: Row[], fields: Field[]) => {
     const filled = rows.flatMap((r) => {
       const names = fields.filter((f) => ![null, undefined, '', false].includes(r.values[f.name] as null))
       return names.length && r.id ? [{ id: r.id, values: Object.fromEntries(names.map((f) => [f.name, f.kind === 'checkbox' ? false : null])) }] : []
     })
     const cells = filled.reduce((n, u) => n + Object.keys(u.values).length, 0)
-    if (cells) history.apply({ update: filled }).then(({ rows: changed }) => { say(cells === 1 ? `已清除「${Object.keys(filled[0]!.values)[0]}」的內容` : `已清除 ${cells} 格`); settle(changed, [...new Set(filled.flatMap((u) => Object.keys(u.values)))]) }, fail)
+    if (cells) inTurn(() => history.apply({ update: filled })).then(({ rows: changed }) => { say(cells === 1 ? `已清除「${Object.keys(filled[0]!.values)[0]}」的內容` : `已清除 ${cells} 格`); settle(changed, [...new Set(filled.flatMap((u) => Object.keys(u.values)))]) }, fail)
   }
   /** 剛才沒貼上的名稱加進名單，再填回原本的格子；還沒新增的那幾列這時才新增。 */
   const addPasted = async (names: NewNames[], columns: { f: Field; i: number }[], cells: string[][], { ids, rows: now }: PasteResult) => {
@@ -100,8 +107,7 @@ export function TableBody({ parts }: { parts: TableParts }) {
     if (rows.length > 1000) return setError(`一次最多貼上 1,000 列，這裡有 ${rows.length.toLocaleString()} 列。請改用「匯入 Excel 或 CSV」。`)
     const ids = page!.rows.slice(r, r + rows.length).map((x) => x.id!)
     const { rows: written, notes: dated } = fillIn(rows.map((x) => columns.map(({ i }) => x[i] ?? '')), columns.map(({ f }) => ({ name: f.name, kind: f.kind, old: columnOf(page!.rows, f.name) })))
-    api.paste(table.name, columns.map(({ f }) => f.name), ids, written).then((result) => {
-      history.record(result.undo)
+    inTurn(() => api.paste(table.name, columns.map(({ f }) => f.name), ids, written).then((result) => { history.record(result.undo); return result })).then((result) => {
       const added = result.undo?.remove?.length ?? 0
       // 從空白的那一列貼上時，游標停在第一筆新增的。
       const firstNew = !ids.length && result.ids.find((id) => id)

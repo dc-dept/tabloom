@@ -1769,6 +1769,40 @@ test('像 Excel 一樣的快捷鍵：往下填滿、選到底、改數字時整�
   }
 })
 
+test('網路慢時連著改：打完字馬上往下填滿，復原先還原填滿，不會跳到更早的那一步', { timeout: 30_000 }, async () => {
+  const world = await newWorld()
+  const page = await world.open(browser)
+  try {
+    page.setDefaultTimeout(5000)
+    await page.locator('.sidebar').getByText('專案', { exact: true }).click()
+    const cell = (r: number, c: number) => page.locator(`[data-cell="${r}-${c}"]`)
+    await page.locator('th[data-field="預算"]').waitFor()
+    const column = (await page.locator('thead th[data-field]').allInnerTexts()).findIndex((t) => t.includes('預算'))
+    const before = await cell(5, column).innerText()
+    // 只有打字的那一次特別慢，後面填滿的如果不等，就會比它先存好。
+    let slow = 0
+    await page.route('**/changes', async (route) => {
+      if (!slow++) await new Promise((done) => setTimeout(done, 1500))
+      await route.continue()
+    })
+    await cell(0, column).dblclick()
+    await page.keyboard.type('12')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => cell(0, column).innerText()).toBe('12')
+    await cell(0, column).click()
+    await page.keyboard.press('Control+Shift+ArrowDown')
+    await page.keyboard.press('Control+d')
+    await page.getByText('修改了 5 筆').waitFor()
+    expect(slow).toBe(1)
+    await page.keyboard.press('Control+z')
+    await expect.poll(() => cell(5, column).innerText()).toBe(before)
+    expect(await cell(0, column).innerText()).toBe('12')
+  } finally {
+    await page.context().close()
+    await world.close()
+  }
+})
+
 test('在表格上直接貼上沒有標題的清單：帶到比對畫面，並照順序對好每一欄', { timeout: 30_000 }, async () => {
   const world = await newWorld()
   const page = await world.open(browser)
