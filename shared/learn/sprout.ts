@@ -65,7 +65,7 @@ export type Slot = 'hat' | 'face' | 'wear' | 'back' | 'pot' | 'friend' | 'scene'
 export const SLOTS: Record<Slot, string> = { hat: '頭上', face: '表情', wear: '身上', back: '背後', pot: '小窩', friend: '朋友', scene: '背景' }
 
 /** 圖鑑：一季一套，每週推出一款，集滿一套得到榮耀造型。推出後一直都能換。要加一套：這裡加一行、SKINS 用 one 寫每一款與推出日，再加一個 prize。 */
-export const SETS = { signs: '十二星座', years: '十二生肖', world: '世界的四季', summer: '台灣的夏天' }
+export const SETS = { signs: '十二星座', years: '十二生肖', world: '世界的四季', summer: '台灣的夏天', autumn: '台灣的秋天' }
 export type SetId = keyof typeof SETS
 /** 有 quest 的只能完成任務得到，不能換；有 since 的到了那一天才推出，之後一直都能換，錯過也不會拿不到。 */
 export interface Skin { id: string; slot: Slot; name: string; price: number; quest?: QuestId; since?: string; /** 圖鑑裡哪一套的。 */ set?: SetId; /** 集滿那一套才有。 */ prize?: SetId; /** 一句生活知識；月份要查得到來源，見 docs/notes/learn.md。 */ fact?: string }
@@ -127,9 +127,21 @@ export const SKINS: Skin[] = [
   taste('summer', 'hat', 'pomelo', '文旦柚', '2027-09-13', '8 到 10 月，中秋節的水果'),
   taste('summer', 'hat', 'crab', '萬里蟹', '2027-09-20', '新北萬里，9 月有蟹季'),
   taste('summer', 'hat', 'cutlet', '雞排', '2027-09-27', '夜市裡邊走邊吃的炸物'),
+  taste('autumn', 'scene', 'silvergrass', '草嶺芒花', '2027-10-04', '新北與宜蘭交界，9、10 月開花'),
+  taste('autumn', 'hat', 'persimmon', '柿子', '2027-10-11', '9 到 12 月採收'),
+  taste('autumn', 'hat', 'hairtail', '白帶魚', '2027-10-18', '10 月北部海域正多'),
+  taste('autumn', 'hat', 'sweetball', '地瓜球', '2027-10-25', '外面脆、裡面是空的才好吃'),
+  taste('autumn', 'scene', 'maple', '奧萬大楓葉', '2027-11-08', '南投仁愛，11、12 月轉紅'),
+  taste('autumn', 'hat', 'orange', '柳橙', '2027-11-15', '11 月開始上市'),
+  taste('autumn', 'hat', 'swordfish', '旗魚', '2027-11-22', '立翅旗魚 10 到 12 月最多'),
+  taste('autumn', 'hat', 'wheelcake', '車輪餅', '2027-11-29', '也有人叫它紅豆餅'),
+  taste('autumn', 'scene', 'cypress', '三灣落羽松', '2027-12-06', '苗栗三灣，11、12 月轉紅'),
+  taste('autumn', 'hat', 'ponkan', '椪柑', '2027-12-13', '10 月開始採收，皮鬆好剝'),
+  taste('autumn', 'hat', 'mullet', '烏魚', '2027-12-20', '冬至前後游到台灣海峽'),
+  taste('autumn', 'hat', 'xiaolongbao', '小籠包', '2027-12-27', '先咬一小口，喝完湯再吃'),
   // 每個月 1 日推出當月的那一處，一年集滿。
   ...MONTHS.map((m, i): Skin => ({ ...skin('scene', WORLD[i]!, m.world.name, 30), set: 'world', since: `2027-${String(i + 1).padStart(2, '0')}-01`, fact: `${m.world.where}，${m.world.when}` })),
-  { ...skin('back', 'back-galaxy', '星河', 0), prize: 'signs' }, { ...skin('scene', 'scene-lantern', '燈會', 0), prize: 'years' }, { ...skin('scene', 'scene-market', '夜市', 0), prize: 'summer' }, { ...skin('back', 'back-balloon', '熱氣球', 0), prize: 'world' },
+  { ...skin('back', 'back-galaxy', '星河', 0), prize: 'signs' }, { ...skin('scene', 'scene-lantern', '燈會', 0), prize: 'years' }, { ...skin('scene', 'scene-market', '夜市', 0), prize: 'summer' }, { ...skin('back', 'back-maple', '紅葉光環', 0), prize: 'autumn' }, { ...skin('back', 'back-balloon', '熱氣球', 0), prize: 'world' },
 ]
 
 /** 每個位置戴著什麼；沒有就是原本的樣子。 */
