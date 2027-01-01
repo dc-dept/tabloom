@@ -8,6 +8,7 @@ import type { CareApi } from './care/api.ts'
 import type { DatabaseApi } from './database/api.ts'
 import type { ImportApi } from './import/api.ts'
 import type { LearnApi } from './learn/api.ts'
+import type { MeasureApi } from './measure/api.ts'
 import type { NotifyApi } from './notify/api.ts'
 import type { PlatformApi } from './platform/api.ts'
 import type { RowApi } from './row/api.ts'
@@ -15,7 +16,7 @@ import type { TableApi } from './table/api.ts'
 import type { ViewApi } from './view/api.ts'
 
 /** asks 是網址後面的 ?…，sends 是內容，gives 是回傳；沒有寫的就是沒有。 */
-export interface Api extends AccessApi, AccountApi, AiApi, AskApi, CareApi, DatabaseApi, ImportApi, LearnApi, NotifyApi, PlatformApi, RowApi, TableApi, ViewApi {}
+export interface Api extends AccessApi, AccountApi, AiApi, AskApi, CareApi, DatabaseApi, ImportApi, LearnApi, MeasureApi, NotifyApi, PlatformApi, RowApi, TableApi, ViewApi {}
 
 export type Call = keyof Api
 type Part<K extends Call, P extends string> = Api[K] extends Record<P, infer T> ? T : undefined

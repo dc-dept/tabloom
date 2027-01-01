@@ -268,6 +268,12 @@ export const createEditing = ({
     return r!.ok
   }
 
+  /** 只存檔案並回傳代號；要再存進某一格，別人才看得到，所以能修改任何一張表的人都能傳。 */
+  const canUpload = async (req: DbRequest, what: string) => {
+    const { target, cat, access } = await load(req)
+    if (!cat.tables.some((t) => t.can.insert || t.can.update || t.can.alter) && !await canCreate(target, cat, access)) throw new UserError(`你只能看，不能上傳${what}。`, 403)
+  }
+
   const newTable = (req: DbRequest & { body: { name: string; fields?: schemaOps.NewField[]; hiddenFrom?: string[]; draft?: boolean } }, /** 在同一個交易裡接著做的，例如寫說明。 */ after?: (tx: pg.PoolClient, cat: Catalog, table: Table) => Promise<unknown>) =>
     create(req, (mine) => { for (const f of req.body.fields ?? []) if (f.linkTable !== undefined) mine.table(f.linkTable) }, async (tx, cat) => {
       const { fields } = req.body
@@ -341,7 +347,7 @@ export const createEditing = ({
     to.hash = [db, table].map(encodeURIComponent).join('/') + (said && `?${said}`)
     return to.href
   }
-  const rowLink = (db: string) => (table: string, row?: string, answer?: string) => linkTo(db, table, row !== undefined ? { row } : answer !== undefined ? { answer } : {})
+  const rowLink = (db: string) => (table: string, row?: string, answer?: string, bom?: Record<string, string>) => linkTo(db, table, bom && row !== undefined ? { bom: bom.bom!, row, ...bom } : row !== undefined ? { row } : answer !== undefined ? { answer } : {})
 
   /** 負責這張表、也能改內容的人。 */
   const makes = (t: Table) => t.can.alter && t.can.update && !!t.primaryKey
@@ -443,7 +449,7 @@ export const createEditing = ({
   const knownZone = (timeZone: string) => { try { new Intl.DateTimeFormat('sv', { timeZone }); return timeZone } catch { throw new UserError('不認得這個時區。') } }
 
   return {
-    home, rowLink, load, mentionsUnseen, writeLogged, checkRemoval, guard, followAll, automate, changed, propose, setStage, linkTo, canCreate, newTable,
+    home, rowLink, load, mentionsUnseen, writeLogged, checkRemoval, guard, followAll, automate, changed, propose, setStage, linkTo, canCreate, canUpload, newTable,
     makes, change, isManager, owner, checkArrange, viewName, alter, own, stager, seats, seatOf, create, useTimeZone, write, checkable, UNSEEN, hushed,
     FROZEN, viewer, knownZone, rescuer, viewMeta, follow, STALLED, sendCsv,
   }

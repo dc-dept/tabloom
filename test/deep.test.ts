@@ -276,9 +276,17 @@ test('寬表只看得到幾筆的人，從每一格的明細表也只救得回�
   // 每一筆都看得到的負責人，兩筆都救得回來。
   const both = await trash(detail, 'part')
   expect(both).toHaveLength(2)
+  expect(seesAll(await meta(detail, 'part'))).toBe(true)
   await limit('預算', { match: 'all', filters: [{ field: '部門', op: 'is', value: '業務' }] })
   expect(seesAll(await meta(detail, 'part'))).toBe(false)
   expect(await trash(detail, 'part')).toEqual([])
+  // 他的 AI 只開放明細、沒開放寬表時也一樣。
+  const { token } = await ok('POST', url('my-keys'), { name: '助理', tables: [detail], write: true, create: false, days: 30 }, 'part')
+  const asked = async () => (await app.inject({ method: 'POST', url: '/mcp', payload: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'restore_rows', arguments: { table: detail } } }, headers: { host: 'localhost:3000', authorization: `Bearer ${token}` } })).json().result
+  expect((await asked()).structuredContent?.rows).toEqual([])
+  await limit('預算', { match: 'all', filters: [] })
+  expect((await asked()).structuredContent?.rows).toHaveLength(2)
+  await limit('預算', { match: 'all', filters: [{ field: '部門', op: 'is', value: '業務' }] })
   for (const t of both) expect((await send('POST', url('tables', detail, 'changes'), { restore: [t.id], whole: true }, 'part')).status).toBe(404)
   await change(detail, { restore: both.map((t) => t.id) })
   expect(await cells()).toEqual(before)

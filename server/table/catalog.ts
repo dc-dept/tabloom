@@ -461,8 +461,8 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   for (const { name, by, at, of } of drafts.all) { const table = tables.get(name); if (table) table.draft = { by, at, ...(of && { of }) } }
   // 有沒有藏起來的欄位、叫什麼名稱，都不告訴他。
   for (const [name, { match, filters }] of limits) { const table = tables.get(name); if (table && filters.length) table.limit = { match, filters } }
-  // 明細表存的是寬表的每一格，看得到哪幾筆照寬表的設定，所以一樣只看得到部分；條件在寬表上，這裡沒有自己的。
-  for (const { table: name, cell } of spread) { const detail = tables.get(cell.table); if (detail && tables.get(name)?.limit) detail.limit ??= { match: 'all', filters: [] } }
+  // 明細表存的是寬表的每一格，看得到哪幾筆照寬表的設定，所以一樣只看得到部分；條件在寬表上，這裡沒有自己的。金鑰只開放明細、沒開放寬表時也一樣。
+  for (const { table: name, cell } of spread) { const detail = tables.get(cell.table); if (detail && limits.get(name)?.filters.length) detail.limit ??= { match: 'all', filters: [] } }
   const limited = [...tables.values()].some((t) => t.partial) || [...limits.values()].some((l) => l.hidden)
   for (const { table_name, config: whole, owner, ...rest } of views) {
     const table = tables.get(table_name)

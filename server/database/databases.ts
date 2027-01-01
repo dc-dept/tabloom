@@ -10,7 +10,7 @@ import { createPool, prepare, quote, restructure, transaction, type Db } from '.
 import { syncGates, TEAM } from '../access/gates.ts'
 import { explainConnectError, UserError } from '../errors.ts'
 import { settle } from '../access/drafts.ts'
-import { applyLimit, dropLimits, hiddenTables, limitedTables, openColumns, type Managed } from '../access/limits.ts'
+import { applyLimit, detached, dropLimits, hiddenTables, limitedTables, openColumns, type Managed } from '../access/limits.ts'
 import { Catalog } from '../table/catalog.ts'
 import { ACCOUNT, GROUP, KEY, Meta } from '../table/meta.ts'
 import { changeAccess, changePassword, createReader, createRole, dropRole, grant, myRole, readableBy, setExpiry, setLogin, setReadable, takeOver, useSchema } from '../access/roles.ts'
@@ -790,7 +790,8 @@ export class Databases {
     if (!own.length || this.#fits.get(keyId) === sign) return
     const manager = await this.owner(id)
     if (manager === user) return
-    const key = (await this.keys(id, manager)).find((x) => x.id === keyId)!, next: Record<string, RowLimit> = {}, tables = key.tables.filter((t) => !own.some((l) => l.name === t && l.hidden))
+    const key = (await this.keys(id, manager)).find((x) => x.id === keyId)!, next: Record<string, RowLimit> = {}, left = key.tables.filter((t) => !own.some((l) => l.name === t && l.hidden))
+    const apart = detached((await this.#catalog(id, manager)).cat, own, left).map((d) => d.detail), tables = left.filter((t) => !apart.includes(t))
     let lost = !tables.length
     for (const l of own) {
       if (!tables.includes(l.name)) continue

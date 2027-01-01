@@ -14,7 +14,7 @@
 - 直接貼在表格上時，第一列剛好都是欄位名稱就當成標題；順序不一樣的帶到貼上的畫面，照名稱對。
 - 貼上時，名稱帶「實際、實盤、盤點」的不會自動對到帳面、預算這種欄位（`match.ts` 的 `ACTUAL`），否則原本的數字會被蓋掉。
 - 匯入比對（`MergeList.tsx`）：只改到一兩個短欄位時每一欄對齊，和原本差很多的那筆整列標底色。
-- 匯入與貼上時補名單（`import.ts` 的 `findNewNames`、`addNewNames`，畫面是 `Advice.tsx` 的 `NewNamesNote`）：連結的名稱由 `lookUp` 對應，不分大小寫，同名有好幾筆時不猜。能不能只用名稱新增由 `canAddName` 決定。加進別張表的編號放在結果的 `linked`，記到那張表的復原紀錄。直接貼在表格上時，`changes.ts` 先查出名單裡沒有的，其他格照樣貼上；`Grid.tsx` 的 `unplaced` 標出沒貼上的格子，訊息上的按鈕把名稱加進去再填回，中途自己填過的不蓋掉。
+- 匯入與貼上時補名單（`import.ts` 的 `findNewNames`、`addNewNames`，畫面是 `Advice.tsx` 的 `NewNamesNote`）：連結的名稱由 `lookUp` 對應，不分大小寫，同名有好幾筆時不猜；對不到名稱時再用對方的編號找（`rows.ts` 的 `codesOf`，和 `connect.ts` 同一套），因為別的系統匯出的常常只有編號。能不能只用名稱新增由 `canAddName` 決定。加進別張表的編號放在結果的 `linked`，記到那張表的復原紀錄。直接貼在表格上時，`changes.ts` 先查出名單裡沒有的，其他格照樣貼上；`Grid.tsx` 的 `unplaced` 標出沒貼上的格子，訊息上的按鈕把名稱加進去再填回，中途自己填過的不蓋掉。
 - 代號（`shared/import/csv.ts` 的 `CODE_NAME`）：分機、工號這類欄位匯入時是文字，已經是數字的也不加千分位。代表一筆資料的欄位由 `catalog.ts` 的 `labelFieldOf` 決定，姓名、名稱優先於排在前面的代號。
 - 名單上少了誰（`PasteView.tsx` 的 `gone`）：貼 5 筆以上、少於一半的資料不在名單上時才問，5,000 筆以上的表不核對。
 - 建立新表時的類型由 `shared/import/csv.ts` 的 `kindsForNew` 決定：名稱像分類、內容只有幾種的當成單選；比對既有的表仍用 `guessKinds`。
@@ -27,3 +27,4 @@
 - 每月更新同一份檔案：表格名稱由 `tidy.ts` 的 `tableTitle` 拿掉月份；欄位改了名稱或順序時，用 `/match` 看內容是不是大多在某張表裡；「分組」這種一再出現的欄位不拿來認同一筆（`import.ts` 的 `findExisting`、`compare.ts` 的 `known`）；沒有地方放的欄位一定要說，按一下由 `widen.ts` 加上（每月一欄的會接進明細表）。比對時回傳 `merge.seen`（每一筆當時內容的記號），寫入時送回來，看過之後被別人改、刪、先加的就不寫入，回傳 `moved` 並重新比對。
 - 貼上與匯入建立新表前（`shared/import/doubts.ts`、`Doubts.tsx`）：只差寫法的合併成一種，編號與內容都相同的只留一筆；編號相同但內容不同的只說出來，不替人決定。
 - 「懶得讀也看得懂」的標準在 [loop.md](../loop.md)，量的程式是 `ux/glance.ts`、`ux/glance-run.ts`。照它改的：一次搬好幾份還有問題沒選時先收起圖（`BooksDialog.tsx`）；手機的表格上方只剩兩排：換畫面放在名稱旁邊（`tablePlaces.tsx` 的 `tucked`），「選取」和狀態同一排，負責人與建議在清單最後；視窗裡打過字時，第一次按 Esc 先問（`ui.tsx` 的 `typed`）。關係圖、時間軸與日曆、邀請同事由各自的 PR 重做。
+- 匯入後留下原檔（`importRoutes.ts` 的 `keep`）：畫面先把檔案傳到 `/originals`，匯入成功才連到新增與改到的那幾筆。留不下來（超過容量、斷線）不擋匯入，只在訊息說原檔沒有留著。一次搬好幾份 Excel 的還沒有留原檔。

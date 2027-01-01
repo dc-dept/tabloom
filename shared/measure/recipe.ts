@@ -2,13 +2,18 @@ import type { Every, FilterOp } from '../types.ts'
 
 // 一個數字怎麼算。網頁、AI 與其他系統都用同一份，不各自再算一次。
 
-export interface Condition { field: string; op: FilterOp; value?: string }
+export interface Condition { field: string; op: FilterOp; value?: string; /** 寫成「連結欄位.對方的欄位」時，對方是哪一張表；存的時候由伺服器補上，改名才跟得到。 */ of?: string }
 /** 從一張表算出來的一個數字。 */
 export interface Piece {
   table: string
-  total: 'count' | 'sum' | 'avg' | 'min' | 'max'
+  /** distinct 是有幾種不同的，例如幾家客戶。 */
+  total: 'count' | 'sum' | 'avg' | 'min' | 'max' | 'distinct'
   /** 算哪一欄；算筆數時沒有。 */
   field?: string
+  /** 每一筆先算好再加總：times 是乘上另一欄；since 是 field 這個日期離另一個日期幾天。 */
+  with?: { op: 'times' | 'since'; field: string }
+  /** 上面的欄位寫成「連結欄位.對方的欄位」時，各是哪一張表；和 Condition 的 of 相同。 */
+  of?: Record<string, string>
   match: 'all' | 'any'
   /** 只算符合的。 */
   filters: Condition[]
@@ -45,4 +50,6 @@ export interface Result extends Worked {
   /** 沒有算進去的：那一欄沒有填，或沒有日期。 */
   left: { table: string; field: string; count: number }[]
 }
+/** 這個數字用到的欄位，不含條件裡的。 */
+export const fieldsIn = (p: Piece) => [p.field, p.with?.field, p.date].filter((f) => f !== undefined)
 export const piecesIn = (r: Recipe) => [r.first, ...(r.then ? [r.then.piece] : [])]

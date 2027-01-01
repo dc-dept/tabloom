@@ -13,6 +13,7 @@ import { decidingColumns } from '../access/deciding.ts'
 import { isPgError, NEEDS_YES, SHELVED, UserError } from '../errors.ts'
 import { covered } from '../access/masks.ts'
 import { Params } from './params.ts'
+import { checkCircle } from './circle.ts'
 
 export { Params }
 
@@ -56,6 +57,16 @@ export const linkedToAny = (cat: Catalog, source: Table, link: Field, alias: str
   return link.via
     ? `${alias}.${quote(source.primaryKey!)} in (select j.${quote(link.via.from)} from ${cat.ref(link.via.table)} j where j.${quote(link.via.to)} = ${list})`
     : `${alias}.${quote(link.name)} = ${list}`
+}
+
+/** 這幾筆裡，還有別的資料連著的是哪幾筆。 */
+export async function linkedRows(db: Db, cat: Catalog, table: Table, ids: string[]): Promise<Set<string>> {
+  const found = new Set<string>(), links = cat.incomingLinks(table.name).filter((l) => !l.field.lookup && l.table.primaryKey)
+  for (const id of ids) for (const l of links) {
+    const { rowCount } = await db.query(`select from ${cat.ref(l.table)} l where ${linkedToAny(cat, l.table, l.field, 'l', '$1')} limit 1`, [[id]])
+    if (rowCount) { found.add(id); break }
+  }
+  return found
 }
 
 /** 只算某一種、某一段時間時的條件；每次查詢都照那個時區的今天重算。 */
@@ -310,7 +321,7 @@ const levelsOf = (cat: Catalog, table: Table, q: Pick<RowQuery, 'group' | 'subgr
     return { field, key: groupKey(cat, table, field), desc: q.sorts.find((s) => s.field === name)?.desc }
   })
 
-function totalSql(cat: Catalog, table: Table, f: Field, total: Total) {
+function totalSql(cat: Catalog, table: Table, f: Field, total: Total | 'distinct') {
   const col = f.kind === 'multi' ? `array_to_string(${valueExpr(cat, table, f)}, ',')` : valueExpr(cat, table, f)
   switch (total) {
     case 'sum':
@@ -318,6 +329,7 @@ function totalSql(cat: Catalog, table: Table, f: Field, total: Total) {
       return `sum(${col})::text`
     case 'avg': return `trim_scale(round(avg(${col})::numeric, 2))::text`
     case 'min': case 'max': return f.kind === 'datetime' ? `to_json(${total}(${col})) #>> '{}'` : `${total}(${col})::text`
+    case 'distinct': return `count(distinct ${col})::text`
     case 'checked': return `(count(*) filter (where ${col}))::text`
     case 'filled': return `(count(*) filter (where ${col}::text <> ''))::text`
     case 'empty': return `(count(*) filter (where coalesce(${col}::text, '') = ''))::text`
@@ -618,7 +630,7 @@ function eachOf(cat: Catalog, table: Table, f: Field) {
  * 每一組有幾筆與各種合計，給 AI 助理與其他系統用；by 是 null 時全部算成一組。
  * 日期由早到晚，其他依第一個合計（沒有就是筆數）由大到小；空白的放最後。
  */
-export async function groupTotals(db: Db, cat: Catalog, table: Table, q: Selection & { by: string | null; every?: Every; asc?: boolean; totals: { field: string; op: Total }[]; limit: number; offset: number }, viewer: Viewer = { email: '' }): Promise<{ total: number; count: number; groups: { key: string | null; /** 名稱相同的兩筆要分得開時用這個認。 */ id: string | null; count: number; cells: (string | null)[] }[] }> {
+export async function groupTotals(db: Db, cat: Catalog, table: Table, q: Selection & { by: string | null; every?: Every; asc?: boolean; totals: { field: string; op: Total | 'distinct' }[]; limit: number; offset: number }, viewer: Viewer = { email: '' }): Promise<{ total: number; count: number; groups: { key: string | null; /** 名稱相同的兩筆要分得開時用這個認。 */ id: string | null; count: number; cells: (string | null)[] }[] }> {
   const by = q.by === null ? null : cat.field(table, q.by)
   // 複選與連到好幾筆的，每一項各算一次；g 是其中一項。
   const several = !!by && canSpread(by)
@@ -900,6 +912,7 @@ async function addRow(db: Db, cat: Catalog, table: Table, values: Record<string,
     `insert into ${cat.ref(table)} ${body} returning ${quote(pk)}::text as id`, cells.map((c) => c.value))
   await saveLinks(db, cat, table, rows[0]!.id, values)
   await saveCells(db, cat, table, [{ id: rows[0]!.id, values }])
+  await checkCircle(db, cat, table, [rows[0]!.id], Object.keys(values))
   return rows[0]!.id
 }
 
@@ -927,6 +940,7 @@ async function writeRow(db: Db, cat: Catalog, table: Table, id: string, values: 
   if (!rows[0]) throw new UserError('這筆資料已經被刪除。', 404)
   await saveLinks(db, cat, table, rows[0].id, values)
   await saveCells(db, cat, table, [{ id: rows[0].id, values }])
+  await checkCircle(db, cat, table, [rows[0].id], Object.keys(values))
   return rows[0].id
 }
 
@@ -1005,6 +1019,7 @@ export async function writeRows(tx: pg.PoolClient, cat: Catalog, table: Table, i
       await saveCells(tx, cat, table, group)
       await tx.query('release savepoint many')
       for (const { id } of group) saved.set(id, id)
+      await checkCircle(tx, cat, table, group.map((g) => g.id), names)
     } catch (e) {
       // 例如編號依序往後移：一起寫會暫時重複，照順序一筆一筆寫就可能可以。
       if (!isPgError(e) || !['23505', '23P01'].includes(e.code)) throw e
@@ -1039,6 +1054,7 @@ export async function insertRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
     const { rows } = await tx.query<{ id: string }>(
       `insert into ${cat.ref(table)} (${u.columns.join(', ')}) select ${u.values.join(', ')} from ${u.from} order by u.n returning ${quote(pk)}::text as id`, u.params)
     await saveCells(tx, cat, table, items.map((values, i) => ({ id: rows[i]!.id, values })))
+    await checkCircle(tx, cat, table, rows.map((r) => r.id), names)
     ids.push(...rows.map((r) => r.id))
   }
   return ids
