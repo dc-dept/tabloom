@@ -406,6 +406,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
     if (action === 'find') startFind()
     else if (action === 'todo') startTodo()
     else if (action === 'links') startLinks()
+    else if (action === 'skills') startSkills()
     else if (action === 'platform') startPlatform()
     else if (action === 'ask') startAsk()
     else if (action === 'relations') { setPasting(null); setAsking(false) }

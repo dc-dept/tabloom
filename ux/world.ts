@@ -167,7 +167,7 @@ export async function newWorld({ port = 0, oidc, demo = true, big = false, playg
     return page
   }
   const { hooks } = tabloom
-  return { hooks, pool, origin, url: URL_, call, colleague, addMember, open, close: async () => {
+  return { hooks, app, pool, origin, url: URL_, call, colleague, addMember, open, close: async () => {
     // 瀏覽器先連好、還沒用到的連線會讓伺服器等上 30 到 60 秒才關得掉。
     for (const c of contexts) await c.close().catch(() => {})
     await dropMembers(); await app.close(); await pool.end(); await mail.close()

@@ -7,7 +7,7 @@ import { doneText } from '../row/next.ts'
 import { useCards, usePhone } from '../ui/phone.ts'
 import { canArrange, canGate, canKeep, type Database, type Table, type ViewKind } from '../../../shared/types.ts'
 
-export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTable' | 'import' | 'templates' | 'members' | 'accounts' | 'display' | 'myKeys' | 'programs' | 'users' | 'groups' | 'relations' | 'about' | 'platform' | 'org' | 'access' | 'links'
+export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTable' | 'import' | 'templates' | 'members' | 'accounts' | 'display' | 'myKeys' | 'programs' | 'users' | 'groups' | 'relations' | 'about' | 'platform' | 'org' | 'access' | 'links' | 'skills'
 
 interface Guide {
   title: string
@@ -226,6 +226,10 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
         editable && `它要改之前，${list}的「要處理的」會列出改哪一筆、前後差多少與依據，你按「對」才會寫入。內容不對可以當場改。`,
         editable && '請它「查一下要處理的」，它會到其他表格與備註找依據，建議寫在「要處理的」每一項下面，由你決定。',
         editable && `整批都不算時：它改過以後，你的 email 選單裡的「讓我的 AI 幫忙」會變成「我的 AI 做了什麼」，在那裡一起復原。`].filter(Boolean),
+    },
+    {
+      title: '教 AI 照我的做法做', also: 'skill 技能 步驟 記住 提示詞 範本', open: { action: 'skills', label: '打開「教 AI 怎麼做」' },
+      steps: ['把你的做法一行一步寫下來，或跟你的 AI 說「以後都這樣做」，它寫好給你看。', '先試用：這時每次修改都先給你看過。試過沒問題，再按「開始用」。', '可以分享給同事。他看過整份、按「加入」才會用，而且只用他自己的權限。'],
     },
     database.owner && {
       title: '讓公用的系統或 AI 讀資料', open: { action: 'accounts', label: '建立金鑰' },
