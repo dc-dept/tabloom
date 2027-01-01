@@ -11,8 +11,8 @@
  ["db", "covers", "city"]
 ],
 "blocks": [
- {"id": "reader", "name": "讀者", "short": "找書、借書", "color": "gray", "state": "done", "outside": true, "does": "來借書的人。從網頁自己找，或直接用說的問。"},
- {"id": "staff", "name": "館員", "short": "上架、處理逾期", "color": "gray", "state": "done", "outside": true, "does": "管書的人。上架新書，處理逾期和遺失。"},
+ {"id": "reader", "name": "讀者", "short": "找書、借書", "color": "gray", "outside": true, "does": "來借書的人。從網頁自己找，或直接用說的問。"},
+ {"id": "staff", "name": "館員", "short": "上架、處理逾期", "color": "gray", "outside": true, "does": "管書的人。上架新書，處理逾期和遺失。"},
  {"id": "web", "name": "網頁", "short": "所有功能都在這裡", "color": "teal", "state": "done", "does": "讀者和館員都用同一個網頁，看到的按鈕依身分不同。", "one": "從打開網頁到看到自己的頁面。",
   "why": ["讀者和館員用同一個網頁，改一次兩邊都有。", "AI 停掉時，這裡照樣做得完。"],
   "steps": [

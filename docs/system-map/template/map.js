@@ -90,7 +90,9 @@ function place(items, frames, arrows) {
     const cross = (vs, hs) => { for (const v of vs) for (const h of hs) if (v[0] === h[0] && v[2] < h[3] && v[3] > h[3] && v[1] > Math.min(h[1], h[2]) - 2 && v[1] < Math.max(h[1], h[2]) + 2) c += 22; };
     cross(p.v, q.h); cross(q.v, p.h); return c;
   }
-  const self = o => { let c = o.base; if (o.lab) { c += labLine({ lab: o.lab }, { v: o.v.filter(v => v[1] !== (o.lab[4] > 0 ? o.lab[1] - 5 : o.lab[2] + 5)), h: [] }); if (o.lab[1] < LEFT - 1 || o.lab[2] > RIGHT + 1) c += 200; } return c; };
+  // 字壓到外框的左右邊線
+  const onEdge = o => { const f = o.lab && frames[items[o.lab[0]].frame]; return !!f && [f.x, f.x + f.w].some(x => x > o.lab[1] - 2 && x < o.lab[2] + 2); };
+  const self = o => { let c = o.base; if (onEdge(o)) c += 70; if (o.lab) { c += labLine({ lab: o.lab }, { v: o.v.filter(v => v[1] !== (o.lab[4] > 0 ? o.lab[1] - 5 : o.lab[2] + 5)), h: [] }); if (o.lab[1] < LEFT - 1 || o.lab[2] > RIGHT + 1) c += 200; } return c; };
   const all = jobs.map(j => ways(j).map(o => (o.cost = self(o), o)).sort((a, b) => a.cost - b.cost).slice(0, 420));
   let best = null, seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
   const order = jobs.map(j => j.n).sort((a, b) => all[a].length - all[b].length);
@@ -112,19 +114,19 @@ function place(items, frames, arrows) {
     let p = o.path.map(q => q.length === 3 ? [q[0], lineY(q[1], q[2])] : [q[0], q[1] ? y1 : y0]); if (!j.down) p.reverse();
     return { a: j.a, d: 'M' + p.map(q => q.map(z => +z.toFixed(1)).join(' ')).join('L'), lab: o.lab && { x: o.lab[1], w: j.tw, y: lineY(o.lab[0], o.lab[3]) - 5 } };
   });
-  let bad = 0; best.got.forEach((p, i) => [...titles, ...best.got.slice(i + 1)].forEach(q => { hard = 0; clash(p, q); if (hard) bad++; }));
+  let bad = 0; best.got.forEach((p, i) => [...titles, ...best.got.slice(i + 1)].forEach(q => { hard = 0; clash(p, q); if (hard) bad++; })); bad += best.got.filter(onEdge).length;
   return { items, frames, draw, H, bad: bad + jobs.length - best.got.length, box };
 }
 const svgText = (x, y, t, c, a = 'middle') => `<text class="${c}" x="${+x.toFixed(1)}" y="${+y.toFixed(1)}" text-anchor="${a}">${esc(t)}</text>`;
 const arrow = d => `<path class="ar ${d.a.kind}${d.a.live === false ? ' off' : ''}" d="${d.d}" marker-end="url(#m-${d.a.kind})"${d.a.both ? ` marker-start="url(#m-${d.a.kind})"` : ''}/>`;
 const words = d => d.lab ? svgText(d.lab.x, d.lab.y, d.a.label, 'lb ' + d.a.kind, 'start') : '';
-const mark = (s, x = 0, y = 0) => `<g class="badge" transform="translate(${x} ${y})"><circle r="6.5"${s === 'done' ? ' class="full"' : ''}/>${s === 'doing' ? '<path d="M0 -6.5A6.5 6.5 0 0 0 0 6.5z"/>' : s === 'unknown' ? '<text y="3.6" text-anchor="middle">?</text>' : ''}</g>`;
+const mark = (s, x = 0, y = 0) => !s ? '' : `<g class="badge" transform="translate(${x} ${y})"><circle r="6.5"${s === 'done' ? ' class="full"' : ''}/>${s === 'doing' ? '<path d="M0 -6.5A6.5 6.5 0 0 0 0 6.5z"/>' : s === 'unknown' ? '<text y="3.6" text-anchor="middle">?</text>' : ''}</g>`;
 const icon = s => `<svg class="ic" viewBox="-8 -8 16 16" aria-hidden="true">${mark(s)}</svg>`;
 const inner = (c, y, h) => { const t = y + (h - 20 * c.names.length - 17 * c.subs.length) / 2 + 15; return `<rect x="${c.x}" y="${y}" width="${c.w}" height="${h}" rx="8"${c.plan ? ' stroke-dasharray="4 3"' : ''}/>` + c.names.map((n, i) => svgText(c.x + c.w / 2, t + 20 * i, n, 'nm')).join('') + c.subs.map((n, i) => svgText(c.x + c.w / 2, t + 20 * c.names.length - 2 + 17 * i, n, 'sub')).join(''); };
 const sheet = (r, body, label, cls = '') => `<svg class="dia ${cls}" viewBox="${LEFT - 3} 0 ${RIGHT - LEFT + 6} ${r.H}" role="group" aria-label="${esc(label)}">${body}</svg>`;
 
 let D, B, LINKS, PARENT, MAP; const problems = [];
-const cells = (ids, x, w) => { const g = 12, cw = (w - g * (ids.length - 1)) / ids.length; return ids.map((id, i) => id && { id, x: x + i * (cw + g), w: cw, badge: true, name: B[id].name, subs: [B[id].short, tally(id)] }).filter(Boolean); };
+const cells = (ids, x, w) => { const g = 12, one = ids.length === 1, cw = one ? Math.min(w, 200) : (w - g * (ids.length - 1)) / ids.length; if (one) x += (w - cw) / 2; return ids.map((id, i) => id && { id, x: x + i * (cw + g), w: cw, badge: true, name: B[id].name, subs: [B[id].short, tally(id)] }).filter(Boolean); };
 const tally = id => { const f = B[id].features || []; return f.length ? `完成 ${f.filter(x => x.state === 'done').length}／${f.length}` : ''; };
 const rowOf = (ids, x, w, frame) => { const c = cells(ids, x, w); return { t: 'row', cells: c, h: Math.max(...c.map(sizeBox)), frame }; };
 function mapLayout(layout, links) {
@@ -145,7 +147,7 @@ function mapSvg(r, label, self) {
   for (const id in r.frames) { const [x, y, w, h] = frameRect(r, id); o += `<rect class="frame" x="${x}" y="${y}" width="${w}" height="${h}" rx="12"/>`; }
   o += r.draw.map(arrow).join('');
   for (const id in r.frames) { const [x, y] = frameRect(r, id), w = wide(B[id].name, 15) + 12; o += `<a href="#b-${id}" aria-label="${esc(B[id].name)}，放大看"><rect class="hit" x="${x + 6}" y="${y + 4}" width="${w}" height="26" rx="5"/>${svgText(x + 12, y + 22, B[id].name, 'nm ttl', 'start')}</a>`; }
-  for (const it of r.items) if (it.t === 'row') for (const c of it.cells) { const b = B[c.id], on = c.id === self; o += `<a class="box ${b.color}${on ? ' self' : ''}" href="#b-${c.id}" aria-label="${esc(b.name)}，${esc(b.short)}，${STATES[b.state]}。放大看">${inner(c, it.y, it.h)}${mark(b.state, c.x + c.w - 9, it.y)}</a>`; }
+  for (const it of r.items) if (it.t === 'row') for (const c of it.cells) { const b = B[c.id], on = c.id === self; o += `<a class="box ${b.color}${on ? ' self' : ''}" href="#b-${c.id}" aria-label="${esc(b.name)}，${esc(b.short)}${b.state ? '，' + STATES[b.state] : ''}。放大看">${inner(c, it.y, it.h)}${mark(b.state, c.x + c.w - 9, it.y)}</a>`; }
   o += r.draw.filter(d => d.lab).map(d => `<a class="ln" href="#l-${d.a.id}" aria-label="${esc(B[d.a.from].name)} 到 ${esc(B[d.a.to].name)}：${esc(d.a.label)}。看說明"><rect class="hit" x="${d.lab.x - 3}" y="${d.lab.y - 17}" width="${d.lab.w + 6}" height="25" rx="5"/>${words(d)}</a>`).join('');
   return sheet(r, o, label, 'map');
 }
@@ -194,7 +196,7 @@ function checkData() {
   for (const l of LINKS) { no(B[l.from] && B[l.to], `線「${l.label}」的兩端找不到：${l.from}、${l.to}`); no(l.label, `線 ${l.from} → ${l.to} 沒有寫代表什麼`); no(KINDS[l.kind], `線「${l.label}」的 kind 要是 op 或 data`); no(wide(l.label) <= 104, `線上的字太長，八個字以內：「${l.label}」`); no(l.text, `線「${l.label}」沒有說明 text`); no(PARENT[l.from] !== l.to && PARENT[l.to] !== l.from, `線「${l.label}」不能接自己的外框`); }
   for (const id in B) {
     const b = B[id], q = `「${b.name}」`; no(/^[a-z][a-z0-9-]*$/.test(id), `id 只用小寫英文、數字、減號：${id}`);
-    no(COLORS.includes(b.color), q + `的 color 要是 ${COLORS.join('、')}`); no(D.kinds[b.color], q + '的顏色沒有寫在 kinds，圖例會少一項'); no(STATES[b.state], q + `的 state 要是 ${Object.keys(STATES).join('、')}`); no(b.does, q + '沒有一句說明 does'); no(wide(b.name, 1) <= 10, q + '的名稱太長，十個字以內'); no(wide(b.short || '', 1) <= 12, q + '的 short 太長，十二個字以內');
+    no(COLORS.includes(b.color), q + `的 color 要是 ${COLORS.join('、')}`); no(D.kinds[b.color], q + '的顏色沒有寫在 kinds，圖例會少一項'); no(STATES[b.state] || b.outside && !b.state, q + `的 state 要是 ${Object.keys(STATES).join('、')}`); no(b.does, q + '沒有一句說明 does'); no(wide(b.name, 1) <= 10, q + '的名稱太長，十個字以內'); no(wide(b.short || '', 1) <= 12, q + '的 short 太長，十二個字以內');
     if (!b.steps) { no(b.outside || D.layout.some(r => r.frame === id), q + '沒有細部圖：補 steps，或是別人的系統就寫 outside: true'); continue; }
     no(b.steps.length >= 3 && b.steps.length <= 9, q + `有 ${b.steps.length} 步：留三到九步，太多就只畫最常走的那條路`); no((b.why || []).length, q + '沒有寫為什麼這樣設計 why'); const ids = b.steps.map(s => s.id); no(new Set(ids).size === ids.length, q + '的步驟 id 重複');
     for (const s of b.steps) { no(D.lanes[s.lane], q + `步驟「${s.name}」的 lane 不對`); no(s.note, q + `步驟「${s.name}」沒有說明 note`); }
@@ -210,7 +212,7 @@ const chip = (id, t) => `<a class="chip" href="#b-${id}"><i class="${B[id].color
 /** 同一塊有好幾條線，合成一格。 */
 const once = l => [...l.reduce((m, [id, t]) => m.set(id, m.has(id) ? m.get(id) + '、' + t : t), new Map())];
 const chips = (h, l) => l.length ? `<div class="nb"><h4>${h}</h4>${once(l).map(x => chip(...x)).join('')}</div>` : '';
-const state = s => `<span class="st">${icon(s)}${STATES[s]}</span>`;
+const state = s => !s ? '' : `<span class="st">${icon(s)}${STATES[s]}</span>`;
 const line = (k, off) => `<svg class="lnk" viewBox="0 0 30 16" aria-hidden="true"><path class="ar ${k}${off ? ' off' : ''}" d="M1 8H26" marker-end="url(#m-${k})"/></svg>`;
 const legend = l => `<ul class="leg" aria-label="圖例">${l.map(x => `<li>${x}</li>`).join('')}</ul>`;
 const lineLegend = (ls, kinds) => [...Object.keys(KINDS).filter(k => ls.some(l => l.kind === k)).map(k => line(k) + kinds[k]), ...(ls.some(l => l.live === false) ? [line('op', true) + '虛線：還沒通'] : [])];
