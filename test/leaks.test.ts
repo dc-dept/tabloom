@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import type { Database, DatabaseContents, Row, WideConfig } from '../shared/types.ts'
+import { EVERYONE } from '../shared/account/groups.ts'
 import { createApp } from '../server/app.ts'
 import { answerCode } from '../server/ai/source.ts'
 import { Secrets } from '../server/secrets.ts'
@@ -28,9 +29,11 @@ const ids: Record<string, string> = {}
 const groups: Record<string, string> = {}
 
 /** 受限制的人：訂單只看得到業務的、客戶只看得到一般的、看不到薪資。 */
-const LIMITED = { lview: 'view', ledit: 'edit', lcreate: 'edit', gview: 'view', gedit: 'edit' } as const
+const LIMITED = { lview: 'view', ledit: 'edit', lcreate: 'edit', gview: 'view', gedit: 'edit', wview: 'view' } as const
+/** 只因為用公司帳號登入、透過「全公司」看得到的人。 */
+const WHOLE = 'wview'
 /** 透過群組進來的人，整個群組共用一個資料庫帳號，限制設在群組上。 */
-const GROUPED = ['gview', 'gedit']
+const GROUPED = ['gview', 'gedit', WHOLE]
 /** 每一筆都看得到，但有幾欄看不到或被遮住的人。 */
 const COVERED = { hedit: 'edit', hcreate: 'edit' } as const
 const COLUMNS = {
@@ -292,10 +295,12 @@ beforeAll(async () => {
   app = created.app
   const signUp = async (email: string, admin = false) => `tabloom_session=${(await created.auth.acceptInvite(await created.auth.invite(email, admin), 'correct horse battery')).token}`
   owner = await signUp('owner@example.com', true)
-  for (const who of [...Object.keys(MEMBERS), ...OUTSIDERS]) cookie[who] = await signUp(`${who}@example.com`)
+  for (const who of [...Object.keys(MEMBERS), ...OUTSIDERS]) if (who !== WHOLE) cookie[who] = await signUp(`${who}@example.com`)
+  // 其他人都是用 email 邀請的，所以全公司裡只有他。
+  cookie[WHOLE] = `tabloom_session=${(await created.auth.loginWith({ issuer: 'https://sso.example.com', subject: WHOLE, email: `${WHOLE}@example.com` })).token}`
   for (const who of GROUPED) {
-    groups[who] = (await ok('POST', '/api/groups', { name: who })).id
-    await ok('POST', `/api/groups/${groups[who]}/people`, { emails: [`${who}@example.com`] })
+    groups[who] = (await ok('POST', '/api/groups', { name: who, ...(who === WHOLE && { claim: EVERYONE }) })).id
+    if (who !== WHOLE) await ok('POST', `/api/groups/${groups[who]}/people`, { emails: [`${who}@example.com`] })
   }
 }, 60_000)
 afterAll(async () => { await drop(); await app.close(); await pool.end() })

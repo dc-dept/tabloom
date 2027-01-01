@@ -5,6 +5,13 @@ import type { PeopleGroup } from '../types.ts'
 export interface GroupCode { code: string; name: string }
 /** 一次分享給這麼多人以上時，先提醒。 */
 export const MANY = 100
+/**
+ * 「全公司」這個群組的 claim：每一個用公司帳號登入、還在用的人都算，不看部門。用外面信箱邀請的不算。
+ * 分享給它只能是「可以看」；同一個人另外在別的群組時照那個群組的（databases.ts 的 BEST）。
+ */
+export const EVERYONE = '*'
+export const EVERYONE_NAME = '全公司'
+export const isEveryone = (group: { claim: string | null }) => group.claim === EVERYONE
 
 const CODE = /^[A-Za-z\d][A-Za-z\d._\-/]{0,39}$/
 export const isCode = (text: string) => CODE.test(text)

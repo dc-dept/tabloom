@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { wrongText } from '../../../shared/account/emails.ts'
-import { MANY, matchGroups, planCodes, readCodes } from '../../../shared/account/groups.ts'
+import { EVERYONE, EVERYONE_NAME, isEveryone, MANY, matchGroups, planCodes, readCodes } from '../../../shared/account/groups.ts'
 import type { AccessRequest, GroupShare, Member, MyRequest, PeopleGroup, PeopleGroups, Table } from '../../../shared/types.ts'
 import type { Ended, Whom } from '../../../shared/account/org.ts'
 import { account } from '../api.ts'
@@ -90,6 +90,8 @@ export function ShareGroup({ database, tables, shared, admin, admins, onManage, 
   const list = useAction(async () => setGroups((await account.groups()).groups), () => {})
   useEffect(() => { list.run() }, [])
   const free = groups?.filter((g) => !g.leftover && !shared.some((s) => s.name === g.name)) ?? [], group = free.find((g) => g.id === id)
+  const all = group !== undefined && isEveryone(group)
+  useEffect(() => { if (all) setAccess('view') }, [all])
   const share = useAction(async () => {
     const { unshared, restored } = await account.shareGroup(database, id, access, hidden)
     setId(''); setHidden([])
@@ -111,15 +113,15 @@ export function ShareGroup({ database, tables, shared, admin, admins, onManage, 
       <label>哪一個群組
         <select autoFocus required value={id} onChange={(e) => setId(e.target.value)}>
           <option value="">請選擇</option>
-          {free.map((g) => <option key={g.id} value={g.id}>{g.code && `${g.code} `}{g.name}（{g.size} 人{g.claim !== null ? '，跟著公司帳號' : ''}）</option>)}
+          {free.map((g) => <option key={g.id} value={g.id}>{g.code && `${g.code} `}{g.name}（{g.size} 人{isEveryone(g) ? '，每個用公司帳號登入的人' : g.claim !== null ? '，跟著公司帳號' : ''}）</option>)}
         </select>
-        <span className="hint">加入的人自動看得到，離開就看不到。{group?.claim != null ? '成員跟著公司帳號。' : admin ? '成員由系統管理員維護。' : ''} {manage}</span>
+        <span className="hint">{all ? '每個用公司帳號登入的人都看得到，只能看。另外分享給某個部門時，那個部門的人照部門的設定。' : '加入的人自動看得到，離開就看不到。'}{all ? '' : group?.claim != null ? '成員跟著公司帳號。' : admin ? '成員由系統管理員維護。' : ''} {manage}</span>
         {askAdmin}
       </label>
       <label>他們可以做什麼
         <select value={access} onChange={(e) => setAccess(e.target.value as 'view' | 'edit')}>
           <option value="view">可以看：能查資料，不能修改</option>
-          <option value="edit">可以改：一起修改資料，也能建立新表</option>
+          <option value="edit" disabled={all}>可以改：一起修改資料，也能建立新表</option>
         </select>
         <span className="hint">{access === 'edit' ? '誰建立的表就由誰負責，你也能管理。' : '之後新增的表格也看得到，建立時可以選誰看不到。'}</span>
       </label>
@@ -153,7 +155,7 @@ export function GroupRow({ database, group: g, sees, broken, onLimit, onDone }: 
       <select aria-label={`群組「${g.name}」的權限`} value={g.access} disabled={act.busy} onChange={(e) => {
         const to = e.target.value as 'view' | 'edit'
         act.run(async () => { const { unshared } = await account.setGroupAccess(database, g.id, to); return `「${g.name}」改成「${to === 'view' ? '可以看' : '可以改'}」了。${to === 'view' ? '他們建立過的表改由你負責。' : ''}${unshared.length ? `你的資料庫帳號不能完整分享${names(unshared)}，請資料庫管理者開放。` : ''}` })
-      }}><option value="view">可以看</option><option value="edit">可以改</option></select>
+      }}><option value="view">可以看</option><option value="edit" disabled={g.everyone}>可以改</option></select>
       <RemoveButton label={`停止分享給「${g.name}」`} text="停止分享" confirm={`${g.people.length} 人會看不到，確定停止`} action={async () => onDone(left(await account.unshareGroup(database, g.id)))} />
       {act.error && <p className="error" role="alert">{act.error}</p>}
       {open && (
@@ -343,12 +345,14 @@ export function GroupsDialog({ company, onClose }: { company: boolean; onClose: 
   const list = useAction(load, () => {})
   useEffect(() => { list.run() }, [load])
   const create = useAction(async () => {
-    const { id } = await account.addGroup(name || claim, claim || undefined, code.trim())
+    const { id } = await account.addGroup(name || (claim === EVERYONE ? EVERYONE_NAME : claim), claim || undefined, code.trim())
     setName(''); setCode(''); setSeek(''); setClaim(''); setOpen(id); setMessage('')
     await load()
   }, () => {})
   const shown = data && (seek.trim() ? (({ exact, near }) => [...exact, ...near])(matchGroups(data.groups, seek)) : data.groups)
   const free = data?.company.filter((c) => !data.groups.some((g) => g.claim === c.value)) ?? []
+  // 全公司只有開了公司帳號登入才有意義，而且只能有一個。
+  const whole = company && data !== null && !data.groups.some(isEveryone)
   return (
     <Dialog wide title="群組" onClose={onClose}>
       <Hint>把同一個部門或專案的人放在一起，每個資料庫的管理者就能一次分享給整個群組。這裡加人或移除人，他們看得到的資料會馬上跟著變。</Hint>
@@ -360,7 +364,7 @@ export function GroupsDialog({ company, onClose }: { company: boolean; onClose: 
         {shown?.map((g) => (
           <li key={g.id}>
             {renaming === g.id ? <RenameGroup group={g} onDone={async (to) => { setRenaming(''); if (to) { setMessage(to === g.name ? `「${to}」的代號改好了。` : `「${g.name}」改名為「${to}」了，成員和分享都沒有變。`); await load() } }} /> : <>
-              <span className="ellipsis" title={g.claim ?? g.name}>{g.code && <b className="code">{g.code}</b>}{g.name}{g.claim !== null && <small className="hint">跟著公司帳號的「{g.claim}」</small>}{g.leftover && <small className="hint">部門調整前就在用的人，不會再加人</small>}</span>
+              <span className="ellipsis" title={isEveryone(g) ? g.name : g.claim ?? g.name}>{g.code && <b className="code">{g.code}</b>}{g.name}{g.claim !== null && <small className="hint">{isEveryone(g) ? '每個用公司帳號登入的人，只能看' : `跟著公司帳號的「${g.claim}」`}</small>}{g.leftover && <small className="hint">部門調整前就在用的人，不會再加人</small>}</span>
               <button type="button" className="link" aria-label={`把「${g.name}」改名或改代號`} onClick={() => setRenaming(g.id)}>改名</button>
               <RemoveButton label={`刪除「${g.name}」`} text="刪除" confirm={g.used ? `${g.used} 個資料庫會停止分享，確定刪除` : '確定刪除'} action={async () => { const left = await account.removeGroup(g.id); setMessage(`刪除「${g.name}」了，裡面的人的帳號都還在。${left.length ? leftoverText(left) : ''}`); await load() }} />
             </>}
@@ -370,14 +374,15 @@ export function GroupsDialog({ company, onClose }: { company: boolean; onClose: 
         ))}
       </ul>
       <form onSubmit={(e) => { e.preventDefault(); create.run() }}>
-        {free.length > 0 && <label>成員從哪裡來
+        {(free.length > 0 || whole) && <label>成員從哪裡來
           <select value={claim} onChange={(e) => setClaim(e.target.value)}>
             <option value="">我自己加人</option>
+            {whole && <option value={EVERYONE}>全公司：每個用公司帳號登入的人</option>}
             {free.map((c) => <option key={c.value} value={c.value}>跟著公司帳號的「{c.value}」（目前登入過 {c.size} 人）</option>)}
           </select>
-          {claim && <span className="hint">換部門的人下次登入就會跟著換；還沒登入過的人，第一次登入時加入。</span>}
+          {claim && <span className="hint">{claim === EVERYONE ? '分享給它的資料庫，每個用公司帳號登入的人都看得到，只能看；用 email 另外邀請的外部人員不算。' : '換部門的人下次登入就會跟著換；還沒登入過的人，第一次登入時加入。'}</span>}
         </label>}
-        <label>新群組的名稱與代號<span className="inline"><input required={!claim} maxLength={100} placeholder={claim || '例如：業務部'} value={name} onChange={(e) => setName(e.target.value)} /><input className="code-in" maxLength={40} aria-label="代號，選填" placeholder="代號，選填" value={code} onChange={(e) => setCode(e.target.value)} /><button className="primary" disabled={create.busy}>建立</button></span></label>
+        <label>新群組的名稱與代號<span className="inline"><input required={!claim} maxLength={100} placeholder={claim === EVERYONE ? EVERYONE_NAME : claim || '例如：業務部'} value={name} onChange={(e) => setName(e.target.value)} /><input className="code-in" maxLength={40} aria-label="代號，選填" placeholder="代號，選填" value={code} onChange={(e) => setCode(e.target.value)} /><button className="primary" disabled={create.busy}>建立</button></span></label>
         {(create.error || list.error) && <p className="error" role="alert">{create.error || list.error}</p>}
       </form>
       {data && <CodePaste groups={data.groups} onDone={async (text) => { setMessage(text); setSeek(''); await load() }} />}
