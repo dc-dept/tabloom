@@ -402,8 +402,8 @@ test('抄下原文時，數字與日期對不上就請 AI 改正或說明；本�
   expect((await ok<KeyPreview>('GET', at('ai-changes', new URL(old.link).hash.split('ai=')[1]!), undefined, 'editor')).rows).toMatchObject([{ check: '「交期」填的可能是改之前的內容，請對照原文' }])
   expect((await send({ 交期: '2026-11-20' }, { source: '螢幕原訂 11/5 交，改為 11/20' })).body.message).not.toContain('有疑問')
   const says = (kind: 'number' | 'date', value: string, source: string) => backed({ kind }, value, source)
-  for (const [kind, value, source] of [['number', '1250', '單價 1,250 元'], ['number', '30000', '大約3萬'], ['number', '0.25', '折扣 25%'], ['number', '3000', '三千元'], ['number', '30000', '1/28 前完成，預算三萬'], ['date', '2026-12-01', '１２／１ 交'], ['date', '2027-01-08', '115 年 1 月 8 日'], ['date', '2026-12-15', '改到 15 號']] as const) expect([source, says(kind, value, source)]).toEqual([source, true])
-  for (const [kind, value, source] of [['number', '12500', '單價 1,250 元'], ['number', '1180', '118 元'], ['number', '500', '單價 48 元，一包 50 個'], ['date', '2026-12-10', '12/1 交'], ['date', '2026-01-11', '11/1 交，共 11 箱']] as const) expect([source, says(kind, value, source)]).toEqual([source, source.includes('箱')])
+  for (const [kind, value, source] of [['number', '1250', '單價 1,250 元'], ['number', '30000', '大約3萬'], ['number', '0.25', '折扣 25%'], ['number', '3000', '三千元'], ['number', '30000', '1/28 前完成，預算三萬'], ['date', '2026-12-01', '１２／１ 交'], ['date', '2027-01-08', '115 年 1 月 8 日'], ['date', '2026-12-15', '改到 15 號'], ['date', '2026-11-05', '2026.11.05 送'], ['date', '2026-11-05', '115.11.5'], ['date', '2026-11-05', '20261105'], ['number', '35000', '3 萬 5']] as const) expect([source, says(kind, value, source)]).toEqual([source, true])
+  for (const [kind, value, source] of [['number', '12500', '單價 1,250 元'], ['number', '1180', '118 元'], ['number', '500', '單價 48 元，一包 50 個'], ['date', '2026-12-10', '12/1 交'], ['date', '2026-11-06', '2026.11.05 送'], ['date', '2026-11-06', '20261105'], ['date', '2026-01-11', '11/1 交，共 11 箱']] as const) expect([source, says(kind, value, source)]).toEqual([source, source.includes('箱')])
 })
 
 test('附上整份原文時，還沒處理的句子告訴 AI，也給本人看；分兩次送的合在一起算', async () => {

@@ -647,7 +647,7 @@ export const TOOLS: Tool[] = [
   { name: 'update_rows', title: '修改資料', needs: 'write', description: '修改現有的資料，只寫要改的欄位；會蓋掉那幾格原本的內容，本人可以在 tabloom 復原，不會刪除資料。只在對話的人要求時使用；先用 query_table 查出 id，確認是哪幾筆。' + WAITS,
     inputSchema: inTable(rowsInput('update')), accepts: inTable(rowsInput('update', true)),
     run: (c, { table, rows, original, file }: { table: string; rows: RowInput[]; original?: string; file?: string }) => c.save(table, 'update', rows, original, file) },
-  { name: 'create_table', title: '建立新表', needs: 'create', description: '建立一張新的空白表格與它的欄位，不會動到原有的表格；建好後用 add_rows 放資料。只在對話的人要求時使用；先用 list_tables 確認沒有可以直接用的表；已經有類似的時不會建立，會列在 similar，請先問對方。編號會自動產生，不必自己加。要記一層包含一層的資料（例如成品由哪些零件組成、方案包含哪些項目）時建兩張：項目，以及組成；組成的「上層」「下層」兩欄都用 link 連到項目，再加一個數字欄位「用量」，就能用 query_table 的 structure 展開。',
+  { name: 'create_table', title: '建立新表', needs: 'create', description: '建立一張新的空白表格與它的欄位，不會動到原有的表格；建好後用 add_rows 放資料。只在對話的人要求時使用；先用 list_tables 確認沒有可以直接用的表；已經有類似的時不會建立，會列在 similar，請先問對方。每一筆的系統編號會自動產生，不必自己加；本人自己在用的編號（單號、代號、案號等）不是這個，他說到的每一欄都要建，編號用 text。要記一層包含一層的資料（例如成品由哪些零件組成、方案包含哪些項目）時建兩張：項目，以及組成；組成的「上層」「下層」兩欄都用 link 連到項目，再加一個數字欄位「用量」，就能用 query_table 的 structure 展開。',
     inputSchema: tableInput, run: (c, a: TableInput) => c.create(a) },
   { name: 'change_fields', title: '調整欄位', needs: 'write', description: '在現有的表格新增欄位、改欄位名稱、換類型，或加選項、改選項的名稱。只在對話的人要求時使用；先用 list_tables 看現在有哪些欄位。這裡不會馬上改：請把 link 給他，他打開就看得到會影響哪些地方，按「對」才會改。不能刪除欄位或選項，也不能改算出來的欄位，請他在 tabloom 做。',
     inputSchema: { ...fieldsInput, properties: { table, ...fieldsInput.properties }, required: ['table', 'changes'] }, run: (c, a: { table: string; changes: FieldInput[] }) => c.reshape(a.table, a.changes) },
