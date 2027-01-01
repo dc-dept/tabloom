@@ -2326,9 +2326,13 @@ test('貼上前的比對：建議表格，分出新的、要改的、一樣的�
   await table('零件', { name: '料號', kind: 'text' })
   await add('零件', { 名稱: '葉輪', 料號: 'P-100' })
   await add('零件', { 名稱: '軸封', 料號: 'P-101' })
-  const coded = (rows: string[][]) => ok('POST', url('match'), { rows: [['單號', '用料', '領用數'], ...rows], headed: true }).then((r) => r.tables.find((t: { table: string }) => t.table === '零件').code)
-  expect(await coded([['L-1', 'p-100', '2'], ['L-2', 'P-101', '4'], ['L-3', 'P-999', '1']])).toEqual({ at: 1, field: '料號', known: 2 })
-  expect(await coded([['L-1', '葉輪', '2']])).toBeUndefined()
+  const coded = (rows: string[][]) => ok('POST', url('match'), { rows: [['單號', '用料', '領用數'], ...rows], headed: true }).then((r) => r.tables.find((t: { table: string }) => t.table === '零件').codes)
+  expect(await coded([['L-1', 'p-100', '2'], ['L-2', 'P-101', '4'], ['L-3', 'P-999', '1']])).toEqual([{ at: 1, field: '料號', known: 2 }])
+  expect(await coded([['L-1', '葉輪', '2']])).toEqual([])
+  // 上層與下層都是料號；數量剛好和編號一樣的不算。
+  expect(await coded([['P-100', 'P-101', '2']])).toMatchObject([{ at: 0 }, { at: 1 }])
+  await add('零件', { 名稱: '螺絲', 料號: '2' })
+  expect(await coded([['L-1', 'P-100', '2']])).toMatchObject([{ at: 1 }])
 
   const fields = ['名稱', '部門', '分機', '到職', '人數']
   const compare = (rows: string[][], key?: string[]) => ok('POST', url('tables', '窗口', 'compare'), { fields, rows, key, timeZone: 'Asia/Taipei' })
