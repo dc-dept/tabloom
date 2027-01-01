@@ -30,6 +30,9 @@ export const NO_FILES = '這把金鑰不是某個人，所以不能用傳上來�
 /** 從平台來的 AI 沒有金鑰，說法不同。 */
 export const NOT_OPENED = '本人還沒有開放這件事。要開放的話，請他到 tabloom 的「讓我的 AI 幫忙」打開；某一筆有錯或缺資料時，可以先用 tell_keeper 告訴維護的人。'
 
+/** 步驟是某個人教的。 */
+export const NO_SKILLS = '這把金鑰不是某個人，所以沒有教過的步驟。請用本人在 tabloom「讓我的 AI 幫忙」開的金鑰。'
+
 /** 申請要記在某個人名下。 */
 export const NO_CONNECT = '共用的金鑰不是某個人，不能替人準備對接。請對話的人打開 tabloom，在資料庫選項的「系統對接」申請。'
 
@@ -95,7 +98,7 @@ export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, caller: C
       if (!modern) break
       return done({ supportedVersions: [...MODERN, ...LEGACY], capabilities, instructions: guideFor(caller.can) }, cachedFor(caller))
     case 'tools/list':
-      return done({ tools: toolsFor(caller.can).map(({ run: _, accepts: __, apart: ___, needs, ...t }) => ({ ...t, ...(caller.spans && { inputSchema: spanning({ name: t.name, apart: ___ }, t.inputSchema) }), annotations: { readOnlyHint: !needs || READS.has(needs) || t.name === 'connect_guide', ...(needs && !READS.has(needs) && { destructiveHint: t.name === 'update_rows' }), openWorldHint: false } })) }, cachedFor(caller))
+      return done({ tools: toolsFor(caller.can).map(({ run: _, accepts: __, apart: ___, needs, ...t }) => ({ ...t, ...(caller.spans && { inputSchema: spanning({ name: t.name, apart: ___ }, t.inputSchema) }), annotations: { readOnlyHint: !needs || READS.has(needs) || t.name === 'connect_guide' || t.name === 'use_skill', ...(needs && !READS.has(needs) && { destructiveHint: t.name === 'update_rows' }), openWorldHint: false } })) }, cachedFor(caller))
     case 'tools/call': {
       const tool = TOOLS.find((t) => t.name === params.name)
       if (!tool) return fail(modern ? 400 : 200, -32602, `Unknown tool: ${String(params.name)}`, undefined, '沒有這個功能，請改用清單上的工具。')
@@ -104,7 +107,7 @@ export async function mcp(body: RpcBody, headers: IncomingHttpHeaders, caller: C
         const detail = failure?.(status, message)
         return done({ content: [{ type: 'text', text: detail ? JSON.stringify(detail) : message }], ...(detail && { structuredContent: detail }), isError: true })
       }
-      if (tool.needs && !caller.can[tool.needs]) return refuse(tool.needs === 'history' ? NO_HISTORY : tool.needs === 'tell' ? NOBODY : tool.needs === 'connect' ? NO_CONNECT : tool.needs === 'files' ? NO_FILES : tool.needs === 'sort' ? NOT_SORTER : caller.platform ? NOT_OPENED : NOT_ALLOWED, 403)
+      if (tool.needs && !caller.can[tool.needs]) return refuse(tool.needs === 'history' ? NO_HISTORY : tool.needs === 'tell' ? NOBODY : tool.needs === 'connect' ? NO_CONNECT : tool.needs === 'files' ? NO_FILES : tool.needs === 'skills' ? NO_SKILLS : tool.needs === 'sort' ? NOT_SORTER : caller.platform ? NOT_OPENED : NOT_ALLOWED, 403)
       const accepts = tool.accepts ?? tool.inputSchema, schema = caller.spans ? spanning(tool, accepts) : accepts
       const args = withoutBlanks(params.arguments ?? {}, schema), wrong = check(schema, args)
       if (wrong) return refuse(`參數不正確：${wrong}`)

@@ -3446,6 +3446,10 @@ button.soft:hover:not(:disabled) { border-color: var(--accent); background: var(
 .piece[data-changed] { border-color: var(--text); } .piece mark { background: none; color: var(--text); font-size: 12px; font-weight: 600; }
 .measure-tests { display: grid; gap: 8px; } .measure-tests > p { margin: 0; } .measure-tests [data-worse] { color: var(--danger); }
 .measure-said { display: flex; align-items: center; gap: 12px; margin: 0 var(--edge) 12px; padding: 4px 8px 4px 16px; border-radius: 5px; background: var(--text); color: var(--bg); } .measure-said .link { color: inherit; text-decoration: underline; } .measure-said .icon { margin-left: auto; color: inherit; }
+.skill-ask { display: grid; gap: 16px; padding-bottom: 24px; border-bottom: 1px solid var(--line); } .skill-ask h2, .skill-text h2 { margin: 0; font-size: 18px; } .skill-ask p .hint { display: block; }
+.skill-text { display: grid; gap: 8px; overflow-wrap: anywhere; white-space: pre-wrap; } .skill-text > div { max-width: 42em; line-height: 1.7; }
+.skill-changes { gap: 0; } .skill-changes :is(del, ins) { max-width: 42em; padding: 0 8px; line-height: 1.7; text-decoration: none; } .skill-changes del { color: var(--muted); text-decoration: line-through; } .skill-changes ins { background: var(--panel); font-weight: 600; }
+.skills .people { margin: 0; }
 .measure-none { display: grid; justify-items: start; gap: 12px; padding: 24px var(--edge); } .measure-none > * { margin: 0; }
 .measure-form .piece-inputs { display: grid; justify-items: stretch; gap: 12px; margin: 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--line); } .piece-inputs legend { float: left; padding: 0; font-weight: 600; } .piece-inputs legend + * { clear: both; }
 .piece-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 12px; } .piece-filters { display: grid; justify-items: start; gap: 8px; } .piece-filters .condition { width: 100%; }

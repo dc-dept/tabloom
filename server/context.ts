@@ -52,6 +52,7 @@ import { Pictures } from './row/pictures.ts'
 import { Comments } from './notify/comments.ts'
 import { MissingData } from './ai/missing.ts'
 import { Measures } from './measure/store.ts'
+import { Skills } from './ai/skills.ts'
 import { canSee } from './measure/work.ts'
 import { Reports } from './care/reports.ts'
 import { Orders } from './database/orders.ts'
@@ -192,7 +193,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
     const sees = await Promise.all(users.map((u) => openAs(database, u).then(({ cat }) => canSee(cat, measure.recipe), () => false)))
     return (await tellPeople(database, users.filter((_, i) => sees[i]), { title, lines: lines.map((text) => ({ text })), more: '這封信由 tabloom 自動寄出。', link: { text: '看算法', url: `${url.replace(/\/+$/, '')}/#${database}?measure=${measure.id}` } })).length
   } : null)
-  const comments = new Comments(pool, secret)
+  const comments = new Comments(pool, secret), skills = new Skills(pool)
   const requests = new Requests(pool)
   const orders = new Orders(pool)
   const groups = new Groups(pool)
@@ -326,7 +327,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
 
   return {
     platform, auth, memberKeys, registrar, databases, idle, handouts, spots, programs, metaOf, CONFLICTS, explainError, history, trash, fresh, tryHeld, projections, prefs,
-    suspects, missions, advice, missing, measures, reports, app: app as unknown as Server, /** 給外部程式用的 API，不在 shared/api.ts。 */ outside: app, open, pool, url, COOKIE, secure, oidc, sprouts, adminOnly, sessionToken, readCookie, site, remember, ordering,
+    suspects, missions, advice, missing, measures, skills, reports, app: app as unknown as Server, /** 給外部程式用的 API，不在 shared/api.ts。 */ outside: app, open, pool, url, COOKIE, secure, oidc, sprouts, adminOnly, sessionToken, readCookie, site, remember, ordering,
     voice, wishes, siteName, assistant, backup, restart, staff, handoff, groups, org, reviews, usage, hostFile, version, feedback, sorting, ideas, playground, playgroundDaily,
     provisioner, orders, requests, automations, hooks, plans, comments, proposals, pictures, files, originals, presence, watches, openAs, ai, deliveries, teams, pins,
     publicHost, dist, tidyWide, purgeTables, purgePractice, remindStale, remindAsked, tellPeople, keepersShare, logger,
