@@ -3461,6 +3461,12 @@ button.soft:hover:not(:disabled) { border-color: var(--accent); background: var(
   .measure-number { font-size: 28px; } .pieces[data-two] { grid-template-columns: minmax(0, 1fr); gap: 4px; } .piece-op { text-align: center; line-height: 1; }
 }
 
+/* 可能是敏感資料的欄位：一欄一列，名稱與原因在左，三種看法在右。 */
+.grades { width: 100%; } .grades .who-sees { width: 100%; max-height: 32dvh; } .grades li { justify-content: space-between; }
+.grade-name { display: grid; min-width: 0; flex: 1 1 180px; } .grade-name .hint { margin: 0; font-size: 13px; }
+.grade-ask { display: grid; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.grade-ask .who-sees { max-height: none; }
+.grades .inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; } .grades .inline input { flex: 1 1 140px; min-width: 0; } .grades .inline select { flex: 0 0 auto; width: auto; }
 .time-waits .join-at { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
 .join-says { position: fixed; z-index: 8; padding: 4px 10px; border-radius: 5px; background: var(--text); color: var(--bg); font-size: 13px; white-space: nowrap; pointer-events: none; }
 .time-cut { position: absolute; z-index: 6; min-height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); box-shadow: var(--shadow); color: light-dark(#c02f2f, #ee7b73); font-size: 13px; white-space: nowrap; }
@@ -3477,3 +3483,5 @@ button.soft:hover:not(:disabled) { border-color: var(--accent); background: var(
 .try-now { display: grid; gap: 8px; padding: 6px 6px 10px 34px; font-size: 14px; line-height: 1.6; } .try-now p { margin: 0; white-space: pre-line; } .try-now > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .try-now button { min-height: 30px; padding-block: 2px; font-size: 13px; } .try-ok { color: var(--accent); font-weight: 600; }
 @media (max-width: 760px) { .gantt-try { padding: 8px 12px; gap: 4px; } .try-now { padding: 0 0 6px; } .gantt-try > header > .link { min-height: 44px; text-align: left; } .try-now button, .gantt-try li > button { min-height: 44px; } }
 [data-try]:not(g) { outline: 2px dashed var(--accent); outline-offset: 2px; border-radius: 5px; } .time-waits g[data-try] path { stroke: var(--accent); stroke-width: 3; }
+.why-found { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; } .why-found p { margin: 0; } .why-not label { display: grid; gap: 6px; }
+.who-sees .leak { flex-basis: 100%; margin: 0; padding: 8px 10px; border-radius: 6px; background: var(--danger-soft, #fdecea); font-size: 14px; } .who-sees .leak .link { margin-left: 6px; }

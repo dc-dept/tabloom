@@ -1,5 +1,7 @@
 import type { AccessEvent, AccessTodo, Review, ReviewAnswer, Whom } from '../account/org.ts'
+import type { GradeAsks, Graded, GradePolicy, Level } from './grades.ts'
 import type { Sees } from './sharing.ts'
+import type { WhySees } from './why.ts'
 import type { Access, AccessRequest, Awaiting, CellValue, Decided, GateConfig, GateSetup, Member, Members, MyRequest, RowLimit, Shared, StaleDraft, TableStage } from '../types.ts'
 
 export type Terms = { access: Access; hidden?: string[]; until?: string | null }
@@ -43,6 +45,12 @@ export interface AccessApi {
   'POST /databases/:db/members/:user/limits/:table/preview': { sends: RowLimit; gives: { total: number; visible: number } }
   'PUT /databases/:db/members/:user/limits/:table': { sends: RowLimit }
   'GET /databases/:db/tables/:table/people': { gives: { members: Member[] } }
+  /** 全公司的原則：哪幾類資料算敏感。只有系統管理員能看與改。 */
+  'GET /grade-policy': { gives: GradePolicy }
+  'PUT /grade-policy': { sends: GradePolicy; gives: GradePolicy }
+  'GET /databases/:db/tables/:table/grades': { gives: GradeAsks }
+  'POST /databases/:db/tables/:table/why': { sends: { who: string }; gives: WhySees }
+  'PUT /databases/:db/tables/:table/grades': { sends: { levels: Record<string, Level> }; gives: Graded }
   'GET /databases/:db/sees': { gives: Sees }
   'POST /databases/:db/sees': { sends: { table: string; note: string } }
   'POST /databases/:db/sees/answer': { sends: { table: string; user: string; to: string; ok: boolean; reply?: string; limit?: RowLimit } }

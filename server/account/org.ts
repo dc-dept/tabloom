@@ -7,6 +7,7 @@ import { BEST, OVERDUE, type Databases } from '../database/databases.ts'
 import { transaction, type Db } from '../db.ts'
 import { isPgError, UserError } from '../errors.ts'
 import { TEAM } from '../access/gates.ts'
+import { EVERYONE } from '../../shared/account/groups.ts'
 import { because } from '../access/trail.ts'
 
 // 組織異動：登入系統帶來的部門、貼上的名單、部門合併與拆分。
@@ -191,6 +192,7 @@ export class Org {
         const { rows: [g] } = await tx.query<{ claim: string | null }>('select claim from tabloom.groups where id = $1 for update', [group])
         if (!g) throw new UserError('找不到這個群組，可能已經刪除。', 404)
         if (g.claim === null) throw new UserError('這個群組的成員是自己加的，不跟著公司帳號。', 409)
+        if (g.claim === EVERYONE || claim === EVERYONE) throw new UserError('「全公司」不跟著哪一個部門，不能這樣換。', 409)
         if ((await tx.query('select from tabloom.groups where claim = $1 and id <> $2', [claim, group])).rowCount) throw new UserError('這個部門已經有另一個群組在用了。要合在一起的話，請用「部門合併或拆分」。', 409)
         if (g.claim === claim) return
         await this.#snapshot(tx, group, [group], null, true)
@@ -316,6 +318,7 @@ export class Org {
     if (new Set(names).size < names.length) throw new UserError('新部門的名稱不能一樣。')
     const claims = input.to.flatMap((t) => t.claim ?? [])
     if (new Set(claims).size < claims.length) throw new UserError('兩個新部門不能跟著同一個公司部門。')
+    if (claims.includes(EVERYONE) || groups.some((g) => g.claim === EVERYONE)) throw new UserError('「全公司」不是部門，不能合併或拆分。')
     if (shares.some((s) => input.shares.filter((x) => x.id === s.id).length !== 1) || input.shares.length !== shares.length) throw new UserError('分享的資料庫剛才有變，請重新看一次。', 409)
     const taken = new Set<string>()
     for (const { id, to, keep } of input.shares) {

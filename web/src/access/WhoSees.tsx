@@ -3,11 +3,13 @@ import { canMask } from '../../../shared/access/mask.ts'
 import { formulaDepends, type ColumnLimit, type Member, type Row, type Table } from '../../../shared/types.ts'
 import { account, databaseApi } from '../api.ts'
 import type { SeeAsk } from '../../../shared/ai/ask.ts'
+import type { Graded } from '../../../shared/access/grades.ts'
 import { useAction } from '../ui/dialogs.tsx'
 import { closable, LimitDialog, savedLimit } from './LimitDialog.tsx'
 import { Eye, SeenAs } from '../account/SeenAs.tsx'
 import { asMember } from './Sharing.tsx'
 import { Dialog, Hint } from '../ui/ui.tsx'
+import { GradedNote, GradePicks, useGrades, WhyNot } from './Grades.tsx'
 
 /** 打開「誰看得到這一欄」；不是管理者、也不負責這張表時是 null。沒有指定哪一欄時先挑。 */
 const Ask = createContext<((field?: string) => void) | null>(null)
@@ -58,6 +60,10 @@ function WhoSeesDialog({ db, table, start, given, owner, onInvite, onClose }: { 
   /** 整張表都看不到、用自己的帳號，或正好用這一欄決定看得到哪幾筆的，不能在這裡改。 */
   const fixed = (m: Member) => (!m.access ? '用自己的資料庫帳號，由資料庫管理者決定' : beyond(m) ? '用你看不到的欄位決定看得到哪幾筆，要請管理者改' : whole ? '' : limitOf(m).hidden ? '整張表都看不到' : limitOf(m).filters.some((f) => f.field === name) ? '用這一欄決定看得到哪幾筆，所以要看得到' : null)
   const free = members?.filter((m) => !fixed(m)) ?? [], changed = free.filter((m) => now(m) !== was(m))
+  /** 在這個群組擋不住的人：他們照另一列（別的群組或個別邀請），而那一列看得比較多。 */
+  const RANK = { show: 0, mask: 1, hide: 2 } as const
+  // 只說已經存好的：存了之後，同時在兩組的人可能改照這一組，那時就擋住了。
+  const leaks = (m: Member) => (now(m) === 'show' || now(m) !== was(m) ? [] : (m.away ?? []).flatMap((a) => { const row = members?.find((x) => x.userId === a.follows); return !row || RANK[now(row)] < RANK[now(m)] ? [{ ...a, row }] : [] }))
   const pick = (list: Member[], as: As) => { setSaved(false); setPicked((p) => ({ ...p, ...Object.fromEntries(list.map((m) => [m.userId, as])) })); setLast(list[0]?.userId ?? null) }
   const save = useAction(async () => {
     // 一位一位存；中間有人沒存成，重新讀過就知道剩下誰。
@@ -81,7 +87,11 @@ function WhoSeesDialog({ db, table, start, given, owner, onInvite, onClose }: { 
   return (
     <Dialog wide title={whole ? `誰看得到「${table.name}」` : field ? `誰看得到「${name}」` : `「${table.name}」有什麼不給某些人看？`} onClose={onClose}>
       {!field && !whole ? (
-        <div className="field-choices"><button type="button" onClick={() => setName(WHOLE)}><Eye as="show" /> <strong>整張表</strong></button>{fields.map((f) => <button type="button" key={f.name} onClick={() => setName(f.name)}><Eye as="show" /> {f.name}</button>)}</div>
+<>
+                  <div className="field-choices"><button type="button" onClick={() => setName(WHOLE)}><Eye as="show" /> <strong>整張表</strong></button>{fields.map((f) => <button type="button" key={f.name} onClick={() => setName(f.name)}><Eye as="show" /> {f.name}</button>)}</div>
+          <GradeAsk table={table.name} />
+          <WhyNot table={table.name} />
+        </>
       ) : error ? <p className="error" role="alert">{error}</p> : !members ? <p className="hint">正在讀取誰看得到…</p> : !members.length ? (
         <>
           <p>{owner ? '還沒有別人看得到，現在只有你自己。' : '這個資料庫現在只有你和管理者。要加人進來，請找管理者。'}</p>
@@ -100,6 +110,16 @@ function WhoSeesDialog({ db, table, start, given, owner, onInvite, onClose }: { 
                     {whole && now(m) === 'show' && <button type="button" className="link" aria-label={`${m.email} 只看其中幾筆`} onClick={() => setSome(m)}>{limitOf(m).filters.length ? '只看其中幾筆（更改）' : '只看其中幾筆…'}</button>}
                   </span>
                 )}
+                {leaks(m).length > 0 && (() => {
+                  const list = leaks(m), rows = [...new Set(list.flatMap((l) => (l.row && !fixed(l.row) ? [l.row] : [])))], stuck = list.some((l) => !l.row || fixed(l.row))
+                  return (
+                    <p className="leak" role="status">
+                      <strong>{list.length} 位還{now(m) === 'hide' ? '看得到' : '看得到原文'}</strong>：{list.map((l) => l.email).join('、')}。他們照{rows.length ? rows.map((r) => (r.userId.startsWith('group:') ? r.email : '個別邀請')).filter((x, i, all) => all.indexOf(x) === i).join('、') : '別的設定'}，不照這一組。
+                      {rows.length > 0 && <button type="button" className="link" onClick={() => pick(rows, now(m))}>把那邊也選成{SAYS[now(m)]}</button>}
+                      {stuck && <span className="hint">有人要請資料庫的管理者處理。</span>}
+                    </p>
+                  )
+                })()}
               </li>
             ))}
           </ul>
@@ -116,5 +136,22 @@ function WhoSeesDialog({ db, table, start, given, owner, onInvite, onClose }: { 
         </form>
       )}
     </Dialog>
+  )
+}
+
+/** 系統覺得敏感、還沒決定的欄位：在挑欄位的地方先問一次。 */
+function GradeAsk({ table }: { table: string }) {
+  const grades = useGrades(table), [done, setDone] = useState<Graded | null>(null)
+  const save = useAction(async () => { const d = await grades.save(); await grades.load(); setDone(d) }, () => {})
+  if (!grades.asks?.fields.length) return null
+  return (
+    <form className="grade-ask" onSubmit={(e) => { e.preventDefault(); save.run() }}>
+      <GradePicks grades={grades} />
+      {save.error && <p className="error" role="alert">{save.error}</p>}
+      <div className="actions">
+        {done && !Object.keys(grades.levels).length && <GradedNote done={done} />}
+        {Object.keys(grades.levels).length > 0 && <button className="primary" disabled={save.busy}>{save.busy ? '儲存中…' : grades.asks.pending ? '照這樣決定' : '儲存'}</button>}
+      </div>
+    </form>
   )
 }

@@ -265,6 +265,8 @@ export const account = {
     (id ? request('GET /databases/:db/access-events', { db: id }, undefined, { query: { person: person || undefined, before: before || undefined } }) : request('GET /org/events', {}, undefined, { query: { person: person || undefined, before: before || undefined } })),
 
   groups: () => request('GET /groups'),
+  gradePolicy: () => request('GET /grade-policy'),
+  setGradePolicy: (policy: Sends<'PUT /grade-policy'>) => request('PUT /grade-policy', {}, policy),
   addGroup: (name: string, claim?: string, code?: string) => request('POST /groups', {}, { name, ...(claim && { claim }), ...(code && { code }) }),
   /** 貼上「代號、名稱」。 */
   fillGroups: (rows: { code: string; name: string }[]) => request('POST /groups/codes', {}, { rows }),
@@ -333,6 +335,9 @@ export const databaseApi = (db: string) => {
     createTable: (name: string, fields: NewField[], stage: { draft?: boolean; hiddenFrom: string[] }) => request('POST /databases/:db/tables', { db }, { name, fields, ...stage }),
     /** 是草稿還是正式、換過去會影響誰。 */
     stage: (table: string) => request('GET /databases/:db/tables/:table/stage', { db, table }),
+    grades: (table: string) => request('GET /databases/:db/tables/:table/grades', { db, table }),
+    whySees: (table: string, who: string) => request('POST /databases/:db/tables/:table/why', { db, table }, { who }),
+    decideGrades: (table: string, levels: Sends<'PUT /databases/:db/tables/:table/grades'>['levels']) => changed(request('PUT /databases/:db/tables/:table/grades', { db, table }, { levels })),
     setStage: (table: string, to: { draft: boolean; guests?: string[]; also?: string[]; agreed?: boolean }) => request('PUT /databases/:db/tables/:table/stage', { db, table }, to),
     staleDrafts: () => request('GET /databases/:db/drafts', { db }),
     waitDraft: (table: string, alone = false) => changed(request('POST /databases/:db/tables/:table/stage/wait', { db, table }, { alone })),

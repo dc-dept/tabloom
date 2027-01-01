@@ -2,8 +2,9 @@
 // 三件事都從這裡寫進去（open），規則只有一份：不能給出自己看不到的，也不能動到管理者另外設定的。
 import type pg from 'pg'
 import { SEE_LATE_DAYS, type SeeAsk, type Sees } from '../../shared/access/sharing.ts'
-import { ownsTable, type ColumnLimit, type Member, type RowLimit, type Table } from '../../shared/types.ts'
+import { ownsTable, type Away, type ColumnLimit, type Member, type RowLimit, type Table } from '../../shared/types.ts'
 import type { Base } from '../context.ts'
+import { BEST } from '../database/databases.ts'
 import { restructure, transaction } from '../db.ts'
 import type { createEditing } from '../editing.ts'
 import { UserError } from '../errors.ts'
@@ -116,6 +117,8 @@ export const createSharing = ({ pool, databases, metaOf, load, mentionsUnseen, h
       if (all && mentionsUnseen(e.message, by.cat, all, req)) throw new UserError(UNSEEN, 409)
       throw new UserError(hushed([e.message])[0]!, e.status)
     }
+    // 群組變嚴或變鬆之後，同時在別組的人要重新看照哪一組，擋下的才真的擋得住。
+    if (to.startsWith(GROUP)) await databases.sync({ database: db })
     fresh.touch(db)
     fresh.forget(db)
   }
@@ -132,10 +135,18 @@ export const createSharing = ({ pool, databases, metaOf, load, mentionsUnseen, h
       `select * from (select u.id::text as id, u.email, case when m.username is null then null else m.access end as access, 1 as n from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = $1 and m.share_id is null and u.active and u.id <> all($2::bigint[])
        union all select '${GROUP}' || s.id, '群組「' || g.name || '」', s.access, 0 from tabloom.shares s join tabloom.groups g on g.id = s.group_id where s.database_id = $1) x order by n, email`, [db, [owner, req.me!.id]])
     const mine = await groupOf(db, req.me!.id)
+    // 在群組裡卻不照這一組的人：在這一組擋不住他們，負責人要看得到是誰、照哪一列。
+    const { rows: away } = await pool.query<{ id: string; away: Away[] }>(
+      `with ${BEST} select '${GROUP}' || s.id as id, coalesce((select json_agg(json_build_object('email', u.email, 'follows', case when m.share_id is null then u.id::text else '${GROUP}' || b.share_id end) order by u.email)
+                          from tabloom.group_people p join tabloom.users u on u.id = p.user_id and u.active join tabloom.members m on m.database_id = s.database_id and m.user_id = u.id
+                          left join best b on b.database_id = s.database_id and b.user_id = u.id
+                         where p.group_id = s.group_id and u.id <> d.owner_id and (m.share_id is null or b.share_id <> s.id)), '[]') as away
+         from tabloom.shares s join tabloom.databases d on d.id = s.database_id where s.database_id = $1`, [db, null, null])
     return { members: rows.filter((r) => r.id !== mine).map(({ id, email, access }) => {
       const limit = saved.find((l) => l.user === id)?.limit, beyond = !!limit?.filters.some((f) => !own.has(f.field))
       const columns = Object.entries(limit?.columns ?? {}).filter(([c]) => own.has(c))
-      return { userId: id, email, access, owner: false, connected: true, pending: false, until: null, group: null,
+      const others = away.find((x) => x.id === id)?.away.filter((a) => a.follows !== req.me!.id)
+      return { userId: id, email, access, owner: false, connected: true, pending: false, until: null, group: null, ...(others?.length && { away: others }),
         limits: limit ? [{ table: name, match: limit.match, filters: beyond ? [] : limit.filters, active: true, ...(limit.hidden && { hidden: true }), ...(columns.length && { columns: Object.fromEntries(columns) }), ...(beyond && { beyond: true as const }) }] : [] }
     }) }
   }
