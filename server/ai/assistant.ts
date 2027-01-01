@@ -11,6 +11,7 @@ import { NEEDS_YES, UserError } from '../errors.ts'
 import { nameLinks, type Entry } from '../row/history.ts'
 import { convert } from '../import/import.ts'
 import { splitCell } from '../../shared/import/csv.ts'
+import { alsoFits } from './which.ts'
 import { codeField, getRows, holdAdd, holdsAdd, insertRows, similarValues } from '../row/rows.ts'
 import { Secrets } from '../secrets.ts'
 
@@ -234,6 +235,19 @@ export class MemberKeys {
     })
   }
 
+  /** 本人按過確認之後，AI 不會收到通知，常常一直說「還在等你按」。一小時內送過的才說。 */
+  async sent({ database, user }: Owner, oid: string | undefined): Promise<string | undefined> {
+    const { rows: [n] } = await this.#db.query<{ waiting: number; done: number }>(`select count(*) filter (where state = 'waiting')::int as waiting, count(*) filter (where state = 'done')::int as done from tabloom.key_changes
+      where database_id = $1 and user_id = $2 and table_oid = $3::bigint and action <> 'create' and (state = 'waiting' or at > now() - interval '1 hour')`, [database, user, oid ?? null])
+    return n!.waiting ? `你送到這張表的修改還有 ${n!.waiting} 次在等他按「對」，還沒寫進去。` : n!.done ? '你剛才送到這張表的修改，他都處理過了，沒有在等他按「對」的；不要再說還沒寫入。' : undefined
+  }
+
+  /** 一小時內 AI 送過、本人處理好的是哪幾張表。 */
+  async settled({ database, user }: Owner): Promise<string[]> {
+    const { rows } = await this.#db.query<{ oid: string }>(`select distinct table_oid::text as oid from tabloom.key_changes where database_id = $1 and user_id = $2 and state = 'done' and action <> 'create' and table_oid is not null and at > now() - interval '1 hour'`, [database, user])
+    return rows.map((r) => r.oid)
+  }
+
   /** 有沒有還能用的金鑰、有沒有等確認的，以及 AI 直接做完的最後一件；還沒寫完的不算。 */
   async pulse({ database, user }: Owner, /** 平台的 AI 不必有金鑰；沒有關掉就要一直問。 */ platform = false) {
     const { rows: [r] } = await this.#db.query<{ active: boolean; used: boolean; waiting: boolean; unseen: boolean; latest: string; advised: string | null }>(
@@ -322,7 +336,7 @@ export async function tableNames(db: Db, cat: Catalog): Promise<Map<string, stri
 export interface RowInput { id?: string; doubt?: string; source?: string; values: { field: string; value: string | number | boolean | null }[] }
 
 /** 把 AI 寫的文字轉成欄位的內容；cat 只有這把金鑰看得到的。有一格不對就整批退回，並說出是哪一格。 */
-export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, action: 'insert' | 'update', rows: RowInput[], /** 每一筆用到哪幾份原檔。 */ files: string[][] = [], /** 這一次要先新增的。 */ first: { table: Table; items: Item[] }[] = []): Promise<Item[]> {
+export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, action: 'insert' | 'update', rows: RowInput[], /** 每一筆用到哪幾份原檔。 */ files: string[][] = [], /** 這一次要先新增的。 */ first: { table: Table; items: Item[] }[] = [], /** 信件等整份原文。 */ original?: string): Promise<Item[]> {
   if (!table.can[action]) throw new UserError(`本人不能${action === 'insert' ? '新增' : '修改'}「${table.name}」的資料，所以金鑰也不能。`, 403)
   const items: Item[] = rows.map(({ id, doubt, source }, i) => ({ ...(id !== undefined && { id }), ...(files[i]?.length && { files: files[i] }), ...(doubt?.trim() && { doubt: doubt.trim() }), ...(source?.trim() && { source: source.trim() }), values: {} }))
   if (action === 'update' && new Set(rows.map((r) => r.id)).size !== rows.length) throw new UserError('同一筆資料只能出現一次，請把要改的欄位寫在一起。')
@@ -332,7 +346,8 @@ export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, a
     for (const { field, value } of values) {
       const f = cat.field(table, field)
       if (f.readonly) throw new UserError(`「${field}」是自動產生的，不能填。`)
-      const text = value === null ? '' : String(value), fresh = f.kind === 'link' && text.trim() ? freshRow(first, f, text.trim()) : null
+      // 「２１０１」是輸入法打出來的，照存的話找 2101 找不到；只換整格都是英數字的，句子裡的標點不動。
+      const typed = value === null ? '' : String(value), text = f.kind === 'text' && /[\uff10-\uff19\uff21-\uff3a\uff41-\uff5a]/.test(typed) && /^[\w\s()+#./-]+$/.test(typed.normalize('NFKC')) ? typed.normalize('NFKC').trim() : typed, fresh = f.kind === 'link' && text.trim() ? freshRow(first, f, text.trim()) : null
       if (fresh) { items[row]!.links = { ...items[row]!.links, [f.name]: fresh }; continue }
       const near = action === 'insert' && f.linkTable === table.name && !isBorrowed(f) ? peersIn(table, rows, row, f, text) : null
       if (near?.peers.length) {
@@ -375,6 +390,14 @@ export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, a
   const missing = items.find((i) => !found.has(i.id!))
   // 看不到的和不存在的說法相同。
   if (missing) throw new UserError(`「${table.name}」裡沒有 id 是「${missing.id}」的資料，請先用 query_table 查出 id。`, 404)
+  // 一句話只改一筆，卻有別筆也說得通：先問；他說清楚的那一句抄進來就送得出去。對話時寫了疑問也一樣要先問，
+  // 因為人常常不看就按「對」；整封信一次處理時沒辦法逐句問，才照疑問送給本人決定。
+  const letter = bare(original ?? '')
+  for (const [n, i] of items.entries()) {
+    if (items.length > 20 || !i.source || (i.doubt && letter.length > bare(i.source).length * 2) || items.some((x) => x !== i && x.source === i.source)) continue
+    const more = await alsoFits(tx, cat, table, found.get(i.id!)!, i.source, i.values)
+    if (more.length) throw new UserError(`第 ${n + 1} 筆還沒有送出：照「${i.source.slice(0, 80)}」這句話，${more.map((m) => `「${m}」`).join('、')}也符合，分不出是哪一筆。先問本人是哪一筆，不要自己選；他前面已經說過是哪一筆的，把那一句也抄進 source。`)
+  }
   return items.flatMap((i) => {
     const now = found.get(i.id!)!.values
     const names = Object.keys(i.values).filter((n) => i.values[n] !== (now[n] ?? null))
@@ -442,10 +465,19 @@ async function insertItems(tx: pg.PoolClient, cat: Catalog, table: Table, items:
   return ids
 }
 
+/**
+ * 一段話裡的數字。千分位的逗號後面正好三位；「99000，2027-01-22」的逗號是標點，接起來就變成另一個數字。
+ * 分不出來的（「100，300 件」）兩種都算。
+ */
+export function numbersIn(text: string): number[] {
+  const plain = text.normalize('NFKC'), joined = plain.replace(/(?<![\d.,])\d{1,3}(,\d{3})+(?![\d,])/g, (n) => n.replaceAll(',', ''))
+  return [...new Set([plain, joined].flatMap((t) => t.match(/\d+(\.\d+)?/g) ?? []).map(Number))]
+}
+
 /** 日期或數字在不在原文裡；原文沒有寫數字（例如「下週三」「三千元」）時看不出來，當作有。 */
 export function backed(f: Pick<Field, 'kind'>, value: CellValue, source: string) {
   if (value === null || (f.kind !== 'number' && f.kind !== 'date')) return true
-  const said = new Set((source.normalize('NFKC').replace(/(\d),(?=\d{3})/g, '$1').match(/\d+(\.\d+)?/g) ?? []).map(Number))
+  const said = new Set(numbersIn(source))
   if (!said.size) return true
   if (f.kind === 'date') {
     const [, month, day] = String(value).split('-').map(Number)

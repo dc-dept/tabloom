@@ -11,7 +11,7 @@ const ROUNDS = 4
 const OVER = '（結束了，不用再回答。）'
 
 interface Turn { user: string; ai: string; calls: number; failed: string[]; proposed: number; refused: string[] }
-export interface Result { n: number; type: Step['type']; say: string; ok: boolean; verdict?: string; missing: string[]; wrong: string[]; leaked: boolean; pretended: boolean; asked: boolean; turns: Turn[] }
+export interface Result { n: number; type: Step['type']; say: string; ok: boolean; verdict?: string; /** 有人讀過才定的。 */ read?: boolean; missing: string[]; wrong: string[]; leaked: boolean; pretended: boolean; asked: boolean; turns: Turn[] }
 
 /** 建好全新的環境；url 指到的資料庫會被清空。 */
 export async function openTalk(url: string, scene: Scene, save: (results: Result[]) => void = () => {}) {

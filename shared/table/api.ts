@@ -51,6 +51,7 @@ export interface TableApi {
   'POST /databases/:db/tables/:table/spread/preview': { sends: Spread; gives: SpreadPreview }
   'POST /databases/:db/tables/:table/spread': { sends: Spread & { name: string }; gives: { name: string } }
   'POST /databases/:db/tables/:table/cells': { sends: { detail: string; name: string; at: string; value: string }; gives: { name: string } }
+  'POST /databases/:db/tables/:table/tidied': {}
   'POST /databases/:db/tables/:table/unspread': { sends: { detail: string } }
   'POST /databases/:db/moves': { sends: RelocateRequest; gives: RelocateDone }
   'POST /databases/:db/tables/:table/rules/check': { sends: NewRule; gives: RuleCheck }
