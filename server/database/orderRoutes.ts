@@ -1,7 +1,7 @@
 // 依業務申請新的資料庫。
 import type { Credentials, Target } from './databases.ts'
 import { UserError } from '../errors.ts'
-import { SECRECY } from '../../shared/database/registry.ts'
+import { forEveryone, SECRECY } from '../../shared/database/registry.ts'
 import { object, id, connection } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
@@ -24,6 +24,8 @@ export const orderRoutes = ({ ordering, provisioner, app, orders, adminOnly, dat
         const give = async (target: Target, credentials: Credentials) => {
           const added = await databases.add(order.user, order.name, target, credentials, true)
           await registrar.log(added, 'give', by.email, `給 ${order.email}`)
+          // 申請時說是公開或內部的，一開始就給全公司看（只能看）；新建的表仍然先是草稿。
+          if (forEveryone(order.secrecy)) await databases.shareEveryone(added.id, order.user).catch((e: Error) => console.error(`「${order.name}」沒有分享給全公司：${e.message}`))
           return added
         }
         if (!provisioner) {

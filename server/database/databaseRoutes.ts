@@ -1,6 +1,6 @@
 // 資料庫連線、由誰負責、保留多久、停用與刪除。
 import { UserError } from '../errors.ts'
-import { SECRECY } from '../../shared/database/registry.ts'
+import { SECRECY, type EveryoneShared } from '../../shared/database/registry.ts'
 import { object, name, connection, id, credentials } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
@@ -12,13 +12,14 @@ export const databaseRoutes = ({ playgroundDaily, ordering, provisioner, app, pl
     return all.map((d) => (d.id === shared?.id ? { ...d, playground: playgroundDaily ? 'daily' : 'manual' } : d))
   })
   app.post('/api/databases',
-    { schema: { body: object({ name, ...connection }, ['name', ...Object.keys(connection)]) } },
+    { schema: { body: object({ name, ...connection, everyone: { type: 'boolean' } }, ['name', ...Object.keys(connection)]) } },
     async (req) => {
       if (ordering && !req.me!.admin) throw new UserError('這裡的資料庫由系統管理員配發，請按「申請資料庫」。', 403)
-      const { name, username, password, ...target } = req.body
+      const { name, username, password, everyone, ...target } = req.body
       const added = await databases.add(req.me!.id, name, target, { username, password })
       await registrar.log(added, 'add', req.me!.email)
-      return added
+      // 分享不成不影響加入；畫面會說結果。
+      return everyone ? { ...added, everyone: await databases.shareEveryone(added.id, req.me!.id).catch((): EveryoneShared => 'failed') } : added
     })
 
   app.patch('/api/databases/:db', { schema: { body: object({ name }, ['name']) } },

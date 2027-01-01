@@ -4,6 +4,11 @@
 export type DbState = 'active' | 'readonly' | 'archived'
 export const STATES: Record<DbState, string> = { active: '使用中', readonly: '已停用', archived: '已封存' }
 
+/** 新的資料庫有沒有分享給「全公司」：shared 分享了；none 還沒有這個群組；tables 裡面已經有表，先不分享；failed 沒辦法建立帳號。 */
+export type EveryoneShared = 'shared' | 'none' | 'tables' | 'failed'
+/** 申請時說是公開或內部的，核准後直接給全公司看。 */
+export const forEveryone = (secrecy: Secrecy | null) => secrecy === 'public' || secrecy === 'internal'
+
 export const SECRECY = { public: '公開', internal: '內部', secret: '機密', top: '極機密' } as const
 export type Secrecy = keyof typeof SECRECY
 
