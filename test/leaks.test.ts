@@ -680,6 +680,7 @@ const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
   'GET /api/v1/doubts': ['key'], 'POST /api/v1/tables/:table/suggestions': ['key', { suggestions: [{ item: 'x', do: 'ask', basis: 'x' }] }],
   'POST /api/v1/answers/check': ['key', { answer: 'x' }], 'POST /api/v1/tell': ['key', { about: 'missing', note: 'x' }],
   'PUT /api/v1/tables/:table/rows': ['key', { rows: [{ x: 1 }] }], 'DELETE /api/v1/tables/:table/rows': ['key', { keys: ['x'] }], 'PUT /api/v1/tables/:table/stage': ['key', { draft: false }],
+  'POST /api/v1/files/find': ['key', {}], 'POST /api/v1/files/open': ['key', { file: '1' }],
   'POST /mcp': ['key', { jsonrpc: '2.0', id: 1, method: 'tools/list' }],
   'GET /api/registry': ['admin'], 'POST /api/registry/check': ['admin'], 'POST /api/registry/drill': ['admin', { note: 'x' }], 'GET /api/questions': ['me'],
   'PUT /api/registry/policy': ['admin', { idle: 180, readonly: 30, archived: 90, table: 180, notice: 30, drill: 180 }],
@@ -1205,6 +1206,11 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
     await both('list_changes', 'POST', `/api/v1/tables/${t}/changes`, t, { from: LONG_AGO, limit: 100 }, [t])
     for (const id of rowsOf()) await both('list_changes', 'POST', `/api/v1/tables/${t}/changes`, t, { from: LONG_AGO, id }, [t, id])
   }
+  // 傳過的檔案：自己傳的找得到、打得開；別人的找不到，照編號猜也打不開。
+  const own = access === 'view' ? [] : [(await ok<{ id: string }>('POST', url('originals'), { name: '自己的.txt', data: Buffer.from('自己的內容').toString('base64') }, cookie[who])).id]
+  await ask('find_files', 'POST', '/api/v1/files/find', {}, [])
+  for (const search of ['密', '薪資', '7777', '自己的內容']) await ask('find_files', 'POST', '/api/v1/files/find', { search }, [search])
+  for (const file of [...own, ...originalIds()]) await ask('open_file', 'POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'open_file', arguments: { file } } }, [])
   await ask('list_doubts', 'GET', '/api/v1/doubts', undefined, [])
   for (const t of targets) {
     await ask('list_doubts', 'GET', `/api/v1/doubts?table=${t}`, undefined, [t])
@@ -1231,7 +1237,7 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
   }
   vi.restoreAllMocks()
   expect(found).toEqual([])
-  expect([...worked].toSorted()).toEqual(['check_answer', 'list_changes', 'list_doubts', 'list_tables', 'query_table', 'tell_keeper', ...(access === 'view' ? [] : ['add_rows', 'update_rows']), ...(access === 'edit' ? ['create_table'] : [])].toSorted())
+  expect([...worked].toSorted()).toEqual(['check_answer', 'find_files', 'list_changes', 'list_doubts', 'list_tables', 'query_table', 'tell_keeper', ...(access === 'view' ? [] : ['add_rows', 'open_file', 'update_rows']), ...(access === 'edit' ? ['create_table'] : [])].toSorted())
   expect(await guarded(who)).toEqual(before)
 }, LONG)
 

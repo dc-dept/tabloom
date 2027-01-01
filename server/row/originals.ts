@@ -6,7 +6,7 @@ import { refHash } from '../../shared/row/pictures.ts'
 import { seesAll } from '../../shared/types.ts'
 import { transaction, type Db } from '../db.ts'
 import { UserError } from '../errors.ts'
-import { narrowedIn } from '../notify/comments.ts'
+import { everyField, narrowedIn } from '../notify/comments.ts'
 import type { Catalog } from '../table/catalog.ts'
 import { embed, packed, type EmbedOptions } from './embed.ts'
 import { grams, plain, rank, type Said } from './passages.ts'
@@ -82,10 +82,13 @@ interface Saved { id: string; name: string; size: string; hash: string; key: str
 
 /** 他看得到哪些表。whole 是每一筆每一欄都看得到的，plain 是每一欄都看得到、但可能只有幾筆。 */
 interface Sight { names: Map<number, string>; whole: number[]; plain: number[] }
-async function sightOf(db: Db, cat: Catalog, { own }: Seat): Promise<Sight> {
+/** 管理者是誰、看得到什麼，用來比對這個人少看到哪些（和留言同一套，comments.ts）。 */
+export type Full = (database: string) => Promise<{ user: string; cat: Catalog }>
+async function sightOf(db: Db, cat: Catalog, { database, user, own }: Seat, full: Full | null): Promise<Sight> {
   const oids = await tableOids(db, cat, cat.tables), narrowed = own ? await narrowedIn(db, cat) : new Set<string>()
+  const all = full && await full(database), every = (t: Catalog['tables'][number]) => (!all || all.user === user ? !t.partial : everyField({ db, cat, narrowed }, all.cat, t))
   const pick = (fits: (t: Catalog['tables'][number]) => boolean) => cat.tables.filter(fits).map((t) => oids.get(t.name)!)
-  return { names: new Map([...oids].map(([name, oid]) => [oid, name])), whole: pick((t) => seesAll(t) && !narrowed.has(t.name)), plain: pick((t) => !t.partial) }
+  return { names: new Map([...oids].map(([name, oid]) => [oid, name])), whole: pick((t) => seesAll(t) && !narrowed.has(t.name) && every(t)), plain: pick(every) }
 }
 
 /** 整份都能看：自己傳的，或放進去的每一張表他都看得到全部。一張都沒放的，只有自己看得到。 */
@@ -103,7 +106,9 @@ export class Originals {
   /** 正在讀的，要用的人可以等它。 */
   readonly #reading = new Map<string, Promise<void>>()
   #vector: boolean | null = null
-  constructor(db: pg.Pool, { store = null, quota = DEFAULT_QUOTA, embed = null }: OriginalsOptions = {}) {
+  readonly #full: Full | null
+  constructor(db: pg.Pool, { store = null, quota = DEFAULT_QUOTA, embed = null }: OriginalsOptions = {}, full: Full | null = null) {
+    this.#full = full
     this.#db = db
     this.#store = store && objectStore(store)
     this.#quota = quota
@@ -248,7 +253,7 @@ export class Originals {
 
   /** 自己傳的；寫了哪張表時，是那張表背後、看得到整份的。 */
   async list(db: Db, cat: Catalog, seat: Seat, table: string | null = null, ids: string[] | null = null): Promise<Shelf> {
-    const sight = await sightOf(db, cat, seat), oid = table === null ? null : [...sight.names].find(([, n]) => n === table)?.[0] ?? 0
+    const sight = await sightOf(db, cat, seat, this.#full), oid = table === null ? null : [...sight.names].find(([, n]) => n === table)?.[0] ?? 0
     const { rows } = await this.#db.query<Saved>(
       `select ${COLUMNS} from tabloom.originals o left join tabloom.users u on u.id = o.user_id where o.database_id = $1 and o.state <> 'saving' and ${WHOLE}
           and ($6::bigint[] is null or o.id = any($6)) and (case when $5::bigint is null then $6::bigint[] is not null or o.user_id = $2 else exists (select from tabloom.original_rows r where r.original_id = o.id and r.table_oid = $5 and r.gone is null) end) order by o.id desc limit 500`,
@@ -257,13 +262,13 @@ export class Originals {
   }
 
   async open(db: Db, cat: Catalog, seat: Seat, id: string) {
-    const o = await this.#one(seat, await sightOf(db, cat, seat), id)
+    const o = await this.#one(seat, await sightOf(db, cat, seat, this.#full), id)
     return { name: o.name, size: Number(o.size), data: await this.#bytes(o) }
   }
 
   /** 讀好的文字，從第幾段開始；一次大約兩萬字。還在讀的等一下。 */
   async text(db: Db, cat: Catalog, seat: Seat, id: string, from = 0): Promise<{ file: Original; pieces: Piece[]; next: number | null; picture: string | null }> {
-    const sight = await sightOf(db, cat, seat)
+    const sight = await sightOf(db, cat, seat, this.#full)
     await this.#one(seat, sight, id)
     await Promise.race([this.#reading.get(id), new Promise((done) => { setTimeout(done, 20_000).unref() })])
     const o = await this.#one(seat, sight, id), [file] = await this.#shown([o], sight, seat.user)
@@ -303,7 +308,7 @@ export class Originals {
 
   /** 這一筆的依據。有看不到的欄位時一個都不給，因為抄的那一句可能寫著它。呼叫的人先確認看得到這一筆。 */
   async basis(db: Db, cat: Catalog, seat: Seat, table: string, row: string): Promise<Basis[]> {
-    const sight = await sightOf(db, cat, seat), oid = [...sight.names].find(([, n]) => n === table)?.[0]
+    const sight = await sightOf(db, cat, seat, this.#full), oid = [...sight.names].find(([, n]) => n === table)?.[0]
     if (oid === undefined || !sight.plain.includes(oid)) return []
     const { rows } = await this.#db.query<Saved & { quote: string | null; whole: boolean }>(`select ${COLUMNS}, l.quote, ${WHOLE} as whole from tabloom.original_rows l join tabloom.originals o on o.id = l.original_id left join tabloom.users u on u.id = o.user_id
       where l.database_id = $1 and l.table_oid = $5 and l.row_id = $6 and l.gone is null order by l.id desc limit 20`, [seat.database, seat.user, sight.whole, !!seat.narrow, oid, row])
@@ -319,7 +324,7 @@ export class Originals {
   async find(db: Db, cat: Catalog, seat: Seat, question: string, most = 8): Promise<Found[]> {
     const asked = question.trim().slice(0, 500), words = grams(asked)
     if (!asked) throw new UserError('請寫要找什麼。')
-    const sight = await sightOf(db, cat, seat), like = words.map((w) => `%${w.replace(/[\\%_]/g, '\\$&')}%`)
+    const sight = await sightOf(db, cat, seat, this.#full), like = words.map((w) => `%${w.replace(/[\\%_]/g, '\\$&')}%`)
     const at = [seat.database, seat.user, sight.whole, !!seat.narrow]
     const said: (Said & { file: string; n: number | null; title: string; row?: { oid: number; id: string } })[] = []
     if (like.length) {

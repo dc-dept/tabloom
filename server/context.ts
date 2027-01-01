@@ -163,7 +163,11 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
   const projections = new Projections(pool, secret)
   const pins = new Pins(pool)
   const plans = new Plans(pool)
-  const pictures = new Pictures(pool), files = new Files(pool), originals = new Originals(pool, originalsOptions)
+  const pictures = new Pictures(pool), files = new Files(pool), originals = new Originals(pool, originalsOptions, (db) => managed(db))
+  const managed = async (db: string) => {
+    const manager = await databases.manager(db)
+    return { ...manager, cat: await Catalog.load(manager.pool, manager.schema, metaOf(pool, db, manager.user)) }
+  }
   const reports = new Reports(pool, secret)
   const missing = new MissingData(pool, secret)
   const comments = new Comments(pool, secret)
@@ -180,10 +184,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
   const registrar = new Registrar(pool, databases)
   const handoff = new Handoff(pool, prefs)
   const sender = new Sender(post, mail)
-  const idle = new Idle(pool, async (db) => {
-    const manager = await databases.manager(db)
-    return { ...manager, cat: await Catalog.load(manager.pool, manager.schema, metaOf(pool, db, manager.user)) }
-  }, () => registrar.policy(), sender.mails ? async (user, db, message) => {
+  const idle = new Idle(pool, managed, () => registrar.policy(), sender.mails ? async (user, db, message) => {
     const { rows: [u] } = await pool.query<{ email: string }>('select email from tabloom.users where id = $1 and active', [user])
     if (u) await sender.email(u.email, message(`${url.replace(/\/+$/, '')}/#${db}`), [2_000, 10_000])
   } : null)

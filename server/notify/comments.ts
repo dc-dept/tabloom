@@ -90,6 +90,11 @@ function whole(seat: Seat, table: Table, name: string): boolean {
   return true
 }
 
+/** 管理者看得到的每一欄，他都看得到完整的內容。有一欄看不到（包含連到他看不到的表），從別處抄來的字就可能寫著它。 */
+export function everyField(seat: Seat, all: Catalog, table: Table): boolean {
+  return !table.partial && (all.tables.find((t) => t.name === table.name) ?? table).fields.every((f) => whole(seat, table, f.name))
+}
+
 /**
  * 每一欄的代號：刪除後用同一個名稱重新建立的，算是另一欄。
  * 依據別的欄位的（連過去顯示的名稱、帶出來、統計、攤開、算式），依據換了也是另一欄，因為留言寫的是以前顯示的內容。
