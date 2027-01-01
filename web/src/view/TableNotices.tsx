@@ -93,6 +93,7 @@ export function TableNotices({ parts }: { parts: TableParts }) {
       )}
       {table.archived && <ArchivedNotice table={table} manager={manager} reload={reload} onDelete={() => setModal({ type: 'deleteTable' })} />}
       <Notices>
+        {view?.loose && !layout?.page && !dirty && <p className="tip" role="status"><span>「{view.name}」的篩選用到你看不到的欄位，所以下面列出的和原本的不一樣。</span></p>}
         {fixing && (
           <p className="banner" role="status">這裡只列出有衝突的那幾筆。改好後，接著開始擋下。
             <button className="primary" onClick={() => { setFixing(null); setDraft(null); setModal({ type: 'rules', ...fixing }) }}>改好了，繼續設定</button>

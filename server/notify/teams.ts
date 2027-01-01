@@ -52,6 +52,8 @@ export class Teams {
     // 頻道是大家一起看的：分享給全公司的資料庫照全公司看得到的內容產生。
     const { db, cat, email } = await this.#open(database, owner, true), table = cat.tables.find((t) => t.name === found.name), view = table?.views.find((v) => v.id === id)
     if (!table || !view) throw new UserError(`全公司看不到「${found.name}」，所以不送到頻道。`, 409)
+    // 條件用到收起來的欄位時，少了條件會多算。
+    if (!view.config.remind || view.loose) throw new UserError('這個提醒的條件用到全公司看不到的欄位，所以不送到頻道。', 409)
     const { today } = localTime(now, zone)
     const viewer: Viewer = { email, clock: { today, timeZone: zone } }
     // 頻道是大家一起看的，所以不分是誰負責。
@@ -130,7 +132,7 @@ function remindMessage(table: Table, view: View, page: Awaited<ReturnType<typeof
     const left = date && Math.round((Date.parse(date) - Date.parse(today)) / 86_400_000)
     const who = person && r.values[person.name]
     const more = [date && `${date}（${left === 0 ? '今天' : Number(left) < 0 ? `過了 ${-Number(left)} 天` : `剩 ${left} 天`}）`, who && String(who).split('@')[0]].filter(Boolean).join('，')
-    return { text: String(label || '未命名'), ...(more && { note: more }), ...(r.id !== null && { url: `${link}?row=${encodeURIComponent(r.id)}` }) }
+    return { text: String(label || (table.partial && !table.labelField ? '名稱沒有公開' : '未命名')), ...(more && { note: more }), ...(r.id !== null && { url: `${link}?row=${encodeURIComponent(r.id)}` }) }
   })
   const rest = page.total - page.rows.length
   return {
