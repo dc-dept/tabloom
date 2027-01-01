@@ -44,6 +44,7 @@ for (const phone of [false, true]) for (const [kind, { name, args }] of Object.e
     const box = mine.getByRole('textbox', { name: way === 'account' ? '連線資料' : '金鑰' })
     // 點 AI 給的連結算一下。
     await mine.goto(link.replace(/^http:\/\/[^/]+/, world.origin)); clicks++
+    if (way === 'account') { await mine.getByRole('radio', { name: '只有我自己用' }).check(); clicks++ }
     await press(mine, '送出')
     ask = clicks
     if (approve) {

@@ -1,0 +1,39 @@
+{
+  "about": "機密的欄位不在 fields 裡，只在 confidential 列出名稱",
+  "key": "lists",
+  "request": {
+    "method": "GET",
+    "path": "/tables"
+  },
+  "status": 200,
+  "body": {
+    "tables": [
+      {
+        "name": "報價",
+        "link": "https://tabloom.example.com/#3/%E5%A0%B1%E5%83%B9",
+        "fields": [
+          {
+            "name": "id",
+            "type": "number"
+          },
+          {
+            "name": "單號",
+            "type": "text"
+          },
+          {
+            "name": "部門",
+            "type": "text"
+          },
+          {
+            "name": "成本",
+            "type": "number"
+          }
+        ],
+        "confidential": [
+          "底價"
+        ],
+        "confidentialNote": "這幾欄標成機密，不給其他系統與 AI；要看請本人打開 link。"
+      }
+    ]
+  }
+}

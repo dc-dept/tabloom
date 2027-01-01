@@ -6,6 +6,7 @@ import { quote, type Db } from '../db.ts'
 import { UserError } from '../errors.ts'
 import { checkUnused } from './formulas.ts'
 import { checkUnlimited, limitsOn, newlySeen } from '../access/limits.ts'
+import { checkUnsealed } from '../access/sealing.ts'
 import { codesOf, textExpr, valueExpr } from '../row/rows.ts'
 import { addLinks, checkName, checkNoCells, lookupsOf, renameField, rollupsOf, setNote } from './schema.ts'
 
@@ -178,6 +179,7 @@ export async function connectField(tx: pg.PoolClient, cat: Catalog, table: Table
   exact: { id: string; links: string[] }[] = [],
   /** 使用者看過提醒，知道這些人會多看到內容。 */ told: string[] = [],
   /** 不是管理者時，把程式的名稱換掉；told 也是換過的。 */ hush = (who: string[]) => who) {
+  checkUnsealed('改成連結', field)
   const { target, label } = resolve(cat, table, field, to), codes = codesOf(target)
   const ref = cat.ref(table)
   const rule = table.rules.find((r) => ruleFields(r).includes(field.name))
@@ -277,6 +279,8 @@ export async function disconnectField(tx: pg.PoolClient, cat: Catalog, table: Ta
     const used = [...lookupsOf(cat, table, f).map((l) => l.table.name), ...rollupsOf(cat, table, f).map((r) => r.table)]
     if (used.length) throw new UserError(`「${used[0]}」正在顯示或統計這張表的「${f.name}」，請先移除那個欄位。`, 409)
   }
+  // 欄位自己是機密的，改完還是；別張表的內容抄過來就不是了。
+  checkUnsealed('改回文字', ...brought, field.sealed ? undefined : target.fields.find((f) => f.name === target.labelField))
   // 名稱會直接寫進這張表，看不到對方的人就會看到；帶出來的欄位也可能是更遠一張表的名稱。
   const written = [target, ...brought.flatMap((f) => { const { linkTable } = cat.field(target, f.lookup!.field); return linkTable ? [cat.table(linkTable)] : [] })]
   for (const t of written) {

@@ -570,6 +570,8 @@ export const databaseApi = (db: string) => {
     /** 同事在留言裡提到我、還沒看過的。 */
     mentions: () => request('GET /databases/:db/mentions', { db }),
     seenMentions: (ids: string[]) => changed(request('POST /databases/:db/mentions/seen', { db }, { ids })),
+    sealing: (table: string, field: string) => request('GET /databases/:db/tables/:table/fields/:field/sealed', { db, table, field }),
+    saveSealed: (table: string, field: string, sealed: boolean) => request('PUT /databases/:db/tables/:table/fields/:field/sealed', { db, table, field }, { sealed }),
     gate: (table: string) => request('GET /databases/:db/tables/:table/gate', { db, table }),
     saveGate: (table: string, gate: GateConfig) => changed(request('PUT /databases/:db/tables/:table/gate', { db, table }, gate)),
     proposals: () => request('GET /databases/:db/proposals', { db }),

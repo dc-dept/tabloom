@@ -470,6 +470,8 @@ export async function changeField(db: pg.PoolClient, cat: Catalog, table: Table,
     if (change.keepOriginal && original.length) {
       const kept = await addField(db, cat, table, { name: originalName(table, field.name), kind: 'text' })
       await db.query(`alter table ${ref} alter column ${quote(kept)} type text using case when ${inJson(original)} ? ${text} then ${text} end`)
+      // 原文一樣是機密。給其他程式的帳號本來就讀不到新的欄位，改完結構會照這裡重新設定（limits.ts 的 keepColumns）。
+      if (field.sealed) await cat.meta.saveSealed(table.name, kept, true)
     }
     // 圖片和文字的型別一樣，但不是圖片的內容要換成空白。
     if (to === 'image' || KINDS[to].pg !== KINDS[field.kind as typeof to].pg || field.pgType !== KINDS[to].pg) {

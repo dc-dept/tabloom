@@ -73,6 +73,10 @@ test('同事說少了一筆、別人又加了到期的事：首頁、左邊與�
     await world.call('POST', '/tables', { name: '借用', fields: [{ name: '名稱', kind: 'text' }, { name: '歸還日', kind: 'date' }] })
     await world.call('POST', '/tables/借用/views', { kind: 'grid', name: '快到期', config: { match: 'all', filters: [{ field: '歸還日', op: 'within', value: '7' }], sorts: [], hidden: [], remind: true } })
     await world.call('POST', '/tables/借用/rows', { values: { 名稱: '相機', 歸還日: '2026-12-29' } })
+    // 負責的表別人一改就會自動通知，機器慢時剛好在比對前送到，會多算一件；這裡不測通知，先關掉。
+    await world.call('PUT', '/watches', { table: '借用', row: null, timeZone: 'Asia/Taipei' })
+    const { watches: [watch] } = await world.call('GET', '/watches') as { watches: { id: string }[] }
+    await world.call('DELETE', `/watches/${watch!.id}`)
     const colleague = await world.colleague('amy@example.com')
     const page = await world.open(browser)
     page.setDefaultTimeout(8000)

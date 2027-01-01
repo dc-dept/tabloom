@@ -20,6 +20,8 @@ import { MAX_NAME, MAX_STEPS, MAX_WHEN, type SkillText } from '../../shared/ai/s
 import type { SkillDesk } from './skills.ts'
 import { MISSING_LENGTH } from './missing.ts'
 import { sortInput, type SortInput } from '../platform/sorting.ts'
+import { type Audience, NO_LISTS } from '../access/audience.ts'
+import type { SpotReport } from '../../shared/ai/integration.ts'
 import { within } from '../site.ts'
 import { answerCode, nothing, sourceOf, tablesBehind, totalText, type Source } from './source.ts'
 import { canSpread, codesOf, filterSql, getRow, groupTotals, linksTo, listRows, similarValues, type Params } from '../row/rows.ts'
@@ -43,6 +45,10 @@ export interface Reader {
   nextToFill?: (table: Table, set: string, limit: number) => Promise<ToFill & { rows: { id: string; text: string }[] }>
   /** 這個人的 AI 剛才送到這張表的修改，本人按了沒有；只有個人的金鑰有。 */
   sent?: (table: string) => Promise<string | undefined>
+  /** 誰看得到這幾欄、這幾筆；只有給其他系統的查詢金鑰有。 */
+  audience?: (asked?: { table: Table; fields: Field[] }) => Promise<Audience>
+  /** 收下對方回報的看的情況，說出哪裡沒有照名單。 */
+  report?: (input: SpotReport) => Promise<object>
   /** 誰負責、多久前更新；共用的金鑰不屬於誰，所以沒有 who。 */
   care: (table: Table) => Promise<{ who: string | null; at: string | null; outside: boolean; made?: { program: string } }>
 }
@@ -172,6 +178,7 @@ export async function listTables({ cat, link, write, toFill, self }: Reader) {
         ...(write && (f.readonly ? { readOnly: true } : f.required && { required: true })),
       }
     }).concat((t.masked ?? []).map((m) => ({ name: m.name, type: 'masked', ...describe([m.note, '內容已經遮住一部分，只能照樣顯示，不能拿來查詢、排序或統計']) }))),
+    ...(t.withheld && { confidential: t.withheld, confidentialNote: '這幾欄標成機密，不給其他系統與 AI；要看請本人打開 link。' }),
     ...setsOf(t), ...rulesOf(t),
   }))
   for (const t of tables) { const list = await toFill?.(cat.table(t.name)); if (list?.length) t.toFill = list }
@@ -194,6 +201,8 @@ export interface DataQuery {
   toFill?: string
   /** 一層連一層的，往下展開或往上反查。 */
   structure?: BomInput
+  /** 每一筆、每一欄附上誰看得到；只有 HTTP API 收。 */
+  lists?: boolean
 }
 
 const text = (description: string) => ({ type: 'string', maxLength: 10_000, description })
@@ -242,6 +251,9 @@ export const queryInput = (max: number, lenient = false) => ({
     structure: bomInput(lenient),
   },
 })
+
+/** 給其他系統的才有；AI 用不到，所以不寫在工具的說明裡。 */
+export const withLists = <T extends { properties: object }>(schema: T) => ({ ...schema, properties: { ...schema.properties, lists: { type: 'boolean', description: 'true 時每一筆、每一欄附上誰看得到的名單，要把資料再給別人看時一定要用' } } })
 
 /** 遮住的欄位只能照樣顯示。 */
 const coveredIn = (table: Table) => (table.masked ?? []).map((m): Field => ({ name: m.name, kind: 'masked', pgType: 'text', primaryKey: false, readonly: true, required: false }))
@@ -452,6 +464,11 @@ export async function queryTable(reader: Reader, name: string, asked: DataQuery,
     if (Object.keys(q).some((k) => k !== 'structure')) throw new UserError('用 structure 時不要再寫別的條件。要先篩選的話，分兩次查。')
     return expandBom(reader, name, q.structure)
   }
+  if (q.lists) {
+    if (!reader.audience) throw NO_LISTS()
+    if (q.groupBy || q.totals?.length) throw new UserError('要附名單時只能一筆一筆拿，不能同時用 groupBy 或 totals：合計是哪些人看得到，用名單算不出來。')
+    if (!whole.primaryKey) throw new UserError(`「${name}」沒有主鍵，分不出是哪一筆，所以不能附名單。`)
+  }
   const codes = coded && !q.groupBy ? whole.fields.flatMap((f) => {
     const to = f.kind === 'link' && !f.lookup && (!q.fields?.length || q.fields.includes(f.name)) && cat.tables.find((t) => t.name === f.linkTable), key = to && codesOf(to)[0]
     return key && canLookUp(to.fields.find((x) => x.name === key)!) && !q.fields?.includes(`${f.name}.${key}`) ? [`${f.name}.${key}`] : []
@@ -501,6 +518,7 @@ export async function queryTable(reader: Reader, name: string, asked: DataQuery,
   }
   const { limit = 20 } = q
   const page = await listRows(db, cat, table, { ...condition, sorts, limit, offset }, { email: '' })
+  const seen = q.lists ? await reader.audience!({ table: whole, fields }) : null, lists = seen && await seen.rows(page.rows.map((r) => r.id!))
   const sums = totals.length ? await groupTotals(db, cat, table, { ...condition, sorts: [], by: null, totals, limit: 1, offset: 0 }) : null
   return {
     summary: summarize(table, condition, `共 ${page.total} 筆`, '筆', offset, page.rows.length, page.total), ...notices,
@@ -508,7 +526,8 @@ export async function queryTable(reader: Reader, name: string, asked: DataQuery,
     ...(sums && { totals: totalsOf(table, totals, sums.groups[0]!.cells), quotes: totals.map((t, i) => `「${table.name}」${scopeText(table, condition)}共 ${page.total} 筆，${totalText(field(table, t.field), t.op, sums.groups[0]!.cells[i] ?? null)}。`) }),
     // 還有下一頁時明說，免得把一部分當成全部。
     ...(offset + page.rows.length < page.total && { nextOffset: offset + page.rows.length }),
-    rows: page.rows.map((r) => record(table, fields, r, link)),
+    ...(seen && { access: { version: seen.version, whole: seen.tables[0]!.whole, fields: seen.tables[0]!.fields, lists: seen.lists } }),
+    rows: page.rows.map((r, i) => ({ ...record(table, fields, r, link), ...(lists && { list: lists[i]! }) })),
   }
 }
 
@@ -786,7 +805,7 @@ export function openApi(url: string, can: Caller['can'] = { write: false, create
     paths: {
       '/tables': { get: { ...about(tables), responses: responses({ tables: { type: 'array', items: { type: 'object' } }, filterOps: { type: 'object' } }) },
         ...(can.create && { post: { ...about(create), requestBody: { required: true, content: json(tableInput) }, responses: responses({ table: { type: 'string' }, link: { type: 'string' }, message: { type: 'string' }, similar: { type: 'array', description: '已經有的類似的表；有列出時還沒有建立', items: { type: 'object' } } }) } }) },
-      '/tables/{table}/query': { post: { ...about(query), parameters: [...which, at('table', table)], requestBody: { required: true, content: json(queryInput(500)) },
+      '/tables/{table}/query': { post: { ...about(query), parameters: [...which, at('table', table)], requestBody: { required: true, content: json(withLists(queryInput(500))) },
         responses: responses({ summary: { type: 'string', description: '查的是什麼、共幾筆、這次列出幾筆' }, notices, mustSay: { type: 'array', items: { type: 'string' }, description: '用 structure 時，合計哪裡不完整' }, lowest: { type: 'array', items: { type: 'object' }, description: '用 structure 往下時，最底層每一種的合計' }, topmost: { type: 'array', items: { type: 'object' }, description: '用 structure 往上時，最上層每一個用幾個' }, tree: { type: 'array', items: { type: 'object' }, description: '用 structure 時，一層一層' }, table: { type: 'string' }, link: { type: 'string' }, total: { type: 'integer', description: '符合條件的總筆數' }, hint: { type: 'string', description: '哪個條件的名稱對不到' }, nothing, sources, totals: { type: 'object' }, quotes: { type: 'array', items: { type: 'string' }, description: '可以直接引用的句子' }, nextOffset: { type: 'integer' }, groupCount: { type: 'integer' }, groups: { type: 'array', items: { type: 'object' } }, rows: { type: 'array', items: { type: 'object', properties: rowProperties } } }) } },
       ...(can.history && { '/tables/{table}/changes': { post: { ...about(changes), parameters: [...which, at('table', table)], requestBody: { required: true, content: json(changesInput(500)) },
         responses: responses({ summary: { type: 'string' }, notCovered: { type: 'string', description: '哪些修改沒有紀錄或沒有列出' }, table: { type: 'string' }, link: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, total: { type: 'integer' }, nextOffset: { type: 'integer' }, rows: { type: 'array', items: { type: 'object' } }, removed: { type: 'array', items: { type: 'object' } } }) } } }),

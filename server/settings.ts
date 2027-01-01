@@ -5,6 +5,8 @@ import { PEOPLE } from './account/people.ts'
 import { ORIGINALS } from './row/originals.ts'
 import { MEASURES } from './measure/sql.ts'
 import { TRAIL } from './access/trail.ts'
+import { HANDOUTS } from './ai/handouts.ts'
+import { SPOT_CHECKS } from './ai/spotChecks.ts'
 import { INTEGRATIONS } from './ai/integrations.ts'
 import { SKILLS } from './ai/skills.ts'
 
@@ -951,5 +953,7 @@ export async function ensureSettings(db: Db) {
   await applyOnce(db, PEOPLE)
   await applyOnce(db, ORIGINALS)
   await applyOnce(db, MEASURES)
+  await applyOnce(db, HANDOUTS)
+  await applyOnce(db, SPOT_CHECKS)
   await applyOnce(db, SKILLS)
 }

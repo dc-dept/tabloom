@@ -1,7 +1,7 @@
 // 系統對接：申請、核可、換、停用。網頁與 AI 呼叫同一份，所以 AI 停掉時人在網頁上仍然做得完。
 // 金鑰只在本人按「拿金鑰」時出現一次；核可的人和 AI 都拿不到。
 import type pg from 'pg'
-import { ASK_KINDS, OVERLAP, type Approval, type AskKind, type Handed, type Link, type LinkAct, type LinkAsk, type LinkNews, type LinkRequest, type Links, type LinkState, type RequestState } from '../../shared/ai/integration.ts'
+import { ASK_KINDS, OVERLAP, type Approval, type AskKind, type Handed, type Link, type LinkAct, type LinkAsk, type LinkNews, type LinkRequest, type Links, type LinkState, type RequestState, type SpotFound } from '../../shared/ai/integration.ts'
 import { KEY_DAYS, KEY_SOON, type ColumnLimit, type Me, type ProgramTable, type RowLimit } from '../../shared/types.ts'
 import { closableFields } from '../access/limits.ts'
 import { changePassword, setExpiry, setLogin } from '../access/roles.ts'
@@ -12,7 +12,7 @@ import { UserError } from '../errors.ts'
 import type { Context } from '../editing.ts'
 import { granting, importantIn } from './granting.ts'
 import { detached } from '../access/limits.ts'
-import { readGates } from '../access/gates.ts'
+import { readGates, tablesKeptBy } from '../access/gates.ts'
 import { hash as hashProgram, newToken as newProgram } from './programs.ts'
 
 /** 這個資料庫現在每一張重要的表。 */
@@ -76,7 +76,7 @@ interface Thing { id: string; kind: AskKind; name: string; username: string | nu
 export interface Who { database: string; me: Me }
 
 export const integrating = (ctx: Context) => {
-  const { pool, databases, programs, platform, metaOf, canCreate, load } = ctx
+  const { pool, databases, handouts, spots, programs, platform, metaOf, canCreate, load } = ctx
   const { granted } = granting(ctx)
   const as = ({ database, me }: Who) => ({ params: { db: database }, me })
   const openFor = (w: Who) => load(as(w))
@@ -200,7 +200,7 @@ export const integrating = (ctx: Context) => {
   const tidy = (ask: LinkAsk): LinkAsk => {
     const system = ask.system.trim(), purpose = ask.purpose.trim()
     const tables = ask.kind === 'account' ? [] : ask.tables.map((t) => ({ table: t.table, match: ask.kind === 'write' ? [...new Set(t.match)] : [], fields: [...new Set(t.fields)] }))
-    return { kind: ask.kind, system, purpose, days: ask.days, tables, create: ask.kind === 'write' && ask.create, remove: ask.kind === 'write' && ask.remove, access: ask.kind === 'account' ? ask.access : 'view' }
+    return { kind: ask.kind, system, purpose, days: ask.days, tables, create: ask.kind === 'write' && ask.create, remove: ask.kind === 'write' && ask.remove, access: ask.kind === 'account' ? ask.access : 'view', ...(ask.kind === 'account' && ask.shown !== undefined && { shown: ask.shown }) }
   }
 
   /** 查詢金鑰看得到的不會超過申請的人：他的條件與遮住的欄位照著帶過去，沒有選的欄位藏起來。before 是原本的範圍，沒有改到的表照舊。 */
@@ -244,7 +244,12 @@ export const integrating = (ctx: Context) => {
     if (of === null && ask.kind === 'read' && (await things(w.database, 'read', { user: w.me.id })).length >= MOST) throw new UserError(`一個人最多保管 ${MOST} 個查詢的對接，請先刪除不用的。`, 429)
     if (!KEY_DAYS.includes(ask.days)) throw new UserError('請選擇可以用多久。')
     if (new Set(ask.tables.map((t) => t.table)).size !== ask.tables.length) throw new UserError('同一張表只能選一次。')
-    if (ask.kind === 'account') return
+    if (ask.kind === 'account') {
+      // 這種帳號看得到每一筆，也記不到拿了什麼，所以只給自己用的。AI 準備的草稿可以先空著，由本人回答。
+      if (ask.shown) throw new UserError(platform ? '會再給別人看的，不能用看得到所有表的帳號。從平台打開的 tabloom 還沒有別的接法，請先不要接。' : '會再給別人看的，不能用看得到所有表的帳號。請改選「查詢資料」，只選用得到的表與欄位。', 409)
+      if (ask.shown === undefined && only !== 'check') throw new UserError('請選拿到的資料會給誰看。')
+      return
+    }
     if (!ask.tables.length && !ask.create) throw new UserError(ask.kind === 'write' ? '請至少選一張表格，或讓它可以建表。' : '請至少選一張表格。')
     const { cat } = await openFor(w)
     if (ask.kind === 'write') { await granted(as(w), { ...ask, name: ask.system }, only); return }
@@ -437,21 +442,27 @@ export const integrating = (ctx: Context) => {
         approvals: need.filter((p) => p.table === null || tables.some((t) => t.table === p.table)).map(({ ids: _ids, ...p }) => p),
         decide: r.state === 'waiting' && need.some((p) => p.by === null && p.ids.includes(me.id)), of: r.of === null ? null : { kind: r.kind, id: r.of } })
     }
-    const links: Link[] = [], important = await gatesOf(database), judge = important.some((g) => g.ids.includes(me.id))
+    const links: Link[] = [], important = await gatesOf(database), judge = important.some((g) => g.ids.includes(me.id)), given = await handouts.recent(database), spotted = await spots.recent(database)
+    // 負責的表被誰拿去用，負責的人都看得到；只列他負責的那幾張，也沒有可以按的。
+    const kept = all ? new Set<string>() : await tablesKeptBy(pool, database, me.id, cat.tables.map((t) => t.name))
     for (const kind of ASK_KINDS) {
       // 重要的表由我負責時，也看得到別人接好、用到那張表的。
-      const wide = all || (judge && kind !== 'account'), found = await things(database, kind, wide ? {} : { user: me.id }), scope = await scopes(database, kind, found, manager)
+      const wide = all || ((judge || kept.size > 0) && kind !== 'account'), found = await things(database, kind, wide ? {} : { user: me.id }), scope = await scopes(database, kind, found, manager)
       for (const t of found) {
-        const s = scope.get(t.id) ?? { tables: [], create: false, remove: false }, duty = dutyOf(t, s.tables, kind === 'account' ? [] : important, me.id)
-        if (!all && t.user !== me.id && !duty.approver) continue
-        links.push({ kind, id: t.id, system: t.name, purpose: t.purpose ?? '', who: t.email, mine: t.user === null ? all : t.user === me.id, ...seenBy(cat, s.tables), create: s.create, remove: s.remove, access: t.access,
+        const whole = scope.get(t.id) ?? { tables: [], create: false, remove: false }, duty = dutyOf(t, whole.tables, kind === 'account' ? [] : important, me.id)
+        const keeper = !all && t.user !== me.id && !duty.approver, s = keeper ? { ...whole, tables: whole.tables.filter((x) => kept.has(x.table)) } : whole
+        if (keeper && !s.tables.length) continue
+        const sees = (table: string) => cat.tables.some((y) => y.name === table) && (!keeper || kept.has(table)), spot = kind === 'read' ? spotted.get(t.id) : undefined, told = spot?.found.filter((f) => sees(f.table)) ?? []
+        // 看的人看不到的欄位，不說它的名稱；管理的人全部看得到，已經刪掉的也照對方寫的列出來。
+        const known = (f: SpotFound) => all ? f.fields : f.fields?.filter((n) => cat.tables.find((y) => y.name === f.table)!.fields.some((x) => x.name === n))
+        links.push({ kind, id: t.id, system: t.name, purpose: t.purpose ?? '', who: t.email, mine: t.user === null ? all : t.user === me.id, ...seenBy(cat, s.tables), ...(keeper && { unseen: whole.tables.length - s.tables.length }), took: kind === 'account' ? null : (given.get(`${kind} ${t.id}`) ?? []).filter((x) => sees(x.table)), spot: spot ? { ...spot, tables: spot.tables.filter((x) => sees(x.name)), found: told.map((f) => ({ ...f, ...(f.fields && { fields: known(f)! }) })), hiddenFound: spot.found.length - told.length } : null, create: s.create, remove: s.remove, access: t.access,
           usedAt: t.usedAt, expiresAt: t.expiresAt, state: stateOf(t), oldUntil: t.oldUntil, acts: actsOf(t, me.id, all, duty), pending: shown.some((r) => r.kind === kind && r.of === t.id && r.state === 'waiting'),
           unkept: duty.unkept.filter((g) => cat.tables.some((x) => x.name === g.table)).map(({ table, who }) => ({ table, who })) })
       }
     }
     if (all) for (const h of (await pool.query<{ id: string; name: string; table: string; host: string; active: boolean; who: string; here: boolean }>(
       `select a.id::text, a.name, a.table_name as table, h.host, a.active, u.email as who, u.active as here from tabloom.hooks h join tabloom.automations a on a.id = h.automation_id join tabloom.users u on u.id = a.user_id where a.database_id = $1 order by a.id`, [database])).rows)
-      links.push({ kind: 'hook', id: h.id, system: h.name, purpose: '', who: h.who, mine: h.who === me.email, ...seenBy(cat, [{ table: h.table, match: [], fields: [] }]), host: h.host, create: false, remove: false, access: 'view', usedAt: null, expiresAt: null, state: h.active ? 'active' : 'paused', oldUntil: null, acts: [], pending: false, unkept: [] })
+      links.push({ kind: 'hook', id: h.id, system: h.name, purpose: '', who: h.who, mine: h.who === me.email, ...seenBy(cat, [{ table: h.table, match: [], fields: [] }]), host: h.host, create: false, remove: false, access: 'view', usedAt: null, expiresAt: null, state: h.active ? 'active' : 'paused', oldUntil: null, acts: [], pending: false, unkept: [], took: null, spot: null })
     return { requests: asks, links, all, important: important.filter((g) => cat.tables.some((t) => t.name === g.table)).map((g) => ({ table: g.table, who: g.who, mine: g.ids.includes(me.id) })), measured: await measured(database, me.id),
       manager: (await pool.query<{ email: string }>('select email from tabloom.users where id = $1', [manager])).rows[0]!.email, canCreate: await canCreate(target, cat, access), kinds: platform ? ['account'] : [...ASK_KINDS] }
   }
@@ -470,6 +481,11 @@ export const integrating = (ctx: Context) => {
       const state = stateOf(t), mine = t.user === null ? all : t.user === me.id
       const why = state === 'fresh' ? mine && 'ready' : kind === 'write' || state === 'active' ? false : state === 'gone' ? all && 'gone' : mine && (state !== 'paused' || t.pausedBy !== me.id) && state
       if (why) found.push({ why, id: t.id, kind, system: t.name, who: t.email, at: t.expiresAt })
+    }
+    const spotted = await spots.recent(database)
+    if ([...spotted.values()].some((s) => s.late || s.found.length)) for (const t of await things(database, 'read', all ? {} : { user: me.id })) {
+      const s = spotted.get(t.id), state = stateOf(t)
+      if (s && state !== 'paused' && state !== 'expired' && (s.late || s.found.length)) found.push({ why: s.found.length ? 'astray' : 'silent', id: t.id, kind: 'read', system: t.name, who: t.email, at: null })
     }
     // 接好之後才變成重要的表：請負責的人看一次。沒有用到那張表的先記下來，下次就不必再看。
     const gates = await gatesOf(database)
