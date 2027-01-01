@@ -99,7 +99,7 @@ function RequestCard({ request: r, onDone, onEdit }: { request: LinkRequest; onD
       <p><strong>{r.system}</strong>{r.extend ? `　延長${lasts(r.days)}` : `　${WAYS[r.kind]}${r.of ? '（改範圍）' : ''}：${r.purpose}`}</p>
       {!r.extend && <><p className="hint">{scopeText(r)}，可以用{lasts(r.days)}</p>
         {r.decide && r.tables.length > 0 && <Details text="看是哪幾欄"><Scope tables={r.tables} /></Details>}</>}
-      <p className="hint">{!r.mine && `${r.who} 在 ${when.format(new Date(r.at))} 申請。`}{r.state === 'draft' ? 'AI 準備好的，還沒有送出。' : r.state === 'refused' ? `沒有核可${r.reply ? `：${r.reply}` : '。'}` : r.decide ? (r.kind === 'account' ? '它的修改不經過 tabloom，沒有紀錄。' : '') : `等 ${[...new Set(left.map((a) => a.who.map(short).join('或')))].join('、') || '負責的人'} 核可。`}</p>
+      <p className="hint">{!r.mine && `${r.who} 在 ${when.format(new Date(r.at))} 申請。`}{r.state === 'draft' ? 'AI 準備好的，還沒有送出。' : r.state === 'refused' ? `沒有核可${r.reply ? `：${r.reply}` : '。'}` : r.decide ? (r.kind === 'account' ? `看得到所有的表，可能比 ${short(r.who)} 看得到的多。${r.access === 'edit' ? '修改不經過 tabloom，沒有紀錄。' : ''}` : '') : `等 ${[...new Set(left.map((a) => a.who.map(short).join('或')))].join('、') || '負責的人'} 核可。`}</p>
       {refusing && <label>告訴他原因（可以不寫）<input autoFocus maxLength={500} value={reply} placeholder="例如：先用現有的月報就好" onChange={(e) => setReply(e.target.value)} /></label>}
       {act.error && <p className="error" role="alert">{act.error}</p>}
       <div className="actions">

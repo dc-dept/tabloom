@@ -263,7 +263,7 @@ async function build() {
     await pool.query(`insert into tabloom.missing (database_id, table_oid, digest, payload) values ($1, to_regclass($2)::oid::bigint, $3, $4)`,
       [db, table && `${SCHEMA}."${table}"`, Buffer.from(note), new Secrets('x'.repeat(32), 'tabloom missing data').encrypt(note, db)])
   }
-  // 看得到全部的人說過、已經補好的；收據落到別人手上也不能用。一個人一天最多 20 件，後面幾輪換另一個人說。
+  // 看得到全部的人說過、已經補好的；收據落到別人手上也不能用。
   at.receipt = (await ok('POST', url('missing'), { table: '薪資', note: '密補上' }, cookie[built++ < 14 ? 'fview' : 'fedit']!)).receipt
   await add('薪資', { 名稱: '密補上' })
   const [pay, none] = await ok('GET', url('missing'))
