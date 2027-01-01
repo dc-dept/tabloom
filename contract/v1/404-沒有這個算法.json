@@ -1,0 +1,14 @@
+{
+  "about": "沒有這個算法，或用到沒有開放的資料",
+  "request": {
+    "method": "POST",
+    "path": "/measures/work",
+    "body": {
+      "name": "沒有這個"
+    }
+  },
+  "status": 404,
+  "body": {
+    "error": "沒有「沒有這個」這個算法，或它用到沒有開放給你看的資料。有的是：平均工時、有效工時。沒有共用的算法也能算：現在就用 work_measure 的 recipe 算出答案，並說出是怎麼算的，不要請對方自己算。例如完成率是 first 寫已完成的筆數，then 用 over 除以全部的筆數，percent 寫 true。"
+  }
+}

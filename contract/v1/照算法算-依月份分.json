@@ -1,0 +1,29 @@
+{
+  "about": "依月份分開，group 是那個月的第一天",
+  "request": {
+    "method": "POST",
+    "path": "/measures/work",
+    "body": {
+      "name": "有效工時",
+      "by": {
+        "every": "month"
+      }
+    }
+  },
+  "status": 200,
+  "body": {
+    "value": 10.5,
+    "version": 1,
+    "groupCount": 2,
+    "groups": [
+      {
+        "group": "2026-11-01",
+        "value": 1
+      },
+      {
+        "group": "2026-12-01",
+        "value": 9.5
+      }
+    ]
+  }
+}
