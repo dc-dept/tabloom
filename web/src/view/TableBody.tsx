@@ -271,7 +271,7 @@ export function TableBody({ parts }: { parts: TableParts }) {
       )}
       {!layout && !isForm && page?.total === 0 && (search.trim() || config.filters.length > 0) && (
         <div className="none-found" role="status">
-          <p>{search.trim() ? `${table.limit ? '在你看得到的部分，' : ''}沒有找到「${search.trim()}」。${config.filters.length ? '目前還有篩選條件，可能把它藏起來了。' : '可以少打幾個字，或換個說法。'}` : '沒有符合篩選條件的資料。'}</p>
+          <p>{search.trim() ? `${table.limit ? '在你看得到的部分，' : ''}沒有找到「${search.trim()}」。${config.filters.length ? '目前還有篩選條件，可能把它藏起來了。' : table.masked?.length ? `${table.masked.slice(0, 3).map((f) => `「${f.name}」`).join('')}對你遮住了，用那裡的內容找不到。` : '可以少打幾個字，或換個說法。'}` : '沒有符合篩選條件的資料。'}</p>
           {/^(壽星|生日|(這個|本|下個)月(的)?(壽星|生日))$/.test(search.trim()) && table.fields.filter((f) => OPS[f.kind].includes('during') && /生日|出生/.test(f.name)).map((f) => (
             <button key={f.name} onClick={() => gain({ type: 'look', filters: [{ field: f.name, op: 'during', value: ANNUALS[/^下/.test(search.trim()) ? 1 : 0]! }], by: f.name })}>只看{/^下/.test(search.trim()) ? '下個月' : '這個月'}生日的</button>
           ))}

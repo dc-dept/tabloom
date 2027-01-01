@@ -137,7 +137,7 @@ export function SamplesBar({ table, tables, db, view, version, onChanged, onAgai
   return (
     <>
       <div className="banner samples">
-        <span role="status"><b className="tag">範例</b> 隨便改沒關係。{others.map((n) => <button key={n} className="link whole" onClick={() => go(db, n)}>{n}</button>)}</span>
+        <span role="status"><b className="tag">範例</b><span className="free"> 隨便改沒關係。</span>{others.map((n) => <button key={n} className="link whole" onClick={() => go(db, n)}>{n}</button>)}</span>
         {tries.length > 0 && (
           <div className="tries screen-only" role="group" aria-label="試試看">
             {tries.map((t) => {

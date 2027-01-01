@@ -112,6 +112,9 @@ export function seenOnly(table: Shown, config: ViewConfig, tables: Seen): ViewCo
   }
 }
 
+/** 條件或搜尋的字用到他看不到的內容，拿掉之後列出來的和原本不同，算出來的數字會誤導。 */
+export const loosened = (table: Table, config: ViewConfig, tables: Seen) => config.filters.some(blindTo(table, tables)) || !!config.search && !seenOnly(table, config, tables).search
+
 /** 這個檢視有沒有因為他看不到某一欄而少了數字。整張表都看不到的不算，他本來就不會知道有那張表。 */
 export function lessThan(table: Table, config: ViewConfig, tables: readonly Table[]) {
   const unseen = unseenIn(table)
