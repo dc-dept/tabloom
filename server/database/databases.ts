@@ -216,7 +216,7 @@ export class Databases {
 
   async #owned(id: string, userId: string) {
     const row = await this.#get(id, userId)
-    if (!row.owner) throw new UserError(`只有這個資料庫的負責人（${row.manager}）可以做這件事。`, 403)
+    if (!row.owner) throw new UserError('只有這個資料庫的負責人可以做這件事。', 403)
     return row
   }
 
