@@ -401,6 +401,8 @@ export const integrating = (ctx: Context) => {
 
   /** 要提醒的。程式金鑰快到期的由 programs.due 提醒，這裡不重複。 */
   const news = async (w: Who): Promise<LinkNews[]> => {
+    // 還沒設定帳號的人也打不開。
+    await databases.connect(w.database, w.me.id)
     const { database, me } = w, all = await databases.isOwner(database, me.id), found: LinkNews[] = []
     for (const r of await requests(database, `(i.user_id = $2 or i.state = 'waiting')`, me.id)) {
       const mine = r.user === me.id, at = { id: r.id, kind: r.kind, system: r.config.system, who: r.email, at: r.at }
