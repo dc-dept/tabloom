@@ -112,3 +112,30 @@ test('移除過的人就算在全公司裡也看不到；帳號停用的人不�
 test('全公司不是部門：不能改成跟著某個部門', async () => {
   expect((await send('POST', '/api/org/follow', { group: whole, claim: '/業務部' })).body.error).toContain('全公司')
 })
+
+test('預設公開：新的空資料庫建立時就給全公司看；已經有表的不分享；沒勾就不分享', async () => {
+  const fresh = async (schema: string, more: object) => ok<Database & { everyone?: string }>('POST', '/api/databases', { ...target, name: schema, schema, ...more })
+  const shared = async (id: string) => (await pool.query(`select s.access from tabloom.shares s join tabloom.groups g on g.id = s.group_id and g.claim = '*' where s.database_id = $1`, [id])).rows
+  await pool.query('drop schema if exists tabloom_everyone_new cascade; create schema tabloom_everyone_new')
+  const made: string[] = []
+  try {
+    const a = await fresh('tabloom_everyone_new', { everyone: true }); made.push(a.id)
+    expect(a.everyone).toBe('shared')
+    expect(await shared(a.id)).toEqual([{ access: 'view' }])
+    // 用公司帳號登入的人看得到這個資料庫；新建的表先是草稿，他看不到。
+    await ok('POST', `/api/databases/${a.id}/tables`, { name: '準備中', fields: [{ name: '名稱', kind: 'text' }], draft: true })
+    expect((await ok<Database[]>('GET', '/api/databases', undefined, cookies.amy)).some((d) => d.id === a.id)).toBe(true)
+    expect((await ok<DatabaseContents>('GET', `/api/databases/${a.id}/tables`, undefined, cookies.amy)).tables).toEqual([])
+    expect((await ok<Database[]>('GET', '/api/databases', undefined, outsider)).some((d) => d.id === a.id)).toBe(false)
+    // 同一個地方已經有表了：先不分享，說出原因。
+    const b = await fresh('tabloom_everyone_new', { everyone: true }); made.push(b.id)
+    expect(b.everyone).toBe('tables')
+    expect(await shared(b.id)).toEqual([])
+    const c = await fresh(SCHEMA, {}); made.push(c.id)
+    expect(c.everyone).toBeUndefined()
+    expect(await shared(c.id)).toEqual([])
+  } finally {
+    for (const id of made) await ok('DELETE', `/api/databases/${id}`)
+    await pool.query('drop schema if exists tabloom_everyone_new cascade')
+  }
+})

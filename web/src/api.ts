@@ -124,7 +124,7 @@ type Values = Record<string, CellValue>
 export interface NewConnection {
   host: string; port: number; database: string; schema: string; ssl: SslMode; username: string; password: string
 }
-export interface NewDatabase extends NewConnection { name: string }
+export interface NewDatabase extends NewConnection { name: string; /** 同時分享給「全公司」，只能看。 */ everyone?: boolean }
 
 /** 帳號與資料庫連線。 */
 export const account = {
