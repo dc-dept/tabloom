@@ -224,7 +224,7 @@ function field(table: Table, name: string) {
   return f
 }
 /** 用到「連結欄位.對方的欄位」時，當成帶出來的欄位加進去，篩選、排序、分組與合計就都能用。 */
-export function withLinked({ cat }: Reader, table: Table, names: string[]): Table {
+export function withLinked({ cat }: Pick<Reader, 'cat'>, table: Table, names: string[]): Table {
   const added = new Map<string, Field>()
   for (const name of names) {
     if (table.fields.some((f) => f.name === name) || added.has(name)) continue
@@ -347,7 +347,7 @@ async function unmatched({ db, cat }: Reader, table: Table, filters: Filter[]) {
 
 const SAID: Record<string, string> = { contains: '含有', notContains: '不含', is: '是', isNot: '不是', oneOf: '是其中之一：', gt: '大於', gte: '大於或等於', lt: '小於', lte: '小於或等於', isTrue: '有勾選', isFalse: '沒有勾選', empty: '是空白', notEmpty: '不是空白', isMe: '是看的人自己', past: '已經過了', during: '是', notDuring: '不是', within: '在幾天內到期或已經過了：' }
 const DATED: Record<string, string> = { gt: '晚於', gte: '從這天起：', lt: '早於', lte: '到這天為止：' }
-const conditionText = (table: Table, { match, filters }: { match: 'all' | 'any'; filters: Filter[] }) =>
+export const conditionText = (table: Table, { match, filters }: { match: 'all' | 'any'; filters: Filter[] }) =>
   filters.map(({ field: name, op, value, than }) => `${name}${(field(table, name).kind.startsWith('date') && DATED[op]) || SAID[op]}${than ? `「${than.field}」這一欄` : value === undefined ? '' : `「${value}」`}`).join(match === 'any' ? '，或' : '，而且')
 const pointText = (p: DayPoint) => ('field' in p ? `「${p.field}」` : ` ${p.at} `)
 /**
