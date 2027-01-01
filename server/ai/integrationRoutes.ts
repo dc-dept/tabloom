@@ -7,7 +7,7 @@ import { integrating } from './integrations.ts'
 
 export const askBody = object({
   kind: { type: 'string', enum: ASK_KINDS }, system: { type: 'string', maxLength: 100 }, purpose: { type: 'string', maxLength: 500 }, days,
-  tables: list(object({ table: name, match: list(name, 5), fields: list(name, 500) }, ['table', 'match', 'fields']), 200), create: { type: 'boolean' }, remove: { type: 'boolean' }, access: { type: 'string', enum: ['view', 'edit'] },
+  tables: list(object({ table: name, match: list(name, 5), fields: list(name, 500) }, ['table', 'match', 'fields']), 200), create: { type: 'boolean' }, remove: { type: 'boolean' }, access: { type: 'string', enum: ['view', 'edit'] }, shown: { type: 'boolean' },
 }, ['kind', 'system', 'purpose', 'days', 'tables', 'create', 'remove', 'access'])
 
 export const integrationRoutes = (ctx: Context) => {

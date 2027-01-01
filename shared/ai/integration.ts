@@ -30,7 +30,14 @@ export interface LinkAsk {
   remove: boolean
   /** 只有 account：能看還是能改。 */
   access: 'view' | 'edit'
+  /** 只有 account：拿到的資料會不會再給別人看。會的不能用看得到所有表的帳號；沒有回答時不能送出。 */
+  shown?: boolean
 }
+
+/** 看最近幾天拿了多少。 */
+export const TOOK_DAYS = 30
+/** 一把金鑰從一張表拿了幾次、幾筆；只算合計時有次數、沒有筆數。 */
+export interface Took { table: string; times: number; rows: number }
 
 /** draft 是 AI 準備好、還沒送出的。 */
 export type RequestState = 'draft' | 'waiting' | 'refused'
@@ -87,6 +94,8 @@ export interface Link {
   unkept: { table: string; who: string[] }[]
   /** 申請的變更還在等。 */
   pending: boolean
+  /** 最近 TOOK_DAYS 天拿了什麼，只列看的人看得到的表；null 是不經過 tabloom，記不到。 */
+  took: Took[] | null
 }
 
 export interface Links {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ASK_KINDS, emptyAsk, keyAt, LINK_STATES, OVERLAP, WAY_HINT, WAYS, type AskKind, type Handed, type Link, type LinkAsk, type LinkRequest, type Links } from '../../../shared/ai/integration.ts'
+import { ASK_KINDS, emptyAsk, keyAt, LINK_STATES, OVERLAP, TOOK_DAYS, WAY_HINT, WAYS, type AskKind, type Handed, type Link, type LinkAsk, type LinkRequest, type Links } from '../../../shared/ai/integration.ts'
 import { isBorrowed, KEY_DAYS, type Database, type ProgramTable, type Table } from '../../../shared/types.ts'
 import { writeSample } from '../../../shared/ai/howto.ts'
 import { useApi, type DatabaseApi } from '../api.ts'
@@ -74,9 +74,17 @@ export function Integrations({ at, database, tables }: { /** list、new，或哪
   )
 }
 
-const askOf = ({ kind, system, purpose, days, tables, create, remove, access }: LinkRequest): LinkAsk => ({ kind, system, purpose, days, tables, create, remove, access })
+const askOf = ({ kind, system, purpose, days, tables, create, remove, access, shown }: LinkRequest): LinkAsk => ({ kind, system, purpose, days, tables, create, remove, access, ...(shown !== undefined && { shown }) })
 const scopeText = (l: Pick<Link, 'kind' | 'tables' | 'unseen' | 'create' | 'remove' | 'access' | 'host'>) => (l.kind === 'account' ? (l.access === 'edit' ? '所有的表，可以修改' : '所有的表，只能看')
   : [l.kind === 'hook' && `「${l.tables[0]?.table ?? '看不到的表'}」有變動時通知 ${l.host}`, l.kind !== 'hook' && (l.tables.length > 3 ? `${l.tables.slice(0, 3).map((t) => t.table).join('、')}等 ${l.tables.length} 張表` : l.tables.map((t) => t.table).join('、')), l.kind !== 'hook' && l.unseen > 0 && `另外 ${l.unseen} 張你看不到的表`, l.create && '能建表', l.remove && '能刪除'].filter(Boolean).join('，'))
+
+/** 最近拿了多少。資料庫帳號不經過 tabloom，要說記不到，不能讓人以為沒有在拿。 */
+const tookText = (l: Link) => {
+  if (l.kind === 'hook' || l.state === 'fresh') return ''
+  if (!l.took) return '記不到它拿了什麼'
+  const rows = l.took.reduce((n, t) => n + t.rows, 0)
+  return l.took.length ? `${TOOK_DAYS} 天拿了 ${rows.toLocaleString('zh-TW')} 筆` : l.usedAt ? `${TOOK_DAYS} 天沒有拿資料的紀錄` : ''
+}
 
 function Given({ link, got, tables, onCopied }: { link: Link; got: Handed; tables: Table[]; onCopied: () => void }) {
   if (got.connection) return <Connection {...got.connection} onCopied={onCopied} />
@@ -128,13 +136,15 @@ function Row({ link: l, onDone, onGiven, onChange }: { link: Link; onDone: (said
     <li data-state={l.state}>
       <div className="joined-who"><strong>{l.system}</strong><span className="hint">{[WAYS[l.kind], scopeText(l)].join('：')}</span></div>
       <div className="joined-use"><span className={urgent ? 'warn-text' : undefined}>{LINK_STATES[l.state]}</span>
-        <span className="hint">{[l.mine ? '你負責' : `${short(l.who)} 負責`, l.kind !== 'hook' && l.kind !== 'account' && (l.usedAt ? `上次 ${when.format(new Date(l.usedAt))}` : l.state !== 'fresh' && '還沒用過'), l.kind !== 'hook' && l.state !== 'fresh' && (l.expiresAt ? `${day(l.expiresAt)} 到期` : '沒有期限'), l.pending && '有變更在等核可'].filter(Boolean).join('　')}</span></div>
+        <span className="hint">{[l.mine ? '你負責' : `${short(l.who)} 負責`, l.kind !== 'hook' && l.kind !== 'account' && (l.usedAt ? `上次 ${when.format(new Date(l.usedAt))}` : l.state !== 'fresh' && '還沒用過'), tookText(l), l.kind !== 'hook' && l.state !== 'fresh' && (l.expiresAt ? `${day(l.expiresAt)} 到期` : '沒有期限'), l.pending && '有變更在等核可'].filter(Boolean).join('　')}</span></div>
       {l.state === 'fresh' && can('token') ? <button className="todo-fix" disabled={take.busy} title={take.error || undefined} onClick={() => take.run()}>{take.error ? '失敗，再試一次' : l.kind === 'account' ? '拿帳號密碼' : '拿金鑰'}</button> : null}
       {l.unkept.length > 0 && <div className="joined-review"><span>{l.unkept.map((g) => `「${g.table}」`).join('、')}後來變成重要的表。{can('keep') ? '還要讓它用嗎？' : `等 ${[...new Set(l.unkept.flatMap((g) => g.who.map(short)))].join('或')} 決定要不要留著，先照常能用。`}</span>
         {can('keep') && <><RemoveButton label={`留著${name}`} text="留著" action={run((k) => api.actLink(k, l.id, 'keep'), `${name}留著，照常能用。`)} />{can('pause') && <RemoveButton label={`停掉${name}`} text="停用" confirm="對方會馬上連不進來，確定？" action={run((k) => api.actLink(k, l.id, 'pause'), `${name}停用了，隨時可以恢復。`)} />}</>}</div>}
-      {l.acts.length > 0 && <details className="joined-more"><summary aria-label={`管理${name}`}>管理</summary>
+      {(l.acts.length > 0 || !!l.took?.length) && <details className="joined-more"><summary aria-label={`${l.acts.length ? '管理' : '看'}${name}`}>{l.acts.length ? '管理' : '看'}</summary>
         {l.purpose && <p>{l.purpose}</p>}
         {l.tables.length > 0 && <Scope tables={l.tables} />}
+        {!!l.took?.length && <table className="joined-took"><caption>{TOOK_DAYS} 天拿了什麼</caption><thead><tr><th scope="col">表</th><th scope="col">次數</th><th scope="col">筆數</th></tr></thead>
+          <tbody>{l.took.map((t) => <tr key={t.table}><th scope="row">{t.table}</th><td>{t.times.toLocaleString('zh-TW')}</td><td>{t.rows ? t.rows.toLocaleString('zh-TW') : '只拿合計或連過去'}</td></tr>)}</tbody></table>}
         {l.oldUntil && <p className="hint">換過金鑰，舊的還能用到 {day(l.oldUntil)}。{can('cut') && <RemoveButton label={`停掉${name}舊的金鑰`} text="現在就停掉" confirm="還在用舊的會馬上斷線，確定？" action={run((k) => api.actLink(k, l.id, 'cut'), `${name}舊的金鑰停掉了。`)} />}</p>}
         <div className="todo-acts">
           {can('take') && <RemoveButton label={`接手${name}`} text="由我接手" confirm="對方不用改，之後由你負責，確定？" action={run((k) => api.actLink(k, l.id, 'take'), `${name}由你接手了。離開的人知道金鑰，建議換一把。`)} />}
@@ -162,7 +172,7 @@ function AskForm({ start, data, tables, onClose, onDone }: { start: { ask: LinkA
   const open = tables.filter((t) => !t.archived && !t.sampled && !t.practice)
   const gates = ask.kind === 'account' ? [] : data.important.filter((g) => !g.mine && ask.tables.some((t) => t.table === g.table))
   const who = [...new Set([...(data.all || ask.kind === 'write' || (ask.kind === 'read' && data.measured) ? [] : [short(data.manager)]), ...gates.map((g) => g.who.map(short).join('或'))])].join('、')
-  const ok = ask.system.trim() && ask.purpose.trim() && (ask.kind === 'account' || ask.tables.length > 0 || (ask.kind === 'write' && ask.create && data.canCreate))
+  const ok = ask.system.trim() && ask.purpose.trim() && ((ask.kind === 'account' && ask.shown === false) || ask.tables.length > 0 || (ask.kind === 'write' && ask.create && data.canCreate))
   return (
     <form className="stack joined-form" onSubmit={(e) => { e.preventDefault(); send.run() }}>
       <h2>{changing ? `改「${start.ask.system}」的範圍` : '申請對接'}</h2>
@@ -177,6 +187,10 @@ function AskForm({ start, data, tables, onClose, onDone }: { start: { ask: LinkA
         <label className="toggle"><input type="checkbox" checked={ask.create && data.canCreate} disabled={!data.canCreate} onChange={(e) => set({ create: e.target.checked })} />可以建立新表</label>
         <label className="toggle"><input type="checkbox" checked={ask.remove} onChange={(e) => set({ remove: e.target.checked })} />可以刪除資料</label></>}
       {ask.kind === 'account' && <label>可以做什麼<select value={ask.access} onChange={(e) => set({ access: e.target.value as LinkAsk['access'] })}><option value="view">只能看</option><option value="edit">可以看和修改，沒有修改紀錄</option></select></label>}
+      {ask.kind === 'account' && <fieldset className="rule-kinds"><legend>拿到的資料會給誰看？</legend>
+        <label className="toggle"><input type="radio" name="shown" checked={ask.shown === false} onChange={() => set({ shown: false })} /><span>只有我自己用</span></label>
+        <label className="toggle"><input type="radio" name="shown" checked={ask.shown === true} onChange={() => set({ shown: true })} /><span>會給別人看，例如放進報表</span></label>
+        {ask.shown && <p className="error" role="alert">這種帳號看得到每一筆，不能再給別人看。{data.kinds.includes('read') ? <button type="button" className="link" onClick={() => set({ kind: 'read', tables: [], shown: undefined })}>改用「查詢資料」，只選用得到的</button> : '從平台打開時還沒有別的接法，請先不要接。'}</p>}</fieldset>}
       <label>可以用多久<select value={ask.days} onChange={(e) => set({ days: Number(e.target.value) })}>{KEY_DAYS.map((d) => <option key={d} value={d}>{lasts(d)}</option>)}</select></label>
       <Hint className="notice" role="status">{who ? `送出後等 ${who} 核可，再由你來拿金鑰。` : '不必等人，送出後馬上看到金鑰。'}</Hint>
       {send.error && <p className="error" role="alert">{send.error}</p>}

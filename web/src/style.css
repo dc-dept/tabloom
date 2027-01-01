@@ -3391,6 +3391,7 @@ button.soft:hover:not(:disabled) { border-color: var(--accent); background: var(
 .joined-more::details-content { grid-column: 1 / -1; }
 .joined-more p { margin: 8px 0; }
 .joined-scope { display: grid; gap: 4px; margin: 8px 0; font-size: 13px; } .joined-scope div { display: flex; gap: 12px; } .joined-scope dt { flex: none; max-width: 40%; font-weight: 600; } .joined-scope dd { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.joined-took { margin: 8px 0; border-collapse: collapse; font-size: 13px; } .joined-took caption { padding: 4px 0; text-align: left; font-weight: 600; } .joined-took :is(th, td) { padding: 4px 24px 4px 0; border-top: 1px solid var(--line); text-align: left; font-weight: 400; overflow-wrap: anywhere; } .joined-took td { text-align: right; font-variant-numeric: tabular-nums; } .joined-took thead th { color: var(--muted); border: 0; } .joined-took thead th + th { text-align: right; }
 .joined-term { display: inline-flex; align-items: center; gap: 4px; } .joined-term select { width: auto; margin: 0; }
 .joined .todo-acts { gap: 6px 16px; }
 .joined-form { max-width: 640px; } .joined-form > h2 { margin: 0; }

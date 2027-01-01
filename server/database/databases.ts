@@ -101,7 +101,7 @@ const NEXT = 'tabloom_next_', BEFORE = 'tabloom_before_'
 /** 資料庫伺服器上同一個資料庫裡、由重建留下的。 */
 const BESIDE = `select b.id::text, b.owner_id::text as owner, b.schema_name as schema from tabloom.databases b join tabloom.databases d using (host, port, database) where d.id = $1 and starts_with(b.schema_name, $2)`
 /** 重建時照舊的：誰能用、申請與紀錄。 */
-const KEPT = ['databases', 'orders', 'members', 'shares', 'accounts', 'blocked', 'requests', 'events', 'objections', 'exports']
+const KEPT = ['databases', 'orders', 'members', 'shares', 'accounts', 'blocked', 'requests', 'events', 'objections', 'exports', 'handouts']
 /** 重建時跟著表格走的：欄位的設定、畫面、圖片與分組。其他有 database_id 的都清掉。 */
 const CARRIED = ['fields', 'views', 'images', 'files', 'uploads', 'table_groups']
 

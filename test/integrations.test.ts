@@ -31,7 +31,7 @@ async function ok<T = any>(...args: Parameters<typeof send>): Promise<T> {
 const url = (...parts: string[]) => ['/api/databases', db, ...parts.map(encodeURIComponent)].join('/')
 const links = (as = 'owner') => ok<Links>('GET', url('integrations'), undefined, as)
 const news = async (as = 'owner') => (await ok<LinkNews[]>('GET', url('integrations', 'news'), undefined, as)).map((n) => `${n.why} ${n.system}`)
-const ask = (kind: LinkAsk['kind'], more: Partial<LinkAsk> = {}): LinkAsk => ({ kind, system: '速度測試機', purpose: '每晚把結果寫進來', days: 90, tables: [], create: false, remove: false, access: 'view', ...more })
+const ask = (kind: LinkAsk['kind'], more: Partial<LinkAsk> = {}): LinkAsk => ({ kind, system: '速度測試機', purpose: '每晚把結果寫進來', days: 90, tables: [], create: false, remove: false, access: 'view', ...(kind === 'account' && { shown: false }), ...more })
 const request = (a: LinkAsk, as = 'maker', of?: string) => ok<{ id: string; made: string | null }>('POST', url('integrations'), { ask: a, ...(of && { of }) }, as)
 const act = (l: Pick<Link, 'kind' | 'id'>, what: string, as: string, body: object = {}) => send('POST', url('links', l.kind, l.id, what), body, as)
 const query = (token: string, table: string) => send('POST', `/api/v1/tables/${encodeURIComponent(table)}/query`, {}, token)
@@ -208,6 +208,41 @@ test('負責的人離開後由管理者接手；每一步都在權限紀錄裡�
   expect(rows.map((e) => `${e.by?.split('@')[0]} ${eventText(e)}`.replace(/用到 .*/, '用到'))).toEqual([
     'maker 開放「產品測試」給查詢金鑰「月報」', 'maker 查詢金鑰「月報」的範圍改了', 'maker 查詢金鑰「月報」可以用到', 'maker 換了查詢金鑰「月報」', 'maker 換了查詢金鑰「月報」，舊的還能用幾天', 'maker 停用查詢金鑰「月報」', 'maker 恢復查詢金鑰「月報」', 'owner 查詢金鑰「月報」換人負責', 'owner 收回查詢金鑰「月報」'])
   expect(JSON.stringify(rows)).not.toContain(token)
+})
+
+test('給出去就記：哪把金鑰、哪張表、幾次、幾筆；看得到那張表的負責人也看得到，其他人看不到', async () => {
+  const read = await open(ask('read', { system: '月報', tables: [{ table: '規格', match: [], fields: ['料號', '上限'] }] }), 'viewer')
+  await ok('POST', `/api/v1/tables/${encodeURIComponent('規格')}/query`, { limit: 1 }, read.token)
+  await ok('POST', `/api/v1/tables/${encodeURIComponent('規格')}/query`, {}, read.token)
+  await ok('GET', `/api/v1/tables/${encodeURIComponent('規格')}/rows/1`, undefined, read.token)
+  // 只拿合計算一次，不算筆數；問有哪些表、查不到的不算。
+  await ok('POST', `/api/v1/tables/${encodeURIComponent('規格')}/query`, { groupBy: { field: '料號' } }, read.token)
+  await ok('GET', '/api/v1/tables', undefined, read.token)
+  expect((await query(read.token, '測試')).status).not.toBe(200)
+  const tookBy = async (as: string, system: string) => (await links(as)).links.find((l) => l.system === system)?.took
+  expect(await tookBy('viewer', '月報')).toEqual([{ table: '規格', times: 4, rows: 4 }])
+  expect(await tookBy('owner', '月報')).toEqual([{ table: '規格', times: 4, rows: 4 }])
+  expect(await tookBy('maker', '月報')).toBeUndefined()
+  // 一般的表換人負責之後，他看得到誰在拿，但不能替別人停用。
+  await pool.query(`insert into tabloom.managers (database_id, table_name, table_oid, user_id) values ($1, '規格', '${SCHEMA}."規格"'::regclass::oid::bigint, $2)`, [db, ids.keeper])
+  const seen = (await links('keeper')).links
+  expect(seen).toMatchObject([{ system: '月報', acts: [], took: [{ table: '規格', rows: 4 }] }])
+  expect((await act(seen[0]!, 'pause', 'keeper')).status).toBe(404)
+  // 程式金鑰來查也算；寫入不算給出去。
+  const write = await open(ask('write', { tables: [WRITE] }), 'owner')
+  expect((await put(write.token, '測試', { 編號: 'T2', 結果: '過' })).status).toBe(200)
+  expect(await tookBy('owner', '速度測試機')).toEqual([])
+  await ok('POST', `/api/v1/tables/${encodeURIComponent('測試')}/query`, {}, write.token)
+  expect(await tookBy('owner', '速度測試機')).toEqual([{ table: '測試', times: 1, rows: 2 }])
+})
+
+test('看得到所有表的帳號：會再給別人看的不發，沒有回答不能送；它拿了什麼記不到，要說出來', async () => {
+  const { shown: _, ...silent } = ask('account', { system: 'BI' })
+  expect((await send('POST', url('integrations'), { ask: silent }, 'maker')).body.error).toContain('給誰看')
+  const no = await send('POST', url('integrations'), { ask: { ...silent, shown: true } }, 'maker')
+  expect([no.status, no.body.error]).toEqual([409, expect.stringContaining('查詢資料')])
+  const { link } = await open(ask('account', { system: 'BI' }))
+  expect(link.took).toBeNull()
 })
 
 test('以前開的金鑰沒有期限，照常能用', async () => {

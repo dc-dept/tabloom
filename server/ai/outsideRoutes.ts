@@ -12,9 +12,10 @@ import { writer } from './writing.ts'
 import { importantTables, tablesKeptBy } from '../access/gates.ts'
 import { readAsks } from './asks.ts'
 import { aiState, everywhere, startAi } from './aiAccess.ts'
+import type { KeyKind } from './handouts.ts'
 import { applyChange } from '../row/changes.ts'
 import { Catalog, forMe } from '../table/catalog.ts'
-import { adviceInput, changesInput, fieldsInput, find, isDate, removeInput, rescueInput, shareInput, getRecord, listTables, measureInput, measureTell, openApi, programApi, queryInput, queryTable, programTable, rowsInput, tellInput, TOOLS, type Caller, type ChangesInput, type DataQuery, type FieldInput, type FirstInput, type ShareInput, type TableInput, type TellInput } from './data.ts'
+import { adviceInput, changesInput, fieldsInput, find, isDate, removeInput, rescueInput, shareInput, getRecord, listTables, measureInput, measureTell, openApi, programApi, queryInput, queryTable, programTable, rowsInput, tellInput, TOOLS, type Caller, type ChangesInput, type DataQuery, type FieldInput, type FirstInput, type ShareInput, type TableInput, type Reader, type TellInput } from './data.ts'
 import { transaction, type Db } from '../db.ts'
 import { isPgError, UserError } from '../errors.ts'
 import { listChanges } from './changed.ts'
@@ -49,7 +50,7 @@ function writable(schema: object, { keyword, instancePath }: { keyword: string; 
 export const outsideRoutes = (ctx: Context) => {
   const perform = writer(ctx)
   const {
-  pool, url, platform, auth, memberKeys, registrar, databases, idle, programs, metaOf, CONFLICTS, explainError, history, trash, fresh, tryHeld,
+  pool, url, platform, auth, memberKeys, registrar, databases, idle, handouts, programs, metaOf, CONFLICTS, explainError, history, trash, fresh, tryHeld,
   projections, prefs, suspects, advice, missing, measures, reports, sorting, outside: app, open, home, rowLink, load, mentionsUnseen, writeLogged, checkRemoval, guard, followAll,
   automate, changed, propose, setStage, linkTo, canCreate, newTable, makes, originals, pictures, files,
   } = ctx, connect = connecting(ctx)
@@ -110,6 +111,14 @@ export const outsideRoutes = (ctx: Context) => {
   }
   /** AI 與其他系統查過的表，也算有人用。 */
   const counted = (cat: Catalog, db: string, user: string | null) => { cat.used = (table) => idle.opened(db, table, user); return cat }
+  /** 給其他系統的金鑰：回答之後記下拿了哪幾張表、幾筆。 */
+  const handing = (database: string, kind: KeyKind, id: string): (<T>(reader: Reader, run: (reader: Reader) => T | Promise<T>) => Promise<T>) => async (reader, run) => {
+    const tables = new Set<string>(), before = reader.cat.used
+    reader.cat.used = (table) => { tables.add(table); before(table) }
+    const answer = await run(reader)
+    handouts.gave(database, kind, id, [...tables], answer)
+    return answer
+  }
   const caller = async (req: FastifyRequest, reply: FastifyReply): Promise<Caller> => {
     if (platform) return fromPlatform(req, reply)
     const [, token = ''] = /^Bearer +(\S+)$/i.exec(req.headers.authorization ?? '') ?? []
@@ -133,7 +142,7 @@ export const outsideRoutes = (ctx: Context) => {
     const read: Caller['read'] = async (run) => {
         const cat = counted(forMe(await Catalog.load(target, schema, metaOf(pool, database, '0', key)), '0'), database, null)
         // 金鑰不是某個人，所以不給同事的 email。
-        return run({ db: target, cat, link: rowLink(database), care: async (t) => ({ ...await careOf(pool, target, cat, t, { database, user: '0' }), who: null }) })
+        return handing(database, 'read', key)({ db: target, cat, link: rowLink(database), care: async (t) => ({ ...await careOf(pool, target, cat, t, { database, user: '0' }), who: null }) }, run)
       }
     return { can: { write: false, create: false, history: false, tell: false }, personal: false, measures: deskAt(database, null, read), read, tell: async () => { throw new UserError(NOBODY, 403) }, save: refused, create: refused, reshape: refused, remove: refused, rescue: refused, share: refused, doubts: refused, advise: refused, changes: async () => { throw new UserError(NO_HISTORY, 403) } }
   }
@@ -149,7 +158,7 @@ export const outsideRoutes = (ctx: Context) => {
         await tx.query('set transaction read only')
         // 只有查詢算有人在用；每天自動寫、沒有人看的表，才問得出來。
         const cat = counted(await Catalog.load(tx, schema, meta, await oidsOf(tx, schema, p.tables.map((t) => t.table))), database, me.id)
-        return run({ db: tx, cat, link: rowLink(database), care: (t) => careOf(pool, tx, cat, t, who) })
+        return handing(database, 'write', p.id)({ db: tx, cat, link: rowLink(database), care: (t) => careOf(pool, tx, cat, t, who) }, run)
       })
     }
     const no = (text: string) => async (): Promise<never> => { throw new UserError(text, 403) }

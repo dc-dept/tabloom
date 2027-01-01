@@ -123,3 +123,37 @@ test('AI 準備好的申請：點連結看過、按送出，馬上看到金鑰',
     await page.getByRole('button', { name: '已複製' }).waitFor()
   } finally { await world.close() }
 })
+
+test.each([['電腦', false], ['手機', true]] as const)('%s：看得到每個系統拿了什麼；大帳號不給會再給別人看的', { timeout: 60_000 }, async (device, phone) => {
+  const world = await newWorld()
+  await world.call('POST', '/tables', { name: '測試計畫', fields: [{ name: '計畫編號', kind: 'text' }] })
+  for (const n of ['A1', 'A2', 'A3']) await world.call('POST', '/tables/測試計畫/rows', { values: { 計畫編號: n } })
+  const { token } = await world.call('POST', '/keys', { name: '每月看板', tables: ['測試計畫'] }) as { token: string }
+  await world.call('POST', '/accounts', { name: '舊的報表', access: 'view' })
+  const page = await world.open(browser, { phone })
+  page.setDefaultTimeout(8000)
+  const shot = async (n: string) => { if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-${device}-${n}.png` }) }
+  try {
+    expect(await page.evaluate(async (t) => (await fetch(`/api/v1/tables/${encodeURIComponent('測試計畫')}/query`, { method: 'POST', credentials: 'omit', headers: { authorization: `Bearer ${t}`, 'content-type': 'application/json' }, body: '{}' })).status, token)).toBe(200)
+    await page.goto(`${world.origin}/#1?links=list`)
+    await page.getByText('30 天拿了 3 筆').waitFor()
+    await page.getByText('記不到它拿了什麼').waitFor()
+    await page.getByLabel('管理「每月看板」').click()
+    await page.getByRole('table', { name: '30 天拿了什麼' }).getByRole('row', { name: '測試計畫 1 3' }).waitFor()
+    await shot('8-拿了什麼')
+    await page.goto(`${world.origin}/#1?links=new`)
+    await page.getByLabel('哪個系統').fill('部門報表')
+    await page.getByLabel('要用來做什麼').fill('放進部門的報表')
+    await page.getByRole('radio', { name: /^資料庫帳號/ }).check()
+    const send = page.getByRole('button', { name: '送出' })
+    expect(await send.isDisabled()).toBe(true)
+    await page.getByRole('radio', { name: /^會給別人看/ }).check()
+    expect(await send.isDisabled()).toBe(true)
+    await page.getByRole('alert').scrollIntoViewIfNeeded()
+    await shot('9-大帳號')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
+    await page.getByRole('button', { name: /改用「查詢資料」/ }).click()
+    await page.getByRole('checkbox', { name: /^測試計畫/ }).check()
+    expect(await send.isEnabled()).toBe(true)
+  } finally { await world.close() }
+})
