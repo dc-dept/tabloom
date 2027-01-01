@@ -245,20 +245,21 @@ test('更新後，以前的「可以改，也能建立新表」併進「可以�
   expect((await send('POST', url('members'), { email: 'amy@example.com', access: 'create' })).status).toBe(400)
 })
 
-test('在好幾個群組裡時照能做最多的那一個，離開後改照另一個，自己的金鑰還在', async () => {
-  const [a, b] = [await group('全公司', 'amy'), await group('業務部', 'amy')]
-  await shareTo(a, 'view', ['薪資'])
-  const edit = await shareTo(b, 'edit')
-  expect(await seen(amy)).toHaveLength(2)
-  expect((await write(amy)).status).toBe(200)
-  const { token } = await ok('POST', url('my-keys'), { name: '助理', tables: ['客戶'], write: true, create: false, days: 30 }, amy)
-  const ask = async () => (await app.inject({ url: '/api/v1/tables', headers: { host: 'localhost:3000', authorization: `Bearer ${token}` } })).statusCode
-  expect(await ask()).toBe(200)
-  await ok('DELETE', url('groups', edit))
+test('在好幾個群組裡時照比較嚴的那一個，它停止分享後改照另一個，自己的金鑰還在', async () => {
+  const [a, b] = [await group('外包組', 'amy'), await group('業務部', 'amy')]
+  const strict = await shareTo(a, 'view', ['薪資'])
+  await shareTo(b, 'edit')
+  // 擋下優先：只能看、看不到薪資的那一組。
   expect(await seen(amy)).toEqual(['客戶'])
   expect((await write(amy)).status).toBe(403)
+  const { token } = await ok('POST', url('my-keys'), { name: '助理', tables: ['客戶'], write: false, create: false, days: 30 }, amy)
+  const ask = async () => (await app.inject({ url: '/api/v1/tables', headers: { host: 'localhost:3000', authorization: `Bearer ${token}` } })).statusCode
   expect(await ask()).toBe(200)
-  await ok('DELETE', `/api/groups/${a}`)
+  await ok('DELETE', url('groups', strict))
+  expect(await seen(amy)).toHaveLength(2)
+  expect((await write(amy)).status).toBe(200)
+  expect(await ask()).toBe(200)
+  await ok('DELETE', `/api/groups/${b}`)
   expect(await seen(amy)).toBeNull()
   expect(await ask()).toBe(401)
 })
@@ -418,8 +419,9 @@ test('管理者看得到誰照另一個群組的設定；只能看的邀請到�
   const a = await shareTo(await group('甲部', 'amy'), 'view'), b = await shareTo(await group('乙部', 'amy'), 'view')
   await ok('PUT', url('members', `group:${a}`, 'limits', '薪資'), { match: 'all', filters: [], hidden: true })
   const find = async (id: string) => (await members()).groups.find((g) => g.id === id)!
-  expect(await find(a)).toMatchObject({ people: [], elsewhere: [{ email: 'amy@example.com', group: '乙部' }] })
-  expect(await find(b)).toMatchObject({ elsewhere: [] })
+  // 甲部看不到薪資，比較嚴，所以照甲部。
+  expect(await find(a)).toMatchObject({ people: [{ email: 'amy@example.com' }], elsewhere: [] })
+  expect(await find(b)).toMatchObject({ people: [], elsewhere: [{ email: 'amy@example.com', group: '甲部' }] })
   await shareTo(await group('丙部', 'ben'), 'edit')
   await ok('POST', url('members'), { email: 'ben@example.com', access: 'view', until: later(1) })
   await pool.query(`update tabloom.members set until = now() - interval '1 second' where user_id = $1`, [ids.ben])
