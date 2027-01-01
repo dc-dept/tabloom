@@ -19,10 +19,8 @@ export const keyRoutes = ({ pool, platform, app, memberKeys, prefs, databases, l
     return { state, chosen: key ? { database: called.get(key.database) ?? '', tables: [...key.tables!].flatMap((o) => names.get(key.database)?.get(o) ?? []) } : null,
       recent: asked.flatMap(({ database, oid, at }) => { const table = names.get(database)?.get(oid); return table === undefined ? [] : [{ database: called.get(database)!, table, at }] }) }
   })
-  app.put('/api/me/ai', { schema: { body: object({ on: { type: 'boolean' } }, ['on']) } }, async (req) => { togetherOnly(); await saveAi(pool, req.me!.id, req.body.on ? 'same' : 'off'); return {} })
+  app.put('/api/me/ai', { schema: { body: object({ on: { type: 'boolean' } }, ['on']) } }, async (req) => { togetherOnly(); await saveAi(pool, req.me!.id, req.body.on ? 'same' : 'off'); if (!req.body.on) await memberKeys.dropPlatform(req.me!.id); return {} })
 
-  /** 平台的 AI 只能查詢，所以不存它用不到的勾選。 */
-  const asked = <T extends KeySettings>(body: T): T => (platform ? { ...body, write: false, create: false } : body)
   const settings = { name, tables: list(name, 1000), write: { type: 'boolean' }, create: { type: 'boolean' } }
   /** 選的表格要是本人看得到的，要建表也要本人能建。 */
   const chosen = async (req: DbRequest, body: KeySettings) => {
@@ -41,13 +39,13 @@ export const keyRoutes = ({ pool, platform, app, memberKeys, prefs, databases, l
   app.post('/api/databases/:db/my-keys', { schema: { body: object({ ...settings, days }, ['name', 'tables', 'write', 'create', 'days']) } },
     async (req) => {
       byChoice()
-      const oids = await chosen(req, asked(req.body))
+      const oids = await chosen(req, req.body)
       if (!platform) return memberKeys.add(owner(req), req.body, oids, req.body.days)
-      await memberKeys.replace(owner(req), asked(req.body), oids, req.body.days)
+      await memberKeys.replace(owner(req), req.body, oids, req.body.days)
       return {}
     })
   app.put('/api/databases/:db/my-keys/:id', { schema: { ...accountParams.schema, body: object(settings, ['name', 'tables', 'write', 'create']) } },
-    async (req) => { byChoice(); await memberKeys.change(owner(req), req.params.id, asked(req.body), await chosen(req, asked(req.body))); return {} })
+    async (req) => { byChoice(); await memberKeys.change(owner(req), req.params.id, req.body, await chosen(req, req.body)); return {} })
   app.post('/api/databases/:db/my-keys/:id/token', { schema: { ...accountParams.schema, body: object({ days }, ['days']) } },
     async (req) => { byChoice(); await load(req); return memberKeys.renew(owner(req), req.params.id, req.body.days) })
   app.delete('/api/databases/:db/my-keys/:id', accountParams,

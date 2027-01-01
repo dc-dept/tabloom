@@ -116,8 +116,10 @@ test('問花多少、賣最好時，看的是實際支出與訂單，不是預�
 })
 
 test('兩個數字一起問：都要回答，而且只算兩個都有填的', async () => {
+  // 沒說哪一年的「10 月」是今年，所以資料也放今年。
+  const Y = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' }).slice(0, 4)
   await call(rules, 'POST', `/databases/${db}/tables`, { name: '部門費用', fields: [{ name: '項目', kind: 'text' }, { name: '月份', kind: 'date' }, { name: '部門', kind: 'select', options: ['總務部', '資訊部', '業務部'] }, { name: '預算', kind: 'number' }, { name: '實際支出', kind: 'number' }] })
-  for (const [月份, 部門, 預算, 實際支出] of [['2026-09-01', '總務部', '100', '90'], ['2026-10-01', '總務部', '100', '105'], ['2026-09-01', '資訊部', '300', '360'], ['2026-10-01', '資訊部', '300', '340'], ['2026-09-01', '業務部', '200', '210'], ['2026-10-01', '業務部', '200', '200'], ['2026-11-01', '資訊部', '300', null], ['2026-11-01', '業務部', '200', null]] as const)
+  for (const [月份, 部門, 預算, 實際支出] of [[`${Y}-09-01`, '總務部', '100', '90'], [`${Y}-10-01`, '總務部', '100', '105'], [`${Y}-09-01`, '資訊部', '300', '360'], [`${Y}-10-01`, '資訊部', '300', '340'], [`${Y}-09-01`, '業務部', '200', '210'], [`${Y}-10-01`, '業務部', '200', '200'], [`${Y}-11-01`, '資訊部', '300', null], [`${Y}-11-01`, '業務部', '200', null]] as const)
     await call(rules, 'POST', `/databases/${db}/tables/部門費用/rows`, { values: { 項目: `${月份}${部門}`, 月份, 部門, 預算, 實際支出 } })
   for (const q of ['每個部門的預算和實際支出各多少', '各部門預算跟實際支出是多少', '每個部門的預算和實際各多少', '每個部門預算、實際支出差多少']) {
     const a = await ask(q)
@@ -137,7 +139,7 @@ test('兩個數字一起問：都要回答，而且只算兩個都有填的', as
   expect(await over('哪個部門剩最少預算')).toEqual({ groups: [['資訊部', -100]], unsure: [] })
   expect(Number((await ask('資訊部的預算還剩多少')).value)).toBe(-100)
   for (const q of ['哪個部門還剩最多預算', '哪個部門預算剩最多']) expect(await over(q), q).toEqual({ groups: [['總務部', 5]], unsure: [] })
-  expect(await over('哪個月超出預算最多')).toEqual({ groups: [['2026-09', 60]], unsure: [] })
+  expect(await over('哪個月超出預算最多')).toEqual({ groups: [[`${Y}-09`, 60]], unsure: [] })
   expect(await over('10 月哪個部門超出預算最多')).toEqual({ groups: [['資訊部', 40]], unsure: [] })
   expect(await over('哪些部門超出預算')).toEqual({ groups: [['資訊部', 100], ['業務部', 10]], unsure: [] })
   // 模型也能這樣查；和規則讀得一樣時不必列兩種。

@@ -223,7 +223,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
       title: editable ? '讓我的 AI 助理查資料、幫忙改' : '讓我的 AI 助理查資料', open: { action: 'myKeys', label: '打開「讓我的 AI 幫忙」' },
       steps: [`勾選它可以${editable ? '做什麼、可以' : ''}用哪些表格，建立金鑰，再貼到 AI 助理的設定。它看得到${editable ? '、改得到' : ''}的不會超過你自己。`,
         '發現有錯，或查不到要的資料時，請它「告訴維護的人」。它不會直接改，維護的人看過才會改。',
-        editable && `它要改之前，${list}的「要處理的」會請你先看過，勾起來的才會寫入。每一筆會附上依據的原文，內容不對可以當場改。`,
+        editable && `它要改之前，${list}的「要處理的」會列出改哪一筆、前後差多少與依據，你按「對」才會寫入。內容不對可以當場改。`,
         editable && '請它「查一下要處理的」，它會到其他表格與備註找依據，建議寫在「要處理的」每一項下面，由你決定。',
         editable && `整批都不算時：它改過以後，你的 email 選單裡的「讓我的 AI 幫忙」會變成「我的 AI 做了什麼」，在那裡一起復原。`].filter(Boolean),
     },

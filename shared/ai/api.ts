@@ -17,10 +17,10 @@ export interface AiApi {
   'DELETE /databases/:db/keys/:id': { gives: { leftover: string[] } }
   'GET /databases/:db/ai-changes': { asks: { after?: string }; gives: AiNews }
   'GET /databases/:db/ai-changes/:id': { gives: KeyPreview }
-  'POST /databases/:db/ai-changes/:id/accept': { sends: { skip?: number[]; edit?: { row: number; values: Record<string, CellValue> }[] } | null; gives: { done: number; skipped: number; undo: Change } }
+  'POST /databases/:db/ai-changes/:id/accept': { sends: { skip?: number[]; edit?: { row: number; values: Record<string, CellValue> }[] } | null; gives: { done: number; skipped: number; undo: Change; /** 寫入的這一次，改回去時用。 */ id: string; /** 還沒決定的那幾筆換了編號。 */ left: string | null; /** 送給負責人、同意後才生效的件數。 */ proposed?: number } }
   'POST /databases/:db/ai-changes/:id/retarget': { sends: { row: number; to: string } }
-  'POST /databases/:db/ai-changes/:id/refuse': {}
-  'POST /databases/:db/ai-changes/:id/undo': { gives: { skipped: number } }
+  'POST /databases/:db/ai-changes/:id/refuse': { sends: { rows?: number[] } | null; gives: { left: string | null } }
+  'POST /databases/:db/ai-changes/:id/undo': { sends: { rows?: string[] } | null; gives: { skipped: number } }
   'GET /me/ai': { gives: MyAi }
   'PUT /me/ai': { sends: { on: boolean } }
   'GET /databases/:db/my-keys': { gives: { keys: MemberKey[]; changes: KeyChange[]; canCreate: boolean } }

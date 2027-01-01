@@ -80,7 +80,7 @@ export function everywhere(places: Place[], one: (database: string) => Caller, o
     }
   }
   const nowhere = one('0')
-  return { can: nowhere.can, readOnly: true, personal: true, spans: true, list, at,
-    read: async (run) => (await at({})).read(run), // 只能查，不管是哪一個資料庫都一樣拒絕。
-    save: nowhere.save, create: nowhere.create, doubts: nowhere.doubts, advise: nowhere.advise, tell: async (input) => (await at(input)).tell(input), changes: async (table, q) => (await at({ table })).changes(table, q) }
+  return { can: nowhere.can, platform: true, personal: true, spans: true, list, at,
+    read: async (run) => (await at({})).read(run),
+    save: async (table, ...rest) => (await at({ table })).save(table, ...rest), create: async (input) => (await at({})).create(input), doubts: async (table) => (await at({ table })).doubts(table), advise: async (table, list) => (await at({ table })).advise(table, list), tell: async (input) => (await at(input)).tell(input), changes: async (table, q) => (await at({ table })).changes(table, q) }
 }

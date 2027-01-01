@@ -279,7 +279,7 @@ test('拆開送、同時送、多開幾把金鑰，一筆都不會先寫進去�
   // 金鑰不能自己確認；別人看不到、也不能處理。
   for (const headers of [{ authorization: `Bearer ${fresh}` }]) expect((await call('POST', at('ai-changes', id, 'accept'), undefined, headers)).status).toBe(401)
   for (const who of ['owner', 'maker']) {
-    expect(await ok('GET', `${at('ai-changes')}?after=0`, undefined, who)).toEqual({ active: false, latest: '0', advised: null, waiting: [], fresh: [] })
+    expect(await ok('GET', `${at('ai-changes')}?after=0`, undefined, who)).toEqual({ active: false, used: false, latest: '0', advised: null, waiting: [], fresh: [] })
     for (const [method, ...rest] of [['GET'], ['POST', 'accept'], ['POST', 'refuse'], ['POST', 'undo']] as [Method, ...string[]][]) {
       expect([404, 409]).toContain((await as(who, method, at('ai-changes', id, ...rest))).status)
     }
@@ -349,6 +349,42 @@ test('有疑問的不管幾筆都要等本人：AI 說不確定、數字差十�
   expect(same.message).toContain('表裡已經有「鍵盤」')
   await ok('POST', at('tables', '訂單', 'rows'), { values: { 品名: '鍵盤' } })
   expect((await send('POST', [row({ 品名: '鍵盤', 數量: '7' })])).message).not.toContain('有疑問')
+})
+
+test('一筆一筆決定：剩下的繼續等；寫入的看得到原本是什麼，也能只改回其中一筆', async () => {
+  const token = await newKey('editor'), names = ['甲', '乙', '丙', '丁']
+  const made: string[] = []
+  for (const 品名 of names) made.push((await ok<Row>('POST', at('tables', '訂單', 'rows'), { values: { 品名, 數量: '1' } })).id!)
+  await v1(token, 'PATCH', '/tables/訂單/rows', { rows: made.map((id, i) => ({ id, ...row({ 數量: String(i + 2) }) })) })
+  const waiting = async () => (await mine('editor')).changes.filter((c) => c.state === 'waiting')
+  const count = async () => { const now = await all(); return made.map((id) => now.find((r) => r.id === id)!.values.數量) }
+  const [sent] = await waiting()
+  const shown = async (id: string) => (await ok<KeyPreview>('GET', at('ai-changes', id), undefined, 'editor')).rows
+  // 只不要第一筆，剩下的換了編號；舊的編號不能再按，免得照舊的順序按到別筆。
+  const { left } = await ok<{ left: string }>('POST', at('ai-changes', sent!.id, 'refuse'), { rows: [0] }, 'editor')
+  expect((await shown(left)).map((r) => r.name)).toEqual(['乙', '丙', '丁'])
+  expect((await as('editor', 'POST', at('ai-changes', sent!.id, 'accept'), {})).status).toBe(409)
+  const first = await ok<{ id: string; left: string }>('POST', at('ai-changes', left, 'accept'), { skip: [0, 2] }, 'editor')
+  expect([await count(), (await shown(first.left)).map((r) => r.name)]).toEqual([['1', '1', '4', '1'], ['乙', '丁']])
+  const rest = await ok<{ id: string; left: null }>('POST', at('ai-changes', first.left, 'accept'), {}, 'editor')
+  expect([rest.left, await waiting()]).toEqual([null, []])
+  // 已經寫入的：改之前與改之後。
+  expect((await shown(rest.id)).map((r) => [r.id, r.name, r.edits[0]!.before, r.edits[0]!.after])).toEqual([[made[1], '乙', '1', '3'], [made[3], '丁', '1', '5']])
+  await ok('POST', at('ai-changes', rest.id, 'undo'), { rows: [made[1]] }, 'editor')
+  expect([await count(), (await shown(rest.id)).map((r) => r.name)]).toEqual([['1', '1', '4', '5'], ['丁']])
+  await ok('POST', at('ai-changes', rest.id, 'undo'), {}, 'editor')
+  expect(await count()).toEqual(['1', '1', '4', '1'])
+  expect((await as('editor', 'POST', at('ai-changes', rest.id, 'undo'), {})).status).toBe(409)
+})
+
+test('同名的好幾筆，多寫一項分得出來的', async () => {
+  await ok('POST', at('tables'), { name: '設備', fields: [{ name: '名稱', kind: 'text' }, { name: '廠牌', kind: 'text' }, { name: '地點', kind: 'text' }, { name: '保管人', kind: 'text' }] })
+  const add = (名稱: string, 地點: string) => ok<Row>('POST', at('tables', '設備', 'rows'), { values: { 名稱, 廠牌: '同一牌', 地點, 保管人: '小安' } })
+  const [a, , c] = [await add('投影機', '會議室 A'), await add('投影機', '會議室 B'), await add('白板', '會議室 A')]
+  const token = await newKey('editor', { tables: ['設備'] })
+  await v1(token, 'PATCH', '/tables/設備/rows', { rows: [a, c].map((r) => ({ id: r!.id, ...row({ 保管人: '小柏' }) })) })
+  const [sent] = (await mine('editor')).changes
+  expect((await ok<KeyPreview>('GET', at('ai-changes', sent!.id), undefined, 'editor')).rows.map((r) => [r.name, r.code])).toEqual([['投影機', '地點：會議室 A'], ['白板', undefined]])
 })
 
 test('抄下原文時，數字與日期對不上就請 AI 改正或說明；本人看得到原文', async () => {
