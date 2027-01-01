@@ -117,11 +117,53 @@ test('草稿和本人看到的一樣，沒有被邀請的人不知道有這張�
   expect(await seen('owner')).not.toContain('業務/密草稿')
 })
 
-test('只能查：本人能改的也不能改', async () => {
-  for (const [name, args] of [['add_rows', { table: '客戶', rows: [{ values: [{ field: 'id', value: '9' }] }] }], ['create_table', { name: '新', fields: [{ name: 'x', kind: 'text' }] }], ['list_doubts', {}]] as const) expect((await ai('owner', name, args)).userMessage, name).toContain('只能查詢')
-  for (const [method, url, payload] of [['POST', '/tables', { name: '新', fields: [{ name: 'x', kind: 'text' }] }], ['POST', '/tables/設備/rows', { rows: [{ values: [{ field: 'id', value: '9' }] }] }]] as const)
-    expect((await tabloom.app.inject({ method, url: encodeURI(`/api/v1${url}`), payload, headers: { ...FROM, 'x-person': 'owner' } })).statusCode, url).toBe(403)
-  expect((await pool.query(`select from ${TWO}."設備"`)).rowCount).toBe(1)
+const change = (who: string, sent: { link: string }, what = '') => { const [, db, id] = /#(\d+).*ai=(\d+)/.exec(sent.link)!; return as(who, what ? 'POST' : 'GET', `/api/databases/${db}/ai-changes/${id}${what && `/${what}`}`, what ? {} : undefined) }
+const edit = (id: string, value: string, field = '名稱') => ({ id, values: [{ field, value }] })
+
+test('替本人改資料：先列給他看，按了才寫入；紀錄寫著是 AI 改的，也改得回去', async () => {
+  const sent = await ai('full', 'update_rows', { table: '訂單', rows: [edit('1', '新名稱')] })
+  const now = async () => (await pool.query(`select "名稱" as n from ${ONE}."訂單" where id = 1`)).rows[0].n
+  expect([sent.state, await now()]).toEqual(['waiting', '業務單'])
+  // 沒有金鑰的人，畫面也要一直問，才會看到等他決定的。
+  expect(await as('full', 'GET', `/api/databases/${one}/ai-changes`)).toMatchObject({ active: true, waiting: [{ key: '平台的 AI', table: '訂單', rows: 1 }] })
+  expect((await as('owner', 'GET', `/api/databases/${one}/ai-changes`)).waiting).toEqual([])
+  expect((await change('full', sent)).rows).toMatchObject([{ id: '1', name: '業務單', edits: [{ field: '名稱', before: '業務單', after: '新名稱' }] }])
+  await change('full', sent, 'accept')
+  expect(await now()).toBe('新名稱')
+  expect((await as('full', 'GET', `/api/databases/${one}/tables/訂單/rows/1/history`))[0]).toMatchObject({ via: '平台的 AI' })
+  await change('full', sent, 'undo')
+  expect(await now()).toBe('業務單')
+})
+
+test('AI 改得到的不超過本人：看不到的那幾筆、藏起來的欄位、只能看的人都不行，說法不透露', async () => {
+  for (const args of [{ table: '訂單', rows: [edit('2', 'x')] }, { table: '訂單', rows: [edit('1', 'x', '密備註')] }, { table: '密薪資', rows: [edit('1', 'x')] }]) {
+    const r = await ai('part', 'update_rows', args)
+    expect([r.bad, r.userMessage.replaceAll(/密備註|密薪資/g, '')]).toEqual([true, expect.not.stringContaining('密')])
+  }
+  await as('owner', 'PATCH', `/api/databases/${one}/members/${ids.full}`, { access: 'view' })
+  expect((await ai('full', 'update_rows', { table: '訂單', rows: [edit('1', 'x')] })).userMessage).toContain('不能修改')
+  await as('owner', 'PATCH', `/api/databases/${one}/members/${ids.full}`, { access: 'edit' })
+  expect((await pool.query(`select from tabloom.key_changes where state = 'waiting'`)).rowCount).toBe(0)
+})
+
+test('好幾個資料庫時寫得到對的那一個；建的表先是草稿，只有自己看得到', async () => {
+  const added = await ai('owner', 'add_rows', { table: '設備', rows: [{ values: [{ field: 'id', value: '9' }, { field: '名稱', value: '筆電' }] }] })
+  await change('owner', added, 'accept')
+  expect((await pool.query(`select "名稱" as n from ${TWO}."設備" where id = 9`)).rows).toEqual([{ n: '筆電' }])
+  const table = { name: '密新表', fields: [{ name: '項目', kind: 'text' }] }
+  expect((await ai('owner', 'create_table', table)).userMessage).toContain('請寫 database')
+  expect((await ai('owner', 'create_table', { ...table, database: '業務' })).message).toContain('草稿')
+  expect([await seen('owner'), await seen('full')]).toEqual([expect.arrayContaining(['業務/密新表']), expect.not.arrayContaining(['密新表'])])
+  await as('owner', 'DELETE', `/api/databases/${one}/tables/密新表`)
+  await pool.query(`delete from ${TWO}."設備" where id = 9`)
+})
+
+test('關掉 AI 時，它送來還沒決定的也一起收掉', async () => {
+  const sent = await ai('full', 'update_rows', { table: '客戶', rows: [edit('1', '丙')] })
+  await as('full', 'PUT', '/api/me/ai', { on: false })
+  expect((await as('full', 'GET', `/api/databases/${one}/ai-changes`))).toMatchObject({ active: false, waiting: [] })
+  expect((await ai('full', 'update_rows', { table: '客戶', rows: [edit('1', '丙')] })).bad).toBe(true)
+  expect([sent.state, (await pool.query(`select "名稱" as n from ${ONE}."客戶"`)).rows[0].n]).toEqual(['waiting', '甲'])
 })
 
 test('一個開關整個關掉；關掉之後以前選過的也不能用', async () => {
