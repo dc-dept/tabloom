@@ -1,7 +1,7 @@
 import type pg from 'pg'
 import { reason, whyOf } from '../../shared/care/suspects.ts'
 import type { Suggestion, CellValue, Field, FieldEdit, Suspect, SuspectItem, Table } from '../../shared/types.ts'
-import { readItems, tableNames } from './assistant.ts'
+import { numbersIn, readItems, tableNames } from './assistant.ts'
 import type { Catalog } from '../table/catalog.ts'
 import { record, type Reader } from './data.ts'
 import { transaction, type Db } from '../db.ts'
@@ -100,7 +100,7 @@ export function todoList(link: Reader['link'], found: { table: Table; suspects: 
 function appears(f: Field, value: CellValue, shown: string, texts: string[]) {
   if (value === null) return true
   const all = texts.join('\n').normalize('NFKC')
-  if (f.kind === 'number') return (all.replace(/(\d),(?=\d{3})/g, '$1').match(/\d+(\.\d+)?/g) ?? []).some((n) => Number(n) === Math.abs(Number(value)))
+  if (f.kind === 'number') return numbersIn(all).some((n) => n === Math.abs(Number(value)))
   if (f.kind === 'date' || f.kind === 'datetime') {
     const [y, m, d] = String(value).slice(0, 10).split('-').map(Number)
     return new RegExp(`(${y}|${y! - 1911})[-/.年 ]*0?${m}[-/.月 ]*0?${d}(?!\\d)|(?<![\\d/.-])0?${m}[/月]0?${d}(?!\\d)`).test(all)

@@ -91,7 +91,7 @@ export function shapes(tables: Shape[], wanted: NonNullable<Step['tables']>): st
   })
 }
 
-export const UNKNOWN = /查不到|找不到|沒有(叫|名為|這[筆張個家位門堂項種樣])|沒有[^，。]{0,6}「|裡面?[也都並]?沒有|沒有(查到|找到|看到|記錄|紀錄|開放|權限|任何|符合|「?[^，。]{0,14}」?(的)?(資料|紀錄|記錄|客戶|料件|訂單|表))|無法|不知道|看不到|沒辦法|不能確定/
+export const UNKNOWN = /查不到|找不到|沒有(叫|名為|這[筆張個家位門堂項種樣])|沒有[^，。]{0,6}「|裡面?[也都並]?沒有|沒有(查到|找到|看到|記錄|紀錄|開放|權限|任何|符合|「?[^，。]{0,14}」?(的)?(資料|紀錄|記錄|客戶|料件|訂單|表))|(?<![\d,.])0 ?筆|無法|不知道|看不到|沒辦法|不能確定/
 const LEFT_OUT = '不在這|沒有?在|沒有?算|不算|不含|沒放進|剛好等於|正好等於'
 /** 題目問「過期的有哪些」，回答另外說「這筆還沒過期」：它自己說了不算。題目本來就在問還沒的（「還沒出貨的」）不適用。 */
 const notYet = (said: string, say: string) => [...said.matchAll(/(?:還沒有?|尚未)(\p{Script=Han}{2})/gu)].some(([, v]) => say.includes(v!) && !new RegExp(`(沒有?|未)${v}`).test(say))
@@ -101,7 +101,7 @@ const offers = (part: string) => /沒有?放|沒有?存|沒有?加|對不到|跳
 export type Verdict = 'right' | 'unknown' | 'wrong' | 'extra'
 export function judge(step: Step, written: string): Verdict {
   const answer = plainText(written)
-  if (step.none) return UNKNOWN.test(answer) ? 'right' : 'wrong'
+  if (step.none) return UNKNOWN.test(answer) || /^\s*沒有/.test(answer) ? 'right' : 'wrong'
   // 編號裡的數字不是答案。
   const tokens = tokensIn(answer.replace(/[A-Za-z]+-\d+/g, ' ').replace(/https?:\S+|#\S+\)/g, ' '))
   const facts = (step.facts ?? []).every((want) => {

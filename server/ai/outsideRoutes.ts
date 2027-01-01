@@ -17,7 +17,7 @@ import { Catalog, forMe } from '../table/catalog.ts'
 import { adviceInput, changesInput, fieldsInput, find, isDate, removeInput, rescueInput, shareInput, getRecord, listTables, measureInput, measureTell, openApi, programApi, queryInput, queryTable, programTable, rowsInput, tellInput, TOOLS, type Caller, type ChangesInput, type DataQuery, type FieldInput, type FirstInput, type ShareInput, type TableInput, type TellInput } from './data.ts'
 import { transaction, type Db } from '../db.ts'
 import { isPgError, UserError } from '../errors.ts'
-import { listChanges } from './changed.ts'
+import { latelyDone, listChanges } from './changed.ts'
 import type { Entry } from '../row/history.ts'
 import { convert } from '../import/import.ts'
 import { connecting, guideInput, prepareInput, type GuideInput, type PrepareInput } from './connecting.ts'
@@ -265,6 +265,10 @@ export const outsideRoutes = (ctx: Context) => {
     const refused = async (): Promise<never> => { throw new UserError(platform ? NOT_OPENED : NOT_ALLOWED, 403) }
     return { can: { write: key.write, create: key.create, history: true, tell: true, connect: true, files: true }, connect: connect({ database, me }, read), ...(platform && { platform: true as const }), personal: true, user: me.id, read, measures: deskAt(database, me.id, read), tell: (input) => tellFor(key, input),
       files: { find: async (input) => fromFiles.find(read, await seatOf(key), filesLink(database), input), open: async (input) => fromFiles.open(read, await seatOf(key), input) },
+      lately: async () => {
+        const settled = await memberKeys.settled({ database, user: me.id })
+        return settled.length ? read(async (reader) => latelyDone(reader, [...await tableNames(reader.db, reader.cat)].flatMap(([oid, n]) => (settled.includes(oid) ? [n] : [])), history, { database, user: me.id }, me.email)) : []
+      },
       changes: (name, q) => read(async (reader) => {
         const found = await listChanges(reader, name, q, history, trash, { database, user: me.id, every: await databases.owner(database) === me.id }, me.email)
         await reader.used?.([reader.cat.table(name)])
@@ -422,7 +426,7 @@ export const outsideRoutes = (ctx: Context) => {
         first.push({ oid: String(await tableOid(tx, cat, at.name)), table: at, items: list })
       }
       if (first.length && [table, ...first.map((f) => f.table)].some(rows.holdsAdd)) throw new UserError('其中有表的新增要先經過同意，不能一起送。請拿掉 first，先新增被連到的那一筆，請本人按「對」，同意後再送其他的。', 409)
-      const items = await readItems(tx, cat, table, action, placed.input, placed.from, first)
+      const items = await readItems(tx, cat, table, action, placed.input, placed.from, first, original)
       const spare = first.find((f, to) => f.items.some((_, at) => ![...items, ...first.flatMap((x) => x.items)].some((i) => Object.values(i.links ?? {}).some((l) => l.to === to && l.at === at))))
       if (spare) throw new UserError(`first 的「${spare.table.name}」有一筆沒有被連到。rows 的連結欄位要寫它的名稱；沒有關係的請另外送。`)
       return { oid: String(await tableOid(tx, cat, table.name)), items, gated: action === 'insert' ? rows.holdsAdd(table) : !!table.gate?.holds && items.some((i) => Object.keys(i.values).some((f) => table.gate!.fields.includes(f))), twins: (await repeated(tx, cat, table, items)).size, odd: await suspicious(tx, cat, table, items), first }

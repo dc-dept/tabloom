@@ -61,6 +61,8 @@ export const checkInput = (lenient = false) => {
 
 interface Found { value: CellValue | string[]; f: Field | null; means: string; link: string; sources: Source[]; count?: boolean; structure?: BomFound }
 
+/** 「期限最近的」「最多的那家」：只核對那一筆自己的內容，看不出它是不是「最」。「最近更新」不算。 */
+const MOST = /最(?:近|早|晚|高|低|大|小|多|少|貴|便宜|久)(?!更新|改|確認|新增|一次|幾|有人|也|可以)/
 const KEYED: Op[] = ['count', 'groups']
 /** 照依據重新查一次。權限、找不到時怎麼說，都和 query_table、get_row 完全一樣。 */
 async function look(reader: Reader, claim: Claim): Promise<Found> {
@@ -374,12 +376,19 @@ export async function checkAnswer(caller: Caller, { answer: written, question = 
     else problems.push({ text: t.text, why: `沒有附依據。在「${answer.slice(Math.max(0, t.start - 10), t.end + 10).replace(/\s+/g, ' ').trim()}」。查到的請補上依據；${byTwo(t)}不是資料就改寫成不用數字的說法。` })
   }
 
+  // 從一串裡挑錯一筆時，那一筆自己的日期與數字都對，所以「最」要另外查一次。
+  // 「最低量」這種欄位名稱不算。
+  const fields = MOST.test(answer) ? await caller.read(({ cat }) => numbers.flatMap((c) => cat.tables.find((t) => t.name === c.table)?.fields.map((f) => f.name) ?? []).filter((n) => MOST.test(n))) : []
+  const most = MOST.exec(fields.reduce((t, n) => t.replaceAll(n, ' '), answer))?.[0]
+  if (most && numbers.some((c) => c.table) && !numbers.some((c) => ['min', 'max'].includes(c.op ?? '') || c.groupBy || c.measure !== undefined || c.recipe || c.structure))
+    problems.push({ text: most, why: `只核對了那一筆的內容，沒有核對它是不是「${most}」。把那個數字或日期的依據改成 table、field、op 寫 min（最早、最小）或 max（最晚、最大），filters 寫他問的條件；是好幾筆加起來比的，用 groupBy。` })
+
   const cautions = [...new Set(sources.flatMap((s) => s.cautions.map((c) => `「${s.table}」${c}`)))]
   const ok = !problems.length
   return {
     ok,
     message: !ok ? `有 ${problems.length} 處對不上或沒有依據，先不要送出。照 problems 改成 actual 的內容或補上依據，再核對一次。已經查到的數字不要因為被退回就拿掉，他問的就要回答；資料裡真的沒有的才拿掉並說查不到。`
-      : checked.length ? `核對的 ${checked.length} 項都和現在的資料相同。請確認每一項的 means 就是使用者問的，再把 cite 附在最後送出。` : tokens.length ? '草稿裡只有條件或來源的日期，沒有查到的數字可以核對。' : '草稿裡沒有數字，所以沒有核對任何內容。',
+      : checked.length ? `核對的 ${checked.length} 項都和現在的資料相同。請確認每一項的 means 就是使用者問的，再把 cite 附在最後，照這份草稿送出；核對之後不要再加別的話，例如提醒哪一筆還沒改，要加就先查。` : tokens.length ? '草稿裡只有條件或來源的日期，沒有查到的數字可以核對。' : '草稿裡沒有數字，所以沒有核對任何內容。',
     ...(problems.length > 0 && { problems }), checked, ...(notChecked.length > 0 && { notChecked }),
     ...(sources.length > 0 && { cite: sources.map((s) => s.cite).join('\n'), sources }), ...(cautions.length > 0 && { mustSay: cautions }),
     notCovered: '只核對數字與日期是不是等於依據查到的結果。文字的說法、原因與建議沒有核對；「全部」「大多」「一筆」這類說法、依據是不是使用者問的那一件事，也看不出來。「EQ-005」這種編號裡的數字不算數字，要核對編號就整個抄進 text。',

@@ -402,8 +402,8 @@ test('抄下原文時，數字與日期對不上就請 AI 改正或說明；本�
   expect((await ok<KeyPreview>('GET', at('ai-changes', new URL(old.link).hash.split('ai=')[1]!), undefined, 'editor')).rows).toMatchObject([{ check: '「交期」填的可能是改之前的內容，請對照原文' }])
   expect((await send({ 交期: '2026-11-20' }, { source: '螢幕原訂 11/5 交，改為 11/20' })).body.message).not.toContain('有疑問')
   const says = (kind: 'number' | 'date', value: string, source: string) => backed({ kind }, value, source)
-  for (const [kind, value, source] of [['number', '1250', '單價 1,250 元'], ['number', '30000', '大約3萬'], ['number', '0.25', '折扣 25%'], ['number', '3000', '三千元'], ['number', '30000', '1/28 前完成，預算三萬'], ['date', '2026-12-01', '１２／１ 交'], ['date', '2027-01-08', '115 年 1 月 8 日'], ['date', '2026-12-15', '改到 15 號'], ['date', '2026-11-05', '2026.11.05 送'], ['date', '2026-11-05', '115.11.5'], ['date', '2026-11-05', '20261105'], ['number', '35000', '3 萬 5']] as const) expect([source, says(kind, value, source)]).toEqual([source, true])
-  for (const [kind, value, source] of [['number', '12500', '單價 1,250 元'], ['number', '1180', '118 元'], ['number', '500', '單價 48 元，一包 50 個'], ['date', '2026-12-10', '12/1 交'], ['date', '2026-11-06', '2026.11.05 送'], ['date', '2026-11-06', '20261105'], ['date', '2026-01-11', '11/1 交，共 11 箱']] as const) expect([source, says(kind, value, source)]).toEqual([source, source.includes('箱')])
+  for (const [kind, value, source] of [['number', '1250', '單價 1,250 元'], ['number', '99000', '年費 99000，2027-01-22 到期'], ['number', '120', '數量 120,300 元一個'], ['number', '1250000', '總價 1，250，000'], ['number', '30000', '大約3萬'], ['number', '0.25', '折扣 25%'], ['number', '3000', '三千元'], ['number', '30000', '1/28 前完成，預算三萬'], ['date', '2026-12-01', '１２／１ 交'], ['date', '2027-01-08', '115 年 1 月 8 日'], ['date', '2026-12-15', '改到 15 號'], ['date', '2026-11-05', '2026.11.05 送'], ['date', '2026-11-05', '115.11.5'], ['date', '2026-11-05', '20261105'], ['number', '35000', '3 萬 5']] as const) expect([source, says(kind, value, source)]).toEqual([source, true])
+  for (const [kind, value, source] of [['number', '12500', '單價 1,250 元'], ['number', '990002027', '年費 99000，2027-01-22 到期'], ['number', '1180', '118 元'], ['number', '500', '單價 48 元，一包 50 個'], ['date', '2026-12-10', '12/1 交'], ['date', '2026-11-06', '2026.11.05 送'], ['date', '2026-11-06', '20261105'], ['date', '2026-01-11', '11/1 交，共 11 箱']] as const) expect([source, says(kind, value, source)]).toEqual([source, source.includes('箱')])
 })
 
 test('附上整份原文時，還沒處理的句子告訴 AI，也給本人看；分兩次送的合在一起算', async () => {
@@ -808,9 +808,43 @@ test('連結寫編號也對得到；名稱優先，編號有好幾筆一樣時�
   // 他按過了，AI 才不會一直說還在等他按。
   const sentNow = async () => JSON.parse((await tool(token, 'query_table', { table: '領料' })).content[0].text).sources[0].sent
   expect(await sentNow()).toContain('沒有在等他')
+  // 前面說過的狀態改了，也直接寫出現在是什麼；只說他自己剛改好的。
+  const lately = async (name = 'query_table', args: object = { table: '料件' }) => JSON.parse((await tool(token, name, args)).content[0].text).changedLately?.rows
+  expect(await lately()).toEqual([expect.stringMatching(/^已經新增好、查得到的：(「領料」的「[^、]+、?){3}$/)])
+  expect(await lately('check_answer', { answer: '都領好了。' })).toHaveLength(1)
+  // 剛新增又改過的，說的是改成什麼。
+  await tool(token, 'update_rows', { table: '領料', rows: [{ id: (await all('領料'))[1]!.id, ...row({ 料: '外蓋' }) }] })
+  await agree('editor')
+  expect(await lately()).toEqual([expect.stringMatching(/料已經改成「外蓋」，不再是「軸封」，已經寫進去了$/), expect.stringContaining('已經新增好')])
+  await pool.query(`update tabloom.history set at = at - interval '2 hours'`)
+  expect(await lately()).toBeUndefined()
+  await tool(token, 'update_rows', { table: '領料', rows: [{ id: (await all('領料'))[0]!.id, ...row({ 料: '外蓋' }) }] })
+  await agree('editor')
+  expect(await lately()).toEqual([expect.stringMatching(/^「領料」的「.+」：料已經改成「外蓋」，不再是「葉輪」，已經寫進去了$/)])
   await tool(token, 'add_rows', { table: '領料', rows: [row({ 單號: '9', 料: 'A-1' })] })
   expect(await sentNow()).toContain('還有 1 次在等他')
   expect(JSON.parse((await tool(token, 'query_table', { table: '料件' })).content[0].text).sources[0].sent).toBeUndefined()
+})
+
+test('一句話對得上好幾筆時，先問是哪一筆，不自己選', async () => {
+  await ok('POST', at('tables'), { name: '備品', fields: [{ name: '品名', kind: 'text' }, { name: '料號', kind: 'text' }, { name: '放在', kind: 'text' }, { name: '狀態', kind: 'text' }, { name: '最低量', kind: 'number' }] })
+  for (const [品名, 料號, 放在, 狀態] of [['散熱風扇模組', 'F-1', '北庫', '洽談中'], ['散熱風扇濾網', 'F-2', '北庫', '洽談中'], ['電池', 'F-3', '南庫', '洽談中'], ['標籤紙', 'F-4', '南庫', '已結束']]) await ok('POST', at('tables', '備品', 'rows'), { values: { 品名, 料號, 放在, 狀態, 最低量: 5 } })
+  const token = await newKey('editor', { tables: ['備品'] }), ids = (await all('備品')).map((r) => r.id!)
+  const change = async (n: number, source: string, more: object = {}) => JSON.parse(((await tool(token, 'update_rows', { table: '備品', rows: [{ id: ids[n], ...row({ 最低量: '25' }), source, ...more }] })).content[0].text as string).replace(/^[^{].*$/s, (t) => JSON.stringify({ error: t })))
+  expect((await change(0, '散熱風扇的最低量提高到 25。')).error).toContain('「F-2 散熱風扇濾網」也符合，分不出是哪一筆')
+  expect((await change(1, '北庫那個洽談中的，最低量改 25')).error).toContain('「F-1 散熱風扇模組」也符合')
+  for (const [n, said] of [[0, 'F-1 的最低量改 25'], [1, '散熱風扇的最低量提高到 25。濾網那個。'], [2, '南庫洽談中的那個改 25'], [3, '那改成 25'], [0, '散熱風扇模組 最低量 25']] as const) expect([said, (await change(n, said)).state]).toEqual([said, 'waiting'])
+  // 對話時寫了疑問也要先問；一整封信裡的照疑問送給本人決定。
+  const vague = '散熱風扇的最低量提高到 25。', doubt = { doubt: '前面都在說模組' }
+  expect((await change(0, vague, doubt)).error).toContain('先問本人是哪一筆')
+  expect((await v1(token, 'PATCH', '/tables/備品/rows', { original: `您好，這個月的調整如下：\n${vague}\n電池不用改，標籤紙下個月再看，謝謝。`, rows: [{ id: ids[0], ...row({ 最低量: '25' }), source: vague, ...doubt }] })).body.state).toBe('waiting')
+  // 輸入法打出來的全形英數字換成半形；句子照原樣。
+  await tool(token, 'add_rows', { table: '備品', rows: [row({ 品名: '濾心（大）２個裝', 料號: 'Ｆ-９' })] })
+  await agree('editor')
+  expect((await all('備品')).at(-1)!.values).toMatchObject({ 品名: '濾心（大）２個裝', 料號: 'F-9' })
+  const check = async (numbers: object[]) => JSON.parse((await tool(token, 'check_answer', { answer: '最低量最小的是 F-3，只有 25 個。', numbers })).content[0].text)
+  expect((await check([{ text: '25 個', table: '備品', id: ids[2], field: '最低量' }])).problems).toEqual([expect.objectContaining({ why: expect.stringContaining('沒有核對它是不是「最小」') })])
+  expect((await check([{ text: '25 個', table: '備品', field: '最低量', op: 'min' }])).ok).toBe(true)
 })
 
 test('自己負責的表不叫他去問自己；要負責人同意的，送出時就說', async () => {
