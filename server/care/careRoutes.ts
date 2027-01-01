@@ -35,7 +35,7 @@ export const careRoutes = ({
     const declined = await prefs.declined(await tableOid(target, cat, table), owner(req))
     const marked = (a: Advice): Advice => (declined.has(JSON.stringify(adviceKey(a))) ? { ...a, declined: true } : a)
     const connect = await suggestConnect(target, cat, table)
-    const spread = !connect && access !== 'view' && access !== 'edit' ? await suggestSpread(target, cat, table) : null
+    const spread = !connect && access !== 'view' ? await suggestSpread(target, cat, table) : null
     if (spread) return [marked({ spread })]
     const [split] = access === 'view' || access === 'edit' ? [] : await suggestSplits(target, cat, [table])
     return [...(connect ? [marked({ connect })] : []), ...(split ? [marked({ split })] : [])]
@@ -43,8 +43,9 @@ export const careRoutes = ({
 
   /** 按了「先不要」：跟著帳號，換一台電腦也不再問。 */
   app.post('/api/databases/:db/tables/:table/advice/decline', { schema: { body: object({ keys: list(list(name, 3), 200) }, ['keys']) } }, async (req) => {
-    const { target, cat } = await load(req)
-    await prefs.decline(await tableOid(target, cat, own(req, cat)), owner(req), req.body.keys)
+    const { target, cat } = await load(req), table = own(req, cat)
+    await prefs.decline(await tableOid(target, cat, table), owner(req), req.body.keys)
+    if (table.tidied?.state === 'ask' && req.body.keys.some(([kind]) => kind === 'spread')) await cat.meta.saveTidied(table.name, { state: 'left' })
     return {}
   })
 
