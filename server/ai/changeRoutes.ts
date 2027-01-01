@@ -1,6 +1,6 @@
 // AI 要改的內容：先列出來，本人確認之後才寫入。
-import type { Me, AiNews } from '../../shared/types.ts'
-import { preview, unusedLines, tableNames, writeItems, type Item } from './assistant.ts'
+import type { AiNews, Change, Me } from '../../shared/types.ts'
+import { preview, previewDone, unusedLines, tableNames, writeItems, type Item } from './assistant.ts'
 import { applyChange } from '../row/changes.ts'
 import { isPgError, UserError } from '../errors.ts'
 import type { Entry } from '../row/history.ts'
@@ -10,7 +10,7 @@ import { checkRefs } from '../access/seen.ts'
 import { object, accountParams, list, values, name } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
-export const changeRoutes = ({ pool, memberKeys, app, databases, CONFLICTS, history, trash, writeLogged, load, owner, checkRemoval, guard, follow }: Context) => {
+export const changeRoutes = ({ pool, platform, memberKeys, app, databases, CONFLICTS, history, trash, writeLogged, load, owner, checkRemoval, guard, follow }: Context) => {
   /** 本人同意後，寫入一次 AI 送來的內容，並留下怎麼復原。 */
   const perform = async (db: string, me: Me, id: string, table: string, items: Item[], via: string, sources?: string[]) => {
     const done = await writeLogged({ params: { db, table }, me }, (tx, cat, t, log) => { cat.held = []; return writeItems(tx, cat, t, items, log) }, via)
@@ -28,16 +28,17 @@ export const changeRoutes = ({ pool, memberKeys, app, databases, CONFLICTS, hist
   }
   app.get('/api/databases/:db/ai-changes', { schema: { querystring: object({ after: { type: 'string', pattern: '^\\d{1,18}$' } }) } }, async (req): Promise<AiNews> => {
     await databases.connect(req.params.db, req.me!.id)
-    const { active, waiting, latest, advised } = await memberKeys.pulse(owner(req))
+    const { active, used, waiting, latest, advised } = await memberKeys.pulse(owner(req), !!platform?.sameAccess)
     const after = BigInt(req.query.after ?? latest)
     // 每個畫面都會定時來問，大多是沒有，就不必讀整個結構。
-    if (!waiting && BigInt(latest) <= after) return { active, latest, advised, waiting: [], fresh: [] }
+    if (!waiting && BigInt(latest) <= after) return { active, used, latest, advised, waiting: [], fresh: [] }
     const { target, cat } = await load(req)
     const all = (await memberKeys.changes(owner(req), await tableNames(target, cat))).map(({ payload: _, ...c }) => c).filter((c) => c.table)
-    return { active, latest, advised, waiting: all.filter((c) => c.state === 'waiting'), fresh: all.filter((c) => c.state === 'done' && !c.confirmed && BigInt(c.id) > after && BigInt(c.id) <= BigInt(latest)) }
+    return { active, used, latest, advised, waiting: all.filter((c) => c.state === 'waiting'), fresh: all.filter((c) => c.state === 'done' && !c.confirmed && BigInt(c.id) > after && BigInt(c.id) <= BigInt(latest)) }
   })
   app.get('/api/databases/:db/ai-changes/:id', accountParams, async (req) => {
     const { target, cat, change, table, payload } = await proposal(req)
+    if (change.state === 'done' && payload && 'undo' in payload) return previewDone(target, cat, table, payload.undo, change)
     if (change.state !== 'waiting' || !payload || !('items' in payload)) throw new UserError('這次的修改已經處理過了。', 409)
     const shown = await preview(target, cat, table, payload.items, change)
     if (!payload.letter) return shown
@@ -59,7 +60,7 @@ export const changeRoutes = ({ pool, memberKeys, app, databases, CONFLICTS, hist
     try {
       if (left.length) rest = await memberKeys.leave(owner(req), change.id, left, payload)
       const { rows, skipped, undo, followed, proposed, automated } = await perform(req.params.db, req.me!, change.id, table.name, items, change.key, payload.sources)
-      return { done: rows.length, skipped, undo, ...(followed && { followed }), ...(proposed && { proposed }), ...(automated && { automated }) }
+      return { done: rows.length, skipped, undo, id: change.id, left: rest, ...(followed && { followed }), ...(proposed && { proposed }), ...(automated && { automated }) }
     } catch (e) {
       if (rest) await memberKeys.forget(rest)
       await memberKeys.putBack(owner(req), change.id, 'waiting', payload)
@@ -79,23 +80,42 @@ export const changeRoutes = ({ pool, memberKeys, app, databases, CONFLICTS, hist
     await memberKeys.revise(owner(req), change.id, items.with(row, { ...rest, id: to, expect: Object.fromEntries(Object.keys(item.values).map((n) => [n, now.values[n] ?? null])) }), payload!)
     return {}
   })
-  app.post('/api/databases/:db/ai-changes/:id/refuse', accountParams, async (req) => {
+  // rows 是只不要其中幾筆；剩下的換一個編號繼續等，別的視窗才不會照舊的順序按到別筆。
+  app.post('/api/databases/:db/ai-changes/:id/refuse', { schema: { ...accountParams.schema, body: { ...object({ rows: list({ type: 'integer', minimum: 0 }, 1000) }), type: ['object', 'null'] } } }, async (req) => {
     await load(req)
-    await memberKeys.move(owner(req), req.params.id, 'waiting', 'refused')
-    return {}
+    const only = new Set(req.body?.rows)
+    if (!only.size) {
+      await memberKeys.move(owner(req), req.params.id, 'waiting', 'refused')
+      return { left: null }
+    }
+    const { change, payload } = await proposal(req)
+    if (!payload || !('items' in payload)) throw new UserError('這次的修改已經處理過了。', 409)
+    const rest = payload.items.filter((_, i) => !only.has(i))
+    await memberKeys.move(owner(req), change.id, 'waiting', 'refused')
+    try {
+      return { left: rest.length ? await memberKeys.leave(owner(req), change.id, rest, payload) : null }
+    } catch (e) {
+      await memberKeys.putBack(owner(req), change.id, 'waiting', payload)
+      throw e
+    }
   })
-  app.post('/api/databases/:db/ai-changes/:id/undo', accountParams, async (req) => {
+  // rows 是只改回其中幾筆，寫的是那幾筆的編號。
+  app.post('/api/databases/:db/ai-changes/:id/undo', { schema: { ...accountParams.schema, body: { ...object({ rows: list(name, 1000) }), type: ['object', 'null'] } } }, async (req) => {
     const { target, cat, access, change, table, payload } = await proposal(req)
     rows.checkOpen(table)
     if (!payload || !('undo' in payload)) throw new UserError('這次的修改不能一次復原。', 409)
+    const only = new Set(req.body?.rows), all = payload.undo, part = (keep: boolean): Change => ({ ...all, update: all.update?.filter((u) => only.has(u.id) === keep), remove: all.remove?.filter((r) => only.has(r) === keep) })
+    const undo = only.size ? part(true) : all, rest = only.size ? part(false) : {}, left = (rest.update?.length ?? 0) + (rest.remove?.length ?? 0)
     await memberKeys.move(owner(req), change.id, 'done', 'undone')
     try {
-      await checkRemoval(req, target, access, table, payload.undo.remove ?? [])
+      await checkRemoval(req, target, access, table, undo.remove ?? [])
       // 同一個名稱後來可能換成了圖片欄位。
-      await checkRefs({ settings: pool, db: target, cat, history, database: req.params.db, user: req.me!.id }, payload.undo, table.name)
+      await checkRefs({ settings: pool, db: target, cat, history, database: req.params.db, user: req.me!.id }, undo, table.name)
       const log: Entry[] = []
-      const { skipped } = await applyChange(target, trash, history, cat, table, payload.undo, owner(req), log, (tx, at, entries) => guard(req, tx, cat, at, entries))
-      return { skipped, ...await follow(req, cat, table, log, payload.undo.same) }
+      const { skipped } = await applyChange(target, trash, history, cat, table, undo, owner(req), log, (tx, at, entries) => guard(req, tx, cat, at, entries))
+      // 已經改回去了，只差其他幾筆不能再從這裡改回，所以不當作失敗。
+      if (left) await memberKeys.putBack(owner(req), change.id, 'done', { ...payload, undo: rest }, left).catch((e: unknown) => console.error(e))
+      return { skipped, ...await follow(req, cat, table, log, undo.same) }
     } catch (e) {
       await memberKeys.putBack(owner(req), change.id, 'done', payload)
       throw e
