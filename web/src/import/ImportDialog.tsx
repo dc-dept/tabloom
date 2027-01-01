@@ -8,6 +8,7 @@ import { canArrange, canMatch, emptyConfig, type EditableKind, type ImportResult
 import type { Sheet, SheetData } from '../../../shared/import/xlsx.ts'
 import { refHash, withoutRefs } from '../../../shared/row/pictures.ts'
 import { offer, readyPictures, sendPictures, TextOrPicture, withdraw } from '../row/pictures.tsx'
+import { keepOriginal } from '../row/Originals.tsx'
 import { widen } from './widen.ts'
 import { useApi } from '../api.ts'
 import { columnOf, useSamples } from '../table/samples.ts'
@@ -85,7 +86,7 @@ const SKIP = '', NONE: string[][] = []
 /** 先給看幾筆。 */
 const FIRST_ROWS = 4
 
-export function ImportDialog({ start, near = null, canCreate = true, onBooks, into, db, manager, tables = [], reload, onClose, onDone }: { /** 已經選好的檔案，例如從「貼上資料」拖進來的。 */ start?: File; /** 剛才在看的表：欄位大多一樣就直接放進去。 */ near?: Table | null; /** 不能建新表時，要選放進哪張。 */ canCreate?: boolean; /** 加了欄位以後，後面的畫面也要更新。 */ reload: () => Promise<void>; /** 一次搬好幾份；加到既有的表格時沒有。 */ onBooks?: (files: File[]) => void; into: Table | null; db: string; manager: string | null; tables?: Table[]; onClose: () => void; onDone: (result: ImportResult, /** 順便畫好、可以先打開的畫面。 */ view?: string) => Promise<void> }) {
+export function ImportDialog({ start, near = null, canCreate = true, onBooks, into, db, manager, tables = [], reload, onClose, onDone }: { /** 已經選好的檔案，例如從「貼上資料」拖進來的。 */ start?: File; /** 剛才在看的表：欄位大多一樣就直接放進去。 */ near?: Table | null; /** 不能建新表時，要選放進哪張。 */ canCreate?: boolean; /** 加了欄位以後，後面的畫面也要更新。 */ reload: () => Promise<void>; /** 一次搬好幾份；加到既有的表格時沒有。 */ onBooks?: (files: File[]) => void; into: Table | null; db: string; manager: string | null; tables?: Table[]; onClose: () => void; onDone: (result: ImportResult, /** 順便畫好、可以先打開的畫面。 */ view?: string, /** 原檔沒有留下來的原因。 */ notKept?: string) => Promise<void> }) {
   const api = useApi()
   const [table, setTable] = useState(into)
   const [source, setSource] = useState<Source | null>(null)
@@ -195,7 +196,7 @@ export function ImportDialog({ start, near = null, canCreate = true, onBooks, in
   const takes = (i: number) => (table ? table.fields.find((f) => f.name === targets[i])?.kind : targets[i]) === 'image'
   const flat = file ? file.header.filter((_, i) => targets[i] !== SKIP && targets[i] !== undefined && !takes(i) && file.rows.some((r) => refHash(r[i]))) : []
   const placedCell = (v: string, i: number, to = swap) => (!refHash(v) ? v : takes(i) ? to.get(v) ?? v : '')
-  const send = async (check: boolean, by = match, names = addNames) => {
+  const send = async (check: boolean, by = match, names = addNames, original?: string) => {
     const base = table ? dated!.rows : doubts.rows, chosen = targets.flatMap((t, i) => (t === SKIP || !takes(i) ? [] : [i]))
     const used = base.flatMap((r) => chosen.flatMap((i) => (refHash(r[i]) ? [r[i]!] : [])))
     // 先縮小、算好代號再比對，和表格裡一樣的圖才不會算成改過。
@@ -206,7 +207,7 @@ export function ImportDialog({ start, near = null, canCreate = true, onBooks, in
     const kept = targets.flatMap((t, i) => (t === SKIP ? [] : [i]))
     const rows = base.map((r) => kept.map((i) => placedCell(r[i]!, i, to)))
     const from = source!.sheets.length > 1 ? `${source!.file}（${source!.sheets[sheet!.index]!.name}）` : source!.file
-    const shared = { file: from.slice(-200), check, acceptLoss: checked?.blanked ?? 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }
+    const shared = { file: from.slice(-200), check, acceptLoss: checked?.blanked ?? 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(original && { original }) }
     const named = fieldNames(kept.map((i) => file!.header[i]!)), units = kept.flatMap((i, n) => (targets[i] === 'number' && laid!.units[i] ? [[named[n]!, laid!.units[i]!] as const] : []))
     return table
       ? api.importRows(table.name, { fields: kept.map((i) => targets[i]!), rows, ...(by && { match: by }), addNames: names, ...(!check && skip.length && { skip }), ...(!check && checked?.merge?.seen && { seen: checked.merge.seen }), ...shared })
@@ -232,8 +233,12 @@ export function ImportDialog({ start, near = null, canCreate = true, onBooks, in
     return config ? (await api.createView(made, 'wide', '寬表', { ...emptyConfig(), wide: config })).id : undefined
   }
   const commit = useAction(async () => {
-    const done = await send(false)
-    if (!done.moved) { await onDone(done, await remember(done.table).catch(() => undefined)); return onClose() } // 記不起來時資料已經放好了，之後仍然能在寬表自己選。
+    // 原檔留著，之後每一筆都查得到是從哪一份來的；留不下來（例如放滿了）也照樣匯入，只是說一聲。
+    let notKept: string | undefined
+    setWorking('留下原檔')
+    const original = await keepOriginal(api, source!.from).catch((e: Error) => { notKept = e.message; return undefined })
+    const done = await send(false, match, addNames, original)
+    if (!done.moved) { await onDone(done, await remember(done.table).catch(() => undefined), notKept); return onClose() } // 記不起來時資料已經放好了，之後仍然能在寬表自己選。
     // 還沒有寫入：重新比對，讓他看過最新的內容再決定；剛才不要的還是不要。
     const next = await send(true)
     setChecked(next)

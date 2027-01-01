@@ -44,6 +44,7 @@ import { ensureSettings } from './settings.ts'
 import { Handoff } from './care/handoff.ts'
 import { Pins } from './row/pins.ts'
 import { Files } from './row/files.ts'
+import { Originals, type OriginalsOptions } from './row/originals.ts'
 import { Pictures } from './row/pictures.ts'
 import { Comments } from './notify/comments.ts'
 import { MissingData } from './ai/missing.ts'
@@ -126,6 +127,8 @@ export interface AppOptions {
   ai?: AiOptions | null
   /** 語音轉文字的服務；沒有設定就不出現語音按鈕。 */
   voice?: VoiceOptions | null
+  /** 原檔放哪裡、每人多少，以及用意思找時的模型；沒有寫就放設定資料庫、只用字找。 */
+  originals?: OriginalsOptions
   /** VM 留下備份紀錄的檔案（deploy/tabloom）；null 表示不是裝在 VM。 */
   hostFile?: string | null
   /** 自動化可以通知的內部主機（WEBHOOK_HOSTS）。 */
@@ -138,7 +141,7 @@ export interface AppOptions {
   logger?: boolean
 }
 
-export const createBase = async ({ pool, secret, url, databaseHosts = null, ordering = false, provisioner = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, directory: directoryOptions = null, wishes: wishesOptions = null, siteName = null, assistant = null, backup = null, restart, playground: playgroundUrl = null, playgroundDaily = true, ai = null, voice = null, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) => {
+export const createBase = async ({ pool, secret, url, databaseHosts = null, ordering = false, provisioner = null, trustProxy = false, oidc: oidcOptions = null, platform: platformOptions = null, directory: directoryOptions = null, wishes: wishesOptions = null, siteName = null, assistant = null, backup = null, restart, playground: playgroundUrl = null, playgroundDaily = true, ai = null, voice = null, originals: originalsOptions = {}, hostFile = null, post, mail = null, hookHosts = [], sendHook, logger = false }: AppOptions) => {
   if (secret.length < 32) throw new Error('TABLOOM_SECRET 至少要 32 個字元。')
   const oidc = oidcOptions && new Oidc(oidcOptions, secret, url)
   await ensureSettings(pool)
@@ -166,7 +169,11 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
   const projections = new Projections(pool, secret)
   const pins = new Pins(pool)
   const plans = new Plans(pool)
-  const pictures = new Pictures(pool), files = new Files(pool)
+  const pictures = new Pictures(pool), files = new Files(pool), originals = new Originals(pool, originalsOptions, (db) => managed(db))
+  const managed = async (db: string) => {
+    const manager = await databases.manager(db)
+    return { ...manager, cat: await Catalog.load(manager.pool, manager.schema, metaOf(pool, db, manager.user)) }
+  }
   const reports = new Reports(pool, secret)
   const missing = new MissingData(pool, secret)
   const comments = new Comments(pool, secret)
@@ -183,10 +190,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
   const registrar = new Registrar(pool, databases)
   const handoff = new Handoff(pool, prefs)
   const sender = new Sender(post, mail)
-  const idle = new Idle(pool, async (db) => {
-    const manager = await databases.manager(db)
-    return { ...manager, cat: await Catalog.load(manager.pool, manager.schema, metaOf(pool, db, manager.user)) }
-  }, () => registrar.policy(), sender.mails ? async (user, db, message) => {
+  const idle = new Idle(pool, managed, () => registrar.policy(), sender.mails ? async (user, db, message) => {
     const { rows: [u] } = await pool.query<{ email: string }>('select email from tabloom.users where id = $1 and active', [user])
     if (u) await sender.email(u.email, message(`${url.replace(/\/+$/, '')}/#${db}`), [2_000, 10_000])
   } : null)
@@ -257,8 +261,9 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
   }
   // 剛啟動時先讓等著的人用。
   const firstLook = setTimeout(inspect, 30_000).unref(), nextLook = setInterval(inspect, 3_600_000).unref()
-  let sending: Promise<unknown> | null = null
+  let sending: Promise<unknown> | null = null, tidying: Promise<unknown> | null = null
   const notify = setInterval(() => { sending ??= Promise.allSettled([teams.tick(), deliveries.tick(), watches.tick(), remindAsked().catch((e: Error) => console.error(`沒有檢查完等同意的修改：${e.message}`))]).finally(() => { sending = null }) }, 60_000).unref()
+  const keepFiles = setInterval(() => { tidying ??= originals.tick().catch((e: Error) => console.error(`原檔沒有整理完：${e.message}`)).finally(() => { tidying = null }) }, 60_000).unref()
   const deliver = setInterval(() => { hooks.tick().catch(() => {}) }, 60_000).unref()
   const { hostname: publicHost, protocol } = new URL(url)
   const secure = protocol === 'https:'
@@ -270,7 +275,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
 
   const playground = playgroundUrl ? new Playground({ app, auth }, pool, url, playgroundUrl, databases, registrar, (db) => { fresh.touch(db, true); fresh.forget(db) }) : null
   const daily = playground && playgroundDaily && setInterval(() => { void playground.tick() }, 60_000).unref()
-  app.addHook('onClose', async () => { clearInterval(purge); clearInterval(flush); if (daily) clearInterval(daily); clearInterval(notify); clearInterval(deliver); clearInterval(beat); clearTimeout(firstLook); clearInterval(nextLook); sender.close(); await hooks.close(); await usage.flush().catch(() => {}); await sprouts.settled(); await registrar.flush().catch(() => {}); await idle.flush().catch(() => {}); await databases.close() })
+  app.addHook('onClose', async () => { clearInterval(purge); clearInterval(flush); if (daily) clearInterval(daily); clearInterval(notify); clearInterval(keepFiles); clearInterval(deliver); clearInterval(beat); clearTimeout(firstLook); clearInterval(nextLook); sender.close(); await hooks.close(); await usage.flush().catch(() => {}); await sprouts.settled(); await tidying; await originals.settled(); await registrar.flush().catch(() => {}); await idle.flush().catch(() => {}); await databases.close() })
 
   const readCookie = (req: FastifyRequest, name: string) =>
     req.headers.cookie?.split(/;\s*/).find((c) => c.startsWith(`${name}=`))?.slice(name.length + 1)
@@ -302,7 +307,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
     platform, auth, memberKeys, registrar, databases, idle, programs, metaOf, CONFLICTS, explainError, history, trash, fresh, tryHeld, projections, prefs,
     suspects, missions, advice, missing, reports, app: app as unknown as Server, /** 給外部程式用的 API，不在 shared/api.ts。 */ outside: app, open, pool, url, COOKIE, secure, oidc, sprouts, adminOnly, sessionToken, readCookie, site, remember, ordering,
     voice, wishes, siteName, assistant, backup, restart, staff, handoff, groups, org, reviews, usage, hostFile, version, feedback, sorting, ideas, playground, playgroundDaily,
-    provisioner, orders, requests, automations, hooks, plans, comments, proposals, pictures, files, presence, watches, openAs, ai, deliveries, teams, pins,
+    provisioner, orders, requests, automations, hooks, plans, comments, proposals, pictures, files, originals, presence, watches, openAs, ai, deliveries, teams, pins,
     publicHost, dist, purgeTables, purgePractice, remindStale, remindAsked, tellPeople, logger,
   }
 }

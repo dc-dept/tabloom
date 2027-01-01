@@ -7,14 +7,29 @@ import type { Entry } from '../row/history.ts'
 import * as rows from '../row/rows.ts'
 import { explainViolation } from '../table/rules.ts'
 import { checkRefs } from '../access/seen.ts'
+import { tableOid } from '../row/trash.ts'
 import { object, accountParams, list, values, name } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
-export const changeRoutes = ({ pool, platform, memberKeys, app, databases, CONFLICTS, history, trash, writeLogged, load, owner, checkRemoval, guard, follow }: Context) => {
+export const changeRoutes = ({ pool, platform, memberKeys, app, databases, CONFLICTS, history, trash, writeLogged, load, owner, checkRemoval, guard, follow, originals }: Context) => {
+  /** 記下每一筆是從哪份原檔來的、抄的是哪一句；等負責人同意的還沒有那一筆，所以不記。 */
+  const keepSource = async (who: { database: string; user: string }, oid: number, change: string, items: Item[], { undo }: { undo: Change }) => {
+    const edited = new Set(undo.update?.map((u) => u.id)), added = items.filter((i) => i.id === undefined), made = undo.remove ?? []
+    // 依據是從第一份抄的；後面的是放進格子裡的圖片與附件（filing.ts 的 place）。
+    const by = new Map<string, { id: string; quote?: string }[]>()
+    for (const item of items) {
+      const row = item.id === undefined ? made.length === added.length ? made[added.indexOf(item)] : undefined : edited.has(item.id) ? item.id : undefined
+      if (row !== undefined) for (const [i, f] of (item.files ?? []).entries()) by.set(f, [...by.get(f) ?? [], { id: row, ...(!i && item.source && { quote: item.source }) }])
+    }
+    for (const [file, rows] of by) await originals.link(who, (await originals.mine(who, file)).id, oid, rows, change)
+  }
+
   /** 本人同意後，寫入一次 AI 送來的內容，並留下怎麼復原。 */
   const perform = async (db: string, me: Me, id: string, table: string, items: Item[], via: string, sources?: string[]) => {
-    const done = await writeLogged({ params: { db, table }, me }, (tx, cat, t, log) => { cat.held = []; return writeItems(tx, cat, t, items, log) }, via)
+    let t: number | null = null
+    const done = await writeLogged({ params: { db, table }, me }, async (tx, cat, at, log) => { cat.held = []; t = await tableOid(tx, cat, at.name); return writeItems(tx, cat, at, items, log) }, via)
     // 已經寫入了，只差不能一次復原，所以不當作失敗。
+    await keepSource({ database: db, user: me.id }, t!, id, items, done).catch((e: unknown) => console.error(e))
     await memberKeys.saveUndo(id, { database: db, user: me.id }, done.undo, sources, done.rows.length).catch((e: unknown) => console.error(e))
     return done
   }
@@ -40,7 +55,7 @@ export const changeRoutes = ({ pool, platform, memberKeys, app, databases, CONFL
     const { target, cat, change, table, payload } = await proposal(req)
     if (change.state === 'done' && payload && 'undo' in payload) return previewDone(target, cat, table, payload.undo, change)
     if (change.state !== 'waiting' || !payload || !('items' in payload)) throw new UserError('這次的修改已經處理過了。', 409)
-    const shown = await preview(target, cat, table, payload.items, change)
+    const shown = { ...await preview(target, cat, table, payload.items, change), files: await originals.names(owner(req), payload.items.flatMap((i) => i.files ?? [])) }
     if (!payload.letter) return shown
     const { sources } = await memberKeys.around(owner(req), { change: change.id })
     return { ...shown, missed: unusedLines(payload.letter, sources) }
@@ -113,6 +128,7 @@ export const changeRoutes = ({ pool, platform, memberKeys, app, databases, CONFL
       await checkRefs({ settings: pool, db: target, cat, history, database: req.params.db, user: req.me!.id }, undo, table.name)
       const log: Entry[] = []
       const { skipped } = await applyChange(target, trash, history, cat, table, undo, owner(req), log, (tx, at, entries) => guard(req, tx, cat, at, entries))
+      await originals.unlink(owner(req), change.id, only.size ? [...only] : null).catch((e: unknown) => console.error(e))
       // 已經改回去了，只差其他幾筆不能再從這裡改回，所以不當作失敗。
       if (left) await memberKeys.putBack(owner(req), change.id, 'done', { ...payload, undo: rest }, left).catch((e: unknown) => console.error(e))
       return { skipped, ...await follow(req, cat, table, log, undo.same) }

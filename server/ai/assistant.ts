@@ -30,7 +30,7 @@ const UNDO_DAYS = 30
 export interface UsedKey { id: string; name: string; database: string; me: Me; /** null 是本人看得到的全部。 */ tables: ReadonlySet<string> | null; write: boolean; create: boolean; /** 從平台來的，沒有金鑰；要不要用看本人的開關（aiAccess.ts）。 */ platform?: true }
 
 /** 一筆新增或修改；id 只有修改時才有，expect 是送出當時的內容，doubt 是 AI 說哪裡不確定，source 是它抄下的原文。 */
-export interface Item { id?: string; doubt?: string; source?: string; values: Record<string, CellValue>; expect?: Record<string, CellValue> }
+export interface Item { id?: string; /** 依據或放進去的是哪幾份原檔（originals.ts）。 */ files?: string[]; doubt?: string; source?: string; values: Record<string, CellValue>; expect?: Record<string, CellValue> }
 /** 建立新表沒有內容要留。 */
 /** AI 附上的整份原文，以及用到了哪幾句（內容本來就一樣、不必改的也算），才算得出還有哪幾句沒處理。 */
 export interface Basis { letter?: string; sources?: string[] }
@@ -271,9 +271,9 @@ export async function tableNames(db: Db, cat: Catalog): Promise<Map<string, stri
 export interface RowInput { id?: string; doubt?: string; source?: string; values: { field: string; value: string | number | boolean | null }[] }
 
 /** 把 AI 寫的文字轉成欄位的內容；cat 只有這把金鑰看得到的。有一格不對就整批退回，並說出是哪一格。 */
-export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, action: 'insert' | 'update', rows: RowInput[]): Promise<Item[]> {
+export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, action: 'insert' | 'update', rows: RowInput[], /** 每一筆用到哪幾份原檔。 */ files: string[][] = []): Promise<Item[]> {
   if (!table.can[action]) throw new UserError(`本人不能${action === 'insert' ? '新增' : '修改'}「${table.name}」的資料，所以金鑰也不能。`, 403)
-  const items: Item[] = rows.map(({ id, doubt, source }) => ({ ...(id !== undefined && { id }), ...(doubt?.trim() && { doubt: doubt.trim() }), ...(source?.trim() && { source: source.trim() }), values: {} }))
+  const items: Item[] = rows.map(({ id, doubt, source }, i) => ({ ...(id !== undefined && { id }), ...(files[i]?.length && { files: files[i] }), ...(doubt?.trim() && { doubt: doubt.trim() }), ...(source?.trim() && { source: source.trim() }), values: {} }))
   if (action === 'update' && new Set(rows.map((r) => r.id)).size !== rows.length) throw new UserError('同一筆資料只能出現一次，請把要改的欄位寫在一起。')
   const cells = new Map<Field, { row: number; text: string }[]>()
   for (const [row, { values }] of rows.entries()) {
@@ -359,8 +359,8 @@ export async function whatFits(db: Db, cat: Catalog, f: Field, text: string) {
   if (f.kind === 'select' || f.kind === 'multi') return `可以填：${f.options!.join('、')}${f.kind === 'multi' ? '；好幾項用頓號隔開' : ''}。`
   if (f.kind === 'number') return '請填數字。'
   if (f.kind === 'date') return '請寫成 YYYY-MM-DD。'
-  if (f.kind === 'image') return '請填圖片的網址。'
-  if (f.kind === 'file') return '檔案要在畫面上放，不能用寫的。'
+  if (f.kind === 'image') return '請填「檔案:編號」，編號用 find_files 查；或填圖片的網址。'
+  if (f.kind === 'file') return '請填「檔案:編號」，編號用 find_files 查；還沒有傳的，請本人打開 find_files 給的連結上傳。'
   if (f.kind === 'person') return '請填成員的 email。'
   if (f.linkTable) {
     const to = cat.table(f.linkTable)
@@ -461,7 +461,7 @@ export async function preview(db: Db, cat: Catalog, table: Table, items: Item[],
     const label = row && table.labelField ? row.labels[table.labelField] ?? row.values[table.labelField] : null
     const code = row && (coded ? row.values[coded.name] : apart!.get(row.id!))
     const edits: FieldEdit[] = Object.keys(values).filter(seen).map((field) => ({ field, before: row?.values[field] ?? null, after: values[field] ?? null, labels: {} }))
-    return { ...(row && { id: row.id! }), name: id === undefined ? null : label === null || label === undefined ? `#${id}` : String(label), ...(code && { code: String(code) }), stale: id !== undefined && (!row || Object.keys(expect ?? {}).some((n) => (row.values[n] ?? null) !== expect![n])), ...(twins.has(item) ? { repeat: true } : odd.has(item) && { check: odd.get(item)! }), ...(item.doubt && { doubt: item.doubt }), ...(item.source && { source: item.source }), edits }
+    return { ...(row && { id: row.id! }), name: id === undefined ? null : label === null || label === undefined ? `#${id}` : String(label), ...(code && { code: String(code) }), stale: id !== undefined && (!row || Object.keys(expect ?? {}).some((n) => (row.values[n] ?? null) !== expect![n])), ...(twins.has(item) ? { repeat: true } : odd.has(item) && { check: odd.get(item)! }), ...(item.doubt && { doubt: item.doubt }), ...(item.source && { source: item.source }), ...(item.files && { files: item.files }), edits }
   })
   await nameLinks(db, cat, table, rows.flatMap((r) => r.edits))
   const used = new Set(rows.flatMap((r) => r.edits.map((e) => e.field)))

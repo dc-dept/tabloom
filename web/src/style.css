@@ -3396,3 +3396,11 @@ button.soft:hover:not(:disabled) { border-color: var(--accent); background: var(
 .joined-form label.toggle { display: flex; gap: 8px; margin: 0; } .joined-form .toggle input { flex: none; width: auto; margin-top: 4px; } .joined-form .toggle .hint { display: block; color: var(--muted); } .joined-form fieldset { min-width: 0; margin: 0; padding: 0; border: 0; } .joined-form legend { padding: 0 0 6px; color: var(--muted); }
 .joined .todo-body h2 .hint { font-size: 15px; }
 .joined-review { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; color: var(--muted); }
+
+/* 傳上來的檔案：一份一行，內容點開才看。 */
+.originals { display: grid; margin: 0; padding: 0; list-style: none; } .originals > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 8px 0; border-bottom: 1px solid var(--line); } .originals > li > :is(p, .original-inside) { flex: 1 1 100%; margin: 0; }
+.original-row { display: grid; flex: 1 1 240px; min-width: 0; justify-items: start; } .original-row > .link { max-width: 100%; color: var(--text); } .original-do { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.original-drop { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 16px; } .original-said { white-space: pre-line; } .original-used { margin: 8px 0 0; } .original-used[data-full] { color: var(--danger); }
+.original-inside { max-height: 45vh; overflow: auto; padding: 8px 12px; border-left: 2px solid var(--line); font-size: 13px; } .original-inside :is(p, h4) { margin: 0 0 8px; } .original-inside p { white-space: pre-wrap; overflow-wrap: anywhere; } .original-inside img { max-width: 100%; max-height: 40vh; }
+.used-files { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; } .used-files > span { display: inline-flex; align-items: center; gap: 6px; } .used-files img { width: 64px; height: 64px; object-fit: cover; border-radius: 5px; }
+@media (max-width: 760px) { .originals .link { min-height: 44px; } }

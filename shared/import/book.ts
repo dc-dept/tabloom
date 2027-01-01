@@ -18,7 +18,7 @@ export function toGrid(all: string[][]): Grid {
 }
 
 /** 台灣的 Excel 存 CSV 時常用 Big5，所以不是 UTF-8 時改用 Big5 讀。 */
-function decode(bytes: Uint8Array<ArrayBuffer>) {
+export function decode(bytes: Uint8Array<ArrayBuffer>) {
   const [a, b] = bytes
   if (a === 0xff && b === 0xfe) return new TextDecoder('utf-16le').decode(bytes)
   if (a === 0xfe && b === 0xff) return new TextDecoder('utf-16be').decode(bytes)

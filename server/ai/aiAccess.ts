@@ -82,5 +82,5 @@ export function everywhere(places: Place[], one: (database: string) => Caller, o
   const nowhere = one('0')
   return { can: nowhere.can, platform: true, personal: true, spans: true, list, at,
     read: async (run) => (await at({})).read(run),
-    save: async (table, ...rest) => (await at({ table })).save(table, ...rest), create: async (input) => (await at({})).create(input), doubts: async (table) => (await at({ table })).doubts(table), advise: async (table, list) => (await at({ table })).advise(table, list), tell: async (input) => (await at(input)).tell(input), changes: async (table, q) => (await at({ table })).changes(table, q) }
+    save: async (table, ...rest) => (await at({ table })).save(table, ...rest), create: async (input) => (await at({})).create(input), doubts: async (table) => (await at({ table })).doubts(table), advise: async (table, list) => (await at({ table })).advise(table, list), tell: async (input) => (await at(input)).tell(input), files: { find: async (input) => (await at({})).files!.find(input), open: async (input) => (await at(input)).files!.open(input) }, changes: async (table, q) => (await at({ table })).changes(table, q) }
 }

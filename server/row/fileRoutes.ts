@@ -11,12 +11,7 @@ import { seen, type Wanted } from '../access/seen.ts'
 import { object, type DbRequest, type DatabaseParams, list, name, str, id, ids } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
-export const fileRoutes = ({ app, pictures, proposals, history, files, trash, load, canCreate, owner, STALLED }: Context) => {
-  /** 只存圖檔並回傳代號；要再存進某一格，別人才看得到，所以能修改任何一張表的人都能傳。 */
-  const canUpload = async (req: Parameters<typeof load>[0], what: string) => {
-    const { target, cat, access } = await load(req)
-    if (!cat.tables.some((t) => t.can.insert || t.can.update || t.can.alter) && !await canCreate(target, cat, access)) throw new UserError(`你只能看，不能上傳${what}。`, 403)
-  }
+export const fileRoutes = ({ app, pictures, proposals, history, files, trash, load, canUpload, owner, STALLED }: Context) => {
   app.post('/api/databases/:db/images',
     { bodyLimit: 4 * 1024 * 1024, schema: { body: object({ data: { type: 'string', maxLength: 4 * 1024 * 1024 }, thumb: { type: 'string', maxLength: 400 * 1024 } }, ['data']) } },
     async (req) => {

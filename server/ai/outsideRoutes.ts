@@ -10,17 +10,18 @@ import { PLAIN } from '../../shared/account/theme.ts'
 import { aiState, everywhere, startAi } from './aiAccess.ts'
 import { applyChange } from '../row/changes.ts'
 import { Catalog, forMe } from '../table/catalog.ts'
-import { adviceInput, changesInput, find, getRecord, listTables, openApi, programApi, queryInput, queryTable, programTable, rowsInput, tellInput, type Caller, type ChangesInput, type DataQuery, type TableInput, type TellInput } from './data.ts'
+import { adviceInput, changesInput, find, getRecord, listTables, openApi, programApi, queryInput, queryTable, programTable, rowsInput, tellInput, TOOLS, type Caller, type ChangesInput, type DataQuery, type TableInput, type TellInput } from './data.ts'
 import { transaction, type Db } from '../db.ts'
 import { isPgError, UserError } from '../errors.ts'
 import { listChanges } from './changed.ts'
 import type { Entry } from '../row/history.ts'
 import { convert } from '../import/import.ts'
 import { connecting, guideInput, prepareInput, type GuideInput, type PrepareInput } from './connecting.ts'
-import { mcp, NO_CONNECT, NO_HISTORY, NOBODY, NOT_ALLOWED, NOT_OPENED, type RpcBody } from './mcp.ts'
+import { mcp, NO_CONNECT, NO_FILES, NO_HISTORY, NOBODY, NOT_ALLOWED, NOT_OPENED, type RpcBody } from './mcp.ts'
 import * as rows from '../row/rows.ts'
 import { explainViolation } from '../table/rules.ts'
 import * as schemaOps from '../table/schema.ts'
+import { filing, type FindInput, type OpenInput } from './filing.ts'
 import { careOf } from '../care/care.ts'
 import { checkAnswer, checkInput, type CheckRequest } from './check.ts'
 import { checkRefs, hasRefs } from '../access/seen.ts'
@@ -35,7 +36,7 @@ export const outsideRoutes = (ctx: Context) => {
   const {
   pool, url, platform, auth, memberKeys, registrar, databases, idle, programs, metaOf, CONFLICTS, explainError, history, trash, fresh, tryHeld,
   projections, prefs, suspects, advice, missing, reports, sorting, outside: app, open, home, rowLink, load, mentionsUnseen, writeLogged, checkRemoval, guard, followAll,
-  automate, changed, propose, setStage, linkTo, canCreate, newTable, makes,
+  automate, changed, propose, setStage, linkTo, canCreate, newTable, makes, originals, pictures, files,
   } = ctx, connect = connecting(ctx)
   /** 每把金鑰每分鐘的次數，免得一個寫錯的程式拖慢大家。 */
   const used = new Map<string, { minute: number; count: number }>()
@@ -90,7 +91,7 @@ export const outsideRoutes = (ctx: Context) => {
   const stranger = (reason: UserError): Caller => {
     const no = async (): Promise<never> => { throw reason }
     // 知道是誰、只是還沒開放，不算出錯：問有哪些表格時告訴他怎麼開放。
-    return { can: { write: true, create: true, history: true, tell: true, connect: true }, connect: { guide: no, prepare: no }, platform: true, personal: false, ...(platform?.sameAccess && { spans: true as const }), ...(reason.status === 403 && { closed: `現在沒有可以查的表格。${reason.message}` }), sort: no, read: no, save: no, create: no, doubts: no, advise: no, changes: no, tell: no }
+    return { can: { write: true, create: true, history: true, tell: true, connect: true, files: true }, connect: { guide: no, prepare: no }, platform: true, personal: false, ...(platform?.sameAccess && { spans: true as const }), ...(reason.status === 403 && { closed: `現在沒有可以查的表格。${reason.message}` }), sort: no, read: no, save: no, create: no, doubts: no, advise: no, changes: no, tell: no, files: { find: no, open: no } }
   }
   /** AI 與其他系統查過的表，也算有人用。 */
   const counted = (cat: Catalog, db: string, user: string | null) => { cat.used = (table) => idle.opened(db, table, user); return cat }
@@ -245,17 +246,22 @@ export const outsideRoutes = (ctx: Context) => {
       return run()
     }
     const refused = async (): Promise<never> => { throw new UserError(platform ? NOT_OPENED : NOT_ALLOWED, 403) }
-    return { can: { write: key.write, create: key.create, history: true, tell: true, connect: true }, connect: connect({ database, me }, read), ...(platform && { platform: true as const }), personal: true, user: me.id, read, tell: (input) => tellFor(key, input),
+    return { can: { write: key.write, create: key.create, history: true, tell: true, connect: true, files: true }, connect: connect({ database, me }, read), ...(platform && { platform: true as const }), personal: true, user: me.id, read, tell: (input) => tellFor(key, input),
+      files: { find: async (input) => fromFiles.find(read, await seatOf(key), filesLink(database), input), open: async (input) => fromFiles.open(read, await seatOf(key), input) },
       changes: (name, q) => read(async (reader) => {
         const found = await listChanges(reader, name, q, history, trash, { database, user: me.id, every: await databases.owner(database) === me.id }, me.email)
         await reader.used?.([reader.cat.table(name)])
         return found
       }),
-      save: key.write ? (name, action, input, original) => checked(input, () => saveFor(key, name, action, input, original)) : refused,
+      save: key.write ? (name, action, input, original, file) => checked(input, () => saveFor(key, name, action, input, original, file)) : refused,
       create: key.create ? (input) => checked(input, () => createFor(key, input)) : refused,
       doubts: key.write ? (name) => doubtsFor(key, read, name) : refused,
       advise: key.write ? (name, list) => checked(list, () => adviseFor(key, name, list)) : refused }
   }
+
+  /** 只開放幾張表的金鑰，自己的檔案放進別張表的也不給。 */
+  const seatOf = async ({ database, me, tables }: UsedKey) => ({ database, user: me.id, narrow: tables !== null, own: (await databases.connect(database, me.id)).access === null })
+  const fromFiles = filing({ originals, pictures, files }), filesLink = (db: string) => `${home}#${encodeURIComponent(db)}?files=1`
 
   // AI 幫忙看可能有錯的：只看本人能改、金鑰也有開放的表格，提的建議由本人在「要處理的」決定。
   const todoLink = (db: string) => `${home}#${encodeURIComponent(db)}?todo=1`
@@ -330,7 +336,7 @@ export const outsideRoutes = (ctx: Context) => {
     return { message: `${state === 'again' ? '這一件之前已經送過，還在等維護的人處理，沒有再送一次。' : '已經替本人告訴維護的人。'}表格裡現在還是原本的內容，維護的人看過才會改；處理好之後，本人在 tabloom 的「要處理的」與那一筆上面看得到結果。`, link: rowLink(database)(table.name, id) }
   }
 
-  const saveFor = async (key: UsedKey, name: string, action: 'insert' | 'update', input: RowInput[], original?: string) => {
+  const saveFor = async (key: UsedKey, name: string, action: 'insert' | 'update', input: RowInput[], original?: string, file?: string) => {
     const { database, me } = key
     const { pool: target, schema } = await databases.connect(database, me.id)
     const meta = metaOf(pool, database, me.id)
@@ -339,7 +345,7 @@ export const outsideRoutes = (ctx: Context) => {
       const cat = await Catalog.load(tx, schema, meta, key.tables)
       const table = cat.table(name)
       rows.checkOpen(table)
-      const items = await readItems(tx, cat, table, action, input)
+      const placed = await fromFiles.place(table, { database, user: me.id }, input, file), items = await readItems(tx, cat, table, action, placed.input, placed.from)
       return { oid: String(await tableOid(tx, cat, table.name)), items, gated: action === 'insert' ? rows.holdsAdd(table) : !!table.gate?.holds && items.some((i) => Object.keys(i.values).some((f) => table.gate!.fields.includes(f))), twins: (await repeated(tx, cat, table, items)).size, odd: await suspicious(tx, cat, table, items) }
     })
     if (!items.length) return { state: 'done', message: '內容已經是這樣，沒有要改的。', rows: [] }
@@ -388,8 +394,9 @@ export const outsideRoutes = (ctx: Context) => {
     const c = await caller(req, reply), { database } = req.query as { database?: unknown }
     return c.at ? c.at(input, typeof database === 'string' ? database : undefined) : c
   }
+  const toolSchema = (name: string) => TOOLS.find((t) => t.name === name)!.inputSchema
   app.get<{ Querystring: { can?: string } }>('/api/v1/openapi.json', { config: open, schema: { querystring: object({ can: { type: 'string', pattern: '^(program|(write|create|history)(,(write|create|history)){0,2})$' } }) } },
-    async (req) => { const can = req.query.can?.split(',') ?? []; if (can.includes('program')) return programApi(url); const person = !!platform || can.includes('history'); return openApi(url, { write: !!platform || can.includes('write'), create: !!platform || can.includes('create'), history: person, tell: person, connect: person }, platform?.userTokenHeader, platform?.sameAccess) })
+    async (req) => { const can = req.query.can?.split(',') ?? []; if (can.includes('program')) return programApi(url); const person = !!platform || can.includes('history'); return openApi(url, { write: !!platform || can.includes('write'), create: !!platform || can.includes('create'), history: person, tell: person, connect: person, files: person }, platform?.userTokenHeader, platform?.sameAccess) })
   app.get('/api/v1/tables', { config: open }, async (req, reply) => { const c = await caller(req, reply); return c.list ? c.list() : c.read((r) => listTables(r)) })
   /** 程式用的金鑰才有的。 */
   const program = async (req: FastifyRequest, reply: FastifyReply) => {
@@ -414,16 +421,20 @@ export const outsideRoutes = (ctx: Context) => {
     async (req, reply) => { const c = await callerAt(req, reply), table = c.names?.(req.params.table) ?? req.params.table; return c.read((r) => queryTable(r, table, req.body)) })
   app.post<{ Params: { table: string }; Body: ChangesInput }>('/api/v1/tables/:table/changes', { config: open, schema: { body: changesInput(500) } },
     async (req, reply) => (await callerAt(req, reply)).changes(req.params.table, req.body))
-  type RowsRequest = { Params: { table: string }; Body: { rows: RowInput[]; original?: string } }
+  type RowsRequest = { Params: { table: string }; Body: { rows: RowInput[]; original?: string; file?: string } }
   app.post<RowsRequest>('/api/v1/tables/:table/rows', { config: open, schema: { body: rowsInput('insert', true) } },
-    async (req, reply) => (await callerAt(req, reply)).save(req.params.table, 'insert', req.body.rows, req.body.original))
+    async (req, reply) => (await callerAt(req, reply)).save(req.params.table, 'insert', req.body.rows, req.body.original, req.body.file))
   app.patch<RowsRequest>('/api/v1/tables/:table/rows', { config: open, schema: { body: rowsInput('update', true) } },
-    async (req, reply) => (await callerAt(req, reply)).save(req.params.table, 'update', req.body.rows, req.body.original))
+    async (req, reply) => (await callerAt(req, reply)).save(req.params.table, 'update', req.body.rows, req.body.original, req.body.file))
   app.get<{ Params: { table: string; id: string } }>('/api/v1/tables/:table/rows/:id', { config: open },
     async (req, reply) => { const c = await callerAt(req, reply), table = c.names?.(req.params.table) ?? req.params.table; return c.read((r) => getRecord(r, table, req.params.id)) })
 
   app.post<{ Body: CheckRequest }>('/api/v1/answers/check', { config: open, schema: { body: checkInput(true) } },
     async (req, reply) => checkAnswer(await callerAt(req, reply, req.body), req.body))
+  /** 檔案是某個人傳的，共用的與程式用的金鑰都沒有。 */
+  const filesOf = async (req: FastifyRequest, reply: FastifyReply) => { const c = await callerAt(req, reply, req.body); if (!c.files) throw new UserError(NO_FILES, 403); return c.files }
+  app.post<{ Body: FindInput }>('/api/v1/files/find', { config: open, schema: { body: toolSchema('find_files') } }, async (req, reply) => (await filesOf(req, reply)).find(req.body))
+  app.post<{ Body: OpenInput }>('/api/v1/files/open', { config: open, schema: { body: toolSchema('open_file') } }, async (req, reply) => (await filesOf(req, reply)).open(req.body))
   app.post<{ Body: TellInput }>('/api/v1/tell', { config: open, schema: { body: tellInput(true) } },
     async (req, reply) => (await callerAt(req, reply, req.body)).tell(req.body))
   const connects = (c: Caller) => { if (!c.connect) throw new UserError(NO_CONNECT, 403); return c.connect }
