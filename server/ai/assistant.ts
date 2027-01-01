@@ -318,7 +318,7 @@ export async function tableNames(db: Db, cat: Catalog): Promise<Map<string, stri
   return new Map(rows.map((r) => [r.oid, r.name]))
 }
 
-export interface RowInput { id?: string; doubt?: string; source?: string; values: { field: string; value: string | number | boolean | null }[] }
+export interface RowInput { id?: string; /** 這一筆是看哪幾份原檔寫的，find_files 給的編號。 */ files?: string[]; doubt?: string; source?: string; values: { field: string; value: string | number | boolean | null }[] }
 
 /** 把 AI 寫的文字轉成欄位的內容；cat 只有這把金鑰看得到的。有一格不對就整批退回，並說出是哪一格。 */
 export async function readItems(tx: pg.PoolClient, cat: Catalog, table: Table, action: 'insert' | 'update', rows: RowInput[], /** 每一筆用到哪幾份原檔。 */ files: string[][] = [], /** 這一次要先新增的。 */ first: { table: Table; items: Item[] }[] = []): Promise<Item[]> {
@@ -485,6 +485,8 @@ export async function repeated(db: Db, cat: Catalog, table: Table, items: Item[]
 /** 原文裡說到「改之前」的數字或日期。 */
 const OLD_VALUE = /(原[^\d，,；;。]{0,4}|由|從|舊[^\d，,；;。]{0,3})\s*\d[\d,./月日年-]*/g
 
+/** 一個人一個的聯絡方式。 */
+const REACHED = /^(e-?mail|電子郵件|電子信箱|信箱|手機|手機號碼|行動電話)$/i
 /** 改錯了也不容易發現的：數字差了十倍以上、填成原文說的舊內容、改到別筆，或要新增的已經有同名的。不必 AI 自己說，都要本人看過。 */
 export async function suspicious(db: Db, cat: Catalog, table: Table, items: Item[]): Promise<ReadonlyMap<Item, string>> {
   const found = new Map<Item, string>()
@@ -507,9 +509,10 @@ export async function suspicious(db: Db, cat: Catalog, table: Table, items: Item
       if (own && other && !i.source!.includes(String(own))) found.set(i, `原文說的是 ${other}，這一筆是 ${own}`)
     }
   }
-  const label = table.fields.find((f) => f.name === table.labelField && f.kind === 'text' && !isBorrowed(f))
-  const added = label ? items.filter((i) => i.id === undefined && i.values[label.name]) : []
-  if (label && added.length) {
+  // 同一個人的名片可能印英文名，手機或 email 一樣就是他。
+  for (const label of table.fields.filter((f) => f.kind === 'text' && !isBorrowed(f) && (f.name === table.labelField || REACHED.test(f.name)))) {
+    const added = items.filter((i) => i.id === undefined && i.values[label.name] && !found.has(i))
+    if (!added.length) continue
     // 本來就會重複的欄位（例如品名）不算。
     const col = quote(label.name)
     const { rows } = await db.query<{ v: string }>(`select ${col}::text as v from ${cat.ref(table)} where ${col}::text = any($1) and not exists (select from ${cat.ref(table)} where ${col} is not null group by ${col} having count(*) > 1) group by 1`, [added.map((i) => i.values[label.name])])

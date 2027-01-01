@@ -61,6 +61,7 @@ export async function openTalk(url: string, scene: Scene, save: (results: Result
   const press = async (link: string) => {
     const a = await send<Ask>('POST', `/${id}/ai-asks/open`, { ask: link })
     if (a.about === 'share') return void await send('POST', `/${id}/members`, { email: a.people[0], access: a.access })
+    if (a.about === 'guests') { const { draft } = await send('GET', `/${id}/tables/${a.table}/stage`); return void await send('PUT', `/${id}/tables/${a.table}/stage`, { draft: true, guests: [...draft.guests, ...a.people.map((p) => p.user)] }) }
     const at = `/${id}/tables/${a.table}`
     if (a.about !== 'fields') return void await send('POST', `${at}/changes`, a.about === 'remove' ? { remove: a.rows } : { restore: a.rows, whole: true })
     for (const c of a.changes) {

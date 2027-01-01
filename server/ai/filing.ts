@@ -96,12 +96,15 @@ export const filing = ({ originals, pictures, files }: { originals: Originals; p
     place: async (table: Table, seat: Seat, input: RowInput[], whole: string | undefined): Promise<{ input: RowInput[]; from: string[][] }> => {
       const from = input.map(() => new Set<string>()), known = new Map<string, Promise<Awaited<ReturnType<Originals['mine']>>>>()
       const mine = (id: string) => { const now = known.get(id) ?? originals.mine(seat, id); known.set(id, now); return now }
-      if (whole !== undefined) {
-        const id = fileWord(whole) ?? /^\d{1,18}$/.exec(whole.trim())?.[0]
-        if (!id) throw new UserError('file 要寫 find_files 給的編號。')
+      const numbered = async (text: string) => {
+        const id = fileWord(text) ?? /^\d{1,18}$/.exec(text.trim())?.[0]
+        if (!id) throw new UserError('file 與 files 要寫 find_files 給的編號。')
         await mine(id)
-        for (const f of from) f.add(id)
+        return id
       }
+      // 每一筆自己寫的在前面：抄下的那一句就是從那裡來的。
+      for (const [i, { files: own = [] }] of input.entries()) for (const f of own) from[i]!.add(await numbered(f))
+      if (whole !== undefined) { const id = await numbered(whole); for (const f of from) f.add(id) }
       const put = async (f: Field, text: string, used: Set<string>) => {
         const all = text.split(/[、,，\n]/).map((x) => fileWord(x))
         if ((f.kind !== 'image' && f.kind !== 'file') || !all.some((x) => x)) return null

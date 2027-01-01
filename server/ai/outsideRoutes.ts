@@ -1,7 +1,7 @@
 // 給 AI 助理、程式與其他系統用的 API（/api/v1 與 MCP）。只認金鑰或平台給的身分，不認登入。
 import type { FastifyReply, FastifyRequest } from 'fastify'
 import type pg from 'pg'
-import { type Proposal, type EditableKind, type Me, type Table, type Suspect, canCorrect } from '../../shared/types.ts'
+import { emptyConfig, type Proposal, type EditableKind, type Me, type Table, type Suspect, canCorrect } from '../../shared/types.ts'
 import { similarTables } from '../../shared/table/similar.ts'
 import { readAdvice, todoList, type AdviceInput } from './advice.ts'
 import { addMatch, findKeys, grantOf, isProgramToken, MAX_ROWS, ProblemsError, putRows, readBatch, type Sent, type UsedProgram } from './programs.ts'
@@ -51,7 +51,7 @@ export const outsideRoutes = (ctx: Context) => {
   const {
   pool, url, platform, auth, memberKeys, registrar, databases, idle, programs, metaOf, CONFLICTS, explainError, history, trash, fresh, tryHeld,
   projections, prefs, suspects, advice, missing, measures, reports, sorting, outside: app, open, home, rowLink, load, mentionsUnseen, writeLogged, checkRemoval, guard, followAll,
-  automate, changed, propose, setStage, linkTo, canCreate, newTable, makes, originals, pictures, files,
+  automate, changed, propose, setStage, stager, linkTo, canCreate, newTable, makes, originals, pictures, files,
   } = ctx, connect = connecting(ctx)
   /** 每把金鑰每分鐘的次數，免得一個寫錯的程式拖慢大家。 */
   const used = new Map<string, { minute: number; count: number }>()
@@ -339,9 +339,20 @@ export const outsideRoutes = (ctx: Context) => {
     return { state: 'waiting', message: `還沒有救回。請把 link 給本人，他打開會看到這 ${found.length} 筆，按「對」才會救回，當時一起刪掉的也會跟著回來。不需要再送一次。`, link: linkTo(database, name, { change: memberKeys.sealAsk(key, { about: 'restore', table: name, rows: found.map((f) => f.kept!.id) }) }) }
   })
 
+  /** 自己的草稿（例如名片）：負責的人就能給已經在用的同事看，不必是管理者。和「草稿」視窗邀請的是同一份名單。 */
+  const shareOwn = async ({ database, me, ...key }: UsedKey, table: string, people: string[], access: 'view' | 'edit', until?: string) => {
+    if (until !== undefined) throw new UserError('草稿的分享不能設期限。請先問本人：不設期限可不可以，之後隨時能收回。')
+    const { stage } = await stager({ params: { db: database, table }, me }), to = [...new Set(people.map((p) => p.trim().toLowerCase()))]
+    const found = to.map((email) => ({ email, at: stage.people.find((p) => !p.group && p.name.toLowerCase() === email) })), lost = found.filter((f) => !f.at).map((f) => f.email)
+    if (lost.length) throw new UserError(`${lost.join('、')}還沒有在用這個資料庫，要先請管理者 ${stage.owner} 邀請，之後才能把「${table}」分享給他；email 打錯的話請問本人。`, 409)
+    return { state: 'waiting', message: `還沒有分享。請把 link 給本人，他打開看過再按才會分享，只分享「${table}」，仍然是草稿，其他同事看不到。${access === 'view' ? '能不能改是跟著對方在這個資料庫的權限：原本只能看的就只能看，原本可以改的也能改這張，請告訴本人。' : ''}不需要再送一次。`,
+      link: linkTo(database, table, { change: memberKeys.sealAsk({ ...key, database, me }, { about: 'guests', table, people: found.map((f) => ({ user: f.at!.user, email: f.email })) }) }) }
+  }
+
   /** AI 想分享給同事：填好邀請的畫面，由本人看過再按。已經在用的人看得到什麼不從這裡改，免得少看到原本有的。 */
   const shareFor = async (key: UsedKey, read: Caller['read'], { people, access, tables, until }: ShareInput) => read(async ({ cat }) => {
-    const { database, me } = key
+    const { database, me } = key, own = tables?.length === 1 ? find(cat, tables[0]!) : null
+    if (own?.draft && !own.draft.of && own.can.alter) return shareOwn(key, own.name, people, access, until)
     // 誰能分享由網頁的同一個檢查決定，這裡不另外判斷。
     await databases.requireOwner(database, me.id)
     const to = [...new Set(people.map((p) => p.trim().toLowerCase()))], wrong = to.filter((p) => !isEmail(p))
@@ -468,9 +479,13 @@ export const outsideRoutes = (ctx: Context) => {
     const id = await memberKeys.reserveTable(key)
     try {
       const made = await newTable({ params: { db: database }, me, body: { name, draft: true, fields: fields.map(({ name, kind, options, linkTable }) => ({ name, kind: kind as EditableKind,
-        ...((kind === 'select' || kind === 'multi') && { options: options ?? [] }), ...((kind === 'link' || kind === 'links') && { linkTable }) })) } })
+        ...((kind === 'select' || kind === 'multi') && { options: options ?? [] }), ...((kind === 'link' || kind === 'links') && { linkTable }) })) } }, async (_, now, table) => {
+        // 有圖的表，打開就能看圖找，不必本人自己再加一個畫面。
+        const picture = table.fields.find((f) => f.kind === 'image')
+        if (picture) await now.meta.createView(table.name, 'gallery', '圖庫', { ...emptyConfig(), by: picture.name })
+      })
       await memberKeys.created(key, id, String(await tableOid(target, cat, made.name)))
-      return { table: made.name, link: linkTo(database, made.name), message: `已經建立「${made.name}」，先是草稿，其他同事還看不到。要給大家用，請本人在 tabloom 按「變成正式」；要刪除也請本人處理。` }
+      return { table: made.name, link: linkTo(database, made.name), message: `已經建立「${made.name}」，先是草稿，只有本人和資料庫的管理者看得到。要給某幾位同事看，用 share_with；要給大家用，請本人在 tabloom 按「變成正式」；要刪除也請本人處理。` }
     } catch (e) {
       await memberKeys.forget(id)
       const known = explainError(e)

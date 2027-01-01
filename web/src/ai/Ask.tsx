@@ -4,6 +4,7 @@ import type { Change, Table } from '../../../shared/types.ts'
 import { useApi } from '../api.ts'
 import { Dialog } from '../ui/ui.tsx'
 import { AskFields } from './AskFields.tsx'
+import { AskGuests } from './AskGuests.tsx'
 import { AskRemove } from './AskRemove.tsx'
 import { AskRestore } from './AskRestore.tsx'
 
@@ -16,6 +17,7 @@ export function AskDialog({ ask, tables, onPart, onShare, onDone, onClose }: { a
   if (!asked || !table) return <Dialog title="AI 請你確認" onClose={onClose}>{error || asked ? <p className="error" role="alert">{error || `找不到「${asked!.table}」，可能改名或刪除了。`}</p> : <p className="hint">讀取中…</p>}<div className="actions"><button onClick={onClose}>關閉</button></div></Dialog>
   const shared = { table, onClose }
   return asked.about === 'fields' ? <AskFields {...shared} asked={asked} onPart={onPart} onDone={(message) => onDone(table.name, null, message)} />
+    : asked.about === 'guests' ? <AskGuests {...shared} asked={asked} onPart={onPart} onDone={(message) => onDone(table.name, null, message)} />
     : asked.about === 'remove' ? <AskRemove {...shared} asked={asked} tables={tables} onDone={(undo, message) => onDone(table.name, undo, message)} />
     : <AskRestore {...shared} asked={asked} onDone={(undo, message) => onDone(table.name, undo, message)} />
 }

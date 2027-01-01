@@ -47,5 +47,5 @@ if (what === 'serve') {
   const [a, b] = args, read = (v?: string) => (v === '-' ? readFileSync(0, 'utf8') : v)
   const res = await fetch(`http://127.0.0.1:${port}`, { method: 'POST', body: JSON.stringify([what, ...[what === 'say' ? read(a) : a, read(b)].filter((x) => x !== undefined)]) }).catch(() => null)
   console.log(res ? await res.text() : '沒有開著。')
-  process.exit(res?.ok ? 0 : 1)
+  process.exitCode = res?.ok ? 0 : 1
 }

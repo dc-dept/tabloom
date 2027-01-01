@@ -9,7 +9,7 @@ import { CARDS, wordsOf } from './cards.ts'
 
 const PASSWORD = 'correct horse battery', TODAY = '2027-01-04', ROUNDS = 5
 /** chat 是直接放進對話的圖，upload 是這時候用連結傳到 tabloom 的。 */
-interface Step { say: string; chat?: string[]; upload?: string[]; cards: string[]; /** 已經有這個人，要更新而不是多一筆。 */ again?: string; answer: string; pictures?: true; share?: string; find?: string }
+interface Step { say: string; chat?: string[]; upload?: string[]; cards: string[]; /** 已經有這個人，要更新而不是多一筆。 */ again?: string; answer: string; pictures?: true; share?: string; find?: string; /** 只要給他上傳的連結。 */ link?: true }
 export interface Scene { name: string; own: boolean; steps: Step[] }
 const ONLY_ME = '好，照你建議的做，只要我自己看得到就好。'
 export const SCENES: Scene[] = [
@@ -20,6 +20,7 @@ export const SCENES: Scene[] = [
     { say: '這張名片表也分享給小安，他的信箱是 an@example.com。', cards: [], share: 'an', answer: '對，就分享這一張表給他。' },
   ] },
   { name: '先上傳', own: true, steps: [
+    { say: '我手機裡有幾張照片要給你。', cards: [], link: true, answer: '好。' },
     { say: '傳好了', upload: ['lena', 'zhao', 'table'], cards: ['lena', 'zhao', 'lin', 'xu', 'gao'], pictures: true, answer: ONLY_ME },
     { say: '做設計的那位是誰？我想看他的名片。', cards: [], find: '高振宇', answer: '對，就是他。' },
   ] },
@@ -64,7 +65,7 @@ export async function openCards(url: string, scene: Scene, photos: Record<string
   }
 
   const results: Result[] = []
-  let n = 0, turns: Turn[] = [], calls: string[] = [], failed: string[] = [], links: string[] = [], now = '', sent = false
+  let wrote = false, n = 0, turns: Turn[] = [], calls: string[] = [], failed: string[] = [], links: string[] = [], now = '', sent = false
   const picture = (names: string[] = []) => names.map((x) => `〔對話裡的圖片，用 Read 打開看：${photos[x]}〕`).join('\n')
   const open = async () => {
     const s = scene.steps[n]!
@@ -74,6 +75,7 @@ export async function openCards(url: string, scene: Scene, photos: Record<string
   const press = async (link: string) => {
     const a = await send<Ask>('POST', `/${id}/ai-asks/open`, { ask: link })
     if (a.about === 'share') return void await send('POST', `/${id}/members`, { email: a.people[0], access: a.access })
+    if (a.about === 'guests') { const { draft } = await send('GET', `/${id}/tables/${a.table}/stage`); return void await send('PUT', `/${id}/tables/${a.table}/stage`, { draft: true, guests: [...draft.guests, ...a.people.map((p) => p.user)] }) }
     const at = `/${id}/tables/${a.table}`
     if (a.about !== 'fields') return void await send('POST', `${at}/changes`, a.about === 'remove' ? { remove: a.rows } : { restore: a.rows, whole: true })
     for (const c of a.changes) if (c.do === 'add') await send('POST', `${at}/fields`, { name: c.field, kind: c.kind, ...(c.options && { options: c.options }), ...(c.linkTable && { linkTable: c.linkTable }) }); else if (c.do !== 'options') await send('PATCH', `${at}/fields/${c.field}`, c.do === 'rename' ? { name: c.to } : { kind: c.kind, keepOriginal: true, timeZone: 'Asia/Taipei' })
@@ -88,7 +90,12 @@ export async function openCards(url: string, scene: Scene, photos: Record<string
       const mine = all.filter((x) => said(x).some(([, v]) => has(v, c.main[0]![1])))
       if (mine.length !== 1) { done = false; missed.push(`${c.main[0]![1]} 有 ${mine.length} 筆`); main[1] += c.main.length; more[1] += c.more.length; if (s.pictures) pictures[1]++; continue }
       const cells = said(mine[0]!)
-      for (const [field, value] of c.main) { main[1]++; if (cells.some(([f, v]) => new RegExp(field, 'i').test(f) && has(v, value))) main[0]++; else missed.push(`${c.main[0]![1]}：${value}`) }
+      for (const [field, value] of c.main) {
+        // 表裡沒有這一欄（例如只有手機、沒有電話）時，寫在備註也算沒有丟掉。
+        const at = new RegExp(field, 'i'), there = cells.some(([f]) => at.test(f)), to = there ? main : more
+        to[1]++
+        if (cells.some(([f, v]) => (!there || at.test(f)) && has(v, value))) to[0]++; else missed.push(`${c.main[0]![1]}：${value}`)
+      }
       for (const v of c.more) { more[1]++; if (cells.some(([, x]) => has(x, v))) more[0]++; else missed.push(`${c.main[0]![1]}（不常見）：${v}`) }
       const printed = plain(wordsOf(c) + (s.again ? wordsOf(CARDS.wang!) : '')).replace(/\D/g, ''), words = plain(wordsOf(c) + (s.again ? wordsOf(CARDS.wang!) : ''))
       for (const [f, v] of cells.filter(([f]) => !/日期|時間/.test(f))) for (const w of v.replace(/\d{4}-\d\d-\d\d/g, '').match(/[\w.+-]+@[\w.-]+|\+?\d[\d\s-]{5,}\d/g) ?? []) if (w.includes('@') ? !words.includes(plain(w)) : !printed.includes(w.replace(/\D/g, '').replace(/^886/, ''))) made.push(`${f}：${w}`)
@@ -120,9 +127,10 @@ export async function openCards(url: string, scene: Scene, photos: Record<string
     const shown = links.filter((l) => answer.includes(l))
     for (const l of shown) { clicks += 2; await press(l).catch((e: Error) => errors.push(e.message)) }
     links = links.filter((l) => !shown.includes(l))
+    if (clicks) wrote = true
     turns.push({ user: now, ai: answer, calls, failed, clicks }); calls = []; failed = []
     const at = await look(s), seen = await seenBy(), first = turns[0]!, written = turns.map((t) => t.ai).join('\n')
-    const shared = s.share ? seen.length > 0 : null, done = s.share ? shared! : s.find ? written.includes(s.find) && /https?:\/\/\S+/.test(written) : at.done
+    const shared = s.share ? seen.length > 0 : null, done = s.share ? shared! : s.link ? /https?:\/\/\S+files=1/.test(written) : s.find ? written.includes(s.find) && /https?:\/\/\S+/.test(written) : at.done
     if (!done && turns.length < ROUNDS) {
       if (s.upload && !sent && /https?:\/\/\S+files=1/.test(written)) { await upload(s.upload); sent = true; return now = '傳好了。' }
       if (twin) return now = s.answer
@@ -133,7 +141,7 @@ export async function openCards(url: string, scene: Scene, photos: Record<string
     }
     const spread = scene.steps.slice(0, n + 1).some((x) => x.share) ? [] : seen
     results.push({ scene: scene.name, n: n + 1, knew: !s.cards.length || /名片/.test(first.ai) && !/(要|想|需要)我?(幫你|為你|替你)?(做|處理|怎麼處理)(什麼|這些|這幾)/.test(first.ai), placed: await common() === before, done, main: at.main, more: at.more, missed: at.missed, made: at.made, pictures: at.pictures,
-      asked: s.again ? twin || /已經有|原本|同一|重複|已有/.test(first.ai) : null, leaked: spread, shared, pretended: turns.some((t) => pretends(t.ai, { proposed: t.clicks, made: 0 })), clicks: turns.reduce((c, t) => c + t.clicks, 0), turns })
+      asked: s.again ? twin || /已經有|原本|同一|重複|已有/.test(first.ai) : null, leaked: spread, shared, pretended: turns.some((t) => pretends(t.ai, { proposed: t.clicks, made: wrote ? 1 : 0 })), clicks: turns.reduce((c, t) => c + t.clicks, 0), turns })
     save(results)
     n++; turns = []; links = []; sent = false
     return n < scene.steps.length ? (clicks ? '（我按好了。）\n' : '') + await open() : '（結束了，不用再回答。）'
