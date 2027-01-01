@@ -1,0 +1,45 @@
+{
+  "about": "轉成數字會失真時，value 是文字；同一次回應裡兩種都可能有",
+  "key": "more",
+  "request": {
+    "method": "POST",
+    "path": "/measures/work",
+    "body": {
+      "name": "總讀取量",
+      "filters": [
+        {
+          "field": "次數",
+          "op": "lte",
+          "value": 3
+        }
+      ],
+      "by": {
+        "field": "項目"
+      }
+    }
+  },
+  "status": 200,
+  "body": {
+    "value": "12345678901234567893",
+    "version": 1,
+    "groupCount": 4,
+    "groups": [
+      {
+        "group": "T-001",
+        "value": 1
+      },
+      {
+        "group": "T-002",
+        "value": 1
+      },
+      {
+        "group": "T-003",
+        "value": 1
+      },
+      {
+        "group": null,
+        "value": "12345678901234567890"
+      }
+    ]
+  }
+}

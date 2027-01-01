@@ -12,12 +12,12 @@ const SCHEMA = 'tabloom_contract_test', HOME = 'https://tabloom.example.com'
 const { hostname, port, pathname, username, password } = new URL(TEST_URL)
 const DIR = new URL('../contract/v1/', import.meta.url)
 
-interface Example { about: string; key?: 'wrong' | 'busy' | 'expired' | 'part'; request: { method: 'GET' | 'POST'; path: string; body?: object }; status: number; headers?: Record<string, string>; body: unknown }
+interface Example { about: string; key?: 'wrong' | 'busy' | 'expired' | 'part' | 'more'; request: { method: 'GET' | 'POST'; path: string; body?: object }; status: number; headers?: Record<string, string>; body: unknown }
 const examples = Object.fromEntries(readdirSync(DIR).filter((f) => f.endsWith('.json')).map((f) => [f.slice(0, -5), JSON.parse(readFileSync(new URL(f, DIR), 'utf8')) as Example]))
 
 let made: Awaited<ReturnType<typeof createApp>>, db = '', cookie = '', until = ''
 /** 各種金鑰；沒有寫的用 main。 */
-const keys = { main: '', wrong: 'tabloom_wrong', busy: '', expired: '', part: '' }
+const keys = { main: '', wrong: 'tabloom_wrong', busy: '', expired: '', part: '', more: '' }
 const at = (...parts: string[]) => ['/api/databases', db, ...parts.map(encodeURIComponent)].join('/')
 async function ok<T = any>(method: 'POST' | 'PUT' | 'GET', url: string, payload?: object): Promise<T> {
   const res = await made.app.inject({ method, url, payload, headers: { host: 'tabloom.example.com', cookie } })
@@ -37,6 +37,9 @@ beforeAll(async () => {
     create table "料件" (id int generated always as identity primary key, "品名" text not null, "料號" text, "單位" text);
     create table "用料表" (id int generated always as identity primary key, "上層" int references "料件" on delete cascade, "用料" int references "料件" on delete cascade, "用量" numeric);
     create table "工時紀錄" (id bigint generated always as identity primary key, "名稱" text, "小組" text, "工時" numeric, "日期" date);
+    create table "課程" (id int primary key, "名稱" text);
+    create table "報名" (id int primary key, "課程" int references "課程", "人數" numeric);
+    create table "測試紀錄" (id int primary key, "項目" text, "次數" numeric, "累計讀取量" numeric);
     create table "很多筆" (id int primary key, "名稱" text);
     create table "沒有主鍵" ("名稱" text);
     create table "沒有開放" (id int primary key, "名稱" text);
@@ -49,6 +52,8 @@ beforeAll(async () => {
     insert into "料件" ("品名", "料號", "單位") values ('檯燈', 'L-1', '個'), ('燈頭', 'L-2', '個'), ('燈座', 'L-3', '個'), ('螺絲', 'L-4', '個'), ('展示架', 'L-5', '個'), ('層板', 'L-6', '片');
     insert into "用料表" ("上層", "用料", "用量") values (1, 2, 1), (1, 3, 1), (2, 4, 2), (3, 4, 4), (5, 6, null);
     insert into "工時紀錄" ("名稱", "小組", "工時", "日期") values ('甲', '北組', 6.5, '2026-12-01'), ('乙', '南組', 3, '2026-12-31'), ('丙', '北組', 1, '2026-11-30');
+    insert into "課程" values (1, '焊接入門'); insert into "報名" values (1, 1, 2), (2, 1, 30);
+    insert into "測試紀錄" select i, 'T-' || lpad(i::text, 3, '0'), i, 1 from generate_series(1, 200) i; insert into "測試紀錄" values (201, null, 3, 12345678901234567890);
     insert into "很多筆" select i, '第 ' || i || ' 筆' from generate_series(1, 501) i;
     insert into "沒有主鍵" values ('只能看'); insert into "沒有開放" values (1, '不能看到');
     reset search_path`)
@@ -66,12 +71,16 @@ beforeAll(async () => {
   const hours = { table: '工時紀錄', total: 'sum', field: '工時', match: 'all', filters: [], date: '日期' }, count = { table: '工時紀錄', total: 'count', match: 'all', filters: [], date: '日期' }
   await ok('POST', at('measures'), { name: '有效工時', recipe: { first: hours }, unit: '小時', note: '不含請假', also: ['實際工時'] })
   await ok('POST', at('measures'), { name: '平均工時', recipe: { first: hours, then: { op: 'over', piece: count } }, unit: '小時', note: '', also: [] })
+  await ok('PUT', at('tables', '課程', 'rollups'), { name: '總人數', rollup: { table: '報名', link: '課程', total: { op: 'sum', field: '人數' } } })
+  for (const [name, field] of [['測試次數', '次數'], ['總讀取量', '累計讀取量']]) await ok('POST', at('measures'), { name, recipe: { first: { table: '測試紀錄', total: 'sum', field, match: 'all', filters: [] } }, unit: '次', note: '', also: [] })
   const open = (name: string, tables: string[], limits = {}) => ok<{ token: string }>('POST', at('keys'), { name, tables, ...(Object.keys(limits).length && { limits }) })
   keys.main = (await open('報表', ['地點', '設備', '規格', '料件', '用料表', '工時紀錄', '很多筆', '沒有主鍵'], { 設備: { match: 'all', filters: [], columns: { 保管人: 'mask', 採購價: 'hide' } } })).token
   keys.busy = (await open('太頻繁', ['地點'])).token
   keys.expired = (await open('到期的', ['地點'])).token
   await pool.query(`update tabloom.keys set expires_at = now() - interval '1 minute' where name = '到期的'`)
-  keys.part = (await open('只看北組', ['工時紀錄'], { 工時紀錄: { match: 'all', filters: [{ field: '小組', op: 'is', value: '北組' }] } })).token
+  keys.part = (await open('只看北組', ['工時紀錄', '報名', '課程'], { 報名: { match: 'all', filters: [{ field: '人數', op: 'lt', value: '10' }] }, 工時紀錄: { match: 'all', filters: [{ field: '小組', op: 'is', value: '北組' }] } })).token
+  keys.more = (await open('測試結果', ['測試紀錄'])).token
+  await pool.query(`update tabloom.keys set expires_at = '2099-01-01T00:00:00Z' where name = '測試結果'`)
 })
 afterAll(async () => {
   for (const r of (await pool.query<{ username: string }>('select username from tabloom.keys').catch(() => ({ rows: [] }))).rows) await dropRole(pool, r.username, true)
@@ -81,7 +90,7 @@ afterAll(async () => {
 })
 
 /** 沒有設定、沒有發生時就不該出現的。回應裡有、範例沒有，也算不一樣。 */
-const ONLY_WHEN = ['nextOffset', 'notices', 'sets', 'rules', 'options', 'alsoCalled', 'cannot', 'partial', 'groups', 'groupCount', 'mustSay']
+const ONLY_WHEN = ['nextOffset', 'notices', 'sets', 'rules', 'options', 'alsoCalled', 'cannot', 'partial', 'groups', 'groupCount', 'mustSay', 'keyExpires']
 /** 給人看的說明：約定只保證有，文字會改。 */
 const WORDS = ['error', 'how', 'when', 'cannot', 'partial', 'mustSay']
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -133,6 +142,15 @@ test('當場查拿到的是那一刻的內容：剛改完，讀一筆、查詢�
   expect(await now()).toEqual([8, 8, 12])
   await set('6.5')
   expect(await now()).toEqual([6.5, 6.5, 10.5])
+})
+
+test('換過金鑰時，舊的那一把只用到可以並用的那一天；沒有期限就沒有 keyExpires', async () => {
+  const expires = async (key: string) => (await v1('/tables', undefined, key)).body.keyExpires
+  const change = (sql: string) => pool.query(`update tabloom.keys set ${sql} where name = '測試結果'`)
+  await change(`old_hash = token_hash, old_until = '2098-01-01T00:00:00Z', token_hash = '\\x00'`)
+  expect(await expires(keys.more)).toBe('2098-01-01T00:00:00.000Z')
+  await change('token_hash = old_hash, old_hash = null, old_until = null')
+  expect([await expires(keys.more), await expires(keys.main)]).toEqual(['2099-01-01T00:00:00.000Z', undefined])
 })
 
 test('點回原始資料的連結照約定寫的格式，表名有斜線與空白也一樣', async () => {

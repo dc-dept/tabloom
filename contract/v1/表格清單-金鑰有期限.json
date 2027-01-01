@@ -1,0 +1,36 @@
+{
+  "about": "金鑰有期限時有 keyExpires，是這把金鑰用到什麼時候（UTC）",
+  "key": "more",
+  "request": {
+    "method": "GET",
+    "path": "/tables"
+  },
+  "status": 200,
+  "body": {
+    "keyExpires": "2099-01-01T00:00:00.000Z",
+    "tables": [
+      {
+        "name": "測試紀錄",
+        "link": "https://tabloom.example.com/#3/%E6%B8%AC%E8%A9%A6%E7%B4%80%E9%8C%84",
+        "fields": [
+          {
+            "name": "id",
+            "type": "number"
+          },
+          {
+            "name": "項目",
+            "type": "text"
+          },
+          {
+            "name": "次數",
+            "type": "number"
+          },
+          {
+            "name": "累計讀取量",
+            "type": "number"
+          }
+        ]
+      }
+    ]
+  }
+}

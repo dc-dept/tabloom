@@ -1,0 +1,78 @@
+{
+  "about": "有的表只看得到一部分時，那張表有 partial；從它統計來的欄位，欄位上也有 partial",
+  "key": "part",
+  "request": {
+    "method": "GET",
+    "path": "/tables"
+  },
+  "status": 200,
+  "body": {
+    "tables": [
+      {
+        "name": "報名",
+        "partial": "只看得到這張表的一部分，所以筆數與合計都不是全部。",
+        "link": "https://tabloom.example.com/#3/%E5%A0%B1%E5%90%8D",
+        "fields": [
+          {
+            "name": "id",
+            "type": "number"
+          },
+          {
+            "name": "課程",
+            "type": "link"
+          },
+          {
+            "name": "人數",
+            "type": "number"
+          }
+        ]
+      },
+      {
+        "name": "工時紀錄",
+        "partial": "只看得到這張表的一部分，所以筆數與合計都不是全部。",
+        "link": "https://tabloom.example.com/#3/%E5%B7%A5%E6%99%82%E7%B4%80%E9%8C%84",
+        "fields": [
+          {
+            "name": "id",
+            "type": "number"
+          },
+          {
+            "name": "名稱",
+            "type": "text"
+          },
+          {
+            "name": "小組",
+            "type": "text"
+          },
+          {
+            "name": "工時",
+            "type": "number"
+          },
+          {
+            "name": "日期",
+            "type": "date"
+          }
+        ]
+      },
+      {
+        "name": "課程",
+        "link": "https://tabloom.example.com/#3/%E8%AA%B2%E7%A8%8B",
+        "fields": [
+          {
+            "name": "id",
+            "type": "number"
+          },
+          {
+            "name": "名稱",
+            "type": "text"
+          },
+          {
+            "name": "總人數",
+            "type": "number",
+            "partial": "只用看得到的資料算，所以不是全部。"
+          }
+        ]
+      }
+    ]
+  }
+}

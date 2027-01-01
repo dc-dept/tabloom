@@ -129,13 +129,13 @@ export const outsideRoutes = (ctx: Context) => {
     registrar.opened(mine?.database ?? shared!.database, mine?.me.id ?? null, '/api/v1')
     if (mine) return personal(mine)
     // 這種金鑰不屬於任何人，所以沒有個人的設定，也只能查。
-    const { pool: target, schema, database, key } = shared!
+    const { pool: target, schema, database, key, until } = shared!
     const read: Caller['read'] = async (run) => {
         const cat = counted(forMe(await Catalog.load(target, schema, metaOf(pool, database, '0', key)), '0'), database, null)
         // 金鑰不是某個人，所以不給同事的 email。
         return run({ db: target, cat, link: rowLink(database), care: async (t) => ({ ...await careOf(pool, target, cat, t, { database, user: '0' }), who: null }) })
       }
-    return { can: { write: false, create: false, history: false, tell: false }, personal: false, measures: deskAt(database, null, read), read, tell: async () => { throw new UserError(NOBODY, 403) }, save: refused, create: refused, reshape: refused, remove: refused, rescue: refused, share: refused, doubts: refused, advise: refused, changes: async () => { throw new UserError(NO_HISTORY, 403) } }
+    return { can: { write: false, create: false, history: false, tell: false }, personal: false, ...(until && { keyExpires: new Date(until).toISOString() }), measures: deskAt(database, null, read), read, tell: async () => { throw new UserError(NOBODY, 403) }, save: refused, create: refused, reshape: refused, remove: refused, rescue: refused, share: refused, doubts: refused, advise: refused, changes: async () => { throw new UserError(NO_HISTORY, 403) } }
   }
 
   const deskAt = (database: string, user: string | null, read: Caller['read']) => deskFor(measures, { database, user, read, link: (id) => `${home}#${encodeURIComponent(database)}?measure=${id}`,
@@ -506,7 +506,7 @@ export const outsideRoutes = (ctx: Context) => {
   const toolSchema = (name: string) => TOOLS.find((t) => t.name === name)!.inputSchema
   app.get<{ Querystring: { can?: string } }>('/api/v1/openapi.json', { config: open, schema: { querystring: object({ can: { type: 'string', pattern: '^(program|(write|create|history)(,(write|create|history)){0,2})$' } }) } },
     async (req) => { const can = req.query.can?.split(',') ?? []; if (can.includes('program')) return programApi(url); const person = !!platform || can.includes('history'); return openApi(url, { write: !!platform || can.includes('write'), create: !!platform || can.includes('create'), history: person, tell: person, connect: person, files: person }, platform?.userTokenHeader, platform?.sameAccess) })
-  app.get('/api/v1/tables', { config: open }, async (req, reply) => { const c = await caller(req, reply); return c.list ? c.list() : c.read((r) => listTables(r)) })
+  app.get('/api/v1/tables', { config: open }, async (req, reply) => { const c = await caller(req, reply); return c.list ? c.list() : { ...await c.read((r) => listTables(r)), ...(c.keyExpires && { keyExpires: c.keyExpires }) } })
   /** 程式用的金鑰才有的。 */
   const program = async (req: FastifyRequest, reply: FastifyReply) => {
     const c = await caller(req, reply)

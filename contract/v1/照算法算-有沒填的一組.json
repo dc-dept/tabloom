@@ -1,0 +1,45 @@
+{
+  "about": "分組的那一欄沒有填的，group 是 null，排在最後",
+  "key": "more",
+  "request": {
+    "method": "POST",
+    "path": "/measures/work",
+    "body": {
+      "name": "測試次數",
+      "filters": [
+        {
+          "field": "次數",
+          "op": "lte",
+          "value": 3
+        }
+      ],
+      "by": {
+        "field": "項目"
+      }
+    }
+  },
+  "status": 200,
+  "body": {
+    "value": 9,
+    "version": 1,
+    "groupCount": 4,
+    "groups": [
+      {
+        "group": "T-003",
+        "value": 3
+      },
+      {
+        "group": "T-002",
+        "value": 2
+      },
+      {
+        "group": "T-001",
+        "value": 1
+      },
+      {
+        "group": null,
+        "value": 3
+      }
+    ]
+  }
+}

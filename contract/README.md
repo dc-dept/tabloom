@@ -14,7 +14,7 @@
 
 - 實際的回應還有別的內容，這裡沒有列，程式要能略過。
 - `error`、`how`、`when`、`cannot`、`partial`、`mustSay` 是給人看的說明，文字會改，不要比對。
-- `nextOffset`、`notices`、`sets`、`rules`、`options`、`alsoCalled`、`cannot`、`partial`、`groups`、`mustSay` 沒有時整個不出現，不是 `null`。
+- `nextOffset`、`notices`、`sets`、`rules`、`options`、`alsoCalled`、`cannot`、`partial`、`groups`、`mustSay`、`keyExpires` 沒有時整個不出現，不是 `null`。
 - 網址裡的 `tabloom.example.com` 與資料庫編號 `3` 是假的。
 - 用固定的 commit，並記下是哪一個。
 

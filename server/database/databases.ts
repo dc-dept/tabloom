@@ -765,9 +765,11 @@ export class Databases {
 
   /** 用金鑰連線；認不得時是 null。 */
   async useKey(token: string) {
-    const { rows: [k] } = await this.#db.query<Target & Credentials & { key: string; id: string; name: string; state: DbState; password_encrypted: Buffer; stale: boolean; paused: boolean; expired: boolean; user: string | null; here: boolean; limits: Record<string, RowLimit> }>(
+    const { rows: [k] } = await this.#db.query<Target & Credentials & { key: string; id: string; name: string; state: DbState; password_encrypted: Buffer; stale: boolean; paused: boolean; expired: boolean; until: string | null; user: string | null; here: boolean; limits: Record<string, RowLimit> }>(
       `select k.id::text as key, k.user_id::text as user, k.limits,
-              k.user_id is null or exists (select from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = k.database_id and m.user_id = k.user_id and u.active) as here, k.paused_at is not null as paused, coalesce(k.expires_at <= now(), false) as expired, d.id::text, d.name, d.state, d.host, d.port, d.database, d.schema_name as schema, d.ssl, k.username, k.password_encrypted,
+              k.user_id is null or exists (select from tabloom.members m join tabloom.users u on u.id = m.user_id where m.database_id = k.database_id and m.user_id = k.user_id and u.active) as here, k.paused_at is not null as paused, coalesce(k.expires_at <= now(), false) as expired,
+              -- 換過金鑰時，舊的只用到 old_until。
+              to_json(least(k.expires_at, case when k.token_hash <> $1 then k.old_until end)) #>> '{}' as until, d.id::text, d.name, d.state, d.host, d.port, d.database, d.schema_name as schema, d.ssl, k.username, k.password_encrypted,
               coalesce(k.used_at < now() - interval '1 minute', true) as stale
          from tabloom.keys k join tabloom.databases d on d.id = k.database_id where k.token_hash = $1 or (k.old_hash = $1 and k.old_until > now())`, [hashToken(token)])
     if (!k) return null
@@ -780,7 +782,7 @@ export class Databases {
     if (k.user) await this.#fitKey(k.id, k.key, k.user, k.limits)
     if (k.stale) await this.#db.query('update tabloom.keys set used_at = now() where id = $1', [k.key])
     const pool = this.#connect(`${k.id}/${k.username}`, k, () => ({ username: k.username, password: this.#decrypt(k.password_encrypted, k.id, k.username) }))
-    return { key: k.key, database: k.id, pool, schema: k.schema }
+    return { key: k.key, database: k.id, pool, schema: k.schema, until: k.until }
   }
 
   /** 查過不必調整的，內容沒變就不用再算。 */
