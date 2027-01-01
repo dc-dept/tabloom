@@ -1,15 +1,16 @@
+import type { Handed, LinkAsk, LinkNews, Links } from './integration.ts'
 import type { AccessKey, AiNews, AppAccount, AppConnection, Arrived, CellValue, Change, KeyChange, KeyPreview, KeySettings, MadeTable, MemberKey, Missing, MyAi, Program, ProgramNews, ProgramSettings, RowLimit } from '../types.ts'
 
 export type KeyBody = { name?: string; tables: string[]; limits?: Record<string, RowLimit> }
 
 export interface AiApi {
   'GET /databases/:db/accounts': { gives: { accounts: AppAccount[]; canCreateAccounts: boolean } }
-  'POST /databases/:db/accounts': { sends: { name: string; access: AppAccount['access'] }; gives: { connection: AppConnection; unshared: string[] } }
+  'POST /databases/:db/accounts': { sends: { name: string; access: AppAccount['access']; /** 沒有寫就沒有期限。 */ days?: number }; gives: { connection: AppConnection; unshared: string[] } }
   'POST /databases/:db/accounts/:id/password': { gives: AppConnection }
   'PATCH /databases/:db/accounts/:id': { sends: { name: string; access: AppAccount['access']; /** 原本不給它看，現在開放的表。 */ open?: string[] }; gives: { unshared: string[] } }
   'DELETE /databases/:db/accounts/:id': {}
   'GET /databases/:db/keys': { gives: AccessKey[] }
-  'POST /databases/:db/keys': { sends: KeyBody & { name: string }; gives: { token: string } }
+  'POST /databases/:db/keys': { sends: KeyBody & { name: string; /** 沒有寫就沒有期限。 */ days?: number }; gives: { token: string } }
   'POST /databases/:db/keys/preview/:table': { sends: RowLimit; gives: { total: number; visible: number } }
   'PUT /databases/:db/keys/:id': { sends: KeyBody }
   'POST /databases/:db/keys/:id/token': { gives: { token: string } }
@@ -43,4 +44,17 @@ export interface AiApi {
   'DELETE /databases/:db/programs/:id': {}
   'POST /databases/:db/programs/:id/take': {}
   'POST /databases/:db/tables/:table/apart': {}
+  'GET /databases/:db/integrations': { gives: Links }
+  'GET /databases/:db/integrations/news': { gives: LinkNews[] }
+  /** of 是改已經接好的那一個；made 是當場就做好的。 */
+  'POST /databases/:db/integrations': { sends: { ask: LinkAsk; of?: string }; gives: { id: string; made: string | null } }
+  'PUT /databases/:db/integrations/:id': { sends: { ask: LinkAsk }; gives: { id: string; made: string | null } }
+  'DELETE /databases/:db/integrations/:id': {}
+  'POST /databases/:db/integrations/:id/approve': { gives: { made: string | null } }
+  'POST /databases/:db/integrations/:id/refuse': { sends: { reply: string } }
+  /** 金鑰只在這裡出現一次，而且只給保管的人。 */
+  'POST /databases/:db/links/:kind/:id/token': { sends: { keep: boolean }; gives: Handed }
+  'POST /databases/:db/links/:kind/:id/extend': { sends: { days: number }; gives: { waiting: boolean } }
+  'POST /databases/:db/links/:kind/:id/:act': {}
+  'DELETE /databases/:db/links/:kind/:id': { gives: { leftover: string[] } }
 }

@@ -7,7 +7,7 @@ import { doneText } from '../row/next.ts'
 import { useCards, usePhone } from '../ui/phone.ts'
 import { canArrange, canGate, canKeep, type Database, type Table, type ViewKind } from '../../../shared/types.ts'
 
-export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTable' | 'import' | 'templates' | 'members' | 'accounts' | 'display' | 'myKeys' | 'programs' | 'users' | 'groups' | 'relations' | 'about' | 'platform' | 'org' | 'access'
+export type HelpAction = 'find' | 'todo' | 'ask' | 'paste' | 'example' | 'newTable' | 'import' | 'templates' | 'members' | 'accounts' | 'display' | 'myKeys' | 'programs' | 'users' | 'groups' | 'relations' | 'about' | 'platform' | 'org' | 'access' | 'links'
 
 interface Guide {
   title: string
@@ -209,6 +209,10 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
     database.owner && {
       title: '檢查誰還能用這些資料', also: '權限 調部門 離職 紀錄', open: { action: 'access', label: '打開權限檢查' },
       steps: ['有人調部門後，你另外開給他的權限會請你確認，14 天內沒有確認就先停用。', '選「留著」或「不再給」，按下面的確認。很久沒用的也會列在這裡。', '按「變動紀錄」，看得到每次權限是誰改的、什麼時候、為什麼。'],
+    },
+    {
+      title: '讓別的系統接進來', also: '對接 串接 介接 API 金鑰 申請 核可 報表工具', open: { action: 'links', label: '打開「系統對接」' },
+      steps: ['按「申請對接」，寫哪個系統、要做什麼，選它能用哪些表、哪幾欄。', '一般的表馬上能用；重要的表要等負責的人核可。金鑰由你自己拿，別人看不到。', '同一頁看得到誰在用、哪天到期。換金鑰時舊的還能用 7 天，對方不會中斷。'],
     },
     editable && !hosted && {
       title: '讓我寫的程式把資料寫進來', also: 'API 金鑰 自動 上傳 RD Python 建表', open: { action: 'programs', label: '打開「讓程式寫入」' },
