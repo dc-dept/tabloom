@@ -12,6 +12,7 @@ export const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> 
   'GET /api/v1/access': ['key'], 'POST /api/v1/access/report': ['key', { day: '2027-01-01', tables: [], outside: [] }], 'GET /api/v1/connect': ['key'], 'POST /api/v1/connect': ['key', { way: 'account', system: 'x', purpose: 'x' }],
   'GET /api/me': ['open'], 'PUT /api/me/display': ['me', { mode: 'dark', size: 100, density: 'normal', theme: null }], 'PUT /api/me/toured': ['me', { chapter: null }], 'GET /api/me/ai': ['me'], 'PUT /api/me/ai': ['me', { on: false }], 'PUT /api/brand': ['admin', { name: '', color: null, logo: null }], 'POST /api/login': ['open'], 'GET /api/auth/oidc/login': ['open'],
   'GET /api/playground': ['admin'], 'POST /api/playground/reset': ['admin', { tables: [] }],
+  'GET /api/restored': ['me'], 'POST /api/restored': ['me', { give: [], leave: [] }],
   'GET /api/backup': ['admin'], 'PUT /api/backup': ['admin'],
   'GET /health': ['open'], 'GET /assistant.json': ['open'], 'POST /api/auth/launch': ['open'], 'POST /api/invite/check': ['open'], 'POST /api/invite/accept': ['open'],
   'GET /api/users': ['admin'], 'POST /api/users/invite': ['admin', { email: 'owner@example.com', admin: true }], 'GET /api/users/:id/duties': ['admin'], 'PATCH /api/users/:id': ['admin', { active: false, admin: true }],

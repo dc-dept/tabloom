@@ -11,19 +11,25 @@ export POSTGRES_INITDB_ARGS='-c dynamic_shared_memory_type=mmap'
 start=(postgres -c max_connections=200 -c max_wal_size=512MB -c autovacuum_vacuum_scale_factor=0.01)
 
 swap() {
-  [ -f "$disk/restore/.ready" ] || return 0
-  # 停在一半時，下一次從這裡接著做。
-  if [ -d "$PGDATA" ]; then rm -rf "$disk/before-restore"; mv "$PGDATA" "$disk/before-restore"; fi
-  mv "$disk/restore" "$PGDATA"
-  rm -f "$PGDATA/.ready"
+  # 停在一半時，下一次從這裡接著做；下面的都做完才拿掉 .ready，不會有權限沒有比對過就開放。
+  if [ -f "$disk/restore/.ready" ]; then
+    if [ -d "$PGDATA" ]; then rm -rf "$disk/before-restore"; mv "$PGDATA" "$disk/before-restore"; fi
+    mv "$disk/restore" "$PGDATA"
+  elif [ ! -f "$PGDATA/.ready" ]; then return 0; fi
   local quiet="-c listen_addresses='' -c max_connections=200"
   # 密碼照現在的設定，不是備份當時的；備份當時的登入一律失效，否則之後停用或換掉的人又能進來。
   # 換上的記號每次不同，畫面靠它分辨是還原了，還是換回原本的（server/platform/backup.ts）。
+  # restored_now 是還原前的權限，tabloom 啟動時用來比對（server/platform/restored.ts）；內容很長，所以從標準輸入送。
   if pg_ctl -s -w -t 600 -D "$PGDATA" -o "$quiet" start \
-    && PGPASSWORD='' psql -X -q -U postgres -d tabloom -v ON_ERROR_STOP=1 -v password="$PGPASSWORD" -v mark="$(cat /proc/sys/kernel/random/uuid)" --single-transaction \
-      <<< "alter role tabloom password :'password'; alter role tabloom_admin password :'password'; delete from tabloom.sessions; comment on schema backup is :'mark';"
+    && {
+      echo "alter role tabloom password :'password'; alter role tabloom_admin password :'password'; delete from tabloom.sessions; comment on schema backup is :'mark';"
+      echo 'set role tabloom; create table if not exists tabloom.restored_now (at timestamptz not null default now(), now jsonb); delete from tabloom.restored_now;'
+      if [ -s "$PGDATA/.now" ]; then echo "insert into tabloom.restored_now (now) values (convert_from(decode('$(base64 -w 0 "$PGDATA/.now")', 'base64'), 'UTF8')::jsonb);"
+      else echo 'insert into tabloom.restored_now (now) values (null);'; fi
+    } | PGPASSWORD='' psql -X -q -U postgres -d tabloom -v ON_ERROR_STOP=1 -v password="$PGPASSWORD" -v mark="$(cat /proc/sys/kernel/random/uuid)" --single-transaction -f -
   then
     pg_ctl -s -w -t 600 -D "$PGDATA" -m fast stop
+    rm -f "$PGDATA/.now" "$PGDATA/.ready"
     echo '已還原備份。'
   else
     pg_ctl -s -D "$PGDATA" -m immediate stop || true

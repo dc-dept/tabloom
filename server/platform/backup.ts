@@ -60,8 +60,8 @@ export class Backup {
     return read(tx)
   }
 
-  /** 檢查過才會換上；回傳後資料庫會重新啟動。 */
-  async restore(file: Readable) {
+  /** 檢查過才會換上；回傳後資料庫會重新啟動。switching 是確定要換上的時候。 */
+  async restore(file: Readable, switching = () => {}) {
     await this.#run(async (tx) => {
       const { rows: [before] } = await tx.query<State>(STATE)
       const save = (piece: Buffer) => tx.query('insert into backup.incoming (data) values ($1)', [piece.toString('base64')])
@@ -76,7 +76,7 @@ export class Backup {
         throw new UserError('這個檔案不完整，或不是這裡下載的備份。沒有還原，現在的內容不受影響。')
       })
       return before!
-    }).then((before) => this.#restarted(before))
+    }).then((before) => { switching(); return this.#restarted(before) })
   }
 
   /** 等資料庫換上備份、重新啟動完成。 */
