@@ -1,6 +1,7 @@
 import { isBorrowed, type CellValue, type Filter, type Row, type Table } from '../../shared/types.ts'
 import type { Catalog } from '../table/catalog.ts'
 import type { Db } from '../db.ts'
+import { dates, Text } from '../ask/askWords.ts'
 import { codeField, listRows } from '../row/rows.ts'
 
 // 他說的話對得上好幾筆時，AI 常常自己挑一筆就送。這裡用它抄下的那一句，看同一張表還有沒有別筆也說得通。
@@ -14,14 +15,17 @@ function common(a: string, b: string) {
 }
 
 /** 還有哪幾筆也符合這句話；changed 是要改成的內容，不能拿來認是哪一筆。看得到的範圍由 db 的帳號決定。 */
-export async function alsoFits(db: Db, cat: Catalog, table: Table, row: Row, source: string, changed: Record<string, CellValue>): Promise<string[]> {
+export async function alsoFits(db: Db, cat: Catalog, table: Table, row: Row, source: string, changed: Record<string, CellValue>, /** 對話裡說的，才知道「上個月」是哪一段。 */ today?: string): Promise<string[]> {
   const said = source.toLowerCase(), label = table.fields.find((f) => f.name === table.labelField), code = codeField(table)?.name
   const filters: Filter[] = []
   for (const f of table.fields) {
     if (isBorrowed(f) || f.formula || f.primaryKey || !['text', 'select', 'link'].includes(f.kind)) continue
     const value = f.kind === 'link' ? row.labels?.[f.name] : row.values[f.name], text = typeof value === 'string' ? value.trim() : ''
-    if (text.length < 2 || !said.includes(text.toLowerCase()) || changed[f.name] === row.values[f.name]) continue
-    filters.push({ field: f.name, op: 'is', value: text })
+    if (text.length < 2 || changed[f.name] === row.values[f.name]) continue
+    if (said.includes(text.toLowerCase())) { filters.push({ field: f.name, op: 'is', value: text }); continue }
+    // 連到的名稱常常只說一半：「日文課」是「商用日文」。只說「商用」時，商用英文也還在裡面。
+    const part = f.kind === 'link' ? common(text, source) : ''
+    if (part.length > 1) filters.push({ field: f.name, op: 'contains', value: part })
   }
   // 名稱只說了一半，例如「散熱風扇」可能是模組也可能是濾網。
   if (label?.kind === 'text' && !filters.some((f) => f.field === label.name || f.field === code)) {
@@ -29,6 +33,11 @@ export async function alsoFits(db: Db, cat: Catalog, table: Table, row: Row, sou
     if (part.length > 1) filters.push({ field: label.name, op: 'contains', value: part })
   }
   if (!filters.length) return []
+  // 「十二月叫的那張」：那一筆有一個日期就在那段時間裡時，別筆的同一欄也要在才算符合。
+  if (today) for (const { lo, hi } of dates(new Text(source), today)) {
+    const at = lo && hi && table.fields.find((f) => f.kind === 'date' && !isBorrowed(f) && !f.formula && !(f.name in changed) && typeof row.values[f.name] === 'string' && lo <= String(row.values[f.name]) && String(row.values[f.name]) <= hi)
+    if (at) filters.push({ field: at.name, op: 'gte', value: lo }, { field: at.name, op: 'lte', value: hi })
+  }
   const { rows } = await listRows(db, cat, table, { match: 'all', filters, search: '', sorts: [], limit: 6, offset: 0 }, { email: '' })
   const nameOf = (r: Row) => String((label && (r.labels?.[label.name] ?? r.values[label.name])) ?? ''), others = rows.filter((r) => r.id !== row.id)
   // 寫著別筆的編號時是另一回事：送出去，由本人在確認的畫面換成對的那一筆。

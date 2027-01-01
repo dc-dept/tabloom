@@ -3,7 +3,7 @@
 //   node ux/answers/run.ts tools 4700                         AI 看得到的說明與工具
 //   node ux/answers/run.ts call 4700 query_table '{"table":"設備"}'
 //   ASK_DATABASE_URL=… node ux/answers/run.ts score 回答.jsonl …   每行 {"n":1,"answer":"…","sure":true}；sure 是 AI 自己說有沒有把握
-// 資料的邊界（edge.ts，沒有記錄、不在期間內、看不到、問題本身不對）：serve 4700 edge、questions a、truth a（回答由沒參與開發的人照 truth 逐題讀過才算）
+// 資料的邊界（edge.ts，沒有記錄、不在期間內、看不到、問題本身不對）：serve 4700 edge（要考修改寫 edit）、questions a、truth a（回答由沒參與開發的人照 truth 逐題讀過才算）
 // 讓沒看過程式與這個資料夾的 AI 作答，只給它 tools 與 call。
 import { readFileSync, writeFileSync } from 'node:fs'
 import { createPool } from '../../server/db.ts'
@@ -19,8 +19,9 @@ const rpc = async (port: string, method: string, params: object = {}) => {
   return result
 }
 if (what === 'serve' && ASK_DATABASE_URL) {
-  if (args[1] === 'edge') goBack()
-  const port = args[0] ?? '4700', bank = await (args[1] === 'edge' ? openEdge : openBank)(ASK_DATABASE_URL)
+  const edit = args[1] === 'edit'
+  if (edit || args[1] === 'edge') goBack()
+  const port = args[0] ?? '4700', bank = await (edit || args[1] === 'edge' ? openEdge(ASK_DATABASE_URL, edit) : openBank(ASK_DATABASE_URL))
   writeFileSync(keyFile(port), bank.token, { mode: 0o600 })
   await bank.app.listen({ port: Number(port), host: '127.0.0.1' })
   console.log(`開好了：${port}`)

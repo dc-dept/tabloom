@@ -73,8 +73,8 @@ export async function openSite(url: string) {
   const table = (name: string, fields: object[], note?: object) => send('POST', `/${id}/tables`, { name, fields }).then(() => note && send('PUT', `/${id}/tables/${name}/notes`, { fields: {}, ...note }))
   const add = async (name: string, values: Record<string, string | null>) => (await send<{ id: string }>('POST', `/${id}/tables/${name}/rows`, { values })).id
   const text = (name: string) => ({ name, kind: 'text' }), number = (name: string) => ({ name, kind: 'number' }), date = (name: string) => ({ name, kind: 'date' })
-  const keyFor = async (tables: string[]) => {
-    const { token } = await send('POST', `/${id}/my-keys`, { name: '考題', tables, write: false, create: false, days: 30 }, 'reader')
+  const keyFor = async (tables: string[], write = false) => {
+    const { token } = await send('POST', `/${id}/my-keys`, { name: '考題', tables, write, create: false, days: 30 }, 'reader')
     const tool = async (name: string, args: object = {}) => {
       const { result, error } = (await app.inject({ method: 'POST', url: '/mcp', headers: { host: 'localhost:3000', authorization: `Bearer ${token}` }, payload: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } } })).json()
       if (error || result.isError) throw new Error(error?.message ?? result.content[0].text)
@@ -82,9 +82,9 @@ export async function openSite(url: string) {
     }
     return { app, token: token as string, tool, truth: truthOf(pool), close: async () => { await app.close(); await pool.end() } }
   }
-  /** 只來查的同事；回傳他的編號。 */
-  const join = async () => {
-    await send('POST', `/${id}/members`, { email: 'reader@example.com', access: 'view' })
+  /** 來查的同事，也可以讓他能改；回傳他的編號。 */
+  const join = async (access: 'view' | 'edit' = 'view') => {
+    await send('POST', `/${id}/members`, { email: 'reader@example.com', access })
     const { members } = await send('GET', `/${id}/members`)
     return members.find((m: { email: string }) => m.email === 'reader@example.com').userId as string
   }
