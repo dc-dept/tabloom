@@ -122,6 +122,49 @@ test('刪掉的料救回來時，跟著刪掉或變空白的用量也接回來�
   } finally { await use('set null') }
 })
 
+test('負責人救回別人刪的、合併後把看不到的用量改回來，會繞一圈的也擋下，不說看不到的是什麼', async () => {
+  const P = at('tables', '料件'), T = at('tables', '用料表'), q = async (sql: string) => (await pool.query(sql.replaceAll('@', `${SCHEMA}.`))).rows
+  const state = async () => [(await q('select id from @"料件" where id > 100 order by 1')).map((r) => r.id), (await q('select "上層" || \'-\' || "用料" as l from @"用料表" where "上層" > 100 or "用料" > 100 order by 1')).flatMap((r) => r.l ?? [])]
+  const clear = () => q('delete from @"用料表" where "上層" > 100 or "用料" > 100 or "上層" is null or "用料" is null; delete from @"料件" where id > 100')
+  const { auth } = made, { body: { token } } = await send('POST', at('members'), { email: 'keeper@example.com', access: 'edit' })
+  cookies.keeper = `tabloom_session=${(await auth.acceptInvite(token, 'test-password-3')).token}`
+  const keeper = (await send('GET', at('members'))).body.members.find((m: { email: string }) => m.email === 'keeper@example.com').userId
+  await send('PUT', at('tables', '料件', 'check'), { every: 90, who: 'keeper@example.com' })
+  try {
+    await q('insert into @"料件" (id, "品名") overriding system value values (101, \'甲\'), (102, \'乙\'), (103, \'丙\'); insert into @"用料表" ("上層", "用料", "用量") values (101, 102, 1), (103, 101, 1)')
+    expect((await send('POST', `${P}/changes`, { remove: ['101'] })).status).toBe(200)
+    const added = await send('POST', `${T}/rows`, { values: line(102, 103, 1) })
+    const [kept] = (await send('GET', `${P}/trash`, undefined, 'keeper')).body, rescue = () => send('POST', `${P}/changes`, { restore: [kept.id], whole: true }, 'keeper')
+    expect(kept).toMatchObject({ label: '甲', by: 'owner@example.com' })
+    const back = await rescue()
+    expect([back.status, back.body.error]).toEqual([409, expect.stringContaining('繞一圈')])
+    expect(await state()).toEqual([[102, 103], ['102-103']])
+    await send('POST', `${T}/changes`, { remove: [added.body.id] })
+    expect((await rescue()).status).toBe(200)
+    expect(await state()).toEqual([[101, 102, 103], ['101-102', '103-101']])
+    await clear()
+
+    // 看不到用料表的人合併料件：連結由系統改，合併的當下與復原時都不能繞一圈。
+    expect((await send('PUT', at('members', keeper, 'limits', '用料表'), { match: 'all', filters: [], hidden: true })).status).toBe(200)
+    await q('insert into @"料件" (id, "品名") overriding system value values (101, \'甲\'), (102, \'乙\'), (103, \'甲\'), (104, \'丁\'); insert into @"用料表" ("上層", "用料", "用量") values (101, 102, 1), (102, 103, 1)')
+    const merge = () => send('POST', `${P}/merge`, { keep: '101', remove: ['103'], values: { 品名: '甲' } }, 'keeper')
+    const stopped = async (run: () => ReturnType<typeof send>) => {
+      const before = await state(), res = await run()
+      expect([res.status, JSON.stringify(res.body).match(/用料表|乙|丁|→/)?.[0], await state()]).toEqual([409, undefined, before])
+    }
+    await stopped(merge)
+    await q('delete from @"用料表" where "上層" > 100; insert into @"用料表" ("上層", "用料", "用量") values (103, 102, 1), (104, 103, 1)')
+    const done = await merge()
+    expect([done.status, await state()]).toEqual([200, [[101, 102, 104], ['101-102', '104-101']]])
+    // 別的程式直接寫入的，把連結改回來就會繞成一圈。
+    await q('insert into @"用料表" ("上層", "用料", "用量") values (102, 104, 1)')
+    const undo = () => send('POST', `${P}/changes`, done.body.undo, 'keeper')
+    await stopped(undo)
+    await q('delete from @"用料表" where "上層" = 102')
+    expect([(await undo()).status, await state()]).toEqual([200, [[101, 102, 103, 104], ['103-102', '104-103']]])
+  } finally { await clear() }
+})
+
 test('兩個人同時各加一半，只有一個存得進去', async () => {
   const T = at('tables', '用料表'), both = await Promise.all([send('POST', `${T}/rows`, { values: line(9, 11, 1) }), send('POST', `${T}/rows`, { values: line(11, 9, 1) })])
   expect(both.map((r) => r.status).toSorted()).toEqual([200, 409])

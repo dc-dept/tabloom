@@ -9,7 +9,7 @@ import { isMemberToken, repeated, unusedLines, suspicious, readItems, taken, typ
 import { PLAIN } from '../../shared/account/theme.ts'
 import { isEmail } from '../../shared/account/people.ts'
 import { writer } from './writing.ts'
-import { importantTables } from '../access/gates.ts'
+import { importantTables, tablesKeptBy } from '../access/gates.ts'
 import { readAsks } from './asks.ts'
 import { aiState, everywhere, startAi } from './aiAccess.ts'
 import { applyChange } from '../row/changes.ts'
@@ -330,7 +330,7 @@ export const outsideRoutes = (ctx: Context) => {
   const rescueFor = async (key: UsedKey, read: Caller['read'], name: string, ids?: string[]) => read(async ({ db, cat }) => {
     const { database, me } = key, table = find(cat, name)
     if (!table.can.delete || !table.restorable) throw new UserError(`「${name}」刪掉的資料，本人在這裡救不回來。`, 403)
-    const kept = await trash.keeping(db, cat, table, { database, user: me.id, every: await databases.owner(database) === me.id }, me.email)
+    const kept = await trash.keeping(db, cat, table, { database, user: me.id, every: await databases.owner(database) === me.id, keeps: await tablesKeptBy(pool, database, me.id, [name]) }, me.email)
     if (!ids) return { summary: kept.length ? `「${name}」最近 ${DAYS} 天刪掉、還救得回來的有 ${kept.length} 筆${kept.length >= 100 ? '以上，這裡列出最近的 100 筆' : ''}，最近刪的在前面。要救回時，把 id 寫在 ids 再叫一次。` : `「${name}」沒有本人救得回來的資料。只有 ${DAYS} 天內刪掉的救得回來；別人刪的，請問他或管理者。`,
       rows: kept.map((k) => ({ id: k.row, name: k.name, deletedAt: k.deletedAt, ...(k.by && { by: k.by }) })) }
     // 同一個編號刪過兩次時，救最近的那一次。

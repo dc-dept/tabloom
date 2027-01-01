@@ -192,7 +192,7 @@ export function RowDialogs({ parts }: { parts: TableParts }) {
         refresh()
       }} onRevert={async (update, remove) => { const { skipped } = await history.apply({ update, remove, revive: true }); say([update.length && `已把 ${update.length} 筆改回原本的內容`, remove.length && `${update.length ? '' : '已'}刪除新增的 ${remove.length} 筆`].filter(Boolean).join('，') + leftOut(skipped)); refresh() }} />}
       {modal?.type === 'past' && <PastDialog db={db} table={table} onClose={() => setModal(null)} />}
-      {modal?.type === 'trash' && <TrashDialog table={table} keeper={manager === null} onClose={() => setModal(null)} restore={async (restore) => { const done = await history.apply({ restore, whole: true }); setNotice(null); refresh(); return done }} />}
+      {modal?.type === 'trash' && <TrashDialog table={table} onClose={() => setModal(null)} restore={async (restore) => { const done = await history.apply({ restore, whole: true }); setNotice(null); refresh(); return done }} />}
       {confirming && <RemoveDialog table={table} tables={tables} {...confirming} onClose={() => setConfirming(null)} onConfirm={(change, along) => remove(confirming.rows, change, along)} />}
     </>
   )

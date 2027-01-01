@@ -21,7 +21,7 @@ function SavedMark() {
 }
 
 /** 自己看得到的範圍，用一句話說明。 */
-const limitText = ({ limit, fields }: Table) => conditionText(limit!, fields)
+const limitText = ({ limit, fields }: Table) => limit!.filters.length ? conditionText(limit!, fields) : '看得到哪幾筆，和這些內容所屬的那張表一樣'
 
 /** 最下面那一列：選了幾筆能做的事、筆數、新增，與完成後的訊息。 */
 export function TableFoot({ parts }: { parts: TableParts }) {

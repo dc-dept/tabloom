@@ -93,10 +93,15 @@ test('救回刪掉的資料：先列出來，再給連結；送出時還沒救�
   await ok('POST', at('tables', '零件', 'changes'), { remove: [row] })
   await ok('POST', at('tables', '零件', 'changes'), { remove: [hers] }, 'amy')
   const before = await count()
-  // 管理者看得到大家刪的，其他人只有自己刪的。
+  // 管理者看得到大家刪的，沒有負責這張表的人只有自己刪的。
   expect((await rescue(token)).structuredContent.rows).toEqual([{ id: hers, name: '皮帶', deletedAt: expect.any(String), by: 'amy@example.com' }, { id: row, name: '軸承', deletedAt: expect.any(String) }])
   expect((await rescue(amy)).structuredContent.rows).toEqual([{ id: hers, name: '皮帶', deletedAt: expect.any(String) }])
   expect((await rescue(amy, [row])).content[0].text).toContain('不在「零件」救得回來的清單裡')
+  // 這張表的負責人，別人刪的也找得到，和網頁上一樣。
+  for (const [who, found] of [['amy', [hers, row]], ['owner', [hers]]] as const) {
+    await ok('PUT', at('tables', '零件', 'check'), { every: 90, who: `${who}@example.com` })
+    expect((await rescue(amy)).structuredContent.rows.map((r: { id: string }) => r.id)).toEqual(found)
+  }
   expect((await rescue(await key('owner', { write: false }))).isError).toBe(true)
   const { state, link } = (await rescue(token, [row, hers])).structuredContent
   expect([state, await count()]).toEqual(['waiting', before])

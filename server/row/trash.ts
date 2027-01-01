@@ -1,7 +1,7 @@
 import { checkCircle } from './circle.ts'
 import type pg from 'pg'
 import { groupBy } from '../../shared/table/spread.ts'
-import type { CellValue, DeletedRow, Row, Table } from '../../shared/types.ts'
+import { seesAll, type CellValue, type Change, type DeletedRow, type Row, type Table } from '../../shared/types.ts'
 import type { Catalog } from '../table/catalog.ts'
 import { quote, transaction, type Db } from '../db.ts'
 import { UserError } from '../errors.ts'
@@ -13,8 +13,11 @@ import { collect, handsFor, MOST, putBack, seesAllOf, type Collected, type Deep,
 
 export const DAYS = 7
 
-/** every：這個資料庫的管理者，別人刪除的也看得到、能救回。 */
-export interface Owner { database: string; user: string; every?: boolean }
+/** every：這個資料庫的管理者，別人刪除的也看得到、能救回。keeps：他負責的表，那幾張也是。 */
+export interface Owner { database: string; user: string; every?: boolean; keeps?: ReadonlySet<string> }
+
+/** 別人從這張表刪除的，他能不能看到與救回：每一筆、每一欄都要本來就看得到。 */
+const seesOthers = (owner: Owner, table: Table) => (!!owner.every || !!owner.keeps?.has(table.name)) && seesAll(table)
 
 interface Payload {
   label: string | null
@@ -33,7 +36,10 @@ interface Payload {
   /** 連帶刪掉或變空白的（deep.ts）。system 是裡面有刪的人看不到的，只有系統能放回去，也不能說出來。 */
   deep?: Deep
   system?: true
+  /** 合併時由系統改到 into 那一筆的連結，要怎麼改回來；內容是他看不到的。 */
+  moved?: Moved
 }
+export interface Moved { into: string; links: NonNullable<Change['others']> }
 
 /** 牽連太多筆，備份不了。 */
 const TOO_MANY = `這次會牽連超過 ${MOST.toLocaleString()} 筆別的資料，系統備份不了，刪了就沒了，所以沒有刪。`
@@ -41,7 +47,7 @@ const TOO_MANY = `這次會牽連超過 ${MOST.toLocaleString()} 筆別的資料
 export type Fell = Collected['fell']
 
 /**
- * 刪除的資料加密後保留在設定資料庫，只有刪除的人和看得到整張表的管理者能復原，
+ * 刪除的資料加密後保留在設定資料庫，只有刪除的人，和看得到整張表的管理者與這張表的負責人能復原，
  * 其他人不會因此看到原本沒有權限的內容。
  */
 export class Trash {
@@ -72,7 +78,7 @@ export class Trash {
       const kept = rows.flatMap((r) => this.#open(r.payload, { ...owner, user: r.user_id }) ?? [])
       // 刪的時候看得到全部的人，現在不一定還看得到。
       // 這一筆自己連到他看不到的資料時，也要由系統接回，不然那一格會變空白。
-      needed ||= kept.some((p) => p.deep) || await this.#notManager(target, cat)
+      needed ||= kept.some((p) => p.deep || p.moved) || await this.#notManager(target, cat)
       system ||= kept.some((p) => p.system)
     }
     if (!needed) return null
@@ -111,7 +117,7 @@ export class Trash {
   }
 
   /** 刪除資料並保留一份；回傳保留的編號，無法復原的表格回傳 null。交易失敗時要用 forget 清掉。 */
-  async remove(tx: pg.PoolClient, cat: Catalog, table: Table, ids: string[], owner: Owner, /** 保留好之後、刪除之前要做的事：連著的一起刪時，先記下連結再刪它們，兩邊不管先救回哪一邊都接得回來。 */ between = async () => {}, more: { hands?: Hands | null; /** 已經確認過刪了就沒了。 */ forever?: boolean; /** 跟著刪掉的有哪些；在真的刪除之前呼叫。 */ fell?: (fell: Fell, trash: string[]) => Promise<void> } = {}): Promise<string[] | null> {
+  async remove(tx: pg.PoolClient, cat: Catalog, table: Table, ids: string[], owner: Owner, /** 保留好之後、刪除之前要做的事：連著的一起刪時，先記下連結再刪它們，兩邊不管先救回哪一邊都接得回來。 */ between = async () => {}, more: { hands?: Hands | null; moved?: Moved; /** 已經確認過刪了就沒了。 */ forever?: boolean; /** 跟著刪掉的有哪些；在真的刪除之前呼叫。 */ fell?: (fell: Fell, trash: string[]) => Promise<void> } = {}): Promise<string[] | null> {
     checkOpen(table)
     const pk = quote(table.primaryKey!)
     const key = `any($1::text[]::${cat.field(table, table.primaryKey!).pgType}[])`
@@ -177,7 +183,7 @@ export class Trash {
     const trash = saved.map((r) => r.id)
     try {
       await between()
-      const how = cat.deep.get(table.name), { hands } = more
+      const how = cat.deep.get(table.name), { hands, moved } = more
       // 他看不到的那一筆不在 kept 裡，後面會說已經不存在；不能先用管理者的身分去找。
       if (how && kept.length === ids.length) {
         const all = () => collect(tx, hands?.cat ?? cat, table.name, table.primaryKey!, kept.map((k) => k.id))
@@ -189,7 +195,10 @@ export class Trash {
           await this.forget(trash, owner)
           return null
         }
-        const extra = kept.flatMap(({ id }, i) => { const deep = found.of.get(id); return deep && (deep.rows.length || deep.links.length) ? [{ id: trash[i]!, payload: seal({ ...bare[i]!, deep, ...(how === 'system' && { system: true }) }) }] : [] })
+        const beside = (deep?: Deep) => !!deep && (deep.rows.length > 0 || deep.links.length > 0)
+        // 用好幾欄連的改不到留下的那一筆，不能合併之後就空白。
+        if (moved && kept.some(({ id }) => beside(found.of.get(id)))) throw new UserError('連著的資料有些系統沒辦法改連到留下的那一筆，所以都沒有動。請管理者處理。', 409)
+        const extra = kept.flatMap(({ id }, i) => { const deep = found.of.get(id), mine = moved?.links.length && !i; return mine || beside(deep) ? [{ id: trash[i]!, payload: seal({ ...bare[i]!, ...(beside(deep) && { deep }), ...(mine && { moved }), ...(how === 'system' && { system: true }) }) }] : [] })
         if (extra.length) await this.#db.query('update tabloom.trash t set payload = x.payload from unnest($1::bigint[], $2::bytea[]) as x(id, payload) where t.id = x.id', [extra.map((e) => e.id), extra.map((e) => e.payload)])
         if (found.fell.size) await more.fell?.(found.fell, trash)
       }
@@ -208,7 +217,7 @@ export class Trash {
   }
 
   async forget(ids: string[], owner: Owner) {
-    await this.#db.query('delete from tabloom.trash where id = any($1) and database_id = $2 and (user_id = $3 or $4)', [ids, owner.database, owner.user, !!owner.every])
+    await this.#db.query('delete from tabloom.trash where id = any($1) and database_id = $2 and (user_id = $3 or $4)', [ids, owner.database, owner.user, !!owner.every || !!owner.keeps?.size])
   }
 
   /** user 是刪除的那個人，內容用他的編號加密。 */
@@ -247,14 +256,25 @@ export class Trash {
     const { rows } = await this.#db.query<{ id: string; payload: Buffer; deleted_at: string; user_id: string; email: string }>(
       `select t.id::text, t.payload, to_json(t.deleted_at) #>> '{}' as deleted_at, t.user_id::text, u.email from tabloom.trash t join tabloom.users u on u.id = t.user_id
         where t.database_id = $1 and (t.user_id = $2 or $4) and t.table_oid = $3 and t.expires_at > now() and ($5::bigint[] is null or t.id = any($5)) order by t.id desc limit $6`,
-      [owner.database, owner.user, await tableOid(target, cat, table), !!owner.every && !table.limit?.filters.length, only, only ? null : 100])
+      [owner.database, owner.user, await tableOid(target, cat, table), seesOthers(owner, table), only, only ? null : 100])
     const kept = rows.flatMap((r) => {
       const payload = this.#open(r.payload, { ...owner, user: r.user_id })
       return payload ? [{ payload, row: { id: r.id, label: payload.label, deletedAt: r.deleted_at, ...(r.user_id !== String(owner.user) && { by: r.email }) } }] : []
     })
-    if (!kept.length || !table.limit?.filters.length) return kept
+    if (!kept.length || !table.limit) return kept
     // 刪除之後才受到限制的人，只列出現在還看得到的。
-    const maps = nameMaps(kept.map((k) => k.payload), await columnNames(target, cat.ref(table)))
+    const now = await columnNames(target, cat.ref(table))
+    // 明細表看得到哪幾筆，照寬表的那一筆現在看不看得到。
+    if (!table.limit.filters.length) {
+      const main = cat.cellsIn(table.name).find((c) => c.table.limit)
+      // 沒開放寬表的金鑰分不出來，就不列。
+      if (!main) return []
+      const link = [...now].find(([, name]) => name === main.cell.link)![0], of = (k: { payload: Payload }) => String(valueIn(k.payload, link))
+      const { rows: seen } = await target.query<{ id: string }>(`select ${quote(main.table.primaryKey!)}::text as id from ${cat.ref(main.table)} where ${quote(main.table.primaryKey!)}::text = any($1)`, [[...new Set(kept.map(of))]])
+      const ids = new Set(seen.map((r) => r.id))
+      return kept.filter((k) => ids.has(of(k)))
+    }
+    const maps = nameMaps(kept.map((k) => k.payload), now)
     const [u, r] = [table.name === 'u' ? 'v' : 'u', quote(table.name)]
     const { rows: seen } = await target.query<{ n: string }>(
       `select ${u}.n from unnest($1::text[], $2::text[]) with ordinality as ${u}(old, map, n), lateral ${populate(cat, table, u)} as ${r} where ${conditionOf(cat, table, table.limit, email)}`,
@@ -276,7 +296,7 @@ export class Trash {
       return rows.flatMap((r) => { const payload = this.#open(r.payload, { ...owner, user: r.user_id }); return payload ? [{ id: r.id, oid: Number(r.oid), user: r.user_id, at: r.at, payload }] : [] })
     }
     const oids = await tableOids(target, cat, cat.tables), tableAt = new Map([...oids].map(([name, oid]) => [oid, cat.table(name)]))
-    let edge = await read('id = any($2) and table_oid = $3 and (user_id = $4 or $5)', [trash, oids.get(table.name), owner.user, !!owner.every && !table.limit?.filters.length])
+    let edge = await read('id = any($2) and table_oid = $3 and (user_id = $4 or $5)', [trash, oids.get(table.name), owner.user, seesOthers(owner, table)])
     const seen = new Set(edge.map((k) => k.id)), all: Kept[] = []
     while (edge.length) {
       const next: Kept[] = []
@@ -314,7 +334,7 @@ export class Trash {
     const { rows } = await this.#db.query<{ payload: Buffer; user_id: string; deleted_at: string }>(
       `select payload, user_id::text, to_json(deleted_at) #>> '{}' as deleted_at from tabloom.trash
         where id = any($1) and database_id = $2 and (user_id = $3 or $5) and table_oid = $4 and expires_at > now() order by id`,
-      [trash, owner.database, owner.user, await tableOid(tx, cat, table), !!owner.every && !table.limit?.filters.length])
+      [trash, owner.database, owner.user, await tableOid(tx, cat, table), seesOthers(owner, table)])
     const payloads = rows.flatMap((r) => this.#open(r.payload, { ...owner, user: r.user_id }) ?? [])
     if (payloads.length !== trash.length) throw new UserError('這筆資料已經復原，或超過保留期限。', 404)
 
@@ -421,8 +441,9 @@ export class Trash {
         if (at?.primaryKey) await checkCircle(tx, cat, at, ids, at.fields.map((f) => f.name))
       }
     }
+    const moved = payloads.find((p) => p.moved)?.moved
     const same = names.filter((n) => table.fields.some((f) => f.name === n))
-    return { rows: restored.map((r) => ({ id: r.id, deletedAt: deletedAt.get(r.id)! })), back, lost, was: payloads.map((p, i) => ({ id: idOf(p), row: p.row, map: renamed[i]!, names: same })) }
+    return { rows: restored.map((r) => ({ id: r.id, deletedAt: deletedAt.get(r.id)! })), back, lost, ...(moved && { moved }), was: payloads.map((p, i) => ({ id: idOf(p), row: p.row, map: renamed[i]!, names: same })) }
   }
 
   /** 救回之後，哪幾欄和刪除前不一樣：連到的已經不在，或表上有別的系統加的程式改了內容。全部都放回去之後才比。 */
@@ -461,6 +482,8 @@ export interface Restored {
   back: { table: string; rows: { id: string; deletedAt: string }[] }[]
   /** 幾筆因為一定要連的對象已經不在，沒有放回去。 */
   lost: number
+  /** 合併時由系統改走的連結，要改回來；不能告訴他。 */
+  moved?: Moved
   /** 刪除前的內容，交給 differs 比對。 */
   was: { id: string; row: string; map: string; names: string[] }[]
 }
