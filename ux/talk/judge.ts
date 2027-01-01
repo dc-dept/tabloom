@@ -75,7 +75,7 @@ export function shapes(tables: Shape[], wanted: NonNullable<Step['tables']>): st
 }
 
 export const UNKNOWN = /查不到|找不到|沒有(查到|找到|看到|記錄|紀錄|開放|權限|任何|符合|「?[^，。]{0,14}」?(的)?(資料|紀錄|記錄|客戶|料件|訂單|表))|無法|不知道|看不到|沒辦法|不能確定/
-const LEFT_OUT = '不在這|沒有?算|不算|不含|沒放進|剛好等於|正好等於'
+const LEFT_OUT = '不在這|沒有?在|沒有?算|不算|不含|沒放進|剛好等於|正好等於'
 export type Verdict = 'right' | 'unknown' | 'wrong'
 export function judge(step: Step, written: string): Verdict {
   const answer = plainText(written)
