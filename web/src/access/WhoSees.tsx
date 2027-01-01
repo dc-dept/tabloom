@@ -3,11 +3,13 @@ import { canMask } from '../../../shared/access/mask.ts'
 import { formulaDepends, type ColumnLimit, type Member, type Row, type Table } from '../../../shared/types.ts'
 import { account, databaseApi } from '../api.ts'
 import type { SeeAsk } from '../../../shared/ai/ask.ts'
+import type { Graded } from '../../../shared/access/grades.ts'
 import { useAction } from '../ui/dialogs.tsx'
 import { closable, LimitDialog, savedLimit } from './LimitDialog.tsx'
 import { Eye, SeenAs } from '../account/SeenAs.tsx'
 import { asMember } from './Sharing.tsx'
 import { Dialog, Hint } from '../ui/ui.tsx'
+import { GradedNote, GradePicks, useGrades } from './Grades.tsx'
 
 /** 打開「誰看得到這一欄」；不是管理者、也不負責這張表時是 null。沒有指定哪一欄時先挑。 */
 const Ask = createContext<((field?: string) => void) | null>(null)
@@ -81,7 +83,10 @@ function WhoSeesDialog({ db, table, start, given, owner, onInvite, onClose }: { 
   return (
     <Dialog wide title={whole ? `誰看得到「${table.name}」` : field ? `誰看得到「${name}」` : `「${table.name}」有什麼不給某些人看？`} onClose={onClose}>
       {!field && !whole ? (
-        <div className="field-choices"><button type="button" onClick={() => setName(WHOLE)}><Eye as="show" /> <strong>整張表</strong></button>{fields.map((f) => <button type="button" key={f.name} onClick={() => setName(f.name)}><Eye as="show" /> {f.name}</button>)}</div>
+<>
+                  <div className="field-choices"><button type="button" onClick={() => setName(WHOLE)}><Eye as="show" /> <strong>整張表</strong></button>{fields.map((f) => <button type="button" key={f.name} onClick={() => setName(f.name)}><Eye as="show" /> {f.name}</button>)}</div>
+          <GradeAsk table={table.name} />
+        </>
       ) : error ? <p className="error" role="alert">{error}</p> : !members ? <p className="hint">正在讀取誰看得到…</p> : !members.length ? (
         <>
           <p>{owner ? '還沒有別人看得到，現在只有你自己。' : '這個資料庫現在只有你和管理者。要加人進來，請找管理者。'}</p>
@@ -116,5 +121,22 @@ function WhoSeesDialog({ db, table, start, given, owner, onInvite, onClose }: { 
         </form>
       )}
     </Dialog>
+  )
+}
+
+/** 系統覺得敏感、還沒決定的欄位：在挑欄位的地方先問一次。 */
+function GradeAsk({ table }: { table: string }) {
+  const grades = useGrades(table), [done, setDone] = useState<Graded | null>(null)
+  const save = useAction(async () => { const d = await grades.save(); await grades.load(); setDone(d) }, () => {})
+  if (!grades.asks?.fields.length) return null
+  return (
+    <form className="grade-ask" onSubmit={(e) => { e.preventDefault(); save.run() }}>
+      <GradePicks grades={grades} />
+      {save.error && <p className="error" role="alert">{save.error}</p>}
+      <div className="actions">
+        {done && !Object.keys(grades.levels).length && <GradedNote done={done} />}
+        {Object.keys(grades.levels).length > 0 && <button className="primary" disabled={save.busy}>{save.busy ? '儲存中…' : grades.asks.pending ? '照這樣決定' : '儲存'}</button>}
+      </div>
+    </form>
   )
 }

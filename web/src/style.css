@@ -3453,3 +3453,9 @@ button.soft:hover:not(:disabled) { border-color: var(--accent); background: var(
   .measures[data-chosen] nav, .measures:not([data-chosen]) :is(.measure-main, aside) { display: none; } .measure-back { display: block; justify-self: start; }
   .measure-number { font-size: 28px; } .pieces[data-two] { grid-template-columns: minmax(0, 1fr); gap: 4px; } .piece-op { text-align: center; line-height: 1; }
 }
+
+/* 可能是敏感資料的欄位：一欄一列，名稱與原因在左，三種看法在右。 */
+.grades { width: 100%; } .grades .who-sees { width: 100%; max-height: 32dvh; } .grades li { justify-content: space-between; }
+.grade-name { display: grid; min-width: 0; flex: 1 1 180px; } .grade-name .hint { margin: 0; font-size: 13px; }
+.grade-ask { display: grid; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.grade-ask .who-sees { max-height: none; }

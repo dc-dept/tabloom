@@ -1,0 +1,119 @@
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest'
+import type { GradeAsks, Graded } from '../shared/access/grades.ts'
+import type { Database, DatabaseContents } from '../shared/types.ts'
+import { createApp } from '../server/app.ts'
+import { createPool } from '../server/db.ts'
+import { dropRole } from '../server/access/roles.ts'
+
+// 系統覺得敏感的欄位由表的負責人決定：收起來的，透過群組進來的人看不到，個別邀請的人照舊。人與資料都是編造的。
+
+const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'
+const pool = createPool({ connectionString: TEST_URL })
+const SCHEMA = 'tabloom_grades', PEOPLE = ['amy', 'ben', 'cat', 'dan']
+const { hostname, port, pathname, username, password } = new URL(TEST_URL)
+const target = { name: '業務資料', host: hostname, port: Number(port), database: pathname.slice(1), schema: SCHEMA, ssl: 'disable', username, password }
+
+type Created = Awaited<ReturnType<typeof createApp>>
+let app: Created['app'], auth: Created['auth']
+let owner: string, db: string
+const ids: Record<string, string> = {}, who: Record<string, string> = {}
+
+async function send(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, payload?: object, cookie = owner) {
+  const res = await app.inject({ method, url: path, payload, headers: { host: 'localhost:3000', cookie } })
+  return { status: res.statusCode, body: res.json() }
+}
+async function ok<T = any>(...args: Parameters<typeof send>): Promise<T> {
+  const { status, body } = await send(...args)
+  expect([status, body.error]).toEqual([200, undefined])
+  return body
+}
+const url = (...parts: string[]) => ['/api/databases', db, ...parts.map(encodeURIComponent)].join('/')
+const T = '客戶名單'
+const asks = (by: string) => send('GET', url('tables', T, 'grades'), undefined, who[by] ?? owner)
+const decide = (by: string, levels: object) => send('PUT', url('tables', T, 'grades'), { levels }, who[by] ?? owner)
+/** 他看到的這張表：看得到的欄位，和遮住的欄位。 */
+const sight = async (name: string) => {
+  const t = (await ok<DatabaseContents>('GET', url('tables'), undefined, who[name])).tables.find((x) => x.name === T)!
+  return { fields: t.fields.map((f) => f.name).filter((n) => n !== 'id'), masked: (t.masked ?? []).map((m) => m.name) }
+}
+/** 把幾個人從個別邀請改成透過群組進來。 */
+const group = async (name: string, ...people: string[]) => {
+  const { id } = await ok('POST', '/api/groups', { name })
+  for (const n of people) await ok('DELETE', url('members', ids[n]!))
+  await pool.query('delete from tabloom.blocked')
+  await ok('POST', `/api/groups/${id}/people`, { emails: people.map((n) => `${n}@example.com`) })
+  await ok('POST', url('groups'), { group: id, access: 'view' })
+  return id as string
+}
+const ALL = ['客戶名稱', '電話', '金額', '身分證字號']
+
+beforeAll(async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  await pool.query('drop schema if exists tabloom cascade')
+  ;({ app, auth } = await createApp({ pool, secret: 'x'.repeat(32), url: 'http://localhost:3000' }))
+  const signUp = async (name: string, admin = false) => `tabloom_session=${(await auth.acceptInvite(await auth.invite(`${name}@example.com`, admin), 'correct horse battery')).token}`
+  owner = await signUp('owner', true)
+  for (const n of PEOPLE) who[n] = await signUp(n)
+  for (const u of await ok('GET', '/api/users')) ids[u.email.split('@')[0]] = u.id
+})
+beforeEach(async () => {
+  if (db) await ok('DELETE', `/api/databases/${db}`)
+  await pool.query(`drop schema if exists ${SCHEMA} cascade`)
+  for (const { rolname } of (await pool.query(`select rolname from pg_roles where rolname ~ '^tabloom_(group|${PEOPLE.join('|')})_'`)).rows) await dropRole(pool, rolname)
+  await pool.query(`create schema ${SCHEMA}; delete from tabloom.groups`)
+  db = (await ok<Database>('POST', '/api/databases', target)).id
+  for (const [n, access] of [['amy', 'edit'], ['ben', 'view'], ['cat', 'view'], ['dan', 'view']] as const) await ok('POST', url('members'), { email: `${n}@example.com`, access })
+  await ok('POST', url('tables'), { name: T, fields: [{ name: '客戶名稱', kind: 'text' }, { name: '電話', kind: 'text' }, { name: '金額', kind: 'number' }, { name: '身分證字號', kind: 'text' }] }, who.amy)
+  for (const [客戶名稱, 電話, 金額, 身分證字號] of [['大山商行', '0912-000-111', 1200, 'A123456789'], ['小河企業', '02-2345-0000', 800, 'B223456789']]) await ok('POST', url('tables', T, 'rows'), { values: { 客戶名稱, 電話, 金額, 身分證字號 } }, who.amy)
+})
+afterAll(async () => { await ok('DELETE', `/api/databases/${db}`); await pool.query(`drop schema ${SCHEMA} cascade`); await app.close(); await pool.end() })
+
+test('建議只給負責人與管理者看：客戶名稱與電話建議遮住，證件建議看不到，金額不用管', async () => {
+  for (const by of ['amy', 'owner']) {
+    const { status, body } = await asks(by) as { status: number; body: GradeAsks }
+    expect(status).toBe(200)
+    expect(Object.fromEntries(body.fields.map((f) => [f.name, f.level]))).toEqual({ 客戶名稱: 'mask', 電話: 'mask', 身分證字號: 'hide' })
+    expect(body.pending).toBe(3)
+    expect(body.fields.every((f) => f.decided === null && f.why.length > 0)).toBe(true)
+  }
+  for (const by of ['ben', 'cat']) {
+    expect((await asks(by)).status).toBe(403)
+    expect((await decide(by, { 客戶名稱: 'open' })).status).toBe(403)
+  }
+})
+
+test('負責人決定收起來：透過群組進來的人看不到，個別邀請的人照舊；之後才分享到的群組也一樣', async () => {
+  await group('業務部', 'dan')
+  expect(await sight('dan')).toEqual({ fields: ALL, masked: [] })
+  const { status, body } = await decide('amy', { 客戶名稱: 'mask', 電話: 'open', 身分證字號: 'hide' }) as { status: number; body: Graded }
+  expect([status, body]).toEqual([200, { changed: 1, skipped: [] }])
+  expect(await sight('dan')).toEqual({ fields: ['電話', '金額'], masked: ['客戶名稱'] })
+  expect(await sight('ben')).toEqual({ fields: ALL, masked: [] })
+  // 決定記下來了，不再問；電話說了大家看得到，也不再問。
+  const again = (await asks('amy')).body as GradeAsks
+  expect(again.pending).toBe(0)
+  expect(Object.fromEntries(again.fields.map((f) => [f.name, f.decided]))).toEqual({ 客戶名稱: 'mask', 電話: 'open', 身分證字號: 'hide' })
+  // 之後才分享到的群組，一進來就是收起來的。
+  await group('財務部', 'cat')
+  expect(await sight('cat')).toEqual({ fields: ['電話', '金額'], masked: ['客戶名稱'] })
+  // 負責人可以在「誰看得到」打開給某一個群組；別的群組不受影響。
+  const { rows: [share] } = await pool.query(`select 'group:' || s.id as id from tabloom.shares s join tabloom.groups g on g.id = s.group_id where g.name = '財務部'`)
+  await ok('PUT', url('members', share.id, 'limits', T), { match: 'all', filters: [] }, who.amy)
+  expect(await sight('cat')).toEqual({ fields: ALL, masked: [] })
+  expect(await sight('dan')).toEqual({ fields: ['電話', '金額'], masked: ['客戶名稱'] })
+})
+
+test('原本比較嚴的照舊；改回大家看得到不會自動打開', async () => {
+  const id = await group('業務部', 'dan')
+  const { rows: [share] } = await pool.query(`select 'group:' || id as id from tabloom.shares where group_id = $1`, [id])
+  await ok('PUT', url('members', share.id, 'limits', T), { match: 'all', filters: [], columns: { 客戶名稱: 'hide' } }, who.amy)
+  expect((await decide('amy', { 客戶名稱: 'mask', 金額: 'mask' })).body).toEqual({ changed: 1, skipped: [] })
+  expect(await sight('dan')).toEqual({ fields: ['電話', '身分證字號'], masked: ['金額'] })
+  expect((await decide('amy', { 客戶名稱: 'open', 金額: 'open' })).body).toEqual({ changed: 0, skipped: [] })
+  expect(await sight('dan')).toEqual({ fields: ['電話', '身分證字號'], masked: ['金額'] })
+  // 之後分享到的群組照最新的決定：都看得到。
+  await group('財務部', 'cat')
+  expect(await sight('cat')).toEqual({ fields: ALL, masked: [] })
+  expect((await decide('amy', { 沒有這欄: 'mask' })).status).toBe(409)
+  expect((await decide('amy', { 客戶名稱: 'secret' })).status).toBe(400)
+})

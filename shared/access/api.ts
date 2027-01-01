@@ -1,4 +1,5 @@
 import type { AccessEvent, AccessTodo, Review, ReviewAnswer, Whom } from '../account/org.ts'
+import type { GradeAsks, Graded, Level } from './grades.ts'
 import type { Sees } from './sharing.ts'
 import type { Access, AccessRequest, Awaiting, CellValue, Decided, GateConfig, GateSetup, Member, Members, MyRequest, RowLimit, Shared, StaleDraft, TableStage } from '../types.ts'
 
@@ -29,6 +30,8 @@ export interface AccessApi {
   'POST /databases/:db/members/:user/limits/:table/preview': { sends: RowLimit; gives: { total: number; visible: number } }
   'PUT /databases/:db/members/:user/limits/:table': { sends: RowLimit }
   'GET /databases/:db/tables/:table/people': { gives: { members: Member[] } }
+  'GET /databases/:db/tables/:table/grades': { gives: GradeAsks }
+  'PUT /databases/:db/tables/:table/grades': { sends: { levels: Record<string, Level> }; gives: Graded }
   'GET /databases/:db/sees': { gives: Sees }
   'POST /databases/:db/sees': { sends: { table: string; note: string } }
   'POST /databases/:db/sees/answer': { sends: { table: string; user: string; to: string; ok: boolean; reply?: string; limit?: RowLimit } }

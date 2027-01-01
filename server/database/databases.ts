@@ -10,6 +10,7 @@ import { createPool, prepare, quote, restructure, transaction, type Db } from '.
 import { syncGates, TEAM } from '../access/gates.ts'
 import { explainConnectError, UserError } from '../errors.ts'
 import { settle } from '../access/drafts.ts'
+import { cover, coveredIn } from '../access/grades.ts'
 import { applyLimit, detached, dropLimits, hiddenTables, limitedTables, openColumns, type Managed } from '../access/limits.ts'
 import { Catalog } from '../table/catalog.ts'
 import { ACCOUNT, GROUP, KEY, Meta } from '../table/meta.ts'
@@ -955,10 +956,16 @@ export class Databases {
    */
   async #restore(settings: pg.PoolClient, pool: pg.Pool, schema: string, id: string, ownerId: string, member: Managed, who: string, hidden: string[], open: string[] = []) {
     const meta = new Meta(settings, id, ownerId), before = (await settings.query('select from tabloom.past_limits where database_id = $1 and who = $2 limit 1', [id, who])).rowCount
-    if (!before && !hidden.length) return []
+    // 負責人決定收起來的欄位：透過群組進來的人不在名單上，一開始就看不到。個別邀請的人照邀請的人選的。
+    const graded = member.user.startsWith(GROUP) && (await settings.query(`select from tabloom.graded where database_id = $1 and level <> 'open' limit 1`, [id])).rowCount
+    if (!before && !hidden.length && !graded) return []
     return transaction(pool, async (tx) => {
       const cat = await Catalog.load(tx, schema, meta, null, true), all = (await reviveMember(settings, id, who, cat, tx)).filter((p) => !(p.limit.hidden && open.includes(p.table)))
       const past = [...all.filter((p) => !hidden.includes(p.table)), ...hidden.map((name) => ({ table: cat.table(name).name, limit: { match: 'all', filters: [], hidden: true } as RowLimit }))]
+      for (const [table, columns] of graded ? await coveredIn(settings, tx, cat, id) : []) {
+        const at = past.findIndex((p) => p.table === table), next = cover(past[at]?.limit, columns)
+        if (next) past.splice(at < 0 ? past.length : at, at < 0 ? 0 : 1, { table, limit: next })
+      }
       // 受限制的表不再由他負責，否則他看得到全部。
       if (!member.user.startsWith(GROUP)) await settings.query('delete from tabloom.managers where database_id = $1 and user_id = $2 and table_name = any($3)', [id, member.user, past.map((p) => p.table)])
       // 條件可能互相參照，所以先全部存好再套用。

@@ -554,6 +554,9 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/ask': () => [...each(['密客的訂單', '薪資是密P5的', '研發的訂單', '金額 9000 以上的訂單', '密備註', '尾牙'], (question): Attempt[] => [[[], { question, clock }]]), ...each(TABLES, (t): Attempt[] => [[[], { question: '密', table: t }], ...each(FILTERS, (f): Attempt[] => [[[], { question: 'x', table: t, plan: { ...plan, match: 'any', filters: [f] } }]]), ...each(PLANS, (p): Attempt[] => [[[], { question: 'x', table: t, plan: { ...plan, ...p } }]])])],
   'POST /api/databases/:db/find': () => ['密', '密客', '薪資', 'P5', '7777', '密P5 尾牙', '9876', '密刪', '迷客', '蜜背著', '密備駐', '甲 薪等', '活動 密'].flatMap((text): Attempt[] => [[[], { text }], [[], { text, near: true }]]),
   'GET /api/databases/:db/tables/:table/people': () => each(TABLES, (t) => [[[t]]]),
+  // 敏感欄位的建議與決定：只有負責那張表的人做得到；看不到的欄位不能拿來問。
+  'GET /api/databases/:db/tables/:table/grades': () => each(TABLES, (t) => [[[t]]]),
+  'PUT /api/databases/:db/tables/:table/grades': () => each(TABLES, (t): Attempt[] => [[[t], { levels: { 名稱: 'open' } }], [[t], { levels: { 薪等: 'hide' } }], [[t], { levels: { 密備註: 'mask' } }]]),
   'GET /api/databases/:db/sees': () => [[[]]],
   // 申請看一張表、替別人同意、說某個人還要留著：只有負責那張表的人做得到，做的事也不能透露內容。
   'POST /api/databases/:db/sees/answer': () => each(people(), (p) => each(TABLES, (table): Attempt[] => [[[], { table, user: ids.gone!, to: p, ok: true }], [[], { table, user: p.replace('group:', ''), to: p, ok: true, limit: limitBody }], [[], { table, user: p.replace('group:', ''), to: p, ok: false, reply: 'x' }]])),
