@@ -5,6 +5,7 @@ import { dropRole } from '../server/access/roles.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dueAfter, sameNumber } from '../server/measure/due.ts'
+import { fakeMail } from '../ux/smtp.ts'
 
 // 數字的算法：存起來、改、個人的說法、重測，以及四個指標（docs/scores.md）。資料都是編的。
 const TEST_URL = process.env.TEST_DATABASE_URL ?? 'postgres://tabloom:tabloom@localhost:5432/tabloom_test'
@@ -172,6 +173,37 @@ test('用到重要的表：要有人按同意，那張表的負責人也能反�
     await pool.query(`update tabloom.members set access = 'view' where user_id = $1`, [ids.vic])
     await ok('own', 'PUT', url('tables', '重做', 'gate'), { fields: [], add: false, del: false, only: null, people: [] }).catch(() => {})
     await pool.query('delete from tabloom.gates')
+  }
+})
+
+test('有人提出修改時寄信：看不到用到的表的人不會收到；送到了就開始算三天；決定了告訴提的人', async () => {
+  const mail = await fakeMail(), posted = await createApp({ pool, secret: 'x'.repeat(32), url: 'http://localhost:3000', mail: mail.options }), plain = app
+  const got = () => mail.mails.splice(0).map((m) => [m.to.split('@')[0], mail.textOf(m.data)] as const).toSorted(([a], [b]) => a!.localeCompare(b!))
+  app = posted.app
+  try {
+    const id = await make()
+    await ok('amy', 'PUT', url('measures', id), { base: 1, why: '還沒結案的不算', ...of(OTHER) })
+    await expect.poll(() => mail.mails.length).toBe(1)
+    const [[to, text]] = got() as [readonly [string, string]]
+    expect(to).toBe('kay')
+    expect(text).toContain('有人想改「有效工時」的算法')
+    expect(text).toContain('還沒結案的不算')
+    expect(text).toContain(`#${db}?measure=${id}`)
+    await expect.poll(async () => (await pool.query('select due from tabloom.measure_changes where measure_id = $1', [id])).rows[0].due).not.toBeNull()
+    await ok('kay', 'POST', url('measures', id, 'decide'), { change: (await detail('kay', id)).change!.id, ok: false, said: '先不改' })
+    await expect.poll(() => mail.mails.length).toBe(1)
+    expect(got()).toEqual([['amy', expect.stringContaining('先不改')]])
+
+    // 投入的修改由 non 與管理者同意；non 看不到重做，所以連有這個算法都不知道。
+    await ok('own', 'PUT', url('tables', '投入', 'gate'), { fields: [], add: true, del: true, only: null, people: [ids.non!, ids.kay!] })
+    await ok('amy', 'PUT', url('measures', id), { base: 1, why: '', ...of(OTHER) })
+    await expect.poll(() => mail.mails.length).toBe(2)
+    await new Promise((done) => setTimeout(done, 300))
+    expect(got().map(([who]) => who)).toEqual(['kay', 'own'])
+  } finally {
+    app = plain
+    await pool.query('delete from tabloom.gates')
+    await posted.app.close(); await mail.close()
   }
 })
 

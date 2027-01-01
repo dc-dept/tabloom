@@ -49,6 +49,7 @@ import { Pictures } from './row/pictures.ts'
 import { Comments } from './notify/comments.ts'
 import { MissingData } from './ai/missing.ts'
 import { Measures } from './measure/store.ts'
+import { canSee } from './measure/work.ts'
 import { Reports } from './care/reports.ts'
 import { Orders } from './database/orders.ts'
 import type { Provisioner } from './database/provision.ts'
@@ -177,10 +178,15 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
   }
   const reports = new Reports(pool, secret)
   const missing = new MissingData(pool, secret)
+  const sender = new Sender(post, mail)
   const measures = new Measures(pool, secret, async (database) => {
     const { pool: db, schema, user } = await databases.manager(database)
     return { database, user, db, cat: await Catalog.load(db, schema, metaOf(pool, database, user)), access: null, manager: true }
-  })
+  }, sender.mails ? async (database, users, measure, title, lines) => {
+    // 看不到用到的表的人不知道有這個算法，信裡也不能說。
+    const sees = await Promise.all(users.map((u) => openAs(database, u).then(({ cat }) => canSee(cat, measure.recipe), () => false)))
+    return (await tellPeople(database, users.filter((_, i) => sees[i]), { title, lines: lines.map((text) => ({ text })), more: '這封信由 tabloom 自動寄出。', link: { text: '看算法', url: `${url.replace(/\/+$/, '')}/#${database}?measure=${measure.id}` } })).length
+  } : null)
   const comments = new Comments(pool, secret)
   const requests = new Requests(pool)
   const orders = new Orders(pool)
@@ -194,7 +200,6 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
   const sorting = new Sorting(pool, platform !== null)
   const registrar = new Registrar(pool, databases)
   const handoff = new Handoff(pool, prefs)
-  const sender = new Sender(post, mail)
   const idle = new Idle(pool, managed, () => registrar.policy(), sender.mails ? async (user, db, message) => {
     const { rows: [u] } = await pool.query<{ email: string }>('select email from tabloom.users where id = $1 and active', [user])
     if (u) await sender.email(u.email, message(`${url.replace(/\/+$/, '')}/#${db}`), [2_000, 10_000])

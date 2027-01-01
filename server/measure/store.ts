@@ -24,7 +24,8 @@ interface Row extends Content {
 interface ChangeRow extends Content { id: string; measure: string; base: number; user_id: string | null; by: string | null; ai: boolean; why: string; zone: string; at: string; auto: boolean; told: string | null; due: string | null; held: Held | null; state: string; said: string }
 
 /** 告訴這幾位；回傳送到了幾位。沒有的時候，打開「要處理的」看到才算送到。 */
-export type Notify = (database: string, users: string[], measure: string, title: string, lines: string[]) => Promise<number>
+/** 寄給看得到這個算法的人；回傳送到幾位。 */
+export type Notify = (database: string, users: string[], measure: { id: string; recipe: Recipe }, title: string, lines: string[]) => Promise<number>
 
 const MAX = 300, WORDS = 200, CHECKS = 100, NAME = 60
 const BUSY = '這個算法剛剛有人改過。請看過現在的算法，再改一次。'
@@ -237,9 +238,9 @@ export class Measures {
         await this.#version(tx, id, m.n + 1, c, { user: c.user_id, ai: c.ai, why: c.why })
       } else if (!m.n) { await tx.query('delete from tabloom.measures where id = $1', [id]); return null }
       await tx.query('update tabloom.measure_changes set state = $2, said = $3, decided_by = $4, decided_at = now() where id = $1', [c.id, ok ? 'taken' : mine ? 'withdrawn' : 'refused', said.trim(), at.user])
-      return { ...c, name: m.name }
+      return { ...c, name: m.name, measure: { id, recipe: m.n ? m.recipe : c.recipe } }
     })
-    if (c?.user_id && c.user_id !== at.user) void this.#notify?.(at.database, [c.user_id], id, ok ? `「${c.name}」換成你提的算法了` : `「${c.name}」沒有照你提的改`, said.trim() ? [said.trim()] : []).catch((e: Error) => console.error(`沒有送出算法的通知：${e.message}`))
+    if (c?.user_id && c.user_id !== at.user) void this.#notify?.(at.database, [c.user_id], c.measure, ok ? `「${c.name}」換成你提的算法了` : `「${c.name}」沒有照你提的改`, said.trim() ? [said.trim()] : []).catch((e: Error) => console.error(`沒有送出算法的通知：${e.message}`))
   }
 
   /** 換負責人或名稱。 */
@@ -382,16 +383,16 @@ export class Measures {
         await this.#version(tx, measure, m.n + 1, c, { user: c.user_id, ai: c.ai, why: c.why })
         await tx.query(`update tabloom.measure_changes set state = 'taken', decided_at = now() where id = $1`, [id])
       }
-      return { m, held }
+      return { m, held, by: c.user_id }
     })
-    if (done) void this.#tell(database, done.m, [], null, done.held ? `「${done.m.name}」的修改沒有自動換新，請你決定` : `「${done.m.name}」換成新的算法了`, [done.held === 'worse' ? '原本算對的題目，改了以後會變錯。' : done.held ? '改了以後算不出來。' : '三個工作天沒有人反對。需要的話可以改回來。'])
+    if (done) void this.#tell(database, done.m, [], null, done.held ? `「${done.m.name}」的修改沒有自動換新，請你決定` : `「${done.m.name}」換成新的算法了`, [done.held === 'worse' ? '原本算對的題目，改了以後會變錯。' : done.held ? '改了以後算不出來。' : '三個工作天沒有人反對。需要的話可以改回來。'], done.by)
   }
 
   /** 告訴負責人、用到的重要的表的負責人與代理人；都不在時告訴資料庫的管理者。回傳送到了沒有。 */
-  async #tell(database: string, m: Pick<Row, 'id' | 'name' | 'owner_id' | 'owner'>, gates: GateRow[], except: string | null, title: string, lines: string[]) {
+  async #tell(database: string, m: Pick<Row, 'id' | 'name' | 'owner_id' | 'owner' | 'recipe'>, gates: GateRow[], except: string | null, title: string, lines: string[], also: string | null = null) {
     if (!this.#notify) return false
     const { rows: [d] } = await this.#db.query<{ owner: string }>('select owner_id::text as owner from tabloom.databases where id = $1', [database])
-    const people = [...new Set([...(m.owner && m.owner_id ? [m.owner_id] : [d!.owner]), ...gates.flatMap((g) => g.approvers.map((a) => a.user))])].filter((u) => u !== except)
-    return people.length > 0 && await this.#notify(database, people, m.id, title, lines).catch((e: Error) => { console.error(`沒有送出算法的通知：${e.message}`); return 0 }) > 0
+    const people = [...new Set([...(m.owner && m.owner_id ? [m.owner_id] : [d!.owner]), ...gates.flatMap((g) => g.approvers.map((a) => a.user)), ...(also ? [also] : [])])].filter((u) => u !== except)
+    return people.length > 0 && await this.#notify(database, people, m, title, lines).catch((e: Error) => { console.error(`沒有送出算法的通知：${e.message}`); return 0 }) > 0
   }
 }
