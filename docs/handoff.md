@@ -15,7 +15,7 @@
 
 - 數字的算法（使用者決定，2027-01-01）：一個數字只有一份算法，網頁、AI 與其他系統都用它；只算 tabloom 自己的資料。網頁、AI 工具與 `/api/v1/measures` 都做好了，做法在 [notes/measure.md](notes/measure.md)，成績在 [scores.md](scores.md#數字的算法)。有人提出修改、說數字不對、換成新的時會寄信；還沒做：傳到 Teams。
 - **讓 AI 操作網頁上做得到的事**（使用者決定，2027-01-01：功能以網頁為準，AI 呼叫同一個功能，沒有 AI 時人也做得完）：點一下就確認、平台的 AI 能新增與修改、AI 提議調整欄位（`change_fields`）、兩件相連的一起送（`add_rows` 的 `first`）、刪除（`remove_rows`）、救回（`restore_rows`）與分享（`share_with`，一定要本人按）已完成。自動寫入也完成了：本人自己打開、只限一般的表。做法在 [notes/ai.md](notes/ai.md)。
-- 用說的建出一套系統（[talk.md](talk.md)，成績在 [scores.md](scores.md#用說的建出一套系統)）：指標與兩個通用情境已量過，改到達標為止。還沒做：貼上的一欄都是別張表的編號時自動接起來（`PasteView.tsx` 的 `known` 只看名稱）、保留題整組再量一次（一題要先改清楚）、從平台的 AI 量一次。
+- 用說的建出一套系統（[talk.md](talk.md)，成績在 [scores.md](scores.md#用說的建出一套系統)）：指標、三個通用情境與保留題都量過，還有兩項沒過。還沒做：貼上的一欄都是別張表的編號時自動接起來（`PasteView.tsx` 的 `known` 只看名稱）、從平台的 AI 量一次、能分享的人請 AI 分享還沒量。
 - **對話裡傳檔案與圖片**已完成（[notes/row.md](notes/row.md) 的「原檔」）。還沒確定：對話平台能不能直接交檔案、有沒有物件儲存與 pgvector；沒有也能用。
 
 ## 接下來

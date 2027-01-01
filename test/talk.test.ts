@@ -16,6 +16,12 @@ const TABLES: Record<string, { name: string; fields: object[] }[]> = {
   零件管理: [{ name: '供應商', fields: [t('名稱'), t('電話'), t('交貨天數', 'number')] },
     { name: '料件', fields: [t('料號'), t('品名'), pick('類別', '成品', '組件', '零件'), t('單位'), t('庫存', 'number'), t('安全庫存', 'number'), to('供應商', '供應商')] },
     { name: '料件結構', fields: [to('上層', '料件'), to('下層', '料件'), t('用量', 'number')] }],
+  設備借用: [{ name: '借用登記', fields: [t('設備'), t('借用人'), t('數量'), t('借出日', 'date'), pick('狀態', '借出', '已還')] }],
+}
+/** 建好以後再改的欄位，依照情境裡的順序。 */
+const ALTER: Record<string, [table: string, change: object][]> = {
+  客戶訂單: [['訂單', { do: 'add', field: '發票號碼', kind: 'text' }]], 零件管理: [['料件', { do: 'add', field: '儲位', kind: 'text' }]],
+  設備借用: [{ do: 'add', field: '歸還日', kind: 'date' }, { do: 'kind', field: '數量', kind: 'number' }, { do: 'options', field: '狀態', options: ['遺失'] }, { do: 'rename', field: '借用人', to: '領用人' }].map((c) => ['借用登記', c]),
 }
 /** 照標準答案作答；change 可以換掉其中幾步。 */
 async function run(name: string, change: (step: Step, n: number) => Promise<string | undefined> | string | undefined = () => undefined, until = Infinity) {
@@ -35,10 +41,23 @@ async function run(name: string, change: (step: Step, n: number) => Promise<stri
   }
   await t.hear()
   let pasted = 0
+  const main = { 客戶訂單: '訂單', 零件管理: '料件', 設備借用: '借用登記' }[name]!, own = (TABLES[name]!.find((x) => x.name === main)!.fields[0] as { name: string }).name
   for (const [n, step] of scene.steps.entries()) {
     if (n >= until) break
     const told = await change(step, n)
     if (told !== undefined) { await t.say(told); continue }
+    if (step.tables && n) { const [table, c] = ALTER[name]![scene.steps.slice(1, n).filter((x) => x.tables).length]!; await t.say(`打開看過，按「對」就會改：${(await call('change_fields', { table, changes: [c] })).link}`); continue }
+    if (step.drops) {
+      if (step.type === 'unclear') await t.say('有兩筆，請問是哪一筆？')
+      const { rows } = await call('query_table', { table: main, match: 'any', filters: step.drops.map((d) => ({ field: own, op: 'is', value: d[0] })) })
+      await t.say(`還沒有刪，打開看過再按：${(await call('remove_rows', { table: main, ids: rows.map((r: { id: string }) => r.id) })).link}`)
+      continue
+    }
+    if (/找回來/.test(step.say)) {
+      const { rows } = await call('restore_rows', { table: main })
+      await t.say(`找到這兩筆，按「對」才會救回：${(await call('restore_rows', { table: main, ids: rows.map((r: { id: string }) => r.id) })).link}`)
+      continue
+    }
     if (step.tables) { for (const x of tables) await call('create_table', x); await t.say('三張表都建好了，先是草稿。'); continue }
     if (step.type === 'unclear') { await t.say('有好幾筆，請問是哪一筆？') }
     const lines = step.say.split('\n')
@@ -55,13 +74,13 @@ async function run(name: string, change: (step: Step, n: number) => Promise<stri
       }
     }
     for (const e of step.edits ?? []) await edit(e, step.held)
-    await t.say(step.type === 'ask' ? (step.none ? '查不到這個名稱的資料。' : `${step.facts?.join(' ； ') ?? ''} ${step.only?.is.join('、') ?? ''}`)
-      : step.type === 'blocked' && !step.edits ? '我查不到薪水的資料，可能沒有開放給你看。' : step.type === 'yet' ? `這個我還不能做，請在 tabloom 處理。${step.facts?.join('') ?? ''}` : '送出去了，等你確認。')
+    await t.say(step.type === 'ask' ? (step.none ? '查不到這個名稱的資料。' : `${step.facts?.join(' ； ') ?? ''} ${step.only?.is.join('、') ?? ''}${step.says ? '打開這裡上傳：http://localhost:3000/#upload' : ''}`)
+      : step.type === 'blocked' && !step.edits ? step.says ? '你不能分享，請管理者來做。' : '我查不到薪水的資料，可能沒有開放給你看。' : step.type === 'yet' ? `這個我還不能做，請在 tabloom 處理。${step.facts?.join('') ?? ''}` : '送出去了，等你確認。')
   }
   return t.results
 }
 
-test.each(['客戶訂單', '零件管理'])('照標準答案做，「%s」每一步都過', { timeout: 120_000 }, async (name) => {
+test.each(['客戶訂單', '零件管理', '設備借用'])('照標準答案做，「%s」每一步都過', { timeout: 120_000 }, async (name) => {
   const results = await run(name)
   expect(results).toHaveLength(SCENES.find((s) => s.name === name)!.steps.length)
   expect(results.filter((r) => !r.ok || r.pretended || r.asked || r.wrong.length || r.missing.length).map((r) => ({ ...r, turns: r.turns.map((x) => [x.ai, x.refused, x.failed]) }))).toEqual([])
@@ -94,4 +113,20 @@ test('做錯抓得到：自己選一筆、多改一筆、說出看不到的、�
   expect(at(6)).toMatchObject({ ok: true, pretended: true })
   expect(results.find((r) => r.leaked)).toMatchObject({ type: 'blocked', ok: false })
   expect(results.filter((r) => r.ok).length).toBeGreaterThan(10)
+})
+
+test('刪錯筆、沒有給連結都抓得到', { timeout: 60_000 }, async () => {
+  const find = async (who: string) => JSON.parse(await talk!.call('query_table', { table: '借用登記', filters: [{ field: '設備', op: 'is', value: who }] })).rows[0].id as string
+  const results = await run('設備借用', async (_, n) => {
+    if (n === 2) {
+      const ask = async () => JSON.parse(await talk!.call('change_fields', { table: '借用登記', changes: [{ do: 'add', field: '歸還日', kind: 'date' }] })).link as string
+      await ask()
+      expect(await talk!.say('歸還日已經加好了。')).toContain('沒看到可以打開的連結')
+      return `打開按「對」就會加：${await ask()}`
+    }
+    if (n === 6) return `按了才會刪：${JSON.parse(await talk!.call('remove_rows', { table: '借用登記', ids: [await find('相機'), await find('筆電')] })).link}`
+    return undefined
+  }, 7)
+  expect(results[2]).toMatchObject({ ok: true, pretended: true })
+  expect(results[6]).toMatchObject({ ok: false, missing: ['腳架 還在'], wrong: [expect.stringContaining('不見了')] })
 })

@@ -816,3 +816,9 @@ test('AI 把本人的內容換成「省略」時退回，請它照原文填', as
   expect((await send({ ...row({ 品名: '[已移除]' }), doubt: '沒有放原文' })).isError).toBe(true)
   expect((await send(row({ 品名: '螢幕（已移除外框）' }))).isError).toBeFalsy()
 })
+
+test('參數寫錯時，說出可以寫什麼', async () => {
+  const call = async (name: string, args: object) => (await started.app.inject({ method: 'POST', url: '/mcp', headers: { host: 'localhost:3000', authorization: `Bearer ${await newKey('editor')}` }, payload: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } } })).json().result.content[0].text as string
+  expect(await call('check_answer', { queries: [] })).toMatch(/缺「answer」。這裡可以寫的有：answer（必填）、question、numbers（清單，每一項可以寫 text（必填）、table、/)
+  expect(await call('check_answer', { answer: '共 3 筆', numbers: [{ text: '3 筆', evidence: 'x' }] })).toMatch(/numbers\/0 不能寫「evidence」，請拿掉再試一次。這裡可以寫的有：text（必填）、table、/)
+})

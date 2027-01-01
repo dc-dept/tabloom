@@ -16,6 +16,8 @@ export interface Source {
   cautions: string[]
   /** 可以直接貼在回答最後的一句。 */
   cite: string
+  /** 程式定時寫入的表：給 AI 看的，不必說給人聽。 */
+  again?: string
 }
 
 export const dayOf = (at: string) => { const d = new Date(at); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
@@ -32,7 +34,7 @@ export const tablesBehind = ({ cat }: Reader, table: Table, fields: Field[]) => 
   f.rollup?.table, f.cell?.table, f.lookup && table.fields.find((x) => x.name === f.lookup!.link)?.linkTable]))].flatMap((name) => cat.tables.find((t) => t.name === name) ?? [])
 
 export async function sourceOf({ care, link, self }: Reader, table: Table, notices: { table: string; text: string; until: string; useInstead?: string }[]): Promise<Source> {
-  const { who: keeper, at, outside } = await care(table), who = keeper && keeper === self ? SELF : keeper
+  const { who: keeper, at, outside, made } = await care(table), who = keeper && keeper === self ? SELF : keeper
   const { check } = table, late = overdue(table)
   const cautions = [
     ...(table.draft ? ['這張表還是草稿，數字還沒定案'] : []),
@@ -47,6 +49,7 @@ export async function sourceOf({ care, link, self }: Reader, table: Table, notic
   return {
     table: table.name, link: link(table.name), ...(who && { owner: who }), ...(at && { updatedAt: at }), ...(confirmed && { confirmedAt: confirmed }),
     status: table.draft ? 'draft' : 'final', cautions, cite: `來源：「${table.name}」${facts.length ? `（${facts.join('；')}）` : ''}`,
+    ...(made && { again: '這張表由別的系統定時寫入，隨時會多出新的。他再提到這張表的任何一筆時，先重新查一次，不要用這次的結果說沒有。' }),
   }
 }
 
