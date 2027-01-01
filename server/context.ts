@@ -66,9 +66,10 @@ import { Usage } from './platform/usage.ts'
 import { Sprouts } from './learn/sprout.ts'
 import { Registrar } from './database/registry.ts'
 import { Teams } from './notify/teams.ts'
-import { Channels, Sender, type MailOptions, type Post } from './notify/deliver.ts'
+import { Channels, type Message, Sender, type MailOptions, type Post } from './notify/deliver.ts'
 import { Deliveries } from './notify/deliveries.ts'
 import { remindAsked as mailAsked } from './access/askMail.ts'
+import { notice } from './notify/notice.ts'
 import { Watches } from './notify/watches.ts'
 import { Automations } from './notify/automate.ts'
 import { Hooks, type Send } from './notify/hooks.ts'
@@ -242,6 +243,8 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
   const remindStale = async () => { if (sender.mails) await remindDrafts(pool, openAs, (email, db, message) => sender.email(email, message((table) => `${url.replace(/\/+$/, '')}/#${db}${table === undefined ? '' : `/${encodeURIComponent(table)}?stage=1`}`), [2_000, 10_000])) }
   /** 有修改在等同意，寄信給可以同意的人。 */
   const remindAsked = async (now = new Date(), pauses = [5_000, 30_000]) => { if (sender.mails) await mailAsked(pool, url, (email, message) => sender.email(email, message, pauses), now) }
+  /** 把不是改資料的事告訴幾位同事，回傳信寄到了誰。 */
+  const tellPeople = (database: string, people: string[], message: Message, pauses = [5_000, 30_000]) => notice(pool, sender.mails ? (email, m) => sender.email(email, m, pauses) : null, database, people, message)
   const inspect = () => {
     registrar.check().catch((e: Error) => console.error(`沒有檢查完資料庫的狀況：${e.message}`)).then(() => idle.check()).catch((e: Error) => console.error(`沒有檢查完哪些表沒人用：${e.message}`))
     databases.tidyGone().catch((e: Error) => console.error(`無法收回刪除的表格的權限：${e.message}`))
@@ -296,7 +299,7 @@ export const createBase = async ({ pool, secret, url, databaseHosts = null, orde
     suspects, missions, advice, missing, reports, app: app as unknown as Server, /** 給外部程式用的 API，不在 shared/api.ts。 */ outside: app, open, pool, url, COOKIE, secure, oidc, sprouts, adminOnly, sessionToken, readCookie, site, remember, ordering,
     voice, wishes, siteName, assistant, backup, restart, staff, handoff, groups, org, reviews, usage, hostFile, version, feedback, sorting, ideas, playground, playgroundDaily,
     provisioner, orders, requests, automations, hooks, plans, comments, proposals, pictures, files, presence, watches, openAs, ai, deliveries, teams, pins,
-    publicHost, dist, purgeTables, purgePractice, remindStale, remindAsked, logger,
+    publicHost, dist, purgeTables, purgePractice, remindStale, remindAsked, tellPeople, logger,
   }
 }
 export type Base = Awaited<ReturnType<typeof createBase>>

@@ -399,3 +399,11 @@ test('等同意的修改：寄信給可以同意的人，合成一封，不寫�
   expect(mail.mails).toHaveLength(3)
   await ok('PUT', at('tables', '設備', 'gate'), { fields: [], add: false, del: false, only: null, people: [] })
 })
+
+test('不是改資料的事也走同一條通知：回報寄到了誰，離開的、寄不出去的不算', async () => {
+  const say = { title: '算法要換新', lines: [], more: '', link: { text: '去看', url: 'http://localhost:3000/#1' } }
+  mail.refused.add('bob@example.com')
+  expect(await made.tellPeople(db, [ids['owner']!, ids['bob']!, '999999'], say, [0])).toEqual([ids['owner']])
+  expect(letters().map((l) => l.to)).toEqual(['owner@example.com'])
+  expect(await plain.tellPeople(db, [ids['owner']!], say, [0])).toEqual([])
+})

@@ -2,6 +2,7 @@
 
 改這個功能前先看。寫的是從程式看不出來的事：為什麼這樣做、哪裡容易弄錯。
 
+- 不是改資料的事要告訴同事（例如算法要換新）：用 `context.ts` 的 `tellPeople`（`notice.ts`），回傳信寄到了哪幾位，要從送到起算期限時用。改資料的不要用它，負責人本來就會收到。
 - 人員欄位（`person`，PostgreSQL 裡是 Email 文字，選項取自成員）與提醒（檢視設定的 `remind`，`countReminders`、`Reminders.tsx`）。篩選多了「幾天內到期」與「是我自己」，今天是哪一天由瀏覽器告訴伺服器。
 - 表格有沒有改過（`fresh.ts`）：會帶出哪些表是記起來的，改了結構要用 `touch(db, true)` 一起丟掉，剛建立的表也要馬上讀到；不然十秒後才讀到，會把自己做的說成「有新的內容」。
 - 送出 tabloom 的訊息一律走 `server/notify/deliver.ts` 的 `Sender`（Teams 與 email 共用一種 `Message`，都是純文字，附重試），要送別的東西時沿用它，不要另外呼叫 `fetch` 或郵件套件。Teams 的頻道存在 `tabloom.channels`，網址加密、只接受 Microsoft 的網域，存之前先送一則確定收得到。email 用 `nodemailer`，伺服器由 `MAIL_*` 設定，沒有設定時 `Sender.mails` 是 false。
