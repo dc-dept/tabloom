@@ -117,3 +117,19 @@ test('原本比較嚴的照舊；改回大家看得到不會自動打開', async
   expect((await decide('amy', { 沒有這欄: 'mask' })).status).toBe(409)
   expect((await decide('amy', { 客戶名稱: 'secret' })).status).toBe(400)
 })
+
+test('系統管理員改全公司的原則：只影響之後的建議，負責人決定過的不會變', async () => {
+  expect((await send('GET', '/api/grade-policy', undefined, who.amy)).status).toBe(403)
+  expect((await send('PUT', '/api/grade-policy', { topics: [], words: [] }, who.amy)).status).toBe(403)
+  const was = await ok('GET', '/api/grade-policy')
+  expect(was.topics).toContain('customer')
+  expect((await decide('amy', { 客戶名稱: 'mask' })).status).toBe(200)
+  // 不管客戶與外部的人了，另外指定「金額」要看不到。
+  const next = await ok('PUT', '/api/grade-policy', { topics: ['identity'], words: [{ word: ' 金額 ', level: 'hide' }, { word: '金額', level: 'hide' }] })
+  expect(next).toEqual({ topics: ['identity'], words: [{ word: '金額', level: 'hide' }] })
+  const { fields, pending } = (await asks('amy')).body as GradeAsks
+  expect(Object.fromEntries(fields.map((f) => [f.name, [f.level, f.decided]]))).toEqual({ 客戶名稱: ['open', 'mask'], 金額: ['hide', null], 身分證字號: ['hide', null] })
+  expect(pending).toBe(2)
+  expect((await send('PUT', '/api/grade-policy', { topics: ['nothing'], words: [] })).status).toBe(400)
+  await ok('PUT', '/api/grade-policy', was)
+})

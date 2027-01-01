@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import type { GradeAsk, GradeAsks, Graded, Level } from '../../../shared/access/grades.ts'
 import { Eye } from '../account/SeenAs.tsx'
-import { useApi } from '../api.ts'
-import { Hint } from '../ui/ui.tsx'
+import { TOPICS, type GradePolicy, type Topic } from '../../../shared/database/grade.ts'
+import { account, useApi } from '../api.ts'
+import { useAction } from '../ui/dialogs.tsx'
+import { Dialog, Hint } from '../ui/ui.tsx'
 
 // 系統覺得敏感的欄位，請這張表的負責人決定。變成正式之前、和「誰看得到」都用這一塊。
 
@@ -49,5 +51,50 @@ export function GradedNote({ done }: { done: Graded }) {
       <strong className="saved">✓ 已經生效{done.changed > 0 && `，${done.changed} 個群組看到的變了`}</strong>
       {done.skipped.map((s) => <p className="hint" key={s.who}>{s.who}：{s.why}</p>)}
     </div>
+  )
+}
+
+/** 系統管理員說一次全公司的原則：哪幾類資料算敏感，加上自己的關鍵字。之後系統照這個建議，每張表的負責人決定。 */
+export function GradePolicyDialog({ onClose }: { onClose: () => void }) {
+  const [policy, setPolicy] = useState<GradePolicy | null>(null), [lost, setLost] = useState(''), [word, setWord] = useState(''), [level, setLevel] = useState<Level>('mask')
+  useEffect(() => { account.gradePolicy().then(setPolicy, (e: Error) => setLost(e.message)) }, [])
+  const save = useAction(async () => { await account.setGradePolicy(withWord(policy!)) }, onClose)
+  /** 打了字還沒按「加入」的也算。 */
+  const withWord = (p: GradePolicy): GradePolicy => (word.trim() ? { ...p, words: [...p.words.filter((w) => w.word !== word.trim()), { word: word.trim(), level }] } : p)
+  if (!policy) return <Dialog title="敏感資料的原則" onClose={onClose}>{lost ? <p className="error" role="alert">{lost}</p> : <p className="hint">正在讀取…</p>}</Dialog>
+  const toggle = (t: Topic, on: boolean) => setPolicy({ ...policy, topics: on ? [...policy.topics, t] : policy.topics.filter((x) => x !== t) })
+  return (
+    <Dialog title="敏感資料的原則" onClose={onClose}>
+      <form className="stack" onSubmit={(e) => { e.preventDefault(); save.run() }}>
+        <Hint>勾選的那幾類，系統會建議先收起來。<br />最後由每張表的負責人決定。</Hint>
+        <fieldset className="audience grades">
+          <legend>哪幾類資料算敏感</legend>
+          {(Object.keys(TOPICS) as Topic[]).map((t) => (
+            <label className="toggle" key={t}>
+              <input type="checkbox" checked={policy.topics.includes(t)} onChange={(e) => toggle(t, e.target.checked)} />
+              <span className="grade-name"><strong>{TOPICS[t].name}</strong><span className="hint">例如{TOPICS[t].example}；建議{SAYS[TOPICS[t].level]}</span></span>
+            </label>
+          ))}
+        </fieldset>
+        <fieldset className="audience grades">
+          <legend>另外指定的關鍵字</legend>
+          <Hint>欄位名稱裡有這個字，就照這裡的建議。</Hint>
+          {policy.words.map((w) => (
+            <div className="inline" key={w.word}>
+              <strong className="ellipsis">{w.word}</strong><span className="hint">建議{SAYS[w.level]}</span>
+              <button type="button" className="link" aria-label={`不再指定「${w.word}」`} onClick={() => setPolicy({ ...policy, words: policy.words.filter((x) => x !== w) })}>移除</button>
+            </div>
+          ))}
+          <div className="inline">
+            <input aria-label="關鍵字" value={word} maxLength={30} placeholder="例如：專案代號" onChange={(e) => setWord(e.target.value)} />
+            <select aria-label="建議怎麼處理" value={level} onChange={(e) => setLevel(e.target.value as Level)}>{(['mask', 'hide', 'open'] as const).map((l) => <option key={l} value={l}>{SAYS[l]}</option>)}</select>
+            <button type="button" disabled={!word.trim()} onClick={() => { setPolicy(withWord(policy)); setWord('') }}>加入</button>
+          </div>
+        </fieldset>
+        <Hint>改了只影響之後的建議，負責人決定過的不會變。</Hint>
+        {save.error && <p className="error" role="alert">{save.error}</p>}
+        <div className="actions"><button type="button" onClick={onClose}>取消</button><button className="primary" disabled={save.busy}>{save.busy ? '儲存中…' : '儲存'}</button></div>
+      </form>
+    </Dialog>
   )
 }

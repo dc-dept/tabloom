@@ -48,3 +48,25 @@ test.each([['電腦', false], ['手機', true]] as const)('%s：草稿變成正�
     expect(await limit()).toEqual([{ 客戶名稱: 'mask', 身分證字號: 'hide', 電話: 'mask' }])
   } finally { await world.close() }
 })
+
+test.each([['電腦', false], ['手機', true]] as const)('%s：系統管理員設定全公司的原則，勾類別、加關鍵字', { timeout: 90_000 }, async (_device, phone) => {
+  const world = await newWorld()
+  try {
+    const page = await world.open(browser, { phone }); page.setDefaultTimeout(6000)
+    await page.getByRole('button', { name: /你的帳號與設定/ }).click()
+    await page.getByText('敏感資料的原則', { exact: true }).click()
+    const dialog = page.getByRole('dialog')
+    expect(await dialog.getByRole('checkbox', { name: /客戶是誰/ }).isChecked()).toBe(true)
+    expect(await dialog.getByRole('checkbox', { name: /廠商是誰/ }).isChecked()).toBe(false)
+    await dialog.getByRole('checkbox', { name: /廠商是誰/ }).check()
+    await dialog.getByLabel('關鍵字').fill('專案代號')
+    await dialog.getByRole('button', { name: '加入' }).click()
+    await dialog.getByText('專案代號').waitFor()
+    if (process.env.UX_SHOT) await page.screenshot({ path: `${process.env.UX_SHOT}-policy${phone ? '-phone' : ''}.png` })
+    await dialog.getByRole('button', { name: '儲存' }).click()
+    await dialog.waitFor({ state: 'detached' })
+    const { rows: [saved] } = await world.pool.query('select policy from tabloom.grade_policy')
+    expect(saved.policy.topics).toContain('vendor')
+    expect(saved.policy.words).toEqual([{ word: '專案代號', level: 'mask' }])
+  } finally { await world.close() }
+})

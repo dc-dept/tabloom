@@ -264,6 +264,8 @@ export const account = {
     (id ? request('GET /databases/:db/access-events', { db: id }, undefined, { query: { person: person || undefined, before: before || undefined } }) : request('GET /org/events', {}, undefined, { query: { person: person || undefined, before: before || undefined } })),
 
   groups: () => request('GET /groups'),
+  gradePolicy: () => request('GET /grade-policy'),
+  setGradePolicy: (policy: Sends<'PUT /grade-policy'>) => request('PUT /grade-policy', {}, policy),
   addGroup: (name: string, claim?: string, code?: string) => request('POST /groups', {}, { name, ...(claim && { claim }), ...(code && { code }) }),
   /** 貼上「代號、名稱」。 */
   fillGroups: (rows: { code: string; name: string }[]) => request('POST /groups/codes', {}, { rows }),

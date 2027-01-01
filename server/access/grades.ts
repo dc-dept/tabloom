@@ -45,6 +45,15 @@ export async function readPolicy(db: Db): Promise<GradePolicy> {
   return r?.policy ?? GRADE_POLICY
 }
 
+/** 存全公司的原則。同一個關鍵字只留最後一筆；前後的空白不算。 */
+export async function savePolicy(db: Db, { topics, words }: GradePolicy, by: string): Promise<GradePolicy> {
+  const kept = new Map(words.map((w) => [w.word.normalize('NFKC').trim().toLowerCase(), { word: w.word.normalize('NFKC').trim(), level: w.level }]))
+  kept.delete('')
+  const policy: GradePolicy = { topics, words: [...kept.values()] }
+  await db.query(`insert into tabloom.grade_policy (policy, by_id) values ($1, $2) on conflict (id) do update set policy = excluded.policy, by_id = excluded.by_id, at = now()`, [JSON.stringify(policy), by])
+  return policy
+}
+
 /** 一欄做得到哪幾種：遮住一部分要看欄位類型，也要有主鍵。 */
 const waysOf = (table: Table, kind: Table['fields'][number]['kind']): Level[] => (canMask(kind) && table.primaryKey ? ['open', 'mask', 'hide'] : ['open', 'hide'])
 
