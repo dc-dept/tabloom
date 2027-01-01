@@ -1,3 +1,6 @@
+import { HandOver, placesOf } from '../care/HandOver.tsx'
+import { HandWho } from '../care/HandWho.tsx'
+import { GoneViewsDialog } from './GoneViews.tsx'
 import { GuideDialog, HandDraft } from '../care/Handoff.tsx'
 import { ReadersDialog } from '../care/Readers.tsx'
 import { PlanDialog } from './PlanDialog.tsx'
@@ -38,7 +41,7 @@ export function ViewDialogs({ parts }: { parts: TableParts }) {
   /** 按錯了可以馬上放回來。 */
   const dropView = async (gone: View) => {
     await api.deleteView(gone.id)
-    const back = () => api.createView(table.name, gone.kind, gone.name, gone.config, gone.mine, gone.id).then(() => go(db, table.name, gone.id))
+    const back = () => api.restoreView(table.name, gone.id).then(() => go(db, table.name, gone.id))
     const text = gone.config.remind ? `不再提醒「${gone.name}」了` : `已刪除畫面「${gone.name}」，資料都還在`
     if (view && view.id !== gone.id) say(text, back)
     else { arrive(db, table.name, back, text); go(db, table.name) }
@@ -93,14 +96,14 @@ export function ViewDialogs({ parts }: { parts: TableParts }) {
       {modal?.type === 'hand-draft' && <HandDraft table={table.name} days={stale?.days ?? 0} me={me} onClose={() => setModal(null)} onDone={async () => { setModal(null); await reload(); say('已經換人負責', false) }} />}
       {modal?.type === 'stage' && <StageDialog table={table} stale={stale} onHand={manager === null ? () => { leaveStage(); setModal({ type: 'hand-draft' }) } : null} onDelete={() => { leaveStage(); setModal({ type: 'deleteTable' }) }} onClose={() => { leaveStage(); setModal(null) }} onDone={async (text) => { await reload(); say(text, false) }} />}
       {modal?.type === 'check' && <CheckDialog table={table} me={me} onRecent={table.primaryKey ? () => setModal({ type: 'recent' }) : undefined} onSign={() => setModal({ type: 'sign' })} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }} />}
-      {modal?.type === 'delivery' && view && <DeliveryDialog what={view.id} name={view.name} tiles={view.config.tiles} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }} />}
+      {modal?.type === 'delivery' && view && <DeliveryDialog owner={manager === null} what={view.id} name={view.name} tiles={view.config.tiles} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }} />}
       {modal?.type === 'teams' && view && <TeamsDialog view={view} onClose={() => setModal(null)} onDone={async (text) => { await reload(); say(text, false) }} />}
       {modal?.type === 'remind' && <ReminderDialog split={split} onStop={dropView} table={table} view={view} onCheck={keeper ? () => setModal({ type: 'check' }) : null} date={modal.date} onClose={() => setModal(null)} onCreated={async (id) => { await reload(); go(db, table.name, id) }} />}
       {modal?.type === 'newForm' && <FormDialog table={table} onClose={() => setModal(null)} onSaved={async (id) => { await reload(); go(db, table.name, id) }} />}
-      {modal?.type === 'editForm' && <FormDialog owner={!!onInvite} table={table} view={view} onClose={() => setModal(null)} onSaved={async (_, asked) => { await reload(); /* 停在「已送出」會看不到剛改的問題。 */ setFormed((n) => n + 1); say(asked.length ? `表單改好了，已加上${asked.map((f) => `「${f}」`).join('')}` : '表單改好了，現在就是同事看到的樣子', false)
+      {modal?.type === 'editForm' && <FormDialog owner={!!onInvite || !!table.keeps} table={table} view={view} onClose={() => setModal(null)} onSaved={async (_, asked) => { await reload(); /* 停在「已送出」會看不到剛改的問題。 */ setFormed((n) => n + 1); say(asked.length ? `表單改好了，已加上${asked.map((f) => `「${f}」`).join('')}` : '表單改好了，現在就是同事看到的樣子', false)
         // 新加的題目多半在最下面，直接捲過去讓人看到。
         if (asked.length) setTimeout(() => document.querySelector(`[data-question="${CSS.escape(asked[0]!)}"]`)?.scrollIntoView({ block: 'center' }), 100) }} />}
-      {modal?.type === 'shareForm' && <ShareFormDialog tableFields={table.fields} url={viewLink(db, view!.id)} view={view!} onChanged={reload} table={table.name} database={db} onClose={() => setModal(null)} onInvite={onInvite && (() => { setModal(null); onInvite({ emails: [], only: table.name, access: 'edit' }) })} />}
+      {modal?.type === 'shareForm' && <ShareFormDialog keeps={!!table.keeps} tableFields={table.fields} url={viewLink(db, view!.id)} view={view!} onChanged={reload} table={table.name} database={db} onClose={() => setModal(null)} onInvite={onInvite && (() => { setModal(null); onInvite({ emails: [], only: table.name, access: 'edit' }) })} />}
       {modal?.type === 'newView' && (
         <SaveViewDialog shared={shared} initial={modal.name} onClose={() => setModal(null)}
           onSubmit={async (name, mine, first) => { const v = await api.createView(table.name, layout && !modal.config ? view!.kind : 'grid', name, modal.config ?? { ...config, ...arrangement, remind: undefined, first: undefined, search: (!layout && search.trim()) || undefined }, mine); if (first) await showFirst(v)
@@ -114,6 +117,12 @@ export function ViewDialogs({ parts }: { parts: TableParts }) {
         <ConfirmDialog title={`刪除畫面「${view!.name}」？`} text={`${view!.config.remind ? '不會再提醒，資料不受影響。' : '只會刪除這個畫面設定，資料不受影響。'}${typeof view!.teams === 'number' || view!.delivery ? '自動送出也會停掉。' : ''}${view!.config.anyone ? '同事拿到的連結會打不開。' : ''}`} action="刪除這個畫面" onClose={() => setModal(null)}
           onConfirm={() => dropView(view!)} />
       )}
+      {modal?.type === 'goneViews' && <GoneViewsDialog table={table} onClose={() => setModal(null)} onBack={async (back) => { setModal(null); await reload(); arrive(db, table.name, null, `「${back.name}」放回來了`); go(db, table.name, back.id) }} />}
+      {modal?.type === 'handWho' && <HandWho table={table} onClose={() => setModal(null)} onPick={(name, others) => setModal({ type: 'handAll', name, others })} />}
+      {modal?.type === 'handAll' && <HandOver all name={modal.name} others={modal.others} tables={tables} places={placesOf(tables, modal.name)} onClose={() => setModal(null)} onDone={(text, undo) => {
+        say(text, undo ? () => undo().then(() => { void reload(); refresh() }) : false)
+        void reload(); refresh()
+      }} />}
     </>
   )
 }

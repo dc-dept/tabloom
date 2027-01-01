@@ -615,7 +615,7 @@ export interface ShareInput { people: string[]; access: 'view' | 'edit'; tables?
 export const shareInput = { type: 'object', additionalProperties: false, required: ['people', 'access'], properties: {
   people: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'string', maxLength: 320 }, description: '同事的 email' },
   access: { type: 'string', enum: ['view', 'edit'], description: 'view：只能看；edit：可以一起修改資料，也能建立新表' },
-  tables: { type: 'array', minItems: 1, maxItems: 200, items: { type: 'string', maxLength: 200 }, description: '只給看這幾張表；沒有寫就看得到全部。只能用在還沒有加入的同事' },
+  tables: { type: 'array', minItems: 1, maxItems: 200, items: { type: 'string', maxLength: 200 }, description: '只給看這幾張表；沒有寫就看得到全部。給已經在用的同事時一次寫一張' },
   until: { type: 'string', maxLength: 10, description: '用到哪一天，寫成 2027-03-31；沒有寫就沒有期限' } } }
 export const removeInput = { type: 'object', additionalProperties: false, required: ['ids'], properties: {
   ids: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'string', maxLength: 1000 }, description: '要刪哪幾筆，照 query_table 回傳的 id 寫' } } }
@@ -716,7 +716,7 @@ export const TOOLS: Tool[] = [
     inputSchema: { ...removeInput, properties: { table, ...removeInput.properties }, required: ['table', 'ids'] }, run: (c, a: { table: string; ids: string[] }) => c.remove(a.table, a.ids) },
   { name: 'restore_rows', title: '救回刪掉的資料', needs: 'write', description: '救回最近 7 天刪掉的資料。先只寫 table 叫一次，會列出還救得回來的有哪些、什麼時候刪的；再把要救的 id 寫在 ids。只在對話的人要求時使用，而且只救他說的那幾筆；名稱對到好幾筆時先問他。這裡不會馬上救回：請把 link 給他，他看過按「對」才會救回，所以不要說已經救回了。',
     inputSchema: { ...rescueInput, properties: { table, ...rescueInput.properties }, required: ['table'] }, run: (c, a: { table: string; ids?: string[] }) => c.rescue(a.table, a.ids) },
-  { name: 'share_with', title: '分享給同事', needs: 'write', description: '把這個資料庫分享給同事，可以只給看其中幾張表、設定用到哪一天。本人在網頁上不能分享的，這裡也不能。只在對話的人要求，而且說清楚給誰時使用；email 要他說的或他確認過的，不要自己猜；沒有說可不可以修改時用 view。這裡不會馬上分享：請把 link 給他，打開是填好的邀請畫面，他看過再按才會分享。要改同事看得到哪些資料、移除同事，請他自己在「邀請同事、設定權限」做。',
+  { name: 'share_with', title: '分享給同事', needs: 'write', description: '把這個資料庫分享給同事，可以只給看其中幾張表、設定用到哪一天。本人在網頁上不能分享的，這裡也不能。只在對話的人要求，而且說清楚給誰時使用；email 要他說的或他確認過的，不要自己猜；沒有說可不可以修改時用 view。這裡不會馬上分享：請把 link 給他，打開是填好的畫面，他看過再按才會分享。已經在用的同事要多看一張表時，tables 寫那一張，負責那張表的人也可以這樣開放。要藏起資料、移除同事，請他自己在「邀請同事、設定權限」做。',
     inputSchema: shareInput, run: (c, a: ShareInput) => c.share(a) },
   { name: 'list_doubts', title: '哪些資料可能有錯', needs: 'write', description: '列出本人能修改的表格裡，看起來打錯、漏填或重複的資料，以及為什麼可疑。只是和其他筆不一樣，不一定是錯的。本人要你幫忙檢查或整理有問題的資料時使用；接著到其他欄位、備註與相關的表格找依據，再用 suggest_fixes 提建議。',
     inputSchema: { type: 'object', additionalProperties: false, properties: { table: { ...table, description: '只看這張表；沒有寫就是全部' } } }, run: (c, a: { table?: string }) => c.doubts(a.table) },

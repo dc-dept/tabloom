@@ -3,10 +3,11 @@
 改這個功能前先看。寫的是從程式看不出來的事：為什麼這樣做、哪裡容易弄錯。
 
 - 表格頁分成好幾塊：`TableView.tsx` 只留狀態與讀取，算好的東西集中成 `parts` 交給每一塊，型別只寫在 `tableParts.ts` 一次。上面是 `TableHead.tsx`（選單在 `TableMenu.tsx`）與 `TableNotices.tsx`，中間是 `TableBody.tsx` 與 `TablePanel.tsx`，下面是 `TableFoot.tsx`；視窗照改資料、改欄位與表格、改畫面分在 `RowDialogs.tsx`、`FieldDialogs.tsx`、`ViewDialogs.tsx`。改一格的順序在 `tableEdits.ts`，建議在 `tableGains.tsx`，電腦與手機各放哪裡在 `tablePlaces.tsx`。只有一塊用到的就寫在那一塊，兩塊以上才加進 `CoreParts`。
+- 刪掉的畫面 7 天內放得回來（`GoneViews.tsx`、`meta.ts` 的 `deleteView` 與 `goneViews`）：原本的樣子存在這張表「全部資料」那一列設定的 `goneViews`，最多 20 個，不另外加資料表；列出來和放回來都由伺服器過濾，只給自己看的只有本人看得到，看不到的欄位照樣拿掉名稱。用回原本的編號，連結與報告才接得回去；開放給大家填的連結不會跟著開，送到 Teams 與定時送出也要重新設定。
 - 看板分成幾排（`LaneBoard.tsx`）：`Board` 依設定決定畫原本的 `Kanban` 或分排的 `Lanes`，設定存在檢視的 `timeline.lane`，和時間軸的「每一列」同一個，所以改名、刪欄位與看不到的欄位都已經處理好。分排時整個看板讀一次、在瀏覽器裡分格；每一排的名單另外不套篩選讀一次，沒有事的人才拖得進去。
 - 一次填好幾筆的畫面要塞得進手機：正在勾選時 `tablePlaces.tsx` 的 `choosing` 讓 `.table-head[data-choosing]` 後面的告示、範例與建議先不顯示，新增加在表格上方的東西也要列進 `style.css` 那一條；`SeriesDialog.tsx` 與 `PasteView.tsx` 的預覽在手機上一筆排成一塊，欄名來自格子的 `data-name`，不靠表頭。`ux/bulk-fit.test.ts` 量清單的高度與每一欄是不是真的在畫面裡。
 - 甘特圖上打名稱：沒有名稱欄的表，`Timeline.tsx` 的 `titling` 在小卡片上先給一格，存的時候才加上「名稱」欄。
-- 表單（`FormView.tsx`）給成員填；管理者可以開放給每個登入的人（檢視設定的 `anyone`，`server/view/forms.ts`）。沒受邀的人只拿得到名稱、說明與問題（`OpenForm`），由管理者的連線代為新增，紀錄上寫填的人；`anyone` 存的是管理者同意過的題目、類型與選項，後來由別人加的要再同意才給出去。連結、人員，以及有不能重複、外鍵這類規定的欄位（算出來的欄位要連它依據的一起看）會交出或猜得出內容，所以不能問；使用者自己在資料庫寫的觸發程序看不出來，擋不了。改這裡時先看 `test/forms.test.ts`。開放給沒有帳號的人之前，先問使用者。
+- 表單（`FormView.tsx`）給成員填；管理者可以開放給每個登入的人，全公司本來就看得到全部的表，負責人也可以（檢視設定的 `anyone`，`server/view/forms.ts`）。沒受邀的人只拿得到名稱、說明與問題（`OpenForm`），由管理者的連線代為新增，紀錄上寫填的人；`anyone` 存的是管理者同意過的題目、類型與選項，後來由別人加的要再同意才給出去。連結、人員，以及有不能重複、外鍵這類規定的欄位（算出來的欄位要連它依據的一起看）會交出或猜得出內容，所以不能問；使用者自己在資料庫寫的觸發程序看不出來，擋不了。改這裡時先看 `test/forms.test.ts`。開放給沒有帳號的人之前，先問使用者。
 - 會變化的表單（`shared/view/formRules.ts`，設定畫面是 `FormRules.tsx`）：表單設定的 `when` 是符合時才問，`must` 是符合時才必填，畫面與伺服器都用 `questionsNow` 判斷，要接簽核這類新的填寫入口時也用它。伺服器由 `forms.ts` 的 `checkAnswers` 檢查並回傳真正要存的內容：藏起來的題目送了也不存；成員從表單送出時帶著 `form`，走同一個檢查。被藏起來的當作沒有答案，接在它後面的也藏起來；決定別題的一定排在前面；資料庫規定要填的一直都問。條件也會寫出欄位與選項的名稱，所以給沒受邀的人以前由 `rulesFor` 只留下同意過的，給看不到那一欄的同事以前由 `seenOnly` 拿掉。欄位與選項改名、刪除、拆表時跟著換（`renameRules`、`renameAnswers`）。
 - 排版（欄寬、順序、合計）調整後直接存；「全部資料」的排版存在 `tabloom.views` 的 `base`。
 - 查詢的情境：能不能更動共用的檢視、提醒與排版由 `canArrange` 決定，只能看的人只剩搜尋、篩選等；手機最下面一排有首頁、最近的兩張表與「所有表格」。

@@ -33,7 +33,7 @@ import { careOf } from '../care/care.ts'
 import { checkAnswer, checkInput, type CheckRequest } from './check.ts'
 import { checkRefs, hasRefs } from '../access/seen.ts'
 import { DAYS, tableOid } from '../row/trash.ts'
-import { type Touched, object } from '../formats.ts'
+import { type DbRequest, type Touched, object } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
 /** 每把金鑰每分鐘最多查詢幾次。 */
@@ -53,7 +53,7 @@ export const outsideRoutes = (ctx: Context) => {
   const {
   pool, url, platform, auth, memberKeys, registrar, databases, idle, programs, metaOf, CONFLICTS, explainError, history, trash, fresh, tryHeld,
   projections, prefs, suspects, advice, missing, measures, skills, reports, sorting, outside: app, open, home, rowLink, load, mentionsUnseen, writeLogged, checkRemoval, guard, followAll,
-  automate, changed, propose, setStage, linkTo, canCreate, newTable, makes, originals, pictures, files,
+  automate, changed, propose, sharing, setStage, linkTo, canCreate, newTable, makes, originals, pictures, files,
   } = ctx, connect = connecting(ctx)
   /** 每把金鑰每分鐘的次數，免得一個寫錯的程式拖慢大家。 */
   const used = new Map<string, { minute: number; count: number }>()
@@ -348,12 +348,24 @@ export const outsideRoutes = (ctx: Context) => {
   /** AI 想分享給同事：填好邀請的畫面，由本人看過再按。已經在用的人看得到什麼不從這裡改，免得少看到原本有的。 */
   const shareFor = async (key: UsedKey, read: Caller['read'], { people, access, tables, until }: ShareInput) => read(async ({ cat }) => {
     const { database, me } = key
-    // 誰能分享由網頁的同一個檢查決定，這裡不另外判斷。
-    await databases.requireOwner(database, me.id)
-    const to = [...new Set(people.map((p) => p.trim().toLowerCase()))], wrong = to.filter((p) => !isEmail(p))
+    const to = [...new Set(people.map((p) => p.trim().toLowerCase()))], wrong = to.filter((p) => !isEmail(p)), [one, ...more] = [...new Set(tables)]
     if (wrong.length) throw new UserError(`${wrong.map((w) => `「${w}」`).join('、')}不是 email。請先問對話的人是哪一位。`)
     if (to.includes(me.email)) throw new UserError('不能分享給本人。')
     for (const t of tables ?? []) find(cat, t)
+    // 誰能分享由網頁的同一個檢查決定，這裡不另外判斷：開放一張表問 sharing，邀請人進來問 requireOwner。
+    const at = { params: { db: database }, me } as DbRequest, owner = await databases.isOwner(database, me.id)
+    if (one !== undefined && !more.length && (owner || await sharing.canShare(at, one))) {
+      const list = (await sharing.people(at, one)).members, away = to.filter((p) => !list.some((m) => m.email === p))
+      if (!away.length) {
+        if (until !== undefined) throw new UserError('已經在用的人不能在這裡設定用到哪一天。')
+        const low = access === 'edit' ? to.filter((p) => list.find((m) => m.email === p)!.access === 'view') : []
+        if (low.length) throw new UserError(`${low.join('、')}現在只能看，要改成可以修改，請資料庫的管理者處理。只要給他看的話，access 寫 view。`, 409)
+        return { state: 'waiting', message: `還沒有開放。請把 link 給本人，打開是「誰看得到」的畫面，已經選好要給${to.join('、')}看「${one}」，他看過再按「儲存」才會開放。不需要再送一次。`,
+          link: linkTo(database, one, { change: memberKeys.sealAsk(key, { about: 'see', table: one, people: to }) }) }
+      }
+      if (!owner) throw new UserError(`${away.join('、')}不在本人可以開放的名單裡。還沒有加入的要請資料庫的管理者邀請；透過群組使用的，請本人在這張表的「誰看得到」選那個群組。`, 409)
+    }
+    await databases.requireOwner(database, me.id)
     if (until !== undefined && (!isDate(until) || until < new Date().toISOString().slice(0, 10))) throw new UserError('until 要寫今天以後的日期，例如 2027-03-31。')
     const { members, groups } = await databases.members(database, me.id), using = new Set([...members.map((m) => m.email), ...groups.flatMap((g) => g.people.map((p) => p.email))]), had = to.filter((p) => using.has(p))
     if (tables && had.length) throw new UserError(`${had.join('、')}已經在用了，要改他看得到哪些表，請本人在「邀請同事、設定權限」的「已經在用的人」改。`, 409)

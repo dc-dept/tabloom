@@ -438,7 +438,7 @@ test('交給群組裡的人管理：對方能管理，自己變成個別的可�
   await ok('PUT', url('owner'), { user: ids.owner }, amy)
 })
 
-test('群組裡的人改之前要先問：選整個群組，或以前選的人改成透過群組使用，都擋得住；群組裡的人不能同意', async () => {
+test('群組裡的人改之前要先問：選整個群組，或以前選的人改成透過群組使用，都擋得住；群組裡的人同意只算他自己，不會放行整個群組', async () => {
   const dan = `dan${Date.now()}`
   const danCookie = await signUp(dan)
   for (const u of await ok('GET', '/api/users')) ids[u.email.split('@')[0]] = u.id
@@ -454,20 +454,22 @@ test('群組裡的人改之前要先問：選整個群組，或以前選的人�
     const c = await pool.connect()
     try { await c.query(`begin; set session authorization "${s.username}"`); return await c.query(`update ${SCHEMA}."客戶" set "等級" = 'direct' where id = $1`, [row]).then(() => 'ok', (e) => e.code) } finally { await c.query('rollback; reset session authorization'); c.release() }
   }
-  // 每個人都要問：群組裡的人就算被指定，也不能同意。
+  // 每個人都要問：群組裡的 amy 是代理人，能按同意，但共用的帳號照樣擋。
   await gate({ people: [ids.amy] })
   expect(await set(amy, 'a1')).toBe(1)
   expect(await direct()).not.toBe('ok')
-  expect((await ok<DatabaseContents>('GET', url('tables'), undefined, amy)).tables.find((t) => t.name === '客戶')!.gate).toMatchObject({ holds: true, approve: false, who: ['owner@example.com'] })
+  expect((await ok<DatabaseContents>('GET', url('tables'), undefined, amy)).tables.find((t) => t.name === '客戶')!.gate).toMatchObject({ holds: true, approve: true, who: ['owner@example.com', 'amy@example.com'] })
   const waiting = async () => (await ok('GET', url('proposals'))).list.filter((p: any) => p.state === 'waiting')
   const decide = (p: any, yes: boolean, who = owner) => send('POST', url('proposals', 'decide'), { items: [{ id: p.id, version: p.version }], ok: yes, reason: '測試' }, who)
   const [p] = await waiting()
   expect((await decide(p, true, danCookie)).status).toBe(404)
+  expect((await decide(p, true, amy)).body).toEqual({ done: 1, left: [] })
+  expect([await value(), await direct()]).toEqual(['a1', 'TB001'])
   // 只有整個群組要問：個別邀請的人直接生效；之後才加入群組的人也要問。
   await gate({ only: [team], people: [ids.ben] })
   const setup = await ok('GET', url('tables', '客戶', 'gate'))
-  expect(setup.members.map((m: any) => m.id)).toEqual([ids.owner, team, ids.ben])
-  expect(setup.members[1]).toMatchObject({ email: '群組「業務部」的每個人', always: false, why: expect.stringContaining('個別邀請') })
+  expect(setup.members.map((m: any) => m.id)).toEqual([ids.owner, team, ids.amy, ids.ben, ids[dan]])
+  expect(setup.members[1]).toMatchObject({ email: '群組「業務部」的每個人', always: false, why: expect.stringContaining('選裡面的人') })
   expect(await set(ben, 'b1')).toBeUndefined()
   expect(await set(danCookie, 'd1')).toBe(1)
   expect(await direct()).toBe('TB001')

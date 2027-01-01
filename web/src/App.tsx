@@ -68,6 +68,7 @@ import { AccountsDialog } from './ai/AccountsDialog.tsx'
 import { ProgramsDialog, useProgramDuties } from './ai/ProgramsDialog.tsx'
 import { MyKeysDialog } from './ai/MyKeysDialog.tsx'
 import { AskDialog } from './ai/Ask.tsx'
+import type { SeeAsk } from '../../shared/ai/ask.ts'
 import { ReviewDialog } from './ai/ReviewChange.tsx'
 import { FilesDialog } from './row/Originals.tsx'
 import { AiCells } from './ai/AiCells.tsx'
@@ -152,6 +153,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const [databases, setDatabases] = useState<Database[] | null>(null)
   const [error, setError] = useState('')
   const [inviting, setInviting] = useState<InviteStart>()
+  const [opening, setOpening] = useState<SeeAsk>()
   const [modal, setModal] = useState<Modal | null>(null)
   /** 從首頁的範例進來時，先選好哪一種功能。 */
   const [trying, setTrying] = useState<string>()
@@ -656,7 +658,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
           {measuring && <Measures key={`measures ${id}`} tables={listed} chosen={place.measure!} onPick={(m) => startMeasures(m)} />}
           {greeting && <Welcome owner={database!.owner} onPaste={() => startPaste(null)} onExample={() => setPasting({ from: null, example: true })} onImport={() => { setPicked(null); setModal('import') }} onNew={() => setModal('newTable')} onTemplate={() => { setTrying(undefined); setModal('templates') }} onPractice={practice && !practicing ? openPractice : undefined}
             onSkip={listed.length ? () => go(id, listed[0]!.name) : null} />}
-          <WhoSees db={id!} owner={!!database?.owner} table={table} onInvite={() => { setInviting(undefined); setModal('members') }}>
+          <WhoSees db={id!} owner={!!database?.owner} table={table} given={opening} onGiven={() => setOpening(undefined)} onInvite={() => { setInviting(undefined); setModal('members') }}>
           {seeing && <At table={table.name}><TableView elsewhere={(databases ?? []).filter((d) => d.id !== id && d.state === 'active' && d.username !== null && d.access !== 'view' && !d.playground)} onMap={() => setRelating(table.name)} handed={handoff.handed.find((h) => h.table === table.name)} onSaw={() => handoff.saw(table.name)} stale={drafts.find((d) => d.table === table.name)} staging={place.stage !== undefined} quiet={quiet.find((q) => q.table === table.name)} onMyAi={() => setModal('myKeys')} waiting={toSee.filter((c) => c.table === table.name)} onReview={(c) => setReviewing(c.id)} me={me.email} onInvite={database!.owner ? (who) => { setInviting(who); setModal('members') } : null} canCreate={current!.canCreateTables} key={`${id}/${table.name}/${view?.id ?? ''}/${imported}/${place.answer ?? ''}/${asked?.at ?? ''}`} answer={place.answer} start={asked?.table === table.name && !view ? asked : undefined} onFind={current!.tables.length > 1 ? startFind : null} db={id!} manager={database!.owner ? null : database!.manager} table={table} view={view} openId={place.row} openField={place.field} tables={current!.tables} reload={reload} onPasteData={(text, how) => startPaste(table.name, text, how)} /></At>}
           </WhoSees>
           {!overall && current?.tables.length === 0 && !current.canCreateTables && !pasting && (
@@ -719,7 +721,7 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
           onDone={async (name, undo, done, first) => { for (const f of first) recordFor(id!, f.table, { remove: f.ids }); arrive(id!, name, undo, done); await reload(); setImported((n) => n + 1); go(id, name) }} />}
         {current && (modal === 'files' || place.files && !modal) && <FilesDialog key={id} db={id!} canUpload={current.canCreateTables || current.tables.some((t) => t.can.insert || t.can.update || t.can.alter)} onClose={() => { close(); if (place.files) go(id) }}
           onImport={current.canCreateTables || current.tables.some((t) => t.can.insert && t.can.update) ? (file) => { if (place.files) go(id); setPicked({ file, from: null }); setModal('import') } : undefined} />}
-        {current && place.change && <AskDialog key={place.change} ask={place.change} tables={current.tables} onPart={reload} onShare={({ people, access, tables: see, day, key: by }) => { go(id, place.table); setInviting({ emails: people, access, by, ...(see && { see }), ...(day && { day }) }); setModal('members') }} onClose={() => go(id, place.table)}
+        {current && place.change && <AskDialog key={place.change} ask={place.change} tables={current.tables} onPart={reload} onSee={(a) => { go(id, a.table); setOpening(a) }} onShare={({ people, access, tables: see, day, key: by }) => { go(id, place.table); setInviting({ emails: people, access, by, ...(see && { see }), ...(day && { day }) }); setModal('members') }} onClose={() => go(id, place.table)}
           onDone={(name, undo, done) => { arrive(id!, name, undo, done); go(id, name); void reload(); setImported((n) => n + 1) }} />}
         {modal === 'credentials' && (
           <Dialog title="更換我的資料庫帳號" onClose={close}>
