@@ -1,4 +1,4 @@
-import { useApi, saving, clock, type ProposedDetail, PROPOSED, account, COVERED, type CoveredDetail } from '../api.ts'
+import { useApi, saving, clock, type ProposedDetail, PROPOSED, account } from '../api.ts'
 import { useOrigin } from './origin.ts'
 import { usePhone, useSide, useCards } from '../ui/phone.ts'
 import { useRef, useState, useEffect, useCallback, useContext, useMemo } from 'react'
@@ -384,15 +384,6 @@ export function TableView(props: TableViewProps) {
     addEventListener(PROPOSED, heard)
     return () => removeEventListener(PROPOSED, heard)
   })
-  useEffect(() => {
-    const heard = (e: Event) => {
-      const { field, how } = (e as CustomEvent<CoveredDetail>).detail
-      // 等畫面重新讀好再說，才不會被「已新增」蓋掉。
-      setTimeout(() => { setError(''); setNotice({ text: `「${field}」看起來是敏感資料，部門與全公司先${how === 'mask' ? '只看得到一部分' : '看不到'}。負責人可以在「誰看得到」打開。`, undo: false }) }, 600)
-    }
-    addEventListener(COVERED, heard)
-    return () => removeEventListener(COVERED, heard)
-  }, [])
   const say = (text: string, undo: boolean | (() => Promise<unknown>) = true, next?: Next, other?: Extract<Next, { run: unknown }>) => {
     if (sent.current) return saySent(sent.current)
     setError(''); setNotice({ text, undo, next, other })

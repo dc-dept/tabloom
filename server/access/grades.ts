@@ -59,6 +59,17 @@ export async function savePolicy(db: Db, { topics, words }: GradePolicy, by: str
 /** 一欄做得到哪幾種：遮住一部分要看欄位類型，也要有主鍵。 */
 const waysOf = (table: Table, kind: Table['fields'][number]['kind']): Level[] => (canMask(kind) && table.primaryKey ? ['open', 'mask', 'hide'] : ['open', 'hide'])
 
+/** 抽幾筆看內容的樣子，和「誰看得到」的建議同一套；內容不離開伺服器。讀不到就只照名稱判斷，失敗的查詢不能讓整個交易作廢。 */
+async function sample(tx: Db, cat: Catalog, table: Table, closable: Table['fields']) {
+  const real = closable.filter((f) => !f.formula && f.kind !== 'link')
+  let rows: Record<string, unknown>[] = []
+  if (real.length) {
+    await tx.query('savepoint sample')
+    try { rows = (await tx.query<Record<string, unknown>>(`select ${real.map((f) => `${quote(f.name)}::text`).join(', ')} from ${cat.ref(table)} limit ${SAMPLES}`)).rows; await tx.query('release savepoint sample') } catch { await tx.query('rollback to savepoint sample') }
+  }
+  return (field: string) => rows.flatMap((r) => (typeof r[field] === 'string' && r[field] ? [r[field] as string] : []))
+}
+
 /**
  * 新分享到的群組一開始就要收起來的欄位：負責人決定收起來的，加上系統覺得敏感、還沒有人決定過的（照建議先收，等負責人確認）。
  * 這樣不會先看得到。cat 是管理者看到的；回傳每張表要加上的欄位限制，undecided 是其中還沒有人決定過的有幾欄。
@@ -71,15 +82,8 @@ export async function coveredIn(settings: Db, tx: Db, cat: Catalog, database: st
   let undecided = 0
   for (const t of tables) {
     const closable = closableFields(t), done = new Map(rows.filter((r) => r.oid === String(oids.get(t.name))).map((r) => [r.field, r.level]))
-    // 和「誰看得到」的建議同一套：抽幾筆看內容的樣子，內容不離開伺服器。
-    const real = closable.filter((f) => !f.formula && f.kind !== 'link')
-    let samples: Record<string, unknown>[] = []
-    if (real.length) {
-      // 讀不到也照名稱判斷；失敗的查詢不能讓整個交易作廢。
-      await tx.query('savepoint sample')
-      try { samples = (await tx.query<Record<string, unknown>>(`select ${real.map((f) => `${quote(f.name)}::text`).join(', ')} from ${cat.ref(t)} limit ${SAMPLES}`)).rows; await tx.query('release savepoint sample') } catch { await tx.query('rollback to savepoint sample') }
-    }
-    const grades = gradeFields(t.name, closable.map((f) => ({ name: f.name, kind: f.kind, samples: samples.flatMap((r) => (typeof r[f.name] === 'string' && r[f.name] ? [r[f.name] as string] : [])) })), policy)
+    const samples = await sample(tx, cat, t, closable)
+    const grades = gradeFields(t.name, closable.map((f) => ({ name: f.name, kind: f.kind, samples: samples(f.name) })), policy)
     const columns: Record<string, ColumnLimit> = {}
     for (const f of closable) {
       const level = fitLevel(done.get(f.name) ?? (suggest ? grades.get(f.name)!.level : 'open'), waysOf(t, f.kind))
@@ -113,8 +117,11 @@ export async function coverNew(tx: pg.PoolClient, cat: Catalog, memberOf: (to: s
   if (table.draft || cat.cellsIn(name).length) return {}
   const { rows: shares } = await settings.query<{ id: string }>(`select id::text from tabloom.shares where database_id = $1 and access = 'view' order by id`, [database])
   if (!shares.length) return {}
-  const closable = closableFields(table), grades = gradeFields(name, closable.map((f) => ({ name: f.name, kind: f.kind })), await readPolicy(settings))
-  const columns = Object.fromEntries(closable.filter((f) => added.includes(f.name)).flatMap((f) => {
+  const closable = closableFields(table), samples = await sample(tx, cat, table, closable)
+  const grades = gradeFields(name, closable.map((f) => ({ name: f.name, kind: f.kind, samples: samples(f.name) })), await readPolicy(settings))
+  // 負責人決定過的照他的（改名或放回來的表，欄位可能早就決定過）。
+  const { rows: done } = await settings.query<{ field: string }>('select field_name as field from tabloom.graded where database_id = $1 and table_oid = $2', [database, await tableOid(tx, cat, table)])
+  const columns = Object.fromEntries(closable.filter((f) => added.includes(f.name) && !done.some((d) => d.field === f.name)).flatMap((f) => {
     const level = fitLevel(grades.get(f.name)!.level, waysOf(table, f.kind))
     return level === 'open' ? [] : [[f.name, level] as const]
   }))
@@ -130,14 +137,15 @@ export async function coverNew(tx: pg.PoolClient, cat: Catalog, memberOf: (to: s
   return columns
 }
 
-/** 這次調整多出來的欄位，每張表各自判斷；before 是調整前、now 是調整後管理者看到的。新的表不管，它還是草稿。 */
+/** 這次調整多出來的欄位，每張表各自判斷；before 是調整前、now 是調整後管理者看到的。 */
 export async function coverAdded(tx: pg.PoolClient, before: Catalog, reload: () => Promise<Catalog>, memberOf: (to: string) => Promise<Managed>): Promise<Record<string, Record<string, ColumnLimit>>> {
   const { rowCount } = await before.meta.db.query(`select from tabloom.shares where database_id = $1 and access = 'view' limit 1`, [before.meta.database])
   if (!rowCount) return {}
   const now = await reload(), found: Record<string, Record<string, ColumnLimit>> = {}
   for (const t of now.tables) {
     const was = before.tables.find((x) => x.name === t.name)
-    const added = was ? t.fields.filter((f) => !was.fields.some((x) => x.name === f.name)).map((f) => f.name) : []
+    // 調整前沒有的表（新建、匯入、範本、從刪掉的放回來、改了名稱）：不是草稿的話整張都算新增的，還是草稿的 coverNew 會跳過。
+    const added = t.fields.filter((f) => !was?.fields.some((x) => x.name === f.name)).map((f) => f.name)
     if (!added.length) continue
     const columns = await coverNew(tx, now, memberOf, t.name, added)
     if (Object.keys(columns).length) found[t.name] = columns

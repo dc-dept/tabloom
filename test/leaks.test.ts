@@ -300,6 +300,8 @@ beforeAll(async () => {
   await pool.query('drop schema if exists tabloom cascade')
   await drop()
   const created = await createApp({ pool, secret: 'x'.repeat(32), url: 'http://localhost:3000', backup: new Backup(''), playground: 'postgres://nowhere.invalid/none' })
+  // 這裡看的是各種權限擋不擋得住，每一種限制都自己設；敏感欄位的自動建議（test/grades.test.ts 在看）先關掉，才不會多出沒設過的限制。
+  await pool.query(`insert into tabloom.grade_policy (policy) values ('{"topics":[],"words":[]}')`)
   app = created.app
   const signUp = async (email: string, admin = false) => `tabloom_session=${(await created.auth.acceptInvite(await created.auth.invite(email, admin), 'correct horse battery')).token}`
   owner = await signUp('owner@example.com', true)

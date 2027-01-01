@@ -1,4 +1,6 @@
 // 把各功能的 API 接起來。這裡只放每個要求都會經過的檢查；API 寫在各資料夾的 *Routes.ts。
+import { coveredBy } from './access/grades.ts'
+import { COVERED_HEADER, type CoveredNotice } from '../shared/access/grades.ts'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { FastifyReply, FastifyRequest } from 'fastify'
@@ -108,6 +110,14 @@ export async function createApp(options: AppOptions) {
       const event = usage.finished(req.me.id, req.method, req.routeOptions.url, req.body, reply.statusCode, req.headers[DOING])
       if (event && reply.statusCode === 200 && req.method !== 'DELETE') sprouts.tried(req.me.id, event)
     }
+  })
+
+  // 這次調整讓一些看起來敏感的欄位先對群組收起來了：不管是哪一種調整，都告訴做的人（畫面讀這個標頭）。
+  app.addHook('onSend', async (req, reply) => {
+    const covered = coveredBy.get(req)
+    if (!covered || reply.statusCode !== 200) return
+    const fields = Object.entries(covered).flatMap(([table, columns]) => Object.entries(columns).map(([field, how]) => ({ table, field, how })))
+    reply.header(COVERED_HEADER, encodeURIComponent(JSON.stringify({ count: fields.length, first: fields[0]! } satisfies CoveredNotice)))
   })
 
   // 回覆之前就記下來，改完馬上問的人才會知道。欄位改了也算，不然十秒後會把自己加的欄位說成別人改的。

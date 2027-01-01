@@ -12,3 +12,7 @@ export type { GradePolicy, Level }
 
 /** 建議遮住、但這一欄遮不了一部分時，改成看不到。 */
 export const fitLevel = (level: Level, ways: Level[]): Level => (ways.includes(level) ? level : level === 'mask' ? 'hide' : level)
+
+/** 回應的標頭：這次調整讓幾欄看起來敏感的欄位先對只能看的群組收起來了。內容是 CoveredNotice 的 JSON，再經過 encodeURIComponent。 */
+export const COVERED_HEADER = 'x-tabloom-covered'
+export interface CoveredNotice { count: number; first: { table: string; field: string; how: 'mask' | 'hide' } }
