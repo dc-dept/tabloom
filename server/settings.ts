@@ -786,6 +786,9 @@ export async function ensureSettings(db: Db) {
       sent_at timestamptz,
       gone timestamptz
     );
+    -- 負責人不用訂閱也會通知：別人第一次改他的表時自動加上（auto），換人負責就拿掉；見 care.ts 的 tellKeeper。
+    alter table tabloom.watches add column if not exists auto boolean not null default false;
+    create unique index if not exists watches_auto on tabloom.watches (database_id, user_id, table_oid) where auto;
     create index if not exists watches_user on tabloom.watches (user_id, database_id);
     create index if not exists watches_row on tabloom.watches (database_id, table_oid, row_id);
     -- AI 看一欄文字、照 instruction 產生的幾欄。outputs 是 [{key, name}]，key 不會變。
