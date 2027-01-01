@@ -661,7 +661,7 @@ export const TOOLS: Tool[] = [
     inputSchema: { type: 'object', additionalProperties: false, properties: { table: { ...table, description: '只看這張表；沒有寫就是全部' } } }, run: (c, a: { table?: string }) => c.doubts(a.table) },
   { name: 'suggest_fixes', title: '對可能有錯的資料提建議', needs: 'write', description: '對 list_doubts 列出的項目，逐項建議改成什麼、其實是對的，或要去問人。這裡不會改資料，由本人在 tabloom 看過依據後決定，不要另外用 update_rows 改。沒有查到依據就用 ask，不要用平均、猜測、照其他筆的規律推算或「看起來比較合理」當依據；tabloomGuess 也只是猜的，要另外找到依據才能用。',
     inputSchema: withDoubts(adviceInput()), accepts: withDoubts(adviceInput(true)), run: (c, a: { table: string; suggestions: AdviceInput[] }) => c.advise(a.table, a.suggestions) },
-  { name: 'check_answer', title: '送出前核對數字', description: '回答裡有數字或日期時，送出以前把整份草稿和每個數字的依據交來核對。會照依據重新查一次，列出哪些和現在的資料不同、哪些沒有依據。ok 是 false 時不要送出，照 problems 改好再核對一次；ok 是 true 時附上 cite 再送出。要算兩個數字相差多少或占百分之幾時用 calc，不要自己算。不會改資料。',
+  { name: 'check_answer', title: '送出前核對數字', description: '回答裡有數字或日期時，送出以前把整份草稿和每個數字的依據交來核對。會照依據重新查一次，列出哪些和現在的資料不同、哪些沒有依據。ok 是 false 時不要送出，照 problems 改好再核對一次；ok 是 true 時附上 cite 再送出。要把幾個數字加起來、減掉（例如名額減報名的人與同行的人）、相差多少或占百分之幾時用 calc，不要自己算，也不要只列出數字請對方自己加。不會改資料。',
     inputSchema: checkInput(), accepts: checkInput(true), run: (c, a: CheckRequest) => checkAnswer(c, a) },
   { name: 'tell_keeper', title: '告訴維護的人', needs: 'tell', description: '替對話的人告訴維護的人：某一筆寫錯了（about 是 wrong，可以附上應該改成什麼），或沒有他要的那類資料（about 是 missing）；也用來送回替他填好的欄位（about 是 filled，等他確認才寫入）。先把要送的內容說給他聽，他同意才送。這裡不會改資料，維護的人看過才會改。wrong 會寫明是他說的，處理好他在 tabloom 看得到結果；missing 不會寫是誰問的。查詢的條件或名稱寫錯而查不到時，先換個方式查，不要用這個。',
     inputSchema: tellInput(), accepts: tellInput(true), run: (c, a: TellInput) => c.tell(a) },

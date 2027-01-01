@@ -138,3 +138,24 @@ test('同一次新增的幾筆可以彼此連：會議紀錄的時程按一次�
   expect(await fail([row({ 工作: '甲', 要等哪幾件: '沒有這件' })])).toContain('一起寫在 rows')
   expect(Object.keys(await waits())).toEqual(['談規格'])
 })
+
+test('只能填自己的人：本人那一欄自動填好；要幫別人填，送出之前就說不行', async () => {
+  await ok('POST', at('tables'), { name: '報名', fields: [{ name: '活動', kind: 'text' }, { name: '本人', kind: 'person' }] })
+  const owner = cookie
+  const mei = `tabloom_session=${(await app.auth.acceptInvite(await app.auth.invite('mei@example.com', false), 'correct horse battery')).token}`
+  await ok('POST', at('members'), { email: 'mei@example.com', access: 'edit' })
+  const who = (await ok('GET', at('members'))).members.find((m: { email: string }) => m.email === 'mei@example.com')
+  await ok('PUT', at('members', String(who.userId), 'limits', '報名'), { match: 'all', filters: [{ field: '本人', op: 'isMe' }] })
+  try {
+    cookie = mei
+    // 自己在畫面上新增，不必先填是誰。
+    expect((await ok('POST', at('tables', '報名', 'rows'), { values: { 活動: '家庭日' } })).values.本人).toBe('mei@example.com')
+    const mine = (await ok('POST', at('my-keys'), { name: '小美的助理', tables: ['報名'], write: true, create: false, days: 30 })).token
+    const other = await call({ table: '報名', rows: [row({ 活動: '聚餐', 本人: 'owner@example.com' })] }, mine)
+    expect(other.isError).toBe(true)
+    expect(other.content[0].text).toContain('只能填自己的')
+    const id = idIn(await call({ table: '報名', rows: [row({ 活動: '聚餐' })] }, mine))
+    await ok('POST', at('ai-changes', id, 'accept'), {})
+    expect((await pool.query(`select "本人" as n from ${SCHEMA}."報名" order by id`)).rows).toEqual([{ n: 'mei@example.com' }, { n: 'mei@example.com' }])
+  } finally { cookie = owner }
+})

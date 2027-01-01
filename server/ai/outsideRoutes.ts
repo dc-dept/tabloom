@@ -423,6 +423,7 @@ export const outsideRoutes = (ctx: Context) => {
       }
       if (first.length && [table, ...first.map((f) => f.table)].some(rows.holdsAdd)) throw new UserError('其中有表的新增要先經過同意，不能一起送。請拿掉 first，先新增被連到的那一筆，請本人按「對」，同意後再送其他的。', 409)
       const items = await readItems(tx, cat, table, action, placed.input, placed.from, first)
+      for (const [at, its] of [...first.map((f) => [f.table, f.items] as const), [table, items] as const]) for (const i of its) { const why = rows.notMine(at, i.values); if (why) throw new UserError(why, 403) }
       if (items.some((i) => i.peers) && rows.holdsAdd(table)) throw new UserError(`「${table.name}」的新增要先經過同意，同意後才連得起來。請先不要寫彼此的連結，同意後再用 update_rows 補上。`, 409)
       const spare = first.find((f, to) => f.items.some((_, at) => ![...items, ...first.flatMap((x) => x.items)].some((i) => Object.values(i.links ?? {}).some((l) => l.to === to && l.at === at))))
       if (spare) throw new UserError(`first 的「${spare.table.name}」有一筆沒有被連到。rows 的連結欄位要寫它的名稱；沒有關係的請另外送。`)

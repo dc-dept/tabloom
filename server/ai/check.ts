@@ -11,7 +11,7 @@ import { answerCode, dayOf, numberText, type Source } from './source.ts'
 // 能保證的是「這個數字等於這個查詢現在的結果」；草稿有沒有真的送來核對、核對後有沒有照著改，這裡管不到。
 
 type Op = Total | 'count' | 'groups'
-const CALC = { difference: '第一個減第二個', change: '第一個比第二個增加或減少百分之幾', share: '第一個占第二個的百分之幾' }
+const CALC = { sum: '全部加起來', difference: '第一個減掉後面每一個', change: '第一個比第二個增加或減少百分之幾', share: '第一個占第二個的百分之幾' }
 export interface Claim extends Pick<DataQuery, 'filters' | 'match' | 'related' | 'search' | 'days' | 'groupBy'> {
   text: string
   given?: boolean
@@ -50,8 +50,8 @@ export const checkInput = (lenient = false) => {
       op: { type: 'string', enum: ['count', 'groups', 'sum', 'avg', 'min', 'max', 'checked', 'filled', 'empty'], description: '怎麼算的：count 是符合條件的筆數（沒有寫就是這個），groups 是分成幾組，其他是 field 的合計、平均等。寫 id 時不必寫' },
       filters, match, related, search, days, groupBy, structure: bomClaim(lenient),
       group: { type: 'string', maxLength: 1000, description: '用 groupBy 時，是哪一組，照 query_table 回傳的 group 寫；空白的那一組寫空字串' },
-      calc: { type: 'string', enum: Object.keys(CALC), description: `由另外兩項算出來的：${Object.entries(CALC).map(([k, v]) => `${k} 是${v}`).join('；')}。由 tabloom 計算，不必寫 table。text 連同方向一起抄，例如「少 1,200 元」「增加 8%」` },
-      of: { type: 'array', maxItems: 2, items: { type: 'integer', minimum: 1, maximum: MAX }, description: '用 calc 時，是 numbers 裡的第幾項和第幾項，從 1 開始' },
+      calc: { type: 'string', enum: Object.keys(CALC), description: `由另外幾項算出來的：${Object.entries(CALC).map(([k, v]) => `${k} 是${v}`).join('；')}。由 tabloom 計算，不必寫 table。text 連同方向一起抄，例如「少 1,200 元」「增加 8%」` },
+      of: { type: 'array', maxItems: 10, items: { type: 'integer', minimum: 1, maximum: MAX }, description: '用 calc 時，是 numbers 裡的第幾項，從 1 開始，照順序寫。sum 與 difference 可以寫兩項以上，例如剩下的名額是 [名額, 報名的人, 同行的人]；change 與 share 剛好兩項。每一項都要是直接查到的' },
       given: { type: 'boolean', description: 'true 表示這是使用者說的條件，例如「超過 30 天」的 30 天，不是查到的結果。要在 question 或別項的條件裡找得到；會另外列出，不算核對過' },
     } } },
   } }
@@ -63,7 +63,7 @@ const KEYED: Op[] = ['count', 'groups']
 /** 照依據重新查一次。權限、找不到時怎麼說，都和 query_table、get_row 完全一樣。 */
 async function look(reader: Reader, claim: Claim): Promise<Found> {
   const { table, id, field, op = field === undefined ? 'count' : undefined, group, filters, match, related, search, days, groupBy } = claim
-  if (table === undefined) throw new UserError('沒有寫依據：從資料查到的要寫 table，由另外兩項算出來的要寫 calc 與 of，使用者說的條件要寫 given。')
+  if (table === undefined) throw new UserError('沒有寫依據：從資料查到的要寫 table，由另外幾項算出來的要寫 calc 與 of，使用者說的條件要寫 given。')
   if (claim.structure) { const structure = await checkBom(reader, table, claim.structure, claim.text); const { value, means, link, sources } = structure; return { value, f: null, means, link, sources, count: !['unused', 'loop'].includes(claim.structure.what ?? ''), structure } }
   const known = find(reader.cat, table), fieldOf = (name: string) => known.fields.find((f) => f.name === name) ?? null
   if (id !== undefined) {
@@ -219,27 +219,30 @@ export async function checkAnswer(caller: Caller, { answer: written, question = 
     settle(i, compare(texts[i]!, isNumber || where.length > tokensIn(texts[i]!).length ? where.slice(0, tokensIn(texts[i]!).length || 1) : where, f), where, shownValue(f), f.means, f.link)
   })
 
-  // 由另外兩項算出來的，用查到的值算，不用草稿寫的。算出來的不能再拿來算。
+  // 由另外幾項算出來的，用查到的值算，不用草稿寫的。算出來的不能再拿來算。
   numbers.forEach((claim, i) => {
     if (!claim.calc || claim.given) return
     const fail = (why: string) => { problems.push({ text: claim.text, why }); const w = locate(i, false); if (Array.isArray(w)) for (const t of w) covered.add(t) }
-    const [a, b] = (claim.of ?? []).map((n) => found[n - 1] ?? null)
-    if (claim.of?.length !== 2 || !a || !b) return fail('of 要寫兩項直接從資料查到的，從 1 開始數。')
-    if (!claim.of.every((n) => good[n - 1])) return fail('它用到的數字還沒對上，請先改好那些。')
-    const x = Number(a.value), y = Number(b.value)
-    if (a.value === null || b.value === null || Array.isArray(a.value) || Array.isArray(b.value) || !Number.isFinite(x) || !Number.isFinite(y)) return fail('它用到的不是數字，不能這樣算。')
-    if (claim.calc !== 'difference' && y === 0) return fail('要除的數字是 0，算不出百分比。')
+    const parts = (claim.of ?? []).map((n) => found[n - 1] ?? null), many = claim.calc === 'sum' || claim.calc === 'difference'
+    if (many ? parts.length < 2 : parts.length !== 2) return fail(`of 要寫${many ? '兩項以上' : '兩項'}直接從資料查到的，從 1 開始數。`)
+    if (!parts.every((p) => p !== null)) return fail('of 裡有不是直接從資料查到的。算出來的不能再拿來算，請把要加或要減的每一項都直接寫在 of。')
+    if (new Set(claim.of ?? []).size !== parts.length) return fail('of 裡同一項寫了兩次。')
+    const a = parts[0]!
+    if (!claim.of!.every((n) => good[n - 1])) return fail('它用到的數字還沒對上，請先改好那些。')
+    const all = parts.map((p) => Number(p.value)), [x, y] = all as [number, number]
+    if (parts.some((p, n) => p.value === null || Array.isArray(p.value) || !Number.isFinite(all[n]!))) return fail('它用到的不是數字，不能這樣算。')
+    if (!many && y === 0) return fail('要除的數字是 0，算不出百分比。')
     const where = locate(i, true)
     if (typeof where === 'string') return fail(where)
-    const result = claim.calc === 'difference' ? x - y : claim.calc === 'share' ? x / y * 100 : (x - y) / y * 100
-    const [n] = where, percent = claim.calc !== 'difference', means = `${CALC[claim.calc]}：${shownValue(a)} 與 ${shownValue(b)}`
+    const result = claim.calc === 'sum' ? all.reduce((s, v) => s + v, 0) : claim.calc === 'difference' ? all.slice(1).reduce((s, v) => s - v, x) : claim.calc === 'share' ? x / y * 100 : (x - y) / y * 100
+    const [n] = where, percent = !many, signed = claim.calc === 'change' || (claim.calc === 'difference' && parts.length === 2), means = `${CALC[claim.calc]}：${parts.map(shownValue).join('、')}`
     const actual = `${Number(result.toFixed(2))}${percent ? '%' : ''}`, real = decimal(Number(result.toPrecision(12)))!
     if (percent !== n!.percent) return settle(i, null, where, actual, means, a.link)
     // 「少 5 件」寫的是 5，方向看前後的字；寫反了比數字錯更糟。
     const line = answer.slice(Math.max(0, n!.start - 12), n!.end + 6), said = texts[i]!, near = LESS.test(said) || MORE.test(said) ? said : line
-    const wrongWay = claim.calc !== 'share' && n!.int >= 0n && result !== 0 && (result < 0 ? !LESS.test(near) && MORE.test(near) : LESS.test(near) && !MORE.test(near))
+    const wrongWay = signed && n!.int >= 0n && result !== 0 && (result < 0 ? !LESS.test(near) && MORE.test(near) : LESS.test(near) && !MORE.test(near))
     if (wrongWay) return fail(`方向寫反了：${means}，應該是${result < 0 ? '少' : '多'}了 ${actual.replace('-', '')}。`)
-    settle(i, matches(n!, n!.int >= 0n && claim.calc !== 'share' && result < 0 ? { int: -real.int, exp: real.exp } : real), where, actual, means, a.link)
+    settle(i, matches(n!, n!.int >= 0n && signed && result < 0 ? { int: -real.int, exp: real.exp } : real), where, actual, means, a.link)
   })
 
   const conditions = numbers.flatMap((c, i) => (good[i] ? [...(c.filters ?? []), ...(c.related ?? []).flatMap((r) => r.filters ?? [])].map((x) => plainText(String(x.value ?? ''))) : []))

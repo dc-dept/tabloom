@@ -34,7 +34,7 @@ export const KINDS = {
   number: { label: '數字', icon: '#', pg: 'numeric', saved: false, ai: '數字', can: ['group', 'unique', 'match', 'mask', 'convert'] },
   select: { label: '單選（從自己列的選項挑一個）', icon: '◉', pg: 'text', saved: true, ai: '單選', can: ['group', 'unique', 'match', 'mask', 'convert'] },
   multi: { label: '複選（可以挑好幾個選項）', icon: '☰', pg: 'text[]', saved: true, ai: '複選', can: ['mask', 'convert'] },
-  person: { label: '人員（只能挑有 tabloom 帳號的同事）', icon: '人', pg: 'text', saved: true, ai: null, can: ['group', 'unique', 'match', 'mask', 'convert'] },
+  person: { label: '人員（只能挑有 tabloom 帳號的同事）', icon: '人', pg: 'text', saved: true, ai: '同事的帳號，只能填成員的 email；要提醒那個人、或讓每個人只看得到自己的資料時用。寫的是姓名，或有人沒有帳號時用 text', can: ['group', 'unique', 'match', 'mask', 'convert'] },
   checkbox: { label: '勾選（是或否）', icon: '✓', pg: 'boolean', saved: false, ai: '勾選', can: ['group', 'convert'] },
   date: { label: '日期', icon: '日', pg: 'date', saved: false, ai: '日期', can: ['group', 'unique', 'match', 'mask', 'convert'] },
   datetime: { label: '日期時間', icon: '時', pg: 'timestamptz', saved: false, ai: '日期和時間', can: ['unique', 'match', 'mask', 'convert'] },
