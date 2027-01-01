@@ -3,6 +3,7 @@ import { columnOf, useSamples } from '../table/samples.ts'
 import { fieldNames, kindsForNew, normalizeCell } from '../../../shared/import/csv.ts'
 import { fillIn, GOOD_FIT, planRow, readPasted, type Choice, type Plan, type RowState } from '../../../shared/import/match.ts'
 import { explainColumn, type Guess, type Note } from '../../../shared/import/tidy.ts'
+import { groupBy } from '../../../shared/table/spread.ts'
 import { canMatch, isBorrowed, splitMulti, type CompareResult, type Condition, type DatabaseContents, type EditableKind, type Field, type Row, type Table, type TableMatch } from '../../../shared/types.ts'
 import { widen } from './widen.ts'
 import { clock, useApi } from '../api.ts'
@@ -223,22 +224,35 @@ function Create({ onUse, tables, db, manager, stage, onStage, initial, data, abo
   const [names, setNames] = useState(() => fieldNames(data.head ?? data.rows[0]!.map((_, i) => `欄位 ${i + 1}`)))
   const [kinds, setKinds] = useState<EditableKind[]>(() => kindsForNew(names, data.rows))
   const { rows, note } = useDoubts(names, kinds, data.rows)
-  // 有一欄打的都是另一張表裡的名稱：先說建好後會接起來，不然會以為只能各記各的。
-  const known = data.tables.flatMap((m) => {
-    const t = tables.find((x) => x.name === m.table), at = m.map.findIndex((f) => f !== null && f === t?.labelField)
-    // 同一個名稱出現好幾次（好幾個人都訂影印紙），就不是同一種清單，只是剛好有同名的欄位。
-    const repeats = at >= 0 && m.map.filter(Boolean).length * 2 <= names.length && new Set(data.rows.map((r) => r[at])).size < data.rows.length
+  // 有一欄打的都是另一張表裡的名稱或編號：先說建好後會接起來，不然會以為只能各記各的。
+  const joined = (m: (typeof data.tables)[number], at: number, by: string, count: number) => {
+    const t = tables.find((x) => x.name === m.table)
+    // 打的是編號時，接起來以後那一格就會寫出名稱。
+    const coded = by !== t?.labelField
+    // 同一個名稱出現好幾次（好幾個人都訂影印紙），就不是同一種清單，只是剛好有同名的欄位。編號不會剛好一樣，不必看有沒有重複。
+    const other = at >= 0 && m.map.filter(Boolean).length * 2 <= names.length && (coded || new Set(data.rows.map((r) => r[at])).size < data.rows.length)
     // 名稱一樣的不帶過來：價目表的「單位」是支、包，這裡的可能是部門。
-    const shows = t?.fields.filter((f) => f.name !== t.labelField && !f.primaryKey && !f.lookup && !names.includes(f.name)).map((f) => f.name).slice(0, 2) ?? [], more = shows.map((n) => `「${n}」`).join('、')
-    return t && at >= 0 && more && m.known * 2 >= data.rows.length && (m.map.filter(Boolean).length === 1 || repeats) ? [{ at, field: names[at]!, table: t.name, shows, more, all: m.known >= data.rows.length }] : []
-  })[0]
+    const shows = t?.fields.filter((f) => f.name !== t.labelField && f.name !== by && !f.primaryKey && !f.lookup && !names.includes(f.name)).map((f) => f.name).slice(0, 2) ?? []
+    // 打的編號也留著看得到，不然接起來以後只剩名稱。
+    const brought = coded ? [by, ...shows.slice(0, 1)] : shows, more = [...(coded && t?.labelField ? [t.labelField] : []), ...(coded ? shows.slice(0, 1) : shows)].map((n) => `「${n}」`).join('、')
+    return t?.labelField && at >= 0 && more && count * 2 >= data.rows.length && (m.map.filter(Boolean).length <= 1 || other) ? [{ at, field: names[at]!, table: t.name, shows: brought, more, coded, all: count >= data.rows.length }] : []
+  }
+  const named = data.tables.flatMap((m) => { const label = tables.find((x) => x.name === m.table)?.labelField; return label ? joined(m, m.map.indexOf(label), label, m.known) : [] }).slice(0, 1)
+  // 編號可以有好幾欄（料件結構的上層與下層）；同一欄只接一張表。
+  const known = [...named, ...data.tables.flatMap((m) => m.codes.flatMap((c) => joined(m, c.at, c.field, c.known)))]
+    .filter((k, i, all) => all.findIndex((x) => x.at === k.at) === i)
+    // 兩欄都連到同一張表時只帶出編號，免得分不出庫存是誰的。
+    .map((k, _, all) => (k.coded && all.some((x) => x !== k && x.table === k.table) ? { ...k, shows: k.shows.slice(0, 1), more: k.more.split('、')[0]! } : k))
   // 名稱都對得上就直接接起來；有對不上的，等建好後再一個一個看。
   const alike = useSimilar({ name, fields: data.head ? names : [], rows: data.rows.length, matches: data.tables }, tables, !!onUse)
-  const [joins, setJoins] = useState<boolean | null>(null), join = !!known && (joins ?? known.all)
+  const [joins, setJoins] = useState<Record<number, boolean>>({}), willJoin = (k: (typeof known)[number]) => joins[k.at] ?? k.all
+  const joining = known.filter(willJoin)
+  /** 說法一樣的寫成一句：「上層」「下層」裡的編號都在「料件」。 */
+  const notes = [...groupBy(known, (k) => JSON.stringify([k.table, k.coded, k.all, willJoin(k), k.more])).values()]
   const { error, busy, run } = useAction(async () => {
-    const made = await api.importTable({ name, fields: names, kinds: join ? kinds.with(known.at, 'text') : kinds, rows, ...stageBody(stage), check: false, acceptLoss: 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+    const made = await api.importTable({ name, fields: names, kinds: joining.reduce((all, k) => all.with(k.at, 'text'), kinds), rows, ...stageBody(stage), check: false, acceptLoss: 0, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
     // 接不起來時資料已經放好了，之後表格上方會再問一次。
-    if (join) await api.connect(made.table, known.field, { to: known.table, add: true, acceptLoss: 0, same: [], many: false }).then(() => api.setLookups(made.table, known.field, known.shows)).catch(() => {})
+    for (const k of joining) await api.connect(made.table, k.field, { to: k.table, add: true, acceptLoss: 0, same: [], many: false }).then(() => api.setLookups(made.table, k.field, k.shows)).catch(() => {})
     await onDone(made.table, rows.length)
   }, () => {})
   return (
@@ -247,20 +261,20 @@ function Create({ onUse, tables, db, manager, stage, onStage, initial, data, abo
         <label className="new-name">新表的名稱<input value={name} placeholder="例如：活動報名" onChange={(e) => setName(e.target.value)} /></label>
         <SimilarNote db={db} alike={alike} rows={data.rows.length} onUse={(t) => onUse!(t.name)} onLeave={onClose} />
         <Audience db={db} manager={manager} stage={stage} onChange={onStage} />
-        {known && <Hint className="notice" role="note">「{known.field}」裡的名稱{known.all ? '都' : '大多'}在「{known.table}」這張表，{join ? '建好就會接起來' : '建好後可以接起來'}。直接看到{known.more}，不用重抄。</Hint>}
+        {notes.map(([k, ...more]) => k && <Hint key={k.at} className="notice" role="note">{[k, ...more].map((x) => `「${x.field}」`).join('')}裡的{k.coded ? '編號' : '名稱'}{k.all ? '都' : '大多'}在「{k.table}」這張表，{willJoin(k) ? '建好就會接起來' : '建好後可以接起來'}。直接看到{k.more}，不用重抄。</Hint>)}
         <ReadNotes {...about} notes={[...about.notes, ...names.flatMap((n, i) => explainColumn(n, data.rows.map((r) => r[i]!), kinds[i]!))]} />
         {note}
         <div className="paste-table">
           <table>
-            <thead><tr>{names.map((n, i) => (
+            <thead><tr>{names.map((n, i) => { const k = known.find((x) => x.at === i); return (
               <th key={i}>
                 <input aria-label={`第 ${i + 1} 欄的名稱`} value={n} onChange={(e) => setNames(names.with(i, e.target.value))} />
-                <select aria-label={`「${n}」的類型`} value={join && known.at === i ? 'join' : kinds[i]} onChange={(e) => { const to = e.target.value; if (known?.at === i) setJoins(to === 'join'); setKinds(kinds.with(i, to === 'join' ? 'text' : to as EditableKind)) }}>
-                  {known?.at === i && <option value="join">從「{known.table}」挑選</option>}
+                <select aria-label={`「${n}」的類型`} value={k && willJoin(k) ? 'join' : kinds[i]} onChange={(e) => { const to = e.target.value; if (k) setJoins({ ...joins, [i]: to === 'join' }); setKinds(kinds.with(i, to === 'join' ? 'text' : to as EditableKind)) }}>
+                  {k && <option value="join">從「{k.table}」挑選</option>}
                   {EDITABLE.filter((k) => k !== 'link' && k !== 'links').map((k) => <option key={k} value={k}>{KINDS[k].label}</option>)}
                 </select>
               </th>
-            ))}</tr></thead>
+            ) })}</tr></thead>
             <tbody>{rows.slice(0, SHOWN).map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody>
           </table>
         </div>
