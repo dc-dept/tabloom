@@ -86,8 +86,8 @@ test('沒有權限的表：看得到有這張、哪幾欄相近、找誰，看�
   await note(page).getByText('你還看不到內容').waitFor()
   expect(await note(page).locator('.same-fields span').allInnerTexts()).toEqual(['姓名', '工號', '調整金額'])
   await shot(page, '7-locked')
-  await note(page).getByRole('button', { name: '複製要傳給負責人的話' }).click()
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('開放「薪資調整」給我看')
+  await note(page).getByRole('button', { name: '申請看這張表' }).click()
+  await note(page).getByText(/已經告訴負責的人/).waitFor()
 })
 
 test('手機上也看得到', { timeout: 60_000 }, async () => {

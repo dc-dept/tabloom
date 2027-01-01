@@ -9,6 +9,7 @@ import { RemoveDialog } from '../row/RemoveDialog.tsx'
 import { namedLink, daysLeft, daysText, display, personName, rowTitle } from '../ui/format.ts'
 import { findGone, goneText, type Gone } from '../view/gone.ts'
 import { forgetChange, recordFor } from '../row/history.ts'
+import { SeesList, useSees } from '../access/Sees.tsx'
 import { ApproveList, SentList, sentText, toApprove, useWaiting } from '../access/Gate.tsx'
 import { doneText } from '../row/next.ts'
 import { NextDialog } from '../row/NextDialog.tsx'
@@ -49,7 +50,7 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
   const [asked, setAsked] = useState<AskedOf[]>([])
   const [fixes, setFixes] = useState<{ table: string; count: number }[]>([])
   const filled = useReady(), [checking, setChecking] = useState<{ table: string; id: string } | null>(null)
-  const lacking = useMissing(), said = toFix(useReports()), approving = toApprove(useWaiting().list).length
+  const lacking = useMissing(), said = toFix(useReports()), approving = toApprove(useWaiting().list).length, sees = useSees(), seeing = sees.asked.length + sees.still.length
   const [news, setNews] = useState<News | null>(null)
   const [found, setFound] = useState<{ table: string; suspects: Suspect[] }[]>([])
   const [looked, setLooked] = useState(0)
@@ -176,7 +177,7 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
   // 提醒、請他確認的這幾種下面有更完整的寫法；其餘的是通知與換人負責的。
   const more = duties.filter((d) => !d.seen && !/^(ai|ask|check|quiet|view) /.test(d.key))
   const count = useWorkCount(duties), { shown: notices, tools } = useFewer(duties.filter((d) => d.seen))
-  const work = (dues ?? []).reduce((n, d) => n + d.total, 0) + asked.reduce((n, a) => n + a.rows.length, 0) + fixes.reduce((n, f) => n + f.count, 0) + said.length + lacking.length + filled.length + approving + toCheck.length + quiet.length + duties.filter((d) => d.seen).length + more.length + lost.length + waiting.length
+  const work = (dues ?? []).reduce((n, d) => n + d.total, 0) + asked.reduce((n, a) => n + a.rows.length, 0) + fixes.reduce((n, f) => n + f.count, 0) + said.length + lacking.length + filled.length + approving + seeing + toCheck.length + quiet.length + duties.filter((d) => d.seen).length + more.length + lost.length + waiting.length
   const ready = dues !== null && looked >= mine.length
   const body = useRef<HTMLDivElement>(null)
   useEffect(() => { if (ready && found.length) { const at = takeAim(); if (at) body.current?.querySelector(`[data-table="${CSS.escape(at)}"]`)?.scrollIntoView({ block: 'start' }) } }, [ready, found])
@@ -197,9 +198,10 @@ export function Todo({ outcome, duties, quiet, db, owner, tables, waiting, advis
             {sprout && done.size > 0 && gained.all > 0 && <p className="joy-sun">陽光 +{gained.all}</p>}
             <Hint>{tables.some((t) => t.views.some((v) => v.config.remind)) ? '目前都沒問題。' : '想在快到期時看到提醒：打開那張表，按「提醒」。'}</Hint></div>
         )}
+        <SeesList db={db} tables={tables} />
         <ApproveList db={db} tables={tables} />
         <SentList db={db} tables={tables} />
-        {work > approving + duties.filter((d) => d.seen).length && (
+        {work > approving + seeing + duties.filter((d) => d.seen).length && (
           <section aria-label="要做的事"><h2>要做的事</h2>
             {/* 有人在等的先，再來是到期的，最後是不急的。 */}
             <ReportLines db={db} tables={tables} reports={said} onOpen={(r) => { location.hash = new URL(linkTo(db, r.table, r.row)).hash }} onDone={(text, undo) => setLast({ text, undo: undo && (async () => { await undo(); setLast({ text: '已改回原本的內容', undo: null }) }) })} />

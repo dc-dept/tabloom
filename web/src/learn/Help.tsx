@@ -63,6 +63,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
   const amount = table?.fields.find((f) => f.kind === 'number' && !f.primaryKey)
   const examples = !table ? [] : [choice ? `${choice.name}是${choice.options![0]}的${table.name}有哪些？` : `${table.name}總共幾筆？`, choice && amount && `每個${choice.name}的${amount.name}加起來各是多少？`].filter((e) => typeof e === 'string')
   const find: (Guide | false)[] = !table ? [] : [
+    { title: '想看一張還看不到的表', also: '申請 權限 沒有權限', open: { action: 'find', label: '找所有表格' }, steps: [`${side}「找所有表格」，打那張表的名稱。`, '下面寫著「你還看不到內容」時，按「申請看這張表」。負責的人同意後，它就會出現在你的清單裡。'] },
     { title: '不知道在哪張表', open: { action: 'find', label: '找所有表格' }, steps: [`${side}「找所有表格」，打人名、編號、電話或表格名稱，會一次找遍你看得到的每張表；還沒開放給你的，會說有這張、找誰開放。`, '字聽錯或打錯也沒關係，沒有一模一樣的時候會列出很像的。', '按結果就打開那一筆；按瀏覽器的「上一頁」回到剛才的結果。', `常常要看的，打開後按「☆ 釘選」，就會一直留在${list}；最近看過的在這一頁，還沒打字時會列出來。`] },
     {
       title: '找一筆資料', also: '分機 電話 查詢 搜尋', point: '.search',
@@ -198,6 +199,10 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
         <li><b>可以改</b>：一起新增、修改和刪除資料，也能放進自己的清單，並管理自己建立的表。</li>
       </ul></>, '按「複製」把產生的連結傳給對方，tabloom 不會自己寄信。連結 3 天內有效，只能用一次。', '之後隨時能換權限，也能藏起某些表，或只給用到某一天。'],
     },
+    !!table?.shares && {
+      title: '決定誰看得到這張表', also: '分享 權限 藏起來 遮住 不給看', point: '[aria-label=表格選項]',
+      steps: ['按右上角的「更多 ⋯」，選「誰看得到」，再選整張表或其中一欄。', '每個人旁邊按「看得到」或「看不到」，也能只給看其中幾筆，按「儲存」馬上生效。', `看不到的人可以申請。${side}「要處理的」會列出來，按「同意」他就看得到。`],
+    },
     database.owner && {
       title: '讓整個部門一起用', also: '群組 分享', open: { action: 'members', label: '打開「邀請同事」' },
       steps: [`${admin ? `先建立群組：${below}你的 email，再按「群組」，輸入名稱按「建立」，把同事加進去。已經有的就不用。` : '要先有那個部門的群組；還沒有的話，請系統管理員建立。'}`, `${below}「邀請同事、設定權限」，選「整個部門或群組」，挑群組和可以做什麼。`, '之後有人加入或離開群組，看不看得到會自己跟著變。'],
@@ -208,7 +213,7 @@ function guides({ database, table, view, canCreate, admin, cards, phone }: { dat
     },
     database.owner && {
       title: '檢查誰還能用這些資料', also: '權限 調部門 離職 紀錄', open: { action: 'access', label: '打開權限檢查' },
-      steps: ['有人調部門後，你另外開給他的權限會請你確認，14 天內沒有確認就先停用。', '選「留著」或「不再給」，按下面的確認。很久沒用的也會列在這裡。', '按「變動紀錄」，看得到每次權限是誰改的、什麼時候、為什麼。'],
+      steps: ['有人調部門後，他另外拿到的權限要確認，14 天內沒有確認就先停用。有負責人的表會直接問負責人，你只要看剩下的。', '選「留著」或「不再給」，按下面的確認。很久沒用的也會列在這裡。', '按「變動紀錄」，看得到每次權限是誰改的、什麼時候、為什麼。'],
     },
     {
       title: '讓別的系統接進來', also: '對接 串接 介接 API 金鑰 申請 核可 報表工具', open: { action: 'links', label: '打開「系統對接」' },

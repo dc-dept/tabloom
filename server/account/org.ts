@@ -100,8 +100,8 @@ async function arriveIn(tx: Db, user: string, given: string[]) {
 const draftsFor = (db: string, who: string) => `jsonb_build_object('', (select coalesce(jsonb_agg(t.table_name order by t.table_name), '[]') from tabloom.drafts t where t.database_id = ${db} and ${who} = any(t.guests)))`
 
 /** 每個人現在能用哪些資料庫。和真正連線時同一套規則：個別的優先，其次是能做最多的群組。 */
-interface Had { user: string; email: string; id: string; database: string; access: Reach; limits: Record<string, unknown> }
-async function reach(tx: Db): Promise<Map<string, Had>> {
+export interface Had { user: string; email: string; id: string; database: string; access: Reach; limits: Record<string, unknown> }
+export async function reach(tx: Db): Promise<Map<string, Had>> {
   const { rows } = await tx.query<Had>(`with ${BEST}, personal as (
       select m.database_id, m.user_id, case when d.owner_id = m.user_id then 'owner' else coalesce(m.access, 'own') end as access,
              coalesce((select jsonb_object_agg(l.table_name, l.config) from tabloom.limits l where l.database_id = m.database_id and l.user_id = m.user_id), '{}') || ${draftsFor('m.database_id', 'm.user_id::text')} as limits

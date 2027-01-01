@@ -1572,6 +1572,8 @@ details[open] > summary::before { transform: translateY(-1px) rotate(45deg); }
 .todo-what b { background: var(--warn-soft); border-radius: 4px; padding: 0 5px; }
 .todo-what b[data-late] { color: var(--danger); }
 .todo-context { display: flex; flex-wrap: wrap; gap: 0 16px; margin: 0; font-size: 14px; }
+.see-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; } .see-card > div:first-child { display: grid; flex: 1 1 300px; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.ask-see { flex-wrap: wrap; } .ask-see input { flex: 1 1 220px; max-width: 420px; min-width: 0; } .ask-see > p { flex-basis: 100%; margin: 0; }
 .todo-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .todo-fix { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .todo-all { margin: 8px 0 4px; }

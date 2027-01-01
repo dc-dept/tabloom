@@ -126,9 +126,25 @@ test('分享：只有管理者可以，送出時誰都還沒加入；已經在�
   expect(await why(token, { people: ['小明'] })).toContain('「小明」不是 email')
   expect(await why(token, { people: ['bob@example.com'], until: '2020-01-01' })).toContain('今天以後')
   expect(await why(token, { people: ['bob@example.com'], tables: ['薪資'] })).toContain('薪資')
-  expect(await why(token, { people: ['amy@example.com'], tables: ['零件'] })).toContain('已經在用了')
+  // 已經在用的人：一次開放一張，打開的是「誰看得到」。
+  expect((await open('owner', (await share(token, { people: ['amy@example.com'], tables: ['零件'] })).structuredContent.link)).body).toMatchObject({ about: 'see', table: '零件', people: ['amy@example.com'] })
+  expect(await why(token, { people: ['amy@example.com'], tables: ['零件'], until: '2099-03-31' })).toContain('不能在這裡設定用到哪一天')
   expect((await share(token, { people: ['amy@example.com'] })).structuredContent.message).toContain('會改成「可以看」')
   expect(await members()).toEqual(before)
+
+  // 表的負責人：只能開放自己負責的表，給已經在用的人；和網頁上同一個檢查。
+  cookie.cat = `tabloom_session=${(await app.auth.acceptInvite(await app.auth.invite('cat@example.com', false), 'correct horse battery')).token}`
+  await ok('POST', at('members'), { email: 'cat@example.com', access: 'view' })
+  const hers = await send('POST', at('tables'), { name: '庫存', fields: [{ name: '品名', kind: 'text' }] }, { cookie: cookie.amy! })
+  expect(hers.status).toBe(200)
+  const amy = await key('amy', { tables: ['零件', '廠商', '庫存'] }), one = (await share(amy, { people: ['cat@example.com'], tables: ['庫存'] })).structuredContent
+  expect((await open('amy', one.link)).body).toEqual({ about: 'see', table: '庫存', people: ['cat@example.com'], until: expect.any(String), key: '我的助理' })
+  expect(await why(amy, { people: ['cat@example.com'], tables: ['零件'] })).toContain('只有這個資料庫的負責人可以做這件事')
+  expect(await why(amy, { people: ['bob@example.com'], tables: ['庫存'] })).toContain('還沒有加入的要請資料庫的管理者邀請')
+  expect(await why(amy, { people: ['cat@example.com'], tables: ['庫存'], access: 'edit' })).toContain('現在只能看')
+  // 送出之後換人負責，連結就打不開。
+  await pool.query(`update tabloom.managers set user_id = (select id from tabloom.users where email = 'owner@example.com') where table_name = '庫存'`)
+  expect((await open('amy', one.link)).status).toBe(403)
 })
 
 test('刪除：送出時一筆都沒少，只認得到的那幾筆；不能刪的人、救不回來的表不收', async () => {

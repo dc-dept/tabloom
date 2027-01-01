@@ -3,6 +3,7 @@ import { comparable, isComplete, MAX_PARTS, MAX_SAYS, OPS, type ViewConfig, mark
 import { UserError } from '../errors.ts'
 import { renameRules, withRules } from '../../shared/view/formRules.ts'
 import { agree, openQuestions } from './forms.ts'
+import { tablesIn } from '../access/everyone.ts'
 import { keepUnseen, keepUnseenLayout, seenName, seenOnly } from '../table/meta.ts'
 import * as rows from '../row/rows.ts'
 import { seenAcross } from '../../shared/view/across.ts'
@@ -10,7 +11,7 @@ import { canBeInSet } from '../../shared/row/sets.ts'
 import { object, match, filters, str, name, chartParts, clock, viewConfig, arrangement, look, list, than, color, viewParams } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
-export const viewRoutes = ({ app, databases, deliveries, teams, load, viewer, checkArrange, viewName, viewMeta }: Context) => {
+export const viewRoutes = ({ app, databases, deliveries, teams, load, viewer, checkArrange, viewName, viewMeta, sharing }: Context) => {
   app.post('/api/databases/:db/tables/:table/chart',
     { schema: { body: object({ match, filters, within: filters, search: str, by: name, chart: object(chartParts), clock }, ['match', 'filters', 'search', 'by', 'chart']) } },
     async (req) => {
@@ -27,7 +28,7 @@ export const viewRoutes = ({ app, databases, deliveries, teams, load, viewer, ch
       const mine = !!req.body.mine && req.body.kind !== 'form'
       if (!mine) checkArrange(table)
       // 用回原本的編號，就會出現在原本放它的報告裡；報告會送到頻道時，和修改一樣只有管理者能決定。
-      if (req.body.was && !await databases.isOwner(req.params.db, req.me!.id) && await deliveries.toChannel(req.params.db, req.body.was)) throw new UserError('這會自動送到 Teams 的頻道，所以只有管理者能放回來。', 403)
+      if (req.body.was && !await databases.isOwner(req.params.db, req.me!.id) && (await deliveries.toChannel(req.params.db, req.body.was)).length) throw new UserError('這會自動送到 Teams 的頻道，所以只有管理者能放回來。', 403)
       // 看不到的題目不能寫進來，之後開放時才不會帶出去。
       const { form } = req.body.config, known = (name: string) => table.fields.some((f) => f.name === name)
       const view = await cat.meta.createView(table.name, req.body.kind ?? 'grid', viewName(req.body.name), { ...req.body.config, form: form && { ...withRules(form, renameRules(form, (name) => (known(name) ? name : null))), fields: form.fields.filter(known), required: form.required.filter(known) }, across: req.body.config.across && seenAcross(cat.tables, table.name, req.body.config.across), anyone: undefined }, mine, req.body.was)
@@ -101,13 +102,16 @@ export const viewRoutes = ({ app, databases, deliveries, teams, load, viewer, ch
       const shown = (c: ViewConfig) => JSON.stringify([c.match, c.filters, c.sorts])
       const reported = (c: ViewConfig) => JSON.stringify([c.match, c.filters, c.sorts, c.by, c.chart?.total, c.chart?.every, c.tiles, c.note])
       const next = config && keepUnseen(table, saved, config, cat.tables), renamed = name !== undefined && viewName(name) !== called
-      if ((renamed || (next && reported(next) !== reported(saved))) && !await databases.isOwner(req.params.db, req.me!.id) && await deliveries.toChannel(req.params.db, req.params.id)) {
-        throw new UserError('這會自動送到 Teams 的頻道，頻道裡的人不一定有權限，所以只有管理者能改內容。想自己試的話，可以另外存一份。', 403)
-      }
-      if ((renamed || (next && shown(next) !== shown(saved))) && await teams.read(req.params.id)) await databases.requireOwner(req.params.db, req.me!.id)
+      // 全公司本來就看得到的表，負責人改了照樣送；改成由他設定的，之後每次送出前都會再確認。
+      const reports = renamed || (next && reported(next) !== reported(saved)) ? await deliveries.toChannel(req.params.db, req.params.id) : []
+      if (reports.length && await sharing.publisher(req, [...new Set([table.name, ...reports.flatMap((r) => tablesIn(r.table, r.tiles ?? [])), ...tablesIn(table.name, next?.tiles)])], { content: true,
+        otherwise: '這會自動送到 Teams 的頻道，頻道裡的人不一定有權限，所以只有管理者能改內容。想自己試的話，可以另外存一份。' }) === 'keeper') for (const r of reports) await meta.setKeeper(r.id, 'delivery', true)
+      if ((renamed || (next && shown(next) !== shown(saved))) && await teams.read(req.params.id) && await sharing.publisher(req, [table.name], { content: true }) === 'keeper') await meta.setKeeper(req.params.id, 'teams', true)
       const view = await meta.updateView(req.params.id, { name: name === undefined ? undefined : viewName(name), config: next }, true)
       // 管理者這次自己加的題目，就是他同意給大家看的；別人加的、改過類型的仍然等他按「也給同事看」。
-      if (config && view?.config.anyone && await databases.isOwner(req.params.db, req.me!.id)) {
+      const agrees = config && view?.config.anyone ? await sharing.publisher(req, [table.name], { content: false }).catch(() => null) : null
+      if (config && view?.config.anyone && agrees) {
+        if (agrees === 'keeper') await meta.setKeeper(req.params.id, 'anyone', true)
         const { asked, leaks } = await openQuestions((await load(req)).target, cat, table, view.config)
         const added = asked.filter((f) => !saved.form?.fields.includes(f.name) && view.config.form?.fields.includes(f.name))
         view.config.anyone = [...view.config.anyone.filter((a) => asked.some((f) => f.name === a.name) && !added.some((f) => f.name === a.name)), ...agree(added, leaks)]
