@@ -39,6 +39,13 @@ test('絨絨獸：先試戴再換，首頁跟著變，也能收起來再帶回�
     const horse = page.getByRole('button', { name: /馬帽/ })
     expect(await horse.isDisabled()).toBe(true)
     expect(await horse.locator('[data-ahead]').count()).toBe(1)
+    // 這個月去哪裡：往後翻得到下個月。
+    const trip = page.getByRole('region', { name: '這個月去哪裡' }), title = await trip.locator('h3').innerText()
+    await trip.getByRole('button', { name: '下個月' }).click()
+    expect(await trip.locator('h3').innerText()).not.toBe(title)
+    await trip.getByRole('button', { name: '上個月' }).click()
+    expect(await trip.locator('h3').innerText()).toBe(title)
+    if (process.env.SHOT) { await page.screenshot({ path: `${process.env.SHOT}-trip.png` }); await page.setViewportSize({ width: 375, height: 760 }); await page.screenshot({ path: `${process.env.SHOT}-trip-phone.png` }); await page.setViewportSize({ width: 1200, height: 760 }) }
     // 看得到每一階，還沒長到的說還差多少。
     await page.getByRole('button', { name: '長大', exact: true }).click()
     expect(await page.locator('.sprout-grow li').count()).toBe(6)

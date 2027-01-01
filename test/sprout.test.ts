@@ -59,6 +59,8 @@ test('每個造型都有圖，任務都有獎品，功能的代號都認得', ()
   for (const set of Object.keys(SETS)) {
     const all = SKINS.filter((k) => k.set === set), prize = SKINS.filter((k) => k.prize === set)
     expect([all.length, prize.length]).toEqual([12, 1])
+    // 同一套不會同一天推出兩款。
+    expect(new Set(all.map((k) => k.since)).size).toBe(12)
     const feats = { tours: 0, tries: 0, weeks: 0, days: 0, best: 0, helps: 0, shares: 0, ideas: 0, teams: 0 }, owned = all.map((k) => k.id)
     expect([has({ owned, feats }, prize[0]!), has({ owned: owned.slice(1), feats }, prize[0]!)]).toEqual([true, false])
   }

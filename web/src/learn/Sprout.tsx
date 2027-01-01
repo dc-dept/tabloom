@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { GAINS, has, IDEA, isGlory, isNew, INCOME, isOut, QUESTS, REASONS, SETS, SKINS, SLOTS, SPENDING, STAGES, stageOf, THANKS, VISIT, type Month, type Reason, type SetId, type Skin, type Slot, type Sprout, type ThanksPage } from '../../../shared/learn/sprout.ts'
 import { account } from '../api.ts'
 import { roomOpen } from '../../../shared/learn/room.ts'
+import { MONTHS, WORLD } from '../../../shared/learn/places.ts'
 import { Room } from './Room.tsx'
 import { SproutArt } from './SproutArt.tsx'
 import { Dialog, Hint } from '../ui/ui.tsx'
@@ -30,6 +31,8 @@ export function SproutCard({ onOpen }: { onOpen: () => void }) {
 }
 
 const today = () => new Intl.DateTimeFormat('en-CA').format(new Date())
+/** 圖鑑裡的一套，第一款推出前 60 天才看得到。 */
+const SOON = 60 * 86_400_000
 const PAGES = { skins: '造型', book: '圖鑑', room: '房間', grow: '長大', quests: '任務', thanks: '謝謝', gains: '陽光' }
 
 /** 謝謝同事：挑一位、挑原因；下面是收到的。 */
@@ -75,12 +78,27 @@ function Months() {
   )
 }
 
+/** 這個月去哪裡：先看這個月，也能往後看，安排旅行用。 */
+function Trip({ day }: { day: string }) {
+  const now = Number(day.slice(5, 7)) - 1, [ahead, setAhead] = useState(0), at = (now + ahead) % 12, { taiwan, fruit, world } = MONTHS[at]!
+  return (
+    <section className="sprout-trip" aria-label="這個月去哪裡">
+      <SproutArt worn={{ scene: WORLD[at] }} stage={1} />
+      <div><h3>{at + 1} 月去哪裡</h3>
+        <dl><dt>台灣</dt><dd><b>{taiwan.name}</b><span className="hint">{taiwan.where}，{taiwan.when}</span></dd><dt>世界</dt><dd><b>{world.name}</b><span className="hint">{world.where}，{world.when}</span></dd><dt>當季</dt><dd><b>{fruit}</b></dd></dl>
+        <p>{ahead > 0 && <button className="link" onClick={() => setAhead(ahead - 1)}>上個月</button>}{ahead < 11 && <button className="link" onClick={() => setAhead(ahead + 1)}>下個月</button>}</p></div>
+    </section>
+  )
+}
+
 export function SproutDialog({ onClose }: { onClose: () => void }) {
   const [sprout, setSprout] = useState<Sprout | null>(null)
   const [page, setPage] = useState<keyof typeof PAGES>('skins')
   const [slot, setSlot] = useState<Slot>('hat')
   /** 還沒有的先穿在身上看看。 */
   const [trying, setTrying] = useState<Skin | null>(null)
+  /** 剛按的那一款，有生活知識就說一句。 */
+  const [told, setTold] = useState<Skin | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   useEffect(() => { account.sprout().then(setSprout, (e: Error) => setError(e.message)) }, [])
@@ -103,7 +121,7 @@ export function SproutDialog({ onClose }: { onClose: () => void }) {
   const shown = trying ? { ...worn, [trying.slot]: trying.id } : worn
   const quest = trying?.quest && QUESTS.find((q) => q.id === trying.quest)
   const pick = (k: Skin) => {
-    setError('')
+    setError(''); setTold(k)
     if (!has(sprout, k)) return setTrying(trying?.id === k.id ? null : k)
     const { [k.slot]: on, ...rest } = worn
     act(account.wearSkins(on === k.id ? rest : { ...worn, [k.slot]: k.id }))
@@ -113,7 +131,7 @@ export function SproutDialog({ onClose }: { onClose: () => void }) {
     const mine = has(sprout, k), on = worn[k.slot] === k.id, soon = !mine && !isOut(k, day), glory = isGlory(k)
     const [, month, date] = (k.since ?? '').split('-').map(Number)
     const says = on ? '戴著' : mine ? '已經有' : soon ? (k.set ? `${month}/${date} 推出` : `${month} 月推出`) : k.quest ? '任務' : k.prize ? '集滿' : `${k.price} 點`
-    return <li key={k.id}><button aria-pressed={on || trying?.id === k.id} data-mine={mine || undefined} data-glory={glory || undefined} disabled={busy || soon} onClick={() => pick(k)}><SproutArt worn={{ [k.slot]: k.id }} stage={2} ahead={soon && !!k.set} /><b>{k.name}</b><span className="hint">{says}{glory && <em>榮耀</em>}{!mine && isNew(k, day) && <em>新</em>}</span></button></li>
+    return <li key={k.id}><button aria-pressed={on || trying?.id === k.id} data-mine={mine || undefined} data-glory={glory || undefined} disabled={busy || soon} onClick={() => pick(k)}><SproutArt worn={soon && k.slot === 'scene' ? {} : { [k.slot]: k.id }} stage={2} ahead={soon && !!k.set} /><b>{k.name}</b><span className="hint">{says}{glory && <em>榮耀</em>}{!mine && isNew(k, day) && <em>新</em>}</span></button></li>
   }
   return (
     <Dialog title="我的絨絨獸" wide onClose={onClose}>
@@ -128,6 +146,7 @@ export function SproutDialog({ onClose }: { onClose: () => void }) {
           {!trying && <p className="sprout-days hint"><i aria-hidden>{Array.from({ length: VISIT.days }, (_, i) => <span key={i} data-on={i < came || undefined} />)}</i>{came === VISIT.days ? `滿 ${VISIT.days} 天，多了 ${VISIT.more} 點` : `再來 ${VISIT.days - came} 天多 ${VISIT.more} 點`}</p>}
           {!trying && thanked > 0 && <button className="link" onClick={() => setPage('thanks')}>有同事謝謝你</button>}
           {!trying && seen !== null && <p>上次來之後，有{seen ? ` ${seen} 位以上的` : ''}同事看了你整理的資料</p>}
+          {told?.fact && <p className="hint">{told.name}：{told.fact}</p>}
           {trying && (
             <div className="sprout-buy" role="status">
               {trying.prize ? <p><b>{trying.name}</b> 要集滿「{SETS[trying.prize]}」才會得到</p>
@@ -145,9 +164,10 @@ export function SproutDialog({ onClose }: { onClose: () => void }) {
             <div className="sprout-slots" role="group" aria-label="換哪裡">{(Object.keys(SLOTS) as Slot[]).map((s) => <button key={s} className="link" aria-pressed={s === slot} onClick={() => setSlot(s)}>{SLOTS[s]}</button>)}</div>
             <ul className="sprout-skins">{SKINS.filter((k) => k.slot === slot && (!k.set || isOut(k, day) || has(sprout, k))).toSorted((a, b) => Number(isNew(b, day)) - Number(isNew(a, day))).map((k) => tile(k))}</ul>
           </>}
-          {page === 'book' && (Object.keys(SETS) as SetId[]).map((id) => {
+          {page === 'book' && <Trip day={day} />}
+          {page === 'book' && (Object.keys(SETS) as SetId[]).filter((id) => SKINS.some((k) => k.set === id && (!k.since || Date.parse(k.since) - Date.parse(day) < SOON || has(sprout, k)))).map((id) => {
             const all = SKINS.filter((k) => k.set === id), got = all.filter((k) => has(sprout, k)).length, prize = SKINS.find((k) => k.prize === id)!
-            return <section key={id} className="sprout-book"><h3>{SETS[id]}<span className="hint">{got} / {all.length}</span></h3><Hint>每週推出一款，之後一直都能換。集滿得到榮耀造型「{prize.name}」。</Hint><ul className="sprout-skins">{[...all, prize].map((k) => tile(k))}</ul></section>
+            return <section key={id} className="sprout-book"><h3>{SETS[id]}<span className="hint">{got} / {all.length}</span></h3><Hint>每{id === 'world' ? '個月' : '週'}推出一款，之後一直都能換。集滿得到榮耀造型「{prize.name}」。</Hint><ul className="sprout-skins">{[...all, prize].map((k) => tile(k))}</ul></section>
           })}
           {page === 'room' && <Room sprout={sprout} day={day} busy={busy} error={error} act={act} />}
           {page === 'grow' && <ol className="sprout-grow">{STAGES.map((g, i) => (
