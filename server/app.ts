@@ -43,6 +43,7 @@ import { askRoutes } from './ask/askRoutes.ts'
 import { viewRoutes } from './view/viewRoutes.ts'
 import { changeRoutes } from './ai/changeRoutes.ts'
 import { keyRoutes } from './ai/keyRoutes.ts'
+import { integrationRoutes } from './ai/integrationRoutes.ts'
 import { programRoutes } from './ai/programRoutes.ts'
 import { fileRoutes } from './row/fileRoutes.ts'
 import { originalRoutes } from './row/originalRoutes.ts'
@@ -71,7 +72,7 @@ const PASSWORD_ROUTES = ['/api/login', '/api/invite/check', '/api/invite/accept'
 const ROUTES = [
   outsideRoutes, signInRoutes, hostedRoutes, peopleRoutes, orgRoutes, reviewRoutes, usageRoutes, feedbackRoutes, sproutRoutes, databaseRoutes,
   playgroundRoutes, orderRoutes, memberRoutes, accountRoutes, automationRoutes, tableRoutes, stageRoutes, templateRoutes, practiceRoutes, careRoutes,
-  fieldRoutes, projectionRoutes, reshapeRoutes, watchRoutes, ruleRoutes, rowRoutes, askRoutes, viewRoutes, changeRoutes, keyRoutes, programRoutes,
+  fieldRoutes, projectionRoutes, reshapeRoutes, watchRoutes, ruleRoutes, rowRoutes, askRoutes, viewRoutes, changeRoutes, keyRoutes, programRoutes, integrationRoutes,
   fileRoutes, originalRoutes, wideRoutes, importRoutes, historyRoutes, familyRoutes, pinRoutes, acrossRoutes, signRoutes, handoffRoutes, confirmRoutes, gateRoutes,
   missingRoutes, commentRoutes, formRoutes, deliveryRoutes,
 ]

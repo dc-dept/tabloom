@@ -30,9 +30,9 @@ export const startAi = (db: Db, user: string) => db.query(`update tabloom.users 
 
 /** 這次會用到哪幾張表。 */
 export function tablesIn(input: unknown): string[] {
-  const { table, numbers, answer } = (input ?? {}) as { table?: unknown; numbers?: { table?: unknown }[]; answer?: unknown }
+  const { table, tables, numbers, answer } = (input ?? {}) as { table?: unknown; tables?: { table?: unknown }[]; numbers?: { table?: unknown }[]; answer?: unknown }
   const cited = typeof answer === 'string' ? [...answer.matchAll(/來源[:：]\s*「([^」\n]{1,200})」/g)].map((m) => m[1]) : []
-  return [...new Set([table, ...(Array.isArray(numbers) ? numbers.map((n) => n?.table) : []), ...cited].filter((t): t is string => typeof t === 'string'))]
+  return [...new Set([table, ...(Array.isArray(tables) ? tables.map((t) => t?.table) : []), ...(Array.isArray(numbers) ? numbers.map((n) => n?.table) : []), ...cited].filter((t): t is string => typeof t === 'string'))]
 }
 
 interface Place { id: string; name: string }

@@ -618,8 +618,7 @@ function eachOf(cat: Catalog, table: Table, f: Field) {
  * 每一組有幾筆與各種合計，給 AI 助理與其他系統用；by 是 null 時全部算成一組。
  * 日期由早到晚，其他依第一個合計（沒有就是筆數）由大到小；空白的放最後。
  */
-export async function groupTotals(db: Db, cat: Catalog, table: Table, q: Selection & { by: string | null; every?: Every; asc?: boolean; totals: { field: string; op: Total }[]; limit: number; offset: number }): Promise<{ total: number; count: number; groups: { key: string | null; count: number; cells: (string | null)[] }[] }> {
-  const viewer = { email: '' }
+export async function groupTotals(db: Db, cat: Catalog, table: Table, q: Selection & { by: string | null; every?: Every; asc?: boolean; totals: { field: string; op: Total }[]; limit: number; offset: number }, viewer: Viewer = { email: '' }): Promise<{ total: number; count: number; groups: { key: string | null; /** 名稱相同的兩筆要分得開時用這個認。 */ id: string | null; count: number; cells: (string | null)[] }[] }> {
   const by = q.by === null ? null : cat.field(table, q.by)
   // 複選與連到好幾筆的，每一項各算一次；g 是其中一項。
   const several = !!by && canSpread(by)
@@ -628,7 +627,7 @@ export async function groupTotals(db: Db, cat: Catalog, table: Table, q: Selecti
   const cells = measures.map((m) => `, ${m}`).join('')
   if (!by) {
     const { rows: [all] } = await db.query<(string | null)[]>({ text: `select count(*)::text${cells} ${from}`, values: params.values, rowMode: 'array' })
-    return { total: Number(all![0]), count: 1, groups: [{ key: null, count: Number(all![0]), cells: all!.slice(1) }] }
+    return { total: Number(all![0]), count: 1, groups: [{ key: null, id: null, count: Number(all![0]), cells: all!.slice(1) }] }
   }
   const key = several ? 'g.id' : chartKey(cat, table, by, q.every, params, viewer)
   const named = by.kind === 'link' || several
@@ -640,12 +639,12 @@ export async function groupTotals(db: Db, cat: Catalog, table: Table, q: Selecti
     text: `with found as (
         select ${several ? 'any_value(g.name)' : by.kind === 'link' ? `any_value(${textExpr(cat, table, by)})` : 'null'} as label, ${key} as k, count(*) as n, ${first ? `(${measures[0]})::${type}` : 'count(*)'} as size, array[${measures.join(', ')}]::text[] as cells ${from} group by 2
       )
-      select ${named ? 'label' : 'k'}, n::text, (sum(n) over ())::text, (count(*) over ())::text, to_json(cells)::text from found
+      select ${named ? 'label' : 'k'}, n::text, (sum(n) over ())::text, (count(*) over ())::text, to_json(cells)::text, k::text from found
        order by k is null, ${dated ? '' : `size ${direction(!q.asc)}, `}k ${direction(dated && q.asc === false)} limit ${params.add(q.limit)} offset ${params.add(q.offset)}`,
     values: params.values, rowMode: 'array',
   })
-  const total = several ? (await groupTotals(db, cat, table, { ...q, by: null, totals: [] })).total : Number(rows[0]?.[2] ?? 0)
-  return { total, count: Number(rows[0]?.[3] ?? 0), groups: rows.map((r) => ({ key: r[0]!, count: Number(r[1]), cells: JSON.parse(r[4]!) as (string | null)[] })) }
+  const total = several ? (await groupTotals(db, cat, table, { ...q, by: null, totals: [] }, viewer)).total : Number(rows[0]?.[2] ?? 0)
+  return { total, count: Number(rows[0]?.[3] ?? 0), groups: rows.map((r) => ({ key: r[0]!, id: r[5]!, count: Number(r[1]), cells: JSON.parse(r[4]!) as (string | null)[] })) }
 }
 
 /** 各個提醒目前有幾筆；讀不到的欄位或已經不適用的條件就略過那個提醒。 */

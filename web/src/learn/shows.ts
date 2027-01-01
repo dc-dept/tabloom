@@ -90,6 +90,7 @@ const SHOWS: Record<string, string | ((who: Who) => Step | false)> = {
   看表格怎麼連在一起: '一張圖看懂怎麼連',
   讓同事一起用: '邀請同事',
   讓整個部門一起用: () => ({ go: 'list', open: INVITE, at: DIALOG, title: '分享給群組，整組都能用', text: '以後加進群組的人也看得到。' }),
+  讓別的系統接進來: () => ({ go: 'list', open: DATABASE, at: [`${ITEM}系統對接`], title: '從這裡申請', text: '寫哪個系統、要用哪些表。核可後點通知就拿到金鑰。' }),
   讓我寫的程式把資料寫進來: () => ({ go: 'list', open: [...DATABASE, `${ITEM}讓程式寫入`], at: DIALOG, title: '替程式開一把金鑰', text: '選它能寫哪些表，複製下面的程式就能執行。' }),
   '讓我的 AI 助理查資料、幫忙改': '讓我的 AI 幫忙',
   '讓我的 AI 助理查資料': '讓我的 AI 幫忙',
