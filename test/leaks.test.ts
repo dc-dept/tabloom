@@ -875,8 +875,8 @@ test('fview：看得到全部，但什麼都不能改', async () => {
   expect.soft(view.found).toEqual([])
   // 誰都能開自己的金鑰，能做的不會超過本人；也能說哪一筆有錯、留言，只留下他寫的話，資料不變。
   // 結束或退回自己的練習，只動自己的進度和自己練習的表。
-  // 申請讓系統查，要管理者核可才有用。
-  expect.soft(view.allowed.filter((r) => !isRead(r) && !/\/(my-keys|programs|integrations)$/.test(r) && !['DELETE /api/databases/:db/practice', 'PUT /api/databases/:db/practice', 'POST /api/databases/:db/tables/:table/reports', 'POST /api/databases/:db/reports/seen', 'POST /api/databases/:db/missing', 'POST /api/databases/:db/tables/:table/rows/:id/comments'].includes(r))).toEqual([])
+  // 申請讓系統查，要管理者核可才有用；只能改和收回自己的。
+  expect.soft(view.allowed.filter((r) => !isRead(r) && !/\/(my-keys|programs|integrations(\/:id)?)$/.test(r) && !['DELETE /api/databases/:db/practice', 'PUT /api/databases/:db/practice', 'POST /api/databases/:db/tables/:table/reports', 'POST /api/databases/:db/reports/seen', 'POST /api/databases/:db/missing', 'POST /api/databases/:db/tables/:table/rows/:id/comments'].includes(r))).toEqual([])
   expect(await guarded('fview')).toEqual(before)
 }, LONG)
 
@@ -1216,9 +1216,9 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
     }
   }
   // 準備對接：看不到的表與欄位選不進去，也說不出有沒有；說明裡只有本人看得到的。
-  await ask('connect_guide', 'GET', '/api/v1/connect', undefined, [])
+  await ask('connect_guide', 'GET', '/api/v1/connect', undefined, ['密碼'])
   for (const t of targets) {
-    await ask('connect_guide', 'GET', `/api/v1/connect?table=${t}`, undefined, [t])
+    await ask('connect_guide', 'GET', `/api/v1/connect?table=${t}`, undefined, [t, '密碼'])
     const about = { system: '系統', purpose: '測試' }
     for (const body of [{ way: 'read', ...about, tables: [{ table: t }] }, ...columns.map((f, i) => (i % 2 ? { way: 'read', ...about, tables: [{ table: t, fields: [f] }] } : { way: 'write', ...about, tables: [{ table: t, match: [f], fields: [f] }] }))])
       await (turn++ % 2 ? ask('prepare_connection', 'POST', '/api/v1/connect', body, [t, ...columns]) : ask('prepare_connection', 'POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'prepare_connection', arguments: body } }, [t, ...columns]))
