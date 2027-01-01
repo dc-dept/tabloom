@@ -312,7 +312,7 @@ export class Originals {
     if (oid === undefined || !sight.plain.includes(oid)) return []
     const { rows } = await this.#db.query<Saved & { quote: string | null; whole: boolean }>(`select ${COLUMNS}, l.quote, ${WHOLE} as whole from tabloom.original_rows l join tabloom.originals o on o.id = l.original_id left join tabloom.users u on u.id = o.user_id
       where l.database_id = $1 and l.table_oid = $5 and l.row_id = $6 and l.gone is null order by l.id desc limit 20`, [seat.database, seat.user, sight.whole, !!seat.narrow, oid, row])
-    return rows.map((o) => ({ id: o.id, name: o.name, at: o.at, by: o.by, quote: o.quote, whole: o.whole && !o.cleared, ...(o.cleared && { cleared: true as const }) }))
+    return rows.map((o) => ({ id: o.id, name: o.name, at: o.at, by: o.by, quote: o.quote, whole: o.whole && !o.cleared, ...(o.whole && !o.cleared && kindOfFile(o.name) === 'picture' && { picture: true as const }), ...(o.cleared && { cleared: true as const }) }))
   }
 
   // ---- 找 ----

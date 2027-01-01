@@ -750,10 +750,10 @@ const crm: Template = {
 
 const cards: Template = {
   id: 'cards', pic: 'form', name: '名片管理', group: '客戶與聯絡人',
-  about: '收到的名片不再躺在抽屜裡，記得是在哪裡認識的、上次聊了什麼。',
-  gives: ['打幾個字就找到人', '同一家公司的人排在一起', '該再聯絡的人會提醒'],
+  about: '收到的名片不再躺在抽屜裡：原圖留著，也記得在哪裡認識的、上次聊了什麼。',
+  gives: ['打幾個字或看名片圖就找到人', '同一家公司的人排在一起', '該再聯絡的人會提醒'],
   words: '聯絡人 通訊錄 人脈 電話 公司 Email 廠商窗口',
-  limits: '要自己打字或從 Excel 貼上，還不能拍照讀名片。',
+  limits: 'tabloom 自己不會讀名片上的字：把照片交給有連到這裡的 AI 助理，它讀好放進來，你看過才寫入。沒有 AI 助理就自己打字，或從 Excel 貼上。',
   tables: [
     {
       name: '往來公司', note: '名片上的公司，每家一筆。',
@@ -765,17 +765,20 @@ const cards: Template = {
     {
       name: '名片', note: '每張名片一筆。',
       fields: [
-        { name: '姓名', kind: 'text' }, { name: '公司', kind: 'link', from: '往來公司' }, { name: '職稱', kind: 'text' }, { name: '手機', kind: 'text' }, { name: 'Email', kind: 'text' },
-        { name: '標籤', kind: 'multi', options: ['決策者', '技術', '採購', '展覽認識'] }, { name: '在哪裡認識', kind: 'text' }, { name: '交換日期', kind: 'date' }, { name: '備註', kind: 'longtext' },
+        { name: '姓名', kind: 'text' }, { name: '公司', kind: 'link', from: '往來公司' }, { name: '部門', kind: 'text' }, { name: '職稱', kind: 'text' }, { name: '手機', kind: 'text' }, { name: '電話', kind: 'text' }, { name: 'Email', kind: 'text' },
+        { name: '名片圖', kind: 'image' }, { name: '背面', kind: 'image' }, { name: '其他資訊', kind: 'longtext', note: '名片上印了、但沒有自己一欄的，例如傳真、LINE。' },
+        { name: '標籤', kind: 'multi', options: ['決策者', '技術', '採購', '展覽認識'] }, { name: '在哪裡認識', kind: 'text' }, { name: '取得日期', kind: 'date' }, { name: '備註', kind: 'longtext' },
       ],
       rows: [
-        ['王小明', to('山海精機'), '業務經理', '0900-000-101', 'ming@shanhai.example', '採購\n決策者', '年度展覽', day(-30), '喜歡先看樣品。'], ['李小華', to('山海精機'), '工程師', '0900-000-102', 'hua@shanhai.example', '技術', '工廠參觀', day(-28), null],
-        ['陳大文', to('日日選物'), '店長', '0900-000-103', 'wen@daily.example', '決策者', '客戶介紹', day(-14), null], ['林雅婷', to('青田學苑'), '課程主任', '0900-000-104', 'ting@qingtian.example', '決策者\n展覽認識', '年度展覽', day(-5), '下個月有新課程。'], ['張志偉', to('青田學苑'), '講師', '0900-000-105', 'wei@qingtian.example', '技術\n展覽認識', '年度展覽', day(-5), null],
+        ['王小明', to('山海精機'), '業務部', '業務經理', '0900-000-101', '02-5550-1201', 'ming@shanhai.example', photo('card-ming'), null, '分機 216', '採購\n決策者', '年度展覽', day(-30), '喜歡先看樣品。'], ['李小華', to('山海精機'), '技術部', '工程師', '0900-000-102', null, 'hua@shanhai.example', photo('card-hua'), null, null, '技術', '工廠參觀', day(-28), null],
+        ['陳大文', to('日日選物'), null, '店長', '0900-000-103', null, 'wen@daily.example', photo('card-wen'), null, null, '決策者', '客戶介紹', day(-14), null], ['林雅婷', to('青田學苑'), null, '課程主任', '0900-000-104', null, 'ting@qingtian.example', photo('card-ting'), null, null, '決策者\n展覽認識', '年度展覽', day(-5), '下個月有新課程。'], ['張志偉', to('青田學苑'), null, '講師', '0900-000-105', null, 'wei@qingtian.example', photo('card-wei'), null, null, '技術\n展覽認識', '年度展覽', day(-5), null],
       ],
       views: [
+        { kind: 'gallery', name: '看名片找人', config: { by: '名片圖', first: true } },
+        { kind: 'grid', name: '這個月新增', config: { filters: [{ field: '取得日期', op: 'during', value: '這個月' }], sorts: [{ field: '取得日期', desc: true }] } },
         { kind: 'grid', name: '依公司', config: { group: '公司' } },
-        { kind: 'calendar', name: '什麼時候認識的', config: { by: '交換日期' } },
-        { kind: 'form', name: '新增一張名片', config: { form: { intro: '收到名片時先記下來。', fields: ['姓名', '公司', '職稱', '手機', 'Email', '在哪裡認識', '交換日期'], required: ['姓名'] } } },
+        { kind: 'calendar', name: '什麼時候認識的', config: { by: '取得日期' } },
+        { kind: 'form', name: '新增一張名片', config: { form: { intro: '收到名片時先記下來。', fields: ['名片圖', '姓名', '公司', '部門', '職稱', '手機', '電話', 'Email', '在哪裡認識', '取得日期'], required: ['姓名'] } } },
       ],
     },
     {
@@ -785,7 +788,7 @@ const cards: Template = {
       views: [
         { kind: 'grid', name: '該聯絡了', config: { filters: [{ field: '下次聯絡', op: 'within', value: '3' }, { field: '已經聯絡', op: 'isFalse' }], sorts: [{ field: '下次聯絡', desc: false }], remind: true } },
         { kind: 'calendar', name: '聯絡日曆', config: { by: '下次聯絡' } },
-        { kind: 'overview', name: '人脈報告', config: { tiles: [{ table: '名片', title: '名片', unit: '張' }, { table: '往來公司', title: '公司', unit: '家' }, { table: '往來紀錄', view: '該聯絡了', title: '該聯絡了', unit: '位' }, { table: '往來紀錄', view: '該聯絡了', list: true, title: '該聯絡的人' }] } },
+        { kind: 'overview', name: '人脈報告', config: { tiles: [{ table: '名片', title: '名片', unit: '張' }, { table: '名片', view: '這個月新增', title: '這個月新增', unit: '張' }, { table: '往來公司', title: '公司', unit: '家' }, { table: '往來紀錄', view: '該聯絡了', title: '該聯絡了', unit: '位' }, { table: '往來紀錄', view: '該聯絡了', list: true, title: '該聯絡的人' }] } },
       ],
     },
   ],
