@@ -2,25 +2,28 @@
 import { Catalog } from '../table/catalog.ts'
 import { transaction } from '../db.ts'
 import { UserError } from '../errors.ts'
+import { limitedIn } from '../access/everyone.ts'
 import { agree, checkAnswers, checkOptions, onlyAgreed, hideReason, NO_FORM, openForm, openQuestions, SendLimit, sheetOf } from './forms.ts'
 import * as rows from '../row/rows.ts'
 import { viewParams, object, name, values, type DatabaseParams } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
-export const formRoutes = ({ pool, app, databases, metaOf, idle, tryHeld, history, fresh, registrar, load, viewMeta, propose, owner, automate }: Context) => {
-  /** 沒受邀的人也能填，所以只有管理者能開放。 */
+export const formRoutes = ({ pool, app, databases, metaOf, idle, tryHeld, history, fresh, registrar, load, viewMeta, propose, owner, automate, sharing }: Context) => {
+  /** 沒受邀的人也能填，所以由管理者開放；全公司本來就看得到的表，負責人也可以。 */
   app.put('/api/databases/:db/views/:id/anyone',
     { schema: { params: viewParams, body: object({ anyone: { type: 'boolean' } }, ['anyone']) } }, async (req) => {
-      await databases.requireOwner(req.params.db, req.me!.id)
       const { target } = await load(req)
       const { meta, cat, table, saved } = await viewMeta(req)
+      const by = await sharing.publisher(req, [table.name], { content: false })
       if (!req.body.anyone) { await meta.setAnyone(req.params.id, null); return {} }
       const kind = table.views.find((v) => v.id === req.params.id)?.kind
       if (table.draft) throw new UserError(`「${table.name}」還是草稿，變成正式之後才能開放給大家填。`, 409)
       if (kind !== 'form' || !saved.form) throw new UserError('只有表單可以開放給大家填。')
       const { asked, problem, drop, leaks } = await openQuestions(target, cat, table, saved)
       if (problem) return { problem: `還不能開放。${problem}`, drop }
+      if (by === 'keeper') await meta.setKeeper(req.params.id, 'anyone', true)
       await meta.setAnyone(req.params.id, agree(asked, leaks))
+      if (by === 'manager') await meta.setKeeper(req.params.id, 'anyone', false)
       return {}
     })
 
@@ -34,6 +37,8 @@ export const formRoutes = ({ pool, app, databases, metaOf, idle, tryHeld, histor
     if (!table) throw new UserError(NO_FORM, 404)
     if (table.draft) throw new UserError('這份表單正在整理，暫時不能填。有問題請找給你連結的人。', 409)
     if (table.archived) throw new UserError('這份表單已經停用，不能再填。有問題請找給你連結的人。', 409)
+    // 負責人開放的，有人後來只看得到一部分時就先停下來；填的人不必是成員，所以不看這個。
+    if (view.config.keeper?.anyone && await limitedIn(cat, [table.name]) !== null) throw new UserError('這份表單暫時不能填，請告訴給你連結的人。', 409)
     const all = await openQuestions(manager.pool, cat, table, view.config)
     const asked = onlyAgreed(all.asked, view.config.anyone!)
     // 同意過的題目後來有了會洩漏的規定，或少了一定要填的，就先停下來，不說是哪一題。

@@ -92,6 +92,7 @@ export function GateNote({ db, table }: { db: string; table: Table }) {
   const mine = list.filter((p) => p.table === table.name && p.mine && p.state === 'waiting').length, todo = toApprove(list, table.name).length
   const own = table.fields.filter((f) => !f.readonly && canGate(f)), every = own.every((f) => gate.fields.includes(f.name)), held = own.filter((f) => gate.fields.includes(f.name)).map((f) => f.name)
   const what = [held.length > 0 && (every ? '修改' : `改${names(held)}`), gate.add && '新增', gate.del && (table.can.delete || gate.approve) && '刪除'].filter(Boolean).join('、')
+  if (gate.holds && gate.approve) return <p className="tip">{what}要先經過同意。你和群組共用帳號，所以你自己改的也要再按一次「同意」。{todo > 0 && <a className="link" href={todoHref(db)}>有 {todo.toLocaleString()} 件等你同意</a>}</p>
   if (!gate.holds) return todo > 0 ? <p className="banner" role="status">這張表有 {todo.toLocaleString()} 件修改等你同意。<a href={todoHref(db)}>去看</a></p>
     : gate.approve && what && <p className="tip">同事{what}要先經過同意；你改的直接生效。</p>
   return what && <p className="tip">{what}要等{whoText(gate)}同意才會生效{!every && '，其他欄位直接存'}。{mine > 0 && <a className="link" href={todoHref(db)}>你有 {mine.toLocaleString()} 件在等</a>}</p>
@@ -146,7 +147,7 @@ const Refuse = ({ who, busy, onSend, onClose }: { who: string; busy: boolean; on
 function ToApprove({ db, table, item, why, named = true, picked, onPick, onDone }: { db: string; table: Table; item: Awaiting; /** 剛才一起同意時沒有成功的原因。 */ why?: string; /** 已經打開那一筆時不必再說是哪一筆。 */ named?: boolean; picked?: boolean; onPick?: (on: boolean) => void; onDone?: (text: string) => void }) {
   const [refusing, setRefusing] = useState(false)
   const { run } = useDecide()
-  const sender = !item.by && item.table.startsWith(PRACTICE_PREFIX) ? '練習的同事' : short(item.by)
+  const sender = !item.by && item.table.startsWith(PRACTICE_PREFIX) ? '練習的同事' : item.mine ? '你' : short(item.by)
   const act = useAction(async (ok: boolean, reason?: string) => { await run([item], ok, reason); onDone?.(ok ? '已同意，表上改好了' : `已退回給 ${sender}`) }, () => {})
   const title = item.label ?? (item.gone ? '已經刪除的一筆' : '')
   return (
@@ -228,7 +229,7 @@ export function ApproveList({ db, tables }: { db: string; tables: Table[] }) {
 /** 「要處理的」裡我送出的；14 天內有結果的也列著。 */
 export function SentList({ db, tables }: { db: string; tables: Table[] }) {
   const { list, onSeen } = useWaiting(), [open, setOpen] = useState(false)
-  const order = { refused: 0, waiting: 1, done: 2 }, mine = list.filter((p) => p.mine).sort((a, b) => order[a.state] - order[b.state] || Number(b.id) - Number(a.id))
+  const order = { refused: 0, waiting: 1, done: 2 }, mine = list.filter((p) => p.mine && !(p.approve && p.state === 'waiting')).sort((a, b) => order[a.state] - order[b.state] || Number(b.id) - Number(a.id))
   const back = mine.filter((p) => p.state === 'refused').map((p) => p.id).join()
   useEffect(() => { if (back) onSeen(back.split(',')) }, [back, onSeen])
   if (!mine.length) return null
@@ -300,7 +301,7 @@ export function GateDialog({ table, field, onClose, onDone }: { table: Table; /*
           {setup?.whole && <fieldset className="rule-kinds"><legend>誰改的要先同意</legend>
             <label className="toggle"><input type="radio" name="gate-who" checked={only === null} onChange={() => set({ only: null })} />每個人，除了下面可以同意的人</label>
             <label className="toggle"><input type="radio" name="gate-who" checked={only !== null} onChange={() => set({ only: only ?? [] })} />只有這幾位</label>
-            {only !== null && <div className="picks">{members.filter((m) => !m.always).map((m) => <label className="toggle" key={m.id}><input type="checkbox" checked={only.includes(m.id)} disabled={people.includes(m.id)} onChange={(e) => set({ only: toggle(only, m.id, e.target.checked) })} />{m.email}</label>)}</div>}
+            {only !== null && <div className="picks">{members.filter((m) => !m.always && (!m.team || m.id.startsWith('team:'))).map((m) => <label className="toggle" key={m.id}><input type="checkbox" checked={only.includes(m.id)} disabled={people.includes(m.id)} onChange={(e) => set({ only: toggle(only, m.id, e.target.checked) })} />{m.email}</label>)}</div>}
           </fieldset>}
           <fieldset className="rule-kinds"><legend>誰可以同意</legend>
             <Hint>負責人一定可以；勾起來的是代理人，任何一位同意就生效。他們自己改的會直接生效。</Hint>

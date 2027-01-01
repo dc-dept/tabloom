@@ -1,3 +1,4 @@
+import '../ux/part.ts'
 import { createHash } from 'node:crypto'
 import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import type { Database, DatabaseContents, Row, WideConfig } from '../shared/types.ts'
@@ -276,6 +277,11 @@ async function build() {
   await add('薪刪掉', { 名稱: '密刪', 薪水: '7777' })
   for (const who of [...Object.keys(LIMITED), ...Object.keys(COVERED)]) await ok('PUT', url('members', at[`share ${who}`] ?? ids[who]!, 'limits', '薪刪掉'), { hidden: true, match: 'all', filters: [] })
   at.gone = (await ok('DELETE', url('tables', '薪刪掉'))).id
+  // 刪掉的畫面記在表格自己的設定裡，條件與名稱一樣不能露出來。
+  for (const [key, mine] of [['goneView', false], ['goneMine', true]] as const) {
+    at[key] = (await ok('POST', url('tables', '訂單', 'views'), { name: '密薪等 刪掉的', config: { ...config, filters: [{ field: '薪等', op: 'is', value: at.密P5 ?? '密P5' }], sorts: [{ field: '薪等', desc: false }] }, mine })).id
+    await ok('DELETE', url('views', at[key]!))
+  }
   at.base = (await pool.query(`select id::text from tabloom.views where database_id = $1 and table_name = '訂單' and kind = 'base'`, [db])).rows[0].id
   await ok('POST', url('tables', '薪資', 'rules'), { kind: 'unique', fields: ['名稱'] })
   at.program = (await ok('POST', url('programs'), { name: '密程式', tables: [{ table: '薪資', match: ['名稱'], fields: ['金額'] }], create: true, remove: true, days: 30 })).id
@@ -548,6 +554,11 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/voice': () => [[[], { data: '', hint: '密客' }]],
   'POST /api/databases/:db/ask': () => [...each(['密客的訂單', '薪資是密P5的', '研發的訂單', '金額 9000 以上的訂單', '密備註', '尾牙'], (question): Attempt[] => [[[], { question, clock }]]), ...each(TABLES, (t): Attempt[] => [[[], { question: '密', table: t }], ...each(FILTERS, (f): Attempt[] => [[[], { question: 'x', table: t, plan: { ...plan, match: 'any', filters: [f] } }]]), ...each(PLANS, (p): Attempt[] => [[[], { question: 'x', table: t, plan: { ...plan, ...p } }]])])],
   'POST /api/databases/:db/find': () => ['密', '密客', '薪資', 'P5', '7777', '密P5 尾牙', '9876', '密刪', '迷客', '蜜背著', '密備駐', '甲 薪等', '活動 密'].flatMap((text): Attempt[] => [[[], { text }], [[], { text, near: true }]]),
+  'GET /api/databases/:db/tables/:table/people': () => each(TABLES, (t) => [[[t]]]),
+  'GET /api/databases/:db/sees': () => [[[]]],
+  // 申請看一張表、替別人同意、說某個人還要留著：只有負責那張表的人做得到，做的事也不能透露內容。
+  'POST /api/databases/:db/sees/answer': () => each(people(), (p) => each(TABLES, (table): Attempt[] => [[[], { table, user: ids.gone!, to: p, ok: true }], [[], { table, user: p.replace('group:', ''), to: p, ok: true, limit: limitBody }], [[], { table, user: p.replace('group:', ''), to: p, ok: false, reply: 'x' }]])),
+  'POST /api/databases/:db/sees/still': () => each(Object.values(ids), (user) => each(TABLES, (table): Attempt[] => [[[], { table, user, keep: true }], [[], { table, user, keep: false }]])),
   'GET /api/databases/:db/pins': () => [[[]]],
   'PUT /api/databases/:db/pins': () => each(TABLES, (table) => each(rowsOf(), (row): Attempt[] => [[[], { table, row, on: true }]])),
   'GET /api/databases/:db/questions': () => [[[]]],
@@ -657,6 +668,8 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/reports/seen': () => [[[], { ids: [at.report密!] }]],
   'PUT /api/databases/:db/tables/:table/ask': () => each(TABLES, (t) => each(['負責人', '名稱', '薪等'], (field) => [[[t], { field, message: 'x' }]])),
   'DELETE /api/databases/:db/tables/:table/ask': () => each(TABLES, (t) => [[[t]]]),
+  'GET /api/databases/:db/tables/:table/views/gone': () => each(TABLES, (t) => [[[t]]]),
+  'POST /api/databases/:db/tables/:table/views/gone/:id': () => each(TABLES, (t) => [at.goneView!, at.goneMine!].map((id): Attempt => [[t, id]])),
   'PUT /api/databases/:db/views/:id/anyone': () => each([at.view!, at.board!, at.mine!], (v) => [[[v], { anyone: true }]]),
   'GET /api/databases/:db/forms/:id': () => each([at.view!, at.board!, at.mine!, at.base!], (v) => [[[v]]]),
   'POST /api/databases/:db/forms/:id': () => each([at.view!, at.board!, at.mine!, at.base!], (v) => [[[v], { values: { 名稱: '密', 薪等: '1' } }]]),
@@ -694,6 +707,7 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/links/:kind/:id/extend': () => each(['read', 'write', 'account'], (k) => [[[k, '1'], { days: 90 }]]),
   'POST /api/databases/:db/links/:kind/:id/:act': () => each(['read', 'write', 'account'], (k) => each(['pause', 'resume', 'cut', 'take', 'keep'], (act) => [[[k, '1', act]]])),
   'DELETE /api/databases/:db/links/:kind/:id': () => each(['read', 'write', 'account'], (k) => [[[k, '1']]]),
+  'POST /api/databases/:db/sees': () => each(TABLES, (table) => [[[], { table, note: '想看' }]]),
   // 會讓後面的試不下去，放在最後。
   'DELETE /api/databases/:db/tables/:table': () => each(TABLES, (t) => [[[t]]]),
   'POST /api/databases/:db/gone/:id/restore': () => [[[at.gone!]]],
@@ -910,6 +924,8 @@ test.each(Object.keys(LIMITED))('%s：看不到、也改不了權限以外的內
   const changes = await sweep(who, /密|草案|草欄|薪|9876|7777|8888/, (r) => !isRead(r))
   expect.soft(changes.found).toEqual([])
   if (who !== 'lview') expect(changes.allowed.length).toBeGreaterThan(5)
+  // 活動由 lcreate 負責，只有他能決定給誰看；做得到的也一樣不能透露內容。
+  expect(changes.allowed.includes('PUT /api/databases/:db/members/:user/limits/:table')).toBe(who === 'lcreate')
   expect(await guarded(who)).toEqual(await unlinked(before))
 }, LONG)
 

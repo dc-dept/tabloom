@@ -1,6 +1,6 @@
 import type { BomList, BomTree } from './bom.ts'
 import type { RowQuery } from '../row/api.ts'
-import type { Arrangement, CellValue, ChartConfig, ChartData, Clock, Condition, FamilyList, FamilyRows, FieldSet, Filter, Look, Mark, OpenForm, View, ViewConfig, ViewKind, WideConfig, WideEdit, WidePage, WideResult } from '../types.ts'
+import type { Arrangement, CellValue, ChartConfig, ChartData, Clock, Condition, FamilyList, FamilyRows, FieldSet, Filter, GoneView, Look, Mark, OpenForm, View, ViewConfig, ViewKind, WideConfig, WideEdit, WidePage, WideResult } from '../types.ts'
 import type { AcrossConfig, AcrossGroups, AcrossPage } from './across.ts'
 
 export type ChartQuery = Omit<RowQuery, 'sorts' | 'group' | 'subgroup' | 'picks' | 'toggled' | 'limit' | 'offset'> & { by: string; chart: Omit<ChartConfig, 'shape'> }
@@ -38,6 +38,8 @@ export interface ViewApi {
   'PUT /databases/:db/tables/:table/sets': { sends: { sets: FieldSet[] } }
   'PATCH /databases/:db/views/:id': { sends: { name?: string; config?: ViewConfig; mine?: false }; gives: View }
   'DELETE /databases/:db/views/:id': {}
+  'GET /databases/:db/tables/:table/views/gone': { gives: GoneView[] }
+  'POST /databases/:db/tables/:table/views/gone/:id': { gives: View }
   'POST /databases/:db/tables/:table/wide': { sends: WideQuery & { clock?: Clock }; gives: WidePage }
   'POST /databases/:db/tables/:table/wide/changes': { sends: WideAsk & { clock: Clock }; gives: WideResult }
 }

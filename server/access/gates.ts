@@ -7,8 +7,9 @@ import { HELD, UserError } from '../errors.ts'
 // 哪些修改要負責人同意才會生效。由 PostgreSQL 的觸發程序執行，不管是從 tabloom、匯入、個人金鑰，
 // 還是直接連到資料庫，沒有經過同意都寫不進去。tabloom 只是先把這些修改收下來，等同意之後用同意的人的帳號寫入。
 
-/** 可以同意的人；username 是他在資料庫的帳號；keeper 是資料庫的管理者或這張表的負責人，其他的是代理人。 */
-export interface Approver { user: string; email: string; username: string | null; keeper: boolean }
+/** 可以同意的人；username 是他在資料庫的帳號；keeper 是資料庫的管理者或這張表的負責人，其他的是代理人。
+ * shared 是透過群組進來的：帳號整組共用，所以不寫出帳號，資料庫照樣擋；他按同意時由 tabloom 認人，再代他寫入（agreeFor）。 */
+export interface Approver { user: string; email: string; username: string | null; keeper: boolean; shared?: true }
 export interface GateRow { table: string; config: GateConfig; approvers: Approver[]; /** 改之前要先問的人與他們的帳號；null 是可以同意的人以外都要。 */ held: { users: string[]; roles: string[] } | null }
 
 /** 指整個群組時，寫 team: 和群組的編號；停止分享時收起來的限制也這樣記，再分享給同一個群組時沿用。 */
@@ -19,12 +20,12 @@ export const isKeeper = (table: string) => `(exists (select from tabloom.checks 
                   or exists (select from tabloom.managers x where x.database_id = d.id and x.user_id = u.id and x.table_name = ${table}) and not exists (select from tabloom.checks c where c.database_id = d.id and c.table_name = ${table}))`
 
 /** 現在能同意的人：管理者、這張表的負責人，以及他指定的代理人（people）裡看得到整張表、也能修改的。用在有 d（tabloom.databases）的查詢裡。
- * 透過群組進來的人共用一個帳號，讓其中一位同意就等於整個群組都能直接改，所以不算；選了其中一位要先問時，整個群組都要。 */
+ * 透過群組進來的人共用一個帳號，放行那個帳號就等於整個群組都能直接改，所以只記他這個人（shared），不記帳號；選了其中一位要先問時，整個群組都要。 */
 const approvers = (table: string, people: string) => `coalesce((
-              select json_agg(json_build_object('user', u.id::text, 'email', u.email, 'username', m.username, 'keeper', u.id = d.owner_id or ${isKeeper(table)}) order by u.id = d.owner_id desc, u.email)
-                from tabloom.members m join tabloom.users u on u.id = m.user_id
-               where m.database_id = d.id and m.share_id is null and u.active and (u.id = d.owner_id
-                  or ((${people} ? u.id::text or ${isKeeper(table)}) and m.access is distinct from 'view'
+              select json_agg(json_strip_nulls(json_build_object('user', u.id::text, 'email', u.email, 'username', m.username, 'keeper', u.id = d.owner_id or ${isKeeper(table)}, 'shared', case when m.share_id is not null then true end)) order by u.id = d.owner_id desc, u.email)
+                from tabloom.members m join tabloom.users u on u.id = m.user_id left join tabloom.shares s on s.id = m.share_id
+               where m.database_id = d.id and u.active and (u.id = d.owner_id
+                  or ((${people} ? u.id::text or ${isKeeper(table)}) and coalesce(s.access, m.access) is distinct from 'view' and not coalesce(s.limits ? ${table}, false)
                       and not exists (select from tabloom.limits l where l.database_id = d.id and l.user_id = u.id and l.table_name = ${table})))), '[]')`
 
 /** 哪些表是「重要」的。有設定要先經過同意的就是，只管其中幾欄的也算；沒有另外存等級。別的功能要分一般和重要時都問這裡。 */
@@ -48,6 +49,15 @@ export async function tablesKeptBy(settings: Db, database: string, user: string,
   return new Set(rows.map((r) => r.name))
 }
 
+/** 每張表的負責人：能決定這張表給誰看、送到哪裡。和 approversOf 同一套，只多要求表是他建立的，或是管理者交給他的，
+ * 因為一般的表誰都能把自己設成負責人（careRoutes.ts），那樣只代表他會照顧內容。代理人只管改資料，不在這裡；沒有列出來的由管理者決定。 */
+export async function tableKeepers(settings: Db, database: string): Promise<Map<string, { user: string; email: string; oid: string }>> {
+  const { rows } = await settings.query<{ table: string; oid: string; maker: string; approvers: Approver[] }>(
+    `select x.table_name as table, x.table_oid::text as oid, x.user_id::text as maker, ${approvers('x.table_name', `'[]'::jsonb`)} as approvers
+       from tabloom.managers x join tabloom.databases d on d.id = x.database_id where d.id = $1 and x.user_id <> d.owner_id`, [database])
+  return new Map(rows.flatMap((r) => r.approvers.flatMap((a) => (a.keeper && a.user === r.maker ? [[r.table, { user: a.user, email: a.email, oid: r.oid }] as const] : []))))
+}
+
 /** 每張重要的表的設定，與現在能同意的人。 */
 export async function readGates(settings: Db, database: string): Promise<GateRow[]> {
   const { rows } = await settings.query<Omit<GateRow, 'held'>>(
@@ -63,7 +73,7 @@ export async function readGates(settings: Db, database: string): Promise<GateRow
   return rows.map((g) => {
     const { only } = g.config
     if (only === null) return { ...g, held: null }
-    const free = g.approvers.map((a) => a.user), picked = people.filter((p) => !(p.user && free.includes(p.user)) && p.who.some((w) => only.includes(w)))
+    const free = g.approvers.filter((a) => !a.shared).map((a) => a.user), picked = people.filter((p) => !(p.user && free.includes(p.user)) && p.who.some((w) => only.includes(w)))
     const roles = new Set(picked.flatMap((p) => p.username ?? [])), users = people.filter((p) => picked.includes(p) || (p.username !== null && roles.has(p.username)))
     return { ...g, held: { users: users.flatMap((p) => p.user ?? []), roles: [...roles].sort() } }
   })
@@ -73,6 +83,10 @@ const NAME = 'tabloom_gate'
 const ACTING = 'tabloom.acting'
 /** 這個交易是替誰做的。只會讓放行的變少，所以誰都可以設。 */
 export const actFor = (tx: Db, username: string) => tx.query('select set_config($1, $2, true)', [ACTING, username])
+const AGREED = 'tabloom.agreed'
+/** 這個交易是同意過的，只放行這一張表（oid）與分開存的那幾張；連帶動到別張重要的表時照樣擋。
+ * 只抵銷 acting 那一道，登入的帳號自己不能改時還是擋，所以別人設了也沒有用。 */
+export const agreeFor = (tx: Db, database: string, oid: string) => tx.query('select set_config($1, $2, true)', [AGREED, `${NAME}_${database}_${oid}`])
 /**
  * 看的是登入的帳號（session_user），所以刪除別張表連帶清空的、換成別的角色執行的也算。表格的擁有者不受限制。
  * 用「之後」的觸發程序，別的觸發程序改過的內容與算出來的欄位也看得到。說明裡不寫出內容。
@@ -87,7 +101,7 @@ declare
   names text[];
 begin
   -- tabloom 用管理者的帳號代替別人執行時，另外寫明是替誰做的；兩個都要能直接改才放行。
-  foreach who in array array[session_user::text, nullif(current_setting('${ACTING}', true), '')] loop
+  foreach who in array array[session_user::text, case when regexp_replace(tg_name, '_all$', '') is distinct from current_setting('${AGREED}', true) then nullif(current_setting('${ACTING}', true), '') end] loop
     if who is not null and not pg_has_role(who, owner, 'member') and (rule -> 'roles' ? who) = (rule ->> 'list' = 'only') then held := true; end if;
   end loop;
   if not held then return null; end if;

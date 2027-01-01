@@ -1,11 +1,9 @@
-// 邀請、群組、申請加入、換管理者，以及每位同事看得到哪些資料。
+// 邀請、群組、申請加入、換管理者。每位同事看得到哪些資料在 sharingRoutes.ts。
 import type { Me, Shared } from '../../shared/types.ts'
-import { applyLimit, previewLimit } from './limits.ts'
-import { syncGates } from './gates.ts'
-import { object, name, access, list, type DatabaseParams, id, fixedCondition, closedColumns } from '../formats.ts'
+import { object, name, access, list, type DatabaseParams, id } from '../formats.ts'
 import type { Context } from '../editing.ts'
 
-export const memberRoutes = ({ app, databases, auth, staff, requests, registrar, handoff, load, change }: Context) => {
+export const memberRoutes = ({ app, databases, auth, staff, requests, registrar, handoff }: Context) => {
   app.get('/api/databases/:db/members', async (req) => databases.members(req.params.db, req.me!.id))
 
   const until = { type: ['string', 'null'], maxLength: 40 }
@@ -68,24 +66,5 @@ export const memberRoutes = ({ app, databases, auth, staff, requests, registrar,
     const { from, ...done } = await registrar.takeOver(req.params.db, req.me!)
     await handoff.tellAll(req.params.db, req.me!.id, from)
     return done
-  })
-
-  const rowLimit = object({ ...fixedCondition, hidden: { type: 'boolean' }, columns: closedColumns }, ['match', 'filters'])
-  app.post('/api/databases/:db/members/:user/limits/:table/preview', { schema: { body: rowLimit } }, async (req) => {
-    const { email } = await databases.managedMember(req.params.db, req.me!.id, req.params.user)
-    const { target, cat } = await load(req)
-    return previewLimit(target, cat, cat.table(req.params.table), req.body, email)
-  })
-
-  app.put('/api/databases/:db/members/:user/limits/:table', { schema: { body: rowLimit } }, async (req) => {
-    const member = await databases.managedMember(req.params.db, req.me!.id, req.params.user)
-    return change(req, async (tx, cat) => {
-      const table = cat.table(req.params.table)
-      await cat.meta.saveLimit(table.name, req.params.user, req.body)
-      await applyLimit(tx, cat, table, req.body, member)
-      // 只看得到一部分的人不能再同意別人的修改。
-      await syncGates(tx, cat.meta.db, cat.meta.database, cat.schema)
-      return {}
-    })
   })
 }

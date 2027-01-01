@@ -1,12 +1,14 @@
 import type { TeamsNotice, TeamsPreview, Table, View } from '../../shared/types.ts'
 import type { Catalog } from '../table/catalog.ts'
+import { stillForAll } from '../access/everyone.ts'
 import type { Db } from '../db.ts'
 import { previewOf, teamsUrl, type Line, type Message, type Sender } from './deliver.ts'
 import { UserError } from '../errors.ts'
 import { listRows, type Viewer } from '../row/rows.ts'
 import { Secrets } from '../secrets.ts'
 
-// 把提醒送到 Teams 的頻道。只有管理者能設定：頻道裡的人不一定有權限看這張表。
+// 把提醒送到 Teams 的頻道。頻道裡的人不一定有權限看這張表，所以由管理者設定；
+// 全公司本來就看得到的表，負責人也可以設定，那樣的每次送出前都再確認一次（access/everyone.ts）。
 
 const LIMIT = 20
 /** 頻道的內容用管理者的權限產生，他的帳號停用後就不能再用。 */
@@ -42,11 +44,12 @@ export class Teams {
     return r ?? null
   }
 
-  async #message({ db, cat, email }: Target, database: string, id: string, zone: string, now: Date) {
+  async #message({ db, cat, email }: Target, database: string, id: string, zone: string, now: Date, /** 負責人設定的。 */ keeper = false) {
     const table = cat.tables.find((t) => t.views.some((v) => v.id === id))
     if (table?.draft) throw new UserError(`「${table.name}」還是草稿，先不送。變成正式之後會自動恢復。`, 409)
     const view = table?.views.find((v) => v.id === id)
     if (!table || !view?.config.remind) throw new UserError('這個提醒已經不在了。', 404)
+    if (keeper) await stillForAll(this.#db, database, cat, [table.name])
     const { today } = localTime(now, zone)
     const viewer: Viewer = { email, clock: { today, timeZone: zone } }
     // 頻道是大家一起看的，所以不分是誰負責。
@@ -89,8 +92,8 @@ export class Teams {
 
   /** 每分鐘執行一次；工作天到了設定的時間就送，沒有要處理的就不送。 */
   async tick(now = new Date(), pauses = [5_000, 30_000]) {
-    const { rows } = await this.#db.query<Saved & { sent_on: string; active: boolean }>(
-      `select t.view_id::text as view, v.database_id::text as database, d.owner_id::text as owner, o.active, t.url, t.hour, t.zone, t.sent_on::text
+    const { rows } = await this.#db.query<Saved & { sent_on: string; active: boolean; keeper: boolean }>(
+      `select t.view_id::text as view, v.database_id::text as database, d.owner_id::text as owner, o.active, t.url, t.hour, t.zone, t.sent_on::text, v.config #> '{keeper,teams}' is not null as keeper
          from tabloom.teams t join tabloom.views v on v.id = t.view_id join tabloom.databases d on d.id = v.database_id join tabloom.users o on o.id = d.owner_id where d.state <> 'archived'`)
     for (const r of rows) {
       const { today, hour, workday } = localTime(now, r.zone)
@@ -101,7 +104,7 @@ export class Teams {
       let count: number | null = null, error: string | null = null
       try {
         if (!r.active) throw new UserError(OWNER_GONE)
-        const m = await this.#message(await this.#open(r.database, r.owner), r.database, r.view, r.zone, now)
+        const m = await this.#message(await this.#open(r.database, r.owner), r.database, r.view, r.zone, now, r.keeper)
         count = m.count
         if (count) await this.#sender.teams(this.#decrypt(r.url, r.view), m.message, pauses)
       } catch (e) {
