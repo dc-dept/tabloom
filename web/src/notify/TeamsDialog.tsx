@@ -43,6 +43,7 @@ export function TeamsDialog({ view, onClose, onDone }: { view: View; onClose: ()
             <strong>{preview.title}</strong>
             <ul>{preview.lines.slice(0, 4).map((l, i) => <li key={i} className="ellipsis">{l}</li>)}{preview.lines.length > 4 && <li className="hint">⋯⋯共 {preview.lines.length} 行</li>}</ul>
             {view.config.filters.some((f) => f.op === 'isMe') && <p><strong>頻道是大家一起看的，所以是全部的筆數。</strong>你畫面上的只算自己的。</p>}
+            {preview.everyone && <Hint>頻道裡只會出現全公司看得到的內容。</Hint>}
             {preview.lines.length > 0 && <Hint>有不該出現的，先按「取消」，調整這個提醒的篩選。</Hint>}
           </div>
         )}
