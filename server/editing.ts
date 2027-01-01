@@ -280,7 +280,7 @@ export const createEditing = ({
   }
 
   const newTable = (req: DbRequest & { body: { name: string; fields?: schemaOps.NewField[]; hiddenFrom?: string[]; draft?: boolean } }, /** 在同一個交易裡接著做的，例如寫說明。 */ after?: (tx: pg.PoolClient, cat: Catalog, table: Table) => Promise<unknown>) =>
-    create(req, (mine) => { for (const f of req.body.fields ?? []) if (f.linkTable !== undefined) mine.table(f.linkTable) }, async (tx, cat) => {
+    create(req, (mine) => { for (const f of req.body.fields ?? []) if (f.linkTable !== undefined && f.linkTable !== req.body.name.trim()) mine.table(f.linkTable) }, async (tx, cat) => {
       const { fields } = req.body
       const created = await schemaOps.createTable(tx, cat, req.body.name, !fields?.length)
       for (const field of fields ?? []) {

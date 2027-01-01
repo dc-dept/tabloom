@@ -268,6 +268,28 @@ test('窗口用平常的說法找得到；補上窗口就不算沒有答案，�
   expect((await query('範本-常見事情')).rows.find((r) => r.id === row!.id)!.values.分機).toBe(who!.values.分機)
 })
 
+test('窗口不在的那天，他負責的事直接看到代理人', async () => {
+  await use('finder')
+  const away = async () => (await query('範本-常見事情', { filters: [{ field: '今天不在', op: 'isTrue' }] })).rows.map((r) => r.values.想做什麼).toSorted()
+  expect(await away()).toEqual(['借公務車', '幫訪客登記'].toSorted())
+  const { rows: [who] } = await query('範本-窗口名冊', { filters: [{ field: '窗口', op: 'is', value: '陳大文' }] })
+  await change('範本-窗口名冊', { update: [{ id: who!.id!, values: { 今天不在: true } }] })
+  const { rows: [row] } = await query('範本-常見事情', { search: '灌軟體' })
+  expect([row!.values.今天不在, row!.values.代理人]).toEqual([true, '張志偉'])
+})
+
+test('超過 3 天沒回的會挑出來，回了就不在裡面，還差幾份跟著少', async () => {
+  await use('chase')
+  const late = { filters: [{ field: '最晚哪天回', op: 'past' }, { field: '狀態', op: 'isNot', value: '已回覆' }] }
+  const left = async () => Number((await query('範本-要收的事', { search: '第一批試產' })).rows[0]!.values.還差幾份)
+  const { rows } = await query('範本-回填清單', late)
+  expect(rows.map((r) => r.values.編號).toSorted()).toEqual(['R-001', 'R-003', 'R-006'])
+  expect(await left()).toBe(3)
+  await change('範本-回填清單', { update: [{ id: rows.find((r) => r.values.編號 === 'R-001')!.id!, values: { 狀態: '已回覆', 回覆內容: '改模具。', 回覆日: clock.today } }] })
+  expect((await query('範本-回填清單', late)).total).toBe(2)
+  expect(await left()).toBe(2)
+})
+
 test('會議待辦改成需要協助，會通知交辦的人', async () => {
   await use('meetings')
   const { rows: [row] } = await query('範本-會議待辦', { filters: [{ field: '狀態', op: 'is', value: '處理中' }] })

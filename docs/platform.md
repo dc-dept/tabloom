@@ -43,7 +43,7 @@ PLATFORM={"launch":"ticket","userToken":"x-user","requestId":"x-request-id","err
 
 tabloom 只提供工具，回答是平台的 AI 寫的。工具保證回傳的數字、來源與核對結果是對的；AI 有沒有在送出前呼叫 `check_answer`、有沒有照結果修改，要靠提示詞要求。平台能在送出前自動呼叫 `POST /api/v1/answers/check` 的話，才算強制。提示詞至少要有這五句：
 
-- 合計、平均、筆數一律用工具算好的，不要自己數、自己加減乘除；相差多少、占百分之幾，用 `check_answer` 的 `calc` 算。
+- 合計、平均、筆數一律用工具算好的，不要自己數、自己加減乘除；幾個數字加起來、相差多少、占百分之幾，用 `check_answer` 的 `calc` 算。
 - 回答裡有數字或日期時，送出前把整份草稿和每個數字的依據交給 `check_answer`。`ok` 是 false 就照 `problems` 改好再核對；改兩次還不行，把那個數字拿掉，說查不到。
 - `mustSay` 與 `cautions` 裡的事一定要說出來。最後一行附上 `cite`。
 - 沒有查到時照 `nothing` 的 `say` 說，不要把「看不到」說成「沒有」。
