@@ -1,7 +1,7 @@
 import type pg from 'pg'
 import { groupBy } from '../../shared/table/spread.ts'
 import { MAX_CHANGES, type Table } from '../../shared/types.ts'
-import { actFor } from '../access/gates.ts'
+import { actFor, agreeFor } from '../access/gates.ts'
 import { held, refsIn } from '../access/seen.ts'
 import { quote, type Db } from '../db.ts'
 import { explainPgError, isPgError, NEEDS_YES, UserError } from '../errors.ts'
@@ -48,6 +48,14 @@ export async function handsFor(manager: pg.Pool, cat: Catalog, role: string): Pr
       return result
     },
   }
+}
+
+/** 透過群組進來的人同意了一件：那個帳號整組共用，不能放行，所以由 tabloom 認人之後代他寫入。
+ * 換成他的帳號執行，讀寫的範圍仍然是他的；只有這一張表（oid）不用再問一次。 */
+export type Agreed = Pick<Hands, 'pool' | 'begin'>
+export async function agreedBy(manager: pg.Pool, cat: Catalog, role: string, database: string, oid: string): Promise<Agreed | null> {
+  const hands = await handsFor(manager, cat, role)
+  return hands && { pool: hands.pool, begin: async (tx) => { await agreeFor(tx, database, oid); await hands.begin(tx) } }
 }
 
 const hush = (e: unknown) => {

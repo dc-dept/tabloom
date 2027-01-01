@@ -65,7 +65,7 @@
   - 換類型一律帶 `keepOriginal`，看不懂的原文另外留一欄。刪除欄位、拿掉選項、合併選項救不回來或要本人挑，不給 AI。
 - 救回刪掉的資料（工具 `restore_rows`，`AskRestore.tsx`）：看得到哪些由 `trash.keeping` 決定，和「最近刪除的資料」同一個來源。給 AI 的是原本的編號，連結裡放的是保留的編號，同一筆刪過兩次才不會救錯。畫面一律帶 `whole`，當時一起刪的跟著回來。
 - 刪除（工具 `remove_rows`，`AskRemove.tsx`）：打開的是平常的 `RemoveDialog`，多列出每一筆，因為本人沒有自己勾過。連著什麼、有沒有看不到的資料，只有本人打開才查，回給 AI 的話不提。`forever`（刪了就沒了）不放在提議裡，工具也不收救不回來的表；牽連太多時由看得到全部的人在畫面上決定。
-- 分享（工具 `share_with`）：打開的是原本的邀請畫面，只是先填好（`InviteStart` 的 `by`、`see`、`day`），所以群組、期限、連結都不必另外做。已經在用的人不能用它限制看得到哪些表，因為原本看得到的會不見。
+- 分享（工具 `share_with`）：打開的是原本的邀請畫面，只是先填好（`InviteStart` 的 `by`、`see`、`day`），所以群組、期限、連結都不必另外做。已經在用的人不能用它限制看得到哪些表，因為原本看得到的會不見；要多給他看一張表時，打開的是選好的「誰看得到」（`about: 'see'`），表的負責人也能這樣開放。能不能做問 `sharing.canShare`，邀請人進來問 `requireOwner`，都是網頁的同一個檢查。
 - 平台的 AI 也能新增、修改、建表：走個人金鑰同一套，只是沒有金鑰，所以 `key_changes.key_id` 是空的，用本人與 `UsedKey.platform` 認；查等待中的要用 `is not distinct from`，用 `=` 會找不到。`sameAccess` 時視為兩樣都勾；沒有時看 `can_write`、`can_create`。本人關掉時 `dropPlatform` 把還在等的一起作廢，寫入前 `#lock` 再看一次有沒有關掉。**放真實資料以前要先分得出是哪個 AI 在呼叫**，見 [platform.md](../platform.md)。
 - 平台會替沒有參數的工具補一個占位的參數（像 `"extra_unreliable_p1": "{}"`）。`server/ai/mcp.ts` 不理會沒有內容的占位參數；有內容而不認得的照樣拒絕並說是哪一個，因為少看一個條件會答錯。
 - 對話裡傳檔案與圖片（`server/ai/filing.ts`，工具是 `find_files`、`open_file`）：對話平台不一定能把檔案交給 tabloom，所以 `find_files` 每次都附上傳連結，本人打開放進去，AI 再用編號讀。格子裡寫「檔案:12」就放進圖片或附件欄位；`add_rows`、`update_rows` 的 `file` 是依據哪一份，按「對」寫入後才記進 `original_rows`，改回去時一起拿掉。

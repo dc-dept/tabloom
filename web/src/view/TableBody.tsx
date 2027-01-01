@@ -191,9 +191,11 @@ export function TableBody({ parts }: { parts: TableParts }) {
   const by = table.fields.find((f) => f.name === config.by)
   const lastPage = offset + PAGE >= items
   /** 手機上放在報告下面，圖才不會被往下擠。 */
-  const sending = view?.kind === 'overview' && (view.delivery || (!manager && shared && !!view.config.tiles?.length)) && (
+  /** 裡面每張表都由他決定，才能送出去。 */
+  const sends = !manager || (!!table.keeps && !!view?.config.tiles?.every((t) => tables.find((x) => x.name === t.table)?.keeps))
+  const sending = view?.kind === 'overview' && (view.delivery || (sends && shared && !!view.config.tiles?.length)) && (
       <>{view.delivery && <span className="hint screen-only" title={`下次是 ${nextText(view.delivery)}`}>{planText(view.delivery)}自動送出</span>}
-        {!manager && <button className="tool" data-guide="deliver" onClick={() => setModal({ type: 'delivery' })}>{view.delivery ? '修改或停止' : '定時送到 Teams 或 email'}</button>}</>
+        {sends && <button className="tool" data-guide="deliver" onClick={() => setModal({ type: 'delivery' })}>{view.delivery ? '修改或停止' : '定時送到 Teams 或 email'}</button>}</>
     )
 
   return (

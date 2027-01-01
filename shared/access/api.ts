@@ -1,5 +1,6 @@
 import type { AccessEvent, AccessTodo, Review, ReviewAnswer, Whom } from '../account/org.ts'
-import type { Access, AccessRequest, Awaiting, CellValue, Decided, GateConfig, GateSetup, Members, MyRequest, RowLimit, Shared, StaleDraft, TableStage } from '../types.ts'
+import type { Sees } from './sharing.ts'
+import type { Access, AccessRequest, Awaiting, CellValue, Decided, GateConfig, GateSetup, Member, Members, MyRequest, RowLimit, Shared, StaleDraft, TableStage } from '../types.ts'
 
 export type Terms = { access: Access; hidden?: string[]; until?: string | null }
 
@@ -41,6 +42,11 @@ export interface AccessApi {
   'POST /databases/:db/owner/take': { gives: { leftover: string[] } }
   'POST /databases/:db/members/:user/limits/:table/preview': { sends: RowLimit; gives: { total: number; visible: number } }
   'PUT /databases/:db/members/:user/limits/:table': { sends: RowLimit }
+  'GET /databases/:db/tables/:table/people': { gives: { members: Member[] } }
+  'GET /databases/:db/sees': { gives: Sees }
+  'POST /databases/:db/sees': { sends: { table: string; note: string } }
+  'POST /databases/:db/sees/answer': { sends: { table: string; user: string; to: string; ok: boolean; reply?: string; limit?: RowLimit } }
+  'POST /databases/:db/sees/still': { sends: { table: string; user: string; keep: boolean } }
   'GET /access/whom': { gives: Whom }
   'GET /access/todo': { gives: AccessTodo }
   'GET /databases/:db/review': { gives: Review }

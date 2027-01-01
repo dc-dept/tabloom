@@ -17,6 +17,7 @@ import { Catalog } from '../table/catalog.ts'
 import { ACCOUNT, GROUP, KEY, Meta } from '../table/meta.ts'
 import { changeAccess, changePassword, createReader, createRole, dropRole, grant, myRole, readableBy, setExpiry, setLogin, setReadable, takeOver, useSchema } from '../access/roles.ts'
 import { attempt, forget, putAway, reviveKey, reviveMember, shapes, UNKNOWN } from '../access/past.ts'
+import { closeRest, staysFor } from '../access/keeping.ts'
 import { WAITING } from './requests.ts'
 import { because } from '../access/trail.ts'
 import { Secrets } from '../secrets.ts'
@@ -877,6 +878,10 @@ export class Databases {
   /** tabloom 替他建立帳號的同事；使用自己帳號的人，權限不歸這裡管。 */
   async managedMember(id: string, ownerId: string, memberId: string): Promise<Managed> {
     await this.#owned(id, ownerId)
+    return this.memberOf(id, memberId)
+  }
+  /** 同上；呼叫的人要先確認他能不能決定（access/sharing.ts）。 */
+  async memberOf(id: string, memberId: string): Promise<Managed> {
     if (memberId.startsWith(GROUP)) {
       const { id: share, name, username, access } = await this.#share(id, memberId.slice(GROUP.length))
       return { user: GROUP + share, username, email: `群組「${name}」`, access }
@@ -1550,7 +1555,12 @@ export class Databases {
       `select m.database_id::text as id, m.user_id::text as user, exists (select from tabloom.limits l where l.database_id = m.database_id and l.user_id = m.user_id)
               or m.access is null or (m.access = 'view' and exists (select from tabloom.shares s join tabloom.group_people p using (group_id) where s.database_id = m.database_id and p.user_id = m.user_id and s.access = 'edit')) as limited
          from tabloom.members m join tabloom.databases d on d.id = m.database_id where (m.until <= now() or (m.share_id is null and m.asked_at <= ${OVERDUE})) and d.owner_id <> m.user_id and ($1::bigint is null or m.user_id = $1)`, [user])
-    for (const m of rows) await this.#removeMember(m.id, m.user, m.limited)
+    for (const m of rows) {
+      // 負責人說過還要給他看的表留著，其他的收回；收不回來時先不動，他仍然進不來，下次再試。
+      const stays = await staysFor(this.#db, m.id, m.user) && await this.manager(m.id).then((manager) => closeRest(this.#db, m.id, m.user, manager))
+        .catch((e: Error) => { console.error(`無法收回沒有人確認的表：${e.message}`); return true })
+      if (!stays) await this.#removeMember(m.id, m.user, m.limited)
+    }
   }
 
   // 先移除成員再刪帳號：資料庫連不上時，對方也會馬上失去使用權。

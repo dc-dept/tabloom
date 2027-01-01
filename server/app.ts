@@ -25,6 +25,8 @@ import { sproutRoutes } from './learn/sproutRoutes.ts'
 import { databaseRoutes } from './database/databaseRoutes.ts'
 import { playgroundRoutes } from './learn/playgroundRoutes.ts'
 import { orderRoutes } from './database/orderRoutes.ts'
+import { createSharing } from './access/sharing.ts'
+import { sharingRoutes } from './access/sharingRoutes.ts'
 import { memberRoutes } from './access/memberRoutes.ts'
 import { accountRoutes } from './ai/accountRoutes.ts'
 import { automationRoutes } from './notify/automationRoutes.ts'
@@ -74,14 +76,14 @@ const PASSWORD_ROUTES = ['/api/login', '/api/invite/check', '/api/invite/accept'
 
 const ROUTES = [
   outsideRoutes, signInRoutes, hostedRoutes, peopleRoutes, orgRoutes, reviewRoutes, usageRoutes, feedbackRoutes, sproutRoutes, databaseRoutes,
-  playgroundRoutes, orderRoutes, memberRoutes, accountRoutes, automationRoutes, tableRoutes, stageRoutes, templateRoutes, practiceRoutes, careRoutes,
+  playgroundRoutes, orderRoutes, memberRoutes, sharingRoutes, accountRoutes, automationRoutes, tableRoutes, stageRoutes, templateRoutes, practiceRoutes, careRoutes,
   fieldRoutes, projectionRoutes, reshapeRoutes, watchRoutes, ruleRoutes, rowRoutes, askRoutes, viewRoutes, changeRoutes, keyRoutes, programRoutes, integrationRoutes,
   fileRoutes, originalRoutes, wideRoutes, importRoutes, historyRoutes, familyRoutes, bomRoutes, pinRoutes, acrossRoutes, signRoutes, handoffRoutes, confirmRoutes, gateRoutes, sealRoutes,
   missingRoutes, measureRoutes, commentRoutes, formRoutes, deliveryRoutes,
 ]
 
 export async function createApp(options: AppOptions) {
-  const base = await createBase(options), context: Context = { ...base, ...createEditing(base) }
+  const base = await createBase(options), editing = { ...base, ...createEditing(base) }, context: Context = { ...editing, ...createSharing(editing) }
   const {
     logger, pool, backup, app, registrar, idle, usage, sprouts, fresh, platform, publicHost, sessionToken, auth, explainError, databases, history,
     CONFLICTS, dist, open, version, playground, oidc, teams, deliveries, watches, hooks, purgeTables, purgePractice, remindStale, remindAsked, tellPeople, tidyWide, FROZEN, load, home,
@@ -193,6 +195,8 @@ export async function createApp(options: AppOptions) {
   app.route({ method: ['GET', 'DELETE'], url: '/mcp', handler: async (req, reply) => fail(req, reply.header('allow', 'POST'), 405, '這個網址給 AI 助理用 MCP 連線，請用 POST。') })
 
   for (const routes of ROUTES) routes(context)
+  const later = setInterval(() => { context.sharing.late().catch((e: Error) => console.error(`沒有檢查完等著的申請：${e.message}`)) }, 3_600_000).unref()
+  app.addHook('onClose', async () => { clearInterval(later) })
 
   // assets 裡的檔名會跟著內容變，可以一直留著；網頁本身每次都要問，更新後才拿得到新的。
   const setHeaders = (reply: FastifyReply, path: string) => { if (path.startsWith(join(dist, 'assets'))) void reply.header('cache-control', 'public, max-age=31536000, immutable') }
@@ -207,5 +211,5 @@ export async function createApp(options: AppOptions) {
       app.get('/', async (_req, reply) => reply.type('text/html; charset=utf-8').header('cache-control', 'no-cache').send(page))
     }
   }
-  return { app, auth, playground, oidc, teams, registrar, idle, deliveries, watches, hooks, sprouts, purgeTables, purgePractice, remindStale, remindAsked, tellPeople, tidyWide, tidyGone: () => databases.tidyGone() }
+  return { app, auth, playground, oidc, teams, registrar, idle, deliveries, watches, hooks, sprouts, purgeTables, purgePractice, remindStale, remindAsked, tellPeople, tidyWide, sharing: context.sharing, reviews: context.reviews, tidyGone: () => databases.tidyGone() }
 }

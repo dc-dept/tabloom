@@ -1,3 +1,4 @@
+import { useSees } from '../access/Sees.tsx'
 import { useEffect, useRef, useState } from 'react'
 import { canCorrect, type CellValue, type Report, type Row, type Table } from '../../../shared/types.ts'
 import { useApi } from '../api.ts'
@@ -28,7 +29,7 @@ export function ReportCount({ duties }: { duties: Duty[] }) {
 }
 /** 有幾件要做：左邊、首頁與「要處理的」都用這一個數字。 */
 export function useWorkCount(duties: Duty[]) {
-  const lacking = useMissing().length, filled = useReady().length, { list, seen } = useWaiting(), wrong = toFix(useReports()).length, asks = toApprove(list).length, back = list.filter((p) => p.mine && p.state === 'refused' && !seen.includes(p.id)).length, n = wrong + asks + back + lacking + filled
+  const lacking = useMissing().length, filled = useReady().length, { list, seen } = useWaiting(), wrong = toFix(useReports()).length, asks = toApprove(list).length, back = list.filter((p) => p.mine && p.state === 'refused' && !seen.includes(p.id)).length, { asked, still } = useSees(), n = wrong + asks + back + lacking + filled + asked.length + still.length
   return n + duties.reduce((sum, d) => sum + d.count, 0)
 }
 

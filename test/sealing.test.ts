@@ -159,6 +159,9 @@ test('只有負責人與管理者能標；標之前看得到會影響誰，不�
   for (const [f, table] of [['id', '訂單'], ['成本合計', '客戶']] as const) expect((await seal(f, true, 'owner', table)).status).toBe(400)
   // 別的畫面設定改了，機密照舊。
   await seal('成本')
+  // 一般的表誰都能把自己設成負責人：可以多標，不能取消，不然機密等於誰都能放出去。
+  await ok('PUT', at('tables', '訂單', 'check'), { every: 30, who: 'ann@example.com' }, 'ann')
+  expect([(await seal('單號', true, 'ann')).status, (await seal('成本', false, 'ann')).status, (await send('GET', path, undefined, 'ann')).status]).toEqual([200, 403, 403])
   await ok('PUT', at('tables', '訂單', 'fields', '成本', 'look'), { decimals: 1 })
   expect(await mark()).toMatchObject({ 成本: 'own' })
 })

@@ -273,6 +273,8 @@ export const account = {
   groupPeople: (id: string) => request('GET /groups/:id/people', { id }),
   addToGroup: (id: string, emails: string[]) => request('POST /groups/:id/people', { id }, { emails }),
   removeFromGroup: (id: string, user: string) => request('DELETE /groups/:id/people/:user', { id, user }),
+  /** 這張表每個人看得到多少；表的負責人也查得到。 */
+  tablePeople: (id: string, table: string) => request('GET /databases/:db/tables/:table/people', { db: id, table }),
   previewLimit: (id: string, user: string, table: string, limit: RowLimit) =>
     request('POST /databases/:db/members/:user/limits/:table/preview', { db: id, user, table }, limit),
   setLimit: (id: string, user: string, table: string, limit: RowLimit) => request('PUT /databases/:db/members/:user/limits/:table', { db: id, user, table }, limit),
@@ -539,6 +541,10 @@ export const databaseApi = (db: string) => {
     doubtMeasure: (id: string, scope: Scope, expected: string | null, note: string) => changed(request('POST /databases/:db/measures/:id/checks', { db, id }, { scope, expected, note })),
     keepMeasureCheck: (id: string, check: string, expected: string) => changed(request('PUT /databases/:db/measures/:id/checks/:check', { db, id, check }, { expected })),
     dropMeasureCheck: (id: string, check: string) => changed(request('DELETE /databases/:db/measures/:id/checks/:check', { db, id, check })),
+    sees: () => request('GET /databases/:db/sees', { db }),
+    askSee: (table: string, note: string) => changed(request('POST /databases/:db/sees', { db }, { table, note })),
+    answerSee: (answer: Sends<'POST /databases/:db/sees/answer'>) => changed(request('POST /databases/:db/sees/answer', { db }, answer)),
+    stillSee: (answer: Sends<'POST /databases/:db/sees/still'>) => changed(request('POST /databases/:db/sees/still', { db }, answer)),
     missing: () => request('GET /databases/:db/missing', { db }),
     addMissing: (table: string | null, note: string) => changed(request('POST /databases/:db/missing', { db }, { table, note })),
     arrivedMissing: (receipts: string[]) => request('POST /databases/:db/missing/arrived', { db }, { receipts }),

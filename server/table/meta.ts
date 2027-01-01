@@ -84,7 +84,7 @@ const tileFields = (tables: Seen, t: Tile, keep: 'seen' | 'unseen') => {
 export function seenOnly(table: Shown, config: ViewConfig, tables: Seen): ViewConfig {
   const unseen = unseenIn(table), absent = absentIn(table), blind = blindTo(table, tables)
   const seen = (name: string) => !unseen(name), shown = (name: string) => !absent(name)
-  const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, sets, sealed: _, timeline, tiles, anyone, across, wide, search, ...rest } = config
+  const { by, group, subgroup, form, chart, order, widths, totals, looks, marks, sets, sealed: _, timeline, tiles, anyone, keeper: _keeper, across, wide, search, ...rest } = config
   const [outer, inner] = [group, subgroup].filter((name) => name !== undefined && seen(name))
   return {
     ...withFilters(rest, rest.filters.filter((f) => !blind(f))),
@@ -176,7 +176,7 @@ export function keepUnseen(table: Shown, saved: ViewConfig, next: ViewConfig, ta
     fields: [...next.form.fields.filter((f) => !unseen(f)), ...(saved.form?.fields ?? []).filter(unseen)],
     required: [...next.form.required.filter((f) => !unseen(f)), ...(saved.form?.required ?? []).filter(unseen)] }
   const seen = { filters: next.filters.filter((f) => !uses(f, unseen)), sorts: next.sorts.filter((s) => !unseen(s.field)), hidden: next.hidden.filter((f) => !absent(f)) }
-  const { order: _, widths: __, totals: ___, anyone: ____, ...rest } = next
+  const { order: _, widths: __, totals: ___, anyone: ____, keeper: _____, ...rest } = next
   const filters = saved.filters.filter(blind)
   return {
     ...rest, ...keepUnseenLayout(table, saved, next),
@@ -190,7 +190,7 @@ export function keepUnseen(table: Shown, saved: ViewConfig, next: ViewConfig, ta
       : next.group && next.group === saved.group && !next.subgroup && unseen(saved.subgroup) && { subgroup: saved.subgroup }),
     ...(form && { form }),
     // 要不要開放給每個人填，只有管理者能決定。
-    ...(saved.anyone && { anyone: saved.anyone }),
+    ...(saved.anyone && { anyone: saved.anyone }), ...(saved.keeper && { keeper: saved.keeper }),
     ...(next.chart && { chart: { ...(unseen(saved.chart?.total?.field) && { total: saved.chart!.total }), ...(unseen(saved.chart?.split) && { split: saved.chart!.split }), ...next.chart, ...(saved.chart?.also?.some(unseen) && { also: [...next.chart.also ?? [], ...saved.chart.also.filter(unseen)] }) } }),
     ...((next.wide || saved.wide) && { wide: keepUnseenWide(saved.wide, next.wide, unseen) }),
     ...(next.timeline && { timeline: { ...Object.fromEntries(Object.entries(saved.timeline ?? {}).filter(([, f]) => unseen(f))), ...next.timeline } }),
@@ -913,7 +913,7 @@ export class Meta {
 
   async updateView(id: string, { name, config }: { name?: string; config?: ViewConfig }, /** 要不要開放照資料庫裡現在的，不照 config。 */ keepAnyone = false): Promise<View | undefined> {
     const { rows } = await this.#db.query<View>(
-      `update tabloom.views set name = coalesce($3, name), config = case when $5 and $4::jsonb is not null then ($4::jsonb - 'anyone') || case when config ? 'anyone' then jsonb_build_object('anyone', config -> 'anyone') else '{}' end else coalesce($4, config) end
+      `update tabloom.views set name = coalesce($3, name), config = case when $5 and $4::jsonb is not null then ($4::jsonb - 'anyone' - 'keeper') || jsonb_strip_nulls(jsonb_build_object('keeper', config -> 'keeper')) || case when config ? 'anyone' then jsonb_build_object('anyone', config -> 'anyone') else '{}' end else coalesce($4, config) end
         where id = $1 and database_id = $2 returning id::text, kind, name, config`, [id, this.#database, name ?? null, config ?? null, keepAnyone])
     return rows[0]
   }
@@ -922,6 +922,12 @@ export class Meta {
   async setAnyone(id: string, agreed: AgreedField[] | null, onlyOpen = false) {
     await this.#db.query(`update tabloom.views set config = case when $3::jsonb is null then config - 'anyone' else jsonb_set(config, '{anyone}', $3::jsonb) end
       where id = $1 and database_id = $2 and (not $4 or config ? 'anyone')`, [id, this.#database, agreed && JSON.stringify(agreed), onlyOpen])
+  }
+
+  /** 記下這一樣是負責人還是管理者設定的。負責人設定的要在存之前先記，管理者的存好才拿掉，中間出錯時才會是比較嚴的那一種。 */
+  async setKeeper(id: string, what: 'anyone' | 'teams' | 'delivery', on: boolean) {
+    await this.#db.query(`update tabloom.views set config = case when $4 then jsonb_set(config, '{keeper}', coalesce(config -> 'keeper', '{}') || jsonb_build_object($3::text, true)) else config #- array['keeper', $3::text] end
+      where id = $1 and database_id = $2 and ($4 or config ? 'keeper')`, [id, this.#database, what, on])
   }
 
   /** 每張表自己的設定（base）也存在一起，但不是檢視，不能當成檢視修改或刪除。 */

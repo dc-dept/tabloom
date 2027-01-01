@@ -6,19 +6,22 @@ import { restructure, transaction } from '../db.ts'
 import { UserError } from '../errors.ts'
 import { object, type DbRequest } from '../formats.ts'
 import type { Context } from '../editing.ts'
-import { approversOf } from './gates.ts'
+import { approversOf, tableKeepers } from './gates.ts'
 import { checkSealable, sealAccounts } from './sealing.ts'
 
 export const sealRoutes = ({ pool, app, databases, load, metaOf }: Context) => {
-  /** 和「這張表有多重要」一樣，由這張表的負責人或資料庫的管理者決定。回傳他是不是管理者。 */
-  const requireLead = async (db: string, table: string, me: string) => {
+  /** 和「這張表有多重要」一樣，由這張表的負責人或資料庫的管理者決定。回傳他是不是管理者。
+   * 取消等於讓資料離開，所以只有能決定這張表給誰看的人（tableKeepers）可以；自己把自己設成負責人的不行。 */
+  const requireLead = async (db: string, table: string, me: string, lifting: boolean) => {
+    const manager = await databases.owner(db) === me
+    if (lifting && !manager && (await tableKeepers(pool, db)).get(table)?.user !== me) throw new UserError('只有能決定這張表給誰看的人，才能讓這一欄給其他系統。', 403)
     if (!(await approversOf(pool, db, table)).some((a) => a.keeper && a.user === me)) throw new UserError('只有這張表的負責人和資料庫的管理者能決定哪一欄不給其他系統。', 403)
-    return await databases.owner(db) === me
+    return manager
   }
   type Req = DbRequest & { params: { db: string; table: string; field: string } }
   const at = async (req: Req) => {
     const { cat } = await load(req), table = cat.table(req.params.table), field = cat.field(table, req.params.field)
-    const whole = await requireLead(req.params.db, table.name, req.me!.id)
+    const whole = await requireLead(req.params.db, table.name, req.me!.id, !!field.sealed)
     checkSealable(cat, table, field)
     return { table, field, whole }
   }
