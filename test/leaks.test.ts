@@ -260,8 +260,8 @@ async function build() {
     await pool.query(`insert into tabloom.missing (database_id, table_oid, digest, payload) values ($1, to_regclass($2)::oid::bigint, $3, $4)`,
       [db, table && `${SCHEMA}."${table}"`, Buffer.from(note), new Secrets('x'.repeat(32), 'tabloom missing data').encrypt(note, db)])
   }
-  // 看得到全部的人說過、已經補好的；收據落到別人手上也不能用。
-  at.receipt = (await ok('POST', url('missing'), { table: '薪資', note: '密補上' }, cookie.fview)).receipt
+  // 看得到全部的人說過、已經補好的；收據落到別人手上也不能用。一個人一天最多 20 件，後面幾輪換另一個人說。
+  at.receipt = (await ok('POST', url('missing'), { table: '薪資', note: '密補上' }, cookie[built++ < 14 ? 'fview' : 'fedit']!)).receipt
   await add('薪資', { 名稱: '密補上' })
   const [pay, none] = await ok('GET', url('missing'))
   Object.assign(at, { 缺薪資: pay.id, 缺表: none.id })
@@ -353,6 +353,7 @@ const AUTOMATIONS = [
 
 /** 參數依序填進網址的 :db 以外的位置。 */
 const booksOf = (more: object) => ({ tables: [{ name: '搬來的', file: 'a.xlsx', fields: ['a'], kinds: ['text'], rows: [['1']], order: ['a'] }], links: [], computed: [], views: [], ...zone, ...more })
+let built = 0
 const linkAsk = (kind: string, table: string, field: string) => ({ kind, system: 'x', purpose: 'x', days: 90, tables: [{ table, match: kind === 'write' ? [field] : [], fields: [field] }], create: false, remove: false, access: 'view' })
 const PLAIN = { unit: '', note: '', also: [] }, MEASURED = () => [at.算法密!, at.算法!]
 /** 每一張表的每一欄都拿來加總、當條件，也放在第二個數字。 */
