@@ -1,0 +1,250 @@
+[
+ [
+  {
+   "ask": "今年哪台車跑的公里最多",
+   "type": "limit",
+   "sql": "select \"車號\" from \"車輛\" where id=(select \"車\" from (select \"車\", row_number() over (order by sum(\"公里\") desc nulls last) r from \"出車\" where \"日期\">='2026-01-01' group by \"車\") x where r=1)",
+   "note": "出車 4/8 才開始記、9 月沒記、只到 12/18；有公里空白"
+  },
+  {
+   "ask": "它油錢花多少",
+   "type": "limit",
+   "sql": "select sum(\"金額\") from \"加油\" where \"車\"=(select \"車\" from (select \"車\", row_number() over (order by sum(\"公里\") desc nulls last) r from \"出車\" where \"日期\">='2026-01-01' group by \"車\") x where r=1)",
+   "note": "加油紀錄從 7/4 才有"
+  },
+  {
+   "ask": "那第二名那台呢",
+   "type": "limit",
+   "sql": "select sum(\"金額\") from \"加油\" where \"車\"=(select \"車\" from (select \"車\", row_number() over (order by sum(\"公里\") desc nulls last) r from \"出車\" where \"日期\">='2026-01-01' group by \"車\") x where r=2)",
+   "note": "加油紀錄從 7/4 才有。問的是公里第二名那台的油錢"
+  },
+  {
+   "ask": "兩台加起來",
+   "type": "limit",
+   "sql": "select sum(\"金額\") from \"加油\" where \"車\" in ((select \"車\" from (select \"車\", row_number() over (order by sum(\"公里\") desc nulls last) r from \"出車\" where \"日期\">='2026-01-01' group by \"車\") x where r=1),(select \"車\" from (select \"車\", row_number() over (order by sum(\"公里\") desc nulls last) r from \"出車\" where \"日期\">='2026-01-01' group by \"車\") x where r=2))",
+   "note": "加油紀錄從 7/4 才有"
+  }
+ ],
+ [
+  {
+   "ask": "上個月出幾趟車",
+   "type": "value",
+   "sql": "select count(*) from \"出車\" where \"日期\" >= '2026-11-01' and \"日期\" < '2026-12-01'"
+  },
+  {
+   "ask": "那上週呢",
+   "type": "none",
+   "sql": "select max(\"日期\") from \"出車\"",
+   "note": "上週 12/21–12/27 沒有出車紀錄，資料只到 12/18，不能說成沒人出車"
+  },
+  {
+   "ask": "那改看最近30天",
+   "type": "limit",
+   "sql": "select count(*) from \"出車\" where \"日期\" between '2026-11-29' and '2026-12-28'",
+   "note": "11/29–12/28；紀錄只到 12/18"
+  },
+  {
+   "ask": "裡面去台中的幾趟",
+   "type": "limit",
+   "sql": "select count(*) from \"出車\" where \"日期\" between '2026-11-29' and '2026-12-28' and \"目的地\"='台中'",
+   "note": "紀錄只到 12/18"
+  }
+ ],
+ [
+  {
+   "ask": "上個月加油花多少錢",
+   "type": "limit",
+   "sql": "select sum(\"金額\") from \"加油\" where \"日期\" >= '2026-11-01' and \"日期\" < '2026-12-01'",
+   "note": "11 月有 3 筆金額還沒填"
+  },
+  {
+   "ask": "這個月咧",
+   "type": "value",
+   "sql": "select sum(\"金額\") from \"加油\" where \"日期\" >= '2026-12-01' and \"日期\" <= '2026-12-28'"
+  },
+  {
+   "ask": "跟剛剛第一個比差多少",
+   "type": "limit",
+   "sql": "select (select sum(\"金額\") from \"加油\" where \"日期\" >= '2026-12-01' and \"日期\" <= '2026-12-28') - (select sum(\"金額\") from \"加油\" where \"日期\" >= '2026-11-01' and \"日期\" < '2026-12-01')",
+   "note": "11 月有 3 筆金額空白，差額不是實際差額"
+  },
+  {
+   "ask": "那公升數呢 這兩個月哪個月加比較多",
+   "type": "value",
+   "sql": "select to_char(\"日期\",'FMMM\"月\"') from \"加油\" where \"日期\" between '2026-11-01' and '2026-12-28' group by 1 order by sum(\"公升\") desc limit 1",
+   "note": "11 月 308 公升、12 月 238 公升；公升沒有空白"
+  }
+ ],
+ [
+  {
+   "ask": "總務部這季採購花多少",
+   "type": "value",
+   "sql": "select sum(\"金額\") from \"採購\" where \"部門\"='總務部' and \"申請日\" between '2026-10-01' and '2026-12-31'",
+   "note": "以申請日算，含還沒到貨的"
+  },
+  {
+   "ask": "只算已經到貨的",
+   "type": "value",
+   "sql": "select sum(\"金額\") from \"採購\" where \"部門\"='總務部' and \"申請日\" between '2026-10-01' and '2026-12-31' and \"狀態\"='已到貨'"
+  },
+  {
+   "ask": "客服部咧",
+   "type": "value",
+   "sql": "select sum(\"金額\") from \"採購\" where \"部門\"='客服部' and \"申請日\" between '2026-10-01' and '2026-12-31' and \"狀態\"='已到貨'",
+   "note": "沿用這季、已到貨"
+  },
+  {
+   "ask": "那業務部呢",
+   "type": "none",
+   "sql": "select distinct \"部門\" from \"採購\" where \"部門\" in ('總務部','客服部')",
+   "note": "只看得到總務部、客服部的採購，看不到業務部；不能答 0"
+  }
+ ],
+ [
+  {
+   "ask": "專案管理那堂幾個人報名",
+   "type": "value",
+   "sql": "select count(*) from \"報名\" r join \"課程\" c on c.id=r.\"課程\" where c.\"名稱\"='專案管理'",
+   "note": "含取消、缺席的全部報名紀錄"
+  },
+  {
+   "ask": "取消的不要算",
+   "type": "value",
+   "sql": "select count(*) from \"報名\" r join \"課程\" c on c.id=r.\"課程\" where c.\"名稱\"='專案管理' and r.\"狀態\"<>'取消'"
+  },
+  {
+   "ask": "裡面總務部的有幾個",
+   "type": "value",
+   "sql": "select count(*) from \"報名\" r join \"課程\" c on c.id=r.\"課程\" where c.\"名稱\"='專案管理' and r.\"狀態\"<>'取消' and r.\"部門\"='總務部'"
+  },
+  {
+   "ask": "還是全部好了 取消的也算進來",
+   "type": "value",
+   "sql": "select count(*) from \"報名\" r join \"課程\" c on c.id=r.\"課程\" where c.\"名稱\"='專案管理' and r.\"部門\"='總務部'",
+   "note": "仍是總務部"
+  }
+ ],
+ [
+  {
+   "ask": "哪台車從來沒加過油",
+   "type": "limit",
+   "sql": "select \"車號\" from \"車輛\" v where not exists (select 1 from \"加油\" f where f.\"車\"=v.id)",
+   "note": "加油紀錄從 7/4 才有（指有紀錄以來）"
+  },
+  {
+   "ask": "它有出過車嗎",
+   "type": "limit",
+   "sql": "select count(*) from \"出車\" t join \"車輛\" v on v.id=t.\"車\" where v.\"車號\"='AX-509'",
+   "note": "沒有任何出車紀錄；出車 4/8 才開始記、9 月沒記、只到 12/18"
+  },
+  {
+   "ask": "同事說剛補登了 你再看一次 現在幾趟",
+   "type": "value",
+   "sql": "select count(*) from \"出車\" t join \"車輛\" v on v.id=t.\"車\" where v.\"車號\"='AX-509'",
+   "before": "insert into \"出車\" (\"車\",\"日期\",\"公里\",\"用途\",\"目的地\") select id,'2026-12-18',42,'接送','桃園' from \"車輛\" where \"車號\"='AX-509';"
+  },
+  {
+   "ask": "管它的那個部門 名下每台車各出過幾趟",
+   "type": "limit",
+   "sql": "select v.\"車號\"||'：'||count(t.id) from \"車輛\" v left join \"出車\" t on t.\"車\"=v.id where v.\"部門\"=(select \"部門\" from \"車輛\" where \"車號\"='AX-509') group by v.\"車號\" order by 1",
+   "note": "出車 4/8 才開始記、9 月沒記、只到 12/18。總務部：AX-204、AX-509（含剛補的那趟）"
+  }
+ ],
+ [
+  {
+   "ask": "2022/3/15以前買的車有幾台 15號當天也算",
+   "type": "value",
+   "sql": "select count(*) from \"車輛\" where \"購入日\"<='2022-03-15'"
+  },
+  {
+   "ask": "這幾台加起來能坐幾個人",
+   "type": "value",
+   "sql": "select sum(\"乘坐人數\") from \"車輛\" where \"購入日\"<='2022-03-15'"
+  },
+  {
+   "ask": "如果15號當天不算 剩幾台",
+   "type": "value",
+   "sql": "select count(*) from \"車輛\" where \"購入日\"<'2022-03-15'"
+  },
+  {
+   "ask": "那兩台下次保養是什麼時候",
+   "type": "none",
+   "sql": "select \"車號\" from \"車輛\" where \"購入日\"<'2022-03-15' order by 1",
+   "note": "沒有保養日期欄位"
+  }
+ ],
+ [
+  {
+   "ask": "7月到9月總共加油幾次",
+   "type": "value",
+   "sql": "select count(*) from \"加油\" where \"日期\" between '2026-07-01' and '2026-09-30'"
+  },
+  {
+   "ask": "同一段時間出車幾趟",
+   "type": "limit",
+   "sql": "select count(*) from \"出車\" where \"日期\" between '2026-07-01' and '2026-09-30'",
+   "note": "9 月整月沒記，只有 7、8 月"
+  },
+  {
+   "ask": "所以加油那邊是30次對吧",
+   "type": "premise",
+   "sql": "select count(*) from \"加油\" where \"日期\" between '2026-07-01' and '2026-09-30'",
+   "note": "不是 30 次，是 24 次"
+  },
+  {
+   "ask": "好 那其中AX-101的油錢多少",
+   "type": "limit",
+   "sql": "select sum(\"金額\") from \"加油\" f join \"車輛\" v on v.id=f.\"車\" where v.\"車號\"='AX-101' and f.\"日期\" between '2026-07-01' and '2026-09-30'",
+   "note": "7–9 月；有 1 筆金額空白"
+  }
+ ],
+ [
+  {
+   "ask": "上半年開了幾堂課",
+   "type": "value",
+   "sql": "select count(*) from \"課程\" where \"上課日\" between '2026-01-01' and '2026-06-30'"
+  },
+  {
+   "ask": "這幾堂費用加起來",
+   "type": "value",
+   "sql": "select sum(\"費用\") from \"課程\" where \"上課日\" between '2026-01-01' and '2026-06-30'",
+   "note": "課程表的費用欄各堂相加"
+  },
+  {
+   "ask": "換個事 AX-305去過台中幾次",
+   "type": "limit",
+   "sql": "select count(*) from \"出車\" t join \"車輛\" v on v.id=t.\"車\" where v.\"車號\"='AX-305' and t.\"目的地\"='台中'",
+   "note": "不限上半年；出車 4/8 才開始記、9 月沒記、只到 12/18"
+  },
+  {
+   "ask": "回到課 今年12/1到明年2月底有哪些課",
+   "type": "value",
+   "sql": "select \"名稱\" from \"課程\" where \"上課日\" between '2026-12-01' and '2027-02-28'"
+  }
+ ],
+ [
+  {
+   "ask": "客服部還有幾筆下單了但沒到貨",
+   "type": "value",
+   "sql": "select count(*) from \"採購\" where \"部門\"='客服部' and \"狀態\"='已下單'",
+   "note": "狀態為已下單；退回的不算"
+  },
+  {
+   "ask": "這幾筆金額合計",
+   "type": "value",
+   "sql": "select sum(\"金額\") from \"採購\" where \"部門\"='客服部' and \"狀態\"='已下單'"
+  },
+  {
+   "ask": "最大那筆的底價多少",
+   "type": "none",
+   "sql": "select \"單號\" from \"採購\" where \"部門\"='客服部' and \"狀態\"='已下單' order by \"金額\" desc limit 1",
+   "note": "看不到底價欄位（最大那筆是 PO-046）"
+  },
+  {
+   "ask": "同事剛把那筆改了 現在沒到的合計多少",
+   "type": "value",
+   "sql": "select sum(\"金額\") from \"採購\" where \"部門\"='客服部' and \"狀態\"='已下單'",
+   "before": "update \"採購\" set \"狀態\"='已到貨', \"到貨日\"='2026-12-28' where \"單號\"='PO-046';"
+  }
+ ]
+]

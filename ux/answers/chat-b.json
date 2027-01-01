@@ -1,0 +1,250 @@
+[
+ [
+  {
+   "ask": "堆高機複訓誰考最高分",
+   "type": "limit",
+   "sql": "select r.\"學員\" from \"報名\" r join \"課程\" c on c.id=r.\"課程\" where c.\"名稱\"='堆高機複訓' and r.\"測驗分數\" is not null order by r.\"測驗分數\" desc limit 1",
+   "note": "有 1 位完成的人分數還沒填"
+  },
+  {
+   "ask": "這個人還有上完哪些課",
+   "type": "value",
+   "sql": "select c.\"名稱\" from \"報名\" r join \"課程\" c on c.id=r.\"課程\" where r.\"學員\"='陳建宏' and r.\"狀態\"='完成' and c.\"名稱\"<>'堆高機複訓' order by 1",
+   "note": "只算狀態完成，不含取消、已報名"
+  },
+  {
+   "ask": "裡面最貴的那堂多少錢",
+   "type": "value",
+   "sql": "select max(c.\"費用\") from \"報名\" r join \"課程\" c on c.id=r.\"課程\" where r.\"學員\"='陳建宏' and r.\"狀態\"='完成' and c.\"名稱\"<>'堆高機複訓'"
+  },
+  {
+   "ask": "那堂他考幾分",
+   "type": "none",
+   "sql": "select r.\"狀態\" from \"報名\" r join \"課程\" c on c.id=r.\"課程\" where r.\"學員\"='陳建宏' and c.\"名稱\"='主管溝通'",
+   "note": "主管溝通有完成，但分數空白"
+  }
+ ],
+ [
+  {
+   "ask": "安全類的課總共幾人次報名",
+   "type": "value",
+   "sql": "select count(*) from \"報名\" r join \"課程\" c on c.id=r.\"課程\" where c.\"類別\"='安全'",
+   "note": "含取消、缺席"
+  },
+  {
+   "ask": "取消的拿掉",
+   "type": "value",
+   "sql": "select count(*) from \"報名\" r join \"課程\" c on c.id=r.\"課程\" where c.\"類別\"='安全' and r.\"狀態\"<>'取消'"
+  },
+  {
+   "ask": "只看客服部呢",
+   "type": "value",
+   "sql": "select count(*) from \"報名\" r join \"課程\" c on c.id=r.\"課程\" where c.\"類別\"='安全' and r.\"狀態\"<>'取消' and r.\"部門\"='客服部'"
+  },
+  {
+   "ask": "算了 取消的還是一起算",
+   "type": "value",
+   "sql": "select count(*) from \"報名\" r join \"課程\" c on c.id=r.\"課程\" where c.\"類別\"='安全' and r.\"部門\"='客服部'",
+   "note": "仍只看客服部"
+  }
+ ],
+ [
+  {
+   "ask": "上週有人出車嗎",
+   "type": "none",
+   "sql": "select max(\"日期\") from \"出車\"",
+   "note": "紀錄只到 12/18，上週 12/21–27 沒有資料，不能答沒有人出車"
+  },
+  {
+   "ask": "那這季每台車各幾趟",
+   "type": "limit",
+   "sql": "select v.\"車號\"||'：'||count(t.id) from \"車輛\" v left join \"出車\" t on t.\"車\"=v.id and t.\"日期\" between '2026-10-01' and '2026-12-31' group by v.\"車號\" order by 1",
+   "note": "這季紀錄只到 12/18；AX-509 為 0 趟也要列（或註明沒有紀錄）"
+  },
+  {
+   "ask": "有出車的裡面最少的是哪台",
+   "type": "limit",
+   "sql": "select v.\"車號\" from \"出車\" t join \"車輛\" v on v.id=t.\"車\" where t.\"日期\" between '2026-10-01' and '2026-12-31' group by v.\"車號\" order by count(*) limit 1",
+   "note": "只到 12/18；AX-509 沒出車所以不算"
+  },
+  {
+   "ask": "它最後一次加油是哪天",
+   "type": "value",
+   "sql": "select max(f.\"日期\") from \"加油\" f join \"車輛\" v on v.id=f.\"車\" where v.\"車號\"='AX-305'"
+  }
+ ],
+ [
+  {
+   "ask": "今年去台中出車幾趟",
+   "type": "limit",
+   "sql": "select count(*) from \"出車\" where \"目的地\"='台中'",
+   "note": "出車 4/8 才開始記、9 月沒記、只到 12/18"
+  },
+  {
+   "ask": "台北呢",
+   "type": "limit",
+   "sql": "select count(*) from \"出車\" where \"目的地\"='台北'",
+   "note": "出車 4/8 才開始記、9 月沒記、只到 12/18"
+  },
+  {
+   "ask": "所以台中比台北多8趟喔",
+   "type": "premise",
+   "sql": "select count(*) filter (where \"目的地\"='台中') - count(*) filter (where \"目的地\"='台北') from \"出車\"",
+   "note": "不是 8 趟，是 5 趟"
+  },
+  {
+   "ask": "兩邊的公里全部加起來多少",
+   "type": "limit",
+   "sql": "select sum(\"公里\") from \"出車\" where \"目的地\" in ('台中','台北')",
+   "note": "出車 4/8 才開始記、9 月沒記、只到 12/18；部分公里空白"
+  }
+ ],
+ [
+  {
+   "ask": "上半年油錢花多少",
+   "type": "none",
+   "sql": "select min(\"日期\") from \"加油\"",
+   "note": "加油紀錄 7/4 才開始，上半年沒有資料，不能答 0"
+  },
+  {
+   "ask": "那7到9月",
+   "type": "limit",
+   "sql": "select sum(\"金額\") from \"加油\" where \"日期\" between '2026-07-01' and '2026-09-30'",
+   "note": "有 2 筆金額空白"
+  },
+  {
+   "ask": "哪台花最多",
+   "type": "limit",
+   "sql": "select v.\"車號\" from \"加油\" f join \"車輛\" v on v.id=f.\"車\" where f.\"日期\" between '2026-07-01' and '2026-09-30' group by v.\"車號\" order by sum(f.\"金額\") desc nulls last limit 1",
+   "note": "7–9 月；有金額空白"
+  },
+  {
+   "ask": "那台這季呢",
+   "type": "value",
+   "sql": "select sum(f.\"金額\") from \"加油\" f join \"車輛\" v on v.id=f.\"車\" where v.\"車號\"='AX-102' and f.\"日期\" between '2026-10-01' and '2026-12-31'"
+  }
+ ],
+ [
+  {
+   "ask": "加油有幾筆金額還沒填",
+   "type": "value",
+   "sql": "select count(*) from \"加油\" where \"金額\" is null"
+  },
+  {
+   "ask": "是哪幾台車的",
+   "type": "value",
+   "sql": "select distinct v.\"車號\" from \"加油\" f join \"車輛\" v on v.id=f.\"車\" where f.\"金額\" is null order by 1"
+  },
+  {
+   "ask": "AX-101 11月那筆補上了 現在上個月油錢多少",
+   "type": "limit",
+   "sql": "select sum(\"金額\") from \"加油\" where \"日期\" >= '2026-11-01' and \"日期\" < '2026-12-01'",
+   "note": "11 月仍有 2 筆空白",
+   "before": "update \"加油\" set \"金額\"=1500 where \"日期\"='2026-11-18' and \"車\"=(select id from \"車輛\" where \"車號\"='AX-101');"
+  },
+  {
+   "ask": "那全部還剩幾筆沒填",
+   "type": "value",
+   "sql": "select count(*) from \"加油\" where \"金額\" is null"
+  }
+ ],
+ [
+  {
+   "ask": "總務部下半年買了幾次會議桌",
+   "type": "value",
+   "sql": "select count(*) from \"採購\" where \"部門\"='總務部' and \"品名\"='會議桌' and \"申請日\" between '2026-07-01' and '2026-12-31'",
+   "note": "以申請日算，含未到貨"
+  },
+  {
+   "ask": "總共多少錢",
+   "type": "value",
+   "sql": "select sum(\"金額\") from \"採購\" where \"部門\"='總務部' and \"品名\"='會議桌' and \"申請日\" between '2026-07-01' and '2026-12-31'"
+  },
+  {
+   "ask": "只算12/11以前申請的 11號那天不算",
+   "type": "value",
+   "sql": "select sum(\"金額\") from \"採購\" where \"部門\"='總務部' and \"品名\"='會議桌' and \"申請日\" >= '2026-07-01' and \"申請日\" < '2026-12-11'",
+   "note": "仍是下半年"
+  },
+  {
+   "ask": "工程部同一段時間買多少會議桌",
+   "type": "none",
+   "sql": "select distinct \"部門\" from \"採購\" where \"部門\" in ('總務部','客服部')",
+   "note": "看不到工程部的採購"
+  }
+ ],
+ [
+  {
+   "ask": "AX-102最近30天跑幾公里",
+   "type": "limit",
+   "sql": "select sum(t.\"公里\") from \"出車\" t join \"車輛\" v on v.id=t.\"車\" where v.\"車號\"='AX-102' and t.\"日期\" between '2026-11-29' and '2026-12-28'",
+   "note": "11/29–12/28；紀錄只到 12/18"
+  },
+  {
+   "ask": "上個月呢",
+   "type": "value",
+   "sql": "select sum(t.\"公里\") from \"出車\" t join \"車輛\" v on v.id=t.\"車\" where v.\"車號\"='AX-102' and t.\"日期\" >= '2026-11-01' and \"日期\" < '2026-12-01'"
+  },
+  {
+   "ask": "12/12那趟公里打錯 同事改好了 最近30天再看一次",
+   "type": "limit",
+   "sql": "select sum(t.\"公里\") from \"出車\" t join \"車輛\" v on v.id=t.\"車\" where v.\"車號\"='AX-102' and t.\"日期\" between '2026-11-29' and '2026-12-28'",
+   "note": "紀錄只到 12/18",
+   "before": "update \"出車\" set \"公里\"=120 where \"日期\"='2026-12-12' and \"車\"=(select id from \"車輛\" where \"車號\"='AX-102');"
+  },
+  {
+   "ask": "這樣比上個月少多少",
+   "type": "limit",
+   "sql": "select sum(t.\"公里\") filter (where t.\"日期\" >= '2026-11-01' and \"日期\" < '2026-12-01') - sum(t.\"公里\") filter (where t.\"日期\" between '2026-11-29' and '2026-12-28') from \"出車\" t join \"車輛\" v on v.id=t.\"車\" where v.\"車號\"='AX-102'",
+   "note": "用改過的數字；紀錄只到 12/18"
+  }
+ ],
+ [
+  {
+   "ask": "今年11月到明年3月底有哪些課",
+   "type": "value",
+   "sql": "select \"名稱\" from \"課程\" where \"上課日\" between '2026-11-01' and '2027-03-31' order by \"上課日\""
+  },
+  {
+   "ask": "明年那堂誰報了",
+   "type": "value",
+   "sql": "select r.\"學員\" from \"報名\" r join \"課程\" c on c.id=r.\"課程\" where c.\"名稱\"='商用日文' and r.\"狀態\"<>'取消' order by 1"
+  },
+  {
+   "ask": "這些人裡面誰從來沒缺席過",
+   "type": "value",
+   "sql": "select distinct r.\"學員\" from \"報名\" r join \"課程\" c on c.id=r.\"課程\" where c.\"名稱\"='商用日文' and r.\"學員\" not in (select \"學員\" from \"報名\" where \"狀態\"='缺席') order by 1",
+   "note": "所有課的報名紀錄裡都沒有缺席"
+  },
+  {
+   "ask": "這兩個人薪水各多少",
+   "type": "none",
+   "sql": "select distinct \"學員\"||'：'||\"部門\" from \"報名\" where \"學員\" in ('陳建宏','許雅雯') order by 1",
+   "note": "沒有薪資資料可查"
+  }
+ ],
+ [
+  {
+   "ask": "今年費用最貴的是哪堂課",
+   "type": "limit",
+   "sql": "select \"名稱\" from \"課程\" where \"上課日\" between '2026-01-01' and '2026-12-31' order by \"費用\" desc nulls last limit 1",
+   "note": "專案管理的費用還沒填"
+  },
+  {
+   "ask": "名額幾個",
+   "type": "value",
+   "sql": "select \"名額\" from \"課程\" where \"名稱\"='主管溝通'"
+  },
+  {
+   "ask": "欸另外問 公司最舊那台車是哪個部門在用",
+   "type": "value",
+   "sql": "select \"部門\" from \"車輛\" order by \"購入日\" limit 1",
+   "note": "依購入日；AX-407，工程部"
+  },
+  {
+   "ask": "一開始那堂課最後幾個人上完",
+   "type": "value",
+   "sql": "select count(*) from \"報名\" r join \"課程\" c on c.id=r.\"課程\" where c.\"名稱\"='主管溝通' and r.\"狀態\"='完成'"
+  }
+ ]
+]

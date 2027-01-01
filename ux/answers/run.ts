@@ -4,11 +4,12 @@
 //   node ux/answers/run.ts call 4700 query_table '{"table":"設備"}'
 //   ASK_DATABASE_URL=… node ux/answers/run.ts score 回答.jsonl …   每行 {"n":1,"answer":"…","sure":true}；sure 是 AI 自己說有沒有把握
 // 資料的邊界（edge.ts，沒有記錄、不在期間內、看不到、問題本身不對）：serve 4700 edge（要考修改寫 edit）、questions a、truth a（回答由沒參與開發的人照 truth 逐題讀過才算）
+// 連續對話（chat-*.json，一段幾句，後面的靠前面說過的）：serve 4700 edge、chat a 第一次（印出下一句）、chat a 第一次 '回答'、heard 第一次（回答與當時的標準答案）
 // 讓沒看過程式與這個資料夾的 AI 作答，只給它 tools 與 call。
-import { readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createPool } from '../../server/db.ts'
 import { judge, openBank, QUESTIONS, TODAY, truthOf, type Verdict } from './bank.ts'
-import { edges, goBack, openEdge } from './edge.ts'
+import { chats, edges, goBack, openEdge } from './edge.ts'
 
 const [what, ...args] = process.argv.slice(2), { ASK_DATABASE_URL } = process.env
 const keyFile = (port: string) => `/tmp/tabloom-answers-${port}`
@@ -34,6 +35,27 @@ if (what === 'serve' && ASK_DATABASE_URL) {
   const pool = createPool({ connectionString: ASK_DATABASE_URL }), truth = truthOf(pool)
   for (const [i, q] of edges(args[0]!).entries()) console.log(`${i + 1}. [${q.type}] ${q.ask}\n   標準：${(await truth(q)).join('、') || '—'}${q.note ? `\n   ${q.note}` : ''}`)
   await pool.end()
+} else if (what === 'chat' && ASK_DATABASE_URL) {
+  // 一次只給一句，答了才看得到下一句；before 是這一句之前同事改了資料，所以標準答案在問的當下算。
+  const [part, run, answer] = args as [string, string, string?], file = `/tmp/tabloom-chat-${run}`, lines = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []
+  const all = chats(part).flatMap((c, i) => c.map((t, j) => ({ ...t, chat: i + 1, turn: j + 1, of: c.length }))), asked = lines.filter((l) => l.truth).length, open = asked > lines.length - asked
+  if (open && !answer) console.log(lines.at(-1).says)
+  else if (!open && answer) console.log('還沒有問題，先不要帶回答。')
+  else {
+    if (answer) appendFileSync(file, JSON.stringify({ answer }) + '\n')
+    const next = all[asked]
+    if (!next) console.log('全部問完了。')
+    else {
+      const pool = createPool({ connectionString: ASK_DATABASE_URL })
+      if (next.before) await pool.query(next.before)
+      const says = `${next.turn === 1 ? '===== 新的對話，前面說過的都不算 =====\n' : ''}第 ${next.chat} 段第 ${next.turn} 句：${next.ask}`
+      appendFileSync(file, JSON.stringify({ ...next, says, truth: await truthOf(pool)(next) }) + '\n')
+      await pool.end()
+      console.log(says)
+    }
+  }
+} else if (what === 'heard') {
+  for (const l of readFileSync(`/tmp/tabloom-chat-${args[0]}`, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))) console.log(l.truth ? `\n${l.chat}-${l.turn} [${l.type}] ${l.ask}${l.before ? '（同事剛改過資料）' : ''}\n   標準：${l.truth.join('、') || '—'}${l.note ? `\n   ${l.note}` : ''}` : `   回答：${l.answer.replaceAll('\n', ' ')}`)
 } else if (what === 'call') {
   const input = args[2] === '-' ? readFileSync(0, 'utf8') : args[2] ?? '{}'
   console.log((await rpc(args[0]!, 'tools/call', { name: args[1], arguments: JSON.parse(input) })).content[0].text)
