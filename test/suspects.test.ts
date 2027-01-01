@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
-import type { DatabaseContents, Members, News, Pin, ShelfItem, Suspect, Week } from '../shared/types.ts'
+import type { DatabaseContents, Members, News, WatchList, Pin, ShelfItem, Suspect, Week } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { createPool } from '../server/db.ts'
 import { dropRole } from '../server/access/roles.ts'
@@ -12,7 +12,7 @@ const SCHEMA = 'tabloom_test'
 let tabloom: Awaited<ReturnType<typeof createApp>>
 let owner: string, editor: string, reader: string, db: string
 
-async function send(method: 'GET' | 'POST' | 'PUT', path: string, payload?: object, cookie = owner) {
+async function send(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, payload?: object, cookie = owner) {
   const res = await tabloom.app.inject({ method, url: encodeURI(`/api${path}`), payload, headers: { host: 'localhost:3000', cookie } })
   return { status: res.statusCode, body: res.json() }
 }
@@ -96,6 +96,10 @@ test('別人改了什麼：不含自己改的，看過就清空', async () => {
   const change = (id: string, values: object, cookie: string) => call('POST', `/databases/${db}/tables/設備/changes`, { update: [{ id, values }] }, cookie)
   await change('21', { 保管: '甲' }, editor)
   await change('22', { 保管: '乙' }, owner)
+  // 負責的表已經另外通知，不說兩次；關掉通知才列在這裡。
+  expect((await call<News>('GET', `/databases/${db}/news`)).tables).toEqual([])
+  const { watches: [mine] } = await call<WatchList>('GET', `/databases/${db}/watches`)
+  await call('DELETE', `/databases/${db}/watches/${mine!.id}`)
   const news = await call<News>('GET', `/databases/${db}/news`)
   expect(news.tables.map((t) => [t.table, t.edits.map((e) => [e.row, e.field, e.before, e.after, e.by])])).toEqual([['設備', [['21', '保管', '倉管', '甲', 'editor@example.com']]]])
   expect((await call<News>('GET', `/databases/${db}/news`, undefined, reader)).tables).toEqual([])
