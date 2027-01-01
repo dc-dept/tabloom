@@ -1116,7 +1116,72 @@ const quotes: Template = {
   ],
 }
 
-export const TEMPLATES: Template[] = [equipment, stock, rooms, finder, meetings, events, projects, budget, quotes, crm, cards, contacts, releases, specs, production]
+const structure: Template = {
+  id: 'bom', pic: 'link', name: '料件與用料表', group: '產品與生產',
+  about: '成品用了哪些料、每一層用多少，一路看到最底層；也能反查一個料用在哪些成品。',
+  gives: ['要做 50 台，馬上知道每種零件要幾個', '一個零件缺貨，查得到會影響哪些成品', '每個料件都有圖片'],
+  words: 'BOM 物料清單 多階用料 展開 結構 零件 半成品 成品 組件 料號 用量 反查 泵',
+  limits: '不算損耗率與替代料，也不扣庫存。',
+  tables: [
+    {
+      name: '料件', note: '成品、半成品、零件和原料都在這裡，一種一筆。',
+      fields: [
+        { name: '品名', kind: 'text' }, { name: '料號', kind: 'text' }, { name: '圖片', kind: 'image' }, { name: '類別', kind: 'select', options: ['成品', '半成品', '零件', '原料'], look: { colors: { 成品: GREEN, 半成品: BLUE, 零件: YELLOW, 原料: TEAL } } },
+        { name: '單位', kind: 'select', options: ['台', '組', '個', '支', '片', '公斤'] }, { name: '規格', kind: 'text' }, { name: '定版日', kind: 'date' },
+      ],
+      rows: [
+        ['離心泵 A', 'PUMP-A', photo('part-pump'), '成品', '台', '揚程 20 公尺', day(-60)],
+        ['增壓泵 B', 'PUMP-B', photo('part-pump'), '成品', '台', '揚程 35 公尺', day(-20)],
+        ['轉子組', 'SA-10', photo('part-impeller'), '半成品', '組', null, day(-60)],
+        ['主軸組', 'SA-11', photo('part-shaft'), '半成品', '組', null, day(-60)],
+        ['殼體組', 'SA-20', photo('part-casing'), '半成品', '組', null, day(-58)],
+        ['底座組', 'SA-30', null, '半成品', '組', null, day(-58)],
+        ['葉輪', 'PT-101', photo('part-impeller'), '零件', '個', '不鏽鋼，外徑 160', day(-62)],
+        ['主軸', 'PT-102', photo('part-shaft'), '零件', '支', '直徑 25', day(-62)],
+        ['軸承', 'PT-103', photo('part-bearing'), '零件', '個', '內徑 25', day(-62)],
+        ['泵殼', 'PT-201', photo('part-casing'), '零件', '個', '鑄鐵', day(-61)],
+        ['六角螺栓', 'PT-901', photo('part-bolt'), '零件', '個', 'M10 × 40', day(-62)],
+        ['底板', 'PT-301', null, '零件', '片', '厚 12', day(-61)],
+        ['潤滑脂', 'MT-001', null, '原料', '公斤', '耐溫 120 度', day(-62)],
+      ],
+      rules: [{ kind: 'unique', fields: ['品名'] }, { kind: 'unique', fields: ['料號'] }],
+      views: [
+        { kind: 'gallery', name: '看圖找料件', config: { by: '圖片' } },
+        { kind: 'kanban', name: '依類別', config: { by: '類別' } },
+        { kind: 'calendar', name: '定版日曆', config: { by: '定版日' } },
+        { kind: 'chart', name: '每一類有幾種', config: { by: '類別', chart: { shape: 'bar' } } },
+        { kind: 'overview', name: '料件報告', config: { tiles: [{ table: '料件', title: '料件', unit: '種' }, { table: '用料表', title: '用料', unit: '筆' }, { table: '料件', view: '每一類有幾種', wide: true }] } },
+      ],
+      tries: [{ kind: '欄位與計算', what: '一層一層展開', pic: 'link', how: '打開「離心泵 A」，按「一層一層展開」。改成做 50 台，合計馬上跟著變。' }],
+    },
+    {
+      name: '用料表', note: '一筆是一個上層用了一種料。繞一圈又用到自己的存不進去。',
+      fields: [{ name: '項次', kind: 'text' }, { name: '上層', kind: 'link', from: '料件', note: '用料的那一邊，成品或半成品。' }, { name: '用料', kind: 'link', from: '料件', note: '被用到的那一邊。' }, { name: '用量', kind: 'number', note: '一個上層用幾個。' }, { name: '備註', kind: 'text' }],
+      rows: [
+        ['01', to('離心泵 A'), to('轉子組'), 1, null],
+        ['02', to('離心泵 A'), to('殼體組'), 1, null],
+        ['03', to('離心泵 A'), to('底座組'), 1, null],
+        ['04', to('增壓泵 B'), to('轉子組'), 2, null],
+        ['05', to('增壓泵 B'), to('殼體組'), 1, null],
+        ['06', to('增壓泵 B'), to('底座組'), 1, null],
+        ['07', to('轉子組'), to('主軸組'), 1, null],
+        ['08', to('轉子組'), to('葉輪'), 2, null],
+        ['09', to('主軸組'), to('主軸'), 1, null],
+        ['10', to('主軸組'), to('軸承'), 2, null],
+        ['11', to('主軸組'), to('潤滑脂'), 0.05, null],
+        ['12', to('殼體組'), to('泵殼'), 1, null],
+        ['13', to('殼體組'), to('六角螺栓'), 8, null],
+        ['14', to('底座組'), to('底板'), 1, null],
+        ['15', to('底座組'), to('六角螺栓'), 4, null],
+      ],
+      rules: [{ kind: 'unique', fields: ['上層', '用料'] }],
+      views: [{ kind: 'grid', name: '依上層', config: { group: '上層' } }],
+    },
+  ],
+  computed: [{ table: '料件', name: '用在幾種上層', rollup: { table: '用料表', link: '用料' } }],
+}
+
+export const TEMPLATES: Template[] = [equipment, stock, rooms, finder, meetings, events, projects, budget, quotes, crm, cards, contacts, releases, specs, structure, production]
 export const TEMPLATE_GROUPS = [...new Set(TEMPLATES.map((t) => t.group))]
 
 export interface TryAt extends Try { template: Template; table: TemplateTable }

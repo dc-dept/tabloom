@@ -7,6 +7,7 @@ import type { AdviceInput } from './advice.ts'
 import type { RowInput } from './assistant.ts'
 import type { Sent } from './programs.ts'
 import type { Catalog } from '../table/catalog.ts'
+import { bomInput, bomNote, expandBom, type BomInput } from './structure.ts'
 import { checkAnswer, checkInput, type CheckRequest } from './check.ts'
 import { quote, type Db } from '../db.ts'
 import { UserError } from '../errors.ts'
@@ -23,7 +24,7 @@ export interface Reader {
   db: Db
   cat: Catalog
   /** 在 tabloom 打開這張表或這一筆的網址，讓人核對。 */
-  link: (table: string, row?: string, /** 查了什麼，打開就是那幾筆。 */ answer?: string) => string
+  link: (table: string, row?: string, /** 查了什麼，打開就是那幾筆。 */ answer?: string, /** 打開這一筆的料件結構。 */ bom?: Record<string, string>) => string
   /** 這把金鑰可以新增與修改時，才列出哪些欄位能填。 */
   write?: boolean
   /** 記下本人的 AI 查過這幾張表，算進「大家在用你的資料」；共用的金鑰不是某個人，所以沒有。 */
@@ -108,8 +109,8 @@ function unit({ look }: Field) {
 const describe = (parts: (string | undefined)[]) => { const description = parts.filter(Boolean).join('。'); return description ? { description } : {} }
 
 /** 維護的人貼的告示。貼的人的 email 不給。 */
-interface Notices { notices?: { table: string; text: string; until: string; useInstead?: string }[] }
-const noticesOf = (cat: Catalog, ...tables: Table[]): Notices => {
+export interface Notices { notices?: { table: string; text: string; until: string; useInstead?: string }[] }
+export const noticesOf = (cat: Catalog, ...tables: Table[]): Notices => {
   const all = new Map(tables.flatMap((t) => signsFor(t, cat.tables)).map((s) => [s.table, s.sign]))
   return all.size ? { notices: [...all].map(([table, s]) => ({ table, text: s.text, until: s.until, ...(s.instead && cat.tables.some((t) => t.name === s.instead) && { useInstead: s.instead }) })) } : {}
 }
@@ -129,7 +130,7 @@ export async function listTables({ cat, link, write, toFill }: Reader) {
   const kinds = new Set<FieldKind>()
   // 封存的不列出來，但知道名稱的仍然查得到。
   const tables = cat.tables.filter((t) => !t.archived).map((t) => ({
-    toFill: undefined as ToFill[] | undefined, name: t.name, ...describe([t.draft && '這張表還是草稿，內容可能還會改，其他同事也還看不到', t.note, spreadNote(cat, t)]), ...noticesOf(cat, t), link: link(t.name),
+    toFill: undefined as ToFill[] | undefined, name: t.name, ...describe([t.draft && '這張表還是草稿，內容可能還會改，其他同事也還看不到', t.note, spreadNote(cat, t), bomNote(t, cat.tables)]), ...noticesOf(cat, t), link: link(t.name),
     ...(write && { canAdd: t.can.insert, canChange: t.can.update }),
     fields: t.fields.map((f) => {
       kinds.add(f.kind)
@@ -164,6 +165,8 @@ export interface DataQuery {
   offset?: number
   /** 只要這一組待填的。 */
   toFill?: string
+  /** 一層連一層的，往下展開或往上反查。 */
+  structure?: BomInput
 }
 
 const text = (description: string) => ({ type: 'string', maxLength: 10_000, description })
@@ -208,6 +211,7 @@ export const queryInput = (max: number, lenient = false) => ({
     limit: { type: 'integer', minimum: 1, maximum: max, description: `最多幾筆，預設 20（groupBy 時是 ${max} 組），上限 ${max}` },
     offset: { type: 'integer', minimum: 0, description: '從第幾筆開始，用來看下一頁' },
     toFill: { type: 'string', maxLength: 40, description: '替負責這張表的人填欄位時用：寫 list_tables 的 toFill 裡的 set，就只回傳還沒填的那幾筆原文，最多 50 筆；除了 limit，不要再寫別的條件' },
+    structure: bomInput(lenient),
   },
 })
 
@@ -383,6 +387,10 @@ export async function queryTable(reader: Reader, name: string, q: DataQuery) {
     const { rows, ...task } = await reader.nextToFill(whole, q.toFill, Math.min(q.limit ?? FILL_ROWS, FILL_ROWS))
     return { summary: `「${whole.name}」還有 ${task.left} 筆要填，這次列出 ${rows.length} 筆。`, note: FILLING, table: name, link: link(name), ...task, rows }
   }
+  if (q.structure !== undefined) {
+    if (Object.keys(q).some((k) => k !== 'structure')) throw new UserError('用 structure 時不要再寫別的條件。要先篩選的話，分兩次查。')
+    return expandBom(reader, name, q.structure)
+  }
   const totals = q.totals ?? []
   const days = q.days ?? [], called = new Set(days.map((d) => d.name))
   const used = [...(q.filters ?? []), ...(q.sorts ?? []), ...(q.groupBy ? [q.groupBy] : []), ...totals].map((x) => x.field).concat(q.fields ?? []).filter((f) => !called.has(f))
@@ -548,7 +556,7 @@ export interface Tool { name: string; title: string; description: string; inputS
 export const TOOLS: Tool[] = [
   { name: 'list_tables', title: '有哪些表格與欄位', description: '列出可以查的表格、每個欄位的意思、類型與選項；sets 是平常寫在同一格的幾欄，rules 是這張表的標準，例如什麼叫「超過規格」。不知道有哪些資料、該用哪張表或欄位叫什麼時使用，查詢與修改前先看一次；不會改資料。沒有參數。' + PARTLY,
     inputSchema: { type: 'object', properties: {}, additionalProperties: false }, /* 有些平台會替沒有參數的工具補一個占位的；不影響結果，不必因此拒絕。 */ accepts: { type: 'object' }, run: async (c) => (c.closed ? { tables: [], message: c.closed } : c.list ? c.list() : c.read((r) => listTables(r))) },
-  { name: 'query_table', title: '查詢表格', description: '依條件、文字找出一張表裡的資料，也可以排序、加總，用 groupBy 算每一組各多少，用 days 算相差幾天，用 related 找從來沒有的（例如從沒維修過的設備）。回傳的 summary 說明查的是什麼、共幾筆、這次列出幾筆，回答前先確認它和問題相同。',
+  { name: 'query_table', title: '查詢表格', description: '依條件、文字找出一張表裡的資料，也可以排序、加總，用 groupBy 算每一組各多少，用 days 算相差幾天，用 related 找從來沒有的（例如從沒維修過的設備）；用 structure 把一層連一層的資料展開到最底層、算每一種總共要幾個，或反查用在哪裡（例如成品由哪些零件組成）。回傳的 summary 說明查的是什麼、共幾筆、這次列出幾筆，回答前先確認它和問題相同。',
     inputSchema: withTable(input), accepts: withTable(accepts),
     run: (c, { table, ...q }: DataQuery & { table: string }) => c.read((r) => queryTable(r, table, q)) },
   { name: 'get_row', title: '看一筆資料', description: '看一筆資料的全部欄位。已經用 query_table 找到那一筆、要看它完整的內容時使用；id 照 query_table 回傳的填，不要自己猜。不會改資料。',
@@ -563,7 +571,7 @@ export const TOOLS: Tool[] = [
   { name: 'update_rows', title: '修改資料', needs: 'write', description: '修改現有的資料，只寫要改的欄位；會蓋掉那幾格原本的內容，本人可以在 tabloom 復原，不會刪除資料。只在對話的人要求時使用；先用 query_table 查出 id，確認是哪幾筆。' + WAITS,
     inputSchema: inTable(rowsInput('update')), accepts: inTable(rowsInput('update', true)),
     run: (c, { table, rows, original }: { table: string; rows: RowInput[]; original?: string }) => c.save(table, 'update', rows, original) },
-  { name: 'create_table', title: '建立新表', needs: 'create', description: '建立一張新的空白表格與它的欄位，不會動到原有的表格；建好後用 add_rows 放資料。只在對話的人要求時使用；先用 list_tables 確認沒有可以直接用的表；已經有類似的時不會建立，會列在 similar，請先問對方。編號會自動產生，不必自己加。',
+  { name: 'create_table', title: '建立新表', needs: 'create', description: '建立一張新的空白表格與它的欄位，不會動到原有的表格；建好後用 add_rows 放資料。只在對話的人要求時使用；先用 list_tables 確認沒有可以直接用的表；已經有類似的時不會建立，會列在 similar，請先問對方。編號會自動產生，不必自己加。要記一層包含一層的資料（例如成品由哪些零件組成、方案包含哪些項目）時建兩張：項目，以及組成；組成的「上層」「下層」兩欄都用 link 連到項目，再加一個數字欄位「用量」，就能用 query_table 的 structure 展開。',
     inputSchema: tableInput, run: (c, a: TableInput) => c.create(a) },
   { name: 'list_doubts', title: '哪些資料可能有錯', needs: 'write', description: '列出本人能修改的表格裡，看起來打錯、漏填或重複的資料，以及為什麼可疑。只是和其他筆不一樣，不一定是錯的。本人要你幫忙檢查或整理有問題的資料時使用；接著到其他欄位、備註與相關的表格找依據，再用 suggest_fixes 提建議。',
     inputSchema: { type: 'object', additionalProperties: false, properties: { table: { ...table, description: '只看這張表；沒有寫就是全部' } } }, run: (c, a: { table?: string }) => c.doubts(a.table) },
@@ -608,7 +616,7 @@ export function openApi(url: string, can: Caller['can'] = { write: false, create
       '/tables': { get: { ...about(tables), responses: responses({ tables: { type: 'array', items: { type: 'object' } }, filterOps: { type: 'object' } }) },
         ...(can.create && { post: { ...about(create), requestBody: { required: true, content: json(tableInput) }, responses: responses({ table: { type: 'string' }, link: { type: 'string' }, message: { type: 'string' }, similar: { type: 'array', description: '已經有的類似的表；有列出時還沒有建立', items: { type: 'object' } } }) } }) },
       '/tables/{table}/query': { post: { ...about(query), parameters: [...which, at('table', table)], requestBody: { required: true, content: json(queryInput(500)) },
-        responses: responses({ summary: { type: 'string', description: '查的是什麼、共幾筆、這次列出幾筆' }, notices, table: { type: 'string' }, link: { type: 'string' }, total: { type: 'integer', description: '符合條件的總筆數' }, hint: { type: 'string', description: '哪個條件的名稱對不到' }, nothing, sources, totals: { type: 'object' }, quotes: { type: 'array', items: { type: 'string' }, description: '可以直接引用的句子' }, nextOffset: { type: 'integer' }, groupCount: { type: 'integer' }, groups: { type: 'array', items: { type: 'object' } }, rows: { type: 'array', items: { type: 'object', properties: rowProperties } } }) } },
+        responses: responses({ summary: { type: 'string', description: '查的是什麼、共幾筆、這次列出幾筆' }, notices, mustSay: { type: 'array', items: { type: 'string' }, description: '用 structure 時，合計哪裡不完整' }, lowest: { type: 'array', items: { type: 'object' }, description: '用 structure 往下時，最底層每一種的合計' }, topmost: { type: 'array', items: { type: 'object' }, description: '用 structure 往上時，最上層每一個用幾個' }, tree: { type: 'array', items: { type: 'object' }, description: '用 structure 時，一層一層' }, table: { type: 'string' }, link: { type: 'string' }, total: { type: 'integer', description: '符合條件的總筆數' }, hint: { type: 'string', description: '哪個條件的名稱對不到' }, nothing, sources, totals: { type: 'object' }, quotes: { type: 'array', items: { type: 'string' }, description: '可以直接引用的句子' }, nextOffset: { type: 'integer' }, groupCount: { type: 'integer' }, groups: { type: 'array', items: { type: 'object' } }, rows: { type: 'array', items: { type: 'object', properties: rowProperties } } }) } },
       ...(can.history && { '/tables/{table}/changes': { post: { ...about(changes), parameters: [...which, at('table', table)], requestBody: { required: true, content: json(changesInput(500)) },
         responses: responses({ summary: { type: 'string' }, notCovered: { type: 'string', description: '哪些修改沒有紀錄或沒有列出' }, table: { type: 'string' }, link: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, total: { type: 'integer' }, nextOffset: { type: 'integer' }, rows: { type: 'array', items: { type: 'object' } }, removed: { type: 'array', items: { type: 'object' } } }) } } }),
       ...(can.write && { '/tables/{table}/rows': {

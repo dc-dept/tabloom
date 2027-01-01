@@ -500,6 +500,8 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'POST /api/databases/:db/tables/:table/attached/read': () => each(TABLES, (t) => [[[t], { ids: rowsOf() }]]),
   'GET /api/databases/:db/tables/:table/rows/:id/backlinks': () => each(TABLES, (t) => each(rowsOf(), (id) => [[[t, id]]])),
   'GET /api/databases/:db/tables/:table/rows/:id/family': () => each(TABLES, (t) => each(rowsOf(), (id) => [[[t, id]]])),
+  'GET /api/databases/:db/tables/:table/rows/:id/bom': () => each(TABLES, (t) => each(rowsOf(), (id) => [[[t, id]], [[t, id, '?up=1']]])),
+  'GET /api/databases/:db/tables/:table/bom': () => each(TABLES, (t) => [[[t]], [[t, `?search=${encodeURIComponent('密')}`]]]),
   'GET /api/databases/:db/tables/:table/family': () => each(TABLES, (t) => [[[t]], [[t, `?search=${encodeURIComponent('密')}`]]]),
   'GET /api/databases/:db/tables/:table/choices': () => each(TABLES, (t) => [[[t]], [[t, `?search=${encodeURIComponent('密')}`]]]),
   'POST /api/databases/:db/voice': () => [[[], { data: '', hint: '密客' }]],

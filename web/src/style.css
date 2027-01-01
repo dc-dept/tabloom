@@ -2307,6 +2307,18 @@ th:has(+ .add) > .resizer { right: 0; }
 .family-tabs button { flex: none; min-height: 44px; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; white-space: nowrap; } .family-tabs [aria-selected=true] { font-weight: 650; box-shadow: inset 0 -3px var(--weft); }
 .family-card { margin: 0 0 10px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 5px; } .family-card > div { display: grid; grid-template-columns: 6em minmax(0, 1fr); align-items: baseline; gap: 8px; min-height: 34px; }
 .family-card dt { overflow: hidden; text-overflow: ellipsis; } .family-card [data-label] dd { font-weight: 650; }
+/* 料件結構（Structure.tsx）：左邊一層一層，右邊是最底層的合計。 */
+.bom small { display: inline-block; margin-left: 8px; color: var(--muted); font-size: 13px; font-weight: 400; }
+.bom-count { flex: none; white-space: nowrap; } .bom-count input { width: 92px; margin: 0 4px; text-align: right; font-variant-numeric: tabular-nums; }
+.family-tabs a { display: flex; align-items: center; flex: none; min-height: 44px; color: inherit; text-decoration: none; } .family-tabs a[aria-current] { font-weight: 650; box-shadow: inset 0 -3px var(--weft); }
+.bom-sides { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 380px); gap: 0 48px; align-items: start; } .bom[data-narrow] .bom-sides { grid-template-columns: minmax(0, 1fr); }
+.bom section { margin-top: 20px; } .bom .bom-says { margin: 0; }
+.bom :is(td, .family-list) a { color: inherit; } .bom td:first-child { position: static; max-width: none; font-weight: 400; white-space: normal; overflow-wrap: anywhere; } .bom td.num { width: 1%; padding-left: 16px; }
+.bom td > div { display: flex; align-items: center; min-height: 28px; } .bom .bom-note { display: block; margin-left: 0; } .bom section:last-child td:first-child { padding-left: 7px; }
+.bom-open { flex: none; align-self: center; width: 28px; height: 28px; min-height: 0; padding: 6px; border: 0; background: none; color: var(--muted); } .bom-open svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.6; } .bom-open[aria-expanded=true] svg { rotate: 90deg; }
+.bom[data-small] .bom-open { width: 44px; height: 44px; margin-left: -10px; padding: 14px; } .bom[data-small] td a { display: table; min-height: 0; } .bom[data-small] small { margin: 0 6px 0 0; } .bom[data-small] h1 small { display: block; } .bom [role=alert] a { margin-right: 12px; }
+.ask-parts { max-width: 560px; } .ask-parts :is(p, ul) { margin: 0 0 12px; } .ask-parts ul { padding: 0; list-style: none; } .ask-parts li a { display: inline-flex; align-items: center; min-height: 44px; }
+.ask-parts dl { margin: 0 0 12px; } .ask-parts dl div { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--line); } .ask-parts dd { margin: 0; font-variant-numeric: tabular-nums; }
 
 .side-table, .side-group-head { position: relative; display: flex; align-items: center; }
 .sidebar .side-table > button:first-child { flex: 1; min-width: 0; padding-right: 32px; }

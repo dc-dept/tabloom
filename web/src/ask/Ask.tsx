@@ -4,11 +4,12 @@ import { TellMissing } from '../care/Missing.tsx'
 import { Signs } from '../row/Sign.tsx'
 import { Hint } from '../ui/ui.tsx'
 import { useEffect, useState, type FormEvent } from 'react'
-import type { Answer, AskFilter, AskPlan, Condition, Field, Row, Table } from '../../../shared/types.ts'
+import type { Answer, AskFilter, BomAnswer, AskPlan, Condition, Field, Row, Table } from '../../../shared/types.ts'
 import { useApi } from '../api.ts'
 import { calcText, canShow, filterText, groupText, havingText, readingText, takeText, valueText } from './askText.ts'
 import { daysLeft, display, personName, rowTitle } from '../ui/format.ts'
 import { Cell } from '../view/Grid.tsx'
+import { bomHref } from '../ui/place.ts'
 import { KeepQuestion, Questions } from '../Home.tsx'
 
 /** 超過這麼多天沒有確認，就提醒先問過負責的人。 */
@@ -30,8 +31,8 @@ const examples = (tables: Table[]) => tables.map((t) => [t.name, t.fields.flatMa
 const planOf = ({ match, filters, sorts, take, calc, versus }: Answer): AskPlan => ({ match, filters, sorts, take, calc, versus })
 
 /** 用一句話問資料。列出來的都是表格裡真的有的，並說明是怎麼理解問題的。 */
-export function Ask({ start, onMyAi, hidden, tables, onClose, onOpen, onShow }: {
-  /** 從別的地方帶著問題過來。 */ start?: { text: string; table?: string }; /** 讓自己的 AI 也能用。 */ onMyAi: () => void; hidden: boolean; tables: Table[]; onClose: () => void; onOpen: (table: string, id: string) => void; onShow: (table: string, condition: Condition) => void
+export function Ask({ db, start, onMyAi, hidden, tables, onClose, onOpen, onShow }: {
+  db: string; /** 從別的地方帶著問題過來。 */ start?: { text: string; table?: string }; /** 讓自己的 AI 也能用。 */ onMyAi: () => void; hidden: boolean; tables: Table[]; onClose: () => void; onOpen: (table: string, id: string) => void; onShow: (table: string, condition: Condition) => void
 }) {
   const api = useApi()
   const [text, setText] = useState('')
@@ -88,19 +89,33 @@ export function Ask({ start, onMyAi, hidden, tables, onClose, onOpen, onShow }: 
           <div className="ask-examples"><p className="hint">可以這樣問：</p>{examples(tables).map((q) => <button key={q} onClick={() => ask(q)}>{q}</button>)}</div>
         )}
         {!answer && !error && <p className="hint">平常就在用 AI 助理的話，也可以讓它直接查這裡{tables.some((t) => t.can.update) && '、幫你改資料'}：<button className="link" onClick={onMyAi}>讓我的 AI 幫忙</button></p>}
-        {answer && table && !busy && !changed && !answer.which && (answer.filters.length > 0 || !!answer.calc || !!answer.versus) && <p><KeepQuestion question={{ text: asked, table: table.name }} /></p>}
-        {answer && <Result cleared={changed} answer={answer} table={table} tables={tables} onTable={(name) => ask(asked, name)} onOther={() => void swap()}
+        {answer && table && !busy && !changed && !answer.which && !answer.bom && (answer.filters.length > 0 || !!answer.calc || !!answer.versus) && <p><KeepQuestion question={{ text: asked, table: table.name }} /></p>}
+        {answer && <Result db={db} onClose={onClose} cleared={changed} answer={answer} table={table} tables={tables} onTable={(name) => ask(asked, name)} onOther={() => void swap()}
           onCondition={(filters, used) => void run(asked, table!.name, { ...planOf(answer), filters }, used)} onMore={() => void run(asked, table!.name, planOf(answer), undefined, 500)} onOpen={onOpen} onShow={onShow} />}
       </div>
     </section>
   )
 }
 
-function Result({ answer, cleared, table, tables, onTable, onOther, onCondition, onMore, onOpen, onShow }: {
-  answer: Answer; /** 改過條件。 */ cleared: boolean; table?: Table; tables: Table[]; onTable: (name: string) => void; onOther: () => void; /** used 是這次改成條件的那段話。 */ onCondition: (filters: AskFilter[], used?: string) => void; onMore: () => void
+/** 問的是一層連一層的資料：先說答案，整份到結構那一頁看。 */
+function Parts({ bom, parts, db, onGo }: { bom: BomAnswer; parts: string; db: string; onGo: () => void }) {
+  const to = (row: string) => bomHref(db, parts, bom.by, { row, n: bom.n, up: bom.up })
+  return (
+    <div className="ask-parts" role="status"><p><strong>{bom.say}</strong></p>
+      {bom.items.length > 0 && <dl>{bom.items.map((i) => <div key={i.id}><dt>{i.name}</dt><dd>{i.total}</dd></div>)}</dl>}
+      {bom.names && <ul>{bom.names.map((p) => <li key={p.id}><a href={to(p.id)} onClick={onGo}>{p.name}</a></li>)}</ul>}
+      {bom.more > 0 && <Hint>還有 {bom.more.toLocaleString()} 種沒有列出來。</Hint>}
+      {bom.notes.length > 0 && <Hint>{bom.notes.join('。')}。</Hint>}
+      {bom.row !== undefined && <a className="link" href={to(bom.row)} onClick={onGo}>一層一層看</a>}</div>
+  )
+}
+
+function Result({ db, onClose, answer, cleared, table, tables, onTable, onOther, onCondition, onMore, onOpen, onShow }: {
+  db: string; onClose: () => void; answer: Answer; /** 改過條件。 */ cleared: boolean; table?: Table; tables: Table[]; onTable: (name: string) => void; onOther: () => void; /** used 是這次改成條件的那段話。 */ onCondition: (filters: AskFilter[], used?: string) => void; onMore: () => void
   onOpen: (table: string, id: string) => void; onShow: (table: string, condition: Condition) => void
 }) {
   const { filters, unsure, aside = [], rows, total, near, match, by, maybe, calc, versus } = answer
+  if (answer.bom && answer.table) return <Parts bom={answer.bom} parts={answer.table} db={db} onGo={onClose} />
   const pick = (
     <label className="ask-table">查的是
       <select value={table?.name ?? ''} onChange={(e) => onTable(e.target.value)}>

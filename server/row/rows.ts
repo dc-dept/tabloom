@@ -13,6 +13,7 @@ import { decidingColumns } from '../access/deciding.ts'
 import { isPgError, NEEDS_YES, SHELVED, UserError } from '../errors.ts'
 import { covered } from '../access/masks.ts'
 import { Params } from './params.ts'
+import { checkCircle } from './circle.ts'
 
 export { Params }
 
@@ -901,6 +902,7 @@ async function addRow(db: Db, cat: Catalog, table: Table, values: Record<string,
     `insert into ${cat.ref(table)} ${body} returning ${quote(pk)}::text as id`, cells.map((c) => c.value))
   await saveLinks(db, cat, table, rows[0]!.id, values)
   await saveCells(db, cat, table, [{ id: rows[0]!.id, values }])
+  await checkCircle(db, cat, table, [rows[0]!.id], Object.keys(values))
   return rows[0]!.id
 }
 
@@ -928,6 +930,7 @@ async function writeRow(db: Db, cat: Catalog, table: Table, id: string, values: 
   if (!rows[0]) throw new UserError('這筆資料已經被刪除。', 404)
   await saveLinks(db, cat, table, rows[0].id, values)
   await saveCells(db, cat, table, [{ id: rows[0].id, values }])
+  await checkCircle(db, cat, table, [rows[0].id], Object.keys(values))
   return rows[0].id
 }
 
@@ -1006,6 +1009,7 @@ export async function writeRows(tx: pg.PoolClient, cat: Catalog, table: Table, i
       await saveCells(tx, cat, table, group)
       await tx.query('release savepoint many')
       for (const { id } of group) saved.set(id, id)
+      await checkCircle(tx, cat, table, group.map((g) => g.id), names)
     } catch (e) {
       // 例如編號依序往後移：一起寫會暫時重複，照順序一筆一筆寫就可能可以。
       if (!isPgError(e) || !['23505', '23P01'].includes(e.code)) throw e
@@ -1040,6 +1044,7 @@ export async function insertRows(tx: pg.PoolClient, cat: Catalog, table: Table, 
     const { rows } = await tx.query<{ id: string }>(
       `insert into ${cat.ref(table)} (${u.columns.join(', ')}) select ${u.values.join(', ')} from ${u.from} order by u.n returning ${quote(pk)}::text as id`, u.params)
     await saveCells(tx, cat, table, items.map((values, i) => ({ id: rows[i]!.id, values })))
+    await checkCircle(tx, cat, table, rows.map((r) => r.id), names)
     ids.push(...rows.map((r) => r.id))
   }
   return ids

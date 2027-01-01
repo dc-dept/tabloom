@@ -1,3 +1,4 @@
+import type { BomList, BomTree } from './bom.ts'
 import type { RowQuery } from '../row/api.ts'
 import type { Arrangement, CellValue, ChartConfig, ChartData, Clock, Condition, FamilyList, FamilyRows, FieldSet, Filter, Look, Mark, OpenForm, View, ViewConfig, ViewKind, WideConfig, WideEdit, WidePage, WideResult } from '../types.ts'
 import type { AcrossConfig, AcrossGroups, AcrossPage } from './across.ts'
@@ -24,6 +25,8 @@ export interface ViewApi {
   'POST /databases/:db/tables/:table/across/export': { sends: AcrossQuery & { clock: Clock }; gives: Blob }
   'GET /databases/:db/tables/:table/family': { asks: { search?: string; limit?: number }; gives: FamilyList }
   'GET /databases/:db/tables/:table/rows/:id/family': { gives: FamilyRows }
+  'GET /databases/:db/tables/:table/bom': { asks: { by?: string; search?: string; limit?: number }; gives: BomList }
+  'GET /databases/:db/tables/:table/rows/:id/bom': { asks: { by?: string; up?: '1' }; gives: BomTree }
   'PUT /databases/:db/views/:id/anyone': { sends: { anyone: boolean }; gives: { problem?: string; drop?: string[] } }
   'GET /databases/:db/forms/:id': { gives: OpenForm }
   'POST /databases/:db/forms/:id': { sends: { values: Record<string, CellValue> } }

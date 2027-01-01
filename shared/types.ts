@@ -922,6 +922,9 @@ export interface AskPlan {
   versus: { sides: AskSide[]; desc: boolean } | null
 }
 
+/** by 是寫用量的表。names 是名稱很像、要先挑的；row 是挑好的那一筆。 */
+export interface BomAnswer { by: string; up: boolean; n: string; row?: string; say: string; /** 一起說的限制。 */ notes: string[]; items: { id: string; name: string; total: string }[]; more: number; names?: { id: string; name: string }[] }
+
 /** 用一句話問資料的結果。filters 是問題被理解成的條件，提問的人可以拿掉。 */
 export interface Answer extends AskPlan {
   /** 看不出在問哪張表時是 null。 */
@@ -951,6 +954,8 @@ export interface Answer extends AskPlan {
   near: { without: number; count: number }[]
   /** 沒用到的內容可能是在說這個勾選欄位。 */
   maybe: { word: string; field: string }[]
+  /** 問的是料件結構：說出答案，整份在結構那一頁看。 */
+  bom?: BomAnswer
 }
 
 /** 一次找遍看得到的每張表。 */
