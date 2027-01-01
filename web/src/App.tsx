@@ -7,7 +7,7 @@ import { mergeText } from './import/MergeList.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Unsent, Condition, Database, DatabaseContents, Me, OpenForm, WatchNews } from '../../shared/types.ts'
 import { useFresh } from './notify/fresh.ts'
-import { account, ApiContext, CHANGED, databaseApi, REMOVED, SIGNED_OUT, FOLLOWED } from './api.ts'
+import { account, ApiContext, CHANGED, COVERED, databaseApi, REMOVED, SIGNED_OUT, FOLLOWED, type CoveredDetail } from './api.ts'
 import { useAiChanged, useAiChanges } from './ai/ai.ts'
 import { Ask } from './ask/Ask.tsx'
 import { Boundary } from './ui/Boundary.tsx'
@@ -183,6 +183,14 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
   const [outcome, setOutcome] = useState<{ text: string } | null>(null)
   /** 剛刪除的表格，按一下就救回來。換到別張表就不再提。 */
   const [dropped, setDropped] = useState<{ name: string; error?: string } | null>(null)
+  // 剛才的調整讓看起來敏感的欄位先對群組收起來了；不管是加欄位、建表還是匯入，都在這裡說。
+  const [covered, setCovered] = useState<CoveredDetail | null>(null)
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const heard = (e: Event) => { clearTimeout(timer); setCovered((e as CustomEvent<CoveredDetail>).detail); timer = setTimeout(() => setCovered(null), 15_000) }
+    addEventListener(COVERED, heard)
+    return () => { removeEventListener(COVERED, heard); clearTimeout(timer) }
+  }, [])
   useEffect(() => {
     const heard = (e: Event) => setDropped({ name: (e as CustomEvent<string>).detail })
     addEventListener(DROPPED, heard)
@@ -708,6 +716,12 @@ function Workspace({ me, company, ordering, onSignOut }: { me: Me; company: bool
         {modal === 'access' && <AccessReviewDialog key={id} database={database!} onChanged={() => setDecided((n) => n + 1)} onClose={close} />}
         {modal === 'askMore' && <AskMoreDialog db={id!} name={database!.name} onOpen={() => { close(); void reloadDatabases(); void reload() }} onClose={close} />}
         {modal === 'members' && <MembersDialog onHeirs={database!.owner ? () => void handoff.load().then(() => setModal('heirs')) : null} start={inviting} tables={current?.tables ?? []} database={database!} me={me} company={company} onGroups={() => setModal('groups')} onHanded={() => { close(); void reloadDatabases().then(reload) }} onAccounts={() => setModal('accounts')} onReview={() => setModal('access')} onClose={() => { close(); /* 剛邀請的同事，人員欄位馬上就挑得到。 */ void reloadDatabases().then(reload); void handoff.load(); inviting?.back?.() }} />}
+        {covered && (
+          <p className="toast" role="status">
+            <span><strong>{covered.count === 1 ? `「${covered.first.field}」看起來是敏感資料` : `新的內容有 ${covered.count} 欄看起來是敏感資料`}</strong>，部門與全公司先{covered.count > 1 ? '收起來了' : covered.first.how === 'mask' ? '只看得到一部分' : '看不到'}。負責人可以在「誰看得到」打開。</span>
+            <button className="icon" aria-label="關閉訊息" onClick={() => setCovered(null)}>✕</button>
+          </p>
+        )}
         {dropped && api && (
           <p className="toast" role="status">{dropped.error ?? `已刪除「${dropped.name}」`}{!dropped.error && <button className="link" onClick={() => {
             const last = current?.gone.filter((g) => g.name === dropped.name).sort((a, b) => b.at.localeCompare(a.at))[0]

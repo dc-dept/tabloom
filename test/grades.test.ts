@@ -262,3 +262,19 @@ test('分享給群組的那一下：還沒有人決定過的敏感欄位也先�
   const now = (await ok<DatabaseContents>('GET', url('tables'), undefined, who.cat)).tables.find((x) => x.name === '廠商聯絡')!
   expect(now.fields.map((f) => f.name)).toContain('聯絡電話')
 })
+
+test('已經分享給只能看的群組之後才建的正式表：敏感的欄位一開始就收起來，草稿不管，回應的標頭說有幾欄', async () => {
+  await group('總務部', 'cat')
+  const made = await app.inject({ method: 'POST', url: url('tables'), payload: { name: '員工通訊', fields: [{ name: '姓名', kind: 'text' }, { name: '手機', kind: 'text' }, { name: '座位', kind: 'text' }] }, headers: { host: 'localhost:3000', cookie: owner } })
+  expect(made.statusCode).toBe(200)
+  const notice = JSON.parse(decodeURIComponent(String(made.headers['x-tabloom-covered'])))
+  expect(notice.count).toBeGreaterThanOrEqual(1)
+  expect(notice.first.table).toBe('員工通訊')
+  const seen = async (name: string) => { const t = (await ok<DatabaseContents>('GET', url('tables'), undefined, who.cat)).tables.find((x) => x.name === name); return t && { fields: t.fields.map((f) => f.name).filter((n) => n !== 'id'), masked: (t.masked ?? []).map((m) => m.name) } }
+  const staff = await seen('員工通訊')
+  expect(staff!.fields).not.toContain('手機')
+  expect(staff!.fields).toContain('座位')
+  // 還是草稿的表沒受邀的人本來就看不到，變成正式時會問。
+  await ok('POST', url('tables'), { name: '準備中的名單', draft: true, fields: [{ name: '手機', kind: 'text' }] })
+  expect(await seen('準備中的名單')).toBeUndefined()
+})
