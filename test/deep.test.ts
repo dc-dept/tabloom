@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
-import type { Attachment, ChangeResult, DeletedRow, HistoryEntry, Table } from '../shared/types.ts'
+import { seesAll, type Attachment, type ChangeResult, type DeletedRow, type HistoryEntry, type Table } from '../shared/types.ts'
 import { createApp } from '../server/app.ts'
 import { dropRole } from '../server/access/roles.ts'
 import { createPool } from '../server/db.ts'
@@ -256,4 +256,45 @@ test('合併重複的：看不到的連結由系統改到留下的那一筆，�
   await limit('參展', { match: 'all', filters: [], hidden: true })
   const now = await state(), res = await send('POST', url('tables', '客戶', 'merge'), body, 'part')
   expect([res.status >= 400, JSON.stringify(res.body).match(/參展|春展/), await state()]).toEqual([true, null, now])
+})
+
+test('寬表只看得到幾筆的人，從每一格的明細表也只救得回、刪得到他看得到的；看不到的由系統接回', async () => {
+  const fields = ['1月', '2月', '3月']
+  await ok('POST', url('tables'), { name: '倉庫', fields: [{ name: '名稱', kind: 'text' }] })
+  await ok('POST', url('tables'), { name: '預算', fields: [{ name: '部門', kind: 'text' }, ...fields.map((name) => ({ name, kind: 'number' }))] })
+  for (const [部門, n] of [['業務', 1], ['研發', 9000]] as const) await ok('POST', url('tables', '預算', 'rows'), { values: { 部門, '1月': n, '2月': n + 1, '3月': n + 2 } })
+  const { columns, dated, by, values, name: detail } = await ok('POST', url('tables', '預算', 'spread', 'suggest'), { fields })
+  await ok('POST', url('tables', '預算', 'spread'), { columns, dated, by, values, name: detail })
+  await ok('POST', url('tables', detail, 'fields'), { name: '倉庫', kind: 'link', linkTable: '倉庫' })
+  const { id } = await ok('POST', url('tables', '倉庫', 'rows'), { values: { 名稱: '北倉' } })
+  const value = values[0].value, cells = () => sql(`select "${value}", 倉庫 from @"${detail}" order by 1`)
+  await pool.query(`update ${SCHEMA}."${detail}" set 倉庫 = $1`, [id])
+  const before = await cells()
+  const of = async (n: number) => (await sql(`select id from @"${detail}" where "${value}" = ${n}`))[0]!
+  for (const n of [1, 9000]) await change(detail, { remove: [await of(n)] })
+  for (const t of ['預算', detail]) await ok('PUT', url('tables', t, 'check'), { every: 90, who: 'part@example.com' })
+  // 每一筆都看得到的負責人，兩筆都救得回來。
+  const both = await trash(detail, 'part')
+  expect(both).toHaveLength(2)
+  await limit('預算', { match: 'all', filters: [{ field: '部門', op: 'is', value: '業務' }] })
+  expect(seesAll(await meta(detail, 'part'))).toBe(false)
+  expect(await trash(detail, 'part')).toEqual([])
+  for (const t of both) expect((await send('POST', url('tables', detail, 'changes'), { restore: [t.id], whole: true }, 'part')).status).toBe(404)
+  await change(detail, { restore: both.map((t) => t.id) })
+  expect(await cells()).toEqual(before)
+  // 自己以前刪的，現在看不到那一筆了，也就不再列出來。
+  await limit('預算', { match: 'all', filters: [] })
+  for (const n of [1, 9000]) await change(detail, { remove: [await of(n)] }, 'part')
+  const mine = await trash(detail, 'part')
+  await limit('預算', { match: 'all', filters: [{ field: '部門', op: 'is', value: '業務' }] })
+  expect((await trash(detail, 'part')).length).toBe(1)
+  await change(detail, { restore: mine.map((t) => t.id) })
+  expect(await cells()).toEqual(before)
+  // 刪掉明細連到的那一筆：他看不到的幾格也接得回來，只說有看不到的。
+  expect(await look('倉庫', [id], 'part')).toMatchObject({ unseen: true })
+  const gone = await change('倉庫', { remove: [id] }, 'part')
+  expect(await cells()).toEqual(before.map((c) => `${c.split(':')[0]}:`))
+  const back = await change('倉庫', gone.undo!, 'part')
+  expect(await cells()).toEqual(before)
+  expect(JSON.stringify([gone, back])).not.toMatch(/研發|900\d/)
 })

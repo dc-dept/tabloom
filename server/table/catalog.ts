@@ -56,8 +56,9 @@ const COLUMNS = `
          -- 對方那張表有些看不到，配對就保留不完整。
          and not exists (select from pg_constraint o join pg_policy p on p.polrelid = o.confrelid and not p.polpermissive
                           where o.conrelid = j.oid and o.contype = 'f' and o.oid <> r.oid and (select oid from me) = any(p.polroles)))
-       -- 攤開的欄位存在明細表，也一起保留；明細表另外有限制，或還有別的資料連到明細時就保留不完整。
-       and not exists (select from pg_class j where j.oid = r.conrelid and j.relnamespace = (select oid from pg_namespace where nspname = $1) and j.relname = any($3) and has_table_privilege(j.oid, 'select') and has_table_privilege(j.oid, 'insert')
+       -- 攤開的欄位存在明細表，刪掉寬表的那一筆時也一起保留；明細表另外有限制，或還有別的資料連到明細時就保留不完整。
+       -- 刪掉的是明細連到的另一張表時不算：明細只看得到寬表看得到的那幾筆。
+       and not exists (select from pg_class j join pg_class w on w.oid = r.confrelid and (j.relname::text, w.relname::text) in (select * from unnest($3::text[], $4::text[])) where j.oid = r.conrelid and j.relnamespace = (select oid from pg_namespace where nspname = $1) and has_table_privilege(j.oid, 'select') and has_table_privilege(j.oid, 'insert')
          and not exists (select from pg_constraint o where o.confrelid = j.oid)
          and not exists (select from pg_policy p where p.polrelid = j.oid and not p.polpermissive and not starts_with(p.polname, '${CELLS_PREFIX}') and (select oid from me) = any(p.polroles)))
        and (r.confdeltype in ('c', 'd') or r.confdeltype = 'n' and cardinality(r.conkey) > 1
@@ -236,7 +237,7 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   const saved = await meta.fields()
   const pairings = [...saved].flatMap(([table, fields]) => [...fields].flatMap(([name, f]) => (f.kind === 'links' ? [{ table, name, ...f.options }] : [])))
   const spread = [...saved].flatMap(([table, fields]) => [...fields].flatMap(([name, f]) => (f.kind === 'cell' ? [{ table, name, cell: f.options }] : [])))
-  const stored = [pairings.map((p) => p.via), [...new Set(spread.map((s) => s.cell.table))]]
+  const wides = new Map(spread.map((s) => [s.cell.table, s.table])), stored = [pairings.map((p) => p.via), [...wides.keys()], [...wides.values()]]
   const limits = await meta.myLimits()
   const keeper = await meta.keeper()
   const { all: every, rules, falling } = await unlessChanged(db, JSON.stringify([meta.database, stored, keeper]), schema, async () => ({
@@ -460,6 +461,8 @@ async function loadTables(db: Db, schema: string, meta: Meta, only: ReadonlySet<
   for (const { name, by, at, of } of drafts.all) { const table = tables.get(name); if (table) table.draft = { by, at, ...(of && { of }) } }
   // 有沒有藏起來的欄位、叫什麼名稱，都不告訴他。
   for (const [name, { match, filters }] of limits) { const table = tables.get(name); if (table && filters.length) table.limit = { match, filters } }
+  // 明細表存的是寬表的每一格，看得到哪幾筆照寬表的設定，所以一樣只看得到部分；條件在寬表上，這裡沒有自己的。
+  for (const { table: name, cell } of spread) { const detail = tables.get(cell.table); if (detail && tables.get(name)?.limit) detail.limit ??= { match: 'all', filters: [] } }
   const limited = [...tables.values()].some((t) => t.partial) || [...limits.values()].some((l) => l.hidden)
   for (const { table_name, config: whole, owner, ...rest } of views) {
     const table = tables.get(table_name)

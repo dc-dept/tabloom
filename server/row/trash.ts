@@ -255,12 +255,21 @@ export class Trash {
       const payload = this.#open(r.payload, { ...owner, user: r.user_id })
       return payload ? [{ payload, row: { id: r.id, label: payload.label, deletedAt: r.deleted_at, ...(r.user_id !== String(owner.user) && { by: r.email }) } }] : []
     })
-    if (!kept.length || !table.limit?.filters.length) return kept
+    if (!kept.length || !table.limit) return kept
     // 刪除之後才受到限制的人，只列出現在還看得到的。
-    const maps = nameMaps(kept.map((k) => k.payload), await columnNames(target, cat.ref(table)))
+    const now = await columnNames(target, cat.ref(table))
+    // 明細表看得到哪幾筆，照寬表的那一筆現在看不看得到。
+    const main = cat.cellsIn(table.name).find((c) => c.table.limit)
+    if (main) {
+      const link = [...now].find(([, name]) => name === main.cell.link)![0], of = (k: { payload: Payload }) => String(valueIn(k.payload, link))
+      const { rows: seen } = await target.query<{ id: string }>(`select ${quote(main.table.primaryKey!)}::text as id from ${cat.ref(main.table)} where ${quote(main.table.primaryKey!)}::text = any($1)`, [[...new Set(kept.map(of))]])
+      const ids = new Set(seen.map((r) => r.id))
+      return kept.filter((k) => ids.has(of(k)))
+    }
+    const maps = nameMaps(kept.map((k) => k.payload), now)
     const [u, r] = [table.name === 'u' ? 'v' : 'u', quote(table.name)]
     const { rows: seen } = await target.query<{ n: string }>(
-      `select ${u}.n from unnest($1::text[], $2::text[]) with ordinality as ${u}(old, map, n), lateral ${populate(cat, table, u)} as ${r} where ${conditionOf(cat, table, table.limit, email)}`,
+      `select ${u}.n from unnest($1::text[], $2::text[]) with ordinality as ${u}(old, map, n), lateral ${populate(cat, table, u)} as ${r} where ${table.limit.filters.length ? conditionOf(cat, table, table.limit, email) : 'true'}`,
       [kept.map((k) => k.payload.row), maps])
     const visible = new Set(seen.map((x) => Number(x.n) - 1))
     return kept.flatMap((k, i) => (visible.has(i) ? [k] : []))
