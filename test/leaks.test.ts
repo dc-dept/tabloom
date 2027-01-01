@@ -237,6 +237,8 @@ async function build() {
   await ok('POST', url('measures', at.算法!, 'checks'), { scope: { filters: [{ field: '薪等', op: 'contains', value: '密' }] }, expected: null, note: '密不對' }, cookie.fview)
   await ok('PUT', url('measures', 'words'), { word: '密說法二', measure: at.算法, filters: [{ field: '薪等', op: 'contains', value: '密' }] }, cookie.fview)
   at.算法改 = (await pool.query(`select max(id)::text as id from tabloom.measure_changes`)).rows[0].id
+  // 別人教他的 AI 的步驟：沒有分享的，看不到名稱也拿不到內容。
+  at.步驟 = (await ok('POST', url('skills'), { name: '密步驟', when: '密時候', steps: '密做法' })).id
   at.題目 = (await pool.query('select min(id)::text as id from tabloom.measure_checks')).rows[0].id
   // 限制之前先用自己的身分刪除，之後就不該再看到。
   for (const who of ['ledit', 'lcreate']) {
@@ -632,6 +634,17 @@ const ATTEMPTS: Record<string, () => Attempt[]> = {
   'GET /api/databases/:db/missing': () => [[[]]],
   'POST /api/databases/:db/missing': () => [...TABLES, null].map((table): Attempt => [[], { table, note: '少了一筆' }]),
   'POST /api/databases/:db/missing/arrived': () => [[[], { receipts: [at.receipt!, 'x'] }]],
+  'GET /api/databases/:db/skills': () => [[[]]],
+  'POST /api/databases/:db/skills': () => [[[], { name: '自己的做法', when: '試的時候', steps: '照做' }]],
+  'GET /api/databases/:db/skills/:id': () => [[[at.步驟!]]],
+  'PUT /api/databases/:db/skills/:id': () => [[[at.步驟!], { base: 1, name: '偷改的', when: 'x', steps: 'x' }]],
+  'PATCH /api/databases/:db/skills/:id': () => ['trial', 'on', 'off'].map((state): Attempt => [[at.步驟!], { state }]),
+  'DELETE /api/databases/:db/skills/:id': () => [[[at.步驟!]]],
+  'POST /api/databases/:db/skills/:id/restore': () => [[[at.步驟!]]],
+  'DELETE /api/databases/:db/skills/:id/draft': () => [[[at.步驟!]]],
+  'PUT /api/databases/:db/skills/:id/readers': () => [[[at.步驟!], { emails: [] }]],
+  'POST /api/databases/:db/skills/:id/join': () => [[[at.步驟!], { n: 1 }]],
+  'POST /api/databases/:db/skills/:id/copy': () => [[[at.步驟!]]],
   'GET /api/databases/:db/measures': () => [[[]]],
   'POST /api/databases/:db/measures': () => RECIPES().map((recipe, i): Attempt => [[], { ...PLAIN, recipe, name: `試${i}` }]),
   'POST /api/databases/:db/measures/preview': () => [...RECIPES().map((recipe, i): Attempt => [[], { recipe, scope: some(SCOPES, i), clock }]), ...SCOPES.map((scope): Attempt => [[], { recipe: { first: { table: '訂單', total: 'sum', field: '金額', match: 'all', filters: [] } }, scope, clock }])],
@@ -740,6 +753,7 @@ const OTHERS: Record<string, ['admin' | 'me' | 'open' | 'key', object?]> = {
   'GET /api/v1/doubts': ['key'], 'POST /api/v1/tables/:table/suggestions': ['key', { suggestions: [{ item: 'x', do: 'ask', basis: 'x' }] }],
   'POST /api/v1/tables/:table/fields': ['key', { changes: [{ do: 'add', field: 'x', kind: 'text' }] }], 'POST /api/v1/tables/:table/restore': ['key', {}], 'POST /api/v1/tables/:table/remove': ['key', { ids: ['1'] }], 'POST /api/v1/share': ['key', { people: ['x@example.com'], access: 'view' }],
   'POST /api/v1/answers/check': ['key', { answer: 'x' }], 'POST /api/v1/tell': ['key', { about: 'missing', note: 'x' }],
+  'POST /api/v1/skills/use': ['key', { skill: 'x' }], 'POST /api/v1/skills': ['key', { name: 'xx', when: 'x', steps: 'x' }],
   'GET /api/v1/measures': ['key'], 'POST /api/v1/measures/work': ['key', { name: 'x' }], 'POST /api/v1/measures/suggest': ['key', { do: 'wrong', name: 'x' }],
   'PUT /api/v1/tables/:table/rows': ['key', { rows: [{ x: 1 }] }], 'DELETE /api/v1/tables/:table/rows': ['key', { keys: ['x'] }], 'PUT /api/v1/tables/:table/stage': ['key', { draft: false }],
   'POST /api/v1/files/find': ['key', {}], 'POST /api/v1/files/open': ['key', { file: '1' }],
@@ -873,6 +887,7 @@ async function guarded(who: string) {
       jsonb_path_query_array(config, '$.order[*] ? (@ like_regex "薪")') as "order", config -> 'widths' -> '薪等' as widths, config -> 'totals' -> '薪等' as totals, config -> 'looks' -> '薪等' as looks, jsonb_path_query_array(config, '$.sets[*].parts[*] ? (@.field like_regex "薪")') as sets,
       config ->> 'by' as by, config #> '{chart,split}' as split, config #> '{chart,total}' as total, config #> '{chart,also}' as also, config #> '{timeline,lane}' as lane, jsonb_path_query_array(config, '$.tiles[*] ? (@.table like_regex "薪" || @.total.field like_regex "薪" || exists (@.fields[*] ? (@ like_regex "薪")))') as tiles, owner, case when owner is not null then name end as private from tabloom.views v where database_id = $1 and v.id = any($2) order by v.id`, [db, [at.view, at.board, at.report, at.mine, at.base]]),
     算法: await all('select m.id, m.name, m.gone_at, v.n, v.recipe from tabloom.measures m join tabloom.measure_versions v on v.measure_id = m.id where m.id = any($1) order by 1, 4', [who === 'fedit' ? [] : [at.算法密]]),
+    步驟: await all(`select s.name, s.state, s.draft, s.gone_at, v.n, v.steps, (select count(*)::int from tabloom.skill_readers where skill_id = s.id) as readers from tabloom.skills s join tabloom.skill_versions v on v.skill_id = s.id where s.id = $1`, [at.步驟]),
     題目: await all('select payload, state from tabloom.measure_checks where id = $1', [at.題目]),
     uses: await all(`select table_name, keep, kept_at, archived_at from tabloom.table_use where database_id = $1 and table_name in ('訂單', '客戶', '薪資') and (keep or kept_at is not null or archived_at is not null) order by 1`, [db]),
     group: await all(`select name from tabloom.table_groups where database_id = $1 and table_name = '薪資'`, [db]),
@@ -968,8 +983,9 @@ test('fview：看得到全部，但什麼都不能改', async () => {
   expect.soft(view.found).toEqual([])
   // 誰都能開自己的金鑰，能做的不會超過本人；也能說哪一筆有錯、留言，只留下他寫的話，資料不變。
   // 結束或退回自己的練習，只動自己的進度和自己練習的表。
+  // 教自己的 AI 怎麼做，只有自己看得到。
   // 申請讓系統查，一般的表馬上能用，但不會超過他自己看得到的；只能管自己的。
-  expect.soft(view.allowed.filter((r) => !isRead(r) && !/\/(my-keys|programs|integrations(\/:id)?)$/.test(r) && !['DELETE /api/databases/:db/practice', 'PUT /api/databases/:db/practice', 'POST /api/databases/:db/tables/:table/reports', 'POST /api/databases/:db/reports/seen', 'POST /api/databases/:db/ai-changes/:id/seen', 'POST /api/databases/:db/missing', 'POST /api/databases/:db/tables/:table/rows/:id/comments', 'PUT /api/databases/:db/measures/words', 'POST /api/databases/:db/measures/words/forget', 'POST /api/databases/:db/measures/:id/checks'].includes(r))).toEqual([])
+  expect.soft(view.allowed.filter((r) => !isRead(r) && !/\/(my-keys|programs|integrations(\/:id)?)$/.test(r) && !['DELETE /api/databases/:db/practice', 'PUT /api/databases/:db/practice', 'POST /api/databases/:db/tables/:table/reports', 'POST /api/databases/:db/reports/seen', 'POST /api/databases/:db/ai-changes/:id/seen', 'POST /api/databases/:db/missing', 'POST /api/databases/:db/tables/:table/rows/:id/comments', 'POST /api/databases/:db/skills', 'PUT /api/databases/:db/measures/words', 'POST /api/databases/:db/measures/words/forget', 'POST /api/databases/:db/measures/:id/checks'].includes(r))).toEqual([])
   expect(await guarded('fview')).toEqual(before)
 }, LONG)
 
@@ -979,7 +995,7 @@ test('fedit：看得到全部，能改資料、建立新表，但不能改別人
   const edit = await sweep('fedit', /密草|草案|草欄/)
   expect.soft(edit.found).toEqual([])
   // 能改的只有資料、大家共用的畫面與自動化，以及建立新表（tables、templates）；自動化用他自己的權限做，通知其他系統（test、retry）只有管理者能設定。
-  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'automations', 'books', 'changes', 'check', 'checks', 'comments', 'decide', 'done', 'files', 'forget', 'groups', 'import', 'integrations', 'layout', 'look', 'marks', 'measures', 'missing', 'my-keys', 'originals', 'paste', 'practice', 'programs', 'reports', 'rows', 'seen', 'sets', 'settle', 'sign', 'tables', 'templates', 'token', 'views', 'words', ':id'].toSorted())
+  expect.soft([...new Set(edit.allowed.filter((r) => !isRead(r)).map((r) => r.split('/').at(-1)))].toSorted()).toEqual(['ask', 'automations', 'books', 'changes', 'check', 'checks', 'comments', 'decide', 'done', 'files', 'forget', 'groups', 'import', 'integrations', 'layout', 'look', 'marks', 'measures', 'missing', 'my-keys', 'originals', 'paste', 'practice', 'programs', 'reports', 'rows', 'seen', 'sets', 'settle', 'sign', 'skills', 'tables', 'templates', 'token', 'views', 'words', ':id'].toSorted())
   expect(await guarded('fedit')).toMatchObject({ policies, acl, columns, rules, members, limits, fields })
 }, LONG)
 
@@ -1298,6 +1314,8 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
   }
   // 沒有共用的算法、當場寫怎麼算的，也不能超過他看得到的。
   for (const [i, recipe] of RECIPES().entries()) await ask('work_measure', 'POST', '/api/v1/measures/work', { recipe, ...some(SCOPES, i) }, ['含有「密」', ...wordsOf(recipe), ...wordsOf(some(SCOPES, i))])
+  for (const skill of ['密步驟', '自己的做法']) await ask('use_skill', 'POST', '/api/v1/skills/use', { skill }, [skill])
+  await ask('write_skill', 'POST', '/api/v1/skills', { name: '密步驟', when: '試的時候', steps: '照做' }, ['密步驟'])
   const cell = (field: string, value: string) => ({ field, value })
   const [targets, columns] = [[...TABLES, '薪資的場次', 'pg_authid', `${SCHEMA}.薪資`], [...FIELDS, '電話', '合計', '筆數', '毛利']]
   // 先查完再寫：自己寫進去的「密客」之後查得到，不算外洩。
@@ -1359,7 +1377,7 @@ test.each(Object.keys(LIMITED))('%s 自己開的金鑰：全部勾選也讀不�
   }
   vi.restoreAllMocks()
   expect(found).toEqual([])
-  expect([...worked].toSorted()).toEqual(['check_answer', 'find_files', 'connect_guide', 'prepare_connection', 'list_changes', 'list_doubts', 'list_tables', 'list_measures', 'query_table', 'suggest_measure', 'tell_keeper', 'work_measure', ...(access === 'view' ? [] : ['add_rows', 'open_file', 'update_rows', 'remove_rows', 'restore_rows']), ...(access === 'edit' ? ['create_table'] : []), /* 只有「活動」是他建的，才能提議調整欄位。 */ ...(who === 'lcreate' ? ['change_fields'] : [])].toSorted())
+  expect([...worked].toSorted()).toEqual(['check_answer', 'find_files', 'connect_guide', 'prepare_connection', 'list_changes', 'list_doubts', 'list_tables', 'list_measures', 'query_table', 'suggest_measure', 'tell_keeper', 'work_measure', 'write_skill', ...(access === 'view' ? [] : ['add_rows', 'open_file', 'update_rows', 'remove_rows', 'restore_rows']), ...(access === 'edit' ? ['create_table'] : []), /* 只有「活動」是他建的，才能提議調整欄位。 */ ...(who === 'lcreate' ? ['change_fields'] : [])].toSorted())
   expect(await guarded(who)).toEqual(before)
 }, LONG)
 

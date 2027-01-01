@@ -1,4 +1,5 @@
 import type { AskKind, LinkAsk } from '../../shared/ai/integration.ts'
+import type { SkillText } from '../../shared/ai/skills.ts'
 import type { MeasureApi } from '../../shared/measure/api.ts'
 import type { Recipe, Scope } from '../../shared/measure/recipe.ts'
 import type { Asks, Call, Gives, In, Sends } from '../../shared/api.ts'
@@ -521,6 +522,17 @@ export const databaseApi = (db: string) => {
     /** 照他寫的改完又復原：這一件也回到還沒處理。 */
     reopenReport: (id: string) => changed(request('POST /databases/:db/reports/:id/done', { db, id }, { undo: true })),
     /** 同事透過 AI 查不到的。 */
+    skills: () => request('GET /databases/:db/skills', { db }),
+    skill: (id: string) => request('GET /databases/:db/skills/:id', { db, id }),
+    addSkill: (text: SkillText) => changed(request('POST /databases/:db/skills', { db }, text)),
+    changeSkill: (id: string, base: number, { name, when, steps }: SkillText) => changed(request('PUT /databases/:db/skills/:id', { db, id }, { base, name, when, steps })),
+    turnSkill: (id: string, state: 'trial' | 'on' | 'off') => changed(request('PATCH /databases/:db/skills/:id', { db, id }, { state })),
+    removeSkill: (id: string) => changed(request('DELETE /databases/:db/skills/:id', { db, id })),
+    restoreSkill: (id: string) => changed(request('POST /databases/:db/skills/:id/restore', { db, id })),
+    refuseSkill: (id: string) => changed(request('DELETE /databases/:db/skills/:id/draft', { db, id })),
+    shareSkill: (id: string, emails: string[]) => changed(request('PUT /databases/:db/skills/:id/readers', { db, id }, { emails })),
+    joinSkill: (id: string, n: number) => changed(request('POST /databases/:db/skills/:id/join', { db, id }, { n })),
+    copySkill: (id: string) => changed(request('POST /databases/:db/skills/:id/copy', { db, id })),
     measures: () => request('GET /databases/:db/measures', { db }),
     measure: (id: string) => request('GET /databases/:db/measures/:id', { db, id }),
     addMeasure: (m: MeasureApi['POST /databases/:db/measures']['sends']) => changed(request('POST /databases/:db/measures', { db }, m)),
